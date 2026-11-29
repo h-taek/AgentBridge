@@ -8,6 +8,7 @@ import {
   getCanonicalBinPath,
   installBinToCanonicalPath,
   getGlobalDir,
+  proposalsDir,
   writeProfileDocs,
   readProfileDocs,
   profileIdForPath,
@@ -636,6 +637,79 @@ describe('agent CLI — 골격과 신원 해소 (0.5.0 W1)', () => {
     const empty = run(['memory', 'pending']);
     assert.equal(empty.status, 0);
     assert.equal(empty.stdout.trim(), '대기 중인 제안이 없다');
+  });
+
+  it('memory update — 대기 중 제안이 있으면 종료 2로 거절하고 제안 id·본문·withdraw 안내를 낸다', async () => {
+    const globalDir = getGlobalDir(root);
+    await writeProfileDocs(globalDir, 'default', {
+      docs: [
+        {
+          category: 'workflows',
+          slug: 'pending-guard-a',
+          title: 'Sub evaluation',
+          summary: '초기 요약',
+          body: '초기 본문',
+          indexEntries: ['sub evaluation'],
+        },
+        {
+          category: 'workflows',
+          slug: 'pending-guard-b',
+          title: '독립 항목',
+          summary: '독립 요약',
+          body: '독립 본문',
+          indexEntries: ['독립 항목'],
+        },
+      ],
+    });
+
+    const first = await runWithHost([
+      'memory', 'update', 'workflows/pending-guard-a',
+      '--summary', '대기 요약',
+      '--body', '대기 중인 사례 A\n사례 상세 줄',
+    ]);
+    assert.equal(first.status, 0);
+
+    const [pending] = await readProposals(globalDir, 'default', 'user');
+    assert.ok(pending);
+    const proposalFile = join(proposalsDir(globalDir, 'default', 'user'), `${pending.id}.json`);
+    const beforeBytes = await fsp.readFile(proposalFile);
+
+    const second = await runWithHost([
+      'memory', 'update', 'workflows/pending-guard-a',
+      '--body', '새 사례 B만 적은 본문',
+    ]);
+    assert.equal(second.status, 2);
+    assert.equal(second.stdout, '');
+    const stderrLines = second.stderr.trimEnd().split('\n');
+    assert.equal(stderrLines[0], `agentbridge: 대기 중인 제안이 있다: ${pending.id}`);
+    assert.ok(second.stderr.includes('Sub evaluation'));
+    assert.ok(second.stderr.includes('대기 요약'));
+    assert.ok(second.stderr.includes('대기 중인 사례 A\n사례 상세 줄'));
+    assert.ok(!second.stderr.includes('새 사례 B만 적은 본문'));
+    assert.ok(stderrLines[stderrLines.length - 1]!.includes(`memory withdraw ${pending.id}`));
+
+    const afterBytes = await fsp.readFile(proposalFile);
+    assert.deepEqual(afterBytes, beforeBytes);
+
+    const other = await runWithHost([
+      'memory', 'update', 'workflows/pending-guard-b',
+      '--body', '다른 항목은 정상 갱신',
+    ]);
+    assert.equal(other.status, 0);
+
+    const withdrawn = await runWithHost(['memory', 'withdraw', pending.id]);
+    assert.equal(withdrawn.status, 0);
+
+    const merged = await runWithHost([
+      'memory', 'update', 'workflows/pending-guard-a',
+      '--summary', '대기 요약',
+      '--body', '대기 중인 사례 A\n사례 상세 줄\n새 사례 B 합침',
+    ]);
+    assert.equal(merged.status, 0);
+
+    for (const p of await readProposals(globalDir, 'default', 'user')) {
+      assert.equal((await runWithHost(['memory', 'withdraw', p.id, '--scope', 'user'])).status, 0);
+    }
   });
 
   // ── agent models (0.8.0 spec/06 §2) ────────────────────────────────────

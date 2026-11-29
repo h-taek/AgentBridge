@@ -1237,6 +1237,24 @@ async function updateMemory(storageRoot, profileId, scope, id, fields) {
     (d) => d.category === category && d.slug === slug
   );
   if (!target) throw new WriteError(`${id}\uC5D0 \uD574\uB2F9\uD558\uB294 \uD56D\uBAA9\uC774 \uC5C6\uB2E4. memory user\uB85C \uBAA9\uB85D\uC744 \uBCF8\uB2E4`);
+  const pendingProposals = await readProposals(globalDir, profileId, scope).catch(() => []);
+  const pending = pendingProposals.find(
+    (p) => p.category === target.category && p.targetSlug === target.slug
+  );
+  if (pending) {
+    throw new WriteError(
+      [
+        `\uB300\uAE30 \uC911\uC778 \uC81C\uC548\uC774 \uC788\uB2E4: ${pending.id}`,
+        "",
+        `\uC81C\uBAA9: ${pending.title}`,
+        `\uC694\uC57D: ${pending.summary}`,
+        "",
+        pending.body,
+        "",
+        `\uC774 \uBCF8\uBB38\uC5D0 \uC0C8 \uB0B4\uC6A9\uC744 \uD569\uCE5C \uB4A4 memory withdraw ${pending.id}\uB85C \uC9C0\uC6B0\uACE0 \uB2E4\uC2DC \uC62C\uB9B0\uB2E4.`
+      ].join("\n")
+    );
+  }
   const { written } = await writeProposals(
     globalDir,
     profileId,
