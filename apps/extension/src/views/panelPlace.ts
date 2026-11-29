@@ -59,3 +59,58 @@ export function planRestore(place: Place | undefined, groupCount: number): Resto
   }
   return { kind: 'join', column: place.column, index: place.index };
 }
+
+// ─── 새 탭을 열 칸 (0.10.0 spec/04 §7) ────────────────────────────────
+//
+// 서브 탭은 서브만 모인 칸에 연다. 없으면 메인 터미널 크기로 메인 칸 옆에 새 칸을 만들고, 칸 둘을
+// 들일 만큼 넓지도 높지도 않으면 메인 칸에 탭으로 붙인다. 메인 탭은 서브 칸에 들어가지 않는다.
+
+// 칸 하나의 최소 크기. 새 칸을 만들면 메인 칸이 반으로 나뉜다.
+export const PANE_MIN_COLS = 60;
+export const PANE_MIN_ROWS = 20;
+
+export interface ColumnGroup {
+  column: number | undefined;
+  // 탭이 하나 이상이고 전부 AgentBridge 채팅이다.
+  allChat: boolean;
+  // 이 칸에 열린 채팅 중 메인·서브 수. 채팅인데 아직 우리 패널이 붙지 않은 탭은 어느 쪽에도 안 센다.
+  mains: number;
+  subs: number;
+}
+
+export interface MainSpot {
+  column: number;
+  // 메인 터미널의 지금 열·행. 웹뷰가 아직 크기를 안 알렸으면 없다.
+  cols?: number;
+  rows?: number;
+}
+
+export type ColumnPick =
+  | { kind: 'join'; column: number }
+  // 이웃 칸에 포커스를 주고 그 오른쪽·아래에 빈 칸을 끼운다. 새 칸은 이웃 + 1번이다.
+  | { kind: 'split'; neighbor: number; direction: 'right' | 'down' }
+  // 안 쓰는 칸 번호를 새로 잡는다.
+  | { kind: 'new' };
+
+function isSubGroup(g: ColumnGroup): boolean {
+  return g.allChat && g.mains === 0 && g.subs > 0;
+}
+
+// sub가 거짓이면 main은 보지 않는다. sub인데 main이 없으면 서브를 띄운 메인 탭이 안 열려 있다.
+export function pickColumn(groups: ColumnGroup[], sub: boolean, main?: MainSpot): ColumnPick {
+  if (sub) {
+    const subGroup = groups.find((g) => isSubGroup(g) && g.column !== undefined);
+    if (subGroup) return { kind: 'join', column: subGroup.column! };
+    if (main) {
+      const { column, cols, rows } = main;
+      if (column <= MAX_RESTORE_COLUMN && cols !== undefined && rows !== undefined) {
+        if (cols >= PANE_MIN_COLS * 2) return { kind: 'split', neighbor: column, direction: 'right' };
+        if (rows >= PANE_MIN_ROWS * 2) return { kind: 'split', neighbor: column, direction: 'down' };
+      }
+      return { kind: 'join', column };
+    }
+  }
+  const chatGroup = groups.find((g) => g.allChat && !isSubGroup(g) && g.column !== undefined);
+  if (chatGroup) return { kind: 'join', column: chatGroup.column! };
+  return { kind: 'new' };
+}

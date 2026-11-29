@@ -24,7 +24,16 @@ import { quoteCommandLine } from '../shared/shellQuote';
 import type { SpawnOptions } from '../pty/types';
 import { createGroupLocker, type GroupLocker } from './groupLock';
 import { decideClose } from './closeConfirm';
-import { locate, planRestore, sameSpot, type GroupSnapshot, type Place } from './panelPlace';
+import {
+  locate,
+  pickColumn,
+  planRestore,
+  sameSpot,
+  type ColumnGroup,
+  type GroupSnapshot,
+  type MainSpot,
+  type Place,
+} from './panelPlace';
 
 const activePanels = new Map<string, ChatPanel>();
 const MAX_TAB_TITLE_LENGTH = 11;
@@ -49,6 +58,10 @@ const FOCUS_GROUP = [
   'workbench.action.focusSeventhEditorGroup',
   'workbench.action.focusEighthEditorGroup',
 ];
+
+function isChatTab(t: vscode.Tab): boolean {
+  return t.input instanceof vscode.TabInputWebview && t.input.viewType.includes('agentbridge.chat');
+}
 
 function tabTitle(title: string): string {
   return title.length > MAX_TAB_TITLE_LENGTH ? title.substring(0, MAX_TAB_TITLE_LENGTH) + '…' : title;
@@ -93,6 +106,11 @@ export class ChatPanel {
   private panelOpen = true;
   // 닫히기 직전 자리. 닫기를 취소하면 여기로 되살린다 (0.8.0 spec/02 §2).
   private place: Place | undefined;
+  // 웹뷰가 마지막으로 알린 터미널 크기. 서브 칸을 어디에 만들지 이 값으로 정한다 (0.10.0 spec/04 §7).
+  private cols: number | undefined;
+  private rows: number | undefined;
+  // 웹뷰가 키보드 포커스를 쥐고 있는가. 서브 칸을 끼운 뒤 포커스를 돌려줄 탭을 고른다.
+  private webviewFocused = false;
 
   markDeleted(): void {
     this.deletedExternally = true;
@@ -100,46 +118,112 @@ export class ChatPanel {
 
   // preserveFocus — 서브 탭은 메인이 명령을 부른 결과로 뜨므로 사용자가 보고 있던 자리에서
   // 커서를 뺏지 않는다 (0.5.0 B-6).
-  static create(
+  static async create(
     extensionUri: vscode.Uri,
     opts: SpawnOptions,
     preserveFocus = false,
-  ): ChatPanel {
-    // 컬럼 선택은 공식 claude-code 익스텐션과 동일한 방식 — "맨 오른쪽" 기하학이 아니라
-    // "탭이 전부 AgentBridge 챗 웹뷰인 에디터 그룹"을 찾아 그 컬럼에 새 탭으로 합류한다.
-    // 그런 그룹이 없으면 빈 컬럼에 새로 만들고(startedInNewColumn=true), 그때만 그룹을 잠근다.
-    // 배치/포커스에 좌우되지 않으므로 "잠긴 오른쪽 대신 왼쪽에 스폰" 현상이 사라진다.
-    const { column: targetColumn, startedInNewColumn } = ChatPanel.pickColumn();
+  ): Promise<ChatPanel> {
+    const { panel, startedInNewColumn } = await ChatPanel.openWebview(extensionUri, opts, preserveFocus);
+    return new ChatPanel(panel, extensionUri, opts, startedInNewColumn);
+  }
 
+  // 칸을 골라 웹뷰 탭을 연다 (0.10.0 spec/04 §7). 새 탭을 만드는 자리(생성·재부착)가 같은 규칙을
+  // 써야 재부착된 탭이 엉뚱한 자리에 열리지 않는다 (0.5.0 W8).
+  //
+  // 칸 고르기는 공식 claude-code 익스텐션과 같은 방식 — "맨 오른쪽" 기하학이 아니라 탭이 전부
+  // AgentBridge 챗인 그룹을 찾는다. 서브는 서브만 모인 그룹을 찾고, 없으면 메인 칸 옆에 새 칸을
+  // 끼운다. 칸을 끼우는 명령은 활성 그룹 기준이라 메인 칸에 잠깐 포커스를 줬다가 되돌린다.
+  //
+  // startedInNewColumn은 안 쓰는 칸 번호로 새 칸을 잡았을 때만 참이다 — 그때는 패널이 처음 활성이
+  // 될 때 잠근다. 메인 옆에 끼운 칸은 여기서 바로 잠근다(끼운 직후 그 칸이 활성이다).
+  private static async openWebview(
+    extensionUri: vscode.Uri,
+    opts: SpawnOptions,
+    preserveFocus: boolean,
+  ): Promise<{ panel: vscode.WebviewPanel; startedInNewColumn: boolean }> {
+    const sub = !!opts.parentSessionId;
+    const main = sub ? activePanels.get(opts.parentSessionId!)?.spot() : undefined;
+    let pick = pickColumn(ChatPanel.columnGroups(), sub, main);
+    // 칸을 끼우는 명령은 활성 칸 기준이라 메인 칸이 활성이 아니면 포커스를 줘야 한다. 그 포커스와
+    // 새 칸 명령이 가져간 포커스를 끝에 되돌린다. 키보드를 쥔 채팅 탭이 있었으면 칸이 아니라 그 탭에
+    // 돌려준다 — 칸 포커스 명령은 칸만 활성으로 만들고 웹뷰 안까지 포커스를 넣지 않는다. 키보드가
+    // 채팅 밖(하단 터미널·사이드바)에 있었고 메인 칸이 이미 활성이면 포커스 명령을 보내지 않는다.
+    // 새 칸 명령은 편집 영역에 포커스가 없으면 포커스를 가져가지 않아 키보드가 그 자리에 남는다.
+    const focused = preserveFocus ? ChatPanel.focusedChat() : undefined;
+    let refocus: number | undefined;
+    if (pick.kind === 'split') {
+      const prev = vscode.window.tabGroups.activeTabGroup.viewColumn;
+      const moved = prev !== pick.neighbor;
+      try {
+        if (moved) await vscode.commands.executeCommand(FOCUS_GROUP[pick.neighbor - 1]);
+        await vscode.commands.executeCommand(
+          pick.direction === 'right' ? 'workbench.action.newGroupRight' : 'workbench.action.newGroupBelow',
+        );
+        // 끼운 칸은 만든 직후 활성이다. 탭을 열기 전에 잠가야 그 사이 활성 칸이 바뀌어도 이 칸에 걸린다.
+        await vscode.commands.executeCommand('workbench.action.lockEditorGroup');
+        // 새 칸이 이웃 + 1번에 끼므로 그 뒤 칸은 번호가 하나씩 밀린다.
+        if (preserveFocus && moved) refocus = prev > pick.neighbor ? prev + 1 : prev;
+      } catch (err) {
+        output.warn(`서브 칸 만들기 실패, 메인 칸에 연다: ${String(err)}`);
+        pick = { kind: 'join', column: pick.neighbor };
+        if (preserveFocus && moved) refocus = prev;
+      }
+    }
+    const column =
+      pick.kind === 'join' ? pick.column : pick.kind === 'split' ? pick.neighbor + 1 : ChatPanel.findUnusedColumn();
     const panel = vscode.window.createWebviewPanel(
       'agentbridge.chat',
       tabTitle(opts.terminalName),
-      { viewColumn: targetColumn, preserveFocus },
+      { viewColumn: column, preserveFocus },
       {
         enableScripts: true,
         retainContextWhenHidden: true,
         localResourceRoots: ChatPanel.localRoots(extensionUri),
       },
     );
-
-    return new ChatPanel(panel, extensionUri, opts, startedInNewColumn);
+    if (pick.kind === 'split' && focused) {
+      focused.panel.reveal(undefined, false);
+    } else if (refocus !== undefined && refocus <= FOCUS_GROUP.length) {
+      try {
+        await vscode.commands.executeCommand(FOCUS_GROUP[refocus - 1]);
+      } catch (err) {
+        output.warn(`포커스 되돌리기 실패: ${String(err)}`);
+      }
+    }
+    return { panel, startedInNewColumn: pick.kind === 'new' };
   }
 
-  // 붙을 컬럼을 고른다. 탭이 전부 AgentBridge 챗인 그룹이 있으면 그 컬럼에 합류하고, 없으면
-  // 빈 컬럼을 새로 잡는다. 새 탭을 만드는 자리(생성·재부착)가 같은 규칙을 써야 재부착된 탭이
-  // 엉뚱한 자리에 스플릿으로 열리지 않는다 (0.5.0 W8).
-  private static pickColumn(): { column: vscode.ViewColumn; startedInNewColumn: boolean } {
-    const abGroup = vscode.window.tabGroups.all.find(
-      (g) =>
-        g.tabs.length > 0 &&
-        g.tabs.every(
-          (t) =>
-            t.input instanceof vscode.TabInputWebview &&
-            t.input.viewType.includes('agentbridge.chat'),
-        ),
-    );
-    if (abGroup && abGroup.viewColumn) return { column: abGroup.viewColumn, startedInNewColumn: false };
-    return { column: ChatPanel.findUnusedColumn(), startedInNewColumn: true };
+  // 그룹마다 열린 메인·서브 채팅 수. 탭에는 세션이 안 실려 있어 우리 패널이 아는 칸 번호로 센다.
+  private static columnGroups(): ColumnGroup[] {
+    const counts = new Map<number, { mains: number; subs: number }>();
+    for (const chat of ChatPanel.tracked) {
+      if (!chat.panelOpen || chat.disposed) continue;
+      const column = chat.panel.viewColumn;
+      if (column === undefined) continue;
+      const c = counts.get(column) ?? { mains: 0, subs: 0 };
+      if (chat.opts.parentSessionId) c.subs++;
+      else c.mains++;
+      counts.set(column, c);
+    }
+    return vscode.window.tabGroups.all.map((g) => ({
+      column: g.viewColumn,
+      allChat: g.tabs.length > 0 && g.tabs.every(isChatTab),
+      mains: counts.get(g.viewColumn)?.mains ?? 0,
+      subs: counts.get(g.viewColumn)?.subs ?? 0,
+    }));
+  }
+
+  // 지금 키보드를 쥔 채팅 탭. 웹뷰가 알린 focus·blur로 안다 — 확장 API로는 포커스 위치를 못 읽는다.
+  private static focusedChat(): ChatPanel | undefined {
+    return [...ChatPanel.tracked].find((c) => c.webviewFocused && c.panelOpen && !c.disposed);
+  }
+
+  // 서브가 칸 자리를 정할 때 보는 메인의 자리와 크기. 탭이 닫혀 있으면 없다.
+  private spot(): MainSpot | undefined {
+    if (!this.panelOpen || this.disposed) return undefined;
+    const column = this.panel.viewColumn;
+    if (column === undefined) return undefined;
+    return { column, cols: this.cols, rows: this.rows };
   }
 
   // 안 쓰는 에디터 컬럼(One..Nine 중 첫 빈 칸, 없으면 Beside). 공식 claude-code 익스텐션과 동일.
@@ -273,11 +357,16 @@ export class ChatPanel {
     this.panel.webview.onDidReceiveMessage((msg) => {
       switch (msg.type) {
         case 'ready':
+          this.cols = msg.cols;
+          this.rows = msg.rows;
           // 재부착이면 PTY가 이미 살아 있다. 새로 띄우는 대신 크기만 넘긴다 — 세 하니스 모두
           // 크기 변경 신호를 받으면 화면 전체를 스스로 다시 그린다(research 10 §3). 우리가
           // 화면 기록을 재생하지 않는 근거다.
           if (this.ptyProcess) this.repaint(msg.cols ?? 120, msg.rows ?? 30);
           else void this.spawnPty(msg.cols ?? 120, msg.rows ?? 30);
+          break;
+        case 'focus':
+          this.webviewFocused = !!msg.focused;
           break;
         case 'log':
           output.log(`[webview] ${msg.data}`);
@@ -290,6 +379,8 @@ export class ChatPanel {
           this.ptyProcess?.write(msg.data);
           break;
         case 'resize':
+          this.cols = msg.cols;
+          this.rows = msg.rows;
           try {
             this.ptyProcess?.resize(msg.cols, msg.rows);
           } catch { /* pty may have exited */ }
@@ -428,17 +519,20 @@ export class ChatPanel {
         plan = { kind: 'fallback' };
       }
     }
-    const column = plan.kind === 'fallback' ? ChatPanel.pickColumn().column : plan.column;
-    this.panel = vscode.window.createWebviewPanel(
-      'agentbridge.chat',
-      tabTitle(this.opts.terminalName),
-      { viewColumn: column, preserveFocus: false },
-      {
-        enableScripts: true,
-        retainContextWhenHidden: true,
-        localResourceRoots: ChatPanel.localRoots(this.extensionUri),
-      },
-    );
+    if (plan.kind === 'fallback') {
+      this.panel = (await ChatPanel.openWebview(this.extensionUri, this.opts, false)).panel;
+    } else {
+      this.panel = vscode.window.createWebviewPanel(
+        'agentbridge.chat',
+        tabTitle(this.opts.terminalName),
+        { viewColumn: plan.column, preserveFocus: false },
+        {
+          enableScripts: true,
+          retainContextWhenHidden: true,
+          localResourceRoots: ChatPanel.localRoots(this.extensionUri),
+        },
+      );
+    }
     this.panelOpen = true;
     this.wirePanel();
     try {
@@ -1407,6 +1501,16 @@ export class ChatPanel {
     });
 
     const xtermTextarea = container.querySelector('textarea');
+    // 키보드 포커스 위치를 확장에 알린다 — 서브 칸을 끼운 뒤 포커스를 돌려줄 탭을 고르는 데 쓴다.
+    // 포커스를 받았는데 쥔 요소가 없으면 터미널에 넘긴다. IDE가 탭에 포커스를 줘도 웹뷰 안에서는
+    // 본문이 쥐고 있을 때가 있어, 그대로 두면 입력이 어디에도 안 들어간다.
+    window.addEventListener('focus', () => {
+      vscode.postMessage({ type: 'focus', focused: true });
+      if (!document.activeElement || document.activeElement === document.body) term.focus();
+    });
+    window.addEventListener('blur', () => {
+      vscode.postMessage({ type: 'focus', focused: false });
+    });
     if (xtermTextarea) {
       xtermTextarea.addEventListener('compositionstart', () => { isComposingState = true; });
       xtermTextarea.addEventListener('compositionend', () => { isComposingState = false; });

@@ -402,8 +402,8 @@ export function activate(context: vscode.ExtensionContext) {
   // --- Helper: open chat panel for a session ---
   // preserveFocus는 서브 탭에서만 참이다. 메인이 명령을 부른 결과로 뜨는 탭이라 사용자가 보고
   // 있던 자리에서 커서를 뺏지 않는다 (0.5.0 B-6).
-  function openChatPanel(opts: SpawnOptions, workspaceId: string, preserveFocus = false): void {
-    const chat = ChatPanel.create(assets, opts, preserveFocus);
+  async function openChatPanel(opts: SpawnOptions, workspaceId: string, preserveFocus = false): Promise<void> {
+    const chat = await ChatPanel.create(assets, opts, preserveFocus);
     chat.onDispose(async () => {
       await markSessionClosed(workspaceId, opts.sessionId!);
       void sessionsView.refresh();
@@ -472,7 +472,7 @@ export function activate(context: vscode.ExtensionContext) {
 
     if (model === 'codex') notifications.notifyCodexHooksTrust();
 
-    openChatPanel(opts, workspaceId);
+    await openChatPanel(opts, workspaceId);
   });
 
   const openSessionCmd = vscode.commands.registerCommand('agentbridge.openSession', async (session: SessionMeta) => {
@@ -506,7 +506,7 @@ export function activate(context: vscode.ExtensionContext) {
     });
     await markSessionActive(session.workspaceId, session.sessionId);
     void sessionsView.refresh();
-    openChatPanel(opts, session.workspaceId);
+    await openChatPanel(opts, session.workspaceId);
   });
 
   const selectSessionCmd = vscode.commands.registerCommand('agentbridge.selectSession', async () => {
@@ -645,7 +645,7 @@ export function activate(context: vscode.ExtensionContext) {
 
     if (model === 'codex') notifications.notifyCodexHooksTrust();
 
-    openChatPanel(opts, workspaceId);
+    await openChatPanel(opts, workspaceId);
   });
 
   // IDE 재시작 시 직전 챗 탭들을 복구 — webview state(sessionId/model/workspaceId)로
