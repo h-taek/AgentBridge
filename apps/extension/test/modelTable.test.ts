@@ -484,6 +484,34 @@ describe('modelTable — 파서·조합·렌더 (0.8.0 §1·§2)', () => {
     assert.equal(effortCol(a!), effortCol(b!));
   });
 
+  it('renderModelTable — 자릿수가 달라도 점수 축끼리 세로로 맞춘다', () => {
+    const text = renderModelTable(
+      [
+        {
+          harness: 'agy',
+          rows: [
+            { name: 'gemini-4-neon', efforts: ['low'], aliases: [] },
+            { name: 'gemini-4-argon', efforts: ['low'], aliases: [] },
+          ],
+        },
+      ],
+      {
+        scores: {
+          'gemini-4-neon': { coding: 43.64, reasoning: 56.97, agent: 45.34, priceIn: 3, priceOut: 15, checkedAt: '2026-11-29' },
+          'gemini-4-argon': { coding: 40.91, reasoning: 50.2, agent: 39.32, priceIn: 2, priceOut: 10, checkedAt: '2026-11-29' },
+        },
+      },
+    );
+    const col = (line: string, word: string): number => {
+      const prefix = line.slice(0, line.indexOf(word));
+      return prefix.length + (prefix.match(/[가-힣]/g)?.length ?? 0);
+    };
+    const [a, b] = text.split('\n').filter((l) => l.includes('effort low'));
+    for (const word of ['추론', '에이전트', '가격', '확인', 'effort']) {
+      assert.equal(col(a!, word), col(b!, word), `${word} 칸이 어긋난다`);
+    }
+  });
+
   it('renderModelTable — 비고는 모델당 한 번', () => {
     const text = renderModelTable(
       [

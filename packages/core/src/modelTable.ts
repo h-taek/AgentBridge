@@ -307,7 +307,8 @@ function formatMonthDay(checkedAt: string): string {
   return m ? `${m[1]}/${m[2]}` : checkedAt;
 }
 
-function scoreCell(s: ModelScore): string {
+// 점수 칸의 축들. 행마다 자릿수가 달라도 축끼리 세로로 맞추도록 따로 돌려준다.
+function scoreParts(s: ModelScore): string[] {
   const axis = (label: string, v: number | undefined): string =>
     typeof v === 'number' ? `${label} ${v}` : `${label} 없음`;
   const price =
@@ -320,7 +321,7 @@ function scoreCell(s: ModelScore): string {
     axis('에이전트', s.agent),
     price,
     `확인 ${formatMonthDay(s.checkedAt)}`,
-  ].join('   ');
+  ];
 }
 
 function windowText(w: UsageWindow): string {
@@ -368,13 +369,18 @@ export function renderModelTable(tables: HarnessTable[], ctx: ModelTableContext 
       return lines.join('\n');
     }
 
-    const cells = table.rows.map((r) => {
+    const parts = table.rows.map((r) => {
       const score = ownScore(scores, r.name);
       if (typeof score?.note === 'string' && score.note !== '' && !noteIds.includes(r.name)) {
         noteIds.push(r.name);
       }
-      return hasAnyScore(score) ? scoreCell(score) : '표에 없음';
+      return hasAnyScore(score) ? scoreParts(score) : null;
     });
+    const partWidths: number[] = [];
+    for (const p of parts) p?.forEach((t, k) => { partWidths[k] = Math.max(partWidths[k] ?? 0, displayWidth(t)); });
+    const cells = parts.map((p) =>
+      p ? p.map((t, k) => (k < p.length - 1 ? padDisplay(t, partWidths[k]!) : t)).join('   ') : '표에 없음',
+    );
     const tierTexts = table.rows.map((r) => ownTier(tiers, r.name) ?? NO_TIER_LABEL);
     const tierWidth = Math.max(...tierTexts.map(displayWidth)) + 2;
     const nameWidth = Math.max(...table.rows.map((r) => displayWidth(r.name))) + 2;
