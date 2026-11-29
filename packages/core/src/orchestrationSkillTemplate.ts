@@ -160,6 +160,7 @@ Then:
   | Implementation of a prose plan, multi-file integration, research and exhaustive checks | \`standard\` |
   | Implementation that takes design judgment | \`smart\` |
   | Task review: mechanical diff | \`light\` |
+  | Task review: diff that takes judgment (neither mechanical nor large or risky) | \`standard\` |
   | Task review: large or risky diff (money, permissions, migrations, concurrency, deletion, security) | \`smart\` |
   | Re-review of only the fix diff | \`standard\` |
   | Fix rounds 4–5 | one tier above the original implementer |

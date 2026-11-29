@@ -369,8 +369,28 @@ describe('agentbridge-orchestration 스킬 (0.10.0 spec/04)', () => {
     });
 
     it('§5-2 서브 고르기', () => {
+      const s = section(md, '## Choosing a sub');
+      // 역할표 아홉 줄 전부 (spec §5-2 순서)
+      const tableLines = s
+        .split('\n')
+        .map((l) => l.trim())
+        .filter((l) => l.startsWith('|'));
+      assert.deepEqual(tableLines.slice(0, 2), ['| Role | Tier |', '| --- | --- |']);
+      const roleRows = tableLines.slice(2);
+      assert.equal(roleRows.length, 9);
+      assert.deepEqual(roleRows, [
+        '| Implementation where the plan spells out all the code, single-file mechanical edit | `light` |',
+        '| Implementation of a prose plan, multi-file integration, research and exhaustive checks | `standard` |',
+        '| Implementation that takes design judgment | `smart` |',
+        '| Task review: mechanical diff | `light` |',
+        '| Task review: diff that takes judgment (neither mechanical nor large or risky) | `standard` |',
+        '| Task review: large or risky diff (money, permissions, migrations, concurrency, deletion, security) | `smart` |',
+        '| Re-review of only the fix diff | `standard` |',
+        '| Fix rounds 4–5 | one tier above the original implementer |',
+        '| Plan review before work starts, final whole review | `frontier` |',
+      ]);
       has(
-        section(md, '## Choosing a sub'),
+        s,
         // 축 셋
         'Work that takes judgment — implementation mixed with planning, review or design: reasoning.',
         'Long work with heavy tool use — exhaustive checks, measurements, implementation across many files: agent.',
@@ -381,15 +401,6 @@ describe('agentbridge-orchestration 스킬 (0.10.0 spec/04)', () => {
         'the cases in the sub evaluation memory',
         // off 금지
         'never choose an `off` model in any case, and never offer it as a candidate in the role table or in a question to the user',
-        // 역할표 여덟 줄 전부
-        '| Implementation where the plan spells out all the code, single-file mechanical edit | `light` |',
-        '| Implementation of a prose plan, multi-file integration, research and exhaustive checks | `standard` |',
-        '| Implementation that takes design judgment | `smart` |',
-        '| Task review: mechanical diff | `light` |',
-        '| Task review: large or risky diff (money, permissions, migrations, concurrency, deletion, security) | `smart` |',
-        '| Re-review of only the fix diff | `standard` |',
-        '| Fix rounds 4–5 | one tier above the original implementer |',
-        '| Plan review before work starts, final whole review | `frontier` |',
         // light 조건
         '`light` is only for work where the plan spells out all the code to write — the cheapest models take 2–3x the turns on multi-step work and end up costing more.',
         // frontier는 쓰기 전에 후보 지수·가격을 실어 묻는다
