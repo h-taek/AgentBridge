@@ -159,6 +159,122 @@ describe('usage/fetchUsage', () => {
     assert.equal(JSON.stringify(s).includes('sk-ant-secret'), false);
   });
 
+  describe('claude 요금제', () => {
+    const claudePlanBlob = (
+      subscriptionType: string | null,
+      rateLimitTier: string | null,
+      accessToken = 'sk-ant-secret',
+    ) =>
+      JSON.stringify({
+        claudeAiOauth: {
+          accessToken,
+          ...(subscriptionType !== null ? { subscriptionType } : {}),
+          ...(rateLimitTier !== null ? { rateLimitTier } : {}),
+        },
+      });
+
+    const max20Store = () => ({
+      'Claude Code-credentials': claudePlanBlob('max', 'default_claude_max_20x'),
+    });
+
+    it('성공 스냅샷의 planName에 요금제를 싣는다', async () => {
+      const h = harness({ store: max20Store() });
+      const s = await fetchUsage('claude', h.deps);
+      assert.equal(s?.status, 'ok');
+      assert.equal(s?.planName, 'Max 20x');
+    });
+
+    it('HTTP가 실패해 unavailable이어도 요금제를 싣는다', async () => {
+      const h500 = harness({ store: max20Store(), responses: [fail(500)] });
+      const s500 = await fetchUsage('claude', h500.deps);
+      assert.equal(s500?.status, 'unavailable');
+      assert.equal(s500?.planName, 'Max 20x');
+
+      const hNet = harness({ store: max20Store(), responses: [new Error('ECONNRESET')] });
+      const sNet = await fetchUsage('claude', hNet.deps);
+      assert.equal(sNet?.status, 'unavailable');
+      assert.equal(sNet?.planName, 'Max 20x');
+    });
+
+    it('응답이 unsupported여도 모든 경로에서 요금제를 싣는다', async () => {
+      // 1. content-length 헤더 초과
+      const hugeHeader = {
+        ok: true,
+        status: 200,
+        headers: { get: (n: string) => (n.toLowerCase() === 'content-length' ? String(2 * 1024 * 1024) : null) },
+        text: async () => '{}',
+      };
+      const hHeader = harness({ store: max20Store(), responses: [hugeHeader] });
+      const sHeader = await fetchUsage('claude', hHeader.deps);
+      assert.equal(sHeader?.status, 'unsupported');
+      assert.equal(sHeader?.planName, 'Max 20x');
+
+      // 2. 실제 본문 바이트 초과 (content-length 헤더 없음)
+      const hugeBody = {
+        ok: true,
+        status: 200,
+        headers: { get: () => null },
+        text: async () => '"' + 'x'.repeat(1024 * 1024) + '"',
+      };
+      const hBody = harness({ store: max20Store(), responses: [hugeBody] });
+      const sBody = await fetchUsage('claude', hBody.deps);
+      assert.equal(sBody?.status, 'unsupported');
+      assert.equal(sBody?.planName, 'Max 20x');
+
+      // 3. JSON 파싱 실패
+      const hHtml = harness({ store: max20Store(), responses: [ok('<html>nope</html>')] });
+      const sHtml = await fetchUsage('claude', hHtml.deps);
+      assert.equal(sHtml?.status, 'unsupported');
+      assert.equal(sHtml?.planName, 'Max 20x');
+
+      // 4. JSON이지만 창을 읽을 수 없는 응답
+      const hShape = harness({ store: max20Store(), responses: [ok('{"unexpected":true}')] });
+      const sShape = await fetchUsage('claude', hShape.deps);
+      assert.equal(sShape?.status, 'unsupported');
+      assert.equal(sShape?.planName, 'Max 20x');
+    });
+
+    it('토큰 갱신 뒤 unauthenticated 스냅샷에도 요금제를 싣는다', async () => {
+      const hStill401 = harness({ store: max20Store(), responses: [fail(401)] });
+      const sStill401 = await fetchUsage('claude', hStill401.deps);
+      assert.equal(sStill401?.status, 'unauthenticated');
+      assert.equal(sStill401?.planName, 'Max 20x');
+
+      const hGone = harness({
+        store: max20Store(),
+        responses: [fail(401)],
+        onRefresh: (store) => { delete store['Claude Code-credentials']; },
+      });
+      const sGone = await fetchUsage('claude', hGone.deps);
+      assert.equal(sGone?.status, 'unauthenticated');
+      assert.equal(sGone?.planName, 'Max 20x');
+    });
+
+    it('토큰 갱신 뒤 자격증명의 요금제가 바뀌었으면 바뀐 값을 싣는다', async () => {
+      const hOk = harness({
+        store: { 'Claude Code-credentials': claudePlanBlob('pro', null) },
+        responses: [fail(401), ok(fixture('claude'))],
+        onRefresh: (store) => {
+          store['Claude Code-credentials'] = claudePlanBlob('max', 'default_claude_max_20x');
+        },
+      });
+      const sOk = await fetchUsage('claude', hOk.deps);
+      assert.equal(sOk?.status, 'ok');
+      assert.equal(sOk?.planName, 'Max 20x');
+
+      const hUnauth = harness({
+        store: { 'Claude Code-credentials': claudePlanBlob('pro', null) },
+        responses: [fail(401)],
+        onRefresh: (store) => {
+          store['Claude Code-credentials'] = claudePlanBlob('max', 'default_claude_max_5x');
+        },
+      });
+      const sUnauth = await fetchUsage('claude', hUnauth.deps);
+      assert.equal(sUnauth?.status, 'unauthenticated');
+      assert.equal(sUnauth?.planName, 'Max 5x');
+    });
+  });
+
   describe('agy 만료 선판정', () => {
     const expired = { 'gemini/antigravity': agyBlob('2020-01-01T00:00:00Z') };
     const fresh = { 'gemini/antigravity': agyBlob('2999-01-01T00:00:00Z') };

@@ -125,6 +125,91 @@ describe('usage/normalize', () => {
     it('플랜 이름이 없으므로 null이다', () => {
       assert.equal(normalizeUsage('agy', load('agy'), FETCHED_AT).planName, null);
     });
+
+    it('묶음 둘을 groups에 싣는다', () => {
+      const reset = '2026-09-07T12:00:00Z';
+      const resetMs = Date.parse(reset);
+      const raw = {
+        groups: [
+          {
+            buckets: [
+              { bucketId: 'gemini-5h', remainingFraction: 0.9, resetTime: reset },
+              { bucketId: 'gemini-weekly', remainingFraction: 0.75, resetTime: reset },
+            ],
+          },
+          {
+            buckets: [
+              { bucketId: '3p-5h', remainingFraction: 1, resetTime: reset },
+              { bucketId: '3p-weekly', remainingFraction: 0.495, resetTime: reset },
+            ],
+          },
+        ],
+      };
+      const s = normalizeUsage('agy', raw, FETCHED_AT);
+      assert.equal(s.status, 'ok');
+      assert.deepEqual(s.windows, [
+        { id: 'session', usedPercent: 10, resetsAt: resetMs },
+        { id: 'weekly', usedPercent: 25, resetsAt: resetMs },
+      ]);
+      assert.deepEqual(s.groups, [
+        {
+          id: 'gemini',
+          windows: [
+            { id: 'session', usedPercent: 10, resetsAt: resetMs },
+            { id: 'weekly', usedPercent: 25, resetsAt: resetMs },
+          ],
+        },
+        {
+          id: '3p',
+          windows: [
+            { id: 'session', usedPercent: 0, resetsAt: resetMs },
+            { id: 'weekly', usedPercent: 50.5, resetsAt: resetMs },
+          ],
+        },
+      ]);
+    });
+
+    it('3p 버킷이 없으면 gemini 묶음만 groups에 싣는다', () => {
+      const raw = {
+        groups: [
+          {
+            buckets: [
+              { bucketId: 'gemini-5h', remainingFraction: 0.8, resetTime: null },
+            ],
+          },
+        ],
+      };
+      const s = normalizeUsage('agy', raw, FETCHED_AT);
+      assert.equal(s.status, 'ok');
+      assert.deepEqual(s.groups, [
+        { id: 'gemini', windows: [{ id: 'session', usedPercent: 20, resetsAt: null }] },
+      ]);
+    });
+
+    it('3p만 있어도 ok이고 windows는 빈 배열이다', () => {
+      const raw = {
+        groups: [
+          {
+            buckets: [
+              { bucketId: '3p-5h', remainingFraction: 0.6, resetTime: null },
+              { bucketId: '3p-weekly', remainingFraction: 0.5, resetTime: null },
+            ],
+          },
+        ],
+      };
+      const s = normalizeUsage('agy', raw, FETCHED_AT);
+      assert.equal(s.status, 'ok');
+      assert.deepEqual(s.windows, []);
+      assert.deepEqual(s.groups, [
+        {
+          id: '3p',
+          windows: [
+            { id: 'session', usedPercent: 40, resetsAt: null },
+            { id: 'weekly', usedPercent: 50, resetsAt: null },
+          ],
+        },
+      ]);
+    });
   });
 
   describe('공통', () => {
@@ -161,6 +246,11 @@ describe('usage/normalize', () => {
       const s = normalizeUsage('claude', raw, FETCHED_AT);
       assert.equal(s.status, 'ok');
       assert.deepEqual(s.windows.map((w) => w.id), ['session']);
+    });
+
+    it('claude와 codex는 groups를 채우지 않는다', () => {
+      assert.equal(normalizeUsage('claude', load('claude'), FETCHED_AT).groups, undefined);
+      assert.equal(normalizeUsage('codex', load('codex'), FETCHED_AT).groups, undefined);
     });
   });
 });

@@ -11,6 +11,8 @@ export type UsageStatus =
 
 export type UsageWindowId = 'session' | 'weekly';
 
+export type UsageGroupId = 'gemini' | '3p';
+
 export interface UsageWindow {
   id: UsageWindowId;
   /** 0~100, 소수 1자리 반올림. 잔량이 아니라 사용량이다. */
@@ -19,10 +21,17 @@ export interface UsageWindow {
   resetsAt: number | null;
 }
 
+export interface UsageGroup {
+  id: UsageGroupId;
+  windows: UsageWindow[];
+}
+
 export interface UsageSnapshot {
   cli: CliKind;
   planName: string | null;
   windows: UsageWindow[];
+  /** agy만 채운다. 창이 없는 묶음은 뺀다. */
+  groups?: { id: UsageGroupId; windows: UsageWindow[] }[];
   fetchedAt: number;
   status: UsageStatus;
 }

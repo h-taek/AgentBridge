@@ -4,7 +4,7 @@
 // 이 파일의 계약이다 — 폴링이 CLI 하나 때문에 멈추면 안 된다.
 
 import type { CliKind } from '../shared/cli';
-import type { UsageSnapshot, UsageWindow, UsageWindowId } from '../shared/usage';
+import type { UsageGroup, UsageSnapshot, UsageWindow, UsageWindowId } from '../shared/usage';
 
 type Obj = Record<string, unknown>;
 
@@ -78,9 +78,9 @@ function readCodex(raw: Obj): UsageWindow[] {
 }
 
 // agy — groups[].buckets[]에서 bucketId로 찾는다. 값이 잔여율이라 뒤집는다.
-// 3p-* 버킷(Claude·GPT 계열)은 이번 범위가 아니다.
-function readAgy(raw: Obj): UsageWindow[] {
-  if (!Array.isArray(raw.groups)) return [];
+// windows는 사이드바용 Gemini 묶음이고, groups에는 창이 있는 묶음(gemini·3p)만 담는다.
+function readAgy(raw: Obj): { windows: UsageWindow[]; groups: UsageGroup[] } {
+  if (!Array.isArray(raw.groups)) return { windows: [], groups: [] };
   const buckets = new Map<string, Obj>();
   for (const group of raw.groups) {
     if (!isObj(group) || !Array.isArray(group.buckets)) continue;
@@ -89,31 +89,44 @@ function readAgy(raw: Obj): UsageWindow[] {
       if (!buckets.has(bucket.bucketId)) buckets.set(bucket.bucketId, bucket);
     }
   }
-  const out: UsageWindow[] = [];
-  const put = (id: UsageWindowId, bucketId: string): void => {
-    const bucket = buckets.get(bucketId);
-    if (!bucket) return;
-    const remaining = finiteNum(bucket.remainingFraction);
-    if (remaining === undefined) return;
-    out.push({
-      id,
-      usedPercent: percent((1 - remaining) * 100),
-      resetsAt: isoMs(bucket.resetTime),
-    });
+  const readBuckets = (sessionId: string, weeklyId: string): UsageWindow[] => {
+    const out: UsageWindow[] = [];
+    const put = (id: UsageWindowId, bucketId: string): void => {
+      const bucket = buckets.get(bucketId);
+      if (!bucket) return;
+      const remaining = finiteNum(bucket.remainingFraction);
+      if (remaining === undefined) return;
+      out.push({
+        id,
+        usedPercent: percent((1 - remaining) * 100),
+        resetsAt: isoMs(bucket.resetTime),
+      });
+    };
+    put('session', sessionId);
+    put('weekly', weeklyId);
+    return out;
   };
-  put('session', 'gemini-5h');
-  put('weekly', 'gemini-weekly');
-  return out;
+  const gemini = readBuckets('gemini-5h', 'gemini-weekly');
+  const thirdParty = readBuckets('3p-5h', '3p-weekly');
+  const groups: UsageGroup[] = [];
+  if (gemini.length > 0) groups.push({ id: 'gemini', windows: gemini });
+  if (thirdParty.length > 0) groups.push({ id: '3p', windows: thirdParty });
+  return { windows: gemini, groups };
 }
 
-const READERS: Record<CliKind, (raw: Obj) => UsageWindow[]> = {
-  claude: readClaude,
-  codex: readCodex,
-  agy: readAgy,
-};
-
 export function normalizeUsage(cli: CliKind, raw: unknown, fetchedAt: number): UsageSnapshot {
-  const windows = isObj(raw) ? READERS[cli](raw) : [];
+  if (cli === 'agy') {
+    const { windows, groups } = isObj(raw) ? readAgy(raw) : { windows: [], groups: [] };
+    return {
+      cli,
+      planName: null,
+      windows,
+      groups,
+      fetchedAt,
+      status: groups.length > 0 ? 'ok' : 'unsupported',
+    };
+  }
+  const windows = isObj(raw) ? (cli === 'claude' ? readClaude(raw) : readCodex(raw)) : [];
   const planName =
     cli === 'codex' && isObj(raw) && typeof raw.plan_type === 'string' ? raw.plan_type : null;
   return {
