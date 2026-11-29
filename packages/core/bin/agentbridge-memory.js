@@ -24,7 +24,7 @@
 
 'use strict'
 
-// @agentbridge-helper-version 0.6.7
+// @agentbridge-helper-version 0.6.8
 // (단일 설치 버전 비교용 — 이 파일을 수정하면 반드시 버전을 올릴 것)
 
 const fs = require('fs')
@@ -356,7 +356,7 @@ function buildInstructions(storageRoot, blocks) {
     '',
     '    ' + run + ' <command>',
     '',
-    'When to run which is below. Arguments and procedures are in the `agentbridge` skill.',
+    'When to run which is below. Arguments and procedures are in the `agentbridge-cli` skill.',
     '',
     '',
     '## 1. Context — `context` and `memory`',
@@ -439,8 +439,8 @@ function buildInstructions(storageRoot, blocks) {
       'subagent. If the work needs another agent, say so in your report; the main',
       'session decides.',
       '',
-      'This is about AgentBridge sessions only. Your own built-in subagent tool is a',
-      'different thing — use it as you normally would.',
+      'This covers your own built-in subagent tool too — do not use it. If the work',
+      'needs more hands, say so in your report; the main session decides.',
       '',
       ''
     )
@@ -459,9 +459,9 @@ function buildInstructions(storageRoot, blocks) {
       'subagent tool.** For your own work otherwise, that tool stays open.',
       '',
       'This is what the user means by: "서브에이전트 띄워", run it in another harness, a second',
-      'opinion, run several in parallel, ask another model too. Open the `agentbridge` skill',
-      'before `agent start`, and again to review a report — a review is the report and the',
-      'actual changes side by side.',
+      'opinion, run several in parallel, ask another model too. Open the',
+      '`agentbridge-orchestration` skill before `agent start`, and again to review a report —',
+      'a review is the report and the actual changes side by side.',
       '',
       'A subagent does not tell you when it is done. If this turn\'s answer needs its result,',
       'run `agent check --wait` before you end the turn, and again while it is still working —',
@@ -478,8 +478,8 @@ function buildInstructions(storageRoot, blocks) {
     '## 3. Commands',
     '',
     'The sections above name the command for each case. The full list, with arguments, is',
-    'in the `agentbridge` skill. If a command fails, run `status` to see whether the wiring',
-    'is alive.',
+    'in the `agentbridge-cli` skill. If a command fails, run `status` to see whether the',
+    'wiring is alive.',
     '',
     '',
     '## 4. When you answer',

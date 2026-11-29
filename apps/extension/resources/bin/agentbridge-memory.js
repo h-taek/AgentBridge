@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// @agentbridge-helper-version 0.6.7
+// @agentbridge-helper-version 0.6.8
 "use strict";
 var __defProp = Object.defineProperty;
 var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
@@ -1873,7 +1873,7 @@ function buildInstructions(storageRoot, blocks) {
     "",
     "    " + run + " <command>",
     "",
-    "When to run which is below. Arguments and procedures are in the `agentbridge` skill.",
+    "When to run which is below. Arguments and procedures are in the `agentbridge-cli` skill.",
     "",
     "",
     "## 1. Context \u2014 `context` and `memory`",
@@ -1950,8 +1950,8 @@ function buildInstructions(storageRoot, blocks) {
       "subagent. If the work needs another agent, say so in your report; the main",
       "session decides.",
       "",
-      "This is about AgentBridge sessions only. Your own built-in subagent tool is a",
-      "different thing \u2014 use it as you normally would.",
+      "This covers your own built-in subagent tool too \u2014 do not use it. If the work",
+      "needs more hands, say so in your report; the main session decides.",
       "",
       ""
     );
@@ -1969,9 +1969,9 @@ function buildInstructions(storageRoot, blocks) {
       "subagent tool.** For your own work otherwise, that tool stays open.",
       "",
       'This is what the user means by: "\uC11C\uBE0C\uC5D0\uC774\uC804\uD2B8 \uB744\uC6CC", run it in another harness, a second',
-      "opinion, run several in parallel, ask another model too. Open the `agentbridge` skill",
-      "before `agent start`, and again to review a report \u2014 a review is the report and the",
-      "actual changes side by side.",
+      "opinion, run several in parallel, ask another model too. Open the",
+      "`agentbridge-orchestration` skill before `agent start`, and again to review a report \u2014",
+      "a review is the report and the actual changes side by side.",
       "",
       "A subagent does not tell you when it is done. If this turn's answer needs its result,",
       "run `agent check --wait` before you end the turn, and again while it is still working \u2014",
@@ -1985,8 +1985,8 @@ function buildInstructions(storageRoot, blocks) {
     "## 3. Commands",
     "",
     "The sections above name the command for each case. The full list, with arguments, is",
-    "in the `agentbridge` skill. If a command fails, run `status` to see whether the wiring",
-    "is alive.",
+    "in the `agentbridge-cli` skill. If a command fails, run `status` to see whether the",
+    "wiring is alive.",
     "",
     "",
     "## 4. When you answer",

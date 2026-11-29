@@ -157,11 +157,15 @@ describe('helper inject — 매칭 주입 (0.6.0 spec/03 §1)', () => {
     assert.doesNotMatch(ctx, /uninstall/);
   });
 
-  // 0.10.0 spec/02 §2 — 명령 전체 목록과 제안 회수 절차는 스킬로 옮겼다. 훅은 스킬을 가리킨다.
+  // 0.10.0 spec/02 §2, spec/04 §1, §6 — 명령 전체 목록과 제안 회수 절차는 스킬로 옮겼다. 훅은 스킬을 가리킨다.
   it('3. Commands는 전체 목록이 스킬에 있다고 가리키고, 옮긴 절은 싣지 않는다', () => {
     const ctx = ctxFor('x');
-    assert.match(ctx, /When to run which is below\. Arguments and procedures are in the `agentbridge` skill\./);
-    assert.match(ctx, /The full list, with arguments, is\nin the `agentbridge` skill\. If a command fails, run `status`/);
+    assert.match(ctx, /When to run which is below\. Arguments and procedures are in the `agentbridge-cli` skill\./);
+    assert.match(
+      ctx,
+      /The full list, with arguments, is\nin the `agentbridge-cli` skill\. If a command fails, run `status` to see whether the\nwiring is alive\./
+    );
+    assert.doesNotMatch(ctx, /`agentbridge` skill/);
     assert.doesNotMatch(ctx, /memory withdraw/);
     assert.doesNotMatch(ctx, /What you are looking at/);
     assert.doesNotMatch(ctx, /### 2-3/);
@@ -766,7 +770,11 @@ describe('helper inject — 서브 차례 (0.9.0 spec/03 §2)', () => {
   it('서브 차례는 서브 소절을 싣는다', () => {
     const ctx = ctxFor('sub-1');
     assert.match(ctx, /### 2-2\. You are a subagent/);
-    assert.match(ctx, /Your own built-in subagent tool is a\ndifferent thing — use it as you normally would\./);
+    assert.match(
+      ctx,
+      /This covers your own built-in subagent tool too — do not use it\. If the work\nneeds more hands, say so in your report; the main session decides\./
+    );
+    assert.doesNotMatch(ctx, /use it as you normally would/);
     assert.doesNotMatch(ctx, /Do not use your own built-in subagent tool/);
     assert.doesNotMatch(ctx, /### 2-2\. What they are/);
     assert.doesNotMatch(ctx, /### 2-3\. After a report/);
@@ -779,7 +787,11 @@ describe('helper inject — 서브 차례 (0.9.0 spec/03 §2)', () => {
     assert.doesNotMatch(ctx, /agent close/);
     assert.equal(ctx.split('agent start').length - 1, 1);
     // 3절은 메인과 같은 스킬 안내다.
-    assert.match(ctx, /The full list, with arguments, is\nin the `agentbridge` skill\./);
+    assert.match(
+      ctx,
+      /The full list, with arguments, is\nin the `agentbridge-cli` skill\. If a command fails, run `status` to see whether the\nwiring is alive\./
+    );
+    assert.doesNotMatch(ctx, /`agentbridge` skill/);
     // 나머지 절은 메인과 같다.
     assert.match(ctx, /## 1\. Context/);
     assert.match(ctx, /## 4\. When you answer/);
@@ -790,7 +802,11 @@ describe('helper inject — 서브 차례 (0.9.0 spec/03 §2)', () => {
     assert.match(ctx, /### 2-2\. What they are/);
     assert.match(ctx, /\*\*When the user asks for a subagent, use these, not your own built-in\nsubagent tool\.\*\* For your own work otherwise, that tool stays open\./);
     assert.doesNotMatch(ctx, /Do not use that tool/);
-    assert.match(ctx, /Open the `agentbridge` skill\nbefore `agent start`, and again to review a report/);
+    assert.match(
+      ctx,
+      /Open the\n`agentbridge-orchestration` skill before `agent start`, and again to review a report —/
+    );
+    assert.doesNotMatch(ctx, /`agentbridge` skill/);
     assert.match(ctx, /run `agent check --wait` before you end the turn/);
     assert.doesNotMatch(ctx, /You are a subagent/);
   });
