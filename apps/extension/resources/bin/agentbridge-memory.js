@@ -1428,12 +1428,13 @@ give it, how to review what comes back and when to close it are in the
 
     agent models [--harness claude,codex,agy]
                                   each harness's plan and remaining usage, and
-                                  its models with their model-table scores and
-                                  the efforts each takes
+                                  its models with their tier, model-table scores
+                                  and the efforts each takes
     agent models set <model id> [--coding N] [--reasoning N] [--agent N]
                 [--price <in>/<out>] [--note "..."]
-                                  write one model's scores or note into the
-                                  model table
+                [--tier frontier|smart|standard|light|off]
+                                  write one model's scores, note or tier into
+                                  the model table
     agent start --prompt "..." [--harness claude,codex,agy] [--isolate]
                 [--model <name> --effort <level>]
     agent list                    the subs you started, and their state
@@ -1448,6 +1449,17 @@ give it, how to review what comes back and when to close it are in the
     agent close <name>            end it and clean up what it left
     agent close --round           clean up the round: everything but the one
                                   you merged
+
+\`agent models set\` changes only the given fields; writing scores or a note sets
+that model's date to today, while writing only \`--tier\` changes no date (tiers
+have no date). It does not check \`<model id>\` against the list. Score and price
+values are finite numbers \`>= 0\` (zero is a value; not-a-number, negative and
+empty values are refused), \`--price\` needs both \`<in>/<out>\`, \`--note ""\`
+clears the note, and \`--tier\` takes only \`frontier\`, \`smart\`, \`standard\`,
+\`light\` or \`off\`. Unknown flags, extra arguments, a flag given twice, and a
+newline or control character in \`<model id>\` or \`--note\` are refused. A file
+with an unknown field (top-level or inside a record) is wrongly shaped and
+\`set\` refuses it.
 
 \`agent start\` returns the names it issued \u2014 that is what the other commands
 take. Default harness is claude; pass several to run the same prompt on each.

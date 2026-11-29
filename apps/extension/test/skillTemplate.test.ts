@@ -189,6 +189,27 @@ describe('agentbridge-cli 스킬 (0.10.0 spec/04 §1)', () => {
     assert.ok(subs.includes('how to review what comes back and when to close it are in the `agentbridge-orchestration` skill'));
   });
 
+  // spec §1·§2-3 — 명령 사용법은 agentbridge-cli에만 둔다.
+  it('cli — agent models set의 값·인자·파일 모양 규칙을 싣는다', () => {
+    const subs = flat(section(md, '## Subagents'));
+    const setRuleAt = subs.indexOf('`agent models set` changes only the given fields');
+    assert.ok(setRuleAt > subs.indexOf('agent models set <model id>'));
+    assert.ok(setRuleAt < subs.indexOf('`agent start` returns the names it issued'));
+    for (const rule of [
+      '[--tier frontier|smart|standard|light|off]',
+      "`agent models set` changes only the given fields; writing scores or a note sets that model's date to today, while writing only `--tier` changes no date",
+      'does not check `<model id>` against the list',
+      'Score and price values are finite numbers `>= 0` (zero is a value; not-a-number, negative and empty values are refused)',
+      '`--price` needs both `<in>/<out>`',
+      '`--note ""` clears the note',
+      '`--tier` takes only `frontier`, `smart`, `standard`, `light` or `off`',
+      'Unknown flags, extra arguments, a flag given twice, and a newline or control character in `<model id>` or `--note` are refused.',
+      'A file with an unknown field (top-level or inside a record) is wrongly shaped and `set` refuses it.',
+    ]) {
+      assert.ok(subs.includes(rule), `있어야 한다: ${rule}`);
+    }
+  });
+
   // spec §4 — CLI가 대기 중 제안 위의 update를 거절한다(과제 7이 CLI를 만든다).
   it('cli — 기록 절이 대기 중 제안 위의 memory update 거절을 알린다', () => {
     const rec = flat(section(md, '## Recording something'));
@@ -279,6 +300,18 @@ describe('agentbridge-orchestration 스킬 (0.10.0 spec/04)', () => {
   describe('orchestration — 소절마다 규칙이 빠지지 않는다', () => {
     it('§5-0·§2-2·§2-3 모델표 확인과 채우기', () => {
       const s = section(md, '## Check the model table first');
+      const refreshStart = s.indexOf('- If the table was last refreshed seven days ago or more');
+      assert.ok(refreshStart >= 0, '7일 갱신 항목이 없다');
+      const refreshEnd = s.indexOf('\n- Otherwise,', refreshStart);
+      assert.ok(refreshEnd > refreshStart);
+      const refreshBullet = flat(s.slice(refreshStart, refreshEnd));
+      assert.ok(!refreshBullet.includes('newest'), refreshBullet);
+      assert.ok(!text.includes('newest'));
+      has(
+        refreshBullet,
+        'the oldest date shown anywhere in `agent models`, beside the model rows and under `비고` at the bottom',
+        'a full refresh writes every model on the same day, so the oldest date is the last full refresh; a day on which only one new model was written does not count',
+      );
       has(
         s,
         'Do this before anything else, every time you open this skill.',
@@ -288,6 +321,13 @@ describe('agentbridge-orchestration 스킬 (0.10.0 spec/04)', () => {
         'write every model again',
         'fill only the models marked `표에 없음` that have no note',
         'leave its scores blank and go on',
+        // 등급 없음 모델은 모델마다 하나씩 질문 창(없으면 대화 글)으로 지수·가격을 실어 묻고 --tier로 적는다
+        'After filling scores, if any model reads `등급 없음`, ask the user its tier — one question per model',
+        "using your harness's question tool (a tool that shows choices), or in chat waiting for the reply when your harness has no such tool",
+        'The choices are the five tiers (`frontier`, `smart`, `standard`, `light`, `off`).',
+        "Put in each question that model's coding, reasoning and agent index and its input and output price per million tokens.",
+        "Write the user's answer with `agent models set <id> --tier <tier>`.",
+        'Never guess a tier yourself.',
         // 출처
         'https://llm-stats.com/leaderboards/llm-leaderboard',
         'read them as an order between models',
@@ -300,18 +340,12 @@ describe('agentbridge-orchestration 스킬 (0.10.0 spec/04)', () => {
         '`index_code` is coding, `index_reasoning` is reasoning, `index_agents` is agent',
         'Do not write a value that is `null`.',
         'drop the suffix and search again',
-        // 적는 법
-        'agent models set <model id> [--coding N] [--reasoning N] [--agent N]',
-        'never edit the file',
-        '`<model id>` is the name exactly as `agent models` shows it',
-        'Only the fields you pass change',
-        'Zero is a value.',
-        'If the source has only one of them, do not write a price',
-        '`--note ""` clears the note.',
-        // 거절하는 입력 셋
-        'An unknown flag, an extra argument and a flag given twice are refused',
-        'A newline or control character in the model id or the note is refused',
-        'A field the file does not define, at the top level or inside a record, makes the file wrongly shaped: reading it is an error and `set` refuses',
+        // 적는 법 — 무엇을 적고 언제 다시 찾는지만 남기고 명령 규칙은 agentbridge-cli를 가리킨다
+        'Write through `agent models set` — its flags and value rules are in the `agentbridge-cli` skill. Never edit the file.',
+        'For the model id, use the name exactly as `agent models` shows it',
+        'If the source does not have the model, write no scores — it stays `표에 없음` — and say so in the note.',
+        'If the source lacks a price or has only one of input and output, do not write a price; say so in the note.',
+        'A note is for what saves the next lookup, such as why a score or price is blank; once noted, do not look that model up again until the seven-day refresh.',
       );
       // 출처에서 사라진 모델에 관한 문장은 없다.
       for (const gone of [
@@ -345,18 +379,31 @@ describe('agentbridge-orchestration 스킬 (0.10.0 spec/04)', () => {
         'go by the order',
         'price decides',
         'the cases in the sub evaluation memory',
-        // 등급 하한과 한 등급 올림
-        'Tier floor: work that takes any judgment at all gets a middle-tier model or better.',
-        'can go to the bottom tier',
-        'go one tier up where a mistake is expensive: money, permissions, migrations, concurrency',
+        // off 금지
+        'never choose an `off` model in any case, and never offer it as a candidate in the role table or in a question to the user',
+        // 역할표 여덟 줄 전부
+        '| Implementation where the plan spells out all the code, single-file mechanical edit | `light` |',
+        '| Implementation of a prose plan, multi-file integration, research and exhaustive checks | `standard` |',
+        '| Implementation that takes design judgment | `smart` |',
+        '| Task review: mechanical diff | `light` |',
+        '| Task review: large or risky diff (money, permissions, migrations, concurrency, deletion, security) | `smart` |',
+        '| Re-review of only the fix diff | `standard` |',
+        '| Fix rounds 4–5 | one tier above the original implementer |',
+        '| Plan review before work starts, final whole review | `frontier` |',
+        // light 조건
+        '`light` is only for work where the plan spells out all the code to write — the cheapest models take 2–3x the turns on multi-step work and end up costing more.',
+        // frontier는 쓰기 전에 후보 지수·가격을 실어 묻는다
+        'Always ask the user before using `frontier` — even when the role table says `frontier` — whether to use `frontier` or `smart`',
+        'Include in the question each candidate model from both tiers with its coding, reasoning and agent index and its input and output price per million tokens.',
+        // effort 기본과 xhigh 금지
+        'always pass `--model` and `--effort` together when starting a sub',
+        'a model the table marks `(effort 없음)` takes `--model` only',
+        'Defaults are `medium` for implementation and research, `high` for reviews (task review, plan review, final whole review), and `low` for a re-review of only a fix diff; adjust from those defaults for the size of the work.',
+        'Never use `xhigh` or above as a default, and never use `xhigh` or above on `standard` or `light` work',
         // 제조사는 모델로
         'Do not infer the vendor from the harness name — agy runs Claude models.',
         // 메인이 검수하면 다른 제조사 구현자
         'Prefer a model from a vendor other than yours; failing that, a model other than yours.',
-        // 서브마다 모델과 effort
-        'Decide the model and the effort for each sub',
-        'A model the table marks `(effort 없음)` takes `--model` only.',
-        'Do not put high effort on large mechanical work.',
         'Do not pile the work onto one harness.',
         // 남은 사용량과 한도로 멈춘 서브의 재선택
         'Look at the remaining usage',
@@ -394,10 +441,11 @@ describe('agentbridge-orchestration 스킬 (0.10.0 spec/04)', () => {
         // git
         'An `--isolate` sub commits its work.',
         'A sub without `--isolate` runs no git commands.',
-        // 시험 목록 A/B
+        // 시험 목록 A/B — 단일 서브는 전체 시험까지 돌리고, 병렬 서브는 가벼운 목록 A만 돌린다
         'List A — the sub runs it.',
         'List B — you run it after merging.',
-        'With a single sub, leave List B empty.',
+        'With a single sub, leave List B empty — that sub runs the full suite itself.',
+        'When several subs edit code in parallel, each sub runs only its light List A (the fast tests its own change touches), and the full suite goes in List B so you run it once after merging all of them.',
         'under the machine lock',
         'A failure caused by the environment is reported, not worked around.',
         // 서브의 서브 금지
@@ -420,14 +468,16 @@ describe('agentbridge-orchestration 스킬 (0.10.0 spec/04)', () => {
         // 검토자 조건
         'a reviewer is never a lower tier than the implementer',
         'a model from another vendor, then another model from the same vendor, then a new session of the same model',
-        // 단계마다 검토 서브 하나 — 기계적 작업은 메인이 diff를 본다
-        'One review sub per stage.',
-        'Mechanical work gets none: read the diff yourself',
-        'For work that takes judgment, a large diff, a risk area (money, permissions, migrations, concurrency, external input) and the plan review before work starts, one review sub finds candidate findings; you check them and give the verdict.',
-        'In the plan review you wrote the plan, so you count as the implementer when choosing the reviewer, and the reviewer is top tier.',
-        // 마지막 전체 리뷰만 하니스마다 하나씩 셋
-        'Only the final whole review has three reviewers: one per harness (claude, codex, agy), each top tier.',
-        'When a harness cannot be used (a usage limit, for one), fill its place from the remaining harnesses with another model.',
+        // 단계마다 검토 서브 하나 — 기계적 작업도 light로 검토한다
+        'One review sub per stage. Do not skip mechanical work — review it on `light`.',
+        'In the plan review you wrote the plan, so you count as the implementer when choosing the reviewer.',
+        // 검토 단위는 병렬 묶음 — 모두 합치고 커밋한 뒤 합친 diff 하나로 한 번 한다
+        'The unit of review is the parallel batch.',
+        'When several implementation subs ran in parallel, put one review sub on the batch, not one per sub; when a single sub ran, put one on that sub.',
+        'Review a batch once on the single merged diff, after merging and committing all of the batch.',
+        // 마지막 전체 리뷰만 사용자가 쓰는 하니스마다 하나 — 못 쓰는 하니스만큼 줄이고 다른 하니스에서 채우지 않는다
+        'Only the final whole review can have multiple reviewers: one per harness the user uses',
+        'reduce the number of reviewers by that many — never fill its place from the remaining harnesses',
         // 독립
         "The reviewers of the final whole review do not see each other's results.",
         'Do not have them debate.',
@@ -441,7 +491,8 @@ describe('agentbridge-orchestration 스킬 (0.10.0 spec/04)', () => {
       );
     });
 
-    it('§5-5 계획 검토와 위험 영역에 검토자 셋을 두던 문장도, 확인 서브 문장도 없다', () => {
+    it('§5-2·§5-5·§5-6 옛 가격대·검토 문장과 확인 서브 문장이 없다', () => {
+      const low = text.toLowerCase();
       for (const gone of [
         'Use three reviewers in three places',
         'The plan review and the final whole review use the top tier.',
@@ -453,54 +504,83 @@ describe('agentbridge-orchestration 스킬 (0.10.0 spec/04)', () => {
         'With ten or fewer',
         'With more than ten',
         'to rebut',
+        // 가격대 규칙과 옛 검토·재실행 문구는 걷어냈다.
+        'Mechanical work gets none',
+        'read the diff yourself',
+        'Only the final whole review has three reviewers',
+        'fill its place from the remaining harnesses with another model',
+        'rerun List A in that worktree',
+        'only output from a run you just made counts as evidence',
+        'not merged until fixed',
+        'rounds 1–3 go to the original implementer',
       ]) {
         assert.ok(!text.includes(gone), `없어야 한다: ${gone}`);
       }
-      // 검토자 셋은 마지막 전체 리뷰에만 나온다 — 검토자 절에 한 번, 검수 절차 11단계에 한 번.
-      const reviewers = flat(section(md, '## Reviewers'));
-      assert.equal(reviewers.split('three').length - 1, 1);
-      assert.ok(reviewers.includes('Only the final whole review has three reviewers'));
-      const procedure = section(md, '## Review procedure');
-      assert.equal(flat(procedure).split('three').length - 1, 1);
-      const step11 = flat(procedure.slice(procedure.indexOf('\n11. '), procedure.indexOf('\n12. ')));
-      assert.ok(step11.includes('three'), step11);
+      for (const goneCi of [
+        'half of the highest',
+        'most expensive band',
+        'top tier',
+        'top-tier',
+        'middle-tier',
+        'bottom tier',
+      ]) {
+        assert.ok(!low.includes(goneCi), `없어야 한다: ${goneCi}`);
+      }
     });
 
     it('§5-6 검수 절차 — 열세 단계', () => {
       const s = section(md, '## Review procedure');
-      for (let n = 1; n <= 13; n++) assert.ok(s.includes(`\n${n}. `), `${n}단계가 없다`);
-      assert.ok(!s.includes('\n14. '));
-      // 단계가 번호 순서로 놓인다.
-      for (let n = 2; n <= 13; n++) {
-        assert.ok(s.indexOf(`\n${n}. `) > s.indexOf(`\n${n - 1}. `), `${n}단계의 순서가 틀리다`);
+      const expectedSteps = [
+        '1. Before handing off:',
+        '2. When a report arrives:',
+        '3. Merging:',
+        '4. Scope:',
+        '5. Against the spec:',
+        '6. Tests:',
+        '7. Quality:',
+        '8. In a risk area,',
+        '9. Verdict:',
+        '10. Fixes:',
+        '11. Final whole review:',
+        '12. Closing:',
+        '13. Ledger:',
+      ];
+      for (let i = 0; i < expectedSteps.length; i++) {
+        const at = s.indexOf(`\n${expectedSteps[i]}`);
+        assert.ok(at >= 0, `${expectedSteps[i]} 단계가 없다`);
+        if (i > 0) {
+          assert.ok(at > s.indexOf(`\n${expectedSteps[i - 1]}`), `${expectedSteps[i]} 순서가 틀리다`);
+        }
       }
+      assert.ok(!s.includes('\n14. '));
       has(
         s,
         'write down the base commit',
         'Never send the same model back with nothing changed.',
+        // 3단계: 합치고 커밋한 뒤 통합 시험·목록 B를 돌리고 묶음 검토
+        "merge the implementation sub's result with `agent merge` and commit it (for a parallel batch, merge all of the batch and commit)",
+        "After merging, run the integration tests and List B once, then run the batch review ('Reviewers') on that merged diff.",
         'A change to a file off the list is a finding in itself.',
         'implemented, partial or missing',
-        'only output from a run you just made counts as evidence',
+        // 6단계: 메인은 목록 A를 다시 돌리지 않고 구현자 보고의 시험 출력을 본다
+        "read the test output in the implementer's report as the evidence (do not rerun List A yourself — you run the full suite once after merging)",
         'the same pattern',
-        // 위험 영역은 검토 서브 하나에게 관점을 준다
+        // 8단계: 위험 영역은 검토 서브 하나에게 관점을 준다
         'In a risk area, give the review sub the viewpoint of an attacker and of someone causing an outage.',
-        'critical — not merged until fixed',
-        // 4~5회차는 한 등급 위 새 서브
-        'Rounds 4–5 are taken over by a new sub one tier up.',
-        'merge it with `agent merge`',
-        // 마지막 전체 리뷰는 하니스마다 하나씩 셋
-        "hand the three top-tier reviewers, one per harness ('Reviewers'), the ledger's deferred findings and verdicts",
+        // 9단계: 치명은 다음 묶음이나 마지막 리뷰로 넘어가지 않음
+        'critical — not moving on to the next batch or the final review until fixed',
+        // 10단계: 커밋한 합친 결과에서 새로 띄운 수정 서브(1~3회차 같은 등급, 4~5회차 한 등급 위)
+        'bundle the findings and send them to a new fix sub started from the committed merge result',
+        'Rounds 1–3 use the same tier as the original implementer; rounds 4–5 go one tier up.',
+        // 11단계: 사용자가 쓰는 하니스마다 하나인 검토자
+        "hand the reviewers — one per harness the user uses ('Reviewers') — the ledger's deferred findings and verdicts",
         're-review happens once',
-        // 끝난 서브는 그때마다 닫는다(12단계)
+        // 12단계: 끝난 서브는 그때마다 닫는다
         'close each sub as soon as its part is over, with `agent close <name>` — an implementation sub once its merged result is committed, a review sub once you have read its report and ruled, a stalled sub once you decide not to hand it more work.',
         'Do not save the closing for the end of the round.',
-        // 장부는 git이 추적하지 않는 자리
+        // 13단계: 장부는 git이 추적하지 않는 자리
         'Keep it where git does not track it',
       );
-      // 정리는 12단계, 장부는 13단계다.
-      const step12 = flat(s.slice(s.indexOf('\n12. '), s.indexOf('\n13. ')));
-      assert.ok(step12.startsWith(' 12. Closing:'), step12);
-      assert.ok(flat(s.slice(s.indexOf('\n13. '))).startsWith(' 13. Ledger:'));
     });
 
     it('§5-7 사람에게 올리기', () => {
@@ -556,9 +636,32 @@ describe('agentbridge-orchestration 스킬 (0.10.0 spec/04)', () => {
   });
 
   it('orchestration — 명령 사용법을 다시 싣지 않는다', () => {
-    // 명령 목록은 agentbridge-cli에만 있다.
-    assert.ok(!text.includes('agent list '));
-    assert.ok(!text.includes('Each line is the part after the run command.'));
+    // 명령 목록과 agent models set 인자·값 규칙은 agentbridge-cli에만 있다.
+    for (const cliOnly of [
+      'agent list ',
+      'Each line is the part after the run command.',
+      'agent models set <model id>',
+      '--coding',
+      '--reasoning',
+      '--agent',
+      '--price',
+      '<in>/<out>',
+      '--note ""',
+      'clears the note',
+      'Only the fields you pass change',
+      'changes only the given fields',
+      'finite number',
+      'zero is a value',
+      'Zero is a value',
+      'unknown flag',
+      'Unknown flags',
+      'flag given twice',
+      'control character',
+      'wrongly shaped',
+      'unknown field',
+    ]) {
+      assert.ok(!text.includes(cliOnly), `명령 사용법이 남아 있다: ${cliOnly}`);
+    }
   });
 });
 

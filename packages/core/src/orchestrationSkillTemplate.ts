@@ -45,20 +45,33 @@ the work yourself. A sub is a session started with \`agent start\`.
 Do this before anything else, every time you open this skill.
 
 Run \`agent models\`. Under each harness it lists the models, and beside each
-model what the model table holds for it: 코딩 (coding), 추론 (reasoning),
-에이전트 (agent), 가격 (price, input / output), and 확인, the date the record
-was last written. The model table is a file on this machine that you fill in
-yourself; it ships empty. A model with no scores reads \`표에 없음\` (not in
-the table), a single missing score reads \`없음\`, and notes are gathered at
-the bottom under \`비고\`, each with its own date.
+model its tier (\`frontier\`, \`smart\`, \`standard\`, \`light\`, \`off\`, or \`등급 없음\`
+when unset) and what the model table holds for it: 코딩 (coding), 추론
+(reasoning), 에이전트 (agent), 가격 (price, input / output), and 확인, the date
+the score record was last written. The model table is a file on this machine
+that you fill in yourself; it ships empty. A model with no scores reads
+\`표에 없음\` (not in the table), a single missing score reads \`없음\`, and notes
+are gathered at the bottom under \`비고\`, each with its own date. Tiers do not
+come from llm-stats — the user sets them — and a seven-day refresh leaves tiers
+untouched.
 
-- If the table was last refreshed seven days ago or more — the newest date
-  shown beside the models in \`agent models\` — fetch the page once and write
-  every model again; llm-stats keeps changing the indices of models it already
-  lists.
+- If the table was last refreshed seven days ago or more — the oldest date
+  shown anywhere in \`agent models\`, beside the model rows and under \`비고\` at
+  the bottom (a full refresh writes every model on the same day, so the oldest
+  date is the last full refresh; a day on which only one new model was written
+  does not count) — fetch the page once and write every model again; llm-stats
+  keeps changing the indices of models it already lists.
 - Otherwise, fill only the models marked \`표에 없음\` that have no note.
 - A model too new to be on llm-stats yet: leave its scores blank and go on.
   Say in its note that you did not find it, and why.
+- After filling scores, if any model reads \`등급 없음\`, ask the user its tier —
+  one question per model — using your harness's question tool (a tool that
+  shows choices), or in chat waiting for the reply when your harness has no
+  such tool. The choices are the five tiers (\`frontier\`, \`smart\`, \`standard\`,
+  \`light\`, \`off\`). Put in each question that model's coding, reasoning and
+  agent index and its input and output price per million tokens. Write the
+  user's answer with \`agent models set <id> --tier <tier>\`. Never guess a tier
+  yourself.
 
 ### The source
 
@@ -93,31 +106,19 @@ evidence there is, so read them as an order between models.
 
 ### Writing it down
 
-Write through the command; never edit the file.
+Write through \`agent models set\` — its flags and value rules are in the
+\`agentbridge-cli\` skill. Never edit the file.
 
-    agent models set <model id> [--coding N] [--reasoning N] [--agent N]
-                     [--price <in>/<out>] [--note "..."]
-
-- \`<model id>\` is the name exactly as \`agent models\` shows it, even where
-  llm-stats spells its \`model_id\` differently. The command does not check
-  the name against the list.
-- Only the fields you pass change; the rest stay as they are. The record's
-  date becomes today whichever field you write.
-- A score is a finite number, zero or above. Zero is a value. Anything else —
-  not a number, negative, empty — is refused.
-- \`--price\` needs both prices, \`<in>/<out>\`. If the source has only one of
-  them, do not write a price; say so in the note.
-- \`--note ""\` clears the note. A note is for what saves the next lookup,
-  such as why a score is blank.
-- An unknown flag, an extra argument and a flag given twice are refused, so
-  that a typo is not silently dropped and does not overwrite another field.
-- A newline or control character in the model id or the note is refused — it
-  would break one line of the output into several.
-- A field the file does not define, at the top level or inside a record,
-  makes the file wrongly shaped: reading it is an error and \`set\` refuses,
-  rather than rewrite the file and silently drop the field.
-- If the source does not have the model, write no scores. It stays
-  \`표에 없음\`.
+- For the model id, use the name exactly as \`agent models\` shows it, even
+  where llm-stats spells its \`model_id\` differently.
+- If the source does not have the model, write no scores — it stays
+  \`표에 없음\` — and say so in the note.
+- If the source lacks a price or has only one of input and output, do not
+  write a price; say so in the note.
+- A note is for what saves the next lookup, such as why a score or price is
+  blank; once noted, do not look that model up again until the seven-day
+  refresh.
+- Write a tier only from the user's answer ('Check the model table first').
 
 ## Roles
 
@@ -146,27 +147,54 @@ Then:
   the entry). A case about a model \`agent models\` no longer lists is not
   evidence. When a recorded case decided the choice, tell the user in one
   line which one.
-- Tier floor: work that takes any judgment at all gets a middle-tier model or
-  better. Mechanical repetition — plain code moves, implementing a plan that
-  already spells out the code, matching text — can go to the bottom tier.
-- Set the tier by the size of the work, then go one tier up where a mistake
-  is expensive: money, permissions, migrations, concurrency.
+- Each role has a default tier from the model table's tier column (\`frontier\`,
+  \`smart\`, \`standard\`, \`light\`, from highest to lowest; \`off\` means disabled).
+  Within that tier, pick the model and effort using the axes above and price.
+  An \`off\` model is blocked by the user: never choose an \`off\` model in any
+  case, and never offer it as a candidate in the role table or in a question to
+  the user.
+
+  | Role | Tier |
+  | --- | --- |
+  | Implementation where the plan spells out all the code, single-file mechanical edit | \`light\` |
+  | Implementation of a prose plan, multi-file integration, research and exhaustive checks | \`standard\` |
+  | Implementation that takes design judgment | \`smart\` |
+  | Task review: mechanical diff | \`light\` |
+  | Task review: large or risky diff (money, permissions, migrations, concurrency, deletion, security) | \`smart\` |
+  | Re-review of only the fix diff | \`standard\` |
+  | Fix rounds 4–5 | one tier above the original implementer |
+  | Plan review before work starts, final whole review | \`frontier\` |
+
+  \`light\` is only for work where the plan spells out all the code to write —
+  the cheapest models take 2–3x the turns on multi-step work and end up costing
+  more.
+- Always ask the user before using \`frontier\` — even when the role table says
+  \`frontier\` — whether to use \`frontier\` or \`smart\`, the same way as in 'Check
+  the model table first' (your harness's question tool, or chat when it has
+  none). Include in the question each candidate model from both tiers with its
+  coding, reasoning and agent index and its input and output price per million
+  tokens.
+- Effort: always pass \`--model\` and \`--effort\` together when starting a sub
+  (passing \`--model\` alone resets effort to that model's own default; a model
+  the table marks \`(effort 없음)\` takes \`--model\` only). Defaults are \`medium\`
+  for implementation and research, \`high\` for reviews (task review, plan
+  review, final whole review), and \`low\` for a re-review of only a fix diff;
+  adjust from those defaults for the size of the work. Never use \`xhigh\` or
+  above as a default, and never use \`xhigh\` or above on \`standard\` or \`light\`
+  work — it only adds time and tokens.
 - Do not infer the vendor from the harness name — agy runs Claude models. The
   model tells you the vendor.
 - Work you will review yourself: you are the reviewer, so choose the
   implementer by the reviewer rule in 'Reviewers', read from your side.
   Prefer a model from a vendor other than yours; failing that, a model other
   than yours.
-- Decide the model and the effort for each sub, and pass them as \`--model\`
-  and \`--effort\`. A model the table marks \`(effort 없음)\` takes \`--model\`
-  only. Do not put high effort on large mechanical work.
 - Do not pile the work onto one harness.
 - Look at the remaining usage in each harness's header in \`agent models\`.
   Do not choose a harness that does not have enough left to finish the work.
   When a sub stops on a usage limit (\`agent read <name> --screen\` shows
   it), do not wait for that harness's next reset — choose again from another
   harness.
-- When the user names the harness, the model or the effort, that is the
+- When the user names the harness, a non-\`off\` model or the effort, that is the
   choice.
 
 ## Splitting and running in parallel
@@ -240,7 +268,10 @@ and markers:
   parallel, and tests that would be repeated if every parallel sub ran them
   (the whole suite, for one). Take running times from earlier runs or CI
   records; where there are none, time it once yourself.
-- With a single sub, leave List B empty.
+- With a single sub, leave List B empty — that sub runs the full suite itself.
+- When several subs edit code in parallel, each sub runs only its light List A
+  (the fast tests its own change touches), and the full suite goes in List B so
+  you run it once after merging all of them.
 - A command on neither list that loads a model or runs the whole suite is
   treated as List B.
 - After merging, run List B once, under the machine lock — model tests one at
@@ -255,17 +286,23 @@ and markers:
   Among the harnesses you can use, choose in this order: a model from another
   vendor, then another model from the same vendor, then a new session of the
   same model.
-- One review sub per stage. Mechanical work gets none: read the diff yourself
-  — the implementer was chosen for that in 'Choosing a sub'. For work that
-  takes judgment, a large diff, a risk area (money, permissions, migrations,
-  concurrency, external input) and the plan review before work starts, one
-  review sub finds candidate findings; you check them and give the verdict.
-  In the plan review you wrote the plan, so you count as the implementer when
-  choosing the reviewer, and the reviewer is top tier.
-- Only the final whole review has three reviewers: one per harness (claude,
-  codex, agy), each top tier. It has no single implementer to go by — each
-  task had its own. When a harness cannot be used (a usage limit, for one),
-  fill its place from the remaining harnesses with another model.
+- One review sub per stage. Do not skip mechanical work — review it on \`light\`.
+  Work that takes judgment, a large diff, a risk area (money, permissions,
+  migrations, concurrency, external input) and the plan review before work
+  starts are reviewed at the tier in the 'Choosing a sub' role table. The
+  review sub finds candidate findings; you check them and give the verdict. In
+  the plan review you wrote the plan, so you count as the implementer when
+  choosing the reviewer.
+- The unit of review is the parallel batch. When several implementation subs
+  ran in parallel, put one review sub on the batch, not one per sub; when a
+  single sub ran, put one on that sub. Review a batch once on the single merged
+  diff, after merging and committing all of the batch.
+- Only the final whole review can have multiple reviewers: one per harness the
+  user uses (three if they use all three, one if they use one), at the tier in
+  the 'Choosing a sub' role table. It has no single implementer to go by — each
+  task had its own. When one of the user's harnesses cannot be used right now
+  (a usage limit, for one), reduce the number of reviewers by that many — never
+  fill its place from the remaining harnesses.
 - The reviewers of the final whole review do not see each other's results.
   Do not have them debate.
 - Combine the findings. Group only findings that are the same, and keep a
@@ -288,11 +325,15 @@ and markers:
    changing the plan. Never send the same model back with nothing changed.
    Guessing words in the report ("probably", "should") are written down as
    unverified claims.
-3. Scope: check that every changed file is on the owned-files list, that no
+3. Merging: merge the implementation sub's result with \`agent merge\` and
+   commit it (for a parallel batch, merge all of the batch and commit). After
+   merging, run the integration tests and List B once, then run the batch
+   review ('Reviewers') on that merged diff.
+4. Scope: check that every changed file is on the owned-files list, that no
    file of the handed-off scope is missing and none appeared unasked, and
    that there is no trace of a forbidden git command. A change to a file off
    the list is a finding in itself.
-4. Against the spec: pull the requirements out one line at a time — from the
+5. Against the spec: pull the requirements out one line at a time — from the
    spec's clauses, the plan's interfaces and tests, and the reasons for
    decisions in PROGRESS. For each, point to the diff lines that implement it
    and mark it implemented, partial or missing. Then the other way: look for
@@ -300,34 +341,35 @@ and markers:
    the spec is silent, the requirement is what a reasonable person would
    expect. An item the diff alone cannot settle is marked 'cannot verify',
    and you verify it yourself.
-5. Tests: rerun List A in that worktree — only output from a run you just
-   made counts as evidence. Look for new skips and xfails. In the diff of the
-   test files, check the reason for every line where an assertion changed: a
-   fixed expectation turned into 'not empty', an exact comparison into a
-   tolerance, a waiting assertion into an immediate one, and the like. Check
-   that every new behavior has a test that catches it, and what stands in for
-   each deleted test. Where the sub judged that something 'cannot be done' or
-   'brings no gain', reproduce the grounds.
-6. Quality: look for the same pattern as the one fixed, elsewhere in the
+6. Tests: read the test output in the implementer's report as the evidence (do
+   not rerun List A yourself — you run the full suite once after merging).
+   Look for new skips and xfails. In the diff of the test files, check the
+   reason for every line where an assertion changed: a fixed expectation
+   turned into 'not empty', an exact comparison into a tolerance, a waiting
+   assertion into an immediate one, and the like. Check that every new
+   behavior has a test that catches it, and what stands in for each deleted
+   test. Where the sub judged that something 'cannot be done' or 'brings no
+   gain', reproduce the grounds.
+7. Quality: look for the same pattern as the one fixed, elsewhere in the
    code. Ask for the line that grounds every claim of 'safe' or 'no effect'.
    Check that it is safe when run again, when it fails halfway, and when the
    file already exists. Check that names, error handling and the use of
    existing helpers match the code around them.
-7. In a risk area, give the review sub the viewpoint of an attacker and of
+8. In a risk area, give the review sub the viewpoint of an attacker and of
    someone causing an outage.
-8. Verdict: every finding gets its file:line grounds and a severity:
-   critical — not merged until fixed; important — this work cannot be
-   trusted; minor — ledger only. A defect the plan itself asked for is still
-   important. Set the severity again yourself, by the real effect on users.
-9. Fixes: rounds 1–3 go to the original implementer, findings as they are.
-   Rounds 4–5 are taken over by a new sub one tier up. In each round, look
-   again only at what was fixed. A fix report goes to re-review only when it
-   has the tests, the commands and the output. Findings left after round 5
-   are yours to rule on.
-10. Merging: once a task passes review, merge it with \`agent merge\`. After
-    merging, run the integration tests and List B once.
-11. Final whole review: hand the three top-tier reviewers, one per harness
-    ('Reviewers'), the ledger's deferred findings and verdicts along with the
+9. Verdict: every finding gets its file:line grounds and a severity:
+   critical — not moving on to the next batch or the final review until fixed;
+   important — this work cannot be trusted; minor — ledger only. A defect the
+   plan itself asked for is still important. Set the severity again yourself,
+   by the real effect on users.
+10. Fixes: bundle the findings and send them to a new fix sub started from the
+    committed merge result. Rounds 1–3 use the same tier as the original
+    implementer; rounds 4–5 go one tier up. In each round, look again only at
+    what was fixed. A fix report goes to re-review only when it has the tests,
+    the commands and the output. Findings left after round 5 are yours to rule
+    on.
+11. Final whole review: hand the reviewers — one per harness the user uses
+    ('Reviewers') — the ledger's deferred findings and verdicts along with the
     work. Bundle what they find into one fix sub; re-review happens once.
 12. Closing: close each sub as soon as its part is over, with
     \`agent close <name>\` — an implementation sub once its merged result is
