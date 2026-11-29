@@ -304,8 +304,8 @@ describe('modelTable — 파서·조합·렌더 (0.8.0 §1·§2)', () => {
       [
         '## claude',
         '',
-        `  ${'claude-opus-5-5'.padEnd(27)}표에 없음   effort low medium high xhigh max`,
-        `  ${'claude-haiku-4-5-20251001'.padEnd(27)}표에 없음   (effort 없음)`,
+        `  ${'claude-opus-5-5'.padEnd(27)}등급 없음  표에 없음   effort low medium high xhigh max`,
+        `  ${'claude-haiku-4-5-20251001'.padEnd(27)}등급 없음  표에 없음   (effort 없음)`,
         '',
         '## agy',
         '',
@@ -803,7 +803,7 @@ describe('modelLookup — 가짜 실행기와 호스트 처리기', () => {
     assert.match(out, /^## claude/m);
     assert.match(out, /^## codex/m);
     assert.match(out, /^## agy/m);
-    assert.match(out, /gemini-pro-orchestrator-g1-pro\s+표에 없음\s+\(effort 없음\)/);
+    assert.match(out, /gemini-pro-orchestrator-g1-pro\s+등급 없음\s+표에 없음\s+\(effort 없음\)/);
 
     await assert.rejects(
       () => handler({ id: '2', kind: HOST_AGENT_MODELS, at: 0, payload: { harnesses: ['nope'] } }),
@@ -840,7 +840,7 @@ describe('modelLookup — 가짜 실행기와 호스트 처리기', () => {
       const handler = createModelsHandler({ run, usage: maxPlan, scoresFile: () => scoresFile });
       const out = await handler(claudeOnly);
       assert.match(out, /^## claude — Max 20x\n {3}5시간 70% 남음\n/);
-      assert.match(out, /claude-opus-5-5 +코딩 47\.5 {3}추론 56\.9 {3}에이전트 없음 {3}가격 \$4 \/ \$20 {3}확인 11\/29/);
+      assert.match(out, /claude-opus-5-5 +등급 없음 +코딩 47\.5 {3}추론 56\.9 {3}에이전트 없음 {3}가격 \$4 \/ \$20 {3}확인 11\/29/);
       assert.match(out, /llm-stats\.com/);
     });
 
@@ -848,7 +848,7 @@ describe('modelLookup — 가짜 실행기와 호스트 처리기', () => {
       await fsp.writeFile(scoresFile, '{ 깨짐');
       const out = await createModelsHandler({ run, scoresFile: () => scoresFile })(claudeOnly);
       assert.match(out, /^모델표를 읽지 못했다 \(/m);
-      assert.match(out, /claude-opus-5-5 +표에 없음/);
+      assert.match(out, /claude-opus-5-5 +등급 없음 +표에 없음/);
     });
 
     it('usage가 동기 예외를 던져도 표는 나온다', async () => {
@@ -920,5 +920,47 @@ describe('modelLookup — 가짜 실행기와 호스트 처리기', () => {
       assert.ok(Date.now() - started < 2000);
       assert.match(out, /^## claude\n\n {2}claude-opus-5-5/);
     });
+  });
+
+  it('renderModelTable — 이름 바로 뒤에 등급, 없으면 등급 없음, 칸은 화면 폭으로 맞춘다', () => {
+    const text = renderModelTable(
+      [
+        {
+          harness: 'claude',
+          rows: [
+            { name: 'claude-opus-5-5', efforts: ['low'], aliases: [] },
+            { name: 'claude-fable-5-1', efforts: ['low'], aliases: [] },
+            { name: 'toString', efforts: ['low'], aliases: [] },
+          ],
+        },
+      ],
+      {
+        scores: { 'claude-opus-5-5': { coding: 47.5, checkedAt: '2026-11-29' } },
+        tiers: { 'claude-opus-5-5': 'smart' },
+      },
+    );
+    const lines = text.split('\n');
+    const opus = lines.find((l) => l.includes('claude-opus-5-5'))!;
+    const fable = lines.find((l) => l.includes('claude-fable-5-1'))!;
+    const proto = lines.find((l) => l.includes('toString'))!;
+    assert.match(opus, /^ {2}claude-opus-5-5 +smart {6}코딩 47\.5/);
+    assert.match(fable, /^ {2}claude-fable-5-1 +등급 없음 {2}표에 없음/);
+    assert.match(proto, /등급 없음/);
+    // '등급 없음'(폭 9)이 가장 넓다: 'smart'(5)는 폭 11까지 공백을 채워 점수 칸이 한 줄로 맞는다.
+    const col = (l: string, needle: string): number => {
+      let w = 0;
+      for (const ch of l.slice(0, l.indexOf(needle))) w += ch.codePointAt(0)! >= 0x1100 ? 2 : 1;
+      return w;
+    };
+    assert.equal(col(opus, '코딩'), col(fable, '표에 없음'));
+  });
+
+  it('renderModelTable — 파일을 읽지 못하면 등급도 모두 등급 없음이다', () => {
+    const text = renderModelTable(
+      [{ harness: 'claude', rows: [{ name: 'claude-opus-5-5', efforts: [], aliases: [] }] }],
+      { tiers: { 'claude-opus-5-5': 'frontier' }, scoresError: '깨짐' },
+    );
+    assert.match(text, /등급 없음/);
+    assert.doesNotMatch(text, /frontier/);
   });
 });

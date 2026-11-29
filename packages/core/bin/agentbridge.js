@@ -75,7 +75,7 @@ const COMMANDS = [
   ['memory withdraw <제안 식별자>', '대기 중인 제안을 거둔다'],
   ['status', '어디에 무엇이 깔려 있는지와 배선 자가 진단'],
   ['agent models [--harness]', '하니스별로 고를 수 있는 모델과 effort'],
-  ['agent models set <모델 id>', '모델표에 점수·비고를 적는다 (--coding --reasoning --agent --price 입력/출력 --note)'],
+  ['agent models set <모델 id>', '모델표에 점수·비고를 적는다 (--coding --reasoning --agent --price 입력/출력 --note --tier)'],
   ['agent start', '서브에이전트를 띄운다 (--prompt "..." [--harness claude,codex,agy] [--model] [--effort] [--isolate])'],
   ['agent list', '띄운 서브의 목록과 상태'],
   ['agent check', '끝난 서브가 있는지 본다 (--wait면 생길 때까지, --for <초>로 상한 조정)'],

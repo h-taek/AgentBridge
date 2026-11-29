@@ -5,7 +5,7 @@
 
 import type { CliKind } from './shared/cli';
 import type { UsageSnapshot, UsageWindow } from './shared/usage';
-import type { ModelScore, ModelScores } from './modelScores';
+import type { ModelScore, ModelScores, ModelTier } from './modelScores';
 
 // efforts가 빈 배열이면 effort 없음. aliases는 같은 모델을 가리키는 별칭(claude만 채운다).
 export type ModelRow = { name: string; efforts: string[]; aliases: string[] };
@@ -248,6 +248,7 @@ export function buildModelTable(
 export type ModelTableContext = {
   usage?: Partial<Record<CliKind, UsageSnapshot>>;
   scores?: ModelScores;
+  tiers?: Record<string, ModelTier>;
   scoresError?: string;
 };
 
@@ -282,6 +283,12 @@ function padDisplay(text: string, width: number): string {
 // 모델 id가 toString·constructor여도 상속 속성을 집지 않게 자기 키로만 찾는다.
 function ownScore(scores: ModelScores, id: string): ModelScore | undefined {
   return Object.prototype.hasOwnProperty.call(scores, id) ? scores[id] : undefined;
+}
+
+const NO_TIER_LABEL = '등급 없음';
+
+function ownTier(tiers: Record<string, ModelTier>, id: string): ModelTier | undefined {
+  return Object.prototype.hasOwnProperty.call(tiers, id) ? tiers[id] : undefined;
 }
 
 function hasAnyScore(s: ModelScore | undefined): s is ModelScore {
@@ -350,6 +357,7 @@ function headerLine(harness: CliKind, snap: UsageSnapshot | undefined): string {
 /** 모델 표를 spec/04 §3 형식의 텍스트로 그린다. */
 export function renderModelTable(tables: HarnessTable[], ctx: ModelTableContext = {}): string {
   const scores: ModelScores = ctx.scoresError ? {} : (ctx.scores ?? {});
+  const tiers: Record<string, ModelTier> = ctx.scoresError ? {} : (ctx.tiers ?? {});
   const noteIds: string[] = [];
 
   const blocks = tables.map((table) => {
@@ -367,11 +375,15 @@ export function renderModelTable(tables: HarnessTable[], ctx: ModelTableContext 
       }
       return hasAnyScore(score) ? scoreCell(score) : '표에 없음';
     });
+    const tierTexts = table.rows.map((r) => ownTier(tiers, r.name) ?? NO_TIER_LABEL);
+    const tierWidth = Math.max(...tierTexts.map(displayWidth)) + 2;
     const nameWidth = Math.max(...table.rows.map((r) => displayWidth(r.name))) + 2;
     const cellWidth = Math.max(...cells.map(displayWidth));
     table.rows.forEach((r, i) => {
       const effortText = r.efforts.length > 0 ? `effort ${r.efforts.join(' ')}` : '(effort 없음)';
-      lines.push(`  ${padDisplay(r.name, nameWidth)}${padDisplay(cells[i]!, cellWidth)}   ${effortText}`);
+      lines.push(
+        `  ${padDisplay(r.name, nameWidth)}${padDisplay(tierTexts[i]!, tierWidth)}${padDisplay(cells[i]!, cellWidth)}   ${effortText}`,
+      );
     });
     return lines.join('\n');
   });

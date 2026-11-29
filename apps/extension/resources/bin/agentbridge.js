@@ -6823,6 +6823,7 @@ var init_uninstall = __esm({
 var modelScores_exports = {};
 __export(modelScores_exports, {
   MODEL_SCORES_FILE: () => MODEL_SCORES_FILE,
+  MODEL_TIERS: () => MODEL_TIERS,
   modelScoresPath: () => modelScoresPath,
   parseModelScoreArgs: () => parseModelScoreArgs,
   readModelScores: () => readModelScores,
@@ -6830,6 +6831,9 @@ __export(modelScores_exports, {
 });
 function modelScoresPath(storageRoot) {
   return (0, import_path19.join)(storageRoot, MODEL_SCORES_FILE);
+}
+function isModelTier(v) {
+  return typeof v === "string" && MODEL_TIERS.includes(v);
 }
 function isPlainObject(v) {
   return typeof v === "object" && v !== null && !Array.isArray(v);
@@ -6843,75 +6847,73 @@ function isValidDateString(v) {
   const dt = new Date(Date.UTC(y, m - 1, d));
   return dt.getUTCFullYear() === y && dt.getUTCMonth() === m - 1 && dt.getUTCDate() === d;
 }
-function setOwnScore(target, id, score) {
+function setOwn(target, id, value) {
   Object.defineProperty(target, id, {
-    value: score,
+    value,
     enumerable: true,
     writable: true,
     configurable: true
   });
 }
 async function readModelScores(file) {
+  const fail2 = (error) => ({ scores: {}, tiers: {}, error });
   let raw;
   try {
     raw = await import_fs18.promises.readFile(file, "utf8");
   } catch (err) {
     if (err.code === "ENOENT") {
-      return { scores: {} };
+      return { scores: {}, tiers: {} };
     }
-    return { scores: {}, error: err instanceof Error ? err.message : String(err) };
+    return fail2(err instanceof Error ? err.message : String(err));
   }
   let parsed;
   try {
     parsed = JSON.parse(raw);
   } catch (err) {
-    return { scores: {}, error: err instanceof Error ? err.message : String(err) };
+    return fail2(err instanceof Error ? err.message : String(err));
   }
   if (!isPlainObject(parsed)) {
-    return { scores: {}, error: "\uCD5C\uC0C1\uC704\uAC00 \uAC1D\uCCB4\uAC00 \uC544\uB2C8\uB2E4" };
+    return fail2("\uCD5C\uC0C1\uC704\uAC00 \uAC1D\uCCB4\uAC00 \uC544\uB2C8\uB2E4");
   }
   for (const key of Object.keys(parsed)) {
-    if (key !== "models") {
-      return { scores: {}, error: `\uC54C \uC218 \uC5C6\uB294 \uCD5C\uC0C1\uC704 \uCE78: ${key}` };
+    if (key !== "models" && key !== "tiers") {
+      return fail2(`\uC54C \uC218 \uC5C6\uB294 \uCD5C\uC0C1\uC704 \uCE78: ${key}`);
     }
   }
   if (!isPlainObject(parsed.models)) {
-    return { scores: {}, error: "models\uAC00 \uAC1D\uCCB4\uAC00 \uC544\uB2C8\uB2E4" };
+    return fail2("models\uAC00 \uAC1D\uCCB4\uAC00 \uC544\uB2C8\uB2E4");
   }
   const scores = {};
   for (const [id, entry] of Object.entries(parsed.models)) {
     if (!id || CONTROL_CHAR_RE.test(id) || /\s/.test(id)) {
-      return { scores: {}, error: `\uBAA8\uB378 id\uAC00 \uC62C\uBC14\uB974\uC9C0 \uC54A\uB2E4: ${JSON.stringify(id)}` };
+      return fail2(`\uBAA8\uB378 id\uAC00 \uC62C\uBC14\uB974\uC9C0 \uC54A\uB2E4: ${JSON.stringify(id)}`);
     }
     if (!isPlainObject(entry)) {
-      return { scores: {}, error: `${id}: \uD56D\uBAA9\uC774 \uAC1D\uCCB4\uAC00 \uC544\uB2C8\uB2E4` };
+      return fail2(`${id}: \uD56D\uBAA9\uC774 \uAC1D\uCCB4\uAC00 \uC544\uB2C8\uB2E4`);
     }
     for (const key of Object.keys(entry)) {
       if (!ENTRY_KEYS.has(key)) {
-        return { scores: {}, error: `${id}: \uC54C \uC218 \uC5C6\uB294 \uCE78: ${key}` };
+        return fail2(`${id}: \uC54C \uC218 \uC5C6\uB294 \uCE78: ${key}`);
       }
     }
     for (const field of NUMERIC_FIELDS) {
       if (entry[field] !== void 0 && !isValidScoreNumber(entry[field])) {
-        return { scores: {}, error: `${id}.${field}: 0 \uC774\uC0C1\uC758 \uC720\uD55C\uD55C \uC22B\uC790\uAC00 \uC544\uB2C8\uB2E4` };
+        return fail2(`${id}.${field}: 0 \uC774\uC0C1\uC758 \uC720\uD55C\uD55C \uC22B\uC790\uAC00 \uC544\uB2C8\uB2E4`);
       }
     }
     if (entry.priceIn === void 0 !== (entry.priceOut === void 0)) {
-      return {
-        scores: {},
-        error: `${id}: priceIn\uACFC priceOut\uC740 \uB458 \uB2E4 \uC788\uAC70\uB098 \uB458 \uB2E4 \uC5C6\uC5B4\uC57C \uD55C\uB2E4`
-      };
+      return fail2(`${id}: priceIn\uACFC priceOut\uC740 \uB458 \uB2E4 \uC788\uAC70\uB098 \uB458 \uB2E4 \uC5C6\uC5B4\uC57C \uD55C\uB2E4`);
     }
     if (entry.note !== void 0) {
       if (typeof entry.note !== "string") {
-        return { scores: {}, error: `${id}.note: \uBB38\uC790\uC5F4\uC774 \uC544\uB2C8\uB2E4` };
+        return fail2(`${id}.note: \uBB38\uC790\uC5F4\uC774 \uC544\uB2C8\uB2E4`);
       }
       if (CONTROL_CHAR_RE.test(entry.note)) {
-        return { scores: {}, error: `${id}.note: \uC904\uBC14\uAFC8\uC774\uB098 \uC81C\uC5B4 \uBB38\uC790\uB97C \uB123\uC9C0 \uC54A\uB294\uB2E4` };
+        return fail2(`${id}.note: \uC904\uBC14\uAFC8\uC774\uB098 \uC81C\uC5B4 \uBB38\uC790\uB97C \uB123\uC9C0 \uC54A\uB294\uB2E4`);
       }
     }
     if (!isValidDateString(entry.checkedAt)) {
-      return { scores: {}, error: `${id}.checkedAt: YYYY-MM-DD \uD615\uC2DD\uC774 \uC544\uB2C8\uB2E4` };
+      return fail2(`${id}.checkedAt: YYYY-MM-DD \uD615\uC2DD\uC774 \uC544\uB2C8\uB2E4`);
     }
     const clean = { checkedAt: entry.checkedAt };
     if (entry.coding !== void 0) clean.coding = entry.coding;
@@ -6922,9 +6924,24 @@ async function readModelScores(file) {
       clean.priceOut = entry.priceOut;
     }
     if (entry.note !== void 0) clean.note = entry.note;
-    setOwnScore(scores, id, clean);
+    setOwn(scores, id, clean);
   }
-  return { scores };
+  const tiers = {};
+  if (parsed.tiers !== void 0) {
+    if (!isPlainObject(parsed.tiers)) {
+      return fail2("tiers\uAC00 \uAC1D\uCCB4\uAC00 \uC544\uB2C8\uB2E4");
+    }
+    for (const [id, tier] of Object.entries(parsed.tiers)) {
+      if (!id || CONTROL_CHAR_RE.test(id) || /\s/.test(id)) {
+        return fail2(`tiers\uC758 \uBAA8\uB378 id\uAC00 \uC62C\uBC14\uB974\uC9C0 \uC54A\uB2E4: ${JSON.stringify(id)}`);
+      }
+      if (!isModelTier(tier)) {
+        return fail2(`tiers.${id}: \uB4F1\uAE09\uC740 ${MODEL_TIERS.join("\xB7")} \uC911 \uD558\uB098\uB2E4`);
+      }
+      setOwn(tiers, id, tier);
+    }
+  }
+  return { scores, tiers };
 }
 function requireFlagValue(args, index, flag) {
   const v = args[index + 1];
@@ -7005,10 +7022,19 @@ function parseModelScoreArgs(args) {
         patch.note = note;
         break;
       }
+      case "--tier": {
+        const tier = requireFlagValue(args, i, tok);
+        i++;
+        if (!isModelTier(tier)) {
+          throw new Error(`--tier\uB294 ${MODEL_TIERS.join("\xB7")} \uC911 \uD558\uB098\uB2E4: ${tier}`);
+        }
+        patch.tier = tier;
+        break;
+      }
     }
   }
   if (Object.keys(patch).length === 0) {
-    throw new Error("\uC801\uC744 \uAC12\uC774 \uD558\uB098\uB3C4 \uC5C6\uB2E4 (--coding --reasoning --agent --price --note \uC911 \uD558\uB098 \uC774\uC0C1)");
+    throw new Error("\uC801\uC744 \uAC12\uC774 \uD558\uB098\uB3C4 \uC5C6\uB2E4 (--coding --reasoning --agent --price --note --tier \uC911 \uD558\uB098 \uC774\uC0C1)");
   }
   return { id, patch };
 }
@@ -7027,6 +7053,9 @@ async function setModelScore(storageRoot, id, patch, today) {
   if (patch.priceIn === void 0 !== (patch.priceOut === void 0)) {
     throw new Error("priceIn\uACFC priceOut\uC740 \uB458 \uB2E4 \uC8FC\uAC70\uB098 \uB458 \uB2E4 \uBE44\uC6B4\uB2E4");
   }
+  if (patch.tier !== void 0 && !isModelTier(patch.tier)) {
+    throw new Error(`tier\uB294 ${MODEL_TIERS.join("\xB7")} \uC911 \uD558\uB098\uB2E4`);
+  }
   if (patch.note !== void 0) {
     if (typeof patch.note !== "string") {
       throw new Error("note\uB294 \uBB38\uC790\uC5F4\uC774\uB2E4");
@@ -7037,37 +7066,42 @@ async function setModelScore(storageRoot, id, patch, today) {
   }
   return withFileLock(storageRoot, async () => {
     const file = modelScoresPath(storageRoot);
-    const { scores, error } = await readModelScores(file);
+    const { scores, tiers, error } = await readModelScores(file);
     if (error) {
       throw new Error(`\uBAA8\uB378\uD45C \uD30C\uC77C\uC744 \uC77D\uC9C0 \uBABB\uD574 \uC4F0\uC9C0 \uC54A\uB294\uB2E4: ${file} (${error})`);
     }
-    const prev = Object.prototype.hasOwnProperty.call(scores, id) ? scores[id] : { checkedAt: today };
-    const next = { ...prev, checkedAt: today };
-    if (patch.coding !== void 0) next.coding = patch.coding;
-    if (patch.reasoning !== void 0) next.reasoning = patch.reasoning;
-    if (patch.agent !== void 0) next.agent = patch.agent;
-    if (patch.priceIn !== void 0 && patch.priceOut !== void 0) {
-      next.priceIn = patch.priceIn;
-      next.priceOut = patch.priceOut;
+    const hasScoreFields = NUMERIC_FIELDS.some((f) => patch[f] !== void 0) || patch.note !== void 0;
+    if (patch.tier === void 0 || hasScoreFields) {
+      const prev = Object.prototype.hasOwnProperty.call(scores, id) ? scores[id] : { checkedAt: today };
+      const next = { ...prev, checkedAt: today };
+      if (patch.coding !== void 0) next.coding = patch.coding;
+      if (patch.reasoning !== void 0) next.reasoning = patch.reasoning;
+      if (patch.agent !== void 0) next.agent = patch.agent;
+      if (patch.priceIn !== void 0 && patch.priceOut !== void 0) {
+        next.priceIn = patch.priceIn;
+        next.priceOut = patch.priceOut;
+      }
+      if (patch.note !== void 0) {
+        if (patch.note === "") delete next.note;
+        else next.note = patch.note;
+      }
+      setOwn(scores, id, next);
     }
-    if (patch.note !== void 0) {
-      if (patch.note === "") delete next.note;
-      else next.note = patch.note;
-    }
-    setOwnScore(scores, id, next);
+    if (patch.tier !== void 0) setOwn(tiers, id, patch.tier);
     const tmp = `${file}.${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2, 8)}.tmp`;
     try {
-      await import_fs18.promises.writeFile(tmp, JSON.stringify({ models: scores }, null, 2) + "\n", "utf8");
+      await import_fs18.promises.writeFile(tmp, JSON.stringify(Object.keys(tiers).length > 0 ? { models: scores, tiers } : { models: scores }, null, 2) + "\n", "utf8");
       await import_fs18.promises.rename(tmp, file);
     } catch (err) {
       await import_fs18.promises.rm(tmp, { force: true }).catch(() => {
       });
       throw err;
     }
-    return `${id} \uAE30\uB85D (\uD655\uC778 ${today})`;
+    const scoreText = patch.tier === void 0 || hasScoreFields ? `${id} \uAE30\uB85D (\uD655\uC778 ${today})` : id;
+    return patch.tier === void 0 ? scoreText : `${scoreText} \uB4F1\uAE09 ${patch.tier}`;
   });
 }
-var import_fs18, import_path19, MODEL_SCORES_FILE, DATE_RE, NUMERIC_FIELDS, ENTRY_KEYS, KNOWN_FLAGS, CONTROL_CHAR_RE;
+var import_fs18, import_path19, MODEL_SCORES_FILE, MODEL_TIERS, DATE_RE, NUMERIC_FIELDS, ENTRY_KEYS, KNOWN_FLAGS, CONTROL_CHAR_RE;
 var init_modelScores = __esm({
   "packages/core/src/modelScores.ts"() {
     "use strict";
@@ -7075,6 +7109,7 @@ var init_modelScores = __esm({
     import_path19 = require("path");
     init_fileLock();
     MODEL_SCORES_FILE = "model-scores.json";
+    MODEL_TIERS = ["frontier", "smart", "standard", "light", "off"];
     DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
     NUMERIC_FIELDS = ["coding", "reasoning", "agent", "priceIn", "priceOut"];
     ENTRY_KEYS = /* @__PURE__ */ new Set([
@@ -7086,7 +7121,14 @@ var init_modelScores = __esm({
       "note",
       "checkedAt"
     ]);
-    KNOWN_FLAGS = /* @__PURE__ */ new Set(["--coding", "--reasoning", "--agent", "--price", "--note"]);
+    KNOWN_FLAGS = /* @__PURE__ */ new Set([
+      "--coding",
+      "--reasoning",
+      "--agent",
+      "--price",
+      "--note",
+      "--tier"
+    ]);
     CONTROL_CHAR_RE = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/;
   }
 });
@@ -7141,7 +7183,7 @@ var COMMANDS = [
   ["memory withdraw <\uC81C\uC548 \uC2DD\uBCC4\uC790>", "\uB300\uAE30 \uC911\uC778 \uC81C\uC548\uC744 \uAC70\uB454\uB2E4"],
   ["status", "\uC5B4\uB514\uC5D0 \uBB34\uC5C7\uC774 \uAE54\uB824 \uC788\uB294\uC9C0\uC640 \uBC30\uC120 \uC790\uAC00 \uC9C4\uB2E8"],
   ["agent models [--harness]", "\uD558\uB2C8\uC2A4\uBCC4\uB85C \uACE0\uB97C \uC218 \uC788\uB294 \uBAA8\uB378\uACFC effort"],
-  ["agent models set <\uBAA8\uB378 id>", "\uBAA8\uB378\uD45C\uC5D0 \uC810\uC218\xB7\uBE44\uACE0\uB97C \uC801\uB294\uB2E4 (--coding --reasoning --agent --price \uC785\uB825/\uCD9C\uB825 --note)"],
+  ["agent models set <\uBAA8\uB378 id>", "\uBAA8\uB378\uD45C\uC5D0 \uC810\uC218\xB7\uBE44\uACE0\uB97C \uC801\uB294\uB2E4 (--coding --reasoning --agent --price \uC785\uB825/\uCD9C\uB825 --note --tier)"],
   ["agent start", '\uC11C\uBE0C\uC5D0\uC774\uC804\uD2B8\uB97C \uB744\uC6B4\uB2E4 (--prompt "..." [--harness claude,codex,agy] [--model] [--effort] [--isolate])'],
   ["agent list", "\uB744\uC6B4 \uC11C\uBE0C\uC758 \uBAA9\uB85D\uACFC \uC0C1\uD0DC"],
   ["agent check", "\uB05D\uB09C \uC11C\uBE0C\uAC00 \uC788\uB294\uC9C0 \uBCF8\uB2E4 (--wait\uBA74 \uC0DD\uAE38 \uB54C\uAE4C\uC9C0, --for <\uCD08>\uB85C \uC0C1\uD55C \uC870\uC815)"],

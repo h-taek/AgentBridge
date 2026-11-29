@@ -770,13 +770,13 @@ describe('agent CLI — 골격과 신원 해소 (0.5.0 W1)', () => {
     assert.deepEqual(seenHarnesses, ['claude', 'codex', 'agy']);
     assert.match(
       r.stdout,
-      /## claude\n\n {2}claude-opus-5-5\s+표에 없음\s+effort low medium high\n {2}claude-haiku-4-5-20251001\s+표에 없음\s+\(effort 없음\)/,
+      /## claude\n\n {2}claude-opus-5-5\s+등급 없음\s+표에 없음\s+effort low medium high\n {2}claude-haiku-4-5-20251001\s+등급 없음\s+표에 없음\s+\(effort 없음\)/,
     );
     assert.doesNotMatch(r.stdout, /^ {2}opus\b/m);
-    assert.match(r.stdout, /## codex\n\n {2}gpt-6\.1-sol\s+표에 없음\s+effort low ultra/);
+    assert.match(r.stdout, /## codex\n\n {2}gpt-6\.1-sol\s+등급 없음\s+표에 없음\s+effort low ultra/);
     assert.match(
       r.stdout,
-      /## agy\n\n {2}gemini-4-hydrogen\s+표에 없음\s+effort low\n {2}gemini-pro-orchestrator-g1-pro\s+표에 없음\s+\(effort 없음\)/,
+      /## agy\n\n {2}gemini-4-hydrogen\s+등급 없음\s+표에 없음\s+effort low\n {2}gemini-pro-orchestrator-g1-pro\s+등급 없음\s+표에 없음\s+\(effort 없음\)/,
     );
     assert.match(r.stdout, /코딩·추론·에이전트·가격: llm-stats\.com \(https:\/\/llm-stats\.com\)/);
   });
@@ -807,7 +807,7 @@ describe('agent CLI — 골격과 신원 해소 (0.5.0 W1)', () => {
     });
     assert.equal(r.status, 0);
     assert.deepEqual(seenHarnesses, ['claude', 'agy']);
-    assert.match(r.stdout, /## claude\n\n {2}claude-opus-5-5\s+표에 없음\s+effort high/);
+    assert.match(r.stdout, /## claude\n\n {2}claude-opus-5-5\s+등급 없음\s+표에 없음\s+effort high/);
     assert.doesNotMatch(r.stdout, /## codex/);
     assert.match(r.stdout, /## agy\n\n {2}조회 실패 \(15초 시간 초과\)/);
   });
@@ -1199,6 +1199,35 @@ describe('agent CLI — 골격과 신원 해소 (0.5.0 W1)', () => {
     );
     assert.equal(conflictNoVal.status, 2);
     assert.match(conflictNoVal.stderr, /--screen은 --last와 함께 쓰지 않는다/);
+  });
+
+  it('agent models set — --tier만 적으면 등급만 쓰고 점수 항목은 만들지 않는다', async () => {
+    const scoresFile = modelScoresPath(root);
+    await fsp.rm(scoresFile, { force: true });
+    const env: NodeJS.ProcessEnv = {
+      ...process.env,
+      AGENTBRIDGE_WS_DIR: wsDir,
+      AGENTBRIDGE_WS_SESSION: HOST_SESSION,
+    };
+    try {
+      const r = spawnSync('node', [cliPath, 'agent', 'models', 'set', 'x', '--tier', 'off'], {
+        encoding: 'utf8',
+        env,
+      });
+      assert.equal(r.status, 0, r.stderr);
+      const res = await readModelScores(scoresFile);
+      assert.equal(res.error, undefined);
+      assert.deepEqual(res.tiers, { x: 'off' });
+      assert.deepEqual(res.scores, {});
+
+      const bad = spawnSync('node', [cliPath, 'agent', 'models', 'set', 'x', '--tier', 'best'], {
+        encoding: 'utf8',
+        env,
+      });
+      assert.equal(bad.status, 2);
+    } finally {
+      await fsp.rm(scoresFile, { force: true });
+    }
   });
 });
 

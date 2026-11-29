@@ -453,6 +453,7 @@ export function createModelsHandler(deps?: {
     return renderModelTable(tables, {
       usage,
       scores: scoreFile?.scores,
+      tiers: scoreFile?.tiers,
       scoresError: scoreFile?.error,
     });
   };

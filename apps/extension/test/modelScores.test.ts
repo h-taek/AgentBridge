@@ -217,7 +217,7 @@ describe('modelScores — 모델표 파일과 인자 파싱 (0.10.0 spec/04 §2)
     const file = modelScoresPath(tmp);
 
     const missing = await readModelScores(file);
-    assert.deepEqual(missing, { scores: {} });
+    assert.deepEqual(missing, { scores: {}, tiers: {} });
 
     const invalidShapes = [
       '{not json',
@@ -296,5 +296,67 @@ describe('modelScores — 모델표 파일과 인자 파싱 (0.10.0 spec/04 §2)
       () => setModelScore(tmp, 'ok-id', { note: 'line1\nline2' }, '2026-11-29'),
       /제어 문자/,
     );
+  });
+
+  // ── 등급 (0.10.0 spec/04 §2-1·§2-3) ─────────────────────────────────────
+
+  it('parseModelScoreArgs — --tier를 읽고, 다섯 밖과 두 번은 거절한다', () => {
+    assert.deepEqual(parseModelScoreArgs(['x', '--tier', 'smart']), { id: 'x', patch: { tier: 'smart' } });
+    for (const t of ['frontier', 'smart', 'standard', 'light', 'off']) {
+      assert.equal(parseModelScoreArgs(['x', '--tier', t]).patch.tier, t);
+    }
+    assert.throws(() => parseModelScoreArgs(['x', '--tier', 'best']));
+    assert.throws(() => parseModelScoreArgs(['x', '--tier', 'Smart']));
+    assert.throws(() => parseModelScoreArgs(['x', '--tier', '']));
+    assert.throws(() => parseModelScoreArgs(['x', '--tier']));
+    assert.throws(() => parseModelScoreArgs(['x', '--tier', 'smart', '--tier', 'light']));
+  });
+
+  it('setModelScore — 등급만 적으면 기존 점수 항목의 날짜를 그대로 둔다', async () => {
+    await setModelScore(tmp, 'x', { coding: 1 }, '2026-11-29');
+    const out = await setModelScore(tmp, 'x', { tier: 'smart' }, '2026-12-05');
+    assert.equal(out, 'x 등급 smart');
+    const raw = JSON.parse(await fsp.readFile(modelScoresPath(tmp), 'utf8'));
+    assert.deepEqual(raw, {
+      models: { x: { coding: 1, checkedAt: '2026-11-29' } },
+      tiers: { x: 'smart' },
+    });
+  });
+
+  it('setModelScore — 등급만 적으면 점수 항목을 만들지 않는다', async () => {
+    await setModelScore(tmp, 'y', { tier: 'off' }, '2026-11-29');
+    const raw = JSON.parse(await fsp.readFile(modelScoresPath(tmp), 'utf8'));
+    assert.deepEqual(raw, { models: {}, tiers: { y: 'off' } });
+    const res = await readModelScores(modelScoresPath(tmp));
+    assert.deepEqual(res, { scores: {}, tiers: { y: 'off' } });
+  });
+
+  it('setModelScore — 점수와 등급을 함께 주면 날짜는 그날이 되고, 점수만 적어도 등급은 남는다', async () => {
+    await setModelScore(tmp, 'x', { tier: 'light' }, '2026-11-29');
+    await setModelScore(tmp, 'x', { coding: 2, tier: 'standard' }, '2026-12-01');
+    await setModelScore(tmp, 'x', { reasoning: 3 }, '2026-12-02');
+    const res = await readModelScores(modelScoresPath(tmp));
+    assert.deepEqual(res.scores.x, { coding: 2, reasoning: 3, checkedAt: '2026-12-02' });
+    assert.deepEqual(res.tiers, { x: 'standard' });
+  });
+
+  it('readModelScores · setModelScore — tiers 모양이 다르면 오류로 보고 덮어쓰지 않는다', async () => {
+    const file = modelScoresPath(tmp);
+    const bad = [
+      '{"models":{},"tiers":[]}',
+      '{"models":{},"tiers":null}',
+      '{"models":{},"tiers":{"x":"best"}}',
+      '{"models":{},"tiers":{"x":1}}',
+      '{"models":{},"tiers":{"a b":"smart"}}',
+      '{"models":{},"tiers":{"a\\nb":"smart"}}',
+    ];
+    for (const content of bad) {
+      await fsp.writeFile(file, content, 'utf8');
+      const res = await readModelScores(file);
+      assert.ok(res.error, content);
+      assert.deepEqual(res.tiers, {});
+      await assert.rejects(setModelScore(tmp, 'z', { tier: 'smart' }, '2026-11-29'));
+      assert.equal(await fsp.readFile(file, 'utf8'), content);
+    }
   });
 });
