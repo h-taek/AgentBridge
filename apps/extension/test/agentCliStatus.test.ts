@@ -9,7 +9,10 @@ import {
   removeGlobalHooks,
   createSkillInstaller,
   skillFilePath,
+  SKILL_DIR_NAME,
+  LEGACY_SKILL_DIR_NAME,
   CLEANUP_SKILL_DIR_NAME,
+  ORCHESTRATION_SKILL_DIR_NAME,
 } from '@agentbridge/core';
 
 // status와 uninstall (0.5.0 3단계 W7, B-5).
@@ -91,6 +94,19 @@ describe('status·uninstall — 전역 설치 조회와 제거 (0.5.0 W7)', () =
     assert.match(after, /깔림 \d+\.\d+\.\d+/); // 스킬 버전 — 값이 아니라 읽히는지를 본다
   });
 
+  // 0.10.0 spec/04 §1 — status는 agentbridge-cli 스킬을 본다.
+  it('status — agentbridge-cli 스킬의 경로를 보인다', async () => {
+    await seedSkills();
+    const out = await readStatus(storageRoot, wsDir, { homeDir: home });
+    for (const root of [
+      join(home, '.claude', 'skills'),
+      join(home, '.agents', 'skills'),
+      join(home, '.gemini', 'config', 'skills'),
+    ]) {
+      assert.ok(out.includes(`${join(root, 'agentbridge-cli', 'SKILL.md')}  깔림 `), out);
+    }
+  });
+
   it('status — 설치된 CLI가 없으면 없다고 말한다', async () => {
     const out = await readStatus(storageRoot, wsDir, { homeDir: home });
     assert.match(out, /agentbridge\.js {2}없음/);
@@ -155,6 +171,105 @@ describe('status·uninstall — 전역 설치 조회와 제거 (0.5.0 W7)', () =
     await fsp.access(join(claudeDir, 'other.txt'));
     // 남의 파일이 없는 하니스는 폴더까지 사라진다.
     await assert.rejects(fsp.access(join(skillFilePath('codex', home, CLEANUP_SKILL_DIR_NAME), '..')));
+  });
+
+  // 0.10.0 spec/04 §1 — 새 세 이름을 걷고, 옛 이름은 우리 표지가 있을 때만 걷는다.
+  describe('스킬 셋과 옛 agentbridge 스킬 (0.10.0 spec/04 §1)', () => {
+    const AGENTS = ['claude', 'codex', 'agy'] as const;
+    const NEW_DIRS = [SKILL_DIR_NAME, ORCHESTRATION_SKILL_DIR_NAME, CLEANUP_SKILL_DIR_NAME];
+
+    // seedSkills()의 install이 옛 폴더를 걷으므로 옛 파일은 그 뒤에 둔다.
+    async function seedLegacy(agent: (typeof AGENTS)[number], body: string): Promise<string> {
+      const file = skillFilePath(agent, home, LEGACY_SKILL_DIR_NAME);
+      await fsp.mkdir(join(file, '..'), { recursive: true });
+      await fsp.writeFile(file, body, 'utf8');
+      return file;
+    }
+
+    it('uninstall이 새 셋과 표지 있는 옛 스킬을 걷어낸다', async () => {
+      await seedSkills();
+      const legacy: string[] = [];
+      for (const agent of AGENTS) {
+        legacy.push(await seedLegacy(agent, '# AgentBridge\n\n<!-- @agentbridge-skill-version 0.6.4 -->\n'));
+      }
+      for (const file of legacy) await fsp.access(file);
+      for (const agent of AGENTS) {
+        for (const dir of NEW_DIRS) await fsp.access(skillFilePath(agent, home, dir));
+      }
+
+      const out = await uninstallGlobal(home);
+
+      for (const agent of AGENTS) {
+        for (const dir of NEW_DIRS) {
+          const file = skillFilePath(agent, home, dir);
+          await assert.rejects(fsp.access(file), `${agent} ${dir}`);
+          await assert.rejects(fsp.access(join(file, '..')), '비게 된 폴더도 없다');
+        }
+      }
+      for (const file of legacy) {
+        await assert.rejects(fsp.access(file));
+        await assert.rejects(fsp.access(join(file, '..')), '비게 된 옛 폴더도 없다');
+        assert.ok(out.includes(`- ${file}`), '걷어낸 목록에 옛 경로가 있다');
+      }
+      assert.match(out, /전역에서 12개를 걷어냈다\./); // 하니스 셋 × (새 셋 + 옛 하나)
+    });
+
+    it('표지 없는 옛 agentbridge/SKILL.md는 바이트 그대로 남긴다', async () => {
+      await seedSkills();
+      const body = '---\nname: agentbridge\n---\n\n남이 만든 같은 이름의 스킬\n';
+      const file = await seedLegacy('claude', body);
+      const before = await fsp.readFile(file);
+
+      const out = await uninstallGlobal(home);
+
+      assert.ok((await fsp.readFile(file)).equals(before));
+      assert.ok(!out.includes(file), '걷어낸 목록에 없다');
+      // 우리 것은 걷혔다.
+      await assert.rejects(fsp.access(skillFilePath('claude', home)));
+    });
+
+    // 옛 폴더 걷기는 링크를 따라가지 않는다(설치와 같은 removeLegacySkill).
+    it('옛 폴더가 스킬 루트 밖을 가리키는 링크면 그 폴더의 파일을 지우지 않는다', async () => {
+      await seedSkills();
+      const outside = join(tmp, 'elsewhere');
+      await fsp.mkdir(outside, { recursive: true });
+      const body = '# AgentBridge\n\n<!-- @agentbridge-skill-version 0.6.4 -->\n';
+      await fsp.writeFile(join(outside, 'SKILL.md'), body, 'utf8');
+      const link = join(skillFilePath('claude', home, LEGACY_SKILL_DIR_NAME), '..');
+      await fsp.symlink(outside, link, 'dir');
+
+      const out = await uninstallGlobal(home);
+
+      assert.equal(await fsp.readFile(join(outside, 'SKILL.md'), 'utf8'), body);
+      assert.ok((await fsp.lstat(link)).isSymbolicLink(), '링크는 그대로다');
+      assert.ok(!out.includes(join(link, 'SKILL.md')), '걷어낸 목록에 없다');
+      // 우리 것은 걷혔다.
+      await assert.rejects(fsp.access(skillFilePath('claude', home)));
+    });
+
+    it('옛 SKILL.md가 링크면 링크도 가리키는 파일도 그대로 둔다', async () => {
+      await seedSkills();
+      const body = '# AgentBridge\n\n<!-- @agentbridge-skill-version 0.6.4 -->\n';
+      const target = join(tmp, 'elsewhere.md');
+      await fsp.writeFile(target, body, 'utf8');
+      const file = skillFilePath('codex', home, LEGACY_SKILL_DIR_NAME);
+      await fsp.mkdir(join(file, '..'), { recursive: true });
+      await fsp.symlink(target, file, 'file');
+
+      const out = await uninstallGlobal(home);
+
+      assert.ok((await fsp.lstat(file)).isSymbolicLink(), '링크는 그대로다');
+      assert.equal(await fsp.readFile(target, 'utf8'), body);
+      assert.ok(!out.includes(file), '걷어낸 목록에 없다');
+    });
+
+    it('옛 스킬만 남은 상태에서도 걷어낸다', async () => {
+      const file = await seedLegacy('agy', '<!-- @agentbridge-skill-version 0.6.4 -->\n');
+      const out = await uninstallGlobal(home);
+      assert.match(out, /걷어냈다/);
+      await assert.rejects(fsp.access(file));
+      assert.match(await uninstallGlobal(home), /걷어낼 것이 없다/);
+    });
   });
 
   it('uninstall — 두 번 불러도 같은 결과다', async () => {

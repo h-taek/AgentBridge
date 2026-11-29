@@ -4,8 +4,9 @@
 // 쌓인다. 정리 절차는 이 스킬 본문이 전부다 — 승인은 대화에서 받고 모델이 파일을 직접 고친다.
 // 승인 대기열을 거치지 않으므로 정리용 CLI 명령은 없고, 본문은 실행 줄도 싣지 않는다.
 //
-// `agentbridge` 스킬과 따로 둔다. 드물게 쓰는 긴 절차라 그 스킬을 열 때마다 함께 읽힐 이유가
-// 없다. 설치·갱신·제거는 `agentbridge` 스킬과 같은 자리, 같은 시점이다(skillInstaller).
+// `agentbridge-cli` 스킬과 따로 둔다. 드물게 쓰는 긴 절차라 그 스킬을 열 때마다 함께 읽힐 이유가
+// 없다. 설치·갱신·제거는 `agentbridge-cli` 스킬과 같은 자리, 같은 시점이다(skillInstaller).
+// 본문 첫 줄은 `agentbridge-cli` 스킬을 먼저 열라고 한다(0.10.0 spec/04 §1).
 //
 // 본문은 영어다(기존 스킬과 같은 규칙). 기억 폴더의 절대경로는 설치 위치(cliPath)에서 정해
 // 본문에 박는다 — cliPath는 <저장소 루트>/bin/agentbridge.js이고 기억 폴더는 <저장소 루트>/global이다.
@@ -29,6 +30,9 @@ description: >-
 ---
 
 # Cleaning up AgentBridge memory
+
+Open the \`agentbridge-cli\` skill before this one — command usage lives there,
+and this skill does not repeat it.
 
 ## What this does
 
@@ -180,9 +184,12 @@ to reach it belongs to that disposition.
   correction of a slip is not that.
 - **Merge** — two or more entries give the same instruction under the same
   conditions. When several match one question they crowd the three injection
-  slots and each says it a little differently. Entries titled
-  \`Sub evaluation — <harness> <model>\` merge only when both harness and model
-  match, and every dated case and its evidence is kept.
+  slots and each says it a little differently. Sub evaluations are kept as one
+  entry: merge the old per-model entries, titled
+  \`Sub evaluation — <harness> <model>\`, into the single user entry
+  \`Sub evaluation\` in \`workflows\`. Its body has one section per harness and
+  model, each a one-paragraph conclusion followed by its cases. Keep each
+  model's recent cases and fold older ones into that section's conclusion.
 - **Move** — the entry is in the wrong scope.
   - The same rule in three or more different project folders is this user's
     general rule. Generalize it into one user entry and delete the project
@@ -238,8 +245,10 @@ in the plan.
    - Merge: keep the file with the most content. Rewrite the Summary as the
      conclusion of the whole group. Make Index Entries the union of the group,
      so words that found a removed entry still find this one. Join the Details
-     so no grounds or case is lost. If any entry in the group was pinned, keep
-     \`- pinned\`. Write and check the kept file before removing the others.
+     so no grounds or case is lost — except in \`Sub evaluation\`, where older
+     cases are folded into the conclusion of their section. If any entry in
+     the group was pinned, keep \`- pinned\`. Write and check the kept file
+     before removing the others.
    - Move up while merging: if user knowledge already has the rule, merge into
      that file. Otherwise move the project entry with the most content to the
      user folder's \`docs/<category>/\` and generalize wording that was tied to

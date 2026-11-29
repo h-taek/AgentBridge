@@ -1527,11 +1527,12 @@ var init_hookInstaller = __esm({
 });
 
 // packages/core/src/skillTemplate.ts
-var SKILL_DIR_NAME;
+var SKILL_DIR_NAME, LEGACY_SKILL_DIR_NAME;
 var init_skillTemplate = __esm({
   "packages/core/src/skillTemplate.ts"() {
     "use strict";
-    SKILL_DIR_NAME = "agentbridge";
+    SKILL_DIR_NAME = "agentbridge-cli";
+    LEGACY_SKILL_DIR_NAME = "agentbridge";
   }
 });
 
@@ -1544,19 +1545,50 @@ var init_cleanupSkillTemplate = __esm({
   }
 });
 
+// packages/core/src/orchestrationSkillTemplate.ts
+var ORCHESTRATION_SKILL_DIR_NAME;
+var init_orchestrationSkillTemplate = __esm({
+  "packages/core/src/orchestrationSkillTemplate.ts"() {
+    "use strict";
+    ORCHESTRATION_SKILL_DIR_NAME = "agentbridge-orchestration";
+  }
+});
+
 // packages/core/src/skillInstaller.ts
-function skillFilePath(agent, homeDir, dirName = SKILL_DIR_NAME) {
-  return (0, import_path9.join)(homeDir ?? (0, import_os3.homedir)(), ...SKILL_ROOTS[agent], dirName, "SKILL.md");
+function skillsRootPath(agent, homeDir) {
+  return (0, import_path9.join)(homeDir ?? (0, import_os3.homedir)(), ...SKILL_ROOTS[agent]);
 }
-var import_os3, import_path9, SKILL_ROOTS;
+function skillFilePath(agent, homeDir, dirName = SKILL_DIR_NAME) {
+  return (0, import_path9.join)(skillsRootPath(agent, homeDir), dirName, "SKILL.md");
+}
+async function removeLegacySkill(skillsRoot) {
+  const dir = (0, import_path9.join)(skillsRoot, LEGACY_SKILL_DIR_NAME);
+  const file = (0, import_path9.join)(dir, "SKILL.md");
+  try {
+    if (!(await import_fs8.promises.lstat(dir)).isDirectory()) return null;
+    if (!(await import_fs8.promises.lstat(file)).isFile()) return null;
+    if (!(await import_fs8.promises.readFile(file, "utf8")).includes("@agentbridge-skill-version")) return null;
+    await import_fs8.promises.unlink(file);
+  } catch {
+    return null;
+  }
+  try {
+    await import_fs8.promises.rmdir(dir);
+  } catch {
+  }
+  return file;
+}
+var import_fs8, import_os3, import_path9, SKILL_ROOTS;
 var init_skillInstaller = __esm({
   "packages/core/src/skillInstaller.ts"() {
     "use strict";
+    import_fs8 = require("fs");
     import_os3 = require("os");
     import_path9 = require("path");
     init_interfaces();
     init_skillTemplate();
     init_cleanupSkillTemplate();
+    init_orchestrationSkillTemplate();
     SKILL_ROOTS = {
       claude: [".claude", "skills"],
       codex: [".agents", "skills"],
@@ -1574,7 +1606,7 @@ async function fileVersion(path2) {
   const name = path2.split("/").pop() ?? "";
   const re = VERSION_RES[name];
   try {
-    const raw = await import_fs8.promises.readFile(path2, "utf8");
+    const raw = await import_fs9.promises.readFile(path2, "utf8");
     return re ? re.exec(raw)?.[1] ?? "\uC54C \uC218 \uC5C6\uC74C" : "\uC788\uC74C";
   } catch {
     return null;
@@ -1582,7 +1614,7 @@ async function fileVersion(path2) {
 }
 async function exists(path2) {
   try {
-    await import_fs8.promises.access(path2);
+    await import_fs9.promises.access(path2);
     return true;
   } catch {
     return false;
@@ -1623,11 +1655,11 @@ async function readStatus(storageRoot, wsDir, opts = {}) {
   }
   return lines.join("\n");
 }
-var import_fs8, import_path10, AGENTS, VERSION_RES;
+var import_fs9, import_path10, AGENTS, VERSION_RES;
 var init_status = __esm({
   "packages/core/src/agentCli/status.ts"() {
     "use strict";
-    import_fs8 = require("fs");
+    import_fs9 = require("fs");
     import_path10 = require("path");
     init_hookInstaller();
     init_skillInstaller();
@@ -1685,7 +1717,7 @@ function parseTurnSignal(raw) {
 async function readTurnSignal(signalFilePath) {
   let raw;
   try {
-    raw = await import_fs9.promises.readFile(signalFilePath, "utf8");
+    raw = await import_fs10.promises.readFile(signalFilePath, "utf8");
   } catch {
     return null;
   }
@@ -1718,17 +1750,17 @@ function parseTurnStart(raw) {
 async function readTurnStart(startFilePath) {
   let raw;
   try {
-    raw = await import_fs9.promises.readFile(startFilePath, "utf8");
+    raw = await import_fs10.promises.readFile(startFilePath, "utf8");
   } catch {
     return null;
   }
   return parseTurnStart(raw);
 }
-var import_fs9, import_path11, TURN_SIGNAL_FILENAME, TURN_START_FILENAME;
+var import_fs10, import_path11, TURN_SIGNAL_FILENAME, TURN_START_FILENAME;
 var init_turnSignal = __esm({
   "packages/core/src/cliAdapter/turnSignal.ts"() {
     "use strict";
-    import_fs9 = require("fs");
+    import_fs10 = require("fs");
     import_path11 = require("path");
     init_interfaces();
     init_sessionFileWatcher();
@@ -1803,17 +1835,17 @@ async function readSessionActivityInputs(workspaceDir, sessionId, io = defaultIo
     lastOutputAt
   };
 }
-var import_fs10, import_path13, SILENCE_MS, defaultIo, startCache, signalCache, outputCache;
+var import_fs11, import_path13, SILENCE_MS, defaultIo, startCache, signalCache, outputCache;
 var init_sessionStatus = __esm({
   "packages/core/src/sessionStatus.ts"() {
     "use strict";
-    import_fs10 = require("fs");
+    import_fs11 = require("fs");
     import_path13 = require("path");
     init_turnSignal();
     init_replayPaths();
     SILENCE_MS = 6e4;
     defaultIo = {
-      stat: (path2) => import_fs10.promises.stat(path2),
+      stat: (path2) => import_fs11.promises.stat(path2),
       readTurnStart,
       readTurnSignal
     };
@@ -1830,7 +1862,7 @@ function resolveReportReadFile(workspaceDir, sessionId) {
 async function readReportReadAt(workspaceDir, sessionId) {
   let raw;
   try {
-    raw = await import_fs11.promises.readFile(resolveReportReadFile(workspaceDir, sessionId), "utf8");
+    raw = await import_fs12.promises.readFile(resolveReportReadFile(workspaceDir, sessionId), "utf8");
   } catch {
     return 0;
   }
@@ -1844,9 +1876,9 @@ async function readReportReadAt(workspaceDir, sessionId) {
 async function markReported(workspaceDir, sessionId, at = Date.now()) {
   const target = resolveReportReadFile(workspaceDir, sessionId);
   const tmp = `${target}.${process.pid}.${Date.now()}.tmp`;
-  await import_fs11.promises.mkdir((0, import_path14.join)(workspaceDir, "sessions", sessionId), { recursive: true });
-  await import_fs11.promises.writeFile(tmp, JSON.stringify({ at }), "utf8");
-  await import_fs11.promises.rename(tmp, target);
+  await import_fs12.promises.mkdir((0, import_path14.join)(workspaceDir, "sessions", sessionId), { recursive: true });
+  await import_fs12.promises.writeFile(tmp, JSON.stringify({ at }), "utf8");
+  await import_fs12.promises.rename(tmp, target);
 }
 async function isUnread(workspaceDir, sessionId) {
   const signal = await readTurnSignal(resolveTurnSignalFile(workspaceDir, sessionId));
@@ -1854,11 +1886,11 @@ async function isUnread(workspaceDir, sessionId) {
   const readAt = await readReportReadAt(workspaceDir, sessionId);
   return signal.at > readAt;
 }
-var import_fs11, import_path14, REPORT_READ_FILENAME;
+var import_fs12, import_path14, REPORT_READ_FILENAME;
 var init_reportState = __esm({
   "packages/core/src/agent/reportState.ts"() {
     "use strict";
-    import_fs11 = require("fs");
+    import_fs12 = require("fs");
     import_path14 = require("path");
     init_turnSignal();
     REPORT_READ_FILENAME = "report-read.json";
@@ -1877,7 +1909,7 @@ var init_gitWorktree = __esm({
 // packages/core/src/agent/cleanup.ts
 async function worktreeExists(treePath) {
   try {
-    const stat = await import_fs12.promises.stat(treePath);
+    const stat = await import_fs13.promises.stat(treePath);
     return stat.isDirectory();
   } catch {
     return false;
@@ -1886,11 +1918,11 @@ async function worktreeExists(treePath) {
 function resolveTreePath(workspaceDir, name) {
   return (0, import_path15.join)(workspaceDir, "trees", name);
 }
-var import_fs12, import_path15;
+var import_fs13, import_path15;
 var init_cleanup = __esm({
   "packages/core/src/agent/cleanup.ts"() {
     "use strict";
-    import_fs12 = require("fs");
+    import_fs13 = require("fs");
     import_path15 = require("path");
     init_gitWorktree();
   }
@@ -6354,7 +6386,7 @@ function ownerPath(sessionDir2) {
 }
 async function readOwnerUnlocked(sessionDir2) {
   try {
-    const raw = await import_fs13.promises.readFile(ownerPath(sessionDir2), "utf8");
+    const raw = await import_fs14.promises.readFile(ownerPath(sessionDir2), "utf8");
     const parsed = JSON.parse(raw);
     if (typeof parsed.pid !== "number" || parsed.app !== "desktop" && parsed.app !== "extension") {
       return null;
@@ -6367,11 +6399,11 @@ async function readOwnerUnlocked(sessionDir2) {
 async function readOwner(sessionDir2) {
   return readOwnerUnlocked(sessionDir2);
 }
-var import_fs13, import_path16;
+var import_fs14, import_path16;
 var init_sessionOwner = __esm({
   "packages/core/src/sessionOwner.ts"() {
     "use strict";
-    import_fs13 = require("fs");
+    import_fs14 = require("fs");
     import_path16 = require("path");
     init_fileLock();
     init_replayPaths();
@@ -6386,7 +6418,7 @@ function validSize(v) {
 }
 async function readReplaySize(sessionDir2) {
   try {
-    return JSON.parse(await import_fs14.promises.readFile(replaySizePath(sessionDir2), "utf8"));
+    return JSON.parse(await import_fs15.promises.readFile(replaySizePath(sessionDir2), "utf8"));
   } catch {
     return null;
   }
@@ -6394,7 +6426,7 @@ async function readReplaySize(sessionDir2) {
 async function renderScreen(sessionDir2) {
   let data;
   try {
-    data = await import_fs14.promises.readFile(replayLogPath(sessionDir2));
+    data = await import_fs15.promises.readFile(replayLogPath(sessionDir2));
   } catch {
     return null;
   }
@@ -6421,11 +6453,11 @@ async function renderScreen(sessionDir2) {
     term.dispose();
   }
 }
-var import_fs14, import_headless, import_addon_unicode11, DEFAULT_COLS, DEFAULT_ROWS;
+var import_fs15, import_headless, import_addon_unicode11, DEFAULT_COLS, DEFAULT_ROWS;
 var init_screenReplay = __esm({
   "packages/core/src/screenReplay.ts"() {
     "use strict";
-    import_fs14 = require("fs");
+    import_fs15 = require("fs");
     import_headless = __toESM(require_xterm_headless());
     import_addon_unicode11 = __toESM(require_addon_unicode11());
     init_replayPaths();
@@ -6456,7 +6488,7 @@ __export(agent_exports, {
 });
 async function readSessions(wsDir) {
   try {
-    const raw = await import_fs15.promises.readFile((0, import_path17.join)(wsDir, "workspace.json"), "utf8");
+    const raw = await import_fs16.promises.readFile((0, import_path17.join)(wsDir, "workspace.json"), "utf8");
     const parsed = JSON.parse(raw);
     return Array.isArray(parsed.sessions) ? parsed.sessions : [];
   } catch {
@@ -6464,7 +6496,7 @@ async function readSessions(wsDir) {
   }
 }
 async function readWorkspacePath(wsDir) {
-  const raw = await import_fs15.promises.readFile((0, import_path17.join)(wsDir, "workspace.json"), "utf8");
+  const raw = await import_fs16.promises.readFile((0, import_path17.join)(wsDir, "workspace.json"), "utf8");
   const parsed = JSON.parse(raw);
   if (!parsed.workspacePath) throw new Error("\uC774 \uD504\uB85C\uC81D\uD2B8\uC758 \uD3F4\uB354 \uACBD\uB85C\uB97C \uC54C \uC218 \uC5C6\uB2E4");
   return parsed.workspacePath;
@@ -6697,11 +6729,11 @@ function agentModels(sessionDir2, harnesses) {
     harnesses && harnesses.length > 0 ? { harnesses } : {}
   );
 }
-var import_fs15, import_path17, DEFAULT_WAIT_SEC, WAIT_POLL_MS, defaultSleep2, requestSeq;
+var import_fs16, import_path17, DEFAULT_WAIT_SEC, WAIT_POLL_MS, defaultSleep2, requestSeq;
 var init_agent = __esm({
   "packages/core/src/agentCli/agent.ts"() {
     "use strict";
-    import_fs15 = require("fs");
+    import_fs16 = require("fs");
     import_path17 = require("path");
     init_turnsStore();
     init_sessionStatus();
@@ -6729,16 +6761,18 @@ async function uninstallGlobal(homeDir) {
     for (const dirName of SKILL_DIRS) {
       const path2 = skillFilePath(agent, homeDir, dirName);
       try {
-        await import_fs16.promises.unlink(path2);
+        await import_fs17.promises.unlink(path2);
         removed.push(path2);
       } catch {
         continue;
       }
       try {
-        await import_fs16.promises.rmdir((0, import_path18.dirname)(path2));
+        await import_fs17.promises.rmdir((0, import_path18.dirname)(path2));
       } catch {
       }
     }
+    const legacy = await removeLegacySkill(skillsRootPath(agent, homeDir));
+    if (legacy) removed.push(legacy);
   }
   if (removed.length === 0) {
     return "\uAC77\uC5B4\uB0BC \uAC83\uC774 \uC5C6\uB2E4. \uC804\uC5ED\uC5D0 \uAE54\uB9B0 \uC6B0\uB9AC \uD56D\uBAA9\uC774 \uC5C6\uB2E4.";
@@ -6751,18 +6785,19 @@ async function uninstallGlobal(homeDir) {
     "\uC800\uC7A5\uC18C(\uB300\uD654 \uAE30\uB85D\uACFC \uC9C0\uC2DD)\uB294 \uADF8\uB300\uB85C \uB454\uB2E4."
   ].join("\n");
 }
-var import_fs16, import_path18, AGENTS2, SKILL_DIRS;
+var import_fs17, import_path18, AGENTS2, SKILL_DIRS;
 var init_uninstall = __esm({
   "packages/core/src/agentCli/uninstall.ts"() {
     "use strict";
-    import_fs16 = require("fs");
+    import_fs17 = require("fs");
     import_path18 = require("path");
     init_hookInstaller();
     init_skillInstaller();
     init_skillTemplate();
     init_cleanupSkillTemplate();
+    init_orchestrationSkillTemplate();
     AGENTS2 = ["claude", "codex", "agy"];
-    SKILL_DIRS = [SKILL_DIR_NAME, CLEANUP_SKILL_DIR_NAME];
+    SKILL_DIRS = [SKILL_DIR_NAME, ORCHESTRATION_SKILL_DIR_NAME, CLEANUP_SKILL_DIR_NAME];
   }
 });
 
@@ -6801,7 +6836,7 @@ function setOwnScore(target, id, score) {
 async function readModelScores(file) {
   let raw;
   try {
-    raw = await import_fs17.promises.readFile(file, "utf8");
+    raw = await import_fs18.promises.readFile(file, "utf8");
   } catch (err) {
     if (err.code === "ENOENT") {
       return { scores: {} };
@@ -7004,21 +7039,21 @@ async function setModelScore(storageRoot, id, patch, today) {
     setOwnScore(scores, id, next);
     const tmp = `${file}.${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2, 8)}.tmp`;
     try {
-      await import_fs17.promises.writeFile(tmp, JSON.stringify({ models: scores }, null, 2) + "\n", "utf8");
-      await import_fs17.promises.rename(tmp, file);
+      await import_fs18.promises.writeFile(tmp, JSON.stringify({ models: scores }, null, 2) + "\n", "utf8");
+      await import_fs18.promises.rename(tmp, file);
     } catch (err) {
-      await import_fs17.promises.rm(tmp, { force: true }).catch(() => {
+      await import_fs18.promises.rm(tmp, { force: true }).catch(() => {
       });
       throw err;
     }
     return `${id} \uAE30\uB85D (\uD655\uC778 ${today})`;
   });
 }
-var import_fs17, import_path19, MODEL_SCORES_FILE, DATE_RE, NUMERIC_FIELDS, ENTRY_KEYS, KNOWN_FLAGS, CONTROL_CHAR_RE;
+var import_fs18, import_path19, MODEL_SCORES_FILE, DATE_RE, NUMERIC_FIELDS, ENTRY_KEYS, KNOWN_FLAGS, CONTROL_CHAR_RE;
 var init_modelScores = __esm({
   "packages/core/src/modelScores.ts"() {
     "use strict";
-    import_fs17 = require("fs");
+    import_fs18 = require("fs");
     import_path19 = require("path");
     init_fileLock();
     MODEL_SCORES_FILE = "model-scores.json";

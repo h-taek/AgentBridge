@@ -89,6 +89,7 @@ export * from './hostRequestHandler';
 export * from './skillInstaller';
 export * from './skillTemplate';
 export * from './cleanupSkillTemplate';
+export * from './orchestrationSkillTemplate';
 
 // refine
 export * from './refineHeadless';

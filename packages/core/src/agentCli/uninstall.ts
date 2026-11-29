@@ -12,13 +12,15 @@ import { promises as fsp } from 'fs';
 import { dirname } from 'path';
 import type { CliKind } from '../shared/cli';
 import { removeGlobalHooks } from '../hookInstaller';
-import { skillFilePath } from '../skillInstaller';
+import { removeLegacySkill, skillFilePath, skillsRootPath } from '../skillInstaller';
 import { SKILL_DIR_NAME } from '../skillTemplate';
 import { CLEANUP_SKILL_DIR_NAME } from '../cleanupSkillTemplate';
+import { ORCHESTRATION_SKILL_DIR_NAME } from '../orchestrationSkillTemplate';
 
 const AGENTS: CliKind[] = ['claude', 'codex', 'agy'];
-// 깔리는 스킬 둘 — agentbridge 스킬과 장기 기억 정리 스킬.
-const SKILL_DIRS = [SKILL_DIR_NAME, CLEANUP_SKILL_DIR_NAME];
+// 깔리는 스킬 셋 — agentbridge-cli, 오케스트레이션, 장기 기억 정리. 옛 이름 `agentbridge`는
+// 여기 넣지 않는다 — 남도 쓸 수 있는 이름이라 표지를 보고 걷는 removeLegacySkill의 몫이다.
+const SKILL_DIRS = [SKILL_DIR_NAME, ORCHESTRATION_SKILL_DIR_NAME, CLEANUP_SKILL_DIR_NAME];
 
 export async function uninstallGlobal(homeDir?: string): Promise<string> {
   const removed: string[] = [];
@@ -41,6 +43,8 @@ export async function uninstallGlobal(homeDir?: string): Promise<string> {
         /* 비어 있지 않다 */
       }
     }
+    const legacy = await removeLegacySkill(skillsRootPath(agent, homeDir));
+    if (legacy) removed.push(legacy);
   }
 
   if (removed.length === 0) {
