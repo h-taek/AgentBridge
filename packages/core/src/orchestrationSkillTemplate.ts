@@ -389,8 +389,11 @@ and markers:
     and what it costs if wrong), fix rounds, deferred findings, and user
     decisions. After opening this skill or after your context was compacted,
     read that plan's ledger first, trust the ledger and \`git log\` over your
-    own memory, and never hand off finished work again. Delete it after
-    reporting the list of verdicts to the user.
+    own memory, and never hand off finished work again. The folder holds
+    ledgers only — the hook treats every \`.md\` file in it as a ledger, so keep
+    anything else (review transcripts and the like) out of it. Delete the
+    ledger only once the final whole review and its fixes are done and the
+    orchestration is over, after reporting the list of verdicts to the user.
 
 ## Escalating to the user
 

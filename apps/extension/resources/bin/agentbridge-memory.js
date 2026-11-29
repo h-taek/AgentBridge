@@ -1828,6 +1828,14 @@ function isSubSession(wsDir, sessionToken) {
     return false;
   }
 }
+function listLedgerPaths(wsDir) {
+  try {
+    const dir = path.join(wsDir, "orchestration");
+    return fs4.readdirSync(dir, { withFileTypes: true }).filter((e) => e.isFile() && e.name.endsWith(".md")).map((e) => path.join(dir, e.name)).sort();
+  } catch {
+    return [];
+  }
+}
 function slugCarriesTitle(slug, title) {
   const norm = (v) => String(v || "").toLowerCase().replace(/[^a-z0-9가-힣]/g, "");
   const withoutHash = String(slug || "").replace(/-[a-z0-9]{5,10}$/, "");
@@ -1991,6 +1999,18 @@ function buildInstructions(storageRoot, blocks) {
       "run `agent check --wait` before you end the turn, and again while it is still working \u2014",
       "once your turn ends, nobody reads the report until the user writes again. Otherwise the",
       "next turn's 2-1 says how many are unread.",
+      "",
+      ""
+    );
+  }
+  if (!b.isSub && b.ledgerPaths && b.ledgerPaths.length > 0) {
+    push("### 2-3. Orchestration ledger", "");
+    for (const p of b.ledgerPaths) push("An orchestration ledger is in this workspace: " + p + ".");
+    push(
+      "",
+      "If you are running that plan and the `agentbridge-orchestration` skill's",
+      "body is no longer in your context, open the skill again and read the",
+      "ledger before acting on what you remember.",
       "",
       ""
     );
@@ -2269,7 +2289,8 @@ async function main() {
             proposalBlock,
             subUnread: subs.unread,
             subStuck: subs.stuck,
-            isSub
+            isSub,
+            ledgerPaths: isSub ? [] : listLedgerPaths(wsDir)
           })
         )
       )

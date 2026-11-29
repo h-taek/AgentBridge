@@ -1,6 +1,6 @@
 import { strict as assert } from 'assert';
 import { execFileSync } from 'child_process';
-import { promises as fsp } from 'fs';
+import { promises as fsp, realpathSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
 import {
@@ -837,6 +837,109 @@ describe('helper inject — 서브 차례 (0.9.0 spec/03 §2)', () => {
   });
 });
 
+// 0.10.0 spec/04 §8 — 장부가 있으면 메인 차례 훅이 2-3으로 스킬과 장부를 다시 읽게 한다.
+describe('helper inject — 장부 신호 2-3 (0.10.0 spec/04 §8)', () => {
+  let tmp: string;
+  let bundlePath: string;
+  let userData: string;
+  let wsDir: string;
+  let n = 0;
+
+  before(async function () {
+    this.timeout(30000);
+    tmp = await fsp.mkdtemp(join(tmpdir(), 'ab-helper-ledger-'));
+    userData = join(tmp, 'userdata');
+    await fsp.mkdir(join(userData, 'bin'), { recursive: true });
+    bundlePath = join(userData, 'bin', 'agentbridge-memory.js');
+    const bundlerScript = join(process.cwd(), '..', '..', 'scripts', 'bundle-helper.mjs');
+    execFileSync('node', [bundlerScript, bundlePath], { encoding: 'utf8' });
+  });
+
+  after(async () => {
+    if (tmp) await fsp.rm(tmp, { recursive: true, force: true });
+  });
+
+  // 워크스페이스를 새로 만들고 장부 폴더 안을 채운다. 서브 판정용으로 main-1·sub-1을 둔다.
+  async function makeWs(files: Record<string, string | null>): Promise<string> {
+    const dir = join(userData, 'workspaces', `ws-${n++}`);
+    await fsp.mkdir(dir, { recursive: true });
+    await fsp.writeFile(
+      join(dir, 'workspace.json'),
+      JSON.stringify({
+        workspaceId: 'ws',
+        sessions: [{ sessionId: 'main-1' }, { sessionId: 'sub-1', parentSessionId: 'main-1', agentName: 'a' }],
+      }),
+      'utf8',
+    );
+    const entries = Object.entries(files);
+    if (entries.length > 0) await fsp.mkdir(join(dir, 'orchestration'), { recursive: true });
+    for (const [name, content] of entries) {
+      if (content === null) await fsp.mkdir(join(dir, 'orchestration', name), { recursive: true });
+      else await fsp.writeFile(join(dir, 'orchestration', name), content, 'utf8');
+    }
+    return dir;
+  }
+
+  function ctxFor(dir: string, session: string): string {
+    const out = execFileSync(
+      'node',
+      [bundlePath, 'inject', '--agent', 'claude', '--event', 'UserPromptSubmit'],
+      {
+        input: JSON.stringify({ prompt: 'hello' }),
+        encoding: 'utf8',
+        env: { ...process.env, AGENTBRIDGE_WS_DIR: dir, AGENTBRIDGE_WS_SESSION: session },
+      },
+    );
+    return JSON.parse(out).hookSpecificOutput.additionalContext as string;
+  }
+
+  const SECOND_PARAGRAPH =
+    'If you are running that plan and the `agentbridge-orchestration` skill\'s\n' +
+    'body is no longer in your context, open the skill again and read the\n' +
+    'ledger before acting on what you remember.';
+
+  it('메인 세션에 장부가 있으면 2-2 뒤·3절 앞에 2-3을 싣는다', async () => {
+    const dir = await makeWs({ 'plan-a.md': '# a' });
+    const real = realpathSync(dir);
+    const ctx = ctxFor(dir, 'main-1');
+    assert.ok(ctx.includes('### 2-3. Orchestration ledger\n\n'));
+    assert.ok(
+      ctx.includes(`An orchestration ledger is in this workspace: ${real}/orchestration/plan-a.md.\n`),
+    );
+    assert.ok(ctx.includes(SECOND_PARAGRAPH));
+    const at22 = ctx.indexOf('### 2-2.');
+    const at23 = ctx.indexOf('### 2-3.');
+    const at3 = ctx.indexOf('## 3. Commands');
+    assert.ok(at22 >= 0 && at22 < at23 && at23 < at3, '2-2 < 2-3 < 3 순서여야 한다');
+  });
+
+  it('장부가 둘이면 첫 문장 줄이 이름순으로 둘이고 둘째 단락은 한 번이다', async () => {
+    const dir = await makeWs({ 'b.md': '# b', 'a.md': '# a' });
+    const real = realpathSync(dir);
+    const ctx = ctxFor(dir, 'main-1');
+    const lineA = `An orchestration ledger is in this workspace: ${real}/orchestration/a.md.`;
+    const lineB = `An orchestration ledger is in this workspace: ${real}/orchestration/b.md.`;
+    assert.ok(ctx.includes(`${lineA}\n${lineB}\n`), '이름순 두 줄이 이어져야 한다');
+    assert.equal(ctx.split(SECOND_PARAGRAPH).length - 1, 1);
+    assert.equal(ctx.split('### 2-3. Orchestration ledger').length - 1, 1);
+  });
+
+  it('.md가 아닌 파일·하위 폴더만 있으면 2-3이 없다', async () => {
+    const dir = await makeWs({ 'notes.txt': 'x', 'dir.md': null });
+    assert.doesNotMatch(ctxFor(dir, 'main-1'), /### 2-3/);
+  });
+
+  it('장부 폴더가 없으면 2-3이 없다', async () => {
+    const dir = await makeWs({});
+    assert.doesNotMatch(ctxFor(dir, 'main-1'), /### 2-3/);
+  });
+
+  it('서브 세션에는 장부가 있어도 2-3이 없다', async () => {
+    const dir = await makeWs({ 'plan-a.md': '# a' });
+    assert.doesNotMatch(ctxFor(dir, 'sub-1'), /### 2-3/);
+  });
+});
+
 // 0.10.0 spec/02 §4 — 붙을 수 있는 블록이 한꺼번에 붙어도 가장 빡빡한 한도(codex 10,000바이트)
 // 아래 9,000바이트 안에 든다. 고정 기억·걸린 기억 셋·다섯 턴 블록·안 읽은 서브 보고를 한 주입에 겹친다.
 describe('helper inject — 가장 무거운 주입의 크기 (0.10.0 spec/02 §4)', () => {
@@ -879,6 +982,8 @@ describe('helper inject — 가장 무거운 주입의 크기 (0.10.0 spec/02 §
     await writeProfileDocs(getGlobalDir(userData), 'default', { docs });
 
     wsDir = join(userData, 'workspaces', 'ws-1');
+    await fsp.mkdir(join(wsDir, 'orchestration'), { recursive: true });
+    await fsp.writeFile(join(wsDir, 'orchestration', 'plan-a.md'), '# ledger', 'utf8');
     const children = ['sub-alpha-reviewer', 'sub-beta-implementer', 'sub-gamma-measurer'];
     await fsp.mkdir(wsDir, { recursive: true });
     await fsp.writeFile(
@@ -930,6 +1035,7 @@ describe('helper inject — 가장 무거운 주입의 크기 (0.10.0 spec/02 §
     assert.match(ctx, /3 pieces of long-term memory overlap/);
     assert.match(ctx, /last five turns/);
     assert.match(ctx, /3 finished and are unread/);
+    assert.match(ctx, /### 2-3\. Orchestration ledger/);
     const bytes = Buffer.byteLength(ctx, 'utf8');
     assert.ok(bytes < 9000, `주입이 너무 크다: ${bytes}`);
   });

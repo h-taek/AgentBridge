@@ -277,6 +277,21 @@ function isSubSession(wsDir, sessionToken) {
   }
 }
 
+// 워크스페이스의 오케스트레이션 장부 절대 경로 (0.10.0 spec/04 §8). `.md` 보통 파일만 이름순으로.
+// 폴더가 없거나 못 읽으면 빈 목록이다.
+function listLedgerPaths(wsDir) {
+  try {
+    const dir = path.join(wsDir, 'orchestration')
+    return fs
+      .readdirSync(dir, { withFileTypes: true })
+      .filter((e) => e.isFile() && e.name.endsWith('.md'))
+      .map((e) => path.join(dir, e.name))
+      .sort()
+  } catch {
+    return []
+  }
+}
+
 // 이번 턴 프롬프트에 걸린 장기 기억 (spec §1). 식별자와 제목만 싣는다.
 //
 // 제목을 덧붙이지 않는 자리가 있다. `memory add`로 들어온 항목은 슬러그가 제목을 slugify한
@@ -467,6 +482,20 @@ function buildInstructions(storageRoot, blocks) {
       'run `agent check --wait` before you end the turn, and again while it is still working —',
       'once your turn ends, nobody reads the report until the user writes again. Otherwise the',
       'next turn\'s 2-1 says how many are unread.',
+      '',
+      ''
+    )
+  }
+
+  // 장부가 있으면 2-3으로 스킬과 장부를 다시 읽게 한다 (0.10.0 spec/04 §8). 메인 차례만, 세션에 묶지 않는다.
+  if (!b.isSub && b.ledgerPaths && b.ledgerPaths.length > 0) {
+    push('### 2-3. Orchestration ledger', '')
+    for (const p of b.ledgerPaths) push('An orchestration ledger is in this workspace: ' + p + '.')
+    push(
+      '',
+      'If you are running that plan and the `agentbridge-orchestration` skill\'s',
+      'body is no longer in your context, open the skill again and read the',
+      'ledger before acting on what you remember.',
       '',
       ''
     )
@@ -799,7 +828,8 @@ async function main() {
             proposalBlock,
             subUnread: subs.unread,
             subStuck: subs.stuck,
-            isSub
+            isSub,
+            ledgerPaths: isSub ? [] : listLedgerPaths(wsDir)
           })
         )
       )

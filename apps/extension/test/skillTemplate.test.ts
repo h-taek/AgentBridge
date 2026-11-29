@@ -597,7 +597,9 @@ describe('agentbridge-orchestration 스킬 (0.10.0 spec/04)', () => {
         'The first line holds the plan file path and the base commit.',
         'Write each event as it happens: starting a sub (name, harness, model, effort, task), receiving a report (state, commit), merging (commit and full-suite test result), verdicts (what, why, and what it costs if wrong), fix rounds, deferred findings, and user decisions.',
         "After opening this skill or after your context was compacted, read that plan's ledger first, trust the ledger and `git log` over your own memory, and never hand off finished work again.",
-        'Delete it after reporting the list of verdicts to the user.',
+        // 폴더엔 장부만(훅이 그 폴더의 .md를 모두 장부로 본다), 삭제는 마지막 전체 리뷰와 수정까지 끝난 뒤
+        'The folder holds ledgers only — the hook treats every `.md` file in it as a ledger, so keep anything else (review transcripts and the like) out of it.',
+        'Delete the ledger only once the final whole review and its fixes are done and the orchestration is over, after reporting the list of verdicts to the user.',
       );
       for (const gone of [
         'Keep it where git does not track it',
