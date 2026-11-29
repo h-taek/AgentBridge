@@ -283,9 +283,10 @@ describe('agentbridge-orchestration 스킬 (0.10.0 spec/04)', () => {
         s,
         'Do this before anything else, every time you open this skill.',
         'Run `agent models`.',
-        // 비고 없는 '표에 없음'만 바로 채운다.
-        'A model marked `표에 없음` with no note: look it up and fill it now.',
-        'decide from the date and the note whether to look it up again',
+        // 7일 지난 표는 전체를 다시 받고, 아니면 비고 없는 '표에 없음'만 채운다.
+        'seven days ago or more',
+        'write every model again',
+        'fill only the models marked `표에 없음` that have no note',
         'leave its scores blank and go on',
         // 출처
         'https://llm-stats.com/leaderboards/llm-leaderboard',
@@ -313,7 +314,12 @@ describe('agentbridge-orchestration 스킬 (0.10.0 spec/04)', () => {
         'A field the file does not define, at the top level or inside a record, makes the file wrongly shaped: reading it is an error and `set` refuses',
       );
       // 출처에서 사라진 모델에 관한 문장은 없다.
-      for (const gone of ['disappeared', 'gone from the source', 'No command deletes scores']) {
+      for (const gone of [
+        'disappeared',
+        'gone from the source',
+        'No command deletes scores',
+        'decide from the date and the note',
+      ]) {
         assert.ok(!text.includes(gone), `없어야 한다: ${gone}`);
       }
       for (let n = 1; n <= 5; n++) assert.ok(s.includes(`\n${n}. `), `조회 ${n}단계가 없다`);

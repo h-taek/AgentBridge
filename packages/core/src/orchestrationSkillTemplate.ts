@@ -52,9 +52,11 @@ yourself; it ships empty. A model with no scores reads \`표에 없음\` (not in
 the table), a single missing score reads \`없음\`, and notes are gathered at
 the bottom under \`비고\`, each with its own date.
 
-- A model marked \`표에 없음\` with no note: look it up and fill it now.
-- A model that already has a record, a blank score or a note: decide from the
-  date and the note whether to look it up again.
+- If the table was last refreshed seven days ago or more — the newest date
+  shown beside the models in \`agent models\` — fetch the page once and write
+  every model again; llm-stats keeps changing the indices of models it already
+  lists.
+- Otherwise, fill only the models marked \`표에 없음\` that have no note.
 - A model too new to be on llm-stats yet: leave its scores blank and go on.
   Say in its note that you did not find it, and why.
 
