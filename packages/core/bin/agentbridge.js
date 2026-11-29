@@ -19,7 +19,7 @@
 
 'use strict'
 
-// @agentbridge-cli-version 0.6.2
+// @agentbridge-cli-version 0.6.3
 // (단일 설치 버전 비교용 — 이 파일을 수정하면 반드시 버전을 올릴 것)
 
 const fs = require('fs')
@@ -58,6 +58,7 @@ const {
   DEFAULT_WAIT_SEC
 } = require('../src/agentCli/agent')
 const { uninstallGlobal } = require('../src/agentCli/uninstall')
+const { parseModelScoreArgs, setModelScore } = require('../src/modelScores')
 
 const DEFAULT_TURNS = 3
 
@@ -74,6 +75,7 @@ const COMMANDS = [
   ['memory withdraw <제안 식별자>', '대기 중인 제안을 거둔다'],
   ['status', '어디에 무엇이 깔려 있는지와 배선 자가 진단'],
   ['agent models [--harness]', '하니스별로 고를 수 있는 모델과 effort'],
+  ['agent models set <모델 id>', '모델표에 점수·비고를 적는다 (--coding --reasoning --agent --price 입력/출력 --note)'],
   ['agent start', '서브에이전트를 띄운다 (--prompt "..." [--harness claude,codex,agy] [--model] [--effort] [--isolate])'],
   ['agent list', '띄운 서브의 목록과 상태'],
   ['agent check', '끝난 서브가 있는지 본다 (--wait면 생길 때까지, --for <초>로 상한 조정)'],
@@ -212,6 +214,14 @@ function sessionDir(wsDir) {
   return path.join(wsDir, 'sessions', token)
 }
 
+function localToday() {
+  const now = new Date()
+  const y = now.getFullYear()
+  const m = String(now.getMonth() + 1).padStart(2, '0')
+  const d = String(now.getDate()).padStart(2, '0')
+  return `${y}-${m}-${d}`
+}
+
 async function dispatch(cmd, args, wsDir, storageRoot) {
   switch (cmd) {
     case 'context':
@@ -295,6 +305,10 @@ async function dispatch(cmd, args, wsDir, storageRoot) {
       }
       switch (sub) {
         case 'models': {
+          if (rest[0] === 'set') {
+            const { id, patch } = parseModelScoreArgs(rest.slice(1))
+            return setModelScore(storageRoot, id, patch, localToday())
+          }
           const raw = strOption(rest, '--harness')
           const harnesses = raw
             ? raw.split(',').map((h) => h.trim()).filter(Boolean)

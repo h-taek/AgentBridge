@@ -1,6 +1,6 @@
 import { strict as assert } from 'assert';
 import { promisify } from 'util';
-import { execFile, execFileSync, spawnSync } from 'child_process';
+import { execFile, execFileSync, spawn, spawnSync } from 'child_process';
 import { promises as fsp } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
@@ -19,6 +19,9 @@ import {
   HOST_MEMORY_WRITE,
   HOST_AGENT_MODELS,
   HOST_AGENT_START,
+  modelScoresPath,
+  readModelScores,
+  withFileLock,
   type HostRequestHandlers,
 } from '@agentbridge/core';
 import { createModelsHandler } from '../src/core/modelLookup';
@@ -724,6 +727,169 @@ describe('agent CLI — 골격과 신원 해소 (0.5.0 W1)', () => {
     const r = spawnSync('node', [cliPath, 'agent', 'models', '--harness'], { encoding: 'utf8', env });
     assert.equal(r.status, 2);
     assert.match(r.stderr, /--harness에 값이 없다/);
+  });
+
+  // ── agent models set (0.10.0 spec/04 §2) ────────────────────────────────
+
+  it('agent models set — 점수와 가격을 model-scores.json에 적고 확인 문구를 낸다', async () => {
+    const scoresFile = modelScoresPath(root);
+    await fsp.rm(scoresFile, { force: true });
+    const env: NodeJS.ProcessEnv = {
+      ...process.env,
+      AGENTBRIDGE_WS_DIR: wsDir,
+      AGENTBRIDGE_WS_SESSION: HOST_SESSION,
+    };
+
+    try {
+      const r = spawnSync(
+        'node',
+        [cliPath, 'agent', 'models', 'set', 'gemini-4-neon', '--reasoning', '57', '--price', '3/15'],
+        { encoding: 'utf8', env },
+      );
+      assert.equal(r.status, 0, r.stderr);
+
+      const now = new Date();
+      const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+      assert.equal(r.stdout.trim(), `gemini-4-neon 기록 (확인 ${today})`);
+
+      const readRes = await readModelScores(scoresFile);
+      assert.equal(readRes.error, undefined);
+      assert.deepEqual(readRes.scores['gemini-4-neon'], {
+        reasoning: 57,
+        priceIn: 3,
+        priceOut: 15,
+        checkedAt: today,
+      });
+    } finally {
+      await fsp.rm(scoresFile, { force: true });
+    }
+  });
+
+  it('agent models set — 잘못된 인자는 exit 2와 파서 오류 문구로 거절한다', () => {
+    const env: NodeJS.ProcessEnv = {
+      ...process.env,
+      AGENTBRIDGE_WS_DIR: wsDir,
+      AGENTBRIDGE_WS_SESSION: HOST_SESSION,
+    };
+
+    const badNum = spawnSync(
+      'node',
+      [cliPath, 'agent', 'models', 'set', 'gemini-4-neon', '--coding', 'abc'],
+      { encoding: 'utf8', env },
+    );
+    assert.equal(badNum.status, 2);
+    assert.match(badNum.stderr, /--coding에는 0 이상의 숫자가 온다: abc/);
+    assert.doesNotMatch(badNum.stderr, /신원을 알 수 없다/);
+
+    const unknownFlag = spawnSync(
+      'node',
+      [cliPath, 'agent', 'models', 'set', 'gemini-4-neon', '--codng', '1'],
+      { encoding: 'utf8', env },
+    );
+    assert.equal(unknownFlag.status, 2);
+    assert.match(unknownFlag.stderr, /알 수 없는 옵션: --codng/);
+  });
+
+  it('agent models set — withFileLock을 쥔 동안 대기하다 풀리면 항목을 쓴다', async () => {
+    const scoresFile = modelScoresPath(root);
+    const initial = JSON.stringify(
+      { models: { existing: { coding: 1, checkedAt: '2026-11-28' } } },
+      null,
+      2,
+    );
+    await fsp.writeFile(scoresFile, initial, 'utf8');
+
+    const env: NodeJS.ProcessEnv = {
+      ...process.env,
+      AGENTBRIDGE_WS_DIR: wsDir,
+      AGENTBRIDGE_WS_SESSION: HOST_SESSION,
+    };
+
+    let done!: Promise<{ code: number | null; stdout: string; stderr: string }>;
+    try {
+      await withFileLock(root, async () => {
+        const child = spawn(
+          'node',
+          [cliPath, 'agent', 'models', 'set', 'locked-model', '--coding', '42'],
+          { env },
+        );
+        let stdout = '';
+        let stderr = '';
+        let closed = false;
+        child.stdout.on('data', (chunk) => {
+          stdout += String(chunk);
+        });
+        child.stderr.on('data', (chunk) => {
+          stderr += String(chunk);
+        });
+        done = new Promise((resolve, reject) => {
+          child.on('error', reject);
+          child.on('close', (code) => {
+            closed = true;
+            resolve({ code, stdout, stderr });
+          });
+        });
+
+        await new Promise((r) => setTimeout(r, 250));
+        assert.equal(closed, false, '잠금을 쥔 동안 CLI가 끝나지 않아야 한다');
+        assert.equal(
+          await fsp.readFile(scoresFile, 'utf8'),
+          initial,
+          '잠금을 쥔 동안 파일이 바뀌지 않아야 한다',
+        );
+      });
+
+      const res = await done;
+      assert.equal(res.code, 0, res.stderr);
+      assert.match(res.stdout, /locked-model 기록/);
+
+      const after = await readModelScores(scoresFile);
+      assert.equal(after.error, undefined);
+      assert.equal(after.scores['existing']?.coding, 1);
+      assert.equal(after.scores['locked-model']?.coding, 42);
+    } finally {
+      await fsp.rm(scoresFile, { force: true });
+    }
+  });
+
+  it('agent models set — 두 프로세스 동시 쓰기에서 서로 다른 id와 같은 id 다른 칸이 모두 남는다', async () => {
+    const scoresFile = modelScoresPath(root);
+    await fsp.rm(scoresFile, { force: true });
+    const env: NodeJS.ProcessEnv = {
+      ...process.env,
+      AGENTBRIDGE_WS_DIR: wsDir,
+      AGENTBRIDGE_WS_SESSION: HOST_SESSION,
+    };
+    const execAsync = promisify(execFile);
+
+    try {
+      // 서로 다른 id 동시 쓰기
+      await Promise.all([
+        execAsync('node', [cliPath, 'agent', 'models', 'set', 'model-a', '--coding', '40'], { env }),
+        execAsync('node', [cliPath, 'agent', 'models', 'set', 'model-b', '--reasoning', '50'], { env }),
+      ]);
+      const diffIds = await readModelScores(scoresFile);
+      assert.equal(diffIds.error, undefined);
+      assert.equal(diffIds.scores['model-a']?.coding, 40);
+      assert.equal(diffIds.scores['model-b']?.reasoning, 50);
+
+      // 같은 id 다른 칸 동시 쓰기
+      await Promise.all([
+        execAsync('node', [cliPath, 'agent', 'models', 'set', 'model-shared', '--coding', '45.5'], { env }),
+        execAsync(
+          'node',
+          [cliPath, 'agent', 'models', 'set', 'model-shared', '--agent', '38.2', '--note', '동시 메모'],
+          { env },
+        ),
+      ]);
+      const sameId = await readModelScores(scoresFile);
+      assert.equal(sameId.error, undefined);
+      assert.equal(sameId.scores['model-shared']?.coding, 45.5);
+      assert.equal(sameId.scores['model-shared']?.agent, 38.2);
+      assert.equal(sameId.scores['model-shared']?.note, '동시 메모');
+    } finally {
+      await fsp.rm(scoresFile, { force: true });
+    }
   });
 
   // ── agent start --model · --effort (0.8.0 spec/06 §3-1) ─────────────────
