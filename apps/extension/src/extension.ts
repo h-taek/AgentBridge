@@ -11,6 +11,8 @@ import {
   startHostRequestHandler,
   HOST_PING,
   HOST_MEMORY_WRITE,
+  HOST_AGENT_MODELS,
+  modelScoresPath,
   applyMemoryWrite,
   parseMemoryWriteRequest,
   getStorageRoot,
@@ -38,6 +40,7 @@ import { MemoryPanelProvider } from './views/memoryPanel';
 import { ProfileSection } from './views/profilePanel';
 import { SessionsViewProvider } from './views/sessionsView';
 import { createUsageStore } from './core/usage/usageStore';
+import { createModelsHandler } from './core/modelLookup';
 import { fetchUsage, systemFetch } from './core/usage/fetchUsage';
 import { systemCredentialIO } from './core/usage/credentials';
 import { createTokenRefresher, systemRefreshRunner } from './core/usage/refreshToken';
@@ -376,6 +379,13 @@ export function activate(context: vscode.ExtensionContext) {
       },
       // PTY를 만지는 넷 (0.5.0 W3). 본체는 subagents.ts에 있다.
       ...subagentHostHandlers,
+      // 모델 목록에 사이드바 사용량과 모델표 파일을 함께 싣는다. 스냅샷이 이미 있으면 조회를
+      // 기다리지 않는다 — 조회가 토큰 갱신(하니스를 한 번 띄움)까지 가면 그만큼 멈춘다.
+      [HOST_AGENT_MODELS]: createModelsHandler({
+        usage: () => usageStore.getAll(),
+        refreshUsage: () => usageStore.refresh(),
+        scoresFile: () => modelScoresPath(getStorageRoot()),
+      }),
     },
     logger: getLogger(),
   });

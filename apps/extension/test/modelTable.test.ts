@@ -15,6 +15,10 @@ import {
   type HarnessRunner,
   type HarnessTable,
 } from '@agentbridge/core';
+import { promises as fsp } from 'fs';
+import { tmpdir } from 'os';
+import { join } from 'path';
+import type { ModelScores, UsageSnapshot } from '@agentbridge/core';
 import { createHarnessRunner, createModelsHandler, type SpawnFn } from '../src/core/modelLookup';
 
 // research/06 §5-1 실측 기반 claude control_response 픽스처
@@ -137,22 +141,63 @@ const AGY_STDOUT_FIXTURE = [
   'gpt-oss-120b-medium\tGPT-OSS 120B (Medium)',
 ].join('\n');
 
+const SOURCE_LINE = '코딩·추론·에이전트·가격: llm-stats.com (https://llm-stats.com)';
+
+function usageSnap(
+  cli: CliKind,
+  planName: string | null,
+  windows: UsageSnapshot['windows'],
+  groups?: UsageSnapshot['groups'],
+): UsageSnapshot {
+  return { cli, planName, windows, ...(groups ? { groups } : {}), fetchedAt: 0, status: 'ok' };
+}
+
 describe('modelTable — 파서·조합·렌더 (0.8.0 §1·§2)', () => {
   it('parseClaudeModels — default 행을 빼고 supportsEffort가 거짓이면 빈 effort를 낸다', () => {
     const rows = parseClaudeModels(CLAUDE_FIXTURE);
     assert.equal(rows.some((r) => r.name === 'default'), false);
     assert.deepEqual(rows[0], {
-      name: 'opus',
+      name: 'claude-opus-5-5',
       efforts: ['low', 'medium', 'high', 'xhigh', 'max'],
+      aliases: ['opus'],
     });
     assert.deepEqual(rows.find((r) => r.name === 'claude-opus-4-6'), {
       name: 'claude-opus-4-6',
       efforts: ['low', 'medium', 'high', 'max'],
+      aliases: [],
     });
     assert.deepEqual(rows.find((r) => r.name === 'claude-haiku-4-5-20251001'), {
       name: 'claude-haiku-4-5-20251001',
       efforts: [],
+      aliases: [],
     });
+  });
+
+  it('parseClaudeModels — 별칭 행을 전체 id로 합친다', () => {
+    const rows = parseClaudeModels({
+      models: [
+        { value: 'opus', resolvedModel: 'claude-opus-5-5', supportsEffort: true, supportedEffortLevels: ['low', 'high'] },
+        { value: 'claude-opus-5-5', resolvedModel: 'claude-opus-5-5', supportsEffort: true, supportedEffortLevels: ['low', 'high'] },
+        { value: 'claude-fable-5-1', resolvedModel: 'claude-fable-5-1', supportsEffort: false },
+      ],
+    });
+    assert.equal(rows.length, 2);
+    assert.deepEqual(rows[0], { name: 'claude-opus-5-5', efforts: ['low', 'high'], aliases: ['opus'] });
+    assert.deepEqual(rows[1], { name: 'claude-fable-5-1', efforts: [], aliases: [] });
+  });
+
+  it('parseClaudeModels — 전체 id를 알 수 없는 별칭 행은 뺀다', () => {
+    assert.deepEqual(parseClaudeModels({ models: [{ value: 'opus' }] }), []);
+    assert.deepEqual(parseClaudeModels({ models: [{ value: 'claude-haiku-4-5-20251001' }] }), [
+      { name: 'claude-haiku-4-5-20251001', efforts: [], aliases: [] },
+    ]);
+  });
+
+  it('parseClaudeModels — default 행은 별칭으로 섞이지 않는다', () => {
+    const rows = parseClaudeModels(CLAUDE_FIXTURE);
+    assert.equal(rows[0]!.name, 'claude-opus-5-5');
+    assert.equal(rows[0]!.aliases.includes('default'), false);
+    assert.equal(rows.some((r) => r.aliases.includes('default')), false);
   });
 
   it('parseClaudeModels — 오류 응답이나 다른 형식은 예외를 던진다', () => {
@@ -170,9 +215,9 @@ describe('modelTable — 파서·조합·렌더 (0.8.0 §1·§2)', () => {
   it('parseCodexModels — nextCursor로 나뉜 쪽을 이어 model과 reasoningEffort를 모은다', () => {
     const rows = parseCodexModels(CODEX_PAGES_FIXTURE);
     assert.deepEqual(rows, [
-      { name: 'gpt-6.1-sol', efforts: ['low', 'medium', 'high', 'xhigh', 'max', 'ultra'] },
-      { name: 'gpt-6-luna', efforts: ['low', 'medium', 'high', 'xhigh', 'max'] },
-      { name: 'gpt-5-nano', efforts: [] },
+      { name: 'gpt-6.1-sol', efforts: ['low', 'medium', 'high', 'xhigh', 'max', 'ultra'], aliases: [] },
+      { name: 'gpt-6-luna', efforts: ['low', 'medium', 'high', 'xhigh', 'max'], aliases: [] },
+      { name: 'gpt-5-nano', efforts: [], aliases: [] },
     ]);
   });
 
@@ -186,11 +231,11 @@ describe('modelTable — 파서·조합·렌더 (0.8.0 §1·§2)', () => {
       ].join('\n'),
     );
     assert.deepEqual(rows, [
-      { name: 'gemini-4-hydrogen', efforts: ['low', 'medium', 'high', 'xhigh'] },
-      { name: 'gemini-3.8-flash', efforts: ['low', 'medium', 'high'] },
-      { name: 'gemini-pro-orchestrator-g1-pro', efforts: [] },
-      { name: 'gpt-oss-120b', efforts: ['medium'] },
-      { name: 'experimental-a', efforts: ['minimal', 'max', 'ultra'] },
+      { name: 'gemini-4-hydrogen', efforts: ['low', 'medium', 'high', 'xhigh'], aliases: [] },
+      { name: 'gemini-3.8-flash', efforts: ['low', 'medium', 'high'], aliases: [] },
+      { name: 'gemini-pro-orchestrator-g1-pro', efforts: [], aliases: [] },
+      { name: 'gpt-oss-120b', efforts: ['medium'], aliases: [] },
+      { name: 'experimental-a', efforts: ['minimal', 'max', 'ultra'], aliases: [] },
     ]);
   });
 
@@ -198,7 +243,7 @@ describe('modelTable — 파서·조합·렌더 (0.8.0 §1·§2)', () => {
     const rows = parseAgyModels(
       ['gemini-4-argon-high\tA', 'gemini-4-argon-low\tA', 'gemini-4-argon-medium\tA'].join('\n'),
     );
-    assert.deepEqual(rows, [{ name: 'gemini-4-argon', efforts: ['low', 'medium', 'high'] }]);
+    assert.deepEqual(rows, [{ name: 'gemini-4-argon', efforts: ['low', 'medium', 'high'], aliases: [] }]);
   });
 
   it('parseAgyModels — 탭 구분이 없는 낯선 출력은 형식 오류로 던진다', () => {
@@ -247,8 +292,8 @@ describe('modelTable — 파서·조합·렌더 (0.8.0 §1·§2)', () => {
       {
         harness: 'claude',
         rows: [
-          { name: 'opus', efforts: ['low', 'medium', 'high', 'xhigh', 'max'] },
-          { name: 'claude-haiku-4-5-20251001', efforts: [] },
+          { name: 'claude-opus-5-5', efforts: ['low', 'medium', 'high', 'xhigh', 'max'], aliases: ['opus'] },
+          { name: 'claude-haiku-4-5-20251001', efforts: [], aliases: [] },
         ],
       },
       { harness: 'agy', error: '15초 시간 초과' },
@@ -259,14 +304,293 @@ describe('modelTable — 파서·조합·렌더 (0.8.0 §1·§2)', () => {
       [
         '## claude',
         '',
-        '  opus                       low medium high xhigh max',
-        '  claude-haiku-4-5-20251001  (effort 없음)',
+        `  ${'claude-opus-5-5'.padEnd(27)}등급 없음  표에 없음   effort low medium high xhigh max`,
+        `  ${'claude-haiku-4-5-20251001'.padEnd(27)}등급 없음  표에 없음   (effort 없음)`,
         '',
         '## agy',
         '',
         '  조회 실패 (15초 시간 초과)',
+        '',
+        SOURCE_LINE,
       ].join('\n'),
     );
+  });
+
+  it('renderModelTable — 머리줄에 요금제와 사용량', () => {
+    const text = renderModelTable(
+      [{ harness: 'claude', rows: [{ name: 'claude-opus-5-5', efforts: [], aliases: [] }] }],
+      {
+        usage: {
+          claude: usageSnap('claude', 'Max 20x', [
+            { id: 'session', usedPercent: 30, resetsAt: new Date(2026, 10, 29, 15, 0).getTime() },
+            { id: 'weekly', usedPercent: 60, resetsAt: new Date(2026, 11, 3, 9, 0).getTime() },
+          ]),
+        },
+      },
+    );
+    const lines = text.split('\n');
+    assert.equal(lines[0], '## claude — Max 20x');
+    assert.equal(lines[1], '   5시간 70% 남음 (15:00 초기화) · 주간 40% 남음 (12/03 초기화)');
+    assert.equal(lines[2], '');
+  });
+
+  it('renderModelTable — agy 묶음 줄, 창 없는 하니스, codex 요금제', () => {
+    // normalizeUsage가 만드는 모양: windows는 Gemini 묶음의 창이고 groups에 두 묶음이 다 있다.
+    const geminiWindows: UsageSnapshot['windows'] = [
+      { id: 'session', usedPercent: 10, resetsAt: new Date(2026, 10, 29, 8, 5).getTime() },
+      { id: 'weekly', usedPercent: 25, resetsAt: new Date(2026, 11, 3, 9, 0).getTime() },
+    ];
+    const thirdPartyWindows: UsageSnapshot['windows'] = [
+      { id: 'session', usedPercent: 0, resetsAt: null },
+      { id: 'weekly', usedPercent: 50.5, resetsAt: null },
+    ];
+    const text = renderModelTable(
+      [
+        { harness: 'codex', rows: [{ name: 'gpt-6-luna', efforts: [], aliases: [] }] },
+        { harness: 'agy', rows: [{ name: 'gemini-4-hydrogen', efforts: [], aliases: [] }] },
+      ],
+      {
+        usage: {
+          codex: usageSnap('codex', 'pro', []),
+          agy: usageSnap('agy', null, geminiWindows, [
+            { id: 'gemini', windows: geminiWindows },
+            { id: '3p', windows: thirdPartyWindows },
+          ]),
+        },
+      },
+    );
+    const lines = text.split('\n');
+    assert.equal(lines[0], '## codex — Pro');
+    assert.equal(lines[1], '', '창이 없는 하니스는 사용량 줄이 없다');
+    const agyAt = lines.indexOf('## agy');
+    assert.ok(agyAt > 0);
+    assert.equal(
+      lines[agyAt + 1],
+      `   Gemini 묶음${' '.repeat(6)}5시간 90% 남음 (08:05 초기화) · 주간 75% 남음 (12/03 초기화)`,
+    );
+    assert.equal(lines[agyAt + 2], '   Claude·GPT 묶음  5시간 100% 남음 · 주간 50% 남음');
+    assert.equal(lines[agyAt + 3], '', '묶음 줄 둘 말고 windows 줄이 더 그려지지 않는다');
+    assert.equal(lines.filter((l) => l.startsWith('   5시간')).length, 0);
+  });
+
+  it('renderModelTable — 점수·없음·표에 없음', () => {
+    const text = renderModelTable(
+      [
+        {
+          harness: 'claude',
+          rows: [
+            { name: 'claude-opus-5-5', efforts: ['low', 'high'], aliases: ['opus'] },
+            { name: 'claude-fable-5-1', efforts: ['low'], aliases: [] },
+          ],
+        },
+      ],
+      {
+        scores: {
+          'claude-opus-5-5': { coding: 47.5, reasoning: 56.9, priceIn: 4, priceOut: 20, checkedAt: '2026-11-29' },
+        },
+      },
+    );
+    const opus = text.split('\n').find((l) => l.includes('claude-opus-5-5'))!;
+    assert.match(opus, /코딩 47\.5 {3}추론 56\.9 {3}에이전트 없음 {3}가격 \$4 \/ \$20 {3}확인 11\/29 {3}effort low high$/);
+    const fable = text.split('\n').find((l) => l.includes('claude-fable-5-1'))!;
+    assert.match(fable, /표에 없음 +effort low$/);
+    assert.doesNotMatch(fable, /확인/);
+  });
+
+  it('renderModelTable — 출처 줄과 비고', () => {
+    const text = renderModelTable(
+      [
+        { harness: 'claude', rows: [{ name: 'claude-fable-5-1', efforts: [], aliases: [] }] },
+      ],
+      {
+        scores: {
+          'claude-fable-5-1': { note: 'llm-stats에 없음 (출시 직후)', checkedAt: '2026-11-29' },
+          'claude-not-listed': { coding: 1, note: '표에 없는 모델의 비고', checkedAt: '2026-11-29' },
+        },
+      },
+    );
+    const lines = text.split('\n');
+    assert.ok(lines.includes(SOURCE_LINE));
+    const noteAt = lines.indexOf('비고');
+    assert.ok(noteAt > lines.indexOf(SOURCE_LINE));
+    assert.deepEqual(lines.slice(noteAt), [
+      '비고',
+      '  claude-fable-5-1  llm-stats에 없음 (출시 직후). 확인 2026-11-29.',
+    ]);
+    assert.doesNotMatch(text, /claude-not-listed/);
+  });
+
+  it('renderModelTable — 모델표를 못 읽으면 경고 한 줄과 모든 행 표에 없음', () => {
+    const text = renderModelTable(
+      [{ harness: 'claude', rows: [{ name: 'claude-opus-5-5', efforts: [], aliases: [] }] }],
+      {
+        scores: { 'claude-opus-5-5': { coding: 1, checkedAt: '2026-11-29' } },
+        scoresError: 'Unexpected token',
+      },
+    );
+    const lines = text.split('\n');
+    const warnAt = lines.indexOf('모델표를 읽지 못했다 (Unexpected token)');
+    assert.ok(warnAt > 0);
+    assert.equal(lines[warnAt + 1], SOURCE_LINE, '경고 줄은 출처 줄 바로 위다');
+    assert.match(lines[2]!, /표에 없음/);
+    assert.doesNotMatch(text, /코딩 \d/);
+  });
+
+  it('renderModelTable — 비고만 있는 모델도 표에 없음이고 coding 0은 값이다', () => {
+    const text = renderModelTable(
+      [
+        {
+          harness: 'claude',
+          rows: [
+            { name: 'claude-fable-5-1', efforts: [], aliases: [] },
+            { name: 'claude-zero-1', efforts: [], aliases: [] },
+          ],
+        },
+      ],
+      {
+        scores: {
+          'claude-fable-5-1': { note: '출시 직후', checkedAt: '2026-11-29' },
+          'claude-zero-1': { coding: 0, checkedAt: '2026-11-28' },
+        },
+      },
+    );
+    const fable = text.split('\n').find((l) => l.startsWith('  claude-fable-5-1'))!;
+    assert.match(fable, /표에 없음/);
+    assert.doesNotMatch(fable, /확인/);
+    const zero = text.split('\n').find((l) => l.startsWith('  claude-zero-1'))!;
+    assert.match(zero, /코딩 0 {3}추론 없음/);
+    assert.match(zero, /확인 11\/28/);
+    assert.match(text, /비고\n {2}claude-fable-5-1 +출시 직후\. 확인 2026-11-29\./);
+  });
+
+  it('renderModelTable — 칸 맞춤은 화면 폭', () => {
+    const text = renderModelTable(
+      [
+        {
+          harness: 'claude',
+          rows: [
+            { name: 'claude-opus-5-5', efforts: ['low'], aliases: [] },
+            { name: 'claude-fable-5-1', efforts: ['low'], aliases: [] },
+          ],
+        },
+      ],
+      { scores: { 'claude-opus-5-5': { coding: 47.5, checkedAt: '2026-11-29' } } },
+    );
+    const effortCol = (line: string): number => {
+      const prefix = line.slice(0, line.indexOf('effort'));
+      return prefix.length + (prefix.match(/[가-힣]/g)?.length ?? 0);
+    };
+    const [a, b] = text.split('\n').filter((l) => l.includes('effort low'));
+    assert.equal(effortCol(a!), effortCol(b!));
+  });
+
+  it('renderModelTable — 자릿수가 달라도 점수 축끼리 세로로 맞춘다', () => {
+    const text = renderModelTable(
+      [
+        {
+          harness: 'agy',
+          rows: [
+            { name: 'gemini-4-neon', efforts: ['low'], aliases: [] },
+            { name: 'gemini-4-argon', efforts: ['low'], aliases: [] },
+          ],
+        },
+      ],
+      {
+        scores: {
+          'gemini-4-neon': { coding: 43.64, reasoning: 56.97, agent: 45.34, priceIn: 3, priceOut: 15, checkedAt: '2026-11-29' },
+          'gemini-4-argon': { coding: 40.91, reasoning: 50.2, agent: 39.32, priceIn: 2, priceOut: 10, checkedAt: '2026-11-29' },
+        },
+      },
+    );
+    const col = (line: string, word: string): number => {
+      const prefix = line.slice(0, line.indexOf(word));
+      return prefix.length + (prefix.match(/[가-힣]/g)?.length ?? 0);
+    };
+    const [a, b] = text.split('\n').filter((l) => l.includes('effort low'));
+    for (const word of ['추론', '에이전트', '가격', '확인', 'effort']) {
+      assert.equal(col(a!, word), col(b!, word), `${word} 칸이 어긋난다`);
+    }
+  });
+
+  it('renderModelTable — 비고는 모델당 한 번', () => {
+    const text = renderModelTable(
+      [
+        { harness: 'claude', rows: [{ name: 'claude-opus-5-5', efforts: [], aliases: [] }] },
+        { harness: 'agy', rows: [{ name: 'claude-opus-5-5', efforts: [], aliases: [] }] },
+      ],
+      { scores: { 'claude-opus-5-5': { coding: 1, note: '메모', checkedAt: '2026-11-29' } } },
+    );
+    assert.equal(text.split('\n').filter((l) => l.includes('메모')).length, 1);
+  });
+
+  it('renderModelTable — 가격이 없으면 가격 없음', () => {
+    const text = renderModelTable(
+      [{ harness: 'claude', rows: [{ name: 'claude-opus-5-5', efforts: [], aliases: [] }] }],
+      { scores: { 'claude-opus-5-5': { coding: 1, reasoning: 2, agent: 3, checkedAt: '2026-11-29' } } },
+    );
+    assert.match(text, /에이전트 3 {3}가격 없음 {3}확인 11\/29/);
+  });
+
+  it('renderModelTable — 조회 실패 하니스와 출처 줄', () => {
+    const allFailed = renderModelTable(
+      [
+        { harness: 'claude', error: '15초 시간 초과' },
+        { harness: 'codex', error: 'codex CLI를 찾을 수 없다' },
+      ],
+      {
+        usage: {
+          claude: usageSnap('claude', 'Max 20x', [{ id: 'session', usedPercent: 30, resetsAt: null }]),
+        },
+        scoresError: 'Unexpected token',
+      },
+    );
+    assert.doesNotMatch(allFailed, /llm-stats/);
+    assert.doesNotMatch(allFailed, /모델표를 읽지 못했다/);
+    assert.match(allFailed, /^## claude — Max 20x\n {3}5시간 70% 남음\n\n {2}조회 실패 \(15초 시간 초과\)/);
+
+    const oneFailed = renderModelTable([
+      { harness: 'claude', error: '15초 시간 초과' },
+      { harness: 'agy', rows: [{ name: 'gemini-4-hydrogen', efforts: [], aliases: [] }] },
+    ]);
+    assert.ok(oneFailed.split('\n').includes(SOURCE_LINE));
+  });
+
+  it('renderModelTable — 모델 id가 Object 상속 속성 이름이어도 표에 없음', () => {
+    const text = renderModelTable(
+      [
+        {
+          harness: 'agy',
+          rows: [
+            { name: 'toString', efforts: [], aliases: [] },
+            { name: 'constructor', efforts: [], aliases: [] },
+          ],
+        },
+      ],
+      // 프로토타입에 점수가 실려 있어도 자기 키가 아니면 집지 않는다.
+      {
+        scores: Object.create({
+          toString: { coding: 99, note: 'leak', checkedAt: '2026-11-29' },
+          constructor: { coding: 98, note: 'leak', checkedAt: '2026-11-29' },
+        }) as ModelScores,
+      },
+    );
+    const rows = text.split('\n').filter((l) => /^ {2}(toString|constructor)/.test(l));
+    assert.equal(rows.length, 2);
+    for (const r of rows) assert.match(r, /표에 없음/);
+    assert.doesNotMatch(text, /코딩 \d/);
+    assert.doesNotMatch(text, /leak/);
+    assert.doesNotMatch(text, /비고/);
+  });
+
+  it('validateModelSelections — 별칭은 전체 id를 적어 거절한다', () => {
+    const tables: HarnessTable[] = [{ harness: 'claude', rows: parseClaudeModels(CLAUDE_FIXTURE) }];
+    assert.deepEqual(validateModelSelections({ claude: 'opus' }, {}, tables), [
+      'claude의 opus는 별칭이다. claude-opus-5-5로 쓴다',
+    ]);
+    assert.deepEqual(validateModelSelections({ claude: 'opus' }, { claude: 'high' }, tables), [
+      'claude의 opus는 별칭이다. claude-opus-5-5로 쓴다',
+    ]);
+    assert.deepEqual(validateModelSelections({ claude: 'claude-opus-5-5' }, { claude: 'high' }, tables), []);
   });
 
   it('validateModelSelections — 표와 일치하면 빈 배열을 내고 어긋난 항목은 모두 모은다', () => {
@@ -278,7 +602,7 @@ describe('modelTable — 파서·조합·렌더 (0.8.0 §1·§2)', () => {
 
     assert.deepEqual(
       validateModelSelections(
-        { claude: 'opus', agy: 'gemini-pro-orchestrator-g1-pro' },
+        { claude: 'claude-opus-5-5', agy: 'gemini-pro-orchestrator-g1-pro' },
         { claude: 'high' },
         tables,
       ),
@@ -286,8 +610,8 @@ describe('modelTable — 파서·조합·렌더 (0.8.0 §1·§2)', () => {
     );
 
     assert.deepEqual(
-      validateModelSelections({ claude: 'opus' }, {}, tables),
-      ['claude의 opus에 --effort가 없다. 받는 값: low medium high xhigh max'],
+      validateModelSelections({ claude: 'claude-opus-5-5' }, {}, tables),
+      ['claude의 claude-opus-5-5에 --effort가 없다. 받는 값: low medium high xhigh max'],
     );
 
     assert.deepEqual(
@@ -329,7 +653,7 @@ describe('modelTable — 파서·조합·렌더 (0.8.0 §1·§2)', () => {
         withError,
       ),
       [
-        'claude에 missing-model 모델이 없다. 받는 모델: opus, sonnet, haiku, claude-opus-4-6, claude-haiku-4-5-20251001. 전체는 agent models로 본다',
+        'claude에 missing-model 모델이 없다. 받는 모델: claude-opus-5-5, claude-sonnet-5-5, claude-haiku-5-5, claude-opus-4-6, claude-haiku-4-5-20251001. 전체는 agent models로 본다',
         'codex의 모델 목록을 받지 못해 검사할 수 없다 (15초 시간 초과)',
       ],
     );
@@ -507,11 +831,164 @@ describe('modelLookup — 가짜 실행기와 호스트 처리기', () => {
     assert.match(out, /^## claude/m);
     assert.match(out, /^## codex/m);
     assert.match(out, /^## agy/m);
-    assert.match(out, /gemini-pro-orchestrator-g1-pro\s+\(effort 없음\)/);
+    assert.match(out, /gemini-pro-orchestrator-g1-pro\s+등급 없음\s+표에 없음\s+\(effort 없음\)/);
 
     await assert.rejects(
       () => handler({ id: '2', kind: HOST_AGENT_MODELS, at: 0, payload: { harnesses: ['nope'] } }),
       /모르는 하니스/,
     );
+  });
+
+  describe('createModelsHandler — 사용량과 모델표', () => {
+    let dir: string;
+    let scoresFile: string;
+    const claudeOnly = { id: 'u', kind: HOST_AGENT_MODELS, at: 0, payload: { harnesses: ['claude'] } };
+    const run: HarnessRunner = async () => CLAUDE_FIXTURE;
+    const maxPlan = (): Partial<Record<CliKind, UsageSnapshot>> => ({
+      claude: usageSnap('claude', 'Max 20x', [{ id: 'session', usedPercent: 30, resetsAt: null }]),
+    });
+
+    beforeEach(async () => {
+      dir = await fsp.mkdtemp(join(tmpdir(), 'ab-models-'));
+      scoresFile = join(dir, 'model-scores.json');
+      await fsp.writeFile(
+        scoresFile,
+        JSON.stringify({
+          models: {
+            'claude-opus-5-5': { coding: 47.5, reasoning: 56.9, priceIn: 4, priceOut: 20, checkedAt: '2026-11-29' },
+          },
+        }),
+      );
+    });
+    afterEach(async () => {
+      await fsp.rm(dir, { recursive: true, force: true });
+    });
+
+    it('사용량과 모델표를 함께 그린다', async () => {
+      const handler = createModelsHandler({ run, usage: maxPlan, scoresFile: () => scoresFile });
+      const out = await handler(claudeOnly);
+      assert.match(out, /^## claude — Max 20x\n {3}5시간 70% 남음\n/);
+      assert.match(out, /claude-opus-5-5 +등급 없음 +코딩 47\.5 {3}추론 56\.9 {3}에이전트 없음 {3}가격 \$4 \/ \$20 {3}확인 11\/29/);
+      assert.match(out, /llm-stats\.com/);
+    });
+
+    it('모델표 파일이 깨져 있으면 경고하고 표는 그린다', async () => {
+      await fsp.writeFile(scoresFile, '{ 깨짐');
+      const out = await createModelsHandler({ run, scoresFile: () => scoresFile })(claudeOnly);
+      assert.match(out, /^모델표를 읽지 못했다 \(/m);
+      assert.match(out, /claude-opus-5-5 +등급 없음 +표에 없음/);
+    });
+
+    it('usage가 동기 예외를 던져도 표는 나온다', async () => {
+      const handler = createModelsHandler({
+        run,
+        usage: () => {
+          throw new Error('boom');
+        },
+        scoresFile: () => scoresFile,
+      });
+      const out = await handler(claudeOnly);
+      assert.match(out, /^## claude\n/);
+      assert.match(out, /코딩 47\.5/);
+    });
+
+    it('refreshUsage가 reject해도 그 뒤 usage() 스냅샷으로 그린다', async () => {
+      let refreshed = false;
+      const handler = createModelsHandler({
+        run,
+        usage: () => (refreshed ? maxPlan() : {}),
+        refreshUsage: async () => {
+          refreshed = true;
+          throw new Error('조회 실패');
+        },
+      });
+      const out = await handler(claudeOnly);
+      assert.match(out, /^## claude — Max 20x/);
+    });
+
+    it('스냅샷이 다 있으면 기다리지 않는다', async () => {
+      let calls = 0;
+      const handler = createModelsHandler({
+        run,
+        usage: maxPlan,
+        refreshUsage: async () => {
+          calls += 1;
+        },
+      });
+      await handler(claudeOnly);
+      assert.equal(calls, 0);
+    });
+
+    it('사용량이 비어 있으면 한 번 기다린다', async () => {
+      let filled = false;
+      const handler = createModelsHandler({
+        run,
+        usage: () => (filled ? maxPlan() : {}),
+        refreshUsage: () =>
+          new Promise<void>((resolve) => {
+            setTimeout(() => {
+              filled = true;
+              resolve();
+            }, 1000);
+          }),
+      });
+      const out = await handler(claudeOnly);
+      assert.match(out, /^## claude — Max 20x\n {3}5시간 70% 남음/);
+    });
+
+    it('refreshUsage가 끝나지 않으면 usageWaitMs 뒤 사용량 없이 표를 낸다', async () => {
+      const handler = createModelsHandler({
+        run,
+        usage: () => ({}),
+        refreshUsage: () => new Promise<void>(() => {}),
+        usageWaitMs: 50,
+      });
+      const started = Date.now();
+      const out = await handler(claudeOnly);
+      assert.ok(Date.now() - started < 2000);
+      assert.match(out, /^## claude\n\n {2}claude-opus-5-5/);
+    });
+  });
+
+  it('renderModelTable — 이름 바로 뒤에 등급, 없으면 등급 없음, 칸은 화면 폭으로 맞춘다', () => {
+    const text = renderModelTable(
+      [
+        {
+          harness: 'claude',
+          rows: [
+            { name: 'claude-opus-5-5', efforts: ['low'], aliases: [] },
+            { name: 'claude-fable-5-1', efforts: ['low'], aliases: [] },
+            { name: 'toString', efforts: ['low'], aliases: [] },
+          ],
+        },
+      ],
+      {
+        scores: { 'claude-opus-5-5': { coding: 47.5, checkedAt: '2026-11-29' } },
+        tiers: { 'claude-opus-5-5': 'smart' },
+      },
+    );
+    const lines = text.split('\n');
+    const opus = lines.find((l) => l.includes('claude-opus-5-5'))!;
+    const fable = lines.find((l) => l.includes('claude-fable-5-1'))!;
+    const proto = lines.find((l) => l.includes('toString'))!;
+    assert.match(opus, /^ {2}claude-opus-5-5 +smart {6}코딩 47\.5/);
+    assert.match(fable, /^ {2}claude-fable-5-1 +등급 없음 {2}표에 없음/);
+    assert.match(proto, /등급 없음/);
+    // '등급 없음'(폭 9)이 가장 넓다: 'smart'(5)는 폭 11까지 공백을 채워 점수 칸이 한 줄로 맞는다.
+    const col = (l: string, needle: string): number => {
+      let w = 0;
+      for (const ch of l.slice(0, l.indexOf(needle))) w += ch.codePointAt(0)! >= 0x1100 ? 2 : 1;
+      return w;
+    };
+    assert.equal(col(opus, '코딩'), col(fable, '표에 없음'));
+  });
+
+  it('renderModelTable — 파일을 읽지 못하면 등급도 모두 등급 없음이다', () => {
+    const text = renderModelTable(
+      [{ harness: 'claude', rows: [{ name: 'claude-opus-5-5', efforts: [], aliases: [] }] }],
+      { tiers: { 'claude-opus-5-5': 'frontier' }, scoresError: '깨짐' },
+    );
+    assert.match(text, /등급 없음/);
+    assert.doesNotMatch(text, /frontier/);
   });
 });

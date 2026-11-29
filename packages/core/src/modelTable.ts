@@ -4,8 +4,11 @@
 // 이 모듈은 파싱·동시 조회 조합·텍스트 렌더링만 맡고, 실제 프로세스 실행은 호스트(익스텐션)에 둔다.
 
 import type { CliKind } from './shared/cli';
+import type { UsageSnapshot, UsageWindow } from './shared/usage';
+import type { ModelScore, ModelScores, ModelTier } from './modelScores';
 
-export type ModelRow = { name: string; efforts: string[] }; // efforts가 빈 배열이면 effort 없음
+// efforts가 빈 배열이면 effort 없음. aliases는 같은 모델을 가리키는 별칭(claude만 채운다).
+export type ModelRow = { name: string; efforts: string[]; aliases: string[] };
 export type HarnessTable = { harness: CliKind; rows: ModelRow[] } | { harness: CliKind; error: string };
 export type HarnessRunner = (harness: CliKind, signal: AbortSignal) => Promise<unknown>;
 
@@ -42,7 +45,11 @@ function extractClaudeModels(controlResponse: unknown): unknown[] | null {
   return null;
 }
 
-/** claude `list_models` 제어 응답을 모델 행 목록으로 바꾼다. `default` 행은 제외한다. */
+/**
+ * claude `list_models` 제어 응답을 모델 행 목록으로 바꾼다. `default` 행은 제외한다.
+ * 이름은 전체 id(`resolvedModel`)다. 별칭 행(`opus` 등)은 전체 id 행에 합치고 같은 id는 한 행이다.
+ * 전체 id를 알 수 없는 행(`resolvedModel`이 없고 `value`가 `claude-`로 시작하지 않음)은 뺀다.
+ */
 export function parseClaudeModels(controlResponse: unknown): ModelRow[] {
   const rawModels = extractClaudeModels(controlResponse);
   if (!rawModels) {
@@ -50,19 +57,29 @@ export function parseClaudeModels(controlResponse: unknown): ModelRow[] {
   }
 
   const rows: ModelRow[] = [];
-  const seen = new Set<string>();
+  const byName = new Map<string, ModelRow>();
   for (const item of rawModels) {
     const rec = asRecord(item);
     if (!rec || typeof rec.value !== 'string' || !rec.value) continue;
     if (rec.value === 'default') continue;
-    if (seen.has(rec.value)) continue;
-    seen.add(rec.value);
+
+    const resolved = typeof rec.resolvedModel === 'string' && rec.resolvedModel ? rec.resolvedModel : null;
+    if (!resolved && !rec.value.startsWith('claude-')) continue;
+    const name = resolved ?? rec.value;
+
+    const existing = byName.get(name);
+    if (existing) {
+      if (rec.value !== name && !existing.aliases.includes(rec.value)) existing.aliases.push(rec.value);
+      continue;
+    }
 
     const efforts =
       rec.supportsEffort === true && Array.isArray(rec.supportedEffortLevels)
         ? rec.supportedEffortLevels.filter((e): e is string => typeof e === 'string' && e.length > 0)
         : [];
-    rows.push({ name: rec.value, efforts });
+    const row: ModelRow = { name, efforts, aliases: rec.value !== name ? [rec.value] : [] };
+    byName.set(name, row);
+    rows.push(row);
   }
   return rows;
 }
@@ -105,7 +122,7 @@ export function parseCodexModels(pages: unknown[]): ModelRow[] {
             .map((e) => asRecord(e)?.reasoningEffort)
             .filter((e): e is string => typeof e === 'string' && e.length > 0)
         : [];
-      rows.push({ name: rec.model, efforts });
+      rows.push({ name: rec.model, efforts, aliases: [] });
     }
   }
   return rows;
@@ -161,6 +178,7 @@ export function parseAgyModels(stdout: string): ModelRow[] {
   return Array.from(grouped.entries(), ([name, efforts]) => ({
     name,
     efforts: [...efforts].sort((a, b) => rank(a) - rank(b)),
+    aliases: [],
   }));
 }
 
@@ -227,23 +245,174 @@ export function buildModelTable(
   return Promise.all(harnesses.map((h) => lookupOne(h, run, timeoutMs)));
 }
 
-/** 모델 표를 spec §2 형식의 텍스트로 그린다. */
-export function renderModelTable(tables: HarnessTable[]): string {
-  return tables
-    .map((table) => {
-      const lines = [`## ${table.harness}`, ''];
-      if ('error' in table) {
-        lines.push(`  조회 실패 (${table.error})`);
-      } else {
-        const width = Math.max(...table.rows.map((r) => r.name.length)) + 2;
-        for (const r of table.rows) {
-          const effortText = r.efforts.length > 0 ? r.efforts.join(' ') : '(effort 없음)';
-          lines.push(`  ${r.name.padEnd(width)}${effortText}`);
-        }
-      }
+export type ModelTableContext = {
+  usage?: Partial<Record<CliKind, UsageSnapshot>>;
+  scores?: ModelScores;
+  tiers?: Record<string, ModelTier>;
+  scoresError?: string;
+};
+
+// llm-stats 약관의 출처 표기 조건이라 표가 하나라도 그려지면 늘 싣는다.
+const SOURCE_LINE = '코딩·추론·에이전트·가격: llm-stats.com (https://llm-stats.com)';
+const GROUP_LABELS = { gemini: 'Gemini 묶음', '3p': 'Claude·GPT 묶음' } as const;
+
+function isWideCodePoint(cp: number): boolean {
+  return (
+    (cp >= 0x1100 && cp <= 0x115f) ||
+    (cp >= 0x2e80 && cp <= 0xa4cf) ||
+    (cp >= 0xac00 && cp <= 0xd7a3) ||
+    (cp >= 0xf900 && cp <= 0xfaff) ||
+    (cp >= 0xfe30 && cp <= 0xfe6f) ||
+    (cp >= 0xff00 && cp <= 0xff60) ||
+    (cp >= 0xffe0 && cp <= 0xffe6) ||
+    (cp >= 0x20000 && cp <= 0x3fffd)
+  );
+}
+
+/** 화면 폭: 한글·한자·전각 문자는 두 칸, 나머지는 한 칸. */
+function displayWidth(text: string): number {
+  let width = 0;
+  for (const ch of text) width += isWideCodePoint(ch.codePointAt(0)!) ? 2 : 1;
+  return width;
+}
+
+function padDisplay(text: string, width: number): string {
+  return text + ' '.repeat(Math.max(0, width - displayWidth(text)));
+}
+
+// 모델 id가 toString·constructor여도 상속 속성을 집지 않게 자기 키로만 찾는다.
+function ownScore(scores: ModelScores, id: string): ModelScore | undefined {
+  return Object.prototype.hasOwnProperty.call(scores, id) ? scores[id] : undefined;
+}
+
+const NO_TIER_LABEL = '등급 없음';
+
+function ownTier(tiers: Record<string, ModelTier>, id: string): ModelTier | undefined {
+  return Object.prototype.hasOwnProperty.call(tiers, id) ? tiers[id] : undefined;
+}
+
+function hasAnyScore(s: ModelScore | undefined): s is ModelScore {
+  return (
+    s !== undefined &&
+    [s.coding, s.reasoning, s.agent, s.priceIn, s.priceOut].some((v) => typeof v === 'number')
+  );
+}
+
+function pad2(n: number): string {
+  return String(n).padStart(2, '0');
+}
+
+function formatMonthDay(checkedAt: string): string {
+  const m = /^\d{4}-(\d{2})-(\d{2})$/.exec(checkedAt);
+  return m ? `${m[1]}/${m[2]}` : checkedAt;
+}
+
+// 점수 칸의 축들. 행마다 자릿수가 달라도 축끼리 세로로 맞추도록 따로 돌려준다.
+function scoreParts(s: ModelScore): string[] {
+  const axis = (label: string, v: number | undefined): string =>
+    typeof v === 'number' ? `${label} ${v}` : `${label} 없음`;
+  const price =
+    typeof s.priceIn === 'number' && typeof s.priceOut === 'number'
+      ? `가격 $${s.priceIn} / $${s.priceOut}`
+      : '가격 없음';
+  return [
+    axis('코딩', s.coding),
+    axis('추론', s.reasoning),
+    axis('에이전트', s.agent),
+    price,
+    `확인 ${formatMonthDay(s.checkedAt)}`,
+  ];
+}
+
+function windowText(w: UsageWindow): string {
+  const label = w.id === 'session' ? '5시간' : '주간';
+  const left = `${label} ${Math.round(100 - w.usedPercent)}% 남음`;
+  if (w.resetsAt === null) return left;
+  const d = new Date(w.resetsAt);
+  const at =
+    w.id === 'session'
+      ? `${pad2(d.getHours())}:${pad2(d.getMinutes())}`
+      : `${pad2(d.getMonth() + 1)}/${pad2(d.getDate())}`;
+  return `${left} (${at} 초기화)`;
+}
+
+function windowsText(windows: UsageWindow[]): string {
+  return windows.map(windowText).join(' · ');
+}
+
+function usageLines(snap: UsageSnapshot | undefined): string[] {
+  if (!snap) return [];
+  if (snap.groups) {
+    const groups = snap.groups.filter((g) => g.windows.length > 0);
+    const labelWidth = Math.max(0, ...groups.map((g) => displayWidth(GROUP_LABELS[g.id]))) + 2;
+    return groups.map((g) => `   ${padDisplay(GROUP_LABELS[g.id], labelWidth)}${windowsText(g.windows)}`);
+  }
+  return snap.windows.length > 0 ? [`   ${windowsText(snap.windows)}`] : [];
+}
+
+function headerLine(harness: CliKind, snap: UsageSnapshot | undefined): string {
+  const plan = snap?.planName ? snap.planName.charAt(0).toUpperCase() + snap.planName.slice(1) : '';
+  return plan ? `## ${harness} — ${plan}` : `## ${harness}`;
+}
+
+/** 모델 표를 spec/04 §3 형식의 텍스트로 그린다. */
+export function renderModelTable(tables: HarnessTable[], ctx: ModelTableContext = {}): string {
+  const scores: ModelScores = ctx.scoresError ? {} : (ctx.scores ?? {});
+  const tiers: Record<string, ModelTier> = ctx.scoresError ? {} : (ctx.tiers ?? {});
+  const noteIds: string[] = [];
+
+  const blocks = tables.map((table) => {
+    const snap = ctx.usage?.[table.harness];
+    const lines = [headerLine(table.harness, snap), ...usageLines(snap), ''];
+    if ('error' in table) {
+      lines.push(`  조회 실패 (${table.error})`);
       return lines.join('\n');
-    })
-    .join('\n\n');
+    }
+
+    const parts = table.rows.map((r) => {
+      const score = ownScore(scores, r.name);
+      if (typeof score?.note === 'string' && score.note !== '' && !noteIds.includes(r.name)) {
+        noteIds.push(r.name);
+      }
+      return hasAnyScore(score) ? scoreParts(score) : null;
+    });
+    const partWidths: number[] = [];
+    for (const p of parts) p?.forEach((t, k) => { partWidths[k] = Math.max(partWidths[k] ?? 0, displayWidth(t)); });
+    const cells = parts.map((p) =>
+      p ? p.map((t, k) => (k < p.length - 1 ? padDisplay(t, partWidths[k]!) : t)).join('   ') : '표에 없음',
+    );
+    const tierTexts = table.rows.map((r) => ownTier(tiers, r.name) ?? NO_TIER_LABEL);
+    const tierWidth = Math.max(...tierTexts.map(displayWidth)) + 2;
+    const nameWidth = Math.max(...table.rows.map((r) => displayWidth(r.name))) + 2;
+    const cellWidth = Math.max(...cells.map(displayWidth));
+    table.rows.forEach((r, i) => {
+      const effortText = r.efforts.length > 0 ? `effort ${r.efforts.join(' ')}` : '(effort 없음)';
+      lines.push(
+        `  ${padDisplay(r.name, nameWidth)}${padDisplay(tierTexts[i]!, tierWidth)}${padDisplay(cells[i]!, cellWidth)}   ${effortText}`,
+      );
+    });
+    return lines.join('\n');
+  });
+
+  const out = [blocks.join('\n\n')];
+  if (tables.some((t) => 'rows' in t)) {
+    const foot = [SOURCE_LINE];
+    if (ctx.scoresError) foot.unshift(`모델표를 읽지 못했다 (${ctx.scoresError})`);
+    out.push(foot.join('\n'));
+    if (noteIds.length > 0) {
+      const idWidth = Math.max(...noteIds.map(displayWidth)) + 2;
+      out.push(
+        [
+          '비고',
+          ...noteIds.map((id) => {
+            const s = ownScore(scores, id)!;
+            return `  ${padDisplay(id, idWidth)}${s.note}. 확인 ${s.checkedAt}.`;
+          }),
+        ].join('\n'),
+      );
+    }
+  }
+  return out.join('\n\n');
 }
 
 /**
@@ -278,6 +447,11 @@ export function validateModelSelections(
 
     const row = table.rows.find((r) => r.name === model);
     if (!row) {
+      const aliased = table.rows.find((r) => r.aliases.includes(model));
+      if (aliased) {
+        errors.push(`${harness}의 ${model}는 별칭이다. ${aliased.name}로 쓴다`);
+        continue;
+      }
       const available = table.rows.map((r) => r.name).join(', ');
       errors.push(
         `${harness}에 ${model} 모델이 없다. 받는 모델: ${available}. 전체는 agent models로 본다`,

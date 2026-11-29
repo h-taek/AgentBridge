@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// @agentbridge-cli-version 0.6.2
+// @agentbridge-cli-version 0.6.3
 "use strict";
 var __create = Object.create;
 var __defProp = Object.defineProperty;
@@ -174,10 +174,77 @@ var init_turnsStore = __esm({
 });
 
 // packages/core/src/fileLock.ts
-var ACQUIRE_TIMEOUT_MS, STALE_LOCK_MS;
+function isPidAlive(pid) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+async function tryBreakStaleLock(lockDir) {
+  let meta = null;
+  try {
+    meta = JSON.parse(await import_fs3.promises.readFile((0, import_path3.join)(lockDir, "meta.json"), "utf8"));
+  } catch {
+  }
+  let stale;
+  if (meta) {
+    stale = !isPidAlive(meta.pid) || Date.now() - meta.acquiredAt > STALE_LOCK_MS;
+  } else {
+    try {
+      const stat = await import_fs3.promises.stat(lockDir);
+      stale = Date.now() - stat.mtimeMs > STALE_LOCK_MS;
+    } catch {
+      return true;
+    }
+  }
+  if (!stale) return false;
+  const tmpDir = `${lockDir}.breaking.${process.pid}.${Date.now()}`;
+  try {
+    await import_fs3.promises.rename(lockDir, tmpDir);
+  } catch {
+    return false;
+  }
+  await import_fs3.promises.rm(tmpDir, { recursive: true, force: true });
+  return true;
+}
+async function withFileLock(targetDir, fn) {
+  const lockDir = (0, import_path3.join)(targetDir, ".lock");
+  await import_fs3.promises.mkdir(targetDir, { recursive: true });
+  const deadline = Date.now() + ACQUIRE_TIMEOUT_MS;
+  let acquiredAt;
+  for (; ; ) {
+    try {
+      await import_fs3.promises.mkdir(lockDir);
+      acquiredAt = Date.now();
+      break;
+    } catch (err) {
+      if (err.code !== "EEXIST") throw err;
+      const broken = await tryBreakStaleLock(lockDir);
+      if (!broken) {
+        if (Date.now() > deadline) {
+          throw new Error(`fileLock: timeout acquiring ${lockDir}`);
+        }
+        await new Promise((r) => setTimeout(r, RETRY_INTERVAL_MS));
+      }
+    }
+  }
+  try {
+    const meta = { pid: process.pid, acquiredAt };
+    await import_fs3.promises.writeFile((0, import_path3.join)(lockDir, "meta.json"), JSON.stringify(meta), "utf8");
+    return await fn();
+  } finally {
+    await import_fs3.promises.rm(lockDir, { recursive: true, force: true });
+  }
+}
+var import_fs3, import_path3, RETRY_INTERVAL_MS, ACQUIRE_TIMEOUT_MS, STALE_LOCK_MS;
 var init_fileLock = __esm({
   "packages/core/src/fileLock.ts"() {
     "use strict";
+    import_fs3 = require("fs");
+    import_path3 = require("path");
+    RETRY_INTERVAL_MS = 50;
     ACQUIRE_TIMEOUT_MS = 5e3;
     STALE_LOCK_MS = 1e4;
     if (STALE_LOCK_MS <= ACQUIRE_TIMEOUT_MS) {
@@ -190,14 +257,14 @@ var init_fileLock = __esm({
 
 // packages/core/src/storageRoot.ts
 function getStorageRoot() {
-  return (0, import_path3.join)((0, import_os.homedir)(), "agentbridge");
+  return (0, import_path4.join)((0, import_os.homedir)(), "agentbridge");
 }
-var import_os, import_path3;
+var import_os, import_path4;
 var init_storageRoot = __esm({
   "packages/core/src/storageRoot.ts"() {
     "use strict";
     import_os = require("os");
-    import_path3 = require("path");
+    import_path4 = require("path");
   }
 });
 
@@ -376,18 +443,18 @@ var init_globalStore = __esm({
 function canonicalWorkspacePath(folderFsPath) {
   let canonical;
   try {
-    canonical = (0, import_fs3.realpathSync)(folderFsPath);
+    canonical = (0, import_fs4.realpathSync)(folderFsPath);
   } catch {
-    canonical = (0, import_path4.resolve)(folderFsPath);
+    canonical = (0, import_path5.resolve)(folderFsPath);
   }
   return canonical.normalize("NFC");
 }
-var import_fs3, import_path4;
+var import_fs4, import_path5;
 var init_workspaceId = __esm({
   "packages/core/src/workspaceId.ts"() {
     "use strict";
-    import_fs3 = require("fs");
-    import_path4 = require("path");
+    import_fs4 = require("fs");
+    import_path5 = require("path");
   }
 });
 
@@ -780,7 +847,7 @@ async function resolveProfileIdForScope(wsDir, scope) {
 }
 async function resolveProjectId(wsDir) {
   try {
-    const raw = await import_fs4.promises.readFile((0, import_path5.join)(wsDir, "workspace.json"), "utf8");
+    const raw = await import_fs5.promises.readFile((0, import_path6.join)(wsDir, "workspace.json"), "utf8");
     const workspacePath = JSON.parse(raw)?.workspacePath;
     if (typeof workspacePath !== "string" || !workspacePath) return null;
     return await resolveProjectProfileId(workspacePath);
@@ -881,12 +948,12 @@ async function readMemoryDoc(storageRoot, wsDir, id, scope) {
   await appendMemoryReadLog(globalDir, found.map((f) => ({ id, scope: f.scope })));
   return found.map((f) => renderDocFull(f.rec, f.scope)).join("\n\n");
 }
-var import_fs4, import_path5, SCOPE_LABEL;
+var import_fs5, import_path6, SCOPE_LABEL;
 var init_read = __esm({
   "packages/core/src/agentCli/read.ts"() {
     "use strict";
-    import_fs4 = require("fs");
-    import_path5 = require("path");
+    import_fs5 = require("fs");
+    import_path6 = require("path");
     init_irStore();
     init_turnsStore();
     init_globalStore();
@@ -904,21 +971,21 @@ function timeoutForKind(kind) {
   return LONG_KINDS.has(kind) ? LONG_TIMEOUT_MS : HOST_REQUEST_TIMEOUT_MS;
 }
 function hostRequestPath(sessionDir2) {
-  return (0, import_path6.join)(sessionDir2, HOST_REQUEST_FILENAME);
+  return (0, import_path7.join)(sessionDir2, HOST_REQUEST_FILENAME);
 }
 function hostResultPath(sessionDir2) {
-  return (0, import_path6.join)(sessionDir2, HOST_RESULT_FILENAME);
+  return (0, import_path7.join)(sessionDir2, HOST_RESULT_FILENAME);
 }
 async function readJson(path2) {
   try {
-    return JSON.parse(await import_fs5.promises.readFile(path2, "utf8"));
+    return JSON.parse(await import_fs6.promises.readFile(path2, "utf8"));
   } catch {
     return null;
   }
 }
 async function unlinkQuiet(path2) {
   try {
-    await import_fs5.promises.unlink(path2);
+    await import_fs6.promises.unlink(path2);
   } catch {
   }
 }
@@ -928,10 +995,10 @@ async function sendHostRequest(sessionDir2, request, opts = {}) {
   const sleep = opts.sleep ?? defaultSleep;
   const reqPath = hostRequestPath(sessionDir2);
   const resPath = hostResultPath(sessionDir2);
-  await import_fs5.promises.mkdir(sessionDir2, { recursive: true });
+  await import_fs6.promises.mkdir(sessionDir2, { recursive: true });
   await unlinkQuiet(resPath);
   try {
-    await import_fs5.promises.writeFile(reqPath, JSON.stringify(request), { encoding: "utf8", flag: "wx" });
+    await import_fs6.promises.writeFile(reqPath, JSON.stringify(request), { encoding: "utf8", flag: "wx" });
   } catch {
     return {
       id: request.id,
@@ -957,12 +1024,12 @@ async function sendHostRequest(sessionDir2, request, opts = {}) {
     at: now()
   };
 }
-var import_fs5, import_path6, HOST_REQUEST_FILENAME, HOST_RESULT_FILENAME, HOST_REQUEST_TIMEOUT_MS, POLL_MS, HOST_PING, HOST_AGENT_START, HOST_AGENT_SEND, HOST_AGENT_STOP, HOST_AGENT_CLOSE, HOST_AGENT_MERGE, HOST_AGENT_MODELS, HOST_MEMORY_WRITE, HOST_SESSION_NEW, LONG_KINDS, LONG_TIMEOUT_MS, defaultSleep;
+var import_fs6, import_path7, HOST_REQUEST_FILENAME, HOST_RESULT_FILENAME, HOST_REQUEST_TIMEOUT_MS, POLL_MS, HOST_PING, HOST_AGENT_START, HOST_AGENT_SEND, HOST_AGENT_STOP, HOST_AGENT_CLOSE, HOST_AGENT_MERGE, HOST_AGENT_MODELS, HOST_MEMORY_WRITE, HOST_SESSION_NEW, LONG_KINDS, LONG_TIMEOUT_MS, defaultSleep;
 var init_hostRequest = __esm({
   "packages/core/src/hostRequest.ts"() {
     "use strict";
-    import_fs5 = require("fs");
-    import_path6 = require("path");
+    import_fs6 = require("fs");
+    import_path7 = require("path");
     HOST_REQUEST_FILENAME = "host-request.json";
     HOST_RESULT_FILENAME = "host-result.json";
     HOST_REQUEST_TIMEOUT_MS = 1e4;
@@ -1170,6 +1237,24 @@ async function updateMemory(storageRoot, profileId, scope, id, fields) {
     (d) => d.category === category && d.slug === slug
   );
   if (!target) throw new WriteError(`${id}\uC5D0 \uD574\uB2F9\uD558\uB294 \uD56D\uBAA9\uC774 \uC5C6\uB2E4. memory user\uB85C \uBAA9\uB85D\uC744 \uBCF8\uB2E4`);
+  const pendingProposals = await readProposals(globalDir, profileId, scope).catch(() => []);
+  const pending = pendingProposals.find(
+    (p) => p.category === target.category && p.targetSlug === target.slug
+  );
+  if (pending) {
+    throw new WriteError(
+      [
+        `\uB300\uAE30 \uC911\uC778 \uC81C\uC548\uC774 \uC788\uB2E4: ${pending.id}`,
+        "",
+        `\uC81C\uBAA9: ${pending.title}`,
+        `\uC694\uC57D: ${pending.summary}`,
+        "",
+        pending.body,
+        "",
+        `\uC774 \uBCF8\uBB38\uC5D0 \uC0C8 \uB0B4\uC6A9\uC744 \uD569\uCE5C \uB4A4 memory withdraw ${pending.id}\uB85C \uC9C0\uC6B0\uACE0 \uB2E4\uC2DC \uC62C\uB9B0\uB2E4.`
+      ].join("\n")
+    );
+  }
   const { written } = await writeProposals(
     globalDir,
     profileId,
@@ -1358,7 +1443,7 @@ var init_cliGlobalDirs = __esm({
 // packages/core/src/hookInstaller.ts
 async function readFileSafe(filePath) {
   try {
-    return await import_fs6.promises.readFile(filePath, "utf8");
+    return await import_fs7.promises.readFile(filePath, "utf8");
   } catch {
     return null;
   }
@@ -1382,9 +1467,9 @@ async function readJsonObject(path2) {
 function globalHookPaths(homeDir) {
   const home = homeDir ?? (0, import_os2.homedir)();
   return {
-    claude: (0, import_path7.join)(home, ".claude", "settings.json"),
-    codex: (0, import_path7.join)(home, ".codex", "hooks.json"),
-    agy: (0, import_path7.join)(home, ".gemini", "config", "hooks.json")
+    claude: (0, import_path8.join)(home, ".claude", "settings.json"),
+    codex: (0, import_path8.join)(home, ".codex", "hooks.json"),
+    agy: (0, import_path8.join)(home, ".gemini", "config", "hooks.json")
   };
 }
 function stripOurHooks(agent, root) {
@@ -1436,20 +1521,20 @@ async function removeGlobalHooks(homeDir, logger = noopLogger) {
     const next = stripOurHooks(agent, root);
     if (!next) continue;
     const tmp = `${path2}.${process.pid}.${Date.now()}.tmp`;
-    await import_fs6.promises.writeFile(tmp, JSON.stringify(next, null, 2), "utf8");
-    await import_fs6.promises.rename(tmp, path2);
+    await import_fs7.promises.writeFile(tmp, JSON.stringify(next, null, 2), "utf8");
+    await import_fs7.promises.rename(tmp, path2);
     touched.push(path2);
     logger.log(`hookInstaller: ${agent} \uD6C5\uC744 \uAC77\uC5B4\uB0C8\uB2E4 \u2014 ${path2}`);
   }
   return touched;
 }
-var import_fs6, import_os2, import_path7, CLAUDE_MARKER, MANAGED_FLAG, AGY_GROUP;
+var import_fs7, import_os2, import_path8, CLAUDE_MARKER, MANAGED_FLAG, AGY_GROUP;
 var init_hookInstaller = __esm({
   "packages/core/src/hookInstaller.ts"() {
     "use strict";
-    import_fs6 = require("fs");
+    import_fs7 = require("fs");
     import_os2 = require("os");
-    import_path7 = require("path");
+    import_path8 = require("path");
     init_shellQuote();
     init_cliGlobalDirs();
     init_interfaces();
@@ -1460,11 +1545,12 @@ var init_hookInstaller = __esm({
 });
 
 // packages/core/src/skillTemplate.ts
-var SKILL_DIR_NAME;
+var SKILL_DIR_NAME, LEGACY_SKILL_DIR_NAME;
 var init_skillTemplate = __esm({
   "packages/core/src/skillTemplate.ts"() {
     "use strict";
-    SKILL_DIR_NAME = "agentbridge";
+    SKILL_DIR_NAME = "agentbridge-cli";
+    LEGACY_SKILL_DIR_NAME = "agentbridge";
   }
 });
 
@@ -1477,19 +1563,50 @@ var init_cleanupSkillTemplate = __esm({
   }
 });
 
+// packages/core/src/orchestrationSkillTemplate.ts
+var ORCHESTRATION_SKILL_DIR_NAME;
+var init_orchestrationSkillTemplate = __esm({
+  "packages/core/src/orchestrationSkillTemplate.ts"() {
+    "use strict";
+    ORCHESTRATION_SKILL_DIR_NAME = "agentbridge-orchestration";
+  }
+});
+
 // packages/core/src/skillInstaller.ts
-function skillFilePath(agent, homeDir, dirName = SKILL_DIR_NAME) {
-  return (0, import_path8.join)(homeDir ?? (0, import_os3.homedir)(), ...SKILL_ROOTS[agent], dirName, "SKILL.md");
+function skillsRootPath(agent, homeDir) {
+  return (0, import_path9.join)(homeDir ?? (0, import_os3.homedir)(), ...SKILL_ROOTS[agent]);
 }
-var import_os3, import_path8, SKILL_ROOTS;
+function skillFilePath(agent, homeDir, dirName = SKILL_DIR_NAME) {
+  return (0, import_path9.join)(skillsRootPath(agent, homeDir), dirName, "SKILL.md");
+}
+async function removeLegacySkill(skillsRoot) {
+  const dir = (0, import_path9.join)(skillsRoot, LEGACY_SKILL_DIR_NAME);
+  const file = (0, import_path9.join)(dir, "SKILL.md");
+  try {
+    if (!(await import_fs8.promises.lstat(dir)).isDirectory()) return null;
+    if (!(await import_fs8.promises.lstat(file)).isFile()) return null;
+    if (!(await import_fs8.promises.readFile(file, "utf8")).includes("@agentbridge-skill-version")) return null;
+    await import_fs8.promises.unlink(file);
+  } catch {
+    return null;
+  }
+  try {
+    await import_fs8.promises.rmdir(dir);
+  } catch {
+  }
+  return file;
+}
+var import_fs8, import_os3, import_path9, SKILL_ROOTS;
 var init_skillInstaller = __esm({
   "packages/core/src/skillInstaller.ts"() {
     "use strict";
+    import_fs8 = require("fs");
     import_os3 = require("os");
-    import_path8 = require("path");
+    import_path9 = require("path");
     init_interfaces();
     init_skillTemplate();
     init_cleanupSkillTemplate();
+    init_orchestrationSkillTemplate();
     SKILL_ROOTS = {
       claude: [".claude", "skills"],
       codex: [".agents", "skills"],
@@ -1507,7 +1624,7 @@ async function fileVersion(path2) {
   const name = path2.split("/").pop() ?? "";
   const re = VERSION_RES[name];
   try {
-    const raw = await import_fs7.promises.readFile(path2, "utf8");
+    const raw = await import_fs9.promises.readFile(path2, "utf8");
     return re ? re.exec(raw)?.[1] ?? "\uC54C \uC218 \uC5C6\uC74C" : "\uC788\uC74C";
   } catch {
     return null;
@@ -1515,7 +1632,7 @@ async function fileVersion(path2) {
 }
 async function exists(path2) {
   try {
-    await import_fs7.promises.access(path2);
+    await import_fs9.promises.access(path2);
     return true;
   } catch {
     return false;
@@ -1523,8 +1640,8 @@ async function exists(path2) {
 }
 async function readStatus(storageRoot, wsDir, opts = {}) {
   const execPath = opts.execPath ?? process.execPath;
-  const cliPath = (0, import_path9.join)(storageRoot, "bin", "agentbridge.js");
-  const helperPath = (0, import_path9.join)(storageRoot, "bin", "agentbridge-memory.js");
+  const cliPath = (0, import_path10.join)(storageRoot, "bin", "agentbridge.js");
+  const helperPath = (0, import_path10.join)(storageRoot, "bin", "agentbridge-memory.js");
   const lines = ["## AgentBridge \uBC30\uC120", ""];
   lines.push(`\uC6CC\uD06C\uC2A4\uD398\uC774\uC2A4  ${wsDir}`);
   lines.push(`\uB7F0\uD0C0\uC784        ${execPath}${await exists(execPath) ? "" : "  (\uC5C6\uC74C)"}`);
@@ -1556,12 +1673,12 @@ async function readStatus(storageRoot, wsDir, opts = {}) {
   }
   return lines.join("\n");
 }
-var import_fs7, import_path9, AGENTS, VERSION_RES;
+var import_fs9, import_path10, AGENTS, VERSION_RES;
 var init_status = __esm({
   "packages/core/src/agentCli/status.ts"() {
     "use strict";
-    import_fs7 = require("fs");
-    import_path9 = require("path");
+    import_fs9 = require("fs");
+    import_path10 = require("path");
     init_hookInstaller();
     init_skillInstaller();
     init_hostRequest();
@@ -1583,7 +1700,7 @@ var init_sessionFileWatcher = __esm({
 
 // packages/core/src/cliAdapter/turnSignal.ts
 function resolveTurnSignalFile(workspaceDir, sessionId) {
-  return (0, import_path10.join)(workspaceDir, "sessions", sessionId, TURN_SIGNAL_FILENAME);
+  return (0, import_path11.join)(workspaceDir, "sessions", sessionId, TURN_SIGNAL_FILENAME);
 }
 function str(v) {
   return typeof v === "string" && v.trim() ? v : "";
@@ -1618,14 +1735,14 @@ function parseTurnSignal(raw) {
 async function readTurnSignal(signalFilePath) {
   let raw;
   try {
-    raw = await import_fs8.promises.readFile(signalFilePath, "utf8");
+    raw = await import_fs10.promises.readFile(signalFilePath, "utf8");
   } catch {
     return null;
   }
   return parseTurnSignal(raw);
 }
 function resolveTurnStartFile(workspaceDir, sessionId) {
-  return (0, import_path10.join)(workspaceDir, "sessions", sessionId, TURN_START_FILENAME);
+  return (0, import_path11.join)(workspaceDir, "sessions", sessionId, TURN_START_FILENAME);
 }
 function parseTurnStart(raw) {
   let obj;
@@ -1651,18 +1768,18 @@ function parseTurnStart(raw) {
 async function readTurnStart(startFilePath) {
   let raw;
   try {
-    raw = await import_fs8.promises.readFile(startFilePath, "utf8");
+    raw = await import_fs10.promises.readFile(startFilePath, "utf8");
   } catch {
     return null;
   }
   return parseTurnStart(raw);
 }
-var import_fs8, import_path10, TURN_SIGNAL_FILENAME, TURN_START_FILENAME;
+var import_fs10, import_path11, TURN_SIGNAL_FILENAME, TURN_START_FILENAME;
 var init_turnSignal = __esm({
   "packages/core/src/cliAdapter/turnSignal.ts"() {
     "use strict";
-    import_fs8 = require("fs");
-    import_path10 = require("path");
+    import_fs10 = require("fs");
+    import_path11 = require("path");
     init_interfaces();
     init_sessionFileWatcher();
     TURN_SIGNAL_FILENAME = "turn-signal.json";
@@ -1672,16 +1789,16 @@ var init_turnSignal = __esm({
 
 // packages/core/src/replayPaths.ts
 function replayLogPath(sessionDir2) {
-  return (0, import_path11.join)(sessionDir2, "replay.log");
+  return (0, import_path12.join)(sessionDir2, "replay.log");
 }
 function replaySizePath(sessionDir2) {
-  return (0, import_path11.join)(sessionDir2, "replay-size.json");
+  return (0, import_path12.join)(sessionDir2, "replay-size.json");
 }
-var import_path11;
+var import_path12;
 var init_replayPaths = __esm({
   "packages/core/src/replayPaths.ts"() {
     "use strict";
-    import_path11 = require("path");
+    import_path12 = require("path");
   }
 });
 
@@ -1724,7 +1841,7 @@ async function cachedLastOutputAt(cache, path2, stat) {
 async function readSessionActivityInputs(workspaceDir, sessionId, io = defaultIo) {
   const startFile = resolveTurnStartFile(workspaceDir, sessionId);
   const signalFile = resolveTurnSignalFile(workspaceDir, sessionId);
-  const replayLogFile = replayLogPath((0, import_path12.join)(workspaceDir, "sessions", sessionId));
+  const replayLogFile = replayLogPath((0, import_path13.join)(workspaceDir, "sessions", sessionId));
   const [start, signal, lastOutputAt] = await Promise.all([
     cachedRead(startCache, startFile, io.stat, io.readTurnStart),
     cachedRead(signalCache, signalFile, io.stat, io.readTurnSignal),
@@ -1736,17 +1853,17 @@ async function readSessionActivityInputs(workspaceDir, sessionId, io = defaultIo
     lastOutputAt
   };
 }
-var import_fs9, import_path12, SILENCE_MS, defaultIo, startCache, signalCache, outputCache;
+var import_fs11, import_path13, SILENCE_MS, defaultIo, startCache, signalCache, outputCache;
 var init_sessionStatus = __esm({
   "packages/core/src/sessionStatus.ts"() {
     "use strict";
-    import_fs9 = require("fs");
-    import_path12 = require("path");
+    import_fs11 = require("fs");
+    import_path13 = require("path");
     init_turnSignal();
     init_replayPaths();
     SILENCE_MS = 6e4;
     defaultIo = {
-      stat: (path2) => import_fs9.promises.stat(path2),
+      stat: (path2) => import_fs11.promises.stat(path2),
       readTurnStart,
       readTurnSignal
     };
@@ -1758,12 +1875,12 @@ var init_sessionStatus = __esm({
 
 // packages/core/src/agent/reportState.ts
 function resolveReportReadFile(workspaceDir, sessionId) {
-  return (0, import_path13.join)(workspaceDir, "sessions", sessionId, REPORT_READ_FILENAME);
+  return (0, import_path14.join)(workspaceDir, "sessions", sessionId, REPORT_READ_FILENAME);
 }
 async function readReportReadAt(workspaceDir, sessionId) {
   let raw;
   try {
-    raw = await import_fs10.promises.readFile(resolveReportReadFile(workspaceDir, sessionId), "utf8");
+    raw = await import_fs12.promises.readFile(resolveReportReadFile(workspaceDir, sessionId), "utf8");
   } catch {
     return 0;
   }
@@ -1777,9 +1894,9 @@ async function readReportReadAt(workspaceDir, sessionId) {
 async function markReported(workspaceDir, sessionId, at = Date.now()) {
   const target = resolveReportReadFile(workspaceDir, sessionId);
   const tmp = `${target}.${process.pid}.${Date.now()}.tmp`;
-  await import_fs10.promises.mkdir((0, import_path13.join)(workspaceDir, "sessions", sessionId), { recursive: true });
-  await import_fs10.promises.writeFile(tmp, JSON.stringify({ at }), "utf8");
-  await import_fs10.promises.rename(tmp, target);
+  await import_fs12.promises.mkdir((0, import_path14.join)(workspaceDir, "sessions", sessionId), { recursive: true });
+  await import_fs12.promises.writeFile(tmp, JSON.stringify({ at }), "utf8");
+  await import_fs12.promises.rename(tmp, target);
 }
 async function isUnread(workspaceDir, sessionId) {
   const signal = await readTurnSignal(resolveTurnSignalFile(workspaceDir, sessionId));
@@ -1787,12 +1904,12 @@ async function isUnread(workspaceDir, sessionId) {
   const readAt = await readReportReadAt(workspaceDir, sessionId);
   return signal.at > readAt;
 }
-var import_fs10, import_path13, REPORT_READ_FILENAME;
+var import_fs12, import_path14, REPORT_READ_FILENAME;
 var init_reportState = __esm({
   "packages/core/src/agent/reportState.ts"() {
     "use strict";
-    import_fs10 = require("fs");
-    import_path13 = require("path");
+    import_fs12 = require("fs");
+    import_path14 = require("path");
     init_turnSignal();
     REPORT_READ_FILENAME = "report-read.json";
   }
@@ -1810,21 +1927,21 @@ var init_gitWorktree = __esm({
 // packages/core/src/agent/cleanup.ts
 async function worktreeExists(treePath) {
   try {
-    const stat = await import_fs11.promises.stat(treePath);
+    const stat = await import_fs13.promises.stat(treePath);
     return stat.isDirectory();
   } catch {
     return false;
   }
 }
 function resolveTreePath(workspaceDir, name) {
-  return (0, import_path14.join)(workspaceDir, "trees", name);
+  return (0, import_path15.join)(workspaceDir, "trees", name);
 }
-var import_fs11, import_path14;
+var import_fs13, import_path15;
 var init_cleanup = __esm({
   "packages/core/src/agent/cleanup.ts"() {
     "use strict";
-    import_fs11 = require("fs");
-    import_path14 = require("path");
+    import_fs13 = require("fs");
+    import_path15 = require("path");
     init_gitWorktree();
   }
 });
@@ -6283,11 +6400,11 @@ var require_addon_unicode11 = __commonJS({
 
 // packages/core/src/sessionOwner.ts
 function ownerPath(sessionDir2) {
-  return (0, import_path15.join)(sessionDir2, "owner.json");
+  return (0, import_path16.join)(sessionDir2, "owner.json");
 }
 async function readOwnerUnlocked(sessionDir2) {
   try {
-    const raw = await import_fs12.promises.readFile(ownerPath(sessionDir2), "utf8");
+    const raw = await import_fs14.promises.readFile(ownerPath(sessionDir2), "utf8");
     const parsed = JSON.parse(raw);
     if (typeof parsed.pid !== "number" || parsed.app !== "desktop" && parsed.app !== "extension") {
       return null;
@@ -6300,12 +6417,12 @@ async function readOwnerUnlocked(sessionDir2) {
 async function readOwner(sessionDir2) {
   return readOwnerUnlocked(sessionDir2);
 }
-var import_fs12, import_path15;
+var import_fs14, import_path16;
 var init_sessionOwner = __esm({
   "packages/core/src/sessionOwner.ts"() {
     "use strict";
-    import_fs12 = require("fs");
-    import_path15 = require("path");
+    import_fs14 = require("fs");
+    import_path16 = require("path");
     init_fileLock();
     init_replayPaths();
   }
@@ -6319,7 +6436,7 @@ function validSize(v) {
 }
 async function readReplaySize(sessionDir2) {
   try {
-    return JSON.parse(await import_fs13.promises.readFile(replaySizePath(sessionDir2), "utf8"));
+    return JSON.parse(await import_fs15.promises.readFile(replaySizePath(sessionDir2), "utf8"));
   } catch {
     return null;
   }
@@ -6327,7 +6444,7 @@ async function readReplaySize(sessionDir2) {
 async function renderScreen(sessionDir2) {
   let data;
   try {
-    data = await import_fs13.promises.readFile(replayLogPath(sessionDir2));
+    data = await import_fs15.promises.readFile(replayLogPath(sessionDir2));
   } catch {
     return null;
   }
@@ -6354,11 +6471,11 @@ async function renderScreen(sessionDir2) {
     term.dispose();
   }
 }
-var import_fs13, import_headless, import_addon_unicode11, DEFAULT_COLS, DEFAULT_ROWS;
+var import_fs15, import_headless, import_addon_unicode11, DEFAULT_COLS, DEFAULT_ROWS;
 var init_screenReplay = __esm({
   "packages/core/src/screenReplay.ts"() {
     "use strict";
-    import_fs13 = require("fs");
+    import_fs15 = require("fs");
     import_headless = __toESM(require_xterm_headless());
     import_addon_unicode11 = __toESM(require_addon_unicode11());
     init_replayPaths();
@@ -6389,7 +6506,7 @@ __export(agent_exports, {
 });
 async function readSessions(wsDir) {
   try {
-    const raw = await import_fs14.promises.readFile((0, import_path16.join)(wsDir, "workspace.json"), "utf8");
+    const raw = await import_fs16.promises.readFile((0, import_path17.join)(wsDir, "workspace.json"), "utf8");
     const parsed = JSON.parse(raw);
     return Array.isArray(parsed.sessions) ? parsed.sessions : [];
   } catch {
@@ -6397,7 +6514,7 @@ async function readSessions(wsDir) {
   }
 }
 async function readWorkspacePath(wsDir) {
-  const raw = await import_fs14.promises.readFile((0, import_path16.join)(wsDir, "workspace.json"), "utf8");
+  const raw = await import_fs16.promises.readFile((0, import_path17.join)(wsDir, "workspace.json"), "utf8");
   const parsed = JSON.parse(raw);
   if (!parsed.workspacePath) throw new Error("\uC774 \uD504\uB85C\uC81D\uD2B8\uC758 \uD3F4\uB354 \uACBD\uB85C\uB97C \uC54C \uC218 \uC5C6\uB2E4");
   return parsed.workspacePath;
@@ -6477,7 +6594,7 @@ async function agentRead(wsDir, callerSessionId, name, lastNOrOpts) {
     throw new Error("--screen\uC740 --last\uC640 \uD568\uAED8 \uC4F0\uC9C0 \uC54A\uB294\uB2E4");
   }
   const sub = await findSub(wsDir, callerSessionId, name);
-  const sessionDir2 = (0, import_path16.join)(wsDir, "sessions", sub.sessionId);
+  const sessionDir2 = (0, import_path17.join)(wsDir, "sessions", sub.sessionId);
   await markReported(wsDir, sub.sessionId);
   if (opts.screen) {
     return formatScreenSection(await renderScreen(sessionDir2));
@@ -6551,7 +6668,7 @@ async function renderEmpty(wsDir, subs, waited) {
   for (const s of subs) {
     lines.push(`  ${s.name}  ${formatSubLabel(s, stateText(s))}`);
     if (s.closed) {
-      const screen = await renderScreen((0, import_path16.join)(wsDir, "sessions", s.sessionId));
+      const screen = await renderScreen((0, import_path17.join)(wsDir, "sessions", s.sessionId));
       if (screen && screen.text) {
         lines.push(`    \u2014 \uC644\uB8CC \uC2E0\uD638 \uC5C6\uC774 \uB05D\uB0AC\uB2E4. \uC9C0\uAE08 \uD654\uBA74 (${screen.cols}\xD7${screen.rows}):`);
         for (const l of screen.text.split("\n")) lines.push(`      ${l}`);
@@ -6630,12 +6747,12 @@ function agentModels(sessionDir2, harnesses) {
     harnesses && harnesses.length > 0 ? { harnesses } : {}
   );
 }
-var import_fs14, import_path16, DEFAULT_WAIT_SEC, WAIT_POLL_MS, defaultSleep2, requestSeq;
+var import_fs16, import_path17, DEFAULT_WAIT_SEC, WAIT_POLL_MS, defaultSleep2, requestSeq;
 var init_agent = __esm({
   "packages/core/src/agentCli/agent.ts"() {
     "use strict";
-    import_fs14 = require("fs");
-    import_path16 = require("path");
+    import_fs16 = require("fs");
+    import_path17 = require("path");
     init_turnsStore();
     init_sessionStatus();
     init_reportState();
@@ -6662,16 +6779,18 @@ async function uninstallGlobal(homeDir) {
     for (const dirName of SKILL_DIRS) {
       const path2 = skillFilePath(agent, homeDir, dirName);
       try {
-        await import_fs15.promises.unlink(path2);
+        await import_fs17.promises.unlink(path2);
         removed.push(path2);
       } catch {
         continue;
       }
       try {
-        await import_fs15.promises.rmdir((0, import_path17.dirname)(path2));
+        await import_fs17.promises.rmdir((0, import_path18.dirname)(path2));
       } catch {
       }
     }
+    const legacy = await removeLegacySkill(skillsRootPath(agent, homeDir));
+    if (legacy) removed.push(legacy);
   }
   if (removed.length === 0) {
     return "\uAC77\uC5B4\uB0BC \uAC83\uC774 \uC5C6\uB2E4. \uC804\uC5ED\uC5D0 \uAE54\uB9B0 \uC6B0\uB9AC \uD56D\uBAA9\uC774 \uC5C6\uB2E4.";
@@ -6684,18 +6803,333 @@ async function uninstallGlobal(homeDir) {
     "\uC800\uC7A5\uC18C(\uB300\uD654 \uAE30\uB85D\uACFC \uC9C0\uC2DD)\uB294 \uADF8\uB300\uB85C \uB454\uB2E4."
   ].join("\n");
 }
-var import_fs15, import_path17, AGENTS2, SKILL_DIRS;
+var import_fs17, import_path18, AGENTS2, SKILL_DIRS;
 var init_uninstall = __esm({
   "packages/core/src/agentCli/uninstall.ts"() {
     "use strict";
-    import_fs15 = require("fs");
-    import_path17 = require("path");
+    import_fs17 = require("fs");
+    import_path18 = require("path");
     init_hookInstaller();
     init_skillInstaller();
     init_skillTemplate();
     init_cleanupSkillTemplate();
+    init_orchestrationSkillTemplate();
     AGENTS2 = ["claude", "codex", "agy"];
-    SKILL_DIRS = [SKILL_DIR_NAME, CLEANUP_SKILL_DIR_NAME];
+    SKILL_DIRS = [SKILL_DIR_NAME, ORCHESTRATION_SKILL_DIR_NAME, CLEANUP_SKILL_DIR_NAME];
+  }
+});
+
+// packages/core/src/modelScores.ts
+var modelScores_exports = {};
+__export(modelScores_exports, {
+  MODEL_SCORES_FILE: () => MODEL_SCORES_FILE,
+  MODEL_TIERS: () => MODEL_TIERS,
+  modelScoresPath: () => modelScoresPath,
+  parseModelScoreArgs: () => parseModelScoreArgs,
+  readModelScores: () => readModelScores,
+  setModelScore: () => setModelScore
+});
+function modelScoresPath(storageRoot) {
+  return (0, import_path19.join)(storageRoot, MODEL_SCORES_FILE);
+}
+function isModelTier(v) {
+  return typeof v === "string" && MODEL_TIERS.includes(v);
+}
+function isPlainObject(v) {
+  return typeof v === "object" && v !== null && !Array.isArray(v);
+}
+function isValidScoreNumber(v) {
+  return typeof v === "number" && Number.isFinite(v) && v >= 0;
+}
+function isValidDateString(v) {
+  if (typeof v !== "string" || !DATE_RE.test(v)) return false;
+  const [y, m, d] = v.split("-").map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  return dt.getUTCFullYear() === y && dt.getUTCMonth() === m - 1 && dt.getUTCDate() === d;
+}
+function setOwn(target, id, value) {
+  Object.defineProperty(target, id, {
+    value,
+    enumerable: true,
+    writable: true,
+    configurable: true
+  });
+}
+async function readModelScores(file) {
+  const fail2 = (error) => ({ scores: {}, tiers: {}, error });
+  let raw;
+  try {
+    raw = await import_fs18.promises.readFile(file, "utf8");
+  } catch (err) {
+    if (err.code === "ENOENT") {
+      return { scores: {}, tiers: {} };
+    }
+    return fail2(err instanceof Error ? err.message : String(err));
+  }
+  let parsed;
+  try {
+    parsed = JSON.parse(raw);
+  } catch (err) {
+    return fail2(err instanceof Error ? err.message : String(err));
+  }
+  if (!isPlainObject(parsed)) {
+    return fail2("\uCD5C\uC0C1\uC704\uAC00 \uAC1D\uCCB4\uAC00 \uC544\uB2C8\uB2E4");
+  }
+  for (const key of Object.keys(parsed)) {
+    if (key !== "models" && key !== "tiers") {
+      return fail2(`\uC54C \uC218 \uC5C6\uB294 \uCD5C\uC0C1\uC704 \uCE78: ${key}`);
+    }
+  }
+  if (!isPlainObject(parsed.models)) {
+    return fail2("models\uAC00 \uAC1D\uCCB4\uAC00 \uC544\uB2C8\uB2E4");
+  }
+  const scores = {};
+  for (const [id, entry] of Object.entries(parsed.models)) {
+    if (!id || CONTROL_CHAR_RE.test(id) || /\s/.test(id)) {
+      return fail2(`\uBAA8\uB378 id\uAC00 \uC62C\uBC14\uB974\uC9C0 \uC54A\uB2E4: ${JSON.stringify(id)}`);
+    }
+    if (!isPlainObject(entry)) {
+      return fail2(`${id}: \uD56D\uBAA9\uC774 \uAC1D\uCCB4\uAC00 \uC544\uB2C8\uB2E4`);
+    }
+    for (const key of Object.keys(entry)) {
+      if (!ENTRY_KEYS.has(key)) {
+        return fail2(`${id}: \uC54C \uC218 \uC5C6\uB294 \uCE78: ${key}`);
+      }
+    }
+    for (const field of NUMERIC_FIELDS) {
+      if (entry[field] !== void 0 && !isValidScoreNumber(entry[field])) {
+        return fail2(`${id}.${field}: 0 \uC774\uC0C1\uC758 \uC720\uD55C\uD55C \uC22B\uC790\uAC00 \uC544\uB2C8\uB2E4`);
+      }
+    }
+    if (entry.priceIn === void 0 !== (entry.priceOut === void 0)) {
+      return fail2(`${id}: priceIn\uACFC priceOut\uC740 \uB458 \uB2E4 \uC788\uAC70\uB098 \uB458 \uB2E4 \uC5C6\uC5B4\uC57C \uD55C\uB2E4`);
+    }
+    if (entry.note !== void 0) {
+      if (typeof entry.note !== "string") {
+        return fail2(`${id}.note: \uBB38\uC790\uC5F4\uC774 \uC544\uB2C8\uB2E4`);
+      }
+      if (CONTROL_CHAR_RE.test(entry.note)) {
+        return fail2(`${id}.note: \uC904\uBC14\uAFC8\uC774\uB098 \uC81C\uC5B4 \uBB38\uC790\uB97C \uB123\uC9C0 \uC54A\uB294\uB2E4`);
+      }
+    }
+    if (!isValidDateString(entry.checkedAt)) {
+      return fail2(`${id}.checkedAt: YYYY-MM-DD \uD615\uC2DD\uC774 \uC544\uB2C8\uB2E4`);
+    }
+    const clean = { checkedAt: entry.checkedAt };
+    if (entry.coding !== void 0) clean.coding = entry.coding;
+    if (entry.reasoning !== void 0) clean.reasoning = entry.reasoning;
+    if (entry.agent !== void 0) clean.agent = entry.agent;
+    if (entry.priceIn !== void 0 && entry.priceOut !== void 0) {
+      clean.priceIn = entry.priceIn;
+      clean.priceOut = entry.priceOut;
+    }
+    if (entry.note !== void 0) clean.note = entry.note;
+    setOwn(scores, id, clean);
+  }
+  const tiers = {};
+  if (parsed.tiers !== void 0) {
+    if (!isPlainObject(parsed.tiers)) {
+      return fail2("tiers\uAC00 \uAC1D\uCCB4\uAC00 \uC544\uB2C8\uB2E4");
+    }
+    for (const [id, tier] of Object.entries(parsed.tiers)) {
+      if (!id || CONTROL_CHAR_RE.test(id) || /\s/.test(id)) {
+        return fail2(`tiers\uC758 \uBAA8\uB378 id\uAC00 \uC62C\uBC14\uB974\uC9C0 \uC54A\uB2E4: ${JSON.stringify(id)}`);
+      }
+      if (!isModelTier(tier)) {
+        return fail2(`tiers.${id}: \uB4F1\uAE09\uC740 ${MODEL_TIERS.join("\xB7")} \uC911 \uD558\uB098\uB2E4`);
+      }
+      setOwn(tiers, id, tier);
+    }
+  }
+  return { scores, tiers };
+}
+function requireFlagValue(args, index, flag) {
+  const v = args[index + 1];
+  if (v === void 0 || v.startsWith("--")) {
+    throw new Error(`${flag}\uC5D0 \uAC12\uC774 \uC5C6\uB2E4`);
+  }
+  return v;
+}
+function parseNonNegativeNumber(raw, label) {
+  const trimmed = raw.trim();
+  if (!trimmed) {
+    throw new Error(`${label}\uC5D0 \uC22B\uC790\uAC00 \uC628\uB2E4`);
+  }
+  const n = Number(trimmed);
+  if (!Number.isFinite(n) || n < 0) {
+    throw new Error(`${label}\uC5D0\uB294 0 \uC774\uC0C1\uC758 \uC22B\uC790\uAC00 \uC628\uB2E4: ${raw}`);
+  }
+  return n;
+}
+function parseModelScoreArgs(args) {
+  const id = args[0];
+  if (!id || id.startsWith("--")) {
+    throw new Error("\uBAA8\uB378 id\uAC00 \uC5C6\uB2E4");
+  }
+  if (CONTROL_CHAR_RE.test(id)) {
+    throw new Error("\uBAA8\uB378 id\uC5D0 \uC904\uBC14\uAFC8\uC774\uB098 \uC81C\uC5B4 \uBB38\uC790\uB97C \uB123\uC9C0 \uC54A\uB294\uB2E4");
+  }
+  if (/\s/.test(id)) {
+    throw new Error(`\uBAA8\uB378 id\uC5D0 \uACF5\uBC31\uC744 \uB123\uC9C0 \uC54A\uB294\uB2E4: ${id}`);
+  }
+  const patch = {};
+  const seen = /* @__PURE__ */ new Set();
+  for (let i = 1; i < args.length; i++) {
+    const tok = args[i];
+    if (!tok.startsWith("--")) {
+      throw new Error(`\uC54C \uC218 \uC5C6\uB294 \uC778\uC790: ${tok}`);
+    }
+    if (!KNOWN_FLAGS.has(tok)) {
+      throw new Error(`\uC54C \uC218 \uC5C6\uB294 \uC635\uC158: ${tok}`);
+    }
+    if (seen.has(tok)) {
+      throw new Error(`${tok}\uC740 \uB450 \uBC88 \uC801\uC9C0 \uC54A\uB294\uB2E4`);
+    }
+    seen.add(tok);
+    switch (tok) {
+      case "--coding": {
+        patch.coding = parseNonNegativeNumber(requireFlagValue(args, i, tok), tok);
+        i++;
+        break;
+      }
+      case "--reasoning": {
+        patch.reasoning = parseNonNegativeNumber(requireFlagValue(args, i, tok), tok);
+        i++;
+        break;
+      }
+      case "--agent": {
+        patch.agent = parseNonNegativeNumber(requireFlagValue(args, i, tok), tok);
+        i++;
+        break;
+      }
+      case "--price": {
+        const raw = requireFlagValue(args, i, tok);
+        i++;
+        const parts = raw.split("/");
+        if (parts.length !== 2) {
+          throw new Error(`--price\uB294 \uC785\uB825/\uCD9C\uB825 \uD615\uC2DD\uC774\uB2E4: ${raw}`);
+        }
+        patch.priceIn = parseNonNegativeNumber(parts[0], "--price \uC785\uB825");
+        patch.priceOut = parseNonNegativeNumber(parts[1], "--price \uCD9C\uB825");
+        break;
+      }
+      case "--note": {
+        const note = requireFlagValue(args, i, tok);
+        i++;
+        if (CONTROL_CHAR_RE.test(note)) {
+          throw new Error("--note\uC5D0 \uC904\uBC14\uAFC8\uC774\uB098 \uC81C\uC5B4 \uBB38\uC790\uB97C \uB123\uC9C0 \uC54A\uB294\uB2E4");
+        }
+        patch.note = note;
+        break;
+      }
+      case "--tier": {
+        const tier = requireFlagValue(args, i, tok);
+        i++;
+        if (!isModelTier(tier)) {
+          throw new Error(`--tier\uB294 ${MODEL_TIERS.join("\xB7")} \uC911 \uD558\uB098\uB2E4: ${tier}`);
+        }
+        patch.tier = tier;
+        break;
+      }
+    }
+  }
+  if (Object.keys(patch).length === 0) {
+    throw new Error("\uC801\uC744 \uAC12\uC774 \uD558\uB098\uB3C4 \uC5C6\uB2E4 (--coding --reasoning --agent --price --note --tier \uC911 \uD558\uB098 \uC774\uC0C1)");
+  }
+  return { id, patch };
+}
+async function setModelScore(storageRoot, id, patch, today) {
+  if (!id || CONTROL_CHAR_RE.test(id) || /\s/.test(id)) {
+    throw new Error(`\uBAA8\uB378 id\uAC00 \uC62C\uBC14\uB974\uC9C0 \uC54A\uB2E4: ${JSON.stringify(id)}`);
+  }
+  if (!isValidDateString(today)) {
+    throw new Error(`\uB0A0\uC9DC\uB294 YYYY-MM-DD \uD615\uC2DD\uC774\uB2E4: ${today}`);
+  }
+  for (const field of NUMERIC_FIELDS) {
+    if (patch[field] !== void 0 && !isValidScoreNumber(patch[field])) {
+      throw new Error(`${field}\uC5D0\uB294 0 \uC774\uC0C1\uC758 \uC720\uD55C\uD55C \uC22B\uC790\uAC00 \uC628\uB2E4`);
+    }
+  }
+  if (patch.priceIn === void 0 !== (patch.priceOut === void 0)) {
+    throw new Error("priceIn\uACFC priceOut\uC740 \uB458 \uB2E4 \uC8FC\uAC70\uB098 \uB458 \uB2E4 \uBE44\uC6B4\uB2E4");
+  }
+  if (patch.tier !== void 0 && !isModelTier(patch.tier)) {
+    throw new Error(`tier\uB294 ${MODEL_TIERS.join("\xB7")} \uC911 \uD558\uB098\uB2E4`);
+  }
+  if (patch.note !== void 0) {
+    if (typeof patch.note !== "string") {
+      throw new Error("note\uB294 \uBB38\uC790\uC5F4\uC774\uB2E4");
+    }
+    if (CONTROL_CHAR_RE.test(patch.note)) {
+      throw new Error("note\uC5D0 \uC904\uBC14\uAFC8\uC774\uB098 \uC81C\uC5B4 \uBB38\uC790\uB97C \uB123\uC9C0 \uC54A\uB294\uB2E4");
+    }
+  }
+  return withFileLock(storageRoot, async () => {
+    const file = modelScoresPath(storageRoot);
+    const { scores, tiers, error } = await readModelScores(file);
+    if (error) {
+      throw new Error(`\uBAA8\uB378\uD45C \uD30C\uC77C\uC744 \uC77D\uC9C0 \uBABB\uD574 \uC4F0\uC9C0 \uC54A\uB294\uB2E4: ${file} (${error})`);
+    }
+    const hasScoreFields = NUMERIC_FIELDS.some((f) => patch[f] !== void 0) || patch.note !== void 0;
+    if (patch.tier === void 0 || hasScoreFields) {
+      const prev = Object.prototype.hasOwnProperty.call(scores, id) ? scores[id] : { checkedAt: today };
+      const next = { ...prev, checkedAt: today };
+      if (patch.coding !== void 0) next.coding = patch.coding;
+      if (patch.reasoning !== void 0) next.reasoning = patch.reasoning;
+      if (patch.agent !== void 0) next.agent = patch.agent;
+      if (patch.priceIn !== void 0 && patch.priceOut !== void 0) {
+        next.priceIn = patch.priceIn;
+        next.priceOut = patch.priceOut;
+      }
+      if (patch.note !== void 0) {
+        if (patch.note === "") delete next.note;
+        else next.note = patch.note;
+      }
+      setOwn(scores, id, next);
+    }
+    if (patch.tier !== void 0) setOwn(tiers, id, patch.tier);
+    const tmp = `${file}.${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2, 8)}.tmp`;
+    try {
+      await import_fs18.promises.writeFile(tmp, JSON.stringify(Object.keys(tiers).length > 0 ? { models: scores, tiers } : { models: scores }, null, 2) + "\n", "utf8");
+      await import_fs18.promises.rename(tmp, file);
+    } catch (err) {
+      await import_fs18.promises.rm(tmp, { force: true }).catch(() => {
+      });
+      throw err;
+    }
+    const scoreText = patch.tier === void 0 || hasScoreFields ? `${id} \uAE30\uB85D (\uD655\uC778 ${today})` : id;
+    return patch.tier === void 0 ? scoreText : `${scoreText} \uB4F1\uAE09 ${patch.tier}`;
+  });
+}
+var import_fs18, import_path19, MODEL_SCORES_FILE, MODEL_TIERS, DATE_RE, NUMERIC_FIELDS, ENTRY_KEYS, KNOWN_FLAGS, CONTROL_CHAR_RE;
+var init_modelScores = __esm({
+  "packages/core/src/modelScores.ts"() {
+    "use strict";
+    import_fs18 = require("fs");
+    import_path19 = require("path");
+    init_fileLock();
+    MODEL_SCORES_FILE = "model-scores.json";
+    MODEL_TIERS = ["frontier", "smart", "standard", "light", "off"];
+    DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+    NUMERIC_FIELDS = ["coding", "reasoning", "agent", "priceIn", "priceOut"];
+    ENTRY_KEYS = /* @__PURE__ */ new Set([
+      "coding",
+      "reasoning",
+      "agent",
+      "priceIn",
+      "priceOut",
+      "note",
+      "checkedAt"
+    ]);
+    KNOWN_FLAGS = /* @__PURE__ */ new Set([
+      "--coding",
+      "--reasoning",
+      "--agent",
+      "--price",
+      "--note",
+      "--tier"
+    ]);
+    CONTROL_CHAR_RE = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/;
   }
 });
 
@@ -6734,6 +7168,7 @@ var {
   DEFAULT_WAIT_SEC: DEFAULT_WAIT_SEC2
 } = (init_agent(), __toCommonJS(agent_exports));
 var { uninstallGlobal: uninstallGlobal2 } = (init_uninstall(), __toCommonJS(uninstall_exports));
+var { parseModelScoreArgs: parseModelScoreArgs2, setModelScore: setModelScore2 } = (init_modelScores(), __toCommonJS(modelScores_exports));
 var DEFAULT_TURNS = 3;
 var COMMANDS = [
   ["context", "\uD604\uC7AC \uD504\uB85C\uC81D\uD2B8\uC758 \uC555\uCD95\uB41C \uC791\uC5C5 \uC0C1\uD0DC"],
@@ -6748,6 +7183,7 @@ var COMMANDS = [
   ["memory withdraw <\uC81C\uC548 \uC2DD\uBCC4\uC790>", "\uB300\uAE30 \uC911\uC778 \uC81C\uC548\uC744 \uAC70\uB454\uB2E4"],
   ["status", "\uC5B4\uB514\uC5D0 \uBB34\uC5C7\uC774 \uAE54\uB824 \uC788\uB294\uC9C0\uC640 \uBC30\uC120 \uC790\uAC00 \uC9C4\uB2E8"],
   ["agent models [--harness]", "\uD558\uB2C8\uC2A4\uBCC4\uB85C \uACE0\uB97C \uC218 \uC788\uB294 \uBAA8\uB378\uACFC effort"],
+  ["agent models set <\uBAA8\uB378 id>", "\uBAA8\uB378\uD45C\uC5D0 \uC810\uC218\xB7\uBE44\uACE0\uB97C \uC801\uB294\uB2E4 (--coding --reasoning --agent --price \uC785\uB825/\uCD9C\uB825 --note --tier)"],
   ["agent start", '\uC11C\uBE0C\uC5D0\uC774\uC804\uD2B8\uB97C \uB744\uC6B4\uB2E4 (--prompt "..." [--harness claude,codex,agy] [--model] [--effort] [--isolate])'],
   ["agent list", "\uB744\uC6B4 \uC11C\uBE0C\uC758 \uBAA9\uB85D\uACFC \uC0C1\uD0DC"],
   ["agent check", "\uB05D\uB09C \uC11C\uBE0C\uAC00 \uC788\uB294\uC9C0 \uBCF8\uB2E4 (--wait\uBA74 \uC0DD\uAE38 \uB54C\uAE4C\uC9C0, --for <\uCD08>\uB85C \uC0C1\uD55C \uC870\uC815)"],
@@ -6813,7 +7249,7 @@ function harnessPairOption(flag, raw, harnesses) {
   if (!trimmed) fail(flag + "\uC5D0 \uAC12\uC774 \uC5C6\uB2E4");
   if (!trimmed.includes("=")) {
     if (new Set(harnesses).size > 1) {
-      fail("\uD558\uB2C8\uC2A4\uAC00 \uC5EC\uB7FF\uC774\uBA74 --model\uACFC --effort\uB294 claude=opus\uCC98\uB7FC \uD558\uB2C8\uC2A4\uBCC4\uB85C \uC4F4\uB2E4");
+      fail("\uD558\uB2C8\uC2A4\uAC00 \uC5EC\uB7FF\uC774\uBA74 --model\uACFC --effort\uB294 claude=claude-opus-5-5\uCC98\uB7FC \uD558\uB2C8\uC2A4\uBCC4\uB85C \uC4F4\uB2E4");
     }
     return { [harnesses[0]]: trimmed };
   }
@@ -6857,6 +7293,13 @@ function sessionDir(wsDir) {
   const token = process.env.AGENTBRIDGE_WS_SESSION || "";
   if (!token || token !== path.basename(token)) return void 0;
   return path.join(wsDir, "sessions", token);
+}
+function localToday() {
+  const now = /* @__PURE__ */ new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, "0");
+  const d = String(now.getDate()).padStart(2, "0");
+  return `${y}-${m}-${d}`;
 }
 async function dispatch(cmd, args, wsDir, storageRoot) {
   switch (cmd) {
@@ -6935,6 +7378,10 @@ async function dispatch(cmd, args, wsDir, storageRoot) {
       };
       switch (sub) {
         case "models": {
+          if (rest[0] === "set") {
+            const { id, patch } = parseModelScoreArgs2(rest.slice(1));
+            return setModelScore2(storageRoot, id, patch, localToday());
+          }
           const raw = strOption(rest, "--harness");
           const harnesses = raw ? raw.split(",").map((h) => h.trim()).filter(Boolean) : ["claude", "codex", "agy"];
           if (raw !== void 0 && harnesses.length === 0) fail("--harness\uC5D0 \uAC12\uC774 \uC5C6\uB2E4");

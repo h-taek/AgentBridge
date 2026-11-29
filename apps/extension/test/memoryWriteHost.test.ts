@@ -14,6 +14,7 @@ import {
   readProposals,
   writeProfileDocs,
   getGlobalDir,
+  proposalsDir,
 } from '@agentbridge/core';
 
 const addPayload = {
@@ -157,5 +158,218 @@ describe('memory write — 호스트가 실제로 쓴다', () => {
 
     const out = await applyMemoryWrite(storageRoot, parseMemoryWriteRequest(addPayload));
     assert.match(out, /memory update/);
+  });
+
+  it('같은 항목을 고치는 제안이 대기 중이면 거절하고 첫 제안 파일은 바이트 그대로 둔다', async () => {
+    const globalDir = getGlobalDir(storageRoot);
+    await writeProfileDocs(globalDir, 'default', {
+      docs: [
+        {
+          category: 'workflows',
+          slug: 'sub-eval',
+          title: 'Sub evaluation',
+          summary: '승인된 요약',
+          body: '승인된 본문',
+          indexEntries: ['sub evaluation'],
+        },
+        {
+          category: 'workflows',
+          slug: 'other-doc',
+          title: '다른 항목',
+          summary: '다른 요약',
+          body: '다른 본문',
+          indexEntries: ['다른 항목'],
+        },
+      ],
+    });
+
+    await applyMemoryWrite(
+      storageRoot,
+      parseMemoryWriteRequest({
+        op: 'update',
+        scope: 'user',
+        profileId: 'default',
+        id: 'workflows/sub-eval',
+        fields: { summary: '첫 제안 요약', body: '첫 제안 본문 첫 줄\n둘째 줄' },
+      }),
+    );
+
+    const [firstProposal] = await readProposals(globalDir, 'default', 'user');
+    assert.ok(firstProposal);
+    const proposalFile = join(proposalsDir(globalDir, 'default', 'user'), `${firstProposal.id}.json`);
+    const beforeBytes = await fs.readFile(proposalFile);
+
+    await assert.rejects(
+      () =>
+        applyMemoryWrite(
+          storageRoot,
+          parseMemoryWriteRequest({
+            op: 'update',
+            scope: 'user',
+            profileId: 'default',
+            id: 'workflows/sub-eval',
+            fields: { body: '덮어쓰려는 둘째 본문' },
+          }),
+        ),
+      (err: unknown) => {
+        assert.ok(err instanceof WriteError);
+        const lines = err.message.split('\n');
+        assert.equal(lines[0], `대기 중인 제안이 있다: ${firstProposal.id}`);
+        assert.ok(err.message.includes('Sub evaluation'));
+        assert.ok(err.message.includes('첫 제안 요약'));
+        assert.ok(err.message.includes('첫 제안 본문 첫 줄\n둘째 줄'));
+        assert.ok(!err.message.includes('덮어쓰려는 둘째 본문'));
+        assert.ok(lines[lines.length - 1]!.includes(`memory withdraw ${firstProposal.id}`));
+        return true;
+      },
+    );
+
+    const afterBytes = await fs.readFile(proposalFile);
+    assert.deepEqual(afterBytes, beforeBytes);
+    assert.equal((await readProposals(globalDir, 'default', 'user')).length, 1);
+
+    const otherOut = await applyMemoryWrite(
+      storageRoot,
+      parseMemoryWriteRequest({
+        op: 'update',
+        scope: 'user',
+        profileId: 'default',
+        id: 'workflows/other-doc',
+        fields: { body: '다른 항목 고침' },
+      }),
+    );
+    assert.match(otherOut, /고침 제안/);
+    assert.equal((await readProposals(globalDir, 'default', 'user')).length, 2);
+  });
+
+  it('첫 제안이 제목을 바꿨어도 targetSlug로 찾아 거절하고 대기 중 본문을 보여 준다', async () => {
+    const globalDir = getGlobalDir(storageRoot);
+    await writeProfileDocs(globalDir, 'default', {
+      docs: [{
+        category: 'workflows',
+        slug: 'target-match',
+        title: '원래 제목',
+        summary: '원래 요약',
+        body: '원래 본문',
+        indexEntries: ['원래 제목'],
+      }],
+    });
+
+    await applyMemoryWrite(
+      storageRoot,
+      parseMemoryWriteRequest({
+        op: 'update',
+        scope: 'user',
+        profileId: 'default',
+        id: 'workflows/target-match',
+        fields: { title: '바뀐 제목', summary: '바뀐 요약', body: '대기 중인 새 본문' },
+      }),
+    );
+
+    const [pending] = await readProposals(globalDir, 'default', 'user');
+    assert.ok(pending);
+    const proposalFile = join(proposalsDir(globalDir, 'default', 'user'), `${pending.id}.json`);
+    const beforeBytes = await fs.readFile(proposalFile);
+
+    await assert.rejects(
+      () =>
+        applyMemoryWrite(
+          storageRoot,
+          parseMemoryWriteRequest({
+            op: 'update',
+            scope: 'user',
+            profileId: 'default',
+            id: 'workflows/target-match',
+            fields: { title: '또 다른 제목', body: '세 번째 본문' },
+          }),
+        ),
+      (err: unknown) => {
+        assert.ok(err instanceof WriteError);
+        assert.equal(err.message.split('\n')[0], `대기 중인 제안이 있다: ${pending.id}`);
+        assert.ok(err.message.includes('바뀐 제목'));
+        assert.ok(err.message.includes('바뀐 요약'));
+        assert.ok(err.message.includes('대기 중인 새 본문'));
+        assert.ok(err.message.includes(`memory withdraw ${pending.id}`));
+        return true;
+      },
+    );
+
+    const afterBytes = await fs.readFile(proposalFile);
+    assert.deepEqual(afterBytes, beforeBytes);
+    assert.equal((await readProposals(globalDir, 'default', 'user')).length, 1);
+  });
+
+  it('같은 슬러그라도 다른 카테고리나 다른 범위는 막지 않는다', async () => {
+    const globalDir = getGlobalDir(storageRoot);
+    await writeProfileDocs(globalDir, 'default', {
+      docs: [
+        {
+          category: 'workflows',
+          slug: 'shared-slug',
+          title: '워크플로우 항목',
+          summary: '요약 1',
+          body: '본문 1',
+          indexEntries: ['워크플로우'],
+        },
+        {
+          category: 'conventions',
+          slug: 'shared-slug',
+          title: '컨벤션 항목',
+          summary: '요약 2',
+          body: '본문 2',
+          indexEntries: ['컨벤션'],
+        },
+      ],
+    });
+    await writeProfileDocs(
+      globalDir,
+      'proj-1',
+      {
+        docs: [{
+          category: 'workflows',
+          slug: 'shared-slug',
+          title: '프로젝트 워크플로우 항목',
+          summary: '요약 3',
+          body: '본문 3',
+          indexEntries: ['프로젝트'],
+        }],
+      },
+      'project',
+    );
+
+    await applyMemoryWrite(
+      storageRoot,
+      parseMemoryWriteRequest({
+        op: 'update',
+        scope: 'user',
+        profileId: 'default',
+        id: 'workflows/shared-slug',
+        fields: { body: '워크플로우 고침' },
+      }),
+    );
+
+    const diffCatOut = await applyMemoryWrite(
+      storageRoot,
+      parseMemoryWriteRequest({
+        op: 'update',
+        scope: 'user',
+        profileId: 'default',
+        id: 'conventions/shared-slug',
+        fields: { body: '컨벤션 고침' },
+      }),
+    );
+    assert.match(diffCatOut, /고침 제안/);
+
+    const diffScopeOut = await applyMemoryWrite(
+      storageRoot,
+      parseMemoryWriteRequest({
+        op: 'update',
+        scope: 'project',
+        profileId: 'proj-1',
+        id: 'workflows/shared-slug',
+        fields: { body: '프로젝트 고침' },
+      }),
+    );
+    assert.match(diffScopeOut, /고침 제안/);
   });
 });

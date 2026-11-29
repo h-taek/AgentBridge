@@ -152,4 +152,64 @@ describe('usage/usageStore', () => {
     await store.refresh();
     assert.equal(peak, 3);
   });
+
+  it('진행 중인 조회를 기다린다 — 두 번째 refresh도 첫 조회가 끝난 뒤에 끝난다', async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((r) => { release = r; });
+    let fetches = 0;
+    const store = createUsageStore({
+      now: () => 0,
+      fetchOne: async (cli) => {
+        fetches += 1;
+        await gate;
+        return snap(cli, 5, 0);
+      },
+      schedule: () => () => {},
+    });
+
+    const first = store.refresh();
+    let secondDone = false;
+    const second = store.refresh().then(() => { secondDone = true; });
+    await new Promise((r) => setImmediate(r));
+    assert.equal(secondDone, false, '첫 조회가 끝나기 전에 두 번째가 끝났다');
+    assert.deepEqual(store.getAll(), {});
+
+    release();
+    await Promise.all([first, second]);
+    assert.equal(secondDone, true);
+    assert.equal(fetches, 3, '진행 중인 조회를 또 띄웠다');
+    assert.equal(store.getAll().claude?.windows[0]?.usedPercent, 5);
+  });
+
+  it('강제 새로고침은 진행 중인 조회가 있어도 새로 조회하고 새 결과로 끝난다', async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((r) => { release = r; });
+    const calls: CliKind[] = [];
+    const store = createUsageStore({
+      now: () => 0,
+      fetchOne: async (cli) => {
+        calls.push(cli);
+        // 처음 세 번(첫 refresh)은 늦게 끝나는 옛 조회, 그 뒤는 바로 끝나는 새 조회다.
+        if (calls.length <= 3) {
+          await gate;
+          return snap(cli, 90, 0);
+        }
+        return snap(cli, 5, 0);
+      },
+      schedule: () => () => {},
+    });
+
+    const old = store.refresh();
+    await new Promise((r) => setImmediate(r));
+    assert.equal(calls.length, 3);
+
+    await store.refresh({ force: true });
+    assert.equal(calls.length, 6, '강제 새로고침이 진행 중인 조회에 붙었다');
+    assert.equal(store.getAll().claude?.windows[0]?.usedPercent, 5);
+
+    // 옛 조회가 뒤늦게 끝나도 새 결과를 덮지 않는다.
+    release();
+    await old;
+    assert.equal(store.getAll().claude?.windows[0]?.usedPercent, 5);
+  });
 });
