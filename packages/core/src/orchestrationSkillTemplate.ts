@@ -67,11 +67,13 @@ untouched.
 - After filling scores, if any model reads \`등급 없음\`, ask the user its tier —
   one question per model — using your harness's question tool (a tool that
   shows choices), or in chat waiting for the reply when your harness has no
-  such tool. The choices are the five tiers (\`frontier\`, \`smart\`, \`standard\`,
-  \`light\`, \`off\`). Put in each question that model's coding, reasoning and
-  agent index and its input and output price per million tokens. Write the
-  user's answer with \`agent models set <id> --tier <tier>\`. Never guess a tier
-  yourself.
+  such tool. The choices are \`frontier\`, \`smart\`, \`standard\` and \`light\`, and
+  the question tells the user to type \`off\` in the tool's free-text ("Other")
+  field (the question tool takes at most four choices). When asking in chat,
+  show all five (\`frontier\`, \`smart\`, \`standard\`, \`light\`, \`off\`). Put in each
+  question that model's coding, reasoning and agent index and its input and
+  output price per million tokens. Write the user's answer with
+  \`agent models set <id> --tier <tier>\`. Never guess a tier yourself.
 
 ### The source
 
@@ -284,9 +286,10 @@ and markers:
   That self-check does not replace review. Review is done by a session other
   than the implementer.
 - The reviewer rule: a reviewer is never a lower tier than the implementer.
-  Among the harnesses you can use, choose in this order: a model from another
-  vendor, then another model from the same vendor, then a new session of the
-  same model.
+  When the review tier in the 'Choosing a sub' role table is lower than the
+  implementer's tier, use the higher of the two. Among the harnesses you can
+  use, choose in this order: a model from another vendor, then another model
+  from the same vendor, then a new session of the same model.
 - One review sub per stage. Do not skip mechanical work — review it on \`light\`.
   Work that takes judgment, a large diff, a risk area (money, permissions,
   migrations, concurrency, external input) and the plan review before work
@@ -377,12 +380,17 @@ and markers:
     committed, a review sub once you have read its report and ruled, a stalled
     sub once you decide not to hand it more work. Do not save the closing for
     the end of the round.
-13. Ledger: keep a file of the finished tasks, the fix rounds and the
-    verdicts (what, why, and what it costs if wrong), so that after your
-    context is compacted you do not hand out a finished task again. Keep it
-    where git does not track it — your harness's temporary folder, for one —
-    and discard it once the work is done and you have reported the list of
-    verdicts to the user.
+13. Ledger: one file per plan at
+    \`<AGENTBRIDGE_WS_DIR>/orchestration/<plan file name>.md\` (under
+    \`~/agentbridge/workspaces/<workspace>/\`). The first line holds the plan
+    file path and the base commit. Write each event as it happens: starting a
+    sub (name, harness, model, effort, task), receiving a report (state,
+    commit), merging (commit and full-suite test result), verdicts (what, why,
+    and what it costs if wrong), fix rounds, deferred findings, and user
+    decisions. After opening this skill or after your context was compacted,
+    read that plan's ledger first, trust the ledger and \`git log\` over your
+    own memory, and never hand off finished work again. Delete it after
+    reporting the list of verdicts to the user.
 
 ## Escalating to the user
 

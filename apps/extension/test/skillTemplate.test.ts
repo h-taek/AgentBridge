@@ -324,7 +324,8 @@ describe('agentbridge-orchestration 스킬 (0.10.0 spec/04)', () => {
         // 등급 없음 모델은 모델마다 하나씩 질문 창(없으면 대화 글)으로 지수·가격을 실어 묻고 --tier로 적는다
         'After filling scores, if any model reads `등급 없음`, ask the user its tier — one question per model',
         "using your harness's question tool (a tool that shows choices), or in chat waiting for the reply when your harness has no such tool",
-        'The choices are the five tiers (`frontier`, `smart`, `standard`, `light`, `off`).',
+        'The choices are `frontier`, `smart`, `standard` and `light`, and the question tells the user to type `off` in the tool\'s free-text ("Other") field (the question tool takes at most four choices).',
+        'When asking in chat, show all five (`frontier`, `smart`, `standard`, `light`, `off`).',
         "Put in each question that model's coding, reasoning and agent index and its input and output price per million tokens.",
         "Write the user's answer with `agent models set <id> --tier <tier>`.",
         'Never guess a tier yourself.',
@@ -347,12 +348,13 @@ describe('agentbridge-orchestration 스킬 (0.10.0 spec/04)', () => {
         'If the source lacks a price or has only one of input and output, do not write a price; say so in the note.',
         'A note is for what saves the next lookup, such as why a score or price is blank; once noted, do not look that model up again until the seven-day refresh.',
       );
-      // 출처에서 사라진 모델에 관한 문장은 없다.
+      // 출처에서 사라진 모델에 관한 문장과 옛 다섯 선택지 문장은 없다.
       for (const gone of [
         'disappeared',
         'gone from the source',
         'No command deletes scores',
         'decide from the date and the note',
+        'The choices are the five tiers',
       ]) {
         assert.ok(!text.includes(gone), `없어야 한다: ${gone}`);
       }
@@ -478,6 +480,7 @@ describe('agentbridge-orchestration 스킬 (0.10.0 spec/04)', () => {
         'That self-check does not replace review.',
         // 검토자 조건
         'a reviewer is never a lower tier than the implementer',
+        "When the review tier in the 'Choosing a sub' role table is lower than the implementer's tier, use the higher of the two.",
         'a model from another vendor, then another model from the same vendor, then a new session of the same model',
         // 단계마다 검토 서브 하나 — 기계적 작업도 light로 검토한다
         'One review sub per stage. Do not skip mechanical work — review it on `light`.',
@@ -589,9 +592,21 @@ describe('agentbridge-orchestration 스킬 (0.10.0 spec/04)', () => {
         // 12단계: 끝난 서브는 그때마다 닫는다
         'close each sub as soon as its part is over, with `agent close <name>` — an implementation sub once its merged result is committed, a review sub once you have read its report and ruled, a stalled sub once you decide not to hand it more work.',
         'Do not save the closing for the end of the round.',
-        // 13단계: 장부는 git이 추적하지 않는 자리
-        'Keep it where git does not track it',
+        // 13단계: 계획별 장부 위치·첫 줄·실시간 기록·열었거나 압축된 뒤 복원·보고 뒤 삭제
+        '13. Ledger: one file per plan at `<AGENTBRIDGE_WS_DIR>/orchestration/<plan file name>.md` (under `~/agentbridge/workspaces/<workspace>/`).',
+        'The first line holds the plan file path and the base commit.',
+        'Write each event as it happens: starting a sub (name, harness, model, effort, task), receiving a report (state, commit), merging (commit and full-suite test result), verdicts (what, why, and what it costs if wrong), fix rounds, deferred findings, and user decisions.',
+        "After opening this skill or after your context was compacted, read that plan's ledger first, trust the ledger and `git log` over your own memory, and never hand off finished work again.",
+        'Delete it after reporting the list of verdicts to the user.',
       );
+      for (const gone of [
+        'Keep it where git does not track it',
+        "your harness's temporary folder",
+        'temporary folder',
+        'discard it once the work is done',
+      ]) {
+        assert.ok(!text.includes(gone), `옛 장부 문구가 남아 있다: ${gone}`);
+      }
     });
 
     it('§5-7 사람에게 올리기', () => {
