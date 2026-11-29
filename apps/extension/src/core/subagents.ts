@@ -25,7 +25,6 @@ import {
   HOST_AGENT_STOP,
   HOST_AGENT_CLOSE,
   HOST_AGENT_MERGE,
-  HOST_AGENT_MODELS,
   HOST_SESSION_NEW,
   addWorktree,
   isGitRepo,
@@ -57,7 +56,7 @@ import * as workspaceStore from './workspaceStore';
 import { getWorkspaceStore, getCoreEnvProbe, getLogger, resolveRefineDecision } from './coreInstances';
 import * as output from '../log/output';
 import { registerRepo, unregisterRepo } from './scmView';
-import { handleAgentModels, createHarnessRunner } from './modelLookup';
+import { createHarnessRunner } from './modelLookup';
 
 // 서브 이름을 짓는 헤드리스 호출 상한. 메인 세션의 자동 명명과 같은 값이다 — 첫 프롬프트 하나만
 // 보내는 가벼운 호출이라 짧게 잡는다.
@@ -680,6 +679,5 @@ export const subagentHostHandlers = {
   [HOST_AGENT_STOP]: handleStop,
   [HOST_AGENT_CLOSE]: handleClose,
   [HOST_AGENT_MERGE]: handleMerge,
-  [HOST_AGENT_MODELS]: handleAgentModels,
   [HOST_SESSION_NEW]: handleSessionNew,
 };

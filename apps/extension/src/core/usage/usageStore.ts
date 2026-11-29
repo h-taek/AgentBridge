@@ -28,6 +28,12 @@ export interface UsageStore {
 export function createUsageStore(deps: UsageStoreDeps): UsageStore {
   const snapshots = new Map<CliKind, UsageSnapshot>();
   const attemptedAt = new Map<CliKind, number>();
+  // 진행 중인 조회. 시도 시각을 먼저 찍어 TTL 안으로 보이는 조회도 끝나기 전에는 기다릴 수 있게 한다.
+  const inflight = new Map<CliKind, Promise<void>>();
+  // CLI마다 가장 최근에 띄운 조회의 번호. 강제 새로고침이 먼저 띄운 조회보다 늦게 끝나는 옛 결과가
+  // 새 결과를 덮지 않게 한다.
+  const latest = new Map<CliKind, number>();
+  let seq = 0;
   const listeners = new Set<() => void>();
   let unschedule: (() => void) | undefined;
 
@@ -39,13 +45,24 @@ export function createUsageStore(deps: UsageStoreDeps): UsageStore {
   async function fetchInto(cli: CliKind): Promise<void> {
     // 성공이든 실패든 시도 시각을 남긴다. 실패한 CLI를 매 주기 다시 때리지 않기 위해서다.
     attemptedAt.set(cli, deps.now());
+    const mine = ++seq;
+    latest.set(cli, mine);
     try {
       const snapshot = await deps.fetchOne(cli);
+      if (latest.get(cli) !== mine) return;
       if (snapshot) snapshots.set(cli, snapshot);
       else snapshots.delete(cli);
     } catch {
-      snapshots.delete(cli);
+      if (latest.get(cli) === mine) snapshots.delete(cli);
     }
+  }
+
+  function startFetch(cli: CliKind): Promise<void> {
+    const running = fetchInto(cli).finally(() => {
+      if (inflight.get(cli) === running) inflight.delete(cli);
+    });
+    inflight.set(cli, running);
+    return running;
   }
 
   return {
@@ -56,10 +73,18 @@ export function createUsageStore(deps: UsageStoreDeps): UsageStore {
     },
 
     async refresh(opts) {
-      const targets = opts?.force ? [...CLI_KINDS] : CLI_KINDS.filter(stale);
-      if (targets.length === 0) return;
+      // 강제 새로고침은 진행 중인 조회가 있어도 새로 띄운다(로그인을 다시 한 직후처럼 옛 결과가
+      // 틀린 경우). 그냥 새로고침은 진행 중인 조회가 있으면 그 조회가 끝나기를 기다린다.
+      const waits: Promise<void>[] = [];
+      for (const cli of CLI_KINDS) {
+        const running = inflight.get(cli);
+        if (opts?.force) waits.push(startFetch(cli));
+        else if (running) waits.push(running);
+        else if (stale(cli)) waits.push(startFetch(cli));
+      }
+      if (waits.length === 0) return;
       // 하나가 실패해도 나머지 결과를 쓴다 — fetchInto가 스스로 삼킨다.
-      await Promise.all(targets.map(fetchInto));
+      await Promise.all(waits);
       for (const listener of listeners) listener();
     },
 

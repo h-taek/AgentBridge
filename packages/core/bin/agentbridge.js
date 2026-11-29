@@ -159,7 +159,7 @@ function harnessPairOption(flag, raw, harnesses) {
   if (!trimmed.includes('=')) {
     // 하니스 종류로 센다 — 같은 하니스를 둘 띄우면(claude,claude) 단일 값을 둘 다에 쓴다.
     if (new Set(harnesses).size > 1) {
-      fail('하니스가 여럿이면 --model과 --effort는 claude=opus처럼 하니스별로 쓴다')
+      fail('하니스가 여럿이면 --model과 --effort는 claude=claude-opus-5-5처럼 하니스별로 쓴다')
     }
     return { [harnesses[0]]: trimmed }
   }

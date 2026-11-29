@@ -212,6 +212,16 @@ describe('usage/normalize', () => {
     });
   });
 
+  describe('agy — 창이 없는 응답', () => {
+    it('어느 묶음에도 창이 없으면 groups는 빈 배열이다 (undefined가 아니다)', () => {
+      const raw = { groups: [{ buckets: [{ bucketId: 'other', remainingFraction: 0.5 }] }] };
+      const s = normalizeUsage('agy', raw, FETCHED_AT);
+      assert.deepEqual(s.groups, []);
+      assert.deepEqual(s.windows, []);
+      assert.equal(s.status, 'unsupported');
+    });
+  });
+
   describe('공통', () => {
     it('fetchedAt과 cli를 그대로 싣는다', () => {
       const s = normalizeUsage('codex', load('codex'), FETCHED_AT);

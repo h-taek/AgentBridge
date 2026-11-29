@@ -7189,7 +7189,7 @@ function harnessPairOption(flag, raw, harnesses) {
   if (!trimmed) fail(flag + "\uC5D0 \uAC12\uC774 \uC5C6\uB2E4");
   if (!trimmed.includes("=")) {
     if (new Set(harnesses).size > 1) {
-      fail("\uD558\uB2C8\uC2A4\uAC00 \uC5EC\uB7FF\uC774\uBA74 --model\uACFC --effort\uB294 claude=opus\uCC98\uB7FC \uD558\uB2C8\uC2A4\uBCC4\uB85C \uC4F4\uB2E4");
+      fail("\uD558\uB2C8\uC2A4\uAC00 \uC5EC\uB7FF\uC774\uBA74 --model\uACFC --effort\uB294 claude=claude-opus-5-5\uCC98\uB7FC \uD558\uB2C8\uC2A4\uBCC4\uB85C \uC4F4\uB2E4");
     }
     return { [harnesses[0]]: trimmed };
   }

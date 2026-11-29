@@ -159,6 +159,23 @@ describe('usage/fetchUsage', () => {
     assert.equal(JSON.stringify(s).includes('sk-ant-secret'), false);
   });
 
+  it('codex — 응답의 plan_type을 요금제로 싣는다 (성공 경로가 null로 덮지 않는다)', async () => {
+    const body = JSON.stringify({ ...(JSON.parse(fixture('codex')) as object), plan_type: 'pro' });
+    const io: CredentialIO = {
+      readKeychain: () => null,
+      readTextFile: (path) =>
+        path === join(HOME, '.codex', 'auth.json')
+          ? JSON.stringify({ tokens: { access_token: 'codex-secret', account_id: 'acct-1' } })
+          : null,
+      env: {},
+      home: HOME,
+    };
+    const h = harness({ responses: [ok(body)] });
+    const s = await fetchUsage('codex', { ...h.deps, io });
+    assert.equal(s?.status, 'ok');
+    assert.equal(s?.planName, 'pro');
+  });
+
   describe('claude 요금제', () => {
     const claudePlanBlob = (
       subscriptionType: string | null,

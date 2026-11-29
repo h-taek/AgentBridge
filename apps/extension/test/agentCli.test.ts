@@ -653,7 +653,12 @@ describe('agent CLI — 골격과 신원 해소 (0.5.0 W1)', () => {
               request_id: 'r1',
               response: {
                 models: [
-                  { value: 'opus', supportsEffort: true, supportedEffortLevels: ['low', 'medium', 'high'] },
+                  {
+                    value: 'opus',
+                    resolvedModel: 'claude-opus-5-5',
+                    supportsEffort: true,
+                    supportedEffortLevels: ['low', 'medium', 'high'],
+                  },
                   { value: 'claude-haiku-4-5-20251001', supportsEffort: false },
                 ],
               },
@@ -689,9 +694,17 @@ describe('agent CLI — 골격과 신원 해소 (0.5.0 W1)', () => {
     assert.equal(r.status, 0);
     assert.equal(seenKind, HOST_AGENT_MODELS);
     assert.deepEqual(seenHarnesses, ['claude', 'codex', 'agy']);
-    assert.match(r.stdout, /## claude\n\n {2}opus\s+low medium high\n {2}claude-haiku-4-5-20251001\s+\(effort 없음\)/);
-    assert.match(r.stdout, /## codex\n\n {2}gpt-6\.1-sol\s+low ultra/);
-    assert.match(r.stdout, /## agy\n\n {2}gemini-4-hydrogen\s+low\n {2}gemini-pro-orchestrator-g1-pro\s+\(effort 없음\)/);
+    assert.match(
+      r.stdout,
+      /## claude\n\n {2}claude-opus-5-5\s+표에 없음\s+effort low medium high\n {2}claude-haiku-4-5-20251001\s+표에 없음\s+\(effort 없음\)/,
+    );
+    assert.doesNotMatch(r.stdout, /^ {2}opus\b/m);
+    assert.match(r.stdout, /## codex\n\n {2}gpt-6\.1-sol\s+표에 없음\s+effort low ultra/);
+    assert.match(
+      r.stdout,
+      /## agy\n\n {2}gemini-4-hydrogen\s+표에 없음\s+effort low\n {2}gemini-pro-orchestrator-g1-pro\s+표에 없음\s+\(effort 없음\)/,
+    );
+    assert.match(r.stdout, /코딩·추론·에이전트·가격: llm-stats\.com \(https:\/\/llm-stats\.com\)/);
   });
 
   it('agent models — --harness로 대상을 좁히고 실패한 하니스는 조회 실패로 낸다', async () => {
@@ -700,7 +713,14 @@ describe('agent CLI — 골격과 신원 해소 (0.5.0 W1)', () => {
       run: async (h) => {
         if (h === 'agy') throw new Error('15초 시간 초과');
         return {
-          models: [{ value: 'opus', supportsEffort: true, supportedEffortLevels: ['high'] }],
+          models: [
+            {
+              value: 'opus',
+              resolvedModel: 'claude-opus-5-5',
+              supportsEffort: true,
+              supportedEffortLevels: ['high'],
+            },
+          ],
         };
       },
     });
@@ -713,7 +733,7 @@ describe('agent CLI — 골격과 신원 해소 (0.5.0 W1)', () => {
     });
     assert.equal(r.status, 0);
     assert.deepEqual(seenHarnesses, ['claude', 'agy']);
-    assert.match(r.stdout, /## claude/);
+    assert.match(r.stdout, /## claude\n\n {2}claude-opus-5-5\s+표에 없음\s+effort high/);
     assert.doesNotMatch(r.stdout, /## codex/);
     assert.match(r.stdout, /## agy\n\n {2}조회 실패 \(15초 시간 초과\)/);
   });
@@ -990,7 +1010,7 @@ describe('agent CLI — 골격과 신원 해소 (0.5.0 W1)', () => {
     assert.equal(multiNoPair.status, 2);
     assert.match(
       multiNoPair.stderr,
-      /하니스가 여럿이면 --model과 --effort는 claude=opus처럼 하니스별로 쓴다/,
+      /하니스가 여럿이면 --model과 --effort는 claude=claude-opus-5-5처럼 하니스별로 쓴다/,
     );
 
     // 2) 짝에 --harness에 없는 하니스 (--model · --effort 둘 다)

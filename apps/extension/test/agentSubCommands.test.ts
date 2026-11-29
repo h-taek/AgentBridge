@@ -501,7 +501,12 @@ describe('handleStart — 모델·effort 검사와 스폰 연결 (0.8.0 §3·§6
     if (harness === 'claude') {
       return {
         models: [
-          { value: 'opus', supportsEffort: true, supportedEffortLevels: ['low', 'medium', 'high'] },
+          {
+            value: 'opus',
+            resolvedModel: 'claude-opus-5-5',
+            supportsEffort: true,
+            supportedEffortLevels: ['low', 'medium', 'high'],
+          },
           { value: 'claude-haiku-4-5-20251001', supportsEffort: false },
         ],
       };
@@ -602,7 +607,7 @@ describe('handleStart — 모델·effort 검사와 스폰 연결 (0.8.0 §3·§6
     assert.equal(cliRes.status, 2);
     assert.match(
       cliRes.stderr,
-      /하니스가 여럿이면 --model과 --effort는 claude=opus처럼 하니스별로 쓴다/,
+      /하니스가 여럿이면 --model과 --effort는 claude=claude-opus-5-5처럼 하니스별로 쓴다/,
     );
 
     // 2) 짝에 --harness에 없는 하니스
@@ -628,11 +633,31 @@ describe('handleStart — 모델·effort 검사와 스폰 연결 (0.8.0 §3·§6
             id: 'r3',
             kind: HOST_AGENT_START,
             at: 0,
-            payload: { prompt: '작업', harnesses: ['claude'], models: { claude: 'opus' } },
+            payload: { prompt: '작업', harnesses: ['claude'], models: { claude: 'claude-opus-5-5' } },
           },
           parentSessionDir,
         ),
-      /claude의 opus에 --effort가 없다\. 받는 값: low medium high/,
+      /claude의 claude-opus-5-5에 --effort가 없다\. 받는 값: low medium high/,
+    );
+
+    // 3-2) 별칭은 전체 id를 적어 거절한다 (effort가 있어도)
+    await assert.rejects(
+      () =>
+        handleStart(
+          {
+            id: 'r3b',
+            kind: HOST_AGENT_START,
+            at: 0,
+            payload: {
+              prompt: '작업',
+              harnesses: ['claude'],
+              models: { claude: 'opus' },
+              efforts: { claude: 'high' },
+            },
+          },
+          parentSessionDir,
+        ),
+      /claude의 opus는 별칭이다\. claude-opus-5-5로 쓴다/,
     );
 
     // 4) effort는 있는데 모델이 없다
@@ -762,7 +787,7 @@ describe('handleStart — 모델·effort 검사와 스폰 연결 (0.8.0 §3·§6
             payload: {
               prompt: '작업',
               harnesses: ['claude', 'agy'],
-              models: { claude: 'opus', agy: 'gemini-4-hydrogen' },
+              models: { claude: 'claude-opus-5-5', agy: 'gemini-4-hydrogen' },
               efforts: { claude: 'high', agy: 'max' },
             },
           },
@@ -795,7 +820,7 @@ describe('handleStart — 모델·effort 검사와 스폰 연결 (0.8.0 §3·§6
         payload: {
           prompt: '작업',
           harnesses: ['claude', 'codex'],
-          models: { claude: 'opus' },
+          models: { claude: 'claude-opus-5-5' },
           efforts: { claude: 'high' },
         },
       },
@@ -805,12 +830,12 @@ describe('handleStart — 모델·effort 검사와 스폰 연결 (0.8.0 §3·§6
     assert.deepEqual(queried, ['claude']);
     assert.equal(buildOptsCalls.length, 2);
     assert.equal(buildOptsCalls[0]!.model, 'claude');
-    assert.equal(buildOptsCalls[0]!.extras?.subModel, 'opus');
+    assert.equal(buildOptsCalls[0]!.extras?.subModel, 'claude-opus-5-5');
     assert.equal(buildOptsCalls[0]!.extras?.subEffort, 'high');
     assert.equal(buildOptsCalls[1]!.model, 'codex');
     assert.equal(buildOptsCalls[1]!.extras?.subModel, undefined);
     assert.equal(buildOptsCalls[1]!.extras?.subEffort, undefined);
-    assert.match(out1, /\(claude, opus, high\)/);
+    assert.match(out1, /\(claude, claude-opus-5-5, high\)/);
     assert.match(out1, /\(codex\)$|  \(codex\)\n/m);
 
     // 2) effort 없는 모델 -> subModel만 기록, 응답은 (claude, claude-haiku-4-5-20251001)
@@ -834,7 +859,7 @@ describe('handleStart — 모델·effort 검사와 스폰 연결 (0.8.0 §3·§6
     const meta = await getWorkspaceStore().loadWorkspace(wid);
     const children = meta.sessions.filter((s) => s.parentSessionId);
     assert.equal(children.length, 3);
-    assert.equal(children[0]!.subModel, 'opus');
+    assert.equal(children[0]!.subModel, 'claude-opus-5-5');
     assert.equal(children[0]!.subEffort, 'high');
     assert.equal(children[1]!.subModel, undefined);
     assert.equal(children[1]!.subEffort, undefined);
