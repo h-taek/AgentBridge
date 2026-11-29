@@ -71,8 +71,9 @@ export interface SubagentDeps {
     resumeModelSessionId?: string,
     extras?: SpawnExtras,
   ) => Promise<SpawnOptions>;
-  // 메인 세션과 같은 배선으로 탭을 연다. preserveFocus는 서브에서 참이다.
-  openPanel: (opts: SpawnOptions, workspaceId: string, preserveFocus: boolean) => void;
+  // 메인 세션과 같은 배선으로 탭을 연다. preserveFocus는 서브에서 참이다. 서브 칸을 끼우는
+  // 동안 기다려야 다음 서브가 그 칸을 찾는다 (0.10.0 spec/04 §7).
+  openPanel: (opts: SpawnOptions, workspaceId: string, preserveFocus: boolean) => void | Promise<void>;
   refreshTree: () => void;
   // 하니스 CLI가 깔려 있는지. `session new`가 못 여는 하니스를 먼저 거절하는 데 쓴다.
   // 없으면 깔린 것으로 본다.
@@ -292,7 +293,7 @@ export async function spawnSubagents(req: SpawnRequest): Promise<SpawnedSub[]> {
     });
     opts.terminalName = displayTitle(fallbackBase, model);
 
-    deps.openPanel(opts, req.workspaceId, true);
+    await deps.openPanel(opts, req.workspaceId, true);
     spawned.push({
       name,
       sessionId,
@@ -305,8 +306,8 @@ export async function spawnSubagents(req: SpawnRequest): Promise<SpawnedSub[]> {
     );
   }
 
-  // 새 탭은 메인과 같은 에디터 그룹에 합류하므로, 포커스를 안 뺏어도 화면에 보이는 탭이
-  // 서브로 바뀐다. 메인을 다시 앞으로 보낸다 — 사용자는 서브를 띄우라고 했지 보겠다고 한 것이
+  // 메인 칸이 좁아 서브가 메인과 같은 에디터 그룹에 탭으로 붙었으면, 포커스를 안 뺏어도 화면에
+  // 보이는 탭이 서브로 바뀐다(0.10.0 spec/04 §7). 메인을 다시 앞으로 보낸다 — 사용자는 서브를 띄우라고 했지 보겠다고 한 것이
   // 아니다. 서브 탭은 그 그룹에 그대로 남아 있고 트리와 탭 목록에서 언제든 열 수 있다.
   getActivePanel(req.parentSessionId)?.reveal(true);
 
@@ -485,7 +486,7 @@ export function createSessionNewHandler() {
     if (!opts.sessionId) throw new Error('새 세션의 id를 만들지 못했다');
     await store.addSession(workspaceId, model, 'cli', opts.sessionId);
     // 서브처럼 포커스를 안 뺏고 연 뒤, 같은 그룹에 합류한 새 탭 대신 부른 탭을 앞으로 되돌린다.
-    deps.openPanel(opts, workspaceId, true);
+    await deps.openPanel(opts, workspaceId, true);
     getActivePanel(sessionId)?.reveal(true);
     deps.refreshTree();
     return `새 메인 세션을 열었다 (${model}).`;
