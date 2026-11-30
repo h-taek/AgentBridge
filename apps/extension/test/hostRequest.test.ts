@@ -69,8 +69,29 @@ describe('hostRequest — 왕복·시한·경합 (0.5.0 W6)', () => {
     );
     assert.equal(res.ok, false);
     assert.match(res.output, /ping/);
+    assert.match(res.output, /어느 창도 요청을 집지 않아 실행되지 않았다/);
+    assert.match(res.output, /다시 시도해도 된다/);
+    assert.match(res.output, /다시 불러온다/);
     // 안 집힌 요청은 보낸 쪽이 치운다.
     await assert.rejects(fsp.access(hostRequestPath(sessionDir, 'r-timeout')));
+  });
+
+  it('호스트가 집었지만 답하지 않고 시한이 지나면 실행됐을 수 있다고 알린다', async () => {
+    let t = 0;
+    const sleep = async (): Promise<void> => {
+      // 첫 폴링 뒤에 가짜 호스트가 집는다. 결과는 끝내 쓰지 않는다.
+      if (t === 0) await claimHostRequest(sessionDir, 'r-claimed');
+      t += 100;
+    };
+    const res = await sendHostRequest(
+      sessionDir,
+      { id: 'r-claimed', kind: 'ping', at: 0 },
+      { timeoutMs: 300, now: () => t, sleep },
+    );
+    assert.equal(res.ok, false);
+    assert.match(res.output, /호스트가 요청을 받았지만 300ms 안에 답하지 않았다 \(ping\)/);
+    assert.match(res.output, /실행됐을 수 있으니/);
+    assert.doesNotMatch(res.output, /어느 창도/);
   });
 
   it('시한이 지나면 자기 안 집힌 요청만 치우고 남의 파일은 그대로 둔다', async () => {
@@ -92,7 +113,7 @@ describe('hostRequest — 왕복·시한·경합 (0.5.0 W6)', () => {
     await fsp.writeFile(hostRequestPath(sessionDir, 'first'), JSON.stringify({ id: 'first', kind: 'ping', at: 0 }));
     const res = await sendHostRequest(sessionDir, { id: 'second', kind: 'ping', at: 0 }, { timeoutMs: 80 });
     assert.doesNotMatch(res.output, /처리 중/);
-    assert.match(res.output, /안에 답하지 않았다/);
+    assert.match(res.output, /어느 창도 요청을 집지 않아 실행되지 않았다/);
   });
 
   it('창이 둘이면 먼저 집는 쪽만 이긴다', async () => {

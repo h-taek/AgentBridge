@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// @agentbridge-cli-version 0.6.4
+// @agentbridge-cli-version 0.6.5
 "use strict";
 var __create = Object.create;
 var __defProp = Object.defineProperty;
@@ -997,7 +997,9 @@ async function atomicWrite(path2, value) {
 async function unlinkQuiet(path2) {
   try {
     await import_fs6.promises.unlink(path2);
+    return true;
   } catch {
+    return false;
   }
 }
 async function sendHostRequest(sessionDir2, request, opts = {}) {
@@ -1025,11 +1027,11 @@ async function sendHostRequest(sessionDir2, request, opts = {}) {
     }
     await sleep(POLL_MS);
   }
-  await unlinkQuiet(reqPath);
+  const unclaimed = await unlinkQuiet(reqPath);
   return {
     id: request.id,
     ok: false,
-    output: `\uD638\uC2A4\uD2B8\uAC00 ${timeoutMs}ms \uC548\uC5D0 \uB2F5\uD558\uC9C0 \uC54A\uC558\uB2E4 (${request.kind}).`,
+    output: unclaimed ? `\uC5B4\uB290 \uCC3D\uB3C4 \uC694\uCCAD\uC744 \uC9D1\uC9C0 \uC54A\uC544 \uC2E4\uD589\uB418\uC9C0 \uC54A\uC558\uB2E4 (${request.kind}). \uB2E4\uC2DC \uC2DC\uB3C4\uD574\uB3C4 \uB41C\uB2E4. \uACC4\uC18D \uC774\uB7EC\uBA74 \uC774 \uC138\uC158\uC774 \uC5F4\uB9B0 \uCC3D\uC744 \uB2E4\uC2DC \uBD88\uB7EC\uC628\uB2E4.` : `\uD638\uC2A4\uD2B8\uAC00 \uC694\uCCAD\uC744 \uBC1B\uC558\uC9C0\uB9CC ${timeoutMs}ms \uC548\uC5D0 \uB2F5\uD558\uC9C0 \uC54A\uC558\uB2E4 (${request.kind}). \uC2E4\uD589\uB410\uC744 \uC218 \uC788\uC73C\uB2C8 \uACB0\uACFC\uB97C \uD655\uC778\uD55C \uB4A4 \uB2E4\uC2DC \uC2DC\uB3C4\uD55C\uB2E4.`,
     at: now()
   };
 }

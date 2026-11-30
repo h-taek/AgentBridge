@@ -114,11 +114,14 @@ async function atomicWrite(path: string, value: unknown): Promise<void> {
   await fsp.rename(tmp, path);
 }
 
-async function unlinkQuiet(path: string): Promise<void> {
+// 지웠으면 true, 이미 없거나 실패했으면 false.
+async function unlinkQuiet(path: string): Promise<boolean> {
   try {
     await fsp.unlink(path);
+    return true;
   } catch {
     /* 이미 없음 */
+    return false;
   }
 }
 
@@ -169,11 +172,16 @@ export async function sendHostRequest(
   }
 
   // 아직 안 집힌 자기 요청만 치운다. 집힌 뒤 호스트가 죽은 경우의 잔재는 처리기의 청소가 치운다.
-  await unlinkQuiet(reqPath);
+  // 지우는 데 성공했으면 아무 창도 집지 않은 것이라 실행되지 않았다(집힌 요청은 .claimed.json으로 옮겨져 이 이름이 없다).
+  // 안 집히는 이유는 둘이다: 소유 창이 앞선 요청을 처리하느라 바쁘거나, 이 큐를 읽지 않는 옛 확장을 돌리고 있다.
+  // 없거나 지우지 못했으면 호스트가 집었으므로 실행됐을 수 있다.
+  const unclaimed = await unlinkQuiet(reqPath);
   return {
     id: request.id,
     ok: false,
-    output: `호스트가 ${timeoutMs}ms 안에 답하지 않았다 (${request.kind}).`,
+    output: unclaimed
+      ? `어느 창도 요청을 집지 않아 실행되지 않았다 (${request.kind}). 다시 시도해도 된다. 계속 이러면 이 세션이 열린 창을 다시 불러온다.`
+      : `호스트가 요청을 받았지만 ${timeoutMs}ms 안에 답하지 않았다 (${request.kind}). 실행됐을 수 있으니 결과를 확인한 뒤 다시 시도한다.`,
     at: now(),
   };
 }
