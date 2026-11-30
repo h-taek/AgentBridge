@@ -592,9 +592,15 @@ export class ChatPanel {
   //
   // 제출은 붙여넣기가 끝난 뒤에 따로 보낸다. 실측에서는 1초를 뒀는데 그건 사람이 보는 간격이라
   // 여기서는 짧게 잡고, 게이트 1 라이브에서 이 값으로 세 하니스가 다 받는지 확인한다.
-  sendPrompt(text: string): boolean {
+  //
+  // 하니스가 도구 실행 승인을 묻는 중(세션 활동 'waiting')이면 아무것도 쓰지 않고 false를 돌려준다.
+  // 끝의 Enter가 승인 창의 기본값(허용)을 눌러, 사용자가 보지 못한 도구 실행을 승인해 버리기 때문이다.
+  // 사용자가 이 탭에 직접 치는 키는 막지 않는다 — 그 사람이 승인 질문에 답하는 중이다.
+  async sendPrompt(text: string): Promise<boolean> {
+    if (!this.ptyProcess || !text) return false;
+    if (await this.isWaitingForApproval()) return false;
     const pty = this.ptyProcess;
-    if (!pty || !text) return false;
+    if (!pty) return false; // 확인하는 사이 죽었다
     pty.write(`\x1b[200~${text}\x1b[201~`);
     this.clearPermissionWaitOfSession(); // 메인이 보낸 글도 PTY에 닿는 입력이라 승인 대기를 푼다
     setTimeout(() => {
@@ -615,9 +621,12 @@ export class ChatPanel {
 
   // 슬래시 명령을 넣는다. sendPrompt와 달리 괄호 붙여넣기로 감싸지 않는다 — 붙여넣은 글은
   // 명령이 아니라 모델에게 보낼 글로 받힐 수 있다.
-  sendCommand(text: string): void {
+  // 승인 대기 중이면 sendPrompt처럼 아무것도 쓰지 않고 false를 돌려준다.
+  async sendCommand(text: string): Promise<boolean> {
+    if (!this.ptyProcess || !text) return false;
+    if (await this.isWaitingForApproval()) return false;
     const pty = this.ptyProcess;
-    if (!pty || !text) return;
+    if (!pty) return false; // 확인하는 사이 죽었다
     pty.write(text);
     this.clearPermissionWaitOfSession();
     setTimeout(() => {
@@ -627,6 +636,19 @@ export class ChatPanel {
         /* 그 사이 죽었다 */
       }
     }, SUBMIT_DELAY_MS);
+    return true;
+  }
+
+  // 상태 표시가 쓰는 판정 그대로 'waiting'인가. 읽지 못하면 막지 않는다(isTurnRunning과 같은 방향).
+  private async isWaitingForApproval(): Promise<boolean> {
+    const { workspaceId, sessionId } = this.opts;
+    if (!workspaceId || !sessionId) return false;
+    try {
+      const inputs = await readSessionActivityInputs(workspaceStore.getWorkspacePath(workspaceId), sessionId);
+      return computeSessionActivity(inputs, Date.now()) === 'waiting';
+    } catch {
+      return false;
+    }
   }
 
   // preserveFocus를 켜면 이 탭이 자기 그룹에서 앞으로 나오되 키보드 포커스는 있던 자리에

@@ -26,6 +26,7 @@ import {
 import { initSubagents, createStartHandler, subagentHostHandlers } from '../src/core/subagents';
 import { getWorkspaceStore } from '../src/core/coreInstances';
 import * as workspaceStore from '../src/core/workspaceStore';
+import * as chatPanelModule from '../src/views/chatPanel';
 import { initCoreForTest } from './helpers';
 
 const PARENT = 'parent-1';
@@ -1291,12 +1292,62 @@ describe('agent send — 승인 대기 서브에는 보내지 않는다 (0.10.0)
     );
   });
 
-  it('닫힌 서브는 남은 대기 파일이 있어도 승인 대기로 거절하지 않는다', async () => {
+  it('닫힘으로 기록된 서브도 승인 대기가 살아 있으면 승인 대기로 거절한다', async () => {
     await putWaiting();
     await getWorkspaceStore().updateSessionMeta(wid, subSid, { closedAt: new Date().toISOString() });
     await assert.rejects(
       () => send(req, parentSessionDir),
-      (e: Error) => /지금 도는 세션이 아니다/.test(e.message),
+      /golden-gate은 자기 탭에서 사용자의 도구 실행 승인을 기다리는 중이라 지침을 보내지 않는다/,
     );
+  });
+
+  it('대조 — 닫힌 서브의 대기 파일이 지난 턴 것이면(대기가 아니면) 전처럼 도는 세션이 아니라고 한다', async () => {
+    const dir = workspaceStore.getSessionDir(wid, subSid);
+    await fsp.mkdir(dir, { recursive: true });
+    const start = Date.now() - 1_000;
+    // 대기 신호가 이번 턴 시작보다 앞선다 — 지난 턴의 잔여 파일이다.
+    await fsp.writeFile(
+      join(dir, 'turn-start.json'),
+      JSON.stringify({ agent: 'claude', event: 'UserPromptSubmit', sessionId: subSid, at: start }),
+    );
+    await fsp.writeFile(
+      join(dir, 'permission-wait.json'),
+      JSON.stringify({ agent: 'claude', event: 'PermissionRequest', at: start - 500 }),
+    );
+    await getWorkspaceStore().updateSessionMeta(wid, subSid, { closedAt: new Date().toISOString() });
+    await assert.rejects(
+      () => send(req, parentSessionDir),
+      (e: Error) => /지금 도는 세션이 아니다/.test(e.message) && !/승인/.test(e.message),
+    );
+  });
+
+  it('패널이 보내기를 거절하면(false) 보냈다고 하지 않는다', async () => {
+    const mutable = chatPanelModule as unknown as { getActivePanel: unknown };
+    const real = mutable.getActivePanel;
+    mutable.getActivePanel = () => ({ alive: true, sendPrompt: async () => false });
+    try {
+      await assert.rejects(() => send(req, parentSessionDir), /golden-gate에 지침을 넣지 못했다/);
+    } finally {
+      mutable.getActivePanel = real;
+    }
+  });
+
+  it('패널이 받으면 보냈다고 한다', async () => {
+    const mutable = chatPanelModule as unknown as { getActivePanel: unknown };
+    const real = mutable.getActivePanel;
+    const got: string[] = [];
+    mutable.getActivePanel = () => ({
+      alive: true,
+      sendPrompt: async (t: string) => {
+        got.push(t);
+        return true;
+      },
+    });
+    try {
+      assert.equal(await send(req, parentSessionDir), 'golden-gate에 지침을 보냈다.');
+      assert.deepEqual(got, ['이어서 해']);
+    } finally {
+      mutable.getActivePanel = real;
+    }
   });
 });

@@ -85,6 +85,8 @@ export async function readDeck(opts: ReadDeckOptions = {}): Promise<DeckWindowVi
       workspaceId: wid,
       title: meta.title,
       workspacePath: meta.workspacePath,
+      // 창이 여럿이면 가장 먼저 열린 창 중 경로를 적은 것. 표시가 오름차순이라 첫 것이 그것이다.
+      folderPath: markers.find((m) => m.folderPath)?.folderPath,
       pids: markers.map((m) => m.pid),
       openedAt: markers[0].openedAt,
       sessions,

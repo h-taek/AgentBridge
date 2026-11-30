@@ -233,7 +233,7 @@ export function activate(context: vscode.ExtensionContext) {
       .then(async () => {
         const wid = workspaceStore.getOrCreateWorkspaceId(folderUri.fsPath);
         windowMarkerDir = getWorkspaceStore().getWorkspacePath(wid);
-        await writeWindowMarker(windowMarkerDir);
+        await writeWindowMarker(windowMarkerDir, folderUri.fsPath);
       })
       .catch((err) => output.warn(`창 표시 쓰기 실패: ${String(err)}`));
   }

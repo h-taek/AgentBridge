@@ -32,7 +32,10 @@ describe('sendAfterTurnStart — 첫 턴 시작 뒤 한 번 넣기', () => {
       workspaceDir: ws,
       sessionId: SID,
       text: '/remote-control',
-      send: (t) => sent.push(t),
+      send: (t) => {
+        sent.push(t);
+        return true;
+      },
       signal: ctrl.signal,
       intervalMs: 20,
     });
@@ -67,6 +70,51 @@ describe('sendAfterTurnStart — 첫 턴 시작 뒤 한 번 넣기', () => {
     await new Promise((r) => setTimeout(r, 60));
     assert.deepEqual(sent, []);
   });
+  it('넣기가 거절되면(false) 끝내지 않고 다음 확인에서 다시 넣는다', async () => {
+    const tries: string[] = [];
+    let accept = false;
+    const done = sendAfterTurnStart({
+      workspaceDir: ws,
+      sessionId: SID,
+      text: '/remote-control',
+      send: async (t) => {
+        tries.push(t);
+        return accept;
+      },
+      signal: ctrl.signal,
+      intervalMs: 20,
+    });
+    await fs.writeFile(resolveTurnStartFile(ws, SID), '{}');
+    await new Promise((r) => setTimeout(r, 80));
+    assert.ok(tries.length >= 1, '거절된 시도가 있어야 한다');
+    const before = tries.length;
+    accept = true;
+    assert.equal(await done, true);
+    assert.ok(tries.length > before);
+    const after = tries.length;
+    await new Promise((r) => setTimeout(r, 80));
+    assert.equal(tries.length, after, '넣은 뒤에는 다시 넣지 않는다');
+  });
+
+  it('넣기가 던지면 멈추고 false로 끝난다', async () => {
+    let calls = 0;
+    const done = sendAfterTurnStart({
+      workspaceDir: ws,
+      sessionId: SID,
+      text: '/remote-control',
+      send: () => {
+        calls += 1;
+        throw new Error('죽었다');
+      },
+      signal: ctrl.signal,
+      intervalMs: 20,
+    });
+    await fs.writeFile(resolveTurnStartFile(ws, SID), '{}');
+    assert.equal(await done, false);
+    await new Promise((r) => setTimeout(r, 80));
+    assert.equal(calls, 1);
+  });
+
   describe('승인 대기 중에는 넣지 않는다 — Enter가 도구 실행을 승인해 버린다', () => {
     const turnStart = (at: number) => JSON.stringify({ agent: 'agy', event: 'UserPromptSubmit', at });
     const permissionWait = (at: number) => JSON.stringify({ agent: 'agy', event: 'PermissionRequest', at });

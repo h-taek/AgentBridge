@@ -25,7 +25,7 @@ describe('deckSource', () => {
     sids: string[],
     marker: boolean,
     ownerPid: number,
-    opts: { acquiredAt?: number | null; extra?: Record<string, object> } = {},
+    opts: { acquiredAt?: number | null; extra?: Record<string, object>; folderPath?: string } = {},
   ): Promise<void> {
     const wsDir = join(root, 'workspaces', wid);
     const now = new Date().toISOString();
@@ -48,7 +48,14 @@ describe('deckSource', () => {
     }
     if (marker) {
       await fs.mkdir(join(wsDir, 'windows'), { recursive: true });
-      await fs.writeFile(windowMarkerPath(wsDir, ownerPid), JSON.stringify({ pid: ownerPid, openedAt: Date.now() }));
+      await fs.writeFile(
+        windowMarkerPath(wsDir, ownerPid),
+        JSON.stringify({
+          pid: ownerPid,
+          openedAt: Date.now(),
+          ...(opts.folderPath ? { folderPath: opts.folderPath } : {}),
+        }),
+      );
     }
   }
 
@@ -66,6 +73,63 @@ describe('deckSource', () => {
     assert.equal(here.cards[0].sessionId, s1);
     assert.equal(here.cards[0].sessionDir, join(root, 'workspaces', w1, 'sessions', s1));
     assert.equal(deck.find((d) => d.workspaceId === w2)!.isThisWindow, false);
+  });
+
+  it('창 표시의 폴더 경로를 창 보기에 싣고, 표시에 없으면 workspacePath를 쓴다', async () => {
+    const w1 = randomUUID(), w2 = randomUUID();
+    await seed(w1, 'withpath', [randomUUID()], true, process.pid, { folderPath: '/opened/withpath' });
+    await seed(w2, 'nopath', [randomUUID()], true, process.ppid);
+    const deck = await readDeck({ thisPid: process.pid });
+    assert.equal(deck.find((d) => d.workspaceId === w1)!.folderPath, '/opened/withpath');
+    assert.equal(deck.find((d) => d.workspaceId === w2)!.folderPath, '/p/nopath');
+  });
+
+  describe('카드 활동 — 원래 상태값을 그대로 넘긴다', () => {
+    // 세션 폴더에 턴 시작·끝·승인 대기 신호를 심는다.
+    async function signals(
+      wid: string,
+      sid: string,
+      sig: { start?: number; end?: number; wait?: number },
+    ): Promise<void> {
+      const dir = join(root, 'workspaces', wid, 'sessions', sid);
+      const ev = (event: string, at: number) => JSON.stringify({ agent: 'claude', event, sessionId: sid, at });
+      if (sig.start !== undefined) await fs.writeFile(join(dir, 'turn-start.json'), ev('UserPromptSubmit', sig.start));
+      if (sig.end !== undefined) await fs.writeFile(join(dir, 'turn-signal.json'), ev('Stop', sig.end));
+      if (sig.wait !== undefined) await fs.writeFile(join(dir, 'permission-wait.json'), ev('PermissionRequest', sig.wait));
+    }
+
+    it('waiting은 바뀌지 않고 그대로 간다 — 열어 본 시각이 뒤여도', async () => {
+      const w = randomUUID(), s = randomUUID();
+      const t = Date.now() - 5_000;
+      await seed(w, 'wait', [s], true, process.pid, {
+        extra: { [s]: { lastOpenedAt: new Date().toISOString() } },
+      });
+      await signals(w, s, { start: t, wait: t + 1_000 });
+      const deck = await readDeck({ thisPid: process.pid });
+      assert.equal(deck[0].cards[0].activity, 'waiting');
+    });
+
+    it('턴이 끝난 뒤 열어 보지 않았으면 done이다', async () => {
+      const w = randomUUID(), s = randomUUID();
+      const t = Date.now() - 10_000;
+      await seed(w, 'done', [s], true, process.pid, {
+        extra: { [s]: { lastOpenedAt: new Date(t - 1_000).toISOString() } },
+      });
+      await signals(w, s, { start: t, end: t + 1_000 });
+      const deck = await readDeck({ thisPid: process.pid });
+      assert.equal(deck[0].cards[0].activity, 'done');
+    });
+
+    it('턴이 끝난 뒤 열어 봤으면(lastOpenedAt이 끝보다 뒤) done이 꺼져 idle이다', async () => {
+      const w = randomUUID(), s = randomUUID();
+      const t = Date.now() - 10_000;
+      await seed(w, 'seen', [s], true, process.pid, {
+        extra: { [s]: { lastOpenedAt: new Date(t + 2_000).toISOString() } },
+      });
+      await signals(w, s, { start: t, end: t + 1_000 });
+      const deck = await readDeck({ thisPid: process.pid });
+      assert.equal(deck[0].cards[0].activity, 'idle');
+    });
   });
 
   it('워크스페이스 폴더가 없으면 빈 판이다', async () => {

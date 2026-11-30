@@ -7,6 +7,7 @@ import { join } from 'path';
 import * as vscode from 'vscode';
 import { hostRequestPath, hostResultPath, HOST_SESSION_REVEAL, type HostRequest } from '@agentbridge/core';
 import { DeckViewProvider } from '../src/views/deckView';
+import * as chatPanelModule from '../src/views/chatPanel';
 import type { DeckWindowView } from '../src/views/deckModel';
 
 type Call = unknown[];
@@ -53,6 +54,7 @@ describe('DeckViewProvider.open — 카드 누르기', () => {
       {
         workspaceId: 'ws-this',
         workspacePath: '/projects/this',
+        folderPath: '/projects/this',
         title: 'this',
         isThisWindow: true,
         cards: [card('s-this', thisDir)],
@@ -60,6 +62,7 @@ describe('DeckViewProvider.open — 카드 누르기', () => {
       {
         workspaceId: 'ws-other',
         workspacePath: '/projects/other',
+        folderPath: '/opened/other-folder',
         title: 'other',
         isThisWindow: false,
         cards: [card('s-other', otherDir)],
@@ -85,18 +88,33 @@ describe('DeckViewProvider.open — 카드 누르기', () => {
   }
 
   it('이 창 카드는 탭만 앞으로 가져온다 — 폴더를 열지 않고 요청도 보내지 않는다', async () => {
-    view.open('ws-this', 's-this');
+    const mutable = chatPanelModule as unknown as { getActivePanel: unknown };
+    const real = mutable.getActivePanel;
+    const asked: string[] = [];
+    let revealed = 0;
+    mutable.getActivePanel = (sid: string) => {
+      asked.push(sid);
+      return { reveal: () => { revealed += 1; } };
+    };
+    try {
+      view.open('ws-this', 's-this');
+    } finally {
+      mutable.getActivePanel = real;
+    }
+    assert.deepEqual(asked, ['s-this']);
+    assert.equal(revealed, 1, '그 세션 탭의 reveal()이 불려야 한다');
     await new Promise((r) => setTimeout(r, 50));
     assert.deepEqual(openFolderCalls(), []);
     assert.equal(existsSync(hostRequestPath(thisDir)), false);
     assert.equal(existsSync(thisDir), false);
   });
 
-  it('다른 창 카드는 그 폴더를 새 창으로 열고 그 세션 폴더로 세션 열기 요청 하나를 보낸다', async () => {
+  it('다른 창 카드는 그 창이 연 폴더(창 표시의 경로)를 새 창으로 열고 그 세션 폴더로 세션 열기 요청 하나를 보낸다', async () => {
     view.open('ws-other', 's-other');
     const opened = openFolderCalls();
     assert.equal(opened.length, 1);
-    assert.equal((opened[0][1] as { fsPath: string }).fsPath, '/projects/other');
+    // workspacePath('/projects/other')가 아니라 창 표시가 적은 경로다.
+    assert.equal((opened[0][1] as { fsPath: string }).fsPath, '/opened/other-folder');
     assert.deepEqual(opened[0][2], { forceNewWindow: true });
 
     const req = await takeRequest(otherDir);

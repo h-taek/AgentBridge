@@ -110,7 +110,7 @@ export class DeckViewProvider implements vscode.WebviewViewProvider {
       return;
     }
 
-    void vscode.commands.executeCommand('vscode.openFolder', vscode.Uri.file(win.workspacePath), {
+    void vscode.commands.executeCommand('vscode.openFolder', vscode.Uri.file(win.folderPath), {
       forceNewWindow: true,
     });
     requestSeq += 1;

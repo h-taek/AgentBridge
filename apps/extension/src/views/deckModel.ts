@@ -22,6 +22,8 @@ export interface DeckWindowView {
   workspaceId: string;
   title: string;
   workspacePath: string;
+  /** 그 창이 연 폴더 경로(창 표시에서). 다른 창 카드를 누르면 이 경로를 연다. */
+  folderPath: string;
   isThisWindow: boolean;
   cards: DeckCardView[];
 }
@@ -30,6 +32,8 @@ export interface DeckWindowInput {
   workspaceId: string;
   title: string;
   workspacePath: string;
+  /** 창 표시가 적은 폴더 경로. 구버전 표시라 없으면 workspacePath를 쓴다. */
+  folderPath?: string;
   /** 그 워크스페이스의 살아 있는 창 표시 pid들. */
   pids: number[];
   /** 그 워크스페이스의 창이 처음 열린 시각. 창 순서의 기준이다. */
@@ -85,6 +89,7 @@ export function buildDeck(input: DeckInput): DeckWindowView[] {
       workspaceId: w.workspaceId,
       title: w.title,
       workspacePath: w.workspacePath,
+      folderPath: w.folderPath || w.workspacePath,
       isThisWindow: live.has(input.thisPid),
       cards,
     });

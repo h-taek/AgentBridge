@@ -37,6 +37,15 @@ function build(
 }
 
 describe('deckModel', () => {
+  it('창 보기는 창 표시의 폴더 경로를 싣고, 없으면(구버전 표시) workspacePath를 쓴다', () => {
+    const deck = build([
+      win('with', [sess('a')], { folderPath: '/opened/with' }),
+      win('without', [sess('b')]),
+    ]);
+    assert.equal(deck.find((w) => w.workspaceId === 'with')!.folderPath, '/opened/with');
+    assert.equal(deck.find((w) => w.workspaceId === 'without')!.folderPath, '/p/without');
+  });
+
   it('창은 openedAt 순이다', () => {
     const deck = build([
       win('late', [sess('a')], { openedAt: 30 }),

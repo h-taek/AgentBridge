@@ -37,7 +37,8 @@ export function sendAfterTurnStart(opts: {
   workspaceDir: string;
   sessionId: string;
   text: string;
-  send: (text: string) => void;
+  // 넣었으면 true. false면 넣지 못한 것이다(확인과 넣기 사이에 승인 대기가 생기는 등) — 계속 기다린다.
+  send: (text: string) => boolean | Promise<boolean>;
   signal: AbortSignal;
   // watch 미지원·누락 시 안전망 폴링 주기. 기본 1초.
   intervalMs?: number;
@@ -52,6 +53,7 @@ export function sendAfterTurnStart(opts: {
     let done = false;
     let watcher: SessionFileWatcher | null = null;
     let timer: ReturnType<typeof setInterval> | null = null;
+    let sending = false; // 넣는 중에 감시·폴링이 겹쳐 두 번 넣지 않게 한다
 
     const finish = (sent: boolean): void => {
       if (done) return;
@@ -68,9 +70,21 @@ export function sendAfterTurnStart(opts: {
       if (!(await exists(startFile)) && !(await exists(endFile))) return;
       // 승인 대기가 풀리면(대기 파일이 지워지거나 턴이 끝나면) 감시나 폴링이 다시 부른다.
       if (await isWaitingForApproval(opts.workspaceDir, opts.sessionId)) return;
-      if (done || opts.signal.aborted) return;
-      opts.send(opts.text);
-      finish(true);
+      if (done || opts.signal.aborted || sending) return;
+      sending = true;
+      let sent = false;
+      try {
+        sent = await opts.send(opts.text);
+      } catch (err) {
+        // 던진 것은 대기가 아니라 고장이다(PTY가 죽는 등). 매초 다시 던지지 않게 여기서 멈춘다.
+        log.warn(`commandAfterTurnStart: 넣기 실패 — ${String(err)}`);
+        sending = false;
+        return finish(false);
+      } finally {
+        sending = false;
+      }
+      // 넣지 못했으면 끝내지 않는다. 대기가 풀리면 감시나 폴링이 다시 부른다.
+      if (sent) finish(true);
     };
 
     opts.signal.addEventListener('abort', onAbort, { once: true });

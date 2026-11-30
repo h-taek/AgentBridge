@@ -3,7 +3,7 @@
 // 덱은 '지금 열려 있는 창'을 이 파일로 안다. 창마다 따로 두는 이유는 같은 워크스페이스를 연 창이
 // 둘이어도(다른 앱 포함) 서로 덮어쓰지 않게 하려는 것이다. 정상 종료에서는 deactivate가 지우고,
 // 비정상 종료로 남은 표시는 읽는 쪽이 pid 생존으로 걸러 지운다.
-// 파일: <워크스페이스 폴더>/windows/<pid>.json = { pid, openedAt }
+// 파일: <워크스페이스 폴더>/windows/<pid>.json = { pid, openedAt, folderPath }
 
 import { promises as fsp, rmSync } from 'fs';
 import { join } from 'path';
@@ -13,6 +13,8 @@ import { isPidAlive } from './fileLock';
 export interface WindowMarker {
   pid: number; // 창을 띄운 익스텐션 호스트 pid
   openedAt: number; // epoch ms
+  // 그 창이 연 폴더의 경로. 덱이 그 창을 다시 열 때 이 경로를 쓴다. 구버전이 쓴 표시에는 없다.
+  folderPath?: string;
 }
 
 export function windowMarkersDir(wsDir: string): string {
@@ -24,8 +26,8 @@ export function windowMarkerPath(wsDir: string, pid: number): string {
 }
 
 // 지금 프로세스의 표시를 쓴다. 다시 부르면 openedAt이 새로 찍힌다.
-export async function writeWindowMarker(wsDir: string): Promise<void> {
-  const marker: WindowMarker = { pid: process.pid, openedAt: Date.now() };
+export async function writeWindowMarker(wsDir: string, folderPath: string): Promise<void> {
+  const marker: WindowMarker = { pid: process.pid, openedAt: Date.now(), folderPath };
   const path = windowMarkerPath(wsDir, marker.pid);
   await fsp.mkdir(windowMarkersDir(wsDir), { recursive: true });
   const tmp = `${path}.${process.pid}.${Date.now()}.tmp`;
@@ -71,11 +73,12 @@ export async function listLiveWindowMarkers(wsDir: string): Promise<WindowMarker
 async function readMarker(path: string, fileName: string): Promise<WindowMarker | null> {
   try {
     const parsed = JSON.parse(await fsp.readFile(path, 'utf8')) as Partial<WindowMarker>;
-    const { pid, openedAt } = parsed;
+    const { pid, openedAt, folderPath } = parsed;
     if (typeof pid !== 'number' || !Number.isInteger(pid) || pid <= 0) return null;
     if (typeof openedAt !== 'number' || !Number.isFinite(openedAt)) return null;
     if (fileName !== `${pid}.json`) return null;
-    return { pid, openedAt };
+    // 경로는 있으면 싣는다. 모양이 틀리면 버리고 표시 자체는 받는다 — 구버전 표시와 같은 취급이다.
+    return typeof folderPath === 'string' && folderPath ? { pid, openedAt, folderPath } : { pid, openedAt };
   } catch {
     return null; // 손상·쓰는 중 — 지우지 않고 건너뛴다
   }

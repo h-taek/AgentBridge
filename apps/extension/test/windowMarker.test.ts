@@ -41,15 +41,30 @@ describe('windowMarker', () => {
   it('쓰기·목록·지우기 왕복', async () => {
     assert.deepEqual(await listLiveWindowMarkers(wsDir), []);
     const before = Date.now();
-    await writeWindowMarker(wsDir);
+    await writeWindowMarker(wsDir, '/projects/here');
     assert.ok(existsSync(join(wsDir, 'windows', `${process.pid}.json`)));
+    const raw = JSON.parse(await fs.readFile(windowMarkerPath(wsDir, process.pid), 'utf8'));
+    assert.equal(raw.folderPath, '/projects/here', '파일에 창의 폴더 경로가 들어간다');
     const list = await listLiveWindowMarkers(wsDir);
     assert.equal(list.length, 1);
     assert.equal(list[0].pid, process.pid);
+    assert.equal(list[0].folderPath, '/projects/here');
     assert.ok(list[0].openedAt >= before && list[0].openedAt <= Date.now());
     removeWindowMarker(wsDir);
     assert.equal(existsSync(windowMarkerPath(wsDir, process.pid)), false);
     assert.deepEqual(await listLiveWindowMarkers(wsDir), []);
+  });
+
+  it('경로가 없는 구버전 표시와 경로 모양이 틀린 표시도 받고, 경로만 비운다', async () => {
+    const openedAt = Date.now();
+    await fs.mkdir(join(wsDir, 'windows'), { recursive: true });
+    await fs.writeFile(windowMarkerPath(wsDir, process.pid), JSON.stringify({ pid: process.pid, openedAt }));
+    assert.deepEqual(await listLiveWindowMarkers(wsDir), [{ pid: process.pid, openedAt }]);
+    await fs.writeFile(
+      windowMarkerPath(wsDir, process.pid),
+      JSON.stringify({ pid: process.pid, openedAt, folderPath: 42 }),
+    );
+    assert.deepEqual(await listLiveWindowMarkers(wsDir), [{ pid: process.pid, openedAt }]);
   });
 
   it('지울 표시가 없어도 던지지 않는다', () => {
