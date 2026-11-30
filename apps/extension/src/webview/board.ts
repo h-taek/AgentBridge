@@ -5,6 +5,7 @@
 
 import { layoutBoard, BOARD_GEOMETRY, CARD_CONTENT, SPRITE_W, SPRITE_H, type Rect } from './boardLayout';
 import { drawSprite, type SpriteHarness, type SpriteState, type StatePalette } from './boardSprites';
+import { hatFor, type Hat } from './boardHats';
 
 // 호스트의 BoardWindowView와 같은 모양. 그 모듈은 node 쪽 의존을 끌고 와 여기서 import하지 않는다.
 interface CardData {
@@ -38,7 +39,7 @@ let laidWidth = 0;
 let frame = 0;
 let timer: number | undefined;
 let colors: StatePalette | undefined;
-const sprites: Array<{ ctx: CanvasRenderingContext2D; harness: SpriteHarness; state: SpriteState }> = [];
+const sprites: Array<{ ctx: CanvasRenderingContext2D; harness: SpriteHarness; state: SpriteState; hat: Hat }> = [];
 
 function spriteState(c: CardData): SpriteState {
   if (c.closed) return 'closed';
@@ -54,7 +55,7 @@ function palette(): StatePalette {
 // 색은 읽어 두고 테마가 바뀔 때만 다시 읽는다. 매 프레임 getComputedStyle을 부르지 않는다.
 function drawAll(): void {
   colors ??= palette();
-  for (const s of sprites) drawSprite(s.ctx, s.harness, s.state, frame, colors);
+  for (const s of sprites) drawSprite(s.ctx, s.harness, s.state, frame, colors, s.hat);
 }
 
 function rect(a: Rect, cls: string): SVGRectElement {
@@ -90,7 +91,7 @@ function card(c: CardData, workspaceId: string, x: number, y: number): HTMLButto
   canvas.style.height = `${SPRITE_H * k.spriteScale}px`;
   canvas.setAttribute('aria-hidden', 'true');
   const ctx = canvas.getContext('2d');
-  if (ctx) sprites.push({ ctx, harness: c.model, state: spriteState(c) });
+  if (ctx) sprites.push({ ctx, harness: c.model, state: spriteState(c), hat: hatFor(c.sessionId) });
 
   const name = document.createElement('span');
   name.className = 'name';
