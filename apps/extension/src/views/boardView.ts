@@ -251,8 +251,8 @@ export class BoardViewProvider implements vscode.WebviewViewProvider {
   .card.wait { background: var(--board-wait); }
   .card.wait::before { inset: calc(var(--px) * 2); }
   .card.wait::after { top: calc(var(--px) * 3); right: calc(var(--px) * 3); }
-  .card.closed { opacity: .45; }
-  .card.closed:hover { opacity: .7; }
+  .card.closed { opacity: .7; }
+  .card.closed:hover { opacity: .85; }
   .card canvas { align-self: center; image-rendering: pixelated; }
   .card .name {
     max-width: 100%;
