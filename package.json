@@ -129,6 +129,11 @@
         "icon": "$(refresh)"
       },
       {
+        "command": "agentbridge.openDeck",
+        "title": "%agentbridge.openDeck.title%",
+        "icon": "$(layout-sidebar-right)"
+      },
+      {
         "command": "agentbridge.openHtmlViewer",
         "title": "%agentbridge.openHtmlViewer.title%",
         "icon": "$(open-preview)"
@@ -157,6 +162,11 @@
         }
       ],
       "view/title": [
+        {
+          "command": "agentbridge.openDeck",
+          "when": "view == agentbridge.sessions",
+          "group": "navigation@0"
+        },
         {
           "command": "agentbridge.refresh",
           "when": "view == agentbridge.sessions",

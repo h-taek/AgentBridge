@@ -343,6 +343,11 @@ export function activate(context: vscode.ExtensionContext) {
     }),
     new vscode.Disposable(() => usageStore.dispose()),
   );
+  context.subscriptions.push(
+    vscode.commands.registerCommand('agentbridge.openDeck', () =>
+      vscode.commands.executeCommand('agentbridge.deck.focus'),
+    ),
+  );
 
   // --- 열린 창 덱 (WebviewView, 오른쪽 사이드바) — 보이는 동안만 읽는다 (0.10.0) ---
   const deckView = new DeckViewProvider(assets);
