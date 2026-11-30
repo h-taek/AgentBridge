@@ -55,6 +55,19 @@ describe('boardModel', () => {
     assert.deepEqual(board.map((d) => d.workspaceId), ['early', 'mid', 'late']);
   });
 
+  it('창이 없는 워크스페이스는 열린 창 뒤에 최근 대화 순으로 오고, 카드는 모두 닫힌 카드다', () => {
+    const iso = (msAgo: number): string => new Date(NOW - msAgo).toISOString();
+    const H = 60 * 60 * 1000;
+    const board = build([
+      win('goneOld', [sess('a', { lastActiveAt: iso(10 * H) })], { pids: [], openedAt: undefined }),
+      win('open', [sess('b')], { openedAt: 50 }),
+      win('goneNew', [sess('c', { lastActiveAt: iso(1 * H) })], { pids: [], openedAt: undefined }),
+      win('goneStale', [sess('d', { lastActiveAt: iso(49 * H) })], { pids: [], openedAt: undefined }),
+    ]);
+    assert.deepEqual(board.map((d) => d.workspaceId), ['open', 'goneNew', 'goneOld']);
+    assert.deepEqual(board.slice(1).map((d) => [d.isThisWindow, d.cards[0].closed]), [[false, true], [false, true]]);
+  });
+
   it('세션은 모두 카드가 되고, 열린 세션이면서 소유 pid가 그 워크스페이스의 살아 있는 표시 pid일 때만 열린 카드다', () => {
     const board = build(
       [

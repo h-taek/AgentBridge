@@ -96,7 +96,15 @@ async function queuedIds(dir: string): Promise<string[]> {
   return ids;
 }
 
-export function startHostRequestHandler(opts: HostRequestHandlerOptions): SessionFileWatcher {
+export interface HostRequestHandler extends SessionFileWatcher {
+  /**
+   * 지금 쌓여 있는 요청을 한 번 훑는다. 감시는 켜진 뒤 생긴 요청만 알리므로, 이 창이 뜨기 전에 놓인
+   * 요청(닫힌 창의 보드 카드를 눌러 이 창이 새로 열린 경우)은 이것으로 집는다.
+   */
+  drainNow(): void;
+}
+
+export function startHostRequestHandler(opts: HostRequestHandlerOptions): HostRequestHandler {
   const log = opts.logger ?? noopLogger;
   const owns = opts.ownsSession ?? defaultOwnsSession;
 
@@ -164,12 +172,14 @@ export function startHostRequestHandler(opts: HostRequestHandlerOptions): Sessio
     );
   }
 
-  return createSessionFileWatcher({
+  const drainLogged = (): void => {
+    void drain().catch((err) => log.warn(`hostRequestHandler: ${String(err)}`));
+  };
+  const watcher = createSessionFileWatcher({
     root: opts.storageRoot,
     filenames: [HOST_REQ_SUFFIX],
-    onChange: () => {
-      void drain().catch((err) => log.warn(`hostRequestHandler: ${String(err)}`));
-    },
+    onChange: drainLogged,
     logger: { warn: (m, e) => log.warn(`${m} ${e ? String(e) : ''}`) },
   });
+  return { stop: () => watcher.stop(), drainNow: drainLogged };
 }

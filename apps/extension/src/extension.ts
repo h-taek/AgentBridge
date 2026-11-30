@@ -231,15 +231,15 @@ export function activate(context: vscode.ExtensionContext) {
 
   // 열린 창 보드가 이 창을 알아보는 표시 (0.10.0). 이어받기가 끝난 뒤, 폴더가 있는 창만 쓴다.
   // 다시 불러온 창은 pid와 시각이 새로 찍혀 보드 맨 뒤로 간다.
-  if (folderUri) {
-    void workspaceReady
-      .then(async () => {
-        const wid = workspaceStore.getOrCreateWorkspaceId(folderUri.fsPath);
-        windowMarkerDir = getWorkspaceStore().getWorkspacePath(wid);
-        await writeWindowMarker(windowMarkerDir, folderUri.fsPath);
-      })
-      .catch((err) => output.warn(`창 표시 쓰기 실패: ${String(err)}`));
-  }
+  const windowMarkerReady: Promise<void> = folderUri
+    ? workspaceReady
+        .then(async () => {
+          const wid = workspaceStore.getOrCreateWorkspaceId(folderUri.fsPath);
+          windowMarkerDir = getWorkspaceStore().getWorkspacePath(wid);
+          await writeWindowMarker(windowMarkerDir, folderUri.fsPath);
+        })
+        .catch((err) => output.warn(`창 표시 쓰기 실패: ${String(err)}`))
+    : Promise.resolve();
 
   // 7일 넘은 화면 기록 정리 (0.8.0 spec/09). 이어받기 뒤, 열린 폴더와 상관없이 한 번 돈다.
   // 기다리지 않고 결과는 출력 로그에만 남긴다.
@@ -441,6 +441,9 @@ export function activate(context: vscode.ExtensionContext) {
     },
     logger: getLogger(),
   });
+  // 이 창이 뜨기 전에 놓인 요청을 집는다 — 창이 없던 워크스페이스의 보드 카드를 누르면 이 창이 새로
+  // 열리고, 요청은 그보다 먼저 놓인다. 닫힌 세션을 집는 기준이 창 표시라 표시를 쓴 뒤에 훑는다.
+  void windowMarkerReady.then(() => hostRequests.drainNow());
 
   context.subscriptions.push({
     dispose: () => {

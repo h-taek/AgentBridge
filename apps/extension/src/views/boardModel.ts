@@ -1,4 +1,4 @@
-// 열린 창 보드가 그릴 판을 만든다 (0.10.0). 순수 함수라 vscode도 디스크도 모른다.
+// 보드가 그릴 판을 만든다 (0.10.0). 순수 함수라 vscode도 디스크도 모른다.
 //
 // 어느 세션이 카드가 되는지, 카드가 어느 순서로 놓이는지를 여기서 정한다. 읽기는 boardSource,
 // 그리기는 보드 웹뷰 몫이다.
@@ -36,10 +36,10 @@ export interface BoardWindowInput {
   workspacePath: string;
   /** 창 표시가 적은 폴더 경로. 구버전 표시라 없으면 workspacePath를 쓴다. */
   folderPath?: string;
-  /** 그 워크스페이스의 살아 있는 창 표시 pid들. */
+  /** 그 워크스페이스의 살아 있는 창 표시 pid들. 창이 없으면 비어 있다. */
   pids: number[];
-  /** 그 워크스페이스의 창이 처음 열린 시각. 창 순서의 기준이다. */
-  openedAt: number;
+  /** 그 워크스페이스의 창이 처음 열린 시각. 창 순서의 기준이다. 창이 없으면 없다. */
+  openedAt?: number;
   /** 그 워크스페이스의 모든 세션. 왼쪽 목록과 같은 순서로 받는다. */
   sessions: SessionMeta[];
 }
@@ -65,14 +65,33 @@ function treeOrder(sessions: SessionMeta[]): SessionMeta[] {
 
 /**
  * 닫힌 세션이 보드에 남는 기간(ms). 마지막 대화가 이 안에 있는 닫힌 메인 세션만 카드가 된다 — 보드의
- * 닫힌 카드는 방금까지 하던 것을 다시 띄우는 자리다. 닫힌 서브는 메인이 다루므로 올리지 않는다.
+ * 닫힌 카드는 방금까지 하던 것을 다시 띄우는 자리다. 창이 닫힌 워크스페이스도 같다. 닫힌 서브는 메인이
+ * 다루므로 올리지 않는다.
  */
 export const BOARD_CLOSED_WINDOW_MS = 48 * 60 * 60 * 1000;
+
+// 그 워크스페이스에서 가장 최근 대화 시각(ms). 창이 없는 워크스페이스끼리의 순서 기준이다.
+function lastActiveOf(w: BoardWindowInput): number {
+  let last = -Infinity;
+  for (const s of w.sessions) {
+    const t = Date.parse(s.lastActiveAt);
+    if (t > last) last = t;
+  }
+  return last;
+}
+
+// 창이 열린 순서로 놓고, 창이 없는 워크스페이스는 그 뒤에 최근 대화 순으로 놓는다.
+function windowOrder(a: BoardWindowInput, b: BoardWindowInput): number {
+  if (a.openedAt !== undefined && b.openedAt !== undefined) return a.openedAt - b.openedAt;
+  if (a.openedAt !== undefined) return -1;
+  if (b.openedAt !== undefined) return 1;
+  return lastActiveOf(b) - lastActiveOf(a);
+}
 
 export function buildBoard(input: BoardInput): BoardWindowView[] {
   const windows = input.windows
     .map((w, i) => ({ w, i }))
-    .sort((a, b) => a.w.openedAt - b.w.openedAt || a.i - b.i)
+    .sort((a, b) => windowOrder(a.w, b.w) || a.i - b.i)
     .map(({ w }) => w);
 
   const out: BoardWindowView[] = [];

@@ -341,8 +341,27 @@ describe('hostRequest — 왕복·시한·경합 (0.5.0 W6)', () => {
     assert.equal(timeoutForKind('ping'), 10_000);
   });
 
-  it('session-reveal은 짧은 시한을 쓰는 종류다', () => {
+  it('session-reveal은 창이 새로 뜨는 동안 기다리게 긴 시한을 쓴다', () => {
     assert.equal(HOST_SESSION_REVEAL, 'session-reveal');
-    assert.equal(timeoutForKind(HOST_SESSION_REVEAL), 10_000);
+    assert.equal(timeoutForKind(HOST_SESSION_REVEAL), 30_000);
   });
+
+  it('drainNow — 처리기가 켜지기 전에 놓인 요청을 집는다', async () => {
+    // 닫힌 창의 보드 카드를 누르면 요청이 먼저 놓이고, 그 폴더의 창은 그 뒤에 뜬다.
+    const pending = sendHostRequest(sessionDir, { id: 'early-1', kind: 'ping', at: Date.now() }, { timeoutMs: 5000 });
+    await new Promise((r) => setTimeout(r, 300));
+    const watcher = startHostRequestHandler({
+      storageRoot,
+      handlers: { ping: (req) => `pong:${req.id}` },
+      ownsSession: async () => true,
+    });
+    try {
+      watcher.drainNow();
+      const res = await pending;
+      assert.equal(res.ok, true, res.output);
+      assert.equal(res.output, 'pong:early-1');
+    } finally {
+      watcher.stop();
+    }
+  }).timeout(10000);
 });
