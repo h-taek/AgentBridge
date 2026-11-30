@@ -59,20 +59,32 @@ describe('boardSource', () => {
     }
   }
 
-  it('살아 있는 창 표시가 있는 워크스페이스만 읽어 한 판을 만든다', async () => {
+  it('창이 있는 워크스페이스는 창 순서로, 창이 없는 워크스페이스는 그 뒤에 닫힌 카드로 놓는다', async () => {
     const w1 = randomUUID(), w2 = randomUUID(), w3 = randomUUID();
     const s1 = randomUUID(), s2 = randomUUID(), s3 = randomUUID();
     await seed(w1, 'here', [s1], true, process.pid);
     await seed(w2, 'there', [s2], true, process.ppid);
-    await seed(w3, 'nowindow', [s3], false, process.pid); // 표시 없음 — 읽지 않는다
+    await seed(w3, 'nowindow', [s3], false, process.pid); // 창 없음 — 탭이 열려 있던 세션도 닫힌 카드다
 
     const board = await readBoard({ thisPid: process.pid });
-    assert.deepEqual(board.map((d) => d.workspaceId).sort(), [w1, w2].sort());
+    assert.equal(board.length, 3);
+    assert.equal(board[2].workspaceId, w3);
+    assert.equal(board[2].isThisWindow, false);
+    assert.equal(board[2].folderPath, '/p/nowindow');
+    assert.deepEqual(board[2].cards.map((c) => [c.sessionId, c.closed]), [[s3, true]]);
     const here = board.find((d) => d.workspaceId === w1)!;
     assert.equal(here.isThisWindow, true);
     assert.equal(here.cards[0].sessionId, s1);
     assert.equal(here.cards[0].sessionDir, join(root, 'workspaces', w1, 'sessions', s1));
     assert.equal(board.find((d) => d.workspaceId === w2)!.isThisWindow, false);
+  });
+
+  it('창이 없는 워크스페이스는 workspace.json이 48시간 넘게 그대로면 읽지 않는다', async () => {
+    const w = randomUUID();
+    await seed(w, 'stale', [randomUUID()], false, process.pid);
+    const old = new Date(Date.now() - 49 * 60 * 60 * 1000);
+    await fs.utimes(join(root, 'workspaces', w, 'workspace.json'), old, old);
+    assert.deepEqual(await readBoard({ thisPid: process.pid }), []);
   });
 
   it('창 표시의 폴더 경로를 창 보기에 싣고, 표시에 없으면 workspacePath를 쓴다', async () => {

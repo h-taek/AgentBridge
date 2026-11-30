@@ -1,8 +1,9 @@
-// 열린 창 보드의 한 판을 디스크에서 읽는다 (0.10.0). 부를 때마다 한 번 읽고 끝난다.
+// 보드의 한 판을 디스크에서 읽는다 (0.10.0). 부를 때마다 한 번 읽고 끝난다.
 // 주기와 감시는 부르는 쪽 몫이다.
 //
-// 순서: 저장소 workspaces/ 폴더 → 각 폴더의 살아 있는 창 표시 → 표시가 있는 워크스페이스만
-// workspace.json → 열린 세션만 owner.json·상태 입력. 창이 없는 워크스페이스는 workspace.json도 안 읽는다.
+// 순서: 저장소 workspaces/ 폴더 → 각 폴더의 살아 있는 창 표시 → workspace.json → 창이 있는
+// 워크스페이스의 열린 세션만 owner.json·상태 입력. 창이 없는 워크스페이스는 닫힌 카드만 낼 수 있어서,
+// workspace.json이 카드 기간(48시간) 안에 바뀐 것만 읽는다.
 
 import { promises as fsp } from 'fs';
 import { join } from 'path';
@@ -17,7 +18,7 @@ import {
 } from '@agentbridge/core';
 import { getWorkspaceStore } from '../core/coreInstances';
 import { toLegacy, filterAndSortSessions, type SessionMeta } from '../core/sessionRegistry';
-import { buildBoard, type BoardWindowInput, type BoardWindowView } from './boardModel';
+import { buildBoard, BOARD_CLOSED_WINDOW_MS, type BoardWindowInput, type BoardWindowView } from './boardModel';
 
 export interface ReadBoardOptions {
   now?: number;
@@ -50,7 +51,15 @@ export async function readBoard(opts: ReadBoardOptions = {}): Promise<BoardWindo
       continue; // 워크스페이스 id 모양이 아닌 폴더
     }
     const markers = await listLiveWindowMarkers(wsDir);
-    if (markers.length === 0) continue;
+    if (markers.length === 0) {
+      // 창이 없다. 마지막 대화가 기간 안인 세션이 있으면 workspace.json도 그 안에 바뀌었다.
+      try {
+        const st = await fsp.stat(join(wsDir, 'workspace.json'));
+        if (now - st.mtimeMs > BOARD_CLOSED_WINDOW_MS) continue;
+      } catch {
+        continue;
+      }
+    }
 
     let meta;
     try {
@@ -67,7 +76,7 @@ export async function readBoard(opts: ReadBoardOptions = {}): Promise<BoardWindo
 
     await Promise.all(
       sessions
-        .filter((s) => s.active)
+        .filter((s) => s.active && markers.length > 0) // 창이 없으면 모든 카드가 닫힌 카드다
         .map(async (s) => {
           const owner = await readOwner(store.getSessionDir(wid, s.sessionId));
           // 소유 pid가 표시의 pid와 같아도, 소유가 그 프로세스가 뜨기 전에 잡힌 것이면 같은 pid를
@@ -88,7 +97,7 @@ export async function readBoard(opts: ReadBoardOptions = {}): Promise<BoardWindo
       // 창이 여럿이면 가장 먼저 열린 창 중 경로를 적은 것. 표시가 오름차순이라 첫 것이 그것이다.
       folderPath: markers.find((m) => m.folderPath)?.folderPath,
       pids: markers.map((m) => m.pid),
-      openedAt: markers[0].openedAt,
+      openedAt: markers[0]?.openedAt,
       sessions,
     });
   }
