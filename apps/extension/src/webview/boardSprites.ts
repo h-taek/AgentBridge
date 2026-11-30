@@ -36,9 +36,42 @@ const COL = {
   tentTip: '#f4f7ff',
   jEye: '#262a52',
   rim: ['#4f8bff', '#e8505b', '#f7b52b', '#3fbf6f'],
+  shine: '#ffffff',
 };
 
-type Ctx = CanvasRenderingContext2D;
+/** 그리기에 쓰는 캔버스 기능만. 시험이 DOM 타입 없이 가짜 캔버스로 부른다. */
+export interface SpriteCtx {
+  fillStyle: unknown;
+  globalAlpha: number;
+  fillRect(x: number, y: number, w: number, h: number): void;
+  clearRect(x: number, y: number, w: number, h: number): void;
+}
+type Ctx = SpriteCtx;
+type Palette = typeof COL;
+
+// 닫힌 카드의 캐릭터 색 (docs/0.10.0/plan/mockups/closed-card-grey.html의 K1·X3·A4). 밝기를 따른 회색으로 바꾼다.
+// claude는 몸만, codex는 몸통만(화면·얼굴은 그대로), agy는 로고 테두리만 남기고 나머지를 한 단계 어두운 회색으로.
+function greyOf(hex: string, dark = false): string {
+  const n = parseInt(hex.slice(1), 16);
+  let l = 0.299 * (n >> 16) + 0.587 * ((n >> 8) & 255) + 0.114 * (n & 255);
+  if (dark) l = l * 0.55 + 10;
+  const v = Math.round(l).toString(16).padStart(2, '0');
+  return `#${v}${v}${v}`;
+}
+const COL_CLOSED: Palette = {
+  ...COL,
+  clay: greyOf(COL.clay),
+  cxB: greyOf(COL.cxB),
+  cxD: greyOf(COL.cxD),
+  bellHi: greyOf(COL.bellHi, true),
+  bell: greyOf(COL.bell, true),
+  bellLo: greyOf(COL.bellLo, true),
+  hollow: greyOf(COL.hollow, true),
+  tent: greyOf(COL.tent, true),
+  tentTip: greyOf(COL.tentTip, true),
+  jEye: greyOf(COL.jEye, true),
+  shine: greyOf(COL.shine, true),
+};
 
 
 function px(ctx: Ctx, x: number, y: number, w: number, h: number, c: string): void {
@@ -113,7 +146,7 @@ const CL = {
   } as Record<string, string>,
 };
 
-function drawClaude(ctx: Ctx, state: SpriteState, f: number, p: StatePalette, hh?: Hat): void {
+function drawClaude(ctx: Ctx, state: SpriteState, f: number, p: StatePalette, col: Palette, hh?: Hat): void {
   const ox = 4;
   let oy = H - 3 - 10;
   let eyes = 'open';
@@ -139,10 +172,10 @@ function drawClaude(ctx: Ctx, state: SpriteState, f: number, p: StatePalette, hh
     CL.low,
     CL.feet[feet],
   ];
-  grid(ctx, rows, { '#': COL.clay, e: COL.eye }, ox, oy, 2);
+  grid(ctx, rows, { '#': col.clay, e: col.eye }, ox, oy, 2);
   if (eyes === 'closed') {
-    px(ctx, ox + 4, oy + 3, 2, 1, COL.eye);
-    px(ctx, ox + 12, oy + 3, 2, 1, COL.eye);
+    px(ctx, ox + 4, oy + 3, 2, 1, col.eye);
+    px(ctx, ox + 12, oy + 3, 2, 1, col.eye);
   }
   hat(ctx, hh, ox + 9, oy);
   bubble(ctx, state, f, p);
@@ -176,7 +209,7 @@ const CX_FACE: Record<string, Array<[number, number]>> = {
   dots: [[5, 6], [10, 6]],
 };
 
-function drawCodex(ctx: Ctx, state: SpriteState, f: number, p: StatePalette, hh?: Hat): void {
+function drawCodex(ctx: Ctx, state: SpriteState, f: number, p: StatePalette, col: Palette, hh?: Hat): void {
   const ox = 5;
   let oy = H - 3 - 16;
   const rows = CX_BASE.map((r) => r.split(''));
@@ -197,7 +230,7 @@ function drawCodex(ctx: Ctx, state: SpriteState, f: number, p: StatePalette, hh?
   if (state === 'done') put(CX_FACE.happy);
   if (state === 'quiet') put(CX_FACE.dots);
   if (state === 'idle') put(CX_FACE.sleep);
-  grid(ctx, rows.map((r) => r.join('')), { B: COL.cxB, D: COL.cxD, S: COL.cxS, c: COL.cxC }, ox, oy);
+  grid(ctx, rows.map((r) => r.join('')), { B: col.cxB, D: col.cxD, S: col.cxS, c: col.cxC }, ox, oy);
   hat(ctx, hh, ox + 8, oy);
   bubble(ctx, state, f, p);
 }
@@ -217,7 +250,7 @@ const JELLY = {
 };
 const AMP: Partial<Record<SpriteState, number>> = { running: 1.5, done: 0.8, quiet: 0.4, idle: 0 };
 
-function drawJelly(ctx: Ctx, state: SpriteState, f: number, p: StatePalette, hh?: Hat): void {
+function drawJelly(ctx: Ctx, state: SpriteState, f: number, p: StatePalette, col: Palette, hh?: Hat): void {
   const v = JELLY;
   const cx = 13;
   const sleeping = state === 'idle';
@@ -244,40 +277,40 @@ function drawJelly(ctx: Ctx, state: SpriteState, f: number, p: StatePalette, hh?
         y = Math.min(y, H - 2);
         if (s > 2) x += Math.sign(t.x || 1) * (s - 2);
       }
-      px(ctx, x, y, t.w, 1, s === len ? COL.tentTip : COL.tent);
+      px(ctx, x, y, t.w, 1, s === len ? col.tentTip : col.tent);
     }
   });
   // 갓 아래 그늘
   const hb = v.half(v.bellH - 1) + pulse;
-  px(ctx, cx - hb + 2, rimY + 1, hb * 2 - 3, 1, COL.hollow);
-  px(ctx, cx - hb + 4, rimY + 2, Math.max(1, hb * 2 - 7), 1, COL.hollow);
+  px(ctx, cx - hb + 2, rimY + 1, hb * 2 - 3, 1, col.hollow);
+  px(ctx, cx - hb + 4, rimY + 2, Math.max(1, hb * 2 - 7), 1, col.hollow);
   // 갓
   for (let y = 0; y < v.bellH; y++) {
     const hh = v.half(y) + (y >= v.bellH / 2 ? pulse : 0);
-    const c = y < 2 ? COL.bellHi : y < v.bellH - 2 ? COL.bell : COL.bellLo;
+    const c = y < 2 ? col.bellHi : y < v.bellH - 2 ? col.bell : col.bellLo;
     px(ctx, cx - hh, top + y, hh * 2 + 1, 1, c);
   }
-  px(ctx, cx - Math.max(0, v.half(2) - 1), top + 2, 1, 1, '#ffffff');
+  px(ctx, cx - Math.max(0, v.half(2) - 1), top + 2, 1, 1, col.shine);
   // 테두리 = 로고 그라데이션
   const rh = v.half(v.bellH - 1) + pulse + 1;
   for (let x = -rh; x <= rh; x++) {
     const idx = Math.min(3, Math.floor(((x + rh) / (2 * rh + 1)) * 4));
-    px(ctx, cx + x, rimY, 1, 1, COL.rim[idx]);
+    px(ctx, cx + x, rimY, 1, 1, col.rim[idx]);
   }
   // 눈
   const ey = rimY - 2;
   if (sleeping) {
-    px(ctx, cx - 4, ey, 2, 1, COL.jEye);
-    px(ctx, cx + 3, ey, 2, 1, COL.jEye);
+    px(ctx, cx - 4, ey, 2, 1, col.jEye);
+    px(ctx, cx + 3, ey, 2, 1, col.jEye);
   } else if (state === 'done') {
     for (const x of [cx - 3, cx + 3]) {
-      px(ctx, x, ey - 1, 1, 1, COL.jEye);
-      px(ctx, x - 1, ey, 1, 1, COL.jEye);
-      px(ctx, x + 1, ey, 1, 1, COL.jEye);
+      px(ctx, x, ey - 1, 1, 1, col.jEye);
+      px(ctx, x - 1, ey, 1, 1, col.jEye);
+      px(ctx, x + 1, ey, 1, 1, col.jEye);
     }
   } else {
-    px(ctx, cx - 3, ey - 1, 1, 2, COL.jEye);
-    px(ctx, cx + 3, ey - 1, 1, 2, COL.jEye);
+    px(ctx, cx - 3, ey - 1, 1, 2, col.jEye);
+    px(ctx, cx + 3, ey - 1, 1, 2, col.jEye);
   }
   hat(ctx, hh, cx + 1, top);
   bubble(ctx, state, f, p);
@@ -286,13 +319,14 @@ function drawJelly(ctx: Ctx, state: SpriteState, f: number, p: StatePalette, hh?
 /** 한 프레임을 그린다. 캔버스는 SPRITE_W×SPRITE_H 픽셀이어야 한다. */
 export function drawSprite(ctx: Ctx, harness: SpriteHarness, state: SpriteState, frame: number, p: StatePalette, hh?: Hat): void {
   ctx.clearRect(0, 0, W, H);
-  // 닫힌 세션은 쉬는 중 자세를 멈춘 한 장으로, 말풍선 없이 그린다.
+  // 닫힌 세션은 쉬는 중 자세를 멈춘 한 장으로, 말풍선 없이 회색으로 그린다. 모자는 세션을 가르므로 색을 둔다.
   const closed = state === 'closed';
   const st: SpriteState = closed ? 'idle' : state;
   const f = closed ? 0 : frame;
   const pal = closed ? { ...p, idle: 'transparent' } : p;
-  if (harness === 'claude') drawClaude(ctx, st, f, pal, hh);
-  else if (harness === 'codex') drawCodex(ctx, st, f, pal, hh);
+  const col = closed ? COL_CLOSED : COL;
+  if (harness === 'claude') drawClaude(ctx, st, f, pal, col, hh);
+  else if (harness === 'codex') drawCodex(ctx, st, f, pal, col, hh);
   // agy는 승인 대기가 없다(승인 훅이 없다). 값이 와도 일하는 중으로 그린다.
-  else drawJelly(ctx, st === 'waiting' ? 'running' : st, f, pal, hh);
+  else drawJelly(ctx, st === 'waiting' ? 'running' : st, f, pal, col, hh);
 }
