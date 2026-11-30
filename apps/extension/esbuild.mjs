@@ -49,6 +49,20 @@ const pickerOptions = {
   logLevel: 'info',
 };
 
+// 열린 창 보드 웹뷰 스크립트 — 웹뷰 안에서 도는 코드라 익스텐션 번들과 따로 IIFE로 낸다.
+// boardView가 asWebviewUri와 nonce로 싣는다.
+const boardOptions = {
+  entryPoints: ['src/webview/board.ts'],
+  bundle: true,
+  outfile: 'out/boardWebview.js',
+  platform: 'browser',
+  format: 'iife',
+  target: 'es2022',
+  sourcemap: !production,
+  minify: production,
+  logLevel: 'info',
+};
+
 // xterm webview 에셋 — out/vendor/@xterm/<pkg>/{css,lib}. webview가 asWebviewUri로 로드하므로
 // 번들 불가, 파일로 동봉해야 한다. chatPanel의 로드 경로도 여기를 가리킨다.
 function vendorXterm() {
@@ -174,10 +188,13 @@ vendorAssets();
 if (watch) {
   const ctx = await esbuild.context(options);
   const pickerCtx = await esbuild.context(pickerOptions);
+  const boardCtx = await esbuild.context(boardOptions);
   await ctx.watch();
   await pickerCtx.watch();
+  await boardCtx.watch();
   console.log('esbuild: watching…');
 } else {
   await esbuild.build(options);
   await esbuild.build(pickerOptions);
+  await esbuild.build(boardOptions);
 }

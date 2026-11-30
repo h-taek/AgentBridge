@@ -24,7 +24,7 @@
 
 'use strict'
 
-// @agentbridge-helper-version 0.6.8
+// @agentbridge-helper-version 0.7.2
 // (단일 설치 버전 비교용 — 이 파일을 수정하면 반드시 버전을 올릴 것)
 
 const fs = require('fs')
@@ -142,7 +142,8 @@ const ALLOWED_EVENTS = new Set([
   'Stop',
   'StopFailure',
   'PreInvocation',
-  'PostInvocation'
+  'PostInvocation',
+  'PermissionRequest'
 ])
 
 function parseArgs(argv) {
@@ -209,7 +210,7 @@ function readStdin(timeoutMs) {
 // 우리가 메인의 PTY에 타이핑하지 않는 이유가 이 블록이다. 통로가 이미 있으므로 사용자 입력과
 // 경합하는 타이핑을 붙일 이유가 없다.
 async function buildSubagentBlocks(wsDir, sessionToken) {
-  const none = { unread: '', stuck: '' }
+  const none = { unread: '', stuck: '', waiting: '' }
   if (!sessionToken || sessionToken !== path.basename(sessionToken)) return none
   let sessions = []
   try {
@@ -224,6 +225,7 @@ async function buildSubagentBlocks(wsDir, sessionToken) {
 
   const unread = []
   const stuck = []
+  const waiting = []
   for (const s of mine) {
     if (await isUnread(wsDir, s.sessionId)) {
       unread.push(s.agentName)
@@ -234,7 +236,11 @@ async function buildSubagentBlocks(wsDir, sessionToken) {
     if (s.closedAt !== null) continue
     try {
       const inputs = await readSessionActivityInputs(wsDir, s.sessionId)
-      if (computeSessionActivity(inputs, Date.now()) === 'unknown') stuck.push(s.agentName)
+      const state = computeSessionActivity(inputs, Date.now())
+      // 승인 대기는 막힌 것이 아니라 사용자 차례다. 멈춘 서브와 섞으면 메인이 agent send로 깨우려 들고,
+      // 끝의 Enter가 승인 창의 기본값(허용)을 눌러 사용자가 보지 못한 실행을 승인할 수 있다.
+      if (state === 'waiting') waiting.push(s.agentName)
+      else if (state === 'unknown') stuck.push(s.agentName)
     } catch {
       /* 판정할 수 없으면 세지 않는다 */
     }
@@ -260,7 +266,16 @@ async function buildSubagentBlocks(wsDir, sessionToken) {
           stuck.length +
           ' went quiet without finishing (' +
           stuck.join(', ') +
-          '). The user may have interrupted them, or they may be stuck.'
+          '). The user may have interrupted them, or they may be stuck.',
+    waiting:
+      waiting.length === 0
+        ? ''
+        : 'These subagents are waiting for the user to approve a tool run in their own tab (' +
+          waiting.join(', ') +
+          '). Do not use `agent send` on them: it ends with Enter, and Enter on an approval prompt ' +
+          'picks the default (Yes), approving a run the user has not seen. Tell the user which ' +
+          (waiting.length === 1 ? 'subagent is' : 'subagents are') +
+          ' waiting, and deal with them after the approval is done.'
   }
 }
 
@@ -355,10 +370,27 @@ function buildProposalBlock() {
 }
 
 // 절 조립. 이번 턴 소절은 붙일 블록이 없으면 제목째 빠진다 (spec §4).
+// 안내할 CLI 경로. 창이 PTY에 넘긴 AGENTBRIDGE_CLI가 저장소 루트 아래의 agentbridge.js면 그것을
+// 쓴다(개발 창은 dev-bin). 아니면 공용 bin이다 (0.10.0).
+function cliPathFor(storageRoot) {
+  const fromEnv = process.env.AGENTBRIDGE_CLI || ''
+  if (fromEnv && path.isAbsolute(fromEnv) && path.basename(fromEnv) === 'agentbridge.js') {
+    let real = fromEnv
+    try {
+      real = fs.realpathSync(fromEnv)
+    } catch {
+      return path.join(storageRoot, 'bin', 'agentbridge.js') // 없는 파일이면 받지 않는다
+    }
+    const rel = path.relative(storageRoot, real)
+    if (rel && !rel.startsWith('..') && !path.isAbsolute(rel)) return fromEnv
+  }
+  return path.join(storageRoot, 'bin', 'agentbridge.js')
+}
+
 function buildInstructions(storageRoot, blocks) {
   const run = renderRunPrefix({
     execPath: process.execPath,
-    cliPath: path.join(storageRoot, 'bin', 'agentbridge.js')
+    cliPath: cliPathFor(storageRoot)
   })
   const b = blocks || {}
   const out = []
@@ -460,7 +492,7 @@ function buildInstructions(storageRoot, blocks) {
       ''
     )
   } else {
-    const subTurn = [b.subUnread, b.subStuck].filter(Boolean)
+    const subTurn = [b.subUnread, b.subWaiting, b.subStuck].filter(Boolean)
     if (subTurn.length > 0) {
       push('### 2-1. Do this turn', '')
       push(subTurn.join('\n\n'), '')
@@ -647,6 +679,30 @@ async function main() {
   }
   const storageRoot = realpath(path.dirname(path.dirname(__filename)))
   const wsDir = process.env.AGENTBRIDGE_WS_DIR ? realpath(process.env.AGENTBRIDGE_WS_DIR) : ''
+  // 승인 대기 신호 — stdin 읽기와 세션 id 캡처보다 먼저 갈라낸다. 이 이벤트는 승인 결정도 맥락
+  // 주입도 아니므로 어느 출구에서든 표준 출력에 아무것도 쓰지 않고 0으로 끝난다(claude는 이
+  // 이벤트의 exit 2를 거절로 읽는다). 쓸 자리가 맞을 때만 쓰고, 아니면 아무것도 안 한다.
+  if (parsed.event === 'PermissionRequest') {
+    try {
+      const sessionDir = sessionDirOf(wsDir)
+      const rel = wsDir ? path.relative(storageRoot, wsDir) : '..'
+      if (sessionDir && rel && !rel.startsWith('..') && !path.isAbsolute(rel)) {
+        fs.mkdirSync(sessionDir, { recursive: true })
+        const out = path.join(sessionDir, 'permission-wait.json')
+        const tmp = out + '.' + process.pid + '.tmp'
+        fs.writeFileSync(
+          tmp,
+          JSON.stringify({ agent: parsed.agent, event: parsed.event, at: Date.now() })
+        )
+        fs.renameSync(tmp, out)
+      }
+    } catch (e) {
+      process.stderr.write(
+        'agentbridge-memory: permission wait write skipped — ' + String(e && e.message ? e.message : e) + '\n'
+      )
+    }
+    process.exit(0)
+  }
   if (!wsDir) {
     // 우리 앱 밖에서 켠 세션이다. 전역 설치라 훅은 돌지만 여기서 할 일은 없다.
     process.stdout.write(JSON.stringify(buildHookOutput(parsed.agent, parsed.event, '')))
@@ -809,7 +865,7 @@ async function main() {
   }
 
   const isSub = isSubSession(wsDir, process.env.AGENTBRIDGE_WS_SESSION || '')
-  let subs = { unread: '', stuck: '' }
+  let subs = { unread: '', stuck: '', waiting: '' }
   try {
     subs = await buildSubagentBlocks(wsDir, process.env.AGENTBRIDGE_WS_SESSION || '')
   } catch {
@@ -828,6 +884,7 @@ async function main() {
             proposalBlock,
             subUnread: subs.unread,
             subStuck: subs.stuck,
+            subWaiting: subs.waiting,
             isSub,
             ledgerPaths: isSub ? [] : listLedgerPaths(wsDir)
           })
@@ -883,6 +940,9 @@ main().catch((err) => {
   } catch {
     /* noop */
   }
-  process.stdout.write(JSON.stringify(buildHookOutput(fallbackAgent, fallbackEvent, '')))
+  // 승인 대기 이벤트는 어느 출구에서든 표준 출력이 비어 있어야 한다.
+  if (fallbackEvent !== 'PermissionRequest') {
+    process.stdout.write(JSON.stringify(buildHookOutput(fallbackAgent, fallbackEvent, '')))
+  }
   process.exit(0)
 })

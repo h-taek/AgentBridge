@@ -10,6 +10,8 @@ import {
   installAgyHooks,
   cleanupLegacyHooks,
 } from '../src/core/hookInstaller';
+import { removeGlobalHooks } from '@agentbridge/core';
+import { spawnSync } from 'child_process';
 import { initCoreForTest } from './helpers';
 
 async function readJson(p: string): Promise<any> {
@@ -158,6 +160,60 @@ describe('hookInstaller (전역 설치)', () => {
     await installCodexHooks();
     await installAgyHooks();
     assert.deepEqual(await fs.readdir(workspaceCwd), []);
+  });
+
+  describe('PermissionRequest 훅 (승인 대기 신호)', () => {
+    it('claude·codex에 등록하고 agy에는 등록하지 않는다', async () => {
+      const claude = await readJson(await installClaudeHooks());
+      assert.equal(claude.hooks.PermissionRequest.length, 1);
+      assert.match(claude.hooks.PermissionRequest[0].hooks[0].command, /--event PermissionRequest/);
+
+      const { hooksJsonPath } = await installCodexHooks();
+      const codex = await readJson(hooksJsonPath);
+      assert.equal(codex.hooks.PermissionRequest.length, 1);
+      assert.equal(codex.hooks.PermissionRequest[0]._agentbridge_managed, true);
+
+      const { hooksJsonPath: agyPath } = await installAgyHooks();
+      assert.equal(JSON.stringify(await readJson(agyPath)).includes('PermissionRequest'), false);
+    });
+
+    it('두 번 설치해도 늘어나지 않는다', async () => {
+      await installClaudeHooks();
+      const json = await readJson(await installClaudeHooks());
+      assert.equal(json.hooks.PermissionRequest.length, 1);
+    });
+
+    it('명령은 헬퍼가 무엇으로 끝나든 0으로 끝난다 — 다른 이벤트는 그대로다', async () => {
+      const json = await readJson(await installClaudeHooks());
+      const cmd: string = json.hooks.PermissionRequest[0].hooks[0].command;
+      assert.match(cmd, /\|\| true; fi$/);
+      const other: string = json.hooks.Stop[0].hooks[0].command;
+      assert.equal(other.includes('|| true'), false);
+
+      // 실제로 셸에서 돌려 확인한다 — 실행 파일이 exit 2로 끝나는 가짜로 바꿔 끼운다.
+      const fake = join(workspaceCwd, 'fake-exec.sh');
+      await fs.writeFile(fake, '#!/bin/sh\nexit 2\n', { mode: 0o755 });
+      const execMatch = /\[ -x ('[^']*'|\S+) \]/.exec(cmd);
+      assert.ok(execMatch);
+      const swapped = cmd.split(execMatch![1]).join(`'${fake}'`);
+      // 가드의 helper 파일 검사는 실제 경로가 없으므로 통과시킨다.
+      const guarded = swapped.replace(/\[ -f [^\]]* \]/, '[ 1 = 1 ]');
+      const r = spawnSync('sh', ['-c', guarded], { encoding: 'utf8' });
+      assert.equal(r.status, 0);
+      assert.equal(r.stdout, '');
+      const plain = spawnSync('sh', ['-c', guarded.replace(' || true', '')], { encoding: 'utf8' });
+      assert.equal(plain.status, 2, '감싸지 않았다면 exit 2가 그대로 나왔을 것이다');
+    });
+
+    it('걷어내면 이 항목도 지워진다', async () => {
+      await installClaudeHooks();
+      await installCodexHooks();
+      await removeGlobalHooks(home);
+      const claude = await readJson(join(home, '.claude', 'settings.json'));
+      assert.equal(claude.hooks?.PermissionRequest, undefined);
+      const codex = await readJson(join(home, '.codex', 'hooks.json'));
+      assert.equal(codex.hooks?.PermissionRequest, undefined);
+    });
   });
 });
 

@@ -46,6 +46,8 @@ export type StatusOptions = {
   sessionDir?: string;
   homeDir?: string;
   execPath?: string;
+  // 지금 도는 CLI 파일. 개발 창은 dev-bin이다. 없으면 공용 bin.
+  cliPath?: string;
   timeoutMs?: number;
 };
 
@@ -55,7 +57,7 @@ export async function readStatus(
   opts: StatusOptions = {},
 ): Promise<string> {
   const execPath = opts.execPath ?? process.execPath;
-  const cliPath = join(storageRoot, 'bin', 'agentbridge.js');
+  const cliPath = opts.cliPath ?? join(storageRoot, 'bin', 'agentbridge.js');
   const helperPath = join(storageRoot, 'bin', 'agentbridge-memory.js');
 
   const lines = ['## AgentBridge 배선', ''];

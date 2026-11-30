@@ -30,7 +30,7 @@
     "Other"
   ],
   "engines": {
-    "vscode": "^1.96.0",
+    "vscode": "^1.106.0",
     "node": ">=20"
   },
   "extensionKind": [
@@ -50,6 +50,13 @@
           "title": "AgentBridge",
           "icon": "apps/extension/media/icon.svg"
         }
+      ],
+      "secondarySidebar": [
+        {
+          "id": "agentbridge-board",
+          "title": "AgentBridge",
+          "icon": "apps/extension/media/icon.svg"
+        }
       ]
     },
     "views": {
@@ -63,6 +70,13 @@
           "type": "webview",
           "id": "agentbridge.memoryPanel",
           "name": "Context"
+        }
+      ],
+      "agentbridge-board": [
+        {
+          "type": "webview",
+          "id": "agentbridge.board",
+          "name": "Board"
         }
       ]
     },
@@ -115,6 +129,11 @@
         "icon": "$(refresh)"
       },
       {
+        "command": "agentbridge.openBoard",
+        "title": "%agentbridge.openBoard.title%",
+        "icon": "$(robot)"
+      },
+      {
         "command": "agentbridge.openHtmlViewer",
         "title": "%agentbridge.openHtmlViewer.title%",
         "icon": "$(open-preview)"
@@ -143,6 +162,11 @@
         }
       ],
       "view/title": [
+        {
+          "command": "agentbridge.openBoard",
+          "when": "view == agentbridge.sessions",
+          "group": "navigation@0"
+        },
         {
           "command": "agentbridge.refresh",
           "when": "view == agentbridge.sessions",

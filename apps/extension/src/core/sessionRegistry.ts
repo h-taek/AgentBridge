@@ -39,7 +39,7 @@ export interface SessionMeta {
   subEffort?: string;
 }
 
-function toLegacy(workspaceId: string, s: CoreSessionMeta): SessionMeta {
+export function toLegacy(workspaceId: string, s: CoreSessionMeta): SessionMeta {
   return {
     sessionId: s.sessionId,
     workspaceId,
@@ -126,23 +126,28 @@ export async function deleteSession(workspaceId: string, sessionId: string): Pro
   await getWorkspaceStore().deleteSession(workspaceId, sessionId);
 }
 
-export async function getSessions(workspaceId: string): Promise<SessionMeta[]> {
-  const ws = await getWorkspaceStore().loadWorkspace(workspaceId);
-  return ws.sessions
-    // 정리된 서브는 화면에서 뺀다 (0.5.0 B-7). 레코드를 남기는 이유는 이름 재사용의 마지막
-    // 사용 시각 하나뿐이고, 열 수도 이어갈 수도 없는 행을 목록에 두면 그것대로 고장으로 보인다.
+// 왼쪽 목록의 거름·정렬. 열린 창 보드도 같은 규칙으로 세션을 늘어놓으므로 한 곳에 둔다.
+//   - 정리된 서브는 뺀다 (0.5.0 B-7). 레코드를 남기는 이유는 이름 재사용의 마지막 사용 시각 하나뿐이고,
+//     열 수도 이어갈 수도 없는 행을 목록에 두면 그것대로 고장으로 보인다.
+//   - 열린 것(closedAt === null)이 먼저, 그 안에서 lastChattedAt/createdAt 내림차순.
+export function filterAndSortSessions<
+  T extends { closedAt: string | null; cleanedAt?: string; lastChattedAt?: string; createdAt: string },
+>(sessions: readonly T[]): T[] {
+  return sessions
     .filter((s) => !s.cleanedAt)
-    .slice()
     .sort((a, b) => {
-      // active(closedAt === null) 우선, 그 다음 lastChattedAt/createdAt 내림차순
       const aActive = a.closedAt === null;
       const bActive = b.closedAt === null;
       if (aActive !== bActive) return aActive ? -1 : 1;
       const aTs = a.lastChattedAt ?? a.createdAt;
       const bTs = b.lastChattedAt ?? b.createdAt;
       return bTs.localeCompare(aTs);
-    })
-    .map((s) => toLegacy(workspaceId, s));
+    });
+}
+
+export async function getSessions(workspaceId: string): Promise<SessionMeta[]> {
+  const ws = await getWorkspaceStore().loadWorkspace(workspaceId);
+  return filterAndSortSessions(ws.sessions).map((s) => toLegacy(workspaceId, s));
 }
 
 // 자동 명명이 어느 하니스로 돌지 고른다 (0.5.0 W7).

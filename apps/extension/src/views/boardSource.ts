@@ -1,0 +1,104 @@
+// 열린 창 보드의 한 판을 디스크에서 읽는다 (0.10.0). 부를 때마다 한 번 읽고 끝난다.
+// 주기와 감시는 부르는 쪽 몫이다.
+//
+// 순서: 저장소 workspaces/ 폴더 → 각 폴더의 살아 있는 창 표시 → 표시가 있는 워크스페이스만
+// workspace.json → 열린 세션만 owner.json·상태 입력. 창이 없는 워크스페이스는 workspace.json도 안 읽는다.
+
+import { promises as fsp } from 'fs';
+import { join } from 'path';
+import {
+  listLiveWindowMarkers,
+  windowProcessStartTime,
+  ownerFitsProcess,
+  readOwner,
+  readSessionActivityInputs,
+  computeSessionActivity,
+  type SessionActivity,
+} from '@agentbridge/core';
+import { getWorkspaceStore } from '../core/coreInstances';
+import { toLegacy, filterAndSortSessions, type SessionMeta } from '../core/sessionRegistry';
+import { buildBoard, type BoardWindowInput, type BoardWindowView } from './boardModel';
+
+export interface ReadBoardOptions {
+  now?: number;
+  thisPid?: number;
+}
+
+export async function readBoard(opts: ReadBoardOptions = {}): Promise<BoardWindowView[]> {
+  const store = getWorkspaceStore();
+  const now = opts.now ?? Date.now();
+  const thisPid = opts.thisPid ?? process.pid;
+
+  let ids: string[];
+  try {
+    ids = await fsp.readdir(join(store.getGlobalStoragePath(), 'workspaces'));
+  } catch {
+    return [];
+  }
+
+  const windows: BoardWindowInput[] = [];
+  const owners = new Map<string, number>();
+  const activities = new Map<string, SessionActivity>();
+  const key = (wid: string, sid: string): string => `${wid}/${sid}`;
+
+  for (const wid of ids) {
+    if (wid.startsWith('.')) continue;
+    let wsDir: string;
+    try {
+      wsDir = store.getWorkspacePath(wid);
+    } catch {
+      continue; // 워크스페이스 id 모양이 아닌 폴더
+    }
+    const markers = await listLiveWindowMarkers(wsDir);
+    if (markers.length === 0) continue;
+
+    let meta;
+    try {
+      meta = await store.loadWorkspace(wid);
+    } catch {
+      continue;
+    }
+    // 왼쪽 목록(getSessions)과 같은 거름·정렬이다.
+    const sessions: SessionMeta[] = filterAndSortSessions(meta.sessions).map((s) => toLegacy(wid, s));
+
+    // 표시 pid별 프로세스 시작 시각(캐시). 소유 기록이 그 프로세스의 것인지 가르는 데 쓴다.
+    const startedAtOf = new Map<number, number | null>();
+    for (const m of markers) startedAtOf.set(m.pid, await windowProcessStartTime(m));
+
+    await Promise.all(
+      sessions
+        .filter((s) => s.active)
+        .map(async (s) => {
+          const owner = await readOwner(store.getSessionDir(wid, s.sessionId));
+          // 소유 pid가 표시의 pid와 같아도, 소유가 그 프로세스가 뜨기 전에 잡힌 것이면 같은 pid를
+          // 쓰던 앞선 프로세스의 기록이다. 그런 카드는 만들지 않는다.
+          if (owner && ownerFitsProcess(owner.acquiredAt, startedAtOf.get(owner.pid) ?? null)) {
+            owners.set(key(wid, s.sessionId), owner.pid);
+          }
+          const inputs = await readSessionActivityInputs(wsDir, s.sessionId);
+          const viewedAt = s.lastOpenedAt ? new Date(s.lastOpenedAt).getTime() : undefined;
+          activities.set(key(wid, s.sessionId), computeSessionActivity({ ...inputs, viewedAt }, now));
+        }),
+    );
+
+    windows.push({
+      workspaceId: wid,
+      title: meta.title,
+      workspacePath: meta.workspacePath,
+      // 창이 여럿이면 가장 먼저 열린 창 중 경로를 적은 것. 표시가 오름차순이라 첫 것이 그것이다.
+      folderPath: markers.find((m) => m.folderPath)?.folderPath,
+      pids: markers.map((m) => m.pid),
+      openedAt: markers[0].openedAt,
+      sessions,
+    });
+  }
+
+  return buildBoard({
+    windows,
+    ownerPidOf: (wid, sid) => owners.get(key(wid, sid)),
+    activityOf: (wid, sid) => activities.get(key(wid, sid)) ?? 'idle',
+    sessionDirOf: (wid, sid) => store.getSessionDir(wid, sid),
+    thisPid,
+    now,
+  });
+}

@@ -12,6 +12,7 @@ import type { CliKind } from '../shared/cli';
 import type { Logger } from '../interfaces';
 import { noopLogger } from '../interfaces';
 import { createSessionFileWatcher, type SessionFileWatcher } from '../sessionFileWatcher';
+import { clearPermissionWait } from '../permissionWait';
 
 export const TURN_SIGNAL_FILENAME = 'turn-signal.json';
 
@@ -125,6 +126,19 @@ export async function readTurnStart(startFilePath: string): Promise<TurnStart | 
     return null; // 아직 없음
   }
   return parseTurnStart(raw);
+}
+
+// 새 PTY를 띄우기 직전 세션의 턴 상태를 기본값으로 되돌린다. 턴 시작(turn-start.json)과 승인 대기
+// (permission-wait.json)만 지운다. 이전 PTY가 종료 신호 없이 닫혔을 때 남은 시작 파일이 다시 연
+// 세션을 '진행 중'으로 보이게 하기 때문이다. turn-signal.json은 기록 수집이 쓰므로 지우지 않는다.
+// 파일이나 폴더가 없어도 조용히 넘어간다.
+export async function resetTurnState(sessionDir: string): Promise<void> {
+  try {
+    await fs.unlink(join(sessionDir, TURN_START_FILENAME));
+  } catch {
+    /* 없거나 이미 지워졌다 */
+  }
+  await clearPermissionWait(sessionDir);
 }
 
 export interface TurnSignalWatcher {

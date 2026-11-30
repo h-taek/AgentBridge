@@ -149,6 +149,11 @@ describe('sessionTreeModel — 닫힌 세션의 표시 값', () => {
     assert.equal(visibleActivity(true, 'unknown'), 'unknown');
   });
 
+  it('승인 대기는 왼쪽 목록에서 도는 중으로 보인다', () => {
+    assert.equal(visibleActivity(true, 'waiting'), 'running');
+    assert.equal(visibleActivity(false, 'waiting'), 'idle');
+  });
+
   it('닫힌 세션은 무슨 값이 나와도 표시 없음이다', () => {
     // 도는 중에 탭을 닫으면 신호가 진행 중인 채로 남고, 끝나고 닫으면 안 본 완료로 남는다.
     // 둘 다 프로세스가 없는 상태라 표시하지 않는다.
