@@ -185,8 +185,10 @@ Then:
   Prefer a model from a vendor other than yours; failing that, a model other
   than yours.
 - Do not pile the work onto one harness.
-- Look at the remaining usage in each harness's header in \`agent models\`.
-  Do not choose a harness that does not have enough left to finish the work.
+- Every time before you hand a sub work — before each \`agent start\` and each
+  \`agent send\` — check that harness's remaining usage with
+  \`agent models --harness <harness>\`. Do not choose a harness that does not
+  have enough left to finish the work.
   When a sub stops on a usage limit (\`agent read <name> --screen\` shows
   it), do not wait for that harness's next reset — choose again from another
   harness.
