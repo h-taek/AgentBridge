@@ -146,6 +146,25 @@ describe('windowMarker', () => {
       mutable.execFile = real;
     });
 
+    it('ps가 멈추면 2초 시한 뒤 시작 시각을 모르는 것으로 보고 pid 생존만 본다', async function () {
+      this.timeout(6000);
+      let opts: { timeout?: number } | undefined;
+      // 콜백을 끝내 부르지 않는 ps — 커널에서 멈춘 ps를 흉내 낸다.
+      mutable.execFile = ((file: string, _args: unknown, o: { timeout?: number }) => {
+        if (file === '/bin/ps') opts = o;
+        return { kill: () => true, on: () => undefined } as unknown;
+      }) as unknown;
+      const openedAt = Date.now() + 333_000;
+      await putMarker(wsDir, process.pid, openedAt);
+      const t0 = Date.now();
+      const live = await listLiveWindowMarkers(wsDir);
+      const took = Date.now() - t0;
+      assert.deepEqual(live, [{ pid: process.pid, openedAt }]);
+      assert.equal(await windowProcessStartTime({ pid: process.pid, openedAt }), null);
+      assert.equal(opts?.timeout, 2000);
+      assert.ok(took >= 1900 && took < 4000, `took ${took}ms`);
+    });
+
     it('같은 표시를 거듭 읽어도 ps는 한 번이다', async () => {
       await putMarker(wsDir, process.pid, Date.now() + 111_000);
       for (let i = 0; i < 4; i++) assert.equal((await listLiveWindowMarkers(wsDir)).length, 1);

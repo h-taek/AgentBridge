@@ -81,17 +81,29 @@ async function readMarker(path: string, fileName: string): Promise<WindowMarker 
   }
 }
 
+// /bin/ps를 기다리는 시한. 넘으면 시작 시각을 모르는 것으로 보고 pid 생존만 본다.
+const PS_TIMEOUT_MS = 2000;
+
 // 살아 있는 pid의 프로세스 시작 시각(epoch ms). 못 구하면 null. sessionOwner와 같은 방식이다.
+// ps가 멈춰도 시한이 지나면 null로 끝난다 — 자식을 죽이고, 죽지 않아 콜백이 오지 않아도 따로 끝낸다.
 function processStartTime(pid: number): Promise<number | null> {
   return new Promise((resolve) => {
+    let settled = false;
+    const settle = (value: number | null): void => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve(value);
+    };
+    const timer = setTimeout(() => settle(null), PS_TIMEOUT_MS);
     execFile(
       '/bin/ps',
       ['-o', 'lstart=', '-p', String(pid)],
-      { env: { ...process.env, LC_ALL: 'C' } },
+      { env: { ...process.env, LC_ALL: 'C' }, timeout: PS_TIMEOUT_MS, killSignal: 'SIGKILL' },
       (err, stdout) => {
-        if (err) return resolve(null);
+        if (err) return settle(null);
         const ms = Date.parse(stdout.trim());
-        resolve(Number.isNaN(ms) ? null : ms);
+        settle(Number.isNaN(ms) ? null : ms);
       },
     );
   });

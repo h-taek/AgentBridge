@@ -19,6 +19,7 @@ export class DeckViewProvider implements vscode.WebviewViewProvider {
   private view?: vscode.WebviewView;
   private timer?: ReturnType<typeof setInterval>;
   private reading = false;
+  private readFailing = false;
   private deck: DeckWindowView[] = [];
   private lastSent = '';
 
@@ -77,9 +78,12 @@ export class DeckViewProvider implements vscode.WebviewViewProvider {
     this.reading = true;
     try {
       this.deck = await readDeck();
+      this.readFailing = false;
       this.post();
     } catch (err) {
-      output.log(`deck: read failed — ${err instanceof Error ? err.message : String(err)}`);
+      // 같은 실패가 4초마다 쌓이지 않게, 실패는 한 번만 적고 읽기가 다시 성공할 때까지 입을 닫는다.
+      if (!this.readFailing) output.log(`deck: read failed — ${err instanceof Error ? err.message : String(err)}`);
+      this.readFailing = true;
     } finally {
       this.reading = false;
     }
@@ -138,6 +142,9 @@ export class DeckViewProvider implements vscode.WebviewViewProvider {
     --deck-idle: var(--vscode-descriptionForeground, #8c92a6);
     --deck-bg: var(--vscode-sideBar-background, var(--vscode-editor-background));
     --deck-edge: var(--vscode-panel-border, var(--vscode-descriptionForeground));
+    /* 박스 안쪽 — 덱 바탕과 다른 색이어야 박스가 테두리만이 아니라 면으로 읽힌다. 테마 색 중 사이드바 바탕과
+       늘 다른 것이 없어(Dark Modern은 sideBarSectionHeader와 sideBar가 같다) 바탕에 글자색을 조금 섞는다. */
+    --deck-box: color-mix(in srgb, var(--vscode-foreground) 5%, var(--deck-bg));
   }
   html, body { margin: 0; padding: 0; }
   body {
@@ -150,11 +157,11 @@ export class DeckViewProvider implements vscode.WebviewViewProvider {
   #deck { position: relative; }
   #deck svg { position: absolute; left: 0; top: 0; }
   .edge { fill: var(--deck-edge); }
-  .fill { fill: var(--deck-bg); }
+  .fill { fill: var(--deck-box); }
   .ws {
     position: absolute;
     transform: translateY(-50%);
-    max-width: calc(100% - 20px);
+    box-sizing: border-box;
     padding: 0 4px;
     background: var(--deck-bg);
     color: var(--vscode-descriptionForeground);
@@ -168,12 +175,10 @@ export class DeckViewProvider implements vscode.WebviewViewProvider {
     position: absolute;
     box-sizing: border-box;
     margin: 0;
-    padding: 6px 4px 5px;
     display: grid;
     grid-template-rows: 1fr auto auto;
     justify-items: center;
     align-items: end;
-    gap: 1px;
     border: 1px solid var(--vscode-widget-border, var(--deck-edge));
     border-radius: 4px;
     background: var(--vscode-editorWidget-background, var(--deck-bg));

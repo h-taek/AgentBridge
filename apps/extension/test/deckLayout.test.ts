@@ -1,5 +1,16 @@
 import { strict as assert } from 'assert';
-import { columns, snakeCell, layoutDeck, DECK_GEOMETRY, type Rect } from '../src/webview/deckLayout';
+import {
+  columns,
+  snakeCell,
+  layoutDeck,
+  cardContentHeight,
+  CARD_CONTENT,
+  DECK_GEOMETRY,
+  LABEL_INSET,
+  SPRITE_W,
+  type DeckLayout,
+  type Rect,
+} from '../src/webview/deckLayout';
 
 const g = DECK_GEOMETRY;
 // 바깥 폭 = 양쪽 여백 + n열.
@@ -31,6 +42,31 @@ function components(rects: Rect[]): number {
 }
 const contains = (outer: Rect, x: number, y: number): boolean =>
   x >= outer[0] && x <= outer[0] + outer[2] && y >= outer[1] && y <= outer[1] + outer[3];
+const ex = g.colGap / 2 - 1.5;
+const ey = g.rowGap / 2 - 2.5;
+
+// 사각형 안을 1px 간격(끝점 포함)으로 훑은 점들.
+function samples(r: Rect): Array<[number, number]> {
+  const xs: number[] = [];
+  const ys: number[] = [];
+  for (let x = r[0]; x < r[0] + r[2]; x++) xs.push(x);
+  for (let y = r[1]; y < r[1] + r[3]; y++) ys.push(y);
+  xs.push(r[0] + r[2]);
+  ys.push(r[1] + r[3]);
+  return xs.flatMap((x) => ys.map((y): [number, number] => [x, y]));
+}
+
+// 박스마다 안쪽 사각형이 그 박스의 바깥 사각형들 안에 드는지. deck.ts는 바깥을 다 그린 뒤 안쪽을
+// 덮으므로, 안쪽이 바깥을 벗어나면 이웃 박스의 테두리를 지운다.
+function assertInnerInsideOuter(l: DeckLayout): void {
+  l.boxes.forEach((box, i) => {
+    for (const inner of box.inner) {
+      for (const [x, y] of samples(inner)) {
+        assert.ok(box.outer.some((o) => contains(o, x, y)), `box ${i} inner ${inner} point ${x},${y}`);
+      }
+    }
+  });
+}
 
 describe('deckLayout', () => {
   describe('columns', () => {
@@ -104,14 +140,98 @@ describe('deckLayout', () => {
     });
 
     it('이름표는 각 워크스페이스 첫 칸의 위 테두리에 있다', () => {
-      const ex = g.colGap / 2 - 1.5;
-      const ey = g.rowGap / 2 - 2.5;
       const firstA = l.cells.find((c) => c.group === 0)!;
       const firstB = l.cells.find((c) => c.group === 1)!;
-      assert.deepEqual(a.label, { x: firstA.x - ex + 5, y: firstA.y - ey });
-      assert.deepEqual(b.label, { x: firstB.x - ex + 5, y: firstB.y - ey });
+      assert.deepEqual([a.label.x, a.label.y], [firstA.x - ex + 5, firstA.y - ey]);
+      assert.deepEqual([b.label.x, b.label.y], [firstB.x - ex + 5, firstB.y - ey]);
       // 위 테두리 = 첫 칸 바깥 사각형의 윗변
       assert.equal(a.outer[0][1], a.label.y);
+    });
+  });
+
+  describe('이름표 최대 폭 — 박스 첫 줄 폭에서 안쪽 여백을 뺀 만큼', () => {
+    it('첫 줄을 다 차지하면 그 줄 끝까지다', () => {
+      const [a] = layoutDeck([5, 3], widthFor(3)).boxes;
+      const rowRight = g.padX + 3 * g.cardW + 2 * g.colGap + ex;
+      assert.equal(a.label.maxW, rowRight - LABEL_INSET - a.label.x);
+      // 이름표 왼쪽 끝이 모서리에서 들어간 만큼 오른쪽도 남는다 = 박스 첫 줄 폭 - 양쪽 여백
+      assert.equal(a.label.maxW, 3 * g.cardW + 2 * g.colGap + 2 * ex - 2 * LABEL_INSET);
+    });
+    it('첫 줄에 한 칸뿐이면 그 칸 폭까지다', () => {
+      const [, b] = layoutDeck([5, 3], widthFor(3)).boxes;
+      assert.equal(b.label.maxW, g.cardW + 2 * ex - 2 * LABEL_INSET);
+    });
+    it('홀수 줄에서 시작하면 첫 칸이 그 줄의 오른쪽 끝이라 첫 칸 폭까지다', () => {
+      const l = layoutDeck([3, 2], widthFor(3));
+      const b = l.boxes[1];
+      const first = l.cells.find((c) => c.group === 1)!;
+      assert.deepEqual([first.r, first.c], [1, 2]);
+      assert.equal(b.label.maxW, g.cardW + 2 * ex - 2 * LABEL_INSET);
+      assert.ok(b.label.x + b.label.maxW <= first.x + g.cardW + ex);
+    });
+    it('카드가 없는 워크스페이스는 0이다', () => {
+      assert.equal(layoutDeck([0], widthFor(3)).boxes[0].label.maxW, 0);
+    });
+  });
+
+  describe('경계 배치', () => {
+    it('카드 한 장', () => {
+      const l = layoutDeck([1], widthFor(3));
+      assert.deepEqual(
+        l.cells.map((c) => [c.r, c.c, c.x, c.y]),
+        [[0, 0, g.padX, g.padTop]],
+      );
+      assert.equal(l.height, g.padTop + g.cardH + g.padBottom);
+      assert.equal(l.boxes[0].outer.length, 1);
+      assert.deepEqual(l.boxes[0].outer[0], [g.padX - ex, g.padTop - ey, g.cardW + 2 * ex, g.cardH + 2 * ey]);
+      assert.equal(l.boxes[0].label.maxW, g.cardW + 2 * ex - 2 * LABEL_INSET);
+    });
+
+    it('카드 한 장보다 좁으면 1열로 세로로 내려가고 폭이 음수가 되지 않는다', () => {
+      const l = layoutDeck([3], 10);
+      assert.equal(l.cols, 1);
+      assert.deepEqual(
+        l.cells.map((c) => [c.r, c.c]),
+        [[0, 0], [1, 0], [2, 0]],
+      );
+      assert.equal(l.width, 2 * g.padX + g.cardW);
+      assert.equal(l.height, g.padTop + 3 * (g.cardH + g.rowGap) - g.rowGap + g.padBottom);
+      assert.equal(components(l.boxes[0].outer), 1);
+      assert.ok(l.boxes[0].label.maxW > 0);
+      for (const r of [...l.boxes[0].outer, ...l.boxes[0].inner]) assert.ok(r[2] > 0 && r[3] > 0, `${r}`);
+    });
+
+    it('한 줄을 꼭 채운 워크스페이스 다음은 다음 줄 오른쪽 끝에서 시작한다', () => {
+      const l = layoutDeck([3, 2], widthFor(3));
+      assert.deepEqual(
+        l.cells.filter((c) => c.group === 0).map((c) => [c.r, c.c]),
+        [[0, 0], [0, 1], [0, 2]],
+      );
+      assert.deepEqual(
+        l.cells.filter((c) => c.group === 1).map((c) => [c.r, c.c]),
+        [[1, 2], [1, 1]],
+      );
+      assert.equal(components(l.boxes[0].outer), 1);
+      assert.equal(components(l.boxes[1].outer), 1);
+    });
+
+    it('박스마다 안쪽 사각형은 그 박스의 바깥 안에 든다', () => {
+      assertInnerInsideOuter(layoutDeck([5, 3], widthFor(3)));
+      assertInnerInsideOuter(layoutDeck([3, 2], widthFor(3)));
+      assertInnerInsideOuter(layoutDeck([7, 1, 4], widthFor(2)));
+      assertInnerInsideOuter(layoutDeck([3], 10));
+      assertInnerInsideOuter(layoutDeck([1], widthFor(3)));
+    });
+  });
+
+  describe('카드 안 내용', () => {
+    it('세로로 카드 안에 여유를 두고 든다', () => {
+      const margin = g.cardH - cardContentHeight();
+      assert.ok(margin >= 2, `여유 ${margin}px`);
+    });
+    it('가로로 스프라이트가 카드 안에 든다', () => {
+      const k = CARD_CONTENT;
+      assert.ok(SPRITE_W * k.spriteScale + 2 * k.padX + 2 * k.border <= g.cardW);
     });
   });
 

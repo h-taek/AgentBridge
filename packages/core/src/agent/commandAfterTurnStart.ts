@@ -5,10 +5,15 @@
 // 그 턴이 도는 중에 넣어도 명령으로 바로 처리되고 모델 입력에는 섞이지 않는다.
 //
 // 시작 신호는 주입 훅이, 종료 신호는 종료 훅이 쓴다. 시작 신호를 못 받아도 종료 신호에서 넣는다.
+//
+// 하니스가 도구 실행 승인을 묻는 중(세션 활동 'waiting')이면 넣지 않고 기다린다. 명령 끝의 Enter가
+// 그 승인 질문에 대한 답으로 들어가 도구 실행을 승인해 버리기 때문이다.
 
 import { dirname } from 'path';
 import { promises as fs } from 'fs';
 import { resolveTurnSignalFile, resolveTurnStartFile, TURN_SIGNAL_FILENAME, TURN_START_FILENAME } from '../cliAdapter/turnSignal';
+import { PERMISSION_WAIT_FILENAME } from '../permissionWait';
+import { computeSessionActivity, readSessionActivityInputs } from '../sessionStatus';
 import { createSessionFileWatcher, type SessionFileWatcher } from '../sessionFileWatcher';
 import type { Logger } from '../interfaces';
 import { noopLogger } from '../interfaces';
@@ -20,6 +25,11 @@ async function exists(path: string): Promise<boolean> {
   } catch {
     return false;
   }
+}
+
+async function isWaitingForApproval(workspaceDir: string, sessionId: string): Promise<boolean> {
+  const inputs = await readSessionActivityInputs(workspaceDir, sessionId);
+  return computeSessionActivity(inputs, Date.now()) === 'waiting';
 }
 
 // 넣었으면 true, 신호 전에 멈췄으면 false. 새 세션에만 쓴다 — 신호 파일이 이미 있으면 바로 넣는다.
@@ -56,6 +66,8 @@ export function sendAfterTurnStart(opts: {
     const check = async (): Promise<void> => {
       if (done) return;
       if (!(await exists(startFile)) && !(await exists(endFile))) return;
+      // 승인 대기가 풀리면(대기 파일이 지워지거나 턴이 끝나면) 감시나 폴링이 다시 부른다.
+      if (await isWaitingForApproval(opts.workspaceDir, opts.sessionId)) return;
       if (done || opts.signal.aborted) return;
       opts.send(opts.text);
       finish(true);
@@ -64,7 +76,7 @@ export function sendAfterTurnStart(opts: {
     opts.signal.addEventListener('abort', onAbort, { once: true });
     watcher = createSessionFileWatcher({
       root: dirname(startFile),
-      filenames: [TURN_START_FILENAME, TURN_SIGNAL_FILENAME],
+      filenames: [TURN_START_FILENAME, TURN_SIGNAL_FILENAME, PERMISSION_WAIT_FILENAME],
       onChange: () => void check(),
       logger: { warn: (m) => log.warn(m) },
     });

@@ -3,6 +3,8 @@
 //
 // 캐릭터 몸 색은 하니스 고유색이라 여기 박아 둔다. 상태 말풍선 색은 테마에서 오므로 부르는 쪽이 넘긴다.
 
+import { SPRITE_W, SPRITE_H } from './deckLayout';
+
 export type SpriteHarness = 'claude' | 'codex' | 'agy';
 /** 화면 상태. 'quiet'는 코드의 'unknown'이다. */
 export type SpriteState = 'running' | 'waiting' | 'done' | 'quiet' | 'idle';
@@ -14,9 +16,6 @@ export interface StatePalette {
   quiet: string;
   idle: string;
 }
-
-export const SPRITE_W = 26;
-export const SPRITE_H = 30;
 
 const W = SPRITE_W;
 const H = SPRITE_H;

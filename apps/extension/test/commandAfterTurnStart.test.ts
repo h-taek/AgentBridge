@@ -4,7 +4,12 @@ import { strict as assert } from 'assert';
 import { promises as fs } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
-import { resolveTurnStartFile, resolveTurnSignalFile, sendAfterTurnStart } from '@agentbridge/core';
+import {
+  resolveTurnStartFile,
+  resolveTurnSignalFile,
+  resolvePermissionWaitFile,
+  sendAfterTurnStart,
+} from '@agentbridge/core';
 
 describe('sendAfterTurnStart — 첫 턴 시작 뒤 한 번 넣기', () => {
   const SID = 'sess-after-start-1';
@@ -61,5 +66,46 @@ describe('sendAfterTurnStart — 첫 턴 시작 뒤 한 번 넣기', () => {
     await fs.writeFile(resolveTurnStartFile(ws, SID), '{}');
     await new Promise((r) => setTimeout(r, 60));
     assert.deepEqual(sent, []);
+  });
+  describe('승인 대기 중에는 넣지 않는다 — Enter가 도구 실행을 승인해 버린다', () => {
+    const turnStart = (at: number) => JSON.stringify({ agent: 'agy', event: 'UserPromptSubmit', at });
+    const permissionWait = (at: number) => JSON.stringify({ agent: 'agy', event: 'PermissionRequest', at });
+
+    it('승인 대기가 풀릴 때까지 미뤘다가 넣는다', async () => {
+      const sent: string[] = [];
+      const t = Date.now();
+      await fs.writeFile(resolveTurnStartFile(ws, SID), turnStart(t));
+      await fs.writeFile(resolvePermissionWaitFile(join(ws, 'sessions', SID)), permissionWait(t + 1));
+      const done = start(sent);
+      await new Promise((r) => setTimeout(r, 150));
+      assert.deepEqual(sent, []);
+
+      await fs.unlink(resolvePermissionWaitFile(join(ws, 'sessions', SID)));
+      assert.equal(await done, true);
+      assert.deepEqual(sent, ['/remote-control']);
+    });
+
+    it('승인 대기가 아니면(지난 턴의 잔여 대기 파일) 전처럼 바로 넣는다', async () => {
+      const sent: string[] = [];
+      const t = Date.now();
+      await fs.writeFile(resolvePermissionWaitFile(join(ws, 'sessions', SID)), permissionWait(t - 1000));
+      await fs.writeFile(resolveTurnStartFile(ws, SID), turnStart(t));
+      assert.equal(await start(sent), true);
+      assert.deepEqual(sent, ['/remote-control']);
+    });
+
+    it('기다리는 중에 멈추면 넣지 않는다', async () => {
+      const sent: string[] = [];
+      const t = Date.now();
+      await fs.writeFile(resolveTurnStartFile(ws, SID), turnStart(t));
+      await fs.writeFile(resolvePermissionWaitFile(join(ws, 'sessions', SID)), permissionWait(t + 1));
+      const done = start(sent);
+      await new Promise((r) => setTimeout(r, 80));
+      ctrl.abort();
+      assert.equal(await done, false);
+      await fs.unlink(resolvePermissionWaitFile(join(ws, 'sessions', SID)));
+      await new Promise((r) => setTimeout(r, 80));
+      assert.deepEqual(sent, []);
+    });
   });
 });

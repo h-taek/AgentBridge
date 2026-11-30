@@ -2,6 +2,7 @@
   "$schema": "https://unpkg.com/knip@5/schema.json",
   "entry": [
     "resources/bin/agentbridge-memory.js",
+    "src/webview/deck.ts",
     "test/**/*.test.ts",
     "test/stubs/vscode.ts"
   ],

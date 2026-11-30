@@ -31,10 +31,13 @@ export interface DeckCell {
 export interface DeckBox {
   /** 테두리 색으로 칠하는 사각형들. */
   outer: Rect[];
-  /** 그 위를 바탕색으로 덮어 테두리만 남기는 사각형들. */
+  /** 그 위를 박스 안쪽 색으로 덮어 테두리만 남기는 사각형들. */
   inner: Rect[];
-  /** 워크스페이스 이름표 자리 — 첫 칸 위 테두리 위의 왼쪽 점. */
-  label: { x: number; y: number };
+  /**
+   * 워크스페이스 이름표 자리 — 첫 칸 위 테두리 위의 왼쪽 점. maxW는 이름표가 넘지 않을 폭으로,
+   * 박스 첫 줄의 오른쪽 끝에서 안쪽 여백만큼 뺀 데까지다.
+   */
+  label: { x: number; y: number; maxW: number };
 }
 
 export interface DeckLayout {
@@ -47,7 +50,7 @@ export interface DeckLayout {
 
 export const DECK_GEOMETRY: DeckGeometry = {
   cardW: 76,
-  cardH: 96,
+  cardH: 104,
   colGap: 8,
   rowGap: 20,
   padX: 10,
@@ -55,6 +58,33 @@ export const DECK_GEOMETRY: DeckGeometry = {
   padBottom: 12,
   stroke: 1,
 };
+
+/** 하니스 캐릭터 그림의 원본 크기(px). deckSprites가 이 크기로 그리고, 카드가 spriteScale배로 띄운다. */
+export const SPRITE_W = 26;
+export const SPRITE_H = 30;
+
+/**
+ * 카드 안쪽 치수(px). 웹뷰가 이 값으로 카드를 꾸미고, 시험이 내용이 카드 높이 안에 드는지 잰다.
+ * 위에서부터 테두리·위 여백·스프라이트·간격·이름 줄·간격·시간 줄·아래 여백·테두리 순이다.
+ */
+export const CARD_CONTENT = {
+  border: 1,
+  padTop: 5,
+  padBottom: 4,
+  padX: 4,
+  spriteScale: 2,
+  gap: 2,
+  nameLine: 14,
+  timeLine: 12,
+} as const;
+
+/** 카드 안 내용이 차지하는 높이. */
+export function cardContentHeight(c: typeof CARD_CONTENT = CARD_CONTENT): number {
+  return 2 * c.border + c.padTop + c.padBottom + SPRITE_H * c.spriteScale + 2 * c.gap + c.nameLine + c.timeLine;
+}
+
+/** 이름표 좌우 안쪽 여백. 이름표 왼쪽 끝이 박스 왼쪽 모서리에서 이만큼 들어가고, 오른쪽도 그만큼 남긴다. */
+export const LABEL_INSET = 5;
 
 /** 폭에 들어가는 열 수. 카드 한 장보다 좁아도 1열이다. */
 export function columns(width: number, cardW: number, gap: number): number {
@@ -69,7 +99,7 @@ export function snakeCell(k: number, cols: number): { r: number; c: number } {
 }
 
 // 칸을 넓힌 사각형 + 맞닿은 칸 사이 다리 + 2×2 가운데 메우기. 바깥 사각형을 테두리 색으로,
-// 한 겹 안쪽을 바탕색으로 덮는다. 안쪽 다리는 1px씩 더 넓혀 이음매에 선이 남지 않게 한다.
+// 한 겹 안쪽을 박스 안쪽 색으로 덮는다. 안쪽 다리는 1px씩 더 넓혀 이음매에 선이 남지 않게 한다.
 export function boxes(cells: DeckCell[], g: DeckGeometry): { outer: Rect[]; inner: Rect[] } {
   const ex = g.colGap / 2 - 1.5;
   const ey = g.rowGap / 2 - 2.5;
@@ -133,9 +163,13 @@ export function layoutDeck(counts: number[], width: number, g: DeckGeometry = DE
   const out: DeckBox[] = counts.map((_, group) => {
     const own = cells.filter((c) => c.group === group);
     const first = own[0];
+    if (!first) return { ...boxes(own, g), label: { x: 0, y: 0, maxW: 0 } };
+    // 첫 줄에서 박스의 오른쪽 끝. 뱀 순서라 홀수 줄에서 시작하면 첫 칸이 그 줄의 오른쪽 끝이다.
+    const rowRight = Math.max(...own.filter((c) => c.r === first.r).map((c) => c.x)) + g.cardW + ex;
+    const x = first.x - ex + LABEL_INSET;
     return {
       ...boxes(own, g),
-      label: first ? { x: first.x - ex + 5, y: first.y - ey } : { x: 0, y: 0 },
+      label: { x, y: first.y - ey, maxW: Math.max(0, rowRight - LABEL_INSET - x) },
     };
   });
 
