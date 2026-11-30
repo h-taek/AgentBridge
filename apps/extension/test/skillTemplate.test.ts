@@ -59,9 +59,9 @@ describe('skill template — session new와 서브의 서브 금지 (0.9.0)', ()
     assert.ok(at > md.indexOf('## Subagents'));
   });
 
-  it('버전 표지가 0.7.0이다', () => {
-    assert.equal(SKILL_VERSION, '0.7.0');
-    assert.ok(md.includes('<!-- @agentbridge-skill-version 0.7.0 -->'));
+  it('버전 표지가 0.7.1이다', () => {
+    assert.equal(SKILL_VERSION, '0.7.1');
+    assert.ok(md.includes('<!-- @agentbridge-skill-version 0.7.1 -->'));
   });
 });
 
@@ -118,7 +118,7 @@ describe('agentbridge-cli 스킬 (0.10.0 spec/04 §1)', () => {
       'agent close --round',
       'agent check [--wait] [--for <seconds>]',
       '`agentbridge-orchestration`',
-      '--model claude=claude-opus-5-5,codex=gpt-6.2-sol --effort claude=high,codex=xhigh',
+      '--model claude=claude-opus-5-5,codex=gpt-6.2-sol',
     ]) {
       assert.ok(subs.includes(kept), `있어야 한다: ${kept}`);
     }
@@ -147,10 +147,14 @@ describe('agentbridge-cli 스킬 (0.10.0 spec/04 §1)', () => {
     }
   });
 
-  it('cli — --model과 --effort는 짝이고 effort 없는 모델은 --model만 받는다', () => {
+  // 0.10.0 spec/04 §5-2 — effort는 넘기지 않고 하니스·모델 기본값에 맡긴다.
+  it('cli — --effort는 선택이고 넘기지 않으면 기본 effort로 돈다', () => {
     const subs = flat(section(md, '## Subagents'));
-    assert.ok(subs.includes('`--model` and `--effort` pick the model a sub runs on. They go together'));
-    assert.ok(subs.includes('A model the table marks `(effort 없음)` takes `--model` only.'));
+    assert.ok(subs.includes('`--model` picks the model a sub runs on'));
+    assert.ok(subs.includes("`--effort` is optional — without it the sub runs at that harness and model's default effort."));
+    assert.ok(subs.includes('Pass it only when the user names one'));
+    assert.ok(subs.includes('[--model <name> [--effort <level>]]'));
+    assert.ok(!subs.includes('They go together'));
   });
 
   it('cli — spec §5와 어긋나던 세 문장을 고쳤다', () => {
@@ -379,16 +383,14 @@ describe('agentbridge-orchestration 스킬 (0.10.0 spec/04)', () => {
         .filter((l) => l.startsWith('|'));
       assert.deepEqual(tableLines.slice(0, 2), ['| Role | Tier |', '| --- | --- |']);
       const roleRows = tableLines.slice(2);
-      assert.equal(roleRows.length, 9);
+      assert.equal(roleRows.length, 7);
       assert.deepEqual(roleRows, [
-        '| Implementation where the plan spells out all the code, single-file mechanical edit | `light` |',
-        '| Implementation of a prose plan, multi-file integration, research and exhaustive checks | `standard` |',
+        '| Implementation touching one or two files with a clear spec, mechanical work | `light` |',
+        '| Other implementation, multi-file integration, research, exhaustive checks, measurements | `standard` |',
         '| Implementation that takes design judgment | `smart` |',
-        '| Task review: mechanical diff | `light` |',
-        '| Task review: diff that takes judgment (neither mechanical nor large or risky) | `standard` |',
-        '| Task review: large or risky diff (money, permissions, migrations, concurrency, deletion, security) | `smart` |',
-        '| Re-review of only the fix diff | `standard` |',
-        '| Fix rounds 4–5 | one tier above the original implementer |',
+        '| Review or re-review: mechanical diff | `light` |',
+        '| Review or re-review: diff that takes judgment (neither mechanical nor large or risky) | `standard` |',
+        '| Review or re-review: large or risky diff (money, permissions, migrations, concurrency, deletion, security) | `smart` |',
         '| Plan review before work starts, final whole review | `frontier` |',
       ]);
       has(
@@ -403,16 +405,15 @@ describe('agentbridge-orchestration 스킬 (0.10.0 spec/04)', () => {
         'the cases in the sub evaluation memory',
         // off 금지
         'never choose an `off` model in any case, and never offer it as a candidate in the role table or in a question to the user',
-        // light 조건
-        '`light` is only for work where the plan spells out all the code to write — the cheapest models take 2–3x the turns on multi-step work and end up costing more.',
+        // 재검토 등급은 수정 diff의 성격, 실패했을 때만 한 등급 올림
+        "A re-review takes its tier the same way, from the nature of that fix diff — not from the implementer's tier.",
+        'Go one tier up only when the same work has failed once',
         // frontier는 쓰기 전에 후보 지수·가격을 실어 묻는다
         'Always ask the user before using `frontier` — even when the role table says `frontier` — whether to use `frontier` or `smart`',
         'Include in the question each candidate model from both tiers with its coding, reasoning and agent index and its input and output price per million tokens.',
-        // effort 기본과 xhigh 금지
-        'always pass `--model` and `--effort` together when starting a sub',
-        'a model the table marks `(effort 없음)` takes `--model` only',
-        'Defaults are `medium` for implementation and research, `high` for reviews (task review, plan review, final whole review), and `low` for a re-review of only a fix diff; adjust from those defaults for the size of the work.',
-        'Never use `xhigh` or above as a default, and never use `xhigh` or above on `standard` or `light` work',
+        // effort는 넘기지 않는다
+        "Effort: do not pass `--effort`. Pass `--model` only; the sub runs at that harness and model's own default effort.",
+        'Set how hard the work is through the tier, not the effort.',
         // 제조사는 모델로
         'Do not infer the vendor from the harness name — agy runs Claude models.',
         // 메인이 검수하면 다른 제조사 구현자
@@ -479,12 +480,12 @@ describe('agentbridge-orchestration 스킬 (0.10.0 spec/04)', () => {
         section(md, '## Reviewers'),
         'That self-check does not replace review.',
         // 검토자 조건
-        'a reviewer is never a lower tier than the implementer',
-        "When the review tier in the 'Choosing a sub' role table is lower than the implementer's tier, use the higher of the two.",
+        "the reviewer's tier is the review tier in the 'Choosing a sub' role table — the nature of the diff.",
         'a model from another vendor, then another model from the same vendor, then a new session of the same model',
         // 단계마다 검토 서브 하나 — 기계적 작업도 light로 검토한다
         'One review sub per stage. Do not skip mechanical work — review it on `light`.',
         'In the plan review you wrote the plan, so you count as the implementer when choosing the reviewer.',
+        'Review the plan again only when the review changed it substantially.',
         // 검토 단위는 병렬 묶음 — 모두 합치고 커밋한 뒤 합친 diff 하나로 한 번 한다
         'The unit of review is the parallel batch.',
         'When several implementation subs ran in parallel, put one review sub on the batch, not one per sub; when a single sub ran, put one on that sub.',
@@ -574,6 +575,7 @@ describe('agentbridge-orchestration 스킬 (0.10.0 spec/04)', () => {
         // 3단계: 합치고 커밋한 뒤 통합 시험·목록 B를 돌리고 묶음 검토
         "merge the implementation sub's result with `agent merge` and commit it (for a parallel batch, merge all of the batch and commit)",
         "After merging, run the integration tests and List B once, then run the batch review ('Reviewers') on that merged diff.",
+        "Keep the implementation subs open until that batch's review and fixes are done.",
         'A change to a file off the list is a finding in itself.',
         'implemented, partial or missing',
         // 6단계: 메인은 목록 A를 다시 돌리지 않고 구현자 보고의 시험 출력을 본다
@@ -583,9 +585,12 @@ describe('agentbridge-orchestration 스킬 (0.10.0 spec/04)', () => {
         'In a risk area, give the review sub the viewpoint of an attacker and of someone causing an outage.',
         // 9단계: 치명은 다음 묶음이나 마지막 리뷰로 넘어가지 않음
         'critical — not moving on to the next batch or the final review until fixed',
-        // 10단계: 커밋한 합친 결과에서 새로 띄운 수정 서브(1~3회차 같은 등급, 4~5회차 한 등급 위)
-        'bundle the findings and send them to a new fix sub started from the committed merge result',
-        'Rounds 1–3 use the same tier as the original implementer; rounds 4–5 go one tier up.',
+        // 10단계: 원래 구현 서브에 agent send, 회차마다 수정 diff 재검토, 3회까지
+        'bundle the findings and send them to the original implementation sub with `agent send`',
+        'Only when that sub is gone or stopped on a usage limit, start a new sub from the committed merge.',
+        'At most three rounds; findings left after round 3 go by',
+        // 11단계: 무거운 시험은 수정이 다 끝난 뒤 한 번
+        'Heavy tests (the whole suite, model or machine tests) run once, after all fixes are in. A fix after that reruns only the tests that failed.',
         // 11단계: 사용자가 쓰는 하니스마다 하나인 검토자
         "hand the reviewers — one per harness the user uses ('Reviewers') — the ledger's deferred findings and verdicts",
         're-review happens once',
@@ -620,6 +625,11 @@ describe('agentbridge-orchestration 스킬 (0.10.0 spec/04)', () => {
         'What you decide stops at applying rules that are already set.',
         'do not decide — ask',
         'report every verdict you gave on the user\'s behalf',
+        // 묻는 판결 둘을 더하고, 단계마다 짧게 보고한다
+        "any verdict that changes the spec or behavior the user set, and any verdict that rejects a reviewer's important or critical finding",
+        'Report briefly at each stage — after the plan review, after merging each batch, after the final whole review',
+        'When there is nothing to ask, carry on without waiting.',
+        "Of the choices a sub lists in its report, raise to the user the ones that fall under 'stop and ask' above.",
       );
     });
 
