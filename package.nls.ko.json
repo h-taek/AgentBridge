@@ -22,7 +22,7 @@
   "agentbridge.memory.maxArchiveSnapshots.description": "Context 패널에 보관할 IR 스냅샷 최대 개수. 초과분은 가장 오래된 것부터 삭제.",
   "agentbridge.session.confirmClose.description": "작업 중인 세션 탭을 닫을 때 확인합니다.",
   "agentbridge.refresh.title": "AgentBridge: 세션·사용량 새로고침",
-  "agentbridge.openDeck.title": "AgentBridge: 덱 열기",
+  "agentbridge.openBoard.title": "AgentBridge: 보드 열기",
   "agentbridge.htmlViewer.displayName": "AgentBridge HTML 뷰어",
   "agentbridge.openHtmlViewer.title": "AgentBridge: HTML 뷰어로 보기",
   "agentbridge.closeHtmlViewer.title": "AgentBridge: 소스로 돌아가기",

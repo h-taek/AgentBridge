@@ -53,7 +53,7 @@
       ],
       "secondarySidebar": [
         {
-          "id": "agentbridge-deck",
+          "id": "agentbridge-board",
           "title": "AgentBridge",
           "icon": "apps/extension/media/icon.svg"
         }
@@ -72,11 +72,11 @@
           "name": "Context"
         }
       ],
-      "agentbridge-deck": [
+      "agentbridge-board": [
         {
           "type": "webview",
-          "id": "agentbridge.deck",
-          "name": "Deck"
+          "id": "agentbridge.board",
+          "name": "Board"
         }
       ]
     },
@@ -129,9 +129,9 @@
         "icon": "$(refresh)"
       },
       {
-        "command": "agentbridge.openDeck",
-        "title": "%agentbridge.openDeck.title%",
-        "icon": "$(layout-sidebar-right)"
+        "command": "agentbridge.openBoard",
+        "title": "%agentbridge.openBoard.title%",
+        "icon": "$(robot)"
       },
       {
         "command": "agentbridge.openHtmlViewer",
@@ -163,7 +163,7 @@
       ],
       "view/title": [
         {
-          "command": "agentbridge.openDeck",
+          "command": "agentbridge.openBoard",
           "when": "view == agentbridge.sessions",
           "group": "navigation@0"
         },

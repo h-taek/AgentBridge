@@ -165,7 +165,7 @@ describe('자동 명명이 도는 하니스 (0.5.0 W7)', () => {
   });
 });
 
-describe('filterAndSortSessions — 왼쪽 목록과 덱이 같이 쓰는 거름·정렬', () => {
+describe('filterAndSortSessions — 왼쪽 목록과 보드가 같이 쓰는 거름·정렬', () => {
   const base = { createdAt: '2026-01-01T00:00:00.000Z' };
   it('정리된 서브를 빼고, 열린 것이 먼저, 최근 대화(없으면 생성) 순이다', () => {
     const input = [

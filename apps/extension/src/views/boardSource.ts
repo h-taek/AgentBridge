@@ -1,4 +1,4 @@
-// 열린 창 덱의 한 판을 디스크에서 읽는다 (0.10.0). 부를 때마다 한 번 읽고 끝난다.
+// 열린 창 보드의 한 판을 디스크에서 읽는다 (0.10.0). 부를 때마다 한 번 읽고 끝난다.
 // 주기와 감시는 부르는 쪽 몫이다.
 //
 // 순서: 저장소 workspaces/ 폴더 → 각 폴더의 살아 있는 창 표시 → 표시가 있는 워크스페이스만
@@ -17,14 +17,14 @@ import {
 } from '@agentbridge/core';
 import { getWorkspaceStore } from '../core/coreInstances';
 import { toLegacy, filterAndSortSessions, type SessionMeta } from '../core/sessionRegistry';
-import { buildDeck, type DeckWindowInput, type DeckWindowView } from './deckModel';
+import { buildBoard, type BoardWindowInput, type BoardWindowView } from './boardModel';
 
-export interface ReadDeckOptions {
+export interface ReadBoardOptions {
   now?: number;
   thisPid?: number;
 }
 
-export async function readDeck(opts: ReadDeckOptions = {}): Promise<DeckWindowView[]> {
+export async function readBoard(opts: ReadBoardOptions = {}): Promise<BoardWindowView[]> {
   const store = getWorkspaceStore();
   const now = opts.now ?? Date.now();
   const thisPid = opts.thisPid ?? process.pid;
@@ -36,7 +36,7 @@ export async function readDeck(opts: ReadDeckOptions = {}): Promise<DeckWindowVi
     return [];
   }
 
-  const windows: DeckWindowInput[] = [];
+  const windows: BoardWindowInput[] = [];
   const owners = new Map<string, number>();
   const activities = new Map<string, SessionActivity>();
   const key = (wid: string, sid: string): string => `${wid}/${sid}`;
@@ -93,7 +93,7 @@ export async function readDeck(opts: ReadDeckOptions = {}): Promise<DeckWindowVi
     });
   }
 
-  return buildDeck({
+  return buildBoard({
     windows,
     ownerPidOf: (wid, sid) => owners.get(key(wid, sid)),
     activityOf: (wid, sid) => activities.get(key(wid, sid)) ?? 'idle',

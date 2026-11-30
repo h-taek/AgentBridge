@@ -8,5 +8,5 @@
     "noUnusedParameters": true,
     "types": []
   },
-  "include": ["src/webview/deck.ts"]
+  "include": ["src/webview/board.ts"]
 }

@@ -1,4 +1,4 @@
-// 덱 카드를 눌렀을 때 — 이 창 카드는 탭만 앞으로, 다른 창 카드는 그 폴더 창을 열고 그 세션 폴더로
+// 보드 카드를 눌렀을 때 — 이 창 카드는 탭만 앞으로, 다른 창 카드는 그 폴더 창을 열고 그 세션 폴더로
 // 세션 열기 요청 하나를 보낸다. 판에 없는 카드는 아무것도 하지 않는다.
 import { strict as assert } from 'assert';
 import { promises as fs, existsSync, readdirSync } from 'fs';
@@ -6,19 +6,19 @@ import { tmpdir } from 'os';
 import { join } from 'path';
 import * as vscode from 'vscode';
 import { hostRequestsDir, hostResultPath, HOST_REQ_SUFFIX, HOST_SESSION_REVEAL, type HostRequest } from '@agentbridge/core';
-import { DeckViewProvider } from '../src/views/deckView';
+import { BoardViewProvider } from '../src/views/boardView';
 import * as chatPanelModule from '../src/views/chatPanel';
-import type { DeckWindowView } from '../src/views/deckModel';
+import type { BoardWindowView } from '../src/views/boardModel';
 
 type Call = unknown[];
 
 // 시험에서 쓰는 비공개 자리 — 판을 직접 넣고 카드 누르기를 직접 부른다.
-interface DeckViewInternals {
-  deck: DeckWindowView[];
+interface BoardViewInternals {
+  board: BoardWindowView[];
   open(workspaceId: string, sessionId: string): void;
 }
 
-function card(sessionId: string, sessionDir: string): DeckWindowView['cards'][number] {
+function card(sessionId: string, sessionDir: string): BoardWindowView['cards'][number] {
   return {
     sessionId,
     sessionDir,
@@ -26,18 +26,18 @@ function card(sessionId: string, sessionDir: string): DeckWindowView['cards'][nu
     model: 'claude',
     activity: 'idle',
     timeAgo: '1m',
-  } as DeckWindowView['cards'][number];
+  } as BoardWindowView['cards'][number];
 }
 
-describe('DeckViewProvider.open — 카드 누르기', () => {
+describe('BoardViewProvider.open — 카드 누르기', () => {
   const commands = vscode.commands as unknown as { executeCommand: (...a: unknown[]) => Promise<unknown> };
   const realExecute = commands.executeCommand;
   let calls: Call[];
   let root: string;
   let thisDir: string;
   let otherDir: string;
-  let provider: DeckViewProvider;
-  let view: DeckViewInternals;
+  let provider: BoardViewProvider;
+  let view: BoardViewInternals;
 
   beforeEach(async () => {
     calls = [];
@@ -45,12 +45,12 @@ describe('DeckViewProvider.open — 카드 누르기', () => {
       calls.push(a);
       return Promise.resolve(undefined);
     };
-    root = await fs.mkdtemp(join(tmpdir(), 'ab-deck-view-'));
+    root = await fs.mkdtemp(join(tmpdir(), 'ab-board-view-'));
     thisDir = join(root, 'ws-this', 'sessions', 's-this');
     otherDir = join(root, 'ws-other', 'sessions', 's-other');
-    provider = new DeckViewProvider(vscode.Uri.file(root) as unknown as vscode.Uri);
-    view = provider as unknown as DeckViewInternals;
-    view.deck = [
+    provider = new BoardViewProvider(vscode.Uri.file(root) as unknown as vscode.Uri);
+    view = provider as unknown as BoardViewInternals;
+    view.board = [
       {
         workspaceId: 'ws-this',
         workspacePath: '/projects/this',
@@ -67,7 +67,7 @@ describe('DeckViewProvider.open — 카드 누르기', () => {
         isThisWindow: false,
         cards: [card('s-other', otherDir)],
       },
-    ] as DeckWindowView[];
+    ] as BoardWindowView[];
   });
 
   afterEach(async () => {

@@ -1,13 +1,13 @@
-// 덱 카드의 하니스 캐릭터 (0.10.0). docs/0.10.0/plan/mockups/agent-characters.html의 그리기 코드를
+// 보드 카드의 하니스 캐릭터 (0.10.0). docs/0.10.0/plan/mockups/agent-characters.html의 그리기 코드를
 // 옮겼다 — claude Clawd(감은 눈 2칸), codex 기본 펫, agy A 다리 해파리. 세션 모자는 옮기지 않았다.
 //
 // 캐릭터 몸 색은 하니스 고유색이라 여기 박아 둔다. 상태 말풍선 색은 테마에서 오므로 부르는 쪽이 넘긴다.
 
-import { SPRITE_W, SPRITE_H } from './deckLayout';
+import { SPRITE_W, SPRITE_H } from './boardLayout';
 
 export type SpriteHarness = 'claude' | 'codex' | 'agy';
-/** 화면 상태. 'quiet'는 코드의 'unknown'이다. */
-export type SpriteState = 'running' | 'waiting' | 'done' | 'quiet' | 'idle';
+/** 화면 상태. 'quiet'는 코드의 'unknown'이다. 'closed'는 탭이 닫힌 세션이다. */
+export type SpriteState = 'running' | 'waiting' | 'done' | 'quiet' | 'idle' | 'closed';
 
 export interface StatePalette {
   run: string;
@@ -275,8 +275,13 @@ function drawJelly(ctx: Ctx, state: SpriteState, f: number, p: StatePalette): vo
 /** 한 프레임을 그린다. 캔버스는 SPRITE_W×SPRITE_H 픽셀이어야 한다. */
 export function drawSprite(ctx: Ctx, harness: SpriteHarness, state: SpriteState, frame: number, p: StatePalette): void {
   ctx.clearRect(0, 0, W, H);
-  if (harness === 'claude') drawClaude(ctx, state, frame, p);
-  else if (harness === 'codex') drawCodex(ctx, state, frame, p);
+  // 닫힌 세션은 쉬는 중 자세를 멈춘 한 장으로, 말풍선 없이 그린다.
+  const closed = state === 'closed';
+  const st: SpriteState = closed ? 'idle' : state;
+  const f = closed ? 0 : frame;
+  const pal = closed ? { ...p, idle: 'transparent' } : p;
+  if (harness === 'claude') drawClaude(ctx, st, f, pal);
+  else if (harness === 'codex') drawCodex(ctx, st, f, pal);
   // agy는 승인 대기가 없다(승인 훅이 없다). 값이 와도 일하는 중으로 그린다.
-  else drawJelly(ctx, state === 'waiting' ? 'running' : state, frame, p);
+  else drawJelly(ctx, st === 'waiting' ? 'running' : st, f, pal);
 }

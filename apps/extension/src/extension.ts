@@ -1,5 +1,5 @@
 import * as vscode from 'vscode';
-import { basename } from 'path';
+import { basename, dirname } from 'path';
 import type { SpawnOptions } from './pty/types';
 import * as claudeAdapter from './core/cliAdapter/claudeAdapter';
 import * as codexAdapter from './core/cliAdapter/codexAdapter';
@@ -14,6 +14,8 @@ import {
   HOST_MEMORY_WRITE,
   HOST_AGENT_MODELS,
   HOST_SESSION_REVEAL,
+  readOwner,
+  isOwnerAlive,
   writeWindowMarker,
   removeWindowMarker,
   modelScoresPath,
@@ -43,7 +45,7 @@ import * as output from './log/output';
 import { MemoryPanelProvider } from './views/memoryPanel';
 import { ProfileSection } from './views/profilePanel';
 import { SessionsViewProvider } from './views/sessionsView';
-import { DeckViewProvider } from './views/deckView';
+import { BoardViewProvider, openClosedSession } from './views/boardView';
 import { createUsageStore } from './core/usage/usageStore';
 import { createModelsHandler } from './core/modelLookup';
 import { fetchUsage, systemFetch } from './core/usage/fetchUsage';
@@ -226,8 +228,8 @@ export function activate(context: vscode.ExtensionContext) {
   })();
   setWorkspaceReady(workspaceReady);
 
-  // 열린 창 덱이 이 창을 알아보는 표시 (0.10.0). 이어받기가 끝난 뒤, 폴더가 있는 창만 쓴다.
-  // 다시 불러온 창은 pid와 시각이 새로 찍혀 덱 맨 뒤로 간다.
+  // 열린 창 보드가 이 창을 알아보는 표시 (0.10.0). 이어받기가 끝난 뒤, 폴더가 있는 창만 쓴다.
+  // 다시 불러온 창은 pid와 시각이 새로 찍혀 보드 맨 뒤로 간다.
   if (folderUri) {
     void workspaceReady
       .then(async () => {
@@ -344,16 +346,16 @@ export function activate(context: vscode.ExtensionContext) {
     new vscode.Disposable(() => usageStore.dispose()),
   );
   context.subscriptions.push(
-    vscode.commands.registerCommand('agentbridge.openDeck', () =>
-      vscode.commands.executeCommand('agentbridge.deck.focus'),
+    vscode.commands.registerCommand('agentbridge.openBoard', () =>
+      vscode.commands.executeCommand('agentbridge.board.focus'),
     ),
   );
 
-  // --- 열린 창 덱 (WebviewView, 오른쪽 사이드바) — 보이는 동안만 읽는다 (0.10.0) ---
-  const deckView = new DeckViewProvider(assets);
+  // --- 열린 창 보드 (WebviewView, 오른쪽 사이드바) — 보이는 동안만 읽는다 (0.10.0) ---
+  const boardView = new BoardViewProvider(assets);
   context.subscriptions.push(
-    vscode.window.registerWebviewViewProvider(DeckViewProvider.viewType, deckView),
-    deckView,
+    vscode.window.registerWebviewViewProvider(BoardViewProvider.viewType, boardView),
+    boardView,
   );
 
   // reset이 비동기로 끝나면 목록 다시 그리기 — race 회피.
@@ -401,14 +403,24 @@ export function activate(context: vscode.ExtensionContext) {
   // 집는다. 이 단계의 종류는 배선 확인 하나이고, PTY를 만지는 넷은 4단계에서 붙는다.
   const hostRequests = startHostRequestHandler({
     storageRoot: getStorageRoot(),
+    // 우리가 쥔 세션의 요청을 집는다. 쥔 창이 없는 세션(탭이 닫힌 세션)은 그 워크스페이스를 연
+    // 이 창이 집는다 — 다른 창 보드에서 닫힌 카드를 누른 경우다 (0.10.0).
+    ownsSession: async (sessionDir) => {
+      const owner = await readOwner(sessionDir);
+      if (owner && isOwnerAlive(owner)) return owner.pid === process.pid;
+      return windowMarkerDir !== null && dirname(dirname(sessionDir)) === windowMarkerDir;
+    },
     handlers: {
       [HOST_PING]: () => `호스트 응답 — extension pid ${process.pid}`,
-      // 덱에서 다른 창의 세션을 눌렀을 때 (0.10.0). 탭이 있으면 앞으로 가져오고, 없으면 아무것도 하지 않는다.
-      [HOST_SESSION_REVEAL]: (_req, sessionDir) => {
-        const panel = getActivePanel(basename(sessionDir));
-        if (!panel) return '탭 없음';
-        panel.reveal();
-        return 'ok';
+      // 보드에서 다른 창의 세션을 눌렀을 때 (0.10.0). 탭이 있으면 앞으로 가져오고, 닫힌 세션이면 연다.
+      [HOST_SESSION_REVEAL]: async (_req, sessionDir) => {
+        const sessionId = basename(sessionDir);
+        const panel = getActivePanel(sessionId);
+        if (panel) {
+          panel.reveal();
+          return 'ok';
+        }
+        return (await openClosedSession(basename(dirname(dirname(sessionDir))), sessionId)) ? 'opened' : '세션 없음';
       },
       // 모델이 남기는 지식. 쓰는 주체가 화면을 쥔 쪽이라 쓰는 순간이 곧 갱신하는 순간이다.
       [HOST_MEMORY_WRITE]: async (req) => {
@@ -656,8 +668,20 @@ export function activate(context: vscode.ExtensionContext) {
     }
   });
 
-  const newSessionFromTab = vscode.commands.registerCommand('agentbridge.newSessionFromTab', () => {
-    vscode.commands.executeCommand('agentbridge.newSession');
+  // 탭 머리 아이콘의 고르기 창은 모델 셋 아래에 '보드 열기'를 둔다 (0.10.0). 왼쪽 목록 머리에는
+  // 보드 열기 버튼이 따로 있어 ＋의 창(agentbridge.newSession)에는 넣지 않는다.
+  const newSessionFromTab = vscode.commands.registerCommand('agentbridge.newSessionFromTab', async () => {
+    const openBoard: vscode.QuickPickItem = { label: `$(robot) ${vscode.l10n.t('Open Board')}` };
+    const picked = await vscode.window.showQuickPick<ModelChoice | vscode.QuickPickItem>(
+      [...MODEL_CHOICES, { label: '', kind: vscode.QuickPickItemKind.Separator }, openBoard],
+      { placeHolder: vscode.l10n.t('Select a model to start') },
+    );
+    if (!picked) return;
+    if (picked === openBoard) {
+      void vscode.commands.executeCommand('agentbridge.openBoard');
+      return;
+    }
+    void vscode.commands.executeCommand('agentbridge.newSessionWithModel', (picked as ModelChoice).model);
   });
 
   const newSessionWithModel = vscode.commands.registerCommand('agentbridge.newSessionWithModel', async (model: CliKind) => {

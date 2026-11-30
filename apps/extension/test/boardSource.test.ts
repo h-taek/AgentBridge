@@ -5,13 +5,13 @@ import { join } from 'path';
 import { randomUUID } from 'crypto';
 import { windowMarkerPath } from '@agentbridge/core';
 import { initCoreForTest } from './helpers';
-import { readDeck } from '../src/views/deckSource';
+import { readBoard } from '../src/views/boardSource';
 
-describe('deckSource', () => {
+describe('boardSource', () => {
   let root: string;
 
   beforeEach(async () => {
-    root = await fs.mkdtemp(join(tmpdir(), 'agentbridge-deck-'));
+    root = await fs.mkdtemp(join(tmpdir(), 'agentbridge-board-'));
     initCoreForTest(root);
   });
   afterEach(async () => {
@@ -66,22 +66,22 @@ describe('deckSource', () => {
     await seed(w2, 'there', [s2], true, process.ppid);
     await seed(w3, 'nowindow', [s3], false, process.pid); // 표시 없음 — 읽지 않는다
 
-    const deck = await readDeck({ thisPid: process.pid });
-    assert.deepEqual(deck.map((d) => d.workspaceId).sort(), [w1, w2].sort());
-    const here = deck.find((d) => d.workspaceId === w1)!;
+    const board = await readBoard({ thisPid: process.pid });
+    assert.deepEqual(board.map((d) => d.workspaceId).sort(), [w1, w2].sort());
+    const here = board.find((d) => d.workspaceId === w1)!;
     assert.equal(here.isThisWindow, true);
     assert.equal(here.cards[0].sessionId, s1);
     assert.equal(here.cards[0].sessionDir, join(root, 'workspaces', w1, 'sessions', s1));
-    assert.equal(deck.find((d) => d.workspaceId === w2)!.isThisWindow, false);
+    assert.equal(board.find((d) => d.workspaceId === w2)!.isThisWindow, false);
   });
 
   it('창 표시의 폴더 경로를 창 보기에 싣고, 표시에 없으면 workspacePath를 쓴다', async () => {
     const w1 = randomUUID(), w2 = randomUUID();
     await seed(w1, 'withpath', [randomUUID()], true, process.pid, { folderPath: '/opened/withpath' });
     await seed(w2, 'nopath', [randomUUID()], true, process.ppid);
-    const deck = await readDeck({ thisPid: process.pid });
-    assert.equal(deck.find((d) => d.workspaceId === w1)!.folderPath, '/opened/withpath');
-    assert.equal(deck.find((d) => d.workspaceId === w2)!.folderPath, '/p/nopath');
+    const board = await readBoard({ thisPid: process.pid });
+    assert.equal(board.find((d) => d.workspaceId === w1)!.folderPath, '/opened/withpath');
+    assert.equal(board.find((d) => d.workspaceId === w2)!.folderPath, '/p/nopath');
   });
 
   describe('카드 활동 — 원래 상태값을 그대로 넘긴다', () => {
@@ -105,8 +105,8 @@ describe('deckSource', () => {
         extra: { [s]: { lastOpenedAt: new Date().toISOString() } },
       });
       await signals(w, s, { start: t, wait: t + 1_000 });
-      const deck = await readDeck({ thisPid: process.pid });
-      assert.equal(deck[0].cards[0].activity, 'waiting');
+      const board = await readBoard({ thisPid: process.pid });
+      assert.equal(board[0].cards[0].activity, 'waiting');
     });
 
     it('턴이 끝난 뒤 열어 보지 않았으면 done이다', async () => {
@@ -116,8 +116,8 @@ describe('deckSource', () => {
         extra: { [s]: { lastOpenedAt: new Date(t - 1_000).toISOString() } },
       });
       await signals(w, s, { start: t, end: t + 1_000 });
-      const deck = await readDeck({ thisPid: process.pid });
-      assert.equal(deck[0].cards[0].activity, 'done');
+      const board = await readBoard({ thisPid: process.pid });
+      assert.equal(board[0].cards[0].activity, 'done');
     });
 
     it('턴이 끝난 뒤 열어 봤으면(lastOpenedAt이 끝보다 뒤) done이 꺼져 idle이다', async () => {
@@ -127,34 +127,38 @@ describe('deckSource', () => {
         extra: { [s]: { lastOpenedAt: new Date(t + 2_000).toISOString() } },
       });
       await signals(w, s, { start: t, end: t + 1_000 });
-      const deck = await readDeck({ thisPid: process.pid });
-      assert.equal(deck[0].cards[0].activity, 'idle');
+      const board = await readBoard({ thisPid: process.pid });
+      assert.equal(board[0].cards[0].activity, 'idle');
     });
   });
 
   it('워크스페이스 폴더가 없으면 빈 판이다', async () => {
-    assert.deepEqual(await readDeck(), []);
+    assert.deepEqual(await readBoard(), []);
   });
 
-  it('소유 기록이 그 창 프로세스가 뜨기 전에 잡힌 것이면(같은 pid의 앞선 프로세스) 카드가 아니다', async () => {
+  it('소유 기록이 그 창 프로세스가 뜨기 전에 잡힌 것이면(같은 pid의 앞선 프로세스) 닫힌 카드다', async () => {
     const w = randomUUID(), s = randomUUID();
     await seed(w, 'stale-owner', [s], true, process.pid, { acquiredAt: 1_000 });
-    assert.deepEqual(await readDeck({ thisPid: process.pid }), []);
+    const board = await readBoard({ thisPid: process.pid });
+    assert.equal(board[0]?.cards[0]?.sessionId, s);
+    assert.equal(board[0]?.cards[0]?.closed, true);
   });
 
   it('acquiredAt이 프로세스 시작 직전(여유 2초 안쪽)이면 카드가 된다', async () => {
     const w = randomUUID(), s = randomUUID();
     const startedAt = Date.now() - Math.floor(process.uptime() * 1000);
     await seed(w, 'edge', [s], true, process.pid, { acquiredAt: startedAt - 1_000 });
-    const deck = await readDeck({ thisPid: process.pid });
-    assert.equal(deck[0]?.cards[0]?.sessionId, s);
+    const board = await readBoard({ thisPid: process.pid });
+    assert.equal(board[0]?.cards[0]?.sessionId, s);
+    assert.equal(board[0]?.cards[0]?.closed, false);
   });
 
   it('acquiredAt이 없는 구 스키마 소유는 pid만 본다', async () => {
     const w = randomUUID(), s = randomUUID();
     await seed(w, 'legacy', [s], true, process.pid, { acquiredAt: null });
-    const deck = await readDeck({ thisPid: process.pid });
-    assert.equal(deck[0]?.cards[0]?.sessionId, s);
+    const board = await readBoard({ thisPid: process.pid });
+    assert.equal(board[0]?.cards[0]?.sessionId, s);
+    assert.equal(board[0]?.cards[0]?.closed, false);
   });
 
   it('왼쪽 목록과 같은 거름·정렬: 정리된 서브는 빠지고 최근 대화 순이다', async () => {
@@ -167,7 +171,7 @@ describe('deckSource', () => {
         [c]: { cleanedAt: '2026-04-01T00:00:00.000Z', lastChattedAt: '2026-04-01T00:00:00.000Z' },
       },
     });
-    const deck = await readDeck({ thisPid: process.pid });
-    assert.deepEqual(deck[0].cards.map((card) => card.sessionId), [b, a]);
+    const board = await readBoard({ thisPid: process.pid });
+    assert.deepEqual(board[0].cards.map((card) => card.sessionId), [b, a]);
   });
 });

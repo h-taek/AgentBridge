@@ -1,17 +1,19 @@
-// 열린 창 덱 웹뷰 (0.10.0). 익스텐션 번들과 따로 out/deckWebview.js(IIFE)로 나가고 deckView가 싣는다.
+// 열린 창 보드 웹뷰 (0.10.0). 익스텐션 번들과 따로 out/boardWebview.js(IIFE)로 나가고 boardView가 싣는다.
 //
 // 호스트가 한 판(창 목록)을 보내면 고정 크기 카드를 뱀 순서로 깔고 워크스페이스마다 박스를 두른다.
 // 카드를 누르면 호스트에 어느 카드인지만 알린다 — 어디로 갈지는 호스트가 정한다.
 
-import { layoutDeck, DECK_GEOMETRY, CARD_CONTENT, SPRITE_W, SPRITE_H, type Rect } from './deckLayout';
-import { drawSprite, type SpriteHarness, type SpriteState, type StatePalette } from './deckSprites';
+import { layoutBoard, BOARD_GEOMETRY, CARD_CONTENT, SPRITE_W, SPRITE_H, type Rect } from './boardLayout';
+import { drawSprite, type SpriteHarness, type SpriteState, type StatePalette } from './boardSprites';
 
-// 호스트의 DeckWindowView와 같은 모양. 그 모듈은 node 쪽 의존을 끌고 와 여기서 import하지 않는다.
+// 호스트의 BoardWindowView와 같은 모양. 그 모듈은 node 쪽 의존을 끌고 와 여기서 import하지 않는다.
 interface CardData {
   sessionId: string;
   name: string;
   model: SpriteHarness;
   activity: 'idle' | 'running' | 'done' | 'unknown' | 'waiting';
+  /** 탭이 닫힌 세션이다. */
+  closed: boolean;
   timeAgo: string;
 }
 interface WindowData {
@@ -19,7 +21,7 @@ interface WindowData {
   title: string;
   cards: CardData[];
 }
-type HostMessage = { type: 'deck'; windows: WindowData[] };
+type HostMessage = { type: 'board'; windows: WindowData[] };
 
 declare function acquireVsCodeApi(): { postMessage(msg: unknown): void };
 
@@ -27,24 +29,26 @@ const vscode = acquireVsCodeApi();
 const SVG_NS = 'http://www.w3.org/2000/svg';
 const FRAME_MS = 125; // 8fps
 
-const root = document.getElementById('deck') as HTMLDivElement;
+const root = document.getElementById('board') as HTMLDivElement;
 const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
 
 let windows: WindowData[] = [];
-let cols = 0;
+/** 마지막으로 깐 폭. */
+let laidWidth = 0;
 let frame = 0;
 let timer: number | undefined;
 let colors: StatePalette | undefined;
 const sprites: Array<{ ctx: CanvasRenderingContext2D; harness: SpriteHarness; state: SpriteState }> = [];
 
-function spriteState(a: CardData['activity']): SpriteState {
-  return a === 'unknown' ? 'quiet' : a;
+function spriteState(c: CardData): SpriteState {
+  if (c.closed) return 'closed';
+  return c.activity === 'unknown' ? 'quiet' : c.activity;
 }
 
 function palette(): StatePalette {
   const cs = getComputedStyle(document.documentElement);
   const v = (name: string): string => cs.getPropertyValue(name).trim();
-  return { run: v('--deck-run'), wait: v('--deck-wait'), done: v('--deck-done'), quiet: v('--deck-quiet'), idle: v('--deck-idle') };
+  return { run: v('--board-run'), wait: v('--board-wait'), done: v('--board-done'), quiet: v('--board-quiet'), idle: v('--board-idle') };
 }
 
 // 색은 읽어 두고 테마가 바뀔 때만 다시 읽는다. 매 프레임 getComputedStyle을 부르지 않는다.
@@ -64,10 +68,10 @@ function rect(a: Rect, cls: string): SVGRectElement {
 }
 
 function card(c: CardData, workspaceId: string, x: number, y: number): HTMLButtonElement {
-  const g = DECK_GEOMETRY;
+  const g = BOARD_GEOMETRY;
   const b = document.createElement('button');
   b.type = 'button';
-  b.className = c.activity === 'waiting' ? 'card wait' : 'card';
+  b.className = c.closed ? 'card closed' : c.activity === 'waiting' ? 'card wait' : 'card';
   b.dataset.key = `${workspaceId}/${c.sessionId}`;
   b.title = c.name;
   b.style.left = `${x}px`;
@@ -75,9 +79,8 @@ function card(c: CardData, workspaceId: string, x: number, y: number): HTMLButto
   b.style.width = `${g.cardW}px`;
   b.style.height = `${g.cardH}px`;
   const k = CARD_CONTENT;
-  b.style.borderWidth = `${k.border}px`;
-  b.style.padding = `${k.padTop}px ${k.padX}px ${k.padBottom}px`;
-  b.style.gap = `${k.gap}px`;
+  // 테두리는 CSS가 계단 모서리로 그린다(바깥 면 = 테두리 색, ::before = 안쪽 면). 여백은 테두리 안쪽부터다.
+  b.style.padding = `${k.border + k.pad}px`;
   b.addEventListener('click', () => vscode.postMessage({ type: 'open', workspaceId, sessionId: c.sessionId }));
 
   const canvas = document.createElement('canvas');
@@ -87,16 +90,20 @@ function card(c: CardData, workspaceId: string, x: number, y: number): HTMLButto
   canvas.style.height = `${SPRITE_H * k.spriteScale}px`;
   canvas.setAttribute('aria-hidden', 'true');
   const ctx = canvas.getContext('2d');
-  if (ctx) sprites.push({ ctx, harness: c.model, state: spriteState(c.activity) });
+  if (ctx) sprites.push({ ctx, harness: c.model, state: spriteState(c) });
 
   const name = document.createElement('span');
   name.className = 'name';
   name.textContent = c.name;
+  name.style.fontSize = `${k.nameSize}px`;
   name.style.lineHeight = `${k.nameLine}px`;
+  // 경과 시간은 왼쪽 위 구석에 겹쳐 놓는다.
   const time = document.createElement('span');
   time.className = 'time';
   time.textContent = c.timeAgo;
-  time.style.lineHeight = `${k.timeLine}px`;
+  time.style.fontSize = `${k.timeSize}px`;
+  time.style.left = `${k.border + k.pad + 1}px`;
+  time.style.top = `${k.border + k.pad + 1}px`;
 
   b.append(canvas, name, time);
   return b;
@@ -104,11 +111,11 @@ function card(c: CardData, workspaceId: string, x: number, y: number): HTMLButto
 
 function render(): void {
   const focusedKey = (document.activeElement as HTMLElement | null)?.dataset?.key;
-  const layout = layoutDeck(
+  laidWidth = document.body.clientWidth;
+  const layout = layoutBoard(
     windows.map((w) => w.cards.length),
-    document.body.clientWidth,
+    laidWidth,
   );
-  cols = layout.cols;
   sprites.length = 0;
   root.replaceChildren();
   root.style.width = `${layout.width}px`;
@@ -121,6 +128,8 @@ function render(): void {
   svg.setAttribute('aria-hidden', 'true');
   for (const box of layout.boxes) for (const a of box.outer) svg.appendChild(rect(a, 'edge'));
   for (const box of layout.boxes) for (const a of box.inner) svg.appendChild(rect(a, 'fill'));
+  for (const box of layout.boxes) for (const a of box.notch) svg.appendChild(rect(a, 'clear'));
+  for (const box of layout.boxes) for (const a of box.step) svg.appendChild(rect(a, 'edge'));
   root.appendChild(svg);
 
   layout.boxes.forEach((box, i) => {
@@ -160,15 +169,16 @@ function startLoop(): void {
 }
 
 window.addEventListener('message', (e: MessageEvent<HostMessage>) => {
-  if (e.data?.type !== 'deck') return;
+  if (e.data?.type !== 'board') return;
   windows = e.data.windows;
   render();
 });
 
 // 폭이 바뀌어 열 수가 달라질 때만 다시 깐다.
+// 폭이 바뀌면 다시 깐다 — 열 수가 같아도 가운데 자리가 달라진다.
 new ResizeObserver(() => {
-  const next = layoutDeck([], document.body.clientWidth).cols;
-  if (next !== cols) render();
+  const w = document.body.clientWidth;
+  if (w !== laidWidth) render();
 }).observe(document.body);
 
 reduceMotion.addEventListener('change', startLoop);

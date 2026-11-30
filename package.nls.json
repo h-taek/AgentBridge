@@ -22,7 +22,7 @@
   "agentbridge.memory.maxArchiveSnapshots.description": "Max IR snapshots to keep in the Context panel; the oldest beyond this limit are deleted.",
   "agentbridge.session.confirmClose.description": "Ask before closing a session tab while it is still working.",
   "agentbridge.refresh.title": "AgentBridge: Refresh Sessions and Usage",
-  "agentbridge.openDeck.title": "AgentBridge: Open Deck",
+  "agentbridge.openBoard.title": "AgentBridge: Open Board",
   "agentbridge.htmlViewer.displayName": "AgentBridge HTML Viewer",
   "agentbridge.openHtmlViewer.title": "AgentBridge: Open HTML Viewer",
   "agentbridge.closeHtmlViewer.title": "AgentBridge: Back to Source",

@@ -49,12 +49,12 @@ const pickerOptions = {
   logLevel: 'info',
 };
 
-// 열린 창 덱 웹뷰 스크립트 — 웹뷰 안에서 도는 코드라 익스텐션 번들과 따로 IIFE로 낸다.
-// deckView가 asWebviewUri와 nonce로 싣는다.
-const deckOptions = {
-  entryPoints: ['src/webview/deck.ts'],
+// 열린 창 보드 웹뷰 스크립트 — 웹뷰 안에서 도는 코드라 익스텐션 번들과 따로 IIFE로 낸다.
+// boardView가 asWebviewUri와 nonce로 싣는다.
+const boardOptions = {
+  entryPoints: ['src/webview/board.ts'],
   bundle: true,
-  outfile: 'out/deckWebview.js',
+  outfile: 'out/boardWebview.js',
   platform: 'browser',
   format: 'iife',
   target: 'es2022',
@@ -188,13 +188,13 @@ vendorAssets();
 if (watch) {
   const ctx = await esbuild.context(options);
   const pickerCtx = await esbuild.context(pickerOptions);
-  const deckCtx = await esbuild.context(deckOptions);
+  const boardCtx = await esbuild.context(boardOptions);
   await ctx.watch();
   await pickerCtx.watch();
-  await deckCtx.watch();
+  await boardCtx.watch();
   console.log('esbuild: watching…');
 } else {
   await esbuild.build(options);
   await esbuild.build(pickerOptions);
-  await esbuild.build(deckOptions);
+  await esbuild.build(boardOptions);
 }

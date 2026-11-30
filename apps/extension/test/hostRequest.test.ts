@@ -145,12 +145,12 @@ describe('hostRequest — 왕복·시한·경합 (0.5.0 W6)', () => {
     try {
       const [a, b] = await Promise.all([
         sendHostRequest(sessionDir, { id: 'cli-1', kind: 'ping', at: Date.now() }, { timeoutMs: 5000 }),
-        sendHostRequest(sessionDir, { id: 'deck-1', kind: 'ping', at: Date.now() }, { timeoutMs: 5000 }),
+        sendHostRequest(sessionDir, { id: 'board-1', kind: 'ping', at: Date.now() }, { timeoutMs: 5000 }),
       ]);
       assert.equal(a.ok, true);
       assert.equal(a.output, 'pong:cli-1');
       assert.equal(b.ok, true);
-      assert.equal(b.output, 'pong:deck-1');
+      assert.equal(b.output, 'pong:board-1');
     } finally {
       watcher.stop();
     }
@@ -181,7 +181,7 @@ describe('hostRequest — 왕복·시한·경합 (0.5.0 W6)', () => {
       assert.equal(res.id, id);
     }
     await assert.rejects(fsp.access(hostRequestsDir(sessionDir)), '큐 폴더조차 만들지 않는다');
-    assert.equal(isSafeHostRequestId('123-456_deck.1'), true);
+    assert.equal(isSafeHostRequestId('123-456_board.1'), true);
     assert.equal(isSafeHostRequestId('a/b'), false);
   });
 

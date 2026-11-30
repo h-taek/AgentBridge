@@ -1,34 +1,36 @@
-// 열린 창 덱이 그릴 판을 만든다 (0.10.0). 순수 함수라 vscode도 디스크도 모른다.
+// 열린 창 보드가 그릴 판을 만든다 (0.10.0). 순수 함수라 vscode도 디스크도 모른다.
 //
-// 어느 세션이 카드가 되는지, 카드가 어느 순서로 놓이는지를 여기서 정한다. 읽기는 deckSource,
-// 그리기는 덱 웹뷰 몫이다.
+// 어느 세션이 카드가 되는지, 카드가 어느 순서로 놓이는지를 여기서 정한다. 읽기는 boardSource,
+// 그리기는 보드 웹뷰 몫이다.
 
 import type { SessionActivity, CliKind } from '@agentbridge/core';
 import type { SessionMeta } from '../core/sessionRegistry';
 import { rootSessions, childSessions } from './sessionTreeModel';
 import { timeAgo } from './sessionsViewModel';
 
-export interface DeckCardView {
+export interface BoardCardView {
   sessionId: string;
   sessionDir: string;
   name: string;
   model: CliKind;
-  /** 원래 상태값이다. 닫힘 처리·부모 집계·값 바꿈을 거치지 않는다. */
+  /** 원래 상태값이다. 부모 집계·값 바꿈을 거치지 않는다. 닫힌 카드는 'idle'이다. */
   activity: SessionActivity;
+  /** 탭이 닫혀 있다(열린 탭이 없거나 그 탭을 쥔 창이 없다). */
+  closed: boolean;
   timeAgo: string;
 }
 
-export interface DeckWindowView {
+export interface BoardWindowView {
   workspaceId: string;
   title: string;
   workspacePath: string;
   /** 그 창이 연 폴더 경로(창 표시에서). 다른 창 카드를 누르면 이 경로를 연다. */
   folderPath: string;
   isThisWindow: boolean;
-  cards: DeckCardView[];
+  cards: BoardCardView[];
 }
 
-export interface DeckWindowInput {
+export interface BoardWindowInput {
   workspaceId: string;
   title: string;
   workspacePath: string;
@@ -42,8 +44,8 @@ export interface DeckWindowInput {
   sessions: SessionMeta[];
 }
 
-export interface DeckInput {
-  windows: DeckWindowInput[];
+export interface BoardInput {
+  windows: BoardWindowInput[];
   ownerPidOf(workspaceId: string, sessionId: string): number | undefined;
   activityOf(workspaceId: string, sessionId: string): SessionActivity;
   sessionDirOf(workspaceId: string, sessionId: string): string;
@@ -61,26 +63,37 @@ function treeOrder(sessions: SessionMeta[]): SessionMeta[] {
   return out;
 }
 
-export function buildDeck(input: DeckInput): DeckWindowView[] {
+/**
+ * 닫힌 세션이 보드에 남는 기간(ms). 마지막 대화가 이 안에 있는 닫힌 메인 세션만 카드가 된다 — 보드의
+ * 닫힌 카드는 방금까지 하던 것을 다시 띄우는 자리다. 닫힌 서브는 메인이 다루므로 올리지 않는다.
+ */
+export const BOARD_CLOSED_WINDOW_MS = 48 * 60 * 60 * 1000;
+
+export function buildBoard(input: BoardInput): BoardWindowView[] {
   const windows = input.windows
     .map((w, i) => ({ w, i }))
     .sort((a, b) => a.w.openedAt - b.w.openedAt || a.i - b.i)
     .map(({ w }) => w);
 
-  const out: DeckWindowView[] = [];
+  const out: BoardWindowView[] = [];
   for (const w of windows) {
     const live = new Set(w.pids);
-    const cards: DeckCardView[] = [];
+    const cards: BoardCardView[] = [];
     for (const s of treeOrder(w.sessions)) {
-      if (!s.active) continue;
-      const owner = input.ownerPidOf(w.workspaceId, s.sessionId);
-      if (owner === undefined || !live.has(owner)) continue;
+      const owner = s.active ? input.ownerPidOf(w.workspaceId, s.sessionId) : undefined;
+      const closed = owner === undefined || !live.has(owner);
+      if (closed) {
+        if (s.parentSessionId) continue;
+        const last = Date.parse(s.lastActiveAt);
+        if (!(input.now - last <= BOARD_CLOSED_WINDOW_MS)) continue;
+      }
       cards.push({
         sessionId: s.sessionId,
         sessionDir: input.sessionDirOf(w.workspaceId, s.sessionId),
         name: s.name,
         model: s.model,
-        activity: input.activityOf(w.workspaceId, s.sessionId),
+        activity: closed ? 'idle' : input.activityOf(w.workspaceId, s.sessionId),
+        closed,
         timeAgo: timeAgo(s.lastActiveAt, input.now),
       });
     }

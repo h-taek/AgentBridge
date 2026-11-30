@@ -126,7 +126,7 @@ export async function deleteSession(workspaceId: string, sessionId: string): Pro
   await getWorkspaceStore().deleteSession(workspaceId, sessionId);
 }
 
-// 왼쪽 목록의 거름·정렬. 열린 창 덱도 같은 규칙으로 세션을 늘어놓으므로 한 곳에 둔다.
+// 왼쪽 목록의 거름·정렬. 열린 창 보드도 같은 규칙으로 세션을 늘어놓으므로 한 곳에 둔다.
 //   - 정리된 서브는 뺀다 (0.5.0 B-7). 레코드를 남기는 이유는 이름 재사용의 마지막 사용 시각 하나뿐이고,
 //     열 수도 이어갈 수도 없는 행을 목록에 두면 그것대로 고장으로 보인다.
 //   - 열린 것(closedAt === null)이 먼저, 그 안에서 lastChattedAt/createdAt 내림차순.
