@@ -15,6 +15,7 @@ import {
   readSessionActivityInputs,
   clearPermissionWait,
   acquireOwnership,
+  resetTurnState,
   updateOwnerSize,
   releaseOwnership,
   readForeignOwner,
@@ -706,6 +707,9 @@ export class ChatPanel {
     // PTY를 띄우기 전에 마쳐 두어 onData 등록이 늦어지지 않게 한다.
     if (this.opts.workspaceId && this.opts.sessionId) {
       const dir = workspaceStore.getSessionDir(this.opts.workspaceId, this.opts.sessionId);
+      // 새 PTY는 기본 상태에서 시작한다. 이전 PTY가 종료 신호 없이 닫혀 남은 턴 시작·승인 대기
+      // 파일을 지운다. 소유권 가드를 통과한 실제 spawn에서만 돈다(reattach는 이 길을 타지 않는다).
+      await resetTurnState(dir);
       try {
         await acquireOwnership(dir, { app: 'extension', cols, rows });
         this.ownerDir = dir;

@@ -43,9 +43,37 @@ var init_sessionFileWatcher = __esm({
   }
 });
 
+// packages/core/src/permissionWait.ts
+function resolvePermissionWaitFile(sessionDir) {
+  return (0, import_path.join)(sessionDir, PERMISSION_WAIT_FILENAME);
+}
+async function readPermissionWait(path2) {
+  let obj;
+  try {
+    obj = JSON.parse(await import_fs.promises.readFile(path2, "utf8"));
+  } catch {
+    return void 0;
+  }
+  if (!obj || typeof obj !== "object") return void 0;
+  const o = obj;
+  if (typeof o.at !== "number" || !Number.isFinite(o.at)) return void 0;
+  const agent = o.agent === "claude" || o.agent === "codex" || o.agent === "agy" ? o.agent : void 0;
+  if (!agent) return void 0;
+  return { agent, event: typeof o.event === "string" ? o.event : "", at: o.at };
+}
+var import_fs, import_path, PERMISSION_WAIT_FILENAME;
+var init_permissionWait = __esm({
+  "packages/core/src/permissionWait.ts"() {
+    "use strict";
+    import_fs = require("fs");
+    import_path = require("path");
+    PERMISSION_WAIT_FILENAME = "permission-wait.json";
+  }
+});
+
 // packages/core/src/cliAdapter/turnSignal.ts
 function resolveTurnSignalFile(workspaceDir, sessionId) {
-  return (0, import_path.join)(workspaceDir, "sessions", sessionId, TURN_SIGNAL_FILENAME);
+  return (0, import_path2.join)(workspaceDir, "sessions", sessionId, TURN_SIGNAL_FILENAME);
 }
 function str(v) {
   return typeof v === "string" && v.trim() ? v : "";
@@ -80,14 +108,14 @@ function parseTurnSignal(raw) {
 async function readTurnSignal(signalFilePath) {
   let raw;
   try {
-    raw = await import_fs.promises.readFile(signalFilePath, "utf8");
+    raw = await import_fs2.promises.readFile(signalFilePath, "utf8");
   } catch {
     return null;
   }
   return parseTurnSignal(raw);
 }
 function resolveTurnStartFile(workspaceDir, sessionId) {
-  return (0, import_path.join)(workspaceDir, "sessions", sessionId, TURN_START_FILENAME);
+  return (0, import_path2.join)(workspaceDir, "sessions", sessionId, TURN_START_FILENAME);
 }
 function parseTurnStart(raw) {
   let obj;
@@ -113,20 +141,21 @@ function parseTurnStart(raw) {
 async function readTurnStart(startFilePath) {
   let raw;
   try {
-    raw = await import_fs.promises.readFile(startFilePath, "utf8");
+    raw = await import_fs2.promises.readFile(startFilePath, "utf8");
   } catch {
     return null;
   }
   return parseTurnStart(raw);
 }
-var import_fs, import_path, TURN_SIGNAL_FILENAME, TURN_START_FILENAME;
+var import_fs2, import_path2, TURN_SIGNAL_FILENAME, TURN_START_FILENAME;
 var init_turnSignal = __esm({
   "packages/core/src/cliAdapter/turnSignal.ts"() {
     "use strict";
-    import_fs = require("fs");
-    import_path = require("path");
+    import_fs2 = require("fs");
+    import_path2 = require("path");
     init_interfaces();
     init_sessionFileWatcher();
+    init_permissionWait();
     TURN_SIGNAL_FILENAME = "turn-signal.json";
     TURN_START_FILENAME = "turn-start.json";
   }
@@ -143,12 +172,12 @@ __export(reportState_exports, {
   resolveReportReadFile: () => resolveReportReadFile
 });
 function resolveReportReadFile(workspaceDir, sessionId) {
-  return (0, import_path2.join)(workspaceDir, "sessions", sessionId, REPORT_READ_FILENAME);
+  return (0, import_path3.join)(workspaceDir, "sessions", sessionId, REPORT_READ_FILENAME);
 }
 async function readReportReadAt(workspaceDir, sessionId) {
   let raw;
   try {
-    raw = await import_fs2.promises.readFile(resolveReportReadFile(workspaceDir, sessionId), "utf8");
+    raw = await import_fs3.promises.readFile(resolveReportReadFile(workspaceDir, sessionId), "utf8");
   } catch {
     return 0;
   }
@@ -162,9 +191,9 @@ async function readReportReadAt(workspaceDir, sessionId) {
 async function markReported(workspaceDir, sessionId, at = Date.now()) {
   const target = resolveReportReadFile(workspaceDir, sessionId);
   const tmp = `${target}.${process.pid}.${Date.now()}.tmp`;
-  await import_fs2.promises.mkdir((0, import_path2.join)(workspaceDir, "sessions", sessionId), { recursive: true });
-  await import_fs2.promises.writeFile(tmp, JSON.stringify({ at }), "utf8");
-  await import_fs2.promises.rename(tmp, target);
+  await import_fs3.promises.mkdir((0, import_path3.join)(workspaceDir, "sessions", sessionId), { recursive: true });
+  await import_fs3.promises.writeFile(tmp, JSON.stringify({ at }), "utf8");
+  await import_fs3.promises.rename(tmp, target);
 }
 async function isUnread(workspaceDir, sessionId) {
   const signal = await readTurnSignal(resolveTurnSignalFile(workspaceDir, sessionId));
@@ -176,12 +205,12 @@ async function listUnread(workspaceDir, sessionIds) {
   const flags = await Promise.all(sessionIds.map((id) => isUnread(workspaceDir, id)));
   return sessionIds.filter((_, i) => flags[i]);
 }
-var import_fs2, import_path2, REPORT_READ_FILENAME;
+var import_fs3, import_path3, REPORT_READ_FILENAME;
 var init_reportState = __esm({
   "packages/core/src/agent/reportState.ts"() {
     "use strict";
-    import_fs2 = require("fs");
-    import_path2 = require("path");
+    import_fs3 = require("fs");
+    import_path3 = require("path");
     init_turnSignal();
     REPORT_READ_FILENAME = "report-read.json";
   }
@@ -189,41 +218,13 @@ var init_reportState = __esm({
 
 // packages/core/src/replayPaths.ts
 function replayLogPath(sessionDir) {
-  return (0, import_path3.join)(sessionDir, "replay.log");
+  return (0, import_path4.join)(sessionDir, "replay.log");
 }
-var import_path3;
+var import_path4;
 var init_replayPaths = __esm({
   "packages/core/src/replayPaths.ts"() {
     "use strict";
-    import_path3 = require("path");
-  }
-});
-
-// packages/core/src/permissionWait.ts
-function resolvePermissionWaitFile(sessionDir) {
-  return (0, import_path4.join)(sessionDir, PERMISSION_WAIT_FILENAME);
-}
-async function readPermissionWait(path2) {
-  let obj;
-  try {
-    obj = JSON.parse(await import_fs3.promises.readFile(path2, "utf8"));
-  } catch {
-    return void 0;
-  }
-  if (!obj || typeof obj !== "object") return void 0;
-  const o = obj;
-  if (typeof o.at !== "number" || !Number.isFinite(o.at)) return void 0;
-  const agent = o.agent === "claude" || o.agent === "codex" || o.agent === "agy" ? o.agent : void 0;
-  if (!agent) return void 0;
-  return { agent, event: typeof o.event === "string" ? o.event : "", at: o.at };
-}
-var import_fs3, import_path4, PERMISSION_WAIT_FILENAME;
-var init_permissionWait = __esm({
-  "packages/core/src/permissionWait.ts"() {
-    "use strict";
-    import_fs3 = require("fs");
     import_path4 = require("path");
-    PERMISSION_WAIT_FILENAME = "permission-wait.json";
   }
 });
 
