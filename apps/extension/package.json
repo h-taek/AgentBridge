@@ -9,7 +9,7 @@
   "scripts": {
     "compile": "node ../../scripts/sync-helper.mjs && node esbuild.mjs",
     "watch": "node ../../scripts/sync-helper.mjs && node esbuild.mjs --watch",
-    "typecheck": "tsc -p . --noEmit",
+    "typecheck": "tsc -p . --noEmit && tsc -p tsconfig.deck.json",
     "test": "mocha",
     "vscode:prepublish": "npm run typecheck && node ../../scripts/sync-helper.mjs && node esbuild.mjs --production",
     "lint": "eslint src",

@@ -43,6 +43,7 @@ import * as output from './log/output';
 import { MemoryPanelProvider } from './views/memoryPanel';
 import { ProfileSection } from './views/profilePanel';
 import { SessionsViewProvider } from './views/sessionsView';
+import { DeckViewProvider } from './views/deckView';
 import { createUsageStore } from './core/usage/usageStore';
 import { createModelsHandler } from './core/modelLookup';
 import { fetchUsage, systemFetch } from './core/usage/fetchUsage';
@@ -341,6 +342,13 @@ export function activate(context: vscode.ExtensionContext) {
       await Promise.all([usageStore.refresh({ force: true }), sessionsView.refresh()]);
     }),
     new vscode.Disposable(() => usageStore.dispose()),
+  );
+
+  // --- 열린 창 덱 (WebviewView, 오른쪽 사이드바) — 보이는 동안만 읽는다 (0.10.0) ---
+  const deckView = new DeckViewProvider(assets);
+  context.subscriptions.push(
+    vscode.window.registerWebviewViewProvider(DeckViewProvider.viewType, deckView),
+    deckView,
   );
 
   // reset이 비동기로 끝나면 목록 다시 그리기 — race 회피.
