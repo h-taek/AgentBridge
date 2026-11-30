@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// @agentbridge-helper-version 0.6.8
+// @agentbridge-helper-version 0.7.0
 "use strict";
 var __defProp = Object.defineProperty;
 var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
@@ -199,6 +199,34 @@ var init_replayPaths = __esm({
   }
 });
 
+// packages/core/src/permissionWait.ts
+function resolvePermissionWaitFile(sessionDir) {
+  return (0, import_path4.join)(sessionDir, PERMISSION_WAIT_FILENAME);
+}
+async function readPermissionWait(path2) {
+  let obj;
+  try {
+    obj = JSON.parse(await import_fs3.promises.readFile(path2, "utf8"));
+  } catch {
+    return void 0;
+  }
+  if (!obj || typeof obj !== "object") return void 0;
+  const o = obj;
+  if (typeof o.at !== "number" || !Number.isFinite(o.at)) return void 0;
+  const agent = o.agent === "claude" || o.agent === "codex" || o.agent === "agy" ? o.agent : void 0;
+  if (!agent) return void 0;
+  return { agent, event: typeof o.event === "string" ? o.event : "", at: o.at };
+}
+var import_fs3, import_path4, PERMISSION_WAIT_FILENAME;
+var init_permissionWait = __esm({
+  "packages/core/src/permissionWait.ts"() {
+    "use strict";
+    import_fs3 = require("fs");
+    import_path4 = require("path");
+    PERMISSION_WAIT_FILENAME = "permission-wait.json";
+  }
+});
+
 // packages/core/src/sessionStatus.ts
 var sessionStatus_exports = {};
 __export(sessionStatus_exports, {
@@ -208,12 +236,13 @@ __export(sessionStatus_exports, {
   readSessionActivityInputs: () => readSessionActivityInputs
 });
 function computeSessionActivity(input, now) {
-  const { startAt, endAt, lastOutputAt, viewedAt } = input;
+  const { startAt, endAt, lastOutputAt, waitAt, viewedAt } = input;
   const running = startAt !== void 0 && (endAt === void 0 || startAt > endAt);
   if (!running) {
     if (endAt !== void 0 && (viewedAt === void 0 || endAt > viewedAt)) return "done";
     return "idle";
   }
+  if (waitAt !== void 0 && waitAt >= startAt) return "waiting";
   const lastOutput = lastOutputAt ?? startAt;
   return now - lastOutput >= SILENCE_MS ? "unknown" : "running";
 }
@@ -252,35 +281,41 @@ async function cachedLastOutputAt(cache, path2, stat) {
 async function readSessionActivityInputs(workspaceDir, sessionId, io = defaultIo) {
   const startFile = resolveTurnStartFile(workspaceDir, sessionId);
   const signalFile = resolveTurnSignalFile(workspaceDir, sessionId);
-  const replayLogFile = replayLogPath((0, import_path4.join)(workspaceDir, "sessions", sessionId));
-  const [start, signal, lastOutputAt] = await Promise.all([
+  const waitFile = resolvePermissionWaitFile((0, import_path5.join)(workspaceDir, "sessions", sessionId));
+  const replayLogFile = replayLogPath((0, import_path5.join)(workspaceDir, "sessions", sessionId));
+  const [start, signal, wait, lastOutputAt] = await Promise.all([
     cachedRead(startCache, startFile, io.stat, io.readTurnStart),
     cachedRead(signalCache, signalFile, io.stat, io.readTurnSignal),
+    cachedRead(waitCache, waitFile, io.stat, io.readPermissionWait),
     cachedLastOutputAt(outputCache, replayLogFile, io.stat)
   ]);
   return {
     startAt: start?.at,
     endAt: signal?.at,
+    waitAt: wait?.at,
     lastOutputAt
   };
 }
-var import_fs3, import_path4, SILENCE_MS, PRIORITY, defaultIo, startCache, signalCache, outputCache;
+var import_fs4, import_path5, SILENCE_MS, PRIORITY, defaultIo, startCache, signalCache, waitCache, outputCache;
 var init_sessionStatus = __esm({
   "packages/core/src/sessionStatus.ts"() {
     "use strict";
-    import_fs3 = require("fs");
-    import_path4 = require("path");
+    import_fs4 = require("fs");
+    import_path5 = require("path");
     init_turnSignal();
     init_replayPaths();
+    init_permissionWait();
     SILENCE_MS = 6e4;
-    PRIORITY = ["unknown", "running", "done", "idle"];
+    PRIORITY = ["waiting", "unknown", "running", "done", "idle"];
     defaultIo = {
-      stat: (path2) => import_fs3.promises.stat(path2),
+      stat: (path2) => import_fs4.promises.stat(path2),
       readTurnStart,
-      readTurnSignal
+      readTurnSignal,
+      readPermissionWait
     };
     startCache = /* @__PURE__ */ new Map();
     signalCache = /* @__PURE__ */ new Map();
+    waitCache = /* @__PURE__ */ new Map();
     outputCache = /* @__PURE__ */ new Map();
   }
 });
@@ -361,7 +396,7 @@ function isPidAlive(pid) {
 async function tryBreakStaleLock(lockDir) {
   let meta = null;
   try {
-    meta = JSON.parse(await import_fs4.promises.readFile((0, import_path5.join)(lockDir, "meta.json"), "utf8"));
+    meta = JSON.parse(await import_fs5.promises.readFile((0, import_path6.join)(lockDir, "meta.json"), "utf8"));
   } catch {
   }
   let stale;
@@ -369,7 +404,7 @@ async function tryBreakStaleLock(lockDir) {
     stale = !isPidAlive(meta.pid) || Date.now() - meta.acquiredAt > STALE_LOCK_MS;
   } else {
     try {
-      const stat = await import_fs4.promises.stat(lockDir);
+      const stat = await import_fs5.promises.stat(lockDir);
       stale = Date.now() - stat.mtimeMs > STALE_LOCK_MS;
     } catch {
       return true;
@@ -378,21 +413,21 @@ async function tryBreakStaleLock(lockDir) {
   if (!stale) return false;
   const tmpDir = `${lockDir}.breaking.${process.pid}.${Date.now()}`;
   try {
-    await import_fs4.promises.rename(lockDir, tmpDir);
+    await import_fs5.promises.rename(lockDir, tmpDir);
   } catch {
     return false;
   }
-  await import_fs4.promises.rm(tmpDir, { recursive: true, force: true });
+  await import_fs5.promises.rm(tmpDir, { recursive: true, force: true });
   return true;
 }
 async function withFileLock(targetDir, fn) {
-  const lockDir = (0, import_path5.join)(targetDir, ".lock");
-  await import_fs4.promises.mkdir(targetDir, { recursive: true });
+  const lockDir = (0, import_path6.join)(targetDir, ".lock");
+  await import_fs5.promises.mkdir(targetDir, { recursive: true });
   const deadline = Date.now() + ACQUIRE_TIMEOUT_MS;
   let acquiredAt;
   for (; ; ) {
     try {
-      await import_fs4.promises.mkdir(lockDir);
+      await import_fs5.promises.mkdir(lockDir);
       acquiredAt = Date.now();
       break;
     } catch (err) {
@@ -408,18 +443,18 @@ async function withFileLock(targetDir, fn) {
   }
   try {
     const meta = { pid: process.pid, acquiredAt };
-    await import_fs4.promises.writeFile((0, import_path5.join)(lockDir, "meta.json"), JSON.stringify(meta), "utf8");
+    await import_fs5.promises.writeFile((0, import_path6.join)(lockDir, "meta.json"), JSON.stringify(meta), "utf8");
     return await fn();
   } finally {
-    await import_fs4.promises.rm(lockDir, { recursive: true, force: true });
+    await import_fs5.promises.rm(lockDir, { recursive: true, force: true });
   }
 }
-var import_fs4, import_path5, RETRY_INTERVAL_MS, ACQUIRE_TIMEOUT_MS, STALE_LOCK_MS;
+var import_fs5, import_path6, RETRY_INTERVAL_MS, ACQUIRE_TIMEOUT_MS, STALE_LOCK_MS;
 var init_fileLock = __esm({
   "packages/core/src/fileLock.ts"() {
     "use strict";
-    import_fs4 = require("fs");
-    import_path5 = require("path");
+    import_fs5 = require("fs");
+    import_path6 = require("path");
     RETRY_INTERVAL_MS = 50;
     ACQUIRE_TIMEOUT_MS = 5e3;
     STALE_LOCK_MS = 1e4;
@@ -433,14 +468,14 @@ var init_fileLock = __esm({
 
 // packages/core/src/storageRoot.ts
 function getStorageRoot() {
-  return (0, import_path6.join)((0, import_os.homedir)(), "agentbridge");
+  return (0, import_path7.join)((0, import_os.homedir)(), "agentbridge");
 }
-var import_os, import_path6;
+var import_os, import_path7;
 var init_storageRoot = __esm({
   "packages/core/src/storageRoot.ts"() {
     "use strict";
     import_os = require("os");
-    import_path6 = require("path");
+    import_path7 = require("path");
   }
 });
 
@@ -1134,18 +1169,18 @@ var init_globalSearch = __esm({
 function canonicalWorkspacePath(folderFsPath) {
   let canonical;
   try {
-    canonical = (0, import_fs5.realpathSync)(folderFsPath);
+    canonical = (0, import_fs6.realpathSync)(folderFsPath);
   } catch {
-    canonical = (0, import_path7.resolve)(folderFsPath);
+    canonical = (0, import_path8.resolve)(folderFsPath);
   }
   return canonical.normalize("NFC");
 }
-var import_fs5, import_path7;
+var import_fs6, import_path8;
 var init_workspaceId = __esm({
   "packages/core/src/workspaceId.ts"() {
     "use strict";
-    import_fs5 = require("fs");
-    import_path7 = require("path");
+    import_fs6 = require("fs");
+    import_path8 = require("path");
   }
 });
 
@@ -1657,7 +1692,7 @@ var init_skillTemplate = __esm({
 });
 
 // packages/core/bin/agentbridge-memory.js
-var fs4 = require("fs");
+var fs5 = require("fs");
 var path = require("path");
 var { isUnread: isUnread2 } = (init_reportState(), __toCommonJS(reportState_exports));
 var { computeSessionActivity: computeSessionActivity2, readSessionActivityInputs: readSessionActivityInputs2 } = (init_sessionStatus(), __toCommonJS(sessionStatus_exports));
@@ -1681,11 +1716,11 @@ function writeHookError(wsDir, agent, event, message) {
     const token = process.env.AGENTBRIDGE_WS_SESSION || "";
     if (!wsDir || !token || token !== path.basename(token)) return;
     const dir = path.join(wsDir, "sessions", token);
-    fs4.mkdirSync(dir, { recursive: true });
+    fs5.mkdirSync(dir, { recursive: true });
     const out = path.join(dir, "hook-error.json");
     const tmp = out + "." + process.pid + ".tmp";
-    fs4.writeFileSync(tmp, JSON.stringify({ agent, event, message: String(message), at: Date.now() }));
-    fs4.renameSync(tmp, out);
+    fs5.writeFileSync(tmp, JSON.stringify({ agent, event, message: String(message), at: Date.now() }));
+    fs5.renameSync(tmp, out);
   } catch {
   }
 }
@@ -1732,7 +1767,8 @@ var ALLOWED_EVENTS = /* @__PURE__ */ new Set([
   "Stop",
   "StopFailure",
   "PreInvocation",
-  "PostInvocation"
+  "PostInvocation",
+  "PermissionRequest"
 ]);
 function parseArgs(argv) {
   const out = {
@@ -1791,7 +1827,7 @@ async function buildSubagentBlocks(wsDir, sessionToken) {
   if (!sessionToken || sessionToken !== path.basename(sessionToken)) return none;
   let sessions = [];
   try {
-    sessions = JSON.parse(fs4.readFileSync(path.join(wsDir, "workspace.json"), "utf8")).sessions || [];
+    sessions = JSON.parse(fs5.readFileSync(path.join(wsDir, "workspace.json"), "utf8")).sessions || [];
   } catch {
     return none;
   }
@@ -1809,7 +1845,8 @@ async function buildSubagentBlocks(wsDir, sessionToken) {
     if (s.closedAt !== null) continue;
     try {
       const inputs = await readSessionActivityInputs2(wsDir, s.sessionId);
-      if (computeSessionActivity2(inputs, Date.now()) === "unknown") stuck.push(s.agentName);
+      const state = computeSessionActivity2(inputs, Date.now());
+      if (state === "unknown" || state === "waiting") stuck.push(s.agentName);
     } catch {
     }
   }
@@ -1821,7 +1858,7 @@ async function buildSubagentBlocks(wsDir, sessionToken) {
 function isSubSession(wsDir, sessionToken) {
   if (!sessionToken || sessionToken !== path.basename(sessionToken)) return false;
   try {
-    const sessions = JSON.parse(fs4.readFileSync(path.join(wsDir, "workspace.json"), "utf8")).sessions || [];
+    const sessions = JSON.parse(fs5.readFileSync(path.join(wsDir, "workspace.json"), "utf8")).sessions || [];
     const mine = sessions.find((s) => s.sessionId === sessionToken);
     return !!(mine && mine.parentSessionId);
   } catch {
@@ -1831,7 +1868,7 @@ function isSubSession(wsDir, sessionToken) {
 function listLedgerPaths(wsDir) {
   try {
     const dir = path.join(wsDir, "orchestration");
-    return fs4.readdirSync(dir, { withFileTypes: true }).filter((e) => e.isFile() && e.name.endsWith(".md")).map((e) => path.join(dir, e.name)).sort();
+    return fs5.readdirSync(dir, { withFileTypes: true }).filter((e) => e.isFile() && e.name.endsWith(".md")).map((e) => path.join(dir, e.name)).sort();
   } catch {
     return [];
   }
@@ -2037,20 +2074,20 @@ function readTranscriptTail(filePath) {
   if (!filePath) return "";
   let fd = null;
   try {
-    const size = fs4.statSync(filePath).size;
+    const size = fs5.statSync(filePath).size;
     const start = Math.max(0, size - TRANSCRIPT_TAIL_BYTES);
     const len = size - start;
     if (len <= 0) return "";
     const buf = Buffer.alloc(len);
-    fd = fs4.openSync(filePath, "r");
-    fs4.readSync(fd, buf, 0, len, start);
+    fd = fs5.openSync(filePath, "r");
+    fs5.readSync(fd, buf, 0, len, start);
     return buf.toString("utf8");
   } catch {
     return "";
   } finally {
     if (fd !== null) {
       try {
-        fs4.closeSync(fd);
+        fs5.closeSync(fd);
       } catch {
       }
     }
@@ -2071,7 +2108,7 @@ async function resolveProfileIds(wsDir) {
   let project = null;
   try {
     const workspacePath = JSON.parse(
-      fs4.readFileSync(path.join(wsDir, "workspace.json"), "utf8")
+      fs5.readFileSync(path.join(wsDir, "workspace.json"), "utf8")
     ).workspacePath;
     if (typeof workspacePath === "string" && workspacePath) {
       project = await resolveProjectProfileId2(workspacePath);
@@ -2083,8 +2120,8 @@ async function resolveProfileIds(wsDir) {
 function claimFirstPinInjection(sessionDir) {
   if (!sessionDir) return false;
   try {
-    fs4.mkdirSync(sessionDir, { recursive: true });
-    fs4.writeFileSync(path.join(sessionDir, "pins-injected"), String(Date.now()), { flag: "wx" });
+    fs5.mkdirSync(sessionDir, { recursive: true });
+    fs5.writeFileSync(path.join(sessionDir, "pins-injected"), String(Date.now()), { flag: "wx" });
     return true;
   } catch (e) {
     if (e && e.code === "EEXIST") return false;
@@ -2133,13 +2170,34 @@ async function main() {
   }
   const realpath = (v) => {
     try {
-      return fs4.realpathSync(v);
+      return fs5.realpathSync(v);
     } catch {
       return path.resolve(v);
     }
   };
   const storageRoot = realpath(path.dirname(path.dirname(__filename)));
   const wsDir = process.env.AGENTBRIDGE_WS_DIR ? realpath(process.env.AGENTBRIDGE_WS_DIR) : "";
+  if (parsed.event === "PermissionRequest") {
+    try {
+      const sessionDir2 = sessionDirOf(wsDir);
+      const rel2 = wsDir ? path.relative(storageRoot, wsDir) : "..";
+      if (sessionDir2 && rel2 && !rel2.startsWith("..") && !path.isAbsolute(rel2)) {
+        fs5.mkdirSync(sessionDir2, { recursive: true });
+        const out = path.join(sessionDir2, "permission-wait.json");
+        const tmp = out + "." + process.pid + ".tmp";
+        fs5.writeFileSync(
+          tmp,
+          JSON.stringify({ agent: parsed.agent, event: parsed.event, at: Date.now() })
+        );
+        fs5.renameSync(tmp, out);
+      }
+    } catch (e) {
+      process.stderr.write(
+        "agentbridge-memory: permission wait write skipped \u2014 " + String(e && e.message ? e.message : e) + "\n"
+      );
+    }
+    process.exit(0);
+  }
   if (!wsDir) {
     process.stdout.write(JSON.stringify(buildHookOutput(parsed.agent, parsed.event, "")));
     process.exit(0);
@@ -2161,10 +2219,10 @@ async function main() {
     }
     if (parsed.agent !== "claude" && token && sid && token === path.basename(token)) {
       const dir = path.join(wsDir, "sessions", token);
-      fs4.mkdirSync(dir, { recursive: true });
+      fs5.mkdirSync(dir, { recursive: true });
       const out = path.join(dir, "captured.json");
       const tmp = out + "." + process.pid + ".tmp";
-      fs4.writeFileSync(
+      fs5.writeFileSync(
         tmp,
         JSON.stringify({
           agent: parsed.agent,
@@ -2173,7 +2231,7 @@ async function main() {
           capturedAt: Date.now()
         })
       );
-      fs4.renameSync(tmp, out);
+      fs5.renameSync(tmp, out);
     }
   } catch (e) {
     const msg = String(e && e.message ? e.message : e);
@@ -2186,14 +2244,14 @@ async function main() {
       if (token && token === path.basename(token)) {
         const sid = extractSessionIdFromStdin2(stdinRaw, parsed.agent);
         const dir = path.join(wsDir, "sessions", token);
-        fs4.mkdirSync(dir, { recursive: true });
+        fs5.mkdirSync(dir, { recursive: true });
         const out = path.join(dir, "turn-start.json");
         const tmp = out + "." + process.pid + ".tmp";
-        fs4.writeFileSync(
+        fs5.writeFileSync(
           tmp,
           JSON.stringify({ agent: parsed.agent, event: parsed.event, sessionId: sid, at: Date.now() })
         );
-        fs4.renameSync(tmp, out);
+        fs5.renameSync(tmp, out);
       }
     } catch (e) {
       const msg = String(e && e.message ? e.message : e);
@@ -2212,11 +2270,11 @@ async function main() {
           payload = null;
         }
         const dir = path.join(wsDir, "sessions", token);
-        fs4.mkdirSync(dir, { recursive: true });
+        fs5.mkdirSync(dir, { recursive: true });
         const out = path.join(dir, "turn-signal.json");
         const tmp = out + "." + process.pid + ".tmp";
-        fs4.writeFileSync(tmp, JSON.stringify(buildTurnSignal(parsed.agent, parsed.event, payload)));
-        fs4.renameSync(tmp, out);
+        fs5.writeFileSync(tmp, JSON.stringify(buildTurnSignal(parsed.agent, parsed.event, payload)));
+        fs5.renameSync(tmp, out);
       }
     } catch (e) {
       const msg = String(e && e.message ? e.message : e);
@@ -2329,6 +2387,8 @@ main().catch((err) => {
     }
   } catch {
   }
-  process.stdout.write(JSON.stringify(buildHookOutput(fallbackAgent, fallbackEvent, "")));
+  if (fallbackEvent !== "PermissionRequest") {
+    process.stdout.write(JSON.stringify(buildHookOutput(fallbackAgent, fallbackEvent, "")));
+  }
   process.exit(0);
 });

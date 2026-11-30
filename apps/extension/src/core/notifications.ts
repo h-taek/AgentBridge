@@ -8,7 +8,7 @@ type NotifyCategory =
   | 'refine-failed'
   | 'refine-off'
   | 'agy-fallback'
-  | 'codex-hooks-trust'
+  | 'codex-hooks-trust-v2'
   | 'first-run';
 
 const sessionMuted = new Set<NotifyCategory>();
@@ -81,15 +81,17 @@ export function notifyRefineFallback(
     });
 }
 
+// 키를 새로 둔 것은 훅 집합이 바뀌어(PermissionRequest 추가) 이미 '확인'을 누른 사용자에게도
+// 신뢰 안내가 한 번 더 떠야 하기 때문이다.
 export function notifyCodexHooksTrust(): void {
-  if (!shouldShow('codex-hooks-trust')) return;
+  if (!shouldShow('codex-hooks-trust-v2')) return;
   vscode.window
     .showInformationMessage(
       vscode.l10n.t('AgentBridge: In the Codex terminal, type `/hooks` and approve trust to enable memory injection.'),
       vscode.l10n.t('Got it'),
     )
     .then((choice) => {
-      if (choice === vscode.l10n.t('Got it')) mutePerma('codex-hooks-trust');
+      if (choice === vscode.l10n.t('Got it')) mutePerma('codex-hooks-trust-v2');
     });
 }
 

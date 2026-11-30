@@ -13,6 +13,9 @@ import {
   resolveTurnSignalFile,
   readTurnStart,
   readTurnSignal,
+  readPermissionWait,
+  clearPermissionWait,
+  PERMISSION_WAIT_FILENAME,
   type SessionActivityIo,
 } from '@agentbridge/core';
 
@@ -73,7 +76,44 @@ describe('세션 상태 판정 — 순수 로직', () => {
   });
 });
 
+describe('세션 상태 판정 — 승인 대기', () => {
+  const NOW = 1_000_000;
+
+  it('턴이 도는 중이고 waitAt이 시작 이후면 waiting이다', () => {
+    assert.equal(computeSessionActivity({ startAt: NOW - 5_000, waitAt: NOW - 1_000 }, NOW), 'waiting');
+    assert.equal(computeSessionActivity({ startAt: NOW - 5_000, waitAt: NOW - 5_000 }, NOW), 'waiting');
+  });
+
+  it('조용함 판정보다 먼저 본다 — 오래 출력이 없어도 waiting이다', () => {
+    assert.equal(
+      computeSessionActivity(
+        { startAt: NOW - SILENCE_MS * 3, waitAt: NOW - SILENCE_MS * 2, lastOutputAt: NOW - SILENCE_MS * 2 },
+        NOW,
+      ),
+      'waiting',
+    );
+  });
+
+  it('지난 턴의 waitAt은 무시한다(waitAt < startAt)', () => {
+    assert.equal(computeSessionActivity({ startAt: NOW - 5_000, waitAt: NOW - 6_000 }, NOW), 'running');
+  });
+
+  it('턴이 돌지 않으면 waitAt이 있어도 waiting이 아니다', () => {
+    assert.equal(
+      computeSessionActivity({ startAt: NOW - 5_000, endAt: NOW - 1_000, waitAt: NOW - 2_000, viewedAt: NOW }, NOW),
+      'idle',
+    );
+    assert.equal(computeSessionActivity({ waitAt: NOW - 1_000 }, NOW), 'idle');
+  });
+});
+
 describe('세션 상태 판정 — 집계', () => {
+  it('waiting이 가장 높다: waiting > unknown > running > done > idle', () => {
+    assert.equal(aggregateActivity('unknown', ['waiting', 'running']), 'waiting');
+    assert.equal(aggregateActivity('waiting', ['unknown']), 'waiting');
+    assert.equal(aggregateActivity('idle', ['done', 'waiting']), 'waiting');
+  });
+
   it('우선순위는 unknown > running > done > idle', () => {
     assert.equal(aggregateActivity('idle', ['done', 'running', 'unknown']), 'unknown');
     assert.equal(aggregateActivity('running', ['done']), 'running');
@@ -126,6 +166,17 @@ describe('세션 상태 판정 — 디스크 리더', () => {
     assert.equal(typeof input.lastOutputAt, 'number');
   });
 
+  it('permission-wait.json의 at을 waitAt으로 읽는다', async () => {
+    await fs.writeFile(
+      join(ws, 'sessions', SID, PERMISSION_WAIT_FILENAME),
+      JSON.stringify({ agent: 'claude', event: 'PermissionRequest', at: 777 }),
+    );
+    const input = await readSessionActivityInputs(ws, SID);
+    assert.equal(input.waitAt, 777);
+    await clearPermissionWait(join(ws, 'sessions', SID));
+    assert.equal((await readSessionActivityInputs(ws, SID)).waitAt, undefined);
+  });
+
   it('세션 폴더가 없으면 값이 전부 비고, 그 결과가 idle이 된다', async () => {
     const input = await readSessionActivityInputs(ws, 'no-such-session');
     assert.equal(input.startAt, undefined);
@@ -165,6 +216,7 @@ describe('세션 상태 판정 — 디스크 리더', () => {
         signalReads++;
         return readTurnSignal(p);
       },
+      readPermissionWait,
     };
 
     await readSessionActivityInputs(ws, SID, io);

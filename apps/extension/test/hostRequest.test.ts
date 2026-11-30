@@ -13,6 +13,7 @@ import {
   startHostRequestHandler,
   timeoutForKind,
   HOST_AGENT_MODELS,
+  HOST_SESSION_REVEAL,
 } from '@agentbridge/core';
 
 // 호스트 핸드셰이크 통로 (0.5.0 3단계 W6, B-5).
@@ -138,5 +139,10 @@ describe('hostRequest — 왕복·시한·경합 (0.5.0 W6)', () => {
   it('timeoutForKind — agent-models는 LONG_KINDS에 들어가 30초 시한을 쓴다', () => {
     assert.equal(timeoutForKind(HOST_AGENT_MODELS), 30_000);
     assert.equal(timeoutForKind('ping'), 10_000);
+  });
+
+  it('session-reveal은 짧은 시한을 쓰는 종류다', () => {
+    assert.equal(HOST_SESSION_REVEAL, 'session-reveal');
+    assert.equal(timeoutForKind(HOST_SESSION_REVEAL), 10_000);
   });
 });

@@ -53,6 +53,9 @@ export const HOST_MEMORY_WRITE = 'memory-write';
 // 모델이 부르는 새 메인 세션 (0.9.0 spec/02). PTY를 만들고 탭을 여는 일이라 CLI가 혼자 못 한다.
 export const HOST_SESSION_NEW = 'session-new';
 
+// 열린 창 덱에서 다른 창의 세션을 눌렀을 때 그 세션 탭을 앞으로 가져온다 (0.10.0). 탭이 없으면 아무것도 하지 않는다.
+export const HOST_SESSION_REVEAL = 'session-reveal';
+
 // 종류별 시한. PTY를 만들거나 git을 부르거나 하니스 모델 목록을 조회하는 것은 다른 것보다 오래 걸린다.
 const LONG_KINDS = new Set<string>([
   HOST_AGENT_START,

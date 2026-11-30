@@ -130,6 +130,8 @@ function stateText(s: SubRow): string {
   switch (s.activity) {
     case 'running':
       return '도는 중';
+    case 'waiting':
+      return '승인 대기';
     case 'unknown':
       return '모름 — 출력이 멈춘 지 오래다. 끊겼을 수 있으니 열어 보거나 지침을 다시 보낸다';
     case 'done':
@@ -221,7 +223,8 @@ export async function agentRead(
   // `--last`로 잘랐더라도 빈 답 여부는 기록 전체의 마지막 턴으로 본다.
   const lastTurn = all[all.length - 1];
   const emptyReply = (lastTurn.assistantBody ?? '').trim() === '';
-  const activeOrUnknown = sub.activity === 'running' || sub.activity === 'unknown';
+  const activeOrUnknown =
+    sub.activity === 'running' || sub.activity === 'unknown' || sub.activity === 'waiting';
   if (emptyReply || activeOrUnknown) {
     lines.push(formatScreenSection(await renderScreen(sessionDir)));
   }
@@ -330,7 +333,7 @@ async function renderEmpty(wsDir: string, subs: SubRow[], waited: boolean): Prom
 function wakers(subs: SubRow[]): { done: SubRow[]; stuck: SubRow[] } {
   return {
     done: subs.filter((s) => s.unread),
-    stuck: subs.filter((s) => !s.unread && s.activity === 'unknown'),
+    stuck: subs.filter((s) => !s.unread && (s.activity === 'unknown' || s.activity === 'waiting')),
   };
 }
 

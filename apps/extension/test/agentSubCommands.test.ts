@@ -974,6 +974,37 @@ describe('agent read 지금 화면 (0.8.0 spec/08)', () => {
     assert.match(unknownOut, /### 지금 화면 \(120×30\)\n\n멈춘 화면$/);
   });
 
+  it('승인 대기 서브는 상태 문구를 승인 대기로 쓰고, 화면을 붙이고, 메인을 깨운다', async () => {
+    await writeSessions(ws, [
+      { sessionId: PARENT },
+      { sessionId: 'sub-wait', parentSessionId: PARENT, agentName: 'golden-gate' },
+    ]);
+    await writeTurnBodies('sub-wait', ['지난 턴 답']);
+    await fsp.writeFile(join(ws, 'sessions', 'sub-wait', 'replay.log'), '승인 창 화면', 'utf8');
+    const startAt = Date.now() - 1_000;
+    await fsp.writeFile(
+      join(ws, 'sessions', 'sub-wait', 'turn-start.json'),
+      JSON.stringify({ agent: 'claude', event: 'UserPromptSubmit', sessionId: 'sub-wait', at: startAt }),
+      'utf8',
+    );
+    await fsp.writeFile(
+      join(ws, 'sessions', 'sub-wait', 'permission-wait.json'),
+      JSON.stringify({ agent: 'claude', event: 'PermissionRequest', at: startAt + 500 }),
+      'utf8',
+    );
+
+    const out = await agentRead(ws, PARENT, 'golden-gate');
+    assert.match(out, /### 지금 화면 \(120×30\)\n\n승인 창 화면$/);
+
+    const listed = await agentList(ws, PARENT);
+    assert.match(listed, /승인 대기/);
+
+    // 출력이 막 나온 서브라도 승인 대기면 메인을 깨운다(unknown과 같이 다룬다).
+    const woke = await agentCheck(ws, PARENT);
+    assert.match(woke, /상태를 알 수 없는 서브 1개/);
+    assert.match(woke, /golden-gate/);
+  });
+
   it('답이 있고 끝났거나 쉬는 서브는 화면을 붙이지 않는다', async () => {
     await writeSessions(ws, [
       { sessionId: PARENT },

@@ -1040,3 +1040,67 @@ describe('helper inject — 가장 무거운 주입의 크기 (0.10.0 spec/02 §
     assert.ok(bytes < 9000, `주입이 너무 크다: ${bytes}`);
   });
 });
+
+// 승인 대기 서브는 조용한 서브와 같이 메인의 주입에 '멈춘 서브'로 실린다.
+describe('helper inject — 승인 대기 서브는 멈춘 서브로 센다 (0.10.0 열린 창 덱)', () => {
+  let tmp: string;
+  let bundlePath: string;
+  let wsDir: string;
+
+  before(async function () {
+    this.timeout(30000);
+    tmp = await fsp.mkdtemp(join(tmpdir(), 'ab-helper-wait-'));
+    const userData = join(tmp, 'userdata');
+    await fsp.mkdir(join(userData, 'bin'), { recursive: true });
+    bundlePath = join(userData, 'bin', 'agentbridge-memory.js');
+    execFileSync('node', [join(process.cwd(), '..', '..', 'scripts', 'bundle-helper.mjs'), bundlePath], {
+      encoding: 'utf8',
+    });
+    wsDir = join(userData, 'workspaces', 'ws-1');
+    await fsp.mkdir(join(wsDir, 'sessions', 'sub-1'), { recursive: true });
+    await fsp.writeFile(
+      join(wsDir, 'workspace.json'),
+      JSON.stringify({
+        workspaceId: 'ws-1',
+        sessions: [
+          { sessionId: 'sub-1', parentSessionId: 'main-1', agentName: 'golden-gate', closedAt: null },
+          { sessionId: 'main-1' },
+        ],
+      }),
+      'utf8',
+    );
+  });
+
+  after(async () => {
+    if (tmp) await fsp.rm(tmp, { recursive: true, force: true });
+  });
+
+  function mainCtx(): string {
+    const out = execFileSync(
+      'node',
+      [bundlePath, 'inject', '--agent', 'claude', '--event', 'UserPromptSubmit'],
+      {
+        input: JSON.stringify({ prompt: 'hello' }),
+        encoding: 'utf8',
+        env: { ...process.env, AGENTBRIDGE_WS_DIR: wsDir, AGENTBRIDGE_WS_SESSION: 'main-1' },
+      },
+    );
+    return JSON.parse(out).hookSpecificOutput.additionalContext as string;
+  }
+
+  it('출력이 막 나온 서브라도 승인 대기면 멈춘 서브로 알린다', async () => {
+    const at = Date.now() - 1_000;
+    const dir = join(wsDir, 'sessions', 'sub-1');
+    await fsp.writeFile(
+      join(dir, 'turn-start.json'),
+      JSON.stringify({ agent: 'claude', event: 'UserPromptSubmit', sessionId: 'sub-1', at }),
+    );
+    // 신호가 없으면 도는 중이고 조용하지도 않아 아무것도 알리지 않는다.
+    assert.doesNotMatch(mainCtx(), /went quiet/);
+    await fsp.writeFile(
+      join(dir, 'permission-wait.json'),
+      JSON.stringify({ agent: 'claude', event: 'PermissionRequest', at: at + 100 }),
+    );
+    assert.match(mainCtx(), /went quiet without finishing \(golden-gate\)/);
+  });
+});

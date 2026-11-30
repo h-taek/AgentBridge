@@ -1,4 +1,5 @@
 import * as vscode from 'vscode';
+import { basename } from 'path';
 import type { SpawnOptions } from './pty/types';
 import * as claudeAdapter from './core/cliAdapter/claudeAdapter';
 import * as codexAdapter from './core/cliAdapter/codexAdapter';
@@ -12,6 +13,9 @@ import {
   HOST_PING,
   HOST_MEMORY_WRITE,
   HOST_AGENT_MODELS,
+  HOST_SESSION_REVEAL,
+  writeWindowMarker,
+  removeWindowMarker,
   modelScoresPath,
   applyMemoryWrite,
   parseMemoryWriteRequest,
@@ -65,6 +69,9 @@ import { getSessions, type SessionMeta } from './core/sessionRegistry';
 interface ModelChoice extends vscode.QuickPickItem {
   model: CliKind;
 }
+
+// 이 창이 쓴 창 표시가 있는 워크스페이스 폴더. deactivate가 지운다.
+let windowMarkerDir: string | null = null;
 
 const MODEL_CHOICES: ModelChoice[] = [
   { label: 'Claude', description: 'Anthropic Claude Code', model: 'claude' },
@@ -217,6 +224,18 @@ export function activate(context: vscode.ExtensionContext) {
     }
   })();
   setWorkspaceReady(workspaceReady);
+
+  // 열린 창 덱이 이 창을 알아보는 표시 (0.10.0). 이어받기가 끝난 뒤, 폴더가 있는 창만 쓴다.
+  // 다시 불러온 창은 pid와 시각이 새로 찍혀 덱 맨 뒤로 간다.
+  if (folderUri) {
+    void workspaceReady
+      .then(async () => {
+        const wid = workspaceStore.getOrCreateWorkspaceId(folderUri.fsPath);
+        windowMarkerDir = getWorkspaceStore().getWorkspacePath(wid);
+        await writeWindowMarker(windowMarkerDir);
+      })
+      .catch((err) => output.warn(`창 표시 쓰기 실패: ${String(err)}`));
+  }
 
   // 7일 넘은 화면 기록 정리 (0.8.0 spec/09). 이어받기 뒤, 열린 폴더와 상관없이 한 번 돈다.
   // 기다리지 않고 결과는 출력 로그에만 남긴다.
@@ -371,6 +390,13 @@ export function activate(context: vscode.ExtensionContext) {
     storageRoot: getStorageRoot(),
     handlers: {
       [HOST_PING]: () => `호스트 응답 — extension pid ${process.pid}`,
+      // 덱에서 다른 창의 세션을 눌렀을 때 (0.10.0). 탭이 있으면 앞으로 가져오고, 없으면 아무것도 하지 않는다.
+      [HOST_SESSION_REVEAL]: (_req, sessionDir) => {
+        const panel = getActivePanel(basename(sessionDir));
+        if (!panel) return '탭 없음';
+        panel.reveal();
+        return 'ok';
+      },
       // 모델이 남기는 지식. 쓰는 주체가 화면을 쥔 쪽이라 쓰는 순간이 곧 갱신하는 순간이다.
       [HOST_MEMORY_WRITE]: async (req) => {
         const out = await applyMemoryWrite(getStorageRoot(), parseMemoryWriteRequest(req.payload));
@@ -772,6 +798,7 @@ function timeAgo(iso: string): string {
 }
 
 export async function deactivate(): Promise<void> {
+  if (windowMarkerDir) removeWindowMarker(windowMarkerDir);
   // 진행 중 turn flush를 await한 뒤 종료 — 모델 응답 직후 종료 시 마지막 턴 유실 방지 (V-07).
   // 내려가는 중임을 알린다 — 이때 닫히는 탭에는 닫기 확인을 띄우지 않는다 (0.5.0 W8).
   markShuttingDown();

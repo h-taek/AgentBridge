@@ -39,7 +39,7 @@ export interface SessionMeta {
   subEffort?: string;
 }
 
-function toLegacy(workspaceId: string, s: CoreSessionMeta): SessionMeta {
+export function toLegacy(workspaceId: string, s: CoreSessionMeta): SessionMeta {
   return {
     sessionId: s.sessionId,
     workspaceId,

@@ -9,9 +9,11 @@ import { setHookDisabled } from '../core/hookStatusStore';
 import { getSessions, renameSession, deleteSession, setModelSessionId, type SessionMeta } from '../core/sessionRegistry';
 import { captureSessionIdFromHook, watchHookErrors, resolveHookErrorFile, sendAfterTurnStart } from '@agentbridge/core';
 import * as workspaceStore from '../core/workspaceStore';
+import { isUserInput } from './terminalInput';
 import {
   computeSessionActivity,
   readSessionActivityInputs,
+  clearPermissionWait,
   acquireOwnership,
   updateOwnerSize,
   releaseOwnership,
@@ -377,6 +379,12 @@ export class ChatPanel {
         case 'input':
           // 기록은 transcript 파일에서 읽음(M2-5) — 입력은 PTY로만. CLI가 자기 transcript에 기록.
           this.ptyProcess?.write(msg.data);
+          // 사용자 입력이 들어오면 승인 대기가 풀린다. 터미널이 스스로 내는 응답은 입력이 아니다.
+          if (this.opts.workspaceId && this.opts.sessionId && isUserInput(msg.data)) {
+            void clearPermissionWait(
+              workspaceStore.getSessionDir(this.opts.workspaceId, this.opts.sessionId),
+            );
+          }
           break;
         case 'resize':
           this.cols = msg.cols;
@@ -495,7 +503,8 @@ export class ChatPanel {
     try {
       const wsDir = workspaceStore.getWorkspacePath(workspaceId);
       const inputs = await readSessionActivityInputs(wsDir, sessionId);
-      return computeSessionActivity(inputs, Date.now()) === 'running';
+      const activity = computeSessionActivity(inputs, Date.now());
+      return activity === 'running' || activity === 'waiting';
     } catch {
       return false; // 판정할 수 없으면 묻지 않는다. 못 묻는 것이 잘못 막는 것보다 낫다
     }

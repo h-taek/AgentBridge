@@ -24,7 +24,7 @@
 
 'use strict'
 
-// @agentbridge-helper-version 0.6.8
+// @agentbridge-helper-version 0.7.0
 // (단일 설치 버전 비교용 — 이 파일을 수정하면 반드시 버전을 올릴 것)
 
 const fs = require('fs')
@@ -142,7 +142,8 @@ const ALLOWED_EVENTS = new Set([
   'Stop',
   'StopFailure',
   'PreInvocation',
-  'PostInvocation'
+  'PostInvocation',
+  'PermissionRequest'
 ])
 
 function parseArgs(argv) {
@@ -234,7 +235,8 @@ async function buildSubagentBlocks(wsDir, sessionToken) {
     if (s.closedAt !== null) continue
     try {
       const inputs = await readSessionActivityInputs(wsDir, s.sessionId)
-      if (computeSessionActivity(inputs, Date.now()) === 'unknown') stuck.push(s.agentName)
+      const state = computeSessionActivity(inputs, Date.now())
+      if (state === 'unknown' || state === 'waiting') stuck.push(s.agentName)
     } catch {
       /* 판정할 수 없으면 세지 않는다 */
     }
@@ -647,6 +649,30 @@ async function main() {
   }
   const storageRoot = realpath(path.dirname(path.dirname(__filename)))
   const wsDir = process.env.AGENTBRIDGE_WS_DIR ? realpath(process.env.AGENTBRIDGE_WS_DIR) : ''
+  // 승인 대기 신호 — stdin 읽기와 세션 id 캡처보다 먼저 갈라낸다. 이 이벤트는 승인 결정도 맥락
+  // 주입도 아니므로 어느 출구에서든 표준 출력에 아무것도 쓰지 않고 0으로 끝난다(claude는 이
+  // 이벤트의 exit 2를 거절로 읽는다). 쓸 자리가 맞을 때만 쓰고, 아니면 아무것도 안 한다.
+  if (parsed.event === 'PermissionRequest') {
+    try {
+      const sessionDir = sessionDirOf(wsDir)
+      const rel = wsDir ? path.relative(storageRoot, wsDir) : '..'
+      if (sessionDir && rel && !rel.startsWith('..') && !path.isAbsolute(rel)) {
+        fs.mkdirSync(sessionDir, { recursive: true })
+        const out = path.join(sessionDir, 'permission-wait.json')
+        const tmp = out + '.' + process.pid + '.tmp'
+        fs.writeFileSync(
+          tmp,
+          JSON.stringify({ agent: parsed.agent, event: parsed.event, at: Date.now() })
+        )
+        fs.renameSync(tmp, out)
+      }
+    } catch (e) {
+      process.stderr.write(
+        'agentbridge-memory: permission wait write skipped — ' + String(e && e.message ? e.message : e) + '\n'
+      )
+    }
+    process.exit(0)
+  }
   if (!wsDir) {
     // 우리 앱 밖에서 켠 세션이다. 전역 설치라 훅은 돌지만 여기서 할 일은 없다.
     process.stdout.write(JSON.stringify(buildHookOutput(parsed.agent, parsed.event, '')))
@@ -883,6 +909,9 @@ main().catch((err) => {
   } catch {
     /* noop */
   }
-  process.stdout.write(JSON.stringify(buildHookOutput(fallbackAgent, fallbackEvent, '')))
+  // 승인 대기 이벤트는 어느 출구에서든 표준 출력이 비어 있어야 한다.
+  if (fallbackEvent !== 'PermissionRequest') {
+    process.stdout.write(JSON.stringify(buildHookOutput(fallbackAgent, fallbackEvent, '')))
+  }
   process.exit(0)
 })
