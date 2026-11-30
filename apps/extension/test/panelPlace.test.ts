@@ -4,10 +4,12 @@
 import { strict as assert } from 'assert';
 import {
   locate,
-  pickColumn,
+  pickTile,
+  gridColumns,
   planRestore,
   sameSpot,
-  type ColumnGroup,
+  PANE_MIN_COLS,
+  PANE_MIN_ROWS,
   type GroupSnapshot,
   type Place,
 } from '../src/views/panelPlace';
@@ -79,95 +81,77 @@ describe('panelPlace', () => {
   });
 });
 
-// 0.10.0 spec/04 §7 — 서브 탭은 서브만 모인 칸에, 없으면 메인 칸 옆 새 칸에 연다.
-//
-// 판정이 틀리면 서브가 메인 칸에 쌓이거나, 메인이 서브 칸에 들어가거나, 좁은 메인 옆에 80열도 안
-// 되는 칸이 생긴다.
-describe('pickColumn', () => {
-  const g = (column: number, mains: number, subs: number, allChat = true): ColumnGroup => ({
-    column,
-    allChat,
-    mains,
-    subs,
+// 0.10.0 spec/04 §7 — 메인·서브 공통 바둑판 규칙. 빈 칸 → 오른쪽 세로줄(최소 폭까지) → 줄 수가
+// 가장 적은 세로줄 중 맨 오른쪽 아래(최소 높이까지) → 맨 왼쪽 위에 겹치기.
+describe('pickTile', () => {
+  it('칸 최소 크기는 50열 × 30행이다', () => {
+    assert.equal(PANE_MIN_COLS, 50);
+    assert.equal(PANE_MIN_ROWS, 30);
   });
 
-  describe('서브', () => {
-    it('서브 칸이 있으면 메인 크기와 상관없이 그 칸에 합류한다', () => {
-      const groups = [g(1, 0, 0, false), g(2, 1, 0), g(3, 0, 2)];
-      assert.deepEqual(pickColumn(groups, true, { column: 2, cols: 200, rows: 60 }), { kind: 'join', column: 3 });
-    });
-
-    it('메인이 120열이면 메인 칸 오른쪽에 새 칸', () => {
-      const groups = [g(1, 1, 0)];
-      assert.deepEqual(pickColumn(groups, true, { column: 1, cols: 120, rows: 30 }), {
-        kind: 'split',
-        neighbor: 1,
-        direction: 'right',
-      });
-    });
-
-    it('119열이고 40행이면 메인 칸 아래에 새 칸', () => {
-      const groups = [g(1, 0, 0, false), g(2, 1, 0)];
-      assert.deepEqual(pickColumn(groups, true, { column: 2, cols: 119, rows: 40 }), {
-        kind: 'split',
-        neighbor: 2,
-        direction: 'down',
-      });
-    });
-
-    it('119열·39행이면 메인 칸에 탭으로', () => {
-      const groups = [g(1, 1, 0)];
-      assert.deepEqual(pickColumn(groups, true, { column: 1, cols: 119, rows: 39 }), { kind: 'join', column: 1 });
-    });
-
-    it('메인 크기를 아직 모르면 메인 칸에 탭으로', () => {
-      const groups = [g(1, 1, 0)];
-      assert.deepEqual(pickColumn(groups, true, { column: 1 }), { kind: 'join', column: 1 });
-    });
-
-    it('이웃 칸이 9번째면 포커스 명령이 없어 메인 칸에 탭으로', () => {
-      const groups = [1, 2, 3, 4, 5, 6, 7, 8].map((c) => g(c, 0, 0, false)).concat(g(9, 1, 0));
-      assert.deepEqual(pickColumn(groups, true, { column: 9, cols: 200, rows: 60 }), { kind: 'join', column: 9 });
-    });
-
-    it('메인과 서브가 섞인 칸은 서브 칸이 아니다', () => {
-      const groups = [g(1, 1, 1)];
-      assert.deepEqual(pickColumn(groups, true, { column: 1, cols: 200, rows: 30 }), {
-        kind: 'split',
-        neighbor: 1,
-        direction: 'right',
-      });
-    });
-
-    it('채팅이 아닌 탭이 섞인 칸은 서브 칸이 아니다', () => {
-      const groups = [g(1, 1, 0), g(2, 0, 1, false)];
-      assert.deepEqual(pickColumn(groups, true, { column: 1, cols: 200, rows: 30 }), {
-        kind: 'split',
-        neighbor: 1,
-        direction: 'right',
-      });
-    });
-
-    it('메인 탭이 없으면 메인 규칙 — 채팅만 있는 칸에 합류', () => {
-      const groups = [g(1, 0, 0, false), g(2, 1, 0)];
-      assert.deepEqual(pickColumn(groups, true, undefined), { kind: 'join', column: 2 });
-    });
-
-    it('메인 탭도 채팅 칸도 없으면 빈 칸', () => {
-      const groups = [g(1, 0, 0, false)];
-      assert.deepEqual(pickColumn(groups, true, undefined), { kind: 'new' });
+  it('1. 빈 칸이 있으면 그 칸에 연다 — 탭이 하나도 없을 때도', () => {
+    assert.deepEqual(pickTile({ columns: [[1]], empty: [1] }), { kind: 'join', column: 1, empty: true });
+    assert.deepEqual(pickTile({ columns: [[1], [2, 3]], empty: [3, 2] }, { column: 1, cols: 200, rows: 60 }), {
+      kind: 'join', column: 2, empty: true,
     });
   });
 
-  describe('메인', () => {
-    it('서브 칸을 건너뛰고 채팅만 있는 칸에 합류한다', () => {
-      const groups = [g(1, 0, 2), g(2, 1, 1)];
-      assert.deepEqual(pickColumn(groups, false), { kind: 'join', column: 2 });
-    });
+  it('2. 크기를 모르면(AgentBridge 탭 없음) 맨 오른쪽 세로줄 오른쪽에 붙인다', () => {
+    assert.deepEqual(pickTile({ columns: [[1]], empty: [] }), { kind: 'split', neighbor: 1, direction: 'right' });
+    assert.deepEqual(pickTile({ columns: [[1], [2, 3]], empty: [] }), { kind: 'split', neighbor: 2, direction: 'right' });
+  });
 
-    it('서브 칸뿐이면 빈 칸', () => {
-      const groups = [g(1, 0, 0, false), g(2, 0, 2)];
-      assert.deepEqual(pickColumn(groups, false), { kind: 'new' });
+  it('3. 붙인 뒤에도 칸 폭이 50열 이상이면 오른쪽에 붙인다', () => {
+    // 두 세로줄이 각 80열 → 전체 160 → 세 줄이면 53열
+    assert.deepEqual(pickTile({ columns: [[1], [2]], empty: [] }, { column: 2, cols: 80, rows: 70 }), {
+      kind: 'split', neighbor: 2, direction: 'right',
     });
+  });
+
+  it('4. 폭이 모자라면 줄 수가 가장 적은 세로줄 중 맨 오른쪽의 아래에 붙인다', () => {
+    // 세 세로줄 각 50열 → 전체 150 → 네 줄이면 37열. 높이 70행 → 두 줄이면 35행
+    const m = { column: 1, cols: 50, rows: 70 };
+    assert.deepEqual(pickTile({ columns: [[1], [2], [3]], empty: [] }, m), { kind: 'split', neighbor: 3, direction: 'down' });
+    // 오른쪽 세로줄이 이미 두 줄 → 그다음은 가운데 세로줄 아래(오른쪽에서 왼쪽으로)
+    assert.deepEqual(pickTile({ columns: [[1], [2], [3, 4]], empty: [] }, m), { kind: 'split', neighbor: 2, direction: 'down' });
+    assert.deepEqual(pickTile({ columns: [[1], [2, 3], [4, 5]], empty: [] }, m), { kind: 'split', neighbor: 1, direction: 'down' });
+  });
+
+  it('높이 판정은 잰 칸이 든 세로줄의 줄 수로 전체 높이를 어림한다', () => {
+    // 잰 칸(4)이 두 줄짜리 세로줄에 있고 35행 → 전체 70행
+    assert.deepEqual(
+      pickTile({ columns: [[1], [2], [3, 4]], empty: [] }, { column: 4, cols: 50, rows: 35 }),
+      { kind: 'split', neighbor: 2, direction: 'down' },
+    );
+  });
+
+  it('5. 놓을 자리가 없으면 맨 왼쪽 위 칸에 겹친다', () => {
+    // 모든 세로줄이 두 줄, 높이 70행 → 세 줄이면 23행
+    const full = { columns: [[1, 2], [3, 4], [5, 6]], empty: [] };
+    assert.deepEqual(pickTile(full, { column: 1, cols: 50, rows: 35 }), { kind: 'join', column: 1, empty: false });
+  });
+
+  it('칸이 8개면 더 나누지 않고 맨 왼쪽 위에 겹친다', () => {
+    const eight = { columns: [[1, 2], [3, 4], [5, 6], [7, 8]], empty: [] };
+    assert.deepEqual(pickTile(eight, { column: 1, cols: 200, rows: 200 }), { kind: 'join', column: 1, empty: false });
+  });
+
+  it('잰 칸을 바둑판에서 못 찾으면 크기를 모르는 것으로 본다', () => {
+    assert.deepEqual(pickTile({ columns: [[1]], empty: [] }, { column: 5, cols: 10, rows: 10 }), {
+      kind: 'split', neighbor: 1, direction: 'right',
+    });
+  });
+});
+
+describe('gridColumns', () => {
+  it('가로 배치면 자식 하나가 세로줄 하나, 칸 번호는 깊이 우선 순서다', () => {
+    const layout = { orientation: 0, groups: [{}, { groups: [{}, {}] }, {}] };
+    assert.deepEqual(gridColumns(layout), [[1], [2, 3], [4]]);
+  });
+  it('세로 배치면 전체가 세로줄 하나다', () => {
+    assert.deepEqual(gridColumns({ orientation: 1, groups: [{}, {}] }), [[1, 2]]);
+  });
+  it('레이아웃이 없으면 칸 하나다', () => {
+    assert.deepEqual(gridColumns(undefined), [[1]]);
   });
 });

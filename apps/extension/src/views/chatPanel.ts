@@ -29,12 +29,13 @@ import { createGroupLocker, type GroupLocker } from './groupLock';
 import { decideClose } from './closeConfirm';
 import {
   locate,
-  pickColumn,
+  pickTile,
+  gridColumns,
   planRestore,
   sameSpot,
-  type ColumnGroup,
   type GroupSnapshot,
-  type MainSpot,
+  type Grid,
+  type PaneMeasure,
   type Place,
 } from './panelPlace';
 
@@ -61,10 +62,6 @@ const FOCUS_GROUP = [
   'workbench.action.focusSeventhEditorGroup',
   'workbench.action.focusEighthEditorGroup',
 ];
-
-function isChatTab(t: vscode.Tab): boolean {
-  return t.input instanceof vscode.TabInputWebview && t.input.viewType.includes('agentbridge.chat');
-}
 
 function tabTitle(title: string): string {
   return title.length > MAX_TAB_TITLE_LENGTH ? title.substring(0, MAX_TAB_TITLE_LENGTH) + '…' : title;
@@ -133,25 +130,43 @@ export class ChatPanel {
   // 칸을 골라 웹뷰 탭을 연다 (0.10.0 spec/04 §7). 새 탭을 만드는 자리(생성·재부착)가 같은 규칙을
   // 써야 재부착된 탭이 엉뚱한 자리에 열리지 않는다 (0.5.0 W8).
   //
-  // 칸 고르기는 공식 claude-code 익스텐션과 같은 방식 — "맨 오른쪽" 기하학이 아니라 탭이 전부
-  // AgentBridge 챗인 그룹을 찾는다. 서브는 서브만 모인 그룹을 찾고, 없으면 메인 칸 옆에 새 칸을
-  // 끼운다. 칸을 끼우는 명령은 활성 그룹 기준이라 메인 칸에 잠깐 포커스를 줬다가 되돌린다.
+  // 메인·서브를 가리지 않는 바둑판 규칙(pickTile)이다. 여러 탭이 한꺼번에 열려도 하나씩 차례로 자리를
+  // 잡는다 — 앞 탭이 칸을 만들고 크기를 알린 뒤에 다음 탭이 화면을 본다. 칸을 끼우는 명령은 활성 칸
+  // 기준이라 이웃 칸에 잠깐 포커스를 줬다가 되돌린다.
   //
-  // startedInNewColumn은 안 쓰는 칸 번호로 새 칸을 잡았을 때만 참이다 — 그때는 패널이 처음 활성이
-  // 될 때 잠근다. 메인 옆에 끼운 칸은 여기서 바로 잠근다(끼운 직후 그 칸이 활성이다).
-  private static async openWebview(
+  // startedInNewColumn은 빈 칸을 채웠을 때만 참이다 — 그때는 패널이 처음 활성이 될 때 잠근다. 끼운
+  // 칸은 여기서 바로 잠근다(끼운 직후 그 칸이 활성이다). 겹쳐 여는 칸은 잠그지 않는다.
+  private static placeQueue: Promise<unknown> = Promise.resolve();
+
+  private static openWebview(
     extensionUri: vscode.Uri,
     opts: SpawnOptions,
     preserveFocus: boolean,
   ): Promise<{ panel: vscode.WebviewPanel; startedInNewColumn: boolean }> {
-    const sub = !!opts.parentSessionId;
-    const main = sub ? activePanels.get(opts.parentSessionId!)?.spot() : undefined;
-    let pick = pickColumn(ChatPanel.columnGroups(), sub, main);
-    // 칸을 끼우는 명령은 활성 칸 기준이라 메인 칸이 활성이 아니면 포커스를 줘야 한다. 그 포커스와
+    const run = ChatPanel.placeQueue.then(() => ChatPanel.placeWebview(extensionUri, opts, preserveFocus));
+    // 다음 탭은 이 탭이 크기를 알릴 때까지(최대 1.5초) 기다린다. 실패해도 줄은 이어진다.
+    ChatPanel.placeQueue = run.then((r) => ChatPanel.waitMeasured(r.panel)).catch(() => undefined);
+    return run;
+  }
+
+  private static async waitMeasured(panel: vscode.WebviewPanel): Promise<void> {
+    const until = Date.now() + 1500;
+    while (Date.now() < until) {
+      const chat = [...ChatPanel.tracked].find((c) => c.panel === panel);
+      if (chat?.cols !== undefined) return;
+      await new Promise((r) => setTimeout(r, 50));
+    }
+  }
+
+  private static async placeWebview(
+    extensionUri: vscode.Uri,
+    opts: SpawnOptions,
+    preserveFocus: boolean,
+  ): Promise<{ panel: vscode.WebviewPanel; startedInNewColumn: boolean }> {
+    let pick = pickTile(await ChatPanel.currentGrid(), ChatPanel.measure());
+    // 칸을 끼우는 명령은 활성 칸 기준이라 이웃 칸이 활성이 아니면 포커스를 줘야 한다. 그 포커스와
     // 새 칸 명령이 가져간 포커스를 끝에 되돌린다. 키보드를 쥔 채팅 탭이 있었으면 칸이 아니라 그 탭에
-    // 돌려준다 — 칸 포커스 명령은 칸만 활성으로 만들고 웹뷰 안까지 포커스를 넣지 않는다. 키보드가
-    // 채팅 밖(하단 터미널·사이드바)에 있었고 메인 칸이 이미 활성이면 포커스 명령을 보내지 않는다.
-    // 새 칸 명령은 편집 영역에 포커스가 없으면 포커스를 가져가지 않아 키보드가 그 자리에 남는다.
+    // 돌려준다 — 칸 포커스 명령은 칸만 활성으로 만들고 웹뷰 안까지 포커스를 넣지 않는다.
     const focused = preserveFocus ? ChatPanel.focusedChat() : undefined;
     let refocus: number | undefined;
     if (pick.kind === 'split') {
@@ -164,16 +179,17 @@ export class ChatPanel {
         );
         // 끼운 칸은 만든 직후 활성이다. 탭을 열기 전에 잠가야 그 사이 활성 칸이 바뀌어도 이 칸에 걸린다.
         await vscode.commands.executeCommand('workbench.action.lockEditorGroup');
+        // 칸 크기를 고르게 맞춘다. 다음 판정이 '전체 = 한 칸 × 칸 수'로 어림한다.
+        await vscode.commands.executeCommand('workbench.action.evenEditorWidths');
         // 새 칸이 이웃 + 1번에 끼므로 그 뒤 칸은 번호가 하나씩 밀린다.
         if (preserveFocus && moved) refocus = prev > pick.neighbor ? prev + 1 : prev;
       } catch (err) {
-        output.warn(`서브 칸 만들기 실패, 메인 칸에 연다: ${String(err)}`);
-        pick = { kind: 'join', column: pick.neighbor };
+        output.warn(`칸 만들기 실패, 이웃 칸에 연다: ${String(err)}`);
+        pick = { kind: 'join', column: pick.neighbor, empty: false };
         if (preserveFocus && moved) refocus = prev;
       }
     }
-    const column =
-      pick.kind === 'join' ? pick.column : pick.kind === 'split' ? pick.neighbor + 1 : ChatPanel.findUnusedColumn();
+    const column = pick.kind === 'join' ? pick.column : pick.neighbor + 1;
     const panel = vscode.window.createWebviewPanel(
       'agentbridge.chat',
       tabTitle(opts.terminalName),
@@ -193,52 +209,41 @@ export class ChatPanel {
         output.warn(`포커스 되돌리기 실패: ${String(err)}`);
       }
     }
-    return { panel, startedInNewColumn: pick.kind === 'new' };
+    return { panel, startedInNewColumn: pick.kind === 'join' && pick.empty };
   }
 
-  // 그룹마다 열린 메인·서브 채팅 수. 탭에는 세션이 안 실려 있어 우리 패널이 아는 칸 번호로 센다.
-  private static columnGroups(): ColumnGroup[] {
-    const counts = new Map<number, { mains: number; subs: number }>();
-    for (const chat of ChatPanel.tracked) {
-      if (!chat.panelOpen || chat.disposed) continue;
-      const column = chat.panel.viewColumn;
-      if (column === undefined) continue;
-      const c = counts.get(column) ?? { mains: 0, subs: 0 };
-      if (chat.opts.parentSessionId) c.subs++;
-      else c.mains++;
-      counts.set(column, c);
+  // 지금 편집 영역의 바둑판. 레이아웃의 칸 수가 탭 그룹 수와 어긋나면 그룹마다 세로줄 하나로 본다.
+  private static async currentGrid(): Promise<Grid> {
+    const all = vscode.window.tabGroups.all;
+    const empty = all.filter((g) => g.tabs.length === 0 && g.viewColumn !== undefined).map((g) => g.viewColumn);
+    let columns: number[][];
+    try {
+      const layout = await vscode.commands.executeCommand<{ orientation?: number; groups?: unknown[] }>(
+        'vscode.getEditorLayout',
+      );
+      columns = gridColumns(layout as Parameters<typeof gridColumns>[0]);
+    } catch {
+      columns = [];
     }
-    return vscode.window.tabGroups.all.map((g) => ({
-      column: g.viewColumn,
-      allChat: g.tabs.length > 0 && g.tabs.every(isChatTab),
-      mains: counts.get(g.viewColumn)?.mains ?? 0,
-      subs: counts.get(g.viewColumn)?.subs ?? 0,
-    }));
+    if (columns.reduce((n, c) => n + c.length, 0) !== all.length) {
+      columns = all.filter((g) => g.viewColumn !== undefined).map((g) => [g.viewColumn]);
+    }
+    return { columns, empty };
+  }
+
+  // 편집 영역 크기를 어림할 탭 하나. 크기를 알린, 열려 있는 AgentBridge 탭이면 아무것이나 된다.
+  private static measure(): PaneMeasure | undefined {
+    for (const c of ChatPanel.tracked) {
+      if (!c.panelOpen || c.disposed || c.cols === undefined || c.rows === undefined) continue;
+      const column = c.panel.viewColumn;
+      if (column !== undefined) return { column, cols: c.cols, rows: c.rows };
+    }
+    return undefined;
   }
 
   // 지금 키보드를 쥔 채팅 탭. 웹뷰가 알린 focus·blur로 안다 — 확장 API로는 포커스 위치를 못 읽는다.
   private static focusedChat(): ChatPanel | undefined {
     return [...ChatPanel.tracked].find((c) => c.webviewFocused && c.panelOpen && !c.disposed);
-  }
-
-  // 서브가 칸 자리를 정할 때 보는 메인의 자리와 크기. 탭이 닫혀 있으면 없다.
-  private spot(): MainSpot | undefined {
-    if (!this.panelOpen || this.disposed) return undefined;
-    const column = this.panel.viewColumn;
-    if (column === undefined) return undefined;
-    return { column, cols: this.cols, rows: this.rows };
-  }
-
-  // 안 쓰는 에디터 컬럼(One..Nine 중 첫 빈 칸, 없으면 Beside). 공식 claude-code 익스텐션과 동일.
-  private static findUnusedColumn(): vscode.ViewColumn {
-    const used = new Set<number>();
-    vscode.window.tabGroups.all.forEach((g) => {
-      if (g.viewColumn !== undefined) used.add(g.viewColumn);
-    });
-    for (let c = vscode.ViewColumn.One; c <= vscode.ViewColumn.Nine; c++) {
-      if (!used.has(c)) return c;
-    }
-    return vscode.ViewColumn.Beside;
   }
 
   static revive(
