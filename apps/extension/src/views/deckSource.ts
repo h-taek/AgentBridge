@@ -8,13 +8,15 @@ import { promises as fsp } from 'fs';
 import { join } from 'path';
 import {
   listLiveWindowMarkers,
+  windowProcessStartTime,
+  ownerFitsProcess,
   readOwner,
   readSessionActivityInputs,
   computeSessionActivity,
   type SessionActivity,
 } from '@agentbridge/core';
 import { getWorkspaceStore } from '../core/coreInstances';
-import { toLegacy, type SessionMeta } from '../core/sessionRegistry';
+import { toLegacy, filterAndSortSessions, type SessionMeta } from '../core/sessionRegistry';
 import { buildDeck, type DeckWindowInput, type DeckWindowView } from './deckModel';
 
 export interface ReadDeckOptions {
@@ -56,24 +58,23 @@ export async function readDeck(opts: ReadDeckOptions = {}): Promise<DeckWindowVi
     } catch {
       continue;
     }
-    // 왼쪽 목록(getSessions)과 같은 거름·정렬이다: 정리된 서브 제외, 열린 것 먼저, 최근 대화 순.
-    const sessions: SessionMeta[] = meta.sessions
-      .filter((s) => !s.cleanedAt)
-      .slice()
-      .sort((a, b) => {
-        const aActive = a.closedAt === null;
-        const bActive = b.closedAt === null;
-        if (aActive !== bActive) return aActive ? -1 : 1;
-        return (b.lastChattedAt ?? b.createdAt).localeCompare(a.lastChattedAt ?? a.createdAt);
-      })
-      .map((s) => toLegacy(wid, s));
+    // 왼쪽 목록(getSessions)과 같은 거름·정렬이다.
+    const sessions: SessionMeta[] = filterAndSortSessions(meta.sessions).map((s) => toLegacy(wid, s));
+
+    // 표시 pid별 프로세스 시작 시각(캐시). 소유 기록이 그 프로세스의 것인지 가르는 데 쓴다.
+    const startedAtOf = new Map<number, number | null>();
+    for (const m of markers) startedAtOf.set(m.pid, await windowProcessStartTime(m));
 
     await Promise.all(
       sessions
         .filter((s) => s.active)
         .map(async (s) => {
           const owner = await readOwner(store.getSessionDir(wid, s.sessionId));
-          if (owner) owners.set(key(wid, s.sessionId), owner.pid);
+          // 소유 pid가 표시의 pid와 같아도, 소유가 그 프로세스가 뜨기 전에 잡힌 것이면 같은 pid를
+          // 쓰던 앞선 프로세스의 기록이다. 그런 카드는 만들지 않는다.
+          if (owner && ownerFitsProcess(owner.acquiredAt, startedAtOf.get(owner.pid) ?? null)) {
+            owners.set(key(wid, s.sessionId), owner.pid);
+          }
           const inputs = await readSessionActivityInputs(wsDir, s.sessionId);
           const viewedAt = s.lastOpenedAt ? new Date(s.lastOpenedAt).getTime() : undefined;
           activities.set(key(wid, s.sessionId), computeSessionActivity({ ...inputs, viewedAt }, now));

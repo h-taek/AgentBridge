@@ -9,6 +9,7 @@ import { tmpdir } from 'os';
 import { join } from 'path';
 import { execFileSync, spawnSync } from 'child_process';
 import {
+  HOST_AGENT_SEND,
   listSubs,
   agentList,
   agentRead,
@@ -22,7 +23,7 @@ import {
   type SpawnExtras,
   type SpawnOptions,
 } from '@agentbridge/core';
-import { initSubagents, createStartHandler } from '../src/core/subagents';
+import { initSubagents, createStartHandler, subagentHostHandlers } from '../src/core/subagents';
 import { getWorkspaceStore } from '../src/core/coreInstances';
 import * as workspaceStore from '../src/core/workspaceStore';
 import { initCoreForTest } from './helpers';
@@ -999,9 +1000,10 @@ describe('agent read 지금 화면 (0.8.0 spec/08)', () => {
     const listed = await agentList(ws, PARENT);
     assert.match(listed, /승인 대기/);
 
-    // 출력이 막 나온 서브라도 승인 대기면 메인을 깨운다(unknown과 같이 다룬다).
+    // 출력이 막 나온 서브라도 승인 대기면 메인을 깨운다. 멈춘 서브와는 다른 묶음이다.
     const woke = await agentCheck(ws, PARENT);
-    assert.match(woke, /상태를 알 수 없는 서브 1개/);
+    assert.match(woke, /사용자 승인을 기다리는 서브 1개/);
+    assert.doesNotMatch(woke, /상태를 알 수 없는 서브/);
     assert.match(woke, /golden-gate/);
   });
 
@@ -1089,5 +1091,212 @@ describe('agent read 지금 화면 (0.8.0 spec/08)', () => {
 
     const emptyOut = await agentRead(ws, PARENT, 'hangang', { screen: true });
     assert.equal(emptyOut, '화면 기록이 없다');
+  });
+});
+
+describe('agent check — 승인 대기 서브는 따로 알리고 --wait는 한 번만 깨운다 (0.10.0)', () => {
+  let ws: string;
+
+  beforeEach(async () => {
+    ws = await makeWorkspace();
+    await writeSessions(ws, [
+      { sessionId: PARENT },
+      { sessionId: 'sub-wait', parentSessionId: PARENT, agentName: 'golden-gate' },
+    ]);
+  });
+  afterEach(async () => {
+    await fsp.rm(ws, { recursive: true, force: true });
+  });
+
+  async function putTurnStart(sid: string, at: number): Promise<void> {
+    await fsp.writeFile(
+      join(ws, 'sessions', sid, 'turn-start.json'),
+      JSON.stringify({ agent: 'claude', event: 'UserPromptSubmit', sessionId: sid, at }),
+      'utf8',
+    );
+  }
+  async function putWait(sid: string, at: number): Promise<void> {
+    await fsp.writeFile(
+      join(ws, 'sessions', sid, 'permission-wait.json'),
+      JSON.stringify({ agent: 'claude', event: 'PermissionRequest', at }),
+      'utf8',
+    );
+  }
+  // 가짜 시계 — 기다림이 실제로 흐르지 않게 한다.
+  function clockOpts(forSec = 5): { wait: true; forSec: number; now: () => number; sleep: (ms: number) => Promise<void> } {
+    let t = 0;
+    return { wait: true, forSec, now: () => t, sleep: async (ms) => void (t += ms) };
+  }
+
+  it('승인 대기는 agent send를 쓰지 말라는 문구와 함께 별도 묶음으로 나온다', async () => {
+    const start = Date.now() - 1_000;
+    await putTurnStart('sub-wait', start);
+    await putWait('sub-wait', start + 500);
+    const out = await agentCheck(ws, PARENT);
+    assert.match(out, /## 사용자 승인을 기다리는 서브 1개/);
+    assert.match(out, /golden-gate/);
+    assert.match(out, /`agent send`를 쓰지 않는다/);
+    assert.match(out, /사용자에게 어느 서브가 승인을 기다리는지 알린다/);
+    assert.doesNotMatch(out, /상태를 알 수 없는 서브/);
+    assert.doesNotMatch(out, /이어서 시킬 것이 있으면 `agent send`/);
+  });
+
+  it('멈춘 서브와 승인 대기 서브가 같이 있으면 두 묶음으로 갈린다', async () => {
+    await writeSessions(ws, [
+      { sessionId: PARENT },
+      { sessionId: 'sub-wait', parentSessionId: PARENT, agentName: 'golden-gate' },
+      { sessionId: 'sub-quiet', parentSessionId: PARENT, agentName: 'hangang' },
+    ]);
+    const start = Date.now() - 1_000;
+    await putTurnStart('sub-wait', start);
+    await putWait('sub-wait', start + 500);
+    await putTurnStart('sub-quiet', Date.now() - 3_600_000); // 출력 없이 한참 전 시작 → 조용함(unknown)
+    const out = await agentCheck(ws, PARENT);
+    assert.match(out, /## 사용자 승인을 기다리는 서브 1개\n\n {2}golden-gate/);
+    assert.match(out, /## 상태를 알 수 없는 서브 1개\n\n {2}hangang/);
+    // 이어서 시키라는 안내는 멈춘 서브 묶음에만 붙는다.
+    const [waitPart, stuckPart] = out.split('## 상태를 알 수 없는 서브');
+    assert.doesNotMatch(waitPart, /이어서 시킬 것이 있으면 `agent send`/);
+    assert.match(stuckPart, /이어서 시킬 것이 있으면 `agent send`/);
+  });
+
+  it('--wait는 같은 승인 대기로 두 번 깨우지 않는다', async () => {
+    const start = Date.now() - 1_000;
+    await putTurnStart('sub-wait', start);
+    await putWait('sub-wait', start + 500);
+
+    const first = await agentCheck(ws, PARENT, clockOpts());
+    assert.match(first, /사용자 승인을 기다리는 서브 1개/);
+
+    const second = await agentCheck(ws, PARENT, clockOpts());
+    assert.match(second, /기다리는 동안 끝난 서브가 없다/);
+    assert.doesNotMatch(second, /사용자 승인을 기다리는 서브/);
+    assert.match(second, /golden-gate {2}.*승인 대기/); // 빈손 출력에는 상태로 남는다
+  });
+
+  it('새 승인 대기(waitAt이 더 늦음)는 다시 깨운다', async () => {
+    const start = Date.now() - 5_000;
+    await putTurnStart('sub-wait', start);
+    await putWait('sub-wait', start + 500);
+    await agentCheck(ws, PARENT, clockOpts());
+    assert.match(await agentCheck(ws, PARENT, clockOpts()), /기다리는 동안 끝난 서브가 없다/);
+
+    await putWait('sub-wait', start + 3_000); // 승인 뒤 다시 묻는 새 대기
+    assert.match(await agentCheck(ws, PARENT, clockOpts()), /사용자 승인을 기다리는 서브 1개/);
+  });
+
+  it('기다리는 도중 생긴 승인 대기는 깨우고 그 뒤로는 조용하다', async () => {
+    const start = Date.now() - 1_000;
+    await putTurnStart('sub-wait', start);
+    let t = 0;
+    let slept = 0;
+    const opts = {
+      wait: true as const,
+      forSec: 10,
+      now: () => t,
+      sleep: async (ms: number) => {
+        t += ms;
+        slept += 1;
+        if (slept === 3) await putWait('sub-wait', Date.now());
+      },
+    };
+    const out = await agentCheck(ws, PARENT, opts);
+    assert.match(out, /사용자 승인을 기다리는 서브 1개/);
+    assert.equal(slept, 3);
+    assert.match(await agentCheck(ws, PARENT, clockOpts()), /기다리는 동안 끝난 서브가 없다/);
+  });
+
+  it('기다리지 않는 check는 같은 승인 대기를 매번 보여 준다', async () => {
+    const start = Date.now() - 1_000;
+    await putTurnStart('sub-wait', start);
+    await putWait('sub-wait', start + 500);
+    assert.match(await agentCheck(ws, PARENT), /사용자 승인을 기다리는 서브 1개/);
+    assert.match(await agentCheck(ws, PARENT), /사용자 승인을 기다리는 서브 1개/);
+  });
+
+  it('기다리지 않는 check가 이미 알린 대기로는 이어지는 --wait가 깨지 않는다', async () => {
+    const start = Date.now() - 1_000;
+    await putTurnStart('sub-wait', start);
+    await putWait('sub-wait', start + 500);
+    await agentCheck(ws, PARENT);
+    assert.match(await agentCheck(ws, PARENT, clockOpts()), /기다리는 동안 끝난 서브가 없다/);
+  });
+
+  it('승인 대기가 끝나 돌아와도 다음 새 대기는 깨운다(알림 기록이 이전 값에 머문다)', async () => {
+    const start = Date.now() - 5_000;
+    await putTurnStart('sub-wait', start);
+    await putWait('sub-wait', start + 500);
+    await agentCheck(ws, PARENT, clockOpts());
+    await fsp.rm(join(ws, 'sessions', 'sub-wait', 'permission-wait.json'));
+    assert.doesNotMatch(await agentCheck(ws, PARENT), /사용자 승인을 기다리는 서브/);
+    await putWait('sub-wait', Date.now());
+    assert.match(await agentCheck(ws, PARENT, clockOpts()), /사용자 승인을 기다리는 서브 1개/);
+  });
+});
+
+describe('agent send — 승인 대기 서브에는 보내지 않는다 (0.10.0)', () => {
+  let storagePath: string;
+  let home: string;
+  let repoDir: string;
+  let wid: string;
+  let parentSessionDir: string;
+  const parentSid = '11111111-1111-4111-8111-111111111111';
+  const subSid = '22222222-2222-4222-8222-222222222222';
+  const send = subagentHostHandlers[HOST_AGENT_SEND];
+  const req = { id: 'r1', kind: HOST_AGENT_SEND, at: 0, payload: { name: 'golden-gate', prompt: '이어서 해' } };
+
+  beforeEach(async () => {
+    storagePath = await fsp.mkdtemp(join(tmpdir(), 'ab-subsend-'));
+    home = await fsp.mkdtemp(join(tmpdir(), 'ab-subsend-home-'));
+    repoDir = await fsp.mkdtemp(join(tmpdir(), 'ab-subsend-repo-'));
+    initCoreForTest(storagePath, home);
+    wid = workspaceStore.getOrCreateWorkspaceId(repoDir);
+    await getWorkspaceStore().addSession(wid, 'claude', 'cli', parentSid);
+    await getWorkspaceStore().addSession(wid, 'claude', 'cli', subSid, {
+      parentSessionId: parentSid,
+      agentName: 'golden-gate',
+    });
+    parentSessionDir = workspaceStore.getSessionDir(wid, parentSid);
+  });
+  afterEach(async () => {
+    for (const d of [storagePath, home, repoDir]) await fsp.rm(d, { recursive: true, force: true });
+  });
+
+  async function putWaiting(): Promise<void> {
+    const dir = workspaceStore.getSessionDir(wid, subSid);
+    await fsp.mkdir(dir, { recursive: true });
+    const start = Date.now() - 1_000;
+    await fsp.writeFile(
+      join(dir, 'turn-start.json'),
+      JSON.stringify({ agent: 'claude', event: 'UserPromptSubmit', sessionId: subSid, at: start }),
+    );
+    await fsp.writeFile(
+      join(dir, 'permission-wait.json'),
+      JSON.stringify({ agent: 'claude', event: 'PermissionRequest', at: start + 500 }),
+    );
+  }
+
+  it('승인 대기 중인 서브에는 보내기를 거절하고 이유를 말한다', async () => {
+    await putWaiting();
+    await assert.rejects(
+      () => send(req, parentSessionDir),
+      /golden-gate은 자기 탭에서 사용자의 도구 실행 승인을 기다리는 중이라 지침을 보내지 않는다/,
+    );
+  });
+
+  it('대조 — 승인 대기가 아니면 거절 사유가 다르다(여기서는 도는 패널이 없다는 안내)', async () => {
+    await assert.rejects(
+      () => send(req, parentSessionDir),
+      (e: Error) => /지금 도는 세션이 아니다/.test(e.message) && !/승인/.test(e.message),
+    );
+  });
+
+  it('닫힌 서브는 남은 대기 파일이 있어도 승인 대기로 거절하지 않는다', async () => {
+    await putWaiting();
+    await getWorkspaceStore().updateSessionMeta(wid, subSid, { closedAt: new Date().toISOString() });
+    await assert.rejects(
+      () => send(req, parentSessionDir),
+      (e: Error) => /지금 도는 세션이 아니다/.test(e.message),
+    );
   });
 });

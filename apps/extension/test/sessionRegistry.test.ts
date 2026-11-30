@@ -11,6 +11,7 @@ import {
   renameSession,
   markSessionClosed,
   pickNamingCli,
+  filterAndSortSessions,
 } from '../src/core/sessionRegistry';
 import { initCoreForTest } from './helpers';
 
@@ -161,5 +162,31 @@ describe('자동 명명이 도는 하니스 (0.5.0 W7)', () => {
 
   it('후보가 없으면 명명 대상 세션의 하니스로 떨어진다', () => {
     assert.equal(pickNamingCli([], 'agy'), 'agy');
+  });
+});
+
+describe('filterAndSortSessions — 왼쪽 목록과 덱이 같이 쓰는 거름·정렬', () => {
+  const base = { createdAt: '2026-01-01T00:00:00.000Z' };
+  it('정리된 서브를 빼고, 열린 것이 먼저, 최근 대화(없으면 생성) 순이다', () => {
+    const input = [
+      { id: 'closed-new', ...base, closedAt: 'x', lastChattedAt: '2026-05-01T00:00:00.000Z' },
+      { id: 'open-old', ...base, closedAt: null, lastChattedAt: '2026-02-01T00:00:00.000Z' },
+      { id: 'cleaned', ...base, closedAt: 'x', cleanedAt: 'y' },
+      { id: 'open-new', ...base, closedAt: null, lastChattedAt: '2026-04-01T00:00:00.000Z' },
+      { id: 'open-never-chatted', createdAt: '2026-03-01T00:00:00.000Z', closedAt: null },
+    ];
+    assert.deepEqual(
+      filterAndSortSessions(input).map((s) => s.id),
+      ['open-new', 'open-never-chatted', 'open-old', 'closed-new'],
+    );
+  });
+
+  it('입력 배열을 바꾸지 않는다', () => {
+    const input = [
+      { id: 'a', ...base, closedAt: 'x' },
+      { id: 'b', ...base, closedAt: null },
+    ];
+    filterAndSortSessions(input);
+    assert.deepEqual(input.map((s) => s.id), ['a', 'b']);
   });
 });

@@ -18,12 +18,20 @@ describe('deckSource', () => {
     await fs.rm(root, { recursive: true, force: true });
   });
 
-  async function seed(wid: string, title: string, sids: string[], marker: boolean, ownerPid: number): Promise<void> {
+  // acquiredAt: 생략하면 지금(프로세스가 뜬 뒤), null이면 기록에서 뺀다(구 스키마).
+  async function seed(
+    wid: string,
+    title: string,
+    sids: string[],
+    marker: boolean,
+    ownerPid: number,
+    opts: { acquiredAt?: number | null; extra?: Record<string, object> } = {},
+  ): Promise<void> {
     const wsDir = join(root, 'workspaces', wid);
     const now = new Date().toISOString();
     const sessions = sids.map((sid) => ({
       sessionId: sid, model: 'claude', kind: 'cli', title: `t-${sid.slice(0, 4)}`,
-      createdAt: now, closedAt: null, modelSessionId: null,
+      createdAt: now, closedAt: null, modelSessionId: null, ...(opts.extra?.[sid] ?? {}),
     }));
     await fs.mkdir(wsDir, { recursive: true });
     await fs.writeFile(join(wsDir, 'workspace.json'), JSON.stringify({
@@ -34,7 +42,8 @@ describe('deckSource', () => {
       const sdir = join(wsDir, 'sessions', sid);
       await fs.mkdir(sdir, { recursive: true });
       await fs.writeFile(join(sdir, 'owner.json'), JSON.stringify({
-        app: 'extension', pid: ownerPid, acquiredAt: Date.now() - 5000, cols: 80, rows: 24,
+        app: 'extension', pid: ownerPid, cols: 80, rows: 24,
+        ...(opts.acquiredAt === null ? {} : { acquiredAt: opts.acquiredAt ?? Date.now() }),
       }));
     }
     if (marker) {
@@ -61,5 +70,40 @@ describe('deckSource', () => {
 
   it('워크스페이스 폴더가 없으면 빈 판이다', async () => {
     assert.deepEqual(await readDeck(), []);
+  });
+
+  it('소유 기록이 그 창 프로세스가 뜨기 전에 잡힌 것이면(같은 pid의 앞선 프로세스) 카드가 아니다', async () => {
+    const w = randomUUID(), s = randomUUID();
+    await seed(w, 'stale-owner', [s], true, process.pid, { acquiredAt: 1_000 });
+    assert.deepEqual(await readDeck({ thisPid: process.pid }), []);
+  });
+
+  it('acquiredAt이 프로세스 시작 직전(여유 2초 안쪽)이면 카드가 된다', async () => {
+    const w = randomUUID(), s = randomUUID();
+    const startedAt = Date.now() - Math.floor(process.uptime() * 1000);
+    await seed(w, 'edge', [s], true, process.pid, { acquiredAt: startedAt - 1_000 });
+    const deck = await readDeck({ thisPid: process.pid });
+    assert.equal(deck[0]?.cards[0]?.sessionId, s);
+  });
+
+  it('acquiredAt이 없는 구 스키마 소유는 pid만 본다', async () => {
+    const w = randomUUID(), s = randomUUID();
+    await seed(w, 'legacy', [s], true, process.pid, { acquiredAt: null });
+    const deck = await readDeck({ thisPid: process.pid });
+    assert.equal(deck[0]?.cards[0]?.sessionId, s);
+  });
+
+  it('왼쪽 목록과 같은 거름·정렬: 정리된 서브는 빠지고 최근 대화 순이다', async () => {
+    const w = randomUUID();
+    const [a, b, c] = [randomUUID(), randomUUID(), randomUUID()];
+    await seed(w, 'order', [a, b, c], true, process.pid, {
+      extra: {
+        [a]: { lastChattedAt: '2026-01-01T00:00:00.000Z' },
+        [b]: { lastChattedAt: '2026-03-01T00:00:00.000Z' },
+        [c]: { cleanedAt: '2026-04-01T00:00:00.000Z', lastChattedAt: '2026-04-01T00:00:00.000Z' },
+      },
+    });
+    const deck = await readDeck({ thisPid: process.pid });
+    assert.deepEqual(deck[0].cards.map((card) => card.sessionId), [b, a]);
   });
 });

@@ -168,4 +168,57 @@ describe('agentbridge-memory — PermissionRequest (permission-wait.json)', () =
     }
     assert.equal(existsSync(join(sessionDir, 'permission-wait.json')), false);
   });
+
+  // main()이 예외로 끝나는 출구(main().catch의 대체 출력). 승인 대기 이벤트는 여기서도 표준 출력이 비어야
+  // 하고, 같은 조건의 다른 이벤트는 안전한 빈 맥락을 낸다는 점을 대조로 함께 본다.
+  // 예외는 헬퍼 코드가 부른 path.dirname에서만 터뜨려 만든다 — 노드 로더의 호출은 건드리지 않는다.
+  describe('main().catch 출구', () => {
+    async function runWithBoom(event: string): Promise<{ code: number | null; stdout: string; stderr: string }> {
+      const preload = join(userData, 'boom.js');
+      await fs.writeFile(
+        preload,
+        "const path = require('path');\n" +
+          'const orig = path.dirname;\n' +
+          'path.dirname = function (p) {\n' +
+          "  if (new Error().stack.includes('agentbridge-memory.js')) throw new Error('boom');\n" +
+          '  return orig.call(this, p);\n' +
+          '};\n',
+      );
+      return new Promise((resolve) => {
+        const p = spawn('node', ['-r', preload, helper, 'inject', '--agent', 'claude', '--event', event], {
+          env: {
+            ...process.env,
+            AGENTBRIDGE_WS_DIR: join(userData, 'workspaces', WS),
+            AGENTBRIDGE_WS_SESSION: TOKEN,
+          },
+        });
+        let stdout = '';
+        let stderr = '';
+        p.stdout.on('data', (c) => {
+          stdout += String(c);
+        });
+        p.stderr.on('data', (c) => {
+          stderr += String(c);
+        });
+        p.stdin.on('error', () => {});
+        p.stdin.end('{}');
+        p.on('close', (code) => resolve({ code, stdout, stderr }));
+      });
+    }
+
+    it('PermissionRequest는 예외로 끝나도 표준 출력이 비고 0으로 끝난다', async () => {
+      const r = await runWithBoom('PermissionRequest');
+      assert.match(r.stderr, /boom/); // main().catch를 실제로 탔다
+      assert.deepEqual([r.code, r.stdout], [0, '']);
+      assert.equal(existsSync(join(sessionDir, 'permission-wait.json')), false);
+    });
+
+    it('대조 — 같은 예외에서 UserPromptSubmit은 빈 맥락 JSON을 낸다', async () => {
+      const r = await runWithBoom('UserPromptSubmit');
+      assert.match(r.stderr, /boom/);
+      assert.equal(r.code, 0);
+      assert.notEqual(r.stdout, '');
+      assert.doesNotThrow(() => JSON.parse(r.stdout));
+    });
+  });
 });

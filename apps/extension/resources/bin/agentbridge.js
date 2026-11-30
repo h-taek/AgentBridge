@@ -6562,7 +6562,13 @@ async function listSubs(wsDir, callerSessionId) {
   return Promise.all(
     mine.map(async (s) => {
       const closed = s.closedAt !== null;
-      const activity = closed ? "idle" : computeSessionActivity(await readSessionActivityInputs(wsDir, s.sessionId), Date.now());
+      let activity = "idle";
+      let waitAt;
+      if (!closed) {
+        const inputs = await readSessionActivityInputs(wsDir, s.sessionId);
+        activity = computeSessionActivity(inputs, Date.now());
+        if (activity === "waiting") waitAt = inputs.waitAt;
+      }
       return {
         name: s.agentName,
         sessionId: s.sessionId,
@@ -6572,7 +6578,8 @@ async function listSubs(wsDir, callerSessionId) {
         title: s.title ?? s.model,
         closed,
         unread: await isUnread(wsDir, s.sessionId),
-        activity
+        activity,
+        ...waitAt !== void 0 ? { waitAt } : {}
       };
     })
   );
@@ -6679,12 +6686,24 @@ async function agentDiff(wsDir, callerSessionId, name, opts = {}) {
   }
   return lines.join("\n");
 }
-function renderWoke(done, stuck) {
+function renderWoke(done, stuck, waiting) {
   const lines = [];
   if (done.length > 0) {
     lines.push(`## \uB05D\uB09C \uC11C\uBE0C ${done.length}\uAC1C`, "");
     for (const s of done) lines.push(`  ${s.name}  ${formatSubLabel(s)}  ${s.title}`);
     lines.push("", "`agent read <\uC774\uB984>`\uC73C\uB85C \uBCF4\uACE0\uB97C \uC77D\uB294\uB2E4.");
+  }
+  if (waiting.length > 0) {
+    if (lines.length > 0) lines.push("");
+    lines.push(`## \uC0AC\uC6A9\uC790 \uC2B9\uC778\uC744 \uAE30\uB2E4\uB9AC\uB294 \uC11C\uBE0C ${waiting.length}\uAC1C`, "");
+    for (const s of waiting) lines.push(`  ${s.name}  ${formatSubLabel(s)}  ${s.title}`);
+    lines.push(
+      "",
+      "\uC11C\uBE0C\uAC00 \uC790\uAE30 \uD0ED\uC5D0\uC11C \uB3C4\uAD6C \uC2E4\uD589\uC5D0 \uB300\uD55C \uC0AC\uC6A9\uC790\uC758 \uC2B9\uC778\uC744 \uAE30\uB2E4\uB9AC\uACE0 \uC788\uB2E4.",
+      "\uC774 \uC11C\uBE0C\uC5D0\uB294 `agent send`\uB97C \uC4F0\uC9C0 \uC54A\uB294\uB2E4. send\uB294 \uB05D\uC5D0 Enter\uB97C \uB204\uB974\uACE0, \uC2B9\uC778 \uCC3D\uC5D0\uC11C Enter\uB294 \uAE30\uBCF8\uAC12(\uD5C8\uC6A9)\uC744",
+      "\uACE8\uB77C \uC0AC\uC6A9\uC790\uAC00 \uBCF4\uC9C0 \uBABB\uD55C \uC2E4\uD589\uC744 \uC2B9\uC778\uD574 \uBC84\uB9B4 \uC218 \uC788\uB2E4.",
+      "\uC0AC\uC6A9\uC790\uC5D0\uAC8C \uC5B4\uB290 \uC11C\uBE0C\uAC00 \uC2B9\uC778\uC744 \uAE30\uB2E4\uB9AC\uB294\uC9C0 \uC54C\uB9B0\uB2E4. \uC2B9\uC778\uC774 \uB05D\uB098 \uB3C4\uB294 \uC911\uC73C\uB85C \uB3CC\uC544\uC628 \uB4A4\uC5D0 \uB2E4\uB8EC\uB2E4."
+    );
   }
   if (stuck.length > 0) {
     if (lines.length > 0) lines.push("");
@@ -6716,25 +6735,67 @@ async function renderEmpty(wsDir, subs, waited) {
   }
   return lines.join("\n");
 }
-function wakers(subs) {
+function wakers(subs, reportedWaitAt) {
   return {
     done: subs.filter((s) => s.unread),
-    stuck: subs.filter((s) => !s.unread && (s.activity === "unknown" || s.activity === "waiting"))
+    stuck: subs.filter((s) => !s.unread && s.activity === "unknown"),
+    waiting: subs.filter((s) => {
+      if (s.activity !== "waiting") return false;
+      const seen = reportedWaitAt?.get(s.sessionId);
+      return seen === void 0 || s.waitAt === void 0 || s.waitAt > seen;
+    })
   };
+}
+function waitReportedPath(wsDir, sessionId) {
+  return (0, import_path18.join)(wsDir, "sessions", sessionId, WAIT_REPORTED_FILENAME);
+}
+async function readWaitReported(wsDir, sessionId) {
+  try {
+    const obj = JSON.parse(await import_fs17.promises.readFile(waitReportedPath(wsDir, sessionId), "utf8"));
+    return typeof obj.at === "number" && Number.isFinite(obj.at) ? obj.at : void 0;
+  } catch {
+    return void 0;
+  }
+}
+async function markWaitReported(wsDir, sessionId, at) {
+  const target = waitReportedPath(wsDir, sessionId);
+  const tmp = `${target}.${process.pid}.${Date.now()}.tmp`;
+  try {
+    await import_fs17.promises.mkdir((0, import_path18.join)(wsDir, "sessions", sessionId), { recursive: true });
+    await import_fs17.promises.writeFile(tmp, JSON.stringify({ at }), "utf8");
+    await import_fs17.promises.rename(tmp, target);
+  } catch {
+  }
+}
+async function loadReportedWaitAt(wsDir, subs) {
+  const out = /* @__PURE__ */ new Map();
+  await Promise.all(
+    subs.filter((s) => s.activity === "waiting").map(async (s) => {
+      const at = await readWaitReported(wsDir, s.sessionId);
+      if (at !== void 0) out.set(s.sessionId, at);
+    })
+  );
+  return out;
+}
+async function wakeText(wsDir, woke) {
+  await Promise.all(
+    woke.waiting.map((s) => s.waitAt !== void 0 ? markWaitReported(wsDir, s.sessionId, s.waitAt) : void 0)
+  );
+  return renderWoke(woke.done, woke.stuck, woke.waiting);
 }
 async function agentCheck(wsDir, callerSessionId, opts = {}) {
   const now = opts.now ?? Date.now;
   const sleep = opts.sleep ?? defaultSleep2;
   let subs = await listSubs(wsDir, callerSessionId);
-  let woke = wakers(subs);
-  if (woke.done.length + woke.stuck.length > 0) return renderWoke(woke.done, woke.stuck);
+  let woke = wakers(subs, opts.wait ? await loadReportedWaitAt(wsDir, subs) : void 0);
+  if (wokeCount(woke) > 0) return wakeText(wsDir, woke);
   if (!opts.wait) return renderEmpty(wsDir, subs, false);
   const deadline = now() + (opts.forSec ?? DEFAULT_WAIT_SEC) * 1e3;
   while (now() < deadline) {
     await sleep(WAIT_POLL_MS);
     subs = await listSubs(wsDir, callerSessionId);
-    woke = wakers(subs);
-    if (woke.done.length + woke.stuck.length > 0) return renderWoke(woke.done, woke.stuck);
+    woke = wakers(subs, await loadReportedWaitAt(wsDir, subs));
+    if (wokeCount(woke) > 0) return wakeText(wsDir, woke);
   }
   return renderEmpty(wsDir, subs, true);
 }
@@ -6784,7 +6845,7 @@ function agentModels(sessionDir2, harnesses) {
     harnesses && harnesses.length > 0 ? { harnesses } : {}
   );
 }
-var import_fs17, import_path18, DEFAULT_WAIT_SEC, WAIT_POLL_MS, defaultSleep2, requestSeq;
+var import_fs17, import_path18, DEFAULT_WAIT_SEC, WAIT_POLL_MS, defaultSleep2, WAIT_REPORTED_FILENAME, wokeCount, requestSeq;
 var init_agent = __esm({
   "packages/core/src/agentCli/agent.ts"() {
     "use strict";
@@ -6800,6 +6861,8 @@ var init_agent = __esm({
     DEFAULT_WAIT_SEC = 60;
     WAIT_POLL_MS = 1e3;
     defaultSleep2 = (ms) => new Promise((r) => setTimeout(r, ms));
+    WAIT_REPORTED_FILENAME = "permission-wait-reported.json";
+    wokeCount = (w) => w.done.length + w.stuck.length + w.waiting.length;
     requestSeq = 0;
   }
 });

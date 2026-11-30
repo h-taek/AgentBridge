@@ -177,6 +177,27 @@ describe('세션 상태 판정 — 디스크 리더', () => {
     assert.equal((await readSessionActivityInputs(ws, SID)).waitAt, undefined);
   });
 
+  it('permission-wait.json을 지웠다가 다시 만들면 새 at을 다시 읽는다(캐시가 옛 값을 붙들지 않는다)', async () => {
+    const file = join(ws, 'sessions', SID, PERMISSION_WAIT_FILENAME);
+    const put = (at: number) =>
+      fs.writeFile(file, JSON.stringify({ agent: 'claude', event: 'PermissionRequest', at }));
+    await put(111);
+    assert.equal((await readSessionActivityInputs(ws, SID)).waitAt, 111);
+
+    // 지운 것을 한 번 본 뒤 다시 만든다.
+    await fs.rm(file);
+    assert.equal((await readSessionActivityInputs(ws, SID)).waitAt, undefined);
+    await put(222);
+    assert.equal((await readSessionActivityInputs(ws, SID)).waitAt, 222);
+
+    // 지운 것을 못 본 채 곧바로 다시 만들어도(mtime만 달라지면) 새 값이다.
+    await fs.rm(file);
+    await put(333);
+    const later = new Date(Date.now() + 5_000);
+    await fs.utimes(file, later, later);
+    assert.equal((await readSessionActivityInputs(ws, SID)).waitAt, 333);
+  });
+
   it('세션 폴더가 없으면 값이 전부 비고, 그 결과가 idle이 된다', async () => {
     const input = await readSessionActivityInputs(ws, 'no-such-session');
     assert.equal(input.startAt, undefined);

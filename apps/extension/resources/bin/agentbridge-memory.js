@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// @agentbridge-helper-version 0.7.0
+// @agentbridge-helper-version 0.7.1
 "use strict";
 var __defProp = Object.defineProperty;
 var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
@@ -1823,7 +1823,7 @@ function readStdin(timeoutMs) {
   });
 }
 async function buildSubagentBlocks(wsDir, sessionToken) {
-  const none = { unread: "", stuck: "" };
+  const none = { unread: "", stuck: "", waiting: "" };
   if (!sessionToken || sessionToken !== path.basename(sessionToken)) return none;
   let sessions = [];
   try {
@@ -1837,6 +1837,7 @@ async function buildSubagentBlocks(wsDir, sessionToken) {
   if (mine.length === 0) return none;
   const unread = [];
   const stuck = [];
+  const waiting = [];
   for (const s of mine) {
     if (await isUnread2(wsDir, s.sessionId)) {
       unread.push(s.agentName);
@@ -1846,13 +1847,15 @@ async function buildSubagentBlocks(wsDir, sessionToken) {
     try {
       const inputs = await readSessionActivityInputs2(wsDir, s.sessionId);
       const state = computeSessionActivity2(inputs, Date.now());
-      if (state === "unknown" || state === "waiting") stuck.push(s.agentName);
+      if (state === "waiting") waiting.push(s.agentName);
+      else if (state === "unknown") stuck.push(s.agentName);
     } catch {
     }
   }
   return {
     unread: unread.length === 0 ? "" : "Read the subagent reports with `agent read <name>`. " + unread.length + " finished and " + (unread.length === 1 ? "is" : "are") + " unread (" + unread.join(", ") + ").",
-    stuck: stuck.length === 0 ? "" : 'Check the stalled subagents with `agent read <name>`, then send more instructions (`agent send <name> --prompt "..."`) or close them (`agent close <name>`). ' + stuck.length + " went quiet without finishing (" + stuck.join(", ") + "). The user may have interrupted them, or they may be stuck."
+    stuck: stuck.length === 0 ? "" : 'Check the stalled subagents with `agent read <name>`, then send more instructions (`agent send <name> --prompt "..."`) or close them (`agent close <name>`). ' + stuck.length + " went quiet without finishing (" + stuck.join(", ") + "). The user may have interrupted them, or they may be stuck.",
+    waiting: waiting.length === 0 ? "" : "These subagents are waiting for the user to approve a tool run in their own tab (" + waiting.join(", ") + "). Do not use `agent send` on them: it ends with Enter, and Enter on an approval prompt picks the default (Yes), approving a run the user has not seen. Tell the user which " + (waiting.length === 1 ? "subagent is" : "subagents are") + " waiting, and deal with them after the approval is done."
   };
 }
 function isSubSession(wsDir, sessionToken) {
@@ -2015,7 +2018,7 @@ function buildInstructions(storageRoot, blocks) {
       ""
     );
   } else {
-    const subTurn = [b.subUnread, b.subStuck].filter(Boolean);
+    const subTurn = [b.subUnread, b.subWaiting, b.subStuck].filter(Boolean);
     if (subTurn.length > 0) {
       push("### 2-1. Do this turn", "");
       push(subTurn.join("\n\n"), "");
@@ -2330,7 +2333,7 @@ async function main() {
   } catch {
   }
   const isSub = isSubSession(wsDir, process.env.AGENTBRIDGE_WS_SESSION || "");
-  let subs = { unread: "", stuck: "" };
+  let subs = { unread: "", stuck: "", waiting: "" };
   try {
     subs = await buildSubagentBlocks(wsDir, process.env.AGENTBRIDGE_WS_SESSION || "");
   } catch {
@@ -2347,6 +2350,7 @@ async function main() {
             proposalBlock,
             subUnread: subs.unread,
             subStuck: subs.stuck,
+            subWaiting: subs.waiting,
             isSub,
             ledgerPaths: isSub ? [] : listLedgerPaths(wsDir)
           })

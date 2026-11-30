@@ -24,7 +24,7 @@
 
 'use strict'
 
-// @agentbridge-helper-version 0.7.0
+// @agentbridge-helper-version 0.7.1
 // (단일 설치 버전 비교용 — 이 파일을 수정하면 반드시 버전을 올릴 것)
 
 const fs = require('fs')
@@ -210,7 +210,7 @@ function readStdin(timeoutMs) {
 // 우리가 메인의 PTY에 타이핑하지 않는 이유가 이 블록이다. 통로가 이미 있으므로 사용자 입력과
 // 경합하는 타이핑을 붙일 이유가 없다.
 async function buildSubagentBlocks(wsDir, sessionToken) {
-  const none = { unread: '', stuck: '' }
+  const none = { unread: '', stuck: '', waiting: '' }
   if (!sessionToken || sessionToken !== path.basename(sessionToken)) return none
   let sessions = []
   try {
@@ -225,6 +225,7 @@ async function buildSubagentBlocks(wsDir, sessionToken) {
 
   const unread = []
   const stuck = []
+  const waiting = []
   for (const s of mine) {
     if (await isUnread(wsDir, s.sessionId)) {
       unread.push(s.agentName)
@@ -236,7 +237,10 @@ async function buildSubagentBlocks(wsDir, sessionToken) {
     try {
       const inputs = await readSessionActivityInputs(wsDir, s.sessionId)
       const state = computeSessionActivity(inputs, Date.now())
-      if (state === 'unknown' || state === 'waiting') stuck.push(s.agentName)
+      // 승인 대기는 막힌 것이 아니라 사용자 차례다. 멈춘 서브와 섞으면 메인이 agent send로 깨우려 들고,
+      // 끝의 Enter가 승인 창의 기본값(허용)을 눌러 사용자가 보지 못한 실행을 승인할 수 있다.
+      if (state === 'waiting') waiting.push(s.agentName)
+      else if (state === 'unknown') stuck.push(s.agentName)
     } catch {
       /* 판정할 수 없으면 세지 않는다 */
     }
@@ -262,7 +266,16 @@ async function buildSubagentBlocks(wsDir, sessionToken) {
           stuck.length +
           ' went quiet without finishing (' +
           stuck.join(', ') +
-          '). The user may have interrupted them, or they may be stuck.'
+          '). The user may have interrupted them, or they may be stuck.',
+    waiting:
+      waiting.length === 0
+        ? ''
+        : 'These subagents are waiting for the user to approve a tool run in their own tab (' +
+          waiting.join(', ') +
+          '). Do not use `agent send` on them: it ends with Enter, and Enter on an approval prompt ' +
+          'picks the default (Yes), approving a run the user has not seen. Tell the user which ' +
+          (waiting.length === 1 ? 'subagent is' : 'subagents are') +
+          ' waiting, and deal with them after the approval is done.'
   }
 }
 
@@ -462,7 +475,7 @@ function buildInstructions(storageRoot, blocks) {
       ''
     )
   } else {
-    const subTurn = [b.subUnread, b.subStuck].filter(Boolean)
+    const subTurn = [b.subUnread, b.subWaiting, b.subStuck].filter(Boolean)
     if (subTurn.length > 0) {
       push('### 2-1. Do this turn', '')
       push(subTurn.join('\n\n'), '')
@@ -835,7 +848,7 @@ async function main() {
   }
 
   const isSub = isSubSession(wsDir, process.env.AGENTBRIDGE_WS_SESSION || '')
-  let subs = { unread: '', stuck: '' }
+  let subs = { unread: '', stuck: '', waiting: '' }
   try {
     subs = await buildSubagentBlocks(wsDir, process.env.AGENTBRIDGE_WS_SESSION || '')
   } catch {
@@ -854,6 +867,7 @@ async function main() {
             proposalBlock,
             subUnread: subs.unread,
             subStuck: subs.stuck,
+            subWaiting: subs.waiting,
             isSub,
             ledgerPaths: isSub ? [] : listLedgerPaths(wsDir)
           })

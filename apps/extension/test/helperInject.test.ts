@@ -1041,8 +1041,8 @@ describe('helper inject — 가장 무거운 주입의 크기 (0.10.0 spec/02 §
   });
 });
 
-// 승인 대기 서브는 조용한 서브와 같이 메인의 주입에 '멈춘 서브'로 실린다.
-describe('helper inject — 승인 대기 서브는 멈춘 서브로 센다 (0.10.0 열린 창 덱)', () => {
+// 승인 대기 서브는 멈춘 서브와 따로, 'agent send를 쓰지 말라'는 문구와 함께 메인의 주입에 실린다.
+describe('helper inject — 승인 대기 서브는 멈춘 서브와 따로 센다 (0.10.0 열린 창 덱)', () => {
   let tmp: string;
   let bundlePath: string;
   let wsDir: string;
@@ -1088,7 +1088,7 @@ describe('helper inject — 승인 대기 서브는 멈춘 서브로 센다 (0.1
     return JSON.parse(out).hookSpecificOutput.additionalContext as string;
   }
 
-  it('출력이 막 나온 서브라도 승인 대기면 멈춘 서브로 알린다', async () => {
+  it('출력이 막 나온 서브라도 승인 대기면 멈춘 서브가 아니라 승인 대기 묶음으로 알린다', async () => {
     const at = Date.now() - 1_000;
     const dir = join(wsDir, 'sessions', 'sub-1');
     await fsp.writeFile(
@@ -1096,11 +1096,29 @@ describe('helper inject — 승인 대기 서브는 멈춘 서브로 센다 (0.1
       JSON.stringify({ agent: 'claude', event: 'UserPromptSubmit', sessionId: 'sub-1', at }),
     );
     // 신호가 없으면 도는 중이고 조용하지도 않아 아무것도 알리지 않는다.
-    assert.doesNotMatch(mainCtx(), /went quiet/);
+    assert.doesNotMatch(mainCtx(), /went quiet|waiting for the user/);
     await fsp.writeFile(
       join(dir, 'permission-wait.json'),
       JSON.stringify({ agent: 'claude', event: 'PermissionRequest', at: at + 100 }),
     );
-    assert.match(mainCtx(), /went quiet without finishing \(golden-gate\)/);
+    const ctx = mainCtx();
+    assert.match(ctx, /waiting for the user to approve a tool run in their own tab \(golden-gate\)/);
+    assert.match(ctx, /Do not use `agent send` on them/);
+    assert.doesNotMatch(ctx, /went quiet/); // 멈춘 서브 묶음에는 들어가지 않는다
+    assert.doesNotMatch(ctx, /send more instructions/);
+  });
+
+  it('멈춘 서브(조용함)는 그대로 멈춘 서브 묶음이다', async () => {
+    const dir = join(wsDir, 'sessions', 'sub-1');
+    await fsp.rm(join(dir, 'permission-wait.json'), { force: true });
+    // 시작은 한참 전, 출력은 없다 → 조용함(unknown)
+    await fsp.writeFile(
+      join(dir, 'turn-start.json'),
+      JSON.stringify({ agent: 'claude', event: 'UserPromptSubmit', sessionId: 'sub-1', at: Date.now() - 3_600_000 }),
+    );
+    const ctx = mainCtx();
+    assert.match(ctx, /went quiet without finishing \(golden-gate\)/);
+    assert.match(ctx, /send more instructions/);
+    assert.doesNotMatch(ctx, /Do not use `agent send`/);
   });
 });

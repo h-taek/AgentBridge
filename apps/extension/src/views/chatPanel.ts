@@ -380,11 +380,7 @@ export class ChatPanel {
           // 기록은 transcript 파일에서 읽음(M2-5) — 입력은 PTY로만. CLI가 자기 transcript에 기록.
           this.ptyProcess?.write(msg.data);
           // 사용자 입력이 들어오면 승인 대기가 풀린다. 터미널이 스스로 내는 응답은 입력이 아니다.
-          if (this.opts.workspaceId && this.opts.sessionId && isUserInput(msg.data)) {
-            void clearPermissionWait(
-              workspaceStore.getSessionDir(this.opts.workspaceId, this.opts.sessionId),
-            );
-          }
+          if (isUserInput(msg.data)) this.clearPermissionWaitOfSession();
           break;
         case 'resize':
           this.cols = msg.cols;
@@ -600,6 +596,7 @@ export class ChatPanel {
     const pty = this.ptyProcess;
     if (!pty || !text) return false;
     pty.write(`\x1b[200~${text}\x1b[201~`);
+    this.clearPermissionWaitOfSession(); // 메인이 보낸 글도 PTY에 닿는 입력이라 승인 대기를 푼다
     setTimeout(() => {
       try {
         pty.write('\r');
@@ -610,12 +607,19 @@ export class ChatPanel {
     return true;
   }
 
+  // 이 세션의 승인 대기 표시를 지운다. PTY에 사용자·메인이 쓴 입력이 닿는 모든 자리에서 부른다.
+  private clearPermissionWaitOfSession(): void {
+    if (!this.opts.workspaceId || !this.opts.sessionId) return;
+    void clearPermissionWait(workspaceStore.getSessionDir(this.opts.workspaceId, this.opts.sessionId));
+  }
+
   // 슬래시 명령을 넣는다. sendPrompt와 달리 괄호 붙여넣기로 감싸지 않는다 — 붙여넣은 글은
   // 명령이 아니라 모델에게 보낼 글로 받힐 수 있다.
   sendCommand(text: string): void {
     const pty = this.ptyProcess;
     if (!pty || !text) return;
     pty.write(text);
+    this.clearPermissionWaitOfSession();
     setTimeout(() => {
       try {
         pty.write('\r');

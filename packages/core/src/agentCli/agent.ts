@@ -62,6 +62,8 @@ export interface SubRow {
   unread: boolean;
   // 관측한 활동. 트리의 행 표시와 같은 판정을 쓴다 — 우리가 따로 매기는 값이 아니다(B-2).
   activity: SessionActivity;
+  // 승인 대기일 때 그 대기가 시작된 시각(permission-wait.json의 at). 같은 대기를 한 번만 알리는 기준이다.
+  waitAt?: number;
 }
 
 async function readSessions(wsDir: string): Promise<SessionRecord[]> {
@@ -93,9 +95,13 @@ export async function listSubs(wsDir: string, callerSessionId: string): Promise<
     mine.map(async (s) => {
       const closed = s.closedAt !== null;
       // 닫힌 세션에는 상태가 없다 — PTY가 죽었으므로 진행 중일 수도 뒤늦게 완료될 수도 없다.
-      const activity: SessionActivity = closed
-        ? 'idle'
-        : computeSessionActivity(await readSessionActivityInputs(wsDir, s.sessionId), Date.now());
+      let activity: SessionActivity = 'idle';
+      let waitAt: number | undefined;
+      if (!closed) {
+        const inputs = await readSessionActivityInputs(wsDir, s.sessionId);
+        activity = computeSessionActivity(inputs, Date.now());
+        if (activity === 'waiting') waitAt = inputs.waitAt;
+      }
       return {
         name: s.agentName as string,
         sessionId: s.sessionId,
@@ -106,6 +112,7 @@ export async function listSubs(wsDir: string, callerSessionId: string): Promise<
         closed,
         unread: await isUnread(wsDir, s.sessionId),
         activity,
+        ...(waitAt !== undefined ? { waitAt } : {}),
       };
     }),
   );
@@ -284,12 +291,24 @@ export interface CheckOptions {
 
 const defaultSleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
 
-function renderWoke(done: SubRow[], stuck: SubRow[]): string {
+function renderWoke(done: SubRow[], stuck: SubRow[], waiting: SubRow[]): string {
   const lines: string[] = [];
   if (done.length > 0) {
     lines.push(`## 끝난 서브 ${done.length}개`, '');
     for (const s of done) lines.push(`  ${s.name}  ${formatSubLabel(s)}  ${s.title}`);
     lines.push('', '`agent read <이름>`으로 보고를 읽는다.');
+  }
+  if (waiting.length > 0) {
+    if (lines.length > 0) lines.push('');
+    lines.push(`## 사용자 승인을 기다리는 서브 ${waiting.length}개`, '');
+    for (const s of waiting) lines.push(`  ${s.name}  ${formatSubLabel(s)}  ${s.title}`);
+    lines.push(
+      '',
+      '서브가 자기 탭에서 도구 실행에 대한 사용자의 승인을 기다리고 있다.',
+      '이 서브에는 `agent send`를 쓰지 않는다. send는 끝에 Enter를 누르고, 승인 창에서 Enter는 기본값(허용)을',
+      '골라 사용자가 보지 못한 실행을 승인해 버릴 수 있다.',
+      '사용자에게 어느 서브가 승인을 기다리는지 알린다. 승인이 끝나 도는 중으로 돌아온 뒤에 다룬다.',
+    );
   }
   if (stuck.length > 0) {
     if (lines.length > 0) lines.push('');
@@ -325,17 +344,82 @@ async function renderEmpty(wsDir: string, subs: SubRow[], waited: boolean): Prom
   return lines.join('\n');
 }
 
-// 대기를 깨우는 것은 둘이다. 끝난 서브와, 우리가 더는 상태를 말할 수 없게 된 서브.
+// 대기를 깨우는 것은 셋이다. 끝난 서브, 사용자 승인을 기다리는 서브, 우리가 더는 상태를 말할 수
+// 없게 된 서브.
 //
-// 둘째가 필요한 이유는 사용자가 턴을 끊었을 때 완료 신호가 안 오기 때문이다. 그 경우 끝난 것이
-// 없으므로 대기는 상한까지 돌고, 메인은 아무 일도 없었던 것처럼 다시 기다린다. 볼 것이 생겼다는
-// 점에서 둘은 같다 — 무엇을 할지는 메인이 정한다(B-6).
-function wakers(subs: SubRow[]): { done: SubRow[]; stuck: SubRow[] } {
+// 끝나지 않은 채 멈춘 서브가 필요한 이유는 사용자가 턴을 끊었을 때 완료 신호가 안 오기 때문이다.
+// 그 경우 끝난 것이 없으므로 대기는 상한까지 돌고, 메인은 아무 일도 없었던 것처럼 다시 기다린다.
+// 승인 대기는 막힌 것이 아니라 사용자 차례이므로 따로 가른다 — 같은 대기(waitAt)는 한 번만 깨운다.
+// 볼 것이 생겼다는 점에서 셋은 같고, 무엇을 할지는 메인이 정한다(B-6).
+function wakers(
+  subs: SubRow[],
+  reportedWaitAt?: Map<string, number>,
+): { done: SubRow[]; stuck: SubRow[]; waiting: SubRow[] } {
   return {
     done: subs.filter((s) => s.unread),
-    stuck: subs.filter((s) => !s.unread && (s.activity === 'unknown' || s.activity === 'waiting')),
+    stuck: subs.filter((s) => !s.unread && s.activity === 'unknown'),
+    waiting: subs.filter((s) => {
+      if (s.activity !== 'waiting') return false;
+      const seen = reportedWaitAt?.get(s.sessionId);
+      return seen === undefined || s.waitAt === undefined || s.waitAt > seen;
+    }),
   };
 }
+
+// 승인 대기를 메인에게 알린 시각. 세션 폴더의 작은 파일 하나다 — --wait가 같은 대기로 다시 깨지 않게 한다.
+const WAIT_REPORTED_FILENAME = 'permission-wait-reported.json';
+
+function waitReportedPath(wsDir: string, sessionId: string): string {
+  return join(wsDir, 'sessions', sessionId, WAIT_REPORTED_FILENAME);
+}
+
+async function readWaitReported(wsDir: string, sessionId: string): Promise<number | undefined> {
+  try {
+    const obj = JSON.parse(await fsp.readFile(waitReportedPath(wsDir, sessionId), 'utf8')) as { at?: unknown };
+    return typeof obj.at === 'number' && Number.isFinite(obj.at) ? obj.at : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+async function markWaitReported(wsDir: string, sessionId: string, at: number): Promise<void> {
+  const target = waitReportedPath(wsDir, sessionId);
+  const tmp = `${target}.${process.pid}.${Date.now()}.tmp`;
+  try {
+    await fsp.mkdir(join(wsDir, 'sessions', sessionId), { recursive: true });
+    await fsp.writeFile(tmp, JSON.stringify({ at }), 'utf8');
+    await fsp.rename(tmp, target);
+  } catch {
+    /* 기록하지 못하면 다음 대기에서 한 번 더 깨울 뿐이다 */
+  }
+}
+
+async function loadReportedWaitAt(wsDir: string, subs: SubRow[]): Promise<Map<string, number>> {
+  const out = new Map<string, number>();
+  await Promise.all(
+    subs
+      .filter((s) => s.activity === 'waiting')
+      .map(async (s) => {
+        const at = await readWaitReported(wsDir, s.sessionId);
+        if (at !== undefined) out.set(s.sessionId, at);
+      }),
+  );
+  return out;
+}
+
+// 깨운 결과를 문장으로 만들고, 알린 승인 대기를 기록한다.
+async function wakeText(
+  wsDir: string,
+  woke: { done: SubRow[]; stuck: SubRow[]; waiting: SubRow[] },
+): Promise<string> {
+  await Promise.all(
+    woke.waiting.map((s) => (s.waitAt !== undefined ? markWaitReported(wsDir, s.sessionId, s.waitAt) : undefined)),
+  );
+  return renderWoke(woke.done, woke.stuck, woke.waiting);
+}
+
+const wokeCount = (w: { done: SubRow[]; stuck: SubRow[]; waiting: SubRow[] }): number =>
+  w.done.length + w.stuck.length + w.waiting.length;
 
 export async function agentCheck(
   wsDir: string,
@@ -347,19 +431,20 @@ export async function agentCheck(
 
   // 기다리기 전에 먼저 확인한다. 메인이 항상 대기 중인 것은 아니어서 부르기 전에 이미 끝나
   // 있는 서브가 있을 수 있고, 기다리기부터 시작하면 그것을 놓친다(B-6).
+  // 기다리지 않는 check는 승인 대기를 매번 그대로 보여 준다. --wait만 같은 대기를 한 번만 깨운다.
   let subs = await listSubs(wsDir, callerSessionId);
-  let woke = wakers(subs);
-  if (woke.done.length + woke.stuck.length > 0) return renderWoke(woke.done, woke.stuck);
+  let woke = wakers(subs, opts.wait ? await loadReportedWaitAt(wsDir, subs) : undefined);
+  if (wokeCount(woke) > 0) return wakeText(wsDir, woke);
   if (!opts.wait) return renderEmpty(wsDir, subs, false);
 
   const deadline = now() + (opts.forSec ?? DEFAULT_WAIT_SEC) * 1000;
   while (now() < deadline) {
     await sleep(WAIT_POLL_MS);
     subs = await listSubs(wsDir, callerSessionId);
-    woke = wakers(subs);
+    woke = wakers(subs, await loadReportedWaitAt(wsDir, subs));
     // 조건이 이뤄지면 즉시 반환한다. 상한은 고정된 대기 시간이 아니라 한 번의 호출이
     // 기다리는 최대 시간이다.
-    if (woke.done.length + woke.stuck.length > 0) return renderWoke(woke.done, woke.stuck);
+    if (wokeCount(woke) > 0) return wakeText(wsDir, woke);
   }
   return renderEmpty(wsDir, subs, true);
 }
