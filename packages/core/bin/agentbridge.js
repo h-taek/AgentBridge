@@ -19,7 +19,7 @@
 
 'use strict'
 
-// @agentbridge-cli-version 0.6.5
+// @agentbridge-cli-version 0.6.6
 // (단일 설치 버전 비교용 — 이 파일을 수정하면 반드시 버전을 올릴 것)
 
 const fs = require('fs')
@@ -384,7 +384,7 @@ async function dispatch(cmd, args, wsDir, storageRoot) {
       return sessionNew(sessionDir(wsDir), harness)
     }
     case 'status':
-      return readStatus(storageRoot, wsDir, { sessionDir: sessionDir(wsDir) })
+      return readStatus(storageRoot, wsDir, { sessionDir: sessionDir(wsDir), cliPath: __filename })
     // 사용자 명령이라 사용법과 스킬의 목록에는 없다. 전역 설정을 걷어내는 일을 모델의
     // 자발적 호출에 열어둘 이유가 없다.
     case 'uninstall':

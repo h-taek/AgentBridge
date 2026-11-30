@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// @agentbridge-helper-version 0.7.1
+// @agentbridge-helper-version 0.7.2
 "use strict";
 var __defProp = Object.defineProperty;
 var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
@@ -1921,10 +1921,24 @@ function buildProposalBlock() {
     "five-turn windows have nothing that clears it \u2014 then do nothing."
   ].join("\n");
 }
+function cliPathFor(storageRoot) {
+  const fromEnv = process.env.AGENTBRIDGE_CLI || "";
+  if (fromEnv && path.isAbsolute(fromEnv) && path.basename(fromEnv) === "agentbridge.js") {
+    let real = fromEnv;
+    try {
+      real = fs5.realpathSync(fromEnv);
+    } catch {
+      return path.join(storageRoot, "bin", "agentbridge.js");
+    }
+    const rel = path.relative(storageRoot, real);
+    if (rel && !rel.startsWith("..") && !path.isAbsolute(rel)) return fromEnv;
+  }
+  return path.join(storageRoot, "bin", "agentbridge.js");
+}
 function buildInstructions(storageRoot, blocks) {
   const run = renderRunPrefix2({
     execPath: process.execPath,
-    cliPath: path.join(storageRoot, "bin", "agentbridge.js")
+    cliPath: cliPathFor(storageRoot)
   });
   const b = blocks || {};
   const out = [];

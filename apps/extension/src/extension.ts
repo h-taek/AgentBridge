@@ -8,6 +8,7 @@ import * as workspaceStore from './core/workspaceStore';
 import { setWorkspaceReady } from './core/workspaceReady';
 import {
   installBinToCanonicalPath,
+  installDevCli,
   createSessionFileWatcher,
   startHostRequestHandler,
   HOST_PING,
@@ -40,7 +41,7 @@ import {
   sweepOldReplayLogs,
   type SpawnExtras,
 } from '@agentbridge/core';
-import { initializeCore, getBundledHelperPath, getBundledCliPath, getWorkspaceStore, getLogger } from './core/coreInstances';
+import { initializeCore, getBundledHelperPath, getBundledCliPath, getWorkspaceStore, getLogger, isDevMode } from './core/coreInstances';
 import * as output from './log/output';
 import { MemoryPanelProvider } from './views/memoryPanel';
 import { ProfileSection } from './views/profilePanel';
@@ -165,11 +166,11 @@ export function activate(context: vscode.ExtensionContext) {
     'helper',
     getLogger(),
   ).catch((err) => output.warn(`helper 설치 실패: ${String(err)}`));
-  void installBinToCanonicalPath(
-    getBundledCliPath(),
-    getWorkspaceStore().getGlobalStoragePath(),
-    'cli',
-    getLogger(),
+  // 개발 모드(F5) 창은 CLI를 dev-bin에 깔고 공용 bin의 CLI는 건드리지 않는다 (0.10.0). 공용 CLI는
+  // 설치본 창들이 함께 쓰므로, 개발본이 덮으면 설치본 창이 새 CLI의 요청을 알아보지 못한다.
+  void (isDevMode()
+    ? installDevCli(getBundledCliPath(), getWorkspaceStore().getGlobalStoragePath(), getLogger())
+    : installBinToCanonicalPath(getBundledCliPath(), getWorkspaceStore().getGlobalStoragePath(), 'cli', getLogger())
   ).catch((err) => output.warn(`CLI 설치 실패: ${String(err)}`));
 
   workspaceStore.init(context.globalStorageUri.fsPath);

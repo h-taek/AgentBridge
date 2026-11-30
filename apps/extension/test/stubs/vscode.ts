@@ -63,3 +63,6 @@ export const l10n = {
   t: (message: string, ...args: unknown[]): string =>
     message.replace(/\{(\d+)\}/g, (_m, i: string) => String(args[Number(i)])),
 };
+
+// 익스텐션 실행 모드 (vscode.ExtensionMode).
+export const ExtensionMode = { Production: 1, Development: 2, Test: 3 } as const;

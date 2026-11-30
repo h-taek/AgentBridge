@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// @agentbridge-cli-version 0.6.5
+// @agentbridge-cli-version 0.6.6
 "use strict";
 var __create = Object.create;
 var __defProp = Object.defineProperty;
@@ -1654,7 +1654,7 @@ async function exists(path2) {
 }
 async function readStatus(storageRoot, wsDir, opts = {}) {
   const execPath = opts.execPath ?? process.execPath;
-  const cliPath = (0, import_path10.join)(storageRoot, "bin", "agentbridge.js");
+  const cliPath = opts.cliPath ?? (0, import_path10.join)(storageRoot, "bin", "agentbridge.js");
   const helperPath = (0, import_path10.join)(storageRoot, "bin", "agentbridge-memory.js");
   const lines = ["## AgentBridge \uBC30\uC120", ""];
   lines.push(`\uC6CC\uD06C\uC2A4\uD398\uC774\uC2A4  ${wsDir}`);
@@ -7567,7 +7567,7 @@ async function dispatch(cmd, args, wsDir, storageRoot) {
       return sessionNew2(sessionDir(wsDir), harness);
     }
     case "status":
-      return readStatus2(storageRoot, wsDir, { sessionDir: sessionDir(wsDir) });
+      return readStatus2(storageRoot, wsDir, { sessionDir: sessionDir(wsDir), cliPath: __filename });
     // 사용자 명령이라 사용법과 스킬의 목록에는 없다. 전역 설정을 걷어내는 일을 모델의
     // 자발적 호출에 열어둘 이유가 없다.
     case "uninstall":

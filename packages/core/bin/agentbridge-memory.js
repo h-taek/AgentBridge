@@ -24,7 +24,7 @@
 
 'use strict'
 
-// @agentbridge-helper-version 0.7.1
+// @agentbridge-helper-version 0.7.2
 // (단일 설치 버전 비교용 — 이 파일을 수정하면 반드시 버전을 올릴 것)
 
 const fs = require('fs')
@@ -370,10 +370,27 @@ function buildProposalBlock() {
 }
 
 // 절 조립. 이번 턴 소절은 붙일 블록이 없으면 제목째 빠진다 (spec §4).
+// 안내할 CLI 경로. 창이 PTY에 넘긴 AGENTBRIDGE_CLI가 저장소 루트 아래의 agentbridge.js면 그것을
+// 쓴다(개발 창은 dev-bin). 아니면 공용 bin이다 (0.10.0).
+function cliPathFor(storageRoot) {
+  const fromEnv = process.env.AGENTBRIDGE_CLI || ''
+  if (fromEnv && path.isAbsolute(fromEnv) && path.basename(fromEnv) === 'agentbridge.js') {
+    let real = fromEnv
+    try {
+      real = fs.realpathSync(fromEnv)
+    } catch {
+      return path.join(storageRoot, 'bin', 'agentbridge.js') // 없는 파일이면 받지 않는다
+    }
+    const rel = path.relative(storageRoot, real)
+    if (rel && !rel.startsWith('..') && !path.isAbsolute(rel)) return fromEnv
+  }
+  return path.join(storageRoot, 'bin', 'agentbridge.js')
+}
+
 function buildInstructions(storageRoot, blocks) {
   const run = renderRunPrefix({
     execPath: process.execPath,
-    cliPath: path.join(storageRoot, 'bin', 'agentbridge.js')
+    cliPath: cliPathFor(storageRoot)
   })
   const b = blocks || {}
   const out = []

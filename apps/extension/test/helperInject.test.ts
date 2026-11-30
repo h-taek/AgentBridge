@@ -63,12 +63,13 @@ describe('helper inject — 매칭 주입 (0.6.0 spec/03 §1)', () => {
     if (tmp) await fsp.rm(tmp, { recursive: true, force: true });
   });
 
-  function run(stdin: string, session?: string): any {
+  function run(stdin: string, session?: string, cli?: string): any {
     const env: NodeJS.ProcessEnv = {
       ...process.env,
       AGENTBRIDGE_WS_DIR: join(userData, 'workspaces', 'ws-1'),
     };
     if (session) env.AGENTBRIDGE_WS_SESSION = session;
+    if (cli) env.AGENTBRIDGE_CLI = cli;
     const out = execFileSync(
       'node',
       [bundlePath, 'inject', '--agent', 'claude', '--event', 'UserPromptSubmit'],
@@ -170,6 +171,23 @@ describe('helper inject — 매칭 주입 (0.6.0 spec/03 §1)', () => {
     assert.doesNotMatch(ctx, /What you are looking at/);
     assert.doesNotMatch(ctx, /### 2-3/);
     assert.doesNotMatch(ctx, /Reading and recording\./);
+  });
+
+  // 0.10.0 — 개발 창은 CLI를 dev-bin에 깔고 PTY에 AGENTBRIDGE_CLI로 넘긴다.
+  it('AGENTBRIDGE_CLI가 저장소 루트 아래의 있는 agentbridge.js면 그 경로를 안내하고, 아니면 공용 bin이다', async () => {
+    const dev = join(userData, 'dev-bin', 'agentbridge.js');
+    await fsp.mkdir(join(userData, 'dev-bin'), { recursive: true });
+    await fsp.writeFile(dev, '// dev cli\n');
+    const prompt = JSON.stringify({ prompt: 'x' });
+    const ctxOf = (cli: string): string => run(prompt, undefined, cli).hookSpecificOutput.additionalContext as string;
+    assert.ok(ctxOf(dev).includes(dev), '개발 경로를 안내해야 한다');
+    assert.ok(!ctxOf(dev).includes(join(userData, 'bin', 'agentbridge.js')));
+    const outside = join(tmp, 'elsewhere', 'agentbridge.js');
+    await fsp.mkdir(join(tmp, 'elsewhere'), { recursive: true });
+    await fsp.writeFile(outside, '// other\n');
+    for (const bad of [outside, join(userData, 'dev-bin', 'missing', 'agentbridge.js'), 'dev-bin/agentbridge.js']) {
+      assert.ok(ctxOf(bad).includes(join(userData, 'bin', 'agentbridge.js')), `받지 않아야 한다: ${bad}`);
+    }
   });
 
   it('실행 경로가 박히고, 가장 빡빡한 한도(codex 10,000바이트) 아래다', () => {
@@ -1042,7 +1060,7 @@ describe('helper inject — 가장 무거운 주입의 크기 (0.10.0 spec/02 §
 });
 
 // 승인 대기 서브는 멈춘 서브와 따로, 'agent send를 쓰지 말라'는 문구와 함께 메인의 주입에 실린다.
-describe('helper inject — 승인 대기 서브는 멈춘 서브와 따로 센다 (0.10.0 열린 창 덱)', () => {
+describe('helper inject — 승인 대기 서브는 멈춘 서브와 따로 센다 (0.10.0 열린 창 보드)', () => {
   let tmp: string;
   let bundlePath: string;
   let wsDir: string;

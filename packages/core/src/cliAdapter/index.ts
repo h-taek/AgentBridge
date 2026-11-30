@@ -35,6 +35,9 @@ export type CliAdapterOptions = {
   // 테스트만 오버라이드 — codex 설정을 읽을 홈.
   homeDir?: string;
   logger?: Logger;
+  // 이 창이 깐 에이전트용 CLI 경로. PTY에 AGENTBRIDGE_CLI로 넘겨 훅 안내가 이 경로를 쓰게 한다
+  // (0.10.0 — 개발 창은 dev-bin, 설치본 창은 공용 bin). 없으면 넘기지 않는다.
+  cliPath?: string;
   // 띄울 때마다 부르는 사용자 실행 인자(0.10.0 spec/01). 없으면 빈 목록.
   launchArgs?: (kind: CliKind) => readonly string[];
   // 금지 인자가 빠져서 나갔을 때만 부른다.
@@ -177,6 +180,7 @@ export function createCliAdapters(opts: CliAdapterOptions): CliAdapterSet {
           ...envProbe.getShellEnv(),
           AGENTBRIDGE_WS_SESSION: sessionId,
           AGENTBRIDGE_WS_DIR: wsDir,
+          ...(opts.cliPath ? { AGENTBRIDGE_CLI: opts.cliPath } : {}),
         };
         const probe = envProbe.probe('claude');
         const command = probe.resolvedPath ?? 'claude';
@@ -248,6 +252,7 @@ export function createCliAdapters(opts: CliAdapterOptions): CliAdapterSet {
           ...envProbe.getShellEnv(),
           AGENTBRIDGE_WS_SESSION: sessionId,
           AGENTBRIDGE_WS_DIR: wsDir,
+          ...(opts.cliPath ? { AGENTBRIDGE_CLI: opts.cliPath } : {}),
         };
         const hookCaptureFilePath = resolveHookCaptureFile(wsDir, sessionId);
         const turnSignalFilePath = resolveTurnSignalFile(wsDir, sessionId);
@@ -321,6 +326,7 @@ export function createCliAdapters(opts: CliAdapterOptions): CliAdapterSet {
           ...envProbe.getShellEnv(),
           AGENTBRIDGE_WS_SESSION: sessionId,
           AGENTBRIDGE_WS_DIR: wsDir,
+          ...(opts.cliPath ? { AGENTBRIDGE_CLI: opts.cliPath } : {}),
         };
         const hookCaptureFilePath = resolveHookCaptureFile(wsDir, sessionId);
         const turnSignalFilePath = resolveTurnSignalFile(wsDir, sessionId);

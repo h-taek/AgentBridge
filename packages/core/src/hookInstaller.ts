@@ -637,6 +637,33 @@ export async function installBinToCanonicalPath(
   return canonical;
 }
 
+// 개발 모드(F5) 창의 CLI 자리 (0.10.0). 공용 bin의 CLI는 설치본 창들과 함께 쓰므로, 개발본이
+// 그 자리를 더 높은 버전으로 덮으면 설치본 창이 새 CLI의 요청을 알아보지 못한다. 개발본은
+// 저장소 루트 바로 아래 dev-bin에 깐다(CLI는 자기 위치의 두 단계 위를 저장소 루트로 본다).
+export function getDevCliPath(storageRoot: string): string {
+  return join(storageRoot, 'dev-bin', CANONICAL_BINS.cli.filename);
+}
+
+// 번들 CLI를 개발본 자리에 깐다. 버전과 상관없이 내용이 다르면 덮어쓴다.
+export async function installDevCli(bundledPath: string, storageRoot: string, logger: Logger = noopLogger): Promise<string> {
+  const target = getDevCliPath(storageRoot);
+  const bundled = await fsp.readFile(bundledPath, 'utf8');
+  let installed: string | null = null;
+  try {
+    installed = await fsp.readFile(target, 'utf8');
+  } catch {
+    // 미설치
+  }
+  if (installed !== bundled) {
+    const tmp = `${target}.${process.pid}.${Date.now()}.tmp`;
+    await fsp.mkdir(dirname(target), { recursive: true });
+    await fsp.writeFile(tmp, bundled, 'utf8');
+    await fsp.rename(tmp, target);
+    logger.log(`hookInstaller: dev cli → ${target}`);
+  }
+  return target;
+}
+
 // ─── 전역 훅 조회와 제거 (0.5.0 3단계 W7, B-5) ───────────────────────────
 //
 // 익스텐션을 지워도 전역에 깔린 것은 남는다. 제거 시점에 도는 코드가 없기 때문이다. 그래서
