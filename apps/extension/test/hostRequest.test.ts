@@ -10,6 +10,11 @@ import {
   completeHostRequest,
   hostRequestPath,
   hostResultPath,
+  hostClaimedPath,
+  hostRequestsDir,
+  isSafeHostRequestId,
+  sweepHostRequestFiles,
+  HOST_REQUEST_SWEEP_AGE_MS,
   startHostRequestHandler,
   timeoutForKind,
   HOST_AGENT_MODELS,
@@ -64,32 +69,201 @@ describe('hostRequest — 왕복·시한·경합 (0.5.0 W6)', () => {
     );
     assert.equal(res.ok, false);
     assert.match(res.output, /ping/);
-    // 안 집힌 요청은 CLI가 치운다 — 다음 요청이 자리를 잡을 수 있어야 한다.
-    await assert.rejects(fsp.access(hostRequestPath(sessionDir)));
+    // 안 집힌 요청은 보낸 쪽이 치운다.
+    await assert.rejects(fsp.access(hostRequestPath(sessionDir, 'r-timeout')));
   });
 
-  it('요청이 도는 중이면 두 번째는 자리를 못 잡는다', async () => {
-    await fsp.writeFile(hostRequestPath(sessionDir), JSON.stringify({ id: 'first', kind: 'ping', at: 0 }));
-    const res = await sendHostRequest(sessionDir, { id: 'second', kind: 'ping', at: 0 }, { timeoutMs: 80 });
+  it('시한이 지나면 자기 안 집힌 요청만 치우고 남의 파일은 그대로 둔다', async () => {
+    await fsp.mkdir(hostRequestsDir(sessionDir), { recursive: true });
+    const other = { id: 'other', kind: 'ping', at: 0 };
+    await fsp.writeFile(hostRequestPath(sessionDir, 'other'), JSON.stringify(other));
+    await fsp.writeFile(hostResultPath(sessionDir, 'other-res'), '{}');
+    await fsp.writeFile(hostClaimedPath(sessionDir, 'other-claimed'), '{}');
+    const res = await sendHostRequest(sessionDir, { id: 'mine', kind: 'ping', at: 0 }, { timeoutMs: 100 });
     assert.equal(res.ok, false);
-    assert.match(res.output, /처리 중/);
+    await assert.rejects(fsp.access(hostRequestPath(sessionDir, 'mine')));
+    await fsp.access(hostRequestPath(sessionDir, 'other'));
+    await fsp.access(hostResultPath(sessionDir, 'other-res'));
+    await fsp.access(hostClaimedPath(sessionDir, 'other-claimed'));
+  });
+
+  it('요청이 이미 쌓여 있어도 두 번째 요청이 거절되지 않고 큐에 선다', async () => {
+    await fsp.mkdir(hostRequestsDir(sessionDir), { recursive: true });
+    await fsp.writeFile(hostRequestPath(sessionDir, 'first'), JSON.stringify({ id: 'first', kind: 'ping', at: 0 }));
+    const res = await sendHostRequest(sessionDir, { id: 'second', kind: 'ping', at: 0 }, { timeoutMs: 80 });
+    assert.doesNotMatch(res.output, /처리 중/);
+    assert.match(res.output, /안에 답하지 않았다/);
   });
 
   it('창이 둘이면 먼저 집는 쪽만 이긴다', async () => {
-    await fsp.writeFile(hostRequestPath(sessionDir), JSON.stringify({ id: 'r2', kind: 'ping', at: 0 }));
-    const [a, b] = await Promise.all([claimHostRequest(sessionDir), claimHostRequest(sessionDir)]);
+    await fsp.mkdir(hostRequestsDir(sessionDir), { recursive: true });
+    await fsp.writeFile(hostRequestPath(sessionDir, 'r2'), JSON.stringify({ id: 'r2', kind: 'ping', at: 0 }));
+    const [a, b] = await Promise.all([claimHostRequest(sessionDir, 'r2'), claimHostRequest(sessionDir, 'r2')]);
     const won = [a, b].filter(Boolean);
     assert.equal(won.length, 1, '하나만 집어야 한다');
     assert.equal(won[0]!.id, 'r2');
   });
 
-  it('결과를 쓰면 요청 자리가 비고 결과가 남는다', async () => {
-    await fsp.writeFile(hostRequestPath(sessionDir), JSON.stringify({ id: 'r3', kind: 'ping', at: 0 }));
-    const req = (await claimHostRequest(sessionDir))!;
+  it('결과를 쓰면 집은 파일이 사라지고 결과가 남는다', async () => {
+    await fsp.mkdir(hostRequestsDir(sessionDir), { recursive: true });
+    await fsp.writeFile(hostRequestPath(sessionDir, 'r3'), JSON.stringify({ id: 'r3', kind: 'ping', at: 0 }));
+    const req = (await claimHostRequest(sessionDir, 'r3'))!;
     await completeHostRequest(sessionDir, { id: req.id, ok: true, output: 'pong', at: 0 });
-    const raw = JSON.parse(await fsp.readFile(hostResultPath(sessionDir), 'utf8'));
+    const raw = JSON.parse(await fsp.readFile(hostResultPath(sessionDir, 'r3'), 'utf8'));
     assert.equal(raw.output, 'pong');
-    await assert.rejects(fsp.access(hostRequestPath(sessionDir)));
+    await assert.rejects(fsp.access(hostRequestPath(sessionDir, 'r3')));
+    await assert.rejects(fsp.access(hostClaimedPath(sessionDir, 'r3')));
+  });
+
+  it('같은 세션의 두 보내는 쪽이 동시에 보내면 각자 자기 답장을 받는다', async () => {
+    const watcher = startHostRequestHandler({
+      storageRoot,
+      handlers: { ping: async (req) => { await new Promise((r) => setTimeout(r, 30)); return `pong:${req.id}`; } },
+      ownsSession: async () => true,
+    });
+    try {
+      const [a, b] = await Promise.all([
+        sendHostRequest(sessionDir, { id: 'cli-1', kind: 'ping', at: Date.now() }, { timeoutMs: 5000 }),
+        sendHostRequest(sessionDir, { id: 'deck-1', kind: 'ping', at: Date.now() }, { timeoutMs: 5000 }),
+      ]);
+      assert.equal(a.ok, true);
+      assert.equal(a.output, 'pong:cli-1');
+      assert.equal(b.ok, true);
+      assert.equal(b.output, 'pong:deck-1');
+    } finally {
+      watcher.stop();
+    }
+  }).timeout(10000);
+
+  it('보내는 쪽은 남의 id의 답장을 지우지 않는다 — 느린 보내는 쪽의 답장이 기다리는 중에 둘째가 시작해도 남는다', async () => {
+    await fsp.mkdir(hostRequestsDir(sessionDir), { recursive: true });
+    // 느린 보내는 쪽(slow)의 답장이 이미 와 있지만 아직 안 읽혔다.
+    await fsp.writeFile(
+      hostResultPath(sessionDir, 'slow'),
+      JSON.stringify({ id: 'slow', ok: true, output: 'for-slow', at: 0 }),
+    );
+    // 둘째가 시작해서 시한까지 간다.
+    const second = await sendHostRequest(sessionDir, { id: 'fast', kind: 'ping', at: 0 }, { timeoutMs: 100 });
+    assert.equal(second.ok, false);
+    // 이제 느린 쪽이 와서 자기 답장을 읽는다.
+    const slow = await sendHostRequest(sessionDir, { id: 'slow', kind: 'ping', at: 0 }, { timeoutMs: 2000 });
+    assert.equal(slow.ok, true);
+    assert.equal(slow.output, 'for-slow');
+    await assert.rejects(fsp.access(hostResultPath(sessionDir, 'slow')), '읽은 뒤에는 자기 답장을 지운다');
+  });
+
+  it('안전하지 않은 id는 파일을 만들지 않고 실패로 돌려준다', async () => {
+    for (const id of ['../evil', 'a/b', '', '.', '..', '.hidden', 'a b', 'x'.repeat(200)]) {
+      const res = await sendHostRequest(sessionDir, { id, kind: 'ping', at: 0 }, { timeoutMs: 50 });
+      assert.equal(res.ok, false, `id=${JSON.stringify(id)}`);
+      assert.match(res.output, /id가 파일 이름/);
+      assert.equal(res.id, id);
+    }
+    await assert.rejects(fsp.access(hostRequestsDir(sessionDir)), '큐 폴더조차 만들지 않는다');
+    assert.equal(isSafeHostRequestId('123-456_deck.1'), true);
+    assert.equal(isSafeHostRequestId('a/b'), false);
+  });
+
+  it('처리기는 한 세션에 쌓인 요청을 at 순서로 처리한다', async () => {
+    await fsp.mkdir(hostRequestsDir(sessionDir), { recursive: true });
+    // 파일 이름 순서(a<b<c)와 at 순서(c<a<b)가 다르게 놓는다.
+    const base = Date.now();
+    for (const [id, at] of [['a', base + 20], ['b', base + 30], ['c', base + 10]] as const) {
+      await fsp.writeFile(hostRequestPath(sessionDir, id), JSON.stringify({ id, kind: 'ping', at }));
+    }
+    const order: string[] = [];
+    const watcher = startHostRequestHandler({
+      storageRoot,
+      handlers: { ping: async (req) => { order.push(req.id); await new Promise((r) => setTimeout(r, 10)); return req.id; } },
+      ownsSession: async () => true,
+    });
+    try {
+      // 처리기는 .req.json 변화로 깨어난다. 하나 더 보내 깨운다.
+      const trigger = await sendHostRequest(sessionDir, { id: 'z', kind: 'ping', at: base + 40 }, { timeoutMs: 5000 });
+      assert.equal(trigger.ok, true);
+      for (let i = 0; i < 100 && order.length < 4; i++) await new Promise((r) => setTimeout(r, 20));
+      assert.deepEqual(order, ['c', 'a', 'b', 'z']);
+      for (const id of ['a', 'b', 'c']) {
+        const res = JSON.parse(await fsp.readFile(hostResultPath(sessionDir, id), 'utf8'));
+        assert.equal(res.output, id);
+        await assert.rejects(fsp.access(hostClaimedPath(sessionDir, id)));
+      }
+    } finally {
+      watcher.stop();
+    }
+  }).timeout(15000);
+
+  it('시한이 지난 요청은 실행하지 않고 버리며, 같은 세션의 새 요청은 실행한다', async () => {
+    await fsp.mkdir(hostRequestsDir(sessionDir), { recursive: true });
+    const stale = Date.now() - timeoutForKind('ping') - 1000;
+    await fsp.writeFile(hostRequestPath(sessionDir, 'stale'), JSON.stringify({ id: 'stale', kind: 'ping', at: stale }));
+    const ran: string[] = [];
+    const watcher = startHostRequestHandler({
+      storageRoot,
+      handlers: { ping: (req) => { ran.push(req.id); return 'pong'; } },
+      ownsSession: async () => true,
+    });
+    try {
+      const res = await sendHostRequest(sessionDir, { id: 'fresh', kind: 'ping', at: Date.now() }, { timeoutMs: 5000 });
+      assert.equal(res.ok, true);
+      assert.deepEqual(ran, ['fresh'], '시한이 지난 요청은 핸들러를 부르지 않는다');
+      await assert.rejects(fsp.access(hostRequestPath(sessionDir, 'stale')));
+      await assert.rejects(fsp.access(hostClaimedPath(sessionDir, 'stale')));
+      await assert.rejects(fsp.access(hostResultPath(sessionDir, 'stale')), '답장도 쓰지 않는다');
+    } finally {
+      watcher.stop();
+    }
+  }).timeout(10000);
+
+  it('처리기는 이름이 안전하지 않은 파일을 무시한다', async () => {
+    await fsp.mkdir(hostRequestsDir(sessionDir), { recursive: true });
+    const dir = hostRequestsDir(sessionDir);
+    const bad = ['bad name.req.json', '.hidden.req.json', 'x.req.json.123.tmp', 'plain.json'];
+    for (const name of bad) await fsp.writeFile(join(dir, name), JSON.stringify({ id: 'x', kind: 'ping', at: 0 }));
+    let calls = 0;
+    const watcher = startHostRequestHandler({
+      storageRoot,
+      handlers: { ping: () => { calls += 1; return 'pong'; } },
+      ownsSession: async () => true,
+    });
+    try {
+      const res = await sendHostRequest(sessionDir, { id: 'good', kind: 'ping', at: Date.now() }, { timeoutMs: 5000 });
+      assert.equal(res.ok, true);
+      await new Promise((r) => setTimeout(r, 300));
+      assert.equal(calls, 1, '안전한 이름의 요청 하나만 처리한다');
+      const left = (await fsp.readdir(dir)).sort();
+      assert.deepEqual(left, [...bad].sort());
+    } finally {
+      watcher.stop();
+    }
+  }).timeout(10000);
+
+  it('청소는 한도를 넘긴 답장·집은 파일·요청만 지우고 최근 파일은 둔다', async () => {
+    await fsp.mkdir(hostRequestsDir(sessionDir), { recursive: true });
+    const now = Date.now();
+    const old = new Date(now - HOST_REQUEST_SWEEP_AGE_MS - 5000);
+    const files = {
+      oldRes: hostResultPath(sessionDir, 'old'),
+      oldClaimed: hostClaimedPath(sessionDir, 'old'),
+      oldReq: hostRequestPath(sessionDir, 'old-req'),
+      newRes: hostResultPath(sessionDir, 'new'),
+      newClaimed: hostClaimedPath(sessionDir, 'new'),
+    };
+    for (const p of Object.values(files)) await fsp.writeFile(p, '{}');
+    for (const p of [files.oldRes, files.oldClaimed, files.oldReq]) await fsp.utimes(p, old, old);
+    await fsp.writeFile(hostRequestPath(sessionDir, 'new-req'), '{}');
+    const removed = await sweepHostRequestFiles(sessionDir, { now });
+    assert.equal(removed, 3);
+    await assert.rejects(fsp.access(files.oldRes));
+    await assert.rejects(fsp.access(files.oldClaimed));
+    await assert.rejects(fsp.access(files.oldReq)); // 한도를 넘긴 안 집힌 요청도 치운다
+    await fsp.access(files.newRes);
+    await fsp.access(files.newClaimed);
+    await fsp.access(hostRequestPath(sessionDir, 'new-req'));
+  });
+
+  it('청소 한도는 가장 긴 시한의 두 배 이상이다', () => {
+    assert.ok(HOST_REQUEST_SWEEP_AGE_MS >= 2 * timeoutForKind(HOST_AGENT_MODELS));
   });
 
   it('처리기는 남의 세션 요청을 집지 않는다', async () => {
@@ -99,7 +273,12 @@ describe('hostRequest — 왕복·시한·경합 (0.5.0 W6)', () => {
       ownsSession: async () => false,
     });
     try {
-      const res = await sendHostRequest(sessionDir, { id: 'r4', kind: 'ping', at: 0 }, { timeoutMs: 300 });
+      const pending = sendHostRequest(sessionDir, { id: 'r4', kind: 'ping', at: 0 }, { timeoutMs: 600 });
+      await new Promise((r) => setTimeout(r, 400));
+      // 소유하지 않은 세션의 요청은 집히지 않고 제자리에 있다.
+      await fsp.access(hostRequestPath(sessionDir, 'r4'));
+      await assert.rejects(fsp.access(hostClaimedPath(sessionDir, 'r4')));
+      const res = await pending;
       assert.equal(res.ok, false);
     } finally {
       watcher.stop();
@@ -113,7 +292,7 @@ describe('hostRequest — 왕복·시한·경합 (0.5.0 W6)', () => {
       ownsSession: async () => true,
     });
     try {
-      const res = await sendHostRequest(sessionDir, { id: 'r5', kind: 'ping', at: 0 }, { timeoutMs: 5000 });
+      const res = await sendHostRequest(sessionDir, { id: 'r5', kind: 'ping', at: Date.now() }, { timeoutMs: 5000 });
       assert.equal(res.ok, true);
       assert.equal(res.output, 'pong:r5');
     } finally {
@@ -128,7 +307,7 @@ describe('hostRequest — 왕복·시한·경합 (0.5.0 W6)', () => {
       ownsSession: async () => true,
     });
     try {
-      const res = await sendHostRequest(sessionDir, { id: 'r6', kind: 'nope', at: 0 }, { timeoutMs: 5000 });
+      const res = await sendHostRequest(sessionDir, { id: 'r6', kind: 'nope', at: Date.now() }, { timeoutMs: 5000 });
       assert.equal(res.ok, false);
       assert.match(res.output, /알 수 없는/);
     } finally {

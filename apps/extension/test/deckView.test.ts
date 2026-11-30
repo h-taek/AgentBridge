@@ -1,11 +1,11 @@
 // 덱 카드를 눌렀을 때 — 이 창 카드는 탭만 앞으로, 다른 창 카드는 그 폴더 창을 열고 그 세션 폴더로
 // 세션 열기 요청 하나를 보낸다. 판에 없는 카드는 아무것도 하지 않는다.
 import { strict as assert } from 'assert';
-import { promises as fs, existsSync } from 'fs';
+import { promises as fs, existsSync, readdirSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
 import * as vscode from 'vscode';
-import { hostRequestPath, hostResultPath, HOST_SESSION_REVEAL, type HostRequest } from '@agentbridge/core';
+import { hostRequestsDir, hostResultPath, HOST_REQ_SUFFIX, HOST_SESSION_REVEAL, type HostRequest } from '@agentbridge/core';
 import { DeckViewProvider } from '../src/views/deckView';
 import * as chatPanelModule from '../src/views/chatPanel';
 import type { DeckWindowView } from '../src/views/deckModel';
@@ -80,10 +80,17 @@ describe('DeckViewProvider.open — 카드 누르기', () => {
 
   // 요청 파일이 생길 때까지 기다린다. 보낸 쪽이 결과를 기다리며 남지 않도록 결과를 써서 닫는다.
   async function takeRequest(sessionDir: string): Promise<HostRequest> {
-    const path = hostRequestPath(sessionDir);
-    for (let i = 0; i < 100 && !existsSync(path); i++) await new Promise((r) => setTimeout(r, 10));
-    const req = JSON.parse(await fs.readFile(path, 'utf8')) as HostRequest;
-    await fs.writeFile(hostResultPath(sessionDir), JSON.stringify({ id: req.id, ok: true, output: '', at: Date.now() }));
+    const dir = hostRequestsDir(sessionDir);
+    const find = (): string | undefined => {
+      try {
+        return readdirSync(dir).find((n) => n.endsWith(HOST_REQ_SUFFIX));
+      } catch {
+        return undefined;
+      }
+    };
+    for (let i = 0; i < 100 && !find(); i++) await new Promise((r) => setTimeout(r, 10));
+    const req = JSON.parse(await fs.readFile(join(dir, find()!), 'utf8')) as HostRequest;
+    await fs.writeFile(hostResultPath(sessionDir, req.id), JSON.stringify({ id: req.id, ok: true, output: '', at: Date.now() }));
     return req;
   }
 
@@ -105,7 +112,7 @@ describe('DeckViewProvider.open — 카드 누르기', () => {
     assert.equal(revealed, 1, '그 세션 탭의 reveal()이 불려야 한다');
     await new Promise((r) => setTimeout(r, 50));
     assert.deepEqual(openFolderCalls(), []);
-    assert.equal(existsSync(hostRequestPath(thisDir)), false);
+    assert.equal(existsSync(hostRequestsDir(thisDir)), false);
     assert.equal(existsSync(thisDir), false);
   });
 
@@ -121,7 +128,7 @@ describe('DeckViewProvider.open — 카드 누르기', () => {
     assert.equal(req.kind, HOST_SESSION_REVEAL);
     assert.deepEqual(req.payload, { sessionId: 's-other' });
     // 다른 세션 폴더에는 아무것도 가지 않는다
-    assert.equal(existsSync(hostRequestPath(thisDir)), false);
+    assert.equal(existsSync(hostRequestsDir(thisDir)), false);
   });
 
   it('지금 판에 없는 카드는 아무것도 하지 않는다', async () => {

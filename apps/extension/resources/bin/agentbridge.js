@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// @agentbridge-cli-version 0.6.3
+// @agentbridge-cli-version 0.6.4
 "use strict";
 var __create = Object.create;
 var __defProp = Object.defineProperty;
@@ -970,11 +970,17 @@ var init_read = __esm({
 function timeoutForKind(kind) {
   return LONG_KINDS.has(kind) ? LONG_TIMEOUT_MS : HOST_REQUEST_TIMEOUT_MS;
 }
-function hostRequestPath(sessionDir2) {
-  return (0, import_path7.join)(sessionDir2, HOST_REQUEST_FILENAME);
+function isSafeHostRequestId(id) {
+  return typeof id === "string" && SAFE_ID.test(id);
 }
-function hostResultPath(sessionDir2) {
-  return (0, import_path7.join)(sessionDir2, HOST_RESULT_FILENAME);
+function hostRequestsDir(sessionDir2) {
+  return (0, import_path7.join)(sessionDir2, HOST_REQUESTS_DIRNAME);
+}
+function hostRequestPath(sessionDir2, id) {
+  return (0, import_path7.join)(hostRequestsDir(sessionDir2), `${id}${HOST_REQ_SUFFIX}`);
+}
+function hostResultPath(sessionDir2, id) {
+  return (0, import_path7.join)(hostRequestsDir(sessionDir2), `${id}${HOST_RES_SUFFIX}`);
 }
 async function readJson(path2) {
   try {
@@ -982,6 +988,11 @@ async function readJson(path2) {
   } catch {
     return null;
   }
+}
+async function atomicWrite(path2, value) {
+  const tmp = `${path2}.${process.pid}.${Date.now()}.tmp`;
+  await import_fs6.promises.writeFile(tmp, JSON.stringify(value), "utf8");
+  await import_fs6.promises.rename(tmp, path2);
 }
 async function unlinkQuiet(path2) {
   try {
@@ -993,20 +1004,18 @@ async function sendHostRequest(sessionDir2, request, opts = {}) {
   const timeoutMs = opts.timeoutMs ?? timeoutForKind(request.kind);
   const now = opts.now ?? Date.now;
   const sleep = opts.sleep ?? defaultSleep;
-  const reqPath = hostRequestPath(sessionDir2);
-  const resPath = hostResultPath(sessionDir2);
-  await import_fs6.promises.mkdir(sessionDir2, { recursive: true });
-  await unlinkQuiet(resPath);
-  try {
-    await import_fs6.promises.writeFile(reqPath, JSON.stringify(request), { encoding: "utf8", flag: "wx" });
-  } catch {
+  if (!isSafeHostRequestId(request.id)) {
     return {
       id: request.id,
       ok: false,
-      output: `\uB2E4\uB978 \uC694\uCCAD\uC774 \uCC98\uB9AC \uC911\uC774\uB2E4 (${request.kind}). \uC7A0\uC2DC \uB4A4 \uB2E4\uC2DC \uBD80\uB978\uB2E4.`,
+      output: `\uC694\uCCAD id\uAC00 \uD30C\uC77C \uC774\uB984\uC73C\uB85C \uC4F8 \uC218 \uC5C6\uB294 \uD615\uD0DC\uB2E4 (${request.kind}).`,
       at: now()
     };
   }
+  const reqPath = hostRequestPath(sessionDir2, request.id);
+  const resPath = hostResultPath(sessionDir2, request.id);
+  await import_fs6.promises.mkdir(hostRequestsDir(sessionDir2), { recursive: true });
+  await atomicWrite(reqPath, request);
   const deadline = now() + timeoutMs;
   while (now() < deadline) {
     const result = await readJson(resPath);
@@ -1024,14 +1033,15 @@ async function sendHostRequest(sessionDir2, request, opts = {}) {
     at: now()
   };
 }
-var import_fs6, import_path7, HOST_REQUEST_FILENAME, HOST_RESULT_FILENAME, HOST_REQUEST_TIMEOUT_MS, POLL_MS, HOST_PING, HOST_AGENT_START, HOST_AGENT_SEND, HOST_AGENT_STOP, HOST_AGENT_CLOSE, HOST_AGENT_MERGE, HOST_AGENT_MODELS, HOST_MEMORY_WRITE, HOST_SESSION_NEW, LONG_KINDS, LONG_TIMEOUT_MS, defaultSleep;
+var import_fs6, import_path7, HOST_REQUESTS_DIRNAME, HOST_REQ_SUFFIX, HOST_RES_SUFFIX, HOST_REQUEST_TIMEOUT_MS, POLL_MS, HOST_PING, HOST_AGENT_START, HOST_AGENT_SEND, HOST_AGENT_STOP, HOST_AGENT_CLOSE, HOST_AGENT_MERGE, HOST_AGENT_MODELS, HOST_MEMORY_WRITE, HOST_SESSION_NEW, LONG_KINDS, LONG_TIMEOUT_MS, SAFE_ID, defaultSleep, HOST_REQUEST_SWEEP_AGE_MS;
 var init_hostRequest = __esm({
   "packages/core/src/hostRequest.ts"() {
     "use strict";
     import_fs6 = require("fs");
     import_path7 = require("path");
-    HOST_REQUEST_FILENAME = "host-request.json";
-    HOST_RESULT_FILENAME = "host-result.json";
+    HOST_REQUESTS_DIRNAME = "host-requests";
+    HOST_REQ_SUFFIX = ".req.json";
+    HOST_RES_SUFFIX = ".res.json";
     HOST_REQUEST_TIMEOUT_MS = 1e4;
     POLL_MS = 50;
     HOST_PING = "status-ping";
@@ -1051,7 +1061,9 @@ var init_hostRequest = __esm({
       HOST_SESSION_NEW
     ]);
     LONG_TIMEOUT_MS = 3e4;
+    SAFE_ID = /^[A-Za-z0-9_-][A-Za-z0-9._-]{0,127}$/;
     defaultSleep = (ms) => new Promise((r) => setTimeout(r, ms));
+    HOST_REQUEST_SWEEP_AGE_MS = LONG_TIMEOUT_MS * 4;
   }
 });
 
