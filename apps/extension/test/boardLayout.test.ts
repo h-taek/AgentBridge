@@ -4,8 +4,12 @@ import {
   snakeCell,
   layoutBoard,
   cardContentHeight,
+  cardSide,
+  boardGeometry,
+  spriteScaleFor,
   CARD_CONTENT,
   BOARD_GEOMETRY,
+  DEFAULT_SPRITE_SCALE,
   LABEL_INSET,
   BOX_SPACE,
   PIXEL,
@@ -90,6 +94,17 @@ describe('boardLayout', () => {
     });
   });
 
+  describe('묶음 안 카드 순서', () => {
+    it('묶음이 차지하는 칸은 뱀 순서, 묶음 안 카드는 왼쪽 위부터 읽는 순서다', () => {
+      // 3열, [2, 4]: 둘째 묶음은 첫 줄 오른쪽 끝 한 칸과 둘째 줄 세 칸을 차지한다.
+      const l = layoutBoard([2, 4], widthFor(3));
+      const order = (group: number): number[][] =>
+        l.cells.filter((c) => c.group === group).sort((a, b) => a.index - b.index).map((c) => [c.r, c.c]);
+      assert.deepEqual(order(0), [[0, 0], [0, 1]]);
+      assert.deepEqual(order(1), [[0, 2], [1, 0], [1, 1], [1, 2]]);
+    });
+  });
+
   describe('뱀 순서', () => {
     it('짝수 줄은 왼→오, 홀수 줄은 오→왼으로 채운다', () => {
       const got = Array.from({ length: 9 }, (_, k) => snakeCell(k, 3));
@@ -141,14 +156,15 @@ describe('boardLayout', () => {
       for (const ra of a.outer) for (const rb of b.outer) assert.ok(!touches(ra, rb), `${ra} / ${rb}`);
     });
 
-    it('이름표는 각 워크스페이스 첫 칸의 위 테두리에 있다', () => {
-      const firstA = l.cells.find((c) => c.group === 0)!;
-      const firstB = l.cells.find((c) => c.group === 1)!;
+    it('이름표는 각 워크스페이스 첫 카드 위 박스 선의 위끝에서 시작한다', () => {
+      const firstA = l.cells.find((c) => c.group === 0 && c.index === 0)!;
+      const firstB = l.cells.find((c) => c.group === 1 && c.index === 0)!;
       assert.deepEqual([a.label.x, a.label.y], [firstA.x - ex + LABEL_INSET, firstA.y - ey]);
       assert.deepEqual([b.label.x, b.label.y], [firstB.x - ex + LABEL_INSET, firstB.y - ey]);
       // 위 테두리 = 첫 칸 바깥 사각형의 윗변
       assert.equal(a.outer[0][1], a.label.y);
     });
+
   });
 
   describe('이름표 최대 폭 — 박스 첫 줄 폭에서 안쪽 여백을 뺀 만큼', () => {
@@ -163,13 +179,13 @@ describe('boardLayout', () => {
       const [, b] = layoutBoard([5, 3], widthFor(3)).boxes;
       assert.equal(b.label.maxW, g.cardW + 2 * ex - 2 * LABEL_INSET);
     });
-    it('홀수 줄에서 시작하면 첫 칸이 그 줄의 오른쪽 끝이라 첫 칸 폭까지다', () => {
+    it('홀수 줄에서 시작해도 이름표는 첫 줄 왼쪽 끝 칸(첫 카드)에서 시작해 그 줄 끝까지다', () => {
       const l = layoutBoard([3, 2], widthFor(3));
       const b = l.boxes[1];
-      const first = l.cells.find((c) => c.group === 1)!;
-      assert.deepEqual([first.r, first.c], [1, 2]);
-      assert.equal(b.label.maxW, g.cardW + 2 * ex - 2 * LABEL_INSET);
-      assert.ok(b.label.x + b.label.maxW <= first.x + g.cardW + ex);
+      const first = l.cells.find((c) => c.group === 1 && c.index === 0)!;
+      assert.deepEqual([first.r, first.c], [1, 1]);
+      assert.equal(b.label.x, first.x - ex + LABEL_INSET);
+      assert.equal(b.label.maxW, 2 * g.cardW + g.colGap + 2 * ex - 2 * LABEL_INSET);
     });
     it('카드가 없는 워크스페이스는 0이다', () => {
       assert.equal(layoutBoard([0], widthFor(3)).boxes[0].label.maxW, 0);
@@ -284,17 +300,20 @@ describe('boardLayout', () => {
   });
 
   describe('카드 안 내용', () => {
-    it('세로로 카드 안에 여유를 두고 든다', () => {
-      const margin = g.cardH - cardContentHeight();
-      assert.ok(margin >= 2, `여유 ${margin}px`);
+    it('어느 배율에서도 세로로 카드 안에 여유를 두고 든다', () => {
+      for (let k = 2; k <= 10; k++) {
+        const margin = cardSide(k) - cardContentHeight(k);
+        assert.ok(margin >= 2, `배율 ${k} 여유 ${margin}px`);
+      }
     });
-    it('가로로 스프라이트가 카드 안에 든다', () => {
-      const k = CARD_CONTENT;
-      assert.ok(SPRITE_W * k.spriteScale + 2 * k.pad + 2 * k.border <= g.cardW);
+    it('어느 배율에서도 가로로 스프라이트가 카드 안에 든다', () => {
+      const c = CARD_CONTENT;
+      for (let k = 2; k <= 10; k++) assert.ok(SPRITE_W * k + 2 * c.pad + 2 * c.border <= cardSide(k));
     });
-    it('카드는 160 정사각형이다', () => {
+    it('기본 배율의 카드는 160 정사각형이고 기본 치수와 같다', () => {
       assert.equal(g.cardW, 160);
       assert.equal(g.cardH, 160);
+      assert.deepEqual(boardGeometry(DEFAULT_SPRITE_SCALE), BOARD_GEOMETRY);
     });
   });
 
@@ -302,5 +321,38 @@ describe('boardLayout', () => {
     const l = layoutBoard([], widthFor(3));
     assert.equal(l.height, 0);
     assert.deepEqual(l.cells, []);
+  });
+
+  describe('카드 크기 프리셋', () => {
+    it('1512×982 화면에서 소·중·대는 130·160·190이다', () => {
+      assert.deepEqual(
+        (['small', 'medium', 'large'] as const).map((p) => cardSide(spriteScaleFor(982, p))),
+        [130, 160, 190],
+      );
+    });
+    it('화면이 높으면 같은 프리셋도 카드가 커지고, 아주 낮아도 배율은 2 밑으로 가지 않는다', () => {
+      assert.ok(spriteScaleFor(1440, 'medium') > spriteScaleFor(982, 'medium'));
+      assert.equal(spriteScaleFor(300, 'small'), 2);
+    });
+    it('간격은 카드 한 변의 1/10 근처 짝수이고 카드를 따라 커진다', () => {
+      assert.equal(boardGeometry(4).colGap, 16);
+      let prev = 0;
+      for (let k = 2; k <= 10; k++) {
+        const geo = boardGeometry(k);
+        assert.equal(geo.colGap % 2, 0);
+        assert.equal(geo.rowGap, geo.colGap);
+        assert.ok(Math.abs(geo.colGap - geo.cardW / 10) <= 1);
+        assert.ok(geo.colGap >= prev);
+        prev = geo.colGap;
+      }
+    });
+    it('어느 배율에서도 박스 안쪽이 테두리 안에 든다', () => {
+      for (let k = 2; k <= 10; k++) {
+        const geo = boardGeometry(k);
+        const w = 2 * geo.padX + 3 * geo.cardW + 2 * geo.colGap;
+        assertInnerInsideOuter(layoutBoard([5, 3], w, geo));
+        assertInnerInsideOuter(layoutBoard([7, 1, 4], w, geo));
+      }
+    });
   });
 });

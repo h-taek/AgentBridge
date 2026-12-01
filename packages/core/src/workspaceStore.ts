@@ -74,6 +74,8 @@ export interface SessionMeta {
   // 서브에이전트에 지정된 모델 이름과 effort (0.8.0). 지정하지 않았으면 비어 둔다.
   subModel?: string;
   subEffort?: string;
+  // 보드에서 숨긴 시각 (0.10.0 spec/05 §7). 사용자가 꺼내거나 카드가 기간이 지나 보드에서 빠지면 지운다.
+  boardHiddenAt?: string;
 }
 
 // 같은 디스크 안 이동·이름 변경을 알아보는 폴더 표지. 셋이 모두 같아야 같은 폴더다.
@@ -117,6 +119,7 @@ export type SessionUpdatePatch = Partial<{
   cleanedAt: string;
   mergedAt: string;
   roundKeptAt: string;
+  boardHiddenAt: string | undefined;
 }>;
 
 export type WorkspaceUpdatePatch = Partial<{

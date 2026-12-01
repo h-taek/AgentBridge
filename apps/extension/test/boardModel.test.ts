@@ -1,7 +1,7 @@
 import { strict as assert } from 'assert';
 import type { SessionActivity } from '@agentbridge/core';
 import type { SessionMeta } from '../src/core/sessionRegistry';
-import { buildBoard, BOARD_CLOSED_WINDOW_MS, type BoardWindowInput } from '../src/views/boardModel';
+import { buildBoard, BOARD_CLOSED_WINDOW_MS, BOARD_LAST_CARD_WINDOW_MS, type BoardWindowInput } from '../src/views/boardModel';
 
 const NOW = Date.parse('2026-12-01T12:00:00Z');
 
@@ -62,7 +62,7 @@ describe('boardModel', () => {
       win('goneOld', [sess('a', { lastActiveAt: iso(10 * H) })], { pids: [], openedAt: undefined }),
       win('open', [sess('b')], { openedAt: 50 }),
       win('goneNew', [sess('c', { lastActiveAt: iso(1 * H) })], { pids: [], openedAt: undefined }),
-      win('goneStale', [sess('d', { lastActiveAt: iso(49 * H) })], { pids: [], openedAt: undefined }),
+      win('goneStale', [sess('d', { lastActiveAt: iso(15 * 24 * H) })], { pids: [], openedAt: undefined }),
     ]);
     assert.deepEqual(board.map((d) => d.workspaceId), ['open', 'goneNew', 'goneOld']);
     assert.deepEqual(board.slice(1).map((d) => [d.isThisWindow, d.cards[0].closed]), [[false, true], [false, true]]);
@@ -89,19 +89,42 @@ describe('boardModel', () => {
     assert.equal(board[0].cards[0].closed, true);
   });
 
-  it('닫힌 메인 세션은 마지막 대화가 48시간 안일 때만 카드다', () => {
+  it('닫힌 메인 세션은 마지막 대화가 24시간 안일 때만 카드다', () => {
     const iso = (msAgo: number): string => new Date(NOW - msAgo).toISOString();
     const H = 60 * 60 * 1000;
-    assert.equal(BOARD_CLOSED_WINDOW_MS, 48 * H);
+    assert.equal(BOARD_CLOSED_WINDOW_MS, 24 * H);
     const board = build([
       win('w', [
-        sess('recent', { active: false, lastActiveAt: iso(47 * H) }),
-        sess('edge', { active: false, lastActiveAt: iso(48 * H) }),
-        sess('old', { active: false, lastActiveAt: iso(49 * H) }),
+        sess('recent', { active: false, lastActiveAt: iso(23 * H) }),
+        sess('edge', { active: false, lastActiveAt: iso(24 * H) }),
+        sess('old', { active: false, lastActiveAt: iso(25 * H) }),
         sess('openOld', { lastActiveAt: iso(30 * 24 * H) }),
       ]),
     ]);
     assert.deepEqual(board[0].cards.map((c) => c.sessionId), ['recent', 'edge', 'openOld']);
+  });
+
+  it('카드가 하나도 없는 워크스페이스는 가장 최근 닫힌 메인 세션 하나를 2주 안일 때만 남긴다', () => {
+    const iso = (msAgo: number): string => new Date(NOW - msAgo).toISOString();
+    const D = 24 * 60 * 60 * 1000;
+    assert.equal(BOARD_LAST_CARD_WINDOW_MS, 14 * D);
+    const board = build([
+      // 창이 열려 있어도 같다. 서브는 최근이어도 후보가 아니다.
+      win('open', [
+        sess('older', { active: false, lastActiveAt: iso(5 * D) }),
+        sess('latest', { active: false, lastActiveAt: iso(3 * D) }),
+        sess('sub', { active: false, parentSessionId: 'latest', lastActiveAt: iso(2 * D) }),
+      ]),
+      win('gone', [sess('a', { lastActiveAt: iso(14 * D) })], { pids: [], openedAt: undefined }),
+      win('stale', [sess('b', { lastActiveAt: iso(14 * D + 1) })], { pids: [], openedAt: undefined }),
+    ]);
+    assert.deepEqual(
+      board.map((w) => [w.workspaceId, w.cards.map((c) => [c.sessionId, c.closed])]),
+      [
+        ['open', [['latest', true]]],
+        ['gone', [['a', true]]],
+      ],
+    );
   });
 
   it('닫힌 서브는 최근이어도 카드가 아니고, 열린 서브는 카드다', () => {
@@ -141,8 +164,21 @@ describe('boardModel', () => {
       model: 'codex',
       activity: 'idle',
       closed: false,
+      hidden: false,
       timeAgo: '5m ago',
     });
+  });
+
+  it('숨김은 카드를 고른 뒤에 붙는다 — 숨긴 마지막 한 장 대신 다른 세션이 오르지 않는다', () => {
+    const iso = (msAgo: number): string => new Date(NOW - msAgo).toISOString();
+    const D = 24 * 60 * 60 * 1000;
+    const board = build([
+      win('w', [
+        sess('latest', { active: false, lastActiveAt: iso(2 * D), boardHiddenAt: iso(D) }),
+        sess('older', { active: false, lastActiveAt: iso(3 * D) }),
+      ]),
+    ]);
+    assert.deepEqual(board[0].cards.map((c) => [c.sessionId, c.hidden]), [['latest', true]]);
   });
 
   it('세션이 없는 창은 빠지고, 닫힌 세션만 있는 창은 남는다', () => {

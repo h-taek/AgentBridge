@@ -65,6 +65,10 @@ export const HOST_SESSION_NEW = 'session-new';
 // 창이 없는 워크스페이스면 보내는 쪽이 그 폴더를 새 창으로 열므로, 창이 뜨는 동안 기다리게 긴 시한을 쓴다.
 export const HOST_SESSION_REVEAL = 'session-reveal';
 
+// 보드에서 다른 창 세션의 이름을 고쳤을 때 그 창이 탭 제목과 왼쪽 목록을 갱신한다 (0.10.0 spec/05 §8).
+// 이름은 보낸 쪽이 workspace.json에 이미 썼다. 받는 쪽은 화면만 고친다.
+export const HOST_SESSION_TITLE = 'session-title';
+
 // 종류별 시한. PTY를 만들거나 git을 부르거나 하니스 모델 목록을 조회하는 것은 다른 것보다 오래 걸린다.
 const LONG_KINDS = new Set<string>([
   HOST_AGENT_START,

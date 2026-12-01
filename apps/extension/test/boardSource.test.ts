@@ -79,12 +79,34 @@ describe('boardSource', () => {
     assert.equal(board.find((d) => d.workspaceId === w2)!.isThisWindow, false);
   });
 
-  it('창이 없는 워크스페이스는 workspace.json이 48시간 넘게 그대로면 읽지 않는다', async () => {
+  it('창이 없는 워크스페이스는 workspace.json이 2주 넘게 그대로면 읽지 않는다', async () => {
     const w = randomUUID();
     await seed(w, 'stale', [randomUUID()], false, process.pid);
-    const old = new Date(Date.now() - 49 * 60 * 60 * 1000);
+    const old = new Date(Date.now() - 15 * 24 * 60 * 60 * 1000);
     await fs.utimes(join(root, 'workspaces', w, 'workspace.json'), old, old);
     assert.deepEqual(await readBoard({ thisPid: process.pid }), []);
+  });
+
+  it('숨긴 세션은 카드에 숨김으로 싣고, 기간이 지나 보드에서 빠진 세션의 숨김은 푼다', async () => {
+    const w = randomUUID();
+    const shown = randomUUID(), gone = randomUUID();
+    const hiddenAt = new Date().toISOString();
+    const old = new Date(Date.now() - 3 * 24 * 60 * 60 * 1000).toISOString();
+    // 창 없음: shown은 방금 대화한 숨긴 세션, gone은 사흘 전 대화한 숨긴 세션(24시간 밖, 마지막 한 장도 아니다).
+    await seed(w, 'hide', [shown, gone], false, process.pid, {
+      extra: {
+        [shown]: { boardHiddenAt: hiddenAt, lastChattedAt: new Date().toISOString() },
+        [gone]: { boardHiddenAt: hiddenAt, lastChattedAt: old },
+      },
+    });
+    const board = await readBoard({ thisPid: process.pid });
+    assert.deepEqual(board[0].cards.map((c) => [c.sessionId, c.hidden]), [[shown, true]]);
+    const meta = JSON.parse(await fs.readFile(join(root, 'workspaces', w, 'workspace.json'), 'utf8')) as {
+      sessions: Array<{ sessionId: string; boardHiddenAt?: string }>;
+    };
+    const at = (sid: string): string | undefined => meta.sessions.find((s) => s.sessionId === sid)?.boardHiddenAt;
+    assert.equal(at(shown), hiddenAt);
+    assert.equal(at(gone), undefined);
   });
 
   it('창 표시의 폴더 경로를 창 보기에 싣고, 표시에 없으면 workspacePath를 쓴다', async () => {

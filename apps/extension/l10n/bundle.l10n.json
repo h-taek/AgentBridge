@@ -93,5 +93,6 @@
   "Zoom out": "Zoom out",
   "Zoom in": "Zoom in",
   "Zoom: click to enter": "Zoom: click to enter",
-  "AgentBridge: {0} launch args {1} are set by AgentBridge, so they were left out.": "AgentBridge: {0} launch args {1} are set by AgentBridge, so they were left out."
+  "AgentBridge: {0} launch args {1} are set by AgentBridge, so they were left out.": "AgentBridge: {0} launch args {1} are set by AgentBridge, so they were left out.",
+  "Drag a card here to hide it. Click to show hidden cards.": "Drag a card here to hide it. Click to show hidden cards."
 }

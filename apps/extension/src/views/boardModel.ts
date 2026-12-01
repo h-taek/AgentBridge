@@ -17,6 +17,8 @@ export interface BoardCardView {
   activity: SessionActivity;
   /** 탭이 닫혀 있다(열린 탭이 없거나 그 탭을 쥔 창이 없다). */
   closed: boolean;
+  /** 보드에서 숨긴 카드다. 카드는 숨김과 상관없이 고르고, 웹뷰가 숨김 묶음으로 옮긴다. */
+  hidden: boolean;
   timeAgo: string;
 }
 
@@ -68,7 +70,13 @@ function treeOrder(sessions: SessionMeta[]): SessionMeta[] {
  * 닫힌 카드는 방금까지 하던 것을 다시 띄우는 자리다. 창이 닫힌 워크스페이스도 같다. 닫힌 서브는 메인이
  * 다루므로 올리지 않는다.
  */
-export const BOARD_CLOSED_WINDOW_MS = 48 * 60 * 60 * 1000;
+export const BOARD_CLOSED_WINDOW_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * 카드가 하나도 없는 워크스페이스에 남기는 마지막 카드의 기간(ms). 가장 최근 닫힌 메인 세션 하나가
+ * 이 안이면 카드가 된다 — 워크스페이스가 보드에서 바로 사라지지 않게 한다.
+ */
+export const BOARD_LAST_CARD_WINDOW_MS = 14 * 24 * 60 * 60 * 1000;
 
 // 그 워크스페이스에서 가장 최근 대화 시각(ms). 창이 없는 워크스페이스끼리의 순서 기준이다.
 function lastActiveOf(w: BoardWindowInput): number {
@@ -98,23 +106,33 @@ export function buildBoard(input: BoardInput): BoardWindowView[] {
   for (const w of windows) {
     const live = new Set(w.pids);
     const cards: BoardCardView[] = [];
+    const toCard = (s: SessionMeta, closed: boolean): BoardCardView => ({
+      sessionId: s.sessionId,
+      sessionDir: input.sessionDirOf(w.workspaceId, s.sessionId),
+      name: s.name,
+      model: s.model,
+      activity: closed ? 'idle' : input.activityOf(w.workspaceId, s.sessionId),
+      closed,
+      hidden: s.boardHiddenAt !== undefined,
+      timeAgo: timeAgo(s.lastActiveAt, input.now),
+    });
+    // 기간 밖이라 빠진 닫힌 메인 세션 가운데 가장 최근 것. 카드가 하나도 없을 때 마지막 카드 후보다.
+    let latestClosed: { s: SessionMeta; last: number } | undefined;
     for (const s of treeOrder(w.sessions)) {
       const owner = s.active ? input.ownerPidOf(w.workspaceId, s.sessionId) : undefined;
       const closed = owner === undefined || !live.has(owner);
       if (closed) {
         if (s.parentSessionId) continue;
         const last = Date.parse(s.lastActiveAt);
-        if (!(input.now - last <= BOARD_CLOSED_WINDOW_MS)) continue;
+        if (!(input.now - last <= BOARD_CLOSED_WINDOW_MS)) {
+          if (!latestClosed || last > latestClosed.last) latestClosed = { s, last };
+          continue;
+        }
       }
-      cards.push({
-        sessionId: s.sessionId,
-        sessionDir: input.sessionDirOf(w.workspaceId, s.sessionId),
-        name: s.name,
-        model: s.model,
-        activity: closed ? 'idle' : input.activityOf(w.workspaceId, s.sessionId),
-        closed,
-        timeAgo: timeAgo(s.lastActiveAt, input.now),
-      });
+      cards.push(toCard(s, closed));
+    }
+    if (cards.length === 0 && latestClosed && input.now - latestClosed.last <= BOARD_LAST_CARD_WINDOW_MS) {
+      cards.push(toCard(latestClosed.s, true));
     }
     if (cards.length === 0) continue;
     out.push({

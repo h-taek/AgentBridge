@@ -1,7 +1,8 @@
 // 열린 창 보드의 배치 계산 (0.10.0). DOM을 모른다 — 웹뷰(board.ts)가 그리고 mocha가 시험한다.
 //
-// 카드는 고정 크기이고 뱀 순서로 깐다(짝수 줄 왼→오, 홀수 줄 오→왼). 그래서 한 워크스페이스의
-// 칸들은 줄을 넘어가도 늘 맞닿아 있고, 박스는 한 덩어리로 꺾인다(ㄱ·ㄴ·ㄹ자).
+// 카드는 고정 크기이고 칸은 뱀 순서로 차지한다(짝수 줄 왼→오, 홀수 줄 오→왼). 그래서 한 워크스페이스의
+// 칸들은 줄을 넘어가도 늘 맞닿아 있고, 박스는 한 덩어리로 꺾인다(ㄱ·ㄴ·ㄹ자). 묶음 안의 카드는 그 칸들을
+// 왼쪽 위부터 읽는 순서로 채운다.
 
 export interface BoardGeometry {
   cardW: number;
@@ -38,8 +39,8 @@ export interface BoardBox {
   /** 깎은 모서리의 계단 테두리(테두리 색) 사각형들. */
   step: Rect[];
   /**
-   * 워크스페이스 이름표 자리 — 첫 칸 위 테두리 위의 왼쪽 점. maxW는 이름표가 넘지 않을 폭으로,
-   * 박스 첫 줄의 오른쪽 끝에서 안쪽 여백만큼 뺀 데까지다.
+   * 워크스페이스 이름표 자리 — 첫 카드 위 박스 선의 바깥 위 끝, 깎인 모서리를 지난 점. 이름표는 여기서
+   * 아래로 내려와 첫 카드 윗부분에 겹친다. maxW는 박스 첫 줄 오른쪽의 깎인 모서리 앞까지의 폭이다.
    */
   label: { x: number; y: number; maxW: number };
 }
@@ -50,6 +51,39 @@ export interface BoardLayout {
   height: number;
   cells: BoardCell[];
   boxes: BoardBox[];
+}
+
+/** 카드 크기 프리셋. 기본은 medium이다. */
+export type CardSize = 'small' | 'medium' | 'large';
+
+/** 프리셋마다 카드 높이가 노리는 화면 높이 비율. 1512×982 화면의 medium이 160이다. */
+export const CARD_SIZE_RATIO: Record<CardSize, number> = { small: 0.13, medium: 0.165, large: 0.2 };
+
+/** 캐릭터 배율 기본값(1512×982 화면의 medium). 시험과 첫 그리기가 쓴다. */
+export const DEFAULT_SPRITE_SCALE = 4;
+
+/** 카드 높이에서 캐릭터를 뺀 부분 — 테두리·여백·이름 줄과 아래 여유 3px. */
+const CARD_FRAME = 40;
+
+/** 캐릭터 배율 k의 카드 한 변(px). 배율이 정수라 카드는 SPRITE_H 단위로 커진다. */
+export function cardSide(k: number): number {
+  return CARD_FRAME + SPRITE_H * k;
+}
+
+/** 화면 높이(CSS px)와 프리셋으로 캐릭터 배율을 고른다 — 카드 높이가 목표 비율에 가장 가깝게. 최소 2배다. */
+export function spriteScaleFor(screenHeight: number, size: CardSize): number {
+  const target = screenHeight * CARD_SIZE_RATIO[size];
+  return Math.max(2, Math.round((target - CARD_FRAME) / SPRITE_H));
+}
+
+/**
+ * 캐릭터 배율 k의 보드 치수. 카드 사이 간격은 카드 한 변의 1/10을 따라간다 — 박스 선이 간격 한가운데를
+ * 지나므로 반으로 나눠도 정수가 되게 짝수로 맞춘다. 바깥 여백은 같다.
+ */
+export function boardGeometry(k: number): BoardGeometry {
+  const side = cardSide(k);
+  const gap = 2 * Math.round(side / 20);
+  return { ...BOARD_GEOMETRY, cardW: side, cardH: side, colGap: gap, rowGap: gap };
 }
 
 export const BOARD_GEOMETRY: BoardGeometry = {
@@ -76,15 +110,14 @@ export const SPRITE_H = 30;
 export const CARD_CONTENT = {
   border: 3,
   pad: 7,
-  spriteScale: 4,
   nameSize: 13,
   nameLine: 17,
   timeSize: 11,
 } as const;
 
-/** 카드 안 내용이 차지하는 높이. */
-export function cardContentHeight(c: typeof CARD_CONTENT = CARD_CONTENT): number {
-  return 2 * c.border + 2 * c.pad + SPRITE_H * c.spriteScale + c.nameLine;
+/** 캐릭터 배율 k일 때 카드 안 내용이 차지하는 높이. */
+export function cardContentHeight(k: number, c: typeof CARD_CONTENT = CARD_CONTENT): number {
+  return 2 * c.border + 2 * c.pad + SPRITE_H * k + c.nameLine;
 }
 
 /**
@@ -96,8 +129,8 @@ export const PIXEL = 3;
 /** 이웃한 두 묶음 박스 테두리 사이의 틈(px). 박스 선은 카드 사이 간격 한가운데에서 이만큼 벌어진다. */
 export const BOX_SPACE = 2;
 
-/** 이름표 좌우 안쪽 여백. 깎인 모서리를 지나서 시작한다. 오른쪽도 그만큼 남긴다. */
-export const LABEL_INSET = 3 * PIXEL + 2;
+/** 이름표 좌우 자리. 박스 위 선이 깎인 모서리를 지나 시작하는 곳이다. 오른쪽도 그만큼 남긴다. */
+export const LABEL_INSET = 3 * PIXEL;
 
 /** 폭에 들어가는 열 수. 카드 한 장보다 좁아도 1열이다. */
 export function columns(width: number, cardW: number, gap: number): number {
@@ -248,14 +281,22 @@ export function layoutBoard(counts: number[], width: number, base: BoardGeometry
       cells.push({ group, index, r, c, x: g.padX + c * (g.cardW + g.colGap), y: g.padTop + r * (g.cardH + g.rowGap) });
     }
   });
+  // 묶음이 차지하는 칸은 뱀 순서로 정하고, 묶음 안의 카드는 그 칸들을 왼쪽 위부터 읽는 순서로 채운다.
+  counts.forEach((_, group) => {
+    cells
+      .filter((c) => c.group === group)
+      .sort((a, b) => a.r - b.r || a.c - b.c)
+      .forEach((c, i) => (c.index = i));
+  });
 
   const ex = g.colGap / 2 - BOX_SPACE / 2;
   const ey = g.rowGap / 2 - BOX_SPACE / 2;
   const out: BoardBox[] = counts.map((_, group) => {
     const own = cells.filter((c) => c.group === group);
-    const first = own[0];
+    // 첫 카드 칸 — 박스 첫 줄의 왼쪽 끝이다.
+    const first = own.find((c) => c.index === 0);
     if (!first) return { ...boxes(own, g), label: { x: 0, y: 0, maxW: 0 } };
-    // 첫 줄에서 박스의 오른쪽 끝. 뱀 순서라 홀수 줄에서 시작하면 첫 칸이 그 줄의 오른쪽 끝이다.
+    // 첫 줄에서 박스의 오른쪽 끝.
     const rowRight = Math.max(...own.filter((c) => c.r === first.r).map((c) => c.x)) + g.cardW + ex;
     const x = first.x - ex + LABEL_INSET;
     return {

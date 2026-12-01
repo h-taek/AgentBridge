@@ -261,6 +261,21 @@
           "maximum": 100,
           "description": "%agentbridge.memory.maxArchiveSnapshots.description%"
         },
+        "agentbridge.board.cardSize": {
+          "type": "string",
+          "enum": [
+            "small",
+            "medium",
+            "large"
+          ],
+          "default": "medium",
+          "enumDescriptions": [
+            "%agentbridge.board.cardSize.enumDescription.small%",
+            "%agentbridge.board.cardSize.enumDescription.medium%",
+            "%agentbridge.board.cardSize.enumDescription.large%"
+          ],
+          "description": "%agentbridge.board.cardSize.description%"
+        },
         "agentbridge.session.confirmClose": {
           "type": "boolean",
           "default": true,
