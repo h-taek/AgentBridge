@@ -37,6 +37,8 @@ export interface SessionMeta {
   // 서브에 지정된 모델 이름과 effort (0.8.0). 다시 열 때 하니스 인자로 돌려 넣는다.
   subModel?: string;
   subEffort?: string;
+  // 보드에서 숨긴 시각 (0.10.0 spec/05 §7).
+  boardHiddenAt?: string;
 }
 
 export function toLegacy(workspaceId: string, s: CoreSessionMeta): SessionMeta {
@@ -54,6 +56,7 @@ export function toLegacy(workspaceId: string, s: CoreSessionMeta): SessionMeta {
     agentName: s.agentName,
     subModel: s.subModel,
     subEffort: s.subEffort,
+    boardHiddenAt: s.boardHiddenAt,
   };
 }
 
@@ -120,6 +123,18 @@ export async function renameSession(
   name: string,
 ): Promise<void> {
   await getWorkspaceStore().updateSessionMeta(workspaceId, sessionId, { title: name });
+}
+
+// 보드 숨김을 켜고 끈다 (0.10.0 spec/05 §7).
+export async function setBoardHidden(workspaceId: string, sessionId: string, hidden: boolean): Promise<void> {
+  await getWorkspaceStore().updateSessionMeta(workspaceId, sessionId, {
+    boardHiddenAt: hidden ? new Date().toISOString() : undefined,
+  });
+}
+
+// 워크스페이스 이름(보드 박스 이름표)을 바꾼다. 폴더 이름은 그대로다 (0.10.0 spec/05 §8).
+export async function renameWorkspace(workspaceId: string, title: string): Promise<void> {
+  await getWorkspaceStore().updateWorkspaceMeta(workspaceId, { title });
 }
 
 export async function deleteSession(workspaceId: string, sessionId: string): Promise<void> {

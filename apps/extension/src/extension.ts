@@ -15,6 +15,7 @@ import {
   HOST_MEMORY_WRITE,
   HOST_AGENT_MODELS,
   HOST_SESSION_REVEAL,
+  HOST_SESSION_TITLE,
   readOwner,
   isOwnerAlive,
   writeWindowMarker,
@@ -353,7 +354,11 @@ export function activate(context: vscode.ExtensionContext) {
   );
 
   // --- 열린 창 보드 (WebviewView, 오른쪽 사이드바) — 보이는 동안만 읽는다 (0.10.0) ---
-  const boardView = new BoardViewProvider(assets);
+  // 보드에서 이 창 세션의 이름을 고치면 왼쪽 목록에서 고친 것과 같이 탭 제목과 목록을 갱신한다.
+  const boardView = new BoardViewProvider(assets, (sessionId, name) => {
+    updateSessionTabTitle(sessionId, name);
+    void sessionsView.refresh();
+  });
   context.subscriptions.push(
     vscode.window.registerWebviewViewProvider(BoardViewProvider.viewType, boardView),
     boardView,
@@ -422,6 +427,14 @@ export function activate(context: vscode.ExtensionContext) {
           return 'ok';
         }
         return (await openClosedSession(basename(dirname(dirname(sessionDir))), sessionId)) ? 'opened' : '세션 없음';
+      },
+      // 다른 창 보드에서 이 창 세션의 이름을 고쳤을 때 (0.10.0). 이름은 이미 저장돼 있어 화면만 고친다.
+      [HOST_SESSION_TITLE]: (req, sessionDir) => {
+        const name = (req.payload as { name?: unknown } | undefined)?.name;
+        if (typeof name !== 'string' || !name) return '이름 없음';
+        updateSessionTabTitle(basename(sessionDir), name);
+        void sessionsView.refresh();
+        return 'ok';
       },
       // 모델이 남기는 지식. 쓰는 주체가 화면을 쥔 쪽이라 쓰는 순간이 곧 갱신하는 순간이다.
       [HOST_MEMORY_WRITE]: async (req) => {

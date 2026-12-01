@@ -3,7 +3,7 @@
 //
 // 순서: 저장소 workspaces/ 폴더 → 각 폴더의 살아 있는 창 표시 → workspace.json → 창이 있는
 // 워크스페이스의 열린 세션만 owner.json·상태 입력. 창이 없는 워크스페이스는 닫힌 카드만 낼 수 있어서,
-// workspace.json이 카드 기간(48시간) 안에 바뀐 것만 읽는다.
+// workspace.json이 마지막 카드 기간(2주) 안에 바뀐 것만 읽는다.
 
 import { promises as fsp } from 'fs';
 import { join } from 'path';
@@ -17,8 +17,8 @@ import {
   type SessionActivity,
 } from '@agentbridge/core';
 import { getWorkspaceStore } from '../core/coreInstances';
-import { toLegacy, filterAndSortSessions, type SessionMeta } from '../core/sessionRegistry';
-import { buildBoard, BOARD_CLOSED_WINDOW_MS, type BoardWindowInput, type BoardWindowView } from './boardModel';
+import { toLegacy, filterAndSortSessions, setBoardHidden, type SessionMeta } from '../core/sessionRegistry';
+import { buildBoard, BOARD_LAST_CARD_WINDOW_MS, type BoardWindowInput, type BoardWindowView } from './boardModel';
 
 export interface ReadBoardOptions {
   now?: number;
@@ -55,7 +55,7 @@ export async function readBoard(opts: ReadBoardOptions = {}): Promise<BoardWindo
       // 창이 없다. 마지막 대화가 기간 안인 세션이 있으면 workspace.json도 그 안에 바뀌었다.
       try {
         const st = await fsp.stat(join(wsDir, 'workspace.json'));
-        if (now - st.mtimeMs > BOARD_CLOSED_WINDOW_MS) continue;
+        if (now - st.mtimeMs > BOARD_LAST_CARD_WINDOW_MS) continue;
       } catch {
         continue;
       }
@@ -102,7 +102,7 @@ export async function readBoard(opts: ReadBoardOptions = {}): Promise<BoardWindo
     });
   }
 
-  return buildBoard({
+  const board = buildBoard({
     windows,
     ownerPidOf: (wid, sid) => owners.get(key(wid, sid)),
     activityOf: (wid, sid) => activities.get(key(wid, sid)) ?? 'idle',
@@ -110,4 +110,19 @@ export async function readBoard(opts: ReadBoardOptions = {}): Promise<BoardWindo
     thisPid,
     now,
   });
+
+  // 숨긴 세션의 카드가 기간이 지나 보드에서 빠졌으면 숨김을 푼다 — 나중에 다시 쓰면 평범한 카드로
+  // 오른다 (spec/05 §7). 숨김 표시가 있는 세션만 보므로 쓰기는 그 순간 한 번뿐이다.
+  const onBoard = new Set(board.flatMap((w) => w.cards.map((c) => key(w.workspaceId, c.sessionId))));
+  for (const w of windows) {
+    for (const s of w.sessions) {
+      if (s.boardHiddenAt === undefined || onBoard.has(key(w.workspaceId, s.sessionId))) continue;
+      try {
+        await setBoardHidden(w.workspaceId, s.sessionId, false);
+      } catch {
+        // 그 사이 지워진 세션이다. 다음 읽기에서 다시 보지 않는다.
+      }
+    }
+  }
+  return board;
 }
