@@ -629,7 +629,8 @@ describe('modelTable — 파서·조합·렌더 (0.8.0 §1·§2)', () => {
 
     assert.deepEqual(
       validateModelSelections({ claude: 'claude-opus-5-5' }, {}, tables),
-      ['claude의 claude-opus-5-5에 --effort가 없다. 받는 값: low medium high xhigh max'],
+      [],
+      'effort 없이 모델만 주면 기본 effort로 돈다',
     );
 
     assert.deepEqual(

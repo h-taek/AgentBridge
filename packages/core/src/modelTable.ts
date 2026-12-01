@@ -473,10 +473,8 @@ export function validateModelSelections(
       continue;
     }
 
-    if (effort === undefined) {
-      errors.push(`${harness}의 ${model}에 --effort가 없다. 받는 값: ${row.efforts.join(' ')}`);
-      continue;
-    }
+    // effort를 넘기지 않으면 그 하니스·모델의 기본 effort로 돈다(spec/04 §5-2).
+    if (effort === undefined) continue;
 
     if (!row.efforts.includes(effort)) {
       errors.push(

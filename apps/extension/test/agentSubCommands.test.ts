@@ -625,21 +625,6 @@ describe('handleStart — 모델·effort 검사와 스폰 연결 (0.8.0 §3·§6
       /--model의 codex는 --harness에 없다/,
     );
 
-    // 3) 모델은 있는데 effort가 없다
-    await assert.rejects(
-      () =>
-        handleStart(
-          {
-            id: 'r3',
-            kind: HOST_AGENT_START,
-            at: 0,
-            payload: { prompt: '작업', harnesses: ['claude'], models: { claude: 'claude-opus-5-5' } },
-          },
-          parentSessionDir,
-        ),
-      /claude의 claude-opus-5-5에 --effort가 없다\. 받는 값: low medium high/,
-    );
-
     // 3-2) 별칭은 전체 id를 적어 거절한다 (effort가 있어도)
     await assert.rejects(
       () =>
