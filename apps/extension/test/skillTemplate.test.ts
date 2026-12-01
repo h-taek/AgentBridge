@@ -419,10 +419,13 @@ describe('agentbridge-orchestration 스킬 (0.10.0 spec/04)', () => {
         // 메인이 검수하면 다른 제조사 구현자
         'Prefer a model from a vendor other than yours; failing that, a model other than yours.',
         'Do not pile the work onto one harness.',
-        // 맡길 때마다 남은 사용량 확인
-        'Every time before you hand a sub work — before each `agent start` and each `agent send` — check that harness\'s remaining usage with `agent models --harness <harness>`.',
+        // 맡길 때마다 남은 사용량을 새로 확인하고, 그 확인의 값만 쓴다
+        '### Remaining usage — check it before every hand-off',
+        'Right before each `agent start` and each `agent send`, run `agent models --harness <harness>` for the harness you are about to use.',
+        'No hand-off goes out without that run in front of it.',
+        'Decide and report from that run only. A number you read earlier in the conversation is out of date',
+        "When you tell the user how much a harness has left, copy that run's line as printed. Never say a harness is at 100% or has plenty left without it.",
         // 남은 사용량과 한도로 멈춘 서브의 재선택
-        'Every time before you hand a sub work',
         'Do not choose a harness that does not have enough left to finish the work.',
         "When a sub stops on a usage limit (`agent read <name> --screen` shows it), do not wait for that harness's next reset — choose again from another harness.",
       );
