@@ -39,8 +39,7 @@ type HookEventName =
   | 'PreInvocation'
   | 'PostInvocation'
   | 'Stop'
-  | 'StopFailure'
-  | 'PermissionRequest';
+  | 'StopFailure';
 
 const TOML_MARKER_START = '# AgentBridge BEGIN';
 const TOML_MARKER_END = '# AgentBridge END';
@@ -118,10 +117,7 @@ export function createHookInstaller(opts: HookInstallerOptions): HookInstaller {
       '--event',
       quoteArg(event),
     ].join(' ');
-    // PermissionRequest는 헬퍼가 무엇으로 끝나든 0으로 끝낸다. claude는 이 이벤트의 exit 2를
-    // 승인 거절로 읽으므로, 우리 신호 기록 실패가 사용자의 승인 창을 막으면 안 된다.
-    const tail = event === 'PermissionRequest' ? ' || true' : '';
-    return `if [ -x ${exec} ] && [ -f ${helper} ]; then ${run}${tail}; fi`;
+    return `if [ -x ${exec} ] && [ -f ${helper} ]; then ${run}; fi`;
   }
 
   // 내용이 같으면 안 쓴다. 훅 커맨드가 바뀌면 codex가 신뢰를 다시 묻기 때문에,
@@ -216,10 +212,6 @@ export function createHookInstaller(opts: HookInstallerOptions): HookInstaller {
       },
       StopFailure: {
         hooks: [{ type: 'command', command: buildHookCommand('claude', 'StopFailure') }],
-      },
-      // 승인 창이 뜬 순간의 신호 (research 04 §1). 승인 결정도 맥락 주입도 하지 않는다.
-      PermissionRequest: {
-        hooks: [{ type: 'command', command: buildHookCommand('claude', 'PermissionRequest') }],
       },
     });
 
@@ -377,9 +369,6 @@ export function createHookInstaller(opts: HookInstallerOptions): HookInstaller {
       // 아예 없어 부모 턴만 온다 (research 04 §2).
       Stop: {
         hooks: [{ type: 'command', command: buildHookCommand('codex', 'Stop') }],
-      },
-      PermissionRequest: {
-        hooks: [{ type: 'command', command: buildHookCommand('codex', 'PermissionRequest') }],
       },
     });
 

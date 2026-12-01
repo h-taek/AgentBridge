@@ -116,7 +116,6 @@ export * from './cliAdapter/turnSignal';
 export * from './cliAdapter/codexSandbox';
 export * from './cliAdapter/launchArgs';
 export * from './sessionStatus';
-export * from './permissionWait';
 
 // 서브에이전트 (0.5.0 4단계)
 export * from './modelTable';

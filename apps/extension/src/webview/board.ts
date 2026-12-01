@@ -23,7 +23,7 @@ interface CardData {
   sessionId: string;
   name: string;
   model: SpriteHarness;
-  activity: 'idle' | 'running' | 'done' | 'unknown' | 'waiting';
+  activity: 'idle' | 'running' | 'done' | 'unknown';
   /** 탭이 닫힌 세션이다. */
   closed: boolean;
   /** 보드에서 숨긴 카드다. 숨김 묶음으로 옮겨 그린다. */
@@ -298,7 +298,7 @@ function card(c: CardData, workspaceId: string, color: string, x: number, y: num
   const key = keyOf(workspaceId, c.sessionId);
   b.className = [
     'card',
-    c.closed ? 'closed' : c.activity === 'waiting' ? 'wait' : '',
+    c.closed ? 'closed' : '',
     c.hidden ? 'hidden' : '',
     selected.has(key) ? 'selected' : '',
   ]
@@ -373,7 +373,7 @@ function card(c: CardData, workspaceId: string, color: string, x: number, y: num
 const EYE = ['x...........x', '.x.........x.', '..xxxxxxxxx..', '.x..x...x..x.', 'x...x...x...x'];
 const EYE_SCALE = 4;
 
-function zone(x: number, y: number, g: BoardGeometry, count: number, waiting: boolean): HTMLDivElement {
+function zone(x: number, y: number, g: BoardGeometry, count: number): HTMLDivElement {
   const z = document.createElement('div');
   z.className = ['zone', count === 0 ? 'empty' : '', expanded ? 'open' : ''].filter(Boolean).join(' ');
   z.style.left = `${x}px`;
@@ -393,7 +393,7 @@ function zone(x: number, y: number, g: BoardGeometry, count: number, waiting: bo
     EYE.forEach((row, yy) => [...row].forEach((ch, xx) => ch === 'x' && ctx.fillRect(xx, yy, 1, 1)));
   }
   const num = document.createElement('span');
-  num.className = waiting ? 'count wait' : 'count';
+  num.className = 'count';
   num.textContent = count > 0 ? String(count) : '';
   z.append(cv, num);
   z.addEventListener('click', () => {
@@ -476,10 +476,9 @@ function render(): void {
     root.appendChild(label);
   });
 
-  const waitingHidden = hidden.some(({ c }) => !c.closed && c.activity === 'waiting');
   for (const cell of layout.cells) {
     if (cell.group === zoneGroup) {
-      root.appendChild(zone(cell.x, cell.y, g, hidden.length, waitingHidden));
+      root.appendChild(zone(cell.x, cell.y, g, hidden.length));
       continue;
     }
     if (cell.group === hiddenGroup) {

@@ -119,29 +119,17 @@ describe('boardSource', () => {
   });
 
   describe('카드 활동 — 원래 상태값을 그대로 넘긴다', () => {
-    // 세션 폴더에 턴 시작·끝·승인 대기 신호를 심는다.
+    // 세션 폴더에 턴 시작·끝 신호를 심는다.
     async function signals(
       wid: string,
       sid: string,
-      sig: { start?: number; end?: number; wait?: number },
+      sig: { start?: number; end?: number },
     ): Promise<void> {
       const dir = join(root, 'workspaces', wid, 'sessions', sid);
       const ev = (event: string, at: number) => JSON.stringify({ agent: 'claude', event, sessionId: sid, at });
       if (sig.start !== undefined) await fs.writeFile(join(dir, 'turn-start.json'), ev('UserPromptSubmit', sig.start));
       if (sig.end !== undefined) await fs.writeFile(join(dir, 'turn-signal.json'), ev('Stop', sig.end));
-      if (sig.wait !== undefined) await fs.writeFile(join(dir, 'permission-wait.json'), ev('PermissionRequest', sig.wait));
     }
-
-    it('waiting은 바뀌지 않고 그대로 간다 — 열어 본 시각이 뒤여도', async () => {
-      const w = randomUUID(), s = randomUUID();
-      const t = Date.now() - 5_000;
-      await seed(w, 'wait', [s], true, process.pid, {
-        extra: { [s]: { lastOpenedAt: new Date().toISOString() } },
-      });
-      await signals(w, s, { start: t, wait: t + 1_000 });
-      const board = await readBoard({ thisPid: process.pid });
-      assert.equal(board[0].cards[0].activity, 'waiting');
-    });
 
     it('턴이 끝난 뒤 열어 보지 않았으면 done이다', async () => {
       const w = randomUUID(), s = randomUUID();

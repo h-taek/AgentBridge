@@ -42,8 +42,6 @@ import {
   buildModelTable,
   validateModelSelections,
   formatSubLabel,
-  computeSessionActivity,
-  readSessionActivityInputs,
   type HarnessRunner,
   type NameUsage,
   type SpawnExtras,
@@ -506,19 +504,9 @@ async function handleSend(req: HostRequest, sessionDir: string): Promise<string>
   if (!prompt) throw new Error('프롬프트가 비어 있다');
 
   const sub = await findSub(workspaceId, sessionId, name);
-  // 승인 대기 중인 서브에는 보내지 않는다. 입력 끝의 Enter는 승인 창의 기본값(허용)을 눌러, 사용자가
-  // 보지 못한 도구 실행을 메인이 승인해 버릴 수 있다. 닫힘으로 기록됐어도 대기가 살아 있으면 막는다 —
-  // 기록과 실제 PTY가 어긋날 수 있다. 패널도 같은 판정으로 한 번 더 막지만, 메인에게 줄 이유는 여기서 말한다.
-  const inputs = await readSessionActivityInputs(workspaceStore.getWorkspacePath(workspaceId), sub.sessionId);
-  if (computeSessionActivity(inputs, Date.now()) === 'waiting') {
-    throw new Error(
-      `${name}은 자기 탭에서 사용자의 도구 실행 승인을 기다리는 중이라 지침을 보내지 않는다. ` +
-        '보낸 글의 Enter가 승인 창을 눌러 버릴 수 있다. 사용자에게 승인을 부탁하고, 끝난 뒤에 다시 보낸다.',
-    );
-  }
   const panel = getActivePanel(sub.sessionId);
   if (!panel || !panel.alive) throw new Error(`${name}은 지금 도는 세션이 아니다. 탭이 닫혔으면 끝난 것이다.`);
-  if (!(await panel.sendPrompt(prompt))) throw new Error(`${name}에 지침을 넣지 못했다`);
+  if (!panel.sendPrompt(prompt)) throw new Error(`${name}에 지침을 넣지 못했다`);
   return `${name}에 지침을 보냈다.`;
 }
 

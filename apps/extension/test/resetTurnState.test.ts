@@ -9,7 +9,6 @@ import {
   readSessionActivityInputs,
   resolveTurnStartFile,
   resolveTurnSignalFile,
-  resolvePermissionWaitFile,
 } from '@agentbridge/core';
 
 async function exists(p: string): Promise<boolean> {
@@ -30,31 +29,21 @@ describe('resetTurnState — 새 PTY의 기본 상태', () => {
     await fs.rm(ws, { recursive: true, force: true });
   });
 
-  it('turn-start.json과 permission-wait.json을 지우고 turn-signal.json은 둔다', async () => {
+  it('turn-start.json을 지우고 turn-signal.json은 둔다', async () => {
     const start = resolveTurnStartFile(ws, SID);
     const signal = resolveTurnSignalFile(ws, SID);
-    const wait = resolvePermissionWaitFile(dir);
     await fs.writeFile(start, JSON.stringify({ agent: 'codex', event: 'UserPromptSubmit', sessionId: SID, at: 100 }));
     await fs.writeFile(signal, JSON.stringify({ agent: 'codex', event: 'Stop', sessionId: SID, transcriptPath: '/t', complete: true, at: 50 }));
-    await fs.writeFile(wait, JSON.stringify({ agent: 'codex', event: 'PermissionRequest', at: 110 }));
 
     await resetTurnState(dir);
 
     assert.equal(await exists(start), false);
-    assert.equal(await exists(wait), false);
     assert.equal(await exists(signal), true);
   });
 
   it('파일이 없어도 던지지 않는다', async () => {
     await resetTurnState(dir);
     await resetTurnState(dir);
-  });
-
-  it('하나만 있어도 된다', async () => {
-    const wait = resolvePermissionWaitFile(dir);
-    await fs.writeFile(wait, JSON.stringify({ agent: 'claude', event: 'PermissionRequest', at: 1 }));
-    await resetTurnState(dir);
-    assert.equal(await exists(wait), false);
   });
 
   it('없는 폴더여도 던지지 않는다', async () => {
