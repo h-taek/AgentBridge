@@ -250,7 +250,12 @@ export type ModelTableContext = {
   scores?: ModelScores;
   tiers?: Record<string, ModelTier>;
   scoresError?: string;
+  /** 사용량이 언제 받은 값인지 적을 기준 시각. 없으면 적지 않는다. */
+  now?: number;
 };
+
+// 이보다 오래된 사용량이면 머리줄에 받은 지 몇 분인지 적는다. 사용량 저장소가 다시 받지 않는 간격과 같다.
+const USAGE_STALE_MS = 60_000;
 
 // llm-stats 약관의 출처 표기 조건이라 표가 하나라도 그려지면 늘 싣는다.
 const SOURCE_LINE = '코딩·추론·에이전트·가격: llm-stats.com (https://llm-stats.com)';
@@ -350,9 +355,11 @@ function usageLines(snap: UsageSnapshot | undefined): string[] {
   return snap.windows.length > 0 ? [`   ${windowsText(snap.windows)}`] : [];
 }
 
-function headerLine(harness: CliKind, snap: UsageSnapshot | undefined): string {
+function headerLine(harness: CliKind, snap: UsageSnapshot | undefined, now?: number): string {
   const plan = snap?.planName ? snap.planName.charAt(0).toUpperCase() + snap.planName.slice(1) : '';
-  return plan ? `## ${harness} — ${plan}` : `## ${harness}`;
+  const head = plan ? `## ${harness} — ${plan}` : `## ${harness}`;
+  if (!snap || now === undefined || now - snap.fetchedAt < USAGE_STALE_MS) return head;
+  return `${head} (사용량은 ${Math.floor((now - snap.fetchedAt) / 60_000)}분 전 값)`;
 }
 
 /** 모델 표를 spec/04 §3 형식의 텍스트로 그린다. */
@@ -363,7 +370,7 @@ export function renderModelTable(tables: HarnessTable[], ctx: ModelTableContext 
 
   const blocks = tables.map((table) => {
     const snap = ctx.usage?.[table.harness];
-    const lines = [headerLine(table.harness, snap), ...usageLines(snap), ''];
+    const lines = [headerLine(table.harness, snap, ctx.now), ...usageLines(snap), ''];
     if ('error' in table) {
       lines.push(`  조회 실패 (${table.error})`);
       return lines.join('\n');

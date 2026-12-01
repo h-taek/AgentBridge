@@ -444,8 +444,8 @@ export function activate(context: vscode.ExtensionContext) {
       },
       // PTY를 만지는 넷 (0.5.0 W3). 본체는 subagents.ts에 있다.
       ...subagentHostHandlers,
-      // 모델 목록에 사이드바 사용량과 모델표 파일을 함께 싣는다. 스냅샷이 이미 있으면 조회를
-      // 기다리지 않는다 — 조회가 토큰 갱신(하니스를 한 번 띄움)까지 가면 그만큼 멈춘다.
+      // 모델 목록에 사이드바 사용량과 모델표 파일을 함께 싣는다. 사용량은 부를 때마다 다시 받는다
+      // (저장소가 60초 안에 받은 값은 다시 받지 않는다).
       [HOST_AGENT_MODELS]: createModelsHandler({
         usage: () => usageStore.getAll(),
         refreshUsage: () => usageStore.refresh(),

@@ -334,6 +334,24 @@ describe('modelTable — 파서·조합·렌더 (0.8.0 §1·§2)', () => {
     assert.equal(lines[2], '');
   });
 
+  it('renderModelTable — 받은 지 1분이 넘은 사용량은 머리줄에 몇 분 전 값인지 적는다', () => {
+    const now = new Date(2026, 11, 1, 18, 0).getTime();
+    const head = (fetchedAt: number, planName: string | null = 'Max 20x'): string =>
+      renderModelTable(
+        [{ harness: 'claude', rows: [{ name: 'claude-opus-5-5', efforts: [], aliases: [] }] }],
+        {
+          now,
+          usage: {
+            claude: { ...usageSnap('claude', planName, [{ id: 'session', usedPercent: 30, resetsAt: null }]), fetchedAt },
+          },
+        },
+      ).split('\n')[0];
+    assert.equal(head(now - 59_999), '## claude — Max 20x');
+    assert.equal(head(now - 60_000), '## claude — Max 20x (사용량은 1분 전 값)');
+    assert.equal(head(now - 5 * 60_000 - 30_000), '## claude — Max 20x (사용량은 5분 전 값)');
+    assert.equal(head(now - 2 * 60_000, null), '## claude (사용량은 2분 전 값)');
+  });
+
   it('renderModelTable — agy 묶음 줄, 창 없는 하니스, codex 요금제', () => {
     // normalizeUsage가 만드는 모양: windows는 Gemini 묶음의 창이고 groups에 두 묶음이 다 있다.
     const geminiWindows: UsageSnapshot['windows'] = [
@@ -844,8 +862,9 @@ describe('modelLookup — 가짜 실행기와 호스트 처리기', () => {
     let scoresFile: string;
     const claudeOnly = { id: 'u', kind: HOST_AGENT_MODELS, at: 0, payload: { harnesses: ['claude'] } };
     const run: HarnessRunner = async () => CLAUDE_FIXTURE;
-    const maxPlan = (): Partial<Record<CliKind, UsageSnapshot>> => ({
-      claude: usageSnap('claude', 'Max 20x', [{ id: 'session', usedPercent: 30, resetsAt: null }]),
+    // 방금 받은 사용량. 받은 지 1분이 넘으면 머리줄에 몇 분 전 값인지 붙는다.
+    const maxPlan = (usedPercent = 30, fetchedAt = Date.now()): Partial<Record<CliKind, UsageSnapshot>> => ({
+      claude: { ...usageSnap('claude', 'Max 20x', [{ id: 'session', usedPercent, resetsAt: null }]), fetchedAt },
     });
 
     beforeEach(async () => {
@@ -906,17 +925,31 @@ describe('modelLookup — 가짜 실행기와 호스트 처리기', () => {
       assert.match(out, /^## claude — Max 20x/);
     });
 
-    it('스냅샷이 다 있으면 기다리지 않는다', async () => {
+    it('스냅샷이 있어도 부를 때마다 다시 받고 새 값으로 그린다', async () => {
       let calls = 0;
+      let used = 0;
       const handler = createModelsHandler({
         run,
-        usage: maxPlan,
+        usage: () => maxPlan(used),
         refreshUsage: async () => {
           calls += 1;
+          used = 28; // 서브가 돈 뒤 다시 받은 값
         },
       });
-      await handler(claudeOnly);
-      assert.equal(calls, 0);
+      const out = await handler(claudeOnly);
+      assert.equal(calls, 1);
+      assert.match(out, /^## claude — Max 20x\n {3}5시간 72% 남음\n/);
+    });
+
+    it('다시 받기가 늦으면 받아 둔 값으로 그리고 머리줄에 몇 분 전 값인지 적는다', async () => {
+      const handler = createModelsHandler({
+        run,
+        usage: () => maxPlan(30, Date.now() - 6 * 60_000),
+        refreshUsage: () => new Promise<void>(() => {}),
+        usageWaitMs: 50,
+      });
+      const out = await handler(claudeOnly);
+      assert.match(out, /^## claude — Max 20x \(사용량은 6분 전 값\)\n {3}5시간 70% 남음\n/);
     });
 
     it('사용량이 비어 있으면 한 번 기다린다', async () => {

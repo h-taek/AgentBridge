@@ -421,7 +421,7 @@ export function createModelsHandler(deps?: {
   timeoutMs?: number;
   /** 사이드바가 받아 둔 사용량 스냅샷. 동기다. */
   usage?: () => UsageMap;
-  /** 스냅샷이 없는 하니스가 있을 때만 `usageWaitMs`까지 기다린다. */
+  /** 부를 때마다 사용량을 다시 받게 하고 `usageWaitMs`까지 기다린다. */
   refreshUsage?: () => Promise<void>;
   usageWaitMs?: number;
   scoresFile?: () => string;
@@ -438,10 +438,10 @@ export function createModelsHandler(deps?: {
     const harnesses = parseHarnessesPayload(req.payload);
     const run = deps?.run ?? createHarnessRunner();
 
+    // 서브에게 맡기기 직전의 확인이라 받아 둔 값을 그대로 쓰지 않는다. 늦으면 받아 둔 값으로 그리고,
+    // 머리줄에 받은 지 몇 분인지 적는다.
     const loadUsage = async (): Promise<UsageMap> => {
-      const first = readUsage();
-      if (!deps?.refreshUsage || harnesses.every((h) => first[h])) return first;
-      await waitForUsage(deps.refreshUsage, deps.usageWaitMs ?? USAGE_WAIT_MS);
+      if (deps?.refreshUsage) await waitForUsage(deps.refreshUsage, deps.usageWaitMs ?? USAGE_WAIT_MS);
       return readUsage();
     };
 
@@ -451,6 +451,7 @@ export function createModelsHandler(deps?: {
       deps?.scoresFile ? readModelScores(deps.scoresFile()) : Promise.resolve(undefined),
     ]);
     return renderModelTable(tables, {
+      now: Date.now(),
       usage,
       scores: scoreFile?.scores,
       tiers: scoreFile?.tiers,
