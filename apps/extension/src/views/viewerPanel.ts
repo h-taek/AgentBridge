@@ -367,7 +367,6 @@ class Viewer {
     // 문서 경로는 고른 세션의 작업 디렉터리 기준이다. 세션마다 답이 다를 수 있어 고른 뒤에 센다.
     const text = buildViewerPrompt(docRelativePath(session.cwd, this.page.fsPath), el, msg.note ?? '');
     output.log(`viewer: send → ${sessionId} 줄 ${el.line} (${text.length}자)`);
-    // false는 안 보낸 것이다 — 세션이 죽었거나 승인 대기 중이라 패널이 쓰지 않았다.
     const ok = await queueSend(sessionId, () => panel.sendPrompt(text));
     this.post(
       ok

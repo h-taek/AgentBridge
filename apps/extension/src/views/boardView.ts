@@ -235,7 +235,7 @@ export class BoardViewProvider implements vscode.WebviewViewProvider {
     --board-idle: var(--vscode-descriptionForeground, #8c92a6);
     --board-bg: var(--vscode-sideBar-background, var(--vscode-editor-background));
     --board-edge: var(--vscode-panel-border, var(--vscode-descriptionForeground));
-    /* 워크스페이스 박스 색. 빨강은 승인 대기 카드 색이라 뺀다. */
+    /* 워크스페이스 박스 색. 빨강은 캐릭터의 승인 대기 색으로 남겨 두어 뺀다. */
     --board-ws-0: var(--vscode-charts-blue, #5cc8ff);
     --board-ws-1: var(--vscode-charts-green, #5fd38d);
     --board-ws-2: var(--vscode-charts-yellow, #f2b544);
@@ -353,8 +353,6 @@ export class BoardViewProvider implements vscode.WebviewViewProvider {
   .card > * { position: relative; }
   .card:hover::before { background: var(--vscode-list-hoverBackground, var(--board-card-bg)); }
   .card:focus-visible { outline: none; background: var(--vscode-focusBorder); }
-  /* 승인 대기 — 테두리 굵기는 그대로 두고 테두리와 하이라이트만 빨강이다. */
-  .card.wait { background: var(--board-wait); --board-hi: var(--board-wait); }
   .card.closed { opacity: .7; }
   .card.closed:hover { opacity: .85; }
   .card.hidden { opacity: .45; }
@@ -380,8 +378,7 @@ export class BoardViewProvider implements vscode.WebviewViewProvider {
   }
   .card.selected { opacity: 1; }
   body.dragging, body.dragging * { cursor: grabbing !important; }
-  /* 숨김 칸 — 뱀 순서 맨 끝 한 칸. 늘 보인다. 숫자는 숨긴 카드 수(없으면 비움)이고, 숨긴 세션이
-     승인을 기다리면 빨강이다. */
+  /* 숨김 칸 — 뱀 순서 맨 끝 한 칸. 늘 보인다. 숫자는 숨긴 카드 수(없으면 비움)다. */
   .zone {
     position: absolute;
     box-sizing: border-box;
@@ -403,7 +400,6 @@ export class BoardViewProvider implements vscode.WebviewViewProvider {
   }
   .zone > * { position: relative; image-rendering: pixelated; }
   .zone .count { min-height: 17px; font-size: 13px; line-height: 17px; font-weight: 600; color: var(--vscode-descriptionForeground); }
-  .zone .count.wait { color: var(--board-wait); }
   .zone.open { background: var(--vscode-descriptionForeground); }
   .zone.empty { cursor: default; }
   .zone.over { background: var(--vscode-foreground); }

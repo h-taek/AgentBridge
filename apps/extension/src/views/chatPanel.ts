@@ -9,11 +9,9 @@ import { setHookDisabled } from '../core/hookStatusStore';
 import { getSessions, renameSession, deleteSession, setModelSessionId, type SessionMeta } from '../core/sessionRegistry';
 import { captureSessionIdFromHook, watchHookErrors, resolveHookErrorFile, sendAfterTurnStart } from '@agentbridge/core';
 import * as workspaceStore from '../core/workspaceStore';
-import { isUserInput } from './terminalInput';
 import {
   computeSessionActivity,
   readSessionActivityInputs,
-  clearPermissionWait,
   acquireOwnership,
   resetTurnState,
   updateOwnerSize,
@@ -385,8 +383,6 @@ export class ChatPanel {
         case 'input':
           // 기록은 transcript 파일에서 읽음(M2-5) — 입력은 PTY로만. CLI가 자기 transcript에 기록.
           this.ptyProcess?.write(msg.data);
-          // 사용자 입력이 들어오면 승인 대기가 풀린다. 터미널이 스스로 내는 응답은 입력이 아니다.
-          if (isUserInput(msg.data)) this.clearPermissionWaitOfSession();
           break;
         case 'resize':
           this.cols = msg.cols;
@@ -505,8 +501,7 @@ export class ChatPanel {
     try {
       const wsDir = workspaceStore.getWorkspacePath(workspaceId);
       const inputs = await readSessionActivityInputs(wsDir, sessionId);
-      const activity = computeSessionActivity(inputs, Date.now());
-      return activity === 'running' || activity === 'waiting';
+      return computeSessionActivity(inputs, Date.now()) === 'running';
     } catch {
       return false; // 판정할 수 없으면 묻지 않는다. 못 묻는 것이 잘못 막는 것보다 낫다
     }
@@ -598,17 +593,10 @@ export class ChatPanel {
   //
   // 제출은 붙여넣기가 끝난 뒤에 따로 보낸다. 실측에서는 1초를 뒀는데 그건 사람이 보는 간격이라
   // 여기서는 짧게 잡고, 게이트 1 라이브에서 이 값으로 세 하니스가 다 받는지 확인한다.
-  //
-  // 하니스가 도구 실행 승인을 묻는 중(세션 활동 'waiting')이면 아무것도 쓰지 않고 false를 돌려준다.
-  // 끝의 Enter가 승인 창의 기본값(허용)을 눌러, 사용자가 보지 못한 도구 실행을 승인해 버리기 때문이다.
-  // 사용자가 이 탭에 직접 치는 키는 막지 않는다 — 그 사람이 승인 질문에 답하는 중이다.
-  async sendPrompt(text: string): Promise<boolean> {
-    if (!this.ptyProcess || !text) return false;
-    if (await this.isWaitingForApproval()) return false;
+  sendPrompt(text: string): boolean {
     const pty = this.ptyProcess;
-    if (!pty) return false; // 확인하는 사이 죽었다
+    if (!pty || !text) return false;
     pty.write(`\x1b[200~${text}\x1b[201~`);
-    this.clearPermissionWaitOfSession(); // 메인이 보낸 글도 PTY에 닿는 입력이라 승인 대기를 푼다
     setTimeout(() => {
       try {
         pty.write('\r');
@@ -617,24 +605,14 @@ export class ChatPanel {
       }
     }, SUBMIT_DELAY_MS);
     return true;
-  }
-
-  // 이 세션의 승인 대기 표시를 지운다. PTY에 사용자·메인이 쓴 입력이 닿는 모든 자리에서 부른다.
-  private clearPermissionWaitOfSession(): void {
-    if (!this.opts.workspaceId || !this.opts.sessionId) return;
-    void clearPermissionWait(workspaceStore.getSessionDir(this.opts.workspaceId, this.opts.sessionId));
   }
 
   // 슬래시 명령을 넣는다. sendPrompt와 달리 괄호 붙여넣기로 감싸지 않는다 — 붙여넣은 글은
   // 명령이 아니라 모델에게 보낼 글로 받힐 수 있다.
-  // 승인 대기 중이면 sendPrompt처럼 아무것도 쓰지 않고 false를 돌려준다.
-  async sendCommand(text: string): Promise<boolean> {
-    if (!this.ptyProcess || !text) return false;
-    if (await this.isWaitingForApproval()) return false;
+  sendCommand(text: string): void {
     const pty = this.ptyProcess;
-    if (!pty) return false; // 확인하는 사이 죽었다
+    if (!pty || !text) return;
     pty.write(text);
-    this.clearPermissionWaitOfSession();
     setTimeout(() => {
       try {
         pty.write('\r');
@@ -642,19 +620,6 @@ export class ChatPanel {
         /* 그 사이 죽었다 */
       }
     }, SUBMIT_DELAY_MS);
-    return true;
-  }
-
-  // 상태 표시가 쓰는 판정 그대로 'waiting'인가. 읽지 못하면 막지 않는다(isTurnRunning과 같은 방향).
-  private async isWaitingForApproval(): Promise<boolean> {
-    const { workspaceId, sessionId } = this.opts;
-    if (!workspaceId || !sessionId) return false;
-    try {
-      const inputs = await readSessionActivityInputs(workspaceStore.getWorkspacePath(workspaceId), sessionId);
-      return computeSessionActivity(inputs, Date.now()) === 'waiting';
-    } catch {
-      return false;
-    }
   }
 
   // preserveFocus를 켜면 이 탭이 자기 그룹에서 앞으로 나오되 키보드 포커스는 있던 자리에
@@ -712,8 +677,8 @@ export class ChatPanel {
     // PTY를 띄우기 전에 마쳐 두어 onData 등록이 늦어지지 않게 한다.
     if (this.opts.workspaceId && this.opts.sessionId) {
       const dir = workspaceStore.getSessionDir(this.opts.workspaceId, this.opts.sessionId);
-      // 새 PTY는 기본 상태에서 시작한다. 이전 PTY가 종료 신호 없이 닫혀 남은 턴 시작·승인 대기
-      // 파일을 지운다. 소유권 가드를 통과한 실제 spawn에서만 돈다(reattach는 이 길을 타지 않는다).
+      // 새 PTY는 기본 상태에서 시작한다. 이전 PTY가 종료 신호 없이 닫혀 남은 턴 시작 파일을
+      // 지운다. 소유권 가드를 통과한 실제 spawn에서만 돈다(reattach는 이 길을 타지 않는다).
       await resetTurnState(dir);
       try {
         await acquireOwnership(dir, { app: 'extension', cols, rows });

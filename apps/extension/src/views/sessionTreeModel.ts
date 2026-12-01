@@ -39,10 +39,8 @@ export function childSessions(allSessions: SessionMeta[], parentSessionId: strin
 // 수도 없다. 세션 폴더에 남은 신호는 과거의 흔적일 뿐이라 그대로 읽으면 도는 중에 닫은
 // 세션이 모름으로, 끝나고 닫은 세션이 완료로 남는다. 그래서 표시 전에 여기서 잘라낸다.
 // 집계보다 앞에 걸어야 닫힌 자식이 부모 행을 물들이지 않는다.
-// 승인 대기는 왼쪽 목록에 따로 그리지 않는다 — 도는 중으로 보인다(아이콘 파일이 없다).
 export function visibleActivity(active: boolean, activity: SessionActivity): SessionActivity {
-  if (!active) return 'idle';
-  return activity === 'waiting' ? 'running' : activity;
+  return active ? activity : 'idle';
 }
 
 // 아이콘 키 — esbuild가 굽는 media/dots/<key> 파일명과 맞춘다. idle은 접미사 없음(기존 파일명 유지).
