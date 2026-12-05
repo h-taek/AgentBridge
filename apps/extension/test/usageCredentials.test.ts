@@ -8,6 +8,7 @@ import {
   readClaudeCredential,
   readCodexCredential,
   readAgyCredential,
+  formatClaudePlan,
   type CredentialIO,
 } from '../src/core/usage/credentials';
 
@@ -100,6 +101,33 @@ describe('usage/credentials', () => {
     it('리프레시 토큰을 싣지 않는다', () => {
       const c = readClaudeCredential(io({ keychain: { 'Claude Code-credentials': claudeBlob('sk-ant-x') } }));
       assert.equal(JSON.stringify(c).includes('rt-secret'), false);
+    });
+
+    it('요금제 필드 subscriptionType과 rateLimitTier를 읽는다', () => {
+      const withPlan = JSON.stringify({
+        claudeAiOauth: {
+          accessToken: 'sk-ant-x',
+          subscriptionType: 'max',
+          rateLimitTier: 'default_claude_max_20x',
+        },
+      });
+      const c = readClaudeCredential(io({ keychain: { 'Claude Code-credentials': withPlan } }));
+      assert.equal(c?.subscriptionType, 'max');
+      assert.equal(c?.rateLimitTier, 'default_claude_max_20x');
+
+      const withoutPlan = readClaudeCredential(
+        io({ keychain: { 'Claude Code-credentials': claudeBlob('sk-ant-x') } }),
+      );
+      assert.equal(withoutPlan?.subscriptionType, null);
+      assert.equal(withoutPlan?.rateLimitTier, null);
+    });
+
+    it('formatClaudePlan이 요금제 표시 문자열을 만든다', () => {
+      assert.equal(formatClaudePlan('max', 'default_claude_max_20x'), 'Max 20x');
+      assert.equal(formatClaudePlan('pro', null), 'Pro');
+      assert.equal(formatClaudePlan('max', 'default_claude_max'), 'Max');
+      assert.equal(formatClaudePlan(null, 'default_claude_max_20x'), null);
+      assert.equal(formatClaudePlan(null, null), null);
     });
   });
 

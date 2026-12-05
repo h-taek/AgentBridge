@@ -19,3 +19,4 @@ const origResolve = (Module as unknown as { _resolveFilename: (req: string, ...r
 // 신원은 각 테스트가 명시적으로 넣는 것만 유효해야 한다.
 delete process.env.AGENTBRIDGE_WS_SESSION;
 delete process.env.AGENTBRIDGE_WS_DIR;
+delete process.env.AGENTBRIDGE_CLI;

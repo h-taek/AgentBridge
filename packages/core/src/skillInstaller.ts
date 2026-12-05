@@ -18,8 +18,12 @@ import { dirname, join } from 'path';
 import type { CliKind } from './shared/cli';
 import type { Logger } from './interfaces';
 import { noopLogger } from './interfaces';
-import { SKILL_DIR_NAME, renderSkillMarkdown } from './skillTemplate';
+import { LEGACY_SKILL_DIR_NAME, SKILL_DIR_NAME, renderSkillMarkdown } from './skillTemplate';
 import { CLEANUP_SKILL_DIR_NAME, renderCleanupSkillMarkdown } from './cleanupSkillTemplate';
+import {
+  ORCHESTRATION_SKILL_DIR_NAME,
+  renderOrchestrationSkillMarkdown,
+} from './orchestrationSkillTemplate';
 
 // 하니스별 스킬 루트 — 실측으로 확정한 자리(research 06 §3).
 const SKILL_ROOTS: Record<CliKind, string[]> = {
@@ -28,6 +32,11 @@ const SKILL_ROOTS: Record<CliKind, string[]> = {
   agy: ['.gemini', 'config', 'skills'],
 };
 
+// 그 하니스의 스킬 폴더들이 놓이는 자리.
+export function skillsRootPath(agent: CliKind, homeDir?: string): string {
+  return join(homeDir ?? homedir(), ...SKILL_ROOTS[agent]);
+}
+
 // status와 uninstall(W7)이 같은 지식을 쓴다 — 어디에 무엇이 깔렸는지 아는 자리와 걷어내는
 // 자리가 갈리면 둘 중 하나가 먼저 틀린다.
 export function skillFilePath(
@@ -35,7 +44,34 @@ export function skillFilePath(
   homeDir?: string,
   dirName: string = SKILL_DIR_NAME,
 ): string {
-  return join(homeDir ?? homedir(), ...SKILL_ROOTS[agent], dirName, 'SKILL.md');
+  return join(skillsRootPath(agent, homeDir), dirName, 'SKILL.md');
+}
+
+// 옛 `agentbridge` 스킬 폴더를 걷는다(0.10.0 spec/04 §1). 설치와 uninstall이 함께 쓴다.
+// `agentbridge`는 남도 쓸 수 있는 이름이라 SKILL.md에 우리 버전 표지가 있을 때만 그 파일을
+// 지운다. 폴더는 비었을 때만 사라진다 — 남의 파일이 있으면 rmdir이 실패하고 그대로 남는다.
+// 지운 SKILL.md의 경로를 돌려주고, 지운 것이 없으면 null이다.
+//
+// 링크는 따라가지 않는다. `agentbridge`가 실제 폴더이고 그 SKILL.md가 보통 파일일 때만 손댄다.
+// 폴더가 `agentbridge-cli`를 가리키는 링크면 따라가서 방금 깐 스킬을 지우게 되고, 스킬 루트 밖을
+// 가리키는 링크면 거기의 파일을 지우게 된다.
+export async function removeLegacySkill(skillsRoot: string): Promise<string | null> {
+  const dir = join(skillsRoot, LEGACY_SKILL_DIR_NAME);
+  const file = join(dir, 'SKILL.md');
+  try {
+    if (!(await fsp.lstat(dir)).isDirectory()) return null;
+    if (!(await fsp.lstat(file)).isFile()) return null;
+    if (!(await fsp.readFile(file, 'utf8')).includes('@agentbridge-skill-version')) return null;
+    await fsp.unlink(file);
+  } catch {
+    return null; // 없거나 지울 수 없다
+  }
+  try {
+    await fsp.rmdir(dir);
+  } catch {
+    /* 비어 있지 않다 */
+  }
+  return file;
 }
 
 export type SkillInstallerOptions = {
@@ -81,11 +117,17 @@ export function createSkillInstaller(opts: SkillInstallerOptions): SkillInstalle
   }
 
   return {
-    // agentbridge 스킬과 정리 스킬(0.9.0 spec/04 §1)을 같은 하니스 자리에 함께 깐다.
-    // 돌려주는 값은 agentbridge 스킬의 경로다.
+    // 스킬 셋을 같은 하니스 자리에 깐다(0.10.0 spec/04 §1). 가리킴을 받는 쪽부터다 —
+    // agentbridge-cli 본문이 오케스트레이션 스킬을 가리키므로 agentbridge-cli를 마지막에 깔아,
+    // 어느 단계에서 실패해도 agentbridge-cli가 없는 스킬을 가리키는 상태가 생기지 않게 한다.
+    // 옛 `agentbridge` 폴더는 셋이 다 깔린 뒤에 걷는다. 그 전에 실패하면 옛 스킬이 남아 동작한다.
+    // 돌려주는 값은 agentbridge-cli 스킬의 경로다.
     async install(agent: CliKind): Promise<string> {
-      const file = await installOne(agent, SKILL_DIR_NAME, renderSkillMarkdown);
+      await installOne(agent, ORCHESTRATION_SKILL_DIR_NAME, renderOrchestrationSkillMarkdown);
       await installOne(agent, CLEANUP_SKILL_DIR_NAME, renderCleanupSkillMarkdown);
+      const file = await installOne(agent, SKILL_DIR_NAME, renderSkillMarkdown);
+      const legacy = await removeLegacySkill(skillsRootPath(agent, home));
+      if (legacy) log.log(`skillInstaller: ${agent} 옛 스킬을 걷음 → ${legacy}`);
       return file;
     },
   };

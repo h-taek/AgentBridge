@@ -68,6 +68,30 @@ describe('hookInstaller (전역 설치)', () => {
     assert.equal(json.hooks.UserPromptSubmit.length, 1);
   });
 
+  it('claude의 폐기한 이벤트(PermissionRequest)에 남은 우리 항목은 지우고 남의 훅은 남긴다', async () => {
+    const dir = join(home, '.claude');
+    await fs.mkdir(dir, { recursive: true });
+    const ours = "if [ -x '/x/node' ] && [ -f '/x/agentbridge-memory.js' ]; then ELECTRON_RUN_AS_NODE=1 '/x/node' '/x/agentbridge-memory.js' inject --agent 'claude' --event 'PermissionRequest' || true; fi";
+    await fs.writeFile(
+      join(dir, 'settings.json'),
+      JSON.stringify({
+        hooks: {
+          PermissionRequest: [
+            { matcher: '*', hooks: [{ type: 'command', command: 'someone-else' }] },
+            { hooks: [{ type: 'command', command: ours }] },
+          ],
+        },
+      }),
+      'utf8',
+    );
+
+    const json = await readJson(await installClaudeHooks());
+    assert.deepEqual(
+      json.hooks.PermissionRequest.map((m: any) => m.hooks[0].command),
+      ['someone-else'],
+    );
+  });
+
   it('훅 커맨드에는 저장소 구조가 들어가지 않는다', async () => {
     const json = await readJson(await installClaudeHooks());
     const cmd: string = json.hooks.UserPromptSubmit[0].hooks[0].command;

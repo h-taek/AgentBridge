@@ -10,6 +10,7 @@ import {
   readClaudeCredential,
   readCodexCredential,
   readAgyCredential,
+  formatClaudePlan,
   type CredentialIO,
 } from './credentials';
 
@@ -50,24 +51,38 @@ interface Ticket {
   accountId: string | null;
   /** epoch ms. agy만 준다. */
   expiresAt: number | null;
+  /** 자격증명에서 읽은 요금제. claude만 준다. */
+  planName: string | null;
 }
 
 function readTicket(cli: CliKind, io: CredentialIO): Ticket | null {
   if (cli === 'claude') {
     const c = readClaudeCredential(io);
-    return c && { accessToken: c.accessToken, accountId: null, expiresAt: null };
+    return (
+      c && {
+        accessToken: c.accessToken,
+        accountId: null,
+        expiresAt: null,
+        planName: formatClaudePlan(c.subscriptionType, c.rateLimitTier),
+      }
+    );
   }
   if (cli === 'codex') {
     const c = readCodexCredential(io);
-    return c && { accessToken: c.accessToken, accountId: c.accountId, expiresAt: null };
+    return c && { accessToken: c.accessToken, accountId: c.accountId, expiresAt: null, planName: null };
   }
   const c = readAgyCredential(io);
-  return c && { accessToken: c.accessToken, accountId: null, expiresAt: c.expiresAt };
+  return c && { accessToken: c.accessToken, accountId: null, expiresAt: c.expiresAt, planName: null };
 }
 
-const snapshot = (cli: CliKind, status: UsageSnapshot['status'], fetchedAt: number): UsageSnapshot => ({
+const snapshot = (
+  cli: CliKind,
+  status: UsageSnapshot['status'],
+  fetchedAt: number,
+  planName: string | null = null,
+): UsageSnapshot => ({
   cli,
-  planName: null,
+  planName,
   windows: [],
   fetchedAt,
   status,
@@ -82,7 +97,8 @@ async function attempt(cli: CliKind, ticket: Ticket, deps: UsageFetchDeps): Prom
   // agy는 설치본이 `CLOUD_CODE_URL`로 백엔드를 바꿔 놓았을 수 있다. 그러면 우리도 따라간다 —
   // 우리가 보는 사용량과 CLI가 보는 사용량이 갈리면 안 된다.
   const request = buildUsageRequest(cli, {
-    ...ticket,
+    accessToken: ticket.accessToken,
+    accountId: ticket.accountId,
     baseUrl: cli === 'agy' ? process.env.CLOUD_CODE_URL || null : null,
   });
   const controller = new AbortController();
@@ -108,7 +124,7 @@ async function attempt(cli: CliKind, ticket: Ticket, deps: UsageFetchDeps): Prom
 
   const declared = Number(response.headers.get('content-length'));
   if (Number.isFinite(declared) && declared > MAX_BODY_BYTES) {
-    return { kind: 'snapshot', snapshot: snapshot(cli, 'unsupported', deps.now()) };
+    return { kind: 'snapshot', snapshot: snapshot(cli, 'unsupported', deps.now(), ticket.planName) };
   }
 
   let text: string;
@@ -118,16 +134,20 @@ async function attempt(cli: CliKind, ticket: Ticket, deps: UsageFetchDeps): Prom
     return { kind: 'unavailable' };
   }
   if (Buffer.byteLength(text, 'utf8') > MAX_BODY_BYTES) {
-    return { kind: 'snapshot', snapshot: snapshot(cli, 'unsupported', deps.now()) };
+    return { kind: 'snapshot', snapshot: snapshot(cli, 'unsupported', deps.now(), ticket.planName) };
   }
 
   let raw: unknown;
   try {
     raw = JSON.parse(text);
   } catch {
-    return { kind: 'snapshot', snapshot: snapshot(cli, 'unsupported', deps.now()) };
+    return { kind: 'snapshot', snapshot: snapshot(cli, 'unsupported', deps.now(), ticket.planName) };
   }
-  return { kind: 'snapshot', snapshot: normalizeUsage(cli, raw, deps.now()) };
+  const normalized = normalizeUsage(cli, raw, deps.now());
+  return {
+    kind: 'snapshot',
+    snapshot: ticket.planName !== null ? { ...normalized, planName: ticket.planName } : normalized,
+  };
 }
 
 /**
@@ -144,20 +164,21 @@ export async function fetchUsage(cli: CliKind, deps: UsageFetchDeps): Promise<Us
   if (ticket.expiresAt !== null && ticket.expiresAt <= deps.now()) {
     await deps.refresh(cli);
     refreshed = true;
-    ticket = readTicket(cli, deps.io);
-    if (!ticket) return snapshot(cli, 'unauthenticated', deps.now());
+    const renewed = readTicket(cli, deps.io);
+    if (!renewed) return snapshot(cli, 'unauthenticated', deps.now(), ticket.planName);
+    ticket = renewed;
   }
 
   for (;;) {
     const result = await attempt(cli, ticket, deps);
     if (result.kind === 'snapshot') return result.snapshot;
-    if (result.kind === 'unavailable') return snapshot(cli, 'unavailable', deps.now());
+    if (result.kind === 'unavailable') return snapshot(cli, 'unavailable', deps.now(), ticket.planName);
 
-    if (refreshed) return snapshot(cli, 'unauthenticated', deps.now());
+    if (refreshed) return snapshot(cli, 'unauthenticated', deps.now(), ticket.planName);
     await deps.refresh(cli);
     refreshed = true;
     const renewed = readTicket(cli, deps.io);
-    if (!renewed) return snapshot(cli, 'unauthenticated', deps.now());
+    if (!renewed) return snapshot(cli, 'unauthenticated', deps.now(), ticket.planName);
     ticket = renewed;
   }
 }

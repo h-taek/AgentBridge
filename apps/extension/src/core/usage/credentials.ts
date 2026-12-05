@@ -3,7 +3,7 @@
 // OS를 건드리는 부분(Keychain, 파일, 환경변수, 홈 경로)은 CredentialIO로 빼서 주입한다.
 // 그래야 판정 로직이 테스트에서 실제 키체인 없이 돈다.
 //
-// 반환값에는 액세스 토큰만 싣는다. 리프레시 토큰은 읽지도 않는다.
+// 반환값에는 액세스 토큰과 비비밀 부가 정보(계정 id·요금제·만료 시각)만 싣는다. 리프레시 토큰은 읽지도 않는다.
 
 import { execFileSync } from 'child_process';
 import { readFileSync } from 'fs';
@@ -19,6 +19,8 @@ export interface CredentialIO {
 
 export interface ClaudeCredential {
   accessToken: string;
+  subscriptionType: string | null;
+  rateLimitTier: string | null;
 }
 
 export interface CodexCredential {
@@ -55,6 +57,16 @@ const isoMs = (v: unknown): number | null => {
   return Number.isFinite(t) ? t : null;
 };
 
+export function formatClaudePlan(
+  subscriptionType: string | null,
+  rateLimitTier: string | null,
+): string | null {
+  if (!subscriptionType) return null;
+  const base = subscriptionType[0].toUpperCase() + subscriptionType.slice(1);
+  const mult = rateLimitTier ? /_(\d+x)$/.exec(rateLimitTier) : null;
+  return mult ? `${base} ${mult[1]}` : base;
+}
+
 // claude — Keychain을 먼저 보고, 없거나 깨졌으면 파일을 본다.
 export function readClaudeCredential(io: CredentialIO): ClaudeCredential | null {
   const dir = io.env.CLAUDE_CONFIG_DIR ?? join(io.home, '.claude');
@@ -64,8 +76,15 @@ export function readClaudeCredential(io: CredentialIO): ClaudeCredential | null 
   ];
   for (const read of sources) {
     const oauth = parse(read())?.claudeAiOauth;
-    const accessToken = isObj(oauth) ? token(oauth.accessToken) : null;
-    if (accessToken) return { accessToken };
+    if (!isObj(oauth)) continue;
+    const accessToken = token(oauth.accessToken);
+    if (accessToken) {
+      return {
+        accessToken,
+        subscriptionType: token(oauth.subscriptionType),
+        rateLimitTier: token(oauth.rateLimitTier),
+      };
+    }
   }
   return null;
 }

@@ -4,7 +4,9 @@ import { tmpdir } from 'os';
 import { join } from 'path';
 import {
   installBinToCanonicalPath,
+  installDevCli,
   getCanonicalBinPath,
+  getDevCliPath,
 } from '@agentbridge/core';
 
 describe('hook helper 단일 설치', () => {
@@ -80,5 +82,43 @@ describe('hook helper 단일 설치', () => {
     const realHelper = join(__dirname, '..', '..', '..', 'packages', 'core', 'bin', 'agentbridge-memory.js');
     const content = await fs.readFile(realHelper, 'utf8');
     assert.match(content, /@agentbridge-helper-version \d+\.\d+\.\d+/);
+  });
+});
+
+// 0.10.0 — 개발 창(F5)은 CLI를 dev-bin에 깐다. 공용 bin의 CLI는 설치본 창들이 함께 쓴다.
+describe('개발본 CLI 설치', () => {
+  let root: string;
+  let bundleDir: string;
+
+  beforeEach(async () => {
+    root = await fs.mkdtemp(join(tmpdir(), 'agentbridge-devcli-'));
+    bundleDir = await fs.mkdtemp(join(tmpdir(), 'agentbridge-bundle-'));
+  });
+
+  afterEach(async () => {
+    await fs.rm(root, { recursive: true, force: true });
+    await fs.rm(bundleDir, { recursive: true, force: true });
+  });
+
+  async function bundle(ver: string, body = ''): Promise<string> {
+    const p = join(bundleDir, `agentbridge-${ver}-${body}.js`);
+    await fs.writeFile(p, `// @agentbridge-cli-version ${ver}\n// ${body}\n`);
+    return p;
+  }
+
+  it('dev-bin에 깔고 공용 bin의 CLI는 건드리지 않는다', async () => {
+    const installed = await installBinToCanonicalPath(await bundle('0.6.3'), root, 'cli');
+    const target = await installDevCli(await bundle('0.6.6'), root);
+    assert.equal(target, getDevCliPath(root));
+    assert.equal(target, join(root, 'dev-bin', 'agentbridge.js'));
+    assert.match(await fs.readFile(target, 'utf8'), /0\.6\.6/);
+    assert.equal(installed, getCanonicalBinPath(root, 'cli'));
+    assert.match(await fs.readFile(installed, 'utf8'), /0\.6\.3/);
+  });
+
+  it('버전이 낮아도 내용이 다르면 덮어쓴다', async () => {
+    await installDevCli(await bundle('0.6.6', 'a'), root);
+    await installDevCli(await bundle('0.6.5', 'b'), root);
+    assert.match(await fs.readFile(getDevCliPath(root), 'utf8'), /0\.6\.5[\s\S]*b/);
   });
 });

@@ -18,6 +18,7 @@
   "Welcome to AgentBridge! Open the sidebar to manage sessions and memory across AI CLIs.": "AgentBridge에 오신 것을 환영합니다! 사이드바를 열어 여러 AI CLI의 세션과 메모리를 관리하세요.",
   "Open Sidebar": "사이드바 열기",
   "Select a model to start": "시작할 모델 선택",
+  "Open Board": "보드 열기",
   "AgentBridge: Open a workspace folder first.": "AgentBridge: 먼저 작업 폴더를 여세요.",
   "No sessions yet. Create one first.": "아직 세션이 없습니다. 먼저 하나 만드세요.",
   "Select a session": "세션 선택",
@@ -92,5 +93,6 @@
   "Zoom out": "축소",
   "Zoom in": "확대",
   "Zoom: click to enter": "배율: 눌러서 입력",
-  "AgentBridge: {0} launch args {1} are set by AgentBridge, so they were left out.": "AgentBridge: {0} 실행 인자 중 {1}는 AgentBridge가 정하는 값이라 빼고 띄웠다."
+  "AgentBridge: {0} launch args {1} are set by AgentBridge, so they were left out.": "AgentBridge: {0} 실행 인자 중 {1}는 AgentBridge가 정하는 값이라 빼고 띄웠다.",
+  "Drag a card here to hide it. Click to show hidden cards.": "카드를 여기로 끌어다 놓으면 숨깁니다. 누르면 숨긴 카드를 펼칩니다."
 }

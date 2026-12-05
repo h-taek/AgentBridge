@@ -8,7 +8,7 @@
 <h1 align="center">AgentBridge</h1>
 
 <p align="center">
-  <img alt="version 0.10.3" src="https://img.shields.io/badge/version-0.10.3-orange">
+  <img alt="version 0.11.0" src="https://img.shields.io/badge/version-0.11.0-orange">
   <a href="https://github.com/h-taek/AgentBridge/blob/main/LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/License-MIT-green.svg"></a>
   <img alt="macOS Apple Silicon" src="https://img.shields.io/badge/macOS-Apple%20Silicon-4493F8">
 </p>
@@ -45,6 +45,13 @@ That record is never pushed into the prompt. The hook adds a single short instru
 <table>
 <tr>
 <td width="50%">
+<h3>Character board</h3>
+<p>A board in the right sidebar shows open sessions across windows and recently active closed main sessions as pixel-character cards in one place. The character's motion tells you whether a session is working, done, quiet or idle, and clicking a card takes you to that session.</p>
+</td>
+<td width="50%"><img src="packages/assets/readme/feature-board.gif" alt="Pixel-character cards for every open window's sessions on the board" /></td>
+</tr>
+<tr>
+<td width="50%">
 <h3>One workspace, three agents</h3>
 <p>Claude, Codex, and Antigravity tabs run side by side. The session tree shows which sessions are working and which have finished.</p>
 </td>
@@ -60,7 +67,7 @@ That record is never pushed into the prompt. The hook adds a single short instru
 <tr>
 <td width="50%">
 <h3>Agents that launch agents</h3>
-<p>Ask the agent you are talking to for a helper. The helper opens in its own tab, nested under the parent session, and the parent sends follow-up instructions and reads what the helper recorded. You can also have the agent open a new main session tab that is not tied to the current conversation.</p>
+<p>Ask the agent you are talking to for a helper. The helper opens in its own pane, nested under the parent session, and the parent sends follow-up instructions and reads what the helper recorded. Split the work across helpers, and the agent picks a model for each role from the model table and the tiers you set, and has a different model review each step. You can also have the agent open a new main session tab that is not tied to the current conversation.</p>
 </td>
 <td width="50%"><img src="packages/assets/readme/feature-subagents.gif" alt="Launching a subagent and collecting its result" /></td>
 </tr>
@@ -161,8 +168,11 @@ Everything is stored under `~/agentbridge/`, split per project folder.
 │   ├── turns.jsonl         ← raw turns
 │   ├── archive/            ← previous snapshots
 │   ├── sessions/<id>/      ← per-tab replay buffer (kept 7 days), hook signals
+│   ├── windows/            ← markers of the windows that opened this workspace (board)
+│   ├── orchestration/      ← orchestration ledger, one per plan
 │   └── trees/<name>/       ← isolated subagent worktrees
 ├── attachments/            ← files dropped into the chat
+├── model-scores.json       ← model table (indexes, prices, tiers)
 └── global/
     ├── profiles/default/   ← what is known about you
     └── projects/<repo>/    ← what is known about this repository
@@ -171,9 +181,9 @@ Everything is stored under `~/agentbridge/`, split per project folder.
 Each agent's global settings file gains one marked block for the hooks and skills, and nothing else changes.
 
 ```
-~/.claude/settings.json          ~/.claude/skills/agentbridge, agentbridge-memory-cleanup/
-~/.codex/hooks.json              ~/.agents/skills/agentbridge, agentbridge-memory-cleanup/
-~/.gemini/config/hooks.json      ~/.gemini/config/skills/agentbridge, agentbridge-memory-cleanup/
+~/.claude/settings.json          ~/.claude/skills/agentbridge-cli, agentbridge-orchestration, agentbridge-memory-cleanup/
+~/.codex/hooks.json              ~/.agents/skills/agentbridge-cli, agentbridge-orchestration, agentbridge-memory-cleanup/
+~/.gemini/config/hooks.json      ~/.gemini/config/skills/agentbridge-cli, agentbridge-orchestration, agentbridge-memory-cleanup/
 ```
 
 ## Privacy

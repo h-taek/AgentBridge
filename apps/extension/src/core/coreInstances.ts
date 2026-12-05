@@ -10,6 +10,7 @@ import {
   createEnvProbe,
   createHookInstaller,
   getCanonicalBinPath,
+  getDevCliPath,
   createSkillInstaller,
   renderRunPrefix,
   createCliAdapters,
@@ -108,6 +109,12 @@ export function getBundledCliPath(): string {
   return ensureInitialized(_bundledCliPath, 'bundledCliPath');
 }
 
+// 개발 모드(F5) 창인지. 개발 창은 CLI를 공용 bin이 아니라 dev-bin에 깐다 (0.10.0).
+let _devMode = false;
+export function isDevMode(): boolean {
+  return _devMode;
+}
+
 export function initializeCore(
   context: vscode.ExtensionContext,
   // ⚠️ 테스트 전용 — 프로덕션 호출(extension.ts)은 두 번째 인자를 넘기지 않는다.
@@ -126,6 +133,7 @@ export function initializeCore(
   _bundledHelperPath = path.join(binDir, 'agentbridge-memory.js');
   _bundledCliPath = path.join(binDir, 'agentbridge.js');
   const storageRoot = _workspaceStore.getGlobalStoragePath();
+  _devMode = context.extensionMode === vscode.ExtensionMode.Development;
 
   // 스킬 본문과 훅의 허용 규칙에 박히는 것은 번들 안 경로가 아니라 저장소 canonical 경로다.
   const cliRun = { execPath: process.execPath, cliPath: getCanonicalBinPath(storageRoot, 'cli') };
@@ -160,6 +168,9 @@ export function initializeCore(
     hookStatusStore: _hookStatusStore,
     workspaceDir: (workspaceId) => _workspaceStore!.getWorkspacePath(workspaceId),
     storageRoot,
+    // 이 창의 PTY가 쓸 CLI. 스킬 본문과 허용 규칙(전역)은 공용 bin 그대로다 — 개발 창이 전역
+    // 파일을 dev-bin으로 바꾸면 설치본 세션이 개발 CLI를 부르게 된다.
+    cliPath: _devMode ? getDevCliPath(storageRoot) : getCanonicalBinPath(storageRoot, 'cli'),
     homeDir: testOverrides?.homeDirForTesting,
     logger,
     launchArgs: readLaunchArgs,

@@ -4,11 +4,31 @@ This project follows the [Keep a Changelog](https://keepachangelog.com/en/1.1.0/
 
 <p align="center"><a href="https://github.com/h-taek/AgentBridge/blob/main/CHANGELOG.ko.md">한국어</a></p>
 
+## [0.11.0] — 2026-12-05
+
+### Added
+
+- **Orchestration.** When you hand work to subagents, the agent splits it up, picks a model suited to each part, and has each step reviewed, by a different model when one is available. It reports briefly at each stage, asks you before any decision that changes behavior you set, reports the decisions it made for you at the end, and keeps its place even after its context is compacted.
+- **Model table and tiers.** `agent models` shows each harness's remaining usage alongside each model's performance indexes and price, which the agent fills in. Give each model a tier, and the agent picks within those tiers.
+- **Character board.** The right sidebar shows the sessions of every open window as pixel-character cards. The character's motion tells you each session's state, and clicking a card takes you to that window and tab. Recently closed main sessions stay on the board so you can reopen them right away. You can hide cards, rename in place, and choose the card size.
+
+### Changed
+
+- **Tab placement.** New tabs tile the editor area and share an existing pane when space runs out. Keyboard focus stays where it was when a subagent opens.
+- **Subagent command timeouts.** A timed-out command now tells you whether it never ran or may have run.
+- **Skill layout.** The AgentBridge skill is split into command usage (`agentbridge-cli`) and running subagents (`agentbridge-orchestration`).
+- **Subagents stay one level deep.** Subagents no longer use the harness's built-in subagent tool. When they need more hands, the main session decides.
+- **Long-term memory upkeep.** Subagent evaluations are kept in one entry instead of one per model, and two pending edits to the same entry no longer erase each other.
+
+### Fixed
+
+- **State of a reopened session.** A session closed mid-turn no longer shows as working when you reopen it.
+
 ## [0.10.3] — 2026-11-27
 
 ### Fixed
 
-- **Usage tokens shown incorrectly.** Fixed token usage not appearing depending on each provider's plan.
+- **Usage tokens shown incorrectly.** Fixed usage not appearing depending on each provider's plan.
 
 ## [0.10.2] — 2026-11-26
 

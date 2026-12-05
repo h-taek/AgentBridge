@@ -105,6 +105,27 @@ export async function updateMemory(
   );
   if (!target) throw new WriteError(`${id}에 해당하는 항목이 없다. memory user로 목록을 본다`);
 
+  // memory read는 승인된 본문만 읽는다. 같은 항목을 고치는 제안이 이미 대기 중일 때 또 쓰면
+  // 앞 제안의 내용을 지우므로, 대기 중인 제안의 본문을 함께 보여 주고 합쳐 다시 올리게 한다.
+  const pendingProposals = await readProposals(globalDir, profileId, scope).catch(() => []);
+  const pending = pendingProposals.find(
+    (p) => p.category === target.category && p.targetSlug === target.slug,
+  );
+  if (pending) {
+    throw new WriteError(
+      [
+        `대기 중인 제안이 있다: ${pending.id}`,
+        '',
+        `제목: ${pending.title}`,
+        `요약: ${pending.summary}`,
+        '',
+        pending.body,
+        '',
+        `이 본문에 새 내용을 합친 뒤 memory withdraw ${pending.id}로 지우고 다시 올린다.`,
+      ].join('\n'),
+    );
+  }
+
   // 안 준 필드는 원래 값을 잇는다. 한 줄만 고치려고 전문을 다시 쓰게 하면 그 과정에서
   // 나머지가 바뀐다.
   const { written } = await writeProposals(

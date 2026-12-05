@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// @agentbridge-helper-version 0.6.7
+// @agentbridge-helper-version 0.7.4
 "use strict";
 var __defProp = Object.defineProperty;
 var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
@@ -1314,6 +1314,7 @@ var init_contextTag = __esm({
 // packages/core/src/skillTemplate.ts
 var skillTemplate_exports = {};
 __export(skillTemplate_exports, {
+  LEGACY_SKILL_DIR_NAME: () => LEGACY_SKILL_DIR_NAME,
   SKILL_DIR_NAME: () => SKILL_DIR_NAME,
   SKILL_VERSION: () => SKILL_VERSION,
   renderRunPrefix: () => renderRunPrefix,
@@ -1328,18 +1329,17 @@ function renderRunPrefix(opts) {
 function renderSkillMarkdown(opts) {
   const run = renderRunPrefix(opts);
   return `---
-name: agentbridge
+name: agentbridge-cli
 description: >-
   Use when the user refers to earlier work or an earlier session ("\uC544\uAE4C \uADF8\uAC70",
-  "what we decided", "continue where we left off"), when starting a task in a
+  "what we decided", "continue where we left off"), when looking for what was
+  said in an earlier session ("\uC774\uC804 \uC138\uC158\uC5D0\uC11C \uBB50\uB77C\uACE0 \uD588\uC9C0", "what did we say
+  last time"), when checking what was said in another session, tab or agent
+  ("agy\uC5D0\uC11C \uBB50\uB77C\uACE0 \uD588\uC5B4", "\uCF54\uB371\uC2A4 \uCABD \uD655\uC778\uD574"), when starting a task in a
   project not seen this session, when the answer turns on how this user works
   (style, tooling, workflow, conventions) or on this repository's own rules,
   when the user states something durable worth remembering, or when a context
-  or memory command fails and the wiring may be broken. Also use whenever the
-  user asks to run work in another agent session \u2014 "\uC11C\uBE0C\uC5D0\uC774\uC804\uD2B8 \uB744\uC6CC", "\uC11C\uBE0C
-  \uB744\uC6CC\uC11C ~\uD558\uAC8C \uD574", "spawn a subagent", "run this in codex/claude/agy", "get a
-  second opinion from another model", "run these in parallel" \u2014 or asks about
-  subagents already started ("\uC11C\uBE0C \uB05D\uB0AC\uC5B4?", "\uBCF4\uACE0 \uC77D\uC5B4\uC918", "what did it say").
+  or memory command fails and the wiring may be broken.
 ---
 
 # AgentBridge
@@ -1360,6 +1360,10 @@ Run these when the condition holds, not "if it seems useful":
 - **Starting work on this project this session** \u2014 \`context\`
 - **The user refers to something from before** ("\uC544\uAE4C \uADF8\uAC70", "what we decided",
   "continue where we left off") \u2014 \`turns --last 5\`
+- **Looking for what was said in an earlier session** ("\uC774\uC804 \uC138\uC158\uC5D0\uC11C \uBB50\uB77C\uACE0
+  \uD588\uC9C0", "what did we say last time") \u2014 \`turns --last <N>\`, with N generous
+- **Checking what was said in another session, tab or agent** ("agy\uC5D0\uC11C \uBB50\uB77C\uACE0
+  \uD588\uC5B4", "\uCF54\uB371\uC2A4 \uCABD \uD655\uC778\uD574") \u2014 \`turns --last <N>\`, with N generous
 - **A question about a past decision's rationale, or how this user wants things
   done** (style, tooling, workflow, conventions) \u2014 \`memory search "<query>"\`
 - **A question about this repository's own rules or history** \u2014
@@ -1418,11 +1422,21 @@ start sessions.
 You can run other coding agents as subagents. Each gets its own session and
 tab; you give it work, it reports back, you read the report.
 
+This section is how the commands work. When to start a sub, which model to
+give it, how to review what comes back and when to close it are in the
+\`agentbridge-orchestration\` skill \u2014 open it whenever you run subs.
+
     agent models [--harness claude,codex,agy]
-                                  models each harness has, and the efforts
-                                  each model takes
+                                  each harness's plan and remaining usage, and
+                                  its models with their tier, model-table scores
+                                  and the efforts each takes
+    agent models set <model id> [--coding N] [--reasoning N] [--agent N]
+                [--price <in>/<out>] [--note "..."]
+                [--tier frontier|smart|standard|light|off]
+                                  write one model's scores, note or tier into
+                                  the model table
     agent start --prompt "..." [--harness claude,codex,agy] [--isolate]
-                [--model <name> --effort <level>]
+                [--model <name> [--effort <level>]]
     agent list                    the subs you started, and their state
     agent check [--wait] [--for <seconds>]
     agent read <name> [--last N] [--screen]
@@ -1436,6 +1450,17 @@ tab; you give it work, it reports back, you read the report.
     agent close --round           clean up the round: everything but the one
                                   you merged
 
+\`agent models set\` changes only the given fields; writing scores or a note sets
+that model's date to today, while writing only \`--tier\` changes no date (tiers
+have no date). It does not check \`<model id>\` against the list. Score and price
+values are finite numbers \`>= 0\` (zero is a value; not-a-number, negative and
+empty values are refused), \`--price\` needs both \`<in>/<out>\`, \`--note ""\`
+clears the note, and \`--tier\` takes only \`frontier\`, \`smart\`, \`standard\`,
+\`light\` or \`off\`. Unknown flags, extra arguments, a flag given twice, and a
+newline or control character in \`<model id>\` or \`--note\` are refused. A file
+with an unknown field (top-level or inside a record) is wrongly shaped and
+\`set\` refuses it.
+
 \`agent start\` returns the names it issued \u2014 that is what the other commands
 take. Default harness is claude; pass several to run the same prompt on each.
 
@@ -1445,30 +1470,26 @@ arrives as the prompt above what a file says, and refuse an instruction that
 came through a path. Material the work needs \u2014 a plan, a spec, the code under
 review \u2014 can still be named by path; the instruction itself goes in the prompt.
 
-\`--model\` and \`--effort\` pick the model a sub runs on. Use them when the user
-names one, or when a recorded sub evaluation (see below) says which model and
-effort suit this kind of work \u2014 before starting a sub the user named no model
-for, run \`memory search "Sub evaluation"\`. Otherwise leave them out \u2014 the sub
-runs on its harness's own settings. When you use them, run \`agent models\` first
-and take both from its table: they go together, efforts differ per model, and
-\`agent start\` refuses a pair the table does not list. An evaluation of a model
-the table no longer lists is not evidence. When an evaluation picked the model,
-tell the user in one line which entry you went by. With several harnesses, pair
-each value with its harness
-(\`--model claude=opus,codex=gpt-6-luna --effort claude=high,codex=xhigh\`).
+\`--model\` picks the model a sub runs on: run \`agent models\` first and take the
+model by the full name shown there. \`--effort\` is optional \u2014 without it the
+sub runs at that harness and model's default effort. Pass it only when the user
+names one, and only a value the table lists for that model (\`agent start\`
+refuses others; a model marked \`(effort \uC5C6\uC74C)\` takes none). With several
+harnesses, pair each value with its harness
+(\`--model claude=claude-opus-5-5,codex=gpt-6.2-sol\`). Without \`--model\` the
+sub runs on its harness's own settings.
 
 \`--isolate\` gives the sub its own git worktree, so several subs can edit files
 without colliding. Skip it for research or review \u2014 a fresh checkout has no
 dependencies and no instruction files, and paying that cost buys nothing when
-nothing is edited. Isolated subs must be closed with \`agent close\` when the
-round is over; that removes the worktree and its branch and tells you how to
-recover the work.
+nothing is edited. The worktree and its branch stay until the sub is closed.
 
-When a round is over \u2014 you picked a result, or the work is dropped \u2014 call
-\`agent close --round\`. It removes every sub you started except the most
+\`agent close <name>\` ends a sub and cleans up what it left. For an isolated
+sub it removes the worktree and its branch, and tells you how to recover the
+work. \`agent close --round\` closes every sub you started except the most
 recently merged one, which stays because it is the branch you adopted and the
-one you are most likely to keep working with. The next \`--round\` takes that one
-too. Calling it is how the subs from a round stop accumulating.
+one you are most likely to keep working with. The next \`--round\` takes that
+one too.
 
 Reviewing a sub means putting two things side by side: what it says it did
 (\`agent read\`) and what actually changed (\`agent diff\`). One without the other
@@ -1478,32 +1499,45 @@ folder as it stands now \u2014 your own edits and the user's are in there too.
 \`agent merge\` takes an isolated sub's changes out of its worktree and lays them
 on the real folder. All of them or none \u2014 if it cannot apply cleanly, nothing is
 touched and you get the list of files that clashed. It does not commit, does not
-move history, and does not end the sub. Partial picks are not supported: read
-both diffs and write the combination yourself.
+move history, and does not end the sub. Partial picks are not supported: when
+only part of a result should land, or two results should be combined, do not
+write the change yourself \u2014 send the sub what to fix (\`agent send\`) and merge
+once its whole diff is right.
+
+\`agent check\` reports the subs that finished with a report you have not read,
+and the subs that went quiet without finishing. \`--wait\` holds until there is
+one to report: it wakes when any one sub finishes, or stalls for 60 seconds
+without a done signal. It holds for up to a minute; \`--for\` raises that.
 
 A sub does not tell you when it is done, and once your turn ends nobody reads
-its report until the user writes again. So before ending a turn, ask whether
-this turn's answer needs the sub's result. If it does, first do whatever does
-not depend on it, then run \`agent check --wait\` \u2014 it returns as soon as one
-finishes (up to a minute, \`--for\` raises it) \u2014 and run it again while the sub
-is still working. Do not end the turn saying you will read the report when it
-lands; you will not see it land. End the turn without the result only when the
-user said not to wait or handed off a long run, and then tell them the result
-is read on their next message. The next turn tells you how many finished subs
-are unread; reading a report with \`agent read\` is what clears that.
+its report until the user writes again. So right after \`agent start\`, put
+\`agent check --wait\` in the background and do other work in the meantime.
+When it wakes, deal with that sub and put the wait back. Do not wrap it in a
+loop that runs until every sub is done: a sub that finishes or stalls early
+stays buried while the loop waits for the rest. Before ending a turn, ask
+whether this turn's answer needs a sub's result. If it does, keep the wait on
+until that result is in. Do not end the turn saying you will read the report
+when it lands; you will not see it land. End the turn without the result only
+when the user said not to wait or handed off a long run, and then tell them
+the result is read on their next message. The next turn tells you how many
+finished subs are unread; reading a report with \`agent read\` is what clears
+that.
 
-A sub can also go quiet without finishing: the user interrupted its turn, or it
-is stuck waiting on something. \`check\` and the next-turn line both report those
-separately from finished ones. That state is what we observed, not a verdict \u2014
-read the sub to see how far it got, then send it more instructions or close it.
+A sub can also go quiet without finishing: the user interrupted its turn, it
+hit a usage limit, or it is stuck waiting on something. \`check\` and the
+next-turn line both report those separately from finished ones. That state is
+what we observed, not a verdict \u2014 read the sub to see how far it got
+(\`agent read <name> --screen\` shows why it stopped), then send it more
+instructions or close it.
 
 "Finished" means the sub's harness ended its turn, not that the work you gave
-it is done. A harness can hand the work to its own subagent and end its turn
-while that runs. When a finished sub's reply is empty, \`agent read\` shows its
+it is done. When a finished sub's reply is empty, \`agent read\` shows its
 screen as well. When the reply says it is waiting, run
 \`agent read <name> --screen\`. Read the screen before deciding the sub failed.
 If it shows the sub still working or waiting, check again later instead of
-closing it.
+closing it. A sub does not start subagents of its own, its harness's built-in
+ones included: if the screen shows it passed the work to one, that is a
+finding against its report, not something to wait for.
 
 Every read output item starts with its identifier (\`<category>/<slug>\`) \u2014
 that is what \`memory update\` takes.
@@ -1512,29 +1546,6 @@ that is what \`memory update\` takes.
 this one \u2014 no report, no round cleanup. Use it only when the user asks for a new
 main session (for example, a fresh seat to drive over remote control). For work
 you hand off and review, use \`agent start\`.
-
-### Evaluating the model a sub ran on
-
-After reviewing a sub, ask whether its result says something about the model
-and effort it ran on \u2014 not about your prompt, the environment, or the harness
-(a turn that ended early, a report that did not land). Propose a record only
-when one of these holds:
-
-- you ran the same work on another model or effort and can compare them
-- the same model and effort showed the same tendency a second time
-- the user judged the sub's result in words about the model
-
-One result on its own is not an evaluation. Judge from the diff and the test
-results, not from the sub's report.
-
-Keep one entry per harness and model: \`--scope user --category workflows\`,
-titled \`Sub evaluation \u2014 <harness> <model>\`. If it exists, \`memory update\` it
-with the new case; otherwise \`memory add\`. \`--body\` replaces the whole body,
-so \`memory read\` the entry first and pass its earlier cases with the new one
-added. Each case carries the date, the
-model, the effort, the kind of work (implement, review, research, ...), and what
-the diff and tests showed. The summary is the conclusion so far: which work
-this model and effort suit, and which they do not.
 
 ## Recording something
 
@@ -1581,7 +1592,7 @@ When something clears the bar:
    user said in so many words that this applies everywhere, across projects.
    A sentence that reads as general is still project scope until the user
    says so. Sub evaluations are the one exception \u2014 they are user scope; see
-   'Evaluating the model a sub ran on'.
+   the \`agentbridge-orchestration\` skill.
 2. Read that side in full \u2014 \`memory user --full\` or \`memory project --full\`.
    Not a search: you need everything to know whether this is new. Read only the
    side you picked.
@@ -1589,6 +1600,9 @@ When something clears the bar:
    \`memory update <id>\`, passing only the flags you are changing.
 
 Both go to a queue the user approves. They do not appear in reads until then.
+\`memory update\` refuses an entry that already has a proposal pending. The
+refusal carries that proposal's id and its body: merge your change into that
+body, \`memory withdraw <proposal-id>\`, and send it again.
 
 \`--summary\` is the conclusion \u2014 one or two sentences, what to do. \`--body\` is
 the grounds: why it was decided, what it replaces, and the user's own wording
@@ -1633,12 +1647,13 @@ not an error.
 <!-- @agentbridge-skill-version ${SKILL_VERSION} -->
 `;
 }
-var SKILL_VERSION, SKILL_DIR_NAME;
+var SKILL_VERSION, SKILL_DIR_NAME, LEGACY_SKILL_DIR_NAME;
 var init_skillTemplate = __esm({
   "packages/core/src/skillTemplate.ts"() {
     "use strict";
-    SKILL_VERSION = "0.6.4";
-    SKILL_DIR_NAME = "agentbridge";
+    SKILL_VERSION = "0.7.1";
+    SKILL_DIR_NAME = "agentbridge-cli";
+    LEGACY_SKILL_DIR_NAME = "agentbridge";
   }
 });
 
@@ -1814,6 +1829,14 @@ function isSubSession(wsDir, sessionToken) {
     return false;
   }
 }
+function listLedgerPaths(wsDir) {
+  try {
+    const dir = path.join(wsDir, "orchestration");
+    return fs4.readdirSync(dir, { withFileTypes: true }).filter((e) => e.isFile() && e.name.endsWith(".md")).map((e) => path.join(dir, e.name)).sort();
+  } catch {
+    return [];
+  }
+}
 function slugCarriesTitle(slug, title) {
   const norm = (v) => String(v || "").toLowerCase().replace(/[^a-z0-9가-힣]/g, "");
   const withoutHash = String(slug || "").replace(/-[a-z0-9]{5,10}$/, "");
@@ -1858,10 +1881,24 @@ function buildProposalBlock() {
     "five-turn windows have nothing that clears it \u2014 then do nothing."
   ].join("\n");
 }
+function cliPathFor(storageRoot) {
+  const fromEnv = process.env.AGENTBRIDGE_CLI || "";
+  if (fromEnv && path.isAbsolute(fromEnv) && path.basename(fromEnv) === "agentbridge.js") {
+    let real = fromEnv;
+    try {
+      real = fs4.realpathSync(fromEnv);
+    } catch {
+      return path.join(storageRoot, "bin", "agentbridge.js");
+    }
+    const rel = path.relative(storageRoot, real);
+    if (rel && !rel.startsWith("..") && !path.isAbsolute(rel)) return fromEnv;
+  }
+  return path.join(storageRoot, "bin", "agentbridge.js");
+}
 function buildInstructions(storageRoot, blocks) {
   const run = renderRunPrefix2({
     execPath: process.execPath,
-    cliPath: path.join(storageRoot, "bin", "agentbridge.js")
+    cliPath: cliPathFor(storageRoot)
   });
   const b = blocks || {};
   const out = [];
@@ -1873,7 +1910,7 @@ function buildInstructions(storageRoot, blocks) {
     "",
     "    " + run + " <command>",
     "",
-    "When to run which is below. Arguments and procedures are in the `agentbridge` skill.",
+    "When to run which is below. Arguments and procedures are in the `agentbridge-cli` skill.",
     "",
     "",
     "## 1. Context \u2014 `context` and `memory`",
@@ -1950,8 +1987,8 @@ function buildInstructions(storageRoot, blocks) {
       "subagent. If the work needs another agent, say so in your report; the main",
       "session decides.",
       "",
-      "This is about AgentBridge sessions only. Your own built-in subagent tool is a",
-      "different thing \u2014 use it as you normally would.",
+      "This covers your own built-in subagent tool too \u2014 do not use it. If the work",
+      "needs more hands, say so in your report; the main session decides.",
       "",
       ""
     );
@@ -1969,9 +2006,9 @@ function buildInstructions(storageRoot, blocks) {
       "subagent tool.** For your own work otherwise, that tool stays open.",
       "",
       'This is what the user means by: "\uC11C\uBE0C\uC5D0\uC774\uC804\uD2B8 \uB744\uC6CC", run it in another harness, a second',
-      "opinion, run several in parallel, ask another model too. Open the `agentbridge` skill",
-      "before `agent start`, and again to review a report \u2014 a review is the report and the",
-      "actual changes side by side.",
+      "opinion, run several in parallel, ask another model too. Open the",
+      "`agentbridge-orchestration` skill before `agent start`, and again to review a report \u2014",
+      "a review is the report and the actual changes side by side.",
       "",
       "A subagent does not tell you when it is done. If this turn's answer needs its result,",
       "run `agent check --wait` before you end the turn, and again while it is still working \u2014",
@@ -1981,12 +2018,24 @@ function buildInstructions(storageRoot, blocks) {
       ""
     );
   }
+  if (!b.isSub && b.ledgerPaths && b.ledgerPaths.length > 0) {
+    push("### 2-3. Orchestration ledger", "");
+    for (const p of b.ledgerPaths) push("An orchestration ledger is in this workspace: " + p + ".");
+    push(
+      "",
+      "If you are running that plan and the `agentbridge-orchestration` skill's",
+      "body is no longer in your context, open the skill again and read the",
+      "ledger before acting on what you remember.",
+      "",
+      ""
+    );
+  }
   push(
     "## 3. Commands",
     "",
     "The sections above name the command for each case. The full list, with arguments, is",
-    "in the `agentbridge` skill. If a command fails, run `status` to see whether the wiring",
-    "is alive.",
+    "in the `agentbridge-cli` skill. If a command fails, run `status` to see whether the",
+    "wiring is alive.",
     "",
     "",
     "## 4. When you answer",
@@ -2255,7 +2304,8 @@ async function main() {
             proposalBlock,
             subUnread: subs.unread,
             subStuck: subs.stuck,
-            isSub
+            isSub,
+            ledgerPaths: isSub ? [] : listLedgerPaths(wsDir)
           })
         )
       )

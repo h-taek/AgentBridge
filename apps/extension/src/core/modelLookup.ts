@@ -8,11 +8,13 @@ import { randomUUID } from 'crypto';
 import {
   CLI_KINDS,
   buildModelTable,
+  readModelScores,
   renderModelTable,
   type CliKind,
   type EnvProbe,
   type HarnessRunner,
   type HostRequest,
+  type UsageSnapshot,
 } from '@agentbridge/core';
 import { getCoreEnvProbe } from './coreInstances';
 
@@ -388,14 +390,72 @@ function parseHarnessesPayload(payload: unknown): CliKind[] {
   });
 }
 
-/** `agent models` 호스트 요청 처리기 팩토리 (테스트에서는 가짜 runner를 주입한다). */
-export function createModelsHandler(deps?: { run?: HarnessRunner; timeoutMs?: number }) {
+const USAGE_WAIT_MS = 3_000;
+
+type UsageMap = Partial<Record<CliKind, UsageSnapshot>>;
+
+// refreshUsage가 끝나기를 ms까지만 기다린다. 던지거나 늦어도 표는 그린다(lookupOne과 같은 패턴).
+async function waitForUsage(refreshUsage: () => Promise<void>, ms: number): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<void>((resolve) => {
+    timer = setTimeout(resolve, ms);
+    timer.unref?.();
+  });
+  try {
+    const refreshing = Promise.resolve().then(refreshUsage);
+    refreshing.catch(() => {});
+    await Promise.race([refreshing, timeout]);
+  } catch {
+    /* 사용량 없이 그린다 */
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
+/**
+ * `agent models` 호스트 요청 처리기 팩토리 (테스트에서는 가짜 runner를 주입한다).
+ * 하니스 모델 목록에 사이드바 사용량(요금제·남은 양)과 모델표 파일의 점수를 함께 그린다.
+ */
+export function createModelsHandler(deps?: {
+  run?: HarnessRunner;
+  timeoutMs?: number;
+  /** 사이드바가 받아 둔 사용량 스냅샷. 동기다. */
+  usage?: () => UsageMap;
+  /** 부를 때마다 사용량을 다시 받게 하고 `usageWaitMs`까지 기다린다. */
+  refreshUsage?: () => Promise<void>;
+  usageWaitMs?: number;
+  scoresFile?: () => string;
+}) {
+  const readUsage = (): UsageMap => {
+    try {
+      return deps?.usage?.() ?? {};
+    } catch {
+      return {};
+    }
+  };
+
   return async function handleModels(req: HostRequest, _sessionDir?: string): Promise<string> {
     const harnesses = parseHarnessesPayload(req.payload);
     const run = deps?.run ?? createHarnessRunner();
-    const tables = await buildModelTable(harnesses, run, { timeoutMs: deps?.timeoutMs });
-    return renderModelTable(tables);
+
+    // 서브에게 맡기기 직전의 확인이라 받아 둔 값을 그대로 쓰지 않는다. 늦으면 받아 둔 값으로 그리고,
+    // 머리줄에 받은 지 몇 분인지 적는다.
+    const loadUsage = async (): Promise<UsageMap> => {
+      if (deps?.refreshUsage) await waitForUsage(deps.refreshUsage, deps.usageWaitMs ?? USAGE_WAIT_MS);
+      return readUsage();
+    };
+
+    const [tables, usage, scoreFile] = await Promise.all([
+      buildModelTable(harnesses, run, { timeoutMs: deps?.timeoutMs }),
+      loadUsage(),
+      deps?.scoresFile ? readModelScores(deps.scoresFile()) : Promise.resolve(undefined),
+    ]);
+    return renderModelTable(tables, {
+      now: Date.now(),
+      usage,
+      scores: scoreFile?.scores,
+      tiers: scoreFile?.tiers,
+      scoresError: scoreFile?.error,
+    });
   };
 }
-
-export const handleAgentModels = createModelsHandler();
