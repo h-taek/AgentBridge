@@ -8,7 +8,7 @@
 <h1 align="center">AgentBridge</h1>
 
 <p align="center">
-  <img alt="version 0.10.3" src="https://img.shields.io/badge/version-0.10.3-orange">
+  <img alt="version 0.11.0" src="https://img.shields.io/badge/version-0.11.0-orange">
   <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/License-MIT-green.svg"></a>
   <img alt="macOS Apple Silicon" src="https://img.shields.io/badge/macOS-Apple%20Silicon-4493F8">
 </p>
@@ -45,6 +45,13 @@ Claude Code, Codex, Antigravity를 번갈아 쓰면 모델을 바꿀 때마다 �
 <table>
 <tr>
 <td width="50%">
+<h3>캐릭터 보드</h3>
+<p>오른쪽 사이드바의 보드가 열린 창들의 세션과 최근에 대화한 닫힌 메인 세션을 픽셀 캐릭터 카드로 한곳에 보인다. 캐릭터의 움직임으로 일하는 중·끝남·조용함·쉬는 중을 알 수 있고, 카드를 누르면 그 세션으로 간다.</p>
+</td>
+<td width="50%"><img src="packages/assets/readme/feature-board.gif" alt="보드에 깔린 열린 창들의 세션 캐릭터 카드" /></td>
+</tr>
+<tr>
+<td width="50%">
 <h3>한 작업 공간, 세 에이전트</h3>
 <p>Claude와 Codex, Antigravity 탭을 동시에 띄운다. 세션 트리에서 어느 세션이 돌고 있고 어느 세션이 끝났는지 본다.</p>
 </td>
@@ -60,7 +67,7 @@ Claude Code, Codex, Antigravity를 번갈아 쓰면 모델을 바꿀 때마다 �
 <tr>
 <td width="50%">
 <h3>에이전트가 띄우는 에이전트</h3>
-<p>지금 대화 중인 에이전트에게 서브에이전트를 띄우라고 하면 된다. 서브는 자기 탭으로 열려 부모 세션 아래에 묶이고, 부모는 후속 지시를 보내고 서브가 남긴 기록을 읽는다. 에이전트에게 지금 대화와 묶이지 않은 새 메인 세션 탭을 열게 할 수 있다.</p>
+<p>지금 대화 중인 에이전트에게 서브에이전트를 띄우라고 하면 된다. 서브는 자기 칸에 탭으로 열려 부모 세션 아래에 묶이고, 부모는 후속 지시를 보내고 서브가 남긴 기록을 읽는다. 일을 나눠 맡기면 에이전트가 모델표와 사용자가 정한 등급으로 역할마다 모델을 고르고, 단계마다 다른 모델에게 검토를 맡긴다. 에이전트에게 지금 대화와 묶이지 않은 새 메인 세션 탭을 열게 할 수 있다.</p>
 </td>
 <td width="50%"><img src="packages/assets/readme/feature-subagents.gif" alt="서브에이전트 생성과 결과 회수" /></td>
 </tr>
@@ -161,8 +168,11 @@ VS Code 설정(`settings.json` 또는 설정 화면):
 │   ├── turns.jsonl         ← 대화 원문
 │   ├── archive/            ← 이전 스냅샷
 │   ├── sessions/<세션id>/  ← 탭별 리플레이 버퍼(7일 보관), 훅 신호
+│   ├── windows/            ← 이 워크스페이스를 연 창 표시(보드)
+│   ├── orchestration/      ← 오케스트레이션 장부(계획마다 하나)
 │   └── trees/<이름>/       ← 격리된 서브에이전트 워크트리
 ├── attachments/            ← 채팅에 붙여 넣은 파일
+├── model-scores.json       ← 모델표(지수·가격·등급)
 └── global/
     ├── profiles/default/   ← 사용자에 대해 아는 것
     └── projects/<저장소>/  ← 이 저장소에 대해 아는 것
@@ -171,9 +181,9 @@ VS Code 설정(`settings.json` 또는 설정 화면):
 각 에이전트의 전역 설정 파일에는 훅과 스킬 등록을 위한 전용 블록만 추가되며, 기존 설정은 건드리지 않는다.
 
 ```
-~/.claude/settings.json          ~/.claude/skills/agentbridge, agentbridge-memory-cleanup/
-~/.codex/hooks.json              ~/.agents/skills/agentbridge, agentbridge-memory-cleanup/
-~/.gemini/config/hooks.json      ~/.gemini/config/skills/agentbridge, agentbridge-memory-cleanup/
+~/.claude/settings.json          ~/.claude/skills/agentbridge-cli, agentbridge-orchestration, agentbridge-memory-cleanup/
+~/.codex/hooks.json              ~/.agents/skills/agentbridge-cli, agentbridge-orchestration, agentbridge-memory-cleanup/
+~/.gemini/config/hooks.json      ~/.gemini/config/skills/agentbridge-cli, agentbridge-orchestration, agentbridge-memory-cleanup/
 ```
 
 ## 프라이버시
