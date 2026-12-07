@@ -4,11 +4,21 @@ import { promises as fsp } from 'node:fs';
 import { isAbsolute, join, relative, resolve } from 'node:path';
 
 import { withFileLock } from './fileLock';
-import { DEFAULT_PROFILE_ID, profileDir, profilesRoot, projectsRoot, profileDocsDir } from './globalPaths';
-import { renderDocMarkdown, extractTitle, extractSummary, extractIndexEntries } from './globalMarkdown';
+import { DEFAULT_PROFILE_ID, profileDir, profilesRoot, projectsRoot, profileDocsDir, profileIndexPath } from './globalPaths';
+import { renderDocMarkdown, renderMemoryIndex, extractTitle, extractSummary } from './globalMarkdown';
 import { validateGlobalUpdateInput } from './globalValidate';
 import type { GlobalUpdateInput, ProposalScope } from './shared/global';
-import type { SearchDocRecord } from './globalSearch';
+
+// 기억 파일 하나를 읽은 레코드. 목차·`memory read`·`memory user`가 쓴다.
+export type ProfileDocRecord = {
+  category: string;
+  slug: string;
+  title: string;
+  summary: string;
+  body: string;
+  tags: string[];
+  path: string;
+};
 
 // 사용자 프로필은 계속 하나다(default). 그 옆에 서는 프로젝트 프로필은 git remote로 정해지므로
 // 워크스페이스 id가 아니라 폴더 경로가 필요하다 — resolveProjectProfileId(gitRemote.ts)가 맡는다.
@@ -180,15 +190,15 @@ function updatePinnedInMarkdown(markdown: string, pinned: boolean): string {
   return lines.join(eol);
 }
 
-// 프로필 docs/를 읽어 검색용 레코드로. 락 불요(읽기 전용).
+// 프로필 docs/를 읽어 레코드로. 락 불요(읽기 전용).
 export async function readProfileDocs(
   globalDir: string,
   profileId: string,
   scope: ProposalScope = 'user',
-): Promise<SearchDocRecord[]> {
+): Promise<ProfileDocRecord[]> {
   const docsDir = profileDocsDir(globalDir, profileId, scope);
   const files = await listDocRelPaths(docsDir);
-  const recs: SearchDocRecord[] = [];
+  const recs: ProfileDocRecord[] = [];
   for (const file of files) {
     const fullPath = resolve(docsDir, file);
     const raw = await fsp.readFile(fullPath, 'utf8');
@@ -200,13 +210,36 @@ export async function readProfileDocs(
       slug,
       title: extractTitle(raw),
       summary: extractSummary(raw),
-      indexEntries: extractIndexEntries(raw),
       body: detailsMatch?.[1]?.trim() || '',
       tags: extractTagsBeforeDetails(raw),
       path: fullPath,
     });
   }
   return recs;
+}
+
+// 기억 목차를 기억 파일에 맞춘다 (0.11.0 spec/01 §4). 세션 시작 훅이 부른다.
+// 기억은 `memory add` 승인, 정리 스킬, 사용자 손 등 여러 길로 바뀌므로 쓸 때가 아니라 읽힐 때
+// 다시 만든다. 폴더가 없으면 아무것도 만들지 않고 null — 기억이 없는 프로젝트마다 폴더를 세우지 않는다.
+// 내용이 같으면 쓰지 않는다. 락은 잡지 않는다 — 같은 입력이면 같은 출력이고 tmp → rename이라
+// 두 세션이 동시에 써도 읽는 쪽이 반쯤 쓴 파일을 보지 않는다.
+export async function syncProfileIndex(
+  globalDir: string,
+  profileId: string,
+  scope: ProposalScope = 'user',
+): Promise<string | null> {
+  const dir = profileDir(globalDir, profileId, scope);
+  const stat = await fsp.stat(dir).catch(() => null);
+  if (!stat?.isDirectory()) return null;
+  const indexPath = profileIndexPath(globalDir, profileId, scope);
+  const next = renderMemoryIndex({ scope, docs: await readProfileDocs(globalDir, profileId, scope) });
+  const prev = await fsp.readFile(indexPath, 'utf8').catch(() => null);
+  if (prev !== next) {
+    const tmp = `${indexPath}.${process.pid}.${Date.now()}.tmp`;
+    await fsp.writeFile(tmp, next, 'utf8');
+    await fsp.rename(tmp, indexPath);
+  }
+  return indexPath;
 }
 
 // 검증 → 프로필 보장 → 문서 기록. 쓰기는 한 락 안에서.

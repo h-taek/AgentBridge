@@ -10,13 +10,12 @@
 import { promises as fsp } from 'fs';
 import { join } from 'path';
 import type { ProposalScope } from '../shared/global';
-import type { SearchDocRecord } from '../globalSearch';
+import type { ProfileDocRecord } from '../globalStore';
 import { readIR } from '../irStore';
 import { readAllTurns, readTurnHistory } from '../turnsStore';
 import { readProfileDocs, resolveProfile } from '../globalStore';
 import { getGlobalDir } from '../globalPaths';
 import { resolveProjectProfileId } from '../gitRemote';
-import { resolveContext } from '../globalSearch';
 import { appendMemoryReadLog } from '../memoryReadLog';
 import { renderIrSections } from './irRender';
 
@@ -79,12 +78,12 @@ async function resolveProjectId(wsDir: string): Promise<string | null> {
   }
 }
 
-function docId(rec: SearchDocRecord): string {
+function docId(rec: ProfileDocRecord): string {
   return `${rec.category}/${rec.slug}`;
 }
 
-function renderDocs(docs: SearchDocRecord[], full: boolean): string {
-  const byCategory = new Map<string, SearchDocRecord[]>();
+function renderDocs(docs: ProfileDocRecord[], full: boolean): string {
+  const byCategory = new Map<string, ProfileDocRecord[]>();
   for (const d of docs) {
     if (!byCategory.has(d.category)) byCategory.set(d.category, []);
     byCategory.get(d.category)!.push(d);
@@ -128,46 +127,10 @@ function basenameOf(p: string): string {
   return parts[parts.length - 1] ?? p;
 }
 
-// ─── memory search ──────────────────────────────────────────────────────
-
-export async function searchMemory(
-  storageRoot: string,
-  wsDir: string,
-  query: string,
-): Promise<string> {
-  const globalDir = getGlobalDir(storageRoot);
-  const userId = resolveProfile(basenameOf(wsDir));
-  const projectId = await resolveProfileIdForScope(wsDir, 'project');
-
-  const [user, project] = await Promise.all([
-    resolveContext(globalDir, userId, query, { topN: 5 }).catch(() => []),
-    projectId
-      ? resolveContext(globalDir, projectId, query, { topN: 5, scope: 'project' }).catch(() => [])
-      : Promise.resolve([]),
-  ]);
-
-  if (user.length === 0 && project.length === 0) return `"${query}"에 걸리는 지식이 없다.`;
-
-  const lines = [`## "${query}" 검색 결과`, ''];
-  for (const [scope, matches] of [
-    ['user', user],
-    ['project', project],
-  ] as const) {
-    if (matches.length === 0) continue;
-    lines.push(`### ${SCOPE_LABEL[scope]}`);
-    for (const m of matches) {
-      lines.push(`- ${m.category}/${m.slug} — ${m.title}`);
-      if (m.summary) lines.push(`  ${m.summary}`);
-    }
-    lines.push('');
-  }
-  return lines.join('\n').trimEnd();
-}
-
 // ─── memory read (0.6.0 spec/03 §3) ─────────────────────────────────────
 //
-// 훅이 매 턴 싣는 것은 식별자와 제목뿐이라(spec §1) 본문을 낼 명령이 필요하다. `memory search`는
-// 제목과 요약까지고, `memory user --full`은 전량이라 한 건을 보려고 부를 물건이 아니다.
+// 기억 목차에는 식별자·제목·요약뿐이라(0.11.0 spec/01 §4) 본문을 낼 명령이 필요하다. `memory user --full`은
+// 전량이라 한 건을 보려고 부를 물건이 아니다.
 //
 // 식별자에 scope가 없다. 카테고리 목록이 양쪽 공통이라 `conventions/release-flow`가 사용자
 // 지식과 프로젝트 지식에 동시에 설 수 있다. 그래서 기본은 양쪽을 다 찾고, 둘 다 있으면 둘 다
@@ -181,7 +144,7 @@ function splitDocId(id: string): { category: string; slug: string } | null {
   return { category: trimmed.slice(0, cut), slug: trimmed.slice(cut + 1) };
 }
 
-function renderDocFull(rec: SearchDocRecord, scope: ProposalScope): string {
+function renderDocFull(rec: ProfileDocRecord, scope: ProposalScope): string {
   const lines = [`## ${rec.title}`, '', `${SCOPE_LABEL[scope]} · ${docId(rec)}`, ''];
   if (rec.summary) lines.push(rec.summary, '');
   if (rec.body) lines.push(rec.body);
@@ -200,7 +163,7 @@ export async function readMemoryDoc(
   const globalDir = getGlobalDir(storageRoot);
   const scopes: ProposalScope[] = scope ? [scope] : ['user', 'project'];
 
-  const found: Array<{ rec: SearchDocRecord; scope: ProposalScope }> = [];
+  const found: Array<{ rec: ProfileDocRecord; scope: ProposalScope }> = [];
   for (const s of scopes) {
     const profileId = await resolveProfileIdForScope(wsDir, s);
     if (!profileId) continue;
@@ -210,7 +173,7 @@ export async function readMemoryDoc(
   }
 
   if (found.length === 0) {
-    return `"${id}"에 해당하는 항목이 없다. 식별자는 \`memory search\`나 \`memory user\`의 줄 앞에 있다.`;
+    return `"${id}"에 해당하는 항목이 없다. 식별자는 기억 목차나 \`memory user\`의 줄 앞에 있다.`;
   }
 
   await appendMemoryReadLog(globalDir, found.map((f) => ({ id, scope: f.scope })));

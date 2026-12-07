@@ -36,9 +36,9 @@ describe('buildProposalPrompt', () => {
     assert.match(p, /\(no turns/i);
   });
 
-  it('출력 스키마에 indexEntries(한↔영 검색어) 생성 지시를 담는다', () => {
+  it('출력 스키마에 검색 키워드(indexEntries)를 시키지 않는다 (0.11.0)', () => {
     const p = buildProposalPrompt({ turns: [turn()], existingIndex: [] });
-    assert.match(p, /indexEntries/);
+    assert.doesNotMatch(p, /indexEntries/);
   });
 
   // 0.10.0 spec/01 §3 — 사용자가 정한 것 → 일반 지식 → 시점 → 범위 순서로 판단한다.

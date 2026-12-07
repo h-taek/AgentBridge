@@ -3,7 +3,6 @@
 import {
   GLOBAL_CATEGORIES,
   PROPOSAL_SCOPES,
-  DOC_CAPS,
   type GlobalCategory,
   type ProposalInput,
   type ProposalScope,
@@ -42,21 +41,6 @@ function asStr(v: unknown): string {
 }
 function asConfidence(v: unknown): number {
   return typeof v === 'number' && Number.isFinite(v) ? Math.max(0, Math.min(1, v)) : 0.5;
-}
-// 검색 키워드 배열: 문자열만·trim·빈값/중복 제거·순서 보존·캡. 남는 게 없으면 undefined(필드 생략).
-function asIndexEntries(v: unknown): string[] | undefined {
-  if (!Array.isArray(v)) return undefined;
-  const seen = new Set<string>();
-  const out: string[] = [];
-  for (const e of v) {
-    if (typeof e !== 'string') continue;
-    const t = e.trim();
-    if (!t || seen.has(t)) continue;
-    seen.add(t);
-    out.push(t);
-    if (out.length >= DOC_CAPS.indexEntries) break;
-  }
-  return out.length ? out : undefined;
 }
 
 export type ParseProposalResult =
@@ -100,7 +84,6 @@ export function parseProposalOutput(assistantText: string): ParseProposalResult 
     if (SCOPE_SET.has(rawScope)) scope = rawScope as ProposalScope;
     else if (rawScope) warnings.push(`scope "${rawScope}" not recognized — treated as user`);
 
-    const indexEntries = asIndexEntries(o.indexEntries);
     proposals.push({
       category: category as GlobalCategory,
       scope,
@@ -108,7 +91,6 @@ export function parseProposalOutput(assistantText: string): ParseProposalResult 
       summary,
       body,
       confidence: asConfidence(o.confidence),
-      ...(indexEntries ? { indexEntries } : {}),
     });
   }
   return { ok: true, proposals, warnings };

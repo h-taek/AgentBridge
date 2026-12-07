@@ -249,7 +249,6 @@ describe('agent CLI — 골격과 신원 해소 (0.5.0 W1)', () => {
         title: '격리 환경 디버깅',
         summary: '문제를 최소 환경으로 좁혀 확인한다.',
         body: '주변 요소를 배제하고 재현 경로만 남긴다.',
-        indexEntries: ['격리 디버깅'],
       }],
     });
 
@@ -280,7 +279,6 @@ describe('agent CLI — 골격과 신원 해소 (0.5.0 W1)', () => {
           title: '발행 절차',
           summary: 'develop을 main에 병합하고 태그를 단다.',
           body: '',
-          indexEntries: ['발행'],
         }],
       },
       'project',
@@ -302,7 +300,6 @@ describe('agent CLI — 골격과 신원 해소 (0.5.0 W1)', () => {
           title: '폴더 줄 확인',
           summary: '폴더 줄이 머리에 실리지 않는다.',
           body: '본문',
-          indexEntries: ['폴더 줄'],
         }],
       });
       const r = run(['memory', 'user', '--full']);
@@ -326,16 +323,11 @@ describe('agent CLI — 골격과 신원 해소 (0.5.0 W1)', () => {
     });
   });
 
-  it('memory search — 두 지식을 함께 훑는다', () => {
+  // 0.11.0 spec/01 §5 — 기억은 목차를 읽고 memory read로 연다. 단어 검색 명령은 없다.
+  it('memory search는 없다 — 사용법에도 싣지 않는다', () => {
     const r = run(['memory', 'search', '발행 절차']);
-    assert.equal(r.status, 0);
-    assert.match(r.stdout, /발행 절차/);
-  });
-
-  it('memory search — 걸리는 것이 없으면 그 사실을 말한다', () => {
-    const r = run(['memory', 'search', 'zzzqqq']);
-    assert.equal(r.status, 0);
-    assert.match(r.stdout, /없다/);
+    assert.notEqual(r.status, 0);
+    assert.doesNotMatch(r.stdout + r.stderr, /memory search <질의>/);
   });
 
   // ── memory read (0.6.0 spec/03 §3) ────────────────────────────────────
@@ -359,7 +351,6 @@ describe('agent CLI — 골격과 신원 해소 (0.5.0 W1)', () => {
         title: '내 발행 습관',
         summary: '어느 저장소에서든 태그를 먼저 단다.',
         body: '사용자 지식 쪽 본문.',
-        indexEntries: ['발행'],
       }],
     });
 
@@ -521,7 +512,6 @@ describe('agent CLI — 골격과 신원 해소 (0.5.0 W1)', () => {
           title: '프로젝트 전용 문서',
           summary: '원래 요약',
           body: '원래 본문',
-          indexEntries: ['프로젝트 전용'],
         }],
       },
       'project',
@@ -649,7 +639,6 @@ describe('agent CLI — 골격과 신원 해소 (0.5.0 W1)', () => {
           title: 'Sub evaluation',
           summary: '초기 요약',
           body: '초기 본문',
-          indexEntries: ['sub evaluation'],
         },
         {
           category: 'workflows',
@@ -657,7 +646,6 @@ describe('agent CLI — 골격과 신원 해소 (0.5.0 W1)', () => {
           title: '독립 항목',
           summary: '독립 요약',
           body: '독립 본문',
-          indexEntries: ['독립 항목'],
         },
       ],
     });

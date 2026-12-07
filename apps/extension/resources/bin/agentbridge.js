@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// @agentbridge-cli-version 0.6.6
+// @agentbridge-cli-version 0.7.0
 "use strict";
 var __create = Object.create;
 var __defProp = Object.defineProperty;
@@ -307,28 +307,6 @@ var init_globalPaths = __esm({
   }
 });
 
-// packages/core/src/globalMarkdown.ts
-function slugify(value) {
-  const s = String(value || "").trim().toLowerCase().replace(/[^a-z0-9가-힣]+/g, "-").replace(/-+/g, "-").replace(/^-|-$/g, "");
-  return s || "doc";
-}
-function extractTitle(markdown) {
-  return String(markdown || "").match(/^#\s+(.+)$/m)?.[1]?.trim() || "";
-}
-function extractSummary(markdown) {
-  return String(markdown || "").match(/## Summary\s+([\s\S]*?)(?:\n## |$)/)?.[1]?.trim() || "";
-}
-function extractIndexEntries(markdown) {
-  const m = String(markdown || "").match(/## Index Entries\s+([\s\S]*?)(?:\n## |$)/);
-  if (!m?.[1]) return [];
-  return m[1].split(/\r?\n/).map((l) => l.trim()).filter((l) => l.startsWith("- ")).map((l) => l.slice(2).trim()).filter(Boolean);
-}
-var init_globalMarkdown = __esm({
-  "packages/core/src/globalMarkdown.ts"() {
-    "use strict";
-  }
-});
-
 // packages/core/src/shared/global.ts
 var GLOBAL_CATEGORIES, DOC_CAPS, PROPOSAL_CAPS;
 var init_global = __esm({
@@ -346,8 +324,7 @@ var init_global = __esm({
     DOC_CAPS = {
       title: 200,
       summary: 2e3,
-      body: 2e4,
-      indexEntries: 50
+      body: 2e4
     };
     PROPOSAL_CAPS = {
       title: DOC_CAPS.title,
@@ -356,6 +333,26 @@ var init_global = __esm({
       maxPerPass: 12
       // 한 패스가 만들 제안 상한 — 폭주 방지
     };
+  }
+});
+
+// packages/core/src/globalMarkdown.ts
+function slugify(value) {
+  const s = String(value || "").trim().toLowerCase().replace(/[^a-z0-9가-힣]+/g, "-").replace(/-+/g, "-").replace(/^-|-$/g, "");
+  return s || "doc";
+}
+function extractTitle(markdown) {
+  return String(markdown || "").match(/^#\s+(.+)$/m)?.[1]?.trim() || "";
+}
+function extractSummary(markdown) {
+  return String(markdown || "").match(/## Summary\s+([\s\S]*?)(?:\n## |$)/)?.[1]?.trim() || "";
+}
+var INDEX_CATEGORY_ORDER;
+var init_globalMarkdown = __esm({
+  "packages/core/src/globalMarkdown.ts"() {
+    "use strict";
+    init_global();
+    INDEX_CATEGORY_ORDER = [...GLOBAL_CATEGORIES, "general"];
   }
 });
 
@@ -418,7 +415,6 @@ async function readProfileDocs(globalDir, profileId, scope = "user") {
       slug,
       title: extractTitle(raw),
       summary: extractSummary(raw),
-      indexEntries: extractIndexEntries(raw),
       body: detailsMatch?.[1]?.trim() || "",
       tags: extractTagsBeforeDetails(raw),
       path: fullPath
@@ -522,180 +518,6 @@ var init_gitRemote = __esm({
         }
       );
     });
-  }
-});
-
-// packages/core/src/globalSearch.ts
-function tokenizeRaw(text) {
-  return String(text || "").toLowerCase().split(/[^\p{L}\p{N}]+/u).flatMap((t) => t.split(/(?<=[a-z0-9])(?=[가-힣])|(?<=[가-힣])(?=[a-z0-9])/u)).map((t) => t.trim()).filter((t) => t.length >= 2 && !STOP_WORDS.has(t));
-}
-function koreanVariant(token) {
-  if (!HANGUL.test(token)) return null;
-  for (const p of KOREAN_PARTICLES) {
-    if (token.length > p.length && token.endsWith(p)) {
-      const stem = token.slice(0, token.length - p.length);
-      if (stem.length >= 2) return stem;
-    }
-  }
-  return null;
-}
-function tokenizeQueryGroups(query) {
-  const groups = [];
-  const seen = /* @__PURE__ */ new Set();
-  for (const tok of tokenizeRaw(query)) {
-    const v = koreanVariant(tok);
-    if (v && STOP_WORDS.has(v)) continue;
-    if (seen.has(tok)) continue;
-    seen.add(tok);
-    groups.push(v ? [tok, v] : [tok]);
-  }
-  return groups;
-}
-function tokenizeQuery(query) {
-  const out = /* @__PURE__ */ new Set();
-  for (const group of tokenizeQueryGroups(query)) for (const tok of group) out.add(tok);
-  return [...out];
-}
-function countTokenMatches(text, tokens) {
-  const haystack = String(text || "").toLowerCase();
-  let sum = 0;
-  for (const token of tokens) {
-    if (HANGUL.test(token)) {
-      if (token.length >= 2 && haystack.includes(token)) sum += 1;
-      continue;
-    }
-    const re = new RegExp(`(?<![a-z0-9])${escapeRegExp(token)}(?![a-z0-9])`);
-    if (re.test(haystack)) {
-      sum += 1;
-    } else if (token.length >= 9) {
-      const stem = escapeRegExp(token.slice(0, 7));
-      if (new RegExp(`\\b${stem}[a-z]*\\b`).test(haystack)) sum += 1;
-    }
-  }
-  return sum;
-}
-function escapeRegExp(s) {
-  return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-}
-function exactPhraseScore(text, query) {
-  const phrase = String(query || "").trim().toLowerCase();
-  if (phrase.length < 3) return 0;
-  return String(text || "").toLowerCase().includes(phrase) ? 1 : 0;
-}
-function scoreDoc(rec, tokens) {
-  const label = rec.indexEntries.join(" ");
-  const path2 = `${rec.category}/${rec.slug}`;
-  let score = 0;
-  score += countTokenMatches(label, tokens) * 10;
-  score += countTokenMatches(rec.title, tokens) * 7;
-  score += countTokenMatches(rec.summary, tokens) * 5;
-  score += countTokenMatches(rec.category, tokens) * 2;
-  score += countTokenMatches(path2, tokens) * 2;
-  score += countTokenMatches(rec.body, tokens) * 1;
-  return score;
-}
-function minimumUsefulScore(tokens) {
-  return tokens.length <= 1 ? 1 : 2;
-}
-async function resolveContext(globalDir, profileId, query, opts) {
-  const tokens = tokenizeQuery(query);
-  if (tokens.length === 0) return [];
-  const minScore = minimumUsefulScore(tokens);
-  const phrase = String(query || "").trim().toLowerCase();
-  const docs = await readProfileDocs(globalDir, profileId, opts?.scope ?? "user");
-  const scored = [];
-  for (const rec of docs) {
-    let score = scoreDoc(rec, tokens);
-    score += exactPhraseScore(`${rec.title} ${rec.summary} ${rec.indexEntries.join(" ")}`, phrase) * 3;
-    if (score < minScore) continue;
-    scored.push({ category: rec.category, slug: rec.slug, title: rec.title, summary: rec.summary, score });
-  }
-  scored.sort((a, b) => b.score - a.score || a.title.localeCompare(b.title));
-  return scored.slice(0, opts?.topN ?? 5);
-}
-var STOP_WORDS, KOREAN_PARTICLES, HANGUL;
-var init_globalSearch = __esm({
-  "packages/core/src/globalSearch.ts"() {
-    "use strict";
-    init_globalStore();
-    STOP_WORDS = /* @__PURE__ */ new Set([
-      // 영어 기능어
-      "the",
-      "a",
-      "an",
-      "of",
-      "to",
-      "in",
-      "on",
-      "for",
-      "and",
-      "or",
-      "is",
-      "are",
-      "be",
-      "this",
-      "that",
-      "it",
-      "as",
-      "at",
-      "by",
-      "with",
-      // 한국어 의문사·지시어 (1글자는 토크나이저가 이미 제거 → 2음절↑만 등록)
-      "\uC5B4\uB5BB\uAC8C",
-      "\uBB34\uC5C7",
-      "\uBB34\uC2A8",
-      "\uC5B4\uB5A4",
-      "\uC5B4\uB290",
-      "\uC5B4\uB514",
-      "\uC5B8\uC81C",
-      "\uB204\uAD6C",
-      "\uC5BC\uB9C8",
-      // 한국어 기능어·형식명사·흔한 동사(보수적: recall 보호 위해 '작업·사용·처리' 등은 제외)
-      "\uBC29\uBC95",
-      "\uACBD\uC6B0",
-      "\uC815\uB3C4",
-      "\uB54C\uBB38",
-      "\uD1B5\uD574",
-      "\uC704\uD574",
-      "\uB300\uD574",
-      "\uAD00\uD574",
-      "\uC790\uCCB4",
-      "\uC9C4\uD589",
-      "\uD655\uC778"
-    ]);
-    KOREAN_PARTICLES = [
-      "\uC73C\uB85C",
-      "\uC5D0\uC11C",
-      "\uAE4C\uC9C0",
-      "\uBD80\uD130",
-      "\uC5D0\uAC8C",
-      "\uD55C\uD14C",
-      "\uCC98\uB7FC",
-      "\uBCF4\uB2E4",
-      "\uB9C8\uB2E4",
-      "\uC870\uCC28",
-      "\uBC16\uC5D0",
-      "\uC744",
-      "\uB97C",
-      "\uC774",
-      "\uAC00",
-      "\uC740",
-      "\uB294",
-      "\uC5D0",
-      "\uC758",
-      "\uB85C",
-      "\uB3C4",
-      "\uB9CC",
-      "\uACFC",
-      "\uC640",
-      "\uB791",
-      "\uBA70",
-      "\uD558\uB2E4",
-      "\uD588\uB2E4",
-      "\uD558\uB294",
-      "\uD558\uACE0"
-    ];
-    HANGUL = /[가-힣]/;
   }
 });
 
@@ -811,8 +633,7 @@ __export(read_exports, {
   readMemory: () => readMemory,
   readMemoryDoc: () => readMemoryDoc,
   readTurns: () => readTurns,
-  resolveProfileIdForScope: () => resolveProfileIdForScope,
-  searchMemory: () => searchMemory
+  resolveProfileIdForScope: () => resolveProfileIdForScope
 });
 async function readContext(wsDir) {
   const ir = await readIR(wsDir);
@@ -893,30 +714,6 @@ function basenameOf(p) {
   const parts = p.split(/[\\/]/).filter(Boolean);
   return parts[parts.length - 1] ?? p;
 }
-async function searchMemory(storageRoot, wsDir, query) {
-  const globalDir = getGlobalDir(storageRoot);
-  const userId = resolveProfile(basenameOf(wsDir));
-  const projectId = await resolveProfileIdForScope(wsDir, "project");
-  const [user, project] = await Promise.all([
-    resolveContext(globalDir, userId, query, { topN: 5 }).catch(() => []),
-    projectId ? resolveContext(globalDir, projectId, query, { topN: 5, scope: "project" }).catch(() => []) : Promise.resolve([])
-  ]);
-  if (user.length === 0 && project.length === 0) return `"${query}"\uC5D0 \uAC78\uB9AC\uB294 \uC9C0\uC2DD\uC774 \uC5C6\uB2E4.`;
-  const lines = [`## "${query}" \uAC80\uC0C9 \uACB0\uACFC`, ""];
-  for (const [scope, matches] of [
-    ["user", user],
-    ["project", project]
-  ]) {
-    if (matches.length === 0) continue;
-    lines.push(`### ${SCOPE_LABEL[scope]}`);
-    for (const m of matches) {
-      lines.push(`- ${m.category}/${m.slug} \u2014 ${m.title}`);
-      if (m.summary) lines.push(`  ${m.summary}`);
-    }
-    lines.push("");
-  }
-  return lines.join("\n").trimEnd();
-}
 function splitDocId(id) {
   const trimmed = String(id || "").trim();
   const cut = trimmed.indexOf("/");
@@ -943,7 +740,7 @@ async function readMemoryDoc(storageRoot, wsDir, id, scope) {
     if (hit) found.push({ rec: hit, scope: s });
   }
   if (found.length === 0) {
-    return `"${id}"\uC5D0 \uD574\uB2F9\uD558\uB294 \uD56D\uBAA9\uC774 \uC5C6\uB2E4. \uC2DD\uBCC4\uC790\uB294 \`memory search\`\uB098 \`memory user\`\uC758 \uC904 \uC55E\uC5D0 \uC788\uB2E4.`;
+    return `"${id}"\uC5D0 \uD574\uB2F9\uD558\uB294 \uD56D\uBAA9\uC774 \uC5C6\uB2E4. \uC2DD\uBCC4\uC790\uB294 \uAE30\uC5B5 \uBAA9\uCC28\uB098 \`memory user\`\uC758 \uC904 \uC55E\uC5D0 \uC788\uB2E4.`;
   }
   await appendMemoryReadLog(globalDir, found.map((f) => ({ id, scope: f.scope })));
   return found.map((f) => renderDocFull(f.rec, f.scope)).join("\n\n");
@@ -959,7 +756,6 @@ var init_read = __esm({
     init_globalStore();
     init_globalPaths();
     init_gitRemote();
-    init_globalSearch();
     init_memoryReadLog();
     init_irRender();
     SCOPE_LABEL = { user: "\uC0AC\uC6A9\uC790 \uC9C0\uC2DD", project: "\uD504\uB85C\uC81D\uD2B8 \uC9C0\uC2DD" };
@@ -1148,7 +944,6 @@ async function writeProposals(globalDir, profileId, inputs, opts, scope = "user"
       summary: clampLen(inp.summary, PROPOSAL_CAPS.summary),
       body: clampLen(inp.body, PROPOSAL_CAPS.body),
       confidence: typeof inp.confidence === "number" ? Math.max(0, Math.min(1, inp.confidence)) : 0.5,
-      ...inp.indexEntries?.length ? { indexEntries: inp.indexEntries.slice(0, DOC_CAPS.indexEntries) } : {},
       ...inp.targetSlug ? { targetSlug: inp.targetSlug } : {}
     };
     await import_node_fs3.promises.writeFile((0, import_node_path4.join)(dir, `${rec.id}.json`), JSON.stringify(rec, null, 2) + "\n", "utf8");
@@ -1281,7 +1076,6 @@ async function updateMemory(storageRoot, profileId, scope, id, fields) {
       summary: (fields.summary ?? target.summary).trim(),
       body: (fields.body ?? target.body).trim(),
       confidence: MODEL_WRITE_CONFIDENCE,
-      ...target.indexEntries.length ? { indexEntries: target.indexEntries } : {},
       targetSlug: target.slug
     }],
     { existingDocTitles: [] },
@@ -7157,7 +6951,6 @@ var {
   readTurns: readTurns2,
   readMemory: readMemory2,
   readMemoryDoc: readMemoryDoc2,
-  searchMemory: searchMemory2,
   resolveProfileIdForScope: resolveProfileIdForScope2
 } = (init_read(), __toCommonJS(read_exports));
 var {
@@ -7191,7 +6984,6 @@ var COMMANDS = [
   ["turns [--last N]", "\uCD5C\uADFC \uB300\uD654 \uC6D0\uBB38 (\uAE30\uBCF8 " + DEFAULT_TURNS + "\uD134)"],
   ["memory user [--full]", "\uC0AC\uC6A9\uC790 \uC9C0\uC2DD. \uAE30\uBCF8\uC740 \uC694\uC57D, --full\uC774 \uC804\uBB38"],
   ["memory project [--full]", "\uC774 \uC800\uC7A5\uC18C\uC758 \uD504\uB85C\uC81D\uD2B8 \uC9C0\uC2DD"],
-  ["memory search <\uC9C8\uC758>", "\uB450 \uC9C0\uC2DD\uC744 \uC9C8\uC758\uB85C \uAC80\uC0C9"],
   ["memory read <\uC2DD\uBCC4\uC790>", "\uD55C \uAC74\uC758 \uC804\uBB38. \uC2DD\uBCC4\uC790\uB294 <\uCE74\uD14C\uACE0\uB9AC>/<\uC2AC\uB7EC\uADF8> (--scope\uB85C \uD55C\uCABD\uB9CC)"],
   ["memory add", "\uC0C8 \uC0AC\uC2E4\uC744 \uC81C\uC548 \uD050\uC5D0 \uB123\uB294\uB2E4 (--scope \uD544\uC218 --category --title --summary --body)"],
   ["memory update <\uC2DD\uBCC4\uC790>", "\uC774\uBBF8 \uC788\uB294 \uD56D\uBAA9\uC744 \uACE0\uCE58\uB294 \uC81C\uC548 (\uAC19\uC740 \uC778\uC790, \uC548 \uC900 \uAC83\uC740 \uADF8\uB300\uB85C)"],
@@ -7332,11 +7124,6 @@ async function dispatch(cmd, args, wsDir, storageRoot) {
         const id = args[1];
         if (!id || id.startsWith("--")) fail("memory read\uC5D0\uB294 \uC2DD\uBCC4\uC790\uAC00 \uC628\uB2E4 (<\uCE74\uD14C\uACE0\uB9AC>/<\uC2AC\uB7EC\uADF8>)");
         return readMemoryDoc2(storageRoot, wsDir, id, optionalScopeOption(args));
-      }
-      if (sub === "search") {
-        const query = args.slice(1).join(" ").trim();
-        if (!query) fail("memory search\uC5D0\uB294 \uC9C8\uC758\uAC00 \uC628\uB2E4");
-        return searchMemory2(storageRoot, wsDir, query);
       }
       if (sub === "pending") {
         return listPendingProposals2(storageRoot, wsDir, optionalScopeOption(args));

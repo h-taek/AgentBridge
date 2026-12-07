@@ -16,14 +16,14 @@ export function renderOrchestrationSkillMarkdown(): string {
   return `---
 name: agentbridge-orchestration
 description: >-
-  Use whenever the user asks to run work in another agent session — "서브에이전트
-  띄워", "서브 띄워서 ~하게 해", "spawn a subagent", "run this in
-  codex/claude/agy", "get a second opinion from another model", "run these in
-  parallel" — or asks about subagents already started ("서브 끝났어?", "보고
-  읽어줘", "what did it say"). Covers the model table, choosing a model and
-  effort for each sub, splitting work, writing the instruction, reviewing what
-  comes back, and recording how a model did. Not for a session that is itself
-  a subagent.
+  Use when the user asks to run one plan or body of work across several
+  subagents — splitting it into roles, choosing each sub's model from the model
+  table, reviewing what comes back in rounds and merging the results ("이 계획
+  서브들로 나눠서 돌려", "오케스트레이션해", "orchestrate this plan"). Covers
+  the model table, choosing a model for each sub, splitting work, writing the
+  instruction, reviewing, and recording how a model did. Not for starting a
+  single sub for one piece of work — that is in the agentbridge-cli skill. Not
+  for a session that is itself a subagent.
 ---
 
 # Orchestrating subagents
@@ -32,8 +32,8 @@ Open the \`agentbridge-cli\` skill before this one. Command usage lives there:
 the run command and every command's arguments. Commands here are written as
 the part after the run command, the way that skill writes them.
 
-If the hook says you are a subagent, do not use this skill — a subagent does
-not start subagents.
+If the session-start notice says you are a subagent, do not use this skill — a
+subagent does not start subagents.
 
 This skill is the judgment and the procedure for running other agent sessions
 as subagents. You are the main session — the one that started the subs — and
@@ -145,8 +145,8 @@ Then:
 
 - The indices have no bands, so go by the order. When two models are nearly
   level, price decides; when price is level too, go by the cases in the sub
-  evaluation memory (\`memory search "Sub evaluation"\`, then \`memory read\`
-  the entry). A case about a model \`agent models\` no longer lists is not
+  evaluation memory (find \`Sub evaluation\` in the user memory index, then
+  \`memory read\` the entry). A case about a model \`agent models\` no longer lists is not
   evidence. When a recorded case decided the choice, tell the user in one
   line which one.
 - Each role has a default tier from the model table's tier column (\`frontier\`,
@@ -399,8 +399,8 @@ and markers:
     decisions. After opening this skill or after your context was compacted,
     read that plan's ledger first, trust the ledger and \`git log\` over your
     own memory, and never hand off finished work again. The folder holds
-    ledgers only — the hook treats every \`.md\` file in it as a ledger, so keep
-    anything else (review transcripts and the like) out of it. Delete the
+    ledgers only — keep anything else (review transcripts and the like) out of
+    it. Delete the
     ledger only once the final whole review and its fixes are done and the
     orchestration is over, after reporting the list of verdicts to the user.
 

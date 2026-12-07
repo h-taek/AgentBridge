@@ -4,9 +4,11 @@ import { GLOBAL_CATEGORIES, DOC_CAPS, type GlobalUpdateInput } from './shared/gl
 
 const CATS = new Set<string>(GLOBAL_CATEGORIES);
 const ROOT_KEYS = new Set(['docs']);
-const DOC_KEYS = new Set(['category', 'slug', 'title', 'summary', 'body', 'indexEntries', 'tags']);
+const DOC_KEYS = new Set(['category', 'slug', 'title', 'summary', 'body', 'tags']);
 const LEGACY_HINTS: Record<string, string> = {
-  content: 'use `body` + put search terms in `indexEntries`',
+  content: 'use `body`',
+  // 검색 키워드 칸은 0.11.0에서 없앴다 — 기억은 목차(제목·요약)로 고른다.
+  indexEntries: 'search keywords are no longer stored; drop `indexEntries`',
   path: 'use `category` + `slug`',
   id: 'use `category` + `slug`',
 };
@@ -35,7 +37,6 @@ function validateSlug(slug: string, subject: string): void {
 function validateBody(body: string, subject: string): void {
   if (/^\s*#\s+/.test(body)) throw new Error(`Invalid global update: ${subject}.body must not include the top-level markdown title; use the title field.`);
   if (/^## Summary\b/m.test(body)) throw new Error(`Invalid global update: ${subject}.body must not include ## Summary; use the summary field.`);
-  if (/^## Index Entries\b/m.test(body)) throw new Error(`Invalid global update: ${subject}.body must not include ## Index Entries; use the indexEntries array.`);
 }
 
 export function validateGlobalUpdateInput(input: unknown): asserts input is GlobalUpdateInput {
@@ -64,13 +65,6 @@ export function validateGlobalUpdateInput(input: unknown): asserts input is Glob
     const category = reqStr(doc, 'category', subject, 50);
     if (!CATS.has(category)) {
       throw new Error(`Invalid global update: ${subject}.category must be one of ${[...CATS].join(', ')}.`);
-    }
-    const entries = doc.indexEntries;
-    if (!Array.isArray(entries) || entries.some((e) => typeof e !== 'string') || entries.map((e) => (e as string).trim()).filter(Boolean).length === 0) {
-      throw new Error(`Invalid global update: ${subject}.indexEntries must be a non-empty array of search terms.`);
-    }
-    if (entries.length > DOC_CAPS.indexEntries) {
-      throw new Error(`Invalid global update: ${subject}.indexEntries exceeds ${DOC_CAPS.indexEntries} entries.`);
     }
     if (doc.tags !== undefined && (!Array.isArray(doc.tags) || doc.tags.some((t) => typeof t !== 'string'))) {
       throw new Error(`Invalid global update: ${subject}.tags must be an array of strings when provided.`);

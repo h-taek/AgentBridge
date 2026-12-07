@@ -43,11 +43,11 @@ describe('skill template — session new와 서브의 서브 금지 (0.9.0)', ()
   });
 
   it('Subagents 절이 서브는 건너뛰라고 한다', () => {
-    assert.ok(md.includes('If the hook says you are a subagent, skip this section'));
+    assert.ok(md.includes('If the session-start notice says you are a subagent, skip this section'));
     // 제목 바로 다음 문단이다.
     assert.match(
       md,
-      /## Subagents\n\nIf the hook says you are a subagent, skip this section — a subagent does not\nstart sessions\.\n/,
+      /## Subagents\n\nIf the session-start notice says you are a subagent, skip this section — a\nsubagent does not start sessions\.\n/,
     );
   });
 
@@ -59,9 +59,9 @@ describe('skill template — session new와 서브의 서브 금지 (0.9.0)', ()
     assert.ok(at > md.indexOf('## Subagents'));
   });
 
-  it('버전 표지가 0.7.1이다', () => {
-    assert.equal(SKILL_VERSION, '0.7.1');
-    assert.ok(md.includes('<!-- @agentbridge-skill-version 0.7.1 -->'));
+  it('버전 표지가 0.8.0이다', () => {
+    assert.equal(SKILL_VERSION, '0.8.0');
+    assert.ok(md.includes('<!-- @agentbridge-skill-version 0.8.0 -->'));
   });
 });
 
@@ -85,10 +85,11 @@ describe('agentbridge-cli 스킬 (0.10.0 spec/04 §1)', () => {
   it('cli — 이름과 발동 문구', () => {
     assert.ok(md.startsWith('---\nname: agentbridge-cli\n'), md.slice(0, 60));
     const front = flat(frontmatter(md));
-    // 서브 발동 문구는 오케스트레이션 스킬 몫이다.
-    assert.ok(!front.includes('서브에이전트 띄워'));
-    assert.ok(!front.includes('spawn a subagent'));
-    assert.ok(!front.includes('서브 끝났어?'));
+    // 서브 하나를 띄우는 요청은 cli 몫이다 (0.11.0 spec/01 §6.1). 오케스트레이션은 계획을 나눌 때다.
+    assert.ok(front.includes('서브에이전트 띄워'));
+    assert.ok(front.includes('run this in codex'));
+    assert.ok(front.includes('get a second opinion from another model'));
+    assert.ok(front.includes('서브 끝났어?'));
     // 이전 세션에서 한 말 찾기, 다른 세션·탭·에이전트에서 한 말 확인.
     assert.ok(front.includes('이전 세션에서 뭐라고 했지'));
     assert.ok(front.includes('what did we say last time'));
@@ -190,7 +191,10 @@ describe('agentbridge-cli 스킬 (0.10.0 spec/04 §1)', () => {
     assert.ok(
       subs.includes('`agent close --round` closes every sub you started except the most recently merged one'),
     );
-    assert.ok(subs.includes('how to review what comes back and when to close it are in the `agentbridge-orchestration` skill'));
+    // 오케스트레이션 스킬은 계획 하나를 여러 서브로 돌릴 때다 (0.11.0 spec/01 §6.1).
+    assert.ok(subs.includes('is orchestration, and its procedure is in the `agentbridge-orchestration` skill.'));
+    assert.ok(subs.includes('Starting a sub for a single piece of work is not orchestration.'));
+    assert.ok(!subs.includes('open it whenever you run subs'));
   });
 
   // spec §1·§2-3 — 명령 사용법은 agentbridge-cli에만 둔다.
@@ -248,18 +252,18 @@ describe('agentbridge-orchestration 스킬 (0.10.0 spec/04)', () => {
   it('orchestration — 이름과 발동 문구', () => {
     assert.ok(md.startsWith('---\nname: agentbridge-orchestration\n'), md.slice(0, 60));
     const front = flat(frontmatter(md));
+    // 계획 하나를 여러 서브로 돌릴 때만 발동한다 (0.11.0 spec/01 §6.2).
     for (const s of [
-      '서브에이전트 띄워',
-      '서브 띄워서 ~하게 해',
-      'spawn a subagent',
-      'run this in codex/claude/agy',
-      'get a second opinion from another model',
-      'run these in parallel',
-      '서브 끝났어?',
-      '보고 읽어줘',
-      'what did it say',
+      'run one plan or body of work across several subagents',
+      '이 계획 서브들로 나눠서 돌려',
+      '오케스트레이션해',
+      'orchestrate this plan',
+      'Not for starting a single sub for one piece of work — that is in the agentbridge-cli skill.',
     ]) {
       assert.ok(front.includes(s), `설명에 있어야 한다: ${s}`);
+    }
+    for (const s of ['서브에이전트 띄워', 'spawn a subagent', 'get a second opinion', '서브 끝났어?']) {
+      assert.ok(!front.includes(s), `설명에 없어야 한다: ${s}`);
     }
   });
 
@@ -274,7 +278,7 @@ describe('agentbridge-orchestration 스킬 (0.10.0 spec/04)', () => {
   it('orchestration — 둘째 줄', () => {
     assert.equal(
       flat(paragraphs[1]),
-      'If the hook says you are a subagent, do not use this skill — a subagent does not start subagents.',
+      'If the session-start notice says you are a subagent, do not use this skill — a subagent does not start subagents.',
     );
   });
 
@@ -607,8 +611,8 @@ describe('agentbridge-orchestration 스킬 (0.10.0 spec/04)', () => {
         'The first line holds the plan file path and the base commit.',
         'Write each event as it happens: starting a sub (name, harness, model, effort, task), receiving a report (state, commit), merging (commit and full-suite test result), verdicts (what, why, and what it costs if wrong), fix rounds, deferred findings, and user decisions.',
         "After opening this skill or after your context was compacted, read that plan's ledger first, trust the ledger and `git log` over your own memory, and never hand off finished work again.",
-        // 폴더엔 장부만(훅이 그 폴더의 .md를 모두 장부로 본다), 삭제는 마지막 전체 리뷰와 수정까지 끝난 뒤
-        'The folder holds ledgers only — the hook treats every `.md` file in it as a ledger, so keep anything else (review transcripts and the like) out of it.',
+        // 폴더엔 장부만, 삭제는 마지막 전체 리뷰와 수정까지 끝난 뒤
+        'The folder holds ledgers only — keep anything else (review transcripts and the like) out of it.',
         'Delete the ledger only once the final whole review and its fixes are done and the orchestration is over, after reporting the list of verdicts to the user.',
       );
       for (const gone of [
@@ -769,5 +773,34 @@ describe('skill — 기록할 때 일반 지식을 먼저 버린다 (0.10.0)', (
     assert.ok(md.includes('### What `turns` and `context` hold'));
     assert.ok(md.includes('`turns` and `agent read` are not the same.'));
     assert.ok(md.includes('    status                        whether the wiring is alive'));
+  });
+});
+
+// 0.11.0 spec/01 §6.1 — 훅의 매 턴 설명이 빠지면서 스킬로 옮긴 판단 규칙.
+describe('agentbridge-cli 스킬 — 훅에서 옮긴 규칙 (0.11.0 spec/01 §6.1)', () => {
+  const md = renderSkillMarkdown(OPTS);
+  const when = flat(section(md, '## When to run what'));
+
+  it('기본은 찾아본다 — 건너뛰는 경우는 셋뿐이다', () => {
+    // 절 제목 바로 다음 문단이다.
+    assert.match(when, /## When to run what Look by default\. Skip only these three:/);
+    assert.ok(when.includes('Questions needing no fact from outside this conversation'));
+    assert.ok(when.includes('A one-line translation, a wording fix, a one-line shell command, plain reformatting'));
+    assert.ok(when.includes('Questions fully answered by what was already said in this conversation'));
+  });
+
+  it('기록을 확인하라면 명령부터, 도중에 방향이 이상하면 다시 찾는다', () => {
+    assert.ok(when.includes('When the user tells you to check the conversation record, run the command first.'));
+    assert.ok(when.includes('if the same error keeps coming back mid-task, or the direction feels wrong, look again then.'));
+  });
+
+  it('확인하지 않은 기억은 기록이라고 말한다', () => {
+    assert.ok(when.includes('When a fact comes from long-term memory and you did not verify it this turn, say so.'));
+  });
+
+  it('매칭 목록 줄과 다음 턴 안내가 없다', () => {
+    assert.ok(!md.includes('The turn started with a list of matching entries'));
+    assert.ok(!md.includes('The next turn tells you how many'));
+    assert.ok(!md.includes('next-turn line'));
   });
 });
