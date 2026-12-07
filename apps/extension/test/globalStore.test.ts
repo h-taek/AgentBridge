@@ -48,21 +48,21 @@ describe('globalStore.write', () => {
     const g = await tmpGlobal();
     const res = await writeProfileDocs(g, 'default', {
       docs: [
-        { category: 'workflows', slug: 'git-flow', title: 'git-flow', summary: 'main 릴리스 전용', body: 'develop 통합', indexEntries: ['git-flow', '배포', 'release'] },
-        { category: 'role', slug: 'solo', title: '1인 개발', summary: '혼자 만든다', body: '', indexEntries: ['solo', '1인'] },
+        { category: 'workflows', slug: 'git-flow', title: 'git-flow', summary: 'main 릴리스 전용', body: 'develop 통합' },
+        { category: 'role', slug: 'solo', title: '1인 개발', summary: '혼자 만든다', body: '' },
       ],
     });
     assert.equal(res.written.length, 2);
     const docPath = join(profileDocsDir(g, 'default'), 'workflows', 'git-flow.md');
     const raw = await fsp.readFile(docPath, 'utf8');
     assert.match(raw, /^# git-flow/);
-    assert.match(raw, /## Index Entries\n\n- git-flow\n- 배포\n- release/);
+    assert.doesNotMatch(raw, /## Index Entries/);
     assert.equal(await exists(join(profileDir(g, 'default'), 'index.md')), false);
   });
   it('readProfileDocs: 폴더 맨 위의 옛 index.md는 항목으로 읽지 않는다', async () => {
     const g = await tmpGlobal();
     await writeProfileDocs(g, 'default', {
-      docs: [{ category: 'role', slug: 'solo', title: '1인 개발', summary: '혼자 만든다', body: '', indexEntries: ['solo'] }],
+      docs: [{ category: 'role', slug: 'solo', title: '1인 개발', summary: '혼자 만든다', body: '' }],
     });
     await fsp.writeFile(join(profileDir(g, 'default'), 'index.md'), '# old index\n', 'utf8');
     const recs = await readProfileDocs(g, 'default');
@@ -71,17 +71,17 @@ describe('globalStore.write', () => {
   it('잘못된 입력은 쓰기 전에 throw (파일 안 생김)', async () => {
     const g = await tmpGlobal();
     await assert.rejects(
-      () => writeProfileDocs(g, 'default', { docs: [{ category: 'bad', slug: 's', title: 't', summary: 's', body: 'b', indexEntries: ['x'] }] } as never),
+      () => writeProfileDocs(g, 'default', { docs: [{ category: 'bad', slug: 's', title: 't', summary: 's', body: 'b' }] } as never),
       /category must be one of/,
     );
   });
   it('preserveTags: 덮어쓰기 시 기존 파일의 태그를 유지한다', async () => {
     const g = await tmpGlobal();
     await writeProfileDocs(g, 'default', {
-      docs: [{ category: 'workflows', slug: 'git-flow', title: 'git-flow', summary: 'old', body: 'old body', indexEntries: ['git'], tags: ['pinned', 'team'] }],
+      docs: [{ category: 'workflows', slug: 'git-flow', title: 'git-flow', summary: 'old', body: 'old body', tags: ['pinned', 'team'] }],
     });
     await writeProfileDocs(g, 'default', {
-      docs: [{ category: 'workflows', slug: 'git-flow', title: 'git-flow v2', summary: 'new', body: 'new body', indexEntries: ['git'] }],
+      docs: [{ category: 'workflows', slug: 'git-flow', title: 'git-flow v2', summary: 'new', body: 'new body' }],
     }, 'user', { preserveTags: true });
     const docs = await readProfileDocs(g, 'default');
     assert.equal(docs[0].title, 'git-flow v2');
@@ -93,7 +93,7 @@ describe('globalStore.tagsAndPin', () => {
   it('readProfileDocs가 tags와 실제 파일 절대 경로(path)를 싣는다', async () => {
     const g = await tmpGlobal();
     await writeProfileDocs(g, 'default', {
-      docs: [{ category: 'workflows', slug: 'git-flow', title: 'git-flow', summary: 's', body: 'b', indexEntries: ['git'], tags: ['pinned', 'work'] }],
+      docs: [{ category: 'workflows', slug: 'git-flow', title: 'git-flow', summary: 's', body: 'b', tags: ['pinned', 'work'] }],
     });
     // docs/foo.md와 docs/general/foo.md는 category·slug가 같아도 path가 달라야 한다.
     const docsDir = profileDocsDir(g, 'default');
@@ -122,7 +122,6 @@ describe('globalStore.tagsAndPin', () => {
         title: 'Tag example',
         summary: 's',
         body: '본문 예시:\n\n## Tags\n\n- pinned\n',
-        indexEntries: ['example'],
       }],
     });
     const docs = await readProfileDocs(g, 'default');
@@ -132,14 +131,14 @@ describe('globalStore.tagsAndPin', () => {
   it('setDocPinned: Tags 절 없는 문서에 ## Summary 끝 다음 ## Tags를 새로 만든다', async () => {
     const g = await tmpGlobal();
     await writeProfileDocs(g, 'default', {
-      docs: [{ category: 'workflows', slug: 'a', title: 'A', summary: 'sum', body: 'det', indexEntries: ['a'] }],
+      docs: [{ category: 'workflows', slug: 'a', title: 'A', summary: 'sum', body: 'det' }],
     });
     const docPath = join(profileDocsDir(g, 'default'), 'workflows', 'a.md');
     await setDocPinned(g, 'default', 'user', docPath, true);
     const raw = await fsp.readFile(docPath, 'utf8');
     assert.equal(
       raw,
-      '# A\n\n## Summary\n\nsum\n\n## Tags\n\n- pinned\n\n## Index Entries\n\n- a\n\n## Details\n\ndet\n',
+      '# A\n\n## Summary\n\nsum\n\n## Tags\n\n- pinned\n\n## Details\n\ndet\n',
     );
     assert.deepEqual((await readProfileDocs(g, 'default'))[0].tags, ['pinned']);
   });

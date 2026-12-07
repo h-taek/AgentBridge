@@ -4,7 +4,7 @@ import { tmpdir } from 'os';
 import { join } from 'path';
 import {
   writeProposals, readProposals, approveProposal, discardProposal,
-  readProfileDocs, setDocPinned, getGlobalDir, DEFAULT_PROFILE_ID, type ProposalInput,
+  readProfileDocs, setDocPinned, getGlobalDir, proposalsDir, DEFAULT_PROFILE_ID, type ProposalInput,
 } from '@agentbridge/core';
 
 async function seed(): Promise<{ globalDir: string; id: string }> {
@@ -48,24 +48,21 @@ describe('approveProposal / discardProposal', () => {
     assert.equal(await discardProposal(globalDir, DEFAULT_PROFILE_ID, 'conventions__nope'), false);
   });
 
-  it('승인 시 모델이 준 indexEntries를 문서 검색어로 쓴다', async () => {
+  // 0.11.0 — 검색 키워드 칸은 없다. 옛 제안 파일에 indexEntries가 남아 있어도 승인된 문서에는 없다.
+  it('옛 제안에 indexEntries가 있어도 승인된 문서에는 검색 키워드 절이 없다', async () => {
     const root = await fsp.mkdtemp(join(tmpdir(), 'ab-appr-idx-'));
     const globalDir = getGlobalDir(root);
     const p: ProposalInput = {
       category: 'conventions', title: 'Use release branch', summary: 's', body: 'b', confidence: 0.9,
-      indexEntries: ['release', '배포', 'git-flow'],
     };
     const res0 = await writeProposals(globalDir, DEFAULT_PROFILE_ID, [p], { existingDocTitles: [] });
+    const file = join(proposalsDir(globalDir, DEFAULT_PROFILE_ID), `${res0.written[0].id}.json`);
+    const stored = JSON.parse(await fsp.readFile(file, 'utf8'));
+    await fsp.writeFile(file, JSON.stringify({ ...stored, indexEntries: ['release', '배포'] }), 'utf8');
     await approveProposal(globalDir, DEFAULT_PROFILE_ID, res0.written[0].id);
     const docs = await readProfileDocs(globalDir, DEFAULT_PROFILE_ID);
-    assert.deepEqual(docs[0].indexEntries, ['release', '배포', 'git-flow']);
-  });
-
-  it('indexEntries 없는(옛) 제안은 제목을 검색어로 폴백', async () => {
-    const { globalDir, id } = await seed(); // seed 제안엔 indexEntries 없음
-    await approveProposal(globalDir, DEFAULT_PROFILE_ID, id);
-    const docs = await readProfileDocs(globalDir, DEFAULT_PROFILE_ID);
-    assert.deepEqual(docs[0].indexEntries, ['Use release branch']);
+    assert.equal(docs.length, 1);
+    assert.doesNotMatch(await fsp.readFile(docs[0].path, 'utf8'), /## Index Entries/);
   });
 
   it('승인 뒤 기존 문서의 pinned 태그를 유지한다', async () => {

@@ -12,7 +12,7 @@ import { HOST_MEMORY_WRITE, sendHostRequest } from '../hostRequest';
 import { getGlobalDir } from '../globalPaths';
 import { readProfileDocs } from '../globalStore';
 import { discardProposal, readProposals, writeProposals } from '../proposalStore';
-import type { SearchDocRecord } from '../globalSearch';
+import type { ProfileDocRecord } from '../globalStore';
 import { resolveProfileIdForScope } from './read';
 
 export type MemoryWriteFields = {
@@ -100,7 +100,7 @@ export async function updateMemory(
   const { category, slug } = parseDocId(id);
   const globalDir = getGlobalDir(storageRoot);
   const docs = await readProfileDocs(globalDir, profileId, scope).catch(() => []);
-  const target: SearchDocRecord | undefined = docs.find(
+  const target: ProfileDocRecord | undefined = docs.find(
     (d) => d.category === category && d.slug === slug,
   );
   if (!target) throw new WriteError(`${id}에 해당하는 항목이 없다. memory user로 목록을 본다`);
@@ -138,7 +138,6 @@ export async function updateMemory(
       summary: (fields.summary ?? target.summary).trim(),
       body: (fields.body ?? target.body).trim(),
       confidence: MODEL_WRITE_CONFIDENCE,
-      ...(target.indexEntries.length ? { indexEntries: target.indexEntries } : {}),
       targetSlug: target.slug,
     }],
     { existingDocTitles: [] },

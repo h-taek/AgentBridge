@@ -4,14 +4,14 @@
 // 단계가 하나 더 있고, B-4가 전부 모델의 자발적 호출에 걸려 있으므로 이 파일이 곧 제품 품질이다.
 //
 // 본문은 영어로 쓴다 — 모델 프롬프트 언어를 영어로 통일한다(훅 지시문과 같은 규칙). 사용자에게
-// 내는 답은 사용자가 쓴 언어를 따르고, 그 규칙은 훅 지시문이 매 턴 싣는다.
+// 내는 답은 사용자가 쓴 언어를 따르고, 그 규칙은 세션 시작 안내문이 싣는다(0.11.0 spec/01).
 //
 // 실행 경로는 설치 시점에 박힌다. `node`로 시작하는 형태를 쓰지 않는다 — 사용자 PATH에 node가
 // 없으면 모델이 명령을 부르고 조용히 실패하고, 맥락이 전부 pull인 뒤라 그 세션은 맥락이 0이 된다.
 //
 // `uninstall`은 싣지 않는다. 사용자 명령이지 에이전트 명령이 아니다.
 
-export const SKILL_VERSION = '0.7.1';
+export const SKILL_VERSION = '0.8.0';
 export const SKILL_DIR_NAME = 'agentbridge-cli';
 // 0.10.0 이전의 스킬 폴더 이름. 설치와 uninstall이 우리 버전 표지가 있을 때만 걷는다(skillInstaller).
 export const LEGACY_SKILL_DIR_NAME = 'agentbridge';
@@ -39,8 +39,11 @@ description: >-
   ("agy에서 뭐라고 했어", "코덱스 쪽 확인해"), when starting a task in a
   project not seen this session, when the answer turns on how this user works
   (style, tooling, workflow, conventions) or on this repository's own rules,
-  when the user states something durable worth remembering, or when a context
-  or memory command fails and the wiring may be broken.
+  when the user states something durable worth remembering, when the user asks
+  to run work in another agent session ("서브에이전트 띄워", "run this in
+  codex", "get a second opinion from another model", "run these in parallel")
+  or asks about subagents already started ("서브 끝났어?", "보고 읽어줘"), or
+  when a context or memory command fails and the wiring may be broken.
 ---
 
 # AgentBridge
@@ -56,6 +59,20 @@ The environment identifies the session — do not pass paths or ids.
 
 ## When to run what
 
+Look by default. Skip only these three:
+
+- Questions needing no fact from outside this conversation, like the current
+  time or date
+- A one-line translation, a wording fix, a one-line shell command, plain
+  reformatting
+- Questions fully answered by what was already said in this conversation
+
+When the user tells you to check the conversation record, run the command
+first. Do not answer from a guess, do not work around it, do not ask back which
+one to look at. Looking once at the start of a turn is not the rule either: if
+the same error keeps coming back mid-task, or the direction feels wrong, look
+again then.
+
 Run these when the condition holds, not "if it seems useful":
 
 - **Starting work on this project this session** — \`context\`
@@ -66,15 +83,21 @@ Run these when the condition holds, not "if it seems useful":
 - **Checking what was said in another session, tab or agent** ("agy에서 뭐라고
   했어", "코덱스 쪽 확인해") — \`turns --last <N>\`, with N generous
 - **A question about a past decision's rationale, or how this user wants things
-  done** (style, tooling, workflow, conventions) — \`memory search "<query>"\`
+  done** (style, tooling, workflow, conventions) — find the entries in the
+  memory index and \`memory read <id>\` them
 - **A question about this repository's own rules or history** —
   \`memory project\`
-- **The turn started with a list of matching entries** — \`memory read <id>\` for
-  the ones that bear on the question. That list carries titles only; the bodies
-  are not in your prompt
 - **Before recording anything** — read first, see below
 
-\`memory search\` is the normal lookup. Reading everything is for the write path.
+The memory index is the normal lookup — its paths are in the session-start
+notice. Pick entries by title and summary, then \`memory read\` them. For a
+word that appears only inside bodies, search the memory folder that holds the
+index with your own file search. Reading everything (\`--full\`) is for the
+write path.
+
+When a fact comes from long-term memory and you did not verify it this turn,
+say so. It is a record from an earlier time — do not state it as though it is
+still true today.
 
 ## Commands
 
@@ -82,7 +105,6 @@ Each line is the part after the run command.
 
     context                       compacted state of the current project
     turns --last 5                raw recent conversation
-    memory search "<query>"       search both user and project knowledge
     memory read <id>              one entry in full, body included
     memory user                   the user's durable preferences (summaries)
     memory user --full            ... with full bodies
@@ -117,15 +139,17 @@ says to check the session conversation, that is \`turns\`.
 
 ## Subagents
 
-If the hook says you are a subagent, skip this section — a subagent does not
-start sessions.
+If the session-start notice says you are a subagent, skip this section — a
+subagent does not start sessions.
 
 You can run other coding agents as subagents. Each gets its own session and
 tab; you give it work, it reports back, you read the report.
 
-This section is how the commands work. When to start a sub, which model to
-give it, how to review what comes back and when to close it are in the
-\`agentbridge-orchestration\` skill — open it whenever you run subs.
+This section is how to start a sub, read it back and close it. Running one
+plan across several subs — splitting it into roles, picking each sub's model
+from the model table, review rounds and merging — is orchestration, and its
+procedure is in the \`agentbridge-orchestration\` skill. Starting a sub for a
+single piece of work is not orchestration.
 
     agent models [--harness claude,codex,agy]
                                   each harness's plan and remaining usage, and
@@ -220,13 +244,12 @@ whether this turn's answer needs a sub's result. If it does, keep the wait on
 until that result is in. Do not end the turn saying you will read the report
 when it lands; you will not see it land. End the turn without the result only
 when the user said not to wait or handed off a long run, and then tell them
-the result is read on their next message. The next turn tells you how many
-finished subs are unread; reading a report with \`agent read\` is what clears
-that.
+the result is read on their next message. Reading a report with \`agent read\`
+is what marks it read.
 
 A sub can also go quiet without finishing: the user interrupted its turn, it
-hit a usage limit, or it is stuck waiting on something. \`check\` and the
-next-turn line both report those separately from finished ones. That state is
+hit a usage limit, or it is stuck waiting on something. \`check\` reports
+those separately from finished ones. That state is
 what we observed, not a verdict — read the sub to see how far it got
 (\`agent read <name> --screen\` shows why it stopped), then send it more
 instructions or close it.

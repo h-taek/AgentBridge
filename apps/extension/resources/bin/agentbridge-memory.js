@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// @agentbridge-helper-version 0.7.4
+// @agentbridge-helper-version 0.8.0
 "use strict";
 var __defProp = Object.defineProperty;
 var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
@@ -22,275 +22,10 @@ var __copyProps = (to, from, except, desc) => {
 };
 var __toCommonJS = (mod) => __copyProps(__defProp({}, "__esModule", { value: true }), mod);
 
-// packages/core/src/interfaces.ts
-var noopLogger;
-var init_interfaces = __esm({
-  "packages/core/src/interfaces.ts"() {
-    "use strict";
-    noopLogger = {
-      log: () => {
-      },
-      warn: () => {
-      }
-    };
-  }
-});
-
-// packages/core/src/sessionFileWatcher.ts
-var init_sessionFileWatcher = __esm({
-  "packages/core/src/sessionFileWatcher.ts"() {
-    "use strict";
-  }
-});
-
-// packages/core/src/cliAdapter/turnSignal.ts
-function resolveTurnSignalFile(workspaceDir, sessionId) {
-  return (0, import_path.join)(workspaceDir, "sessions", sessionId, TURN_SIGNAL_FILENAME);
-}
-function str(v) {
-  return typeof v === "string" && v.trim() ? v : "";
-}
-function parseTurnSignal(raw) {
-  let obj;
-  try {
-    obj = JSON.parse(raw);
-  } catch {
-    return null;
-  }
-  if (!obj || typeof obj !== "object") return null;
-  const o = obj;
-  const agent = str(o.agent);
-  if (agent !== "claude" && agent !== "codex" && agent !== "agy") return null;
-  const event = str(o.event);
-  if (!event) return null;
-  const agentId = str(o.agentId);
-  if (agentId) return null;
-  const at = typeof o.at === "number" && Number.isFinite(o.at) ? o.at : 0;
-  return {
-    agent,
-    event,
-    sessionId: str(o.sessionId),
-    transcriptPath: str(o.transcriptPath),
-    complete: o.complete === true,
-    terminationReason: str(o.terminationReason) || void 0,
-    error: str(o.error) || void 0,
-    at
-  };
-}
-async function readTurnSignal(signalFilePath) {
-  let raw;
-  try {
-    raw = await import_fs.promises.readFile(signalFilePath, "utf8");
-  } catch {
-    return null;
-  }
-  return parseTurnSignal(raw);
-}
-function resolveTurnStartFile(workspaceDir, sessionId) {
-  return (0, import_path.join)(workspaceDir, "sessions", sessionId, TURN_START_FILENAME);
-}
-function parseTurnStart(raw) {
-  let obj;
-  try {
-    obj = JSON.parse(raw);
-  } catch {
-    return null;
-  }
-  if (!obj || typeof obj !== "object") return null;
-  const o = obj;
-  const agent = str(o.agent);
-  if (agent !== "claude" && agent !== "codex" && agent !== "agy") return null;
-  const event = str(o.event);
-  if (!event) return null;
-  const at = typeof o.at === "number" && Number.isFinite(o.at) ? o.at : 0;
-  return {
-    agent,
-    event,
-    sessionId: str(o.sessionId),
-    at
-  };
-}
-async function readTurnStart(startFilePath) {
-  let raw;
-  try {
-    raw = await import_fs.promises.readFile(startFilePath, "utf8");
-  } catch {
-    return null;
-  }
-  return parseTurnStart(raw);
-}
-var import_fs, import_path, TURN_SIGNAL_FILENAME, TURN_START_FILENAME;
-var init_turnSignal = __esm({
-  "packages/core/src/cliAdapter/turnSignal.ts"() {
-    "use strict";
-    import_fs = require("fs");
-    import_path = require("path");
-    init_interfaces();
-    init_sessionFileWatcher();
-    TURN_SIGNAL_FILENAME = "turn-signal.json";
-    TURN_START_FILENAME = "turn-start.json";
-  }
-});
-
-// packages/core/src/agent/reportState.ts
-var reportState_exports = {};
-__export(reportState_exports, {
-  REPORT_READ_FILENAME: () => REPORT_READ_FILENAME,
-  isUnread: () => isUnread,
-  listUnread: () => listUnread,
-  markReported: () => markReported,
-  readReportReadAt: () => readReportReadAt,
-  resolveReportReadFile: () => resolveReportReadFile
-});
-function resolveReportReadFile(workspaceDir, sessionId) {
-  return (0, import_path2.join)(workspaceDir, "sessions", sessionId, REPORT_READ_FILENAME);
-}
-async function readReportReadAt(workspaceDir, sessionId) {
-  let raw;
-  try {
-    raw = await import_fs2.promises.readFile(resolveReportReadFile(workspaceDir, sessionId), "utf8");
-  } catch {
-    return 0;
-  }
-  try {
-    const obj = JSON.parse(raw);
-    return typeof obj.at === "number" && Number.isFinite(obj.at) ? obj.at : 0;
-  } catch {
-    return 0;
-  }
-}
-async function markReported(workspaceDir, sessionId, at = Date.now()) {
-  const target = resolveReportReadFile(workspaceDir, sessionId);
-  const tmp = `${target}.${process.pid}.${Date.now()}.tmp`;
-  await import_fs2.promises.mkdir((0, import_path2.join)(workspaceDir, "sessions", sessionId), { recursive: true });
-  await import_fs2.promises.writeFile(tmp, JSON.stringify({ at }), "utf8");
-  await import_fs2.promises.rename(tmp, target);
-}
-async function isUnread(workspaceDir, sessionId) {
-  const signal = await readTurnSignal(resolveTurnSignalFile(workspaceDir, sessionId));
-  if (!signal || !signal.complete) return false;
-  const readAt = await readReportReadAt(workspaceDir, sessionId);
-  return signal.at > readAt;
-}
-async function listUnread(workspaceDir, sessionIds) {
-  const flags = await Promise.all(sessionIds.map((id) => isUnread(workspaceDir, id)));
-  return sessionIds.filter((_, i) => flags[i]);
-}
-var import_fs2, import_path2, REPORT_READ_FILENAME;
-var init_reportState = __esm({
-  "packages/core/src/agent/reportState.ts"() {
-    "use strict";
-    import_fs2 = require("fs");
-    import_path2 = require("path");
-    init_turnSignal();
-    REPORT_READ_FILENAME = "report-read.json";
-  }
-});
-
-// packages/core/src/replayPaths.ts
-function replayLogPath(sessionDir) {
-  return (0, import_path3.join)(sessionDir, "replay.log");
-}
-var import_path3;
-var init_replayPaths = __esm({
-  "packages/core/src/replayPaths.ts"() {
-    "use strict";
-    import_path3 = require("path");
-  }
-});
-
-// packages/core/src/sessionStatus.ts
-var sessionStatus_exports = {};
-__export(sessionStatus_exports, {
-  SILENCE_MS: () => SILENCE_MS,
-  aggregateActivity: () => aggregateActivity,
-  computeSessionActivity: () => computeSessionActivity,
-  readSessionActivityInputs: () => readSessionActivityInputs
-});
-function computeSessionActivity(input, now) {
-  const { startAt, endAt, lastOutputAt, viewedAt } = input;
-  const running = startAt !== void 0 && (endAt === void 0 || startAt > endAt);
-  if (!running) {
-    if (endAt !== void 0 && (viewedAt === void 0 || endAt > viewedAt)) return "done";
-    return "idle";
-  }
-  const lastOutput = lastOutputAt ?? startAt;
-  return now - lastOutput >= SILENCE_MS ? "unknown" : "running";
-}
-function aggregateActivity(self, children) {
-  let best = self;
-  for (const child of children) {
-    if (PRIORITY.indexOf(child) < PRIORITY.indexOf(best)) best = child;
-  }
-  return best;
-}
-async function cachedRead(cache, path2, stat, read) {
-  let mtimeMs;
-  try {
-    mtimeMs = (await stat(path2)).mtimeMs;
-  } catch {
-    cache.delete(path2);
-    return void 0;
-  }
-  const cached = cache.get(path2);
-  if (cached && cached.mtimeMs === mtimeMs) return cached.value;
-  const value = await read(path2);
-  cache.set(path2, { mtimeMs, value });
-  return value;
-}
-async function cachedLastOutputAt(cache, path2, stat) {
-  let mtimeMs;
-  try {
-    mtimeMs = (await stat(path2)).mtimeMs;
-  } catch {
-    cache.delete(path2);
-    return void 0;
-  }
-  cache.set(path2, { mtimeMs, value: mtimeMs });
-  return mtimeMs;
-}
-async function readSessionActivityInputs(workspaceDir, sessionId, io = defaultIo) {
-  const startFile = resolveTurnStartFile(workspaceDir, sessionId);
-  const signalFile = resolveTurnSignalFile(workspaceDir, sessionId);
-  const replayLogFile = replayLogPath((0, import_path4.join)(workspaceDir, "sessions", sessionId));
-  const [start, signal, lastOutputAt] = await Promise.all([
-    cachedRead(startCache, startFile, io.stat, io.readTurnStart),
-    cachedRead(signalCache, signalFile, io.stat, io.readTurnSignal),
-    cachedLastOutputAt(outputCache, replayLogFile, io.stat)
-  ]);
-  return {
-    startAt: start?.at,
-    endAt: signal?.at,
-    lastOutputAt
-  };
-}
-var import_fs3, import_path4, SILENCE_MS, PRIORITY, defaultIo, startCache, signalCache, outputCache;
-var init_sessionStatus = __esm({
-  "packages/core/src/sessionStatus.ts"() {
-    "use strict";
-    import_fs3 = require("fs");
-    import_path4 = require("path");
-    init_turnSignal();
-    init_replayPaths();
-    SILENCE_MS = 6e4;
-    PRIORITY = ["unknown", "running", "done", "idle"];
-    defaultIo = {
-      stat: (path2) => import_fs3.promises.stat(path2),
-      readTurnStart,
-      readTurnSignal
-    };
-    startCache = /* @__PURE__ */ new Map();
-    signalCache = /* @__PURE__ */ new Map();
-    outputCache = /* @__PURE__ */ new Map();
-  }
-});
-
 // packages/core/src/globalInject.ts
 var globalInject_exports = {};
 __export(globalInject_exports, {
   extractInvocationNum: () => extractInvocationNum,
-  extractLastUserInput: () => extractLastUserInput,
-  extractPromptFromStdin: () => extractPromptFromStdin,
   extractSessionIdFromStdin: () => extractSessionIdFromStdin
 });
 function parseStdin(stdinRaw) {
@@ -314,34 +49,9 @@ function extractSessionIdFromStdin(stdinRaw, agent) {
   }
   return "";
 }
-function extractPromptFromStdin(stdinRaw, agent) {
-  if (agent !== "claude" && agent !== "codex") return "";
-  const rec = parseStdin(stdinRaw);
-  const v = rec?.prompt;
-  return typeof v === "string" ? v : "";
-}
 function extractInvocationNum(stdinRaw) {
   const v = parseStdin(stdinRaw)?.invocationNum;
   return typeof v === "number" && Number.isFinite(v) ? v : null;
-}
-function extractLastUserInput(jsonlText) {
-  const lines = String(jsonlText || "").split("\n");
-  for (let i = lines.length - 1; i >= 0; i--) {
-    const line = lines[i]?.trim();
-    if (!line) continue;
-    let rec;
-    try {
-      const parsed = JSON.parse(line);
-      rec = parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : null;
-    } catch {
-      continue;
-    }
-    if (!rec || rec.type !== "USER_INPUT" || rec.source !== "USER_EXPLICIT") continue;
-    const content = typeof rec.content === "string" ? rec.content : "";
-    const m = content.match(/<USER_REQUEST>\s*([\s\S]*?)\s*<\/USER_REQUEST>/);
-    return (m ? m[1] : content).trim();
-  }
-  return "";
 }
 var init_globalInject = __esm({
   "packages/core/src/globalInject.ts"() {
@@ -349,98 +59,16 @@ var init_globalInject = __esm({
   }
 });
 
-// packages/core/src/fileLock.ts
-function isPidAlive(pid) {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch {
-    return false;
-  }
-}
-async function tryBreakStaleLock(lockDir) {
-  let meta = null;
-  try {
-    meta = JSON.parse(await import_fs4.promises.readFile((0, import_path5.join)(lockDir, "meta.json"), "utf8"));
-  } catch {
-  }
-  let stale;
-  if (meta) {
-    stale = !isPidAlive(meta.pid) || Date.now() - meta.acquiredAt > STALE_LOCK_MS;
-  } else {
-    try {
-      const stat = await import_fs4.promises.stat(lockDir);
-      stale = Date.now() - stat.mtimeMs > STALE_LOCK_MS;
-    } catch {
-      return true;
-    }
-  }
-  if (!stale) return false;
-  const tmpDir = `${lockDir}.breaking.${process.pid}.${Date.now()}`;
-  try {
-    await import_fs4.promises.rename(lockDir, tmpDir);
-  } catch {
-    return false;
-  }
-  await import_fs4.promises.rm(tmpDir, { recursive: true, force: true });
-  return true;
-}
-async function withFileLock(targetDir, fn) {
-  const lockDir = (0, import_path5.join)(targetDir, ".lock");
-  await import_fs4.promises.mkdir(targetDir, { recursive: true });
-  const deadline = Date.now() + ACQUIRE_TIMEOUT_MS;
-  let acquiredAt;
-  for (; ; ) {
-    try {
-      await import_fs4.promises.mkdir(lockDir);
-      acquiredAt = Date.now();
-      break;
-    } catch (err) {
-      if (err.code !== "EEXIST") throw err;
-      const broken = await tryBreakStaleLock(lockDir);
-      if (!broken) {
-        if (Date.now() > deadline) {
-          throw new Error(`fileLock: timeout acquiring ${lockDir}`);
-        }
-        await new Promise((r) => setTimeout(r, RETRY_INTERVAL_MS));
-      }
-    }
-  }
-  try {
-    const meta = { pid: process.pid, acquiredAt };
-    await import_fs4.promises.writeFile((0, import_path5.join)(lockDir, "meta.json"), JSON.stringify(meta), "utf8");
-    return await fn();
-  } finally {
-    await import_fs4.promises.rm(lockDir, { recursive: true, force: true });
-  }
-}
-var import_fs4, import_path5, RETRY_INTERVAL_MS, ACQUIRE_TIMEOUT_MS, STALE_LOCK_MS;
-var init_fileLock = __esm({
-  "packages/core/src/fileLock.ts"() {
-    "use strict";
-    import_fs4 = require("fs");
-    import_path5 = require("path");
-    RETRY_INTERVAL_MS = 50;
-    ACQUIRE_TIMEOUT_MS = 5e3;
-    STALE_LOCK_MS = 1e4;
-    if (STALE_LOCK_MS <= ACQUIRE_TIMEOUT_MS) {
-      throw new Error(
-        `fileLock: STALE_LOCK_MS(${STALE_LOCK_MS}) must be > ACQUIRE_TIMEOUT_MS(${ACQUIRE_TIMEOUT_MS})`
-      );
-    }
-  }
-});
-
 // packages/core/src/storageRoot.ts
 function getStorageRoot() {
-  return (0, import_path6.join)((0, import_os.homedir)(), "agentbridge");
+  return (0, import_path.join)((0, import_os.homedir)(), "agentbridge");
 }
-var import_os, import_path6;
+var import_os, import_path;
 var init_storageRoot = __esm({
   "packages/core/src/storageRoot.ts"() {
     "use strict";
     import_os = require("os");
-    import_path6 = require("path");
+    import_path = require("path");
   }
 });
 
@@ -452,6 +80,7 @@ __export(globalPaths_exports, {
   getGlobalDir: () => getGlobalDir,
   profileDir: () => profileDir,
   profileDocsDir: () => profileDocsDir,
+  profileIndexPath: () => profileIndexPath,
   profileMetaPath: () => profileMetaPath,
   profilesRoot: () => profilesRoot,
   projectsRoot: () => projectsRoot,
@@ -482,6 +111,9 @@ function profileDir(globalDir, profileId, scope = "user") {
 function profileMetaPath(globalDir, profileId, scope = "user") {
   return (0, import_node_path.join)(profileDir(globalDir, profileId, scope), "profile.json");
 }
+function profileIndexPath(globalDir, profileId, scope = "user") {
+  return (0, import_node_path.join)(profileDir(globalDir, profileId, scope), "index.md");
+}
 function profileDocsDir(globalDir, profileId, scope = "user") {
   return (0, import_node_path.join)(profileDir(globalDir, profileId, scope), "docs");
 }
@@ -498,51 +130,85 @@ var init_globalPaths = __esm({
   }
 });
 
-// packages/core/src/globalMarkdown.ts
-function normalizeBody(raw, title) {
-  let s = raw.trim();
-  const titleLine = `# ${title.trim()}`;
-  if (s.startsWith(titleLine)) s = s.slice(titleLine.length).trimStart();
-  if (s.startsWith("## Summary")) {
-    const next = s.match(/\n(?=## )/);
-    s = next ? s.slice(next.index).trimStart() : "";
+// packages/core/src/fileLock.ts
+function isPidAlive(pid) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
   }
-  return s;
 }
-function renderDocMarkdown(doc) {
-  const summary = String(doc.summary || "").trim();
-  if (!summary) throw new Error("summary is required for every durable doc");
-  const body = normalizeBody(String(doc.body || ""), doc.title);
-  const entries = [...new Set(doc.indexEntries.map((e) => String(e || "").trim()).filter(Boolean))];
-  return [
-    `# ${doc.title.trim()}`,
-    "",
-    "## Summary",
-    "",
-    summary,
-    "",
-    ...doc.tags && doc.tags.length > 0 ? ["## Tags", "", ...doc.tags.map((t) => `- ${t}`), ""] : [],
-    ...entries.length > 0 ? ["## Index Entries", "", ...entries.map((e) => `- ${e}`), ""] : [],
-    "## Details",
-    "",
-    body || "(no details yet)",
-    ""
-  ].join("\n");
+async function tryBreakStaleLock(lockDir) {
+  let meta = null;
+  try {
+    meta = JSON.parse(await import_fs.promises.readFile((0, import_path2.join)(lockDir, "meta.json"), "utf8"));
+  } catch {
+  }
+  let stale;
+  if (meta) {
+    stale = !isPidAlive(meta.pid) || Date.now() - meta.acquiredAt > STALE_LOCK_MS;
+  } else {
+    try {
+      const stat = await import_fs.promises.stat(lockDir);
+      stale = Date.now() - stat.mtimeMs > STALE_LOCK_MS;
+    } catch {
+      return true;
+    }
+  }
+  if (!stale) return false;
+  const tmpDir = `${lockDir}.breaking.${process.pid}.${Date.now()}`;
+  try {
+    await import_fs.promises.rename(lockDir, tmpDir);
+  } catch {
+    return false;
+  }
+  await import_fs.promises.rm(tmpDir, { recursive: true, force: true });
+  return true;
 }
-function extractTitle(markdown) {
-  return String(markdown || "").match(/^#\s+(.+)$/m)?.[1]?.trim() || "";
+async function withFileLock(targetDir, fn) {
+  const lockDir = (0, import_path2.join)(targetDir, ".lock");
+  await import_fs.promises.mkdir(targetDir, { recursive: true });
+  const deadline = Date.now() + ACQUIRE_TIMEOUT_MS;
+  let acquiredAt;
+  for (; ; ) {
+    try {
+      await import_fs.promises.mkdir(lockDir);
+      acquiredAt = Date.now();
+      break;
+    } catch (err) {
+      if (err.code !== "EEXIST") throw err;
+      const broken = await tryBreakStaleLock(lockDir);
+      if (!broken) {
+        if (Date.now() > deadline) {
+          throw new Error(`fileLock: timeout acquiring ${lockDir}`);
+        }
+        await new Promise((r) => setTimeout(r, RETRY_INTERVAL_MS));
+      }
+    }
+  }
+  try {
+    const meta = { pid: process.pid, acquiredAt };
+    await import_fs.promises.writeFile((0, import_path2.join)(lockDir, "meta.json"), JSON.stringify(meta), "utf8");
+    return await fn();
+  } finally {
+    await import_fs.promises.rm(lockDir, { recursive: true, force: true });
+  }
 }
-function extractSummary(markdown) {
-  return String(markdown || "").match(/## Summary\s+([\s\S]*?)(?:\n## |$)/)?.[1]?.trim() || "";
-}
-function extractIndexEntries(markdown) {
-  const m = String(markdown || "").match(/## Index Entries\s+([\s\S]*?)(?:\n## |$)/);
-  if (!m?.[1]) return [];
-  return m[1].split(/\r?\n/).map((l) => l.trim()).filter((l) => l.startsWith("- ")).map((l) => l.slice(2).trim()).filter(Boolean);
-}
-var init_globalMarkdown = __esm({
-  "packages/core/src/globalMarkdown.ts"() {
+var import_fs, import_path2, RETRY_INTERVAL_MS, ACQUIRE_TIMEOUT_MS, STALE_LOCK_MS;
+var init_fileLock = __esm({
+  "packages/core/src/fileLock.ts"() {
     "use strict";
+    import_fs = require("fs");
+    import_path2 = require("path");
+    RETRY_INTERVAL_MS = 50;
+    ACQUIRE_TIMEOUT_MS = 5e3;
+    STALE_LOCK_MS = 1e4;
+    if (STALE_LOCK_MS <= ACQUIRE_TIMEOUT_MS) {
+      throw new Error(
+        `fileLock: STALE_LOCK_MS(${STALE_LOCK_MS}) must be > ACQUIRE_TIMEOUT_MS(${ACQUIRE_TIMEOUT_MS})`
+      );
+    }
   }
 });
 
@@ -563,8 +229,7 @@ var init_global = __esm({
     DOC_CAPS = {
       title: 200,
       summary: 2e3,
-      body: 2e4,
-      indexEntries: 50
+      body: 2e4
     };
     PROPOSAL_CAPS = {
       title: DOC_CAPS.title,
@@ -573,6 +238,91 @@ var init_global = __esm({
       maxPerPass: 12
       // 한 패스가 만들 제안 상한 — 폭주 방지
     };
+  }
+});
+
+// packages/core/src/globalMarkdown.ts
+function normalizeBody(raw, title) {
+  let s = raw.trim();
+  const titleLine = `# ${title.trim()}`;
+  if (s.startsWith(titleLine)) s = s.slice(titleLine.length).trimStart();
+  if (s.startsWith("## Summary")) {
+    const next = s.match(/\n(?=## )/);
+    s = next ? s.slice(next.index).trimStart() : "";
+  }
+  return s;
+}
+function renderDocMarkdown(doc) {
+  const summary = String(doc.summary || "").trim();
+  if (!summary) throw new Error("summary is required for every durable doc");
+  const body = normalizeBody(String(doc.body || ""), doc.title);
+  return [
+    `# ${doc.title.trim()}`,
+    "",
+    "## Summary",
+    "",
+    summary,
+    "",
+    ...doc.tags && doc.tags.length > 0 ? ["## Tags", "", ...doc.tags.map((t) => `- ${t}`), ""] : [],
+    "## Details",
+    "",
+    body || "(no details yet)",
+    ""
+  ].join("\n");
+}
+function extractTitle(markdown) {
+  return String(markdown || "").match(/^#\s+(.+)$/m)?.[1]?.trim() || "";
+}
+function extractSummary(markdown) {
+  return String(markdown || "").match(/## Summary\s+([\s\S]*?)(?:\n## |$)/)?.[1]?.trim() || "";
+}
+function categoryRank(category) {
+  const i = INDEX_CATEGORY_ORDER.indexOf(category);
+  return i === -1 ? INDEX_CATEGORY_ORDER.length : i;
+}
+function oneLine(value) {
+  return String(value || "").replace(/\s+/g, " ").trim();
+}
+function renderMemoryIndex(input) {
+  const lines = [`# Memory index \u2014 ${input.scope}`, "", "Read an entry's body with `memory read <id>`.", ""];
+  if (input.docs.length === 0) {
+    lines.push("(no entries yet)", "");
+    return lines.join("\n");
+  }
+  const entry = (d) => {
+    const title = oneLine(d.title) || d.slug;
+    const summary = oneLine(d.summary);
+    return `- ${d.category}/${d.slug} \u2014 ${title}${summary ? `: ${summary}` : ""}`;
+  };
+  const byId = (a, b) => `${a.category}/${a.slug}`.localeCompare(`${b.category}/${b.slug}`);
+  const pinned = input.docs.filter((d) => (d.tags ?? []).includes("pinned")).sort(byId);
+  if (pinned.length > 0) lines.push("## Pinned", "", ...pinned.map(entry), "");
+  const rest = input.docs.filter((d) => !(d.tags ?? []).includes("pinned"));
+  const categories = [...new Set(rest.map((d) => d.category))].sort(
+    (a, b) => categoryRank(a) - categoryRank(b) || a.localeCompare(b)
+  );
+  for (const category of categories) {
+    const docs = rest.filter((d) => d.category === category).sort(byId);
+    lines.push(`## ${INDEX_CATEGORY_LABELS[category] ?? category}`, "", ...docs.map(entry), "");
+  }
+  return lines.join("\n");
+}
+var INDEX_CATEGORY_LABELS, INDEX_CATEGORY_ORDER;
+var init_globalMarkdown = __esm({
+  "packages/core/src/globalMarkdown.ts"() {
+    "use strict";
+    init_global();
+    INDEX_CATEGORY_LABELS = {
+      role: "Role",
+      repos: "Repos",
+      domain: "Domain",
+      workflows: "Workflows",
+      conventions: "Conventions",
+      infra: "Infra",
+      verification: "Verification",
+      general: "General"
+    };
+    INDEX_CATEGORY_ORDER = [...GLOBAL_CATEGORIES, "general"];
   }
 });
 
@@ -600,7 +350,6 @@ function validateSlug(slug, subject) {
 function validateBody(body, subject) {
   if (/^\s*#\s+/.test(body)) throw new Error(`Invalid global update: ${subject}.body must not include the top-level markdown title; use the title field.`);
   if (/^## Summary\b/m.test(body)) throw new Error(`Invalid global update: ${subject}.body must not include ## Summary; use the summary field.`);
-  if (/^## Index Entries\b/m.test(body)) throw new Error(`Invalid global update: ${subject}.body must not include ## Index Entries; use the indexEntries array.`);
 }
 function validateGlobalUpdateInput(input) {
   if (!isRecord(input)) throw new Error("Invalid global update: root must be an object with docs[].");
@@ -628,13 +377,6 @@ function validateGlobalUpdateInput(input) {
     if (!CATS.has(category)) {
       throw new Error(`Invalid global update: ${subject}.category must be one of ${[...CATS].join(", ")}.`);
     }
-    const entries = doc.indexEntries;
-    if (!Array.isArray(entries) || entries.some((e) => typeof e !== "string") || entries.map((e) => e.trim()).filter(Boolean).length === 0) {
-      throw new Error(`Invalid global update: ${subject}.indexEntries must be a non-empty array of search terms.`);
-    }
-    if (entries.length > DOC_CAPS.indexEntries) {
-      throw new Error(`Invalid global update: ${subject}.indexEntries exceeds ${DOC_CAPS.indexEntries} entries.`);
-    }
     if (doc.tags !== void 0 && (!Array.isArray(doc.tags) || doc.tags.some((t) => typeof t !== "string"))) {
       throw new Error(`Invalid global update: ${subject}.tags must be an array of strings when provided.`);
     }
@@ -649,9 +391,11 @@ var init_globalValidate = __esm({
     init_global();
     CATS = new Set(GLOBAL_CATEGORIES);
     ROOT_KEYS = /* @__PURE__ */ new Set(["docs"]);
-    DOC_KEYS = /* @__PURE__ */ new Set(["category", "slug", "title", "summary", "body", "indexEntries", "tags"]);
+    DOC_KEYS = /* @__PURE__ */ new Set(["category", "slug", "title", "summary", "body", "tags"]);
     LEGACY_HINTS = {
-      content: "use `body` + put search terms in `indexEntries`",
+      content: "use `body`",
+      // 검색 키워드 칸은 0.11.0에서 없앴다 — 기억은 목차(제목·요약)로 고른다.
+      indexEntries: "search keywords are no longer stored; drop `indexEntries`",
       path: "use `category` + `slug`",
       id: "use `category` + `slug`"
     };
@@ -666,6 +410,7 @@ __export(globalStore_exports, {
   readProfileDocs: () => readProfileDocs,
   resolveProfile: () => resolveProfile,
   setDocPinned: () => setDocPinned,
+  syncProfileIndex: () => syncProfileIndex,
   writeProfileDocs: () => writeProfileDocs
 });
 function resolveProfile(_workspaceId) {
@@ -827,13 +572,26 @@ async function readProfileDocs(globalDir, profileId, scope = "user") {
       slug,
       title: extractTitle(raw),
       summary: extractSummary(raw),
-      indexEntries: extractIndexEntries(raw),
       body: detailsMatch?.[1]?.trim() || "",
       tags: extractTagsBeforeDetails(raw),
       path: fullPath
     });
   }
   return recs;
+}
+async function syncProfileIndex(globalDir, profileId, scope = "user") {
+  const dir = profileDir(globalDir, profileId, scope);
+  const stat = await import_node_fs.promises.stat(dir).catch(() => null);
+  if (!stat?.isDirectory()) return null;
+  const indexPath = profileIndexPath(globalDir, profileId, scope);
+  const next = renderMemoryIndex({ scope, docs: await readProfileDocs(globalDir, profileId, scope) });
+  const prev = await import_node_fs.promises.readFile(indexPath, "utf8").catch(() => null);
+  if (prev !== next) {
+    const tmp = `${indexPath}.${process.pid}.${Date.now()}.tmp`;
+    await import_node_fs.promises.writeFile(tmp, next, "utf8");
+    await import_node_fs.promises.rename(tmp, indexPath);
+  }
+  return indexPath;
 }
 async function writeProfileDocs(globalDir, profileId, input, scope = "user", opts) {
   validateGlobalUpdateInput(input);
@@ -888,264 +646,36 @@ var init_globalStore = __esm({
   }
 });
 
-// packages/core/src/globalSearch.ts
-var globalSearch_exports = {};
-__export(globalSearch_exports, {
-  countTokenMatches: () => countTokenMatches,
-  exactPhraseScore: () => exactPhraseScore,
-  gateInjectionMatches: () => gateInjectionMatches,
-  injectionFloor: () => injectionFloor,
-  minimumUsefulScore: () => minimumUsefulScore,
-  resolveContext: () => resolveContext,
-  resolveInjection: () => resolveInjection,
-  scoreDoc: () => scoreDoc,
-  scoreDocGroups: () => scoreDocGroups,
-  tokenizeQuery: () => tokenizeQuery,
-  tokenizeQueryGroups: () => tokenizeQueryGroups,
-  tokenizeRaw: () => tokenizeRaw
-});
-function tokenizeRaw(text) {
-  return String(text || "").toLowerCase().split(/[^\p{L}\p{N}]+/u).flatMap((t) => t.split(/(?<=[a-z0-9])(?=[가-힣])|(?<=[가-힣])(?=[a-z0-9])/u)).map((t) => t.trim()).filter((t) => t.length >= 2 && !STOP_WORDS.has(t));
-}
-function koreanVariant(token) {
-  if (!HANGUL.test(token)) return null;
-  for (const p of KOREAN_PARTICLES) {
-    if (token.length > p.length && token.endsWith(p)) {
-      const stem = token.slice(0, token.length - p.length);
-      if (stem.length >= 2) return stem;
-    }
-  }
-  return null;
-}
-function tokenizeQueryGroups(query) {
-  const groups = [];
-  const seen = /* @__PURE__ */ new Set();
-  for (const tok of tokenizeRaw(query)) {
-    const v = koreanVariant(tok);
-    if (v && STOP_WORDS.has(v)) continue;
-    if (seen.has(tok)) continue;
-    seen.add(tok);
-    groups.push(v ? [tok, v] : [tok]);
-  }
-  return groups;
-}
-function tokenizeQuery(query) {
-  const out = /* @__PURE__ */ new Set();
-  for (const group of tokenizeQueryGroups(query)) for (const tok of group) out.add(tok);
-  return [...out];
-}
-function countTokenMatches(text, tokens) {
-  const haystack = String(text || "").toLowerCase();
-  let sum = 0;
-  for (const token of tokens) {
-    if (HANGUL.test(token)) {
-      if (token.length >= 2 && haystack.includes(token)) sum += 1;
-      continue;
-    }
-    const re = new RegExp(`(?<![a-z0-9])${escapeRegExp(token)}(?![a-z0-9])`);
-    if (re.test(haystack)) {
-      sum += 1;
-    } else if (token.length >= 9) {
-      const stem = escapeRegExp(token.slice(0, 7));
-      if (new RegExp(`\\b${stem}[a-z]*\\b`).test(haystack)) sum += 1;
-    }
-  }
-  return sum;
-}
-function escapeRegExp(s) {
-  return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-}
-function exactPhraseScore(text, query) {
-  const phrase = String(query || "").trim().toLowerCase();
-  if (phrase.length < 3) return 0;
-  return String(text || "").toLowerCase().includes(phrase) ? 1 : 0;
-}
-function scoreDoc(rec, tokens) {
-  const label = rec.indexEntries.join(" ");
-  const path2 = `${rec.category}/${rec.slug}`;
-  let score = 0;
-  score += countTokenMatches(label, tokens) * 10;
-  score += countTokenMatches(rec.title, tokens) * 7;
-  score += countTokenMatches(rec.summary, tokens) * 5;
-  score += countTokenMatches(rec.category, tokens) * 2;
-  score += countTokenMatches(path2, tokens) * 2;
-  score += countTokenMatches(rec.body, tokens) * 1;
-  return score;
-}
-function minimumUsefulScore(tokens) {
-  return tokens.length <= 1 ? 1 : 2;
-}
-async function resolveContext(globalDir, profileId, query, opts) {
-  const tokens = tokenizeQuery(query);
-  if (tokens.length === 0) return [];
-  const minScore = minimumUsefulScore(tokens);
-  const phrase = String(query || "").trim().toLowerCase();
-  const docs = await readProfileDocs(globalDir, profileId, opts?.scope ?? "user");
-  const scored = [];
-  for (const rec of docs) {
-    let score = scoreDoc(rec, tokens);
-    score += exactPhraseScore(`${rec.title} ${rec.summary} ${rec.indexEntries.join(" ")}`, phrase) * 3;
-    if (score < minScore) continue;
-    scored.push({ category: rec.category, slug: rec.slug, title: rec.title, summary: rec.summary, score });
-  }
-  scored.sort((a, b) => b.score - a.score || a.title.localeCompare(b.title));
-  return scored.slice(0, opts?.topN ?? 5);
-}
-function groupHits(text, group) {
-  return group.some((tok) => countTokenMatches(text, [tok]) > 0) ? 1 : 0;
-}
-function scoreDocGroups(rec, groups) {
-  const fields = [
-    [rec.indexEntries.join(" "), 10],
-    [rec.title, 7],
-    [rec.summary, 5],
-    [rec.category, 2],
-    [`${rec.category}/${rec.slug}`, 2],
-    [rec.body, 1]
-  ];
-  let score = 0;
-  for (const group of groups) {
-    for (const [text, weight] of fields) score += groupHits(text, group) * weight;
-  }
-  return score;
-}
-function injectionFloor(tokenCount) {
-  return 4 * Math.sqrt(tokenCount);
-}
-function gateInjectionMatches(candidates, tokenCount) {
-  const floor = injectionFloor(tokenCount);
-  const passed = candidates.filter((c) => c.score >= floor && c.score > 0);
-  if (passed.length === 0) return [];
-  const top = Math.max(...passed.map((c) => c.score));
-  return passed.filter((c) => c.score >= top * RELATIVE_FLOOR).sort((a, b) => b.score - a.score || a.title.localeCompare(b.title)).slice(0, MAX_MATCHES);
-}
-async function resolveInjection(globalDir, ids, query) {
-  const groups = tokenizeQueryGroups(query);
-  if (groups.length === 0) return [];
-  const candidates = [];
-  for (const [scope, profileId] of [
-    ["user", ids.user],
-    ["project", ids.project]
-  ]) {
-    if (!profileId) continue;
-    const docs = await readProfileDocs(globalDir, profileId, scope).catch(() => []);
-    for (const rec of docs) {
-      if (rec.tags.includes("pinned")) continue;
-      candidates.push({
-        scope,
-        category: rec.category,
-        slug: rec.slug,
-        title: rec.title,
-        score: scoreDocGroups(rec, groups)
-      });
-    }
-  }
-  return gateInjectionMatches(candidates, groups.length);
-}
-var STOP_WORDS, KOREAN_PARTICLES, HANGUL, RELATIVE_FLOOR, MAX_MATCHES;
-var init_globalSearch = __esm({
-  "packages/core/src/globalSearch.ts"() {
-    "use strict";
-    init_globalStore();
-    STOP_WORDS = /* @__PURE__ */ new Set([
-      // 영어 기능어
-      "the",
-      "a",
-      "an",
-      "of",
-      "to",
-      "in",
-      "on",
-      "for",
-      "and",
-      "or",
-      "is",
-      "are",
-      "be",
-      "this",
-      "that",
-      "it",
-      "as",
-      "at",
-      "by",
-      "with",
-      // 한국어 의문사·지시어 (1글자는 토크나이저가 이미 제거 → 2음절↑만 등록)
-      "\uC5B4\uB5BB\uAC8C",
-      "\uBB34\uC5C7",
-      "\uBB34\uC2A8",
-      "\uC5B4\uB5A4",
-      "\uC5B4\uB290",
-      "\uC5B4\uB514",
-      "\uC5B8\uC81C",
-      "\uB204\uAD6C",
-      "\uC5BC\uB9C8",
-      // 한국어 기능어·형식명사·흔한 동사(보수적: recall 보호 위해 '작업·사용·처리' 등은 제외)
-      "\uBC29\uBC95",
-      "\uACBD\uC6B0",
-      "\uC815\uB3C4",
-      "\uB54C\uBB38",
-      "\uD1B5\uD574",
-      "\uC704\uD574",
-      "\uB300\uD574",
-      "\uAD00\uD574",
-      "\uC790\uCCB4",
-      "\uC9C4\uD589",
-      "\uD655\uC778"
-    ]);
-    KOREAN_PARTICLES = [
-      "\uC73C\uB85C",
-      "\uC5D0\uC11C",
-      "\uAE4C\uC9C0",
-      "\uBD80\uD130",
-      "\uC5D0\uAC8C",
-      "\uD55C\uD14C",
-      "\uCC98\uB7FC",
-      "\uBCF4\uB2E4",
-      "\uB9C8\uB2E4",
-      "\uC870\uCC28",
-      "\uBC16\uC5D0",
-      "\uC744",
-      "\uB97C",
-      "\uC774",
-      "\uAC00",
-      "\uC740",
-      "\uB294",
-      "\uC5D0",
-      "\uC758",
-      "\uB85C",
-      "\uB3C4",
-      "\uB9CC",
-      "\uACFC",
-      "\uC640",
-      "\uB791",
-      "\uBA70",
-      "\uD558\uB2E4",
-      "\uD588\uB2E4",
-      "\uD558\uB294",
-      "\uD558\uACE0"
-    ];
-    HANGUL = /[가-힣]/;
-    RELATIVE_FLOOR = 0.6;
-    MAX_MATCHES = 3;
-  }
-});
-
 // packages/core/src/workspaceId.ts
 function canonicalWorkspacePath(folderFsPath) {
   let canonical;
   try {
-    canonical = (0, import_fs5.realpathSync)(folderFsPath);
+    canonical = (0, import_fs2.realpathSync)(folderFsPath);
   } catch {
-    canonical = (0, import_path7.resolve)(folderFsPath);
+    canonical = (0, import_path3.resolve)(folderFsPath);
   }
   return canonical.normalize("NFC");
 }
-var import_fs5, import_path7;
+var import_fs2, import_path3;
 var init_workspaceId = __esm({
   "packages/core/src/workspaceId.ts"() {
     "use strict";
-    import_fs5 = require("fs");
-    import_path7 = require("path");
+    import_fs2 = require("fs");
+    import_path3 = require("path");
+  }
+});
+
+// packages/core/src/interfaces.ts
+var noopLogger;
+var init_interfaces = __esm({
+  "packages/core/src/interfaces.ts"() {
+    "use strict";
+    noopLogger = {
+      log: () => {
+      },
+      warn: () => {
+      }
+    };
   }
 });
 
@@ -1338,8 +868,11 @@ description: >-
   ("agy\uC5D0\uC11C \uBB50\uB77C\uACE0 \uD588\uC5B4", "\uCF54\uB371\uC2A4 \uCABD \uD655\uC778\uD574"), when starting a task in a
   project not seen this session, when the answer turns on how this user works
   (style, tooling, workflow, conventions) or on this repository's own rules,
-  when the user states something durable worth remembering, or when a context
-  or memory command fails and the wiring may be broken.
+  when the user states something durable worth remembering, when the user asks
+  to run work in another agent session ("\uC11C\uBE0C\uC5D0\uC774\uC804\uD2B8 \uB744\uC6CC", "run this in
+  codex", "get a second opinion from another model", "run these in parallel")
+  or asks about subagents already started ("\uC11C\uBE0C \uB05D\uB0AC\uC5B4?", "\uBCF4\uACE0 \uC77D\uC5B4\uC918"), or
+  when a context or memory command fails and the wiring may be broken.
 ---
 
 # AgentBridge
@@ -1355,6 +888,20 @@ The environment identifies the session \u2014 do not pass paths or ids.
 
 ## When to run what
 
+Look by default. Skip only these three:
+
+- Questions needing no fact from outside this conversation, like the current
+  time or date
+- A one-line translation, a wording fix, a one-line shell command, plain
+  reformatting
+- Questions fully answered by what was already said in this conversation
+
+When the user tells you to check the conversation record, run the command
+first. Do not answer from a guess, do not work around it, do not ask back which
+one to look at. Looking once at the start of a turn is not the rule either: if
+the same error keeps coming back mid-task, or the direction feels wrong, look
+again then.
+
 Run these when the condition holds, not "if it seems useful":
 
 - **Starting work on this project this session** \u2014 \`context\`
@@ -1365,15 +912,21 @@ Run these when the condition holds, not "if it seems useful":
 - **Checking what was said in another session, tab or agent** ("agy\uC5D0\uC11C \uBB50\uB77C\uACE0
   \uD588\uC5B4", "\uCF54\uB371\uC2A4 \uCABD \uD655\uC778\uD574") \u2014 \`turns --last <N>\`, with N generous
 - **A question about a past decision's rationale, or how this user wants things
-  done** (style, tooling, workflow, conventions) \u2014 \`memory search "<query>"\`
+  done** (style, tooling, workflow, conventions) \u2014 find the entries in the
+  memory index and \`memory read <id>\` them
 - **A question about this repository's own rules or history** \u2014
   \`memory project\`
-- **The turn started with a list of matching entries** \u2014 \`memory read <id>\` for
-  the ones that bear on the question. That list carries titles only; the bodies
-  are not in your prompt
 - **Before recording anything** \u2014 read first, see below
 
-\`memory search\` is the normal lookup. Reading everything is for the write path.
+The memory index is the normal lookup \u2014 its paths are in the session-start
+notice. Pick entries by title and summary, then \`memory read\` them. For a
+word that appears only inside bodies, search the memory folder that holds the
+index with your own file search. Reading everything (\`--full\`) is for the
+write path.
+
+When a fact comes from long-term memory and you did not verify it this turn,
+say so. It is a record from an earlier time \u2014 do not state it as though it is
+still true today.
 
 ## Commands
 
@@ -1381,7 +934,6 @@ Each line is the part after the run command.
 
     context                       compacted state of the current project
     turns --last 5                raw recent conversation
-    memory search "<query>"       search both user and project knowledge
     memory read <id>              one entry in full, body included
     memory user                   the user's durable preferences (summaries)
     memory user --full            ... with full bodies
@@ -1416,15 +968,17 @@ says to check the session conversation, that is \`turns\`.
 
 ## Subagents
 
-If the hook says you are a subagent, skip this section \u2014 a subagent does not
-start sessions.
+If the session-start notice says you are a subagent, skip this section \u2014 a
+subagent does not start sessions.
 
 You can run other coding agents as subagents. Each gets its own session and
 tab; you give it work, it reports back, you read the report.
 
-This section is how the commands work. When to start a sub, which model to
-give it, how to review what comes back and when to close it are in the
-\`agentbridge-orchestration\` skill \u2014 open it whenever you run subs.
+This section is how to start a sub, read it back and close it. Running one
+plan across several subs \u2014 splitting it into roles, picking each sub's model
+from the model table, review rounds and merging \u2014 is orchestration, and its
+procedure is in the \`agentbridge-orchestration\` skill. Starting a sub for a
+single piece of work is not orchestration.
 
     agent models [--harness claude,codex,agy]
                                   each harness's plan and remaining usage, and
@@ -1519,13 +1073,12 @@ whether this turn's answer needs a sub's result. If it does, keep the wait on
 until that result is in. Do not end the turn saying you will read the report
 when it lands; you will not see it land. End the turn without the result only
 when the user said not to wait or handed off a long run, and then tell them
-the result is read on their next message. The next turn tells you how many
-finished subs are unread; reading a report with \`agent read\` is what clears
-that.
+the result is read on their next message. Reading a report with \`agent read\`
+is what marks it read.
 
 A sub can also go quiet without finishing: the user interrupted its turn, it
-hit a usage limit, or it is stuck waiting on something. \`check\` and the
-next-turn line both report those separately from finished ones. That state is
+hit a usage limit, or it is stuck waiting on something. \`check\` reports
+those separately from finished ones. That state is
 what we observed, not a verdict \u2014 read the sub to see how far it got
 (\`agent read <name> --screen\` shows why it stopped), then send it more
 instructions or close it.
@@ -1651,42 +1204,35 @@ var SKILL_VERSION, SKILL_DIR_NAME, LEGACY_SKILL_DIR_NAME;
 var init_skillTemplate = __esm({
   "packages/core/src/skillTemplate.ts"() {
     "use strict";
-    SKILL_VERSION = "0.7.1";
+    SKILL_VERSION = "0.8.0";
     SKILL_DIR_NAME = "agentbridge-cli";
     LEGACY_SKILL_DIR_NAME = "agentbridge";
   }
 });
 
 // packages/core/bin/agentbridge-memory.js
-var fs4 = require("fs");
+var fs = require("fs");
 var path = require("path");
-var { isUnread: isUnread2 } = (init_reportState(), __toCommonJS(reportState_exports));
-var { computeSessionActivity: computeSessionActivity2, readSessionActivityInputs: readSessionActivityInputs2 } = (init_sessionStatus(), __toCommonJS(sessionStatus_exports));
-var {
-  extractSessionIdFromStdin: extractSessionIdFromStdin2,
-  extractPromptFromStdin: extractPromptFromStdin2,
-  extractInvocationNum: extractInvocationNum2,
-  extractLastUserInput: extractLastUserInput2
-} = (init_globalInject(), __toCommonJS(globalInject_exports));
-var { resolveInjection: resolveInjection2 } = (init_globalSearch(), __toCommonJS(globalSearch_exports));
-var { getGlobalDir: getGlobalDir2 } = (init_globalPaths(), __toCommonJS(globalPaths_exports));
-var { resolveProfile: resolveProfile2, readProfileDocs: readProfileDocs2 } = (init_globalStore(), __toCommonJS(globalStore_exports));
+var { extractSessionIdFromStdin: extractSessionIdFromStdin2, extractInvocationNum: extractInvocationNum2 } = (init_globalInject(), __toCommonJS(globalInject_exports));
+var { getGlobalDir: getGlobalDir2, profileIndexPath: profileIndexPath2 } = (init_globalPaths(), __toCommonJS(globalPaths_exports));
+var { resolveProfile: resolveProfile2, syncProfileIndex: syncProfileIndex2 } = (init_globalStore(), __toCommonJS(globalStore_exports));
 var { resolveProjectProfileId: resolveProjectProfileId2 } = (init_gitRemote(), __toCommonJS(gitRemote_exports));
-var { bumpTurnCount: bumpTurnCount2, readTurnCount: readTurnCount2, isProposalTurn: isProposalTurn2 } = (init_turnCounter(), __toCommonJS(turnCounter_exports));
+var { readTurnCount: readTurnCount2, bumpTurnCount: bumpTurnCount2, isProposalTurn: isProposalTurn2 } = (init_turnCounter(), __toCommonJS(turnCounter_exports));
 var { wrapInjectedContext: wrapInjectedContext2 } = (init_contextTag(), __toCommonJS(contextTag_exports));
 var { renderRunPrefix: renderRunPrefix2 } = (init_skillTemplate(), __toCommonJS(skillTemplate_exports));
 var TERMINATION_EVENTS = /* @__PURE__ */ new Set(["Stop", "StopFailure"]);
 var INJECTION_EVENTS = /* @__PURE__ */ new Set(["UserPromptSubmit", "PreInvocation"]);
+var START_EVENTS = /* @__PURE__ */ new Set(["SessionStart"]);
 function writeHookError(wsDir, agent, event, message) {
   try {
     const token = process.env.AGENTBRIDGE_WS_SESSION || "";
     if (!wsDir || !token || token !== path.basename(token)) return;
     const dir = path.join(wsDir, "sessions", token);
-    fs4.mkdirSync(dir, { recursive: true });
+    fs.mkdirSync(dir, { recursive: true });
     const out = path.join(dir, "hook-error.json");
     const tmp = out + "." + process.pid + ".tmp";
-    fs4.writeFileSync(tmp, JSON.stringify({ agent, event, message: String(message), at: Date.now() }));
-    fs4.renameSync(tmp, out);
+    fs.writeFileSync(tmp, JSON.stringify({ agent, event, message: String(message), at: Date.now() }));
+    fs.renameSync(tmp, out);
   } catch {
   }
 }
@@ -1697,30 +1243,30 @@ function sessionDirOf(wsDir) {
 }
 function buildTurnSignal(agent, event, payload) {
   const p = payload && typeof payload === "object" ? payload : {};
-  const str2 = (v) => typeof v === "string" && v.trim() ? v : "";
+  const str = (v) => typeof v === "string" && v.trim() ? v : "";
   if (agent === "agy") {
     return {
       agent,
       event,
-      sessionId: str2(p.conversationId) || str2(p.conversation_id),
-      transcriptPath: str2(p.transcriptPath) || str2(p.transcript_path),
+      sessionId: str(p.conversationId) || str(p.conversation_id),
+      transcriptPath: str(p.transcriptPath) || str(p.transcript_path),
       // 배경 작업이 남아 있으면 턴이 아직 안 끝났다.
       complete: p.fullyIdle === true,
-      terminationReason: str2(p.terminationReason),
-      error: str2(p.error),
+      terminationReason: str(p.terminationReason),
+      error: str(p.error),
       at: Date.now()
     };
   }
   return {
     agent,
     event,
-    sessionId: str2(p.session_id),
-    transcriptPath: str2(p.transcript_path),
+    sessionId: str(p.session_id),
+    transcriptPath: str(p.transcript_path),
     // 자식(서브에이전트) 신호는 부모 턴이 아니다. Stop 스키마엔 원래 없지만 방어로 싣는다.
-    agentId: str2(p.agent_id),
+    agentId: str(p.agent_id),
     // claude는 API·모델 오류로 끊기면 Stop 대신 StopFailure가 온다 (research 04 §1).
     complete: event !== "StopFailure",
-    error: str2(p.error),
+    error: str(p.error),
     at: Date.now()
   };
 }
@@ -1787,106 +1333,22 @@ function readStdin(timeoutMs) {
     });
   });
 }
-async function buildSubagentBlocks(wsDir, sessionToken) {
-  const none = { unread: "", stuck: "" };
-  if (!sessionToken || sessionToken !== path.basename(sessionToken)) return none;
-  let sessions = [];
-  try {
-    sessions = JSON.parse(fs4.readFileSync(path.join(wsDir, "workspace.json"), "utf8")).sessions || [];
-  } catch {
-    return none;
-  }
-  const mine = sessions.filter(
-    (s) => s.parentSessionId === sessionToken && s.agentName && !s.cleanedAt
-  );
-  if (mine.length === 0) return none;
-  const unread = [];
-  const stuck = [];
-  for (const s of mine) {
-    if (await isUnread2(wsDir, s.sessionId)) {
-      unread.push(s.agentName);
-      continue;
-    }
-    if (s.closedAt !== null) continue;
-    try {
-      const inputs = await readSessionActivityInputs2(wsDir, s.sessionId);
-      if (computeSessionActivity2(inputs, Date.now()) === "unknown") stuck.push(s.agentName);
-    } catch {
-    }
-  }
-  return {
-    unread: unread.length === 0 ? "" : "Read the subagent reports with `agent read <name>`. " + unread.length + " finished and " + (unread.length === 1 ? "is" : "are") + " unread (" + unread.join(", ") + ").",
-    stuck: stuck.length === 0 ? "" : 'Check the stalled subagents with `agent read <name>`, then send more instructions (`agent send <name> --prompt "..."`) or close them (`agent close <name>`). ' + stuck.length + " went quiet without finishing (" + stuck.join(", ") + "). The user may have interrupted them, or they may be stuck."
-  };
-}
 function isSubSession(wsDir, sessionToken) {
   if (!sessionToken || sessionToken !== path.basename(sessionToken)) return false;
   try {
-    const sessions = JSON.parse(fs4.readFileSync(path.join(wsDir, "workspace.json"), "utf8")).sessions || [];
+    const sessions = JSON.parse(fs.readFileSync(path.join(wsDir, "workspace.json"), "utf8")).sessions || [];
     const mine = sessions.find((s) => s.sessionId === sessionToken);
     return !!(mine && mine.parentSessionId);
   } catch {
     return false;
   }
 }
-function listLedgerPaths(wsDir) {
-  try {
-    const dir = path.join(wsDir, "orchestration");
-    return fs4.readdirSync(dir, { withFileTypes: true }).filter((e) => e.isFile() && e.name.endsWith(".md")).map((e) => path.join(dir, e.name)).sort();
-  } catch {
-    return [];
-  }
-}
-function slugCarriesTitle(slug, title) {
-  const norm = (v) => String(v || "").toLowerCase().replace(/[^a-z0-9가-힣]/g, "");
-  const withoutHash = String(slug || "").replace(/-[a-z0-9]{5,10}$/, "");
-  return norm(withoutHash) === norm(title);
-}
-function formatMemoryLine(doc) {
-  const id = doc.category + "/" + doc.slug;
-  return "- " + id + (slugCarriesTitle(doc.slug, doc.title) ? "" : " \u2014 " + doc.title);
-}
-function buildMatchBlock(matches) {
-  if (!matches || matches.length === 0) return "";
-  const one = matches.length === 1;
-  const lines = [
-    "Read these before you answer, with `memory read <id>`. " + matches.length + (one ? " piece of long-term memory overlaps" : " pieces of long-term memory overlap") + " this prompt. Only the titles are here \u2014 the bodies are not.",
-    ""
-  ];
-  for (const m of matches) {
-    lines.push(formatMemoryLine(m));
-  }
-  lines.push(
-    "",
-    "These were picked by word overlap, not by judgment. If a title is unrelated to what the",
-    "user is actually asking, ignore it and do not read it."
-  );
-  return lines.join("\n");
-}
-function buildPinnedBlock(docs) {
-  if (!docs || docs.length === 0) return "";
-  const lines = [
-    "The user pinned these. They hold for every task in this session. The title",
-    "is the rule; read the body with `memory read <id>` when you need the detail.",
-    ""
-  ];
-  for (const d of docs) {
-    lines.push(formatMemoryLine(d));
-  }
-  return lines.join("\n");
-}
-function buildProposalBlock() {
-  return [
-    "Look back over the last five turns against the bar in 1-3. Most",
-    "five-turn windows have nothing that clears it \u2014 then do nothing."
-  ].join("\n");
-}
 function cliPathFor(storageRoot) {
   const fromEnv = process.env.AGENTBRIDGE_CLI || "";
   if (fromEnv && path.isAbsolute(fromEnv) && path.basename(fromEnv) === "agentbridge.js") {
     let real = fromEnv;
     try {
-      real = fs4.realpathSync(fromEnv);
+      real = fs.realpathSync(fromEnv);
     } catch {
       return path.join(storageRoot, "bin", "agentbridge.js");
     }
@@ -1895,198 +1357,104 @@ function cliPathFor(storageRoot) {
   }
   return path.join(storageRoot, "bin", "agentbridge.js");
 }
-function buildInstructions(storageRoot, blocks) {
-  const run = renderRunPrefix2({
+function windowRunNote(storageRoot) {
+  const here = renderRunPrefix2({ execPath: process.execPath, cliPath: cliPathFor(storageRoot) });
+  const skill = renderRunPrefix2({
     execPath: process.execPath,
-    cliPath: cliPathFor(storageRoot)
+    cliPath: path.join(storageRoot, "bin", "agentbridge.js")
   });
-  const b = blocks || {};
+  if (here === skill) return "";
+  return [
+    "In this window, run every command as below, not with the path in the skill:",
+    "",
+    "    " + here + " <command>"
+  ].join("\n");
+}
+var SUB_MAIN = [
+  "When the user asks you to start a subagent, start another agent session with",
+  "`agent start`. Handing work to another agent or model, getting a second opinion,",
+  "and running several in parallel count as this too. In that case do not use the",
+  "subagent tool built into the agent program you are running in. How to use it is",
+  "in the `Subagents` section of the `agentbridge-cli` skill. When you split up",
+  "work on your own without the user asking, you may use the built-in tool."
+];
+var SUB_SUB = [
+  "This session is a subagent that another agent session (the main session)",
+  "started. Do not start subagents or new sessions. Do not use the subagent tool",
+  "built into the agent program you are running in either. If the work needs more",
+  "hands, say so in your report; the main session decides whether to start more."
+];
+function buildStartInstructions(storageRoot, opts) {
+  const o = opts || {};
   const out = [];
   const push = (...lines) => out.push(...lines);
   push(
-    "AgentBridge does two things: it carries working context across sessions and across",
-    "coding agents, and it runs other coding agents as subagents for you. Neither is in this",
-    "prompt. You have to run a command.",
-    "",
-    "    " + run + " <command>",
-    "",
-    "When to run which is below. Arguments and procedures are in the `agentbridge-cli` skill.",
-    "",
-    "",
-    "## 1. Context \u2014 `context` and `memory`",
-    ""
+    "AgentBridge keeps the conversations and working state of this project across",
+    "sessions and across agents (claude, codex, agy), and runs other agents as",
+    "subagents. None of what it keeps is in this prompt; you get it by running a",
+    "command. Which command to run and when is in the `agentbridge-cli` skill. Open",
+    "that skill before you run a command."
   );
-  if (b.pinnedBlock) {
-    push(b.pinnedBlock, "");
-  }
-  const thisTurn = [b.matchBlock, b.proposalBlock].filter(Boolean);
-  if (thisTurn.length > 0) {
-    push("### 1-1. Do this turn", "");
-    push(thisTurn.join("\n\n"), "");
-  }
-  push(
-    "### 1-2. When to look",
-    "",
-    "Look by default. Skip only these three:",
-    "",
-    "- Questions needing no fact from outside this conversation, like the current time or date",
-    "- A one-line translation, a wording fix, a one-line shell command, plain reformatting",
-    "- Questions fully answered by what was already said in this conversation",
-    "",
-    "Everything else, look. In particular, always look when:",
-    "",
-    "- You are starting work on this project this session \u2014 `context`",
-    "- The user asks about the IR, the working state, or the compacted context \u2014 `context`",
-    '- The user points at something from before ("\uC544\uAE4C \uADF8\uAC70", "what we decided",',
-    '  "continue where we left off") \u2014 `turns --last 5`',
-    "- The user tells you to check what was said in another session, another tab, or another",
-    '  agent ("agy\uC5D0\uC11C \uBB50\uB77C\uACE0 \uD588\uC5B4", "\uC544\uAE4C \uADF8 \uC138\uC158", "\uCF54\uB371\uC2A4 \uCABD \uD655\uC778\uD574") \u2014 `turns --last <N>`,',
-    "  with N generous",
-    "- The answer turns on the rationale of a past decision, or on how this user wants things",
-    '  done (style, tooling, workflow, conventions) \u2014 `memory search "<query>"`',
-    "- The question is about this repository's own rules or history \u2014 `memory project`",
-    "- It is ambiguous and might depend on an earlier decision \u2014 look once, cheaply",
-    "",
-    "When the user tells you to check the conversation record, run the command first. Do not",
-    "answer from a guess, do not work around it, do not ask back which one to look at.",
-    "",
-    "Once at the start of the turn is not the rule. If the same error keeps coming back",
-    "mid-task, or the direction feels wrong, look again then.",
-    "",
-    // 하니스 자체 메모리 대신 여기로, 그리고 문턱의 두 질문 (0.8.0 spec/03 §1, 0.10.0 spec/01 §2).
-    // 매 턴 붙인다 — 하니스 메모리 기록은 교정을 받은 그 턴에 일어나서 다섯 턴 블록으로는 그
-    // 자리를 못 잡는다. 문턱 전문과 절차는 스킬의 Recording something에 있다.
-    "### 1-3. Recording",
-    "",
-    "Your harness may keep its own memory (for example Claude Code's memory",
-    "directory and MEMORY.md). Do not write there. A memory goes through",
-    "AgentBridge `memory add` instead, and only past this bar, in this order:",
-    "",
-    "1. The user set it for the future \u2014 asked you to remember it, or said",
-    "   it as a rule. The test: would they have said it even if you had done",
-    '   the work right? Pointing out your slip is not this, "from now on"',
-    "   included.",
-    "2. Otherwise: if this entry were deleted, would a capable model work",
-    "   any differently? If not, it is general knowledge \u2014 do not record it,",
-    "   not even the second time.",
-    "",
-    "Most turns have nothing worth recording. Recording nothing is the default.",
-    "Before `memory add` or `memory update`, read the skill's",
-    "`Recording something` \u2014 the rest of the bar is there.",
-    "",
-    "",
-    "## 2. Other agent sessions",
-    ""
-  );
-  if (b.isSub) {
-    push(
-      "### 2-2. You are a subagent",
-      "",
-      "Another agent session started this one as its subagent. Do not start subagents",
-      "or new sessions from here \u2014 `agent start` and `session new` refuse in a",
-      "subagent. If the work needs another agent, say so in your report; the main",
-      "session decides.",
-      "",
-      "This covers your own built-in subagent tool too \u2014 do not use it. If the work",
-      "needs more hands, say so in your report; the main session decides.",
-      "",
-      ""
-    );
+  const note = windowRunNote(storageRoot);
+  if (note) push("", note);
+  push("", "## Long-term memory", "");
+  const idx = o.indexPaths || {};
+  const indexLines = [];
+  if (idx.user) indexLines.push("- User memory index: " + idx.user);
+  if (idx.project) indexLines.push("- This project's memory index: " + idx.project);
+  if (indexLines.length === 0) {
+    push("No long-term memory index is available in this session.");
   } else {
-    const subTurn = [b.subUnread, b.subStuck].filter(Boolean);
-    if (subTurn.length > 0) {
-      push("### 2-1. Do this turn", "");
-      push(subTurn.join("\n\n"), "");
-    }
     push(
-      "### 2-2. What they are",
+      "Long-term memory is the record of how this user works and of this project's",
+      "rules and decisions. Before your first answer in this session, read the index",
+      "files below. Each entry has an id (`<category>/<slug>`), a title and a one-line",
+      "summary; the bodies are not there.",
       "",
-      "You can run other coding agents as subagents \u2014 claude, codex, agy \u2014 each in its own",
-      "session and tab. **When the user asks for a subagent, use these, not your own built-in",
-      "subagent tool.** For your own work otherwise, that tool stays open.",
+      ...indexLines,
       "",
-      'This is what the user means by: "\uC11C\uBE0C\uC5D0\uC774\uC804\uD2B8 \uB744\uC6CC", run it in another harness, a second',
-      "opinion, run several in parallel, ask another model too. Open the",
-      "`agentbridge-orchestration` skill before `agent start`, and again to review a report \u2014",
-      "a review is the report and the actual changes side by side.",
+      "Entries under `Pinned` are rules the user fixed for every task in this session.",
+      "Before you start on anything else, read their bodies with `memory read <id>`.",
       "",
-      "A subagent does not tell you when it is done. If this turn's answer needs its result,",
-      "run `agent check --wait` before you end the turn, and again while it is still working \u2014",
-      "once your turn ends, nobody reads the report until the user writes again. Otherwise the",
-      "next turn's 2-1 says how many are unread.",
-      "",
-      ""
-    );
-  }
-  if (!b.isSub && b.ledgerPaths && b.ledgerPaths.length > 0) {
-    push("### 2-3. Orchestration ledger", "");
-    for (const p of b.ledgerPaths) push("An orchestration ledger is in this workspace: " + p + ".");
-    push(
-      "",
-      "If you are running that plan and the `agentbridge-orchestration` skill's",
-      "body is no longer in your context, open the skill again and read the",
-      "ledger before acting on what you remember.",
-      "",
-      ""
+      "For the other entries, read a body with `memory read <id>` only when the entry",
+      "bears on the user's request. When the topic of the request changes during the",
+      "session, look again in the index you already read."
     );
   }
   push(
-    "## 3. Commands",
     "",
-    "The sections above name the command for each case. The full list, with arguments, is",
-    "in the `agentbridge-cli` skill. If a command fails, run `status` to see whether the",
-    "wiring is alive.",
+    "## Your agent's own memory",
     "",
+    "Do not write to the memory feature that the agent program you are running in",
+    "provides on its own (for example Claude Code's memory directory and MEMORY.md).",
+    "When something is worth remembering, record it only with AgentBridge",
+    "`memory add`. What to record is set out in the `Recording something` section of",
+    "the `agentbridge-cli` skill.",
     "",
-    "## 4. When you answer",
+    "## Subagents",
     "",
-    "When a fact comes from long-term memory and you did not verify it this turn, say so. It",
-    "is a record from an earlier time \u2014 do not state it as though it is still true today.",
+    ...o.isSub ? SUB_SUB : SUB_MAIN,
     "",
-    "Answer in the language the user writes in. Mixed sessions follow the most recent turn."
+    "## Language",
+    "",
+    "Answer in the language the user writes in, even though this notice is in",
+    "English. When languages are mixed, follow the language of the most recent user",
+    "message."
   );
   return out.join("\n");
 }
-var TRANSCRIPT_TAIL_BYTES = 256 * 1024;
-function readTranscriptTail(filePath) {
-  if (!filePath) return "";
-  let fd = null;
-  try {
-    const size = fs4.statSync(filePath).size;
-    const start = Math.max(0, size - TRANSCRIPT_TAIL_BYTES);
-    const len = size - start;
-    if (len <= 0) return "";
-    const buf = Buffer.alloc(len);
-    fd = fs4.openSync(filePath, "r");
-    fs4.readSync(fd, buf, 0, len, start);
-    return buf.toString("utf8");
-  } catch {
-    return "";
-  } finally {
-    if (fd !== null) {
-      try {
-        fs4.closeSync(fd);
-      } catch {
-      }
-    }
-  }
-}
-function resolveQuery(agent, stdinRaw) {
-  if (agent !== "agy") return extractPromptFromStdin2(stdinRaw, agent);
-  let transcriptPath = "";
-  try {
-    const p = JSON.parse(stdinRaw);
-    transcriptPath = p && (p.transcriptPath || p.transcript_path) || "";
-  } catch {
-    return "";
-  }
-  return extractLastUserInput2(readTranscriptTail(transcriptPath));
+function buildProposalBlock() {
+  return [
+    "Look back over the last five turns against the bar in the `Recording something`",
+    "section of the `agentbridge-cli` skill. If something clears it, record it with",
+    "`memory add`. If nothing does, which is most of the time, do nothing."
+  ].join("\n");
 }
 async function resolveProfileIds(wsDir) {
   let project = null;
   try {
     const workspacePath = JSON.parse(
-      fs4.readFileSync(path.join(wsDir, "workspace.json"), "utf8")
+      fs.readFileSync(path.join(wsDir, "workspace.json"), "utf8")
     ).workspacePath;
     if (typeof workspacePath === "string" && workspacePath) {
       project = await resolveProjectProfileId2(workspacePath);
@@ -2095,38 +1463,15 @@ async function resolveProfileIds(wsDir) {
   }
   return { user: resolveProfile2(path.basename(wsDir)), project };
 }
-function claimFirstPinInjection(sessionDir) {
-  if (!sessionDir) return false;
+async function indexPathFor(globalDir, profileId, scope) {
+  if (!profileId) return null;
   try {
-    fs4.mkdirSync(sessionDir, { recursive: true });
-    fs4.writeFileSync(path.join(sessionDir, "pins-injected"), String(Date.now()), { flag: "wx" });
-    return true;
+    return await syncProfileIndex2(globalDir, profileId, scope);
   } catch (e) {
-    if (e && e.code === "EEXIST") return false;
-    throw e;
+    process.stderr.write("agentbridge-memory: index sync skipped \u2014 " + String(e && e.message ? e.message : e) + "\n");
+    const existing = profileIndexPath2(globalDir, profileId, scope);
+    return fs.existsSync(existing) ? existing : null;
   }
-}
-async function pinnedDocsForSession(storageRoot, ids) {
-  const globalDir = getGlobalDir2(storageRoot);
-  const pinned = [];
-  for (const [scope, profileId] of [
-    ["user", ids.user],
-    ["project", ids.project]
-  ]) {
-    if (!profileId) continue;
-    const docs = await readProfileDocs2(globalDir, profileId, scope).catch(() => []);
-    for (const rec of docs) {
-      if (Array.isArray(rec.tags) && rec.tags.includes("pinned")) {
-        pinned.push(rec);
-      }
-    }
-  }
-  return pinned;
-}
-async function matchesForQuery(storageRoot, wsDir, query, ids) {
-  if (!query || !query.trim()) return [];
-  const resolved = ids || await resolveProfileIds(wsDir);
-  return resolveInjection2(getGlobalDir2(storageRoot), resolved, query);
 }
 async function main() {
   const parsed = parseArgs(process.argv.slice(2));
@@ -2148,7 +1493,7 @@ async function main() {
   }
   const realpath = (v) => {
     try {
-      return fs4.realpathSync(v);
+      return fs.realpathSync(v);
     } catch {
       return path.resolve(v);
     }
@@ -2174,12 +1519,13 @@ async function main() {
       if (parsed.agent === "agy") sid = process.env.ANTIGRAVITY_CONVERSATION_ID || "";
       else if (parsed.agent === "codex") sid = process.env.CODEX_THREAD_ID || "";
     }
-    if (parsed.agent !== "claude" && token && sid && token === path.basename(token)) {
+    const captureHere = !START_EVENTS.has(parsed.event);
+    if (captureHere && parsed.agent !== "claude" && token && sid && token === path.basename(token)) {
       const dir = path.join(wsDir, "sessions", token);
-      fs4.mkdirSync(dir, { recursive: true });
+      fs.mkdirSync(dir, { recursive: true });
       const out = path.join(dir, "captured.json");
       const tmp = out + "." + process.pid + ".tmp";
-      fs4.writeFileSync(
+      fs.writeFileSync(
         tmp,
         JSON.stringify({
           agent: parsed.agent,
@@ -2188,7 +1534,7 @@ async function main() {
           capturedAt: Date.now()
         })
       );
-      fs4.renameSync(tmp, out);
+      fs.renameSync(tmp, out);
     }
   } catch (e) {
     const msg = String(e && e.message ? e.message : e);
@@ -2201,14 +1547,14 @@ async function main() {
       if (token && token === path.basename(token)) {
         const sid = extractSessionIdFromStdin2(stdinRaw, parsed.agent);
         const dir = path.join(wsDir, "sessions", token);
-        fs4.mkdirSync(dir, { recursive: true });
+        fs.mkdirSync(dir, { recursive: true });
         const out = path.join(dir, "turn-start.json");
         const tmp = out + "." + process.pid + ".tmp";
-        fs4.writeFileSync(
+        fs.writeFileSync(
           tmp,
           JSON.stringify({ agent: parsed.agent, event: parsed.event, sessionId: sid, at: Date.now() })
         );
-        fs4.renameSync(tmp, out);
+        fs.renameSync(tmp, out);
       }
     } catch (e) {
       const msg = String(e && e.message ? e.message : e);
@@ -2227,11 +1573,11 @@ async function main() {
           payload = null;
         }
         const dir = path.join(wsDir, "sessions", token);
-        fs4.mkdirSync(dir, { recursive: true });
+        fs.mkdirSync(dir, { recursive: true });
         const out = path.join(dir, "turn-signal.json");
         const tmp = out + "." + process.pid + ".tmp";
-        fs4.writeFileSync(tmp, JSON.stringify(buildTurnSignal(parsed.agent, parsed.event, payload)));
-        fs4.renameSync(tmp, out);
+        fs.writeFileSync(tmp, JSON.stringify(buildTurnSignal(parsed.agent, parsed.event, payload)));
+        fs.renameSync(tmp, out);
       }
     } catch (e) {
       const msg = String(e && e.message ? e.message : e);
@@ -2247,6 +1593,32 @@ async function main() {
     process.stdout.write(JSON.stringify(buildTerminationOutput(parsed.agent)));
     process.exit(0);
   }
+  if (START_EVENTS.has(parsed.event)) {
+    const indexPaths = { user: null, project: null };
+    try {
+      const ids = await resolveProfileIds(wsDir);
+      const globalDir = getGlobalDir2(storageRoot);
+      indexPaths.user = await indexPathFor(globalDir, ids.user, "user");
+      indexPaths.project = await indexPathFor(globalDir, ids.project, "project");
+    } catch (e) {
+      process.stderr.write("agentbridge-memory: index skipped \u2014 " + String(e && e.message ? e.message : e) + "\n");
+    }
+    const isSub = isSubSession(wsDir, process.env.AGENTBRIDGE_WS_SESSION || "");
+    process.stdout.write(
+      JSON.stringify(
+        buildHookOutput(
+          parsed.agent,
+          parsed.event,
+          wrapInjectedContext2(buildStartInstructions(storageRoot, { indexPaths, isSub }))
+        )
+      )
+    );
+    process.exit(0);
+  }
+  if (!INJECTION_EVENTS.has(parsed.event)) {
+    process.stdout.write(JSON.stringify(buildHookOutput(parsed.agent, parsed.event, "")));
+    process.exit(0);
+  }
   if (parsed.agent === "agy") {
     const n = extractInvocationNum2(stdinRaw);
     if (n !== null && n !== 0) {
@@ -2254,61 +1626,14 @@ async function main() {
       process.exit(0);
     }
   }
-  const sessionDir = sessionDirOf(wsDir);
-  let profileIdsPromise = null;
-  const getProfileIds = () => {
-    if (!profileIdsPromise) profileIdsPromise = resolveProfileIds(wsDir);
-    return profileIdsPromise;
-  };
-  let pinnedBlock = "";
-  if (INJECTION_EVENTS.has(parsed.event)) {
-    try {
-      if (claimFirstPinInjection(sessionDir)) {
-        pinnedBlock = buildPinnedBlock(await pinnedDocsForSession(storageRoot, await getProfileIds()));
-      }
-    } catch (e) {
-      process.stderr.write("agentbridge-memory: pinned skipped \u2014 " + String(e && e.message ? e.message : e) + "\n");
-    }
-  }
-  let matchBlock = "";
+  let proposal = "";
   try {
-    const query = resolveQuery(parsed.agent, stdinRaw);
-    if (query && query.trim()) {
-      matchBlock = buildMatchBlock(
-        await matchesForQuery(storageRoot, wsDir, query, await getProfileIds())
-      );
-    }
-  } catch (e) {
-    process.stderr.write("agentbridge-memory: match skipped \u2014 " + String(e && e.message ? e.message : e) + "\n");
-  }
-  let proposalBlock = "";
-  try {
-    if (isProposalTurn2(await readTurnCount2(sessionDir))) proposalBlock = buildProposalBlock();
-  } catch {
-  }
-  const isSub = isSubSession(wsDir, process.env.AGENTBRIDGE_WS_SESSION || "");
-  let subs = { unread: "", stuck: "" };
-  try {
-    subs = await buildSubagentBlocks(wsDir, process.env.AGENTBRIDGE_WS_SESSION || "");
+    if (isProposalTurn2(await readTurnCount2(sessionDirOf(wsDir)))) proposal = buildProposalBlock();
   } catch {
   }
   process.stdout.write(
     JSON.stringify(
-      buildHookOutput(
-        parsed.agent,
-        parsed.event,
-        wrapInjectedContext2(
-          buildInstructions(storageRoot, {
-            pinnedBlock,
-            matchBlock,
-            proposalBlock,
-            subUnread: subs.unread,
-            subStuck: subs.stuck,
-            isSub,
-            ledgerPaths: isSub ? [] : listLedgerPaths(wsDir)
-          })
-        )
-      )
+      buildHookOutput(parsed.agent, parsed.event, proposal ? wrapInjectedContext2(proposal) : "")
     )
   );
   process.exit(0);

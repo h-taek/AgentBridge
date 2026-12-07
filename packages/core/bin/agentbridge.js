@@ -19,7 +19,7 @@
 
 'use strict'
 
-// @agentbridge-cli-version 0.6.6
+// @agentbridge-cli-version 0.7.0
 // (단일 설치 버전 비교용 — 이 파일을 수정하면 반드시 버전을 올릴 것)
 
 const fs = require('fs')
@@ -31,7 +31,6 @@ const {
   readTurns,
   readMemory,
   readMemoryDoc,
-  searchMemory,
   resolveProfileIdForScope
 } = require('../src/agentCli/read')
 const {
@@ -67,7 +66,6 @@ const COMMANDS = [
   ['turns [--last N]', '최근 대화 원문 (기본 ' + DEFAULT_TURNS + '턴)'],
   ['memory user [--full]', '사용자 지식. 기본은 요약, --full이 전문'],
   ['memory project [--full]', '이 저장소의 프로젝트 지식'],
-  ['memory search <질의>', '두 지식을 질의로 검색'],
   ['memory read <식별자>', '한 건의 전문. 식별자는 <카테고리>/<슬러그> (--scope로 한쪽만)'],
   ['memory add', '새 사실을 제안 큐에 넣는다 (--scope 필수 --category --title --summary --body)'],
   ['memory update <식별자>', '이미 있는 항목을 고치는 제안 (같은 인자, 안 준 것은 그대로)'],
@@ -237,11 +235,6 @@ async function dispatch(cmd, args, wsDir, storageRoot) {
         const id = args[1]
         if (!id || id.startsWith('--')) fail('memory read에는 식별자가 온다 (<카테고리>/<슬러그>)')
         return readMemoryDoc(storageRoot, wsDir, id, optionalScopeOption(args))
-      }
-      if (sub === 'search') {
-        const query = args.slice(1).join(' ').trim()
-        if (!query) fail('memory search에는 질의가 온다')
-        return searchMemory(storageRoot, wsDir, query)
       }
       if (sub === 'pending') {
         return listPendingProposals(storageRoot, wsDir, optionalScopeOption(args))

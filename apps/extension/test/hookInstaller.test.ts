@@ -39,8 +39,9 @@ describe('hookInstaller (전역 설치)', () => {
     assert.equal(settingsFile, join(home, '.claude', 'settings.json'));
     const json = await readJson(settingsFile);
     assert.ok(Array.isArray(json.hooks.UserPromptSubmit));
-    // SessionStart는 첫 턴 IR 이중 주입을 피하려고 등록하지 않는다.
-    assert.equal(json.hooks.SessionStart, undefined);
+    // 세션 시작 안내문을 싣는다 (0.11.0 spec/01 §1).
+    assert.equal(json.hooks.SessionStart.length, 1);
+    assert.match(json.hooks.SessionStart[0].hooks[0].command, /--event SessionStart/);
   });
 
   it('claude settings.json의 사용자 설정과 남의 훅은 보존한다', async () => {
@@ -129,18 +130,19 @@ describe('hookInstaller (전역 설치)', () => {
     assert.match(toml, /my_setting = "preserved"/);
   });
 
-  it('codex의 managed 고아 항목은 지우고 사용자 훅은 남긴다', async () => {
+  it('codex의 managed 고아 항목은 지우고 사용자 훅은 남긴다 — 우리 이벤트의 옛 항목은 새 것으로 바뀐다', async () => {
     const dir = join(home, '.codex');
     await fs.mkdir(dir, { recursive: true });
     await fs.writeFile(
       join(dir, 'hooks.json'),
       JSON.stringify({
         hooks: {
-          // 우리가 더 이상 관리하지 않는 이벤트 — 사용자 것은 남고 우리 것만 걷어낸다.
+          // 우리 이벤트 — 사용자 것은 남고 우리 옛 항목은 지금 것으로 바뀐다.
           SessionStart: [
             { hooks: [{ type: 'command', command: 'user-own-hook' }] },
             { hooks: [{ type: 'command', command: 'old-agentbridge' }], _agentbridge_managed: true },
           ],
+          // 우리가 관리하지 않는 이벤트 — 우리 것만 걷어낸다.
           PostToolUse: [
             { hooks: [{ type: 'command', command: 'stale-agentbridge' }], _agentbridge_managed: true },
           ],
@@ -151,8 +153,10 @@ describe('hookInstaller (전역 설치)', () => {
 
     const { hooksJsonPath } = await installCodexHooks();
     const json = await readJson(hooksJsonPath);
-    assert.equal(json.hooks.SessionStart.length, 1);
+    assert.equal(json.hooks.SessionStart.length, 2);
     assert.equal(json.hooks.SessionStart[0].hooks[0].command, 'user-own-hook');
+    assert.equal(json.hooks.SessionStart[1]._agentbridge_managed, true);
+    assert.match(json.hooks.SessionStart[1].hooks[0].command, /--event SessionStart/);
     assert.equal(json.hooks.PostToolUse, undefined);
   });
 
@@ -175,6 +179,7 @@ describe('hookInstaller (전역 설치)', () => {
     const json = await readJson(hooksJsonPath);
     assert.equal(json['agentbridge-memory'].enabled, true);
     assert.ok(Array.isArray(json['agentbridge-memory'].PreInvocation));
+    assert.match(json['agentbridge-memory'].SessionStart[0].command, /--event SessionStart/);
   });
 
   it('설치는 프로젝트 폴더에 아무것도 남기지 않는다', async () => {

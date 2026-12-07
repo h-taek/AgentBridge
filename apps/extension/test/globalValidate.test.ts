@@ -1,7 +1,7 @@
 import { strict as assert } from 'assert';
 import { validateGlobalUpdateInput } from '@agentbridge/core';
 
-const ok = { docs: [{ category: 'workflows', slug: 'git-flow', title: 'git-flow', summary: 's', body: 'b', indexEntries: ['git-flow'] }] };
+const ok = { docs: [{ category: 'workflows', slug: 'git-flow', title: 'git-flow', summary: 's', body: 'b' }] };
 
 describe('globalValidate', () => {
   it('정상 입력은 통과', () => { assert.doesNotThrow(() => validateGlobalUpdateInput(structuredClone(ok))); });
@@ -24,9 +24,9 @@ describe('globalValidate', () => {
     const b2 = structuredClone(ok); b2.docs[0].body = '## Summary\nx';
     assert.throws(() => validateGlobalUpdateInput(b2), /## Summary/);
   });
-  it('indexEntries 비면 reject', () => {
-    const bad = structuredClone(ok); bad.docs[0].indexEntries = [];
-    assert.throws(() => validateGlobalUpdateInput(bad), /indexEntries/);
+  it('indexEntries를 주면 거절하고 빼라고 안내한다 (0.11.0)', () => {
+    const bad: any = structuredClone(ok); bad.docs[0].indexEntries = ['x'];
+    assert.throws(() => validateGlobalUpdateInput(bad), /unsupported field\(s\): indexEntries\. search keywords are no longer stored/);
   });
   it('길이캡 초과 reject (body 20000자 초과)', () => {
     const bad = structuredClone(ok); bad.docs[0].body = 'x'.repeat(20_001);

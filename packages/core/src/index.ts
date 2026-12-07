@@ -17,7 +17,6 @@ export * from './proposalParse';
 export * from './proposalPrompt';
 export * from './proposalCursor';
 export * from './proposalPass';
-export * from './globalSearch';
 export * from './globalInject';
 export * from './memoryReadLog';
 export * from './usage/normalize';

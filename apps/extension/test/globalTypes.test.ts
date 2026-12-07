@@ -11,6 +11,6 @@ describe('shared/global', () => {
     assert.equal(DOC_CAPS.title, 200);
     assert.equal(DOC_CAPS.summary, 2_000);
     assert.equal(DOC_CAPS.body, 20_000);
-    assert.equal(DOC_CAPS.indexEntries, 50);
+    assert.equal('indexEntries' in DOC_CAPS, false);
   });
 });

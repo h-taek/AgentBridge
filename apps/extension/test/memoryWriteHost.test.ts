@@ -152,7 +152,6 @@ describe('memory write — 호스트가 실제로 쓴다', () => {
         title: '제목',
         summary: '요약',
         body: '본문',
-        indexEntries: ['제목'],
       }],
     });
 
@@ -170,7 +169,6 @@ describe('memory write — 호스트가 실제로 쓴다', () => {
           title: 'Sub evaluation',
           summary: '승인된 요약',
           body: '승인된 본문',
-          indexEntries: ['sub evaluation'],
         },
         {
           category: 'workflows',
@@ -178,7 +176,6 @@ describe('memory write — 호스트가 실제로 쓴다', () => {
           title: '다른 항목',
           summary: '다른 요약',
           body: '다른 본문',
-          indexEntries: ['다른 항목'],
         },
       ],
     });
@@ -251,7 +248,6 @@ describe('memory write — 호스트가 실제로 쓴다', () => {
         title: '원래 제목',
         summary: '원래 요약',
         body: '원래 본문',
-        indexEntries: ['원래 제목'],
       }],
     });
 
@@ -309,7 +305,6 @@ describe('memory write — 호스트가 실제로 쓴다', () => {
           title: '워크플로우 항목',
           summary: '요약 1',
           body: '본문 1',
-          indexEntries: ['워크플로우'],
         },
         {
           category: 'conventions',
@@ -317,7 +312,6 @@ describe('memory write — 호스트가 실제로 쓴다', () => {
           title: '컨벤션 항목',
           summary: '요약 2',
           body: '본문 2',
-          indexEntries: ['컨벤션'],
         },
       ],
     });
@@ -331,7 +325,6 @@ describe('memory write — 호스트가 실제로 쓴다', () => {
           title: '프로젝트 워크플로우 항목',
           summary: '요약 3',
           body: '본문 3',
-          indexEntries: ['프로젝트'],
         }],
       },
       'project',

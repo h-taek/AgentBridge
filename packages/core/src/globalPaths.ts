@@ -39,6 +39,10 @@ export function profileDir(globalDir: string, profileId: string, scope: Proposal
 export function profileMetaPath(globalDir: string, profileId: string, scope: ProposalScope = 'user'): string {
   return join(profileDir(globalDir, profileId, scope), 'profile.json');
 }
+// 기억 목차 (0.11.0 spec/01 §4). docs/ 밖, 폴더 맨 위에 둔다 — docs/ 아래면 기억 하나로 읽힌다.
+export function profileIndexPath(globalDir: string, profileId: string, scope: ProposalScope = 'user'): string {
+  return join(profileDir(globalDir, profileId, scope), 'index.md');
+}
 export function profileDocsDir(globalDir: string, profileId: string, scope: ProposalScope = 'user'): string {
   return join(profileDir(globalDir, profileId, scope), 'docs');
 }
