@@ -153,7 +153,7 @@ describe('helper inject — 세션 시작 안내문 (0.11.0 spec/01 §2·§4)', 
     const ctx = startCtx({ session: 'main-1' });
     const userIndex = profileIndexPath(globalDir, 'default', 'user');
     assert.ok(ctx.includes(`- User memory index: ${userIndex}`));
-    assert.match(ctx, /Entries under `Pinned` are rules the user fixed/);
+    assert.match(ctx, /2\. For each entry under `Pinned`, run `memory read <id>`\./);
     const index = await fsp.readFile(userIndex, 'utf8');
     assert.equal(
       index,
@@ -233,7 +233,7 @@ describe('helper inject — 세션 시작 안내문 (0.11.0 spec/01 §2·§4)', 
     await assert.rejects(() => fsp.stat(join(dir, 'turn-start.json')));
   });
 
-  it('주 세션은 agent start를 쓰라는 문구, 서브 세션은 띄우지 말라는 문구다', () => {
+  it('주 세션은 agent start를 쓰라는 문구와 읽기 보고, 서브 세션은 띄우지 말라는 문구다', () => {
     const main = startCtx({ session: 'main-1' });
     assert.match(main, /When the user asks you to start a subagent, start another agent session with\n`agent start`\./);
     assert.match(main, /in the `Subagents` section of the `agentbridge-cli` skill\./);
@@ -243,6 +243,12 @@ describe('helper inject — 세션 시작 안내문 (0.11.0 spec/01 §2·§4)', 
     const sub = startCtx({ session: 'sub-1' });
     assert.match(sub, /This session is a subagent that another agent session \(the main session\)\nstarted\./);
     assert.doesNotMatch(sub, /When the user asks you to start a subagent/);
+
+    // 읽었다는 보고는 주 세션만 한다.
+    assert.match(main, /`Pinned memory read: <id>, <id>`/);
+    assert.match(main, /`Memory read: <id>, <id>`/);
+    assert.match(sub, /2\. For each entry under `Pinned`, run `memory read <id>`\./);
+    assert.doesNotMatch(sub, /Pinned memory read:|Memory read:/);
 
     // 기록에 없는 세션·토큰 없음은 주 세션 문구다.
     assert.match(startCtx({ session: 'nobody' }), /When the user asks you to start a subagent/);

@@ -1384,6 +1384,18 @@ var SUB_SUB = [
   "built into the agent program you are running in either. If the work needs more",
   "hands, say so in your report; the main session decides whether to start more."
 ];
+var PINNED_REPORT_MAIN = [
+  "3. Begin your first answer with one line, in English even when the rest of the",
+  "   answer is in another language: `Pinned memory read: <id>, <id>`. List only",
+  "   the ids whose body you received from `memory read` in this session. If there",
+  "   are no `Pinned` entries, write `Pinned memory read: none`."
+];
+var READ_REPORT_MAIN = [
+  "",
+  "In any turn where you run `memory read` for an entry outside `Pinned`, begin",
+  "that turn's answer with one line, in English: `Memory read: <id>, <id>`. List",
+  "only the ids whose body you received from `memory read` in that turn."
+];
 function buildStartInstructions(storageRoot, opts) {
   const o = opts || {};
   const out = [];
@@ -1407,18 +1419,24 @@ function buildStartInstructions(storageRoot, opts) {
   } else {
     push(
       "Long-term memory is the record of how this user works and of this project's",
-      "rules and decisions. Before your first answer in this session, read the index",
-      "files below. Each entry has an id (`<category>/<slug>`), a title and a one-line",
-      "summary; the bodies are not there.",
+      "rules and decisions. Each entry in the index files below has an id",
+      "(`<category>/<slug>`), a title and a one-line summary; the bodies are not there.",
       "",
       ...indexLines,
       "",
-      "Entries under `Pinned` are rules the user fixed for every task in this session.",
-      "Before you start on anything else, read their bodies with `memory read <id>`.",
+      "Before your first answer in this session, do these steps in order:",
+      "",
+      "1. Read the index files above.",
+      "2. For each entry under `Pinned`, run `memory read <id>`. Pinned entries are",
+      "   rules the user fixed for every task in this session. The summary in the",
+      "   index does not stand in for the body: reading the summary is not reading",
+      "   the entry.",
+      ...o.isSub ? [] : PINNED_REPORT_MAIN,
       "",
       "For the other entries, read a body with `memory read <id>` only when the entry",
       "bears on the user's request. When the topic of the request changes during the",
-      "session, look again in the index you already read."
+      "session, look again in the index you already read.",
+      ...o.isSub ? [] : READ_REPORT_MAIN
     );
   }
   push(
