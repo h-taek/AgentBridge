@@ -24,7 +24,7 @@
 
 'use strict'
 
-// @agentbridge-helper-version 0.8.0
+// @agentbridge-helper-version 0.9.0
 // (단일 설치 버전 비교용 — 이 파일을 수정하면 반드시 버전을 올릴 것)
 
 const fs = require('fs')
@@ -32,15 +32,8 @@ const path = require('path')
 
 // 코어 단일 소스. esbuild가 빌드 때 이 require를 인라인한다(옵션 나) — 런타임 헬퍼 옆엔
 // node_modules가 없어 require('@agentbridge/core')가 불가하다.
-const { extractSessionIdFromStdin, extractInvocationNum } = require('../src/globalInject')
-const { getGlobalDir, profileIndexPath } = require('../src/globalPaths')
-const { resolveProfile, syncProfileIndex } = require('../src/globalStore')
-const { resolveProjectProfileId } = require('../src/gitRemote')
-// 다섯 턴 블록 (spec §3). 카운터는 세션 폴더에 있다 — 병렬 세션이 서로 턴을 훔치지 않게.
-const { readTurnCount, bumpTurnCount, isProposalTurn } = require('../src/turnCounter')
+const { extractSessionIdFromStdin } = require('../src/globalInject')
 const { wrapInjectedContext } = require('../src/contextTag')
-// 이 창의 실행 문자열은 스킬과 같은 출처에서 나온다 — 어긋나면 승인 창이 뜬다.
-const { renderRunPrefix } = require('../src/skillTemplate')
 
 // claude/codex/agy 모두 stdout JSON의 `hookEventName`이 *호출된 hook event 이름과 정확히 일치*
 // 해야 한다. 일치 안 하면 CLI host가 "expected X but got Y" 에러로 hook을 거부 (claude는 warning,
@@ -51,8 +44,8 @@ const { renderRunPrefix } = require('../src/skillTemplate')
 //
 // agent별 *허용 가능한 이벤트* 화이트리스트는 hookInstaller가 관리. helper는 받은 값을 그대로 emit.
 //
-// 세션 시작 안내문은 세 하니스 모두 SessionStart로 싣는다(0.11.0). agy의 PreInvocation은 모델 호출마다
-// fire하므로 매 턴 블록은 한 턴의 첫 호출에서만 싣는다.
+// 세션 시작 훅은 짧은 재확인만 싣는다(0.11.0 spec/02 §4). 전체 지시는 띄울 때 실행 인자로 들어간다.
+// 매 턴 훅은 글을 싣지 않고 턴 시작 신호만 쓴다.
 
 // 턴 종료 이벤트 (0.5.0 A-2). 이 이벤트에서는 컨텍스트를 싣지 않고 종료 신호 파일만 쓴다.
 // 호스트가 그 신호를 받아 transcript를 읽는다 — 폴링으로 파일이 자랐는지 훔쳐보지 않는다.
@@ -63,8 +56,7 @@ const TERMINATION_EVENTS = new Set(['Stop', 'StopFailure'])
 // 대상으로 하면 향후 등록될 다른 이벤트(PostInvocation 등)가 조용히 시작 신호로 새기 쉽다.
 const INJECTION_EVENTS = new Set(['UserPromptSubmit', 'PreInvocation'])
 
-// 세션 시작 이벤트 (0.11.0 spec/01 §1). 세 하니스 모두 이 이름이다. 안내문을 한 번 싣는다 —
-// claude·codex는 압축 뒤에도 같은 이벤트로 다시 불린다.
+// 세션 시작 이벤트. 세 하니스 모두 이 이름이다. claude·codex는 압축 뒤에도 같은 이벤트로 다시 불린다.
 const START_EVENTS = new Set(['SessionStart'])
 
 // 종료 페이로드를 하니스 차이 없는 한 모양으로 정규화한다.
@@ -85,13 +77,6 @@ function writeHookError(wsDir, agent, event, message) {
   } catch {
     /* 여기서 더 할 수 있는 게 없다 */
   }
-}
-
-// 이 세션의 폴더. 토큰이 없거나 단일 세그먼트가 아니면 자리를 못 정한다(다른 쓰기와 같은 가드).
-function sessionDirOf(wsDir) {
-  const token = process.env.AGENTBRIDGE_WS_SESSION || ''
-  if (!wsDir || !token || token !== path.basename(token)) return ''
-  return path.join(wsDir, 'sessions', token)
 }
 
 function buildTurnSignal(agent, event, payload) {
@@ -187,11 +172,6 @@ function readStdin(timeoutMs) {
 //
 // 세션 시작 때 한 번 안내문을 싣는다 — 무엇이 보관되는지, 기억 목차의 자리, 하니스 자체 메모리
 // 금지, 서브에이전트, 답 언어. 언제 무엇을 찾아볼지와 명령의 쓰임은 `agentbridge-cli` 스킬이 맡는다.
-// 매 턴 훅은 다섯 턴마다 기록을 돌아보라는 한 블록만 싣는다.
-//
-// 기억 본문은 밀지 않는다. 목차(식별자·제목·한 줄 요약)의 자리만 알리고, 어느 본문을 열지는
-// 모델이 목차를 읽고 정한다 — 단어 겹침 점수로 골라 주던 0.6.0의 매칭을 대신한다.
-
 // 이 세션이 서브인지 (0.9.0 spec/03 §2). 판정은 세션 기록의 parentSessionId다 — 작업 폴더로 가르지
 // 않는다. 기록을 못 읽거나 자기 세션이 없으면 메인으로 본다. 그래야 지금 동작이 안 깨진다.
 function isSubSession(wsDir, sessionToken) {
@@ -205,179 +185,31 @@ function isSubSession(wsDir, sessionToken) {
   }
 }
 
-// 이 창의 CLI. 창이 PTY에 넘긴 AGENTBRIDGE_CLI가 저장소 루트 아래의 agentbridge.js면 그것을
-// 쓴다(개발 창은 dev-bin). 아니면 공용 bin이다 (0.10.0).
-function cliPathFor(storageRoot) {
-  const fromEnv = process.env.AGENTBRIDGE_CLI || ''
-  if (fromEnv && path.isAbsolute(fromEnv) && path.basename(fromEnv) === 'agentbridge.js') {
-    let real = fromEnv
-    try {
-      real = fs.realpathSync(fromEnv)
-    } catch {
-      return path.join(storageRoot, 'bin', 'agentbridge.js') // 없는 파일이면 받지 않는다
-    }
-    const rel = path.relative(storageRoot, real)
-    if (rel && !rel.startsWith('..') && !path.isAbsolute(rel)) return fromEnv
-  }
-  return path.join(storageRoot, 'bin', 'agentbridge.js')
-}
-
-// 스킬에 박힌 실행 명령은 공용 bin이다. 개발 창(dev-bin)에서만 그것과 달라지므로, 그때만 이 창의
-// 명령을 알린다 — 안 그러면 개발 창 세션이 설치본 CLI를 불러 개발 중인 CLI를 시험할 수 없다.
-function windowRunNote(storageRoot) {
-  const here = renderRunPrefix({ execPath: process.execPath, cliPath: cliPathFor(storageRoot) })
-  const skill = renderRunPrefix({
-    execPath: process.execPath,
-    cliPath: path.join(storageRoot, 'bin', 'agentbridge.js')
-  })
-  if (here === skill) return ''
-  return [
-    'In this window, run every command as below, not with the path in the skill:',
-    '',
-    '    ' + here + ' <command>'
-  ].join('\n')
-}
-
-const SUB_MAIN = [
-  'When the user asks you to start a subagent, start another agent session with',
-  '`agent start`. Handing work to another agent or model, getting a second opinion,',
-  'and running several in parallel count as this too. In that case do not use the',
-  'subagent tool built into the agent program you are running in. How to use it is',
-  'in the `Subagents` section of the `agentbridge-cli` skill. When you split up',
-  'work on your own without the user asking, you may use the built-in tool.'
-]
-
-const SUB_SUB = [
-  'This session is a subagent that another agent session (the main session)',
-  'started. Do not start subagents or new sessions. Do not use the subagent tool',
-  'built into the agent program you are running in either. If the work needs more',
-  'hands, say so in your report; the main session decides whether to start more.'
-]
-
-// 읽었다는 보고는 memory read를 실제로 돌린 id만 적게 한다 — 목차 요약만 보고 넘어가는 것을
-// 드러내기 위해서다. 형식은 영어로 고정해 읽기 기록과 맞춰 보기 쉽게 한다. 서브는 보고하지 않는다.
-const PINNED_REPORT_MAIN = [
-  '3. Begin your first answer with one line, in English even when the rest of the',
-  '   answer is in another language: `Pinned memory read: <id>, <id>`. List only',
-  '   the ids whose body you received from `memory read` in this session. If there',
-  '   are no `Pinned` entries, write `Pinned memory read: none`.'
-]
-
-const READ_REPORT_MAIN = [
+// 세션 시작 재확인 (0.11.0 spec/02 §4). 전체 지시는 실행 인자로 들어간 'AgentBridge' 절에 있다.
+const START_MAIN = [
+  'This is an AgentBridge session. Follow the `AgentBridge` section of your',
+  'instructions. In short:',
   '',
-  'In any turn where you run `memory read` for an entry outside `Pinned`, begin',
-  'that turn\'s answer with one line, in English: `Memory read: <id>, <id>`. List',
-  'only the ids whose body you received from `memory read` in that turn.'
+  '- Save memories only to AgentBridge memory (`memory add`, `memory update`,',
+  "  `memory delete`), never to this program's own memory feature.",
+  '- Read the bodies of `Pinned` memories before your first answer.',
+  '- Before an action, look in the memory index for memories about it.',
+  '- When asked to start a subagent, use `agent start`, not the built-in tool.'
 ]
 
-// 세션 시작 안내문 (0.11.0 spec/01 §2). indexPaths는 동기화에 성공했거나 이미 있는 목차만 담긴다.
-function buildStartInstructions(storageRoot, opts) {
-  const o = opts || {}
-  const out = []
-  const push = (...lines) => out.push(...lines)
+const START_SUB = [
+  'This is a subagent session started by AgentBridge. Follow the `AgentBridge`',
+  'section of your instructions. In short:',
+  '',
+  '- Do not save, change or delete memories. Put them at the end of your report',
+  "  under 'To remember'.",
+  '- Read the bodies of `Pinned` memories before your first answer.',
+  '- Before an action, look in the memory index for memories about it.',
+  '- Do not start subagents or new sessions.'
+]
 
-  push(
-    'AgentBridge keeps the conversations and working state of this project across',
-    'sessions and across agents (claude, codex, agy), and runs other agents as',
-    'subagents. None of what it keeps is in this prompt; you get it by running a',
-    'command. Which command to run and when is in the `agentbridge-cli` skill. Open',
-    'that skill before you run a command.'
-  )
-  const note = windowRunNote(storageRoot)
-  if (note) push('', note)
-
-  push('', '## Long-term memory', '')
-  const idx = o.indexPaths || {}
-  const indexLines = []
-  if (idx.user) indexLines.push('- User memory index: ' + idx.user)
-  if (idx.project) indexLines.push("- This project's memory index: " + idx.project)
-  if (indexLines.length === 0) {
-    push('No long-term memory index is available in this session.')
-  } else {
-    push(
-      "Long-term memory is the record of how this user works and of this project's",
-      'rules and decisions. Each entry in the index files below has an id',
-      '(`<category>/<slug>`), a title and a one-line summary; the bodies are not there.',
-      '',
-      ...indexLines,
-      '',
-      'Before your first answer in this session, do these steps in order:',
-      '',
-      '1. Read the index files above.',
-      '2. For each entry under `Pinned`, run `memory read <id>`. Pinned entries are',
-      '   rules the user fixed for every task in this session. The summary in the',
-      '   index does not stand in for the body: reading the summary is not reading',
-      '   the entry.',
-      ...(o.isSub ? [] : PINNED_REPORT_MAIN),
-      '',
-      'For the other entries, read a body with `memory read <id>` only when the entry',
-      "bears on the user's request. When the topic of the request changes during the",
-      'session, look again in the index you already read.',
-      ...(o.isSub ? [] : READ_REPORT_MAIN)
-    )
-  }
-
-  push(
-    '',
-    "## Your agent's own memory",
-    '',
-    'Do not write to the memory feature that the agent program you are running in',
-    "provides on its own (for example Claude Code's memory directory and MEMORY.md).",
-    'When something is worth remembering, record it only with AgentBridge',
-    '`memory add`. What to record is set out in the `Recording something` section of',
-    'the `agentbridge-cli` skill.',
-    '',
-    '## Subagents',
-    '',
-    ...(o.isSub ? SUB_SUB : SUB_MAIN),
-    '',
-    '## Language',
-    '',
-    'Answer in the language the user writes in, even though this notice is in',
-    'English. When languages are mixed, follow the language of the most recent user',
-    'message.'
-  )
-  return out.join('\n')
-}
-
-// 다섯 턴마다 기록할 것이 있었는지 돌아보게 한다 (0.11.0 spec/01 §3). 기준은 스킬에 있다.
-function buildProposalBlock() {
-  return [
-    'Look back over the last five turns against the bar in the `Recording something`',
-    'section of the `agentbridge-cli` skill. If something clears it, record it with',
-    '`memory add`. If nothing does, which is most of the time, do nothing.'
-  ].join('\n')
-}
-
-// 사용자 지식과 지금 프로젝트의 프로필 id를 찾는다.
-//
-// 프로젝트 지식의 자리는 정규화한 git remote로 정해지므로 `git`을 한 번 부른다. 세션 시작에만
-// 도므로 캐시를 두지 않는다.
-async function resolveProfileIds(wsDir) {
-  let project = null
-  try {
-    const workspacePath = JSON.parse(
-      fs.readFileSync(path.join(wsDir, 'workspace.json'), 'utf8')
-    ).workspacePath
-    if (typeof workspacePath === 'string' && workspacePath) {
-      project = await resolveProjectProfileId(workspacePath)
-    }
-  } catch {
-    /* 프로젝트 지식 자리를 모르면 사용자 지식만 싣는다 */
-  }
-  return { user: resolveProfile(path.basename(wsDir)), project }
-}
-
-// 목차를 기억 파일에 맞추고 실을 경로를 돌려준다. 맞추기가 실패해도 이미 있는 목차면 싣는다.
-async function indexPathFor(globalDir, profileId, scope) {
-  if (!profileId) return null
-  try {
-    return await syncProfileIndex(globalDir, profileId, scope)
-  } catch (e) {
-    process.stderr.write('agentbridge-memory: index sync skipped — ' + String(e && e.message ? e.message : e) + '\n')
-    const existing = profileIndexPath(globalDir, profileId, scope)
-    return fs.existsSync(existing) ? existing : null
-  }
+function buildStartInstructions(isSub) {
+  return (isSub ? START_SUB : START_MAIN).join('\n')
 }
 
 async function main() {
@@ -509,74 +341,21 @@ async function main() {
       process.stderr.write('agentbridge-memory: turn signal write skipped — ' + msg + '\n')
       writeHookError(wsDir, parsed.agent, parsed.event, '턴 종료 신호 쓰기 실패 — ' + msg)
     }
-    // 턴 수를 여기서 센다 (0.6.0 spec/03 §2-1). 주입 이벤트에서 세지 않는 이유는 agy의
-    // PreInvocation이 한 턴에 모델 호출 수만큼 뜨기 때문이다. StopFailure는 세지 않는다 —
-    // 모델·API 오류로 끊긴 턴에는 돌아볼 것이 없다.
-    if (parsed.event === 'Stop') {
-      try {
-        await bumpTurnCount(sessionDirOf(wsDir))
-      } catch {
-        /* best-effort — 카운터 때문에 종료 응답을 미루지 않는다 */
-      }
-    }
     process.stdout.write(JSON.stringify(buildTerminationOutput(parsed.agent)))
     process.exit(0)
   }
 
-  // 세션 시작 (0.11.0 spec/01 §2). 불린 사유(startup·resume·clear·compact·fork)는 보지 않고 매번 싣는다.
-  // 목차를 먼저 기억 파일에 맞춘다 — 기억은 여러 길로 바뀌므로 읽힐 때 다시 만든다(spec §4).
+  // 세션 시작 (0.11.0 spec/02 §4). 불린 사유(startup·resume·clear·compact·fork)는 보지 않고 매번 싣는다.
   if (START_EVENTS.has(parsed.event)) {
-    const indexPaths = { user: null, project: null }
-    try {
-      const ids = await resolveProfileIds(wsDir)
-      const globalDir = getGlobalDir(storageRoot)
-      indexPaths.user = await indexPathFor(globalDir, ids.user, 'user')
-      indexPaths.project = await indexPathFor(globalDir, ids.project, 'project')
-    } catch (e) {
-      process.stderr.write('agentbridge-memory: index skipped — ' + String(e && e.message ? e.message : e) + '\n')
-    }
     const isSub = isSubSession(wsDir, process.env.AGENTBRIDGE_WS_SESSION || '')
     process.stdout.write(
-      JSON.stringify(
-        buildHookOutput(
-          parsed.agent,
-          parsed.event,
-          wrapInjectedContext(buildStartInstructions(storageRoot, { indexPaths, isSub }))
-        )
-      )
+      JSON.stringify(buildHookOutput(parsed.agent, parsed.event, wrapInjectedContext(buildStartInstructions(isSub))))
     )
     process.exit(0)
   }
 
-  // 주입 이벤트 밖(등록하지 않은 이벤트)은 싣지 않는다.
-  if (!INJECTION_EVENTS.has(parsed.event)) {
-    process.stdout.write(JSON.stringify(buildHookOutput(parsed.agent, parsed.event, '')))
-    process.exit(0)
-  }
-
-  // agy는 PreInvocation이 모델 호출마다 뜬다 — 도구를 n번 쓰면 한 턴에 n+1번이다
-  // (research 03 §1-3). 사용자 입력 한 번에 주입 한 번이 되도록 첫 호출에서만 낸다.
-  // 값을 못 읽으면(null) 게이트를 걸지 않는다 — 판정 불가로 맥락을 통째로 버리지 않는다.
-  if (parsed.agent === 'agy') {
-    const n = extractInvocationNum(stdinRaw)
-    if (n !== null && n !== 0) {
-      process.stdout.write(JSON.stringify(buildHookOutput(parsed.agent, parsed.event, '')))
-      process.exit(0)
-    }
-  }
-
-  // 매 턴 — 다섯 턴째에만 기록 돌아보기 블록을 싣는다 (spec §3). best-effort.
-  let proposal = ''
-  try {
-    if (isProposalTurn(await readTurnCount(sessionDirOf(wsDir)))) proposal = buildProposalBlock()
-  } catch {
-    /* 카운터를 못 읽으면 싣지 않는다 */
-  }
-  process.stdout.write(
-    JSON.stringify(
-      buildHookOutput(parsed.agent, parsed.event, proposal ? wrapInjectedContext(proposal) : '')
-    )
-  )
+  // 매 턴 훅은 글을 싣지 않는다 (spec/02 §4). 턴 시작 신호는 위에서 이미 썼다.
+  process.stdout.write(JSON.stringify(buildHookOutput(parsed.agent, parsed.event, '')))
   process.exit(0)
 }
 

@@ -3,7 +3,6 @@
 
 import { runRefineSpawn, type SpawnRefineResult } from './refineHeadless';
 import { parseRefineOutput } from './irModule/parse';
-import { parseProposalOutput } from './proposalParse';
 import { parseSessionName } from './sessionNamePrompt';
 import type { CliKind } from './shared/cli';
 import type { EnvProbe } from './envProbe';
@@ -143,7 +142,7 @@ async function tryRefine(
 }
 
 // 파서 주입형 공통 실행기 — agy 무료 → codex/claude 유료 폴백, spawn/cleanup 공통.
-// validate = 출력 유효성 게이트(IR이면 parseRefineOutput, 제안이면 parseProposalOutput).
+// validate = 출력 유효성 게이트(IR이면 parseRefineOutput, 세션 이름이면 parseSessionName).
 // label = 로그/이벤트용(기본 'IR').
 export async function runHeadlessAnalysis(
   args: RunRefineArgs,
@@ -226,11 +225,6 @@ export async function runHeadlessAnalysis(
 // IR 정제 — 기존 공개 API. 동작·시그니처 불변(parseRefineOutput 게이트).
 export async function runRefine(args: RunRefineArgs): Promise<RefineModelChoice> {
   return runHeadlessAnalysis(args, (t) => parseRefineOutput(t), 'IR');
-}
-
-// 자동제안 분석 — 같은 디스패처, proposalParse 게이트.
-export async function runProposalAnalysis(args: RunRefineArgs): Promise<RefineModelChoice> {
-  return runHeadlessAnalysis(args, (t) => parseProposalOutput(t), 'proposals');
 }
 
 // 세션 명명 — 같은 디스패처, parseSessionName 게이트(B-2 W7).

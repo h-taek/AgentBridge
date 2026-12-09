@@ -2,7 +2,7 @@
 // HEAD/branches 없음(§F): v1은 단일 default 프로필.
 import { join } from 'node:path';
 import { getStorageRoot } from './storageRoot';
-import type { ProposalScope } from './shared/global';
+import type { MemoryScope } from './shared/global';
 
 export const DEFAULT_PROFILE_ID = 'default';
 
@@ -13,14 +13,14 @@ export function getGlobalDir(rootOverride?: string): string {
 export function profilesRoot(globalDir: string): string {
   return join(globalDir, 'profiles');
 }
-// 장기 기억은 두 루트로 갈린다 (0.5.0 B-1).
-//   profiles/ — 사용자 지식. 지금은 default 하나이고, 다중 사용자 프로필 확장을 위해 나눠 둔 자리다.
-//   projects/ — 저장소 단위 지식. 키는 정규화한 git remote라 폴더를 옮기거나 worktree를 파도 따라온다.
+// 장기 기억은 두 루트로 갈린다 (0.5.0 B-1, 0.11.0 spec/02 §1.1).
+//   profiles/ — 전역 기억. 지금은 default 하나이고, 다중 사용자 프로필 확장을 위해 나눠 둔 자리다.
+//   projects/ — 프로젝트 기억. 키는 정규화한 git remote라 폴더를 옮기거나 worktree를 파도 따라온다.
 // 공유 지식과 한 저장소의 지식은 성격이 다르므로 프로필 목록에 섞지 않는다.
 export function projectsRoot(globalDir: string): string {
   return join(globalDir, 'projects');
 }
-function scopeRoot(globalDir: string, scope: ProposalScope): string {
+function scopeRoot(globalDir: string, scope: MemoryScope): string {
   return scope === 'project' ? projectsRoot(globalDir) : profilesRoot(globalDir);
 }
 
@@ -33,19 +33,21 @@ export function assertProfileSegment(profileId: string): string {
   }
   return v;
 }
-export function profileDir(globalDir: string, profileId: string, scope: ProposalScope = 'user'): string {
+export function profileDir(globalDir: string, profileId: string, scope: MemoryScope = 'global'): string {
   return join(scopeRoot(globalDir, scope), assertProfileSegment(profileId));
 }
-export function profileMetaPath(globalDir: string, profileId: string, scope: ProposalScope = 'user'): string {
+export function profileMetaPath(globalDir: string, profileId: string, scope: MemoryScope = 'global'): string {
   return join(profileDir(globalDir, profileId, scope), 'profile.json');
 }
-// 기억 목차 (0.11.0 spec/01 §4). docs/ 밖, 폴더 맨 위에 둔다 — docs/ 아래면 기억 하나로 읽힌다.
-export function profileIndexPath(globalDir: string, profileId: string, scope: ProposalScope = 'user'): string {
+// 기억 목차 (0.11.0 spec/02 §1.4). docs/ 밖, 폴더 맨 위에 둔다 — docs/ 아래면 기억 하나로 읽힌다.
+export function profileIndexPath(globalDir: string, profileId: string, scope: MemoryScope = 'global'): string {
   return join(profileDir(globalDir, profileId, scope), 'index.md');
 }
-export function profileDocsDir(globalDir: string, profileId: string, scope: ProposalScope = 'user'): string {
+// 기억 파일 자리. 하위 폴더 없이 평평하다 — 기억 하나가 `<name>.md` 하나다.
+export function profileDocsDir(globalDir: string, profileId: string, scope: MemoryScope = 'global'): string {
   return join(profileDir(globalDir, profileId, scope), 'docs');
 }
-export function proposalsDir(globalDir: string, profileId: string, scope: ProposalScope = 'user'): string {
-  return join(profileDir(globalDir, profileId, scope), 'proposals');
+// 마이그레이션 백업 자리 (spec/02 §6).
+export function memoryBackupsRoot(globalDir: string): string {
+  return join(globalDir, 'backups');
 }

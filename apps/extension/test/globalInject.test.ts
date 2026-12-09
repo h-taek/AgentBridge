@@ -1,8 +1,5 @@
 import { strict as assert } from 'assert';
-import {
-  extractSessionIdFromStdin,
-  extractInvocationNum,
-} from '@agentbridge/core';
+import { extractSessionIdFromStdin } from '@agentbridge/core';
 
 // 훅 입력 읽기. 소비자는 헬퍼(bin/agentbridge-memory.js) 하나다. 훅은 프롬프트를 읽지 않는다(0.11.0 spec/01).
 describe('globalInject — extractSessionIdFromStdin', () => {
@@ -20,17 +17,5 @@ describe('globalInject — extractSessionIdFromStdin', () => {
     assert.equal(extractSessionIdFromStdin('not json', 'codex'), '');
     assert.equal(extractSessionIdFromStdin(JSON.stringify({ other: 'q' }), 'agy'), '');
     assert.equal(extractSessionIdFromStdin('', 'codex'), '');
-  });
-});
-
-describe('globalInject — extractInvocationNum', () => {
-  it('agy PreInvocation의 invocationNum을 뽑는다', () => {
-    assert.equal(extractInvocationNum(JSON.stringify({ invocationNum: 0 })), 0);
-    assert.equal(extractInvocationNum(JSON.stringify({ invocationNum: 3 })), 3);
-  });
-  it('필드가 없거나 숫자가 아니면 null — 게이트를 못 걸면 막지 않는다', () => {
-    assert.equal(extractInvocationNum(JSON.stringify({ other: 1 })), null);
-    assert.equal(extractInvocationNum(JSON.stringify({ invocationNum: 'x' })), null);
-    assert.equal(extractInvocationNum('not json'), null);
   });
 });

@@ -1,57 +1,26 @@
-// 글로벌 컨텍스트(gc-tree) 공유 타입 — v1 단일 default 프로필.
-// gc-tree 7카테고리 그대로. 'general'은 fallback일 뿐 유효 카테고리 아님.
-export const GLOBAL_CATEGORIES = [
-  'role', 'repos', 'domain', 'workflows', 'conventions', 'infra', 'verification',
-] as const;
-export type GlobalCategory = (typeof GLOBAL_CATEGORIES)[number];
+// 장기 기억 공유 타입 (0.11.0 spec/02 §1).
+//
+// 형식은 claude 기본 메모리를 따른다 — 기억 하나가 파일 하나, 머리에 이름·설명·유형.
 
-// 자동제안·수동편집·승인이 쓰는 문서 입력 단위.
-export type ProfileDocInput = {
-  category: GlobalCategory;
-  slug: string;            // 카테고리 내 leaf slug — '/'·'..'·'\\'·'.md' 금지
-  title: string;
-  summary: string;
-  body: string;
-  tags?: string[];
-};
+// 기억이 서는 자리. 전역은 모든 프로젝트에 통하는 것, 프로젝트는 그 저장소에만 해당하는 것.
+export const MEMORY_SCOPES = ['global', 'project'] as const;
+export type MemoryScope = (typeof MEMORY_SCOPES)[number];
 
-export type GlobalUpdateInput = { docs: ProfileDocInput[] };
+// claude 기본 메모리의 네 유형.
+export const MEMORY_TYPES = ['user', 'feedback', 'project', 'reference'] as const;
+export type MemoryType = (typeof MEMORY_TYPES)[number];
 
-// 길이 캡 — gc-tree 원본 validate엔 없던 신규(§D.4). 주입 폭주·악성 입력 방지.
-export const DOC_CAPS = {
-  title: 200,
-  summary: 2_000,
+// 목차 예산(목차 파일 하나 9,000바이트)을 맞추기 위한 칸 상한.
+export const MEMORY_CAPS = {
+  name: 60,
+  description: 150,
   body: 20_000,
 } as const;
 
-// ─── 자동제안(§D.1) ───
-// 이 사실이 사용자의 것인가 이 저장소의 것인가 (0.5.0 B-1). 프로필을 가르는 유일한 기준이다.
-export const PROPOSAL_SCOPES = ['user', 'project'] as const;
-export type ProposalScope = (typeof PROPOSAL_SCOPES)[number];
-
-export type ProposalInput = {
-  category: GlobalCategory;
-  // 없으면 사용자 것으로 본다 — 0.5.0 이전에 저장된 제안과 scope를 빠뜨린 모델 출력을 위한 기본값.
-  scope?: ProposalScope;
-  title: string;
-  summary: string;
+// 쓰기 입력 하나.
+export type MemoryInput = {
+  name: string;
+  description: string;
+  type: MemoryType;
   body: string;
-  confidence: number; // 0..1
-  // 고칠 대상 문서의 slug (0.5.0 B-5 `memory update`). 있으면 이 제안은 새 항목이 아니라
-  // 그 문서를 고치는 것이다 — 승인이 제목에서 slug를 새로 뽑지 않고 이 자리를 덮는다.
-  // 제목이 바뀌어도 식별자가 그대로라 같은 항목이 둘로 갈리지 않는다.
-  targetSlug?: string;
 };
-
-// 디스크 저장 봉투 — 입력 + id/생성시각. (sourceTurnIds 미포함 — 출처 UI 미표시.)
-export type StoredProposal = ProposalInput & {
-  id: string;
-  createdAt: string;
-};
-
-export const PROPOSAL_CAPS = {
-  title: DOC_CAPS.title,
-  summary: DOC_CAPS.summary,
-  body: DOC_CAPS.body,
-  maxPerPass: 12, // 한 패스가 만들 제안 상한 — 폭주 방지
-} as const;

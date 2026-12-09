@@ -145,8 +145,8 @@ Then:
 
 - The indices have no bands, so go by the order. When two models are nearly
   level, price decides; when price is level too, go by the cases in the sub
-  evaluation memory (find \`Sub evaluation\` in the user memory index, then
-  \`memory read\` the entry). A case about a model \`agent models\` no longer lists is not
+  evaluation memory (\`memory read sub-evaluation\`; it is in the global memory
+  index). A case about a model \`agent models\` no longer lists is not
   evidence. When a recorded case decided the choice, tell the user in one
   line which one.
 - Each role has a default tier from the model table's tier column (\`frontier\`,
@@ -428,7 +428,7 @@ and markers:
 
 After reviewing a sub, ask whether its result says something about the model
 and effort it ran on — not about your prompt, the environment, or the harness
-(a turn that ended early, a report that did not land). Propose a record only
+(a turn that ended early, a report that did not land). Record a case only
 when one of these holds:
 
 - you ran the same work on another model or effort and can compare them
@@ -438,26 +438,17 @@ when one of these holds:
 One result on its own is not an evaluation. Judge from the diff and the test
 results, not from the sub's report.
 
-Every evaluation goes into one entry: \`--scope user --category workflows\`,
-titled \`Sub evaluation\`. Its body has one section per harness and model, and
+Every evaluation goes into one memory: \`--scope global --type feedback
+--name sub-evaluation\`. Its body has one section per harness and model, and
 each section is a one-paragraph conclusion followed by its cases. A case
 carries the date, the effort, the kind of work (implement, review, research,
-...), and what the diff and tests showed. The summary is the conclusion so
-far: which work each model and effort suit, and which they do not.
+...), and what the diff and tests showed. The description is the conclusion so
+far, in one line: which work each model and effort suit, and which they do not.
 
-- The first time, \`memory add\`. Run \`memory pending\` before it: if the
-  entry's first proposal is still waiting for approval, do not add a second
-  one — tell the user in one line that the case goes in once that one is
-  approved.
-- After that, \`memory read\` the entry, then \`memory update\` it with the
+- The first time, \`memory add\`.
+- After that, \`memory read sub-evaluation\`, then \`memory update\` it with the
   whole body — \`--body\` replaces everything, so pass what you read with the
   new case added.
-- \`memory read\` returns only the approved body, so your update can meet a
-  proposal for this entry that is still waiting. \`memory update\` refuses
-  then, and the refusal carries that proposal's id and its body. Merge your
-  case into that body, \`memory withdraw <proposal-id>\`, and send the merged
-  body. Two proposals written from the same approved body would let the later
-  one erase the earlier one's case.
 - Keep the body within 20,000 characters: keep each model's recent cases and
   fold the older ones into that section's conclusion.
 - Remove the section of a model \`agent models\` no longer lists — but only

@@ -11,7 +11,7 @@
 
 import { promises as fsp } from 'node:fs';
 import { join } from 'node:path';
-import type { ProposalScope } from './shared/global';
+import type { MemoryScope } from './shared/global';
 
 export function memoryReadLogPath(globalDir: string): string {
   return join(globalDir, 'memory-reads.jsonl');
@@ -19,7 +19,7 @@ export function memoryReadLogPath(globalDir: string): string {
 
 export async function appendMemoryReadLog(
   globalDir: string,
-  entries: Array<{ id: string; scope: ProposalScope }>,
+  entries: Array<{ id: string; scope: MemoryScope }>,
 ): Promise<void> {
   if (entries.length === 0) return;
   const at = new Date().toISOString();

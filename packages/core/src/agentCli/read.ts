@@ -9,11 +9,11 @@
 
 import { promises as fsp } from 'fs';
 import { join } from 'path';
-import type { ProposalScope } from '../shared/global';
-import type { ProfileDocRecord } from '../globalStore';
+import { MEMORY_SCOPES, type MemoryScope } from '../shared/global';
+import type { MemoryRecord, MemorySide } from '../globalStore';
 import { readIR } from '../irStore';
 import { readAllTurns, readTurnHistory } from '../turnsStore';
-import { readProfileDocs, resolveProfile } from '../globalStore';
+import { findMemory, readMemories, resolveProfile } from '../globalStore';
 import { getGlobalDir } from '../globalPaths';
 import { resolveProjectProfileId } from '../gitRemote';
 import { appendMemoryReadLog } from '../memoryReadLog';
@@ -55,14 +55,14 @@ export async function readTurns(wsDir: string, lastN: number): Promise<string> {
   return lines.join('\n').trimEnd();
 }
 
-// ─── memory ─────────────────────────────────────────────────────────────
+// ─── memory (0.11.0 spec/02 §2) ─────────────────────────────────────────
 
-// 프로젝트 지식의 키는 정규화한 git remote다(없으면 폴더 경로). 워크스페이스 폴더는
+// 프로젝트 기억의 키는 정규화한 git remote다(없으면 폴더 경로). 워크스페이스 폴더는
 // workspace.json이 안다 — CLI가 도는 셸의 cwd로 정하지 않는다. 에이전트가 하위 폴더로
 // 옮겨 앉거나 worktree에서 도는 경우에 값이 달라지기 때문이다.
 export async function resolveProfileIdForScope(
   wsDir: string,
-  scope: ProposalScope,
+  scope: MemoryScope,
 ): Promise<string | null> {
   return scope === 'project' ? resolveProjectId(wsDir) : resolveProfile(basenameOf(wsDir));
 }
@@ -78,104 +78,61 @@ async function resolveProjectId(wsDir: string): Promise<string | null> {
   }
 }
 
-function docId(rec: ProfileDocRecord): string {
-  return `${rec.category}/${rec.slug}`;
-}
-
-function renderDocs(docs: ProfileDocRecord[], full: boolean): string {
-  const byCategory = new Map<string, ProfileDocRecord[]>();
-  for (const d of docs) {
-    if (!byCategory.has(d.category)) byCategory.set(d.category, []);
-    byCategory.get(d.category)!.push(d);
-  }
-  const lines: string[] = [];
-  for (const category of [...byCategory.keys()].sort()) {
-    lines.push(`### ${category}`);
-    for (const d of byCategory.get(category)!) {
-      lines.push(`- ${docId(d)} — ${d.title}`);
-      if (d.summary) lines.push(`  ${d.summary}`);
-      if (full && d.body) lines.push(`  ${d.body.split('\n').join('\n  ')}`);
-    }
-    lines.push('');
-  }
-  return lines.join('\n').trimEnd();
-}
-
-const SCOPE_LABEL: Record<ProposalScope, string> = { user: '사용자 지식', project: '프로젝트 지식' };
-
-export async function readMemory(
-  storageRoot: string,
-  wsDir: string,
-  scope: ProposalScope,
-  full: boolean,
-): Promise<string> {
-  const globalDir = getGlobalDir(storageRoot);
-  const profileId = await resolveProfileIdForScope(wsDir, scope);
-  if (!profileId) return '이 워크스페이스의 프로젝트 지식 자리를 찾을 수 없다.';
-
-  const docs = await readProfileDocs(globalDir, profileId, scope).catch(() => []);
-  if (docs.length === 0) return `${SCOPE_LABEL[scope]}이 아직 없다.`;
-
-  const head = full
-    ? `## ${SCOPE_LABEL[scope]} (${docs.length}건, 전문)`
-    : `## ${SCOPE_LABEL[scope]} (${docs.length}건, 요약)\n\n줄 앞의 값이 식별자다. 전문은 --full로 본다.`;
-  return `${head}\n\n${renderDocs(docs, full)}`;
-}
-
 function basenameOf(p: string): string {
   const parts = p.split(/[\\/]/).filter(Boolean);
   return parts[parts.length - 1] ?? p;
 }
 
-// ─── memory read (0.6.0 spec/03 §3) ─────────────────────────────────────
-//
-// 기억 목차에는 식별자·제목·요약뿐이라(0.11.0 spec/01 §4) 본문을 낼 명령이 필요하다. `memory user --full`은
-// 전량이라 한 건을 보려고 부를 물건이 아니다.
-//
-// 식별자에 scope가 없다. 카테고리 목록이 양쪽 공통이라 `conventions/release-flow`가 사용자
-// 지식과 프로젝트 지식에 동시에 설 수 있다. 그래서 기본은 양쪽을 다 찾고, 둘 다 있으면 둘 다
-// 낸다 — 어느 쪽을 원했는지는 우리가 아니라 모델이 안다. `--scope`로 좁힐 수 있다.
+const SCOPE_LABEL: Record<MemoryScope, string> = { global: '전역', project: '프로젝트' };
 
-function splitDocId(id: string): { category: string; slug: string } | null {
-  const trimmed = String(id || '').trim();
-  const cut = trimmed.indexOf('/');
-  if (cut <= 0 || cut === trimmed.length - 1) return null;
-  // 슬러그에 `/`가 더 있을 수 있다(docs/ 아래 중첩) — 첫 칸에서만 가른다.
-  return { category: trimmed.slice(0, cut), slug: trimmed.slice(cut + 1) };
+function renderList(docs: MemoryRecord[], full: boolean): string {
+  const lines: string[] = [];
+  for (const d of docs) {
+    lines.push(`- ${d.name} — ${d.description}`);
+    lines.push(`  ${d.type}${d.pinned ? ' · pinned' : ''}`);
+    if (full && d.body) lines.push(`  ${d.body.split('\n').join('\n  ')}`);
+  }
+  return lines.join('\n');
 }
 
-function renderDocFull(rec: ProfileDocRecord, scope: ProposalScope): string {
-  const lines = [`## ${rec.title}`, '', `${SCOPE_LABEL[scope]} · ${docId(rec)}`, ''];
-  if (rec.summary) lines.push(rec.summary, '');
-  if (rec.body) lines.push(rec.body);
-  return lines.join('\n').trimEnd();
-}
-
-export async function readMemoryDoc(
+// `memory global`·`memory project [--full]`.
+export async function readMemory(
   storageRoot: string,
   wsDir: string,
-  id: string,
-  scope?: ProposalScope,
+  scope: MemoryScope,
+  full: boolean,
 ): Promise<string> {
-  const parsed = splitDocId(id);
-  if (!parsed) return `"${id}"는 식별자 모양이 아니다. <카테고리>/<슬러그>로 온다.`;
-
   const globalDir = getGlobalDir(storageRoot);
-  const scopes: ProposalScope[] = scope ? [scope] : ['user', 'project'];
+  const profileId = await resolveProfileIdForScope(wsDir, scope);
+  if (!profileId) return '이 워크스페이스의 프로젝트 기억 자리를 찾을 수 없다.';
 
-  const found: Array<{ rec: ProfileDocRecord; scope: ProposalScope }> = [];
-  for (const s of scopes) {
-    const profileId = await resolveProfileIdForScope(wsDir, s);
-    if (!profileId) continue;
-    const docs = await readProfileDocs(globalDir, profileId, s).catch(() => []);
-    const hit = docs.find((d) => d.category === parsed.category && d.slug === parsed.slug);
-    if (hit) found.push({ rec: hit, scope: s });
+  const docs = await readMemories(globalDir, profileId, scope).catch(() => []);
+  if (docs.length === 0) return `${SCOPE_LABEL[scope]} 기억이 아직 없다.`;
+
+  const head = full
+    ? `## ${SCOPE_LABEL[scope]} 기억 (${docs.length}건, 전문)`
+    : `## ${SCOPE_LABEL[scope]} 기억 (${docs.length}건, 요약)\n\n줄 앞의 값이 이름이다. 전문은 --full로 본다.`;
+  return `${head}\n\n${renderList(docs, full)}`;
+}
+
+// `memory read <name>`. 이름은 두 자리를 통틀어 하나라 자리를 가리지 않고 찾는다.
+export async function readMemoryDoc(storageRoot: string, wsDir: string, name: string): Promise<string> {
+  const globalDir = getGlobalDir(storageRoot);
+  const sides: MemorySide[] = [];
+  for (const scope of MEMORY_SCOPES) {
+    const profileId = await resolveProfileIdForScope(wsDir, scope);
+    if (profileId) sides.push({ scope, profileId });
   }
+  const hit = await findMemory(globalDir, sides, String(name || '').trim());
+  if (!hit) return `"${name}"에 해당하는 기억이 없다. 이름은 기억 목차 줄 앞에 있다.`;
 
-  if (found.length === 0) {
-    return `"${id}"에 해당하는 항목이 없다. 식별자는 기억 목차나 \`memory user\`의 줄 앞에 있다.`;
-  }
-
-  await appendMemoryReadLog(globalDir, found.map((f) => ({ id, scope: f.scope })));
-  return found.map((f) => renderDocFull(f.rec, f.scope)).join('\n\n');
+  await appendMemoryReadLog(globalDir, [{ id: hit.record.name, scope: hit.side.scope }]);
+  const r = hit.record;
+  const lines = [
+    `## ${r.name} (${hit.side.scope} · ${r.type}${r.pinned ? ' · pinned' : ''})`,
+    r.description,
+    '',
+    r.body,
+  ];
+  return lines.join('\n').trimEnd();
 }

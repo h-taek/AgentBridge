@@ -196,7 +196,9 @@ describe('세션 다시 열기 · 복원 (0.8.0 §5)', () => {
 
     assert.equal(opts.cwd, treePath);
     assert.equal(opts.parentSessionId, parentSid);
-    assert.deepEqual(opts.args.slice(0, 4), ['--add-dir', treePath, '--model', 'gemini-4-hydrogen-low']);
+    assert.deepEqual(opts.args.slice(0, 2), ['--add-dir', treePath]);
+    const m = opts.args.indexOf('--model');
+    assert.deepEqual(opts.args.slice(m, m + 2), ['--model', 'gemini-4-hydrogen-low']);
     assert.equal(opts.args.includes('-i'), false);
   });
 

@@ -5,40 +5,33 @@
 
 import { isAbsolute, relative, resolve, sep } from 'path';
 
-export interface ProfileDocSource {
-  category: string;
-  slug: string;
-  title: string;
-  summary: string;
-  tags?: readonly string[];
-  path: string;
-}
-
-export interface ProfileDocRow {
-  category: string;
-  slug: string;
-  title: string;
-  summary: string;
-  path: string;
+export interface MemorySource {
+  name: string;
+  description: string;
+  type: string;
   pinned: boolean;
+  path: string;
 }
 
-// 웹뷰에 넘길 승인 문서 행 자료. 핀 여부는 tags에 'pinned'가 있는지로 정한다.
-export function toProfileDocRow(doc: ProfileDocSource): ProfileDocRow {
-  return {
-    category: doc.category,
-    slug: doc.slug,
-    title: doc.title,
-    summary: doc.summary,
-    path: doc.path,
-    pinned: Array.isArray(doc.tags) && doc.tags.includes('pinned'),
-  };
+export interface MemoryRow {
+  name: string;
+  description: string;
+  type: string;
+  pinned: boolean;
+  path: string;
 }
 
-// 고정된 문서를 앞으로 모은다(spec/05 §2-3). 웹뷰가 이 순서대로 맨 위 '고정' 묶음을 그린다.
-// 나머지는 들어온 순서(카테고리·파일 이름순)를 지킨다.
-export function orderPinnedFirst(rows: readonly ProfileDocRow[]): ProfileDocRow[] {
-  return [...rows.filter((r) => r.pinned), ...rows.filter((r) => !r.pinned)];
+export function toMemoryRow(doc: MemorySource): MemoryRow {
+  return { name: doc.name, description: doc.description, type: doc.type, pinned: doc.pinned, path: doc.path };
+}
+
+const TYPE_ORDER = ['user', 'feedback', 'project', 'reference'];
+
+// 고정된 기억을 앞으로, 나머지는 유형 순으로 모은다 — 목차(0.11.0 spec/02 §1.4)와 같은 순서다.
+// 같은 묶음 안은 들어온 순서(이름순)를 지킨다.
+export function orderMemoryRows(rows: readonly MemoryRow[]): MemoryRow[] {
+  const rank = (r: MemoryRow) => (r.pinned ? -1 : TYPE_ORDER.indexOf(r.type) === -1 ? TYPE_ORDER.length : TYPE_ORDER.indexOf(r.type));
+  return rows.map((r, i) => ({ r, i })).sort((a, b) => rank(a.r) - rank(b.r) || a.i - b.i).map((x) => x.r);
 }
 
 // 더블클릭으로 열려는 경로가 프로필 docs 폴더 아래의 .md 파일인지 확인한다.
@@ -53,13 +46,10 @@ export function isProfileDocPath(profileDocsDir: string, docPath: string): boole
   return true;
 }
 
-// 프로필 감시기가 목록을 다시 보낼 파일 변경인지 판정한다.
-// 문서(*.md)와, 제안 폴더(proposals/) 안 *.json의 생김·지워짐을 받고 나머지와 빈 경로는 거른다.
+// 프로필 감시기가 목록을 다시 보낼 파일 변경인지 판정한다. 기억 파일(*.md)만 받는다.
 export function shouldRefreshOnProfileFileChange(eventPath: string | null | undefined): boolean {
   if (!eventPath) return false;
-  const normalized = String(eventPath).replace(/\\/g, '/');
-  if (normalized.endsWith('.md')) return true;
-  return normalized.endsWith('.json') && normalized.split('/').includes('proposals');
+  return String(eventPath).endsWith('.md');
 }
 
 // 명령의 접힌 줄. 공백으로 잘라 앞 두 낱말만 남긴다.

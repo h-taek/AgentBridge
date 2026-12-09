@@ -1,106 +1,93 @@
-// gc-tree markdown.ts 이식(MIT). profiles 모델 + 한국어 slug로 변경.
-// 문서 포맷: # 제목 / ## Summary / [## Tags] / ## Details.
-// 옛 문서에 남은 `## Index Entries` 절은 읽지 않는다(0.11.0) — 다시 쓸 때 빠진다.
-import { GLOBAL_CATEGORIES } from './shared/global';
-import type { ProposalScope } from './shared/global';
+// 기억 파일과 목차의 글 형식 (0.11.0 spec/02 §1).
+//
+// 기억 파일은 claude 기본 메모리와 같은 모양이다.
+//
+//   ---
+//   name: <name>
+//   description: <한 줄>
+//   metadata:
+//     type: <유형>
+//     pinned: true        ← 고정 항목만
+//   ---
+//
+//   <본문>
+//
+// 값은 YAML 인용 없이 한 줄 그대로 쓴다. 읽을 때도 `키: ` 뒤를 통째로 값으로 본다 — 설명에
+// 콜론이 들어가도 깨지지 않는다.
+import { MEMORY_TYPES, type MemoryScope, type MemoryType } from './shared/global';
 
-// gc-tree 원본 slugify는 [^a-z0-9]+ → 한글이 통째로 사라짐. 한국어 코퍼스라 한글 보존.
-export function slugify(value: string): string {
-  const s = String(value || '')
-    .trim()
-    .toLowerCase()
-    .replace(/[^a-z0-9가-힣]+/g, '-')
-    .replace(/-+/g, '-')
-    .replace(/^-|-$/g, '');
-  return s || 'doc';
-}
-
-function normalizeBody(raw: string, title: string): string {
-  let s = raw.trim();
-  const titleLine = `# ${title.trim()}`;
-  if (s.startsWith(titleLine)) s = s.slice(titleLine.length).trimStart();
-  if (s.startsWith('## Summary')) {
-    const next = s.match(/\n(?=## )/);
-    s = next ? s.slice(next.index!).trimStart() : '';
-  }
-  return s;
-}
-
-export function renderDocMarkdown(doc: {
-  title: string;
-  summary: string;
+export type MemoryFileFields = {
+  name: string;
+  description: string;
+  type: MemoryType;
+  pinned: boolean;
   body: string;
-  tags?: string[];
-}): string {
-  const summary = String(doc.summary || '').trim();
-  if (!summary) throw new Error('summary is required for every durable doc');
-  const body = normalizeBody(String(doc.body || ''), doc.title);
-  return [
-    `# ${doc.title.trim()}`,
-    '',
-    '## Summary',
-    '',
-    summary,
-    '',
-    ...(doc.tags && doc.tags.length > 0 ? ['## Tags', '', ...doc.tags.map((t) => `- ${t}`), ''] : []),
-    '## Details',
-    '',
-    body || '(no details yet)',
-    '',
-  ].join('\n');
-}
-
-export function extractTitle(markdown: string): string {
-  return String(markdown || '').match(/^#\s+(.+)$/m)?.[1]?.trim() || '';
-}
-export function extractSummary(markdown: string): string {
-  return String(markdown || '').match(/## Summary\s+([\s\S]*?)(?:\n## |$)/)?.[1]?.trim() || '';
-}
-
-// 기억 목차 (0.11.0 spec/01 §4). 세션 시작 훅이 이 목차의 경로를 주고, 모델이 목차를 읽어
-// 본문을 열지 정한다. 그래서 항목마다 식별자·제목·한 줄 요약만 싣고 본문은 싣지 않는다.
-const INDEX_CATEGORY_LABELS: Record<string, string> = {
-  role: 'Role', repos: 'Repos', domain: 'Domain', workflows: 'Workflows',
-  conventions: 'Conventions', infra: 'Infra', verification: 'Verification', general: 'General',
 };
-const INDEX_CATEGORY_ORDER: string[] = [...GLOBAL_CATEGORIES, 'general'];
 
-function categoryRank(category: string): number {
-  const i = INDEX_CATEGORY_ORDER.indexOf(category);
-  return i === -1 ? INDEX_CATEGORY_ORDER.length : i;
+export function renderMemoryFile(f: MemoryFileFields): string {
+  const head = [
+    '---',
+    `name: ${f.name}`,
+    `description: ${f.description}`,
+    'metadata:',
+    `  type: ${f.type}`,
+    ...(f.pinned ? ['  pinned: true'] : []),
+    '---',
+  ];
+  const body = f.body.trim();
+  return head.join('\n') + '\n\n' + (body ? body + '\n' : '');
+}
+
+// 머리가 없거나 이름·유형이 빠진 파일은 null — 기억으로 읽지 않는다.
+export function parseMemoryFile(raw: string): MemoryFileFields | null {
+  const text = String(raw ?? '').replace(/^﻿/, '');
+  const m = text.match(/^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/);
+  if (!m) return null;
+  let name = '';
+  let description = '';
+  let type = '';
+  let pinned = false;
+  let inMetadata = false;
+  for (const line of m[1]!.split(/\r?\n/)) {
+    const top = line.match(/^([A-Za-z_]+):\s?(.*)$/);
+    if (top) {
+      inMetadata = top[1] === 'metadata';
+      if (top[1] === 'name') name = top[2]!.trim();
+      else if (top[1] === 'description') description = top[2]!.trim();
+      continue;
+    }
+    const nested = line.match(/^\s+([A-Za-z_]+):\s?(.*)$/);
+    if (nested && inMetadata) {
+      if (nested[1] === 'type') type = nested[2]!.trim();
+      else if (nested[1] === 'pinned') pinned = nested[2]!.trim() === 'true';
+    }
+  }
+  if (!name || !(MEMORY_TYPES as readonly string[]).includes(type)) return null;
+  const body = text.slice(m[0].length).trim();
+  return { name, description, type: type as MemoryType, pinned, body };
 }
 
 function oneLine(value: string): string {
   return String(value || '').replace(/\s+/g, ' ').trim();
 }
 
+// 목차 (spec/02 §1.4). 고정 항목을 먼저 모으고, 나머지는 유형 순으로 묶는다.
 export function renderMemoryIndex(input: {
-  scope: ProposalScope;
-  docs: Array<{ category: string; slug: string; title: string; summary: string; tags?: string[] }>;
+  scope: MemoryScope;
+  docs: Array<{ name: string; description: string; type: MemoryType; pinned: boolean }>;
 }): string {
-  const lines = [`# Memory index — ${input.scope}`, '', 'Read an entry\'s body with `memory read <id>`.', ''];
-  if (input.docs.length === 0) {
-    lines.push('(no entries yet)', '');
-    return lines.join('\n');
-  }
-  const entry = (d: { category: string; slug: string; title: string; summary: string }): string => {
-    const title = oneLine(d.title) || d.slug;
-    const summary = oneLine(d.summary);
-    return `- ${d.category}/${d.slug} — ${title}${summary ? `: ${summary}` : ''}`;
+  if (input.docs.length === 0) return '(no entries yet)\n';
+  const line = (d: { name: string; description: string }) => {
+    const desc = oneLine(d.description);
+    return desc ? `- ${d.name} — ${desc}` : `- ${d.name}`;
   };
-  const byId = (a: { category: string; slug: string }, b: { category: string; slug: string }): number =>
-    `${a.category}/${a.slug}`.localeCompare(`${b.category}/${b.slug}`);
-
-  const pinned = input.docs.filter((d) => (d.tags ?? []).includes('pinned')).sort(byId);
-  if (pinned.length > 0) lines.push('## Pinned', '', ...pinned.map(entry), '');
-
-  const rest = input.docs.filter((d) => !(d.tags ?? []).includes('pinned'));
-  const categories = [...new Set(rest.map((d) => d.category))].sort(
-    (a, b) => categoryRank(a) - categoryRank(b) || a.localeCompare(b),
-  );
-  for (const category of categories) {
-    const docs = rest.filter((d) => d.category === category).sort(byId);
-    lines.push(`## ${INDEX_CATEGORY_LABELS[category] ?? category}`, '', ...docs.map(entry), '');
+  const byName = (a: { name: string }, b: { name: string }) => a.name.localeCompare(b.name);
+  const out: string[] = [];
+  const pinned = input.docs.filter((d) => d.pinned).sort(byName);
+  if (pinned.length > 0) out.push('#### Pinned', '', ...pinned.map(line), '');
+  for (const type of MEMORY_TYPES) {
+    const docs = input.docs.filter((d) => !d.pinned && d.type === type).sort(byName);
+    if (docs.length > 0) out.push(`#### ${type}`, '', ...docs.map(line), '');
   }
-  return lines.join('\n');
+  return out.join('\n');
 }

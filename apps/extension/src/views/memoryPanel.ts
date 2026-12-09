@@ -41,21 +41,6 @@ export class MemoryPanelProvider implements vscode.WebviewViewProvider {
     };
   }
 
-  // 대기 제안 수 뱃지. 웹뷰 뷰는 펼치기 전엔 resolve가 안 돼 view가 없다. 그동안 들어온 값을
-  // 들고 있다가 뷰가 살아나는 순간 올린다.
-  private pendingBadge = 0;
-
-  setBadge(count: number): void {
-    this.pendingBadge = count;
-    if (!this.view) return;
-    // 0도 뱃지로 보낸다. IDE는 뱃지를 undefined로 되돌려도 화면에서 걷어내지 않는다 —
-    // workbench의 WebviewViewPane.updateBadge는 값이 있을 때만 새 activity를 걸고, TreeView
-    // 쪽에 있는 clear 경로가 웹뷰 뷰에는 없다. 그래서 undefined를 보내면 마지막으로 보인
-    // 숫자가 그대로 남는다. 액티비티 바는 뱃지 숫자의 합이 0이면 아무것도 그리지 않으므로,
-    // 0짜리 뱃지는 이전 activity를 밀어내면서 화면을 비운다.
-    this.view.badge = { value: count, tooltip: vscode.l10n.t('{0} pending proposals', count) };
-  }
-
   resolveWebviewView(
     webviewView: vscode.WebviewView,
     _context: vscode.WebviewViewResolveContext,
@@ -63,7 +48,6 @@ export class MemoryPanelProvider implements vscode.WebviewViewProvider {
   ): void {
     this.view = webviewView;
     this.profile.attach(webviewView);
-    this.setBadge(this.pendingBadge);
     webviewView.webview.options = { enableScripts: true };
     webviewView.webview.html = this.buildHtml(webviewView.webview);
 
