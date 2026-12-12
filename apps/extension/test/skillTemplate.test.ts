@@ -104,6 +104,12 @@ describe('agentbridge-cli 스킬 (0.10.0 spec/04 §1)', () => {
     assert.ok(sub.includes('Only when you split up work on your own, with neither the user nor a skill asking, may you use the built-in tool.'), sub);
   });
 
+  it('cli — 보고를 읽고 정하면 닫고, 새 서브를 띄우기 전에 남은 서브를 닫는다', () => {
+    const sub = flat(section(md, '## Subagents'));
+    assert.ok(sub.includes('Close a sub once you have read its report and decided to merge or drop its result.'), sub);
+    assert.ok(sub.includes('Before you start a new sub, run `agent list` and close the subs you no longer need.'), sub);
+  });
+
   it("cli — 'When to run what'에 turns의 두 경우가 있다", () => {
     const when = flat(section(md, '## When to run what'));
     assert.ok(
@@ -529,6 +535,8 @@ describe('agentbridge-orchestration 스킬 (0.10.0 spec/04)', () => {
       has(
         s,
         'write down the base commit',
+        // 1단계: 단계마다 떠 있는 서브를 보고 필요 없는 것을 닫는다
+        "Then run `agent list`, look at every sub still open, and close the ones this stage does not need. Keep only implementation subs whose batch's review and fixes are not done yet, and subs whose report you have not received yet.",
         'Never send the same model back with nothing changed.',
         // 3단계: 합치고 커밋한 뒤 통합 시험·목록 B를 돌리고 묶음 검토
         "merge the implementation sub's result with `agent merge` and commit it (for a parallel batch, merge all of the batch and commit)",
@@ -560,7 +568,7 @@ describe('agentbridge-orchestration 스킬 (0.10.0 spec/04)', () => {
         "hand the reviewers — one per harness the user uses ('Reviewers') — the ledger's deferred findings and verdicts",
         're-review happens once',
         // 12단계: 끝난 서브는 그때마다 닫는다
-        'close each sub as soon as its part is over, with `agent close <name>` — an implementation sub once its batch\'s review and fixes, re-review included, are done, a review sub once you have read its report and ruled, a stalled sub once you decide not to hand it more work.',
+        'close each sub as soon as its part is over, with `agent close <name>` — an implementation sub once its batch\'s review and fixes, re-review included, are done, a review sub once you have read its report and ruled, a stalled sub once you decide not to hand it more work, and a sub whose result is not merged — one you only read, such as a mockup or research, or an implementation you dropped or handed to another sub — once you decide to use or drop its result.',
         'Do not save the closing for the end of the round.',
         // 13단계: 계획별 장부 위치·첫 줄·실시간 기록·열었거나 압축된 뒤 복원·보고 뒤 삭제
         '13. Ledger: one file per plan at `<AGENTBRIDGE_WS_DIR>/orchestration/<plan file name>.md` (under `~/agentbridge/workspaces/<workspace>/`).',

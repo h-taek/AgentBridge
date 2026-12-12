@@ -225,6 +225,10 @@ recently merged one, which stays because it is the branch you adopted and the
 one you are most likely to keep working with. The next \`--round\` takes that
 one too.
 
+Close a sub once you have read its report and decided to merge or drop its
+result. Before you start a new sub, run \`agent list\` and close the subs you
+no longer need. Orchestration closes subs by the steps in its own skill.
+
 Reviewing a sub means putting two things side by side: what it says it did
 (\`agent read\`) and what actually changed (\`agent diff\`). One without the other
 is not a review. For a sub that ran without \`--isolate\`, the diff is the whole

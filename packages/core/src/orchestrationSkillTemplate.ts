@@ -325,7 +325,10 @@ and markers:
 
 ## Review procedure
 
-1. Before handing off: write down the base commit.
+1. Before handing off: write down the base commit. Then run \`agent list\`,
+   look at every sub still open, and close the ones this stage does not need.
+   Keep only implementation subs whose batch's review and fixes are not done
+   yet, and subs whose report you have not received yet.
 2. When a report arrives: sort it by its state. A DONE_WITH_CONCERNS whose
    concern is about correctness or scope is settled before review.
    NEEDS_CONTEXT: add the context and hand the work off again. BLOCKED:
@@ -402,7 +405,10 @@ and markers:
     \`agent close <name>\` — an implementation sub once its batch's review and
     fixes, re-review included, are done, a review sub once you have read its
     report and ruled, a stalled
-    sub once you decide not to hand it more work. Do not save the closing for
+    sub once you decide not to hand it more work, and a sub whose result is
+    not merged — one you only read, such as a mockup or research, or an
+    implementation you dropped or handed to another sub — once you decide to
+    use or drop its result. Do not save the closing for
     the end of the round.
 13. Ledger: one file per plan at
     \`<AGENTBRIDGE_WS_DIR>/orchestration/<plan file name>.md\` (under
