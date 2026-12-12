@@ -560,7 +560,7 @@ describe('agentbridge-orchestration 스킬 (0.10.0 spec/04)', () => {
         "hand the reviewers — one per harness the user uses ('Reviewers') — the ledger's deferred findings and verdicts",
         're-review happens once',
         // 12단계: 끝난 서브는 그때마다 닫는다
-        'close each sub as soon as its part is over, with `agent close <name>` — an implementation sub once its merged result is committed, a review sub once you have read its report and ruled, a stalled sub once you decide not to hand it more work.',
+        'close each sub as soon as its part is over, with `agent close <name>` — an implementation sub once its batch\'s review and fixes, re-review included, are done, a review sub once you have read its report and ruled, a stalled sub once you decide not to hand it more work.',
         'Do not save the closing for the end of the round.',
         // 13단계: 계획별 장부 위치·첫 줄·실시간 기록·열었거나 압축된 뒤 복원·보고 뒤 삭제
         '13. Ledger: one file per plan at `<AGENTBRIDGE_WS_DIR>/orchestration/<plan file name>.md` (under `~/agentbridge/workspaces/<workspace>/`).',

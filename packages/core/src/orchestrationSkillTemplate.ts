@@ -399,8 +399,9 @@ and markers:
     Heavy tests (the whole suite, model or machine tests) run once, after all
     fixes are in. A fix after that reruns only the tests that failed.
 12. Closing: close each sub as soon as its part is over, with
-    \`agent close <name>\` — an implementation sub once its merged result is
-    committed, a review sub once you have read its report and ruled, a stalled
+    \`agent close <name>\` — an implementation sub once its batch's review and
+    fixes, re-review included, are done, a review sub once you have read its
+    report and ruled, a stalled
     sub once you decide not to hand it more work. Do not save the closing for
     the end of the round.
 13. Ledger: one file per plan at
