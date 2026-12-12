@@ -19,7 +19,7 @@
 
 'use strict'
 
-// @agentbridge-cli-version 0.7.0
+// @agentbridge-cli-version 0.8.0
 // (단일 설치 버전 비교용 — 이 파일을 수정하면 반드시 버전을 올릴 것)
 
 const fs = require('fs')
@@ -30,14 +30,11 @@ const {
   readContext,
   readTurns,
   readMemory,
-  readMemoryDoc,
-  resolveProfileIdForScope
+  readMemoryDoc
 } = require('../src/agentCli/read')
 const {
   requestMemoryWrite,
-  resolveUpdateTarget,
-  listPendingProposals,
-  resolveWithdrawTarget,
+  resolveMemorySides,
   WriteError
 } = require('../src/agentCli/write')
 const { readStatus } = require('../src/agentCli/status')
@@ -64,13 +61,12 @@ const DEFAULT_TURNS = 3
 const COMMANDS = [
   ['context', '현재 프로젝트의 압축된 작업 상태'],
   ['turns [--last N]', '최근 대화 원문 (기본 ' + DEFAULT_TURNS + '턴)'],
-  ['memory user [--full]', '사용자 지식. 기본은 요약, --full이 전문'],
-  ['memory project [--full]', '이 저장소의 프로젝트 지식'],
-  ['memory read <식별자>', '한 건의 전문. 식별자는 <카테고리>/<슬러그> (--scope로 한쪽만)'],
-  ['memory add', '새 사실을 제안 큐에 넣는다 (--scope 필수 --category --title --summary --body)'],
-  ['memory update <식별자>', '이미 있는 항목을 고치는 제안 (같은 인자, 안 준 것은 그대로)'],
-  ['memory pending', '승인을 기다리는 제안 목록 (--scope로 한쪽만)'],
-  ['memory withdraw <제안 식별자>', '대기 중인 제안을 거둔다'],
+  ['memory global [--full]', '전역 기억. 기본은 요약, --full이 전문'],
+  ['memory project [--full]', '이 저장소의 프로젝트 기억'],
+  ['memory read <이름>', '한 건의 전문'],
+  ['memory add', '새 기억을 쓴다 (--scope global|project --type --name --description --body)'],
+  ['memory update <이름>', '기억을 고친다 (--type --name --description --body 중 바꿀 것만)'],
+  ['memory delete <이름>', '기억을 지운다'],
   ['status', '어디에 무엇이 깔려 있는지와 배선 자가 진단'],
   ['agent models [--harness]', '하니스별로 고를 수 있는 모델과 effort'],
   ['agent models set <모델 id>', '모델표에 점수·비고를 적는다 (--coding --reasoning --agent --price 입력/출력 --note --tier)'],
@@ -180,26 +176,16 @@ function harnessPairOption(flag, raw, harnesses) {
 
 function scopeOption(args) {
   const v = strOption(args, '--scope')
-  if (v === undefined) {
-    fail('--scope가 없다. 사용자가 모든 프로젝트에 적용된다고 직접 말한 것만 user, 나머지는 project다')
-  }
-  if (v !== 'user' && v !== 'project') fail('--scope는 user 또는 project다')
-  return v
-}
-
-// `memory read`의 scope는 기본값이 없다. 식별자에 scope가 없어서 양쪽을 다 찾는 것이 기본이고,
-// --scope는 좁히는 용도다.
-function optionalScopeOption(args) {
-  const v = strOption(args, '--scope')
-  if (v === undefined) return undefined
-  if (v !== 'user' && v !== 'project') fail('--scope는 user 또는 project다')
+  if (v === undefined) fail('--scope가 없다. global(모든 프로젝트) 또는 project(이 저장소)다')
+  if (v !== 'global' && v !== 'project') fail('--scope는 global 또는 project다')
   return v
 }
 
 function writeFields(args) {
   return {
-    title: strOption(args, '--title'),
-    summary: strOption(args, '--summary'),
+    name: strOption(args, '--name'),
+    description: strOption(args, '--description'),
+    type: strOption(args, '--type'),
     body: strOption(args, '--body')
   }
 }
@@ -228,54 +214,24 @@ async function dispatch(cmd, args, wsDir, storageRoot) {
       return readTurns(wsDir, intOption(args, '--last', DEFAULT_TURNS))
     case 'memory': {
       const sub = args[0]
-      if (sub === 'user' || sub === 'project') {
+      if (sub === 'global' || sub === 'project') {
         return readMemory(storageRoot, wsDir, sub, args.includes('--full'))
       }
       if (sub === 'read') {
-        const id = args[1]
-        if (!id || id.startsWith('--')) fail('memory read에는 식별자가 온다 (<카테고리>/<슬러그>)')
-        return readMemoryDoc(storageRoot, wsDir, id, optionalScopeOption(args))
+        const name = args[1]
+        if (!name || name.startsWith('--')) fail('memory read에는 기억 이름이 온다')
+        return readMemoryDoc(storageRoot, wsDir, name)
       }
-      if (sub === 'pending') {
-        return listPendingProposals(storageRoot, wsDir, optionalScopeOption(args))
-      }
-      if (sub === 'withdraw') {
-        const id = args[1]
-        if (!id || id.startsWith('--')) fail('memory withdraw에는 제안 식별자가 온다')
-        const target = await resolveWithdrawTarget(storageRoot, wsDir, id, optionalScopeOption(args))
-        // 지우기도 호스트가 한다. 그래야 패널의 대기 목록과 뱃지가 그 자리에서 갱신된다.
-        return requestMemoryWrite(sessionDir(wsDir), {
-          op: 'withdraw',
-          scope: target.scope,
-          profileId: target.profileId,
-          id
-        })
-      }
-      if (sub === 'add') {
-        const scope = scopeOption(args)
-        const profileId = await resolveProfileIdForScope(wsDir, scope)
-        if (!profileId) fail('이 워크스페이스의 프로젝트 지식 자리를 찾을 수 없다')
+      if (sub === 'add' || sub === 'update' || sub === 'delete') {
+        const target = sub === 'add' ? undefined : args[1]
+        if (sub !== 'add' && (!target || target.startsWith('--'))) fail('memory ' + sub + '에는 기억 이름이 온다')
+        const token = process.env.AGENTBRIDGE_WS_SESSION || ''
         // 쓰기는 호스트가 한다. 그래야 쓴 것이 그 자리에서 화면에 뜬다.
-        return requestMemoryWrite(sessionDir(wsDir), {
-          op: 'add',
-          scope,
-          profileId,
-          category: strOption(args, '--category'),
-          fields: writeFields(args)
-        })
-      }
-      if (sub === 'update') {
-        const id = args[1]
-        if (!id || id.startsWith('--')) fail('memory update에는 식별자가 온다')
-        const target = await resolveUpdateTarget(storageRoot, wsDir, id, optionalScopeOption(args))
-        // 쓰기는 호스트가 한다. 그래야 쓴 것이 그 자리에서 화면에 뜬다.
-        return requestMemoryWrite(sessionDir(wsDir), {
-          op: 'update',
-          scope: target.scope,
-          profileId: target.profileId,
-          category: strOption(args, '--category'),
-          id,
-          fields: writeFields(args)
+        return requestMemoryWrite(wsDir, token, sessionDir(wsDir), {
+          op: sub,
+          sides: await resolveMemorySides(wsDir),
+          ...(sub === 'add' ? { scope: scopeOption(args) } : { target }),
+          fields: sub === 'delete' ? {} : writeFields(args)
         })
       }
       return usageAndExit()

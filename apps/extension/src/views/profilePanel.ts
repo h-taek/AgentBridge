@@ -4,28 +4,23 @@ import { join } from 'path';
 import * as output from '../log/output';
 import * as workspaceStore from '../core/workspaceStore';
 import { whenWorkspaceReady } from '../core/workspaceReady';
-import { toProfileDocRow, orderPinnedFirst, isProfileDocPath, shouldRefreshOnProfileFileChange } from './memoryPanelModel';
+import { toMemoryRow, orderMemoryRows, isProfileDocPath, shouldRefreshOnProfileFileChange } from './memoryPanelModel';
 import {
-  readProposals,
-  approveProposal,
-  discardProposal,
-  readProfileDocs,
+  readMemories,
   setDocPinned,
   profileDocsDir,
   getGlobalDir,
   resolveProfile,
   resolveProjectProfileId,
   adoptPathKeyedProject,
-  type ProposalScope,
+  type MemoryScope,
 } from '@agentbridge/core';
 
-// gc-tree §E — 장기 메모리(프로필) 뷰. 데스크탑 ProfilePanel.tsx의 익스텐션 트윈.
-//   ① 승인 큐: 자동제안 카드(카테고리·제목·요약·본문 미리보기 + 승인/버림)
-//   ② 읽기전용 문서 목록(카테고리별 그룹) — 수동 편집은 "폴더 열기"로 .md 직접 편집
-// 0.5.0 B-1·B-3: 지식이 두 자리로 갈린다. 사용자 지식은 모든 워크스페이스가 공유하는 default
-// 프로필이고, 프로젝트 지식은 git remote로 정해지는 저장소 단위 자리다. 패널은 늘리지 않고
-// 상단 전환으로 한 번에 한쪽만 보여준다 — 훑는 곳이 아니라 승인하고 버리는 곳이라서다.
-const EMPTY_SIDE = { proposals: [], docs: [], profileDir: '' };
+// 장기 기억 뷰 (0.11.0 spec/02 §2). 기억 목록을 고정·유형으로 묶어 보이고, 더블클릭으로 파일을
+// 열어 고치며, 고정을 토글한다. 기억은 두 자리로 갈린다 — 전역은 모든 워크스페이스가 공유하는
+// default 프로필이고, 프로젝트는 git remote로 정해지는 저장소 단위 자리다. 상단 전환으로 한 번에
+// 한쪽만 보여준다.
+const EMPTY_SIDE = { docs: [], profileDir: '' };
 
 export class ProfileSection {
   private view: vscode.WebviewView | undefined;
@@ -35,17 +30,12 @@ export class ProfileSection {
   private docWatchTimer: ReturnType<typeof setTimeout> | null = null;
   private disposed = false;
 
-  // 대기 제안 수가 바뀔 때마다 호출(0 포함). 호스트가 액티비티 바 뱃지를 갱신하는 데 쓴다.
-  // 섹션이 접혀 있어도 카운트는 나가야 하므로, 뱃지는 항상 살아있는 세션 TreeView에 건다.
-  constructor(private readonly onCount?: (count: number) => void) {}
-
   // Context 뷰가 이 섹션을 품는다 — 웹뷰는 그쪽이 만들고 여기는 손잡이만 받는다.
   attach(view: vscode.WebviewView): void {
     this.view = view;
   }
 
-  // 프로필 폴더(~/agentbridge/global) 아래 .md 변경과 proposals/*.json의 생김·지워짐을 감시해
-  // 목록과 대기 수를 다시 보낸다. createSessionFileWatcher와 같은 방식(재귀 fs.watch + 150ms debounce)을 따른다.
+  // 프로필 폴더(~/agentbridge/global) 아래 .md 변경을 감시해 목록을 다시 보낸다. createSessionFileWatcher와 같은 방식(재귀 fs.watch + 150ms debounce)을 따른다.
   startWatching(): void {
     if (this.docWatcher || this.disposed) return;
     const globalDir = getGlobalDir();
@@ -53,7 +43,7 @@ export class ProfileSection {
       if (this.docWatchTimer) clearTimeout(this.docWatchTimer);
       this.docWatchTimer = setTimeout(() => {
         this.docWatchTimer = null;
-        if (!this.disposed) this.notifyProposalsUpdated();
+        if (!this.disposed) this.refresh();
       }, 150);
     };
     try {
@@ -86,40 +76,28 @@ export class ProfileSection {
   }
 
   // 호스트가 못 알아본 메시지를 넘겨받는다. 처리했으면 true.
-  async handleMessage(msg: {
-    type?: string;
-    id?: string;
-    scope?: ProposalScope;
-    path?: string;
-    pinned?: boolean;
-  }): Promise<boolean> {
+  async handleMessage(msg: { type?: string; scope?: MemoryScope; path?: string; pinned?: boolean }): Promise<boolean> {
     switch (msg.type) {
-      case 'proposal:list':
-        await this.sendProposals();
+      case 'ltm:list':
+        await this.sendData();
         return true;
-      case 'proposal:approve':
-        await this.handleApprove(msg.id as string, msg.scope as ProposalScope);
-        return true;
-      case 'proposal:discard':
-        await this.handleDiscard(msg.id as string, msg.scope as ProposalScope);
-        return true;
-      case 'proposal:openFolder':
-        await this.handleOpenFolder(msg.scope as ProposalScope);
+      case 'ltm:openFolder':
+        await this.handleOpenFolder(msg.scope as MemoryScope);
         return true;
       case 'doc:pin':
-        await this.handlePinDoc(msg.path as string, Boolean(msg.pinned), msg.scope as ProposalScope);
+        await this.handlePinDoc(msg.path as string, Boolean(msg.pinned), msg.scope as MemoryScope);
         return true;
       case 'doc:open':
-        await this.handleOpenDoc(msg.path as string, msg.scope as ProposalScope);
+        await this.handleOpenDoc(msg.path as string, msg.scope as MemoryScope);
         return true;
       default:
         return false;
     }
   }
 
-  // E3 자동제안 패스 종료 시 extension.ts가 호출 — 목록 재푸시.
-  notifyProposalsUpdated(): void {
-    void this.sendProposals();
+  // 기억이 바뀌었을 때(모델의 쓰기, 파일 변경) 목록을 다시 보낸다.
+  refresh(): void {
+    void this.sendData();
   }
 
   private async getWorkspaceId(): Promise<string | null> {
@@ -147,88 +125,52 @@ export class ProfileSection {
   private async readSide(
     globalDir: string,
     profileId: string,
-    scope: ProposalScope,
-  ): Promise<{ proposals: unknown[]; docs: unknown[]; profileDir: string }> {
-    const [proposals, docsRaw] = await Promise.all([
-      readProposals(globalDir, profileId, scope),
-      readProfileDocs(globalDir, profileId, scope),
-    ]);
+    scope: MemoryScope,
+  ): Promise<{ docs: unknown[]; profileDir: string }> {
+    const docs = await readMemories(globalDir, profileId, scope);
     return {
-      proposals,
-      docs: orderPinnedFirst(docsRaw.map(toProfileDocRow)),
+      docs: orderMemoryRows(docs.map(toMemoryRow)),
       profileDir: join(globalDir, scope === 'project' ? 'projects' : 'profiles', profileId),
     };
   }
 
-  private async sendProposals(): Promise<void> {
+  private async sendData(): Promise<void> {
     const wid = await this.getWorkspaceId();
     if (!wid) {
-      this.onCount?.(0);
-      this.postMessage({ type: 'proposal:data', user: EMPTY_SIDE, project: null });
+      this.postMessage({ type: 'ltm:data', global: EMPTY_SIDE, project: null });
       return;
     }
     const globalDir = getGlobalDir();
     const projectProfileId = await this.getProjectProfileId();
-    const [user, project] = await Promise.all([
-      this.readSide(globalDir, resolveProfile(wid), 'user'),
-      projectProfileId
-        ? this.readSide(globalDir, projectProfileId, 'project')
-        : Promise.resolve(null),
+    const [global, project] = await Promise.all([
+      this.readSide(globalDir, resolveProfile(wid), 'global'),
+      projectProfileId ? this.readSide(globalDir, projectProfileId, 'project') : Promise.resolve(null),
     ]);
-    // 뱃지는 양쪽 합계 — 어느 쪽에 올라왔든 볼 것이 있다는 뜻이다.
-    this.onCount?.(user.proposals.length + (project?.proposals.length ?? 0));
-    this.postMessage({ type: 'proposal:data', user, project });
+    this.postMessage({ type: 'ltm:data', global, project });
   }
 
-  // 어느 자리의 제안인지는 웹뷰가 실어 보낸다. 목록이 갈려 있으므로 id만으로는 못 가린다.
-  private async resolveSide(scope: ProposalScope): Promise<string | null> {
+  // 어느 자리인지는 웹뷰가 실어 보낸다.
+  private async resolveSide(scope: MemoryScope): Promise<string | null> {
     if (scope === 'project') return this.getProjectProfileId();
     const wid = await this.getWorkspaceId();
     return wid ? resolveProfile(wid) : null;
   }
 
-  private async handleApprove(id: string, scope: ProposalScope): Promise<void> {
-    const profileId = await this.resolveSide(scope);
-    if (!profileId || !id) return;
-    try {
-      await approveProposal(getGlobalDir(), profileId, id, scope);
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      output.warn(`profilePanel: approve failed — ${msg}`);
-      // 진짜 실패(권한·디스크 등)를 사용자에게 표면화 — output 로그만으론 안 보임.
-      void vscode.window.showWarningMessage(vscode.l10n.t('AgentBridge: Failed to update the proposal — {0}.', msg));
-    }
-    await this.sendProposals();
-  }
-
-  private async handleDiscard(id: string, scope: ProposalScope): Promise<void> {
-    const profileId = await this.resolveSide(scope);
-    if (!profileId || !id) return;
-    try {
-      await discardProposal(getGlobalDir(), profileId, id, scope);
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      output.warn(`profilePanel: discard failed — ${msg}`);
-      void vscode.window.showWarningMessage(vscode.l10n.t('AgentBridge: Failed to update the proposal — {0}.', msg));
-    }
-    await this.sendProposals();
-  }
-
-  private async handleOpenFolder(scope: ProposalScope): Promise<void> {
+  private async handleOpenFolder(scope: MemoryScope): Promise<void> {
     const profileId = await this.resolveSide(scope);
     if (!profileId) return;
     const dir = join(getGlobalDir(), scope === 'project' ? 'projects' : 'profiles', profileId);
     await vscode.commands.executeCommand('revealFileInOS', vscode.Uri.file(dir));
   }
 
-  private async handlePinDoc(docPath: string, pinned: boolean, scope: ProposalScope): Promise<void> {
-    if ((scope !== 'user' && scope !== 'project') || typeof docPath !== 'string' || !docPath) {
-      await this.sendProposals();
+  private async handlePinDoc(docPath: string, pinned: boolean, scope: MemoryScope): Promise<void> {
+    if ((scope !== 'global' && scope !== 'project') || typeof docPath !== 'string' || !docPath) {
+      await this.sendData();
       return;
     }
     const profileId = await this.resolveSide(scope);
     if (!profileId) {
-      await this.sendProposals();
+      await this.sendData();
       return;
     }
     try {
@@ -238,11 +180,11 @@ export class ProfileSection {
       output.warn(`profilePanel: pin failed — ${msg}`);
       void vscode.window.showWarningMessage(vscode.l10n.t('AgentBridge: Failed to update the document pin — {0}.', msg));
     }
-    await this.sendProposals();
+    await this.sendData();
   }
 
-  private async handleOpenDoc(docPath: string, scope: ProposalScope): Promise<void> {
-    if ((scope !== 'user' && scope !== 'project') || typeof docPath !== 'string' || !docPath) return;
+  private async handleOpenDoc(docPath: string, scope: MemoryScope): Promise<void> {
+    if ((scope !== 'global' && scope !== 'project') || typeof docPath !== 'string' || !docPath) return;
     const profileId = await this.resolveSide(scope);
     if (!profileId) return;
     const docsDir = profileDocsDir(getGlobalDir(), profileId, scope);
@@ -266,14 +208,10 @@ export class ProfileSection {
   // 라벨은 IDE 언어를 따른다(l10n). 데스크탑 ProfilePanel.tsx와 달리 기존엔 한국어 고정이었음.
   private labels() {
     return {
-      scopeUser: vscode.l10n.t('User'),
+      scopeGlobal: vscode.l10n.t('Global'),
       scopeProject: vscode.l10n.t('Project'),
       openFolder: vscode.l10n.t('Open folder'),
       openFolderTitle: vscode.l10n.t('Open profile folder (edit .md manually)'),
-      approvalQueue: vscode.l10n.t('Approval queue'),
-      noProposals: vscode.l10n.t('No pending proposals'),
-      approve: vscode.l10n.t('Approve'),
-      discard: vscode.l10n.t('Dismiss'),
       profileDocs: vscode.l10n.t('Profile documents'),
       noDocs: vscode.l10n.t('No documents yet. They fill in automatically as you work.'),
       pinnedGroup: vscode.l10n.t('Pinned'),
@@ -346,18 +284,6 @@ export class ProfileSection {
       background: var(--vscode-editor-background, rgba(0,0,0,0.35));
       color: var(--vscode-foreground);
     }
-    #ltmBody .seg-count {
-      font-size: 9.5px;
-      padding: 0 4px;
-      border-radius: 7px;
-      background: var(--vscode-badge-background);
-      color: var(--vscode-badge-foreground);
-    }
-    /* 보고 있지 않은 쪽에 새 제안이 있으면 눈에 띄게 — 전환을 안 눌러도 알아야 한다. */
-    #ltmBody .segmented button[aria-pressed="false"] .seg-count {
-      background: var(--vscode-activityBarBadge-background, #0078d4);
-      color: var(--vscode-activityBarBadge-foreground, #fff);
-    }
     #ltmBody .sechead {
       display: flex;
       align-items: center;
@@ -383,65 +309,6 @@ export class ProfileSection {
       font-size: 12px;
       text-align: center;
       padding: 16px 0;
-    }
-    #ltmBody .card {
-      padding: 8px 10px;
-      margin-bottom: 6px;
-      border-radius: 6px;
-      background: var(--vscode-editor-background, rgba(255,255,255,0.03));
-      border: 1px solid var(--vscode-widget-border, rgba(255,255,255,0.08));
-    }
-    #ltmBody .card-cat {
-      display: inline-block;
-      padding: 1px 6px;
-      margin-bottom: 4px;
-      border-radius: 8px;
-      font-size: 10px;
-      font-weight: 500;
-      background: var(--vscode-badge-background);
-      color: var(--vscode-badge-foreground);
-    }
-    #ltmBody .card-title {
-      font-weight: 600;
-      font-size: 13px;
-      line-height: 1.4;
-      margin-bottom: 3px;
-    }
-    #ltmBody .card-sub {
-      font-size: 11px;
-      color: var(--vscode-descriptionForeground);
-      line-height: 1.4;
-      margin-bottom: 4px;
-    }
-    #ltmBody .card-body {
-      font-size: 12px;
-      color: var(--vscode-foreground);
-      line-height: 1.4;
-      margin-bottom: 8px;
-      word-break: break-word;
-    }
-    #ltmBody .card-acts { display: flex; gap: 6px; }
-    #ltmBody .card-acts button {
-      flex: 1;
-      cursor: pointer;
-      font-size: 12px;
-      padding: 4px 0;
-      border-radius: 4px;
-      border: 1px solid transparent;
-    }
-    #ltmBody .card-acts button:disabled { opacity: 0.4; cursor: default; }
-    #ltmBody .act-approve {
-      background: var(--vscode-button-background);
-      color: var(--vscode-button-foreground);
-    }
-    #ltmBody .act-approve:hover:not(:disabled) { background: var(--vscode-button-hoverBackground); }
-    #ltmBody .act-discard {
-      background: var(--vscode-button-secondaryBackground, transparent);
-      color: var(--vscode-button-secondaryForeground, var(--vscode-foreground));
-      border-color: var(--vscode-widget-border, #444);
-    }
-    #ltmBody .act-discard:hover:not(:disabled) {
-      background: var(--vscode-toolbar-hoverBackground, rgba(255,255,255,0.1));
     }
     #ltmBody .doc-group { margin-bottom: 8px; }
     #ltmBody .doc-cat {
@@ -504,8 +371,8 @@ export class ProfileSection {
     const L = this.labels();
     return /*html*/ `
   <div class="segmented" id="scopeSwitch">
-    <button type="button" data-scope="user" aria-pressed="true">${L.scopeUser}<span class="seg-count" id="userCount" hidden></span></button>
-    <button type="button" data-scope="project" aria-pressed="false">${L.scopeProject}<span class="seg-count" id="projectCount" hidden></span></button>
+    <button type="button" data-scope="global" aria-pressed="true">${L.scopeGlobal}</button>
+    <button type="button" data-scope="project" aria-pressed="false">${L.scopeProject}</button>
   </div>
   <div class="profile-loc">
     <svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor"><path d="M14.5 3H7.71l-.85-.85L6.51 2h-5l-.5.5v11l.5.5h13l.5-.5v-10L14.5 3zm-.51 8.49V13h-12V7h4.49l.35-.15.86-.86H14v1.5l-.01 4z"/></svg>
@@ -531,12 +398,11 @@ export class ProfileSection {
     const openFolderBtn = document.getElementById('openFolderBtn');
 
     let busy = false;
-    let scope = 'user';
+    let scope = 'global';
     // 양쪽 데이터를 함께 받아두고 전환은 다시 그리기만 한다 — 누를 때마다 왕복하지 않는다.
-    let sides = { user: { proposals: [], docs: [], profileDir: '' }, project: null };
+    let sides = { global: { docs: [], profileDir: '' }, project: null };
 
     const switchEl = document.getElementById('scopeSwitch');
-    const countEls = { user: document.getElementById('userCount'), project: document.getElementById('projectCount') };
     const locNameEl = document.querySelector('.profile-loc-name');
 
     switchEl.addEventListener('click', (e) => {
@@ -549,17 +415,11 @@ export class ProfileSection {
     openFolderBtn.addEventListener('click', () => {
       const side = sides[scope];
       if (!side || !side.profileDir) return;
-      vscode.postMessage({ type: 'proposal:openFolder', scope: scope });
+      vscode.postMessage({ type: 'ltm:openFolder', scope: scope });
     });
 
-    const BODY_PREVIEW_MAX = 200;
     const PIN_SVG_OUTLINE = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round" stroke-linecap="round"><path d="M5 2.5h6v1.5L9.5 5.5v3l2 1.8V11H4.5v-.7l2-1.8v-3L5 4V2.5z"/><path d="M8 11v3.5"/></svg>';
     const PIN_SVG_FILLED = '<svg viewBox="0 0 16 16" fill="currentColor"><path d="M5 2h6a.5.5 0 0 1 .5.5V4a.5.5 0 0 1-.15.35L9.8 5.9v2.4l1.95 1.75a.5.5 0 0 1 .17.37V11a.5.5 0 0 1-.5.5H8.6v3a.6.6 0 0 1-1.2 0v-3H4.6a.5.5 0 0 1-.5-.5v-.58a.5.5 0 0 1 .17-.37L6.2 8.3V5.9L4.65 4.35A.5.5 0 0 1 4.5 4V2.5A.5.5 0 0 1 5 2z"/></svg>';
-
-    function bodyPreview(body) {
-      const flat = String(body || '').replace(/\\s+/g, ' ').trim();
-      return flat.length > BODY_PREVIEW_MAX ? flat.slice(0, BODY_PREVIEW_MAX).replace(/\\s+$/, '') + '…' : flat;
-    }
 
     function esc(s) {
       const d = document.createElement('div');
@@ -569,11 +429,11 @@ export class ProfileSection {
 
     window.addEventListener('message', (e) => {
       const msg = e.data;
-      if (msg.type === 'proposal:data') {
+      if (msg.type === 'ltm:data') {
         busy = false;
-        sides = { user: msg.user || { proposals: [], docs: [], profileDir: '' }, project: msg.project || null };
-        // 프로젝트 지식이 없는 저장소면 그쪽으로 못 넘어간다.
-        if (!sides.project && scope === 'project') scope = 'user';
+        sides = { global: msg.global || { docs: [], profileDir: '' }, project: msg.project || null };
+        // 프로젝트 기억이 없는 저장소면 그쪽으로 못 넘어간다.
+        if (!sides.project && scope === 'project') scope = 'global';
         paint();
       }
     });
@@ -583,40 +443,18 @@ export class ProfileSection {
       switchEl.querySelectorAll('button[data-scope]').forEach((b) => {
         const s = b.getAttribute('data-scope');
         b.setAttribute('aria-pressed', String(s === scope));
-        const n = s === 'user' ? sides.user.proposals.length : (sides.project ? sides.project.proposals.length : 0);
-        countEls[s].textContent = String(n);
-        countEls[s].hidden = n === 0;
       });
-      const side = sides[scope] || { proposals: [], docs: [], profileDir: '' };
+      const side = sides[scope] || { docs: [], profileDir: '' };
       const dirName = side.profileDir ? side.profileDir.split('/').filter(Boolean).pop() : '';
       locNameEl.textContent = dirName || '—';
       openFolderBtn.disabled = !side.profileDir;
-      render(side.proposals, side.docs);
+      render(side.docs);
     }
 
-    function render(proposals, docs) {
+    function render(docs) {
       let html = '';
 
-      // ① 승인 큐
-      html += '<div class="sechead"><span>' + L.approvalQueue + '</span>' +
-        (proposals.length > 0 ? '<span class="sechead-count">' + proposals.length + '</span>' : '') + '</div>';
-      if (proposals.length === 0) {
-        html += '<div class="empty">' + L.noProposals + '</div>';
-      } else {
-        proposals.forEach((p) => {
-          html += '<div class="card">';
-          html += '<span class="card-cat">' + esc(p.category) + '</span>';
-          html += '<div class="card-title">' + esc(p.title) + '</div>';
-          if (p.summary) html += '<div class="card-sub">' + esc(p.summary) + '</div>';
-          if (p.body) html += '<div class="card-body">' + esc(bodyPreview(p.body)) + '</div>';
-          html += '<div class="card-acts">';
-          html += '<button class="act-approve" data-act="approve" data-id="' + esc(p.id) + '"' + (busy ? ' disabled' : '') + '>' + L.approve + '</button>';
-          html += '<button class="act-discard" data-act="discard" data-id="' + esc(p.id) + '"' + (busy ? ' disabled' : '') + '>' + L.discard + '</button>';
-          html += '</div></div>';
-        });
-      }
-
-      // ② 읽기전용 문서 (카테고리별 그룹)
+      // 기억 목록 (고정 묶음, 그다음 유형별 묶음)
       html += '<div class="sechead"><span>' + L.profileDocs + '</span>' +
         (docs.length > 0 ? '<span class="sechead-count">' + docs.length + '</span>' : '') + '</div>';
       if (docs.length === 0) {
@@ -624,10 +462,10 @@ export class ProfileSection {
       } else {
         const groups = [];
         const byCat = {};
-        // 호스트가 고정된 문서를 앞으로 모아 보낸다. 고정된 문서는 카테고리 대신 '고정' 묶음 하나로 묶는다.
+        // 호스트가 고정 → 유형 순으로 정렬해 보낸다. 고정된 기억은 유형 대신 '고정' 묶음 하나로 묶는다.
         docs.forEach((d) => {
-          const key = d.pinned === true ? 'pinned:' : 'cat:' + d.category;
-          if (!byCat[key]) { byCat[key] = []; groups.push({ label: d.pinned === true ? L.pinnedGroup : d.category, docs: byCat[key] }); }
+          const key = d.pinned === true ? 'pinned:' : 'type:' + d.type;
+          if (!byCat[key]) { byCat[key] = []; groups.push({ label: d.pinned === true ? L.pinnedGroup : d.type, docs: byCat[key] }); }
           byCat[key].push(d);
         });
         groups.forEach((g) => {
@@ -637,8 +475,8 @@ export class ProfileSection {
             const pinLabel = pinned ? L.unpinDoc : L.pinDoc;
             html += '<div class="doc" data-path="' + esc(d.path) + '">';
             html += '<div class="doc-main" title="' + esc(L.openDocTitle) + '">';
-            html += '<div class="doc-title">' + esc(d.title) + '</div>';
-            if (d.summary) html += '<div class="doc-summary">' + esc(d.summary) + '</div>';
+            html += '<div class="doc-title">' + esc(d.name) + '</div>';
+            if (d.description) html += '<div class="doc-summary">' + esc(d.description) + '</div>';
             html += '</div>';
             html += '<button type="button" class="doc-pin" data-pin="' + esc(d.path) + '" data-pinned="' + String(pinned) + '" aria-pressed="' + String(pinned) + '" title="' + esc(pinLabel) + '" aria-label="' + esc(pinLabel) + '"' + (busy ? ' disabled' : '') + '>';
             html += pinned ? PIN_SVG_FILLED : PIN_SVG_OUTLINE;
@@ -654,17 +492,6 @@ export class ProfileSection {
     }
 
     function bindActions() {
-      contentEl.querySelectorAll('button[data-act]').forEach((btn) => {
-        btn.addEventListener('click', () => {
-          if (busy) return;
-          const id = btn.getAttribute('data-id');
-          const act = btn.getAttribute('data-act');
-          busy = true;
-          // 진행 중엔 모든 액션 버튼 비활성 — 재조회(proposal:data) 시 busy 해제.
-          contentEl.querySelectorAll('button[data-act], button[data-pin]').forEach((b) => { b.disabled = true; });
-          vscode.postMessage({ type: act === 'approve' ? 'proposal:approve' : 'proposal:discard', id: id, scope: scope });
-        });
-      });
       contentEl.querySelectorAll('button[data-pin]').forEach((btn) => {
         btn.addEventListener('click', (e) => {
           e.stopPropagation();
@@ -673,7 +500,7 @@ export class ProfileSection {
           const wasPinned = btn.getAttribute('data-pinned') === 'true';
           if (!docPath) return;
           busy = true;
-          contentEl.querySelectorAll('button[data-act], button[data-pin]').forEach((b) => { b.disabled = true; });
+          contentEl.querySelectorAll('button[data-pin]').forEach((b) => { b.disabled = true; });
           vscode.postMessage({ type: 'doc:pin', path: docPath, pinned: !wasPinned, scope: scope });
         });
       });
@@ -688,9 +515,9 @@ export class ProfileSection {
     }
 
     // 섹션을 펼칠 때 호스트 쪽 스크립트가 부른다 — 접혀 있는 동안의 변화를 따라잡는다.
-    window.__abLtmRefresh = function () { vscode.postMessage({ type: 'proposal:list' }); };
+    window.__abLtmRefresh = function () { vscode.postMessage({ type: 'ltm:list' }); };
 
-    vscode.postMessage({ type: 'proposal:list' });
+    vscode.postMessage({ type: 'ltm:list' });
   })();
 `;
   }

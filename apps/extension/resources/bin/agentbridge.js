@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// @agentbridge-cli-version 0.7.0
+// @agentbridge-cli-version 0.8.0
 "use strict";
 var __create = Object.create;
 var __defProp = Object.defineProperty;
@@ -34,6 +34,21 @@ var __toESM = (mod, isNodeMode, target) => (target = mod != null ? __create(__ge
   mod
 ));
 var __toCommonJS = (mod) => __copyProps(__defProp({}, "__esModule", { value: true }), mod);
+
+// packages/core/src/shared/global.ts
+var MEMORY_SCOPES, MEMORY_TYPES, MEMORY_CAPS;
+var init_global = __esm({
+  "packages/core/src/shared/global.ts"() {
+    "use strict";
+    MEMORY_SCOPES = ["global", "project"];
+    MEMORY_TYPES = ["user", "feedback", "project", "reference"];
+    MEMORY_CAPS = {
+      name: 60,
+      description: 150,
+      body: 2e4
+    };
+  }
+});
 
 // packages/core/src/irStore.ts
 async function readIR(workspaceRoot) {
@@ -288,14 +303,14 @@ function assertProfileSegment(profileId) {
   }
   return v;
 }
-function profileDir(globalDir, profileId, scope = "user") {
+function profileDir(globalDir, profileId, scope = "global") {
   return (0, import_node_path.join)(scopeRoot(globalDir, scope), assertProfileSegment(profileId));
 }
-function profileDocsDir(globalDir, profileId, scope = "user") {
-  return (0, import_node_path.join)(profileDir(globalDir, profileId, scope), "docs");
+function profileIndexPath(globalDir, profileId, scope = "global") {
+  return (0, import_node_path.join)(profileDir(globalDir, profileId, scope), "index.md");
 }
-function proposalsDir(globalDir, profileId, scope = "user") {
-  return (0, import_node_path.join)(profileDir(globalDir, profileId, scope), "proposals");
+function profileDocsDir(globalDir, profileId, scope = "global") {
+  return (0, import_node_path.join)(profileDir(globalDir, profileId, scope), "docs");
 }
 var import_node_path, DEFAULT_PROFILE_ID;
 var init_globalPaths = __esm({
@@ -307,62 +322,120 @@ var init_globalPaths = __esm({
   }
 });
 
-// packages/core/src/shared/global.ts
-var GLOBAL_CATEGORIES, DOC_CAPS, PROPOSAL_CAPS;
-var init_global = __esm({
-  "packages/core/src/shared/global.ts"() {
-    "use strict";
-    GLOBAL_CATEGORIES = [
-      "role",
-      "repos",
-      "domain",
-      "workflows",
-      "conventions",
-      "infra",
-      "verification"
-    ];
-    DOC_CAPS = {
-      title: 200,
-      summary: 2e3,
-      body: 2e4
-    };
-    PROPOSAL_CAPS = {
-      title: DOC_CAPS.title,
-      summary: DOC_CAPS.summary,
-      body: DOC_CAPS.body,
-      maxPerPass: 12
-      // 한 패스가 만들 제안 상한 — 폭주 방지
-    };
-  }
-});
-
 // packages/core/src/globalMarkdown.ts
-function slugify(value) {
-  const s = String(value || "").trim().toLowerCase().replace(/[^a-z0-9가-힣]+/g, "-").replace(/-+/g, "-").replace(/^-|-$/g, "");
-  return s || "doc";
+function renderMemoryFile(f) {
+  const head = [
+    "---",
+    `name: ${f.name}`,
+    `description: ${f.description}`,
+    "metadata:",
+    `  type: ${f.type}`,
+    ...f.pinned ? ["  pinned: true"] : [],
+    "---"
+  ];
+  const body = f.body.trim();
+  return head.join("\n") + "\n\n" + (body ? body + "\n" : "");
 }
-function extractTitle(markdown) {
-  return String(markdown || "").match(/^#\s+(.+)$/m)?.[1]?.trim() || "";
+function parseMemoryFile(raw) {
+  const text = String(raw ?? "").replace(/^﻿/, "");
+  const m = text.match(/^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/);
+  if (!m) return null;
+  let name = "";
+  let description = "";
+  let type = "";
+  let pinned = false;
+  let inMetadata = false;
+  for (const line of m[1].split(/\r?\n/)) {
+    const top = line.match(/^([A-Za-z_]+):\s?(.*)$/);
+    if (top) {
+      inMetadata = top[1] === "metadata";
+      if (top[1] === "name") name = top[2].trim();
+      else if (top[1] === "description") description = top[2].trim();
+      continue;
+    }
+    const nested = line.match(/^\s+([A-Za-z_]+):\s?(.*)$/);
+    if (nested && inMetadata) {
+      if (nested[1] === "type") type = nested[2].trim();
+      else if (nested[1] === "pinned") pinned = nested[2].trim() === "true";
+    }
+  }
+  if (!name || !MEMORY_TYPES.includes(type)) return null;
+  const body = text.slice(m[0].length).trim();
+  return { name, description, type, pinned, body };
 }
-function extractSummary(markdown) {
-  return String(markdown || "").match(/## Summary\s+([\s\S]*?)(?:\n## |$)/)?.[1]?.trim() || "";
+function oneLine(value) {
+  return String(value || "").replace(/\s+/g, " ").trim();
 }
-var INDEX_CATEGORY_ORDER;
+function renderMemoryIndex(input) {
+  if (input.docs.length === 0) return "(no entries yet)\n";
+  const line = (d) => {
+    const desc = oneLine(d.description);
+    return desc ? `- ${d.name} \u2014 ${desc}` : `- ${d.name}`;
+  };
+  const byName = (a, b) => a.name.localeCompare(b.name);
+  const out = [];
+  const pinned = input.docs.filter((d) => d.pinned).sort(byName);
+  if (pinned.length > 0) out.push("#### Pinned", "", ...pinned.map(line), "");
+  for (const type of MEMORY_TYPES) {
+    const docs = input.docs.filter((d) => !d.pinned && d.type === type).sort(byName);
+    if (docs.length > 0) out.push(`#### ${type}`, "", ...docs.map(line), "");
+  }
+  return out.join("\n");
+}
 var init_globalMarkdown = __esm({
   "packages/core/src/globalMarkdown.ts"() {
     "use strict";
     init_global();
-    INDEX_CATEGORY_ORDER = [...GLOBAL_CATEGORIES, "general"];
   }
 });
 
 // packages/core/src/globalValidate.ts
-var CATS;
+function validateMemoryName(name) {
+  const v = String(name ?? "").trim();
+  if (!v) throw new MemoryInputError("--name\uC774 \uBE44\uC5B4 \uC788\uB2E4");
+  if (v.length > MEMORY_CAPS.name) throw new MemoryInputError(`--name\uC740 ${MEMORY_CAPS.name}\uC790 \uC774\uD558\uB2E4`);
+  if (!NAME_RE.test(v)) {
+    throw new MemoryInputError("--name\uC740 \uC18C\uBB38\uC790\xB7\uD55C\uAE00\xB7\uC22B\uC790\uB97C \uD558\uC774\uD508\uC73C\uB85C \uC774\uC740 \uAC83\uC774\uB2E4 (\uC608: release-flow)");
+  }
+  return v;
+}
+function validateMemoryType(type) {
+  if (!type || !MEMORY_TYPES.includes(type)) {
+    throw new MemoryInputError(`--type\uC740 \uB2E4\uC74C \uC911 \uD558\uB098\uB2E4: ${MEMORY_TYPES.join(", ")}`);
+  }
+  return type;
+}
+function validateMemoryDescription(description) {
+  const v = String(description ?? "").trim();
+  if (!v) throw new MemoryInputError("--description\uC774 \uBE44\uC5B4 \uC788\uB2E4");
+  if (/[\r\n]/.test(v)) throw new MemoryInputError("--description\uC740 \uD55C \uC904\uC774\uB2E4");
+  if (v.length > MEMORY_CAPS.description) {
+    throw new MemoryInputError(`--description\uC740 ${MEMORY_CAPS.description}\uC790 \uC774\uD558\uB2E4`);
+  }
+  return v;
+}
+function validateMemoryBody(body) {
+  const v = String(body ?? "").trim();
+  if (!v) throw new MemoryInputError("--body\uAC00 \uBE44\uC5B4 \uC788\uB2E4");
+  if (v.length > MEMORY_CAPS.body) throw new MemoryInputError(`--body\uB294 ${MEMORY_CAPS.body}\uC790 \uC774\uD558\uB2E4`);
+  return v;
+}
+function validateMemoryInput(input) {
+  return {
+    name: validateMemoryName(input.name ?? ""),
+    description: validateMemoryDescription(input.description ?? ""),
+    type: validateMemoryType(input.type),
+    body: validateMemoryBody(input.body ?? "")
+  };
+}
+var MemoryInputError, NAME_RE;
 var init_globalValidate = __esm({
   "packages/core/src/globalValidate.ts"() {
     "use strict";
     init_global();
-    CATS = new Set(GLOBAL_CATEGORIES);
+    MemoryInputError = class extends Error {
+    };
+    NAME_RE = /^[\p{Ll}\p{Lo}\p{N}]+(?:-[\p{Ll}\p{Lo}\p{N}]+)*$/u;
   }
 });
 
@@ -370,57 +443,123 @@ var init_globalValidate = __esm({
 function resolveProfile(_workspaceId) {
   return DEFAULT_PROFILE_ID;
 }
-async function listDocRelPaths(dir, prefix = "") {
-  const entries = await import_node_fs.promises.readdir(dir, { withFileTypes: true }).catch(() => []);
-  const files = [];
-  for (const entry of entries) {
-    const rel = prefix ? `${prefix}/${entry.name}` : entry.name;
-    if (entry.isDirectory()) files.push(...await listDocRelPaths((0, import_node_path2.join)(dir, entry.name), rel));
-    else if (entry.isFile() && entry.name.endsWith(".md")) files.push(rel);
-  }
-  return files.sort();
-}
-function extractTagsBeforeDetails(markdown) {
-  const lines = String(markdown || "").split(/\r?\n/);
-  let inTags = false;
-  const tags = [];
-  for (const line of lines) {
-    if (/^## Details(?:\s|$)/.test(line)) break;
-    if (/^## /.test(line)) {
-      inTags = /^## Tags(?:\s|$)/.test(line);
-      continue;
+async function ensureProfile(globalDir, profileId, scope = "global") {
+  await withFileLock(globalDir, async () => {
+    const dir = profileDir(globalDir, profileId, scope);
+    try {
+      await import_node_fs.promises.stat(dir);
+      return;
+    } catch {
     }
-    if (inTags) {
-      const trimmed = line.trim();
-      if (trimmed.startsWith("- ")) {
-        const tag = trimmed.slice(2).trim();
-        if (tag) tags.push(tag);
-      }
+    const root = scope === "project" ? projectsRoot(globalDir) : profilesRoot(globalDir);
+    await import_node_fs.promises.mkdir(root, { recursive: true });
+    const tmp = (0, import_node_path2.join)(root, `.tmp-${profileId}-${process.pid}-${Date.now()}`);
+    await import_node_fs.promises.rm(tmp, { recursive: true, force: true });
+    await import_node_fs.promises.mkdir((0, import_node_path2.join)(tmp, "docs"), { recursive: true });
+    const now = (/* @__PURE__ */ new Date()).toISOString();
+    await import_node_fs.promises.writeFile(
+      (0, import_node_path2.join)(tmp, "profile.json"),
+      JSON.stringify({ version: 1, name: profileId, summary: "", createdAt: now, updatedAt: now }, null, 2) + "\n",
+      "utf8"
+    );
+    try {
+      await import_node_fs.promises.rename(tmp, dir);
+    } catch {
+      await import_node_fs.promises.rm(tmp, { recursive: true, force: true });
     }
-  }
-  return tags;
+  });
 }
-async function readProfileDocs(globalDir, profileId, scope = "user") {
+async function readMemories(globalDir, profileId, scope = "global") {
   const docsDir = profileDocsDir(globalDir, profileId, scope);
-  const files = await listDocRelPaths(docsDir);
+  const entries = await import_node_fs.promises.readdir(docsDir, { withFileTypes: true }).catch(() => []);
   const recs = [];
-  for (const file of files) {
-    const fullPath = (0, import_node_path2.resolve)(docsDir, file);
-    const raw = await import_node_fs.promises.readFile(fullPath, "utf8");
-    const category = file.includes("/") ? file.split("/")[0] : "general";
-    const slug = file.replace(/\.md$/i, "").split("/").slice(1).join("/") || file.replace(/\.md$/i, "");
-    const detailsMatch = raw.match(/## Details\s+([\s\S]*?)$/);
-    recs.push({
-      category,
-      slug,
-      title: extractTitle(raw),
-      summary: extractSummary(raw),
-      body: detailsMatch?.[1]?.trim() || "",
-      tags: extractTagsBeforeDetails(raw),
-      path: fullPath
-    });
+  for (const entry of entries) {
+    if (!entry.isFile() || !entry.name.endsWith(".md")) continue;
+    const path2 = (0, import_node_path2.join)(docsDir, entry.name);
+    const parsed = parseMemoryFile(await import_node_fs.promises.readFile(path2, "utf8").catch(() => ""));
+    if (!parsed) continue;
+    recs.push({ ...parsed, path: path2 });
   }
-  return recs;
+  return recs.sort((a, b) => a.name.localeCompare(b.name));
+}
+async function syncProfileIndex(globalDir, profileId, scope = "global") {
+  const dir = profileDir(globalDir, profileId, scope);
+  const stat = await import_node_fs.promises.stat(dir).catch(() => null);
+  if (!stat?.isDirectory()) return null;
+  const indexPath = profileIndexPath(globalDir, profileId, scope);
+  const next = renderMemoryIndex({ scope, docs: await readMemories(globalDir, profileId, scope) });
+  const prev = await import_node_fs.promises.readFile(indexPath, "utf8").catch(() => null);
+  if (prev !== next) {
+    const tmp = `${indexPath}.${process.pid}.${Date.now()}.tmp`;
+    await import_node_fs.promises.writeFile(tmp, next, "utf8");
+    await import_node_fs.promises.rename(tmp, indexPath);
+  }
+  return indexPath;
+}
+async function findMemory(globalDir, sides, name) {
+  for (const side of sides) {
+    const recs = await readMemories(globalDir, side.profileId, side.scope).catch(() => []);
+    const hit = recs.find((r) => r.name === name);
+    if (hit) return { side, record: hit };
+  }
+  return null;
+}
+async function assertNameFree(globalDir, sides, name) {
+  const hit = await findMemory(globalDir, sides, name);
+  if (hit) {
+    throw new MemoryInputError(
+      `"${name}"\uC740(\uB294) \uC774\uBBF8 ${hit.side.scope === "global" ? "\uC804\uC5ED" : "\uD504\uB85C\uC81D\uD2B8"} \uAE30\uC5B5\uC5D0 \uC788\uB2E4. \uACE0\uCE58\uB824\uBA74 memory update\uB97C \uC4F4\uB2E4`
+    );
+  }
+}
+async function writeFileAtomic(path2, content) {
+  const tmp = `${path2}.${process.pid}.${Date.now()}.tmp`;
+  await import_node_fs.promises.writeFile(tmp, content, "utf8");
+  await import_node_fs.promises.rename(tmp, path2);
+}
+async function addMemoryFile(globalDir, side, input, sides) {
+  await ensureProfile(globalDir, side.profileId, side.scope);
+  const path2 = await withFileLock(globalDir, async () => {
+    await assertNameFree(globalDir, sides, input.name);
+    const docsDir = profileDocsDir(globalDir, side.profileId, side.scope);
+    await import_node_fs.promises.mkdir(docsDir, { recursive: true });
+    const target = (0, import_node_path2.join)(docsDir, `${input.name}.md`);
+    await writeFileAtomic(target, renderMemoryFile({ ...input, pinned: false }));
+    return target;
+  });
+  await syncProfileIndex(globalDir, side.profileId, side.scope);
+  return path2;
+}
+async function updateMemoryFile(globalDir, sides, name, patch) {
+  const result = await withFileLock(globalDir, async () => {
+    const hit = await findMemory(globalDir, sides, name);
+    if (!hit) throw new MemoryInputError(`"${name}"\uC5D0 \uD574\uB2F9\uD558\uB294 \uAE30\uC5B5\uC774 \uC5C6\uB2E4`);
+    const next = {
+      name: patch.name !== void 0 ? validateMemoryName(patch.name) : hit.record.name,
+      description: patch.description !== void 0 ? validateMemoryDescription(patch.description) : hit.record.description,
+      type: patch.type ?? hit.record.type,
+      body: patch.body !== void 0 ? validateMemoryBody(patch.body) : hit.record.body,
+      pinned: hit.record.pinned
+    };
+    if (next.name !== hit.record.name) await assertNameFree(globalDir, sides, next.name);
+    const docsDir = profileDocsDir(globalDir, hit.side.profileId, hit.side.scope);
+    const target = (0, import_node_path2.join)(docsDir, `${next.name}.md`);
+    await writeFileAtomic(target, renderMemoryFile(next));
+    if ((0, import_node_path2.resolve)(target) !== (0, import_node_path2.resolve)(hit.record.path)) await import_node_fs.promises.rm(hit.record.path, { force: true });
+    return { side: hit.side, name: next.name };
+  });
+  await syncProfileIndex(globalDir, result.side.profileId, result.side.scope);
+  return result;
+}
+async function deleteMemoryFile(globalDir, sides, name) {
+  const side = await withFileLock(globalDir, async () => {
+    const hit = await findMemory(globalDir, sides, name);
+    if (!hit) throw new MemoryInputError(`"${name}"\uC5D0 \uD574\uB2F9\uD558\uB294 \uAE30\uC5B5\uC774 \uC5C6\uB2E4`);
+    await import_node_fs.promises.rm(hit.record.path, { force: true });
+    return hit.side;
+  });
+  await syncProfileIndex(globalDir, side.profileId, side.scope);
+  return side;
 }
 var import_node_fs, import_node_path2;
 var init_globalStore = __esm({
@@ -676,74 +815,50 @@ async function resolveProjectId(wsDir) {
     return null;
   }
 }
-function docId(rec) {
-  return `${rec.category}/${rec.slug}`;
-}
-function renderDocs(docs, full) {
-  const byCategory = /* @__PURE__ */ new Map();
-  for (const d of docs) {
-    if (!byCategory.has(d.category)) byCategory.set(d.category, []);
-    byCategory.get(d.category).push(d);
-  }
-  const lines = [];
-  for (const category of [...byCategory.keys()].sort()) {
-    lines.push(`### ${category}`);
-    for (const d of byCategory.get(category)) {
-      lines.push(`- ${docId(d)} \u2014 ${d.title}`);
-      if (d.summary) lines.push(`  ${d.summary}`);
-      if (full && d.body) lines.push(`  ${d.body.split("\n").join("\n  ")}`);
-    }
-    lines.push("");
-  }
-  return lines.join("\n").trimEnd();
-}
-async function readMemory(storageRoot, wsDir, scope, full) {
-  const globalDir = getGlobalDir(storageRoot);
-  const profileId = await resolveProfileIdForScope(wsDir, scope);
-  if (!profileId) return "\uC774 \uC6CC\uD06C\uC2A4\uD398\uC774\uC2A4\uC758 \uD504\uB85C\uC81D\uD2B8 \uC9C0\uC2DD \uC790\uB9AC\uB97C \uCC3E\uC744 \uC218 \uC5C6\uB2E4.";
-  const docs = await readProfileDocs(globalDir, profileId, scope).catch(() => []);
-  if (docs.length === 0) return `${SCOPE_LABEL[scope]}\uC774 \uC544\uC9C1 \uC5C6\uB2E4.`;
-  const head = full ? `## ${SCOPE_LABEL[scope]} (${docs.length}\uAC74, \uC804\uBB38)` : `## ${SCOPE_LABEL[scope]} (${docs.length}\uAC74, \uC694\uC57D)
-
-\uC904 \uC55E\uC758 \uAC12\uC774 \uC2DD\uBCC4\uC790\uB2E4. \uC804\uBB38\uC740 --full\uB85C \uBCF8\uB2E4.`;
-  return `${head}
-
-${renderDocs(docs, full)}`;
-}
 function basenameOf(p) {
   const parts = p.split(/[\\/]/).filter(Boolean);
   return parts[parts.length - 1] ?? p;
 }
-function splitDocId(id) {
-  const trimmed = String(id || "").trim();
-  const cut = trimmed.indexOf("/");
-  if (cut <= 0 || cut === trimmed.length - 1) return null;
-  return { category: trimmed.slice(0, cut), slug: trimmed.slice(cut + 1) };
+function renderList(docs, full) {
+  const lines = [];
+  for (const d of docs) {
+    lines.push(`- ${d.name} \u2014 ${d.description}`);
+    lines.push(`  ${d.type}${d.pinned ? " \xB7 pinned" : ""}`);
+    if (full && d.body) lines.push(`  ${d.body.split("\n").join("\n  ")}`);
+  }
+  return lines.join("\n");
 }
-function renderDocFull(rec, scope) {
-  const lines = [`## ${rec.title}`, "", `${SCOPE_LABEL[scope]} \xB7 ${docId(rec)}`, ""];
-  if (rec.summary) lines.push(rec.summary, "");
-  if (rec.body) lines.push(rec.body);
-  return lines.join("\n").trimEnd();
-}
-async function readMemoryDoc(storageRoot, wsDir, id, scope) {
-  const parsed = splitDocId(id);
-  if (!parsed) return `"${id}"\uB294 \uC2DD\uBCC4\uC790 \uBAA8\uC591\uC774 \uC544\uB2C8\uB2E4. <\uCE74\uD14C\uACE0\uB9AC>/<\uC2AC\uB7EC\uADF8>\uB85C \uC628\uB2E4.`;
+async function readMemory(storageRoot, wsDir, scope, full) {
   const globalDir = getGlobalDir(storageRoot);
-  const scopes = scope ? [scope] : ["user", "project"];
-  const found = [];
-  for (const s of scopes) {
-    const profileId = await resolveProfileIdForScope(wsDir, s);
-    if (!profileId) continue;
-    const docs = await readProfileDocs(globalDir, profileId, s).catch(() => []);
-    const hit = docs.find((d) => d.category === parsed.category && d.slug === parsed.slug);
-    if (hit) found.push({ rec: hit, scope: s });
+  const profileId = await resolveProfileIdForScope(wsDir, scope);
+  if (!profileId) return "\uC774 \uC6CC\uD06C\uC2A4\uD398\uC774\uC2A4\uC758 \uD504\uB85C\uC81D\uD2B8 \uAE30\uC5B5 \uC790\uB9AC\uB97C \uCC3E\uC744 \uC218 \uC5C6\uB2E4.";
+  const docs = await readMemories(globalDir, profileId, scope).catch(() => []);
+  if (docs.length === 0) return `${SCOPE_LABEL[scope]} \uAE30\uC5B5\uC774 \uC544\uC9C1 \uC5C6\uB2E4.`;
+  const head = full ? `## ${SCOPE_LABEL[scope]} \uAE30\uC5B5 (${docs.length}\uAC74, \uC804\uBB38)` : `## ${SCOPE_LABEL[scope]} \uAE30\uC5B5 (${docs.length}\uAC74, \uC694\uC57D)
+
+\uC904 \uC55E\uC758 \uAC12\uC774 \uC774\uB984\uC774\uB2E4. \uC804\uBB38\uC740 --full\uB85C \uBCF8\uB2E4.`;
+  return `${head}
+
+${renderList(docs, full)}`;
+}
+async function readMemoryDoc(storageRoot, wsDir, name) {
+  const globalDir = getGlobalDir(storageRoot);
+  const sides = [];
+  for (const scope of MEMORY_SCOPES) {
+    const profileId = await resolveProfileIdForScope(wsDir, scope);
+    if (profileId) sides.push({ scope, profileId });
   }
-  if (found.length === 0) {
-    return `"${id}"\uC5D0 \uD574\uB2F9\uD558\uB294 \uD56D\uBAA9\uC774 \uC5C6\uB2E4. \uC2DD\uBCC4\uC790\uB294 \uAE30\uC5B5 \uBAA9\uCC28\uB098 \`memory user\`\uC758 \uC904 \uC55E\uC5D0 \uC788\uB2E4.`;
-  }
-  await appendMemoryReadLog(globalDir, found.map((f) => ({ id, scope: f.scope })));
-  return found.map((f) => renderDocFull(f.rec, f.scope)).join("\n\n");
+  const hit = await findMemory(globalDir, sides, String(name || "").trim());
+  if (!hit) return `"${name}"\uC5D0 \uD574\uB2F9\uD558\uB294 \uAE30\uC5B5\uC774 \uC5C6\uB2E4. \uC774\uB984\uC740 \uAE30\uC5B5 \uBAA9\uCC28 \uC904 \uC55E\uC5D0 \uC788\uB2E4.`;
+  await appendMemoryReadLog(globalDir, [{ id: hit.record.name, scope: hit.side.scope }]);
+  const r = hit.record;
+  const lines = [
+    `## ${r.name} (${hit.side.scope} \xB7 ${r.type}${r.pinned ? " \xB7 pinned" : ""})`,
+    r.description,
+    "",
+    r.body
+  ];
+  return lines.join("\n").trimEnd();
 }
 var import_fs5, import_path6, SCOPE_LABEL;
 var init_read = __esm({
@@ -751,6 +866,7 @@ var init_read = __esm({
     "use strict";
     import_fs5 = require("fs");
     import_path6 = require("path");
+    init_global();
     init_irStore();
     init_turnsStore();
     init_globalStore();
@@ -758,7 +874,7 @@ var init_read = __esm({
     init_gitRemote();
     init_memoryReadLog();
     init_irRender();
-    SCOPE_LABEL = { user: "\uC0AC\uC6A9\uC790 \uC9C0\uC2DD", project: "\uD504\uB85C\uC81D\uD2B8 \uC9C0\uC2DD" };
+    SCOPE_LABEL = { global: "\uC804\uC5ED", project: "\uD504\uB85C\uC81D\uD2B8" };
   }
 });
 
@@ -867,345 +983,125 @@ var init_hostRequest = __esm({
   }
 });
 
-// packages/core/src/proposalStore.ts
-function dedupKey(category, title) {
-  return `${category}::${title.trim().toLowerCase()}`;
-}
-function shortHash(s) {
-  let h = 2166136261;
-  for (let i = 0; i < s.length; i++) {
-    h ^= s.charCodeAt(i);
-    h = Math.imul(h, 16777619);
-  }
-  return (h >>> 0).toString(36).padStart(7, "0").slice(0, 7);
-}
-function proposalId(category, title) {
-  return `${category}__${slugify(title)}__${shortHash(dedupKey(category, title))}`;
-}
-function clampLen(s, cap) {
-  return typeof s === "string" && s.length > cap ? s.slice(0, cap) : s || "";
-}
-async function readProposals(globalDir, profileId, scope = "user") {
-  const dir = proposalsDir(globalDir, profileId, scope);
-  let files;
-  try {
-    files = await import_node_fs3.promises.readdir(dir);
-  } catch {
-    return [];
-  }
-  const out = [];
-  for (const f of files.filter((f2) => f2.endsWith(".json")).sort()) {
-    try {
-      const raw = await import_node_fs3.promises.readFile((0, import_node_path4.join)(dir, f), "utf8");
-      const obj = JSON.parse(raw);
-      if (obj && typeof obj.title === "string" && typeof obj.category === "string") out.push(obj);
-    } catch {
-    }
-  }
-  return out;
-}
-async function writeProposals(globalDir, profileId, inputs, opts, scope = "user") {
-  const dir = proposalsDir(globalDir, profileId, scope);
-  await import_node_fs3.promises.mkdir(dir, { recursive: true });
-  const pendingIds = /* @__PURE__ */ new Map();
-  const docKeys = /* @__PURE__ */ new Set();
-  for (const p of await readProposals(globalDir, profileId, scope)) {
-    pendingIds.set(dedupKey(p.category, p.title), p.id);
-  }
-  for (const d of opts.existingDocTitles) docKeys.add(dedupKey(d.category, d.title));
-  const written = [];
-  const skipped = [];
-  let n = 0;
-  for (const inp of inputs) {
-    if (n >= PROPOSAL_CAPS.maxPerPass) {
-      skipped.push({ input: inp, reason: "cap" });
-      continue;
-    }
-    const key = dedupKey(inp.category, inp.title);
-    if (!inp.targetSlug) {
-      if (docKeys.has(key)) {
-        skipped.push({ input: inp, reason: "doc" });
-        continue;
-      }
-      const pendingId = pendingIds.get(key);
-      if (pendingId !== void 0) {
-        skipped.push({ input: inp, reason: "pending", pendingId });
-        continue;
-      }
-    }
-    const rec = {
-      id: proposalId(inp.category, inp.title),
-      createdAt: (/* @__PURE__ */ new Date()).toISOString(),
-      category: inp.category,
-      // 어느 프로필로 갈지는 이미 정해졌지만, 무엇으로 판단해 여기 왔는지를 함께 남긴다 —
-      // 패널이 표시하고, 나중에 재분류가 필요할 때 근거가 된다.
-      ...inp.scope ? { scope: inp.scope } : {},
-      title: clampLen(inp.title, PROPOSAL_CAPS.title),
-      summary: clampLen(inp.summary, PROPOSAL_CAPS.summary),
-      body: clampLen(inp.body, PROPOSAL_CAPS.body),
-      confidence: typeof inp.confidence === "number" ? Math.max(0, Math.min(1, inp.confidence)) : 0.5,
-      ...inp.targetSlug ? { targetSlug: inp.targetSlug } : {}
-    };
-    await import_node_fs3.promises.writeFile((0, import_node_path4.join)(dir, `${rec.id}.json`), JSON.stringify(rec, null, 2) + "\n", "utf8");
-    pendingIds.set(key, rec.id);
-    written.push(rec);
-    n++;
-  }
-  return { written, skipped };
-}
-async function discardProposal(globalDir, profileId, proposalId2, scope = "user") {
-  const file = (0, import_node_path4.join)(proposalsDir(globalDir, profileId, scope), `${proposalId2}.json`);
-  try {
-    await import_node_fs3.promises.unlink(file);
-    return true;
-  } catch {
-    return false;
-  }
-}
-var import_node_fs3, import_node_path4;
-var init_proposalStore = __esm({
-  "packages/core/src/proposalStore.ts"() {
-    "use strict";
-    import_node_fs3 = require("node:fs");
-    import_node_path4 = require("node:path");
-    init_globalPaths();
-    init_globalMarkdown();
-    init_globalStore();
-    init_global();
-  }
-});
-
 // packages/core/src/agentCli/write.ts
 var write_exports = {};
 __export(write_exports, {
   WriteError: () => WriteError,
-  addMemory: () => addMemory,
   applyMemoryWrite: () => applyMemoryWrite,
-  listPendingProposals: () => listPendingProposals,
+  isSubSessionCaller: () => isSubSessionCaller,
   parseMemoryWriteRequest: () => parseMemoryWriteRequest,
   requestMemoryWrite: () => requestMemoryWrite,
-  resolveUpdateTarget: () => resolveUpdateTarget,
-  resolveWithdrawTarget: () => resolveWithdrawTarget,
-  updateMemory: () => updateMemory,
-  withdrawMemory: () => withdrawMemory
+  resolveMemorySides: () => resolveMemorySides
 });
-function assertCategory(v) {
-  if (!v || !GLOBAL_CATEGORIES.includes(v)) {
-    throw new WriteError(`--category\uB294 \uB2E4\uC74C \uC911 \uD558\uB098\uB2E4: ${GLOBAL_CATEGORIES.join(", ")}`);
-  }
-  return v;
-}
-function assertFilled(fields) {
-  for (const [name, v] of [
-    ["--title", fields.title],
-    ["--summary", fields.summary],
-    ["--body", fields.body]
-  ]) {
-    if (!v || !v.trim()) throw new WriteError(`${name}\uC774(\uAC00) \uBE44\uC5B4 \uC788\uB2E4`);
+async function isSubSessionCaller(wsDir, sessionToken) {
+  if (!sessionToken || sessionToken.includes("/") || sessionToken.includes("\\")) return false;
+  try {
+    const raw = await import_node_fs3.promises.readFile((0, import_node_path4.join)(wsDir, "workspace.json"), "utf8");
+    const sessions = JSON.parse(raw)?.sessions ?? [];
+    const mine = sessions.find((s) => s.sessionId === sessionToken);
+    return !!mine?.parentSessionId;
+  } catch {
+    return false;
   }
 }
-async function addMemory(storageRoot, profileId, scope, category, fields) {
-  const cat = assertCategory(category);
-  assertFilled(fields);
-  const globalDir = getGlobalDir(storageRoot);
-  const docs = await readProfileDocs(globalDir, profileId, scope).catch(() => []);
-  const { written, skipped } = await writeProposals(
-    globalDir,
-    profileId,
-    [{
-      category: cat,
-      scope,
-      title: fields.title.trim(),
-      summary: fields.summary.trim(),
-      body: fields.body.trim(),
-      confidence: MODEL_WRITE_CONFIDENCE
-    }],
-    { existingDocTitles: docs.map((d) => ({ category: d.category, title: d.title })) },
-    scope
-  );
-  if (skipped.length > 0) {
-    const hit = skipped[0];
-    if (hit.reason === "pending") {
-      const pid = hit.pendingId ?? "<id>";
-      return `\uB300\uAE30\uC5F4\uC5D0 \uAC19\uC740 \uC81C\uBAA9\uC758 \uC81C\uC548\uC774 \uC788\uB2E4 (${pid}). \uBC14\uAFB8\uB824\uBA74 memory withdraw ${pid} \uB4A4\uC5D0 \uB2E4\uC2DC add \uD55C\uB2E4`;
-    }
-    return "\uAC19\uC740 \uC81C\uBAA9\uC774 \uC774\uBBF8 \uC788\uB2E4. \uACE0\uCE58\uB824\uBA74 memory update <\uC2DD\uBCC4\uC790>\uB97C \uC4F4\uB2E4.";
+async function resolveMemorySides(wsDir) {
+  const sides = [];
+  for (const scope of MEMORY_SCOPES) {
+    const profileId = await resolveProfileIdForScope(wsDir, scope);
+    if (profileId) sides.push({ scope, profileId });
   }
-  return `\uC81C\uC548 \uD050\uC5D0 \uB123\uC5C8\uB2E4 (${written[0].id}). \uC0AC\uC6A9\uC790\uAC00 \uC2B9\uC778\uD574\uC57C \uC9C0\uC2DD\uC774 \uB41C\uB2E4.`;
-}
-function parseDocId(id) {
-  const i = id.indexOf("/");
-  if (i <= 0 || i === id.length - 1) {
-    throw new WriteError("\uC2DD\uBCC4\uC790\uB294 <\uCE74\uD14C\uACE0\uB9AC>/<slug> \uD615\uC2DD\uC774\uB2E4. memory user\uB85C \uBAA9\uB85D\uC744 \uBCF8\uB2E4");
-  }
-  return { category: id.slice(0, i), slug: id.slice(i + 1) };
-}
-async function updateMemory(storageRoot, profileId, scope, id, fields) {
-  const { category, slug } = parseDocId(id);
-  const globalDir = getGlobalDir(storageRoot);
-  const docs = await readProfileDocs(globalDir, profileId, scope).catch(() => []);
-  const target = docs.find(
-    (d) => d.category === category && d.slug === slug
-  );
-  if (!target) throw new WriteError(`${id}\uC5D0 \uD574\uB2F9\uD558\uB294 \uD56D\uBAA9\uC774 \uC5C6\uB2E4. memory user\uB85C \uBAA9\uB85D\uC744 \uBCF8\uB2E4`);
-  const pendingProposals = await readProposals(globalDir, profileId, scope).catch(() => []);
-  const pending = pendingProposals.find(
-    (p) => p.category === target.category && p.targetSlug === target.slug
-  );
-  if (pending) {
-    throw new WriteError(
-      [
-        `\uB300\uAE30 \uC911\uC778 \uC81C\uC548\uC774 \uC788\uB2E4: ${pending.id}`,
-        "",
-        `\uC81C\uBAA9: ${pending.title}`,
-        `\uC694\uC57D: ${pending.summary}`,
-        "",
-        pending.body,
-        "",
-        `\uC774 \uBCF8\uBB38\uC5D0 \uC0C8 \uB0B4\uC6A9\uC744 \uD569\uCE5C \uB4A4 memory withdraw ${pending.id}\uB85C \uC9C0\uC6B0\uACE0 \uB2E4\uC2DC \uC62C\uB9B0\uB2E4.`
-      ].join("\n")
-    );
-  }
-  const { written } = await writeProposals(
-    globalDir,
-    profileId,
-    [{
-      category: target.category,
-      scope,
-      title: (fields.title ?? target.title).trim(),
-      summary: (fields.summary ?? target.summary).trim(),
-      body: (fields.body ?? target.body).trim(),
-      confidence: MODEL_WRITE_CONFIDENCE,
-      targetSlug: target.slug
-    }],
-    { existingDocTitles: [] },
-    scope
-  );
-  return `\uACE0\uCE68 \uC81C\uC548\uC744 \uD050\uC5D0 \uB123\uC5C8\uB2E4 (${written[0].id} \u2192 ${id}). \uC0AC\uC6A9\uC790\uAC00 \uC2B9\uC778\uD574\uC57C \uBC18\uC601\uB41C\uB2E4.`;
-}
-function assertProposalId(id) {
-  if (!id || !id.trim()) throw new WriteError("\uB0B4\uB9B4 \uC81C\uC548\uC758 \uC2DD\uBCC4\uC790\uAC00 \uC5C6\uB2E4");
-  if (id.includes("/") || id.includes("\\") || id === "." || id === "..") {
-    throw new WriteError("\uC81C\uC548 \uC2DD\uBCC4\uC790 \uD615\uC2DD\uC774 \uC544\uB2C8\uB2E4. memory pending\uC73C\uB85C \uD655\uC778\uD55C\uB2E4");
-  }
-}
-async function resolveScopedTarget(wsDir, scope, existsInScope, notFoundMsg) {
-  const scopes = scope ? [scope] : ["user", "project"];
-  const found = [];
-  for (const s of scopes) {
-    const profileId = await resolveProfileIdForScope(wsDir, s);
-    if (!profileId) {
-      if (scope) throw new WriteError("\uC774 \uC6CC\uD06C\uC2A4\uD398\uC774\uC2A4\uC758 \uD504\uB85C\uC81D\uD2B8 \uC9C0\uC2DD \uC790\uB9AC\uB97C \uCC3E\uC744 \uC218 \uC5C6\uB2E4");
-      continue;
-    }
-    if (await existsInScope(s, profileId)) {
-      found.push({ scope: s, profileId });
-    }
-  }
-  if (found.length === 0) throw new WriteError(notFoundMsg);
-  if (found.length > 1) throw new WriteError("\uC591\uCABD\uC5D0 \uAC19\uC740 \uC2DD\uBCC4\uC790\uAC00 \uC788\uB2E4. --scope\uB85C \uACE0\uB978\uB2E4");
-  return found[0];
-}
-async function resolveUpdateTarget(storageRoot, wsDir, id, scope) {
-  const { category, slug } = parseDocId(id);
-  const globalDir = getGlobalDir(storageRoot);
-  return resolveScopedTarget(
-    wsDir,
-    scope,
-    async (s, profileId) => {
-      const docs = await readProfileDocs(globalDir, profileId, s).catch(() => []);
-      return docs.some((d) => d.category === category && d.slug === slug);
-    },
-    `${id}\uC5D0 \uD574\uB2F9\uD558\uB294 \uD56D\uBAA9\uC774 \uC5C6\uB2E4. memory user\uB85C \uBAA9\uB85D\uC744 \uBCF8\uB2E4`
-  );
-}
-async function listPendingProposals(storageRoot, wsDir, scope) {
-  const globalDir = getGlobalDir(storageRoot);
-  const scopes = scope ? [scope] : ["user", "project"];
-  const lines = [];
-  for (const s of scopes) {
-    const profileId = await resolveProfileIdForScope(wsDir, s);
-    if (!profileId) continue;
-    const proposals = await readProposals(globalDir, profileId, s).catch(() => []);
-    if (proposals.length === 0) continue;
-    lines.push(`### ${SCOPE_LABEL2[s]}`);
-    for (const p of proposals) {
-      const kind = p.targetSlug ? `\uACE0\uCE68 ${p.category}/${p.targetSlug}` : "\uC0C8 \uD56D\uBAA9";
-      lines.push(`${p.id}  ${kind}  ${p.title}`);
-    }
-    lines.push("");
-  }
-  if (lines.length === 0) return "\uB300\uAE30 \uC911\uC778 \uC81C\uC548\uC774 \uC5C6\uB2E4";
-  return lines.join("\n").trimEnd();
-}
-async function resolveWithdrawTarget(storageRoot, wsDir, id, scope) {
-  assertProposalId(id);
-  const globalDir = getGlobalDir(storageRoot);
-  return resolveScopedTarget(
-    wsDir,
-    scope,
-    async (s, profileId) => {
-      const proposals = await readProposals(globalDir, profileId, s).catch(() => []);
-      return proposals.some((p) => p.id === id);
-    },
-    `${id}\uC5D0 \uD574\uB2F9\uD558\uB294 \uB300\uAE30 \uC81C\uC548\uC774 \uC5C6\uB2E4. memory pending\uC73C\uB85C \uBAA9\uB85D\uC744 \uBCF8\uB2E4`
-  );
-}
-async function withdrawMemory(storageRoot, profileId, scope, id) {
-  assertProposalId(id);
-  const removed = await discardProposal(getGlobalDir(storageRoot), profileId, id, scope);
-  if (!removed) {
-    throw new WriteError(`${id}\uC5D0 \uD574\uB2F9\uD558\uB294 \uB300\uAE30 \uC81C\uC548\uC774 \uC5C6\uB2E4. memory pending\uC73C\uB85C \uBAA9\uB85D\uC744 \uBCF8\uB2E4`);
-  }
-  return `\uB300\uAE30 \uC81C\uC548\uC744 \uB0B4\uB838\uB2E4 (${id}).`;
+  return sides;
 }
 function optionalString(v, label) {
   if (v === void 0 || v === null) return void 0;
   if (typeof v !== "string") throw new WriteError(`${label}\uC740(\uB294) \uBB38\uC790\uC5F4\uC774\uB2E4`);
   return v;
 }
+function parseSides(v) {
+  if (!Array.isArray(v) || v.length === 0) throw new WriteError("\uAE30\uC5B5 \uC790\uB9AC\uAC00 \uC5C6\uB2E4");
+  return v.map((s) => {
+    const rec = s ?? {};
+    if (!MEMORY_SCOPES.includes(rec.scope)) throw new WriteError("\uAE30\uC5B5 \uC790\uB9AC\uC758 \uBAA8\uC591\uC774 \uC544\uB2C8\uB2E4");
+    if (typeof rec.profileId !== "string" || !rec.profileId) throw new WriteError("\uAE30\uC5B5 \uC790\uB9AC\uC758 \uBAA8\uC591\uC774 \uC544\uB2C8\uB2E4");
+    return { scope: rec.scope, profileId: rec.profileId };
+  });
+}
+function guard(fn) {
+  try {
+    return fn();
+  } catch (e) {
+    if (e instanceof MemoryInputError) throw new WriteError(e.message);
+    throw e;
+  }
+}
 function parseMemoryWriteRequest(payload) {
   if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
     throw new WriteError("\uC4F0\uAE30 \uC694\uCCAD\uC758 \uBAA8\uC591\uC774 \uC544\uB2C8\uB2E4");
   }
   const p = payload;
-  if (p.op !== "add" && p.op !== "update" && p.op !== "withdraw") {
-    throw new WriteError(`\uC54C \uC218 \uC5C6\uB294 \uC4F0\uAE30 \uC885\uB958\uB2E4`);
-  }
-  if (p.scope !== "user" && p.scope !== "project") throw new WriteError("--scope\uB294 user \uB610\uB294 project\uB2E4");
-  if (typeof p.profileId !== "string" || !p.profileId) throw new WriteError("\uD504\uB85C\uD544 \uC790\uB9AC\uAC00 \uC5C6\uB2E4");
-  const id = optionalString(p.id, "id");
-  if (p.op === "update") {
-    if (!id) throw new WriteError("\uACE0\uCE60 \uD56D\uBAA9\uC758 \uC2DD\uBCC4\uC790\uAC00 \uC5C6\uB2E4");
-    parseDocId(id);
-  }
-  if (p.op === "withdraw") {
-    assertProposalId(id ?? "");
-  }
-  const rawFields = p.fields ?? {};
-  if (typeof rawFields !== "object" || Array.isArray(rawFields)) throw new WriteError("\uD544\uB4DC\uC758 \uBAA8\uC591\uC774 \uC544\uB2C8\uB2E4");
+  if (p.op !== "add" && p.op !== "update" && p.op !== "delete") throw new WriteError("\uC54C \uC218 \uC5C6\uB294 \uC4F0\uAE30 \uC885\uB958\uB2E4");
+  const sides = parseSides(p.sides);
+  const raw = p.fields ?? {};
+  if (typeof raw !== "object" || Array.isArray(raw)) throw new WriteError("\uD544\uB4DC\uC758 \uBAA8\uC591\uC774 \uC544\uB2C8\uB2E4");
   const fields = {
-    title: optionalString(rawFields.title, "--title"),
-    summary: optionalString(rawFields.summary, "--summary"),
-    body: optionalString(rawFields.body, "--body")
+    name: optionalString(raw.name, "--name"),
+    description: optionalString(raw.description, "--description"),
+    type: optionalString(raw.type, "--type"),
+    body: optionalString(raw.body, "--body")
   };
-  let category = optionalString(p.category, "--category");
   if (p.op === "add") {
-    category = assertCategory(category);
-    assertFilled(fields);
+    if (!MEMORY_SCOPES.includes(p.scope)) throw new WriteError("--scope\uB294 global \uB610\uB294 project\uB2E4");
+    const scope = p.scope;
+    if (!sides.some((s) => s.scope === scope)) {
+      throw new WriteError("\uC774 \uC6CC\uD06C\uC2A4\uD398\uC774\uC2A4\uC758 \uD504\uB85C\uC81D\uD2B8 \uAE30\uC5B5 \uC790\uB9AC\uB97C \uCC3E\uC744 \uC218 \uC5C6\uB2E4");
+    }
+    guard(() => validateMemoryInput(fields));
+    return { op: "add", sides, scope, fields };
   }
-  return { op: p.op, scope: p.scope, profileId: p.profileId, category, id, fields };
+  const target = optionalString(p.target, "\uB300\uC0C1 \uC774\uB984");
+  if (!target || !target.trim()) throw new WriteError(`memory ${p.op}\uC5D0\uB294 \uAE30\uC5B5 \uC774\uB984\uC774 \uC628\uB2E4`);
+  if (p.op === "update") {
+    guard(() => {
+      if (fields.name !== void 0) validateMemoryName(fields.name);
+      if (fields.description !== void 0) validateMemoryDescription(fields.description);
+      if (fields.type !== void 0) validateMemoryType(fields.type);
+      if (fields.body !== void 0) validateMemoryBody(fields.body);
+    });
+    if (Object.values(fields).every((v) => v === void 0)) {
+      throw new WriteError("memory update\uC5D0 \uBC14\uAFC0 \uCE78\uC774 \uC5C6\uB2E4 (--name, --description, --type, --body)");
+    }
+  }
+  return { op: p.op, sides, target: target.trim(), fields };
 }
-function applyMemoryWrite(storageRoot, req) {
-  if (req.op === "add") {
-    return addMemory(storageRoot, req.profileId, req.scope, req.category, req.fields);
+async function applyMemoryWrite(storageRoot, req) {
+  const globalDir = getGlobalDir(storageRoot);
+  try {
+    if (req.op === "add") {
+      const input = validateMemoryInput(req.fields);
+      const side = req.sides.find((s) => s.scope === req.scope);
+      await addMemoryFile(globalDir, side, input, req.sides);
+      return `\uAE30\uC5B5\uC744 \uC37C\uB2E4 (${input.name}, ${SCOPE_LABEL2[side.scope]}).`;
+    }
+    if (req.op === "delete") {
+      const side = await deleteMemoryFile(globalDir, req.sides, req.target);
+      return `\uAE30\uC5B5\uC744 \uC9C0\uC6E0\uB2E4 (${req.target}, ${SCOPE_LABEL2[side.scope]}).`;
+    }
+    const patch = {
+      ...req.fields.name !== void 0 ? { name: req.fields.name } : {},
+      ...req.fields.description !== void 0 ? { description: req.fields.description } : {},
+      ...req.fields.type !== void 0 ? { type: validateMemoryType(req.fields.type) } : {},
+      ...req.fields.body !== void 0 ? { body: req.fields.body } : {}
+    };
+    const out = await updateMemoryFile(globalDir, req.sides, req.target, patch);
+    const renamed = out.name !== req.target ? ` \u2192 ${out.name}` : "";
+    return `\uAE30\uC5B5\uC744 \uACE0\uCCE4\uB2E4 (${req.target}${renamed}, ${SCOPE_LABEL2[out.side.scope]}).`;
+  } catch (e) {
+    if (e instanceof MemoryInputError) throw new WriteError(e.message);
+    throw e;
   }
-  if (req.op === "withdraw") {
-    return withdrawMemory(storageRoot, req.profileId, req.scope, req.id);
-  }
-  return updateMemory(storageRoot, req.profileId, req.scope, req.id, req.fields);
 }
-async function requestMemoryWrite(sessionDir2, raw) {
+async function requestMemoryWrite(wsDir, sessionToken, sessionDir2, raw) {
+  if (await isSubSessionCaller(wsDir, sessionToken)) throw new WriteError(SUB_REFUSAL);
   const req = parseMemoryWriteRequest(raw);
   if (!sessionDir2) {
     throw new WriteError("\uC774 \uC138\uC158\uC758 \uC790\uB9AC\uB97C \uC54C \uC218 \uC5C6\uC5B4 \uC4F0\uAE30\uB97C \uB118\uAE30\uC9C0 \uBABB\uD588\uB2E4. \uC571 \uC548\uC5D0\uC11C \uBD80\uB978\uB2E4.");
@@ -1219,20 +1115,22 @@ async function requestMemoryWrite(sessionDir2, raw) {
   if (!result.ok) throw new WriteError(result.output);
   return result.output;
 }
-var WriteError, MODEL_WRITE_CONFIDENCE, SCOPE_LABEL2;
+var import_node_fs3, import_node_path4, WriteError, SUB_REFUSAL, SCOPE_LABEL2;
 var init_write = __esm({
   "packages/core/src/agentCli/write.ts"() {
     "use strict";
+    import_node_fs3 = require("node:fs");
+    import_node_path4 = require("node:path");
     init_global();
     init_hostRequest();
     init_globalPaths();
     init_globalStore();
-    init_proposalStore();
+    init_globalValidate();
     init_read();
     WriteError = class extends Error {
     };
-    MODEL_WRITE_CONFIDENCE = 1;
-    SCOPE_LABEL2 = { user: "\uC0AC\uC6A9\uC790 \uC9C0\uC2DD", project: "\uD504\uB85C\uC81D\uD2B8 \uC9C0\uC2DD" };
+    SUB_REFUSAL = "\uC11C\uBE0C \uC138\uC158\uC740 \uAE30\uC5B5\uC744 \uC4F0\uC9C0 \uC54A\uB294\uB2E4. \uBCF4\uACE0 \uB05D 'To remember'\uC5D0 \uC801\uB294\uB2E4";
+    SCOPE_LABEL2 = { global: "\uC804\uC5ED", project: "\uD504\uB85C\uC81D\uD2B8" };
   }
 });
 
@@ -6950,14 +6848,11 @@ var {
   readContext: readContext2,
   readTurns: readTurns2,
   readMemory: readMemory2,
-  readMemoryDoc: readMemoryDoc2,
-  resolveProfileIdForScope: resolveProfileIdForScope2
+  readMemoryDoc: readMemoryDoc2
 } = (init_read(), __toCommonJS(read_exports));
 var {
   requestMemoryWrite: requestMemoryWrite2,
-  resolveUpdateTarget: resolveUpdateTarget2,
-  listPendingProposals: listPendingProposals2,
-  resolveWithdrawTarget: resolveWithdrawTarget2,
+  resolveMemorySides: resolveMemorySides2,
   WriteError: WriteError2
 } = (init_write(), __toCommonJS(write_exports));
 var { readStatus: readStatus2 } = (init_status(), __toCommonJS(status_exports));
@@ -6982,13 +6877,12 @@ var DEFAULT_TURNS = 3;
 var COMMANDS = [
   ["context", "\uD604\uC7AC \uD504\uB85C\uC81D\uD2B8\uC758 \uC555\uCD95\uB41C \uC791\uC5C5 \uC0C1\uD0DC"],
   ["turns [--last N]", "\uCD5C\uADFC \uB300\uD654 \uC6D0\uBB38 (\uAE30\uBCF8 " + DEFAULT_TURNS + "\uD134)"],
-  ["memory user [--full]", "\uC0AC\uC6A9\uC790 \uC9C0\uC2DD. \uAE30\uBCF8\uC740 \uC694\uC57D, --full\uC774 \uC804\uBB38"],
-  ["memory project [--full]", "\uC774 \uC800\uC7A5\uC18C\uC758 \uD504\uB85C\uC81D\uD2B8 \uC9C0\uC2DD"],
-  ["memory read <\uC2DD\uBCC4\uC790>", "\uD55C \uAC74\uC758 \uC804\uBB38. \uC2DD\uBCC4\uC790\uB294 <\uCE74\uD14C\uACE0\uB9AC>/<\uC2AC\uB7EC\uADF8> (--scope\uB85C \uD55C\uCABD\uB9CC)"],
-  ["memory add", "\uC0C8 \uC0AC\uC2E4\uC744 \uC81C\uC548 \uD050\uC5D0 \uB123\uB294\uB2E4 (--scope \uD544\uC218 --category --title --summary --body)"],
-  ["memory update <\uC2DD\uBCC4\uC790>", "\uC774\uBBF8 \uC788\uB294 \uD56D\uBAA9\uC744 \uACE0\uCE58\uB294 \uC81C\uC548 (\uAC19\uC740 \uC778\uC790, \uC548 \uC900 \uAC83\uC740 \uADF8\uB300\uB85C)"],
-  ["memory pending", "\uC2B9\uC778\uC744 \uAE30\uB2E4\uB9AC\uB294 \uC81C\uC548 \uBAA9\uB85D (--scope\uB85C \uD55C\uCABD\uB9CC)"],
-  ["memory withdraw <\uC81C\uC548 \uC2DD\uBCC4\uC790>", "\uB300\uAE30 \uC911\uC778 \uC81C\uC548\uC744 \uAC70\uB454\uB2E4"],
+  ["memory global [--full]", "\uC804\uC5ED \uAE30\uC5B5. \uAE30\uBCF8\uC740 \uC694\uC57D, --full\uC774 \uC804\uBB38"],
+  ["memory project [--full]", "\uC774 \uC800\uC7A5\uC18C\uC758 \uD504\uB85C\uC81D\uD2B8 \uAE30\uC5B5"],
+  ["memory read <\uC774\uB984>", "\uD55C \uAC74\uC758 \uC804\uBB38"],
+  ["memory add", "\uC0C8 \uAE30\uC5B5\uC744 \uC4F4\uB2E4 (--scope global|project --type --name --description --body)"],
+  ["memory update <\uC774\uB984>", "\uAE30\uC5B5\uC744 \uACE0\uCE5C\uB2E4 (--type --name --description --body \uC911 \uBC14\uAFC0 \uAC83\uB9CC)"],
+  ["memory delete <\uC774\uB984>", "\uAE30\uC5B5\uC744 \uC9C0\uC6B4\uB2E4"],
   ["status", "\uC5B4\uB514\uC5D0 \uBB34\uC5C7\uC774 \uAE54\uB824 \uC788\uB294\uC9C0\uC640 \uBC30\uC120 \uC790\uAC00 \uC9C4\uB2E8"],
   ["agent models [--harness]", "\uD558\uB2C8\uC2A4\uBCC4\uB85C \uACE0\uB97C \uC218 \uC788\uB294 \uBAA8\uB378\uACFC effort"],
   ["agent models set <\uBAA8\uB378 id>", "\uBAA8\uB378\uD45C\uC5D0 \uC810\uC218\xB7\uBE44\uACE0\uB97C \uC801\uB294\uB2E4 (--coding --reasoning --agent --price \uC785\uB825/\uCD9C\uB825 --note --tier)"],
@@ -7078,22 +6972,15 @@ function harnessPairOption(flag, raw, harnesses) {
 }
 function scopeOption(args) {
   const v = strOption(args, "--scope");
-  if (v === void 0) {
-    fail("--scope\uAC00 \uC5C6\uB2E4. \uC0AC\uC6A9\uC790\uAC00 \uBAA8\uB4E0 \uD504\uB85C\uC81D\uD2B8\uC5D0 \uC801\uC6A9\uB41C\uB2E4\uACE0 \uC9C1\uC811 \uB9D0\uD55C \uAC83\uB9CC user, \uB098\uBA38\uC9C0\uB294 project\uB2E4");
-  }
-  if (v !== "user" && v !== "project") fail("--scope\uB294 user \uB610\uB294 project\uB2E4");
-  return v;
-}
-function optionalScopeOption(args) {
-  const v = strOption(args, "--scope");
-  if (v === void 0) return void 0;
-  if (v !== "user" && v !== "project") fail("--scope\uB294 user \uB610\uB294 project\uB2E4");
+  if (v === void 0) fail("--scope\uAC00 \uC5C6\uB2E4. global(\uBAA8\uB4E0 \uD504\uB85C\uC81D\uD2B8) \uB610\uB294 project(\uC774 \uC800\uC7A5\uC18C)\uB2E4");
+  if (v !== "global" && v !== "project") fail("--scope\uB294 global \uB610\uB294 project\uB2E4");
   return v;
 }
 function writeFields(args) {
   return {
-    title: strOption(args, "--title"),
-    summary: strOption(args, "--summary"),
+    name: strOption(args, "--name"),
+    description: strOption(args, "--description"),
+    type: strOption(args, "--type"),
     body: strOption(args, "--body")
   };
 }
@@ -7117,51 +7004,23 @@ async function dispatch(cmd, args, wsDir, storageRoot) {
       return readTurns2(wsDir, intOption(args, "--last", DEFAULT_TURNS));
     case "memory": {
       const sub = args[0];
-      if (sub === "user" || sub === "project") {
+      if (sub === "global" || sub === "project") {
         return readMemory2(storageRoot, wsDir, sub, args.includes("--full"));
       }
       if (sub === "read") {
-        const id = args[1];
-        if (!id || id.startsWith("--")) fail("memory read\uC5D0\uB294 \uC2DD\uBCC4\uC790\uAC00 \uC628\uB2E4 (<\uCE74\uD14C\uACE0\uB9AC>/<\uC2AC\uB7EC\uADF8>)");
-        return readMemoryDoc2(storageRoot, wsDir, id, optionalScopeOption(args));
+        const name = args[1];
+        if (!name || name.startsWith("--")) fail("memory read\uC5D0\uB294 \uAE30\uC5B5 \uC774\uB984\uC774 \uC628\uB2E4");
+        return readMemoryDoc2(storageRoot, wsDir, name);
       }
-      if (sub === "pending") {
-        return listPendingProposals2(storageRoot, wsDir, optionalScopeOption(args));
-      }
-      if (sub === "withdraw") {
-        const id = args[1];
-        if (!id || id.startsWith("--")) fail("memory withdraw\uC5D0\uB294 \uC81C\uC548 \uC2DD\uBCC4\uC790\uAC00 \uC628\uB2E4");
-        const target = await resolveWithdrawTarget2(storageRoot, wsDir, id, optionalScopeOption(args));
-        return requestMemoryWrite2(sessionDir(wsDir), {
-          op: "withdraw",
-          scope: target.scope,
-          profileId: target.profileId,
-          id
-        });
-      }
-      if (sub === "add") {
-        const scope = scopeOption(args);
-        const profileId = await resolveProfileIdForScope2(wsDir, scope);
-        if (!profileId) fail("\uC774 \uC6CC\uD06C\uC2A4\uD398\uC774\uC2A4\uC758 \uD504\uB85C\uC81D\uD2B8 \uC9C0\uC2DD \uC790\uB9AC\uB97C \uCC3E\uC744 \uC218 \uC5C6\uB2E4");
-        return requestMemoryWrite2(sessionDir(wsDir), {
-          op: "add",
-          scope,
-          profileId,
-          category: strOption(args, "--category"),
-          fields: writeFields(args)
-        });
-      }
-      if (sub === "update") {
-        const id = args[1];
-        if (!id || id.startsWith("--")) fail("memory update\uC5D0\uB294 \uC2DD\uBCC4\uC790\uAC00 \uC628\uB2E4");
-        const target = await resolveUpdateTarget2(storageRoot, wsDir, id, optionalScopeOption(args));
-        return requestMemoryWrite2(sessionDir(wsDir), {
-          op: "update",
-          scope: target.scope,
-          profileId: target.profileId,
-          category: strOption(args, "--category"),
-          id,
-          fields: writeFields(args)
+      if (sub === "add" || sub === "update" || sub === "delete") {
+        const target = sub === "add" ? void 0 : args[1];
+        if (sub !== "add" && (!target || target.startsWith("--"))) fail("memory " + sub + "\uC5D0\uB294 \uAE30\uC5B5 \uC774\uB984\uC774 \uC628\uB2E4");
+        const token = process.env.AGENTBRIDGE_WS_SESSION || "";
+        return requestMemoryWrite2(wsDir, token, sessionDir(wsDir), {
+          op: sub,
+          sides: await resolveMemorySides2(wsDir),
+          ...sub === "add" ? { scope: scopeOption(args) } : { target },
+          fields: sub === "delete" ? {} : writeFields(args)
         });
       }
       return usageAndExit();

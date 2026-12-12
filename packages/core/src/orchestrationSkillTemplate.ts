@@ -32,8 +32,8 @@ Open the \`agentbridge-cli\` skill before this one. Command usage lives there:
 the run command and every command's arguments. Commands here are written as
 the part after the run command, the way that skill writes them.
 
-If the session-start notice says you are a subagent, do not use this skill — a
-subagent does not start subagents.
+If your AgentBridge instructions say you are a subagent, do not use this
+skill — a subagent does not start subagents.
 
 This skill is the judgment and the procedure for running other agent sessions
 as subagents. You are the main session — the one that started the subs — and
@@ -145,8 +145,8 @@ Then:
 
 - The indices have no bands, so go by the order. When two models are nearly
   level, price decides; when price is level too, go by the cases in the sub
-  evaluation memory (find \`Sub evaluation\` in the user memory index, then
-  \`memory read\` the entry). A case about a model \`agent models\` no longer lists is not
+  evaluation memory (\`memory read sub-evaluation\`; it is in the global memory
+  index). A case about a model \`agent models\` no longer lists is not
   evidence. When a recorded case decided the choice, tell the user in one
   line which one.
 - Each role has a default tier from the model table's tier column (\`frontier\`,
@@ -366,11 +366,21 @@ and markers:
    existing helpers match the code around them.
 8. In a risk area, give the review sub the viewpoint of an attacker and of
    someone causing an outage.
-9. Verdict: every finding gets its file:line grounds and a severity:
-   critical — not moving on to the next batch or the final review until fixed;
-   important — this work cannot be trusted; minor — ledger only. A defect the
-   plan itself asked for is still important. Set the severity again yourself,
-   by the real effect on users.
+9. Verdict: every finding gets its file:line grounds and a severity. A
+   defect the plan itself asked for is still important. Set the severity
+   again yourself, by the real effect on users.
+   - critical — not moving on to the next batch or the final review until
+     fixed.
+   - important — this work cannot be trusted; fixed in this batch's fix
+     rounds.
+   - minor — you rule whether to fix it; a finding that is not needed is not
+     fixed. A minor you rule to fix goes into this batch's fix bundle when the
+     batch has a critical or important finding, and otherwise into the final
+     review's fix bundle. Minor findings alone never open a fix round.
+   A minor you rule not to fix goes in the ledger as 'awaiting permission',
+   with the finding, its file:line grounds and why you are not fixing it; then
+   carry on without stopping. A verdict that rejects a reviewer's critical or
+   important finding as wrong is asked of the user on the spot.
 10. Fixes: bundle the findings and send them to the original implementation
     sub with \`agent send\` — its context is still there. An isolated sub takes
     the merged result and fixes on top of it, then commits. Only when that sub
@@ -381,7 +391,11 @@ and markers:
     go by 'Escalating to the user' — you rule on them, or ask.
 11. Final whole review: hand the reviewers — one per harness the user uses
     ('Reviewers') — the ledger's deferred findings and verdicts along with the
-    work. Bundle what they find into one sub; re-review happens once.
+    work. Once you have ruled on what they find, and before sending the fix
+    bundle, ask the user about every finding marked 'awaiting permission', all
+    at once. Bundle what the reviewers found, the minor findings you ruled to
+    fix, and whatever the user told you to fix into one sub; re-review happens
+    once.
     Heavy tests (the whole suite, model or machine tests) run once, after all
     fixes are in. A fix after that reruns only the tests that failed.
 12. Closing: close each sub as soon as its part is over, with
@@ -401,8 +415,9 @@ and markers:
     own memory, and never hand off finished work again. The folder holds
     ledgers only — keep anything else (review transcripts and the like) out of
     it. Delete the
-    ledger only once the final whole review and its fixes are done and the
-    orchestration is over, after reporting the list of verdicts to the user.
+    ledger only once the final whole review and its fixes are done, no finding
+    is left 'awaiting permission', and the orchestration is over, after
+    reporting the list of verdicts to the user.
 
 ## Escalating to the user
 
@@ -428,7 +443,7 @@ and markers:
 
 After reviewing a sub, ask whether its result says something about the model
 and effort it ran on — not about your prompt, the environment, or the harness
-(a turn that ended early, a report that did not land). Propose a record only
+(a turn that ended early, a report that did not land). Record a case only
 when one of these holds:
 
 - you ran the same work on another model or effort and can compare them
@@ -438,26 +453,17 @@ when one of these holds:
 One result on its own is not an evaluation. Judge from the diff and the test
 results, not from the sub's report.
 
-Every evaluation goes into one entry: \`--scope user --category workflows\`,
-titled \`Sub evaluation\`. Its body has one section per harness and model, and
+Every evaluation goes into one memory: \`--scope global --type feedback
+--name sub-evaluation\`. Its body has one section per harness and model, and
 each section is a one-paragraph conclusion followed by its cases. A case
 carries the date, the effort, the kind of work (implement, review, research,
-...), and what the diff and tests showed. The summary is the conclusion so
-far: which work each model and effort suit, and which they do not.
+...), and what the diff and tests showed. The description is the conclusion so
+far, in one line: which work each model and effort suit, and which they do not.
 
-- The first time, \`memory add\`. Run \`memory pending\` before it: if the
-  entry's first proposal is still waiting for approval, do not add a second
-  one — tell the user in one line that the case goes in once that one is
-  approved.
-- After that, \`memory read\` the entry, then \`memory update\` it with the
+- The first time, \`memory add\`.
+- After that, \`memory read sub-evaluation\`, then \`memory update\` it with the
   whole body — \`--body\` replaces everything, so pass what you read with the
   new case added.
-- \`memory read\` returns only the approved body, so your update can meet a
-  proposal for this entry that is still waiting. \`memory update\` refuses
-  then, and the refusal carries that proposal's id and its body. Merge your
-  case into that body, \`memory withdraw <proposal-id>\`, and send the merged
-  body. Two proposals written from the same approved body would let the later
-  one erase the earlier one's case.
 - Keep the body within 20,000 characters: keep each model's recent cases and
   fold the older ones into that section's conclusion.
 - Remove the section of a model \`agent models\` no longer lists — but only

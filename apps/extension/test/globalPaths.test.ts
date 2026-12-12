@@ -3,7 +3,7 @@ import { homedir } from 'os';
 import { join } from 'path';
 import {
   getGlobalDir, profilesRoot, profileDir, profileDocsDir,
-  profileMetaPath, proposalsDir, DEFAULT_PROFILE_ID,
+  profileMetaPath, DEFAULT_PROFILE_ID,
 } from '@agentbridge/core';
 
 describe('globalPaths', () => {
@@ -20,6 +20,5 @@ describe('globalPaths', () => {
     assert.equal(profileDir(g, 'default'), '/tmp/x/global/profiles/default');
     assert.equal(profileDocsDir(g, 'default'), '/tmp/x/global/profiles/default/docs');
     assert.equal(profileMetaPath(g, 'default'), '/tmp/x/global/profiles/default/profile.json');
-    assert.equal(proposalsDir(g, 'default'), '/tmp/x/global/profiles/default/proposals');
   });
 });

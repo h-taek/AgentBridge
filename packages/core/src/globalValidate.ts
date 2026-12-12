@@ -1,75 +1,56 @@
-// gc-tree update.ts validateContextUpdateInput 이식.
-// 변경: category 필수(7중 하나), slug = 카테고리 내 leaf(슬래시 금지), 길이캡 신규.
-import { GLOBAL_CATEGORIES, DOC_CAPS, type GlobalUpdateInput } from './shared/global';
+// 기억 쓰기 입력 검사 (0.11.0 spec/02 §1.2).
+import { MEMORY_CAPS, MEMORY_TYPES, type MemoryInput, type MemoryType } from './shared/global';
 
-const CATS = new Set<string>(GLOBAL_CATEGORIES);
-const ROOT_KEYS = new Set(['docs']);
-const DOC_KEYS = new Set(['category', 'slug', 'title', 'summary', 'body', 'tags']);
-const LEGACY_HINTS: Record<string, string> = {
-  content: 'use `body`',
-  // 검색 키워드 칸은 0.11.0에서 없앴다 — 기억은 목차(제목·요약)로 고른다.
-  indexEntries: 'search keywords are no longer stored; drop `indexEntries`',
-  path: 'use `category` + `slug`',
-  id: 'use `category` + `slug`',
-};
+export class MemoryInputError extends Error {}
 
-function isRecord(v: unknown): v is Record<string, unknown> {
-  return typeof v === 'object' && v !== null && !Array.isArray(v);
-}
-function unknownKeys(rec: Record<string, unknown>, allowed: Set<string>): string[] {
-  return Object.keys(rec).filter((k) => !allowed.has(k));
-}
-function reqStr(rec: Record<string, unknown>, key: string, subject: string, cap: number): string {
-  const v = rec[key];
-  if (typeof v !== 'string' || v.trim() === '') {
-    throw new Error(`Invalid global update: ${subject}.${key} must be a non-empty string.`);
+// 이름은 식별자이자 파일 이름이다. 소문자·한글 등 글자와 숫자를 하이픈으로 잇는다.
+const NAME_RE = /^[\p{Ll}\p{Lo}\p{N}]+(?:-[\p{Ll}\p{Lo}\p{N}]+)*$/u;
+
+export function validateMemoryName(name: string): string {
+  const v = String(name ?? '').trim();
+  if (!v) throw new MemoryInputError('--name이 비어 있다');
+  if (v.length > MEMORY_CAPS.name) throw new MemoryInputError(`--name은 ${MEMORY_CAPS.name}자 이하다`);
+  if (!NAME_RE.test(v)) {
+    throw new MemoryInputError('--name은 소문자·한글·숫자를 하이픈으로 이은 것이다 (예: release-flow)');
   }
-  if (v.length > cap) throw new Error(`Invalid global update: ${subject}.${key} exceeds ${cap} chars.`);
-  return v.trim();
+  return v;
 }
 
-function validateSlug(slug: string, subject: string): void {
-  if (slug.endsWith('.md')) throw new Error(`Invalid global update: ${subject}.slug must omit ".md".`);
-  if (slug.startsWith('/') || slug.includes('\\') || slug.includes('/') || slug.split('/').includes('..') || slug.includes('..')) {
-    throw new Error(`Invalid global update: ${subject}.slug must be a single leaf without "/", "\\", "..", or absolute path.`);
+export function validateMemoryType(type: string | undefined): MemoryType {
+  if (!type || !(MEMORY_TYPES as readonly string[]).includes(type)) {
+    throw new MemoryInputError(`--type은 다음 중 하나다: ${MEMORY_TYPES.join(', ')}`);
   }
-}
-function validateBody(body: string, subject: string): void {
-  if (/^\s*#\s+/.test(body)) throw new Error(`Invalid global update: ${subject}.body must not include the top-level markdown title; use the title field.`);
-  if (/^## Summary\b/m.test(body)) throw new Error(`Invalid global update: ${subject}.body must not include ## Summary; use the summary field.`);
+  return type as MemoryType;
 }
 
-export function validateGlobalUpdateInput(input: unknown): asserts input is GlobalUpdateInput {
-  if (!isRecord(input)) throw new Error('Invalid global update: root must be an object with docs[].');
-  const extra = unknownKeys(input, ROOT_KEYS);
-  if (extra.length) throw new Error(`Invalid global update: unsupported root field(s): ${extra.join(', ')}.`);
-  if (!Array.isArray(input.docs) || input.docs.length === 0) {
-    throw new Error('Invalid global update: docs must be a non-empty array.');
+export function validateMemoryDescription(description: string): string {
+  const v = String(description ?? '').trim();
+  if (!v) throw new MemoryInputError('--description이 비어 있다');
+  if (/[\r\n]/.test(v)) throw new MemoryInputError('--description은 한 줄이다');
+  if (v.length > MEMORY_CAPS.description) {
+    throw new MemoryInputError(`--description은 ${MEMORY_CAPS.description}자 이하다`);
   }
-  input.docs.forEach((doc, i) => {
-    const subject = `docs[${i}]`;
-    if (!isRecord(doc)) throw new Error(`Invalid global update: ${subject} must be an object.`);
-    const extraKeys = unknownKeys(doc, DOC_KEYS);
-    if (extraKeys.length) {
-      const hints = extraKeys.map((k) => LEGACY_HINTS[k]).filter(Boolean);
-      const suffix = hints.length ? ` ${[...new Set(hints)].join('; ')}.` : '';
-      throw new Error(`Invalid global update: ${subject} has unsupported field(s): ${extraKeys.join(', ')}.${suffix}`);
-    }
-    reqStr(doc, 'title', subject, DOC_CAPS.title);
-    const slug = reqStr(doc, 'slug', subject, 200);
-    reqStr(doc, 'summary', subject, DOC_CAPS.summary);
-    // body는 빈 문자열 허용(renderDocMarkdown이 '(no details yet)' 로 대체) — 길이캡·구조 검사만.
-    if (typeof doc.body !== 'string') throw new Error(`Invalid global update: ${subject}.body must be a string.`);
-    if (doc.body.length > DOC_CAPS.body) throw new Error(`Invalid global update: ${subject}.body exceeds ${DOC_CAPS.body} chars.`);
-    const body = doc.body;
-    const category = reqStr(doc, 'category', subject, 50);
-    if (!CATS.has(category)) {
-      throw new Error(`Invalid global update: ${subject}.category must be one of ${[...CATS].join(', ')}.`);
-    }
-    if (doc.tags !== undefined && (!Array.isArray(doc.tags) || doc.tags.some((t) => typeof t !== 'string'))) {
-      throw new Error(`Invalid global update: ${subject}.tags must be an array of strings when provided.`);
-    }
-    validateSlug(slug, subject);
-    validateBody(body, subject);
-  });
+  return v;
+}
+
+export function validateMemoryBody(body: string): string {
+  const v = String(body ?? '').trim();
+  if (!v) throw new MemoryInputError('--body가 비어 있다');
+  if (v.length > MEMORY_CAPS.body) throw new MemoryInputError(`--body는 ${MEMORY_CAPS.body}자 이하다`);
+  return v;
+}
+
+// 새로 쓰는 입력은 네 칸이 다 있어야 한다.
+export function validateMemoryInput(input: {
+  name?: string;
+  description?: string;
+  type?: string;
+  body?: string;
+}): MemoryInput {
+  return {
+    name: validateMemoryName(input.name ?? ''),
+    description: validateMemoryDescription(input.description ?? ''),
+    type: validateMemoryType(input.type),
+    body: validateMemoryBody(input.body ?? ''),
+  };
 }

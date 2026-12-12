@@ -1,6 +1,6 @@
 // 헤드리스 세션 명명(B-2 W7). 첫 턴 원문 하나로 세션 표시 이름 한 줄을 뽑는다.
 // buildSessionNamePrompt = 입력 프롬프트, parseSessionName = 출력 게이트 겸 파서
-// (refineDispatcher의 HeadlessValidator 형태와 맞음 — parseProposalOutput과 같은 자리).
+// (refineDispatcher의 HeadlessValidator 형태와 맞음).
 // 실패 시 폴백(deriveSessionTitle 절단)은 sessionTitle.ts 몫이라 여기서는 다루지 않는다.
 
 const MAX_NAME_CODEPOINTS = 20;

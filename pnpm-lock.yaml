@@ -75,6 +75,9 @@ importers:
       mocha:
         specifier: ^11.7.6
         version: 11.7.6
+      smol-toml:
+        specifier: 1.6.1
+        version: 1.6.1
       ts-node:
         specifier: ^10.9.2
         version: 10.9.2(@types/node@20.19.41)(typescript@5.9.3)

@@ -38,6 +38,7 @@ import {
   adoptPathKeyedProject,
   recordProjectWorkspace,
   getGlobalDir,
+  migrateLegacyMemory,
   projectsRoot,
   sweepOldReplayLogs,
   type SpawnExtras,
@@ -278,11 +279,16 @@ export function activate(context: vscode.ExtensionContext) {
   notifications.init(context.globalState);
   notifications.notifyFirstRun();
 
-  // --- 장기 메모리 구역 (자동제안 승인 큐 + 읽기전용 문서) ---
-  // 대기 제안 수를 액티비티 바 뱃지로. 장기 메모리는 Context 패널 안에 사니 뱃지도 그 뷰에 건다.
-  // 웹뷰 뷰는 펼치기 전엔 resolve가 안 되므로, 그 전에 들어온 값은 provider가 들고 있다가
-  // 뷰가 살아나는 순간 올린다(MemoryPanelProvider.setBadge). 콜백은 런타임에만 불린다.
-  const profileProvider = new ProfileSection((count) => memoryProvider.setBadge(count));
+  // 옛 형식 기억을 새 형식으로 옮긴다 (0.11.0 spec/02 §6). 실패해도 익스텐션은 계속 뜬다 —
+  // 백업은 남고, 옛 파일은 새 형식 읽기에서 빠질 뿐이다.
+  const memoryMigrated = migrateLegacyMemory(getGlobalDir())
+    .then((r) => {
+      if (r.migrated > 0) output.log(`memory: ${r.migrated}건을 새 형식으로 옮겼다 (백업 ${r.backupDir})`);
+    })
+    .catch((err) => output.warn(`memory: 마이그레이션 실패 — ${err instanceof Error ? err.message : String(err)}`));
+
+  // --- 장기 메모리 구역 (기억 목록) ---
+  const profileProvider = new ProfileSection();
 
   // --- Memory Panel (WebviewView) — 장기 메모리 구역을 안에 품는다 ---
   const memoryProvider = new MemoryPanelProvider(context.globalState, profileProvider);
@@ -386,9 +392,9 @@ export function activate(context: vscode.ExtensionContext) {
     sessionsView.select(sessionId);
   });
 
-  // 이어받기(프로젝트 기억 이전 포함) 뒤에 대기 제안 수 뱃지 초기화와 감시를 시작한다.
-  void workspaceReady.then(() => {
-    profileProvider.notifyProposalsUpdated();
+  // 이어받기(프로젝트 기억 이전 포함) 뒤에 목록과 감시를 시작한다.
+  void Promise.all([workspaceReady, memoryMigrated]).then(() => {
+    profileProvider.refresh();
     profileProvider.startWatching();
   });
 
@@ -436,10 +442,10 @@ export function activate(context: vscode.ExtensionContext) {
         void sessionsView.refresh();
         return 'ok';
       },
-      // 모델이 남기는 지식. 쓰는 주체가 화면을 쥔 쪽이라 쓰는 순간이 곧 갱신하는 순간이다.
+      // 모델이 남기는 기억. 쓰는 주체가 화면을 쥔 쪽이라 쓰는 순간이 곧 갱신하는 순간이다.
       [HOST_MEMORY_WRITE]: async (req) => {
         const out = await applyMemoryWrite(getStorageRoot(), parseMemoryWriteRequest(req.payload));
-        profileProvider.notifyProposalsUpdated();
+        profileProvider.refresh();
         return out;
       },
       // PTY를 만지는 넷 (0.5.0 W3). 본체는 subagents.ts에 있다.

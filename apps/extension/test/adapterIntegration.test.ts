@@ -39,8 +39,6 @@ describe('adapter integration (M16 await chain regression guard)', () => {
     assert.ok(existsSync(settingsFile), `expected ${settingsFile} to exist after buildSpawnOptions`);
     const json = JSON.parse(await fs.readFile(settingsFile, 'utf8'));
     assert.ok(json.hooks?.UserPromptSubmit);
-    // 세션 시작 안내문 (0.11.0 spec/01 §1).
-    assert.match(json.hooks?.SessionStart?.[0]?.hooks?.[0]?.command ?? '', /--event SessionStart/);
     // SpawnOptions shape
     assert.equal(opts.model, 'claude');
     assert.equal(opts.workspaceId, wid);
@@ -65,7 +63,6 @@ describe('adapter integration (M16 await chain regression guard)', () => {
 
     const hooks = JSON.parse(await fs.readFile(hooksPath, 'utf8'));
     assert.ok(hooks.hooks?.UserPromptSubmit);
-    assert.match(hooks.hooks?.SessionStart?.[0]?.hooks?.[0]?.command ?? '', /--event SessionStart/);
 
     const toml = await fs.readFile(tomlPath, 'utf8');
     assert.match(toml, /# AgentBridge BEGIN[\s\S]*\[features\][\s\S]*hooks = true[\s\S]*# AgentBridge END/);

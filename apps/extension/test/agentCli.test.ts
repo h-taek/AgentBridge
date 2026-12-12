@@ -5,15 +5,11 @@ import { promises as fsp } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
 import {
-  getCanonicalBinPath,
   installBinToCanonicalPath,
   getGlobalDir,
-  proposalsDir,
-  writeProfileDocs,
-  readProfileDocs,
+  addMemoryFile,
+  readMemories,
   profileIdForPath,
-  readProposals,
-  approveProposal,
   startHostRequestHandler,
   applyMemoryWrite,
   parseMemoryWriteRequest,
@@ -241,24 +237,23 @@ describe('agent CLI — 골격과 신원 해소 (0.5.0 W1)', () => {
     assert.match(r.stderr, /정수/);
   });
 
-  it('memory user — 기본은 식별자와 요약, --full이 전문을 붙인다', async () => {
-    await writeProfileDocs(getGlobalDir(root), 'default', {
-      docs: [{
-        category: 'workflows',
-        slug: 'isolated-debug',
-        title: '격리 환경 디버깅',
-        summary: '문제를 최소 환경으로 좁혀 확인한다.',
-        body: '주변 요소를 배제하고 재현 경로만 남긴다.',
-      }],
-    });
+  // ── memory (0.11.0 spec/02 §2) ────────────────────────────────────────
+  //
+  // 저장·목차 동작은 globalStore 시험이 본다. 여기서는 CLI 인자가 쓰기·읽기에 제대로 닿는지만 본다.
 
-    const brief = run(['memory', 'user']);
+  const G = { scope: 'global' as const, profileId: 'default' };
+  const mem = (name: string, description: string, body: string) =>
+    ({ name, description, type: 'feedback' as const, body });
+
+  it('memory global — 기본은 이름과 설명, --full이 본문을 붙인다', async () => {
+    await addMemoryFile(getGlobalDir(root), G, mem('isolated-debug', '문제를 최소 환경으로 좁혀 확인한다.', '주변 요소를 배제하고 재현 경로만 남긴다.'), [G]);
+
+    const brief = run(['memory', 'global']);
     assert.equal(brief.status, 0);
-    assert.match(brief.stdout, /workflows\/isolated-debug/);
-    assert.match(brief.stdout, /격리 환경 디버깅/);
+    assert.match(brief.stdout, /^- isolated-debug — 문제를 최소 환경으로 좁혀 확인한다\.$/m);
     assert.doesNotMatch(brief.stdout, /주변 요소를 배제/);
 
-    const full = run(['memory', 'user', '--full']);
+    const full = run(['memory', 'global', '--full']);
     assert.match(full.stdout, /주변 요소를 배제/);
   });
 
@@ -269,125 +264,47 @@ describe('agent CLI — 골격과 신원 해소 (0.5.0 W1)', () => {
       join(wsDir, 'workspace.json'),
       JSON.stringify({ workspaceId: 'ws-1', workspacePath: projectFolder, sessions: [] }),
     );
-    await writeProfileDocs(
-      getGlobalDir(root),
-      profileIdForPath(projectFolder),
-      {
-        docs: [{
-          category: 'conventions',
-          slug: 'release-flow',
-          title: '발행 절차',
-          summary: 'develop을 main에 병합하고 태그를 단다.',
-          body: '',
-        }],
-      },
-      'project',
-    );
+    const P = { scope: 'project' as const, profileId: profileIdForPath(projectFolder) };
+    await addMemoryFile(getGlobalDir(root), P, mem('release-flow', '발행할 때 읽는다.', 'develop을 main에 병합하고 태그를 단다.'), [G, P]);
 
     const r = run(['memory', 'project']);
     assert.equal(r.status, 0);
-    assert.match(r.stdout, /conventions\/release-flow/);
-    assert.match(r.stdout, /발행 절차/);
+    assert.match(r.stdout, /release-flow — 발행할 때 읽는다/);
   });
 
-  // 정리 스킬은 기억 폴더 경로를 본문에 박아 쓰므로 --full 출력은 폴더 줄을 싣지 않는다.
-  describe('memory --full (0.9.0 spec/04)', () => {
-    it('memory user --full 출력에 폴더 줄이 없다', async () => {
-      await writeProfileDocs(getGlobalDir(root), 'default', {
-        docs: [{
-          category: 'workflows' as const,
-          slug: 'folder-line',
-          title: '폴더 줄 확인',
-          summary: '폴더 줄이 머리에 실리지 않는다.',
-          body: '본문',
-        }],
-      });
-      const r = run(['memory', 'user', '--full']);
-      assert.equal(r.status, 0);
-      assert.ok(r.stdout.startsWith('## 사용자 지식 ('), r.stdout.split('\n')[0]);
-      assert.doesNotMatch(r.stdout, /폴더: /);
-    });
-
-    it('항목이 없으면 지금 문구 그대로다', async () => {
-      // 사용자 지식은 늘 'default' 프로필이라 비어 있는 자리가 없다 — 새 저장소 루트를 쓴다.
-      const root2 = join(tmp, 'storage-empty');
-      await fsp.mkdir(join(root2, 'bin'), { recursive: true });
-      const cli2 = join(root2, 'bin', 'agentbridge.js');
-      await fsp.copyFile(cliPath, cli2);
-      const ws2 = join(root2, 'workspaces', 'ws-1');
-      await fsp.mkdir(ws2, { recursive: true });
-      const env: NodeJS.ProcessEnv = { ...process.env, AGENTBRIDGE_WS_DIR: ws2 };
-      const r = spawnSync('node', [cli2, 'memory', 'user', '--full'], { encoding: 'utf8', env });
-      assert.equal(r.status, 0);
-      assert.equal(r.stdout.trim(), '사용자 지식이 아직 없다.');
-    });
-  });
-
-  // 0.11.0 spec/01 §5 — 기억은 목차를 읽고 memory read로 연다. 단어 검색 명령은 없다.
-  it('memory search는 없다 — 사용법에도 싣지 않는다', () => {
-    const r = run(['memory', 'search', '발행 절차']);
-    assert.notEqual(r.status, 0);
-    assert.doesNotMatch(r.stdout + r.stderr, /memory search <질의>/);
-  });
-
-  // ── memory read (0.6.0 spec/03 §3) ────────────────────────────────────
-  //
-  // 훅이 싣는 것은 식별자와 제목뿐이라 본문을 낼 명령이 필요하다. 식별자에 scope가 없어서
-  // 양쪽을 다 찾는다 — 같은 <카테고리>/<슬러그>가 사용자 지식과 프로젝트 지식에 동시에 있을 수 있다.
-
-  it('memory read — 식별자 하나의 전문을 낸다', () => {
-    const r = run(['memory', 'read', 'workflows/isolated-debug']);
+  it('항목이 없으면 그 사실을 말한다', async () => {
+    // 전역 기억은 늘 'default' 프로필이라 비어 있는 자리가 없다 — 새 저장소 루트를 쓴다.
+    const root2 = join(tmp, 'storage-empty');
+    await fsp.mkdir(join(root2, 'bin'), { recursive: true });
+    const cli2 = join(root2, 'bin', 'agentbridge.js');
+    await fsp.copyFile(cliPath, cli2);
+    const ws2 = join(root2, 'workspaces', 'ws-1');
+    await fsp.mkdir(ws2, { recursive: true });
+    const env: NodeJS.ProcessEnv = { ...process.env, AGENTBRIDGE_WS_DIR: ws2 };
+    const r = spawnSync('node', [cli2, 'memory', 'global', '--full'], { encoding: 'utf8', env });
     assert.equal(r.status, 0);
-    assert.match(r.stdout, /격리 환경 디버깅/);
-    assert.match(r.stdout, /주변 요소를 배제/); // 본문까지
+    assert.equal(r.stdout.trim(), '전역 기억이 아직 없다.');
   });
 
-  it('memory read — 양쪽에 같은 식별자가 있으면 둘 다 낸다', async () => {
-    // 프로젝트 쪽 conventions/release-flow는 위에서 심었다. 같은 식별자를 사용자 쪽에도 둔다.
-    await writeProfileDocs(getGlobalDir(root), 'default', {
-      docs: [{
-        category: 'conventions',
-        slug: 'release-flow',
-        title: '내 발행 습관',
-        summary: '어느 저장소에서든 태그를 먼저 단다.',
-        body: '사용자 지식 쪽 본문.',
-      }],
-    });
-
-    const r = run(['memory', 'read', 'conventions/release-flow']);
+  it('memory read — 이름으로 자리를 가리지 않고 찾아 본문까지 낸다', () => {
+    const r = run(['memory', 'read', 'release-flow']);
     assert.equal(r.status, 0);
-    assert.match(r.stdout, /내 발행 습관/);  // user
-    assert.match(r.stdout, /발행 절차/);     // project
+    assert.match(r.stdout, /^## release-flow \(project · feedback\)$/m);
+    assert.match(r.stdout, /develop을 main에 병합/);
   });
 
-  it('memory read — --scope로 한쪽만 낸다', () => {
-    const r = run(['memory', 'read', 'conventions/release-flow', '--scope', 'project']);
-    assert.equal(r.status, 0);
-    assert.match(r.stdout, /발행 절차/);
-    assert.doesNotMatch(r.stdout, /내 발행 습관/);
-  });
-
-  it('memory read — 없는 식별자는 그 사실을 말한다', () => {
-    const r = run(['memory', 'read', 'conventions/nope']);
-    assert.equal(r.status, 0);
-    assert.match(r.stdout, /없다/);
-  });
-
-  it('memory read — 식별자가 없으면 사용법을 내고 exit 2', () => {
+  it('memory read — 이름이 없으면 사용법을 내고 exit 2', () => {
     const r = run(['memory', 'read']);
     assert.equal(r.status, 2);
-    assert.match(r.stderr, /식별자/);
+    assert.match(r.stderr, /기억 이름/);
   });
 
-  it('memory read — 읽은 것을 로그에 남긴다 (식별자와 시각만)', async () => {
-    run(['memory', 'read', 'workflows/isolated-debug']);
+  it('memory read — 읽은 것을 로그에 남긴다 (이름·자리·시각만)', async () => {
+    run(['memory', 'read', 'isolated-debug']);
     const raw = await fsp.readFile(join(getGlobalDir(root), 'memory-reads.jsonl'), 'utf8');
-    const lines = raw.trim().split('\n').map((l) => JSON.parse(l));
-    const hit = lines.filter((l) => l.id === 'workflows/isolated-debug');
+    const hit = raw.trim().split('\n').map((l) => JSON.parse(l)).filter((l) => l.id === 'isolated-debug');
     assert.ok(hit.length >= 1);
-    assert.equal(hit[0].scope, 'user');
-    assert.equal(typeof hit[0].at, 'string');
-    // 대화 내용은 남기지 않는다 — 필드가 셋뿐이다.
+    assert.equal(hit[0].scope, 'global');
     assert.deepEqual(Object.keys(hit[0]).sort(), ['at', 'id', 'scope']);
   });
 
@@ -397,307 +314,43 @@ describe('agent CLI — 골격과 신원 해소 (0.5.0 W1)', () => {
     assert.match(r.stderr, /memory/);
   });
 
-  // ── 쓰기 (W3) ─────────────────────────────────────────────────────────
-
-  it('memory add — 호스트를 거쳐 제안 큐로 가고 문서는 안 바뀐다', async () => {
+  it('memory add — 인자가 호스트를 거쳐 그대로 기억이 된다', async () => {
     const r = await runWithHost([
       'memory', 'add',
-      '--scope', 'user',
-      '--category', 'conventions',
-      '--title', '커밋 트레일러 금지',
-      '--summary', '커밋 메시지에 세션 식별자를 남기지 않는다.',
+      '--scope', 'global',
+      '--type', 'feedback',
+      '--name', 'no-commit-trailer',
+      '--description', '커밋할 때 읽는다. 세션 식별자를 남기지 않는다.',
       '--body', '공개 이력에 대화 식별자가 영구히 남는다.',
     ]);
-    assert.equal(r.status, 0);
-    assert.match(r.stdout, /제안 큐/);
-
-    const pending = await readProposals(getGlobalDir(root), 'default');
-    assert.equal(pending.filter((p) => p.title === '커밋 트레일러 금지').length, 1);
-
-    // 승인 전에는 읽기에 안 섞인다.
-    assert.doesNotMatch(run(['memory', 'user']).stdout, /커밋 트레일러 금지/);
+    assert.equal(r.status, 0, r.stderr);
+    const rec = (await readMemories(getGlobalDir(root), 'default')).find((m) => m.name === 'no-commit-trailer');
+    assert.deepEqual(
+      rec && [rec.type, rec.description, rec.body],
+      ['feedback', '커밋할 때 읽는다. 세션 식별자를 남기지 않는다.', '공개 이력에 대화 식별자가 영구히 남는다.'],
+    );
   });
 
-  it('memory add — --scope가 없으면 거절하고 고르는 기준을 낸다', () => {
-    const r = run([
-      'memory', 'add',
-      '--category', 'infra',
-      '--title', '범위 누락',
-      '--summary', 's',
-      '--body', 'b',
-    ]);
+  it('memory add — --scope가 없으면 거절한다', () => {
+    const r = run(['memory', 'add', '--type', 'feedback', '--name', 'a', '--description', 'b', '--body', 'c']);
     assert.equal(r.status, 2);
     assert.match(r.stderr, /--scope가 없다/);
-    assert.match(r.stderr, /모든 프로젝트에 적용된다고 직접 말한 것만 user/);
   });
 
   it('memory add — 호스트 자리를 모르면 쓰지 않는다 (앱 밖)', async () => {
-    // 쓰기는 호스트가 한다. 신원이 없으면 넘길 자리가 없고, 몰래 직접 쓰면 화면과 어긋난다.
-    const before = await readProposals(getGlobalDir(root), 'default');
-    const r = run([
-      'memory', 'add',
-      '--scope', 'user',
-      '--category', 'infra',
-      '--title', '앱 밖에서 쓴 것',
-      '--summary', 's',
-      '--body', 'b',
-    ]);
+    const r = run(['memory', 'add', '--scope', 'global', '--type', 'feedback', '--name', 'outside', '--description', 'd', '--body', 'b']);
     assert.equal(r.status, 2);
     assert.match(r.stderr, /세션의 자리/);
-    const after = await readProposals(getGlobalDir(root), 'default');
-    assert.equal(after.length, before.length);
+    assert.equal((await readMemories(getGlobalDir(root), 'default')).some((m) => m.name === 'outside'), false);
   });
 
-  it('memory add — 카테고리가 목록 밖이면 거절하고 목록을 낸다', () => {
-    const r = run(['memory', 'add', '--scope', 'user', '--category', 'nope', '--title', 'a', '--summary', 'b', '--body', 'c']);
-    assert.equal(r.status, 2);
-    assert.match(r.stderr, /conventions/);
-  });
-
-  it('memory add — 빈 필드는 거절한다', () => {
-    const r = run(['memory', 'add', '--scope', 'user', '--category', 'infra', '--title', 'a', '--summary', 'b']);
-    assert.equal(r.status, 2);
-    assert.match(r.stderr, /--body/);
-  });
-
-  it('memory update — 없는 식별자는 거절한다', async () => {
-    const r = await runWithHost(['memory', 'update', 'workflows/없는-것', '--body', 'x']);
-    assert.equal(r.status, 2);
-    assert.match(r.stderr, /없다/);
-  });
-
-  it('memory update — 식별자 형식이 아니면 거절한다', () => {
-    const r = run(['memory', 'update', '그냥이름', '--body', 'x']);
-    assert.equal(r.status, 2);
-    assert.match(r.stderr, /형식/);
-  });
-
-  it('memory update — 안 준 필드는 원래 값을 잇고, 승인이 같은 자리를 덮는다', async () => {
-    const globalDir = getGlobalDir(root);
-    const before = (await readProfileDocs(globalDir, 'default')).find(
-      (d) => d.slug === 'isolated-debug',
-    )!;
-
-    const r = await runWithHost([
-      'memory', 'update', 'workflows/isolated-debug',
-      '--body', '재현 경로만 남기고 나머지는 끈다.',
-    ]);
-    assert.equal(r.status, 0);
-    assert.match(r.stdout, /고침 제안/);
-
-    const proposal = (await readProposals(globalDir, 'default')).find(
-      (p) => p.targetSlug === 'isolated-debug',
-    )!;
-    assert.ok(proposal, '대상을 지목한 제안이 있어야 한다');
-    assert.equal(proposal.title, before.title); // 안 준 필드는 그대로
-    assert.equal(proposal.body, '재현 경로만 남기고 나머지는 끈다.');
-
-    await approveProposal(globalDir, 'default', proposal.id);
-    const after = await readProfileDocs(globalDir, 'default');
-    const hits = after.filter((d) => d.slug === 'isolated-debug');
-    assert.equal(hits.length, 1, '같은 항목이 둘로 갈리지 않는다');
-    assert.match(hits[0]!.body, /재현 경로만 남기고/);
-  });
-
-  it('memory update — 프로젝트 쪽에만 있으면 --scope 없이 그쪽을 고친다', async () => {
-    const globalDir = getGlobalDir(root);
-    const projectId = profileIdForPath(join(tmp, 'project'));
-    await writeProfileDocs(
-      globalDir,
-      projectId,
-      {
-        docs: [{
-          category: 'repos',
-          slug: 'project-only',
-          title: '프로젝트 전용 문서',
-          summary: '원래 요약',
-          body: '원래 본문',
-        }],
-      },
-      'project',
-    );
-
-    const r = await runWithHost(['memory', 'update', 'repos/project-only', '--body', '프로젝트만 고침']);
-    assert.equal(r.status, 0);
-    assert.match(r.stdout, /고침 제안/);
-
-    const projectProposals = await readProposals(globalDir, projectId, 'project');
-    assert.ok(projectProposals.some((p) => p.targetSlug === 'project-only' && p.body === '프로젝트만 고침'));
-    const userProposals = await readProposals(globalDir, 'default', 'user');
-    assert.ok(!userProposals.some((p) => p.targetSlug === 'project-only'));
-  });
-
-  it('memory update — 양쪽에 같은 식별자가 있으면 --scope 없이 거절한다', async () => {
-    const r = await runWithHost(['memory', 'update', 'conventions/release-flow', '--body', '둘 다']);
-    assert.equal(r.status, 2);
-    assert.match(r.stderr, /양쪽에 같은 식별자가 있다\. --scope로 고른다/);
-  });
-
-  it('memory update — 양쪽에 있어도 --scope로 고르면 그쪽을 고친다', async () => {
-    const globalDir = getGlobalDir(root);
-    const projectId = profileIdForPath(join(tmp, 'project'));
-    const r = await runWithHost([
-      'memory', 'update', 'conventions/release-flow',
-      '--scope', 'project',
-      '--body', '프로젝트 쪽만 고침',
-    ]);
-    assert.equal(r.status, 0);
-    assert.match(r.stdout, /고침 제안/);
-
-    const projectProposals = await readProposals(globalDir, projectId, 'project');
-    assert.ok(projectProposals.some((p) => p.targetSlug === 'release-flow' && p.body === '프로젝트 쪽만 고침'));
-  });
-
-  // ── 대기 제안 보기와 내리기 (0.8.0 spec §3) ────────────────────────────
-
-  it('memory pending — 양쪽 대기 제안을 쪽별로 내고 --scope로 좁힌다', () => {
-    const both = run(['memory', 'pending']);
-    assert.equal(both.status, 0);
-    assert.match(both.stdout, /### 사용자 지식/);
-    assert.match(both.stdout, /### 프로젝트 지식/);
-    assert.match(both.stdout, /새 항목 {2}커밋 트레일러 금지/);
-    assert.match(both.stdout, /고침 repos\/project-only {2}프로젝트 전용 문서/);
-
-    const userOnly = run(['memory', 'pending', '--scope', 'user']);
-    assert.equal(userOnly.status, 0);
-    assert.match(userOnly.stdout, /### 사용자 지식/);
-    assert.doesNotMatch(userOnly.stdout, /### 프로젝트 지식/);
-  });
-
-  it('memory withdraw — 한쪽에만 있으면 --scope 없이 내린다', async () => {
-    const globalDir = getGlobalDir(root);
-    const [target] = await readProposals(globalDir, 'default', 'user');
-    assert.ok(target);
-
-    const r = await runWithHost(['memory', 'withdraw', target.id]);
-    assert.equal(r.status, 0);
-    assert.match(r.stdout, /대기 제안을 내렸다/);
-
-    const after = await readProposals(globalDir, 'default', 'user');
-    assert.ok(!after.some((p) => p.id === target.id));
-  });
-
-  it('memory withdraw — 없는 제안이면 거절한다', async () => {
-    const r = await runWithHost(['memory', 'withdraw', 'workflows__missing__0000000']);
-    assert.equal(r.status, 2);
-    assert.match(r.stderr, /없다/);
-  });
-
-  it('memory withdraw — 양쪽에 같은 식별자가 있으면 --scope 없이 거절하고, 지정하면 그쪽만 내린다', async () => {
-    const globalDir = getGlobalDir(root);
-    const projectId = profileIdForPath(join(tmp, 'project'));
-    for (const s of ['user', 'project'] as const) {
-      const addRes = await runWithHost([
-        'memory', 'add',
-        '--scope', s,
-        '--category', 'infra',
-        '--title', '양쪽 대기 제안',
-        '--summary', 's',
-        '--body', 'b',
-      ]);
-      assert.equal(addRes.status, 0);
-    }
-
-    const userList = await readProposals(globalDir, 'default', 'user');
-    const same = userList.find((p) => p.title === '양쪽 대기 제안');
-    assert.ok(same);
-
-    const ambiguous = await runWithHost(['memory', 'withdraw', same.id]);
-    assert.equal(ambiguous.status, 2);
-    assert.match(ambiguous.stderr, /--scope로 고른다/);
-
-    const scoped = await runWithHost(['memory', 'withdraw', same.id, '--scope', 'project']);
-    assert.equal(scoped.status, 0);
-    assert.match(scoped.stdout, /대기 제안을 내렸다/);
-
-    assert.ok(!(await readProposals(globalDir, projectId, 'project')).some((p) => p.id === same.id));
-    assert.ok((await readProposals(globalDir, 'default', 'user')).some((p) => p.id === same.id));
-  });
-
-  it('memory pending — 대기 제안이 없으면 그 사실을 말한다', async () => {
-    const globalDir = getGlobalDir(root);
-    const projectId = profileIdForPath(join(tmp, 'project'));
-    for (const p of await readProposals(globalDir, 'default', 'user')) {
-      assert.equal((await runWithHost(['memory', 'withdraw', p.id, '--scope', 'user'])).status, 0);
-    }
-    for (const p of await readProposals(globalDir, projectId, 'project')) {
-      assert.equal((await runWithHost(['memory', 'withdraw', p.id, '--scope', 'project'])).status, 0);
-    }
-
-    const empty = run(['memory', 'pending']);
-    assert.equal(empty.status, 0);
-    assert.equal(empty.stdout.trim(), '대기 중인 제안이 없다');
-  });
-
-  it('memory update — 대기 중 제안이 있으면 종료 2로 거절하고 제안 id·본문·withdraw 안내를 낸다', async () => {
-    const globalDir = getGlobalDir(root);
-    await writeProfileDocs(globalDir, 'default', {
-      docs: [
-        {
-          category: 'workflows',
-          slug: 'pending-guard-a',
-          title: 'Sub evaluation',
-          summary: '초기 요약',
-          body: '초기 본문',
-        },
-        {
-          category: 'workflows',
-          slug: 'pending-guard-b',
-          title: '독립 항목',
-          summary: '독립 요약',
-          body: '독립 본문',
-        },
-      ],
-    });
-
-    const first = await runWithHost([
-      'memory', 'update', 'workflows/pending-guard-a',
-      '--summary', '대기 요약',
-      '--body', '대기 중인 사례 A\n사례 상세 줄',
-    ]);
-    assert.equal(first.status, 0);
-
-    const [pending] = await readProposals(globalDir, 'default', 'user');
-    assert.ok(pending);
-    const proposalFile = join(proposalsDir(globalDir, 'default', 'user'), `${pending.id}.json`);
-    const beforeBytes = await fsp.readFile(proposalFile);
-
-    const second = await runWithHost([
-      'memory', 'update', 'workflows/pending-guard-a',
-      '--body', '새 사례 B만 적은 본문',
-    ]);
-    assert.equal(second.status, 2);
-    assert.equal(second.stdout, '');
-    const stderrLines = second.stderr.trimEnd().split('\n');
-    assert.equal(stderrLines[0], `agentbridge: 대기 중인 제안이 있다: ${pending.id}`);
-    assert.ok(second.stderr.includes('Sub evaluation'));
-    assert.ok(second.stderr.includes('대기 요약'));
-    assert.ok(second.stderr.includes('대기 중인 사례 A\n사례 상세 줄'));
-    assert.ok(!second.stderr.includes('새 사례 B만 적은 본문'));
-    assert.ok(stderrLines[stderrLines.length - 1]!.includes(`memory withdraw ${pending.id}`));
-
-    const afterBytes = await fsp.readFile(proposalFile);
-    assert.deepEqual(afterBytes, beforeBytes);
-
-    const other = await runWithHost([
-      'memory', 'update', 'workflows/pending-guard-b',
-      '--body', '다른 항목은 정상 갱신',
-    ]);
-    assert.equal(other.status, 0);
-
-    const withdrawn = await runWithHost(['memory', 'withdraw', pending.id]);
-    assert.equal(withdrawn.status, 0);
-
-    const merged = await runWithHost([
-      'memory', 'update', 'workflows/pending-guard-a',
-      '--summary', '대기 요약',
-      '--body', '대기 중인 사례 A\n사례 상세 줄\n새 사례 B 합침',
-    ]);
-    assert.equal(merged.status, 0);
-
-    for (const p of await readProposals(globalDir, 'default', 'user')) {
-      assert.equal((await runWithHost(['memory', 'withdraw', p.id, '--scope', 'user'])).status, 0);
-    }
+  it('memory update·delete — 첫 인자가 대상 이름으로 닿는다', async () => {
+    const up = await runWithHost(['memory', 'update', 'no-commit-trailer', '--name', 'commit-trailer']);
+    assert.equal(up.status, 0, up.stderr);
+    const del = await runWithHost(['memory', 'delete', 'commit-trailer']);
+    assert.equal(del.status, 0, del.stderr);
+    const names = (await readMemories(getGlobalDir(root), 'default')).map((m) => m.name);
+    assert.equal(names.includes('no-commit-trailer') || names.includes('commit-trailer'), false);
   });
 
   // ── agent models (0.8.0 spec/06 §2) ────────────────────────────────────
@@ -1238,11 +891,6 @@ describe('agent CLI — canonical 설치 (0.5.0 W1)', () => {
     await fsp.writeFile(p, `#!/usr/bin/env node\n// @agentbridge-cli-version ${version}\n`);
     return p;
   }
-
-  it('CLI의 canonical 경로는 <루트>/bin/agentbridge.js다', () => {
-    assert.equal(getCanonicalBinPath(root, 'cli'), join(root, 'bin', 'agentbridge.js'));
-    assert.equal(getCanonicalBinPath(root, 'helper'), join(root, 'bin', 'agentbridge-memory.js'));
-  });
 
   it('미설치면 설치한다', async () => {
     const canonical = await installBinToCanonicalPath(await bundled('0.5.0'), root, 'cli');
