@@ -4,15 +4,15 @@
 // 단계가 하나 더 있고, B-4가 전부 모델의 자발적 호출에 걸려 있으므로 이 파일이 곧 제품 품질이다.
 //
 // 본문은 영어로 쓴다 — 모델 프롬프트 언어를 영어로 통일한다(훅 지시문과 같은 규칙).
-// 기억을 무엇을 어떻게 적는지는 띄울 때 넣는 AgentBridge 지시문에 있다(0.11.0 spec/02 §3). 여기에
-// 두 벌을 두면 서로 어긋나므로 이 스킬은 명령만 싣는다.
+// 띄울 때 넣는 AgentBridge 지시문은 스킬을 열기 전에도 지켜져야 하는 것만 싣고, 기억을 무엇을
+// 어떻게 적는지와 명령 목록은 이 스킬이 싣는다(0.11.0 spec/02 §3·§5.1). 두 벌을 두지 않는다.
 //
 // 실행 경로는 설치 시점에 박힌다. `node`로 시작하는 형태를 쓰지 않는다 — 사용자 PATH에 node가
 // 없으면 모델이 명령을 부르고 조용히 실패하고, 맥락이 전부 pull인 뒤라 그 세션은 맥락이 0이 된다.
 //
 // `uninstall`은 싣지 않는다. 사용자 명령이지 에이전트 명령이 아니다.
 
-export const SKILL_VERSION = '0.9.0';
+export const SKILL_VERSION = '0.10.0';
 export const SKILL_DIR_NAME = 'agentbridge-cli';
 // 0.10.0 이전의 스킬 폴더 이름. 설치와 uninstall이 우리 버전 표지가 있을 때만 걷는다(skillInstaller).
 export const LEGACY_SKILL_DIR_NAME = 'agentbridge';
@@ -40,11 +40,13 @@ description: >-
   ("agy에서 뭐라고 했어", "코덱스 쪽 확인해"), when starting a task in a
   project not seen this session, when the answer turns on how this user works
   (style, tooling, workflow, conventions) or on this repository's own rules,
-  when the user states something durable worth remembering, when the user asks
-  to run work in another agent session ("서브에이전트 띄워", "run this in
-  codex", "get a second opinion from another model", "run these in parallel")
-  or asks about subagents already started ("서브 끝났어?", "보고 읽어줘"), or
-  when a context or memory command fails and the wiring may be broken.
+  when the user states something durable worth remembering, when you are
+  about to save, change or delete a memory, when the user asks to run work in
+  another agent session ("서브에이전트 띄워", "run this in codex", "get a
+  second opinion from another model", "run these in parallel") or asks about
+  subagents already started ("서브 끝났어?", "보고 읽어줘"), when another
+  skill tells you to start a subagent or to run claude, codex or agy, or when
+  a context or memory command fails and the wiring may be broken.
 ---
 
 # AgentBridge
@@ -89,10 +91,12 @@ Run these when the condition holds, not "if it seems useful":
 - **A question about this repository's own rules or history** —
   \`memory project\`
 
-The memory index is in the \`AgentBridge\` section of your instructions. Pick
-entries by name and description, then \`memory read\` them. For a word that
-appears only inside bodies, search the memory folder with your own file
-search.
+The memory index files are named in the \`AgentBridge\` section of your
+instructions; read them with your file tool. Pick entries by name and
+description, then \`memory read\` them. For a word that appears only inside
+bodies, search the memory folder with your own file search. A memory is what
+was true when it was written: if it names a file, function or flag, check that
+it still exists before you rely on it.
 
 When a fact comes from long-term memory and you did not verify it this turn,
 say so. It is a record from an earlier time — do not state it as though it is
@@ -141,6 +145,14 @@ subagent does not start sessions.
 
 You can run other coding agents as subagents. Each gets its own session and
 tab; you give it work, it reports back, you read the report.
+
+Every subagent goes through \`agent start\`: when the user asks for one, and
+when another skill tells you to start a subagent or to run another agent
+program (parallel research in a research skill, an outside review by codex in
+a review skill, for example). Do not stand in for it with the subagent tool
+built into your agent program or by running claude, codex or agy from the
+shell, even when that skill says to. Only when you split up work on your own,
+with neither the user nor a skill asking, may you use the built-in tool.
 
 This section is how to start a sub, read it back and close it. Running one
 plan across several subs — splitting it into roles, picking each sub's model
@@ -270,10 +282,53 @@ you hand off and review, use \`agent start\`.
 
 ## Recording something
 
-What to save, the shape of a memory, and when to change or delete one are in
-the \`Memory\` section of your AgentBridge instructions. The commands are
-\`memory add\`, \`memory update\` and \`memory delete\`. They take effect at once;
-there is no approval step.
+If your AgentBridge instructions say you are a subagent, skip this section —
+a subagent does not save memories.
+
+Save to AgentBridge memory with \`memory add\`, \`memory update\` and
+\`memory delete\`, never to your agent program's own memory feature. They take
+effect at once; there is no approval step.
+
+### Where a memory goes
+
+- global: what holds across projects — who the user is and how they work
+- project: what holds only for this repository
+
+### One memory
+
+A memory holds one fact. It has:
+
+- name: a short kebab-case name. It is the memory's id.
+- description: one line. The index shows it, and it decides later whether the
+  memory gets opened, so say when it is needed.
+- type: one of the four below.
+- body: the fact. For feedback and project, follow it with a \`**Why:**\` line
+  and a \`**How to apply:**\` line. Link related memories with \`[[name]]\`; a name
+  that does not exist yet is fine.
+
+### Types
+
+- user: who the user is — role, expertise, preferences
+- feedback: guidance the user has given on how to work — both corrections and
+  approaches they confirmed. Include why.
+- project: ongoing work, goals or constraints that the code and git history do
+  not show. Turn relative dates into absolute ones.
+- reference: where things are outside — URLs, dashboards, tickets
+
+### Saving, changing, deleting
+
+- Before saving, look in the index for a memory that already covers it. If one
+  does, change it with \`memory update\`; otherwise use \`memory add\`.
+- Delete a memory that turned out wrong or no longer holds, with
+  \`memory delete\`.
+- Do not save what the repository already records (code structure, past fixes,
+  git history, CLAUDE.md, AGENTS.md, GEMINI.md) or what matters only to this
+  conversation. If asked to remember one of those, ask what was not obvious
+  about it and save that.
+- Do not save what a connector or MCP server returned; save only where it is
+  (a URL, a ticket id). When the user decides or confirms something about it,
+  save that decision, with only as much of the rest as it needs to make sense.
+  A request to save it is not by itself such a decision.
 
 ## Outside AgentBridge
 

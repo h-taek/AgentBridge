@@ -32,8 +32,8 @@ Open the \`agentbridge-cli\` skill before this one. Command usage lives there:
 the run command and every command's arguments. Commands here are written as
 the part after the run command, the way that skill writes them.
 
-If the session-start notice says you are a subagent, do not use this skill — a
-subagent does not start subagents.
+If your AgentBridge instructions say you are a subagent, do not use this
+skill — a subagent does not start subagents.
 
 This skill is the judgment and the procedure for running other agent sessions
 as subagents. You are the main session — the one that started the subs — and
@@ -366,11 +366,21 @@ and markers:
    existing helpers match the code around them.
 8. In a risk area, give the review sub the viewpoint of an attacker and of
    someone causing an outage.
-9. Verdict: every finding gets its file:line grounds and a severity:
-   critical — not moving on to the next batch or the final review until fixed;
-   important — this work cannot be trusted; minor — ledger only. A defect the
-   plan itself asked for is still important. Set the severity again yourself,
-   by the real effect on users.
+9. Verdict: every finding gets its file:line grounds and a severity. A
+   defect the plan itself asked for is still important. Set the severity
+   again yourself, by the real effect on users.
+   - critical — not moving on to the next batch or the final review until
+     fixed.
+   - important — this work cannot be trusted; fixed in this batch's fix
+     rounds.
+   - minor — you rule whether to fix it; a finding that is not needed is not
+     fixed. A minor you rule to fix goes into this batch's fix bundle when the
+     batch has a critical or important finding, and otherwise into the final
+     review's fix bundle. Minor findings alone never open a fix round.
+   A minor you rule not to fix goes in the ledger as 'awaiting permission',
+   with the finding, its file:line grounds and why you are not fixing it; then
+   carry on without stopping. A verdict that rejects a reviewer's critical or
+   important finding as wrong is asked of the user on the spot.
 10. Fixes: bundle the findings and send them to the original implementation
     sub with \`agent send\` — its context is still there. An isolated sub takes
     the merged result and fixes on top of it, then commits. Only when that sub
@@ -381,7 +391,11 @@ and markers:
     go by 'Escalating to the user' — you rule on them, or ask.
 11. Final whole review: hand the reviewers — one per harness the user uses
     ('Reviewers') — the ledger's deferred findings and verdicts along with the
-    work. Bundle what they find into one sub; re-review happens once.
+    work. Once you have ruled on what they find, and before sending the fix
+    bundle, ask the user about every finding marked 'awaiting permission', all
+    at once. Bundle what the reviewers found, the minor findings you ruled to
+    fix, and whatever the user told you to fix into one sub; re-review happens
+    once.
     Heavy tests (the whole suite, model or machine tests) run once, after all
     fixes are in. A fix after that reruns only the tests that failed.
 12. Closing: close each sub as soon as its part is over, with
@@ -401,8 +415,9 @@ and markers:
     own memory, and never hand off finished work again. The folder holds
     ledgers only — keep anything else (review transcripts and the like) out of
     it. Delete the
-    ledger only once the final whole review and its fixes are done and the
-    orchestration is over, after reporting the list of verdicts to the user.
+    ledger only once the final whole review and its fixes are done, no finding
+    is left 'awaiting permission', and the orchestration is over, after
+    reporting the list of verdicts to the user.
 
 ## Escalating to the user
 

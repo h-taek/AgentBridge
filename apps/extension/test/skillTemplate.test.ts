@@ -92,6 +92,16 @@ describe('agentbridge-cli 스킬 (0.10.0 spec/04 §1)', () => {
     assert.ok(front.includes('what did we say last time'));
     assert.ok(front.includes('agy에서 뭐라고 했어'));
     assert.ok(front.includes('코덱스 쪽 확인해'));
+    // 저장하려 할 때와 다른 스킬이 서브를 시킬 때도 연다 (0.11.0 spec/02 §5.1).
+    assert.ok(front.includes('when you are about to save, change or delete a memory'));
+    assert.ok(front.includes('when another skill tells you to start a subagent or to run claude, codex or agy'));
+  });
+
+  it('cli — 다른 스킬이 시킨 서브도 agent start로 띄우고 직접 실행하지 않는다', () => {
+    const sub = flat(section(md, '## Subagents'));
+    assert.ok(sub.includes('when another skill tells you to start a subagent or to run another agent program'), sub);
+    assert.ok(sub.includes('by running claude, codex or agy from the shell, even when that skill says to'), sub);
+    assert.ok(sub.includes('Only when you split up work on your own, with neither the user nor a skill asking, may you use the built-in tool.'), sub);
   });
 
   it("cli — 'When to run what'에 turns의 두 경우가 있다", () => {
@@ -213,11 +223,16 @@ describe('agentbridge-cli 스킬 (0.10.0 spec/04 §1)', () => {
     }
   });
 
-  // 0.11.0 spec/02 §5.1 — 무엇을 어떻게 적는지는 지시문 한 곳에 둔다. 승인 단계는 없다.
-  it('cli — 기록 절은 지시문의 Memory 절을 가리키고, 승인 단계의 흔적이 없다', () => {
-    const rec = flat(section(md, '## Recording something'));
-    assert.ok(rec.includes('are in the `Memory` section of your AgentBridge instructions'), rec);
+  // 0.11.0 spec/02 §5.1 — 무엇을 어떻게 적는지는 이 스킬 한 곳에 둔다. 승인 단계는 없다.
+  it('cli — 기록 절이 기록 지침을 싣고, 서브는 건너뛰며, 승인 단계가 없다', () => {
+    const rec = flat(text.slice(text.indexOf('## Recording something'), text.indexOf('## Outside AgentBridge')));
+    assert.ok(rec.includes('skip this section — a subagent does not save memories'), rec);
+    assert.ok(rec.includes("never to your agent program's own memory feature"), rec);
     assert.ok(rec.includes('there is no approval step'), rec);
+    for (const h of ['### Where a memory goes', '### One memory', '### Types', '### Saving, changing, deleting']) {
+      assert.ok(rec.includes(h), h);
+    }
+    assert.ok(rec.includes('For feedback and project, follow it with a `**Why:**` line and a `**How to apply:**` line.'), rec);
   });
 });
 
@@ -261,7 +276,7 @@ describe('agentbridge-orchestration 스킬 (0.10.0 spec/04)', () => {
   it('orchestration — 둘째 줄', () => {
     assert.equal(
       flat(paragraphs[1]),
-      'If the session-start notice says you are a subagent, do not use this skill — a subagent does not start subagents.',
+      'If your AgentBridge instructions say you are a subagent, do not use this skill — a subagent does not start subagents.',
     );
   });
 
@@ -528,6 +543,13 @@ describe('agentbridge-orchestration 스킬 (0.10.0 spec/04)', () => {
         'In a risk area, give the review sub the viewpoint of an attacker and of someone causing an outage.',
         // 9단계: 치명은 다음 묶음이나 마지막 리뷰로 넘어가지 않음
         'critical — not moving on to the next batch or the final review until fixed',
+        // 9단계: 경미는 고칠지 판정하고, 안 고치는 것은 '허락 대기'로 적고 멈추지 않는다 (0.11.0 spec/02 §5.2)
+        'minor — you rule whether to fix it; a finding that is not needed is not fixed.',
+        'Minor findings alone never open a fix round.',
+        "A minor you rule not to fix goes in the ledger as 'awaiting permission', with the finding, its file:line grounds and why you are not fixing it; then carry on without stopping.",
+        "A verdict that rejects a reviewer's critical or important finding as wrong is asked of the user on the spot.",
+        // 11단계: 수정 묶음을 보내기 전에 '허락 대기'를 한 번에 묻는다
+        "before sending the fix bundle, ask the user about every finding marked 'awaiting permission', all at once.",
         // 10단계: 원래 구현 서브에 agent send, 회차마다 수정 diff 재검토, 3회까지
         'bundle the findings and send them to the original implementation sub with `agent send`',
         'Only when that sub is gone or stopped on a usage limit, start a new sub from the committed merge.',
@@ -547,7 +569,7 @@ describe('agentbridge-orchestration 스킬 (0.10.0 spec/04)', () => {
         "After opening this skill or after your context was compacted, read that plan's ledger first, trust the ledger and `git log` over your own memory, and never hand off finished work again.",
         // 폴더엔 장부만, 삭제는 마지막 전체 리뷰와 수정까지 끝난 뒤
         'The folder holds ledgers only — keep anything else (review transcripts and the like) out of it.',
-        'Delete the ledger only once the final whole review and its fixes are done and the orchestration is over, after reporting the list of verdicts to the user.',
+        "Delete the ledger only once the final whole review and its fixes are done, no finding is left 'awaiting permission', and the orchestration is over, after reporting the list of verdicts to the user.",
       );
     });
 
@@ -618,20 +640,19 @@ describe('agentbridge-orchestration 스킬 (0.10.0 spec/04)', () => {
   });
 });
 
-// 0.11.0 spec/02 §7 — 정리 스킬은 기억을 새 형식으로 다시 쓰고 목차 예산을 지킨다.
+// 0.11.0 spec/02 §7 — 정리 스킬은 기억을 새 형식으로 다시 쓴다. 목차 예산은 없다.
 describe('cleanup skill (0.11.0 spec/02 §7)', () => {
   const md = renderCleanupSkillMarkdown(OPTS);
   const text = flat(md);
 
-  it('cleanup — 형식 다시 쓰기와 목차 예산이 결정·검증에 있다', () => {
+  it('cleanup — 형식 다시 쓰기가 결정·검증에 있고, 목차 예산으로 기억을 줄이지 않는다', () => {
     const decide = text.slice(text.indexOf('### 3. Decide'), text.indexOf('### 4. Show the plan'));
     assert.ok(decide.includes('- **Rewrite** — the content holds, but the memory does not follow the format.'));
     assert.ok(decide.includes('`**Why:**` and `**How to apply:**`'));
     assert.ok(decide.includes('fix a type the migration\'s default mapping got wrong'));
-    assert.ok(decide.includes('If an index would exceed 9,000 bytes'));
     const verify = text.slice(text.indexOf('### 6. Verify'), text.indexOf('### 7. Finish'));
     assert.ok(verify.includes('`description` is one line of at most 150 characters'));
-    assert.ok(verify.includes("each folder's estimated index is within 9,000 bytes"));
+    assert.ok(!text.includes('9,000'));
   });
 
   it('cleanup — frontmatter의 이름과 발동 문구', () => {

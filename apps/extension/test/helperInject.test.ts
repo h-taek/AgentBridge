@@ -6,8 +6,8 @@ import { join } from 'path';
 
 // 훅 주입 (0.11.0 spec/02 §4).
 //
-// 전체 지시는 띄울 때 실행 인자로 들어간다. 세션 시작 훅은 그 핵심만 짧게 다시 말하고, 매 턴 훅은
-// 글을 싣지 않는다.
+// 지시는 띄울 때 실행 인자로 들어간다. 훅은 글을 싣지 않는다. SessionStart는 등록하지 않지만
+// 업그레이드 전에 심긴 등록이 남아 있을 수 있다.
 
 // 헬퍼는 <저장소 루트>/bin/에 산다. 자기 위치에서 루트를 계산하므로 배치를 실제와 맞춘다.
 // 실제 번들 스크립트로 self-contained 헬퍼를 만든다(번들 정합성까지 검증). ts-node(CommonJS)는
@@ -19,7 +19,7 @@ function bundleHelperInto(userData: string): string {
   return bundlePath;
 }
 
-describe('helper inject — 세션 시작 재확인과 매 턴 (0.11.0 spec/02 §4)', () => {
+describe('helper inject — 글을 싣지 않는다 (0.11.0 spec/02 §4)', () => {
   let tmp: string;
   let bundlePath: string;
   let wsDir: string;
@@ -33,75 +33,30 @@ describe('helper inject — 세션 시작 재확인과 매 턴 (0.11.0 spec/02 �
     bundlePath = bundleHelperInto(userData);
     wsDir = join(userData, 'workspaces', 'ws-1');
     await fsp.mkdir(wsDir, { recursive: true });
-    await fsp.writeFile(
-      join(wsDir, 'workspace.json'),
-      JSON.stringify({
-        sessions: [
-          { sessionId: 'main-1' },
-          { sessionId: 'sub-1', parentSessionId: 'main-1', agentName: 'a' },
-        ],
-      }),
-      'utf8',
-    );
   });
 
   after(async () => {
     if (tmp) await fsp.rm(tmp, { recursive: true, force: true });
   });
 
-  function fire(
-    payload: Record<string, unknown>,
-    opts: { agent?: string; event?: string; session?: string } = {},
-  ): any {
-    const env: NodeJS.ProcessEnv = { ...process.env, AGENTBRIDGE_WS_DIR: wsDir };
-    delete env.AGENTBRIDGE_WS_SESSION;
-    if (opts.session) env.AGENTBRIDGE_WS_SESSION = opts.session;
-    const out = execFileSync(
-      'node',
-      [bundlePath, 'inject', '--agent', opts.agent ?? 'claude', '--event', opts.event ?? 'SessionStart'],
-      { input: JSON.stringify(payload), encoding: 'utf8', env },
-    );
+  function fire(payload: Record<string, unknown>, opts: { agent?: string; event: string; session: string }): any {
+    const env: NodeJS.ProcessEnv = { ...process.env, AGENTBRIDGE_WS_DIR: wsDir, AGENTBRIDGE_WS_SESSION: opts.session };
+    const out = execFileSync('node', [bundlePath, 'inject', '--agent', opts.agent ?? 'claude', '--event', opts.event], {
+      input: JSON.stringify(payload),
+      encoding: 'utf8',
+      env,
+    });
     return JSON.parse(out);
   }
 
-  function startCtx(opts: { session?: string; source?: string } = {}): string {
-    return fire({ source: opts.source ?? 'startup', session_id: 's' }, opts).hookSpecificOutput
-      .additionalContext as string;
-  }
-
-  it('메인은 기록·agent start 재확인을, 서브는 기록 금지·띄우기 금지 재확인을 싣는다', () => {
-    const main = startCtx({ session: 'main-1' });
-    assert.match(main, /^<agentbridge-context>/);
-    assert.match(main, /This is an AgentBridge session\./);
-    assert.match(main, /never to this program's own memory feature/);
-    assert.match(main, /use `agent start`, not the built-in tool/);
-
-    const sub = startCtx({ session: 'sub-1' });
-    assert.match(sub, /This is a subagent session started by AgentBridge\./);
-    assert.match(sub, /Do not save, change or delete memories/);
-    assert.doesNotMatch(sub, /agent start/);
-
-    // 기록에 없는 세션은 메인이다.
-    assert.equal(startCtx({ session: 'nobody' }), main);
-  });
-
-  it('불린 사유와 상관없이 같은 것을 싣는다 — 압축·이어 하기에도 같다', () => {
-    const startup = startCtx({ session: 'main-1' });
-    assert.equal(startCtx({ session: 'main-1', source: 'compact' }), startup);
-    assert.equal(startCtx({ session: 'main-1', source: 'resume' }), startup);
-  });
-
-  it('세션 시작에는 세션 id 캡처도 턴 시작 신호도 쓰지 않는다', async () => {
-    fire({ source: 'startup', session_id: 'codex-native' }, { agent: 'codex', session: 'tok-start' });
+  it('남은 옛 SessionStart 등록에 불려도 글 없이 끝나고, 세션 id 캡처도 턴 시작 신호도 쓰지 않는다', async () => {
+    const claude = fire({ source: 'compact', session_id: 's' }, { event: 'SessionStart', session: 'main-1' });
+    assert.equal(claude.hookSpecificOutput.additionalContext, '');
+    assert.deepEqual(fire({ conversationId: 'c1' }, { agent: 'agy', event: 'SessionStart', session: 'main-1' }), {});
+    fire({ source: 'startup', session_id: 'codex-native' }, { agent: 'codex', event: 'SessionStart', session: 'tok-start' });
     const dir = join(wsDir, 'sessions', 'tok-start');
     await assert.rejects(() => fsp.stat(join(dir, 'captured.json')));
     await assert.rejects(() => fsp.stat(join(dir, 'turn-start.json')));
-  });
-
-  it('agy 세션 시작은 injectSteps로 싣는다', () => {
-    const res = fire({ conversationId: 'c1' }, { agent: 'agy', session: 'main-1' });
-    assert.equal(res.injectSteps.length, 1);
-    assert.match(res.injectSteps[0].ephemeralMessage, /This is an AgentBridge session/);
   });
 
   it('매 턴 훅은 글을 싣지 않는다', () => {

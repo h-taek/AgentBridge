@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// @agentbridge-helper-version 0.9.0
+// @agentbridge-helper-version 0.10.0
 "use strict";
 var __defProp = Object.defineProperty;
 var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
@@ -54,32 +54,10 @@ var init_globalInject = __esm({
   }
 });
 
-// packages/core/src/contextTag.ts
-var contextTag_exports = {};
-__export(contextTag_exports, {
-  CONTEXT_CLOSE_TAG: () => CONTEXT_CLOSE_TAG,
-  CONTEXT_OPEN_TAG: () => CONTEXT_OPEN_TAG,
-  CONTEXT_TAG_NAME_PREFIX: () => CONTEXT_TAG_NAME_PREFIX,
-  wrapInjectedContext: () => wrapInjectedContext
-});
-function wrapInjectedContext(body) {
-  return CONTEXT_OPEN_TAG + "\n\n" + body + "\n" + CONTEXT_CLOSE_TAG;
-}
-var CONTEXT_OPEN_TAG, CONTEXT_CLOSE_TAG, CONTEXT_TAG_NAME_PREFIX;
-var init_contextTag = __esm({
-  "packages/core/src/contextTag.ts"() {
-    "use strict";
-    CONTEXT_OPEN_TAG = "<agentbridge-context>";
-    CONTEXT_CLOSE_TAG = "</agentbridge-context>";
-    CONTEXT_TAG_NAME_PREFIX = "<agentbridge-context";
-  }
-});
-
 // packages/core/bin/agentbridge-memory.js
 var fs = require("fs");
 var path = require("path");
 var { extractSessionIdFromStdin: extractSessionIdFromStdin2 } = (init_globalInject(), __toCommonJS(globalInject_exports));
-var { wrapInjectedContext: wrapInjectedContext2 } = (init_contextTag(), __toCommonJS(contextTag_exports));
 var TERMINATION_EVENTS = /* @__PURE__ */ new Set(["Stop", "StopFailure"]);
 var INJECTION_EVENTS = /* @__PURE__ */ new Set(["UserPromptSubmit", "PreInvocation"]);
 var START_EVENTS = /* @__PURE__ */ new Set(["SessionStart"]);
@@ -187,39 +165,6 @@ function readStdin(timeoutMs) {
       finish();
     });
   });
-}
-function isSubSession(wsDir, sessionToken) {
-  if (!sessionToken || sessionToken !== path.basename(sessionToken)) return false;
-  try {
-    const sessions = JSON.parse(fs.readFileSync(path.join(wsDir, "workspace.json"), "utf8")).sessions || [];
-    const mine = sessions.find((s) => s.sessionId === sessionToken);
-    return !!(mine && mine.parentSessionId);
-  } catch {
-    return false;
-  }
-}
-var START_MAIN = [
-  "This is an AgentBridge session. Follow the `AgentBridge` section of your",
-  "instructions. In short:",
-  "",
-  "- Save memories only to AgentBridge memory (`memory add`, `memory update`,",
-  "  `memory delete`), never to this program's own memory feature.",
-  "- Read the bodies of `Pinned` memories before your first answer.",
-  "- Before an action, look in the memory index for memories about it.",
-  "- When asked to start a subagent, use `agent start`, not the built-in tool."
-];
-var START_SUB = [
-  "This is a subagent session started by AgentBridge. Follow the `AgentBridge`",
-  "section of your instructions. In short:",
-  "",
-  "- Do not save, change or delete memories. Put them at the end of your report",
-  "  under 'To remember'.",
-  "- Read the bodies of `Pinned` memories before your first answer.",
-  "- Before an action, look in the memory index for memories about it.",
-  "- Do not start subagents or new sessions."
-];
-function buildStartInstructions(isSub) {
-  return (isSub ? START_SUB : START_MAIN).join("\n");
 }
 async function main() {
   const parsed = parseArgs(process.argv.slice(2));
@@ -333,13 +278,6 @@ async function main() {
       writeHookError(wsDir, parsed.agent, parsed.event, "\uD134 \uC885\uB8CC \uC2E0\uD638 \uC4F0\uAE30 \uC2E4\uD328 \u2014 " + msg);
     }
     process.stdout.write(JSON.stringify(buildTerminationOutput(parsed.agent)));
-    process.exit(0);
-  }
-  if (START_EVENTS.has(parsed.event)) {
-    const isSub = isSubSession(wsDir, process.env.AGENTBRIDGE_WS_SESSION || "");
-    process.stdout.write(
-      JSON.stringify(buildHookOutput(parsed.agent, parsed.event, wrapInjectedContext2(buildStartInstructions(isSub))))
-    );
     process.exit(0);
   }
   process.stdout.write(JSON.stringify(buildHookOutput(parsed.agent, parsed.event, "")));

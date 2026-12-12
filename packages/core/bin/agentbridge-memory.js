@@ -24,7 +24,7 @@
 
 'use strict'
 
-// @agentbridge-helper-version 0.9.0
+// @agentbridge-helper-version 0.10.0
 // (단일 설치 버전 비교용 — 이 파일을 수정하면 반드시 버전을 올릴 것)
 
 const fs = require('fs')
@@ -33,7 +33,6 @@ const path = require('path')
 // 코어 단일 소스. esbuild가 빌드 때 이 require를 인라인한다(옵션 나) — 런타임 헬퍼 옆엔
 // node_modules가 없어 require('@agentbridge/core')가 불가하다.
 const { extractSessionIdFromStdin } = require('../src/globalInject')
-const { wrapInjectedContext } = require('../src/contextTag')
 
 // claude/codex/agy 모두 stdout JSON의 `hookEventName`이 *호출된 hook event 이름과 정확히 일치*
 // 해야 한다. 일치 안 하면 CLI host가 "expected X but got Y" 에러로 hook을 거부 (claude는 warning,
@@ -44,8 +43,8 @@ const { wrapInjectedContext } = require('../src/contextTag')
 //
 // agent별 *허용 가능한 이벤트* 화이트리스트는 hookInstaller가 관리. helper는 받은 값을 그대로 emit.
 //
-// 세션 시작 훅은 짧은 재확인만 싣는다(0.11.0 spec/02 §4). 전체 지시는 띄울 때 실행 인자로 들어간다.
-// 매 턴 훅은 글을 싣지 않고 턴 시작 신호만 쓴다.
+// 훅은 글을 싣지 않는다(0.11.0 spec/02 §4). 지시는 띄울 때 실행 인자로 들어가고, SessionStart는
+// 등록하지 않는다. 매 턴 훅은 턴 시작 신호만 쓴다.
 
 // 턴 종료 이벤트 (0.5.0 A-2). 이 이벤트에서는 컨텍스트를 싣지 않고 종료 신호 파일만 쓴다.
 // 호스트가 그 신호를 받아 transcript를 읽는다 — 폴링으로 파일이 자랐는지 훔쳐보지 않는다.
@@ -56,7 +55,8 @@ const TERMINATION_EVENTS = new Set(['Stop', 'StopFailure'])
 // 대상으로 하면 향후 등록될 다른 이벤트(PostInvocation 등)가 조용히 시작 신호로 새기 쉽다.
 const INJECTION_EVENTS = new Set(['UserPromptSubmit', 'PreInvocation'])
 
-// 세션 시작 이벤트. 세 하니스 모두 이 이름이다. claude·codex는 압축 뒤에도 같은 이벤트로 다시 불린다.
+// 세션 시작 이벤트. 등록하지 않지만(0.11.0 spec/02 §4) 아직 남은 옛 등록에 불릴 수 있다 — 그때는
+// 캡처하지 않고 글 없이 끝낸다.
 const START_EVENTS = new Set(['SessionStart'])
 
 // 종료 페이로드를 하니스 차이 없는 한 모양으로 정규화한다.
@@ -167,50 +167,6 @@ function readStdin(timeoutMs) {
   })
 }
 
-
-// 훅이 나르는 것 (0.11.0 spec/01).
-//
-// 세션 시작 때 한 번 안내문을 싣는다 — 무엇이 보관되는지, 기억 목차의 자리, 하니스 자체 메모리
-// 금지, 서브에이전트, 답 언어. 언제 무엇을 찾아볼지와 명령의 쓰임은 `agentbridge-cli` 스킬이 맡는다.
-// 이 세션이 서브인지 (0.9.0 spec/03 §2). 판정은 세션 기록의 parentSessionId다 — 작업 폴더로 가르지
-// 않는다. 기록을 못 읽거나 자기 세션이 없으면 메인으로 본다. 그래야 지금 동작이 안 깨진다.
-function isSubSession(wsDir, sessionToken) {
-  if (!sessionToken || sessionToken !== path.basename(sessionToken)) return false
-  try {
-    const sessions = JSON.parse(fs.readFileSync(path.join(wsDir, 'workspace.json'), 'utf8')).sessions || []
-    const mine = sessions.find((s) => s.sessionId === sessionToken)
-    return !!(mine && mine.parentSessionId)
-  } catch {
-    return false
-  }
-}
-
-// 세션 시작 재확인 (0.11.0 spec/02 §4). 전체 지시는 실행 인자로 들어간 'AgentBridge' 절에 있다.
-const START_MAIN = [
-  'This is an AgentBridge session. Follow the `AgentBridge` section of your',
-  'instructions. In short:',
-  '',
-  '- Save memories only to AgentBridge memory (`memory add`, `memory update`,',
-  "  `memory delete`), never to this program's own memory feature.",
-  '- Read the bodies of `Pinned` memories before your first answer.',
-  '- Before an action, look in the memory index for memories about it.',
-  '- When asked to start a subagent, use `agent start`, not the built-in tool.'
-]
-
-const START_SUB = [
-  'This is a subagent session started by AgentBridge. Follow the `AgentBridge`',
-  'section of your instructions. In short:',
-  '',
-  '- Do not save, change or delete memories. Put them at the end of your report',
-  "  under 'To remember'.",
-  '- Read the bodies of `Pinned` memories before your first answer.',
-  '- Before an action, look in the memory index for memories about it.',
-  '- Do not start subagents or new sessions.'
-]
-
-function buildStartInstructions(isSub) {
-  return (isSub ? START_SUB : START_MAIN).join('\n')
-}
 
 async function main() {
   const parsed = parseArgs(process.argv.slice(2))
@@ -345,16 +301,7 @@ async function main() {
     process.exit(0)
   }
 
-  // 세션 시작 (0.11.0 spec/02 §4). 불린 사유(startup·resume·clear·compact·fork)는 보지 않고 매번 싣는다.
-  if (START_EVENTS.has(parsed.event)) {
-    const isSub = isSubSession(wsDir, process.env.AGENTBRIDGE_WS_SESSION || '')
-    process.stdout.write(
-      JSON.stringify(buildHookOutput(parsed.agent, parsed.event, wrapInjectedContext(buildStartInstructions(isSub))))
-    )
-    process.exit(0)
-  }
-
-  // 매 턴 훅은 글을 싣지 않는다 (spec/02 §4). 턴 시작 신호는 위에서 이미 썼다.
+  // 훅은 글을 싣지 않는다 (spec/02 §4). 턴 시작 신호는 위에서 이미 썼다.
   process.stdout.write(JSON.stringify(buildHookOutput(parsed.agent, parsed.event, '')))
   process.exit(0)
 }

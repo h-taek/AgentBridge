@@ -34,7 +34,6 @@ function assertWorkspaceCwd(cwd: string, label: string, homeDir?: string): void 
 }
 
 type HookEventName =
-  | 'SessionStart'
   | 'UserPromptSubmit'
   | 'PreInvocation'
   | 'PostInvocation'
@@ -199,15 +198,12 @@ export function createHookInstaller(opts: HookInstallerOptions): HookInstaller {
       }
     }
 
-    // SessionStart는 세션 시작 안내문을 싣는다 (0.11.0 spec/01 §1). 압축 뒤에도 같은 이벤트로 다시 불린다.
-    // UserPromptSubmit은 다섯 턴 기록 블록만 싣는다.
+    // SessionStart는 등록하지 않는다 (0.11.0 spec/02 §4) — 지시는 실행 인자로 들어간다. 우리 항목을
+    // 다시 쓰면서 옛 SessionStart 항목도 함께 걷힌다. UserPromptSubmit은 턴 시작 신호만 쓴다.
     // Stop·StopFailure는 턴 기록의 트리거다 (0.5.0 A-2). StopFailure를 빠뜨리면 API·모델 오류로
     // 끊긴 턴에 Stop이 오지 않아 그 턴이 통째로 유실된다 (research 04 §1).
     // SubagentStop은 등록하지 않는다 — 자식 종료는 부모 턴이 아니고, claude는 자식에 Stop을 쏘지 않는다.
     const merged = mergeClaudeHooks(existing, {
-      SessionStart: {
-        hooks: [{ type: 'command', command: buildHookCommand('claude', 'SessionStart') }],
-      },
       UserPromptSubmit: {
         hooks: [{ type: 'command', command: buildHookCommand('claude', 'UserPromptSubmit') }],
       },
@@ -361,12 +357,8 @@ export function createHookInstaller(opts: HookInstallerOptions): HookInstaller {
       }
     }
 
-    // SessionStart는 세션 시작 안내문을 싣는다 (0.11.0 spec/01 §1). 압축 뒤에도 같은 이벤트로 다시
-    // 불린다. 세션 id는 이 훅에서 캡처하지 않는다 — codex·agy는 첫 턴 훅이 id를 확정한다.
+    // SessionStart는 등록하지 않는다 (0.11.0 spec/02 §4). 세션 id는 첫 턴 훅이 확정한다.
     const merged = mergeCodexHooks(existing, {
-      SessionStart: {
-        hooks: [{ type: 'command', command: buildHookCommand('codex', 'SessionStart') }],
-      },
       UserPromptSubmit: {
         hooks: [{ type: 'command', command: buildHookCommand('codex', 'UserPromptSubmit') }],
       },
@@ -392,7 +384,6 @@ export function createHookInstaller(opts: HookInstallerOptions): HookInstaller {
   }
   interface AgyHookGroup {
     enabled?: boolean;
-    SessionStart?: AgyHookAction[];
     PreInvocation?: AgyHookAction[];
     Stop?: AgyHookAction[];
     _agentbridge_managed?: true;
@@ -424,8 +415,7 @@ export function createHookInstaller(opts: HookInstallerOptions): HookInstaller {
     const merged: AgyHooksRoot = { ...existing };
     merged[AGY_GROUP] = {
       enabled: true,
-      // 새 대화가 시작될 때 한 번 불린다 (0.11.0 spec/01 §1). agy는 압축 뒤에 다시 부르지 않는다.
-      SessionStart: [{ type: 'command', command: buildHookCommand('agy', 'SessionStart') }],
+      // SessionStart는 등록하지 않는다 (0.11.0 spec/02 §4). 그룹을 통째로 다시 쓰므로 옛 항목도 빠진다.
       PreInvocation: [{ type: 'command', command: buildHookCommand('agy', 'PreInvocation') }],
       // 턴 기록 트리거 (0.5.0 A-2). agy에는 자식 전용 종료 이벤트가 없어 conversationId로 가른다.
       Stop: [{ type: 'command', command: buildHookCommand('agy', 'Stop') }],

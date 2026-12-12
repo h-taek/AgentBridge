@@ -187,20 +187,18 @@ export function createCliAdapters(opts: CliAdapterOptions): CliAdapterSet {
       // 이어 열 때는 부모 id가 안 넘어올 수 있어 세션 기록으로도 본다.
       const isSub = !!parentSessionId || (await isSubSessionCaller(wsDir, sessionId));
       const globalDir = getGlobalDir(opts.storageRoot);
-      const refs: Record<string, { path: string; content: string } | null> = { global: null, project: null };
+      // 목차는 경로만 준다. 띄우기 전에 다시 만들어 모델이 읽을 파일이 최신이게 한다.
+      const paths: Record<string, string | null> = { global: null, project: null };
       for (const scope of MEMORY_SCOPES) {
         const profileId = await resolveProfileIdForScope(wsDir, scope);
         if (!profileId) continue;
-        const path = await syncProfileIndex(globalDir, profileId, scope).catch(() => null);
-        if (!path) continue;
-        refs[scope] = { path, content: await fs.readFile(path, 'utf8').catch(() => '') };
+        paths[scope] = await syncProfileIndex(globalDir, profileId, scope).catch(() => null);
       }
       const text = buildAgentBridgeInstructions({
         isSub,
         run: renderRunPrefix({ execPath: process.execPath, cliPath: opts.cliPath }),
-        globalIndex: refs.global,
-        projectIndex: refs.project,
-        indexMode: kind === 'agy' ? 'include' : 'inline',
+        globalIndexPath: paths.global,
+        projectIndexPath: paths.project,
       });
       const sessionDir = join(wsDir, 'sessions', sessionId);
       if (kind === 'codex') return ['-c', `developer_instructions=${JSON.stringify(text)}`];
@@ -210,7 +208,7 @@ export function createCliAdapters(opts: CliAdapterOptions): CliAdapterSet {
         await fs.writeFile(file, text, 'utf8');
         return ['--append-system-prompt-file', file];
       }
-      // agy: 이 폴더를 작업 영역에 붙이면 그 GEMINI.md를 매 턴 규칙으로 읽는다(research/02 §3.4).
+      // agy: 이 폴더를 작업 영역에 붙이면 그 GEMINI.md를 매 턴 규칙으로 읽는다(research/02 §3.4·§3.6).
       const agyDir = join(sessionDir, 'agy');
       await fs.mkdir(agyDir, { recursive: true });
       await fs.writeFile(join(agyDir, 'GEMINI.md'), text, 'utf8');
