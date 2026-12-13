@@ -70,7 +70,7 @@ const COMMANDS = [
   ['status', '어디에 무엇이 깔려 있는지와 배선 자가 진단'],
   ['agent models [--harness]', '하니스별로 고를 수 있는 모델과 effort'],
   ['agent models set <모델 id>', '모델표에 점수·비고를 적는다 (--coding --reasoning --agent --price 입력/출력 --note --tier)'],
-  ['agent start', '서브에이전트를 띄운다 (--prompt "..." [--harness claude,codex,agy] [--model] [--effort] [--isolate])'],
+  ['agent start', '서브에이전트를 띄운다 (--title "..." --prompt "..." [--harness claude,codex,agy] [--model] [--effort] [--isolate])'],
   ['agent list', '띄운 서브의 목록과 상태'],
   ['agent check', '끝난 서브가 있는지 본다 (--wait면 생길 때까지, --for <초>로 상한 조정)'],
   ['agent read <이름>', '그 서브의 기록 전문 (--last N으로 자름, --screen이면 지금 화면만)'],
@@ -287,6 +287,8 @@ async function dispatch(cmd, args, wsDir, storageRoot) {
         case 'start': {
           const prompt = strOption(rest, '--prompt')
           if (!prompt) fail('agent start에는 --prompt가 온다')
+          const title = strOption(rest, '--title')
+          if (!title || !title.trim()) fail('agent start에는 --title이 온다')
           const raw = strOption(rest, '--harness')
           const harnesses = raw ? raw.split(',').map((h) => h.trim()).filter(Boolean) : ['claude']
           if (raw !== undefined && harnesses.length === 0) fail('--harness에 값이 없다')
@@ -302,6 +304,7 @@ async function dispatch(cmd, args, wsDir, storageRoot) {
           return agentStart(sessionDir(wsDir), prompt, harnesses, rest.includes('--isolate'), {
             models,
             efforts,
+            title,
           })
         }
         case 'send': {

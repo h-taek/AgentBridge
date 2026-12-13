@@ -14,12 +14,8 @@ import { join } from 'path';
 import { randomUUID } from 'crypto';
 import { promises as fsp } from 'fs';
 import {
-  deriveSessionTitle,
   issueBridgeName,
   listAgentBranches,
-  runSessionNaming,
-  buildSessionNamePrompt,
-  parseSessionName,
   HOST_AGENT_START,
   HOST_AGENT_SEND,
   HOST_AGENT_STOP,
@@ -51,16 +47,12 @@ import {
 } from '@agentbridge/core';
 import { homedir } from 'os';
 import type { CliKind } from '../shared/types';
-import { getActivePanel, updateSessionTabTitle } from '../views/chatPanel';
+import { getActivePanel } from '../views/chatPanel';
 import * as workspaceStore from './workspaceStore';
-import { getWorkspaceStore, getCoreEnvProbe, getLogger, resolveRefineDecision } from './coreInstances';
+import { getWorkspaceStore } from './coreInstances';
 import * as output from '../log/output';
 import { registerRepo, unregisterRepo } from './scmView';
 import { createHarnessRunner } from './modelLookup';
-
-// 서브 이름을 짓는 헤드리스 호출 상한. 메인 세션의 자동 명명과 같은 값이다 — 첫 프롬프트 하나만
-// 보내는 가벼운 호출이라 짧게 잡는다.
-const SUBAGENT_NAMING_TIMEOUT_MS = 20_000;
 
 export interface SubagentDeps {
   buildOpts: (
@@ -92,6 +84,8 @@ export interface SpawnRequest {
   parentSessionId: string;
   // 메인이 시키는 일. 첫 턴에 한 번 들어간다.
   prompt: string;
+  // 메인이 정한 서브 이름 (0.11.0 spec/03 §4). 같은 스폰의 서브들이 같은 이름을 쓴다.
+  title: string;
   // 같은 프롬프트로 띄울 하니스들. 하나일 수도 여럿일 수도 있다.
   harnesses: CliKind[];
   // 참이면 서브마다 새 worktree를 만들고 거기서 띄운다 (0.5.0 B-7). 기본은 원본이다 —
@@ -162,29 +156,6 @@ async function issueNames(workspaceId: string, count: number, repoPath: string):
   return issued;
 }
 
-// 표시 이름 — 한 번의 스폰으로 묶인 서브들이 이름 하나를 공유하고 뒤에 모델명을 붙인다(B-7).
-// 명명이 스폰을 막지 않도록 먼저 절단 이름으로 띄우고, 헤드리스 이름이 나오면 갱신한다.
-function displayTitle(base: string, model: CliKind): string {
-  return `${base}-${model}`;
-}
-
-async function renameBatch(
-  workspaceId: string,
-  subs: SpawnedSub[],
-  base: string,
-  onRenamed: (sessionId: string, title: string) => void,
-): Promise<void> {
-  for (const sub of subs) {
-    const title = displayTitle(base, sub.model);
-    try {
-      await getWorkspaceStore().updateSessionMeta(workspaceId, sub.sessionId, { title });
-      onRenamed(sub.sessionId, title);
-    } catch {
-      /* non-fatal — 절단 이름이 남는다 */
-    }
-  }
-}
-
 // 우리가 만든 폴더이므로 신뢰를 선점한다. 필요한 것은 agy 하나다 — claude는 저장소 단위로
 // 판단해 worktree가 자동 통과하고 codex는 프롬프트가 뜨지 않았다(research 02 §2). 사용자가
 // 만든 폴더에서는 이 우회를 하지 않는다(A-3).
@@ -236,9 +207,6 @@ export async function spawnSubagents(req: SpawnRequest): Promise<SpawnedSub[]> {
 
   const names = await issueNames(req.workspaceId, req.harnesses.length, cwd);
 
-  // 명명이 스폰을 막지 않는다. 절단 이름으로 먼저 띄우고 헤드리스 이름은 나중에 얹는다.
-  const fallbackBase = deriveSessionTitle(req.prompt) ?? 'agent';
-
   const spawned: SpawnedSub[] = [];
   for (let i = 0; i < req.harnesses.length; i++) {
     const model = req.harnesses[i];
@@ -249,11 +217,15 @@ export async function spawnSubagents(req: SpawnRequest): Promise<SpawnedSub[]> {
     // 레코드가 먼저다. 띄우다 실패해도 레코드는 남고, 레코드 없이 뜬 서브는 없다. 격리에서는
     // 이 순서가 고아 판정의 근거가 된다 — 레코드 없이 남은 폴더만 비정상 종료의 흔적이다(B-7).
     const sessionId = randomUUID();
+    // 이름도 레코드와 함께 적는다 — 트리에 이름 없는 행이 잠깐 뜨지 않게. claude는 기동 인자로
+    // 이름을 받고, codex·agy는 하니스 세션이 생기면 넣는다 (0.11.0 spec/03 §4).
     await store.addSession(req.workspaceId, model, 'cli', sessionId, {
       parentSessionId: req.parentSessionId,
       agentName: name,
       ...(subModel ? { subModel } : {}),
       ...(subEffort ? { subEffort } : {}),
+      title: req.title,
+      ...(model === 'claude' ? {} : { pendingHarnessTitle: req.title }),
     });
 
     // 격리를 골랐으면 여기서 폴더가 생긴다. 실패하면 그 서브만 접고 나머지는 계속 띄운다 —
@@ -285,13 +257,9 @@ export async function spawnSubagents(req: SpawnRequest): Promise<SpawnedSub[]> {
       freshSession: true,
       ...(subModel ? { subModel } : {}),
       ...(subEffort ? { subEffort } : {}),
+      title: req.title,
     });
-    // 제목을 지금 박는 이유는 둘이다. 트리에 이름 없는 행이 잠깐 뜨는 것을 막고, 세션별 자동
-    // 명명이 서브마다 따로 도는 것을 막는다(그쪽은 제목이 비어 있을 때만 돈다).
-    await store.updateSessionMeta(req.workspaceId, sessionId, {
-      title: displayTitle(fallbackBase, model),
-    });
-    opts.terminalName = displayTitle(fallbackBase, model);
+    opts.terminalName = req.title;
 
     await deps.openPanel(opts, req.workspaceId, true);
     spawned.push({
@@ -313,29 +281,7 @@ export async function spawnSubagents(req: SpawnRequest): Promise<SpawnedSub[]> {
 
   deps.refreshTree();
 
-  // 헤드리스 명명은 스폰 한 번에 한 번이다. 실패해도 절단 이름이 남으므로 기다리지 않는다.
-  void nameBatch(req, spawned, fallbackBase);
-
   return spawned;
-}
-
-async function nameBatch(req: SpawnRequest, spawned: SpawnedSub[], fallbackBase: string): Promise<void> {
-  try {
-    const choice = await runSessionNaming({
-      decision: resolveRefineDecision(req.harnesses[0]),
-      prompt: buildSessionNamePrompt({ userText: req.prompt }),
-      envProbe: getCoreEnvProbe(),
-      logger: { log: (m) => getLogger().log(m), warn: (m) => getLogger().warn(m) },
-      timeoutMs: SUBAGENT_NAMING_TIMEOUT_MS,
-    });
-    const parsed = parseSessionName(choice.result.assistantText);
-    const base = parsed.ok ? parsed.name : fallbackBase;
-    if (base === fallbackBase) return;
-    await renameBatch(req.workspaceId, spawned, base, updateSessionTabTitle);
-    deps?.refreshTree();
-  } catch (err) {
-    output.warn(`subagents: 헤드리스 명명 실패 — ${String(err)}`);
-  }
 }
 
 // ─── 호스트 처리기 (0.5.0 W3) ────────────────────────────────────────────
@@ -421,6 +367,8 @@ export function createStartHandler(handlerDeps?: { run?: HarnessRunner; timeoutM
     const p = payloadOf(req);
     const prompt = str(p.prompt);
     if (!prompt) throw new Error('프롬프트가 비어 있다');
+    const title = str(p.title);
+    if (!title) throw new Error('이름이 비어 있다. agent start에는 --title이 온다');
     const raw = Array.isArray(p.harnesses) ? p.harnesses.map(str).filter(Boolean) : [];
     const harnesses = (raw.length ? raw : [str(p.harness) || 'claude']).map((h) => {
       if (!KNOWN_HARNESSES.includes(h as CliKind)) throw new Error(`모르는 하니스다: ${h}`);
@@ -446,6 +394,7 @@ export function createStartHandler(handlerDeps?: { run?: HarnessRunner; timeoutM
       workspaceId,
       parentSessionId: sessionId,
       prompt,
+      title,
       harnesses,
       isolate,
       models,

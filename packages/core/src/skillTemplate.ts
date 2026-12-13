@@ -169,8 +169,8 @@ single piece of work is not orchestration.
                 [--tier frontier|smart|standard|light|off]
                                   write one model's scores, note or tier into
                                   the model table
-    agent start --prompt "..." [--harness claude,codex,agy] [--isolate]
-                [--model <name> [--effort <level>]]
+    agent start --title "..." --prompt "..." [--harness claude,codex,agy]
+                [--isolate] [--model <name> [--effort <level>]]
     agent list                    the subs you started, and their state
     agent check [--wait] [--for <seconds>]
     agent read <name> [--last N] [--screen]
@@ -197,6 +197,20 @@ with an unknown field (top-level or inside a record) is wrongly shaped and
 
 \`agent start\` returns the names it issued — that is what the other commands
 take. Default harness is claude; pass several to run the same prompt on each.
+
+\`--title\` is the sub's name: the harness, its tab and the session list show it.
+It is required, and you choose it as \`<NN> <task> <source>\`:
+
+- NN: two digits — the plan step number when the work is a plan step,
+  otherwise the order in which you started it this session
+- task: a short noun phrase for what the sub does
+- source: the document the work comes from, such as \`plan03\` or \`spec02\`;
+  leave it out when there is none
+
+For example \`01 기억 목차 경로화 plan03\`. When you run the same work on several
+harnesses, give them all the same title and do not add the harness to it — the
+harness is shown separately. The title is not what commands take; they take the
+names \`agent start\` returns.
 
 Put the whole instruction in \`--prompt\` (\`agent send\` too). Do not write it
 to a file and hand the sub the path. Some models' safety classifiers rank what
