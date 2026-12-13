@@ -26,6 +26,9 @@ import { resolveProfileIdForScope } from '../agentCli/read';
 import { isSubSessionCaller } from '../agentCli/write';
 import { renderRunPrefix } from '../skillTemplate';
 
+// agy 언어 서버의 CSRF 토큰을 정하는 기동 환경 변수 (research/04).
+export const AGY_CSRF_TOKEN_ENV = 'ANTIGRAVITY_SERVER_CSRF_TOKEN';
+
 export type CliAdapterOptions = {
   envProbe: EnvProbe;
   // 옵셔널 — 미제공 시 buildSpawnOptions가 hook 설치 단계 skip. 데스크탑처럼 자체 hook 시스템을
@@ -70,6 +73,9 @@ export type SpawnExtras = {
   // 서브에이전트에 지정된 모델 이름과 effort (0.8.0). 주지 않으면 각 하니스가 자기 설정을 쓴다.
   subModel?: string;
   subEffort?: string;
+  // 서브를 띄우는 메인이 정한 이름 (0.11.0 spec/03 §4). claude는 기동 인자로 받고, codex·agy는
+  // 호스트가 하니스 세션이 생긴 뒤 넣는다.
+  title?: string;
 };
 
 // 모델·effort 지정이 있을 때만 하니스별 인자로 바꾼다 (0.8.0). 프롬프트나 이어 열기 인자와
@@ -276,8 +282,18 @@ export function createCliAdapters(opts: CliAdapterOptions): CliAdapterSet {
         const prefixArgs = userArgs('claude');
         const modelArgs = buildModelArgs('claude', extras);
         const promptArgs = !resuming && extras?.initialPrompt ? ['--', extras.initialPrompt] : [];
+        // 이어 열 때는 넣지 않는다 — 그 뒤 하니스나 사용자가 바꾼 이름을 되돌리게 된다.
+        const nameArgs = !resuming && extras?.title ? ['--name', extras.title] : [];
         const memArgs = await instructionArgs('claude', wsDir, sessionId, extras?.parentSessionId);
-        const args = [...prefixArgs, ...sessionArgs, ...accessArgs, ...memArgs, ...modelArgs, ...promptArgs];
+        const args = [
+          ...prefixArgs,
+          ...sessionArgs,
+          ...accessArgs,
+          ...memArgs,
+          ...modelArgs,
+          ...nameArgs,
+          ...promptArgs,
+        ];
 
         return {
           command,
@@ -383,6 +399,9 @@ export function createCliAdapters(opts: CliAdapterOptions): CliAdapterSet {
           AGENTBRIDGE_WS_SESSION: sessionId,
           AGENTBRIDGE_WS_DIR: wsDir,
           ...(opts.cliPath ? { AGENTBRIDGE_CLI: opts.cliPath } : {}),
+          // 켜진 agy의 언어 서버에 이름 바꾸기를 보낼 때 쓰는 토큰. agy는 이 값을 CSRF 토큰으로
+          // 쓴다. 호스트는 PTY의 기동 환경에서 다시 읽는다 (0.11.0 spec/03 §5).
+          [AGY_CSRF_TOKEN_ENV]: randomUUID(),
         };
         const hookCaptureFilePath = resolveHookCaptureFile(wsDir, sessionId);
         const turnSignalFilePath = resolveTurnSignalFile(wsDir, sessionId);

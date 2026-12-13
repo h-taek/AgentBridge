@@ -639,12 +639,13 @@ describe('agent CLI — 골격과 신원 해소 (0.5.0 W1)', () => {
     };
 
     const single = await runWithHost(
-      ['agent', 'start', '--prompt', '작업', '--model', 'opus', '--effort', 'high'],
+      ['agent', 'start', '--title', '01 작업', '--prompt', '작업', '--model', 'opus', '--effort', 'high'],
       handlers,
     );
     assert.equal(single.status, 0);
     assert.deepEqual(payloads[0], {
       prompt: '작업',
+      title: '01 작업',
       harnesses: ['claude'],
       isolate: false,
       models: { claude: 'opus' },
@@ -655,6 +656,8 @@ describe('agent CLI — 골격과 신원 해소 (0.5.0 W1)', () => {
       [
         'agent',
         'start',
+        '--title',
+        '01 작업',
         '--prompt',
         '작업',
         '--harness',
@@ -669,6 +672,7 @@ describe('agent CLI — 골격과 신원 해소 (0.5.0 W1)', () => {
     assert.equal(pairedSingle.status, 0);
     assert.deepEqual(payloads[1], {
       prompt: '작업',
+      title: '01 작업',
       harnesses: ['codex'],
       isolate: false,
       models: { codex: 'gpt-6-luna' },
@@ -679,6 +683,8 @@ describe('agent CLI — 골격과 신원 해소 (0.5.0 W1)', () => {
       [
         'agent',
         'start',
+        '--title',
+        '01 작업',
         '--prompt',
         '작업',
         '--harness',
@@ -693,6 +699,7 @@ describe('agent CLI — 골격과 신원 해소 (0.5.0 W1)', () => {
     assert.equal(multiSame.status, 0);
     assert.deepEqual(payloads[2], {
       prompt: '작업',
+      title: '01 작업',
       harnesses: ['claude', 'claude'],
       isolate: false,
       models: { claude: 'opus' },
@@ -701,21 +708,21 @@ describe('agent CLI — 골격과 신원 해소 (0.5.0 W1)', () => {
 
     // 같은 하니스 둘은 하니스가 하나인 것이다 — 짝 없이 단일 값을 받는다.
     const sameSingle = await runWithHost(
-      ['agent', 'start', '--prompt', '작업', '--harness', 'claude,claude', '--model', 'opus', '--effort', 'high'],
+      ['agent', 'start', '--title', '01 작업', '--prompt', '작업', '--harness', 'claude,claude', '--model', 'opus', '--effort', 'high'],
       handlers,
     );
     assert.equal(sameSingle.status, 0);
     assert.deepEqual(payloads[3], payloads[2]);
   });
 
-  it('agent start — CLI 형식 거절 세 경우를 exit 2로 거절한다', () => {
+  it('agent start — CLI 형식 거절 네 경우를 exit 2로 거절한다', () => {
     const env: NodeJS.ProcessEnv = {
       ...process.env,
       AGENTBRIDGE_WS_DIR: wsDir,
       AGENTBRIDGE_WS_SESSION: HOST_SESSION,
     };
     const runStart = (args: string[]) =>
-      spawnSync('node', [cliPath, 'agent', 'start', '--prompt', '작업', ...args], {
+      spawnSync('node', [cliPath, 'agent', 'start', '--title', '01 작업', '--prompt', '작업', ...args], {
         encoding: 'utf8',
         env,
       });
@@ -759,6 +766,11 @@ describe('agent CLI — 골격과 신원 해소 (0.5.0 W1)', () => {
     ]);
     assert.equal(effortOnlyMulti.status, 2);
     assert.match(effortOnlyMulti.stderr, /codex에 --effort만 있다\. --model과 함께 쓴다/);
+
+    // 4) 이름이 없다 (0.11.0 spec/03 §4)
+    const noTitle = spawnSync('node', [cliPath, 'agent', 'start', '--prompt', '작업'], { encoding: 'utf8', env });
+    assert.equal(noTitle.status, 2);
+    assert.match(noTitle.stderr, /agent start에는 --title이 온다/);
   });
 
   // ── agent read --screen (0.8.0 spec/08 §2-2) ─────────────────────────────

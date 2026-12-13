@@ -6421,7 +6421,7 @@ async function callHost(sessionDir2, kind, payload) {
   return result.output;
 }
 function agentStart(sessionDir2, prompt, harnesses, isolate, opts) {
-  const payload = { prompt, harnesses, isolate };
+  const payload = { prompt, harnesses, isolate, ...opts?.title ? { title: opts.title } : {} };
   if (opts?.models && Object.keys(opts.models).length > 0) {
     payload.models = opts.models;
   }
@@ -6886,7 +6886,7 @@ var COMMANDS = [
   ["status", "\uC5B4\uB514\uC5D0 \uBB34\uC5C7\uC774 \uAE54\uB824 \uC788\uB294\uC9C0\uC640 \uBC30\uC120 \uC790\uAC00 \uC9C4\uB2E8"],
   ["agent models [--harness]", "\uD558\uB2C8\uC2A4\uBCC4\uB85C \uACE0\uB97C \uC218 \uC788\uB294 \uBAA8\uB378\uACFC effort"],
   ["agent models set <\uBAA8\uB378 id>", "\uBAA8\uB378\uD45C\uC5D0 \uC810\uC218\xB7\uBE44\uACE0\uB97C \uC801\uB294\uB2E4 (--coding --reasoning --agent --price \uC785\uB825/\uCD9C\uB825 --note --tier)"],
-  ["agent start", '\uC11C\uBE0C\uC5D0\uC774\uC804\uD2B8\uB97C \uB744\uC6B4\uB2E4 (--prompt "..." [--harness claude,codex,agy] [--model] [--effort] [--isolate])'],
+  ["agent start", '\uC11C\uBE0C\uC5D0\uC774\uC804\uD2B8\uB97C \uB744\uC6B4\uB2E4 (--title "..." --prompt "..." [--harness claude,codex,agy] [--model] [--effort] [--isolate])'],
   ["agent list", "\uB744\uC6B4 \uC11C\uBE0C\uC758 \uBAA9\uB85D\uACFC \uC0C1\uD0DC"],
   ["agent check", "\uB05D\uB09C \uC11C\uBE0C\uAC00 \uC788\uB294\uC9C0 \uBCF8\uB2E4 (--wait\uBA74 \uC0DD\uAE38 \uB54C\uAE4C\uC9C0, --for <\uCD08>\uB85C \uC0C1\uD55C \uC870\uC815)"],
   ["agent read <\uC774\uB984>", "\uADF8 \uC11C\uBE0C\uC758 \uAE30\uB85D \uC804\uBB38 (--last N\uC73C\uB85C \uC790\uB984, --screen\uC774\uBA74 \uC9C0\uAE08 \uD654\uBA74\uB9CC)"],
@@ -7071,6 +7071,8 @@ async function dispatch(cmd, args, wsDir, storageRoot) {
         case "start": {
           const prompt = strOption(rest, "--prompt");
           if (!prompt) fail("agent start\uC5D0\uB294 --prompt\uAC00 \uC628\uB2E4");
+          const title = strOption(rest, "--title");
+          if (!title || !title.trim()) fail("agent start\uC5D0\uB294 --title\uC774 \uC628\uB2E4");
           const raw = strOption(rest, "--harness");
           const harnesses = raw ? raw.split(",").map((h) => h.trim()).filter(Boolean) : ["claude"];
           if (raw !== void 0 && harnesses.length === 0) fail("--harness\uC5D0 \uAC12\uC774 \uC5C6\uB2E4");
@@ -7085,7 +7087,8 @@ async function dispatch(cmd, args, wsDir, storageRoot) {
           }
           return agentStart2(sessionDir(wsDir), prompt, harnesses, rest.includes("--isolate"), {
             models,
-            efforts
+            efforts,
+            title
           });
         }
         case "send": {

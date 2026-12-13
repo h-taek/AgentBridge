@@ -127,7 +127,7 @@ describe('agentbridge-cli 스킬 (0.10.0 spec/04 §1)', () => {
   it('cli — 명령 사용법은 남고 운용 판단은 넘긴다', () => {
     const subs = section(md, '## Subagents');
     for (const kept of [
-      'agent start --prompt',
+      'agent start --title "..." --prompt',
       'agent models set <model id>',
       'agent close --round',
       'agent check [--wait] [--for <seconds>]',

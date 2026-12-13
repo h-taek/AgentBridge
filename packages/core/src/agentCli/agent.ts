@@ -381,6 +381,8 @@ async function callHost(sessionDir: string | undefined, kind: string, payload: u
 export interface AgentStartOptions {
   models?: Partial<Record<CliKind, string>>;
   efforts?: Partial<Record<CliKind, string>>;
+  // 서브 이름 (0.11.0 spec/03 §4). 호스트가 없으면 거절한다.
+  title?: string;
 }
 
 export function agentStart(
@@ -394,9 +396,10 @@ export function agentStart(
     prompt: string;
     harnesses: string[];
     isolate: boolean;
+    title?: string;
     models?: Partial<Record<CliKind, string>>;
     efforts?: Partial<Record<CliKind, string>>;
-  } = { prompt, harnesses, isolate };
+  } = { prompt, harnesses, isolate, ...(opts?.title ? { title: opts.title } : {}) };
   if (opts?.models && Object.keys(opts.models).length > 0) {
     payload.models = opts.models;
   }

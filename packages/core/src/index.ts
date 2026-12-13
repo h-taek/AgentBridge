@@ -36,7 +36,6 @@ export * from './legacyMigration';
 export * from './fileLock';
 export * from './workspaceId';
 export * from './turnsStore';
-export * from './sessionTitle';
 export * from './irStore';
 export * from './workspaceStore';
 export * from './workspaceTakeover';
@@ -90,9 +89,11 @@ export * from './orchestrationSkillTemplate';
 // refine
 export * from './refineHeadless';
 export * from './refineDispatcher';
-export * from './sessionNamePrompt';
 export * from './refineCliArgs';
 export * from './refineHome';
+
+// 하니스 세션 이름 (0.11.0 spec/03)
+export * from './harnessSessionName';
 
 // compaction
 export * from './compactionScheduler';

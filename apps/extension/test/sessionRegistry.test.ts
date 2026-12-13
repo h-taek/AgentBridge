@@ -8,9 +8,7 @@ import {
   getSessions,
   registerSession,
   markSessionOpened,
-  renameSession,
   markSessionClosed,
-  pickNamingCli,
   filterAndSortSessions,
 } from '../src/core/sessionRegistry';
 import { initCoreForTest } from './helpers';
@@ -67,7 +65,7 @@ describe('sessionRegistry', () => {
   it('markSessionOpened가 lastOpenedAt을 갱신하고 다른 필드를 덮지 않는다', async () => {
     const sid = '12345678-1234-1234-1234-123456789abc';
     await registerSession(wid, sid, 'claude');
-    await renameSession(wid, sid, '내 세션');
+    await getWorkspaceStore().updateSessionMeta(wid, sid, { title: '내 세션' });
     await markSessionClosed(wid, sid);
 
     await markSessionOpened(wid, sid);
@@ -120,48 +118,6 @@ describe('sessionRegistry', () => {
     const raw = JSON.parse(await fs.readFile(join(workspaceStore.getWorkspacePath(wid), 'workspace.json'), 'utf8'));
     const rawHaiku = raw.sessions.find((s: { sessionId: string }) => s.sessionId === haikuSid);
     assert.equal('subEffort' in rawHaiku, false);
-  });
-});
-
-describe('자동 명명이 도는 하니스 (0.5.0 W7)', () => {
-  const mk = (id: string, model: 'claude' | 'codex' | 'agy', active: boolean, at: string, parent?: string) =>
-    ({
-      sessionId: id,
-      workspaceId: 'w1',
-      model,
-      name: id,
-      createdAt: at,
-      lastActiveAt: at,
-      active,
-      parentSessionId: parent,
-    }) as never;
-
-  it('열려 있는 메인 세션 중 가장 최근 대화한 것의 하니스를 쓴다', () => {
-    const sessions = [
-      mk('a', 'claude', true, '2026-06-25T00:00:00.000Z'),
-      mk('b', 'codex', true, '2026-06-25T01:00:00.000Z'),
-    ];
-    assert.equal(pickNamingCli(sessions, 'agy'), 'codex');
-  });
-
-  it('닫힌 세션은 후보가 아니다', () => {
-    const sessions = [
-      mk('a', 'claude', true, '2026-06-25T00:00:00.000Z'),
-      mk('b', 'codex', false, '2026-06-25T02:00:00.000Z'),
-    ];
-    assert.equal(pickNamingCli(sessions, 'agy'), 'claude');
-  });
-
-  it('서브 세션은 후보가 아니다 — 사용자가 고른 자리가 아니다', () => {
-    const sessions = [
-      mk('a', 'claude', true, '2026-06-25T00:00:00.000Z'),
-      mk('sub', 'agy', true, '2026-06-25T03:00:00.000Z', 'a'),
-    ];
-    assert.equal(pickNamingCli(sessions, 'codex'), 'claude');
-  });
-
-  it('후보가 없으면 명명 대상 세션의 하니스로 떨어진다', () => {
-    assert.equal(pickNamingCli([], 'agy'), 'agy');
   });
 });
 

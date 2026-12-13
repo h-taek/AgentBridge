@@ -6,7 +6,8 @@ import { join } from 'path';
 import * as output from '../log/output';
 import { registerCapture, unregisterCapture } from '../core/turnRecorder';
 import { setHookDisabled } from '../core/hookStatusStore';
-import { getSessions, renameSession, deleteSession, setModelSessionId, type SessionMeta } from '../core/sessionRegistry';
+import { getSessions, deleteSession, setModelSessionId, type SessionMeta } from '../core/sessionRegistry';
+import { renameSession, flushPendingTitle, type HarnessProcess } from '../core/sessionNaming';
 import { captureSessionIdFromHook, watchHookErrors, resolveHookErrorFile, sendAfterTurnStart } from '@agentbridge/core';
 import * as workspaceStore from '../core/workspaceStore';
 import {
@@ -85,6 +86,7 @@ export function updateSessionTabTitle(sessionId: string, title: string): void {
 export class ChatPanel {
   private panel: vscode.WebviewPanel;
   private ptyProcess: pty.IPty | null = null;
+  private ptyExited = false;
   private captureRegistered = false;
   private disposed = false;
   private replayStream: WriteStream | null = null;
@@ -635,6 +637,13 @@ export class ChatPanel {
     this.panel.title = tabTitle(title);
   }
 
+  // 이 탭에서 살아 있는 하니스 프로세스 (0.11.0 spec/03 §3 '켜진 세션'). PTY는 `exec`로 하니스가
+  // 되므로 PID가 하니스의 것이고, 기동 환경에는 agy 언어 서버 토큰이 있다.
+  harnessProcess(): HarnessProcess | undefined {
+    if (!this.ptyProcess || this.ptyExited) return undefined;
+    return { pid: this.ptyProcess.pid, env: this.opts.env };
+  }
+
   private async spawnPty(cols: number, rows: number): Promise<void> {
     const { command, args, cwd, env } = this.opts;
 
@@ -703,6 +712,7 @@ export class ChatPanel {
       });
 
       output.log(`ChatPanel PTY pid=${this.ptyProcess.pid}`);
+      this.ptyExited = false;
 
       if (this.opts.model && this.opts.workspaceId && this.opts.sessionId && this.opts.turnSignalFilePath) {
         // 턴 기록은 종료 훅 신호가 트리거다. 신호가 transcript 경로까지 실어 오므로 여기서
@@ -715,8 +725,6 @@ export class ChatPanel {
           signalFilePath: this.opts.turnSignalFilePath,
           // 서브의 턴은 워크스페이스 직하가 아니라 그 세션 폴더에 쌓인다 (0.5.0 B-8).
           subagent: !!this.opts.parentSessionId,
-          // 자동 명명이 제목을 정하면 이 패널의 탭 제목을 즉시 갱신(닫았다 열 필요 없이).
-          onAutoNamed: (title) => this.setTabTitle(title),
         });
         this.captureRegistered = true;
       }
@@ -739,6 +747,7 @@ export class ChatPanel {
 
       this.ptyProcess.onExit(({ exitCode, signal }) => {
         output.log(`ChatPanel PTY exited: code=${exitCode} signal=${signal ?? 'none'}`);
+        this.ptyExited = true;
         this.modelSessionWatchAbort?.abort();
         this.hookErrorWatchAbort?.abort();
         this.afterStartAbort?.abort();
@@ -837,9 +846,12 @@ export class ChatPanel {
     void captureSessionIdFromHook({ captureFilePath: hookCaptureFilePath, signal: ctrl.signal })
       .then((modelSessionId) => {
         if (!modelSessionId) return;
-        void setModelSessionId(workspaceId, sessionId, modelSessionId).catch((err) => {
-          output.warn(`ChatPanel: setModelSessionId 실패 — ${String(err)}`);
-        });
+        void setModelSessionId(workspaceId, sessionId, modelSessionId)
+          // 하니스 세션이 생겼으니 넣지 않은 이름을 넣는다 (0.11.0 spec/03 §3).
+          .then(() => flushPendingTitle(workspaceId, sessionId))
+          .catch((err) => {
+            output.warn(`ChatPanel: setModelSessionId 실패 — ${String(err)}`);
+          });
       })
       .catch((err) => output.warn(`ChatPanel: ${model} 캡처 실패 — ${String(err)}`));
   }
@@ -921,9 +933,9 @@ export class ChatPanel {
     const session = await this.resolveOwnedSession(workspaceId, sessionId);
     if (!session) return;
     const newName = await vscode.window.showInputBox({ prompt: vscode.l10n.t('Session name'), value: session.name });
-    if (newName === undefined) return;
-    await renameSession(workspaceId, sessionId, newName);
+    if (newName === undefined || !newName.trim()) return;
     updateSessionTabTitle(sessionId, newName);
+    await renameSession(workspaceId, sessionId, newName);
     this.handleGetSessions();
   }
 

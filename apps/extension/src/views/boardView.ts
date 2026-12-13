@@ -8,7 +8,8 @@ import { readBoard } from './boardSource';
 import { getActivePanel } from './chatPanel';
 import type { BoardWindowView } from './boardModel';
 import type { CardSize } from '../webview/boardLayout';
-import { getSessions, renameSession, renameWorkspace, setBoardHidden } from '../core/sessionRegistry';
+import { getSessions, renameWorkspace, setBoardHidden } from '../core/sessionRegistry';
+import { renameSession } from '../core/sessionNaming';
 import * as output from '../log/output';
 
 const POLL_MS = 4000;
@@ -170,7 +171,8 @@ export class BoardViewProvider implements vscode.WebviewViewProvider {
     if (!win || !card) return;
     void this.write(
       'rename session',
-      renameSession(workspaceId, sessionId, name).then(() => {
+      // 하니스에 넣는 것은 그 세션을 쥔 창이 한다(켜진 하니스 프로세스가 그 창에 있다).
+      renameSession(workspaceId, sessionId, name, { push: win.isThisWindow }).then(() => {
         if (win.isThisWindow) {
           this.onSessionRenamed(sessionId, name);
           return;

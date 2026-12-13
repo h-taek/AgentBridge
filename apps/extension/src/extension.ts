@@ -43,7 +43,7 @@ import {
   sweepOldReplayLogs,
   type SpawnExtras,
 } from '@agentbridge/core';
-import { initializeCore, getBundledHelperPath, getBundledCliPath, getWorkspaceStore, getLogger, isDevMode } from './core/coreInstances';
+import { initializeCore, getBundledHelperPath, getBundledCliPath, getWorkspaceStore, getCoreEnvProbe, getLogger, isDevMode } from './core/coreInstances';
 import * as output from './log/output';
 import { MemoryPanelProvider } from './views/memoryPanel';
 import { ProfileSection } from './views/profilePanel';
@@ -58,7 +58,8 @@ import { rowKindOf, childSessions, planDeleteConfirm } from './views/sessionTree
 import { ChatPanel, getActivePanel, getAllPanels, chatPanelEvents, updateSessionTabTitle, markShuttingDown } from './views/chatPanel';
 import { HtmlViewerProvider } from './views/viewerPanel';
 import { compactionEvents } from './core/compactionScheduler';
-import { registerSession, markSessionClosed, markSessionActive, markSessionOpened, renameSession, deleteSession, reclaimPendingModelSessionId } from './core/sessionRegistry';
+import { registerSession, markSessionClosed, markSessionActive, markSessionOpened, deleteSession, reclaimPendingModelSessionId } from './core/sessionRegistry';
+import { initSessionNaming, createHarnessNameOps, renameSession, flushPendingTitle } from './core/sessionNaming';
 import { registerConfigWatcher } from './settings/config';
 import * as notifications from './core/notifications';
 import { assetRootUri } from './core/assetRoot';
@@ -440,6 +441,8 @@ export function activate(context: vscode.ExtensionContext) {
         if (typeof name !== 'string' || !name) return '이름 없음';
         updateSessionTabTitle(basename(sessionDir), name);
         void sessionsView.refresh();
+        // 하니스에 넣는 것은 그 세션을 쥔 이 창이 한다 — 켜진 하니스 프로세스가 이 창에 있다.
+        void flushPendingTitle(basename(dirname(dirname(sessionDir))), basename(sessionDir));
         return 'ok';
       },
       // 모델이 남기는 기억. 쓰는 주체가 화면을 쥔 쪽이라 쓰는 순간이 곧 갱신하는 순간이다.
@@ -505,6 +508,20 @@ export function activate(context: vscode.ExtensionContext) {
       output.warn(`고아 스캔 실패: ${String(err)}`);
     }
   })();
+
+  // 세션 이름 흐름 (0.11.0 spec/03). 하니스와 주고받는 일과 화면 갱신을 붙인다.
+  initSessionNaming({
+    store: getWorkspaceStore(),
+    ops: createHarnessNameOps(getCoreEnvProbe()),
+    liveProcess: (sessionId) => getActivePanel(sessionId)?.harnessProcess(),
+    onTitleChanged: (session, title) => {
+      updateSessionTabTitle(session.sessionId, title ?? CLI_DISPLAY_NAME[session.model]);
+      void sessionsView.refresh();
+    },
+    warn: (message) => {
+      void vscode.window.showWarningMessage(vscode.l10n.t('Could not rename the session in the harness: {0}', message));
+    },
+  });
 
   // 서브에이전트 스폰은 위 배선을 그대로 쓴다 — 어느 경로로 뜬 세션이든 닫힘 처리가 같아야 한다.
   initSubagents({
@@ -624,9 +641,9 @@ export function activate(context: vscode.ExtensionContext) {
       prompt: vscode.l10n.t('Session name'),
       value: session.name,
     });
-    if (newName === undefined) return;
-    await renameSession(session.workspaceId, session.sessionId, newName);
+    if (newName === undefined || !newName.trim()) return;
     updateSessionTabTitle(session.sessionId, newName);
+    await renameSession(session.workspaceId, session.sessionId, newName);
     void sessionsView.refresh();
   });
 
