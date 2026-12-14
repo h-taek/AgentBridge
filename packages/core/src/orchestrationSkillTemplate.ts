@@ -325,10 +325,8 @@ and markers:
 
 ## Review procedure
 
-1. Before handing off: write down the base commit. Then run \`agent list\`,
-   look at every sub still open, and close the ones this stage does not need.
-   Keep only implementation subs whose batch's review and fixes are not done
-   yet, and subs whose report you have not received yet.
+1. Before handing off: write down the base commit. Then run \`agent list\`
+   and close every sub whose part is over by step 12.
 2. When a report arrives: sort it by its state. A DONE_WITH_CONCERNS whose
    concern is about correctness or scope is settled before review.
    NEEDS_CONTEXT: add the context and hand the work off again. BLOCKED:
@@ -339,8 +337,8 @@ and markers:
 3. Merging: merge the implementation sub's result with \`agent merge\` and
    commit it (for a parallel batch, merge all of the batch and commit). After
    merging, run the integration tests and List B once, then run the batch
-   review ('Reviewers') on that merged diff. Keep the implementation subs open
-   until that batch's review and fixes are done.
+   review ('Reviewers') on that merged diff. Do not close an implementation
+   sub before that review's verdict: its fixes go back to it (step 10).
 4. Scope: check that every changed file is on the owned-files list, that no
    file of the handed-off scope is missing and none appeared unasked, and
    that there is no trace of a forbidden git command. A change to a file off
@@ -401,15 +399,18 @@ and markers:
     once.
     Heavy tests (the whole suite, model or machine tests) run once, after all
     fixes are in. A fix after that reruns only the tests that failed.
-12. Closing: close each sub as soon as its part is over, with
-    \`agent close <name>\` — an implementation sub once its batch's review and
-    fixes, re-review included, are done, a review sub once you have read its
-    report and ruled, a stalled
-    sub once you decide not to hand it more work, and a sub whose result is
-    not merged — one you only read, such as a mockup or research, or an
-    implementation you dropped or handed to another sub — once you decide to
-    use or drop its result. Do not save the closing for
-    the end of the round.
+12. Closing: close each sub with \`agent close <name>\` the moment no more
+    work will go to it. Do not wait for the rest of its batch or for the end
+    of the round.
+    - An implementation sub: right after the batch verdict when none of the
+      fixes are its own; otherwise right after its own fix diff passes
+      re-review. The final whole review's fixes go to a new sub (step 11), so
+      they are no reason to keep it.
+    - A sub whose work you drop or hand to another sub (a stalled one, for
+      one): when you decide that.
+    - A review sub: once you have read its report and ruled.
+    - A sub whose result is not merged, such as a mockup or research: once you
+      decide to use or drop its result.
 13. Ledger: one file per plan at
     \`<AGENTBRIDGE_WS_DIR>/orchestration/<plan file name>.md\` (under
     \`~/agentbridge/workspaces/<workspace>/\`). The first line holds the plan
