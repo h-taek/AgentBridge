@@ -35,6 +35,15 @@ describe('readJsonlIncrement', () => {
     assert.equal(r.offset, 0);
   });
 
+  it('파일이 cursor보다 작으면 처음부터 읽고 offset을 0 기준으로 센다', async () => {
+    // 옛 cursor 기준으로 세면 cursor가 파일 크기 아래로 못 돌아와 매 tick 처음부터 다시 읽는다.
+    const content = '{"a":1}\n{"a":2}\n';
+    const f = await tmpFile(content);
+    const r = await readJsonlIncrement(f, 1_000);
+    assert.deepEqual(r.records, [{ a: 1 }, { a: 2 }]);
+    assert.equal(r.offset, Buffer.byteLength(content));
+  });
+
   it('새 바이트 없으면 빈 결과 + 같은 offset', async () => {
     const f = await tmpFile('{"a":1}\n');
     const first = await readJsonlIncrement(f, 0);

@@ -64,10 +64,14 @@ export const TURNS_ASSISTANT_DETAIL_CAP: Record<
 // 의도: 최근 `keepRecent`개 raw 보존, oldest 청크를 1개의 IR로 흡수.
 // bytesThreshold는 평상시엔 거의 안 켜지는 안전망 — keepRecent개 turn 합보다 충분히 커야
 //   매 턴 압축을 피한다(가장 무거운 full 모드 기준으로도 여유). 카운트 6이 평소 배치 주기를 담당.
+// maxBatchBytes: 정제 1회에 보내는 턴 본문(프롬프트에 들어가는 서식 기준) 상한. 밀린 턴이 많으면
+//   이 크기씩 나눠 여러 번 정제한다. 한 번에 다 보내면 프롬프트가 너무 길어 매번 실패하고 영영 못 줄인다.
+//   평소 배치(3턴)는 이보다 훨씬 작다. 이보다 큰 턴 하나는 그것만 보낸다.
 export const COMPACTION_TRIGGER = {
   countThreshold: 6,
   bytesThreshold: 192 * 1024,
   keepRecent: 3,
+  maxBatchBytes: 64 * 1024,
 } as const;
 
 // turns.jsonl rotate 정책:

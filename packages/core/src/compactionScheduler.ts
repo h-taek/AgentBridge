@@ -22,7 +22,7 @@ import {
   sumBytes,
   type StagedArchive,
 } from './turnsStore';
-import { buildCompactionPrompt } from './irModule/prompt';
+import { buildCompactionPrompt, takeCompactionBatch } from './irModule/prompt';
 import { parseRefineOutput, assembleIR, type GitInfo } from './irModule/parse';
 import { readIR, writeIR, clearIR } from './irStore';
 import {
@@ -221,6 +221,7 @@ export function createCompactionScheduler(
       const { workspaceId, workspaceRoot, workspacePath, activeModel } = args;
       if (!this.markInFlight(workspaceId)) return;
       let holdsDiskLock = false;
+      let batchDone = false;
       try {
         const turns = await readAllTurns(workspaceRoot);
         if (!shouldTrigger(turns)) return;
@@ -234,10 +235,13 @@ export function createCompactionScheduler(
         const processCount = turns.length - COMPACTION_TRIGGER.keepRecent;
         if (processCount <= 0) return;
 
-        const oldest = turns.slice(0, processCount);
+        const oldest = takeCompactionBatch(
+          turns.slice(0, processCount),
+          COMPACTION_TRIGGER.maxBatchBytes,
+        );
         const currentIR = await readIR(workspaceRoot);
 
-        log.log(`compaction: starting (${turns.length} turns, processing ${processCount})`);
+        log.log(`compaction: starting (${turns.length} turns, processing ${oldest.length})`);
 
         const prompt = buildCompactionPrompt({
           fromModel: activeModel,
@@ -356,6 +360,7 @@ export function createCompactionScheduler(
           `compaction: done (${dispatch.spawnedModel}, processed=${oldest.length}, kept=${turns.length - oldest.length})`,
         );
         events.emit('ir:updated', workspaceId);
+        batchDone = true;
       } catch (err) {
         const msg = err instanceof Error ? err.stack ?? err.message : String(err);
         log.warn(`compaction: unexpected error — ${msg}`);
@@ -363,6 +368,9 @@ export function createCompactionScheduler(
         if (holdsDiskLock) await releaseDiskLock(workspaceId);
         this.unmarkInFlight(workspaceId);
       }
+      // 묶음 상한 때문에 밀린 턴이 남았으면 다음 묶음을 이어서 정제한다. 성공한 묶음마다 최소 1턴이
+      // 빠지므로 끝나고, 실패하면 여기 오지 않아 다음 턴 기록 때 다시 시도한다.
+      if (batchDone) await this.checkAndRun(args);
     },
 
     async runManual(args): Promise<ManualCompactionResult> {
@@ -395,8 +403,12 @@ export function createCompactionScheduler(
         }
 
         const keep = COMPACTION_TRIGGER.keepRecent;
-        const processCount = Math.max(turns.length - keep, 0);
-        const oldest = turns.slice(0, processCount);
+        // 수동도 한 번에 묶음 상한까지만 정제한다. 남은 턴은 다음 턴 기록 때 자동 정제가 이어 줄인다.
+        const oldest = takeCompactionBatch(
+          turns.slice(0, Math.max(turns.length - keep, 0)),
+          COMPACTION_TRIGGER.maxBatchBytes,
+        );
+        const processCount = oldest.length;
         const remaining = turns.slice(processCount);
         const currentIR = await readIR(workspaceRoot);
 

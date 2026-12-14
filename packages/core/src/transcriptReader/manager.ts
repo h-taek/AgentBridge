@@ -15,7 +15,7 @@ import { EMPTY_CARRY, type ConsumeResult, type ReaderCtx } from './types';
 import { claudeConsume } from './claudeReader';
 import { codexConsume } from './codexReader';
 import { agyConsume } from './agyReader';
-import { readJsonlIncrement } from './watcher';
+import { readJsonlIncrement, type JsonlIncrement } from './watcher';
 import { finalizeCarry } from './util';
 
 // scheduler 최소 인터페이스 — 기존 CompactionScheduler가 만족(테스트는 fake 주입).
@@ -135,6 +135,7 @@ export class CaptureSession {
       this.log.warn(`CaptureSession tick read 실패 (${this.opts.model}): ${String(err)}`);
       return;
     }
+    this.warnIfRestarted(inc, cursor);
 
     if (inc.records.length === 0) return; // 완전한 새 라인 없음 — cursor 유지
     // 파일이 안 자람 — 같은 미완 꼬리 재처리 방지. 단 종료 신호가 온 tick은 통과시킨다.
@@ -166,10 +167,19 @@ export class CaptureSession {
       this.log.warn(`CaptureSession finalize read 실패 (${this.opts.model}): ${String(err)}`);
       return;
     }
+    this.warnIfRestarted(inc, this.cursor as number);
     const { turns, carry } = this.runReader(inc.records, false);
     const tail = finalizeCarry(carry, this.opts.model, this.ctx(false)); // 내용 없으면 null(빈-턴 skip)
     const all = tail ? [...turns, tail] : turns;
     if (all.length) await this.emit(all);
+  }
+
+  // transcript가 cursor보다 작아져 처음부터 다시 읽은 경우를 남긴다. 원인을 잡을 단서가 이 로그뿐이다.
+  private warnIfRestarted(inc: JsonlIncrement, cursor: number): void {
+    if (!inc.restarted) return;
+    this.log.warn(
+      `CaptureSession transcript가 cursor보다 작아 처음부터 다시 읽음 (${this.opts.model}, session=${this.opts.sessionId}, cursor=${cursor}, 읽은 끝=${inc.offset}, ${this.opts.transcriptPath})`,
+    );
   }
 
   // 턴 배열을 dedup 후 append + 하류 트리거.
