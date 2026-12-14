@@ -84,7 +84,8 @@ var init_turns = __esm({
     COMPACTION_TRIGGER = {
       countThreshold: 6,
       bytesThreshold: 192 * 1024,
-      keepRecent: 3
+      keepRecent: 3,
+      maxBatchBytes: 64 * 1024
     };
     TURNS_ROTATE = {
       maxBytes: 5 * 1024 * 1024,
