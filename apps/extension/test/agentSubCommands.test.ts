@@ -594,7 +594,7 @@ describe('handleStart — 모델·effort 검사와 스폰 연결 (0.8.0 §3·§6
     // 1) 하니스가 여럿인데 짝 없이 값 하나 (CLI)
     const cliRes = spawnSync(
       'node',
-      [cliPath, 'agent', 'start', '--prompt', '작업', '--harness', 'claude,codex', '--model', 'opus'],
+      [cliPath, 'agent', 'start', '--title', '01 작업', '--prompt', '작업', '--harness', 'claude,codex', '--model', 'opus'],
       {
         encoding: 'utf8',
         env: {
@@ -618,7 +618,7 @@ describe('handleStart — 모델·effort 검사와 스폰 연결 (0.8.0 §3·§6
             id: 'r2',
             kind: HOST_AGENT_START,
             at: 0,
-            payload: { prompt: '작업', harnesses: ['claude'], models: { codex: 'gpt-6-luna' } },
+            payload: { prompt: '작업', title: '01 작업', harnesses: ['claude'], models: { codex: 'gpt-6-luna' } },
           },
           parentSessionDir,
         ),
@@ -635,6 +635,7 @@ describe('handleStart — 모델·effort 검사와 스폰 연결 (0.8.0 §3·§6
             at: 0,
             payload: {
               prompt: '작업',
+              title: '01 작업',
               harnesses: ['claude'],
               models: { claude: 'opus' },
               efforts: { claude: 'high' },
@@ -653,7 +654,7 @@ describe('handleStart — 모델·effort 검사와 스폰 연결 (0.8.0 §3·§6
             id: 'r4',
             kind: HOST_AGENT_START,
             at: 0,
-            payload: { prompt: '작업', harnesses: ['claude'], efforts: { claude: 'high' } },
+            payload: { prompt: '작업', title: '01 작업', harnesses: ['claude'], efforts: { claude: 'high' } },
           },
           parentSessionDir,
         ),
@@ -670,6 +671,7 @@ describe('handleStart — 모델·effort 검사와 스폰 연결 (0.8.0 §3·§6
             at: 0,
             payload: {
               prompt: '작업',
+              title: '01 작업',
               harnesses: ['claude'],
               models: { claude: 'claude-haiku-4-5-20251001' },
               efforts: { claude: 'low' },
@@ -690,6 +692,7 @@ describe('handleStart — 모델·effort 검사와 스폰 연결 (0.8.0 §3·§6
             at: 0,
             payload: {
               prompt: '작업',
+              title: '01 작업',
               harnesses: ['agy'],
               models: { agy: 'gemini-4-hydrogen-high' },
               efforts: { agy: 'high' },
@@ -708,7 +711,7 @@ describe('handleStart — 모델·effort 검사와 스폰 연결 (0.8.0 §3·§6
             id: 'r7',
             kind: HOST_AGENT_START,
             at: 0,
-            payload: { prompt: '작업', harnesses: ['claude'], models: { nope: 'opus' } },
+            payload: { prompt: '작업', title: '01 작업', harnesses: ['claude'], models: { nope: 'opus' } },
           },
           parentSessionDir,
         ),
@@ -721,7 +724,7 @@ describe('handleStart — 모델·effort 검사와 스폰 연결 (0.8.0 §3·§6
             id: 'r8',
             kind: HOST_AGENT_START,
             at: 0,
-            payload: { prompt: '작업', harnesses: ['claude'], models: { claude: '   ' } },
+            payload: { prompt: '작업', title: '01 작업', harnesses: ['claude'], models: { claude: '   ' } },
           },
           parentSessionDir,
         ),
@@ -743,6 +746,7 @@ describe('handleStart — 모델·effort 검사와 스폰 연결 (0.8.0 §3·§6
             at: 0,
             payload: {
               prompt: '작업',
+              title: '01 작업',
               harnesses: ['codex'],
               models: { codex: 'gpt-6-luna' },
               efforts: { codex: 'xhigh' },
@@ -771,6 +775,7 @@ describe('handleStart — 모델·effort 검사와 스폰 연결 (0.8.0 §3·§6
             at: 0,
             payload: {
               prompt: '작업',
+              title: '01 작업',
               harnesses: ['claude', 'agy'],
               models: { claude: 'claude-opus-5-5', agy: 'gemini-4-hydrogen' },
               efforts: { claude: 'high', agy: 'max' },
@@ -804,6 +809,7 @@ describe('handleStart — 모델·effort 검사와 스폰 연결 (0.8.0 §3·§6
         at: 0,
         payload: {
           prompt: '작업',
+          title: '01 작업',
           harnesses: ['claude', 'codex'],
           models: { claude: 'claude-opus-5-5' },
           efforts: { claude: 'high' },
@@ -831,6 +837,7 @@ describe('handleStart — 모델·effort 검사와 스폰 연결 (0.8.0 §3·§6
         at: 0,
         payload: {
           prompt: '가벼운 작업',
+          title: '02 가벼운 작업',
           harnesses: ['claude'],
           models: { claude: 'claude-haiku-4-5-20251001' },
         },

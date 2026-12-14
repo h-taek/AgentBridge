@@ -30,6 +30,9 @@ describe('buildSpawnOptions — env 토큰 + hookCaptureFilePath', () => {
         `${kind}에 AGENTBRIDGE_WS_DIR이 없다`,
       );
     }
+    // 켜진 agy 이름 바꾸기는 기동 때 넘긴 언어 서버 토큰으로 한다 (0.11.0 spec/03 §5).
+    const agy = await a.agy.buildSpawnOptions('/cwd', 'ws-0');
+    assert.ok((agy.env as Record<string, string>).ANTIGRAVITY_SERVER_CSRF_TOKEN);
   });
 
   it('codex·agy는 세션 id를 토큰으로 env와 캡처 경로에 일관되게 심는다', async () => {
@@ -66,18 +69,20 @@ describe('buildSpawnOptions — env 토큰 + hookCaptureFilePath', () => {
 });
 
 describe('buildSpawnOptions — subModel · subEffort 인자 (0.8.0)', () => {
-  it('claude — 새 세션에서 --model과 --effort를 -- 프롬프트 앞에 넣는다', async () => {
+  it('claude — 새 세션에서 --model·--effort·--name을 -- 프롬프트 앞에 넣는다', async () => {
     const opts = await makeAdapters().claude.buildSpawnOptions('/cwd', 'ws-m1', 'sid-1', {
       freshSession: true,
       initialPrompt: 'hello',
       subModel: 'opus',
       subEffort: 'high',
+      title: '01 작업',
     });
     assert.deepEqual(opts.args, [
       '--session-id', 'sid-1',
       '--add-dir', '/tmp/cap/ws-m1',
       '--model', 'opus',
       '--effort', 'high',
+      '--name', '01 작업',
       '--', 'hello',
     ]);
   });
@@ -100,6 +105,7 @@ describe('buildSpawnOptions — subModel · subEffort 인자 (0.8.0)', () => {
       initialPrompt: 'ignored',
       subModel: 'opus',
       subEffort: 'max',
+      title: '01 작업',
     });
     assert.equal(resumed.args.includes('--'), false);
     assert.deepEqual(resumed.args.slice(2), [

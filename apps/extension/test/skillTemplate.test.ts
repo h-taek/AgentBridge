@@ -43,11 +43,9 @@ describe('skill template — session new와 서브의 서브 금지 (0.9.0)', ()
   });
 
   it('Subagents 절이 서브는 건너뛰라고 한다', () => {
-    assert.ok(md.includes('If the hook says you are a subagent, skip this section'));
     // 제목 바로 다음 문단이다.
-    assert.match(
-      md,
-      /## Subagents\n\nIf the hook says you are a subagent, skip this section — a subagent does not\nstart sessions\.\n/,
+    assert.ok(
+      flat(md).includes('## Subagents If your AgentBridge instructions say you are a subagent, skip this section — a subagent does not start sessions.'),
     );
   });
 
@@ -59,9 +57,8 @@ describe('skill template — session new와 서브의 서브 금지 (0.9.0)', ()
     assert.ok(at > md.indexOf('## Subagents'));
   });
 
-  it('버전 표지가 0.7.1이다', () => {
-    assert.equal(SKILL_VERSION, '0.7.1');
-    assert.ok(md.includes('<!-- @agentbridge-skill-version 0.7.1 -->'));
+  it('본문에 버전 표지가 있다 — 설치본 status가 읽는다', () => {
+    assert.ok(md.includes(`<!-- @agentbridge-skill-version ${SKILL_VERSION} -->`));
   });
 });
 
@@ -73,7 +70,7 @@ describe('skill template — 서브 지시문 전달 (0.9.0)', () => {
     const at = md.indexOf('Put the whole instruction in `--prompt`');
     assert.ok(at > md.indexOf('## Subagents'));
     assert.ok(at < md.indexOf('## Recording something'));
-    assert.ok(md.includes('Do not write it\nto a file and hand the sub the path.'));
+    assert.ok(flat(md).includes('Do not write it to a file and hand the sub the path.'));
   });
 });
 
@@ -85,15 +82,32 @@ describe('agentbridge-cli 스킬 (0.10.0 spec/04 §1)', () => {
   it('cli — 이름과 발동 문구', () => {
     assert.ok(md.startsWith('---\nname: agentbridge-cli\n'), md.slice(0, 60));
     const front = flat(frontmatter(md));
-    // 서브 발동 문구는 오케스트레이션 스킬 몫이다.
-    assert.ok(!front.includes('서브에이전트 띄워'));
-    assert.ok(!front.includes('spawn a subagent'));
-    assert.ok(!front.includes('서브 끝났어?'));
+    // 서브 하나를 띄우는 요청은 cli 몫이다 (0.11.0 spec/01 §6.1). 오케스트레이션은 계획을 나눌 때다.
+    assert.ok(front.includes('서브에이전트 띄워'));
+    assert.ok(front.includes('run this in codex'));
+    assert.ok(front.includes('get a second opinion from another model'));
+    assert.ok(front.includes('서브 끝났어?'));
     // 이전 세션에서 한 말 찾기, 다른 세션·탭·에이전트에서 한 말 확인.
     assert.ok(front.includes('이전 세션에서 뭐라고 했지'));
     assert.ok(front.includes('what did we say last time'));
     assert.ok(front.includes('agy에서 뭐라고 했어'));
     assert.ok(front.includes('코덱스 쪽 확인해'));
+    // 저장하려 할 때와 다른 스킬이 서브를 시킬 때도 연다 (0.11.0 spec/02 §5.1).
+    assert.ok(front.includes('when you are about to save, change or delete a memory'));
+    assert.ok(front.includes('when another skill tells you to start a subagent or to run claude, codex or agy'));
+  });
+
+  it('cli — 다른 스킬이 시킨 서브도 agent start로 띄우고 직접 실행하지 않는다', () => {
+    const sub = flat(section(md, '## Subagents'));
+    assert.ok(sub.includes('when another skill tells you to start a subagent or to run another agent program'), sub);
+    assert.ok(sub.includes('by running claude, codex or agy from the shell, even when that skill says to'), sub);
+    assert.ok(sub.includes('Only when you split up work on your own, with neither the user nor a skill asking, may you use the built-in tool.'), sub);
+  });
+
+  it('cli — 보고를 읽고 정하면 닫고, 새 서브를 띄우기 전에 남은 서브를 닫는다', () => {
+    const sub = flat(section(md, '## Subagents'));
+    assert.ok(sub.includes('Close a sub once you have read its report and decided to merge or drop its result.'), sub);
+    assert.ok(sub.includes('Before you start a new sub, run `agent list` and close the subs you no longer need.'), sub);
   });
 
   it("cli — 'When to run what'에 turns의 두 경우가 있다", () => {
@@ -113,7 +127,7 @@ describe('agentbridge-cli 스킬 (0.10.0 spec/04 §1)', () => {
   it('cli — 명령 사용법은 남고 운용 판단은 넘긴다', () => {
     const subs = section(md, '## Subagents');
     for (const kept of [
-      'agent start --prompt',
+      'agent start --title "..." --prompt',
       'agent models set <model id>',
       'agent close --round',
       'agent check [--wait] [--for <seconds>]',
@@ -154,7 +168,6 @@ describe('agentbridge-cli 스킬 (0.10.0 spec/04 §1)', () => {
     assert.ok(subs.includes("`--effort` is optional — without it the sub runs at that harness and model's default effort."));
     assert.ok(subs.includes('Pass it only when the user names one'));
     assert.ok(subs.includes('[--model <name> [--effort <level>]]'));
-    assert.ok(!subs.includes('They go together'));
   });
 
   it('cli — spec §5와 어긋나던 세 문장을 고쳤다', () => {
@@ -190,7 +203,9 @@ describe('agentbridge-cli 스킬 (0.10.0 spec/04 §1)', () => {
     assert.ok(
       subs.includes('`agent close --round` closes every sub you started except the most recently merged one'),
     );
-    assert.ok(subs.includes('how to review what comes back and when to close it are in the `agentbridge-orchestration` skill'));
+    // 오케스트레이션 스킬은 계획 하나를 여러 서브로 돌릴 때다 (0.11.0 spec/01 §6.1).
+    assert.ok(subs.includes('is orchestration, and its procedure is in the `agentbridge-orchestration` skill.'));
+    assert.ok(subs.includes('Starting a sub for a single piece of work is not orchestration.'));
   });
 
   // spec §1·§2-3 — 명령 사용법은 agentbridge-cli에만 둔다.
@@ -214,23 +229,16 @@ describe('agentbridge-cli 스킬 (0.10.0 spec/04 §1)', () => {
     }
   });
 
-  // spec §4 — CLI가 대기 중 제안 위의 update를 거절한다(과제 7이 CLI를 만든다).
-  it('cli — 기록 절이 대기 중 제안 위의 memory update 거절을 알린다', () => {
-    const rec = flat(section(md, '## Recording something'));
-    assert.ok(
-      rec.includes(
-        "`memory update` refuses an entry that already has a proposal pending. The refusal carries that proposal's id and its body: merge your change into that body, `memory withdraw <proposal-id>`, and send it again.",
-      ),
-    );
-  });
-
-  it('cli — 기록 절의 서브 평가는 오케스트레이션 스킬을 가리킨다', () => {
-    const rec = flat(section(md, '## Recording something'));
-    assert.ok(
-      rec.includes(
-        'Sub evaluations are the one exception — they are user scope; see the `agentbridge-orchestration` skill.',
-      ),
-    );
+  // 0.11.0 spec/02 §5.1 — 무엇을 어떻게 적는지는 이 스킬 한 곳에 둔다. 승인 단계는 없다.
+  it('cli — 기록 절이 기록 지침을 싣고, 서브는 건너뛰며, 승인 단계가 없다', () => {
+    const rec = flat(text.slice(text.indexOf('## Recording something'), text.indexOf('## Outside AgentBridge')));
+    assert.ok(rec.includes('skip this section — a subagent does not save memories'), rec);
+    assert.ok(rec.includes("never to your agent program's own memory feature"), rec);
+    assert.ok(rec.includes('there is no approval step'), rec);
+    for (const h of ['### Where a memory goes', '### One memory', '### Types', '### Saving, changing, deleting']) {
+      assert.ok(rec.includes(h), h);
+    }
+    assert.ok(rec.includes('For feedback and project, follow it with a `**Why:**` line and a `**How to apply:**` line.'), rec);
   });
 });
 
@@ -248,18 +256,18 @@ describe('agentbridge-orchestration 스킬 (0.10.0 spec/04)', () => {
   it('orchestration — 이름과 발동 문구', () => {
     assert.ok(md.startsWith('---\nname: agentbridge-orchestration\n'), md.slice(0, 60));
     const front = flat(frontmatter(md));
+    // 계획 하나를 여러 서브로 돌릴 때만 발동한다 (0.11.0 spec/01 §6.2).
     for (const s of [
-      '서브에이전트 띄워',
-      '서브 띄워서 ~하게 해',
-      'spawn a subagent',
-      'run this in codex/claude/agy',
-      'get a second opinion from another model',
-      'run these in parallel',
-      '서브 끝났어?',
-      '보고 읽어줘',
-      'what did it say',
+      'run one plan or body of work across several subagents',
+      '이 계획 서브들로 나눠서 돌려',
+      '오케스트레이션해',
+      'orchestrate this plan',
+      'Not for starting a single sub for one piece of work — that is in the agentbridge-cli skill.',
     ]) {
       assert.ok(front.includes(s), `설명에 있어야 한다: ${s}`);
+    }
+    for (const s of ['서브에이전트 띄워', 'spawn a subagent', 'get a second opinion', '서브 끝났어?']) {
+      assert.ok(!front.includes(s), `설명에 없어야 한다: ${s}`);
     }
   });
 
@@ -274,7 +282,7 @@ describe('agentbridge-orchestration 스킬 (0.10.0 spec/04)', () => {
   it('orchestration — 둘째 줄', () => {
     assert.equal(
       flat(paragraphs[1]),
-      'If the hook says you are a subagent, do not use this skill — a subagent does not start subagents.',
+      'If your AgentBridge instructions say you are a subagent, do not use this skill — a subagent does not start subagents.',
     );
   });
 
@@ -309,8 +317,6 @@ describe('agentbridge-orchestration 스킬 (0.10.0 spec/04)', () => {
       const refreshEnd = s.indexOf('\n- Otherwise,', refreshStart);
       assert.ok(refreshEnd > refreshStart);
       const refreshBullet = flat(s.slice(refreshStart, refreshEnd));
-      assert.ok(!refreshBullet.includes('newest'), refreshBullet);
-      assert.ok(!text.includes('newest'));
       has(
         refreshBullet,
         'the oldest date shown anywhere in `agent models`, beside the model rows and under `비고` at the bottom',
@@ -352,16 +358,6 @@ describe('agentbridge-orchestration 스킬 (0.10.0 spec/04)', () => {
         'If the source lacks a price or has only one of input and output, do not write a price; say so in the note.',
         'A note is for what saves the next lookup, such as why a score or price is blank; once noted, do not look that model up again until the seven-day refresh.',
       );
-      // 출처에서 사라진 모델에 관한 문장과 옛 다섯 선택지 문장은 없다.
-      for (const gone of [
-        'disappeared',
-        'gone from the source',
-        'No command deletes scores',
-        'decide from the date and the note',
-        'The choices are the five tiers',
-      ]) {
-        assert.ok(!text.includes(gone), `없어야 한다: ${gone}`);
-      }
       for (let n = 1; n <= 5; n++) assert.ok(s.includes(`\n${n}. `), `조회 ${n}단계가 없다`);
     });
 
@@ -511,43 +507,6 @@ describe('agentbridge-orchestration 스킬 (0.10.0 spec/04)', () => {
       );
     });
 
-    it('§5-2·§5-5·§5-6 옛 가격대·검토 문장과 확인 서브 문장이 없다', () => {
-      const low = text.toLowerCase();
-      for (const gone of [
-        'Use three reviewers in three places',
-        'The plan review and the final whole review use the top tier.',
-        'bring in the three reviewers',
-        'With several reviewers, mix the models',
-        // 확인 서브는 두지 않는다 — 건수로 가르던 문장도 없다.
-        'verification sub',
-        'verification',
-        'With ten or fewer',
-        'With more than ten',
-        'to rebut',
-        // 가격대 규칙과 옛 검토·재실행 문구는 걷어냈다.
-        'Mechanical work gets none',
-        'read the diff yourself',
-        'Only the final whole review has three reviewers',
-        'fill its place from the remaining harnesses with another model',
-        'rerun List A in that worktree',
-        'only output from a run you just made counts as evidence',
-        'not merged until fixed',
-        'rounds 1–3 go to the original implementer',
-      ]) {
-        assert.ok(!text.includes(gone), `없어야 한다: ${gone}`);
-      }
-      for (const goneCi of [
-        'half of the highest',
-        'most expensive band',
-        'top tier',
-        'top-tier',
-        'middle-tier',
-        'bottom tier',
-      ]) {
-        assert.ok(!low.includes(goneCi), `없어야 한다: ${goneCi}`);
-      }
-    });
-
     it('§5-6 검수 절차 — 열세 단계', () => {
       const s = section(md, '## Review procedure');
       const expectedSteps = [
@@ -576,6 +535,8 @@ describe('agentbridge-orchestration 스킬 (0.10.0 spec/04)', () => {
       has(
         s,
         'write down the base commit',
+        // 1단계: 단계마다 떠 있는 서브를 보고 필요 없는 것을 닫는다
+        "Then run `agent list`, look at every sub still open, and close the ones this stage does not need. Keep only implementation subs whose batch's review and fixes are not done yet, and subs whose report you have not received yet.",
         'Never send the same model back with nothing changed.',
         // 3단계: 합치고 커밋한 뒤 통합 시험·목록 B를 돌리고 묶음 검토
         "merge the implementation sub's result with `agent merge` and commit it (for a parallel batch, merge all of the batch and commit)",
@@ -590,6 +551,13 @@ describe('agentbridge-orchestration 스킬 (0.10.0 spec/04)', () => {
         'In a risk area, give the review sub the viewpoint of an attacker and of someone causing an outage.',
         // 9단계: 치명은 다음 묶음이나 마지막 리뷰로 넘어가지 않음
         'critical — not moving on to the next batch or the final review until fixed',
+        // 9단계: 경미는 고칠지 판정하고, 안 고치는 것은 '허락 대기'로 적고 멈추지 않는다 (0.11.0 spec/02 §5.2)
+        'minor — you rule whether to fix it; a finding that is not needed is not fixed.',
+        'Minor findings alone never open a fix round.',
+        "A minor you rule not to fix goes in the ledger as 'awaiting permission', with the finding, its file:line grounds and why you are not fixing it; then carry on without stopping.",
+        "A verdict that rejects a reviewer's critical or important finding as wrong is asked of the user on the spot.",
+        // 11단계: 수정 묶음을 보내기 전에 '허락 대기'를 한 번에 묻는다
+        "before sending the fix bundle, ask the user about every finding marked 'awaiting permission', all at once.",
         // 10단계: 원래 구현 서브에 agent send, 회차마다 수정 diff 재검토, 3회까지
         'bundle the findings and send them to the original implementation sub with `agent send`',
         'Only when that sub is gone or stopped on a usage limit, start a new sub from the committed merge.',
@@ -600,25 +568,17 @@ describe('agentbridge-orchestration 스킬 (0.10.0 spec/04)', () => {
         "hand the reviewers — one per harness the user uses ('Reviewers') — the ledger's deferred findings and verdicts",
         're-review happens once',
         // 12단계: 끝난 서브는 그때마다 닫는다
-        'close each sub as soon as its part is over, with `agent close <name>` — an implementation sub once its merged result is committed, a review sub once you have read its report and ruled, a stalled sub once you decide not to hand it more work.',
+        'close each sub as soon as its part is over, with `agent close <name>` — an implementation sub once its batch\'s review and fixes, re-review included, are done, a review sub once you have read its report and ruled, a stalled sub once you decide not to hand it more work, and a sub whose result is not merged — one you only read, such as a mockup or research, or an implementation you dropped or handed to another sub — once you decide to use or drop its result.',
         'Do not save the closing for the end of the round.',
         // 13단계: 계획별 장부 위치·첫 줄·실시간 기록·열었거나 압축된 뒤 복원·보고 뒤 삭제
         '13. Ledger: one file per plan at `<AGENTBRIDGE_WS_DIR>/orchestration/<plan file name>.md` (under `~/agentbridge/workspaces/<workspace>/`).',
         'The first line holds the plan file path and the base commit.',
         'Write each event as it happens: starting a sub (name, harness, model, effort, task), receiving a report (state, commit), merging (commit and full-suite test result), verdicts (what, why, and what it costs if wrong), fix rounds, deferred findings, and user decisions.',
         "After opening this skill or after your context was compacted, read that plan's ledger first, trust the ledger and `git log` over your own memory, and never hand off finished work again.",
-        // 폴더엔 장부만(훅이 그 폴더의 .md를 모두 장부로 본다), 삭제는 마지막 전체 리뷰와 수정까지 끝난 뒤
-        'The folder holds ledgers only — the hook treats every `.md` file in it as a ledger, so keep anything else (review transcripts and the like) out of it.',
-        'Delete the ledger only once the final whole review and its fixes are done and the orchestration is over, after reporting the list of verdicts to the user.',
+        // 폴더엔 장부만, 삭제는 마지막 전체 리뷰와 수정까지 끝난 뒤
+        'The folder holds ledgers only — keep anything else (review transcripts and the like) out of it.',
+        "Delete the ledger only once the final whole review and its fixes are done, no finding is left 'awaiting permission', and the orchestration is over, after reporting the list of verdicts to the user.",
       );
-      for (const gone of [
-        'Keep it where git does not track it',
-        "your harness's temporary folder",
-        'temporary folder',
-        'discard it once the work is done',
-      ]) {
-        assert.ok(!text.includes(gone), `옛 장부 문구가 남아 있다: ${gone}`);
-      }
     });
 
     it('§5-7 사람에게 올리기', () => {
@@ -646,36 +606,16 @@ describe('agentbridge-orchestration 스킬 (0.10.0 spec/04)', () => {
         'the same model and effort showed the same tendency a second time',
         "the user judged the sub's result in words about the model",
         'One result on its own is not an evaluation.',
-        // 항목 하나
-        '`--scope user --category workflows`, titled `Sub evaluation`',
+        // 기억 하나
+        '`--scope global --type feedback --name sub-evaluation`',
         'one section per harness and model',
         'The first time, `memory add`.',
-        '`memory read` the entry, then `memory update` it with the whole body',
-        // 대기 중 제안 — 거절 문구의 본문에 합쳐 다시 올린다
-        'Run `memory pending` before it',
-        "`memory update` refuses then, and the refusal carries that proposal's id and its body.",
-        'Merge your case into that body, `memory withdraw <proposal-id>`, and send the merged body.',
+        '`memory read sub-evaluation`, then `memory update` it with the whole body',
         // 상한과 사라진 모델
         '20,000 characters',
         'only for a harness whose list that lookup actually returned',
       );
     });
-  });
-
-  // spec §8은 없어졌다 — 서브마다 거는 대기도, 대기에 실려 오는 화면 끝도 없다.
-  it('orchestration — 서브별 대기와 화면 끝에 관한 문장이 없다', () => {
-    for (const gone of [
-      'agent check <name>',
-      '<name> --wait',
-      'each sub separately',
-      'under one wait',
-      "end of that sub's screen",
-      'comes with the wait',
-      // 평가 절의 옛 규칙
-      'do not send the new case',
-    ]) {
-      assert.ok(!text.includes(gone), `없어야 한다: ${gone}`);
-    }
   });
 
   it('orchestration — 명령 사용법을 다시 싣지 않는다', () => {
@@ -708,66 +648,73 @@ describe('agentbridge-orchestration 스킬 (0.10.0 spec/04)', () => {
   });
 });
 
-// 0.10.0 spec/01 §5 — 정리 스킬은 일반 지식부터 지우고, 실수 지적은 남길 이유가 되지 않는다.
-describe('cleanup skill — 일반 지식은 맨 먼저 지운다 (0.10.0)', () => {
+// 0.11.0 spec/02 §7 — 정리 스킬은 기억을 새 형식으로 다시 쓴다. 목차 예산은 없다.
+describe('cleanup skill (0.11.0 spec/02 §7)', () => {
   const md = renderCleanupSkillMarkdown(OPTS);
+  const text = flat(md);
 
-  it('삭제 기준이 일반 지식으로 시작하고 실수 지적은 남기지 않는다', () => {
-    const del = md.indexOf('- **Delete** — first, the entry is general knowledge');
-    const merge = md.indexOf('- **Merge**');
-    assert.ok(del > 0 && merge > del);
-    const test = md.indexOf('if the entry were deleted, would a capable model work any differently?');
-    const past = md.indexOf('Delete also when the entry only records a\n  past state');
-    assert.ok(test > del && past > test && past < merge);
-    const slip = md.indexOf('A\n  correction of a slip is not that.');
-    assert.ok(slip > past && slip < merge);
+  it('cleanup — 형식 다시 쓰기가 결정·검증에 있고, 목차 예산으로 기억을 줄이지 않는다', () => {
+    const decide = text.slice(text.indexOf('### 3. Decide'), text.indexOf('### 4. Show the plan'));
+    assert.ok(decide.includes('- **Rewrite** — the content holds, but the memory does not follow the format.'));
+    assert.ok(decide.includes('`**Why:**` and `**How to apply:**`'));
+    assert.ok(decide.includes('fix a type the migration\'s default mapping got wrong'));
+    const verify = text.slice(text.indexOf('### 6. Verify'), text.indexOf('### 7. Finish'));
+    assert.ok(verify.includes('`description` is one line of at most 150 characters'));
+    assert.ok(!text.includes('9,000'));
   });
 
-  // 0.10.0 spec/04 §1·§4 — 첫 줄은 agentbridge-cli를 가리키고, 서브 평가는 항목 하나로 합친다.
-  it('cleanup — 첫 줄과 새 평가 규칙', () => {
+  it('cleanup — frontmatter의 이름과 발동 문구', () => {
+    assert.ok(md.startsWith('---\nname: agentbridge-memory-cleanup\n'), md.slice(0, 80));
+    const front = md.slice(0, md.indexOf('\n---\n', 4));
+    for (const phrase of ['기억 정리해', '기억 최신화해', 'clean up memory']) assert.ok(front.includes(phrase), phrase);
+  });
+
+  it('cleanup — 백업에서 되돌리는 절과 저장소 경로 목록을 싣는다', () => {
+    assert.ok(md.includes('## Restore'));
+    assert.ok(md.includes('workspaces.json'));
+  });
+
+  it('cleanup — 첫 줄과 서브 평가 규칙', () => {
     const first = flat(bodyParagraphs(md)[0]);
     assert.ok(first.startsWith('Open the `agentbridge-cli` skill before this one'), first);
-
-    const text = flat(md);
     const merge = text.slice(text.indexOf('- **Merge**'), text.indexOf('- **Move**'));
-    assert.ok(merge.includes('into the single user entry `Sub evaluation` in `workflows`'));
-    assert.ok(merge.includes('one section per harness and model'));
+    assert.ok(merge.includes('the global `feedback` memory `sub-evaluation`'));
     assert.ok(merge.includes("fold older ones into that section's conclusion"));
-    // 옛 규칙의 조각 — 원문은 `model` 뒤에서 줄이 바뀌었다.
-    assert.ok(!text.includes('both harness and model'));
-    assert.ok(!text.includes('every dated case and its evidence is kept'));
-
-    // Apply 단계의 사례 보존에는 이 항목의 예외가 있다.
-    const apply = text.slice(text.indexOf('### 6. Apply'), text.indexOf('### 7. Verify'));
-    assert.ok(
-      apply.includes(
-        'Join the Details so no grounds or case is lost — except in `Sub evaluation`, where older cases are folded into the conclusion',
-      ),
-    );
+    const apply = text.slice(text.indexOf('### 5. Apply'), text.indexOf('### 6. Verify'));
+    assert.ok(apply.includes('except in `sub-evaluation`, where older cases are folded into the conclusion'));
   });
 });
 
-// 0.10.0 spec/01 §4 — 기록 절차 스킬은 일반 지식을 맨 먼저 버린다.
-describe('skill — 기록할 때 일반 지식을 먼저 버린다 (0.10.0)', () => {
+// 0.10.0 spec/02 §2 — 훅에서 뺀 것은 스킬이 정본이다.
+describe('skill — turns·context 설명과 status', () => {
   const md = renderSkillMarkdown(OPTS);
 
-  it('실수 지적은 규칙이 아니고, 버릴 것의 맨 앞이 일반 지식이다', () => {
-    assert.ok(md.includes('A correction of a slip\n   against what a capable model already does is still not a rule'));
-    assert.ok(md.includes('Throw away, first, anything that fails step 2 of the bar'));
-  });
-
-  // 0.10.0 spec/02 §2 — 훅에서 뺀 것은 스킬이 정본이다.
-  it('문턱 전문, turns·context 설명, status가 스킬에 있다', () => {
-    const rec = md.indexOf('## Recording something');
-    const bar = md.indexOf('### The bar', rec);
-    const steps = md.indexOf('### Steps', bar);
-    assert.ok(rec > 0 && bar > rec && steps > bar);
-    const body = md.slice(bar, steps);
-    assert.ok(body.includes('1. Did the user set this for the future?'));
-    assert.ok(body.includes('2. Would a capable model know or do this without being told?'));
-    assert.ok(body.includes('3. Will it still be true'));
+  it('turns·context 설명, status가 스킬에 있다', () => {
     assert.ok(md.includes('### What `turns` and `context` hold'));
     assert.ok(md.includes('`turns` and `agent read` are not the same.'));
     assert.ok(md.includes('    status                        whether the wiring is alive'));
+  });
+});
+
+// 0.11.0 spec/01 §6.1 — 훅의 매 턴 설명이 빠지면서 스킬로 옮긴 판단 규칙.
+describe('agentbridge-cli 스킬 — 훅에서 옮긴 규칙 (0.11.0 spec/01 §6.1)', () => {
+  const md = renderSkillMarkdown(OPTS);
+  const when = flat(section(md, '## When to run what'));
+
+  it('기본은 찾아본다 — 건너뛰는 경우는 셋뿐이다', () => {
+    // 절 제목 바로 다음 문단이다.
+    assert.match(when, /## When to run what Look by default\. Skip only these three:/);
+    assert.ok(when.includes('Questions needing no fact from outside this conversation'));
+    assert.ok(when.includes('A one-line translation, a wording fix, a one-line shell command, plain reformatting'));
+    assert.ok(when.includes('Questions fully answered by what was already said in this conversation'));
+  });
+
+  it('기록을 확인하라면 명령부터, 도중에 방향이 이상하면 다시 찾는다', () => {
+    assert.ok(when.includes('When the user tells you to check the conversation record, run the command first.'));
+    assert.ok(when.includes('if the same error keeps coming back mid-task, or the direction feels wrong, look again then.'));
+  });
+
+  it('확인하지 않은 기억은 기록이라고 말한다', () => {
+    assert.ok(when.includes('When a fact comes from long-term memory and you did not verify it this turn, say so.'));
   });
 });

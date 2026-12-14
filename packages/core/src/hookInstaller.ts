@@ -34,7 +34,6 @@ function assertWorkspaceCwd(cwd: string, label: string, homeDir?: string): void 
 }
 
 type HookEventName =
-  | 'SessionStart'
   | 'UserPromptSubmit'
   | 'PreInvocation'
   | 'PostInvocation'
@@ -199,7 +198,8 @@ export function createHookInstaller(opts: HookInstallerOptions): HookInstaller {
       }
     }
 
-    // SessionStart는 등록하지 않는다 — 세션 첫 턴에서 UserPromptSubmit와 같은 IR을 이중 주입하기 때문.
+    // SessionStart는 등록하지 않는다 (0.11.0 spec/02 §4) — 지시는 실행 인자로 들어간다. 우리 항목을
+    // 다시 쓰면서 옛 SessionStart 항목도 함께 걷힌다. UserPromptSubmit은 턴 시작 신호만 쓴다.
     // Stop·StopFailure는 턴 기록의 트리거다 (0.5.0 A-2). StopFailure를 빠뜨리면 API·모델 오류로
     // 끊긴 턴에 Stop이 오지 않아 그 턴이 통째로 유실된다 (research 04 §1).
     // SubagentStop은 등록하지 않는다 — 자식 종료는 부모 턴이 아니고, claude는 자식에 Stop을 쏘지 않는다.
@@ -251,7 +251,7 @@ export function createHookInstaller(opts: HookInstallerOptions): HookInstaller {
       ? { ...(existing.hooks as Record<string, CodexHookEntry[]>) }
       : ({} as Record<string, CodexHookEntry[]>);
 
-    // 우리가 더 이상 관리하지 않는 이벤트에 남은 managed 항목을 청소한다 (예: 폐기된 SessionStart).
+    // 우리가 더 이상 관리하지 않는 이벤트에 남은 managed 항목을 청소한다.
     // 안 하면 과거 버전이 심은 managed 훅이 hooks.json에 영영 남아 이중 주입이 계속된다.
     // 불변식: managed codex 훅 == 정확히 ourEntries.
     for (const eventName of Object.keys(hooksMap)) {
@@ -357,10 +357,7 @@ export function createHookInstaller(opts: HookInstallerOptions): HookInstaller {
       }
     }
 
-    // SessionStart는 등록하지 않는다. 첫 턴 전에는 보존할 대화가 없어 그 구간의 세션 id가 하는 일이
-    // 없고(research 06 §6-1), 폴더 스냅샷 폴백을 걷어낸 뒤로는 훅과 경주할 상대도 없다.
-    // 세 하니스가 같은 모양이 된다 — codex·agy는 첫 턴 훅이 id를 확정한다.
-    // mergeCodexHooks가 과거 버전이 심은 managed SessionStart 항목을 청소한다.
+    // SessionStart는 등록하지 않는다 (0.11.0 spec/02 §4). 세션 id는 첫 턴 훅이 확정한다.
     const merged = mergeCodexHooks(existing, {
       UserPromptSubmit: {
         hooks: [{ type: 'command', command: buildHookCommand('codex', 'UserPromptSubmit') }],
@@ -418,6 +415,7 @@ export function createHookInstaller(opts: HookInstallerOptions): HookInstaller {
     const merged: AgyHooksRoot = { ...existing };
     merged[AGY_GROUP] = {
       enabled: true,
+      // SessionStart는 등록하지 않는다 (0.11.0 spec/02 §4). 그룹을 통째로 다시 쓰므로 옛 항목도 빠진다.
       PreInvocation: [{ type: 'command', command: buildHookCommand('agy', 'PreInvocation') }],
       // 턴 기록 트리거 (0.5.0 A-2). agy에는 자식 전용 종료 이벤트가 없어 conversationId로 가른다.
       Stop: [{ type: 'command', command: buildHookCommand('agy', 'Stop') }],

@@ -180,7 +180,7 @@ describe('session new와 서브의 서브 막기 (0.9.0)', () => {
       id: 'r2',
       kind: HOST_AGENT_START,
       at: 0,
-      payload: { prompt: 'x' },
+      payload: { prompt: 'x', title: '01 x' },
     });
 
     it('서브가 부른 agent start를 거절한다', async () => {

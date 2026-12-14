@@ -2,6 +2,27 @@
 
 이 프로젝트는 [Keep a Changelog](https://keepachangelog.com/ko/1.1.0/) 1.1.0 형식을 따르며 [Semantic Versioning](https://semver.org/spec/v2.0.0.html)을 사용한다.
 
+<p align="center"><a href="https://github.com/h-taek/AgentBridge/blob/main/CHANGELOG.md">English</a></p>
+
+## [0.12.0] — 2026-12-14
+
+### Added
+
+- **세 에이전트가 함께 쓰는 기억.** Claude Code, Codex, Antigravity가 각자의 메모리 기능 대신 AgentBridge 기억을 쓴다.
+- **세션 이름 맞추기.** 각 에이전트가 붙인 세션 이름이 그대로 보이고, AgentBridge에서 바꾼 이름은 에이전트에도 반영된다.
+- **기억 삭제.** 에이전트가 낡거나 맞지 않게 된 기억을 지운다.
+- **서브에이전트 이름.** 서브에이전트를 띄우는 에이전트가 무슨 일인지 알아볼 수 있는 이름을 붙인다.
+
+### Fixed
+
+- **다 쓴 서브에이전트가 남던 문제.** 끝난 서브에이전트가 닫히지 않고 남던 문제를 고쳤다.
+
+### Removed
+
+- **기억 승인 대기열.** 기억 제안을 승인하거나 버리던 단계를 없앤다.
+- **기억 검색 명령.** `memory search`를 없앤다. 기억은 목차로 찾는다.
+- **AgentBridge가 짓던 세션 이름.** 세션 이름은 각 에이전트가 짓는다.
+
 ## [0.11.0] — 2026-12-05
 
 ### Added

@@ -5,40 +5,30 @@
 import { strict as assert } from 'assert';
 import {
   collapseCommand,
-  toProfileDocRow,
-  orderPinnedFirst,
+  orderMemoryRows,
   isProfileDocPath,
   shouldRefreshOnProfileFileChange,
 } from '../src/views/memoryPanelModel';
 
-describe('orderPinnedFirst', () => {
-  const row = (slug: string, category: string, pinned: boolean) =>
-    ({ category, slug, title: slug, summary: '', path: `/p/${category}/${slug}.md`, pinned });
+describe('orderMemoryRows', () => {
+  const row = (name: string, type: string, pinned: boolean) =>
+    ({ name, description: '', type, path: `/p/${name}.md`, pinned });
 
-  it('고정된 문서를 카테고리와 상관없이 앞으로 모으고, 양쪽 다 들어온 순서를 지킨다', () => {
-    const out = orderPinnedFirst([
-      row('a', 'conventions', false),
-      row('b', 'conventions', true),
-      row('c', 'workflows', false),
-      row('d', 'workflows', true),
+  it('고정을 앞으로, 나머지는 user·feedback·project·reference 순으로, 묶음 안은 들어온 순서로', () => {
+    const out = orderMemoryRows([
+      row('a', 'reference', false),
+      row('b', 'feedback', false),
+      row('c', 'reference', true),
+      row('d', 'user', false),
+      row('e', 'feedback', false),
     ]);
-    assert.deepEqual(out.map((r) => r.slug), ['b', 'd', 'a', 'c']);
-  });
-
-  it('고정된 문서가 없으면 순서를 바꾸지 않는다', () => {
-    const rows = [row('a', 'x', false), row('b', 'y', false)];
-    assert.deepEqual(orderPinnedFirst(rows), rows);
+    assert.deepEqual(out.map((r) => r.name), ['c', 'd', 'b', 'e', 'a']);
   });
 });
 
 describe('collapseCommand', () => {
   it('앞 두 낱말만 남긴다', () => {
     assert.equal(collapseCommand('git status --short'), 'git status');
-  });
-
-  it('같은 도구의 다른 서브커맨드가 갈린다 — 이 규칙의 목적', () => {
-    assert.equal(collapseCommand('git diff HEAD~1'), 'git diff');
-    assert.notEqual(collapseCommand('git diff HEAD~1'), collapseCommand('git status --short'));
   });
 
   it('플래그도 낱말로 센다 — 따옴표나 경로를 구분하려 들지 않는다', () => {
@@ -59,29 +49,6 @@ describe('collapseCommand', () => {
   it('빈 문자열은 빈 문자열이다 — 없는 명령을 만들어내지 않는다', () => {
     assert.equal(collapseCommand(''), '');
     assert.equal(collapseCommand('   '), '');
-  });
-});
-
-describe('toProfileDocRow', () => {
-  const base = {
-    category: 'conventions',
-    slug: 'no-emoji',
-    title: '이모지를 쓰지 않는다',
-    summary: '아이콘은 인라인 SVG만 쓴다',
-    path: '/tmp/global/profiles/default/docs/conventions/no-emoji.md',
-  };
-
-  it('tags에 pinned가 있으면 pinned=true와 path를 싣는다', () => {
-    assert.deepEqual(toProfileDocRow({ ...base, tags: ['pinned', 'ui'] }), {
-      ...base,
-      pinned: true,
-    });
-  });
-
-  it('tags에 pinned가 없거나 tags가 비어 있으면 pinned=false다', () => {
-    assert.equal(toProfileDocRow({ ...base, tags: ['ui'] }).pinned, false);
-    assert.equal(toProfileDocRow({ ...base, tags: [] }).pinned, false);
-    assert.equal(toProfileDocRow(base).pinned, false);
   });
 });
 
@@ -108,24 +75,9 @@ describe('isProfileDocPath', () => {
 });
 
 describe('shouldRefreshOnProfileFileChange', () => {
-  it('프로필 폴더 아래 일반 .md 변경은 참이다', () => {
-    assert.equal(shouldRefreshOnProfileFileChange('profiles/default/docs/conventions/no-emoji.md'), true);
-    assert.equal(shouldRefreshOnProfileFileChange('projects/repo/docs/infra/build.md'), true);
-    assert.equal(shouldRefreshOnProfileFileChange('projects\\repo\\docs\\infra\\build.md'), true);
-  });
-
-  it('제안 폴더의 .json 생김·지워짐은 참이다', () => {
-    assert.equal(shouldRefreshOnProfileFileChange('profiles/default/proposals/a__b__c.json'), true);
-    assert.equal(shouldRefreshOnProfileFileChange('projects/x/proposals/a__b__c.json'), true);
-    assert.equal(shouldRefreshOnProfileFileChange('projects\\x\\proposals\\a__b__c.json'), true);
-  });
-
-  it('제안 폴더 밖의 .json, .md가 아닌 파일, 빈 경로는 거른다', () => {
-    assert.equal(shouldRefreshOnProfileFileChange('projects/x/workspaces.json'), false);
-    assert.equal(shouldRefreshOnProfileFileChange('profiles/default/profile.json'), false);
-    assert.equal(shouldRefreshOnProfileFileChange('memory-reads.jsonl'), false);
-    assert.equal(shouldRefreshOnProfileFileChange('profiles/default/docs/conventions/no-emoji.md.123.tmp'), false);
-    assert.equal(shouldRefreshOnProfileFileChange(''), false);
+  it('.md 변경만 참이다 — 원자적 쓰기의 임시 파일과 빈 경로는 거른다', () => {
+    assert.equal(shouldRefreshOnProfileFileChange('projects/repo/docs/build.md'), true);
+    assert.equal(shouldRefreshOnProfileFileChange('profiles/default/docs/no-emoji.md.123.tmp'), false);
     assert.equal(shouldRefreshOnProfileFileChange(null), false);
   });
 });

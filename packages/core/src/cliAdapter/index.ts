@@ -18,6 +18,16 @@ import { resolveHookCaptureFile } from './hookSessionCapture';
 import { resolveTurnSignalFile } from './turnSignal';
 import { parseWritableRoots, buildWritableRootsArgs } from './codexSandbox';
 import { filterLaunchArgs } from './launchArgs';
+import { buildAgentBridgeInstructions } from '../memoryInstructions';
+import { syncProfileIndex } from '../globalStore';
+import { getGlobalDir } from '../globalPaths';
+import { MEMORY_SCOPES } from '../shared/global';
+import { resolveProfileIdForScope } from '../agentCli/read';
+import { isSubSessionCaller } from '../agentCli/write';
+import { renderRunPrefix } from '../skillTemplate';
+
+// agy 언어 서버의 CSRF 토큰을 정하는 기동 환경 변수 (research/04).
+export const AGY_CSRF_TOKEN_ENV = 'ANTIGRAVITY_SERVER_CSRF_TOKEN';
 
 export type CliAdapterOptions = {
   envProbe: EnvProbe;
@@ -63,6 +73,9 @@ export type SpawnExtras = {
   // 서브에이전트에 지정된 모델 이름과 effort (0.8.0). 주지 않으면 각 하니스가 자기 설정을 쓴다.
   subModel?: string;
   subEffort?: string;
+  // 서브를 띄우는 메인이 정한 이름 (0.11.0 spec/03 §4). claude는 기동 인자로 받고, codex·agy는
+  // 호스트가 하니스 세션이 생긴 뒤 넣는다.
+  title?: string;
 };
 
 // 모델·effort 지정이 있을 때만 하니스별 인자로 바꾼다 (0.8.0). 프롬프트나 이어 열기 인자와
@@ -167,6 +180,51 @@ export function createCliAdapters(opts: CliAdapterOptions): CliAdapterSet {
     return false;
   }
 
+  // AgentBridge 지시문 (0.11.0 spec/02 §3). 목차를 맞춘 뒤 지시문을 만들어 하니스별 인자로 낸다.
+  // 저장소 루트나 CLI 경로를 모르면(테스트·데스크탑 호스트) 붙이지 않는다. 실패해도 세션은 뜬다.
+  async function instructionArgs(
+    kind: CliKind,
+    wsDir: string,
+    sessionId: string,
+    parentSessionId: string | undefined,
+  ): Promise<string[]> {
+    if (!opts.storageRoot || !opts.cliPath) return [];
+    try {
+      // 이어 열 때는 부모 id가 안 넘어올 수 있어 세션 기록으로도 본다.
+      const isSub = !!parentSessionId || (await isSubSessionCaller(wsDir, sessionId));
+      const globalDir = getGlobalDir(opts.storageRoot);
+      // 목차는 경로만 준다. 띄우기 전에 다시 만들어 모델이 읽을 파일이 최신이게 한다.
+      const paths: Record<string, string | null> = { global: null, project: null };
+      for (const scope of MEMORY_SCOPES) {
+        const profileId = await resolveProfileIdForScope(wsDir, scope);
+        if (!profileId) continue;
+        paths[scope] = await syncProfileIndex(globalDir, profileId, scope).catch(() => null);
+      }
+      const text = buildAgentBridgeInstructions({
+        isSub,
+        run: renderRunPrefix({ execPath: process.execPath, cliPath: opts.cliPath }),
+        globalIndexPath: paths.global,
+        projectIndexPath: paths.project,
+      });
+      const sessionDir = join(wsDir, 'sessions', sessionId);
+      if (kind === 'codex') return ['-c', `developer_instructions=${JSON.stringify(text)}`];
+      if (kind === 'claude') {
+        await fs.mkdir(sessionDir, { recursive: true });
+        const file = join(sessionDir, 'agentbridge-instructions.md');
+        await fs.writeFile(file, text, 'utf8');
+        return ['--append-system-prompt-file', file];
+      }
+      // agy: 이 폴더를 작업 영역에 붙이면 그 GEMINI.md를 매 턴 규칙으로 읽는다(research/02 §3.4·§3.6).
+      const agyDir = join(sessionDir, 'agy');
+      await fs.mkdir(agyDir, { recursive: true });
+      await fs.writeFile(join(agyDir, 'GEMINI.md'), text, 'utf8');
+      return ['--add-dir', agyDir];
+    } catch (err) {
+      log.warn(`${kind}Adapter: AgentBridge 지시문을 붙이지 못했다 — ${err instanceof Error ? err.message : String(err)}`);
+      return [];
+    }
+  }
+
   return {
     claude: {
       isAvailable: () => envProbe.probe('claude'),
@@ -224,7 +282,18 @@ export function createCliAdapters(opts: CliAdapterOptions): CliAdapterSet {
         const prefixArgs = userArgs('claude');
         const modelArgs = buildModelArgs('claude', extras);
         const promptArgs = !resuming && extras?.initialPrompt ? ['--', extras.initialPrompt] : [];
-        const args = [...prefixArgs, ...sessionArgs, ...accessArgs, ...modelArgs, ...promptArgs];
+        // 이어 열 때는 넣지 않는다 — 그 뒤 하니스나 사용자가 바꾼 이름을 되돌리게 된다.
+        const nameArgs = !resuming && extras?.title ? ['--name', extras.title] : [];
+        const memArgs = await instructionArgs('claude', wsDir, sessionId, extras?.parentSessionId);
+        const args = [
+          ...prefixArgs,
+          ...sessionArgs,
+          ...accessArgs,
+          ...memArgs,
+          ...modelArgs,
+          ...nameArgs,
+          ...promptArgs,
+        ];
 
         return {
           command,
@@ -279,7 +348,10 @@ export function createCliAdapters(opts: CliAdapterOptions): CliAdapterSet {
           : [];
 
         const prefixArgs = userArgs('codex');
-        const modelArgs = buildModelArgs('codex', extras);
+        const modelArgs = [
+          ...(await instructionArgs('codex', wsDir, sessionId, extras?.parentSessionId)),
+          ...buildModelArgs('codex', extras),
+        ];
         let args: string[];
         let modelSessionId: string | undefined = resumeModelSessionId;
 
@@ -327,6 +399,9 @@ export function createCliAdapters(opts: CliAdapterOptions): CliAdapterSet {
           AGENTBRIDGE_WS_SESSION: sessionId,
           AGENTBRIDGE_WS_DIR: wsDir,
           ...(opts.cliPath ? { AGENTBRIDGE_CLI: opts.cliPath } : {}),
+          // 켜진 agy의 언어 서버에 이름 바꾸기를 보낼 때 쓰는 토큰. agy는 이 값을 CSRF 토큰으로
+          // 쓴다. 호스트는 PTY의 기동 환경에서 다시 읽는다 (0.11.0 spec/03 §5).
+          [AGY_CSRF_TOKEN_ENV]: randomUUID(),
         };
         const hookCaptureFilePath = resolveHookCaptureFile(wsDir, sessionId);
         const turnSignalFilePath = resolveTurnSignalFile(wsDir, sessionId);
@@ -347,7 +422,10 @@ export function createCliAdapters(opts: CliAdapterOptions): CliAdapterSet {
         }
 
         const userPrefix = userArgs('agy');
-        const cwdArgs = cwd ? ['--add-dir', cwd] : [];
+        const cwdArgs = [
+          ...(cwd ? ['--add-dir', cwd] : []),
+          ...(await instructionArgs('agy', wsDir, sessionId, extras?.parentSessionId)),
+        ];
         const modelArgs = buildModelArgs('agy', extras);
         // agy의 첫 프롬프트는 위치 인자가 아니라 -i다. --print와 달리 답한 뒤에도 대화형으로 남는다.
         const promptArgs = !resuming && extras?.initialPrompt ? ['-i', extras.initialPrompt] : [];

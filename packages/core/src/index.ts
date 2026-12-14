@@ -12,14 +12,10 @@ export * from './globalValidate';
 export * from './globalStore';
 export * from './gitRemote';
 export * from './projectWorkspaces';
-export * from './proposalStore';
-export * from './proposalParse';
-export * from './proposalPrompt';
-export * from './proposalCursor';
-export * from './proposalPass';
-export * from './globalSearch';
 export * from './globalInject';
 export * from './memoryReadLog';
+export * from './memoryMigrate';
+export * from './memoryInstructions';
 export * from './usage/normalize';
 export * from './usage/endpoints';
 
@@ -40,7 +36,6 @@ export * from './legacyMigration';
 export * from './fileLock';
 export * from './workspaceId';
 export * from './turnsStore';
-export * from './sessionTitle';
 export * from './irStore';
 export * from './workspaceStore';
 export * from './workspaceTakeover';
@@ -50,7 +45,6 @@ export * from './sessionOwner';
 export * from './windowMarker';
 export * from './replayPaths';
 export * from './replayRetention';
-export * from './turnCounter';
 export * from './fileTail';
 export * from './transcriptReader/types';
 export * from './transcriptReader/util';
@@ -95,9 +89,11 @@ export * from './orchestrationSkillTemplate';
 // refine
 export * from './refineHeadless';
 export * from './refineDispatcher';
-export * from './sessionNamePrompt';
 export * from './refineCliArgs';
 export * from './refineHome';
+
+// 하니스 세션 이름 (0.11.0 spec/03)
+export * from './harnessSessionName';
 
 // compaction
 export * from './compactionScheduler';

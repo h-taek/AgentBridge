@@ -8,7 +8,7 @@
 <h1 align="center">AgentBridge</h1>
 
 <p align="center">
-  <img alt="version 0.11.0" src="https://img.shields.io/badge/version-0.11.0-orange">
+  <img alt="version 0.12.0" src="https://img.shields.io/badge/version-0.12.0-orange">
   <a href="https://github.com/h-taek/AgentBridge/blob/main/LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/License-MIT-green.svg"></a>
   <img alt="macOS Apple Silicon" src="https://img.shields.io/badge/macOS-Apple%20Silicon-4493F8">
 </p>
@@ -16,7 +16,7 @@
 <p align="center"><a href="https://github.com/h-taek/AgentBridge/blob/main/README.ko.md"><b>한국어</b></a></p>
 
 <p align="center">
-  Run Claude · Codex · Antigravity in one workspace on a shared working context.<br />
+  Run Claude Code · Codex · Antigravity in one workspace on a shared working context.<br />
   Switch models without explaining where you left off.
 </p>
 
@@ -32,7 +32,7 @@
 
 Switching between Claude Code, Codex, and Antigravity means explaining your progress from scratch every time you change models. AgentBridge opens the three CLIs as tabs in one workspace on a shared record of the work: a running summary, the raw turns behind it, and long-term memory about you and the repository.
 
-That record is never pushed into the prompt. The hook adds a single short instruction, and the agent pulls what it needs through the `agentbridge` command when it decides it needs it.
+That record is never pushed into the prompt. A session starts with only the location of the memory index (one line per memory), and the agent pulls what it needs through the `agentbridge` command.
 
 ## Who it is for
 
@@ -53,14 +53,14 @@ That record is never pushed into the prompt. The hook adds a single short instru
 <tr>
 <td width="50%">
 <h3>One workspace, three agents</h3>
-<p>Claude, Codex, and Antigravity tabs run side by side. The session tree shows which sessions are working and which have finished.</p>
+<p>Claude Code, Codex, and Antigravity tabs run side by side. The session tree shows which sessions are working and which have finished.</p>
 </td>
 <td width="50%"><img src="packages/assets/readme/feature-workspace.gif" alt="Session tree with three model tabs" /></td>
 </tr>
 <tr>
 <td width="50%">
 <h3>Context that survives a model switch</h3>
-<p>The summary, the raw turns, and what you have told the agents live in one record, and a new tab pulls only the part it needs — so you do not restate the situation. The injected block runs about 1KB, small enough that recent turns are not pushed out.</p>
+<p>The summary, the raw turns, and what you have told the agents live in one record, and a new tab pulls only the part it needs — so you do not restate the situation. Nothing is injected into each turn's prompt, so recent turns are not pushed out.</p>
 </td>
 <td width="50%"><img src="packages/assets/readme/feature-context.gif" alt="Continuing the work in another model tab" /></td>
 </tr>
@@ -80,10 +80,10 @@ That record is never pushed into the prompt. The hook adds a single short instru
 </tr>
 <tr>
 <td width="50%">
-<h3>Memory that needs your approval</h3>
-<p>Only durable things are kept — your role, how you work, the conventions of the repository. The agent proposes as it works, and nothing becomes memory until you approve it. Pin an entry, and every new session starts with it. Say "clean up memory," and the agent shows a plan to remove duplicates and stale entries and applies only what you approve.</p>
+<h3>One memory for every agent</h3>
+<p>Claude Code, Codex, and Antigravity save what they learn about you and the repository to AgentBridge memory instead of their own memory features, so all three share it. Each memory holds one fact with a one-line description and a type, and the agent saves, updates, and deletes memories as it works. Pin a memory, and every new session reads it first. Say "clean up memory," and the agent shows a plan to merge duplicates, refresh stale facts, and tidy descriptions, and applies only what you approve.</p>
 </td>
-<td width="50%"><img src="packages/assets/readme/feature-memory.gif" alt="Long-term memory panel with a pending proposal" /></td>
+<td width="50%"><img src="packages/assets/readme/feature-memory.gif" alt="Long-term Memory panel" /></td>
 </tr>
 <tr>
 <td width="50%">
@@ -97,9 +97,9 @@ That record is never pushed into the prompt. The hook adds a single short instru
 ### Also included
 
 - Your CLIs, your subscriptions — no server of ours, no separate account. Model costs stay inside the CLI subscriptions you already pay for.
-- Subscription quota display — remaining subscription quota for Claude, Codex, and Antigravity appears as icons under the Sessions header. Hover for a tooltip with the weekly remaining quota and reset time.
+- Subscription quota display — remaining subscription quota for Claude Code, Codex, and Antigravity appears as icons under the Sessions header. Hover for a tooltip with the weekly remaining quota and reset time.
 - Your project folder untouched — hooks and skills install into your own agent settings. No AgentBridge file is written to the repository.
-- Cheap background work — summaries and session naming run headless on a CLI you pick. When its quota runs out, the next CLI takes over.
+- Cheap background work — summaries run headless on a CLI you pick. When its quota runs out, the next CLI takes over.
 - Drag paths in — hold Shift and drop a file on the chat, and its path lands in the input line as `@path`. Explorer files, editor tabs, and files from outside the IDE all work.
 - Sessions that reopen — reopen the IDE and each CLI picks up where it left off through its own `--resume`.
 - CLI behavior preserved — permission prompts, tool approval, and session management stay the way each CLI does them.
@@ -116,7 +116,7 @@ AgentBridge runs the CLIs installed on your machine. At least one of the three i
 
 To authenticate, run each CLI once and follow its prompts. Antigravity uses `agy /auth`.
 
-To keep background work on a free quota, install and authenticate Antigravity (`agy`). Without it, background work falls back to the model you are talking to and warns you about the token use.
+Background work runs on the CLI you are talking to by default. To run it on Antigravity's free quota instead, install and authenticate Antigravity (`agy`) and set `agentbridge.refine.policy` to `priority`. When Antigravity is unavailable, the next CLI in `agentbridge.refine.priorityOrder` takes over.
 
 ## Install
 
@@ -130,16 +130,16 @@ Once installed, an AgentBridge icon appears in the activity bar. Clicking it ope
 
 1. Press the `+` button in the Sessions panel title bar. The AgentBridge icon at the top right of an editor tab does the same thing.
 2. Pick a model from the list, and a chat tab opens with that CLI already running.
-3. Sessions collect in the Sessions panel. Click one to reopen it, or hover a row to rename or delete it.
-4. The Context panel holds the running summary and the raw turns; the Long-term Memory panel holds proposals waiting for approval.
+3. Sessions collect in the Sessions panel. Click one to reopen it, or hover a row to rename or delete it. The name is the one the agent gave the session, and renaming it renames it in the agent too.
+4. The Context panel holds the running summary and the raw turns; the Long-term Memory panel lists the memories, pinned first and then by type.
 
 When you need a helper, just say so to the agent in the chat tab. Launching one, checking on it, reading its result, and merging its changes are already in its skills.
 
 ## How it works
 
 - Your local CLIs, run directly — AgentBridge starts the CLIs you have already authenticated in a terminal session of its own. No relay server sits in between.
-- Context on demand — the hook carries a short instruction rather than a copy of your memory. The agent pulls the summary or the recent turns it needs, so the prompt stays small and the record stays whole.
-- Your project folder intact — hooks and skills install into a marked block inside your own settings, leaving the rest alone. Everything is stored under `~/agentbridge/`, and `agentbridge uninstall` removes the hooks.
+- Context on demand — a session starts with only the location of the memory index rather than a copy of your memory. The agent pulls the summary, recent turns, or memories it needs, so the prompt stays small and the record stays whole.
+- Your project folder intact — hooks and skills install into a marked block inside your own settings, leaving the rest alone. Everything is stored under `~/agentbridge/`, and `agentbridge uninstall` removes the hooks and skills.
 - Shift-drag to insert paths — the chat intercepts a drag ahead of the IDE only while Shift is held. Paths from the explorer and editor tabs are read as they are; files from outside the IDE are copied into `~/agentbridge/attachments/` and that path is inserted. The notation is `@path`, which all three CLIs understand.
 
 ## Settings
@@ -154,6 +154,7 @@ VS Code settings (`settings.json` or the settings UI):
 | `agentbridge.turns.assistantDetail` | `compact` | How much of each answer to keep in the turn record |
 | `agentbridge.memory.maxArchiveSnapshots` | `15` | How many previous snapshots to keep |
 | `agentbridge.session.confirmClose` | `true` | Ask before closing a session tab that is still working |
+| `agentbridge.board.cardSize` | `medium` | Card size on the Character board (`small` · `medium` · `large`) |
 | `agentbridge.launchArgs.claude` · `.codex` · `.agy` | `[]` | Arguments added to that CLI when a tab opens (for example `["--remote-control"]`) |
 
 ## Where data lives
@@ -174,8 +175,8 @@ Everything is stored under `~/agentbridge/`, split per project folder.
 ├── attachments/            ← files dropped into the chat
 ├── model-scores.json       ← model table (indexes, prices, tiers)
 └── global/
-    ├── profiles/default/   ← what is known about you
-    └── projects/<repo>/    ← what is known about this repository
+    ├── profiles/default/   ← global memory (index: index.md)
+    └── projects/<repo>/    ← project memory (index: index.md)
 ```
 
 Each agent's global settings file gains one marked block for the hooks and skills, and nothing else changes.
@@ -188,7 +189,7 @@ Each agent's global settings file gains one marked block for the hooks and skill
 
 ## Privacy
 
-AgentBridge runs no server of its own. Your messages go through the CLIs you authenticated, to the backends those CLIs already talk to (Anthropic · OpenAI · Google). Background work such as summaries and session naming runs on the same CLIs, and the results are stored on your machine.
+AgentBridge runs no server of its own. Your messages go through the CLIs you authenticated, to the backends those CLIs already talk to (Anthropic · OpenAI · Google). Background summaries run on the same CLIs, and the results are stored on your machine.
 
 Nothing else leaves your machine. There is no analytics, no telemetry, no third-party service. Session records, turn logs, memory, and terminal replay buffers are all local files.
 

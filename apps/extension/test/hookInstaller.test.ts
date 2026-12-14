@@ -34,13 +34,27 @@ describe('hookInstaller (전역 설치)', () => {
     }
   });
 
-  it('claude 훅은 ~/.claude/settings.json의 hooks 키에 들어간다', async () => {
+  it('claude 훅은 ~/.claude/settings.json의 hooks 키에 들어가고, 옛 SessionStart 항목은 우리 것만 걷힌다', async () => {
+    // 이전 버전이 심은 SessionStart (0.11.0 spec/02 §4에서 등록하지 않는다).
+    const dir = join(home, '.claude');
+    await fs.mkdir(dir, { recursive: true });
+    await fs.writeFile(
+      join(dir, 'settings.json'),
+      JSON.stringify({
+        hooks: {
+          SessionStart: [
+            { hooks: [{ type: 'command', command: 'user-own-hook' }] },
+            { hooks: [{ type: 'command', command: 'x /old/bin/agentbridge-memory.js inject --event SessionStart' }] },
+          ],
+        },
+      }),
+      'utf8',
+    );
     const settingsFile = await installClaudeHooks();
     assert.equal(settingsFile, join(home, '.claude', 'settings.json'));
     const json = await readJson(settingsFile);
     assert.ok(Array.isArray(json.hooks.UserPromptSubmit));
-    // SessionStart는 첫 턴 IR 이중 주입을 피하려고 등록하지 않는다.
-    assert.equal(json.hooks.SessionStart, undefined);
+    assert.deepEqual(json.hooks.SessionStart, [{ hooks: [{ type: 'command', command: 'user-own-hook' }] }]);
   });
 
   it('claude settings.json의 사용자 설정과 남의 훅은 보존한다', async () => {
@@ -129,19 +143,20 @@ describe('hookInstaller (전역 설치)', () => {
     assert.match(toml, /my_setting = "preserved"/);
   });
 
-  it('codex의 managed 고아 항목은 지우고 사용자 훅은 남긴다', async () => {
+  it('codex의 managed 고아 항목은 지우고 사용자 훅은 남긴다 — 우리 이벤트의 옛 항목은 새 것으로 바뀐다', async () => {
     const dir = join(home, '.codex');
     await fs.mkdir(dir, { recursive: true });
     await fs.writeFile(
       join(dir, 'hooks.json'),
       JSON.stringify({
         hooks: {
-          // 우리가 더 이상 관리하지 않는 이벤트 — 사용자 것은 남고 우리 것만 걷어낸다.
-          SessionStart: [
+          // 우리 이벤트 — 사용자 것은 남고 우리 옛 항목은 지금 것으로 바뀐다.
+          UserPromptSubmit: [
             { hooks: [{ type: 'command', command: 'user-own-hook' }] },
             { hooks: [{ type: 'command', command: 'old-agentbridge' }], _agentbridge_managed: true },
           ],
-          PostToolUse: [
+          // 우리가 관리하지 않는 이벤트 — 우리 것만 걷어낸다. SessionStart는 0.11.0 spec/02 §4에서 뺐다.
+          SessionStart: [
             { hooks: [{ type: 'command', command: 'stale-agentbridge' }], _agentbridge_managed: true },
           ],
         },
@@ -151,9 +166,11 @@ describe('hookInstaller (전역 설치)', () => {
 
     const { hooksJsonPath } = await installCodexHooks();
     const json = await readJson(hooksJsonPath);
-    assert.equal(json.hooks.SessionStart.length, 1);
-    assert.equal(json.hooks.SessionStart[0].hooks[0].command, 'user-own-hook');
-    assert.equal(json.hooks.PostToolUse, undefined);
+    assert.equal(json.hooks.UserPromptSubmit.length, 2);
+    assert.equal(json.hooks.UserPromptSubmit[0].hooks[0].command, 'user-own-hook');
+    assert.equal(json.hooks.UserPromptSubmit[1]._agentbridge_managed, true);
+    assert.match(json.hooks.UserPromptSubmit[1].hooks[0].command, /--event UserPromptSubmit/);
+    assert.equal(json.hooks.SessionStart, undefined);
   });
 
   it('codex의 깨진 hooks.json은 백업하고 진행한다', async () => {
@@ -169,12 +186,20 @@ describe('hookInstaller (전역 설치)', () => {
     );
   });
 
-  it('agy 훅은 ~/.gemini/config/hooks.json에 이름 그룹으로 들어간다', async () => {
+  it('agy 훅은 ~/.gemini/config/hooks.json에 이름 그룹으로 들어가고, 옛 SessionStart는 빠진다', async () => {
+    const dir = join(home, '.gemini', 'config');
+    await fs.mkdir(dir, { recursive: true });
+    await fs.writeFile(
+      join(dir, 'hooks.json'),
+      JSON.stringify({ 'agentbridge-memory': { enabled: true, SessionStart: [{ type: 'command', command: 'old' }] } }),
+      'utf8',
+    );
     const { hooksJsonPath } = await installAgyHooks();
     assert.equal(hooksJsonPath, join(home, '.gemini', 'config', 'hooks.json'));
     const json = await readJson(hooksJsonPath);
     assert.equal(json['agentbridge-memory'].enabled, true);
     assert.ok(Array.isArray(json['agentbridge-memory'].PreInvocation));
+    assert.equal(json['agentbridge-memory'].SessionStart, undefined);
   });
 
   it('설치는 프로젝트 폴더에 아무것도 남기지 않는다', async () => {

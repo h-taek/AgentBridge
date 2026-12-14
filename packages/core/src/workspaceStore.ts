@@ -48,8 +48,10 @@ export interface SessionMeta {
   createdAt: string;
   // 닫혔는지 여부. UI는 closedAt이 null인 세션만 "활성 탭"으로 간주. 영구 보존.
   closedAt: string | null;
-  // 사용자가 지정한 탭 이름. 없으면 모델명 fallback.
+  // 표시 이름. 하니스 이름을 읽으면 그 값으로 바뀐다. 없으면 모델명 fallback (0.11.0 spec/03 §2).
   title?: string;
+  // 하니스에 아직 넣지 않은 이름. 넣을 곳(하니스 세션)이 생기면 넣고 지운다 (0.11.0 spec/03 §3).
+  pendingHarnessTitle?: string;
   // 'shell'이면 일반 터미널 — 어댑터/hook/turnRecorder/IR refine 모두 bypass.
   kind?: SessionKind;
   // 가장 최근 채팅 시점. 탭 정렬용.
@@ -112,6 +114,7 @@ export type SessionUpdatePatch = Partial<{
   modelSessionId: string | null;
   closedAt: string | null;
   title: string | undefined;
+  pendingHarnessTitle: string | undefined;
   lastChattedAt: string;
   parentSessionId: string | undefined;
   lastOpenedAt: string;
@@ -159,7 +162,14 @@ export interface WorkspaceStore {
     model: CliKind,
     kind?: SessionKind,
     sessionId?: string,
-    init?: { parentSessionId?: string; agentName?: string; subModel?: string; subEffort?: string },
+    init?: {
+      parentSessionId?: string;
+      agentName?: string;
+      subModel?: string;
+      subEffort?: string;
+      title?: string;
+      pendingHarnessTitle?: string;
+    },
   ): Promise<SessionMeta>;
   updateSessionMeta(workspaceId: string, sessionId: string, patch: SessionUpdatePatch): Promise<void>;
   loadSession(workspaceId: string, sessionId: string): Promise<SessionMeta>;
@@ -509,6 +519,8 @@ export function createWorkspaceStore(opts: WorkspaceStoreOptions = {}): Workspac
           ...(init?.agentName ? { agentName: init.agentName } : {}),
           ...(init?.subModel ? { subModel: init.subModel } : {}),
           ...(init?.subEffort ? { subEffort: init.subEffort } : {}),
+          ...(init?.title ? { title: init.title } : {}),
+          ...(init?.pendingHarnessTitle ? { pendingHarnessTitle: init.pendingHarnessTitle } : {}),
         };
         await fsp.mkdir(sessionDir(workspaceId, sid), { recursive: true });
         meta.sessions.push(session);

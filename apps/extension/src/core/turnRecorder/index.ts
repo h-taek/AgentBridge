@@ -2,30 +2,13 @@
 // chatPanel은 세션을 매니저에 등록만 하고, 매니저가 종료 훅 신호를 받아 그 신호가 실어 온
 // transcript를 읽어 turns.jsonl을 쌓는다(0.5.0 A-2). 표시는 PTY 유지.
 
-import {
-  CaptureManager,
-  maybeAutoNameSession,
-  runSessionNaming,
-  buildSessionNamePrompt,
-  parseSessionName,
-  type TurnsAssistantDetail,
-} from '@agentbridge/core';
+import { CaptureManager, type TurnsAssistantDetail } from '@agentbridge/core';
 import type { CliKind } from '../../shared/types';
 import * as workspaceStore from '../workspaceStore';
-import {
-  getCompactionScheduler,
-  getWorkspaceStore,
-  getCoreEnvProbe,
-  getLogger,
-  resolveRefineDecision,
-} from '../coreInstances';
+import { getCompactionScheduler, getWorkspaceStore, getLogger } from '../coreInstances';
 import { getConfig } from '../../settings/config';
 import { setHookDisabled } from '../hookStatusStore';
-import { getSessions, pickNamingCli } from '../sessionRegistry';
-
-// 자동 명명 헤드리스 호출 상한. 정제·자동제안과 다른 값 — 명명은 짧은 첫 턴 하나만 보내는
-// 가벼운 호출이라 더 짧게 잡는다(B-2 W7).
-const SESSION_NAMING_TIMEOUT_MS = 20_000;
+import { syncTitleFromHarness } from '../sessionNaming';
 
 // logger는 호출 시점에 lazily 조회 (모듈 로드 시 coreInstances 미초기화 가능).
 const manager = new CaptureManager({
@@ -54,8 +37,6 @@ export function registerCapture(args: {
   // 폴더이고, 압축과 아카이브 회전이 걸리지 않는다. 소비자(압축·제안·훅 주입)는 직하만 읽으므로
   // 서브의 기록이 애초에 보이지 않는다 — 그래서 소비자 쪽에 필터를 달지 않는다.
   subagent?: boolean;
-  // 자동 명명이 실제로 제목을 정했을 때 호출 — 호스트가 열린 탭 제목을 갱신(panel.title은 생성 시 1회성).
-  onAutoNamed?: (title: string) => void;
 }): void {
   signalWorkspaceIds.set(args.sessionId, args.workspaceId);
   const workspaceRoot = args.subagent
@@ -81,32 +62,10 @@ export function registerCapture(args: {
       } catch {
         /* non-fatal */
       }
-      // 자동 세션 이름 — 첫 nameable 턴으로 1회 명명(기존 title 보호). 실패는 무시.
+      // 하니스가 저장한 이름을 읽어 표시 이름을 맞춘다. 넣지 않은 이름이 있으면 먼저 넣는다
+      // (0.11.0 spec/03 §2). 실패는 무시 — 다음 턴 기록 때 다시 읽는다.
       try {
-        await maybeAutoNameSession({
-          workspaceRoot: workspaceStore.getWorkspacePath(workspaceId),
-          sessionId,
-          getCurrentTitle: async () => (await store.loadSession(workspaceId, sessionId)).title,
-          setTitle: async (title) => {
-            await store.updateSessionMeta(workspaceId, sessionId, { title });
-            args.onAutoNamed?.(title);
-          },
-          // 헤드리스 모델 호출로 이름을 짓는다(runHeadlessAnalysis의 세 번째 소비자). refine 결정은
-          // compaction 정제와 같은 계산을 쓴다. 실패는 non-fatal — maybeAutoNameSession이 절단으로
-          // 폴백한다.
-          generateName: async (userText) => {
-            const cli = pickNamingCli(await getSessions(workspaceId), args.model);
-            const choice = await runSessionNaming({
-              decision: resolveRefineDecision(cli),
-              prompt: buildSessionNamePrompt({ userText }),
-              envProbe: getCoreEnvProbe(),
-              logger: { log: (m) => getLogger().log(m), warn: (m) => getLogger().warn(m) },
-              timeoutMs: SESSION_NAMING_TIMEOUT_MS,
-            });
-            const parsed = parseSessionName(choice.result.assistantText);
-            return parsed.ok ? parsed.name : null;
-          },
-        });
+        await syncTitleFromHarness(workspaceId, sessionId);
       } catch {
         /* non-fatal */
       }

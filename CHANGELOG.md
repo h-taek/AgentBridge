@@ -4,6 +4,25 @@ This project follows the [Keep a Changelog](https://keepachangelog.com/en/1.1.0/
 
 <p align="center"><a href="https://github.com/h-taek/AgentBridge/blob/main/CHANGELOG.ko.md">한국어</a></p>
 
+## [0.12.0] — 2026-12-14
+
+### Added
+
+- **One memory for every agent.** Claude Code, Codex, and Antigravity use AgentBridge memory instead of their own memory features.
+- **Session names in sync.** The name each agent gives a session is shown as is, and a name changed in AgentBridge is applied in the agent too.
+- **Deleting memories.** Agents delete memories that are outdated or no longer hold.
+- **Subagent names.** The agent that starts a subagent gives it a name that tells you what it is working on.
+
+### Fixed
+
+- **Finished subagents left open.** Subagents that had finished were not always closed.
+
+### Removed
+
+- **Memory approval queue.** The step of approving or dismissing memory proposals is gone.
+- **Memory search command.** `memory search` is gone. Memories are found through the index.
+- **Session names made by AgentBridge.** Each agent names its own sessions.
+
 ## [0.11.0] — 2026-12-05
 
 ### Added
