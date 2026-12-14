@@ -97,6 +97,19 @@ function formatTurn(turn: TurnRecord, index: number): string {
   return lines.join('\n');
 }
 
+// 정제 1회에 보낼 턴을 앞(오래된 쪽)에서부터 고른다. 프롬프트에 들어가는 서식의 byte 합이 maxBytes를
+// 넘기 직전까지 담고, 첫 턴은 maxBytes보다 커도 담는다(그래야 매번 하나씩이라도 줄어든다).
+export function takeCompactionBatch(turns: TurnRecord[], maxBytes: number): TurnRecord[] {
+  let total = 0;
+  let count = 0;
+  for (const t of turns) {
+    total += Buffer.byteLength(formatTurn(t, count), 'utf8');
+    if (count > 0 && total > maxBytes) break;
+    count++;
+  }
+  return turns.slice(0, count);
+}
+
 export function buildCompactionPrompt(args: CompactionPromptArgs): string {
   const { fromModel, workspacePath, turns, currentIR } = args;
   const turnsBody =
