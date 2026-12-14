@@ -104,9 +104,9 @@ describe('agentbridge-cli 스킬 (0.10.0 spec/04 §1)', () => {
     assert.ok(sub.includes('Only when you split up work on your own, with neither the user nor a skill asking, may you use the built-in tool.'), sub);
   });
 
-  it('cli — 보고를 읽고 정하면 닫고, 새 서브를 띄우기 전에 남은 서브를 닫는다', () => {
+  it('cli — 더 보낼 일이 없어지면 닫고, 새 서브를 띄우기 전에 남은 서브를 닫는다', () => {
     const sub = flat(section(md, '## Subagents'));
-    assert.ok(sub.includes('Close a sub once you have read its report and decided to merge or drop its result.'), sub);
+    assert.ok(sub.includes('Close a sub as soon as no more work will go to it: once you have read its report and merged or dropped its result.'), sub);
     assert.ok(sub.includes('Before you start a new sub, run `agent list` and close the subs you no longer need.'), sub);
   });
 
@@ -535,13 +535,13 @@ describe('agentbridge-orchestration 스킬 (0.10.0 spec/04)', () => {
       has(
         s,
         'write down the base commit',
-        // 1단계: 단계마다 떠 있는 서브를 보고 필요 없는 것을 닫는다
-        "Then run `agent list`, look at every sub still open, and close the ones this stage does not need. Keep only implementation subs whose batch's review and fixes are not done yet, and subs whose report you have not received yet.",
+        // 1단계: 단계마다 떠 있는 서브를 보고 12단계 기준으로 끝난 것을 닫는다
+        'Then run `agent list` and close every sub whose part is over by step 12.',
         'Never send the same model back with nothing changed.',
         // 3단계: 합치고 커밋한 뒤 통합 시험·목록 B를 돌리고 묶음 검토
         "merge the implementation sub's result with `agent merge` and commit it (for a parallel batch, merge all of the batch and commit)",
         "After merging, run the integration tests and List B once, then run the batch review ('Reviewers') on that merged diff.",
-        "Keep the implementation subs open until that batch's review and fixes are done.",
+        "Do not close an implementation sub before that review's verdict: its fixes go back to it (step 10).",
         'A change to a file off the list is a finding in itself.',
         'implemented, partial or missing',
         // 6단계: 메인은 목록 A를 다시 돌리지 않고 구현자 보고의 시험 출력을 본다
@@ -567,9 +567,11 @@ describe('agentbridge-orchestration 스킬 (0.10.0 spec/04)', () => {
         // 11단계: 사용자가 쓰는 하니스마다 하나인 검토자
         "hand the reviewers — one per harness the user uses ('Reviewers') — the ledger's deferred findings and verdicts",
         're-review happens once',
-        // 12단계: 끝난 서브는 그때마다 닫는다
-        'close each sub as soon as its part is over, with `agent close <name>` — an implementation sub once its batch\'s review and fixes, re-review included, are done, a review sub once you have read its report and ruled, a stalled sub once you decide not to hand it more work, and a sub whose result is not merged — one you only read, such as a mockup or research, or an implementation you dropped or handed to another sub — once you decide to use or drop its result.',
-        'Do not save the closing for the end of the round.',
+        // 12단계: 서브마다 더 보낼 일이 없어지는 순간 닫는다(묶음 끝을 기다리지 않는다)
+        'close each sub with `agent close <name>` the moment no more work will go to it. Do not wait for the rest of its batch or for the end of the round.',
+        '- An implementation sub: right after the batch verdict when none of the fixes are its own; otherwise right after its own fix diff passes re-review.',
+        "The final whole review's fixes go to a new sub (step 11), so they are no reason to keep it.",
+        '- A sub whose work you drop or hand to another sub (a stalled one, for one): when you decide that.',
         // 13단계: 계획별 장부 위치·첫 줄·실시간 기록·열었거나 압축된 뒤 복원·보고 뒤 삭제
         '13. Ledger: one file per plan at `<AGENTBRIDGE_WS_DIR>/orchestration/<plan file name>.md` (under `~/agentbridge/workspaces/<workspace>/`).',
         'The first line holds the plan file path and the base commit.',
