@@ -5,7 +5,11 @@ mod http;
 mod normalize;
 
 use std::{
-    sync::{Arc, RwLock},
+    collections::BTreeMap,
+    sync::{
+        Arc, RwLock,
+        atomic::{AtomicU64, Ordering},
+    },
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
@@ -57,7 +61,8 @@ struct Slot {
     snapshot: Option<UsageSnapshot>,
     attempted: Option<Instant>,
     generation: u64,
-    inflight: Option<watch::Receiver<bool>>,
+    published: u64,
+    inflight: BTreeMap<u64, watch::Receiver<bool>>,
 }
 
 enum Reservation {
@@ -73,7 +78,7 @@ enum Reservation {
 impl Slot {
     fn reserve(&mut self, now: Instant, force: bool) -> Reservation {
         if !force {
-            if let Some(inflight) = &self.inflight {
+            if let Some((_, inflight)) = self.inflight.last_key_value() {
                 return Reservation::Wait(inflight.clone());
             }
             if self
@@ -86,7 +91,7 @@ impl Slot {
         let (done, waiting) = watch::channel(false);
         self.generation += 1;
         self.attempted = Some(now);
-        self.inflight = Some(waiting.clone());
+        self.inflight.insert(self.generation, waiting.clone());
         Reservation::Start {
             generation: self.generation,
             done,
@@ -99,11 +104,12 @@ impl Slot {
         generation: u64,
         result: Result<Option<UsageSnapshot>, RefreshInProgress>,
     ) -> bool {
-        if generation != self.generation {
+        self.inflight.remove(&generation);
+        let Ok(snapshot) = result else { return false };
+        if generation <= self.published {
             return false;
         }
-        self.inflight = None;
-        let Ok(snapshot) = result else { return false };
+        self.published = generation;
         let changed = self.snapshot != snapshot;
         self.snapshot = snapshot;
         changed
@@ -111,9 +117,36 @@ impl Slot {
 }
 
 #[derive(Default)]
+struct Renewal {
+    completed: AtomicU64,
+    running: Mutex<()>,
+}
+
+impl Renewal {
+    fn epoch(&self) -> u64 {
+        self.completed.load(Ordering::Acquire)
+    }
+
+    // A renewal can replace the credential file. Read under the same lane so
+    // a forced lookup cannot publish an absence seen midway through that write.
+    async fn read<T>(&self, read: impl Future<Output = T>) -> T {
+        let _guard = self.running.lock().await;
+        read.await
+    }
+
+    async fn complete_since(&self, observed: u64, run: impl Future<Output = ()>) {
+        let _guard = self.running.lock().await;
+        if self.epoch() == observed {
+            run.await;
+            self.completed.fetch_add(1, Ordering::Release);
+        }
+    }
+}
+
+#[derive(Default)]
 struct Store {
     slots: [RwLock<Slot>; 3],
-    renewing: [Mutex<()>; 3],
+    renewing: [Renewal; 3],
     client: std::sync::OnceLock<Option<reqwest::Client>>,
     poll: std::sync::Mutex<Option<tokio::task::AbortHandle>>,
 }
@@ -145,17 +178,15 @@ impl Store {
                 .slots
                 .iter()
                 .filter_map(|slot| slot.read().expect("usage").snapshot.clone())
+                .map(normalize::for_display)
                 .collect(),
         }
     }
 
-    async fn renew(&self, core: &Core, cli: Harness) -> RefreshOutcome {
+    async fn launch_renewal(core: &Core, cli: Harness) {
         if core.readonly_reason().is_some() || core.is_closing() {
-            return RefreshOutcome::Finished;
+            return;
         }
-        let Ok(_guard) = self.renewing[index(cli)].try_lock() else {
-            return RefreshOutcome::InProgress;
-        };
         match cli {
             Harness::Codex => {
                 let _ = codex_app_server::refresh(core.version(), REFRESH_LIMIT).await;
@@ -188,7 +219,6 @@ impl Store {
                 }
             }
         }
-        RefreshOutcome::Finished
     }
 
     fn schedule(
@@ -217,10 +247,17 @@ impl Store {
                 match store.client.get_or_init(|| http_client().ok()) {
                     Some(client) => {
                         let base = core.process_env().get("CLOUD_CODE_URL").map(String::as_str);
+                        let renewal = &store.renewing[index(cli)];
+                        let observed = renewal.epoch();
                         fetch_one(
                             cli,
-                            || credentials::read(cli, core.home()),
-                            || store.renew(&core, cli),
+                            || renewal.read(credentials::read(cli, core.home())),
+                            || async {
+                                renewal
+                                    .complete_since(observed, Self::launch_renewal(&core, cli))
+                                    .await;
+                                RefreshOutcome::Finished
+                            },
                             |ticket| http::request(client, cli, base, ticket),
                         )
                         .await
@@ -406,7 +443,7 @@ mod tests {
                 case["expected"]["fetchedAt"].as_u64().unwrap(),
             );
             assert_eq!(
-                actual,
+                normalize::for_display(actual),
                 serde_json::from_value(case["expected"].clone()).unwrap(),
                 "{}",
                 case["name"]
@@ -470,6 +507,79 @@ mod tests {
         assert_eq!(view.displayed_percent(), Some(14.0));
         assert_eq!(view.resets_in_ms, Some(999));
         assert!(view.is_low());
+    }
+
+    #[tokio::test]
+    async fn overlapping_lookups_share_one_credential_renewal() {
+        use std::{cell::Cell, future::poll_fn, pin::pin, task::Poll};
+        use tokio::sync::oneshot;
+
+        let renewal = Renewal::default();
+        let observed = renewal.epoch();
+        let refreshed = Cell::new(false);
+        let (entered, wait_for_entry) = oneshot::channel();
+        let (release, wait_for_release) = oneshot::channel();
+        tokio::join!(
+            renewal.complete_since(observed, async {
+                entered.send(()).unwrap();
+                wait_for_release.await.unwrap();
+                refreshed.set(true);
+            }),
+            async {
+                wait_for_entry.await.unwrap();
+                let mut joined = pin!(async {
+                    assert!(renewal.read(async { refreshed.get() }).await);
+                    renewal
+                        .complete_since(observed, async {
+                            panic!("the overlapping lookup must reuse the completed renewal");
+                        })
+                        .await;
+                });
+                assert!(poll_fn(|cx| Poll::Ready(joined.as_mut().poll(cx).is_pending())).await);
+                release.send(()).unwrap();
+                joined.await;
+                assert!(refreshed.get());
+            }
+        );
+    }
+
+    #[test]
+    fn skipped_forced_lookup_cannot_discard_the_overlapping_valid_result() {
+        let mut slot = Slot::default();
+        let now = Instant::now();
+        let Reservation::Start {
+            generation: refreshing,
+            ..
+        } = slot.reserve(now, false)
+        else {
+            panic!("initial lookup must start");
+        };
+        let Reservation::Start {
+            generation: forced, ..
+        } = slot.reserve(now, true)
+        else {
+            panic!("forced lookup must start");
+        };
+        assert!(!slot.complete(forced, Err(RefreshInProgress)));
+        let result = normalize(
+            Harness::Claude,
+            &serde_json::json!({"five_hour":{"utilization":12}}),
+            42,
+        );
+        assert!(slot.complete(refreshing, Ok(Some(result))));
+        assert_eq!(slot.snapshot.unwrap().fetched_at, 42);
+    }
+
+    #[test]
+    fn normalized_usage_below_one_hundred_does_not_exhaust_the_harness() {
+        let store = Store::default();
+        let cli = Harness::Claude;
+        for (used, exhausted) in [(99.96, false), (100.0, true)] {
+            let raw = serde_json::json!({"five_hour":{"utilization":used}});
+            store.slots[index(cli)].write().unwrap().snapshot = Some(normalize(cli, &raw, 0));
+            assert_eq!(store.get().snapshots[0].windows[0].used_percent, 100.0);
+            assert_eq!(store.is_exhausted(cli, UNIX_EPOCH), exhausted, "{used}%");
+        }
     }
 
     #[test]

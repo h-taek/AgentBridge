@@ -16,7 +16,7 @@ pub(super) fn iso_ms(value: &Value) -> Option<u64> {
 fn window(id: UsageWindowId, used: f64, resets_at: Option<u64>) -> UsageWindow {
     UsageWindow {
         id,
-        used_percent: ((used * 10.0).round() / 10.0).clamp(0.0, 100.0),
+        used_percent: used.clamp(0.0, 100.0),
         resets_at,
     }
 }
@@ -99,6 +99,7 @@ fn agy(raw: &Value) -> Vec<UsageGroup> {
     .collect()
 }
 
+/// Normalizes vendor windows while keeping their precision for quota decisions.
 pub fn normalize(cli: Harness, raw: &Value, fetched_at: u64) -> UsageSnapshot {
     let mut snap = UsageSnapshot {
         cli,
@@ -126,4 +127,17 @@ pub fn normalize(cli: Harness, raw: &Value, fetched_at: u64) -> UsageSnapshot {
         snap.status = UsageStatus::Ok;
     }
     snap
+}
+
+/// Preserves the established one-decimal display snapshot sent to hosts.
+pub(super) fn for_display(mut snapshot: UsageSnapshot) -> UsageSnapshot {
+    let grouped = snapshot
+        .groups
+        .iter_mut()
+        .flatten()
+        .flat_map(|group| &mut group.windows);
+    for window in snapshot.windows.iter_mut().chain(grouped) {
+        window.used_percent = (window.used_percent * 10.0).round() / 10.0;
+    }
+    snapshot
 }

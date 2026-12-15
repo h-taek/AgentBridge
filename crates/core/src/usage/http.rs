@@ -18,7 +18,13 @@ pub fn http_client() -> Result<Client, CoreError> {
         .redirect(reqwest::redirect::Policy::none())
         .timeout(Duration::from_secs(10))
         .build()
-        .map_err(|_| CoreError::failed("사용량 HTTP 클라이언트를 만들지 못했다"))
+        .map_err(|err| {
+            tracing::warn!(
+                reason = error_kind(&err),
+                "사용량 HTTP 클라이언트를 만들지 못했다"
+            );
+            CoreError::failed("사용량 HTTP 클라이언트를 만들지 못했다")
+        })
 }
 
 pub(super) fn request(
@@ -66,16 +72,57 @@ enum Attempt {
     Status(UsageStatus),
 }
 
+// Log only fixed classifications and the numeric status. An HTTP error can
+// contain the URL, and a JSON error can depend on the contents of the body.
+fn error_kind(err: &reqwest::Error) -> &'static str {
+    if err.is_timeout() {
+        "timeout"
+    } else if err.is_builder() {
+        "builder"
+    } else if err.is_connect() {
+        "connect"
+    } else if err.is_body() {
+        "body"
+    } else if err.is_decode() {
+        "decode"
+    } else {
+        "request"
+    }
+}
+
+fn log_failure(cli: Harness, status: UsageStatus, reason: &'static str, http: Option<StatusCode>) {
+    tracing::warn!(
+        harness = %cli,
+        usage_status = ?status,
+        http_status = http.map(|code| code.as_u16()),
+        reason,
+        "사용량 HTTP 조회 실패"
+    );
+}
+
 async fn attempt(cli: Harness, req: RequestBuilder) -> Attempt {
+    match req.send().await {
+        Ok(response) => read_response(cli, response).await,
+        Err(err) => {
+            let status = UsageStatus::Unavailable;
+            log_failure(cli, status, error_kind(&err), err.status());
+            Attempt::Status(status)
+        }
+    }
+}
+
+async fn read_response(cli: Harness, mut response: reqwest::Response) -> Attempt {
     use UsageStatus::{Unauthenticated, Unavailable, Unsupported};
-    let Ok(mut response) = req.send().await else {
-        return Attempt::Status(Unavailable);
+    let fail = |status, reason, http| {
+        log_failure(cli, status, reason, http);
+        Attempt::Status(status)
     };
+    let http = Some(response.status());
     match response.status() {
         StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => {
-            return Attempt::Status(Unauthenticated);
+            return fail(Unauthenticated, "http_status", http);
         }
-        status if !status.is_success() => return Attempt::Status(Unavailable),
+        status if !status.is_success() => return fail(Unavailable, "http_status", http),
         _ => {}
     }
     let mut bytes = Vec::new();
@@ -84,15 +131,20 @@ async fn attempt(cli: Harness, req: RequestBuilder) -> Attempt {
             Ok(Some(chunk)) if chunk.len() <= MAX_BODY_BYTES - bytes.len() => {
                 bytes.extend_from_slice(&chunk)
             }
-            Ok(Some(_)) => return Attempt::Status(Unsupported),
+            Ok(Some(_)) => return fail(Unsupported, "body_too_large", http),
             Ok(None) => break,
-            Err(_) => return Attempt::Status(Unavailable),
+            Err(err) => return fail(Unavailable, error_kind(&err), http),
         }
     }
-    match serde_json::from_slice(&bytes) {
-        Ok(raw) => Attempt::Normalized(normalize(cli, &raw, now_ms())),
-        Err(_) => Attempt::Status(Unsupported),
+    let raw = match serde_json::from_slice(&bytes) {
+        Ok(raw) => raw,
+        Err(_) => return fail(Unsupported, "invalid_json", http),
+    };
+    let snapshot = normalize(cli, &raw, now_ms());
+    if snapshot.status == Unsupported {
+        log_failure(cli, Unsupported, "unrecognized_response", http);
     }
+    Attempt::Normalized(snapshot)
 }
 
 /// Runs one vendor lookup with at most one credential renewal. The caller pairs
@@ -117,6 +169,12 @@ where
             return Err(RefreshInProgress);
         }
         let Some(renewed) = read().await else {
+            log_failure(
+                cli,
+                Unauthenticated,
+                "credential_missing_after_refresh",
+                None,
+            );
             return Ok(Some(failed(cli, Unauthenticated, ticket)));
         };
         ticket = renewed;
@@ -129,6 +187,12 @@ where
             return Err(RefreshInProgress);
         }
         let Some(renewed) = read().await else {
+            log_failure(
+                cli,
+                Unauthenticated,
+                "credential_missing_after_refresh",
+                None,
+            );
             return Ok(Some(failed(cli, Unauthenticated, ticket)));
         };
         ticket = renewed;
@@ -168,6 +232,67 @@ mod tests {
     use std::cell::Cell;
 
     use super::*;
+
+    #[tokio::test]
+    async fn http_failure_logs_status_or_kind_without_secrets() {
+        use std::{
+            io::Write,
+            sync::{Arc, Mutex},
+        };
+        #[derive(Clone)]
+        struct Log(Arc<Mutex<Vec<u8>>>);
+        impl Write for Log {
+            fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+                self.0.lock().unwrap().write(bytes)
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+
+        let bytes = Arc::new(Mutex::new(Vec::new()));
+        let log = Log(bytes.clone());
+        let subscriber = tracing_subscriber::fmt()
+            .without_time()
+            .with_ansi(false)
+            .with_writer(move || log.clone())
+            .finish();
+        let _scope = tracing::subscriber::set_default(subscriber);
+
+        let secret = "fixture-secret-token";
+        let result = attempt(
+            Harness::Claude,
+            http_client().unwrap().get(secret).bearer_auth(secret),
+        )
+        .await;
+        assert!(matches!(result, Attempt::Status(UsageStatus::Unavailable)));
+        for (status, expected) in [
+            (429, UsageStatus::Unavailable),
+            (401, UsageStatus::Unauthenticated),
+            (200, UsageStatus::Unsupported),
+        ] {
+            let response = axum::http::Response::builder()
+                .status(status)
+                .body("fixture-private-body")
+                .unwrap();
+            let result = read_response(Harness::Claude, response.into()).await;
+            assert!(matches!(result, Attempt::Status(status) if status == expected));
+        }
+        let logged = String::from_utf8(bytes.lock().unwrap().clone()).unwrap();
+        assert!(
+            logged.contains("claude") && logged.contains("builder"),
+            "{logged}"
+        );
+        assert!(
+            logged.contains("http_status=429") && logged.contains("http_status=401"),
+            "{logged}"
+        );
+        assert!(logged.contains("invalid_json"), "{logged}");
+        assert!(
+            !logged.contains(secret) && !logged.contains("fixture-private-body"),
+            "{logged}"
+        );
+    }
 
     #[test]
     fn vendor_requests_keep_endpoint_and_account_specific_headers() {
