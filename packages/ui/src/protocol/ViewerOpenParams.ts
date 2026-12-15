@@ -8,4 +8,8 @@ root: string,
 /**
  * 처음 보일 HTML 파일.
  */
-file: string, };
+file: string, 
+/**
+ * 뷰어를 iframe에 띄우는 화면의 출처. 짚기 스크립트가 이 출처로 메시지를 보낸다. 없으면 뷰어 서버 자신의 출처.
+ */
+webviewOrigin?: string | null, };

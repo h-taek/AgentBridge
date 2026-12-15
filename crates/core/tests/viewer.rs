@@ -12,6 +12,7 @@ use std::time::{Duration, Instant};
 use agentbridge_core::assets::PICKER_JS;
 use agentbridge_core::viewer::path::{resolve_serve_path, resolve_served_page};
 use agentbridge_core::viewer::stamp::stamp_lines;
+use agentbridge_core::viewer::{self, OpenGate};
 use common::{Client, TestCore};
 use serde_json::{Value, json};
 
@@ -165,7 +166,7 @@ fn golden_serve_http() {
                     .unwrap()
                     .replace(&origin, "<origin>");
                 assert_eq!(body, want_body, "본문 {name}");
-            } else if c["method"] != "HEAD" && name != "picker-js" {
+            } else if c["method"] != "HEAD" {
                 assert_eq!(
                     r.body.len() as u64,
                     c["bodyBytes"].as_u64().unwrap(),
@@ -361,4 +362,123 @@ async fn open_rejects_file_outside_root() {
         .await
         .unwrap_err();
     assert_eq!(err["data"]["kind"], "invalid");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn watch_follows_resources_requested_after_resolve() {
+    let tc = TestCore::start().await;
+    let mut p = open_page(&tc).await;
+    // 페이지 확인 뒤에 로드되는 CSS와 이미지(지연 로드 상황)
+    std::fs::write(p.root.join("lazy.png"), "PNG1").unwrap();
+    std::fs::write(p.root.join("lazy.css"), "p{}").unwrap();
+    assert_eq!(
+        raw(
+            p.port,
+            "GET",
+            "/lazy.css",
+            Some(&format!("127.0.0.1:{}", p.port))
+        )
+        .status,
+        200
+    );
+    assert_eq!(
+        raw(
+            p.port,
+            "GET",
+            "/lazy.png",
+            Some(&format!("127.0.0.1:{}", p.port))
+        )
+        .status,
+        200
+    );
+    std::fs::write(p.root.join("lazy.css"), "p{color:blue}").unwrap();
+    expect_change(&mut p).await;
+    std::fs::write(p.root.join("lazy.png"), "PNG2").unwrap();
+    expect_change(&mut p).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn webview_origin_is_used_and_escaped_in_picker_tag() {
+    let tc = TestCore::start().await;
+    let base = tempfile::tempdir().unwrap();
+    let root = base.path().join("ws");
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::write(root.join("page.html"), "<p>x</p>").unwrap();
+    let mut host = tc.host().await;
+    let opened = host
+        .request(
+            "viewer.open",
+            json!({ "root": root, "file": "page.html", "webviewOrigin": "vscode-webview://a\"><script>x</script>" }),
+        )
+        .await
+        .expect("open");
+    let port: u16 = opened["url"]
+        .as_str()
+        .unwrap()
+        .split('/')
+        .nth(2)
+        .unwrap()
+        .rsplit(':')
+        .next()
+        .unwrap()
+        .parse()
+        .unwrap();
+    let body = String::from_utf8(
+        raw(
+            port,
+            "GET",
+            "/page.html",
+            Some(&format!("127.0.0.1:{port}")),
+        )
+        .body,
+    )
+    .unwrap();
+    assert!(
+        body.contains(
+            r#"data-ab-origin="vscode-webview://a&quot;&gt;&lt;script&gt;x&lt;/script&gt;""#
+        ),
+        "{body}"
+    );
+    assert!(!body.contains("\"><script>x"));
+}
+
+// 잡는 결함(2차 검토): open이 등록 전에 화면이 끊기면 서버와 감시가 남는다. 장벽으로 "서버를 띄운 뒤, 등록 전"에
+// 끊김을 고정한다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn host_detach_during_open_closes_new_server() {
+    let gate = OpenGate::new();
+    let tc = TestCore::start_with(|r| viewer::register_with_gate(r, Some(gate.clone()))).await;
+    let base = tempfile::tempdir().unwrap();
+    let root = base.path().join("ws");
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::write(root.join("page.html"), "<p>x</p>").unwrap();
+
+    let mut host = tc.host().await;
+    let line = json!({
+        "jsonrpc": "2.0",
+        "id": 9001,
+        "method": "viewer.open",
+        "params": { "root": root, "file": "page.html" }
+    });
+    host.send_raw(format!("{line}\n").as_bytes()).await.unwrap();
+    gate.reached.wait().await; // open이 서버를 띄우고 등록 직전에 멈춘다
+    let port = gate.started_port().expect("서버가 떠 있어야 한다");
+    drop(host);
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while tc.core.host_count() != 0 {
+        assert!(Instant::now() < deadline, "화면이 떨어지지 않았다");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    gate.proceed.wait().await; // 끊긴 뒤 등록으로 간다
+    let deadline = Instant::now() + Duration::from_secs(3);
+    loop {
+        if TcpStream::connect(("127.0.0.1", port)).is_err() {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "끊긴 화면의 open이 만든 서버가 남았다"
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
 }

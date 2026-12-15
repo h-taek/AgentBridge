@@ -15,18 +15,24 @@ use tokio::task::JoinHandle;
 
 use super::path::resolve_serve_path;
 use super::stamp::stamp_lines;
+use super::watch::FileWatch;
 
 /// 내보낸 파일 집합과 방문 기록(TS `served`·`history`). 기록은 5000개까지.
+/// `sink`는 페이지를 확인한(`viewer.resolve`) 뒤에만 붙는다. 그 뒤로 내보내는 파일은 감시 대상에 더한다.
 #[derive(Default)]
 pub struct Served {
     pub set: HashSet<PathBuf>,
     history: Vec<PathBuf>,
+    pub sink: Option<Arc<FileWatch>>,
 }
 
 const HISTORY_MAX: usize = 5000;
 
 impl Served {
     fn record(&mut self, p: PathBuf) {
+        if let Some(w) = &self.sink {
+            w.update(std::slice::from_ref(&p));
+        }
         self.set.insert(p.clone());
         self.history.push(p);
         if self.history.len() > HISTORY_MAX {
@@ -58,7 +64,8 @@ pub struct ViewerServer {
 
 struct State {
     root: PathBuf,
-    origin: String,
+    /// 짚기 스크립트가 메시지를 보낼 출처. 화면이 준 `webviewOrigin`, 없으면 서버 자신의 출처.
+    picker_origin: String,
     host: String,
     served: Arc<Mutex<Served>>,
 }
@@ -203,7 +210,7 @@ async fn handle(st: Arc<State>, req: Request<Body>) -> Response<Body> {
         let stamped = stamp_lines(&content);
         let tag = format!(
             "<script src=\"{PICKER_PATH}\" data-ab-origin=\"{}\"></script>",
-            escape_attr(&st.origin)
+            escape_attr(&st.picker_origin)
         );
         let body = if stamped.ends_with('\n') {
             format!("{stamped}{tag}\n")
@@ -228,8 +235,8 @@ async fn handle(st: Arc<State>, req: Request<Body>) -> Response<Body> {
     }
 }
 
-/// 루트 `root`를 서빙하는 서버를 127.0.0.1의 빈 포트에 띄운다.
-pub async fn start(root: PathBuf) -> std::io::Result<ViewerServer> {
+/// 루트 `root`를 서빙하는 서버를 127.0.0.1의 빈 포트에 띄운다. `webview_origin`이 있으면 짚기 스크립트가 그 출처로 보낸다.
+pub async fn start(root: PathBuf, webview_origin: Option<String>) -> std::io::Result<ViewerServer> {
     let std_listener = std::net::TcpListener::bind(("127.0.0.1", 0))?;
     std_listener.set_nonblocking(true)?;
     let port = std_listener.local_addr()?.port();
@@ -239,7 +246,7 @@ pub async fn start(root: PathBuf) -> std::io::Result<ViewerServer> {
     let served = Arc::new(Mutex::new(Served::default()));
     let state = Arc::new(State {
         root,
-        origin: origin.clone(),
+        picker_origin: webview_origin.unwrap_or_else(|| origin.clone()),
         host: format!("127.0.0.1:{port}"),
         served: served.clone(),
     });

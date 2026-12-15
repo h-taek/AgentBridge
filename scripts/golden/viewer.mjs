@@ -2,21 +2,26 @@
 //
 // 입력: 아래 케이스 목록(고정 문자열·고정 트리). 출력: crates/core/tests/golden/viewer/{stamp,resolve,serve}.json.
 // 실행: `pnpm --filter @agentbridge/ui build && pnpm -r build && node scripts/golden/viewer.mjs`
+// 다른 빌드로 만들 때: `AB_TS_ROOT=/메인/저장소 node scripts/golden/viewer.mjs` (그 저장소의 dist를 읽고 결과는 여기에 쓴다)
 //
 // 가린 칸(README 참고): 서버 출처 `http://127.0.0.1:<port>`는 `<origin>`으로 가린다. TS 쪽은 출처를
 // `http://127.0.0.1:0`으로 넘기고, Rust는 실제 포트로 준다. 두 쪽 모두 같은 규칙으로 가려서 비교한다.
 // 시각·시계는 이 정답에 쓰이지 않는다(Date를 쓰지 않는다).
 
-import { mkdtempSync, mkdirSync, writeFileSync, symlinkSync, rmSync, readFileSync, cpSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, symlinkSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { request } from 'node:http';
-import { stampLines, resolveServePath, resolveServedPage, startViewerServer } from '../../packages/core/dist/index.js';
+// TS 정답 모듈은 AB_TS_ROOT(이미 빌드된 TS 저장소 루트)에서 읽는다. 없으면 이 저장소. 출력은 항상 이 저장소에 쓴다.
+const tsRoot = process.env.AB_TS_ROOT || resolve(dirname(fileURLToPath(import.meta.url)), '../..');
+const { stampLines, resolveServePath, resolveServedPage, startViewerServer } = await import(
+  pathToFileURL(resolve(tsRoot, 'packages/core/dist/index.js')).href
+);
 
 const here = dirname(fileURLToPath(import.meta.url));
 const outDir = resolve(here, '../../crates/core/tests/golden/viewer');
-const pickerPath = resolve(here, '../../packages/ui/dist/picker.js');
+const pickerPath = resolve(tsRoot, 'packages/ui/dist/picker.js');
 const ORIGIN_RE = /http:\/\/127\.0\.0\.1:\d+/g;
 const mask = (s) => s.replace(ORIGIN_RE, '<origin>');
 

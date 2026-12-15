@@ -236,7 +236,7 @@
       "host": "ok",
       "status": 200,
       "contentType": "text/javascript; charset=utf-8",
-      "bodyBytes": 29,
+      "bodyBytes": 4961,
       "body": null
     }
   ]

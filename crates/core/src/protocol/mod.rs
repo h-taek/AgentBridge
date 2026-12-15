@@ -685,6 +685,9 @@ pub struct ViewerOpenParams {
     pub root: String,
     /// 처음 보일 HTML 파일.
     pub file: String,
+    /// 뷰어를 iframe에 띄우는 화면의 출처. 짚기 스크립트가 이 출처로 메시지를 보낸다. 없으면 뷰어 서버 자신의 출처.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub webview_origin: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
