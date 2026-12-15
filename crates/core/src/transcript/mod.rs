@@ -377,7 +377,11 @@ impl TurnEvents for Recorder {
             }
             t.clone().expect("set above")
         };
-        let signal_gen = entry.generation.load(Ordering::SeqCst);
+        // 신호가 닫는 턴의 세대. 훅 처리가 받은 순간의 세대를 실어 오면 그것을 쓴다(처리가 다음 턴 시작보다 늦어도
+        // 앞 턴의 신호로 다음 턴을 닫지 않는다).
+        let signal_gen = signal
+            .start_generation
+            .unwrap_or_else(|| entry.generation.load(Ordering::SeqCst));
         let complete = signal.complete;
 
         let weak = core.downgrade();

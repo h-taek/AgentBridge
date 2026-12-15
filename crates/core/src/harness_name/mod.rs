@@ -1,7 +1,532 @@
-//! 하니스가 저장한 세션 이름 읽기와 이름 넣기. `SessionNames` 구현(spec/03 3.4절).
+//! 하니스 세션 이름: 하니스가 저장한 이름 읽기와 이름 넣기(spec/02 2.5절, spec/03 7.2절 표). `SessionNames` 구현.
 //!
-//! 주인: B3-2. B1은 등록 자리만 둔다.
+//! 주인: B3-2. 처리기·구현은 `sessions::register`가 공유 상태와 함께 건다.
+//!
+//! - 표시 이름은 `workspace.json`의 `title`이다. AgentBridge에서 바꾼 이름은 `title`과 '하니스에 넣지 않은 이름'
+//!   (`pendingHarnessTitle`)에 먼저 적고 하니스에 넣는다. 넣을 곳(하니스 세션 id)이 아직 없으면 남겨 두고 생기면 넣는다.
+//!   넣기 전에는 하니스 이름으로 덮지 않는다. 넣지 못하면 하니스 이름으로 되돌리고 실패를 알린다.
+//! - 턴을 기록한 뒤(`SessionNames::refresh`) 넣지 않은 이름이 있으면 먼저 넣고, 없으면 하니스 이름을 읽어 맞춘다.
+//! - 같은 세션의 일은 차례로 한다(읽기와 넣기가 겹치면 넣기 전 이름으로 덮인다).
 
-use crate::registry::Registry;
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
+use serde_json::{Value, json};
+
+use crate::contracts::SessionNames;
+use crate::core::Core;
+use crate::error::CoreError;
+use crate::harness::Harness;
+use crate::paths::HomeEnv;
+use crate::registry::{BoxFuture, Registry};
+use crate::sessions::Hub;
+use crate::types::SessionMeta;
+use crate::workspace_store::{self, SessionPatch};
+
+/// 세션마다 이름 일을 차례로 하는 잠금.
+#[derive(Default)]
+pub(crate) struct Names {
+    locks: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
+}
+
+impl Names {
+    fn lock_of(&self, sid: &str) -> Arc<tokio::sync::Mutex<()>> {
+        self.locks
+            .lock()
+            .expect("names")
+            .entry(sid.to_owned())
+            .or_default()
+            .clone()
+    }
+}
+
+// ─── claude ───
+
+/// 기록 파일(`<claude 폴더>/projects/*/<id>.jsonl`).
+pub fn find_claude_transcript(home: &HomeEnv, id: &str) -> Option<PathBuf> {
+    let rd = std::fs::read_dir(home.claude_dir().join("projects")).ok()?;
+    rd.flatten()
+        .map(|d| d.path().join(format!("{id}.jsonl")))
+        .find(|p| p.is_file())
+}
+
+/// 기록 전체에서 마지막 `custom-title`, 없으면 마지막 `ai-title`.
+pub fn read_claude_session_name(home: &HomeEnv, id: &str) -> Option<String> {
+    let text = std::fs::read_to_string(find_claude_transcript(home, id)?).ok()?;
+    let (mut custom, mut ai) = (None, None);
+    for line in text.lines() {
+        if !line.contains("\"custom-title\"") && !line.contains("\"ai-title\"") {
+            continue;
+        }
+        let Ok(rec) = serde_json::from_str::<Value>(line) else {
+            continue;
+        };
+        let get = |k| {
+            rec.get(k)
+                .and_then(Value::as_str)
+                .filter(|s| !s.trim().is_empty())
+        };
+        match rec.get("type").and_then(Value::as_str) {
+            Some("custom-title") => custom = get("customTitle").map(str::to_owned).or(custom),
+            Some("ai-title") => ai = get("aiTitle").map(str::to_owned).or(ai),
+            _ => {}
+        }
+    }
+    custom.or(ai)
+}
+
+/// 꺼진 세션: 기록 끝에 `custom-title` 한 줄. 기록이 없으면 넣을 곳이 없다(거짓).
+pub fn append_claude_custom_title(home: &HomeEnv, id: &str, name: &str) -> std::io::Result<bool> {
+    let Some(file) = find_claude_transcript(home, id) else {
+        return Ok(false);
+    };
+    use std::io::Write;
+    let text = std::fs::read(&file)?;
+    let line = json!({"type": "custom-title", "customTitle": name, "sessionId": id}).to_string();
+    let sep = if text.is_empty() || text.ends_with(b"\n") {
+        ""
+    } else {
+        "\n"
+    };
+    let mut f = std::fs::OpenOptions::new().append(true).open(&file)?;
+    f.write_all(format!("{sep}{line}\n").as_bytes())?;
+    Ok(true)
+}
+
+/// 켜진 세션: 그 세션의 메시지 소켓에 rename 요청(소켓이 없으면 거짓 — 기록 파일로 쓴다).
+async fn rename_claude_via_socket(home: &HomeEnv, id: &str, name: &str) -> Result<bool, CoreError> {
+    let dir = home.claude_dir().join("sessions");
+    let Ok(rd) = std::fs::read_dir(&dir) else {
+        return Ok(false);
+    };
+    let files: Vec<String> = rd
+        .flatten()
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .collect();
+    for f in &files {
+        let Some(pid) = f
+            .strip_suffix(".json")
+            .filter(|p| p.bytes().all(|b| b.is_ascii_digit()))
+        else {
+            continue;
+        };
+        let Ok(reg) = std::fs::read(dir.join(f)).map(|b| serde_json::from_slice::<Value>(&b))
+        else {
+            continue;
+        };
+        let Ok(reg) = reg else { continue };
+        let sock = reg.get("messagingSocketPath").and_then(Value::as_str);
+        let alive = pid
+            .parse::<i32>()
+            .is_ok_and(|p| unsafe { libc::kill(p, 0) } == 0);
+        if reg.get("sessionId").and_then(Value::as_str) != Some(id) || sock.is_none() || !alive {
+            continue;
+        }
+        let Some(key) = files
+            .iter()
+            .find(|k| k.starts_with(&format!("{pid}.")) && k.ends_with(".key"))
+        else {
+            continue;
+        };
+        let token = std::fs::read_to_string(dir.join(key))?.trim().to_owned();
+        let frames = format!(
+            "{}\n{}\n",
+            json!({"type": "auth", "token": token}),
+            json!({"type": "control", "action": "rename", "name": name})
+        );
+        let send = async {
+            use tokio::io::AsyncWriteExt;
+            let mut s = tokio::net::UnixStream::connect(sock.unwrap_or_default()).await?;
+            s.write_all(frames.as_bytes()).await?;
+            s.shutdown().await
+        };
+        tokio::time::timeout(Duration::from_secs(5), send)
+            .await
+            .map_err(|_| CoreError::failed("claude 세션 소켓 응답 없음"))??;
+        return Ok(true);
+    }
+    Ok(false)
+}
+
+// ─── codex ───
+
+/// `session_index.jsonl`에서 그 스레드의 마지막 `thread_name`.
+pub fn read_codex_thread_name(home: &HomeEnv, thread: &str) -> Option<String> {
+    let text = std::fs::read_to_string(home.codex_dir().join("session_index.jsonl")).ok()?;
+    let mut name = None;
+    for line in text.lines().filter(|l| l.contains(thread)) {
+        let Ok(rec) = serde_json::from_str::<Value>(line) else {
+            continue;
+        };
+        if rec.get("id").and_then(Value::as_str) == Some(thread)
+            && let Some(n) = rec
+                .get("thread_name")
+                .and_then(Value::as_str)
+                .filter(|s| !s.trim().is_empty())
+        {
+            name = Some(n.to_owned());
+        }
+    }
+    name
+}
+
+// ─── agy ───
+
+fn agy_annotation_file(home: &HomeEnv, id: &str) -> PathBuf {
+    home.gemini_dir()
+        .join("antigravity-cli")
+        .join("annotations")
+        .join(format!("{id}.pbtxt"))
+}
+
+/// protobuf 텍스트 형식 문자열(따옴표·역슬래시·제어 문자만 바꾼다).
+pub fn format_agy_title_line(title: &str) -> String {
+    let body = title
+        .replace('\\', "\\\\")
+        .replace('"', "\\\"")
+        .replace('\n', "\\n")
+        .replace('\r', "\\r")
+        .replace('\t', "\\t");
+    format!("title:\"{body}\"")
+}
+
+/// `title:"…"` 한 줄의 값. 8진·16진 이스케이프는 바이트라 UTF-8로 다시 모은다.
+pub fn parse_agy_title(pbtxt: &str) -> Option<String> {
+    let re = regex::Regex::new(r#"(?m)^title:\s*"((?:[^"\\]|\\.)*)""#).expect("regex");
+    let src = re.captures(pbtxt)?.get(1)?.as_str().as_bytes().to_vec();
+    let mut out = vec![];
+    let mut i = 0;
+    while i < src.len() {
+        let c = src[i];
+        if c != b'\\' || i + 1 >= src.len() {
+            out.push(c);
+            i += 1;
+            continue;
+        }
+        let n = src[i + 1];
+        let simple = match n {
+            b'n' => Some(10),
+            b'r' => Some(13),
+            b't' => Some(9),
+            b'\\' => Some(92),
+            b'"' => Some(34),
+            b'\'' => Some(39),
+            _ => None,
+        };
+        if let Some(b) = simple {
+            out.push(b);
+            i += 2;
+        } else if (b'0'..=b'7').contains(&n) {
+            let mut j = i + 1;
+            let mut v: u32 = 0;
+            while j < src.len() && j < i + 4 && (b'0'..=b'7').contains(&src[j]) {
+                v = v * 8 + u32::from(src[j] - b'0');
+                j += 1;
+            }
+            out.push(v as u8);
+            i = j;
+        } else if n == b'x' {
+            let mut j = i + 2;
+            let mut v: u32 = 0;
+            while j < src.len() && j < i + 4 && src[j].is_ascii_hexdigit() {
+                v = v * 16 + (src[j] as char).to_digit(16).unwrap_or(0);
+                j += 1;
+            }
+            out.push(v as u8);
+            i = j;
+        } else {
+            out.push(n);
+            i += 2;
+        }
+    }
+    let t = String::from_utf8_lossy(&out).into_owned();
+    (!t.trim().is_empty()).then_some(t)
+}
+
+pub fn read_agy_conversation_title(home: &HomeEnv, id: &str) -> Option<String> {
+    parse_agy_title(&std::fs::read_to_string(agy_annotation_file(home, id)).ok()?)
+}
+
+/// 꺼진 세션: annotations 파일의 `title` 줄만 바꾼다(없으면 맨 앞에 넣는다).
+pub fn write_agy_title_file(home: &HomeEnv, id: &str, name: &str) -> std::io::Result<()> {
+    let file = agy_annotation_file(home, id);
+    let text = std::fs::read_to_string(&file).unwrap_or_default();
+    let line = format_agy_title_line(name);
+    let re = regex::Regex::new(r"(?m)^title:.*$").expect("regex");
+    let next = if re.is_match(&text) {
+        re.replace(&text, regex::NoExpand(&line)).into_owned()
+    } else if text.is_empty() {
+        line
+    } else {
+        format!("{line}\n{text}")
+    };
+    crate::fsutil::atomic_write(&file, next.as_bytes())
+}
+
+/// 켜진 세션: 그 agy 프로세스가 127.0.0.1에 연 포트 중 평문 HTTP 쪽에 `UpdateConversation`.
+async fn update_agy_title_via_server(
+    pid: u32,
+    token: &str,
+    id: &str,
+    name: &str,
+) -> Result<(), CoreError> {
+    let mut cmd = tokio::process::Command::new("lsof");
+    cmd.args(["-nP", "-a", "-p", &pid.to_string(), "-iTCP", "-sTCP:LISTEN"]);
+    let out = crate::proc::capture(&mut cmd, Duration::from_secs(5)).await?;
+    let port_re = regex::Regex::new(r":(\d+) \(LISTEN\)").expect("regex");
+    let ports: Vec<u16> = String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .skip(1)
+        .filter_map(|l| port_re.captures(l)?.get(1)?.as_str().parse().ok())
+        .collect();
+    if ports.is_empty() {
+        return Err(CoreError::failed("agy 언어 서버 포트를 찾지 못했다"));
+    }
+    let client = reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(Duration::from_secs(5))
+        .build()
+        .map_err(|e| CoreError::failed(e.to_string()))?;
+    for port in ports {
+        let r = client
+            .post(format!(
+                "http://127.0.0.1:{port}/product.v1.ConversationService/UpdateConversation"
+            ))
+            .header("Connect-Protocol-Version", "1")
+            .header("x-antigravity-csrf-token", token)
+            .header("Content-Type", "application/json")
+            .body(json!({"conversationId": id, "annotations": {"title": name}}).to_string())
+            .send()
+            .await;
+        if r.is_ok_and(|r| r.status().as_u16() == 200) {
+            return Ok(());
+        }
+    }
+    Err(CoreError::failed(
+        "agy 언어 서버가 이름 바꾸기를 받지 않았다",
+    ))
+}
+
+// ─── 읽기·넣기 ───
+
+/// 하니스가 저장한 이름. 하니스 세션 id를 모르면 읽지 않는다.
+pub fn read_name(home: &HomeEnv, m: &SessionMeta) -> Option<String> {
+    match m.model? {
+        Harness::Claude => read_claude_session_name(home, &m.session_id),
+        Harness::Codex => read_codex_thread_name(home, m.model_session_id.as_deref()?),
+        Harness::Agy => read_agy_conversation_title(home, m.model_session_id.as_deref()?),
+    }
+}
+
+/// 하니스에 이름을 넣는다. 넣을 곳이 아직 없으면 거짓(실패가 아니다).
+async fn write_name(
+    core: &Core,
+    hub: &Hub,
+    m: &SessionMeta,
+    name: &str,
+) -> Result<bool, CoreError> {
+    let home = core.home();
+    let live = hub.get(&m.session_id).filter(|l| !l.is_ended());
+    match m.model {
+        None => Ok(false),
+        Some(Harness::Claude) => {
+            if live.is_some() && rename_claude_via_socket(home, &m.session_id, name).await? {
+                // 소켓은 답이 없고 기록에 쓰는 것은 조금 뒤다. 새 이름이 보일 때까지(3초) 기다린다.
+                for _ in 0..15 {
+                    if find_claude_transcript(home, &m.session_id).is_none()
+                        || read_claude_session_name(home, &m.session_id).as_deref() == Some(name)
+                    {
+                        break;
+                    }
+                    tokio::time::sleep(Duration::from_millis(200)).await;
+                }
+                return Ok(true);
+            }
+            Ok(append_claude_custom_title(home, &m.session_id, name)?)
+        }
+        Some(Harness::Codex) => {
+            let Some(thread) = &m.model_session_id else {
+                return Ok(false);
+            };
+            crate::codex_app_server::request(
+                core.version(),
+                Duration::from_secs(15),
+                "thread/name/set",
+                json!({"threadId": thread, "name": name}),
+            )
+            .await?;
+            Ok(true)
+        }
+        Some(Harness::Agy) => {
+            let Some(id) = &m.model_session_id else {
+                return Ok(false);
+            };
+            match live
+                .as_ref()
+                .and_then(|l| l.agy_csrf_token.clone().map(|t| (l.handle.pid(), t)))
+            {
+                Some((pid, token)) => update_agy_title_via_server(pid, &token, id, name).await?,
+                None => write_agy_title_file(home, id, name)?,
+            }
+            Ok(true)
+        }
+    }
+}
+
+/// 넣지 않은 이름을 넣는다. 넣지 못하면 하니스 이름으로 되돌리고 실패를 돌려준다. 세션 이름 잠금 안에서 부른다.
+async fn flush_locked(core: &Core, hub: &Hub, ws: &str, sid: &str) -> Result<(), CoreError> {
+    let m = workspace_store::get_session(core.paths(), ws, sid)?;
+    let Some(name) = m.pending_harness_title.clone() else {
+        return Ok(());
+    };
+    match write_name(core, hub, &m, &name).await {
+        Ok(false) => Ok(()),
+        Ok(true) => {
+            // 넣었으니 하니스 이름은 이 이름이다. 다시 읽어 맞추는 것은 다음 턴 기록 때 한다.
+            let patch = SessionPatch {
+                pending_harness_title: Some(None),
+                ..Default::default()
+            };
+            workspace_store::update_session(core, ws, sid, patch).await
+        }
+        Err(e) => {
+            let harness = read_name(core.home(), &m);
+            let patch = SessionPatch {
+                pending_harness_title: Some(None),
+                title: Some(harness),
+                ..Default::default()
+            };
+            workspace_store::update_session(core, ws, sid, patch).await?;
+            core.session_meta_changed(ws);
+            Err(CoreError::failed(format!(
+                "하니스에 이름을 넣지 못했다: {}",
+                e.message
+            )))
+        }
+    }
+}
+
+/// 하니스 세션이 생겼을 때 넣지 않은 이름을 넣는다(실패는 로그).
+pub(crate) async fn flush(core: &Core, hub: &Hub, ws: &str, sid: &str) {
+    let lock = hub.names.lock_of(sid);
+    let _g = lock.lock().await;
+    if let Err(e) = flush_locked(core, hub, ws, sid).await {
+        tracing::warn!(session = sid, "이름 넣기: {e}");
+    }
+}
+
+/// AgentBridge에서 이름을 바꾼다: 먼저 적고 하니스에 넣는다. 넣지 못하면 되돌리고 `failed`.
+pub(crate) async fn rename(
+    core: &Core,
+    hub: &Hub,
+    ws: &str,
+    sid: &str,
+    title: &str,
+) -> Result<(), CoreError> {
+    let lock = hub.names.lock_of(sid);
+    let _g = lock.lock().await;
+    // 셸 세션은 넣을 하니스가 없어 표시 이름만 바꾼다.
+    let harness = workspace_store::get_session(core.paths(), ws, sid)?.model;
+    let patch = SessionPatch {
+        title: Some(Some(title.to_owned())),
+        pending_harness_title: harness.map(|_| Some(title.to_owned())),
+        ..Default::default()
+    };
+    workspace_store::update_session(core, ws, sid, patch).await?;
+    core.session_meta_changed(ws);
+    flush_locked(core, hub, ws, sid).await
+}
+
+struct Service(Arc<Hub>);
+
+impl SessionNames for Service {
+    fn refresh(&self, core: Core, ws: String, sid: String) -> BoxFuture<'static, ()> {
+        let hub = self.0.clone();
+        Box::pin(async move {
+            let lock = hub.names.lock_of(&sid);
+            let _g = lock.lock().await;
+            let Ok(m) = workspace_store::get_session(core.paths(), &ws, &sid) else {
+                return;
+            };
+            if m.pending_harness_title.is_some() {
+                if let Err(e) = flush_locked(&core, &hub, &ws, &sid).await {
+                    tracing::warn!(session = sid, "이름 넣기: {e}");
+                }
+                return;
+            }
+            let Some(name) = read_name(core.home(), &m).filter(|n| Some(n) != m.title.as_ref())
+            else {
+                return;
+            };
+            let patch = SessionPatch {
+                title: Some(Some(name)),
+                ..Default::default()
+            };
+            match workspace_store::update_session(&core, &ws, &sid, patch).await {
+                Ok(()) => core.session_meta_changed(&ws),
+                Err(e) => tracing::warn!(session = sid, "하니스 이름을 반영하지 못했다: {e}"),
+            }
+        })
+    }
+}
+
+pub(crate) fn wire(r: &mut Registry, hub: &Arc<Hub>) {
+    r.provide_session_names(Arc::new(Service(hub.clone())));
+}
+
+/// 처리기는 `sessions::register`가 공유 상태와 함께 건다.
 pub fn register(_r: &mut Registry) {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // 잡는 결함: agy 제목의 이스케이프(따옴표·개행·8진 바이트로 쓴 한글)를 잘못 읽거나 써서 이름이 깨지거나 파일의 다른
+    // 줄을 지운다.
+    #[test]
+    fn agy_title_roundtrip_and_octal() {
+        let home = tempfile::tempdir().unwrap();
+        let h = HomeEnv::isolated(home.path());
+        let name = "이름 \"따옴\"\n\\끝";
+        write_agy_title_file(&h, "g1", name).unwrap();
+        assert_eq!(read_agy_conversation_title(&h, "g1").as_deref(), Some(name));
+        let f = agy_annotation_file(&h, "g1");
+        std::fs::write(&f, "other:1\ntitle:\"old\"\nmore:2\n").unwrap();
+        write_agy_title_file(&h, "g1", "새").unwrap();
+        assert_eq!(
+            std::fs::read_to_string(&f).unwrap(),
+            "other:1\ntitle:\"새\"\nmore:2\n"
+        );
+        // agy가 바이트로 쓴 한글(`가` = EA B0 80).
+        assert_eq!(
+            parse_agy_title("title:\"\\352\\260\\200\\x41\"").as_deref(),
+            Some("가A")
+        );
+    }
+
+    // 잡는 결함: claude가 사용자 이름 뒤에 덧붙인 ai-title로 되돌아가거나, 기록 끝에 개행이 없을 때 이름 줄이 앞 줄에 붙는다.
+    #[test]
+    fn claude_custom_title_wins_and_append_keeps_lines() {
+        let home = tempfile::tempdir().unwrap();
+        let h = HomeEnv::isolated(home.path());
+        let dir = h.claude_dir().join("projects").join("-p");
+        std::fs::create_dir_all(&dir).unwrap();
+        let f = dir.join("s1.jsonl");
+        std::fs::write(&f, "{\"type\":\"ai-title\",\"aiTitle\":\"auto\"}").unwrap();
+        assert!(append_claude_custom_title(&h, "s1", "mine").unwrap());
+        std::fs::write(
+            &f,
+            std::fs::read_to_string(&f).unwrap()
+                + "{\"type\":\"ai-title\",\"aiTitle\":\"auto2\"}\n",
+        )
+        .unwrap();
+        assert_eq!(read_claude_session_name(&h, "s1").as_deref(), Some("mine"));
+        assert_eq!(std::fs::read_to_string(&f).unwrap().lines().count(), 3);
+        assert!(
+            !append_claude_custom_title(&h, "none", "x").unwrap(),
+            "기록이 없으면 넣을 곳이 없다"
+        );
+    }
+}

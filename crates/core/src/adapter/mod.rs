@@ -1,7 +1,486 @@
-//! 하니스별 가용성 확인과 실행 계획(`SpawnPlan`), 띄울 때 훅·스킬·규칙 설치와 지시문 생성(spec/03 3.4·7.2절).
+//! 하니스별 실행 계획(`SpawnPlan`). 띄울 때마다 훅·스킬·허용 규칙 설치, 기억 목차 재생성, 지시문 생성, 인자·환경 구성을
+//! 한다(spec/03 7.1·7.2절, spec/02 2.3절). 셸 세션은 이 단계를 건너뛰고 셸만 띄운다.
 //!
-//! 주인: B3-2. B1은 등록 자리만 둔다.
+//! 주인: B3-2. 실행 파일과 로그인 셸 환경은 `HarnessLocator`로 얻는다(기본은 `env_probe`). 시험은 가짜 하니스를 가리키는
+//! 것으로 바꾼다(`sessions::set_locator`).
 
-use crate::registry::Registry;
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
+use crate::contracts::SpawnPlan;
+use crate::core::Core;
+use crate::error::CoreError;
+use crate::harness::Harness;
+use crate::paths::HomeEnv;
+use crate::registry::{BoxFuture, Registry};
+use crate::types::SessionKind;
+
+/// agy 언어 서버의 CSRF 토큰을 정하는 기동 환경 변수(spec/03 7.2절). 켜진 agy 이름 바꾸기가 이 값을 쓴다.
+pub const AGY_CSRF_TOKEN_ENV: &str = "ANTIGRAVITY_SERVER_CSRF_TOKEN";
+
+/// agy를 첫 프롬프트와 함께 띄울 때 기동 인자에서 빼고 첫 턴 시작 뒤 입력으로 넣는 명령.
+pub const REMOTE_CONTROL_ARG: &str = "--remote-control";
+pub const REMOTE_CONTROL_COMMAND: &str = "/remote-control";
+
+/// 하니스 실행 파일과 자식 환경을 얻는 자리.
+pub trait HarnessLocator: Send + Sync {
+    /// 하니스 실행 파일 절대 경로. 없으면 `None`.
+    fn resolve(&self, harness: Harness) -> BoxFuture<'static, Option<PathBuf>>;
+    /// 자식 환경(로그인 셸 환경에서 API 키 넷을 뺀 것).
+    fn env(&self) -> BoxFuture<'static, BTreeMap<String, String>>;
+}
+
+/// 로그인 셸에서 찾는다(`env_probe`).
+pub struct LoginShellLocator;
+
+impl HarnessLocator for LoginShellLocator {
+    fn resolve(&self, harness: Harness) -> BoxFuture<'static, Option<PathBuf>> {
+        Box::pin(crate::env_probe::resolve(harness))
+    }
+    fn env(&self) -> BoxFuture<'static, BTreeMap<String, String>> {
+        Box::pin(crate::env_probe::shell_env())
+    }
+}
+
+pub fn default_locator() -> Arc<dyn HarnessLocator> {
+    Arc::new(LoginShellLocator)
+}
+
+/// 띄울 세션 하나.
+#[derive(Debug, Clone, Default)]
+pub struct LaunchReq {
+    pub workspace_id: String,
+    pub session_id: String,
+    /// 하니스. 없으면 셸 세션이다.
+    pub harness: Option<Harness>,
+    /// 셸 세션의 셸.
+    pub shell: Option<String>,
+    pub cwd: PathBuf,
+    /// 이어 열기(새로 발급한 세션이 아니다).
+    pub resume: bool,
+    pub model_session_id: Option<String>,
+    pub parent_session_id: Option<String>,
+    pub model: Option<String>,
+    pub effort: Option<String>,
+    /// 새 세션 이름(claude는 `--name`으로, codex·agy는 하니스 세션이 생긴 뒤 넣는다).
+    pub title: Option<String>,
+    pub prompt: Option<String>,
+    pub cols: u16,
+    pub rows: u16,
+}
+
+/// 실행 계획과 띄운 뒤 쓸 값.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Launch {
+    pub plan: SpawnPlan,
+    /// 이어 열 수 없어 새 세션으로 띄우면 `None`으로 바뀐다(그 세션의 `modelSessionId`도 비운다).
+    pub model_session_id: Option<String>,
+    /// 첫 턴 시작 표시 뒤(없으면 첫 종료 신호 뒤) 입력으로 넣을 명령(agy `/remote-control`).
+    pub command_after_turn_start: Option<String>,
+    /// agy 언어 서버 토큰(`AGY_CSRF_TOKEN_ENV`).
+    pub agy_csrf_token: Option<String>,
+}
+
+/// 셸 세션의 셸: 요청의 셸, 없으면 `$SHELL`, 그것도 없으면 `/bin/zsh`(spec/03 7.1절).
+pub fn shell_program(requested: Option<&str>, env: &BTreeMap<String, String>) -> PathBuf {
+    requested
+        .filter(|s| !s.is_empty())
+        .or_else(|| {
+            env.get("SHELL")
+                .map(String::as_str)
+                .filter(|s| !s.is_empty())
+        })
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("/bin/zsh"))
+}
+
+fn base_env(mut env: BTreeMap<String, String>) -> BTreeMap<String, String> {
+    for (k, v) in [
+        ("LANG", "en_US.UTF-8"),
+        ("LC_ALL", "en_US.UTF-8"),
+        ("TERM", "xterm-256color"),
+        ("COLORTERM", "truecolor"),
+    ] {
+        env.insert(k.into(), v.into());
+    }
+    env
+}
+
+/// 실행 계획을 만든다. 하니스 세션은 훅·스킬 설치(실패해도 막지 않는다), 기억 목차와 지시문 파일 쓰기를 함께 한다.
+/// 기억 줄을 잡는다(세션·워크스페이스 줄을 쥔 채 불러도 된다).
+pub async fn plan(
+    core: &Core,
+    locator: &dyn HarnessLocator,
+    req: &LaunchReq,
+) -> Result<Launch, CoreError> {
+    let env = base_env(locator.env().await);
+    let replay_dir = core.paths().session_dir(&req.workspace_id, &req.session_id);
+    let Some(harness) = req.harness else {
+        let mut shell_env = core.process_env().clone();
+        shell_env.extend(env.clone());
+        let program = shell_program(req.shell.as_deref(), &shell_env);
+        return Ok(Launch {
+            plan: SpawnPlan {
+                program,
+                args: vec![],
+                env,
+                cwd: req.cwd.clone(),
+                cols: req.cols,
+                rows: req.rows,
+                kind: SessionKind::Shell,
+                replay_dir,
+            },
+            model_session_id: None,
+            command_after_turn_start: None,
+            agy_csrf_token: None,
+        });
+    };
+    let program = locator
+        .resolve(harness)
+        .await
+        .ok_or_else(|| CoreError::failed(format!("{harness} CLI를 찾을 수 없다")))?;
+    let ws_dir = core.paths().workspace_dir(&req.workspace_id);
+    let cli = core.exe_path();
+    let mut env = env;
+    env.insert("AGENTBRIDGE_WS_SESSION".into(), req.session_id.clone());
+    env.insert(
+        "AGENTBRIDGE_WS_DIR".into(),
+        ws_dir.to_string_lossy().into_owned(),
+    );
+    env.insert("AGENTBRIDGE_CLI".into(), cli.to_string_lossy().into_owned());
+
+    crate::install::prepare_for_session(core, harness, Some(&req.cwd)).await;
+    let user = crate::launch_args::filter_for_session(core, harness);
+    let instructions = instruction_args(core, harness, req, &ws_dir, &cli).await;
+
+    let built = build_args(
+        core.home(),
+        harness,
+        &ArgsInput {
+            req,
+            user: &user,
+            instructions: &instructions,
+            ws_dir: &ws_dir,
+            storage_root: core.paths().root(),
+        },
+    );
+    let mut agy_csrf_token = None;
+    if harness == Harness::Agy {
+        let token = uuid::Uuid::new_v4().to_string();
+        env.insert(AGY_CSRF_TOKEN_ENV.into(), token.clone());
+        agy_csrf_token = Some(token);
+    }
+    Ok(Launch {
+        plan: SpawnPlan {
+            program,
+            args: built.args,
+            env,
+            cwd: req.cwd.clone(),
+            cols: req.cols,
+            rows: req.rows,
+            kind: SessionKind::Cli,
+            replay_dir,
+        },
+        model_session_id: built.model_session_id,
+        command_after_turn_start: built.command_after_turn_start,
+        agy_csrf_token,
+    })
+}
+
+/// 목차를 맞춘 뒤 지시문을 써서 하니스별 인자로 낸다. 실패하면 로그만 남기고 빈 인자다(세션은 뜬다).
+async fn instruction_args(
+    core: &Core,
+    harness: Harness,
+    req: &LaunchReq,
+    ws_dir: &Path,
+    cli: &Path,
+) -> Vec<String> {
+    let idx = crate::memory::sync_indexes_for_launch(core, ws_dir).await;
+    let text = crate::templates::render_instructions_for_cli(
+        req.parent_session_id.is_some(),
+        cli,
+        idx.global.as_deref(),
+        idx.project.as_deref(),
+    );
+    match crate::templates::prepare_instruction_args(
+        core.paths(),
+        harness,
+        &req.workspace_id,
+        &req.session_id,
+        &text,
+    ) {
+        Ok(a) => a,
+        Err(e) => {
+            tracing::warn!(%harness, "지시문을 붙이지 못했다: {e}");
+            vec![]
+        }
+    }
+}
+
+/// 인자 조립의 입력(파일 확인 외에는 순수).
+pub struct ArgsInput<'a> {
+    pub req: &'a LaunchReq,
+    /// 금지 인자를 거른 사용자 실행 인자.
+    pub user: &'a [String],
+    pub instructions: &'a [String],
+    pub ws_dir: &'a Path,
+    pub storage_root: &'a Path,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct BuiltArgs {
+    pub args: Vec<String>,
+    pub model_session_id: Option<String>,
+    pub command_after_turn_start: Option<String>,
+}
+
+/// 모델·추론 강도 인자(spec/03 7.2절): claude `--model`·`--effort`, codex `-c model=`·`-c model_reasoning_effort=`,
+/// agy `--model`(추론 강도는 `<모델>-<강도>`로 붙인다).
+pub fn model_args(harness: Harness, model: Option<&str>, effort: Option<&str>) -> Vec<String> {
+    let Some(model) = model.filter(|m| !m.is_empty()) else {
+        return vec![];
+    };
+    let effort = effort.filter(|e| !e.is_empty());
+    let toml = |v: &str| serde_json::to_string(v).expect("string");
+    match harness {
+        Harness::Claude => {
+            let mut a = vec!["--model".into(), model.into()];
+            if let Some(e) = effort {
+                a.extend(["--effort".into(), e.into()]);
+            }
+            a
+        }
+        Harness::Codex => {
+            let mut a = vec!["-c".into(), format!("model={}", toml(model))];
+            if let Some(e) = effort {
+                a.extend(["-c".into(), format!("model_reasoning_effort={}", toml(e))]);
+            }
+            a
+        }
+        Harness::Agy => vec![
+            "--model".into(),
+            match effort {
+                Some(e) => format!("{model}-{e}"),
+                None => model.into(),
+            },
+        ],
+    }
+}
+
+/// 하니스별 인자(spec/03 7.2절 표). 순서: 사용자 인자 → 세션·이어 열기 → 접근 폴더 → 지시문 → 모델 → 이름 → 첫 프롬프트.
+pub fn build_args(home: &HomeEnv, harness: Harness, i: &ArgsInput<'_>) -> BuiltArgs {
+    let req = i.req;
+    let fresh = !req.resume;
+    let prompt = req.prompt.as_deref().filter(|p| fresh && !p.is_empty());
+    let model = model_args(harness, req.model.as_deref(), req.effort.as_deref());
+    let mut out = BuiltArgs {
+        args: vec![],
+        model_session_id: req.model_session_id.clone(),
+        command_after_turn_start: None,
+    };
+    let a = &mut out.args;
+    match harness {
+        Harness::Claude => {
+            a.extend(i.user.iter().cloned());
+            let resumable = req.resume && claude_transcript_exists(home, &req.session_id);
+            if req.resume && !resumable {
+                tracing::info!(
+                    session = req.session_id,
+                    "claude 기록이 없어 새 세션으로 띄운다"
+                );
+            }
+            a.extend([
+                if resumable {
+                    "--resume".into()
+                } else {
+                    "--session-id".into()
+                },
+                req.session_id.clone(),
+            ]);
+            a.extend(["--add-dir".into(), i.ws_dir.to_string_lossy().into_owned()]);
+            a.extend(i.instructions.iter().cloned());
+            a.extend(model);
+            if fresh && let Some(t) = req.title.as_deref().filter(|t| !t.is_empty()) {
+                a.extend(["--name".into(), t.into()]);
+            }
+            if let Some(p) = prompt {
+                a.extend(["--".into(), p.into()]);
+            }
+        }
+        Harness::Codex => {
+            a.extend(i.user.iter().cloned());
+            a.extend(writable_roots_args(
+                i.storage_root,
+                &codex_writable_roots(home),
+            ));
+            a.extend(i.instructions.iter().cloned());
+            a.extend(model);
+            match (&req.model_session_id, req.resume) {
+                (Some(thread), true) => a.extend(["resume".into(), thread.clone()]),
+                (None, true) => {
+                    tracing::warn!(
+                        session = req.session_id,
+                        "codex thread id가 없어 새 세션으로 띄운다"
+                    );
+                }
+                _ => {
+                    if let Some(p) = prompt {
+                        a.push(p.into());
+                    }
+                }
+            }
+        }
+        Harness::Agy => {
+            let late_rc = prompt.is_some() && i.user.iter().any(|u| u == REMOTE_CONTROL_ARG);
+            a.extend(
+                i.user
+                    .iter()
+                    .filter(|u| !(late_rc && *u == REMOTE_CONTROL_ARG))
+                    .cloned(),
+            );
+            if !req.cwd.as_os_str().is_empty() {
+                a.extend(["--add-dir".into(), req.cwd.to_string_lossy().into_owned()]);
+            }
+            a.extend(i.instructions.iter().cloned());
+            a.extend(model);
+            if req.resume {
+                match req
+                    .model_session_id
+                    .as_deref()
+                    .filter(|id| agy_conversation_exists(home, id))
+                {
+                    Some(id) => a.extend(["--conversation".into(), id.into()]),
+                    None => {
+                        tracing::warn!(
+                            session = req.session_id,
+                            "agy 대화가 없어 새 세션으로 띄운다"
+                        );
+                        out.model_session_id = None;
+                    }
+                }
+            }
+            a.push("--dangerously-skip-permissions".into());
+            if let Some(p) = prompt {
+                a.extend(["-i".into(), p.into()]);
+            }
+            if late_rc {
+                out.command_after_turn_start = Some(REMOTE_CONTROL_COMMAND.into());
+            }
+        }
+    }
+    out
+}
+
+/// claude 기록 파일(`<claude 폴더>/projects/*/<id>.jsonl`)이 있는가. 있을 때만 `--resume`이다.
+pub fn claude_transcript_exists(home: &HomeEnv, session_id: &str) -> bool {
+    let Ok(rd) = std::fs::read_dir(home.claude_dir().join("projects")) else {
+        return false;
+    };
+    rd.flatten()
+        .any(|d| d.path().join(format!("{session_id}.jsonl")).is_file())
+}
+
+/// agy 대화 파일(`conversations/<id>.db`, 옛 `.pb`)이 비지 않은 파일로 있는가. agy는 없는 id를 받으면 경고만 찍고 새
+/// 대화를 만들므로 앞에서 확인한다.
+pub fn agy_conversation_exists(home: &HomeEnv, id: &str) -> bool {
+    let dir = home
+        .gemini_dir()
+        .join("antigravity-cli")
+        .join("conversations");
+    ["db", "pb"].iter().any(|ext| {
+        std::fs::metadata(dir.join(format!("{id}.{ext}"))).is_ok_and(|m| m.is_file() && m.len() > 0)
+    })
+}
+
+fn codex_writable_roots(home: &HomeEnv) -> Vec<String> {
+    std::fs::read_to_string(home.codex_dir().join("config.toml"))
+        .map(|t| parse_writable_roots(&t))
+        .unwrap_or_default()
+}
+
+/// codex 기본 설정의 `sandbox_workspace_write.writable_roots`(프로필 아래 값은 보지 않는다). 못 읽으면 빈 목록.
+pub fn parse_writable_roots(toml: &str) -> Vec<String> {
+    let section_re = regex::Regex::new(r"^\s*\[([^\]]+)\]\s*$").expect("regex");
+    let dotted_re =
+        regex::Regex::new(r"(^|\.)sandbox_workspace_write\.writable_roots\s*=").expect("regex");
+    let mut section = String::new();
+    let mut chunks: Vec<&str> = vec![];
+    let mut collecting = false;
+    let mut depth: i64 = 0;
+    for line in toml.split('\n') {
+        if !collecting && let Some(c) = section_re.captures(line) {
+            section = c[1].trim().to_owned();
+            continue;
+        }
+        let relevant = section == "sandbox_workspace_write" || dotted_re.is_match(line);
+        if !collecting && (!relevant || !line.contains("writable_roots")) {
+            continue;
+        }
+        collecting = true;
+        chunks.push(line);
+        depth += line.matches('[').count() as i64 - line.matches(']').count() as i64;
+        if depth <= 0 && chunks.join("\n").contains(']') {
+            break;
+        }
+    }
+    let joined = chunks.join("\n");
+    let array_re = regex::Regex::new(r"writable_roots\s*=\s*\[([\s\S]*?)\]").expect("regex");
+    let Some(body) = array_re.captures(&joined).map(|c| c[1].to_owned()) else {
+        return vec![];
+    };
+    let string_re = regex::Regex::new(r#""([^"]*)"|'([^']*)'"#).expect("regex");
+    string_re
+        .captures_iter(&body)
+        .map(|c| {
+            c.get(1)
+                .or_else(|| c.get(2))
+                .map_or("", |m| m.as_str())
+                .to_owned()
+        })
+        .filter(|s| !s.is_empty())
+        .collect()
+}
+
+/// `-c sandbox_workspace_write.writable_roots=[...]` 한 쌍. `-c`는 배열을 덮어쓰므로 기존 값에 저장소 루트를 합친다.
+pub fn writable_roots_args(storage_root: &Path, existing: &[String]) -> Vec<String> {
+    let root = storage_root.to_string_lossy().into_owned();
+    let mut roots = existing.to_vec();
+    if !roots.contains(&root) {
+        roots.push(root);
+    }
+    vec![
+        "-c".into(),
+        format!(
+            "sandbox_workspace_write.writable_roots={}",
+            serde_json::to_string(&roots).expect("roots")
+        ),
+    ]
+}
+
+/// 처리기는 `sessions::register`가 공유 상태와 함께 건다.
 pub fn register(_r: &mut Registry) {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // 잡는 결함: 사용자가 둔 쓰기 허용 폴더를 우리 `-c`가 덮어 지우거나, 프로필 아래 값까지 합쳐 넓게 연다.
+    #[test]
+    fn writable_roots_merge_only_default_section() {
+        let toml = "model = \"x\"\n[sandbox_workspace_write]\nwritable_roots = [\n  \"/a\",\n  '/b'\n]\n[profiles.p.sandbox_workspace_write]\nwritable_roots = [\"/p\"]\n";
+        let roots = parse_writable_roots(toml);
+        assert_eq!(roots, ["/a", "/b"]);
+        assert_eq!(
+            writable_roots_args(Path::new("/r"), &roots),
+            [
+                "-c",
+                r#"sandbox_workspace_write.writable_roots=["/a","/b","/r"]"#
+            ]
+        );
+        assert_eq!(
+            parse_writable_roots("sandbox_workspace_write.writable_roots = [\"/d\"]\n"),
+            ["/d"]
+        );
+    }
+}

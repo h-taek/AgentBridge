@@ -97,6 +97,7 @@ fn stop(path: &Path, complete: bool) -> TurnSignal {
         event: "Stop".into(),
         transcript_path: Some(path.to_path_buf()),
         complete,
+        start_generation: None,
     }
 }
 
@@ -368,7 +369,8 @@ fn retry_after_torn_append_keeps_turn_and_cursor() {
 }
 
 // 잡는 결함(검토 2-2 둘째): agy 앞 턴의 종료 신호로 예약된 다시 읽기가, 다음 턴이 시작된 뒤 그 턴의 입력과 일부 답을 만나
-// 앞 신호의 '완료'로 다음 턴까지 닫는다.
+// 앞 신호의 '완료'로 다음 턴까지 닫는다. 그리고(배치 2 재검토) 앞 턴의 종료 신호가 다음 턴 시작보다 늦게 처리되면 받은
+// 순간의 세대로 판정해 다음 턴을 닫는다.
 #[tokio::test(flavor = "multi_thread")]
 async fn agy_old_stop_does_not_close_next_turn() {
     let r = rig().await;
@@ -394,6 +396,15 @@ async fn agy_old_stop_does_not_close_next_turn() {
         &(step(2, "USER_INPUT", "USER_EXPLICIT", "q2")
             + &step(3, "PLANNER_RESPONSE", "MODEL", "부분")),
     );
+    // 앞 턴의 종료 신호가 다음 턴 시작보다 늦게 처리됐다(훅 처리가 받은 순간의 세대 0을 싣는다).
+    let late = TurnSignal {
+        start_generation: Some(0),
+        ..stop(&r.transcript, true)
+    };
+    r.rec
+        .turn_ended(r.core.clone(), t.clone(), late)
+        .await
+        .unwrap();
     tokio::time::sleep(Duration::from_millis(350)).await;
     assert_eq!(ids(&turns), ["agy:s1#0"], "다음 턴을 앞 신호로 닫았다");
     // 그 턴 자신의 종료 신호가 오면 닫는다.

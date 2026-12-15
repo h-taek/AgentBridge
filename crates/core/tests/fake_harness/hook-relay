@@ -1,0 +1,32 @@
+#!/usr/bin/perl
+# 시험용 훅 중계: `hook --agent <a> --event <e>`를 받아 stdin을 core 소켓의 `hook.event`로 보낸다(실행 파일의 hook 하위
+# 명령과 같은 요청). 소켓은 AGENTBRIDGE_WS_DIR(<루트>/workspaces/<id>)의 루트 아래 core.sock이다.
+use strict;
+use warnings;
+use IO::Socket::UNIX;
+use JSON::PP;
+use File::Basename qw(dirname);
+
+my ($agent, $event);
+for (my $i = 0; $i < @ARGV; $i++) {
+  $agent = $ARGV[$i + 1] if $ARGV[$i] eq '--agent';
+  $event = $ARGV[$i + 1] if $ARGV[$i] eq '--event';
+}
+my $stdin = do { local $/; <STDIN> } // '';
+my $ws = $ENV{AGENTBRIDGE_WS_DIR} or exit 0;
+my $sock = IO::Socket::UNIX->new(Peer => dirname(dirname($ws)) . '/core.sock') or exit 0;
+my $json = JSON::PP->new->canonical;
+my %env;
+$env{CODEX_THREAD_ID} = $ENV{CODEX_THREAD_ID} if $ENV{CODEX_THREAD_ID};
+$env{ANTIGRAVITY_CONVERSATION_ID} = $ENV{ANTIGRAVITY_CONVERSATION_ID} if $ENV{ANTIGRAVITY_CONVERSATION_ID};
+print $sock $json->encode({ jsonrpc => '2.0', id => 1, method => 'hello', params => {
+  client => 'hook', version => 'fake', protocol => 1,
+  session => { workspaceDir => $ws, sessionId => ($ENV{AGENTBRIDGE_WS_SESSION} // '') } } }), "\n";
+print $sock $json->encode({ jsonrpc => '2.0', id => 2, method => 'hook.event', params => {
+  agent => $agent, event => $event, stdin => $stdin, env => \%env } }), "\n";
+while (my $line = <$sock>) {
+  my $m = eval { $json->decode($line) } or next;
+  next unless defined $m->{id} && $m->{id} == 2;
+  print $json->encode($m->{result} // {});
+  last;
+}

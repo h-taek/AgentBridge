@@ -1,0 +1,13 @@
+#!/bin/sh
+# 가짜 codex: 새 스레드 id를 만들거나 `resume <id>`를 이어 한 턴.
+. "$(dirname "$0")/common.sh"
+tid="$(arg_after resume "$@" || printf 'fake-codex-%s' "$$")"
+dir="${CODEX_HOME:-$HOME/.codex}/sessions/2026/12/16"
+mkdir -p "$dir"
+t="$dir/rollout-2026-12-16T00-00-00-$tid.jsonl"
+hook codex UserPromptSubmit "{\"session_id\":\"$tid\",\"prompt\":\"hi\"}"
+printf '%s\n' "{\"type\":\"response_item\",\"timestamp\":\"2026-12-16T00:00:00.000Z\",\"payload\":{\"type\":\"message\",\"role\":\"user\",\"content\":[{\"type\":\"input_text\",\"text\":\"hi\"}]}}" >> "$t"
+printf '%s\n' "{\"type\":\"response_item\",\"timestamp\":\"2026-12-16T00:00:01.000Z\",\"payload\":{\"type\":\"message\",\"role\":\"assistant\",\"content\":[{\"type\":\"output_text\",\"text\":\"hello\"}]}}" >> "$t"
+printf '%s\n' "{\"type\":\"event_msg\",\"timestamp\":\"2026-12-16T00:00:02.000Z\",\"payload\":{\"type\":\"task_complete\"}}" >> "$t"
+hook codex Stop "{\"session_id\":\"$tid\",\"transcript_path\":\"$t\"}"
+stay

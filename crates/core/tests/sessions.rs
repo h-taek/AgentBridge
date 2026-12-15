@@ -1,0 +1,574 @@
+//! 세션 수명·실행 인자·훅 처리·프롬프트·복구(spec/03 7.1·7.2·7.4·10.3·2.3절).
+
+mod common;
+mod fake_harness;
+
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use agentbridge_core::contracts::{NewSession, TurnEvents, TurnSignal, TurnTarget};
+use agentbridge_core::registry::BoxFuture;
+use agentbridge_core::types::SessionKind;
+use agentbridge_core::{Core, CoreError};
+use fake_harness::{Rig, RigOptions, after, run_script, until};
+use serde_json::{Value, json};
+
+fn lines(p: &std::path::Path) -> usize {
+    std::fs::read_to_string(p).map_or(0, |t| t.lines().count())
+}
+
+// 잡는 결함: 하니스별 새 세션·이어 열기 인자가 spec/03 7.2절 표와 어긋난다(이어 열기에 첫 프롬프트·이름을 다시 넣거나,
+// 기록이 있는데 새 세션으로 띄움). 그리고 가짜 하니스가 부른 훅으로 codex·agy 세션 id가 확정되지 않거나, 종료 훅 뒤 턴이
+// 기록되지 않는다(실행 계획 → 훅 → 턴 기록 배선).
+#[tokio::test(flavor = "multi_thread")]
+async fn new_and_resumed_args_follow_harness_table() {
+    let rig = Rig::start().await;
+    let (mut a, ws) = rig.host(true).await;
+    let ws_dir = rig.core.paths().workspace_dir(&ws);
+    let proj = rig.workspace_json(&ws)["workspacePath"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let root = rig.core.paths().root().to_string_lossy().into_owned();
+    let extra = json!({ "title": "이름", "prompt": "첫 말", "model": "m1", "effort": "high" });
+    let turns = rig.core.paths().turns_jsonl(&ws);
+
+    for (i, harness) in ["claude", "codex", "agy"].into_iter().enumerate() {
+        let (sid, _) = rig.create(&mut a, harness, extra.clone()).await;
+        let plan = rig.pty.last_plan();
+        let sdir = rig.core.paths().session_dir(&ws, &sid);
+        let s = |x: &str| x.to_owned();
+        assert_eq!(plan.env["AGENTBRIDGE_WS_SESSION"], sid);
+        assert_eq!(plan.env["AGENTBRIDGE_WS_DIR"], ws_dir.to_string_lossy());
+        assert!(plan.env.contains_key("AGENTBRIDGE_CLI"));
+        assert_eq!((plan.cols, plan.rows), (100, 30));
+        let args = plan.args.clone();
+        match harness {
+            "claude" => {
+                let file = sdir.join("agentbridge-instructions.md");
+                assert_eq!(
+                    args,
+                    [
+                        s("--session-id"),
+                        sid.clone(),
+                        s("--add-dir"),
+                        ws_dir.to_string_lossy().into_owned(),
+                        s("--append-system-prompt-file"),
+                        file.to_string_lossy().into_owned(),
+                        s("--model"),
+                        s("m1"),
+                        s("--effort"),
+                        s("high"),
+                        s("--name"),
+                        s("이름"),
+                        s("--"),
+                        s("첫 말"),
+                    ]
+                );
+                assert!(
+                    std::fs::read_to_string(file)
+                        .unwrap()
+                        .contains("# AgentBridge")
+                );
+                assert_eq!(
+                    rig.session_json(&ws, &sid)["modelSessionId"],
+                    sid,
+                    "claude는 미리 발급한 id"
+                );
+            }
+            "codex" => {
+                assert_eq!(
+                    args[0..2],
+                    [
+                        s("-c"),
+                        format!("sandbox_workspace_write.writable_roots=[\"{root}\"]")
+                    ]
+                );
+                assert_eq!(args[2], "-c");
+                assert!(args[3].starts_with("developer_instructions=\"# AgentBridge"));
+                assert_eq!(
+                    args[4..],
+                    [
+                        s("-c"),
+                        s("model=\"m1\""),
+                        s("-c"),
+                        s("model_reasoning_effort=\"high\""),
+                        s("첫 말")
+                    ]
+                );
+                assert_eq!(
+                    rig.session_json(&ws, &sid)["pendingHarnessTitle"],
+                    "이름",
+                    "codex 이름은 세션이 생긴 뒤 넣는다"
+                );
+            }
+            _ => {
+                let agy_dir = sdir.join("agy");
+                assert_eq!(
+                    args,
+                    [
+                        s("--add-dir"),
+                        proj.clone(),
+                        s("--add-dir"),
+                        agy_dir.to_string_lossy().into_owned(),
+                        s("--model"),
+                        s("m1-high"),
+                        s("--dangerously-skip-permissions"),
+                        s("-i"),
+                        s("첫 말"),
+                    ]
+                );
+                assert!(agy_dir.join("GEMINI.md").is_file());
+                assert!(plan.env.contains_key("ANTIGRAVITY_SERVER_CSRF_TOKEN"));
+            }
+        }
+
+        // 가짜 하니스가 한 턴(시작 훅 → transcript → 종료 훅)을 한다.
+        run_script(&plan, &rig.home.path().join(format!("{harness}.args"))).await;
+        until("턴 기록", || lines(&turns) == i + 1).await;
+        let msid = rig.session_json(&ws, &sid)["modelSessionId"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        match harness {
+            "codex" => assert!(msid.starts_with("fake-codex-"), "codex id 확정: {msid}"),
+            "agy" => assert!(msid.starts_with("fake-agy-"), "agy id 확정: {msid}"),
+            _ => assert_eq!(msid, sid),
+        }
+
+        // 끝내고 이어 연다: 이어 열기 인자, 첫 프롬프트·이름 없음.
+        let r = a
+            .request("session.detach", json!({ "sessionId": sid }))
+            .await
+            .unwrap();
+        assert_eq!(r["ended"], true);
+        assert!(rig.session_json(&ws, &sid)["closedAt"].is_string());
+        let r = a
+            .request(
+                "session.open",
+                json!({ "sessionId": sid, "cols": 80, "rows": 24 }),
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            (r["running"].clone(), r["cols"].clone()),
+            (json!(true), json!(80))
+        );
+        assert!(rig.session_json(&ws, &sid)["closedAt"].is_null());
+        let args = rig.pty.last_plan().args;
+        assert!(
+            !args.iter().any(|x| x == "첫 말" || x == "--name"),
+            "{harness} 이어 열기에 첫 프롬프트·이름: {args:?}"
+        );
+        match harness {
+            "claude" => assert_eq!(after(&args, "--resume"), Some(sid.as_str())),
+            "codex" => assert_eq!(after(&args, "resume"), Some(msid.as_str())),
+            _ => assert_eq!(after(&args, "--conversation"), Some(msid.as_str())),
+        }
+        a.request("session.detach", json!({ "sessionId": sid }))
+            .await
+            .unwrap();
+    }
+}
+
+// 잡는 결함: 사용자 실행 인자가 우리 인자 뒤에 붙거나 금지 인자가 빠지지 않거나 뺀 것을 알리지 않는다. agy를 첫 프롬프트와
+// 함께 띄울 때 `--remote-control`을 기동 인자에 남기거나 첫 턴 시작 뒤 넣지 않는다.
+#[tokio::test(flavor = "multi_thread")]
+async fn user_launch_args_prefix_drop_and_late_remote_control() {
+    let rig = Rig::start_with(RigOptions {
+        settings: Some(json!({
+            "launchArgs.claude": ["--verbose", "--model", "x"],
+            "launchArgs.agy": ["--remote-control"],
+        })),
+        ..Default::default()
+    })
+    .await;
+    let (mut a, ws) = rig.host(true).await;
+    rig.create(&mut a, "claude", json!({})).await;
+    let args = rig.pty.last_plan().args;
+    assert_eq!(args[0], "--verbose");
+    assert!(!args.iter().any(|x| x == "x"), "금지 인자 값: {args:?}");
+    let n = a
+        .next_event_named("notice", Duration::from_secs(2))
+        .await
+        .unwrap();
+    assert_eq!(n["params"]["kind"], "launch-args-dropped");
+
+    let (sid, _) = rig.create(&mut a, "agy", json!({ "prompt": "go" })).await;
+    let args = rig.pty.last_plan().args;
+    assert!(!args.iter().any(|x| x == "--remote-control"), "{args:?}");
+    let h = rig.pty.last();
+    rig.hook(
+        &ws,
+        &sid,
+        "agy",
+        "PreInvocation",
+        json!({ "conversationId": "g1" }),
+    )
+    .await;
+    until("첫 턴 뒤 /remote-control", || {
+        let w: Vec<Vec<u8>> = h
+            .writes
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|(_, b)| b.clone())
+            .collect();
+        w == [b"/remote-control".to_vec(), b"\r".to_vec()]
+    })
+    .await;
+}
+
+// 잡는 결함: 서브 세션이 메인 지시문을 받거나 부모·이름 없이 등록된다. 셸 세션이 하니스 어댑터를 거치거나 하니스 이름으로
+// 저장된다(model은 null이어야 한다).
+#[tokio::test(flavor = "multi_thread")]
+async fn sub_and_shell_sessions() {
+    let rig = Rig::start().await;
+    let (mut a, ws) = rig.host(true).await;
+    let (parent, _) = rig.create(&mut a, "claude", json!({})).await;
+    let proj = std::path::PathBuf::from(rig.workspace_json(&ws)["workspacePath"].as_str().unwrap());
+    let c = rig
+        .core
+        .session_lifecycle()
+        .create(
+            rig.core.clone(),
+            NewSession {
+                workspace_id: ws.clone(),
+                kind: SessionKind::Cli,
+                harness: Some(agentbridge_core::harness::Harness::Claude),
+                model: Some("opus".into()),
+                effort: None,
+                title: Some("일꾼".into()),
+                prompt: Some("일".into()),
+                shell: None,
+                cwd: proj.clone(),
+                isolated: false,
+                parent_session_id: Some(parent.clone()),
+                agent_name: Some("bridge".into()),
+                size: None,
+                open_tab_hosts: vec![],
+            },
+        )
+        .await
+        .unwrap();
+    let file = rig.core.paths().claude_instructions_md(&ws, &c.session_id);
+    let text = std::fs::read_to_string(file).unwrap();
+    assert!(text.contains("This session is a subagent"), "서브 지시문");
+    let m = rig.session_json(&ws, &c.session_id);
+    assert_eq!(
+        (
+            m["parentSessionId"].clone(),
+            m["agentName"].clone(),
+            m["subModel"].clone()
+        ),
+        (json!(parent), json!("bridge"), json!("opus"))
+    );
+    assert_eq!(
+        (rig.pty.last_plan().cols, rig.pty.last_plan().rows),
+        (100, 30),
+        "부른 세션의 크기"
+    );
+
+    let r = a
+        .request("session.create", json!({ "workspacePath": rig.proj_str(), "kind": "shell", "shell": "/bin/sh", "cols": 80, "rows": 24 }))
+        .await
+        .unwrap();
+    let plan = rig.pty.last_plan();
+    assert_eq!(
+        (
+            plan.program.to_string_lossy().into_owned(),
+            plan.args.len(),
+            plan.kind
+        ),
+        ("/bin/sh".into(), 0, SessionKind::Shell)
+    );
+    assert!(!plan.env.contains_key("AGENTBRIDGE_WS_SESSION"));
+    let m = rig.session_json(&ws, r["sessionId"].as_str().unwrap());
+    assert_eq!(
+        (m["model"].clone(), m["kind"].clone(), m["shell"].clone()),
+        (Value::Null, json!("shell"), json!("/bin/sh"))
+    );
+}
+
+/// 종료 신호의 세대를 적고, 문이 닫혀 있으면 `turn_ended`를 열릴 때까지 붙잡는 턴 기록.
+#[derive(Default)]
+struct GateTurns {
+    gens: Mutex<Vec<Option<u64>>>,
+    hold: Mutex<Option<Arc<tokio::sync::Notify>>>,
+}
+
+impl TurnEvents for GateTurns {
+    fn turn_started(&self, _c: Core, _t: TurnTarget) -> BoxFuture<'static, Result<(), CoreError>> {
+        Box::pin(async { Ok(()) })
+    }
+    fn turn_ended(
+        &self,
+        _c: Core,
+        _t: TurnTarget,
+        s: TurnSignal,
+    ) -> BoxFuture<'static, Result<(), CoreError>> {
+        self.gens.lock().unwrap().push(s.start_generation);
+        let hold = self.hold.lock().unwrap().clone();
+        Box::pin(async move {
+            if let Some(n) = hold {
+                n.notified().await;
+            }
+            match s.transcript_path {
+                None => Err(CoreError::invalid("Stop 신호에 transcript 경로가 없다")),
+                Some(_) => Ok(()),
+            }
+        })
+    }
+    fn session_ended(&self, _c: Core, _t: TurnTarget) -> BoxFuture<'static, Result<(), CoreError>> {
+        Box::pin(async { Ok(()) })
+    }
+}
+
+// 잡는 결함: transcript 경로 없는 종료 신호를 조용히 버려 훅 상태·`hook-error.json`에 사유가 남지 않는다. 종료 신호에 받은
+// 순간의 턴 세대를 싣지 않아 늦게 처리된 앞 턴 신호가 다음 턴을 닫는다. 훅 처리가 세션 줄을 잡아 같은 세션의 `detach`가
+// 턴 기록이 끝날 때까지 막힌다.
+#[tokio::test(flavor = "multi_thread")]
+async fn hook_errors_generations_and_detach_not_blocked() {
+    let turns = Arc::new(GateTurns::default());
+    let t2 = turns.clone();
+    let rig = Rig::start_with(RigOptions {
+        configure: Box::new(move |r| r.provide_turn_events(t2)),
+        ..Default::default()
+    })
+    .await;
+    let (mut a, ws) = rig.host(true).await;
+    let (sid, _) = rig.create(&mut a, "agy", json!({})).await;
+
+    let start = json!({ "conversationId": "g1" });
+    let stop = json!({ "conversationId": "g1", "transcriptPath": "/t.jsonl", "fullyIdle": true });
+    rig.hook(&ws, &sid, "agy", "PreInvocation", start.clone())
+        .await;
+    rig.hook(&ws, &sid, "agy", "Stop", stop.clone()).await;
+    rig.hook(&ws, &sid, "agy", "PreInvocation", start.clone())
+        .await;
+    let out = rig
+        .hook(
+            &ws,
+            &sid,
+            "agy",
+            "Stop",
+            json!({ "conversationId": "g1", "fullyIdle": true }),
+        )
+        .await;
+    assert_eq!(out, json!({ "decision": "stop" }));
+    assert_eq!(*turns.gens.lock().unwrap(), [Some(1), Some(2)]);
+    assert_eq!(rig.session_json(&ws, &sid)["modelSessionId"], "g1");
+    let err: Value = serde_json::from_slice(
+        &std::fs::read(rig.core.paths().hook_error_json(&ws, &sid)).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(
+        (err["agent"].clone(), err["event"].clone()),
+        (json!("agy"), json!("Stop"))
+    );
+    assert!(err["message"].as_str().unwrap().contains("transcript"));
+    let st = a.request("install.status", json!({})).await.unwrap();
+    assert!(
+        st["issues"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|i| i["harness"] == "agy" && i["kind"] == "runtime"),
+        "훅 상태: {st}"
+    );
+
+    // 턴 기록이 붙잡힌 동안 같은 세션의 detach.
+    let gate = Arc::new(tokio::sync::Notify::new());
+    *turns.hold.lock().unwrap() = Some(gate.clone());
+    let core_sock = rig.sock();
+    let ws_dir = rig.core.paths().workspace_dir(&ws);
+    let sid2 = sid.clone();
+    let pending = tokio::spawn(async move {
+        let mut c = common::Client::connect(&core_sock).await;
+        c.hello_hook(&ws_dir, &sid2).await.unwrap();
+        c.request(
+            "hook.event",
+            json!({ "agent": "agy", "event": "Stop", "stdin": stop.to_string(), "env": {} }),
+        )
+        .await
+    });
+    until("훅이 턴 기록에 들어감", || {
+        turns.gens.lock().unwrap().len() == 3
+    })
+    .await;
+    let r = tokio::time::timeout(
+        Duration::from_secs(5),
+        a.request("session.detach", json!({ "sessionId": sid })),
+    )
+    .await
+    .expect("훅 처리 중 detach가 막혔다")
+    .unwrap();
+    assert_eq!(r["ended"], true);
+    gate.notify_waiters();
+    pending.await.unwrap().unwrap();
+}
+
+// 잡는 결함: 띄우기에 실패한 새 세션의 기록이 남아 목록에 유령 세션이 생긴다. 반대로 이어 열기에 실패하면 기존 세션 기록이
+// 지워진다.
+#[tokio::test(flavor = "multi_thread")]
+async fn spawn_failure_rolls_back_create_but_keeps_open() {
+    let rig = Rig::start().await;
+    let (mut a, ws) = rig.host(true).await;
+    let (sid, _) = rig.create(&mut a, "codex", json!({})).await;
+    a.request("session.detach", json!({ "sessionId": sid }))
+        .await
+        .unwrap();
+    rig.pty.fail(true);
+    let e = a
+        .request("session.create", json!({ "workspacePath": rig.proj_str(), "kind": "cli", "harness": "claude", "cols": 80, "rows": 24 }))
+        .await
+        .unwrap_err();
+    assert_eq!(common::kind(&e), "failed");
+    assert_eq!(
+        rig.workspace_json(&ws)["sessions"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1,
+        "만든 기록을 되돌린다"
+    );
+    let e = a
+        .request(
+            "session.open",
+            json!({ "sessionId": sid, "cols": 80, "rows": 24 }),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(common::kind(&e), "failed");
+    assert!(
+        rig.session_json(&ws, &sid)["closedAt"].is_string(),
+        "이어 열기 실패는 기록을 그대로 둔다"
+    );
+}
+
+// 잡는 결함: 프롬프트 둘이 겹치면 붙여넣기가 섞이거나 순서가 바뀌거나, `\r`을 붙여넣기 직후 보내 agy가 입력을 버리거나, 앞
+// 프롬프트와 간격 없이 이어 보낸다(spec/03 7.3절 300ms·400ms).
+#[tokio::test(flavor = "multi_thread")]
+async fn overlapping_prompts_keep_order_and_spacing() {
+    let rig = Rig::start().await;
+    let (mut a, _ws) = rig.host(true).await;
+    let (sid, _) = rig.create(&mut a, "claude", json!({})).await;
+    let h = rig.pty.last();
+    let req = |id: u64, text: &str| {
+        let mut l = serde_json::to_vec(&json!({ "jsonrpc": "2.0", "id": id, "method": "session.sendPrompt", "params": { "sessionId": sid, "text": text } })).unwrap();
+        l.push(b'\n');
+        l
+    };
+    let mut both = req(100, "하나");
+    both.extend(req(101, "둘"));
+    a.send_raw(&both).await.unwrap();
+    a.wait_reply(100).await.unwrap();
+    a.wait_reply(101).await.unwrap();
+    let w = h.writes.lock().unwrap().clone();
+    let bytes: Vec<Vec<u8>> = w.iter().map(|(_, b)| b.clone()).collect();
+    assert_eq!(
+        bytes,
+        [
+            "\x1b[200~하나\x1b[201~".as_bytes().to_vec(),
+            b"\r".to_vec(),
+            "\x1b[200~둘\x1b[201~".as_bytes().to_vec(),
+            b"\r".to_vec(),
+        ]
+    );
+    assert!(
+        w[1].0 - w[0].0 >= Duration::from_millis(300),
+        "붙여넣기 뒤 300ms"
+    );
+    assert!(
+        w[2].0 - w[1].0 >= Duration::from_millis(400),
+        "앞 프롬프트와 400ms"
+    );
+}
+
+// 잡는 결함: core가 죽었다 다시 뜰 때 `closedAt`이 빈 세션이 '도는 중'으로 남거나, 그 세션의 완료된 턴을 따라잡지 않는다.
+// 복구를 소켓을 연 뒤에 해 첫 요청이 복구 전 상태를 본다.
+#[tokio::test(flavor = "multi_thread")]
+async fn restart_fills_closed_at_and_catches_up() {
+    let rig = Rig::start().await;
+    let (mut a, ws) = rig.host(true).await;
+    let (sid, _) = rig.create(&mut a, "claude", json!({})).await;
+    let Rig { home, core, .. } = rig;
+    drop(a);
+    core.shutdown(agentbridge_core::protocol::CloseReason::Idle)
+        .await;
+    // 죽은 core가 남긴 모양: closedAt 없음, 완료된 턴이 transcript에 있고 종료 신호가 그것을 가리킨다.
+    let paths = core.paths().clone();
+    let wj = paths.workspace_json(&ws);
+    let mut doc: Value = serde_json::from_slice(&std::fs::read(&wj).unwrap()).unwrap();
+    doc["sessions"][0]["closedAt"] = Value::Null;
+    std::fs::write(&wj, serde_json::to_vec_pretty(&doc).unwrap()).unwrap();
+    let t = home.path().join("t.jsonl");
+    std::fs::write(
+        &t,
+        json!({"type":"user","promptSource":"typed","uuid":"u1","timestamp":"2026-12-16T00:00:00.000Z","message":{"role":"user","content":"q"}}).to_string()
+            + "\n"
+            + &json!({"type":"assistant","timestamp":"2026-12-16T00:00:01.000Z","message":{"role":"assistant","stop_reason":"end_turn","content":[{"type":"text","text":"a"}]}}).to_string()
+            + "\n",
+    )
+    .unwrap();
+    std::fs::write(
+        paths.turn_signal_json(&ws, &sid),
+        json!({"agent":"claude","event":"Stop","sessionId":sid,"transcriptPath":t,"complete":true,"at":1}).to_string(),
+    )
+    .unwrap();
+    drop(core);
+
+    let rig = Rig::start_in(home, RigOptions::default()).await;
+    assert!(
+        rig.session_json(&ws, &sid)["closedAt"].is_string(),
+        "소켓을 열기 전에 closedAt을 채운다"
+    );
+    let turns = rig.core.paths().turns_jsonl(&ws);
+    until("완료 턴 따라잡기", || lines(&turns) == 1).await;
+}
+
+// 잡는 결함: 하니스 세션 id가 아직 없을 때 바꾼 이름을 버리거나, id가 생긴 뒤 하니스에 넣지 않거나, 넣은 뒤에도 '넣지 않은
+// 이름'이 남아 다음 턴 기록 때 하니스 이름 읽기를 막는다(spec/02 2.5절).
+#[tokio::test(flavor = "multi_thread")]
+async fn rename_waits_for_harness_session_then_puts_name() {
+    let rig = Rig::start().await;
+    let (mut a, ws) = rig.host(true).await;
+    let (sid, _) = rig.create(&mut a, "agy", json!({})).await;
+    a.request(
+        "session.rename",
+        json!({ "sessionId": sid, "title": "새 \"이름\"" }),
+    )
+    .await
+    .unwrap();
+    let m = rig.session_json(&ws, &sid);
+    assert_eq!(
+        (m["title"].clone(), m["pendingHarnessTitle"].clone()),
+        (json!("새 \"이름\""), json!("새 \"이름\""))
+    );
+    a.request("session.detach", json!({ "sessionId": sid }))
+        .await
+        .unwrap();
+    // 꺼진 세션에 하니스 세션 id가 생긴다(늦게 온 훅) → annotations 파일에 넣는다.
+    rig.hook(
+        &ws,
+        &sid,
+        "agy",
+        "PreInvocation",
+        json!({ "conversationId": "g9" }),
+    )
+    .await;
+    let file = rig
+        .home
+        .path()
+        .join(".gemini/antigravity-cli/annotations/g9.pbtxt");
+    until("하니스에 이름", || {
+        std::fs::read_to_string(&file).is_ok_and(|t| t == "title:\"새 \\\"이름\\\"\"")
+    })
+    .await;
+    until("넣은 뒤 보관 이름을 지운다", || {
+        rig.session_json(&ws, &sid)
+            .get("pendingHarnessTitle")
+            .is_none()
+    })
+    .await;
+}
