@@ -106,7 +106,6 @@ pub fn register_all(r: &mut Registry) {
     protocol::register(r);
     single_instance::register(r);
     log::register(r);
-    cli_dispatch::register(r);
     // 저장소와 신원
     workspace_id::register(r);
     workspace_store::register(r);

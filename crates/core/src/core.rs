@@ -25,8 +25,9 @@ use crate::protocol::{
 };
 use crate::queues::Queues;
 use crate::registry::{
-    BoxFuture, CliEntry, HostFn, HostWorkspacesFn, NoticeActionFn, Registry, RequestEntry,
-    ServiceSlots, ShutdownFn, StartupFn, WorkspaceFn, WorkspaceRegistered, WorkspaceRegisteredFn,
+    BoxFuture, CliEntry, HostFn, HostOverflowFn, HostWorkspacesFn, NoticeActionFn, Registry,
+    RequestEntry, ServiceSlots, ShutdownFn, StartupFn, WorkspaceFn, WorkspaceRegistered,
+    WorkspaceRegisteredFn,
 };
 use crate::server::conn::ConnShared;
 use crate::settings;
@@ -173,6 +174,7 @@ impl Life {
             return Err(readonly_error(r));
         }
         self.spawn_reservations += 1;
+        self.ops += 1; // 예약이 함께 쥐는 수락 작업
         Ok(())
     }
 
@@ -236,28 +238,31 @@ impl Drop for OpGuard {
 }
 
 /// 세션 기동 예약. 기동에 성공하면 `commit`으로 도는 세션으로 바꾸고, 실패하면 떨어뜨린다.
+///
+/// 예약은 수락된 작업(`OpGuard`) 하나를 함께 쥔다. 그래서 요청 밖(백그라운드)에서 기동해도 core는 내려갈 때 이 예약이
+/// `commit`되거나 떨어질 때까지(최대 10초) 기다린다.
 pub struct SpawnReservation {
-    core: WeakCore,
+    core: Option<WeakCore>,
+    _op: OpGuard,
 }
 
 impl SpawnReservation {
     /// 예약을 같은 수명 잠금 안에서 도는 세션 하나로 바꾼다. 돌려받은 `RunningGuard`는 세션이 끝날 때 떨어뜨린다.
-    /// 그 사이 `core.replace`가 세는 수(도는 세션 + 예약)는 변하지 않는다.
-    pub fn commit(self) -> RunningGuard {
-        let core = self.core.clone();
+    /// 그 사이 `core.replace`가 세는 수(도는 세션 + 예약)는 변하지 않는다. 함께 쥔 수락 작업은 여기서 놓는다.
+    pub fn commit(mut self) -> RunningGuard {
+        let core = self.core.take().expect("예약은 한 번만 바꾼다");
         if let Some(c) = core.upgrade() {
             let mut life = c.0.life.lock().expect("life");
             life.spawn_reservations -= 1;
             life.running_sessions += 1;
         }
-        std::mem::forget(self);
         RunningGuard { core }
     }
 }
 
 impl Drop for SpawnReservation {
     fn drop(&mut self) {
-        if let Some(core) = self.core.upgrade() {
+        if let Some(core) = self.core.take().and_then(|w| w.upgrade()) {
             core.0.life.lock().expect("life").spawn_reservations -= 1;
         }
     }
@@ -416,7 +421,8 @@ pub(crate) struct Handlers {
     pub workspace_registered: Vec<WorkspaceRegisteredFn>,
     pub host_workspaces: Vec<HostWorkspacesFn>,
     pub host_detached: Vec<HostFn>,
-    pub host_overflow: Vec<HostFn>,
+    pub host_overflow: Option<HostOverflowFn>,
+    pub cli_max_words: usize,
     pub shutdown: Vec<ShutdownFn>,
     pub startup: Vec<StartupFn>,
     pub sessions_changed: Vec<WorkspaceFn>,
@@ -473,6 +479,7 @@ impl Core {
         let Registry {
             requests,
             cli,
+            cli_max_words,
             notice_actions,
             workspace_registered,
             host_workspaces,
@@ -495,6 +502,7 @@ impl Core {
             handlers: Handlers {
                 requests,
                 cli,
+                cli_max_words,
                 notice_actions,
                 workspace_registered,
                 host_workspaces,
@@ -635,7 +643,10 @@ impl Core {
     pub fn reserve_spawn(&self) -> Result<SpawnReservation, CoreError> {
         self.0.life.lock().expect("life").reserve_spawn()?;
         Ok(SpawnReservation {
-            core: self.downgrade(),
+            core: Some(self.downgrade()),
+            _op: OpGuard {
+                core: self.downgrade(),
+            },
         })
     }
 
@@ -677,19 +688,31 @@ impl Core {
 
     /// 연결이 끊긴 화면을 뺀다. 마지막 화면이었으면 내려가기 유예를 건다.
     /// 내려가는 중이면 끊김 처리를 띄우지 않는다(`on_shutdown`이 모두 정리한다).
+    /// 끊김 처리기마다 수락 작업(`OpGuard`)을 Running 확인과 같은 잠금 안에서 잡고, 처리기가 끝날 때까지 쥔다.
+    /// 그래서 내려가기는 끊김 처리가 끝난 뒤에 `on_shutdown`으로 간다. 처리기 호출은 잠금 밖이다.
     pub(crate) fn detach_host(&self, host_id: &HostId) {
+        let handlers = self.0.handlers.host_detached.clone();
         let (removed, generation) = {
             let mut life = self.0.life.lock().expect("life");
             let removed = life.detach_host(host_id) && life.phase == Phase::Running;
+            if removed {
+                life.ops += handlers.len() as u64;
+            }
             (removed, if removed { life.arm_idle() } else { None })
         };
         if !removed {
             return;
         }
-        for f in self.0.handlers.host_detached.clone() {
+        for f in handlers {
+            let guard = OpGuard {
+                core: self.downgrade(),
+            };
             let core = self.clone();
             let h = host_id.clone();
-            tokio::spawn(async move { f(core, h).await });
+            tokio::spawn(async move {
+                let _guard = guard;
+                f(core, h).await
+            });
         }
         if let Some(g) = generation {
             self.spawn_idle_timer(g);
@@ -817,24 +840,49 @@ impl Core {
         true
     }
 
-    /// 화면 하나의 `session.output`이 넘치기 시작했다(연결이 부른다). 넘침 처리기(`on_host_overflow`)를 띄운다.
-    /// 처리기가 없으면 곧바로 넘침을 푼다.
-    pub(crate) fn host_overflow_started(&self, host_id: &str) {
-        let handlers = self.0.handlers.host_overflow.clone();
-        if handlers.is_empty() {
-            self.host_resynced(host_id);
+    /// 연결 `conn_id`의 `session.output`이 넘치기 시작했다(세대 `epoch`, 연결이 부른다). 넘침 처리기 하나를 띄운다.
+    /// 화면 연결이 아니거나, 처리기가 없거나, 처리기가 실패(오류·패닉)하면 그 연결을 닫는다(화면은 다시 붙는다).
+    pub(crate) fn conn_overflow_started(&self, conn_id: u64, epoch: u64) {
+        let host = self
+            .0
+            .life
+            .lock()
+            .expect("life")
+            .hosts
+            .iter()
+            .find(|(_, e)| e.conn.id == conn_id)
+            .map(|(h, e)| (h.clone(), e.conn.clone()));
+        let handler = self.0.handlers.host_overflow.clone();
+        let (Some((host_id, conn)), Some(f)) = (host, handler) else {
+            if let Some(c) = self.0.conns.lock().expect("conns").map.get(&conn_id) {
+                c.kill();
+            }
             return;
-        }
-        for f in handlers {
-            let core = self.clone();
-            let h = host_id.to_owned();
-            tokio::spawn(async move { f(core, h).await });
-        }
+        };
+        let core = self.clone();
+        tokio::spawn(async move {
+            let c2 = core.clone();
+            let h = host_id.clone();
+            let r = tokio::spawn(async move { f(c2, h, epoch).await }).await;
+            let failed = match r {
+                Ok(Ok(())) => false,
+                Ok(Err(e)) => {
+                    tracing::error!(host_id, epoch, "넘침 처리 실패: {e}");
+                    true
+                }
+                Err(e) => {
+                    tracing::error!(host_id, epoch, "넘침 처리기가 멈췄다: {e}");
+                    true
+                }
+            };
+            if failed {
+                conn.kill();
+            }
+        });
     }
 
-    /// 넘침 처리기가 그 화면에 `session.resync`를 다 넣은 뒤 부른다. 그 줄들이 화면에 다 쓰이면 넘침이 풀리고
-    /// `session.output`을 다시 보낸다. 그 화면이 없거나 넘친 상태가 아니면 아무것도 하지 않는다.
-    pub fn host_resynced(&self, host_id: &str) {
+    /// 그 화면이 지금 넘친 세대. 넘치지 않았거나 화면이 없으면 `None`.
+    pub fn host_overflow_epoch(&self, host_id: &str) -> Option<u64> {
         let conn = self
             .0
             .life
@@ -843,9 +891,31 @@ impl Core {
             .hosts
             .get(host_id)
             .map(|e| e.conn.clone());
-        if let Some(c) = conn {
-            c.outbox.push_resync_mark();
+        conn.and_then(|c| c.outbox.overflow_epoch())
+    }
+
+    /// `session.open`(B3-2)이 스냅숏 답을 직접 넣는다. 답을 줄에 넣는 일과, 그 연결이 세대 `epoch`로 넘친 상태면
+    /// 출력을 다시 흐르게 하는 일을 같은 잠금 안에서 한다. 풀었으면 `Ok(true)`. 세대가 다르면(앞 넘침의 늦은 완료)
+    /// 답만 넣고 풀지 않는다. 처리기가 돌려주는 값은 쓰지 않는다(서버가 다시 답하지 않는다).
+    ///
+    /// 계약(B3-2): `epoch`는 스냅숏을 뜨기 전에 `host_overflow_epoch`로 읽는다. 스냅숏 `seq = N`을 뜨는 일부터 이
+    /// 호출까지를 그 세션의 출력 보내기(`emit_*`)와 같은 잠금으로 직렬화한다. 그러면 `seq <= N`은 스냅숏에 들고,
+    /// 이 호출 뒤에 보내는 `seq > N` 출력은 버려지지 않는다.
+    pub fn reply_snapshot_and_resume(
+        &self,
+        ctx: &crate::registry::Ctx,
+        epoch: u64,
+        result: serde_json::Value,
+    ) -> Result<bool, CoreError> {
+        let slot = ctx
+            .reply
+            .as_ref()
+            .ok_or_else(|| CoreError::invalid("답을 넣을 요청이 없다"))?;
+        if slot.sent.swap(true, std::sync::atomic::Ordering::SeqCst) {
+            return Err(CoreError::failed("이 요청에는 이미 답했다"));
         }
+        let line = crate::protocol::codec::encode_reply(&slot.id, Ok(result));
+        Ok(slot.conn.reply_and_resume(line, epoch))
     }
 
     fn encode(ev: &Event) -> Option<(Vec<u8>, bool)> {

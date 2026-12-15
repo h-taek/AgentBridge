@@ -9,7 +9,7 @@ pub(crate) mod conn;
 use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
 
 use serde_json::Value;
@@ -22,9 +22,12 @@ use crate::paths::Paths;
 use crate::protocol::codec::{LineSplitter, encode_reply, parse_request};
 use crate::protocol::methods;
 use crate::protocol::{
-    ClientKind, CloseReason, Empty, Event, HelloParams, HelloResult, Method, PROTOCOL, RpcError,
+    CliRunParams, ClientKind, CloseReason, Empty, Event, HelloParams, HelloResult, Method,
+    PROTOCOL, RpcError,
 };
-use crate::registry::{ConnInfo, Ctx, NoticeActionCtx, Registry, SessionIdentity};
+use crate::registry::{
+    ConnInfo, Ctx, NoticeActionCtx, Registry, ReplySlot, RequestFn, SessionIdentity,
+};
 use conn::ConnShared;
 
 const READ_CHUNK: usize = 64 * 1024;
@@ -213,32 +216,56 @@ impl Conn {
             self.reply(&id, r);
             return;
         }
-        let Some(entry) = self.core.0.handlers.requests.get(method.as_str()) else {
-            self.reply(&id, Err(RpcError::method_not_found(&method)));
-            return;
-        };
-        let f = entry.f.clone();
-        let session_key = match &entry.session_key {
-            None => None,
-            Some(k) => match k(&params) {
-                Some(s) => Some(s),
-                None => {
-                    let e = CoreError::invalid(format!("{method} 인자가 틀렸다"));
-                    self.reply(&id, Err(RpcError::from(&e)));
+        // 처리기·세션 줄·읽기 전용 판정. `cli.run`은 여기서 명령을 한 번 찾아 판정과 실행에 함께 쓴다.
+        let (f, session_key, mutating): (RequestFn, Option<String>, bool) =
+            if let (State::Cli(_), methods::CliRun::NAME) = (&self.state, method.as_str()) {
+                let argv = match serde_json::from_value::<CliRunParams>(params.clone()) {
+                    Ok(p) => p.argv,
+                    Err(e) => {
+                        let e = CoreError::invalid(format!("cli.run 인자가 틀렸다: {e}"));
+                        self.reply(&id, Err(RpcError::from(&e)));
+                        return;
+                    }
+                };
+                let found = crate::cli_dispatch::find(&self.core, &argv);
+                let mutating = found.as_ref().is_some_and(|m| m.mutating);
+                let found = Arc::new(std::sync::Mutex::new(Some(found)));
+                let f: RequestFn = Arc::new(move |ctx, _params| {
+                    let found = found.lock().expect("cli match").take().flatten();
+                    let argv = argv.clone();
+                    Box::pin(async move {
+                        let r = crate::cli_dispatch::run(ctx, argv, found).await?;
+                        serde_json::to_value(r).map_err(CoreError::from)
+                    })
+                });
+                (f, None, mutating)
+            } else {
+                let Some(entry) = self.core.0.handlers.requests.get(method.as_str()) else {
+                    self.reply(&id, Err(RpcError::method_not_found(&method)));
                     return;
-                }
-            },
-        };
-        let mutating = match (&self.state, method.as_str()) {
-            (State::Cli(_), _) => crate::cli_dispatch::is_mutating(&self.core, &params),
-            (_, "notice.action") => methods::notice_action_is_mutating(
-                params
-                    .get("actionId")
-                    .and_then(Value::as_str)
-                    .unwrap_or_default(),
-            ),
-            _ => entry.mutating,
-        };
+                };
+                let session_key = match &entry.session_key {
+                    None => None,
+                    Some(k) => match k(&params) {
+                        Some(s) => Some(s),
+                        None => {
+                            let e = CoreError::invalid(format!("{method} 인자가 틀렸다"));
+                            self.reply(&id, Err(RpcError::from(&e)));
+                            return;
+                        }
+                    },
+                };
+                let mutating = match method.as_str() {
+                    "notice.action" => methods::notice_action_is_mutating(
+                        params
+                            .get("actionId")
+                            .and_then(Value::as_str)
+                            .unwrap_or_default(),
+                    ),
+                    _ => entry.mutating,
+                };
+                (entry.f.clone(), session_key, mutating)
+            };
         // 수락: 진행 중 상한(모든 요청) → 수명(내려가는 중·읽기 전용).
         let Some(inflight) = self.shared.begin_request() else {
             let e = CoreError::busy("이 연결에 진행 중인 요청이 너무 많다");
@@ -257,25 +284,37 @@ impl Conn {
             },
         };
         let shared = self.shared.clone();
-        let ctx = Ctx::new(self.core.clone(), self.info());
+        let slot = Arc::new(ReplySlot {
+            id: id.clone(),
+            conn: shared.clone(),
+            sent: AtomicBool::new(false),
+        });
+        let ctx = Ctx::new(self.core.clone(), self.info(), Some(slot));
         let identity = match &self.state {
             State::Cli(s) | State::Hook(s) => Some(s.clone()),
             _ => None,
         };
         let run = async move {
-            let r = match check_session_exists(&ctx.core, identity).await {
-                Err(e) => Err(e),
-                // 처리기는 따로 띄워 기다린다. 패닉하면 그 요청에 `failed`로 답한다.
-                Ok(()) => match tokio::spawn(f(ctx.clone(), params)).await {
-                    Ok(r) => r,
-                    Err(e) => {
-                        tracing::error!(method, "처리기가 멈췄다: {e}");
-                        Err(CoreError::failed("처리기가 멈췄다"))
-                    }
-                },
+            // 세션 확인부터 처리기 생성·실행까지 한 작업으로 띄운다. 어디서 패닉해도 그 요청에 `failed`로 답한다.
+            let c2 = ctx.clone();
+            let work = tokio::spawn(async move {
+                check_session_exists(&c2.core, identity).await?;
+                f(c2, params).await
+            });
+            let r = match work.await {
+                Ok(r) => r,
+                Err(e) => {
+                    tracing::error!(method, "처리기가 멈췄다: {e}");
+                    Err(CoreError::failed("처리기가 멈췄다"))
+                }
             };
-            shared.reply(encode_reply(&id, r.map_err(|e| RpcError::from(&e))));
-            for after in ctx.take_after_reply() {
+            let ok = r.is_ok();
+            if !ctx.replied() {
+                shared.reply(encode_reply(&id, r.map_err(|e| RpcError::from(&e))));
+            } else if let Err(e) = r {
+                tracing::error!(method, "답을 넣은 뒤 처리기가 실패했다: {e}");
+            }
+            for after in ctx.finish_after_reply(ok) {
                 tokio::spawn(after);
             }
             drop(op);
@@ -335,14 +374,15 @@ impl Conn {
                     .with_running_sessions(running));
                 }
                 self.app = p.app;
-                let host_id = core.attach_host(p.app, self.shared.clone())?;
+                // 넘침 처리는 붙기 전에 건다(붙은 직후의 넘침도 처리기로 가게).
                 let weak = core.downgrade();
-                let h = host_id.clone();
-                self.shared.set_overflow_hook(Box::new(move || {
+                let cid = self.shared.id;
+                self.shared.set_overflow_hook(Box::new(move |epoch| {
                     if let Some(c) = weak.upgrade() {
-                        c.host_overflow_started(&h);
+                        c.conn_overflow_started(cid, epoch);
                     }
                 }));
+                let host_id = core.attach_host(p.app, self.shared.clone())?;
                 self.state = State::Host(host_id.clone());
                 Ok(serde_json::to_value(result(Some(host_id)))?)
             }

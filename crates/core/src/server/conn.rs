@@ -1,9 +1,10 @@
 //! 연결 하나의 보낼 줄과 생존 상태.
 //!
 //! - `session.output` 넘침 기준은 4MiB다(spec/03 7.3절). 답·이벤트·쓰는 중인 줄을 모두 세어 4MiB를 넘게 되면
-//!   쌓인 `session.output`을 버리고 넘침을 한 번 알린다. 4MiB를 넘는 출력 한 줄은 넘침으로 치지 않고 그 줄만 버린다.
-//! - 넘친 동안 오는 `session.output`은 버린다. 넘침은 화면에 `session.resync`를 다 쓴 뒤에만 풀린다:
-//!   `Core::host_resynced`가 줄 끝에 표지를 넣고, 쓰기 작업이 앞의 줄을 다 쓰고 그 표지를 꺼낼 때 푼다.
+//!   쌓인 `session.output`을 버리고 넘침을 시작한다. 4MiB를 넘는 출력 한 줄은 넘침으로 치지 않고 그 줄만 버린다.
+//! - 넘침마다 세대 번호(epoch)를 매긴다. 넘친 동안 오는 `session.output`은 버린다.
+//! - 넘침은 그 세대의 스냅숏 답이 줄에 들어가는 순간에만 풀린다(`push_reply_and_resume`, 같은 잠금 안). 세대가 다르면
+//!   (앞 넘침의 늦은 완료) 답만 넣고 풀지 않는다. `session.resync`가 쓰였다는 것만으로는 풀지 않는다.
 //! - 연결 전체 상한은 32MiB(16MiB 답 하나 + 여유)다. 답·제어 이벤트를 넣을 자리가 모자라면 먼저 쌓인 `session.output`을
 //!   버리고(넘침 시작) 다시 잰다. 그래도 모자라면 연결을 닫는다.
 //! - 연결마다 진행 중인 요청은 256개까지다(`InflightGuard`).
@@ -26,8 +27,8 @@ pub(crate) enum Push {
     Queued,
     /// `session.output`을 버렸다(넘친 상태이거나 한 줄이 4MiB를 넘는다).
     Dropped,
-    /// 이번에 넘침이 시작됐다. 넘침 처리를 한 번 띄운다. 답·제어 이벤트면 그 줄은 들어갔고, 출력이면 버렸다.
-    OverflowStarted,
+    /// 이번에 세대 `epoch`의 넘침이 시작됐다. 넘침 처리를 한 번 띄운다. 답·제어 이벤트면 그 줄은 들어갔고, 출력이면 버렸다.
+    OverflowStarted(u64),
     /// 담을 수 없어 연결을 닫아야 하거나 이미 닫혔다.
     Closed,
 }
@@ -36,8 +37,6 @@ enum Item {
     /// `session.output`(버릴 수 있다).
     Output(Vec<u8>),
     Control(Vec<u8>),
-    /// 여기까지 다 쓰면 넘침을 푼다.
-    ResyncMark,
 }
 
 #[derive(Default)]
@@ -46,7 +45,9 @@ struct State {
     events: VecDeque<Item>,
     queued: usize,
     writing: usize,
-    overflowed: bool,
+    /// 넘친 상태면 그 세대.
+    overflow: Option<u64>,
+    last_epoch: u64,
     /// 더 받지 않고 남은 줄만 보낸다.
     draining: bool,
 }
@@ -56,7 +57,7 @@ impl State {
         self.queued + self.writing
     }
 
-    /// 쌓인 출력을 버린다. 버린 것이 있고 이미 넘친 상태가 아니면 넘침을 시작하고 참.
+    /// 쌓인 출력을 버린다. 버린 것이 있으면 참.
     fn drop_outputs(&mut self) -> bool {
         let before = self.events.len();
         let mut freed = 0;
@@ -65,14 +66,20 @@ impl State {
                 freed += l.len();
                 false
             }
-            _ => true,
+            Item::Control(_) => true,
         });
         self.queued -= freed;
-        let started = self.events.len() != before && !self.overflowed;
-        if self.events.len() != before {
-            self.overflowed = true;
+        self.events.len() != before
+    }
+
+    /// 넘친 상태가 아니면 새 세대를 시작하고 그 번호.
+    fn start_overflow(&mut self) -> Option<u64> {
+        if self.overflow.is_some() {
+            return None;
         }
-        started
+        self.last_epoch += 1;
+        self.overflow = Some(self.last_epoch);
+        Some(self.last_epoch)
     }
 }
 
@@ -100,15 +107,16 @@ impl Outbox {
         }
     }
 
-    /// 답·제어 이벤트를 넣는다.
-    fn push_control(&self, line: Vec<u8>, reply: bool) -> Push {
-        let mut s = self.state.lock().expect("outbox");
+    /// 답·제어 이벤트를 잠금 안에서 넣는다.
+    fn push_control_locked(&self, s: &mut State, line: Vec<u8>, reply: bool) -> Push {
         if s.draining {
             return Push::Closed;
         }
-        let mut started = false;
+        let mut started = None;
         if s.total() + line.len() > self.conn_limit {
-            started = s.drop_outputs();
+            if s.drop_outputs() {
+                started = s.start_overflow();
+            }
             if s.total() + line.len() > self.conn_limit {
                 return Push::Closed;
             }
@@ -119,17 +127,40 @@ impl Outbox {
         } else {
             s.events.push_back(Item::Control(line));
         }
-        drop(s);
+        started.map_or(Push::Queued, Push::OverflowStarted)
+    }
+
+    fn push_control(&self, line: Vec<u8>, reply: bool) -> Push {
+        let p = {
+            let mut s = self.state.lock().expect("outbox");
+            self.push_control_locked(&mut s, line, reply)
+        };
         self.notify.notify_one();
-        if started {
-            Push::OverflowStarted
-        } else {
-            Push::Queued
-        }
+        p
     }
 
     pub(crate) fn push_reply(&self, line: Vec<u8>) -> Push {
         self.push_control(line, true)
+    }
+
+    /// 답을 넣고, 넘친 세대가 `epoch`이면 같은 잠금 안에서 넘침을 푼다. (넣은 결과, 풀었는가).
+    pub(crate) fn push_reply_and_resume(&self, line: Vec<u8>, epoch: u64) -> (Push, bool) {
+        let r = {
+            let mut s = self.state.lock().expect("outbox");
+            let p = self.push_control_locked(&mut s, line, true);
+            let resume = matches!(p, Push::Queued) && s.overflow == Some(epoch);
+            if resume {
+                s.overflow = None;
+            }
+            (p, resume)
+        };
+        self.notify.notify_one();
+        r
+    }
+
+    /// 지금 넘친 세대.
+    pub(crate) fn overflow_epoch(&self) -> Option<u64> {
+        self.state.lock().expect("outbox").overflow
     }
 
     pub(crate) fn push_event(&self, line: Vec<u8>, droppable: bool) -> Push {
@@ -140,13 +171,13 @@ impl Outbox {
         if s.draining {
             return Push::Closed;
         }
-        if s.overflowed || line.len() > self.output_limit {
+        if s.overflow.is_some() || line.len() > self.output_limit {
             return Push::Dropped;
         }
         if s.total() + line.len() > self.output_limit {
             s.drop_outputs();
-            s.overflowed = true;
-            return Push::OverflowStarted;
+            let e = s.start_overflow().expect("넘친 상태가 아니었다");
+            return Push::OverflowStarted(e);
         }
         s.queued += line.len();
         s.events.push_back(Item::Output(line));
@@ -155,50 +186,23 @@ impl Outbox {
         Push::Queued
     }
 
-    /// 넘침을 풀 표지를 줄 끝에 넣는다(`session.resync`를 넣은 뒤). 넘친 상태가 아니면 아무것도 하지 않는다.
-    pub(crate) fn push_resync_mark(&self) {
-        let mut s = self.state.lock().expect("outbox");
-        if !s.overflowed || s.draining {
-            return;
-        }
-        s.events.push_back(Item::ResyncMark);
-        drop(s);
-        self.notify.notify_one();
-    }
-
     /// 다음에 쓸 줄. 꺼낸 줄은 `done_writing` 전까지 상한에 든다. 다 보냈고 더 받지 않으면 `None`.
-    /// 표지를 꺼내면(앞의 줄을 모두 다 썼다) 넘침을 푼다.
     pub(crate) async fn next(&self) -> Option<Vec<u8>> {
         loop {
             {
                 let mut s = self.state.lock().expect("outbox");
-                loop {
-                    let line = match s.replies.pop_front() {
-                        Some(l) => Some(l),
-                        None => match s.events.pop_front() {
-                            Some(Item::Output(l) | Item::Control(l)) => Some(l),
-                            Some(Item::ResyncMark) => {
-                                if s.writing == 0 {
-                                    s.overflowed = false;
-                                } else {
-                                    // 쓰는 중인 줄이 끝나야 한다. 표지를 앞에 되돌리고 기다린다.
-                                    s.events.push_front(Item::ResyncMark);
-                                    break;
-                                }
-                                continue;
-                            }
-                            None => None,
-                        },
-                    };
-                    if let Some(l) = line {
-                        s.queued -= l.len();
-                        s.writing += l.len();
-                        return Some(l);
-                    }
-                    if s.draining {
-                        return None;
-                    }
-                    break;
+                let line = s.replies.pop_front().or_else(|| {
+                    s.events.pop_front().map(|i| match i {
+                        Item::Output(l) | Item::Control(l) => l,
+                    })
+                });
+                if let Some(l) = line {
+                    s.queued -= l.len();
+                    s.writing += l.len();
+                    return Some(l);
+                }
+                if s.draining {
+                    return None;
                 }
             }
             self.notify.notified().await;
@@ -208,7 +212,6 @@ impl Outbox {
     /// 꺼낸 줄을 다 썼다.
     pub(crate) fn done_writing(&self, len: usize) {
         self.state.lock().expect("outbox").writing -= len;
-        self.notify.notify_one();
     }
 
     /// 더 받지 않고 남은 줄만 보낸다.
@@ -218,7 +221,7 @@ impl Outbox {
     }
 }
 
-type OverflowHook = Box<dyn Fn() + Send + Sync>;
+type OverflowHook = Box<dyn Fn(u64) + Send + Sync>;
 
 /// 연결 하나의 공유 상태.
 pub(crate) struct ConnShared {
@@ -227,7 +230,7 @@ pub(crate) struct ConnShared {
     killed: watch::Sender<bool>,
     writer_done: watch::Sender<bool>,
     inflight: AtomicUsize,
-    /// 화면 연결이면 넘침이 시작될 때 부를 것(`Core::host_overflow_started`).
+    /// 화면 연결이면 넘침이 시작될 때 부를 것(`Core::host_overflow_started`). 인자는 세대.
     on_overflow: OnceLock<OverflowHook>,
 }
 
@@ -294,11 +297,11 @@ impl ConnShared {
     fn after_push(&self, p: Push) {
         match p {
             Push::Queued | Push::Dropped => {}
-            Push::OverflowStarted => {
-                if let Some(f) = self.on_overflow.get() {
-                    f();
-                }
-            }
+            Push::OverflowStarted(epoch) => match self.on_overflow.get() {
+                Some(f) => f(epoch),
+                // 넘침을 처리할 화면이 아니다(붙기 전). 닫는다.
+                None => self.kill(),
+            },
             Push::Closed => {
                 if !self.is_killed() {
                     self.kill();
@@ -313,6 +316,13 @@ impl ConnShared {
         self.after_push(p);
     }
 
+    /// 답을 넣고 세대 `epoch`의 넘침을 푼다(같은 잠금 안). 풀었으면 참.
+    pub(crate) fn reply_and_resume(&self, line: Vec<u8>, epoch: u64) -> bool {
+        let (p, resumed) = self.outbox.push_reply_and_resume(line, epoch);
+        self.after_push(p);
+        resumed
+    }
+
     /// 이벤트를 넣는다. 넘침이 시작되면 넘침 처리를, 자리가 없으면 연결을 닫는다.
     pub(crate) fn event(&self, line: Vec<u8>, droppable: bool) {
         let p = self.outbox.push_event(line, droppable);
@@ -324,14 +334,15 @@ impl ConnShared {
 mod tests {
     use super::*;
 
-    // 잡는 결함(검토 2): 쓰는 중인 줄을 세지 않아 상한을 넘거나, 넘침을 출력마다 다시 알리거나, 제어 줄이 끝없이 쌓인다.
+    // 잡는 결함(검토 2, 2차 재검토 1): 쓰는 중인 줄을 세지 않거나, 넘침을 출력마다 다시 알리거나,
+    // 앞 넘침의 늦은 완료가 다음 넘침을 푼다.
     #[tokio::test]
-    async fn outbox_counts_everything_and_signals_once() {
+    async fn outbox_counts_everything_and_resumes_by_epoch() {
         let o = Outbox::with_limits(100, 200);
         assert_eq!(o.push_event(vec![b'o'; 40], true), Push::Queued);
         let first = o.next().await.unwrap(); // 쓰는 중: 40
         assert_eq!(o.push_reply(vec![b'r'; 40]), Push::Queued); // 80
-        assert_eq!(o.push_event(vec![b'o'; 30], true), Push::OverflowStarted);
+        assert_eq!(o.push_event(vec![b'o'; 30], true), Push::OverflowStarted(1));
         assert_eq!(
             o.push_event(vec![b'o'; 1], true),
             Push::Dropped,
@@ -343,21 +354,30 @@ mod tests {
             Push::Closed,
             "버릴 출력이 없고 자리가 모자라면 닫는다"
         );
-        // resync 표지: 앞의 줄을 다 쓴 뒤에만 풀린다.
-        o.push_resync_mark();
+        // 줄을 다 써도 풀리지 않는다.
         o.done_writing(first.len());
         for _ in 0..2 {
             let l = o.next().await.unwrap();
-            assert_eq!(o.push_event(vec![b'o'; 1], true), Push::Dropped);
             o.done_writing(l.len());
         }
-        let woke = tokio::time::timeout(std::time::Duration::from_millis(50), o.next()).await;
-        assert!(woke.is_err(), "표지는 쓰지 않는다");
+        assert_eq!(o.push_event(vec![b'o'; 1], true), Push::Dropped);
+        // 그 세대의 스냅숏 답과 함께 풀린다.
         assert_eq!(
-            o.push_event(vec![b'o'; 10], true),
-            Push::Queued,
-            "resync를 다 쓴 뒤에는 다시 받는다"
+            o.push_reply_and_resume(vec![b's'; 5], 1),
+            (Push::Queued, true)
         );
+        assert_eq!(o.push_event(vec![b'o'; 10], true), Push::Queued);
+        // 둘째 넘침은 첫 세대의 늦은 완료로 풀리지 않는다.
+        assert_eq!(
+            o.push_event(vec![b'o'; 100], true),
+            Push::OverflowStarted(2)
+        );
+        assert_eq!(
+            o.push_reply_and_resume(vec![b's'; 5], 1),
+            (Push::Queued, false)
+        );
+        assert_eq!(o.push_event(vec![b'o'; 1], true), Push::Dropped);
+        assert_eq!(o.overflow_epoch(), Some(2));
     }
 
     const MIB: usize = 1024 * 1024;
@@ -382,7 +402,7 @@ mod tests {
         // 연결 전체 상한에 걸리면 출력을 먼저 버리고(넘침 시작) 제어 줄은 넣는다.
         assert_eq!(
             o.push_event(vec![b'c'; 28 * MIB], false),
-            Push::OverflowStarted
+            Push::OverflowStarted(1)
         );
         assert_eq!(o.push_reply(vec![b'r'; 100]), Push::Queued);
     }
@@ -395,7 +415,7 @@ mod tests {
         let w = o.next().await.unwrap();
         assert_eq!(
             o.push_event(vec![b'o'; 2 * MIB], true),
-            Push::OverflowStarted
+            Push::OverflowStarted(1)
         );
         o.done_writing(w.len());
         assert_eq!(o.push_event(vec![b'o'; 10], true), Push::Dropped);

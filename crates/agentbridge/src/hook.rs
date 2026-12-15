@@ -35,6 +35,8 @@ fn env_nonempty(k: &str) -> Option<String> {
 
 /// TTY면 읽지 않는다. 아니면 끝(EOF)·`limit`·`max` 바이트 중 먼저 오는 것까지 읽은 만큼.
 /// 스레드 없이 fd 0을 `poll`로 남은 시한만큼만 기다렸다 읽고, 시한이 되면 읽기를 끝낸다.
+/// `O_NONBLOCK`은 켜지 않는다(stdin의 파일 설명을 하니스와 함께 써 하니스 쪽 동작까지 바뀐다). 그래서 `poll`이 읽을 것이
+/// 있다고 한 뒤 같은 파이프를 읽는 다른 소비자가 먼저 가져가면 `read`가 시한을 넘겨 기다릴 수 있다. 이 틈은 받아들인다.
 pub fn read_stdin(limit: Duration, max: usize) -> String {
     // SAFETY: isatty는 fd 번호만 본다.
     if unsafe { libc::isatty(0) } == 1 {
@@ -62,8 +64,8 @@ pub fn read_stdin(limit: Duration, max: usize) -> String {
             }
             break;
         }
-        if rc == 0 {
-            break; // 시한
+        if rc == 0 || Instant::now() >= deadline {
+            break; // 시한(poll이 돌아온 뒤 시한이 지났으면 읽지 않는다)
         }
         let want = (max - buf.len()).min(chunk.len());
         // SAFETY: chunk의 앞 want 바이트에 쓴다.

@@ -2,9 +2,8 @@
 //! 없는 명령은 사용법을 표준 오류에 내고 종료 코드 2다(spec/02 4.1절).
 
 use crate::error::CoreError;
-use crate::protocol::methods;
-use crate::protocol::{CliRunParams, CliRunResult};
-use crate::registry::{CliCtx, Ctx, Registry};
+use crate::protocol::CliRunResult;
+use crate::registry::{CliCtx, Ctx};
 
 const COMMANDS: &[(&str, &str)] = &[
     ("context", "현재 프로젝트의 압축된 작업 상태"),
@@ -132,39 +131,44 @@ pub fn wait_for_secs(argv: &[String]) -> Result<Option<u64>, String> {
     Ok(Some(n))
 }
 
-fn find(
-    core: &crate::core::Core,
-    argv: &[String],
-) -> Option<(bool, crate::registry::CliFn, usize)> {
-    // 등록된 이름 중 argv 앞부분과 가장 길게 맞는 것(`agent models set` > `agent models`).
+/// argv 앞부분과 맞는 등록 명령.
+pub(crate) struct CliMatch {
+    /// 저장소를 바꾸는 명령인가(읽기 전용 core에서 거절할 것).
+    pub mutating: bool,
+    f: crate::registry::CliFn,
+    used: usize,
+}
+
+/// 등록된 이름 중 argv 앞부분과 가장 길게 맞는 것(`agent models set` > `agent models`).
+/// 등록된 가장 긴 이름의 낱말 수까지만 본다(인자가 많아도 비용이 늘지 않는다).
+pub(crate) fn find(core: &crate::core::Core, argv: &[String]) -> Option<CliMatch> {
     let cli = &core.0.handlers.cli;
     let words = argv
         .iter()
+        .take(core.0.handlers.cli_max_words)
         .take_while(|a| !a.is_empty() && !a.contains(' '))
         .count();
     (1..=words).rev().find_map(|n| {
-        cli.get(&argv[..n].join(" "))
-            .map(|e| (e.mutating, e.f.clone(), n))
+        cli.get(&argv[..n].join(" ")).map(|e| CliMatch {
+            mutating: e.mutating,
+            f: e.f.clone(),
+            used: n,
+        })
     })
 }
 
-/// 저장소를 바꾸는 명령인가(읽기 전용 core에서 거절할 것). 모르는 명령은 사용법만 내므로 아니다.
-pub(crate) fn is_mutating(core: &crate::core::Core, params: &serde_json::Value) -> bool {
-    let argv: Vec<String> = params
-        .get("argv")
-        .and_then(|a| serde_json::from_value(a.clone()).ok())
-        .unwrap_or_default();
-    find(core, &argv).is_some_and(|(m, _, _)| m)
-}
-
-async fn dispatch(ctx: Ctx, p: CliRunParams) -> Result<CliRunResult, CoreError> {
+/// `cli.run` 실행. 서버가 수락할 때 찾은 `found`를 그대로 쓴다.
+pub(crate) async fn run(
+    ctx: Ctx,
+    argv: Vec<String>,
+    found: Option<CliMatch>,
+) -> Result<CliRunResult, CoreError> {
     let session = ctx
         .conn
         .session
         .clone()
         .ok_or_else(|| CoreError::invalid("세션 신원이 없다"))?;
-    let argv = p.argv;
-    let Some((_, f, used)) = find(&ctx.core, &argv) else {
+    let Some(m) = found else {
         return Ok(usage_result());
     };
     if needs_identity(&argv) && session.session_id.is_none() {
@@ -173,8 +177,8 @@ async fn dispatch(ctx: Ctx, p: CliRunParams) -> Result<CliRunResult, CoreError> 
             2,
         ));
     }
-    let rest = argv[used..].to_vec();
-    Ok(f(
+    let rest = argv[m.used..].to_vec();
+    Ok((m.f)(
         CliCtx {
             core: ctx.core.clone(),
             session,
@@ -183,8 +187,4 @@ async fn dispatch(ctx: Ctx, p: CliRunParams) -> Result<CliRunResult, CoreError> 
         rest,
     )
     .await)
-}
-
-pub fn register(r: &mut Registry) {
-    r.handle::<methods::CliRun, _, _>(dispatch);
 }

@@ -118,9 +118,12 @@ async fn slow_host_overflow_is_isolated() {
     let overflowed: Arc<Mutex<Vec<String>>> = Arc::default();
     let o2 = overflowed.clone();
     let t = TestCore::start_with(move |r| {
-        r.on_host_overflow(move |_core, h| {
+        r.on_host_overflow(move |_core, h, _epoch| {
             let o = o2.clone();
-            async move { o.lock().unwrap().push(h) }
+            async move {
+                o.lock().unwrap().push(h);
+                Ok(())
+            }
         });
     })
     .await;
@@ -395,48 +398,6 @@ async fn control_event_overflow_closes_connection() {
     .await;
     assert!(eof.is_ok(), "소켓이 닫혀야 한다(시간 초과)");
     wait_hosts(&t, 0).await;
-}
-
-// 잡는 결함(검토 2): 넘침 처리가 PTY 출력마다 다시 떠 session.resync가 밀린 줄을 더 키운다.
-#[tokio::test]
-async fn overflow_signal_once_per_episode() {
-    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<String>();
-    let t = TestCore::start_with(move |r| {
-        r.on_host_overflow(move |_core, h| {
-            let tx = tx.clone();
-            async move {
-                let _ = tx.send(h);
-            }
-        });
-    })
-    .await;
-    let slow = t.host().await; // 읽지 않는다.
-    let slow_id = slow.host_id.clone().unwrap();
-    let mut other = t.host().await;
-    let chunk = "x".repeat(64 * 1024);
-    let burst = |from: u64| {
-        for seq in from..from + 200 {
-            t.core.emit_to(
-                &slow_id,
-                Event::SessionOutput(SessionOutputParams {
-                    session_id: "s1".into(),
-                    seq,
-                    data_base64: chunk.clone(),
-                }),
-            );
-        }
-    };
-    burst(1);
-    let first = tokio::time::timeout(Duration::from_secs(5), rx.recv())
-        .await
-        .unwrap();
-    assert_eq!(first.as_deref(), Some(slow_id.as_str()));
-    // resync를 넣었다고 알려도 화면이 그 줄을 다 읽기 전에는 넘침이 이어진다.
-    t.core.host_resynced(&slow_id);
-    burst(201);
-    other.request("core.ping", json!({})).await.unwrap(); // 띄워진 처리기가 돌 틈.
-    assert!(rx.try_recv().is_err(), "넘침 처리가 두 번 불렸다");
-    drop(slow);
 }
 
 // 잡는 결함(검토 4): 종료 때 화면이 아닌 연결(교체를 요청한 옛 화면)의 소켓이 열린 채 남는다.
@@ -933,4 +894,316 @@ async fn reservation_commit_keeps_count() {
     assert_eq!(t.core.session_count(), 0);
     drop(t.core.reserve_spawn().unwrap()); // 기동 실패
     assert_eq!(t.core.session_count(), 0);
+}
+
+// ─── 2차 재검토 회귀 시험 ───
+
+fn output(seq: u64) -> Event {
+    Event::SessionOutput(SessionOutputParams {
+        session_id: "s1".into(),
+        seq,
+        data_base64: "x".repeat(64 * 1024),
+    })
+}
+
+// 잡는 결함(2차 재검토 1·2): 넘침이 resync만으로 풀려 스냅숏 직후 출력이 빠지거나, 넘침 처리가 거듭 뜨거나,
+// 앞 넘침의 늦은 완료가 다음 넘침을 푼다.
+#[tokio::test]
+async fn overflow_cycle_resumes_after_snapshot_by_epoch() {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    let last_seq = Arc::new(AtomicU64::new(0));
+    let (epoch_tx, mut epoch_rx) = tokio::sync::mpsc::unbounded_channel::<u64>();
+    let late_entered = Arc::new(tokio::sync::Notify::new());
+    let late_gate = Arc::new(tokio::sync::Notify::new());
+    let (ls, le, lg) = (last_seq.clone(), late_entered.clone(), late_gate.clone());
+    let t = TestCore::start_with(move |r| {
+        // 가짜 넘침 처리기: 세대를 알리고 resync를 넣는다.
+        r.on_host_overflow(move |core, h, epoch| {
+            let _ = epoch_tx.send(epoch);
+            core.emit_to(
+                &h,
+                Event::SessionResync(agentbridge_core::protocol::SessionRef {
+                    session_id: "s1".into(),
+                }),
+            );
+            async { Ok(()) }
+        });
+        // 가짜 session.open: 세대를 읽고 스냅숏(지금까지 보낸 마지막 seq)을 답하며 출력을 다시 흐르게 한다.
+        r.handle::<methods::SessionOpen, _, _>(move |ctx, p| {
+            let (ls, le, lg) = (ls.clone(), le.clone(), lg.clone());
+            async move {
+                let host = ctx.conn.host_id.clone().unwrap();
+                let epoch = ctx.core.host_overflow_epoch(&host).unwrap_or(0);
+                if p.session_id == "late" {
+                    le.notify_one();
+                    lg.notified().await;
+                }
+                let result = agentbridge_core::protocol::SessionOpenResult {
+                    snapshot: agentbridge_core::protocol::Snapshot {
+                        seq: ls.load(Ordering::SeqCst),
+                        data_base64: String::new(),
+                    },
+                    cols: p.cols,
+                    rows: p.rows,
+                    running: true,
+                };
+                ctx.core.reply_snapshot_and_resume(
+                    &ctx,
+                    epoch,
+                    serde_json::to_value(&result).unwrap(),
+                )?;
+                Ok(result)
+            }
+        });
+    })
+    .await;
+    let mut h = t.host().await;
+    let host = h.host_id.clone().unwrap();
+    let emit = |seq: u64| {
+        last_seq.store(seq, Ordering::SeqCst);
+        t.core.emit_to(&host, output(seq));
+    };
+
+    // 첫 넘침: 처리기가 한 번 불리고 resync가 온다.
+    for seq in 1..=100 {
+        emit(seq);
+    }
+    let e1 = tokio::time::timeout(Duration::from_secs(5), epoch_rx.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    h.next_event_named("session.resync", Duration::from_secs(5))
+        .await
+        .expect("resync");
+    emit(101); // 넘친 동안이라 버려진다(스냅숏에 든다).
+
+    // 늦은 열기: 첫 세대를 읽고 멈춘다.
+    h.send_raw(b"{\"jsonrpc\":\"2.0\",\"id\":70,\"method\":\"session.open\",\"params\":{\"sessionId\":\"late\",\"cols\":80,\"rows\":24}}\n")
+        .await
+        .unwrap();
+    late_entered.notified().await;
+
+    // 다시 열기: 스냅숏 seq 101, 그 뒤 102는 반드시 온다.
+    let r = h
+        .request(
+            "session.open",
+            json!({ "sessionId": "s1", "cols": 80, "rows": 24 }),
+        )
+        .await
+        .unwrap();
+    assert_eq!(r["snapshot"]["seq"], 101);
+    emit(102);
+    let v = h
+        .next_event_named("session.output", Duration::from_secs(5))
+        .await
+        .expect("102");
+    assert_eq!(v["params"]["seq"], 102, "스냅숏 다음 출력이 빠졌다");
+
+    // 둘째 넘침: 처리기가 새 세대로 한 번 더 불린다.
+    for seq in 103..=202 {
+        emit(seq);
+    }
+    let e2 = tokio::time::timeout(Duration::from_secs(5), epoch_rx.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_ne!(e1, e2);
+
+    // 첫 세대의 늦은 완료는 둘째 넘침을 풀지 않는다: 그 뒤 출력 203은 버려진다.
+    late_gate.notify_one();
+    h.wait_reply(70).await.unwrap();
+    emit(203);
+    t.core.emit_to(&host, Event::BoardChanged);
+    loop {
+        let v = h
+            .next_event(Duration::from_secs(5))
+            .await
+            .expect("board.changed");
+        assert!(
+            !(v["method"] == "session.output" && v["params"]["seq"] == 203),
+            "앞 세대의 늦은 완료가 둘째 넘침을 풀었다"
+        );
+        if v["method"] == "board.changed" {
+            break;
+        }
+    }
+    assert!(epoch_rx.try_recv().is_err(), "넘침 처리가 거듭 불렸다");
+}
+
+// 잡는 결함(2차 재검토 1): 넘침 처리기가 없으면 resync 없이 출력이 다시 흘러 화면이 빈 구간을 모른다.
+#[tokio::test]
+async fn overflow_without_handler_closes_connection() {
+    let t = TestCore::start().await;
+    let mut h = t.host().await;
+    let host = h.host_id.clone().unwrap();
+    for seq in 1..=100 {
+        t.core.emit_to(&host, output(seq));
+    }
+    let eof = tokio::time::timeout(Duration::from_secs(10), async {
+        while h.read_line().await.is_some() {}
+    })
+    .await;
+    assert!(eof.is_ok(), "연결이 닫혀야 한다");
+    wait_hosts(&t, 0).await;
+}
+
+// 잡는 결함(2차 재검토 3): 끊김 처리가 수락 작업에 잡히지 않아 on_shutdown·잠금 해제가 그보다 먼저 끝난다.
+#[tokio::test]
+async fn shutdown_waits_for_detach_handler() {
+    let order: Arc<Mutex<Vec<&'static str>>> = Arc::default();
+    let entered = Arc::new(tokio::sync::Notify::new());
+    let gate = Arc::new(tokio::sync::Notify::new());
+    let (o1, o2, e1, g1) = (order.clone(), order.clone(), entered.clone(), gate.clone());
+    let t = TestCore::start_with(move |r| {
+        r.on_host_detached(move |_core, _h| {
+            let (o, e, g) = (o1.clone(), e1.clone(), g1.clone());
+            async move {
+                e.notify_one();
+                g.notified().await;
+                o.lock().unwrap().push("detached done");
+            }
+        });
+        r.on_shutdown(move |_core, _r| {
+            let o = o2.clone();
+            async move { o.lock().unwrap().push("shutdown hooks") }
+        });
+    })
+    .await;
+    let h = t.host().await;
+    drop(h);
+    entered.notified().await; // 끊김 처리가 돌고 있다.
+    let core = t.core.clone();
+    let sd = tokio::spawn(async move {
+        core.shutdown(agentbridge_core::protocol::CloseReason::Idle)
+            .await
+    });
+    let early = tokio::time::timeout(Duration::from_secs(1), t.core.wait_stopped()).await;
+    assert!(early.is_err(), "끊김 처리가 끝나기 전에 내려갔다");
+    assert!(order.lock().unwrap().is_empty());
+    gate.notify_one();
+    sd.await.unwrap();
+    assert_eq!(
+        *order.lock().unwrap(),
+        vec!["detached done", "shutdown hooks"]
+    );
+}
+
+// 잡는 결함(2차 재검토 6): 백그라운드 기동의 예약이 수락 작업에 잡히지 않아 기동 중에 내려간다.
+#[tokio::test]
+async fn shutdown_waits_for_spawn_reservation() {
+    let t = TestCore::start().await;
+    let r = t.core.reserve_spawn().unwrap();
+    let core = t.core.clone();
+    let sd = tokio::spawn(async move {
+        core.shutdown(agentbridge_core::protocol::CloseReason::Idle)
+            .await
+    });
+    let early = tokio::time::timeout(Duration::from_secs(1), t.core.wait_stopped()).await;
+    assert!(early.is_err(), "예약이 남았는데 내려갔다");
+    let running = r.commit();
+    sd.await.unwrap();
+    drop(running);
+}
+
+// 잡는 결함(2차 재검토 5): 처리기가 future를 만들기 전에 패닉하면 그 요청에 답이 오지 않는다.
+#[tokio::test]
+async fn handler_panic_while_building_answers_failed() {
+    let t = TestCore::start_with(|r| {
+        r.handle::<methods::SessionRename, _, _>(|_ctx, p| {
+            assert_ne!(p.title, "boom", "생성 중 패닉");
+            async { Ok(agentbridge_core::protocol::Empty {}) }
+        });
+    })
+    .await;
+    let mut h = t.host().await;
+    let e = h
+        .request(
+            "session.rename",
+            json!({ "sessionId": "s1", "title": "boom" }),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(kind(&e), "failed");
+}
+
+struct PanickingDirectory;
+impl agentbridge_core::contracts::SessionDirectory for PanickingDirectory {
+    fn exists(
+        &self,
+        _core: agentbridge_core::Core,
+        _workspace_id: String,
+        _session_id: String,
+    ) -> agentbridge_core::registry::BoxFuture<'static, bool> {
+        panic!("세션 확인 패닉")
+    }
+}
+
+// 잡는 결함(2차 재검토 5): CLI·훅의 세션 확인이 패닉하면 그 요청에 답이 오지 않는다.
+#[tokio::test]
+async fn session_check_panic_answers_failed() {
+    let t =
+        TestCore::start_with(|r| r.provide_session_directory(Arc::new(PanickingDirectory))).await;
+    let mut cli = Client::connect(&t.sock()).await;
+    cli.hello_cli(&t.ws_dir("app-1a2b"), "s1").await.unwrap();
+    let e = cli
+        .request("cli.run", json!({ "argv": ["context"] }))
+        .await
+        .unwrap_err();
+    assert_eq!(kind(&e), "failed");
+}
+
+// 잡는 결함(2차 재검토 5): 실패한 요청의 after_reply(성공 뒤 할 일)가 돈다.
+#[tokio::test]
+async fn after_reply_skipped_on_failure() {
+    let (tx, rx) = tokio::sync::oneshot::channel::<()>();
+    let tx = Arc::new(Mutex::new(Some(tx)));
+    let t = TestCore::start_with(move |r| {
+        r.handle::<methods::SessionRename, _, _>(move |ctx, _p| {
+            let tx = tx.lock().unwrap().take().unwrap();
+            async move {
+                ctx.after_reply(async move {
+                    let _ = tx.send(());
+                });
+                Err::<agentbridge_core::protocol::Empty, _>(agentbridge_core::CoreError::failed(
+                    "실패",
+                ))
+            }
+        });
+    })
+    .await;
+    let mut h = t.host().await;
+    h.request("session.rename", json!({ "sessionId": "s1", "title": "x" }))
+        .await
+        .unwrap_err();
+    let ran = tokio::time::timeout(Duration::from_secs(5), rx)
+        .await
+        .unwrap();
+    assert!(ran.is_err(), "실패한 요청의 after_reply가 돌았다");
+}
+
+// 잡는 결함(2차 재검토 4): 인자가 아주 많은 CLI 요청에서 명령 찾기가 인자 수의 제곱으로 늘어 연결 읽기를 붙잡는다.
+#[tokio::test]
+async fn cli_lookup_cost_does_not_grow_with_args() {
+    let t = TestCore::start_with(|r| {
+        r.provide_session_directory(Arc::new(FakeSessionDirectory::all_exist()));
+        r.cli_read("context", |_ctx, a| async move {
+            CliRunResult::ok(format!("{}\n", a.len()))
+        });
+    })
+    .await;
+    let mut cli = Client::connect(&t.sock()).await;
+    cli.hello_cli(&t.ws_dir("app-1a2b"), "s1").await.unwrap();
+    let mut argv = vec!["context".to_owned()];
+    argv.extend(std::iter::repeat_n("a".to_owned(), 100_000));
+    let started = std::time::Instant::now();
+    let r = cli
+        .request("cli.run", json!({ "argv": argv }))
+        .await
+        .unwrap();
+    assert_eq!(r["stdout"], "100000\n");
+    assert!(
+        started.elapsed() < Duration::from_secs(3),
+        "걸린 시간 {:?}",
+        started.elapsed()
+    );
 }

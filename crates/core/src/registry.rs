@@ -22,8 +22,17 @@ pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
 enum AfterReply {
     Pending(Vec<BoxFuture<'static, ()>>),
-    /// 답을 이미 넣었다. 이후 등록은 바로 띄운다.
+    /// 성공 답을 넣었다. 이후 등록은 바로 띄운다.
     Sent,
+    /// 처리기가 실패했다(오류 답·패닉). 걸었던 일과 이후 등록은 돌리지 않는다.
+    Discarded,
+}
+
+/// 요청의 답 자리: 요청 id와 연결. 처리기가 답을 직접 넣었으면(`Core::reply_snapshot_and_resume`) 서버는 다시 넣지 않는다.
+pub(crate) struct ReplySlot {
+    pub id: Value,
+    pub conn: Arc<crate::server::conn::ConnShared>,
+    pub sent: std::sync::atomic::AtomicBool,
 }
 
 /// 요청 하나를 처리하는 동안 쓰는 연결 정보.
@@ -32,19 +41,22 @@ pub struct Ctx {
     pub core: Core,
     pub conn: ConnInfo,
     after_reply: Arc<Mutex<AfterReply>>,
+    pub(crate) reply: Option<Arc<ReplySlot>>,
 }
 
 impl Ctx {
-    pub(crate) fn new(core: Core, conn: ConnInfo) -> Ctx {
+    pub(crate) fn new(core: Core, conn: ConnInfo, reply: Option<Arc<ReplySlot>>) -> Ctx {
         Ctx {
             core,
             conn,
             after_reply: Arc::new(Mutex::new(AfterReply::Pending(vec![]))),
+            reply,
         }
     }
 
-    /// 답을 보낼 줄에 넣은 뒤에 돌릴 일. 답을 이미 넣은 뒤(처리기가 띄운 다른 작업에서) 부르면 바로 띄운다.
-    /// 처리기가 쥔 쓰기 줄은 물려받지 않는다.
+    /// 성공 답을 보낼 줄에 넣은 뒤에 돌릴 일. 처리기가 실패하면(오류 답·패닉) 돌리지 않는다 — 실패해도 꼭 해야 할
+    /// 정리는 여기에 걸지 않고 처리기 안에서 한다. 성공 답을 넣은 뒤(처리기가 띄운 다른 작업에서) 부르면 바로 띄운다.
+    /// 처리기가 쥔 쓰기 줄은 물려받지 않는다. 다음 요청보다 먼저 끝난다는 보장은 없다.
     pub fn after_reply(&self, f: impl Future<Output = ()> + Send + 'static) {
         let mut a = self.after_reply.lock().expect("after_reply");
         match &mut *a {
@@ -52,17 +64,28 @@ impl Ctx {
             AfterReply::Sent => {
                 tokio::spawn(f);
             }
+            AfterReply::Discarded => {}
         }
     }
 
-    pub(crate) fn take_after_reply(&self) -> Vec<BoxFuture<'static, ()>> {
-        match std::mem::replace(
-            &mut *self.after_reply.lock().expect("after_reply"),
-            AfterReply::Sent,
-        ) {
-            AfterReply::Pending(v) => v,
-            AfterReply::Sent => vec![],
+    /// 답을 넣은 뒤 부른다. 성공이면 걸린 일을 돌려주고, 실패면 버린다.
+    pub(crate) fn finish_after_reply(&self, ok: bool) -> Vec<BoxFuture<'static, ()>> {
+        let next = if ok {
+            AfterReply::Sent
+        } else {
+            AfterReply::Discarded
+        };
+        match std::mem::replace(&mut *self.after_reply.lock().expect("after_reply"), next) {
+            AfterReply::Pending(v) if ok => v,
+            _ => vec![],
         }
+    }
+
+    /// 처리기가 답을 직접 넣었는가.
+    pub(crate) fn replied(&self) -> bool {
+        self.reply
+            .as_ref()
+            .is_some_and(|r| r.sent.load(std::sync::atomic::Ordering::SeqCst))
     }
 }
 
@@ -125,6 +148,8 @@ pub(crate) type WorkspaceRegisteredFn = Arc<
     dyn Fn(Core, WorkspaceRegistered) -> BoxFuture<'static, Result<(), CoreError>> + Send + Sync,
 >;
 pub(crate) type HostFn = Arc<dyn Fn(Core, HostId) -> BoxFuture<'static, ()> + Send + Sync>;
+pub(crate) type HostOverflowFn =
+    Arc<dyn Fn(Core, HostId, u64) -> BoxFuture<'static, Result<(), CoreError>> + Send + Sync>;
 pub(crate) type HostWorkspacesFn =
     Arc<dyn Fn(Core, HostId, Vec<String>) -> BoxFuture<'static, ()> + Send + Sync>;
 pub(crate) type ShutdownFn = Arc<dyn Fn(Core, CloseReason) -> BoxFuture<'static, ()> + Send + Sync>;
@@ -165,11 +190,13 @@ pub(crate) struct ServiceSlots {
 pub struct Registry {
     pub(crate) requests: HashMap<&'static str, RequestEntry>,
     pub(crate) cli: BTreeMap<String, CliEntry>,
+    /// 등록된 CLI 명령 이름의 가장 많은 낱말 수.
+    pub(crate) cli_max_words: usize,
     pub(crate) notice_actions: HashMap<NoticeKind, NoticeActionFn>,
     pub(crate) workspace_registered: Vec<WorkspaceRegisteredFn>,
     pub(crate) host_workspaces: Vec<HostWorkspacesFn>,
     pub(crate) host_detached: Vec<HostFn>,
-    pub(crate) host_overflow: Vec<HostFn>,
+    pub(crate) host_overflow: Option<HostOverflowFn>,
     pub(crate) shutdown: Vec<ShutdownFn>,
     pub(crate) startup: Vec<StartupFn>,
     pub(crate) sessions_changed: Vec<WorkspaceFn>,
@@ -266,6 +293,7 @@ impl Registry {
             !name.is_empty() && name.split(' ').all(|w| !w.is_empty()),
             "CLI 명령 이름은 빈칸 하나로 나뉜 낱말들이다: {name}"
         );
+        self.cli_max_words = self.cli_max_words.max(name.split(' ').count());
         if self
             .cli
             .insert(name.to_owned(), CliEntry { mutating, f })
@@ -348,14 +376,19 @@ impl Registry {
             .push(Arc::new(move |core, h| Box::pin(f(core, h))));
     }
 
-    /// 화면 하나의 보낼 줄이 4MiB를 넘어 `session.output`을 버리기 시작했다. 그 화면이 따라잡을 때까지 한 번만 불린다.
+    /// 화면 하나의 보낼 줄이 4MiB를 넘어 `session.output`을 버리기 시작했다(B3-2). 넘침 하나(세대 `epoch`)에 한 번 불린다.
+    /// 등록자는 하나뿐이다(둘째 등록은 패닉). 처리기는 그 화면이 보는 세션마다 `session.resync`를 넣는다.
+    /// 출력은 화면이 다시 연 세션의 스냅숏 답이 줄에 들어갈 때 다시 흐른다(`Core::reply_snapshot_and_resume`).
+    /// 처리기가 없거나 실패(오류·패닉)하면 그 연결을 닫는다(화면은 다시 붙는다).
     pub fn on_host_overflow<F, Fut>(&mut self, f: F)
     where
-        F: Fn(Core, HostId) -> Fut + Send + Sync + 'static,
-        Fut: Future<Output = ()> + Send + 'static,
+        F: Fn(Core, HostId, u64) -> Fut + Send + Sync + 'static,
+        Fut: Future<Output = Result<(), CoreError>> + Send + 'static,
     {
-        self.host_overflow
-            .push(Arc::new(move |core, h| Box::pin(f(core, h))));
+        let f: HostOverflowFn = Arc::new(move |core, h, e| Box::pin(f(core, h, e)));
+        if self.host_overflow.replace(f).is_some() && !self.allow_override {
+            dup("on_host_overflow");
+        }
     }
 
     /// core가 내려간다. 수락한 요청이 끝난(또는 10초가 지난) 뒤, 연결을 닫기 전에 등록 순서대로 끝까지 기다린다.
