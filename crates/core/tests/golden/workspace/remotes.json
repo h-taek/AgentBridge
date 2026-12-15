@@ -89,6 +89,26 @@
       "raw": "https://github.com/.hidden/-weird-.git",
       "normalized": "github.com/.hidden/-weird-",
       "profileId": "hidden--weird-036349ea"
+    },
+    {
+      "raw": "https://github.com/o/한글",
+      "normalized": "github.com/o/한글",
+      "profileId": "o-f7066f13"
+    },
+    {
+      "raw": "https://github.com/o/저장소.git",
+      "normalized": "github.com/o/저장소",
+      "profileId": "o-82579a80"
+    },
+    {
+      "raw": "git@github.com:o/한.GIT",
+      "normalized": "github.com/o/한",
+      "profileId": "o-e129aae9"
+    },
+    {
+      "raw": "https://github.com/o/é",
+      "normalized": "github.com/o/é",
+      "profileId": "o-aa9e7831"
     }
   ],
   "paths": [

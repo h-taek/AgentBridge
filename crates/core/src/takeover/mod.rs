@@ -8,6 +8,7 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 
+use crate::core::Core;
 use crate::fsutil::now_iso;
 use crate::git_remote::{self, KeyedBy, ProjectProfileKey};
 use crate::paths::Paths;
@@ -43,6 +44,22 @@ pub enum TakeoverResult {
 
 /// 바깥(git 명령·표지 읽기)과 닿는 자리. 시험은 가짜로 바꾼다.
 pub trait TakeoverDeps: Send + Sync {
+    /// `ws`의 워크스페이스 쓰기 줄 안에서 `job`을 돌린다. 기본은 줄 없이 바로 돌린다(줄이 없는 시험용).
+    /// 이어받기는 줄을 하나씩만 잡는다: 옛 id 줄 → (놓고) → 새 id 줄. 같은 종류 줄 둘을 겹쳐 쥐지 않는다.
+    fn in_workspace_lane<'a>(
+        &'a self,
+        _ws: &'a str,
+        job: BoxFuture<'a, TakeoverResult>,
+    ) -> BoxFuture<'a, TakeoverResult> {
+        job
+    }
+    /// 기억 쓰기 줄 안에서 `job`을 돌린다(새 id 워크스페이스 줄을 쥔 채 부른다: 워크스페이스 → 기억 순서). 기본은 줄 없이 바로.
+    fn in_memory_lane<'a>(
+        &'a self,
+        job: BoxFuture<'a, Result<(), String>>,
+    ) -> BoxFuture<'a, Result<(), String>> {
+        job
+    }
     /// `workspace.json`의 `updatedAt`에 쓸 지금 시각(시험은 고정한다).
     fn now(&self) -> String {
         now_iso()
@@ -57,9 +74,51 @@ pub trait TakeoverDeps: Send + Sync {
     fn resolve_project_profile(&self, cwd: &Path) -> BoxFuture<'_, ProjectProfileKey>;
 }
 
-pub struct SystemDeps;
+/// 실제 git·파일 시스템과 `Core`의 쓰기 줄을 쓰는 구현. `core`가 없으면(시험) 줄 없이 돈다.
+pub struct SystemDeps {
+    core: Option<Core>,
+}
+
+impl SystemDeps {
+    pub fn new(core: Core) -> SystemDeps {
+        SystemDeps { core: Some(core) }
+    }
+    /// 쓰기 줄 없이(단독 시험).
+    pub fn without_lanes() -> SystemDeps {
+        SystemDeps { core: None }
+    }
+}
 
 impl TakeoverDeps for SystemDeps {
+    fn in_workspace_lane<'a>(
+        &'a self,
+        ws: &'a str,
+        job: BoxFuture<'a, TakeoverResult>,
+    ) -> BoxFuture<'a, TakeoverResult> {
+        let Some(core) = &self.core else { return job };
+        let lane = core.queues().workspace(ws);
+        Box::pin(async move {
+            match lane.run(move || job).await {
+                Ok(r) => r,
+                Err(e) => failed("lane", e.message),
+            }
+        })
+    }
+
+    fn in_memory_lane<'a>(
+        &'a self,
+        job: BoxFuture<'a, Result<(), String>>,
+    ) -> BoxFuture<'a, Result<(), String>> {
+        let Some(core) = &self.core else { return job };
+        let lane = core.queues().memory();
+        Box::pin(async move {
+            match lane.run(move || job).await {
+                Ok(r) => r,
+                Err(e) => Err(e.message),
+            }
+        })
+    }
+
     fn read_folder_mark(&self, folder: &Path) -> Option<FolderMark> {
         read_folder_mark(folder)
     }
@@ -200,14 +259,23 @@ async fn finish(f: Finish<'_>) -> TakeoverResult {
         if old_key != new_key {
             let from = f.paths.project_dir(&old_key);
             let to = f.paths.project_dir(&new_key);
-            if from.exists() {
-                if to.exists() {
-                    tracing::info!(
-                        "workspaceTakeover: 새 프로젝트 기억 자리({new_key})가 이미 있어 {old_key}를 옮기지 않았다"
-                    );
-                } else if let Err(e) = std::fs::rename(&from, &to) {
-                    return failed("migrate-project-profile", e.to_string());
-                }
+            let moved = f
+                .deps
+                .in_memory_lane(Box::pin(async move {
+                    if !from.exists() {
+                        return Ok(());
+                    }
+                    if to.exists() {
+                        tracing::info!(
+                            "workspaceTakeover: 새 프로젝트 기억 자리({new_key})가 이미 있어 {old_key}를 옮기지 않았다"
+                        );
+                        return Ok(());
+                    }
+                    std::fs::rename(&from, &to).map_err(|e| e.to_string())
+                }))
+                .await;
+            if let Err(error) = moved {
+                return failed("migrate-project-profile", error);
             }
         }
     }
@@ -286,18 +354,23 @@ pub async fn take_over_renamed_workspace(
                 .filter(|s| !s.is_empty())
                 .unwrap_or(&new_id)
                 .to_owned();
-            return finish(Finish {
-                paths,
-                folder,
-                folder_str: &folder_str,
-                new_id: &new_id,
-                mark: &mark,
-                old_id,
-                old_path: recorded.unwrap_or_default().to_owned(),
-                resumed: true,
-                deps,
-            })
-            .await;
+            // 2~4단계는 새 id의 워크스페이스 줄 안에서(되풀이해도 같은 결과다).
+            return deps
+                .in_workspace_lane(
+                    &new_id,
+                    Box::pin(finish(Finish {
+                        paths,
+                        folder,
+                        folder_str: &folder_str,
+                        new_id: &new_id,
+                        mark: &mark,
+                        old_id,
+                        old_path: recorded.unwrap_or_default().to_owned(),
+                        resumed: true,
+                        deps,
+                    })),
+                )
+                .await;
         }
         // 표지가 다르거나 없으면 이름이 같은 다른 프로젝트다 — 뒤이은 등록이 충돌로 거절한다.
         return TakeoverResult::None;
@@ -325,21 +398,45 @@ pub async fn take_over_renamed_workspace(
     let cand = &candidates[0];
     let old_id = cand.workspace_id.clone();
 
-    // 1단계: 워크스페이스 폴더를 새 id 이름으로 옮긴다.
-    if let Err(e) = std::fs::rename(paths.workspace_dir(&old_id), paths.workspace_dir(&new_id)) {
-        return failed("rename", e.to_string());
+    // 1단계: 워크스페이스 폴더를 새 id 이름으로 옮긴다. 옛 id의 쓰기 줄 안에서 하므로, 그 id에 쓰던 작업이 끝난 뒤 옮겨지고
+    // 줄에서 기다리던 쓰기는 옮긴 뒤에 돈다. 줄 안에서 후보가 아직 그대로인지 다시 확인한다(다른 이어받기가 먼저 옮겼을 수 있다).
+    // 옛 줄을 놓은 뒤에 새 줄을 잡으므로 같은 종류 줄 둘을 겹쳐 쥐지 않는다(교착 없음).
+    let old_dir = paths.workspace_dir(&old_id);
+    let new_dir = paths.workspace_dir(&new_id);
+    let step1 = deps
+        .in_workspace_lane(
+            &old_id,
+            Box::pin(async {
+                if !old_dir.join("workspace.json").exists() || new_dir.exists() {
+                    return TakeoverResult::None;
+                }
+                match std::fs::rename(&old_dir, &new_dir) {
+                    Ok(()) => TakeoverResult::TookOver {
+                        from_id: old_id.clone(),
+                        to_id: new_id.clone(),
+                    },
+                    Err(e) => failed("rename", e.to_string()),
+                }
+            }),
+        )
+        .await;
+    if !matches!(step1, TakeoverResult::TookOver { .. }) {
+        return step1;
     }
-    finish(Finish {
-        paths,
-        folder,
-        folder_str: &folder_str,
-        new_id: &new_id,
-        mark: &mark,
-        old_id,
-        old_path: cand.workspace_path.clone(),
-        resumed: false,
-        deps,
-    })
+    deps.in_workspace_lane(
+        &new_id,
+        Box::pin(finish(Finish {
+            paths,
+            folder,
+            folder_str: &folder_str,
+            new_id: &new_id,
+            mark: &mark,
+            old_id: old_id.clone(),
+            old_path: cand.workspace_path.clone(),
+            resumed: false,
+            deps,
+        })),
+    )
     .await
 }
 

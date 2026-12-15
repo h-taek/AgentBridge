@@ -437,13 +437,30 @@ fn str_of(m: &Map<String, Value>, k: &str) -> Option<String> {
     m.get(k).and_then(Value::as_str).map(str::to_owned)
 }
 
-/// 옛 `sessions.json`(분리 형식)을 세션 줄로 바꾼다. 없거나 깨졌으면 빈 목록.
-fn read_legacy_sessions(dir: &Path, now: &str) -> Vec<Value> {
-    let Ok(text) = std::fs::read_to_string(dir.join("sessions.json")) else {
-        return vec![];
+/// 옛 `sessions.json`(분리 형식)을 세션 줄로 바꾼다. 파일이 없으면 빈 목록이다. 읽지 못했거나 JSON이 깨졌으면 `Err` —
+/// 빈 명부로 흡수를 확정하면 원본이 복구돼도 세션이 돌아오지 않으므로 호출한 쪽이 흡수를 미룬다.
+fn read_legacy_sessions(dir: &Path, now: &str) -> Result<Vec<Value>, CoreError> {
+    let p = dir.join("sessions.json");
+    let text = match std::fs::read_to_string(&p) {
+        Ok(t) => t,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(vec![]),
+        Err(e) => {
+            return Err(CoreError::failed(format!(
+                "{}를 읽지 못해 옛 세션 흡수를 미룬다: {e}",
+                p.display()
+            )));
+        }
     };
-    let Ok(Value::Array(items)) = serde_json::from_str::<Value>(&text) else {
-        return vec![];
+    let items = match serde_json::from_str::<Value>(&text) {
+        Ok(Value::Array(items)) => items,
+        // 배열이 아닌 JSON은 TS처럼 빈 목록으로 본다.
+        Ok(_) => return Ok(vec![]),
+        Err(e) => {
+            return Err(CoreError::failed(format!(
+                "{}가 깨져 옛 세션 흡수를 미룬다: {e}",
+                p.display()
+            )));
+        }
     };
     let mut out = vec![];
     for item in items {
@@ -485,7 +502,7 @@ fn read_legacy_sessions(dir: &Path, now: &str) -> Vec<Value> {
         }
         out.push(Value::Object(m));
     }
-    out
+    Ok(out)
 }
 
 /// `workspace.json`을 읽는다(쓰지 않는다). 옛 형식이면 메모리에서 고치고 `repaired`를 켠다.
@@ -497,7 +514,7 @@ pub fn read_workspace(paths: &Paths, ws: &str, now: &str) -> Result<WorkspaceDoc
         .and_then(Value::as_str)
         .is_some_and(|s| !s.is_empty());
     if !has_id {
-        let legacy = read_legacy_sessions(&paths.workspace_dir(ws), now);
+        let legacy = read_legacy_sessions(&paths.workspace_dir(ws), now)?;
         let folder = str_of(&parsed, "workspacePath");
         let first_created = legacy.first().and_then(|v| v.get("createdAt")).cloned();
         let primary = legacy
@@ -812,16 +829,17 @@ async fn register_folder(core: &Core, canonical: &str, id: &str) -> Result<(), C
     let canonical = canonical.to_owned();
     let id = id.to_owned();
     let core2 = core.clone();
+    // 이어받기는 쓰기 줄을 직접 잡는다(옛 id 줄 → 놓고 → 새 id 줄, 기억 이동은 새 id 줄 안의 기억 줄). 줄을 쥐지 않은 채 부른다.
+    let folder = PathBuf::from(&canonical);
+    let deps = crate::takeover::SystemDeps::new(core.clone());
+    if let crate::takeover::TakeoverResult::Failed { step, error } =
+        crate::takeover::take_over_renamed_workspace(&paths, &folder, &deps).await
+    {
+        tracing::warn!("워크스페이스 이어받기 실패 ({step}): {error}");
+    }
     core.queues()
         .workspace(&id)
         .run(move || async move {
-            let folder = PathBuf::from(&canonical);
-            let deps = crate::takeover::SystemDeps;
-            if let crate::takeover::TakeoverResult::Failed { step, error } =
-                crate::takeover::take_over_renamed_workspace(&paths, &folder, &deps).await
-            {
-                tracing::warn!("워크스페이스 이어받기 실패 ({step}): {error}");
-            }
             let json_path = paths.workspace_json(&id);
             let now = now_iso();
             if json_path.exists() {
@@ -1036,5 +1054,44 @@ mod tests {
             read_workspace(&paths, "none-1", T).unwrap_err().kind,
             ErrorKind::NotFound
         );
+    }
+
+    // 잡는 결함(검토 2-1): 옛 sessions.json을 못 읽거나 깨졌을 때 빈 세션 명부로 흡수를 확정해, 원본이 복구돼도 세션이 영영 안 돌아온다.
+    #[test]
+    fn unreadable_legacy_sessions_defers_absorption() {
+        use std::os::unix::fs::PermissionsExt;
+        let home = tempfile::tempdir().unwrap();
+        let paths = Paths::new(&crate::paths::HomeEnv::isolated(home.path()), false);
+        let dir = paths.workspace_dir("legacy-2");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("workspace.json"), "{}").unwrap();
+        // (1) 파일이 없으면 빈 명부로 흡수한다.
+        let d = read_workspace(&paths, "legacy-2", T).unwrap();
+        assert!(d.repaired && d.sessions().is_empty());
+        // (2) 깨진 JSON이면 미룬다(오류, 디스크는 그대로).
+        std::fs::write(dir.join("sessions.json"), "{not json").unwrap();
+        let e = read_workspace(&paths, "legacy-2", T).unwrap_err();
+        assert_eq!(e.kind, ErrorKind::Failed);
+        assert_eq!(
+            std::fs::read_to_string(dir.join("workspace.json")).unwrap(),
+            "{}"
+        );
+        // (3) 읽기 권한이 없어도 미룬다.
+        let good = format!(r#"[{{"sessionId":"{U1}","model":"claude"}}]"#);
+        std::fs::write(dir.join("sessions.json"), &good).unwrap();
+        std::fs::set_permissions(
+            dir.join("sessions.json"),
+            std::fs::Permissions::from_mode(0o000),
+        )
+        .unwrap();
+        assert!(read_workspace(&paths, "legacy-2", T).is_err());
+        // (4) 복구되면 그때 흡수한다.
+        std::fs::set_permissions(
+            dir.join("sessions.json"),
+            std::fs::Permissions::from_mode(0o644),
+        )
+        .unwrap();
+        let d = read_workspace(&paths, "legacy-2", T).unwrap();
+        assert_eq!(d.sessions().len(), 1);
     }
 }

@@ -246,38 +246,12 @@ pub async fn start_with(
     );
     *core.0.lock.lock().expect("lock") = Some(lock);
 
-    let mut failures: Vec<String> = Vec::new();
-    for (what, r) in [
+    let recoveries = [
         ("삭제 복구", harness_delete::recover(&core).await),
         ("압축 복구", compaction::recover(&core).await),
         ("세션 복구", sessions::recover(&core).await),
-    ] {
-        if let Err(e) = r {
-            tracing::error!("{what} 실패: {e}");
-            failures.push(format!("{what} — {}", e.message));
-        }
-    }
-    for f in core.0.handlers.startup.clone() {
-        if let Err(e) = f(core.clone()).await {
-            tracing::error!("기동 할 일 실패: {e}");
-            failures.push(e.message);
-        }
-    }
-    if !failures.is_empty() {
-        let reason = failures.join("; ");
-        core.set_readonly(reason.clone());
-        core.set_standing_notice(
-            RECOVERY_FAILED_KEY,
-            Some(NewNotice {
-                kind: protocol::NoticeKind::RecoveryFailed,
-                harness: None,
-                message: format!(
-                    "복구 실패: {reason}, core.log 참고. 저장소를 바꾸는 요청은 받지 않는다."
-                ),
-                actions: vec![],
-            }),
-        );
-    }
+    ];
+    run_startup_steps(&core, recoveries).await;
 
     let listener = server::bind(core.paths())?;
     if let Err(e) = single_instance::write_core_json(core.paths(), core.version()) {
@@ -361,6 +335,45 @@ impl Core {
     }
 }
 
+/// 복구 결과를 모으고 기동 할 일(`Registry::on_startup`)을 돌린다. 실패가 있으면 읽기 전용으로 만든다.
+pub(crate) async fn run_startup_steps(
+    core: &Core,
+    recoveries: impl IntoIterator<Item = (&'static str, Result<(), CoreError>)>,
+) {
+    let mut failures: Vec<String> = Vec::new();
+    for (what, r) in recoveries {
+        if let Err(e) = r {
+            tracing::error!("{what} 실패: {e}");
+            failures.push(format!("{what} — {}", e.message));
+        }
+    }
+    // 복구 실패가 확정되면 기동 할 일이 돌기 전에 읽기 전용부터 켠다(기동 할 일이 `readonly_reason()`으로 쓰기를 건너뛴다).
+    if !failures.is_empty() {
+        core.set_readonly(failures.join("; "));
+    }
+    for f in core.0.handlers.startup.clone() {
+        if let Err(e) = f(core.clone()).await {
+            tracing::error!("기동 할 일 실패: {e}");
+            failures.push(e.message);
+        }
+    }
+    if !failures.is_empty() {
+        let reason = failures.join("; ");
+        core.set_readonly(reason.clone());
+        core.set_standing_notice(
+            RECOVERY_FAILED_KEY,
+            Some(NewNotice {
+                kind: protocol::NoticeKind::RecoveryFailed,
+                harness: None,
+                message: format!(
+                    "복구 실패: {reason}, core.log 참고. 저장소를 바꾸는 요청은 받지 않는다."
+                ),
+                actions: vec![],
+            }),
+        );
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -373,6 +386,38 @@ mod tests {
         std::fs::write(&exe, format!("#!/bin/sh\necho '{version}'\n")).unwrap();
         std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).unwrap();
         exe
+    }
+
+    // 잡는 결함(검토 2-1): 복구 실패가 확정되기 전에 기동 할 일(표지 채우기·첨부 정리·기억 이전)이 읽기 전용 검사를 통과해 저장소를 쓴다.
+    #[tokio::test]
+    async fn recovery_failure_turns_readonly_before_startup_handlers() {
+        let seen = std::sync::Arc::new(std::sync::Mutex::new(None));
+        let s2 = seen.clone();
+        let mut r = Registry::new();
+        r.on_startup(move |core| {
+            let s = s2.clone();
+            async move {
+                *s.lock().unwrap() = Some(core.readonly_reason());
+                Ok(())
+            }
+        });
+        let home = tempfile::tempdir().unwrap();
+        let he = HomeEnv::isolated(home.path());
+        let core = Core::new(
+            he.clone(),
+            Paths::new(&he, false),
+            VERSION.to_owned(),
+            BTreeMap::new(),
+            IDLE_GRACE,
+            r,
+        );
+        run_startup_steps(&core, [("세션 복구", Err(CoreError::failed("망가졌다")))]).await;
+        let at_handler = seen.lock().unwrap().clone().expect("처리기가 불렸다");
+        assert!(
+            at_handler.is_some_and(|w| w.contains("세션 복구")),
+            "처리기가 돌 때 이미 읽기 전용이어야 한다"
+        );
+        assert!(core.readonly_reason().is_some());
     }
 
     // 잡는 결함(재검토 10, 검토 15): 설치본 자리에서 돌지만 설치본이 그사이 다른 버전으로 바뀌었는데 core로 뜬다.

@@ -18,6 +18,9 @@ use crate::workspace_id::{
     canonical_workspace_path, digest_hex, is_js_space, is_safe_segment, utf16_prefix,
 };
 
+/// 같은 첨부 폴더의 저장과 정리를 한 번에 하나씩 돌린다(정리가 방금 덮어쓴 새 파일을 지우지 않게).
+static ATTACHMENT_FILES: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 const TTL: Duration = Duration::from_secs(60 * 60);
 /// 구버전이 사용자 프로젝트 안에 만들던 폴더 이름. 이제 만들지 않고 정리만 한다.
 const LEGACY_DIR_NAME: &str = ".agentbridge";
@@ -154,14 +157,18 @@ async fn save_attachment(
     let target = attachment_path_for(&core.paths().attachments_dir(), &folder, name);
     let bytes = decode_base64_lenient(data_base64);
     let out = target.clone();
-    tokio::task::spawn_blocking(move || atomic_write(&out, &bytes))
-        .await
-        .map_err(|e| CoreError::failed(e.to_string()))??;
+    tokio::task::spawn_blocking(move || {
+        let _g = ATTACHMENT_FILES.lock().unwrap_or_else(|e| e.into_inner());
+        atomic_write(&out, &bytes)
+    })
+    .await
+    .map_err(|e| CoreError::failed(e.to_string()))??;
     Ok(target)
 }
 
 /// 수정 시각이 1시간 넘은 일반 파일을 지운다. 지운 수.
 pub fn cleanup_stale_attachments(dir: &Path, now: SystemTime) -> usize {
+    let _g = ATTACHMENT_FILES.lock().unwrap_or_else(|e| e.into_inner());
     let Ok(rd) = std::fs::read_dir(dir) else {
         return 0;
     };
@@ -185,14 +192,46 @@ pub fn cleanup_stale_attachments(dir: &Path, now: SystemTime) -> usize {
     deleted
 }
 
-/// 구버전이 사용자 프로젝트에 만든 `.agentbridge/` 폴더를 걷는다. 안의 `attachments/`만 지우고, 그 뒤 폴더가 비면 폴더도 지운다.
-/// 모르는 내용이 있으면 손대지 않는다. 지웠으면 참.
+fn is_real_dir(p: &Path) -> bool {
+    std::fs::symlink_metadata(p).is_ok_and(|m| m.file_type().is_dir())
+}
+
+/// 실제 디렉터리 안의 일반 파일·디렉터리만 지운다. 심링크는 따라가지 않고 그대로 둔다(링크가 남으면 그 디렉터리도 남는다).
+fn remove_plain_tree(dir: &Path) {
+    let Ok(rd) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for e in rd.flatten() {
+        let p = e.path();
+        let Ok(md) = std::fs::symlink_metadata(&p) else {
+            continue;
+        };
+        let ft = md.file_type();
+        if ft.is_symlink() {
+            continue;
+        }
+        if ft.is_dir() {
+            remove_plain_tree(&p);
+            let _ = std::fs::remove_dir(&p);
+        } else {
+            let _ = std::fs::remove_file(&p);
+        }
+    }
+}
+
+/// 구버전이 사용자 프로젝트에 만든 `.agentbridge/` 폴더를 걷는다. `.agentbridge`와 그 아래 `attachments`가 둘 다
+/// 심링크가 아닌 실제 디렉터리일 때만, `attachments` 안의 일반 파일·디렉터리를 지운다. 그 뒤 `attachments`와 `.agentbridge`가
+/// 비면 그 폴더도 지운다. 모르는 내용이나 심링크가 있으면 손대지 않는다. 지웠으면 참.
 pub fn cleanup_legacy_project_folder(cwd: &Path) -> bool {
     let legacy = cwd.join(LEGACY_DIR_NAME);
-    if !legacy.is_dir() {
+    if !is_real_dir(&legacy) {
         return false;
     }
-    let _ = std::fs::remove_dir_all(legacy.join("attachments"));
+    let att = legacy.join("attachments");
+    if is_real_dir(&att) {
+        remove_plain_tree(&att);
+        let _ = std::fs::remove_dir(&att);
+    }
     let empty = std::fs::read_dir(&legacy).is_ok_and(|mut d| d.next().is_none());
     empty && std::fs::remove_dir(&legacy).is_ok()
 }
@@ -262,5 +301,52 @@ mod tests {
         assert!(!cleanup_legacy_project_folder(d.path()));
         assert!(legacy.join("keep.txt").exists() && !legacy.join("attachments").exists());
         assert!(!cleanup_legacy_project_folder(&d.path().join("none")));
+    }
+
+    // 잡는 결함(검토 2-1, critical): `.agentbridge`나 그 아래 `attachments`가 심링크일 때 링크를 따라가 워크스페이스 밖 사용자 파일을 지운다.
+    #[test]
+    fn legacy_cleanup_never_follows_symlinks() {
+        use std::os::unix::fs::symlink;
+        let d = tempfile::tempdir().unwrap();
+        let outside = d.path().join("outside");
+        std::fs::create_dir_all(outside.join("attachments/sub")).unwrap();
+        std::fs::write(outside.join("attachments/keep.txt"), "소중").unwrap();
+        std::fs::write(outside.join("attachments/sub/keep2"), "소중").unwrap();
+
+        // (1) `.agentbridge` 자체가 심링크.
+        let p1 = d.path().join("p1");
+        std::fs::create_dir_all(&p1).unwrap();
+        symlink(&outside, p1.join(".agentbridge")).unwrap();
+        assert!(!cleanup_legacy_project_folder(&p1));
+        assert!(outside.join("attachments/keep.txt").exists());
+        assert!(p1.join(".agentbridge").is_symlink());
+
+        // (2) `.agentbridge/attachments`가 심링크.
+        let p2 = d.path().join("p2");
+        std::fs::create_dir_all(p2.join(".agentbridge")).unwrap();
+        symlink(
+            outside.join("attachments"),
+            p2.join(".agentbridge/attachments"),
+        )
+        .unwrap();
+        assert!(!cleanup_legacy_project_folder(&p2));
+        assert!(outside.join("attachments/sub/keep2").exists());
+        assert!(p2.join(".agentbridge/attachments").is_symlink());
+
+        // (3) 안에 든 심링크는 따라가지 않고 링크만 둔다. 일반 파일·디렉터리는 지운다.
+        let p3 = d.path().join("p3");
+        let att = p3.join(".agentbridge/attachments");
+        std::fs::create_dir_all(att.join("s")).unwrap();
+        std::fs::write(att.join("s/old.png"), "x").unwrap();
+        std::fs::write(att.join("top.png"), "x").unwrap();
+        symlink(&outside, att.join("link-dir")).unwrap();
+        symlink(outside.join("attachments/keep.txt"), att.join("link-file")).unwrap();
+        assert!(
+            !cleanup_legacy_project_folder(&p3),
+            "링크가 남아 폴더는 남는다"
+        );
+        assert!(!att.join("s").exists() && !att.join("top.png").exists());
+        assert!(att.join("link-dir").is_symlink() && att.join("link-file").is_symlink());
+        assert!(outside.join("attachments/keep.txt").exists());
     }
 }

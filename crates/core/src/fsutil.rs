@@ -10,9 +10,8 @@ pub fn atomic_write(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
         .parent()
         .ok_or_else(|| std::io::Error::other("부모 폴더가 없는 경로다"))?;
     std::fs::create_dir_all(parent)?;
-    let tmp = tmp_path(path);
+    let (tmp, mut f) = create_tmp(path)?;
     let result = (|| {
-        let mut f = std::fs::File::create(&tmp)?;
         f.write_all(bytes)?;
         f.sync_all()?;
         std::fs::rename(&tmp, path)
@@ -30,12 +29,8 @@ pub fn exclusive_write(path: &Path, bytes: &[u8]) -> std::io::Result<bool> {
         .parent()
         .ok_or_else(|| std::io::Error::other("부모 폴더가 없는 경로다"))?;
     std::fs::create_dir_all(parent)?;
-    let tmp = tmp_path(path);
+    let (tmp, mut f) = create_tmp(path)?;
     let result = (|| {
-        let mut f = std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&tmp)?;
         f.write_all(bytes)?;
         f.sync_all()?;
         match std::fs::hard_link(&tmp, path) {
@@ -48,17 +43,31 @@ pub fn exclusive_write(path: &Path, bytes: &[u8]) -> std::io::Result<bool> {
     result
 }
 
-fn tmp_path(path: &Path) -> PathBuf {
-    let ms = SystemTime::now()
+/// 임시 파일을 배타적으로 만든다. 이름은 `<파일>.<pid>.<ms>.tmp`이고, 같은 이름이 이미 있으면(같은 밀리초의 다른 쓰기)
+/// 밀리초를 올려 다시 시도한다. 그래서 같은 대상에 동시에 써도 임시 파일을 같이 쓰지 않는다.
+fn create_tmp(path: &Path) -> std::io::Result<(PathBuf, std::fs::File)> {
+    let mut ms = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_millis())
         .unwrap_or(0);
-    let mut name = path
+    let name = path
         .file_name()
         .map(|n| n.to_os_string())
         .unwrap_or_default();
-    name.push(format!(".{}.{}.tmp", std::process::id(), ms));
-    path.with_file_name(name)
+    loop {
+        let mut n = name.clone();
+        n.push(format!(".{}.{}.tmp", std::process::id(), ms));
+        let tmp = path.with_file_name(n);
+        match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&tmp)
+        {
+            Ok(f) => return Ok((tmp, f)),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => ms += 1,
+            Err(e) => return Err(e),
+        }
+    }
 }
 
 /// 감시기가 건너뛸 임시 파일 이름인가.
@@ -77,4 +86,67 @@ pub fn iso_from(t: SystemTime) -> String {
         "[year]-[month]-[day]T[hour]:[minute]:[second].[subsecond digits:3]Z"
     );
     dt.format(&fmt).unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // 잡는 결함(검토 2-1): 같은 대상에 동시에 쓰면 같은 임시 파일을 같이 열어 한쪽 rename이 실패하거나 내용이 섞인다.
+    #[test]
+    fn concurrent_writes_to_same_target_all_succeed_whole() {
+        let d = tempfile::tempdir().unwrap();
+        let target = d.path().join("same.txt");
+        let n = 16;
+        let barrier = std::sync::Arc::new(std::sync::Barrier::new(n));
+        let payloads: Vec<Vec<u8>> = (0..n).map(|i| vec![b'a' + i as u8; 200_000]).collect();
+        let handles: Vec<_> = payloads
+            .iter()
+            .cloned()
+            .map(|p| {
+                let (t, b) = (target.clone(), barrier.clone());
+                std::thread::spawn(move || {
+                    b.wait();
+                    atomic_write(&t, &p)
+                })
+            })
+            .collect();
+        for h in handles {
+            h.join().unwrap().expect("모든 쓰기가 성공해야 한다");
+        }
+        let got = std::fs::read(&target).unwrap();
+        assert!(
+            payloads.contains(&got),
+            "한 쓰기의 내용이 통째로 남아야 한다"
+        );
+        let leftovers: Vec<_> = std::fs::read_dir(d.path())
+            .unwrap()
+            .flatten()
+            .filter(|e| is_tmp_name(&e.file_name()))
+            .collect();
+        assert!(leftovers.is_empty(), "임시 파일이 남지 않는다");
+    }
+
+    // 잡는 결함: 배타 생성이 같은 밀리초의 다른 호출과 임시 이름이 겹쳐 실패한다.
+    #[test]
+    fn exclusive_write_has_one_winner_without_errors() {
+        let d = tempfile::tempdir().unwrap();
+        let target = d.path().join("once.txt");
+        let n = 16;
+        let barrier = std::sync::Arc::new(std::sync::Barrier::new(n));
+        let handles: Vec<_> = (0..n)
+            .map(|i| {
+                let (t, b) = (target.clone(), barrier.clone());
+                std::thread::spawn(move || {
+                    b.wait();
+                    exclusive_write(&t, format!("{i}").as_bytes())
+                })
+            })
+            .collect();
+        let wins: usize = handles
+            .into_iter()
+            .map(|h| h.join().unwrap().expect("오류 없이 이기거나 진다") as usize)
+            .sum();
+        assert_eq!(wins, 1);
+    }
 }

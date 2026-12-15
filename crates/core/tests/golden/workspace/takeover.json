@@ -1,40 +1,38 @@
 {
-  "baseDir": "/private/tmp/agentbridge-golden-takeover",
   "scenes": [
     {
       "name": "rename",
-      "base": "<base>",
       "result": {
         "kind": "took-over",
-        "fromId": "old-name-4227",
-        "toId": "새-이름-b473"
+        "fromId": "<id:old>",
+        "toId": "<id:new>"
       },
       "calls": [
         {
           "repo": "projects/새 이름",
           "trees": [
-            "store/workspaces/새-이름-b473/trees/sub-1"
+            "store/workspaces/<id:new>/trees/sub-1"
           ]
         }
       ],
       "workspaceJsons": {
-        "새-이름-b473": "{\n  \"workspaceId\": \"새-이름-b473\",\n  \"title\": \"새 이름\",\n  \"createdAt\": \"2026-02-01T00:00:00.000Z\",\n  \"updatedAt\": \"2026-02-02T00:00:00.000Z\",\n  \"workspacePath\": \"<base>/projects/새 이름\",\n  \"sessions\": [\n    {\n      \"sessionId\": \"11111111-1111-4111-8111-111111111111\",\n      \"model\": \"claude\",\n      \"modelSessionId\": null,\n      \"createdAt\": \"2026-02-01T00:00:00.000Z\",\n      \"closedAt\": null,\n      \"kind\": \"cli\"\n    }\n  ],\n  \"primarySessionId\": null,\n  \"compactionInProgress\": null,\n  \"folderMark\": {\n    \"dev\": \"<dev>\",\n    \"ino\": \"<ino>\",\n    \"birthtimeNs\": \"<birthtimeNs>\"\n  }\n}"
+        "<id:new>": "{\n  \"workspaceId\": \"<id:new>\",\n  \"title\": \"새 이름\",\n  \"createdAt\": \"2026-02-01T00:00:00.000Z\",\n  \"updatedAt\": \"2026-02-02T00:00:00.000Z\",\n  \"workspacePath\": \"<base>/projects/새 이름\",\n  \"sessions\": [\n    {\n      \"sessionId\": \"11111111-1111-4111-8111-111111111111\",\n      \"model\": \"claude\",\n      \"modelSessionId\": null,\n      \"createdAt\": \"2026-02-01T00:00:00.000Z\",\n      \"closedAt\": null,\n      \"kind\": \"cli\"\n    }\n  ],\n  \"primarySessionId\": null,\n  \"compactionInProgress\": null,\n  \"folderMark\": {\n    \"dev\": \"<dev>\",\n    \"ino\": \"<ino>\",\n    \"birthtimeNs\": \"<birthtimeNs>\"\n  }\n}"
       },
       "tree": [
         "global/",
         "global/projects/",
-        "global/projects/project-b4737760/",
-        "global/projects/project-b4737760/index.md",
+        "global/projects/<key:new>/",
+        "global/projects/<key:new>/index.md",
         "workspaces/",
-        "workspaces/새-이름-b473/",
-        "workspaces/새-이름-b473/sessions/",
-        "workspaces/새-이름-b473/sessions/11111111-1111-4111-8111-111111111111/",
-        "workspaces/새-이름-b473/sessions/11111111-1111-4111-8111-111111111111/replay.log",
-        "workspaces/새-이름-b473/trees/",
-        "workspaces/새-이름-b473/trees/.hidden/",
-        "workspaces/새-이름-b473/trees/sub-1/",
-        "workspaces/새-이름-b473/turns.jsonl",
-        "workspaces/새-이름-b473/workspace.json"
+        "workspaces/<id:new>/",
+        "workspaces/<id:new>/sessions/",
+        "workspaces/<id:new>/sessions/11111111-1111-4111-8111-111111111111/",
+        "workspaces/<id:new>/sessions/11111111-1111-4111-8111-111111111111/replay.log",
+        "workspaces/<id:new>/trees/",
+        "workspaces/<id:new>/trees/.hidden/",
+        "workspaces/<id:new>/trees/sub-1/",
+        "workspaces/<id:new>/turns.jsonl",
+        "workspaces/<id:new>/workspace.json"
       ],
       "projects": [
         "새 이름/"
@@ -42,28 +40,27 @@
     },
     {
       "name": "move",
-      "base": "<base>",
       "result": {
         "kind": "took-over",
-        "fromId": "proj-01b6",
-        "toId": "proj-8cae"
+        "fromId": "<id:old>",
+        "toId": "<id:new>"
       },
       "calls": [],
       "workspaceJsons": {
-        "proj-8cae": "{\n  \"workspaceId\": \"proj-8cae\",\n  \"title\": \"proj\",\n  \"createdAt\": \"2026-02-01T00:00:00.000Z\",\n  \"updatedAt\": \"2026-02-02T00:00:00.000Z\",\n  \"workspacePath\": \"<base>/projects/deeper/proj\",\n  \"sessions\": [\n    {\n      \"sessionId\": \"11111111-1111-4111-8111-111111111111\",\n      \"model\": \"claude\",\n      \"modelSessionId\": null,\n      \"createdAt\": \"2026-02-01T00:00:00.000Z\",\n      \"closedAt\": null,\n      \"kind\": \"cli\"\n    }\n  ],\n  \"primarySessionId\": null,\n  \"compactionInProgress\": null,\n  \"folderMark\": {\n    \"dev\": \"<dev>\",\n    \"ino\": \"<ino>\",\n    \"birthtimeNs\": \"<birthtimeNs>\"\n  }\n}"
+        "<id:new>": "{\n  \"workspaceId\": \"<id:new>\",\n  \"title\": \"proj\",\n  \"createdAt\": \"2026-02-01T00:00:00.000Z\",\n  \"updatedAt\": \"2026-02-02T00:00:00.000Z\",\n  \"workspacePath\": \"<base>/projects/deeper/proj\",\n  \"sessions\": [\n    {\n      \"sessionId\": \"11111111-1111-4111-8111-111111111111\",\n      \"model\": \"claude\",\n      \"modelSessionId\": null,\n      \"createdAt\": \"2026-02-01T00:00:00.000Z\",\n      \"closedAt\": null,\n      \"kind\": \"cli\"\n    }\n  ],\n  \"primarySessionId\": null,\n  \"compactionInProgress\": null,\n  \"folderMark\": {\n    \"dev\": \"<dev>\",\n    \"ino\": \"<ino>\",\n    \"birthtimeNs\": \"<birthtimeNs>\"\n  }\n}"
       },
       "tree": [
         "global/",
         "global/projects/",
-        "global/projects/proj-8cae4397/",
-        "global/projects/proj-8cae4397/index.md",
+        "global/projects/<key:new>/",
+        "global/projects/<key:new>/index.md",
         "workspaces/",
-        "workspaces/proj-8cae/",
-        "workspaces/proj-8cae/sessions/",
-        "workspaces/proj-8cae/sessions/11111111-1111-4111-8111-111111111111/",
-        "workspaces/proj-8cae/sessions/11111111-1111-4111-8111-111111111111/replay.log",
-        "workspaces/proj-8cae/turns.jsonl",
-        "workspaces/proj-8cae/workspace.json"
+        "workspaces/<id:new>/",
+        "workspaces/<id:new>/sessions/",
+        "workspaces/<id:new>/sessions/11111111-1111-4111-8111-111111111111/",
+        "workspaces/<id:new>/sessions/11111111-1111-4111-8111-111111111111/replay.log",
+        "workspaces/<id:new>/turns.jsonl",
+        "workspaces/<id:new>/workspace.json"
       ],
       "projects": [
         "deeper/",
@@ -72,26 +69,25 @@
     },
     {
       "name": "unreadable-mark",
-      "base": "<base>",
       "result": {
         "kind": "none"
       },
       "calls": [],
       "workspaceJsons": {
-        "proj-6e2c": "{\n  \"workspaceId\": \"proj-6e2c\",\n  \"title\": \"proj\",\n  \"createdAt\": \"2026-02-01T00:00:00.000Z\",\n  \"updatedAt\": \"2026-02-01T00:00:00.000Z\",\n  \"workspacePath\": \"<base>/projects/proj\",\n  \"sessions\": [\n    {\n      \"sessionId\": \"11111111-1111-4111-8111-111111111111\",\n      \"model\": \"claude\",\n      \"modelSessionId\": null,\n      \"createdAt\": \"2026-02-01T00:00:00.000Z\",\n      \"closedAt\": null,\n      \"kind\": \"cli\"\n    }\n  ],\n  \"primarySessionId\": null,\n  \"compactionInProgress\": null,\n  \"folderMark\": {\n    \"dev\": \"<dev>\",\n    \"ino\": \"<ino>\",\n    \"birthtimeNs\": \"<birthtimeNs>\"\n  }\n}"
+        "<id:old>": "{\n  \"workspaceId\": \"<id:old>\",\n  \"title\": \"proj\",\n  \"createdAt\": \"2026-02-01T00:00:00.000Z\",\n  \"updatedAt\": \"2026-02-01T00:00:00.000Z\",\n  \"workspacePath\": \"<base>/projects/proj\",\n  \"sessions\": [\n    {\n      \"sessionId\": \"11111111-1111-4111-8111-111111111111\",\n      \"model\": \"claude\",\n      \"modelSessionId\": null,\n      \"createdAt\": \"2026-02-01T00:00:00.000Z\",\n      \"closedAt\": null,\n      \"kind\": \"cli\"\n    }\n  ],\n  \"primarySessionId\": null,\n  \"compactionInProgress\": null,\n  \"folderMark\": {\n    \"dev\": \"<dev>\",\n    \"ino\": \"<ino>\",\n    \"birthtimeNs\": \"<birthtimeNs>\"\n  }\n}"
       },
       "tree": [
         "global/",
         "global/projects/",
-        "global/projects/proj-6e2c0573/",
-        "global/projects/proj-6e2c0573/index.md",
+        "global/projects/<key:old>/",
+        "global/projects/<key:old>/index.md",
         "workspaces/",
-        "workspaces/proj-6e2c/",
-        "workspaces/proj-6e2c/sessions/",
-        "workspaces/proj-6e2c/sessions/11111111-1111-4111-8111-111111111111/",
-        "workspaces/proj-6e2c/sessions/11111111-1111-4111-8111-111111111111/replay.log",
-        "workspaces/proj-6e2c/turns.jsonl",
-        "workspaces/proj-6e2c/workspace.json"
+        "workspaces/<id:old>/",
+        "workspaces/<id:old>/sessions/",
+        "workspaces/<id:old>/sessions/11111111-1111-4111-8111-111111111111/",
+        "workspaces/<id:old>/sessions/11111111-1111-4111-8111-111111111111/replay.log",
+        "workspaces/<id:old>/turns.jsonl",
+        "workspaces/<id:old>/workspace.json"
       ],
       "projects": [
         "proj/"
@@ -99,26 +95,25 @@
     },
     {
       "name": "same-path",
-      "base": "<base>",
       "result": {
         "kind": "none"
       },
       "calls": [],
       "workspaceJsons": {
-        "proj-ca2f": "{\n  \"workspaceId\": \"proj-ca2f\",\n  \"title\": \"proj\",\n  \"createdAt\": \"2026-02-01T00:00:00.000Z\",\n  \"updatedAt\": \"2026-02-01T00:00:00.000Z\",\n  \"workspacePath\": \"<base>/projects/proj\",\n  \"sessions\": [\n    {\n      \"sessionId\": \"11111111-1111-4111-8111-111111111111\",\n      \"model\": \"claude\",\n      \"modelSessionId\": null,\n      \"createdAt\": \"2026-02-01T00:00:00.000Z\",\n      \"closedAt\": null,\n      \"kind\": \"cli\"\n    }\n  ],\n  \"primarySessionId\": null,\n  \"compactionInProgress\": null,\n  \"folderMark\": {\n    \"dev\": \"<dev>\",\n    \"ino\": \"<ino>\",\n    \"birthtimeNs\": \"<birthtimeNs>\"\n  }\n}"
+        "<id:old>": "{\n  \"workspaceId\": \"<id:old>\",\n  \"title\": \"proj\",\n  \"createdAt\": \"2026-02-01T00:00:00.000Z\",\n  \"updatedAt\": \"2026-02-01T00:00:00.000Z\",\n  \"workspacePath\": \"<base>/projects/proj\",\n  \"sessions\": [\n    {\n      \"sessionId\": \"11111111-1111-4111-8111-111111111111\",\n      \"model\": \"claude\",\n      \"modelSessionId\": null,\n      \"createdAt\": \"2026-02-01T00:00:00.000Z\",\n      \"closedAt\": null,\n      \"kind\": \"cli\"\n    }\n  ],\n  \"primarySessionId\": null,\n  \"compactionInProgress\": null,\n  \"folderMark\": {\n    \"dev\": \"<dev>\",\n    \"ino\": \"<ino>\",\n    \"birthtimeNs\": \"<birthtimeNs>\"\n  }\n}"
       },
       "tree": [
         "global/",
         "global/projects/",
-        "global/projects/proj-ca2f6614/",
-        "global/projects/proj-ca2f6614/index.md",
+        "global/projects/<key:old>/",
+        "global/projects/<key:old>/index.md",
         "workspaces/",
-        "workspaces/proj-ca2f/",
-        "workspaces/proj-ca2f/sessions/",
-        "workspaces/proj-ca2f/sessions/11111111-1111-4111-8111-111111111111/",
-        "workspaces/proj-ca2f/sessions/11111111-1111-4111-8111-111111111111/replay.log",
-        "workspaces/proj-ca2f/turns.jsonl",
-        "workspaces/proj-ca2f/workspace.json"
+        "workspaces/<id:old>/",
+        "workspaces/<id:old>/sessions/",
+        "workspaces/<id:old>/sessions/11111111-1111-4111-8111-111111111111/",
+        "workspaces/<id:old>/sessions/11111111-1111-4111-8111-111111111111/replay.log",
+        "workspaces/<id:old>/turns.jsonl",
+        "workspaces/<id:old>/workspace.json"
       ],
       "projects": [
         "proj/"
@@ -126,37 +121,36 @@
     },
     {
       "name": "two-candidates",
-      "base": "<base>",
       "result": {
         "kind": "ambiguous",
         "candidates": [
-          "proj-c623",
+          "<id:old>",
           "copy-0000"
         ]
       },
       "calls": [],
       "workspaceJsons": {
-        "copy-0000": "{\n  \"workspaceId\": \"copy-0000\",\n  \"title\": \"proj\",\n  \"createdAt\": \"2026-02-01T00:00:00.000Z\",\n  \"updatedAt\": \"2026-02-01T00:00:00.000Z\",\n  \"workspacePath\": \"<base>/projects/proj-copy\",\n  \"sessions\": [\n    {\n      \"sessionId\": \"11111111-1111-4111-8111-111111111111\",\n      \"model\": \"claude\",\n      \"modelSessionId\": null,\n      \"createdAt\": \"2026-02-01T00:00:00.000Z\",\n      \"closedAt\": null,\n      \"kind\": \"cli\"\n    }\n  ],\n  \"primarySessionId\": null,\n  \"compactionInProgress\": null,\n  \"folderMark\": {\n    \"dev\": \"<dev>\",\n    \"ino\": \"<ino>\",\n    \"birthtimeNs\": \"<birthtimeNs>\"\n  }\n}",
-        "proj-c623": "{\n  \"workspaceId\": \"proj-c623\",\n  \"title\": \"proj\",\n  \"createdAt\": \"2026-02-01T00:00:00.000Z\",\n  \"updatedAt\": \"2026-02-01T00:00:00.000Z\",\n  \"workspacePath\": \"<base>/projects/proj\",\n  \"sessions\": [\n    {\n      \"sessionId\": \"11111111-1111-4111-8111-111111111111\",\n      \"model\": \"claude\",\n      \"modelSessionId\": null,\n      \"createdAt\": \"2026-02-01T00:00:00.000Z\",\n      \"closedAt\": null,\n      \"kind\": \"cli\"\n    }\n  ],\n  \"primarySessionId\": null,\n  \"compactionInProgress\": null,\n  \"folderMark\": {\n    \"dev\": \"<dev>\",\n    \"ino\": \"<ino>\",\n    \"birthtimeNs\": \"<birthtimeNs>\"\n  }\n}"
+        "<id:old>": "{\n  \"workspaceId\": \"<id:old>\",\n  \"title\": \"proj\",\n  \"createdAt\": \"2026-02-01T00:00:00.000Z\",\n  \"updatedAt\": \"2026-02-01T00:00:00.000Z\",\n  \"workspacePath\": \"<base>/projects/proj\",\n  \"sessions\": [\n    {\n      \"sessionId\": \"11111111-1111-4111-8111-111111111111\",\n      \"model\": \"claude\",\n      \"modelSessionId\": null,\n      \"createdAt\": \"2026-02-01T00:00:00.000Z\",\n      \"closedAt\": null,\n      \"kind\": \"cli\"\n    }\n  ],\n  \"primarySessionId\": null,\n  \"compactionInProgress\": null,\n  \"folderMark\": {\n    \"dev\": \"<dev>\",\n    \"ino\": \"<ino>\",\n    \"birthtimeNs\": \"<birthtimeNs>\"\n  }\n}",
+        "copy-0000": "{\n  \"workspaceId\": \"copy-0000\",\n  \"title\": \"proj\",\n  \"createdAt\": \"2026-02-01T00:00:00.000Z\",\n  \"updatedAt\": \"2026-02-01T00:00:00.000Z\",\n  \"workspacePath\": \"<base>/projects/proj-copy\",\n  \"sessions\": [\n    {\n      \"sessionId\": \"11111111-1111-4111-8111-111111111111\",\n      \"model\": \"claude\",\n      \"modelSessionId\": null,\n      \"createdAt\": \"2026-02-01T00:00:00.000Z\",\n      \"closedAt\": null,\n      \"kind\": \"cli\"\n    }\n  ],\n  \"primarySessionId\": null,\n  \"compactionInProgress\": null,\n  \"folderMark\": {\n    \"dev\": \"<dev>\",\n    \"ino\": \"<ino>\",\n    \"birthtimeNs\": \"<birthtimeNs>\"\n  }\n}"
       },
       "tree": [
         "global/",
         "global/projects/",
-        "global/projects/proj-c623aafc/",
-        "global/projects/proj-c623aafc/index.md",
+        "global/projects/<key:old>/",
+        "global/projects/<key:old>/index.md",
         "workspaces/",
+        "workspaces/<id:old>/",
+        "workspaces/<id:old>/sessions/",
+        "workspaces/<id:old>/sessions/11111111-1111-4111-8111-111111111111/",
+        "workspaces/<id:old>/sessions/11111111-1111-4111-8111-111111111111/replay.log",
+        "workspaces/<id:old>/turns.jsonl",
+        "workspaces/<id:old>/workspace.json",
         "workspaces/copy-0000/",
         "workspaces/copy-0000/sessions/",
         "workspaces/copy-0000/sessions/11111111-1111-4111-8111-111111111111/",
         "workspaces/copy-0000/sessions/11111111-1111-4111-8111-111111111111/replay.log",
         "workspaces/copy-0000/turns.jsonl",
-        "workspaces/copy-0000/workspace.json",
-        "workspaces/proj-c623/",
-        "workspaces/proj-c623/sessions/",
-        "workspaces/proj-c623/sessions/11111111-1111-4111-8111-111111111111/",
-        "workspaces/proj-c623/sessions/11111111-1111-4111-8111-111111111111/replay.log",
-        "workspaces/proj-c623/turns.jsonl",
-        "workspaces/proj-c623/workspace.json"
+        "workspaces/copy-0000/workspace.json"
       ],
       "projects": [
         "renamed/"
@@ -164,27 +158,26 @@
     },
     {
       "name": "resume-interrupted",
-      "base": "<base>",
       "result": {
         "kind": "resumed",
-        "toId": "renamed-77c6"
+        "toId": "<id:new>"
       },
       "calls": [],
       "workspaceJsons": {
-        "renamed-77c6": "{\n  \"workspaceId\": \"renamed-77c6\",\n  \"title\": \"renamed\",\n  \"createdAt\": \"2026-02-01T00:00:00.000Z\",\n  \"updatedAt\": \"2026-02-02T00:00:00.000Z\",\n  \"workspacePath\": \"<base>/projects/renamed\",\n  \"sessions\": [\n    {\n      \"sessionId\": \"11111111-1111-4111-8111-111111111111\",\n      \"model\": \"claude\",\n      \"modelSessionId\": null,\n      \"createdAt\": \"2026-02-01T00:00:00.000Z\",\n      \"closedAt\": null,\n      \"kind\": \"cli\"\n    }\n  ],\n  \"primarySessionId\": null,\n  \"compactionInProgress\": null,\n  \"folderMark\": {\n    \"dev\": \"<dev>\",\n    \"ino\": \"<ino>\",\n    \"birthtimeNs\": \"<birthtimeNs>\"\n  }\n}"
+        "<id:new>": "{\n  \"workspaceId\": \"<id:new>\",\n  \"title\": \"renamed\",\n  \"createdAt\": \"2026-02-01T00:00:00.000Z\",\n  \"updatedAt\": \"2026-02-02T00:00:00.000Z\",\n  \"workspacePath\": \"<base>/projects/renamed\",\n  \"sessions\": [\n    {\n      \"sessionId\": \"11111111-1111-4111-8111-111111111111\",\n      \"model\": \"claude\",\n      \"modelSessionId\": null,\n      \"createdAt\": \"2026-02-01T00:00:00.000Z\",\n      \"closedAt\": null,\n      \"kind\": \"cli\"\n    }\n  ],\n  \"primarySessionId\": null,\n  \"compactionInProgress\": null,\n  \"folderMark\": {\n    \"dev\": \"<dev>\",\n    \"ino\": \"<ino>\",\n    \"birthtimeNs\": \"<birthtimeNs>\"\n  }\n}"
       },
       "tree": [
         "global/",
         "global/projects/",
-        "global/projects/renamed-77c6a645/",
-        "global/projects/renamed-77c6a645/index.md",
+        "global/projects/<key:new>/",
+        "global/projects/<key:new>/index.md",
         "workspaces/",
-        "workspaces/renamed-77c6/",
-        "workspaces/renamed-77c6/sessions/",
-        "workspaces/renamed-77c6/sessions/11111111-1111-4111-8111-111111111111/",
-        "workspaces/renamed-77c6/sessions/11111111-1111-4111-8111-111111111111/replay.log",
-        "workspaces/renamed-77c6/turns.jsonl",
-        "workspaces/renamed-77c6/workspace.json"
+        "workspaces/<id:new>/",
+        "workspaces/<id:new>/sessions/",
+        "workspaces/<id:new>/sessions/11111111-1111-4111-8111-111111111111/",
+        "workspaces/<id:new>/sessions/11111111-1111-4111-8111-111111111111/replay.log",
+        "workspaces/<id:new>/turns.jsonl",
+        "workspaces/<id:new>/workspace.json"
       ],
       "projects": [
         "renamed/"
@@ -192,26 +185,25 @@
     },
     {
       "name": "other-project-same-name",
-      "base": "<base>",
       "result": {
         "kind": "none"
       },
       "calls": [],
       "workspaceJsons": {
-        "proj-a1b9": "{\n  \"workspaceId\": \"proj-a1b9\",\n  \"title\": \"proj\",\n  \"createdAt\": \"2026-02-01T00:00:00.000Z\",\n  \"updatedAt\": \"2026-02-01T00:00:00.000Z\",\n  \"workspacePath\": \"<base>/projects/proj\",\n  \"sessions\": [\n    {\n      \"sessionId\": \"11111111-1111-4111-8111-111111111111\",\n      \"model\": \"claude\",\n      \"modelSessionId\": null,\n      \"createdAt\": \"2026-02-01T00:00:00.000Z\",\n      \"closedAt\": null,\n      \"kind\": \"cli\"\n    }\n  ],\n  \"primarySessionId\": null,\n  \"compactionInProgress\": null,\n  \"folderMark\": {\n    \"dev\": \"<dev>\",\n    \"ino\": \"<ino>\",\n    \"birthtimeNs\": \"<birthtimeNs>\"\n  }\n}"
+        "<id:other>": "{\n  \"workspaceId\": \"<id:other>\",\n  \"title\": \"proj\",\n  \"createdAt\": \"2026-02-01T00:00:00.000Z\",\n  \"updatedAt\": \"2026-02-01T00:00:00.000Z\",\n  \"workspacePath\": \"<base>/projects/proj\",\n  \"sessions\": [\n    {\n      \"sessionId\": \"11111111-1111-4111-8111-111111111111\",\n      \"model\": \"claude\",\n      \"modelSessionId\": null,\n      \"createdAt\": \"2026-02-01T00:00:00.000Z\",\n      \"closedAt\": null,\n      \"kind\": \"cli\"\n    }\n  ],\n  \"primarySessionId\": null,\n  \"compactionInProgress\": null,\n  \"folderMark\": {\n    \"dev\": \"<dev>\",\n    \"ino\": \"<ino>\",\n    \"birthtimeNs\": \"<birthtimeNs>\"\n  }\n}"
       },
       "tree": [
         "global/",
         "global/projects/",
-        "global/projects/proj-d3181048/",
-        "global/projects/proj-d3181048/index.md",
+        "global/projects/<key:old>/",
+        "global/projects/<key:old>/index.md",
         "workspaces/",
-        "workspaces/proj-a1b9/",
-        "workspaces/proj-a1b9/sessions/",
-        "workspaces/proj-a1b9/sessions/11111111-1111-4111-8111-111111111111/",
-        "workspaces/proj-a1b9/sessions/11111111-1111-4111-8111-111111111111/replay.log",
-        "workspaces/proj-a1b9/turns.jsonl",
-        "workspaces/proj-a1b9/workspace.json"
+        "workspaces/<id:other>/",
+        "workspaces/<id:other>/sessions/",
+        "workspaces/<id:other>/sessions/11111111-1111-4111-8111-111111111111/",
+        "workspaces/<id:other>/sessions/11111111-1111-4111-8111-111111111111/replay.log",
+        "workspaces/<id:other>/turns.jsonl",
+        "workspaces/<id:other>/workspace.json"
       ],
       "projects": [
         "proj/"
@@ -219,30 +211,29 @@
     },
     {
       "name": "new-project-key-exists",
-      "base": "<base>",
       "result": {
         "kind": "took-over",
-        "fromId": "proj-88bf",
-        "toId": "renamed-87e2"
+        "fromId": "<id:old>",
+        "toId": "<id:new>"
       },
       "calls": [],
       "workspaceJsons": {
-        "renamed-87e2": "{\n  \"workspaceId\": \"renamed-87e2\",\n  \"title\": \"renamed\",\n  \"createdAt\": \"2026-02-01T00:00:00.000Z\",\n  \"updatedAt\": \"2026-02-02T00:00:00.000Z\",\n  \"workspacePath\": \"<base>/projects/renamed\",\n  \"sessions\": [\n    {\n      \"sessionId\": \"11111111-1111-4111-8111-111111111111\",\n      \"model\": \"claude\",\n      \"modelSessionId\": null,\n      \"createdAt\": \"2026-02-01T00:00:00.000Z\",\n      \"closedAt\": null,\n      \"kind\": \"cli\"\n    }\n  ],\n  \"primarySessionId\": null,\n  \"compactionInProgress\": null,\n  \"folderMark\": {\n    \"dev\": \"<dev>\",\n    \"ino\": \"<ino>\",\n    \"birthtimeNs\": \"<birthtimeNs>\"\n  }\n}"
+        "<id:new>": "{\n  \"workspaceId\": \"<id:new>\",\n  \"title\": \"renamed\",\n  \"createdAt\": \"2026-02-01T00:00:00.000Z\",\n  \"updatedAt\": \"2026-02-02T00:00:00.000Z\",\n  \"workspacePath\": \"<base>/projects/renamed\",\n  \"sessions\": [\n    {\n      \"sessionId\": \"11111111-1111-4111-8111-111111111111\",\n      \"model\": \"claude\",\n      \"modelSessionId\": null,\n      \"createdAt\": \"2026-02-01T00:00:00.000Z\",\n      \"closedAt\": null,\n      \"kind\": \"cli\"\n    }\n  ],\n  \"primarySessionId\": null,\n  \"compactionInProgress\": null,\n  \"folderMark\": {\n    \"dev\": \"<dev>\",\n    \"ino\": \"<ino>\",\n    \"birthtimeNs\": \"<birthtimeNs>\"\n  }\n}"
       },
       "tree": [
         "global/",
         "global/projects/",
-        "global/projects/proj-88bfc6a0/",
-        "global/projects/proj-88bfc6a0/index.md",
-        "global/projects/renamed-87e2d788/",
-        "global/projects/renamed-87e2d788/index.md",
+        "global/projects/<key:new>/",
+        "global/projects/<key:new>/index.md",
+        "global/projects/<key:old>/",
+        "global/projects/<key:old>/index.md",
         "workspaces/",
-        "workspaces/renamed-87e2/",
-        "workspaces/renamed-87e2/sessions/",
-        "workspaces/renamed-87e2/sessions/11111111-1111-4111-8111-111111111111/",
-        "workspaces/renamed-87e2/sessions/11111111-1111-4111-8111-111111111111/replay.log",
-        "workspaces/renamed-87e2/turns.jsonl",
-        "workspaces/renamed-87e2/workspace.json"
+        "workspaces/<id:new>/",
+        "workspaces/<id:new>/sessions/",
+        "workspaces/<id:new>/sessions/11111111-1111-4111-8111-111111111111/",
+        "workspaces/<id:new>/sessions/11111111-1111-4111-8111-111111111111/replay.log",
+        "workspaces/<id:new>/turns.jsonl",
+        "workspaces/<id:new>/workspace.json"
       ],
       "projects": [
         "renamed/"

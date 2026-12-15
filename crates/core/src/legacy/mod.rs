@@ -9,6 +9,9 @@ use crate::core::Core;
 use crate::error::CoreError;
 use crate::registry::Registry;
 
+/// 복사 중인 임시 폴더 이름(`<루트>/` 아래). 다 복사한 뒤 `global`로 rename해 게시한다.
+pub(crate) const TEMP_NAME: &str = "global.legacy-copy.tmp";
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LegacyMigrationResult {
     Copied,
@@ -63,25 +66,42 @@ fn copy_tree(from: &Path, to: &Path) -> std::io::Result<()> {
 }
 
 /// `<root>/global`이 비어 있고 `<legacy_root>/global`에 내용이 있으면 복사한다.
+/// 임시 폴더(`<root>/global.legacy-copy.tmp`)에 다 복사한 뒤 한 번에 rename으로 게시하므로 `global/`에는 일부만 옮긴 상태가
+/// 보이지 않는다. 게시 전에 끊겨 남은 임시 폴더는 다음 호출에서 지우고 처음부터 다시 복사한다.
 pub fn migrate_legacy_global_if_needed(
     root: &Path,
     legacy_root: &Path,
 ) -> std::io::Result<LegacyMigrationResult> {
     let target = root.join("global");
     let source = legacy_root.join("global");
+    let temp = root.join(TEMP_NAME);
     if has_entries(&target) {
         return Ok(LegacyMigrationResult::SkippedAlreadyPresent);
+    }
+    // 끊겨 남은 임시 폴더(게시되지 않은 것)는 버린다.
+    if std::fs::symlink_metadata(&temp).is_ok() {
+        std::fs::remove_dir_all(&temp)?;
     }
     if !has_entries(&source) {
         return Ok(LegacyMigrationResult::SkippedNoLegacy);
     }
-    copy_tree(&source, &target)?;
+    if let Err(e) = copy_tree(&source, &temp) {
+        let _ = std::fs::remove_dir_all(&temp);
+        return Err(e);
+    }
+    // 비어 있는 `global/`이 이미 있으면 rename이 그것을 대신한다.
+    if let Err(e) = std::fs::rename(&temp, &target) {
+        let _ = std::fs::remove_dir_all(&temp);
+        return Err(e);
+    }
     Ok(LegacyMigrationResult::Copied)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const TEMP_NAME: &str = super::TEMP_NAME;
 
     fn legacy_fixture(d: &Path) -> std::path::PathBuf {
         let legacy = d.join(".agentbridge");
@@ -129,5 +149,54 @@ mod tests {
             LegacyMigrationResult::SkippedNoLegacy
         );
         assert!(!root.join("global").exists());
+    }
+
+    // 잡는 결함(검토 2-1): 복사 도중 끊기면 일부만 옮긴 `global/`이 완료로 굳어 다음 기동이 복사를 건너뛴다.
+    #[test]
+    fn interrupted_copy_is_not_published_and_next_run_completes() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = tempfile::tempdir().unwrap();
+        let legacy = legacy_fixture(d.path());
+        let bad = legacy.join("global/zz-unreadable.md");
+        std::fs::write(&bad, "x").unwrap();
+        std::fs::set_permissions(&bad, std::fs::Permissions::from_mode(0o000)).unwrap();
+        let root = d.path().join("agentbridge");
+        assert!(migrate_legacy_global_if_needed(&root, &legacy).is_err());
+        assert!(!root.join("global").exists(), "게시 전에는 global/이 없다");
+        std::fs::set_permissions(&bad, std::fs::Permissions::from_mode(0o644)).unwrap();
+        assert_eq!(
+            migrate_legacy_global_if_needed(&root, &legacy).unwrap(),
+            LegacyMigrationResult::Copied
+        );
+        assert!(root.join("global/zz-unreadable.md").exists());
+        assert!(root.join("global/profiles/default/index.md").exists());
+        assert!(!root.join(TEMP_NAME).exists(), "임시 폴더는 남지 않는다");
+    }
+
+    // 잡는 결함(검토 2-1): 게시 전에 프로세스가 죽어 임시 폴더만 남으면 그것을 완료로 보거나 다음 복사에 섞는다.
+    #[test]
+    fn leftover_temp_from_a_crash_is_discarded() {
+        let d = tempfile::tempdir().unwrap();
+        let legacy = legacy_fixture(d.path());
+        let root = d.path().join("agentbridge");
+        std::fs::create_dir_all(root.join(TEMP_NAME).join("profiles")).unwrap();
+        std::fs::write(root.join(TEMP_NAME).join("stale-from-crash"), "찌꺼기").unwrap();
+        assert!(!root.join("global").exists());
+        assert_eq!(
+            migrate_legacy_global_if_needed(&root, &legacy).unwrap(),
+            LegacyMigrationResult::Copied
+        );
+        assert!(!root.join("global/stale-from-crash").exists());
+        assert!(root.join("global/profiles/default/index.md").exists());
+        assert!(!root.join(TEMP_NAME).exists());
+        // 옛 루트가 없어도 남은 임시 폴더는 치운다.
+        std::fs::create_dir_all(root.join(TEMP_NAME)).unwrap();
+        let none = d.path().join("nolegacy");
+        std::fs::remove_dir_all(root.join("global")).unwrap();
+        assert_eq!(
+            migrate_legacy_global_if_needed(&root, &none).unwrap(),
+            LegacyMigrationResult::SkippedNoLegacy
+        );
+        assert!(!root.join(TEMP_NAME).exists());
     }
 }

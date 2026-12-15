@@ -1,5 +1,6 @@
 // 정답(golden) 생성: 저장소와 신원(작업 2-1). 지금 TS 구현(packages/core dist, apps/extension attachmentStore)이 낸 값을
 // crates/core/tests/golden/workspace/ 에 쓴다. 먼저 `pnpm install --offline --frozen-lockfile && pnpm -r build`.
+// pnpm을 못 쓰면 `AB_TS_ROOT=<이미 빌드된 폴더> node scripts/golden/workspace.mjs`.
 //
 //   node scripts/golden/workspace.mjs
 //
@@ -14,6 +15,8 @@ import vm from 'node:vm';
 
 const require = createRequire(import.meta.url);
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
+// TS 구현(빌드된 packages/core dist, apps/extension 소스)을 읽는 폴더. pnpm을 못 쓰는 환경에서는 이미 빌드된 메인 폴더를 준다.
+const tsRoot = process.env.AB_TS_ROOT || root;
 const outDir = path.join(root, 'crates/core/tests/golden/workspace');
 fs.mkdirSync(outDir, { recursive: true });
 
@@ -33,7 +36,7 @@ const setNow = (iso) => {
   fixedMs = RealDate.parse(iso);
 };
 
-const core = require(path.join(root, 'packages/core/dist/index.js'));
+const core = require(path.join(tsRoot, 'packages/core/dist/index.js'));
 const write = (name, value) =>
   fs.writeFileSync(path.join(outDir, name), JSON.stringify(value, null, 2) + '\n');
 const wf = (s) => s.toWellFormed(); // 반쪽 서리게이트는 파일 이름으로 쓸 때와 같이 U+FFFD가 된다.
@@ -116,6 +119,10 @@ const remotes = [
   'https://github.com/한글/저장소.git',
   'https://github.com/a/very-long-' + 'n'.repeat(80) + '.git',
   'https://github.com/.hidden/-weird-.git',
+  'https://github.com/o/한글',
+  'https://github.com/o/저장소.git',
+  'git@github.com:o/한.GIT',
+  'https://github.com/o/é',
 ];
 write('remotes.json', {
   remotes: remotes.map((raw) => {
@@ -157,8 +164,8 @@ write(
 
 // ── 4. 첨부 이름 ── (apps/extension/src/core/attachmentStore.ts를 그대로 옮겨 돌린다)
 {
-  const ts = require(path.join(root, 'apps/extension/node_modules/typescript'));
-  const src = fs.readFileSync(path.join(root, 'apps/extension/src/core/attachmentStore.ts'), 'utf8');
+  const ts = require(path.join(tsRoot, 'apps/extension/node_modules/typescript'));
+  const src = fs.readFileSync(path.join(tsRoot, 'apps/extension/src/core/attachmentStore.ts'), 'utf8');
   const js = ts.transpileModule(src, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: 'ES2022' } }).outputText;
   const mod = { exports: {} };
   const fakeRequire = (id) => {
@@ -383,13 +390,14 @@ write('rw-cases.json', rwCases);
 }
 
 // ── 6. 이어받기 ──
-// 고정 폴더(`/tmp` 실경로) 아래에서 돌린다. id가 경로로 정해지므로 Rust 시험도 같은 자리를 쓴다.
-const takeoverBase = path.join(fs.realpathSync('/tmp'), 'agentbridge-golden-takeover');
+// 실행마다 새 임시 폴더(`/tmp` 실경로 아래)에서 돈다. id·프로젝트 기억 키는 경로로 정해져 실행마다 달라지므로 결과 글자에서
+// `<id:옛>` 같은 자리표시로 바꾼다(`<base>`는 장면 폴더). Rust 시험도 같은 규칙으로 바꾼 뒤 비교한다.
+const takeoverBase = fs.mkdtempSync(path.join(fs.realpathSync('/tmp'), 'ab-golden-takeover-'));
 const maskMarks = (s) => s.replace(/"(dev|ino|birthtimeNs)": "\d+"/g, '"$1": "<$1>"');
 function listTree(dir) {
   const out = [];
   const walk = (d) => {
-    for (const e of fs.readdirSync(d, { withFileTypes: true }).sort((a, b) => (a.name < b.name ? -1 : 1))) {
+    for (const e of fs.readdirSync(d, { withFileTypes: true })) {
       const rel = path.relative(dir, path.join(d, e.name));
       if (e.isDirectory()) {
         out.push(rel + '/');
@@ -402,7 +410,6 @@ function listTree(dir) {
 }
 async function takeoverScene(name, setup) {
   const base = path.join(takeoverBase, name);
-  fs.rmSync(base, { recursive: true, force: true });
   fs.mkdirSync(path.join(base, 'projects'), { recursive: true });
   fs.mkdirSync(path.join(base, 'store'), { recursive: true });
   const store = core.createWorkspaceStore({ rootPathForTesting: path.join(base, 'store') });
@@ -417,7 +424,7 @@ async function takeoverScene(name, setup) {
     resolveProjectProfileId: (cwd) => core.resolveProjectProfileKey(cwd, {}),
     log: () => {},
   };
-  const ctx = { base, store, calls, deps, storeRoot: path.join(base, 'store') };
+  const ctx = { base, store, calls, deps, storeRoot: path.join(base, 'store'), labels: {} };
   const target = await setup(ctx);
   setNow('2026-02-02T00:00:00.000Z');
   const result = await core.takeOverRenamedWorkspace(ctx.storeRoot, target, deps);
@@ -427,14 +434,28 @@ async function takeoverScene(name, setup) {
     const p = path.join(wsDir, id, 'workspace.json');
     if (fs.existsSync(p)) jsons[id] = maskMarks(fs.readFileSync(p, 'utf8'));
   }
-  const rel = (s) => (typeof s === 'string' ? s.split(base).join('<base>') : s);
-  const res = JSON.parse(rel(JSON.stringify(result)));
-  const out = { name, base: '<base>', result: res, calls, workspaceJsons: JSON.parse(rel(JSON.stringify(jsons))), tree: listTree(ctx.storeRoot), projects: listTree(path.join(base, 'projects')) };
+  let text = JSON.stringify({
+    result,
+    calls,
+    workspaceJsons: jsons,
+    tree: listTree(ctx.storeRoot),
+    projects: listTree(path.join(base, 'projects')),
+  });
+  text = text.split(base).join('<base>');
+  // 기억 키(`<이름>-<8자>`)가 id(`<이름>-<4자>`)를 앞에 품으므로 키를 먼저 바꾼다.
+  for (const [label, dir] of Object.entries(ctx.labels)) text = text.split(core.profileIdForPath(dir)).join(`<key:${label}>`);
+  for (const [label, dir] of Object.entries(ctx.labels)) text = text.split(core.deterministicWorkspaceId(dir)).join(`<id:${label}>`);
+  const out = JSON.parse(text);
+  out.workspaceJsons = Object.fromEntries(Object.entries(out.workspaceJsons).sort(([a], [b]) => (a < b ? -1 : 1)));
+  out.tree.sort();
+  out.projects.sort();
+  if (out.result.candidates) out.result.candidates.sort();
   fs.rmSync(base, { recursive: true, force: true });
-  return out;
+  return { name, ...out };
 }
-const seed = async ({ store, base, storeRoot }, oldDir) => {
+const seed = async ({ store, storeRoot, labels }, oldDir, label = 'old') => {
   fs.mkdirSync(oldDir, { recursive: true });
+  labels[label] = oldDir;
   const id = store.getOrCreateWorkspaceId(oldDir);
   await core.syncFolderMark(store, id, oldDir);
   await store.addSession(id, 'claude', 'cli', U1);
@@ -449,20 +470,16 @@ const scenes = [];
 scenes.push(
   await takeoverScene('rename', async (c) => {
     const oldDir = path.join(c.base, 'projects', 'old name');
-    await seed(c, oldDir);
-    fs.mkdirSync(path.join(c.storeRoot, 'workspaces'), { recursive: true });
+    const id = await seed(c, oldDir);
     const newDir = path.join(c.base, 'projects', '새 이름');
     fs.renameSync(oldDir, newDir);
+    c.labels.new = newDir;
     // trees가 있으면 worktree 복구를 부른다.
-    const id = store_id(c, oldDir);
     fs.mkdirSync(path.join(c.storeRoot, 'workspaces', id, 'trees', 'sub-1'), { recursive: true });
     fs.mkdirSync(path.join(c.storeRoot, 'workspaces', id, 'trees', '.hidden'), { recursive: true });
     return core.canonicalWorkspacePath(newDir);
   }),
 );
-function store_id(c, dir) {
-  return core.deterministicWorkspaceId(dir);
-}
 scenes.push(
   await takeoverScene('move', async (c) => {
     const oldDir = path.join(c.base, 'projects', 'proj');
@@ -470,13 +487,13 @@ scenes.push(
     fs.mkdirSync(path.join(c.base, 'projects', 'deeper'), { recursive: true });
     const newDir = path.join(c.base, 'projects', 'deeper', 'proj');
     fs.renameSync(oldDir, newDir);
+    c.labels.new = newDir;
     return core.canonicalWorkspacePath(newDir);
   }),
 );
 scenes.push(
   await takeoverScene('unreadable-mark', async (c) => {
-    const oldDir = path.join(c.base, 'projects', 'proj');
-    await seed(c, oldDir);
+    await seed(c, path.join(c.base, 'projects', 'proj'));
     return core.canonicalWorkspacePath(path.join(c.base, 'projects', 'does-not-exist'));
   }),
 );
@@ -500,6 +517,7 @@ scenes.push(
     fs.writeFileSync(path.join(c.storeRoot, 'workspaces', copyId, 'workspace.json'), JSON.stringify(m, null, 2));
     const newDir = path.join(c.base, 'projects', 'renamed');
     fs.renameSync(oldDir, newDir);
+    c.labels.new = newDir;
     return core.canonicalWorkspacePath(newDir);
   }),
 );
@@ -509,6 +527,7 @@ scenes.push(
     const id = await seed(c, oldDir);
     const newDir = path.join(c.base, 'projects', 'renamed');
     fs.renameSync(oldDir, newDir);
+    c.labels.new = newDir;
     const newId = core.deterministicWorkspaceId(newDir);
     // 1단계(폴더 이동)만 끝난 상태.
     fs.renameSync(path.join(c.storeRoot, 'workspaces', id), path.join(c.storeRoot, 'workspaces', newId));
@@ -522,6 +541,7 @@ scenes.push(
     // 같은 id 자리에 다른 폴더(다른 표지)가 기록돼 있다.
     const other = path.join(c.base, 'other', 'proj');
     fs.mkdirSync(other, { recursive: true });
+    c.labels.other = other;
     const m = JSON.parse(fs.readFileSync(path.join(c.storeRoot, 'workspaces', id, 'workspace.json'), 'utf8'));
     const otherId = core.deterministicWorkspaceId(other);
     fs.renameSync(path.join(c.storeRoot, 'workspaces', id), path.join(c.storeRoot, 'workspaces', otherId));
@@ -536,12 +556,13 @@ scenes.push(
     await seed(c, oldDir);
     const newDir = path.join(c.base, 'projects', 'renamed');
     fs.renameSync(oldDir, newDir);
+    c.labels.new = newDir;
     const newKey = core.profileIdForPath(newDir);
     fs.mkdirSync(path.join(c.storeRoot, 'global', 'projects', newKey), { recursive: true });
     fs.writeFileSync(path.join(c.storeRoot, 'global', 'projects', newKey, 'index.md'), '새 것');
     return core.canonicalWorkspacePath(newDir);
   }),
 );
-write('takeover.json', { baseDir: takeoverBase, scenes });
+write('takeover.json', { scenes });
 fs.rmSync(takeoverBase, { recursive: true, force: true });
 console.log('golden/workspace 생성 완료:', outDir);

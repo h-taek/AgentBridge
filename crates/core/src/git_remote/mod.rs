@@ -58,8 +58,10 @@ pub fn normalize_remote_url(raw: &str) -> String {
         s.replace_range(i..i + 1, "/");
     }
     let mut s = s.trim_end_matches('/').to_owned();
-    if s.len() >= 4 && s[s.len() - 4..].eq_ignore_ascii_case(".git") {
-        s.truncate(s.len() - 4);
+    // 바이트로 검사한다: 끝에서 4바이트 앞이 문자 경계가 아닐 수 있다(한글). ASCII 4바이트가 맞으면 거기가 경계다.
+    let b = s.as_bytes();
+    if b.len() >= 4 && b[b.len() - 4..].eq_ignore_ascii_case(b".git") {
+        s.truncate(b.len() - 4);
     }
     let s = s.trim_end_matches('/');
     let mut out = String::with_capacity(s.len());
@@ -228,6 +230,17 @@ mod tests {
         assert_eq!(n("https://github.com/o/r.git/"), "github.com/o/r");
         assert_eq!(n("  "), "");
         assert_eq!(n("https://github.com//o///r"), "github.com/o/r");
+    }
+
+    // 잡는 결함(검토 2-1): `.git` 접미사를 끝에서 4바이트 앞으로 잘라 검사해, 한글로 끝나는 origin에서 문자 경계가 아니라 패닉한다.
+    #[test]
+    fn korean_ending_origin_does_not_panic() {
+        let n = normalize_remote_url;
+        assert_eq!(n("https://github.com/o/한글"), "github.com/o/한글");
+        assert_eq!(n("https://github.com/o/저장소.git"), "github.com/o/저장소");
+        assert_eq!(n("git@github.com:o/한.GIT"), "github.com/o/한");
+        assert_eq!(n("https://x.com/a.gi"), "x.com/a.gi");
+        assert_eq!(n("https://x.com/é.g"), "x.com/é.g");
     }
 
     // 잡는 결함: remote가 없을 때 경로 키와 remote 키가 섞이거나 id 모양이 어긋난다.

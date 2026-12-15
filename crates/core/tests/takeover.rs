@@ -1,7 +1,10 @@
 //! 이어받기(작업 2-1) 통합 시험: 이름 바꿈·이동·후보 둘·표지 못 읽음·끊긴 이어받기를 TS 정답(golden)과 대조하고,
 //! 실제 git worktree 연결 복구를 확인한다.
 //!
-//! 정답의 id는 폴더 경로로 정해지므로 `/tmp` 아래 고정 폴더(`agentbridge-golden-takeover`)에서 돈다. 이 시험만 그 폴더를 쓴다.
+//! 장면은 실행마다 새 임시 폴더에서 돈다. id·프로젝트 기억 키는 경로로 정해지므로 정답과 같은 자리표시(`<id:이름>`·`<key:이름>`·`<base>`)로
+//! 바꿔 비교한다.
+
+mod common;
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -138,7 +141,8 @@ fn result_json(r: &TakeoverResult, base: &Path) -> Value {
     }
 }
 
-fn run_setup(sc: &Scene, name: &str) -> PathBuf {
+/// 장면을 차려 `(열 폴더, 자리표시 이름 → 폴더)`를 돌려준다. 자리표시(`<id:이름>`·`<key:이름>`)는 정답 파일과 같은 규칙이다.
+fn run_setup(sc: &Scene, name: &str) -> (PathBuf, Vec<(&'static str, PathBuf)>) {
     let p = |rel: &str| sc.base.join("projects").join(rel);
     match name {
         "rename" => {
@@ -148,7 +152,7 @@ fn run_setup(sc: &Scene, name: &str) -> PathBuf {
             std::fs::rename(&old, &new).unwrap();
             std::fs::create_dir_all(sc.paths.tree_dir(&id, "sub-1")).unwrap();
             std::fs::create_dir_all(sc.paths.tree_dir(&id, ".hidden")).unwrap();
-            new
+            (new.clone(), vec![("old", p("old name")), ("new", new)])
         }
         "move" => {
             let old = p("proj");
@@ -156,16 +160,16 @@ fn run_setup(sc: &Scene, name: &str) -> PathBuf {
             std::fs::create_dir_all(p("deeper")).unwrap();
             let new = p("deeper/proj");
             std::fs::rename(&old, &new).unwrap();
-            new
+            (new.clone(), vec![("old", old), ("new", new)])
         }
         "unreadable-mark" => {
             seed(sc, &p("proj"));
-            p("does-not-exist")
+            (p("does-not-exist"), vec![("old", p("proj"))])
         }
         "same-path" => {
             let old = p("proj");
             seed(sc, &old);
-            old
+            (old.clone(), vec![("old", old)])
         }
         "two-candidates" => {
             let old = p("proj");
@@ -181,7 +185,7 @@ fn run_setup(sc: &Scene, name: &str) -> PathBuf {
             write_raw(&copy.join("workspace.json"), &m).unwrap();
             let new = p("renamed");
             std::fs::rename(&old, &new).unwrap();
-            new
+            (new.clone(), vec![("old", old), ("new", new)])
         }
         "resume-interrupted" => {
             let old = p("proj");
@@ -190,7 +194,7 @@ fn run_setup(sc: &Scene, name: &str) -> PathBuf {
             std::fs::rename(&old, &new).unwrap();
             let new_id = workspace_id(Path::new(&canonical_workspace_path(&new)));
             std::fs::rename(sc.paths.workspace_dir(&id), sc.paths.workspace_dir(&new_id)).unwrap();
-            new
+            (new.clone(), vec![("old", old), ("new", new)])
         }
         "other-project-same-name" => {
             let old = p("proj");
@@ -206,7 +210,7 @@ fn run_setup(sc: &Scene, name: &str) -> PathBuf {
             .unwrap();
             m.insert("workspaceId".into(), json!(other_id));
             write_raw(&sc.paths.workspace_json(&other_id), &m).unwrap();
-            other
+            (other.clone(), vec![("old", old), ("other", other)])
         }
         "new-project-key-exists" => {
             let old = p("proj");
@@ -216,7 +220,7 @@ fn run_setup(sc: &Scene, name: &str) -> PathBuf {
             let key = git_remote::profile_id_for_path(&new);
             std::fs::create_dir_all(sc.paths.project_dir(&key)).unwrap();
             std::fs::write(sc.paths.project_index(&key), "새 것").unwrap();
-            new
+            (new.clone(), vec![("old", old), ("new", new)])
         }
         other => panic!("{other}"),
     }
@@ -244,29 +248,21 @@ async fn golden_takeover_scenes() {
         .unwrap(),
     )
     .unwrap();
-    let root = std::fs::canonicalize("/tmp")
-        .unwrap()
-        .join("agentbridge-golden-takeover");
-    assert_eq!(g["baseDir"].as_str().unwrap(), root.to_string_lossy());
-    let _ = std::fs::remove_dir_all(&root);
+    // 실행마다 새 임시 폴더. id·기억 키는 경로로 정해지므로 정답과 같은 자리표시로 바꿔 비교한다.
+    let root = tempfile::Builder::new()
+        .prefix("ab-golden-takeover-")
+        .tempdir_in("/tmp")
+        .unwrap();
+    let root_path = std::fs::canonicalize(root.path()).unwrap();
     for want in g["scenes"].as_array().unwrap() {
         let name = want["name"].as_str().unwrap();
-        let sc = new_scene(&root, name);
-        let target = run_setup(&sc, name);
+        let sc = new_scene(&root_path, name);
+        let (target, labels) = run_setup(&sc, name);
         let target = canonical_workspace_path(&target);
         let deps = Recording {
             calls: Mutex::new(vec![]),
         };
         let r = take_over_renamed_workspace(&sc.paths, Path::new(&target), &deps).await;
-        // 후보 나열 순서는 로그용이라 정렬해서 비교한다.
-        let mut want_result = want["result"].clone();
-        if let Some(c) = want_result
-            .get_mut("candidates")
-            .and_then(Value::as_array_mut)
-        {
-            c.sort_by(|a, b| a.as_str().cmp(&b.as_str()));
-        }
-        assert_eq!(result_json(&r, &sc.base), want_result, "{name}: 결과");
 
         let calls: Vec<Value> = deps
             .calls
@@ -274,16 +270,15 @@ async fn golden_takeover_scenes() {
             .unwrap()
             .iter()
             .map(|(repo, trees)| {
-                let rel = |p: &Path| p.strip_prefix(&sc.base).unwrap().to_string_lossy().replacen("h/agentbridge/", "store/", 1);
+                let rel = |p: &Path| {
+                    p.strip_prefix(&sc.base)
+                        .unwrap()
+                        .to_string_lossy()
+                        .replacen("h/agentbridge/", "store/", 1)
+                };
                 json!({"repo": rel(repo), "trees": trees.iter().map(|t| rel(t)).collect::<Vec<_>>()})
             })
             .collect();
-        assert_eq!(
-            Value::Array(calls),
-            want["calls"],
-            "{name}: worktree 복구 호출"
-        );
-
         let mut jsons = serde_json::Map::new();
         for e in std::fs::read_dir(sc.paths.workspaces_dir())
             .unwrap()
@@ -297,50 +292,47 @@ async fn golden_takeover_scenes() {
                 );
             }
         }
-        let want_jsons: Value = want["workspaceJsons"]
-            .as_object()
-            .unwrap()
-            .iter()
-            .map(|(k, v)| {
-                (
-                    k.clone(),
-                    json!(
-                        v.as_str()
-                            .unwrap()
-                            .replace("<base>", &sc.base.to_string_lossy())
-                    ),
-                )
-            })
-            .collect::<serde_json::Map<_, _>>()
-            .into();
-        let got_jsons: Value = jsons
-            .into_iter()
-            .map(|(k, v)| (k, json!(v.as_str().unwrap().to_owned())))
-            .collect::<serde_json::Map<_, _>>()
-            .into();
-        // 정답의 `<base>`는 가린 글자가 아니라 정답 파일이 쓴 실제 경로다(`baseDir`/<이름>). 같은 이름의 폴더에서 돌므로 그대로 비교한다.
-        assert_eq!(got_jsons, want_jsons, "{name}: workspace.json");
-
-        assert_eq!(
-            list_tree(&sc.store),
-            want["tree"]
-                .as_array()
+        let got = json!({
+            "result": result_json(&r, &sc.base),
+            "calls": calls,
+            "workspaceJsons": jsons,
+            "tree": list_tree(&sc.store),
+            "projects": list_tree(&sc.base.join("projects")),
+        });
+        let mut text = serde_json::to_string(&got).unwrap();
+        text = text.replace(&sc.base.to_string_lossy().into_owned(), "<base>");
+        // 기억 키(`<이름>-<8자>`)가 id(`<이름>-<4자>`)를 앞에 품으므로 키를 먼저 바꾼다.
+        for (label, dir) in &labels {
+            text = text.replace(
+                &git_remote::profile_id_for_path(dir),
+                &format!("<key:{label}>"),
+            );
+        }
+        for (label, dir) in &labels {
+            text = text.replace(&workspace_id(dir), &format!("<id:{label}>"));
+        }
+        let mut got: Value = serde_json::from_str(&text).unwrap();
+        for k in ["tree", "projects"] {
+            got[k]
+                .as_array_mut()
                 .unwrap()
-                .iter()
-                .map(|v| v.as_str().unwrap().to_owned())
-                .collect::<Vec<_>>(),
-            "{name}: 저장소 트리"
-        );
-        assert_eq!(
-            list_tree(&sc.base.join("projects")),
-            want["projects"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .map(|v| v.as_str().unwrap().to_owned())
-                .collect::<Vec<_>>(),
-            "{name}: 프로젝트 폴더"
-        );
+                .sort_by(|a, b| a.as_str().cmp(&b.as_str()));
+        }
+        if let Some(c) = got["result"]
+            .get_mut("candidates")
+            .and_then(Value::as_array_mut)
+        {
+            c.sort_by(|a, b| a.as_str().cmp(&b.as_str()));
+        }
+        let mut want_v = want.clone();
+        want_v.as_object_mut().unwrap().remove("name");
+        for k in ["tree", "projects"] {
+            let a = want_v[k].as_array_mut().unwrap();
+            a.sort_by(|a, b| a.as_str().cmp(&b.as_str()));
+        }
+        for k in ["result", "calls", "workspaceJsons", "tree", "projects"] {
+            assert_eq!(got[k], want_v[k], "{name}: {k}");
+        }
 
         // 대화 기록 바이트는 그대로.
         if matches!(name, "rename" | "move") {
@@ -355,7 +347,6 @@ async fn golden_takeover_scenes() {
             );
         }
     }
-    let _ = std::fs::remove_dir_all(&root);
 }
 
 fn git(dir: &Path, args: &[&str]) {
@@ -415,7 +406,8 @@ async fn takeover_repairs_real_git_worktree() {
     let moved = root.path().join("moved-repo");
     std::fs::rename(&repo, &moved).unwrap();
     let new = canonical_workspace_path(&moved);
-    let r = take_over_renamed_workspace(&paths, Path::new(&new), &SystemDeps).await;
+    let r =
+        take_over_renamed_workspace(&paths, Path::new(&new), &SystemDeps::without_lanes()).await;
     let new_id = workspace_id(Path::new(&new));
     assert_eq!(
         r,
@@ -444,4 +436,141 @@ async fn takeover_repairs_real_git_worktree() {
         "{}",
         String::from_utf8_lossy(&status.stderr)
     );
+}
+
+fn s(v: &Value) -> &str {
+    v.as_str().unwrap()
+}
+
+/// 폴더를 열어 등록하고 세션 하나를 더한 뒤 폴더를 옮긴다. `(옛 id, 옛 경로, 새 경로)`.
+async fn registered_then_moved(
+    t: &common::TestCore,
+    c: &mut common::Client,
+    name: &str,
+) -> (String, PathBuf, PathBuf) {
+    let base = tempfile::Builder::new()
+        .prefix("abt")
+        .tempdir_in("/tmp")
+        .unwrap()
+        .keep();
+    let old = base.join(name);
+    std::fs::create_dir_all(&old).unwrap();
+    let old = std::fs::canonicalize(&old).unwrap();
+    let r = c
+        .request(
+            "host.workspaces.set",
+            json!({"workspaces": [old.to_string_lossy()]}),
+        )
+        .await
+        .unwrap();
+    let id = s(&r["workspaces"][0]["workspaceId"]).to_owned();
+    agentbridge_core::workspace_store::add_session(
+        &t.core,
+        &id,
+        SessionInit::new(U1, Harness::Claude, SessionKind::Cli),
+    )
+    .await
+    .unwrap();
+    let new = base.join(format!("{name}-renamed"));
+    std::fs::rename(&old, &new).unwrap();
+    (id, old, std::fs::canonicalize(&new).unwrap())
+}
+
+// 잡는 결함(검토 2-1): 이어받기가 옛 id의 쓰기 줄을 잡지 않아, 옛 id에 쓰던 작업이 끝나기 전에 폴더가 옮겨지고
+// 그 작업이 옛 자리에 파일을 다시 만들어 새 워크스페이스에는 그 쓰기가 빠진다.
+#[tokio::test]
+async fn takeover_waits_for_old_id_writer_and_carries_its_write() {
+    let t = common::TestCore::start().await;
+    let mut c = t.host().await;
+    let (old_id, _old, new) = registered_then_moved(&t, &mut c, "proj").await;
+    let (held_tx, held_rx) = tokio::sync::oneshot::channel::<()>();
+    let core = t.core.clone();
+    let oid = old_id.clone();
+    let u2 = "22222222-2222-4222-8222-222222222222";
+    let writer = tokio::spawn(async move {
+        let paths = core.paths().clone();
+        core.queues()
+            .workspace(&oid)
+            .run(move || async move {
+                held_tx.send(()).unwrap();
+                tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+                let now = "2026-03-03T00:00:00.000Z";
+                let mut d =
+                    agentbridge_core::workspace_store::read_workspace(&paths, &oid, now).unwrap();
+                d.add_session(&SessionInit::new(u2, Harness::Codex, SessionKind::Cli), now)
+                    .unwrap();
+                agentbridge_core::workspace_store::write_workspace(&paths, &oid, &d).unwrap();
+            })
+            .await
+            .unwrap();
+    });
+    held_rx.await.unwrap();
+    let r = c
+        .request(
+            "host.workspaces.set",
+            json!({"workspaces": [new.to_string_lossy()]}),
+        )
+        .await
+        .unwrap();
+    writer.await.unwrap();
+    let new_id = s(&r["workspaces"][0]["workspaceId"]).to_owned();
+    assert!(
+        !t.core.paths().workspace_dir(&old_id).exists(),
+        "옛 자리에 다시 만들어지지 않는다"
+    );
+    let ids: Vec<String> =
+        agentbridge_core::workspace_store::list_sessions(t.core.paths(), &new_id)
+            .unwrap()
+            .into_iter()
+            .map(|m| m.session_id)
+            .collect();
+    assert_eq!(
+        ids,
+        vec![U1.to_owned(), u2.to_owned()],
+        "기다린 쓰기가 새 워크스페이스로 옮겨진다"
+    );
+}
+
+// 잡는 결함(검토 2-1): 프로젝트 기억 폴더를 기억 줄 없이 옮겨, 기억을 쓰는 중인 작업과 겹친다.
+#[tokio::test]
+async fn takeover_moves_project_memory_inside_the_memory_lane() {
+    let t = common::TestCore::start().await;
+    let mut c = t.host().await;
+    let (_old_id, old, new) = registered_then_moved(&t, &mut c, "proj").await;
+    let old_key = git_remote::profile_id_for_path(&old);
+    let new_key = git_remote::profile_id_for_path(&new);
+    std::fs::create_dir_all(t.core.paths().project_dir(&old_key)).unwrap();
+    std::fs::write(t.core.paths().project_index(&old_key), "기억").unwrap();
+    let (held_tx, held_rx) = tokio::sync::oneshot::channel::<()>();
+    let core = t.core.clone();
+    let writer = tokio::spawn(async move {
+        core.queues()
+            .memory()
+            .run(move || async move {
+                held_tx.send(()).unwrap();
+                tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+            })
+            .await
+            .unwrap();
+    });
+    held_rx.await.unwrap();
+    let new2 = new.clone();
+    let req = tokio::spawn(async move {
+        c.request(
+            "host.workspaces.set",
+            json!({"workspaces": [new2.to_string_lossy()]}),
+        )
+        .await
+        .unwrap()
+    });
+    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    assert!(
+        t.core.paths().project_dir(&old_key).exists(),
+        "기억 줄을 쥔 동안에는 프로젝트 기억 폴더를 옮기지 않는다"
+    );
+    assert!(!t.core.paths().project_dir(&new_key).exists());
+    writer.await.unwrap();
+    req.await.unwrap();
+    assert!(t.core.paths().project_index(&new_key).exists());
+    assert!(!t.core.paths().project_dir(&old_key).exists());
 }
