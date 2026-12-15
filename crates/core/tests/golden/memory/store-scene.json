@@ -4,11 +4,6 @@
     "global": "default",
     "project": "acme-repo-1234abcd"
   },
-  "excluded": [
-    "émile",
-    "ñandu",
-    "日本語-メモ"
-  ],
   "steps": [
     {
       "op": "add",

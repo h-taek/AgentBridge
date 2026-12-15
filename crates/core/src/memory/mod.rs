@@ -40,23 +40,42 @@ pub use write::{WriteCaller, WriteFields, WriteRequest};
 
 /// 워크스페이스 폴더(`workspaces/<id>/`)의 `workspace.json`에 적힌 저장소 경로로 프로젝트 키를 정한다.
 /// 기록이 없거나 경로가 없으면 `None`(프로젝트 자리를 못 정한다).
-pub async fn project_key_for_workspace_dir(workspace_dir: &Path) -> Option<String> {
+///
+/// 키가 origin 기준이면 경로 키 폴더 → origin 키 이전을 기억 줄 안에서 먼저 시도한다(core가 떠 있는 동안 origin이 새로
+/// 생겨도 기존 기억을 이어받은 뒤 새 키를 쓴다). 기억 줄을 쥔 채 부르지 않는다.
+pub async fn project_key_for_workspace_dir(core: &Core, workspace_dir: &Path) -> Option<String> {
     let map = crate::workspace_store::read_raw(&workspace_dir.join("workspace.json")).ok()?;
     let path = map
         .get("workspacePath")
         .and_then(serde_json::Value::as_str)
         .filter(|p| !p.is_empty())?;
-    Some(
-        git_remote::resolve_project_profile_key(Path::new(path))
-            .await
-            .id,
-    )
+    let key = git_remote::resolve_project_profile_key(Path::new(path)).await;
+    if key.keyed_by == git_remote::KeyedBy::Remote && core.readonly_reason().is_none() {
+        adopt_in_lane(core, Path::new(path), &key.id).await;
+    }
+    Some(key.id)
+}
+
+/// 경로 키 프로젝트 폴더를 `key` 자리로 옮긴다(기억 줄 안). 옮겼으면 `memory.changed`.
+async fn adopt_in_lane(core: &Core, cwd: &Path, key: &str) {
+    let projects = core.paths().projects_dir();
+    let (cwd, key) = (cwd.to_path_buf(), key.to_owned());
+    match core
+        .queues()
+        .memory()
+        .run(|| async move { git_remote::adopt_path_keyed_project(&projects, &cwd, &key) })
+        .await
+    {
+        Ok(true) => core.emit_all(Event::MemoryChanged),
+        Ok(false) => {}
+        Err(e) => tracing::warn!("memory: 프로젝트 기억 이전을 시도하지 못했다: {e}"),
+    }
 }
 
 /// 이 워크스페이스에서 기억이 설 수 있는 자리: 전역, 그리고 프로젝트 자리를 정할 수 있으면 프로젝트.
-pub async fn sides_for_workspace_dir(workspace_dir: &Path) -> Vec<Side> {
+pub async fn sides_for_workspace_dir(core: &Core, workspace_dir: &Path) -> Vec<Side> {
     let mut sides = vec![Side::global()];
-    if let Some(key) = project_key_for_workspace_dir(workspace_dir).await {
+    if let Some(key) = project_key_for_workspace_dir(core, workspace_dir).await {
         sides.push(Side::project(key));
     }
     sides
@@ -73,7 +92,7 @@ fn workspace_dir_of(core: &Core, workspace_id: &str) -> Result<PathBuf, CoreErro
 
 async fn project_side(core: &Core, workspace_id: &str) -> Result<Side, CoreError> {
     let dir = workspace_dir_of(core, workspace_id)?;
-    project_key_for_workspace_dir(&dir)
+    project_key_for_workspace_dir(core, &dir)
         .await
         .map(Side::project)
         .ok_or_else(|| CoreError::not_found(write::NO_PROJECT_SIDE))
@@ -109,7 +128,9 @@ pub async fn list_for_cli(
 ) -> Option<Vec<MemoryRecord>> {
     let side = match scope {
         MemoryScope::Global => Side::global(),
-        MemoryScope::Project => Side::project(project_key_for_workspace_dir(workspace_dir).await?),
+        MemoryScope::Project => {
+            Side::project(project_key_for_workspace_dir(core, workspace_dir).await?)
+        }
     };
     Some(store::read_memories(core.paths(), &side))
 }
@@ -120,7 +141,7 @@ pub async fn read_for_cli(
     workspace_dir: &Path,
     name: &str,
 ) -> Option<(MemoryScope, MemoryRecord)> {
-    let sides = sides_for_workspace_dir(workspace_dir).await;
+    let sides = sides_for_workspace_dir(core, workspace_dir).await;
     let (side, rec) = store::find(core.paths(), &sides, crate::transcript::js::trim(name))?;
     if core.readonly_reason().is_none() {
         store::append_read_log(core.paths(), rec.name(), side.scope, &now_iso());
@@ -138,7 +159,7 @@ pub struct LaunchIndexes {
 /// 세션을 띄우기 전에 두 자리의 목차를 기억 파일에서 다시 만든다(spec/02 3.4절). 기억 줄을 잡는다
 /// (세션·워크스페이스 줄을 쥔 채 불러도 된다). 실패한 자리는 `None`이다.
 pub async fn sync_indexes_for_launch(core: &Core, workspace_dir: &Path) -> LaunchIndexes {
-    let sides = sides_for_workspace_dir(workspace_dir).await;
+    let sides = sides_for_workspace_dir(core, workspace_dir).await;
     let paths = core.paths().clone();
     core.queues()
         .memory()

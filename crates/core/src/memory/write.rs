@@ -180,7 +180,7 @@ pub async fn write(
     if is_sub_session(&caller.workspace_dir, caller.session_id.as_deref()) {
         return Err(CoreError::not_allowed(SUB_REFUSAL));
     }
-    let sides = super::sides_for_workspace_dir(&caller.workspace_dir).await;
+    let sides = super::sides_for_workspace_dir(core, &caller.workspace_dir).await;
     let op = parse(req, &sides)?;
     if caller.session_id.as_deref().is_none_or(str::is_empty) {
         return Err(CoreError::not_allowed(NO_SESSION_REFUSAL));

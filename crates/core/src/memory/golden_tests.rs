@@ -286,3 +286,36 @@ fn migrate_scene_matches_ts() {
     assert_eq!((second.migrated, second.backup_dir), (0, None));
     assert_eq!(tree(&global), after);
 }
+
+// 잡는 결함(검토 2-3 첫째): 이전이 새 파일을 쓴 직후·옛 파일을 지운 직후·목차 갱신 전에 끊기면, 다음 기동이 같은 기억에
+// 이름을 하나 더 배정해 복제하거나 목차·빈 폴더 정리를 영영 빠뜨린다. 끊긴 뒤 다시 돌린 결과가 한 번에 끝낸 결과와 같아야 한다.
+#[test]
+fn interrupted_migration_resumes_to_same_result() {
+    use super::migrate::{Stop, migrate_with};
+    let g = golden("migrate-scene.json");
+    let stamp = g["stamp"].as_str().unwrap();
+    let n = g["first"]["migrated"].as_u64().unwrap() as usize;
+    let mut wrong = vec![];
+    for at in [
+        Stop::AfterWrite(0),
+        Stop::AfterWrite(n / 2),
+        Stop::AfterRemove(0),
+        Stop::AfterRemove(n - 1),
+        Stop::BeforeIndex,
+    ] {
+        let tmp = tempfile::tempdir().unwrap();
+        let paths = paths_in(tmp.path());
+        let global = paths.global_dir();
+        for (rel, content) in g["input"].as_object().unwrap() {
+            let p: PathBuf = global.join(rel);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(&p, content.as_str().unwrap()).unwrap();
+        }
+        assert!(migrate_with(&paths, stamp, &|s| s == at).is_err());
+        migrate_legacy(&paths, "20990101-000000").unwrap();
+        if tree(&global) != as_tree(&g["after"]) {
+            wrong.push(at);
+        }
+    }
+    assert!(wrong.is_empty(), "다시 돌린 결과가 다른 지점: {wrong:?}");
+}

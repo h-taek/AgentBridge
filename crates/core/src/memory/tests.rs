@@ -343,3 +343,125 @@ async fn panel_requests_list_pin_and_read() {
         .unwrap_err();
     assert_eq!(e.kind, ErrorKind::Invalid);
 }
+
+fn global_paths(home: &Path) -> (Paths, Side) {
+    let paths = Paths::new(&HomeEnv::isolated(home), false);
+    let g = Side::global();
+    std::fs::create_dir_all(g.docs_dir(&paths)).unwrap();
+    (paths, g)
+}
+
+fn input(name: &str) -> store::AddInput {
+    store::AddInput {
+        name: name.into(),
+        description: "설명".into(),
+        memory_type: crate::types::MemoryType::Feedback,
+        body: "본문".into(),
+    }
+}
+
+const T: &str = "2026-01-02T03:04:05.000Z";
+
+// 잡는 결함(검토 2-3 둘째): 머리말 없는 사용자 파일 `docs/notes.md`가 있는데 `notes`를 추가하면 그 파일을 덮는다.
+#[test]
+fn add_refuses_existing_file_without_header() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (paths, g) = global_paths(tmp.path());
+    let file = g.docs_dir(&paths).join("notes.md");
+    std::fs::write(&file, "# 사용자 메모\n").unwrap();
+    let e = store::add(&paths, &g, std::slice::from_ref(&g), &input("notes"), T).unwrap_err();
+    assert_eq!(e.kind, ErrorKind::Invalid);
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "# 사용자 메모\n");
+}
+
+// 잡는 결함(검토 2-3 둘째): 파일 이름과 머리말 이름이 다른 기억을 이름 변경 없이 고치면 머리말 이름의 파일을 새로 쓰거나
+// 그 자리의 다른 파일을 덮는다.
+#[test]
+fn update_without_rename_rewrites_the_read_file() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (paths, g) = global_paths(tmp.path());
+    let docs = g.docs_dir(&paths);
+    std::fs::write(
+        docs.join("other-file.md"),
+        "---\nname: x\ndescription: d\nmetadata:\n  type: user\n---\n\nold\n",
+    )
+    .unwrap();
+    std::fs::write(docs.join("x.md"), "keep\n").unwrap();
+    let patch = store::Patch {
+        body: Some("new".into()),
+        ..Default::default()
+    };
+    store::update(&paths, std::slice::from_ref(&g), "x", &patch).unwrap();
+    assert_eq!(
+        std::fs::read_to_string(docs.join("x.md")).unwrap(),
+        "keep\n"
+    );
+    assert!(
+        std::fs::read_to_string(docs.join("other-file.md"))
+            .unwrap()
+            .ends_with("\n\nnew\n")
+    );
+}
+
+// 잡는 결함(검토 2-3 둘째): 이름을 바꿀 때 새 이름 자리에 머리말 없는 파일이 있으면 덮고 옛 파일도 지운다.
+#[test]
+fn rename_refuses_occupied_destination() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (paths, g) = global_paths(tmp.path());
+    let docs = g.docs_dir(&paths);
+    store::add(&paths, &g, std::slice::from_ref(&g), &input("x"), T).unwrap();
+    std::fs::write(docs.join("y.md"), "keep\n").unwrap();
+    let before = snapshot(&docs);
+    let patch = store::Patch {
+        name: Some("y".into()),
+        ..Default::default()
+    };
+    let e = store::update(&paths, std::slice::from_ref(&g), "x", &patch).unwrap_err();
+    assert_eq!(e.kind, ErrorKind::Invalid);
+    assert_eq!(snapshot(&docs), before);
+}
+
+// 잡는 결함(검토 2-3 셋째): core가 떠 있는 동안 로컬 저장소에 origin이 생기면 읽기가 새 origin 키 자리를 보고, 경로 키
+// 자리의 기존 기억이 목록에서 사라진다.
+#[tokio::test]
+async fn origin_added_while_running_is_adopted_on_read() {
+    let tmp = tempfile::tempdir().unwrap();
+    let core = core_in(&tmp.path().join("home"));
+    let repo = tmp.path().join("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    git(&repo, &["init", "-q"]);
+    let ws = core.paths().workspace_dir("repo-1234");
+    std::fs::create_dir_all(&ws).unwrap();
+    std::fs::write(
+        ws.join("workspace.json"),
+        json!({ "workspacePath": repo }).to_string(),
+    )
+    .unwrap();
+    let path_side = Side::project(crate::git_remote::profile_id_for_path(&repo));
+    let paths = core.paths().clone();
+    store::add(
+        &paths,
+        &path_side,
+        std::slice::from_ref(&path_side),
+        &input("kept"),
+        T,
+    )
+    .unwrap();
+    let names = |v: Option<Vec<super::MemoryRecord>>| -> Vec<String> {
+        v.unwrap().iter().map(|r| r.name().to_owned()).collect()
+    };
+    let read = || super::list_for_cli(&core, &ws, MemoryScope::Project);
+    assert_eq!(names(read().await), ["kept"]);
+
+    git(
+        &repo,
+        &[
+            "remote",
+            "add",
+            "origin",
+            "https://github.com/acme/repo.git",
+        ],
+    );
+    assert_eq!(names(read().await), ["kept"]);
+    assert!(!path_side.dir(&paths).exists());
+}

@@ -3,16 +3,27 @@
 //
 //   node scripts/golden/memory.mjs
 //
+// pnpm을 못 쓰는 곳에서는 AB_TS_ROOT(이미 빌드된 메인 폴더)를 준다. 출력은 이 스크립트가 있는 저장소에 쓴다.
+//
 // 시각은 `Date`를 고정 시각을 돌려주는 하위 클래스로 바꿔 `Date.now()`와 `new Date()`를 함께 고정하고, 백업 폴더 이름이
-// 지역 시각이라 TZ를 UTC로 둔다. 목차 정렬은 spec이 코드 포인트 순으로 정했으므로, TS `localeCompare`와 순서가 갈리는
-// 이름은 장면에서 빼고 README에 적는다(이 스크립트가 빼고 `excluded`에 남긴다).
+// 지역 시각이라 TZ를 UTC로 둔다. 목차 정렬은 spec이 코드 포인트 순으로 정했고 TS는 `localeCompare`(기본 로케일)라,
+// 기억 이름은 두 순서가 같게 나오는 고정 사례만 쓴다(갈리는 이름은 README에 적고 Rust 단위 시험이 따로 본다).
+// 기본 로케일이 en-US가 아니면 LC_ALL=en_US.UTF-8로 자기를 다시 띄워 어느 기기에서 돌려도 같은 정답을 낸다. 남은 목차가
+// 코드 포인트 순인지도 확인하고, 갈리면 멈춘다.
 process.env.TZ = 'UTC';
 
+import { spawnSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+
+if (new Intl.Collator().resolvedOptions().locale !== 'en-US') {
+  if (process.env.AB_GOLDEN_LOCALE_PINNED) throw new Error('en-US 로케일로 띄우지 못했다');
+  const env = { ...process.env, LANG: 'en_US.UTF-8', LC_ALL: 'en_US.UTF-8', AB_GOLDEN_LOCALE_PINNED: '1' };
+  process.exit(spawnSync(process.execPath, process.argv.slice(1), { stdio: 'inherit', env }).status ?? 1);
+}
 
 const require = createRequire(import.meta.url);
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
@@ -33,7 +44,8 @@ globalThis.Date = class extends RealDate {
   }
 };
 
-const core = require(path.join(root, 'packages/core/dist/index.js'));
+const tsRoot = process.env.AB_TS_ROOT ? path.resolve(process.env.AB_TS_ROOT) : root;
+const core = require(path.join(tsRoot, 'packages/core/dist/index.js'));
 const write = (name, value) => fs.writeFileSync(path.join(outDir, name), JSON.stringify(value, null, 2) + '\n');
 
 // 폴더 아래 전부: 폴더는 `rel/`, 파일은 내용(UTF-8). 경로 순.
@@ -53,24 +65,6 @@ function tree(dir) {
 }
 
 const cp = (a, b) => (a < b ? -1 : a > b ? 1 : 0); // 코드 포인트(UTF-16 단위) 순 — BMP 이름만 쓴다
-// localeCompare와 코드 포인트 순이 갈리는 짝이 없어질 때까지 가장 많이 갈리는 이름부터 뺀다.
-function dropLocaleInversions(names) {
-  const keep = [...new Set(names)];
-  const dropped = [];
-  for (;;) {
-    const count = new Map();
-    for (const a of keep)
-      for (const b of keep)
-        if (a < b && Math.sign(a.localeCompare(b)) !== Math.sign(cp(a, b))) {
-          count.set(a, (count.get(a) ?? 0) + 1);
-          count.set(b, (count.get(b) ?? 0) + 1);
-        }
-    if (count.size === 0) return { keep, dropped };
-    const [worst] = [...count.entries()].sort((x, y) => y[1] - x[1] || cp(x[0], y[0]))[0];
-    dropped.push(worst);
-    keep.splice(keep.indexOf(worst), 1);
-  }
-}
 
 // ── 1. 파일 읽기 ──
 const parseCases = [
@@ -183,8 +177,6 @@ const candidates = [
   ['g', 'alpha-beta', 'feedback', '하이픈', '본문'],
   ['g', 'alpha2', 'feedback', '숫자', '본문'],
   ['g', 'αβγ', 'feedback', '그리스 문자', '본문'],
-  ['g', 'émile', 'feedback', '결합 없는 é', '본문'],
-  ['g', 'ñandu', 'feedback', 'ñ', '본문'],
   ['g', '123', 'feedback', '숫자만', '본문'],
   ['g', '0-start', 'feedback', '0으로 시작', '본문'],
   ['g', 'x'.repeat(60), 'project', '이름 60자', '본문'],
@@ -193,7 +185,6 @@ const candidates = [
   ['g', 'spaced-desc', 'project', 'a    b\tc', '본문'],
   ['g', 'dashboard-url', 'reference', 'https://example.com/dash', '본문'],
   ['g', '티켓-위치', 'reference', '티켓', '본문'],
-  ['g', '日本語-メモ', 'reference', '일본어 이름', '본문'],
   ['p', 'release-flow', 'project', '발행 순서', '본문'],
   ['p', 'release-flow2', 'project', '발행 순서 2', '본문'],
   ['p', 'release2', 'project', '발행 2', '본문'],
@@ -205,12 +196,7 @@ const candidates = [
   ['p', 'p-feedback', 'feedback', '프로젝트 지침', '본문'],
   ['p', 'only-desc', 'feedback', '설명만 다르다', '본문'],
 ];
-const { keep, dropped } = dropLocaleInversions([
-  ...candidates.map((c) => c[1]),
-  'zeta-2',
-  'renamed-flow',
-]);
-const kept = candidates.filter((c) => keep.includes(c[1]));
+const kept = candidates;
 const addOp = ([s, name, type, description, body]) => ({
   op: 'add',
   scope: s === 'g' ? 'global' : 'project',
@@ -254,10 +240,7 @@ const ops = [
   { op: 'delete', target: 'a2' },
   { op: 'delete', target: 'release2' },
   { op: 'pin', scope: 'global', name: '커밋-규칙', pinned: false },
-].filter((o) => {
-  const names = [o.fields?.name, o.target, o.name].filter(Boolean);
-  return names.every((n) => !dropped.includes(n) || n === 'Bad' || n === 'nope');
-});
+];
 
 const sceneRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'ab-golden-memory-'));
 const g = core.getGlobalDir(sceneRoot);
@@ -312,7 +295,6 @@ for (const s of steps)
 write('store-scene.json', {
   now: FIXED,
   sides: { global: G.profileId, project: P.profileId },
-  excluded: dropped,
   steps,
   final: tree(g),
 });
@@ -436,4 +418,4 @@ write('migrate-scene.json', {
 });
 fs.rmSync(migRoot, { recursive: true, force: true });
 
-console.log(`golden/memory: 이름 ${kept.length}개(뺀 이름 ${dropped.join(', ') || '없음'}), 단계 ${steps.length}개`);
+console.log(`golden/memory: 이름 ${kept.length}개, 단계 ${steps.length}개`);

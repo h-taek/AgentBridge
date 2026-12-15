@@ -229,8 +229,9 @@ pub fn add(
     now: &str,
 ) -> Result<PathBuf, CoreError> {
     assert_name_free(paths, sides, &input.name)?;
-    ensure_profile(paths, side, now)?;
     let target = side.docs_dir(paths).join(format!("{}.md", input.name));
+    assert_free_file(&target, &input.name)?;
+    ensure_profile(paths, side, now)?;
     let text = render_memory_file(&MemoryFields {
         name: input.name.clone(),
         description: input.description.clone(),
@@ -238,9 +239,33 @@ pub fn add(
         pinned: false,
         body: input.body.clone(),
     });
-    atomic_write(&target, text.as_bytes())?;
+    publish_new(&target, &input.name, text.as_bytes())?;
     sync_index(paths, side)?;
     Ok(target)
+}
+
+fn occupied(name: &str) -> CoreError {
+    CoreError::invalid(format!(
+        "\"{name}.md\" 파일이 이미 있어 쓰지 않았다. 다른 이름을 쓴다"
+    ))
+}
+
+/// 새 기억 파일 자리가 비어 있는가. 머리말 없는 파일·폴더·심링크도 자리를 차지한 것으로 본다.
+fn assert_free_file(target: &Path, name: &str) -> Result<(), CoreError> {
+    match std::fs::symlink_metadata(target) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(e.into()),
+        Ok(_) => Err(occupied(name)),
+    }
+}
+
+/// 새 자리에 배타 생성한다. 그사이 누가 만들었으면 거절한다.
+fn publish_new(target: &Path, name: &str, bytes: &[u8]) -> Result<(), CoreError> {
+    if crate::fsutil::exclusive_write(target, bytes)? {
+        Ok(())
+    } else {
+        Err(occupied(name))
+    }
 }
 
 /// 준 칸만 바꾼다. 이름을 바꾸면 파일 이름도 바꾸고 고정 표시는 그대로 잇는다. (자리, 새 이름).
@@ -268,12 +293,19 @@ pub fn update(
             .clone()
             .unwrap_or_else(|| rec.fields.body.clone()),
     };
-    if next.name != rec.fields.name {
+    let text = render_memory_file(&next);
+    // 이름을 바꾸지 않으면 읽은 파일을 그 자리에서 고친다(파일 이름이 머리말 이름과 달라도).
+    let target = if next.name == rec.fields.name {
+        rec.path.clone()
+    } else {
+        side.docs_dir(paths).join(format!("{}.md", next.name))
+    };
+    if target == rec.path {
+        atomic_write(&target, text.as_bytes())?;
+    } else {
         assert_name_free(paths, sides, &next.name)?;
-    }
-    let target = side.docs_dir(paths).join(format!("{}.md", next.name));
-    atomic_write(&target, render_memory_file(&next).as_bytes())?;
-    if target != rec.path {
+        assert_free_file(&target, &next.name)?;
+        publish_new(&target, &next.name, text.as_bytes())?;
         match std::fs::remove_file(&rec.path) {
             Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.into()),
             _ => {}

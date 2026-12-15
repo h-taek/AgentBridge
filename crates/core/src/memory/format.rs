@@ -326,4 +326,39 @@ mod tests {
         assert_eq!(back.body, "본문\n\n둘째 줄");
         assert!(back.pinned);
     }
+
+    struct Doc(&'static str);
+    impl IndexDoc for Doc {
+        fn name(&self) -> &str {
+            self.0
+        }
+        fn description(&self) -> &str {
+            ""
+        }
+        fn memory_type(&self) -> MemoryType {
+            MemoryType::User
+        }
+        fn pinned(&self) -> bool {
+            false
+        }
+    }
+
+    // 잡는 결함: 목차 절 안을 로케일 순(`localeCompare`)으로 정렬해 spec/02 3.4절의 코드 포인트 순과 다르게 쓴다. 정답에서 뺀
+    // 이름(로케일 순과 갈리는 것)을 여기서 본다.
+    #[test]
+    fn index_sorts_names_by_code_point() {
+        let docs = [
+            Doc("日本語-メモ"),
+            Doc("ñandu"),
+            Doc("zeta"),
+            Doc("émile"),
+            Doc("사용자"),
+            Doc("role"),
+            Doc("αβγ"),
+        ];
+        assert_eq!(
+            render_index(&docs),
+            "#### user\n\n- role\n- zeta\n- émile\n- ñandu\n- αβγ\n- 日本語-メモ\n- 사용자\n"
+        );
+    }
 }
