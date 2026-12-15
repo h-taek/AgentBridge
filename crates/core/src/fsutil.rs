@@ -49,10 +49,15 @@ const TMP_ATTEMPTS: u32 = 100;
 /// 임시 파일을 배타적으로 만든다. 이름은 `<파일>.<pid>.<ms>.tmp`이고, 같은 이름이 이미 있으면(같은 밀리초의 다른 쓰기)
 /// 밀리초를 올려 다시 시도하고, 100번을 넘으면 `AlreadyExists` 오류를 돌려준다. 그래서 같은 대상에 동시에 써도 임시 파일을 같이 쓰지 않는다.
 fn create_tmp(path: &Path) -> std::io::Result<(PathBuf, std::fs::File)> {
-    let mut ms = SystemTime::now()
+    let ms = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_millis())
         .unwrap_or(0);
+    create_tmp_at(path, ms)
+}
+
+/// `create_tmp`의 본체. 시작 밀리초를 인자로 받아 시험이 시각과 무관하게 고정할 수 있다.
+fn create_tmp_at(path: &Path, mut ms: u128) -> std::io::Result<(PathBuf, std::fs::File)> {
     let name = path
         .file_name()
         .map(|n| n.to_os_string())
@@ -161,26 +166,25 @@ mod tests {
     }
 
     // 잡는 결함(재검토 2-1): 임시 이름 충돌이 계속되면 밀리초만 올리며 끝없이 돈다. 상한 뒤에는 오류여야 한다.
+    // 시작 밀리초를 고정해 시각과 무관하게 충돌 파일을 정확히 상한만큼(경계 둘: 99개면 성공, 100개면 실패) 만든다.
     #[test]
     fn tmp_name_collisions_give_up_after_a_limit() {
         let d = tempfile::tempdir().unwrap();
         let target = d.path().join("busy.txt");
-        let now = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_millis();
-        for ms in now.saturating_sub(100)..now + 600 {
-            std::fs::write(
-                d.path()
-                    .join(format!("busy.txt.{}.{ms}.tmp", std::process::id())),
-                "x",
-            )
-            .unwrap();
+        let tmp_of = |ms: u128| {
+            d.path()
+                .join(format!("busy.txt.{}.{ms}.tmp", std::process::id()))
+        };
+        let start: u128 = 1_000_000;
+        for ms in start..start + u128::from(TMP_ATTEMPTS) - 1 {
+            std::fs::write(tmp_of(ms), "x").unwrap();
         }
-        let e = atomic_write(&target, b"data").expect_err("상한을 넘으면 오류");
+        // 99개가 막고 있으면 100번째 이름(start + 99)을 얻는다.
+        let (got, _f) = create_tmp_at(&target, start).expect("상한 안에서는 성공");
+        assert_eq!(got, tmp_of(start + 99));
+        // 100개째까지 막으면 오류다.
+        let e = create_tmp_at(&target, start).expect_err("상한을 넘으면 오류");
         assert_eq!(e.kind(), std::io::ErrorKind::AlreadyExists);
         assert!(!target.exists());
-        let e = exclusive_write(&target, b"data").expect_err("배타 쓰기도 같다");
-        assert_eq!(e.kind(), std::io::ErrorKind::AlreadyExists);
     }
 }
