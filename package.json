@@ -2,7 +2,7 @@
   "name": "agentbridge",
   "displayName": "AgentBridge",
   "description": "%extension.description%",
-  "version": "0.12.1",
+  "version": "0.12.2",
   "publisher": "h-taek",
   "license": "MIT",
   "repository": {
@@ -327,16 +327,12 @@
     "build": "pnpm -r build",
     "typecheck": "pnpm -r typecheck",
     "lint": "pnpm -r lint",
-    "changeset": "changeset",
-    "version-packages": "changeset version",
-    "release": "pnpm -r build && changeset publish",
     "compile": "pnpm --filter agentbridge-ext compile",
     "test": "pnpm --filter agentbridge-ext test",
     "vscode:prepublish": "pnpm --filter agentbridge-ext run vscode:prepublish",
     "package": "npx vsce package --no-dependencies --target darwin-arm64"
   },
   "devDependencies": {
-    "@changesets/cli": "^2.27.9",
     "esbuild": "^0.25.0",
     "typescript": "^5.6.3"
   }

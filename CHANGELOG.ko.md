@@ -4,6 +4,12 @@
 
 <p align="center"><a href="https://github.com/h-taek/AgentBridge/blob/main/CHANGELOG.md">English</a></p>
 
+## [0.12.2] — 2026-12-15
+
+### Fixed
+
+- **열리지 않던 HTML.** 일부 폴더에서 연 HTML이 뷰어에 보이지 않던 문제를 고쳤다.
+
 ## [0.12.1] — 2026-12-15
 
 ### Fixed

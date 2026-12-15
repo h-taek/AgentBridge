@@ -61,6 +61,27 @@ export function sourceTarget(
   };
 }
 
+// 서버 루트와 첫 페이지를 고른다. 바로가기(심링크)로 연 파일은 실제 위치를 품은 워크스페이스
+// 폴더에서 내보낸다 — 서버는 실제 위치가 루트 밖이면 막으므로, 바로가기가 든 폴더를 루트로
+// 잡으면 열리지 않는다. 실제 위치를 품은 폴더가 없으면(워크스페이스 자체가 바로가기) 연 경로의
+// 폴더를 쓴다. 서버가 루트도 실제 위치로 풀어 비교하므로 그대로 열린다.
+export function serveTarget(
+  file: string,
+  folderOf: (p: string) => string | undefined,
+  realpath: (p: string) => string,
+): { root: string; file: string } | undefined {
+  let real = file;
+  try {
+    real = realpath(file);
+  } catch {
+    // 실제 위치를 못 구하면 연 경로로 간다.
+  }
+  const realRoot = folderOf(real);
+  if (realRoot) return { root: realRoot, file: real };
+  const root = folderOf(file);
+  return root ? { root, file } : undefined;
+}
+
 // 웹뷰가 로드하는 이미지. 모델 로고는 세션 목록·탭이 쓰는 것과 같은 파일이다.
 export interface ViewerAssets {
   claude: string;
@@ -178,15 +199,20 @@ class Viewer {
     }
 
     const webview = this.panel.webview;
-    const folder = vscode.workspace.getWorkspaceFolder(this.uri);
-    if (!folder) {
+    const target = serveTarget(
+      this.uri.fsPath,
+      (p) => vscode.workspace.getWorkspaceFolder(vscode.Uri.file(p))?.uri.fsPath,
+      fs.realpathSync,
+    );
+    if (!target) {
       this.setState(
         'serverError',
         vscode.l10n.t('The viewer serves files inside the workspace folder only.'),
       );
       return;
     }
-    this.root = folder.uri.fsPath;
+    this.root = target.root;
+    this.page = vscode.Uri.file(target.file);
 
     try {
       this.server = await startViewerServer({
@@ -207,7 +233,7 @@ class Viewer {
 
     // 2단계 — 받은 포트만 frame-src에 넣고 iframe을 싣는다.
     const rel = path
-      .relative(this.root, this.uri.fsPath)
+      .relative(this.root, target.file)
       .split(path.sep)
       .map(encodeURIComponent)
       .join('/');

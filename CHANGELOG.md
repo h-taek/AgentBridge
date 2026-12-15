@@ -4,6 +4,12 @@ This project follows the [Keep a Changelog](https://keepachangelog.com/en/1.1.0/
 
 <p align="center"><a href="https://github.com/h-taek/AgentBridge/blob/main/CHANGELOG.ko.md">한국어</a></p>
 
+## [0.12.2] — 2026-12-15
+
+### Fixed
+
+- **HTML that would not open.** HTML files opened from some folders did not show in the viewer.
+
 ## [0.12.1] — 2026-12-15
 
 ### Fixed
