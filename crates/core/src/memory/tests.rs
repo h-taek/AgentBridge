@@ -465,3 +465,169 @@ async fn origin_added_while_running_is_adopted_on_read() {
     assert_eq!(names(read().await), ["kept"]);
     assert!(!path_side.dir(&paths).exists());
 }
+
+/// 로컬 저장소(origin 없음)와 그 워크스페이스 기록, 경로 키 프로젝트 기억 하나.
+fn local_repo(core: &Core, root: &Path) -> (std::path::PathBuf, std::path::PathBuf, Side) {
+    let repo = root.join("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    git(&repo, &["init", "-q"]);
+    let ws = core.paths().workspace_dir("repo-1234");
+    std::fs::create_dir_all(&ws).unwrap();
+    std::fs::write(
+        ws.join("workspace.json"),
+        json!({ "workspacePath": repo, "sessions": [{ "sessionId": "main" }] }).to_string(),
+    )
+    .unwrap();
+    let path_side = Side::project(crate::git_remote::profile_id_for_path(&repo));
+    store::add(
+        core.paths(),
+        &path_side,
+        std::slice::from_ref(&path_side),
+        &input("kept"),
+        T,
+    )
+    .unwrap();
+    (repo, ws, path_side)
+}
+
+// 잡는 결함(재검토 2-3 셋째): 쓰기 A가 경로 키를 정한 뒤, 다른 조회 B가 origin을 보고 폴더를 새 키로 옮기면, A가 옛 키 자리에
+// 프로필을 다시 만들고 성공해 새 기억이 패널에서 숨는다. A가 키를 정한 자리에서 멈추게 하는 장벽으로 순서를 고정한다.
+#[tokio::test]
+async fn key_switch_cannot_slip_between_key_and_write() {
+    let tmp = tempfile::tempdir().unwrap();
+    let core = core_in(&tmp.path().join("home"));
+    let (repo, ws, path_side) = local_repo(&core, tmp.path());
+    let caller = WriteCaller {
+        workspace_dir: ws.clone(),
+        session_id: Some("main".into()),
+    };
+    let (keyed_tx, keyed_rx) = tokio::sync::oneshot::channel::<()>();
+    let (go_tx, go_rx) = tokio::sync::oneshot::channel::<()>();
+    let a = {
+        let core = core.clone();
+        tokio::spawn(async move {
+            write::write_with_hook(&core, &caller, add(Some("project"), "fresh"), async move {
+                keyed_tx.send(()).unwrap();
+                go_rx.await.unwrap();
+            })
+            .await
+        })
+    };
+    keyed_rx.await.unwrap();
+    git(
+        &repo,
+        &[
+            "remote",
+            "add",
+            "origin",
+            "https://github.com/acme/repo.git",
+        ],
+    );
+    let mut b = {
+        let core = core.clone();
+        let ws = ws.clone();
+        tokio::spawn(async move { super::list_for_cli(&core, &ws, MemoryScope::Project).await })
+    };
+    // B는 A가 키를 정하고 쓰기를 마칠 때까지 기억 줄에 들어오지 못해야 한다(옛 구현은 여기서 B가 먼저 끝난다).
+    let early = tokio::time::timeout(Duration::from_millis(500), &mut b).await;
+    go_tx.send(()).unwrap();
+    a.await.unwrap().unwrap();
+    if early.is_err() {
+        b.await.unwrap();
+    }
+
+    let names: Vec<String> = super::list_for_cli(&core, &ws, MemoryScope::Project)
+        .await
+        .unwrap()
+        .iter()
+        .map(|r| r.name().to_owned())
+        .collect();
+    assert_eq!(names, ["fresh", "kept"]);
+    assert!(
+        !path_side.dir(core.paths()).exists(),
+        "옛 키 자리가 다시 생겼다"
+    );
+}
+
+// 잡는 결함(재검토 2-3 셋째): 경로 키 폴더를 새 키로 옮기지 못했는데 새 키로 진행해, 기존 기억이 안 보이고 새 키 자리가 생겨
+// 다음 이전도 막힌다. 옮기지 못하면 옛 키를 쓴다.
+#[tokio::test]
+async fn failed_adoption_keeps_using_path_key() {
+    use std::os::unix::fs::PermissionsExt;
+    let tmp = tempfile::tempdir().unwrap();
+    let core = core_in(&tmp.path().join("home"));
+    let (repo, ws, path_side) = local_repo(&core, tmp.path());
+    git(
+        &repo,
+        &[
+            "remote",
+            "add",
+            "origin",
+            "https://github.com/acme/repo.git",
+        ],
+    );
+    let projects = core.paths().projects_dir();
+    std::fs::set_permissions(&projects, std::fs::Permissions::from_mode(0o555)).unwrap();
+    let caller = WriteCaller {
+        workspace_dir: ws.clone(),
+        session_id: Some("main".into()),
+    };
+    let r = write::write(&core, &caller, add(Some("project"), "fresh")).await;
+    let listed = super::list_for_cli(&core, &ws, MemoryScope::Project).await;
+    std::fs::set_permissions(&projects, std::fs::Permissions::from_mode(0o755)).unwrap();
+    assert_eq!(r.unwrap(), "기억을 썼다 (fresh, 프로젝트).");
+    let names: Vec<String> = listed
+        .unwrap()
+        .iter()
+        .map(|r| r.name().to_owned())
+        .collect();
+    assert_eq!(names, ["fresh", "kept"]);
+    assert!(path_side.docs_dir(core.paths()).join("fresh.md").exists());
+    assert_eq!(
+        std::fs::read_dir(&projects).unwrap().count(),
+        1,
+        "새 키 자리를 만들지 않는다"
+    );
+}
+
+// 잡는 결함(재검토 2-3 둘째): 옛 형식 이전이 끊긴 채 프로젝트 기억이 origin 키로 옮겨지면, 다음 재개가 옛 경로를 건너뛰고
+// 남은 원본을 새 이전으로 다시 배정해 같은 기억이 둘이 된다.
+#[tokio::test]
+async fn pending_journal_follows_adopted_project() {
+    let tmp = tempfile::tempdir().unwrap();
+    let core = core_in(&tmp.path().join("home"));
+    let (repo, ws, path_side) = local_repo(&core, tmp.path());
+    let docs = path_side.docs_dir(core.paths());
+    std::fs::create_dir_all(docs.join("workflows")).unwrap();
+    for n in ["a-0aaaaaa", "b-0bbbbbb"] {
+        std::fs::write(
+            docs.join(format!("workflows/{n}.md")),
+            format!("# t\n\n## Summary\n\n{n}\n\n## Details\n\n본문\n"),
+        )
+        .unwrap();
+    }
+    let stop = |s: super::migrate::Stop| s == super::migrate::Stop::AfterWrite(0);
+    assert!(super::migrate::migrate_with(core.paths(), "20260102-030405", &stop).is_err());
+    git(
+        &repo,
+        &[
+            "remote",
+            "add",
+            "origin",
+            "https://github.com/acme/repo.git",
+        ],
+    );
+    super::list_for_cli(&core, &ws, MemoryScope::Project)
+        .await
+        .unwrap();
+    super::migrate::migrate_legacy(core.paths(), "20990101-000000").unwrap();
+
+    let names: Vec<String> = super::list_for_cli(&core, &ws, MemoryScope::Project)
+        .await
+        .unwrap()
+        .iter()
+        .map(|r| r.name().to_owned())
+        .collect();
+    assert_eq!(names, ["a", "b", "kept"]);
+    assert!(!core.paths().migrate_backup_dir("20990101-000000").exists());
+}

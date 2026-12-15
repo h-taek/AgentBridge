@@ -18,7 +18,8 @@ use crate::types::{MemoryEntry, MemoryScope, MemoryType};
 pub const DEFAULT_PROFILE_ID: &str = "default";
 
 /// 기억이 서는 한 자리: 자리 종류와 그 폴더의 프로필 id(전역은 `default`, 프로젝트는 프로젝트 키).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Side {
     pub scope: MemoryScope,
     pub profile_id: String,

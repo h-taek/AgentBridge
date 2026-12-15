@@ -302,6 +302,7 @@ fn interrupted_migration_resumes_to_same_result() {
         Stop::AfterRemove(0),
         Stop::AfterRemove(n - 1),
         Stop::BeforeIndex,
+        Stop::AfterCleanup,
     ] {
         let tmp = tempfile::tempdir().unwrap();
         let paths = paths_in(tmp.path());

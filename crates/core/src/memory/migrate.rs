@@ -39,6 +39,8 @@ struct LegacyFile {
     path: PathBuf,
     category: String,
     slug: String,
+    /// 원본 바이트의 sha256(16진).
+    sha256: String,
 }
 
 /// JS 정규식 `^`(m 플래그)가 서는 자리: 글 처음과 줄 끝 글자 바로 뒤.
@@ -159,9 +161,8 @@ fn find_legacy(paths: &Paths, sides: &[Side]) -> Vec<LegacyFile> {
         let docs = side.docs_dir(paths);
         for rel in list_md(&docs) {
             let path = docs.join(&rel);
-            let raw = std::fs::read(&path)
-                .map(|b| String::from_utf8_lossy(&b).into_owned())
-                .unwrap_or_default();
+            let bytes = std::fs::read(&path).unwrap_or_default();
+            let raw = String::from_utf8_lossy(&bytes);
             if !is_legacy_memory_file(&raw) {
                 continue;
             }
@@ -173,6 +174,7 @@ fn find_legacy(paths: &Paths, sides: &[Side]) -> Vec<LegacyFile> {
                 path,
                 category: category.to_owned(),
                 slug: parts[parts.len() - 1].to_owned(),
+                sha256: sha256_hex(&bytes),
             });
         }
     }
@@ -313,6 +315,8 @@ pub(crate) enum Stop {
     AfterRemove(usize),
     /// 빈 폴더 정리·목차 갱신 전.
     BeforeIndex,
+    /// 빈 폴더 정리를 마친 뒤(저널을 지우기 전).
+    AfterCleanup,
 }
 
 fn check(stop: &dyn Fn(Stop) -> bool, at: Stop) -> std::io::Result<()> {
@@ -323,8 +327,8 @@ fn check(stop: &dyn Fn(Stop) -> bool, at: Stop) -> std::io::Result<()> {
     }
 }
 
-/// 이전 저널 파일 이름(백업 폴더 안). 백업을 마친 뒤 옮길 원본→대상 매핑을 쓰고, 빈 폴더 정리·목차 갱신까지 끝나면 지운다.
-/// 남아 있으면 그 이전이 끝나지 않은 것이라 다음 기동이 이어 간다.
+/// 이전 저널 파일 이름(백업 폴더 안). 백업을 마친 뒤 옮길 원본→대상 매핑과 정리할 경로를 쓰고, 단계마다 완료를 적는다.
+/// 목차 갱신까지 끝나면 지운다. 남아 있으면 그 이전이 끝나지 않은 것이라 다음 기동이 이어 간다.
 pub const JOURNAL: &str = "journal.json";
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -332,26 +336,55 @@ pub const JOURNAL: &str = "journal.json";
 struct Journal {
     version: u32,
     entries: Vec<JournalEntry>,
+    /// 정리할 분류 폴더(`docs/` 바로 아래). 계획 때 옮길 원본 말고는 `.md`가 없던 것만.
+    cleanup_dirs: Vec<JournalDir>,
+    /// 계획 때 제안 대기열 폴더(`proposals/`)가 있던 자리.
+    proposals: Vec<Side>,
+    /// 목차를 다시 만들 자리(계획 때의 모든 자리).
+    sides: Vec<Side>,
+    /// 빈 폴더·제안 폴더 정리를 마쳤다.
+    cleanup_done: bool,
 }
 
-/// 옮길 파일 하나: 자리, 원본(`docs/` 아래 상대 경로), 배정한 이름, 분류.
+/// 옮길 파일 하나.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct JournalEntry {
-    scope: MemoryScope,
-    profile_id: String,
+    side: Side,
+    /// 원본(`docs/` 아래 상대 경로).
     source: String,
+    /// 배정한 이름(대상은 `docs/<name>.md`).
     name: String,
     category: String,
+    /// 계획 때 원본 바이트의 sha256. 이것과 같은 원본만 옮기고 지운다.
+    source_sha256: String,
+    /// 대상을 게시했다.
+    published: bool,
 }
 
-impl JournalEntry {
-    fn side(&self) -> Side {
-        Side {
-            scope: self.scope,
-            profile_id: self.profile_id.clone(),
-        }
-    }
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct JournalDir {
+    side: Side,
+    dir: String,
+}
+
+fn sha256_hex(bytes: &[u8]) -> String {
+    use sha2::Digest;
+    sha2::Sha256::digest(bytes)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
+fn save_journal(backup: &Path, journal: &Journal) -> std::io::Result<()> {
+    let text = serde_json::to_string_pretty(journal).map_err(std::io::Error::other)?;
+    atomic_write(&backup.join(JOURNAL), text.as_bytes())
+}
+
+fn load_journal(backup: &Path) -> std::io::Result<Journal> {
+    let text = std::fs::read_to_string(backup.join(JOURNAL))?;
+    serde_json::from_str(&text).map_err(std::io::Error::other)
 }
 
 /// `migrate_legacy`와 같고, `stop`이 참을 돌려주는 자리에서 오류로 끊는다(시험).
@@ -360,18 +393,30 @@ pub(crate) fn migrate_with(
     stamp: &str,
     stop: &dyn Fn(Stop) -> bool,
 ) -> std::io::Result<MigrateResult> {
-    // 끊긴 이전부터 이어 간다.
+    // 끊긴 이전부터 이어 간다. 끝나지 못한 저널의 원본은 새 이전에 다시 배정하지 않는다.
     let mut migrated = 0;
     let mut backup_dir = None;
+    let mut held: Vec<PathBuf> = vec![];
     for dir in unfinished_journals(paths) {
-        let text = std::fs::read_to_string(dir.join(JOURNAL))?;
-        let journal: Journal = serde_json::from_str(&text).map_err(std::io::Error::other)?;
-        migrated += run_journal(paths, &dir, &journal, stop)?;
+        let mut journal = load_journal(&dir)?;
+        let (moved, done) = run_journal(paths, &dir, &mut journal, stop)?;
+        migrated += moved;
+        if !done {
+            held.extend(
+                journal
+                    .entries
+                    .iter()
+                    .map(|e| e.side.docs_dir(paths).join(&e.source)),
+            );
+        }
         backup_dir = Some(dir);
     }
 
     let sides = list_sides(paths);
-    let legacy = find_legacy(paths, &sides);
+    let legacy: Vec<LegacyFile> = find_legacy(paths, &sides)
+        .into_iter()
+        .filter(|f| !held.contains(&f.path))
+        .collect();
     if legacy.is_empty() {
         return Ok(MigrateResult {
             migrated,
@@ -379,8 +424,7 @@ pub(crate) fn migrate_with(
         });
     }
 
-    let backup = paths.migrate_backup_dir(stamp);
-    std::fs::create_dir_all(&backup)?;
+    let backup = new_backup_dir(paths, stamp)?;
     for (root, name) in [
         (paths.global_dir().join("profiles"), "profiles"),
         (paths.projects_dir(), "projects"),
@@ -389,21 +433,31 @@ pub(crate) fn migrate_with(
             copy_tree(&root, &backup.join(name))?;
         }
     }
-    let journal = Journal {
-        version: 1,
-        entries: plan(paths, &sides, &legacy),
-    };
-    atomic_write(
-        &backup.join(JOURNAL),
-        serde_json::to_string_pretty(&journal)
-            .map_err(std::io::Error::other)?
-            .as_bytes(),
-    )?;
-    migrated += run_journal(paths, &backup, &journal, stop)?;
+    let mut journal = plan(paths, &sides, &legacy);
+    save_journal(&backup, &journal)?;
+    migrated += run_journal(paths, &backup, &mut journal, stop)?.0;
     Ok(MigrateResult {
         migrated,
         backup_dir: Some(backup),
     })
+}
+
+/// 백업 세대 폴더를 배타 생성한다. 같은 시각의 폴더가 있으면 `-2`, `-3`…을 붙인다.
+fn new_backup_dir(paths: &Paths, stamp: &str) -> std::io::Result<PathBuf> {
+    std::fs::create_dir_all(paths.backups_dir())?;
+    for n in 1.. {
+        let dir = if n == 1 {
+            paths.migrate_backup_dir(stamp)
+        } else {
+            paths.backups_dir().join(format!("migrate-{stamp}-{n}"))
+        };
+        match std::fs::create_dir(&dir) {
+            Ok(()) => return Ok(dir),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(e),
+        }
+    }
+    unreachable!("끝없는 번호")
 }
 
 /// 저널이 남은 백업 폴더(`backups/migrate-*/journal.json`). 이름순.
@@ -421,9 +475,30 @@ fn unfinished_journals(paths: &Paths) -> Vec<PathBuf> {
     dirs
 }
 
-/// 이름을 배정한다. 이름은 전역과 각 프로젝트를 통틀어 겹치지 않아야 한다. 전역 이름은 모든 프로젝트와 함께 서므로 전역을
-/// 먼저 정하고, 프로젝트 이름은 전역과 그 프로젝트 안에서만 겹침을 본다.
-fn plan(paths: &Paths, sides: &[Side], legacy: &[LegacyFile]) -> Vec<JournalEntry> {
+/// 끝나지 않은 저널이 가리키는 자리를 옮긴다(경로 키 프로젝트 폴더를 origin 키로 옮긴 뒤). 기억 줄 안에서 부른다.
+pub(crate) fn retarget_journals(paths: &Paths, from: &Side, to: &Side) -> std::io::Result<()> {
+    for dir in unfinished_journals(paths) {
+        let mut j = load_journal(&dir)?;
+        let before = j.clone();
+        let fix = |s: &mut Side| {
+            if s == from {
+                *s = to.clone();
+            }
+        };
+        j.entries.iter_mut().for_each(|e| fix(&mut e.side));
+        j.cleanup_dirs.iter_mut().for_each(|d| fix(&mut d.side));
+        j.proposals.iter_mut().for_each(fix);
+        j.sides.iter_mut().for_each(fix);
+        if j != before {
+            save_journal(&dir, &j)?;
+        }
+    }
+    Ok(())
+}
+
+/// 이름을 배정하고 정리할 경로를 정한다. 이름은 전역과 각 프로젝트를 통틀어 겹치지 않아야 한다. 전역 이름은 모든 프로젝트와
+/// 함께 서므로 전역을 먼저 정하고, 프로젝트 이름은 전역과 그 프로젝트 안에서만 겹침을 본다.
+fn plan(paths: &Paths, sides: &[Side], legacy: &[LegacyFile]) -> Journal {
     let mut names: Vec<Vec<String>> = sides
         .iter()
         .map(|side| {
@@ -462,78 +537,165 @@ fn plan(paths: &Paths, sides: &[Side], legacy: &[LegacyFile]) -> Vec<JournalEntr
             pick_name(&f.slug, &taken)
         };
         names[own].push(name.clone());
-        let docs = f.side.docs_dir(paths);
         entries.push(JournalEntry {
-            scope: f.side.scope,
-            profile_id: f.side.profile_id.clone(),
+            side: f.side.clone(),
             source: f
                 .path
-                .strip_prefix(&docs)
+                .strip_prefix(f.side.docs_dir(paths))
                 .expect("docs 아래 원본")
                 .to_string_lossy()
                 .into_owned(),
             name,
             category: f.category.clone(),
+            source_sha256: f.sha256.clone(),
+            published: false,
         });
     }
-    entries
+
+    // 정리할 분류 폴더: 옮길 원본 말고는 `.md`가 없는 `docs/` 바로 아래 폴더.
+    let mut cleanup_dirs = vec![];
+    let mut proposals = vec![];
+    for side in sides {
+        let docs = side.docs_dir(paths);
+        let moving: Vec<&str> = entries
+            .iter()
+            .filter(|e| &e.side == side)
+            .map(|e| e.source.as_str())
+            .collect();
+        if let Ok(rd) = std::fs::read_dir(&docs) {
+            let mut dirs: Vec<String> = rd
+                .flatten()
+                .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
+                .map(|e| e.file_name().to_string_lossy().into_owned())
+                .collect();
+            dirs.sort();
+            for dir in dirs {
+                let all_moving = list_md(&docs.join(&dir))
+                    .iter()
+                    .all(|rel| moving.contains(&format!("{dir}/{rel}").as_str()));
+                if all_moving {
+                    cleanup_dirs.push(JournalDir {
+                        side: side.clone(),
+                        dir,
+                    });
+                }
+            }
+        }
+        if std::fs::symlink_metadata(side.dir(paths).join("proposals")).is_ok() {
+            proposals.push(side.clone());
+        }
+    }
+    Journal {
+        version: 2,
+        entries,
+        cleanup_dirs,
+        proposals,
+        sides: sides.to_vec(),
+        cleanup_done: false,
+    }
 }
 
-/// 저널대로 옮긴다. 대상이 이미 있으면 그 원본은 쓴 것으로 보고 다시 쓰지 않는다(이름도 다시 배정하지 않는다).
-/// 끝나면 빈 분류 폴더·제안 폴더를 지우고 모든 자리의 목차를 다시 만든 뒤 저널을 지운다. 옮긴 수.
+/// 저널대로 옮긴다. (이번에 끝낸 항목 수, 저널을 다 마쳤는가).
+///
+/// 항목마다: 원본이 계획 때 지문과 같을 때만 대상을 배타 게시한다. 대상 자리에 이미 파일이 있으면 그것이 같은 원본에서 만든
+/// 내용일 때만(앞 실행이 게시하고 기록 전에 끊김) 게시로 본다. 게시한 뒤에는 지문이 같은 원본만 지운다. 원본을 못 읽거나,
+/// 원본이 바뀌었거나, 대상 자리를 남이 차지했거나, 게시한 대상이 사라졌으면 그 항목을 건너뛰고 저널을 남긴다(다음 기동에 다시).
+/// 모든 항목이 끝나면 저널에 적힌 폴더만 정리하고(한 번만), 목차를 다시 만든 뒤 저널을 지운다.
 fn run_journal(
     paths: &Paths,
     backup: &Path,
-    journal: &Journal,
+    journal: &mut Journal,
     stop: &dyn Fn(Stop) -> bool,
-) -> std::io::Result<usize> {
+) -> std::io::Result<(usize, bool)> {
     let mut moved = 0;
-    for (i, e) in journal.entries.iter().enumerate() {
-        let docs = e.side().docs_dir(paths);
+    let mut pending = false;
+    for i in 0..journal.entries.len() {
+        let e = journal.entries[i].clone();
+        let docs = e.side.docs_dir(paths);
         let (source, target) = (docs.join(&e.source), docs.join(format!("{}.md", e.name)));
-        let source_raw = std::fs::read(&source)
-            .ok()
-            .map(|b| String::from_utf8_lossy(&b).into_owned());
-        if std::fs::symlink_metadata(&target).is_err() {
-            let Some(raw) = &source_raw else { continue };
+        if !e.published {
+            let Ok(bytes) = std::fs::read(&source) else {
+                pending = true;
+                continue;
+            };
+            if sha256_hex(&bytes) != e.source_sha256 {
+                pending = true;
+                continue;
+            }
+            let raw = String::from_utf8_lossy(&bytes);
             let content = render_memory_file(&MemoryFields {
                 name: e.name.clone(),
-                description: js::trim(&collapse_space(&section_of(raw, "Summary"))).to_owned(),
+                description: js::trim(&collapse_space(&section_of(&raw, "Summary"))).to_owned(),
                 memory_type: type_of_category(&e.category),
-                pinned: legacy_pinned(raw),
-                body: section_of(raw, "Details"),
+                pinned: legacy_pinned(&raw),
+                body: section_of(&raw, "Details"),
             });
-            atomic_write(&target, content.as_bytes())?;
+            if !crate::fsutil::exclusive_write(&target, content.as_bytes())?
+                && std::fs::read(&target).ok().as_deref() != Some(content.as_bytes())
+            {
+                pending = true;
+                continue;
+            }
+            check(stop, Stop::AfterWrite(i))?;
+            journal.entries[i].published = true;
+            save_journal(backup, journal)?;
         }
-        check(stop, Stop::AfterWrite(i))?;
-        if source != target {
-            match std::fs::remove_file(&source) {
-                Err(err) if err.kind() != std::io::ErrorKind::NotFound => return Err(err),
-                _ => {}
+        match std::fs::read(&source) {
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+            Err(_) => {
+                pending = true;
+                continue;
+            }
+            Ok(bytes) => {
+                if sha256_hex(&bytes) != e.source_sha256
+                    || std::fs::symlink_metadata(&target).is_err()
+                {
+                    pending = true;
+                    continue;
+                }
+                if source != target {
+                    match std::fs::remove_file(&source) {
+                        Err(err) if err.kind() != std::io::ErrorKind::NotFound => return Err(err),
+                        _ => {}
+                    }
+                }
             }
         }
         check(stop, Stop::AfterRemove(i))?;
         moved += 1;
     }
+    if pending {
+        tracing::warn!(
+            "memory: 이전 저널 {}에 옮기지 못한 항목이 있어 남긴다",
+            backup.display()
+        );
+        return Ok((moved, false));
+    }
     check(stop, Stop::BeforeIndex)?;
 
-    for side in list_sides(paths) {
-        let docs = side.docs_dir(paths);
-        if let Ok(rd) = std::fs::read_dir(&docs) {
-            for e in rd.flatten() {
-                if e.file_type().is_ok_and(|t| t.is_dir()) && list_md(&e.path()).is_empty() {
-                    std::fs::remove_dir_all(e.path())?;
-                }
+    if !journal.cleanup_done {
+        for d in &journal.cleanup_dirs {
+            let dir = d.side.docs_dir(paths).join(&d.dir);
+            if std::fs::symlink_metadata(&dir).is_ok_and(|m| m.is_dir()) && list_md(&dir).is_empty()
+            {
+                std::fs::remove_dir_all(&dir)?;
             }
         }
-        match std::fs::remove_dir_all(side.dir(paths).join("proposals")) {
-            Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e),
-            _ => {}
+        for side in &journal.proposals {
+            match std::fs::remove_dir_all(side.dir(paths).join("proposals")) {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e),
+                _ => {}
+            }
         }
-        store::sync_index(paths, &side)?;
+        journal.cleanup_done = true;
+        save_journal(backup, journal)?;
+    }
+    check(stop, Stop::AfterCleanup)?;
+    for side in &journal.sides {
+        store::sync_index(paths, side)?;
     }
     std::fs::remove_file(backup.join(JOURNAL))?;
-    Ok(moved)
+    Ok((moved, true))
 }
 
 #[cfg(test)]
@@ -570,5 +732,111 @@ mod tests {
         assert!(migrate_legacy(&paths, "20260102-030405").is_err());
         assert_eq!(std::fs::read_to_string(&file).unwrap(), raw);
         assert!(!Side::global().docs_dir(&paths).join("keep.md").exists());
+    }
+
+    const S: &str = "20260102-030405";
+
+    fn legacy(summary: &str) -> String {
+        format!("# t\n\n## Summary\n\n{summary}\n\n## Details\n\n{summary} 본문\n")
+    }
+
+    /// 전역 자리에 옛 형식 둘(`a`, `b` 순서로 옮긴다)과 제안 폴더를 둔다.
+    fn scene() -> (tempfile::TempDir, Paths, PathBuf) {
+        let tmp = tempfile::tempdir().unwrap();
+        let paths = Paths::new(&crate::paths::HomeEnv::isolated(tmp.path()), false);
+        let docs = Side::global().docs_dir(&paths);
+        std::fs::create_dir_all(docs.join("workflows")).unwrap();
+        std::fs::write(docs.join("workflows/a-0aaaaaa.md"), legacy("a")).unwrap();
+        std::fs::write(docs.join("workflows/b-0bbbbbb.md"), legacy("b")).unwrap();
+        std::fs::create_dir_all(Side::global().dir(&paths).join("proposals")).unwrap();
+        (tmp, paths, docs)
+    }
+
+    fn journal_left(paths: &Paths) -> bool {
+        !unfinished_journals(paths).is_empty()
+    }
+
+    // 잡는 결함(재검토 2-3 첫째): 새 파일을 쓴 직후 끊긴 뒤 사용자가 옛 원본을 고치면, 재개가 대상이 있다는 이유로 고친 원본을 지운다.
+    #[test]
+    fn resume_keeps_source_edited_after_publish() {
+        let (_t, paths, docs) = scene();
+        assert!(migrate_with(&paths, S, &|s| s == Stop::AfterWrite(0)).is_err());
+        let a = docs.join("workflows/a-0aaaaaa.md");
+        let edited = format!("{}사용자가 고친 줄\n", legacy("a"));
+        std::fs::write(&a, &edited).unwrap();
+        migrate_legacy(&paths, "20990101-000000").unwrap();
+        assert_eq!(std::fs::read_to_string(&a).unwrap(), edited);
+        assert!(journal_left(&paths), "충돌 항목이 남으면 저널도 남는다");
+        assert!(docs.join("b.md").exists(), "다른 항목은 마저 옮긴다");
+        assert!(
+            !paths.migrate_backup_dir("20990101-000000").exists(),
+            "남은 항목을 새 이전으로 다시 배정하지 않는다"
+        );
+    }
+
+    // 잡는 결함(재검토 2-3 첫째): 게시 전에 끊긴 뒤 사용자가 대상 이름에 파일을 만들면, 재개가 그 파일을 기억으로 보고 원본을 지운다.
+    #[test]
+    fn resume_does_not_take_over_file_created_at_target() {
+        let (_t, paths, docs) = scene();
+        assert!(migrate_with(&paths, S, &|s| s == Stop::AfterRemove(0)).is_err());
+        std::fs::write(docs.join("b.md"), "사용자 파일\n").unwrap();
+        migrate_legacy(&paths, "20990101-000000").unwrap();
+        assert_eq!(
+            std::fs::read_to_string(docs.join("b.md")).unwrap(),
+            "사용자 파일\n"
+        );
+        assert!(docs.join("workflows/b-0bbbbbb.md").exists());
+        assert!(journal_left(&paths));
+    }
+
+    // 잡는 결함(재검토 2-3 첫째): 재개 중 원본을 읽지 못하면 그 항목을 건너뛰고 저널을 지워, 다시 이어 갈 길이 없어진다.
+    #[test]
+    fn unreadable_source_keeps_journal_until_readable() {
+        use std::os::unix::fs::PermissionsExt;
+        let (_t, paths, docs) = scene();
+        assert!(migrate_with(&paths, S, &|s| s == Stop::AfterRemove(0)).is_err());
+        let b = docs.join("workflows/b-0bbbbbb.md");
+        std::fs::set_permissions(&b, std::fs::Permissions::from_mode(0o000)).unwrap();
+        let r = migrate_legacy(&paths, "20990101-000000");
+        std::fs::set_permissions(&b, std::fs::Permissions::from_mode(0o644)).unwrap();
+        r.unwrap();
+        assert!(journal_left(&paths));
+        assert!(b.exists());
+        migrate_legacy(&paths, "20990101-000001").unwrap();
+        assert!(!journal_left(&paths));
+        assert!(!b.exists() && docs.join("b.md").exists());
+    }
+
+    // 잡는 결함(재검토 2-3 둘째): 같은 시각으로 다시 돌리면 기존 백업 폴더를 다시 써서 옛 백업 파일을 덮는다.
+    #[test]
+    fn same_stamp_makes_new_backup_generation() {
+        let (_t, paths, _docs) = scene();
+        let old = paths
+            .migrate_backup_dir(S)
+            .join("profiles/default/docs/workflows/a-0aaaaaa.md");
+        std::fs::create_dir_all(old.parent().unwrap()).unwrap();
+        std::fs::write(&old, "예전 백업\n").unwrap();
+        let r = migrate_legacy(&paths, S).unwrap();
+        assert_eq!(std::fs::read_to_string(&old).unwrap(), "예전 백업\n");
+        assert_eq!(
+            r.backup_dir,
+            Some(paths.backups_dir().join(format!("migrate-{S}-2")))
+        );
+    }
+
+    // 잡는 결함(재검토 2-3 둘째): 정리를 마친 뒤 저널을 지우기 전에 끊기면, 재개가 정리를 다시 해 사용자가 그사이 되살린 폴더를 지운다.
+    #[test]
+    fn resume_does_not_repeat_finished_cleanup() {
+        let (_t, paths, docs) = scene();
+        assert!(migrate_with(&paths, S, &|s| s == Stop::AfterCleanup).is_err());
+        let proposals = Side::global().dir(&paths).join("proposals/keep.json");
+        std::fs::create_dir_all(proposals.parent().unwrap()).unwrap();
+        std::fs::write(&proposals, "{}").unwrap();
+        std::fs::create_dir_all(docs.join("restored")).unwrap();
+        std::fs::write(docs.join("restored/note.txt"), "x").unwrap();
+        migrate_legacy(&paths, "20990101-000000").unwrap();
+        assert!(proposals.exists());
+        assert!(docs.join("restored/note.txt").exists());
+        assert!(!journal_left(&paths));
     }
 }

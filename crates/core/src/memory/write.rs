@@ -177,20 +177,31 @@ pub async fn write(
     caller: &WriteCaller,
     req: WriteRequest,
 ) -> Result<String, CoreError> {
+    write_with_hook(core, caller, req, async {}).await
+}
+
+/// `write`와 같고, 프로젝트 키를 정한 직후 쓰기 전에 `after_key`를 기다린다(시험의 교차 장벽).
+pub(crate) async fn write_with_hook(
+    core: &Core,
+    caller: &WriteCaller,
+    req: WriteRequest,
+    after_key: impl std::future::Future<Output = ()>,
+) -> Result<String, CoreError> {
     if is_sub_session(&caller.workspace_dir, caller.session_id.as_deref()) {
         return Err(CoreError::not_allowed(SUB_REFUSAL));
     }
-    let sides = super::sides_for_workspace_dir(core, &caller.workspace_dir).await;
-    let op = parse(req, &sides)?;
-    if caller.session_id.as_deref().is_none_or(str::is_empty) {
-        return Err(CoreError::not_allowed(NO_SESSION_REFUSAL));
-    }
-    let paths = core.paths().clone();
-    let out = core
-        .queues()
-        .memory()
-        .run(|| async move { apply(&paths, &sides, op, &now_iso()) })
-        .await??;
+    let no_session = caller.session_id.as_deref().is_none_or(str::is_empty);
+    // 키 계산·이전과 쓰기를 같은 기억 줄 안에서 한다(그사이 다른 작업이 프로필을 옮기지 못한다).
+    let out = super::in_lane(core, &caller.workspace_dir, |paths, project| async move {
+        let sides = super::sides_with(project);
+        after_key.await;
+        let op = parse(req, &sides)?;
+        if no_session {
+            return Err(CoreError::not_allowed(NO_SESSION_REFUSAL));
+        }
+        apply(&paths, &sides, op, &now_iso())
+    })
+    .await??;
     core.emit_all(Event::MemoryChanged);
     Ok(out)
 }

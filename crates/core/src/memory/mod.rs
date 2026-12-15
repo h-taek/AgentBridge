@@ -28,6 +28,7 @@ use crate::core::Core;
 use crate::error::CoreError;
 use crate::fsutil::now_iso;
 use crate::git_remote;
+use crate::paths::Paths;
 use crate::protocol::{
     Empty, Event, MemoryListResult, MemoryPathsResult, MemoryReadParams, MemorySetPinnedParams,
     methods,
@@ -38,47 +39,87 @@ use crate::types::{MemoryDoc, MemoryScope};
 pub use store::{MemoryRecord, Side};
 pub use write::{WriteCaller, WriteFields, WriteRequest};
 
-/// 워크스페이스 폴더(`workspaces/<id>/`)의 `workspace.json`에 적힌 저장소 경로로 프로젝트 키를 정한다.
-/// 기록이 없거나 경로가 없으면 `None`(프로젝트 자리를 못 정한다).
-///
-/// 키가 origin 기준이면 경로 키 폴더 → origin 키 이전을 기억 줄 안에서 먼저 시도한다(core가 떠 있는 동안 origin이 새로
-/// 생겨도 기존 기억을 이어받은 뒤 새 키를 쓴다). 기억 줄을 쥔 채 부르지 않는다.
-pub async fn project_key_for_workspace_dir(core: &Core, workspace_dir: &Path) -> Option<String> {
+/// 워크스페이스 폴더(`workspaces/<id>/`)의 `workspace.json`에 적힌 저장소 경로.
+fn repo_of(workspace_dir: &Path) -> Option<PathBuf> {
     let map = crate::workspace_store::read_raw(&workspace_dir.join("workspace.json")).ok()?;
-    let path = map
-        .get("workspacePath")
+    map.get("workspacePath")
         .and_then(serde_json::Value::as_str)
-        .filter(|p| !p.is_empty())?;
-    let key = git_remote::resolve_project_profile_key(Path::new(path)).await;
-    if key.keyed_by == git_remote::KeyedBy::Remote && core.readonly_reason().is_none() {
-        adopt_in_lane(core, Path::new(path), &key.id).await;
-    }
-    Some(key.id)
+        .filter(|p| !p.is_empty())
+        .map(PathBuf::from)
 }
 
-/// 경로 키 프로젝트 폴더를 `key` 자리로 옮긴다(기억 줄 안). 옮겼으면 `memory.changed`.
-async fn adopt_in_lane(core: &Core, cwd: &Path, key: &str) {
-    let projects = core.paths().projects_dir();
-    let (cwd, key) = (cwd.to_path_buf(), key.to_owned());
-    match core
+/// 기억 줄 안에서 부른다. 저장소 `repo`의 프로젝트 자리를 정한다. 키가 origin 기준이면 경로 키 폴더 → origin 키 이전을 먼저
+/// 시도하고(읽기 전용이면 하지 않는다), 옮기지 못해 경로 키 폴더만 남아 있으면 경로 키를 쓴다. 옮겼으면 끝나지 않은 이전
+/// 저널도 새 자리를 가리키게 한다. (자리, 옮겼는가).
+async fn resolve_project_in_lane(paths: &Paths, readonly: bool, repo: &Path) -> (Side, bool) {
+    let key = git_remote::resolve_project_profile_key(repo).await;
+    if key.keyed_by == git_remote::KeyedBy::Path {
+        return (Side::project(key.id), false);
+    }
+    let path_side = Side::project(git_remote::profile_id_for_path(repo));
+    let remote = Side::project(key.id);
+    let adopted = !readonly
+        && git_remote::adopt_path_keyed_project(&paths.projects_dir(), repo, &remote.profile_id);
+    if adopted && let Err(e) = migrate::retarget_journals(paths, &path_side, &remote) {
+        tracing::warn!("memory: 이전 저널의 프로젝트 자리를 고치지 못했다: {e}");
+    }
+    if path_side.dir(paths).exists() && !remote.dir(paths).exists() {
+        (path_side, adopted)
+    } else {
+        (remote, adopted)
+    }
+}
+
+/// 기억 줄을 잡고, 그 안에서 이 워크스페이스의 프로젝트 자리를 정한 뒤(정하지 못하면 `None`) 같은 줄 안에서 `f`를 한다.
+/// 키 계산·이전과 실제 읽기·쓰기가 한 줄 안이라, 그사이 다른 작업이 프로필을 옮기지 못한다. 옮겼으면 `memory.changed`.
+async fn in_lane<T, F, Fut>(core: &Core, workspace_dir: &Path, f: F) -> Result<T, CoreError>
+where
+    F: FnOnce(Paths, Option<Side>) -> Fut,
+    Fut: std::future::Future<Output = T>,
+{
+    let paths = core.paths().clone();
+    let readonly = core.readonly_reason().is_some();
+    let repo = repo_of(workspace_dir);
+    let (out, adopted) = core
         .queues()
         .memory()
-        .run(|| async move { git_remote::adopt_path_keyed_project(&projects, &cwd, &key) })
-        .await
-    {
-        Ok(true) => core.emit_all(Event::MemoryChanged),
-        Ok(false) => {}
-        Err(e) => tracing::warn!("memory: 프로젝트 기억 이전을 시도하지 못했다: {e}"),
+        .run(|| async move {
+            let (project, adopted) = match &repo {
+                Some(r) => {
+                    let (side, adopted) = resolve_project_in_lane(&paths, readonly, r).await;
+                    (Some(side), adopted)
+                }
+                None => (None, false),
+            };
+            (f(paths, project).await, adopted)
+        })
+        .await?;
+    if adopted {
+        core.emit_all(Event::MemoryChanged);
     }
+    Ok(out)
 }
 
-/// 이 워크스페이스에서 기억이 설 수 있는 자리: 전역, 그리고 프로젝트 자리를 정할 수 있으면 프로젝트.
+fn sides_with(project: Option<Side>) -> Vec<Side> {
+    std::iter::once(Side::global()).chain(project).collect()
+}
+
+/// 이 워크스페이스의 프로젝트 키(기억 줄 안에서 정한다, 필요하면 이전 포함). 정하지 못하면 `None`.
+/// 돌려준 뒤에는 키가 바뀔 수 있으니 기억 파일을 쓰는 쪽은 이 모듈의 함수를 쓴다. 기억 줄을 쥔 채 부르지 않는다.
+pub async fn project_key_for_workspace_dir(core: &Core, workspace_dir: &Path) -> Option<String> {
+    in_lane(core, workspace_dir, |_, p| async move {
+        p.map(|s| s.profile_id)
+    })
+    .await
+    .ok()
+    .flatten()
+}
+
+/// 이 워크스페이스에서 기억이 설 수 있는 자리: 전역, 그리고 프로젝트 자리를 정할 수 있으면 프로젝트. 기억 줄을 쥔 채 부르지 않는다.
 pub async fn sides_for_workspace_dir(core: &Core, workspace_dir: &Path) -> Vec<Side> {
-    let mut sides = vec![Side::global()];
-    if let Some(key) = project_key_for_workspace_dir(core, workspace_dir).await {
-        sides.push(Side::project(key));
-    }
-    sides
+    in_lane(core, workspace_dir, |_, p| async move { sides_with(p) })
+        .await
+        .unwrap_or_else(|_| vec![Side::global()])
 }
 
 fn workspace_dir_of(core: &Core, workspace_id: &str) -> Result<PathBuf, CoreError> {
@@ -90,32 +131,43 @@ fn workspace_dir_of(core: &Core, workspace_id: &str) -> Result<PathBuf, CoreErro
     Ok(core.paths().workspace_dir(workspace_id))
 }
 
-async fn project_side(core: &Core, workspace_id: &str) -> Result<Side, CoreError> {
-    let dir = workspace_dir_of(core, workspace_id)?;
-    project_key_for_workspace_dir(core, &dir)
-        .await
-        .map(Side::project)
-        .ok_or_else(|| CoreError::not_found(write::NO_PROJECT_SIDE))
+fn no_project() -> CoreError {
+    CoreError::not_found(write::NO_PROJECT_SIDE)
 }
 
-async fn side_for(
+/// 기억 줄 안에서 한 자리를 정하고 `f`를 한다. 전역은 워크스페이스가 필요 없다.
+async fn with_side<T, F>(
     core: &Core,
     scope: MemoryScope,
     workspace_id: Option<&str>,
-) -> Result<Side, CoreError> {
+    f: F,
+) -> Result<T, CoreError>
+where
+    F: FnOnce(&Paths, &Side) -> Result<T, CoreError>,
+{
     match scope {
-        MemoryScope::Global => Ok(Side::global()),
+        MemoryScope::Global => {
+            let paths = core.paths().clone();
+            core.queues()
+                .memory()
+                .run(|| async move { f(&paths, &Side::global()) })
+                .await?
+        }
         MemoryScope::Project => {
             let id = workspace_id
                 .ok_or_else(|| CoreError::invalid("project 기억에는 workspaceId가 온다"))?;
-            project_side(core, id).await
+            let dir = workspace_dir_of(core, id)?;
+            in_lane(core, &dir, |paths, p| async move {
+                f(&paths, &p.ok_or_else(no_project)?)
+            })
+            .await?
         }
     }
 }
 
 /// 한 자리의 기억을 목차 순서(고정 먼저, 유형 순, 이름 코드 포인트 순)로.
-fn ordered_entries(core: &Core, side: &Side) -> Vec<crate::types::MemoryEntry> {
-    let mut recs = store::read_memories(core.paths(), side);
+fn ordered_entries(paths: &Paths, side: &Side) -> Vec<crate::types::MemoryEntry> {
+    let mut recs = store::read_memories(paths, side);
     format::order_for_index(&mut recs);
     recs.iter().map(MemoryRecord::entry).collect()
 }
@@ -126,13 +178,16 @@ pub async fn list_for_cli(
     workspace_dir: &Path,
     scope: MemoryScope,
 ) -> Option<Vec<MemoryRecord>> {
-    let side = match scope {
-        MemoryScope::Global => Side::global(),
-        MemoryScope::Project => {
-            Side::project(project_key_for_workspace_dir(core, workspace_dir).await?)
-        }
-    };
-    Some(store::read_memories(core.paths(), &side))
+    in_lane(core, workspace_dir, |paths, p| async move {
+        let side = match scope {
+            MemoryScope::Global => Side::global(),
+            MemoryScope::Project => p?,
+        };
+        Some(store::read_memories(&paths, &side))
+    })
+    .await
+    .ok()
+    .flatten()
 }
 
 /// `memory read <name>`: 두 자리를 통틀어 이름으로 찾고, 찾으면 `memory-reads.jsonl`에 `{id, scope, at}`을 남긴다.
@@ -141,12 +196,18 @@ pub async fn read_for_cli(
     workspace_dir: &Path,
     name: &str,
 ) -> Option<(MemoryScope, MemoryRecord)> {
-    let sides = sides_for_workspace_dir(core, workspace_dir).await;
-    let (side, rec) = store::find(core.paths(), &sides, crate::transcript::js::trim(name))?;
-    if core.readonly_reason().is_none() {
-        store::append_read_log(core.paths(), rec.name(), side.scope, &now_iso());
-    }
-    Some((side.scope, rec))
+    let readonly = core.readonly_reason().is_some();
+    let name = crate::transcript::js::trim(name).to_owned();
+    in_lane(core, workspace_dir, |paths, p| async move {
+        let (side, rec) = store::find(&paths, &sides_with(p), &name)?;
+        if !readonly {
+            store::append_read_log(&paths, rec.name(), side.scope, &now_iso());
+        }
+        Some((side.scope, rec))
+    })
+    .await
+    .ok()
+    .flatten()
 }
 
 /// 세션을 띄울 때 지시문에 넣을 목차 경로. 자리 폴더가 없으면 `None`.
@@ -159,41 +220,36 @@ pub struct LaunchIndexes {
 /// 세션을 띄우기 전에 두 자리의 목차를 기억 파일에서 다시 만든다(spec/02 3.4절). 기억 줄을 잡는다
 /// (세션·워크스페이스 줄을 쥔 채 불러도 된다). 실패한 자리는 `None`이다.
 pub async fn sync_indexes_for_launch(core: &Core, workspace_dir: &Path) -> LaunchIndexes {
-    let sides = sides_for_workspace_dir(core, workspace_dir).await;
-    let paths = core.paths().clone();
-    core.queues()
-        .memory()
-        .run(|| async move {
-            let mut out = LaunchIndexes::default();
-            for side in &sides {
-                let p = store::sync_index(&paths, side).unwrap_or_else(|e| {
-                    tracing::warn!("memory: 목차를 다시 만들지 못했다: {e}");
-                    None
-                });
-                match side.scope {
-                    MemoryScope::Global => out.global = p,
-                    MemoryScope::Project => out.project = p,
-                }
+    in_lane(core, workspace_dir, |paths, p| async move {
+        let mut out = LaunchIndexes::default();
+        for side in sides_with(p) {
+            let path = store::sync_index(&paths, &side).unwrap_or_else(|e| {
+                tracing::warn!("memory: 목차를 다시 만들지 못했다: {e}");
+                None
+            });
+            match side.scope {
+                MemoryScope::Global => out.global = path,
+                MemoryScope::Project => out.project = path,
             }
-            out
-        })
-        .await
-        .unwrap_or_default()
+        }
+        out
+    })
+    .await
+    .unwrap_or_default()
 }
 
-/// 워크스페이스 첫 등록: 경로 키 프로젝트 폴더를 origin 키로 옮기고(있으면) `workspaces.json`에 경로를 적는다.
-/// 워크스페이스 줄 안에서 불리고 기억 줄을 잡는다. 실패하면 다음 등록 때 다시 불린다.
+/// 워크스페이스 첫 등록: 경로 키 프로젝트 폴더를 origin 키로 옮기고(있으면) 그 자리의 `workspaces.json`에 경로를 적는다
+/// (옮기지 못했으면 경로 키 자리). 워크스페이스 줄 안에서 불리고 기억 줄을 잡는다. 실패하면 다음 등록 때 다시 불린다.
 pub async fn on_workspace_registered(core: Core, w: WorkspaceRegistered) -> Result<(), CoreError> {
-    let key = git_remote::resolve_project_profile_key(&w.workspace_path).await;
     let paths = core.paths().clone();
+    let readonly = core.readonly_reason().is_some();
     let path = w.workspace_path.clone();
     let adopted = core
         .queues()
         .memory()
         .run(|| async move {
-            let adopted =
-                git_remote::adopt_path_keyed_project(&paths.projects_dir(), &path, &key.id);
-            store::record_project_workspace(&paths, &key.id, &path.to_string_lossy())?;
+            let (side, adopted) = resolve_project_in_lane(&paths, readonly, &path).await;
+            store::record_project_workspace(&paths, &side.profile_id, &path.to_string_lossy())?;
             Ok::<bool, CoreError>(adopted)
         })
         .await??;
@@ -260,36 +316,47 @@ pub fn register(r: &mut Registry) {
     r.on_workspace_registered(on_workspace_registered);
 
     r.handle::<methods::MemoryList, _, _>(|ctx, p| async move {
-        let project = project_side(&ctx.core, &p.workspace_id).await?;
-        Ok(MemoryListResult {
-            global: ordered_entries(&ctx.core, &Side::global()),
-            project: ordered_entries(&ctx.core, &project),
-            project_key: project.profile_id,
+        let dir = workspace_dir_of(&ctx.core, &p.workspace_id)?;
+        in_lane(&ctx.core, &dir, |paths, project| async move {
+            let project = project.ok_or_else(no_project)?;
+            Ok(MemoryListResult {
+                global: ordered_entries(&paths, &Side::global()),
+                project: ordered_entries(&paths, &project),
+                project_key: project.profile_id,
+            })
         })
+        .await?
     });
 
     r.handle::<methods::MemoryRead, _, _>(|ctx, p: MemoryReadParams| async move {
-        let side = side_for(&ctx.core, p.scope, p.workspace_id.as_deref()).await?;
-        let (_, rec) = store::find(ctx.core.paths(), std::slice::from_ref(&side), &p.name)
-            .ok_or_else(|| {
-                CoreError::not_found(format!("\"{}\"에 해당하는 기억이 없다", p.name))
-            })?;
-        Ok(MemoryDoc {
-            entry: rec.entry(),
-            scope: side.scope,
-            body: rec.fields.body,
-        })
+        let name = p.name.clone();
+        with_side(
+            &ctx.core,
+            p.scope,
+            p.workspace_id.as_deref(),
+            |paths, side| {
+                let (_, rec) =
+                    store::find(paths, std::slice::from_ref(side), &name).ok_or_else(|| {
+                        CoreError::not_found(format!("\"{name}\"에 해당하는 기억이 없다"))
+                    })?;
+                Ok(MemoryDoc {
+                    entry: rec.entry(),
+                    scope: side.scope,
+                    body: rec.fields.body,
+                })
+            },
+        )
+        .await
     });
 
     r.handle::<methods::MemorySetPinned, _, _>(|ctx, p: MemorySetPinnedParams| async move {
-        let side = side_for(&ctx.core, p.scope, p.workspace_id.as_deref()).await?;
-        let paths = ctx.core.paths().clone();
-        let changed = ctx
-            .core
-            .queues()
-            .memory()
-            .run(|| async move { store::set_pinned(&paths, &side, &p.name, p.pinned) })
-            .await??;
+        let changed = with_side(
+            &ctx.core,
+            p.scope,
+            p.workspace_id.as_deref(),
+            |paths, side| store::set_pinned(paths, side, &p.name, p.pinned),
+        )
+        .await?;
         if changed {
             ctx.core.emit_all(Event::MemoryChanged);
         }
@@ -297,14 +364,17 @@ pub fn register(r: &mut Registry) {
     });
 
     r.handle::<methods::MemoryPaths, _, _>(|ctx, p| async move {
-        let project = project_side(&ctx.core, &p.workspace_id).await?;
-        let paths = ctx.core.paths();
-        Ok(MemoryPathsResult {
-            global: Side::global()
-                .docs_dir(paths)
-                .to_string_lossy()
-                .into_owned(),
-            project: project.docs_dir(paths).to_string_lossy().into_owned(),
+        let dir = workspace_dir_of(&ctx.core, &p.workspace_id)?;
+        in_lane(&ctx.core, &dir, |paths, project| async move {
+            let project = project.ok_or_else(no_project)?;
+            Ok(MemoryPathsResult {
+                global: Side::global()
+                    .docs_dir(&paths)
+                    .to_string_lossy()
+                    .into_owned(),
+                project: project.docs_dir(&paths).to_string_lossy().into_owned(),
+            })
         })
+        .await?
     });
 }
