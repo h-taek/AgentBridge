@@ -177,13 +177,15 @@ async fn sub_session_writes_to_its_folder_without_compaction() {
         .unwrap();
     let sub_turns = r.core.paths().session_turns_jsonl("w1", "sub1");
     until("서브 기록", || ids(&sub_turns) == ["claude:u1"]).await;
+    // 턴 덧붙이기와 cursor 저장은 같은 쓰기 줄 안에서 차례로 일어나 줄 밖에서는 그 사이가 보인다. 후처리는 줄을 놓은 뒤
+    // 돌므로 그것을 기다린 다음 cursor를 본다.
+    until("후처리", || !r.chatted.lock().unwrap().is_empty()).await;
     assert!(
         r.core
             .paths()
             .session_transcript_cursors("w1", "sub1")
             .exists()
     );
-    until("후처리", || !r.chatted.lock().unwrap().is_empty()).await;
     assert!(!r.core.paths().turns_jsonl("w1").exists());
     assert!(r.compaction.checked.lock().unwrap().is_empty());
 }
