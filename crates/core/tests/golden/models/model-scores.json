@@ -1,0 +1,18 @@
+{
+  "models": {
+    "한글": {
+      "checkedAt": "2026-09-08",
+      "coding": 0,
+      "priceIn": 0.5,
+      "priceOut": 4
+    },
+    "latin": {
+      "checkedAt": "2026-09-07",
+      "reasoning": 89
+    }
+  },
+  "tiers": {
+    "한글": "frontier",
+    "latin": "light"
+  }
+}

@@ -1,0 +1,142 @@
+//! 전역 스킬 3종 설치·조회·제거와 옛 `agentbridge` 스킬 정리(spec/04 1절, spec/02 4.5·4.6절).
+
+use std::path::{Path, PathBuf};
+
+use crate::error::CoreError;
+use crate::fsutil::atomic_write;
+use crate::harness::Harness;
+use crate::paths::HomeEnv;
+use crate::protocol::InstallItem;
+use crate::templates::{
+    CLEANUP_SKILL_DIR_NAME, LEGACY_SKILL_DIR_NAME, ORCHESTRATION_SKILL_DIR_NAME, SKILL_DIR_NAME,
+    SKILL_INSTALL_ORDER, extract_skill_version, render_skill_by_name,
+};
+
+/// 하니스별 전역 스킬 루트 폴더(spec/04 1절).
+/// - claude: `<claude_dir>/skills` (`~/.claude/skills`)
+/// - codex: `~/.agents/skills`
+/// - agy: `~/.gemini/config/skills`
+pub fn skill_root_dir(home: &HomeEnv, harness: Harness) -> PathBuf {
+    match harness {
+        Harness::Claude => home.claude_dir().join("skills"),
+        Harness::Codex => home.agents_dir().join("skills"),
+        Harness::Agy => home.gemini_dir().join("config").join("skills"),
+    }
+}
+
+/// 특정 스킬 파일(`<스킬 루트>/<dir_name>/SKILL.md`) 경로.
+pub fn skill_file_path(home: &HomeEnv, harness: Harness, dir_name: &str) -> PathBuf {
+    skill_root_dir(home, harness)
+        .join(dir_name)
+        .join("SKILL.md")
+}
+
+fn write_if_changed(path: &Path, content: &str) -> Result<bool, CoreError> {
+    match std::fs::read(path) {
+        Ok(existing) if existing == content.as_bytes() => return Ok(false),
+        Ok(_) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(CoreError::from(e)),
+    }
+    atomic_write(path, content.as_bytes())?;
+    Ok(true)
+}
+
+/// 옛 `<skills_root>/agentbridge/SKILL.md`를 걷는다(spec/04 1절).
+/// 심볼릭 링크는 따라가지 않는다: `agentbridge`가 실제 폴더이고 `SKILL.md`가 일반 파일이며
+/// 본문에 `@agentbridge-skill-version` 표지가 있을 때만 지운다. 폴더는 비었을 때만 지운다.
+pub fn remove_legacy_skill(skills_root: &Path) -> Option<PathBuf> {
+    let dir = skills_root.join(LEGACY_SKILL_DIR_NAME);
+    let file = dir.join("SKILL.md");
+
+    let dir_meta = std::fs::symlink_metadata(&dir).ok()?;
+    if dir_meta.file_type().is_symlink() || !dir_meta.is_dir() {
+        return None;
+    }
+
+    let file_meta = std::fs::symlink_metadata(&file).ok()?;
+    if file_meta.file_type().is_symlink() || !file_meta.is_file() {
+        return None;
+    }
+
+    let content = std::fs::read_to_string(&file).ok()?;
+    if !content.contains("@agentbridge-skill-version") {
+        return None;
+    }
+
+    std::fs::remove_file(&file).ok()?;
+    let _ = std::fs::remove_dir(&dir);
+    Some(file)
+}
+
+/// 해당 하니스에 세 전역 스킬을 순서대로(`orchestration` → `cleanup` → `cli`) 설치하고
+/// 옛 `agentbridge` 스킬을 정리한다. 전역 스킬에 박히는 CLI 경로는 늘 설치본 경로다(spec/04 1절).
+/// 돌려주는 경로는 `agentbridge-cli/SKILL.md`다.
+pub fn install_skills(home: &HomeEnv, harness: Harness) -> Result<PathBuf, CoreError> {
+    let cli_path = home.installed_exe();
+    let mut cli_skill_path = skill_file_path(home, harness, SKILL_DIR_NAME);
+
+    for dir_name in SKILL_INSTALL_ORDER {
+        let target = skill_file_path(home, harness, dir_name);
+        let content = render_skill_by_name(dir_name, &cli_path)
+            .expect("SKILL_INSTALL_ORDER names known skills");
+        write_if_changed(&target, &content)?;
+        if dir_name == SKILL_DIR_NAME {
+            cli_skill_path = target;
+        }
+    }
+
+    let _ = remove_legacy_skill(&skill_root_dir(home, harness));
+    Ok(cli_skill_path)
+}
+
+/// 세 하니스의 `agentbridge-cli` 스킬 설치 상태를 읽는다(`install.status`·`status`용).
+pub fn inspect_skills(home: &HomeEnv) -> Vec<InstallItem> {
+    Harness::ALL
+        .into_iter()
+        .map(|harness| {
+            let path = skill_file_path(home, harness, SKILL_DIR_NAME);
+            let (installed, version) = match std::fs::read_to_string(&path) {
+                Ok(raw) => (true, extract_skill_version(&raw)),
+                Err(_) => (false, None),
+            };
+            InstallItem {
+                harness,
+                path: path.to_string_lossy().into_owned(),
+                installed,
+                version,
+            }
+        })
+        .collect()
+}
+
+/// 세 하니스에서 우리 스킬 3종과 표지 있는 옛 `agentbridge` 스킬을 모두 걷는다.
+/// 비게 된 스킬 폴더만 지우고, 남의 파일이 든 폴더는 보존한다.
+pub fn uninstall_skills(home: &HomeEnv) -> Vec<PathBuf> {
+    let mut removed = Vec::new();
+    let dirs = [
+        SKILL_DIR_NAME,
+        ORCHESTRATION_SKILL_DIR_NAME,
+        CLEANUP_SKILL_DIR_NAME,
+    ];
+
+    for harness in Harness::ALL {
+        for dir_name in dirs {
+            let file = skill_file_path(home, harness, dir_name);
+            if let Ok(meta) = std::fs::symlink_metadata(&file)
+                && !meta.is_dir()
+                && std::fs::remove_file(&file).is_ok()
+            {
+                if let Some(parent) = file.parent() {
+                    let _ = std::fs::remove_dir(parent);
+                }
+                removed.push(file);
+            }
+        }
+        if let Some(legacy) = remove_legacy_skill(&skill_root_dir(home, harness)) {
+            removed.push(legacy);
+        }
+    }
+
+    removed
+}

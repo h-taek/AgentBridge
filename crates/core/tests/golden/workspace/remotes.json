@@ -1,0 +1,120 @@
+{
+  "remotes": [
+    {
+      "raw": "git@github.com:h-taek/AgentBridge.git",
+      "normalized": "github.com/h-taek/agentbridge",
+      "profileId": "h-taek-agentbridge-73eeedf2"
+    },
+    {
+      "raw": "https://github.com/h-taek/AgentBridge",
+      "normalized": "github.com/h-taek/agentbridge",
+      "profileId": "h-taek-agentbridge-73eeedf2"
+    },
+    {
+      "raw": "https://github.com/h-taek/AgentBridge.git/",
+      "normalized": "github.com/h-taek/agentbridge",
+      "profileId": "h-taek-agentbridge-73eeedf2"
+    },
+    {
+      "raw": "ssh://git@github.com:22/h-taek/Agent.git",
+      "normalized": "github.com/h-taek/agent",
+      "profileId": "h-taek-agent-c2cdd79f"
+    },
+    {
+      "raw": "ssh://git@github.com/h-taek/Agent.git",
+      "normalized": "github.com/h-taek/agent",
+      "profileId": "h-taek-agent-c2cdd79f"
+    },
+    {
+      "raw": "GIT@GitHub.com:Org/Repo.GIT",
+      "normalized": "github.com/org/repo",
+      "profileId": "org-repo-4c06e3f1"
+    },
+    {
+      "raw": "https://user:pw@host.example.com:8443/a/b/c.git",
+      "normalized": "host.example.com/a/b/c",
+      "profileId": "b-c-0e3cdf4d"
+    },
+    {
+      "raw": "git://example.org/x.git",
+      "normalized": "example.org/x",
+      "profileId": "example.org-x-6fabb83c"
+    },
+    {
+      "raw": "file:///srv/repos/proj.git",
+      "normalized": "/srv/repos/proj",
+      "profileId": "repos-proj-0e22c6a3"
+    },
+    {
+      "raw": "/srv/repos/local.git",
+      "normalized": "/srv/repos/local",
+      "profileId": "repos-local-004a25c9"
+    },
+    {
+      "raw": "  https://github.com/a/b  ",
+      "normalized": "github.com/a/b",
+      "profileId": "a-b-b703f2af"
+    },
+    {
+      "raw": "",
+      "normalized": "",
+      "profileId": null
+    },
+    {
+      "raw": "https://github.com//a///b",
+      "normalized": "github.com/a/b",
+      "profileId": "a-b-b703f2af"
+    },
+    {
+      "raw": "host:path/to/repo",
+      "normalized": "host/path/to/repo",
+      "profileId": "to-repo-60fc5772"
+    },
+    {
+      "raw": "https://gitlab.com/group/sub/project.git",
+      "normalized": "gitlab.com/group/sub/project",
+      "profileId": "sub-project-c445a1c8"
+    },
+    {
+      "raw": "https://github.com/한글/저장소.git",
+      "normalized": "github.com/한글/저장소",
+      "profileId": "repo-e4ddd66b"
+    },
+    {
+      "raw": "https://github.com/a/very-long-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn.git",
+      "normalized": "github.com/a/very-long-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn",
+      "profileId": "a-very-long-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn-c1cb8d01"
+    },
+    {
+      "raw": "https://github.com/.hidden/-weird-.git",
+      "normalized": "github.com/.hidden/-weird-",
+      "profileId": "hidden--weird-036349ea"
+    }
+  ],
+  "paths": [
+    {
+      "path": "/golden/project",
+      "profileId": "project-889e4941"
+    },
+    {
+      "path": "/golden/My Project",
+      "profileId": "My-Project-f1f4cf6f"
+    },
+    {
+      "path": "/golden/한글 폴더",
+      "profileId": "project-0f2acab5"
+    },
+    {
+      "path": "/golden/zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz",
+      "profileId": "zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz-95220b58"
+    },
+    {
+      "path": "/golden/..",
+      "profileId": "project-8a5edab2"
+    },
+    {
+      "path": "/",
+      "profileId": "project-8a5edab2"
+    }
+  ]
+}

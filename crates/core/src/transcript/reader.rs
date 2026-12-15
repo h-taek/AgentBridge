@@ -1,0 +1,595 @@
+//! 하니스별 transcript 리더(순수 함수)와 턴 마감 공통 규칙(spec/03 7.2·8.1절).
+//!
+//! 리더는 레코드 묶음 + carry(아직 닫히지 않은 턴) → 완료 턴 + 새 carry + `consumed`(미완 턴의 첫 레코드 자리)다.
+//! 턴 확정: 하니스별 완료 표시(claude 답변 text가 실린 `end_turn`, codex `task_complete`, agy 종료 신호), 다음 사용자
+//! 입력이 오면 직전 미완 턴 강제 기록, 세션 끝에 미완 꼬리 기록(`finalize_carry`). 답변·도구가 모두 없는 턴은 버린다.
+
+use regex::Regex;
+use serde::Serialize;
+use serde_json::{Map, Value};
+use std::sync::LazyLock;
+
+use super::js;
+use crate::harness::Harness;
+use crate::types::{AssistantDetail, TurnRecord, TurnToolCall, turn_cap};
+
+/// 리더가 `TurnRecord`를 채우는 데 쓰는 세션 문맥.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReaderCtx {
+    pub workspace_id: String,
+    pub session_id: String,
+    pub detail: AssistantDetail,
+    /// 종료 신호가 '이 턴은 온전히 끝났다'고 알려 온 읽기인가. agy만 이것으로 턴을 닫는다.
+    pub turn_closed: bool,
+}
+
+/// 아직 닫히지 않은 턴.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OpenTurn {
+    /// 결정적 턴 id의 근거(하니스별 고유 키).
+    pub source_key: String,
+    pub user: String,
+    pub started_at: String,
+    pub last_at: String,
+    pub assistant_parts: Vec<String>,
+    pub tool_calls: Vec<TurnToolCall>,
+    /// 도구 호출 id → `tool_calls` 자리. 호출과 결과가 다른 읽기에 걸려도 요약을 잇는다(claude·codex).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tool_call_by_id: Option<Map<String, Value>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Carry {
+    pub open: Option<OpenTurn>,
+    /// 턴 순번(타임스탬프·step이 없는 입력의 턴 id 근거).
+    pub turn_index: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct ConsumeResult {
+    pub turns: Vec<TurnRecord>,
+    pub carry: Carry,
+    /// 완료로 확정된 턴들까지의 레코드 수(= 미완 턴의 첫 레코드 자리). 열린 턴이 없으면 레코드 수.
+    pub consumed: usize,
+}
+
+/// 하니스별 리더.
+pub fn consume(
+    harness: Harness,
+    records: &[Value],
+    carry: Carry,
+    ctx: &ReaderCtx,
+) -> ConsumeResult {
+    match harness {
+        Harness::Claude => claude(records, carry, ctx),
+        Harness::Codex => codex(records, carry, ctx),
+        Harness::Agy => agy(records, carry, ctx),
+    }
+}
+
+// ─── 공통 규칙 ───
+
+/// 제어문자(개행·탭 제외)를 지운다. NUL이 기록에 박히면 정제 프롬프트 인자가 거절된다.
+pub fn strip_control_chars(s: &str) -> String {
+    s.chars()
+        .filter(|&c| !matches!(c, '\u{0}'..='\u{8}' | '\u{B}'..='\u{1F}' | '\u{7F}'))
+        .collect()
+}
+
+/// 상세도별 앞뒤 나눔(UTF-16 단위).
+pub fn apply_detail_cap(body: &str, detail: AssistantDetail) -> String {
+    let (chars, head, tail) = detail.cap();
+    let u: Vec<u16> = body.encode_utf16().collect();
+    if u.len() <= chars {
+        return body.to_owned();
+    }
+    format!(
+        "{}\n…[truncated]…\n{}",
+        js::slice16(&u, 0, head),
+        js::slice16(&u, u.len() - tail, u.len())
+    )
+}
+
+/// 사용자 글 8KB(UTF-8 바이트) 상한. 64 UTF-16 단위씩 줄여 맞춘다(TS와 같은 자리에서 끊는다).
+fn apply_user_cap(text: &str) -> String {
+    let u: Vec<u16> = text.encode_utf16().collect();
+    if js::utf8_len16(&u) <= turn_cap::USER_BYTES {
+        return text.to_owned();
+    }
+    let mut cut = u.len() as i64;
+    while cut > 0 && js::utf8_len16(&u[..cut as usize]) > turn_cap::USER_BYTES {
+        cut -= 64;
+    }
+    format!("{}…[truncated]", js::slice16(&u, 0, cut.max(0) as usize))
+}
+
+/// 결정적 턴 id(spec/03 7.2절).
+pub fn turn_id(harness: Harness, source_key: &str) -> String {
+    format!("{}:{source_key}", harness.as_str())
+}
+
+/// 도구 인자를 표시용 글로: 문자열은 그대로, 그 밖은 JSON(undefined·null은 `""`). 500자 상한.
+fn tool_arg(input: Option<&Value>) -> String {
+    let raw = match input {
+        Some(Value::String(s)) => s.clone(),
+        Some(v) if !v.is_null() => js::stringify(v),
+        _ => "\"\"".to_owned(),
+    };
+    let s = strip_control_chars(&raw);
+    if js::len16(&s) > turn_cap::TOOL_ARG_CHARS {
+        format!("{}…", js::head16(&s, turn_cap::TOOL_ARG_CHARS))
+    } else {
+        s
+    }
+}
+
+/// `String(x ?? 'tool')`.
+fn tool_name(v: Option<&Value>) -> String {
+    js::present(v).map_or_else(|| "tool".to_owned(), js::string)
+}
+
+/// 시각 칸(`x ?? ''`).
+fn time_of(v: Option<&Value>) -> String {
+    js::present(v).map(js::string).unwrap_or_default()
+}
+
+/// 열린 턴을 완성된 `TurnRecord`로.
+pub fn finalize_turn(open: &OpenTurn, harness: Harness, ctx: &ReaderCtx) -> TurnRecord {
+    let user = apply_user_cap(&strip_control_chars(&open.user));
+    let body = apply_detail_cap(
+        &strip_control_chars(js::trim(&open.assistant_parts.join("\n"))),
+        ctx.detail,
+    );
+    let or = |a: &str, b: &str| {
+        if a.is_empty() {
+            b.to_owned()
+        } else {
+            a.to_owned()
+        }
+    };
+    TurnRecord {
+        id: turn_id(harness, &open.source_key),
+        workspace_id: ctx.workspace_id.clone(),
+        session_id: ctx.session_id.clone(),
+        model: harness,
+        started_at: or(&open.started_at, &open.last_at),
+        completed_at: or(&open.last_at, &open.started_at),
+        user_bytes: user.len() as u64,
+        user,
+        assistant_body_bytes: body.len() as u64,
+        assistant_body: body,
+        tool_calls: open.tool_calls.clone(),
+    }
+}
+
+/// 답변 text(공백 제외) 또는 도구 호출이 있는가.
+pub fn has_turn_content(open: &OpenTurn) -> bool {
+    open.assistant_parts.iter().any(|s| !js::trim(s).is_empty()) || !open.tool_calls.is_empty()
+}
+
+/// 세션 끝: carry에 열린 채 남은 턴을 기록한다. 없거나 비었으면 없다.
+pub fn finalize_carry(carry: &Carry, harness: Harness, ctx: &ReaderCtx) -> Option<TurnRecord> {
+    carry
+        .open
+        .as_ref()
+        .filter(|o| has_turn_content(o))
+        .map(|o| finalize_turn(o, harness, ctx))
+}
+
+/// 리더 셋이 같이 쓰는 진행 상태.
+struct Walk<'a> {
+    harness: Harness,
+    ctx: &'a ReaderCtx,
+    turns: Vec<TurnRecord>,
+    open: Option<OpenTurn>,
+    turn_index: u64,
+    open_start: usize,
+}
+
+impl<'a> Walk<'a> {
+    fn new(harness: Harness, records: &[Value], carry: Carry, ctx: &'a ReaderCtx) -> Walk<'a> {
+        Walk {
+            harness,
+            ctx,
+            turns: vec![],
+            open_start: if carry.open.is_some() {
+                0
+            } else {
+                records.len()
+            },
+            open: carry.open,
+            turn_index: carry.turn_index,
+        }
+    }
+
+    /// 다음 사용자 입력이 왔다: 열린 턴을 (내용이 있으면) 기록하고 새 턴을 연다.
+    fn start(&mut self, at: usize, next: OpenTurn) {
+        if let Some(open) = self.open.take() {
+            if has_turn_content(&open) {
+                self.turns
+                    .push(finalize_turn(&open, self.harness, self.ctx));
+            }
+            self.turn_index += 1;
+        }
+        self.open = Some(next);
+        self.open_start = at;
+    }
+
+    /// 완료 표시: 열린 턴을 닫는다. `skip_empty`면 빈 턴은 기록하지 않는다.
+    fn close(&mut self, skip_empty: bool) {
+        if let Some(open) = self.open.take() {
+            if !skip_empty || has_turn_content(&open) {
+                self.turns
+                    .push(finalize_turn(&open, self.harness, self.ctx));
+            }
+            self.turn_index += 1;
+        }
+    }
+
+    fn done(self, len: usize) -> ConsumeResult {
+        let consumed = if self.open.is_some() {
+            self.open_start
+        } else {
+            len
+        };
+        ConsumeResult {
+            turns: self.turns,
+            carry: Carry {
+                open: self.open,
+                turn_index: self.turn_index,
+            },
+            consumed,
+        }
+    }
+}
+
+/// 도구 결과 요약(앞 200 UTF-16 단위).
+fn summary(s: &str) -> String {
+    js::head16(s, 200)
+}
+
+/// `tool_call_by_id`에 id → 마지막 도구 호출 자리를 적는다.
+fn remember_call(open: &mut OpenTurn, id: &str) {
+    let idx = open.tool_calls.len() - 1;
+    open.tool_call_by_id
+        .get_or_insert_with(Map::new)
+        .insert(id.to_owned(), Value::from(idx));
+}
+
+fn set_summary(open: &mut OpenTurn, id: &str, text: String) {
+    let idx = open
+        .tool_call_by_id
+        .as_ref()
+        .and_then(|m| m.get(id))
+        .and_then(Value::as_u64);
+    if let Some(call) = idx.and_then(|i| open.tool_calls.get_mut(i as usize)) {
+        call.summary = Some(text);
+    }
+}
+
+// ─── claude ───
+
+fn claude(records: &[Value], carry: Carry, ctx: &ReaderCtx) -> ConsumeResult {
+    let mut w = Walk::new(Harness::Claude, records, carry, ctx);
+    for (i, raw) in records.iter().enumerate() {
+        let msg = js::get(raw, "message");
+        let content = msg.and_then(|m| js::get(m, "content"));
+        let typ = js::get_str(raw, "type");
+        // 사용자가 친 프롬프트(슬래시 명령 본문 등은 promptSource가 typed가 아니다).
+        if typ == Some("user")
+            && js::get_str(raw, "promptSource") == Some("typed")
+            && let Some(Value::String(text)) = content
+        {
+            let ts = time_of(js::get(raw, "timestamp"));
+            let key = match js::present(js::get(raw, "uuid")) {
+                Some(u) => js::string(u),
+                None => format!("noid-{ts}"),
+            };
+            w.start(
+                i,
+                OpenTurn {
+                    source_key: key,
+                    user: text.clone(),
+                    started_at: ts.clone(),
+                    last_at: ts,
+                    assistant_parts: vec![],
+                    tool_calls: vec![],
+                    tool_call_by_id: Some(Map::new()),
+                },
+            );
+            continue;
+        }
+        let Some(open) = w.open.as_mut() else {
+            continue;
+        };
+        let Some(Value::Array(blocks)) = content else {
+            continue;
+        };
+        if typ == Some("assistant") {
+            touch(open, raw);
+            let mut had_text = false;
+            for b in blocks {
+                match js::get_str(b, "type") {
+                    Some("text") => {
+                        if let Some(t) = js::get_str(b, "text") {
+                            open.assistant_parts.push(t.to_owned());
+                            had_text = true;
+                        }
+                    }
+                    Some("tool_use") => {
+                        open.tool_calls.push(TurnToolCall {
+                            tool: tool_name(js::get(b, "name")),
+                            arg: tool_arg(js::get(b, "input")),
+                            summary: None,
+                        });
+                        if let Some(id) = js::get_str(b, "id") {
+                            remember_call(open, id);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            // claude는 한 메시지를 블록별 레코드로 쪼개 쓰고 stop_reason을 모두에 복제한다. thinking 레코드가 end_turn을
+            // 먼저 달고 오므로 답변 text가 실린 레코드의 end_turn에서만 닫는다.
+            if msg.and_then(|m| js::get_str(m, "stop_reason")) == Some("end_turn") && had_text {
+                w.close(false);
+            }
+        } else if typ == Some("user") {
+            touch(open, raw);
+            for b in blocks {
+                if js::get_str(b, "type") != Some("tool_result") {
+                    continue;
+                }
+                let Some(id) = js::get_str(b, "tool_use_id") else {
+                    continue;
+                };
+                let text = match js::get(b, "content") {
+                    Some(Value::String(s)) => s.clone(),
+                    Some(v) if !v.is_null() => js::stringify(v),
+                    _ => "\"\"".to_owned(),
+                };
+                set_summary(open, id, summary(&text));
+            }
+        }
+    }
+    w.done(records.len())
+}
+
+/// 레코드의 시각이 참 값이면 마지막 활동 시각으로 둔다.
+fn touch(open: &mut OpenTurn, raw: &Value) {
+    let ts = js::get(raw, "timestamp");
+    if js::truthy(ts) {
+        open.last_at = time_of(ts);
+    }
+}
+
+// ─── codex ───
+
+/// 사용자 입력이 아닌 user 메시지: 주입 문맥, 인터럽트 표시.
+const CODEX_NON_USER_PREFIXES: [&str; 3] = [
+    "<environment_context>",
+    "<agentbridge-context",
+    "<turn_aborted>",
+];
+
+fn codex_text(p: &Value) -> String {
+    let Some(Value::Array(parts)) = js::get(p, "content") else {
+        return String::new();
+    };
+    parts.iter().map(|c| time_of(js::get(c, "text"))).collect()
+}
+
+fn codex(records: &[Value], carry: Carry, ctx: &ReaderCtx) -> ConsumeResult {
+    let mut w = Walk::new(Harness::Codex, records, carry, ctx);
+    for (i, raw) in records.iter().enumerate() {
+        let payload = js::get(raw, "payload");
+        if !js::truthy(payload) {
+            continue;
+        }
+        let p = payload.expect("truthy");
+        let ptype = js::get_str(p, "type");
+        if js::get_str(raw, "type") == Some("event_msg") && ptype == Some("task_complete") {
+            w.close(true);
+            continue;
+        }
+        let is_message = ptype == Some("message");
+        let role = js::get_str(p, "role");
+        if is_message && role == Some("user") {
+            let text = codex_text(p);
+            let t = js::trim_start(&text);
+            if !CODEX_NON_USER_PREFIXES.iter().any(|m| t.starts_with(m)) {
+                let ts_v = js::present(js::get(raw, "timestamp"));
+                let key_part = ts_v.map_or_else(|| w.turn_index.to_string(), js::string);
+                let ts = time_of(ts_v);
+                w.start(
+                    i,
+                    OpenTurn {
+                        source_key: format!("{}#{key_part}", ctx.session_id),
+                        user: text,
+                        started_at: ts.clone(),
+                        last_at: ts,
+                        assistant_parts: vec![],
+                        tool_calls: vec![],
+                        tool_call_by_id: Some(Map::new()),
+                    },
+                );
+                continue;
+            }
+        }
+        let Some(open) = w.open.as_mut() else {
+            continue;
+        };
+        touch(open, raw);
+        if is_message && role == Some("assistant") {
+            let text: String = match js::get(p, "content") {
+                Some(Value::Array(parts)) => parts
+                    .iter()
+                    .filter(|c| js::get_str(c, "type") == Some("output_text"))
+                    .map(|c| time_of(js::get(c, "text")))
+                    .collect(),
+                _ => String::new(),
+            };
+            if !text.is_empty() {
+                open.assistant_parts.push(text);
+            }
+        } else if ptype == Some("function_call") {
+            // `p.arguments ?? ''`: 없으면 빈 글(JSON `""`이 아니다).
+            let args = js::present(js::get(p, "arguments")).cloned();
+            let args = args.unwrap_or_else(|| Value::String(String::new()));
+            open.tool_calls.push(TurnToolCall {
+                tool: tool_name(js::get(p, "name")),
+                arg: tool_arg(Some(&args)),
+                summary: None,
+            });
+            let call_id = js::get(p, "call_id");
+            if js::truthy(call_id) {
+                remember_call(open, &js::string(call_id.expect("truthy")));
+            }
+        } else if ptype == Some("function_call_output") {
+            let call_id = js::get(p, "call_id");
+            if js::truthy(call_id)
+                && let Some(out) = js::get_str(p, "output")
+            {
+                set_summary(open, &js::string(call_id.expect("truthy")), summary(out));
+            }
+        }
+    }
+    w.done(records.len())
+}
+
+// ─── agy ───
+
+static USER_REQUEST: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"<USER_REQUEST>\s*((?s:.)*?)\s*</USER_REQUEST>").expect("regex"));
+
+/// `<USER_REQUEST>…</USER_REQUEST>` 안의 질문만. 태그가 없으면 원문.
+fn agy_user_request(content: &str) -> String {
+    let inner = USER_REQUEST
+        .captures(content)
+        .and_then(|c| c.get(1))
+        .map_or(content, |m| m.as_str());
+    js::trim(inner).to_owned()
+}
+
+fn has_text(v: Option<&Value>) -> Option<&str> {
+    v.and_then(Value::as_str)
+        .filter(|s| !js::trim(s).is_empty())
+}
+
+fn agy(records: &[Value], carry: Carry, ctx: &ReaderCtx) -> ConsumeResult {
+    let mut w = Walk::new(Harness::Agy, records, carry, ctx);
+    for (i, raw) in records.iter().enumerate() {
+        let typ = js::get_str(raw, "type");
+        let source = js::get_str(raw, "source");
+        if typ == Some("USER_INPUT") && source == Some("USER_EXPLICIT") {
+            let step = js::present(js::get(raw, "step_index"))
+                .map_or_else(|| w.turn_index.to_string(), js::string);
+            let content = js::get_str(raw, "content").unwrap_or_default();
+            w.start(
+                i,
+                OpenTurn {
+                    source_key: format!("{}#{step}", ctx.session_id),
+                    user: agy_user_request(content),
+                    started_at: String::new(),
+                    last_at: String::new(),
+                    assistant_parts: vec![],
+                    tool_calls: vec![],
+                    tool_call_by_id: None,
+                },
+            );
+            continue;
+        }
+        // 주입(CONVERSATION_HISTORY 등).
+        if source == Some("SYSTEM") {
+            continue;
+        }
+        let Some(open) = w.open.as_mut() else {
+            continue;
+        };
+        if typ == Some("PLANNER_RESPONSE") {
+            let tools = match js::get(raw, "tool_calls") {
+                Some(Value::Array(a)) => a.as_slice(),
+                _ => &[],
+            };
+            if !tools.is_empty() {
+                for tc in tools {
+                    open.tool_calls.push(TurnToolCall {
+                        tool: tool_name(js::get(tc, "name")),
+                        arg: tool_arg(js::get(tc, "args")),
+                        summary: None,
+                    });
+                }
+            } else if let Some(text) = has_text(js::get(raw, "content")) {
+                // 답변 글. 턴을 닫는 것은 종료 신호다.
+                open.assistant_parts.push(text.to_owned());
+            }
+            continue;
+        }
+        // 도구 결과 레코드(LIST_DIRECTORY 등): 직전 도구 호출의 요약.
+        if source == Some("MODEL")
+            && let Some(text) = has_text(js::get(raw, "content"))
+            && let Some(last) = open.tool_calls.last_mut()
+            && last.summary.is_none()
+        {
+            last.summary = Some(summary(text));
+        }
+    }
+    // 종료 신호가 온 읽기면 닫는다. 내용이 아직 없으면 마지막 레코드가 아직 안 닿았을 수 있어 열어 둔다.
+    if ctx.turn_closed && w.open.as_ref().is_some_and(has_turn_content) {
+        w.close(false);
+    }
+    w.done(records.len())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ctx(detail: AssistantDetail) -> ReaderCtx {
+        ReaderCtx {
+            workspace_id: "w1".into(),
+            session_id: "s1".into(),
+            detail,
+            turn_closed: false,
+        }
+    }
+
+    // 잡는 결함: 상한 경계(정확히 상한이면 그대로, 하나 넘으면 앞뒤 나눔)가 어긋나거나 바이트 상한을 UTF-16으로 센다.
+    // 정답 파일의 늘인 입력은 상한을 크게 넘는 쪽만 지난다. 기대값은 spec/03 8.1절 상한에서 손으로 구했다.
+    #[test]
+    fn caps_at_boundary() {
+        let at = "가".repeat(1000);
+        assert_eq!(apply_detail_cap(&at, AssistantDetail::Minimal), at);
+        let over = format!("{at}나");
+        let cut = apply_detail_cap(&over, AssistantDetail::Minimal);
+        assert_eq!(
+            cut,
+            format!(
+                "{}\n…[truncated]…\n{}나",
+                "가".repeat(800),
+                "가".repeat(199)
+            )
+        );
+        // 사용자 글: 한글 3바이트라 2730자(8190바이트)는 그대로, 2731자(8193바이트)는 64단위씩 줄인다.
+        assert_eq!(apply_user_cap(&"가".repeat(2730)), "가".repeat(2730));
+        assert_eq!(
+            apply_user_cap(&"가".repeat(2731)),
+            format!("{}…[truncated]", "가".repeat(2731 - 64))
+        );
+        let c = ctx(AssistantDetail::Full);
+        let open = OpenTurn {
+            source_key: "k".into(),
+            user: "a\u{0}b\r\n\tc".into(),
+            started_at: String::new(),
+            last_at: "t".into(),
+            assistant_parts: vec![" x ".into()],
+            tool_calls: vec![],
+            tool_call_by_id: None,
+        };
+        let t = finalize_turn(&open, Harness::Claude, &c);
+        assert_eq!((t.user.as_str(), t.started_at.as_str()), ("ab\n\tc", "t"));
+        assert_eq!(t.assistant_body, "x");
+    }
+}

@@ -1,0 +1,1118 @@
+//! 전역 훅·허용 규칙·codex `[features]` 블록 설치·조회·제거, 옛 흔적 정리, codex 훅 신뢰 확인
+//! (spec/03 10.1·10.2·12.2절, spec/02 3.1·4.5·4.6절).
+
+use std::path::{Component, Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use regex::Regex;
+use serde_json::{Map, Value, json};
+
+use crate::error::CoreError;
+use crate::fsutil::atomic_write;
+use crate::harness::Harness;
+use crate::paths::HomeEnv;
+use crate::protocol::InstallItem;
+use crate::shell;
+use crate::templates;
+
+const TOML_MARKER_START: &str = "# AgentBridge BEGIN";
+const TOML_MARKER_END: &str = "# AgentBridge END";
+const LEGACY_TOML_MARKER_START: &str = "# AgentBridge:start";
+const LEGACY_TOML_MARKER_END: &str = "# AgentBridge:end";
+
+const MANAGED_FLAG: &str = "_agentbridge_managed";
+const AGY_GROUP: &str = "agentbridge-memory";
+
+const BLOCKED_HOME_SUBDIRS: &[&str] = &[
+    ".codex",
+    ".agents",
+    ".gemini",
+    ".claude",
+    ".antigravity",
+    ".antigravity-ide",
+    ".antigravitycli",
+];
+
+/// 하니스별 훅 설정 파일 경로.
+pub fn hook_file_path(home: &HomeEnv, harness: Harness) -> PathBuf {
+    match harness {
+        Harness::Claude => home.claude_dir().join("settings.json"),
+        Harness::Codex => home.codex_dir().join("hooks.json"),
+        Harness::Agy => home.gemini_dir().join("config").join("hooks.json"),
+    }
+}
+
+/// codex 전역 `config.toml` 경로.
+pub fn codex_config_toml_path(home: &HomeEnv) -> PathBuf {
+    home.codex_dir().join("config.toml")
+}
+
+/// codex 전역 허용 규칙 파일(`~/.codex/rules/agentbridge.rules`) 경로.
+pub fn codex_rules_path(home: &HomeEnv) -> PathBuf {
+    home.codex_dir().join("rules").join("agentbridge.rules")
+}
+
+/// 훅 커맨드 문자열(spec/03 10.1절):
+/// `if [ -x <CLI 경로> ]; then <CLI 경로> hook --agent <하니스> --event <이벤트>; fi`
+pub fn hook_command(home: &HomeEnv, harness: Harness, event: &str) -> String {
+    let cli = shell::quote(&home.installed_exe().to_string_lossy());
+    let agent = shell::quote(harness.as_str());
+    let ev = shell::quote(event);
+    format!("if [ -x {cli} ]; then {cli} hook --agent {agent} --event {ev}; fi")
+}
+
+/// claude `permissions.allow`에 넣는 허용 규칙(`Bash(<CLI 경로> *)`, spec/03 12.2절).
+/// 스킬 본문의 실행 줄 `<run>`과 글자 단위로 같다.
+pub fn claude_allow_rule(home: &HomeEnv) -> String {
+    let run = templates::render_run_command(&home.installed_exe());
+    format!("Bash({run} *)")
+}
+
+/// codex `~/.codex/rules/agentbridge.rules`의 허용 규칙 한 줄(spec/03 12.2절).
+pub fn codex_allow_rule_line(home: &HomeEnv) -> String {
+    let cli_json =
+        serde_json::to_string(&home.installed_exe().to_string_lossy()).expect("string serializes");
+    format!("prefix_rule(pattern=[{cli_json}], decision=\"allow\")")
+}
+
+/// 하니스 하나의 훅·규칙 설치 결과.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HookInstallReport {
+    pub hook_file: PathBuf,
+    /// 훅 설정 파일이 새로 쓰였거나 바뀌었는가.
+    pub hooks_changed: bool,
+}
+
+fn current_epoch_ms() -> u128 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis())
+        .unwrap_or(0)
+}
+
+fn write_if_changed(path: &Path, content: &str) -> Result<bool, CoreError> {
+    match std::fs::read(path) {
+        Ok(existing) if existing == content.as_bytes() => return Ok(false),
+        Ok(_) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(CoreError::from(e)),
+    }
+    atomic_write(path, content.as_bytes())?;
+    Ok(true)
+}
+
+fn write_json_object_if_changed(
+    path: &Path,
+    previous_parsed: Option<&Map<String, Value>>,
+    next: &Map<String, Value>,
+) -> Result<bool, CoreError> {
+    if previous_parsed == Some(next) {
+        return Ok(false);
+    }
+    let encoded = serde_json::to_string_pretty(&Value::Object(next.clone()))?;
+    write_if_changed(path, &encoded)
+}
+
+type JsonObject = Map<String, Value>;
+type ReadJsonObject = (Option<JsonObject>, JsonObject);
+
+/// JSON 설정 파일을 읽는다. 없거나 빈 파일이면 `(None, 빈 객체)`.
+/// 깨진 JSON이거나 객체가 아니면 `<파일>.broken.<ms>.bak`으로 백업하고 `(None, 빈 객체)`에서 새로 만든다.
+/// 디렉터리·권한 거부 등 I/O 오류는 그대로 `Err`로 돌려준다.
+fn read_or_backup_json_object(
+    path: &Path,
+    now_ms: Option<u128>,
+) -> Result<ReadJsonObject, CoreError> {
+    let bytes = match std::fs::read(path) {
+        Ok(b) => b,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok((None, Map::new())),
+        Err(e) => return Err(CoreError::from(e)),
+    };
+    if bytes.is_empty() {
+        return Ok((None, Map::new()));
+    }
+    match serde_json::from_slice::<Value>(&bytes) {
+        Ok(Value::Object(map)) => Ok((Some(map.clone()), map)),
+        Ok(_) => Ok((None, Map::new())),
+        Err(e) => {
+            let ms = now_ms.unwrap_or_else(current_epoch_ms);
+            let mut backup_name = path.file_name().unwrap_or_default().to_os_string();
+            backup_name.push(format!(".broken.{ms}.bak"));
+            let backup_path = path.with_file_name(backup_name);
+            if let Err(we) = std::fs::write(&backup_path, &bytes) {
+                tracing::warn!(
+                    path = %path.display(),
+                    backup = %backup_path.display(),
+                    "깨진 JSON 백업을 쓰지 못했다: {we}"
+                );
+            } else {
+                tracing::warn!(
+                    path = %path.display(),
+                    backup = %backup_path.display(),
+                    "깨진 JSON 설정을 백업하고 새로 만든다 ({e})"
+                );
+            }
+            Ok((None, Map::new()))
+        }
+    }
+}
+
+// ─── claude ───
+
+/// claude 훅 항목의 커맨드가 우리 것(새 `agentbridge hook` 또는 옛 `agentbridge-memory.js`)인가.
+pub fn is_our_claude_hook_command(cmd: &str) -> bool {
+    cmd.contains("agentbridge-memory.js")
+        || cmd.contains("agentbridge hook")
+        || cmd.contains("agentbridge' hook")
+}
+
+fn matcher_has_our_claude_hook(entry: &Value) -> bool {
+    entry
+        .as_object()
+        .and_then(|o| o.get("hooks"))
+        .and_then(Value::as_array)
+        .is_some_and(|hooks| {
+            hooks.iter().any(|h| {
+                h.as_object()
+                    .and_then(|ho| ho.get("command"))
+                    .and_then(Value::as_str)
+                    .is_some_and(is_our_claude_hook_command)
+            })
+        })
+}
+
+fn is_our_claude_allow_rule(entry: &str, current_rule: &str) -> bool {
+    if entry == current_rule {
+        return true;
+    }
+    let Some(inner) = entry
+        .strip_prefix("Bash(")
+        .and_then(|r| r.strip_suffix(" *)"))
+    else {
+        return false;
+    };
+    inner.ends_with("/agentbridge/bin/agentbridge.js")
+        || inner.ends_with("/agentbridge/bin/agentbridge.js'")
+        || inner.ends_with("/agentbridge/dev-bin/agentbridge.js")
+        || inner.ends_with("/agentbridge/dev-bin/agentbridge.js'")
+        || inner.ends_with("/agentbridge/bin/agentbridge")
+        || inner.ends_with("/agentbridge/bin/agentbridge'")
+}
+
+fn claude_matcher_value(home: &HomeEnv, event: &str) -> Value {
+    json!({
+        "hooks": [
+            {
+                "type": "command",
+                "command": hook_command(home, Harness::Claude, event),
+            }
+        ]
+    })
+}
+
+fn merge_claude_settings(home: &HomeEnv, existing: &Map<String, Value>) -> Map<String, Value> {
+    const OUR_EVENTS: &[&str] = &["UserPromptSubmit", "Stop", "StopFailure"];
+
+    let mut merged = existing.clone();
+    let prev_hooks = existing
+        .get("hooks")
+        .and_then(Value::as_object)
+        .cloned()
+        .unwrap_or_default();
+
+    let mut next_hooks = Map::new();
+    for (event, val) in &prev_hooks {
+        let others: Vec<Value> = val
+            .as_array()
+            .map(|arr| {
+                arr.iter()
+                    .filter(|m| !matcher_has_our_claude_hook(m))
+                    .cloned()
+                    .collect()
+            })
+            .unwrap_or_default();
+        let mut list = others;
+        if OUR_EVENTS.contains(&event.as_str()) {
+            list.push(claude_matcher_value(home, event));
+        }
+        if !list.is_empty() {
+            next_hooks.insert(event.clone(), Value::Array(list));
+        }
+    }
+    for &event in OUR_EVENTS {
+        if !next_hooks.contains_key(event) {
+            next_hooks.insert(
+                event.into(),
+                Value::Array(vec![claude_matcher_value(home, event)]),
+            );
+        }
+    }
+    merged.insert("hooks".into(), Value::Object(next_hooks));
+
+    // permissions.allow 병합: 옛 우리 규칙은 걷고 현재 규칙 하나만 둔다.
+    let current_rule = claude_allow_rule(home);
+    let mut permissions = merged
+        .get("permissions")
+        .and_then(Value::as_object)
+        .cloned()
+        .unwrap_or_default();
+    let mut allow: Vec<Value> = permissions
+        .get("allow")
+        .and_then(Value::as_array)
+        .map(|arr| {
+            arr.iter()
+                .filter(|v| {
+                    v.as_str().is_none_or(|s| {
+                        s == current_rule || !is_our_claude_allow_rule(s, &current_rule)
+                    })
+                })
+                .cloned()
+                .collect()
+        })
+        .unwrap_or_default();
+    if !allow
+        .iter()
+        .any(|v| v.as_str() == Some(current_rule.as_str()))
+    {
+        allow.push(Value::String(current_rule));
+    }
+    permissions.insert("allow".into(), Value::Array(allow));
+    merged.insert("permissions".into(), Value::Object(permissions));
+
+    merged
+}
+
+fn install_claude_with_clock(
+    home: &HomeEnv,
+    now_ms: Option<u128>,
+) -> Result<HookInstallReport, CoreError> {
+    let settings_file = hook_file_path(home, Harness::Claude);
+    if let Some(parent) = settings_file.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let (prev, existing) = read_or_backup_json_object(&settings_file, now_ms)?;
+    let merged = merge_claude_settings(home, &existing);
+    let hooks_changed = write_json_object_if_changed(&settings_file, prev.as_ref(), &merged)?;
+    Ok(HookInstallReport {
+        hook_file: settings_file,
+        hooks_changed,
+    })
+}
+
+// ─── codex ───
+
+fn is_managed_entry(v: &Value) -> bool {
+    v.as_object()
+        .and_then(|o| o.get(MANAGED_FLAG))
+        .and_then(Value::as_bool)
+        == Some(true)
+}
+
+fn codex_entry_value(home: &HomeEnv, event: &str) -> Value {
+    json!({
+        "hooks": [
+            {
+                "type": "command",
+                "command": hook_command(home, Harness::Codex, event),
+            }
+        ],
+        "_agentbridge_managed": true,
+    })
+}
+
+fn merge_codex_hooks(home: &HomeEnv, existing: &Map<String, Value>) -> Map<String, Value> {
+    const OUR_EVENTS: &[&str] = &["UserPromptSubmit", "Stop"];
+
+    let mut merged = existing.clone();
+    let prev_hooks = existing
+        .get("hooks")
+        .and_then(Value::as_object)
+        .cloned()
+        .unwrap_or_default();
+
+    let mut next_hooks = Map::new();
+    for (event, val) in &prev_hooks {
+        let user_only: Vec<Value> = val
+            .as_array()
+            .map(|arr| {
+                arr.iter()
+                    .filter(|e| !is_managed_entry(e))
+                    .cloned()
+                    .collect()
+            })
+            .unwrap_or_default();
+        if OUR_EVENTS.contains(&event.as_str()) {
+            let mut list = user_only;
+            list.push(codex_entry_value(home, event));
+            next_hooks.insert(event.clone(), Value::Array(list));
+        } else if !user_only.is_empty() {
+            next_hooks.insert(event.clone(), Value::Array(user_only));
+        }
+    }
+    for &event in OUR_EVENTS {
+        if !next_hooks.contains_key(event) {
+            next_hooks.insert(
+                event.into(),
+                Value::Array(vec![codex_entry_value(home, event)]),
+            );
+        }
+    }
+    merged.insert("hooks".into(), Value::Object(next_hooks));
+    merged
+}
+
+fn block_regex() -> Regex {
+    Regex::new(&format!(
+        r"(?s){}.*?{}",
+        regex::escape(TOML_MARKER_START),
+        regex::escape(TOML_MARKER_END)
+    ))
+    .expect("valid block regex")
+}
+
+fn block_with_newline_regex() -> Regex {
+    Regex::new(&format!(
+        r"(?s){}.*?{}\n?",
+        regex::escape(TOML_MARKER_START),
+        regex::escape(TOML_MARKER_END)
+    ))
+    .expect("valid block newline regex")
+}
+
+fn legacy_block_regex() -> Regex {
+    Regex::new(&format!(
+        r"(?s){}.*?{}\n?",
+        regex::escape(LEGACY_TOML_MARKER_START),
+        regex::escape(LEGACY_TOML_MARKER_END)
+    ))
+    .expect("valid legacy block regex")
+}
+
+fn triple_newlines_regex() -> Regex {
+    Regex::new(r"\n{3,}").expect("valid newline regex")
+}
+
+fn features_header_regex() -> Regex {
+    Regex::new(r"(?m)^\[features\]\s*$").expect("valid features regex")
+}
+
+fn merge_codex_config_toml(path: &Path) -> Result<bool, CoreError> {
+    let raw = match std::fs::read_to_string(path) {
+        Ok(s) => s,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(e) => return Err(CoreError::from(e)),
+    };
+
+    let wrapped = format!("{TOML_MARKER_START}\n[features]\nhooks = true\n{TOML_MARKER_END}");
+    let legacy_re = legacy_block_regex();
+    let block_re = block_regex();
+    let existing = legacy_re.replace_all(&raw, "").into_owned();
+    let outside = block_re.replace(&existing, "").into_owned();
+
+    if features_header_regex().is_match(&outside) {
+        // 사용자 파일에 이미 `[features]`가 있으면 우리 블록을 쓰지 않고, 남아 있던 우리 블록은 지운다(spec/03 12.2절).
+        if block_re.is_match(&existing) || existing != raw {
+            let stripped = block_re.replace_all(&existing, "");
+            let mut cleaned = triple_newlines_regex()
+                .replace_all(&stripped, "\n\n")
+                .into_owned();
+            if !cleaned.ends_with('\n') {
+                cleaned.push('\n');
+            }
+            return write_if_changed(path, &cleaned);
+        }
+        return Ok(false);
+    }
+
+    let new_content = if block_re.is_match(&existing) {
+        block_re.replace(&existing, wrapped.as_str()).into_owned()
+    } else if !existing.trim().is_empty() {
+        let sep = if existing.ends_with('\n') {
+            "\n"
+        } else {
+            "\n\n"
+        };
+        format!("{existing}{sep}{wrapped}\n")
+    } else {
+        format!("{wrapped}\n")
+    };
+
+    write_if_changed(path, &new_content)
+}
+
+fn remove_toml_marker_block(path: &Path) -> Result<bool, CoreError> {
+    let raw = match std::fs::read_to_string(path) {
+        Ok(s) => s,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(e) => return Err(CoreError::from(e)),
+    };
+    let without_current = block_with_newline_regex().replace_all(&raw, "");
+    let without_all = legacy_block_regex().replace_all(&without_current, "");
+    if without_all == raw {
+        return Ok(false);
+    }
+    let cleaned = triple_newlines_regex()
+        .replace_all(&without_all, "\n\n")
+        .into_owned();
+    atomic_write(path, cleaned.as_bytes())?;
+    Ok(true)
+}
+
+fn install_codex_rules(home: &HomeEnv) -> Result<bool, CoreError> {
+    let rules_file = codex_rules_path(home);
+    let content = format!("{}\n", codex_allow_rule_line(home));
+    write_if_changed(&rules_file, &content)
+}
+
+fn install_codex_with_clock(
+    home: &HomeEnv,
+    now_ms: Option<u128>,
+) -> Result<HookInstallReport, CoreError> {
+    let codex_dir = home.codex_dir();
+    std::fs::create_dir_all(&codex_dir)?;
+
+    let hooks_file = hook_file_path(home, Harness::Codex);
+    let (prev, existing) = read_or_backup_json_object(&hooks_file, now_ms)?;
+    let merged = merge_codex_hooks(home, &existing);
+    let hooks_changed = write_json_object_if_changed(&hooks_file, prev.as_ref(), &merged)?;
+
+    merge_codex_config_toml(&codex_config_toml_path(home))?;
+    install_codex_rules(home)?;
+
+    Ok(HookInstallReport {
+        hook_file: hooks_file,
+        hooks_changed,
+    })
+}
+
+// ─── agy ───
+
+fn merge_agy_hooks(home: &HomeEnv, existing: &Map<String, Value>) -> Map<String, Value> {
+    let mut merged = existing.clone();
+    merged.insert(
+        AGY_GROUP.into(),
+        json!({
+            "enabled": true,
+            "PreInvocation": [
+                {
+                    "type": "command",
+                    "command": hook_command(home, Harness::Agy, "PreInvocation"),
+                }
+            ],
+            "Stop": [
+                {
+                    "type": "command",
+                    "command": hook_command(home, Harness::Agy, "Stop"),
+                }
+            ],
+            "_agentbridge_managed": true,
+        }),
+    );
+    merged
+}
+
+fn install_agy_with_clock(
+    home: &HomeEnv,
+    now_ms: Option<u128>,
+) -> Result<HookInstallReport, CoreError> {
+    let hooks_file = hook_file_path(home, Harness::Agy);
+    if let Some(parent) = hooks_file.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let (prev, existing) = read_or_backup_json_object(&hooks_file, now_ms)?;
+    let merged = merge_agy_hooks(home, &existing);
+    let hooks_changed = write_json_object_if_changed(&hooks_file, prev.as_ref(), &merged)?;
+    Ok(HookInstallReport {
+        hook_file: hooks_file,
+        hooks_changed,
+    })
+}
+
+/// 지정한 하니스의 전역 훅과 허용 규칙(claude `permissions.allow`, codex `config.toml`·`agentbridge.rules`)을 설치한다.
+pub fn install_hooks(home: &HomeEnv, harness: Harness) -> Result<HookInstallReport, CoreError> {
+    install_hooks_with_clock(home, harness, None)
+}
+
+/// 시각을 고정해 훅을 설치한다(깨진 JSON 백업 파일 이름을 고정하는 정답 시험용).
+pub fn install_hooks_with_clock(
+    home: &HomeEnv,
+    harness: Harness,
+    now_ms: Option<u128>,
+) -> Result<HookInstallReport, CoreError> {
+    match harness {
+        Harness::Claude => install_claude_with_clock(home, now_ms),
+        Harness::Codex => install_codex_with_clock(home, now_ms),
+        Harness::Agy => install_agy_with_clock(home, now_ms),
+    }
+}
+
+// ─── codex 훅 신뢰 확인 ───
+
+fn find_codex_managed_hook_index(
+    root: &Map<String, Value>,
+    event: &str,
+    expected_cmd: &str,
+) -> Option<usize> {
+    let arr = root
+        .get("hooks")
+        .and_then(Value::as_object)
+        .and_then(|h| h.get(event))
+        .and_then(Value::as_array)?;
+    arr.iter().position(|entry| {
+        is_managed_entry(entry)
+            && entry
+                .as_object()
+                .and_then(|o| o.get("hooks"))
+                .and_then(Value::as_array)
+                .and_then(|h| h.first())
+                .and_then(Value::as_object)
+                .and_then(|ho| ho.get("command"))
+                .and_then(Value::as_str)
+                == Some(expected_cmd)
+    })
+}
+
+fn parse_hooks_state_header(trimmed_line: &str) -> Option<String> {
+    let inner = trimmed_line.strip_prefix('[')?.strip_suffix(']')?.trim();
+    let rest = inner.strip_prefix("hooks.state.")?.trim();
+    if let Some(quoted) = rest.strip_prefix('"').and_then(|s| s.strip_suffix('"')) {
+        // TOML 기본 문자열의 `\"`와 `\\`를 푼다.
+        let mut out = String::with_capacity(quoted.len());
+        let mut chars = quoted.chars();
+        while let Some(c) = chars.next() {
+            if c == '\\' {
+                if let Some(next) = chars.next() {
+                    out.push(next);
+                }
+            } else {
+                out.push(c);
+            }
+        }
+        Some(out)
+    } else {
+        rest.strip_prefix('\'')
+            .and_then(|s| s.strip_suffix('\''))
+            .map(str::to_owned)
+    }
+}
+
+fn trusted_hooks_state_keys(config_toml: &str) -> Vec<String> {
+    let mut trusted = Vec::new();
+    let mut current_key: Option<String> = None;
+    let mut has_hash = false;
+    let mut disabled = false;
+
+    let flush = |key: &mut Option<String>,
+                 has_hash: &mut bool,
+                 disabled: &mut bool,
+                 out: &mut Vec<String>| {
+        if let Some(k) = key.take()
+            && *has_hash
+            && !*disabled
+        {
+            out.push(k);
+        }
+        *has_hash = false;
+        *disabled = false;
+    };
+
+    for raw_line in config_toml.lines() {
+        let line = raw_line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        if line.starts_with('[') && line.ends_with(']') {
+            flush(&mut current_key, &mut has_hash, &mut disabled, &mut trusted);
+            current_key = parse_hooks_state_header(line);
+            continue;
+        }
+        if current_key.is_none() {
+            continue;
+        }
+        if let Some((k, v)) = line.split_once('=') {
+            let k = k.trim();
+            let v = v.split('#').next().unwrap_or(v).trim();
+            if k == "trusted_hash" {
+                let unquoted = v.trim_matches('"').trim_matches('\'');
+                if !unquoted.is_empty() {
+                    has_hash = true;
+                }
+            } else if k == "enabled" && v == "false" {
+                disabled = true;
+            }
+        }
+    }
+    flush(&mut current_key, &mut has_hash, &mut disabled, &mut trusted);
+    trusted
+}
+
+/// codex가 현재 설치된 우리 `UserPromptSubmit`·`Stop` 훅 두 개를 모두 신뢰했는가(research/02 5절, spec/03 5.5절).
+pub fn is_codex_hooks_trusted(home: &HomeEnv) -> bool {
+    let hooks_file = hook_file_path(home, Harness::Codex);
+    let Some(root) = read_json_object_quiet(&hooks_file) else {
+        return false;
+    };
+    let ups_cmd = hook_command(home, Harness::Codex, "UserPromptSubmit");
+    let stop_cmd = hook_command(home, Harness::Codex, "Stop");
+    let (Some(ups_idx), Some(stop_idx)) = (
+        find_codex_managed_hook_index(&root, "UserPromptSubmit", &ups_cmd),
+        find_codex_managed_hook_index(&root, "Stop", &stop_cmd),
+    ) else {
+        return false;
+    };
+
+    let Ok(toml) = std::fs::read_to_string(codex_config_toml_path(home)) else {
+        return false;
+    };
+    let trusted_keys = trusted_hooks_state_keys(&toml);
+    let mut candidate_paths = vec![hooks_file.to_string_lossy().into_owned()];
+    if let Ok(canon) = std::fs::canonicalize(&hooks_file) {
+        let s = canon.to_string_lossy().into_owned();
+        if !candidate_paths.contains(&s) {
+            candidate_paths.push(s);
+        }
+    }
+
+    candidate_paths.iter().any(|p| {
+        let ups_key = format!("{p}:user_prompt_submit:{ups_idx}:0");
+        let stop_key = format!("{p}:stop:{stop_idx}:0");
+        trusted_keys.contains(&ups_key) && trusted_keys.contains(&stop_key)
+    })
+}
+
+// ─── 옛 흔적 정리 (cleanup_legacy_hooks) ───
+
+fn normalize_lexical(path: &Path) -> PathBuf {
+    let mut out = PathBuf::new();
+    for comp in path.components() {
+        match comp {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                out.pop();
+            }
+            other => out.push(other.as_os_str()),
+        }
+    }
+    out
+}
+
+/// 작업 폴더가 홈 자체이거나 하니스 전역 설정 폴더(`~/.codex` 등) 안이면 차단 사유를 돌려준다.
+pub fn find_blocked_global_cli_dir(home: &HomeEnv, cwd: &Path) -> Option<String> {
+    let home_norm = normalize_lexical(&home.home);
+    let target = normalize_lexical(cwd);
+    if target == home_norm {
+        return Some("~".into());
+    }
+    if let Ok(rel) = target.strip_prefix(&home_norm)
+        && let Some(Component::Normal(first)) = rel.components().next()
+        && let Some(first_str) = first.to_str()
+        && BLOCKED_HOME_SUBDIRS.contains(&first_str)
+    {
+        return Some(format!("~/{first_str}"));
+    }
+    for extra in [&home.codex_home, &home.claude_config_dir]
+        .into_iter()
+        .flatten()
+    {
+        let extra_norm = normalize_lexical(extra);
+        if target.starts_with(&extra_norm) {
+            return Some(extra_norm.to_string_lossy().into_owned());
+        }
+    }
+    None
+}
+
+fn read_json_object_quiet(path: &Path) -> Option<Map<String, Value>> {
+    let bytes = std::fs::read(path).ok()?;
+    match serde_json::from_slice::<Value>(&bytes).ok()? {
+        Value::Object(map) => Some(map),
+        _ => None,
+    }
+}
+
+fn modify_json_if_changed(
+    path: &Path,
+    strip: impl FnOnce(&mut Map<String, Value>) -> bool,
+) -> Result<bool, CoreError> {
+    let Some(mut root) = read_json_object_quiet(path) else {
+        return Ok(false);
+    };
+    if !strip(&mut root) {
+        return Ok(false);
+    }
+    let encoded = serde_json::to_string_pretty(&Value::Object(root))?;
+    atomic_write(path, encoded.as_bytes())?;
+    Ok(true)
+}
+
+fn remove_if_empty_hooks_json(path: &Path) {
+    let Some(root) = read_json_object_quiet(path) else {
+        return;
+    };
+    let empty = root.is_empty()
+        || (root.len() == 1
+            && root
+                .get("hooks")
+                .and_then(Value::as_object)
+                .is_some_and(Map::is_empty));
+    if empty {
+        let _ = std::fs::remove_file(path);
+    }
+}
+
+fn remove_if_blank_file(path: &Path) {
+    if let Ok(raw) = std::fs::read_to_string(path)
+        && raw.trim().is_empty()
+    {
+        let _ = std::fs::remove_file(path);
+    }
+}
+
+/// 전역 `~/.agents/hooks.json`에 남은 옛 `agentbridge-memory` 그룹만 걷는다.
+pub fn cleanup_global_legacy_hooks(home: &HomeEnv) -> Result<Option<PathBuf>, CoreError> {
+    let global_agents = home.agents_dir().join("hooks.json");
+    let changed = modify_json_if_changed(&global_agents, |root| {
+        root.shift_remove(AGY_GROUP).is_some()
+    })?;
+    Ok(changed.then_some(global_agents))
+}
+
+/// 구버전이 프로젝트 폴더(`.codex/`, `.agents/`)와 `~/.agents/hooks.json`에 남긴 우리 항목을 걷는다(spec/03 10.2절).
+/// 남의 항목은 보존하고, 우리 항목을 뺀 뒤 비어 버린 프로젝트 파일·폴더 껍데기는 지운다.
+pub fn cleanup_legacy_hooks(home: &HomeEnv, cwd: &Path) -> Result<Vec<PathBuf>, CoreError> {
+    if let Some(blocked) = find_blocked_global_cli_dir(home, cwd) {
+        return Err(CoreError::invalid(format!(
+            "cleanupLegacyHooks: refusing to touch {blocked} — CLI global config directory."
+        )));
+    }
+
+    let mut cleaned = Vec::new();
+
+    // 1. 프로젝트 `.codex/hooks.json`: `_agentbridge_managed: true` 항목만 제거.
+    let project_codex_hooks = cwd.join(".codex").join("hooks.json");
+    if modify_json_if_changed(&project_codex_hooks, |root| {
+        let Some(hooks) = root.get("hooks").and_then(Value::as_object).cloned() else {
+            return false;
+        };
+        let mut changed = false;
+        let mut next_hooks = Map::new();
+        for (event, val) in hooks {
+            if let Some(arr) = val.as_array() {
+                let kept: Vec<Value> = arr
+                    .iter()
+                    .filter(|e| !is_managed_entry(e))
+                    .cloned()
+                    .collect();
+                if kept.len() != arr.len() {
+                    changed = true;
+                }
+                if !kept.is_empty() {
+                    next_hooks.insert(event, Value::Array(kept));
+                }
+            } else {
+                next_hooks.insert(event, val);
+            }
+        }
+        if changed {
+            root.insert("hooks".into(), Value::Object(next_hooks));
+        }
+        changed
+    })? {
+        cleaned.push(project_codex_hooks.clone());
+    }
+
+    // 2. 프로젝트 `.agents/hooks.json` + 전역 `~/.agents/hooks.json`: `agentbridge-memory` 그룹 제거.
+    let project_agents_hooks = cwd.join(".agents").join("hooks.json");
+    if modify_json_if_changed(&project_agents_hooks, |root| {
+        root.shift_remove(AGY_GROUP).is_some()
+    })? {
+        cleaned.push(project_agents_hooks.clone());
+    }
+    if let Some(global_agents) = cleanup_global_legacy_hooks(home)? {
+        cleaned.push(global_agents);
+    }
+
+    // 3. 프로젝트 `.codex/config.toml`: 마커 블록 제거.
+    let project_codex_toml = cwd.join(".codex").join("config.toml");
+    if remove_toml_marker_block(&project_codex_toml)? {
+        cleaned.push(project_codex_toml.clone());
+    }
+
+    // 4. 비어 버린 프로젝트 파일·폴더 껍데기 정리.
+    remove_if_empty_hooks_json(&project_codex_hooks);
+    remove_if_empty_hooks_json(&project_agents_hooks);
+    remove_if_blank_file(&project_codex_toml);
+    let _ = std::fs::remove_dir(cwd.join(".codex"));
+    let _ = std::fs::remove_dir(cwd.join(".agents"));
+
+    Ok(cleaned)
+}
+
+// ─── 상태 조회 (install.status) ───
+
+fn claude_event_installed(home: &HomeEnv, hooks: &Map<String, Value>, event: &str) -> bool {
+    let expected = hook_command(home, Harness::Claude, event);
+    hooks
+        .get(event)
+        .and_then(Value::as_array)
+        .is_some_and(|arr| {
+            arr.iter().any(|m| {
+                m.as_object()
+                    .and_then(|o| o.get("hooks"))
+                    .and_then(Value::as_array)
+                    .is_some_and(|inner| {
+                        inner.iter().any(|h| {
+                            h.as_object()
+                                .and_then(|ho| ho.get("command"))
+                                .and_then(Value::as_str)
+                                == Some(expected.as_str())
+                        })
+                    })
+            })
+        })
+}
+
+pub fn is_hook_installed(home: &HomeEnv, harness: Harness) -> bool {
+    let path = hook_file_path(home, harness);
+    let Some(root) = read_json_object_quiet(&path) else {
+        return false;
+    };
+    match harness {
+        Harness::Claude => {
+            let Some(hooks) = root.get("hooks").and_then(Value::as_object) else {
+                return false;
+            };
+            ["UserPromptSubmit", "Stop", "StopFailure"]
+                .into_iter()
+                .all(|ev| claude_event_installed(home, hooks, ev))
+        }
+        Harness::Codex => {
+            let ups = hook_command(home, Harness::Codex, "UserPromptSubmit");
+            let stop = hook_command(home, Harness::Codex, "Stop");
+            let json_ok = find_codex_managed_hook_index(&root, "UserPromptSubmit", &ups).is_some()
+                && find_codex_managed_hook_index(&root, "Stop", &stop).is_some();
+            if !json_ok {
+                return false;
+            }
+            std::fs::read_to_string(codex_config_toml_path(home))
+                .ok()
+                .is_some_and(|toml| features_header_regex().is_match(&toml))
+        }
+        Harness::Agy => {
+            let Some(group) = root.get(AGY_GROUP).and_then(Value::as_object) else {
+                return false;
+            };
+            if group.get("enabled").and_then(Value::as_bool) != Some(true) {
+                return false;
+            }
+            let has_cmd = |event: &str| {
+                let expected = hook_command(home, Harness::Agy, event);
+                group
+                    .get(event)
+                    .and_then(Value::as_array)
+                    .is_some_and(|arr| {
+                        arr.iter().any(|h| {
+                            h.as_object()
+                                .and_then(|ho| ho.get("command"))
+                                .and_then(Value::as_str)
+                                == Some(expected.as_str())
+                        })
+                    })
+            };
+            has_cmd("PreInvocation") && has_cmd("Stop")
+        }
+    }
+}
+
+pub fn inspect_hooks(home: &HomeEnv) -> Vec<InstallItem> {
+    Harness::ALL
+        .into_iter()
+        .map(|harness| InstallItem {
+            harness,
+            path: hook_file_path(home, harness).to_string_lossy().into_owned(),
+            installed: is_hook_installed(home, harness),
+            version: None,
+        })
+        .collect()
+}
+
+pub fn is_claude_allow_rule_installed(home: &HomeEnv) -> bool {
+    let path = hook_file_path(home, Harness::Claude);
+    let Some(root) = read_json_object_quiet(&path) else {
+        return false;
+    };
+    let expected = claude_allow_rule(home);
+    root.get("permissions")
+        .and_then(Value::as_object)
+        .and_then(|p| p.get("allow"))
+        .and_then(Value::as_array)
+        .is_some_and(|arr| arr.iter().any(|v| v.as_str() == Some(expected.as_str())))
+}
+
+pub fn is_codex_allow_rule_installed(home: &HomeEnv) -> bool {
+    let expected = codex_allow_rule_line(home);
+    std::fs::read_to_string(codex_rules_path(home))
+        .ok()
+        .is_some_and(|raw| raw.lines().any(|l| l.trim() == expected))
+}
+
+/// claude `permissions.allow`와 codex `rules/agentbridge.rules` 설치 상태(spec/02 4.5절, spec/03 12.2절).
+pub fn inspect_allow_rules(home: &HomeEnv) -> Vec<InstallItem> {
+    vec![
+        InstallItem {
+            harness: Harness::Claude,
+            path: hook_file_path(home, Harness::Claude)
+                .to_string_lossy()
+                .into_owned(),
+            installed: is_claude_allow_rule_installed(home),
+            version: None,
+        },
+        InstallItem {
+            harness: Harness::Codex,
+            path: codex_rules_path(home).to_string_lossy().into_owned(),
+            installed: is_codex_allow_rule_installed(home),
+            version: None,
+        },
+    ]
+}
+
+// ─── 제거 (uninstall) ───
+
+fn strip_claude_settings(home: &HomeEnv, root: &mut Map<String, Value>) -> bool {
+    let mut changed = false;
+
+    if let Some(prev_hooks) = root.get("hooks").and_then(Value::as_object).cloned() {
+        let mut hooks_changed = false;
+        let mut next_hooks = Map::new();
+        for (event, val) in prev_hooks {
+            if let Some(arr) = val.as_array() {
+                let kept: Vec<Value> = arr
+                    .iter()
+                    .filter(|m| !matcher_has_our_claude_hook(m))
+                    .cloned()
+                    .collect();
+                if kept.len() != arr.len() {
+                    hooks_changed = true;
+                }
+                if !kept.is_empty() {
+                    next_hooks.insert(event, Value::Array(kept));
+                }
+            } else {
+                next_hooks.insert(event, val);
+            }
+        }
+        if hooks_changed {
+            changed = true;
+            if next_hooks.is_empty() {
+                root.shift_remove("hooks");
+            } else {
+                root.insert("hooks".into(), Value::Object(next_hooks));
+            }
+        }
+    }
+
+    let current_rule = claude_allow_rule(home);
+    if let Some(mut perms) = root.get("permissions").and_then(Value::as_object).cloned()
+        && let Some(arr) = perms.get("allow").and_then(Value::as_array)
+    {
+        let kept: Vec<Value> = arr
+            .iter()
+            .filter(|v| {
+                v.as_str()
+                    .is_none_or(|s| !is_our_claude_allow_rule(s, &current_rule))
+            })
+            .cloned()
+            .collect();
+        if kept.len() != arr.len() {
+            changed = true;
+            if kept.is_empty() {
+                perms.shift_remove("allow");
+            } else {
+                perms.insert("allow".into(), Value::Array(kept));
+            }
+            if perms.is_empty() {
+                root.shift_remove("permissions");
+            } else {
+                root.insert("permissions".into(), Value::Object(perms));
+            }
+        }
+    }
+
+    changed
+}
+
+fn strip_codex_hooks_json(root: &mut Map<String, Value>) -> bool {
+    let Some(prev_hooks) = root.get("hooks").and_then(Value::as_object).cloned() else {
+        return false;
+    };
+    let mut changed = false;
+    let mut next_hooks = Map::new();
+    for (event, val) in prev_hooks {
+        if let Some(arr) = val.as_array() {
+            let kept: Vec<Value> = arr
+                .iter()
+                .filter(|e| !is_managed_entry(e))
+                .cloned()
+                .collect();
+            if kept.len() != arr.len() {
+                changed = true;
+            }
+            if !kept.is_empty() {
+                next_hooks.insert(event, Value::Array(kept));
+            }
+        } else {
+            next_hooks.insert(event, val);
+        }
+    }
+    if changed {
+        if next_hooks.is_empty() {
+            root.shift_remove("hooks");
+        } else {
+            root.insert("hooks".into(), Value::Object(next_hooks));
+        }
+    }
+    changed
+}
+
+/// 전역에 깔린 우리 훅·claude 허용 규칙·codex `config.toml` 마커 블록·codex 규칙 파일을 모두 걷는다.
+/// 돌려주는 목록은 실제로 고치거나 지운 파일 경로다.
+pub fn uninstall_hooks_and_rules(home: &HomeEnv) -> Result<Vec<PathBuf>, CoreError> {
+    let mut touched = Vec::new();
+
+    let claude_path = hook_file_path(home, Harness::Claude);
+    if modify_json_if_changed(&claude_path, |root| strip_claude_settings(home, root))? {
+        touched.push(claude_path);
+    }
+
+    let codex_hooks = hook_file_path(home, Harness::Codex);
+    if modify_json_if_changed(&codex_hooks, strip_codex_hooks_json)? {
+        touched.push(codex_hooks);
+    }
+
+    let codex_toml = codex_config_toml_path(home);
+    if remove_toml_marker_block(&codex_toml)? {
+        touched.push(codex_toml);
+    }
+
+    let codex_rules = codex_rules_path(home);
+    if let Ok(meta) = std::fs::symlink_metadata(&codex_rules)
+        && !meta.is_dir()
+    {
+        std::fs::remove_file(&codex_rules)?;
+        if let Some(rules_dir) = codex_rules.parent() {
+            let _ = std::fs::remove_dir(rules_dir);
+        }
+        touched.push(codex_rules);
+    }
+
+    let agy_hooks = hook_file_path(home, Harness::Agy);
+    if modify_json_if_changed(&agy_hooks, |root| root.shift_remove(AGY_GROUP).is_some())? {
+        touched.push(agy_hooks);
+    }
+
+    if let Some(legacy_global) = cleanup_global_legacy_hooks(home)? {
+        touched.push(legacy_global);
+    }
+
+    Ok(touched)
+}

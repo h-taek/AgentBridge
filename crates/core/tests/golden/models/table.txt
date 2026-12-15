@@ -1,0 +1,22 @@
+## claude — Max 5x (사용량은 2분 전 값)
+   5시간 88% 남음 (13:15 초기화)
+
+  한글   frontier   코딩 0      추론 없음   에이전트 16     가격 $0.5 / $4   확인 09/06   effort low high
+  latin  등급 없음  코딩 없음   추론 89     에이전트 없음   가격 없음        확인 09/07   (effort 없음)
+  third  off        표에 없음                                                             (effort 없음)
+
+## codex
+
+  한글  frontier  코딩 0   추론 없음   에이전트 16   가격 $0.5 / $4   확인 09/06   (effort 없음)
+
+## agy
+   Gemini 묶음      5시간 58% 남음
+   Claude·GPT 묶음  주간 99% 남음 (09/14 초기화)
+
+  조회 실패 (모델 목록이 비어 있다)
+
+코딩·추론·에이전트·가격: llm-stats.com (https://llm-stats.com)
+
+비고
+  한글   한글 비고. 확인 2026-09-06.
+  latin  다른 비고. 확인 2026-09-07.

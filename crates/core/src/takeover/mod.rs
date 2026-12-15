@@ -1,7 +1,509 @@
-//! 폴더 이름 변경·이동 뒤 옛 워크스페이스 기록을 새 id로 이어받기(spec/03 3.3절).
+//! 폴더 이름 변경·이동 뒤 옛 워크스페이스 기록을 새 id로 이어받기(spec/03 3.3절, spec/02 2.6절).
 //!
-//! 주인: B2-1. B1은 등록 자리만 둔다.
+//! 새 id의 워크스페이스 줄 안에서 부른다(`workspace_store::register_folder`). 4단계는 `workspace.json`을 직접 덮어쓴다 —
+//! 옛 id가 적힌 파일을 일반 읽기·쓰기로 고치면 옛 폴더가 다시 생긴다.
 
-use crate::registry::Registry;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use serde_json::{Value, json};
+
+use crate::fsutil::now_iso;
+use crate::git_remote::{self, KeyedBy, ProjectProfileKey};
+use crate::paths::Paths;
+use crate::registry::{BoxFuture, Registry};
+use crate::types::FolderMark;
+use crate::workspace_id::{canonical_workspace_path, resolve_lexical, workspace_id};
+use crate::workspace_store::{list_workspaces, read_folder_mark, read_raw, write_raw};
 
 pub fn register(_r: &mut Registry) {}
+
+const GIT_WRITE_TIMEOUT: Duration = Duration::from_secs(120);
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TakeoverResult {
+    /// 할 일 없음.
+    None,
+    TookOver {
+        from_id: String,
+        to_id: String,
+    },
+    /// 끊긴 이어받기를 마저 했다.
+    Resumed {
+        to_id: String,
+    },
+    Ambiguous {
+        candidates: Vec<String>,
+    },
+    Failed {
+        step: &'static str,
+        error: String,
+    },
+}
+
+/// 바깥(git 명령·표지 읽기)과 닿는 자리. 시험은 가짜로 바꾼다.
+pub trait TakeoverDeps: Send + Sync {
+    /// `workspace.json`의 `updatedAt`에 쓸 지금 시각(시험은 고정한다).
+    fn now(&self) -> String {
+        now_iso()
+    }
+    fn read_folder_mark(&self, folder: &Path) -> Option<FolderMark>;
+    /// `git worktree repair <trees...>`(저장소 폴더에서). 실패하면 `Err`.
+    fn repair_worktrees(
+        &self,
+        repo: &Path,
+        trees: Vec<PathBuf>,
+    ) -> BoxFuture<'_, Result<(), String>>;
+    fn resolve_project_profile(&self, cwd: &Path) -> BoxFuture<'_, ProjectProfileKey>;
+}
+
+pub struct SystemDeps;
+
+impl TakeoverDeps for SystemDeps {
+    fn read_folder_mark(&self, folder: &Path) -> Option<FolderMark> {
+        read_folder_mark(folder)
+    }
+
+    fn repair_worktrees(
+        &self,
+        repo: &Path,
+        trees: Vec<PathBuf>,
+    ) -> BoxFuture<'_, Result<(), String>> {
+        let repo = repo.to_path_buf();
+        Box::pin(async move {
+            let mut cmd = tokio::process::Command::new("git");
+            cmd.args(["worktree", "repair"])
+                .args(&trees)
+                .current_dir(&repo)
+                .stdin(std::process::Stdio::null())
+                .kill_on_drop(true);
+            let out = tokio::time::timeout(GIT_WRITE_TIMEOUT, cmd.output())
+                .await
+                .map_err(|_| "git worktree repair가 시간 안에 끝나지 않았다".to_owned())?
+                .map_err(|e| e.to_string())?;
+            if out.status.success() {
+                Ok(())
+            } else {
+                Err(String::from_utf8_lossy(&out.stderr).trim().to_owned())
+            }
+        })
+    }
+
+    fn resolve_project_profile(&self, cwd: &Path) -> BoxFuture<'_, ProjectProfileKey> {
+        let cwd = cwd.to_path_buf();
+        Box::pin(async move { git_remote::resolve_project_profile_key(&cwd).await })
+    }
+}
+
+fn is_same_path(recorded: Option<&str>, folder: &str) -> bool {
+    match recorded {
+        Some(r) if !r.is_empty() => canonical_workspace_path(Path::new(r)) == folder,
+        _ => false,
+    }
+}
+
+fn same_mark(a: &Option<FolderMark>, b: &FolderMark) -> bool {
+    a.as_ref() == Some(b)
+}
+
+/// 옛 경로는 이미 옮겨져 마지막 조각이 없으므로, 남아 있는 상위 폴더까지 실경로를 풀어 옮기기 전
+/// `canonical_workspace_path`(예: macOS `/var` → `/private/var`)와 맞춘다.
+fn canonicalize_moved_path(p: &Path) -> PathBuf {
+    use unicode_normalization::UnicodeNormalization;
+    let mut tail: Vec<std::ffi::OsString> = vec![];
+    let mut cur = resolve_lexical(p);
+    loop {
+        if let Ok(real) = std::fs::canonicalize(&cur) {
+            let mut out = real;
+            for t in tail.iter().rev() {
+                out.push(t);
+            }
+            return PathBuf::from(out.to_string_lossy().nfc().collect::<String>());
+        }
+        match (
+            cur.parent().map(Path::to_path_buf),
+            cur.file_name().map(|n| n.to_owned()),
+        ) {
+            (Some(parent), Some(name)) => {
+                tail.push(name);
+                cur = parent;
+            }
+            _ => {
+                return PathBuf::from(
+                    resolve_lexical(p)
+                        .to_string_lossy()
+                        .nfc()
+                        .collect::<String>(),
+                );
+            }
+        }
+    }
+}
+
+fn base_of(p: &str) -> String {
+    p.trim_end_matches('/')
+        .rsplit('/')
+        .next()
+        .unwrap_or("")
+        .to_owned()
+}
+
+fn list_tree_dirs(trees: &Path) -> std::io::Result<Vec<PathBuf>> {
+    let rd = match std::fs::read_dir(trees) {
+        Ok(r) => r,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(vec![]),
+        Err(e) => return Err(e),
+    };
+    let mut out = vec![];
+    for e in rd {
+        let e = e?;
+        if e.file_type()?.is_dir() && !e.file_name().to_string_lossy().starts_with('.') {
+            out.push(e.path());
+        }
+    }
+    out.sort();
+    Ok(out)
+}
+
+struct Finish<'a> {
+    paths: &'a Paths,
+    folder: &'a Path,
+    folder_str: &'a str,
+    new_id: &'a str,
+    mark: &'a FolderMark,
+    old_id: String,
+    old_path: String,
+    resumed: bool,
+    deps: &'a dyn TakeoverDeps,
+}
+
+async fn finish(f: Finish<'_>) -> TakeoverResult {
+    let new_dir = f.paths.workspace_dir(f.new_id);
+
+    // 2단계: trees/ 아래 worktree 연결을 새 경로로 잇는다.
+    let trees = match list_tree_dirs(&f.paths.trees_dir(f.new_id)) {
+        Ok(t) => t,
+        Err(e) => return failed("repair-worktrees", e.to_string()),
+    };
+    if !trees.is_empty()
+        && let Err(error) = f.deps.repair_worktrees(f.folder, trees).await
+    {
+        return failed("repair-worktrees", error);
+    }
+
+    // 3단계: 프로젝트 기억이 경로 키일 때만 옛 경로 키 폴더를 새 경로 키로 옮긴다.
+    let profile = f.deps.resolve_project_profile(f.folder).await;
+    if profile.keyed_by == KeyedBy::Path && !f.old_path.is_empty() {
+        let old_key =
+            git_remote::profile_id_for_path(&canonicalize_moved_path(Path::new(&f.old_path)));
+        let new_key = profile.id;
+        if old_key != new_key {
+            let from = f.paths.project_dir(&old_key);
+            let to = f.paths.project_dir(&new_key);
+            if from.exists() {
+                if to.exists() {
+                    tracing::info!(
+                        "workspaceTakeover: 새 프로젝트 기억 자리({new_key})가 이미 있어 {old_key}를 옮기지 않았다"
+                    );
+                } else if let Err(e) = std::fs::rename(&from, &to) {
+                    return failed("migrate-project-profile", e.to_string());
+                }
+            }
+        }
+    }
+
+    // 4단계: workspace.json을 직접 덮어쓴다.
+    let meta_path = new_dir.join("workspace.json");
+    let step4 = (|| -> Result<(), String> {
+        let mut m = read_raw(&meta_path).map_err(|e| e.message)?;
+        let title = {
+            let b = base_of(f.folder_str);
+            if b.is_empty() { f.new_id.to_owned() } else { b }
+        };
+        m.insert("workspaceId".into(), json!(f.new_id));
+        m.insert("workspacePath".into(), json!(f.folder_str));
+        m.insert("title".into(), json!(title));
+        m.insert(
+            "folderMark".into(),
+            serde_json::to_value(f.mark).expect("mark"),
+        );
+        m.insert("updatedAt".into(), Value::String(f.deps.now()));
+        write_raw(&meta_path, &m).map_err(|e| e.message)
+    })();
+    if let Err(error) = step4 {
+        return failed("write-meta", error);
+    }
+
+    // 5단계: 옛 id → 새 id를 로그에 남긴다.
+    tracing::info!("workspaceTakeover: {} → {}", f.old_id, f.new_id);
+    if f.resumed {
+        TakeoverResult::Resumed {
+            to_id: f.new_id.to_owned(),
+        }
+    } else {
+        TakeoverResult::TookOver {
+            from_id: f.old_id,
+            to_id: f.new_id.to_owned(),
+        }
+    }
+}
+
+fn failed(step: &'static str, error: String) -> TakeoverResult {
+    tracing::warn!("workspaceTakeover: {step} 실패 — {error}");
+    TakeoverResult::Failed { step, error }
+}
+
+/// 새 폴더(`folder`, 정규화된 경로)로 열 때 옛 워크스페이스 기록을 이어받는다.
+/// 새 id의 워크스페이스 줄 안에서 부른다.
+pub async fn take_over_renamed_workspace(
+    paths: &Paths,
+    folder: &Path,
+    deps: &dyn TakeoverDeps,
+) -> TakeoverResult {
+    let folder_str = folder.to_string_lossy().into_owned();
+    let new_id = workspace_id(folder);
+    let Some(mark) = deps.read_folder_mark(folder) else {
+        return TakeoverResult::None;
+    };
+    let new_meta = paths.workspace_json(&new_id);
+
+    if new_meta.exists() {
+        // 정상 / 끊긴 이어받기 / 다른 프로젝트 충돌을 가른다.
+        let Ok(existing) = read_raw(&new_meta) else {
+            return TakeoverResult::None;
+        };
+        let recorded = existing.get("workspacePath").and_then(Value::as_str);
+        if is_same_path(recorded, &folder_str) {
+            return TakeoverResult::None;
+        }
+        let existing_mark: Option<FolderMark> = existing
+            .get("folderMark")
+            .and_then(|v| serde_json::from_value(v.clone()).ok());
+        if same_mark(&existing_mark, &mark) {
+            let old_id = existing
+                .get("workspaceId")
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty())
+                .unwrap_or(&new_id)
+                .to_owned();
+            return finish(Finish {
+                paths,
+                folder,
+                folder_str: &folder_str,
+                new_id: &new_id,
+                mark: &mark,
+                old_id,
+                old_path: recorded.unwrap_or_default().to_owned(),
+                resumed: true,
+                deps,
+            })
+            .await;
+        }
+        // 표지가 다르거나 없으면 이름이 같은 다른 프로젝트다 — 뒤이은 등록이 충돌로 거절한다.
+        return TakeoverResult::None;
+    }
+
+    // 새 id 자리가 없을 때: 표지가 같고 경로가 이 폴더가 아닌 후보.
+    let candidates: Vec<_> = list_workspaces(paths)
+        .into_iter()
+        .filter(|e| {
+            same_mark(&e.folder_mark, &mark) && !is_same_path(Some(&e.workspace_path), &folder_str)
+        })
+        .collect();
+    match candidates.len() {
+        0 => return TakeoverResult::None,
+        1 => {}
+        _ => {
+            let ids: Vec<String> = candidates.iter().map(|c| c.workspace_id.clone()).collect();
+            tracing::info!(
+                "workspaceTakeover: 이어받을 후보가 둘 이상이라 건너뛴다 ({})",
+                ids.join(", ")
+            );
+            return TakeoverResult::Ambiguous { candidates: ids };
+        }
+    }
+    let cand = &candidates[0];
+    let old_id = cand.workspace_id.clone();
+
+    // 1단계: 워크스페이스 폴더를 새 id 이름으로 옮긴다.
+    if let Err(e) = std::fs::rename(paths.workspace_dir(&old_id), paths.workspace_dir(&new_id)) {
+        return failed("rename", e.to_string());
+    }
+    finish(Finish {
+        paths,
+        folder,
+        folder_str: &folder_str,
+        new_id: &new_id,
+        mark: &mark,
+        old_id,
+        old_path: cand.workspace_path.clone(),
+        resumed: false,
+        deps,
+    })
+    .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::paths::HomeEnv;
+    use crate::workspace_store::{new_doc, write_workspace};
+    use std::sync::Mutex;
+
+    struct Fake {
+        fail_repair: bool,
+        repaired: Mutex<Vec<Vec<PathBuf>>>,
+    }
+
+    impl TakeoverDeps for Fake {
+        fn read_folder_mark(&self, f: &Path) -> Option<FolderMark> {
+            read_folder_mark(f)
+        }
+        fn repair_worktrees(
+            &self,
+            _r: &Path,
+            t: Vec<PathBuf>,
+        ) -> BoxFuture<'_, Result<(), String>> {
+            self.repaired.lock().unwrap().push(t);
+            let fail = self.fail_repair;
+            Box::pin(async move { if fail { Err("boom".into()) } else { Ok(()) } })
+        }
+        fn resolve_project_profile(&self, cwd: &Path) -> BoxFuture<'_, ProjectProfileKey> {
+            let k = git_remote::key_from_origin(cwd, None);
+            Box::pin(async move { k })
+        }
+    }
+
+    fn fake(fail: bool) -> Fake {
+        Fake {
+            fail_repair: fail,
+            repaired: Mutex::new(vec![]),
+        }
+    }
+
+    /// 저장소 + 폴더 하나(표지·워크스페이스 기록 포함). `(paths, 폴더 경로 문자열, id)`.
+    fn seeded(home: &Path, folder: &Path) -> (Paths, String, String) {
+        let paths = Paths::new(&HomeEnv::isolated(home), false);
+        std::fs::create_dir_all(folder).unwrap();
+        let canon = canonical_workspace_path(folder);
+        let id = workspace_id(Path::new(&canon));
+        let now = "2026-01-01T00:00:00.000Z";
+        let mut d = new_doc(&id, &canon, now);
+        d.set_folder_mark(&read_folder_mark(Path::new(&canon)).unwrap(), now);
+        std::fs::create_dir_all(paths.sessions_dir(&id)).unwrap();
+        write_workspace(&paths, &id, &d).unwrap();
+        std::fs::write(paths.workspace_dir(&id).join("turns.jsonl"), "한글\n").unwrap();
+        (paths, canon, id)
+    }
+
+    fn rename_to(from: &str, to: &Path) -> String {
+        std::fs::rename(from, to).unwrap();
+        canonical_workspace_path(to)
+    }
+
+    // 잡는 결함: 이름을 바꾼 폴더의 기록을 못 이어받아 새 빈 워크스페이스가 생기고, 대화 기록 바이트가 바뀐다.
+    #[tokio::test]
+    async fn rename_moves_record_and_rewrites_meta_only() {
+        let home = tempfile::tempdir().unwrap();
+        let work = tempfile::tempdir().unwrap();
+        let (paths, old, old_id) = seeded(home.path(), &work.path().join("old"));
+        let new = rename_to(&old, &work.path().join("새 이름"));
+        let r = take_over_renamed_workspace(&paths, Path::new(&new), &fake(false)).await;
+        let new_id = workspace_id(Path::new(&new));
+        assert_eq!(
+            r,
+            TakeoverResult::TookOver {
+                from_id: old_id.clone(),
+                to_id: new_id.clone()
+            }
+        );
+        assert!(!paths.workspace_dir(&old_id).exists());
+        assert_eq!(
+            std::fs::read_to_string(paths.workspace_dir(&new_id).join("turns.jsonl")).unwrap(),
+            "한글\n"
+        );
+        let m = read_raw(&paths.workspace_json(&new_id)).unwrap();
+        assert_eq!(m["workspaceId"], new_id.as_str());
+        assert_eq!(m["workspacePath"], new.as_str());
+        assert_eq!(m["title"], "새 이름");
+    }
+
+    // 잡는 결함: 표지를 못 읽는 폴더·같은 경로·후보 둘일 때 기록을 옮겨 엉뚱한 프로젝트에 붙는다.
+    #[tokio::test]
+    async fn none_and_ambiguous_leave_everything() {
+        let home = tempfile::tempdir().unwrap();
+        let work = tempfile::tempdir().unwrap();
+        let (paths, old, old_id) = seeded(home.path(), &work.path().join("old"));
+        let none =
+            take_over_renamed_workspace(&paths, &work.path().join("missing"), &fake(false)).await;
+        assert_eq!(none, TakeoverResult::None);
+        let same = take_over_renamed_workspace(&paths, Path::new(&old), &fake(false)).await;
+        assert_eq!(same, TakeoverResult::None);
+        // 같은 표지의 기록이 하나 더.
+        let copy = paths.workspace_dir("copy-0000");
+        std::fs::create_dir_all(&copy).unwrap();
+        let mut m = read_raw(&paths.workspace_json(&old_id)).unwrap();
+        m.insert("workspaceId".into(), json!("copy-0000"));
+        m.insert("workspacePath".into(), json!("/elsewhere"));
+        write_raw(&copy.join("workspace.json"), &m).unwrap();
+        let new = rename_to(&old, &work.path().join("renamed"));
+        match take_over_renamed_workspace(&paths, Path::new(&new), &fake(false)).await {
+            TakeoverResult::Ambiguous { mut candidates } => {
+                candidates.sort();
+                assert_eq!(candidates, vec!["copy-0000".to_owned(), old_id.clone()]);
+            }
+            other => panic!("{other:?}"),
+        }
+        assert!(
+            paths.workspace_dir(&old_id).exists(),
+            "후보가 둘이면 옮기지 않는다"
+        );
+    }
+
+    // 잡는 결함: worktree 복구가 실패한 채 이어받기를 끝났다고 보고하거나, 다음에 열 때 마저 하지 못한다.
+    #[tokio::test]
+    async fn repair_failure_stops_then_next_open_resumes() {
+        let home = tempfile::tempdir().unwrap();
+        let work = tempfile::tempdir().unwrap();
+        let (paths, old, old_id) = seeded(home.path(), &work.path().join("old"));
+        std::fs::create_dir_all(paths.tree_dir(&old_id, "sub-1")).unwrap();
+        std::fs::create_dir_all(paths.tree_dir(&old_id, ".hidden")).unwrap();
+        let new = rename_to(&old, &work.path().join("renamed"));
+        let r = take_over_renamed_workspace(&paths, Path::new(&new), &fake(true)).await;
+        assert!(
+            matches!(
+                r,
+                TakeoverResult::Failed {
+                    step: "repair-worktrees",
+                    ..
+                }
+            ),
+            "{r:?}"
+        );
+        let new_id = workspace_id(Path::new(&new));
+        let m = read_raw(&paths.workspace_json(&new_id)).unwrap();
+        assert_eq!(
+            m["workspaceId"],
+            old_id.as_str(),
+            "4단계 전이라 메타는 그대로"
+        );
+        let ok = fake(false);
+        let r = take_over_renamed_workspace(&paths, Path::new(&new), &ok).await;
+        assert_eq!(
+            r,
+            TakeoverResult::Resumed {
+                to_id: new_id.clone()
+            }
+        );
+        assert_eq!(ok.repaired.lock().unwrap().len(), 1);
+        assert_eq!(
+            ok.repaired.lock().unwrap()[0].len(),
+            1,
+            "숨김 폴더는 복구 대상이 아니다"
+        );
+        assert_eq!(
+            read_raw(&paths.workspace_json(&new_id)).unwrap()["workspaceId"],
+            new_id.as_str()
+        );
+    }
+}
