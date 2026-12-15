@@ -1,23 +1,28 @@
 {
+  "kind": "reply",
   "type": "P.RequestResult<\"usage.get\">",
-  "value": {
-    "snapshots": [
-      {
-        "cli": "claude",
-        "planName": null,
-        "windows": [
-          {
-            "id": "session",
-            "usedPercent": 12.5,
-            "resetsAt": null
-          }
-        ],
-        "fetchedAt": 1765843200000,
-        "status": "ok"
-      }
-    ]
+  "line": {
+    "jsonrpc": "2.0",
+    "id": 7,
+    "result": {
+      "snapshots": [
+        {
+          "cli": "claude",
+          "planName": null,
+          "windows": [
+            {
+              "id": "session",
+              "usedPercent": 12.5,
+              "resetsAt": null
+            }
+          ],
+          "fetchedAt": 1765843200000,
+          "status": "ok"
+        }
+      ]
+    }
   },
-  "numbers": [
+  "integers": [
     [
       "snapshots",
       "0",

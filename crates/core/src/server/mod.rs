@@ -1,34 +1,45 @@
 //! 소켓 서버(spec/03 2·5절): 수락(`0600`), 줄 자르기, `hello`, 연결 종류별 허용 요청, 요청 분배, 이벤트 보내기,
 //! 붙은 화면 목록과 `host.focus`, 마지막 화면이 떠나면 내리기, `core.replace`·`core.ping`, `notice.action` 분배.
+//!
+//! 연결 하나는 읽기 작업과 쓰기 작업 둘이다. 어느 쪽이 끝나도(EOF, 쓰기 실패, 상한 넘침, core 종료) 연결 상태가
+//! 죽음으로 바뀌고 다른 쪽도 멈춘다. 요청은 읽은 자리에서 수락만 하고 따로 돌린다. 읽기는 처리기를 기다리지 않는다.
+
+pub(crate) mod conn;
 
 use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Duration;
 
-use serde_json::{Map, Value, json};
+use serde_json::Value;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{UnixListener, UnixStream};
 
-use crate::core::{Core, HostId, Outbox};
+use crate::core::{Core, HostId};
 use crate::error::{CoreError, ErrorKind};
 use crate::paths::Paths;
+use crate::protocol::codec::{LineSplitter, encode_reply, parse_request};
 use crate::protocol::methods;
-use crate::protocol::{
-    ClientKind, CloseReason, Empty, Event, HelloParams, HelloResult, MAX_LINE_BYTES, Method, PROTOCOL, RpcError,
-};
+use crate::protocol::{ClientKind, CloseReason, Empty, Event, HelloParams, HelloResult, Method, PROTOCOL, RpcError};
 use crate::registry::{ConnInfo, Ctx, NoticeActionCtx, Registry, SessionIdentity};
+use conn::ConnShared;
 
 const READ_CHUNK: usize = 64 * 1024;
+/// 읽기가 끝난 연결의 남은 줄을 다 쓰기를 기다리는 상한.
+const LINGER: Duration = Duration::from_secs(1);
 
-/// 소켓을 열고 권한을 `0600`으로 맞춘다.
+/// 소켓을 열고 권한을 `0600`으로 맞춘다. 권한을 못 맞추면 만든 소켓 파일을 지운다.
 pub(crate) fn bind(paths: &Paths) -> std::io::Result<UnixListener> {
     let sock = paths.core_sock();
     if let Some(p) = sock.parent() {
         std::fs::create_dir_all(p)?;
     }
     let listener = UnixListener::bind(&sock)?;
-    std::fs::set_permissions(&sock, std::fs::Permissions::from_mode(0o600))?;
+    if let Err(e) = std::fs::set_permissions(&sock, std::fs::Permissions::from_mode(0o600)) {
+        let _ = std::fs::remove_file(&sock);
+        return Err(e);
+    }
     Ok(listener)
 }
 
@@ -47,6 +58,7 @@ pub(crate) fn spawn_accept(core: &Core, listener: UnixListener) {
     *core.0.accept_task.lock().expect("accept") = Some(task);
 }
 
+#[derive(Clone)]
 enum State {
     AwaitHello,
     Host(HostId),
@@ -60,71 +72,73 @@ enum State {
 
 struct Conn {
     core: Core,
-    id: u64,
-    outbox: Arc<Outbox>,
+    shared: Arc<ConnShared>,
     state: State,
     app: Option<crate::protocol::App>,
 }
 
 async fn serve_conn(core: Core, stream: UnixStream, conn_id: u64) {
+    let shared = Arc::new(ConnShared::new(conn_id));
+    core.0.conns.lock().expect("conns").insert(conn_id, shared.clone());
+    if core.is_stopped() {
+        shared.kill();
+    }
     let (mut rd, mut wr) = stream.into_split();
-    let outbox = Arc::new(Outbox::default());
-    let writer_box = outbox.clone();
+    let w = shared.clone();
     let writer = tokio::spawn(async move {
-        while let Some(line) = writer_box.next().await {
-            if wr.write_all(&line).await.is_err() {
+        loop {
+            let line = tokio::select! {
+                l = w.outbox.next() => l,
+                _ = w.killed() => None,
+            };
+            let Some(line) = line else { break };
+            let ok = tokio::select! {
+                r = wr.write_all(&line) => r.is_ok(),
+                _ = w.killed() => false,
+            };
+            w.outbox.done_writing(line.len());
+            if !ok {
                 break;
             }
         }
         let _ = wr.shutdown().await;
+        w.mark_writer_done();
+        w.kill();
     });
-    let mut conn = Conn { core, id: conn_id, outbox: outbox.clone(), state: State::AwaitHello, app: None };
-    let mut buf: Vec<u8> = Vec::with_capacity(READ_CHUNK);
+
+    let mut conn = Conn { core: core.clone(), shared: shared.clone(), state: State::AwaitHello, app: None };
+    let mut splitter = LineSplitter::new();
     let mut chunk = vec![0u8; READ_CHUNK];
-    let mut scan_from = 0usize;
     'read: loop {
-        let n = match rd.read(&mut chunk).await {
-            Ok(0) | Err(_) => break,
-            Ok(n) => n,
+        let n = tokio::select! {
+            r = rd.read(&mut chunk) => match r {
+                Ok(0) | Err(_) => break,
+                Ok(n) => n,
+            },
+            _ = shared.killed() => break,
         };
-        buf.extend_from_slice(&chunk[..n]);
-        while let Some(i) = buf[scan_from..].iter().position(|b| *b == b'\n') {
-            let end = scan_from + i;
-            let mut line: Vec<u8> = buf.drain(..=end).collect();
-            scan_from = 0;
-            line.pop();
-            if line.len() > MAX_LINE_BYTES {
+        let Ok(lines) = splitter.feed(&chunk[..n]) else { break };
+        for line in lines {
+            if shared.is_killed() {
                 break 'read;
             }
-            conn.handle_line(&line).await;
-        }
-        scan_from = buf.len();
-        if buf.len() > MAX_LINE_BYTES {
-            break;
+            conn.handle_line(&line);
         }
     }
-    outbox.close();
+    shared.outbox.drain();
     if let State::Host(h) = &conn.state {
-        conn.core.detach_host(h);
+        core.detach_host(h);
+    }
+    if tokio::time::timeout(LINGER, shared.writer_finished()).await.is_err() {
+        shared.kill();
     }
     let _ = writer.await;
-}
-
-fn reply_line(id: &Value, result: Result<Value, RpcError>) -> Vec<u8> {
-    let v = match result {
-        Ok(r) => json!({ "jsonrpc": "2.0", "id": id, "result": r }),
-        Err(e) => json!({ "jsonrpc": "2.0", "id": id, "error": e }),
-    };
-    let mut line = serde_json::to_vec(&v).expect("reply serializes");
-    line.push(b'\n');
-    line
+    core.0.conns.lock().expect("conns").remove(&conn_id);
 }
 
 impl Conn {
-    fn reply(&self, id: &Option<Value>, result: Result<Value, RpcError>) {
-        if let Some(id) = id {
-            self.outbox.push_reply(reply_line(id, result));
-        }
+    fn reply(&self, id: &Value, result: Result<Value, RpcError>) {
+        self.shared.reply(encode_reply(id, result));
     }
 
     fn info(&self) -> ConnInfo {
@@ -134,31 +148,25 @@ impl Conn {
             State::Hook(s) => (ClientKind::Hook, None, Some(s.clone())),
             _ => (ClientKind::Host, None, None),
         };
-        ConnInfo { conn_id: self.id, kind, host_id, app: self.app, session }
+        ConnInfo { conn_id: self.shared.id, kind, host_id, app: self.app, session }
     }
 
-    async fn handle_line(&mut self, line: &[u8]) {
+    /// 한 줄을 수락한다. 처리기는 따로 돌리고 기다리지 않는다.
+    fn handle_line(&mut self, line: &[u8]) {
         if line.iter().all(u8::is_ascii_whitespace) {
             return;
         }
-        let msg: Value = match serde_json::from_slice(line) {
-            Ok(v) => v,
-            Err(e) => {
-                self.reply(&Some(Value::Null), Err(RpcError::parse_error(e.to_string())));
+        let req = match parse_request(line) {
+            Ok(r) => r,
+            Err(rejected) => {
+                let (id, e) = *rejected;
+                self.reply(&id, Err(e));
                 return;
             }
         };
-        let id = msg.get("id").cloned();
-        let Some(method) = msg.get("method").and_then(Value::as_str).map(str::to_owned) else {
-            self.reply(&id.or(Some(Value::Null)), Err(RpcError::invalid_request("method가 없다")));
-            return;
-        };
-        let params = match msg.get("params") {
-            None | Some(Value::Null) => Value::Object(Map::new()),
-            Some(p) => p.clone(),
-        };
+        let (id, method, params) = (req.id, req.method, req.params);
         if method == methods::Hello::NAME {
-            let r = self.hello(params).await.map_err(|e| RpcError::from(&e));
+            let r = self.hello(params).map_err(|e| RpcError::from(&e));
             self.reply(&id, r);
             if let State::Host(h) = &self.state {
                 for n in self.core.standing_notices() {
@@ -167,42 +175,91 @@ impl Conn {
             }
             return;
         }
-        if let Err(e) = self.check_allowed(&method) {
+        if let Err(e) = self.check_kind(&method) {
             self.reply(&id, Err(RpcError::from(&e)));
+            return;
+        }
+        if method == methods::HostFocus::NAME {
+            // 받은 순서대로 기록한다(spec/03 7.3절).
+            let r = match (&self.state, self.core.is_closing()) {
+                (_, true) => Err(RpcError::from(&CoreError::closing())),
+                (State::Host(h), false) => {
+                    self.core.record_focus(h);
+                    Ok(serde_json::json!({}))
+                }
+                _ => Ok(serde_json::json!({})),
+            };
+            self.reply(&id, r);
             return;
         }
         let Some(entry) = self.core.0.handlers.requests.get(method.as_str()) else {
             self.reply(&id, Err(RpcError::method_not_found(&method)));
             return;
         };
-        let (ordered, f) = (entry.ordered, entry.f.clone());
-        if let State::Cli(s) | State::Hook(s) = &self.state
-            && let Some(sid) = &s.session_id
-            && !self.core.session_directory().exists(self.core.clone(), s.workspace_id.clone(), sid.clone()).await
-        {
-            let e = CoreError::not_found(format!("저장소에 없는 세션이다: {sid}"));
-            self.reply(&id, Err(RpcError::from(&e)));
-            return;
-        }
-        let ctx = Ctx::new(self.core.clone(), self.info());
-        let outbox = self.outbox.clone();
-        let run = async move {
-            let r = f(ctx.clone(), params).await.map_err(|e| RpcError::from(&e));
-            if let Some(id) = id {
-                outbox.push_reply(reply_line(&id, r));
+        let f = entry.f.clone();
+        let session_key = match &entry.session_key {
+            None => None,
+            Some(k) => match k(&params) {
+                Some(s) => Some(s),
+                None => {
+                    let e = CoreError::invalid(format!("{method} 인자가 틀렸다"));
+                    self.reply(&id, Err(RpcError::from(&e)));
+                    return;
+                }
+            },
+        };
+        let mutating = match &self.state {
+            State::Cli(_) => crate::cli_dispatch::is_mutating(&self.core, &params),
+            _ => entry.mutating,
+        };
+        // 수락: 진행 중 상한 → 수명(내려가는 중·읽기 전용).
+        let op = match method.as_str() {
+            "core.ping" | "core.replace" => None,
+            _ => {
+                if !self.shared.try_begin_request() {
+                    let e = CoreError::busy("이 연결에 진행 중인 요청이 너무 많다");
+                    self.reply(&id, Err(RpcError::from(&e)));
+                    return;
+                }
+                match self.core.begin_op(mutating) {
+                    Ok(g) => Some(g),
+                    Err(e) => {
+                        self.shared.end_request();
+                        self.reply(&id, Err(RpcError::from(&e)));
+                        return;
+                    }
+                }
             }
+        };
+        let shared = self.shared.clone();
+        let ctx = Ctx::new(self.core.clone(), self.info());
+        let identity = match &self.state {
+            State::Cli(s) | State::Hook(s) => Some(s.clone()),
+            _ => None,
+        };
+        let run = async move {
+            let r = match check_session_exists(&ctx.core, identity).await {
+                Err(e) => Err(e),
+                Ok(()) => f(ctx.clone(), params).await,
+            };
+            shared.reply(encode_reply(&id, r.map_err(|e| RpcError::from(&e))));
             for after in ctx.take_after_reply() {
                 tokio::spawn(after);
             }
+            if op.is_some() {
+                shared.end_request();
+            }
+            drop(op);
         };
-        if ordered {
-            run.await;
-        } else {
-            tokio::spawn(run);
+        match session_key {
+            Some(s) => self.core.0.session_jobs.enqueue(s, Box::pin(run)),
+            None => {
+                tokio::spawn(run);
+            }
         }
     }
 
-    fn check_allowed(&self, method: &str) -> Result<(), CoreError> {
+    fn check_kind(&self, method: &str) -> Result<(), CoreError> {
         let kind_ok = match &self.state {
             State::AwaitHello => return Err(CoreError::invalid("첫 메시지는 hello다")),
             State::Rejected => return Err(CoreError::not_allowed("protocol이 맞지 않는 연결이다")),
@@ -214,22 +271,19 @@ impl Conn {
         if !kind_ok {
             return Err(CoreError::not_allowed(format!("이 연결은 {method}를 부를 수 없다")));
         }
-        if self.core.is_closing() && method != methods::CorePing::NAME {
-            return Err(CoreError::closing());
-        }
         Ok(())
     }
 
-    async fn hello(&mut self, params: Value) -> Result<Value, CoreError> {
+    fn hello(&mut self, params: Value) -> Result<Value, CoreError> {
         if !matches!(self.state, State::AwaitHello) {
             return Err(CoreError::invalid("hello를 두 번 보냈다"));
         }
         let p: HelloParams =
             serde_json::from_value(params).map_err(|e| CoreError::invalid(format!("hello 인자가 틀렸다: {e}")))?;
-        if self.core.is_closing() {
+        let core = self.core.clone();
+        if core.is_closing() {
             return Err(CoreError::closing());
         }
-        let core = &self.core;
         let running = core.running_sessions().count();
         let result = |host_id: Option<String>| HelloResult {
             core_version: core.version().to_owned(),
@@ -246,8 +300,7 @@ impl Conn {
                         .with_running_sessions(running));
                 }
                 self.app = p.app;
-                let host_id = core.attach_host(p.app, self.outbox.clone());
-                core.cancel_idle_timer();
+                let host_id = core.attach_host(p.app, self.shared.clone())?;
                 self.state = State::Host(host_id.clone());
                 Ok(serde_json::to_value(result(Some(host_id)))?)
             }
@@ -263,11 +316,13 @@ impl Conn {
                     Some((paths, id)) if paths.root() == core.paths().root() => id,
                     _ => return Err(CoreError::invalid("AGENTBRIDGE_WS_DIR가 이 core의 저장소 루트 밖을 가리킨다")),
                 };
-                let ident = SessionIdentity {
-                    workspace_dir: ws_dir,
-                    workspace_id,
-                    session_id: s.session_id.filter(|v| !v.is_empty()),
-                };
+                let session_id = s.session_id.filter(|v| !v.is_empty());
+                if let Some(sid) = &session_id
+                    && !crate::cli_dispatch::valid_session_id(sid)
+                {
+                    return Err(CoreError::invalid(format!("세션 id 형식이 틀렸다: {sid}")));
+                }
+                let ident = SessionIdentity { workspace_dir: ws_dir, workspace_id, session_id };
                 self.state = if p.client == ClientKind::Cli { State::Cli(ident) } else { State::Hook(ident) };
                 Ok(serde_json::to_value(result(None))?)
             }
@@ -275,24 +330,25 @@ impl Conn {
     }
 }
 
-// ─── core.*, host.focus, notice.action ───
+/// CLI·훅 연결의 세션이 저장소에 있는가(B2-1 `SessionDirectory`).
+async fn check_session_exists(core: &Core, identity: Option<SessionIdentity>) -> Result<(), CoreError> {
+    let Some(s) = identity else { return Ok(()) };
+    let Some(sid) = s.session_id else { return Ok(()) };
+    if core.session_directory().exists(core.clone(), s.workspace_id, sid.clone()).await {
+        Ok(())
+    } else {
+        Err(CoreError::not_found(format!("저장소에 없는 세션이다: {sid}")))
+    }
+}
+
+// ─── core.*, notice.action ───
 
 pub fn register(r: &mut Registry) {
     r.handle::<methods::CorePing, _, _>(|_ctx, _p| async move { Ok(Empty {}) });
-    r.handle_ordered::<methods::CoreReplace, _, _>(|ctx, p| async move {
-        let n = ctx.core.running_sessions().count();
-        if n != p.expected_sessions {
-            return Err(CoreError::new(ErrorKind::SessionsChanged, "도는 세션 수가 바뀌었다").with_running_sessions(n));
-        }
-        ctx.core.begin_closing();
+    r.handle::<methods::CoreReplace, _, _>(|ctx, p| async move {
+        ctx.core.try_replace(p.expected_sessions)?;
         let core = ctx.core.clone();
-        ctx.after_reply(async move { core.shutdown(CloseReason::Replace).await });
-        Ok(Empty {})
-    });
-    r.handle::<methods::HostFocus, _, _>(|ctx, _p| async move {
-        if let Some(h) = &ctx.conn.host_id {
-            ctx.core.record_focus(h);
-        }
+        ctx.after_reply(async move { core.finish_shutdown(CloseReason::Replace).await });
         Ok(Empty {})
     });
     r.handle::<methods::NoticeAction, _, _>(|ctx, p| async move {

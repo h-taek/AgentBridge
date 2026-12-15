@@ -59,7 +59,7 @@ async fn tty_stdin_is_empty() {
     assert_eq!(rc, 0);
     // SAFETY: openpty가 돌려준 fd를 하나씩 소유한다.
     let (master, slave) = unsafe { (OwnedFd::from_raw_fd(master), OwnedFd::from_raw_fd(slave)) };
-    // TTY를 알아보지 못하면 읽기가 끝나지 않는다. 5초 뒤 단말을 닫아 시간 단언으로 실패하게 한다.
+    // TTY를 알아보지 못하면 200ms를 기다린다(또는 끝나지 않는다). 5초 뒤 단말을 닫아 멈추지 않게 한다.
     std::thread::spawn(move || {
         std::thread::sleep(Duration::from_secs(5));
         drop(master);
@@ -67,7 +67,8 @@ async fn tty_stdin_is_empty() {
     let mut cmd = hook_cmd(home.path());
     let started = Instant::now();
     let out = tokio::task::spawn_blocking(move || cmd.stdin(Stdio::from(slave)).output().unwrap()).await.unwrap();
-    assert!(started.elapsed() < Duration::from_secs(3));
+    let took = started.elapsed();
+    assert!(took < Duration::from_millis(150), "TTY면 기다리지 않아야 한다(걸린 시간 {took:?})");
     assert_eq!(String::from_utf8(out.stdout).unwrap().trim(), r#"{"decision":"seen"}"#);
     assert_eq!(*seen.lock().unwrap(), vec![String::new()]);
 }
@@ -89,7 +90,47 @@ async fn open_stdin_is_cut_at_200ms() {
     let started = Instant::now();
     let out = tokio::task::spawn_blocking(move || child.wait_with_output().unwrap()).await.unwrap();
     let took = started.elapsed();
-    assert!(took >= Duration::from_millis(150) && took < Duration::from_secs(3), "걸린 시간 {took:?}");
+    assert!(took >= Duration::from_millis(190) && took < Duration::from_millis(600), "걸린 시간 {took:?}");
     assert_eq!(out.status.code(), Some(0));
     assert_eq!(*seen.lock().unwrap(), vec![r#"{"session_id":"x"}"#.to_owned()]);
+}
+
+// 잡는 결함(검토 13): 우리 앱 밖 세션의 훅도 stdin을 기다려 하니스 턴마다 200ms를 더 쓴다.
+#[test]
+fn no_identity_skips_stdin() {
+    let home = common::temp_home();
+    let mut child = common::command(home.path())
+        .args(["hook", "--agent", "codex", "--event", "Stop"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let stdin = child.stdin.take().unwrap();
+    let started = Instant::now();
+    let out = child.wait_with_output().unwrap();
+    let took = started.elapsed();
+    drop(stdin);
+    assert_eq!(String::from_utf8(out.stdout).unwrap().trim(), r#"{"suppressOutput":true}"#);
+    assert!(took < Duration::from_millis(150), "신원이 없으면 stdin을 읽지 않아야 한다(걸린 시간 {took:?})");
+}
+
+// 잡는 결함(검토 13): 훅 stdin을 크기 제한 없이 모아 core에 그대로 보낸다.
+#[tokio::test(flavor = "multi_thread")]
+async fn stdin_is_capped_at_1mib() {
+    let home = common::temp_home();
+    let (_core, seen) = recording_core(home.path()).await;
+    let mut child = hook_cmd(home.path()).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+    let mut stdin = child.stdin.take().unwrap();
+    std::thread::spawn(move || {
+        let chunk = vec![b'a'; 64 * 1024];
+        for _ in 0..48 {
+            if stdin.write_all(&chunk).is_err() {
+                break;
+            }
+        }
+    });
+    let out = tokio::task::spawn_blocking(move || child.wait_with_output().unwrap()).await.unwrap();
+    assert_eq!(out.status.code(), Some(0));
+    let got = seen.lock().unwrap()[0].len();
+    assert!(got <= 1024 * 1024, "stdin은 1MiB까지만 읽어야 한다(읽은 크기 {got})");
 }

@@ -330,8 +330,16 @@ fn invalid_notice(core: &Core, loaded: &Loaded) -> Option<NewNotice> {
 
 const STANDING_KEY: &str = "settings-invalid";
 
-/// 디스크를 다시 읽어 core 상태에 넣는다. 바뀌었으면 `settings.changed`를 보내고 알림을 맞춘다.
-pub fn reload(core: &Core) {
+/// 디스크를 다시 읽어 core 상태에 넣는다. 설정 줄 안에서 돌아, 다른 쓰기와 섞여 옛 내용을 덮지 않는다.
+pub async fn reload(core: &Core) {
+    let c2 = core.clone();
+    if let Err(e) = core.queues().settings().run(|| async move { reload_in_lane(&c2) }).await {
+        tracing::error!("설정 다시 읽기 실패: {e}");
+    }
+}
+
+/// `reload`와 같고, 부른 쪽이 설정 줄을 쥐고 있다. 바뀌었으면 `settings.changed`를 보내고 알림을 맞춘다.
+fn reload_in_lane(core: &Core) {
     let loaded = load(&core.paths().settings_json());
     let changed = core.replace_settings(loaded.clone());
     if changed {
@@ -366,33 +374,35 @@ async fn set(core: Core, patch: SettingsPatch) -> Result<Empty, CoreError> {
                 obj.insert(k, v);
             }
             atomic_write(&path, &render(&obj))?;
-            reload(&c2);
+            reload_in_lane(&c2);
             Ok(Empty {})
         })
-        .await
+        .await?
 }
 
 async fn migrate(core: Core, values: SettingsPatch) -> Result<SettingsMigrateResult, CoreError> {
     let pairs = patch_pairs(&values)?;
+    validate_patch(&pairs)?;
     let path = core.paths().settings_json();
     let c2 = core.clone();
     core.queues()
         .settings()
         .run(|| async move {
-            if read_file(&path)?.is_some() {
-                return Ok(SettingsMigrateResult { written: false });
+            // 사용자가 그사이 파일을 만들었으면 덮지 않는다(배타 생성).
+            let written = crate::fsutil::exclusive_write(&path, &render(&pairs))?;
+            if written {
+                reload_in_lane(&c2);
             }
-            atomic_write(&path, &render(&pairs))?;
-            reload(&c2);
-            Ok(SettingsMigrateResult { written: true })
+            Ok(SettingsMigrateResult { written })
         })
-        .await
+        .await?
 }
 
 /// 파일 감시를 건다. 파일이 아니라 부모 폴더를 보고, 이벤트마다 대상 파일을 다시 읽는다(rename 저장 대비).
 pub(crate) fn start_watch(core: &Core) -> Result<notify::RecommendedWatcher, CoreError> {
     use notify::Watcher;
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<()>();
+    let tx_again = tx.clone();
     let target = core.paths().settings_json();
     let name = target.file_name().map(|n| n.to_os_string()).unwrap_or_default();
     let mut watcher = notify::recommended_watcher(move |res: notify::Result<notify::Event>| {
@@ -406,12 +416,14 @@ pub(crate) fn start_watch(core: &Core) -> Result<notify::RecommendedWatcher, Cor
     watcher
         .watch(core.paths().root(), notify::RecursiveMode::NonRecursive)
         .map_err(|e| CoreError::failed(format!("설정 파일 감시를 걸지 못했다: {e}")))?;
+    // 처음 읽은 뒤 감시를 걸기 전에 바뀐 것을 놓치지 않게 한 번 더 읽는다.
+    let _ = tx_again.send(());
     let weak = core.downgrade();
     tokio::spawn(async move {
         while rx.recv().await.is_some() {
             while rx.try_recv().is_ok() {}
             let Some(core) = weak.upgrade() else { break };
-            reload(&core);
+            reload(&core).await;
         }
     });
     Ok(watcher)

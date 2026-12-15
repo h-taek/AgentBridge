@@ -10,7 +10,8 @@ use std::time::{Duration, Instant};
 #[test]
 fn second_serve_exits_and_socket_is_private() {
     let home = common::temp_home();
-    let spawn = || common::command(home.path()).arg("serve").stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap();
+    let exe = common::install_into(home.path());
+    let spawn = || common::command_at(&exe, home.path()).arg("serve").stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap();
     let mut a = spawn();
     let mut b = spawn();
     let sock = home.path().join("agentbridge/core.sock");
@@ -41,4 +42,14 @@ fn second_serve_exits_and_socket_is_private() {
         let _ = c.kill();
         let _ = c.wait();
     }
+}
+
+// 잡는 결함(검토 15): 설치본이 아닌 실행 파일(또는 설치 뒤 바뀐 옛 이미지)이 잠금을 잡고 core로 뜬다.
+#[test]
+fn serve_outside_installed_path_exits() {
+    let home = common::temp_home();
+    let started = Instant::now();
+    let out = common::command(home.path()).arg("serve").output().unwrap();
+    assert_eq!(out.status.code(), Some(0));
+    assert!(started.elapsed() < Duration::from_secs(2), "core로 뜨지 않고 바로 끝나야 한다");
 }

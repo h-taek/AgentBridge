@@ -1,9 +1,9 @@
-//! 통합 시험 도우미: 임시 HOME으로 core 띄우기, host·cli·hook 연결, 환경 정리(plan 2.1절).
+//! 통합 시험 도우미: 임시 HOME으로 core 띄우기, host·cli·hook 연결.
+//! core는 이 프로세스의 환경 변수를 읽지 않는다(`start_in_process`가 빈 환경을 값으로 준다). 전역 환경은 건드리지 않는다.
 #![allow(dead_code)]
 
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
-use std::sync::Once;
 use std::time::Duration;
 
 use agentbridge_core::protocol::PROTOCOL;
@@ -12,23 +12,6 @@ use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::UnixStream;
 use tokio::net::unix::{OwnedReadHalf, OwnedWriteHalf};
-
-/// 지우는 환경 변수(익스텐션 시험의 `test/setup.ts`와 같은 목록에 하니스 폴더·세션 id 폴백을 더한 것).
-pub const CLEARED_ENV: &[&str] =
-    &["CODEX_HOME", "CLAUDE_CONFIG_DIR", "CODEX_THREAD_ID", "ANTIGRAVITY_CONVERSATION_ID"];
-
-/// 시험 프로세스의 신원·하니스 폴더 변수를 지운다. 시험을 AgentBridge 세션 안에서 돌려도 사용자의 실제 세션에 닿지 않게 한다.
-pub fn clean_env() {
-    static ONCE: Once = Once::new();
-    ONCE.call_once(|| {
-        let ours: Vec<String> =
-            std::env::vars().map(|(k, _)| k).filter(|k| k.starts_with("AGENTBRIDGE_")).collect();
-        for k in ours.iter().map(String::as_str).chain(CLEARED_ENV.iter().copied()) {
-            // SAFETY: 시험이 core를 띄우기 전, 다른 스레드가 환경을 읽기 전에 한 번만 한다.
-            unsafe { std::env::remove_var(k) };
-        }
-    });
-}
 
 /// 임시 HOME(`/tmp` 아래 — 소켓 경로 길이 한도 104바이트 안에 들게)에서 뜬 core.
 pub struct TestCore {
@@ -42,7 +25,6 @@ impl TestCore {
     }
 
     pub async fn start_with(configure: impl FnOnce(&mut Registry)) -> TestCore {
-        clean_env();
         let home = tempfile::Builder::new().prefix("ab").tempdir_in("/tmp").unwrap();
         let core = Core::start_in_process_with(home.path(), false, configure).await.unwrap();
         TestCore { home, core }
@@ -69,6 +51,8 @@ pub struct Client {
     writer: OwnedWriteHalf,
     next_id: u64,
     events: VecDeque<Value>,
+    /// 기다리는 id보다 먼저 온 답(id → 답 줄).
+    replies: HashMap<u64, Value>,
     pub host_id: Option<String>,
 }
 
@@ -76,18 +60,19 @@ impl Client {
     pub async fn connect(sock: &Path) -> Client {
         let s = UnixStream::connect(sock).await.unwrap();
         let (r, w) = s.into_split();
-        Client { reader: BufReader::new(r), writer: w, next_id: 1, events: VecDeque::new(), host_id: None }
+        Client { reader: BufReader::new(r), writer: w, next_id: 1, events: VecDeque::new(), replies: HashMap::new(), host_id: None }
     }
 
     pub async fn send_raw(&mut self, bytes: &[u8]) -> std::io::Result<()> {
         self.writer.write_all(bytes).await
     }
 
-    /// 다음 줄. 연결이 닫혔으면 `None`.
+    /// 다음 줄. 연결이 닫혔으면 `None`. 개행 없이 끊긴 조각(쓰는 중에 닫힌 줄)도 닫힌 것으로 본다.
     pub async fn read_line(&mut self) -> Option<Value> {
         let mut line = String::new();
         match self.reader.read_line(&mut line).await {
             Ok(0) | Err(_) => None,
+            Ok(_) if !line.ends_with('\n') => None,
             Ok(_) => Some(serde_json::from_str(&line).expect("json line")),
         }
     }
@@ -102,20 +87,32 @@ impl Client {
         self.wait_reply(id).await
     }
 
+    /// 같은 id의 답. 답은 보낸 순서와 다르게 올 수 있어 id별로 보관한다.
     pub async fn wait_reply(&mut self, id: u64) -> Result<Value, Value> {
+        self.wait_reply_line(id).await.map(|v| v["result"].clone())
+    }
+
+    /// 같은 id의 답 줄 전체(봉투 포함). 오류면 `Err(error 객체)`.
+    pub async fn wait_reply_line(&mut self, id: u64) -> Result<Value, Value> {
         loop {
+            if let Some(v) = self.replies.remove(&id) {
+                return match v.get("error") {
+                    Some(e) => Err(e.clone()),
+                    None => Ok(v),
+                };
+            }
             let v = tokio::time::timeout(Duration::from_secs(10), self.read_line())
                 .await
                 .expect("답이 10초 안에 오지 않았다")
                 .expect("답 전에 연결이 닫혔다");
-            if v.get("id").and_then(Value::as_u64) == Some(id) {
-                return match v.get("error") {
-                    Some(e) => Err(e.clone()),
-                    None => Ok(v["result"].clone()),
-                };
-            }
-            if v.get("id").is_none() {
-                self.events.push_back(v);
+            match v.get("id") {
+                None => self.events.push_back(v),
+                Some(Value::Number(n)) => {
+                    self.replies.insert(n.as_u64().unwrap_or(u64::MAX), v);
+                }
+                Some(_) => {
+                    self.replies.insert(u64::MAX, v);
+                }
             }
         }
     }

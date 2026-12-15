@@ -2,7 +2,7 @@
 
 use std::path::PathBuf;
 
-use agentbridge_core::cli_dispatch::usage;
+use agentbridge_core::cli_dispatch::{needs_identity, usage, valid_session_id};
 use agentbridge_core::paths::{HomeEnv, Paths};
 use agentbridge_core::protocol::{ClientKind, CliRunParams, CliRunResult, HelloParams, HelloSession, PROTOCOL};
 use agentbridge_core::{ErrorKind, VERSION};
@@ -17,11 +17,6 @@ const PROTOCOL_MISMATCH: &str = "CLI와 core의 버전이 맞지 않는다. Agen
 fn fail(msg: &str, code: i32) -> i32 {
     eprintln!("agentbridge: {msg}");
     code
-}
-
-fn needs_identity(args: &[String]) -> bool {
-    let w = |i: usize| args.get(i).map(String::as_str);
-    w(0) == Some("agent") || (w(0) == Some("session") && w(1) == Some("new"))
 }
 
 pub fn run(args: &[String]) -> i32 {
@@ -40,10 +35,19 @@ pub fn run(args: &[String]) -> i32 {
         eprintln!("{}", usage());
         return 2;
     }
-    let session_id = std::env::var("AGENTBRIDGE_WS_SESSION").ok().filter(|s| !s.is_empty() && !s.contains('/'));
+    let session_id = std::env::var("AGENTBRIDGE_WS_SESSION").ok().filter(|s| !s.is_empty());
+    if let Some(s) = &session_id
+        && !valid_session_id(s)
+    {
+        return fail(&format!("AGENTBRIDGE_WS_SESSION 형식이 틀렸다: {s}"), 2);
+    }
     if needs_identity(args) && session_id.is_none() {
         return fail("이 세션의 신원을 알 수 없다", 2);
     }
+    let limit = match limit_for(args) {
+        Ok(l) => l,
+        Err(m) => return fail(&m, 2),
+    };
     let hello = HelloParams {
         client: ClientKind::Cli,
         app: None,
@@ -52,7 +56,6 @@ pub fn run(args: &[String]) -> i32 {
         session: Some(HelloSession { workspace_dir: ws_dir.to_string_lossy().into_owned(), session_id }),
     };
     let params = serde_json::to_value(CliRunParams { argv: args.to_vec() }).expect("params serialize");
-    let limit = limit_for(args);
     let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().expect("tokio runtime");
     let result =
         rt.block_on(async { tokio::time::timeout(limit, client::call(&paths.core_sock(), &hello, "cli.run", params)).await });

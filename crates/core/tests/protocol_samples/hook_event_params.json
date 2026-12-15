@@ -1,14 +1,20 @@
 {
+  "kind": "request",
   "type": "P.RequestParams<\"hook.event\">",
-  "value": {
-    "agent": "codex",
-    "event": "Stop",
-    "stdin": "{}",
-    "env": {
-      "CODEX_THREAD_ID": "t1"
+  "line": {
+    "jsonrpc": "2.0",
+    "id": 7,
+    "method": "hook.event",
+    "params": {
+      "agent": "codex",
+      "event": "Stop",
+      "stdin": "{}",
+      "env": {
+        "CODEX_THREAD_ID": "t1"
+      }
     }
   },
-  "numbers": [],
+  "integers": [],
   "absent": [
     [
       "env",

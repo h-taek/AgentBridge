@@ -1,13 +1,19 @@
 {
+  "kind": "request",
   "type": "P.RequestParams<\"session.create\">",
-  "value": {
-    "workspacePath": "/w/app",
-    "kind": "shell",
-    "shell": "/bin/zsh",
-    "cols": 120,
-    "rows": 40
+  "line": {
+    "jsonrpc": "2.0",
+    "id": 7,
+    "method": "session.create",
+    "params": {
+      "workspacePath": "/w/app",
+      "kind": "shell",
+      "shell": "/bin/zsh",
+      "cols": 120,
+      "rows": 40
+    }
   },
-  "numbers": [
+  "integers": [
     [
       "cols"
     ],

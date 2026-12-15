@@ -7,6 +7,12 @@
 //! 훅 처리(B3-2)는 세션 줄을 놓은 뒤 `TurnEvents`를 부른다. `TurnEvents`(B2-2)는 턴 덧붙이기에만 워크스페이스 줄을
 //! 잡고, 줄을 놓은 뒤 `CompactionTrigger::check`를 부른다. `check`(B3-3)는 압축을 새 작업으로 띄우고 기다리지 않는다.
 //! 어떤 구현도 자기를 부른 쪽이 쥔 줄을 다시 잡지 않는다.
+//!
+//! 세션 삭제의 줄 순서(B4-1): 1~6단계는 그 세션 줄 하나만 쥐고 `SessionLifecycle::close_in_lane`으로 끝낸다.
+//! 세션 줄을 놓은 뒤 7단계에서 서브를 하나씩 `SubagentOps::cleanup`으로 정리한다(서브마다 자기 세션 줄을 잡는다 —
+//! 세션 줄 둘을 겹쳐 쥐지 않는다). 마지막으로 워크스페이스 줄에서 메타를 지운다.
+//!
+//! 서비스 구현은 `Core`를 강하게 쥐지 않는다(`Core → 서비스 → Core` 순환). 오래 쥘 참조는 `WeakCore`다.
 
 pub mod fake;
 
@@ -15,7 +21,6 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::SystemTime;
 
-use tokio::sync::mpsc::UnboundedReceiver;
 
 use crate::core::{Core, HostId};
 use crate::error::CoreError;
@@ -55,6 +60,62 @@ pub struct PtySnapshot {
     pub data: Vec<u8>,
 }
 
+/// 출력 구독 하나에 쌓일 수 있는 덩어리 수. 넘으면 그 구독은 끊기고 받는 쪽은 `Lagged`를 받는다.
+pub const SUBSCRIPTION_CHUNKS: usize = 1024;
+
+/// 구독에서 받는 것.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SubscriptionEvent {
+    Chunk(OutputChunk),
+    /// 받는 쪽이 느려 덩어리를 놓쳤다. 이 구독은 끝났다. 화면은 `session.resync`로 다시 붙어야 한다.
+    Lagged,
+    /// 프로세스가 끝나 더 오지 않는다.
+    Closed,
+}
+
+/// 출력 구독의 보내는 쪽(PtyHost 구현이 쥔다).
+pub struct OutputSender {
+    tx: tokio::sync::mpsc::Sender<OutputChunk>,
+    lagged: Arc<std::sync::atomic::AtomicBool>,
+}
+
+impl OutputSender {
+    /// 덩어리를 넣는다. 받는 쪽이 꽉 찼거나 닫혔으면 거짓이고, 이 보내는 쪽은 버린다(꽉 찬 경우 받는 쪽은 `Lagged`를 받는다).
+    pub fn send(&self, chunk: OutputChunk) -> bool {
+        match self.tx.try_send(chunk) {
+            Ok(()) => true,
+            Err(tokio::sync::mpsc::error::TrySendError::Full(_)) => {
+                self.lagged.store(true, std::sync::atomic::Ordering::SeqCst);
+                false
+            }
+            Err(tokio::sync::mpsc::error::TrySendError::Closed(_)) => false,
+        }
+    }
+}
+
+/// 출력 구독의 받는 쪽.
+pub struct OutputSubscription {
+    rx: tokio::sync::mpsc::Receiver<OutputChunk>,
+    lagged: Arc<std::sync::atomic::AtomicBool>,
+}
+
+impl OutputSubscription {
+    /// `cap`개까지 쌓이는 구독 한 쌍.
+    pub fn channel(cap: usize) -> (OutputSender, OutputSubscription) {
+        let (tx, rx) = tokio::sync::mpsc::channel(cap);
+        let lagged = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        (OutputSender { tx, lagged: lagged.clone() }, OutputSubscription { rx, lagged })
+    }
+
+    pub async fn recv(&mut self) -> SubscriptionEvent {
+        match self.rx.recv().await {
+            Some(c) => SubscriptionEvent::Chunk(c),
+            None if self.lagged.load(std::sync::atomic::Ordering::SeqCst) => SubscriptionEvent::Lagged,
+            None => SubscriptionEvent::Closed,
+        }
+    }
+}
+
 /// 하니스 프로세스 종료. 신호로 끝났으면 128 + 신호 번호다.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ExitInfo {
@@ -75,9 +136,12 @@ pub trait PtyHandle: Send + Sync {
     fn size(&self) -> (u16, u16);
     fn snapshot(&self) -> PtySnapshot;
     /// `seq > from_seq`인 덩어리를 받는다(아직 들고 있는 지난 덩어리부터). 그 사이를 더는 들고 있지 않으면 `failed`다.
-    /// 프로세스가 끝나면 받는 쪽이 닫힌다.
-    fn subscribe(&self, from_seq: u64) -> Result<UnboundedReceiver<OutputChunk>, CoreError>;
-    /// SIGTERM → 3초 → SIGKILL, 회수까지.
+    /// 받는 쪽에는 `SUBSCRIPTION_CHUNKS`개까지 쌓이고, 넘치면 그 구독만 끊겨 `Lagged`를 받는다. 프로세스가 끝나면 `Closed`.
+    fn subscribe(&self, from_seq: u64) -> Result<OutputSubscription, CoreError>;
+    /// `replay.log`를 닫고 디스크에 다 쓸 때까지 기다린다. 그 뒤의 출력은 가상 터미널·구독에만 간다.
+    /// 끝내는 순서(spec/03 7.4절): 진행 중인 턴 기록 → `close_replay` → `terminate`.
+    fn close_replay(&self) -> BoxFuture<'static, Result<(), CoreError>>;
+    /// SIGTERM → 3초 → SIGKILL, 회수까지. `close_replay` 뒤에 부른다.
     fn terminate(&self) -> BoxFuture<'static, ExitInfo>;
     fn wait(&self) -> BoxFuture<'static, ExitInfo>;
     /// 지금 화면 글자.
@@ -127,7 +191,8 @@ pub trait CompactionTrigger: Send + Sync {
 // ─── 서브 (B4-1 구현·사용) ───
 
 pub trait SubagentOps: Send + Sync {
-    /// 서브 하나 정리(spec/02 4.13절).
+    /// 서브 하나 정리(spec/02 4.13절). 그 서브의 세션 줄을 구현이 잡는다. 부른 쪽은 세션 줄을 쥐지 않은 채 부른다
+    /// (메인 삭제는 메인 세션 줄을 놓은 뒤 서브마다 부른다 — 모듈 머리말의 삭제 줄 순서).
     fn cleanup(&self, core: Core, workspace_id: String, session_id: String) -> BoxFuture<'static, Result<(), CoreError>>;
     /// 메인 세션의 서브 id 목록.
     fn subs_of(
@@ -147,6 +212,7 @@ pub struct RunningSession {
 }
 
 pub trait RunningSessions: Send + Sync {
+    /// 도는 세션 수. `Core`의 수명 잠금 안에서 불리므로(`core.replace` 판정) 구현은 `Core`를 부르지 않고 바로 답한다.
     fn count(&self) -> u32;
     fn list(&self) -> Vec<RunningSession>;
 }
@@ -173,9 +239,75 @@ pub trait ViewerLookup: Send + Sync {
     fn viewers(&self, session_id: &str) -> Vec<HostId>;
 }
 
+// ─── 세션 수명 (B3-2 `sessions` 구현, B4-1 사용) ───
+
+/// 새 세션(`agent start`·`session new`, spec/03 7.1절).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NewSession {
+    pub workspace_id: String,
+    pub kind: SessionKind,
+    pub harness: Option<Harness>,
+    pub model: Option<String>,
+    pub effort: Option<String>,
+    pub title: Option<String>,
+    pub prompt: Option<String>,
+    /// 셸 세션의 셸.
+    pub shell: Option<String>,
+    /// 작업 폴더. 격리 서브면 worktree, 아니면 워크스페이스 폴더.
+    pub cwd: PathBuf,
+    /// 격리 서브(worktree)다.
+    pub isolated: bool,
+    /// 서브면 부모 세션과 발급한 이름.
+    pub parent_session_id: Option<String>,
+    pub agent_name: Option<String>,
+    /// PTY 크기. 없으면 구현이 정한다(부른 세션의 크기 등).
+    pub size: Option<(u16, u16)>,
+    /// 이 세션을 탭으로 열 화면(`session.openTab`을 받고 '붙을 화면'으로 잡힌다, spec/03 7.3절).
+    pub open_tab_hosts: Vec<HostId>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CreatedSession {
+    pub session_id: String,
+    pub model_session_id: Option<String>,
+}
+
+pub trait SessionLifecycle: Send + Sync {
+    /// 메타 등록 → 실행 계획 → PTY 기동(spec/03 7.1절). 기동 전에 `Core::reserve_spawn`을 잡는다.
+    /// 세션 줄은 구현이 잡는다. 실패하면 등록을 되돌린다.
+    fn create(&self, core: Core, req: NewSession) -> BoxFuture<'static, Result<CreatedSession, CoreError>>;
+    /// 도는 세션을 끝낸다(spec/03 7.4절 끝내는 순서, `closedAt`, `session.exit`·`sessions.changed`). 세션 줄을 구현이 잡는다.
+    fn close(&self, core: Core, session_id: String) -> BoxFuture<'static, Result<(), CoreError>>;
+    /// `close`와 같고, 부른 쪽이 그 세션 줄을 이미 쥐고 있다(삭제 1~3단계). 구현은 세션 줄을 다시 잡지 않는다.
+    fn close_in_lane(&self, core: Core, session_id: String) -> BoxFuture<'static, Result<(), CoreError>>;
+    /// 그 화면들을 세션의 '붙을 화면'으로 잡고 `session.openTab`을 보낸다(30초 안에 붙지 않고 연결도 끊기면 푼다).
+    fn reserve_viewers(&self, core: Core, session_id: String, hosts: Vec<HostId>);
+    /// 세션의 지금 PTY 크기. 돌지 않으면 없다.
+    fn size_of(&self, session_id: &str) -> Option<(u16, u16)>;
+}
+
 // ─── 하니스 세션 이름 (B3-2 `harness_name` 구현, B2-2 사용) ───
 
 pub trait SessionNames: Send + Sync {
     /// 턴을 기록한 뒤 하니스가 저장한 세션 이름을 다시 읽어 세션 이름에 반영한다.
     fn refresh(&self, core: Core, workspace_id: String, session_id: String) -> BoxFuture<'static, ()>;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // 잡는 결함(검토 11): 느린 구독자에게 출력이 끝없이 쌓이거나, 놓친 것을 알리지 않아 화면이 빈 구간을 모른 채 이어 그린다.
+    #[tokio::test]
+    async fn subscription_overflow_reports_lagged() {
+        let (tx, mut rx) = OutputSubscription::channel(2);
+        let c = |seq| OutputChunk { seq, data: vec![] };
+        assert!(tx.send(c(1)));
+        assert!(tx.send(c(2)));
+        assert!(!tx.send(c(3)), "가득 차면 받지 않는다");
+        drop(tx); // 구현은 실패한 보내는 쪽을 버린다.
+        assert_eq!(rx.recv().await, SubscriptionEvent::Chunk(c(1)));
+        assert_eq!(rx.recv().await, SubscriptionEvent::Chunk(c(2)));
+        assert_eq!(rx.recv().await, SubscriptionEvent::Lagged);
+    }
 }

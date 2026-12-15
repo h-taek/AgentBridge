@@ -53,3 +53,17 @@ async fn passes_core_result_through() {
     assert_eq!(String::from_utf8_lossy(&out.stdout), "맥락\n");
     assert_eq!(String::from_utf8_lossy(&out.stderr), "경고\n");
 }
+
+// 잡는 결함(검토 14): 표현할 수 없는 `--for` 값에서 시한 계산이 넘쳐 패닉하거나 엉뚱한 시한을 쓴다.
+#[test]
+fn unrepresentable_for_is_argument_error() {
+    let home = common::temp_home();
+    let ws = home.path().join("agentbridge/workspaces/app-1a2b");
+    let out = common::command(home.path())
+        .args(["agent", "check", "--wait", "--for", "18446744073709551615"])
+        .env("AGENTBRIDGE_WS_DIR", &ws)
+        .env("AGENTBRIDGE_WS_SESSION", "s1")
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(2), "stderr: {}", String::from_utf8_lossy(&out.stderr));
+}

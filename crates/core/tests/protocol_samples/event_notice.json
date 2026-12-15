@@ -1,14 +1,16 @@
 {
+  "kind": "event",
   "type": "P.Event",
-  "value": {
+  "line": {
     "method": "notice",
     "params": {
       "noticeId": "notice-1",
-      "kind": "refine-failed",
-      "message": "요약 실패"
-    }
+      "kind": "recovery-failed",
+      "message": "복구 실패"
+    },
+    "jsonrpc": "2.0"
   },
-  "numbers": [],
+  "integers": [],
   "absent": [
     [
       "params",

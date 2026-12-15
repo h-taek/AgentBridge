@@ -13,7 +13,6 @@ fn read(t: &TestCore) -> String {
 
 /// 설정 파일을 미리 두고 core를 띄운다.
 async fn start_with_file(body: &str) -> TestCore {
-    common::clean_env();
     let home = tempfile::Builder::new().prefix("ab").tempdir_in("/tmp").unwrap();
     let root = home.path().join("agentbridge");
     std::fs::create_dir_all(&root).unwrap();
@@ -80,4 +79,14 @@ async fn editor_change_is_picked_up() {
     h.next_event_named("settings.changed", Duration::from_secs(10)).await.expect("settings.changed");
     let got = h.request("settings.get", json!({})).await.unwrap();
     assert_eq!(got["values"]["refine.policy"], "priority");
+}
+
+// 잡는 결함(검토 12): migrate가 값 검증을 건너뛰어 범위 밖 값을 파일에 쓴다.
+#[tokio::test]
+async fn migrate_validates_values() {
+    let t = TestCore::start().await;
+    let mut h = t.host().await;
+    let e = h.request("settings.migrate", json!({ "values": { "memory.maxArchiveSnapshots": 1000 } })).await.unwrap_err();
+    assert_eq!(kind(&e), "invalid");
+    assert!(!t.core.paths().settings_json().exists());
 }

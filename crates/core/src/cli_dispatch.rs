@@ -55,20 +55,63 @@ pub fn usage_result() -> CliRunResult {
     CliRunResult::err(format!("{}\n", usage()), 2)
 }
 
+/// 세션 신원(`AGENTBRIDGE_WS_SESSION`)이 있어야 하는 명령인가: `agent …`, `session new`.
+pub fn needs_identity(argv: &[String]) -> bool {
+    let w = |i: usize| argv.get(i).map(String::as_str);
+    w(0) == Some("agent") || (w(0) == Some("session") && w(1) == Some("new"))
+}
+
+/// 세션 id 형식: 비지 않고, 128바이트 이하, 영문·숫자·`-`·`_`·`.`만, `.`·`..`가 아니다(경로 조각으로 쓰인다).
+pub fn valid_session_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 128
+        && id != "."
+        && id != ".."
+        && id.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+}
+
+/// `agent check --wait --for <초>`의 기다림 초. `--for`가 없으면 `None`.
+/// 1 이상의 정수이고, CLI 시한(초 + 10)을 나타낼 수 있어야 한다. 아니면 인자 오류 문구. CLI 시한과 core 처리기가 함께 쓴다.
+pub fn wait_for_secs(argv: &[String]) -> Result<Option<u64>, String> {
+    let Some(i) = argv.iter().position(|a| a == "--for") else { return Ok(None) };
+    let bad = || "--for에는 1 이상의 초를 정수로 준다".to_owned();
+    let n = argv.get(i + 1).and_then(|v| v.parse::<u64>().ok()).filter(|n| *n >= 1).ok_or_else(bad)?;
+    // 시한(초 + 10)이 Duration·시각 계산에서 넘치지 않는 범위(약 31년).
+    if n > 1_000_000_000 {
+        return Err(bad());
+    }
+    Ok(Some(n))
+}
+
+fn find(core: &crate::core::Core, argv: &[String]) -> Option<(bool, crate::registry::CliFn, usize)> {
+    let cli = &core.0.handlers.cli;
+    let pick = |e: &crate::registry::CliEntry, used| (e.mutating, e.f.clone(), used);
+    if argv.is_empty() {
+        return None;
+    }
+    argv.get(..2)
+        .and_then(|two| cli.get(&two.join(" ")).map(|e| pick(e, 2)))
+        .or_else(|| cli.get(&argv[0]).map(|e| pick(e, 1)))
+}
+
+/// 저장소를 바꾸는 명령인가(읽기 전용 core에서 거절할 것). 모르는 명령은 사용법만 내므로 아니다.
+pub(crate) fn is_mutating(core: &crate::core::Core, params: &serde_json::Value) -> bool {
+    let argv: Vec<String> = params
+        .get("argv")
+        .and_then(|a| serde_json::from_value(a.clone()).ok())
+        .unwrap_or_default();
+    find(core, &argv).is_some_and(|(m, _, _)| m)
+}
+
 async fn dispatch(ctx: Ctx, p: CliRunParams) -> Result<CliRunResult, CoreError> {
     let session = ctx.conn.session.clone().ok_or_else(|| CoreError::invalid("세션 신원이 없다"))?;
     let argv = p.argv;
-    if argv.is_empty() {
-        return Ok(usage_result());
-    }
-    let cli = &ctx.core.0.handlers.cli;
-    let found = argv
-        .get(..2)
-        .and_then(|two| cli.get(&two.join(" ")).map(|f| (f.clone(), 2)))
-        .or_else(|| cli.get(&argv[0]).map(|f| (f.clone(), 1)));
-    let Some((f, used)) = found else {
+    let Some((_, f, used)) = find(&ctx.core, &argv) else {
         return Ok(usage_result());
     };
+    if needs_identity(&argv) && session.session_id.is_none() {
+        return Ok(CliRunResult::err("agentbridge: 이 세션의 신원을 알 수 없다\n", 2));
+    }
     let rest = argv[used..].to_vec();
     Ok(f(CliCtx { core: ctx.core.clone(), session, argv }, rest).await)
 }

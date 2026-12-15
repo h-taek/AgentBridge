@@ -1,11 +1,16 @@
 {
+  "kind": "reply",
   "type": "P.RequestResult<\"hello\">",
-  "value": {
-    "coreVersion": "0.12.2",
-    "protocol": 1,
-    "runningSessions": 0
+  "line": {
+    "jsonrpc": "2.0",
+    "id": 7,
+    "result": {
+      "coreVersion": "0.12.2",
+      "protocol": 1,
+      "runningSessions": 0
+    }
   },
-  "numbers": [
+  "integers": [
     [
       "protocol"
     ],

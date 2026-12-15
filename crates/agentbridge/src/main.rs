@@ -1,6 +1,8 @@
 //! 실행 파일 `agentbridge`(spec/03 4절). core 서버·에이전트용 CLI·훅 헬퍼를 하위 명령으로 둔다.
 //!
 //! - `serve [--dev]`: core 서버. 잠금을 못 잡으면(다른 core가 뜨는 중이거나 설치 중) 바로 0으로 끝난다.
+//!   `--dev`가 아니면 잠금을 잡은 뒤 자기가 설치본이고 설치본 버전이 자기와 같은지 보고, 아니면 0으로 끝난다.
+//!   `process::exit`는 core가 수락한 요청을 끝내고(최대 10초) 잠금을 놓은 뒤에만 부른다.
 //! - `hook --agent <하니스> --event <이벤트>`: 훅 헬퍼. 종료 코드는 늘 0.
 //! - `--version`, `uninstall`, `self-install`, `settings-schema`: core에 붙지 않고 직접 처리한다.
 //! - 나머지: `cli.run`으로 core에 넘긴다.
@@ -62,12 +64,25 @@ fn serve(args: &[String]) -> i32 {
     let code = rt.block_on(async move {
         let mut opts = StartOptions::new(home, dev);
         opts.init_log = true;
+        if !dev {
+            match std::env::current_exe() {
+                Ok(p) => opts.require_installed = Some(p),
+                Err(e) => {
+                    eprintln!("agentbridge: 실행 파일 위치를 알 수 없다: {e}");
+                    return 1;
+                }
+            }
+        }
         match agentbridge_core::start(opts).await {
             Ok(core) => {
                 core.wait_stopped().await;
                 0
             }
             Err(StartError::AlreadyRunning) => 0,
+            Err(StartError::NotInstalled(why)) => {
+                eprintln!("agentbridge: 설치본이 아니어서 core로 뜨지 않는다: {why}");
+                0
+            }
             Err(e) => {
                 eprintln!("agentbridge: {e}");
                 1

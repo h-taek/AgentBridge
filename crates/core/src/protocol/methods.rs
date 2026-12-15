@@ -99,6 +99,46 @@ methods! {
     HookEvent => "hook.event": HookEventParams => HookOutput;
 }
 
+/// 저장소를 바꾸지 않는 요청. 복구가 실패한 읽기 전용 core에서도 받는다. 나머지 요청은 바꾸는 요청이다.
+/// `cli.run`은 명령별로 다르다(`Registry::cli`·`cli_read`). `host.workspaces.set`은 화면을 그리는 데 필요해 받는다.
+pub const READ_ONLY: &[&str] = &[
+    "hello",
+    "host.workspaces.set",
+    "host.focus",
+    "session.open",
+    "session.detach",
+    "session.resize",
+    "session.focus",
+    "session.closePlan",
+    "session.list",
+    "board.get",
+    "board.open",
+    "context.get",
+    "memory.list",
+    "memory.read",
+    "memory.paths",
+    "usage.get",
+    "usage.refresh",
+    "models.table",
+    "settings.get",
+    "settings.schema",
+    "install.status",
+    "viewer.open",
+    "viewer.close",
+    "viewer.resolve",
+    "search.query",
+    "monitor.list",
+    "notice.action",
+    "core.replace",
+    "core.ping",
+    "cli.run",
+];
+
+/// 저장소를 바꾸는 요청인가.
+pub fn is_mutating(name: &str) -> bool {
+    !READ_ONLY.contains(&name)
+}
+
 /// 내보낼 이름 있는 타입. 요청 인자·결과에서 닿는 타입은 `export_all`이 함께 내보낸다.
 pub(super) fn export_types(cfg: &ts_rs::Config) -> Result<(), ts_rs::ExportError> {
     macro_rules! export {

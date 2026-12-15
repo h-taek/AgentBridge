@@ -19,7 +19,12 @@ const CLEARED_ENV: &[&str] = &[
 
 /// `HOME`만 임시 폴더로 둔 `agentbridge` 명령.
 pub fn command(home: &Path) -> Command {
-    let mut c = Command::new(BIN);
+    command_at(Path::new(BIN), home)
+}
+
+/// `exe`를 실행하는 `command`.
+pub fn command_at(exe: &Path, home: &Path) -> Command {
+    let mut c = Command::new(exe);
     for (k, _) in std::env::vars() {
         if k.starts_with("AGENTBRIDGE_") {
             c.env_remove(k);
@@ -30,6 +35,14 @@ pub fn command(home: &Path) -> Command {
     }
     c.env("HOME", home);
     c
+}
+
+/// 빌드한 실행 파일을 임시 HOME의 설치본 자리(`~/agentbridge/bin/agentbridge`)에 복사하고 그 경로를 돌려준다.
+pub fn install_into(home: &Path) -> std::path::PathBuf {
+    let dst = home.join("agentbridge/bin/agentbridge");
+    std::fs::create_dir_all(dst.parent().unwrap()).unwrap();
+    std::fs::copy(BIN, &dst).unwrap();
+    dst
 }
 
 /// `/tmp` 아래 임시 HOME(소켓 경로 길이 한도 안).

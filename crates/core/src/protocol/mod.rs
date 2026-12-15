@@ -4,6 +4,7 @@
 //! - 정수는 TS에서 `number`다(`export_ts`가 큰 정수 타입을 `number`로 내보낸다).
 //! - 요청마다 `Method`를 구현한 표지 타입이 있다(`methods` 모듈). 처리기 등록은 이 표지로 타입을 맞춘다.
 
+pub mod codec;
 pub mod methods;
 
 use std::collections::BTreeSet;
@@ -841,6 +842,8 @@ pub enum NoticeKind {
     HookFailed,
     OrphanTreesCleaned,
     SettingsInvalid,
+    /// 기동 복구가 실패해 저장소를 바꾸는 요청을 거절하는 중이다(standing notice).
+    RecoveryFailed,
 }
 
 /// 알림 단추 id. 단추 이름(`label`)은 core가 정한다.

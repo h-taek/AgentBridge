@@ -6,7 +6,6 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::SystemTime;
 
-use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use tokio::sync::watch;
 
 use super::*;
@@ -47,9 +46,10 @@ struct FakePtyState {
     backlog: Vec<OutputChunk>,
     written: Vec<u8>,
     size: (u16, u16),
-    subscribers: Vec<UnboundedSender<OutputChunk>>,
+    subscribers: Vec<OutputSender>,
     last_output_at: Option<SystemTime>,
     terminated: bool,
+    replay_closed: bool,
 }
 
 /// 시험이 `emit`으로 출력을 흘리고 `exit`로 끝낸다. 쓴 입력은 `written`으로 본다.
@@ -73,6 +73,7 @@ impl FakePtyHandle {
                 subscribers: vec![],
                 last_output_at: None,
                 terminated: false,
+                replay_closed: false,
             }),
             exit_tx,
             pid: NEXT_PID.fetch_add(1, Ordering::Relaxed),
@@ -87,14 +88,26 @@ impl FakePtyHandle {
         s.screen.extend_from_slice(data);
         s.backlog.push(chunk.clone());
         s.last_output_at = Some(SystemTime::now());
-        s.subscribers.retain(|tx| tx.send(chunk.clone()).is_ok());
+        s.subscribers.retain(|tx| tx.send(chunk.clone()));
         s.seq
     }
 
     /// 프로세스가 스스로 끝난다.
+    /// 프로세스가 스스로 끝난다. 기다리는 쪽이 없어도 종료 상태는 남는다.
     pub fn exit(&self, code: i32) {
         self.state.lock().expect("fake").subscribers.clear();
-        let _ = self.exit_tx.send(Some(ExitInfo { code }));
+        self.exit_tx.send_if_modified(|v| {
+            if v.is_none() {
+                *v = Some(ExitInfo { code });
+                true
+            } else {
+                false
+            }
+        });
+    }
+
+    pub fn was_replay_closed(&self) -> bool {
+        self.state.lock().expect("fake").replay_closed
     }
 
     pub fn written(&self) -> Vec<u8> {
@@ -139,23 +152,24 @@ impl PtyHandle for FakePtyHandle {
         let s = self.state.lock().expect("fake");
         PtySnapshot { seq: s.seq, data: s.screen.clone() }
     }
-    fn subscribe(&self, from_seq: u64) -> Result<UnboundedReceiver<OutputChunk>, CoreError> {
-        let (tx, rx) = unbounded_channel();
+    fn subscribe(&self, from_seq: u64) -> Result<OutputSubscription, CoreError> {
+        let (tx, rx) = OutputSubscription::channel(SUBSCRIPTION_CHUNKS);
         let mut s = self.state.lock().expect("fake");
-        for c in s.backlog.iter().filter(|c| c.seq > from_seq) {
-            let _ = tx.send(c.clone());
-        }
-        if self.exit_tx.borrow().is_none() {
+        let alive = s.backlog.iter().filter(|c| c.seq > from_seq).all(|c| tx.send(c.clone()));
+        if alive && self.exit_tx.borrow().is_none() {
             s.subscribers.push(tx);
         }
         Ok(rx)
     }
+    fn close_replay(&self) -> BoxFuture<'static, Result<(), CoreError>> {
+        self.state.lock().expect("fake").replay_closed = true;
+        Box::pin(async { Ok(()) })
+    }
     fn terminate(&self) -> BoxFuture<'static, ExitInfo> {
+        let wait = self.wait_exit();
         self.state.lock().expect("fake").terminated = true;
-        if self.exit_tx.borrow().is_none() {
-            self.exit(128 + libc::SIGTERM);
-        }
-        self.wait_exit()
+        self.exit(128 + libc::SIGTERM);
+        wait
     }
     fn wait(&self) -> BoxFuture<'static, ExitInfo> {
         self.wait_exit()
@@ -296,6 +310,38 @@ impl ViewerLookup for FakeViewerLookup {
     }
 }
 
+// ─── 세션 수명 ───
+
+/// 만든 세션을 `s1`·`s2`…로 적어 두고, 끝낸 세션과 붙을 화면 예약을 기록한다.
+#[derive(Default)]
+pub struct FakeSessionLifecycle {
+    pub created: Mutex<Vec<NewSession>>,
+    pub closed: Mutex<Vec<String>>,
+    pub reserved: Mutex<Vec<(String, Vec<HostId>)>>,
+}
+
+impl SessionLifecycle for FakeSessionLifecycle {
+    fn create(&self, _core: Core, req: NewSession) -> BoxFuture<'static, Result<CreatedSession, CoreError>> {
+        let mut c = self.created.lock().expect("fake");
+        c.push(req);
+        let id = format!("s{}", c.len());
+        Box::pin(async move { Ok(CreatedSession { session_id: id, model_session_id: None }) })
+    }
+    fn close(&self, _core: Core, session_id: String) -> BoxFuture<'static, Result<(), CoreError>> {
+        self.closed.lock().expect("fake").push(session_id);
+        Box::pin(async { Ok(()) })
+    }
+    fn close_in_lane(&self, core: Core, session_id: String) -> BoxFuture<'static, Result<(), CoreError>> {
+        self.close(core, session_id)
+    }
+    fn reserve_viewers(&self, _core: Core, session_id: String, hosts: Vec<HostId>) {
+        self.reserved.lock().expect("fake").push((session_id, hosts));
+    }
+    fn size_of(&self, _session_id: &str) -> Option<(u16, u16)> {
+        None
+    }
+}
+
 // ─── 세션 이름 ───
 
 #[derive(Default)]
@@ -307,5 +353,19 @@ impl SessionNames for FakeSessionNames {
     fn refresh(&self, _core: Core, _ws: String, session_id: String) -> BoxFuture<'static, ()> {
         self.refreshed.lock().expect("fake").push(session_id);
         Box::pin(async {})
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // 잡는 결함(검토 11): 구독자가 없을 때 끝난 종료 상태를 잃어, 뒤늦게 기다리는 쪽이 멈춘다.
+    #[tokio::test]
+    async fn exit_is_kept_without_waiters() {
+        let h = FakePtyHandle::new(80, 24);
+        h.exit(3);
+        let e = tokio::time::timeout(std::time::Duration::from_secs(1), h.wait()).await.expect("wait가 멈췄다");
+        assert_eq!(e.code, 3);
     }
 }

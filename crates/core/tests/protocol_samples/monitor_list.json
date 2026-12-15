@@ -1,46 +1,45 @@
 {
+  "kind": "reply",
   "type": "P.RequestResult<\"monitor.list\">",
-  "value": {
-    "items": [
-      {
-        "key": "load",
-        "title": "부하",
-        "kind": "line",
-        "series": [
-          {
-            "label": "cpu",
-            "points": [
-              [
-                0.0,
-                1.5
-              ],
-              [
-                1.0,
-                2.5
+  "line": {
+    "jsonrpc": "2.0",
+    "id": 7,
+    "result": {
+      "items": [
+        {
+          "key": "load",
+          "title": "부하",
+          "kind": "line",
+          "series": [
+            {
+              "label": "cpu",
+              "points": [
+                [
+                  0.0,
+                  1.5
+                ],
+                [
+                  1.0,
+                  2.5
+                ]
               ]
-            ]
-          }
-        ],
-        "yLabel": "%",
-        "updatedAt": "2026-12-16T00:00:00.000Z"
-      },
-      {
-        "key": "dl",
-        "title": "받기",
-        "kind": "progress",
-        "value": 3.0,
-        "max": 10.0,
-        "updatedAt": "2026-12-16T00:00:00.000Z"
-      }
-    ]
+            }
+          ],
+          "yLabel": "%",
+          "updatedAt": "2026-12-16T00:00:00.000Z"
+        },
+        {
+          "key": "dl",
+          "title": "받기",
+          "kind": "progress",
+          "value": 3.0,
+          "max": 10.0,
+          "updatedAt": "2026-12-16T00:00:00.000Z"
+        }
+      ]
+    }
   },
-  "numbers": [
-    [
-      "items",
-      "1",
-      "max"
-    ]
-  ],
+  "integers": [],
   "absent": [
     [
       "items",

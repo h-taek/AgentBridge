@@ -1,15 +1,20 @@
 {
+  "kind": "error",
   "type": "P.RpcError",
-  "value": {
-    "code": -32000,
-    "message": "버전이 다르다",
-    "data": {
-      "kind": "version-mismatch",
-      "coreVersion": "0.12.2",
-      "runningSessions": 3
+  "line": {
+    "jsonrpc": "2.0",
+    "id": 7,
+    "error": {
+      "code": -32000,
+      "message": "버전이 다르다",
+      "data": {
+        "kind": "version-mismatch",
+        "coreVersion": "0.12.2",
+        "runningSessions": 3
+      }
     }
   },
-  "numbers": [
+  "integers": [
     [
       "code"
     ],

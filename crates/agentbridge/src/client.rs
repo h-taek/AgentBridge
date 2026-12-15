@@ -1,12 +1,15 @@
 //! CLI·훅이 core에 요청 하나를 보내고 답을 받는 짧은 연결.
 
+use std::collections::VecDeque;
 use std::path::Path;
 
 use agentbridge_core::CoreError;
+use agentbridge_core::protocol::codec::{LineSplitter, encode_request};
 use agentbridge_core::protocol::{HelloParams, RpcError};
-use serde_json::{Value, json};
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use serde_json::Value;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::UnixStream;
+use tokio::net::unix::OwnedReadHalf;
 
 #[derive(Debug)]
 pub enum CallError {
@@ -18,22 +21,42 @@ pub enum CallError {
     Io(String),
 }
 
-async fn read_reply(reader: &mut BufReader<tokio::net::unix::OwnedReadHalf>, id: u64) -> Result<Value, CallError> {
-    loop {
-        let mut line = String::new();
-        let n = reader.read_line(&mut line).await.map_err(|e| CallError::Io(e.to_string()))?;
-        if n == 0 {
-            return Err(CallError::Io("core 연결이 끊겼다".into()));
+/// 답 줄 읽기. 16MiB를 넘는 줄은 오류다.
+struct Reader {
+    rd: OwnedReadHalf,
+    splitter: LineSplitter,
+    lines: VecDeque<Vec<u8>>,
+}
+
+impl Reader {
+    async fn next_line(&mut self) -> Result<Vec<u8>, CallError> {
+        let mut chunk = vec![0u8; 64 * 1024];
+        loop {
+            if let Some(l) = self.lines.pop_front() {
+                return Ok(l);
+            }
+            let n = self.rd.read(&mut chunk).await.map_err(|e| CallError::Io(e.to_string()))?;
+            if n == 0 {
+                return Err(CallError::Io("core 연결이 끊겼다".into()));
+            }
+            let lines = self.splitter.feed(&chunk[..n]).map_err(|_| CallError::Io("core 답이 16MiB를 넘는다".into()))?;
+            self.lines.extend(lines);
         }
-        let v: Value = serde_json::from_str(&line).map_err(|e| CallError::Io(e.to_string()))?;
-        if v.get("id").and_then(Value::as_u64) != Some(id) {
-            continue;
+    }
+
+    async fn reply(&mut self, id: u64) -> Result<Value, CallError> {
+        loop {
+            let line = self.next_line().await?;
+            let v: Value = serde_json::from_slice(&line).map_err(|e| CallError::Io(e.to_string()))?;
+            if v.get("id").and_then(Value::as_u64) != Some(id) {
+                continue;
+            }
+            if let Some(err) = v.get("error") {
+                let e: RpcError = serde_json::from_value(err.clone()).map_err(|e| CallError::Io(e.to_string()))?;
+                return Err(CallError::Rpc(e.to_core_error()));
+            }
+            return Ok(v.get("result").cloned().unwrap_or(Value::Null));
         }
-        if let Some(err) = v.get("error") {
-            let e: RpcError = serde_json::from_value(err.clone()).map_err(|e| CallError::Io(e.to_string()))?;
-            return Err(CallError::Rpc(e.to_core_error()));
-        }
-        return Ok(v.get("result").cloned().unwrap_or(Value::Null));
     }
 }
 
@@ -41,15 +64,12 @@ async fn read_reply(reader: &mut BufReader<tokio::net::unix::OwnedReadHalf>, id:
 pub async fn call(sock: &Path, hello: &HelloParams, method: &str, params: Value) -> Result<Value, CallError> {
     let stream = UnixStream::connect(sock).await.map_err(|_| CallError::Connect)?;
     let (rd, mut wr) = stream.into_split();
-    let mut reader = BufReader::new(rd);
+    let mut reader = Reader { rd, splitter: LineSplitter::new(), lines: VecDeque::new() };
     let mut send = async |id: u64, method: &str, params: Value| -> Result<(), CallError> {
-        let mut line = serde_json::to_vec(&json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params }))
-            .map_err(|e| CallError::Io(e.to_string()))?;
-        line.push(b'\n');
-        wr.write_all(&line).await.map_err(|e| CallError::Io(e.to_string()))
+        wr.write_all(&encode_request(id, method, &params)).await.map_err(|e| CallError::Io(e.to_string()))
     };
     send(1, "hello", serde_json::to_value(hello).map_err(|e| CallError::Io(e.to_string()))?).await?;
-    read_reply(&mut reader, 1).await?;
+    reader.reply(1).await?;
     send(2, method, params).await?;
-    read_reply(&mut reader, 2).await
+    reader.reply(2).await
 }
