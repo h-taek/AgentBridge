@@ -163,6 +163,11 @@ impl Outbox {
         self.state.lock().expect("outbox").overflow
     }
 
+    /// 마지막으로 시작한 넘침 세대(0이면 넘친 적 없음).
+    pub(crate) fn last_epoch(&self) -> u64 {
+        self.state.lock().expect("outbox").last_epoch
+    }
+
     pub(crate) fn push_event(&self, line: Vec<u8>, droppable: bool) -> Push {
         if !droppable {
             return self.push_control(line, false);
@@ -230,7 +235,7 @@ pub(crate) struct ConnShared {
     killed: watch::Sender<bool>,
     writer_done: watch::Sender<bool>,
     inflight: AtomicUsize,
-    /// 화면 연결이면 넘침이 시작될 때 부를 것(`Core::host_overflow_started`). 인자는 세대.
+    /// 화면 연결이면 넘침이 시작될 때 부를 것(`Core::conn_overflow_started`). 인자는 세대.
     on_overflow: OnceLock<OverflowHook>,
 }
 

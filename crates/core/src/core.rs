@@ -241,22 +241,27 @@ impl Drop for OpGuard {
 ///
 /// 예약은 수락된 작업(`OpGuard`) 하나를 함께 쥔다. 그래서 요청 밖(백그라운드)에서 기동해도 core는 내려갈 때 이 예약이
 /// `commit`되거나 떨어질 때까지(최대 10초) 기다린다.
+///
+/// 잠금 순서: `commit`과 돌려받은 `OpGuard`를 떨어뜨리는 일은 `Core`의 수명 잠금을 잡는다. 그래서 둘 다 자기 맵 잠금
+/// (세션 맵·뷰어 맵) 밖에서 부른다(`Core::if_host_alive`는 수명 잠금 안에서 자기 맵 잠금을 잡는 순서다).
 pub struct SpawnReservation {
     core: Option<WeakCore>,
-    _op: OpGuard,
+    op: Option<OpGuard>,
 }
 
 impl SpawnReservation {
     /// 예약을 같은 수명 잠금 안에서 도는 세션 하나로 바꾼다. 돌려받은 `RunningGuard`는 세션이 끝날 때 떨어뜨린다.
-    /// 그 사이 `core.replace`가 세는 수(도는 세션 + 예약)는 변하지 않는다. 함께 쥔 수락 작업은 여기서 놓는다.
-    pub fn commit(mut self) -> RunningGuard {
+    /// 그 사이 `core.replace`가 세는 수(도는 세션 + 예약)는 변하지 않는다. 함께 쥐던 수락 작업(`OpGuard`)도 돌려준다 —
+    /// 부른 쪽은 세션 맵 등록(`on_shutdown`이 정리할 목록에 넣기)을 마친 뒤 그것을 떨어뜨린다.
+    pub fn commit(mut self) -> (RunningGuard, OpGuard) {
         let core = self.core.take().expect("예약은 한 번만 바꾼다");
+        let op = self.op.take().expect("예약은 한 번만 바꾼다");
         if let Some(c) = core.upgrade() {
             let mut life = c.0.life.lock().expect("life");
             life.spawn_reservations -= 1;
             life.running_sessions += 1;
         }
-        RunningGuard { core }
+        (RunningGuard { core }, op)
     }
 }
 
@@ -644,9 +649,9 @@ impl Core {
         self.0.life.lock().expect("life").reserve_spawn()?;
         Ok(SpawnReservation {
             core: Some(self.downgrade()),
-            _op: OpGuard {
+            op: Some(OpGuard {
                 core: self.downgrade(),
-            },
+            }),
         })
     }
 
@@ -692,21 +697,30 @@ impl Core {
     /// 그래서 내려가기는 끊김 처리가 끝난 뒤에 `on_shutdown`으로 간다. 처리기 호출은 잠금 밖이다.
     pub(crate) fn detach_host(&self, host_id: &HostId) {
         let handlers = self.0.handlers.host_detached.clone();
-        let (removed, generation) = {
+        let (removed, generation, guards) = {
             let mut life = self.0.life.lock().expect("life");
             let removed = life.detach_host(host_id) && life.phase == Phase::Running;
-            if removed {
+            // 가드는 수를 올리는 잠금 안에서 처리기 수만큼 미리 만든다(떨어뜨리는 일은 잠금 밖).
+            let guards: Vec<OpGuard> = if removed {
                 life.ops += handlers.len() as u64;
-            }
-            (removed, if removed { life.arm_idle() } else { None })
+                (0..handlers.len())
+                    .map(|_| OpGuard {
+                        core: self.downgrade(),
+                    })
+                    .collect()
+            } else {
+                vec![]
+            };
+            (
+                removed,
+                if removed { life.arm_idle() } else { None },
+                guards,
+            )
         };
         if !removed {
             return;
         }
-        for f in handlers {
-            let guard = OpGuard {
-                core: self.downgrade(),
-            };
+        for (f, guard) in handlers.into_iter().zip(guards) {
             let core = self.clone();
             let h = host_id.clone();
             tokio::spawn(async move {
@@ -841,19 +855,38 @@ impl Core {
     }
 
     /// 연결 `conn_id`의 `session.output`이 넘치기 시작했다(세대 `epoch`, 연결이 부른다). 넘침 처리기 하나를 띄운다.
-    /// 화면 연결이 아니거나, 처리기가 없거나, 처리기가 실패(오류·패닉)하면 그 연결을 닫는다(화면은 다시 붙는다).
+    /// 화면 연결이 아니거나 처리기가 없으면 그 연결을 닫는다(화면은 다시 붙는다). 처리기는 수락 작업을 끝까지 쥐고,
+    /// 실패(오류·패닉)하면 그 연결의 마지막 세대가 아직 `epoch`일 때만 닫는다. 내려가는 중이면 아무것도 하지 않는다.
     pub(crate) fn conn_overflow_started(&self, conn_id: u64, epoch: u64) {
-        let host = self
-            .0
-            .life
-            .lock()
-            .expect("life")
-            .hosts
-            .iter()
-            .find(|(_, e)| e.conn.id == conn_id)
-            .map(|(h, e)| (h.clone(), e.conn.clone()));
         let handler = self.0.handlers.host_overflow.clone();
-        let (Some((host_id, conn)), Some(f)) = (host, handler) else {
+        // Running 확인과 수락 작업 등록을 같은 잠금에서 한다. 내려가는 중이면 처리기를 띄우지도, 연결을 닫지도 않는다
+        // (종료가 남은 줄을 쓰는 중이다).
+        let found = {
+            let mut life = self.0.life.lock().expect("life");
+            if life.phase != Phase::Running {
+                return;
+            }
+            let host = life
+                .hosts
+                .iter()
+                .find(|(_, e)| e.conn.id == conn_id)
+                .map(|(h, e)| (h.clone(), e.conn.clone()));
+            match (host, handler) {
+                (Some((h, c)), Some(f)) => {
+                    life.ops += 1;
+                    Some((
+                        h,
+                        c,
+                        f,
+                        OpGuard {
+                            core: self.downgrade(),
+                        },
+                    ))
+                }
+                _ => None,
+            }
+        };
+        let Some((host_id, conn, f, guard)) = found else {
             if let Some(c) = self.0.conns.lock().expect("conns").map.get(&conn_id) {
                 c.kill();
             }
@@ -861,6 +894,7 @@ impl Core {
         };
         let core = self.clone();
         tokio::spawn(async move {
+            let _guard = guard;
             let c2 = core.clone();
             let h = host_id.clone();
             let r = tokio::spawn(async move { f(c2, h, epoch).await }).await;
@@ -875,7 +909,8 @@ impl Core {
                     true
                 }
             };
-            if failed {
+            // 그 사이 다음 세대가 시작됐으면 그 처리기에 맡긴다(앞 세대의 늦은 실패로 닫지 않는다).
+            if failed && conn.outbox.last_epoch() == epoch {
                 conn.kill();
             }
         });
@@ -895,27 +930,51 @@ impl Core {
     }
 
     /// `session.open`(B3-2)이 스냅숏 답을 직접 넣는다. 답을 줄에 넣는 일과, 그 연결이 세대 `epoch`로 넘친 상태면
-    /// 출력을 다시 흐르게 하는 일을 같은 잠금 안에서 한다. 풀었으면 `Ok(true)`. 세대가 다르면(앞 넘침의 늦은 완료)
-    /// 답만 넣고 풀지 않는다. 처리기가 돌려주는 값은 쓰지 않는다(서버가 다시 답하지 않는다).
+    /// 출력을 다시 흐르게 하는 일을 같은 잠금 안에서 한다. 풀었으면 `Ok(true)`. `epoch`가 `None`(넘치지 않았다)이거나
+    /// 세대가 다르면(앞 넘침의 늦은 완료) 답만 넣고 풀지 않는다(`Ok(false)`).
+    ///
+    /// - 성공 답을 넣는 순간 요청은 성공으로 정해진다. `after_reply`는 이때 돌고, 처리기가 뒤에 실패·패닉해도 돈다(로그만
+    ///   남는다). 서버는 다시 답하지 않고, 처리기가 돌려주는 값은 직렬화하지 않는다.
+    /// - 답이 16MiB를 넘으면 `failed`('답이 너무 크다') 답만 넣고 풀지 않으며 `Err`를 돌려준다(`after_reply`는 버린다).
+    /// - 이미 답한 요청이면 `Err(failed)`이고 아무것도 넣지 않는다.
     ///
     /// 계약(B3-2): `epoch`는 스냅숏을 뜨기 전에 `host_overflow_epoch`로 읽는다. 스냅숏 `seq = N`을 뜨는 일부터 이
     /// 호출까지를 그 세션의 출력 보내기(`emit_*`)와 같은 잠금으로 직렬화한다. 그러면 `seq <= N`은 스냅숏에 들고,
     /// 이 호출 뒤에 보내는 `seq > N` 출력은 버려지지 않는다.
-    pub fn reply_snapshot_and_resume(
+    pub fn reply_snapshot_and_resume<T: serde::Serialize>(
         &self,
         ctx: &crate::registry::Ctx,
-        epoch: u64,
-        result: serde_json::Value,
+        epoch: Option<u64>,
+        result: &T,
     ) -> Result<bool, CoreError> {
         let slot = ctx
             .reply
             .as_ref()
             .ok_or_else(|| CoreError::invalid("답을 넣을 요청이 없다"))?;
-        if slot.sent.swap(true, std::sync::atomic::Ordering::SeqCst) {
+        let value = serde_json::to_value(result)?;
+        if !slot.claim() {
             return Err(CoreError::failed("이 요청에는 이미 답했다"));
         }
-        let line = crate::protocol::codec::encode_reply(&slot.id, Ok(result));
-        Ok(slot.conn.reply_and_resume(line, epoch))
+        match crate::protocol::codec::encode_ok_reply(&slot.id, value) {
+            Ok(line) => {
+                let resumed = match epoch {
+                    Some(e) => slot.conn.reply_and_resume(line, e),
+                    None => {
+                        slot.conn.reply(line);
+                        false
+                    }
+                };
+                for after in ctx.finish_after_reply(true) {
+                    tokio::spawn(after);
+                }
+                Ok(resumed)
+            }
+            Err(failed_line) => {
+                slot.conn.reply(failed_line);
+                ctx.finish_after_reply(false);
+                Err(crate::protocol::codec::reply_too_large())
+            }
+        }
     }
 
     fn encode(ev: &Event) -> Option<(Vec<u8>, bool)> {

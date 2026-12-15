@@ -28,11 +28,19 @@ enum AfterReply {
     Discarded,
 }
 
-/// 요청의 답 자리: 요청 id와 연결. 처리기가 답을 직접 넣었으면(`Core::reply_snapshot_and_resume`) 서버는 다시 넣지 않는다.
+/// 요청의 답 자리: 요청 id와 연결. 답은 한 번만 넣는다 — 처리기(`Core::reply_snapshot_and_resume`)든 서버든
+/// 먼저 `claim`한 쪽이 넣는다.
 pub(crate) struct ReplySlot {
     pub id: Value,
     pub conn: Arc<crate::server::conn::ConnShared>,
     pub sent: std::sync::atomic::AtomicBool,
+}
+
+impl ReplySlot {
+    /// 답할 권리를 잡는다. 이미 누가 답했으면 거짓.
+    pub(crate) fn claim(&self) -> bool {
+        !self.sent.swap(true, std::sync::atomic::Ordering::SeqCst)
+    }
 }
 
 /// 요청 하나를 처리하는 동안 쓰는 연결 정보.
@@ -68,20 +76,29 @@ impl Ctx {
         }
     }
 
-    /// 답을 넣은 뒤 부른다. 성공이면 걸린 일을 돌려주고, 실패면 버린다.
+    /// 답을 넣은 뒤 부른다. 성공이면 걸린 일을 돌려주고, 실패면 버린다. 이미 정해졌으면(처리기가 직접 답했다) 그대로 둔다.
     pub(crate) fn finish_after_reply(&self, ok: bool) -> Vec<BoxFuture<'static, ()>> {
+        let mut a = self.after_reply.lock().expect("after_reply");
+        if !matches!(*a, AfterReply::Pending(_)) {
+            return vec![];
+        }
         let next = if ok {
             AfterReply::Sent
         } else {
             AfterReply::Discarded
         };
-        match std::mem::replace(&mut *self.after_reply.lock().expect("after_reply"), next) {
+        match std::mem::replace(&mut *a, next) {
             AfterReply::Pending(v) if ok => v,
             _ => vec![],
         }
     }
 
-    /// 처리기가 답을 직접 넣었는가.
+    /// 답할 권리를 잡는다. 이미 누가 답했으면 거짓.
+    pub(crate) fn claim_reply(&self) -> bool {
+        self.reply.as_ref().is_none_or(|r| r.claim())
+    }
+
+    /// 누가(처리기가 직접) 이미 답했는가.
     pub(crate) fn replied(&self) -> bool {
         self.reply
             .as_ref()
@@ -236,9 +253,14 @@ impl Registry {
                     )))
                 }),
                 Ok(p) => {
+                    let check = ctx.clone();
                     let fut = f(ctx, p);
                     Box::pin(async move {
                         let r = fut.await?;
+                        // 처리기가 직접 답했으면 돌려준 값은 쓰지 않는다(다시 직렬화하지 않는다).
+                        if check.replied() {
+                            return Ok(Value::Null);
+                        }
                         serde_json::to_value(r).map_err(CoreError::from)
                     })
                 }
@@ -516,5 +538,19 @@ impl Registry {
             self.allow_override,
             "SessionLifecycle",
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // 잡는 결함(3차 재검토 1): 넘침 처리기가 둘 등록돼 넘침 하나에 처리가 둘 뜬다.
+    #[test]
+    #[should_panic(expected = "on_host_overflow")]
+    fn second_overflow_handler_panics() {
+        let mut r = Registry::new();
+        r.on_host_overflow(|_c, _h, _e| async { Ok(()) });
+        r.on_host_overflow(|_c, _h, _e| async { Ok(()) });
     }
 }

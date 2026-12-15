@@ -118,22 +118,36 @@ pub fn encode_request(id: u64, method: &str, params: &Value) -> Vec<u8> {
     line
 }
 
+fn render_reply(id: &Value, r: Result<Value, RpcError>) -> Vec<u8> {
+    let v = match r {
+        Ok(r) => json!({ "jsonrpc": "2.0", "id": id, "result": r }),
+        Err(e) => json!({ "jsonrpc": "2.0", "id": id, "error": e }),
+    };
+    let mut line = serde_json::to_vec(&v).expect("reply serializes");
+    line.push(b'\n');
+    line
+}
+
+/// 답이 너무 커서 바꾼 오류.
+pub fn reply_too_large() -> CoreError {
+    CoreError::failed("답이 너무 크다")
+}
+
+/// 성공 답 한 줄(개행 포함). 상한을 넘으면 `Err(failed 오류 답 줄)`.
+pub fn encode_ok_reply(id: &Value, result: Value) -> Result<Vec<u8>, Vec<u8>> {
+    let line = render_reply(id, Ok(result));
+    if line.len() > MAX_LINE_BYTES + 1 {
+        return Err(render_reply(id, Err(RpcError::from(&reply_too_large()))));
+    }
+    Ok(line)
+}
+
 /// 답 한 줄(개행 포함). 상한을 넘는 답은 `failed`로 바꾼다.
 pub fn encode_reply(id: &Value, result: Result<Value, RpcError>) -> Vec<u8> {
-    let render = |r: Result<Value, RpcError>| {
-        let v = match r {
-            Ok(r) => json!({ "jsonrpc": "2.0", "id": id, "result": r }),
-            Err(e) => json!({ "jsonrpc": "2.0", "id": id, "error": e }),
-        };
-        let mut line = serde_json::to_vec(&v).expect("reply serializes");
-        line.push(b'\n');
-        line
-    };
-    let line = render(result);
-    if line.len() > MAX_LINE_BYTES + 1 {
-        return render(Err(RpcError::from(&CoreError::failed("답이 너무 크다"))));
+    match result {
+        Ok(v) => encode_ok_reply(id, v).unwrap_or_else(|failed| failed),
+        Err(e) => render_reply(id, Err(e)),
     }
-    line
 }
 
 /// 이벤트 한 줄(개행 포함). 상한을 넘으면 `None`(보내지 않는다).

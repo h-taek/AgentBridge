@@ -187,7 +187,7 @@ impl Conn {
                 return;
             }
         };
-        let (id, method, params) = (req.id, req.method, req.params);
+        let (id, method, mut params) = (req.id, req.method, req.params);
         if method == methods::Hello::NAME {
             let r = self.hello(params).map_err(|e| RpcError::from(&e));
             let ok = r.is_ok();
@@ -216,10 +216,17 @@ impl Conn {
             self.reply(&id, r);
             return;
         }
+        // 진행 중 상한(모든 요청). 아래 인자 읽기·명령 찾기도 이 상한 안에서 한다.
+        let Some(inflight) = self.shared.begin_request() else {
+            let e = CoreError::busy("이 연결에 진행 중인 요청이 너무 많다");
+            self.reply(&id, Err(RpcError::from(&e)));
+            return;
+        };
         // 처리기·세션 줄·읽기 전용 판정. `cli.run`은 여기서 명령을 한 번 찾아 판정과 실행에 함께 쓴다.
         let (f, session_key, mutating): (RequestFn, Option<String>, bool) =
             if let (State::Cli(_), methods::CliRun::NAME) = (&self.state, method.as_str()) {
-                let argv = match serde_json::from_value::<CliRunParams>(params.clone()) {
+                let argv = match serde_json::from_value::<CliRunParams>(std::mem::take(&mut params))
+                {
                     Ok(p) => p.argv,
                     Err(e) => {
                         let e = CoreError::invalid(format!("cli.run 인자가 틀렸다: {e}"));
@@ -229,11 +236,13 @@ impl Conn {
                 };
                 let found = crate::cli_dispatch::find(&self.core, &argv);
                 let mutating = found.as_ref().is_some_and(|m| m.mutating);
-                let found = Arc::new(std::sync::Mutex::new(Some(found)));
+                // 한 번만 불리는 처리기라 (argv, 찾은 명령)을 옮겨 쓴다(복제하지 않는다).
+                let job = Arc::new(std::sync::Mutex::new(Some((argv, found))));
                 let f: RequestFn = Arc::new(move |ctx, _params| {
-                    let found = found.lock().expect("cli match").take().flatten();
-                    let argv = argv.clone();
+                    let job = job.lock().expect("cli job").take();
                     Box::pin(async move {
+                        let (argv, found) =
+                            job.ok_or_else(|| CoreError::failed("cli.run을 두 번 돌렸다"))?;
                         let r = crate::cli_dispatch::run(ctx, argv, found).await?;
                         serde_json::to_value(r).map_err(CoreError::from)
                     })
@@ -266,13 +275,7 @@ impl Conn {
                 };
                 (entry.f.clone(), session_key, mutating)
             };
-        // 수락: 진행 중 상한(모든 요청) → 수명(내려가는 중·읽기 전용).
-        let Some(inflight) = self.shared.begin_request() else {
-            let e = CoreError::busy("이 연결에 진행 중인 요청이 너무 많다");
-            self.reply(&id, Err(RpcError::from(&e)));
-            return;
-        };
-        // `core.replace`는 내려가기를 시작하는 요청이라, `core.ping`은 내려가는 중에도 답해야 해서 수락 작업에 넣지 않는다.
+        // 수락: 수명(내려가는 중·읽기 전용). `core.replace`는 내려가기를 시작하는 요청이라, `core.ping`은 내려가는 중에도 답해야 해서 수락 작업에 넣지 않는다.
         let op = match method.as_str() {
             "core.ping" | "core.replace" => None,
             _ => match self.core.begin_op(mutating) {
@@ -308,14 +311,15 @@ impl Conn {
                     Err(CoreError::failed("처리기가 멈췄다"))
                 }
             };
-            let ok = r.is_ok();
-            if !ctx.replied() {
+            // 답할 권리를 잡은 쪽만 답한다. 처리기가 이미 직접 답했으면 그때 성패가 정해졌다.
+            if ctx.claim_reply() {
+                let ok = r.is_ok();
                 shared.reply(encode_reply(&id, r.map_err(|e| RpcError::from(&e))));
+                for after in ctx.finish_after_reply(ok) {
+                    tokio::spawn(after);
+                }
             } else if let Err(e) = r {
                 tracing::error!(method, "답을 넣은 뒤 처리기가 실패했다: {e}");
-            }
-            for after in ctx.finish_after_reply(ok) {
-                tokio::spawn(after);
             }
             drop(op);
             drop(inflight);
