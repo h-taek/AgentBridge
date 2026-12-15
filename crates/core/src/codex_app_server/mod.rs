@@ -8,7 +8,7 @@ use crate::{
     env_probe,
     error::CoreError,
     harness::Harness,
-    proc::{self, LineIo, TimeoutSignal},
+    proc::{self, LineIo, QuietError, TimeoutSignal},
     registry::{BoxFuture, Registry},
 };
 
@@ -124,7 +124,17 @@ pub async fn request(
 /// For refresh the server receives only initialize, then EOF.
 pub async fn refresh(version: &str, limit: Duration) -> Result<(), CoreError> {
     let mut command = env_probe::command(Harness::Codex).await?;
-    proc::run_quiet(
+    refresh_command(&mut command, version, limit)
+        .await
+        .map_err(CoreError::from)
+}
+
+pub(crate) async fn refresh_command(
+    command: &mut tokio::process::Command,
+    version: &str,
+    limit: Duration,
+) -> Result<(), QuietError> {
+    proc::run_quiet_classified(
         command.arg("app-server"),
         Some(&initialize(version)),
         limit,

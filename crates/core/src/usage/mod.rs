@@ -23,8 +23,9 @@ use crate::{
     contracts::UsageView,
     core::Core,
     env_probe,
+    error::{CoreError, ErrorKind},
     harness::Harness,
-    proc::{self, TimeoutSignal},
+    proc::{self, QuietError, TimeoutSignal},
     protocol::{ClientKind, Event, Method, UsageResult, methods},
     registry::{ConnInfo, Ctx, Registry},
     types::{UsageSnapshot, UsageStatus, UsageWindow, UsageWindowId},
@@ -171,6 +172,53 @@ impl UsageView for Store {
     }
 }
 
+async fn launch_renewal(
+    cli: Harness,
+    version: &str,
+    limit: Duration,
+    command: impl Future<Output = Result<tokio::process::Command, CoreError>>,
+) {
+    let result = async {
+        let mut command = command.await.map_err(|err| match err.kind {
+            ErrorKind::NotFound => "executable_not_found",
+            _ => "process_failed",
+        })?;
+        let result = match cli {
+            Harness::Claude => {
+                command.args([
+                    "-p",
+                    "/usage",
+                    "--output-format",
+                    "json",
+                    "--tools",
+                    "",
+                    "--no-session-persistence",
+                    "--strict-mcp-config",
+                    "--mcp-config",
+                    r#"{"mcpServers":{}}"#,
+                ]);
+                proc::run_quiet_classified(&mut command, None, limit, TimeoutSignal::Kill).await
+            }
+            Harness::Agy => {
+                command.args(["--print", "/usage", "--print-timeout", "25s"]);
+                proc::run_quiet_classified(&mut command, None, limit, TimeoutSignal::Kill).await
+            }
+            Harness::Codex => codex_app_server::refresh_command(&mut command, version, limit).await,
+        };
+        result.map_err(|err| match err {
+            QuietError::Spawn(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                "executable_not_found"
+            }
+            QuietError::TimedOut(_) => "timeout",
+            QuietError::Spawn(_) | QuietError::Failed(_) => "process_failed",
+        })
+    }
+    .await;
+    if let Err(reason) = result {
+        tracing::warn!(harness = %cli, reason, "사용량 토큰 갱신 실패");
+    }
+}
+
 impl Store {
     fn get(&self) -> UsageResult {
         UsageResult {
@@ -187,38 +235,7 @@ impl Store {
         if core.readonly_reason().is_some() || core.is_closing() {
             return;
         }
-        match cli {
-            Harness::Codex => {
-                let _ = codex_app_server::refresh(core.version(), REFRESH_LIMIT).await;
-            }
-            _ => {
-                let args: &[&str] = match cli {
-                    Harness::Claude => &[
-                        "-p",
-                        "/usage",
-                        "--output-format",
-                        "json",
-                        "--tools",
-                        "",
-                        "--no-session-persistence",
-                        "--strict-mcp-config",
-                        "--mcp-config",
-                        r#"{"mcpServers":{}}"#,
-                    ],
-                    Harness::Agy => &["--print", "/usage", "--print-timeout", "25s"],
-                    Harness::Codex => unreachable!(),
-                };
-                if let Ok(mut command) = env_probe::command(cli).await {
-                    let _ = proc::run_quiet(
-                        command.args(args),
-                        None,
-                        REFRESH_LIMIT,
-                        TimeoutSignal::Kill,
-                    )
-                    .await;
-                }
-            }
-        }
+        launch_renewal(cli, core.version(), REFRESH_LIMIT, env_probe::command(cli)).await;
     }
 
     fn schedule(
@@ -430,6 +447,70 @@ pub fn remaining_usage(snapshot: &UsageSnapshot, now_ms: u64) -> RemainingUsage 
 mod tests {
     use super::*;
     use crate::types::{UsageGroup, UsageGroupId, UsageWindow, UsageWindowId};
+
+    #[tokio::test]
+    async fn renewal_failures_log_harness_and_fixed_reason_without_secrets() {
+        use std::{future::ready, io::Write, sync::Mutex};
+
+        #[derive(Clone)]
+        struct Log(Arc<Mutex<Vec<u8>>>);
+        impl Write for Log {
+            fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+                self.0.lock().unwrap().write(bytes)
+            }
+
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+
+        let bytes = Arc::new(Mutex::new(Vec::new()));
+        let log = Log(bytes.clone());
+        let subscriber = tracing_subscriber::fmt()
+            .without_time()
+            .with_ansi(false)
+            .with_writer(move || log.clone())
+            .finish();
+        let _scope = tracing::subscriber::set_default(subscriber);
+        let limit = Duration::from_secs(5);
+
+        launch_renewal(
+            Harness::Claude,
+            "test",
+            limit,
+            ready(Err(crate::error::CoreError::not_found(
+                "fixture-private-path",
+            ))),
+        )
+        .await;
+        let mut exits = tokio::process::Command::new("/bin/sh");
+        exits.args(["-c", "printf fixture-private-output >&2; exit 9"]);
+        launch_renewal(Harness::Agy, "test", limit, ready(Ok(exits))).await;
+        let mut stalls = tokio::process::Command::new("/bin/sh");
+        stalls.args(["-c", "exec /bin/sleep 3"]);
+        launch_renewal(
+            Harness::Codex,
+            "test",
+            Duration::from_millis(100),
+            ready(Ok(stalls)),
+        )
+        .await;
+
+        let logged = String::from_utf8(bytes.lock().unwrap().clone()).unwrap();
+        for (harness, reason) in [
+            ("claude", "executable_not_found"),
+            ("agy", "process_failed"),
+            ("codex", "timeout"),
+        ] {
+            assert!(
+                logged.lines().any(|line| {
+                    line.contains(&format!("harness={harness}")) && line.contains(reason)
+                }),
+                "missing {harness}/{reason}: {logged}"
+            );
+        }
+        assert!(!logged.contains("fixture-private"), "{logged}");
+    }
 
     #[test]
     fn normalizes_typescript_golden() {

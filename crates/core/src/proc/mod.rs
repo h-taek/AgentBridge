@@ -187,6 +187,22 @@ pub async fn line_session<T>(
     result
 }
 
+pub(crate) enum QuietError {
+    Spawn(io::Error),
+    Failed(CoreError),
+    TimedOut(Duration),
+}
+
+impl From<QuietError> for CoreError {
+    fn from(error: QuietError) -> Self {
+        match error {
+            QuietError::Spawn(error) => error.into(),
+            QuietError::Failed(error) => error,
+            QuietError::TimedOut(limit) => timeout_error(limit),
+        }
+    }
+}
+
 /// Discards output, including any credentials a child might print.
 pub async fn run_quiet(
     command: &mut Command,
@@ -194,6 +210,17 @@ pub async fn run_quiet(
     limit: Duration,
     signal: TimeoutSignal,
 ) -> Result<(), CoreError> {
+    run_quiet_classified(command, input, limit, signal)
+        .await
+        .map_err(CoreError::from)
+}
+
+pub(crate) async fn run_quiet_classified(
+    command: &mut Command,
+    input: Option<&Value>,
+    limit: Duration,
+    signal: TimeoutSignal,
+) -> Result<(), QuietError> {
     let mut child = command
         .stdin(if input.is_some() {
             Stdio::piped()
@@ -203,7 +230,8 @@ pub async fn run_quiet(
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .kill_on_drop(true)
-        .spawn()?;
+        .spawn()
+        .map_err(QuietError::Spawn)?;
     let result = tokio::time::timeout(limit, async {
         if let Some(value) = input {
             let mut stdin = child.stdin.take().expect("piped stdin");
@@ -219,10 +247,10 @@ pub async fn run_quiet(
     })
     .await;
     match result {
-        Ok(result) => result,
+        Ok(result) => result.map_err(QuietError::Failed),
         Err(_) => {
             stop(child, signal).await;
-            Err(timeout_error(limit))
+            Err(QuietError::TimedOut(limit))
         }
     }
 }
