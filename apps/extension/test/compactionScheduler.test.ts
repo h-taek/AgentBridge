@@ -10,6 +10,7 @@ import {
   unmarkCompactionInFlight,
 } from '../src/core/compactionScheduler';
 import { initCoreForTest } from './helpers';
+import { takeCompactionBatch, type TurnRecord } from '@agentbridge/core';
 
 const wid = '11111111-2222-3333-4444-555555555555';
 
@@ -100,5 +101,38 @@ describe('compactionScheduler locks', () => {
     unmarkCompactionInFlight(wid);
     assert.equal(markCompactionInFlight(wid), true);
     unmarkCompactionInFlight(wid);
+  });
+});
+
+// 밀린 턴을 한 번에 다 보내면 프롬프트가 너무 길어 정제가 매번 실패하고 턴이 계속 쌓인다(07_Internship 269턴).
+describe('takeCompactionBatch', () => {
+  function turn(id: string, bodyChars: number): TurnRecord {
+    const body = 'a'.repeat(bodyChars);
+    return {
+      id,
+      workspaceId: wid,
+      sessionId: 's',
+      model: 'claude',
+      startedAt: '2026-12-14T00:00:00.000Z',
+      completedAt: '2026-12-14T00:00:01.000Z',
+      user: 'u',
+      userBytes: 1,
+      assistantBody: body,
+      assistantBodyBytes: bodyChars,
+      toolCalls: [],
+    };
+  }
+
+  it('상한을 넘기 직전까지 오래된 턴부터 담는다', () => {
+    const turns = ['t1', 't2', 't3', 't4'].map((id) => turn(id, 30_000));
+    // 30,000자 본문 둘(+서식 수백 byte)은 64KiB 안, 셋은 넘는다.
+    const batch = takeCompactionBatch(turns, 64 * 1024);
+    assert.deepEqual(batch.map((t) => t.id), ['t1', 't2']);
+  });
+
+  it('상한보다 큰 턴 하나는 그것만 담는다', () => {
+    const turns = [turn('big', 100_000), turn('t2', 10)];
+    const batch = takeCompactionBatch(turns, 64 * 1024);
+    assert.deepEqual(batch.map((t) => t.id), ['big']);
   });
 });

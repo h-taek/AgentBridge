@@ -4,6 +4,13 @@
 
 <p align="center"><a href="https://github.com/h-taek/AgentBridge/blob/main/CHANGELOG.md">English</a></p>
 
+## [0.12.1] — 2026-12-15
+
+### Fixed
+
+- **쌓이던 대화 기록.** 대화 기록이 요약되지 않고 계속 쌓이던 문제를 고쳤다.
+- **늦게 닫히던 서브에이전트.** 할 일이 끝난 서브에이전트가 같은 단계의 나머지가 끝날 때까지 닫히지 않던 문제를 고쳤다.
+
 ## [0.12.0] — 2026-12-14
 
 ### Added
