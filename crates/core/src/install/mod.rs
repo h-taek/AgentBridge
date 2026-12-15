@@ -190,8 +190,17 @@ pub fn self_install(home: &HomeEnv, exe: &Path) -> Result<SelfInstallOutcome, Co
 
 /// core 없이 디스크에서 설치 상태(`hooks`·`skills`·`allow_rules`·`cli_version`)를 읽는다.
 pub fn inspect_status(home: &HomeEnv, issues: Vec<HookIssue>) -> InstallStatusResult {
+    inspect_status_with(home, issues, true)
+}
+
+/// `with_version`이 거짓이면 `--version`을 부르지 않고 `cli_version`을 비운다(설치 전후 비교용).
+fn inspect_status_with(
+    home: &HomeEnv,
+    issues: Vec<HookIssue>,
+    with_version: bool,
+) -> InstallStatusResult {
     let installed_exe = home.installed_exe();
-    let cli_version = if std::fs::symlink_metadata(&installed_exe).is_ok() {
+    let cli_version = if with_version && std::fs::symlink_metadata(&installed_exe).is_ok() {
         read_binary_version(&installed_exe).ok()
     } else {
         None
@@ -213,6 +222,15 @@ pub async fn status_snapshot(core: &Core) -> Result<InstallStatusResult, CoreErr
     tokio::task::spawn_blocking(move || inspect_status(&home, issues))
         .await
         .map_err(|e| CoreError::failed(format!("설치 상태 조회가 멈췄다: {e}")))
+}
+
+/// 설치 전후 비교용 상태: 훅·스킬·규칙·오류 기록만 읽고 실행 파일은 부르지 않는다.
+async fn observable_snapshot(core: &Core) -> Option<InstallStatusResult> {
+    let home = core.home().clone();
+    let issues = hook_issues(core);
+    tokio::task::spawn_blocking(move || inspect_status_with(&home, issues, false))
+        .await
+        .ok()
 }
 
 /// 하니스 하나에 훅·규칙·스킬을 모두 설치한다(core 없는 동기 호출용).
@@ -242,7 +260,7 @@ pub async fn prepare_for_session(core: &Core, harness: Harness, workspace_cwd: O
     let st = state::state_for(core);
     let _guard = st.install_lock.lock().await;
 
-    let before = status_snapshot(core).await.ok();
+    let before = observable_snapshot(core).await;
     let home = core.home().clone();
     let cwd = workspace_cwd.map(Path::to_path_buf);
     let outcome = tokio::task::spawn_blocking(
@@ -284,7 +302,7 @@ pub async fn prepare_for_session(core: &Core, harness: Harness, workspace_cwd: O
         }
     }
 
-    let after = status_snapshot(core).await.ok();
+    let after = observable_snapshot(core).await;
     emit_if_observable_state_changed(core, &before, &after);
     state::sync_hook_failed_notice_for(core, harness);
     if codex_untrusted {
@@ -297,7 +315,7 @@ pub async fn repair_harness(core: &Core, harness: Harness) -> Result<(), CoreErr
     let st = state::state_for(core);
     let _guard = st.install_lock.lock().await;
 
-    let before = status_snapshot(core).await.ok();
+    let before = observable_snapshot(core).await;
     let home = core.home().clone();
     let outcome = tokio::task::spawn_blocking(move || -> Result<(), CoreError> {
         install_hooks(&home, harness)?;
@@ -318,7 +336,7 @@ pub async fn repair_harness(core: &Core, harness: Harness) -> Result<(), CoreErr
             Err(e)
         }
     };
-    let after = status_snapshot(core).await.ok();
+    let after = observable_snapshot(core).await;
     emit_if_observable_state_changed(core, &before, &after);
     state::sync_hook_failed_notice_for(core, harness);
     result

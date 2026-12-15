@@ -13,6 +13,16 @@ use crate::templates::{
     SKILL_INSTALL_ORDER, extract_skill_version, render_skill_by_name,
 };
 
+/// 스킬 본문에 박힌 우리 소유 표식.
+const SKILL_OWNER_MARKER: &str = "@agentbridge-skill-version";
+
+/// 우리 스킬 본문인가: 소유 표식이 있거나, 표식이 없는 스킬(orchestration·cleanup)은
+/// 현재 설치 본문과 글자 단위로 같다.
+fn is_our_skill_content(home: &HomeEnv, dir_name: &str, content: &str) -> bool {
+    content.contains(SKILL_OWNER_MARKER)
+        || render_skill_by_name(dir_name, &home.installed_exe()).as_deref() == Some(content)
+}
+
 /// 하니스별 전역 스킬 루트 폴더(spec/04 1절).
 /// - claude: `<claude_dir>/skills` (`~/.claude/skills`)
 /// - codex: `~/.agents/skills`
@@ -61,7 +71,7 @@ pub fn remove_legacy_skill(skills_root: &Path) -> Option<PathBuf> {
     }
 
     let content = std::fs::read_to_string(&file).ok()?;
-    if !content.contains("@agentbridge-skill-version") {
+    if !content.contains(SKILL_OWNER_MARKER) {
         return None;
     }
 
@@ -127,7 +137,13 @@ pub fn uninstall_skills(home: &HomeEnv) -> Vec<PathBuf> {
             // 링크 자체도 지우지 않는다(바깥 위치의 스킬을 건드리지 않는다).
             let dir = skill_root_dir(home, harness).join(dir_name);
             let file = dir.join("SKILL.md");
-            if is_real_dir(&dir) && is_real_file(&file) && std::fs::remove_file(&file).is_ok() {
+            // 우리 소유로 확인된 파일만 지운다. 같은 이름의 사용자 스킬은 둔다.
+            if is_real_dir(&dir)
+                && is_real_file(&file)
+                && std::fs::read_to_string(&file)
+                    .is_ok_and(|c| is_our_skill_content(home, dir_name, &c))
+                && std::fs::remove_file(&file).is_ok()
+            {
                 let _ = std::fs::remove_dir(&dir);
                 removed.push(file);
             }

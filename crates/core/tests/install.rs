@@ -1243,3 +1243,64 @@ async fn first_clean_install_and_repair_emit_hooks_changed_once() {
         .await
         .expect("오류 기록 없는 최초 install.repair도 hooks.changed를 내야 한다");
 }
+
+// ─── 2-4 수정 라운드 2 ───
+
+// 잡는 결함: 설치 전후 상태 비교가 `--version` 실행에 묶여, 설치본 실행 파일이 멈추면
+// 세션 준비·수리가 설치 잠금을 쥔 채 멈춘다.
+#[tokio::test]
+async fn prepare_and_repair_do_not_wait_for_a_hanging_installed_exe_version() {
+    let t = TestCore::start().await;
+    let mut host = t.host().await;
+    let exe = t.core.home().installed_exe();
+    std::fs::create_dir_all(exe.parent().unwrap()).unwrap();
+    std::fs::write(&exe, "#!/bin/sh\nexec sleep 30\n").unwrap();
+    std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    tokio::time::timeout(
+        Duration::from_secs(3),
+        prepare_for_session(&t.core, Harness::Claude, None),
+    )
+    .await
+    .expect("멈추는 --version 때문에 prepare_for_session이 막히면 안 된다");
+    host.next_event_named("hooks.changed", Duration::from_secs(1))
+        .await
+        .expect("버전 조회 없이도 상태 변화 이벤트가 나가야 한다");
+
+    tokio::time::timeout(
+        Duration::from_secs(3),
+        agentbridge_core::install::repair_harness(&t.core, Harness::Codex),
+    )
+    .await
+    .expect("멈추는 --version 때문에 repair_harness가 막히면 안 된다")
+    .unwrap();
+}
+
+// 잡는 결함: 현재 스킬 제거가 우리 표식 없는 같은 이름의 사용자 스킬 파일까지 지운다.
+#[test]
+fn skill_uninstall_keeps_same_name_user_skills_without_our_marker() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = HomeEnv::isolated(tmp.path());
+    let root = skill_root_dir(&home, Harness::Claude);
+    let user_cli = root.join(SKILL_DIR_NAME);
+    std::fs::create_dir_all(&user_cli).unwrap();
+    std::fs::write(user_cli.join("SKILL.md"), "# my own skill\n").unwrap();
+    // 우리 스킬 하나(표식 있음)는 지워진다.
+    let ours = root.join(ORCHESTRATION_SKILL_DIR_NAME);
+    std::fs::create_dir_all(&ours).unwrap();
+    std::fs::write(ours.join("SKILL.md"), render_orchestration_skill()).unwrap();
+
+    // 표식이 없는 스킬(cleanup)은 본문이 우리 것과 다르면 사용자 파일이다.
+    let edited = root.join(CLEANUP_SKILL_DIR_NAME);
+    std::fs::create_dir_all(&edited).unwrap();
+    std::fs::write(edited.join("SKILL.md"), "# edited by user\n").unwrap();
+
+    let removed = agentbridge_core::install::uninstall_skills(&home);
+    assert_eq!(removed, vec![ours.join("SKILL.md")]);
+    assert!(edited.join("SKILL.md").is_file());
+    assert_eq!(
+        std::fs::read_to_string(user_cli.join("SKILL.md")).unwrap(),
+        "# my own skill\n"
+    );
+    assert!(!ours.exists());
+}
