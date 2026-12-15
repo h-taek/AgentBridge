@@ -1,5 +1,5 @@
 // 0.5.0 W2 — 세션 상태 판정(순수 로직·집계·디스크 리더 캐시).
-// 판정 규칙 근거: docs/0.5.0/spec/01_orca_adoption.md B-2 "상태 표시는 활동이지 판정이 아니다".
+// 판정 규칙 근거: docs/spec/02_requirements.md 2.7절·4.11절.
 import { strict as assert } from 'assert';
 import { promises as fs } from 'fs';
 import { tmpdir } from 'os';

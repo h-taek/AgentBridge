@@ -87,7 +87,7 @@ export function notifyCodexHooksTrust(): void {
   if (!shouldShow('codex-hooks-trust-v2')) return;
   vscode.window
     .showInformationMessage(
-      vscode.l10n.t('AgentBridge: In the Codex terminal, type `/hooks` and approve trust to enable memory injection.'),
+      vscode.l10n.t('AgentBridge: In the Codex terminal, type `/hooks` and approve trust to carry over session state and history.'),
       vscode.l10n.t('Got it'),
     )
     .then((choice) => {

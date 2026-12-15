@@ -1,7 +1,7 @@
 // `session new`(0.9.0 spec/02)와 서브 세션의 기동 거절(0.9.0 spec/03 §1).
 //
-// 근거: docs/0.9.0/spec/02_session_new.md, docs/0.9.0/spec/03_no_nested_subagents.md,
-// docs/0.9.0/plan/02_session_new_no_nested.md 과제 1·2.
+// 근거: docs/spec/02_requirements.md 2.4절·4.7절,
+// docs/plan/impl/0.9.0/02_session_new_no_nested.md 과제 1·2.
 import { strict as assert } from 'assert';
 import { promises as fsp } from 'fs';
 import { tmpdir } from 'os';

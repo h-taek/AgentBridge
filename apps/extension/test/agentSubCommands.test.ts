@@ -1,8 +1,8 @@
 // 서브에이전트 명령 중 혼자 끝내는 넷 — list·read·check (4단계 W4)와 diff (5단계 W1).
 // 호스트를 부르는 것들(start·send·stop·close·merge)은 통로 왕복이라 hostRequest 테스트가 덮는다.
 //
-// 근거: docs/0.5.0/spec/01_orca_adoption.md B-6·B-9, docs/0.5.0/plan/04_stage4_subagents.md W4,
-// docs/0.5.0/plan/05_stage5_review_merge.md W1.
+// 근거: docs/spec/02_requirements.md 4.10·4.12절, docs/plan/impl/0.5.0/04_stage4_subagents.md W4,
+// docs/plan/impl/0.5.0/05_stage5_review_merge.md W1.
 import { strict as assert } from 'assert';
 import { promises as fsp } from 'fs';
 import { tmpdir } from 'os';

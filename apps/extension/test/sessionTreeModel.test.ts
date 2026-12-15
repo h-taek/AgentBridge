@@ -1,5 +1,5 @@
 // 0.5.0 W4·W5 — 세션 트리 순수 계산부(부모·자식 분류, 행 종류, 아이콘 키, 집계값, 삭제 확인 문구).
-// 근거: docs/0.5.0/plan/02_stage2_session_tree.md W4·W5, docs/0.5.0/spec/01_orca_adoption.md B-3.
+// 근거: docs/plan/impl/0.5.0/02_stage2_session_tree.md W4·W5, docs/spec/02_requirements.md 2.1절.
 import { strict as assert } from 'assert';
 import type { SessionMeta } from '../src/core/sessionRegistry';
 import {

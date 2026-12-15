@@ -1,4 +1,4 @@
-// 0.10.0 — 보드 캐릭터의 세션 모자(docs/0.10.0/plan/mockups/agent-characters.html). 같은 하니스의
+// 0.10.0 — 보드 캐릭터의 세션 모자(docs/spec/02_requirements.md 2.7절). 같은 하니스의
 // 세션끼리 모자로 가르므로, 같은 세션은 늘 같은 모자이고 세션이 다르면 대개 다른 모자다.
 import { strict as assert } from 'assert';
 import { hatFor } from '../src/webview/boardHats';

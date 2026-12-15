@@ -118,7 +118,7 @@ export function buildCompactionPrompt(args: CompactionPromptArgs): string {
     '# Task: compact a coding-agent turn log into an IR JSON',
     '',
     `You are the ${fromModel} model summarizing the working context of an active workspace.`,
-    'The compacted IR will be injected into the next turn via a hook to preserve work continuity.',
+    'The compacted IR is read by agents through the AgentBridge CLI to preserve work continuity.',
     `Workspace: ${workspacePath}`,
     '',
     `## Input 1 — turns to process (${turns.length}, oldest first)`,

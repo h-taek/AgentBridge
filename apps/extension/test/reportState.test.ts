@@ -1,5 +1,5 @@
 // 0.5.0 4단계 W4 — 서브에이전트 완료 미읽음 판정.
-// 규칙 근거: docs/0.5.0/spec/01_orca_adoption.md B-6 "메인이 완료를 아는 법"·"기다리지 않았을 때".
+// 규칙 근거: docs/spec/02_requirements.md 4.10절.
 import { strict as assert } from 'assert';
 import { promises as fs } from 'fs';
 import { tmpdir } from 'os';

@@ -213,9 +213,9 @@ export class ProfileSection {
       openFolder: vscode.l10n.t('Open folder'),
       openFolderTitle: vscode.l10n.t('Open profile folder (edit .md manually)'),
       profileDocs: vscode.l10n.t('Profile documents'),
-      noDocs: vscode.l10n.t('No documents yet. They fill in automatically as you work.'),
+      noDocs: vscode.l10n.t('Memories the agents write show up here'),
       pinnedGroup: vscode.l10n.t('Pinned'),
-      pinDoc: vscode.l10n.t('Pin to session start'),
+      pinDoc: vscode.l10n.t('Pin to index'),
       unpinDoc: vscode.l10n.t('Unpin'),
       openDocTitle: vscode.l10n.t('Double-click to edit'),
     };

@@ -56,7 +56,7 @@ export async function listMissingPaths(repoPath: string): Promise<string[]> {
 }
 
 // 격리된 서브의 첫 프롬프트 앞에 붙는 머리말. 영어로 쓴다 — 모델 프롬프트 언어를 영어로
-// 통일하는 저장소 규칙(skillTemplate.ts와 같다). 사용자에게 내는 답의 언어는 훅 지시문이
+// 통일하는 저장소 규칙(skillTemplate.ts와 같다). 사용자에게 내는 답의 언어는 띄울 때 넣는 지시문이
 // 매 턴 따로 정하므로 여기서 건드리지 않는다.
 export function buildIsolationPreamble(args: {
   parentPath: string;

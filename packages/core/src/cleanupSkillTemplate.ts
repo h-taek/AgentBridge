@@ -342,9 +342,9 @@ outside the plan is a change the user never approved.
   state before, and remove each file this run created. Leave every path not in
   the log alone — it may have been changed elsewhere during cleanup.
 - Confirm that every path in the run log now equals the backup.
-- When that is confirmed, delete the backup, confirm it is gone, and report
-  which step or check failed and that the memory is back to its starting
-  state.
+- When that is confirmed, delete the backup and the staging folder, confirm
+  they are gone, and report which step or check failed and that the memory is
+  back to its starting state.
 - If you cannot confirm the restore, do not delete the backup. It is then the
   only copy of the original memory. Report the paths you could not restore and
   where the backup is.

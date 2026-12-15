@@ -1,5 +1,5 @@
-// 0.5.0 3단계 — agy 신뢰 폴더 선점. 근거: docs/0.5.0/spec/01_orca_adoption.md B-8,
-// docs/0.5.0/research/02_worktree_env.md §2.3.
+// 0.5.0 3단계 — agy 신뢰 폴더 선점. 근거: docs/spec/02_requirements.md 4.9절,
+// docs/research/05_subagents_workspace.md 3절.
 import { strict as assert } from 'assert';
 import { promises as fsp } from 'fs';
 import { tmpdir } from 'os';

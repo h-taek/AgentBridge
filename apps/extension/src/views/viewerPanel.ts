@@ -27,7 +27,7 @@ import { navStep, navCan, zoomStep, parseZoom } from './viewerNav';
 // 사용자가 치는 글과 세션 이름은 iframe 안에 두지 않는다. 인라인 패널과 세션 선택 창은 웹뷰가
 // 그리고, 안쪽은 요소의 화면 좌표만 보낸다(spec 3.4).
 //
-// 화면은 docs/0.7.0/plan/mockups/viewer-ui.html에서 합의한 것을 옮긴 것이다.
+// 화면은 docs/plan/mockups/extension/viewer_panel.html에서 합의한 것을 옮긴 것이다.
 
 type ViewerState = 'missing' | 'serverError';
 

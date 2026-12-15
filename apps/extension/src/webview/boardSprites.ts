@@ -1,4 +1,4 @@
-// 열린 창 보드의 하니스 캐릭터 (0.10.0). docs/0.10.0/plan/mockups/agent-characters.html의 그리기 코드를
+// 열린 창 보드의 하니스 캐릭터 (0.10.0). docs/spec/02_requirements.md 2.7절의 캐릭터 정의를
 // 옮겼다 — claude Clawd(감은 눈 2칸), codex 기본 펫, agy A 다리 해파리, 그리고 세션을 구분하는 모자.
 //
 // 캐릭터 몸 색은 하니스 고유색이라 여기 박아 둔다. 상태 말풍선 색은 테마에서 오므로 부르는 쪽이 넘긴다.
@@ -49,7 +49,7 @@ export interface SpriteCtx {
 type Ctx = SpriteCtx;
 type Palette = typeof COL;
 
-// 닫힌 카드의 캐릭터 색 (docs/0.10.0/plan/mockups/closed-card-grey.html의 K1·X3·A4). 밝기를 따른 회색으로 바꾼다.
+// 닫힌 카드의 캐릭터 색 (docs/spec/02_requirements.md 2.7절, 색 코드 K1·X3·A4). 밝기를 따른 회색으로 바꾼다.
 // claude는 몸만, codex는 몸통만(화면·얼굴은 그대로), agy는 로고 테두리만 남기고 나머지를 한 단계 어두운 회색으로.
 function greyOf(hex: string, dark = false): string {
   const n = parseInt(hex.slice(1), 16);
