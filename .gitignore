@@ -97,3 +97,7 @@ probe/
 /.dev_view/
 /.data_view/
 target/
+
+# Rust core 빌드 생성물
+apps/extension/bin/
+schemas/
