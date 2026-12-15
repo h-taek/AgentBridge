@@ -1,0 +1,345 @@
+//! core를 거치는 기억 동작: 쓰기 거절, 워크스페이스 첫 등록, 목차 다시 쓰기, 읽기 기록.
+
+use std::collections::BTreeMap;
+use std::path::Path;
+use std::time::Duration;
+
+use serde_json::json;
+
+use super::store::{self, Side};
+use super::write::{self, WriteCaller, WriteFields, WriteRequest};
+use crate::core::Core;
+use crate::error::ErrorKind;
+use crate::paths::{HomeEnv, Paths};
+use crate::registry::{Registry, WorkspaceRegistered};
+use crate::types::MemoryScope;
+
+fn core_in(home: &Path) -> Core {
+    let env = HomeEnv::isolated(home);
+    let paths = Paths::new(&env, false);
+    Core::new(
+        env,
+        paths,
+        "0.0.0-test".into(),
+        BTreeMap::new(),
+        Duration::from_secs(5),
+        Registry::new(),
+    )
+}
+
+/// 기억 폴더 아래 파일 전부(경로 → 내용).
+fn snapshot(dir: &Path) -> BTreeMap<String, Vec<u8>> {
+    fn walk(d: &Path, out: &mut BTreeMap<String, Vec<u8>>) {
+        let Ok(rd) = std::fs::read_dir(d) else { return };
+        for e in rd.flatten() {
+            if e.file_type().unwrap().is_dir() {
+                out.insert(format!("{}/", e.path().display()), vec![]);
+                walk(&e.path(), out);
+            } else {
+                out.insert(
+                    e.path().display().to_string(),
+                    std::fs::read(e.path()).unwrap(),
+                );
+            }
+        }
+    }
+    let mut out = BTreeMap::new();
+    walk(dir, &mut out);
+    out
+}
+
+fn add(scope: Option<&str>, name: &str) -> WriteRequest {
+    WriteRequest::Add {
+        scope: scope.map(str::to_owned),
+        fields: WriteFields {
+            name: Some(name.into()),
+            description: Some("설명".into()),
+            memory_type: Some("feedback".into()),
+            body: Some("본문".into()),
+        },
+    }
+}
+
+// 잡는 결함: 서브 세션·세션 자리를 모르는 호출·잘못된 인자의 쓰기가 기억 파일이나 프로필 골격을 남긴다. 거절 종류가 섞여
+// CLI가 종료 코드를 잘못 고른다.
+#[tokio::test]
+async fn refused_writes_change_nothing() {
+    let tmp = tempfile::tempdir().unwrap();
+    let core = core_in(tmp.path());
+    let ws = core.paths().workspace_dir("p-1234");
+    std::fs::create_dir_all(&ws).unwrap();
+    std::fs::write(
+        ws.join("workspace.json"),
+        json!({
+            "workspacePath": tmp.path().join("no-such-repo"),
+            "sessions": [
+                { "sessionId": "main" },
+                { "sessionId": "sub", "parentSessionId": "main" },
+            ],
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let caller = |sid: Option<&str>| WriteCaller {
+        workspace_dir: ws.clone(),
+        session_id: sid.map(str::to_owned),
+    };
+    let global = core.paths().global_dir();
+    let before = snapshot(&global);
+
+    let cases = [
+        (
+            caller(Some("sub")),
+            add(Some("project"), "a"),
+            ErrorKind::NotAllowed,
+            write::SUB_REFUSAL,
+        ),
+        (
+            caller(None),
+            add(Some("global"), "a"),
+            ErrorKind::NotAllowed,
+            write::NO_SESSION_REFUSAL,
+        ),
+        (
+            caller(Some("main")),
+            add(None, "a"),
+            ErrorKind::Invalid,
+            write::SCOPE_MISSING,
+        ),
+        (
+            caller(Some("main")),
+            add(Some("global"), "Bad"),
+            ErrorKind::Invalid,
+            "--name은 소문자·한글·숫자를 하이픈으로 이은 것이다 (예: release-flow)",
+        ),
+        (
+            caller(Some("main")),
+            WriteRequest::Delete {
+                target: Some("nope".into()),
+            },
+            ErrorKind::NotFound,
+            "\"nope\"에 해당하는 기억이 없다",
+        ),
+    ];
+    for (c, req, kind, msg) in cases {
+        let e = write::write(&core, &c, req).await.unwrap_err();
+        assert_eq!((e.kind, e.message.as_str()), (kind, msg));
+        assert_eq!(snapshot(&global), before, "{msg}");
+    }
+
+    // 메인 세션은 쓴다. 다른 자리에 같은 이름이 있으면 거절하고 프로젝트 골격도 만들지 않는다.
+    let out = write::write(&core, &caller(Some("main")), add(Some("global"), "a"))
+        .await
+        .unwrap();
+    assert_eq!(out, "기억을 썼다 (a, 전역).");
+    let before = snapshot(&global);
+    let e = write::write(&core, &caller(Some("main")), add(Some("project"), "a"))
+        .await
+        .unwrap_err();
+    assert_eq!(e.kind, ErrorKind::Invalid);
+    assert_eq!(snapshot(&global), before);
+}
+
+fn git(dir: &Path, args: &[&str]) {
+    let ok = std::process::Command::new("git")
+        .args(args)
+        .current_dir(dir)
+        .output()
+        .unwrap()
+        .status
+        .success();
+    assert!(ok, "git {args:?}");
+}
+
+// 잡는 결함: 원격이 생긴 저장소의 경로 키 기억이 새 키 자리로 옮겨지지 않거나 `workspaces.json`이 옮기기 전 자리에 남는다.
+// 실패를 성공으로 돌려 다음 등록 때 다시 해 보지 않는다.
+#[tokio::test]
+async fn registration_adopts_path_keyed_project_then_records_path() {
+    let tmp = tempfile::tempdir().unwrap();
+    let core = core_in(&tmp.path().join("home"));
+    let repo = tmp.path().join("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    git(&repo, &["init", "-q"]);
+    git(
+        &repo,
+        &["remote", "add", "origin", "git@github.com:acme/Repo.git"],
+    );
+    let path_key = crate::git_remote::profile_id_for_path(&repo);
+    let old_docs = core.paths().project_docs_dir(&path_key);
+    std::fs::create_dir_all(&old_docs).unwrap();
+    std::fs::write(old_docs.join("keep.md"), "memo\n").unwrap();
+
+    let w = WorkspaceRegistered {
+        workspace_id: "repo-1234".into(),
+        workspace_path: repo.clone(),
+    };
+    super::on_workspace_registered(core.clone(), w.clone())
+        .await
+        .unwrap();
+    let key = crate::git_remote::resolve_project_profile_id(&repo).await;
+    assert_ne!(key, path_key);
+    assert!(!core.paths().project_dir(&path_key).exists());
+    assert_eq!(
+        std::fs::read_to_string(core.paths().project_docs_dir(&key).join("keep.md")).unwrap(),
+        "memo\n"
+    );
+    let want = format!(
+        "{}\n",
+        serde_json::to_string_pretty(&json!({ "workspaces": [repo.to_string_lossy()] })).unwrap()
+    );
+    assert_eq!(
+        std::fs::read_to_string(core.paths().project_workspaces_json(&key)).unwrap(),
+        want
+    );
+
+    // 프로젝트 폴더 자리를 쓸 수 없으면 Err(다음 등록 때 다시 불린다).
+    let other = tempfile::tempdir().unwrap();
+    let core = core_in(other.path());
+    std::fs::create_dir_all(core.paths().global_dir()).unwrap();
+    std::fs::write(core.paths().projects_dir(), "not a folder").unwrap();
+    assert!(super::on_workspace_registered(core, w).await.is_err());
+}
+
+// 잡는 결함: 내용이 같은데 목차를 다시 써서 감시기가 쓸데없이 깨거나, 프로젝트 기억 폴더가 없는데 목차와 폴더를 만든다.
+#[test]
+fn index_is_not_rewritten_when_same_and_not_created_without_folder() {
+    let tmp = tempfile::tempdir().unwrap();
+    let paths = Paths::new(&HomeEnv::isolated(tmp.path()), false);
+    let g = Side::global();
+    std::fs::create_dir_all(g.docs_dir(&paths)).unwrap();
+    let index = store::sync_index(&paths, &g).unwrap().unwrap();
+    assert_eq!(
+        std::fs::read_to_string(&index).unwrap(),
+        "(no entries yet)\n"
+    );
+    let old = std::time::SystemTime::UNIX_EPOCH + Duration::from_secs(1_000_000);
+    std::fs::File::options()
+        .write(true)
+        .open(&index)
+        .unwrap()
+        .set_modified(old)
+        .unwrap();
+    store::sync_index(&paths, &g).unwrap();
+    assert_eq!(std::fs::metadata(&index).unwrap().modified().unwrap(), old);
+
+    let p = Side::project("absent-1234");
+    assert_eq!(store::sync_index(&paths, &p).unwrap(), None);
+    assert!(!p.dir(&paths).exists());
+}
+
+// 잡는 결함: 읽기 기록 줄의 칸 이름·순서·자리 표기가 바뀌어 기록을 읽는 쪽이 깨진다.
+#[test]
+fn read_log_line_shape() {
+    let tmp = tempfile::tempdir().unwrap();
+    let paths = Paths::new(&HomeEnv::isolated(tmp.path()), false);
+    store::append_read_log(
+        &paths,
+        "a-b",
+        MemoryScope::Project,
+        "2026-01-02T03:04:05.000Z",
+    );
+    store::append_read_log(&paths, "c", MemoryScope::Global, "2026-01-02T03:04:06.000Z");
+    assert_eq!(
+        std::fs::read_to_string(paths.memory_reads_jsonl()).unwrap(),
+        "{\"id\":\"a-b\",\"scope\":\"project\",\"at\":\"2026-01-02T03:04:05.000Z\"}\n\
+         {\"id\":\"c\",\"scope\":\"global\",\"at\":\"2026-01-02T03:04:06.000Z\"}\n"
+    );
+}
+
+// 잡는 결함: 화면 목록이 목차와 다른 순서(고정 먼저·유형 순·이름 순)로 오거나, 고정 토글이 파일·목록에 반영되지 않거나,
+// 프로젝트 기억을 워크스페이스 없이 읽으려 할 때 엉뚱한 자리를 본다.
+#[tokio::test]
+async fn panel_requests_list_pin_and_read() {
+    use crate::protocol::ClientKind;
+    use crate::registry::{ConnInfo, Ctx};
+
+    let tmp = tempfile::tempdir().unwrap();
+    let mut r = Registry::new();
+    super::register(&mut r);
+    let call = |name: &str| r.requests.get(name).unwrap().f.clone();
+    let (list, pin, read) = (
+        call("memory.list"),
+        call("memory.setPinned"),
+        call("memory.read"),
+    );
+    let env = HomeEnv::isolated(tmp.path());
+    let paths = Paths::new(&env, false);
+    let core = Core::new(
+        env,
+        paths.clone(),
+        "0".into(),
+        BTreeMap::new(),
+        Duration::from_secs(5),
+        r,
+    );
+    let ws = paths.workspace_dir("w-1");
+    std::fs::create_dir_all(&ws).unwrap();
+    std::fs::write(
+        ws.join("workspace.json"),
+        json!({ "workspacePath": tmp.path().join("no-repo") }).to_string(),
+    )
+    .unwrap();
+    let g = Side::global();
+    for (name, ty) in [("b", "user"), ("a", "reference"), ("c", "user")] {
+        let input = store::AddInput {
+            name: name.into(),
+            description: "d".into(),
+            memory_type: super::format::parse_type(ty).unwrap(),
+            body: "x".into(),
+        };
+        store::add(
+            &paths,
+            &g,
+            std::slice::from_ref(&g),
+            &input,
+            "2026-01-01T00:00:00.000Z",
+        )
+        .unwrap();
+    }
+    let ctx = || {
+        Ctx::new(
+            core.clone(),
+            ConnInfo {
+                conn_id: 1,
+                kind: ClientKind::Host,
+                host_id: None,
+                app: None,
+                session: None,
+            },
+            None,
+        )
+    };
+    pin(
+        ctx(),
+        json!({ "scope": "global", "name": "a", "pinned": true }),
+    )
+    .await
+    .unwrap();
+    let out = list(ctx(), json!({ "workspaceId": "w-1" })).await.unwrap();
+    let names: Vec<(&str, bool)> = out["global"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| (e["name"].as_str().unwrap(), e["pinned"].as_bool().unwrap()))
+        .collect();
+    assert_eq!(names, [("a", true), ("b", false), ("c", false)]);
+    assert_eq!(out["project"], json!([]));
+    assert!(store::sync_index(&paths, &g).unwrap().is_some());
+    assert!(
+        std::fs::read_to_string(g.index_path(&paths))
+            .unwrap()
+            .starts_with("#### Pinned\n\n- a — d\n")
+    );
+
+    let doc = read(ctx(), json!({ "scope": "global", "name": "b" }))
+        .await
+        .unwrap();
+    assert_eq!(
+        (doc["body"].as_str(), doc["scope"].as_str()),
+        (Some("x"), Some("global"))
+    );
+    let e = read(ctx(), json!({ "scope": "project", "name": "b" }))
+        .await
+        .unwrap_err();
+    assert_eq!(e.kind, ErrorKind::Invalid);
+}
