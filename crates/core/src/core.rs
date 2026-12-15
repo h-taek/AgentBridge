@@ -28,7 +28,7 @@ use crate::registry::{
     BoxFuture, CliEntry, HostFn, HostWorkspacesFn, NoticeActionFn, Registry, RequestEntry,
     ServiceSlots, ShutdownFn, StartupFn, WorkspaceFn, WorkspaceRegistered, WorkspaceRegisteredFn,
 };
-use crate::server::conn::{ConnShared, Push};
+use crate::server::conn::ConnShared;
 use crate::settings;
 use crate::single_instance::InstanceLock;
 
@@ -78,6 +78,8 @@ pub(crate) struct Life {
     idle_generation: u64,
     ops: u64,
     spawn_reservations: u32,
+    /// 도는 세션 수(`SpawnReservation::commit`이 올리고 `RunningGuard`가 내린다).
+    running_sessions: u32,
     readonly: Option<String>,
 }
 
@@ -90,6 +92,7 @@ impl Life {
             idle_generation: 0,
             ops: 0,
             spawn_reservations: 0,
+            running_sessions: 0,
             readonly: None,
         }
     }
@@ -173,10 +176,15 @@ impl Life {
         Ok(())
     }
 
+    /// 도는 세션 + 기동 예약.
+    fn session_count(&self) -> u32 {
+        self.running_sessions + self.spawn_reservations
+    }
+
     /// `core.replace`: 도는 세션 + 기동 예약이 `expected`와 같으면 Closing으로 넘어간다.
-    fn try_replace(&mut self, running: u32, expected: u32) -> Result<(), CoreError> {
+    fn try_replace(&mut self, expected: u32) -> Result<(), CoreError> {
         self.running()?;
-        let total = running + self.spawn_reservations;
+        let total = self.session_count();
         if total != expected {
             return Err(
                 CoreError::new(ErrorKind::SessionsChanged, "도는 세션 수가 바뀌었다")
@@ -227,15 +235,43 @@ impl Drop for OpGuard {
     }
 }
 
-/// 세션 기동 예약. 기동해 `RunningSessions`에 들어간 뒤(또는 실패한 뒤) 떨어뜨린다.
+/// 세션 기동 예약. 기동에 성공하면 `commit`으로 도는 세션으로 바꾸고, 실패하면 떨어뜨린다.
 pub struct SpawnReservation {
     core: WeakCore,
+}
+
+impl SpawnReservation {
+    /// 예약을 같은 수명 잠금 안에서 도는 세션 하나로 바꾼다. 돌려받은 `RunningGuard`는 세션이 끝날 때 떨어뜨린다.
+    /// 그 사이 `core.replace`가 세는 수(도는 세션 + 예약)는 변하지 않는다.
+    pub fn commit(self) -> RunningGuard {
+        let core = self.core.clone();
+        if let Some(c) = core.upgrade() {
+            let mut life = c.0.life.lock().expect("life");
+            life.spawn_reservations -= 1;
+            life.running_sessions += 1;
+        }
+        std::mem::forget(self);
+        RunningGuard { core }
+    }
 }
 
 impl Drop for SpawnReservation {
     fn drop(&mut self) {
         if let Some(core) = self.core.upgrade() {
             core.0.life.lock().expect("life").spawn_reservations -= 1;
+        }
+    }
+}
+
+/// 도는 세션 하나. 세션 프로세스가 끝나면 떨어뜨린다.
+pub struct RunningGuard {
+    core: WeakCore,
+}
+
+impl Drop for RunningGuard {
+    fn drop(&mut self) {
+        if let Some(core) = self.core.upgrade() {
+            core.0.life.lock().expect("life").running_sessions -= 1;
         }
     }
 }
@@ -265,6 +301,13 @@ struct Notices {
     issued: HashMap<String, (NoticeKind, Option<Harness>)>,
     /// 조건이 이어지는 동안 새로 붙는 화면에도 보이는 알림(예: 깨진 설정 파일).
     standing: BTreeMap<String, NoticeEvent>,
+}
+
+/// 열린 연결. `closed`가 서면(내려가며 연결을 닫은 뒤) 새로 들어온 연결은 바로 닫는다.
+#[derive(Default)]
+struct Conns {
+    map: HashMap<u64, Arc<ConnShared>>,
+    closed: bool,
 }
 
 // ─── 세션별 작업 줄 ───
@@ -303,7 +346,10 @@ impl SessionJobs {
                     }
                 };
                 match next {
-                    Some(j) => j.await,
+                    // 따로 띄워 기다린다. 일 하나가 패닉해도 작업자는 다음 일로 간다.
+                    Some(j) => {
+                        let _ = tokio::spawn(j).await;
+                    }
                     None => break,
                 }
             }
@@ -389,7 +435,7 @@ pub(crate) struct CoreInner {
     pub services: Services,
     pub(crate) life: Mutex<Life>,
     ops_idle: Notify,
-    pub(crate) conns: Mutex<HashMap<u64, Arc<ConnShared>>>,
+    conns: Mutex<Conns>,
     pub(crate) session_jobs: Arc<SessionJobs>,
     notices: Mutex<Notices>,
     settings: Mutex<settings::Loaded>,
@@ -583,8 +629,9 @@ impl Core {
         })
     }
 
-    /// 세션 기동 예약(B3-2가 PTY를 띄우기 전에 잡는다). 기동해 `RunningSessions`에 들어간 뒤 떨어뜨린다.
-    /// `core.replace`는 도는 세션 수와 이 예약 수를 함께 본다. 내려가는 중이면 `closing`.
+    /// 세션 기동 예약(B3-2가 PTY를 띄우기 전에 잡는다). 기동에 성공하면 `SpawnReservation::commit`으로
+    /// 도는 세션으로 바꾸고, 실패하면 떨어뜨린다. `core.replace`는 도는 세션 수와 이 예약 수를 함께 본다.
+    /// 내려가는 중이면 `closing`, 읽기 전용이면 `failed`.
     pub fn reserve_spawn(&self) -> Result<SpawnReservation, CoreError> {
         self.0.life.lock().expect("life").reserve_spawn()?;
         Ok(SpawnReservation {
@@ -592,12 +639,30 @@ impl Core {
         })
     }
 
-    /// `core.replace`의 판정. 같은 잠금 아래에서 도는 세션 수(`RunningSessions::count`, 이 잠금 안에서 불리므로
-    /// 구현은 Core를 부르지 않는다)와 기동 예약 수를 본다. 맞으면 Closing으로 넘어간다.
+    /// 도는 세션 수 + 기동 예약 수(`hello`의 `runningSessions`, `core.replace`가 견주는 수).
+    pub fn session_count(&self) -> u32 {
+        self.0.life.lock().expect("life").session_count()
+    }
+
+    /// `core.replace`의 판정. 수명 잠금 안의 수(도는 세션 + 예약)만 본다. 맞으면 Closing으로 넘어간다.
     pub(crate) fn try_replace(&self, expected: u32) -> Result<(), CoreError> {
-        let running = self.0.services.running_sessions.clone();
-        let mut life = self.0.life.lock().expect("life");
-        life.try_replace(running.count(), expected)
+        self.0.life.lock().expect("life").try_replace(expected)
+    }
+
+    // ─── 연결 ───
+
+    /// 연결을 목록에 넣는다. 이미 연결을 닫은 뒤(내려가는 중)면 넣지 않고 거짓 — 부른 쪽이 그 연결을 닫는다.
+    pub(crate) fn register_conn(&self, conn: Arc<ConnShared>) -> bool {
+        let mut c = self.0.conns.lock().expect("conns");
+        if c.closed {
+            return false;
+        }
+        c.map.insert(conn.id, conn);
+        true
+    }
+
+    pub(crate) fn unregister_conn(&self, id: u64) {
+        self.0.conns.lock().expect("conns").map.remove(&id);
     }
 
     // ─── 붙은 화면 ───
@@ -611,10 +676,11 @@ impl Core {
     }
 
     /// 연결이 끊긴 화면을 뺀다. 마지막 화면이었으면 내려가기 유예를 건다.
+    /// 내려가는 중이면 끊김 처리를 띄우지 않는다(`on_shutdown`이 모두 정리한다).
     pub(crate) fn detach_host(&self, host_id: &HostId) {
         let (removed, generation) = {
             let mut life = self.0.life.lock().expect("life");
-            let removed = life.detach_host(host_id);
+            let removed = life.detach_host(host_id) && life.phase == Phase::Running;
             (removed, if removed { life.arm_idle() } else { None })
         };
         if !removed {
@@ -705,18 +771,20 @@ impl Core {
 
     /// `host.workspaces.set`(B2-1)이 그 화면이 연 워크스페이스 id를 알린다. 화면 목록을 고친 뒤
     /// `Registry::on_host_workspaces` 처리기를 등록 순서대로 기다린다. 쓰기 줄을 쥐지 않은 채 부른다.
+    /// 읽기 전용 core면 화면 목록만 고치고 처리기는 부르지 않는다.
     pub async fn set_host_workspaces(&self, host_id: &str, workspace_ids: Vec<String>) {
-        let alive = {
+        let run_handlers = {
             let mut life = self.0.life.lock().expect("life");
+            let readonly = life.readonly.is_some();
             match life.hosts.get_mut(host_id) {
                 Some(e) => {
                     e.workspaces = workspace_ids.clone();
-                    true
+                    !readonly
                 }
                 None => false,
             }
         };
-        if !alive {
+        if !run_handlers {
             return;
         }
         for f in self.0.handlers.host_workspaces.clone() {
@@ -745,18 +813,39 @@ impl Core {
             .get(host_id)
             .map(|e| e.conn.clone());
         let Some(conn) = conn else { return false };
-        match conn.outbox.push_event(line.to_vec(), droppable) {
-            Push::Queued | Push::Dropped => {}
-            Push::OverflowStarted => {
-                for f in self.0.handlers.host_overflow.clone() {
-                    let core = self.clone();
-                    let h = host_id.to_owned();
-                    tokio::spawn(async move { f(core, h).await });
-                }
-            }
-            Push::Closed => conn.kill(),
-        }
+        conn.event(line.to_vec(), droppable);
         true
+    }
+
+    /// 화면 하나의 `session.output`이 넘치기 시작했다(연결이 부른다). 넘침 처리기(`on_host_overflow`)를 띄운다.
+    /// 처리기가 없으면 곧바로 넘침을 푼다.
+    pub(crate) fn host_overflow_started(&self, host_id: &str) {
+        let handlers = self.0.handlers.host_overflow.clone();
+        if handlers.is_empty() {
+            self.host_resynced(host_id);
+            return;
+        }
+        for f in handlers {
+            let core = self.clone();
+            let h = host_id.to_owned();
+            tokio::spawn(async move { f(core, h).await });
+        }
+    }
+
+    /// 넘침 처리기가 그 화면에 `session.resync`를 다 넣은 뒤 부른다. 그 줄들이 화면에 다 쓰이면 넘침이 풀리고
+    /// `session.output`을 다시 보낸다. 그 화면이 없거나 넘친 상태가 아니면 아무것도 하지 않는다.
+    pub fn host_resynced(&self, host_id: &str) {
+        let conn = self
+            .0
+            .life
+            .lock()
+            .expect("life")
+            .hosts
+            .get(host_id)
+            .map(|e| e.conn.clone());
+        if let Some(c) = conn {
+            c.outbox.push_resync_mark();
+        }
     }
 
     fn encode(ev: &Event) -> Option<(Vec<u8>, bool)> {
@@ -910,6 +999,9 @@ impl Core {
         workspace_id: &str,
         workspace_path: &Path,
     ) -> Result<(), CoreError> {
+        if self.readonly_reason().is_some() {
+            return Ok(());
+        }
         let done = self
             .0
             .registered_workspaces
@@ -970,6 +1062,8 @@ impl Core {
         self.emit_all(Event::CoreClosing(CoreClosingParams { reason }));
         let drained = tokio::time::timeout(DRAIN_LIMIT, async {
             loop {
+                // `Notified`는 만든 순간부터 `notify_waiters` 깨움을 받는다(tokio 1.54 sync/notify.rs 529줄).
+                // 그래서 수를 보기 전에 만들어 두면 그 사이의 마지막 `end_op` 깨움을 놓치지 않는다.
                 let wait = self.0.ops_idle.notified();
                 if self.0.life.lock().expect("life").ops == 0 {
                     break;
@@ -981,20 +1075,19 @@ impl Core {
         if drained.is_err() {
             tracing::warn!("수락한 요청이 10초 안에 끝나지 않아 그대로 내려간다");
         }
+        // 화면 목록을 비운다. 이후 끊기는 화면의 끊김 처리는 띄우지 않는다(`on_shutdown`이 모두 정리한다).
+        self.0.life.lock().expect("life").hosts.clear();
         for f in self.0.handlers.shutdown.clone() {
             f(self.clone(), reason).await;
         }
         if let Some(t) = self.0.accept_task.lock().expect("accept").take() {
             t.abort();
         }
-        let conns: Vec<Arc<ConnShared>> = self
-            .0
-            .conns
-            .lock()
-            .expect("conns")
-            .values()
-            .cloned()
-            .collect();
+        let conns: Vec<Arc<ConnShared>> = {
+            let mut c = self.0.conns.lock().expect("conns");
+            c.closed = true;
+            c.map.values().cloned().collect()
+        };
         for c in &conns {
             c.outbox.drain();
         }
@@ -1061,12 +1154,12 @@ mod tests {
     fn replace_counts_reservations_and_blocks_new_work() {
         let mut l = Life::new();
         l.reserve_spawn().unwrap();
-        let e = l.try_replace(0, 0).unwrap_err();
+        let e = l.try_replace(0).unwrap_err();
         assert_eq!(
             (e.kind, e.running_sessions),
             (ErrorKind::SessionsChanged, Some(1))
         );
-        l.try_replace(0, 1).unwrap();
+        l.try_replace(1).unwrap();
         assert_eq!(l.reserve_spawn().unwrap_err().kind, ErrorKind::Closing);
         assert_eq!(l.begin_op(false).unwrap_err().kind, ErrorKind::Closing);
     }

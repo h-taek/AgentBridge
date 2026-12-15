@@ -1,11 +1,9 @@
 //! 훅 헬퍼(spec/03 10.3절): stdin(TTY면 빈 값, 아니면 최대 200ms·1MiB)을 읽어 `hook.event`로 core에 보내고,
 //! core가 준 응답 JSON을 stdout에 낸다. 붙지 못하거나 실패하면 spec/05 3.2절의 빈 응답을 낸다. 종료 코드는 늘 0.
-//! `AGENTBRIDGE_WS_DIR`가 없으면(우리 앱 밖 세션) stdin을 읽지 않고 바로 빈 응답을 낸다.
+//! `AGENTBRIDGE_WS_DIR`가 없거나 저장소 루트 밖이면 stdin을 읽지 않고 바로 빈 응답을 낸다.
 
-use std::io::Read;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use agentbridge_core::VERSION;
 use agentbridge_core::harness::Harness;
@@ -36,39 +34,59 @@ fn env_nonempty(k: &str) -> Option<String> {
 }
 
 /// TTY면 읽지 않는다. 아니면 끝(EOF)·`limit`·`max` 바이트 중 먼저 오는 것까지 읽은 만큼.
+/// 스레드 없이 fd 0을 `poll`로 남은 시한만큼만 기다렸다 읽고, 시한이 되면 읽기를 끝낸다.
 pub fn read_stdin(limit: Duration, max: usize) -> String {
     // SAFETY: isatty는 fd 번호만 본다.
     if unsafe { libc::isatty(0) } == 1 {
         return String::new();
     }
-    let buf = Arc::new(Mutex::new(Vec::<u8>::new()));
-    let (tx, rx) = std::sync::mpsc::channel::<()>();
-    let b2 = buf.clone();
-    std::thread::spawn(move || {
-        let mut chunk = [0u8; 8192];
-        let mut stdin = std::io::stdin().lock();
-        loop {
-            let room = max - b2.lock().expect("stdin buf").len();
-            if room == 0 {
-                break;
-            }
-            let want = room.min(chunk.len());
-            match stdin.read(&mut chunk[..want]) {
-                Ok(0) | Err(_) => break,
-                Ok(n) => b2.lock().expect("stdin buf").extend_from_slice(&chunk[..n]),
-            }
+    let deadline = Instant::now() + limit;
+    let mut buf: Vec<u8> = Vec::new();
+    let mut chunk = [0u8; 8192];
+    while buf.len() < max {
+        let left = deadline.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            break;
         }
-        let _ = tx.send(());
-    });
-    let _ = rx.recv_timeout(limit);
-    let bytes = buf.lock().expect("stdin buf").clone();
-    String::from_utf8_lossy(&bytes).into_owned()
+        let mut pfd = libc::pollfd {
+            fd: 0,
+            events: libc::POLLIN,
+            revents: 0,
+        };
+        let ms = left.as_millis().clamp(1, i32::MAX as u128) as i32;
+        // SAFETY: pfd 하나짜리 배열을 넘긴다.
+        let rc = unsafe { libc::poll(&mut pfd, 1, ms) };
+        if rc < 0 {
+            if std::io::Error::last_os_error().kind() == std::io::ErrorKind::Interrupted {
+                continue;
+            }
+            break;
+        }
+        if rc == 0 {
+            break; // 시한
+        }
+        let want = (max - buf.len()).min(chunk.len());
+        // SAFETY: chunk의 앞 want 바이트에 쓴다.
+        let n = unsafe { libc::read(0, chunk.as_mut_ptr().cast(), want) };
+        if n < 0 {
+            if std::io::Error::last_os_error().kind() == std::io::ErrorKind::Interrupted {
+                continue;
+            }
+            break;
+        }
+        if n == 0 {
+            break; // EOF
+        }
+        buf.extend_from_slice(&chunk[..n as usize]);
+    }
+    String::from_utf8_lossy(&buf).into_owned()
 }
 
+/// 신원·경로를 먼저 확인하고(맞지 않으면 stdin을 읽지 않는다) stdin을 읽어 core에 묻는다.
 fn ask_core(agent: Harness, event: &str, ws_dir: PathBuf) -> Option<Value> {
-    let stdin = read_stdin(STDIN_LIMIT, STDIN_MAX);
     let home = HomeEnv::from_env().ok()?;
     let (paths, _id) = Paths::from_ws_dir(&home, &ws_dir)?;
+    let stdin = read_stdin(STDIN_LIMIT, STDIN_MAX);
     let hello = HelloParams {
         client: ClientKind::Hook,
         app: None,

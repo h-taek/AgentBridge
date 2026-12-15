@@ -75,7 +75,8 @@ use std::path::Path;
 use std::time::Duration;
 
 pub use crate::core::{
-    Core, HostId, HostInfo, NewNotice, NoticeTarget, OpGuard, Phase, SpawnReservation, WeakCore,
+    Core, HostId, HostInfo, NewNotice, NoticeTarget, OpGuard, Phase, RunningGuard,
+    SpawnReservation, WeakCore,
 };
 pub use crate::error::{CoreError, ErrorKind};
 pub use crate::fsutil::atomic_write;
@@ -199,7 +200,8 @@ pub enum StartError {
 }
 
 /// 기동 순서(spec/03 2.1·2.3절): 잠금·남은 소켓 정리 → `harness_delete::recover` → `compaction::recover` →
-/// `sessions::recover` → 기동 할 일(`Registry::on_startup`) → 소켓 열기·`core.json` → `transcript::catch_up`(비동기).
+/// `sessions::recover` → 기동 할 일(`Registry::on_startup`) → 소켓 열기·`core.json` → `transcript::catch_up`(비동기,
+/// 읽기 전용이면 띄우지 않는다).
 /// 소켓을 열기 전 단계가 끝나야 요청을 받는다.
 ///
 /// 복구나 기동 할 일이 실패하면 소켓은 열되 저장소를 바꾸는 요청을 `failed`('복구 실패: <사유>, core.log 참고')로
@@ -294,7 +296,10 @@ pub async fn start_with(
         Err(e) => tracing::warn!("{e}"),
     }
     server::spawn_accept(&core, listener);
-    tokio::spawn(transcript::catch_up(core.clone()));
+    // 읽기 전용(복구 실패)이면 원문 따라잡기(턴 기록·커서 쓰기)를 하지 않는다.
+    if core.readonly_reason().is_none() {
+        tokio::spawn(transcript::catch_up(core.clone()));
+    }
     core.arm_idle_timer();
     tracing::info!(version = core.version(), root = %core.paths().root().display(), "core started");
     Ok(core)
@@ -354,5 +359,31 @@ impl Core {
             configure,
         )
         .await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt;
+
+    /// 설치본 자리에 `--version`으로 `version`을 내는 스크립트를 둔다.
+    fn fake_installed(home: &Path, version: &str) -> std::path::PathBuf {
+        let exe = HomeEnv::isolated(home).installed_exe();
+        std::fs::create_dir_all(exe.parent().unwrap()).unwrap();
+        std::fs::write(&exe, format!("#!/bin/sh\necho '{version}'\n")).unwrap();
+        std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).unwrap();
+        exe
+    }
+
+    // 잡는 결함(재검토 10, 검토 15): 설치본 자리에서 돌지만 설치본이 그사이 다른 버전으로 바뀌었는데 core로 뜬다.
+    #[test]
+    fn installed_path_with_other_version_is_refused() {
+        let home = tempfile::tempdir().unwrap();
+        let exe = fake_installed(home.path(), "9.9.9");
+        let why = check_installed(&HomeEnv::isolated(home.path()), &exe).unwrap_err();
+        assert!(why.contains("9.9.9"), "{why}");
+        let exe = fake_installed(home.path(), VERSION);
+        check_installed(&HomeEnv::isolated(home.path()), &exe).unwrap();
     }
 }

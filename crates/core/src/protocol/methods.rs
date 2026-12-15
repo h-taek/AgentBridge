@@ -100,15 +100,12 @@ methods! {
 }
 
 /// 저장소를 바꾸지 않는 요청. 복구가 실패한 읽기 전용 core에서도 받는다. 나머지 요청은 바꾸는 요청이다.
-/// `cli.run`은 명령별로 다르다(`Registry::cli`·`cli_read`). `host.workspaces.set`은 화면을 그리는 데 필요해 받는다.
+/// `cli.run`은 명령별로 다르다(`Registry::cli`·`cli_read`). `host.workspaces.set`은 화면을 그리는 데 필요해 받되,
+/// 읽기 전용이면 `Core`가 최초 초기화(`workspace_registered`)와 `on_host_workspaces`를 건너뛴다.
 pub const READ_ONLY: &[&str] = &[
     "hello",
     "host.workspaces.set",
     "host.focus",
-    "session.open",
-    "session.detach",
-    "session.resize",
-    "session.focus",
     "session.closePlan",
     "session.list",
     "board.get",
@@ -128,15 +125,22 @@ pub const READ_ONLY: &[&str] = &[
     "viewer.resolve",
     "search.query",
     "monitor.list",
-    "notice.action",
     "core.replace",
     "core.ping",
     "cli.run",
 ];
 
-/// 저장소를 바꾸는 요청인가.
+/// 저장소를 바꾸는 요청인가. `notice.action`은 단추별로 `notice_action_is_mutating`이 정한다.
 pub fn is_mutating(name: &str) -> bool {
     !READ_ONLY.contains(&name)
+}
+
+/// 알림 단추가 저장소·설정을 바꾸는가. `mute`·`open-file`만 바꾸지 않는다(읽기 전용 core에서도 받는다).
+pub fn notice_action_is_mutating(action_id: &str) -> bool {
+    !matches!(
+        action_id,
+        super::notice_action_id::MUTE | super::notice_action_id::OPEN_FILE
+    )
 }
 
 /// 내보낼 이름 있는 타입. 요청 인자·결과에서 닿는 타입은 `export_all`이 함께 내보낸다.

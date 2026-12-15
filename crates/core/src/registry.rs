@@ -263,8 +263,8 @@ impl Registry {
 
     fn put_cli(&mut self, name: &str, mutating: bool, f: CliFn) {
         assert!(
-            !name.is_empty() && name.split(' ').count() <= 2,
-            "CLI 명령 이름은 낱말 한두 개다: {name}"
+            !name.is_empty() && name.split(' ').all(|w| !w.is_empty()),
+            "CLI 명령 이름은 빈칸 하나로 나뉜 낱말들이다: {name}"
         );
         if self
             .cli
@@ -276,7 +276,8 @@ impl Registry {
         }
     }
 
-    /// 저장소를 바꾸는 CLI 명령. `name`은 낱말 하나(`context`)나 둘(`agent start`)이다. 처리기는 이름 뒤 인자를 받는다.
+    /// 저장소를 바꾸는 CLI 명령. `name`은 낱말 하나 이상(`context`, `agent start`, `agent models set`)이고, 분배는
+    /// 가장 길게 맞는 이름을 고른다. 처리기는 이름 뒤 인자를 받는다.
     /// `agent …`·`session new`는 세션 id가 있어야 불린다(분배기가 확인한다).
     pub fn cli<F, Fut>(&mut self, name: &str, f: F)
     where

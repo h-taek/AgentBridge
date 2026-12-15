@@ -1,4 +1,4 @@
-//! `cli.run` 분배. argv 첫 낱말 둘(`agent start`)로 먼저 찾고, 없으면 첫 낱말 하나(`context`)로 찾는다.
+//! `cli.run` 분배. 등록된 명령 이름 중 argv 앞부분과 가장 길게 맞는 것으로 찾는다(`agent models set` > `agent models`).
 //! 없는 명령은 사용법을 표준 오류에 내고 종료 코드 2다(spec/02 4.1절).
 
 use crate::error::CoreError;
@@ -136,14 +136,16 @@ fn find(
     core: &crate::core::Core,
     argv: &[String],
 ) -> Option<(bool, crate::registry::CliFn, usize)> {
+    // 등록된 이름 중 argv 앞부분과 가장 길게 맞는 것(`agent models set` > `agent models`).
     let cli = &core.0.handlers.cli;
-    let pick = |e: &crate::registry::CliEntry, used| (e.mutating, e.f.clone(), used);
-    if argv.is_empty() {
-        return None;
-    }
-    argv.get(..2)
-        .and_then(|two| cli.get(&two.join(" ")).map(|e| pick(e, 2)))
-        .or_else(|| cli.get(&argv[0]).map(|e| pick(e, 1)))
+    let words = argv
+        .iter()
+        .take_while(|a| !a.is_empty() && !a.contains(' '))
+        .count();
+    (1..=words).rev().find_map(|n| {
+        cli.get(&argv[..n].join(" "))
+            .map(|e| (e.mutating, e.f.clone(), n))
+    })
 }
 
 /// 저장소를 바꾸는 명령인가(읽기 전용 core에서 거절할 것). 모르는 명령은 사용법만 내므로 아니다.

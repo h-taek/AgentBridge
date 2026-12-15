@@ -98,7 +98,8 @@ impl FakePtyHandle {
     /// 프로세스가 스스로 끝난다.
     /// 프로세스가 스스로 끝난다. 기다리는 쪽이 없어도 종료 상태는 남는다.
     pub fn exit(&self, code: i32) {
-        self.state.lock().expect("fake").subscribers.clear();
+        // 종료 상태와 구독자 비우기를 같은 잠금 안에서 한다(`subscribe`가 그 사이에 끼지 않게).
+        let mut s = self.state.lock().expect("fake");
         self.exit_tx.send_if_modified(|v| {
             if v.is_none() {
                 *v = Some(ExitInfo { code });
@@ -107,6 +108,7 @@ impl FakePtyHandle {
                 false
             }
         });
+        s.subscribers.clear();
     }
 
     pub fn was_replay_closed(&self) -> bool {
@@ -297,25 +299,7 @@ pub struct FakeRunningSessions {
     pub sessions: Mutex<Vec<RunningSession>>,
 }
 
-impl FakeRunningSessions {
-    /// 도는 세션 `n`개(이름은 `s1`…).
-    pub fn with_count(n: u32) -> FakeRunningSessions {
-        let v = (1..=n)
-            .map(|i| RunningSession {
-                workspace_id: "ws".into(),
-                session_id: format!("s{i}"),
-            })
-            .collect();
-        FakeRunningSessions {
-            sessions: Mutex::new(v),
-        }
-    }
-}
-
 impl RunningSessions for FakeRunningSessions {
-    fn count(&self) -> u32 {
-        self.sessions.lock().expect("fake").len() as u32
-    }
     fn list(&self) -> Vec<RunningSession> {
         self.sessions.lock().expect("fake").clone()
     }

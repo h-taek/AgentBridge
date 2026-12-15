@@ -83,12 +83,8 @@ struct Conn {
 
 async fn serve_conn(core: Core, stream: UnixStream, conn_id: u64) {
     let shared = Arc::new(ConnShared::new(conn_id));
-    core.0
-        .conns
-        .lock()
-        .expect("conns")
-        .insert(conn_id, shared.clone());
-    if core.is_stopped() {
+    if !core.register_conn(shared.clone()) {
+        // 내려가며 연결을 다 닫은 뒤에 들어왔다.
         shared.kill();
     }
     let (mut rd, mut wr) = stream.into_split();
@@ -151,7 +147,7 @@ async fn serve_conn(core: Core, stream: UnixStream, conn_id: u64) {
         shared.kill();
     }
     let _ = writer.await;
-    core.0.conns.lock().expect("conns").remove(&conn_id);
+    core.unregister_conn(conn_id);
 }
 
 impl Conn {
@@ -191,8 +187,9 @@ impl Conn {
         let (id, method, params) = (req.id, req.method, req.params);
         if method == methods::Hello::NAME {
             let r = self.hello(params).map_err(|e| RpcError::from(&e));
+            let ok = r.is_ok();
             self.reply(&id, r);
-            if let State::Host(h) = &self.state {
+            if ok && let State::Host(h) = &self.state {
                 for n in self.core.standing_notices() {
                     self.core.emit_to(h, Event::Notice(n));
                 }
@@ -232,28 +229,32 @@ impl Conn {
                 }
             },
         };
-        let mutating = match &self.state {
-            State::Cli(_) => crate::cli_dispatch::is_mutating(&self.core, &params),
+        let mutating = match (&self.state, method.as_str()) {
+            (State::Cli(_), _) => crate::cli_dispatch::is_mutating(&self.core, &params),
+            (_, "notice.action") => methods::notice_action_is_mutating(
+                params
+                    .get("actionId")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default(),
+            ),
             _ => entry.mutating,
         };
-        // 수락: 진행 중 상한 → 수명(내려가는 중·읽기 전용).
+        // 수락: 진행 중 상한(모든 요청) → 수명(내려가는 중·읽기 전용).
+        let Some(inflight) = self.shared.begin_request() else {
+            let e = CoreError::busy("이 연결에 진행 중인 요청이 너무 많다");
+            self.reply(&id, Err(RpcError::from(&e)));
+            return;
+        };
+        // `core.replace`는 내려가기를 시작하는 요청이라, `core.ping`은 내려가는 중에도 답해야 해서 수락 작업에 넣지 않는다.
         let op = match method.as_str() {
             "core.ping" | "core.replace" => None,
-            _ => {
-                if !self.shared.try_begin_request() {
-                    let e = CoreError::busy("이 연결에 진행 중인 요청이 너무 많다");
+            _ => match self.core.begin_op(mutating) {
+                Ok(g) => Some(g),
+                Err(e) => {
                     self.reply(&id, Err(RpcError::from(&e)));
                     return;
                 }
-                match self.core.begin_op(mutating) {
-                    Ok(g) => Some(g),
-                    Err(e) => {
-                        self.shared.end_request();
-                        self.reply(&id, Err(RpcError::from(&e)));
-                        return;
-                    }
-                }
-            }
+            },
         };
         let shared = self.shared.clone();
         let ctx = Ctx::new(self.core.clone(), self.info());
@@ -264,16 +265,21 @@ impl Conn {
         let run = async move {
             let r = match check_session_exists(&ctx.core, identity).await {
                 Err(e) => Err(e),
-                Ok(()) => f(ctx.clone(), params).await,
+                // 처리기는 따로 띄워 기다린다. 패닉하면 그 요청에 `failed`로 답한다.
+                Ok(()) => match tokio::spawn(f(ctx.clone(), params)).await {
+                    Ok(r) => r,
+                    Err(e) => {
+                        tracing::error!(method, "처리기가 멈췄다: {e}");
+                        Err(CoreError::failed("처리기가 멈췄다"))
+                    }
+                },
             };
             shared.reply(encode_reply(&id, r.map_err(|e| RpcError::from(&e))));
             for after in ctx.take_after_reply() {
                 tokio::spawn(after);
             }
-            if op.is_some() {
-                shared.end_request();
-            }
             drop(op);
+            drop(inflight);
         };
         match session_key {
             Some(s) => self.core.0.session_jobs.enqueue(s, Box::pin(run)),
@@ -310,7 +316,7 @@ impl Conn {
         if core.is_closing() {
             return Err(CoreError::closing());
         }
-        let running = core.running_sessions().count();
+        let running = core.session_count();
         let result = |host_id: Option<String>| HelloResult {
             core_version: core.version().to_owned(),
             protocol: PROTOCOL,
@@ -330,6 +336,13 @@ impl Conn {
                 }
                 self.app = p.app;
                 let host_id = core.attach_host(p.app, self.shared.clone())?;
+                let weak = core.downgrade();
+                let h = host_id.clone();
+                self.shared.set_overflow_hook(Box::new(move || {
+                    if let Some(c) = weak.upgrade() {
+                        c.host_overflow_started(&h);
+                    }
+                }));
                 self.state = State::Host(host_id.clone());
                 Ok(serde_json::to_value(result(Some(host_id)))?)
             }

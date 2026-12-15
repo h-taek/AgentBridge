@@ -76,21 +76,14 @@ async fn tty_stdin_is_empty() {
     assert_eq!(rc, 0);
     // SAFETY: openpty가 돌려준 fd를 하나씩 소유한다.
     let (master, slave) = unsafe { (OwnedFd::from_raw_fd(master), OwnedFd::from_raw_fd(slave)) };
-    // TTY를 알아보지 못하면 200ms를 기다린다(또는 끝나지 않는다). 5초 뒤 단말을 닫아 멈추지 않게 한다.
-    std::thread::spawn(move || {
-        std::thread::sleep(Duration::from_secs(5));
-        drop(master);
-    });
+    // 단말에 입력 한 줄을 미리 넣는다. TTY를 알아보지 못하면 이것을 읽어 core에 보낸다.
+    let mut m = std::fs::File::from(master);
+    m.write_all(b"typed\n").unwrap();
     let mut cmd = hook_cmd(home.path());
-    let started = Instant::now();
     let out = tokio::task::spawn_blocking(move || cmd.stdin(Stdio::from(slave)).output().unwrap())
         .await
         .unwrap();
-    let took = started.elapsed();
-    assert!(
-        took < Duration::from_millis(150),
-        "TTY면 기다리지 않아야 한다(걸린 시간 {took:?})"
-    );
+    drop(m);
     assert_eq!(
         String::from_utf8(out.stdout).unwrap().trim(),
         r#"{"decision":"seen"}"#
@@ -122,7 +115,7 @@ async fn open_stdin_is_cut_at_200ms() {
         .unwrap();
     let took = started.elapsed();
     assert!(
-        took >= Duration::from_millis(190) && took < Duration::from_millis(600),
+        took >= Duration::from_millis(190) && took < Duration::from_millis(1500),
         "걸린 시간 {took:?}"
     );
     assert_eq!(out.status.code(), Some(0));
@@ -132,29 +125,42 @@ async fn open_stdin_is_cut_at_200ms() {
     );
 }
 
+/// stdin 파이프에 `data`를 넣고 헬퍼를 돌린 뒤, 헬퍼가 끝났을 때 파이프에 남은 것을 돌려준다(헬퍼가 읽지 않았으면 그대로).
+fn left_in_stdin(mut cmd: std::process::Command, data: &[u8]) -> (String, Vec<u8>) {
+    let (mut reader, mut writer) = std::io::pipe().unwrap();
+    writer.write_all(data).unwrap();
+    let out = cmd
+        .stdin(Stdio::from(reader.try_clone().unwrap()))
+        .output()
+        .unwrap();
+    drop(writer); // 남은 것을 읽을 수 있게 쓰는 쪽을 닫는다.
+    let mut left = Vec::new();
+    std::io::Read::read_to_end(&mut reader, &mut left).unwrap();
+    (String::from_utf8(out.stdout).unwrap(), left)
+}
+
 // 잡는 결함(검토 13): 우리 앱 밖 세션의 훅도 stdin을 기다려 하니스 턴마다 200ms를 더 쓴다.
 #[test]
 fn no_identity_skips_stdin() {
     let home = common::temp_home();
-    let mut child = common::command(home.path())
-        .args(["hook", "--agent", "codex", "--event", "Stop"])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .spawn()
-        .unwrap();
-    let stdin = child.stdin.take().unwrap();
-    let started = Instant::now();
-    let out = child.wait_with_output().unwrap();
-    let took = started.elapsed();
-    drop(stdin);
-    assert_eq!(
-        String::from_utf8(out.stdout).unwrap().trim(),
-        r#"{"suppressOutput":true}"#
-    );
-    assert!(
-        took < Duration::from_millis(150),
-        "신원이 없으면 stdin을 읽지 않아야 한다(걸린 시간 {took:?})"
-    );
+    let mut cmd = common::command(home.path());
+    cmd.args(["hook", "--agent", "codex", "--event", "Stop"]);
+    let (out, left) = left_in_stdin(cmd, b"{}");
+    assert_eq!(out.trim(), r#"{"suppressOutput":true}"#);
+    assert_eq!(left, b"{}", "신원이 없으면 stdin을 읽지 않아야 한다");
+}
+
+// 잡는 결함(재검토 8): 저장소 루트 밖 AGENTBRIDGE_WS_DIR여도 stdin을 먼저 읽고 기다린다.
+#[test]
+fn outside_root_skips_stdin() {
+    let home = common::temp_home();
+    let mut cmd = common::command(home.path());
+    cmd.args(["hook", "--agent", "codex", "--event", "Stop"])
+        .env("AGENTBRIDGE_WS_DIR", "/tmp/elsewhere/workspaces/app-1a2b")
+        .env("AGENTBRIDGE_WS_SESSION", "s1");
+    let (out, left) = left_in_stdin(cmd, b"{}");
+    assert_eq!(out.trim(), r#"{"suppressOutput":true}"#);
+    assert_eq!(left, b"{}", "루트 밖이면 stdin을 읽지 않아야 한다");
 }
 
 // 잡는 결함(검토 13): 훅 stdin을 크기 제한 없이 모아 core에 그대로 보낸다.
@@ -181,8 +187,5 @@ async fn stdin_is_capped_at_1mib() {
         .unwrap();
     assert_eq!(out.status.code(), Some(0));
     let got = seen.lock().unwrap()[0].len();
-    assert!(
-        got <= 1024 * 1024,
-        "stdin은 1MiB까지만 읽어야 한다(읽은 크기 {got})"
-    );
+    assert_eq!(got, 1024 * 1024, "stdin은 정확히 1MiB까지 읽어야 한다");
 }

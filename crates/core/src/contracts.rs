@@ -237,8 +237,7 @@ pub struct RunningSession {
 }
 
 pub trait RunningSessions: Send + Sync {
-    /// 도는 세션 수. `Core`의 수명 잠금 안에서 불리므로(`core.replace` 판정) 구현은 `Core`를 부르지 않고 바로 답한다.
-    fn count(&self) -> u32;
+    /// 도는 세션 목록(세션 목록 화면용). 수는 `Core::session_count`가 센다(`SpawnReservation::commit`).
     fn list(&self) -> Vec<RunningSession>;
 }
 
