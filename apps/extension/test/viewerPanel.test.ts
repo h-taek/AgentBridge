@@ -4,7 +4,7 @@
 // 부족하다 — 템플릿이 평가되고 나서야 깨지는 종류가 있다. 그래서 실제로 만들어진 HTML에서
 // 스크립트를 뽑아 파서에 태운다(sessionsView.test.ts와 같은 방식).
 import { strict as assert } from 'assert';
-import { buildViewerHtml, pageTitle, sourceTarget } from '../src/views/viewerPanel';
+import { buildViewerHtml, pageTitle, serveTarget, sourceTarget } from '../src/views/viewerPanel';
 
 const ASSETS = {
   claude: 'https://webview/media/logos/claude.svg',
@@ -131,6 +131,26 @@ describe('views/viewerPanel HTML', () => {
       sourceTarget({ uri: '/w/a.html', page: '/w/b.html' }, () => false),
       { open: '/w/a.html', close: '/w/a.html' },
     );
+  });
+
+  // 작업 영역이 /repo와 /repo/.dev_view(안에 docs → ../docs 바로가기)를 함께 연 모습이다.
+  const folderOf = (folders: string[]) => (p: string) =>
+    folders.filter((f) => p.startsWith(f + '/')).sort((a, b) => b.length - a.length)[0];
+
+  it('바로가기로 연 파일은 실제 위치를 품은 폴더에서 내보낸다', () => {
+    const real = (p: string) => p.replace('/repo/.dev_view/docs/', '/repo/docs/');
+    assert.deepEqual(
+      serveTarget('/repo/.dev_view/docs/m/a.html', folderOf(['/repo', '/repo/.dev_view']), real),
+      { root: '/repo', file: '/repo/docs/m/a.html' },
+    );
+  });
+
+  it('실제 위치를 품은 폴더가 없으면 연 경로의 폴더에서 내보낸다', () => {
+    const real = (p: string) => p.replace('/link/', '/elsewhere/');
+    assert.deepEqual(serveTarget('/link/a.html', folderOf(['/link']), real), {
+      root: '/link',
+      file: '/link/a.html',
+    });
   });
 
   it('2단계 바에 이동·배율이 있다', () => {
