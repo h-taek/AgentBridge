@@ -11,6 +11,7 @@ use serde_json::{Value, json};
 use crate::core::Core;
 use crate::fsutil::now_iso;
 use crate::git_remote::{self, KeyedBy, ProjectProfileKey};
+use crate::memory::store::Side;
 use crate::paths::Paths;
 use crate::registry::{BoxFuture, Registry};
 use crate::types::FolderMark;
@@ -290,7 +291,16 @@ async fn finish(f: Finish<'_>) -> TakeoverResult {
                         );
                         return Ok(());
                     }
-                    std::fs::rename(&from, &to).map_err(|e| e.to_string())
+                    std::fs::rename(&from, &to).map_err(|e| e.to_string())?;
+                    // 끝나지 않은 기억 이전 저널이 옛 키를 가리키면 새 자리로 돌린다(같은 기억 줄 안). 실패해도 이동은 끝났으니 이어간다.
+                    if let Err(e) = crate::memory::migrate::retarget_journals(
+                        f.paths,
+                        &Side::project(old_key.clone()),
+                        &Side::project(new_key.clone()),
+                    ) {
+                        tracing::warn!("workspaceTakeover: 기억 이전 저널을 새 키로 돌리지 못했다 — {e}");
+                    }
+                    Ok(())
                 }))
                 .await;
             if let Err(error) = moved {
@@ -738,5 +748,50 @@ mod tests {
         let m = read_raw(&paths.workspace_json(&id_c)).unwrap();
         assert_eq!(m["workspaceId"], id_c.as_str());
         assert_eq!(m["workspacePath"], c.as_str());
+    }
+
+    // 잡는 결함(후속): 옛 형식 이전이 끊긴 경로 키 프로젝트 기억을 이어받기로 옮겨도 저널이 옛 키를 가리켜, 다음 이전 재개가
+    // 옛 키 자리를 되살리고 남은 원본을 다시 배정해 같은 기억이 둘이 된다.
+    #[tokio::test]
+    async fn pending_memory_journal_follows_the_moved_project_dir() {
+        use crate::memory::migrate::{Stop, migrate_legacy, migrate_with};
+        let home = tempfile::tempdir().unwrap();
+        let work = tempfile::tempdir().unwrap();
+        let (paths, old, _id) = seeded(home.path(), &work.path().join("old"));
+        let old_key = git_remote::profile_id_for_path(Path::new(&old));
+        let docs = paths.project_docs_dir(&old_key);
+        std::fs::create_dir_all(docs.join("workflows")).unwrap();
+        for n in ["a-0aaaaaa", "b-0bbbbbb"] {
+            std::fs::write(
+                docs.join(format!("workflows/{n}.md")),
+                format!("# t\n\n## Summary\n\n{n}\n\n## Details\n\n본문\n"),
+            )
+            .unwrap();
+        }
+        let stop = |s: Stop| s == Stop::AfterWrite(0);
+        assert!(migrate_with(&paths, "20260102-030405", &stop).is_err());
+
+        let new = rename_to(&old, &work.path().join("renamed"));
+        let r = take_over_renamed_workspace(&paths, Path::new(&new), &fake(false)).await;
+        assert!(matches!(r, TakeoverResult::TookOver { .. }), "{r:?}");
+        let new_key = git_remote::profile_id_for_path(Path::new(&new));
+        assert!(paths.project_dir(&new_key).exists() && !paths.project_dir(&old_key).exists());
+
+        migrate_legacy(&paths, "20990101-000000").unwrap();
+        assert!(
+            !paths.project_dir(&old_key).exists(),
+            "옛 키 자리를 되살리지 않는다"
+        );
+        assert!(
+            !paths.migrate_backup_dir("20990101-000000").exists(),
+            "원본을 새 이전에 다시 배정하지 않는다"
+        );
+        let mut names: Vec<String> = std::fs::read_dir(paths.project_docs_dir(&new_key))
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        assert_eq!(names, ["a.md", "b.md"], "같은 기억이 둘이 되지 않는다");
     }
 }
