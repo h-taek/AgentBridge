@@ -697,3 +697,22 @@ pub struct Pos {
     pub row: u16,
     pub col: u16,
 }
+
+// AgentBridge 추가(원본 0.16.2에 없음): 스냅숏(`crate::snapshot`)이 읽는 상태. 원본 동작은 바꾸지 않는다.
+impl Grid {
+    pub(crate) fn scrollback_rows(&self) -> impl Iterator<Item = &crate::row::Row> {
+        self.scrollback.iter()
+    }
+
+    pub(crate) fn scroll_region(&self) -> (u16, u16) {
+        (self.scroll_top, self.scroll_bottom)
+    }
+
+    pub(crate) fn origin_mode(&self) -> bool {
+        self.origin_mode
+    }
+
+    pub(crate) fn saved_cursor(&self) -> (Pos, bool) {
+        (self.saved_pos, self.saved_origin_mode)
+    }
+}

@@ -1268,3 +1268,18 @@ fn u16_to_u8(i: u16) -> Option<u8> {
         Some(i.try_into().unwrap())
     }
 }
+
+// AgentBridge 추가(원본 0.16.2에 없음): 스냅숏(`crate::snapshot`)이 읽는 상태. 원본 동작은 바꾸지 않는다.
+impl Screen {
+    pub(crate) fn main_grid(&self) -> &crate::grid::Grid {
+        &self.grid
+    }
+
+    pub(crate) fn alternate_grid_ref(&self) -> &crate::grid::Grid {
+        &self.alternate_grid
+    }
+
+    pub(crate) fn saved_attrs_ref(&self) -> &crate::attrs::Attrs {
+        &self.saved_attrs
+    }
+}
