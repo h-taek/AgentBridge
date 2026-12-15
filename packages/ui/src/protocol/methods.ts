@@ -1,0 +1,161 @@
+// 생성 파일이다. crates/core의 protocol 시험이 만든다. 고치지 않는다.
+import type { AttachmentSaveParams } from "./AttachmentSaveParams";
+import type { Board } from "./Board";
+import type { BoardOpenResult } from "./BoardOpenResult";
+import type { BoardSetHiddenParams } from "./BoardSetHiddenParams";
+import type { CliRunParams } from "./CliRunParams";
+import type { CliRunResult } from "./CliRunResult";
+import type { ContextGetResult } from "./ContextGetResult";
+import type { ContextRefineResult } from "./ContextRefineResult";
+import type { CoreReplaceParams } from "./CoreReplaceParams";
+import type { Empty } from "./Empty";
+import type { HelloParams } from "./HelloParams";
+import type { HelloResult } from "./HelloResult";
+import type { HookEventParams } from "./HookEventParams";
+import type { HookOutput } from "./HookOutput";
+import type { HostWorkspacesSetParams } from "./HostWorkspacesSetParams";
+import type { HostWorkspacesSetResult } from "./HostWorkspacesSetResult";
+import type { InstallRepairParams } from "./InstallRepairParams";
+import type { InstallStatusResult } from "./InstallStatusResult";
+import type { JsonSchema } from "./JsonSchema";
+import type { MemoryDoc } from "./MemoryDoc";
+import type { MemoryListResult } from "./MemoryListResult";
+import type { MemoryPathsResult } from "./MemoryPathsResult";
+import type { MemoryReadParams } from "./MemoryReadParams";
+import type { MemorySetPinnedParams } from "./MemorySetPinnedParams";
+import type { ModelsSetParams } from "./ModelsSetParams";
+import type { ModelsTableParams } from "./ModelsTableParams";
+import type { ModelsTableResult } from "./ModelsTableResult";
+import type { MonitorListResult } from "./MonitorListResult";
+import type { NoticeActionParams } from "./NoticeActionParams";
+import type { PathResult } from "./PathResult";
+import type { SearchQueryParams } from "./SearchQueryParams";
+import type { SearchQueryResult } from "./SearchQueryResult";
+import type { SessionClosePlanResult } from "./SessionClosePlanResult";
+import type { SessionCreateParams } from "./SessionCreateParams";
+import type { SessionCreateResult } from "./SessionCreateResult";
+import type { SessionDetachResult } from "./SessionDetachResult";
+import type { SessionInputParams } from "./SessionInputParams";
+import type { SessionListItem } from "./SessionListItem";
+import type { SessionOpenParams } from "./SessionOpenParams";
+import type { SessionOpenResult } from "./SessionOpenResult";
+import type { SessionRef } from "./SessionRef";
+import type { SessionRenameParams } from "./SessionRenameParams";
+import type { SessionSendPromptParams } from "./SessionSendPromptParams";
+import type { SessionSizeParams } from "./SessionSizeParams";
+import type { SettingsGetResult } from "./SettingsGetResult";
+import type { SettingsMigrateParams } from "./SettingsMigrateParams";
+import type { SettingsMigrateResult } from "./SettingsMigrateResult";
+import type { SettingsSetParams } from "./SettingsSetParams";
+import type { UsageResult } from "./UsageResult";
+import type { ViewerOpenParams } from "./ViewerOpenParams";
+import type { ViewerOpenResult } from "./ViewerOpenResult";
+import type { ViewerRef } from "./ViewerRef";
+import type { ViewerResolveParams } from "./ViewerResolveParams";
+import type { ViewerResolveResult } from "./ViewerResolveResult";
+import type { WorkspaceRef } from "./WorkspaceRef";
+import type { WorkspaceRenameParams } from "./WorkspaceRenameParams";
+
+export const PROTOCOL = 1;
+
+export type RequestMap = {
+  "hello": { params: HelloParams; result: HelloResult };
+  "host.workspaces.set": { params: HostWorkspacesSetParams; result: HostWorkspacesSetResult };
+  "host.focus": { params: Empty; result: Empty };
+  "session.create": { params: SessionCreateParams; result: SessionCreateResult };
+  "session.open": { params: SessionOpenParams; result: SessionOpenResult };
+  "session.detach": { params: SessionRef; result: SessionDetachResult };
+  "session.input": { params: SessionInputParams; result: Empty };
+  "session.resize": { params: SessionSizeParams; result: Empty };
+  "session.focus": { params: SessionSizeParams; result: Empty };
+  "session.sendPrompt": { params: SessionSendPromptParams; result: Empty };
+  "session.closePlan": { params: SessionRef; result: SessionClosePlanResult };
+  "session.rename": { params: SessionRenameParams; result: Empty };
+  "session.delete": { params: SessionRef; result: Empty };
+  "session.list": { params: WorkspaceRef; result: Array<SessionListItem> };
+  "attachment.save": { params: AttachmentSaveParams; result: PathResult };
+  "board.get": { params: Empty; result: Board };
+  "board.open": { params: SessionRef; result: BoardOpenResult };
+  "board.setHidden": { params: BoardSetHiddenParams; result: Empty };
+  "workspace.rename": { params: WorkspaceRenameParams; result: Empty };
+  "context.get": { params: WorkspaceRef; result: ContextGetResult };
+  "context.refine": { params: WorkspaceRef; result: ContextRefineResult };
+  "context.reset": { params: WorkspaceRef; result: Empty };
+  "memory.list": { params: WorkspaceRef; result: MemoryListResult };
+  "memory.read": { params: MemoryReadParams; result: MemoryDoc };
+  "memory.setPinned": { params: MemorySetPinnedParams; result: Empty };
+  "memory.paths": { params: WorkspaceRef; result: MemoryPathsResult };
+  "usage.get": { params: Empty; result: UsageResult };
+  "usage.refresh": { params: Empty; result: UsageResult };
+  "models.table": { params: ModelsTableParams; result: ModelsTableResult };
+  "models.set": { params: ModelsSetParams; result: Empty };
+  "settings.get": { params: Empty; result: SettingsGetResult };
+  "settings.set": { params: SettingsSetParams; result: Empty };
+  "settings.migrate": { params: SettingsMigrateParams; result: SettingsMigrateResult };
+  "settings.schema": { params: Empty; result: JsonSchema };
+  "install.status": { params: Empty; result: InstallStatusResult };
+  "install.repair": { params: InstallRepairParams; result: Empty };
+  "viewer.open": { params: ViewerOpenParams; result: ViewerOpenResult };
+  "viewer.close": { params: ViewerRef; result: Empty };
+  "viewer.resolve": { params: ViewerResolveParams; result: ViewerResolveResult };
+  "search.query": { params: SearchQueryParams; result: SearchQueryResult };
+  "monitor.list": { params: WorkspaceRef; result: MonitorListResult };
+  "notice.action": { params: NoticeActionParams; result: Empty };
+  "core.replace": { params: CoreReplaceParams; result: Empty };
+  "core.ping": { params: Empty; result: Empty };
+  "cli.run": { params: CliRunParams; result: CliRunResult };
+  "hook.event": { params: HookEventParams; result: HookOutput };
+};
+
+export type MethodName = keyof RequestMap;
+export type RequestParams<M extends MethodName> = RequestMap[M]["params"];
+export type RequestResult<M extends MethodName> = RequestMap[M]["result"];
+
+export const METHOD_NAMES: readonly MethodName[] = [
+  "hello",
+  "host.workspaces.set",
+  "host.focus",
+  "session.create",
+  "session.open",
+  "session.detach",
+  "session.input",
+  "session.resize",
+  "session.focus",
+  "session.sendPrompt",
+  "session.closePlan",
+  "session.rename",
+  "session.delete",
+  "session.list",
+  "attachment.save",
+  "board.get",
+  "board.open",
+  "board.setHidden",
+  "workspace.rename",
+  "context.get",
+  "context.refine",
+  "context.reset",
+  "memory.list",
+  "memory.read",
+  "memory.setPinned",
+  "memory.paths",
+  "usage.get",
+  "usage.refresh",
+  "models.table",
+  "models.set",
+  "settings.get",
+  "settings.set",
+  "settings.migrate",
+  "settings.schema",
+  "install.status",
+  "install.repair",
+  "viewer.open",
+  "viewer.close",
+  "viewer.resolve",
+  "search.query",
+  "monitor.list",
+  "notice.action",
+  "core.replace",
+  "core.ping",
+  "cli.run",
+  "hook.event",
+];

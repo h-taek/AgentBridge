@@ -1,0 +1,13 @@
+{
+  "type": "P.Event",
+  "value": {
+    "method": "board.changed"
+  },
+  "numbers": [],
+  "absent": [
+    [
+      "params"
+    ]
+  ],
+  "nulls": []
+}

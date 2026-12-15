@@ -1,0 +1,48 @@
+{
+  "type": "P.RequestResult<\"usage.get\">",
+  "value": {
+    "snapshots": [
+      {
+        "cli": "claude",
+        "planName": null,
+        "windows": [
+          {
+            "id": "session",
+            "usedPercent": 12.5,
+            "resetsAt": null
+          }
+        ],
+        "fetchedAt": 1765843200000,
+        "status": "ok"
+      }
+    ]
+  },
+  "numbers": [
+    [
+      "snapshots",
+      "0",
+      "fetchedAt"
+    ]
+  ],
+  "absent": [
+    [
+      "snapshots",
+      "0",
+      "groups"
+    ]
+  ],
+  "nulls": [
+    [
+      "snapshots",
+      "0",
+      "planName"
+    ],
+    [
+      "snapshots",
+      "0",
+      "windows",
+      "0",
+      "resetsAt"
+    ]
+  ]
+}

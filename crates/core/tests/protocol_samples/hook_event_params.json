@@ -1,0 +1,19 @@
+{
+  "type": "P.RequestParams<\"hook.event\">",
+  "value": {
+    "agent": "codex",
+    "event": "Stop",
+    "stdin": "{}",
+    "env": {
+      "CODEX_THREAD_ID": "t1"
+    }
+  },
+  "numbers": [],
+  "absent": [
+    [
+      "env",
+      "ANTIGRAVITY_CONVERSATION_ID"
+    ]
+  ],
+  "nulls": []
+}

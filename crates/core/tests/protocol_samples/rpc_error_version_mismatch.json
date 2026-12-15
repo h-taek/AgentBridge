@@ -1,0 +1,23 @@
+{
+  "type": "P.RpcError",
+  "value": {
+    "code": -32000,
+    "message": "버전이 다르다",
+    "data": {
+      "kind": "version-mismatch",
+      "coreVersion": "0.12.2",
+      "runningSessions": 3
+    }
+  },
+  "numbers": [
+    [
+      "code"
+    ],
+    [
+      "data",
+      "runningSessions"
+    ]
+  ],
+  "absent": [],
+  "nulls": []
+}

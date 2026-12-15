@@ -1,0 +1,27 @@
+{
+  "type": "P.RequestParams<\"session.create\">",
+  "value": {
+    "workspacePath": "/w/app",
+    "kind": "shell",
+    "shell": "/bin/zsh",
+    "cols": 120,
+    "rows": 40
+  },
+  "numbers": [
+    [
+      "cols"
+    ],
+    [
+      "rows"
+    ]
+  ],
+  "absent": [
+    [
+      "harness"
+    ],
+    [
+      "prompt"
+    ]
+  ],
+  "nulls": []
+}

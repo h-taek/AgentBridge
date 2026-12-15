@@ -1,0 +1,17 @@
+{
+  "type": "P.RequestResult<\"hook.event\">",
+  "value": {
+    "hookSpecificOutput": {
+      "hookEventName": "UserPromptSubmit",
+      "additionalContext": ""
+    },
+    "suppressOutput": true
+  },
+  "numbers": [],
+  "absent": [
+    [
+      "decision"
+    ]
+  ],
+  "nulls": []
+}

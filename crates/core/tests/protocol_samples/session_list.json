@@ -1,0 +1,43 @@
+{
+  "type": "P.RequestResult<\"session.list\">",
+  "value": [
+    {
+      "sessionId": "s1",
+      "model": "codex",
+      "modelSessionId": null,
+      "createdAt": "2026-12-16T00:00:00.000Z",
+      "closedAt": null,
+      "kind": "cli",
+      "running": true,
+      "activity": "running",
+      "cwd": "/w/app",
+      "viewers": 2
+    }
+  ],
+  "numbers": [
+    [
+      "0",
+      "viewers"
+    ]
+  ],
+  "absent": [
+    [
+      "0",
+      "title"
+    ],
+    [
+      "0",
+      "parentSessionId"
+    ]
+  ],
+  "nulls": [
+    [
+      "0",
+      "modelSessionId"
+    ],
+    [
+      "0",
+      "closedAt"
+    ]
+  ]
+}

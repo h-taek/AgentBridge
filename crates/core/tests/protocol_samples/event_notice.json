@@ -1,0 +1,23 @@
+{
+  "type": "P.Event",
+  "value": {
+    "method": "notice",
+    "params": {
+      "noticeId": "notice-1",
+      "kind": "refine-failed",
+      "message": "요약 실패"
+    }
+  },
+  "numbers": [],
+  "absent": [
+    [
+      "params",
+      "harness"
+    ],
+    [
+      "params",
+      "actions"
+    ]
+  ],
+  "nulls": []
+}

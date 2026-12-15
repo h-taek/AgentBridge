@@ -1,0 +1,22 @@
+{
+  "type": "P.RequestResult<\"hello\">",
+  "value": {
+    "coreVersion": "0.12.2",
+    "protocol": 1,
+    "runningSessions": 0
+  },
+  "numbers": [
+    [
+      "protocol"
+    ],
+    [
+      "runningSessions"
+    ]
+  ],
+  "absent": [
+    [
+      "hostId"
+    ]
+  ],
+  "nulls": []
+}

@@ -1,0 +1,19 @@
+{
+  "type": "P.Event",
+  "value": {
+    "method": "session.output",
+    "params": {
+      "sessionId": "s1",
+      "seq": 42,
+      "dataBase64": "aGk="
+    }
+  },
+  "numbers": [
+    [
+      "params",
+      "seq"
+    ]
+  ],
+  "absent": [],
+  "nulls": []
+}

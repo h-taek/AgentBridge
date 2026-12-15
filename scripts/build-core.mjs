@@ -1,0 +1,41 @@
+#!/usr/bin/env node
+// core 실행 파일 빌드.
+//   1. packages/ui 빌드(짚기 스크립트 번들 → packages/ui/dist/picker.js, core가 실행 파일에 넣는다)
+//   2. cargo build --release -p agentbridge (버전 문자열을 AGENTBRIDGE_BUILD_VERSION으로 넘겨 컴파일 시점에 박는다)
+//   3. target/release/agentbridge → apps/extension/bin/agentbridge
+//   4. agentbridge settings-schema > schemas/settings.schema.json (저장소 루트 — 매니페스트 기준 경로)
+//
+// 버전: 개발 빌드는 '<package.json version>+dev.<빌드 시각 UTC YYYYMMDDHHmmss>', `--dist`면 배포 빌드라 semver만.
+import { execFileSync } from 'node:child_process';
+import { chmodSync, copyFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const repo = resolve(fileURLToPath(new URL('..', import.meta.url)));
+const dist = process.argv.includes('--dist');
+
+const semver = JSON.parse(readFileSync(join(repo, 'package.json'), 'utf8')).version;
+const stamp = new Date().toISOString().replace(/[-:T]/g, '').slice(0, 14);
+const version = dist ? semver : `${semver}+dev.${stamp}`;
+
+function run(cmd, args, opts = {}) {
+  execFileSync(cmd, args, { cwd: repo, stdio: 'inherit', ...opts });
+}
+
+run(process.execPath, [join(repo, 'packages/ui/scripts/build.mjs')]);
+
+run('cargo', ['build', '--release', '-p', 'agentbridge'], {
+  env: { ...process.env, AGENTBRIDGE_BUILD_VERSION: version },
+});
+
+const binDir = join(repo, 'apps/extension/bin');
+const exe = join(binDir, 'agentbridge');
+mkdirSync(binDir, { recursive: true });
+copyFileSync(join(repo, 'target/release/agentbridge'), exe);
+chmodSync(exe, 0o755);
+
+const schema = execFileSync(exe, ['settings-schema'], { encoding: 'utf8' });
+mkdirSync(join(repo, 'schemas'), { recursive: true });
+writeFileSync(join(repo, 'schemas/settings.schema.json'), schema);
+
+console.log(`build-core: ${version} → apps/extension/bin/agentbridge, schemas/settings.schema.json`);

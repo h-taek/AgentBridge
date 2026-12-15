@@ -1,0 +1,43 @@
+[workspace]
+resolver = "3"
+members = ["crates/core", "crates/agentbridge"]
+# vt100은 들여온 원본이다(고치지 않는다). 경로 의존으로만 쓰고 워크스페이스 검사(clippy)에서 뺀다.
+exclude = ["crates/vt100"]
+
+[workspace.package]
+version = "0.12.2"
+edition = "2024"
+rust-version = "1.96"
+license = "MIT"
+publish = false
+
+[workspace.dependencies]
+agentbridge-core = { path = "crates/core" }
+vt100 = { path = "crates/vt100" }
+tokio = { version = "1.54.2", features = ["rt-multi-thread", "net", "process", "fs", "time", "sync", "signal", "io-util", "macros"] }
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = { version = "1.0.157", features = ["preserve_order"] }
+ts-rs = { version = "12.0.1", features = ["serde-json-impl", "no-serde-warnings"] }
+portable-pty = "0.9.0"
+notify = "9.0.0"
+rustix = { version = "1.1.6", features = ["fs"] }
+reqwest = { version = "0.13.5", default-features = false, features = ["rustls", "stream"] }
+axum = "0.8.9"
+sha2 = "0.11.3"
+unicode-normalization = "0.1.26"
+uuid = { version = "1.29.3", features = ["v4"] }
+base64 = "0.23.1"
+regex = "1.13.2"
+time = { version = "0.3.55", features = ["formatting", "parsing", "macros"] }
+thiserror = "2.0.21"
+anyhow = "1.0.105"
+tracing = "0.1.45"
+tracing-subscriber = { version = "0.3.24", default-features = false, features = ["fmt", "std"] }
+libc = "0.2.191"
+tempfile = "3.27.0"
+
+[workspace.lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+
+[profile.release]
+codegen-units = 4

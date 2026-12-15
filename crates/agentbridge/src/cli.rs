@@ -1,0 +1,80 @@
+//! 에이전트용 CLI(spec/02 4.1절): 신원 확인 → 명령 하나를 `cli.run`으로 core에 넘기고 답을 그대로 낸다.
+
+use std::path::PathBuf;
+
+use agentbridge_core::cli_dispatch::usage;
+use agentbridge_core::paths::{HomeEnv, Paths};
+use agentbridge_core::protocol::{ClientKind, CliRunParams, CliRunResult, HelloParams, HelloSession, PROTOCOL};
+use agentbridge_core::{ErrorKind, VERSION};
+
+use crate::client::{self, CallError};
+use crate::limits::limit_for;
+
+const OUTSIDE: &str = "AgentBridge: 이 세션은 AgentBridge 밖에서 열렸다. 낼 맥락이 없다.";
+const NO_CORE: &str = "AgentBridge core가 떠 있지 않다. AgentBridge 화면(VS Code·데스크톱)을 연다.";
+const PROTOCOL_MISMATCH: &str = "CLI와 core의 버전이 맞지 않는다. AgentBridge 화면을 다시 연다.";
+
+fn fail(msg: &str, code: i32) -> i32 {
+    eprintln!("agentbridge: {msg}");
+    code
+}
+
+fn needs_identity(args: &[String]) -> bool {
+    let w = |i: usize| args.get(i).map(String::as_str);
+    w(0) == Some("agent") || (w(0) == Some("session") && w(1) == Some("new"))
+}
+
+pub fn run(args: &[String]) -> i32 {
+    let Some(ws_dir) = std::env::var_os("AGENTBRIDGE_WS_DIR").filter(|v| !v.is_empty()).map(PathBuf::from) else {
+        println!("{OUTSIDE}");
+        return 0;
+    };
+    let home = match HomeEnv::from_env() {
+        Ok(h) => h,
+        Err(e) => return fail(&e.to_string(), 1),
+    };
+    let Some((paths, _id)) = Paths::from_ws_dir(&home, &ws_dir) else {
+        return fail("AGENTBRIDGE_WS_DIR가 저장소 루트 밖을 가리킨다", 2);
+    };
+    if args.is_empty() {
+        eprintln!("{}", usage());
+        return 2;
+    }
+    let session_id = std::env::var("AGENTBRIDGE_WS_SESSION").ok().filter(|s| !s.is_empty() && !s.contains('/'));
+    if needs_identity(args) && session_id.is_none() {
+        return fail("이 세션의 신원을 알 수 없다", 2);
+    }
+    let hello = HelloParams {
+        client: ClientKind::Cli,
+        app: None,
+        version: VERSION.to_owned(),
+        protocol: PROTOCOL,
+        session: Some(HelloSession { workspace_dir: ws_dir.to_string_lossy().into_owned(), session_id }),
+    };
+    let params = serde_json::to_value(CliRunParams { argv: args.to_vec() }).expect("params serialize");
+    let limit = limit_for(args);
+    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().expect("tokio runtime");
+    let result =
+        rt.block_on(async { tokio::time::timeout(limit, client::call(&paths.core_sock(), &hello, "cli.run", params)).await });
+    match result {
+        Err(_) => fail(&format!("core가 {}초 안에 답하지 않았다", limit.as_secs()), 1),
+        Ok(Err(CallError::Connect)) => {
+            eprintln!("{NO_CORE}");
+            1
+        }
+        Ok(Err(CallError::Rpc(e))) if e.kind == ErrorKind::ProtocolMismatch => {
+            eprintln!("{PROTOCOL_MISMATCH}");
+            1
+        }
+        Ok(Err(CallError::Rpc(e))) => fail(&e.message, 1),
+        Ok(Err(CallError::Io(m))) => fail(&m, 1),
+        Ok(Ok(v)) => match serde_json::from_value::<CliRunResult>(v) {
+            Ok(r) => {
+                print!("{}", r.stdout);
+                eprint!("{}", r.stderr);
+                r.exit_code
+            }
+            Err(e) => fail(&format!("core 답을 읽지 못했다: {e}"), 1),
+        },
+    }
+}

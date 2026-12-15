@@ -1,0 +1,54 @@
+{
+  "type": "P.RequestResult<\"context.get\">",
+  "value": {
+    "irSource": "none",
+    "turns": [
+      {
+        "id": "codex:t#1",
+        "workspaceId": "app-1a2b",
+        "sessionId": "s1",
+        "model": "codex",
+        "startedAt": "2026-12-16T00:00:00.000Z",
+        "completedAt": "2026-12-16T00:00:01.000Z",
+        "user": "hi",
+        "userBytes": 2,
+        "assistantBody": "ok",
+        "assistantBodyBytes": 2,
+        "toolCalls": [
+          {
+            "tool": "shell",
+            "arg": "ls"
+          }
+        ]
+      }
+    ],
+    "snapshots": [],
+    "hooks": [
+      {
+        "harness": "agy",
+        "kind": "install",
+        "reason": "설치 실패"
+      }
+    ]
+  },
+  "numbers": [
+    [
+      "turns",
+      "0",
+      "userBytes"
+    ]
+  ],
+  "absent": [
+    [
+      "ir"
+    ],
+    [
+      "turns",
+      "0",
+      "toolCalls",
+      "0",
+      "summary"
+    ]
+  ],
+  "nulls": []
+}
