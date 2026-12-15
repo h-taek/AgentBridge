@@ -62,37 +62,58 @@ pub type Rejected = Box<(Value, RpcError)>;
 /// 받은 한 줄을 요청으로 읽는다. 실패하면 답에 실을 (id, 오류)를 돌려준다.
 pub fn parse_request(line: &[u8]) -> Result<Request, Rejected> {
     let rej = |id: Value, e: RpcError| Box::new((id, e));
-    let msg: Value = serde_json::from_slice(line).map_err(|e| rej(Value::Null, RpcError::parse_error(e.to_string())))?;
+    let msg: Value = serde_json::from_slice(line)
+        .map_err(|e| rej(Value::Null, RpcError::parse_error(e.to_string())))?;
     let Value::Object(obj) = msg else {
-        return Err(rej(Value::Null, RpcError::invalid_request("메시지가 객체가 아니다")));
+        return Err(rej(
+            Value::Null,
+            RpcError::invalid_request("메시지가 객체가 아니다"),
+        ));
     };
     let id = match obj.get("id") {
         Some(v @ (Value::Number(_) | Value::String(_))) => Some(v.clone()),
         None => None,
-        Some(_) => return Err(rej(Value::Null, RpcError::invalid_request("id는 수나 문자열이다"))),
+        Some(_) => {
+            return Err(rej(
+                Value::Null,
+                RpcError::invalid_request("id는 수나 문자열이다"),
+            ));
+        }
     };
     let reply_id = id.clone().unwrap_or(Value::Null);
     if obj.get("jsonrpc").and_then(Value::as_str) != Some("2.0") {
-        return Err(rej(reply_id, RpcError::invalid_request("jsonrpc는 \"2.0\"이다")));
+        return Err(rej(
+            reply_id,
+            RpcError::invalid_request("jsonrpc는 \"2.0\"이다"),
+        ));
     }
     let Some(method) = obj.get("method").and_then(Value::as_str) else {
         return Err(rej(reply_id, RpcError::invalid_request("method가 없다")));
     };
     let Some(id) = id else {
-        let e = CoreError::new(ErrorKind::Invalid, format!("{method}에 id가 없다(모든 요청은 답을 받는다)"));
+        let e = CoreError::new(
+            ErrorKind::Invalid,
+            format!("{method}에 id가 없다(모든 요청은 답을 받는다)"),
+        );
         return Err(rej(Value::Null, RpcError::from(&e)));
     };
     let params = match obj.get("params") {
         None | Some(Value::Null) => Value::Object(Map::new()),
         Some(p) => p.clone(),
     };
-    Ok(Request { id, method: method.to_owned(), params })
+    Ok(Request {
+        id,
+        method: method.to_owned(),
+        params,
+    })
 }
 
 /// 요청 한 줄(개행 포함).
 pub fn encode_request(id: u64, method: &str, params: &Value) -> Vec<u8> {
-    let mut line = serde_json::to_vec(&json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params }))
-        .expect("request serializes");
+    let mut line = serde_json::to_vec(
+        &json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params }),
+    )
+    .expect("request serializes");
     line.push(b'\n');
     line
 }
@@ -129,7 +150,10 @@ mod tests {
     #[test]
     fn splitter_handles_chunks() {
         let mut s = LineSplitter::new();
-        assert_eq!(s.feed(b"{\"a\":1}\n{\"b\":2}\n").unwrap(), vec![b"{\"a\":1}".to_vec(), b"{\"b\":2}".to_vec()]);
+        assert_eq!(
+            s.feed(b"{\"a\":1}\n{\"b\":2}\n").unwrap(),
+            vec![b"{\"a\":1}".to_vec(), b"{\"b\":2}".to_vec()]
+        );
 
         let msg = "{\"t\":\"한글\"}\n".as_bytes();
         let han = msg.windows(3).position(|w| w == "한".as_bytes()).unwrap();
@@ -155,10 +179,13 @@ mod tests {
         assert_eq!((ok.id, ok.method.as_str()), (json!(7), "core.ping"));
         let (id, e) = *parse_request(br#"{"id":7,"method":"core.ping"}"#).unwrap_err();
         assert_eq!((id, e.code), (json!(7), -32600));
-        let (_, e) = *parse_request(br#"{"jsonrpc":"2.0","method":"core.replace","params":{"expectedSessions":0}}"#)
-            .unwrap_err();
+        let (_, e) = *parse_request(
+            br#"{"jsonrpc":"2.0","method":"core.replace","params":{"expectedSessions":0}}"#,
+        )
+        .unwrap_err();
         assert_eq!(e.data.unwrap().kind, ErrorKind::Invalid);
-        let (_, e) = *parse_request(br#"{"jsonrpc":"2.0","id":{},"method":"core.ping"}"#).unwrap_err();
+        let (_, e) =
+            *parse_request(br#"{"jsonrpc":"2.0","id":{},"method":"core.ping"}"#).unwrap_err();
         assert_eq!(e.code, -32600);
     }
 

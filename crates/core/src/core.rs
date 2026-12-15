@@ -13,18 +13,20 @@ use tokio::sync::{Notify, mpsc, watch};
 
 use crate::contracts::fake;
 use crate::contracts::{
-    CompactionTrigger, PtyHost, RunningSessions, SessionDirectory, SessionLifecycle, SessionNames, SubagentOps,
-    TurnEvents, UsageView, ViewerLookup,
+    CompactionTrigger, PtyHost, RunningSessions, SessionDirectory, SessionLifecycle, SessionNames,
+    SubagentOps, TurnEvents, UsageView, ViewerLookup,
 };
 use crate::error::{CoreError, ErrorKind};
 use crate::harness::Harness;
 use crate::paths::{HomeEnv, Paths};
 use crate::protocol::codec::encode_event;
-use crate::protocol::{App, CloseReason, CoreClosingParams, Event, NoticeButton, NoticeEvent, NoticeKind, WorkspaceRef};
+use crate::protocol::{
+    App, CloseReason, CoreClosingParams, Event, NoticeButton, NoticeEvent, NoticeKind, WorkspaceRef,
+};
 use crate::queues::Queues;
 use crate::registry::{
-    BoxFuture, CliEntry, HostFn, HostWorkspacesFn, NoticeActionFn, Registry, RequestEntry, ServiceSlots, ShutdownFn,
-    StartupFn, WorkspaceFn, WorkspaceRegistered, WorkspaceRegisteredFn,
+    BoxFuture, CliEntry, HostFn, HostWorkspacesFn, NoticeActionFn, Registry, RequestEntry,
+    ServiceSlots, ShutdownFn, StartupFn, WorkspaceFn, WorkspaceRegistered, WorkspaceRegisteredFn,
 };
 use crate::server::conn::{ConnShared, Push};
 use crate::settings;
@@ -99,11 +101,24 @@ impl Life {
         }
     }
 
-    fn attach_host(&mut self, app: Option<App>, conn: Arc<ConnShared>) -> Result<HostId, CoreError> {
+    fn attach_host(
+        &mut self,
+        app: Option<App>,
+        conn: Arc<ConnShared>,
+    ) -> Result<HostId, CoreError> {
         self.running()?;
         self.seq += 1;
         let host_id = format!("host-{}", self.seq);
-        self.hosts.insert(host_id.clone(), HostEntry { app, conn, attached_seq: self.seq, focus_seq: 0, workspaces: vec![] });
+        self.hosts.insert(
+            host_id.clone(),
+            HostEntry {
+                app,
+                conn,
+                attached_seq: self.seq,
+                focus_seq: 0,
+                workspaces: vec![],
+            },
+        );
         self.idle_generation += 1;
         Ok(host_id)
     }
@@ -124,7 +139,10 @@ impl Life {
 
     /// 유예가 끝났다. 그사이 화면이 붙지 않았으면 Closing으로 넘어가고 참.
     fn idle_fire(&mut self, generation: u64) -> bool {
-        if self.phase == Phase::Running && self.hosts.is_empty() && self.idle_generation == generation {
+        if self.phase == Phase::Running
+            && self.hosts.is_empty()
+            && self.idle_generation == generation
+        {
             self.phase = Phase::Closing;
             return true;
         }
@@ -161,7 +179,8 @@ impl Life {
         let total = running + self.spawn_reservations;
         if total != expected {
             return Err(
-                CoreError::new(ErrorKind::SessionsChanged, "도는 세션 수가 바뀌었다").with_running_sessions(total)
+                CoreError::new(ErrorKind::SessionsChanged, "도는 세션 수가 바뀌었다")
+                    .with_running_sessions(total),
             );
         }
         self.phase = Phase::Closing;
@@ -310,16 +329,36 @@ pub(crate) struct Services {
 impl Services {
     fn fill(s: ServiceSlots) -> Services {
         Services {
-            pty_host: s.pty_host.unwrap_or_else(|| Arc::new(fake::FakePtyHost::default())),
-            turn_events: s.turn_events.unwrap_or_else(|| Arc::new(fake::FakeTurnEvents::default())),
-            compaction_trigger: s.compaction_trigger.unwrap_or_else(|| Arc::new(fake::FakeCompactionTrigger::default())),
-            subagent_ops: s.subagent_ops.unwrap_or_else(|| Arc::new(fake::FakeSubagentOps::default())),
-            running_sessions: s.running_sessions.unwrap_or_else(|| Arc::new(fake::FakeRunningSessions::default())),
-            usage_view: s.usage_view.unwrap_or_else(|| Arc::new(fake::FakeUsageView::default())),
-            session_directory: s.session_directory.unwrap_or_else(|| Arc::new(fake::FakeSessionDirectory::default())),
-            viewer_lookup: s.viewer_lookup.unwrap_or_else(|| Arc::new(fake::FakeViewerLookup::default())),
-            session_names: s.session_names.unwrap_or_else(|| Arc::new(fake::FakeSessionNames::default())),
-            session_lifecycle: s.session_lifecycle.unwrap_or_else(|| Arc::new(fake::FakeSessionLifecycle::default())),
+            pty_host: s
+                .pty_host
+                .unwrap_or_else(|| Arc::new(fake::FakePtyHost::default())),
+            turn_events: s
+                .turn_events
+                .unwrap_or_else(|| Arc::new(fake::FakeTurnEvents::default())),
+            compaction_trigger: s
+                .compaction_trigger
+                .unwrap_or_else(|| Arc::new(fake::FakeCompactionTrigger::default())),
+            subagent_ops: s
+                .subagent_ops
+                .unwrap_or_else(|| Arc::new(fake::FakeSubagentOps::default())),
+            running_sessions: s
+                .running_sessions
+                .unwrap_or_else(|| Arc::new(fake::FakeRunningSessions::default())),
+            usage_view: s
+                .usage_view
+                .unwrap_or_else(|| Arc::new(fake::FakeUsageView::default())),
+            session_directory: s
+                .session_directory
+                .unwrap_or_else(|| Arc::new(fake::FakeSessionDirectory::default())),
+            viewer_lookup: s
+                .viewer_lookup
+                .unwrap_or_else(|| Arc::new(fake::FakeViewerLookup::default())),
+            session_names: s
+                .session_names
+                .unwrap_or_else(|| Arc::new(fake::FakeSessionNames::default())),
+            session_lifecycle: s
+                .session_lifecycle
+                .unwrap_or_else(|| Arc::new(fake::FakeSessionLifecycle::default())),
         }
     }
 }
@@ -539,14 +578,18 @@ impl Core {
     /// 요청 하나를 수락한다. 내려가는 중이면 `closing`, 읽기 전용인데 `mutating`이면 `failed`.
     pub(crate) fn begin_op(&self, mutating: bool) -> Result<OpGuard, CoreError> {
         self.0.life.lock().expect("life").begin_op(mutating)?;
-        Ok(OpGuard { core: self.downgrade() })
+        Ok(OpGuard {
+            core: self.downgrade(),
+        })
     }
 
     /// 세션 기동 예약(B3-2가 PTY를 띄우기 전에 잡는다). 기동해 `RunningSessions`에 들어간 뒤 떨어뜨린다.
     /// `core.replace`는 도는 세션 수와 이 예약 수를 함께 본다. 내려가는 중이면 `closing`.
     pub fn reserve_spawn(&self) -> Result<SpawnReservation, CoreError> {
         self.0.life.lock().expect("life").reserve_spawn()?;
-        Ok(SpawnReservation { core: self.downgrade() })
+        Ok(SpawnReservation {
+            core: self.downgrade(),
+        })
     }
 
     /// `core.replace`의 판정. 같은 잠금 아래에서 도는 세션 수(`RunningSessions::count`, 이 잠금 안에서 불리므로
@@ -559,7 +602,11 @@ impl Core {
 
     // ─── 붙은 화면 ───
 
-    pub(crate) fn attach_host(&self, app: Option<App>, conn: Arc<ConnShared>) -> Result<HostId, CoreError> {
+    pub(crate) fn attach_host(
+        &self,
+        app: Option<App>,
+        conn: Arc<ConnShared>,
+    ) -> Result<HostId, CoreError> {
         self.0.life.lock().expect("life").attach_host(app, conn)
     }
 
@@ -609,11 +656,24 @@ impl Core {
     }
 
     pub fn hosts(&self) -> Vec<HostInfo> {
-        self.0.life.lock().expect("life").hosts.iter().map(|(id, e)| Life::info(id, e)).collect()
+        self.0
+            .life
+            .lock()
+            .expect("life")
+            .hosts
+            .iter()
+            .map(|(id, e)| Life::info(id, e))
+            .collect()
     }
 
     pub fn host(&self, host_id: &str) -> Option<HostInfo> {
-        self.0.life.lock().expect("life").hosts.get(host_id).map(|e| Life::info(host_id, e))
+        self.0
+            .life
+            .lock()
+            .expect("life")
+            .hosts
+            .get(host_id)
+            .map(|e| Life::info(host_id, e))
     }
 
     /// 화면이 아직 붙어 있으면 `f`를 수명 잠금 안에서 돌리고 결과를 준다. 이미 떨어졌으면 `None`.
@@ -666,13 +726,24 @@ impl Core {
 
     /// 그 워크스페이스를 연 화면.
     pub fn workspace_hosts(&self, workspace_id: &str) -> Vec<HostId> {
-        self.hosts().into_iter().filter(|h| h.workspaces.iter().any(|w| w == workspace_id)).map(|h| h.host_id).collect()
+        self.hosts()
+            .into_iter()
+            .filter(|h| h.workspaces.iter().any(|w| w == workspace_id))
+            .map(|h| h.host_id)
+            .collect()
     }
 
     // ─── 이벤트 ───
 
     fn send_to(&self, host_id: &str, line: &[u8], droppable: bool) -> bool {
-        let conn = self.0.life.lock().expect("life").hosts.get(host_id).map(|e| e.conn.clone());
+        let conn = self
+            .0
+            .life
+            .lock()
+            .expect("life")
+            .hosts
+            .get(host_id)
+            .map(|e| e.conn.clone());
         let Some(conn) = conn else { return false };
         match conn.outbox.push_event(line.to_vec(), droppable) {
             Push::Queued | Push::Dropped => {}
@@ -703,7 +774,9 @@ impl Core {
 
     /// 붙은 화면 모두에.
     pub fn emit_all(&self, ev: Event) {
-        let Some((line, d)) = Self::encode(&ev) else { return };
+        let Some((line, d)) = Self::encode(&ev) else {
+            return;
+        };
         for h in self.hosts() {
             self.send_to(&h.host_id, &line, d);
         }
@@ -711,7 +784,9 @@ impl Core {
 
     /// 그 세션에 붙은 화면에(`ViewerLookup`).
     pub fn emit_to_viewers(&self, session_id: &str, ev: Event) {
-        let Some((line, d)) = Self::encode(&ev) else { return };
+        let Some((line, d)) = Self::encode(&ev) else {
+            return;
+        };
         for h in self.0.services.viewer_lookup.viewers(session_id) {
             self.send_to(&h, &line, d);
         }
@@ -719,7 +794,9 @@ impl Core {
 
     /// 그 워크스페이스를 연 화면에.
     pub fn emit_to_workspace_hosts(&self, workspace_id: &str, ev: Event) {
-        let Some((line, d)) = Self::encode(&ev) else { return };
+        let Some((line, d)) = Self::encode(&ev) else {
+            return;
+        };
         for h in self.workspace_hosts(workspace_id) {
             self.send_to(&h, &line, d);
         }
@@ -728,7 +805,9 @@ impl Core {
     /// 세션 메타(목록·이름·상태)가 바뀌었다. `sessions.changed`를 모든 화면에 보내고
     /// `Registry::on_sessions_changed` 처리기(B3-2의 보드 모으기)를 띄운다. 쓰기 줄을 쥔 채 불러도 된다.
     pub fn session_meta_changed(&self, workspace_id: &str) {
-        self.emit_all(Event::SessionsChanged(WorkspaceRef { workspace_id: workspace_id.to_owned() }));
+        self.emit_all(Event::SessionsChanged(WorkspaceRef {
+            workspace_id: workspace_id.to_owned(),
+        }));
         for f in self.0.handlers.sessions_changed.clone() {
             let core = self.clone();
             let w = workspace_id.to_owned();
@@ -742,13 +821,19 @@ impl Core {
         let mut notices = self.0.notices.lock().expect("notices");
         notices.next += 1;
         let notice_id = format!("notice-{}", notices.next);
-        notices.issued.insert(notice_id.clone(), (n.kind, n.harness));
+        notices
+            .issued
+            .insert(notice_id.clone(), (n.kind, n.harness));
         NoticeEvent {
             notice_id,
             kind: n.kind,
             harness: n.harness,
             message: n.message,
-            actions: if n.actions.is_empty() { None } else { Some(n.actions) },
+            actions: if n.actions.is_empty() {
+                None
+            } else {
+                Some(n.actions)
+            },
         }
     }
 
@@ -785,16 +870,34 @@ impl Core {
             }
         }
         let ev = self.issue(n);
-        self.0.notices.lock().expect("notices").standing.insert(key.to_owned(), ev.clone());
+        self.0
+            .notices
+            .lock()
+            .expect("notices")
+            .standing
+            .insert(key.to_owned(), ev.clone());
         self.emit_all(Event::Notice(ev));
     }
 
     pub(crate) fn standing_notices(&self) -> Vec<NoticeEvent> {
-        self.0.notices.lock().expect("notices").standing.values().cloned().collect()
+        self.0
+            .notices
+            .lock()
+            .expect("notices")
+            .standing
+            .values()
+            .cloned()
+            .collect()
     }
 
     pub(crate) fn notice_kind(&self, notice_id: &str) -> Option<(NoticeKind, Option<Harness>)> {
-        self.0.notices.lock().expect("notices").issued.get(notice_id).copied()
+        self.0
+            .notices
+            .lock()
+            .expect("notices")
+            .issued
+            .get(notice_id)
+            .copied()
     }
 
     // ─── 워크스페이스 등록 ───
@@ -802,17 +905,44 @@ impl Core {
     /// `host.workspaces.set`(B2-1)이 워크스페이스마다 그 워크스페이스 줄 안에서 부른다.
     /// 최초 초기화 처리기(`Registry::on_workspace_registered`)를 아직 성공하지 못한 것만 등록 순서대로 돌리고,
     /// 성공한 것만 완료로 적는다. 실패한 처리기는 다음 등록 때 다시 불린다. 첫 실패를 돌려준다(나머지는 로그).
-    pub async fn workspace_registered(&self, workspace_id: &str, workspace_path: &Path) -> Result<(), CoreError> {
-        let done = self.0.registered_workspaces.lock().expect("registered").get(workspace_id).cloned().unwrap_or_default();
+    pub async fn workspace_registered(
+        &self,
+        workspace_id: &str,
+        workspace_path: &Path,
+    ) -> Result<(), CoreError> {
+        let done = self
+            .0
+            .registered_workspaces
+            .lock()
+            .expect("registered")
+            .get(workspace_id)
+            .cloned()
+            .unwrap_or_default();
         let mut first_err = None;
-        for (i, f) in self.0.handlers.workspace_registered.clone().into_iter().enumerate() {
+        for (i, f) in self
+            .0
+            .handlers
+            .workspace_registered
+            .clone()
+            .into_iter()
+            .enumerate()
+        {
             if done.contains(&i) {
                 continue;
             }
-            let w = WorkspaceRegistered { workspace_id: workspace_id.to_owned(), workspace_path: workspace_path.to_path_buf() };
+            let w = WorkspaceRegistered {
+                workspace_id: workspace_id.to_owned(),
+                workspace_path: workspace_path.to_path_buf(),
+            };
             match f(self.clone(), w).await {
                 Ok(()) => {
-                    self.0.registered_workspaces.lock().expect("registered").entry(workspace_id.to_owned()).or_default().insert(i);
+                    self.0
+                        .registered_workspaces
+                        .lock()
+                        .expect("registered")
+                        .entry(workspace_id.to_owned())
+                        .or_default()
+                        .insert(i);
                 }
                 Err(e) => {
                     tracing::error!(workspace_id, "워크스페이스 초기화 실패: {e}");
@@ -857,7 +987,14 @@ impl Core {
         if let Some(t) = self.0.accept_task.lock().expect("accept").take() {
             t.abort();
         }
-        let conns: Vec<Arc<ConnShared>> = self.0.conns.lock().expect("conns").values().cloned().collect();
+        let conns: Vec<Arc<ConnShared>> = self
+            .0
+            .conns
+            .lock()
+            .expect("conns")
+            .values()
+            .cloned()
+            .collect();
         for c in &conns {
             c.outbox.drain();
         }
@@ -912,7 +1049,11 @@ mod tests {
         assert!(l.detach_host(&h2));
         let g2 = l.arm_idle().unwrap();
         assert!(l.idle_fire(g2));
-        assert_eq!(l.attach_host(None, conn()).unwrap_err().kind, ErrorKind::Closing, "내려가기로 정한 뒤에는 붙지 못한다");
+        assert_eq!(
+            l.attach_host(None, conn()).unwrap_err().kind,
+            ErrorKind::Closing,
+            "내려가기로 정한 뒤에는 붙지 못한다"
+        );
     }
 
     // 잡는 결함(검토 1): 교체 판정이 기동 예약을 보지 않거나, 교체 뒤에 기동·작업 수락이 된다.
@@ -921,7 +1062,10 @@ mod tests {
         let mut l = Life::new();
         l.reserve_spawn().unwrap();
         let e = l.try_replace(0, 0).unwrap_err();
-        assert_eq!((e.kind, e.running_sessions), (ErrorKind::SessionsChanged, Some(1)));
+        assert_eq!(
+            (e.kind, e.running_sessions),
+            (ErrorKind::SessionsChanged, Some(1))
+        );
         l.try_replace(0, 1).unwrap();
         assert_eq!(l.reserve_spawn().unwrap_err().kind, ErrorKind::Closing);
         assert_eq!(l.begin_op(false).unwrap_err().kind, ErrorKind::Closing);

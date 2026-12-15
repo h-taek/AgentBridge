@@ -25,8 +25,13 @@ impl TestCore {
     }
 
     pub async fn start_with(configure: impl FnOnce(&mut Registry)) -> TestCore {
-        let home = tempfile::Builder::new().prefix("ab").tempdir_in("/tmp").unwrap();
-        let core = Core::start_in_process_with(home.path(), false, configure).await.unwrap();
+        let home = tempfile::Builder::new()
+            .prefix("ab")
+            .tempdir_in("/tmp")
+            .unwrap();
+        let core = Core::start_in_process_with(home.path(), false, configure)
+            .await
+            .unwrap();
         TestCore { home, core }
     }
 
@@ -60,7 +65,14 @@ impl Client {
     pub async fn connect(sock: &Path) -> Client {
         let s = UnixStream::connect(sock).await.unwrap();
         let (r, w) = s.into_split();
-        Client { reader: BufReader::new(r), writer: w, next_id: 1, events: VecDeque::new(), replies: HashMap::new(), host_id: None }
+        Client {
+            reader: BufReader::new(r),
+            writer: w,
+            next_id: 1,
+            events: VecDeque::new(),
+            replies: HashMap::new(),
+            host_id: None,
+        }
     }
 
     pub async fn send_raw(&mut self, bytes: &[u8]) -> std::io::Result<()> {
@@ -81,7 +93,10 @@ impl Client {
     pub async fn request(&mut self, method: &str, params: Value) -> Result<Value, Value> {
         let id = self.next_id;
         self.next_id += 1;
-        let mut line = serde_json::to_vec(&json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params })).unwrap();
+        let mut line = serde_json::to_vec(
+            &json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params }),
+        )
+        .unwrap();
         line.push(b'\n');
         self.writer.write_all(&line).await.unwrap();
         self.wait_reply(id).await
@@ -152,7 +167,10 @@ impl Client {
         if let Some(v) = self.events.pop_front() {
             return Some(v);
         }
-        tokio::time::timeout(within, self.read_line()).await.ok().flatten()
+        tokio::time::timeout(within, self.read_line())
+            .await
+            .ok()
+            .flatten()
     }
 
     /// 이름이 `method`인 다음 이벤트.

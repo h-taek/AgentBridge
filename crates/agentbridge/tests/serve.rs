@@ -11,7 +11,14 @@ use std::time::{Duration, Instant};
 fn second_serve_exits_and_socket_is_private() {
     let home = common::temp_home();
     let exe = common::install_into(home.path());
-    let spawn = || common::command_at(&exe, home.path()).arg("serve").stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap();
+    let spawn = || {
+        common::command_at(&exe, home.path())
+            .arg("serve")
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap()
+    };
     let mut a = spawn();
     let mut b = spawn();
     let sock = home.path().join("agentbridge/core.sock");
@@ -30,10 +37,16 @@ fn second_serve_exits_and_socket_is_private() {
         if exited.len() == 1 && sock.exists() {
             break;
         }
-        assert!(Instant::now() < deadline, "5초 안에 하나만 남아야 한다: 끝남 {exited:?}");
+        assert!(
+            Instant::now() < deadline,
+            "5초 안에 하나만 남아야 한다: 끝남 {exited:?}"
+        );
         std::thread::sleep(Duration::from_millis(20));
     }
-    assert!(exited[0].success(), "잠금을 못 잡은 serve는 종료 코드 0이어야 한다");
+    assert!(
+        exited[0].success(),
+        "잠금을 못 잡은 serve는 종료 코드 0이어야 한다"
+    );
     assert_eq!(running.len(), 1);
     let mode = std::fs::metadata(&sock).unwrap().permissions().mode() & 0o777;
     assert_eq!(mode, 0o600);
@@ -51,5 +64,8 @@ fn serve_outside_installed_path_exits() {
     let started = Instant::now();
     let out = common::command(home.path()).arg("serve").output().unwrap();
     assert_eq!(out.status.code(), Some(0));
-    assert!(started.elapsed() < Duration::from_secs(2), "core로 뜨지 않고 바로 끝나야 한다");
+    assert!(
+        started.elapsed() < Duration::from_secs(2),
+        "core로 뜨지 않고 바로 끝나야 한다"
+    );
 }

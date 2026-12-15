@@ -24,21 +24,37 @@ impl HomeEnv {
             .filter(|v| !v.is_empty())
             .map(PathBuf::from)
             .ok_or_else(|| CoreError::failed("HOME이 없다"))?;
-        let nonempty = |k: &str| std::env::var_os(k).filter(|v| !v.is_empty()).map(PathBuf::from);
-        Ok(HomeEnv { home, codex_home: nonempty("CODEX_HOME"), claude_config_dir: nonempty("CLAUDE_CONFIG_DIR") })
+        let nonempty = |k: &str| {
+            std::env::var_os(k)
+                .filter(|v| !v.is_empty())
+                .map(PathBuf::from)
+        };
+        Ok(HomeEnv {
+            home,
+            codex_home: nonempty("CODEX_HOME"),
+            claude_config_dir: nonempty("CLAUDE_CONFIG_DIR"),
+        })
     }
 
     /// `HOME`만 주고 하니스 폴더 덮어쓰기는 없는 환경.
     pub fn isolated(home: &Path) -> HomeEnv {
-        HomeEnv { home: home.to_path_buf(), codex_home: None, claude_config_dir: None }
+        HomeEnv {
+            home: home.to_path_buf(),
+            codex_home: None,
+            claude_config_dir: None,
+        }
     }
 
     pub fn claude_dir(&self) -> PathBuf {
-        self.claude_config_dir.clone().unwrap_or_else(|| self.home.join(".claude"))
+        self.claude_config_dir
+            .clone()
+            .unwrap_or_else(|| self.home.join(".claude"))
     }
 
     pub fn codex_dir(&self) -> PathBuf {
-        self.codex_home.clone().unwrap_or_else(|| self.home.join(".codex"))
+        self.codex_home
+            .clone()
+            .unwrap_or_else(|| self.home.join(".codex"))
     }
 
     pub fn gemini_dir(&self) -> PathBuf {
@@ -80,7 +96,11 @@ pub struct Paths {
 
 impl Paths {
     pub fn new(home: &HomeEnv, dev: bool) -> Paths {
-        let root = if dev { home.dev_root() } else { home.installed_root() };
+        let root = if dev {
+            home.dev_root()
+        } else {
+            home.installed_root()
+        };
         Paths { root, dev }
     }
 
@@ -94,7 +114,9 @@ impl Paths {
         }
         let root = workspaces.parent()?;
         // 양쪽을 실경로로 맞춘다(macOS `/tmp` → `/private/tmp`). 없는 경로면 글자 그대로 비교한다.
-        let norm = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.components().collect::<PathBuf>());
+        let norm = |p: &Path| {
+            std::fs::canonicalize(p).unwrap_or_else(|_| p.components().collect::<PathBuf>())
+        };
         let root = norm(root);
         let dev = if root == norm(&home.installed_root()) {
             false
@@ -219,7 +241,8 @@ impl Paths {
         self.workspace_dir(workspace_id).join("archive")
     }
     pub fn transcript_cursors(&self, workspace_id: &str) -> PathBuf {
-        self.workspace_dir(workspace_id).join(".transcriptCursors.json")
+        self.workspace_dir(workspace_id)
+            .join(".transcriptCursors.json")
     }
     pub fn monitors_json(&self, workspace_id: &str) -> PathBuf {
         self.workspace_dir(workspace_id).join("monitors.json")
@@ -245,40 +268,50 @@ impl Paths {
         self.sessions_dir(workspace_id).join(session_id)
     }
     pub fn replay_log(&self, workspace_id: &str, session_id: &str) -> PathBuf {
-        self.session_dir(workspace_id, session_id).join("replay.log")
+        self.session_dir(workspace_id, session_id)
+            .join("replay.log")
     }
     pub fn replay_size_json(&self, workspace_id: &str, session_id: &str) -> PathBuf {
-        self.session_dir(workspace_id, session_id).join("replay-size.json")
+        self.session_dir(workspace_id, session_id)
+            .join("replay-size.json")
     }
     pub fn turn_start_json(&self, workspace_id: &str, session_id: &str) -> PathBuf {
-        self.session_dir(workspace_id, session_id).join("turn-start.json")
+        self.session_dir(workspace_id, session_id)
+            .join("turn-start.json")
     }
     pub fn turn_signal_json(&self, workspace_id: &str, session_id: &str) -> PathBuf {
-        self.session_dir(workspace_id, session_id).join("turn-signal.json")
+        self.session_dir(workspace_id, session_id)
+            .join("turn-signal.json")
     }
     pub fn hook_error_json(&self, workspace_id: &str, session_id: &str) -> PathBuf {
-        self.session_dir(workspace_id, session_id).join("hook-error.json")
+        self.session_dir(workspace_id, session_id)
+            .join("hook-error.json")
     }
     pub fn report_read_json(&self, workspace_id: &str, session_id: &str) -> PathBuf {
-        self.session_dir(workspace_id, session_id).join("report-read.json")
+        self.session_dir(workspace_id, session_id)
+            .join("report-read.json")
     }
     /// 서브 세션의 턴 기록.
     pub fn session_turns_jsonl(&self, workspace_id: &str, session_id: &str) -> PathBuf {
-        self.session_dir(workspace_id, session_id).join("turns.jsonl")
+        self.session_dir(workspace_id, session_id)
+            .join("turns.jsonl")
     }
     pub fn session_transcript_cursors(&self, workspace_id: &str, session_id: &str) -> PathBuf {
-        self.session_dir(workspace_id, session_id).join(".transcriptCursors.json")
+        self.session_dir(workspace_id, session_id)
+            .join(".transcriptCursors.json")
     }
     /// claude 지시문 파일.
     pub fn claude_instructions_md(&self, workspace_id: &str, session_id: &str) -> PathBuf {
-        self.session_dir(workspace_id, session_id).join("agentbridge-instructions.md")
+        self.session_dir(workspace_id, session_id)
+            .join("agentbridge-instructions.md")
     }
     /// agy 지시문 폴더(`--add-dir`로 넘긴다).
     pub fn agy_instructions_dir(&self, workspace_id: &str, session_id: &str) -> PathBuf {
         self.session_dir(workspace_id, session_id).join("agy")
     }
     pub fn agy_gemini_md(&self, workspace_id: &str, session_id: &str) -> PathBuf {
-        self.agy_instructions_dir(workspace_id, session_id).join("GEMINI.md")
+        self.agy_instructions_dir(workspace_id, session_id)
+            .join("GEMINI.md")
     }
 }
 
@@ -301,13 +334,19 @@ mod tests {
     #[test]
     fn ws_dir_must_be_workspace_under_a_root() {
         let home = HomeEnv::isolated(Path::new("/h"));
-        let (p, id) = Paths::from_ws_dir(&home, Path::new("/h/agentbridge/workspaces/app-1a2b")).unwrap();
+        let (p, id) =
+            Paths::from_ws_dir(&home, Path::new("/h/agentbridge/workspaces/app-1a2b")).unwrap();
         assert_eq!((p.is_dev(), id.as_str()), (false, "app-1a2b"));
         assert_eq!(p.core_sock(), Path::new("/h/agentbridge/core.sock"));
-        let (p, _) = Paths::from_ws_dir(&home, Path::new("/h/agentbridge/dev/workspaces/app-1a2b")).unwrap();
+        let (p, _) =
+            Paths::from_ws_dir(&home, Path::new("/h/agentbridge/dev/workspaces/app-1a2b")).unwrap();
         assert_eq!(p.core_sock(), Path::new("/h/agentbridge/dev/core.sock"));
-        assert!(Paths::from_ws_dir(&home, Path::new("/elsewhere/agentbridge/workspaces/x")).is_none());
-        assert!(Paths::from_ws_dir(&home, Path::new("/h/agentbridge/workspaces/x/sessions")).is_none());
+        assert!(
+            Paths::from_ws_dir(&home, Path::new("/elsewhere/agentbridge/workspaces/x")).is_none()
+        );
+        assert!(
+            Paths::from_ws_dir(&home, Path::new("/h/agentbridge/workspaces/x/sessions")).is_none()
+        );
         assert!(Paths::from_ws_dir(&home, Path::new("/h/agentbridge/workspaces/..")).is_none());
     }
 }

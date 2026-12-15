@@ -99,7 +99,11 @@ fn event(name: &'static str, ev: Event) -> Sample {
     }
 }
 
-fn reply<T: Serialize + DeserializeOwned + PartialEq + std::fmt::Debug>(name: &'static str, method: &str, v: &T) -> Sample {
+fn reply<T: Serialize + DeserializeOwned + PartialEq + std::fmt::Debug>(
+    name: &'static str,
+    method: &str,
+    v: &T,
+) -> Sample {
     Sample {
         name,
         kind: "reply",
@@ -111,7 +115,11 @@ fn reply<T: Serialize + DeserializeOwned + PartialEq + std::fmt::Debug>(name: &'
     }
 }
 
-fn request<T: Serialize + DeserializeOwned + PartialEq + std::fmt::Debug>(name: &'static str, method: &str, v: &T) -> Sample {
+fn request<T: Serialize + DeserializeOwned + PartialEq + std::fmt::Debug>(
+    name: &'static str,
+    method: &str,
+    v: &T,
+) -> Sample {
     Sample {
         name,
         kind: "request",
@@ -191,118 +199,189 @@ fn samples() -> Vec<Sample> {
         user_bytes: 2,
         assistant_body: "ok".into(),
         assistant_body_bytes: 2,
-        tool_calls: vec![TurnToolCall { tool: "shell".into(), arg: "ls".into(), summary: None }],
+        tool_calls: vec![TurnToolCall {
+            tool: "shell".into(),
+            arg: "ls".into(),
+            summary: None,
+        }],
     };
     let mismatch = CoreError::new(ErrorKind::VersionMismatch, "버전이 다르다")
         .with_core_version("0.12.2")
         .with_running_sessions(3);
     vec![
-        event("event_session_output", Event::SessionOutput(SessionOutputParams {
-            session_id: "s1".into(),
-            seq: 42,
-            data_base64: "aGk=".into(),
-        }))
+        event(
+            "event_session_output",
+            Event::SessionOutput(SessionOutputParams {
+                session_id: "s1".into(),
+                seq: 42,
+                data_base64: "aGk=".into(),
+            }),
+        )
         .ints(&[&["params", "seq"]]),
-        event("event_notice", Event::Notice(NoticeEvent {
-            notice_id: "notice-1".into(),
-            kind: NoticeKind::RecoveryFailed,
-            harness: None,
-            message: "복구 실패".into(),
-            actions: None,
-        }))
+        event(
+            "event_notice",
+            Event::Notice(NoticeEvent {
+                notice_id: "notice-1".into(),
+                kind: NoticeKind::RecoveryFailed,
+                harness: None,
+                message: "복구 실패".into(),
+                actions: None,
+            }),
+        )
         .absent(&[&["params", "harness"], &["params", "actions"]]),
         event("event_board_changed", Event::BoardChanged).absent(&[&["params"]]),
-        reply("hello_result_cli", "hello", &HelloResult {
-            core_version: "0.12.2".into(),
-            protocol: 1,
-            host_id: None,
-            running_sessions: 0,
-        })
+        reply(
+            "hello_result_cli",
+            "hello",
+            &HelloResult {
+                core_version: "0.12.2".into(),
+                protocol: 1,
+                host_id: None,
+                running_sessions: 0,
+            },
+        )
         .ints(&[&["protocol"], &["runningSessions"]])
         .absent(&[&["hostId"]]),
-        error("rpc_error_version_mismatch", &mismatch).ints(&[&["code"], &["data", "runningSessions"]]),
-        reply("session_list", "session.list", &vec![SessionListItem {
-            meta: meta.clone(),
-            running: true,
-            activity: SessionActivity::Running,
-            cwd: "/w/app".into(),
-            viewers: 2,
-        }])
+        error("rpc_error_version_mismatch", &mismatch)
+            .ints(&[&["code"], &["data", "runningSessions"]]),
+        reply(
+            "session_list",
+            "session.list",
+            &vec![SessionListItem {
+                meta: meta.clone(),
+                running: true,
+                activity: SessionActivity::Running,
+                cwd: "/w/app".into(),
+                viewers: 2,
+            }],
+        )
         .ints(&[&["0", "viewers"]])
         .absent(&[&["0", "title"], &["0", "parentSessionId"]])
         .nulls(&[&["0", "modelSessionId"], &["0", "closedAt"]]),
-        request("session_create_shell", "session.create", &SessionCreateParams {
-            workspace_path: "/w/app".into(),
-            kind: SessionKind::Shell,
-            harness: None,
-            model: None,
-            effort: None,
-            title: None,
-            prompt: None,
-            shell: Some("/bin/zsh".into()),
-            cols: 120,
-            rows: 40,
-        })
+        request(
+            "session_create_shell",
+            "session.create",
+            &SessionCreateParams {
+                workspace_path: "/w/app".into(),
+                kind: SessionKind::Shell,
+                harness: None,
+                model: None,
+                effort: None,
+                title: None,
+                prompt: None,
+                shell: Some("/bin/zsh".into()),
+                cols: 120,
+                rows: 40,
+            },
+        )
         .ints(&[&["cols"], &["rows"]])
         .absent(&[&["harness"], &["prompt"]]),
-        reply("settings_get", "settings.get", &SettingsGetResult {
-            values: SettingsValues::default(),
-            errors: vec![SettingsError { key: None, message: "깨졌다".into() }],
-        })
+        reply(
+            "settings_get",
+            "settings.get",
+            &SettingsGetResult {
+                values: SettingsValues::default(),
+                errors: vec![SettingsError {
+                    key: None,
+                    message: "깨졌다".into(),
+                }],
+            },
+        )
         .ints(&[&["values", "memory.maxArchiveSnapshots"]])
         .absent(&[&["errors", "0", "key"]]),
-        reply("context_get_none", "context.get", &ContextGetResult {
-            ir: None,
-            ir_source: IrSource::None,
-            turns: vec![turn],
-            snapshots: vec![],
-            hooks: vec![HookIssue { harness: Harness::Agy, kind: HookIssueKind::Install, reason: "설치 실패".into() }],
-        })
+        reply(
+            "context_get_none",
+            "context.get",
+            &ContextGetResult {
+                ir: None,
+                ir_source: IrSource::None,
+                turns: vec![turn],
+                snapshots: vec![],
+                hooks: vec![HookIssue {
+                    harness: Harness::Agy,
+                    kind: HookIssueKind::Install,
+                    reason: "설치 실패".into(),
+                }],
+            },
+        )
         .ints(&[&["turns", "0", "userBytes"]])
         .absent(&[&["ir"], &["turns", "0", "toolCalls", "0", "summary"]]),
-        reply("monitor_list", "monitor.list", &MonitorListResult {
-            items: vec![
-                MonitorItem {
-                    key: "load".into(),
-                    title: "부하".into(),
-                    body: MonitorBody::Line {
-                        series: vec![MonitorSeries { label: "cpu".into(), points: vec![(0.0, 1.5), (1.0, 2.5)] }],
-                        x_label: None,
-                        y_label: Some("%".into()),
+        reply(
+            "monitor_list",
+            "monitor.list",
+            &MonitorListResult {
+                items: vec![
+                    MonitorItem {
+                        key: "load".into(),
+                        title: "부하".into(),
+                        body: MonitorBody::Line {
+                            series: vec![MonitorSeries {
+                                label: "cpu".into(),
+                                points: vec![(0.0, 1.5), (1.0, 2.5)],
+                            }],
+                            x_label: None,
+                            y_label: Some("%".into()),
+                        },
+                        updated_at: "2026-12-16T00:00:00.000Z".into(),
                     },
-                    updated_at: "2026-12-16T00:00:00.000Z".into(),
-                },
-                MonitorItem {
-                    key: "dl".into(),
-                    title: "받기".into(),
-                    body: MonitorBody::Progress { value: 3.0, max: 10.0, label: None },
-                    updated_at: "2026-12-16T00:00:00.000Z".into(),
-                },
-            ],
-        })
+                    MonitorItem {
+                        key: "dl".into(),
+                        title: "받기".into(),
+                        body: MonitorBody::Progress {
+                            value: 3.0,
+                            max: 10.0,
+                            label: None,
+                        },
+                        updated_at: "2026-12-16T00:00:00.000Z".into(),
+                    },
+                ],
+            },
+        )
         .absent(&[&["items", "0", "xLabel"], &["items", "1", "label"]]),
-        request("hook_event_params", "hook.event", &HookEventParams {
-            agent: Harness::Codex,
-            event: "Stop".into(),
-            stdin: "{}".into(),
-            env: HookEnv { codex_thread_id: Some("t1".into()), antigravity_conversation_id: None },
-        })
+        request(
+            "hook_event_params",
+            "hook.event",
+            &HookEventParams {
+                agent: Harness::Codex,
+                event: "Stop".into(),
+                stdin: "{}".into(),
+                env: HookEnv {
+                    codex_thread_id: Some("t1".into()),
+                    antigravity_conversation_id: None,
+                },
+            },
+        )
         .absent(&[&["env", "ANTIGRAVITY_CONVERSATION_ID"]]),
-        reply("hook_output_claude_start", "hook.event", &HookOutput::empty_for(Harness::Claude, "UserPromptSubmit"))
-            .absent(&[&["decision"]]),
-        reply("usage_get", "usage.get", &UsageResult {
-            snapshots: vec![UsageSnapshot {
-                cli: Harness::Claude,
-                plan_name: None,
-                windows: vec![UsageWindow { id: UsageWindowId::Session, used_percent: 12.5, resets_at: None }],
-                groups: None,
-                fetched_at: 1_765_843_200_000,
-                status: UsageStatus::Ok,
-            }],
-        })
+        reply(
+            "hook_output_claude_start",
+            "hook.event",
+            &HookOutput::empty_for(Harness::Claude, "UserPromptSubmit"),
+        )
+        .absent(&[&["decision"]]),
+        reply(
+            "usage_get",
+            "usage.get",
+            &UsageResult {
+                snapshots: vec![UsageSnapshot {
+                    cli: Harness::Claude,
+                    plan_name: None,
+                    windows: vec![UsageWindow {
+                        id: UsageWindowId::Session,
+                        used_percent: 12.5,
+                        resets_at: None,
+                    }],
+                    groups: None,
+                    fetched_at: 1_765_843_200_000,
+                    status: UsageStatus::Ok,
+                }],
+            },
+        )
         .ints(&[&["snapshots", "0", "fetchedAt"]])
         .absent(&[&["snapshots", "0", "groups"]])
-        .nulls(&[&["snapshots", "0", "planName"], &["snapshots", "0", "windows", "0", "resetsAt"]]),
+        .nulls(&[
+            &["snapshots", "0", "planName"],
+            &["snapshots", "0", "windows", "0", "resetsAt"],
+        ]),
     ]
 }
 
@@ -336,7 +415,10 @@ fn read_dir_json(dir: &Path) -> BTreeMap<String, String> {
 // 잡는 결함: 송신 경로나 메시지 타입이 바뀌었는데 저장소 견본(=TS 쪽 계약 검사 대상)이 옛 모양으로 남는다.
 #[test]
 fn serialization_samples() {
-    let fresh: BTreeMap<String, String> = samples().iter().map(|s| (format!("{}.json", s.name), render(s))).collect();
+    let fresh: BTreeMap<String, String> = samples()
+        .iter()
+        .map(|s| (format!("{}.json", s.name), render(s)))
+        .collect();
     let write_to = |dir: &Path| {
         std::fs::create_dir_all(dir).unwrap();
         for old in read_dir_json(dir).keys() {

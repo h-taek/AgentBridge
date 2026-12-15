@@ -74,7 +74,9 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::time::Duration;
 
-pub use crate::core::{Core, HostId, HostInfo, NewNotice, NoticeTarget, OpGuard, Phase, SpawnReservation, WeakCore};
+pub use crate::core::{
+    Core, HostId, HostInfo, NewNotice, NoticeTarget, OpGuard, Phase, SpawnReservation, WeakCore,
+};
 pub use crate::error::{CoreError, ErrorKind};
 pub use crate::fsutil::atomic_write;
 pub use crate::paths::{HomeEnv, Paths};
@@ -173,7 +175,14 @@ impl StartOptions {
 
     /// 환경 변수를 값으로 준다(시험).
     pub fn with_env(home: HomeEnv, dev: bool, env: BTreeMap<String, String>) -> StartOptions {
-        StartOptions { home, dev, idle_grace: IDLE_GRACE, init_log: false, env, require_installed: None }
+        StartOptions {
+            home,
+            dev,
+            idle_grace: IDLE_GRACE,
+            init_log: false,
+            env,
+            require_installed: None,
+        }
     }
 }
 
@@ -202,10 +211,14 @@ pub async fn start(opts: StartOptions) -> Result<Core, StartError> {
 }
 
 /// `start`와 같고, `configure`가 `register_all` 뒤에 처리기·구현을 덮어쓸 수 있다(시험용).
-pub async fn start_with(opts: StartOptions, configure: impl FnOnce(&mut Registry)) -> Result<Core, StartError> {
+pub async fn start_with(
+    opts: StartOptions,
+    configure: impl FnOnce(&mut Registry),
+) -> Result<Core, StartError> {
     let paths = Paths::new(&opts.home, opts.dev);
     std::fs::create_dir_all(paths.root())?;
-    let lock = single_instance::InstanceLock::try_acquire(&paths.core_lock())?.ok_or(StartError::AlreadyRunning)?;
+    let lock = single_instance::InstanceLock::try_acquire(&paths.core_lock())?
+        .ok_or(StartError::AlreadyRunning)?;
     if let Some(exe) = &opts.require_installed
         && let Err(why) = check_installed(&opts.home, exe)
     {
@@ -222,7 +235,14 @@ pub async fn start_with(opts: StartOptions, configure: impl FnOnce(&mut Registry
     registry.allow_override = true;
     configure(&mut registry);
 
-    let core = Core::new(opts.home, paths, VERSION.to_owned(), opts.env, opts.idle_grace, registry);
+    let core = Core::new(
+        opts.home,
+        paths,
+        VERSION.to_owned(),
+        opts.env,
+        opts.idle_grace,
+        registry,
+    );
     *core.0.lock.lock().expect("lock") = Some(lock);
 
     let mut failures: Vec<String> = Vec::new();
@@ -250,7 +270,9 @@ pub async fn start_with(opts: StartOptions, configure: impl FnOnce(&mut Registry
             Some(NewNotice {
                 kind: protocol::NoticeKind::RecoveryFailed,
                 harness: None,
-                message: format!("복구 실패: {reason}, core.log 참고. 저장소를 바꾸는 요청은 받지 않는다."),
+                message: format!(
+                    "복구 실패: {reason}, core.log 참고. 저장소를 바꾸는 요청은 받지 않는다."
+                ),
                 actions: vec![],
             }),
         );
@@ -281,12 +303,19 @@ pub async fn start_with(opts: StartOptions, configure: impl FnOnce(&mut Registry
 /// 실행 파일 `exe`가 설치본이고, 설치본의 `--version`이 이 버전과 같은가. 아니면 사유.
 fn check_installed(home: &HomeEnv, exe: &Path) -> Result<(), String> {
     let installed = home.installed_exe();
-    let same = match (std::fs::canonicalize(exe), std::fs::canonicalize(&installed)) {
+    let same = match (
+        std::fs::canonicalize(exe),
+        std::fs::canonicalize(&installed),
+    ) {
         (Ok(a), Ok(b)) => a == b,
         _ => false,
     };
     if !same {
-        return Err(format!("{} (설치본 {})", exe.display(), installed.display()));
+        return Err(format!(
+            "{} (설치본 {})",
+            exe.display(),
+            installed.display()
+        ));
     }
     let out = std::process::Command::new(&installed)
         .arg("--version")
@@ -306,7 +335,12 @@ impl Core {
     /// 시험용: 이 프로세스 안에서 `home`을 HOME으로 삼는 core를 띄운다(하니스 폴더 덮어쓰기 없음).
     /// 환경 변수는 비어 있다(이 프로세스의 환경을 읽지 않는다).
     pub async fn start_in_process(home: &Path, dev: bool) -> Result<Core, StartError> {
-        start(StartOptions::with_env(HomeEnv::isolated(home), dev, BTreeMap::new())).await
+        start(StartOptions::with_env(
+            HomeEnv::isolated(home),
+            dev,
+            BTreeMap::new(),
+        ))
+        .await
     }
 
     /// 시험용: `configure`로 처리기·구현을 가짜로 바꿔 띄운다.
@@ -315,6 +349,10 @@ impl Core {
         dev: bool,
         configure: impl FnOnce(&mut Registry),
     ) -> Result<Core, StartError> {
-        start_with(StartOptions::with_env(HomeEnv::isolated(home), dev, BTreeMap::new()), configure).await
+        start_with(
+            StartOptions::with_env(HomeEnv::isolated(home), dev, BTreeMap::new()),
+            configure,
+        )
+        .await
     }
 }

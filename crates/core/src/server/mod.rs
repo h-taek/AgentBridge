@@ -21,7 +21,9 @@ use crate::error::{CoreError, ErrorKind};
 use crate::paths::Paths;
 use crate::protocol::codec::{LineSplitter, encode_reply, parse_request};
 use crate::protocol::methods;
-use crate::protocol::{ClientKind, CloseReason, Empty, Event, HelloParams, HelloResult, Method, PROTOCOL, RpcError};
+use crate::protocol::{
+    ClientKind, CloseReason, Empty, Event, HelloParams, HelloResult, Method, PROTOCOL, RpcError,
+};
 use crate::registry::{ConnInfo, Ctx, NoticeActionCtx, Registry, SessionIdentity};
 use conn::ConnShared;
 
@@ -49,7 +51,9 @@ pub(crate) fn spawn_accept(core: &Core, listener: UnixListener) {
     let weak = core.downgrade();
     let task = tokio::spawn(async move {
         loop {
-            let Ok((stream, _)) = listener.accept().await else { continue };
+            let Ok((stream, _)) = listener.accept().await else {
+                continue;
+            };
             let Some(core) = weak.upgrade() else { break };
             let conn_id = NEXT_CONN.fetch_add(1, Ordering::Relaxed);
             tokio::spawn(serve_conn(core, stream, conn_id));
@@ -79,7 +83,11 @@ struct Conn {
 
 async fn serve_conn(core: Core, stream: UnixStream, conn_id: u64) {
     let shared = Arc::new(ConnShared::new(conn_id));
-    core.0.conns.lock().expect("conns").insert(conn_id, shared.clone());
+    core.0
+        .conns
+        .lock()
+        .expect("conns")
+        .insert(conn_id, shared.clone());
     if core.is_stopped() {
         shared.kill();
     }
@@ -106,7 +114,12 @@ async fn serve_conn(core: Core, stream: UnixStream, conn_id: u64) {
         w.kill();
     });
 
-    let mut conn = Conn { core: core.clone(), shared: shared.clone(), state: State::AwaitHello, app: None };
+    let mut conn = Conn {
+        core: core.clone(),
+        shared: shared.clone(),
+        state: State::AwaitHello,
+        app: None,
+    };
     let mut splitter = LineSplitter::new();
     let mut chunk = vec![0u8; READ_CHUNK];
     'read: loop {
@@ -117,7 +130,9 @@ async fn serve_conn(core: Core, stream: UnixStream, conn_id: u64) {
             },
             _ = shared.killed() => break,
         };
-        let Ok(lines) = splitter.feed(&chunk[..n]) else { break };
+        let Ok(lines) = splitter.feed(&chunk[..n]) else {
+            break;
+        };
         for line in lines {
             if shared.is_killed() {
                 break 'read;
@@ -129,7 +144,10 @@ async fn serve_conn(core: Core, stream: UnixStream, conn_id: u64) {
     if let State::Host(h) = &conn.state {
         core.detach_host(h);
     }
-    if tokio::time::timeout(LINGER, shared.writer_finished()).await.is_err() {
+    if tokio::time::timeout(LINGER, shared.writer_finished())
+        .await
+        .is_err()
+    {
         shared.kill();
     }
     let _ = writer.await;
@@ -148,7 +166,13 @@ impl Conn {
             State::Hook(s) => (ClientKind::Hook, None, Some(s.clone())),
             _ => (ClientKind::Host, None, None),
         };
-        ConnInfo { conn_id: self.shared.id, kind, host_id, app: self.app, session }
+        ConnInfo {
+            conn_id: self.shared.id,
+            kind,
+            host_id,
+            app: self.app,
+            session,
+        }
     }
 
     /// 한 줄을 수락한다. 처리기는 따로 돌리고 기다리지 않는다.
@@ -269,7 +293,9 @@ impl Conn {
             State::Host(_) => method != methods::CliRun::NAME && method != methods::HookEvent::NAME,
         };
         if !kind_ok {
-            return Err(CoreError::not_allowed(format!("이 연결은 {method}를 부를 수 없다")));
+            return Err(CoreError::not_allowed(format!(
+                "이 연결은 {method}를 부를 수 없다"
+            )));
         }
         Ok(())
     }
@@ -278,8 +304,8 @@ impl Conn {
         if !matches!(self.state, State::AwaitHello) {
             return Err(CoreError::invalid("hello를 두 번 보냈다"));
         }
-        let p: HelloParams =
-            serde_json::from_value(params).map_err(|e| CoreError::invalid(format!("hello 인자가 틀렸다: {e}")))?;
+        let p: HelloParams = serde_json::from_value(params)
+            .map_err(|e| CoreError::invalid(format!("hello 인자가 틀렸다: {e}")))?;
         let core = self.core.clone();
         if core.is_closing() {
             return Err(CoreError::closing());
@@ -295,9 +321,12 @@ impl Conn {
             ClientKind::Host => {
                 if p.version != core.version() {
                     self.state = State::Mismatched;
-                    return Err(CoreError::new(ErrorKind::VersionMismatch, "화면과 core의 버전이 다르다")
-                        .with_core_version(core.version())
-                        .with_running_sessions(running));
+                    return Err(CoreError::new(
+                        ErrorKind::VersionMismatch,
+                        "화면과 core의 버전이 다르다",
+                    )
+                    .with_core_version(core.version())
+                    .with_running_sessions(running));
                 }
                 self.app = p.app;
                 let host_id = core.attach_host(p.app, self.shared.clone())?;
@@ -307,14 +336,23 @@ impl Conn {
             ClientKind::Cli | ClientKind::Hook => {
                 if p.protocol != PROTOCOL {
                     self.state = State::Rejected;
-                    return Err(CoreError::new(ErrorKind::ProtocolMismatch, "CLI와 core의 protocol이 다르다")
-                        .with_core_version(core.version()));
+                    return Err(CoreError::new(
+                        ErrorKind::ProtocolMismatch,
+                        "CLI와 core의 protocol이 다르다",
+                    )
+                    .with_core_version(core.version()));
                 }
-                let s = p.session.ok_or_else(|| CoreError::invalid("CLI·훅 연결은 session을 싣는다"))?;
+                let s = p
+                    .session
+                    .ok_or_else(|| CoreError::invalid("CLI·훅 연결은 session을 싣는다"))?;
                 let ws_dir = PathBuf::from(&s.workspace_dir);
                 let workspace_id = match Paths::from_ws_dir(core.home(), &ws_dir) {
                     Some((paths, id)) if paths.root() == core.paths().root() => id,
-                    _ => return Err(CoreError::invalid("AGENTBRIDGE_WS_DIR가 이 core의 저장소 루트 밖을 가리킨다")),
+                    _ => {
+                        return Err(CoreError::invalid(
+                            "AGENTBRIDGE_WS_DIR가 이 core의 저장소 루트 밖을 가리킨다",
+                        ));
+                    }
                 };
                 let session_id = s.session_id.filter(|v| !v.is_empty());
                 if let Some(sid) = &session_id
@@ -322,8 +360,16 @@ impl Conn {
                 {
                     return Err(CoreError::invalid(format!("세션 id 형식이 틀렸다: {sid}")));
                 }
-                let ident = SessionIdentity { workspace_dir: ws_dir, workspace_id, session_id };
-                self.state = if p.client == ClientKind::Cli { State::Cli(ident) } else { State::Hook(ident) };
+                let ident = SessionIdentity {
+                    workspace_dir: ws_dir,
+                    workspace_id,
+                    session_id,
+                };
+                self.state = if p.client == ClientKind::Cli {
+                    State::Cli(ident)
+                } else {
+                    State::Hook(ident)
+                };
                 Ok(serde_json::to_value(result(None))?)
             }
         }
@@ -331,13 +377,24 @@ impl Conn {
 }
 
 /// CLI·훅 연결의 세션이 저장소에 있는가(B2-1 `SessionDirectory`).
-async fn check_session_exists(core: &Core, identity: Option<SessionIdentity>) -> Result<(), CoreError> {
+async fn check_session_exists(
+    core: &Core,
+    identity: Option<SessionIdentity>,
+) -> Result<(), CoreError> {
     let Some(s) = identity else { return Ok(()) };
-    let Some(sid) = s.session_id else { return Ok(()) };
-    if core.session_directory().exists(core.clone(), s.workspace_id, sid.clone()).await {
+    let Some(sid) = s.session_id else {
+        return Ok(());
+    };
+    if core
+        .session_directory()
+        .exists(core.clone(), s.workspace_id, sid.clone())
+        .await
+    {
         Ok(())
     } else {
-        Err(CoreError::not_found(format!("저장소에 없는 세션이다: {sid}")))
+        Err(CoreError::not_found(format!(
+            "저장소에 없는 세션이다: {sid}"
+        )))
     }
 }
 
@@ -352,8 +409,10 @@ pub fn register(r: &mut Registry) {
         Ok(Empty {})
     });
     r.handle::<methods::NoticeAction, _, _>(|ctx, p| async move {
-        let (kind, harness) =
-            ctx.core.notice_kind(&p.notice_id).ok_or_else(|| CoreError::not_found("모르는 알림이다"))?;
+        let (kind, harness) = ctx
+            .core
+            .notice_kind(&p.notice_id)
+            .ok_or_else(|| CoreError::not_found("모르는 알림이다"))?;
         let f = ctx
             .core
             .0
@@ -364,7 +423,13 @@ pub fn register(r: &mut Registry) {
             .ok_or_else(|| CoreError::not_found("단추 처리기가 없는 알림이다"))?;
         f(
             ctx.core.clone(),
-            NoticeActionCtx { notice_id: p.notice_id, action_id: p.action_id, kind, harness, host_id: ctx.conn.host_id },
+            NoticeActionCtx {
+                notice_id: p.notice_id,
+                action_id: p.action_id,
+                kind,
+                harness,
+                host_id: ctx.conn.host_id,
+            },
         )
         .await?;
         Ok(Empty {})

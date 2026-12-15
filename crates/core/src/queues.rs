@@ -108,7 +108,10 @@ impl Lane {
     {
         let mut held = LockCtx::current().held;
         if let Some(bad) = held.iter().find(|k| k.rank() >= self.key.rank()) {
-            let msg = format!("쓰기 줄 순서 위반: {:?}을 쥔 채 {:?}을 잡으려 했다", bad, self.key);
+            let msg = format!(
+                "쓰기 줄 순서 위반: {:?}을 쥔 채 {:?}을 잡으려 했다",
+                bad, self.key
+            );
             tracing::error!("{msg}");
             return Err(CoreError::failed(msg));
         }
@@ -131,7 +134,9 @@ pub struct LockCtx {
 
 impl LockCtx {
     pub fn current() -> LockCtx {
-        LockCtx { held: HELD.try_with(|h| h.borrow().clone()).unwrap_or_default() }
+        LockCtx {
+            held: HELD.try_with(|h| h.borrow().clone()).unwrap_or_default(),
+        }
     }
 
     /// `fut`를 이 문맥(쥔 줄)을 물려받은 채로 돌린다.
@@ -154,20 +159,34 @@ mod tests {
             .session("s1")
             .run(|| async move {
                 let q3 = q2.clone();
-                q2.workspace("w1").run(|| async move { q3.memory().run(|| async {}).await }).await
+                q2.workspace("w1")
+                    .run(|| async move { q3.memory().run(|| async {}).await })
+                    .await
             })
             .await;
         assert!(matches!(ok, Ok(Ok(Ok(())))));
 
         // 금지: 워크스페이스 → 세션, 기억 → 설정, 같은 세션 줄 다시.
         let q2 = q.clone();
-        let r = q.workspace("w1").run(|| async move { q2.session("s1").run(|| async {}).await }).await.unwrap();
+        let r = q
+            .workspace("w1")
+            .run(|| async move { q2.session("s1").run(|| async {}).await })
+            .await
+            .unwrap();
         assert!(r.is_err());
         let q2 = q.clone();
-        let r = q.memory().run(|| async move { q2.settings().run(|| async {}).await }).await.unwrap();
+        let r = q
+            .memory()
+            .run(|| async move { q2.settings().run(|| async {}).await })
+            .await
+            .unwrap();
         assert!(r.is_err());
         let q2 = q.clone();
-        let r = q.session("s1").run(|| async move { q2.session("s1").run(|| async {}).await }).await.unwrap();
+        let r = q
+            .session("s1")
+            .run(|| async move { q2.session("s1").run(|| async {}).await })
+            .await
+            .unwrap();
         assert!(r.is_err(), "쥔 줄을 다시 잡으면 위반이다");
 
         // 줄 안에서 띄운 작업이 문맥을 물려받으면 같은 줄 재획득을 거절한다.
@@ -177,7 +196,9 @@ mod tests {
             .run(|| async move {
                 let ctx = LockCtx::current();
                 let q3 = q2.clone();
-                tokio::spawn(ctx.scope(async move { q3.workspace("w1").run(|| async {}).await })).await.unwrap()
+                tokio::spawn(ctx.scope(async move { q3.workspace("w1").run(|| async {}).await }))
+                    .await
+                    .unwrap()
             })
             .await
             .unwrap();

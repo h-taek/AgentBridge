@@ -18,8 +18,8 @@ use crate::harness::Harness;
 use crate::registry::Registry;
 use crate::settings::{SettingsError, SettingsPatch, SettingsValues};
 use crate::types::{
-    HookIssue, Ir, MemoryDoc, MemoryEntry, MemoryScope, ModelScore, ModelTier, SessionActivity, SessionKind, SessionMeta,
-    TurnRecord, UsageSnapshot,
+    HookIssue, Ir, MemoryDoc, MemoryEntry, MemoryScope, ModelScore, ModelTier, SessionActivity,
+    SessionKind, SessionMeta, TurnRecord, UsageSnapshot,
 };
 
 /// `hello.protocol`. CLI·훅과 core 사이 메시지 모양이 바뀌면 올린다.
@@ -81,13 +81,25 @@ impl From<&CoreError> for RpcError {
 
 impl RpcError {
     pub fn parse_error(message: impl Into<String>) -> Self {
-        RpcError { code: -32700, message: message.into(), data: None }
+        RpcError {
+            code: -32700,
+            message: message.into(),
+            data: None,
+        }
     }
     pub fn invalid_request(message: impl Into<String>) -> Self {
-        RpcError { code: -32600, message: message.into(), data: None }
+        RpcError {
+            code: -32600,
+            message: message.into(),
+            data: None,
+        }
     }
     pub fn method_not_found(method: &str) -> Self {
-        RpcError { code: -32601, message: format!("모르는 요청이다: {method}"), data: None }
+        RpcError {
+            code: -32601,
+            message: format!("모르는 요청이다: {method}"),
+            data: None,
+        }
     }
     /// 도메인 오류로 되돌린다. 표준 오류는 `failed`로 본다.
     pub fn to_core_error(&self) -> CoreError {
@@ -927,20 +939,36 @@ pub struct CliRunResult {
 
 impl CliRunResult {
     pub fn ok(stdout: impl Into<String>) -> Self {
-        CliRunResult { stdout: stdout.into(), stderr: String::new(), exit_code: 0 }
+        CliRunResult {
+            stdout: stdout.into(),
+            stderr: String::new(),
+            exit_code: 0,
+        }
     }
     pub fn err(stderr: impl Into<String>, exit_code: i32) -> Self {
-        CliRunResult { stdout: String::new(), stderr: stderr.into(), exit_code }
+        CliRunResult {
+            stdout: String::new(),
+            stderr: stderr.into(),
+            exit_code,
+        }
     }
 }
 
 /// 훅 헬퍼가 함께 보내는 세션 id 폴백용 환경 변수.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, TS)]
 pub struct HookEnv {
-    #[serde(rename = "CODEX_THREAD_ID", default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        rename = "CODEX_THREAD_ID",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
     #[ts(optional)]
     pub codex_thread_id: Option<String>,
-    #[serde(rename = "ANTIGRAVITY_CONVERSATION_ID", default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        rename = "ANTIGRAVITY_CONVERSATION_ID",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
     #[ts(optional)]
     pub antigravity_conversation_id: Option<String>,
 }
@@ -982,9 +1010,15 @@ impl HookOutput {
     pub fn empty_for(agent: Harness, event: &str) -> HookOutput {
         let stop = event == "Stop" || event == "StopFailure";
         match (agent, stop) {
-            (Harness::Agy, true) => HookOutput { decision: Some("stop".into()), ..Default::default() },
+            (Harness::Agy, true) => HookOutput {
+                decision: Some("stop".into()),
+                ..Default::default()
+            },
             (Harness::Agy, false) => HookOutput::default(),
-            (_, true) => HookOutput { suppress_output: Some(true), ..Default::default() },
+            (_, true) => HookOutput {
+                suppress_output: Some(true),
+                ..Default::default()
+            },
             (_, false) => HookOutput {
                 hook_specific_output: Some(HookSpecificOutput {
                     hook_event_name: event.to_owned(),
@@ -1089,7 +1123,11 @@ pub fn export_ts(dir: &Path) -> Result<(), String> {
     methods::export_types(&cfg).map_err(|e| e.to_string())?;
     let mut names: BTreeSet<String> = BTreeSet::new();
     for entry in std::fs::read_dir(dir).map_err(|e| e.to_string())? {
-        let name = entry.map_err(|e| e.to_string())?.file_name().to_string_lossy().into_owned();
+        let name = entry
+            .map_err(|e| e.to_string())?
+            .file_name()
+            .to_string_lossy()
+            .into_owned();
         if let Some(stem) = name.strip_suffix(".ts")
             && stem != "index"
             && stem != "methods"
@@ -1097,8 +1135,10 @@ pub fn export_ts(dir: &Path) -> Result<(), String> {
             names.insert(stem.to_owned());
         }
     }
-    std::fs::write(dir.join("methods.ts"), methods::methods_ts(&cfg, &names)).map_err(|e| e.to_string())?;
-    let mut index = String::from("// 생성 파일이다. crates/core의 protocol 시험이 만든다. 고치지 않는다.\n");
+    std::fs::write(dir.join("methods.ts"), methods::methods_ts(&cfg, &names))
+        .map_err(|e| e.to_string())?;
+    let mut index =
+        String::from("// 생성 파일이다. crates/core의 protocol 시험이 만든다. 고치지 않는다.\n");
     for n in &names {
         index.push_str(&format!("export type {{ {n} }} from \"./{n}\";\n"));
     }
@@ -1123,7 +1163,10 @@ mod tests {
             s(Harness::Codex, "UserPromptSubmit"),
             r#"{"hookSpecificOutput":{"hookEventName":"UserPromptSubmit","additionalContext":""},"suppressOutput":true}"#
         );
-        assert_eq!(s(Harness::Claude, "StopFailure"), r#"{"suppressOutput":true}"#);
+        assert_eq!(
+            s(Harness::Claude, "StopFailure"),
+            r#"{"suppressOutput":true}"#
+        );
         assert_eq!(s(Harness::Agy, "PreInvocation"), "{}");
         assert_eq!(s(Harness::Agy, "Stop"), r#"{"decision":"stop"}"#);
     }

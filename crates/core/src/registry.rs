@@ -10,8 +10,8 @@ use std::sync::{Arc, Mutex};
 use serde_json::Value;
 
 use crate::contracts::{
-    CompactionTrigger, PtyHost, RunningSessions, SessionDirectory, SessionLifecycle, SessionNames, SubagentOps,
-    TurnEvents, UsageView, ViewerLookup,
+    CompactionTrigger, PtyHost, RunningSessions, SessionDirectory, SessionLifecycle, SessionNames,
+    SubagentOps, TurnEvents, UsageView, ViewerLookup,
 };
 use crate::core::{Core, HostId};
 use crate::error::CoreError;
@@ -36,7 +36,11 @@ pub struct Ctx {
 
 impl Ctx {
     pub(crate) fn new(core: Core, conn: ConnInfo) -> Ctx {
-        Ctx { core, conn, after_reply: Arc::new(Mutex::new(AfterReply::Pending(vec![]))) }
+        Ctx {
+            core,
+            conn,
+            after_reply: Arc::new(Mutex::new(AfterReply::Pending(vec![]))),
+        }
     }
 
     /// 답을 보낼 줄에 넣은 뒤에 돌릴 일. 답을 이미 넣은 뒤(처리기가 띄운 다른 작업에서) 부르면 바로 띄운다.
@@ -52,7 +56,10 @@ impl Ctx {
     }
 
     pub(crate) fn take_after_reply(&self) -> Vec<BoxFuture<'static, ()>> {
-        match std::mem::replace(&mut *self.after_reply.lock().expect("after_reply"), AfterReply::Sent) {
+        match std::mem::replace(
+            &mut *self.after_reply.lock().expect("after_reply"),
+            AfterReply::Sent,
+        ) {
             AfterReply::Pending(v) => v,
             AfterReply::Sent => vec![],
         }
@@ -107,17 +114,22 @@ pub struct WorkspaceRegistered {
     pub workspace_path: PathBuf,
 }
 
-pub(crate) type RequestFn = Arc<dyn Fn(Ctx, Value) -> BoxFuture<'static, Result<Value, CoreError>> + Send + Sync>;
+pub(crate) type RequestFn =
+    Arc<dyn Fn(Ctx, Value) -> BoxFuture<'static, Result<Value, CoreError>> + Send + Sync>;
 pub(crate) type SessionKeyFn = Arc<dyn Fn(&Value) -> Option<String> + Send + Sync>;
-pub(crate) type CliFn = Arc<dyn Fn(CliCtx, Vec<String>) -> BoxFuture<'static, CliRunResult> + Send + Sync>;
+pub(crate) type CliFn =
+    Arc<dyn Fn(CliCtx, Vec<String>) -> BoxFuture<'static, CliRunResult> + Send + Sync>;
 pub(crate) type NoticeActionFn =
     Arc<dyn Fn(Core, NoticeActionCtx) -> BoxFuture<'static, Result<(), CoreError>> + Send + Sync>;
-pub(crate) type WorkspaceRegisteredFn =
-    Arc<dyn Fn(Core, WorkspaceRegistered) -> BoxFuture<'static, Result<(), CoreError>> + Send + Sync>;
+pub(crate) type WorkspaceRegisteredFn = Arc<
+    dyn Fn(Core, WorkspaceRegistered) -> BoxFuture<'static, Result<(), CoreError>> + Send + Sync,
+>;
 pub(crate) type HostFn = Arc<dyn Fn(Core, HostId) -> BoxFuture<'static, ()> + Send + Sync>;
-pub(crate) type HostWorkspacesFn = Arc<dyn Fn(Core, HostId, Vec<String>) -> BoxFuture<'static, ()> + Send + Sync>;
+pub(crate) type HostWorkspacesFn =
+    Arc<dyn Fn(Core, HostId, Vec<String>) -> BoxFuture<'static, ()> + Send + Sync>;
 pub(crate) type ShutdownFn = Arc<dyn Fn(Core, CloseReason) -> BoxFuture<'static, ()> + Send + Sync>;
-pub(crate) type StartupFn = Arc<dyn Fn(Core) -> BoxFuture<'static, Result<(), CoreError>> + Send + Sync>;
+pub(crate) type StartupFn =
+    Arc<dyn Fn(Core) -> BoxFuture<'static, Result<(), CoreError>> + Send + Sync>;
 pub(crate) type WorkspaceFn = Arc<dyn Fn(Core, String) -> BoxFuture<'static, ()> + Send + Sync>;
 
 pub(crate) struct RequestEntry {
@@ -190,7 +202,12 @@ impl Registry {
         Arc::new(move |ctx, raw| {
             let params: Result<M::Params, _> = serde_json::from_value(raw);
             match params {
-                Err(e) => Box::pin(async move { Err(CoreError::invalid(format!("{} 인자가 틀렸다: {e}", M::NAME))) }),
+                Err(e) => Box::pin(async move {
+                    Err(CoreError::invalid(format!(
+                        "{} 인자가 틀렸다: {e}",
+                        M::NAME
+                    )))
+                }),
                 Ok(p) => {
                     let fut = f(ctx, p);
                     Box::pin(async move {
@@ -209,7 +226,14 @@ impl Registry {
         F: Fn(Ctx, M::Params) -> Fut + Send + Sync + 'static,
         Fut: Future<Output = Result<M::Result, CoreError>> + Send + 'static,
     {
-        self.put_request(M::NAME, RequestEntry { mutating: crate::protocol::methods::is_mutating(M::NAME), session_key: None, f: Self::wrap::<M, F, Fut>(f) });
+        self.put_request(
+            M::NAME,
+            RequestEntry {
+                mutating: crate::protocol::methods::is_mutating(M::NAME),
+                session_key: None,
+                f: Self::wrap::<M, F, Fut>(f),
+            },
+        );
     }
 
     /// 세션 순서가 필요한 요청(spec/03 7.3절의 입력·초점·크기). 서버가 메시지를 읽은 자리에서 순번을 매겨
@@ -222,18 +246,32 @@ impl Registry {
         F: Fn(Ctx, M::Params) -> Fut + Send + Sync + 'static,
         Fut: Future<Output = Result<M::Result, CoreError>> + Send + 'static,
     {
-        let key: SessionKeyFn =
-            Arc::new(move |v| serde_json::from_value::<M::Params>(v.clone()).ok().map(|p| session_of(&p)));
-        self.put_request(M::NAME, RequestEntry {
+        let key: SessionKeyFn = Arc::new(move |v| {
+            serde_json::from_value::<M::Params>(v.clone())
+                .ok()
+                .map(|p| session_of(&p))
+        });
+        self.put_request(
+            M::NAME,
+            RequestEntry {
                 mutating: crate::protocol::methods::is_mutating(M::NAME),
                 session_key: Some(key),
                 f: Self::wrap::<M, F, Fut>(f),
-            });
+            },
+        );
     }
 
     fn put_cli(&mut self, name: &str, mutating: bool, f: CliFn) {
-        assert!(!name.is_empty() && name.split(' ').count() <= 2, "CLI 명령 이름은 낱말 한두 개다: {name}");
-        if self.cli.insert(name.to_owned(), CliEntry { mutating, f }).is_some() && !self.allow_override {
+        assert!(
+            !name.is_empty() && name.split(' ').count() <= 2,
+            "CLI 명령 이름은 낱말 한두 개다: {name}"
+        );
+        if self
+            .cli
+            .insert(name.to_owned(), CliEntry { mutating, f })
+            .is_some()
+            && !self.allow_override
+        {
             dup(name);
         }
     }
@@ -245,7 +283,11 @@ impl Registry {
         F: Fn(CliCtx, Vec<String>) -> Fut + Send + Sync + 'static,
         Fut: Future<Output = CliRunResult> + Send + 'static,
     {
-        self.put_cli(name, true, Arc::new(move |ctx, args| Box::pin(f(ctx, args))));
+        self.put_cli(
+            name,
+            true,
+            Arc::new(move |ctx, args| Box::pin(f(ctx, args))),
+        );
     }
 
     /// 저장소를 바꾸지 않는 CLI 명령(읽기 전용 core에서도 돈다).
@@ -254,7 +296,11 @@ impl Registry {
         F: Fn(CliCtx, Vec<String>) -> Fut + Send + Sync + 'static,
         Fut: Future<Output = CliRunResult> + Send + 'static,
     {
-        self.put_cli(name, false, Arc::new(move |ctx, args| Box::pin(f(ctx, args))));
+        self.put_cli(
+            name,
+            false,
+            Arc::new(move |ctx, args| Box::pin(f(ctx, args))),
+        );
     }
 
     /// 알림 단추 처리기. 종류마다 하나다.
@@ -277,7 +323,8 @@ impl Registry {
         F: Fn(Core, WorkspaceRegistered) -> Fut + Send + Sync + 'static,
         Fut: Future<Output = Result<(), CoreError>> + Send + 'static,
     {
-        self.workspace_registered.push(Arc::new(move |core, w| Box::pin(f(core, w))));
+        self.workspace_registered
+            .push(Arc::new(move |core, w| Box::pin(f(core, w))));
     }
 
     /// 화면이 연 워크스페이스를 알릴 때마다(`Core::set_host_workspaces`). 그 화면과 워크스페이스 id 전부를 받는다.
@@ -286,7 +333,8 @@ impl Registry {
         F: Fn(Core, HostId, Vec<String>) -> Fut + Send + Sync + 'static,
         Fut: Future<Output = ()> + Send + 'static,
     {
-        self.host_workspaces.push(Arc::new(move |core, h, w| Box::pin(f(core, h, w))));
+        self.host_workspaces
+            .push(Arc::new(move |core, h, w| Box::pin(f(core, h, w))));
     }
 
     /// 화면 연결이 끊겼다. 끊긴 화면은 이미 목록에서 빠졌다(`Core::if_host_alive`가 그 화면에 거짓을 준다).
@@ -295,7 +343,8 @@ impl Registry {
         F: Fn(Core, HostId) -> Fut + Send + Sync + 'static,
         Fut: Future<Output = ()> + Send + 'static,
     {
-        self.host_detached.push(Arc::new(move |core, h| Box::pin(f(core, h))));
+        self.host_detached
+            .push(Arc::new(move |core, h| Box::pin(f(core, h))));
     }
 
     /// 화면 하나의 보낼 줄이 4MiB를 넘어 `session.output`을 버리기 시작했다. 그 화면이 따라잡을 때까지 한 번만 불린다.
@@ -304,7 +353,8 @@ impl Registry {
         F: Fn(Core, HostId) -> Fut + Send + Sync + 'static,
         Fut: Future<Output = ()> + Send + 'static,
     {
-        self.host_overflow.push(Arc::new(move |core, h| Box::pin(f(core, h))));
+        self.host_overflow
+            .push(Arc::new(move |core, h| Box::pin(f(core, h))));
     }
 
     /// core가 내려간다. 수락한 요청이 끝난(또는 10초가 지난) 뒤, 연결을 닫기 전에 등록 순서대로 끝까지 기다린다.
@@ -313,7 +363,8 @@ impl Registry {
         F: Fn(Core, CloseReason) -> Fut + Send + Sync + 'static,
         Fut: Future<Output = ()> + Send + 'static,
     {
-        self.shutdown.push(Arc::new(move |core, r| Box::pin(f(core, r))));
+        self.shutdown
+            .push(Arc::new(move |core, r| Box::pin(f(core, r))));
     }
 
     /// 소켓을 열기 전 기동 할 일. 세 복구 함수 뒤 등록 순서대로 부른다. 실패를 돌려주면 core는 읽기 전용으로 뜬다.
@@ -332,7 +383,8 @@ impl Registry {
         F: Fn(Core, String) -> Fut + Send + Sync + 'static,
         Fut: Future<Output = ()> + Send + 'static,
     {
-        self.sessions_changed.push(Arc::new(move |core, w| Box::pin(f(core, w))));
+        self.sessions_changed
+            .push(Arc::new(move |core, w| Box::pin(f(core, w))));
     }
 
     fn put<T: ?Sized>(slot: &mut Option<Arc<T>>, v: Arc<T>, allow_override: bool, what: &str) {
@@ -343,42 +395,92 @@ impl Registry {
 
     /// B3-1.
     pub fn provide_pty_host(&mut self, v: Arc<dyn PtyHost>) {
-        Self::put(&mut self.services.pty_host, v, self.allow_override, "PtyHost");
+        Self::put(
+            &mut self.services.pty_host,
+            v,
+            self.allow_override,
+            "PtyHost",
+        );
     }
     /// B2-2.
     pub fn provide_turn_events(&mut self, v: Arc<dyn TurnEvents>) {
-        Self::put(&mut self.services.turn_events, v, self.allow_override, "TurnEvents");
+        Self::put(
+            &mut self.services.turn_events,
+            v,
+            self.allow_override,
+            "TurnEvents",
+        );
     }
     /// B3-3.
     pub fn provide_compaction_trigger(&mut self, v: Arc<dyn CompactionTrigger>) {
-        Self::put(&mut self.services.compaction_trigger, v, self.allow_override, "CompactionTrigger");
+        Self::put(
+            &mut self.services.compaction_trigger,
+            v,
+            self.allow_override,
+            "CompactionTrigger",
+        );
     }
     /// B4-1.
     pub fn provide_subagent_ops(&mut self, v: Arc<dyn SubagentOps>) {
-        Self::put(&mut self.services.subagent_ops, v, self.allow_override, "SubagentOps");
+        Self::put(
+            &mut self.services.subagent_ops,
+            v,
+            self.allow_override,
+            "SubagentOps",
+        );
     }
     /// B3-2.
     pub fn provide_running_sessions(&mut self, v: Arc<dyn RunningSessions>) {
-        Self::put(&mut self.services.running_sessions, v, self.allow_override, "RunningSessions");
+        Self::put(
+            &mut self.services.running_sessions,
+            v,
+            self.allow_override,
+            "RunningSessions",
+        );
     }
     /// B2-5.
     pub fn provide_usage_view(&mut self, v: Arc<dyn UsageView>) {
-        Self::put(&mut self.services.usage_view, v, self.allow_override, "UsageView");
+        Self::put(
+            &mut self.services.usage_view,
+            v,
+            self.allow_override,
+            "UsageView",
+        );
     }
     /// B2-1.
     pub fn provide_session_directory(&mut self, v: Arc<dyn SessionDirectory>) {
-        Self::put(&mut self.services.session_directory, v, self.allow_override, "SessionDirectory");
+        Self::put(
+            &mut self.services.session_directory,
+            v,
+            self.allow_override,
+            "SessionDirectory",
+        );
     }
     /// B3-2.
     pub fn provide_viewer_lookup(&mut self, v: Arc<dyn ViewerLookup>) {
-        Self::put(&mut self.services.viewer_lookup, v, self.allow_override, "ViewerLookup");
+        Self::put(
+            &mut self.services.viewer_lookup,
+            v,
+            self.allow_override,
+            "ViewerLookup",
+        );
     }
     /// B3-2(`harness_name`).
     pub fn provide_session_names(&mut self, v: Arc<dyn SessionNames>) {
-        Self::put(&mut self.services.session_names, v, self.allow_override, "SessionNames");
+        Self::put(
+            &mut self.services.session_names,
+            v,
+            self.allow_override,
+            "SessionNames",
+        );
     }
     /// B3-2(`sessions`).
     pub fn provide_session_lifecycle(&mut self, v: Arc<dyn SessionLifecycle>) {
-        Self::put(&mut self.services.session_lifecycle, v, self.allow_override, "SessionLifecycle");
+        Self::put(
+            &mut self.services.session_lifecycle,
+            v,
+            self.allow_override,
+            "SessionLifecycle",
+        );
     }
 }

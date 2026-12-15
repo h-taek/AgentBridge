@@ -84,7 +84,10 @@ impl FakePtyHandle {
     pub fn emit(&self, data: &[u8]) -> u64 {
         let mut s = self.state.lock().expect("fake");
         s.seq += 1;
-        let chunk = OutputChunk { seq: s.seq, data: data.to_vec() };
+        let chunk = OutputChunk {
+            seq: s.seq,
+            data: data.to_vec(),
+        };
         s.screen.extend_from_slice(data);
         s.backlog.push(chunk.clone());
         s.last_output_at = Some(SystemTime::now());
@@ -138,7 +141,11 @@ impl PtyHandle for FakePtyHandle {
         self.pid
     }
     fn write(&self, data: &[u8]) -> Result<(), CoreError> {
-        self.state.lock().expect("fake").written.extend_from_slice(data);
+        self.state
+            .lock()
+            .expect("fake")
+            .written
+            .extend_from_slice(data);
         Ok(())
     }
     fn resize(&self, cols: u16, rows: u16) -> Result<(), CoreError> {
@@ -150,12 +157,19 @@ impl PtyHandle for FakePtyHandle {
     }
     fn snapshot(&self) -> PtySnapshot {
         let s = self.state.lock().expect("fake");
-        PtySnapshot { seq: s.seq, data: s.screen.clone() }
+        PtySnapshot {
+            seq: s.seq,
+            data: s.screen.clone(),
+        }
     }
     fn subscribe(&self, from_seq: u64) -> Result<OutputSubscription, CoreError> {
         let (tx, rx) = OutputSubscription::channel(SUBSCRIPTION_CHUNKS);
         let mut s = self.state.lock().expect("fake");
-        let alive = s.backlog.iter().filter(|c| c.seq > from_seq).all(|c| tx.send(c.clone()));
+        let alive = s
+            .backlog
+            .iter()
+            .filter(|c| c.seq > from_seq)
+            .all(|c| tx.send(c.clone()));
         if alive && self.exit_tx.borrow().is_none() {
             s.subscribers.push(tx);
         }
@@ -191,16 +205,38 @@ pub struct FakeTurnEvents {
 }
 
 impl TurnEvents for FakeTurnEvents {
-    fn turn_started(&self, _core: Core, t: TurnTarget) -> BoxFuture<'static, Result<(), CoreError>> {
-        self.calls.lock().expect("fake").push(format!("started {}", t.session_id));
+    fn turn_started(
+        &self,
+        _core: Core,
+        t: TurnTarget,
+    ) -> BoxFuture<'static, Result<(), CoreError>> {
+        self.calls
+            .lock()
+            .expect("fake")
+            .push(format!("started {}", t.session_id));
         Box::pin(async { Ok(()) })
     }
-    fn turn_ended(&self, _core: Core, t: TurnTarget, s: TurnSignal) -> BoxFuture<'static, Result<(), CoreError>> {
-        self.calls.lock().expect("fake").push(format!("ended {} {}", t.session_id, s.event));
+    fn turn_ended(
+        &self,
+        _core: Core,
+        t: TurnTarget,
+        s: TurnSignal,
+    ) -> BoxFuture<'static, Result<(), CoreError>> {
+        self.calls
+            .lock()
+            .expect("fake")
+            .push(format!("ended {} {}", t.session_id, s.event));
         Box::pin(async { Ok(()) })
     }
-    fn session_ended(&self, _core: Core, t: TurnTarget) -> BoxFuture<'static, Result<(), CoreError>> {
-        self.calls.lock().expect("fake").push(format!("session_ended {}", t.session_id));
+    fn session_ended(
+        &self,
+        _core: Core,
+        t: TurnTarget,
+    ) -> BoxFuture<'static, Result<(), CoreError>> {
+        self.calls
+            .lock()
+            .expect("fake")
+            .push(format!("session_ended {}", t.session_id));
         Box::pin(async { Ok(()) })
     }
 }
@@ -228,12 +264,28 @@ pub struct FakeSubagentOps {
 }
 
 impl SubagentOps for FakeSubagentOps {
-    fn cleanup(&self, _core: Core, _ws: String, session_id: String) -> BoxFuture<'static, Result<(), CoreError>> {
+    fn cleanup(
+        &self,
+        _core: Core,
+        _ws: String,
+        session_id: String,
+    ) -> BoxFuture<'static, Result<(), CoreError>> {
         self.cleaned.lock().expect("fake").push(session_id);
         Box::pin(async { Ok(()) })
     }
-    fn subs_of(&self, _core: Core, _ws: String, main: String) -> BoxFuture<'static, Result<Vec<String>, CoreError>> {
-        let v = self.subs.lock().expect("fake").get(&main).cloned().unwrap_or_default();
+    fn subs_of(
+        &self,
+        _core: Core,
+        _ws: String,
+        main: String,
+    ) -> BoxFuture<'static, Result<Vec<String>, CoreError>> {
+        let v = self
+            .subs
+            .lock()
+            .expect("fake")
+            .get(&main)
+            .cloned()
+            .unwrap_or_default();
         Box::pin(async move { Ok(v) })
     }
 }
@@ -248,8 +300,15 @@ pub struct FakeRunningSessions {
 impl FakeRunningSessions {
     /// 도는 세션 `n`개(이름은 `s1`…).
     pub fn with_count(n: u32) -> FakeRunningSessions {
-        let v = (1..=n).map(|i| RunningSession { workspace_id: "ws".into(), session_id: format!("s{i}") }).collect();
-        FakeRunningSessions { sessions: Mutex::new(v) }
+        let v = (1..=n)
+            .map(|i| RunningSession {
+                workspace_id: "ws".into(),
+                session_id: format!("s{i}"),
+            })
+            .collect();
+        FakeRunningSessions {
+            sessions: Mutex::new(v),
+        }
     }
 }
 
@@ -286,13 +345,26 @@ pub struct FakeSessionDirectory {
 
 impl FakeSessionDirectory {
     pub fn all_exist() -> FakeSessionDirectory {
-        FakeSessionDirectory { all: true, known: Mutex::default() }
+        FakeSessionDirectory {
+            all: true,
+            known: Mutex::default(),
+        }
     }
 }
 
 impl SessionDirectory for FakeSessionDirectory {
-    fn exists(&self, _core: Core, workspace_id: String, session_id: String) -> BoxFuture<'static, bool> {
-        let yes = self.all || self.known.lock().expect("fake").contains(&(workspace_id, session_id));
+    fn exists(
+        &self,
+        _core: Core,
+        workspace_id: String,
+        session_id: String,
+    ) -> BoxFuture<'static, bool> {
+        let yes = self.all
+            || self
+                .known
+                .lock()
+                .expect("fake")
+                .contains(&(workspace_id, session_id));
         Box::pin(async move { yes })
     }
 }
@@ -306,7 +378,12 @@ pub struct FakeViewerLookup {
 
 impl ViewerLookup for FakeViewerLookup {
     fn viewers(&self, session_id: &str) -> Vec<HostId> {
-        self.viewers.lock().expect("fake").get(session_id).cloned().unwrap_or_default()
+        self.viewers
+            .lock()
+            .expect("fake")
+            .get(session_id)
+            .cloned()
+            .unwrap_or_default()
     }
 }
 
@@ -321,21 +398,37 @@ pub struct FakeSessionLifecycle {
 }
 
 impl SessionLifecycle for FakeSessionLifecycle {
-    fn create(&self, _core: Core, req: NewSession) -> BoxFuture<'static, Result<CreatedSession, CoreError>> {
+    fn create(
+        &self,
+        _core: Core,
+        req: NewSession,
+    ) -> BoxFuture<'static, Result<CreatedSession, CoreError>> {
         let mut c = self.created.lock().expect("fake");
         c.push(req);
         let id = format!("s{}", c.len());
-        Box::pin(async move { Ok(CreatedSession { session_id: id, model_session_id: None }) })
+        Box::pin(async move {
+            Ok(CreatedSession {
+                session_id: id,
+                model_session_id: None,
+            })
+        })
     }
     fn close(&self, _core: Core, session_id: String) -> BoxFuture<'static, Result<(), CoreError>> {
         self.closed.lock().expect("fake").push(session_id);
         Box::pin(async { Ok(()) })
     }
-    fn close_in_lane(&self, core: Core, session_id: String) -> BoxFuture<'static, Result<(), CoreError>> {
+    fn close_in_lane(
+        &self,
+        core: Core,
+        session_id: String,
+    ) -> BoxFuture<'static, Result<(), CoreError>> {
         self.close(core, session_id)
     }
     fn reserve_viewers(&self, _core: Core, session_id: String, hosts: Vec<HostId>) {
-        self.reserved.lock().expect("fake").push((session_id, hosts));
+        self.reserved
+            .lock()
+            .expect("fake")
+            .push((session_id, hosts));
     }
     fn size_of(&self, _session_id: &str) -> Option<(u16, u16)> {
         None
@@ -365,7 +458,9 @@ mod tests {
     async fn exit_is_kept_without_waiters() {
         let h = FakePtyHandle::new(80, 24);
         h.exit(3);
-        let e = tokio::time::timeout(std::time::Duration::from_secs(1), h.wait()).await.expect("wait가 멈췄다");
+        let e = tokio::time::timeout(std::time::Duration::from_secs(1), h.wait())
+            .await
+            .expect("wait가 멈췄다");
         assert_eq!(e.code, 3);
     }
 }

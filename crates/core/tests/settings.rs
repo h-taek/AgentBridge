@@ -13,11 +13,16 @@ fn read(t: &TestCore) -> String {
 
 /// 설정 파일을 미리 두고 core를 띄운다.
 async fn start_with_file(body: &str) -> TestCore {
-    let home = tempfile::Builder::new().prefix("ab").tempdir_in("/tmp").unwrap();
+    let home = tempfile::Builder::new()
+        .prefix("ab")
+        .tempdir_in("/tmp")
+        .unwrap();
     let root = home.path().join("agentbridge");
     std::fs::create_dir_all(&root).unwrap();
     std::fs::write(root.join("settings.json"), body).unwrap();
-    let core = agentbridge_core::Core::start_in_process(home.path(), false).await.unwrap();
+    let core = agentbridge_core::Core::start_in_process(home.path(), false)
+        .await
+        .unwrap();
     TestCore { home, core }
 }
 
@@ -27,14 +32,23 @@ async fn broken_file_uses_defaults_notifies_and_rejects_set() {
     let broken = "{ \"refine.policy\": \"off\", ";
     let t = start_with_file(broken).await;
     let mut h = t.host().await;
-    let notice = h.next_event_named("notice", Duration::from_secs(5)).await.expect("settings-invalid 알림");
+    let notice = h
+        .next_event_named("notice", Duration::from_secs(5))
+        .await
+        .expect("settings-invalid 알림");
     assert_eq!(notice["params"]["kind"], "settings-invalid");
 
     let got = h.request("settings.get", json!({})).await.unwrap();
     assert_eq!(got["values"]["refine.policy"], "active");
     assert_eq!(got["errors"].as_array().unwrap().len(), 1);
 
-    let e = h.request("settings.set", json!({ "patch": { "refine.policy": "priority" } })).await.unwrap_err();
+    let e = h
+        .request(
+            "settings.set",
+            json!({ "patch": { "refine.policy": "priority" } }),
+        )
+        .await
+        .unwrap_err();
     assert_eq!(kind(&e), "invalid");
     assert_eq!(read(&t), broken, "깨진 파일을 덮어쓰면 안 된다");
 }
@@ -44,13 +58,24 @@ async fn broken_file_uses_defaults_notifies_and_rejects_set() {
 async fn set_preserves_unknown_keys() {
     let t = start_with_file(r#"{"x.mine": {"a": 1}, "refine.policy": "off"}"#).await;
     let mut h = t.host().await;
-    h.request("settings.set", json!({ "patch": { "turns.assistantDetail": "full" } })).await.unwrap();
+    h.request(
+        "settings.set",
+        json!({ "patch": { "turns.assistantDetail": "full" } }),
+    )
+    .await
+    .unwrap();
     let file: Value = serde_json::from_str(&read(&t)).unwrap();
     assert_eq!(file["x.mine"], json!({ "a": 1 }));
     assert_eq!(file["refine.policy"], "off");
     assert_eq!(file["turns.assistantDetail"], "full");
     // 범위 밖 값은 거절하고 쓰지 않는다.
-    let e = h.request("settings.set", json!({ "patch": { "memory.maxArchiveSnapshots": 101 } })).await.unwrap_err();
+    let e = h
+        .request(
+            "settings.set",
+            json!({ "patch": { "memory.maxArchiveSnapshots": 101 } }),
+        )
+        .await
+        .unwrap_err();
     assert_eq!(kind(&e), "invalid");
     assert!(!read(&t).contains("maxArchiveSnapshots"));
 }
@@ -60,10 +85,22 @@ async fn set_preserves_unknown_keys() {
 async fn migrate_only_when_file_missing() {
     let t = TestCore::start().await;
     let mut h = t.host().await;
-    let r = h.request("settings.migrate", json!({ "values": { "refine.policy": "fixed" } })).await.unwrap();
+    let r = h
+        .request(
+            "settings.migrate",
+            json!({ "values": { "refine.policy": "fixed" } }),
+        )
+        .await
+        .unwrap();
     assert_eq!(r["written"], true);
     let before = read(&t);
-    let r = h.request("settings.migrate", json!({ "values": { "refine.policy": "off" } })).await.unwrap();
+    let r = h
+        .request(
+            "settings.migrate",
+            json!({ "values": { "refine.policy": "off" } }),
+        )
+        .await
+        .unwrap();
     assert_eq!(r["written"], false);
     assert_eq!(read(&t), before);
 }
@@ -76,7 +113,9 @@ async fn editor_change_is_picked_up() {
     let tmp = t.core.paths().root().join("settings.json.editor");
     std::fs::write(&tmp, r#"{"refine.policy": "priority"}"#).unwrap();
     std::fs::rename(&tmp, t.core.paths().settings_json()).unwrap();
-    h.next_event_named("settings.changed", Duration::from_secs(10)).await.expect("settings.changed");
+    h.next_event_named("settings.changed", Duration::from_secs(10))
+        .await
+        .expect("settings.changed");
     let got = h.request("settings.get", json!({})).await.unwrap();
     assert_eq!(got["values"]["refine.policy"], "priority");
 }
@@ -86,7 +125,13 @@ async fn editor_change_is_picked_up() {
 async fn migrate_validates_values() {
     let t = TestCore::start().await;
     let mut h = t.host().await;
-    let e = h.request("settings.migrate", json!({ "values": { "memory.maxArchiveSnapshots": 1000 } })).await.unwrap_err();
+    let e = h
+        .request(
+            "settings.migrate",
+            json!({ "values": { "memory.maxArchiveSnapshots": 1000 } }),
+        )
+        .await
+        .unwrap_err();
     assert_eq!(kind(&e), "invalid");
     assert!(!t.core.paths().settings_json().exists());
 }

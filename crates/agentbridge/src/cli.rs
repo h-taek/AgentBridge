@@ -4,7 +4,9 @@ use std::path::PathBuf;
 
 use agentbridge_core::cli_dispatch::{needs_identity, usage, valid_session_id};
 use agentbridge_core::paths::{HomeEnv, Paths};
-use agentbridge_core::protocol::{ClientKind, CliRunParams, CliRunResult, HelloParams, HelloSession, PROTOCOL};
+use agentbridge_core::protocol::{
+    CliRunParams, CliRunResult, ClientKind, HelloParams, HelloSession, PROTOCOL,
+};
 use agentbridge_core::{ErrorKind, VERSION};
 
 use crate::client::{self, CallError};
@@ -20,7 +22,10 @@ fn fail(msg: &str, code: i32) -> i32 {
 }
 
 pub fn run(args: &[String]) -> i32 {
-    let Some(ws_dir) = std::env::var_os("AGENTBRIDGE_WS_DIR").filter(|v| !v.is_empty()).map(PathBuf::from) else {
+    let Some(ws_dir) = std::env::var_os("AGENTBRIDGE_WS_DIR")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+    else {
         println!("{OUTSIDE}");
         return 0;
     };
@@ -35,7 +40,9 @@ pub fn run(args: &[String]) -> i32 {
         eprintln!("{}", usage());
         return 2;
     }
-    let session_id = std::env::var("AGENTBRIDGE_WS_SESSION").ok().filter(|s| !s.is_empty());
+    let session_id = std::env::var("AGENTBRIDGE_WS_SESSION")
+        .ok()
+        .filter(|s| !s.is_empty());
     if let Some(s) = &session_id
         && !valid_session_id(s)
     {
@@ -53,14 +60,31 @@ pub fn run(args: &[String]) -> i32 {
         app: None,
         version: VERSION.to_owned(),
         protocol: PROTOCOL,
-        session: Some(HelloSession { workspace_dir: ws_dir.to_string_lossy().into_owned(), session_id }),
+        session: Some(HelloSession {
+            workspace_dir: ws_dir.to_string_lossy().into_owned(),
+            session_id,
+        }),
     };
-    let params = serde_json::to_value(CliRunParams { argv: args.to_vec() }).expect("params serialize");
-    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().expect("tokio runtime");
-    let result =
-        rt.block_on(async { tokio::time::timeout(limit, client::call(&paths.core_sock(), &hello, "cli.run", params)).await });
+    let params = serde_json::to_value(CliRunParams {
+        argv: args.to_vec(),
+    })
+    .expect("params serialize");
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("tokio runtime");
+    let result = rt.block_on(async {
+        tokio::time::timeout(
+            limit,
+            client::call(&paths.core_sock(), &hello, "cli.run", params),
+        )
+        .await
+    });
     match result {
-        Err(_) => fail(&format!("core가 {}초 안에 답하지 않았다", limit.as_secs()), 1),
+        Err(_) => fail(
+            &format!("core가 {}초 안에 답하지 않았다", limit.as_secs()),
+            1,
+        ),
         Ok(Err(CallError::Connect)) => {
             eprintln!("{NO_CORE}");
             1

@@ -35,11 +35,18 @@ impl Reader {
             if let Some(l) = self.lines.pop_front() {
                 return Ok(l);
             }
-            let n = self.rd.read(&mut chunk).await.map_err(|e| CallError::Io(e.to_string()))?;
+            let n = self
+                .rd
+                .read(&mut chunk)
+                .await
+                .map_err(|e| CallError::Io(e.to_string()))?;
             if n == 0 {
                 return Err(CallError::Io("core 연결이 끊겼다".into()));
             }
-            let lines = self.splitter.feed(&chunk[..n]).map_err(|_| CallError::Io("core 답이 16MiB를 넘는다".into()))?;
+            let lines = self
+                .splitter
+                .feed(&chunk[..n])
+                .map_err(|_| CallError::Io("core 답이 16MiB를 넘는다".into()))?;
             self.lines.extend(lines);
         }
     }
@@ -47,12 +54,14 @@ impl Reader {
     async fn reply(&mut self, id: u64) -> Result<Value, CallError> {
         loop {
             let line = self.next_line().await?;
-            let v: Value = serde_json::from_slice(&line).map_err(|e| CallError::Io(e.to_string()))?;
+            let v: Value =
+                serde_json::from_slice(&line).map_err(|e| CallError::Io(e.to_string()))?;
             if v.get("id").and_then(Value::as_u64) != Some(id) {
                 continue;
             }
             if let Some(err) = v.get("error") {
-                let e: RpcError = serde_json::from_value(err.clone()).map_err(|e| CallError::Io(e.to_string()))?;
+                let e: RpcError = serde_json::from_value(err.clone())
+                    .map_err(|e| CallError::Io(e.to_string()))?;
                 return Err(CallError::Rpc(e.to_core_error()));
             }
             return Ok(v.get("result").cloned().unwrap_or(Value::Null));
@@ -61,14 +70,32 @@ impl Reader {
 }
 
 /// `hello` 뒤에 요청 하나를 보내고 결과를 받는다.
-pub async fn call(sock: &Path, hello: &HelloParams, method: &str, params: Value) -> Result<Value, CallError> {
-    let stream = UnixStream::connect(sock).await.map_err(|_| CallError::Connect)?;
+pub async fn call(
+    sock: &Path,
+    hello: &HelloParams,
+    method: &str,
+    params: Value,
+) -> Result<Value, CallError> {
+    let stream = UnixStream::connect(sock)
+        .await
+        .map_err(|_| CallError::Connect)?;
     let (rd, mut wr) = stream.into_split();
-    let mut reader = Reader { rd, splitter: LineSplitter::new(), lines: VecDeque::new() };
-    let mut send = async |id: u64, method: &str, params: Value| -> Result<(), CallError> {
-        wr.write_all(&encode_request(id, method, &params)).await.map_err(|e| CallError::Io(e.to_string()))
+    let mut reader = Reader {
+        rd,
+        splitter: LineSplitter::new(),
+        lines: VecDeque::new(),
     };
-    send(1, "hello", serde_json::to_value(hello).map_err(|e| CallError::Io(e.to_string()))?).await?;
+    let mut send = async |id: u64, method: &str, params: Value| -> Result<(), CallError> {
+        wr.write_all(&encode_request(id, method, &params))
+            .await
+            .map_err(|e| CallError::Io(e.to_string()))
+    };
+    send(
+        1,
+        "hello",
+        serde_json::to_value(hello).map_err(|e| CallError::Io(e.to_string()))?,
+    )
+    .await?;
     reader.reply(1).await?;
     send(2, method, params).await?;
     reader.reply(2).await

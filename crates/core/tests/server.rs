@@ -7,7 +7,9 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use agentbridge_core::contracts::fake::{FakeRunningSessions, FakeSessionDirectory};
-use agentbridge_core::protocol::{CliRunResult, Event, MAX_LINE_BYTES, PROTOCOL, SessionOutputParams};
+use agentbridge_core::protocol::{
+    CliRunResult, Event, MAX_LINE_BYTES, PROTOCOL, SessionOutputParams,
+};
 use agentbridge_core::{VERSION, protocol::methods};
 use common::{Client, TestCore, kind};
 use serde_json::{Value, json};
@@ -36,13 +38,26 @@ async fn hello_and_connection_kinds() {
 
     // 버전이 다른 host: version-mismatch + 도는 세션 수, 그 뒤 core.replace 말고는 not-allowed.
     let mut old = Client::connect(&t.sock()).await;
-    let e = old.hello(json!({ "client": "host", "version": "0.0.1", "protocol": PROTOCOL })).await.unwrap_err();
+    let e = old
+        .hello(json!({ "client": "host", "version": "0.0.1", "protocol": PROTOCOL }))
+        .await
+        .unwrap_err();
     assert_eq!(kind(&e), "version-mismatch");
     assert_eq!(e["data"]["runningSessions"], json!(1));
     assert_eq!(e["data"]["coreVersion"], json!(VERSION));
-    assert_eq!(kind(&old.request("session.list", json!({ "workspaceId": "w" })).await.unwrap_err()), "not-allowed");
+    assert_eq!(
+        kind(
+            &old.request("session.list", json!({ "workspaceId": "w" }))
+                .await
+                .unwrap_err()
+        ),
+        "not-allowed"
+    );
     // core.replace는 받는다(세션 수가 달라 sessions-changed로 답한다).
-    let e = old.request("core.replace", json!({ "expectedSessions": 0 })).await.unwrap_err();
+    let e = old
+        .request("core.replace", json!({ "expectedSessions": 0 }))
+        .await
+        .unwrap_err();
     assert_eq!(kind(&e), "sessions-changed");
 
     // protocol이 다른 cli: protocol-mismatch.
@@ -63,7 +78,10 @@ async fn unknown_session_is_not_found() {
     let t = TestCore::start().await; // 세션 명부가 비었다.
     let mut cli = Client::connect(&t.sock()).await;
     cli.hello_cli(&t.ws_dir("app-1a2b"), "ghost").await.unwrap();
-    let e = cli.request("cli.run", json!({ "argv": ["context"] })).await.unwrap_err();
+    let e = cli
+        .request("cli.run", json!({ "argv": ["context"] }))
+        .await
+        .unwrap_err();
     assert_eq!(kind(&e), "not-found");
 }
 
@@ -119,17 +137,29 @@ async fn slow_host_overflow_is_isolated() {
             seq,
             data_base64: chunk.clone(),
         }));
-        let v = fast.next_event_named("session.output", Duration::from_secs(5)).await.expect("읽는 화면은 출력을 모두 받아야 한다");
+        let v = fast
+            .next_event_named("session.output", Duration::from_secs(5))
+            .await
+            .expect("읽는 화면은 출력을 모두 받아야 한다");
         assert_eq!(v["params"]["seq"], seq);
     }
     let deadline = std::time::Instant::now() + Duration::from_secs(5);
     while !overflowed.lock().unwrap().contains(&slow_id) {
-        assert!(std::time::Instant::now() < deadline, "읽지 않는 화면은 줄 비움 신호를 받아야 한다");
+        assert!(
+            std::time::Instant::now() < deadline,
+            "읽지 않는 화면은 줄 비움 신호를 받아야 한다"
+        );
         tokio::task::yield_now().await;
     }
     let o = overflowed.lock().unwrap().clone();
-    assert!(o.contains(&slow_id), "읽지 않는 화면은 줄 비움 신호를 받아야 한다");
-    assert!(!o.contains(&fast_id), "읽는 화면은 줄 비움 신호를 받지 않아야 한다");
+    assert!(
+        o.contains(&slow_id),
+        "읽지 않는 화면은 줄 비움 신호를 받아야 한다"
+    );
+    assert!(
+        !o.contains(&fast_id),
+        "읽는 화면은 줄 비움 신호를 받지 않아야 한다"
+    );
     drop(slow);
 }
 
@@ -137,7 +167,10 @@ async fn slow_host_overflow_is_isolated() {
 async fn wait_hosts(t: &TestCore, n: usize) {
     let deadline = std::time::Instant::now() + Duration::from_secs(5);
     while t.core.host_count() != n {
-        assert!(std::time::Instant::now() < deadline, "화면 수가 {n}이 되지 않았다");
+        assert!(
+            std::time::Instant::now() < deadline,
+            "화면 수가 {n}이 되지 않았다"
+        );
         tokio::time::sleep(Duration::from_millis(5)).await;
     }
 }
@@ -156,7 +189,9 @@ async fn idle_shutdown_after_last_host() {
     drop(c);
     wait_hosts(&t, 0).await;
     let left = std::time::Instant::now();
-    tokio::time::timeout(Duration::from_secs(8), t.core.wait_stopped()).await.expect("마지막 화면이 떠나면 내려가야 한다");
+    tokio::time::timeout(Duration::from_secs(8), t.core.wait_stopped())
+        .await
+        .expect("마지막 화면이 떠나면 내려가야 한다");
     let took = left.elapsed();
     assert!(
         took >= Duration::from_millis(4900) && took < Duration::from_millis(5900),
@@ -169,21 +204,38 @@ async fn idle_shutdown_after_last_host() {
 // 잡는 결함: 화면이 물어본 뒤 세션이 새로 떴는데도 교체가 진행돼 그 세션이 말없이 끝난다(spec/03 2.2절).
 #[tokio::test]
 async fn replace_checks_running_sessions_and_shuts_down() {
-    let t = TestCore::start_with(|r| r.provide_running_sessions(Arc::new(FakeRunningSessions::with_count(1)))).await;
+    let t = TestCore::start_with(|r| {
+        r.provide_running_sessions(Arc::new(FakeRunningSessions::with_count(1)))
+    })
+    .await;
     let mut other = t.host().await;
     let mut newer = Client::connect(&t.sock()).await;
-    let e = newer.hello(json!({ "client": "host", "version": "9.9.9", "protocol": PROTOCOL })).await.unwrap_err();
+    let e = newer
+        .hello(json!({ "client": "host", "version": "9.9.9", "protocol": PROTOCOL }))
+        .await
+        .unwrap_err();
     assert_eq!(kind(&e), "version-mismatch");
 
-    let e = newer.request("core.replace", json!({ "expectedSessions": 0 })).await.unwrap_err();
+    let e = newer
+        .request("core.replace", json!({ "expectedSessions": 0 }))
+        .await
+        .unwrap_err();
     assert_eq!(kind(&e), "sessions-changed");
     assert_eq!(e["data"]["runningSessions"], json!(1));
     assert!(!t.core.is_closing());
 
-    newer.request("core.replace", json!({ "expectedSessions": 1 })).await.unwrap();
-    let ev = other.next_event_named("core.closing", Duration::from_secs(5)).await.expect("core.closing");
+    newer
+        .request("core.replace", json!({ "expectedSessions": 1 }))
+        .await
+        .unwrap();
+    let ev = other
+        .next_event_named("core.closing", Duration::from_secs(5))
+        .await
+        .expect("core.closing");
     assert_eq!(ev["params"]["reason"], "replace");
-    tokio::time::timeout(Duration::from_secs(5), t.core.wait_stopped()).await.unwrap();
+    tokio::time::timeout(Duration::from_secs(5), t.core.wait_stopped())
+        .await
+        .unwrap();
     assert!(!t.sock().exists());
     assert!(!t.core.paths().core_json().exists());
 }
@@ -198,14 +250,18 @@ async fn cli_run_dispatch() {
         r.cli("agent start", move |_ctx, args| {
             let c = c1.clone();
             async move {
-                c.lock().unwrap().push(format!("agent start {}", args.join(" ")));
+                c.lock()
+                    .unwrap()
+                    .push(format!("agent start {}", args.join(" ")));
                 CliRunResult::ok("started\n")
             }
         });
         r.cli("context", move |_ctx, args| {
             let c = c2.clone();
             async move {
-                c.lock().unwrap().push(format!("context {}", args.join(" ")));
+                c.lock()
+                    .unwrap()
+                    .push(format!("context {}", args.join(" ")));
                 CliRunResult::ok("ctx\n")
             }
         });
@@ -213,14 +269,32 @@ async fn cli_run_dispatch() {
     .await;
     let mut cli = Client::connect(&t.sock()).await;
     cli.hello_cli(&t.ws_dir("app-1a2b"), "s1").await.unwrap();
-    let run = async |cli: &mut Client, argv: Value| cli.request(methods_cli_run(), json!({ "argv": argv })).await.unwrap();
+    let run = async |cli: &mut Client, argv: Value| {
+        cli.request(methods_cli_run(), json!({ "argv": argv }))
+            .await
+            .unwrap()
+    };
 
-    assert_eq!(run(&mut cli, json!(["agent", "start", "--title", "t"])).await["stdout"], "started\n");
-    assert_eq!(run(&mut cli, json!(["context", "--x"])).await["stdout"], "ctx\n");
+    assert_eq!(
+        run(&mut cli, json!(["agent", "start", "--title", "t"])).await["stdout"],
+        "started\n"
+    );
+    assert_eq!(
+        run(&mut cli, json!(["context", "--x"])).await["stdout"],
+        "ctx\n"
+    );
     let r = run(&mut cli, json!(["agent", "foo"])).await;
     assert_eq!(r["exitCode"], 2);
-    assert!(r["stderr"].as_str().unwrap().contains("사용법: agentbridge <명령>"));
-    assert_eq!(*calls.lock().unwrap(), vec!["agent start --title t".to_owned(), "context --x".to_owned()]);
+    assert!(
+        r["stderr"]
+            .as_str()
+            .unwrap()
+            .contains("사용법: agentbridge <명령>")
+    );
+    assert_eq!(
+        *calls.lock().unwrap(),
+        vec!["agent start --title t".to_owned(), "context --x".to_owned()]
+    );
 }
 
 fn methods_cli_run() -> &'static str {
@@ -255,10 +329,20 @@ async fn replace_waits_for_accepted_work() {
         .unwrap();
     tokio::time::sleep(Duration::from_millis(100)).await;
     let mut newer = Client::connect(&t.sock()).await;
-    let _ = newer.hello(json!({ "client": "host", "version": "9.9.9", "protocol": PROTOCOL })).await;
-    newer.request("core.replace", json!({ "expectedSessions": 0 })).await.unwrap();
-    tokio::time::timeout(Duration::from_secs(15), t.core.wait_stopped()).await.unwrap();
-    assert_eq!(*order.lock().unwrap(), vec!["rename done", "shutdown hooks"]);
+    let _ = newer
+        .hello(json!({ "client": "host", "version": "9.9.9", "protocol": PROTOCOL }))
+        .await;
+    newer
+        .request("core.replace", json!({ "expectedSessions": 0 }))
+        .await
+        .unwrap();
+    tokio::time::timeout(Duration::from_secs(15), t.core.wait_stopped())
+        .await
+        .unwrap();
+    assert_eq!(
+        *order.lock().unwrap(),
+        vec!["rename done", "shutdown hooks"]
+    );
 }
 
 // 잡는 결함(검토 2): 읽지 않는 화면에 제어 이벤트가 4MiB를 넘게 쌓여도 연결을 닫지 않아 core 메모리가 끝없이 는다.
@@ -269,13 +353,16 @@ async fn control_event_overflow_closes_connection() {
     let host = slow.host_id.clone().unwrap();
     let big = "x".repeat(64 * 1024);
     for _ in 0..100 {
-        t.core.emit_to(&host, Event::Notice(agentbridge_core::protocol::NoticeEvent {
-            notice_id: "n".into(),
-            kind: agentbridge_core::protocol::NoticeKind::RefineFailed,
-            harness: None,
-            message: big.clone(),
-            actions: None,
-        }));
+        t.core.emit_to(
+            &host,
+            Event::Notice(agentbridge_core::protocol::NoticeEvent {
+                notice_id: "n".into(),
+                kind: agentbridge_core::protocol::NoticeKind::RefineFailed,
+                harness: None,
+                message: big.clone(),
+                actions: None,
+            }),
+        );
     }
     let mut got = 0;
     while let Some(v) = slow.next_event(Duration::from_secs(5)).await {
@@ -283,7 +370,10 @@ async fn control_event_overflow_closes_connection() {
             got += 1;
         }
     }
-    assert!(got < 100, "4MiB를 넘긴 제어 이벤트 뒤에는 연결이 닫혀야 한다(받은 수 {got})");
+    assert!(
+        got < 100,
+        "4MiB를 넘긴 제어 이벤트 뒤에는 연결이 닫혀야 한다(받은 수 {got})"
+    );
 }
 
 // 잡는 결함(검토 2): 넘침 처리가 PTY 출력마다 다시 떠 session.resync가 밀린 줄을 더 키운다.
@@ -301,7 +391,11 @@ async fn overflow_signal_once_per_episode() {
     let slow = t.host().await;
     let chunk = "x".repeat(64 * 1024);
     for seq in 1..=200u64 {
-        t.core.emit_all(Event::SessionOutput(SessionOutputParams { session_id: "s1".into(), seq, data_base64: chunk.clone() }));
+        t.core.emit_all(Event::SessionOutput(SessionOutputParams {
+            session_id: "s1".into(),
+            seq,
+            data_base64: chunk.clone(),
+        }));
     }
     // 처리기는 보낼 때 띄워진다. 단일 스레드 런타임에서 양보하면 띄워진 처리기가 모두 돈다.
     for _ in 0..20 {
@@ -316,9 +410,16 @@ async fn overflow_signal_once_per_episode() {
 async fn shutdown_closes_every_connection() {
     let t = TestCore::start().await;
     let mut newer = Client::connect(&t.sock()).await;
-    let _ = newer.hello(json!({ "client": "host", "version": "9.9.9", "protocol": PROTOCOL })).await;
-    newer.request("core.replace", json!({ "expectedSessions": 0 })).await.unwrap();
-    tokio::time::timeout(Duration::from_secs(15), t.core.wait_stopped()).await.unwrap();
+    let _ = newer
+        .hello(json!({ "client": "host", "version": "9.9.9", "protocol": PROTOCOL }))
+        .await;
+    newer
+        .request("core.replace", json!({ "expectedSessions": 0 }))
+        .await
+        .unwrap();
+    tokio::time::timeout(Duration::from_secs(15), t.core.wait_stopped())
+        .await
+        .unwrap();
     let eof = tokio::time::timeout(Duration::from_secs(3), newer.read_line()).await;
     assert!(matches!(eof, Ok(None)), "종료 뒤 모든 연결이 닫혀야 한다");
 }
@@ -328,7 +429,9 @@ async fn shutdown_closes_every_connection() {
 async fn envelope_without_jsonrpc_is_rejected() {
     let t = TestCore::start().await;
     let mut c = t.host().await;
-    c.send_raw(b"{\"id\":501,\"method\":\"core.ping\"}\n").await.unwrap();
+    c.send_raw(b"{\"id\":501,\"method\":\"core.ping\"}\n")
+        .await
+        .unwrap();
     let e = c.wait_reply(501).await.unwrap_err();
     assert_eq!(e["code"], -32600);
 }
@@ -338,10 +441,18 @@ async fn envelope_without_jsonrpc_is_rejected() {
 async fn request_without_id_is_rejected() {
     let t = TestCore::start().await;
     let mut newer = Client::connect(&t.sock()).await;
-    let _ = newer.hello(json!({ "client": "host", "version": "9.9.9", "protocol": PROTOCOL })).await;
+    let _ = newer
+        .hello(json!({ "client": "host", "version": "9.9.9", "protocol": PROTOCOL }))
+        .await;
     newer.send_raw(b"{\"jsonrpc\":\"2.0\",\"method\":\"core.replace\",\"params\":{\"expectedSessions\":0}}\n").await.unwrap();
-    let reply = tokio::time::timeout(Duration::from_secs(3), newer.read_line()).await.ok().flatten();
-    assert!(reply.is_some_and(|v| kind(&v["error"]) == "invalid"), "id 없는 요청은 invalid로 답해야 한다");
+    let reply = tokio::time::timeout(Duration::from_secs(3), newer.read_line())
+        .await
+        .ok()
+        .flatten();
+    assert!(
+        reply.is_some_and(|v| kind(&v["error"]) == "invalid"),
+        "id 없는 요청은 invalid로 답해야 한다"
+    );
     assert!(!t.core.is_closing());
 }
 
@@ -364,22 +475,36 @@ async fn agent_command_without_session_is_rejected() {
     cli.hello(json!({ "client": "cli", "version": VERSION, "protocol": PROTOCOL, "session": { "workspaceDir": t.ws_dir("app-1a2b") } }))
         .await
         .unwrap();
-    let r = cli.request("cli.run", json!({ "argv": ["agent", "list"] })).await.unwrap();
+    let r = cli
+        .request("cli.run", json!({ "argv": ["agent", "list"] }))
+        .await
+        .unwrap();
     assert_eq!(r["exitCode"], 2);
-    assert!(r["stderr"].as_str().unwrap().contains("이 세션의 신원을 알 수 없다"));
+    assert!(
+        r["stderr"]
+            .as_str()
+            .unwrap()
+            .contains("이 세션의 신원을 알 수 없다")
+    );
     assert!(!*called.lock().unwrap());
 }
 
 // 잡는 결함(검토 6): 소켓을 연 뒤 기동이 실패하면 소켓 파일이 남아 다음 화면이 죽은 소켓에 붙으려 한다.
 #[tokio::test]
 async fn failed_start_removes_socket() {
-    let home = tempfile::Builder::new().prefix("ab").tempdir_in("/tmp").unwrap();
+    let home = tempfile::Builder::new()
+        .prefix("ab")
+        .tempdir_in("/tmp")
+        .unwrap();
     let root = home.path().join("agentbridge");
     // core.json 자리에 비지 않은 폴더를 두어 쓰기를 실패시킨다.
     std::fs::create_dir_all(root.join("core.json/x")).unwrap();
     let r = agentbridge_core::Core::start_in_process(home.path(), false).await;
     assert!(r.is_err());
-    assert!(!root.join("core.sock").exists(), "기동 실패 뒤 소켓이 남으면 안 된다");
+    assert!(
+        !root.join("core.sock").exists(),
+        "기동 실패 뒤 소켓이 남으면 안 된다"
+    );
 }
 
 // 잡는 결함(검토 16): cargo만으로 만든 개발 빌드가 배포와 같은 semver를 달아 버전 비교가 같은 것으로 본다.
@@ -413,8 +538,14 @@ async fn session_input_keeps_accept_order() {
     .await;
     let mut a = t.host().await;
     let mut b = t.host().await;
-    let input = |id: u64, d: &str| format!("{{\"jsonrpc\":\"2.0\",\"id\":{id},\"method\":\"session.input\",\"params\":{{\"sessionId\":\"s1\",\"dataBase64\":\"{d}\"}}}}\n");
-    a.send_raw(format!("{}{}", input(11, "1"), input(12, "2")).as_bytes()).await.unwrap();
+    let input = |id: u64, d: &str| {
+        format!(
+            "{{\"jsonrpc\":\"2.0\",\"id\":{id},\"method\":\"session.input\",\"params\":{{\"sessionId\":\"s1\",\"dataBase64\":\"{d}\"}}}}\n"
+        )
+    };
+    a.send_raw(format!("{}{}", input(11, "1"), input(12, "2")).as_bytes())
+        .await
+        .unwrap();
     a.request("core.ping", json!({})).await.unwrap(); // 앞 두 줄을 읽었다(수락했다).
     b.send_raw(input(21, "3").as_bytes()).await.unwrap();
     b.wait_reply(21).await.unwrap();
@@ -433,15 +564,31 @@ async fn session_input_keeps_accept_order() {
 #[tokio::test]
 async fn failed_recovery_makes_core_read_only() {
     let t = TestCore::start_with(|r| {
-        r.on_startup(|_core| async { Err(agentbridge_core::CoreError::failed("세션 메타를 읽지 못했다")) });
+        r.on_startup(|_core| async {
+            Err(agentbridge_core::CoreError::failed(
+                "세션 메타를 읽지 못했다",
+            ))
+        });
     })
     .await;
     let mut h = t.host().await;
-    let n = h.next_event_named("notice", Duration::from_secs(5)).await.expect("recovery-failed 알림");
+    let n = h
+        .next_event_named("notice", Duration::from_secs(5))
+        .await
+        .expect("recovery-failed 알림");
     assert_eq!(n["params"]["kind"], "recovery-failed");
-    let e = h.request("settings.set", json!({ "patch": { "refine.policy": "off" } })).await.unwrap_err();
+    let e = h
+        .request(
+            "settings.set",
+            json!({ "patch": { "refine.policy": "off" } }),
+        )
+        .await
+        .unwrap_err();
     assert_eq!(kind(&e), "failed");
-    assert_eq!(e["message"], "복구 실패: 세션 메타를 읽지 못했다, core.log 참고");
+    assert_eq!(
+        e["message"],
+        "복구 실패: 세션 메타를 읽지 못했다, core.log 참고"
+    );
     h.request("settings.get", json!({})).await.unwrap();
 }
 
@@ -456,7 +603,11 @@ async fn workspace_init_is_retried_until_success() {
             async move {
                 let mut n = c.lock().unwrap();
                 *n += 1;
-                if *n == 1 { Err(agentbridge_core::CoreError::failed("폴더를 만들지 못했다")) } else { Ok(()) }
+                if *n == 1 {
+                    Err(agentbridge_core::CoreError::failed("폴더를 만들지 못했다"))
+                } else {
+                    Ok(())
+                }
             }
         });
     })
@@ -490,6 +641,11 @@ async fn late_after_reply_still_runs() {
     })
     .await;
     let mut h = t.host().await;
-    h.request("session.rename", json!({ "sessionId": "s1", "title": "x" })).await.unwrap();
-    tokio::time::timeout(Duration::from_secs(2), rx).await.expect("늦게 건 일이 돌지 않았다").unwrap();
+    h.request("session.rename", json!({ "sessionId": "s1", "title": "x" }))
+        .await
+        .unwrap();
+    tokio::time::timeout(Duration::from_secs(2), rx)
+        .await
+        .expect("늦게 건 일이 돌지 않았다")
+        .unwrap();
 }

@@ -20,7 +20,12 @@ impl InstanceLock {
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)?;
         }
-        let file = OpenOptions::new().create(true).truncate(false).read(true).write(true).open(path)?;
+        let file = OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .read(true)
+            .write(true)
+            .open(path)?;
         match rustix::fs::flock(&file, rustix::fs::FlockOperation::NonBlockingLockExclusive) {
             Ok(()) => Ok(Some(InstanceLock { file })),
             Err(e) if e == rustix::io::Errno::WOULDBLOCK => Ok(None),
@@ -42,7 +47,12 @@ pub fn remove_stale_socket(paths: &Paths) -> std::io::Result<()> {
 }
 
 pub fn write_core_json(paths: &Paths, version: &str) -> std::io::Result<CoreInfo> {
-    let info = CoreInfo { pid: std::process::id(), version: version.to_owned(), protocol: PROTOCOL, started_at: now_iso() };
+    let info = CoreInfo {
+        pid: std::process::id(),
+        version: version.to_owned(),
+        protocol: PROTOCOL,
+        started_at: now_iso(),
+    };
     let mut bytes = serde_json::to_vec_pretty(&info).map_err(std::io::Error::other)?;
     bytes.push(b'\n');
     atomic_write(&paths.core_json(), &bytes)?;

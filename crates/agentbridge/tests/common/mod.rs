@@ -47,5 +47,8 @@ pub fn install_into(home: &Path) -> std::path::PathBuf {
 
 /// `/tmp` 아래 임시 HOME(소켓 경로 길이 한도 안).
 pub fn temp_home() -> tempfile::TempDir {
-    tempfile::Builder::new().prefix("ab").tempdir_in("/tmp").unwrap()
+    tempfile::Builder::new()
+        .prefix("ab")
+        .tempdir_in("/tmp")
+        .unwrap()
 }

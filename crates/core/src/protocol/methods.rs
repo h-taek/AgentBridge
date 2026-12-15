@@ -145,23 +145,66 @@ pub(super) fn export_types(cfg: &ts_rs::Config) -> Result<(), ts_rs::ExportError
         ($($t:ty),* $(,)?) => { $( <$t as TS>::export_all(cfg)?; )* };
     }
     export!(
-        Empty, ErrorData, RpcError, HelloParams, HelloResult,
-        HostWorkspacesSetParams, HostWorkspacesSetResult,
-        SessionCreateParams, SessionCreateResult, SessionOpenParams, SessionOpenResult, SessionRef,
-        SessionDetachResult, SessionInputParams, SessionSizeParams, SessionSendPromptParams,
-        SessionClosePlanResult, SessionRenameParams, WorkspaceRef, SessionListItem, SessionMeta,
-        AttachmentSaveParams, PathResult,
-        Board, BoardOpenResult, BoardSetHiddenParams, WorkspaceRenameParams,
-        ContextGetResult, ContextRefineResult,
-        MemoryListResult, MemoryReadParams, MemoryDoc, MemorySetPinnedParams, MemoryPathsResult,
-        UsageResult, ModelsTableParams, ModelsTableResult, ModelsSetParams,
-        SettingsGetResult, SettingsSetParams, SettingsMigrateParams, SettingsMigrateResult, JsonSchema,
-        InstallStatusResult, InstallRepairParams,
-        ViewerOpenParams, ViewerOpenResult, ViewerRef, ViewerResolveParams, ViewerResolveResult,
-        SearchQueryParams, SearchQueryResult,
+        Empty,
+        ErrorData,
+        RpcError,
+        HelloParams,
+        HelloResult,
+        HostWorkspacesSetParams,
+        HostWorkspacesSetResult,
+        SessionCreateParams,
+        SessionCreateResult,
+        SessionOpenParams,
+        SessionOpenResult,
+        SessionRef,
+        SessionDetachResult,
+        SessionInputParams,
+        SessionSizeParams,
+        SessionSendPromptParams,
+        SessionClosePlanResult,
+        SessionRenameParams,
+        WorkspaceRef,
+        SessionListItem,
+        SessionMeta,
+        AttachmentSaveParams,
+        PathResult,
+        Board,
+        BoardOpenResult,
+        BoardSetHiddenParams,
+        WorkspaceRenameParams,
+        ContextGetResult,
+        ContextRefineResult,
+        MemoryListResult,
+        MemoryReadParams,
+        MemoryDoc,
+        MemorySetPinnedParams,
+        MemoryPathsResult,
+        UsageResult,
+        ModelsTableParams,
+        ModelsTableResult,
+        ModelsSetParams,
+        SettingsGetResult,
+        SettingsSetParams,
+        SettingsMigrateParams,
+        SettingsMigrateResult,
+        JsonSchema,
+        InstallStatusResult,
+        InstallRepairParams,
+        ViewerOpenParams,
+        ViewerOpenResult,
+        ViewerRef,
+        ViewerResolveParams,
+        ViewerResolveResult,
+        SearchQueryParams,
+        SearchQueryResult,
         MonitorListResult,
-        NoticeActionParams, CoreReplaceParams, CoreInfo,
-        CliRunParams, CliRunResult, HookEventParams, HookOutput,
+        NoticeActionParams,
+        CoreReplaceParams,
+        CoreInfo,
+        CliRunParams,
+        CliRunResult,
+        HookEventParams,
+        HookOutput,
         Event,
     );
     Ok(())
@@ -179,7 +222,8 @@ pub(super) fn methods_ts(cfg: &ts_rs::Config, exported: &BTreeSet<String>) -> St
             }
         }
     }
-    let mut out = String::from("// 생성 파일이다. crates/core의 protocol 시험이 만든다. 고치지 않는다.\n");
+    let mut out =
+        String::from("// 생성 파일이다. crates/core의 protocol 시험이 만든다. 고치지 않는다.\n");
     for n in &used {
         out.push_str(&format!("import type {{ {n} }} from \"./{n}\";\n"));
     }
@@ -191,7 +235,9 @@ pub(super) fn methods_ts(cfg: &ts_rs::Config, exported: &BTreeSet<String>) -> St
     out.push_str("};\n\n");
     out.push_str("export type MethodName = keyof RequestMap;\n");
     out.push_str("export type RequestParams<M extends MethodName> = RequestMap[M][\"params\"];\n");
-    out.push_str("export type RequestResult<M extends MethodName> = RequestMap[M][\"result\"];\n\n");
+    out.push_str(
+        "export type RequestResult<M extends MethodName> = RequestMap[M][\"result\"];\n\n",
+    );
     out.push_str("export const METHOD_NAMES: readonly MethodName[] = [\n");
     for (name, _, _) in &entries {
         out.push_str(&format!("  \"{name}\",\n"));

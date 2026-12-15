@@ -41,7 +41,12 @@ pub struct CoreError {
 
 impl CoreError {
     pub fn new(kind: ErrorKind, message: impl Into<String>) -> Self {
-        Self { kind, message: message.into(), core_version: None, running_sessions: None }
+        Self {
+            kind,
+            message: message.into(),
+            core_version: None,
+            running_sessions: None,
+        }
     }
     pub fn invalid(message: impl Into<String>) -> Self {
         Self::new(ErrorKind::Invalid, message)

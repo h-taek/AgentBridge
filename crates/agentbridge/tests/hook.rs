@@ -22,7 +22,10 @@ async fn recording_core(home: &std::path::Path) -> (Core, Arc<Mutex<Vec<String>>
             let s = s2.clone();
             async move {
                 s.lock().unwrap().push(p.stdin);
-                Ok(HookOutput { decision: Some("seen".into()), ..Default::default() })
+                Ok(HookOutput {
+                    decision: Some("seen".into()),
+                    ..Default::default()
+                })
             }
         });
     })
@@ -34,7 +37,10 @@ async fn recording_core(home: &std::path::Path) -> (Core, Arc<Mutex<Vec<String>>
 fn hook_cmd(home: &std::path::Path) -> std::process::Command {
     let mut c = common::command(home);
     c.args(["hook", "--agent", "claude", "--event", "Stop"])
-        .env("AGENTBRIDGE_WS_DIR", home.join("agentbridge/workspaces/app-1a2b"))
+        .env(
+            "AGENTBRIDGE_WS_DIR",
+            home.join("agentbridge/workspaces/app-1a2b"),
+        )
         .env("AGENTBRIDGE_WS_SESSION", "s1");
     c
 }
@@ -45,7 +51,10 @@ fn no_core_gives_empty_response() {
     let home = common::temp_home();
     let out = hook_cmd(home.path()).stdin(Stdio::null()).output().unwrap();
     assert_eq!(out.status.code(), Some(0));
-    assert_eq!(String::from_utf8(out.stdout).unwrap().trim(), r#"{"suppressOutput":true}"#);
+    assert_eq!(
+        String::from_utf8(out.stdout).unwrap().trim(),
+        r#"{"suppressOutput":true}"#
+    );
 }
 
 // 잡는 결함: 사람이 터미널에서 헬퍼를 부르면 stdin을 기다리며 멈춘다.
@@ -55,7 +64,15 @@ async fn tty_stdin_is_empty() {
     let (_core, seen) = recording_core(home.path()).await;
     let (mut master, mut slave) = (0, 0);
     // SAFETY: openpty는 넘긴 두 정수에 새 fd를 쓴다.
-    let rc = unsafe { libc::openpty(&mut master, &mut slave, std::ptr::null_mut(), std::ptr::null_mut(), std::ptr::null_mut()) };
+    let rc = unsafe {
+        libc::openpty(
+            &mut master,
+            &mut slave,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+        )
+    };
     assert_eq!(rc, 0);
     // SAFETY: openpty가 돌려준 fd를 하나씩 소유한다.
     let (master, slave) = unsafe { (OwnedFd::from_raw_fd(master), OwnedFd::from_raw_fd(slave)) };
@@ -66,10 +83,18 @@ async fn tty_stdin_is_empty() {
     });
     let mut cmd = hook_cmd(home.path());
     let started = Instant::now();
-    let out = tokio::task::spawn_blocking(move || cmd.stdin(Stdio::from(slave)).output().unwrap()).await.unwrap();
+    let out = tokio::task::spawn_blocking(move || cmd.stdin(Stdio::from(slave)).output().unwrap())
+        .await
+        .unwrap();
     let took = started.elapsed();
-    assert!(took < Duration::from_millis(150), "TTY면 기다리지 않아야 한다(걸린 시간 {took:?})");
-    assert_eq!(String::from_utf8(out.stdout).unwrap().trim(), r#"{"decision":"seen"}"#);
+    assert!(
+        took < Duration::from_millis(150),
+        "TTY면 기다리지 않아야 한다(걸린 시간 {took:?})"
+    );
+    assert_eq!(
+        String::from_utf8(out.stdout).unwrap().trim(),
+        r#"{"decision":"seen"}"#
+    );
     assert_eq!(*seen.lock().unwrap(), vec![String::new()]);
 }
 
@@ -78,7 +103,11 @@ async fn tty_stdin_is_empty() {
 async fn open_stdin_is_cut_at_200ms() {
     let home = common::temp_home();
     let (_core, seen) = recording_core(home.path()).await;
-    let mut child = hook_cmd(home.path()).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+    let mut child = hook_cmd(home.path())
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
     let mut stdin = child.stdin.take().unwrap();
     stdin.write_all(br#"{"session_id":"x"}"#).unwrap();
     stdin.flush().unwrap();
@@ -88,11 +117,19 @@ async fn open_stdin_is_cut_at_200ms() {
         drop(stdin);
     });
     let started = Instant::now();
-    let out = tokio::task::spawn_blocking(move || child.wait_with_output().unwrap()).await.unwrap();
+    let out = tokio::task::spawn_blocking(move || child.wait_with_output().unwrap())
+        .await
+        .unwrap();
     let took = started.elapsed();
-    assert!(took >= Duration::from_millis(190) && took < Duration::from_millis(600), "걸린 시간 {took:?}");
+    assert!(
+        took >= Duration::from_millis(190) && took < Duration::from_millis(600),
+        "걸린 시간 {took:?}"
+    );
     assert_eq!(out.status.code(), Some(0));
-    assert_eq!(*seen.lock().unwrap(), vec![r#"{"session_id":"x"}"#.to_owned()]);
+    assert_eq!(
+        *seen.lock().unwrap(),
+        vec![r#"{"session_id":"x"}"#.to_owned()]
+    );
 }
 
 // 잡는 결함(검토 13): 우리 앱 밖 세션의 훅도 stdin을 기다려 하니스 턴마다 200ms를 더 쓴다.
@@ -110,8 +147,14 @@ fn no_identity_skips_stdin() {
     let out = child.wait_with_output().unwrap();
     let took = started.elapsed();
     drop(stdin);
-    assert_eq!(String::from_utf8(out.stdout).unwrap().trim(), r#"{"suppressOutput":true}"#);
-    assert!(took < Duration::from_millis(150), "신원이 없으면 stdin을 읽지 않아야 한다(걸린 시간 {took:?})");
+    assert_eq!(
+        String::from_utf8(out.stdout).unwrap().trim(),
+        r#"{"suppressOutput":true}"#
+    );
+    assert!(
+        took < Duration::from_millis(150),
+        "신원이 없으면 stdin을 읽지 않아야 한다(걸린 시간 {took:?})"
+    );
 }
 
 // 잡는 결함(검토 13): 훅 stdin을 크기 제한 없이 모아 core에 그대로 보낸다.
@@ -119,7 +162,11 @@ fn no_identity_skips_stdin() {
 async fn stdin_is_capped_at_1mib() {
     let home = common::temp_home();
     let (_core, seen) = recording_core(home.path()).await;
-    let mut child = hook_cmd(home.path()).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+    let mut child = hook_cmd(home.path())
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
     let mut stdin = child.stdin.take().unwrap();
     std::thread::spawn(move || {
         let chunk = vec![b'a'; 64 * 1024];
@@ -129,8 +176,13 @@ async fn stdin_is_capped_at_1mib() {
             }
         }
     });
-    let out = tokio::task::spawn_blocking(move || child.wait_with_output().unwrap()).await.unwrap();
+    let out = tokio::task::spawn_blocking(move || child.wait_with_output().unwrap())
+        .await
+        .unwrap();
     assert_eq!(out.status.code(), Some(0));
     let got = seen.lock().unwrap()[0].len();
-    assert!(got <= 1024 * 1024, "stdin은 1MiB까지만 읽어야 한다(읽은 크기 {got})");
+    assert!(
+        got <= 1024 * 1024,
+        "stdin은 1MiB까지만 읽어야 한다(읽은 크기 {got})"
+    );
 }

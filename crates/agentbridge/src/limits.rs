@@ -13,7 +13,8 @@ const CHECK_DEFAULT_FOR: u64 = 60;
 pub fn limit_for(argv: &[String]) -> Result<Duration, String> {
     let word = |i: usize| argv.get(i).map(String::as_str);
     Ok(match (word(0), word(1)) {
-        (Some("agent"), Some("start" | "close" | "merge" | "models")) | (Some("session"), Some("new")) => LONG,
+        (Some("agent"), Some("start" | "close" | "merge" | "models"))
+        | (Some("session"), Some("new")) => LONG,
         (Some("agent"), Some("check")) if argv.iter().any(|a| a == "--wait") => {
             let secs = wait_for_secs(argv)?.unwrap_or(CHECK_DEFAULT_FOR);
             Duration::from_secs(secs + 10)

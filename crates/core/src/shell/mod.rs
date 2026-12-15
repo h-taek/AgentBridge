@@ -7,7 +7,9 @@ pub fn quote(s: &str) -> String {
     if s.is_empty() {
         return "''".to_owned();
     }
-    let safe = s.chars().all(|c| c.is_ascii_alphanumeric() || "_./:@%+-".contains(c));
+    let safe = s
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || "_./:@%+-".contains(c));
     if safe {
         return s.to_owned();
     }
@@ -16,7 +18,11 @@ pub fn quote(s: &str) -> String {
 
 /// 인자 목록을 인용해 공백으로 잇는다.
 pub fn quote_command_line<S: AsRef<str>>(parts: &[S]) -> String {
-    parts.iter().map(|p| quote(p.as_ref())).collect::<Vec<_>>().join(" ")
+    parts
+        .iter()
+        .map(|p| quote(p.as_ref()))
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 pub fn register(_r: &mut Registry) {}
@@ -30,7 +36,10 @@ mod tests {
     #[test]
     fn quotes_like_posix_single_quote() {
         assert_eq!(quote(""), "''");
-        assert_eq!(quote("/Users/a/agentbridge/bin/agentbridge"), "/Users/a/agentbridge/bin/agentbridge");
+        assert_eq!(
+            quote("/Users/a/agentbridge/bin/agentbridge"),
+            "/Users/a/agentbridge/bin/agentbridge"
+        );
         assert_eq!(quote("a b"), "'a b'");
         assert_eq!(quote("it's"), "'it'\"'\"'s'");
         assert_eq!(quote("k=v"), "'k=v'");

@@ -29,11 +29,22 @@ impl RotatingLog {
         }
         let file = OpenOptions::new().create(true).append(true).open(path)?;
         let size = file.metadata()?.len();
-        Ok(RotatingLog { path: path.to_path_buf(), max, state: Mutex::new(State { file: Some(file), size }) })
+        Ok(RotatingLog {
+            path: path.to_path_buf(),
+            max,
+            state: Mutex::new(State {
+                file: Some(file),
+                size,
+            }),
+        })
     }
 
     fn rotated_path(&self) -> PathBuf {
-        let mut name = self.path.file_name().map(|n| n.to_os_string()).unwrap_or_default();
+        let mut name = self
+            .path
+            .file_name()
+            .map(|n| n.to_os_string())
+            .unwrap_or_default();
         name.push(".1");
         self.path.with_file_name(name)
     }
@@ -43,7 +54,12 @@ impl RotatingLog {
         if s.size > 0 && s.size + buf.len() as u64 > self.max {
             s.file = None;
             std::fs::rename(&self.path, self.rotated_path())?;
-            s.file = Some(OpenOptions::new().create(true).append(true).open(&self.path)?);
+            s.file = Some(
+                OpenOptions::new()
+                    .create(true)
+                    .append(true)
+                    .open(&self.path)?,
+            );
             s.size = 0;
         }
         if let Some(f) = s.file.as_mut() {
@@ -94,7 +110,10 @@ mod tests {
         let log = RotatingLog::open(&path, 100).unwrap();
         log.write_bytes(&[b'a'; 60]).unwrap();
         log.write_bytes(&[b'b'; 60]).unwrap();
-        assert_eq!(std::fs::read(dir.path().join("core.log.1")).unwrap(), vec![b'a'; 60]);
+        assert_eq!(
+            std::fs::read(dir.path().join("core.log.1")).unwrap(),
+            vec![b'a'; 60]
+        );
         assert_eq!(std::fs::read(&path).unwrap(), vec![b'b'; 60]);
     }
 }

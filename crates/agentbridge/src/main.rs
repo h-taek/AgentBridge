@@ -30,7 +30,10 @@ fn main() -> ExitCode {
         Some("self-install") => self_install(),
         Some("settings-schema") => {
             let schema = agentbridge_core::settings::schema_json();
-            println!("{}", serde_json::to_string_pretty(&schema).expect("schema serializes"));
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&schema).expect("schema serializes")
+            );
             0
         }
         _ => cli::run(&args),
@@ -60,7 +63,10 @@ fn serve(args: &[String]) -> i32 {
         Ok(h) => h,
         Err(c) => return c,
     };
-    let rt = tokio::runtime::Builder::new_multi_thread().enable_all().build().expect("tokio runtime");
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .expect("tokio runtime");
     let code = rt.block_on(async move {
         let mut opts = StartOptions::new(home, dev);
         opts.init_log = true;

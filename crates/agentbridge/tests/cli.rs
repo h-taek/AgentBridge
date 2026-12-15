@@ -16,18 +16,36 @@ fn identity_and_connection_failures() {
 
     let out = common::command(h).arg("context").output().unwrap();
     assert_eq!(out.status.code(), Some(0));
-    assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "AgentBridge: 이 세션은 AgentBridge 밖에서 열렸다. 낼 맥락이 없다.");
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout).trim(),
+        "AgentBridge: 이 세션은 AgentBridge 밖에서 열렸다. 낼 맥락이 없다."
+    );
 
-    let out = common::command(h).arg("context").env("AGENTBRIDGE_WS_DIR", "/elsewhere/workspaces/x").output().unwrap();
+    let out = common::command(h)
+        .arg("context")
+        .env("AGENTBRIDGE_WS_DIR", "/elsewhere/workspaces/x")
+        .output()
+        .unwrap();
     assert_eq!(out.status.code(), Some(2));
-    assert!(String::from_utf8_lossy(&out.stderr).contains("AGENTBRIDGE_WS_DIR가 저장소 루트 밖을 가리킨다"));
+    assert!(
+        String::from_utf8_lossy(&out.stderr)
+            .contains("AGENTBRIDGE_WS_DIR가 저장소 루트 밖을 가리킨다")
+    );
 
     let ws = h.join("agentbridge/workspaces/app-1a2b");
-    let out = common::command(h).args(["agent", "list"]).env("AGENTBRIDGE_WS_DIR", &ws).output().unwrap();
+    let out = common::command(h)
+        .args(["agent", "list"])
+        .env("AGENTBRIDGE_WS_DIR", &ws)
+        .output()
+        .unwrap();
     assert_eq!(out.status.code(), Some(2));
     assert!(String::from_utf8_lossy(&out.stderr).contains("이 세션의 신원을 알 수 없다"));
 
-    let out = common::command(h).arg("context").env("AGENTBRIDGE_WS_DIR", &ws).output().unwrap();
+    let out = common::command(h)
+        .arg("context")
+        .env("AGENTBRIDGE_WS_DIR", &ws)
+        .output()
+        .unwrap();
     assert_eq!(out.status.code(), Some(1));
     assert!(String::from_utf8_lossy(&out.stderr).contains("AgentBridge core가 떠 있지 않다."));
 }
@@ -39,16 +57,25 @@ async fn passes_core_result_through() {
     let _core = Core::start_in_process_with(home.path(), false, |r| {
         r.provide_session_directory(Arc::new(FakeSessionDirectory::all_exist()));
         r.cli("context", |_ctx, _args| async {
-            CliRunResult { stdout: "맥락\n".into(), stderr: "경고\n".into(), exit_code: 3 }
+            CliRunResult {
+                stdout: "맥락\n".into(),
+                stderr: "경고\n".into(),
+                exit_code: 3,
+            }
         });
     })
     .await
     .unwrap();
     let mut cmd = common::command(home.path());
     cmd.arg("context")
-        .env("AGENTBRIDGE_WS_DIR", home.path().join("agentbridge/workspaces/app-1a2b"))
+        .env(
+            "AGENTBRIDGE_WS_DIR",
+            home.path().join("agentbridge/workspaces/app-1a2b"),
+        )
         .env("AGENTBRIDGE_WS_SESSION", "s1");
-    let out = tokio::task::spawn_blocking(move || cmd.output().unwrap()).await.unwrap();
+    let out = tokio::task::spawn_blocking(move || cmd.output().unwrap())
+        .await
+        .unwrap();
     assert_eq!(out.status.code(), Some(3));
     assert_eq!(String::from_utf8_lossy(&out.stdout), "맥락\n");
     assert_eq!(String::from_utf8_lossy(&out.stderr), "경고\n");
@@ -65,5 +92,10 @@ fn unrepresentable_for_is_argument_error() {
         .env("AGENTBRIDGE_WS_SESSION", "s1")
         .output()
         .unwrap();
-    assert_eq!(out.status.code(), Some(2), "stderr: {}", String::from_utf8_lossy(&out.stderr));
+    assert_eq!(
+        out.status.code(),
+        Some(2),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
 }

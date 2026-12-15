@@ -21,7 +21,6 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::SystemTime;
 
-
 use crate::core::{Core, HostId};
 use crate::error::CoreError;
 use crate::harness::Harness;
@@ -104,13 +103,21 @@ impl OutputSubscription {
     pub fn channel(cap: usize) -> (OutputSender, OutputSubscription) {
         let (tx, rx) = tokio::sync::mpsc::channel(cap);
         let lagged = Arc::new(std::sync::atomic::AtomicBool::new(false));
-        (OutputSender { tx, lagged: lagged.clone() }, OutputSubscription { rx, lagged })
+        (
+            OutputSender {
+                tx,
+                lagged: lagged.clone(),
+            },
+            OutputSubscription { rx, lagged },
+        )
     }
 
     pub async fn recv(&mut self) -> SubscriptionEvent {
         match self.rx.recv().await {
             Some(c) => SubscriptionEvent::Chunk(c),
-            None if self.lagged.load(std::sync::atomic::Ordering::SeqCst) => SubscriptionEvent::Lagged,
+            None if self.lagged.load(std::sync::atomic::Ordering::SeqCst) => {
+                SubscriptionEvent::Lagged
+            }
             None => SubscriptionEvent::Closed,
         }
     }
@@ -174,11 +181,24 @@ pub struct TurnSignal {
 
 pub trait TurnEvents: Send + Sync {
     /// 턴 시작 표시(`UserPromptSubmit`·`PreInvocation`).
-    fn turn_started(&self, core: Core, target: TurnTarget) -> BoxFuture<'static, Result<(), CoreError>>;
+    fn turn_started(
+        &self,
+        core: Core,
+        target: TurnTarget,
+    ) -> BoxFuture<'static, Result<(), CoreError>>;
     /// 턴 종료 신호 → transcript 읽기(0·150·500·1500ms) → 턴 기록.
-    fn turn_ended(&self, core: Core, target: TurnTarget, signal: TurnSignal) -> BoxFuture<'static, Result<(), CoreError>>;
+    fn turn_ended(
+        &self,
+        core: Core,
+        target: TurnTarget,
+        signal: TurnSignal,
+    ) -> BoxFuture<'static, Result<(), CoreError>>;
     /// 세션 끝: 미완 꼬리 기록.
-    fn session_ended(&self, core: Core, target: TurnTarget) -> BoxFuture<'static, Result<(), CoreError>>;
+    fn session_ended(
+        &self,
+        core: Core,
+        target: TurnTarget,
+    ) -> BoxFuture<'static, Result<(), CoreError>>;
 }
 
 // ─── 압축 (B3-3 구현, B2-2 사용) ───
@@ -193,7 +213,12 @@ pub trait CompactionTrigger: Send + Sync {
 pub trait SubagentOps: Send + Sync {
     /// 서브 하나 정리(spec/02 4.13절). 그 서브의 세션 줄을 구현이 잡는다. 부른 쪽은 세션 줄을 쥐지 않은 채 부른다
     /// (메인 삭제는 메인 세션 줄을 놓은 뒤 서브마다 부른다 — 모듈 머리말의 삭제 줄 순서).
-    fn cleanup(&self, core: Core, workspace_id: String, session_id: String) -> BoxFuture<'static, Result<(), CoreError>>;
+    fn cleanup(
+        &self,
+        core: Core,
+        workspace_id: String,
+        session_id: String,
+    ) -> BoxFuture<'static, Result<(), CoreError>>;
     /// 메인 세션의 서브 id 목록.
     fn subs_of(
         &self,
@@ -229,7 +254,12 @@ pub trait UsageView: Send + Sync {
 
 pub trait SessionDirectory: Send + Sync {
     /// `workspace.json`의 세션 명부에 그 세션이 있는가. CLI·훅 요청의 `not-found` 판정에 쓴다.
-    fn exists(&self, core: Core, workspace_id: String, session_id: String) -> BoxFuture<'static, bool>;
+    fn exists(
+        &self,
+        core: Core,
+        workspace_id: String,
+        session_id: String,
+    ) -> BoxFuture<'static, bool>;
 }
 
 // ─── 붙은 화면 (B3-2 구현, `Core::emit_to_viewers` 사용) ───
@@ -275,11 +305,19 @@ pub struct CreatedSession {
 pub trait SessionLifecycle: Send + Sync {
     /// 메타 등록 → 실행 계획 → PTY 기동(spec/03 7.1절). 기동 전에 `Core::reserve_spawn`을 잡는다.
     /// 세션 줄은 구현이 잡는다. 실패하면 등록을 되돌린다.
-    fn create(&self, core: Core, req: NewSession) -> BoxFuture<'static, Result<CreatedSession, CoreError>>;
+    fn create(
+        &self,
+        core: Core,
+        req: NewSession,
+    ) -> BoxFuture<'static, Result<CreatedSession, CoreError>>;
     /// 도는 세션을 끝낸다(spec/03 7.4절 끝내는 순서, `closedAt`, `session.exit`·`sessions.changed`). 세션 줄을 구현이 잡는다.
     fn close(&self, core: Core, session_id: String) -> BoxFuture<'static, Result<(), CoreError>>;
     /// `close`와 같고, 부른 쪽이 그 세션 줄을 이미 쥐고 있다(삭제 1~3단계). 구현은 세션 줄을 다시 잡지 않는다.
-    fn close_in_lane(&self, core: Core, session_id: String) -> BoxFuture<'static, Result<(), CoreError>>;
+    fn close_in_lane(
+        &self,
+        core: Core,
+        session_id: String,
+    ) -> BoxFuture<'static, Result<(), CoreError>>;
     /// 그 화면들을 세션의 '붙을 화면'으로 잡고 `session.openTab`을 보낸다(30초 안에 붙지 않고 연결도 끊기면 푼다).
     fn reserve_viewers(&self, core: Core, session_id: String, hosts: Vec<HostId>);
     /// 세션의 지금 PTY 크기. 돌지 않으면 없다.
@@ -290,7 +328,12 @@ pub trait SessionLifecycle: Send + Sync {
 
 pub trait SessionNames: Send + Sync {
     /// 턴을 기록한 뒤 하니스가 저장한 세션 이름을 다시 읽어 세션 이름에 반영한다.
-    fn refresh(&self, core: Core, workspace_id: String, session_id: String) -> BoxFuture<'static, ()>;
+    fn refresh(
+        &self,
+        core: Core,
+        workspace_id: String,
+        session_id: String,
+    ) -> BoxFuture<'static, ()>;
 }
 
 #[cfg(test)]

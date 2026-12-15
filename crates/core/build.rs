@@ -10,7 +10,12 @@ fn main() {
     let version = std::env::var("AGENTBRIDGE_BUILD_VERSION")
         .ok()
         .filter(|v| !v.is_empty())
-        .unwrap_or_else(|| format!("{}+dev.local", std::env::var("CARGO_PKG_VERSION").expect("CARGO_PKG_VERSION")));
+        .unwrap_or_else(|| {
+            format!(
+                "{}+dev.local",
+                std::env::var("CARGO_PKG_VERSION").expect("CARGO_PKG_VERSION")
+            )
+        });
     println!("cargo:rustc-env=AGENTBRIDGE_VERSION={version}");
 
     let manifest = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR"));

@@ -7,10 +7,12 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use agentbridge_core::VERSION;
 use agentbridge_core::harness::Harness;
 use agentbridge_core::paths::{HomeEnv, Paths};
-use agentbridge_core::protocol::{ClientKind, HelloParams, HelloSession, HookEnv, HookEventParams, HookOutput, PROTOCOL};
-use agentbridge_core::VERSION;
+use agentbridge_core::protocol::{
+    ClientKind, HelloParams, HelloSession, HookEnv, HookEventParams, HookOutput, PROTOCOL,
+};
 use serde_json::Value;
 
 use crate::client;
@@ -23,7 +25,10 @@ pub const STDIN_MAX: usize = 1024 * 1024;
 const CALL_LIMIT: Duration = Duration::from_secs(10);
 
 fn arg(args: &[String], name: &str) -> Option<String> {
-    args.iter().position(|a| a == name).and_then(|i| args.get(i + 1)).cloned()
+    args.iter()
+        .position(|a| a == name)
+        .and_then(|i| args.get(i + 1))
+        .cloned()
 }
 
 fn env_nonempty(k: &str) -> Option<String> {
@@ -84,9 +89,18 @@ fn ask_core(agent: Harness, event: &str, ws_dir: PathBuf) -> Option<Value> {
         },
     };
     let params = serde_json::to_value(params).ok()?;
-    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().ok()?;
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .ok()?;
     rt.block_on(async {
-        tokio::time::timeout(CALL_LIMIT, client::call(&paths.core_sock(), &hello, "hook.event", params)).await.ok()?.ok()
+        tokio::time::timeout(
+            CALL_LIMIT,
+            client::call(&paths.core_sock(), &hello, "hook.event", params),
+        )
+        .await
+        .ok()?
+        .ok()
     })
 }
 

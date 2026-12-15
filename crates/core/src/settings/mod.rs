@@ -16,7 +16,8 @@ use crate::fsutil::atomic_write;
 use crate::harness::Harness;
 use crate::protocol::methods;
 use crate::protocol::{
-    Empty, Event, JsonSchema, NoticeButton, NoticeKind, SettingsGetResult, SettingsMigrateResult, notice_action_id,
+    Empty, Event, JsonSchema, NoticeButton, NoticeKind, SettingsGetResult, SettingsMigrateResult,
+    notice_action_id,
 };
 use crate::registry::Registry;
 use crate::types::AssistantDetail;
@@ -80,28 +81,60 @@ impl SettingsValues {
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, TS)]
 #[serde(deny_unknown_fields)]
 pub struct SettingsPatch {
-    #[serde(rename = "refine.policy", default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        rename = "refine.policy",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
     #[ts(optional)]
     pub refine_policy: Option<RefinePolicy>,
-    #[serde(rename = "refine.priorityOrder", default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        rename = "refine.priorityOrder",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
     #[ts(optional)]
     pub refine_priority_order: Option<Vec<Harness>>,
-    #[serde(rename = "refine.fixedCli", default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        rename = "refine.fixedCli",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
     #[ts(optional)]
     pub refine_fixed_cli: Option<Harness>,
-    #[serde(rename = "turns.assistantDetail", default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        rename = "turns.assistantDetail",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
     #[ts(optional)]
     pub turns_assistant_detail: Option<AssistantDetail>,
-    #[serde(rename = "memory.maxArchiveSnapshots", default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        rename = "memory.maxArchiveSnapshots",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
     #[ts(optional)]
     pub memory_max_archive_snapshots: Option<u32>,
-    #[serde(rename = "launchArgs.claude", default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        rename = "launchArgs.claude",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
     #[ts(optional)]
     pub launch_args_claude: Option<Vec<String>>,
-    #[serde(rename = "launchArgs.codex", default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        rename = "launchArgs.codex",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
     #[ts(optional)]
     pub launch_args_codex: Option<Vec<String>>,
-    #[serde(rename = "launchArgs.agy", default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        rename = "launchArgs.agy",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
     #[ts(optional)]
     pub launch_args_agy: Option<Vec<String>>,
 }
@@ -203,7 +236,10 @@ fn harness_list(v: &Value) -> Result<Vec<Harness>, String> {
     let arr = v.as_array().ok_or("하니스 배열이어야 한다")?;
     let mut out = Vec::new();
     for x in arr {
-        let h = x.as_str().and_then(Harness::parse).ok_or("claude·codex·agy만 쓴다")?;
+        let h = x
+            .as_str()
+            .and_then(Harness::parse)
+            .ok_or("claude·codex·agy만 쓴다")?;
         if out.contains(&h) {
             return Err(format!("{h}가 두 번 있다"));
         }
@@ -214,7 +250,13 @@ fn harness_list(v: &Value) -> Result<Vec<Harness>, String> {
 
 fn string_list(v: &Value) -> Result<Vec<String>, String> {
     let arr = v.as_array().ok_or("문자열 배열이어야 한다")?;
-    arr.iter().map(|x| x.as_str().map(str::to_owned).ok_or_else(|| "문자열 배열이어야 한다".to_owned())).collect()
+    arr.iter()
+        .map(|x| {
+            x.as_str()
+                .map(str::to_owned)
+                .ok_or_else(|| "문자열 배열이어야 한다".to_owned())
+        })
+        .collect()
 }
 
 fn enum_value<T: serde::de::DeserializeOwned>(v: &Value, allowed: &str) -> Result<T, String> {
@@ -227,9 +269,14 @@ fn apply_key(values: &mut SettingsValues, key: &str, v: &Value) -> Result<(), St
         "refine.policy" => values.refine_policy = enum_value(v, "active·priority·fixed·off")?,
         "refine.priorityOrder" => values.refine_priority_order = harness_list(v)?,
         "refine.fixedCli" => values.refine_fixed_cli = enum_value(v, "claude·codex·agy")?,
-        "turns.assistantDetail" => values.turns_assistant_detail = enum_value(v, "full·compact·minimal")?,
+        "turns.assistantDetail" => {
+            values.turns_assistant_detail = enum_value(v, "full·compact·minimal")?
+        }
         "memory.maxArchiveSnapshots" => {
-            let n = v.as_u64().filter(|n| (5..=100).contains(n)).ok_or("5~100 사이 정수다")?;
+            let n = v
+                .as_u64()
+                .filter(|n| (5..=100).contains(n))
+                .ok_or("5~100 사이 정수다")?;
             values.memory_max_archive_snapshots = n as u32;
         }
         "launchArgs.claude" => values.launch_args_claude = string_list(v)?,
@@ -256,16 +303,26 @@ pub fn parse(content: Option<&[u8]>) -> Loaded {
         if let Some(v) = obj.get(k.key)
             && let Err(m) = apply_key(&mut values, k.key, v)
         {
-            errors.push(SettingsError { key: Some(k.key.to_owned()), message: m });
+            errors.push(SettingsError {
+                key: Some(k.key.to_owned()),
+                message: m,
+            });
         }
     }
-    Loaded { values, errors, broken: false }
+    Loaded {
+        values,
+        errors,
+        broken: false,
+    }
 }
 
 fn broken(reason: &str) -> Loaded {
     Loaded {
         values: SettingsValues::default(),
-        errors: vec![SettingsError { key: None, message: format!("설정 파일을 JSON으로 읽지 못했다: {reason}") }],
+        errors: vec![SettingsError {
+            key: None,
+            message: format!("설정 파일을 JSON으로 읽지 못했다: {reason}"),
+        }],
         broken: true,
     }
 }
@@ -315,16 +372,30 @@ fn invalid_notice(core: &Core, loaded: &Loaded) -> Option<NewNotice> {
     }
     let path = core.paths().settings_json();
     let message = if loaded.broken {
-        format!("설정 파일이 깨져 모든 값을 기본값으로 쓴다: {}", path.display())
+        format!(
+            "설정 파일이 깨져 모든 값을 기본값으로 쓴다: {}",
+            path.display()
+        )
     } else {
-        let keys: Vec<&str> = loaded.errors.iter().filter_map(|e| e.key.as_deref()).collect();
-        format!("설정 값이 틀려 기본값으로 쓴다: {} ({})", keys.join(", "), path.display())
+        let keys: Vec<&str> = loaded
+            .errors
+            .iter()
+            .filter_map(|e| e.key.as_deref())
+            .collect();
+        format!(
+            "설정 값이 틀려 기본값으로 쓴다: {} ({})",
+            keys.join(", "),
+            path.display()
+        )
     };
     Some(NewNotice {
         kind: NoticeKind::SettingsInvalid,
         harness: None,
         message,
-        actions: vec![NoticeButton { id: notice_action_id::OPEN_FILE.into(), label: "파일 열기".into() }],
+        actions: vec![NoticeButton {
+            id: notice_action_id::OPEN_FILE.into(),
+            label: "파일 열기".into(),
+        }],
     })
 }
 
@@ -333,7 +404,12 @@ const STANDING_KEY: &str = "settings-invalid";
 /// 디스크를 다시 읽어 core 상태에 넣는다. 설정 줄 안에서 돌아, 다른 쓰기와 섞여 옛 내용을 덮지 않는다.
 pub async fn reload(core: &Core) {
     let c2 = core.clone();
-    if let Err(e) = core.queues().settings().run(|| async move { reload_in_lane(&c2) }).await {
+    if let Err(e) = core
+        .queues()
+        .settings()
+        .run(|| async move { reload_in_lane(&c2) })
+        .await
+    {
         tracing::error!("설정 다시 읽기 실패: {e}");
     }
 }
@@ -404,10 +480,16 @@ pub(crate) fn start_watch(core: &Core) -> Result<notify::RecommendedWatcher, Cor
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<()>();
     let tx_again = tx.clone();
     let target = core.paths().settings_json();
-    let name = target.file_name().map(|n| n.to_os_string()).unwrap_or_default();
+    let name = target
+        .file_name()
+        .map(|n| n.to_os_string())
+        .unwrap_or_default();
     let mut watcher = notify::recommended_watcher(move |res: notify::Result<notify::Event>| {
         if let Ok(ev) = res
-            && ev.paths.iter().any(|p| p.file_name() == Some(name.as_os_str()))
+            && ev
+                .paths
+                .iter()
+                .any(|p| p.file_name() == Some(name.as_os_str()))
         {
             let _ = tx.send(());
         }
@@ -432,13 +514,21 @@ pub(crate) fn start_watch(core: &Core) -> Result<notify::RecommendedWatcher, Cor
 pub fn register(r: &mut Registry) {
     r.handle::<methods::SettingsGet, _, _>(|ctx, _p| async move {
         let l = ctx.core.settings_loaded();
-        Ok(SettingsGetResult { values: l.values, errors: l.errors })
+        Ok(SettingsGetResult {
+            values: l.values,
+            errors: l.errors,
+        })
     });
     r.handle::<methods::SettingsSet, _, _>(|ctx, p| set(ctx.core, p.patch));
     r.handle::<methods::SettingsMigrate, _, _>(|ctx, p| migrate(ctx.core, p.values));
-    r.handle::<methods::SettingsSchema, _, _>(|_ctx, _p| async move { Ok(JsonSchema(schema_json())) });
+    r.handle::<methods::SettingsSchema, _, _>(
+        |_ctx, _p| async move { Ok(JsonSchema(schema_json())) },
+    );
     // '파일 열기'는 화면이 직접 연다. core는 받기만 한다.
-    r.notice_action(NoticeKind::SettingsInvalid, |_core, _a| async move { Ok(()) });
+    r.notice_action(
+        NoticeKind::SettingsInvalid,
+        |_core, _a| async move { Ok(()) },
+    );
 }
 
 #[cfg(test)]
@@ -448,19 +538,27 @@ mod tests {
     // 잡는 결함: 값 하나가 틀렸을 때 그 키만이 아니라 다른 키까지 기본값으로 돌아가거나, 틀린 값을 그대로 쓴다.
     #[test]
     fn invalid_key_falls_back_alone() {
-        let l = parse(Some(br#"{"refine.policy":"priority","memory.maxArchiveSnapshots":4,"x.unknown":1}"#));
+        let l = parse(Some(
+            br#"{"refine.policy":"priority","memory.maxArchiveSnapshots":4,"x.unknown":1}"#,
+        ));
         assert!(!l.broken);
         assert_eq!(l.values.refine_policy, RefinePolicy::Priority);
         assert_eq!(l.values.memory_max_archive_snapshots, 15);
         assert_eq!(l.errors.len(), 1);
-        assert_eq!(l.errors[0].key.as_deref(), Some("memory.maxArchiveSnapshots"));
+        assert_eq!(
+            l.errors[0].key.as_deref(),
+            Some("memory.maxArchiveSnapshots")
+        );
     }
 
     // 잡는 결함: 하니스 순서에 같은 하니스가 둘 있어도 받는다(spec/02 7절 '중복 없음').
     #[test]
     fn priority_order_rejects_duplicates() {
         let l = parse(Some(br#"{"refine.priorityOrder":["codex","codex"]}"#));
-        assert_eq!(l.values.refine_priority_order, SettingsValues::default().refine_priority_order);
+        assert_eq!(
+            l.values.refine_priority_order,
+            SettingsValues::default().refine_priority_order
+        );
         assert_eq!(l.errors.len(), 1);
     }
 }

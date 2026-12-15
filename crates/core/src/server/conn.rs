@@ -54,7 +54,11 @@ impl Default for Outbox {
 
 impl Outbox {
     pub(crate) fn with_limit(limit: usize) -> Outbox {
-        Outbox { state: Mutex::default(), notify: Notify::new(), limit }
+        Outbox {
+            state: Mutex::default(),
+            notify: Notify::new(),
+            limit,
+        }
     }
 
     fn total(s: &State) -> usize {
@@ -89,7 +93,8 @@ impl Outbox {
                 return Push::Closed;
             }
             s.events.retain(|(d, _)| !d);
-            s.queued = s.replies.iter().map(Vec::len).sum::<usize>() + s.events.iter().map(|(_, l)| l.len()).sum::<usize>();
+            s.queued = s.replies.iter().map(Vec::len).sum::<usize>()
+                + s.events.iter().map(|(_, l)| l.len()).sum::<usize>();
             s.overflowed = true;
             return Push::OverflowStarted;
         }
@@ -105,7 +110,10 @@ impl Outbox {
         loop {
             {
                 let mut s = self.state.lock().expect("outbox");
-                let line = s.replies.pop_front().or_else(|| s.events.pop_front().map(|(_, l)| l));
+                let line = s
+                    .replies
+                    .pop_front()
+                    .or_else(|| s.events.pop_front().map(|(_, l)| l));
                 if let Some(l) = line {
                     s.queued -= l.len();
                     s.writing += l.len();
@@ -183,7 +191,9 @@ impl ConnShared {
     /// 진행 중인 요청을 하나 더한다. 상한이면 거짓.
     pub(crate) fn try_begin_request(&self) -> bool {
         self.inflight
-            .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| (n < MAX_INFLIGHT).then_some(n + 1))
+            .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| {
+                (n < MAX_INFLIGHT).then_some(n + 1)
+            })
             .is_ok()
     }
 
@@ -211,12 +221,28 @@ mod tests {
         let first = o.next().await.unwrap(); // 쓰는 중: 40
         assert_eq!(o.push_reply(vec![b'r'; 40]), Push::Queued); // 80
         assert_eq!(o.push_event(vec![b'o'; 30], true), Push::OverflowStarted);
-        assert_eq!(o.push_event(vec![b'o'; 1], true), Push::Dropped, "넘친 동안은 다시 알리지 않는다");
-        assert_eq!(o.push_event(vec![b'c'; 30], false), Push::Closed, "제어 이벤트를 담을 자리가 없으면 닫는다");
-        assert_eq!(o.push_reply(vec![b'r'; 30]), Push::Closed, "답을 담을 자리가 없으면 닫는다");
+        assert_eq!(
+            o.push_event(vec![b'o'; 1], true),
+            Push::Dropped,
+            "넘친 동안은 다시 알리지 않는다"
+        );
+        assert_eq!(
+            o.push_event(vec![b'c'; 30], false),
+            Push::Closed,
+            "제어 이벤트를 담을 자리가 없으면 닫는다"
+        );
+        assert_eq!(
+            o.push_reply(vec![b'r'; 30]),
+            Push::Closed,
+            "답을 담을 자리가 없으면 닫는다"
+        );
         o.done_writing(first.len());
         let r = o.next().await.unwrap();
         o.done_writing(r.len());
-        assert_eq!(o.push_event(vec![b'o'; 10], true), Push::Queued, "따라잡은 뒤에는 다시 받는다");
+        assert_eq!(
+            o.push_event(vec![b'o'; 10], true),
+            Push::Queued,
+            "따라잡은 뒤에는 다시 받는다"
+        );
     }
 }
