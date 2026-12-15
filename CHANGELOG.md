@@ -4,6 +4,13 @@ This project follows the [Keep a Changelog](https://keepachangelog.com/en/1.1.0/
 
 <p align="center"><a href="https://github.com/h-taek/AgentBridge/blob/main/CHANGELOG.ko.md">한국어</a></p>
 
+## [0.12.1] — 2026-12-15
+
+### Fixed
+
+- **Piled-up conversation records.** Conversation records sometimes stopped being summarized and kept piling up.
+- **Subagents closed late.** Subagents with nothing left to do were kept open until the rest of their step finished.
+
 ## [0.12.0] — 2026-12-14
 
 ### Added
