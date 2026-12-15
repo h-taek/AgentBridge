@@ -92,3 +92,7 @@ RULES.md
 probe/
 .gstack/
 .superpowers/
+# ─── 개발 작업 영역 (보기 폴더는 git 밖 자료의 심링크) ──────────────
+/AgentBridge.code-workspace
+/.dev_view/
+/.data_view/
