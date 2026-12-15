@@ -12,7 +12,8 @@
 //!   읽기가 같은 세션을 겹쳐 읽어도 두 번 쓰지 않는다).
 //! - 메인 세션: `workspaces/<id>/{turns.jsonl,.transcriptCursors.json}`. 서브: `sessions/<sid>/` 아래 같은 이름이고
 //!   `context.changed`·압축·회전이 없다.
-//! - 읽기 전용 core(복구 실패)에서는 아무것도 쓰지 않는다.
+//! - 읽기 전용 core(복구 실패)에서는 아무것도 쓰지 않는다. 쓰기 줄 안에서 그 워크스페이스의 `workspace.json`이 없으면
+//!   (이어받기로 옮겨짐) 쓰지 않는다.
 
 pub mod increment;
 pub mod js;
@@ -146,6 +147,7 @@ pub fn tick_files(place: &Place, input: &TickInput) -> std::io::Result<Vec<TurnR
 
     let mut appended = vec![];
     if !turns.is_empty() {
+        crate::turns::repair_tail(&place.turns)?;
         let mut seen = crate::turns::read_ids(&place.turns)?;
         appended = turns
             .into_iter()
@@ -185,10 +187,21 @@ async fn tick(
     let sub = target.parent_session_id.is_some();
     let place = Place::of(core, &target.workspace_id, &target.session_id, sub);
     let detail = core.settings().turns_assistant_detail;
+    let ws_json = core.paths().workspace_json(&target.workspace_id);
     let r = core
         .queues()
         .workspace(&target.workspace_id)
         .run(|| async {
+            // 이어받기가 이 워크스페이스를 새 id로 옮겼으면 옛 자리를 다시 만들지 않는다. cursor도 함께 옮겨져 새 id로 오는
+            // 다음 신호의 읽기가 남은 턴을 잇는다.
+            if !ws_json.exists() {
+                tracing::warn!(
+                    "워크스페이스 {}의 workspace.json이 없어 턴을 쓰지 않는다 (session={})",
+                    target.workspace_id,
+                    target.session_id
+                );
+                return Ok(vec![]);
+            }
             let input = TickInput {
                 harness: target.harness,
                 transcript,
@@ -255,8 +268,10 @@ async fn after_append(
     );
     tokio::spawn(async move {
         let at = iso_from(SystemTime::now());
-        if let Err(e) = f(core.clone(), ws.clone(), sid.clone(), at).await {
-            tracing::warn!("lastChattedAt 갱신 실패 ({sid}): {e}");
+        match f(core.clone(), ws.clone(), sid.clone(), at).await {
+            // 목록 화면이 활동 시각을 다시 읽게 한다.
+            Ok(()) => core.session_meta_changed(&ws),
+            Err(e) => tracing::warn!("lastChattedAt 갱신 실패 ({sid}): {e}"),
         }
         core.session_names().refresh(core.clone(), ws, sid).await;
     });

@@ -17,6 +17,8 @@ struct Rig {
     compaction: Arc<FakeCompactionTrigger>,
     names: Arc<FakeSessionNames>,
     chatted: Arc<Mutex<Vec<String>>>,
+    /// `Core::session_meta_changed`가 알린 워크스페이스(`sessions.changed`와 같은 때 불린다).
+    meta_changed: Arc<Mutex<Vec<String>>>,
     transcript: PathBuf,
 }
 
@@ -45,14 +47,27 @@ async fn rig_with(last_chatted: Option<LastChattedFn>) -> Rig {
     ));
     let compaction = Arc::new(FakeCompactionTrigger::default());
     let names = Arc::new(FakeSessionNames::default());
-    let (r2, c2, n2) = (rec.clone(), compaction.clone(), names.clone());
+    let meta_changed = Arc::new(Mutex::new(vec![]));
+    let (r2, c2, n2, m2) = (
+        rec.clone(),
+        compaction.clone(),
+        names.clone(),
+        meta_changed.clone(),
+    );
     let core = Core::start_in_process_with(home.path(), false, move |r| {
         r.provide_turn_events(r2);
         r.provide_compaction_trigger(c2);
         r.provide_session_names(n2);
+        r.on_sessions_changed(move |_core, ws| {
+            m2.lock().unwrap().push(ws);
+            async {}
+        });
     })
     .await
     .unwrap();
+    // 등록된 워크스페이스 w1(턴 기록은 workspace.json이 있는 워크스페이스에만 쓴다).
+    let doc = crate::workspace_store::new_doc("w1", "/proj", "2026-01-02T03:04:05.000Z");
+    crate::workspace_store::write_workspace(core.paths(), "w1", &doc).unwrap();
     let transcript = home.path().join("t.jsonl");
     Rig {
         _home: home,
@@ -61,6 +76,7 @@ async fn rig_with(last_chatted: Option<LastChattedFn>) -> Rig {
         compaction,
         names,
         chatted,
+        meta_changed,
         transcript,
     }
 }
@@ -226,7 +242,8 @@ async fn readonly_core_writes_nothing() {
         .unwrap();
     r.rec.session_ended(r.core.clone(), t).await.unwrap();
     tokio::time::sleep(Duration::from_millis(120)).await;
-    assert!(!r.core.paths().workspace_dir("w1").exists());
+    assert!(!r.core.paths().turns_jsonl("w1").exists());
+    assert!(!r.core.paths().transcript_cursors("w1").exists());
 }
 
 // 잡는 결함: transcript 경로가 없는 신호에서 경로를 유추해 읽거나, 사유를 돌려주지 않아 훅 상태에 남지 않는다.
@@ -391,8 +408,6 @@ async fn agy_old_stop_does_not_close_next_turn() {
 async fn last_chatted_at_is_written_to_workspace_json() {
     let r = rig_with(Some(default_last_chatted())).await;
     let sid = "0b6f2d4e-8c1a-4f3b-9d2e-5a7c8e9f1b2c";
-    let doc = crate::workspace_store::new_doc("w1", "/proj", "2026-01-02T03:04:05.000Z");
-    crate::workspace_store::write_workspace(r.core.paths(), "w1", &doc).unwrap();
     crate::workspace_store::add_session(
         &r.core,
         "w1",
@@ -421,4 +436,70 @@ async fn last_chatted_at_is_written_to_workspace_json() {
             .map(str::to_owned)
     };
     until("lastChattedAt", || chatted().is_some()).await;
+    // 목록 화면이 다시 읽도록 sessions.changed가 나간다.
+    until("sessions.changed", || {
+        r.meta_changed.lock().unwrap().iter().any(|w| w == "w1")
+    })
+    .await;
+}
+
+// 잡는 결함(재검토 2-2 첫째): 앞 덧붙이기가 닫는 `}`까지 쓰고 개행 직전에 끊긴 턴을, 중복 거르기는 '있다'고 보고 빼고
+// 꼬리 복구는 '잘렸다'고 보고 잘라 내 디스크에서 사라진다.
+#[test]
+fn newline_only_loss_keeps_complete_turn() {
+    let dir = tempfile::tempdir().unwrap();
+    let transcript = dir.path().join("t.jsonl");
+    let place = Place {
+        turns: dir.path().join("turns.jsonl"),
+        cursors: dir.path().join(".transcriptCursors.json"),
+        sub: false,
+    };
+    let input = TickInput {
+        harness: Harness::Claude,
+        transcript: &transcript,
+        ctx: ReaderCtx {
+            workspace_id: "w1".into(),
+            session_id: "s1".into(),
+            detail: crate::types::AssistantDetail::Compact,
+            turn_closed: true,
+        },
+        finalize: false,
+    };
+    append(&transcript, &(user("q1", "u1") + &answer("a1", "end_turn")));
+    tick_files(&place, &input).unwrap();
+    // 첫 턴의 줄은 개행만 빠진 채 남고 cursor 저장은 일어나지 않았다.
+    let line = std::fs::read_to_string(&place.turns).unwrap();
+    std::fs::write(&place.turns, line.trim_end_matches('\n')).unwrap();
+    std::fs::remove_file(&place.cursors).unwrap();
+    append(&transcript, &(user("q2", "u2") + &answer("a2", "end_turn")));
+    tick_files(&place, &input).unwrap();
+    assert_eq!(ids(&place.turns), ["claude:u1", "claude:u2"]);
+    let text = std::fs::read_to_string(&place.turns).unwrap();
+    assert!(text.ends_with('\n') && text.lines().count() == 2, "{text}");
+}
+
+// 잡는 결함(재검토 2-1 첫째): 이어받기가 워크스페이스 폴더를 새 id로 옮긴 뒤, 옛 id로 예약된 다시 읽기가 옛 자리를 다시 만들어
+// 턴을 그곳에 쓴다(새 화면에서 보이지 않는 기록이 갈라진다).
+#[tokio::test(flavor = "multi_thread")]
+async fn moved_workspace_is_not_written() {
+    let r = rig().await;
+    let p = r.core.paths().clone();
+    std::fs::rename(p.workspace_dir("w1"), p.workspace_dir("w2")).unwrap();
+    append(
+        &r.transcript,
+        &(user("q1", "u1") + &answer("a1", "end_turn")),
+    );
+    r.rec
+        .turn_ended(
+            r.core.clone(),
+            target("s1", Harness::Claude, None),
+            stop(&r.transcript, true),
+        )
+        .await
+        .unwrap();
+    tokio::time::sleep(Duration::from_millis(350)).await;
+    assert!(
+        !p.workspace_dir("w1").exists(),
+        "옮겨 간 옛 자리를 다시 만들었다"
+    );
 }
