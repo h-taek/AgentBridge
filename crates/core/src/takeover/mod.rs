@@ -19,6 +19,9 @@ use crate::workspace_store::{list_workspaces, read_folder_mark, read_raw, write_
 
 pub fn register(_r: &mut Registry) {}
 
+/// 이어받기 전체(후보 재검증부터 마지막 단계까지)를 한 번에 하나만 돌린다. 쓰기 줄 밖에서 잡고, 줄은 그 안에서 차례로 잡는다.
+static TAKEOVER_SERIAL: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 const GIT_WRITE_TIMEOUT: Duration = Duration::from_secs(120);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -239,6 +242,22 @@ struct Finish<'a> {
 async fn finish(f: Finish<'_>) -> TakeoverResult {
     let new_dir = f.paths.workspace_dir(f.new_id);
 
+    // 새 id 줄 안에서 지금 상태를 다시 본다: 이미 이 폴더로 끝났거나(되풀이 금지) 다른 폴더의 기록이면 아무것도 하지 않는다.
+    match read_raw(&new_dir.join("workspace.json")) {
+        Ok(m) => {
+            if is_same_path(m.get("workspacePath").and_then(Value::as_str), f.folder_str) {
+                return TakeoverResult::None;
+            }
+            let mk: Option<FolderMark> = m
+                .get("folderMark")
+                .and_then(|v| serde_json::from_value(v.clone()).ok());
+            if !same_mark(&mk, f.mark) {
+                return TakeoverResult::None;
+            }
+        }
+        Err(_) => return TakeoverResult::None,
+    }
+
     // 2단계: trees/ 아래 worktree 연결을 새 경로로 잇는다.
     let trees = match list_tree_dirs(&f.paths.trees_dir(f.new_id)) {
         Ok(t) => t,
@@ -328,6 +347,7 @@ pub async fn take_over_renamed_workspace(
     folder: &Path,
     deps: &dyn TakeoverDeps,
 ) -> TakeoverResult {
+    let _serial = TAKEOVER_SERIAL.lock().await;
     let folder_str = folder.to_string_lossy().into_owned();
     let new_id = workspace_id(folder);
     let Some(mark) = deps.read_folder_mark(folder) else {
@@ -387,7 +407,7 @@ pub async fn take_over_renamed_workspace(
         0 => return TakeoverResult::None,
         1 => {}
         _ => {
-            let ids: Vec<String> = candidates.iter().map(|c| c.workspace_id.clone()).collect();
+            let ids: Vec<String> = candidates.iter().map(|c| c.dir_id.clone()).collect();
             tracing::info!(
                 "workspaceTakeover: 이어받을 후보가 둘 이상이라 건너뛴다 ({})",
                 ids.join(", ")
@@ -396,7 +416,8 @@ pub async fn take_over_renamed_workspace(
         }
     }
     let cand = &candidates[0];
-    let old_id = cand.workspace_id.clone();
+    // 폴더 이름(물리 id)으로 옮긴다: 이어받기가 중간에 끊긴 폴더는 메타의 id와 폴더 이름이 다르다.
+    let old_id = cand.dir_id.clone();
 
     // 1단계: 워크스페이스 폴더를 새 id 이름으로 옮긴다. 옛 id의 쓰기 줄 안에서 하므로, 그 id에 쓰던 작업이 끝난 뒤 옮겨지고
     // 줄에서 기다리던 쓰기는 옮긴 뒤에 돈다. 줄 안에서 후보가 아직 그대로인지 다시 확인한다(다른 이어받기가 먼저 옮겼을 수 있다).
@@ -407,7 +428,18 @@ pub async fn take_over_renamed_workspace(
         .in_workspace_lane(
             &old_id,
             Box::pin(async {
-                if !old_dir.join("workspace.json").exists() || new_dir.exists() {
+                // 줄 안에서 후보가 그대로인지(폴더·표지·경로) 다시 본다.
+                let still = read_raw(&old_dir.join("workspace.json")).is_ok_and(|m| {
+                    let mk: Option<FolderMark> = m
+                        .get("folderMark")
+                        .and_then(|v| serde_json::from_value(v.clone()).ok());
+                    same_mark(&mk, &mark)
+                        && !is_same_path(
+                            m.get("workspacePath").and_then(Value::as_str),
+                            &folder_str,
+                        )
+                });
+                if !still || new_dir.exists() {
                     return TakeoverResult::None;
                 }
                 match std::fs::rename(&old_dir, &new_dir) {
@@ -602,5 +634,109 @@ mod tests {
             read_raw(&paths.workspace_json(&new_id)).unwrap()["workspaceId"],
             new_id.as_str()
         );
+    }
+
+    /// 첫 `repair_worktrees` 호출이 `release`가 올 때까지 멈추는 가짜.
+    struct Gated {
+        calls: std::sync::atomic::AtomicUsize,
+        release: tokio::sync::Notify,
+    }
+
+    impl TakeoverDeps for Gated {
+        fn read_folder_mark(&self, f: &Path) -> Option<FolderMark> {
+            read_folder_mark(f)
+        }
+        fn repair_worktrees(
+            &self,
+            _r: &Path,
+            _t: Vec<PathBuf>,
+        ) -> BoxFuture<'_, Result<(), String>> {
+            let n = self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            Box::pin(async move {
+                if n == 0 {
+                    self.release.notified().await;
+                }
+                Ok(())
+            })
+        }
+        fn resolve_project_profile(&self, cwd: &Path) -> BoxFuture<'_, ProjectProfileKey> {
+            let k = git_remote::key_from_origin(cwd, None);
+            Box::pin(async move { k })
+        }
+    }
+
+    // 잡는 결함(재검토 2-1): 같은 새 폴더를 동시에 이어받으면 둘째가 진행 중인 첫째의 중간 상태(폴더는 옮겨졌고 메타는 옛 경로)를
+    // 보고 '끊긴 이어받기'로 재개해 worktree 복구·제목 설정을 되풀이하거나 경로 충돌로 돌아간다.
+    #[tokio::test]
+    async fn concurrent_takeovers_of_one_folder_are_serialized() {
+        let home = tempfile::tempdir().unwrap();
+        let work = tempfile::tempdir().unwrap();
+        let (paths, old, old_id) = seeded(home.path(), &work.path().join("old"));
+        std::fs::create_dir_all(paths.tree_dir(&old_id, "sub-1")).unwrap();
+        let new = rename_to(&old, &work.path().join("renamed"));
+        let deps = std::sync::Arc::new(Gated {
+            calls: Default::default(),
+            release: tokio::sync::Notify::new(),
+        });
+        let spawn = |paths: Paths, new: String, deps: std::sync::Arc<Gated>| {
+            tokio::spawn(async move {
+                take_over_renamed_workspace(&paths, Path::new(&new), &*deps).await
+            })
+        };
+        let t1 = spawn(paths.clone(), new.clone(), deps.clone());
+        // 첫째가 복구(2단계)에서 멈출 때까지 기다린 뒤 둘째를 시작한다.
+        while deps.calls.load(std::sync::atomic::Ordering::SeqCst) == 0 {
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+        let t2 = spawn(paths.clone(), new.clone(), deps.clone());
+        tokio::time::sleep(std::time::Duration::from_millis(150)).await;
+        assert!(!t2.is_finished(), "둘째는 첫째가 끝날 때까지 기다린다");
+        assert_eq!(
+            deps.calls.load(std::sync::atomic::Ordering::SeqCst),
+            1,
+            "복구를 되풀이하지 않는다"
+        );
+        deps.release.notify_one();
+        let new_id = workspace_id(Path::new(&new));
+        assert_eq!(
+            t1.await.unwrap(),
+            TakeoverResult::TookOver {
+                from_id: old_id,
+                to_id: new_id
+            }
+        );
+        assert_eq!(
+            t2.await.unwrap(),
+            TakeoverResult::None,
+            "이미 끝난 이어받기는 되풀이하지 않는다"
+        );
+        assert_eq!(deps.calls.load(std::sync::atomic::Ordering::SeqCst), 1);
+    }
+
+    // 잡는 결함(재검토 2-1): A→B→C로 옮길 때 중간 폴더(B 이름)의 메타가 아직 옛 id(A)를 적고 있으면, 후보 id로 경로를 만들어
+    // 존재하지 않는 A 자리를 옮기려다 실패한다. 물리 폴더 이름으로 옮겨야 한다.
+    #[tokio::test]
+    async fn chained_move_uses_the_physical_directory_name() {
+        let home = tempfile::tempdir().unwrap();
+        let work = tempfile::tempdir().unwrap();
+        let (paths, a, id_a) = seeded(home.path(), &work.path().join("a"));
+        // A→B 이어받기가 1단계(폴더 이동)만 끝난 상태: 폴더 이름은 B의 id, 메타는 아직 A.
+        let id_b = "b-mid1";
+        std::fs::rename(paths.workspace_dir(&id_a), paths.workspace_dir(id_b)).unwrap();
+        // 그 사이 프로젝트 폴더는 C로 옮겨졌다.
+        let c = rename_to(&a, &work.path().join("c"));
+        let r = take_over_renamed_workspace(&paths, Path::new(&c), &fake(false)).await;
+        let id_c = workspace_id(Path::new(&c));
+        assert_eq!(
+            r,
+            TakeoverResult::TookOver {
+                from_id: id_b.to_owned(),
+                to_id: id_c.clone()
+            }
+        );
+        assert!(!paths.workspace_dir(id_b).exists());
+        let m = read_raw(&paths.workspace_json(&id_c)).unwrap();
+        assert_eq!(m["workspaceId"], id_c.as_str());
+        assert_eq!(m["workspacePath"], c.as_str());
     }
 }

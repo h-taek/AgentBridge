@@ -442,17 +442,17 @@ fn s(v: &Value) -> &str {
     v.as_str().unwrap()
 }
 
-/// 폴더를 열어 등록하고 세션 하나를 더한 뒤 폴더를 옮긴다. `(옛 id, 옛 경로, 새 경로)`.
+/// 폴더를 열어 등록하고 세션 하나를 더한 뒤 폴더를 옮긴다. `(옛 id, 옛 경로, 새 경로, 임시 폴더)` — 임시 폴더는 시험이 쥐고 있다가 끝나면 지운다.
 async fn registered_then_moved(
     t: &common::TestCore,
     c: &mut common::Client,
     name: &str,
-) -> (String, PathBuf, PathBuf) {
-    let base = tempfile::Builder::new()
+) -> (String, PathBuf, PathBuf, tempfile::TempDir) {
+    let tmp = tempfile::Builder::new()
         .prefix("abt")
         .tempdir_in("/tmp")
-        .unwrap()
-        .keep();
+        .unwrap();
+    let base = tmp.path().to_path_buf();
     let old = base.join(name);
     std::fs::create_dir_all(&old).unwrap();
     let old = std::fs::canonicalize(&old).unwrap();
@@ -473,7 +473,7 @@ async fn registered_then_moved(
     .unwrap();
     let new = base.join(format!("{name}-renamed"));
     std::fs::rename(&old, &new).unwrap();
-    (id, old, std::fs::canonicalize(&new).unwrap())
+    (id, old, std::fs::canonicalize(&new).unwrap(), tmp)
 }
 
 // 잡는 결함(검토 2-1): 이어받기가 옛 id의 쓰기 줄을 잡지 않아, 옛 id에 쓰던 작업이 끝나기 전에 폴더가 옮겨지고
@@ -482,7 +482,7 @@ async fn registered_then_moved(
 async fn takeover_waits_for_old_id_writer_and_carries_its_write() {
     let t = common::TestCore::start().await;
     let mut c = t.host().await;
-    let (old_id, _old, new) = registered_then_moved(&t, &mut c, "proj").await;
+    let (old_id, _old, new, _tmp) = registered_then_moved(&t, &mut c, "proj").await;
     let (held_tx, held_rx) = tokio::sync::oneshot::channel::<()>();
     let core = t.core.clone();
     let oid = old_id.clone();
@@ -536,7 +536,7 @@ async fn takeover_waits_for_old_id_writer_and_carries_its_write() {
 async fn takeover_moves_project_memory_inside_the_memory_lane() {
     let t = common::TestCore::start().await;
     let mut c = t.host().await;
-    let (_old_id, old, new) = registered_then_moved(&t, &mut c, "proj").await;
+    let (_old_id, old, new, _tmp) = registered_then_moved(&t, &mut c, "proj").await;
     let old_key = git_remote::profile_id_for_path(&old);
     let new_key = git_remote::profile_id_for_path(&new);
     std::fs::create_dir_all(t.core.paths().project_dir(&old_key)).unwrap();
@@ -573,4 +573,76 @@ async fn takeover_moves_project_memory_inside_the_memory_lane() {
     req.await.unwrap();
     assert!(t.core.paths().project_index(&new_key).exists());
     assert!(!t.core.paths().project_dir(&old_key).exists());
+}
+
+// 잡는 결함(재검토 2-1): 같은 새 폴더를 두 화면이 동시에 열 때 둘째가 진행 중인 이어받기를 경로 충돌로 돌려받거나 기록이 갈라진다.
+#[tokio::test]
+async fn two_hosts_open_the_moved_folder_at_once() {
+    let t = common::TestCore::start().await;
+    let mut a = t.host().await;
+    let mut b = t.host().await;
+    let (old_id, _old, new, _tmp) = registered_then_moved(&t, &mut a, "proj").await;
+    let p = new.to_string_lossy().into_owned();
+    let (ra, rb) = tokio::join!(
+        a.request("host.workspaces.set", json!({"workspaces": [&p]})),
+        b.request("host.workspaces.set", json!({"workspaces": [&p]})),
+    );
+    let new_id = workspace_id(&new);
+    for r in [ra.unwrap(), rb.unwrap()] {
+        assert_eq!(r["workspaces"][0]["workspaceId"], new_id.as_str(), "{r}");
+        assert!(r["workspaces"][0]["error"].is_null(), "{r}");
+    }
+    let dirs: Vec<_> = std::fs::read_dir(t.core.paths().workspaces_dir())
+        .unwrap()
+        .flatten()
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(
+        dirs,
+        vec![new_id.clone()],
+        "워크스페이스는 하나(옛 {old_id}는 없다)"
+    );
+    let ids: Vec<String> =
+        agentbridge_core::workspace_store::list_sessions(t.core.paths(), &new_id)
+            .unwrap()
+            .into_iter()
+            .map(|m| m.session_id)
+            .collect();
+    assert_eq!(ids, vec![U1.to_owned()]);
+}
+
+// 잡는 결함(재검토 2-1): A→B→C로 연달아 옮기면 기록이 갈라지거나 중간 폴더의 기록을 못 이어받는다.
+#[tokio::test]
+async fn chained_moves_keep_one_record() {
+    let t = common::TestCore::start().await;
+    let mut c = t.host().await;
+    let (_id, _a, b, tmp) = registered_then_moved(&t, &mut c, "proj").await;
+    c.request(
+        "host.workspaces.set",
+        json!({"workspaces": [b.to_string_lossy()]}),
+    )
+    .await
+    .unwrap();
+    let cdir = tmp.path().join("proj-c");
+    std::fs::rename(&b, &cdir).unwrap();
+    let cdir = std::fs::canonicalize(&cdir).unwrap();
+    let r = c
+        .request(
+            "host.workspaces.set",
+            json!({"workspaces": [cdir.to_string_lossy()]}),
+        )
+        .await
+        .unwrap();
+    let id_c = workspace_id(&cdir);
+    assert_eq!(r["workspaces"][0]["workspaceId"], id_c.as_str());
+    let dirs: Vec<_> = std::fs::read_dir(t.core.paths().workspaces_dir())
+        .unwrap()
+        .flatten()
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(dirs, vec![id_c.clone()]);
+    let doc =
+        agentbridge_core::workspace_store::read_workspace(t.core.paths(), &id_c, "x").unwrap();
+    assert_eq!(doc.workspace_path(), Some(cdir.to_string_lossy().as_ref()));
+    assert_eq!(doc.sessions().len(), 1);
 }

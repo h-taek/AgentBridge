@@ -43,8 +43,11 @@ pub fn exclusive_write(path: &Path, bytes: &[u8]) -> std::io::Result<bool> {
     result
 }
 
+/// 임시 이름 충돌을 다시 시도하는 상한.
+const TMP_ATTEMPTS: u32 = 100;
+
 /// 임시 파일을 배타적으로 만든다. 이름은 `<파일>.<pid>.<ms>.tmp`이고, 같은 이름이 이미 있으면(같은 밀리초의 다른 쓰기)
-/// 밀리초를 올려 다시 시도한다. 그래서 같은 대상에 동시에 써도 임시 파일을 같이 쓰지 않는다.
+/// 밀리초를 올려 다시 시도하고, 100번을 넘으면 `AlreadyExists` 오류를 돌려준다. 그래서 같은 대상에 동시에 써도 임시 파일을 같이 쓰지 않는다.
 fn create_tmp(path: &Path) -> std::io::Result<(PathBuf, std::fs::File)> {
     let mut ms = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -54,7 +57,7 @@ fn create_tmp(path: &Path) -> std::io::Result<(PathBuf, std::fs::File)> {
         .file_name()
         .map(|n| n.to_os_string())
         .unwrap_or_default();
-    loop {
+    for _ in 0..TMP_ATTEMPTS {
         let mut n = name.clone();
         n.push(format!(".{}.{}.tmp", std::process::id(), ms));
         let tmp = path.with_file_name(n);
@@ -68,6 +71,13 @@ fn create_tmp(path: &Path) -> std::io::Result<(PathBuf, std::fs::File)> {
             Err(e) => return Err(e),
         }
     }
+    Err(std::io::Error::new(
+        std::io::ErrorKind::AlreadyExists,
+        format!(
+            "임시 파일 이름을 {TMP_ATTEMPTS}번 시도해도 모두 이미 있다: {}",
+            path.display()
+        ),
+    ))
 }
 
 /// 감시기가 건너뛸 임시 파일 이름인가.
@@ -148,5 +158,29 @@ mod tests {
             .map(|h| h.join().unwrap().expect("오류 없이 이기거나 진다") as usize)
             .sum();
         assert_eq!(wins, 1);
+    }
+
+    // 잡는 결함(재검토 2-1): 임시 이름 충돌이 계속되면 밀리초만 올리며 끝없이 돈다. 상한 뒤에는 오류여야 한다.
+    #[test]
+    fn tmp_name_collisions_give_up_after_a_limit() {
+        let d = tempfile::tempdir().unwrap();
+        let target = d.path().join("busy.txt");
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_millis();
+        for ms in now.saturating_sub(100)..now + 600 {
+            std::fs::write(
+                d.path()
+                    .join(format!("busy.txt.{}.{ms}.tmp", std::process::id())),
+                "x",
+            )
+            .unwrap();
+        }
+        let e = atomic_write(&target, b"data").expect_err("상한을 넘으면 오류");
+        assert_eq!(e.kind(), std::io::ErrorKind::AlreadyExists);
+        assert!(!target.exists());
+        let e = exclusive_write(&target, b"data").expect_err("배타 쓰기도 같다");
+        assert_eq!(e.kind(), std::io::ErrorKind::AlreadyExists);
     }
 }

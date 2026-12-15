@@ -568,6 +568,11 @@ pub fn read_workspace(paths: &Paths, ws: &str, now: &str) -> Result<WorkspaceDoc
     })
 }
 
+/// 그 id의 `workspace.json`이 지금 있는가(읽지 않고 파일만 본다). 쓰기 줄 안에서 이동·삭제된 id로의 쓰기를 거르는 데 쓴다.
+pub fn exists(paths: &Paths, ws: &str) -> bool {
+    is_safe_segment(ws) && paths.workspace_json(ws).is_file()
+}
+
 /// 워크스페이스 줄을 쥔 채 쓴다.
 pub fn write_workspace(paths: &Paths, ws: &str, doc: &WorkspaceDoc) -> Result<(), CoreError> {
     check_id(ws)?;
@@ -671,6 +676,9 @@ pub fn get_session(paths: &Paths, ws: &str, session_id: &str) -> Result<SessionM
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct WorkspaceListEntry {
+    /// 디스크의 폴더 이름(물리 id). 이어받기가 중간에 끊기면 메타의 `workspace_id`와 다를 수 있다.
+    pub dir_id: String,
+    /// 메타에 적힌 id.
     pub workspace_id: String,
     pub title: String,
     pub updated_at: String,
@@ -694,6 +702,7 @@ pub fn list_workspaces(paths: &Paths) -> Vec<WorkspaceListEntry> {
             continue;
         };
         out.push(WorkspaceListEntry {
+            dir_id: id.clone(),
             workspace_id: doc.workspace_id().unwrap_or(&id).to_owned(),
             title: doc.title().unwrap_or_default().to_owned(),
             updated_at: doc
@@ -1093,5 +1102,20 @@ mod tests {
         .unwrap();
         let d = read_workspace(&paths, "legacy-2", T).unwrap();
         assert_eq!(d.sessions().len(), 1);
+    }
+
+    // 잡는 결함(재검토 2-1 보조): 이동 뒤 옛 id로 대기하던 쓰기가 그 id의 `workspace.json`이 있는지 싸게 확인할 길이 없어 옛 자리를 다시 만든다.
+    #[test]
+    fn exists_reports_current_workspace_json_only() {
+        let home = tempfile::tempdir().unwrap();
+        let paths = Paths::new(&crate::paths::HomeEnv::isolated(home.path()), false);
+        assert!(!exists(&paths, "w-1"));
+        write_workspace(&paths, "w-1", &doc()).unwrap();
+        assert!(exists(&paths, "w-1"));
+        std::fs::rename(paths.workspace_dir("w-1"), paths.workspace_dir("w-2")).unwrap();
+        assert!(!exists(&paths, "w-1") && exists(&paths, "w-2"));
+        assert!(!exists(&paths, "../w-2") && !exists(&paths, ""));
+        std::fs::create_dir_all(paths.workspace_dir("w-3").join("workspace.json")).unwrap();
+        assert!(!exists(&paths, "w-3"), "폴더는 파일이 아니다");
     }
 }
