@@ -223,6 +223,18 @@ pub fn install_harness(home: &HomeEnv, harness: Harness) -> Result<HookInstallRe
     Ok(report)
 }
 
+/// 설치 전후의 관찰 가능한 상태(`install.status`와 같은 값)가 달라졌으면 `hooks.changed`를 낸다.
+/// 오류 기록이 없던 최초 설치도 파일이 바뀌어 상태가 달라지므로 이벤트가 나간다.
+fn emit_if_observable_state_changed(
+    core: &Core,
+    before: &Option<InstallStatusResult>,
+    after: &Option<InstallStatusResult>,
+) {
+    if before != after {
+        state::emit_hooks_changed(core);
+    }
+}
+
 /// 세션을 띄울 때 해당 하니스의 훅·규칙·스킬 설치와 옛 흔적 정리, 훅 상태 갱신,
 /// codex 훅 신뢰 안내 알림을 한 번에 처리한다(B3-2 `adapter`가 호출).
 /// 실패해도 훅 상태·알림만 남기고 세션 기동은 막지 않는다(spec/03 10.2절, spec/04 1절).
@@ -230,6 +242,7 @@ pub async fn prepare_for_session(core: &Core, harness: Harness, workspace_cwd: O
     let st = state::state_for(core);
     let _guard = st.install_lock.lock().await;
 
+    let before = status_snapshot(core).await.ok();
     let home = core.home().clone();
     let cwd = workspace_cwd.map(Path::to_path_buf);
     let outcome = tokio::task::spawn_blocking(
@@ -251,25 +264,31 @@ pub async fn prepare_for_session(core: &Core, harness: Harness, workspace_cwd: O
     )
     .await;
 
+    let mut codex_untrusted = false;
     match outcome {
         Ok(Ok((_report, codex_trusted, skill_err))) => {
-            clear_hook_issue(core, harness, HookIssueKind::Install);
+            state::remove_issue_quiet(core, harness, HookIssueKind::Install);
             if let Some(err) = skill_err {
                 tracing::warn!(%harness, "스킬 설치 실패: {err}");
             }
-            if harness == Harness::Codex && !codex_trusted {
-                emit_codex_hooks_trust_once(core);
-            }
+            codex_untrusted = harness == Harness::Codex && !codex_trusted;
         }
         Ok(Err(e)) => {
             tracing::warn!(%harness, "훅 설치 실패: {e}");
-            record_hook_issue(core, harness, HookIssueKind::Install, e.message);
+            state::set_issue_quiet(core, harness, HookIssueKind::Install, e.message);
         }
         Err(join_err) => {
             let msg = format!("훅 설치 작업이 멈췄다: {join_err}");
             tracing::error!(%harness, "{msg}");
-            record_hook_issue(core, harness, HookIssueKind::Install, msg);
+            state::set_issue_quiet(core, harness, HookIssueKind::Install, msg);
         }
+    }
+
+    let after = status_snapshot(core).await.ok();
+    emit_if_observable_state_changed(core, &before, &after);
+    state::sync_hook_failed_notice_for(core, harness);
+    if codex_untrusted {
+        emit_codex_hooks_trust_once(core);
     }
 }
 
@@ -278,6 +297,7 @@ pub async fn repair_harness(core: &Core, harness: Harness) -> Result<(), CoreErr
     let st = state::state_for(core);
     let _guard = st.install_lock.lock().await;
 
+    let before = status_snapshot(core).await.ok();
     let home = core.home().clone();
     let outcome = tokio::task::spawn_blocking(move || -> Result<(), CoreError> {
         install_hooks(&home, harness)?;
@@ -288,16 +308,20 @@ pub async fn repair_harness(core: &Core, harness: Harness) -> Result<(), CoreErr
     .await
     .map_err(|e| CoreError::failed(format!("다시 설치 작업이 멈췄다: {e}")))?;
 
-    match outcome {
+    let result = match outcome {
         Ok(()) => {
-            clear_all_hook_issues_for_harness(core, harness);
+            state::remove_all_issues_quiet(core, harness);
             Ok(())
         }
         Err(e) => {
-            record_hook_issue(core, harness, HookIssueKind::Install, e.message.clone());
+            state::set_issue_quiet(core, harness, HookIssueKind::Install, e.message.clone());
             Err(e)
         }
-    }
+    };
+    let after = status_snapshot(core).await.ok();
+    emit_if_observable_state_changed(core, &before, &after);
+    state::sync_hook_failed_notice_for(core, harness);
+    result
 }
 
 pub fn register(r: &mut Registry) {

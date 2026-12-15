@@ -4,11 +4,10 @@
 use std::path::{Component, Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use regex::Regex;
 use serde_json::{Map, Value, json};
 
 use crate::error::CoreError;
-use crate::fsutil::atomic_write;
+use crate::fsutil::{atomic_write, exclusive_write};
 use crate::harness::Harness;
 use crate::paths::HomeEnv;
 use crate::protocol::InstallItem;
@@ -117,8 +116,10 @@ type JsonObject = Map<String, Value>;
 type ReadJsonObject = (Option<JsonObject>, JsonObject);
 
 /// JSON 설정 파일을 읽는다. 없거나 빈 파일이면 `(None, 빈 객체)`.
-/// 깨진 JSON이거나 객체가 아니면 `<파일>.broken.<ms>.bak`으로 백업하고 `(None, 빈 객체)`에서 새로 만든다.
-/// 디렉터리·권한 거부 등 I/O 오류는 그대로 `Err`로 돌려준다.
+/// 깨진 JSON이거나 객체가 아니면 `<파일>.broken.<ms>.bak`을 배타 생성으로 만들어 원본을 보존한 뒤
+/// `(None, 빈 객체)`에서 새로 만든다. 백업을 만들지 못하면(이미 있는 이름 포함) `Err`로 돌려
+/// 호출한 쪽이 원본을 건드리지 않게 한다.
+/// 디렉터리·권한 거부 등 I/O 오류도 그대로 `Err`로 돌려준다.
 fn read_or_backup_json_object(
     path: &Path,
     now_ms: Option<u128>,
@@ -131,29 +132,33 @@ fn read_or_backup_json_object(
     if bytes.is_empty() {
         return Ok((None, Map::new()));
     }
-    match serde_json::from_slice::<Value>(&bytes) {
-        Ok(Value::Object(map)) => Ok((Some(map.clone()), map)),
-        Ok(_) => Ok((None, Map::new())),
-        Err(e) => {
-            let ms = now_ms.unwrap_or_else(current_epoch_ms);
-            let mut backup_name = path.file_name().unwrap_or_default().to_os_string();
-            backup_name.push(format!(".broken.{ms}.bak"));
-            let backup_path = path.with_file_name(backup_name);
-            if let Err(we) = std::fs::write(&backup_path, &bytes) {
-                tracing::warn!(
-                    path = %path.display(),
-                    backup = %backup_path.display(),
-                    "깨진 JSON 백업을 쓰지 못했다: {we}"
-                );
-            } else {
-                tracing::warn!(
-                    path = %path.display(),
-                    backup = %backup_path.display(),
-                    "깨진 JSON 설정을 백업하고 새로 만든다 ({e})"
-                );
-            }
+    let reason = match serde_json::from_slice::<Value>(&bytes) {
+        Ok(Value::Object(map)) => return Ok((Some(map.clone()), map)),
+        Ok(_) => "JSON 객체가 아니다".to_owned(),
+        Err(e) => e.to_string(),
+    };
+    let ms = now_ms.unwrap_or_else(current_epoch_ms);
+    let mut backup_name = path.file_name().unwrap_or_default().to_os_string();
+    backup_name.push(format!(".broken.{ms}.bak"));
+    let backup_path = path.with_file_name(backup_name);
+    match exclusive_write(&backup_path, &bytes) {
+        Ok(true) => {
+            tracing::warn!(
+                path = %path.display(),
+                backup = %backup_path.display(),
+                "깨진 JSON 설정을 백업하고 새로 만든다 ({reason})"
+            );
             Ok((None, Map::new()))
         }
+        Ok(false) => Err(CoreError::failed(format!(
+            "깨진 설정 {}의 백업 {}가 이미 있어 원본을 보존하지 못했다",
+            path.display(),
+            backup_path.display()
+        ))),
+        Err(e) => Err(CoreError::failed(format!(
+            "깨진 설정 {}을 백업하지 못해 설치를 멈춘다: {e}",
+            path.display()
+        ))),
     }
 }
 
@@ -166,19 +171,40 @@ pub fn is_our_claude_hook_command(cmd: &str) -> bool {
         || cmd.contains("agentbridge' hook")
 }
 
-fn matcher_has_our_claude_hook(entry: &Value) -> bool {
-    entry
+fn is_our_claude_hook_entry(hook: &Value) -> bool {
+    hook.as_object()
+        .and_then(|ho| ho.get("command"))
+        .and_then(Value::as_str)
+        .is_some_and(is_our_claude_hook_command)
+}
+
+/// 매처 항목에서 우리 훅만 걸러 낸다. 남은 훅과 매처 속성(`matcher` 등)은 그대로 둔다.
+/// 우리 훅이 없으면 항목을 그대로 돌려주고, 우리 훅만 있었으면 `None`(항목 삭제)을 돌려준다.
+/// 둘째 값은 항목이 바뀌었는지다.
+fn strip_our_claude_hooks_from_matcher(entry: &Value) -> (Option<Value>, bool) {
+    let Some(hooks) = entry
         .as_object()
         .and_then(|o| o.get("hooks"))
         .and_then(Value::as_array)
-        .is_some_and(|hooks| {
-            hooks.iter().any(|h| {
-                h.as_object()
-                    .and_then(|ho| ho.get("command"))
-                    .and_then(Value::as_str)
-                    .is_some_and(is_our_claude_hook_command)
-            })
-        })
+    else {
+        return (Some(entry.clone()), false);
+    };
+    let kept: Vec<Value> = hooks
+        .iter()
+        .filter(|h| !is_our_claude_hook_entry(h))
+        .cloned()
+        .collect();
+    if kept.len() == hooks.len() {
+        return (Some(entry.clone()), false);
+    }
+    if kept.is_empty() {
+        return (None, true);
+    }
+    let mut next = entry.clone();
+    next.as_object_mut()
+        .expect("entry is an object")
+        .insert("hooks".into(), Value::Array(kept));
+    (Some(next), true)
 }
 
 fn is_our_claude_allow_rule(entry: &str, current_rule: &str) -> bool {
@@ -226,8 +252,7 @@ fn merge_claude_settings(home: &HomeEnv, existing: &Map<String, Value>) -> Map<S
             .as_array()
             .map(|arr| {
                 arr.iter()
-                    .filter(|m| !matcher_has_our_claude_hook(m))
-                    .cloned()
+                    .filter_map(|m| strip_our_claude_hooks_from_matcher(m).0)
                     .collect()
             })
             .unwrap_or_default();
@@ -361,39 +386,194 @@ fn merge_codex_hooks(home: &HomeEnv, existing: &Map<String, Value>) -> Map<Strin
     merged
 }
 
-fn block_regex() -> Regex {
-    Regex::new(&format!(
-        r"(?s){}.*?{}",
-        regex::escape(TOML_MARKER_START),
-        regex::escape(TOML_MARKER_END)
-    ))
-    .expect("valid block regex")
+// ─── codex config.toml: 줄 단위 TOML 인식 ───
+
+/// `config.toml`의 한 줄. `code_start`는 이 줄이 멀티라인 문자열 안이 아니라 코드 자리에서 시작하는가.
+struct TomlLine<'a> {
+    /// 줄바꿈을 뺀 본문.
+    text: &'a str,
+    /// 파일 안 시작 바이트.
+    start: usize,
+    /// 줄바꿈 앞 바이트.
+    content_end: usize,
+    /// 줄바꿈까지 포함한 끝 바이트(다음 줄의 시작).
+    end: usize,
+    code_start: bool,
 }
 
-fn block_with_newline_regex() -> Regex {
-    Regex::new(&format!(
-        r"(?s){}.*?{}\n?",
-        regex::escape(TOML_MARKER_START),
-        regex::escape(TOML_MARKER_END)
-    ))
-    .expect("valid block newline regex")
+/// 파일을 줄로 나누며 `"""`·`'''` 멀티라인 문자열 안의 줄을 구분한다.
+fn scan_toml_lines(raw: &str) -> Vec<TomlLine<'_>> {
+    let mut lines = Vec::new();
+    let mut open: Option<&'static str> = None;
+    let mut start = 0;
+    for chunk in raw.split_inclusive('\n') {
+        let content = chunk.strip_suffix('\n').unwrap_or(chunk);
+        let text = content.strip_suffix('\r').unwrap_or(content);
+        lines.push(TomlLine {
+            text,
+            start,
+            content_end: start + content.len(),
+            end: start + chunk.len(),
+            code_start: open.is_none(),
+        });
+        open = advance_toml_string_state(text, open);
+        start += chunk.len();
+    }
+    lines
 }
 
-fn legacy_block_regex() -> Regex {
-    Regex::new(&format!(
-        r"(?s){}.*?{}\n?",
-        regex::escape(LEGACY_TOML_MARKER_START),
-        regex::escape(LEGACY_TOML_MARKER_END)
-    ))
-    .expect("valid legacy block regex")
+/// 한 줄을 훑은 뒤 멀티라인 문자열이 열려 있는지(`Some(구분자)`)를 돌려준다.
+fn advance_toml_string_state(line: &str, open: Option<&'static str>) -> Option<&'static str> {
+    const BASIC_ML: &str = "\"\"\"";
+    const LITERAL_ML: &str = "'''";
+    let bytes = line.as_bytes();
+    let mut open = open;
+    let mut i = 0;
+    while i < bytes.len() {
+        if let Some(delim) = open {
+            if delim == BASIC_ML && bytes[i] == b'\\' {
+                i += 2;
+            } else if bytes[i..].starts_with(delim.as_bytes()) {
+                open = None;
+                i += 3;
+            } else {
+                i += 1;
+            }
+            continue;
+        }
+        match bytes[i] {
+            b'#' => break,
+            b'"' if bytes[i..].starts_with(BASIC_ML.as_bytes()) => {
+                open = Some(BASIC_ML);
+                i += 3;
+            }
+            b'\'' if bytes[i..].starts_with(LITERAL_ML.as_bytes()) => {
+                open = Some(LITERAL_ML);
+                i += 3;
+            }
+            b'"' => {
+                i += 1;
+                while i < bytes.len() && bytes[i] != b'"' {
+                    i += if bytes[i] == b'\\' { 2 } else { 1 };
+                }
+                i += 1;
+            }
+            b'\'' => {
+                i += 1;
+                while i < bytes.len() && bytes[i] != b'\'' {
+                    i += 1;
+                }
+                i += 1;
+            }
+            _ => i += 1,
+        }
+    }
+    open
 }
 
-fn triple_newlines_regex() -> Regex {
-    Regex::new(r"\n{3,}").expect("valid newline regex")
+/// TOML 키(점으로 이은 조각, 따옴표 허용)를 읽고 남은 문자열을 돌려준다.
+fn parse_toml_key(s: &str) -> Option<(Vec<String>, &str)> {
+    let mut parts = Vec::new();
+    let mut rest = s;
+    loop {
+        rest = rest.trim_start();
+        let (part, after) = if let Some(q) = rest.strip_prefix('"') {
+            let mut out = String::new();
+            let mut chars = q.char_indices();
+            loop {
+                match chars.next()? {
+                    (i, '"') => break (out, &q[i + 1..]),
+                    (_, '\\') => out.push(chars.next()?.1),
+                    (_, c) => out.push(c),
+                }
+            }
+        } else if let Some(q) = rest.strip_prefix('\'') {
+            let end = q.find('\'')?;
+            (q[..end].to_owned(), &q[end + 1..])
+        } else {
+            let end = rest
+                .find(|c: char| !(c.is_ascii_alphanumeric() || c == '_' || c == '-'))
+                .unwrap_or(rest.len());
+            if end == 0 {
+                return None;
+            }
+            (rest[..end].to_owned(), &rest[end..])
+        };
+        parts.push(part);
+        let after = after.trim_start();
+        match after.strip_prefix('.') {
+            Some(next) => rest = next,
+            None => return Some((parts, after)),
+        }
+    }
 }
 
-fn features_header_regex() -> Regex {
-    Regex::new(r"(?m)^\[features\]\s*$").expect("valid features regex")
+/// 절 헤더 줄이면 `(배열 표 여부, 키 조각)`을 돌려준다. 앞뒤 공백·뒤따르는 `#` 주석을 허용한다.
+fn parse_toml_header(line: &str) -> Option<(bool, Vec<String>)> {
+    let trimmed = line.trim();
+    let (is_array, rest) = match trimmed.strip_prefix("[[") {
+        Some(r) => (true, r),
+        None => (false, trimmed.strip_prefix('[')?),
+    };
+    let (parts, rest) = parse_toml_key(rest)?;
+    let rest = rest.strip_prefix(if is_array { "]]" } else { "]" })?;
+    let rest = rest.trim_start();
+    (rest.is_empty() || rest.starts_with('#')).then_some((is_array, parts))
+}
+
+/// 파일이 `features` 표를 이미 정의했는가: `[features]` 헤더, 또는 첫 헤더 앞의
+/// `features.키 = …`·`features = …`.
+fn has_features_table(text: &str) -> bool {
+    let mut before_first_header = true;
+    for line in scan_toml_lines(text) {
+        if !line.code_start {
+            continue;
+        }
+        if let Some((is_array, parts)) = parse_toml_header(line.text) {
+            before_first_header = false;
+            if !is_array && parts == ["features"] {
+                return true;
+            }
+        } else if before_first_header
+            && let Some((parts, rest)) = parse_toml_key(line.text)
+            && parts.first().is_some_and(|p| p == "features")
+            && rest.starts_with('=')
+        {
+            return true;
+        }
+    }
+    false
+}
+
+/// 마커 블록 하나의 바이트 범위. `body_end`는 끝 마커 줄의 줄바꿈 앞, `end`는 줄바꿈 뒤다.
+struct MarkerBlock {
+    start: usize,
+    body_end: usize,
+    end: usize,
+}
+
+fn find_marker_block(text: &str, start_marker: &str, end_marker: &str) -> Option<MarkerBlock> {
+    let lines = scan_toml_lines(text);
+    let first = lines
+        .iter()
+        .position(|l| l.code_start && l.text.trim() == start_marker)?;
+    let last = lines[first + 1..]
+        .iter()
+        .find(|l| l.code_start && l.text.trim() == end_marker)?;
+    Some(MarkerBlock {
+        start: lines[first].start,
+        body_end: last.content_end,
+        end: last.end,
+    })
+}
+
+/// 마커 블록(줄바꿈 포함)을 모두 걷는다. 블록 밖의 바이트는 한 글자도 바꾸지 않는다.
+fn remove_marker_blocks(text: &str, start_marker: &str, end_marker: &str) -> String {
+    let mut current = text.to_owned();
+    while let Some(block) = find_marker_block(&current, start_marker, end_marker) {
+        current.replace_range(block.start..block.end, "");
+    }
+    current
 }
 
 fn merge_codex_config_toml(path: &Path) -> Result<bool, CoreError> {
@@ -404,18 +584,14 @@ fn merge_codex_config_toml(path: &Path) -> Result<bool, CoreError> {
     };
 
     let wrapped = format!("{TOML_MARKER_START}\n[features]\nhooks = true\n{TOML_MARKER_END}");
-    let legacy_re = legacy_block_regex();
-    let block_re = block_regex();
-    let existing = legacy_re.replace_all(&raw, "").into_owned();
-    let outside = block_re.replace(&existing, "").into_owned();
+    let existing = remove_marker_blocks(&raw, LEGACY_TOML_MARKER_START, LEGACY_TOML_MARKER_END);
+    let current = find_marker_block(&existing, TOML_MARKER_START, TOML_MARKER_END);
+    let outside = remove_marker_blocks(&existing, TOML_MARKER_START, TOML_MARKER_END);
 
-    if features_header_regex().is_match(&outside) {
+    if has_features_table(&outside) {
         // 사용자 파일에 이미 `[features]`가 있으면 우리 블록을 쓰지 않고, 남아 있던 우리 블록은 지운다(spec/03 12.2절).
-        if block_re.is_match(&existing) || existing != raw {
-            let stripped = block_re.replace_all(&existing, "");
-            let mut cleaned = triple_newlines_regex()
-                .replace_all(&stripped, "\n\n")
-                .into_owned();
+        if current.is_some() || existing != raw {
+            let mut cleaned = outside;
             if !cleaned.ends_with('\n') {
                 cleaned.push('\n');
             }
@@ -424,8 +600,13 @@ fn merge_codex_config_toml(path: &Path) -> Result<bool, CoreError> {
         return Ok(false);
     }
 
-    let new_content = if block_re.is_match(&existing) {
-        block_re.replace(&existing, wrapped.as_str()).into_owned()
+    let new_content = if let Some(block) = current {
+        format!(
+            "{}{}{}",
+            &existing[..block.start],
+            wrapped,
+            &existing[block.body_end..]
+        )
     } else if !existing.trim().is_empty() {
         let sep = if existing.ends_with('\n') {
             "\n"
@@ -446,14 +627,15 @@ fn remove_toml_marker_block(path: &Path) -> Result<bool, CoreError> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
         Err(e) => return Err(CoreError::from(e)),
     };
-    let without_current = block_with_newline_regex().replace_all(&raw, "");
-    let without_all = legacy_block_regex().replace_all(&without_current, "");
-    if without_all == raw {
+    let without_current = remove_marker_blocks(&raw, TOML_MARKER_START, TOML_MARKER_END);
+    let cleaned = remove_marker_blocks(
+        &without_current,
+        LEGACY_TOML_MARKER_START,
+        LEGACY_TOML_MARKER_END,
+    );
+    if cleaned == raw {
         return Ok(false);
     }
-    let cleaned = triple_newlines_regex()
-        .replace_all(&without_all, "\n\n")
-        .into_owned();
     atomic_write(path, cleaned.as_bytes())?;
     Ok(true)
 }
@@ -722,6 +904,16 @@ pub fn find_blocked_global_cli_dir(home: &HomeEnv, cwd: &Path) -> Option<String>
     None
 }
 
+/// 심링크를 따라가지 않고 실제 폴더인가.
+pub(crate) fn is_real_dir(path: &Path) -> bool {
+    std::fs::symlink_metadata(path).is_ok_and(|m| m.is_dir())
+}
+
+/// 심링크를 따라가지 않고 실제 일반 파일인가.
+pub(crate) fn is_real_file(path: &Path) -> bool {
+    std::fs::symlink_metadata(path).is_ok_and(|m| m.is_file())
+}
+
 fn read_json_object_quiet(path: &Path) -> Option<Map<String, Value>> {
     let bytes = std::fs::read(path).ok()?;
     match serde_json::from_slice::<Value>(&bytes).ok()? {
@@ -788,44 +980,57 @@ pub fn cleanup_legacy_hooks(home: &HomeEnv, cwd: &Path) -> Result<Vec<PathBuf>, 
 
     let mut cleaned = Vec::new();
 
+    // 관리 범위의 폴더(`.codex`·`.agents`)와 파일은 symlink_metadata로 확인한다.
+    // 심링크면 따라가지 않고 링크 자체도 건드리지 않는다. 확인된 실제 폴더·파일만 고친다.
+    let codex_dir = cwd.join(".codex");
+    let agents_dir = cwd.join(".agents");
+    let codex_dir_ok = is_real_dir(&codex_dir);
+    let agents_dir_ok = is_real_dir(&agents_dir);
+
     // 1. 프로젝트 `.codex/hooks.json`: `_agentbridge_managed: true` 항목만 제거.
-    let project_codex_hooks = cwd.join(".codex").join("hooks.json");
-    if modify_json_if_changed(&project_codex_hooks, |root| {
-        let Some(hooks) = root.get("hooks").and_then(Value::as_object).cloned() else {
-            return false;
-        };
-        let mut changed = false;
-        let mut next_hooks = Map::new();
-        for (event, val) in hooks {
-            if let Some(arr) = val.as_array() {
-                let kept: Vec<Value> = arr
-                    .iter()
-                    .filter(|e| !is_managed_entry(e))
-                    .cloned()
-                    .collect();
-                if kept.len() != arr.len() {
-                    changed = true;
+    let project_codex_hooks = codex_dir.join("hooks.json");
+    if codex_dir_ok
+        && is_real_file(&project_codex_hooks)
+        && modify_json_if_changed(&project_codex_hooks, |root| {
+            let Some(hooks) = root.get("hooks").and_then(Value::as_object).cloned() else {
+                return false;
+            };
+            let mut changed = false;
+            let mut next_hooks = Map::new();
+            for (event, val) in hooks {
+                if let Some(arr) = val.as_array() {
+                    let kept: Vec<Value> = arr
+                        .iter()
+                        .filter(|e| !is_managed_entry(e))
+                        .cloned()
+                        .collect();
+                    if kept.len() != arr.len() {
+                        changed = true;
+                    }
+                    if !kept.is_empty() {
+                        next_hooks.insert(event, Value::Array(kept));
+                    }
+                } else {
+                    next_hooks.insert(event, val);
                 }
-                if !kept.is_empty() {
-                    next_hooks.insert(event, Value::Array(kept));
-                }
-            } else {
-                next_hooks.insert(event, val);
             }
-        }
-        if changed {
-            root.insert("hooks".into(), Value::Object(next_hooks));
-        }
-        changed
-    })? {
+            if changed {
+                root.insert("hooks".into(), Value::Object(next_hooks));
+            }
+            changed
+        })?
+    {
         cleaned.push(project_codex_hooks.clone());
     }
 
     // 2. 프로젝트 `.agents/hooks.json` + 전역 `~/.agents/hooks.json`: `agentbridge-memory` 그룹 제거.
-    let project_agents_hooks = cwd.join(".agents").join("hooks.json");
-    if modify_json_if_changed(&project_agents_hooks, |root| {
-        root.shift_remove(AGY_GROUP).is_some()
-    })? {
+    let project_agents_hooks = agents_dir.join("hooks.json");
+    if agents_dir_ok
+        && is_real_file(&project_agents_hooks)
+        && modify_json_if_changed(&project_agents_hooks, |root| {
+            root.shift_remove(AGY_GROUP).is_some()
+        })?
+    {
         cleaned.push(project_agents_hooks.clone());
     }
     if let Some(global_agents) = cleanup_global_legacy_hooks(home)? {
@@ -833,17 +1038,30 @@ pub fn cleanup_legacy_hooks(home: &HomeEnv, cwd: &Path) -> Result<Vec<PathBuf>, 
     }
 
     // 3. 프로젝트 `.codex/config.toml`: 마커 블록 제거.
-    let project_codex_toml = cwd.join(".codex").join("config.toml");
-    if remove_toml_marker_block(&project_codex_toml)? {
+    let project_codex_toml = codex_dir.join("config.toml");
+    if codex_dir_ok
+        && is_real_file(&project_codex_toml)
+        && remove_toml_marker_block(&project_codex_toml)?
+    {
         cleaned.push(project_codex_toml.clone());
     }
 
     // 4. 비어 버린 프로젝트 파일·폴더 껍데기 정리.
-    remove_if_empty_hooks_json(&project_codex_hooks);
-    remove_if_empty_hooks_json(&project_agents_hooks);
-    remove_if_blank_file(&project_codex_toml);
-    let _ = std::fs::remove_dir(cwd.join(".codex"));
-    let _ = std::fs::remove_dir(cwd.join(".agents"));
+    if codex_dir_ok {
+        if is_real_file(&project_codex_hooks) {
+            remove_if_empty_hooks_json(&project_codex_hooks);
+        }
+        if is_real_file(&project_codex_toml) {
+            remove_if_blank_file(&project_codex_toml);
+        }
+        let _ = std::fs::remove_dir(&codex_dir);
+    }
+    if agents_dir_ok {
+        if is_real_file(&project_agents_hooks) {
+            remove_if_empty_hooks_json(&project_agents_hooks);
+        }
+        let _ = std::fs::remove_dir(&agents_dir);
+    }
 
     Ok(cleaned)
 }
@@ -896,7 +1114,7 @@ pub fn is_hook_installed(home: &HomeEnv, harness: Harness) -> bool {
             }
             std::fs::read_to_string(codex_config_toml_path(home))
                 .ok()
-                .is_some_and(|toml| features_header_regex().is_match(&toml))
+                .is_some_and(|toml| has_features_table(&toml))
         }
         Harness::Agy => {
             let Some(group) = root.get(AGY_GROUP).and_then(Value::as_object) else {
@@ -986,13 +1204,11 @@ fn strip_claude_settings(home: &HomeEnv, root: &mut Map<String, Value>) -> bool 
         let mut next_hooks = Map::new();
         for (event, val) in prev_hooks {
             if let Some(arr) = val.as_array() {
-                let kept: Vec<Value> = arr
-                    .iter()
-                    .filter(|m| !matcher_has_our_claude_hook(m))
-                    .cloned()
-                    .collect();
-                if kept.len() != arr.len() {
-                    hooks_changed = true;
+                let mut kept: Vec<Value> = Vec::with_capacity(arr.len());
+                for m in arr {
+                    let (next, entry_changed) = strip_our_claude_hooks_from_matcher(m);
+                    hooks_changed |= entry_changed;
+                    kept.extend(next);
                 }
                 if !kept.is_empty() {
                     next_hooks.insert(event, Value::Array(kept));

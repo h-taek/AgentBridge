@@ -896,3 +896,350 @@ async fn core_rpc_status_repair_hook_failed_action_and_codex_trust_notice() {
     .await
     .unwrap();
 }
+
+// ─── 2-4 수정 라운드 1: 검토 지적 회귀 시험 ───
+
+fn is_symlink(path: &Path) -> bool {
+    std::fs::symlink_metadata(path)
+        .map(|m| m.file_type().is_symlink())
+        .unwrap_or(false)
+}
+
+// 잡는 결함: 프로젝트의 `.codex`·`.agents` 폴더나 그 안의 파일이 심링크일 때 옛 훅 정리가 링크를 따라가
+// 다른 위치의 설정을 고치거나 지운다(링크 자체를 지우거나 바꾸는 것도 결함).
+#[test]
+fn legacy_cleanup_skips_symlinked_project_dirs_and_files() {
+    let managed_hooks = r#"{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"mine"}],"_agentbridge_managed":true}]}}"#;
+    let managed_toml = "# AgentBridge BEGIN\n[features]\nhooks = true\n# AgentBridge END\n";
+    let agents_json = r#"{"agentbridge-memory":{"enabled":true}}"#;
+
+    // 폴더 심링크: `.codex`와 `.agents` 모두 바깥 폴더를 가리킨다.
+    {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = HomeEnv::isolated(&tmp.path().join("home"));
+        let cwd = tmp.path().join("project");
+        let outside_codex = tmp.path().join("outside_codex");
+        let outside_agents = tmp.path().join("outside_agents");
+        std::fs::create_dir_all(&cwd).unwrap();
+        std::fs::create_dir_all(&outside_codex).unwrap();
+        std::fs::create_dir_all(&outside_agents).unwrap();
+        std::fs::write(outside_codex.join("hooks.json"), managed_hooks).unwrap();
+        std::fs::write(outside_codex.join("config.toml"), managed_toml).unwrap();
+        std::fs::write(outside_agents.join("hooks.json"), agents_json).unwrap();
+        std::os::unix::fs::symlink(&outside_codex, cwd.join(".codex")).unwrap();
+        std::os::unix::fs::symlink(&outside_agents, cwd.join(".agents")).unwrap();
+
+        let cleaned = cleanup_legacy_hooks(&home, &cwd).unwrap();
+        assert!(
+            cleaned.is_empty(),
+            "심링크 폴더 안은 정리 대상이 아니다: {cleaned:?}"
+        );
+        assert_eq!(
+            std::fs::read_to_string(outside_codex.join("hooks.json")).unwrap(),
+            managed_hooks
+        );
+        assert_eq!(
+            std::fs::read_to_string(outside_codex.join("config.toml")).unwrap(),
+            managed_toml
+        );
+        assert_eq!(
+            std::fs::read_to_string(outside_agents.join("hooks.json")).unwrap(),
+            agents_json
+        );
+        assert!(is_symlink(&cwd.join(".codex")));
+        assert!(is_symlink(&cwd.join(".agents")));
+    }
+
+    // 파일 심링크: 실제 폴더 안의 `hooks.json`·`config.toml`이 바깥 파일을 가리킨다.
+    {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = HomeEnv::isolated(&tmp.path().join("home"));
+        let cwd = tmp.path().join("project");
+        let outside = tmp.path().join("outside");
+        std::fs::create_dir_all(cwd.join(".codex")).unwrap();
+        std::fs::create_dir_all(cwd.join(".agents")).unwrap();
+        std::fs::create_dir_all(&outside).unwrap();
+        std::fs::write(outside.join("codex_hooks.json"), managed_hooks).unwrap();
+        std::fs::write(outside.join("config.toml"), managed_toml).unwrap();
+        std::fs::write(outside.join("agents_hooks.json"), agents_json).unwrap();
+        std::os::unix::fs::symlink(
+            outside.join("codex_hooks.json"),
+            cwd.join(".codex/hooks.json"),
+        )
+        .unwrap();
+        std::os::unix::fs::symlink(outside.join("config.toml"), cwd.join(".codex/config.toml"))
+            .unwrap();
+        std::os::unix::fs::symlink(
+            outside.join("agents_hooks.json"),
+            cwd.join(".agents/hooks.json"),
+        )
+        .unwrap();
+
+        let cleaned = cleanup_legacy_hooks(&home, &cwd).unwrap();
+        assert!(
+            cleaned.is_empty(),
+            "심링크 파일은 정리 대상이 아니다: {cleaned:?}"
+        );
+        assert_eq!(
+            std::fs::read_to_string(outside.join("codex_hooks.json")).unwrap(),
+            managed_hooks
+        );
+        assert_eq!(
+            std::fs::read_to_string(outside.join("config.toml")).unwrap(),
+            managed_toml
+        );
+        assert_eq!(
+            std::fs::read_to_string(outside.join("agents_hooks.json")).unwrap(),
+            agents_json
+        );
+        for link in [
+            ".codex/hooks.json",
+            ".codex/config.toml",
+            ".agents/hooks.json",
+        ] {
+            assert!(is_symlink(&cwd.join(link)), "{link} 링크는 그대로여야 한다");
+        }
+    }
+}
+
+// 잡는 결함: 스킬 폴더나 `SKILL.md`가 심링크일 때 제거가 링크를 따라가 바깥 파일을 지우거나 링크를 지운다.
+#[test]
+fn skill_uninstall_skips_symlinked_skill_dirs_and_files() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = HomeEnv::isolated(tmp.path());
+    let root = skill_root_dir(&home, Harness::Claude);
+    std::fs::create_dir_all(&root).unwrap();
+
+    // 스킬 폴더 자체가 바깥 폴더로 가는 심링크.
+    let outside_dir = tmp.path().join("outside_dir");
+    std::fs::create_dir_all(&outside_dir).unwrap();
+    std::fs::write(outside_dir.join("SKILL.md"), "outside dir skill").unwrap();
+    std::os::unix::fs::symlink(&outside_dir, root.join(SKILL_DIR_NAME)).unwrap();
+
+    // 실제 폴더 안의 SKILL.md가 바깥 파일로 가는 심링크.
+    let outside_file = tmp.path().join("outside.md");
+    std::fs::write(&outside_file, "outside file skill").unwrap();
+    let orch = root.join(ORCHESTRATION_SKILL_DIR_NAME);
+    std::fs::create_dir_all(&orch).unwrap();
+    std::os::unix::fs::symlink(&outside_file, orch.join("SKILL.md")).unwrap();
+
+    let removed = agentbridge_core::install::uninstall_skills(&home);
+    assert!(removed.is_empty(), "심링크는 건너뛴다: {removed:?}");
+    assert_eq!(
+        std::fs::read_to_string(outside_dir.join("SKILL.md")).unwrap(),
+        "outside dir skill"
+    );
+    assert_eq!(
+        std::fs::read_to_string(&outside_file).unwrap(),
+        "outside file skill"
+    );
+    assert!(is_symlink(&root.join(SKILL_DIR_NAME)));
+    assert!(is_symlink(&orch.join("SKILL.md")));
+}
+
+fn claude_hook_cmd(home: &HomeEnv, event: &str) -> String {
+    hook_command(home, Harness::Claude, event)
+}
+
+// 잡는 결함: 우리 훅과 사용자 훅이 한 매처에 섞여 있을 때 설치가 매처 전체(사용자 훅 포함)를 지운다.
+#[test]
+fn claude_install_keeps_user_hooks_in_mixed_matchers() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = HomeEnv::isolated(tmp.path());
+    std::fs::create_dir_all(home.claude_dir()).unwrap();
+    let path = hook_file_path(&home, Harness::Claude);
+    let user_hook = json!({"type": "command", "command": "echo user-stop"});
+    let old_ours =
+        json!({"type": "command", "command": "/x/agentbridge-memory.js inject --event Stop"});
+    std::fs::write(
+        &path,
+        serde_json::to_string_pretty(&json!({
+            "hooks": {
+                "Stop": [
+                    { "matcher": "Bash", "timeout": 5, "hooks": [old_ours, user_hook] },
+                    { "hooks": [old_ours] }
+                ]
+            }
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+
+    // 섞인 매처는 우리 훅만 걷고 속성·사용자 훅을 보존, 우리 훅만 있던 매처는 사라진다.
+    agentbridge_core::install::install_hooks(&home, Harness::Claude).unwrap();
+    let after_install: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    assert_eq!(
+        after_install["hooks"]["Stop"],
+        json!([
+            { "matcher": "Bash", "timeout": 5, "hooks": [user_hook] },
+            { "hooks": [{ "type": "command", "command": claude_hook_cmd(&home, "Stop") }] }
+        ])
+    );
+}
+
+// 잡는 결함: 제거가 현재 우리 훅과 같은 매처에 있던 사용자 훅까지 지운다.
+#[test]
+fn claude_uninstall_keeps_user_hooks_in_mixed_matchers() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = HomeEnv::isolated(tmp.path());
+    std::fs::create_dir_all(home.claude_dir()).unwrap();
+    let path = hook_file_path(&home, Harness::Claude);
+    let user_one = json!({"type": "command", "command": "echo user-one"});
+    let user_two = json!({"type": "command", "command": "echo user-two"});
+    let ours = json!({"type": "command", "command": claude_hook_cmd(&home, "Stop")});
+    std::fs::write(
+        &path,
+        serde_json::to_string_pretty(&json!({
+            "hooks": { "Stop": [
+                { "matcher": "Bash", "hooks": [user_one] },
+                { "matcher": "Edit", "hooks": [ours, user_two] },
+                { "hooks": [ours] }
+            ] }
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    agentbridge_core::install::uninstall_hooks_and_rules(&home).unwrap();
+    let after: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    assert_eq!(
+        after["hooks"],
+        json!({ "Stop": [
+            { "matcher": "Bash", "hooks": [user_one] },
+            { "matcher": "Edit", "hooks": [user_two] }
+        ] })
+    );
+}
+
+// 잡는 결함: 깨진 설정의 백업을 못 만들었는데도 원본을 새 설치 JSON으로 덮어쓴다.
+#[test]
+fn broken_hook_config_is_not_overwritten_when_backup_cannot_be_created() {
+    let now: u128 = 1_765_843_200_000;
+    for harness in Harness::ALL {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = HomeEnv::isolated(tmp.path());
+        let path = hook_file_path(&home, harness);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, "{not valid json").unwrap();
+        // 백업 이름 자리를 미리 차지해 배타 생성이 실패하게 한다.
+        let mut backup_name = path.file_name().unwrap().to_os_string();
+        backup_name.push(format!(".broken.{now}.bak"));
+        let backup = path.with_file_name(backup_name);
+        std::fs::write(&backup, "someone else's file").unwrap();
+
+        let res = install_hooks_with_clock(&home, harness, Some(now));
+        assert!(res.is_err(), "{harness}: 백업 실패면 설치도 실패해야 한다");
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            "{not valid json",
+            "{harness}"
+        );
+        assert_eq!(
+            std::fs::read_to_string(&backup).unwrap(),
+            "someone else's file",
+            "{harness}"
+        );
+        assert!(
+            !codex_config_toml_path(&home).exists(),
+            "{harness}: 뒤 단계가 돌면 안 된다"
+        );
+    }
+}
+
+// 잡는 결함: JSON 객체가 아닌 값(배열 등)도 깨진 설정처럼 원본을 잃으면 안 된다 — 백업이 남아야 한다.
+#[test]
+fn non_object_hook_config_is_backed_up_before_replacement() {
+    let now: u128 = 1_765_843_200_000;
+    let tmp = tempfile::tempdir().unwrap();
+    let home = HomeEnv::isolated(tmp.path());
+    let path = hook_file_path(&home, Harness::Claude);
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(&path, "[1,2,3]").unwrap();
+    install_hooks_with_clock(&home, Harness::Claude, Some(now)).unwrap();
+    let backup = path.with_file_name(format!("settings.json.broken.{now}.bak"));
+    assert_eq!(std::fs::read_to_string(backup).unwrap(), "[1,2,3]");
+}
+
+// 잡는 결함: 인라인 주석·앞뒤 공백이 붙은 `[features]` 헤더를 못 알아봐 두 번째 절을 붙인다.
+#[test]
+fn codex_toml_recognizes_features_header_variants_and_never_adds_a_second_section() {
+    for original in [
+        "[features] # my comment\nweb_search = true\n",
+        "  [features]  \nweb_search = true\n",
+        "[ features ]\nweb_search = true\n",
+        "[\"features\"]\nweb_search = true\n",
+        "features.web_search = true\n",
+    ] {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = HomeEnv::isolated(tmp.path());
+        std::fs::create_dir_all(home.codex_dir()).unwrap();
+        std::fs::write(codex_config_toml_path(&home), original).unwrap();
+        agentbridge_core::install::install_hooks(&home, Harness::Codex).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(codex_config_toml_path(&home)).unwrap(),
+            original,
+            "사용자 [features]가 있으면 파일을 그대로 둔다: {original:?}"
+        );
+    }
+}
+
+// 잡는 결함: 멀티라인 문자열 안의 `[features]` 글자를 절 헤더로 오인하고, 제거 때 사용자 문자열의 빈 줄을 합친다.
+#[test]
+fn codex_toml_ignores_headers_inside_multiline_strings_and_keeps_user_bytes_on_removal() {
+    let user = "note = \"\"\"\nline1\n\n\n\nline2\n[features]\n\"\"\"\nother = '''\n\n\n\n# AgentBridge END\n'''\n";
+    let tmp = tempfile::tempdir().unwrap();
+    let home = HomeEnv::isolated(tmp.path());
+    std::fs::create_dir_all(home.codex_dir()).unwrap();
+    let toml = codex_config_toml_path(&home);
+    std::fs::write(&toml, user).unwrap();
+
+    // 문자열 안의 글자는 절이 아니므로 우리 블록이 실제로 붙는다.
+    agentbridge_core::install::install_hooks(&home, Harness::Codex).unwrap();
+    let installed = std::fs::read_to_string(&toml).unwrap();
+    assert!(
+        installed.starts_with(user),
+        "사용자 본문은 그대로: {installed:?}"
+    );
+    assert!(
+        installed.contains("# AgentBridge BEGIN\n[features]\nhooks = true\n# AgentBridge END\n")
+    );
+    assert!(agentbridge_core::install::is_hook_installed(
+        &home,
+        Harness::Codex
+    ));
+
+    // 제거는 우리 블록 줄만 걷고 사용자 문자열의 빈 줄 세 개를 그대로 둔다.
+    agentbridge_core::install::uninstall_hooks_and_rules(&home).unwrap();
+    let removed = std::fs::read_to_string(&toml).unwrap();
+    assert!(
+        removed.starts_with(user),
+        "사용자 본문은 그대로: {removed:?}"
+    );
+    assert!(!removed.contains("# AgentBridge BEGIN"));
+}
+
+// 잡는 결함: 훅이 처음 정상 설치되거나 오류 기록 없이 수리돼도 화면이 상태 변화를 알 방법이 없다(hooks.changed 누락).
+#[tokio::test]
+async fn first_clean_install_and_repair_emit_hooks_changed_once() {
+    let t = TestCore::start().await;
+    let mut host = t.host().await;
+
+    prepare_for_session(&t.core, Harness::Claude, None).await;
+    host.next_event_named("hooks.changed", Duration::from_secs(2))
+        .await
+        .expect("오류 기록 없는 최초 설치도 hooks.changed를 내야 한다");
+
+    prepare_for_session(&t.core, Harness::Claude, None).await;
+    assert!(
+        host.next_event_named("hooks.changed", Duration::from_millis(200))
+            .await
+            .is_none(),
+        "바뀐 것이 없으면 이벤트도 없어야 한다"
+    );
+
+    host.request("install.repair", json!({ "harness": "codex" }))
+        .await
+        .unwrap();
+    host.next_event_named("hooks.changed", Duration::from_secs(2))
+        .await
+        .expect("오류 기록 없는 최초 install.repair도 hooks.changed를 내야 한다");
+}

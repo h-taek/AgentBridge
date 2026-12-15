@@ -15,9 +15,10 @@ const FIXED_NOW_MS = 1765843200000;
 mock.timers.enable({ apis: ['Date'], now: FIXED_NOW_MS });
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
+const tsRoot = process.env.AB_TS_ROOT || repoRoot;
 const outDir = join(repoRoot, 'crates/core/tests/golden/install');
 
-const core = await import(join(repoRoot, 'packages/core/dist/index.js'));
+const core = await import(join(tsRoot, 'packages/core/dist/index.js'));
 
 const FIXED_HOME = '/fixed/home';
 const FIXED_CLI = '/fixed/home/agentbridge/bin/agentbridge';

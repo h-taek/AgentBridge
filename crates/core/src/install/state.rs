@@ -92,6 +92,52 @@ fn sync_hook_failed_notice(core: &Core, state: &CoreInstallState, harness: Harne
     }
 }
 
+/// 훅 문제를 기록만 한다(이벤트·알림 없음). 기록이 바뀌었으면 `true`.
+pub(crate) fn set_issue_quiet(
+    core: &Core,
+    harness: Harness,
+    kind: HookIssueKind,
+    reason: String,
+) -> bool {
+    let state = state_for(core);
+    let mut issues = state.issues.lock().expect("hook issues");
+    let prev = issues.insert((harness, issue_order(kind)), (kind, reason.clone()));
+    prev.as_ref().map(|(_, r)| r.as_str()) != Some(reason.as_str())
+}
+
+/// 훅 문제 기록 하나를 지우기만 한다. 지운 것이 있으면 `true`.
+pub(crate) fn remove_issue_quiet(core: &Core, harness: Harness, kind: HookIssueKind) -> bool {
+    state_for(core)
+        .issues
+        .lock()
+        .expect("hook issues")
+        .remove(&(harness, issue_order(kind)))
+        .is_some()
+}
+
+/// 하니스의 모든 훅 문제 기록(`Install`·`Runtime`)을 지우기만 한다. 지운 것이 있으면 `true`.
+pub(crate) fn remove_all_issues_quiet(core: &Core, harness: Harness) -> bool {
+    let state = state_for(core);
+    let mut issues = state.issues.lock().expect("hook issues");
+    let a = issues
+        .remove(&(harness, issue_order(HookIssueKind::Install)))
+        .is_some();
+    let b = issues
+        .remove(&(harness, issue_order(HookIssueKind::Runtime)))
+        .is_some();
+    a || b
+}
+
+pub(crate) fn emit_hooks_changed(core: &Core) {
+    core.emit_all(Event::HooksChanged);
+}
+
+/// 기록 상태에 맞춰 `hook-failed` standing 알림을 올리거나 내린다.
+pub(crate) fn sync_hook_failed_notice_for(core: &Core, harness: Harness) {
+    let state = state_for(core);
+    sync_hook_failed_notice(core, &state, harness);
+}
+
 /// 훅 설치·실행 실패를 기록하고, 상태가 바뀌었으면 `hooks.changed`를, 그리고 `hook-failed` 알림을 보낸다.
 pub fn record_hook_issue(
     core: &Core,
@@ -99,52 +145,24 @@ pub fn record_hook_issue(
     kind: HookIssueKind,
     reason: impl Into<String>,
 ) {
-    let reason = reason.into();
-    let state = state_for(core);
-    let changed = {
-        let mut issues = state.issues.lock().expect("hook issues");
-        let prev = issues.insert((harness, issue_order(kind)), (kind, reason));
-        prev.as_ref().map(|(_, r)| r.as_str())
-            != issues
-                .get(&(harness, issue_order(kind)))
-                .map(|(_, r)| r.as_str())
-    };
-    if changed {
-        core.emit_all(Event::HooksChanged);
+    if set_issue_quiet(core, harness, kind, reason.into()) {
+        emit_hooks_changed(core);
     }
-    sync_hook_failed_notice(core, &state, harness);
+    sync_hook_failed_notice_for(core, harness);
 }
 
 /// 해당 하니스·종류의 훅 실패 기록을 지운다. 바뀌었으면 `hooks.changed`를 보내고 알림도 갱신한다.
 pub fn clear_hook_issue(core: &Core, harness: Harness, kind: HookIssueKind) {
-    let state = state_for(core);
-    let removed = state
-        .issues
-        .lock()
-        .expect("hook issues")
-        .remove(&(harness, issue_order(kind)))
-        .is_some();
-    if removed {
-        core.emit_all(Event::HooksChanged);
-        sync_hook_failed_notice(core, &state, harness);
+    if remove_issue_quiet(core, harness, kind) {
+        emit_hooks_changed(core);
+        sync_hook_failed_notice_for(core, harness);
     }
 }
 
 /// 해당 하니스의 모든 훅 실패(`Install`·`Runtime`)를 지운다(`install.repair` 성공 시).
 pub fn clear_all_hook_issues_for_harness(core: &Core, harness: Harness) {
-    let state = state_for(core);
-    let removed = {
-        let mut issues = state.issues.lock().expect("hook issues");
-        let a = issues
-            .remove(&(harness, issue_order(HookIssueKind::Install)))
-            .is_some();
-        let b = issues
-            .remove(&(harness, issue_order(HookIssueKind::Runtime)))
-            .is_some();
-        a || b
-    };
-    if removed {
-        core.emit_all(Event::HooksChanged);
+    if remove_all_issues_quiet(core, harness) {
+        emit_hooks_changed(core);
     }
     core.set_standing_notice(&hook_failed_standing_key(harness), None);
 }

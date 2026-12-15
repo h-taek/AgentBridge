@@ -2,6 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
+use super::hooks::{is_real_dir, is_real_file};
 use crate::error::CoreError;
 use crate::fsutil::atomic_write;
 use crate::harness::Harness;
@@ -122,14 +123,12 @@ pub fn uninstall_skills(home: &HomeEnv) -> Vec<PathBuf> {
 
     for harness in Harness::ALL {
         for dir_name in dirs {
-            let file = skill_file_path(home, harness, dir_name);
-            if let Ok(meta) = std::fs::symlink_metadata(&file)
-                && !meta.is_dir()
-                && std::fs::remove_file(&file).is_ok()
-            {
-                if let Some(parent) = file.parent() {
-                    let _ = std::fs::remove_dir(parent);
-                }
+            // 스킬 폴더와 SKILL.md를 symlink_metadata로 확인한다. 심링크면 따라가지 않고
+            // 링크 자체도 지우지 않는다(바깥 위치의 스킬을 건드리지 않는다).
+            let dir = skill_root_dir(home, harness).join(dir_name);
+            let file = dir.join("SKILL.md");
+            if is_real_dir(&dir) && is_real_file(&file) && std::fs::remove_file(&file).is_ok() {
+                let _ = std::fs::remove_dir(&dir);
                 removed.push(file);
             }
         }
