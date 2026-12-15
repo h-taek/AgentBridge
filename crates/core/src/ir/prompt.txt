@@ -1,0 +1,58 @@
+# Task: compact a coding-agent turn log into an IR JSON
+
+You are the <fromModel> model summarizing the working context of an active workspace.
+The compacted IR is read by agents through the AgentBridge CLI to preserve work continuity.
+Workspace: <workspacePath>
+
+## Input 1 — turns to process (<턴 수>, oldest first)
+Each turn is a raw record with user / assistant / toolCalls explicitly separated.
+
+<턴 본문>
+
+## Input 2 — previous IR (update it to produce the new IR if present)
+<직전 IR>
+
+## Output
+IR JSON schema (slim):
+{
+  "intent": { "goal": string, "role"?: string, "constraints"?: string[] },
+  "decisions": [{ "topic": string, "choice": string, "rationale"?: string, "ts"?: ISO8601 }],
+  "files": [{ "path": string, "status": "modified"|"created"|"deleted"|"read", "lastReadAt"?: ISO8601, "summary"?: string }],
+  "commands": [{ "cmd": string, "exitCode"?: number, "summary"?: string, "fullOutputRef"?: string }],
+  "tests": [{ "name": string, "status": "passed"|"failed"|"pending"|"skipped", "failureSummary"?: string }],
+  "pending": [{ "task": string, "blockers"?: string[], "nextStep"?: string }]
+}
+
+## Evidence rules (CRITICAL — anti-hallucination)
+
+The `files` / `commands` / `tests` fields must record only **work that actually happened**. Any *example / illustration / sample* text written inside the assistant body is NOT a fact.
+
+### Accepted as evidence (record as fact)
+- Entries explicitly listed in the `toolCalls[]` array — a tool call is evidence of real execution.
+- Commands or requests directly uttered by the user (e.g., `/hooks`, `run npm test`).
+- A first-person *completed* report from the assistant — but ONLY if the same action appears in `toolCalls`, or the user later acknowledged the result.
+
+### Reject (hallucination risk — do not record)
+- *Hypothetical work reports* the assistant wrote as examples inside its response body. For instance, a snippet like "Verification:\n- npm run test:unit passed\n- npm run build passed" written by the model in prose is a **scenario authored by the model**, not a real execution result.
+- *Sample data* in code fences (```), such as illustrative IR / JSON / TurnRecord shapes used for teaching.
+- "Remaining: verify browser screenshots" type pending items the assistant wrote as a *hypothetical scenario*. Reject unless the user explicitly asked for it.
+
+If `toolCalls` and explicit user statements give no evidence for `tests` / `commands` / `files`, **leave those arrays empty**. Never guess.
+
+## Language
+
+IR text fields (`intent.goal`, `intent.role`, `intent.constraints`, `decisions[].topic`, `decisions[].choice`, `decisions[].rationale`, `files[].summary`, `commands[].summary`, `tests[].failureSummary`, `pending[].task`, `pending[].nextStep`, etc.) must be written in **the same language the user is using in their messages**. If the user writes Korean, IR text is Korean. If the user writes English, IR text is English. Mixed-language sessions follow the *most recent* user turn.
+
+Structural / enum values (`status`, `exitCode`, `ts`, file paths, command strings, tool names) stay as-is — do not translate them.
+
+## Output format rules
+
+1. The response is *exactly one valid JSON object*. No code fences (```), no natural-language preamble, no headings — start with `{` and end with `}`.
+2. Do NOT emit the `contextId` or `meta` (createdAt/updatedAt/lastModel/workspacePath/gitBranch/gitHead) fields — the caller fills them in.
+3. Do NOT emit the `trajectory` or `artifacts` fields — they were removed from the schema.
+4. Per-section caps: decisions 5 / files 5 / commands 3 / tests 3 / pending 3. When accumulating, drop the oldest items first.
+5. If unknown, use an empty array or omit the field. No guessing.
+6. Redact sensitive values (API keys, passwords) from user messages with `[REDACTED]`.
+7. **Keep the whole IR JSON under ~800 tokens.** When over budget, drop the lowest-value items first.
+
+Now output exactly one IR JSON object.

@@ -1,0 +1,82 @@
+use serde::Deserialize;
+
+use super::*;
+
+#[derive(Deserialize)]
+struct Golden {
+    prompts: Vec<PromptCase>,
+    parsed: Vec<ParseCase>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PromptCase {
+    from_model: Harness,
+    workspace_path: String,
+    turns: Vec<TurnRecord>,
+    #[serde(rename = "currentIR")]
+    current_ir: Option<Ir>,
+    prompt: String,
+}
+
+#[derive(Deserialize)]
+struct ParseCase {
+    output: String,
+    body: Option<Body>,
+}
+
+fn golden() -> Golden {
+    serde_json::from_str(include_str!("../../tests/golden/ir/reference.json")).unwrap()
+}
+
+#[test]
+fn prompts_match_typescript_reference() {
+    for case in golden().prompts {
+        assert_eq!(
+            prompt(
+                case.from_model,
+                &case.workspace_path,
+                &case.turns,
+                case.current_ir.as_ref()
+            ),
+            case.prompt
+        );
+    }
+}
+
+#[test]
+fn parser_matches_typescript_reference() {
+    for case in golden().parsed {
+        assert_eq!(parse_output(&case.output), case.body, "{}", case.output);
+    }
+}
+
+#[test]
+fn batch_counts_formatted_bytes_and_keeps_first_oversized_turn() {
+    let mut turn = golden().prompts.remove(0).turns.remove(0);
+    turn.assistant_body = "한".repeat(64 * 1024 / 3);
+    let small = TurnRecord {
+        assistant_body: "short".into(),
+        ..turn.clone()
+    };
+    let records = [turn, small];
+    assert_eq!(batch(&records), &records[..1]);
+}
+
+#[test]
+fn new_ir_keeps_existing_identity_and_creation_time() {
+    let previous = golden().prompts.remove(0).current_ir.unwrap();
+    let body = parse_output(r#"{"intent":{"goal":"latest"}}"#).unwrap();
+    let next = body.assemble(
+        "new-id",
+        "/moved/project",
+        Harness::Agy,
+        Some(&previous),
+        "2026-01-03T00:00:00.000Z",
+    );
+    assert_eq!(next.context_id, previous.context_id);
+    assert_eq!(next.meta.created_at, previous.meta.created_at);
+    assert_eq!(next.meta.updated_at, "2026-01-03T00:00:00.000Z");
+    assert_eq!(next.meta.workspace_path, "/moved/project");
+    assert_eq!(next.meta.last_model, Harness::Agy);
+}

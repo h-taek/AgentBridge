@@ -1,15 +1,409 @@
-//! 압축 트리거, 수동 요약, 메모리 초기화, `context.*`, `CompactionTrigger` 구현(spec/03 3.5·8.2·8.4절).
-//!
-//! 주인: B3-3. B1은 등록 자리와 기동 순서 함수만 둔다.
+//! 턴 압축, 컨텍스트 조회와 초기화(spec/03 8절).
 
+mod journal;
+
+use std::collections::HashSet;
+use std::fs;
+use std::io::{self, BufRead, BufReader};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, LazyLock, Mutex};
+use std::time::SystemTime;
+
+use serde::Deserialize;
+
+use crate::contracts::CompactionTrigger;
 use crate::core::Core;
 use crate::error::CoreError;
+use crate::fsutil::{iso_from, now_iso};
+use crate::harness::Harness;
+use crate::ir;
+use crate::paths::Paths;
+use crate::protocol::{
+    ContextGetResult, ContextRefineResult, Empty, Event, IrSnapshotEntry, IrSource, NoticeKind,
+    RefineOutcome, WorkspaceRef, methods,
+};
+use crate::refine::{self, Dispatch, Headless, Runner};
 use crate::registry::Registry;
+use crate::settings::RefinePolicy;
+use crate::turns;
+use crate::types::{Ir, TurnRecord};
+use crate::workspace_id::is_safe_segment;
+use crate::workspace_store;
 
-/// 소켓을 열기 전에 워크스페이스마다 `compaction.json`이 있으면 커밋을 끝까지 하고, 없으면 남은
-/// `ir.json.next`·`.staging`을 지운다(spec/03 8.4절).
-pub async fn recover(_core: &Core) -> Result<(), CoreError> {
+use journal::Files;
+
+const KEEP_RECENT: usize = 3;
+const TRIGGER_BYTES: u64 = 192 * 1024;
+const TRIGGER_TURNS: usize = 6;
+
+static IN_FLIGHT: LazyLock<Mutex<HashSet<PathBuf>>> = LazyLock::new(Mutex::default);
+
+struct Job(PathBuf);
+
+impl Job {
+    fn claim(paths: &Paths, ws: &str) -> Result<Self, CoreError> {
+        let path = paths.compaction_json(ws);
+        let mut running = IN_FLIGHT.lock().expect("compaction jobs");
+        if journal_exists(&path) || !running.insert(path.clone()) {
+            return Err(busy());
+        }
+        Ok(Self(path))
+    }
+}
+
+impl Drop for Job {
+    fn drop(&mut self) {
+        IN_FLIGHT.lock().expect("compaction jobs").remove(&self.0);
+    }
+}
+
+fn journal_exists(path: &Path) -> bool {
+    // Unreadable journals also prevent rotation/reset until recovery can inspect them.
+    !matches!(path.symlink_metadata(), Err(err) if err.kind() == io::ErrorKind::NotFound)
+}
+
+/// Call inside the workspace lane, immediately before deciding whether to rotate.
+pub fn in_progress(paths: &Paths, ws: &str) -> bool {
+    let path = paths.compaction_json(ws);
+    let running = IN_FLIGHT.lock().expect("compaction jobs");
+    running.contains(&path) || journal_exists(&path)
+}
+
+fn busy() -> CoreError {
+    CoreError::busy("요약이 진행 중입니다. 잠시 뒤 다시 시도하세요.")
+}
+
+fn require_workspace(paths: &Paths, ws: &str) -> Result<(), CoreError> {
+    if !is_safe_segment(ws) {
+        return Err(CoreError::invalid("워크스페이스 ID가 잘못됐다"));
+    }
+    if !workspace_store::exists(paths, ws) {
+        return Err(CoreError::not_found("워크스페이스를 찾을 수 없다"));
+    }
     Ok(())
 }
 
-pub fn register(_r: &mut Registry) {}
+fn changed(core: &Core, ws: &str) {
+    core.emit_to_workspace_hosts(
+        ws,
+        Event::ContextChanged(WorkspaceRef {
+            workspace_id: ws.into(),
+        }),
+    );
+}
+
+pub async fn recover(core: &Core) -> Result<(), CoreError> {
+    let entries = match fs::read_dir(core.paths().workspaces_dir()) {
+        Ok(entries) => entries,
+        Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(err) => return Err(err.into()),
+    };
+    let keep = core.settings().memory_max_archive_snapshots as usize;
+    for entry in entries {
+        let entry = entry?;
+        if !entry.file_type()?.is_dir() {
+            continue;
+        }
+        let Some(ws) = entry
+            .file_name()
+            .into_string()
+            .ok()
+            .filter(|s| is_safe_segment(s))
+        else {
+            continue;
+        };
+        core.queues()
+            .workspace(&ws)
+            .run(|| async {
+                if Files::new(core.paths(), &ws).recover(keep)? {
+                    changed(core, &ws);
+                }
+                Ok::<(), CoreError>(())
+            })
+            .await??;
+    }
+    Ok(())
+}
+
+pub fn register(r: &mut Registry) {
+    let scheduler = Arc::new(Scheduler {
+        runner: Arc::new(Headless::default()),
+    });
+    r.provide_compaction_trigger(scheduler.clone());
+    r.handle::<methods::ContextGet, _, _>(|ctx, p| async move {
+        get_context(&ctx.core, &p.workspace_id).await
+    });
+    r.handle::<methods::ContextReset, _, _>(|ctx, p| async move {
+        reset(&ctx.core, &p.workspace_id).await?;
+        Ok(Empty {})
+    });
+    r.handle::<methods::ContextRefine, _, _>(move |ctx, p| {
+        let scheduler = scheduler.clone();
+        async move {
+            require_workspace(ctx.core.paths(), &p.workspace_id)?;
+            let job = Job::claim(ctx.core.paths(), &p.workspace_id)?;
+            scheduler
+                .run(&ctx.core, &p.workspace_id, Mode::Manual, job)
+                .await
+        }
+    });
+}
+
+struct Scheduler {
+    runner: Arc<dyn Runner>,
+}
+
+#[derive(Clone, Copy)]
+enum Mode {
+    Automatic,
+    Manual,
+}
+
+impl CompactionTrigger for Scheduler {
+    fn check(&self, core: Core, ws: String) {
+        if !is_safe_segment(&ws) || core.settings().refine_policy == RefinePolicy::Off {
+            return;
+        }
+        let Ok(op) = core.begin_op(true) else { return };
+        // Publish the claim before spawning, so the caller's following rotation
+        // cannot overtake the background read of turns.jsonl.
+        let Ok(job) = Job::claim(core.paths(), &ws) else {
+            return;
+        };
+        let scheduler = Self {
+            runner: self.runner.clone(),
+        };
+        tokio::spawn(async move {
+            let _op = op;
+            if let Err(err) = scheduler.run(&core, &ws, Mode::Automatic, job).await {
+                tracing::warn!(workspace = %ws, %err, "자동 압축 실패");
+            }
+        });
+    }
+}
+
+struct Input {
+    processed: Vec<TurnRecord>,
+    prompt: String,
+    previous: Option<Ir>,
+    path: String,
+    trigger: Harness,
+}
+
+impl Scheduler {
+    async fn run(
+        &self,
+        core: &Core,
+        ws: &str,
+        mode: Mode,
+        job: Job,
+    ) -> Result<ContextRefineResult, CoreError> {
+        let files = Files::new(core.paths(), ws);
+        let lane = core.queues().workspace(ws);
+        let mut job = Some(job);
+        let mut final_result = refine::result(RefineOutcome::Empty, None);
+        loop {
+            require_writable(core)?;
+            let settings = core.settings();
+            if settings.refine_policy == RefinePolicy::Off {
+                return Ok(refine::result(RefineOutcome::Off, None));
+            }
+            let input = lane
+                .run(|| async {
+                    let input = prepare(core.paths(), ws, &files, mode)?;
+                    // Release the claim before a new append can follow an empty check.
+                    if input.is_none() {
+                        drop(job.take());
+                    }
+                    Ok::<_, CoreError>(input)
+                })
+                .await??;
+            let Some(input) = input else {
+                return Ok(final_result);
+            };
+            let (result, body) = refine::dispatch(
+                &*self.runner,
+                Dispatch {
+                    core,
+                    workspace: ws,
+                    cwd: Path::new(&input.path),
+                    prompt: &input.prompt,
+                    settings: &settings,
+                    trigger: input.trigger,
+                },
+            )
+            .await;
+            let Some(body) = body else { return Ok(result) };
+
+            let now = SystemTime::now();
+            let next = body.assemble(
+                ws,
+                &input.path,
+                result.harness.expect("successful harness"),
+                input.previous.as_ref(),
+                &iso_from(now),
+            );
+            let commit = lane
+                .run(|| async {
+                    require_writable(core)?;
+                    require_workspace(core.paths(), ws)?;
+                    files.clean_uncommitted()?;
+                    files.commit(
+                        &next,
+                        input.previous.as_ref(),
+                        &input.processed,
+                        now,
+                        settings.memory_max_archive_snapshots as usize,
+                    )?;
+                    changed(core, ws);
+                    Ok::<(), CoreError>(())
+                })
+                .await?;
+            if let Err(err) = commit {
+                refine::notify(
+                    core,
+                    ws,
+                    NoticeKind::RefineFailed,
+                    result.harness,
+                    format!("요약 저장에 실패했습니다. {err}"),
+                );
+                return Err(err);
+            }
+            final_result = result;
+            if matches!(mode, Mode::Manual) {
+                return Ok(final_result);
+            }
+        }
+    }
+}
+
+fn require_writable(core: &Core) -> Result<(), CoreError> {
+    if let Some(reason) = core.readonly_reason() {
+        return Err(CoreError::failed(reason));
+    }
+    Ok(())
+}
+
+fn should_compact(records: &[TurnRecord]) -> bool {
+    records.len() > KEEP_RECENT
+        && (records.len() >= TRIGGER_TURNS
+            || records
+                .iter()
+                .map(|t| t.user.len() as u64 + t.assistant_body.len() as u64)
+                .sum::<u64>()
+                >= TRIGGER_BYTES)
+}
+
+fn prepare(paths: &Paths, ws: &str, files: &Files, mode: Mode) -> Result<Option<Input>, CoreError> {
+    require_workspace(paths, ws)?;
+    let records = turns::read_all(&files.turns)?;
+    if records.is_empty() || (matches!(mode, Mode::Automatic) && !should_compact(&records)) {
+        return Ok(None);
+    }
+    let workspace = workspace_store::read_workspace(paths, ws, &now_iso())?;
+    let path = workspace
+        .workspace_path()
+        .filter(|p| Path::new(p).is_absolute())
+        .ok_or_else(|| CoreError::failed("워크스페이스 절대 경로를 찾을 수 없다"))?;
+    let previous = ir::read(&files.current)?;
+    let trigger = match mode {
+        Mode::Automatic => records.last().expect("turns checked above").model,
+        Mode::Manual => previous
+            .as_ref()
+            .map_or(Harness::Claude, |ir| ir.meta.last_model),
+    };
+    let processed = ir::batch(&records[..records.len().saturating_sub(KEEP_RECENT)]);
+    let for_prompt = if processed.is_empty() {
+        ir::batch(&records)
+    } else {
+        processed
+    };
+    let prompt = ir::prompt(trigger, path, for_prompt, previous.as_ref());
+    Ok(Some(Input {
+        processed: processed.to_vec(),
+        prompt,
+        previous,
+        path: path.into(),
+        trigger,
+    }))
+}
+
+pub async fn get_context(core: &Core, ws: &str) -> Result<ContextGetResult, CoreError> {
+    core.queues()
+        .workspace(ws)
+        .run(|| async {
+            require_workspace(core.paths(), ws)?;
+            let files = Files::new(core.paths(), ws);
+            let mut records = turns::read_all(&files.turns)?;
+            records.reverse();
+            let snapshots: Vec<_> = turns::list_snapshots(&files.archive)
+                .into_iter()
+                .filter_map(read_snapshot)
+                .collect();
+            let (ir, ir_source) = match ir::read(&files.current)? {
+                Some(ir) => (Some(ir), IrSource::Current),
+                None => match snapshots.first() {
+                    Some(snapshot) => (Some(snapshot.ir.clone()), IrSource::Snapshot),
+                    None => (None, IrSource::None),
+                },
+            };
+            Ok(ContextGetResult {
+                ir,
+                ir_source,
+                turns: records,
+                snapshots,
+                hooks: crate::install::hook_issues(core),
+            })
+        })
+        .await?
+}
+
+fn read_snapshot(path: PathBuf) -> Option<IrSnapshotEntry> {
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Header {
+        #[serde(rename = "type")]
+        kind: String,
+        archived_at: String,
+        ir: Ir,
+    }
+
+    let mut lines = BufReader::new(fs::File::open(&path).ok()?).lines();
+    let header: Header = serde_json::from_str(&lines.next()?.ok()?).ok()?;
+    if header.kind != "ir_snapshot" {
+        return None;
+    }
+    let mut count = 0u32;
+    for line in lines {
+        if serde_json::from_str::<TurnRecord>(&line.ok()?).is_ok() {
+            count = count.saturating_add(1);
+        }
+    }
+    Some(IrSnapshotEntry {
+        name: path.file_name()?.to_str()?.into(),
+        archived_at: header.archived_at,
+        ir: header.ir,
+        turn_count: count,
+    })
+}
+
+async fn reset(core: &Core, ws: &str) -> Result<(), CoreError> {
+    require_workspace(core.paths(), ws)?;
+    if in_progress(core.paths(), ws) {
+        return Err(busy());
+    }
+    core.queues()
+        .workspace(ws)
+        .run(|| async {
+            require_writable(core)?;
+            require_workspace(core.paths(), ws)?;
+            let _job = Job::claim(core.paths(), ws)?;
+            Files::new(core.paths(), ws).reset()?;
+            changed(core, ws);
+            Ok(())
+        })
+        .await?
+}
+
+#[cfg(test)]
+mod tests;
