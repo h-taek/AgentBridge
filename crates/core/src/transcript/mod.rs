@@ -20,7 +20,7 @@ pub mod reader;
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
@@ -50,10 +50,17 @@ pub type LastChattedFn = Arc<
     dyn Fn(Core, String, String, String) -> BoxFuture<'static, Result<(), CoreError>> + Send + Sync,
 >;
 
-/// `register`가 거는 `lastChattedAt` 갱신. B2-1의 `workspace.json` 세션 갱신 함수가 머지되면 그것을 부르게 바꾼다.
-/// 그때까지는 아무것도 쓰지 않는다.
+/// `register`가 거는 `lastChattedAt` 갱신: `workspace_store::update_session`(그 워크스페이스 쓰기 줄을 스스로 잡는다).
 pub fn default_last_chatted() -> LastChattedFn {
-    Arc::new(|_core, _ws, _sid, _at| Box::pin(async { Ok(()) }))
+    Arc::new(|core, ws, sid, at| {
+        Box::pin(async move {
+            let patch = crate::workspace_store::SessionPatch {
+                last_chatted_at: Some(at),
+                ..Default::default()
+            };
+            crate::workspace_store::update_session(&core, &ws, &sid, patch).await
+        })
+    })
 }
 
 // ─── 파일 자리 ───
@@ -163,11 +170,12 @@ pub fn tick_files(place: &Place, input: &TickInput) -> std::io::Result<Vec<TurnR
 }
 
 /// 쓰기 줄 안에서 읽기 한 번, 덧붙인 것이 있으면 줄을 놓은 뒤 후처리.
+/// `turn_closed`는 쓰기 줄을 잡은 뒤에 판정한다(그 사이 다음 턴이 시작됐으면 앞 신호의 완료로 닫지 않는다).
 async fn tick(
     core: &Core,
     target: &TurnTarget,
     transcript: &Path,
-    turn_closed: bool,
+    turn_closed: &(dyn Fn() -> bool + Sync),
     finalize: bool,
     last_chatted: &LastChattedFn,
 ) {
@@ -176,21 +184,24 @@ async fn tick(
     }
     let sub = target.parent_session_id.is_some();
     let place = Place::of(core, &target.workspace_id, &target.session_id, sub);
-    let input = TickInput {
-        harness: target.harness,
-        transcript,
-        ctx: ReaderCtx {
-            workspace_id: target.workspace_id.clone(),
-            session_id: target.session_id.clone(),
-            detail: core.settings().turns_assistant_detail,
-            turn_closed,
-        },
-        finalize,
-    };
+    let detail = core.settings().turns_assistant_detail;
     let r = core
         .queues()
         .workspace(&target.workspace_id)
-        .run(|| async { tick_files(&place, &input) })
+        .run(|| async {
+            let input = TickInput {
+                harness: target.harness,
+                transcript,
+                ctx: ReaderCtx {
+                    workspace_id: target.workspace_id.clone(),
+                    session_id: target.session_id.clone(),
+                    detail,
+                    turn_closed: turn_closed(),
+                },
+                finalize,
+            };
+            tick_files(&place, &input)
+        })
         .await;
     match r {
         Ok(Ok(appended)) if !appended.is_empty() => {
@@ -256,10 +267,11 @@ async fn after_append(
 /// 세션 하나의 신호 상태.
 struct Entry {
     target: Mutex<TurnTarget>,
-    /// 첫 신호의 transcript 경로. 세션 도중 바뀐 적이 관측되지 않아 첫 경로를 지킨다.
-    transcript: PathBuf,
-    /// 마지막 신호가 '턴이 온전히 끝났다'였는가(agy의 턴 닫기 근거).
-    closed: AtomicBool,
+    /// 첫 종료 신호의 transcript 경로. 세션 도중 바뀐 적이 관측되지 않아 첫 경로를 지킨다.
+    transcript: Mutex<Option<PathBuf>>,
+    /// 턴 세대. 턴 시작 표시마다 그 워크스페이스 쓰기 줄 안에서 1씩 는다. 종료 신호는 받은 때의 세대를 쥐고, 읽기는 줄 안에서
+    /// 세대가 그대로일 때만 그 신호의 '완료'로 턴을 닫는다(agy: 앞 턴의 늦은 다시 읽기가 다음 턴을 닫지 않게).
+    generation: AtomicU64,
     /// 세션이 끝났다. 남은 예약 읽기를 하지 않는다.
     ended: AtomicBool,
 }
@@ -279,16 +291,44 @@ impl Recorder {
             last_chatted,
         }
     }
+
+    fn entry(&self, target: &TurnTarget) -> Arc<Entry> {
+        let mut entries = self.entries.lock().expect("entries");
+        let e = entries
+            .entry(target.session_id.clone())
+            .or_insert_with(|| {
+                Arc::new(Entry {
+                    target: Mutex::new(target.clone()),
+                    transcript: Mutex::new(None),
+                    generation: AtomicU64::new(0),
+                    ended: AtomicBool::new(false),
+                })
+            })
+            .clone();
+        *e.target.lock().expect("target") = target.clone();
+        e
+    }
 }
 
 impl TurnEvents for Recorder {
     fn turn_started(
         &self,
-        _core: Core,
-        _target: TurnTarget,
+        core: Core,
+        target: TurnTarget,
     ) -> BoxFuture<'static, Result<(), CoreError>> {
-        // 턴 기록은 종료 신호로만 읽는다. 시작 표시(`turn-start.json`)는 훅 처리가 쓴다.
-        Box::pin(async { Ok(()) })
+        // 시작 표시(`turn-start.json`)는 훅 처리가 쓴다. 여기서는 턴 세대만 올린다.
+        if core.readonly_reason().is_some() {
+            return Box::pin(async { Ok(()) });
+        }
+        let entry = self.entry(&target);
+        Box::pin(async move {
+            core.queues()
+                .workspace(&target.workspace_id)
+                .run(|| async {
+                    entry.generation.fetch_add(1, Ordering::SeqCst);
+                })
+                .await
+        })
     }
 
     fn turn_ended(
@@ -309,35 +349,28 @@ impl TurnEvents for Recorder {
             let msg = format!("{} 신호에 transcript 경로가 없다", signal.event);
             return Box::pin(async move { Err(CoreError::invalid(msg)) });
         };
-        let entry = {
-            let mut entries = self.entries.lock().expect("entries");
-            let e = entries
-                .entry(target.session_id.clone())
-                .or_insert_with(|| {
-                    Arc::new(Entry {
-                        target: Mutex::new(target.clone()),
-                        transcript: path.clone(),
-                        closed: AtomicBool::new(false),
-                        ended: AtomicBool::new(false),
-                    })
-                })
-                .clone();
-            *e.target.lock().expect("target") = target;
-            e
+        let entry = self.entry(&target);
+        let transcript = {
+            let mut t = entry.transcript.lock().expect("transcript");
+            match &*t {
+                Some(first) if *first != path => tracing::warn!(
+                    "transcript 경로가 바뀌었다 ({}) — 첫 경로를 지킨다",
+                    target.session_id
+                ),
+                Some(_) => {}
+                None => *t = Some(path),
+            }
+            t.clone().expect("set above")
         };
-        if entry.transcript != path {
-            tracing::warn!(
-                "transcript 경로가 바뀌었다 ({}) — 첫 경로를 지킨다",
-                entry.target.lock().expect("target").session_id
-            );
-        }
-        entry.closed.store(signal.complete, Ordering::SeqCst);
+        let signal_gen = entry.generation.load(Ordering::SeqCst);
+        let complete = signal.complete;
 
         let weak = core.downgrade();
         let delays = self.delays.clone();
         let last_chatted = self.last_chatted.clone();
         tokio::spawn(async move {
             let start = tokio::time::Instant::now();
+            let closed = || complete && entry.generation.load(Ordering::SeqCst) == signal_gen;
             for d in delays {
                 tokio::time::sleep_until(start + d).await;
                 if entry.ended.load(Ordering::SeqCst) {
@@ -345,16 +378,7 @@ impl TurnEvents for Recorder {
                 }
                 let Some(core) = weak.upgrade() else { return };
                 let target = entry.target.lock().expect("target").clone();
-                let closed = entry.closed.load(Ordering::SeqCst);
-                tick(
-                    &core,
-                    &target,
-                    &entry.transcript,
-                    closed,
-                    false,
-                    &last_chatted,
-                )
-                .await;
+                tick(&core, &target, &transcript, &closed, false, &last_chatted).await;
             }
         });
         Box::pin(async { Ok(()) })
@@ -372,18 +396,13 @@ impl TurnEvents for Recorder {
             .remove(&target.session_id);
         let last_chatted = self.last_chatted.clone();
         Box::pin(async move {
-            // 신호가 한 번도 오지 않은 세션은 읽을 자리를 모른다.
             let Some(entry) = entry else { return Ok(()) };
             entry.ended.store(true, Ordering::SeqCst);
-            tick(
-                &core,
-                &target,
-                &entry.transcript,
-                false,
-                true,
-                &last_chatted,
-            )
-            .await;
+            // 종료 신호가 한 번도 오지 않은 세션은 읽을 자리를 모른다.
+            let Some(transcript) = entry.transcript.lock().expect("transcript").clone() else {
+                return Ok(());
+            };
+            tick(&core, &target, &transcript, &|| false, true, &last_chatted).await;
             Ok(())
         })
     }
@@ -412,7 +431,7 @@ pub async fn catch_up_with(core: Core, last_chatted: LastChattedFn) {
     ws_ids.sort();
     for ws in ws_ids {
         for (target, path, closed) in catch_up_targets(&core, &ws) {
-            tick(&core, &target, &path, closed, false, &last_chatted).await;
+            tick(&core, &target, &path, &|| closed, false, &last_chatted).await;
         }
     }
 }

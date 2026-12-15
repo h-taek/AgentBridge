@@ -64,7 +64,8 @@ fn line(turn: &TurnRecord) -> String {
     s
 }
 
-/// 덧붙인다. 부모 폴더가 없으면 만든다.
+/// 덧붙인다. 부모 폴더가 없으면 만든다. 앞 덧붙이기가 끊겨 마지막 줄이 개행 없이 잘려 있으면 그 꼬리를 먼저 잘라 낸다
+/// (잘린 줄에 새 턴이 이어 붙어 함께 깨지지 않게). 잘린 꼬리의 턴은 cursor가 아직 그 앞에 있어 다음 읽기가 다시 쓴다.
 pub fn append(path: &Path, turns: &[TurnRecord]) -> std::io::Result<()> {
     if turns.is_empty() {
         return Ok(());
@@ -75,10 +76,42 @@ pub fn append(path: &Path, turns: &[TurnRecord]) -> std::io::Result<()> {
     let body: String = turns.iter().map(line).collect();
     let mut f = std::fs::OpenOptions::new()
         .create(true)
+        .read(true)
         .append(true)
         .open(path)?;
+    cut_torn_tail(&f)?;
     f.write_all(body.as_bytes())?;
     f.sync_data()
+}
+
+/// 파일이 개행으로 끝나지 않으면 마지막 개행 뒤(없으면 처음)까지 자른다.
+fn cut_torn_tail(f: &std::fs::File) -> std::io::Result<()> {
+    use std::os::unix::fs::FileExt;
+    let len = f.metadata()?.len();
+    let mut end = len;
+    let mut buf = vec![0u8; 64 * 1024];
+    while end > 0 {
+        let start = end.saturating_sub(buf.len() as u64);
+        let chunk = &mut buf[..(end - start) as usize];
+        f.read_exact_at(chunk, start)?;
+        if end == len && chunk.last() == Some(&b'\n') {
+            return Ok(());
+        }
+        if let Some(i) = chunk.iter().rposition(|&b| b == b'\n') {
+            let keep = start + i as u64 + 1;
+            tracing::warn!(
+                "turns.jsonl의 잘린 마지막 줄({}바이트)을 잘라 낸다",
+                len - keep
+            );
+            return f.set_len(keep);
+        }
+        end = start;
+    }
+    if len > 0 {
+        tracing::warn!("turns.jsonl의 잘린 줄({len}바이트)을 잘라 낸다");
+        f.set_len(0)?;
+    }
+    Ok(())
 }
 
 /// 통째로 다시 쓴다(원자 쓰기). 빈 목록이면 빈 파일(메모리 초기화).

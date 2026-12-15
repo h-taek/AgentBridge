@@ -29,6 +29,11 @@ fn recording(chatted: &Arc<Mutex<Vec<String>>>) -> LastChattedFn {
 }
 
 async fn rig() -> Rig {
+    rig_with(None).await
+}
+
+/// `last_chatted`가 없으면 부른 기록만 남기는 콜백을 건다.
+async fn rig_with(last_chatted: Option<LastChattedFn>) -> Rig {
     let home = tempfile::Builder::new()
         .prefix("ab")
         .tempdir_in("/tmp")
@@ -36,7 +41,7 @@ async fn rig() -> Rig {
     let chatted = Arc::new(Mutex::new(vec![]));
     let rec = Arc::new(Recorder::new(
         vec![Duration::ZERO, Duration::from_millis(200)],
-        recording(&chatted),
+        last_chatted.unwrap_or_else(|| recording(&chatted)),
     ));
     let compaction = Arc::new(FakeCompactionTrigger::default());
     let names = Arc::new(FakeSessionNames::default());
@@ -300,4 +305,120 @@ async fn catch_up_records_completed_turns() {
         ids(&p.session_turns_jsonl("w1", "a1")).is_empty(),
         "신호 뒤 시작한 agy 턴은 닫지 않는다"
     );
+}
+
+// 잡는 결함(검토 2-2 첫째): `turns.jsonl` 덧붙이기가 중간에 끊겨 마지막 줄이 잘린 채 남으면, 다시 읽기의 새 턴이 그 줄에
+// 이어 붙어 깨진 줄이 되고 cursor는 앞으로 가서 그 턴을 영영 잃는다.
+#[test]
+fn retry_after_torn_append_keeps_turn_and_cursor() {
+    let dir = tempfile::tempdir().unwrap();
+    let transcript = dir.path().join("t.jsonl");
+    let place = Place {
+        turns: dir.path().join("turns.jsonl"),
+        cursors: dir.path().join(".transcriptCursors.json"),
+        sub: false,
+    };
+    append(&transcript, &(user("q1", "u1") + &answer("a1", "end_turn")));
+    let input = TickInput {
+        harness: Harness::Claude,
+        transcript: &transcript,
+        ctx: ReaderCtx {
+            workspace_id: "w1".into(),
+            session_id: "s1".into(),
+            detail: crate::types::AssistantDetail::Compact,
+            turn_closed: true,
+        },
+        finalize: false,
+    };
+    tick_files(&place, &input).unwrap();
+    let whole = std::fs::read_to_string(&place.turns).unwrap();
+    // 둘째 턴을 덧붙이다 끊겼다: 줄의 앞 절반만 남고 cursor는 첫 턴 끝에 머문다.
+    append(&transcript, &(user("q2", "u2") + &answer("a2", "end_turn")));
+    let torn = &whole[..whole.len() / 2];
+    append(&place.turns, torn);
+    tick_files(&place, &input).unwrap();
+    assert_eq!(ids(&place.turns), ["claude:u1", "claude:u2"]);
+    let text = std::fs::read_to_string(&place.turns).unwrap();
+    assert!(
+        text.lines()
+            .all(|l| serde_json::from_str::<serde_json::Value>(l).is_ok()),
+        "깨진 줄이 남았다: {text}"
+    );
+    let size = std::fs::metadata(&transcript).unwrap().len();
+    assert_eq!(super::load_cursors(&place.cursors)["s1"], json!(size));
+}
+
+// 잡는 결함(검토 2-2 둘째): agy 앞 턴의 종료 신호로 예약된 다시 읽기가, 다음 턴이 시작된 뒤 그 턴의 입력과 일부 답을 만나
+// 앞 신호의 '완료'로 다음 턴까지 닫는다.
+#[tokio::test(flavor = "multi_thread")]
+async fn agy_old_stop_does_not_close_next_turn() {
+    let r = rig().await;
+    let t = target("s1", Harness::Agy, None);
+    let step = |i: u64, typ: &str, source: &str, content: &str| {
+        json!({"step_index":i,"type":typ,"source":source,"content":content}).to_string() + "\n"
+    };
+    append(
+        &r.transcript,
+        &(step(0, "USER_INPUT", "USER_EXPLICIT", "q1")
+            + &step(1, "PLANNER_RESPONSE", "MODEL", "a1")),
+    );
+    r.rec
+        .turn_ended(r.core.clone(), t.clone(), stop(&r.transcript, true))
+        .await
+        .unwrap();
+    let turns = r.core.paths().turns_jsonl("w1");
+    until("첫 턴", || ids(&turns) == ["agy:s1#0"]).await;
+    // 다음 턴이 시작되고 답이 일부 나왔다. 앞 신호의 200ms 다시 읽기가 이것을 본다.
+    r.rec.turn_started(r.core.clone(), t.clone()).await.unwrap();
+    append(
+        &r.transcript,
+        &(step(2, "USER_INPUT", "USER_EXPLICIT", "q2")
+            + &step(3, "PLANNER_RESPONSE", "MODEL", "부분")),
+    );
+    tokio::time::sleep(Duration::from_millis(350)).await;
+    assert_eq!(ids(&turns), ["agy:s1#0"], "다음 턴을 앞 신호로 닫았다");
+    // 그 턴 자신의 종료 신호가 오면 닫는다.
+    r.rec
+        .turn_ended(r.core.clone(), t, stop(&r.transcript, true))
+        .await
+        .unwrap();
+    until("둘째 턴", || ids(&turns) == ["agy:s1#0", "agy:s1#2"]).await;
+}
+
+// 잡는 결함(검토 머지 판정): 턴을 기록해도 세션의 `lastChattedAt`이 `workspace.json`에 써지지 않거나, 갱신을 쓰기 줄 안에서
+// 불러 줄 순서 위반으로 실패한다.
+#[tokio::test(flavor = "multi_thread")]
+async fn last_chatted_at_is_written_to_workspace_json() {
+    let r = rig_with(Some(default_last_chatted())).await;
+    let sid = "0b6f2d4e-8c1a-4f3b-9d2e-5a7c8e9f1b2c";
+    let doc = crate::workspace_store::new_doc("w1", "/proj", "2026-01-02T03:04:05.000Z");
+    crate::workspace_store::write_workspace(r.core.paths(), "w1", &doc).unwrap();
+    crate::workspace_store::add_session(
+        &r.core,
+        "w1",
+        crate::workspace_store::SessionInit::new(sid, Harness::Claude, SessionKind::Cli),
+    )
+    .await
+    .unwrap();
+    append(
+        &r.transcript,
+        &(user("q1", "u1") + &answer("a1", "end_turn")),
+    );
+    r.rec
+        .turn_ended(
+            r.core.clone(),
+            target(sid, Harness::Claude, None),
+            stop(&r.transcript, true),
+        )
+        .await
+        .unwrap();
+    let ws_json = r.core.paths().workspace_json("w1");
+    let chatted = || {
+        let v: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&ws_json).unwrap()).unwrap();
+        v["sessions"][0]["lastChattedAt"]
+            .as_str()
+            .map(str::to_owned)
+    };
+    until("lastChattedAt", || chatted().is_some()).await;
 }
