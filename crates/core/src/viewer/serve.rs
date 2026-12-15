@@ -29,9 +29,10 @@ pub struct Served {
 const HISTORY_MAX: usize = 5000;
 
 impl Served {
-    fn record(&mut self, p: PathBuf) {
-        if let Some(w) = &self.sink {
-            w.update(std::slice::from_ref(&p));
+    /// `follow`가 참이면(GET 응답) 페이지가 확인된 뒤라면 감시 집합에도 더한다. HEAD 확인은 더하지 않는다.
+    fn record(&mut self, p: PathBuf, follow: bool) {
+        if follow && let Some(w) = &self.sink {
+            w.add(&p);
         }
         self.set.insert(p.clone());
         self.history.push(p);
@@ -217,14 +218,14 @@ async fn handle(st: Arc<State>, req: Request<Body>) -> Response<Body> {
         } else {
             format!("{stamped}\n{tag}")
         };
-        st.served.lock().expect("served").record(file_path);
+        st.served.lock().expect("served").record(file_path, !head);
         return bytes_response(StatusCode::OK, ct, body.into_bytes(), head);
     }
 
     // 나머지 정적 파일
     match tokio::fs::read(&real_target).await {
         Ok(data) => {
-            st.served.lock().expect("served").record(file_path);
+            st.served.lock().expect("served").record(file_path, !head);
             bytes_response(StatusCode::OK, ct, data, head)
         }
         Err(_) => plain(

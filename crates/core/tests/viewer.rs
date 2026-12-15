@@ -482,3 +482,60 @@ async fn host_detach_during_open_closes_new_server() {
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
 }
+
+fn get_ok(port: u16, path: &str) {
+    assert_eq!(
+        raw(port, "GET", path, Some(&format!("127.0.0.1:{port}"))).status,
+        200,
+        "GET {path}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn watch_drops_previous_page_resources_after_navigation() {
+    let tc = TestCore::start().await;
+    let mut p = open_page(&tc).await;
+    // 두 번째 페이지와 그 CSS
+    std::fs::write(
+        p.root.join("page2.html"),
+        "<p>two</p><link rel=\"stylesheet\" href=\"css2.css\">",
+    )
+    .unwrap();
+    std::fs::write(p.root.join("css2.css"), "p{}").unwrap();
+    get_ok(p.port, "/page2.html");
+    get_ok(p.port, "/css2.css");
+    p.host
+        .request(
+            "viewer.resolve",
+            json!({ "viewerId": p.viewer_id, "url": "/page2.html" }),
+        )
+        .await
+        .expect("resolve page2");
+    tokio::time::sleep(QUIET).await; // 설정 중 쓴 파일의 늦은 이벤트를 흘려보낸다
+    // 지난 페이지의 CSS는 더 이상 감시하지 않는다
+    std::fs::write(p.root.join("style.css"), "p{color:green}").unwrap();
+    expect_quiet(&mut p).await;
+    // 현재 페이지의 CSS는 감시한다
+    std::fs::write(p.root.join("css2.css"), "p{color:navy}").unwrap();
+    expect_change(&mut p).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn watch_set_is_capped_so_requests_do_not_pile_up() {
+    let tc = TestCore::start().await;
+    let mut p = open_page(&tc).await;
+    // 페이지 확인 뒤 600개 파일을 요청한다. 감시 집합은 상한(500)에서 멈춘다.
+    for i in 0..600 {
+        std::fs::write(p.root.join(format!("f{i}.png")), "x").unwrap();
+    }
+    for i in 0..600 {
+        get_ok(p.port, &format!("/f{i}.png"));
+    }
+    tokio::time::sleep(QUIET).await; // 설정 중 쓴 파일의 늦은 이벤트를 흘려보낸다
+    // 상한을 넘은 뒤에 요청한 파일은 감시하지 않는다
+    std::fs::write(p.root.join("f599.png"), "changed").unwrap();
+    expect_quiet(&mut p).await;
+    // 상한 안에 든 파일은 여전히 감시한다
+    std::fs::write(p.root.join("f0.png"), "changed").unwrap();
+    expect_change(&mut p).await;
+}

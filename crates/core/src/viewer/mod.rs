@@ -260,7 +260,7 @@ fn resolve(t: Table, p: ViewerResolveParams) -> Result<ViewerResolveResult, Core
     served.sink = Some(v.watch.clone());
     let files = served.page_files(&page);
     drop(served);
-    v.watch.update(&files);
+    v.watch.set_files(&files);
     Ok(ViewerResolveResult {
         file: page.to_string_lossy().into_owned(),
     })
