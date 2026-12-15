@@ -154,7 +154,8 @@ pub struct WorkspaceDoc {
 #[derive(Debug, Clone)]
 pub struct SessionInit {
     pub session_id: String,
-    pub model: Harness,
+    /// 하니스. 셸 세션은 `None`(`model: null`).
+    pub model: Option<Harness>,
     pub kind: SessionKind,
     pub shell: Option<String>,
     pub parent_session_id: Option<String>,
@@ -169,7 +170,7 @@ impl SessionInit {
     pub fn new(session_id: impl Into<String>, model: Harness, kind: SessionKind) -> Self {
         SessionInit {
             session_id: session_id.into(),
-            model,
+            model: Some(model),
             kind,
             shell: None,
             parent_session_id: None,
@@ -178,6 +179,15 @@ impl SessionInit {
             sub_effort: None,
             title: None,
             pending_harness_title: None,
+        }
+    }
+
+    /// 셸 세션(하니스 없음, `model: null`).
+    pub fn shell(session_id: impl Into<String>, shell: Option<String>) -> Self {
+        SessionInit {
+            model: None,
+            shell,
+            ..SessionInit::new(session_id, Harness::Claude, SessionKind::Shell)
         }
     }
 }
@@ -333,7 +343,7 @@ impl WorkspaceDoc {
         }
         let mut m = Map::new();
         m.insert("sessionId".into(), json!(init.session_id));
-        m.insert("model".into(), json!(init.model.as_str()));
+        m.insert("model".into(), json!(init.model.map(Harness::as_str)));
         m.insert("modelSessionId".into(), Value::Null);
         m.insert("createdAt".into(), json!(now));
         m.insert("closedAt".into(), Value::Null);

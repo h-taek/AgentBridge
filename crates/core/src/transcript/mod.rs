@@ -488,6 +488,9 @@ fn catch_up_targets(core: &Core, ws: &str) -> Vec<(TurnTarget, PathBuf, bool)> {
         if m.kind == Some(SessionKind::Shell) {
             continue;
         }
+        let Some(harness) = m.model else {
+            continue;
+        };
         let Some(signal) = read_json(&paths.turn_signal_json(ws, &m.session_id)) else {
             continue;
         };
@@ -505,7 +508,7 @@ fn catch_up_targets(core: &Core, ws: &str) -> Vec<(TurnTarget, PathBuf, bool)> {
             TurnTarget {
                 workspace_id: ws.to_owned(),
                 session_id: m.session_id.clone(),
-                harness: m.model,
+                harness,
                 model_session_id: m.model_session_id.clone(),
                 parent_session_id: m.parent_session_id.clone(),
                 cwd: cwd.clone(),

@@ -169,7 +169,7 @@ fn ser<T: Serialize + DeserializeOwned + PartialEq + std::fmt::Debug>(v: &T) -> 
 fn samples() -> Vec<Sample> {
     let meta = SessionMeta {
         session_id: "s1".into(),
-        model: Harness::Codex,
+        model: Some(Harness::Codex),
         model_session_id: None,
         created_at: "2026-12-16T00:00:00.000Z".into(),
         closed_at: None,

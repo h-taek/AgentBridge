@@ -85,8 +85,8 @@ pub enum SessionActivity {
 #[serde(rename_all = "camelCase")]
 pub struct SessionMeta {
     pub session_id: String,
-    /// 하니스.
-    pub model: Harness,
+    /// 하니스. 셸 세션은 null.
+    pub model: Option<Harness>,
     /// null이면 캡처 대기 또는 셸 세션.
     pub model_session_id: Option<String>,
     pub created_at: String,

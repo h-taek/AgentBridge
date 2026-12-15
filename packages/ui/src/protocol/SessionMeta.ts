@@ -7,9 +7,9 @@ import type { SessionKind } from "./SessionKind";
  */
 export type SessionMeta = { sessionId: string, 
 /**
- * 하니스.
+ * 하니스. 셸 세션은 null.
  */
-model: Harness, 
+model: Harness | null, 
 /**
  * null이면 캡처 대기 또는 셸 세션.
  */
