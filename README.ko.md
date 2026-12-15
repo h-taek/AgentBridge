@@ -196,5 +196,3 @@ AgentBridge는 자체 서버를 운영하지 않는다. 사용자의 메시지�
 ## 라이선스
 
 [MIT](LICENSE) © h-taek
-
-장기 기억 모듈은 [gc-tree](https://github.com/handsupmin/gc-tree)(MIT)의 코드를 각색했다. [NOTICE](NOTICE) 참고.

@@ -10,7 +10,6 @@
 !README.md
 !CHANGELOG.md
 !LICENSE
-!NOTICE
 
 # ─── 런타임 산출물 ───────────────────────────────────────────────────
 # out/       — esbuild 번들 + vendoring(node-pty 네이티브, xterm 웹뷰 에셋)

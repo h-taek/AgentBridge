@@ -196,5 +196,3 @@ Nothing else leaves your machine. There is no analytics, no telemetry, no third-
 ## License
 
 [MIT](LICENSE) © h-taek
-
-The long-term memory module adapts code from [gc-tree](https://github.com/handsupmin/gc-tree) (MIT). See [NOTICE](NOTICE).
