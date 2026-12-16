@@ -1,5 +1,6 @@
 use std::collections::HashMap;
-use std::os::unix::fs::PermissionsExt;
+use std::ffi::OsString;
+use std::os::unix::fs::{DirBuilderExt, FileTypeExt, MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::Duration;
@@ -30,28 +31,80 @@ struct Request {
     shot: Option<String>,
 }
 
-/// 개발 core 루트(`<HOME>/agentbridge/dev`). `AGENTBRIDGE_DEV_HOME`이 있으면 그 HOME이다(F5의 `.vscode/launch.json`과 같다).
-fn dev_root() -> Option<PathBuf> {
-    let home = std::env::var_os("AGENTBRIDGE_DEV_HOME")
-        .filter(|v| !v.is_empty())
-        .or_else(|| std::env::var_os("HOME"))?;
-    Some(PathBuf::from(home).join("agentbridge/dev"))
+/// 개발 HOME. `AGENTBRIDGE_DEV_HOME`이 있으면 그것이고, 없으면 `$HOME/agentbridge-devhome`이다
+/// (`apps/desktop/scripts/dev.mjs`·`scripts/probe-desktop.mjs`와 같은 규칙, `scripts/dev-home.mjs`).
+fn dev_home_from(dev_home: Option<OsString>, home: Option<OsString>) -> Option<PathBuf> {
+    match dev_home.filter(|v| !v.is_empty()) {
+        Some(dev_home) => Some(PathBuf::from(dev_home)),
+        None => home
+            .filter(|v| !v.is_empty())
+            .map(|home| PathBuf::from(home).join("agentbridge-devhome")),
+    }
 }
 
-/// 소켓을 열고 권한을 0600으로 한다. 앞 앱이 남긴 죽은 소켓 파일은 치우고, 살아 있는 앱이 쥔 소켓은 뺏지 않는다.
-fn bind_private(path: &Path) -> std::io::Result<UnixListener> {
-    if path.exists() {
-        if std::os::unix::net::UnixStream::connect(path).is_ok() {
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::AddrInUse,
-                "다른 개발 앱이 검사 통로를 쓰고 있다",
-            ));
-        }
-        std::fs::remove_file(path)?;
+/// 개발 core 루트(`<개발 HOME>/agentbridge/dev`).
+fn dev_root() -> Option<PathBuf> {
+    dev_home_from(
+        std::env::var_os("AGENTBRIDGE_DEV_HOME"),
+        std::env::var_os("HOME"),
+    )
+    .map(|home| home.join("agentbridge/dev"))
+}
+
+fn my_uid() -> u32 {
+    // SAFETY: geteuid는 인자도 실패도 없는 시스템 호출이다.
+    unsafe { libc::geteuid() }
+}
+
+/// 앞 앱이 남긴 죽은 소켓 파일을 치운다. 소켓이 아니거나 다른 사용자의 것이면 건드리지 않고 오류를 낸다.
+/// 살아 있는 앱이 쥔 소켓은 뺏지 않는다.
+fn clear_stale(path: &Path) -> std::io::Result<()> {
+    let meta = match std::fs::symlink_metadata(path) {
+        Ok(meta) => meta,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(e),
+    };
+    if !meta.file_type().is_socket() || meta.uid() != my_uid() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::AlreadyExists,
+            "소켓이 아니거나 내 것이 아닌 파일이라 지우지 않는다",
+        ));
     }
-    let listener = UnixListener::bind(path)?;
-    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
-    Ok(listener)
+    if std::os::unix::net::UnixStream::connect(path).is_ok() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::AddrInUse,
+            "다른 개발 앱이 검사 통로를 쓰고 있다",
+        ));
+    }
+    std::fs::remove_file(path)
+}
+
+/// 소켓을 열고 권한을 0600으로 한다. 소유자만 드나드는 임시 폴더(0700)에서 만들고 chmod한 뒤 제자리로 옮겨,
+/// 만든 순간부터 다른 사용자가 접속할 수 있는 틈이 없다. 만든 뒤 실패하면 만든 것을 모두 치운다.
+/// tokio 소켓이라 tokio 런타임 안(Tauri 비동기 런타임의 작업)에서 불러야 한다.
+fn bind_private(path: &Path) -> std::io::Result<UnixListener> {
+    let dir = path
+        .parent()
+        .ok_or_else(|| std::io::Error::other("소켓 경로에 폴더가 없다"))?;
+    clear_stale(path)?;
+    let stage = dir.join(format!(".desktop-probe-{}", std::process::id()));
+    match std::fs::DirBuilder::new().mode(0o700).create(&stage) {
+        Ok(()) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+            // 같은 pid로 죽은 앞 실행의 찌꺼기. 내가 만든 이름 규칙의 폴더만 치운다.
+            std::fs::remove_dir_all(&stage)?;
+            std::fs::DirBuilder::new().mode(0o700).create(&stage)?;
+        }
+        Err(e) => return Err(e),
+    }
+    let staged = stage.join("s");
+    let result = UnixListener::bind(&staged).and_then(|listener| {
+        std::fs::set_permissions(&staged, std::fs::Permissions::from_mode(0o600))?;
+        std::fs::rename(&staged, path)?;
+        Ok(listener)
+    });
+    let _ = std::fs::remove_dir_all(&stage);
+    result
 }
 
 /// 사용자 JS를 메인 웹뷰에서 돌리고 결과를 `probe_result`로 돌려주는 코드. 사용자 JS는 `(async () => <JS>)()`의 `<JS>` 자리다.
@@ -196,24 +249,29 @@ pub fn handler<R: Runtime>() -> impl Fn(Invoke<R>) -> bool + Send + Sync + 'stat
 }
 
 pub fn init<R: Runtime>(app: &AppHandle<R>) -> AppResult<()> {
+    init_at(app, dev_root())
+}
+
+/// 앱을 만드는 동기 `setup`에서 부르는 진입점. 이 안에는 tokio 런타임이 없으므로 소켓은 Tauri 비동기 런타임의 작업 안에서 연다.
+fn init_at<R: Runtime>(app: &AppHandle<R>, root: Option<PathBuf>) -> AppResult<()> {
     app.manage(Probe::default());
-    let Some(root) = dev_root() else {
+    let Some(root) = root else {
         tracing::warn!("HOME을 몰라 검사 통로를 열지 않는다");
         return Ok(());
     };
     std::fs::create_dir_all(&root)?;
     let socket = root.join("desktop-probe.sock");
-    let listener = match bind_private(&socket) {
-        Ok(listener) => listener,
-        Err(e) => {
-            // 개발 앱은 한 기기에 하나다. 이미 떠 있으면 이 앱은 검사 통로 없이 계속 돈다.
-            tracing::warn!("검사 통로를 열지 못했다({}): {e}", socket.display());
-            return Ok(());
-        }
-    };
-    *app.state::<Probe>().socket.lock().unwrap() = Some(socket);
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
+        let listener = match bind_private(&socket) {
+            Ok(listener) => listener,
+            Err(e) => {
+                // 개발 앱은 한 기기에 하나다. 이미 떠 있으면 이 앱은 검사 통로 없이 계속 돈다.
+                tracing::warn!("검사 통로를 열지 못했다({}): {e}", socket.display());
+                return;
+            }
+        };
+        *app.state::<Probe>().socket.lock().unwrap() = Some(socket);
         loop {
             match listener.accept().await {
                 Ok((stream, _)) => {
@@ -245,10 +303,64 @@ pub fn on_exit<R: Runtime>(app: &AppHandle<R>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::io::{BufRead, Write};
+    use std::time::Instant;
+    use tauri::test::{mock_builder, mock_context, noop_assets};
 
-    // 잡는 결함: 소켓이 다른 사용자가 읽고 쓸 수 있는 권한으로 열려, 같은 기기의 아무 프로세스가 앱 웹뷰에서 JS를 돌린다.
+    fn entries(dir: &Path) -> Vec<String> {
+        let mut names: Vec<String> = std::fs::read_dir(dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        names
+    }
+
+    // 잡는 결함: 앱을 만드는 동기 `setup`에서 부르면 tokio 런타임이 없어 앱이 시작하자마자 패닉한다.
+    // (`#[tokio::test]`는 런타임을 깔아 줘서 이 결함을 못 잡는다. 이 시험은 일반 `#[test]`에서 실제 시작 진입점을 부른다.)
+    #[test]
+    fn starting_from_synchronous_setup_opens_a_socket_that_answers() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("dev");
+        let app = mock_builder().build(mock_context(noop_assets())).unwrap();
+
+        init_at(app.handle(), Some(root.clone())).unwrap();
+
+        let socket = root.join("desktop-probe.sock");
+        let started = Instant::now();
+        while !std::fs::symlink_metadata(&socket).is_ok_and(|m| m.file_type().is_socket()) {
+            assert!(
+                started.elapsed() < Duration::from_secs(5),
+                "소켓이 열리지 않았다"
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert_eq!(
+            std::fs::metadata(&socket).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+        // main 웹뷰가 없는 mock 앱이라 eval은 오류로 답한다. 접속·줄 읽기·답 쓰기가 이어지는지만 본다.
+        let mut stream = std::os::unix::net::UnixStream::connect(&socket).unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        stream
+            .write_all(b"{\"id\":\"t1\",\"eval\":\"1\"}\n")
+            .unwrap();
+        let mut reply = String::new();
+        std::io::BufReader::new(stream)
+            .read_line(&mut reply)
+            .unwrap();
+        let reply: Value = serde_json::from_str(&reply).unwrap();
+        assert_eq!(
+            (reply["id"].as_str(), reply["ok"].as_bool()),
+            (Some("t1"), Some(false))
+        );
+    }
+
+    // 잡는 결함: 소켓이 만들어진 순간 다른 사용자가 접속할 수 있는 권한이거나, 만들다 남은 임시 폴더가 개발 루트에 쌓인다.
     #[tokio::test]
-    async fn socket_is_owner_only() {
+    async fn socket_is_owner_only_and_no_staging_folder_is_left() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("desktop-probe.sock");
 
@@ -258,11 +370,14 @@ mod tests {
             std::fs::metadata(&path).unwrap().permissions().mode() & 0o777,
             0o600
         );
+        assert_eq!(entries(dir.path()), ["desktop-probe.sock"]);
+        // 제자리로 옮긴 소켓에 실제로 접속된다.
+        assert!(UnixStream::connect(&path).await.is_ok());
     }
 
-    // 잡는 결함: 앞 앱이 죽으며 남긴 소켓 파일 때문에 다음 개발 앱이 검사 통로를 못 열거나, 떠 있는 앱의 소켓을 뺏는다.
+    // 잡는 결함: 죽은 앱의 소켓 파일 때문에 다음 앱이 못 열거나, 떠 있는 앱의 소켓·소켓이 아닌 파일을 지운다.
     #[tokio::test]
-    async fn stale_socket_is_replaced_but_a_live_one_is_not_taken() {
+    async fn only_dead_sockets_are_replaced() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("desktop-probe.sock");
         drop(bind_private(&path).unwrap());
@@ -271,10 +386,43 @@ mod tests {
             "닫힌 리스너가 소켓 파일을 남겨야 시험이 된다"
         );
 
+        // 다른 시험이 그 사이 프로세스를 띄우면 자식이 닫기 전 소켓 fd를 잠깐 쥐고 있어 접속이 되므로, 정말 죽을 때까지 기다린다.
+        let started = Instant::now();
+        while std::os::unix::net::UnixStream::connect(&path).is_ok() {
+            assert!(
+                started.elapsed() < Duration::from_secs(5),
+                "소켓이 닫히지 않았다"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
+
         let live = bind_private(&path).expect("죽은 소켓은 치우고 다시 연다");
         let err = bind_private(&path).expect_err("떠 있는 소켓은 뺏지 않는다");
-
         assert_eq!(err.kind(), std::io::ErrorKind::AddrInUse);
         drop(live);
+
+        let file = dir.path().join("other.sock");
+        std::fs::write(&file, "내 파일").unwrap();
+        assert!(bind_private(&file).is_err());
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "내 파일");
+    }
+
+    // 잡는 결함: 개발 HOME 기본값이 개발 실행·검사 CLI와 달라 앱과 CLI가 서로 다른 소켓을 본다.
+    #[test]
+    fn dev_home_follows_the_shared_rule() {
+        let os = |s: &str| Some(OsString::from(s));
+        assert_eq!(
+            dev_home_from(os("/dev/home"), os("/Users/x")),
+            Some("/dev/home".into())
+        );
+        assert_eq!(
+            dev_home_from(None, os("/Users/x")),
+            Some("/Users/x/agentbridge-devhome".into())
+        );
+        assert_eq!(
+            dev_home_from(os(""), os("/Users/x")),
+            Some("/Users/x/agentbridge-devhome".into())
+        );
+        assert_eq!(dev_home_from(None, None), None);
     }
 }
