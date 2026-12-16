@@ -5,5 +5,6 @@
   "group.files": "Files",
   "group.commands": "Commands",
   "cmd.open": "Search",
-  "cmd.open.desc": "Find sessions, conversations, files and commands"
+  "cmd.open.desc": "Find sessions, conversations, files and commands",
+  "sessionNotFound": "Session not found"
 }

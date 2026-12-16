@@ -133,3 +133,67 @@ describe('global shortcuts while the search window is open', () => {
     }
   });
 });
+
+describe('selection and focus', () => {
+  // 잡는 결함: 고른 줄을 자리 번호로만 기억해, 느린 묶음의 결과가 고른 줄 위에 끼면 ↵가 다른 줄을 연다.
+  it('keeps the chosen row when a slow group inserts rows above it', async () => {
+    const { registry } = await boot();
+    const files = await import('../../panels/files/api');
+    let resolve!: (v: { path: string; root: string; relative: string }[]) => void;
+    vi.mocked(files.fsFind).mockImplementationOnce(() => new Promise((r) => (resolve = r)));
+    await registry.runCommand('search.open');
+    await type('pty');
+    expect(rows()).toEqual(['pty work', 'x.pty']);
+    press({ key: 'ArrowDown', code: 'ArrowDown' });
+    resolve([{ path: '/ws/src/pty.rs', root: '/ws', relative: 'ws/src/pty.rs' }]);
+    await wait(20);
+    expect(rows()).toEqual(['pty work', 'pty.rs', 'x.pty']);
+    press({ key: 'Enter', code: 'Enter' });
+    expect(ran).toHaveBeenCalledTimes(1);
+  });
+
+  // 잡는 결함: 글자를 바꾼 직후(디바운스·요청 중) 앞 검색어의 파일·대화 줄이 남아, 그 줄을 눌러 지금 글자와 상관없는 곳을 연다.
+  it('drops the previous text results of the slow groups as soon as the text changes', async () => {
+    const { registry } = await boot();
+    await registry.runCommand('search.open');
+    await type('pty');
+    expect(rows()).toContain('pty.rs');
+    const input = document.querySelector<HTMLInputElement>('.spot input')!;
+    input.value = 'pt';
+    input.dispatchEvent(new InputEvent('input', { bubbles: true }));
+    expect(rows()).not.toContain('pty.rs');
+  });
+
+  // 잡는 결함: ⌘K로 닫으면 초점이 열기 전 자리로 돌아오지 않아 터미널에 바로 칠 수 없다(닫는 모든 길이 한 곳에서 돌린다).
+  it('returns focus to where it was when the window closes', async () => {
+    const { registry } = await boot();
+    const before = document.createElement('button');
+    document.body.appendChild(before);
+    before.focus();
+    await registry.runCommand('search.open');
+    expect(document.activeElement).not.toBe(before);
+    await registry.runCommand('search.open');
+    expect(document.querySelector('.spot')).toBeNull();
+    expect(document.activeElement).toBe(before);
+  });
+
+  // 잡는 결함: 원문 턴의 세션이 지워졌으면 ↵가 아무 일도 안 하고 창만 닫혀 사용자는 이유를 모른다.
+  it('warns and stays open when the turn session is gone', async () => {
+    const { registry } = await boot();
+    const overlays = await import('..');
+    const files = await import('../../panels/files/api');
+    vi.mocked(files.fsFind).mockImplementationOnce(async () => []);
+    query.mockImplementationOnce(async () => ({
+      sessions: [],
+      conversations: [{ source: 'turn', workspaceId: 'id:/ws', sessionId: 's-gone', turnId: 't1', title: 'gone', excerpt: 'zzz', updatedAt: '2026-12-10T00:00:00Z' }],
+    }));
+    await registry.runCommand('search.open');
+    await type('zzz');
+    expect(rows()).toEqual(['gone']);
+    press({ key: 'Enter', code: 'Enter' });
+    await wait(20);
+    const { t } = await import('../../i18n');
+    expect(overlays.toast).toHaveBeenCalledWith({ kind: 'warn', message: t('search.sessionNotFound') });
+    expect(document.querySelector('.spot')).not.toBeNull();
+  });
+});

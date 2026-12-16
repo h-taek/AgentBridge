@@ -54,8 +54,8 @@ describe('createSearcher', () => {
     expect(seen.at(-1)!.conversations.map((r) => r.key)).toEqual(['new']);
   });
 
-  // 잡는 결함: 한 묶음의 요청 실패가 이전 글의 결과를 그 묶음에 남기거나(눌러 엉뚱한 곳을 연다) 다른 묶음의 결과까지 지운다.
-  it('empties only the group whose request failed, even if it had results for the previous text', async () => {
+  // 잡는 결함: 글이 바뀐 뒤 새 답이 오기 전에 앞 글의 결과가 남아 보이고, 한 묶음의 요청 실패가 다른 묶음의 결과를 지운다.
+  it('clears both groups when the text changes and keeps the answer of a group whose sibling failed', async () => {
     const { searcher, convs, files, seen } = setup();
     searcher.query('pt');
     await vi.advanceTimersByTimeAsync(100);
@@ -65,6 +65,7 @@ describe('createSearcher', () => {
     expect(seen.at(-1)).toEqual({ conversations: [row('c-old')], files: [row('f-old')] });
 
     searcher.query('pty');
+    expect(seen.at(-1)).toEqual({ conversations: [], files: [] });
     await vi.advanceTimersByTimeAsync(100);
     files['pty'].resolve([row('f1')]);
     convs['pty'].reject(new Error('core down'));

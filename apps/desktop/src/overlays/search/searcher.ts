@@ -24,27 +24,31 @@ export function createSearcher(o: SearcherOptions) {
   };
 
   function run(mine: number, text: string): void {
+    // 요청이 실패한 묶음은 query()가 비워 둔 그대로 남는다.
     for (const key of ['conversations', 'files'] as const) {
       o[key](text).then(
         (rows) => mine === seq && set({ [key]: rows }),
-        () => mine === seq && set({ [key]: [] }),
+        () => undefined,
       );
     }
   }
 
+  const clear = () => {
+    if (groups.conversations.length > 0 || groups.files.length > 0) set({ conversations: [], files: [] });
+  };
+
   function query(text: string): void {
     seq += 1;
     clearTimeout(timer);
-    if (text === '') {
-      if (groups.conversations.length > 0 || groups.files.length > 0) set({ conversations: [], files: [] });
-      return;
-    }
+    // 앞 글의 결과는 새 글의 답이 오기까지(디바운스·요청 중) 보이지 않는다.
+    clear();
+    if (text === '') return;
     const mine = seq;
     timer = setTimeout(() => run(mine, text), o.debounceMs);
   }
 
   return {
-    /** 찾는 글이 바뀌었다. 빈 글이면 두 묶음을 비우고 앞서 보낸 요청의 답도 버린다. */
+    /** 찾는 글이 바뀌었다. 두 묶음을 비우고 앞서 보낸 요청의 답을 버린다. 빈 글이면 요청도 보내지 않는다. */
     query,
     /** 창이 닫혔다. 대기 중인 요청과 늦게 올 답을 버리고 묶음을 비운다. */
     dispose: () => query(''),

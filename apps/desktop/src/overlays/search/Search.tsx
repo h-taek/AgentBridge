@@ -6,10 +6,10 @@ import { request } from '../../core/client';
 import { t } from '../../i18n';
 import { fsFind } from '../../panels/files/api';
 import { timeAgo } from '../../shell/sessionRows';
-import { openContext, openFileTab, openSessionTab, state } from '../../state/store';
+import { findSessionTab, openContext, openFileTab, openSessionTab, state, workspaceOfSession } from '../../state/store';
 import { Icon } from '../../ui/icons';
 import { StatusDot } from '../../ui/dot';
-import { holdOverlay } from '..';
+import { holdOverlay, toast } from '..';
 import {
   GROUPS,
   commandRows,
@@ -37,6 +37,11 @@ function Hl(props: { text: string; needle: string }) {
   );
 }
 
+/** 그 세션의 탭이 열려 있거나 어느 열린 워크스페이스의 목록에 있다(없으면 목록을 다시 받아 본다). */
+async function sessionExists(sessionId: string): Promise<boolean> {
+  return findSessionTab(sessionId) !== null || (await workspaceOfSession(sessionId)) !== null;
+}
+
 function open(row: Row, beside: boolean): void {
   const tg = row.target;
   switch (tg.kind) {
@@ -58,7 +63,8 @@ function open(row: Row, beside: boolean): void {
 function Panel() {
   const [raw, setRaw] = createSignal('');
   const [slow, setSlow] = createSignal<AsyncGroups>({ conversations: [], files: [] });
-  const [sel, setSel] = createSignal(0);
+  /** 고른 줄의 key. 없거나 목록에서 사라졌으면 첫 줄이다(느린 묶음의 결과가 끼어도 고른 줄이 그대로다). */
+  const [selKey, setSelKey] = createSignal<string | null>(null);
   const now = Date.now();
   let input!: HTMLInputElement;
   let list: HTMLDivElement | undefined;
@@ -86,7 +92,7 @@ function Panel() {
     const p = parsed();
     searcher.query(p.commandsOnly ? '' : p.text);
   });
-  createEffect(on(raw, () => setSel(0), { defer: true }));
+  createEffect(on(raw, () => setSelKey(null), { defer: true }));
 
   const groups = createMemo<Record<GroupId, Row[]>>(() => {
     const p = parsed();
@@ -100,29 +106,33 @@ function Panel() {
     };
   });
   const flat = createMemo(() => flatten(groups()));
-  const at = createMemo(() => Math.min(sel(), flat().length - 1));
   const indexOf = createMemo(() => new Map(flat().map((r, i) => [r.key, i])));
+  const at = createMemo(() => (flat().length === 0 ? -1 : (indexOf().get(selKey() ?? '') ?? 0)));
 
-  const close = () => {
-    closeSearch();
-    if (before?.isConnected) before.focus({ preventScroll: true });
-  };
-  const choose = (row: Row, beside: boolean) => {
+  const close = closeSearch;
+  const choose = async (row: Row, beside: boolean) => {
+    if (row.target.kind === 'session' && !(await sessionExists(row.target.sessionId))) {
+      void toast({ kind: 'warn', message: t('search.sessionNotFound') });
+      return;
+    }
+    if (!searchOpen()) return;
     close();
     open(row, beside);
   };
 
   const release = holdOverlay();
+  // 닫히는 모든 길(Esc · 창 밖 · ⌘K · 항목 열기)에서 초점을 열기 전 자리로 돌린다.
   onCleanup(() => {
     release();
     searcher.dispose();
+    if (before?.isConnected) before.focus({ preventScroll: true });
   });
   onMount(() => input.focus());
 
   const move = (step: number) => {
     const n = flat().length;
     if (n === 0) return;
-    setSel((at() + step + n) % n);
+    setSelKey(flat()[(at() + step + n) % n].key);
     list?.querySelector('[data-probe="search.row.on"]')?.scrollIntoView({ block: 'nearest' });
   };
 
