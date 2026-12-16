@@ -280,10 +280,11 @@ fn set_settings(core: &Core, values: crate::settings::SettingsValues) {
 }
 
 #[tokio::test]
-async fn background_refine_neither_delays_shutdown_nor_commits_after_it() {
+async fn background_refine_neither_delays_shutdown_nor_touches_turns_after_it() {
     let (_tmp, core) = core();
     let files = Files::new(core.paths(), WS);
-    let records: Vec<_> = (0..6).map(record).collect();
+    // Over the rotation threshold too: the job end must not rotate them away either.
+    let records: Vec<_> = (0..1000).map(record).collect();
     turns::rewrite(&files.turns, &records).unwrap();
     let runner = Arc::new(WaitingRunner::default());
     Scheduler {
@@ -301,11 +302,11 @@ async fn background_refine_neither_delays_shutdown_nor_commits_after_it() {
     );
 
     runner.finish.notify_one();
-    wait_idle(&core).await;
+    settle(&core).await;
     assert_eq!(
         turns::read_all(&files.turns).unwrap(),
         records,
-        "턴은 남는다"
+        "턴은 남는다(회전도 하지 않는다)"
     );
     assert!(
         ir::read(&files.current).unwrap().is_none(),
@@ -385,14 +386,23 @@ struct FailingRunner {
     fail: usize,
     calls: std::sync::atomic::AtomicUsize,
     started: Notify,
+    /// Holds the first run until `release` is notified.
+    hold_first: bool,
+    release: Notify,
 }
 
 impl FailingRunner {
     fn new(fail: usize) -> Arc<Self> {
+        Self::build(fail, false)
+    }
+
+    fn build(fail: usize, hold_first: bool) -> Arc<Self> {
         Arc::new(Self {
             fail,
             calls: Default::default(),
             started: Notify::new(),
+            hold_first,
+            release: Notify::new(),
         })
     }
 }
@@ -408,6 +418,9 @@ impl Runner for FailingRunner {
         Box::pin(async move {
             let call = self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
             self.started.notify_one();
+            if call == 0 && self.hold_first {
+                self.release.notified().await;
+            }
             if call < self.fail {
                 return Err(RefineOutcome::SpawnError);
             }
@@ -450,18 +463,25 @@ async fn failed_refine_still_rotates_turns_it_deferred() {
 }
 
 #[tokio::test]
-async fn failed_manual_refine_looks_at_the_automatic_trigger_again() {
+async fn failed_manual_refine_reruns_an_automatic_check_refused_meanwhile() {
     let (_tmp, core) = core();
     let files = Files::new(core.paths(), WS);
     let records: Vec<_> = (0..6).map(record).collect();
     turns::rewrite(&files.turns, &records).unwrap();
-    let runner = FailingRunner::new(1);
-    let scheduler = Scheduler {
+    let runner = FailingRunner::build(1, true);
+    let scheduler = Arc::new(Scheduler {
         runner: runner.clone(),
-    };
+    });
     let job = Job::claim(core.paths(), WS).unwrap();
-    let manual = scheduler.run(&core, WS, Mode::Manual, job).await.unwrap();
-    assert_eq!(manual.outcome, RefineOutcome::SpawnError);
+    let manual = tokio::spawn({
+        let (scheduler, core) = (scheduler.clone(), core.clone());
+        async move { scheduler.run(&core, WS, Mode::Manual, job).await.unwrap() }
+    });
+    runner.started.notified().await;
+    // A turn arrives meanwhile; its automatic check is refused as busy.
+    scheduler.check(core.clone(), WS.into());
+    runner.release.notify_one();
+    assert_eq!(manual.await.unwrap().outcome, RefineOutcome::SpawnError);
 
     tokio::time::timeout(Duration::from_secs(2), async {
         while runner.calls.load(std::sync::atomic::Ordering::SeqCst) < 2 {
@@ -469,7 +489,27 @@ async fn failed_manual_refine_looks_at_the_automatic_trigger_again() {
         }
     })
     .await
-    .expect("수동 실패 뒤 자동 압축을 다시 본다");
+    .expect("거절됐던 자동 확인을 다시 본다");
     settle(&core).await;
     assert_eq!(turns::read_all(&files.turns).unwrap(), records[3..]);
+}
+
+#[tokio::test]
+async fn failed_manual_refine_without_refused_checks_does_not_rerun() {
+    let (_tmp, core) = core();
+    let files = Files::new(core.paths(), WS);
+    turns::rewrite(&files.turns, &(0..6).map(record).collect::<Vec<_>>()).unwrap();
+    let runner = FailingRunner::new(usize::MAX);
+    let scheduler = Scheduler {
+        runner: runner.clone(),
+    };
+    let job = Job::claim(core.paths(), WS).unwrap();
+    let manual = scheduler.run(&core, WS, Mode::Manual, job).await.unwrap();
+    assert_eq!(manual.outcome, RefineOutcome::SpawnError);
+    // An automatic run would have claimed the job synchronously inside `check`.
+    assert!(
+        !in_progress(core.paths(), WS),
+        "같은 턴으로 바로 다시 돌리지 않는다"
+    );
+    assert_eq!(runner.calls.load(std::sync::atomic::Ordering::SeqCst), 1);
 }

@@ -157,25 +157,36 @@ fn has_ir_key(value: &Value) -> bool {
         .is_some_and(|object| IR_KEYS.iter().any(|key| object.contains_key(*key)))
 }
 
+/// The first object in `text` that carries an IR key, skipping other objects.
+fn ir_object(text: &str) -> Option<Value> {
+    let mut rest = text;
+    while let Some(start) = rest.find('{') {
+        let from = &rest[start..];
+        rest = match balanced_object(from).map(|span| (span, serde_json::from_str::<Value>(span))) {
+            Some((_, Ok(value))) if has_ir_key(&value) => return Some(value),
+            // A JSON object that is not IR: skip it whole, with what it nests.
+            Some((span, Ok(_))) => &from[span.len()..],
+            // Not JSON, or never closed: an object may still start inside.
+            _ => &from[1..],
+        };
+    }
+    None
+}
+
 fn select_object(output: &str) -> Option<Value> {
     // Fence insides are the odd pieces between ``` marks; the last piece is never
-    // inside a closed fence.
+    // inside a closed fence. Every candidate must be IR, so an unrelated `{}` (in a
+    // diff fence, a fence inside a JSON string, or leading prose) cannot pass.
     let pieces: Vec<_> = output.split("```").collect();
     let closed = &pieces[..pieces.len() - 1];
-    let mut insides = closed.iter().copied().skip(1).step_by(2);
-    let Some(first) = insides.next() else {
-        return first_object(output);
-    };
-    // The TypeScript path: the first fence pair, any object.
-    if let Some(value) = first_object(first) {
-        return Some(value);
-    }
-    // That fence was not JSON (a diff, or a fence inside a JSON string). Later fences,
-    // then the whole output, count only as IR so an unrelated `{}` cannot pass.
-    insides
-        .chain([output])
+    closed
+        .iter()
+        .copied()
+        .skip(1)
+        .step_by(2)
         .filter_map(first_object)
         .find(has_ir_key)
+        .or_else(|| ir_object(output))
 }
 
 pub(crate) fn parse_output(output: &str) -> Option<Body> {

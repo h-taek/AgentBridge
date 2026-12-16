@@ -83,21 +83,33 @@ fn new_ir_keeps_existing_identity_and_creation_time() {
 
 #[test]
 fn fence_inside_a_json_string_falls_back_to_the_whole_output() {
-    let output =
-        r#"{"intent":{"goal":"g"},"files":[{"path":"a.rs","summary":"예: ```rs\nfoo\n```"}]}"#;
-    let body = parse_output(output).expect("펜스 안이 깨지면 원문 전체로 다시 맞춘다");
+    // The fence inside the string holds `{}`, which is not IR.
+    let output = r#"{"intent":{"goal":"g"},"files":[{"path":"a.rs","summary":"예: ```rs\nfn f() {}\n```"}]}"#;
+    let body = parse_output(output).expect("펜스 안이 IR이 아니면 원문 전체로 다시 맞춘다");
     assert_eq!(
         body.files[0].summary.as_deref(),
-        Some("예: ```rs\nfoo\n```")
+        Some("예: ```rs\nfn f() {}\n```")
     );
 }
 
 #[test]
-fn fallback_skips_objects_without_ir_keys_for_a_later_json_fence() {
-    let output =
-        "Note {} here\n```diff\n- a\n+ b\n```\n```json\n{\"intent\":{\"goal\":\"g\"}}\n```";
-    let body = parse_output(output).expect("뒤 json 펜스를 받는다");
-    assert_eq!(body.intent.goal, "g");
+fn objects_without_ir_keys_never_pass_for_a_later_json_fence() {
+    for output in [
+        // The first fence has no object.
+        "Note {} here\n```diff\n- a\n+ b\n```\n```json\n{\"intent\":{\"goal\":\"g\"}}\n```",
+        // The first fence has an object, but not an IR one.
+        "```diff\n+ const a = {};\n```\n```json\n{\"intent\":{\"goal\":\"g\"}}\n```",
+    ] {
+        let body = parse_output(output).expect("뒤 json 펜스를 받는다");
+        assert_eq!(body.intent.goal, "g", "{output}");
+    }
+}
+
+#[test]
+fn unfenced_output_skips_leading_objects_without_ir_keys() {
+    let output = "Sorry {} and {\"error\":\"x\"}, then {\"intent\":{\"goal\":\"g\"}}";
+    assert_eq!(parse_output(output).unwrap().intent.goal, "g");
+    assert_eq!(parse_output("{\"error\":\"rate limited\"}"), None);
 }
 
 #[test]

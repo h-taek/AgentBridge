@@ -476,3 +476,24 @@ async fn unusable_responses_are_logged_per_candidate() {
         "{lines}"
     );
 }
+
+#[tokio::test]
+async fn claude_error_result_fails_even_with_exit_code_zero() {
+    let stdout = [
+        r#"{"type":"assistant","message":{"content":[{"type":"text","text":"{\"intent\":{\"goal\":\"partial\"}}"}]}}"#,
+        r#"{"type":"result","is_error":true,"result":"Internal error"}"#,
+    ]
+    .join("\n");
+    let collected = collect(Harness::Claude, stdout.as_bytes()).await.unwrap();
+    let log = Log::default();
+    let outcome = tracing::subscriber::with_default(log.subscriber(), || {
+        classify(Harness::Claude, finished(0, collected, ""))
+    });
+    assert_eq!(outcome, Err(RefineOutcome::SpawnError));
+    let log = log.text();
+    assert!(
+        log.lines()
+            .any(|l| l.contains("claude") && l.contains("Internal error")),
+        "{log}"
+    );
+}

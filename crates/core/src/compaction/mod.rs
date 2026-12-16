@@ -2,7 +2,7 @@
 
 mod journal;
 
-use std::collections::HashSet;
+use std::collections::HashMap;
 use std::fs;
 use std::io::{self, BufRead, BufReader};
 use std::path::{Path, PathBuf};
@@ -36,18 +36,37 @@ const KEEP_RECENT: usize = 3;
 const TRIGGER_BYTES: u64 = 192 * 1024;
 const TRIGGER_TURNS: usize = 6;
 
-static IN_FLIGHT: LazyLock<Mutex<HashSet<PathBuf>>> = LazyLock::new(Mutex::default);
+/// Running jobs, each with whether an automatic check was refused while it ran.
+static IN_FLIGHT: LazyLock<Mutex<HashMap<PathBuf, bool>>> = LazyLock::new(Mutex::default);
 
 struct Job(PathBuf);
 
 impl Job {
     fn claim(paths: &Paths, ws: &str) -> Result<Self, CoreError> {
+        Self::claim_inner(paths, ws, false)
+    }
+
+    /// For automatic checks: a refusal by a running job is remembered on that job.
+    fn claim_for_check(paths: &Paths, ws: &str) -> Result<Self, CoreError> {
+        Self::claim_inner(paths, ws, true)
+    }
+
+    fn claim_inner(paths: &Paths, ws: &str, note_refusal: bool) -> Result<Self, CoreError> {
         let path = paths.compaction_json(ws);
         let mut running = IN_FLIGHT.lock().expect("compaction jobs");
-        if journal_exists(&path) || !running.insert(path.clone()) {
+        if let Some(refused) = running.get_mut(&path) {
+            *refused |= note_refusal;
             return Err(busy());
         }
+        if journal_exists(&path) {
+            return Err(busy());
+        }
+        running.insert(path.clone(), false);
         Ok(Self(path))
+    }
+
+    fn refused_check(&self) -> bool {
+        IN_FLIGHT.lock().expect("compaction jobs")[&self.0]
     }
 }
 
@@ -66,7 +85,7 @@ fn journal_exists(path: &Path) -> bool {
 pub fn in_progress(paths: &Paths, ws: &str) -> bool {
     let path = paths.compaction_json(ws);
     let running = IN_FLIGHT.lock().expect("compaction jobs");
-    running.contains(&path) || journal_exists(&path)
+    running.contains_key(&path) || journal_exists(&path)
 }
 
 fn busy() -> CoreError {
@@ -170,7 +189,7 @@ impl CompactionTrigger for Scheduler {
         }
         // Publish the claim before spawning, so the caller's following rotation
         // cannot overtake the background read of turns.jsonl.
-        let Ok(job) = Job::claim(core.paths(), &ws) else {
+        let Ok(job) = Job::claim_for_check(core.paths(), &ws) else {
             return;
         };
         let scheduler = Self {
@@ -206,10 +225,13 @@ impl Scheduler {
     ) -> Result<ContextRefineResult, CoreError> {
         let mut job = Some(job);
         let outcome = self.batches(core, ws, mode, &mut job).await;
-        finish(core, ws, job).await;
-        // Automatic checks were refused as busy during a manual run, whatever its
-        // outcome. A failed automatic run does not re-arm itself; the next turn does.
-        if matches!(mode, Mode::Manual) {
+        let refused = finish(core, ws, job).await;
+        // After a manual run, look at the automatic trigger again when a check was
+        // refused meanwhile, or after success: one manual batch (64KB) can leave turns
+        // over the trigger. A failure without refusals would just repeat itself on the
+        // same turns. A failed automatic run does not re-arm itself; the next turn does.
+        let succeeded = matches!(&outcome, Ok(r) if r.outcome == RefineOutcome::Success);
+        if matches!(mode, Mode::Manual) && (succeeded || refused) {
             self.check(core.clone(), ws.into());
         }
         outcome
@@ -314,26 +336,41 @@ impl Scheduler {
 }
 
 /// Releases the claim and, in the same lane run, does the rotation that turn appends
-/// skipped while the job ran (spec/03 8.1). Runs however the job ended.
-async fn finish(core: &Core, ws: &str, job: Option<Job>) {
+/// skipped while the job ran (spec/03 8.1). Runs however the job ended. Returns whether
+/// an automatic check was refused while the job ran.
+async fn finish(core: &Core, ws: &str, job: Option<Job>) -> bool {
     let files = Files::new(core.paths(), ws);
-    let rotated = core
+    let ended = core
         .queues()
         .workspace(ws)
         .run(|| async move {
+            let refused = job.as_ref().is_some_and(Job::refused_check);
             drop(job);
-            if core.readonly_reason().is_some() || in_progress(core.paths(), ws) {
-                return Ok(None);
+            // Shutdown waits for this guard. While closing (or read-only) nothing rotates:
+            // turns kept by a skipped commit stay for the next start to refine.
+            let Ok(_op) = core.begin_op(true) else {
+                return (refused, Ok(None));
+            };
+            if in_progress(core.paths(), ws) {
+                return (refused, Ok(None));
             }
-            turns::rotate_if_needed(&files.turns, &files.archive, SystemTime::now())
+            let rotated = turns::rotate_if_needed(&files.turns, &files.archive, SystemTime::now());
+            (refused, rotated)
         })
         .await;
+    let (refused, rotated) = match ended {
+        Ok(ended) => ended,
+        Err(err) => {
+            tracing::warn!(workspace = %ws, %err, "회전 줄을 잡지 못했다");
+            return false;
+        }
+    };
     match rotated {
-        Ok(Ok(Some(to))) => tracing::info!("turns.jsonl 회전 → {}", to.display()),
-        Ok(Ok(None)) => {}
-        Ok(Err(err)) => tracing::warn!(workspace = %ws, %err, "turns.jsonl 회전 실패"),
-        Err(err) => tracing::warn!(workspace = %ws, %err, "회전 줄을 잡지 못했다"),
+        Ok(Some(to)) => tracing::info!("turns.jsonl 회전 → {}", to.display()),
+        Ok(None) => {}
+        Err(err) => tracing::warn!(workspace = %ws, %err, "turns.jsonl 회전 실패"),
     }
+    refused
 }
 
 fn require_writable(core: &Core) -> Result<(), CoreError> {

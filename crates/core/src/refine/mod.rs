@@ -303,6 +303,8 @@ struct Collected {
     text: String,
     /// claude `result` events with `is_error: true`.
     error: String,
+    /// claude reported an error result, whatever its text (it can be empty or not a string).
+    is_error: bool,
 }
 
 struct Captured {
@@ -413,6 +415,7 @@ impl Collected {
                     }
                 }
                 (Harness::Claude, Some("result")) if event["is_error"] == true => {
+                    self.is_error = true;
                     if let Some(part) = event["result"].as_str() {
                         self.error.push_str(part);
                     }
@@ -482,13 +485,15 @@ fn classify(
         tracing::warn!(%harness, "정제 실패: 사용량 한도");
         return Err(RefineOutcome::Quota);
     }
-    if failed {
+    // claude can end with an error result and still exit 0; its earlier text is not a summary.
+    if failed || collected.is_error {
         tracing::warn!(
             %harness,
             %status,
+            error_result = collected.is_error,
             error = last_chars(&collected.error, LOG_TAIL_CHARS),
             stderr = last_chars(&stderr, LOG_TAIL_CHARS),
-            "정제 실행 실패: 종료 코드"
+            "정제 실행 실패: 종료 코드 또는 오류 결과"
         );
         return Err(RefineOutcome::SpawnError);
     }
