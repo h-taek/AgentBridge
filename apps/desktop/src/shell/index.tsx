@@ -1,4 +1,77 @@
-// 공통 틀의 자리. D2가 이 파일을 채운다(main.tsx는 이 `Shell`만 부른다).
+// 공통 틀(spec/02 6.1절, 목업 01). 왼쪽 패널 · 가운데(탭바 + 탭 영역 또는 화면) · 오른쪽 패널과 오버레이를 깐다.
+// 뜰 때 core 연결을 시작하고(src/core/client — 백엔드는 첫 채널 등록 때 붙기 시작한다), 창 복원, 알림, 종료 확인, 단축키를 건다.
+// - 홈·탭 화면에만 탭바가 있다. 새 세션·컨텍스트·메모리는 탭바 없이 가운데 전체, 설정은 창 전체를 쓴다.
+import { For, Show, onCleanup, onMount } from 'solid-js';
+import { Dynamic } from 'solid-js/web';
+import { readAppSettings } from '../app_store/api';
+import '../commands/all';
+import { listenKeybindings } from '../commands/registry';
+import { conn } from '../core/client';
+import { setLanguage, t } from '../i18n';
+import { OverlayHost } from '../overlays/host';
+import { getScreen } from '../screens/registry';
+import type { Center } from '../state/model';
+import { connectStore, restoreWindow, setLeft, state } from '../state/store';
+import { Icon } from '../ui/icons';
+import { startConnectionScreens } from './connection';
+import { LeftPanel } from './LeftPanel';
+import { startNotices } from './notices';
+import { startQuitGuard } from './quit';
+import { RightPanel } from './RightPanel';
+import { Stage } from './Stage';
+import { TabBar } from './TabBar';
+import './shell.css';
+
+const SCREENS: Exclude<Center, 'tabs'>[] = ['home', 'new-session', 'context', 'memory', 'settings'];
+
 export function Shell() {
-  return <div class="shell" data-probe="shell.root" />;
+  onMount(() => {
+    // core 연결은 client 모듈을 불러오는 순간 채널을 건다. 상태를 한 번 읽어 그 모듈을 확실히 띄운다.
+    void conn();
+    const offs = [connectStore(), startNotices(), startConnectionScreens(), startQuitGuard(), listenKeybindings()];
+    void readAppSettings()
+      .then((s) => setLanguage(s.language))
+      .catch(() => undefined);
+    void restoreWindow();
+    onCleanup(() => offs.forEach((off) => off()));
+  });
+  const full = () => state.center === 'settings';
+  const showLeft = () => !full() && state.left.open;
+  const showTabbar = () => state.center === 'home' || state.center === 'tabs';
+  const showRight = () => !full() && state.rightPanel.open;
+  return (
+    <div class="shell" data-probe="shell.root" data-center={state.center}>
+      <Show when={showLeft()}>
+        <LeftPanel />
+      </Show>
+      <div class="main" classList={{ notabs: !showTabbar() }}>
+        <Show when={showTabbar()}>
+          <TabBar />
+        </Show>
+        <div class="center">
+          <Show when={!showTabbar() && !full() && !state.left.open}>
+            <button type="button" class="ib float-toggle" title={t('shell.left.toggle')} onClick={() => setLeft({ open: true })}>
+              <Icon name="sidebar" />
+            </button>
+          </Show>
+          <div class="layer" hidden={state.center !== 'tabs'}>
+            <Stage />
+          </div>
+          <For each={SCREENS}>
+            {(id) => (
+              <Show when={state.center === id}>
+                <div class="layer" data-probe={`screen.${id}`}>
+                  <Show when={getScreen(id)}>{(screen) => <Dynamic component={screen().Body} />}</Show>
+                </div>
+              </Show>
+            )}
+          </For>
+        </div>
+      </div>
+      <Show when={showRight()}>
+        <RightPanel />
+      </Show>
+      <OverlayHost />
+    </div>
+  );
 }

@@ -1,0 +1,78 @@
+// 앱 상태의 형(계획 3.4절). 규칙은 actions.ts의 순수 함수, Solid store 감싸기는 store.ts다.
+import type { Harness, SessionListItem } from '@agentbridge/ui/protocol';
+
+export type Center = 'home' | 'tabs' | 'new-session' | 'context' | 'memory' | 'settings';
+/** 탭 종류 이름. 종류는 tabs/registry가 모은다. */
+export type TabKindId = string;
+
+export interface Tab {
+  id: string;
+  kind: TabKindId;
+  title: string;
+  data: unknown;
+}
+
+export interface Group {
+  id: string;
+  tabs: Tab[];
+  activeTabId: string | null;
+}
+
+export type Layout = { group: string } | { dir: 'row' | 'column'; children: Layout[]; sizes: number[] };
+
+export interface WorkspaceView {
+  path: string;
+  workspaceId: string | null;
+  title: string;
+  groups: Record<string, Group>;
+  layout: Layout;
+  focusGroupId: string;
+}
+
+export type PendingSession = { harness: Harness; model?: string; effort?: string; prompt: string } | { shell: true };
+/** session·terminal 탭 공통. */
+export type SessionTabData = { sessionId: string } | { pending: PendingSession };
+/** editor 탭. */
+export type FileTabData = { path: string; line?: number };
+export type ContextDoc = { kind: 'summary' } | { kind: 'turns'; turnId?: string } | { kind: 'snapshot'; name: string };
+export type DiffSource =
+  | { source: 'worktree' | 'staged'; cwd: string; path: string }
+  | { source: 'commit'; cwd: string; path: string; sha: string }
+  | { source: 'pr'; cwd: string; path: string; number: number };
+
+export interface AppState {
+  /** 윗단 탭 순서. */
+  workspaces: WorkspaceView[];
+  focusPath: string | null;
+  sideBySide: [string, string] | null;
+  center: Center;
+  /** 컨텍스트 화면이 열 문서. */
+  contextTarget: ContextDoc | null;
+  newSessionDraft: { workspacePath?: string; prompt?: string } | null;
+  rightPanel: { open: boolean; side: 'files' | 'git' | 'github'; width: number };
+  left: { open: boolean; width: number };
+  /** 워크스페이스 경로 → session.list 결과(메모리에만). */
+  sessions: Record<string, SessionListItem[]>;
+}
+
+/** 세션당 하나만 여는 탭 종류. */
+export const SESSION_KINDS: ReadonlySet<TabKindId> = new Set(['session', 'terminal']);
+
+export const LEFT_WIDTH = 264;
+export const RIGHT_WIDTH = 256;
+export const RIGHT_MIN_WIDTH = 200;
+export const RIGHT_MAX_WIDTH = 640;
+
+export function initialState(): AppState {
+  return {
+    workspaces: [],
+    focusPath: null,
+    sideBySide: null,
+    center: 'new-session',
+    contextTarget: null,
+    newSessionDraft: null,
+    rightPanel: { open: true, side: 'files', width: RIGHT_WIDTH },
+    left: { open: true, width: LEFT_WIDTH },
+    sessions: {},
+  };
+}

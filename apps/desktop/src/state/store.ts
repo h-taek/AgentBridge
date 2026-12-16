@@ -1,0 +1,179 @@
+// 앱 상태 store(계획 3.4절). actions.ts의 순수 함수를 같은 이름으로 감싸고, core와 앱 저장소에 닿는 일을 맡는다.
+// - 열린 워크스페이스 목록이 바뀌면 setWorkspaces를 부르고 답의 workspaceId를 넣는다(막힘·같은 id는 빼고 알린다).
+// - state.sessions를 session.list·sessions.changed로 유지한다. 다시 붙으면 새로 받는다.
+// - 상태가 바뀌면 window-state.json에 쓴다(복원을 마친 뒤부터).
+import { createRoot, createSignal } from 'solid-js';
+import { createStore, reconcile, unwrap } from 'solid-js/store';
+import type { HostWorkspacesSetResult, SessionListItem } from '@agentbridge/ui/protocol';
+import { readAppSettings, readWindowState, writeWindowState } from '../app_store/api';
+import { on, onReady, onWorkspaces, request, setWorkspaces } from '../core/client';
+import { t } from '../i18n';
+import { toast } from '../overlays';
+import * as A from './actions';
+import { initialState, type AppState, type Center, type ContextDoc, type DiffSource, type PendingSession, type Tab } from './model';
+
+const [state, setState] = createStore<AppState>(initialState());
+export { state };
+
+/** 저장을 시작해도 되는가(복원을 마쳤다). */
+const [restored, setRestored] = createSignal(false);
+export { restored };
+
+function apply(fn: (s: AppState) => AppState): void {
+  const before = unwrap(state);
+  const next = fn(before);
+  if (next === before) return;
+  const paths = before.workspaces.map((w) => w.path).join('\n');
+  setState(reconcile(next, { key: 'id', merge: true }));
+  if (state.workspaces.map((w) => w.path).join('\n') !== paths) void syncWorkspaces();
+  scheduleSave();
+}
+
+// ─── 감싼 동작 ───
+
+export const openWorkspace = (path: string) => apply((s) => A.openWorkspace(s, path));
+export const closeWorkspace = (path: string) => apply((s) => A.closeWorkspace(s, path));
+export const focusWorkspace = (path: string) => apply((s) => A.focusWorkspace(s, path));
+export const setSideBySide = (a: string, b: string | null) => apply((s) => A.setSideBySide(s, a, b));
+export const openTab = (path: string, tab: Tab, opts?: { groupId?: string; focus?: boolean }) =>
+  apply((s) => A.openTab(s, path, tab, opts));
+/** 확인 없이 뺀다. 사용자가 닫는 길은 shell/closing의 requestCloseTabs다(beforeClose·모은 확인). */
+export const closeTab = (tabId: string) => apply((s) => A.closeTab(s, tabId));
+export const closeTabs = (tabIds: readonly string[]) => apply((s) => A.closeTabs(s, tabIds));
+export const focusTab = (tabId: string) => apply((s) => A.focusTab(s, tabId));
+export const moveTab = (tabId: string, groupId: string, index: number) => apply((s) => A.moveTab(s, tabId, groupId, index));
+export const splitGroup = (groupId: string, dir: 'row' | 'column', tabId?: string) =>
+  apply((s) => A.splitGroup(s, groupId, dir, tabId));
+export const focusGroup = (path: string, groupId: string) => apply((s) => A.focusGroup(s, path, groupId));
+export const dropTab = (tabId: string, groupId: string, zone: 'center' | 'right' | 'down') =>
+  apply((s) => A.dropTab(s, tabId, groupId, zone));
+export const resizeLayout = (path: string, at: number[], sizes: number[]) => apply((s) => A.resizeLayout(s, path, at, sizes));
+export const setCenter = (center: Center) => apply((s) => A.setCenter(s, center));
+export const setRightPanel = (patch: Partial<AppState['rightPanel']>) => apply((s) => A.setRightPanel(s, patch));
+export const setLeft = (patch: Partial<AppState['left']>) => apply((s) => A.setLeft(s, patch));
+export const startSession = (workspacePath: string, pending: PendingSession) =>
+  apply((s) => A.startSession(s, workspacePath, pending));
+export const openFileTab = (path: string, opts?: { line?: number; beside?: boolean }) =>
+  apply((s) => A.openFileTab(s, path, opts));
+export const openDiffTab = (src: DiffSource, opts?: { beside?: boolean }) => apply((s) => A.openDiffTab(s, src, opts));
+export const openContext = (path: string, doc?: ContextDoc) => apply((s) => A.openContext(s, path, doc));
+export const openNewSession = (d?: { workspacePath?: string; prompt?: string }) => apply((s) => A.openNewSession(s, d));
+export const serialize = () => A.serialize(unwrap(state));
+export const findSessionTab = (sessionId: string) => A.findSessionTab(unwrap(state), sessionId);
+
+/** 그 세션의 워크스페이스. state.sessions에 없으면 열린 워크스페이스의 session.list를 다시 받아 찾고, 그래도 없으면 null. */
+export async function workspaceOfSession(sessionId: string): Promise<string | null> {
+  const known = A.workspaceOfSession(unwrap(state), sessionId);
+  if (known !== null) return known;
+  await refreshAllSessions();
+  return A.workspaceOfSession(unwrap(state), sessionId);
+}
+
+/** 세션 탭을 연다(이미 열렸으면 focus일 때만 초점을 옮긴다). 그 세션의 워크스페이스를 모르면 목록을 다시 받아 찾고, 없으면 무시한다. */
+export async function openSessionTab(sessionId: string, opts: { focus: boolean }): Promise<void> {
+  if (A.findSessionTab(unwrap(state), sessionId) === null && (await workspaceOfSession(sessionId)) === null) return;
+  apply((s) => A.openSessionTab(s, sessionId, opts));
+}
+
+// ─── 워크스페이스 목록 ↔ core ───
+
+let syncing: Promise<void> = Promise.resolve();
+
+/** 지금 목록을 core에 알린다. 백엔드가 하나씩 보내고 마지막 목록만 남기므로 여기서는 부르기만 한다. */
+function syncWorkspaces(): Promise<void> {
+  const paths = state.workspaces.map((w) => w.path);
+  syncing = setWorkspaces(paths).then(
+    (result) => applyIds(result),
+    (e: unknown) => {
+      toast({ kind: 'error', message: t('shell.workspace.syncFailed', [errorText(e)]) });
+    },
+  );
+  return syncing;
+}
+
+function applyIds(result: HostWorkspacesSetResult): void {
+  const before = unwrap(state);
+  const { state: next, dropped } = A.applyWorkspaceIds(before, result);
+  // id가 새로 생겼거나 바뀐 워크스페이스, 그리고 목록을 아직 받지 않은 워크스페이스(복원한 것)는 세션 목록을 받는다.
+  const newIds = next.workspaces.filter(
+    (w) => w.workspaceId !== before.workspaces.find((b) => b.path === w.path)?.workspaceId || !(w.path in before.sessions),
+  );
+  apply(() => next);
+  for (const d of dropped) {
+    const message =
+      d.reason === 'blocked'
+        ? t('shell.workspace.blocked', [d.path, d.message ?? ''])
+        : t('shell.workspace.duplicate', [d.path, d.other ?? '']);
+    toast({ kind: 'error', message });
+  }
+  for (const w of newIds) void refreshSessions(w.path);
+}
+
+// ─── 세션 목록 ───
+
+export async function refreshSessions(path: string): Promise<void> {
+  const w = state.workspaces.find((x) => x.path === path);
+  if (!w?.workspaceId) return;
+  try {
+    const items: SessionListItem[] = await request('session.list', { workspaceId: w.workspaceId });
+    apply((s) => A.setSessions(s, path, items));
+  } catch {
+    // 연결이 끊겼으면 다시 붙을 때 새로 받는다.
+  }
+}
+
+export async function refreshAllSessions(): Promise<void> {
+  await Promise.all(state.workspaces.map((w) => refreshSessions(w.path)));
+}
+
+export function errorText(e: unknown): string {
+  return e instanceof Error ? e.message : String(e);
+}
+
+// ─── 저장 ───
+
+let saveTimer: ReturnType<typeof setTimeout> | undefined;
+
+function scheduleSave(): void {
+  if (!restored()) return;
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(() => {
+    void writeWindowState(A.serialize(unwrap(state))).catch(() => undefined);
+  }, 400);
+}
+
+/** 앱이 뜰 때 한 번: 앱 설정 '창 복원'이 켜져 있으면 지난 워크스페이스와 탭을 되살린다. 시작 화면은 홈이다(없으면 새 세션). */
+export async function restoreWindow(): Promise<void> {
+  try {
+    const settings = await readAppSettings();
+    if (settings.restoreWindow) {
+      const saved = await readWindowState();
+      if (saved) setState(reconcile(A.restore(saved), { key: 'id', merge: true }));
+    }
+  } catch {
+    // 저장소를 못 읽으면 빈 상태로 시작한다.
+  }
+  setRestored(true);
+  void syncWorkspaces();
+}
+
+/** core 이벤트 구독. 공통 틀이 한 번 부른다. */
+export function connectStore(): () => void {
+  return createRoot((dispose) => {
+    const offs = [
+      on('sessions.changed', (p) => {
+        const w = state.workspaces.find((x) => x.workspaceId === p.workspaceId);
+        if (w) void refreshSessions(w.path);
+      }),
+      // 다시 붙으면 목록을 새로 받는다(백엔드가 마지막 워크스페이스 목록을 다시 보내고 그 답이 onWorkspaces로 온다).
+      onWorkspaces((r) => applyIds(r)),
+      onReady(({ reconnected }) => {
+        if (reconnected) void refreshAllSessions();
+      }),
+    ];
+    return () => {
+      offs.forEach((off) => off());
+      dispose();
+    };
+  });
+}

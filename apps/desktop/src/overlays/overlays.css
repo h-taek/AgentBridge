@@ -1,0 +1,218 @@
+/* 오버레이(목업 11). 면은 검색 창과 같은 유리: rgba(30,30,30,.6)에 흐림 12px(spec/02 6.1절). */
+.overlays {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 1000;
+}
+.overlays > * {
+  pointer-events: auto;
+}
+.overlays .tsts {
+  pointer-events: none;
+}
+.ov {
+  position: fixed;
+  z-index: 1000;
+  background: rgba(30, 30, 30, 0.6);
+  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(12px);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.08);
+  border-radius: 8px;
+  color: var(--fg);
+  font:
+    13px -apple-system,
+    BlinkMacSystemFont,
+    sans-serif;
+}
+.ov button {
+  font: inherit;
+}
+
+/* 메뉴 */
+.mn {
+  min-width: 200px;
+  padding: 4px;
+  user-select: none;
+}
+.mn.rc {
+  width: 240px;
+}
+.mn .it {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 26px;
+  padding: 0 10px;
+  border-radius: 5px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.mn .it.hi {
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--ink);
+}
+.mn .it.off {
+  opacity: 0.4;
+  cursor: default;
+}
+.mn .it .ck {
+  margin-left: -4px;
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+  display: grid;
+  place-items: center;
+}
+.mn .it .lb {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.mn .it .k {
+  margin-left: auto;
+  padding-left: 24px;
+  color: var(--dim2);
+  font-size: 12px;
+}
+.mn .sep {
+  height: 1px;
+  margin: 4px 6px;
+  background: rgba(255, 255, 255, 0.08);
+}
+.mn .hd {
+  padding: 6px 8px 3px 10px;
+  font-size: 11.5px;
+  color: var(--dim2);
+}
+.mn .hd.ckp {
+  padding-left: 30px;
+}
+
+/* 확인 창 */
+.scr {
+  position: fixed;
+  inset: 0;
+  z-index: 999;
+  background: rgba(0, 0, 0, 0.28);
+}
+.dlg {
+  left: 50%;
+  transform: translateX(-50%);
+  width: 380px;
+  padding: 18px 20px 16px;
+  border-radius: 10px;
+}
+.dlg h4 {
+  margin: 0 0 8px;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--ink);
+}
+.dlg p {
+  margin: 0 0 6px;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--dim);
+}
+.dlg ul {
+  margin: 4px 0 6px;
+  padding: 0;
+  list-style: none;
+}
+.dlg li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 24px;
+  font-size: 13px;
+  color: var(--fg);
+}
+.dlg li .dt {
+  color: var(--dim2);
+}
+.dlg .bt {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 16px;
+}
+.btn2 {
+  height: 28px;
+  padding: 0 14px;
+  border-radius: 6px;
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  background: transparent;
+  font-size: 13px;
+  color: var(--ink);
+  cursor: pointer;
+}
+.btn2.pri {
+  background: #e6e6e6;
+  border-color: #e6e6e6;
+  color: #141414;
+}
+.btn2:focus-visible {
+  outline: 1px solid rgba(255, 255, 255, 0.6);
+  outline-offset: 1px;
+}
+
+/* 알림: 창 오른쪽 아래(목업 11 toast) */
+.tsts {
+  position: fixed;
+  right: 16px;
+  bottom: 56px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  align-items: flex-end;
+}
+.tst {
+  position: static;
+  pointer-events: auto;
+  width: 340px;
+  padding: 10px 10px 10px 14px;
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+}
+.tst > svg.i {
+  margin-top: 1px;
+  color: var(--dim);
+}
+.tst .tx {
+  flex: 1;
+  min-width: 0;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+.tst .x {
+  width: 20px;
+  height: 20px;
+  display: grid;
+  place-items: center;
+  border: 0;
+  padding: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--dim);
+  cursor: pointer;
+}
+.tst .x:hover {
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--ink);
+}
+.tst .acts {
+  display: flex;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+/* 팝오버(툴팁 등) */
+.pop {
+  padding: 8px 10px;
+  font-size: 12px;
+  line-height: 1.5;
+}

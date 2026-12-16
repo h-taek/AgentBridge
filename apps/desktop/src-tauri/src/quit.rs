@@ -393,7 +393,7 @@ fn install_should_terminate<R: Runtime>(app: &AppHandle<R>) {
     }
 }
 
-/// 기본 메뉴에서 Quit 항목(AppKit `terminate:`로 직행)을 확인 흐름으로 가는 항목으로 바꾼 앱 메뉴.
+/// 기본 메뉴에서 Quit 항목(AppKit `terminate:`로 직행)을 확인 흐름으로 가는 항목으로 바꾸고, 창 닫기(⌘W) 항목을 뺀 앱 메뉴.
 pub fn app_menu<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
     let menu = Menu::default(app)?;
     for item in menu.items()? {
@@ -401,6 +401,13 @@ pub fn app_menu<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
             continue;
         };
         for entry in submenu.items()? {
+            // 창 닫기(⌘W)는 메뉴가 먼저 받아 창을 닫으므로 뺀다. ⌘W는 화면의 '탭 닫기'다(spec/02 6.8절).
+            if let MenuItemKind::Predefined(predefined) = &entry
+                && predefined.text()?.starts_with("Close Window")
+            {
+                submenu.remove(&entry)?;
+                continue;
+            }
             if let MenuItemKind::Predefined(predefined) = &entry
                 && predefined.text()?.starts_with("Quit")
             {

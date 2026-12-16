@@ -27,7 +27,8 @@ use crate::error::{AppError, AppResult};
 use install::{InstallOutcome, Location, ServeHandle};
 use link::{BoxFuture, Link, LinkHost, Timing};
 
-pub struct CoreLink(Arc<Link>);
+/// 연결과 core 저장 루트(설치본 `~/agentbridge`, 개발 `~/agentbridge/dev`).
+pub struct CoreLink(Arc<Link>, PathBuf);
 
 struct RealHost {
     loc: Location,
@@ -95,6 +96,12 @@ const MAIN: &str = "main";
 #[tauri::command]
 fn core_link_generation(link: State<'_, CoreLink>) -> u64 {
     link.0.generation()
+}
+
+/// core 저장 루트. 화면이 그 아래 `settings.json`을 연다(`settings-invalid` 알림의 '파일 열기').
+#[tauri::command]
+fn core_link_root(link: State<'_, CoreLink>) -> PathBuf {
+    link.1.clone()
 }
 
 #[tauri::command]
@@ -172,6 +179,7 @@ async fn core_link_detach_late(
 pub fn handler<R: Runtime>() -> impl Fn(Invoke<R>) -> bool + Send + Sync + 'static {
     tauri::generate_handler![
         core_link_generation,
+        core_link_root,
         core_link_subscribe,
         core_link_request,
         core_link_answer,
@@ -185,11 +193,9 @@ pub fn handler<R: Runtime>() -> impl Fn(Invoke<R>) -> bool + Send + Sync + 'stat
 /// 연결을 만든다. 붙기는 화면이 채널을 걸 때 시작한다.
 pub fn init<R: Runtime>(app: &AppHandle<R>) -> AppResult<()> {
     let rt = tauri::async_runtime::handle().inner().clone();
-    let link = Link::new(
-        Box::new(RealHost { loc: locate(app)? }),
-        Timing::default(),
-        rt,
-    );
+    let loc = locate(app)?;
+    let root = loc.root.clone();
+    let link = Link::new(Box::new(RealHost { loc }), Timing::default(), rt);
     // 메인 웹뷰가 문서를 불러오기 시작하면 문서 세대를 올린다. lib.rs의 페이지 로드 훅은 quit이 쓰므로 플러그인 훅으로 받는다.
     // 등록에 실패해도 앱은 띄운다(세대가 오르지 않아 다시 불러온 문서가 앞 문서와 같은 세대로 남는다).
     let on_load = Arc::clone(&link);
@@ -213,7 +219,7 @@ pub fn init<R: Runtime>(app: &AppHandle<R>) -> AppResult<()> {
             }
         });
     }
-    app.manage(CoreLink(link));
+    app.manage(CoreLink(link, root));
     Ok(())
 }
 

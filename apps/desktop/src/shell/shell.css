@@ -1,0 +1,713 @@
+/* 공통 틀. 값은 목업 01_layout.html(02의 홈 탭바 상태)에서 옮겼다. 포인트 색 없이 흰색-검정 명도만 쓴다. */
+.shell {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  height: 100%;
+  color: var(--fg);
+  user-select: none;
+  -webkit-user-select: none;
+}
+.shell button {
+  font: inherit;
+  color: inherit;
+  background: none;
+  border: 0;
+  padding: 0;
+  margin: 0;
+  text-align: inherit;
+}
+.shell input {
+  font: inherit;
+}
+.ib {
+  width: 26px;
+  height: 26px;
+  display: grid;
+  place-items: center;
+  color: var(--dim);
+  border-radius: 5px;
+  flex-shrink: 0;
+  cursor: pointer;
+}
+.ib:hover {
+  background: var(--hover);
+  color: var(--ink);
+}
+.sp {
+  flex: 1;
+}
+
+/* ─── 왼쪽 패널: 창 맨 위부터 바닥까지 ─── */
+.shell > .side {
+  grid-column: 1;
+}
+.shell > .main {
+  grid-column: 2;
+}
+.shell > .right {
+  grid-column: 3;
+}
+.float-toggle {
+  position: absolute;
+  top: 5px;
+  left: 76px;
+  z-index: 6;
+}
+.side {
+  width: 264px;
+  background: var(--solid);
+  border-right: 1px solid var(--line);
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.stop {
+  height: 36px;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 10px 0 14px;
+}
+/* 신호등 단추 자리(네이티브 단추가 그 위에 그려진다, 창 설정 trafficLightPosition 14·14). */
+.lights {
+  width: 52px;
+  height: 12px;
+  margin-right: 10px;
+  flex-shrink: 0;
+}
+.side .menu {
+  padding: 6px 8px 10px;
+}
+.mi {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  height: 32px;
+  padding: 0 10px;
+  border-radius: 6px;
+  font-size: 13.5px;
+  color: var(--fg);
+  cursor: pointer;
+}
+.mi:hover,
+.mi.on {
+  background: var(--hover);
+}
+.mi svg.i {
+  color: var(--fg);
+}
+.mi .r {
+  margin-left: auto;
+  font-size: 11.5px;
+  color: var(--dim2);
+}
+.side .list {
+  flex: 1;
+  overflow: auto;
+  padding: 4px 8px 8px;
+  min-height: 0;
+}
+.side .loading {
+  display: grid;
+  place-items: center;
+  height: 64px;
+  color: var(--dim2);
+}
+.side .loading svg {
+  animation: dot-spin 0.9s linear infinite;
+}
+.wh {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  height: 28px;
+  padding: 0 10px;
+  margin-top: 10px;
+  font-size: 12px;
+  color: var(--dim);
+  cursor: pointer;
+}
+.wh .name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.wh.shown .name {
+  color: var(--fg);
+}
+.wh .add {
+  opacity: 0;
+  display: grid;
+  place-items: center;
+}
+.wh:hover .add {
+  opacity: 1;
+}
+.row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  height: 32px;
+  padding: 0 10px;
+  border-radius: 6px;
+  font-size: 13.5px;
+  color: var(--fg);
+  cursor: pointer;
+  white-space: nowrap;
+  position: relative;
+}
+.row:hover {
+  background: var(--hover);
+}
+.row.sel {
+  background: var(--pick);
+  color: var(--ink);
+}
+.row.child {
+  padding-left: 30px;
+}
+.row.child::before {
+  content: '';
+  position: absolute;
+  left: 16px;
+  top: 0;
+  bottom: 0;
+  border-left: 1px solid #3c3c3c;
+}
+.row .nm {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+.row .r {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding-left: 8px;
+  color: var(--dim2);
+  font-size: 11.5px;
+}
+.row.closed {
+  color: var(--dim2);
+}
+.row .rename {
+  flex: 1;
+  min-width: 0;
+  height: 22px;
+  padding: 0 6px;
+  border-radius: 4px;
+  border: 1px solid rgba(255, 255, 255, 0.35);
+  background: rgba(0, 0, 0, 0.25);
+  color: var(--ink);
+  font-size: 13px;
+  outline: none;
+  user-select: text;
+}
+.row .subn {
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: 4px;
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  display: inline-grid;
+  place-items: center;
+  font-size: 10.5px;
+  color: var(--fg);
+  cursor: pointer;
+}
+.row .subn:hover {
+  border-color: rgba(255, 255, 255, 0.6);
+}
+.row.sel .subn {
+  color: var(--ink);
+}
+.row.morer {
+  height: 26px;
+  padding: 0 10px 0 13px;
+  color: var(--dim);
+  font-size: 12px;
+}
+.row.morer:hover {
+  color: var(--ink);
+}
+.sfoot {
+  flex-shrink: 0;
+  border-top: 1px solid var(--line);
+  height: 40px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 0 10px 0 18px;
+  font-size: 12px;
+  color: var(--dim);
+}
+.usage {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.unit {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.unit.dim {
+  opacity: 0.45;
+}
+.ring {
+  width: 18px;
+  height: 18px;
+  display: block;
+}
+.ring circle {
+  fill: none;
+  stroke: #4b4b4b;
+  stroke-width: 3.2;
+}
+.ring circle + circle {
+  stroke-linecap: round;
+}
+.num {
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+.unit.warn .num {
+  color: var(--wait);
+}
+/* 줄 폭이 좁으면 숫자를 고리 아래쪽에 겹친다(spec/02 5.1절). */
+.usage.narrow .num {
+  position: absolute;
+  left: 50%;
+  bottom: -5px;
+  transform: translateX(-50%);
+  font-size: 9.5px;
+  line-height: 1;
+  text-shadow: 0 0 2px #000;
+}
+.usage-tip div {
+  white-space: nowrap;
+}
+.usage-tip .h {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+/* ─── 가운데 열: 탭바 + 내용 ─── */
+.main {
+  display: grid;
+  grid-template-rows: 36px minmax(0, 1fr);
+  min-width: 0;
+  min-height: 0;
+}
+.main.notabs {
+  grid-template-rows: minmax(0, 1fr);
+}
+.tbar {
+  display: flex;
+  align-items: flex-end;
+  gap: 2px;
+  padding: 0 8px;
+  min-width: 0;
+}
+.tbar.noleft {
+  padding-left: 76px;
+}
+.tbar .tool {
+  align-self: center;
+}
+.wtab {
+  height: 29px;
+  min-width: 140px;
+  max-width: 220px;
+  padding: 0 8px 0 12px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  border-radius: 8px 8px 0 0;
+  color: var(--dim);
+  font-size: 13px;
+  white-space: nowrap;
+  cursor: pointer;
+  flex-shrink: 1;
+}
+.wtab:hover {
+  background: #1c1c1c;
+}
+.wtab.on {
+  background: var(--stagebg);
+  color: var(--ink);
+}
+.wtab .nm {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.wtab .x {
+  color: var(--dim2);
+  display: grid;
+  place-items: center;
+  border-radius: 4px;
+}
+.wtab .x:hover {
+  color: var(--ink);
+}
+.wtab.home {
+  min-width: 0;
+  padding: 0 10px;
+  flex-shrink: 0;
+}
+.pair {
+  display: flex;
+  background: var(--stagebg);
+  border-radius: 8px 8px 0 0;
+  min-width: 0;
+}
+.pair,
+.wtab.on {
+  position: relative;
+}
+.pair::before,
+.pair::after,
+.wtab.on::before,
+.wtab.on::after {
+  content: '';
+  position: absolute;
+  bottom: 0;
+  width: 8px;
+  height: 8px;
+  pointer-events: none;
+}
+.pair::before,
+.wtab.on::before {
+  left: -8px;
+  background: radial-gradient(circle at 0 0, transparent 7.5px, var(--stagebg) 8px);
+}
+.pair::after,
+.wtab.on::after {
+  right: -8px;
+  background: radial-gradient(circle at 100% 0, transparent 7.5px, var(--stagebg) 8px);
+}
+.pair .wtab {
+  color: var(--fg);
+}
+.pair .wtab.focus {
+  color: var(--ink);
+}
+.pair .wtab:hover {
+  background: transparent;
+}
+.pair .join {
+  align-self: center;
+  color: var(--dim2);
+}
+.pair.off {
+  background: transparent;
+}
+.pair.off::before,
+.pair.off::after {
+  display: none;
+}
+.pair.off .wtab {
+  color: var(--dim);
+}
+
+.center {
+  position: relative;
+  min-width: 0;
+  min-height: 0;
+}
+.center > .layer {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+.center > .layer[hidden] {
+  display: none;
+}
+
+/* ─── 가운데: 워크스페이스 카드 ─── */
+.stage {
+  background: var(--stagebg);
+  padding: 6px 8px 8px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+}
+.stage.two {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+}
+.card {
+  --cb: #3a3a3a;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+.card[hidden] {
+  display: none;
+}
+.card.framed::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border: 1px solid var(--cb);
+  border-radius: 10px;
+  pointer-events: none;
+  z-index: 1;
+  -webkit-mask:
+    linear-gradient(#000 0 0) left top / 100% calc(100% - 40px) no-repeat,
+    linear-gradient(#000 0 0) left bottom / calc(100% - 60px) 40px no-repeat,
+    url('data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A//www.w3.org/2000/svg%22%20width%3D%2260%22%20height%3D%2240%22%3E%3Cpath%20d%3D%22M0%200H60V4A10%2010%200%200%201%2050%2014H39A9%209%200%200%200%2030%2023V30A10%2010%200%200%201%2020%2040H0Z%22/%3E%3C/svg%3E')
+      right bottom / 60px 40px no-repeat;
+  mask:
+    linear-gradient(#000 0 0) left top / 100% calc(100% - 40px) no-repeat,
+    linear-gradient(#000 0 0) left bottom / calc(100% - 60px) 40px no-repeat,
+    url('data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A//www.w3.org/2000/svg%22%20width%3D%2260%22%20height%3D%2240%22%3E%3Cpath%20d%3D%22M0%200H60V4A10%2010%200%200%201%2050%2014H39A9%209%200%200%200%2030%2023V30A10%2010%200%200%201%2020%2040H0Z%22/%3E%3C/svg%3E')
+      right bottom / 60px 40px no-repeat;
+}
+.card.framed.focus {
+  --cb: #6b6b6b;
+}
+.ctag {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  width: 30px;
+  height: 26px;
+  padding: 0 0 0 8px;
+  display: flex;
+  align-items: center;
+  border: solid var(--cb);
+  border-width: 1px 0 0 1px;
+  border-top-left-radius: 9px;
+  color: var(--dim);
+  z-index: 2;
+  cursor: pointer;
+}
+.ctag:hover {
+  color: var(--ink);
+}
+.ctag::before,
+.ctag::after {
+  content: '';
+  position: absolute;
+  width: 10px;
+  height: 10px;
+  background: radial-gradient(circle at 0 0, transparent 9px, var(--cb) 9px, var(--cb) 10px, transparent 10px);
+}
+.ctag::before {
+  right: 0;
+  bottom: 100%;
+}
+.ctag::after {
+  right: 100%;
+  bottom: 0;
+}
+.groups {
+  flex: 1;
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+}
+.card.framed .groups {
+  border-radius: 9px;
+  overflow: hidden;
+}
+.split {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+}
+.split.column {
+  flex-direction: column;
+}
+.split > .cell {
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+  flex-basis: 0;
+}
+.gl {
+  flex: 0 0 1px;
+  background: var(--line2);
+  position: relative;
+}
+.gl::after {
+  content: '';
+  position: absolute;
+  inset: 0 -3px;
+  cursor: col-resize;
+  z-index: 3;
+}
+.split.column > .gl::after {
+  inset: -3px 0;
+  cursor: row-resize;
+}
+.group {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+}
+.tabs {
+  height: 30px;
+  flex-shrink: 0;
+  display: flex;
+  overflow: hidden;
+  border-bottom: 1px solid var(--line);
+}
+.tabs::after {
+  content: '';
+  flex: 1;
+  background: rgba(0, 0, 0, 0.12);
+}
+.tab {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 12px;
+  border-right: 1px solid var(--line);
+  font-size: 13px;
+  color: var(--dim);
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+  margin-bottom: -1px;
+}
+.tab:hover {
+  color: var(--fg);
+}
+.tab:not(.on) {
+  background: rgba(0, 0, 0, 0.12);
+}
+.tab.on {
+  background: transparent;
+  color: var(--ink);
+}
+.group.focus .tab.on {
+  box-shadow: inset 0 1px 0 var(--acc);
+}
+.tab.drop-before {
+  box-shadow: inset 2px 0 0 var(--acc);
+}
+.views {
+  flex: 1;
+  position: relative;
+  min-height: 0;
+}
+.view {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.view[hidden] {
+  display: none;
+}
+.drop-zone {
+  position: absolute;
+  background: rgba(255, 255, 255, 0.06);
+  pointer-events: none;
+  z-index: 4;
+}
+.vbody {
+  flex: 1;
+  display: grid;
+  place-content: center;
+  text-align: center;
+  gap: 4px;
+  color: var(--dim);
+  font-size: 13px;
+}
+
+/* ─── 오른쪽 패널 ─── */
+.right {
+  position: relative;
+  background: var(--solid);
+  border-left: 1px solid var(--line);
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.right .resize {
+  position: absolute;
+  left: -3px;
+  top: 0;
+  bottom: 0;
+  width: 6px;
+  cursor: col-resize;
+  z-index: 5;
+}
+.rh {
+  height: 36px;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 0 6px 0 8px;
+  border-bottom: 1px solid var(--line);
+  font-size: 12px;
+  color: var(--dim);
+}
+.rt {
+  position: relative;
+  height: 36px;
+  padding: 0 8px;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--dim);
+  cursor: pointer;
+}
+.rt:hover {
+  color: var(--fg);
+}
+.rt.on {
+  color: var(--ink);
+}
+.rt.on::after {
+  content: '';
+  position: absolute;
+  left: 6px;
+  right: 6px;
+  bottom: 0;
+  height: 1.5px;
+  border-radius: 1px;
+  background: var(--ink);
+}
+.rt .rc {
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+}
+.rbody {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+.rfoot {
+  flex-shrink: 0;
+  border-top: 1px solid var(--line);
+  height: 40px;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 0 8px;
+}

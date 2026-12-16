@@ -1,0 +1,62 @@
+// 오버레이 띄우기(계획 3.6절). jsdom에 OverlayHost를 달고 키·클릭으로 고른다.
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { render } from 'solid-js/web';
+import { OverlayHost } from './host';
+import { confirm, openMenu, overlayOpen } from '.';
+
+let dispose: () => void;
+beforeEach(() => {
+  dispose = render(() => <OverlayHost />, document.body);
+});
+afterEach(() => dispose());
+
+const key = (k: string) => window.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true }));
+const item = (label: string) =>
+  [...document.querySelectorAll<HTMLElement>('.mn .it')].find((el) => el.textContent?.includes(label))!;
+
+describe('confirm', () => {
+  // 잡는 결함: Esc가 확인 창을 닫지 않거나 '닫기'(주 단추)로 처리돼 세션이 끝난다. Enter가 주 단추로 가지 않는다.
+  it('resolves null on Escape and the primary action on Enter', async () => {
+    const actions = [
+      { id: 'cancel', label: '취소' },
+      { id: 'close', label: '닫기', primary: true },
+    ];
+    const first = confirm({ title: 'a', actions });
+    key('Escape');
+    expect(await first).toBeNull();
+    expect(overlayOpen()).toBe(false);
+
+    const second = confirm({ title: 'b', actions });
+    document.body.focus();
+    key('Enter');
+    expect(await second).toBe('close');
+  });
+});
+
+describe('menu', () => {
+  // 잡는 결함: 꺼진 항목이 실행되거나, 새 메뉴가 앞 메뉴를 닫지 않아 앞 Promise가 끝나지 않는다(누른 동작이 영영 안 끝남).
+  it('ignores disabled items and settles the previous menu with null', async () => {
+    const first = openMenu(new DOMRect(10, 10, 0, 0), [{ id: 'x', label: 'X' }]);
+    const second = openMenu(new DOMRect(10, 10, 0, 0), [
+      { id: 'off', label: 'Off', disabled: true },
+      { separator: true },
+      { id: 'on', label: 'On' },
+    ]);
+    expect(await first).toBeNull();
+
+    item('Off').click();
+    expect(overlayOpen()).toBe(true);
+    key('ArrowDown');
+    key('Enter');
+    expect(await second).toBe('on');
+  });
+
+  // 잡는 결함: 하위 메뉴 항목을 골라도 바깥 메뉴의 Promise가 그 id로 끝나지 않는다.
+  it('resolves with a child item id', async () => {
+    const picked = openMenu(new DOMRect(10, 10, 0, 0), [{ id: 'more', label: 'More', children: [{ id: 'deep', label: 'Deep' }] }]);
+    item('More').dispatchEvent(new MouseEvent('mouseenter'));
+    await Promise.resolve();
+    item('Deep').click();
+    expect(await picked).toBe('deep');
+  });
+});

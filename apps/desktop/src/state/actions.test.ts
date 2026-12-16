@@ -1,0 +1,181 @@
+// 앱 상태 규칙(계획 3.4절·8절 state 줄). 기대값은 계획 3.4절과 spec/02 6.1·6.2절의 문장이다.
+import { describe, expect, it } from 'vitest';
+import type { SessionListItem } from '@agentbridge/ui/protocol';
+import { registerTabKind } from '../tabs/registry';
+import * as A from './actions';
+import { initialState, type AppState, type Tab } from './model';
+
+// 세션 탭 종류(D3가 만든다)의 가짜. data는 { sessionId }이고, 지워진 세션 표시('gone')는 되살리지 못한다.
+registerTabKind<{ sessionId: string }>({
+  id: 'session',
+  icon: 'file',
+  title: (tab) => tab.title,
+  Body: () => null,
+  serialize: (d) => d,
+  restore: (j) => {
+    const sessionId = (j as { sessionId?: unknown } | null)?.sessionId;
+    return typeof sessionId === 'string' && sessionId !== 'gone' ? { sessionId } : null;
+  },
+});
+
+const item = (sessionId: string, extra: Partial<SessionListItem> = {}): SessionListItem => ({
+  sessionId,
+  model: 'claude',
+  modelSessionId: null,
+  createdAt: '2026-12-01T00:00:00Z',
+  closedAt: null,
+  running: true,
+  activity: 'idle',
+  cwd: '/ws/a',
+  viewers: 0,
+  ...extra,
+});
+
+const tab = (id: string, kind = 'placeholder', data: unknown = {}): Tab => ({ id, kind, title: id, data });
+
+function focusedTabId(s: AppState): string | null {
+  const w = A.findWorkspace(s, s.focusPath)!;
+  return w.groups[w.focusGroupId].activeTabId;
+}
+
+describe('session tabs are one per session', () => {
+  // 잡는 결함: 같은 세션을 다시 열면 탭이 하나 더 생기거나(같은 PTY를 두 탭이 그린다), core의 session.openTab(focus 거짓)이
+  // 사용자가 보던 탭에서 초점을 빼앗는다.
+  it('reuses the open tab and moves focus only when asked', () => {
+    let s = A.openWorkspace(initialState(), '/ws/a');
+    s = A.setSessions(s, '/ws/a', [item('s1'), item('s2')]);
+    s = A.openTab(s, '/ws/a', tab('mine'));
+    s = A.openSessionTab(s, 's1', { focus: false });
+    expect(focusedTabId(s)).toBe('mine');
+
+    s = A.openSessionTab(s, 's1', { focus: false });
+    s = A.openTab(s, '/ws/a', { id: 'dup', kind: 'session', title: 'x', data: { sessionId: 's1' } }, { focus: false });
+    const tabs = Object.values(A.findWorkspace(s, '/ws/a')!.groups).flatMap((g) => g.tabs);
+    expect(tabs.filter((t) => A.sessionIdOf(t) === 's1')).toHaveLength(1);
+    expect(focusedTabId(s)).toBe('mine');
+
+    s = A.openSessionTab(s, 's1', { focus: true });
+    expect(focusedTabId(s)).toBe(A.findSessionTab(s, 's1')!.tab.id);
+  });
+});
+
+describe('groups', () => {
+  // 잡는 결함: 그룹의 마지막 탭을 닫아도 빈 칸이 남거나, 워크스페이스의 마지막 그룹까지 지워 탭을 열 자리가 없어진다.
+  it('merges an emptied group into its neighbour but keeps the last group', () => {
+    let s = A.openWorkspace(initialState(), '/ws/a');
+    s = A.openTab(s, '/ws/a', tab('t1'));
+    s = A.openTab(s, '/ws/a', tab('t2'));
+    s = A.splitGroup(s, A.findWorkspace(s, '/ws/a')!.focusGroupId, 'row', 't2');
+    let w = A.findWorkspace(s, '/ws/a')!;
+    expect(A.groupOrder(w.layout)).toHaveLength(2);
+
+    s = A.closeTab(s, 't2');
+    w = A.findWorkspace(s, '/ws/a')!;
+    expect(A.groupOrder(w.layout)).toEqual([A.findTab(s, 't1')!.groupId]);
+    expect(Object.keys(w.groups)).toHaveLength(1);
+    expect(w.focusGroupId).toBe(A.findTab(s, 't1')!.groupId);
+
+    s = A.closeTab(s, 't1');
+    w = A.findWorkspace(s, '/ws/a')!;
+    expect(Object.values(w.groups)).toEqual([{ id: w.focusGroupId, tabs: [], activeTabId: null }]);
+    expect(w.layout).toEqual({ group: w.focusGroupId });
+  });
+});
+
+describe('side by side', () => {
+  // 잡는 결함: 나란히 띄운 한쪽 워크스페이스를 닫아도 카드 묶음이 남아 없는 워크스페이스를 가리킨다.
+  it('drops the pair when one side closes', () => {
+    let s = A.openWorkspace(initialState(), '/ws/a');
+    s = A.openWorkspace(s, '/ws/b');
+    s = A.setSideBySide(s, '/ws/a', '/ws/b');
+    expect(A.visibleWorkspaces(s)).toEqual(['/ws/a', '/ws/b']);
+
+    s = A.closeWorkspace(s, '/ws/b');
+    expect(s.sideBySide).toBeNull();
+    expect(A.visibleWorkspaces(s)).toEqual(['/ws/a']);
+  });
+
+  // 잡는 결함: 마지막 워크스페이스를 닫으면 가운데가 빈 탭 화면으로 남는다(열린 워크스페이스가 없으면 새 세션 화면, spec/02 6.2절).
+  it('shows the new session screen once no workspace is open', () => {
+    let s = A.openWorkspace(initialState(), '/ws/a');
+    s = A.closeWorkspace(s, '/ws/a');
+    expect(s.center).toBe('new-session');
+    expect(A.setCenter(s, 'tabs').center).toBe('new-session');
+  });
+});
+
+describe('serialize / restore', () => {
+  // 잡는 결함: 창 상태를 저장·복원하는 사이 워크스페이스 순서·탭·분할 비율·초점·나란히 보기·패널이 하나라도 바뀐다.
+  it('round-trips', () => {
+    let s = A.openWorkspace(initialState(), '/ws/a');
+    s = A.openWorkspace(s, '/ws/b');
+    s = A.openTab(s, '/ws/a', tab('t1', 'placeholder', { n: 1 }));
+    s = A.openTab(s, '/ws/a', tab('t2', 'session', { sessionId: 's2' }));
+    s = A.splitGroup(s, A.findTab(s, 't2')!.groupId, 'column', 't2');
+    const w = A.findWorkspace(s, '/ws/a')!;
+    s = A.resizeLayout(s, '/ws/a', [], [0.3, 0.7]);
+    s = A.focusTab(s, 't1');
+    s = A.setSideBySide(s, '/ws/a', '/ws/b');
+    s = A.setRightPanel(s, { side: 'git', width: 300, open: false });
+    s = A.setLeft(s, { open: false });
+    s = A.setCenter(s, 'home');
+    expect(Object.keys(w.groups)).toHaveLength(2);
+
+    expect(A.restore(JSON.parse(JSON.stringify(A.serialize(s))))).toEqual(s);
+  });
+
+  // 잡는 결함: 되살릴 수 없는 탭(지워진 세션 등, 종류의 restore가 null)이 빈 탭으로 남거나, 그 탭만 있던 그룹이 빈 칸으로 남는다.
+  // 시작 화면이 홈이 아니다(spec/02 6.1절).
+  it('drops tabs that cannot be restored and merges their groups', () => {
+    let s = A.openWorkspace(initialState(), '/ws/a');
+    s = A.openTab(s, '/ws/a', tab('keep'));
+    s = A.openTab(s, '/ws/a', tab('gone', 'session', { sessionId: 'gone' }));
+    s = A.splitGroup(s, A.findTab(s, 'gone')!.groupId, 'row', 'gone');
+
+    const r = A.restore(JSON.parse(JSON.stringify(A.serialize(s))));
+    const w = A.findWorkspace(r, '/ws/a')!;
+    expect(A.findTab(r, 'gone')).toBeNull();
+    expect(A.groupOrder(w.layout)).toEqual([A.findTab(r, 'keep')!.groupId]);
+    expect(w.focusGroupId).toBe(A.findTab(r, 'keep')!.groupId);
+    expect(r.center).toBe('home');
+  });
+});
+
+describe('workspace ids from host.workspaces.set', () => {
+  // 잡는 결함: 두 경로(심링크 등)가 같은 workspaceId로 풀려도 둘 다 열려 한 워크스페이스가 탭 둘로 갈리거나,
+  // 막힌 폴더가 workspaceId 없이 남는다.
+  it('drops the later path with the same id and blocked folders', () => {
+    let s = A.openWorkspace(initialState(), '/ws/a');
+    s = A.openWorkspace(s, '/ws/link-to-a');
+    s = A.openWorkspace(s, '/ws/blocked');
+
+    const { state, dropped } = A.applyWorkspaceIds(s, {
+      workspaces: [
+        { path: '/ws/a', workspaceId: 'w1' },
+        { path: '/ws/link-to-a', workspaceId: 'w1' },
+        { path: '/ws/blocked', workspaceId: null, error: { kind: 'invalid', message: 'not a folder' } },
+      ],
+    });
+
+    expect(state.workspaces.map((w) => [w.path, w.workspaceId])).toEqual([['/ws/a', 'w1']]);
+    expect(dropped).toEqual([
+      { path: '/ws/link-to-a', reason: 'duplicate', other: '/ws/a' },
+      { path: '/ws/blocked', reason: 'blocked', message: 'not a folder' },
+    ]);
+  });
+});
+
+describe('opening a file that is already open', () => {
+  // 잡는 결함: 이미 초점인 편집기 탭을 다른 줄로 다시 열 때 받은 상태(화면이 쥔 store 원본)를 직접 고쳐, 바뀐 것을 store가 모른다.
+  it('does not modify the given state', () => {
+    let s = A.openWorkspace(initialState(), '/ws/a');
+    s = A.openFileTab(s, '/ws/a/x.ts', { line: 1 });
+    const before = JSON.stringify(s);
+    const next = A.openFileTab(s, '/ws/a/x.ts', { line: 9 });
+    expect(JSON.stringify(s)).toBe(before);
+    expect(A.findWorkspace(next, '/ws/a')!.groups[A.findWorkspace(next, '/ws/a')!.focusGroupId].tabs[0].data).toEqual({
+      path: '/ws/a/x.ts',
+      line: 9,
+    });
+  });
+});

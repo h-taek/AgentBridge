@@ -1,0 +1,88 @@
+// 왼쪽 세션 목록이 그릴 줄을 계산한다(spec/02 2.1·6.1절). 순수 함수다.
+// 고르기·정렬·서브 묶기·상태 모으기는 익스텐션 sessionTreeModel과 같은 규칙이다.
+import type { Harness, SessionActivity, SessionListItem } from '@agentbridge/ui/protocol';
+import { sessionTitle } from '../state/actions';
+
+/** 워크스페이스마다 처음 보이는 메인 세션 수. 넘는 것은 '더 보기'로 펼친다(다시 접지 않는다). */
+export const MAIN_LIMIT = 6;
+
+export interface SessionEntry {
+  sessionId: string;
+  harness: Harness;
+  name: string;
+  lastActiveAt: string;
+  open: boolean;
+  parentSessionId?: string;
+  activity: SessionActivity;
+}
+
+/** 셸 세션과 정리된 서브는 빼고, 열린 것 먼저, 그 안에서 최근 대화 순. */
+export function toEntries(items: readonly SessionListItem[]): SessionEntry[] {
+  return items
+    .filter((s) => s.model !== null && !s.cleanedAt)
+    .map((s) => ({
+      sessionId: s.sessionId,
+      harness: s.model as Harness,
+      name: sessionTitle(s),
+      lastActiveAt: s.lastChattedAt ?? s.createdAt,
+      open: s.closedAt === null,
+      parentSessionId: s.parentSessionId,
+      activity: s.activity,
+    }))
+    .sort((a, b) => (a.open !== b.open ? (a.open ? -1 : 1) : b.lastActiveAt.localeCompare(a.lastActiveAt)));
+}
+
+const PRIORITY: SessionActivity[] = ['unknown', 'running', 'done', 'idle'];
+
+/** 닫힌 세션에는 상태가 없다(남은 신호는 과거의 흔적이다). */
+export function visibleActivity(e: SessionEntry): SessionActivity {
+  return e.open ? e.activity : 'idle';
+}
+
+/** 메인 줄의 값: 자기와 서브들 중 우선순위(모름 > 진행 > 완료 > 없음)가 가장 높은 것. */
+export function aggregate(self: SessionActivity, children: SessionActivity[]): SessionActivity {
+  return children.reduce((best, c) => (PRIORITY.indexOf(c) < PRIORITY.indexOf(best) ? c : best), self);
+}
+
+export type Row =
+  | { type: 'main'; entry: SessionEntry; activity: SessionActivity; subCount: number }
+  | { type: 'sub'; entry: SessionEntry; activity: SessionActivity }
+  | { type: 'more' };
+
+/**
+ * 한 워크스페이스의 줄. 부모가 이 워크스페이스에 없는 서브(고아)는 메인 줄로 올린다.
+ * `showAll`이면 메인을 모두, 아니면 MAIN_LIMIT개와 '더 보기'. `expanded`에 든 메인 아래에 서브 줄을 둔다.
+ */
+export function buildRows(entries: readonly SessionEntry[], showAll: boolean, expanded: ReadonlySet<string>): Row[] {
+  const ids = new Set(entries.map((e) => e.sessionId));
+  const isSub = (e: SessionEntry) =>
+    e.parentSessionId !== undefined && e.parentSessionId !== e.sessionId && ids.has(e.parentSessionId);
+  const mains = entries.filter((e) => !isSub(e));
+  const shown = showAll ? mains : mains.slice(0, MAIN_LIMIT);
+  const rows: Row[] = [];
+  for (const m of shown) {
+    const subs = entries.filter((e) => isSub(e) && e.parentSessionId === m.sessionId);
+    rows.push({
+      type: 'main',
+      entry: m,
+      activity: aggregate(
+        visibleActivity(m),
+        subs.map((s) => visibleActivity(s)),
+      ),
+      subCount: subs.length,
+    });
+    if (expanded.has(m.sessionId)) for (const s of subs) rows.push({ type: 'sub', entry: s, activity: visibleActivity(s) });
+  }
+  if (!showAll && mains.length > MAIN_LIMIT) rows.push({ type: 'more' });
+  return rows;
+}
+
+/** 마지막 활동부터 지난 시간. 문구 키와 수. */
+export function timeAgo(iso: string, now: number): { key: 'now' | 'minutes' | 'hours' | 'days'; n: number } {
+  const mins = Math.floor((now - Date.parse(iso)) / 60_000);
+  if (!(mins >= 1)) return { key: 'now', n: 0 };
+  if (mins < 60) return { key: 'minutes', n: mins };
+  const hours = Math.floor(mins / 60);
+  if (hours < 24) return { key: 'hours', n: hours };
+  return { key: 'days', n: Math.floor(hours / 24) };
+}
