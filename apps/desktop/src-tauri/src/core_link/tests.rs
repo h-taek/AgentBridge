@@ -1689,6 +1689,13 @@ async fn a_removed_session_is_no_longer_tracked() {
     core.emit("session.removed", json!({ "sessionId": "s1" }));
     wait_for(|| !c.events("session.removed").is_empty(), "삭제 알림").await;
     assert!(!c.link.tracks_session("s1"));
+    // 지운 뒤 늦게 온 출력은 붙어 있지 않은 세션의 것이라 세지 않는다.
+    core.emit(
+        "session.output",
+        json!({ "sessionId": "s1", "seq": 2, "dataBase64": "QQ==" }),
+    );
+    wait_for(|| c.events("session.output").len() == 2, "늦은 출력").await;
+    assert!(!c.link.tracks_session("s1"));
 }
 
 // ─── 검토 라운드 1 ───

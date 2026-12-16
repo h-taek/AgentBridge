@@ -1399,21 +1399,24 @@ impl Link {
                 ) else {
                     return;
                 };
-                let bytes = param("dataBase64")
-                    .and_then(Value::as_str)
-                    .map_or(0, decoded_len);
-                let u = st.undrawn.entry(sid.to_owned()).or_default();
-                if u.dropping {
-                    return;
-                }
-                u.entries.push_back((seq, bytes));
-                u.bytes += bytes;
-                if u.bytes > UNDRAWN_LIMIT {
-                    u.entries.clear();
-                    u.bytes = 0;
-                    u.dropping = true;
-                    st.emit(json!({ "type": "resync", "sessionId": sid }));
-                    return;
+                // 그리지 않은 출력은 지금 붙어 있는 세션의 것만 센다(지워진·뗀 세션의 늦은 출력이 추적을 되살리지 않게).
+                if conn.attached.contains(sid) {
+                    let bytes = param("dataBase64")
+                        .and_then(Value::as_str)
+                        .map_or(0, decoded_len);
+                    let u = st.undrawn.entry(sid.to_owned()).or_default();
+                    if u.dropping {
+                        return;
+                    }
+                    u.entries.push_back((seq, bytes));
+                    u.bytes += bytes;
+                    if u.bytes > UNDRAWN_LIMIT {
+                        u.entries.clear();
+                        u.bytes = 0;
+                        u.dropping = true;
+                        st.emit(json!({ "type": "resync", "sessionId": sid }));
+                        return;
+                    }
                 }
             }
             _ => {}
