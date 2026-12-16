@@ -15,6 +15,7 @@ const [failure, setFailure] = createSignal<string | null>(null);
 export { catalog, loading, failure };
 
 let inflight: Promise<void> | null = null;
+let installInflight: Promise<void> | null = null;
 
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
@@ -37,4 +38,30 @@ export function loadCatalog(): Promise<void> {
     inflight = null;
   });
   return inflight;
+}
+
+/** 설치 상태만 다시 받는다(앱을 연 채 하니스를 설치한 경우). 받는 중이면 그 요청에 합친다. 실패하면 받아 둔 값을 그대로 둔다. */
+export function refreshInstall(): Promise<void> {
+  installInflight ??= request('install.harnesses', {})
+    .then((r) => {
+      setCatalog((cur) => ({ ...cur, install: Object.fromEntries(r.harnesses.map((h) => [h.harness, h])) }));
+    })
+    .catch(() => undefined)
+    .finally(() => {
+      installInflight = null;
+    });
+  return installInflight;
+}
+
+/** 설치 상태를 받은 뒤 실행 파일을 못 찾은 하니스. 받기 전에는 막지 않는다. */
+export function isMissing(h: Harness): boolean {
+  const info = catalog().install[h];
+  return info !== undefined && info.path === undefined;
+}
+
+/** 미설치로 막기 전에 설치 상태를 다시 조회해 본다. 그래도 못 찾았으면 true. */
+export async function stillMissing(h: Harness): Promise<boolean> {
+  if (!isMissing(h)) return false;
+  await refreshInstall();
+  return isMissing(h);
 }

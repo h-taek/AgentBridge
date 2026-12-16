@@ -13,7 +13,10 @@
   position: relative;
   z-index: 1;
   display: grid;
-  place-content: center;
+  /* 680은 최대 폭이다. 가운데 열이 좁아지면(최소 400) 입력 칸과 고르기 줄이 같이 줄어든다. */
+  grid-template-columns: minmax(0, 680px);
+  justify-content: center;
+  align-content: center;
   padding: 0 40px;
   min-width: 0;
 }
@@ -65,7 +68,7 @@
 /* 입력 칸: 아래 끝을 고정해 여러 줄이면 위로 늘어난다. 파일 이름표 줄이 생기면 .box-wrap 높이가 그만큼 늘어 아래로 늘어난다. */
 .ns .box-wrap {
   position: relative;
-  width: 680px;
+  width: 100%;
   display: flex;
   flex-direction: column;
   justify-content: flex-end;
@@ -237,7 +240,7 @@
   display: flex;
   align-items: center;
   gap: 4px;
-  width: 680px;
+  width: 100%;
   height: 30px;
   margin-top: 10px;
   padding: 0 6px;
@@ -258,6 +261,15 @@
   font-size: 13.5px;
   color: var(--fg);
   cursor: pointer;
+}
+.ns .pick {
+  min-width: 0;
+}
+.ns .pick > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .ns .pick:hover {
   background: var(--hover);

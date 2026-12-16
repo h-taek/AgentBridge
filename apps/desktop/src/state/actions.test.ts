@@ -157,6 +157,24 @@ describe('opening a workspace without leaving the new session screen', () => {
   });
 });
 
+describe('a new session composition', () => {
+  // 잡는 결함: 앞서 A에서 고른 폴더가 남아, 초점을 B로 옮기고 ⌘N을 눌러도 새 세션이 A로 간다. 이슈 작업 시작처럼 경로를 넘기면 그 경로다.
+  it('starts from the passed path or the focus workspace, not from the folder chosen before', () => {
+    let s = A.openWorkspace(A.openWorkspace(initialState(), '/ws/a'), '/ws/b');
+    s = A.setNewSessionFolder(s, '/ws/a');
+    expect(A.openNewSession(s).newSessionFolder).toBeNull();
+    expect(A.openNewSession(s, { workspacePath: '/ws/b', prompt: 'x' }).newSessionFolder).toBe('/ws/b');
+  });
+
+  // 잡는 결함: 넘겨받은 내용을 채우고 비울 때 고른 폴더까지 지워 방금 채운 폴더가 초점 워크스페이스로 돌아간다.
+  it('keeps the folder when the received draft is cleared', () => {
+    const s = A.openNewSession(initialState(), { workspacePath: '/ws/b', prompt: 'x', harness: 'codex' });
+    const cleared = A.clearNewSessionDraft(s);
+    expect(cleared.newSessionDraft).toBeNull();
+    expect(cleared.newSessionFolder).toBe('/ws/b');
+  });
+});
+
 describe('left panel width', () => {
   // 잡는 결함: 왼쪽 패널을 끌어 264px보다 좁히거나 480px보다 넓힐 수 있다(사용량 줄이 넘치거나 가운데가 너무 좁아진다).
   // 저장된 폭이 범위 밖이면 그대로 되살린다.

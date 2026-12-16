@@ -1,14 +1,13 @@
 // 새 세션 화면의 고르기 두 가지(목업 11 · folder, model). 오버레이 팝오버에 그리고, 모양은 Claude 앱의 프로젝트·모델 고르기다.
 import { For, Show, createMemo, createSignal, onMount } from 'solid-js';
 import { open as openDialog } from '@tauri-apps/plugin-dialog';
-import type { Harness } from '@agentbridge/ui/protocol';
 import { t } from '../../i18n';
 import { openPopover, toast } from '../../overlays';
 import { state } from '../../state/store';
 import { Chevron } from '../../ui/chevron';
 import { StatusDot } from '../../ui/dot';
 import { Icon } from '../../ui/icons';
-import { catalog, failure, loading } from './catalog';
+import { catalog, failure, isMissing, loading, refreshInstall } from './catalog';
 import { effortPick, harness, modelPick, pickHarness, setEffortPick, setModelPick } from './draft';
 import { HARNESSES, HARNESS_NAME, resolvePick, splitModels } from './model';
 
@@ -27,12 +26,6 @@ export function currentRows() {
 
 export function currentPick() {
   return resolvePick(currentRows(), modelPick(), effortPick());
-}
-
-/** 설치 상태를 받은 뒤 실행 파일을 못 찾은 하니스. 받기 전에는 막지 않는다. */
-export function isMissing(h: Harness): boolean {
-  const info = catalog().install[h];
-  return info !== undefined && info.path === undefined;
 }
 
 // ─── 폴더 ───
@@ -155,7 +148,11 @@ function ModelMenu(props: { close: () => void }) {
     return loading() ? t('newSession.model.loading') : t('newSession.model.none');
   };
 
-  const toggle = (kind: Sub['kind'], row: HTMLElement) => setSub((s) => (s?.kind === kind ? null : { kind, top: row.offsetTop - 4 }));
+  const toggle = (kind: Sub['kind'], row: HTMLElement) => {
+    // 하니스 목록을 열 때마다 설치 상태를 다시 본다(앱을 연 채 설치한 하니스가 계속 미설치로 남지 않게).
+    if (kind === 'harness' && sub()?.kind !== 'harness') void refreshInstall();
+    setSub((s) => (s?.kind === kind ? null : { kind, top: row.offsetTop - 4 }));
+  };
   /** 모델을 고르기 전 상태로 돌아간다: 모델·effort를 보내지 않는다. */
   const chooseDefault = () => {
     setModelPick(null);

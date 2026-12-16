@@ -12,8 +12,6 @@ export interface AttachedFile {
 
 export const [prompt, setPrompt] = createSignal('');
 export const [files, setFiles] = createSignal<AttachedFile[]>([]);
-/** 사용자가 고른 폴더. 없으면 초점 워크스페이스를 따른다. */
-export const [chosenFolder, setChosenFolder] = createSignal<string | null>(null);
 export const [harness, setHarness] = createSignal<Harness>('claude');
 /** 고른 모델·effort. null이면 고른 적 없음(목록의 첫 모델과 그 모델의 처음 쓸 effort). */
 export const [modelPick, setModelPick] = createSignal<string | null>(null);
@@ -41,11 +39,18 @@ export function detach(id: number): void {
   });
 }
 
-/** 제출이 끝났다: 글과 파일을 비운다. 고른 폴더·하니스·모델은 남긴다. */
+/** 세션이 만들어졌다: 글과 파일을 비운다. 고른 하니스·모델은 남긴다. */
 export function clearDraft(): void {
   for (const f of files()) if (f.preview) URL.revokeObjectURL(f.preview);
   setPrompt('');
   setFiles([]);
+}
+
+/** 파일은 다 지우고 글만 바꾼다(되돌려 받은 첫 지시에는 이미 저장한 파일의 @경로가 들어 있다). */
+export function replacePrompt(text: string): void {
+  for (const f of files()) if (f.preview) URL.revokeObjectURL(f.preview);
+  setFiles([]);
+  setPrompt(text);
 }
 
 export function pickHarness(next: Harness): void {

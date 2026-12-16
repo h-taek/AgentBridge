@@ -7,27 +7,30 @@ import { on, request } from '../../core/client';
 import { t } from '../../i18n';
 import { toast } from '../../overlays';
 import { basename } from '../../state/actions';
-import { openNewSession, openWorkspace, setCenter, setNewSessionFolder, startSession, state } from '../../state/store';
+import { clearNewSessionDraft, openWorkspace, setCenter, setNewSessionFolder, startSession, state } from '../../state/store';
 import { Chevron } from '../../ui/chevron';
 import { StatusDot } from '../../ui/dot';
 import { Icon } from '../../ui/icons';
-import { loadCatalog } from './catalog';
+import { loadCatalog, stillMissing } from './catalog';
+import { allTabs, newPendingTab, watchCreate, watching } from './created';
 import {
   attach,
   busy,
-  chosenFolder,
   clearDraft,
   detach,
   files,
   harness,
   prompt,
+  replacePrompt,
   setBusy,
-  setChosenFolder,
+  setEffortPick,
+  setHarness,
+  setModelPick,
   setPrompt,
 } from './draft';
 import { Floor } from './Floor';
 import { formatSize, HARNESS_NAME, MAX_ATTACHMENT_BYTES, runSubmit, type SubmitDeps } from './model';
-import { currentPick, effortLabel, isMissing, openFolderPicker, openModelPicker } from './Pickers';
+import { currentPick, effortLabel, openFolderPicker, openModelPicker } from './Pickers';
 import { Snow } from './Snow';
 import './new-session.css';
 
@@ -72,16 +75,13 @@ function toBase64(file: File): Promise<string> {
   });
 }
 
-/** 폴더를 고른다. 오른쪽 파일 패널이 고른 폴더를 따르도록 store에도 알린다. */
-function chooseFolder(path: string): void {
-  setChosenFolder(path);
-  setNewSessionFolder(path);
-}
-
 const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
-/** 쓰는 폴더: 고른 폴더, 없으면 초점 워크스페이스, 그것도 없으면 첫 워크스페이스. */
-const folder = () => chosenFolder() ?? state.focusPath ?? state.workspaces[0]?.path ?? null;
+/**
+ * 쓰는 폴더: 고른 폴더(store가 쥐고 있어 오른쪽 파일 패널도 따른다), 없으면 초점 워크스페이스, 그것도 없으면 첫 워크스페이스.
+ * 새 작성(openNewSession)이 고른 폴더를 비우므로 앞서 쓴 폴더가 따라오지 않는다.
+ */
+const folder = () => state.newSessionFolder ?? state.focusPath ?? state.workspaces[0]?.path ?? null;
 
 const MAX_INPUT_HEIGHT = 240;
 
@@ -94,7 +94,7 @@ export function NewSession() {
   const [snow, setSnow] = createSignal(false);
   const [filesH, setFilesH] = createSignal(0);
 
-  const canSend = () => !busy() && folder() !== null && (prompt().trim() !== '' || files().length > 0);
+  const canSend = () => !busy() && !watching() && folder() !== null && (prompt().trim() !== '' || files().length > 0);
 
   onMount(() => {
     text.focus();
@@ -111,15 +111,21 @@ export function NewSession() {
     });
   });
 
-  // 이슈 작업 시작 등이 넘긴 내용을 입력 칸과 폴더에 채운다. 받은 뒤에는 비워 같은 내용을 다시 채우지 않는다.
+  // 이슈 작업 시작·세션 만들기 실패의 되돌림 등이 넘긴 내용을 입력 칸과 고르기에 채운다(폴더는 openNewSession이 정했다).
+  // 받은 뒤에는 비워 같은 내용을 다시 채울 수 있게 한다.
   createEffect(() => {
     const d = state.newSessionDraft;
     if (!d) return;
     untrack(() => {
       const draft = { ...unwrap(d) };
-      if (draft.workspacePath !== undefined) chooseFolder(draft.workspacePath);
-      if (draft.prompt !== undefined) setPrompt(draft.prompt);
-      queueMicrotask(() => openNewSession());
+      if (draft.harness !== undefined) {
+        // 만들기 실패의 되돌림: 첫 지시에는 이미 저장한 파일의 @경로가 들어 있어 파일 이름표는 비운다.
+        setHarness(draft.harness);
+        setModelPick(draft.model ?? null);
+        setEffortPick(draft.effort ?? null);
+        if (draft.prompt !== undefined) replacePrompt(draft.prompt);
+      } else if (draft.prompt !== undefined) setPrompt(draft.prompt);
+      queueMicrotask(clearNewSessionDraft);
     });
   });
 
@@ -133,23 +139,33 @@ export function NewSession() {
   const submit = async () => {
     const target = folder();
     if (!target || !canSend()) return;
-    if (isMissing(harness())) {
+    if (await stillMissing(harness())) {
       void toast({ kind: 'error', message: t('newSession.err.missingHarness', [HARNESS_NAME[harness()]]) });
       return;
     }
     const pick = currentPick();
+    const before = new Set(allTabs(state.workspaces).map((t) => t.id));
+    const submitted = prompt();
     setBusy(true);
     try {
       const result = await runSubmit(deps, {
         folder: target,
-        text: prompt(),
+        text: submitted,
         files: files().map((f) => ({ name: f.file.name, read: () => toBase64(f.file) })),
         harness: harness(),
         model: pick.model?.id,
         effort: pick.effort,
       });
-      if (result.ok) clearDraft();
-      else {
+      if (result.ok) {
+        // 글과 파일은 session.create가 성공한 뒤에 비운다. 실패하면 세션 탭이 닫히고 되돌림이 이 화면을 다시 채운다.
+        const created = newPendingTab(before, allTabs(state.workspaces));
+        const done = () => {
+          if (prompt() === submitted) clearDraft();
+          setNewSessionFolder(null);
+        };
+        if (created) watchCreate(created.id, done);
+        else done();
+      } else {
         const key = result.step === 'workspace' ? 'newSession.err.workspace' : 'newSession.err.attachment';
         void toast({ kind: 'error', message: t(key, [result.message]) });
       }
@@ -237,7 +253,7 @@ export function NewSession() {
             class="pick"
             title={t('newSession.folder')}
             data-probe="new-session.pick"
-            onClick={(e) => openFolderPicker(e.currentTarget.getBoundingClientRect(), chooseFolder)}
+            onClick={(e) => openFolderPicker(e.currentTarget.getBoundingClientRect(), setNewSessionFolder)}
           >
             <Icon name="folder" />
             <span>{folder() ? basename(folder()!) : t('newSession.folder.none')}</span>

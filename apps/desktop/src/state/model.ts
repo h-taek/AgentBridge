@@ -40,6 +40,15 @@ export type DiffSource =
   | { source: 'commit'; cwd: string; path: string; sha: string }
   | { source: 'pr'; cwd: string; path: string; number: number };
 
+/** 새 세션 화면이 입력 칸·폴더·고르기를 채울 내용. 이슈 작업 시작은 폴더와 글, 세션 생성 실패의 되돌림은 하니스·모델·effort까지 넘긴다. */
+export interface NewSessionDraft {
+  workspacePath?: string;
+  prompt?: string;
+  harness?: Harness;
+  model?: string;
+  effort?: string;
+}
+
 export interface AppState {
   /** 윗단 탭 순서. */
   workspaces: WorkspaceView[];
@@ -48,7 +57,7 @@ export interface AppState {
   center: Center;
   /** 컨텍스트 화면이 열 문서. */
   contextTarget: ContextDoc | null;
-  newSessionDraft: { workspacePath?: string; prompt?: string } | null;
+  newSessionDraft: NewSessionDraft | null;
   /** 새 세션 화면이 고른 폴더(메모리에만). 없으면 초점 워크스페이스. */
   newSessionFolder: string | null;
   rightPanel: { open: boolean; side: 'files' | 'git' | 'github'; width: number };

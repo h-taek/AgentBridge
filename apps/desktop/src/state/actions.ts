@@ -22,6 +22,7 @@ import {
   type DiffSource,
   type Group,
   type Layout,
+  type NewSessionDraft,
   type PendingSession,
   type Tab,
   type WorkspaceView,
@@ -574,10 +575,20 @@ export function openContext(s: AppState, path: string, doc?: ContextDoc): AppSta
   return n;
 }
 
-export function openNewSession(s: AppState, d?: { workspacePath?: string; prompt?: string }): AppState {
+/** 새 작성을 연다. 폴더는 넘긴 경로로 정하고, 없으면 초점 워크스페이스를 따르게 앞서 고른 폴더를 비운다. */
+export function openNewSession(s: AppState, d?: NewSessionDraft): AppState {
   const n = draft(s);
   n.newSessionDraft = d ?? null;
+  n.newSessionFolder = d?.workspacePath ?? null;
   n.center = 'new-session';
+  return n;
+}
+
+/** 새 세션 화면이 넘겨받은 내용을 다 채웠다. 고른 폴더는 그대로 둔다. */
+export function clearNewSessionDraft(s: AppState): AppState {
+  if (s.newSessionDraft === null) return s;
+  const n = draft(s);
+  n.newSessionDraft = null;
   return n;
 }
 

@@ -11,7 +11,7 @@ import { on, onReady, onWorkspaces, request, setWorkspaces } from '../core/clien
 import { t } from '../i18n';
 import { toast } from '../overlays';
 import * as A from './actions';
-import { initialState, type AppState, type Center, type ContextDoc, type DiffSource, type PendingSession, type Tab } from './model';
+import { initialState, type AppState, type Center, type ContextDoc, type DiffSource, type NewSessionDraft, type PendingSession, type Tab } from './model';
 
 const [state, setState] = createStore<AppState>(initialState());
 export { state };
@@ -64,7 +64,8 @@ export const openFileTab = (path: string, opts?: { line?: number; beside?: boole
   apply((s) => A.openFileTab(s, path, opts));
 export const openDiffTab = (src: DiffSource, opts?: { beside?: boolean }) => apply((s) => A.openDiffTab(s, src, opts));
 export const openContext = (path: string, doc?: ContextDoc) => apply((s) => A.openContext(s, path, doc));
-export const openNewSession = (d?: { workspacePath?: string; prompt?: string }) => apply((s) => A.openNewSession(s, d));
+export const openNewSession = (d?: NewSessionDraft) => apply((s) => A.openNewSession(s, d));
+export const clearNewSessionDraft = () => apply((s) => A.clearNewSessionDraft(s));
 export const setNewSessionFolder = (path: string | null) => apply((s) => A.setNewSessionFolder(s, path));
 export const serialize = () => A.serialize(unwrap(state));
 export const findSessionTab = (sessionId: string) => A.findSessionTab(unwrap(state), sessionId);
