@@ -1,0 +1,127 @@
+// CodeMirror 6 구성: Dark Modern 모양(목업 10 편집기 .eb·.cl), 문법 색, 언어 고르기, 파일 안 찾기, 바깥 내용 넣기.
+import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands';
+import { HighlightStyle, LanguageDescription, syntaxHighlighting, type LanguageSupport } from '@codemirror/language';
+import { languages } from '@codemirror/language-data';
+import { highlightSelectionMatches, search, searchKeymap } from '@codemirror/search';
+import { Annotation, type Extension } from '@codemirror/state';
+import {
+  drawSelection,
+  EditorView,
+  highlightActiveLine,
+  highlightActiveLineGutter,
+  keymap,
+  lineNumbers,
+} from '@codemirror/view';
+import { tags } from '@lezer/highlight';
+
+/** 바깥 내용을 넣은 거래. 사용자 수정이 아니므로 자동 저장을 걸지 않는다. */
+export const external = Annotation.define<boolean>();
+
+const MONO = 'ui-monospace, "SF Mono", Menlo, monospace';
+
+// 목업 10 .eb .k/.ty/.fn/.va/.cm/.st/.nu 색(VS Code Dark Modern). 목업에 없는 갈래는 Dark Modern 토큰 색을 따른다.
+const darkModern = HighlightStyle.define([
+  { tag: [tags.keyword, tags.modifier, tags.operatorKeyword, tags.definitionKeyword, tags.moduleKeyword, tags.self, tags.null, tags.bool, tags.atom], color: '#569cd6' },
+  { tag: tags.controlKeyword, color: '#c586c0' },
+  { tag: [tags.typeName, tags.className, tags.namespace, tags.standard(tags.typeName)], color: '#4ec9b0' },
+  { tag: [tags.function(tags.variableName), tags.function(tags.propertyName), tags.macroName], color: '#dcdcaa' },
+  { tag: [tags.variableName, tags.propertyName, tags.attributeName, tags.labelName], color: '#9cdcfe' },
+  { tag: [tags.comment, tags.lineComment, tags.blockComment, tags.docComment], color: '#6a9955' },
+  { tag: [tags.string, tags.special(tags.string), tags.character], color: '#ce9178' },
+  { tag: [tags.number, tags.unit], color: '#b5cea8' },
+  { tag: tags.regexp, color: '#d16969' },
+  { tag: tags.escape, color: '#d7ba7d' },
+  { tag: [tags.tagName, tags.angleBracket], color: '#569cd6' },
+  { tag: tags.heading, color: '#569cd6', fontWeight: 'bold' },
+  { tag: tags.strong, fontWeight: 'bold' },
+  { tag: tags.emphasis, fontStyle: 'italic' },
+  { tag: tags.link, color: '#3794ff', textDecoration: 'underline' },
+  { tag: tags.invalid, color: '#f44747' },
+]);
+
+const theme = EditorView.theme(
+  {
+    '&': { height: '100%', backgroundColor: 'transparent', color: '#cccccc', fontSize: '13px' },
+    '&.cm-focused': { outline: 'none' },
+    '.cm-scroller': { fontFamily: MONO, lineHeight: '20px' },
+    '.cm-content': { padding: '6px 0 20px', font: `13px/20px ${MONO}`, caretColor: '#aeafad' },
+    '.cm-line': { padding: '0' },
+    '.cm-cursor, .cm-dropCursor': { borderLeftColor: '#aeafad' },
+    '&.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground, .cm-selectionBackground, ::selection': {
+      backgroundColor: '#264f78',
+    },
+    '.cm-activeLine': { backgroundColor: 'rgba(255,255,255,.04)' },
+    '.cm-selectionMatch': { backgroundColor: 'rgba(173,214,255,.15)' },
+    '.cm-gutters': { backgroundColor: 'transparent', border: 'none', color: '#6e7681' },
+    '.cm-lineNumbers': { paddingRight: '18px' },
+    '.cm-lineNumbers .cm-gutterElement': { minWidth: '34px', padding: '0', textAlign: 'right' },
+    '.cm-activeLineGutter': { backgroundColor: 'rgba(255,255,255,.04)', color: '#cccccc' },
+    '.cm-searchMatch': { backgroundColor: 'rgba(234,92,0,.33)' },
+    '.cm-searchMatch.cm-searchMatch-selected': { backgroundColor: 'rgba(81,92,106,.8)' },
+    '.cm-panels': { backgroundColor: '#202020', color: '#cccccc' },
+    '.cm-panels.cm-panels-top': { borderBottom: '1px solid #2b2b2b' },
+    '.cm-panel.cm-search': { padding: '6px 8px 6px 14px', fontSize: '12.5px' },
+    '.cm-panel.cm-search input, .cm-panel.cm-search button': { fontSize: '12.5px' },
+    '.cm-textfield': { backgroundColor: '#313131', border: '1px solid #3c3c3c', borderRadius: '4px', color: '#cccccc' },
+    '.cm-textfield:focus': { outline: '1px solid rgba(255,255,255,.55)', outlineOffset: '-1px' },
+    '.cm-button': { backgroundImage: 'none', backgroundColor: 'transparent', border: '1px solid #3c3c3c', borderRadius: '4px', color: '#cccccc' },
+    '.cm-button:hover': { backgroundColor: 'rgba(255,255,255,.06)' },
+    '.cm-panel.cm-search label': { color: '#9d9d9d' },
+  },
+  { dark: true },
+);
+
+/** 편집기·비교 화면이 함께 쓰는 모양. */
+export function look(): Extension {
+  return [
+    theme,
+    syntaxHighlighting(darkModern),
+    lineNumbers(),
+    highlightActiveLine(),
+    highlightActiveLineGutter(),
+    drawSelection(),
+    EditorView.contentAttributes.of({ 'data-probe': 'tab.editor.body' }),
+  ];
+}
+
+/** 고치는 편집기(⌘S는 바깥에서 준다). */
+export function editing(onSave: () => void): Extension {
+  return [
+    history(),
+    highlightSelectionMatches(),
+    search({ top: true }),
+    keymap.of([
+      { key: 'Mod-s', run: () => (onSave(), true), preventDefault: true },
+      ...searchKeymap,
+      ...historyKeymap,
+      ...defaultKeymap,
+      indentWithTab,
+    ]),
+  ];
+}
+
+/** 파일 이름으로 언어를 고른다. 모르는 확장자면 null. */
+export function loadLanguage(path: string): Promise<LanguageSupport | null> {
+  const name = path.slice(path.lastIndexOf('/') + 1);
+  const desc = LanguageDescription.matchFilename(languages, name);
+  return desc ? desc.load().catch(() => null) : Promise.resolve(null);
+}
+
+/** 바뀐 부분만 바꿔 넣는다(앞뒤 같은 부분은 그대로 두어 커서·스크롤이 남는다). */
+export function replaceText(view: EditorView, text: string, userEdit = false): void {
+  const old = view.state.doc.toString();
+  if (old === text) return;
+  let start = 0;
+  const max = Math.min(old.length, text.length);
+  while (start < max && old.charCodeAt(start) === text.charCodeAt(start)) start++;
+  let endOld = old.length;
+  let endNew = text.length;
+  while (endOld > start && endNew > start && old.charCodeAt(endOld - 1) === text.charCodeAt(endNew - 1)) {
+    endOld--;
+    endNew--;
+  }
+  view.dispatch({
+    changes: { from: start, to: endOld, insert: text.slice(start, endNew) },
+    annotations: userEdit ? [] : external.of(true),
+  });
+}

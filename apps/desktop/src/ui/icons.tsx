@@ -2,6 +2,12 @@
 import { Show, type JSX } from 'solid-js';
 
 const PATHS: Record<string, JSX.Element> = {
+  alert: (
+    <>
+      <circle cx="12" cy="12" r="8.5" />
+      <path d="M12 7.5v5.5M12 16.3v.2" />
+    </>
+  ),
   sidebar: (
     <>
       <rect x="3" y="4" width="18" height="16" rx="2.5" />

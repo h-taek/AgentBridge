@@ -1,0 +1,76 @@
+/* 편집기 탭(목업 10 .ed·.dh·.eband·.eb). 글·줄 번호·문법 색은 cm.ts의 테마. */
+.ed {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+}
+.ed .ui-head .dp {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font: 12.5px ui-monospace, Menlo, monospace;
+  color: var(--fg);
+}
+.ed .ui-head .sp,
+.eband .sp {
+  flex: 1;
+}
+.eband {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 34px;
+  padding: 0 8px 0 14px;
+  background: rgba(242, 181, 68, 0.08);
+  border-top: 1px solid rgba(242, 181, 68, 0.22);
+  border-bottom: 1px solid rgba(242, 181, 68, 0.22);
+  font-size: 12.5px;
+  color: var(--ink);
+}
+.eband svg.i {
+  flex-shrink: 0;
+  color: var(--quiet);
+}
+.eband .bt {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.eband .bb {
+  flex-shrink: 0;
+  height: 24px;
+  padding: 0 10px;
+  display: grid;
+  place-items: center;
+  border-radius: 6px;
+  border: 1px solid var(--line2);
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  cursor: pointer;
+}
+.eband .bb:hover,
+.eband .bb[aria-pressed='true'] {
+  background: var(--hover);
+}
+.ed .eb {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+.ed .eb[hidden] {
+  display: none;
+}
+.ed .eb.merge .cm-mergeView {
+  height: 100%;
+  overflow: auto;
+}
+.ed .emsg {
+  padding: 20px;
+  font-size: 13px;
+  color: var(--dim);
+}

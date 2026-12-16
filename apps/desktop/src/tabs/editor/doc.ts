@@ -1,0 +1,289 @@
+// 편집기 탭 하나가 연 파일의 상태(spec/02 6.3절). 그리기(CodeMirror)와 떨어져 있어 가짜 fs·화면으로 시험한다.
+// - 저장: 손을 멈추고 1초 뒤(연속 입력은 미룸), ⌘S·닫기·끝내기는 바로. 마지막으로 읽은 version을 실어 쓰고(fs_write의
+//   expectedVersion) conflict면 덮어쓰지 않고 띠를 띄운다.
+// - 바깥 변경: 감시 이벤트는 '다시 확인하라'는 신호로만 쓴다. 다시 읽어 version이 같으면(자기 저장의 메아리 — version은 내용
+//   해시) 둔다. 다르면 고친 것이 없는 탭은 새 내용으로 바꾸고, 고친 탭은 자동 저장을 멈추고 띠를 띄운다.
+// - 읽기·쓰기는 한 줄로 세운다. 저장하는 동안 온 이벤트는 저장이 끝난 뒤 확인해 메아리를 바깥 변경으로 잘못 보지 않는다.
+// - 파일이 지워지면 탭은 남기고 deleted를 켠다. 그 뒤 고치면(또는 수정이 남은 채 닫으면) 다시 만들어 저장한다(VS Code).
+import { createSignal } from 'solid-js';
+import type { FsReadResult } from '../../panels/files/api';
+
+export interface DocFs {
+  read(path: string): Promise<FsReadResult>;
+  write(path: string, content: string, expectedVersion: string | null): Promise<{ version: string }>;
+}
+
+/** 편집기 화면. setText는 바뀐 부분만 바꿔 커서·스크롤을 지킨다. */
+export interface DocSurface {
+  getText(): string;
+  setText(text: string): void;
+}
+
+export type DocStatus =
+  | { kind: 'loading' }
+  | { kind: 'ready' }
+  | { kind: 'binary' }
+  | { kind: 'tooLarge' }
+  | { kind: 'error'; message: string };
+
+export const SAVE_DELAY_MS = 1000;
+
+interface ErrorLike {
+  kind?: unknown;
+  data?: unknown;
+  message?: unknown;
+}
+
+const kindOf = (e: unknown) => (e as ErrorLike | null)?.kind;
+const messageOf = (e: unknown) => {
+  const m = (e as ErrorLike | null)?.message;
+  return typeof m === 'string' ? m : String(e);
+};
+
+export class FileDoc {
+  readonly status: () => DocStatus;
+  readonly band: () => boolean;
+  readonly deleted: () => boolean;
+  /** 띠가 떴을 때의 디스크 내용(비교 화면의 왼쪽). */
+  readonly theirs: () => string | null;
+  private readonly setStatus: (s: DocStatus) => void;
+  private readonly setBandSig: (on: boolean) => void;
+  private readonly setDeleted: (on: boolean) => void;
+  private readonly setTheirs: (text: string | null) => void;
+
+  /** 디스크와 같다고 아는 마지막 내용과 그 version. */
+  private base: { text: string; version: string } | null = null;
+  private surface: DocSurface | null = null;
+  private timer: ReturnType<typeof setTimeout> | undefined;
+  private queue: Promise<void> = Promise.resolve();
+  private disposed = false;
+
+  constructor(
+    private readonly fs: DocFs,
+    private currentPath: string,
+    private readonly onError: (message: string) => void = () => {},
+  ) {
+    const [status, setStatus] = createSignal<DocStatus>({ kind: 'loading' });
+    const [band, setBand] = createSignal(false);
+    const [deleted, setDeleted] = createSignal(false);
+    const [theirs, setTheirs] = createSignal<string | null>(null);
+    this.status = status;
+    this.band = band;
+    this.deleted = deleted;
+    this.theirs = theirs;
+    this.setStatus = (v) => setStatus(v);
+    this.setBandSig = (v) => setBand(v);
+    this.setDeleted = (v) => setDeleted(v);
+    this.setTheirs = (v) => setTheirs(v);
+  }
+
+  get path(): string {
+    return this.currentPath;
+  }
+
+  /** 처음 읽은 내용(화면을 만들 때 쓴다). */
+  get text(): string {
+    return this.base?.text ?? '';
+  }
+
+  /** 저장하지 않은 수정이 있다. */
+  dirty(): boolean {
+    return !!this.surface && !!this.base && this.surface.getText() !== this.base.text;
+  }
+
+  attach(surface: DocSurface | null): void {
+    this.surface = surface;
+  }
+
+  open(): Promise<void> {
+    return this.enqueue(() => this.load());
+  }
+
+  /** 사용자가 고쳤다. 띠가 떠 있으면 저장하지 않는다. */
+  edited(): void {
+    if (this.band()) return;
+    this.cancelTimer();
+    this.timer = setTimeout(() => {
+      this.timer = undefined;
+      void this.enqueue(() => this.save());
+    }, SAVE_DELAY_MS);
+  }
+
+  /** ⌘S. 띠가 떠 있으면 아무것도 하지 않는다. */
+  saveNow(): Promise<void> {
+    if (this.band()) return this.queue;
+    this.cancelTimer();
+    return this.enqueue(() => this.save());
+  }
+
+  /** 닫기·끝내기 전: 걸린 저장을 바로 한다. 띠가 뜬 탭은 쓰지 않는다(닫기 확인이 '내 수정 버림'을 물었다). */
+  flush(): Promise<void> {
+    const pending = this.timer !== undefined;
+    this.cancelTimer();
+    if (this.band() || (!pending && !this.dirty())) return this.queue;
+    // 화면은 곧 사라지므로 지금 글을 잡아 둔다.
+    const text = this.surface?.getText();
+    return this.enqueue(() => this.save(text));
+  }
+
+  /** 감시가 이 경로(또는 그 위 폴더)의 변경을 알렸다. */
+  externalChange(): Promise<void> {
+    return this.enqueue(() => this.check());
+  }
+
+  /** 탭 경로가 바뀌었다(이름 바꾸기). 새 경로로 다시 확인한다 — 내용이 같으면 수정과 되돌리기 기록이 그대로 남는다. */
+  setPath(path: string): Promise<void> {
+    if (path === this.currentPath) return this.queue;
+    this.currentPath = path;
+    return this.enqueue(() => this.check());
+  }
+
+  /** 띠 '디스크 것으로': 내 수정을 버리고 다시 읽는다. */
+  keepDisk(): Promise<void> {
+    return this.enqueue(async () => {
+      this.cancelTimer();
+      this.setBand(false);
+      let r: FsReadResult;
+      try {
+        r = await this.fs.read(this.currentPath);
+      } catch (e) {
+        if (kindOf(e) === 'not-found') this.setDeleted(true);
+        else this.onError(messageOf(e));
+        return;
+      }
+      this.setDeleted(false);
+      this.applyRead(r);
+    });
+  }
+
+  /** 띠 '내 것으로': 디스크를 다시 읽은 version으로 내 수정을 쓴다. 그 사이 또 바뀌면 띠가 다시 뜬다. */
+  keepMine(): Promise<void> {
+    return this.enqueue(async () => {
+      this.setBand(false);
+      try {
+        const r = await this.fs.read(this.currentPath);
+        this.base = { text: r.content ?? '', version: r.version };
+      } catch (e) {
+        if (kindOf(e) !== 'not-found') {
+          this.setBand(true);
+          this.onError(messageOf(e));
+          return;
+        }
+        this.setDeleted(true);
+      }
+      await this.save();
+    });
+  }
+
+  /** 탭이 닫혔다. 앞서 건 저장(flush)은 마저 하고, 확인·다시 읽기는 하지 않는다. */
+  dispose(): void {
+    this.disposed = true;
+    this.cancelTimer();
+    this.surface = null;
+  }
+
+  // ─── 안쪽 ───
+
+  private enqueue(job: () => Promise<void>): Promise<void> {
+    this.queue = this.queue.then(job).catch((e) => this.onError(messageOf(e)));
+    return this.queue;
+  }
+
+  private cancelTimer(): void {
+    clearTimeout(this.timer);
+    this.timer = undefined;
+  }
+
+  private setBand(on: boolean): void {
+    this.setBandSig(on);
+    if (!on) this.setTheirs(null);
+  }
+
+  private async raiseBand(): Promise<void> {
+    this.cancelTimer();
+    this.setBand(true);
+    try {
+      const r = await this.fs.read(this.currentPath);
+      this.setTheirs(r.content ?? '');
+    } catch {
+      this.setTheirs('');
+    }
+  }
+
+  private async load(): Promise<void> {
+    try {
+      const r = await this.fs.read(this.currentPath);
+      this.setDeleted(false);
+      this.base = { text: r.content ?? '', version: r.version };
+      this.setStatus(r.tooLarge ? { kind: 'tooLarge' } : r.binary || r.content === null ? { kind: 'binary' } : { kind: 'ready' });
+    } catch (e) {
+      this.setStatus({ kind: 'error', message: messageOf(e) });
+    }
+  }
+
+  /** 읽은 내용을 화면에 넣고 기준으로 삼는다. 글자가 아니게 됐으면 안내로 바꾼다. */
+  private applyRead(r: FsReadResult): void {
+    this.base = { text: r.content ?? '', version: r.version };
+    if (r.content === null) {
+      this.setStatus(r.tooLarge ? { kind: 'tooLarge' } : { kind: 'binary' });
+      return;
+    }
+    this.surface?.setText(r.content);
+  }
+
+  private async check(): Promise<void> {
+    if (this.disposed) return;
+    if (this.status().kind !== 'ready') return this.load();
+    let r: FsReadResult;
+    try {
+      r = await this.fs.read(this.currentPath);
+    } catch (e) {
+      if (kindOf(e) === 'not-found') {
+        // 지워짐: 걸린 저장은 거두고, 그 뒤 고치거나 수정이 남은 채 닫으면 다시 만든다.
+        this.cancelTimer();
+        this.setDeleted(true);
+      } else {
+        this.onError(messageOf(e));
+      }
+      return;
+    }
+    this.setDeleted(false);
+    if (this.base && r.version === this.base.version) return;
+    if (!this.dirty()) {
+      this.applyRead(r);
+      return;
+    }
+    if (r.content !== null && r.content === this.surface?.getText()) {
+      // 바깥에서 내 수정과 같은 내용이 됐다.
+      this.base = { text: r.content, version: r.version };
+      return;
+    }
+    this.cancelTimer();
+    this.setBand(true);
+    this.setTheirs(r.content ?? '');
+  }
+
+  /** `text`가 없으면 화면의 지금 글을 쓴다. */
+  private async save(text = this.surface?.getText()): Promise<void> {
+    if (this.band() || text === undefined || !this.base || this.status().kind !== 'ready') return;
+    if (text === this.base.text && !this.deleted()) return;
+    const recreate = this.deleted();
+    try {
+      const { version } = await this.fs.write(this.currentPath, text, recreate ? null : this.base.version);
+      this.base = { text, version };
+      this.setDeleted(false);
+    } catch (e) {
+      const diskVersion = (e as { data?: { diskVersion?: unknown } }).data?.diskVersion;
+      if (kindOf(e) === 'conflict' && diskVersion === null) {
+        // 지워진 뒤 이벤트가 닿기 전에 저장했다: 다시 만든다.
+        this.setDeleted(true);
+        return this.save(text);
+      }
+      if (kindOf(e) === 'conflict') {
+        await this.raiseBand();
+        return;
+      }
+      this.onError(messageOf(e));
+    }
+  }
+}

@@ -1,0 +1,86 @@
+// 편집기 탭 몸체가 감시 알림을 제 파일에 잇는 일. fs·core 연결·Tauri는 가짜다.
+import { createSignal } from 'solid-js';
+import { render } from 'solid-js/web';
+import { describe, expect, it, vi } from 'vitest';
+import type { FsChanges } from '../../panels/files/api';
+
+const files = new Map<string, string>();
+const listeners: ((c: FsChanges) => void)[] = [];
+
+vi.mock('../../panels/files/api', () => ({
+  fsRead: async (path: string) => {
+    const text = files.get(path);
+    if (text === undefined) throw { kind: 'not-found', message: 'gone' };
+    return { content: text, version: `v:${text}`, binary: false, tooLarge: false };
+  },
+  fsWrite: async (path: string, content: string) => {
+    files.set(path, content);
+    return { version: `v:${content}` };
+  },
+  onFsChanges: (fn: (c: FsChanges) => void) => {
+    listeners.push(fn);
+    return () => undefined;
+  },
+}));
+vi.mock('../../panels/files/roots', () => ({ rootsOf: (p: string) => [p] }));
+vi.mock('@tauri-apps/api/path', () => ({ homeDir: async () => '/Users/me' }));
+vi.mock('@tauri-apps/api/event', () => ({ listen: async () => () => undefined }));
+vi.mock('../../overlays', () => ({ toast: async () => null, confirm: async () => null }));
+vi.mock('../../core/client', () => ({
+  request: async () => [],
+  on: () => () => undefined,
+  onReady: () => () => undefined,
+  onWorkspaces: () => () => undefined,
+  setWorkspaces: async () => ({ workspaces: [] }),
+}));
+vi.mock('../../app_store/api', () => ({
+  readAppSettings: async () => ({}),
+  readWindowState: async () => null,
+  writeWindowState: async () => undefined,
+}));
+
+const { EditorBody } = await import('./Body');
+
+const settle = async () => {
+  for (let i = 0; i < 10; i++) await new Promise((r) => setTimeout(r, 0));
+};
+const emit = (c: FsChanges) => listeners.forEach((l) => l(c));
+
+describe('editor tab and the file watcher', () => {
+  // 잡는 결함: 알림을 workspacePath로 거르면 core 설정 파일(workspacePath null)의 바깥 변경을 놓치고, 이름을 바꾼 뒤에는 옛 경로로
+  // 거르거나 새 경로로 다시 붙지 않아 바깥 변경을 놓친다.
+  it('follows changes of the core settings file and of a renamed file', async () => {
+    files.set('/core/settings.json', '{}');
+    const [path, setPath] = createSignal('/core/settings.json');
+    const el = document.createElement('div');
+    document.body.append(el);
+    const dispose = render(
+      () => (
+        <EditorBody
+          tab={{ id: 'e1', kind: 'editor', title: 'settings.json', data: { path: path() } }}
+          visible={true}
+          focused={false}
+        />
+      ),
+      el,
+    );
+    const content = () => el.querySelector('.cm-content')?.textContent;
+    await settle();
+    expect(content()).toBe('{}');
+
+    files.set('/core/settings.json', '{"a":1}');
+    emit({ workspacePath: null, changes: [{ path: '/core/settings.json', kind: 'modify' }] });
+    await settle();
+    expect(content()).toBe('{"a":1}');
+
+    files.set('/core/s2.json', files.get('/core/settings.json')!);
+    files.delete('/core/settings.json');
+    setPath('/core/s2.json');
+    await settle();
+    files.set('/core/s2.json', 'renamed');
+    emit({ workspacePath: '/ws/a', changes: [{ path: '/core/s2.json', kind: 'modify' }] });
+    await settle();
+    expect(content()).toBe('renamed');
+    dispose();
+  });
+});

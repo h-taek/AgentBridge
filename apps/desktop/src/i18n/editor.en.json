@@ -1,0 +1,11 @@
+{
+  "deleted": "(Deleted)",
+  "band": "This file changed on disk, but you have unsaved changes",
+  "compare": "Compare",
+  "keepDisk": "Use Disk Version",
+  "keepMine": "Keep Mine",
+  "binary": "The file is not displayed in the text editor because it is either binary or uses an unsupported text encoding.",
+  "tooLarge": "The file is not displayed in the text editor because it is very large.",
+  "openFailed": "Unable to open the file: {0}",
+  "saveFailed": "Failed to save '{0}': {1}"
+}
