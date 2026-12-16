@@ -1,6 +1,9 @@
 //! 스킬 셋 본문(spec/04)과 에이전트 지시문 본문·전달 인자 생성(spec/05 1절, spec/03 3.9절).
 
 use std::path::{Path, PathBuf};
+use std::sync::LazyLock;
+
+use regex::Regex;
 
 use crate::error::CoreError;
 use crate::fsutil::atomic_write;
@@ -88,13 +91,17 @@ pub fn render_skill_by_name(dir_name: &str, cli_path: &Path) -> Option<String> {
 
 /// `SKILL.md` 본문의 마지막 비어 있지 않은 줄에서 버전 주석을 읽는다.
 pub fn extract_skill_version(markdown: &str) -> Option<String> {
+    static VERSION: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"^[0-9]+\.[0-9]+\.[0-9]+(?:\+dev(?:\.[0-9A-Za-z-]+)*)?$")
+            .expect("skill version pattern")
+    });
     let version = markdown
         .lines()
         .rev()
         .find(|line| !line.trim().is_empty())?
         .strip_prefix("<!-- @agentbridge-skill-version ")?
         .strip_suffix(" -->")?;
-    (!version.is_empty() && !version.contains(char::is_whitespace)).then(|| version.to_owned())
+    VERSION.is_match(version).then(|| version.to_owned())
 }
 
 // ─── 에이전트 지시문 (spec/05 1절) ───
@@ -285,6 +292,14 @@ mod tests {
             "<!-- @agentbridge-skill-version {SKILL_VERSION} -->\n"
         )));
         assert_eq!(extract_skill_version(&md).as_deref(), Some(SKILL_VERSION));
+        assert_eq!(
+            extract_skill_version("<!-- @agentbridge-skill-version 0.9.0--> -->"),
+            None
+        );
+        assert_eq!(
+            extract_skill_version("<!-- @agentbridge-skill-version 0.9.0+dev.local -->").as_deref(),
+            Some("0.9.0+dev.local")
+        );
         assert!(!md.contains("uninstall"));
 
         let tricky = Path::new("/Users/O'Brien/my dir/agentbridge/bin/agentbridge");

@@ -531,10 +531,11 @@ fn parse_toml_header(line: &str) -> Option<(bool, Vec<String>)> {
     (rest.is_empty() || rest.starts_with('#')).then_some((is_array, parts))
 }
 
-/// 파일이 `features` 표를 이미 정의했는가: `[features]` 헤더, 또는 첫 헤더 앞의
-/// `features.키 = …`·`features = …`.
-fn has_features_table(text: &str) -> bool {
+/// `[features]` 선언과 최상위 `features.키 = …`·`features = …` 정의를 센다.
+fn features_table_count(text: &str) -> usize {
     let mut before_first_header = true;
+    let mut top_level_features = false;
+    let mut tables = 0;
     for line in scan_toml_lines(text) {
         if !line.code_start {
             continue;
@@ -542,65 +543,99 @@ fn has_features_table(text: &str) -> bool {
         if let Some((is_array, parts)) = parse_toml_header(line.text) {
             before_first_header = false;
             if !is_array && parts == ["features"] {
-                return true;
+                tables += 1;
             }
         } else if before_first_header
             && let Some((parts, rest)) = parse_toml_key(line.text)
             && parts.first().is_some_and(|p| p == "features")
             && rest.starts_with('=')
         {
-            return true;
+            top_level_features = true;
         }
     }
-    false
+    tables + usize::from(top_level_features)
 }
 
-/// 마커와 우리 훅 설정만 걷고, Codex가 블록 안에 추가한 줄은 원래 자리에 남긴다.
-fn remove_marker_blocks(text: &str, start_marker: &str, end_marker: &str) -> String {
-    let mut current = text.to_owned();
-    loop {
-        let lines = scan_toml_lines(&current);
-        let is_marker = |line: &TomlLine<'_>, marker| line.code_start && line.text.trim() == marker;
-        let Some(start) = lines.iter().position(|line| is_marker(line, start_marker)) else {
-            break;
-        };
-        let Some(end) = (start + 1..lines.len()).find(|&i| is_marker(&lines[i], end_marker)) else {
-            break;
-        };
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum MarkerEdit {
+    Install,
+    Uninstall,
+}
 
-        let table = |i: usize| {
-            lines[i]
-                .code_start
-                .then(|| parse_toml_header(lines[i].text))
+/// 새 BEGIN이 보이면 앞의 짝 없는 BEGIN을 남긴다. 원본에서 짝을 찾아 한 번에 걷는다.
+fn strip_codex_markers(text: &str, path: &Path, edit: MarkerEdit) -> Option<String> {
+    let lines = scan_toml_lines(text);
+    let headers: Vec<_> = lines
+        .iter()
+        .map(|line| {
+            line.code_start
+                .then(|| parse_toml_header(line.text))
                 .flatten()
-        };
-        let mut owned_header = None;
-        let mut owned_hook = None;
-        if let Some(header) = (start + 1..end).find(|&i| table(i).is_some())
-            && table(header).is_some_and(|(array, key)| !array && key == ["features"])
+        })
+        .collect();
+    let mut skip = vec![false; lines.len()];
+    let mut begin = None;
+    let mut kept_managed_features = false;
+
+    for (end, line) in lines.iter().enumerate().filter(|(_, line)| line.code_start) {
+        let body = line.text.trim();
+        if body == TOML_MARKER_START {
+            begin = Some((end, TOML_MARKER_END));
+        } else if body == LEGACY_TOML_MARKER_START {
+            begin = Some((end, LEGACY_TOML_MARKER_END));
+        } else if let Some((start, marker)) = begin
+            && body == marker
         {
+            begin = None;
+            skip[start] = true;
+            skip[end] = true;
+
+            let Some(header) = (start + 1..end).find(|&i| headers[i].is_some()) else {
+                continue;
+            };
+            if !headers[header]
+                .as_ref()
+                .is_some_and(|(array, key)| !array && key == &["features"])
+            {
+                continue;
+            }
+
             let section_end = (header + 1..lines.len())
-                .find(|&i| table(i).is_some())
+                .find(|&i| headers[i].is_some())
                 .unwrap_or(lines.len());
-            owned_hook = (header + 1..end.min(section_end))
+            let owned_hook = (header + 1..end.min(section_end))
                 .find(|&i| lines[i].code_start && lines[i].text.trim() == "hooks = true");
             let has_user_keys = (header + 1..section_end).any(|i| {
                 let line = lines[i].text.trim();
                 Some(i) != owned_hook && !line.is_empty() && !line.starts_with('#')
             });
-            if !has_user_keys && lines[header].text.trim() == "[features]" {
-                owned_header = Some(header);
+            let keep_table = has_user_keys || lines[header].text.trim() != "[features]";
+            skip[header] = !keep_table;
+            kept_managed_features |= keep_table;
+
+            // 설치에서 사용자 표로 넘길 때는 이미 활성화된 훅도 함께 남긴다.
+            if let Some(hook) = owned_hook
+                && (!keep_table || edit == MarkerEdit::Uninstall)
+            {
+                skip[hook] = true;
             }
         }
-
-        let kept: String = (start + 1..end)
-            .filter(|&i| Some(i) != owned_header && Some(i) != owned_hook)
-            .map(|i| &current[lines[i].start..lines[i].end])
-            .collect();
-        let range = lines[start].start..lines[end].end;
-        current.replace_range(range, &kept);
     }
-    current
+
+    let cleaned: String = lines
+        .iter()
+        .zip(skip)
+        .filter(|(_, skip)| !skip)
+        .map(|(line, _)| &text[line.start..line.end])
+        .collect();
+    if kept_managed_features && features_table_count(&cleaned) > 1 {
+        tracing::warn!(
+            "Codex 설정에 사용자 키가 든 관리 [features]와 별도 [features]가 함께 있다: {}",
+            path.display()
+        );
+        return None;
+    }
+    Some(cleaned)
 }
 
 fn merge_codex_config_toml(path: &Path) -> Result<bool, CoreError> {
@@ -611,10 +646,11 @@ fn merge_codex_config_toml(path: &Path) -> Result<bool, CoreError> {
     };
 
     let wrapped = format!("{TOML_MARKER_START}\n[features]\nhooks = true\n{TOML_MARKER_END}");
-    let existing = remove_marker_blocks(&raw, LEGACY_TOML_MARKER_START, LEGACY_TOML_MARKER_END);
-    let outside = remove_marker_blocks(&existing, TOML_MARKER_START, TOML_MARKER_END);
+    let Some(outside) = strip_codex_markers(&raw, path, MarkerEdit::Install) else {
+        return Ok(false);
+    };
 
-    if has_features_table(&outside) {
+    if features_table_count(&outside) > 0 {
         return write_if_changed(path, &outside);
     }
 
@@ -645,17 +681,10 @@ fn remove_toml_marker_block(path: &Path) -> Result<bool, CoreError> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
         Err(e) => return Err(CoreError::from(e)),
     };
-    let without_current = remove_marker_blocks(&raw, TOML_MARKER_START, TOML_MARKER_END);
-    let cleaned = remove_marker_blocks(
-        &without_current,
-        LEGACY_TOML_MARKER_START,
-        LEGACY_TOML_MARKER_END,
-    );
-    if cleaned == raw {
-        return Ok(false);
+    match strip_codex_markers(&raw, path, MarkerEdit::Uninstall) {
+        Some(cleaned) => write_if_changed(path, &cleaned),
+        None => Ok(false),
     }
-    atomic_write(path, cleaned.as_bytes())?;
-    Ok(true)
 }
 
 fn install_codex_rules(home: &HomeEnv) -> Result<bool, CoreError> {
@@ -1132,7 +1161,7 @@ pub fn is_hook_installed(home: &HomeEnv, harness: Harness) -> bool {
             }
             std::fs::read_to_string(codex_config_toml_path(home))
                 .ok()
-                .is_some_and(|toml| has_features_table(&toml))
+                .is_some_and(|toml| features_table_count(&toml) > 0)
         }
         Harness::Agy => {
             let Some(group) = root.get(AGY_GROUP).and_then(Value::as_object) else {
@@ -1396,6 +1425,71 @@ mod tests {
         assert_eq!(
             std::fs::read_to_string(&path).unwrap(),
             format!("{user_features}{tui}")
+        );
+    }
+    #[test]
+    fn codex_install_adopts_mixed_features_without_turning_off_hooks() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("config.toml");
+        let features = "[features]\nhooks = true\nsuppress_unstable_features_warning = true\n";
+        let expected = format!("{features}[tui]\nnotifications = true\n");
+        let begin = "# AgentBridge BEGIN\n";
+        let end = "# AgentBridge END\n";
+        let owned = "[features]\nhooks = true\n";
+        let user = "suppress_unstable_features_warning = true\n";
+        let tui = "[tui]\nnotifications = true\n";
+        for input in [
+            format!("{begin}{owned}{user}{end}{tui}"),
+            format!("{begin}{owned}{end}{user}{tui}"),
+        ] {
+            std::fs::write(&path, &input).unwrap();
+            for _ in 0..2 {
+                merge_codex_config_toml(&path).unwrap();
+                assert_eq!(std::fs::read_to_string(&path).unwrap(), expected);
+            }
+
+            // Uninstall a still-managed table to verify it only strips the owned hook.
+            std::fs::write(&path, input).unwrap();
+            assert!(remove_toml_marker_block(&path).unwrap());
+            assert_eq!(
+                std::fs::read_to_string(&path).unwrap(),
+                format!("[features]\n{user}{tui}")
+            );
+        }
+    }
+
+    #[test]
+    fn codex_install_leaves_conflicting_features_tables_untouched() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("config.toml");
+        let input = "[features]\nweb_search = true\n# AgentBridge BEGIN\n[features]\nhooks = true\nsuppress_unstable_features_warning = true\n# AgentBridge END\n";
+        std::fs::write(&path, input).unwrap();
+
+        assert!(!merge_codex_config_toml(&path).unwrap());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), input);
+        assert!(!remove_toml_marker_block(&path).unwrap());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), input);
+    }
+
+    #[test]
+    fn codex_preserves_unpaired_markers_between_independent_blocks() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("config.toml");
+        let orphan_and_user = "# AgentBridge BEGIN\n# User comment after the unpaired marker\n";
+        let block = "# AgentBridge BEGIN\n[features]\nhooks = true\n# AgentBridge END\n";
+        let tui = "[tui]\nnotifications = true\n";
+        let legacy = "# AgentBridge:start\n[features]\nhooks = true\n# AgentBridge:end\n";
+        std::fs::write(&path, format!("{orphan_and_user}{block}{tui}{legacy}")).unwrap();
+
+        merge_codex_config_toml(&path).unwrap();
+        let first = std::fs::read_to_string(&path).unwrap();
+        merge_codex_config_toml(&path).unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), first);
+
+        remove_toml_marker_block(&path).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            format!("{orphan_and_user}{tui}")
         );
     }
 }
