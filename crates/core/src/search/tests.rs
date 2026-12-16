@@ -237,6 +237,104 @@ fn excerpt_windows_the_match_on_one_line() {
     );
 }
 
+/// 등록된 `search.query` 처리기를 요청 그대로 부른다. `host`가 없으면 화면이 아닌 연결(CLI)이다.
+async fn request(
+    core: &crate::core::Core,
+    host: Option<&str>,
+    text: &str,
+    workspace_ids: &[&str],
+) -> Result<serde_json::Value, crate::error::CoreError> {
+    use crate::protocol::ClientKind;
+    use crate::registry::{ConnInfo, Ctx};
+    let f = core.0.handlers.requests["search.query"].f.clone();
+    let ctx = Ctx::new(
+        core.clone(),
+        ConnInfo {
+            conn_id: 1,
+            kind: if host.is_some() {
+                ClientKind::Host
+            } else {
+                ClientKind::Cli
+            },
+            host_id: host.map(str::to_owned),
+            app: None,
+            session: None,
+        },
+        None,
+    );
+    f(ctx, json!({ "text": text, "workspaceIds": workspace_ids })).await
+}
+
+async fn open_host(core: &crate::core::Core, workspaces: &[&str]) -> String {
+    let conn = std::sync::Arc::new(crate::server::conn::ConnShared::new(1));
+    let host = core.attach_host(None, conn).unwrap();
+    core.set_host_workspaces(&host, workspaces.iter().map(|s| (*s).to_owned()).collect())
+        .await;
+    host
+}
+
+// 잡는 결함: 요청한 화면이 열지 않은(닫힌) 워크스페이스의 저장된 제목·대화까지 검색 결과로 돌려준다(spec/02 6.4절은 열린
+// 워크스페이스만 대상). 열린 범위는 요청한 화면이 `host.workspaces.set`으로 알린 것이고 요청 id와의 교집합이다.
+#[tokio::test]
+async fn search_is_limited_to_workspaces_the_requesting_host_has_open() {
+    let tmp = tempfile::tempdir().unwrap();
+    let core = core_in(tmp.path());
+    workspace(
+        core.paths(),
+        "w1",
+        "A",
+        json!([session("s1", Some("needle open"))]),
+    );
+    workspace(
+        core.paths(),
+        "w2",
+        "B",
+        json!([session("s2", Some("needle closed"))]),
+    );
+    std::fs::write(
+        core.paths().turns_jsonl("w2"),
+        jsonl(&[turn("t", "s2", "needle", "x")]),
+    )
+    .unwrap();
+    let host = open_host(&core, &["w1"]).await;
+
+    let out = request(&core, Some(&host), "needle", &["w1", "w2"])
+        .await
+        .unwrap();
+    let ws: Vec<_> = out["sessions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| s["workspaceId"].as_str().unwrap())
+        .collect();
+    assert_eq!(ws, ["w1"]);
+    assert!(out["conversations"].as_array().unwrap().is_empty());
+
+    // 화면이 연 워크스페이스를 늘리면 그때부터 보인다.
+    core.set_host_workspaces(&host, vec!["w1".into(), "w2".into()])
+        .await;
+    let out = request(&core, Some(&host), "needle", &["w1", "w2"])
+        .await
+        .unwrap();
+    assert_eq!(out["sessions"].as_array().unwrap().len(), 2);
+    assert_eq!(out["conversations"].as_array().unwrap().len(), 1);
+}
+
+// 잡는 결함: 화면이 아닌 연결(CLI·훅)이 `search.query`로 저장된 기록 전체를 읽는다. 열린 범위를 말해 줄 화면이 없으므로 거절한다.
+#[tokio::test]
+async fn search_from_a_non_host_connection_is_refused() {
+    let tmp = tempfile::tempdir().unwrap();
+    let core = core_in(tmp.path());
+    workspace(
+        core.paths(),
+        "w1",
+        "A",
+        json!([session("s1", Some("needle"))]),
+    );
+    let e = request(&core, None, "needle", &["w1"]).await.unwrap_err();
+    assert_eq!(e.kind, crate::error::ErrorKind::NotAllowed);
+}
+
 // 잡는 결함: 요청 처리기로 걸리지 않아 `search.query`가 알 수 없는 요청이 된다. 깨진 스냅샷·턴 줄이 검색 전체를 죽인다.
 #[tokio::test]
 async fn query_request_is_registered_and_survives_broken_files() {
@@ -252,7 +350,8 @@ async fn query_request_is_registered_and_survives_broken_files() {
         "not json\n",
     )
     .unwrap();
-    let out = query(&core, "zzz".into(), ids(&["w1"])).await.unwrap();
-    assert_eq!(out.sessions.len(), 1);
-    assert!(out.conversations.is_empty());
+    let host = open_host(&core, &["w1"]).await;
+    let out = request(&core, Some(&host), "zzz", &["w1"]).await.unwrap();
+    assert_eq!(out["sessions"].as_array().unwrap().len(), 1);
+    assert!(out["conversations"].as_array().unwrap().is_empty());
 }

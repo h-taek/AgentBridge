@@ -28,9 +28,12 @@ fn strip_at(line: &str) -> Value {
     v
 }
 
-/// TS와 다른 곳(spec이 바꾼 곳). README의 예외 목록과 같다: 장면 이름, 명령 → 이 구현의 출력이 가져야 할 조건.
+/// TS와 다른 곳(spec이 바꾼 곳). README의 예외 목록과 같다: 장면 이름, 명령 → 이 구현의 출력(표준 출력 + 표준 오류)이
+/// 가져야 할 조건.
 fn exception(scene: &str, argv: &[String]) -> Option<fn(&str) -> bool> {
     match (scene, argv.join(" ").as_str()) {
+        // 값이 없는 `--last`는 정수 오류가 아니라 '값이 없다'(spec/02 4.1절).
+        (_, "turns --last") => Some(|out| out == "agentbridge: --last에 값이 없다\n"),
         // 요약이 없고 스냅샷만 있으면 스냅샷의 요약을 보인다(spec/03 5.3절 irSource 'snapshot').
         ("snapshot-only", "context") => Some(|out| {
             out.starts_with("## 작업 상태 (압축된 맥락)\n\n2026-01-01T00:05:00.000Z까지의 대화를 압축한 상태다. 그 뒤 쌓인 턴은 없다.\n\n### Intent\ngoal: (unset)\n")
@@ -69,8 +72,13 @@ async fn read_commands_match_ts_golden() {
             let got = run(&core, &ws_dir, ws_id, Some("s1"), &argv_ref).await;
             let at = format!("{name}: {argv:?}");
             if let Some(check) = exception(name, &argv) {
-                assert!(check(&got.stdout), "{at}\n{}", got.stdout);
-                assert_eq!(got.exit_code, 0, "{at}");
+                let out = format!("{}{}", got.stdout, got.stderr);
+                assert!(check(&out), "{at}\n{out}");
+                assert_eq!(
+                    got.exit_code,
+                    if got.stderr.is_empty() { 0 } else { 2 },
+                    "{at}"
+                );
                 continue;
             }
             assert_eq!(got.stdout, case["stdout"].as_str().unwrap(), "{at}");

@@ -1,6 +1,6 @@
 //! 기억 명령 `memory global|project|read|add|update|delete`(spec/02 4.3·4.4절). 읽기·쓰기는 `memory` 모듈 함수를 부른다.
 
-use crate::cli::args::{fail, reject, str_option};
+use crate::cli::args::{check_args, fail, reject, str_option};
 use crate::memory::format::{scope_str, type_str};
 use crate::memory::{self, MemoryRecord, WriteCaller, WriteFields, WriteRequest};
 use crate::protocol::CliRunResult;
@@ -117,18 +117,47 @@ fn fields(args: &[String]) -> Result<WriteFields, String> {
     })
 }
 
+/// 쓰기를 한다. 거절은 디스크를 건드리기 전에 끝낸다: 서브 세션·인자 검사·세션 자리를 먼저 보고, 그다음에야 프로젝트 자리 확정
+/// (origin 이전이 일어날 수 있다)과 쓰기로 간다. 이름 겹침·없는 이름처럼 자리를 정해야 알 수 있는 거절만 그 뒤다.
 async fn write_cmd(ctx: CliCtx, req: WriteRequest) -> CliRunResult {
     let caller = WriteCaller {
         workspace_dir: ctx.session.workspace_dir.clone(),
         session_id: ctx.session.session_id.clone(),
     };
+    if let Err(e) = precheck(&caller, &req) {
+        return fail(&e);
+    }
     match memory::write::write(&ctx.core, &caller, req).await {
         Ok(out) => CliRunResult::ok(format!("{out}\n")),
         Err(e) => fail(&e),
     }
 }
 
+/// 기억 줄과 프로젝트 자리 없이 정할 수 있는 거절. `write`와 같은 순서(서브 → 인자 → 세션 자리)와 문구다. 인자는 프로젝트 자리가
+/// 있다고 보고 검사한다(`--scope project`인데 자리가 없는 경우만 `write`가 자리를 정한 뒤 거절한다).
+fn precheck(caller: &WriteCaller, req: &WriteRequest) -> Result<(), crate::error::CoreError> {
+    use crate::memory::Side;
+    if memory::write::is_sub_session(&caller.workspace_dir, caller.session_id.as_deref()) {
+        return Err(crate::error::CoreError::not_allowed(
+            memory::write::SUB_REFUSAL,
+        ));
+    }
+    memory::write::parse(req.clone(), &[Side::global(), Side::project("precheck")])?;
+    if caller.session_id.as_deref().is_none_or(str::is_empty) {
+        return Err(crate::error::CoreError::not_allowed(
+            memory::write::NO_SESSION_REFUSAL,
+        ));
+    }
+    Ok(())
+}
+
+const FIELD_OPTS: [&str; 4] = ["--name", "--description", "--type", "--body"];
+
 pub(crate) async fn cmd_add(ctx: CliCtx, args: Vec<String>) -> CliRunResult {
+    let opts = ["--scope", "--name", "--description", "--type", "--body"];
+    if let Err(m) = check_args(&args, 0, &opts) {
+        return reject(m);
+    }
     let (scope, fields) = match (str_option(&args, "--scope"), fields(&args)) {
         (Ok(s), Ok(f)) => (s, f),
         (Err(m), _) | (_, Err(m)) => return reject(m),
@@ -141,6 +170,9 @@ pub(crate) async fn cmd_update(ctx: CliCtx, args: Vec<String>) -> CliRunResult {
         Ok(n) => n.to_owned(),
         Err(r) => return r,
     };
+    if let Err(m) = check_args(&args, 1, &FIELD_OPTS) {
+        return reject(m);
+    }
     let fields = match fields(&args[1..]) {
         Ok(f) => f,
         Err(m) => return reject(m),
@@ -160,6 +192,9 @@ pub(crate) async fn cmd_delete(ctx: CliCtx, args: Vec<String>) -> CliRunResult {
         Ok(n) => n.to_owned(),
         Err(r) => return r,
     };
+    if let Err(m) = check_args(&args, 1, &[]) {
+        return reject(m);
+    }
     write_cmd(
         ctx,
         WriteRequest::Delete {

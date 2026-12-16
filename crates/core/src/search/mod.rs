@@ -2,6 +2,7 @@
 //!
 //! 세션은 제목만, 대화는 AgentBridge가 저장한 기록 세 곳(`turns.jsonl`의 원문 턴, `ir.json`의 요약, `archive/`의 스냅샷)만
 //! 본다. 하니스 원본은 읽지 않는다. 글자 일치는 대소문자를 가리지 않는 부분 문자열이고, 입력 전체를 한 덩어리로 본다.
+//! 대상은 요청한 화면이 연 워크스페이스와 요청 id의 교집합이다(spec/02 6.4절 '열린 워크스페이스').
 //! 결과는 `workspaceIds` 순서대로 모으고(워크스페이스 안은 원문 턴 새것부터 → 요약 → 스냅샷 새것부터), 종류마다 100건에서 멈춘다.
 
 use std::path::Path;
@@ -223,19 +224,36 @@ pub fn search_blocking(paths: &Paths, text: &str, workspace_ids: &[String]) -> S
     out
 }
 
+/// 요청한 화면이 연 워크스페이스(`host.workspaces.set`)와 요청 id의 교집합을 검색한다(요청한 순서, 겹치면 한 번).
+/// 화면 연결이 아니거나 이미 끊긴 화면이면 열린 범위를 알 수 없으므로 거절한다.
 pub async fn query(
     core: &Core,
+    host_id: Option<&str>,
     text: String,
     workspace_ids: Vec<String>,
 ) -> Result<SearchQueryResult, CoreError> {
+    let open = host_id
+        .and_then(|h| core.host(h))
+        .map(|h| h.workspaces)
+        .ok_or_else(|| CoreError::not_allowed("search.query는 워크스페이스를 연 화면만 부른다"))?;
+    let ids: Vec<String> = workspace_ids
+        .into_iter()
+        .filter(|w| open.contains(w))
+        .collect();
     let paths = core.paths().clone();
-    tokio::task::spawn_blocking(move || search_blocking(&paths, &text, &workspace_ids))
+    tokio::task::spawn_blocking(move || search_blocking(&paths, &text, &ids))
         .await
         .map_err(|e| CoreError::failed(format!("검색이 멈췄다: {e}")))
 }
 
 pub fn register(r: &mut Registry) {
     r.handle::<methods::SearchQuery, _, _>(|ctx, p| async move {
-        query(&ctx.core, p.text, p.workspace_ids).await
+        query(
+            &ctx.core,
+            ctx.conn.host_id.as_deref(),
+            p.text,
+            p.workspace_ids,
+        )
+        .await
     });
 }

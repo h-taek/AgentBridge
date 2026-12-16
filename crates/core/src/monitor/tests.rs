@@ -396,3 +396,43 @@ async fn set_for_unregistered_workspace_is_refused_without_files() {
     assert_eq!(list_items(&fx.core, "ghost").await.unwrap(), vec![]);
     assert!(list_items(&fx.core, "../x").await.is_err());
 }
+
+// 잡는 결함: `monitor set`·`remove`가 `monitor.changed`를 그 워크스페이스를 연 화면에 보내지 않거나(탭이 안 그려진다), 다른
+// 워크스페이스만 연 화면에도 보낸다. 바뀐 게 없는 `remove`는 보내지 않는다.
+#[tokio::test]
+async fn monitor_changed_goes_only_to_hosts_with_that_workspace_open() {
+    use crate::server::conn::ConnShared;
+    use std::sync::Arc;
+    let fx = Fx::new();
+    let (open, other) = (Arc::new(ConnShared::new(1)), Arc::new(ConnShared::new(2)));
+    let h1 = fx.core.attach_host(None, open.clone()).unwrap();
+    let h2 = fx.core.attach_host(None, other.clone()).unwrap();
+    fx.core.set_host_workspaces(&h1, vec!["w1".into()]).await;
+    fx.core.set_host_workspaces(&h2, vec!["w9".into()]).await;
+    let next = |c: Arc<ConnShared>| async move {
+        let line = tokio::time::timeout(std::time::Duration::from_millis(300), c.outbox.next())
+            .await
+            .ok()
+            .flatten()?;
+        c.outbox.done_writing(line.len());
+        serde_json::from_slice::<Value>(&line).ok()
+    };
+    let text = r#"{"kind":"text","title":"t","text":"x"}"#;
+    assert_eq!(
+        fx.run(&["monitor", "set", "a", "--json", text])
+            .await
+            .exit_code,
+        0
+    );
+    let ev = next(open.clone()).await.expect("monitor.changed");
+    assert_eq!(ev["method"], "monitor.changed");
+    assert_eq!(ev["params"]["workspaceId"], "w1");
+    fx.run(&["monitor", "remove", "a"]).await;
+    assert_eq!(
+        next(open.clone()).await.unwrap()["method"],
+        "monitor.changed"
+    );
+    fx.run(&["monitor", "remove", "a"]).await; // 없는 키: 바뀐 것 없음
+    assert!(next(open).await.is_none());
+    assert!(next(other).await.is_none());
+}

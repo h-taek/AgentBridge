@@ -15,7 +15,9 @@
 |---|---|---|---|
 | `snapshot-only` · `context` | `저장된 작업 상태가 없다. 아직 압축된 맥락이 쌓이지 않았다.` | 최신 스냅샷의 요약을 같은 형식으로 낸다 | 작업 지시 '`context`의 IR은 `compaction::get_context`(irSource 포함)로', spec/03 5.3절 `context.get`('IR이 없으면 최신 스냅샷의 IR') |
 
-이 줄은 `expected.json`에 TS 값이 그대로 있고, 시험(`golden_tests::exception`)이 Rust의 출력이 위 조건을 만족하는지 따로 본다.
+| 모든 장면 · `turns --last`(값 없음) | `agentbridge: --last에는 1 이상의 정수가 온다` | `agentbridge: --last에 값이 없다` | spec/02 4.1절 '값이 필요한 옵션에 값이 없거나 다음이 `--`로 시작하면 `<옵션>에 값이 없다`' |
+
+이 표의 명령은 `expected.json`에 TS 값이 그대로 있고, 시험(`golden_tests::exception`)이 Rust의 출력이 표의 Rust 칸을 만족하는지 따로 본다.
 
 ## golden에 넣지 않은 것 (spec이 새로 정했거나 TS에 없는 것)
 

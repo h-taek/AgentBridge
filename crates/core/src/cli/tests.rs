@@ -348,3 +348,190 @@ async fn status_lists_every_section_for_all_three_harnesses() {
         assert!(out.contains(&format!("- {h:<7}")), "{h}");
     }
 }
+
+fn git(dir: &Path, args: &[&str]) {
+    let out = std::process::Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args(args)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{args:?}: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+// 잡는 결함: 모르는 옵션·남는 인자·겹친 옵션을 버리고 쓰기가 실행돼, 오타 난 `memory delete <이름> --bogus`가 기억을 지운다.
+#[tokio::test]
+async fn memory_writes_with_unknown_arguments_are_refused_and_change_nothing() {
+    let fx = Fx::new();
+    fx.run(Some("main"), ADD).await;
+    let before = fx.global_docs();
+    let mut add_bogus = ADD.to_vec();
+    add_bogus.extend(["--bogus", "x"]);
+    let mut add_dup = ADD.to_vec();
+    add_dup.extend(["--name", "other"]);
+    let cases: Vec<(Vec<&str>, &str)> = vec![
+        (
+            vec!["memory", "delete", "my-rule", "--bogus"],
+            "agentbridge: 알 수 없는 옵션이다: --bogus\n",
+        ),
+        (
+            vec!["memory", "delete", "my-rule", "--name", "x"],
+            "agentbridge: 알 수 없는 옵션이다: --name\n",
+        ),
+        (
+            vec!["memory", "delete", "my-rule", "extra"],
+            "agentbridge: 알 수 없는 인자다: extra\n",
+        ),
+        (
+            vec!["memory", "update", "my-rule", "--bogus", "v"],
+            "agentbridge: 알 수 없는 옵션이다: --bogus\n",
+        ),
+        (
+            vec![
+                "memory", "update", "my-rule", "--body", "새", "--scope", "global",
+            ],
+            "agentbridge: 알 수 없는 옵션이다: --scope\n",
+        ),
+        (add_bogus, "agentbridge: 알 수 없는 옵션이다: --bogus\n"),
+        (add_dup, "agentbridge: --name이 두 번 왔다\n"),
+        (
+            vec!["memory", "add", "stray", "--scope", "global"],
+            "agentbridge: 알 수 없는 인자다: stray\n",
+        ),
+    ];
+    for (argv, want) in cases {
+        let r = fx.run(Some("main"), &argv).await;
+        assert_eq!((r.exit_code, r.stderr.as_str()), (2, want), "{argv:?}");
+        assert!(r.stdout.is_empty(), "{argv:?}");
+    }
+    assert_eq!(fx.global_docs(), before);
+    let r = fx.run(Some("main"), &["memory", "read", "my-rule"]).await;
+    assert!(r.stdout.contains("본문이다"), "{}", r.stdout);
+}
+
+// 잡는 결함: 이미 경로 키로 쓰던 프로젝트에 origin이 생긴 뒤 잘못된 쓰기를 부르면, 거절(종료 코드 2)하기 전에 프로젝트 기억 폴더를
+// origin 키로 옮겨 놓는다. 거절은 디스크를 건드리지 않아야 한다. 올바른 쓰기는 그대로 옮긴다.
+#[tokio::test]
+async fn rejected_memory_write_does_not_adopt_project_folder() {
+    let tmp = tempfile::tempdir().unwrap();
+    let core = core_in(&tmp.path().join("home"));
+    let repo = tmp.path().join("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    git(&repo, &["init", "-q"]);
+    let ws = core.paths().workspace_dir("repo-1234");
+    std::fs::create_dir_all(&ws).unwrap();
+    std::fs::write(
+        ws.join("workspace.json"),
+        json!({ "workspacePath": repo, "sessions": [{ "sessionId": "main" }] }).to_string(),
+    )
+    .unwrap();
+    let path_dir = core
+        .paths()
+        .project_dir(&crate::git_remote::profile_id_for_path(&repo));
+    std::fs::create_dir_all(path_dir.join("docs")).unwrap();
+    std::fs::write(
+        path_dir.join("docs/kept.md"),
+        "---\nname: kept\ndescription: d\nmetadata:\n  type: user\n---\n\nb\n",
+    )
+    .unwrap();
+    git(
+        &repo,
+        &[
+            "remote",
+            "add",
+            "origin",
+            "https://github.com/acme/repo.git",
+        ],
+    );
+
+    let run_ws = |session: Option<&'static str>, argv: Vec<&'static str>| {
+        let (core, ws) = (core.clone(), ws.clone());
+        async move { run(&core, &ws, "repo-1234", session, &argv).await }
+    };
+    let bad: Vec<(Option<&str>, Vec<&str>)> = vec![
+        (
+            Some("main"),
+            vec![
+                "memory",
+                "add",
+                "--scope",
+                "global",
+                "--name",
+                "Bad",
+                "--description",
+                "d",
+                "--type",
+                "user",
+                "--body",
+                "b",
+            ],
+        ),
+        (Some("main"), vec!["memory", "delete", "kept", "--bogus"]),
+        (Some("main"), vec!["memory", "update", "kept"]),
+        (
+            None,
+            vec![
+                "memory",
+                "add",
+                "--scope",
+                "global",
+                "--name",
+                "ok",
+                "--description",
+                "d",
+                "--type",
+                "user",
+                "--body",
+                "b",
+            ],
+        ),
+    ];
+    for (session, argv) in bad {
+        let r = run_ws(session, argv.clone()).await;
+        assert_eq!(r.exit_code, 2, "{argv:?}: {}", r.stderr);
+        assert!(
+            path_dir.join("docs/kept.md").exists(),
+            "{argv:?}: 경로 키 폴더가 옮겨졌다"
+        );
+    }
+    let r = run_ws(
+        Some("main"),
+        vec![
+            "memory",
+            "add",
+            "--scope",
+            "global",
+            "--name",
+            "ok",
+            "--description",
+            "d",
+            "--type",
+            "user",
+            "--body",
+            "b",
+        ],
+    )
+    .await;
+    assert_eq!(r.exit_code, 0, "{}", r.stderr);
+    assert!(!path_dir.exists(), "올바른 쓰기는 옛 방식대로 옮긴다");
+}
+
+// 잡는 결함: `turns --last`에 값이 없거나 다음이 옵션인데 정수 오류 문구가 나간다(spec/02 4.1절은 '값이 없다').
+#[tokio::test]
+async fn turns_last_without_value_says_value_missing() {
+    let fx = Fx::new();
+    for argv in [&["turns", "--last"][..], &["turns", "--last", "--full"]] {
+        let r = fx.run(Some("main"), argv).await;
+        assert_eq!(
+            (r.exit_code, r.stderr.as_str()),
+            (2, "agentbridge: --last에 값이 없다\n"),
+            "{argv:?}"
+        );
+    }
+    let r = fx.run(Some("main"), &["turns", "--last", "0"]).await;
+    assert_eq!(r.stderr, "agentbridge: --last에는 1 이상의 정수가 온다\n");
+}
