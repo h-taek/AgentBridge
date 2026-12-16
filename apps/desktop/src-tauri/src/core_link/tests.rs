@@ -1661,6 +1661,36 @@ async fn undrawn_output_over_4mib_is_dropped_with_a_resync_until_the_session_is_
     assert_eq!(resyncs, [json!({ "type": "resync", "sessionId": "s1" })]);
 }
 
+// 잡는 결함: 지워진 세션은 화면이 core에 떼지 않고(release) 놓으므로, 백엔드가 그 세션의 붙음·붙기 번호·그리지 않은 출력을
+// 계속 쥐어 세션을 지울 때마다 쌓인다.
+#[tokio::test]
+async fn a_removed_session_is_no_longer_tracked() {
+    let (_d, sock) = setup();
+    let m = M::new(&sock, NEW);
+    let core = m.start_core(NEW);
+    core.handle_with("session.open", |_, _, _| {
+        Some(json!({ "snapshot": { "seq": 0, "dataBase64": "" }, "cols": 80, "rows": 24, "running": true }))
+    });
+    let c = client(&m, NEW, Opts::default());
+    c.start();
+    wait_for(|| c.ready(), "ready").await;
+    let open = c.send(
+        "session.open",
+        json!({ "sessionId": "s1", "cols": 80, "rows": 24 }),
+    );
+    c.result(open).await.unwrap();
+    core.emit(
+        "session.output",
+        json!({ "sessionId": "s1", "seq": 1, "dataBase64": "QQ==" }),
+    );
+    wait_for(|| !c.events("session.output").is_empty(), "출력").await;
+    assert!(c.link.tracks_session("s1"));
+
+    core.emit("session.removed", json!({ "sessionId": "s1" }));
+    wait_for(|| !c.events("session.removed").is_empty(), "삭제 알림").await;
+    assert!(!c.link.tracks_session("s1"));
+}
+
 // ─── 검토 라운드 1 ───
 
 fn alive_tasks() -> usize {

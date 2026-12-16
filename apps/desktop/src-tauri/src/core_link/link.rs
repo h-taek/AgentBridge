@@ -473,6 +473,18 @@ impl Link {
         })
     }
 
+    /// 시험용: 이 세션을 아직 추적하는가(붙음·붙기 번호·늦은 붙기·그리지 않은 출력).
+    #[cfg(test)]
+    pub(super) fn tracks_session(&self, session: &str) -> bool {
+        let mut st = self.lock();
+        st.undrawn.contains_key(session)
+            || st.live_conn().is_some_and(|c| {
+                c.attached.contains(session)
+                    || c.open_gens.contains_key(session)
+                    || c.stray.contains_key(session)
+            })
+    }
+
     fn lock(&self) -> MutexGuard<'_, State> {
         self.st.lock().unwrap_or_else(|e| e.into_inner())
     }
@@ -1365,6 +1377,15 @@ impl Link {
                 // core가 내려간다. 소켓이 닫히기 전 지금 끊김을 알리고, 그 사이 요청은 다음 연결을 기다린다.
                 if st.phase == Phase::Ready {
                     self.set_phase(st, Phase::Connecting);
+                }
+            }
+            "session.removed" => {
+                // 지워진 세션은 화면이 core에 떼지 않고 놓는다(release). 이 연결의 추적도 지운다.
+                if let Some(sid) = param("sessionId").and_then(Value::as_str) {
+                    conn.attached.remove(sid);
+                    conn.stray.remove(sid);
+                    conn.open_gens.remove(sid);
+                    st.undrawn.remove(sid);
                 }
             }
             "notice" if param("kind") == Some(&json!("recovery-failed")) => {
