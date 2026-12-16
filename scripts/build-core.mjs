@@ -2,8 +2,10 @@
 // core 실행 파일 빌드.
 //   1. packages/ui 빌드(짚기 스크립트 번들 → packages/ui/dist/picker.js, core가 실행 파일에 넣는다)
 //   2. cargo build --release -p agentbridge (버전 문자열을 AGENTBRIDGE_BUILD_VERSION으로 넘겨 컴파일 시점에 박는다)
-//   3. target/release/agentbridge → apps/extension/bin/agentbridge, apps/desktop/src-tauri/bin/agentbridge(데스크톱 앱이 싣는 core)
-//   4. agentbridge settings-schema > schemas/settings.schema.json (저장소 루트 — 매니페스트 기준 경로)
+//   3. target/release/agentbridge → 대상 자리에 둔다: 익스텐션 apps/extension/bin/agentbridge, 데스크톱 apps/desktop/src-tauri/bin/agentbridge
+//   4. (익스텐션 대상만) agentbridge settings-schema > schemas/settings.schema.json (저장소 루트 — 매니페스트 기준 경로)
+//
+// 대상: `--extension`(기본), `--desktop`. 둘을 함께 줄 수 있다. 대상을 주지 않으면 익스텐션이라 익스텐션 패키징 흐름은 그대로다.
 //
 // 버전: 개발 빌드는 '<package.json version>+dev.<빌드 시각 UTC YYYYMMDDHHmmssSSS>.<무작위 4자>'(입력이 바뀔 때만 새로 짓는다),
 // `--dist`면 배포 빌드라 semver만. cargo만으로 만든 빌드는 '<version>+dev.local'이다(crates/core/build.rs).
@@ -15,6 +17,8 @@ import { fileURLToPath } from 'node:url';
 
 const repo = resolve(fileURLToPath(new URL('..', import.meta.url)));
 const dist = process.argv.includes('--dist');
+const wantDesktop = process.argv.includes('--desktop');
+const wantExtension = process.argv.includes('--extension') || !wantDesktop;
 
 const semver = JSON.parse(readFileSync(join(repo, 'package.json'), 'utf8')).version;
 
@@ -79,11 +83,17 @@ function place(binDir) {
   return target;
 }
 
-const exe = place(join(repo, 'apps/extension/bin'));
-place(join(repo, 'apps/desktop/src-tauri/bin'));
+const placed = [];
+if (wantExtension) {
+  const exe = place(join(repo, 'apps/extension/bin'));
+  const schema = execFileSync(exe, ['settings-schema'], { encoding: 'utf8' });
+  mkdirSync(join(repo, 'schemas'), { recursive: true });
+  writeFileSync(join(repo, 'schemas/settings.schema.json'), schema);
+  placed.push('apps/extension/bin/agentbridge', 'schemas/settings.schema.json');
+}
+if (wantDesktop) {
+  place(join(repo, 'apps/desktop/src-tauri/bin'));
+  placed.push('apps/desktop/src-tauri/bin/agentbridge');
+}
 
-const schema = execFileSync(exe, ['settings-schema'], { encoding: 'utf8' });
-mkdirSync(join(repo, 'schemas'), { recursive: true });
-writeFileSync(join(repo, 'schemas/settings.schema.json'), schema);
-
-console.log(`build-core: ${version} → apps/extension/bin/agentbridge, apps/desktop/src-tauri/bin/agentbridge, schemas/settings.schema.json`);
+console.log(`build-core: ${version} → ${placed.join(', ')}`);

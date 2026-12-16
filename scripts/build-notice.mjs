@@ -1,14 +1,16 @@
 #!/usr/bin/env node
-// 제3자 라이선스 고지(NOTICE) 생성. 패키징 때 NOTICE 둘을 만든다(spec/03 1절). 저장소에는 두지 않는다.
+// 제3자 라이선스 고지(NOTICE) 생성. 패키징 때 대상별 NOTICE를 만든다(spec/03 1절). 저장소에는 두지 않는다.
+// 대상: `--extension`(기본), `--desktop`. 둘을 함께 줄 수 있다. 대상을 주지 않으면 익스텐션이라 익스텐션 패키징 흐름
+// (vscode:prepublish)은 데스크톱 의존(cargo·vite)을 전혀 건드리지 않는다.
 //
-// 저장소 루트 NOTICE(익스텐션 패키지용):
+// 저장소 루트 NOTICE(익스텐션 패키지용, `--extension`):
 //   1. agentbridge 실행 파일에 링크되는 Rust 크레이트 전부(벤더 crates/vt100 포함)
 //      — `cargo metadata --offline`의 resolve 그래프에서 agentbridge의 normal 의존만(빌드 의존·dev 의존은 뺀다),
 //        이 기기의 호스트 플랫폼에 걸리는 것만 센다. 이름·버전·license 식과 각 크레이트 폴더의 라이선스 파일 원문.
 //   2. VSIX에 실리는 npm 코드 — esbuild가 익스텐션 번들(src/extension.ts)·보드 웹뷰 번들(board.ts)에 실제로 넣은 패키지(metafile)와
 //      out/vendor로 복사되는 xterm 에셋(apps/extension/vendor.mjs). 각 패키지의 라이선스 파일 원문.
 //
-// apps/desktop/src-tauri/resources/NOTICE(데스크톱 앱 묶음용):
+// apps/desktop/src-tauri/resources/NOTICE(데스크톱 앱 묶음용, `--desktop`). 먼저 데스크톱 Cargo 의존을 내려받아(`cargo fetch --locked`) 둔다:
 //   1. agentbridge 실행 파일의 Rust 크레이트(위 1)와 데스크톱 앱(apps/desktop/src-tauri)에 링크되는 Rust 크레이트. 같은 이름·버전은 한 번만 싣는다.
 //   2. 데스크톱 프런트 번들(vite 빌드)에 실제로 들어간 npm 패키지. vite 빌드의 모듈 그래프에서 읽는다.
 //
@@ -24,6 +26,8 @@ import { build } from 'esbuild';
 import { XTERM_VENDOR } from '../apps/extension/vendor.mjs';
 
 const repo = resolve(fileURLToPath(new URL('..', import.meta.url)));
+const wantDesktop = process.argv.includes('--desktop');
+const wantExtension = process.argv.includes('--extension') || !wantDesktop;
 const out = join(repo, 'NOTICE');
 const desktop = join(repo, 'apps/desktop');
 const desktopOut = join(desktop, 'src-tauri/resources/NOTICE');
@@ -211,52 +215,61 @@ function compose({ title, product, rustTitle, npmTitle, rust, npm }) {
 
 const sortByName = (a, b) => a.name.localeCompare(b.name) || a.version.localeCompare(b.version);
 
-// 저장소 루트 NOTICE — 익스텐션 패키지용.
 const rust = rustEntries('agentbridge');
-const npm = (await bundledPackageDirs()).map(npmEntry).sort((a, b) => a.name.localeCompare(b.name));
-requireEntries([[rust, 'vt100'], [rust, 'tokio'], [npm, '@xterm/xterm']]);
-writeFileSync(
-  out,
-  compose({
-    title: 'AgentBridge',
-    rustTitle: 'Rust crates linked into the agentbridge executable',
-    npmTitle: 'npm packages bundled into the extension',
-    rust,
-    npm,
-  }),
-);
-
-// apps/desktop/src-tauri/resources/NOTICE — 데스크톱 앱 묶음용(agentbridge 실행 파일을 함께 싣는다).
-const desktopRust = [
-  ...new Map(
-    [...rust, ...rustEntries('agentbridge-desktop', 'apps/desktop/src-tauri/Cargo.toml')].map((e) => [`${e.name}@${e.version}`, e]),
-  ).values(),
-].sort(sortByName);
-const desktopNpm = (await desktopPackageDirs()).map(npmEntry).sort((a, b) => a.name.localeCompare(b.name));
-requireEntries([[desktopRust, 'vt100'], [desktopRust, 'tauri'], [desktopRust, 'tokio'], [desktopNpm, 'solid-js']]);
-mkdirSync(dirname(desktopOut), { recursive: true });
-writeFileSync(
-  desktopOut,
-  compose({
-    title: 'AgentBridge Desktop',
-    rustTitle: 'Rust crates linked into the agentbridge executable and the desktop app',
-    npmTitle: 'npm packages bundled into the desktop app front end',
-    rust: desktopRust,
-    npm: desktopNpm,
-  }),
-);
-
-const missing = [
-  ...rust.map((e) => ['crate', e]),
-  ...npm.map((e) => ['npm', e]),
-  ...desktopRust.filter((e) => !rust.includes(e)).map((e) => ['crate', e]),
-  ...desktopNpm.map((e) => ['npm', e]),
-].filter(([, e]) => e.files.length === 0);
 const reported = new Set();
-for (const [kind, e] of missing) {
-  const line = `build-notice: no license file — ${kind} ${e.name} ${e.version} (${e.license}) ${e.repository}`;
-  if (!reported.has(line)) console.error(line);
-  reported.add(line);
+let missingCount = 0;
+function reportMissing(entries, kind) {
+  for (const e of entries.filter((x) => x.files.length === 0)) {
+    const line = `build-notice: no license file — ${kind} ${e.name} ${e.version} (${e.license}) ${e.repository}`;
+    if (!reported.has(line)) console.error(line);
+    reported.add(line);
+  }
 }
-console.log(`build-notice: ${rust.length} crates, ${npm.length} npm packages, ${missing.filter(([, e]) => rust.includes(e) || npm.includes(e)).length} without a license file → NOTICE`);
-console.log(`build-notice: ${desktopRust.length} crates, ${desktopNpm.length} npm packages → apps/desktop/src-tauri/resources/NOTICE`);
+
+if (wantExtension) {
+  // 저장소 루트 NOTICE — 익스텐션 패키지용.
+  const npm = (await bundledPackageDirs()).map(npmEntry).sort((a, b) => a.name.localeCompare(b.name));
+  requireEntries([[rust, 'vt100'], [rust, 'tokio'], [npm, '@xterm/xterm']]);
+  writeFileSync(
+    out,
+    compose({
+      title: 'AgentBridge',
+      rustTitle: 'Rust crates linked into the agentbridge executable',
+      npmTitle: 'npm packages bundled into the extension',
+      rust,
+      npm,
+    }),
+  );
+  reportMissing(rust, 'crate');
+  reportMissing(npm, 'npm');
+  missingCount = [...rust, ...npm].filter((e) => e.files.length === 0).length;
+  console.log(`build-notice: ${rust.length} crates, ${npm.length} npm packages, ${missingCount} without a license file → NOTICE`);
+}
+
+if (wantDesktop) {
+  // apps/desktop/src-tauri/resources/NOTICE — 데스크톱 앱 묶음용(agentbridge 실행 파일을 함께 싣는다).
+  // cargo metadata --offline이 읽을 크레이트 소스를 먼저 받아 둔다(이미 있으면 바로 끝난다).
+  execFileSync('cargo', ['fetch', '--locked', '--manifest-path', 'apps/desktop/src-tauri/Cargo.toml'], { cwd: repo, stdio: 'inherit' });
+  const desktopRust = [
+    ...new Map(
+      [...rust, ...rustEntries('agentbridge-desktop', 'apps/desktop/src-tauri/Cargo.toml')].map((e) => [`${e.name}@${e.version}`, e]),
+    ).values(),
+  ].sort(sortByName);
+  const desktopNpm = (await desktopPackageDirs()).map(npmEntry).sort((a, b) => a.name.localeCompare(b.name));
+  requireEntries([[desktopRust, 'vt100'], [desktopRust, 'tauri'], [desktopRust, 'tokio'], [desktopNpm, 'solid-js']]);
+  mkdirSync(dirname(desktopOut), { recursive: true });
+  writeFileSync(
+    desktopOut,
+    compose({
+      title: 'AgentBridge Desktop',
+      rustTitle: 'Rust crates linked into the agentbridge executable and the desktop app',
+      npmTitle: 'npm packages bundled into the desktop app front end',
+      rust: desktopRust,
+      npm: desktopNpm,
+    }),
+  );
+  reportMissing(desktopRust, 'crate');
+  reportMissing(desktopNpm, 'npm');
+  const desktopMissing = [...desktopRust, ...desktopNpm].filter((e) => e.files.length === 0).length;
+  console.log(`build-notice: ${desktopRust.length} crates, ${desktopNpm.length} npm packages, ${desktopMissing} without a license file → apps/desktop/src-tauri/resources/NOTICE`);
+}
