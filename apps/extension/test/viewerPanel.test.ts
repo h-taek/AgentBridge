@@ -297,12 +297,12 @@ describe('views/viewerPanel — core 뷰어', () => {
     assert.deepEqual(list, [{ sessionId: 'sub1', name: 'Sub 1', model: 'codex' }]);
     send({ t: 'pageReady', url: '/docs/a.html', nav: 1 });
     await tick();
-    send({ t: 'send', sessionId: 'sub1', note: '고쳐 줘', nav: 1, el: EL(7) });
+    send({ t: 'send', req: 7, sessionId: 'sub1', note: '고쳐 줘', nav: 1, el: EL(7) });
     await tick();
     assert.deepEqual(core.calls.find((c) => c.method === 'session.sendPrompt')?.params, {
       sessionId: 'sub1', text: 'docs/a.html|7|고쳐 줘',
     });
-    assert.deepEqual(posted.filter((m) => m.t === 'sent').at(-1), { t: 'sent', ok: true });
+    assert.deepEqual(posted.filter((m) => m.t === 'sent').at(-1), { t: 'sent', req: 7, ok: true });
   });
 
   it('선택창이 열려 있는 동안 sessions.changed로 후보를 다시 센다', async () => {
@@ -434,6 +434,30 @@ describe('views/viewerPanel — core 뷰어', () => {
     assert.equal(core.calls.filter((c) => c.method === 'session.list').length - before, 1, '구독은 하나뿐이다');
   });
 
+  it('구독으로 시작한 후보 조회도 선택창 회차를 따라, 닫고 다시 연 뒤 온 옛 답이 새 후보를 덮지 않는다', async () => {
+    const item = (id: string) => ({ ...sub1, sessionId: id, title: id });
+    const waiting: Array<(v: unknown[]) => void> = [];
+    let mode: 'fast' | 'slow' = 'fast';
+    const { core, posted, send } = mount({
+      'session.list': () => (mode === 'fast' ? [item(waiting.length ? 'second' : 'first')] : new Promise((r) => { waiting.push(r as never); })) as never,
+    });
+    send({ t: 'origin', origin });
+    await tick();
+    send({ t: 'pickSession' });
+    await tick();
+    mode = 'slow';
+    core.emit('sessions.changed', { workspaceId: 'w1' }); // 첫 회차 구독이 늦은 조회를 시작한다
+    await tick();
+    send({ t: 'pickerClosed' });
+    mode = 'fast';
+    send({ t: 'pickSession' });
+    await tick();
+    waiting[0]([item('stale')]);
+    await tick();
+    const last = posted.filter((m) => m.t === 'sessions').at(-1)?.list as Array<{ sessionId: string }>;
+    assert.equal(last.some((x) => x.sessionId === 'stale'), false);
+  });
+
   // ── 구독 수명 ──
   it('후보 조회를 기다리는 사이 선택창이 닫히면 sessions.changed 구독을 걸지 않는다', async () => {
     let release: (v: never[]) => void = () => undefined;
@@ -549,6 +573,17 @@ describe('views/viewerPanel — 웹뷰 메시지 경계(실행)', () => {
     assert.equal(h.sets['panel.hidden'], false);
     h.dispatch({ source: h.frameWin, origin: SERVER, data: { ab: 'ready', url: '/docs/b.html' } });
     assert.equal(h.sets['panel.hidden'], true);
+  });
+
+  it('지금 패널이 보낸 요청이 아닌 sent 답(옛 요청의 성공 답)은 새 요소 패널을 닫지 않는다', () => {
+    const SERVER = 'http://127.0.0.1:51234';
+    const h = runWebviewScript(scriptBody(buildViewerHtml(ASSETS, CSP, 51234, SERVER + '/docs/a.html')), 'vscode-webview://abc');
+    const el = { line: 4, lineIsAncestor: false, selector: 'p', tag: 'p', text: 't' };
+    h.dispatch({ source: h.frameWin, origin: SERVER, data: { ab: 'pick', el, rect: { x: 1, y: 1, w: 1, h: 1 } } });
+    assert.equal(h.sets['panel.hidden'], false);
+    h.dispatch({ source: {}, origin: 'vscode-webview://abc', data: { t: 'sent', req: 1, ok: true } });
+    h.dispatch({ source: {}, origin: 'vscode-webview://abc', data: { t: 'sent', ok: true } });
+    assert.equal(h.sets['panel.hidden'], false, '요청 번호가 안 맞는 답은 무시한다');
   });
 
   it('짚은 요소가 형태에 맞지 않으면 패널을 열지 않는다', () => {

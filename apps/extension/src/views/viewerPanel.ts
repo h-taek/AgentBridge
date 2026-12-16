@@ -35,6 +35,8 @@ interface FromWebview {
   origin?: string;
   /** 페이지 이동 번호. 웹뷰가 이동마다 올린다(pageReady·send가 싣는다). */
   nav?: number;
+  /** 보내기 요청 번호. 웹뷰가 보낼 때마다 올리고 sent 답이 그대로 싣는다. */
+  req?: number;
   url?: string;
   sessionId?: string;
   el?: PickedElement;
@@ -354,7 +356,7 @@ class Viewer {
         await this.pushSessions(true, epoch);
         // 조회를 기다리는 사이 선택창이 닫혔거나(다시 열렸어도 다른 회차) 웹뷰가 바뀌었으면 구독을 걸지 않는다.
         if (gen !== this.gen || this.disposed || !this.pickOpen || epoch !== this.pickEpoch) return;
-        this.pickSub ??= this.api.on('sessions.changed', () => void this.pushSessions(false));
+        this.pickSub ??= this.api.on('sessions.changed', () => void this.pushSessions(false, epoch));
         return;
       }
       case 'pickerClosed':
@@ -444,17 +446,18 @@ class Viewer {
   }
 
   private async send(msg: FromWebview): Promise<void> {
+    const req = msg.req;
     const sessionId = msg.sessionId ?? '';
     const el = msg.el;
     if (!sessionId || !isPickedElement(el)) return;
     // 지금 페이지가 확인되기 전(또는 다른 이동의 요소)이면 직전 페이지 경로로 보내게 되므로 막는다.
     if (msg.nav !== this.confirmedNav) {
-      this.post({ t: 'sent', ok: false, error: vscode.l10n.t('The page is still being checked. Try again in a moment.') });
+      this.post({ t: 'sent', req, ok: false, error: vscode.l10n.t('The page is still being checked. Try again in a moment.') });
       return;
     }
     const session = this.sessions.find((s) => s.sessionId === sessionId);
     if (!session || !session.alive) {
-      this.post({ t: 'sent', ok: false, error: vscode.l10n.t('Session is not running') });
+      this.post({ t: 'sent', req, ok: false, error: vscode.l10n.t('Session is not running') });
       return;
     }
     // 문서 경로는 고른 세션의 작업 디렉터리 기준이다. 세션마다 답이 다를 수 있어 고른 뒤에 센다.
@@ -469,8 +472,8 @@ class Viewer {
     }
     this.post(
       ok
-        ? { t: 'sent', ok: true }
-        : { t: 'sent', ok: false, error: vscode.l10n.t('Could not send to that session') },
+        ? { t: 'sent', req, ok: true }
+        : { t: 'sent', req, ok: false, error: vscode.l10n.t('Could not send to that session') },
     );
   }
 
@@ -812,6 +815,7 @@ if (!SERVER_ORIGIN) {
   let nav = { stack: [], idx: -1, off: false, expect: null };
   let z = 100;
   let ready = false;          // 짚기 스크립트가 떴고 호스트가 그 페이지를 확인했다
+  let reqSeq = 0, pendingReq = 0; // 보내기 요청 번호와 답을 기다리는 번호
   let navSeq = 0;             // 페이지 이동 번호(짚기 스크립트가 ready를 알릴 때마다 오른다)
   let gotReady = false;       // 이번 페이지 이동에서 준비 신호를 받았나
   let offTimer = 0;
@@ -910,7 +914,7 @@ if (!SERVER_ORIGIN) {
   const setPanel = (open) => {
     panel.hidden = !open;
     if (!open) {
-      picked = null; note.value = ''; warn.hidden = true; closePicker();
+      picked = null; pendingReq = 0; note.value = ''; warn.hidden = true; closePicker();
       detail.hidden = true; more.classList.remove('open');
       send.disabled = false;
     }
@@ -1064,7 +1068,8 @@ if (!SERVER_ORIGIN) {
     if (!picked || !sessionId || send.disabled) return;
     // 답이 올 때까지 잠근다. 엔터와 클릭이 겹치면 같은 요소가 두 번 간다.
     send.disabled = true;
-    vs.postMessage({ t: 'send', sessionId: sessionId, el: picked.el, note: note.value, nav: picked.nav });
+    pendingReq = ++reqSeq;
+    vs.postMessage({ t: 'send', req: pendingReq, sessionId: sessionId, el: picked.el, note: note.value, nav: picked.nav });
   });
   note.addEventListener('keydown', (e) => {
     if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send.click(); }
@@ -1132,6 +1137,9 @@ if (!SERVER_ORIGIN) {
         fresh.hidden = false;
         fitBar();
       } else if (d.t === 'sent') {
+        // 지금 패널이 보낸 요청의 답만 적용한다 — 이동 뒤 새 요소에 쓰는 중 도착한 옛 답이 패널을 닫지 못하게.
+        if (!d.req || d.req !== pendingReq) return;
+        pendingReq = 0;
         send.disabled = false;
         if (d.ok) setPanel(false);
         else { warn.textContent = d.error || ''; warn.hidden = false; }
