@@ -36,7 +36,6 @@ export interface SessionDeps {
 
 /** 안내 문구(i18n). */
 export interface SessionTexts {
-  createFailed(reason: string): string;
   openFailed(reason: string): string;
   exited(code: number): string;
 }
@@ -48,6 +47,8 @@ export interface SessionHooks {
   assigned(sessionId: string): void;
   /** 세션이 지워졌다(not-found). 탭을 버린다. */
   removed(): void;
+  /** session.create가 실패했다(pending 탭). 탭을 닫고 첫 지시를 새 세션 화면에 돌려준다. */
+  createFailed(reason: string): void;
 }
 
 /** 보이지 않는 채 붙을 때(session.openTab) 쓰는 크기. 보이면 잰 크기를 알린다. */
@@ -66,8 +67,10 @@ function errorKind(e: unknown): string | undefined {
   return typeof kind === 'string' ? kind : undefined;
 }
 
-function errorText(e: unknown): string {
-  return e instanceof Error ? e.message : String(e);
+export function errorText(e: unknown): string {
+  if (e instanceof Error) return e.message;
+  const message = (e as { message?: unknown } | null)?.message;
+  return typeof message === 'string' ? message : String(e);
 }
 
 export function decodeBase64(s: string): Uint8Array {
@@ -86,6 +89,9 @@ export function encodeUtf8Base64(s: string): string {
 
 const sameSize = (a: Size | null, b: Size | null) => !!a && !!b && a.cols === b.cols && a.rows === b.rows;
 
+/** 입력 대기열 항목. 끌어 놓기는 받는 즉시 자리(input: null)를 잡고 경로를 받으면 채운다. focus는 그 키의 입력보다 먼저 나간다. */
+type Out = { input: string | null } | { focus: Size };
+
 export class SessionController {
   sessionId: string | null;
   /** 하니스(셸) 프로세스가 돈다. session.exit을 받으면 거짓. */
@@ -96,10 +102,11 @@ export class SessionController {
 
   private readonly create: SessionSource | null;
   private attach: SessionAttach | null = null;
-  private attaching = false;
+  /** 붙기·다시 그리기가 진행 중이다. 닫기는 이것이 끝난 뒤에 뗀다(종료 훅이 떼기를 기다리게). */
+  private inflight: Promise<void> | null = null;
   /** 붙기를 시작했다(그 뒤로는 떨어져도 다시 붙는다). */
   private wanted = false;
-  private disposed = false;
+  private closing: Promise<void> | null = null;
   private visible = false;
   /** 잰 창 크기(기본 글자 크기). 보이지 않거나 잴 수 없으면 null. */
   private fit: Size | null = null;
@@ -107,10 +114,11 @@ export class SessionController {
   private told: Size | null = null;
   private fitTimer: unknown = null;
   private focusSent = false;
-  // snapshot을 그렸는가. 그 전의 입력은 쌓기만 한다.
+  // snapshot을 그렸고 그 뒤 연결이 끊기지 않았다. 아니면 입력은 쌓기만 한다.
   private drawn = false;
+  // 그린 화면의 회차. 연결이 끊기면 늘어 그 전에 나간 입력의 거절을 '지금 화면의 거절'로 보지 않는다.
   private drawGen = 0;
-  private outbox: string[] = [];
+  private outbox: Out[] = [];
   private sending = false;
   private failures = 0;
   private retryTimer: unknown = null;
@@ -132,6 +140,10 @@ export class SessionController {
     });
   }
 
+  private get disposed(): boolean {
+    return this.closing !== null;
+  }
+
   get attached(): boolean {
     return this.attach !== null;
   }
@@ -141,7 +153,7 @@ export class SessionController {
     if (this.wanted || this.disposed) return;
     if (!this.sessionId && !this.fit) return;
     this.wanted = true;
-    void this.connect();
+    this.connectNow();
   }
 
   /** 화면에 보이는지와 지금 잰 창 크기. 보이는 동안 크기가 바뀌면 알린다(가려진 동안은 알리지 않는다). */
@@ -177,12 +189,12 @@ export class SessionController {
 
   /** 사용자가 이 터미널을 눌렀다. 이 화면이 크기 주인이 된다(spec/03 7.3절). */
   pointerFocus(): void {
-    this.sendFocus();
+    this.queueFocus();
   }
 
-  /** 사용자가 키를 쳤다. 초점이 온 뒤 첫 키면 크기 주인이 된다. */
+  /** 사용자가 친 키를 xterm이 처리하기 전. 초점이 온 뒤 첫 키면 크기 주인이 된다(그 키의 입력보다 먼저 나간다). */
   keyFocus(): void {
-    if (!this.focusSent) this.sendFocus();
+    if (!this.focusSent) this.queueFocus();
   }
 
   /** 터미널이 초점을 잃었다. */
@@ -190,22 +202,47 @@ export class SessionController {
     this.focusSent = false;
   }
 
-  private sendFocus(): void {
+  private queueFocus(): void {
     const fit = this.fit;
-    if (!this.attach || !this.sessionId || !this.visible || !fit) return;
+    if (!this.attach || !this.sessionId || !this.visible || !fit || this.disposed) return;
     this.focusSent = true;
     this.told = fit;
     this.cancelFit();
-    this.deps.focus(this.sessionId, fit.cols, fit.rows).catch(noop);
+    this.outbox.push({ focus: fit });
+    this.pump();
   }
 
-  /** 사용자 입력(xterm onData, 끌어 놓은 경로). */
+  /** 사용자 입력(xterm onData). */
   input(data: string): void {
     if (this.disposed || !data) return;
-    this.outbox.push(data);
-    // 다시 붙기를 기다리며 서 있으면 입력이 깨운다. 그 snapshot 뒤에 쌓인 입력이 나간다.
-    if (this.wanted && !this.attach && !this.attaching && this.sessionId) this.connectNow();
+    this.outbox.push({ input: data });
+    this.wake();
     this.pump();
+  }
+
+  /**
+   * 대기열에 자리를 잡는다(끌어 놓기를 받은 순간). 돌려받은 함수로 채우기 전까지 뒤 입력은 그 자리 뒤에서 기다린다.
+   * 빈 글로 채우면 자리를 뺀다.
+   */
+  reserve(): (data: string) => void {
+    const slot: Out = { input: null };
+    if (!this.disposed) this.outbox.push(slot);
+    let filled = false;
+    return (data) => {
+      if (filled) return;
+      filled = true;
+      if (data) slot.input = data;
+      else this.outbox = this.outbox.filter((o) => o !== slot);
+      this.wake();
+      this.pump();
+    };
+  }
+
+  /** core 연결이 끊겼다. 다시 붙어 새 snapshot을 그릴 때까지 입력을 보내지 않는다. */
+  connectionLost(): void {
+    if (!this.drawn) return;
+    this.drawn = false;
+    this.drawGen += 1;
   }
 
   /** session.size. */
@@ -219,34 +256,54 @@ export class SessionController {
     this.screen.text(this.texts.exited(code));
   }
 
-  /** session.removed. */
+  /** session.removed. 닫을 때 core에서 떼지 않는다(지워진 세션이다). */
   onRemoved(): void {
     this.removed = true;
   }
 
-  /** 떼고 멈춘다(탭을 닫음·앱 종료). 여러 번 불러도 된다. */
-  async dispose(): Promise<void> {
-    if (this.disposed) return;
-    this.disposed = true;
+  /**
+   * 떼고 멈춘다(탭을 닫음·앱 종료). 붙는 중이면 그 붙기가 끝난 뒤 뗀다. 지워진 세션이면 core에 떼기를 보내지 않고 이 화면에서만
+   * 정리한다. 여러 번 불러도 같은 작업을 돌려준다.
+   */
+  dispose(): Promise<void> {
+    if (this.closing) return this.closing;
     this.offReady();
     this.cancelFit();
     if (this.retryTimer !== null) this.deps.clearTimeout(this.retryTimer);
     this.retryTimer = null;
     this.outbox = [];
-    const a = this.attach;
-    this.attach = null;
-    if (a) await a.detach().catch(noop);
+    this.closing = (async () => {
+      await this.inflight;
+      const a = this.attach;
+      this.attach = null;
+      if (a) await this.leave(a);
+    })();
+    return this.closing;
+  }
+
+  private leave(a: SessionAttach): Promise<void> {
+    if (this.removed) {
+      a.release();
+      return Promise.resolve();
+    }
+    return a.detach().catch(noop);
+  }
+
+  /** 서 있는 탭(다시 붙기를 기다림)을 입력이 깨운다. 그 snapshot 뒤에 쌓인 입력이 나간다. */
+  private wake(): void {
+    if (this.wanted && !this.attach && !this.inflight && this.sessionId) this.connectNow();
   }
 
   private connectNow(): void {
     if (this.retryTimer !== null) this.deps.clearTimeout(this.retryTimer);
     this.retryTimer = null;
-    void this.connect();
+    if (this.inflight || this.attach || this.disposed || this.removed) return;
+    this.inflight = this.connect().finally(() => {
+      this.inflight = null;
+    });
   }
 
   private async connect(): Promise<void> {
-    if (this.attaching || this.attach || this.disposed || this.removed) return;
-    this.attaching = true;
     const size = this.fit ?? HIDDEN_SIZE;
     const creating = this.sessionId === null && this.create !== null;
     try {
@@ -255,13 +312,13 @@ export class SessionController {
           ? { open: { sessionId: this.sessionId, ...size } }
           : { create: { ...(this.create as { create: Omit<SessionCreateParams, 'cols' | 'rows'> }).create, ...size } };
       const a = await this.deps.attachSession(target);
-      if (this.disposed) {
-        await a.detach().catch(noop);
-        return;
-      }
       if (this.sessionId === null) {
         this.sessionId = a.sessionId;
         this.hooks.assigned(a.sessionId);
+      }
+      if (this.disposed) {
+        await this.leave(a);
+        return;
       }
       this.told = size;
       this.failures = 0;
@@ -273,12 +330,10 @@ export class SessionController {
       if (creating) {
         // 시한으로 실패했으면 core에서는 늦게 세션이 생겼을 수 있지만 이 탭은 그 세션을 알아볼 길이 없다.
         this.wanted = false;
-        this.screen.text(this.texts.createFailed(errorText(e)));
+        this.hooks.createFailed(errorText(e));
         return;
       }
       this.failed(errorKind(e), errorText(e));
-    } finally {
-      this.attaching = false;
     }
   }
 
@@ -304,38 +359,44 @@ export class SessionController {
   redraw(): void {
     const old = this.attach;
     const sessionId = this.sessionId;
-    if (!old || !sessionId || this.attaching || this.disposed) return;
+    if (!old || !sessionId || this.inflight || this.disposed) return;
     this.attach = null;
     this.drawn = false;
-    this.attaching = true;
     const size = this.told ?? this.fit ?? HIDDEN_SIZE;
-    void this.deps
-      .attachSession({ open: { sessionId, ...size } })
-      .then(
-        (a) => {
-          if (this.disposed) {
-            void a.detach().catch(noop);
-            return;
-          }
-          this.failures = 0;
-          this.wire(a);
-        },
-        () => {
-          if (this.disposed) return;
+    this.inflight = (async () => {
+      let next: SessionAttach | null = null;
+      try {
+        next = await this.deps.attachSession({ open: { sessionId, ...size } });
+      } catch {
+        // 앞 붙기를 그대로 쓴다.
+      }
+      if (next && this.disposed) {
+        // 닫는 중: 둘 다 떼되, 마지막 떼기가 세션을 끝내도록 새 것을 뒤에.
+        old.release();
+        await this.leave(next);
+        return;
+      }
+      if (!next) {
+        if (this.disposed) {
           this.attach = old;
-          this.drawn = true;
-          this.failures += 1;
-          this.retryTimer = this.deps.setTimeout(() => {
-            this.retryTimer = null;
-            this.redraw();
-          }, retryDelay(this.failures));
-        },
-      )
-      .finally(() => {
-        this.attaching = false;
-        if (this.attach !== old) void old.detach().catch(noop);
-        this.pump();
-      });
+          return;
+        }
+        this.attach = old;
+        this.drawn = true;
+        this.failures += 1;
+        this.retryTimer = this.deps.setTimeout(() => {
+          this.retryTimer = null;
+          this.redraw();
+        }, retryDelay(this.failures));
+        return;
+      }
+      this.failures = 0;
+      this.wire(next);
+      old.release();
+    })().finally(() => {
+      this.inflight = null;
+      this.pump();
+    });
   }
 
   private draw(a: { snapshot: Snapshot; cols: number; rows: number; running: boolean }): void {
@@ -365,27 +426,41 @@ export class SessionController {
     if (kind === 'disconnected') return;
     this.retryTimer = this.deps.setTimeout(() => {
       this.retryTimer = null;
-      void this.connect();
+      this.connectNow();
     }, retryDelay(this.failures));
   }
 
-  // 맨 앞 입력을 보낸다. 답에 따라:
+  // 맨 앞 항목을 보낸다. 채워지지 않은 끌어 놓기 자리면 기다린다. focus는 답과 관계없이 빼고 다음으로.
+  // 입력은 답에 따라:
   //   - 받음: 빼고 다음으로.
-  //   - core가 거절했고 그 뒤 다시 그렸거나 다시 그리는 중(다시 붙자마자 PTY가 서기 전에 나간 것): 맨 앞에 둔 채 다음 snapshot 뒤에 다시 보낸다.
+  //   - core가 거절했고 그 뒤 다시 그렸거나 연결이 끊겼다(다시 붙는 사이 나가 core가 받지 않은 것): 맨 앞에 둔 채 다음
+  //     snapshot 뒤에 다시 보낸다.
   //   - 지금 그린 화면에서 core가 거절함(프로세스가 끝남 등): 버리고 다음으로.
   //   - core가 내려가는 중(closing): 받지 않았으므로 맨 앞에 둔 채 다시 그릴 때까지 멈춘다.
   //   - 끊긴 연결·시한: 들어갔는지 알 수 없어 다시 보내지 않는다. 끊김이면 다시 그릴 때까지 멈춘다.
   private pump(): void {
     const sessionId = this.sessionId;
-    if (this.sending || !sessionId || !this.attach || !this.drawn || this.disposed || this.outbox.length === 0) return;
-    const data = this.outbox[0];
-    const gen = this.drawGen;
+    if (this.sending || !sessionId || !this.attach || !this.drawn || this.disposed) return;
+    const head = this.outbox[0];
+    if (!head || ('input' in head && head.input === null)) return;
     this.sending = true;
+    if ('focus' in head) {
+      this.deps
+        .focus(sessionId, head.focus.cols, head.focus.rows)
+        .catch(noop)
+        .finally(() => {
+          if (this.outbox[0] === head) this.outbox.shift();
+          this.sending = false;
+          this.pump();
+        });
+      return;
+    }
+    const gen = this.drawGen;
     this.deps
-      .input(sessionId, encodeUtf8Base64(data))
+      .input(sessionId, encodeUtf8Base64(head.input as string))
       .then(
         () => {
-          this.outbox.shift();
+          if (this.outbox[0] === head) this.outbox.shift();
         },
         (e: unknown) => {
           const kind = errorKind(e);
@@ -395,7 +470,7 @@ export class SessionController {
           }
           const rejected = kind !== undefined && !CLIENT_ERROR_KINDS.has(kind);
           if (rejected && !(this.drawn && gen === this.drawGen)) return;
-          this.outbox.shift();
+          if (this.outbox[0] === head) this.outbox.shift();
           if (kind === 'disconnected') this.drawn = false;
         },
       )

@@ -1,6 +1,6 @@
 {
   "exited": "[AgentBridge] Process exited (code={0}). Close this tab when ready.",
-  "createFailed": "[AgentBridge] Failed to start the session: {0}. Close this tab and start a new session.",
+  "createFailed": "Failed to start the session: {0}. Your first message is back in New Session.",
   "openFailed": "[AgentBridge] Could not open the session: {0}. Retrying.",
   "close.title": "\"{0}\" is still working. Close it anyway?",
   "close.body": "Closing ends the session and the turn in progress is lost.",

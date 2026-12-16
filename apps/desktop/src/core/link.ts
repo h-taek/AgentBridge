@@ -129,6 +129,8 @@ export interface SessionAttach {
   resize(cols: number, rows: number): Promise<void>;
   /** 이 붙기를 끝낸다. 그 세션의 마지막 붙기면 core에서도 뗀다(앞 차례의 답 뒤에). */
   detach(): Promise<void>;
+  /** 이 붙기를 이 화면에서만 끝낸다(core에 떼기를 보내지 않는다 — 지워진 세션, 같은 세션의 다른 붙기로 바꿀 때). */
+  release(): void;
 }
 
 export type AttachTarget = { create: SessionCreateParams } | { open: { sessionId: string; cols: number; rows: number } };
@@ -592,6 +594,11 @@ export function createLink(backend: Backend, clock: { now(): number } = Date) {
         if (a.ended) return Promise.resolve();
         end();
         return leave(g, a, true);
+      },
+      release() {
+        if (a.ended) return;
+        end();
+        void leave(g, a, false);
       },
       deliver(bytes, seq) {
         if (a.ended || seq <= a.snapshot.seq) return;

@@ -5,24 +5,20 @@
 import { createEffect, on as track, onCleanup, onMount, untrack } from 'solid-js';
 import { readAppSettings } from '../../app_store/api';
 import { DEFAULT_APP_SETTINGS } from '../../app_store/files';
-import { attachSession, on, onReady, request } from '../../core/client';
+import { attachSession, conn, on, onReady, request } from '../../core/client';
 import { t } from '../../i18n';
 import { toast } from '../../overlays';
 import { beforeQuit } from '../../shell/quit';
 import { findTab } from '../../state/actions';
 import type { PendingSession, SessionTabData, Tab } from '../../state/model';
-import { closeTab, setTabData, state } from '../../state/store';
-import { SessionController, type SessionSource } from './controller';
+import { closeTab, openNewSession, setTabData, state } from '../../state/store';
+import { errorText, SessionController, type SessionSource } from './controller';
 import { listenDrops, mentionPath, readDropped, relativeTo, shellQuote } from './drop';
 import { attachNow, live } from './live';
 import type { TermView } from './term';
 import './session.css';
 
 export type SessionKindId = 'session' | 'terminal';
-
-function errorText(e: unknown): string {
-  return e instanceof Error ? e.message : typeof e === 'object' && e && 'message' in e ? String(e.message) : String(e);
-}
 
 function createSource(workspacePath: string, pending: PendingSession, shell: string | null): SessionSource {
   if ('shell' in pending) return { create: { workspacePath, kind: 'shell', ...(shell ? { shell } : {}) } };
@@ -71,15 +67,21 @@ export function SessionBody(props: {
     if (visible) ctl.start();
   };
 
+  /** 끌어 놓은 경로를 입력에 넣는다. 받는 즉시 입력 대기열에 자리를 잡아, 놓은 뒤 바로 친 키가 경로보다 먼저 들어가지 않게 한다. */
   async function dropPaths(paths: string[]): Promise<void> {
     if (!ctl) return;
     if (kind === 'terminal') {
       ctl.input(paths.map(shellQuote).join(' ') + ' ');
       return;
     }
+    const c = ctl;
+    const fill = c.reserve();
     const path = workspacePath();
     const workspaceId = state.workspaces.find((w) => w.path === path)?.workspaceId;
-    if (!workspaceId) return;
+    if (!workspaceId) {
+      fill('');
+      return;
+    }
     const cwd = sessionItem()?.cwd;
     const parts: string[] = [];
     for (const p of paths) {
@@ -101,7 +103,7 @@ export function SessionBody(props: {
         });
       }
     }
-    if (parts.length > 0) ctl.input(parts.map((x) => '@' + x).join(' ') + ' ');
+    fill(parts.length > 0 ? parts.map((x) => '@' + x).join(' ') + ' ' : '');
   }
 
   onMount(() => {
@@ -141,9 +143,17 @@ export function SessionBody(props: {
         {
           assigned: (sessionId) => setTabData(tabId, { sessionId }),
           removed: () => closeTab(tabId),
+          createFailed: (reason) => {
+            // 첫 지시(첨부 경로 포함)를 잃지 않게 새 세션 화면에 그대로 돌려준다.
+            closeTab(tabId);
+            if ('pending' in data && !('shell' in data.pending)) {
+              const { harness, model, effort, prompt } = data.pending;
+              openNewSession({ workspacePath: path ?? undefined, prompt, harness, model, effort });
+            }
+            void toast({ kind: 'error', message: t('session.createFailed', [reason]) });
+          },
         },
         {
-          createFailed: (reason) => t('session.createFailed', [reason]),
           openFailed: (reason) => t('session.openFailed', [reason]),
           exited: (code) => t('session.exited', [code]),
         },
@@ -169,6 +179,15 @@ export function SessionBody(props: {
   });
 
   createEffect(track(() => props.visible, () => relayout(), { defer: true }));
+  // core 연결이 끊기면 다시 붙어 새 snapshot을 그릴 때까지 입력을 보내지 않는다.
+  createEffect(
+    track(
+      () => conn().state,
+      (s) => {
+        if (s !== 'ready') ctl?.connectionLost();
+      },
+    ),
+  );
   createEffect(
     track(
       () => props.focused,

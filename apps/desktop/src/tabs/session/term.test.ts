@@ -1,0 +1,111 @@
+// 세션 탭 xterm 감싸기(계획 4.3절): 키 순서와 WebGL 붙이고 떼기. xterm과 애드온은 가짜다.
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+const h = vi.hoisted(() => ({
+  keyHandler: null as ((e: KeyboardEvent) => boolean) | null,
+  failWebgl: false,
+  webgls: [] as { disposed: number; lose: () => void }[],
+}));
+
+vi.mock('@xterm/xterm', () => ({
+  Terminal: class {
+    options: Record<string, unknown> = {};
+    cols = 80;
+    rows = 24;
+    unicode = { activeVersion: '' };
+    textarea = document.createElement('textarea');
+    loadAddon(a: { load?: () => void }) {
+      a.load?.();
+    }
+    open() {}
+    onData() {
+      return { dispose() {} };
+    }
+    attachCustomKeyEventHandler(fn: (e: KeyboardEvent) => boolean) {
+      h.keyHandler = fn;
+    }
+    reset() {}
+    write(_d: unknown, cb?: () => void) {
+      cb?.();
+    }
+    resize() {}
+    focus() {}
+    dispose() {}
+  },
+}));
+vi.mock('@xterm/addon-fit', () => ({ FitAddon: class { proposeDimensions() { return { cols: 80, rows: 24 }; } } }));
+vi.mock('@xterm/addon-unicode11', () => ({ Unicode11Addon: class {} }));
+vi.mock('@xterm/addon-webgl', () => ({
+  WebglAddon: class {
+    rec = { disposed: 0, lose: () => undefined as void };
+    constructor() {
+      h.webgls.push(this.rec);
+    }
+    load() {
+      if (h.failWebgl) throw new Error('no webgl');
+    }
+    onContextLoss(fn: () => void) {
+      this.rec.lose = fn;
+    }
+    dispose() {
+      this.rec.disposed += 1;
+    }
+  },
+}));
+
+const { createTerm } = await import('./term');
+
+function make() {
+  const keys: string[] = [];
+  const view = createTerm(document.createElement('div'), {
+    fontSize: 13,
+    onInput: () => undefined,
+    onKey: () => keys.push('key'),
+    onBlur: () => undefined,
+    onRedraw: () => undefined,
+  });
+  return { view, keys };
+}
+
+const key = (defaultPrevented: boolean) =>
+  ({ type: 'keydown', key: 'a', shiftKey: false, metaKey: false, defaultPrevented, preventDefault() {} }) as unknown as KeyboardEvent;
+
+describe('세션 탭 xterm', () => {
+  beforeEach(() => {
+    h.failWebgl = false;
+    h.webgls.length = 0;
+  });
+
+  // 잡는 결함: xterm이 처리한 키(preventDefault로 막음)를 뒤에서 보면 처리된 키로 착각해 초점 뒤 첫 키의 session.focus가 빠지거나,
+  // 앱 단축키가 처리한 키가 xterm에 들어가 PTY에 글자로 나간다.
+  it('xterm이 처리하기 전에 키를 알리고, 앱 단축키가 처리한 키는 xterm에 넘기지 않는다', () => {
+    const { keys } = make();
+    expect(h.keyHandler!(key(false))).toBe(true);
+    expect(keys).toEqual(['key']);
+    expect(h.keyHandler!(key(true))).toBe(false);
+    expect(keys).toEqual(['key']);
+  });
+
+  // 잡는 결함: WebGL 붙이기가 실패하거나 장치를 잃은 뒤 같은 표시 구간에서 크기 바뀔 때마다 다시 붙여 장치가 쌓이고,
+  // 실패한 애드온이 해제되지 않는다. 가려졌다 다시 보이면 새로 붙어야 한다.
+  it('WebGL은 실패·장치 손실 뒤 그 표시 구간에서 다시 붙이지 않고, 실패한 애드온은 해제하며, 다시 보이면 새로 붙인다', () => {
+    const { view } = make();
+    h.failWebgl = true;
+    view.setWebgl(true);
+    view.setWebgl(true);
+    expect(h.webgls.map((w) => w.disposed)).toEqual([1]);
+
+    h.failWebgl = false;
+    view.setWebgl(false);
+    view.setWebgl(true);
+    expect(h.webgls).toHaveLength(2);
+    h.webgls[1].lose();
+    view.setWebgl(true);
+    expect(h.webgls).toHaveLength(2);
+    expect(h.webgls[1].disposed).toBe(1);
+
+    view.setWebgl(false);
+    view.setWebgl(true);
+    expect(h.webgls).toHaveLength(3);
+  });
+});

@@ -22,6 +22,7 @@ function fakeAttach(sessionId = 's1', openGen = 1) {
     ack: (seq, gen) => void calls.push(`ack ${seq}@${gen}`),
     resize: async (c, r) => void calls.push(`resize ${c}x${r}`),
     detach: async () => void calls.push('detach'),
+    release: () => void calls.push('release'),
   };
   return { a, calls, emit: (seq: number) => fns.output.forEach((f) => f(new Uint8Array([seq]), seq, openGen)), reset: () => fns.reset.forEach((f) => f(a)) };
 }
@@ -51,8 +52,12 @@ function setup(o: { input?: SessionDeps['input'] } = {}) {
     },
     clearTimeout: (h) => void ((h as { live: boolean }).live = false),
   };
-  const hooks = { assigned: (id: string) => void log.push(`assigned ${id}`), removed: () => void log.push('removed') };
-  const texts = { createFailed: (r: string) => `create ${r}`, openFailed: (r: string) => `open ${r}`, exited: (c: number) => `exit ${c}` };
+  const hooks = {
+    assigned: (id: string) => void log.push(`assigned ${id}`),
+    removed: () => void log.push('removed'),
+    createFailed: (r: string) => void log.push(`createFailed ${r}`),
+  };
+  const texts = { openFailed: (r: string) => `open ${r}`, exited: (c: number) => `exit ${c}` };
   const fire = () => timers.filter((t) => t.live).forEach((t) => ((t.live = false), t.fn()));
   return { log, timers, drawn, deps, screen, hooks, texts, fire };
 }
@@ -81,9 +86,11 @@ describe('세션 탭 컨트롤러', () => {
 
     expect(t.log.filter((l) => l.startsWith('focus'))).toEqual([]);
     c.keyFocus();
+    await flush();
     c.keyFocus();
     c.blurred();
     c.pointerFocus();
+    await flush();
     expect(t.log.filter((l) => l.startsWith('focus'))).toEqual(['focus 130x40', 'focus 130x40']);
 
     // 앱 종료(beforeQuit)와 탭 닫기(몸체 정리)가 둘 다 떼어도 session.detach는 한 번이다.
@@ -147,13 +154,14 @@ describe('세션 탭 컨트롤러', () => {
     expect(sent.map(atob)).toEqual(['a', 'b', 'b', 'c']);
   });
 
-  // 잡는 결함: 쓰기 실패 뒤 새 snapshot을 받으려고 앞 붙기를 먼저 떼면, 이 화면이 마지막 화면일 때 core가 세션을 끝낸다.
-  it('다시 그리기는 새로 붙은 뒤에 앞 붙기를 뗀다', async () => {
+  // 잡는 결함: 쓰기 실패 뒤 새 snapshot을 받으려고 앞 붙기를 core에서 떼면, 이 화면이 마지막 화면일 때 core가 세션을 끝낸다.
+  it('다시 그리기는 새로 붙은 뒤에 앞 붙기를 이 화면에서만 놓는다', async () => {
     const t = setup();
     const order: string[] = [];
     const first = fakeAttach();
     const second = fakeAttach();
     first.a.detach = async () => void order.push('detach first');
+    first.a.release = () => void order.push('release first');
     let n = 0;
     t.deps.attachSession = async () => {
       n += 1;
@@ -166,7 +174,7 @@ describe('세션 탭 컨트롤러', () => {
     await flush();
     c.redraw();
     await flush();
-    expect(order).toEqual(['attach 1', 'attach 2', 'detach first']);
+    expect(order).toEqual(['attach 1', 'attach 2', 'release first']);
     first.emit(9);
     expect(t.log).not.toContain('output 9');
   });
@@ -197,6 +205,121 @@ describe('세션 탭 컨트롤러', () => {
     await flush();
     expect(targets).toEqual([{ create: { ...create, cols: 90, rows: 33 } }]);
     expect(t.log).toContain('assigned s9');
+  });
+
+  // 잡는 결함: 파일을 놓은 뒤 바로 친 Enter가 저장을 기다리는 경로보다 먼저 들어가, 경로 없는 지시가 제출된다.
+  it('끌어 놓기가 잡은 자리가 채워질 때까지 뒤 입력은 기다리고, 빈 자리는 빠진다', async () => {
+    const t = setup();
+    const c = new SessionController(t.deps, t.screen, { sessionId: 's1' }, t.hooks, t.texts);
+    c.layout(true, { cols: 80, rows: 24 });
+    c.start();
+    await flush();
+    const fill = c.reserve();
+    c.input('\r');
+    await flush();
+    expect(t.log.filter((l) => l.startsWith('input'))).toEqual([]);
+    fill('@a.png ');
+    await flush();
+    const empty = c.reserve();
+    c.input('x');
+    empty('');
+    await flush();
+    expect(t.log.filter((l) => l.startsWith('input'))).toEqual(['input @a.png ', 'input \r', 'input x']);
+  });
+
+  // 잡는 결함: core가 다시 붙는 사이(백엔드가 다시 붙자마자 쥐고 있던 요청을 보내 세션을 다시 열기 전) 나간 입력을 core가
+  // 거절하면, 화면은 '지금 그린 화면의 거절'로 보고 버려 친 글자가 사라진다.
+  it('연결이 끊기면 새 snapshot까지 입력을 멈추고, 그 사이 core가 거절한 입력은 새 snapshot 뒤에 다시 보낸다', async () => {
+    const answers: ((ok: boolean) => void)[] = [];
+    const sent: string[] = [];
+    const t = setup({
+      input: (_id, b64) =>
+        new Promise((res, rej) => {
+          sent.push(atob(b64));
+          answers.push((ok) => (ok ? res(undefined) : rej({ kind: 'failed', message: 'not attached' })));
+        }),
+    });
+    const f = fakeAttach();
+    t.deps.attachSession = async () => f.a;
+    const c = new SessionController(t.deps, t.screen, { sessionId: 's1' }, t.hooks, t.texts);
+    c.layout(true, { cols: 80, rows: 24 });
+    c.start();
+    await flush();
+    c.input('a');
+    expect(sent).toEqual(['a']);
+    c.connectionLost();
+    c.input('b');
+    answers.shift()!(false);
+    await flush();
+    expect(sent).toEqual(['a']);
+    f.reset();
+    await flush();
+    expect(sent).toEqual(['a', 'a']);
+    answers.shift()!(true);
+    await flush();
+    expect(sent).toEqual(['a', 'a', 'b']);
+  });
+
+  // 잡는 결함: 초점 뒤 첫 키의 입력이 session.focus보다 먼저 나가, 그 입력이 옛 크기 주인의 PTY 크기로 처리된다.
+  it('초점 뒤 첫 키의 session.focus는 그 키의 입력보다 먼저 나간다', async () => {
+    const t = setup();
+    const c = new SessionController(t.deps, t.screen, { sessionId: 's1' }, t.hooks, t.texts);
+    c.layout(true, { cols: 90, rows: 20 });
+    c.start();
+    await flush();
+    c.keyFocus();
+    c.input('x');
+    await flush();
+    expect(t.log.filter((l) => l.startsWith('focus') || l.startsWith('input'))).toEqual(['focus 90x20', 'input x']);
+  });
+
+  // 잡는 결함: 붙는 중에 탭을 닫거나 앱을 끝내면 닫기가 떼기를 기다리지 않아 앱이 떼기 전에 끝나고, 지워진 세션을 닫을 때
+  // core에 쓸데없는 떼기를 보낸다.
+  it('붙는 중에 닫으면 붙은 뒤 떼기까지 기다리고, 지워진 세션은 core에 떼지 않는다', async () => {
+    const t = setup();
+    const f = fakeAttach();
+    let release!: (a: SessionAttach) => void;
+    t.deps.attachSession = () => new Promise((r) => (release = r));
+    const c = new SessionController(t.deps, t.screen, { sessionId: 's1' }, t.hooks, t.texts);
+    c.layout(true, { cols: 80, rows: 24 });
+    c.start();
+    let closed = false;
+    void c.dispose().then(() => (closed = true));
+    await flush();
+    expect(closed).toBe(false);
+    release(f.a);
+    await flush();
+    expect(closed).toBe(true);
+    expect(f.calls).toEqual(['detach']);
+
+    const g = fakeAttach();
+    t.deps.attachSession = async () => g.a;
+    const removed = new SessionController(t.deps, t.screen, { sessionId: 's2' }, t.hooks, t.texts);
+    removed.start();
+    await flush();
+    removed.onRemoved();
+    await removed.dispose();
+    expect(g.calls).toEqual(['release']);
+  });
+
+  // 잡는 결함: 세션 만들기가 실패한 pending 탭이 다시 만들기를 되풀이하거나, 실패를 탭 안 글로만 보여 첫 지시를 잃는다.
+  it('만들기가 실패하면 다시 만들지 않고 실패를 알린다', async () => {
+    const t = setup();
+    t.deps.attachSession = async () => {
+      throw { kind: 'failed', message: 'spawn failed' };
+    };
+    const c = new SessionController(
+      t.deps,
+      t.screen,
+      { create: { workspacePath: '/ws/a', kind: 'cli', harness: 'claude', prompt: 'hi' } },
+      t.hooks,
+      t.texts,
+    );
+    c.layout(true, { cols: 80, rows: 24 });
+    c.start();
+    await flush();
+    expect(t.log).toEqual(['createFailed spawn failed']);
+    expect(t.timers).toEqual([]);
   });
 
   // 잡는 결함: 다른 화면이 같은 세션을 보는데도(닫아도 세션이 안 끝남) 묻거나, 판정하지 못했는데 묻는다(spec/02 2.2절).

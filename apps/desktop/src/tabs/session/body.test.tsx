@@ -6,10 +6,12 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { AttachTarget, SessionAttach } from '../../core/link';
 
 const targets: AttachTarget[] = [];
+let failCreate = false;
 
 vi.mock('../../core/client', () => ({
   attachSession: async (t: AttachTarget): Promise<SessionAttach> => {
     targets.push(t);
+    if (failCreate && 'create' in t) throw new Error('spawn failed');
     const sessionId = 'open' in t ? t.open.sessionId : 'new';
     return {
       sessionId,
@@ -24,14 +26,17 @@ vi.mock('../../core/client', () => ({
       ack: () => undefined,
       resize: async () => undefined,
       detach: async () => undefined,
+      release: () => undefined,
     };
   },
   request: async () => ({}),
+  conn: () => ({ epoch: 1, state: 'ready' }),
   on: () => () => undefined,
   onReady: () => () => undefined,
   onWorkspaces: () => () => undefined,
   setWorkspaces: async () => ({ workspaces: [] }),
 }));
+vi.mock('../../overlays', () => ({ toast: async () => null, confirm: async () => null }));
 vi.mock('../../app_store/api', () => ({
   readAppSettings: async () => ({ terminal: { shell: null, fontSize: 13 } }),
   readWindowState: async () => null,
@@ -101,6 +106,23 @@ describe('세션 탭이 붙는 때', () => {
     const { dispose } = mount('s2');
     await settle();
     expect(targets).toEqual([{ open: { sessionId: 's2', cols: 80, rows: 24 } }]);
+    dispose();
+  });
+  // 잡는 결함: 세션 만들기가 실패하면 첫 지시(첨부 경로 포함)와 고른 하니스·모델이 탭과 함께 사라져 다시 써야 한다.
+  it('만들기가 실패하면 탭을 닫고 pending 내용을 새 세션 화면 초안으로 돌려준다', async () => {
+    store.openWorkspace('/ws/a');
+    failCreate = true;
+    const pending = { harness: 'codex' as const, model: 'gpt-5', effort: 'high', prompt: '고쳐 줘 @a.png' };
+    const tab = { id: 't-new', kind: 'session', title: 'Codex', data: { pending } };
+    store.openTab('/ws/a', tab, { focus: true });
+    const el = document.createElement('div');
+    document.body.append(el);
+    const dispose = render(() => <SessionBody tab={tab} visible={true} focused={false} kind="session" />, el);
+    await settle();
+    failCreate = false;
+    expect(JSON.stringify(store.state.workspaces)).not.toContain('t-new');
+    expect(store.state.center).toBe('new-session');
+    expect(store.state.newSessionDraft).toEqual({ workspacePath: '/ws/a', ...pending });
     dispose();
   });
 });

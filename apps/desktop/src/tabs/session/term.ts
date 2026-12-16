@@ -80,16 +80,19 @@ export function createTerm(el: HTMLElement, o: TermOptions): TermView {
   const relayout = () => layoutToPty(term, fit, o.fontSize, pty);
   const queue = createTermQueue(term, o.onRedraw);
 
-  // 화면의 단축키가 먼저 처리한 키(capture에서 preventDefault)는 xterm에 넘기지 않는다.
-  const detachInput = attachInputRules(term, o.onInput, (e) => !e.defaultPrevented);
+  // 화면의 단축키가 먼저 처리한 키(capture에서 preventDefault)는 xterm에 넘기지 않는다. xterm에 넘기는 키는 xterm이 처리하기
+  // 전에 알린다(그 키의 입력보다 session.focus가 먼저 나가게).
+  const detachInput = attachInputRules(term, o.onInput, (e) => {
+    if (e.defaultPrevented) return false;
+    if (e.type === 'keydown' && !e.metaKey) o.onKey();
+    return true;
+  });
   const textarea = term.textarea;
-  const onKeyDown = (e: KeyboardEvent) => {
-    if (!e.defaultPrevented && !e.metaKey) o.onKey();
-  };
-  textarea?.addEventListener('keydown', onKeyDown);
   textarea?.addEventListener('blur', o.onBlur);
 
   let webgl: WebglAddon | null = null;
+  // 이 표시 구간에서 WebGL을 붙이지 못했거나 장치를 잃었다. 가려졌다 다시 보일 때까지 다시 붙이지 않는다.
+  let webglBlocked = false;
   const dropWebgl = () => {
     const a = webgl;
     webgl = null;
@@ -125,28 +128,36 @@ export function createTerm(el: HTMLElement, o: TermOptions): TermView {
     },
     setWebgl(on) {
       if (!on) {
+        webglBlocked = false;
         dropWebgl();
         return;
       }
-      if (webgl) return;
+      if (webgl || webglBlocked) return;
+      let a: WebglAddon | null = null;
       try {
-        const a = new WebglAddon();
-        a.onContextLoss(() => {
-          if (webgl === a) dropWebgl();
-          else a.dispose();
+        a = new WebglAddon();
+        const addon = a;
+        addon.onContextLoss(() => {
+          webglBlocked = true;
+          if (webgl === addon) dropWebgl();
+          else addon.dispose();
         });
-        term.loadAddon(a);
-        webgl = a;
+        term.loadAddon(addon);
+        webgl = addon;
       } catch {
-        // WebGL을 못 쓰면 기본 그리기로 둔다.
-        webgl = null;
+        // WebGL을 못 쓰면 이 표시 구간은 기본 그리기로 둔다.
+        webglBlocked = true;
+        try {
+          a?.dispose();
+        } catch {
+          // 반쯤 붙은 애드온의 해제 실패는 무시한다.
+        }
       }
     },
     focus() {
       term.focus();
     },
     dispose() {
-      textarea?.removeEventListener('keydown', onKeyDown);
       textarea?.removeEventListener('blur', o.onBlur);
       detachInput();
       dropWebgl();
