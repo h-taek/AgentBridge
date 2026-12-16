@@ -1,22 +1,32 @@
 #!/usr/bin/env node
-// 제3자 라이선스 고지(NOTICE) 생성. 패키징 때 저장소 루트에 NOTICE를 만든다(spec/03 1절). 저장소에는 두지 않는다.
+// 제3자 라이선스 고지(NOTICE) 생성. 패키징 때 NOTICE 둘을 만든다(spec/03 1절). 저장소에는 두지 않는다.
+//
+// 저장소 루트 NOTICE(익스텐션 패키지용):
 //   1. agentbridge 실행 파일에 링크되는 Rust 크레이트 전부(벤더 crates/vt100 포함)
 //      — `cargo metadata --offline`의 resolve 그래프에서 agentbridge의 normal 의존만(빌드 의존·dev 의존은 뺀다),
 //        이 기기의 호스트 플랫폼에 걸리는 것만 센다. 이름·버전·license 식과 각 크레이트 폴더의 라이선스 파일 원문.
 //   2. VSIX에 실리는 npm 코드 — esbuild가 익스텐션 번들(src/extension.ts)·보드 웹뷰 번들(board.ts)에 실제로 넣은 패키지(metafile)와
 //      out/vendor로 복사되는 xterm 에셋(apps/extension/vendor.mjs). 각 패키지의 라이선스 파일 원문.
+//
+// apps/desktop/src-tauri/resources/NOTICE(데스크톱 앱 묶음용):
+//   1. agentbridge 실행 파일의 Rust 크레이트(위 1)와 데스크톱 앱(apps/desktop/src-tauri)에 링크되는 Rust 크레이트. 같은 이름·버전은 한 번만 싣는다.
+//   2. 데스크톱 프런트 번들(vite 빌드)에 실제로 들어간 npm 패키지. vite 빌드의 모듈 그래프에서 읽는다.
+//
 // 라이선스 파일이 없는 패키지는 license 식과 저장소 주소만 적고 표준 오류에 목록을 낸다.
-// 같은 원문(Apache-2.0 전문 등)은 처음 나온 자리에만 싣고 나머지는 그 자리를 가리킨다.
+// 같은 원문(Apache-2.0 전문 등)은 문서마다 처음 나온 자리에만 싣고 나머지는 그 자리를 가리킨다.
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { dirname, join, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { build } from 'esbuild';
 import { XTERM_VENDOR } from '../apps/extension/vendor.mjs';
 
 const repo = resolve(fileURLToPath(new URL('..', import.meta.url)));
 const out = join(repo, 'NOTICE');
+const desktop = join(repo, 'apps/desktop');
+const desktopOut = join(desktop, 'src-tauri/resources/NOTICE');
 
 const LICENSE_FILE = /^(licen[sc]e|copying|notice|unlicense)/i;
 
@@ -29,21 +39,22 @@ function licenseFiles(dir, declared) {
 
 // ─── 1. Rust 크레이트 ───
 
-function rustEntries() {
+/** `rootName` 크레이트(manifest가 가리키는 워크스페이스의 멤버)에 링크되는 Rust 크레이트. manifest가 없으면 저장소 루트 워크스페이스다. */
+function rustEntries(rootName, manifest) {
   const host = /^host: (.+)$/m.exec(execFileSync('rustc', ['-vV'], { encoding: 'utf8' }))?.[1];
   if (!host) throw new Error('rustc -vV에서 host를 읽지 못했다');
   const meta = JSON.parse(
-    execFileSync('cargo', ['metadata', '--offline', '--format-version', '1', '--filter-platform', host], {
-      cwd: repo,
-      encoding: 'utf8',
-      maxBuffer: 256 * 1024 * 1024,
-    }),
+    execFileSync(
+      'cargo',
+      ['metadata', '--offline', '--format-version', '1', '--filter-platform', host, ...(manifest ? ['--manifest-path', manifest] : [])],
+      { cwd: repo, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 },
+    ),
   );
   const packages = new Map(meta.packages.map((p) => [p.id, p]));
   const nodes = new Map(meta.resolve.nodes.map((n) => [n.id, n]));
   const members = new Set(meta.workspace_members);
-  const root = meta.packages.find((p) => p.name === 'agentbridge' && members.has(p.id));
-  if (!root) throw new Error('워크스페이스에 agentbridge 크레이트가 없다');
+  const root = meta.packages.find((p) => p.name === rootName && members.has(p.id));
+  if (!root) throw new Error(`워크스페이스에 ${rootName} 크레이트가 없다`);
 
   // normal 의존(kind null)만 따라간다. build·dev 의존과 그것들의 의존은 실행 파일에 링크되지 않는다.
   const seen = new Set([root.id]);
@@ -96,6 +107,30 @@ async function bundledPackageDirs() {
   return [...dirs];
 }
 
+/** 데스크톱 프런트를 vite로 빌드하며(메모리에만) 모듈 그래프에 든 npm 패키지 폴더를 읽는다. */
+async function desktopPackageDirs() {
+  const viteEntry = createRequire(join(desktop, 'package.json')).resolve('vite');
+  const { build } = await import(pathToFileURL(viteEntry).href);
+  const dirs = new Set();
+  await build({
+    root: desktop,
+    logLevel: 'silent',
+    build: { write: false },
+    plugins: [
+      {
+        name: 'collect-module-ids',
+        buildEnd() {
+          for (const id of this.getModuleIds()) {
+            const dir = packageDirOf(id.split('?')[0]);
+            if (dir) dirs.add(realpathSync(dir));
+          }
+        },
+      },
+    ],
+  });
+  return [...dirs];
+}
+
 function npmEntry(dir) {
   const pkg = JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8'));
   const license =
@@ -116,60 +151,112 @@ function npmEntry(dir) {
 
 const RULE = '='.repeat(78);
 const THIN = '-'.repeat(78);
-const seenText = new Map(); // 원문 해시 → 처음 실은 자리
 
-function render(e) {
-  const lines = [THIN, `${e.name} ${e.version}`, `License: ${e.license}`];
-  if (e.repository) lines.push(`Source: ${e.repository}`);
-  if (e.files.length === 0) lines.push('(No license file is shipped with this package.)');
-  for (const f of e.files) {
-    const hash = createHash('sha256').update(f.text).digest('hex');
-    const label = `${e.name} ${e.version} ${f.name}`;
-    const first = seenText.get(hash);
-    lines.push('', `[${f.name}]`);
-    if (first) {
-      lines.push(`Same text as ${first} above.`);
-    } else {
-      seenText.set(hash, label);
-      lines.push(f.text);
+/** 문서 하나를 쓰는 렌더러. 같은 원문은 그 문서에서 처음 나온 자리에만 싣는다. */
+function makeRenderer() {
+  const seenText = new Map(); // 원문 해시 → 처음 실은 자리
+  return function render(e) {
+    const lines = [THIN, `${e.name} ${e.version}`, `License: ${e.license}`];
+    if (e.repository) lines.push(`Source: ${e.repository}`);
+    if (e.files.length === 0) lines.push('(No license file is shipped with this package.)');
+    for (const f of e.files) {
+      const hash = createHash('sha256').update(f.text).digest('hex');
+      const label = `${e.name} ${e.version} ${f.name}`;
+      const first = seenText.get(hash);
+      lines.push('', `[${f.name}]`);
+      if (first) {
+        lines.push(`Same text as ${first} above.`);
+      } else {
+        seenText.set(hash, label);
+        lines.push(f.text);
+      }
     }
+    return lines.join('\n');
+  };
+}
+
+/** 그래프 걸음이나 번들 입력 읽기가 틀어져 고지가 조용히 비면 패키징을 멈춘다 — 늘 들어가야 하는 것만 본다. */
+function requireEntries(pairs) {
+  for (const [list, name] of pairs) {
+    if (!list.some((e) => e.name === name)) throw new Error(`build-notice: ${name}가 고지에 빠졌다`);
   }
-  return lines.join('\n');
 }
 
-const rust = rustEntries();
+/** 제목·소개·두 절(Rust 크레이트, npm 패키지)로 문서 하나를 만든다. */
+function compose({ title, product, rustTitle, npmTitle, rust, npm }) {
+  const render = makeRenderer();
+  return [
+    `${title} - Third-Party Notices`,
+    '',
+    'AgentBridge is distributed under the MIT License (see LICENSE). This package also contains the third-party',
+    'software listed below. Each component remains under its own license, reproduced in its entry.',
+    '',
+    `1. ${rustTitle} (${rust.length})`,
+    `2. ${npmTitle} (${npm.length})`,
+    '',
+    RULE,
+    `1. ${rustTitle} (${rust.length})`,
+    RULE,
+    '',
+    rust.map(render).join('\n\n'),
+    '',
+    RULE,
+    `2. ${npmTitle} (${npm.length})`,
+    RULE,
+    '',
+    npm.map(render).join('\n\n'),
+    '',
+  ].join('\n');
+}
+
+const sortByName = (a, b) => a.name.localeCompare(b.name) || a.version.localeCompare(b.version);
+
+// 저장소 루트 NOTICE — 익스텐션 패키지용.
+const rust = rustEntries('agentbridge');
 const npm = (await bundledPackageDirs()).map(npmEntry).sort((a, b) => a.name.localeCompare(b.name));
+requireEntries([[rust, 'vt100'], [rust, 'tokio'], [npm, '@xterm/xterm']]);
+writeFileSync(
+  out,
+  compose({
+    title: 'AgentBridge',
+    rustTitle: 'Rust crates linked into the agentbridge executable',
+    npmTitle: 'npm packages bundled into the extension',
+    rust,
+    npm,
+  }),
+);
 
-// 그래프 걸음이나 번들 입력 읽기가 틀어져 고지가 조용히 비면 패키징을 멈춘다 — 늘 들어가야 하는 것만 본다.
-for (const [list, name] of [[rust, 'vt100'], [rust, 'tokio'], [npm, '@xterm/xterm']]) {
-  if (!list.some((e) => e.name === name)) throw new Error(`build-notice: ${name}가 고지에 빠졌다`);
+// apps/desktop/src-tauri/resources/NOTICE — 데스크톱 앱 묶음용(agentbridge 실행 파일을 함께 싣는다).
+const desktopRust = [
+  ...new Map(
+    [...rust, ...rustEntries('agentbridge-desktop', 'apps/desktop/src-tauri/Cargo.toml')].map((e) => [`${e.name}@${e.version}`, e]),
+  ).values(),
+].sort(sortByName);
+const desktopNpm = (await desktopPackageDirs()).map(npmEntry).sort((a, b) => a.name.localeCompare(b.name));
+requireEntries([[desktopRust, 'vt100'], [desktopRust, 'tauri'], [desktopRust, 'tokio'], [desktopNpm, 'solid-js']]);
+mkdirSync(dirname(desktopOut), { recursive: true });
+writeFileSync(
+  desktopOut,
+  compose({
+    title: 'AgentBridge Desktop',
+    rustTitle: 'Rust crates linked into the agentbridge executable and the desktop app',
+    npmTitle: 'npm packages bundled into the desktop app front end',
+    rust: desktopRust,
+    npm: desktopNpm,
+  }),
+);
+
+const missing = [
+  ...rust.map((e) => ['crate', e]),
+  ...npm.map((e) => ['npm', e]),
+  ...desktopRust.filter((e) => !rust.includes(e)).map((e) => ['crate', e]),
+  ...desktopNpm.map((e) => ['npm', e]),
+].filter(([, e]) => e.files.length === 0);
+const reported = new Set();
+for (const [kind, e] of missing) {
+  const line = `build-notice: no license file — ${kind} ${e.name} ${e.version} (${e.license}) ${e.repository}`;
+  if (!reported.has(line)) console.error(line);
+  reported.add(line);
 }
-
-const doc = [
-  'AgentBridge - Third-Party Notices',
-  '',
-  'AgentBridge is distributed under the MIT License (see LICENSE). This package also contains the third-party',
-  'software listed below. Each component remains under its own license, reproduced in its entry.',
-  '',
-  `1. Rust crates linked into the agentbridge executable (${rust.length})`,
-  `2. npm packages bundled into the extension (${npm.length})`,
-  '',
-  RULE,
-  `1. Rust crates linked into the agentbridge executable (${rust.length})`,
-  RULE,
-  '',
-  rust.map(render).join('\n\n'),
-  '',
-  RULE,
-  `2. npm packages bundled into the extension (${npm.length})`,
-  RULE,
-  '',
-  npm.map(render).join('\n\n'),
-  '',
-].join('\n');
-
-writeFileSync(out, doc);
-
-const missing = [...rust.map((e) => ['crate', e]), ...npm.map((e) => ['npm', e])].filter(([, e]) => e.files.length === 0);
-for (const [kind, e] of missing) console.error(`build-notice: no license file — ${kind} ${e.name} ${e.version} (${e.license}) ${e.repository}`);
-console.log(`build-notice: ${rust.length} crates, ${npm.length} npm packages, ${missing.length} without a license file → NOTICE`);
+console.log(`build-notice: ${rust.length} crates, ${npm.length} npm packages, ${missing.filter(([, e]) => rust.includes(e) || npm.includes(e)).length} without a license file → NOTICE`);
+console.log(`build-notice: ${desktopRust.length} crates, ${desktopNpm.length} npm packages → apps/desktop/src-tauri/resources/NOTICE`);

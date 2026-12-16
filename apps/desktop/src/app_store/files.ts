@@ -1,0 +1,35 @@
+// 앱 저장소 파일 셋의 형식(계획 3.3절). 파일마다 `version: 1`은 읽고 쓰는 감싸기(api.ts)가 붙이고 뗀다.
+
+export interface AppSettings {
+  language?: 'ko' | 'en';
+  restoreWindow: boolean;
+  confirmClose: boolean;
+  terminal: { shell: string | null; fontSize: number };
+  appearance: { snow: boolean; transparency: boolean };
+  mutedNotices: string[];
+}
+
+export interface WorkspacesFile {
+  /** 폴더 경로 → 그 워크스페이스의 추가 뿌리. 레포 폴더는 늘 첫 뿌리라 적지 않는다. */
+  workspaces: Record<string, { extraRoots: string[] }>;
+}
+
+export const DEFAULT_APP_SETTINGS: AppSettings = {
+  restoreWindow: true,
+  confirmClose: true,
+  terminal: { shell: null, fontSize: 13 },
+  appearance: { snow: true, transparency: true },
+  mutedNotices: [],
+};
+
+export const DEFAULT_WORKSPACES: WorkspacesFile = { workspaces: {} };
+
+/** 읽은 값 위에 기본값을 깐다. 옛 파일에 없는 칸(새로 생긴 설정)이 기본값으로 채워진다. */
+export function withDefaults(stored: Partial<AppSettings> | null): AppSettings {
+  return {
+    ...DEFAULT_APP_SETTINGS,
+    ...stored,
+    terminal: { ...DEFAULT_APP_SETTINGS.terminal, ...stored?.terminal },
+    appearance: { ...DEFAULT_APP_SETTINGS.appearance, ...stored?.appearance },
+  };
+}

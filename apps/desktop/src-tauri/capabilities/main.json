@@ -1,0 +1,11 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "main",
+  "description": "메인 웹뷰(label main)의 권한. 브라우저 탭 웹뷰(browser-*)의 권한은 capabilities/browser.json이 따로 가진다.",
+  "windows": ["main"],
+  "permissions": [
+    "core:default",
+    "core:window:allow-start-dragging",
+    "core:window:allow-set-size"
+  ]
+}

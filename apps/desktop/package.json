@@ -1,0 +1,46 @@
+{
+  "name": "@agentbridge/desktop",
+  "private": true,
+  "version": "0.13.0",
+  "description": "AgentBridge desktop app (Tauri) — build unit.",
+  "type": "module",
+  "scripts": {
+    "dev": "node scripts/dev.mjs",
+    "build": "vite build",
+    "typecheck": "tsc -p . --noEmit",
+    "test": "vitest run",
+    "lint": "eslint src",
+    "tauri": "tauri"
+  },
+  "dependencies": {
+    "@agentbridge/assets": "workspace:*",
+    "@agentbridge/ui": "workspace:*",
+    "@codemirror/commands": "^6.11.2",
+    "@codemirror/language": "^6.13.1",
+    "@codemirror/language-data": "^6.5.2",
+    "@codemirror/merge": "^6.13.0",
+    "@codemirror/search": "^6.7.3",
+    "@codemirror/state": "^6.7.6",
+    "@codemirror/view": "^6.44.3",
+    "@lezer/highlight": "^1.2.5",
+    "@tauri-apps/api": "~2.13.0",
+    "@xterm/addon-fit": "0.12.0-beta.220",
+    "@xterm/addon-unicode11": "0.10.0-beta.220",
+    "@xterm/addon-webgl": "0.20.0-beta.219",
+    "@xterm/xterm": "6.1.0-beta.220",
+    "markdown-it": "^14.3.4",
+    "solid-js": "~1.9.21"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "~2.13.1",
+    "@types/markdown-it": "^14.2.0",
+    "@typescript-eslint/parser": "^8.59.4",
+    "eslint": "^9.39.4",
+    "eslint-plugin-solid": "^0.20.1",
+    "jsdom": "^31.3.0",
+    "typescript": "^5.6.3",
+    "vite": "^7.3.8",
+    "vite-plugin-solid": "^2.11.17",
+    "vitest": "^5.1.2"
+  }
+}

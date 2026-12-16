@@ -2,7 +2,7 @@
 // core 실행 파일 빌드.
 //   1. packages/ui 빌드(짚기 스크립트 번들 → packages/ui/dist/picker.js, core가 실행 파일에 넣는다)
 //   2. cargo build --release -p agentbridge (버전 문자열을 AGENTBRIDGE_BUILD_VERSION으로 넘겨 컴파일 시점에 박는다)
-//   3. target/release/agentbridge → apps/extension/bin/agentbridge
+//   3. target/release/agentbridge → apps/extension/bin/agentbridge, apps/desktop/src-tauri/bin/agentbridge(데스크톱 앱이 싣는 core)
 //   4. agentbridge settings-schema > schemas/settings.schema.json (저장소 루트 — 매니페스트 기준 경로)
 //
 // 버전: 개발 빌드는 '<package.json version>+dev.<빌드 시각 UTC YYYYMMDDHHmmssSSS>.<무작위 4자>'(입력이 바뀔 때만 새로 짓는다),
@@ -67,18 +67,23 @@ run('cargo', ['build', '--release', '-p', 'agentbridge'], {
   env: { ...process.env, AGENTBRIDGE_BUILD_VERSION: version },
 });
 
-const binDir = join(repo, 'apps/extension/bin');
-const exe = join(binDir, 'agentbridge');
-mkdirSync(binDir, { recursive: true });
 // 제자리에서 덮어쓰지 않고 새 파일로 바꿔 넣는다. 도는 개발 core가 같은 파일을 쓰고 있을 때 제자리에 쓰면
-// macOS가 서명 캐시가 어긋난 새 실행을 SIGKILL로 죽인다(다른 창의 F5가 띄운 core가 돌 때).
-const tmp = `${exe}.${process.pid}.tmp`;
-copyFileSync(join(repo, 'target/release/agentbridge'), tmp);
-chmodSync(tmp, 0o755);
-renameSync(tmp, exe);
+// macOS가 서명 캐시가 어긋난 새 실행을 SIGKILL로 죽인다(다른 창의 F5·개발 앱이 띄운 core가 돌 때).
+function place(binDir) {
+  const target = join(binDir, 'agentbridge');
+  mkdirSync(binDir, { recursive: true });
+  const tmp = `${target}.${process.pid}.tmp`;
+  copyFileSync(join(repo, 'target/release/agentbridge'), tmp);
+  chmodSync(tmp, 0o755);
+  renameSync(tmp, target);
+  return target;
+}
+
+const exe = place(join(repo, 'apps/extension/bin'));
+place(join(repo, 'apps/desktop/src-tauri/bin'));
 
 const schema = execFileSync(exe, ['settings-schema'], { encoding: 'utf8' });
 mkdirSync(join(repo, 'schemas'), { recursive: true });
 writeFileSync(join(repo, 'schemas/settings.schema.json'), schema);
 
-console.log(`build-core: ${version} → apps/extension/bin/agentbridge, schemas/settings.schema.json`);
+console.log(`build-core: ${version} → apps/extension/bin/agentbridge, apps/desktop/src-tauri/bin/agentbridge, schemas/settings.schema.json`);

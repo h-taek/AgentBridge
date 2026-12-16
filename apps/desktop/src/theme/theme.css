@@ -1,0 +1,57 @@
+/* Dark Modern 색·글꼴 변수. docs/plan/mockups/desktop/01_layout.html의 :root에서 옮겼다. */
+:root {
+  --page: #0e0e10;
+  --side: #181818;
+  --bar: #181818;
+  --edit: #1f1f1f;
+  --line: #2b2b2b;
+  --line2: #3c3c3c;
+  --fg: #cccccc;
+  --ink: #e6e6e6;
+  --dim: #9d9d9d;
+  --dim2: #6e7681;
+  --hover: rgba(255, 255, 255, 0.06);
+  --sel: rgba(255, 255, 255, 0.12);
+  --pick: rgba(255, 255, 255, 0.09);
+  --acc: rgba(255, 255, 255, 0.55);
+  --link: var(--ink);
+  --top: #141414;
+  --stagebg: rgba(255, 255, 255, 0.025);
+
+  /* 창 바탕. 창 흐림(macOS vibrancy)은 네이티브가 깔고, 이 반투명 면이 그 위에 얹힌다(spec/02 6.1절). */
+  --glass: rgba(16, 16, 16, 0.94);
+  /* 양옆 패널과 카드가 유리 위에 한 겹 더 얹는 옅은 어두운 면. */
+  --solid: rgba(8, 8, 8, 0.15);
+
+  /* 하니스 · 상태 · diff 색은 정보라서 쓴다. */
+  --claude: #d97757;
+  --codex: #5a7bff;
+  --agy: #7d8fd9;
+  --run: #5cc8ff;
+  --wait: #ff5f57;
+  --done: #5fd38d;
+  --quiet: #f2b544;
+  --add: rgba(46, 160, 67, 0.18);
+  --del: rgba(248, 81, 73, 0.16);
+
+  --font: -apple-system, BlinkMacSystemFont, 'Apple SD Gothic Neo', sans-serif;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  background: var(--glass);
+  color: var(--ink);
+  font: 13px/1.5 var(--font);
+  -webkit-font-smoothing: antialiased;
+  overflow: hidden;
+}

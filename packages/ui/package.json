@@ -7,6 +7,8 @@
   "exports": {
     "./protocol": "./src/protocol/index.ts",
     "./payload": "./src/payload/index.ts",
+    "./terminal": "./src/terminal/index.ts",
+    "./board": "./src/board/index.ts",
     "./viewerNav": {
       "require": "./dist/viewerNav.cjs",
       "default": "./src/viewerNav/index.ts"

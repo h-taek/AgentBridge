@@ -1,0 +1,58 @@
+// 문구(계획 3.8절). 이름공간마다 `<이름공간>.ko.json`·`<이름공간>.en.json` 한 쌍이고, 파일 안 키는 이름공간을 뺀 나머지다.
+// 파일 `shell.ko.json`의 `"left.newSession"`은 `t('shell.left.newSession')`로 읽는다. 이름공간은 모듈 폴더 이름이고
+// 그 모듈을 맡은 배치가 그 파일을 맡는다. 새 이름공간은 파일만 더하면 glob이 모은다.
+import { createSignal } from 'solid-js';
+
+export type Language = 'ko' | 'en';
+export type Dictionary = Record<string, string>;
+export type Dictionaries = Record<Language, Dictionary>;
+export type Vars = readonly (string | number)[] | Record<string, string | number>;
+
+const OTHER: Record<Language, Language> = { ko: 'en', en: 'ko' };
+
+/** 앱 설정의 언어가 있으면 그것, 없으면 시스템 언어. 시스템 언어가 한국어가 아니면 영어다. */
+export function pickLanguage(setting: unknown, system: string | undefined | null): Language {
+  if (setting === 'ko' || setting === 'en') return setting;
+  return system?.toLowerCase().startsWith('ko') ? 'ko' : 'en';
+}
+
+/** `import.meta.glob` 결과(경로 → 파일 내용)를 언어별 사전으로 모은다. 키 앞에 이름공간을 붙인다. */
+export function buildDictionaries(files: Record<string, Dictionary>): Dictionaries {
+  const out: Dictionaries = { ko: {}, en: {} };
+  for (const [path, entries] of Object.entries(files)) {
+    const m = /([^/]+)\.(ko|en)\.json$/.exec(path);
+    if (!m) continue;
+    for (const [key, text] of Object.entries(entries)) out[m[2] as Language][`${m[1]}.${key}`] = text;
+  }
+  return out;
+}
+
+/** `{0}`·`{name}` 자리를 vars로 채운다. 현재 언어에 없는 키는 다른 언어, 그것도 없으면 키 그대로다. */
+export function translate(dicts: Dictionaries, language: Language, key: string, vars?: Vars): string {
+  const text = dicts[language][key] ?? dicts[OTHER[language]][key] ?? key;
+  if (!vars) return text;
+  const values = vars as Record<string, string | number>;
+  return text.replace(/\{(\w+)\}/g, (whole, name: string) => (name in values ? String(values[name]) : whole));
+}
+
+const dictionaries = buildDictionaries(
+  import.meta.glob<Dictionary>('./*.{ko,en}.json', { eager: true, import: 'default' }),
+);
+
+function systemLanguage(): string | undefined {
+  return globalThis.navigator?.languages?.[0] ?? globalThis.navigator?.language;
+}
+
+const [language, setCurrent] = createSignal<Language>(pickLanguage(undefined, systemLanguage()));
+export { language };
+
+/** 앱 설정의 언어를 반영한다. `undefined`면 시스템 언어를 따른다. */
+export function setLanguage(setting?: Language): void {
+  const next = pickLanguage(setting, systemLanguage());
+  setCurrent(next);
+  document.documentElement.lang = next;
+}
+
+export function t(key: string, vars?: Vars): string {
+  return translate(dictionaries, language(), key, vars);
+}
