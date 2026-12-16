@@ -308,7 +308,7 @@ describe('core link (화면 쪽)', () => {
     await expect(f.link.request('core.ping', {})).rejects.toMatchObject({ kind: 'unavailable' }); // 다시 등록을 시작한다
     expect(f.sent).toEqual([]);
     await flush();
-    void f.link.request('core.ping', {});
+    void f.link.request('core.ping', {}).catch(() => undefined);
     await flush();
     expect(tries).toBe(2);
     expect(f.all('core.ping')).toHaveLength(1);
@@ -393,7 +393,7 @@ describe('core link (화면 쪽)', () => {
     await expect(f.link.request('core.ping', {})).rejects.toMatchObject({ kind: 'unavailable' });
     await flush();
     expect(subscribes).toBe(2);
-    void f.link.request('core.ping', {});
+    void f.link.request('core.ping', {}).catch(() => undefined);
     await flush();
     expect(f.all('core.ping')).toHaveLength(1);
   });
@@ -448,12 +448,12 @@ describe('core link (화면 쪽)', () => {
       async () => (lagging ? gen - 1 : gen),
     );
     gen = 2; // 세대를 받은 뒤 채널을 걸기 전에 바뀐다(첫 로드)
-    void f.link.request('core.ping', {});
+    void f.link.request('core.ping', {}).catch(() => undefined);
     await flush();
     expect(subscribed).toEqual([1, 2]);
     expect(f.all('core.ping')).toHaveLength(1);
     gen = 3; // 등록 뒤에 바뀐다: 요청이 거절되면 다시 걸고 다시 보낸다
-    void f.link.request('core.ping', {});
+    void f.link.request('core.ping', {}).catch(() => undefined);
     await flush();
     expect(subscribed).toEqual([1, 2, 3]);
     expect(f.all('core.ping')).toHaveLength(2);
@@ -499,14 +499,14 @@ describe('core link (화면 쪽)', () => {
       async () => gen,
     );
     f.push(ready(1));
-    const attaching = f.link.attachSession({ open: { sessionId: 's1', cols: 80, rows: 24 } });
+    const attaching = f.link.attachSession({ open: { sessionId: 's1', cols: 80, rows: 24 } }).catch((e: unknown) => e);
     void f.link.request('session.resize', { sessionId: 's1', cols: 100, rows: 30 }).catch(() => undefined);
     await flush();
     expect(f.all('session.open')).toHaveLength(1);
     gen = 2; // 다시 불러오기 등으로 세대가 바뀌었다
-    void f.link.request('core.ping', {});
+    void f.link.request('core.ping', {}).catch(() => undefined);
     await flush();
-    await expect(attaching).rejects.toMatchObject({ kind: 'disconnected' });
+    expect(await attaching).toMatchObject({ kind: 'disconnected' });
     await flush();
     expect(f.all('session.resize')).toHaveLength(1);
   });
