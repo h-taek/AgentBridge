@@ -21,6 +21,8 @@ tauri-build = "2.8"
 [dependencies]
 tauri = { version = "2.13", features = ["unstable", "macos-private-api"] }
 window-vibrancy = "0.8"
+tauri-plugin-dialog = "2"
+trash = "5"
 ignore = "0.4"
 notify = "9"
 tokio = { version = "1", features = ["rt-multi-thread", "net", "process", "fs", "time", "sync", "io-util", "macros"] }
@@ -28,6 +30,9 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "std"] }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"
