@@ -5,27 +5,63 @@
 //   3. target/release/agentbridge → apps/extension/bin/agentbridge
 //   4. agentbridge settings-schema > schemas/settings.schema.json (저장소 루트 — 매니페스트 기준 경로)
 //
-// 버전: 개발 빌드는 '<package.json version>+dev.<빌드 시각 UTC YYYYMMDDHHmmssSSS>.<무작위 4자>'(빌드마다 다르다),
+// 버전: 개발 빌드는 '<package.json version>+dev.<빌드 시각 UTC YYYYMMDDHHmmssSSS>.<무작위 4자>'(입력이 바뀔 때만 새로 짓는다),
 // `--dist`면 배포 빌드라 semver만. cargo만으로 만든 빌드는 '<version>+dev.local'이다(crates/core/build.rs).
 import { execFileSync } from 'node:child_process';
-import { randomBytes } from 'node:crypto';
-import { chmodSync, copyFileSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { createHash, randomBytes } from 'node:crypto';
+import { chmodSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const repo = resolve(fileURLToPath(new URL('..', import.meta.url)));
 const dist = process.argv.includes('--dist');
 
 const semver = JSON.parse(readFileSync(join(repo, 'package.json'), 'utf8')).version;
-const stamp = new Date().toISOString().replace(/[-:T.Z]/g, '').slice(0, 17);
-const nonce = randomBytes(2).toString('hex');
-const version = dist ? semver : `${semver}+dev.${stamp}.${nonce}`;
 
 function run(cmd, args, opts = {}) {
   execFileSync(cmd, args, { cwd: repo, stdio: 'inherit', ...opts });
 }
 
 run(process.execPath, [join(repo, 'packages/ui/scripts/build.mjs')]);
+
+// 실행 파일에 들어가는 입력(crates 소스, Cargo 파일, 짚기 스크립트)의 지문. 지문이 지난 개발 빌드와 같으면
+// 그 버전을 그대로 쓴다 — 같은 코드를 두 창에서 F5해도 버전이 같아 서로 core를 바꾸지 않는다(spec/03 2.2절).
+function fingerprint() {
+  const h = createHash('sha256');
+  const walk = (dir) => {
+    for (const e of readdirSync(dir, { withFileTypes: true }).sort((a, b) => (a.name < b.name ? -1 : 1))) {
+      const p = join(dir, e.name);
+      if (e.isDirectory()) {
+        if (e.name !== 'target') walk(p);
+      } else if (e.isFile()) {
+        h.update(relative(repo, p)).update('\0').update(readFileSync(p)).update('\0');
+      }
+    }
+  };
+  walk(join(repo, 'crates'));
+  for (const f of ['Cargo.toml', 'Cargo.lock', 'package.json', 'packages/ui/dist/picker.js']) {
+    const p = join(repo, f);
+    h.update(f).update('\0');
+    if (existsSync(p)) h.update(readFileSync(p));
+  }
+  return h.digest('hex');
+}
+
+function devVersion() {
+  const record = join(repo, 'target/agentbridge-dev-version.json');
+  const fp = fingerprint();
+  try {
+    const last = JSON.parse(readFileSync(record, 'utf8'));
+    if (last.fingerprint === fp && typeof last.version === 'string' && last.version.startsWith(`${semver}+dev.`)) return last.version;
+  } catch {}
+  const stamp = new Date().toISOString().replace(/[-:T.Z]/g, '').slice(0, 17);
+  const version = `${semver}+dev.${stamp}.${randomBytes(2).toString('hex')}`;
+  mkdirSync(join(repo, 'target'), { recursive: true });
+  writeFileSync(record, JSON.stringify({ fingerprint: fp, version }));
+  return version;
+}
+
+const version = dist ? semver : devVersion();
 
 run('cargo', ['build', '--release', '-p', 'agentbridge'], {
   env: { ...process.env, AGENTBRIDGE_BUILD_VERSION: version },
