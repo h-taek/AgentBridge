@@ -333,10 +333,17 @@ mod tests {
             .build()
             .unwrap();
 
-        assert_eq!(
-            invoke(&main, "quit_set_guard", json!({ "enabled": true })),
-            Ok(Value::Null)
-        );
-        assert_eq!(invoke(&main, "quit_cancel", json!({})), Ok(Value::Null));
+        assert_eq!(invoke(&main, "quit_generation", json!({})), Ok(json!(0)));
+        for (command, args) in [
+            (
+                "quit_set_guard",
+                json!({ "enabled": true, "generation": 0 }),
+            ),
+            ("quit_ack", json!({ "id": 1 })),
+            ("quit_cancel", json!({ "id": 1 })),
+            ("quit_continue", json!({ "id": 1 })),
+        ] {
+            assert_eq!(invoke(&main, command, args), Ok(Value::Null), "{command}");
+        }
     }
 }
