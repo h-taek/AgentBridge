@@ -57,12 +57,12 @@ pub fn render_cli_skill(cli_path: &Path) -> String {
     format!("{before_run}{run}{middle}{SKILL_VERSION}{after_ver}")
 }
 
-/// `agentbridge-orchestration` 스킬 본문(spec/04 3절). 치환 변수가 없다.
+/// `agentbridge-orchestration` 스킬 본문(spec/04 3절). `<SKILL_VERSION>`을 치환한다.
 pub fn render_orchestration_skill() -> String {
-    ORCHESTRATION_SKILL_TEMPLATE.to_owned()
+    ORCHESTRATION_SKILL_TEMPLATE.replace("<SKILL_VERSION>", SKILL_VERSION)
 }
 
-/// `agentbridge-memory-cleanup` 스킬 본문(spec/04 4절). `<globalDir>`만 치환한다.
+/// `agentbridge-memory-cleanup` 스킬 본문(spec/04 4절). `<globalDir>`와 `<SKILL_VERSION>`을 치환한다.
 pub fn render_cleanup_skill(cli_path: &Path) -> String {
     render_cleanup_skill_with_global_dir(&global_dir_from_cli_path(cli_path))
 }
@@ -72,6 +72,7 @@ pub fn render_cleanup_skill_with_global_dir(global_dir: &Path) -> String {
     let (before, after) = CLEANUP_SKILL_TEMPLATE
         .split_once("<globalDir>")
         .expect("skill_cleanup.md has <globalDir>");
+    let after = after.replace("<SKILL_VERSION>", SKILL_VERSION);
     format!("{before}{}{after}", global_dir.to_string_lossy())
 }
 
@@ -85,17 +86,15 @@ pub fn render_skill_by_name(dir_name: &str, cli_path: &Path) -> Option<String> {
     }
 }
 
-/// `SKILL.md` 본문에서 `<!-- @agentbridge-skill-version <버전> -->` 표지를 읽는다.
+/// `SKILL.md` 본문의 마지막 비어 있지 않은 줄에서 버전 주석을 읽는다.
 pub fn extract_skill_version(markdown: &str) -> Option<String> {
-    const MARKER: &str = "@agentbridge-skill-version ";
-    let idx = markdown.find(MARKER)?;
-    let rest = &markdown[idx + MARKER.len()..];
-    let token = rest
-        .split_whitespace()
-        .next()
-        .filter(|t| !t.is_empty() && *t != "-->")?;
-    let token = token.strip_suffix("-->").unwrap_or(token);
-    (!token.is_empty()).then(|| token.to_owned())
+    let version = markdown
+        .lines()
+        .rev()
+        .find(|line| !line.trim().is_empty())?
+        .strip_prefix("<!-- @agentbridge-skill-version ")?
+        .strip_suffix(" -->")?;
+    (!version.is_empty() && !version.contains(char::is_whitespace)).then(|| version.to_owned())
 }
 
 // ─── 에이전트 지시문 (spec/05 1절) ───
@@ -299,16 +298,20 @@ mod tests {
     }
 
     #[test]
-    fn cleanup_and_orchestration_skills_render_without_cli_version_marker() {
+    fn cleanup_and_orchestration_skills_render_with_version_footer() {
         let cli = Path::new("/Users/x y/agentbridge/bin/agentbridge");
         let cleanup = render_cleanup_skill(cli);
         assert!(cleanup.contains("The memory folder is `/Users/x y/agentbridge/global`."));
         assert!(!cleanup.contains("<globalDir>"));
-        assert_eq!(extract_skill_version(&cleanup), None);
 
         let orch = render_orchestration_skill();
         assert!(orch.starts_with("---\nname: agentbridge-orchestration\n"));
-        assert_eq!(extract_skill_version(&orch), None);
+        for body in [&cleanup, &orch] {
+            assert!(body.ends_with(&format!(
+                "<!-- @agentbridge-skill-version {SKILL_VERSION} -->\n"
+            )));
+            assert_eq!(extract_skill_version(body).as_deref(), Some(SKILL_VERSION));
+        }
     }
 
     #[test]

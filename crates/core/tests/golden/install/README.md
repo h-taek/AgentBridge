@@ -14,3 +14,6 @@
   - `agentbridge-cli` 스킬: 단일 바이너리 `<run>` 및 `monitor` 명령·절 추가(spec/04 2절)
   - codex 허용 규칙: `~/.codex/rules/agentbridge.rules` 추가(spec/03 12.2절)
   - `uninstall`: claude `permissions.allow`, codex `config.toml` 마커 블록, codex 규칙 파일까지 제거(spec/03 12.2절)
+- 묶음 B에서 추가된 TS 차이:
+  - orchestration·cleanup 스킬은 TS 본문 끝에 spec/04의 버전 주석이 추가된다. `pure.json`은 TS 원본을 두고, `spec_blocks.json`은 갱신된 명세 원문을 담는다.
+  - codex 관리 블록은 파일 앞(최상위 키가 있으면 그 뒤)에 둔다. `preserveUserSection`·`migrateLegacyMarker`의 TS 정답은 후미 배치를 기록하며, Rust 시험은 새 위치를 별도 기대값으로 확인한다. 이전 블록 안에 Codex가 쓴 사용자 테이블 복구도 Rust 단위 시험에서 확인한다.

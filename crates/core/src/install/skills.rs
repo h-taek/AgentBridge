@@ -13,13 +13,9 @@ use crate::templates::{
     SKILL_INSTALL_ORDER, extract_skill_version, render_skill_by_name,
 };
 
-/// 스킬 본문에 박힌 우리 소유 표식.
-const SKILL_OWNER_MARKER: &str = "@agentbridge-skill-version";
-
-/// 우리 스킬 본문인가: 소유 표식이 있거나, 표식이 없는 스킬(orchestration·cleanup)은
-/// 현재 설치 본문과 글자 단위로 같다.
+/// 본문 끝에 버전 주석이 있거나 현재 설치 본문과 글자 단위로 같으면 우리 스킬이다.
 fn is_our_skill_content(home: &HomeEnv, dir_name: &str, content: &str) -> bool {
-    content.contains(SKILL_OWNER_MARKER)
+    extract_skill_version(content).is_some()
         || render_skill_by_name(dir_name, &home.installed_exe()).as_deref() == Some(content)
 }
 
@@ -55,7 +51,7 @@ fn write_if_changed(path: &Path, content: &str) -> Result<bool, CoreError> {
 
 /// 옛 `<skills_root>/agentbridge/SKILL.md`를 걷는다(spec/04 1절).
 /// 심볼릭 링크는 따라가지 않는다: `agentbridge`가 실제 폴더이고 `SKILL.md`가 일반 파일이며
-/// 본문에 `@agentbridge-skill-version` 표지가 있을 때만 지운다. 폴더는 비었을 때만 지운다.
+/// 본문 끝에 버전 주석이 있을 때만 지운다. 폴더는 비었을 때만 지운다.
 pub fn remove_legacy_skill(skills_root: &Path) -> Option<PathBuf> {
     let dir = skills_root.join(LEGACY_SKILL_DIR_NAME);
     let file = dir.join("SKILL.md");
@@ -71,9 +67,7 @@ pub fn remove_legacy_skill(skills_root: &Path) -> Option<PathBuf> {
     }
 
     let content = std::fs::read_to_string(&file).ok()?;
-    if !content.contains(SKILL_OWNER_MARKER) {
-        return None;
-    }
+    extract_skill_version(&content)?;
 
     std::fs::remove_file(&file).ok()?;
     let _ = std::fs::remove_dir(&dir);
@@ -154,4 +148,44 @@ pub fn uninstall_skills(home: &HomeEnv) -> Vec<PathBuf> {
     }
 
     removed
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn uninstall_removes_older_marked_skills_and_preserves_user_quotes() {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = HomeEnv::isolated(tmp.path());
+        let skill = |name| skill_file_path(&home, Harness::Claude, name);
+        let old = skill(ORCHESTRATION_SKILL_DIR_NAME);
+        let cli = skill(SKILL_DIR_NAME);
+        let cleanup = skill(CLEANUP_SKILL_DIR_NAME);
+        let legacy = skill(LEGACY_SKILL_DIR_NAME);
+        for (path, content) in [
+            (
+                &old,
+                "# Old orchestration\n\n<!-- @agentbridge-skill-version 0.9.0 -->\n",
+            ),
+            (
+                &cli,
+                "The installer uses `@agentbridge-skill-version 0.9.0`.\n",
+            ),
+            (
+                &cleanup,
+                "<!-- @agentbridge-skill-version 0.9.0 -->\n\n# My skill\n",
+            ),
+            (
+                &legacy,
+                "A marker looks like `<!-- @agentbridge-skill-version 0.9.0 -->`.\n",
+            ),
+        ] {
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, content).unwrap();
+        }
+
+        assert_eq!(uninstall_skills(&home), vec![old]);
+        assert!(cli.is_file() && cleanup.is_file() && legacy.is_file());
+    }
 }

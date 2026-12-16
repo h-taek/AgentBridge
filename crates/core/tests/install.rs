@@ -151,17 +151,23 @@ fn golden_pure_and_spec_blocks_match() {
         SKILL_VERSION,
         pure["skills"]["skillVersion"].as_str().unwrap()
     );
+    let ts_skill_with_footer = |key: &str| {
+        format!(
+            "{}\n<!-- @agentbridge-skill-version {SKILL_VERSION} -->\n",
+            pure["skills"][key].as_str().unwrap()
+        )
+    };
     assert_eq!(
         render_orchestration_skill(),
-        pure["skills"]["orchestration"].as_str().unwrap()
+        ts_skill_with_footer("orchestration")
     );
     assert_eq!(
         render_cleanup_skill(Path::new("/fixed/home/agentbridge/bin/agentbridge")),
-        pure["skills"]["cleanupPlain"].as_str().unwrap()
+        ts_skill_with_footer("cleanupPlain")
     );
     assert_eq!(
         render_cleanup_skill(Path::new("/fixed/my home/agentbridge/bin/agentbridge")),
-        pure["skills"]["cleanupSpaced"].as_str().unwrap()
+        ts_skill_with_footer("cleanupSpaced")
     );
 
     // spec/04·05에서 뽑은 원문 코드 블록과 바이트 단위로 대조한다.
@@ -176,12 +182,16 @@ fn golden_pure_and_spec_blocks_match() {
     assert_eq!(render_cli_skill(cli_path), expected_cli_skill);
     assert_eq!(
         render_orchestration_skill(),
-        spec["skills"]["orchestration"].as_str().unwrap()
+        spec["skills"]["orchestration"]
+            .as_str()
+            .unwrap()
+            .replace("<SKILL_VERSION>", SKILL_VERSION)
     );
     let expected_cleanup_skill = spec["skills"]["cleanup"]
         .as_str()
         .unwrap()
-        .replace("<globalDir>", "/Users/a/agentbridge/global");
+        .replace("<globalDir>", "/Users/a/agentbridge/global")
+        .replace("<SKILL_VERSION>", SKILL_VERSION);
     assert_eq!(render_cleanup_skill(cli_path), expected_cleanup_skill);
 
     let g_idx = Path::new("/Users/a/agentbridge/global/profiles/default/index.md");
@@ -311,11 +321,17 @@ fn golden_fs_effects_trust_toml_backup_and_legacy_cleanup() {
         }
         install_hooks_with_clock(&home, Harness::Codex, Some(fixed_now)).unwrap();
         let actual = std::fs::read_to_string(codex_config_toml_path(&home)).ok();
-        assert_eq!(
-            actual.as_deref(),
-            fx["codexConfigToml"][name].as_str(),
-            "codex config.toml case {name}"
-        );
+        let expected = match *name {
+            // These two TS cases appended the managed table after the user tables.
+            "preserveUserSection" => Some(
+                "# AgentBridge BEGIN\n[features]\nhooks = true\n# AgentBridge END\n# user comment\n[user_section]\nmy_setting = \"preserved\"\n",
+            ),
+            "migrateLegacyMarker" => Some(
+                "# AgentBridge BEGIN\n[features]\nhooks = true\n# AgentBridge END\n[model]\nname = \"o3\"\n\n",
+            ),
+            _ => fx["codexConfigToml"][name].as_str(),
+        };
+        assert_eq!(actual.as_deref(), expected, "codex config.toml case {name}");
     }
 
     // 3. 깨진 JSON 백업
@@ -1285,12 +1301,12 @@ fn skill_uninstall_keeps_same_name_user_skills_without_our_marker() {
     let user_cli = root.join(SKILL_DIR_NAME);
     std::fs::create_dir_all(&user_cli).unwrap();
     std::fs::write(user_cli.join("SKILL.md"), "# my own skill\n").unwrap();
-    // 우리 스킬 하나(표식 있음)는 지워진다.
+    // 우리 스킬은 지워진다.
     let ours = root.join(ORCHESTRATION_SKILL_DIR_NAME);
     std::fs::create_dir_all(&ours).unwrap();
     std::fs::write(ours.join("SKILL.md"), render_orchestration_skill()).unwrap();
 
-    // 표식이 없는 스킬(cleanup)은 본문이 우리 것과 다르면 사용자 파일이다.
+    // 현재 본문과 다르고 표식도 없는 사용자 파일은 남긴다.
     let edited = root.join(CLEANUP_SKILL_DIR_NAME);
     std::fs::create_dir_all(&edited).unwrap();
     std::fs::write(edited.join("SKILL.md"), "# edited by user\n").unwrap();

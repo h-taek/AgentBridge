@@ -331,3 +331,5 @@ outside the plan is a change the user never approved.
   something else — delete the backup and the staging folder, confirm they are
   gone, and say so. If step
   5 has already written something, restore its run log first as above.
+
+<!-- @agentbridge-skill-version <SKILL_VERSION> -->

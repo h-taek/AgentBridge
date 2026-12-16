@@ -462,3 +462,5 @@ far, in one line: which work each model and effort suit, and which they do not.
 - Remove the section of a model `agent models` no longer lists — but only
   for a harness whose list that lookup actually returned. Leave the sections
   of a harness whose lookup failed, and of one left out with `--harness`.
+
+<!-- @agentbridge-skill-version <SKILL_VERSION> -->

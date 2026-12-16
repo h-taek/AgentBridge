@@ -28,6 +28,7 @@ struct Inner {
 
 pub struct FileWatch {
     inner: Arc<Mutex<Inner>>,
+    /// 감시 집합과 OS 감시를 바꾸는 작업은 이 잠금으로 직렬화한다. 콜백은 `inner`만 잡는다.
     /// 감시자를 못 걸었으면 `None`. 뷰어는 계속 산다(그 폴더의 변화만 놓친다).
     watcher: Mutex<Option<RecommendedWatcher>>,
 }
@@ -98,27 +99,35 @@ impl FileWatch {
     /// 감시 집합을 `files`로 바꾼다. 집합에서 빠진 파일은 더 알리지 않고, 더 필요 없는 폴더 감시는 푼다.
     /// `MAX_WATCHED`를 넘는 몫은 버리고 로그를 남긴다.
     pub fn set_files(&self, files: &[PathBuf]) {
-        let mut seen = HashMap::new();
-        let mut dirs = HashSet::new();
-        for f in files {
-            if seen.len() >= MAX_WATCHED {
-                tracing::warn!("뷰어 감시 상한 {MAX_WATCHED}개에 닿아 나머지는 감시하지 않는다");
-                break;
-            }
-            let key = real_key(f);
-            if seen.contains_key(&key) {
-                continue;
-            }
-            let s = sig(&key);
-            if let Some(d) = key.parent() {
-                dirs.insert(d.to_path_buf());
-            }
-            seen.insert(key, s);
-        }
+        self.replace_files(
+            files,
+            #[cfg(test)]
+            || {},
+        );
+    }
+
+    fn replace_files(&self, files: &[PathBuf], #[cfg(test)] before_os: impl FnOnce()) {
+        let mut watcher = self.watcher.lock().expect("watcher");
         let (added, removed) = {
             let mut g = self.inner.lock().expect("watch");
             if g.closed {
                 return;
+            }
+            let mut seen = HashMap::new();
+            let mut dirs = HashSet::new();
+            for file in files {
+                if seen.len() >= MAX_WATCHED {
+                    tracing::warn!(
+                        "뷰어 감시 상한 {MAX_WATCHED}개에 닿아 나머지는 감시하지 않는다"
+                    );
+                    break;
+                }
+                let key = real_key(file);
+                if let Some(d) = key.parent() {
+                    dirs.insert(d.to_path_buf());
+                }
+                seen.entry(key.clone())
+                    .or_insert_with(|| g.seen.remove(&key).unwrap_or_else(|| sig(&key)));
             }
             let added: Vec<PathBuf> = dirs.difference(&g.dirs).cloned().collect();
             let removed: Vec<PathBuf> = g.dirs.difference(&dirs).cloned().collect();
@@ -126,8 +135,10 @@ impl FileWatch {
             g.dirs = dirs;
             (added, removed)
         };
+        #[cfg(test)]
+        before_os();
         // 감시자 호출은 상태 잠금 밖에서 한다(플랫폼 감시가 콜백 스레드를 기다릴 수 있다).
-        if let Some(w) = self.watcher.lock().expect("watcher").as_mut() {
+        if let Some(w) = watcher.as_mut() {
             for d in added {
                 if let Err(e) = w.watch(&d, RecursiveMode::NonRecursive) {
                     tracing::warn!("뷰어 폴더 감시 실패 {}: {e}", d.display());
@@ -142,6 +153,7 @@ impl FileWatch {
     /// 파일 하나를 감시 집합에 더한다. 이미 있으면 그대로이고, 상한에 닿았으면 더하지 않는다.
     pub fn add(&self, file: &Path) {
         let key = real_key(file);
+        let mut watcher = self.watcher.lock().expect("watcher");
         let new_dir = {
             let mut g = self.inner.lock().expect("watch");
             if g.closed || g.seen.contains_key(&key) {
@@ -162,7 +174,7 @@ impl FileWatch {
             }
         };
         if let Some(d) = new_dir
-            && let Some(w) = self.watcher.lock().expect("watcher").as_mut()
+            && let Some(w) = watcher.as_mut()
             && let Err(e) = w.watch(&d, RecursiveMode::NonRecursive)
         {
             tracing::warn!("뷰어 폴더 감시 실패 {}: {e}", d.display());
@@ -171,13 +183,15 @@ impl FileWatch {
 
     /// 감시를 끝낸다. 이 뒤로 알림이 나가지 않는다.
     pub fn close(&self) {
+        let mut watcher = self.watcher.lock().expect("watcher");
         {
             let mut g = self.inner.lock().expect("watch");
             g.closed = true;
             g.tx = None;
             g.seen.clear();
+            g.dirs.clear();
         }
-        let taken = self.watcher.lock().expect("watcher").take();
+        let taken = watcher.take();
         drop(taken);
     }
 
@@ -192,5 +206,55 @@ impl FileWatch {
 
     pub fn is_empty(&self) -> bool {
         self.len() == 0
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn readded_directory_survives_the_earlier_unwatch() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = std::fs::canonicalize(root.path()).unwrap();
+        let file = dir.join("late.css");
+        let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+        let watch = FileWatch::new(tx);
+        watch.add(&file);
+        let mut add_pending = true;
+
+        watch.replace_files(&[], || {
+            let can_add = watch.watcher.try_lock().is_ok();
+            if can_add {
+                watch.add(&file);
+                add_pending = false;
+            }
+        });
+        if add_pending {
+            watch.add(&file);
+        }
+
+        assert_eq!(watch.len(), 1);
+        let watcher = watch.watcher.lock().unwrap();
+        let paths = watcher.as_ref().unwrap().watched_paths().unwrap();
+        assert!(paths.iter().any(|entry| entry.path == dir));
+    }
+
+    #[test]
+    fn replacing_watch_set_keeps_the_baseline_for_retained_files() {
+        let root = tempfile::tempdir().unwrap();
+        let file = root.path().join("same.css");
+        // Use an inert watcher so an OS callback cannot consume the pending edit.
+        let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+        let mut watch = FileWatch::new(tx);
+        *watch.watcher.get_mut().unwrap() = None;
+        std::fs::write(&file, "before").unwrap();
+        let before = sig(&file);
+        watch.add(&file);
+        std::fs::write(&file, "after edit").unwrap();
+
+        watch.set_files(std::slice::from_ref(&file));
+
+        assert_eq!(watch.inner.lock().unwrap().seen[&real_key(&file)], before);
     }
 }

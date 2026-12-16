@@ -253,14 +253,7 @@ fn resolve(t: Table, p: ViewerResolveParams) -> Result<ViewerResolveResult, Core
     let v = m
         .get(&p.viewer_id)
         .ok_or_else(|| CoreError::not_found("뷰어가 없다"))?;
-    let mut served = v.server.served.lock().expect("served");
-    let page = path::resolve_served_page(&v.root, &p.url, &served.set)
-        .ok_or_else(|| CoreError::not_found("내보낸 HTML 파일이 아니다"))?;
-    // 페이지를 확인한 뒤로 내보내는 파일(지연 로드된 CSS·이미지)도 감시 대상에 더한다.
-    served.sink = Some(v.watch.clone());
-    let files = served.page_files(&page);
-    drop(served);
-    v.watch.set_files(&files);
+    let page = v.server.resolve_page(&v.root, &p.url, &v.watch)?;
     Ok(ViewerResolveResult {
         file: page.to_string_lossy().into_owned(),
     })

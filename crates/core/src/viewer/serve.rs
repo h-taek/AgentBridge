@@ -13,9 +13,10 @@ use axum::http::{HeaderValue, Method, Request, Response, StatusCode, header};
 use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
 
-use super::path::resolve_serve_path;
+use super::path::{resolve_serve_path, resolve_served_page};
 use super::stamp::stamp_lines;
 use super::watch::FileWatch;
+use crate::error::CoreError;
 
 /// 내보낸 파일 집합과 방문 기록(TS `served`·`history`). 기록은 5000개까지.
 /// `sink`는 페이지를 확인한(`viewer.resolve`) 뒤에만 붙는다. 그 뒤로 내보내는 파일은 감시 대상에 더한다.
@@ -274,6 +275,22 @@ pub async fn start(root: PathBuf, webview_origin: Option<String>) -> std::io::Re
 }
 
 impl ViewerServer {
+    pub(super) fn resolve_page(
+        &self,
+        root: &Path,
+        url: &str,
+        watch: &Arc<FileWatch>,
+    ) -> Result<PathBuf, CoreError> {
+        resolve_page(
+            &self.served,
+            root,
+            url,
+            watch,
+            #[cfg(test)]
+            || {},
+        )
+    }
+
     /// 서버를 닫는다. 진행 중 요청을 기다리되 2초가 지나면 끊는다. 닫은 뒤 포트는 더 받지 않는다.
     pub async fn close(&mut self) {
         if let Some(tx) = self.shutdown.take() {
@@ -294,5 +311,59 @@ impl Drop for ViewerServer {
         if let Some(task) = self.task.take() {
             task.abort();
         }
+    }
+}
+
+fn resolve_page(
+    records: &Mutex<Served>,
+    root: &Path,
+    url: &str,
+    watch: &Arc<FileWatch>,
+    #[cfg(test)] before_set_files: impl FnOnce(),
+) -> Result<PathBuf, CoreError> {
+    let mut served = records.lock().expect("served");
+    let page = resolve_served_page(root, url, &served.set)
+        .ok_or_else(|| CoreError::not_found("내보낸 HTML 파일이 아니다"))?;
+    // Keep GET recording and watch installation in the same order.
+    served.sink = Some(watch.clone());
+    let files = served.page_files(&page);
+    #[cfg(test)]
+    before_set_files();
+    watch.set_files(&files);
+    Ok(page)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn get_during_resolve_keeps_the_late_asset_watched() {
+        let root = tempfile::tempdir().unwrap();
+        let page = root.path().join("index.html");
+        let asset = root.path().join("late.css");
+        let records = Mutex::new(Served::default());
+        records.lock().unwrap().record(page, true);
+        let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+        let watch = Arc::new(FileWatch::new(tx));
+        let mut get_pending = true;
+
+        resolve_page(&records, root.path(), "/index.html", &watch, || {
+            // Make the GET attempt between the snapshot and installation of the watch set.
+            if let Ok(mut served) = records.try_lock() {
+                served.record(asset.clone(), true);
+                get_pending = false;
+            }
+        })
+        .unwrap();
+        if get_pending {
+            records.lock().unwrap().record(asset, true);
+        }
+
+        assert_eq!(
+            watch.len(),
+            2,
+            "the page and the late asset are both watched"
+        );
     }
 }

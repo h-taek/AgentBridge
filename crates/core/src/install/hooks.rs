@@ -388,23 +388,22 @@ fn merge_codex_hooks(home: &HomeEnv, existing: &Map<String, Value>) -> Map<Strin
 
 // ─── codex config.toml: 줄 단위 TOML 인식 ───
 
-/// `config.toml`의 한 줄. `code_start`는 이 줄이 멀티라인 문자열 안이 아니라 코드 자리에서 시작하는가.
+/// `config.toml`의 한 줄. `code_start`는 여러 줄 값 밖에서 시작하는지를 뜻한다.
 struct TomlLine<'a> {
     /// 줄바꿈을 뺀 본문.
     text: &'a str,
     /// 파일 안 시작 바이트.
     start: usize,
-    /// 줄바꿈 앞 바이트.
-    content_end: usize,
     /// 줄바꿈까지 포함한 끝 바이트(다음 줄의 시작).
     end: usize,
     code_start: bool,
 }
 
-/// 파일을 줄로 나누며 `"""`·`'''` 멀티라인 문자열 안의 줄을 구분한다.
+/// 파일을 줄로 나누며 멀티라인 문자열, 배열, 인라인 테이블 안의 줄을 구분한다.
 fn scan_toml_lines(raw: &str) -> Vec<TomlLine<'_>> {
     let mut lines = Vec::new();
     let mut open: Option<&'static str> = None;
+    let mut depth = 0;
     let mut start = 0;
     for chunk in raw.split_inclusive('\n') {
         let content = chunk.strip_suffix('\n').unwrap_or(chunk);
@@ -412,18 +411,21 @@ fn scan_toml_lines(raw: &str) -> Vec<TomlLine<'_>> {
         lines.push(TomlLine {
             text,
             start,
-            content_end: start + content.len(),
             end: start + chunk.len(),
-            code_start: open.is_none(),
+            code_start: open.is_none() && depth == 0,
         });
-        open = advance_toml_string_state(text, open);
+        open = advance_toml_line(text, open, &mut depth);
         start += chunk.len();
     }
     lines
 }
 
 /// 한 줄을 훑은 뒤 멀티라인 문자열이 열려 있는지(`Some(구분자)`)를 돌려준다.
-fn advance_toml_string_state(line: &str, open: Option<&'static str>) -> Option<&'static str> {
+fn advance_toml_line(
+    line: &str,
+    open: Option<&'static str>,
+    depth: &mut usize,
+) -> Option<&'static str> {
     const BASIC_ML: &str = "\"\"\"";
     const LITERAL_ML: &str = "'''";
     let bytes = line.as_bytes();
@@ -463,6 +465,14 @@ fn advance_toml_string_state(line: &str, open: Option<&'static str>) -> Option<&
                 while i < bytes.len() && bytes[i] != b'\'' {
                     i += 1;
                 }
+                i += 1;
+            }
+            b'[' | b'{' => {
+                *depth += 1;
+                i += 1;
+            }
+            b']' | b'}' => {
+                *depth = depth.saturating_sub(1);
                 i += 1;
             }
             _ => i += 1,
@@ -545,33 +555,50 @@ fn has_features_table(text: &str) -> bool {
     false
 }
 
-/// 마커 블록 하나의 바이트 범위. `body_end`는 끝 마커 줄의 줄바꿈 앞, `end`는 줄바꿈 뒤다.
-struct MarkerBlock {
-    start: usize,
-    body_end: usize,
-    end: usize,
-}
-
-fn find_marker_block(text: &str, start_marker: &str, end_marker: &str) -> Option<MarkerBlock> {
-    let lines = scan_toml_lines(text);
-    let first = lines
-        .iter()
-        .position(|l| l.code_start && l.text.trim() == start_marker)?;
-    let last = lines[first + 1..]
-        .iter()
-        .find(|l| l.code_start && l.text.trim() == end_marker)?;
-    Some(MarkerBlock {
-        start: lines[first].start,
-        body_end: last.content_end,
-        end: last.end,
-    })
-}
-
-/// 마커 블록(줄바꿈 포함)을 모두 걷는다. 블록 밖의 바이트는 한 글자도 바꾸지 않는다.
+/// 마커와 우리 훅 설정만 걷고, Codex가 블록 안에 추가한 줄은 원래 자리에 남긴다.
 fn remove_marker_blocks(text: &str, start_marker: &str, end_marker: &str) -> String {
     let mut current = text.to_owned();
-    while let Some(block) = find_marker_block(&current, start_marker, end_marker) {
-        current.replace_range(block.start..block.end, "");
+    loop {
+        let lines = scan_toml_lines(&current);
+        let is_marker = |line: &TomlLine<'_>, marker| line.code_start && line.text.trim() == marker;
+        let Some(start) = lines.iter().position(|line| is_marker(line, start_marker)) else {
+            break;
+        };
+        let Some(end) = (start + 1..lines.len()).find(|&i| is_marker(&lines[i], end_marker)) else {
+            break;
+        };
+
+        let table = |i: usize| {
+            lines[i]
+                .code_start
+                .then(|| parse_toml_header(lines[i].text))
+                .flatten()
+        };
+        let mut owned_header = None;
+        let mut owned_hook = None;
+        if let Some(header) = (start + 1..end).find(|&i| table(i).is_some())
+            && table(header).is_some_and(|(array, key)| !array && key == ["features"])
+        {
+            let section_end = (header + 1..lines.len())
+                .find(|&i| table(i).is_some())
+                .unwrap_or(lines.len());
+            owned_hook = (header + 1..end.min(section_end))
+                .find(|&i| lines[i].code_start && lines[i].text.trim() == "hooks = true");
+            let has_user_keys = (header + 1..section_end).any(|i| {
+                let line = lines[i].text.trim();
+                Some(i) != owned_hook && !line.is_empty() && !line.starts_with('#')
+            });
+            if !has_user_keys && lines[header].text.trim() == "[features]" {
+                owned_header = Some(header);
+            }
+        }
+
+        let kept: String = (start + 1..end)
+            .filter(|&i| Some(i) != owned_header && Some(i) != owned_hook)
+            .map(|i| &current[lines[i].start..lines[i].end])
+            .collect();
+        let range = lines[start].start..lines[end].end;
+        current.replace_range(range, &kept);
     }
     current
 }
@@ -585,38 +612,29 @@ fn merge_codex_config_toml(path: &Path) -> Result<bool, CoreError> {
 
     let wrapped = format!("{TOML_MARKER_START}\n[features]\nhooks = true\n{TOML_MARKER_END}");
     let existing = remove_marker_blocks(&raw, LEGACY_TOML_MARKER_START, LEGACY_TOML_MARKER_END);
-    let current = find_marker_block(&existing, TOML_MARKER_START, TOML_MARKER_END);
     let outside = remove_marker_blocks(&existing, TOML_MARKER_START, TOML_MARKER_END);
 
     if has_features_table(&outside) {
-        // 사용자 파일에 이미 `[features]`가 있으면 우리 블록을 쓰지 않고, 남아 있던 우리 블록은 지운다(spec/03 12.2절).
-        if current.is_some() || existing != raw {
-            let mut cleaned = outside;
-            if !cleaned.ends_with('\n') {
-                cleaned.push('\n');
-            }
-            return write_if_changed(path, &cleaned);
-        }
-        return Ok(false);
+        return write_if_changed(path, &outside);
     }
 
-    let new_content = if let Some(block) = current {
-        format!(
-            "{}{}{}",
-            &existing[..block.start],
-            wrapped,
-            &existing[block.body_end..]
-        )
-    } else if !existing.trim().is_empty() {
-        let sep = if existing.ends_with('\n') {
-            "\n"
-        } else {
-            "\n\n"
-        };
-        format!("{existing}{sep}{wrapped}\n")
+    // 최상위 키 앞에 테이블을 넣으면 그 키가 [features]에 속하게 된다.
+    let first_table = scan_toml_lines(&outside)
+        .iter()
+        .find(|line| line.code_start && parse_toml_header(line.text).is_some())
+        .map_or(outside.len(), |line| line.start);
+    let preamble_has_keys = outside[..first_table].lines().any(|line| {
+        let line = line.trim();
+        !line.is_empty() && !line.starts_with('#')
+    });
+    let insert_at = if preamble_has_keys { first_table } else { 0 };
+    let (before, after) = outside.split_at(insert_at);
+    let sep = if before.is_empty() || before.ends_with('\n') {
+        ""
     } else {
-        format!("{wrapped}\n")
+        "\n"
     };
+    let new_content = format!("{before}{sep}{wrapped}\n{after}");
 
     write_if_changed(path, &new_content)
 }
@@ -1331,4 +1349,53 @@ pub fn uninstall_hooks_and_rules(home: &HomeEnv) -> Result<Vec<PathBuf>, CoreErr
     }
 
     Ok(touched)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn codex_reinstall_recovers_tables_written_inside_the_managed_block() {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = HomeEnv::isolated(tmp.path());
+        let path = codex_config_toml_path(&home);
+        std::fs::create_dir_all(home.codex_dir()).unwrap();
+        let user_tables = "[tui]\nnotifications = true\n\n[projects.\"/fixed/workspace\"]\ntrust_level = \"trusted\"\n";
+        std::fs::write(
+            &path,
+            format!(
+                "# AgentBridge BEGIN\n[features]\nhooks = true\n{user_tables}# AgentBridge END\n"
+            ),
+        )
+        .unwrap();
+
+        let expected = format!(
+            "# AgentBridge BEGIN\n[features]\nhooks = true\n# AgentBridge END\n{user_tables}"
+        );
+        for _ in 0..2 {
+            install_hooks(&home, Harness::Codex).unwrap();
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), expected);
+        }
+    }
+    #[test]
+    fn codex_reinstall_keeps_user_features_and_recovers_tables_without_a_block() {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = HomeEnv::isolated(tmp.path());
+        let path = codex_config_toml_path(&home);
+        std::fs::create_dir_all(home.codex_dir()).unwrap();
+        let user_features = "[features] # user-owned\nweb_search = true\n";
+        let tui = "[tui]\nnotifications = true\n";
+        std::fs::write(
+            &path,
+            format!("{user_features}# AgentBridge BEGIN\n[features]\nhooks = true\n{tui}# AgentBridge END\n"),
+        )
+        .unwrap();
+
+        install_hooks(&home, Harness::Codex).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            format!("{user_features}{tui}")
+        );
+    }
 }
