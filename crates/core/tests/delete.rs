@@ -1,7 +1,7 @@
 //! 세션 삭제와 하니스 쪽 대화 데이터 삭제, 뜰 때 복구(spec/03 7.6절, spec/02 2.1절).
 //!
 //! 하니스 쪽 명령(codex `delete --force <id>`, agy `conversations clean -y <id>`)은 이 파일이 임시 HOME에 쓰는 가짜 스크립트다.
-//! 스크립트는 `$HOME/fake-delete`의 줄(`sleep=<초>`, `fail=1`, `noise=1`, `leave_pb=1`)을 읽는다. core가 죽은 것은 시험 전용 멈춤 지점
+//! 스크립트는 `$HOME/fake-delete`의 줄(`sleep=<초>`, `fail=1`, `noise=1`)을 읽는다. core가 죽은 것은 시험 전용 멈춤 지점
 //! (`harness_delete::set_crash_point`)에서 삭제가 손을 놓은 뒤 core를 내리고 같은 HOME으로 다시 띄워 흉내 낸다.
 
 mod common;
@@ -36,13 +36,16 @@ echo "Deleted session $3."
 "#;
 
 const AGY: &str = r#"#!/bin/sh
-# 가짜 agy: conversations clean -y <id>
+# 가짜 agy: conversations clean -y <id>. 실제 agy 1.5.31처럼 대화 파일(.db·옛 형식 .pb)이 없으면 not found로 실패하고,
+# 있으면 둘 다와 presence를 지운다(research/01 '하니스 삭제 명령 실측').
 [ "$1 $2" = "conversations clean" ] || exit 64
 mode="$(cat "$HOME/fake-delete" 2>/dev/null)"
 if printf '%s\n' "$mode" | grep -q '^fail=1'; then echo "agy: 지우지 못했다" >&2; exit 1; fi
 d="$HOME/.gemini/antigravity-cli"
-rm -f "$d/conversations/$4.db" "$d/presence/$4.lock"
-if printf '%s\n' "$mode" | grep -q '^leave_pb=1'; then printf old > "$d/conversations/$4.pb"; fi
+if [ ! -e "$d/conversations/$4.db" ] && [ ! -e "$d/conversations/$4.pb" ]; then
+  echo "Error: conversation \"$4\" not found" >&2; exit 1
+fi
+rm -f "$d/conversations/$4.db" "$d/conversations/$4.pb" "$d/presence/$4.lock"
 echo "Deleted 1 conversation(s)"
 "#;
 
@@ -550,33 +553,45 @@ async fn restore_conflict_keeps_trash() {
 }
 
 // 잡는 결함: 복구가 `delete.json`의 moves를 검사 없이 옮겨, 기록이 틀리거나 망가지면 하니스 폴더 밖 사용자 파일을 옮긴다
-// (`to`가 그 세션의 trash 밖, 또는 `from`이 하니스 폴더 밖).
-// 기대값 출처: 배치 4 검토 C2 판정.
+// (`to`가 그 세션의 trash 밖, `from`이 하니스 폴더 밖, `from`이 하니스 폴더 안이지만 4단계가 옮기는 자리가 아님).
+// 기대값 출처: 배치 4 검토 C2 판정, spec/03 7.6절 4단계 목록.
 #[tokio::test(flavor = "multi_thread")]
 async fn recovery_refuses_moves_outside() {
     let mut rig = rig_in(None).await;
-    for bad in ["to", "from"] {
-        let (mut host, _ws) = rig.host(true).await;
-        let (sid, _) = rig.create(&mut host, "claude", json!({})).await;
+    for bad in ["to", "from", "place"] {
+        let (mut host, ws) = rig.host(true).await;
+        let harness = if bad == "place" { "agy" } else { "claude" };
+        let (sid, _) = rig.create(&mut host, harness, json!({})).await;
+        let id = format!("agy-{sid}");
+        if bad == "place" {
+            set_msid(&rig, &ws, &sid, Some(&id)).await;
+        }
         let home = rig.home.path().to_path_buf();
         let precious = put(&home.join(format!("precious-{bad}.txt")), "내 파일");
         let parked = trash(&rig, &sid).join("files/0-x");
         let inside = home.join(format!(".claude/projects/-z/{sid}.jsonl"));
         let outside = home.join(format!("outside/{sid}.jsonl"));
+        // 하니스 폴더 안이고 이름도 그 대화지만 우리가 옮기는 자리가 아니다(대화 파일은 clean이 지운다).
+        let not_ours = home.join(format!(".gemini/antigravity-cli/conversations/{id}.pb"));
         rig = crash_then_restart_with(rig, &mut host, &sid, CrashPoint::AfterRecord, |rig| {
             let mut rec = read_record(rig, &sid);
-            rec["moves"] = if bad == "to" {
-                json!([{ "from": inside, "to": precious }])
-            } else {
-                put(&parked, "옮겨 둔 것");
-                json!([{ "from": outside, "to": parked }])
+            rec["moves"] = match bad {
+                "to" => json!([{ "from": inside, "to": precious }]),
+                "from" => {
+                    put(&parked, "옮겨 둔 것");
+                    json!([{ "from": outside, "to": parked }])
+                }
+                _ => {
+                    put(&parked, "옮겨 둔 것");
+                    json!([{ "from": not_ours, "to": parked }])
+                }
             };
             write_record(rig, &sid, &rec);
         })
         .await;
         assert!(rig.core.readonly_reason().is_some(), "{bad}");
         assert!(
-            precious.is_file() && !inside.exists() && !outside.exists(),
+            precious.is_file() && !inside.exists() && !outside.exists() && !not_ours.exists(),
             "{bad}"
         );
         std::fs::remove_dir_all(trash(&rig, &sid)).unwrap();
@@ -769,44 +784,42 @@ async fn crash_then_restart_with(
     rig_in(Some(home)).await
 }
 
-// 잡는 결함: 옛 형식 agy 대화(`conversations/<id>.pb`)를 옮겨 지우지 않고 잔존 확인도 `.db`만 봐서, `.pb` 세션을 지우면
-// 하니스 쪽 대화가 남은 채 AgentBridge 기록만 지워진다. 명령 뒤 `.pb`가 남았는데 성공으로 본다.
-// 기대값 출처: spec/03 7.6절 agy 행·4단계 목록·5단계 잔존 확인(배치 4 라운드 2 판정).
+// 잡는 결함: 옛 형식 agy 대화(`conversations/<id>.pb`)를 우리가 먼저 옮겨, agy `clean`이 대화를 못 찾아 실패하고 요약 행·
+// 색인·presence가 남는데 잔존 확인은 성공으로 본다. `clean`이 실패해 `.pb`가 남았는데 성공으로 본다.
+// 기대값 출처: spec/03 7.6절 agy 행(대화 파일은 옮기지 않고 clean이 지운다)·5단계 잔존 확인, research/01 '하니스 삭제 명령
+// 실측'(agy 1.5.31).
 #[tokio::test(flavor = "multi_thread")]
 async fn agy_legacy_pb_conversation() {
     let rig = rig_in(None).await;
     let (mut host, ws) = rig.host(true).await;
     let d = rig.home.path().join(".gemini/antigravity-cli");
+    let pb_only = |id: &str| {
+        let mut a = Harn::agy(rig.home.path(), id);
+        std::fs::remove_file(d.join(format!("conversations/{id}.db"))).unwrap();
+        a.files.retain(|f| f.extension().is_none_or(|e| e != "db"));
+        let pb = put(&d.join(format!("conversations/{id}.pb")), "pb");
+        (a, pb)
+    };
 
-    // `.pb`만 있는 세션: 옮겨 지운다.
+    // `.pb`만 있는 세션: clean이 `.pb`와 presence를 지우고 성공한다.
     let (sid, _) = rig.create(&mut host, "agy", json!({})).await;
     let id = "agy-legacy-1";
     set_msid(&rig, &ws, &sid, Some(id)).await;
-    let mut a = Harn::agy(rig.home.path(), id);
-    std::fs::remove_file(d.join(format!("conversations/{id}.db"))).unwrap();
-    a.files.retain(|f| f.extension().is_none_or(|e| e != "db"));
-    a.files
-        .push(put(&d.join(format!("conversations/{id}.pb")), "pb"));
+    let (mut a, pb) = pb_only(id);
+    a.files.push(pb);
+    let presence = put(&d.join(format!("presence/{id}.lock")), "");
     delete(&mut host, &sid).await.unwrap();
     assert_deleted(&rig, &ws, &sid, &a);
+    assert!(!presence.exists(), "clean이 돌았다(presence까지 지웠다)");
 
-    // 명령 뒤 `.pb`가 남는다: 대화가 남은 것이라 되돌리고 failed.
+    // clean이 실패해 `.pb`가 남는다: 되돌리고 failed.
     let (sid, _) = rig.create(&mut host, "agy", json!({})).await;
     let id = "agy-legacy-2";
     set_msid(&rig, &ws, &sid, Some(id)).await;
-    let a = Harn::agy(rig.home.path(), id);
-    let brain_and_rest: Vec<_> = a
-        .files
-        .iter()
-        .filter(|f| f.extension().is_none_or(|e| e != "db"))
-        .cloned()
-        .collect();
-    mode(&rig, "leave_pb=1");
+    let (a, pb) = pb_only(id);
+    mode(&rig, "fail=1");
     let e = delete(&mut host, &sid).await.unwrap_err();
     assert_eq!(kind(&e), "failed", "{e}");
-    assert!(has_session(&rig, &ws, &sid) && !trash(&rig, &sid).exists());
-    assert!(
-        brain_and_rest.iter().all(|f| f.is_file()),
-        "옮긴 것을 되돌린다"
-    );
+    assert!(pb.is_file(), ".pb가 남았다");
+    assert_kept(&rig, &ws, &sid, &a);
 }

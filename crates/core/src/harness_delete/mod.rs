@@ -180,7 +180,8 @@ fn entries(dir: &Path) -> Result<Vec<std::fs::DirEntry>, CoreError> {
 }
 
 /// 파일로 지울 것(있는 것만). claude는 모든 프로젝트 폴더의 `<id>.jsonl`·`<id>/`와 `session-env/<id>/`, agy는
-/// `brain/<id>/`·`annotations/<id>.pbtxt`·`implicit/<id>.pb`·옛 형식 대화 `conversations/<id>.pb`. 하니스 폴더를 못 읽으면
+/// `brain/<id>/`·`annotations/<id>.pbtxt`·`implicit/<id>.pb`. agy 대화 파일(`conversations/<id>.db`, 옛 형식 `.pb`)은
+/// 옮기지 않는다 — `conversations clean`이 그것으로 대화를 찾아 요약 행·색인·presence와 함께 지운다. 하니스 폴더를 못 읽으면
 /// 오류다.
 fn harness_files(home: &HomeEnv, harness: Harness, id: &str) -> Result<Vec<PathBuf>, CoreError> {
     let mut out = vec![];
@@ -207,7 +208,6 @@ fn harness_files(home: &HomeEnv, harness: Harness, id: &str) -> Result<Vec<PathB
             out.push(agy.join("brain").join(id));
             out.push(agy.join("annotations").join(format!("{id}.pbtxt")));
             out.push(agy.join("implicit").join(format!("{id}.pb")));
-            out.push(agy.join("conversations").join(format!("{id}.pb")));
         }
         Harness::Codex => {}
     }
@@ -540,7 +540,6 @@ fn allowed_from(home: &HomeEnv, harness: Harness, id: &str, from: &Path) -> bool
                 agy.join("brain").join(id),
                 agy.join("annotations").join(format!("{id}.pbtxt")),
                 agy.join("implicit").join(format!("{id}.pb")),
-                agy.join("conversations").join(format!("{id}.pb")),
             ]
             .iter()
             .any(|p| p == from)
