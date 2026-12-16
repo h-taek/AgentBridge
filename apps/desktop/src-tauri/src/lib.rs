@@ -130,7 +130,8 @@ fn exit_modules<R: Runtime>(app: &AppHandle<R>) {
 fn apply_window_vibrancy<R: Runtime>(app: &AppHandle<R>) {
     use window_vibrancy::{NSVisualEffectMaterial, NSVisualEffectState, apply_vibrancy};
 
-    let Some(window) = app.get_webview_window("main") else {
+    // 자식 웹뷰가 붙은 창에서는 get_webview_window가 None이라 창으로 찾는다(계획 4.4절 끝).
+    let Some(window) = app.get_window("main") else {
         return;
     };
     if let Err(e) = apply_vibrancy(
@@ -334,16 +335,17 @@ mod tests {
             .unwrap();
 
         assert_eq!(invoke(&main, "quit_generation", json!({})), Ok(json!(0)));
-        for (command, args) in [
+        for (command, args, answer) in [
             (
                 "quit_set_guard",
                 json!({ "enabled": true, "generation": 0 }),
+                json!(true),
             ),
-            ("quit_ack", json!({ "id": 1 })),
-            ("quit_cancel", json!({ "id": 1 })),
-            ("quit_continue", json!({ "id": 1 })),
+            ("quit_ack", json!({ "id": 1 }), json!(false)),
+            ("quit_cancel", json!({ "id": 1 }), Value::Null),
+            ("quit_continue", json!({ "id": 1 }), Value::Null),
         ] {
-            assert_eq!(invoke(&main, command, args), Ok(Value::Null), "{command}");
+            assert_eq!(invoke(&main, command, args), Ok(answer), "{command}");
         }
     }
 }

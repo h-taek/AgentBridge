@@ -137,7 +137,8 @@ async fn probe_result(probe: State<'_, Probe>, id: String, json: String) -> AppR
 }
 
 async fn run_eval<R: Runtime>(app: &AppHandle<R>, id: &str, js: &str) -> Result<Value, String> {
-    let window = app.get_webview_window(MAIN).ok_or("main 웹뷰가 없다")?;
+    // 자식 웹뷰가 붙은 창에서는 get_webview_window가 None이라 웹뷰·창을 따로 찾는다(계획 4.4절 끝).
+    let window = app.get_webview(MAIN).ok_or("main 웹뷰가 없다")?;
     let (tx, rx) = oneshot::channel();
     app.state::<Probe>()
         .pending
@@ -174,7 +175,7 @@ async fn run_shot<R: Runtime>(app: &AppHandle<R>, path: &str) -> Result<(), Stri
     if !Path::new(path).is_absolute() {
         return Err("shot 경로는 절대 경로여야 한다".into());
     }
-    let window = app.get_webview_window(MAIN).ok_or("main 웹뷰가 없다")?;
+    let window = app.get_window(MAIN).ok_or("main 창이 없다")?;
     let ns_window = window.ns_window().map_err(|e| e.to_string())? as usize;
     let (tx, rx) = oneshot::channel();
     app.run_on_main_thread(move || {
