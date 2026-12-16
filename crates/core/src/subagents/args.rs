@@ -10,46 +10,92 @@ use crate::types::ModelTier;
 /// `--for` 상한(초 + 10이 시각 계산에서 넘치지 않게, `cli_dispatch::wait_for_secs`와 같다).
 const MAX_SECS: u64 = 1_000_000_000;
 
-pub fn has(args: &[String], name: &str) -> bool {
-    args.iter().any(|a| a == name)
+/// 명령 하나가 받는 인자 모양. 이 밖의 인자는 부작용 전에 거절한다.
+pub struct Shape<'a> {
+    /// 받는 위치 인자 수(서브 이름 하나 또는 없음).
+    pub positional: usize,
+    /// 값 없는 옵션.
+    pub flags: &'a [&'a str],
+    /// 값이 따르는 옵션.
+    pub values: &'a [&'a str],
 }
 
-/// 값이 필요한 옵션. 없으면 `None`, 값이 없거나 다음이 `--`로 시작하면 `<옵션>에 값이 없다`.
-pub fn opt<'a>(args: &'a [String], name: &str) -> Result<Option<&'a str>, CoreError> {
-    let Some(i) = args.iter().position(|a| a == name) else {
-        return Ok(None);
-    };
-    match args.get(i + 1) {
-        Some(v) if !v.starts_with("--") => Ok(Some(v)),
-        _ => Err(CoreError::invalid(format!("{name}에 값이 없다"))),
-    }
+/// 모양대로 읽은 인자.
+#[derive(Debug, Default)]
+pub struct Parsed {
+    positional: Vec<String>,
+    flags: Vec<String>,
+    values: BTreeMap<String, String>,
 }
 
-/// 1 이상의 정수 옵션(`--last`, `--for`).
-pub fn int_opt(args: &[String], name: &str) -> Result<Option<u64>, CoreError> {
-    let Some(v) = opt(args, name)? else {
-        return Ok(None);
-    };
-    match v.parse::<u64>() {
-        Ok(n) if (1..=MAX_SECS).contains(&n) => Ok(Some(n)),
-        _ => Err(CoreError::invalid(format!(
-            "{name}에는 1 이상의 정수가 온다"
-        ))),
-    }
-}
-
-/// 첫 인자의 서브 이름.
-pub fn name_arg<'a>(args: &'a [String], action: &str) -> Result<&'a str, CoreError> {
-    match args.first() {
-        Some(v) if !v.starts_with("--") => Ok(v),
-        _ => Err(CoreError::invalid(format!(
-            "agent {action}에는 서브 이름이 {}",
-            if action == "close" {
-                "오거나 --round가 온다"
-            } else {
-                "온다"
+/// 인자 전체를 한 번에 읽는다. 모르는 옵션(`알 수 없는 옵션: …`), 남는 위치 인자(`알 수 없는 인자: …`), 같은 옵션 두 번
+/// (`<옵션>은 두 번 적지 않는다`), 값이 없거나 다음이 `--`로 시작하는 값 옵션(`<옵션>에 값이 없다`)을 거절한다.
+pub fn parse(args: &[String], shape: &Shape) -> Result<Parsed, CoreError> {
+    let mut p = Parsed::default();
+    let mut i = 0;
+    while i < args.len() {
+        let tok = args[i].as_str();
+        i += 1;
+        if !tok.starts_with("--") {
+            if p.positional.len() >= shape.positional {
+                return Err(CoreError::invalid(format!("알 수 없는 인자: {tok}")));
             }
-        ))),
+            p.positional.push(tok.to_owned());
+            continue;
+        }
+        if p.flags.iter().any(|f| f == tok) || p.values.contains_key(tok) {
+            return Err(CoreError::invalid(format!("{tok}은 두 번 적지 않는다")));
+        }
+        if shape.flags.contains(&tok) {
+            p.flags.push(tok.to_owned());
+        } else if shape.values.contains(&tok) {
+            match args.get(i) {
+                Some(v) if !v.starts_with("--") => {
+                    p.values.insert(tok.to_owned(), v.clone());
+                    i += 1;
+                }
+                _ => return Err(CoreError::invalid(format!("{tok}에 값이 없다"))),
+            }
+        } else {
+            return Err(CoreError::invalid(format!("알 수 없는 옵션: {tok}")));
+        }
+    }
+    Ok(p)
+}
+
+impl Parsed {
+    pub fn has(&self, name: &str) -> bool {
+        self.flags.iter().any(|f| f == name)
+    }
+
+    pub fn opt(&self, name: &str) -> Option<&str> {
+        self.values.get(name).map(String::as_str)
+    }
+
+    /// 1 이상의 정수 옵션(`--last`, `--for`).
+    pub fn int_opt(&self, name: &str) -> Result<Option<u64>, CoreError> {
+        let Some(v) = self.opt(name) else {
+            return Ok(None);
+        };
+        match v.parse::<u64>() {
+            Ok(n) if (1..=MAX_SECS).contains(&n) => Ok(Some(n)),
+            _ => Err(CoreError::invalid(format!(
+                "{name}에는 1 이상의 정수가 온다"
+            ))),
+        }
+    }
+
+    /// 서브 이름(위치 인자). 없으면 `agent <명령>에는 서브 이름이 온다`.
+    pub fn name(&self, action: &str) -> Result<&str, CoreError> {
+        self.positional
+            .first()
+            .map(String::as_str)
+            .ok_or_else(|| CoreError::invalid(format!("agent {action}에는 서브 이름이 온다")))
+    }
+
+    /// 서브 이름이 있으면 그것.
+    pub fn name_opt(&self) -> Option<&str> {
+        self.positional.first().map(String::as_str)
     }
 }
 
@@ -121,7 +167,9 @@ pub fn harness_pairs(
         }
         match Harness::parse(h).filter(|x| harnesses.contains(x)) {
             Some(x) => {
-                out.insert(x, v.to_owned());
+                if out.insert(x, v.to_owned()).is_some() {
+                    return Err(CoreError::invalid(format!("{flag}의 {h}가 두 번 있다")));
+                }
             }
             None => {
                 return Err(CoreError::invalid(format!(
@@ -217,7 +265,7 @@ pub fn model_score(args: &[String]) -> Result<ModelsSetParams, CoreError> {
             "--agent" => p.agent = Some(non_negative(v, tok)?),
             "--price" => {
                 let parts: Vec<&str> = v.split('/').collect();
-                if parts.len() != 2 {
+                if parts.len() != 2 || parts.iter().any(|x| x.trim().is_empty()) {
                     return Err(CoreError::invalid(format!(
                         "--price는 입력/출력 형식이다: {v}"
                     )));
@@ -307,6 +355,14 @@ mod tests {
             err(harness_pairs("--model", Some("claude="), &[Claude])),
             "--model의 claude 값이 비어 있다"
         );
+        assert_eq!(
+            err(harness_pairs(
+                "--model",
+                Some("claude=a,claude=b"),
+                &[Claude]
+            )),
+            "--model의 claude가 두 번 있다"
+        );
         let effort = BTreeMap::from([(Codex, "high".to_owned())]);
         assert_eq!(
             err(check_effort_has_model(&one, &effort)),
@@ -318,22 +374,24 @@ mod tests {
     // 기대값 출처: spec/02 4.1절.
     #[test]
     fn numeric_and_value_options_refuse() {
+        let shape = Shape {
+            positional: 1,
+            flags: &["--screen"],
+            values: &["--last", "--prompt"],
+        };
+        let last = |a: &[&str]| parse(&v(a), &shape).and_then(|p| p.int_opt("--last"));
         assert_eq!(
-            err(int_opt(&v(&["--last", "0"]), "--last")),
+            err(last(&["--last", "0"])),
             "--last에는 1 이상의 정수가 온다"
         );
-        assert_eq!(int_opt(&v(&["--last", "1"]), "--last").unwrap(), Some(1));
+        assert_eq!(last(&["--last", "1"]).unwrap(), Some(1));
         assert_eq!(
-            err(opt(&v(&["--prompt", "--isolate"]), "--prompt")),
+            err(parse(&v(&["--prompt", "--screen"]), &shape)),
             "--prompt에 값이 없다"
         );
         assert_eq!(
-            err(opt(&v(&["--prompt"]), "--prompt")),
+            err(parse(&v(&["--prompt"]), &shape)),
             "--prompt에 값이 없다"
-        );
-        assert_eq!(
-            err(name_arg(&v(&["--round"]), "close")),
-            "agent close에는 서브 이름이 오거나 --round가 온다"
         );
         assert_eq!(err(harnesses(Some(" , "), &[])), "--harness에 값이 없다");
         assert_eq!(err(harnesses(Some("claude,x"), &[])), "모르는 하니스다: x");
@@ -360,6 +418,10 @@ mod tests {
         assert_eq!(
             err(model_score(&v(&["m", "--price", "3"]))),
             "--price는 입력/출력 형식이다: 3"
+        );
+        assert_eq!(
+            err(model_score(&v(&["m", "--price", "1/"]))),
+            "--price는 입력/출력 형식이다: 1/"
         );
         assert_eq!(
             err(model_score(&v(&["m", "--tier", "top"]))),

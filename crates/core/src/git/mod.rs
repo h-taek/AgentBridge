@@ -32,13 +32,13 @@ pub fn register(_r: &mut Registry) {}
 
 // ─── 실행 ───
 
-/// git 하나를 돌려 표준 출력을 돌려준다. 실패하면 `git <인자> 실패 — <표준 오류>`.
-async fn run(
+/// git 하나를 돌려 끝난 결과를 받는다. 띄우지 못했거나 시한을 넘기면 `git <인자> 실패 — …`.
+async fn run_raw(
     cwd: &Path,
     args: &[&str],
     env: &[(&str, OsString)],
     limit: Duration,
-) -> Result<String, CoreError> {
+) -> Result<std::process::Output, CoreError> {
     let mut cmd = tokio::process::Command::new("git");
     cmd.args(args)
         .current_dir(cwd)
@@ -49,18 +49,29 @@ async fn run(
     for (k, v) in env {
         cmd.env(k, v);
     }
-    let what = || format!("git {}", args.join(" "));
-    let out = match tokio::time::timeout(limit, cmd.output()).await {
-        Err(_) => {
-            return Err(CoreError::failed(format!(
-                "{} 실패 — {}초 시간 초과",
-                what(),
-                limit.as_secs()
-            )));
-        }
-        Ok(Err(e)) => return Err(CoreError::failed(format!("{} 실패 — {e}", what()))),
-        Ok(Ok(o)) => o,
-    };
+    match tokio::time::timeout(limit, cmd.output()).await {
+        Err(_) => Err(CoreError::failed(format!(
+            "{} 실패 — {}초 시간 초과",
+            what(args),
+            limit.as_secs()
+        ))),
+        Ok(Err(e)) => Err(CoreError::failed(format!("{} 실패 — {e}", what(args)))),
+        Ok(Ok(o)) => Ok(o),
+    }
+}
+
+fn what(args: &[&str]) -> String {
+    format!("git {}", args.join(" "))
+}
+
+/// git 하나를 돌려 표준 출력 바이트를 돌려준다. 실패하면 `git <인자> 실패 — <표준 오류>`.
+async fn run_bytes(
+    cwd: &Path,
+    args: &[&str],
+    env: &[(&str, OsString)],
+    limit: Duration,
+) -> Result<Vec<u8>, CoreError> {
+    let out = run_raw(cwd, args, env, limit).await?;
     if !out.status.success() {
         let stderr = String::from_utf8_lossy(&out.stderr).trim().to_owned();
         let detail = if stderr.is_empty() {
@@ -68,9 +79,20 @@ async fn run(
         } else {
             stderr
         };
-        return Err(CoreError::failed(format!("{} 실패 — {detail}", what())));
+        return Err(CoreError::failed(format!("{} 실패 — {detail}", what(args))));
     }
-    Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+    Ok(out.stdout)
+}
+
+/// git 하나를 돌려 표준 출력을 글로 돌려준다(사람이 읽는 출력·경로 목록용).
+async fn run(
+    cwd: &Path,
+    args: &[&str],
+    env: &[(&str, OsString)],
+    limit: Duration,
+) -> Result<String, CoreError> {
+    let out = run_bytes(cwd, args, env, limit).await?;
+    Ok(String::from_utf8_lossy(&out).into_owned())
 }
 
 fn lines(out: &str) -> Vec<&str> {
@@ -98,8 +120,21 @@ pub async fn is_git_repo(dir: &Path) -> bool {
     .is_ok_and(|o| o.trim() == "true")
 }
 
-/// `agentbridge/` 접두사 브랜치의 이름(접두사를 뗀 것).
+/// `agentbridge/` 접두사 브랜치의 이름(접두사를 뗀 것). git 저장소가 아닌 폴더는 브랜치가 없다(빈 목록). 그 밖에 묻지
+/// 못하면(폴더가 없음, git 실패) 오류다 — '브랜치 없음'으로 여기면 남은 브랜치를 놓친다.
 pub async fn list_agent_branches(repo: &Path) -> Result<Vec<String>, CoreError> {
+    let c_locale = [("LC_ALL", OsString::from("C"))];
+    let probe = run_raw(repo, &["rev-parse", "--git-dir"], &c_locale, READ_LIMIT).await?;
+    if !probe.status.success() {
+        let stderr = String::from_utf8_lossy(&probe.stderr);
+        if stderr.contains("not a git repository") {
+            return Ok(vec![]);
+        }
+        return Err(CoreError::failed(format!(
+            "git rev-parse --git-dir 실패 — {}",
+            stderr.trim()
+        )));
+    }
     let refs = format!("refs/heads/{AGENT_BRANCH_PREFIX}");
     let out = run(
         repo,
@@ -128,12 +163,39 @@ pub async fn add_worktree(repo: &Path, tree: &Path, name: &str) -> Result<(), Co
     .map(drop)
 }
 
+/// `tree`가 이 저장소가 만든 서브 worktree인가: 심링크가 아닌 실제 폴더이고, 저장소의 worktree 목록에 그 절대 경로로
+/// 올라 있으며, 그 브랜치가 `agentbridge/<이름>`이다. 강제로 지우기 전(고아 청소, 만들다 실패한 것 걷기)에 본다.
+pub async fn owns_worktree(repo: &Path, tree: &Path, name: &str) -> Result<bool, CoreError> {
+    match std::fs::symlink_metadata(tree) {
+        Ok(m) if m.is_dir() => {}
+        Ok(_) => return Ok(false),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(e) => {
+            return Err(CoreError::failed(format!(
+                "{}을 읽지 못했다: {e}",
+                tree.display()
+            )));
+        }
+    }
+    let canon = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+    let want = canon(tree);
+    let branch = format!("refs/heads/{AGENT_BRANCH_PREFIX}{name}");
+    let out = run(repo, &["worktree", "list", "--porcelain"], &[], READ_LIMIT).await?;
+    for block in out.split("\n\n") {
+        let field = |key: &str| block.lines().find_map(|l| l.strip_prefix(key));
+        if field("worktree ").is_some_and(|p| canon(Path::new(p)) == want) {
+            return Ok(field("branch ") == Some(branch.as_str()));
+        }
+    }
+    Ok(false)
+}
+
 /// 지우기 전에 모으는 영수증 재료.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WorktreeSummary {
     /// 지금 HEAD. 강제로 지운 뒤에도 이 값으로 되살린다.
     pub head: String,
-    /// 커밋 안 된 변경(미추적 포함)이 있는가.
+    /// 커밋 안 된 변경(인덱스에만 있는 것, 미추적 포함)이 있는가.
     pub dirty: bool,
     /// HEAD 대비 바뀐 추적 파일 수.
     pub changed_files: u64,
@@ -165,9 +227,10 @@ pub async fn summarize_worktree(tree: &Path) -> Result<WorktreeSummary, CoreErro
     )
     .await?;
     let untracked = lines(&others).len() as u64;
+    let status = run(tree, &["status", "--porcelain"], &[], READ_LIMIT).await?;
     Ok(WorktreeSummary {
         head,
-        dirty: changed_files > 0 || untracked > 0,
+        dirty: !lines(&status).is_empty(),
         changed_files,
         insertions,
         deletions,
@@ -175,21 +238,43 @@ pub async fn summarize_worktree(tree: &Path) -> Result<WorktreeSummary, CoreErro
     })
 }
 
-/// 워킹트리가 더러우면 전부 담아 커밋하고 그 SHA를, 깨끗하면 `None`. 사용자 훅은 건너뛴다(`--no-verify`) — 지우기 전에
-/// 내용을 붙잡아 두는 안전망이라 린트 실패로 작업물이 사라지면 안 된다.
+/// 인덱스가 HEAD와 다른가(`git diff --cached --quiet`: 0 같음, 1 다름).
+async fn index_differs(tree: &Path) -> Result<bool, CoreError> {
+    let args = ["diff", "--cached", "--quiet"];
+    let out = run_raw(tree, &args, &[], READ_LIMIT).await?;
+    match out.status.code() {
+        Some(0) => Ok(false),
+        Some(1) => Ok(true),
+        _ => Err(CoreError::failed(format!(
+            "{} 실패 — {}",
+            what(&args),
+            String::from_utf8_lossy(&out.stderr).trim()
+        ))),
+    }
+}
+
+/// 더러우면 전부 담아 커밋하고 그 SHA를, 깨끗하면 `None`. 인덱스에만 있는 변경이 있으면 그것을 먼저 커밋하고, 그다음
+/// 워킹트리 전부(`add -A`)를 커밋한다 — 스테이징한 뒤 파일을 되돌린 작업도 마감 커밋 이력에 남는다. 사용자 훅은
+/// 건너뛴다(`--no-verify`) — 지우기 전에 내용을 붙잡아 두는 안전망이라 린트 실패로 작업물이 사라지면 안 된다.
 pub async fn commit_all(tree: &Path, message: &str) -> Result<Option<String>, CoreError> {
     let status = run(tree, &["status", "--porcelain"], &[], READ_LIMIT).await?;
     if lines(&status).is_empty() {
         return Ok(None);
     }
+    let commit = ["commit", "--no-verify", "-m", message];
+    let mut made = false;
+    if index_differs(tree).await? {
+        run(tree, &commit, &[], WRITE_LIMIT).await?;
+        made = true;
+    }
     run(tree, &["add", "-A"], &[], WRITE_LIMIT).await?;
-    run(
-        tree,
-        &["commit", "--no-verify", "-m", message],
-        &[],
-        WRITE_LIMIT,
-    )
-    .await?;
+    if index_differs(tree).await? {
+        run(tree, &commit, &[], WRITE_LIMIT).await?;
+        made = true;
+    }
+    if !made {
+        return Ok(None);
+    }
     Ok(Some(
         run(tree, &["rev-parse", "HEAD"], &[], READ_LIMIT)
             .await?
@@ -291,8 +376,8 @@ pub fn isolation_preamble(parent: &Path, worktree: &Path, missing: &[String]) ->
 pub struct Snapshot {
     /// `git diff --stat` 출력(끝 공백 뺌).
     pub stat: String,
-    /// 적용 가능한 패치 전문. 변경이 없으면 빈 글.
-    pub patch: String,
+    /// 적용 가능한 패치 전문(바이트 그대로 — 비UTF-8 텍스트 파일도 얹을 수 있게). 변경이 없으면 비었다.
+    pub patch: Vec<u8>,
     /// 바뀐 파일 경로.
     pub files: Vec<String>,
 }
@@ -332,7 +417,7 @@ pub async fn snapshot_against(dir: &Path, base: &str) -> Result<Snapshot, CoreEr
         READ_LIMIT,
     )
     .await?;
-    let patch = run(
+    let patch = run_bytes(
         dir,
         &["diff", "--cached", "--binary", "--no-ext-diff", base],
         &env,
@@ -496,7 +581,7 @@ pub async fn merge(repo: &Path, tree: &Path) -> Result<MergeResult, CoreError> {
     }
     let scratch = ScratchDir::new("agentbridge-patch")?;
     let patch_file = scratch.0.join("merge.patch");
-    std::fs::write(&patch_file, snap.patch.as_bytes())?;
+    std::fs::write(&patch_file, &snap.patch)?;
     let patch_arg = path_str(&patch_file);
     // 패치 경로는 저장소 꼭대기 기준이다(워크스페이스가 저장소의 하위 폴더여도).
     let top = PathBuf::from(
@@ -651,8 +736,9 @@ mod tests {
     }
 
     // 잡는 결함: 임시 인덱스 패치가 지운 파일(빈 인덱스에서 시작)·바이너리(`--binary` 없음)·파일 모드 변경을 빠뜨리거나
-    // 무시 대상을 담아, diff가 실제 변경과 다르고 merge가 원본에 일부만 얹힌다.
-    // 기대값 출처: spec/02 4.12절 'agent diff'·'agent merge'.
+    // 무시 대상을 담아, diff가 실제 변경과 다르고 merge가 원본에 일부만 얹힌다. 패치를 글자로 바꾸며 비UTF-8 텍스트 파일의
+    // 바이트가 깨져 merge가 충돌로 거절된다.
+    // 기대값 출처: spec/02 4.12절 'agent diff'·'agent merge', 배치 4 검토 I8 판정.
     #[tokio::test]
     async fn snapshot_and_merge_carry_deletes_binary_and_mode() {
         use std::os::unix::fs::PermissionsExt;
@@ -670,6 +756,8 @@ mod tests {
         std::fs::write(repo.join("gone.txt"), "x\n").unwrap();
         std::fs::write(repo.join("run.sh"), "echo\n").unwrap();
         std::fs::write(repo.join(".gitignore"), "skip/\n").unwrap();
+        // 텍스트로 다뤄지는 비UTF-8 파일(latin-1).
+        std::fs::write(repo.join("latin1.txt"), b"caf\xe9\n").unwrap();
         sh(&repo, &["add", "-A"]);
         sh(&repo, &["commit", "-qm", "i"]);
         let tree = d.path().join("tree");
@@ -678,14 +766,22 @@ mod tests {
         std::fs::set_permissions(tree.join("run.sh"), std::fs::Permissions::from_mode(0o755))
             .unwrap();
         std::fs::write(tree.join("bin.dat"), [0u8, 159, 146, 150, 0, 1]).unwrap();
+        std::fs::write(tree.join("latin1.txt"), b"caf\xe9 cr\xe8me\n").unwrap();
         std::fs::create_dir_all(tree.join("skip")).unwrap();
         std::fs::write(tree.join("skip/x"), "x").unwrap();
 
         let diff = subagent_diff(&repo, &tree).await.unwrap();
-        assert_eq!(diff.snapshot.files, ["bin.dat", "gone.txt", "run.sh"]);
+        assert_eq!(
+            diff.snapshot.files,
+            ["bin.dat", "gone.txt", "latin1.txt", "run.sh"]
+        );
         let r = merge(&repo, &tree).await.unwrap();
         assert!(r.applied, "{r:?}");
         assert!(!repo.join("gone.txt").exists());
+        assert_eq!(
+            std::fs::read(repo.join("latin1.txt")).unwrap(),
+            b"caf\xe9 cr\xe8me\n"
+        );
         assert_eq!(
             std::fs::read(repo.join("bin.dat")).unwrap(),
             [0u8, 159, 146, 150, 0, 1]

@@ -71,11 +71,12 @@ pub struct Hooks<'a> {
 /// 정리 여섯 단계(영수증까지). 실패는 영수증에 담는다.
 pub async fn run(t: Target<'_>, hooks: Hooks<'_>) -> Receipt {
     let tree_exists = t.tree.is_dir();
-    let branch_exists = git::list_agent_branches(t.repo)
-        .await
-        .map(|b| b.iter().any(|n| n == t.name))
-        .unwrap_or(false);
-    let isolated = tree_exists || branch_exists;
+    // 브랜치를 묻지 못했으면 '없음'으로 여기지 않고 아무것도 하기 전에 멈춘다(남은 브랜치를 놓친 채 정리 표시를 남기지 않게).
+    let branches = git::list_agent_branches(t.repo).await;
+    let branch_exists = branches
+        .as_ref()
+        .is_ok_and(|b| b.iter().any(|n| n == t.name));
+    let isolated = tree_exists || branch_exists || branches.is_err();
     let mut r = Receipt {
         name: t.name.to_owned(),
         isolated,
@@ -106,6 +107,9 @@ pub async fn run(t: Target<'_>, hooks: Hooks<'_>) -> Receipt {
         r
     };
     let done = |r: &mut Receipt, step: Step| r.remaining.retain(|s| *s != step);
+    if let Err(e) = branches {
+        return fail(r, Step::Pty, e);
+    }
 
     // 1. PTY. 조회와 삭제 사이에 서브가 더 커밋해 영수증이 옛 값이 되지 않게 먼저 끝낸다.
     if let Err(e) = (hooks.stop)().await {
@@ -327,5 +331,109 @@ mod tests {
                 c["keep"].as_str().map(str::to_owned)
             );
         }
+    }
+
+    fn sh(dir: &Path, args: &[&str]) -> String {
+        let o = std::process::Command::new("git")
+            .args(args)
+            .current_dir(dir)
+            .output()
+            .unwrap();
+        assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+        String::from_utf8_lossy(&o.stdout).into_owned()
+    }
+
+    fn noop_hooks<'a>(recorded: &'a std::sync::atomic::AtomicBool) -> Hooks<'a> {
+        Hooks {
+            stop: Box::new(|| Box::pin(async { Ok(()) })),
+            record: Box::new(move || {
+                Box::pin(async move {
+                    recorded.store(true, std::sync::atomic::Ordering::SeqCst);
+                    Ok(())
+                })
+            }),
+        }
+    }
+
+    // 잡는 결함: 마감 커밋 전 '더러움'을 HEAD 대비 워킹트리로만 봐서, 스테이징만 하고 파일을 되돌린 작업(인덱스에만 남음)을
+    // 깨끗하다고 보고 커밋 없이 worktree를 강제로 지워 그 작업을 잃는다.
+    // 기대값 출처: 배치 4 검토 minor 판정 — 더러움에 인덱스를 넣는다.
+    #[tokio::test]
+    async fn seal_keeps_index_only_change() {
+        let d = tempfile::tempdir().unwrap();
+        let repo = d.path().join("repo");
+        std::fs::create_dir_all(&repo).unwrap();
+        sh(&repo, &["init", "-q", "-b", "main"]);
+        for (k, v) in [
+            ("user.name", "t"),
+            ("user.email", "t@t"),
+            ("commit.gpgsign", "false"),
+        ] {
+            sh(&repo, &["config", k, v]);
+        }
+        std::fs::write(repo.join("a.txt"), "one\n").unwrap();
+        sh(&repo, &["add", "-A"]);
+        sh(&repo, &["commit", "-qm", "i"]);
+        let tree = d.path().join("tree");
+        git::add_worktree(&repo, &tree, "t1").await.unwrap();
+        std::fs::write(tree.join("a.txt"), "staged\n").unwrap();
+        sh(&tree, &["add", "a.txt"]);
+        std::fs::write(tree.join("a.txt"), "one\n").unwrap();
+
+        let recorded = std::sync::atomic::AtomicBool::new(false);
+        let r = run(
+            Target {
+                name: "t1",
+                repo: &repo,
+                tree: &tree,
+            },
+            noop_hooks(&recorded),
+        )
+        .await;
+        assert!(r.ok && r.sealed, "{r:?}");
+        let sha = r.recovery_sha.unwrap();
+        let log = sh(&repo, &["log", "--format=%H", &sha]);
+        let kept = log
+            .lines()
+            .any(|c| sh(&repo, &["show", &format!("{c}:a.txt")]) == "staged\n");
+        assert!(kept, "스테이징한 내용이 마감 커밋 이력에 남는다");
+    }
+
+    // 잡는 결함: 브랜치 조회가 실패하면(원본 폴더가 옮겨지거나 사라짐) '브랜치 없음'으로 여겨 격리 아님으로 정리하고 기록에
+    // 정리 표시를 남겨, 남은 브랜치를 다시 정리할 길이 없어진다. git 저장소가 아닌 폴더는 브랜치가 없는 것이 맞다.
+    // 기대값 출처: 배치 4 검토 minor 판정.
+    #[tokio::test]
+    async fn branch_lookup_error_stops_cleanup() {
+        let d = tempfile::tempdir().unwrap();
+        let gone = d.path().join("moved-away");
+        let tree = d.path().join("trees/t1");
+        let recorded = std::sync::atomic::AtomicBool::new(false);
+        let r = run(
+            Target {
+                name: "t1",
+                repo: &gone,
+                tree: &tree,
+            },
+            noop_hooks(&recorded),
+        )
+        .await;
+        assert!(
+            !r.ok && !recorded.load(std::sync::atomic::Ordering::SeqCst),
+            "{r:?}"
+        );
+
+        let plain = d.path().join("plain");
+        std::fs::create_dir_all(&plain).unwrap();
+        let recorded = std::sync::atomic::AtomicBool::new(false);
+        let r = run(
+            Target {
+                name: "t1",
+                repo: &plain,
+                tree: &tree,
+            },
+            noop_hooks(&recorded),
+        )
+        .await;
+        assert!(r.ok && !r.isolated, "{r:?}");
     }
 }

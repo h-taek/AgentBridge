@@ -32,9 +32,22 @@ use crate::registry::{BoxFuture, CliCtx, Registry};
 use crate::sessions::list::{iso_ms, now_ms, read_at};
 use crate::types::{SessionActivity, SessionKind, SessionMeta};
 use crate::workspace_store::{self, SessionPatch};
+use args::Shape;
 
 /// `agent check --wait`의 기본 상한(초).
 pub const DEFAULT_WAIT_SECS: u64 = 60;
+/// 인자가 없는 명령.
+const NO_ARGS: Shape = Shape {
+    positional: 0,
+    flags: &[],
+    values: &[],
+};
+/// 서브 이름 하나만 받는 명령.
+const ONE_NAME: Shape = Shape {
+    positional: 1,
+    flags: &[],
+    values: &[],
+};
 const WAIT_POLL: Duration = Duration::from_secs(1);
 
 /// 서브 세션이 `agent start`·`session new`를 부르면(spec/02 4.7절).
@@ -224,7 +237,8 @@ fn screen_section(session_dir: &Path) -> Result<String, CoreError> {
 
 // ─── list · check · read · diff ───
 
-async fn agent_list(c: CliCtx, _args: Vec<String>) -> Result<String, CoreError> {
+async fn agent_list(c: CliCtx, args: Vec<String>) -> Result<String, CoreError> {
+    args::parse(&args, &NO_ARGS)?;
     let me = caller(&c)?;
     let subs = list_subs(&me.core, &me.ws, &me.sid)?;
     if subs.is_empty() {
@@ -325,8 +339,16 @@ fn empty_check(core: &Core, ws: &str, subs: &[SubRow], waited: bool) -> Result<S
 
 async fn agent_check(c: CliCtx, args: Vec<String>) -> Result<String, CoreError> {
     let me = caller(&c)?;
-    let wait = args::has(&args, "--wait");
-    let for_secs = args::int_opt(&args, "--for")?.unwrap_or(DEFAULT_WAIT_SECS);
+    let a = args::parse(
+        &args,
+        &Shape {
+            positional: 0,
+            flags: &["--wait"],
+            values: &["--for"],
+        },
+    )?;
+    let wait = a.has("--wait");
+    let for_secs = a.int_opt("--for")?.unwrap_or(DEFAULT_WAIT_SECS);
     let deadline = tokio::time::Instant::now() + Duration::from_secs(for_secs);
     let mut first = true;
     loop {
@@ -351,12 +373,20 @@ async fn agent_check(c: CliCtx, args: Vec<String>) -> Result<String, CoreError> 
 
 async fn agent_read(c: CliCtx, args: Vec<String>) -> Result<String, CoreError> {
     let me = caller(&c)?;
-    let name = args::name_arg(&args, "read")?;
-    let screen = args::has(&args, "--screen");
-    if screen && args::has(&args, "--last") {
+    let a = args::parse(
+        &args,
+        &Shape {
+            positional: 1,
+            flags: &["--screen"],
+            values: &["--last"],
+        },
+    )?;
+    let name = a.name("read")?;
+    let screen = a.has("--screen");
+    if screen && a.opt("--last").is_some() {
         return Err(CoreError::invalid("--screen은 --last와 함께 쓰지 않는다"));
     }
-    let last = args::int_opt(&args, "--last")?;
+    let last = a.int_opt("--last")?;
     let subs = list_subs(&me.core, &me.ws, &me.sid)?;
     let sub = find(&subs, name)?;
     let p = me.core.paths();
@@ -411,7 +441,15 @@ async fn agent_read(c: CliCtx, args: Vec<String>) -> Result<String, CoreError> {
 
 async fn agent_diff(c: CliCtx, args: Vec<String>) -> Result<String, CoreError> {
     let me = caller(&c)?;
-    let name = args::name_arg(&args, "diff")?;
+    let a = args::parse(
+        &args,
+        &Shape {
+            positional: 1,
+            flags: &["--stat"],
+            values: &[],
+        },
+    )?;
+    let name = a.name("diff")?;
     let subs = list_subs(&me.core, &me.ws, &me.sid)?;
     let sub = find(&subs, name)?;
     check_name(name)?;
@@ -439,10 +477,14 @@ async fn agent_diff(c: CliCtx, args: Vec<String>) -> Result<String, CoreError> {
         ),
     };
     let mut out = vec![head, String::new(), d.snapshot.stat.clone()];
-    if args::has(&args, "--stat") {
+    if a.has("--stat") {
         return Ok(out.join("\n"));
     }
-    let cut = git::truncate_patch(&d.snapshot.patch, git::PATCH_LIMIT_BYTES);
+    // 화면에 낼 글만 바꾼다(머지는 바이트 그대로 쓴다).
+    let cut = git::truncate_patch(
+        &String::from_utf8_lossy(&d.snapshot.patch),
+        git::PATCH_LIMIT_BYTES,
+    );
     out.push(String::new());
     out.push(cut.patch);
     if !cut.omitted.is_empty() {
@@ -498,10 +540,8 @@ async fn issue_names(
                 .collect()
         })
         .unwrap_or_default();
-    let branches = git::list_agent_branches(repo).await.unwrap_or_else(|e| {
-        tracing::warn!("서브 브랜치 목록을 못 읽었다: {e}");
-        vec![]
-    });
+    // 브랜치 목록을 못 읽은 채 발급하면 이미 있는 같은 이름 브랜치와 겹친다.
+    let branches = git::list_agent_branches(repo).await?;
     let mut issued = vec![];
     for _ in 0..count {
         let n = names::issue_name(
@@ -516,18 +556,28 @@ async fn issue_names(
     Ok(issued)
 }
 
-/// 만들다 실패한 격리 서브의 worktree와 브랜치를 걷는다(그 서브는 없던 것이 된다).
+/// 이 호출이 만든 격리 서브의 worktree와 브랜치를 걷는다(띄우지 못한 그 서브는 없던 것이 된다). worktree를 만든 뒤에만
+/// 부르고, 지우기 전에 그것이 이 저장소의 `agentbridge/<이름>` worktree인지 다시 확인한다.
 async fn discard_tree(repo: &Path, tree: &Path, name: &str) {
-    if tree.is_dir()
-        && let Err(e) = git::remove_worktree(repo, tree).await
-    {
-        tracing::warn!(name, "실패한 서브의 worktree를 지우지 못했다: {e}");
+    match git::owns_worktree(repo, tree, name).await {
+        Ok(true) => {}
+        Ok(false) => {
+            tracing::warn!(
+                name,
+                "실패한 서브의 worktree가 이 호출이 만든 모양이 아니라 남긴다"
+            );
+            return;
+        }
+        Err(e) => {
+            tracing::warn!(name, "실패한 서브의 worktree를 확인하지 못해 남긴다: {e}");
+            return;
+        }
     }
-    if git::list_agent_branches(repo)
-        .await
-        .is_ok_and(|b| b.iter().any(|n| n == name))
-        && let Err(e) = git::delete_branch(repo, name).await
-    {
+    if let Err(e) = git::remove_worktree(repo, tree).await {
+        tracing::warn!(name, "실패한 서브의 worktree를 지우지 못했다: {e}");
+        return;
+    }
+    if let Err(e) = git::delete_branch(repo, name).await {
         tracing::warn!(name, "실패한 서브의 브랜치를 지우지 못했다: {e}");
     }
 }
@@ -582,15 +632,31 @@ struct StartReq {
 }
 
 fn parse_start(args: &[String]) -> Result<StartReq, CoreError> {
-    let prompt = args::opt(args, "--prompt")?
-        .filter(|p| !p.is_empty())
+    let a = args::parse(
+        args,
+        &Shape {
+            positional: 0,
+            flags: &["--isolate"],
+            values: &["--title", "--prompt", "--harness", "--model", "--effort"],
+        },
+    )?;
+    let prompt = a
+        .opt("--prompt")
         .ok_or_else(|| CoreError::invalid("agent start에는 --prompt가 온다"))?;
-    let title = args::opt(args, "--title")?
-        .filter(|t| !t.trim().is_empty())
+    let title = a
+        .opt("--title")
         .ok_or_else(|| CoreError::invalid("agent start에는 --title이 온다"))?;
-    let harnesses = args::harnesses(args::opt(args, "--harness")?, &[Harness::Claude])?;
-    let models = args::harness_pairs("--model", args::opt(args, "--model")?, &harnesses)?;
-    let efforts = args::harness_pairs("--effort", args::opt(args, "--effort")?, &harnesses)?;
+    if prompt.trim().is_empty() {
+        return Err(CoreError::invalid("프롬프트가 비어 있다"));
+    }
+    if title.trim().is_empty() {
+        return Err(CoreError::invalid(
+            "이름이 비어 있다. agent start에는 --title이 온다",
+        ));
+    }
+    let harnesses = args::harnesses(a.opt("--harness"), &[Harness::Claude])?;
+    let models = args::harness_pairs("--model", a.opt("--model"), &harnesses)?;
+    let efforts = args::harness_pairs("--effort", a.opt("--effort"), &harnesses)?;
     args::check_effort_has_model(&models, &efforts)?;
     Ok(StartReq {
         prompt: prompt.to_owned(),
@@ -598,7 +664,7 @@ fn parse_start(args: &[String]) -> Result<StartReq, CoreError> {
         harnesses,
         models,
         efforts,
-        isolate: args::has(args, "--isolate"),
+        isolate: a.has("--isolate"),
     })
 }
 
@@ -611,9 +677,6 @@ async fn agent_start(c: CliCtx, args: Vec<String>) -> Result<String, CoreError> 
         &me.sid,
     ) {
         return Err(CoreError::not_allowed(NESTED_REFUSAL));
-    }
-    if req.prompt.trim().is_empty() {
-        return Err(CoreError::invalid("프롬프트가 비어 있다"));
     }
     validate_models(core, &req.models, &req.efforts).await?;
     let repo = workspace_path(core, &me.ws)?;
@@ -639,8 +702,8 @@ async fn agent_start(c: CliCtx, args: Vec<String>) -> Result<String, CoreError> 
             }
             .await;
             if let Err(e) = made {
+                // 만들지 못했으면 이 호출의 것이 없다. 같은 이름으로 이미 있던 것은 건드리지 않는다.
                 tracing::warn!(name, "격리 서브의 worktree를 만들지 못했다: {e}");
-                discard_tree(&repo, &tree, &name).await;
                 continue;
             }
             crate::trust::trust_isolated_worktree(core.home(), &tree);
@@ -731,7 +794,15 @@ async fn agent_start(c: CliCtx, args: Vec<String>) -> Result<String, CoreError> 
 
 async fn session_new(c: CliCtx, args: Vec<String>) -> Result<String, CoreError> {
     let me = caller(&c)?;
-    let raw = args::opt(&args, "--harness")?;
+    let a = args::parse(
+        &args,
+        &Shape {
+            positional: 0,
+            flags: &[],
+            values: &["--harness"],
+        },
+    )?;
+    let raw = a.opt("--harness");
     if raw.is_some_and(|h| h.contains(',')) {
         return Err(CoreError::invalid("session new는 하니스를 하나만 받는다"));
     }
@@ -776,8 +847,17 @@ async fn session_new(c: CliCtx, args: Vec<String>) -> Result<String, CoreError> 
 
 async fn agent_send(c: CliCtx, args: Vec<String>) -> Result<String, CoreError> {
     let me = caller(&c)?;
-    let name = args::name_arg(&args, "send")?;
-    let prompt = args::opt(&args, "--prompt")?
+    let a = args::parse(
+        &args,
+        &Shape {
+            positional: 1,
+            flags: &[],
+            values: &["--prompt"],
+        },
+    )?;
+    let name = a.name("send")?;
+    let prompt = a
+        .opt("--prompt")
         .filter(|p| !p.is_empty())
         .ok_or_else(|| CoreError::invalid("agent send에는 --prompt가 온다"))?;
     let subs = list_subs(&me.core, &me.ws, &me.sid)?;
@@ -800,7 +880,8 @@ fn not_running(name: &str) -> CoreError {
 
 async fn agent_stop(c: CliCtx, args: Vec<String>) -> Result<String, CoreError> {
     let me = caller(&c)?;
-    let name = args::name_arg(&args, "stop")?;
+    let name = args::parse(&args, &ONE_NAME)?.name("stop")?.to_owned();
+    let name = name.as_str();
     let subs = list_subs(&me.core, &me.ws, &me.sid)?;
     let sub = find(&subs, name)?;
     if !sub.running {
@@ -815,7 +896,8 @@ async fn agent_stop(c: CliCtx, args: Vec<String>) -> Result<String, CoreError> {
 
 async fn agent_merge(c: CliCtx, args: Vec<String>) -> Result<String, CoreError> {
     let me = caller(&c)?;
-    let name = args::name_arg(&args, "merge")?;
+    let name = args::parse(&args, &ONE_NAME)?.name("merge")?.to_owned();
+    let name = name.as_str();
     let subs = list_subs(&me.core, &me.ws, &me.sid)?;
     let sub = find(&subs, name)?;
     check_name(name)?;
@@ -895,7 +977,28 @@ pub async fn cleanup_sub(
 async fn agent_close(c: CliCtx, args: Vec<String>) -> Result<String, CoreError> {
     let me = caller(&c)?;
     let core = &me.core;
-    if args::has(&args, "--round") {
+    let a = args::parse(
+        &args,
+        &Shape {
+            positional: 1,
+            flags: &["--round"],
+            values: &[],
+        },
+    )?;
+    let named = match (a.name_opt(), a.has("--round")) {
+        (Some(_), true) => {
+            return Err(CoreError::invalid(
+                "agent close에는 서브 이름과 --round 중 하나만 온다",
+            ));
+        }
+        (None, false) => {
+            return Err(CoreError::invalid(
+                "agent close에는 서브 이름이 오거나 --round가 온다",
+            ));
+        }
+        (name, _) => name,
+    };
+    let Some(name) = named else {
         let children: Vec<cleanup::RoundCandidate> =
             workspace_store::list_sessions(core.paths(), &me.ws)?
                 .into_iter()
@@ -932,8 +1035,7 @@ async fn agent_close(c: CliCtx, args: Vec<String>) -> Result<String, CoreError> 
             return Ok("지울 서브가 없다.".to_owned());
         }
         return Ok(out.join("\n\n"));
-    }
-    let name = args::name_arg(&args, "close")?;
+    };
     let subs = list_subs(core, &me.ws, &me.sid)?;
     let sub = find(&subs, name)?;
     Ok(cleanup::render(
@@ -968,6 +1070,18 @@ pub async fn sweep_orphans(core: &Core, ws: &str, repo: &Path) -> Vec<String> {
             continue;
         }
         let tree = core.paths().tree_dir(ws, &name);
+        // 이 저장소의 `agentbridge/<이름>` worktree로 등록된 실제 폴더만 지운다(사용자 worktree·심링크는 남긴다).
+        match git::owns_worktree(repo, &tree, &name).await {
+            Ok(true) => {}
+            Ok(false) => {
+                tracing::warn!(name, "고아 청소: 서브 worktree가 아니라 건너뛴다");
+                continue;
+            }
+            Err(e) => {
+                tracing::warn!(name, "고아 청소: 소유를 확인하지 못해 건너뛴다: {e}");
+                continue;
+            }
+        }
         let noop = || -> BoxFuture<'_, Result<(), CoreError>> { Box::pin(async { Ok(()) }) };
         let r = cleanup::run(
             cleanup::Target {
@@ -993,7 +1107,15 @@ pub async fn sweep_orphans(core: &Core, ws: &str, repo: &Path) -> Vec<String> {
 // ─── 모델표 ───
 
 async fn agent_models(c: CliCtx, args: Vec<String>) -> Result<String, CoreError> {
-    let hs = args::harnesses(args::opt(&args, "--harness")?, &Harness::ALL)?;
+    let a = args::parse(
+        &args,
+        &Shape {
+            positional: 0,
+            flags: &[],
+            values: &["--harness"],
+        },
+    )?;
+    let hs = args::harnesses(a.opt("--harness"), &Harness::ALL)?;
     let table = crate::models::table(&c.core, &hs).await;
     Ok(crate::models::render_table(&table, now_ms()))
 }

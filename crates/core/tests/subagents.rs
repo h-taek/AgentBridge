@@ -438,6 +438,49 @@ async fn report_check_read_stop_send() {
     );
     assert_eq!(subs(&rig, &ws).len(), 1);
 
+    // 인자는 부작용 전에 전부 본다: 빈 값, 모르는 옵션, 같은 옵션 두 번, 함께 못 쓰는 것.
+    for (argv, msg) in [
+        (
+            vec!["agent", "start", "--title", " ", "--prompt", "p"],
+            "이름이 비어 있다. agent start에는 --title이 온다",
+        ),
+        (
+            vec!["agent", "start", "--title", "t", "--prompt", ""],
+            "프롬프트가 비어 있다",
+        ),
+        (
+            vec!["session", "new", "--bogus"],
+            "알 수 없는 옵션: --bogus",
+        ),
+        (
+            vec![
+                "agent",
+                "send",
+                "golden-gate",
+                "--prompt",
+                "a",
+                "--prompt",
+                "b",
+            ],
+            "--prompt은 두 번 적지 않는다",
+        ),
+        (
+            vec!["agent", "close", "golden-gate", "--round"],
+            "agent close에는 서브 이름과 --round 중 하나만 온다",
+        ),
+    ] {
+        assert_eq!(
+            refused(&rig, &ws, &main, &argv).await,
+            format!("agentbridge: {msg}\n"),
+            "{argv:?}"
+        );
+    }
+    let rec = subs(&rig, &ws);
+    assert!(
+        rec.len() == 1 && rec[0]["cleanedAt"].is_null(),
+        "거절된 명령은 아무것도 바꾸지 않는다"
+    );
+
     // 지침 보내기: 붙여넣기로 넣고 Enter.
     assert_eq!(
         ok(
@@ -629,4 +672,45 @@ async fn session_new_opens_main_tab() {
             .any(|r| r.session_id == new["sessionId"].as_str().unwrap())
     })
     .await;
+}
+
+// 잡는 결함: 고아 청소가 `trees/` 아래 기록 없는 이름이면 소유를 확인하지 않고 강제로 정리해, 그 자리에 놓인 사용자
+// worktree(다른 브랜치)를 지우거나 심링크를 따라가 다른 저장소에 마감 커밋을 만든다.
+// 기대값 출처: 배치 4 검토 C3 판정 — 심링크 아닌 실제 폴더 + 그 저장소 worktree 목록에 그 절대 경로로 등록 + 브랜치가
+// `agentbridge/<이름>`일 때만 지운다.
+#[tokio::test(flavor = "multi_thread")]
+async fn orphan_sweep_leaves_foreign_trees() {
+    let rig = Rig::start().await;
+    init_repo(&rig.proj);
+    let (_host, ws) = rig.host(true).await;
+    let trees = rig.core.paths().trees_dir(&ws);
+    std::fs::create_dir_all(&trees).unwrap();
+    // 같은 저장소의 사용자 worktree. 브랜치가 agentbridge/<이름>이 아니다.
+    let user_tree = trees.join("tower-bridge");
+    git(
+        &rig.proj,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "feature",
+            user_tree.to_str().unwrap(),
+        ],
+    );
+    std::fs::write(user_tree.join("wip.txt"), "작업 중").unwrap();
+    // 다른 저장소를 가리키는 심링크.
+    let other = rig.home.path().join("other");
+    std::fs::create_dir_all(&other).unwrap();
+    init_repo(&other);
+    std::fs::write(other.join("dirty.txt"), "x").unwrap();
+    let other_head = git(&other, &["rev-parse", "HEAD"]);
+    std::os::unix::fs::symlink(&other, trees.join("pont-royal")).unwrap();
+
+    let swept = agentbridge_core::subagents::sweep_orphans(&rig.core, &ws, &rig.proj).await;
+    assert!(swept.is_empty(), "{swept:?}");
+    assert!(user_tree.join("wip.txt").is_file());
+    assert!(git(&rig.proj, &["branch", "--list", "feature"]).contains("feature"));
+    assert_eq!(git(&other, &["rev-parse", "HEAD"]), other_head);
+    assert!(other.join("dirty.txt").is_file());
 }

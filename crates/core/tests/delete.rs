@@ -1,7 +1,7 @@
 //! 세션 삭제와 하니스 쪽 대화 데이터 삭제, 뜰 때 복구(spec/03 7.6절, spec/02 2.1절).
 //!
 //! 하니스 쪽 명령(codex `delete --force <id>`, agy `conversations clean -y <id>`)은 이 파일이 임시 HOME에 쓰는 가짜 스크립트다.
-//! 스크립트는 `$HOME/fake-delete`의 줄(`sleep=<초>`, `fail=1`)을 읽는다. core가 죽은 것은 시험 전용 멈춤 지점
+//! 스크립트는 `$HOME/fake-delete`의 줄(`sleep=<초>`, `fail=1`, `noise=1`)을 읽는다. core가 죽은 것은 시험 전용 멈춤 지점
 //! (`harness_delete::set_crash_point`)에서 삭제가 손을 놓은 뒤 core를 내리고 같은 HOME으로 다시 띄워 흉내 낸다.
 
 mod common;
@@ -29,6 +29,7 @@ const CODEX: &str = r#"#!/bin/sh
 mode="$(cat "$HOME/fake-delete" 2>/dev/null)"
 s="$(printf '%s\n' "$mode" | sed -n 's/^sleep=//p')"
 [ -n "$s" ] && sleep "$s"
+if printf '%s\n' "$mode" | grep -q '^noise=1'; then head -c 300000 /dev/zero | tr '\000' x >&2; fi
 if printf '%s\n' "$mode" | grep -q '^fail=1'; then echo "codex: 지우지 못했다" >&2; exit 1; fi
 find "$HOME/.codex/sessions" -name "rollout-*-$3.jsonl" -exec rm -f {} +
 echo "Deleted session $3."
@@ -483,4 +484,286 @@ async fn crash_around_command_recovers() {
     assert_deleted(&rig, &ws, &sid, &a);
     recover_again(&rig).await;
     assert_deleted(&rig, &ws, &sid, &a);
+}
+
+fn now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_millis() as u64
+}
+
+fn chmod(p: &Path, mode: u32) {
+    std::fs::set_permissions(p, std::fs::Permissions::from_mode(mode)).unwrap();
+}
+
+fn read_record(rig: &Rig, sid: &str) -> Value {
+    serde_json::from_slice(&std::fs::read(rig.core.paths().trash_delete_json(sid)).unwrap())
+        .unwrap()
+}
+
+fn write_record(rig: &Rig, sid: &str, v: &Value) {
+    std::fs::write(rig.core.paths().trash_delete_json(sid), v.to_string()).unwrap();
+}
+
+// 잡는 결함: 명령을 띄운 뒤 pid를 적기 전에 core가 죽으면, 다시 뜬 core가 기다리지 않고 '대화가 남았다'로 판정해 되돌리고,
+// 그 뒤 명령이 대화를 지워 하니스 쪽만 지워진다.
+// 기대값 출처: 배치 4 검토 C1 판정 — pid 없이 시작함이면 시작 시각부터 명령 시한(60초)이 지날 때까지 기다린 뒤 판정한다.
+#[tokio::test(flavor = "multi_thread")]
+async fn crash_before_pid_waits_for_command() {
+    let rig = rig_in(None).await;
+    let (mut host, ws) = rig.host(true).await;
+    let (sid, _) = rig.create(&mut host, "codex", json!({})).await;
+    let id = "019b0000-0000-7000-8000-000000000003";
+    set_msid(&rig, &ws, &sid, Some(id)).await;
+    let h = Harn::codex(rig.home.path(), id);
+    mode(&rig, "sleep=1");
+    harness_delete::set_crash_point(&rig.core, Some(CrashPoint::CommandSpawned));
+    delete(&mut host, &sid).await.unwrap_err();
+    let mut rec = read_record(&rig, &sid);
+    assert!(rec["command"]["pid"].is_null(), "{rec}");
+    // 시작한 지 58초가 지난 것으로 적어 복구가 2초 남짓만 기다리게 한다(명령은 1초 뒤 대화를 지운다).
+    rec["command"]["startedAt"] = json!(now_ms() - 58_000);
+    write_record(&rig, &sid, &rec);
+    let rig = restart(rig).await;
+    assert_deleted(&rig, &ws, &sid, &h);
+}
+
+// 잡는 결함: 옮기던 중 죽은 뒤 원래 자리에 같은 이름이 새로 생기면, 복구가 되돌리기를 건너뛰고 trash를 지워 옮겨 둔 원본을
+// 잃는다.
+// 기대값 출처: 배치 4 검토 C2 판정 — 복원할 자리에 무언가 있으면 휴지통과 기록을 남기고 복구 실패(읽기 전용).
+#[tokio::test(flavor = "multi_thread")]
+async fn restore_conflict_keeps_trash() {
+    let rig = rig_in(None).await;
+    let (mut host, _ws) = rig.host(true).await;
+    let (sid, _) = rig.create(&mut host, "claude", json!({})).await;
+    let h = Harn::claude(rig.home.path(), &sid);
+    let rig = crash_then_restart_with(rig, &mut host, &sid, CrashPoint::AfterFirstMove, |_| {
+        std::fs::write(&h.files[0], "새 내용").unwrap();
+    })
+    .await;
+    assert!(rig.core.readonly_reason().is_some(), "복구 실패로 뜬다");
+    let parked = trash(&rig, &sid).join(format!("files/0-{sid}.jsonl"));
+    assert_eq!(std::fs::read_to_string(parked).unwrap(), "a");
+    assert_eq!(std::fs::read_to_string(&h.files[0]).unwrap(), "새 내용");
+}
+
+// 잡는 결함: 복구가 `delete.json`의 moves를 검사 없이 옮겨, 기록이 틀리거나 망가지면 하니스 폴더 밖 사용자 파일을 옮긴다
+// (`to`가 그 세션의 trash 밖, 또는 `from`이 하니스 폴더 밖).
+// 기대값 출처: 배치 4 검토 C2 판정.
+#[tokio::test(flavor = "multi_thread")]
+async fn recovery_refuses_moves_outside() {
+    let mut rig = rig_in(None).await;
+    for bad in ["to", "from"] {
+        let (mut host, _ws) = rig.host(true).await;
+        let (sid, _) = rig.create(&mut host, "claude", json!({})).await;
+        let home = rig.home.path().to_path_buf();
+        let precious = put(&home.join(format!("precious-{bad}.txt")), "내 파일");
+        let parked = trash(&rig, &sid).join("files/0-x");
+        let inside = home.join(format!(".claude/projects/-z/{sid}.jsonl"));
+        let outside = home.join(format!("outside/{sid}.jsonl"));
+        rig = crash_then_restart_with(rig, &mut host, &sid, CrashPoint::AfterRecord, |rig| {
+            let mut rec = read_record(rig, &sid);
+            rec["moves"] = if bad == "to" {
+                json!([{ "from": inside, "to": precious }])
+            } else {
+                put(&parked, "옮겨 둔 것");
+                json!([{ "from": outside, "to": parked }])
+            };
+            write_record(rig, &sid, &rec);
+        })
+        .await;
+        assert!(rig.core.readonly_reason().is_some(), "{bad}");
+        assert!(
+            precious.is_file() && !inside.exists() && !outside.exists(),
+            "{bad}"
+        );
+        std::fs::remove_dir_all(trash(&rig, &sid)).unwrap();
+        rig = restart(rig).await;
+    }
+}
+
+// 잡는 결함: 하니스 쪽 폴더를 읽지 못한 것(권한·입출력 오류)을 '없음'으로 여겨, claude 기록을 못 찾은 채 AgentBridge 쪽만
+// 지우거나, codex rollout이 남았는데 지워졌다고 판정하거나, `trash/`를 못 읽었는데 복구를 성공으로 끝낸다.
+// 기대값 출처: 배치 4 검토 I1 판정 — NotFound만 없음, 나머지 오류는 삭제 실패(아무것도 안 바뀜)·복구 실패.
+#[tokio::test(flavor = "multi_thread")]
+async fn unreadable_harness_dirs_are_errors() {
+    let rig = rig_in(None).await;
+    let (mut host, ws) = rig.host(true).await;
+
+    // claude: 프로젝트 폴더 목록을 못 읽는다.
+    let (sid, _) = rig.create(&mut host, "claude", json!({})).await;
+    let h = Harn::claude(rig.home.path(), &sid);
+    let projects = rig.home.path().join(".claude/projects");
+    chmod(&projects, 0o000);
+    let e = delete(&mut host, &sid).await;
+    chmod(&projects, 0o755);
+    assert_eq!(kind(&e.unwrap_err()), "failed");
+    assert_kept(&rig, &ws, &sid, &h);
+
+    // codex: 명령 뒤 rollout 폴더를 못 읽는다 → 판정하지 않고 다음에 뜰 때 다시 본다.
+    let (csid, _) = rig.create(&mut host, "codex", json!({})).await;
+    let id = "019b0000-0000-7000-8000-000000000004";
+    set_msid(&rig, &ws, &csid, Some(id)).await;
+    let c = Harn::codex(rig.home.path(), id);
+    let month = rig.home.path().join(".codex/sessions/2026/12");
+    chmod(&month, 0o000);
+    let e = delete(&mut host, &csid).await;
+    chmod(&month, 0o755);
+    assert!(e.is_err(), "rollout을 못 읽었는데 지웠다고 본다");
+    assert!(has_session(&rig, &ws, &csid) && c.all_present());
+    let rig = restart(rig).await;
+    assert_kept(&rig, &ws, &csid, &c);
+    assert!(rig.core.readonly_reason().is_none());
+
+    // trash/를 못 읽으면 복구 실패.
+    let (mut host, _) = rig.host(true).await;
+    let (tsid, _) = rig.create(&mut host, "claude", json!({})).await;
+    Harn::claude(rig.home.path(), &tsid);
+    let trash_dir = rig.core.paths().trash_dir();
+    let rig = crash_then_restart_with(rig, &mut host, &tsid, CrashPoint::AfterMoves, |_| {
+        chmod(&trash_dir, 0o000);
+    })
+    .await;
+    chmod(&trash_dir, 0o755);
+    assert!(rig.core.readonly_reason().is_some());
+}
+
+// 잡는 결함: 하이픈으로 시작하는 하니스 id(`-rf` 따위)를 하니스 명령에 그대로 넘겨 옵션으로 읽히게 한다.
+// 기대값 출처: 배치 4 검토 minor 판정.
+#[tokio::test(flavor = "multi_thread")]
+async fn hyphen_led_harness_id_is_refused() {
+    let rig = rig_in(None).await;
+    let (mut host, ws) = rig.host(true).await;
+    let (sid, _) = rig.create(&mut host, "codex", json!({})).await;
+    set_msid(&rig, &ws, &sid, Some("-rf")).await;
+    let c = Harn::codex(rig.home.path(), "-rf");
+    assert_eq!(kind(&delete(&mut host, &sid).await.unwrap_err()), "failed");
+    assert_kept(&rig, &ws, &sid, &c);
+}
+
+// 잡는 결함: 하니스 명령의 표준 오류를 64KiB까지만 읽고 멈춰, 말이 많은 명령이 파이프에 막혀 시한에 걸리고 삭제가 실패한다.
+// 기대값 출처: 배치 4 검토 minor 판정.
+#[tokio::test(flavor = "multi_thread")]
+async fn verbose_command_still_finishes() {
+    let rig = rig_in(None).await;
+    let (mut host, ws) = rig.host(true).await;
+    let (sid, _) = rig.create(&mut host, "codex", json!({})).await;
+    let id = "019b0000-0000-7000-8000-000000000005";
+    set_msid(&rig, &ws, &sid, Some(id)).await;
+    let c = Harn::codex(rig.home.path(), id);
+    mode(&rig, "noise=1");
+    tokio::time::timeout(Duration::from_secs(20), delete(&mut host, &sid))
+        .await
+        .expect("명령이 시한 전에 끝난다")
+        .unwrap();
+    assert_deleted(&rig, &ws, &sid, &c);
+}
+
+fn init_git(dir: &Path) {
+    for a in [
+        vec!["init", "-q", "-b", "main"],
+        vec!["config", "user.email", "t@t"],
+        vec!["config", "user.name", "t"],
+        vec!["config", "commit.gpgsign", "false"],
+        vec!["commit", "-q", "--allow-empty", "-m", "init"],
+    ] {
+        git(dir, &a);
+    }
+}
+
+async fn start_isolated_sub(rig: &Rig, ws: &str, main: &str) -> String {
+    let mut c = Client::connect(&rig.sock()).await;
+    c.hello_cli(&rig.core.paths().workspace_dir(ws), main)
+        .await
+        .unwrap();
+    let r = c
+        .request(
+            "cli.run",
+            json!({ "argv": ["agent", "start", "--title", "t", "--prompt", "p", "--isolate"] }),
+        )
+        .await
+        .unwrap();
+    assert_eq!(r["exitCode"], 0, "{r}");
+    rig.workspace_json(ws)["sessions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["agentName"] == "golden-gate")
+        .unwrap()["sessionId"]
+        .as_str()
+        .unwrap()
+        .to_owned()
+}
+
+// 잡는 결함: 메인을 지울 때 서브 정리가 실패해도 계속 가서 메인·서브 기록을 지워, 브랜치가 기록 없이 남고 다시 정리할 길이
+// 없어진다.
+// 기대값 출처: 배치 4 검토 I5 판정 — 서브 정리가 실패하면 거기서 멈추고 기록·trash를 남겨 다음 복구가 잇는다.
+#[tokio::test(flavor = "multi_thread")]
+async fn sub_cleanup_failure_stops_delete() {
+    let rig = rig_in(None).await;
+    init_git(&rig.proj);
+    let (mut host, ws) = rig.host(true).await;
+    let (main, _) = rig.create(&mut host, "claude", json!({})).await;
+    let sub = start_isolated_sub(&rig, &ws, &main).await;
+    // 브랜치 ref를 잠가 브랜치 삭제 단계가 실패하게 한다.
+    let lock = put(
+        &rig.proj
+            .join(".git/refs/heads/agentbridge/golden-gate.lock"),
+        "",
+    );
+    assert!(delete(&mut host, &main).await.is_err());
+    assert!(has_session(&rig, &ws, &main) && trash(&rig, &main).exists());
+    assert!(rig.session_json(&ws, &sub)["cleanedAt"].is_null());
+    std::fs::remove_file(lock).unwrap();
+    let rig = restart(rig).await;
+    assert!(!has_session(&rig, &ws, &main) && !has_session(&rig, &ws, &sub));
+    assert!(!trash(&rig, &main).exists());
+    let out = std::process::Command::new("git")
+        .args(["branch", "--list", "agentbridge/*"])
+        .current_dir(&rig.proj)
+        .output()
+        .unwrap();
+    assert!(out.stdout.is_empty());
+}
+
+// 잡는 결함: 7단계가 세션 기록을 먼저 지우고 세션 폴더 삭제 오류를 버려, 기록 없는 세션 폴더가 남은 채 삭제가 성공한다.
+// 기대값 출처: 배치 4 검토 I5 판정 — 세션 폴더를 먼저 지우고 기록은 그 뒤, 폴더 삭제 오류는 실패.
+#[tokio::test(flavor = "multi_thread")]
+async fn session_dir_failure_keeps_record() {
+    let rig = rig_in(None).await;
+    let (mut host, ws) = rig.host(true).await;
+    let (sid, _) = rig.create(&mut host, "claude", json!({})).await;
+    // 끝난 세션이라 3단계(세션 끝내기)가 이 폴더에 쓰지 않는다.
+    rig.core
+        .session_lifecycle()
+        .close(rig.core.clone(), sid.clone())
+        .await
+        .unwrap();
+    let dir = rig.core.paths().session_dir(&ws, &sid);
+    put(&dir.join("keep"), "x");
+    chmod(&dir, 0o555);
+    let e = delete(&mut host, &sid).await;
+    chmod(&dir, 0o755);
+    assert!(e.is_err());
+    assert!(has_session(&rig, &ws, &sid) && trash(&rig, &sid).exists());
+    let rig = restart(rig).await;
+    assert!(!has_session(&rig, &ws, &sid) && !dir.exists() && !trash(&rig, &sid).exists());
+}
+
+/// 삭제를 `at`에서 멈추게 하고, core가 꺼진 사이의 일(`between`)을 한 뒤 다시 띄운다.
+async fn crash_then_restart_with(
+    rig: Rig,
+    host: &mut Client,
+    sid: &str,
+    at: CrashPoint,
+    between: impl FnOnce(&Rig),
+) -> Rig {
+    harness_delete::set_crash_point(&rig.core, Some(at));
+    let e = delete(host, sid).await.unwrap_err();
+    assert!(e["message"].as_str().unwrap().contains("시험 멈춤"), "{e}");
+    rig.core.shutdown(CloseReason::Idle).await;
+    between(&rig);
+    let Rig { home, .. } = rig;
+    rig_in(Some(home)).await
 }
