@@ -1,7 +1,9 @@
 //! `drop_*` 명령: 메인 창에 끌어 놓은 파일을 읽는다(세션 탭이 core `attachment.save`로 저장하고 돌려받은 경로를 입력에 넣는다).
 //!
-//! 웹뷰는 아무 경로나 읽을 수 없어야 한다. 그래서 백엔드가 메인 창의 끌어 놓기마다 묶음(id·경로 집합)을 만들어 화면에
-//! `drop:dropped { batch, paths, position }`으로 알리고, 읽기는 묶음 id와 경로를 함께 받아 승인한다.
+//! 웹뷰는 아무 경로나 읽을 수 없어야 한다. 그래서 백엔드가 메인 웹뷰의 끌어 놓기마다 묶음(id·경로 집합)을 만들어 화면에
+//! `drop:dropped { batch, paths, position }`으로 알리고, 읽기는 묶음 id와 경로를 함께 받아 승인한다. 메인 웹뷰는 창 내용이라
+//! 그 끌어 놓기는 메인 창의 창 이벤트로만 온다(자식 웹뷰 — 브라우저 탭 — 의 끌어 놓기는 그 웹뷰의 이벤트라 받지 않는다).
+//! 메인 웹뷰가 새 문서를 불러오면 앞 문서의 묶음(접수한 것 포함)을 모두 회수한다.
 //! - 세션 탭만 그 묶음을 첨부로 접수한다(`drop_accept`). 접수하지 않은 묶음(터미널 탭·탭 밖에 놓음)은 읽을 수 없고, 5분이
 //!   지나거나 접수 안 된 묶음이 16개를 넘으면 오래된 것부터 버린다. 접수한 묶음은 완료(`drop_done`)까지 남는다.
 //! - 묶음 안 경로마다 한 번 읽는다(같은 경로가 두 번 와도 한 번). 묶음 밖 경로, 심볼릭 링크를 따라간 결과가 묶음 밖인 것은
@@ -21,8 +23,8 @@ use std::time::{Duration, Instant};
 use serde::Serialize;
 use serde_json::json;
 use tauri::{
-    AppHandle, DragDropEvent, Emitter, Manager, PhysicalPosition, Runtime, State, WebviewEvent,
-    WindowEvent, ipc::Invoke,
+    AppHandle, DragDropEvent, Emitter, Manager, PhysicalPosition, Runtime, State, WindowEvent,
+    ipc::Invoke, webview::PageLoadEvent,
 };
 
 use crate::error::{AppError, AppResult, INVALID, IO, OUTSIDE_ROOT};
@@ -36,8 +38,6 @@ pub const MAX_DROP_BYTES: u64 = ((16 * 1024 * 1024 - 64 * 1024) / 4 * 3) as u64;
 const PENDING_TTL: Duration = Duration::from_secs(5 * 60);
 /// 접수되지 않은 묶음 수의 상한(터미널 탭·탭 밖에 놓은 묶음이 쌓이지 않게).
 const MAX_PENDING: usize = 16;
-/// 창 이벤트와 웹뷰 이벤트가 같은 끌어 놓기를 둘 다 알릴 때 하나로 본다.
-const SAME_DROP: Duration = Duration::from_millis(200);
 
 struct Batch {
     id: u64,
@@ -54,7 +54,6 @@ struct Batch {
 struct Inner {
     next: u64,
     batches: Vec<Batch>,
-    last: Option<(Instant, Vec<PathBuf>)>,
 }
 
 #[derive(Default)]
@@ -105,21 +104,13 @@ impl Inner {
 }
 
 impl Drops {
-    /// 새 끌어 놓기 묶음을 만들고 그 id를 돌려준다. 바로 앞(200ms 안)과 같은 경로들이면 같은 끌어 놓기로 보고 None.
-    pub fn record(&self, paths: &[PathBuf]) -> Option<u64> {
+    /// 새 끌어 놓기 묶음을 만들고 그 id를 돌려준다.
+    pub fn record(&self, paths: &[PathBuf]) -> u64 {
         self.record_at(paths, Instant::now())
     }
 
-    fn record_at(&self, paths: &[PathBuf], now: Instant) -> Option<u64> {
+    fn record_at(&self, paths: &[PathBuf], now: Instant) -> u64 {
         let mut inner = self.0.lock().unwrap_or_else(|e| e.into_inner());
-        if inner
-            .last
-            .as_ref()
-            .is_some_and(|(at, last)| now.duration_since(*at) < SAME_DROP && last == paths)
-        {
-            return None;
-        }
-        inner.last = Some((now, paths.to_vec()));
         inner.prune(now);
         inner.next += 1;
         let id = inner.next;
@@ -130,7 +121,7 @@ impl Drops {
             reals: paths.iter().filter_map(|p| resolve_parent(p)).collect(),
             unread: paths.iter().cloned().collect(),
         });
-        Some(id)
+        id
     }
 
     /// 첨부로 접수한다. 그 뒤로는 완료까지 버리지 않는다.
@@ -148,6 +139,15 @@ impl Drops {
             .ok_or_else(|| no_batch(batch))?;
         b.accepted = true;
         Ok(())
+    }
+
+    /// 메인 웹뷰가 새 문서를 불러오기 시작했다. 앞 문서의 묶음은 그 문서가 끝내지 못하므로 모두 회수한다.
+    pub fn page_loaded(&self) {
+        self.0
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .batches
+            .clear();
     }
 
     /// 묶음을 끝낸다(다 읽었거나 그만둠).
@@ -263,9 +263,7 @@ pub fn handler<R: Runtime>() -> impl Fn(Invoke<R>) -> bool + Send + Sync + 'stat
 }
 
 fn dropped<R: Runtime>(app: &AppHandle<R>, paths: &[PathBuf], position: &PhysicalPosition<f64>) {
-    let Some(batch) = app.state::<Drops>().record(paths) else {
-        return;
-    };
+    let batch = app.state::<Drops>().record(paths);
     let payload =
         json!({ "batch": batch, "paths": paths, "position": { "x": position.x, "y": position.y } });
     if let Err(e) = app.emit_to(MAIN, DROPPED_EVENT, payload) {
@@ -273,22 +271,23 @@ fn dropped<R: Runtime>(app: &AppHandle<R>, paths: &[PathBuf], position: &Physica
     }
 }
 
-/// 메인 창(과 그 웹뷰)의 끌어 놓기를 묶음으로 기록하고 화면에 알린다.
+/// 메인 웹뷰의 끌어 놓기를 묶음으로 기록하고 화면에 알린다. 메인 웹뷰가 새 문서를 불러오면 묶음을 회수한다.
 pub fn init<R: Runtime>(app: &AppHandle<R>) -> AppResult<()> {
     app.manage(Drops::default());
+    let plugin = tauri::plugin::Builder::<R>::new("agentbridge-drop")
+        .on_page_load(|webview, payload| {
+            if webview.label() == MAIN && payload.event() == PageLoadEvent::Started {
+                webview.state::<Drops>().page_loaded();
+            }
+        })
+        .build();
+    if let Err(e) = app.plugin(plugin) {
+        tracing::warn!("끌어 놓기의 페이지 로드 훅을 걸지 못했다: {e}");
+    }
     if let Some(window) = app.get_window(MAIN) {
         let handle = app.clone();
         window.on_window_event(move |event| {
             if let WindowEvent::DragDrop(DragDropEvent::Drop { paths, position }) = event {
-                dropped(&handle, paths, position);
-            }
-        });
-    }
-    // 창에 자식 웹뷰가 붙으면 끌어 놓기가 웹뷰 이벤트로 온다.
-    if let Some(webview) = app.get_webview(MAIN) {
-        let handle = app.clone();
-        webview.on_webview_event(move |event| {
-            if let WebviewEvent::DragDrop(DragDropEvent::Drop { paths, position }) = event {
                 dropped(&handle, paths, position);
             }
         });
@@ -314,7 +313,7 @@ mod tests {
 
     /// 묶음을 만들고 접수한다(세션 탭이 받은 끌어 놓기).
     fn accepted(drops: &Drops, paths: &[PathBuf]) -> u64 {
-        let id = drops.record(paths).unwrap();
+        let id = drops.record(paths);
         drops.accept(id).unwrap();
         id
     }
@@ -345,7 +344,7 @@ mod tests {
         let b = write(dir.path(), "b.txt", b"b");
         let drops = Drops::default();
 
-        let not_accepted = drops.record(std::slice::from_ref(&a)).unwrap();
+        let not_accepted = drops.record(std::slice::from_ref(&a));
         assert_eq!(
             kind(drops.read(not_accepted, &a, MAX_DROP_BYTES).unwrap_err()),
             OUTSIDE_ROOT
@@ -376,9 +375,9 @@ mod tests {
         let a = write(dir.path(), "a.txt", b"a");
         let drops = Drops::default();
         let start = Instant::now();
-        let kept = drops.record_at(std::slice::from_ref(&a), start).unwrap();
+        let kept = drops.record_at(std::slice::from_ref(&a), start);
         drops.accept_at(kept, start).unwrap();
-        let stale = drops.record_at(&[dir.path().join("x")], start).unwrap();
+        let stale = drops.record_at(&[dir.path().join("x")], start);
         let later = start + PENDING_TTL;
         assert!(drops.accept_at(stale, later).is_err());
         for i in 0..=MAX_PENDING {
@@ -392,19 +391,29 @@ mod tests {
         assert!(drops.accept(kept).is_err());
     }
 
-    // 잡는 결함: 창 이벤트와 웹뷰 이벤트가 같은 끌어 놓기를 둘 다 알려 같은 경로가 입력에 두 번 들어간다.
+    // 잡는 결함: 같은 파일을 빠르게 두 번 놓으면 두 번째 끌어 놓기가 앞 것과 합쳐져 사라진다.
     #[test]
-    fn the_same_drop_reported_twice_makes_one_batch() {
+    fn dropping_the_same_file_twice_makes_two_batches() {
         let drops = Drops::default();
         let p = vec![PathBuf::from("/tmp/a")];
-        let now = Instant::now();
-        assert!(drops.record_at(&p, now).is_some());
-        assert!(
-            drops
-                .record_at(&p, now + Duration::from_millis(10))
-                .is_none()
+        assert_ne!(drops.record(&p), drops.record(&p));
+    }
+
+    // 잡는 결함: 접수한 뒤 메인 웹뷰를 다시 불러오면 drop_done이 오지 않아 그 묶음(읽기 권한)이 앱이 끝날 때까지 남는다.
+    #[test]
+    fn a_new_document_takes_back_the_batches_of_the_old_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let a = write(dir.path(), "a.txt", b"a");
+        let drops = Drops::default();
+        let kept = accepted(&drops, std::slice::from_ref(&a));
+        let pending = drops.record(std::slice::from_ref(&a));
+        drops.page_loaded();
+
+        assert_eq!(
+            kind(drops.read(kept, &a, MAX_DROP_BYTES).unwrap_err()),
+            OUTSIDE_ROOT
         );
-        assert!(drops.record_at(&p, now + SAME_DROP).is_some());
+        assert!(drops.accept(pending).is_err());
     }
 
     // 잡는 결함: 끌어 놓은 심볼릭 링크를 따라가 묶음 밖 파일(링크가 가리키는 아무 파일)을 읽거나, 폴더를 파일처럼 읽으려다 실패한다.
