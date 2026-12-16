@@ -293,6 +293,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let app = mock_builder()
             .manage(app_store::Store::new(dir.path().to_path_buf()))
+            .manage(fs::Fs::new(None))
             .invoke_handler(dispatcher())
             .build(mock_context(noop_assets()))
             .unwrap();
@@ -302,6 +303,12 @@ mod tests {
         let other = WebviewWindowBuilder::new(&app, "browser-1", Default::default())
             .build()
             .unwrap();
+        // 파일 명령: 메인이 뿌리를 알린 뒤에도 브라우저 웹뷰는 그 뿌리를 읽거나 뿌리를 알리지 못한다.
+        let root = json!({ "workspacePath": dir.path(), "roots": [dir.path()] });
+        assert!(invoke(&other, "fs_watch_set", root.clone()).is_err());
+        assert_eq!(invoke(&main, "fs_watch_set", root), Ok(Value::Null));
+        assert!(invoke(&other, "fs_list", json!({ "dir": dir.path() })).is_err());
+        assert!(invoke(&main, "fs_list", json!({ "dir": dir.path() })).is_ok());
         let value = json!({ "version": 1, "language": "en" });
         let write = json!({ "name": "app-settings", "value": value });
 

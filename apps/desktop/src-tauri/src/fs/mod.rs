@@ -1,15 +1,284 @@
-//! `fs_*` 명령. 빈 틀이다(뒤 배치가 채운다). `lib.rs`는 고치지 않고 이 모듈의 `handler`·`init`·`on_exit`만 채운다.
+//! `fs_*` 명령: 파일 패널·편집기·검색 창의 파일 읽기·쓰기와 이름 찾기, 감시(계획 6절 D4.1).
+//!
+//! - 허용 경로는 열린 워크스페이스의 작업 공간 뿌리 전부(화면이 `fs_watch_set`으로 알린다 — 감시 대상과 같다)와 core 설정
+//!   파일(`<core 루트>/settings.json`) 하나다. 새 세션 화면이 고른 폴더(`fs_preview_root`) 아래는 `fs_list`만 된다.
+//!   그 밖은 `outside-root`다(access.rs).
+//! - 메인 웹뷰가 새 문서를 불러오면 앞 문서가 알린 뿌리·미리 보기 뿌리·구독을 지운다(새 문서가 다시 알린다).
+//! - 디스크를 만지는 일은 작업 스레드에서 한다.
 
-use tauri::{AppHandle, Runtime, ipc::Invoke};
+mod access;
+mod find;
+mod ops;
+mod watch;
 
-use crate::error::AppResult;
+#[cfg(test)]
+mod tests;
 
-pub fn handler<R: Runtime>() -> impl Fn(Invoke<R>) -> bool + Send + Sync + 'static {
-    tauri::generate_handler![]
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+
+use serde_json::{Value, json};
+use tauri::ipc::{Channel, Invoke};
+use tauri::{AppHandle, Manager, Runtime, State, webview::PageLoadEvent};
+
+use crate::error::{AppError, AppResult, IO};
+
+pub use access::{Access, EXCLUDED, Op};
+pub use find::Found;
+pub use ops::{Entry, MAX_READ_BYTES, ReadResult};
+
+const MAIN: &str = "main";
+
+struct Inner {
+    access: Mutex<Access>,
+    watch: watch::Watch,
+    /// 쓰기의 버전 확인과 쓰기를 한 줄로 세운다(두 저장이 같은 버전을 보고 둘 다 쓰지 않게).
+    writing: Mutex<()>,
 }
 
-/// 앱을 만들 때 한 번 부른다. 관리 상태·백그라운드 작업을 여기서 연다.
-pub fn init<R: Runtime>(_app: &AppHandle<R>) -> AppResult<()> {
+#[derive(Clone)]
+pub struct Fs(Arc<Inner>);
+
+fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+impl Fs {
+    /// `settings`: core 설정 파일 경로(없으면 허용하지 않고 감시하지 않는다).
+    pub fn new(settings: Option<PathBuf>) -> Self {
+        let mut access = Access::default();
+        access.set_settings(settings);
+        let fs = Self(Arc::new(Inner {
+            access: Mutex::new(access),
+            watch: watch::Watch::new(),
+            writing: Mutex::default(),
+        }));
+        fs.retarget();
+        fs
+    }
+
+    fn access(&self) -> std::sync::MutexGuard<'_, Access> {
+        lock(&self.0.access)
+    }
+
+    /// 감시 대상을 허용 경로에 맞춘다.
+    fn retarget(&self) {
+        let targets = {
+            let access = self.access();
+            let mut t: Vec<watch::Target> = access
+                .all_workspaces()
+                .flat_map(|(ws, roots)| {
+                    roots.iter().map(|r| watch::Target {
+                        workspace: Some(ws.clone()),
+                        root: r.clone(),
+                    })
+                })
+                .collect();
+            if let Some(settings) = access.settings() {
+                let real =
+                    access::resolve_entry(settings).unwrap_or_else(|_| settings.to_path_buf());
+                t.push(watch::Target {
+                    workspace: None,
+                    root: access::Root {
+                        given: settings.to_path_buf(),
+                        real,
+                    },
+                });
+            }
+            t
+        };
+        self.0.watch.set_targets(targets);
+    }
+
+    pub fn watch_set(&self, workspace: &str, roots: Vec<PathBuf>) -> AppResult<()> {
+        self.access().set_workspace(workspace, roots)?;
+        self.retarget();
+        Ok(())
+    }
+
+    pub fn preview_root(&self, path: Option<PathBuf>) -> AppResult<()> {
+        self.access().set_preview(path)
+    }
+
+    pub fn subscribe(&self, sink: impl Fn(&Value) -> bool + Send + Sync + 'static) {
+        self.0.watch.subscribe(sink);
+    }
+
+    fn page_loaded(&self) {
+        self.access().clear();
+        self.0.watch.clear_sinks();
+        self.retarget();
+    }
+
+    fn check(&self, path: &std::path::Path, op: Op) -> AppResult<PathBuf> {
+        self.access().check(path, op)
+    }
+
+    pub fn list(&self, dir: PathBuf) -> AppResult<Vec<Entry>> {
+        self.check(&dir, Op::List)?;
+        ops::list(&dir)
+    }
+
+    pub fn read(&self, path: PathBuf) -> AppResult<ReadResult> {
+        let real = self.check(&path, Op::File)?;
+        ops::read(&real)
+    }
+
+    pub fn write(&self, path: PathBuf, content: &str, expected: Option<&str>) -> AppResult<String> {
+        let real = self.check(&path, Op::File)?;
+        let _one = lock(&self.0.writing);
+        ops::write(&real, content, expected)
+    }
+
+    pub fn create(&self, path: PathBuf, is_dir: bool) -> AppResult<()> {
+        let real = self.check(&path, Op::Entry)?;
+        ops::create(&real, is_dir)
+    }
+
+    pub fn rename(&self, from: PathBuf, to: PathBuf) -> AppResult<()> {
+        let real_from = self.check(&from, Op::Entry)?;
+        self.access().reject_root(&real_from)?;
+        let real_to = self.check(&to, Op::Entry)?;
+        ops::rename(&real_from, &real_to)
+    }
+
+    pub fn trash(&self, path: PathBuf) -> AppResult<()> {
+        let real = self.check(&path, Op::Entry)?;
+        self.access().reject_root(&real)?;
+        ops::trash(&real)
+    }
+
+    pub fn reveal(&self, path: PathBuf) -> AppResult<()> {
+        let real = self.check(&path, Op::Reveal)?;
+        ops::reveal(&real)
+    }
+
+    pub fn find(&self, workspace: &str, query: &str, limit: usize) -> AppResult<Vec<Found>> {
+        let roots = self.access().workspace_roots(workspace)?;
+        Ok(find::find(&roots, query, limit))
+    }
+}
+
+/// 작업 스레드에서 돌린다.
+async fn blocking<T: Send + 'static>(
+    f: impl FnOnce() -> AppResult<T> + Send + 'static,
+) -> AppResult<T> {
+    tauri::async_runtime::spawn_blocking(f)
+        .await
+        .map_err(|e| AppError::new(IO, e.to_string()))?
+}
+
+#[tauri::command]
+async fn fs_list(fs: State<'_, Fs>, dir: PathBuf) -> AppResult<Vec<Entry>> {
+    let fs = fs.inner().clone();
+    blocking(move || fs.list(dir)).await
+}
+
+#[tauri::command]
+async fn fs_read(fs: State<'_, Fs>, path: PathBuf) -> AppResult<ReadResult> {
+    let fs = fs.inner().clone();
+    blocking(move || fs.read(path)).await
+}
+
+#[tauri::command]
+async fn fs_write(
+    fs: State<'_, Fs>,
+    path: PathBuf,
+    content: String,
+    expected_version: Option<String>,
+) -> AppResult<Value> {
+    let fs = fs.inner().clone();
+    let version = blocking(move || fs.write(path, &content, expected_version.as_deref())).await?;
+    Ok(json!({ "version": version }))
+}
+
+#[tauri::command]
+async fn fs_create(fs: State<'_, Fs>, path: PathBuf, is_dir: bool) -> AppResult<()> {
+    let fs = fs.inner().clone();
+    blocking(move || fs.create(path, is_dir)).await
+}
+
+#[tauri::command]
+async fn fs_rename(fs: State<'_, Fs>, from: PathBuf, to: PathBuf) -> AppResult<()> {
+    let fs = fs.inner().clone();
+    blocking(move || fs.rename(from, to)).await
+}
+
+#[tauri::command]
+async fn fs_trash(fs: State<'_, Fs>, path: PathBuf) -> AppResult<()> {
+    let fs = fs.inner().clone();
+    blocking(move || fs.trash(path)).await
+}
+
+#[tauri::command]
+async fn fs_reveal(fs: State<'_, Fs>, path: PathBuf) -> AppResult<()> {
+    let fs = fs.inner().clone();
+    blocking(move || fs.reveal(path)).await
+}
+
+#[tauri::command]
+async fn fs_find(
+    fs: State<'_, Fs>,
+    workspace_path: String,
+    query: String,
+    limit: usize,
+) -> AppResult<Vec<Found>> {
+    let fs = fs.inner().clone();
+    blocking(move || fs.find(&workspace_path, &query, limit)).await
+}
+
+#[tauri::command]
+async fn fs_watch_set(
+    fs: State<'_, Fs>,
+    workspace_path: String,
+    roots: Vec<PathBuf>,
+) -> AppResult<()> {
+    let fs = fs.inner().clone();
+    blocking(move || fs.watch_set(&workspace_path, roots)).await
+}
+
+#[tauri::command]
+fn fs_preview_root(fs: State<'_, Fs>, path: Option<PathBuf>) -> AppResult<()> {
+    fs.preview_root(path)
+}
+
+#[tauri::command]
+fn fs_subscribe(fs: State<'_, Fs>, channel: Channel<Value>) {
+    fs.subscribe(move |msg| channel.send(msg.clone()).is_ok());
+}
+
+pub fn handler<R: Runtime>() -> impl Fn(Invoke<R>) -> bool + Send + Sync + 'static {
+    tauri::generate_handler![
+        fs_list,
+        fs_read,
+        fs_write,
+        fs_create,
+        fs_rename,
+        fs_trash,
+        fs_reveal,
+        fs_find,
+        fs_watch_set,
+        fs_preview_root,
+        fs_subscribe
+    ]
+}
+
+/// 관리 상태를 열고, 메인 웹뷰가 새 문서를 불러오면 앞 문서가 알린 것을 지운다.
+pub fn init<R: Runtime>(app: &AppHandle<R>) -> AppResult<()> {
+    let settings = app
+        .try_state::<crate::core_link::CoreLink>()
+        .map(|link| link.root().join("settings.json"));
+    app.manage(Fs::new(settings));
+    let plugin = tauri::plugin::Builder::<R>::new("agentbridge-fs")
+        .on_page_load(|webview, payload| {
+            if webview.label() == MAIN && payload.event() == PageLoadEvent::Started {
+                webview.state::<Fs>().page_loaded();
+            }
+        })
+        .build();
+    if let Err(e) = app.plugin(plugin) {
+        tracing::warn!("파일 모듈의 페이지 로드 훅을 걸지 못했다: {e}");
+    }
     Ok(())
 }
 

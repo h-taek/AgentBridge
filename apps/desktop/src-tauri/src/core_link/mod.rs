@@ -30,6 +30,13 @@ use link::{BoxFuture, Link, LinkHost, Timing};
 /// 연결과 core 저장 루트(설치본 `~/agentbridge`, 개발 `~/agentbridge/dev`).
 pub struct CoreLink(Arc<Link>, PathBuf);
 
+impl CoreLink {
+    /// core 저장 루트(fs 모듈이 그 아래 `settings.json` 하나를 허용 경로로 둔다).
+    pub fn root(&self) -> &std::path::Path {
+        &self.1
+    }
+}
+
 struct RealHost {
     loc: Location,
 }
