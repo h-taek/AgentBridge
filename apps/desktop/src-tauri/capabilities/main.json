@@ -1,11 +1,12 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "main",
-  "description": "메인 웹뷰(label main)의 권한. 브라우저 탭 웹뷰(browser-*)의 권한은 capabilities/browser.json이 따로 가진다.",
-  "windows": ["main"],
+  "description": "메인 웹뷰(label main)의 권한. 창에 붙는 자식 웹뷰(브라우저 탭 browser-*)에는 이 권한이 닿지 않는다(windows가 아니라 webviews로 지정). 브라우저 탭 웹뷰의 권한은 capabilities/browser.json이 따로 가진다.",
+  "webviews": ["main"],
   "permissions": [
-    "core:default",
+    "core:event:allow-listen",
+    "core:event:allow-unlisten",
     "core:window:allow-start-dragging",
-    "core:window:allow-set-size"
+    "dialog:allow-open"
   ]
 }

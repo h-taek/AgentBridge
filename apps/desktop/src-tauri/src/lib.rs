@@ -14,6 +14,7 @@ pub mod git;
 pub mod github;
 pub mod mobile;
 pub mod probe;
+pub mod quit;
 
 use tauri::{AppHandle, Manager, RunEvent, Runtime, ipc::Invoke, menu::Menu};
 
@@ -31,9 +32,10 @@ pub enum Module {
     Github,
     Browser,
     Mobile,
+    Quit,
 }
 
-const PREFIXES: [(&str, Module); 9] = [
+const PREFIXES: [(&str, Module); 10] = [
     ("core_link_", Module::CoreLink),
     ("app_store_", Module::AppStore),
     ("env_", Module::Env),
@@ -43,6 +45,7 @@ const PREFIXES: [(&str, Module); 9] = [
     ("github_", Module::Github),
     ("browser_", Module::Browser),
     ("mobile_", Module::Mobile),
+    ("quit_", Module::Quit),
 ];
 
 /// 명령 이름의 접두사로 모듈을 고른다. 어느 모듈의 것도 아니면 `None`이다.
@@ -53,7 +56,16 @@ pub fn route(command: &str) -> Option<Module> {
         .map(|(_, module)| *module)
 }
 
-/// `Builder::invoke_handler`에 넣는 디스패처. 모르는 명령은 `false`를 돌려 Tauri가 '명령 없음'으로 거절하게 한다.
+const MAIN: &str = "main";
+
+/// 앱 명령을 부를 수 있는 웹뷰. 메인 웹뷰(라벨 `main`)만 앱 명령 전부를 쓴다. 그 밖의 웹뷰(브라우저 탭 등)는
+/// `browser::allows`가 허락한 명령만 쓴다(계획 4.5절).
+pub fn caller_allowed(label: &str, command: &str) -> bool {
+    label == MAIN || browser::allows(label, command)
+}
+
+/// `Builder::invoke_handler`에 넣는 디스패처. 부른 웹뷰가 허락되지 않았거나 모르는 명령이면 `false`를 돌려
+/// Tauri가 '명령 없음'으로 거절하게 한다.
 pub fn dispatcher<R: Runtime>() -> impl Fn(Invoke<R>) -> bool + Send + Sync + 'static {
     let core_link = core_link::handler::<R>();
     let app_store = app_store::handler::<R>();
@@ -64,17 +76,26 @@ pub fn dispatcher<R: Runtime>() -> impl Fn(Invoke<R>) -> bool + Send + Sync + 's
     let github = github::handler::<R>();
     let browser = browser::handler::<R>();
     let mobile = mobile::handler::<R>();
-    move |invoke| match route(invoke.message.command()) {
-        Some(Module::CoreLink) => core_link(invoke),
-        Some(Module::AppStore) => app_store(invoke),
-        Some(Module::Env) => env(invoke),
-        Some(Module::Probe) => probe(invoke),
-        Some(Module::Fs) => fs(invoke),
-        Some(Module::Git) => git(invoke),
-        Some(Module::Github) => github(invoke),
-        Some(Module::Browser) => browser(invoke),
-        Some(Module::Mobile) => mobile(invoke),
-        None => false,
+    let quit = quit::handler::<R>();
+    move |invoke| {
+        let command = invoke.message.command().to_string();
+        let label = invoke.message.webview().label().to_string();
+        if !caller_allowed(&label, &command) {
+            return false;
+        }
+        match route(&command) {
+            Some(Module::CoreLink) => core_link(invoke),
+            Some(Module::AppStore) => app_store(invoke),
+            Some(Module::Env) => env(invoke),
+            Some(Module::Probe) => probe(invoke),
+            Some(Module::Fs) => fs(invoke),
+            Some(Module::Git) => git(invoke),
+            Some(Module::Github) => github(invoke),
+            Some(Module::Browser) => browser(invoke),
+            Some(Module::Mobile) => mobile(invoke),
+            Some(Module::Quit) => quit(invoke),
+            None => false,
+        }
     }
 }
 
@@ -87,11 +108,13 @@ fn init_modules<R: Runtime>(app: &AppHandle<R>) -> AppResult<()> {
     github::init(app)?;
     browser::init(app)?;
     mobile::init(app)?;
+    quit::init(app)?;
     probe::init(app)
 }
 
 fn exit_modules<R: Runtime>(app: &AppHandle<R>) {
     probe::on_exit(app);
+    quit::on_exit(app);
     mobile::on_exit(app);
     browser::on_exit(app);
     github::on_exit(app);
@@ -125,7 +148,9 @@ pub fn run() {
         .with_writer(std::io::stderr)
         .try_init();
     tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
         .invoke_handler(dispatcher())
+        .on_window_event(quit::on_window_event)
         .setup(|app| {
             init_modules(app.handle())?;
             // 편집 메뉴(⌘C·⌘V·⌘X·⌘A·⌘Z)가 있어야 WKWebView가 그 단축키를 처리한다.
@@ -136,10 +161,10 @@ pub fn run() {
         })
         .build(tauri::generate_context!())
         .expect("AgentBridge 앱을 만들지 못했다")
-        .run(|app, event| {
-            if matches!(event, RunEvent::Exit) {
-                exit_modules(app);
-            }
+        .run(|app, event| match event {
+            RunEvent::ExitRequested { api, code, .. } => quit::on_exit_requested(app, &api, code),
+            RunEvent::Exit => exit_modules(app),
+            _ => {}
         });
 }
 
@@ -166,6 +191,7 @@ mod tests {
         assert_eq!(route("github_pr_list"), Some(Module::Github));
         assert_eq!(route("browser_open"), Some(Module::Browser));
         assert_eq!(route("mobile_screen"), Some(Module::Mobile));
+        assert_eq!(route("quit_continue"), Some(Module::Quit));
         for unknown in [
             "",
             "core_request",
@@ -249,5 +275,65 @@ mod tests {
         // 모듈은 고르지만 아직 명령이 없는 경우와, 어느 모듈도 아닌 경우.
         assert!(invoke(&webview, "browser_open", json!({})).is_err());
         assert!(invoke(&webview, "nobody_knows", json!({})).is_err());
+    }
+
+    // 잡는 결함: 메인 웹뷰가 아닌 웹뷰(브라우저 탭에 띄운 원격 페이지 등)가 앱 명령을 불러 저장소·파일·git에 닿는다.
+    #[test]
+    fn only_the_main_webview_can_call_app_commands() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = mock_builder()
+            .manage(app_store::Store::new(dir.path().to_path_buf()))
+            .invoke_handler(dispatcher())
+            .build(mock_context(noop_assets()))
+            .unwrap();
+        let main = WebviewWindowBuilder::new(&app, "main", Default::default())
+            .build()
+            .unwrap();
+        let other = WebviewWindowBuilder::new(&app, "browser-1", Default::default())
+            .build()
+            .unwrap();
+        let value = json!({ "version": 1, "language": "en" });
+        let write = json!({ "name": "app-settings", "value": value });
+
+        assert!(invoke(&other, "app_store_write", write.clone()).is_err());
+        assert!(invoke(&other, "app_store_read", json!({ "name": "app-settings" })).is_err());
+        // 거절된 쓰기는 저장소에 아무것도 남기지 않는다.
+        assert_eq!(
+            invoke(&main, "app_store_read", json!({ "name": "app-settings" })),
+            Ok(Value::Null)
+        );
+        assert_eq!(invoke(&main, "app_store_write", write), Ok(Value::Null));
+        assert!(invoke(&other, "app_store_read", json!({ "name": "app-settings" })).is_err());
+    }
+
+    // 잡는 결함: 권한 파일이 창 단위(windows)나 넓은 묶음(core:default)으로 되돌아가 창에 붙는 자식 웹뷰까지 같은 권한을 받는다.
+    #[test]
+    fn main_capability_is_scoped_to_the_main_webview_with_narrow_permissions() {
+        let capability: Value =
+            serde_json::from_str(include_str!("../capabilities/main.json")).unwrap();
+
+        assert_eq!(capability["webviews"], json!(["main"]));
+        assert!(capability.get("windows").is_none());
+        for permission in capability["permissions"].as_array().unwrap() {
+            let permission = permission.as_str().unwrap();
+            assert!(!permission.ends_with(":default"), "{permission}");
+        }
+    }
+
+    #[test]
+    fn quit_guard_command_is_reachable_through_the_dispatcher() {
+        let app = mock_builder()
+            .manage(quit::Quit::default())
+            .invoke_handler(dispatcher())
+            .build(mock_context(noop_assets()))
+            .unwrap();
+        let main = WebviewWindowBuilder::new(&app, "main", Default::default())
+            .build()
+            .unwrap();
+
+        assert_eq!(
+            invoke(&main, "quit_set_guard", json!({ "enabled": true })),
+            Ok(Value::Null)
+        );
     }
 }
