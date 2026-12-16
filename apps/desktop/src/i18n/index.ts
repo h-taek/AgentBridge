@@ -10,10 +10,10 @@ export type Vars = readonly (string | number)[] | Record<string, string | number
 
 const OTHER: Record<Language, Language> = { ko: 'en', en: 'ko' };
 
-/** 앱 설정의 언어가 있으면 그것, 없으면 시스템 언어. 시스템 언어가 한국어가 아니면 영어다. */
+/** 앱 설정의 언어가 있으면 그것, 없으면 시스템 언어. 언어 태그의 주 언어가 정확히 `ko`일 때만 한국어이고 그 밖은 영어다(`kok` 등은 한국어가 아니다). */
 export function pickLanguage(setting: unknown, system: string | undefined | null): Language {
   if (setting === 'ko' || setting === 'en') return setting;
-  return system?.toLowerCase().startsWith('ko') ? 'ko' : 'en';
+  return system?.split(/[-_]/, 1)[0].toLowerCase() === 'ko' ? 'ko' : 'en';
 }
 
 /** `import.meta.glob` 결과(경로 → 파일 내용)를 언어별 사전으로 모은다. 키 앞에 이름공간을 붙인다. */
@@ -52,6 +52,9 @@ export function setLanguage(setting?: Language): void {
   setCurrent(next);
   document.documentElement.lang = next;
 }
+
+// 설정을 읽기 전에도 문서의 lang이 처음 정한 언어와 맞게 한다(index.html의 기본값은 설정과 무관하다).
+setLanguage();
 
 export function t(key: string, vars?: Vars): string {
   return translate(dictionaries, language(), key, vars);

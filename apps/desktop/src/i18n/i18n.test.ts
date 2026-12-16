@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { buildDictionaries, pickLanguage, translate } from './index';
 
 describe('pickLanguage', () => {
@@ -11,6 +11,9 @@ describe('pickLanguage', () => {
     for (const system of ['en-US', 'ja-JP', 'zh-Hans-CN', '', undefined, null]) {
       expect(pickLanguage(undefined, system)).toBe('en');
     }
+    // 한국어가 아닌 언어 중 'ko'로 시작하는 태그(Konkani 등)
+    for (const system of ['kok', 'kok-IN', 'kos', 'kon-CD']) expect(pickLanguage(undefined, system)).toBe('en');
+    for (const system of ['ko_KR', 'KO-kr', 'ko-Hang-KR']) expect(pickLanguage(undefined, system)).toBe('ko');
     // 앱 설정 파일이 손으로 고쳐져 모르는 값이 들어온 경우
     expect(pickLanguage('fr', 'ko-KR')).toBe('ko');
     expect(pickLanguage('fr', 'en-US')).toBe('en');
@@ -37,5 +40,22 @@ describe('dictionaries', () => {
     expect(translate(dicts, 'en', 'shell.done', { 0: 7 })).toBe('Summary done (7ms)');
     expect(translate(dicts, 'ko', 'shell.only-en')).toBe('English only');
     expect(translate(dicts, 'ko', 'shell.missing')).toBe('shell.missing');
+  });
+});
+
+describe('initial language', () => {
+  // 잡는 결함: 처음 언어를 시스템 언어로 정하고도 문서의 lang이 index.html의 'ko' 그대로라 영어 시스템에서 lang이 틀린다.
+  it('sets the document lang from the system language when the module loads', async () => {
+    for (const [system, expected] of [['ko-KR', 'ko'], ['en-US', 'en'], ['kok-IN', 'en']] as const) {
+      vi.spyOn(globalThis.navigator, 'languages', 'get').mockReturnValue([system]);
+      document.documentElement.lang = 'unset';
+      vi.resetModules();
+
+      const i18n = await import('./index');
+
+      expect(i18n.language()).toBe(expected);
+      expect(document.documentElement.lang).toBe(expected);
+      vi.restoreAllMocks();
+    }
   });
 });
