@@ -486,14 +486,19 @@ export function sessionTab(item: SessionListItem): Tab {
   };
 }
 
-/** 세션 탭을 연다. 그 세션의 워크스페이스를 state.sessions에서 못 찾으면 그대로 둔다(store가 목록을 다시 받아 다시 부른다). */
-export function openSessionTab(s: AppState, sessionId: string, opts: { focus: boolean }): AppState {
+/**
+ * 세션 탭을 연다. 그 세션의 워크스페이스를 state.sessions에서 못 찾으면 그대로 둔다(store가 목록을 다시 받아 다시 부른다).
+ * `beside`면 새로 여는 탭을 옆 칸에 둔다(이미 열린 탭은 옮기지 않는다).
+ */
+export function openSessionTab(s: AppState, sessionId: string, opts: { focus: boolean; beside?: boolean }): AppState {
   const open = findSessionTab(s, sessionId);
   if (open) return opts.focus ? focusTab(s, open.tab.id) : s;
   const path = workspaceOfSession(s, sessionId);
   if (path === null) return s;
   const item = s.sessions[path].find((i) => i.sessionId === sessionId)!;
-  return openTab(s, path, sessionTab(item), { focus: opts.focus });
+  if (!opts.beside) return openTab(s, path, sessionTab(item), { focus: opts.focus });
+  const { state, groupId } = besideGroup(s, path);
+  return openTab(state, path, sessionTab(item), { groupId, focus: opts.focus });
 }
 
 /** pending 데이터로 세션(셸이면 터미널) 탭을 연다. 세션 탭이 크기를 재서 session.create를 부르고 { sessionId }로 바꾼다. */

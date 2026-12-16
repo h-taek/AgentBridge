@@ -84,7 +84,7 @@ export async function workspaceOfSession(sessionId: string): Promise<string | nu
 }
 
 /** 세션 탭을 연다(이미 열렸으면 focus일 때만 초점을 옮긴다). 그 세션의 워크스페이스를 모르면 목록을 다시 받아 찾고, 없으면 무시한다. */
-export async function openSessionTab(sessionId: string, opts: { focus: boolean }): Promise<void> {
+export async function openSessionTab(sessionId: string, opts: { focus: boolean; beside?: boolean }): Promise<void> {
   if (A.findSessionTab(unwrap(state), sessionId) === null && (await workspaceOfSession(sessionId)) === null) return;
   apply((s) => A.openSessionTab(s, sessionId, opts));
 }

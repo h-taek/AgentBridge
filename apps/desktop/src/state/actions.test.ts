@@ -74,6 +74,25 @@ describe('session tabs are one per session', () => {
     expect(JSON.stringify(A.serialize(s))).not.toContain('pending');
   });
 
+  // 잡는 결함: beside를 무시해 검색 창의 ⌘↵가 초점 그룹에 열거나, 이미 열린 세션을 옆으로 옮기며 빈 그룹을 만든다.
+  it('opens a new session tab beside the focus group and leaves an open one where it is', () => {
+    let s = A.openWorkspace(initialState(), '/ws/a');
+    s = A.setSessions(s, '/ws/a', [item('s1'), item('s2')]);
+    s = A.openTab(s, '/ws/a', tab('mine'));
+    s = A.openSessionTab(s, 's1', { focus: true, beside: true });
+    const w = A.findWorkspace(s, '/ws/a')!;
+    const [first, second] = A.groupOrder(w.layout);
+    expect(w.groups[first].tabs.map((t) => t.id)).toEqual(['mine']);
+    expect(w.groups[second].tabs.map(A.sessionIdOf)).toEqual(['s1']);
+    expect(w.focusGroupId).toBe(second);
+
+    s = A.focusGroup(s, '/ws/a', first);
+    const again = A.openSessionTab(s, 's1', { focus: true, beside: true });
+    const w2 = A.findWorkspace(again, '/ws/a')!;
+    expect(A.groupOrder(w2.layout)).toHaveLength(2);
+    expect(w2.groups[second].tabs).toHaveLength(1);
+  });
+
   // 잡는 결함: 이미 있는 탭 id로 다시 열면 같은 id 탭이 하나 더 생긴다(몸체도 둘). 있으면 그 탭으로 초점만(focus 옵션대로).
   it('does not add a second tab with an id that is already open', () => {
     let s = A.openWorkspace(initialState(), '/ws/a');
