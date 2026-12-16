@@ -4,6 +4,7 @@ import * as vscode from 'vscode';
 import type { ContextGetResult } from '@agentbridge/ui/protocol';
 import { MemoryPanelProvider } from '../src/views/memoryPanel';
 import { ProfileSection } from '../src/views/profilePanel';
+import { CoreRequestError } from '../src/core/coreClient';
 import { fakeCore } from './fakeCoreApi';
 
 const tick = (): Promise<void> => new Promise((r) => setImmediate(r));
@@ -26,6 +27,7 @@ function mount(impl: Parameters<typeof fakeCore>[0]) {
   const profile = new ProfileSection(core.api);
   const provider = new MemoryPanelProvider({ get: () => undefined, update: async () => undefined } as never, profile, core.api);
   const posted: Array<Record<string, unknown>> = [];
+  let onDispose: () => void = () => undefined;
   provider.subscribe();
   provider.resolveWebviewView(
     {
@@ -36,11 +38,12 @@ function mount(impl: Parameters<typeof fakeCore>[0]) {
         postMessage: (m: never) => { posted.push(m); return Promise.resolve(true); },
       },
       onDidChangeVisibility: () => ({ dispose() {} }),
+      onDidDispose: (cb: () => void) => { onDispose = cb; return { dispose() {} }; },
     } as never,
     {} as never,
     {} as never,
   );
-  return { core, posted, profile, provider };
+  return { core, posted, profile, provider, dispose: () => onDispose() };
 }
 const lastData = (posted: Array<Record<string, unknown>>) => posted.filter((m) => m.type === 'ir:data').at(-1) as
   | { ir: { intent: { goal: string }; commands: Array<{ head: string }> } | null; turns: unknown[]; archives: unknown[]; hookDisabled: Array<{ model: string }> }
@@ -197,5 +200,77 @@ describe('보드 웹뷰 HTML', () => {
     assert.equal((html.match(/<script/g) ?? []).length, 1);
     assert.match(html, /<script nonce="[^"]+" src="https:\/\/webview\/out\/boardWebview\.js"><\/script>/);
     assert.equal(/\$\{/.test(html), false);
+  });
+});
+
+describe('Context 패널 — 속성 값 이스케이프', () => {
+  // 브라우저의 textContent→innerHTML처럼 &, <, >만 바꾸고 따옴표는 그대로 두는 가짜 document.
+  const fakeDocument = {
+    createElement: () => {
+      let text = '';
+      return {
+        set textContent(v: string) { text = v; },
+        get innerHTML() { return text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); },
+      };
+    },
+  };
+  const esc = (): ((s: unknown) => string) => {
+    const core = fakeCore();
+    const provider = new MemoryPanelProvider({ get: () => undefined, update: async () => undefined } as never, new ProfileSection(core.api), core.api);
+    const html = (provider as unknown as { buildHtml(w: unknown): string }).buildHtml({ cspSource: 'csp' });
+    const src = /function esc\(s\) \{[\s\S]*?\n    \}/.exec(html)?.[0];
+    assert.ok(src, 'esc 함수를 찾지 못했다');
+    return new Function('document', `${src}; return esc;`)(fakeDocument) as (s: unknown) => string;
+  };
+
+  it('따옴표가 든 도구 인자·경로를 title="…"에 넣어도 속성이 끝나지 않는다', () => {
+    const out = esc()('git commit -m "x" && echo \'y\' <b>');
+    assert.equal(/["']/.test(out), false, out);
+    assert.equal(out.includes('<'), false);
+    const markup = '<span title="' + out + '">t</span>';
+    assert.equal((markup.match(/"/g) ?? []).length, 2, '속성의 따옴표는 여는 것과 닫는 것 둘뿐이다');
+  });
+
+  it('null은 빈 글이다', () => {
+    assert.equal(esc()(null), '');
+  });
+});
+
+describe('MemoryPanelProvider — 정제 시한·웹뷰 폐기', () => {
+  it('정제 요청이 시한을 넘기면 실패 오류를 띄우지 않고 진행 표시만 끄며, 뒤의 context.changed가 결과를 다시 그린다', async () => {
+    const errors: string[] = [];
+    const win = vscode.window as unknown as Record<string, (m: string) => Promise<undefined>>;
+    const real = { e: win.showErrorMessage, i: win.showInformationMessage };
+    win.showErrorMessage = async (m) => { errors.push(m); return undefined; };
+    win.showInformationMessage = async () => undefined;
+    try {
+      let goal = 'old';
+      const { core, posted, provider } = mount({
+        'context.get': () => ctx({ ir: ir(goal) as never }),
+        'context.refine': () => { throw new CoreRequestError('시한을 넘겼다', 'timeout'); },
+      });
+      await provider.runRefine();
+      assert.deepEqual(errors, []);
+      assert.deepEqual(posted.filter((m) => m.type === 'ir:refining').map((m) => m.active), [true, false]);
+      goal = 'refined';
+      core.emit('context.changed', { workspaceId: 'w1' });
+      await tick();
+      assert.equal(lastData(posted)?.ir?.intent.goal, 'refined');
+    } finally {
+      win.showErrorMessage = real.e;
+      win.showInformationMessage = real.i;
+    }
+  });
+
+  it('웹뷰가 폐기되면 그 핸들로 더는 보내지 않는다', async () => {
+    const { core, posted, dispose } = mount({ 'context.get': () => ctx() });
+    core.connect();
+    await tick();
+    const before = posted.length;
+    dispose();
+    core.emit('hooks.changed');
+    core.emit('memory.changed');
+    await tick();
+    assert.equal(posted.length, before);
   });
 });

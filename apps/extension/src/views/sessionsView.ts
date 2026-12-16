@@ -49,9 +49,13 @@ export class SessionsViewProvider implements vscode.WebviewViewProvider {
     return this.sessions;
   }
 
-  /** core 이벤트를 받아 다시 그리게 이어 붙인다. */
-  subscribe(): vscode.Disposable[] {
+  /**
+   * core 이벤트를 받아 다시 그리게 이어 붙인다.
+   * @param tabActivated 세션 탭이 활성화될 때(chatPanelEvents) — 그 행을 고르고 보이는 자리로 끌어온다.
+   */
+  subscribe(tabActivated?: vscode.Event<{ sessionId: string }>): vscode.Disposable[] {
     return [
+      ...(tabActivated ? [tabActivated(({ sessionId }) => this.select(sessionId))] : []),
       this.api.on('sessions.changed', ({ workspaceId }) => {
         if (workspaceId === this.api.workspace()?.workspaceId) void this.refresh();
       }),
@@ -100,6 +104,11 @@ export class SessionsViewProvider implements vscode.WebviewViewProvider {
       }
     });
 
+    // 폐기된 웹뷰 핸들을 쥐고 있지 않는다 — 새 웹뷰가 이미 붙었으면 그것은 건드리지 않는다.
+    webviewView.onDidDispose(() => {
+      if (this.view === webviewView) this.view = undefined;
+    });
+
     webviewView.onDidChangeVisibility(() => {
       if (webviewView.visible) {
         void this.refresh();
@@ -130,6 +139,11 @@ export class SessionsViewProvider implements vscode.WebviewViewProvider {
   select(sessionId: string): void {
     this.selected = sessionId;
     void this.view?.webview.postMessage({ type: 'select', id: sessionId });
+  }
+
+  /** 새로고침 명령: 세션 목록과 사용량을 모두 다시 받는다(사용량은 강제 갱신). */
+  async refreshAll(): Promise<void> {
+    await Promise.all([this.refresh(), this.loadUsage(true)]);
   }
 
   async refresh(): Promise<void> {

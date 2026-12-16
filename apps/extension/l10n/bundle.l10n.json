@@ -1,7 +1,4 @@
 {
-  "the desktop app": "the desktop app",
-  "the other extension": "the other extension",
-  "\r\n[AgentBridge] This session is in use by {0}.\r\nClose the session in the other app, then close and reopen this tab.\r\n": "\r\n[AgentBridge] This session is in use by {0}.\r\nClose the session in the other app, then close and reopen this tab.\r\n",
   "Memory hook disabled": "Memory hook disabled",
   "Memory disabled": "Memory disabled",
   "Click for details": "Click for details",
@@ -99,5 +96,7 @@
   "AgentBridge: Memory refinement is turned off.": "AgentBridge: Memory refinement is turned off.",
   "AgentBridge: Could not rename the session — {0}": "AgentBridge: Could not rename the session — {0}",
   "AgentBridge: Could not delete the session — {0}": "AgentBridge: Could not delete the session — {0}",
-  "This conversation can no longer be reopened in the harness either.": "This conversation can no longer be reopened in the harness either."
+  "This conversation can no longer be reopened in the harness either.": "This conversation can no longer be reopened in the harness either.",
+  "The page is still being checked. Try again in a moment.": "The page is still being checked. Try again in a moment.",
+  "AgentBridge: Refinement is taking a while. The result appears when it finishes.": "AgentBridge: Refinement is taking a while. The result appears when it finishes."
 }

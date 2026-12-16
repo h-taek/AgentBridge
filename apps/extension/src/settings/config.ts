@@ -1,4 +1,5 @@
 import * as vscode from 'vscode';
+import { existsSync } from 'fs';
 import type { SettingsPatch } from '@agentbridge/ui/protocol';
 import type { CoreApi } from '../core/coreApi';
 
@@ -28,6 +29,16 @@ export function readLegacySettings(): SettingsPatch {
     if (v !== undefined) out[key] = v;
   }
   return out as SettingsPatch;
+}
+
+/**
+ * core 동작 설정 파일을 편집기로 연다. 파일이 아직 없으면(깨끗한 설치) 그 경로의 untitled 문서로 열어
+ * 저장하면 그 자리에 생기게 한다. 파일을 미리 만들지 않는다 — 만들면 옛 설정 이전(settings.migrate는
+ * 파일이 없을 때만 받는다)을 막는다.
+ */
+export async function openSettingsFile(file: string, exists: (p: string) => boolean = existsSync): Promise<void> {
+  const uri = vscode.Uri.file(file);
+  await vscode.commands.executeCommand('vscode.open', exists(file) ? uri : uri.with({ scheme: 'untitled' }));
 }
 
 /** 붙을 때마다 옛 설정 값을 settings.migrate로 보낸다. 파일이 이미 있으면 core가 무시한다. 보냈으면 true. */

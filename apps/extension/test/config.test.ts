@@ -3,7 +3,8 @@ import { strict as assert } from 'assert';
 import { readFileSync } from 'fs';
 import { join } from 'path';
 import { globalConfigValues } from './stubs/vscode';
-import { migrateLegacySettings, readLegacySettings } from '../src/settings/config';
+import * as vscode from 'vscode';
+import { migrateLegacySettings, readLegacySettings, openSettingsFile } from '../src/settings/config';
 import { fakeCore } from './fakeCoreApi';
 
 describe('settings/config — 옛 설정 옮기기', () => {
@@ -50,5 +51,28 @@ describe('매니페스트(루트 package.json)', () => {
 
   it('설정 열기 명령이 있다', () => {
     assert.ok(manifest.contributes.commands.some((c) => c.command === 'agentbridge.openSettings'));
+  });
+});
+
+describe('settings/config — openSettingsFile', () => {
+  const cmds = vscode.commands as unknown as { executeCommand: (...a: unknown[]) => Promise<unknown> };
+  const real = cmds.executeCommand;
+  let calls: Array<{ cmd: unknown; uri: { scheme: string; fsPath: string } }>;
+  beforeEach(() => {
+    calls = [];
+    cmds.executeCommand = async (cmd, uri) => { calls.push({ cmd, uri: uri as never }); return undefined; };
+  });
+  afterEach(() => { cmds.executeCommand = real; });
+
+  it('파일이 있으면 그대로 연다', async () => {
+    await openSettingsFile('/h/agentbridge/settings.json', () => true);
+    assert.equal(calls[0].uri.scheme, 'file');
+  });
+
+  it('파일이 아직 없으면 같은 경로의 untitled 문서로 열어(저장하면 그 자리에 생김) 파일을 미리 만들지 않는다', async () => {
+    await openSettingsFile('/h/agentbridge/settings.json', () => false);
+    assert.equal(calls[0].cmd, 'vscode.open');
+    assert.equal(calls[0].uri.scheme, 'untitled');
+    assert.equal(calls[0].uri.fsPath, '/h/agentbridge/settings.json');
   });
 });

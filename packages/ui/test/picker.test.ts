@@ -26,6 +26,10 @@ describe('viewerPicker 산출물', () => {
     assert.match(readFileSync(out, 'utf8'), /\.origin !== \w+/);
   });
 
+  it('부모(뷰어 웹뷰) 창이 보낸 메시지만 받는다 — 페이지 안의 다른 프레임은 걸러진다', () => {
+    assert.match(readFileSync(out, 'utf8'), /\.source !== parent/);
+  });
+
   it('밖으로 보낼 때 targetOrigin을 준다', () => {
     assert.match(readFileSync(out, 'utf8'), /parent\.postMessage\(\w+, \w+\)/);
   });

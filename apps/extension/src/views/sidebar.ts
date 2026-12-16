@@ -2,7 +2,7 @@ import * as vscode from 'vscode';
 import type { CoreApi } from '../core/coreApi';
 import { assetRootUri } from '../core/assetRoot';
 import * as notifications from '../core/notifications';
-import { migrateLegacySettings } from '../settings/config';
+import { migrateLegacySettings, openSettingsFile } from '../settings/config';
 import { buildViewerPrompt } from '@agentbridge/ui/payload';
 import * as output from '../log/output';
 import { SessionsViewProvider } from './sessionsView';
@@ -10,6 +10,7 @@ import { MemoryPanelProvider } from './memoryPanel';
 import { ProfileSection } from './profilePanel';
 import { BoardViewProvider } from './boardView';
 import { HtmlViewerProvider } from './viewerPanel';
+import { chatPanelEvents } from './chatPanel';
 import { deleteSessionCommand, renameSessionCommand } from './sessionCommands';
 
 /**
@@ -23,7 +24,7 @@ export function registerSidebar(context: vscode.ExtensionContext, api: CoreApi, 
   // ── 알림 ──
   notifications.init(context.globalState);
   notifications.openSidebarOnFirstRun();
-  const openSettings = (): Thenable<unknown> => vscode.commands.executeCommand('vscode.open', vscode.Uri.file(settingsFile));
+  const openSettings = (): Thenable<unknown> => openSettingsFile(settingsFile);
   sub(
     api.on('notice', (n) => void notifications.showNotice(n, api, openSettings)),
     vscode.commands.registerCommand('agentbridge.openSettings', openSettings),
@@ -32,6 +33,8 @@ export function registerSidebar(context: vscode.ExtensionContext, api: CoreApi, 
   // ── 옛 VS Code 설정 → settings.json (파일이 없을 때만 core가 받는다) ──
   sub(
     api.onConnected(() => {
+      // core마다 알림 번호가 notice-1부터라, 새 core의 알림이 옛 core의 번호에 가려지지 않게 한다.
+      notifications.resetSeen();
       migrateLegacySettings(api).catch((e: Error) => output.warn(`settings.migrate failed — ${e.message}`));
     }),
   );
@@ -46,7 +49,7 @@ export function registerSidebar(context: vscode.ExtensionContext, api: CoreApi, 
     vscode.window.registerWebviewViewProvider(SessionsViewProvider.viewType, sessionsView, {
       webviewOptions: { retainContextWhenHidden: true },
     }),
-    ...sessionsView.subscribe(),
+    ...sessionsView.subscribe(chatPanelEvents.event),
   );
 
   // ── Context(요약·기록) + 장기 기억 ──
@@ -100,9 +103,7 @@ export function registerSidebar(context: vscode.ExtensionContext, api: CoreApi, 
 
   // ── 명령 ──
   sub(
-    vscode.commands.registerCommand('agentbridge.refresh', async () => {
-      await sessionsView.refresh();
-    }),
+    vscode.commands.registerCommand('agentbridge.refresh', () => sessionsView.refreshAll()),
     vscode.commands.registerCommand('agentbridge.openBoard', () => vscode.commands.executeCommand('agentbridge.board.focus')),
     vscode.commands.registerCommand('agentbridge.refineMemory', () => memoryView.runRefine()),
     vscode.commands.registerCommand('agentbridge.resetMemory', () => memoryView.runReset()),

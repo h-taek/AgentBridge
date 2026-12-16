@@ -86,6 +86,7 @@
 
   addEventListener('message', (e) => {
     if (e.origin !== origin) return; // 페이지가 자기에게 보낸 것은 출처가 달라 걸러진다
+    if (e.source !== parent) return; // 부모(뷰어 웹뷰)가 보낸 것만 — 페이지 안의 다른 프레임이 흉내 내지 못하게
     const d = e.data as { ab?: string; mode?: string; y?: number };
     if (d?.ab === 'mode') {
       agent = d.mode === 'agent';

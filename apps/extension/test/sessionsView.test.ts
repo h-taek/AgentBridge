@@ -73,6 +73,7 @@ describe('views/sessionsView — core 이벤트', () => {
     );
     const posted: Array<{ type: string; rows?: Array<{ sessionId: string }>; strip?: { meters: unknown[] } }> = [];
     let onMessage: (m: unknown) => void = () => undefined;
+    let onDispose: () => void = () => undefined;
     provider.subscribe();
     provider.resolveWebviewView({
       visible: true,
@@ -83,8 +84,9 @@ describe('views/sessionsView — core 이벤트', () => {
         postMessage: (m: never) => { posted.push(m); return Promise.resolve(true); },
       },
       onDidChangeVisibility: () => ({ dispose() {} }),
+      onDidDispose: (cb: () => void) => { onDispose = cb; return { dispose() {} }; },
     } as never);
-    return { core, posted, ready: () => onMessage({ type: 'ready' }) };
+    return { core, posted, provider, ready: () => onMessage({ type: 'ready' }), dispose: () => onDispose() };
   }
   const rowsOf = (posted: ReturnType<typeof mount>['posted']) => posted.filter((m) => m.type === 'rows').at(-1)?.rows?.map((r) => r.sessionId);
 
@@ -148,5 +150,63 @@ describe('views/sessionsView — core 이벤트', () => {
     core.connect({ reconnect: true });
     await tick();
     assert.deepEqual(rowsOf(posted), ['z']);
+  });
+});
+
+describe('views/sessionsView — 탭 연동·새로고침·웹뷰 폐기', () => {
+  const tick = (): Promise<void> => new Promise((r) => setImmediate(r));
+  const storage = { get: () => [], update: async () => undefined } as never;
+  const make = (impl: Parameters<typeof fakeCore>[0]) => {
+    const core = fakeCore(impl);
+    const provider = new SessionsViewProvider(
+      { fsPath: '/ext', toString: () => 'file:///ext' } as never, core.api, storage,
+      { open: () => undefined, rename: () => undefined, delete: () => undefined },
+    );
+    const posted: Array<{ type: string; id?: string }> = [];
+    let onDispose: () => void = () => undefined;
+    return {
+      core, provider, posted, dispose: () => onDispose(),
+      mount: () => provider.resolveWebviewView({
+        visible: true,
+        webview: {
+          options: {}, html: '', cspSource: 'csp', asWebviewUri: () => ({ toString: () => 'x' }),
+          onDidReceiveMessage: () => ({ dispose() {} }),
+          postMessage: (m: never) => { posted.push(m); return Promise.resolve(true); },
+        },
+        onDidChangeVisibility: () => ({ dispose() {} }),
+        onDidDispose: (cb: () => void) => { onDispose = cb; return { dispose() {} }; },
+      } as never),
+    };
+  };
+  const base = { 'session.list': () => [], 'usage.get': () => ({ snapshots: [] }), 'usage.refresh': () => ({ snapshots: [] }) };
+
+  it('세션 탭이 활성화되면 그 행을 고르라고 웹뷰에 보낸다', () => {
+    const { provider, posted, mount } = make(base);
+    let fire: (e: { sessionId: string }) => void = () => undefined;
+    provider.subscribe(((l: (e: { sessionId: string }) => void) => { fire = l; return { dispose() {} }; }) as never);
+    mount();
+    fire({ sessionId: 's9' });
+    assert.deepEqual(posted.filter((m) => m.type === 'select'), [{ type: 'select', id: 's9' }]);
+  });
+
+  it('새로고침 명령은 세션 목록과 함께 사용량도 강제로 다시 받는다', async () => {
+    const { core, provider, mount } = make(base);
+    mount();
+    await provider.refreshAll();
+    assert.ok(core.calls.some((c) => c.method === 'session.list'));
+    assert.ok(core.calls.some((c) => c.method === 'usage.refresh'));
+  });
+
+  it('웹뷰가 폐기되면 그 핸들로 더는 보내지 않는다', async () => {
+    const { core, posted, dispose, provider, mount } = make(base);
+    provider.subscribe();
+    mount();
+    await tick();
+    const before = posted.length;
+    dispose();
+    core.emit('usage.changed');
+    provider.select('x');
+    await tick();
+    assert.equal(posted.length, before);
   });
 });

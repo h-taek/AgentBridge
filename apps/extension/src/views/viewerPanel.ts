@@ -33,11 +33,27 @@ export type BuildPrompt = (docPath: string, el: PickedElement, note: string) => 
 interface FromWebview {
   t?: string;
   origin?: string;
+  /** 페이지 이동 번호. 웹뷰가 이동마다 올린다(pageReady·send가 싣는다). */
+  nav?: number;
   url?: string;
   sessionId?: string;
   el?: PickedElement;
   note?: string;
   on?: boolean;
+}
+
+// 웹뷰가 넘긴 요소 정보의 모양. 보는 HTML은 에이전트가 만든 임의 페이지라 가짜 값이 올 수 있다.
+export function isPickedElement(el: unknown): el is PickedElement {
+  if (typeof el !== 'object' || el === null) return false;
+  const e = el as Record<string, unknown>;
+  return (
+    Number.isInteger(e.line) &&
+    (e.line as number) >= 0 &&
+    typeof e.lineIsAncestor === 'boolean' &&
+    typeof e.selector === 'string' &&
+    typeof e.tag === 'string' &&
+    typeof e.text === 'string'
+  );
 }
 
 // 탭 제목은 지금 페이지의 파일 이름이다(0.8.0 spec/04 §3).
@@ -164,7 +180,14 @@ class Viewer {
   private sessions: ViewerSession[] = [];
   // 선택창이 열려 있는 동안만 sessions.changed를 받아 목록을 다시 센다(다른 화면이 연 서브도 포함).
   private pickSub: vscode.Disposable | undefined;
+  /** 선택창이 열려 있다(구독을 걸기 전 조회를 기다리는 동안 포함). */
+  private pickOpen = false;
   private lastList = '';
+  /** 웹뷰 세대. 다시 시도(retry)로 웹뷰가 바뀌면 올라가 진행 중이던 조회·확인 결과를 버리게 한다. */
+  private gen = 0;
+  /** 웹뷰가 알려 온 가장 최근 이동 번호와, 그중 viewer.resolve 확인이 끝난 번호. 보내기는 확인된 이동에서만 열린다. */
+  private latestNav = 0;
+  private confirmedNav = -1;
 
   constructor(
     readonly uri: vscode.Uri,
@@ -273,6 +296,16 @@ class Viewer {
     if (this.disposed) return;
     this.closeViewer();
     this.started = false;
+    // 웹뷰가 새로 뜨므로 옛 웹뷰에 딸린 상태(후보 구독·에이전트 모드·고른 세션·이동 번호)를 모두 버린다.
+    this.gen += 1;
+    this.stopPick();
+    this.agentMode = false;
+    this.pendingReload = false;
+    this.chosen = '';
+    this.sessions = [];
+    this.lastList = '';
+    this.latestNav = 0;
+    this.confirmedNav = -1;
     this.panel.webview.html = buildViewerHtml(this.assets(), this.panel.webview.cspSource);
   }
 
@@ -299,7 +332,7 @@ class Viewer {
         await this.onOrigin(msg.origin ?? '');
         return;
       case 'pageReady':
-        await this.onPageReady(msg.url ?? '');
+        await this.onPageReady(msg.url ?? '', typeof msg.nav === 'number' ? msg.nav : 0);
         return;
       case 'chose':
         this.chosen = msg.sessionId ?? '';
@@ -312,10 +345,15 @@ class Viewer {
           this.post({ t: 'reload' });
         }
         return;
-      case 'pickSession':
+      case 'pickSession': {
+        const gen = this.gen;
+        this.pickOpen = true;
         await this.pushSessions(true);
+        // 조회를 기다리는 사이 선택창이 닫혔거나 웹뷰가 바뀌었으면 구독을 걸지 않는다.
+        if (gen !== this.gen || this.disposed || !this.pickOpen) return;
         this.pickSub ??= this.api.on('sessions.changed', () => void this.pushSessions(false));
         return;
+      }
       case 'pickerClosed':
         this.stopPick();
         return;
@@ -331,20 +369,32 @@ class Viewer {
   }
 
   // 짚기 스크립트가 알려 준 지금 페이지 주소는 core가 실제로 내보낸 HTML일 때만 받는다(0.8.0 spec/04 §1).
-  // 그렇지 않으면(not-found) 지금 페이지를 바꾸지 않는다.
-  private async onPageReady(url: string): Promise<void> {
+  // 이동마다 번호가 붙어 오고, 가장 최근 이동의 확인 결과만 적용한다 — 빠르게 연달아 이동하면 늦게 온
+  // 옛 확인 답이 제목·지금 페이지를 되돌리지 못한다. 확인(과 후보 갱신)이 끝나면 웹뷰에 알려 보내기를 연다.
+  private async onPageReady(url: string, nav: number): Promise<void> {
     if (this.disposed || !this.viewerId) return;
-    let file: string;
+    const gen = this.gen;
+    this.latestNav = nav;
+    this.confirmedNav = -1;
+    const stale = (): boolean => this.disposed || gen !== this.gen || nav !== this.latestNav;
+    let file: string | undefined;
     try {
       file = (await this.api.viewer.resolve({ viewerId: this.viewerId, url: url.split(/[?#]/)[0] })).file;
     } catch {
-      return;
+      file = undefined; // 내보낸 HTML이 아니다(not-found)
     }
-    if (this.disposed) return;
-    this.page = vscode.Uri.file(file);
-    this.panel.title = pageTitle(file);
-    this.pendingReload = false;
-    if (this.chosen) await this.pushSessions(true);
+    if (stale()) return;
+    if (file) {
+      this.page = vscode.Uri.file(file);
+      this.panel.title = pageTitle(file);
+      this.pendingReload = false;
+      if (this.chosen) {
+        await this.pushSessions(true);
+        if (stale()) return;
+      }
+      this.confirmedNav = nav;
+    }
+    this.post({ t: 'pageConfirmed', nav, ok: !!file });
   }
 
   // 고를 수 있는 세션을 웹뷰에 넘긴다. 고르는 화면은 웹뷰가 그린다 — 뷰어는 오른쪽 편집기
@@ -354,7 +404,10 @@ class Viewer {
   // 목록을 다시 그려 선택이 흔들린다.
   private async pushSessions(force: boolean): Promise<void> {
     if (this.disposed) return;
-    this.sessions = await this.candidates();
+    const gen = this.gen;
+    const sessions = await this.candidates();
+    if (this.disposed || gen !== this.gen) return;
+    this.sessions = sessions;
     if (this.chosen && !this.sessions.some((s) => s.sessionId === this.chosen)) {
       this.chosen = '';
     }
@@ -366,6 +419,7 @@ class Viewer {
   }
 
   private stopPick(): void {
+    this.pickOpen = false;
     this.pickSub?.dispose();
     this.pickSub = undefined;
   }
@@ -387,7 +441,12 @@ class Viewer {
   private async send(msg: FromWebview): Promise<void> {
     const sessionId = msg.sessionId ?? '';
     const el = msg.el;
-    if (!sessionId || !el) return;
+    if (!sessionId || !isPickedElement(el)) return;
+    // 지금 페이지가 확인되기 전(또는 다른 이동의 요소)이면 직전 페이지 경로로 보내게 되므로 막는다.
+    if (msg.nav !== this.confirmedNav) {
+      this.post({ t: 'sent', ok: false, error: vscode.l10n.t('The page is still being checked. Try again in a moment.') });
+      return;
+    }
     const session = this.sessions.find((s) => s.sessionId === sessionId);
     if (!session || !session.alive) {
       this.post({ t: 'sent', ok: false, error: vscode.l10n.t('Session is not running') });
@@ -745,7 +804,8 @@ if (!SERVER_ORIGIN) {
   const SESS_MIN = 48;
   let nav = { stack: [], idx: -1, off: false, expect: null };
   let z = 100;
-  let ready = false;          // 짚기 스크립트가 떴다
+  let ready = false;          // 짚기 스크립트가 떴고 호스트가 그 페이지를 확인했다
+  let navSeq = 0;             // 페이지 이동 번호(짚기 스크립트가 ready를 알릴 때마다 오른다)
   let gotReady = false;       // 이번 페이지 이동에서 준비 신호를 받았나
   let offTimer = 0;
   let pageState = 'loading';  // '' | 'loading' | 'missing' | 'serverError'
@@ -997,7 +1057,7 @@ if (!SERVER_ORIGIN) {
     if (!picked || !sessionId || send.disabled) return;
     // 답이 올 때까지 잠근다. 엔터와 클릭이 겹치면 같은 요소가 두 번 간다.
     send.disabled = true;
-    vs.postMessage({ t: 'send', sessionId: sessionId, el: picked.el, note: note.value });
+    vs.postMessage({ t: 'send', sessionId: sessionId, el: picked.el, note: note.value, nav: navSeq });
   });
   note.addEventListener('keydown', (e) => {
     if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send.click(); }
@@ -1019,9 +1079,16 @@ if (!SERVER_ORIGIN) {
     if (e.key === 'Escape') escape();
   });
 
+  // 보는 HTML은 에이전트가 만든 임의 페이지다. 누가 보냈는지는 발신 창으로 가른다 — 익스텐션 쪽은 웹뷰를
+  // 품은 부모 창, 안쪽은 우리 iframe(그 출처가 서버 출처일 때)뿐이다. 그 밖(페이지 안의 다른 프레임 등)은 버린다.
+  const num = (v) => typeof v === 'number' && isFinite(v);
+  const isRect = (r) => !!r && typeof r === 'object' && num(r.x) && num(r.y) && num(r.w) && num(r.h);
+  const isEl = (el) => !!el && typeof el === 'object' && Number.isInteger(el.line) && el.line >= 0 &&
+    typeof el.lineIsAncestor === 'boolean' && typeof el.selector === 'string' &&
+    typeof el.tag === 'string' && typeof el.text === 'string';
   window.addEventListener('message', (e) => {
-    if (e.origin !== SERVER_ORIGIN) {
-      // 익스텐션이 보낸 것. 웹뷰 출처는 우리 것이라 페이지가 흉내 낼 수 없다.
+    if (e.source === window.parent) {
+      // 익스텐션이 보낸 것.
       const d = e.data || {};
       if (d.t === 'state') {
         pageState = d.state || '';
@@ -1030,8 +1097,18 @@ if (!SERVER_ORIGIN) {
         if (d.state === 'missing') showState(TEXT.missing.replace('{0}', d.detail || ''), false);
         else if (d.state === 'serverError') showState(d.detail || '', true);
         drawBar();
+      } else if (d.t === 'pageConfirmed') {
+        // 가장 최근 이동에 대한 확인만 받는다. 확인된 페이지에서만 보내기를 연다.
+        if (d.nav !== navSeq) return;
+        if (d.ok) {
+          ready = true;
+          bar.classList.remove('lock');
+          drawSess();
+        }
+        drawBar();
+        fitBar();
       } else if (d.t === 'sessions') {
-        sessions = d.list || [];
+        sessions = Array.isArray(d.list) ? d.list : [];
         // 고른 세션이 목록에서 사라졌다(탭이 닫혔다). 보낼 곳이 없으므로 읽기로 돌아간다.
         if (sessionId && !sessions.some((v) => v.sessionId === sessionId)) {
           sessionId = '';
@@ -1054,30 +1131,34 @@ if (!SERVER_ORIGIN) {
       return;
     }
     // 안쪽(iframe)에서 온 것.
+    if (e.source !== frame.contentWindow || e.origin !== SERVER_ORIGIN) return;
     const d = e.data || {};
     if (d.ab === 'ready') {
       gotReady = true;
       clearTimeout(offTimer);
-      ready = true;
+      // 호스트가 이 페이지를 viewer.resolve로 확인할 때까지 보내기를 닫아 둔다(pageConfirmed가 연다).
+      ready = false;
+      navSeq += 1;
       state.hidden = true;
       pageState = '';
       fresh.hidden = true;
       why.hidden = true;
-      bar.classList.remove('lock');
-      vs.postMessage({ t: 'pageReady', url: d.url || '' });
-      step({ k: 'at', url: d.url || '', full: true });
+      bar.classList.add('lock');
+      vs.postMessage({ t: 'pageReady', url: typeof d.url === 'string' ? d.url : '', nav: navSeq });
+      step({ k: 'at', url: typeof d.url === 'string' ? d.url : '', full: true });
       fitBar();
       // 다시 그린 페이지 안의 스크립트는 읽기 모드로 시작한다. 밖이 에이전트 모드면 다시
       // 말해 줘야 한다 — 안 하면 모드는 켜져 보이는데 오버레이가 안 뜬다.
       if (agent) toFrame({ ab: 'mode', mode: 'agent' });
     } else if (d.ab === 'hash') {
-      step({ k: 'at', url: d.url || '', full: false });
+      step({ k: 'at', url: typeof d.url === 'string' ? d.url : '', full: false });
     } else if (d.ab === 'leave') {
       gotReady = false;
       clearTimeout(offTimer);
       ready = false;
       step({ k: 'leave', y: typeof d.y === 'number' ? d.y : 0 });
     } else if (d.ab === 'pick') {
+      if (!isEl(d.el) || !isRect(d.rect)) return;
       picked = { el: d.el, rect: d.rect };
       brief.textContent = TEXT.line + ' ' + d.el.line;
       detail.textContent = [
@@ -1090,6 +1171,7 @@ if (!SERVER_ORIGIN) {
       place(d.rect);
       note.focus();
     } else if (d.ab === 'rect') {
+      if (!isRect(d.rect)) return;
       if (!panel.hidden) {
         if (picked) picked.rect = d.rect;
         place(d.rect);

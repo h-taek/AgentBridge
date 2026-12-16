@@ -88,6 +88,10 @@ export class MemoryPanelProvider implements vscode.WebviewViewProvider {
     webviewView.onDidChangeVisibility(() => {
       if (webviewView.visible) void this.sendIR();
     });
+    webviewView.onDidDispose(() => {
+      this.profile.detach(webviewView);
+      if (this.view === webviewView) this.view = undefined;
+    });
   }
 
   private async sendIR(): Promise<void> {
@@ -145,8 +149,17 @@ export class MemoryPanelProvider implements vscode.WebviewViewProvider {
       }
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
-      output.warn(`memoryPanel: refine failed — ${msg}`);
-      vscode.window.showErrorMessage(vscode.l10n.t('AgentBridge: Refine failed — {0}', msg));
+      if (err instanceof CoreRequestError && err.kind === 'timeout') {
+        // 시한을 넘겼을 뿐 core의 정제는 계속될 수 있다. 실패로 보이지 않고, 끝나면 context.changed가
+        // 결과를 다시 그린다.
+        output.log(`memoryPanel: refine request timed out — ${msg}`);
+        vscode.window.showInformationMessage(
+          vscode.l10n.t('AgentBridge: Refinement is taking a while. The result appears when it finishes.'),
+        );
+      } else {
+        output.warn(`memoryPanel: refine failed — ${msg}`);
+        vscode.window.showErrorMessage(vscode.l10n.t('AgentBridge: Refine failed — {0}', msg));
+      }
     } finally {
       this.postMessage({ type: 'ir:refining', active: false });
       await this.sendIR();
@@ -692,10 +705,11 @@ ${this.profile.css()}
     const openUsers = {};
     const openToolLists = {};
 
+    // 속성 값(title="…")에도 쓰므로 따옴표까지 이스케이프한다. 도구 인자·경로·실패 문구에는 따옴표가 흔하다.
     function esc(s) {
       const d = document.createElement('div');
       d.textContent = s == null ? '' : String(s);
-      return d.innerHTML;
+      return d.innerHTML.replace(/"/g, '&quot;').replace(/'/g, '&#39;');
     }
 
     function timeAgo(iso) {

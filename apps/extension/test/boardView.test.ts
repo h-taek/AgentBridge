@@ -127,3 +127,41 @@ describe('BoardViewProvider', () => {
     assert.deepEqual(by('workspace.rename'), { workspaceId: 'w1', title: 'proj' });
   });
 });
+
+describe('BoardViewProvider — 시간 표시', () => {
+  it("받아 둔 판의 '몇 분 전'을 core를 다시 부르지 않고 주기마다 새로 센다", async () => {
+    const realNow = Date.now;
+    let now = Date.parse('2026-09-08T12:00:00Z');
+    Date.now = () => now;
+    try {
+      const core = fakeCore({
+        'board.get': () => ({
+          groups: [{
+            workspaceId: 'w1', title: 'repo', workspacePath: '/repo', open: true,
+            cards: [{ sessionId: 'a', harness: 'claude', title: 't', running: true, activity: 'idle', lastActivityAt: '2026-09-08T11:58:00Z', hidden: false }],
+          }],
+        }),
+      });
+      const p = new BoardViewProvider(assets, core.api, 5);
+      const posted: Array<{ type: string; windows?: Array<{ cards: Array<{ timeAgo: string }> }> }> = [];
+      p.resolveWebviewView({
+        visible: true,
+        webview: {
+          options: {}, html: '', cspSource: 'csp', asWebviewUri: () => ({ toString: () => 'x' }),
+          onDidReceiveMessage: () => ({ dispose() {} }),
+          postMessage: (m: never) => { posted.push(m); return Promise.resolve(true); },
+        },
+        onDidChangeVisibility: () => ({ dispose() {} }),
+        onDidDispose: () => ({ dispose() {} }),
+      } as never);
+      await tick();
+      assert.equal(posted.at(-1)?.windows?.[0].cards[0].timeAgo, '2m ago');
+      now += 3 * 60_000;
+      await new Promise((r) => setTimeout(r, 30));
+      assert.equal(posted.at(-1)?.windows?.[0].cards[0].timeAgo, '5m ago');
+      assert.equal(core.calls.filter((c) => c.method === 'board.get').length, 1);
+    } finally {
+      Date.now = realNow;
+    }
+  });
+});

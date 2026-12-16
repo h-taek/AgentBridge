@@ -28,6 +28,11 @@ export class ProfileSection {
     this.view = view;
   }
 
+  // 웹뷰가 폐기되면 핸들을 비운다(그 사이 새 웹뷰가 붙었으면 그대로 둔다).
+  detach(view: vscode.WebviewView): void {
+    if (this.view === view) this.view = undefined;
+  }
+
   // 호스트가 못 알아본 메시지를 넘겨받는다. 처리했으면 true.
   async handleMessage(msg: { type?: string; scope?: MemoryScope; path?: string; pinned?: boolean }): Promise<boolean> {
     switch (msg.type) {

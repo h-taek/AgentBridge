@@ -2,7 +2,7 @@
 import { strict as assert } from 'assert';
 import * as vscode from 'vscode';
 import type { NoticeEvent } from '@agentbridge/ui/protocol';
-import { init, planNotice, showNotice, openSidebarOnFirstRun } from '../src/core/notifications';
+import { init, planNotice, showNotice, openSidebarOnFirstRun, resetSeen } from '../src/core/notifications';
 import { fakeCore } from './fakeCoreApi';
 
 const notice = (over: Partial<NoticeEvent> = {}): NoticeEvent => ({ noticeId: 'n1', kind: 'hook-failed', message: '훅 설치 실패', ...over });
@@ -17,10 +17,6 @@ describe('notifications.planNotice', () => {
   it('이미 본 알림과 끈 종류는 보이지 않는다', () => {
     assert.equal(planNotice(notice(), new Set(['n1']), () => false), undefined);
     assert.equal(planNotice(notice({ kind: 'codex-hooks-trust' }), none, (k) => k === 'codex-hooks-trust'), undefined);
-  });
-  it("'다시 보지 않기'는 codex 훅 신뢰 안내에만 붙는다", () => {
-    assert.equal(planNotice(notice({ kind: 'codex-hooks-trust' }), none, () => false)?.mutable, true);
-    assert.equal(planNotice(notice({ kind: 'hook-failed' }), none, () => false)?.mutable, false);
   });
 });
 
@@ -55,13 +51,28 @@ describe('notifications.showNotice', () => {
     assert.equal(shown.length, 1);
   });
 
-  it("'다시 보지 않기'를 누르면 그 종류를 전역 상태에 기억해 다음부터 보이지 않는다", async () => {
-    const core = fakeCore();
-    answer = "Don't show again";
-    await showNotice(notice({ noticeId: 'a', kind: 'codex-hooks-trust' }), core.api, async () => undefined);
+  const trust = (noticeId: string) =>
+    notice({ noticeId, kind: 'codex-hooks-trust', actions: [{ id: 'mute', label: '다시 보지 않기' }] });
+
+  it("core가 준 '다시 보지 않기' 단추 하나로 core에 알리고 그 종류를 전역 상태에도 남긴다 — 화면이 단추를 더 붙이지 않는다", async () => {
+    const core = fakeCore({ 'notice.action': () => ({}) });
+    answer = '다시 보지 않기';
+    await showNotice(trust('a'), core.api, async () => undefined);
+    assert.deepEqual(shown[0].slice(1), ['다시 보지 않기'], '단추는 core가 준 하나뿐이다');
+    assert.deepEqual(core.calls[0], { method: 'notice.action', params: { noticeId: 'a', actionId: 'mute' } });
     assert.equal(store.get('notify.muted.codex-hooks-trust'), true);
-    await showNotice(notice({ noticeId: 'b', kind: 'codex-hooks-trust' }), core.api, async () => undefined);
+    await showNotice(trust('b'), core.api, async () => undefined);
+    assert.equal(shown.length, 1, '끈 종류는 다시 보이지 않는다');
+  });
+
+  it('새 core 연결에서는 같은 번호(notice-1)의 알림도 다시 보인다', async () => {
+    const core = fakeCore();
+    await showNotice(notice({ noticeId: 'notice-1', kind: 'hook-failed' }), core.api, async () => undefined);
+    await showNotice(notice({ noticeId: 'notice-1', kind: 'hook-failed' }), core.api, async () => undefined);
     assert.equal(shown.length, 1);
+    resetSeen();
+    await showNotice(notice({ noticeId: 'notice-1', kind: 'hook-failed' }), core.api, async () => undefined);
+    assert.equal(shown.length, 2);
   });
 
   it('설정 파일 문제 알림의 단추는 설정 파일을 편집기로 연다', async () => {
@@ -92,5 +103,21 @@ describe('notifications.openSidebarOnFirstRun', () => {
     } finally {
       cmds.executeCommand = real;
     }
+  });
+});
+
+describe('l10n 번들', () => {
+  const read = (f: string) => JSON.parse(require('fs').readFileSync(require('path').join(__dirname, '..', 'l10n', f), 'utf8')) as Record<string, string>;
+  it('영어와 한국어 번들의 키가 같다', () => {
+    assert.deepEqual(Object.keys(read('bundle.l10n.ko.json')).sort(), Object.keys(read('bundle.l10n.json')).sort());
+  });
+  it('닫기 확인 설명은 spec/02 2.2절 문구다', () => {
+    assert.equal(read('bundle.l10n.ko.json')['Closing ends the session and the turn in progress is lost.'], '닫으면 세션이 끝나고 진행 중인 작업이 멈춥니다.');
+  });
+  it('옛 소유권 안내 키는 없다', () => {
+    const ko = read('bundle.l10n.ko.json');
+    for (const k of Object.keys(ko)) assert.equal(k.includes('This session is in use by'), false);
+    assert.equal('the desktop app' in ko, false);
+    assert.equal('the other extension' in ko, false);
   });
 });

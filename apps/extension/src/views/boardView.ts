@@ -4,6 +4,7 @@
 
 import * as vscode from 'vscode';
 import { randomBytes } from 'crypto';
+import type { Board } from '@agentbridge/ui/protocol';
 import type { CoreApi } from '../core/coreApi';
 import { toBoardWindows, type BoardWindowView } from './boardModel';
 import * as output from '../log/output';
@@ -26,6 +27,9 @@ export class BoardViewProvider implements vscode.WebviewViewProvider {
 
   private view?: vscode.WebviewView;
   private board: BoardWindowView[] = [];
+  /** 마지막으로 받은 판. 'N분 전' 표시는 시간이 가면 달라지므로 이것으로 화면 쪽에서 다시 만든다. */
+  private raw: Board | undefined;
+  private timer: ReturnType<typeof setInterval> | undefined;
   private lastSent = '';
 
   /**
@@ -34,6 +38,8 @@ export class BoardViewProvider implements vscode.WebviewViewProvider {
   constructor(
     private readonly assets: vscode.Uri,
     private readonly api: CoreApi,
+    /** '방금·N분 전' 표시를 다시 그리는 주기(ms). core를 부르지 않고 받아 둔 판의 시각 표시만 새로 센다. */
+    private readonly relativeTimeMs = 60_000,
   ) {}
 
   /** core 이벤트를 받아 다시 그리게 이어 붙인다. */
@@ -79,7 +85,11 @@ export class BoardViewProvider implements vscode.WebviewViewProvider {
     const config = vscode.workspace.onDidChangeConfiguration((e) => {
       if (e.affectsConfiguration('agentbridge.board.cardSize')) this.post();
     });
+    this.timer = setInterval(() => this.rebuild(), this.relativeTimeMs);
+    this.timer.unref?.();
     webviewView.onDidDispose(() => {
+      if (this.timer) clearInterval(this.timer);
+      this.timer = undefined;
       config.dispose();
       this.view = undefined;
     });
@@ -88,12 +98,17 @@ export class BoardViewProvider implements vscode.WebviewViewProvider {
 
   private async load(): Promise<void> {
     try {
-      const board = await this.api.board.get({});
-      this.board = toBoardWindows(board, this.api.workspace()?.workspaceId ?? undefined, Date.now());
-      this.post();
+      this.raw = await this.api.board.get({});
+      this.rebuild();
     } catch (err) {
       output.log(`board: read failed — ${err instanceof Error ? err.message : String(err)}`);
     }
+  }
+
+  private rebuild(): void {
+    if (!this.raw) return;
+    this.board = toBoardWindows(this.raw, this.api.workspace()?.workspaceId ?? undefined, Date.now());
+    this.post();
   }
 
   // 판이 바뀌었을 때만 보낸다. 같은 판을 다시 그리면 키보드 초점이 흔들린다.

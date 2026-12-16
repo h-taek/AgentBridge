@@ -56,7 +56,14 @@ export const window = {
 export const ColorThemeKind = { Light: 1, Dark: 2, HighContrast: 3, HighContrastLight: 4 } as const;
 
 export const Uri = {
-  file: (p: string) => ({ fsPath: p, toString: () => `file://${p}` }),
+  file: (p: string) => ({
+    fsPath: p,
+    scheme: 'file',
+    toString: () => `file://${p}`,
+    with(change: { scheme?: string }) {
+      return { ...this, scheme: change.scheme ?? this.scheme };
+    },
+  }),
   joinPath: (base: { fsPath: string }, ...segs: string[]) => ({
     fsPath: [base.fsPath, ...segs].join('/'),
     toString: () => `file://${[base.fsPath, ...segs].join('/')}`,

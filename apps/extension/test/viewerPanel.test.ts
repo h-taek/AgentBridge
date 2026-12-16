@@ -4,7 +4,7 @@
 // 부족하다 — 템플릿이 평가되고 나서야 깨지는 종류가 있다. 그래서 실제로 만들어진 HTML에서
 // 스크립트를 뽑아 파서에 태운다(sessionsView.test.ts와 같은 방식).
 import { strict as assert } from 'assert';
-import { buildViewerHtml, pageTitle, serveTarget, sourceTarget, HtmlViewerProvider } from '../src/views/viewerPanel';
+import { buildViewerHtml, pageTitle, serveTarget, sourceTarget, isPickedElement, HtmlViewerProvider } from '../src/views/viewerPanel';
 import * as vscode from 'vscode';
 import { fakeCore } from './fakeCoreApi';
 
@@ -174,6 +174,7 @@ describe('views/viewerPanel HTML', () => {
 
 // ── core 뷰어와 이어지는 흐름 ──
 describe('views/viewerPanel — core 뷰어', () => {
+  const EL = (line: number) => ({ line, lineIsAncestor: false, selector: 'p', tag: 'p', text: 't' });
   const tick = (): Promise<void> => new Promise((r) => setImmediate(r));
 
   function mount(impl: Parameters<typeof fakeCore>[0]) {
@@ -282,14 +283,20 @@ describe('views/viewerPanel — core 뷰어', () => {
       sessionId: 'sub1', model: 'codex', modelSessionId: null, createdAt: 'x', closedAt: null,
       running: true, activity: 'idle', cwd: '/repo', viewers: 0, title: 'Sub 1', parentSessionId: 'main',
     };
-    const { core, posted, send } = mount({ 'session.list': () => [sub] as never, 'session.sendPrompt': () => ({}) });
+    const { core, posted, send } = mount({
+      'session.list': () => [sub] as never,
+      'session.sendPrompt': () => ({}),
+      'viewer.resolve': () => ({ file: '/repo/docs/a.html' }),
+    });
     send({ t: 'origin', origin });
     await tick();
     send({ t: 'pickSession' });
     await tick();
     const list = posted.filter((m) => m.t === 'sessions').at(-1)?.list as Array<{ sessionId: string; name: string }>;
     assert.deepEqual(list, [{ sessionId: 'sub1', name: 'Sub 1', model: 'codex' }]);
-    send({ t: 'send', sessionId: 'sub1', note: '고쳐 줘', el: { line: 7 } });
+    send({ t: 'pageReady', url: '/docs/a.html', nav: 1 });
+    await tick();
+    send({ t: 'send', sessionId: 'sub1', note: '고쳐 줘', nav: 1, el: EL(7) });
     await tick();
     assert.deepEqual(core.calls.find((c) => c.method === 'session.sendPrompt')?.params, {
       sessionId: 'sub1', text: 'docs/a.html|7|고쳐 줘',
@@ -313,5 +320,150 @@ describe('views/viewerPanel — core 뷰어', () => {
     core.emit('sessions.changed', { workspaceId: 'w1' });
     await tick();
     assert.equal((posted.filter((m) => m.t === 'sessions').at(-1)?.list as unknown[]).length, 0);
+  });
+
+  // ── 이동 번호: 확인이 끝난 페이지에서만 보낸다 ──
+  const sub1 = {
+    sessionId: 'sub1', model: 'codex', modelSessionId: null, createdAt: 'x', closedAt: null,
+    running: true, activity: 'idle', cwd: '/repo', viewers: 0, title: 'Sub 1',
+  };
+
+  it('viewer.resolve 확인이 끝나기 전에 보내면 직전 페이지 경로로 가지 않고 거절한다', async () => {
+    let release: (f: { file: string }) => void = () => undefined;
+    const { core, posted, send } = mount({
+      'session.list': () => [sub1] as never,
+      'session.sendPrompt': () => ({}),
+      'viewer.resolve': () => new Promise((r) => { release = r; }),
+    });
+    send({ t: 'origin', origin });
+    await tick();
+    send({ t: 'pickSession' });
+    await tick();
+    send({ t: 'pageReady', url: '/docs/b.html', nav: 1 });
+    await tick();
+    send({ t: 'send', sessionId: 'sub1', note: 'x', nav: 1, el: EL(3) });
+    await tick();
+    assert.equal(core.calls.some((c) => c.method === 'session.sendPrompt'), false);
+    assert.equal(posted.filter((m) => m.t === 'sent').at(-1)?.ok, false);
+    release({ file: '/repo/docs/b.html' });
+    await tick();
+    assert.deepEqual(posted.filter((m) => m.t === 'pageConfirmed').at(-1), { t: 'pageConfirmed', nav: 1, ok: true });
+    send({ t: 'send', sessionId: 'sub1', note: 'x', nav: 1, el: EL(3) });
+    await tick();
+    assert.equal(core.calls.find((c) => c.method === 'session.sendPrompt')?.params !== undefined, true);
+    assert.match((core.calls.find((c) => c.method === 'session.sendPrompt')?.params as { text: string }).text, /^docs\/b\.html\|3\|/);
+  });
+
+  it('빠른 연속 이동에서 늦게 온 옛 확인 답이 제목과 확인 상태를 덮지 않는다', async () => {
+    const waiting: Array<(f: { file: string }) => void> = [];
+    const { panel, posted, send } = mount({
+      'viewer.resolve': () => new Promise((r) => { waiting.push(r); }),
+    });
+    send({ t: 'origin', origin });
+    await tick();
+    send({ t: 'pageReady', url: '/docs/one.html', nav: 1 });
+    await tick();
+    send({ t: 'pageReady', url: '/docs/two.html', nav: 2 });
+    await tick();
+    waiting[1]({ file: '/repo/docs/two.html' });
+    await tick();
+    waiting[0]({ file: '/repo/docs/one.html' });
+    await tick();
+    assert.equal(panel.title, 'two.html');
+    assert.deepEqual(posted.filter((m) => m.t === 'pageConfirmed').map((m) => m.nav), [2]);
+  });
+
+  it('확인에 실패한 페이지는 확인 실패로 알려 보내기를 열지 않는다', async () => {
+    const { core, posted, send } = mount({
+      'session.list': () => [sub1] as never,
+      'session.sendPrompt': () => ({}),
+      'viewer.resolve': () => { throw new Error('not-found'); },
+    });
+    send({ t: 'origin', origin });
+    await tick();
+    send({ t: 'pickSession' });
+    await tick();
+    send({ t: 'pageReady', url: '/secret.html', nav: 1 });
+    await tick();
+    assert.deepEqual(posted.filter((m) => m.t === 'pageConfirmed').at(-1), { t: 'pageConfirmed', nav: 1, ok: false });
+    send({ t: 'send', sessionId: 'sub1', note: '', nav: 1, el: EL(1) });
+    await tick();
+    assert.equal(core.calls.some((c) => c.method === 'session.sendPrompt'), false);
+  });
+
+  it('웹뷰가 넘긴 요소가 형태에 맞지 않으면 보내지 않는다', async () => {
+    const { core, send } = mount({
+      'session.list': () => [sub1] as never,
+      'session.sendPrompt': () => ({}),
+      'viewer.resolve': () => ({ file: '/repo/docs/a.html' }),
+    });
+    send({ t: 'origin', origin });
+    await tick();
+    send({ t: 'pickSession' });
+    send({ t: 'pageReady', url: '/docs/a.html', nav: 1 });
+    await tick();
+    send({ t: 'send', sessionId: 'sub1', note: '', nav: 1, el: { line: 'x', selector: 3 } });
+    send({ t: 'send', sessionId: 'sub1', note: '', nav: 1, el: null });
+    await tick();
+    assert.equal(core.calls.some((c) => c.method === 'session.sendPrompt'), false);
+  });
+
+  // ── 구독 수명 ──
+  it('후보 조회를 기다리는 사이 선택창이 닫히면 sessions.changed 구독을 걸지 않는다', async () => {
+    let release: (v: never[]) => void = () => undefined;
+    let first = true;
+    const { core, send } = mount({
+      'session.list': () => (first ? new Promise((r) => { first = false; release = r as never; }) : []) as never,
+    });
+    send({ t: 'origin', origin });
+    await tick();
+    send({ t: 'pickSession' });
+    await tick();
+    send({ t: 'pickerClosed' });
+    release([]);
+    await tick();
+    const before = core.calls.filter((c) => c.method === 'session.list').length;
+    core.emit('sessions.changed', { workspaceId: 'w1' });
+    await tick();
+    assert.equal(core.calls.filter((c) => c.method === 'session.list').length, before);
+  });
+
+  it('다시 시도(재연결)로 웹뷰가 바뀌면 옛 선택창의 후보 구독이 남지 않는다', async () => {
+    const { core, send } = mount({ 'session.list': () => [] as never });
+    send({ t: 'origin', origin });
+    await tick();
+    send({ t: 'pickSession' });
+    await tick();
+    core.connect({ reconnect: true });
+    await tick();
+    const before = core.calls.filter((c) => c.method === 'session.list').length;
+    core.emit('sessions.changed', { workspaceId: 'w1' });
+    await tick();
+    assert.equal(core.calls.filter((c) => c.method === 'session.list').length, before);
+  });
+
+  // ── 웹뷰 스크립트의 메시지 경계(렌더된 스크립트 문구) ──
+  it('안쪽 메시지는 우리 iframe 창과 서버 출처에서 온 것만, 익스텐션 메시지는 부모 창에서 온 것만 받는다', () => {
+    const body = scriptBody(build(51234));
+    assert.match(body, /e\.source === window\.parent/);
+    assert.match(body, /e\.source !== frame\.contentWindow \|\| e\.origin !== SERVER_ORIGIN/);
+  });
+
+  it('짚은 요소·좌표는 형태를 검사한 것만 받고, 이동 번호가 맞는 확인만 받는다', () => {
+    const body = scriptBody(build(51234));
+    assert.match(body, /if \(!isEl\(d\.el\) \|\| !isRect\(d\.rect\)\) return;/);
+    assert.match(body, /if \(d\.nav !== navSeq\) return;/);
+    assert.match(body, /nav: navSeq/);
+  });
+});
+
+describe('views/viewerPanel — isPickedElement', () => {
+  it('요소 정보의 모양이 맞을 때만 참이다', () => {
+    assert.equal(isPickedElement({ line: 1, lineIsAncestor: false, selector: 'a', tag: 'a', text: '' }), true);
+    assert.equal(isPickedElement({ line: 1.5, lineIsAncestor: false, selector: 'a', tag: 'a', text: '' }), false);
+    assert.equal(isPickedElement({ line: -1, lineIsAncestor: false, selector: 'a', tag: 'a', text: '' }), false);
+    assert.equal(isPickedElement({ line: 1, lineIsAncestor: 'no', selector: 'a', tag: 'a', text: '' }), false);
+    assert.equal(isPickedElement(null), false);
+    assert.equal(isPickedElement('x'), false);
   });
 });

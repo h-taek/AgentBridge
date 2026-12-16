@@ -1,7 +1,4 @@
 {
-  "the desktop app": "데스크탑",
-  "the other extension": "다른 익스텐션",
-  "\r\n[AgentBridge] This session is in use by {0}.\r\nClose the session in the other app, then close and reopen this tab.\r\n": "\r\n[AgentBridge] 이 세션은 {0}에서 사용 중입니다.\r\n상대 앱에서 세션을 닫은 뒤 이 탭을 닫았다 다시 여세요.\r\n",
   "Memory hook disabled": "메모리 hook 비활성",
   "Memory disabled": "메모리 비활성",
   "Click for details": "자세히 보려면 클릭",
@@ -49,7 +46,7 @@
   "Global": "전역",
   "Project": "프로젝트",
   "\"{0}\" is still working. Close it anyway?": "\"{0}\" 세션이 아직 작업 중입니다. 그래도 닫을까요?",
-  "Closing ends the session and the turn in progress is lost.": "닫으면 세션이 끝나고 진행 중인 턴은 사라집니다.",
+  "Closing ends the session and the turn in progress is lost.": "닫으면 세션이 끝나고 진행 중인 작업이 멈춥니다.",
   "Resets in {0}": "{0} 뒤 리셋",
   "{0}d {1}h": "{0}일 {1}시간",
   "{0}h {1}m": "{0}시간 {1}분",
@@ -99,5 +96,7 @@
   "AgentBridge: Memory refinement is turned off.": "AgentBridge: 기억 정제가 꺼져 있습니다.",
   "AgentBridge: Could not rename the session — {0}": "AgentBridge: 세션 이름을 바꾸지 못했습니다 — {0}",
   "AgentBridge: Could not delete the session — {0}": "AgentBridge: 세션을 삭제하지 못했습니다 — {0}",
-  "This conversation can no longer be reopened in the harness either.": "하니스에서도 이 대화를 다시 열 수 없게 됩니다."
+  "This conversation can no longer be reopened in the harness either.": "하니스에서도 이 대화를 다시 열 수 없게 됩니다.",
+  "The page is still being checked. Try again in a moment.": "페이지를 확인하는 중입니다. 잠시 뒤 다시 시도해 주세요.",
+  "AgentBridge: Refinement is taking a while. The result appears when it finishes.": "AgentBridge: 정제가 오래 걸리고 있습니다. 끝나면 결과가 표시됩니다."
 }

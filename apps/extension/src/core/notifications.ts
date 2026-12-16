@@ -5,13 +5,14 @@ import * as output from '../log/output';
 import type { CliKind } from '../shared/types';
 
 // core의 notice 이벤트를 VS Code 알림으로 보인다(spec/03 5.5절). 문구와 단추는 core가 정하고,
-// 화면은 같은 알림을 한 번만 보이고 '다시 보지 않기'를 종류별로 전역 상태에 기억한다.
+// 화면은 같은 알림을 한 번만 보이고(번호는 core 연결마다 새로 센다), core가 준 '다시 보지 않기' 단추를 누르면
+// 그 종류를 전역 상태에 기억한다.
 // CLI 없음 안내만 core가 모르는 일(세션을 띄우는 쪽의 사정)이라 화면이 직접 낸다.
 
 type Level = 'info' | 'warn' | 'error';
 
-/** 이 종류의 알림에는 '다시 보지 않기'를 붙인다(spec/03 5.5절 표). */
-const MUTABLE: ReadonlySet<NoticeKind> = new Set<NoticeKind>(['codex-hooks-trust', 'refine-fallback']);
+/** core가 보내는 '다시 보지 않기' 단추의 id(crates/core protocol notice_action_id::MUTE). */
+const MUTE_ACTION = 'mute';
 
 const LEVEL: Record<NoticeKind, Level> = {
   'refine-fallback': 'warn',
@@ -30,8 +31,6 @@ export interface NoticePlan {
   message: string;
   /** core가 준 단추. 누르면 notice.action. */
   actions: Array<{ id: string; label: string }>;
-  /** 화면이 붙이는 '다시 보지 않기' 단추가 있는가. */
-  mutable: boolean;
 }
 
 /** 알림을 어떻게 보일지 정한다. 이미 본 알림이거나 끈 종류면 undefined. */
@@ -41,7 +40,6 @@ export function planNotice(n: NoticeEvent, seen: ReadonlySet<string>, muted: (k:
     level: LEVEL[n.kind] ?? 'info',
     message: `AgentBridge: ${n.message}`,
     actions: n.actions ?? [],
-    mutable: MUTABLE.has(n.kind),
   };
 }
 
@@ -56,6 +54,11 @@ export function init(state: vscode.Memento): void {
   storage = state;
 }
 
+/** 새 core 연결이 시작됐다 — 알림 번호는 core마다 notice-1부터라 본 번호를 비운다. */
+export function resetSeen(): void {
+  seen.clear();
+}
+
 const isMuted = (kind: NoticeKind): boolean => storage?.get<boolean>(mutedKey(kind), false) ?? false;
 
 /** core가 보낸 알림 하나를 보인다. 단추를 누르면 core에 알리고, 설정 파일 안내는 편집기로 연다. */
@@ -63,20 +66,17 @@ export async function showNotice(n: NoticeEvent, api: CoreApi, openSettings: () 
   const plan = planNotice(n, seen, isMuted);
   if (!plan) return;
   seen.add(n.noticeId);
-  const mute = vscode.l10n.t("Don't show again");
-  const buttons = [...plan.actions.map((a) => a.label), ...(plan.mutable ? [mute] : [])];
+  const buttons = plan.actions.map((a) => a.label);
   const show =
     plan.level === 'error' ? vscode.window.showErrorMessage
     : plan.level === 'warn' ? vscode.window.showWarningMessage
     : vscode.window.showInformationMessage;
   const choice = await show(plan.message, ...buttons);
   if (!choice) return;
-  if (choice === mute) {
-    await storage?.update(mutedKey(n.kind), true);
-    return;
-  }
   const action = plan.actions.find((a) => a.label === choice);
   if (!action) return;
+  // '다시 보지 않기'는 core 단추 하나로 처리한다 — core에 알리는 것과 함께 이 화면의 전역 상태에도 남긴다.
+  if (action.id === MUTE_ACTION) await storage?.update(mutedKey(n.kind), true);
   try {
     await api.notice.action({ noticeId: n.noticeId, actionId: action.id });
   } catch (err) {
