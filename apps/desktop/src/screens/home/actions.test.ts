@@ -27,7 +27,7 @@ function setup(over: Partial<HomeDeps> = {}) {
     hasWorkspace: () => true,
     openWorkspace: (p) => void log.push(`openWorkspace ${p}`),
     workspaceReady: async () => true,
-    reload: vi.fn(),
+    restore: vi.fn(),
     fail: vi.fn(),
     ...over,
   };
@@ -79,7 +79,7 @@ describe('판을 바꾸는 요청', () => {
     expect(deps.request.renameWorkspace).toHaveBeenCalledWith('w1', 'proj');
   });
 
-  it('요청이 실패하면 알리고 판을 다시 받아 보드가 먼저 바꿔 그린 것을 되돌린다', async () => {
+  it('요청이 실패하면 알리고 마지막으로 받은 판을 바로 다시 그려 보드가 먼저 바꿔 그린 것을 되돌린다', async () => {
     const boom = new Error('boom');
     const { deps } = setup({
       request: {
@@ -94,6 +94,6 @@ describe('판을 바꾸는 요청', () => {
     handleBoardPost(deps, { type: 'hide', hidden: true, cards: [{ workspaceId: 'w1', sessionId: 's1' }] });
     await settle();
     expect(deps.fail).toHaveBeenCalledWith(boom);
-    expect(deps.reload).toHaveBeenCalledTimes(1);
+    expect(deps.restore).toHaveBeenCalledTimes(1);
   });
 });

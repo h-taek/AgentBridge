@@ -17,8 +17,8 @@ export interface HomeDeps {
   openWorkspace(path: string): void;
   /** 워크스페이스가 core에서 id를 받을 때까지 기다린다. 막힌 폴더이거나 시한이 지나면 false. */
   workspaceReady(path: string): Promise<boolean>;
-  /** 요청이 실패하면 판을 다시 받아 보드가 낙관적으로 바꾼 것을 되돌린다. */
-  reload(): void;
+  /** 마지막으로 받은 판을 다시 그린다. 요청이 실패하면 보드가 먼저 바꿔 그린 것(숨김·이름)을 되돌린다. */
+  restore(): void;
   fail(e: unknown): void;
 }
 
@@ -41,7 +41,7 @@ export function handleBoardPost(deps: HomeDeps, msg: BoardPost): void {
   const run = (p: Promise<unknown>): void => {
     p.catch((e: unknown) => {
       deps.fail(e);
-      deps.reload();
+      deps.restore();
     });
   };
   switch (msg.type) {

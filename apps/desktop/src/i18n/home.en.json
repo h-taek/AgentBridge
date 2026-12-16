@@ -1,3 +1,4 @@
 {
-  "hideHint": "Drag a card here to hide it. Click to show hidden cards."
+  "hideHint": "Drag a card here to hide it. Click to show hidden cards.",
+  "openTimeout": "Opening the workspace timed out"
 }

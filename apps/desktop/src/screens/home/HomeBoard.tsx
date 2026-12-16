@@ -1,7 +1,8 @@
-// 홈 화면 = 캐릭터 보드(spec/02 2.7·6.2절). 그리기는 packages/ui의 공용 보드가 하고, 이 화면은 core의 판을 받아 넘기고
+// 홈 화면 = 캐릭터 보드(spec/02 2.7·6.2절). 그리기는 packages/ui의 공용 보드가 하고, 이 부품은 core의 판을 받아 넘기고
 // 보드가 보내는 동작을 core 요청과 앱 상태로 옮긴다. 판을 다시 받는 때는 board.changed·다시 붙을 때뿐이다(폴링 없음).
+// 홈 화면 등록(index.ts)과 따로 내보내, 새 세션 화면이 '보드' 모드에서 같은 부품을 그 자리에 그린다.
 import { createEffect, createRoot, onCleanup, onMount } from 'solid-js';
-import { mountBoard } from '@agentbridge/ui/board';
+import { mountBoard, type BoardMount } from '@agentbridge/ui/board';
 import type { Board } from '@agentbridge/ui/protocol';
 import { on, onReady, request } from '../../core/client';
 import { t } from '../../i18n';
@@ -12,7 +13,10 @@ import { handleBoardPost, type HomeDeps } from './actions';
 import { HOME_LAYOUT, toBoardWindows } from './model';
 import './home.css';
 
-/** 워크스페이스가 core에서 id를 받을 때까지 기다린다. 막힌 폴더라 목록에서 빠지거나 시한이 지나면 false. */
+/**
+ * 워크스페이스가 core에서 id를 받을 때까지 기다린다. 목록에서 빠졌으면(막힌 폴더 — store가 이미 알렸다) 조용히 false,
+ * 시한이 지나면 알리고 false다.
+ */
 function workspaceReady(path: string, timeoutMs = 10_000): Promise<boolean> {
   return new Promise((resolve) => {
     createRoot((dispose) => {
@@ -21,7 +25,10 @@ function workspaceReady(path: string, timeoutMs = 10_000): Promise<boolean> {
         dispose();
         resolve(ok);
       };
-      const timer = setTimeout(() => finish(false), timeoutMs);
+      const timer = setTimeout(() => {
+        void toast({ kind: 'error', message: t('home.openTimeout') });
+        finish(false);
+      }, timeoutMs);
       createEffect(() => {
         const w = state.workspaces.find((x) => x.path === path);
         if (!w) finish(false);
@@ -36,17 +43,18 @@ const ago = (iso: string, now: number): string => {
   return t(`shell.time.${a.key}`, [a.n]);
 };
 
-export function HomeBody() {
+/** @param topInset 위쪽 여백(px). 부르는 쪽이 정한다(새 세션 화면은 전환 단추 자리 62px). */
+export function HomeBoard(props: { topInset?: number }) {
   let el!: HTMLDivElement;
 
   onMount(() => {
     let board: Board | null = null;
     let loadSeq = 0;
     let now = Date.now();
+    let mount: BoardMount | undefined;
 
-    const mount = mountBoard(el, { post: (msg) => handleBoardPost(deps, msg), layout: HOME_LAYOUT });
     const draw = (): void => {
-      if (!board) return;
+      if (!board || !mount) return;
       mount.update({
         windows: toBoardWindows(board, now, ago),
         cardSize: 'medium',
@@ -67,6 +75,7 @@ export function HomeBody() {
       }
     };
 
+    // mountBoard가 마운트 중에 동기로 post({ type: 'ready' })를 부르므로 deps가 먼저 있어야 한다.
     const deps: HomeDeps = {
       board: () => board,
       request: {
@@ -76,11 +85,13 @@ export function HomeBody() {
         renameWorkspace: (workspaceId, title) => request('workspace.rename', { workspaceId, title }),
       },
       hasWorkspace: (path) => state.workspaces.some((w) => w.path === path),
-      openWorkspace,
+      // 카드가 열리기 전에 탭 화면으로 나가지 않는다 — 세션 탭이 열릴 때(session.reveal) 그때 나간다.
+      openWorkspace: (path) => openWorkspace(path, { stay: true }),
       workspaceReady,
-      reload: () => void load(),
+      restore: draw,
       fail: (e) => void toast({ kind: 'error', message: t('shell.action.failed', [errorText(e)]) }),
     };
+    mount = mountBoard(el, { post: (msg) => handleBoardPost(deps, msg), layout: HOME_LAYOUT });
 
     // '몇 분 전' 표시는 시간이 가면 달라지므로 받아 둔 판으로 1분마다 다시 센다. core를 부르지 않는다.
     const tick = setInterval(() => {
@@ -100,9 +111,13 @@ export function HomeBody() {
       clearInterval(tick);
       offs.forEach((off) => off());
       loadSeq++;
-      mount.dispose();
+      mount?.dispose();
     });
   });
 
-  return <div ref={el} class="home-board" data-probe="screen.home.board" />;
+  return (
+    <div class="home-board-frame" style={{ 'padding-top': `${props.topInset ?? 0}px` }}>
+      <div ref={el} class="home-board" data-probe="screen.home.board" />
+    </div>
+  );
 }

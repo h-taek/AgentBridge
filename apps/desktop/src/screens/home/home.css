@@ -1,6 +1,6 @@
-/* 홈 보드 칸. 그리기 CSS는 packages/ui의 board.css이고, 그것이 쓰는 VS Code 색 변수만 Dark Modern 값으로 채운다.
-   값은 목업 02_home.html의 보드 iframe에서 옮겼다. */
-.home-board {
+/* 홈 보드 틀. 그리기 CSS는 packages/ui의 board.css이고, 그것이 쓰는 VS Code 색 변수만 Dark Modern 값으로 채운다.
+   값은 목업 02_home.html의 보드 iframe에서 옮겼다. 틀이 위쪽 여백(부르는 쪽이 정한다)을 보드와 같은 바탕으로 칠한다. */
+.home-board-frame {
   --vscode-foreground: #cccccc;
   --vscode-descriptionForeground: #9d9d9d;
   --vscode-sideBar-background: #1b1b1b;
@@ -15,14 +15,20 @@
   --vscode-badge-background: #616161;
   --vscode-badge-foreground: #f8f8f8;
   --vscode-font-family: -apple-system, BlinkMacSystemFont, 'Apple SD Gothic Neo', sans-serif;
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  background: var(--vscode-sideBar-background);
+}
+.home-board {
   flex: 1;
   min-height: 0;
   font-size: 13px;
   /* 판 크기가 칸 크기에 달려 있어, 스크롤바가 생기고 사라지며 칸 폭이 흔들리지 않게 자리를 비워 둔다. */
   scrollbar-gutter: stable;
 }
-/* 공통 틀의 규칙이 보드 안으로 번지지 않게 한다. 키보드 초점 표시는 보드가 직접 그린다(카드 테두리 색). */
-.home-board .card:focus-visible,
+/* 공통 틀의 키보드 초점 테두리(.shell :focus-visible)가 이름 입력칸에 번지지 않게 한다. 입력칸 초점은 보드가 직접 그린다. */
 .home-board .rename:focus-visible {
   outline: none;
 }

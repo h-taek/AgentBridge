@@ -1,4 +1,4 @@
 import { defineScreen } from '../registry';
-import { HomeBody } from './Body';
+import { HomeBoard } from './HomeBoard';
 
-export default defineScreen({ id: 'home', Body: HomeBody });
+export default defineScreen({ id: 'home', Body: HomeBoard });
