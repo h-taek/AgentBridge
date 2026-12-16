@@ -98,5 +98,9 @@
   "AgentBridge: Could not delete the session — {0}": "AgentBridge: 세션을 삭제하지 못했습니다 — {0}",
   "This conversation can no longer be reopened in the harness either.": "하니스에서도 이 대화를 다시 열 수 없게 됩니다.",
   "The page is still being checked. Try again in a moment.": "페이지를 확인하는 중입니다. 잠시 뒤 다시 시도해 주세요.",
-  "AgentBridge: Refinement is taking a while. The result appears when it finishes.": "AgentBridge: 정제가 오래 걸리고 있습니다. 끝나면 결과가 표시됩니다."
+  "AgentBridge: Refinement is taking a while. The result appears when it finishes.": "AgentBridge: 정제가 오래 걸리고 있습니다. 끝나면 결과가 표시됩니다.",
+  "AgentBridge: \"{0}\" is too large to attach. Files up to {1} MB can be attached.": "AgentBridge: \"{0}\" 파일은 너무 커서 첨부할 수 없습니다. {1}MB까지 첨부할 수 있습니다.",
+  "Delete sub-session \"{0}\"? Its record and conversation log are removed.": "서브 세션 \"{0}\"을(를) 삭제할까요? 세션 기록과 대화 로그가 삭제됩니다.",
+  "Delete session \"{0}\"? Its sub-session \"{1}\" will also be removed.": "세션 \"{0}\"을(를) 삭제할까요? 서브 세션 \"{1}\"도 함께 삭제됩니다.",
+  "Delete session \"{0}\"? Its {1} sub-sessions ({2}) will also be removed.": "세션 \"{0}\"을(를) 삭제할까요? 서브 세션 {1}개({2})도 함께 삭제됩니다."
 }
