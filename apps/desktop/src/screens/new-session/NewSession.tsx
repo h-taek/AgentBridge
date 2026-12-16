@@ -14,7 +14,7 @@ import type { NewSessionDraft } from '../../state/model';
 import { Icon } from '../../ui/icons';
 import { HomeBoard } from '../home/HomeBoard';
 import { loadCatalog, stillMissing } from './catalog';
-import { canRestoreInto, noteSubmission, watchCreate, watching } from './created';
+import { canRestoreInto, composerEmpty, noteSubmission, watchCreate, watching, whenFree } from './created';
 import {
   attach,
   busy,
@@ -139,6 +139,33 @@ export function NewSession() {
     setMode('session');
   };
 
+  /** 지금 쓰는 글을 지키고 되돌리기를 알림 동작으로 남긴다. */
+  const askRestore = (draft: NewSessionDraft) => {
+    void toast({
+      kind: 'warn',
+      message: t('newSession.restore.message'),
+      actions: [{ id: 'restore', label: t('newSession.restore.action') }],
+    }).then((id) => {
+      if (id === 'restore') pressRestore(draft);
+    });
+  };
+
+  // '지시 되돌리기'를 눌렀다. 제출 중이면(잠금 동안) 그 제출의 글·첨부를 바꾸지 않도록 끝난 뒤로 미룬다. 끝나고 칸이 비었으면
+  // (제출이 성공했다) 그때 채우고, 글이 남아 있으면(제출이 실패했다) 그 글을 지키고 다시 알린다.
+  const pressRestore = (draft: NewSessionDraft) => {
+    if (!busy() && !watching()) {
+      restore(draft);
+      return;
+    }
+    whenFree(
+      () => busy() || watching(),
+      () => {
+        if (composerEmpty({ prompt: prompt(), files: files().map((f) => f.id) })) restore(draft);
+        else askRestore(draft);
+      },
+    );
+  };
+
   // 이슈 작업 시작·세션 만들기 실패의 되돌림 등이 넘긴 내용을 입력 칸과 고르기에 채운다(폴더는 openNewSession이 정했다).
   // 받은 뒤에는 비워 같은 내용을 다시 채울 수 있게 한다.
   createEffect(() => {
@@ -154,13 +181,7 @@ export function NewSession() {
       } else {
         // 늦게 온 실패: 지금 다른 글을 쓰는 중이라 덮지 않는다. 폴더도 쓰던 폴더로 돌려놓고, 되돌리기는 알림 동작으로 남긴다.
         setNewSessionFolder(writingFolder);
-        void toast({
-          kind: 'warn',
-          message: t('newSession.restore.message'),
-          actions: [{ id: 'restore', label: t('newSession.restore.action') }],
-        }).then((id) => {
-          if (id === 'restore') restore(draft);
-        });
+        askRestore(draft);
       }
       queueMicrotask(clearNewSessionDraft);
     });

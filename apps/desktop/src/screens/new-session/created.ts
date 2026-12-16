@@ -35,8 +35,21 @@ export const noteSubmission = (c: Composer): void => {
  * 그 사이 다른 글을 쓰고 있으면 덮지 않는다.
  */
 export function canRestoreInto(current: Composer, last: Composer | null = submission): boolean {
-  if (current.prompt.trim() === '' && current.files.length === 0) return true;
+  if (composerEmpty(current)) return true;
   return last !== null && current.prompt === last.prompt && current.files.join() === last.files.join();
+}
+
+export const composerEmpty = (c: Composer): boolean => c.prompt.trim() === '' && c.files.length === 0;
+
+/** 잠금(locked)이 풀리면 한 번 run을 부른다. 이미 풀려 있으면 바로(다음 마이크로태스크에). 그 잠금을 끝내는 쪽의 마무리가 먼저 끝난 뒤에 돈다. */
+export function whenFree(locked: () => boolean, run: () => void): void {
+  createRoot((dispose) => {
+    createEffect(() => {
+      if (locked()) return;
+      dispose();
+      queueMicrotask(run);
+    });
+  });
 }
 
 /** 지켜보는 동안 true. 같은 첫 지시를 다시 보내지 못하게 보내기 단추를 막는 데 쓴다. */

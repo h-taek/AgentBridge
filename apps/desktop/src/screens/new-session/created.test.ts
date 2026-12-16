@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { Tab } from '../../state/model';
-import { canRestoreInto, createState, watchCreate, watching } from './created';
+import { createSignal } from 'solid-js';
+import { canRestoreInto, composerEmpty, createState, watchCreate, watching, whenFree } from './created';
 
 vi.mock('../../core/client', () => ({
   setWorkspaces: async (paths: string[]) => ({ workspaces: paths.map((path) => ({ path, workspaceId: `id:${path}` })) }),
@@ -69,5 +70,30 @@ describe('watchCreate', () => {
     await flush();
     expect(created).toEqual(['t1']);
     expect(watching()).toBe(false);
+  });
+});
+
+describe('whenFree', () => {
+  // 잡는 결함: 제출 중에 누른 '지시 되돌리기'가 잠금이 풀리기 전에 돌아 제출 중인 글·첨부를 바꾼다. 풀린 뒤 한 번만 돈다.
+  it('runs once after the lock is released, not while it holds', async () => {
+    const [locked, setLocked] = createSignal(true);
+    const ran: string[] = [];
+    // eslint-disable-next-line solid/reactivity -- 시험이 잠금 신호를 읽는 함수를 whenFree에 넘긴다(추적은 whenFree 안의 effect가 한다).
+    whenFree(() => locked(), () => ran.push('run'));
+    await flush();
+    expect(ran).toEqual([]);
+    setLocked(false);
+    await flush();
+    setLocked(true);
+    setLocked(false);
+    await flush();
+    expect(ran).toEqual(['run']);
+  });
+
+  // 잡는 결함: 제출이 실패해 B 글이 남았는데 비었다고 읽고 A로 덮는다(비었을 때만 채운다).
+  it('treats a composer as empty only without text and files', () => {
+    expect(composerEmpty({ prompt: ' \n', files: [] })).toBe(true);
+    expect(composerEmpty({ prompt: 'B', files: [] })).toBe(false);
+    expect(composerEmpty({ prompt: '', files: [2] })).toBe(false);
   });
 });
