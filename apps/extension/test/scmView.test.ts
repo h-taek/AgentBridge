@@ -2,7 +2,8 @@
 // 확장 자체는 라이브로만 볼 수 있으므로, 여기서 보는 것은 우리가 무엇을 넘기고 무엇을 안
 // 넘기는가다. 특히 사용자의 원본 저장소를 실수로 닫지 않는 것.
 import { strict as assert } from 'assert';
-import { registerRepo, unregisterRepo } from '../src/core/scmView';
+import { registerRepo, syncIsolatedTrees, unregisterRepo } from '../src/core/scmView';
+import type { SessionListItem } from '@agentbridge/ui/protocol';
 import * as vscode from 'vscode';
 
 const TREE = '/tmp/ws/trees/golden-gate';
@@ -75,5 +76,32 @@ describe('scmView', () => {
     assert.deepEqual(closed, []);
     api.getRepository = (uri: { fsPath: string }) =>
       repositories.find((r) => r.rootUri.fsPath === uri.fsPath) ?? null;
+  });
+
+  describe('세션 목록으로 맞추기 (spec/03 13.1절)', () => {
+    const sub = (agentName: string, cwd: string, extra: Partial<SessionListItem> = {}) =>
+      ({ sessionId: agentName, model: 'claude', parentSessionId: 'main', agentName, cwd, ...extra }) as SessionListItem;
+    afterEach(async () => {
+      await syncIsolatedTrees([]);
+    });
+
+    it('격리 서브의 worktree만 붙인다 — worktree가 없는 서브의 cwd는 워크스페이스 폴더다', async () => {
+      await syncIsolatedTrees([
+        sub('golden-gate', TREE),
+        // 식별 이름이 워크스페이스 폴더 이름과 같아도 원본 저장소를 worktree로 보지 않는다.
+        sub('ws', '/tmp/ws'),
+        { sessionId: 'main', model: 'claude', cwd: '/tmp/ws' } as SessionListItem,
+      ]);
+      assert.deepEqual(opened, [TREE]);
+    });
+
+    it('정리되어 목록에서 빠지거나 cleanedAt이 붙으면 뗀다', async () => {
+      await syncIsolatedTrees([sub('golden-gate', TREE)]);
+      await syncIsolatedTrees([sub('golden-gate', TREE, { cleanedAt: '2026-12-16T00:00:00Z' })]);
+      assert.deepEqual(
+        closed.map((r) => (r as { rootUri: { fsPath: string } }).rootUri.fsPath),
+        [TREE],
+      );
+    });
   });
 });

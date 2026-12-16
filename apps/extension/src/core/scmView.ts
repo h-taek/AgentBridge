@@ -1,4 +1,5 @@
-// 서브의 worktree를 VS Code 소스 제어 뷰에 저장소로 붙인다 (0.5.0 5단계, B-9 사람이 보는 경로).
+// 격리 서브의 worktree를 VS Code 소스 제어 뷰에 저장소로 붙이고 정리되면 뗀다 (spec/03 13.1절 '서브 worktree').
+// 무엇을 붙일지는 core의 세션 목록(sessions.changed → session.list)으로 맞춘다 — syncIsolatedTrees.
 //
 // diff 화면을 우리가 만들지 않는다. 내장 git 확장은 작업 공간 밖의 저장소도 추가로 열 수 있고
 // (`openRepository`), 그러면 평소 쓰던 diff 에디터와 gutter 표시와 파일별 변경 목록이 그대로
@@ -11,6 +12,8 @@
 // 등록 실패는 스폰을 막지 않는다. 보는 경로 하나가 없는 것이지 서브가 안 도는 것이 아니다.
 
 import * as vscode from 'vscode';
+import { basename, dirname } from 'path';
+import type { SessionListItem } from '@agentbridge/ui/protocol';
 import * as output from '../log/output';
 
 // 내장 git 확장 API 중 우리가 쓰는 것만. 타입 패키지를 의존성에 더하지 않는다 — 셋뿐이다.
@@ -86,4 +89,43 @@ export async function unregisterRepo(treePath: string): Promise<void> {
   } catch (err) {
     output.warn(`scmView: 해제 실패 — ${String(err)}`);
   }
+}
+
+// ─── 세션 목록으로 맞추기 ───
+//
+// 격리 서브는 cwd가 그 서브의 worktree(`…/trees/<식별 이름>`)다. 정리된 서브와 worktree가 사라진 서브는
+// core가 워크스페이스 폴더를 cwd로 준다. 판정을 경로 모양으로 하는 것은 워크스페이스 경로 비교(정규화 차이)에
+// 기대지 않기 위해서다 — 워크스페이스 폴더를 worktree로 잘못 보면 떼는 순간 사용자의 원본 저장소가 뷰에서 닫힌다.
+export function isolatedTrees(items: readonly SessionListItem[]): string[] {
+  return items
+    .filter(
+      (i) =>
+        !!i.agentName &&
+        !i.cleanedAt &&
+        basename(i.cwd) === i.agentName &&
+        basename(dirname(i.cwd)) === 'trees',
+    )
+    .map((i) => i.cwd);
+}
+
+// 이 창이 붙인 worktree. 떼는 것은 여기 있는 것만이다.
+const attached = new Set<string>();
+let syncing: Promise<void> = Promise.resolve();
+
+/** 목록의 격리 서브 worktree를 붙이고, 목록에서 빠진 것(정리됨)은 뗀다. 부른 순서대로 하나씩 돈다. */
+export function syncIsolatedTrees(items: readonly SessionListItem[]): Promise<void> {
+  const want = new Set(isolatedTrees(items));
+  syncing = syncing.then(async () => {
+    for (const tree of want) {
+      if (attached.has(tree)) continue;
+      attached.add(tree);
+      await registerRepo(tree);
+    }
+    for (const tree of [...attached]) {
+      if (want.has(tree)) continue;
+      attached.delete(tree);
+      await unregisterRepo(tree);
+    }
+  });
+  return syncing;
 }

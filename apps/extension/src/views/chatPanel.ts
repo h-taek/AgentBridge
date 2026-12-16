@@ -1,31 +1,30 @@
+// 세션 탭(spec/03 13.1절 '세션 탭'). 웹뷰 패널 하나가 core 세션 하나를 xterm으로 그린다.
+//
+// 나뉨:
+//   - SessionTab·TabHub: core와 주고받는 탭 상태(snapshot·seq 이어 그리기, resync, 닫기 판정, 되살리기).
+//     vscode 화면 API를 부르지 않아 가짜 CoreApi로 시험한다.
+//   - ChatPanel: VS Code 웹뷰 패널. 탭 자리 잡기(spec/02 2.8절), 닫기 확인 창과 닫힌 자리 되살리기(2.2절), 웹뷰 HTML.
+//   - registerSessionTabs: 세션 탭 명령·serializer·core 이벤트 배선.
 import * as vscode from 'vscode';
-import * as pty from 'node-pty';
 import { randomBytes } from 'crypto';
-import { chmodSync, createWriteStream, type WriteStream } from 'fs';
-import { join } from 'path';
-import * as output from '../log/output';
-import { registerCapture, unregisterCapture } from '../core/turnRecorder';
-import { setHookDisabled } from '../core/hookStatusStore';
-import { getSessions, deleteSession, setModelSessionId, type SessionMeta } from '../core/sessionRegistry';
-import { renameSession, flushPendingTitle, type HarnessProcess } from '../core/sessionNaming';
-import { captureSessionIdFromHook, watchHookErrors, resolveHookErrorFile, sendAfterTurnStart } from '@agentbridge/core';
-import * as workspaceStore from '../core/workspaceStore';
-import {
-  computeSessionActivity,
-  readSessionActivityInputs,
-  acquireOwnership,
-  resetTurnState,
-  updateOwnerSize,
-  releaseOwnership,
-  readForeignOwner,
-  replayLogPath,
-} from '@agentbridge/core';
-import { CLI_DISPLAY_NAME, type CliKind } from '../shared/types';
+import * as path from 'path';
+import type {
+  Harness,
+  SessionExitParams,
+  SessionListItem,
+  SessionOutputParams,
+  SessionSizeParams,
+  Snapshot,
+} from '@agentbridge/ui/protocol';
 import modelColors from '@agentbridge/assets/colors.json';
-import { quoteCommandLine } from '../shared/shellQuote';
-import type { SpawnOptions } from '../pty/types';
+import * as output from '../log/output';
+import type { CoreApi } from '../core/coreApi';
+import { CoreRequestError, type Disposable } from '../core/coreClient';
+import { assetRootUri } from '../core/assetRoot';
+import { syncIsolatedTrees } from '../core/scmView';
+import { CLI_DISPLAY_NAME } from '../shared/types';
 import { createGroupLocker, type GroupLocker } from './groupLock';
-import { decideClose } from './closeConfirm';
+import { closeNeedsPlan, decideClose } from './closeConfirm';
 import {
   locate,
   pickTile,
@@ -38,11 +37,369 @@ import {
   type Place,
 } from './panelPlace';
 
-const activePanels = new Map<string, ChatPanel>();
 const MAX_TAB_TITLE_LENGTH = 11;
 
-// 붙여넣기와 제출 사이의 간격(ms). sendPrompt 참조.
-const SUBMIT_DELAY_MS = 300;
+function tabTitle(title: string): string {
+  return title.length > MAX_TAB_TITLE_LENGTH ? title.substring(0, MAX_TAB_TITLE_LENGTH) + '…' : title;
+}
+
+/** 탭과 목록에 보일 이름: 세션 이름, 없으면 하니스 이름(spec/02 2.5절). */
+function sessionLabel(item: Pick<SessionListItem, 'title' | 'model'>): string {
+  return item.title || (item.model ? CLI_DISPLAY_NAME[item.model] : 'Terminal');
+}
+
+const noop = (): void => undefined;
+
+// ─── 웹뷰와 주고받는 메시지 ───
+
+export interface Size {
+  cols: number;
+  rows: number;
+}
+
+/** 창을 다시 열 때 탭을 되살리는 웹뷰 상태(vscode.setState). */
+export interface RestoreState {
+  sessionId: string;
+  harness: Harness | null;
+  title: string;
+}
+
+/** 호스트 → 웹뷰. `data`가 base64면 PTY 바이트다. */
+export type ToWebview =
+  | { type: 'snapshot'; cols: number; rows: number; seq: number; data: string }
+  | { type: 'output'; data: string }
+  | { type: 'text'; data: string }
+  | { type: 'size'; cols: number; rows: number }
+  | { type: 'state'; state: RestoreState };
+
+const HARNESSES: readonly Harness[] = ['claude', 'codex', 'agy'];
+
+/**
+ * serializer가 받은 웹뷰 상태를 읽는다. 세션 id가 없으면 null. 0.12.0 전 상태(`model`·`terminalName`)도 읽는다 —
+ * 업데이트 뒤 첫 창 다시 열기에서 탭이 사라지지 않게.
+ */
+export function parseRestoreState(raw: unknown): RestoreState | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const s = raw as Record<string, unknown>;
+  if (typeof s.sessionId !== 'string' || !s.sessionId) return null;
+  const h = s.harness ?? s.model;
+  const harness = HARNESSES.includes(h as Harness) ? (h as Harness) : null;
+  const title =
+    typeof s.title === 'string' ? s.title : typeof s.terminalName === 'string' ? s.terminalName : '';
+  return { sessionId: s.sessionId, harness, title: title || (harness ? CLI_DISPLAY_NAME[harness] : 'Terminal') };
+}
+
+// ─── 탭 하나의 세션 상태 ───
+
+/** 탭이 그리는 자리. ChatPanel이 구현한다. 닫기 확인 창이 떠 있는 동안은 붙어 있지 않다. */
+export interface TabView {
+  post(msg: ToWebview): void;
+  setTitle(title: string): void;
+  /** 확인 없이 탭을 닫는다(세션이 지워졌거나 없다). */
+  close(): void;
+}
+
+export interface CloseContext {
+  shuttingDown: boolean;
+  askDisabled: boolean;
+  /** 확인 창. 참이면 닫는다. */
+  ask(title: string): Promise<boolean>;
+}
+
+const errorText = (e: unknown): string => (e instanceof Error ? e.message : String(e));
+
+export class SessionTab {
+  sessionId: string | undefined;
+  harness: Harness | null;
+  title: string;
+  /** 세션의 작업 폴더(session.list). 첨부 경로를 줄여 쓰는 데 쓴다. */
+  cwd: string | undefined;
+  /** 하니스 프로세스가 돈다. session.exit을 받으면 거짓. */
+  running = false;
+  /** 세션이 삭제·정리됐다. */
+  removed = false;
+  /** 이 화면이 세션에서 떨어졌다(탭을 닫음). */
+  ended = false;
+  /** 웹뷰가 알린 자기 창 크기(글자 크기 기본값 기준). PTY 크기가 아니다. */
+  fit: Size | undefined;
+
+  private view: TabView | null = null;
+  // snapshot을 그렸는가. 그 전의 출력은 버린다 — 이어 그릴 바탕이 없다.
+  private drawn = false;
+  private lastSeq = 0;
+  private creating = false;
+
+  constructor(
+    private readonly hub: TabHub,
+    init: { sessionId?: string; harness: Harness | null; title: string },
+  ) {
+    this.sessionId = init.sessionId;
+    this.harness = init.harness;
+    this.title = init.title;
+  }
+
+  restoreState(): RestoreState | null {
+    return this.sessionId ? { sessionId: this.sessionId, harness: this.harness, title: this.title } : null;
+  }
+
+  attachView(view: TabView): void {
+    this.view = view;
+  }
+
+  /** 패널이 닫혔다. 다시 붙기 전까지 출력을 버리고, 다시 붙으면 open으로 snapshot부터 그린다. */
+  detachView(): void {
+    this.view = null;
+    this.drawn = false;
+  }
+
+  /** 새 세션을 띄우고 이 탭을 붙인다. 크기는 웹뷰가 알린 창 크기다. */
+  async create(workspacePath: string): Promise<void> {
+    const fit = this.fit;
+    const harness = this.harness;
+    if (!fit || !harness || this.sessionId || this.creating) return;
+    this.creating = true;
+    try {
+      await this.hub.api.session.create(
+        { workspacePath, kind: 'cli', harness, cols: fit.cols, rows: fit.rows },
+        {
+          onSnapshot: (r) => {
+            this.sessionId = r.sessionId;
+            // 답을 기다리는 사이 탭이 닫혔다. 붙은 화면이 이 탭뿐이므로 떨어지면 세션이 끝난다.
+            if (this.ended) {
+              this.hub.api.session.detach({ sessionId: r.sessionId }).catch(noop);
+              return;
+            }
+            this.hub.add(this);
+            this.running = true;
+            const state = this.restoreState();
+            if (state) this.view?.post({ type: 'state', state });
+            this.draw(r.snapshot, fit.cols, fit.rows);
+          },
+        },
+      );
+      // 띄우는 사이 창 크기가 바뀌었으면 마지막 크기를 알린다.
+      if (this.fit && (this.fit.cols !== fit.cols || this.fit.rows !== fit.rows)) this.fitChanged(this.fit);
+    } catch (e) {
+      this.text(`\r\n[AgentBridge] Failed to start the session: ${errorText(e)}\r\n`);
+    } finally {
+      this.creating = false;
+    }
+  }
+
+  /** 세션에 붙어 snapshot을 받는다. 끝난 세션이면 core가 이어 연다. resync·다시 붙기·되살리기가 같은 길이다. */
+  async open(): Promise<void> {
+    const sessionId = this.sessionId;
+    const fit = this.fit;
+    if (!sessionId || !fit || this.ended || this.removed || !this.view) return;
+    this.drawn = false;
+    try {
+      await this.hub.api.session.open(
+        { sessionId, cols: fit.cols, rows: fit.rows },
+        {
+          onSnapshot: (r) => {
+            this.running = r.running;
+            this.draw(r.snapshot, r.cols, r.rows);
+          },
+        },
+      );
+    } catch (e) {
+      if (e instanceof CoreRequestError && e.kind === 'not-found') {
+        this.removed = true;
+        this.view?.close();
+        return;
+      }
+      this.text(`\r\n[AgentBridge] Could not open the session: ${errorText(e)}\r\n`);
+    }
+  }
+
+  private draw(snapshot: Snapshot, cols: number, rows: number): void {
+    if (!this.view) return;
+    this.lastSeq = snapshot.seq;
+    this.drawn = true;
+    this.view.post({ type: 'snapshot', cols, rows, seq: snapshot.seq, data: snapshot.dataBase64 });
+  }
+
+  private text(data: string): void {
+    this.view?.post({ type: 'text', data });
+  }
+
+  onOutput(p: SessionOutputParams): void {
+    // seq가 snapshot 이하인 출력은 snapshot에 이미 들어 있다(spec/03 7.3절).
+    if (!this.drawn || !this.view || p.seq <= this.lastSeq) return;
+    this.lastSeq = p.seq;
+    this.view.post({ type: 'output', data: p.dataBase64 });
+  }
+
+  onSize(p: SessionSizeParams): void {
+    this.view?.post({ type: 'size', cols: p.cols, rows: p.rows });
+  }
+
+  onExit(p: SessionExitParams): void {
+    this.running = false;
+    this.text(`\r\n[AgentBridge] Process exited (code=${p.code}). Close this tab when ready.\r\n`);
+  }
+
+  onRemoved(): void {
+    this.removed = true;
+    this.view?.close();
+  }
+
+  /** 세션 목록의 이 세션 줄로 이름·작업 폴더를 맞춘다. */
+  applyListItem(item: SessionListItem): void {
+    this.cwd = item.cwd;
+    if (item.model) this.harness = item.model;
+    const title = sessionLabel(item);
+    if (title === this.title) return;
+    this.title = title;
+    this.view?.setTitle(title);
+    const state = this.restoreState();
+    if (state) this.view?.post({ type: 'state', state });
+  }
+
+  fitChanged(size: Size): void {
+    this.fit = size;
+    if (this.sessionId && !this.ended) this.hub.api.session.resize({ sessionId: this.sessionId, ...size }).catch(noop);
+  }
+
+  input(data: string): void {
+    if (!this.sessionId || this.ended) return;
+    this.hub.api.session
+      .input({ sessionId: this.sessionId, dataBase64: Buffer.from(data, 'utf8').toString('base64') })
+      .catch(noop);
+  }
+
+  /** 이 탭에 초점이 왔다. 이 화면이 크기 주인이 되고 core가 열람 시각을 남긴다(spec/03 7.3·7.5절). */
+  focus(): void {
+    if (!this.sessionId || !this.fit || this.ended) return;
+    this.hub.api.session.focus({ sessionId: this.sessionId, ...this.fit }).catch(noop);
+  }
+
+  sendPrompt(text: string): boolean {
+    if (!this.sessionId || !this.running || this.ended || !text) return false;
+    this.hub.api.session.sendPrompt({ sessionId: this.sessionId, text }).catch(noop);
+    return true;
+  }
+
+  /**
+   * 패널이 닫혔을 때(spec/02 2.2절). 'kept'면 사용자가 취소했다 — 화면은 탭을 다시 열고 open으로 다시 붙인다.
+   * 확인 창은 core가 '진행 중'이라 하고 다른 화면이 없을 때만 띄운다. 판정할 수 없으면 묻지 않는다.
+   */
+  async requestClose(ctx: CloseContext): Promise<'closed' | 'kept'> {
+    this.detachView();
+    if (this.ended) return 'closed';
+    const sessionId = this.sessionId;
+    if (!sessionId) {
+      // create 답 전. 답이 오면 그 자리에서 뗀다.
+      this.ended = true;
+      return 'closed';
+    }
+    const state = {
+      shuttingDown: ctx.shuttingDown,
+      removed: this.removed,
+      running: this.running,
+      askDisabled: ctx.askDisabled,
+    };
+    const plan = closeNeedsPlan(state) ? await this.hub.api.session.closePlan({ sessionId }).catch(() => null) : null;
+    if (decideClose(state, plan) === 'ask' && !(await ctx.ask(this.title)) && !this.removed) return 'kept';
+    // 창이 내려가는 중이면 연결이 끊기며 core가 뗀다. 지워진 세션은 뗄 것이 없다.
+    this.leave(!ctx.shuttingDown && !this.removed);
+    return 'closed';
+  }
+
+  /** 이 화면을 세션에서 뗀다. */
+  leave(detach = true): void {
+    if (this.ended) return;
+    this.ended = true;
+    this.hub.remove(this);
+    if (detach && this.sessionId) this.hub.api.session.detach({ sessionId: this.sessionId }).catch(noop);
+  }
+}
+
+// ─── 열린 탭 묶음과 core 이벤트 ───
+
+export interface HubHandlers {
+  /** session.reveal: 이 화면에서 그 세션을 열고 앞으로. */
+  reveal(sessionId: string): void;
+  /** session.openTab: 탭으로 열되 초점은 옮기지 않는다. */
+  openTab(sessionId: string): void;
+  /** 이 창 워크스페이스의 세션 목록을 새로 받았다. */
+  listed(items: SessionListItem[]): void;
+}
+
+export class TabHub {
+  private readonly tabs = new Map<string, SessionTab>();
+  private listing: Promise<void> | null = null;
+  private listAgain = false;
+
+  constructor(readonly api: CoreApi) {}
+
+  add(tab: SessionTab): void {
+    if (tab.sessionId) this.tabs.set(tab.sessionId, tab);
+  }
+
+  remove(tab: SessionTab): void {
+    if (tab.sessionId && this.tabs.get(tab.sessionId) === tab) this.tabs.delete(tab.sessionId);
+  }
+
+  get(sessionId: string): SessionTab | undefined {
+    return this.tabs.get(sessionId);
+  }
+
+  all(): SessionTab[] {
+    return [...this.tabs.values()];
+  }
+
+  /** core 이벤트를 탭에 잇는다. 구독은 다시 붙어도 이어진다. */
+  wire(h: HubHandlers): Disposable[] {
+    const { api } = this;
+    return [
+      api.on('session.output', (p) => this.tabs.get(p.sessionId)?.onOutput(p)),
+      api.on('session.size', (p) => this.tabs.get(p.sessionId)?.onSize(p)),
+      api.on('session.resync', (p) => void this.tabs.get(p.sessionId)?.open()),
+      api.on('session.exit', (p) => this.tabs.get(p.sessionId)?.onExit(p)),
+      api.on('session.removed', (p) => this.tabs.get(p.sessionId)?.onRemoved()),
+      api.on('session.reveal', (p) => h.reveal(p.sessionId)),
+      api.on('session.openTab', (p) => h.openTab(p.sessionId)),
+      api.on('sessions.changed', (p) => {
+        if (p.workspaceId === api.workspace()?.workspaceId) void this.refresh(h);
+      }),
+      api.onConnected((info) => {
+        // 다시 붙었으면 열린 탭을 다시 연다 — 끊긴 사이의 출력은 snapshot에 담겨 온다(spec/03 2.3절).
+        if (info.reconnect) for (const tab of this.all()) void tab.open();
+        void this.refresh(h);
+      }),
+    ];
+  }
+
+  /** 세션 목록을 다시 받아 탭 이름을 맞추고 h.listed에 넘긴다. 받는 중에 또 부르면 끝난 뒤 한 번 더 받는다. */
+  refresh(h: Pick<HubHandlers, 'listed'>): Promise<void> {
+    if (this.listing) {
+      this.listAgain = true;
+      return this.listing;
+    }
+    this.listing = (async () => {
+      do {
+        this.listAgain = false;
+        const workspaceId = this.api.workspace()?.workspaceId;
+        if (!workspaceId) return;
+        let items: SessionListItem[];
+        try {
+          items = await this.api.session.list({ workspaceId });
+        } catch (e) {
+          output.warn(`세션 목록을 받지 못했다: ${errorText(e)}`);
+          return;
+        }
+        for (const item of items) this.tabs.get(item.sessionId)?.applyListItem(item);
+        h.listed(items);
+      } while (this.listAgain);
+    })().finally(() => {
+      this.listing = null;
+    });
+    return this.listing;
+  }
+}
+
+// ─── VS Code 패널 ───
 
 // 익스텐션이 내려가는 중인가. 그때는 패널이 통째로 사라지는 중이라 닫기 확인을 띄우지 않는다.
 let shuttingDown = false;
@@ -50,7 +407,7 @@ export function markShuttingDown(): void {
   shuttingDown = true;
 }
 
-// 그룹 포커스 명령. n번째 그룹에 포커스를 준 뒤 그 옆에 빈 그룹을 끼운다(0.8.0 spec/02 §2).
+// 그룹 포커스 명령. n번째 그룹에 포커스를 준 뒤 그 옆에 빈 그룹을 끼운다(spec/02 2.8절).
 const FOCUS_GROUP = [
   'workbench.action.focusFirstEditorGroup',
   'workbench.action.focusSecondEditorGroup',
@@ -62,73 +419,86 @@ const FOCUS_GROUP = [
   'workbench.action.focusEighthEditorGroup',
 ];
 
-function tabTitle(title: string): string {
-  return title.length > MAX_TAB_TITLE_LENGTH ? title.substring(0, MAX_TAB_TITLE_LENGTH) + '…' : title;
-}
-
-// 채팅 패널이 활성화될 때 emit. extension.ts가 받아서 사이드 패널 selection 동기화.
+// 세션 탭이 활성화될 때 emit. 사이드바가 받아 목록 선택을 맞춘다.
 export const chatPanelEvents = new vscode.EventEmitter<{ sessionId: string }>();
 
+interface PanelEnv {
+  hub: TabHub;
+  /** 에셋 루트(out/vendor, media). */
+  assets: vscode.Uri;
+}
+let env: PanelEnv | undefined;
+
+const panels = new Set<ChatPanel>();
+
+/** 그 세션의 열린 탭. */
 export function getActivePanel(sessionId: string): ChatPanel | undefined {
-  return activePanels.get(sessionId);
+  return [...panels].find((p) => p.sessionId === sessionId && !p.tab.ended);
 }
 
+/** 열린 탭 전부. */
 export function getAllPanels(): ChatPanel[] {
-  return Array.from(activePanels.values());
+  return [...panels].filter((p) => !p.tab.ended);
 }
 
-// 세션 이름이 바뀐 뒤(자동 명명·수동 rename) 열린 탭 제목을 즉시 갱신. 패널이 없으면 무시.
-// 탭 제목은 패널 생성 시 1회만 박히므로(createWebviewPanel), 이후 변경은 여기로 명시 반영해야 한다.
-export function updateSessionTabTitle(sessionId: string, title: string): void {
-  activePanels.get(sessionId)?.setTabTitle(title);
+interface OpenOptions {
+  harness: Harness | null;
+  title: string;
+  /** 서브·`session new` 탭(session.openTab)은 커서를 뺏지 않는다. */
+  preserveFocus: boolean;
+  sessionId?: string;
+  /** 새 세션이면 그 폴더에서 session.create. */
+  createIn?: string;
 }
 
-export class ChatPanel {
+export class ChatPanel implements TabView {
   private panel: vscode.WebviewPanel;
-  private ptyProcess: pty.IPty | null = null;
-  private ptyExited = false;
-  private captureRegistered = false;
-  private disposed = false;
-  private replayStream: WriteStream | null = null;
-  private ownerDir: string | null = null;
-  private deletedExternally = false;
-  private modelSessionWatchAbort: AbortController | null = null;
-  private hookErrorWatchAbort: AbortController | null = null;
-  private afterStartAbort: AbortController | null = null;
-  private readonly opts: SpawnOptions;
-  private readonly extensionUri: vscode.Uri;
-  private onDisposeCallback: (() => void) | null = null;
   private readonly groupLocker: GroupLocker;
-  // 이 패널이 새 AB 컬럼을 만들며 생성됐는지 — 그룹 자동 잠금은 이때만 수행한다.
-  // (기존 AB 그룹에 합류하거나 IDE 재시작 복원되는 패널은 잠금에 손대지 않는다.)
+  // 이 패널이 새 칸을 만들며 생겼는가 — 그룹 자동 잠금은 이때만 한다.
+  // (기존 칸에 합류하거나 IDE 재시작으로 복원되는 패널은 잠금에 손대지 않는다.)
   private readonly shouldLock: boolean;
   // 탭이 지금 열려 있는가. 닫기 확인을 기다리는 동안은 닫혀 있다 — 그 사이 패널을 건드리면 안 된다.
   private panelOpen = true;
-  // 닫히기 직전 자리. 닫기를 취소하면 여기로 되살린다 (0.8.0 spec/02 §2).
+  // 닫히기 직전 자리. 닫기를 취소하면 여기로 되살린다(spec/02 2.2절).
   private place: Place | undefined;
-  // 웹뷰가 마지막으로 알린 터미널 크기. 서브 칸을 어디에 만들지 이 값으로 정한다 (0.10.0 spec/04 §7).
-  private cols: number | undefined;
-  private rows: number | undefined;
   // 웹뷰가 키보드 포커스를 쥐고 있는가. 서브 칸을 끼운 뒤 포커스를 돌려줄 탭을 고른다.
   private webviewFocused = false;
+  private disposed = false;
 
-  markDeleted(): void {
-    this.deletedExternally = true;
+  private constructor(
+    panel: vscode.WebviewPanel,
+    readonly tab: SessionTab,
+    shouldLock: boolean,
+    private readonly createIn: string | undefined,
+  ) {
+    this.panel = panel;
+    this.shouldLock = shouldLock;
+    this.groupLocker = createGroupLocker({
+      executeCommand: (cmd) => vscode.commands.executeCommand(cmd),
+      warn: (msg) => output.warn(msg),
+    });
+    panels.add(this);
+    this.wirePanel();
+    ChatPanel.track(this);
   }
 
-  // preserveFocus — 서브 탭은 메인이 명령을 부른 결과로 뜨므로 사용자가 보고 있던 자리에서
-  // 커서를 뺏지 않는다 (0.5.0 B-6).
-  static async create(
-    extensionUri: vscode.Uri,
-    opts: SpawnOptions,
-    preserveFocus = false,
-  ): Promise<ChatPanel> {
-    const { panel, startedInNewColumn } = await ChatPanel.openWebview(extensionUri, opts, preserveFocus);
-    return new ChatPanel(panel, extensionUri, opts, startedInNewColumn);
+  static async open(opts: OpenOptions): Promise<ChatPanel | undefined> {
+    if (!env) return undefined;
+    const tab = new SessionTab(env.hub, { sessionId: opts.sessionId, harness: opts.harness, title: opts.title });
+    env.hub.add(tab);
+    const { panel, startedInNewColumn } = await ChatPanel.openWebview(env.assets, opts.title, opts.preserveFocus);
+    return new ChatPanel(panel, tab, startedInNewColumn, opts.createIn);
   }
 
-  // 칸을 골라 웹뷰 탭을 연다 (0.10.0 spec/04 §7). 새 탭을 만드는 자리(생성·재부착)가 같은 규칙을
-  // 써야 재부착된 탭이 엉뚱한 자리에 열리지 않는다 (0.5.0 W8).
+  // 창을 다시 열 때 VS Code가 되살린 패널. 그룹 잠금은 VS Code가 레이아웃으로 되돌리므로 손대지 않는다.
+  static revive(panel: vscode.WebviewPanel, state: RestoreState): ChatPanel | undefined {
+    if (!env) return undefined;
+    const tab = new SessionTab(env.hub, state);
+    env.hub.add(tab);
+    return new ChatPanel(panel, tab, false, undefined);
+  }
+
+  // ─── 칸 고르기(spec/02 2.8절) ───
   //
   // 메인·서브를 가리지 않는 바둑판 규칙(pickTile)이다. 여러 탭이 한꺼번에 열려도 하나씩 차례로 자리를
   // 잡는다 — 앞 탭이 칸을 만들고 크기를 알린 뒤에 다음 탭이 화면을 본다. 칸을 끼우는 명령은 활성 칸
@@ -139,11 +509,11 @@ export class ChatPanel {
   private static placeQueue: Promise<unknown> = Promise.resolve();
 
   private static openWebview(
-    extensionUri: vscode.Uri,
-    opts: SpawnOptions,
+    assets: vscode.Uri,
+    title: string,
     preserveFocus: boolean,
   ): Promise<{ panel: vscode.WebviewPanel; startedInNewColumn: boolean }> {
-    const run = ChatPanel.placeQueue.then(() => ChatPanel.placeWebview(extensionUri, opts, preserveFocus));
+    const run = ChatPanel.placeQueue.then(() => ChatPanel.placeWebview(assets, title, preserveFocus));
     // 다음 탭은 이 탭이 크기를 알릴 때까지(최대 1.5초) 기다린다. 실패해도 줄은 이어진다.
     ChatPanel.placeQueue = run.then((r) => ChatPanel.waitMeasured(r.panel)).catch(() => undefined);
     return run;
@@ -153,19 +523,19 @@ export class ChatPanel {
     const until = Date.now() + 1500;
     while (Date.now() < until) {
       const chat = [...ChatPanel.tracked].find((c) => c.panel === panel);
-      if (chat?.cols !== undefined) return;
+      if (chat?.tab.fit !== undefined) return;
       await new Promise((r) => setTimeout(r, 50));
     }
   }
 
   private static async placeWebview(
-    extensionUri: vscode.Uri,
-    opts: SpawnOptions,
+    assets: vscode.Uri,
+    title: string,
     preserveFocus: boolean,
   ): Promise<{ panel: vscode.WebviewPanel; startedInNewColumn: boolean }> {
     let pick = pickTile(await ChatPanel.currentGrid(), ChatPanel.measure());
     // 칸을 끼우는 명령은 활성 칸 기준이라 이웃 칸이 활성이 아니면 포커스를 줘야 한다. 그 포커스와
-    // 새 칸 명령이 가져간 포커스를 끝에 되돌린다. 키보드를 쥔 채팅 탭이 있었으면 칸이 아니라 그 탭에
+    // 새 칸 명령이 가져간 포커스를 끝에 되돌린다. 키보드를 쥔 세션 탭이 있었으면 칸이 아니라 그 탭에
     // 돌려준다 — 칸 포커스 명령은 칸만 활성으로 만들고 웹뷰 안까지 포커스를 넣지 않는다.
     const focused = preserveFocus ? ChatPanel.focusedChat() : undefined;
     let refocus: number | undefined;
@@ -190,16 +560,7 @@ export class ChatPanel {
       }
     }
     const column = pick.kind === 'join' ? pick.column : pick.neighbor + 1;
-    const panel = vscode.window.createWebviewPanel(
-      'agentbridge.chat',
-      tabTitle(opts.terminalName),
-      { viewColumn: column, preserveFocus },
-      {
-        enableScripts: true,
-        retainContextWhenHidden: true,
-        localResourceRoots: ChatPanel.localRoots(extensionUri),
-      },
-    );
+    const panel = ChatPanel.createPanel(assets, title, column, preserveFocus);
     if (pick.kind === 'split' && focused) {
       focused.panel.reveal(undefined, false);
     } else if (refocus !== undefined && refocus <= FOCUS_GROUP.length) {
@@ -210,6 +571,20 @@ export class ChatPanel {
       }
     }
     return { panel, startedInNewColumn: pick.kind === 'join' && pick.empty };
+  }
+
+  private static createPanel(
+    assets: vscode.Uri,
+    title: string,
+    viewColumn: number,
+    preserveFocus: boolean,
+  ): vscode.WebviewPanel {
+    return vscode.window.createWebviewPanel(
+      'agentbridge.chat',
+      tabTitle(title),
+      { viewColumn, preserveFocus },
+      { enableScripts: true, retainContextWhenHidden: true, localResourceRoots: ChatPanel.localRoots(assets) },
+    );
   }
 
   // 지금 편집 영역의 바둑판. 레이아웃의 칸 수가 탭 그룹 수와 어긋나면 그룹마다 세로줄 하나로 본다.
@@ -234,64 +609,36 @@ export class ChatPanel {
   // 편집 영역 크기를 어림할 탭 하나. 크기를 알린, 열려 있는 AgentBridge 탭이면 아무것이나 된다.
   private static measure(): PaneMeasure | undefined {
     for (const c of ChatPanel.tracked) {
-      if (!c.panelOpen || c.disposed || c.cols === undefined || c.rows === undefined) continue;
+      const fit = c.tab.fit;
+      if (!c.panelOpen || c.disposed || !fit) continue;
       const column = c.panel.viewColumn;
-      if (column !== undefined) return { column, cols: c.cols, rows: c.rows };
+      if (column !== undefined) return { column, cols: fit.cols, rows: fit.rows };
     }
     return undefined;
   }
 
-  // 지금 키보드를 쥔 채팅 탭. 웹뷰가 알린 focus·blur로 안다 — 확장 API로는 포커스 위치를 못 읽는다.
+  // 지금 키보드를 쥔 세션 탭. 웹뷰가 알린 focus·blur로 안다 — 확장 API로는 포커스 위치를 못 읽는다.
   private static focusedChat(): ChatPanel | undefined {
     return [...ChatPanel.tracked].find((c) => c.webviewFocused && c.panelOpen && !c.disposed);
   }
 
-  static revive(
-    panel: vscode.WebviewPanel,
-    extensionUri: vscode.Uri,
-    opts: SpawnOptions,
-  ): ChatPanel {
-    // 복원은 VS Code가 그룹 잠금 상태까지 워크벤치 레이아웃으로 복구하므로 잠금에 손대지 않는다.
-    return new ChatPanel(panel, extensionUri, opts, false);
-  }
-
-  // 웹뷰가 로드 가능한 로컬 리소스 루트 — xterm 에셋(out/vendor) + 브랜드 에셋(media).
-  // create·revive 양 경로에서 동일하게 적용해야 로딩 화면 로고가 CSP/리소스 정책에 막히지 않는다.
-  private static localRoots(extensionUri: vscode.Uri): vscode.Uri[] {
+  // 웹뷰가 읽는 로컬 리소스 — xterm 에셋(out/vendor)과 브랜드 에셋(media).
+  private static localRoots(assets: vscode.Uri): vscode.Uri[] {
     return [
-      vscode.Uri.joinPath(extensionUri, 'out', 'vendor', '@xterm', 'xterm', 'css'),
-      vscode.Uri.joinPath(extensionUri, 'out', 'vendor', '@xterm', 'xterm', 'lib'),
-      vscode.Uri.joinPath(extensionUri, 'out', 'vendor', '@xterm', 'addon-fit', 'lib'),
-      vscode.Uri.joinPath(extensionUri, 'out', 'vendor', '@xterm', 'addon-webgl', 'lib'),
-      vscode.Uri.joinPath(extensionUri, 'out', 'vendor', '@xterm', 'addon-unicode11', 'lib'),
-      vscode.Uri.joinPath(extensionUri, 'media'),
+      vscode.Uri.joinPath(assets, 'out', 'vendor', '@xterm', 'xterm', 'css'),
+      vscode.Uri.joinPath(assets, 'out', 'vendor', '@xterm', 'xterm', 'lib'),
+      vscode.Uri.joinPath(assets, 'out', 'vendor', '@xterm', 'addon-fit', 'lib'),
+      vscode.Uri.joinPath(assets, 'out', 'vendor', '@xterm', 'addon-webgl', 'lib'),
+      vscode.Uri.joinPath(assets, 'out', 'vendor', '@xterm', 'addon-unicode11', 'lib'),
+      vscode.Uri.joinPath(assets, 'media'),
     ];
   }
 
-  private constructor(
-    panel: vscode.WebviewPanel,
-    extensionUri: vscode.Uri,
-    opts: SpawnOptions,
-    shouldLock: boolean,
-  ) {
-    this.panel = panel;
-    this.extensionUri = extensionUri;
-    this.opts = opts;
-    this.shouldLock = shouldLock;
-    this.groupLocker = createGroupLocker({
-      executeCommand: (cmd) => vscode.commands.executeCommand(cmd),
-      warn: (msg) => output.warn(msg),
-    });
-    if (opts.sessionId) activePanels.set(opts.sessionId, this);
-    this.wirePanel();
-    ChatPanel.track(this);
-  }
-
-  // ─── 닫히기 직전 자리 기록 (0.8.0 spec/02 §2) ────────────────────────
+  // ─── 닫히기 직전 자리 기록(spec/02 2.2절) ───
   //
   // 닫힌 뒤에는 자리가 이미 사라져 있으므로 미리 들고 있어야 한다. 탭·그룹이 바뀔 때 읽고, 넓이만
-  // 바꾸는 조작은 이벤트가 없어 1초마다 다시 읽는다(research/02 §3). 레이아웃은 창 하나에 하나라
-  // 패널마다 따로 돌지 않고 열린 채팅 패널 전부를 한 번에 갱신한다.
+  // 바꾸는 조작은 이벤트가 없어 1초마다 다시 읽는다. 레이아웃은 창 하나에 하나라 패널마다 따로 돌지
+  // 않고 열린 세션 패널 전부를 한 번에 갱신한다.
   private static readonly tracked = new Set<ChatPanel>();
   private static trackTimer: ReturnType<typeof setInterval> | undefined;
   private static trackSubs: vscode.Disposable[] = [];
@@ -348,33 +695,31 @@ export class ChatPanel {
     }
   }
 
-  // 패널 하나에 붙는 배선 전부. 생성자와 재부착(W8)이 같은 것을 쓴다 — 둘이 갈리면 다시 연
-  // 탭에서만 입력이나 리사이즈가 안 먹는 상태가 생긴다.
+  // 패널 하나에 붙는 배선 전부. 처음 열 때와 닫기 취소 뒤 다시 열 때가 같은 것을 쓴다 — 둘이 갈리면
+  // 다시 연 탭에서만 입력이나 크기 알림이 안 먹는 상태가 생긴다.
   private wirePanel(): void {
-    const { extensionUri, opts } = this;
-    // revive(reload 복원) 경로도 media 리소스 루트를 갖도록 보장 — 로딩 화면 로고 차단 방지.
-    this.panel.webview.options = {
-      enableScripts: true,
-      localResourceRoots: ChatPanel.localRoots(extensionUri),
-    };
-    const modelLogo = vscode.Uri.joinPath(extensionUri, 'media', 'logos', `${opts.model ?? 'claude'}.svg`);
-    this.panel.iconPath = { light: modelLogo, dark: modelLogo };
-
+    const assets = env!.assets;
+    this.panel.webview.options = { enableScripts: true, localResourceRoots: ChatPanel.localRoots(assets) };
+    const logo = vscode.Uri.joinPath(assets, 'media', 'logos', `${this.tab.harness ?? 'claude'}.svg`);
+    this.panel.iconPath = { light: logo, dark: logo };
     this.panel.webview.html = this.buildHtml();
 
     this.panel.webview.onDidReceiveMessage((msg) => {
       switch (msg.type) {
         case 'ready':
-          this.cols = msg.cols;
-          this.rows = msg.rows;
-          // 재부착이면 PTY가 이미 살아 있다. 새로 띄우는 대신 크기만 넘긴다 — 세 하니스 모두
-          // 크기 변경 신호를 받으면 화면 전체를 스스로 다시 그린다(research 10 §3). 우리가
-          // 화면 기록을 재생하지 않는 근거다.
-          if (this.ptyProcess) this.repaint(msg.cols ?? 120, msg.rows ?? 30);
-          else void this.spawnPty(msg.cols ?? 120, msg.rows ?? 30);
+          // 웹뷰가 섰다. 창 크기를 받고 세션을 띄우거나 붙는다. snapshot이 그 크기에 맞춰 온다.
+          this.tab.fit = { cols: msg.cols, rows: msg.rows };
+          this.tab.attachView(this);
+          void (this.createIn && !this.tab.sessionId ? this.tab.create(this.createIn) : this.tab.open()).then(() => {
+            if (this.panelOpen && this.panel.active) this.tab.focus();
+          });
+          break;
+        case 'fit':
+          this.tab.fitChanged({ cols: msg.cols, rows: msg.rows });
           break;
         case 'focus':
           this.webviewFocused = !!msg.focused;
+          if (this.webviewFocused) this.tab.focus();
           break;
         case 'log':
           output.log(`[webview] ${msg.data}`);
@@ -383,38 +728,22 @@ export class ChatPanel {
           void this.handleAttachSave(msg.reqId, msg.name, msg.base64);
           break;
         case 'input':
-          // 기록은 transcript 파일에서 읽음(M2-5) — 입력은 PTY로만. CLI가 자기 transcript에 기록.
-          this.ptyProcess?.write(msg.data);
-          break;
-        case 'resize':
-          this.cols = msg.cols;
-          this.rows = msg.rows;
-          try {
-            this.ptyProcess?.resize(msg.cols, msg.rows);
-          } catch { /* pty may have exited */ }
-          if (this.ownerDir) {
-            void updateOwnerSize(this.ownerDir, msg.cols, msg.rows).catch(() => {
-              /* best-effort */
-            });
-          }
+          this.tab.input(msg.data);
           break;
         case 'getSessions':
-          this.handleGetSessions();
+          void this.handleGetSessions();
           break;
         case 'openSession':
-          void this.handleOpenSession(msg.workspaceId, msg.sessionId);
+          void this.runSessionCommand('agentbridge.openSession', msg.workspaceId, msg.sessionId);
           break;
         case 'renameSession':
-          void this.handleRenameSession(msg.workspaceId, msg.sessionId);
+          void this.runSessionCommand('agentbridge.renameSession', msg.workspaceId, msg.sessionId);
           break;
         case 'deleteSession':
-          void this.handleDeleteSession(msg.workspaceId, msg.sessionId);
-          break;
-        case 'newSession':
-          vscode.commands.executeCommand('agentbridge.newSession');
+          void this.runSessionCommand('agentbridge.deleteSession', msg.workspaceId, msg.sessionId);
           break;
         case 'newSessionWithModel':
-          vscode.commands.executeCommand('agentbridge.newSessionWithModel', msg.model);
+          void vscode.commands.executeCommand('agentbridge.newSessionWithModel', msg.model);
           break;
       }
     });
@@ -426,94 +755,109 @@ export class ChatPanel {
 
     this.panel.onDidChangeViewState((e) => {
       if (this.shouldLock) this.groupLocker.onViewState(e.webviewPanel.active);
-      if (e.webviewPanel.active && this.opts.sessionId) {
-        chatPanelEvents.fire({ sessionId: this.opts.sessionId });
+      if (e.webviewPanel.active) {
+        this.tab.focus();
+        if (this.tab.sessionId) chatPanelEvents.fire({ sessionId: this.tab.sessionId });
       }
     });
 
-    // 패널이 active 상태로 생성되었을 때 초기 fire — onDidChangeViewState는 변화만 감지하므로.
-    if (this.opts.sessionId && this.panel.active) {
+    // 활성인 채로 생긴 패널 — onDidChangeViewState는 변화만 알리므로 처음 상태는 직접 넘긴다.
+    if (this.tab.sessionId && this.panel.active) {
+      const sessionId = this.tab.sessionId;
       setTimeout(() => {
-        if (!this.disposed && this.opts.sessionId) {
-          chatPanelEvents.fire({ sessionId: this.opts.sessionId });
-        }
+        if (!this.disposed) chatPanelEvents.fire({ sessionId });
       }, 50);
     }
-    // 생성 직후 이미 active인 패널의 그룹 잠금 — onDidChangeViewState는 변화만 감지하므로
-    // 초기 상태는 직접 1회 전달한다. 단, 새 AB 컬럼을 만든 경우에만(shouldLock).
     if (this.shouldLock) this.groupLocker.onViewState(this.panel.active);
   }
 
+  // ─── TabView ───
+
+  post(msg: ToWebview): void {
+    if (this.panelOpen && !this.disposed) void this.panel.webview.postMessage(msg);
+  }
+
+  setTitle(title: string): void {
+    if (this.panelOpen && !this.disposed && title.trim()) this.panel.title = tabTitle(title);
+  }
+
+  close(): void {
+    if (this.panelOpen && !this.disposed) this.panel.dispose();
+  }
+
+  // ─── 옛 모듈(subagents·boardView·viewerPanel)이 부르는 자리. 그 모듈이 core로 옮겨 가면 지운다(B5-3·B6) ───
+
   get sessionId(): string {
-    return this.opts.sessionId ?? '';
+    return this.tab.sessionId ?? '';
   }
 
-  get model(): CliKind {
-    return this.opts.model ?? 'claude';
+  get model(): Harness {
+    return this.tab.harness ?? 'claude';
   }
 
-  onDispose(cb: () => void): void {
-    this.onDisposeCallback = cb;
+  get cwd(): string {
+    return this.tab.cwd ?? '';
   }
 
-  // ─── 닫기 전 확인 (0.5.0 W8, B-2) ────────────────────────────────────
+  get alive(): boolean {
+    return this.tab.running && !this.tab.ended;
+  }
+
+  sendPrompt(text: string): boolean {
+    return this.tab.sendPrompt(text);
+  }
+
+  markDeleted(): void {
+    this.tab.removed = true;
+  }
+
+  // preserveFocus를 켜면 이 탭이 자기 그룹에서 앞으로 나오되 키보드 포커스는 있던 자리에 남는다.
+  reveal(preserveFocus = false): void {
+    if (this.panelOpen && !this.disposed) this.panel.reveal(undefined, preserveFocus);
+  }
+
+  /** 확인 없이 탭을 닫고 세션에서 뗀다. */
+  dispose(): void {
+    this.tab.leave(!this.tab.removed);
+    this.close();
+  }
+
+  // ─── 닫기(spec/02 2.2절) ───
   //
-  // 웹뷰 탭의 닫기는 가로챌 수 없다. VS Code가 주는 것은 닫힌 뒤에 오는 onDidDispose 하나뿐이고
-  // 취소할 수 있는 이벤트가 없다. 그래서 순서를 뒤집는다 — 닫힌 직후에 묻고, 계속을 고르면
-  // 탭을 다시 연다. 죽이는 시점이 우리 손에 있어서 성립한다.
-  //
-  // 진행 중이 아니면 안 묻는다. 매번 물으면 확인 자체가 무시된다.
+  // 웹뷰 탭의 닫기는 가로챌 수 없다. VS Code가 주는 것은 닫힌 뒤에 오는 onDidDispose 하나뿐이다.
+  // 그래서 닫힌 직후에 묻고, 취소를 고르면 탭을 다시 연다. 세션은 core에 붙은 채 돈다.
   private async onPanelClosed(): Promise<void> {
     if (this.disposed) return;
-    // 창을 닫거나 IDE를 끄는 중이면 되돌릴 자리가 없다. 그 경로에서는 디스크도 안 읽는다.
-    const dying = shuttingDown || this.deletedExternally || !this.ptyProcess;
-    const turnRunning = !dying && (await this.isTurnRunning());
-    const decision = decideClose({
+    const result = await this.tab.requestClose({
       shuttingDown,
-      deletedExternally: this.deletedExternally,
-      hasPty: !!this.ptyProcess,
-      turnRunning,
       askDisabled: !vscode.workspace.getConfiguration('agentbridge').get<boolean>('session.confirmClose', true),
+      ask: async (title) => {
+        // '닫기'를 첫 단추로 둬 IDE의 기본 단추 색을 받는다. '취소'는 IDE가 붙이는 취소 자리를
+        // 대신해 Esc와 창 닫기도 '취소'가 된다.
+        const closeItem: vscode.MessageItem = { title: vscode.l10n.t('Close') };
+        const cancelItem: vscode.MessageItem = { title: vscode.l10n.t('Cancel'), isCloseAffordance: true };
+        const answer = await vscode.window.showWarningMessage(
+          vscode.l10n.t('"{0}" is still working. Close it anyway?', title),
+          { modal: true, detail: vscode.l10n.t('Closing ends the session and the turn in progress is lost.') },
+          closeItem,
+          cancelItem,
+        );
+        return answer === closeItem;
+      },
     });
-    if (decision === 'close') {
-      this.dispose();
-      return;
-    }
-    // '닫기'를 첫 버튼으로 둬 IDE의 기본 버튼 색을 받는다. '취소'는 IDE가 붙이는 취소 자리를
-    // 대신해 Esc와 창 닫기도 '취소'가 된다 (0.8.0 spec/02 §1).
-    const closeItem: vscode.MessageItem = { title: vscode.l10n.t('Close') };
-    const cancelItem: vscode.MessageItem = { title: vscode.l10n.t('Cancel'), isCloseAffordance: true };
-    const answer = await vscode.window.showWarningMessage(
-      vscode.l10n.t('"{0}" is still working. Close it anyway?', this.opts.terminalName),
-      { modal: true, detail: vscode.l10n.t('Closing ends the session and the turn in progress is lost.') },
-      closeItem,
-      cancelItem,
-    );
-    if (answer === closeItem) {
-      this.dispose();
+    if (result === 'closed') {
+      this.disposed = true;
+      panels.delete(this);
+      ChatPanel.untrack(this);
       return;
     }
     await this.reattach();
   }
 
-  // 상태 표시가 쓰는 판정을 그대로 쓴다 — 우리가 따로 매기는 값이 아니다.
-  private async isTurnRunning(): Promise<boolean> {
-    const { workspaceId, sessionId } = this.opts;
-    if (!workspaceId || !sessionId) return false;
-    try {
-      const wsDir = workspaceStore.getWorkspacePath(workspaceId);
-      const inputs = await readSessionActivityInputs(wsDir, sessionId);
-      return computeSessionActivity(inputs, Date.now()) === 'running';
-    } catch {
-      return false; // 판정할 수 없으면 묻지 않는다. 못 묻는 것이 잘못 막는 것보다 낫다
-    }
-  }
-
-  // 계속을 고른 경우. PTY는 아직 살아 있으므로 새 탭을 만들어 다시 붙인다. 화면은 웹뷰가
-  // 준비되면 크기 신호로 하니스가 스스로 다시 그린다.
-  // 닫히기 직전 자리에 다시 연다 (0.8.0 spec/02 §2). 확인 창이 떠 있던 동안 그룹 수는 이미 줄어
-  // 있다 — 닫힌 직후의 dispose 시점에는 아직 안 줄었을 때가 있다(research/02 §3).
+  // 취소를 고른 경우. 닫히기 직전 자리에 새 탭을 열고, 웹뷰가 서면 open으로 snapshot부터 다시 그린다.
+  // 확인 창이 떠 있던 동안 그룹 수는 이미 줄어 있다 — 닫힌 직후에는 아직 안 줄었을 때가 있다.
   private async reattach(): Promise<void> {
+    const assets = env!.assets;
     let plan = planRestore(this.place, vscode.window.tabGroups.all.length);
     if (plan.kind === 'insert') {
       try {
@@ -527,20 +871,10 @@ export class ChatPanel {
         plan = { kind: 'fallback' };
       }
     }
-    if (plan.kind === 'fallback') {
-      this.panel = (await ChatPanel.openWebview(this.extensionUri, this.opts, false)).panel;
-    } else {
-      this.panel = vscode.window.createWebviewPanel(
-        'agentbridge.chat',
-        tabTitle(this.opts.terminalName),
-        { viewColumn: plan.column, preserveFocus: false },
-        {
-          enableScripts: true,
-          retainContextWhenHidden: true,
-          localResourceRoots: ChatPanel.localRoots(this.extensionUri),
-        },
-      );
-    }
+    this.panel =
+      plan.kind === 'fallback'
+        ? (await ChatPanel.openWebview(assets, this.tab.title, false)).panel
+        : ChatPanel.createPanel(assets, this.tab.title, plan.column, false);
     this.panelOpen = true;
     this.wirePanel();
     try {
@@ -548,513 +882,99 @@ export class ChatPanel {
       if (plan.kind === 'join') {
         await vscode.commands.executeCommand('moveActiveEditor', { to: 'position', value: plan.index + 1 });
       } else if (plan.kind === 'insert') {
-        // 그룹을 잠갔는지는 API로 읽을 수 없다. 다시 만든 그룹은 새 AB 컬럼처럼 잠근다.
+        // 그룹을 잠갔는지는 API로 읽을 수 없다. 다시 만든 그룹은 새 칸처럼 잠근다.
         await vscode.commands.executeCommand('workbench.action.lockEditorGroup');
       }
     } catch (err) {
       output.warn(`다시 연 탭 자리 맞추기 실패: ${String(err)}`);
     }
-    output.log(`ChatPanel 재부착(${plan.kind}): ${this.opts.sessionId?.slice(0, 8)}`);
+    output.log(`세션 탭 다시 열기(${plan.kind}): ${this.sessionId.slice(0, 8)}`);
   }
 
-  // 크기 신호로 하니스가 화면 전체를 다시 그리게 한다. 같은 크기를 그대로 주면 신호가 안 가는
-  // 터미널이 있어 한 줄 줄였다가 되돌린다.
-  private repaint(cols: number, rows: number): void {
-    const pty = this.ptyProcess;
-    if (!pty) return;
-    try {
-      pty.resize(cols, Math.max(1, rows - 1));
-      setTimeout(() => {
-        try {
-          pty.resize(cols, rows);
-        } catch {
-          /* 그 사이 죽었다 */
-        }
-      }, 50);
-    } catch {
-      /* 그 사이 죽었다 */
-    }
-  }
+  // ─── 웹뷰 요청 ───
 
-  // 뷰어가 이 세션에 보낼 수 있는지 판정하는 값(0.7.0 HTML 뷰어). 세션 레코드에는 없고
-  // SpawnOptions에만 있다 — 격리 서브는 저장소 밖 worktree에서 돈다.
-  get cwd(): string {
-    return this.opts.cwd;
-  }
-
-  // 이 세션의 프로세스가 살아 있는가. `agent check`가 빈손으로 돌아올 때 "아직 일하는 중"과
-  // "신호 없이 끝남"을 가르는 재료다 (0.5.0 B-6).
-  get alive(): boolean {
-    return !!this.ptyProcess;
-  }
-
-  // 도는 세션에 지침을 더 보낸다 (0.5.0 B-6, `agent send`).
-  //
-  // 괄호 붙여넣기로 감싼다. 원문을 그대로 쓰면 agy가 조용히 버린다 — 입력줄이 빈 채로 남고
-  // 오류도 안 나서 화면만 보면 안 보낸 것과 구분되지 않는다(research 10 §2).
-  //
-  // 제출은 붙여넣기가 끝난 뒤에 따로 보낸다. 실측에서는 1초를 뒀는데 그건 사람이 보는 간격이라
-  // 여기서는 짧게 잡고, 게이트 1 라이브에서 이 값으로 세 하니스가 다 받는지 확인한다.
-  sendPrompt(text: string): boolean {
-    const pty = this.ptyProcess;
-    if (!pty || !text) return false;
-    pty.write(`\x1b[200~${text}\x1b[201~`);
-    setTimeout(() => {
-      try {
-        pty.write('\r');
-      } catch {
-        /* 그 사이 죽었다 */
-      }
-    }, SUBMIT_DELAY_MS);
-    return true;
-  }
-
-  // 슬래시 명령을 넣는다. sendPrompt와 달리 괄호 붙여넣기로 감싸지 않는다 — 붙여넣은 글은
-  // 명령이 아니라 모델에게 보낼 글로 받힐 수 있다.
-  sendCommand(text: string): void {
-    const pty = this.ptyProcess;
-    if (!pty || !text) return;
-    pty.write(text);
-    setTimeout(() => {
-      try {
-        pty.write('\r');
-      } catch {
-        /* 그 사이 죽었다 */
-      }
-    }, SUBMIT_DELAY_MS);
-  }
-
-  // preserveFocus를 켜면 이 탭이 자기 그룹에서 앞으로 나오되 키보드 포커스는 있던 자리에
-  // 남는다. 서브가 뜬 뒤 메인을 다시 앞으로 보낼 때 쓴다 (0.5.0 B-6).
-  reveal(preserveFocus = false): void {
-    this.panel.reveal(undefined, preserveFocus);
-  }
-
-  // 탭 제목 갱신 — 패널 생성 후 세션 이름이 바뀌면 호출(자기 세션 자동명명 또는 updateSessionTabTitle 경유).
-  // 빈 이름으로 탭을 비우지 않도록 가드(빈 rename은 degenerate edge).
-  setTabTitle(title: string): void {
-    if (this.disposed || !title.trim()) return;
-    this.panel.title = tabTitle(title);
-  }
-
-  // 이 탭에서 살아 있는 하니스 프로세스 (0.11.0 spec/03 §3 '켜진 세션'). PTY는 `exec`로 하니스가
-  // 되므로 PID가 하니스의 것이고, 기동 환경에는 agy 언어 서버 토큰이 있다.
-  harnessProcess(): HarnessProcess | undefined {
-    if (!this.ptyProcess || this.ptyExited) return undefined;
-    return { pid: this.ptyProcess.pid, env: this.opts.env };
-  }
-
-  private async spawnPty(cols: number, rows: number): Promise<void> {
-    const { command, args, cwd, env } = this.opts;
-
-    // 소유권 가드 (대화 분기 방지, core 공용) — 다른 프로세스(데스크탑/다른 호스트)가 이 세션을
-    // 라이브 소유 중이면 PTY를 띄우지 않는다. 상대가 닫으면 owner.json이 사라져 통과한다.
-    if (this.opts.workspaceId && this.opts.sessionId) {
-      const dir = workspaceStore.getSessionDir(this.opts.workspaceId, this.opts.sessionId);
-      const foreign = await readForeignOwner(dir);
-      if (foreign) {
-        const appName =
-          foreign.app === 'desktop'
-            ? vscode.l10n.t('the desktop app')
-            : vscode.l10n.t('the other extension');
-        output.log(`ChatPanel PTY spawn 거부 — 외부 소유(${appName}, pid=${foreign.pid})`);
-        this.panel.webview.postMessage({
-          type: 'output',
-          data: vscode.l10n.t(
-            '\r\n[AgentBridge] This session is in use by {0}.\r\nClose the session in the other app, then close and reopen this tab.\r\n',
-            appName,
-          ),
-        });
-        return;
-      }
-    }
-
-    output.log(`ChatPanel PTY spawn: ${command} ${args.join(' ')} (${cols}x${rows})`);
-
-    const ptyEnv = {
-      ...env,
-      LANG: 'en_US.UTF-8',
-      LC_ALL: 'en_US.UTF-8',
-      TERM: 'xterm-256color',
-      COLORTERM: 'truecolor',
-    };
-
-    // replay.log + owner.json — 두 앱이 같은 세션 디렉토리(V-12 결정적 ID)를 공유하므로
-    // 데스크탑과 동일한 raw replay.log를 기록하고, 이 세션이 *익스텐션에서 라이브*임을 표시.
-    // 소유 표지를 먼저 남기고 기록을 연다(0.8.0 spec/09 §2). 7일 보관 정리는 같은 잠금 안에서
-    // 소유자 유무를 보므로, 이 순서여야 막 열린 기록을 '소유자 없음'으로 보고 지우지 않는다.
-    // PTY를 띄우기 전에 마쳐 두어 onData 등록이 늦어지지 않게 한다.
-    if (this.opts.workspaceId && this.opts.sessionId) {
-      const dir = workspaceStore.getSessionDir(this.opts.workspaceId, this.opts.sessionId);
-      // 새 PTY는 기본 상태에서 시작한다. 이전 PTY가 종료 신호 없이 닫혀 남은 턴 시작 파일을
-      // 지운다. 소유권 가드를 통과한 실제 spawn에서만 돈다(reattach는 이 길을 타지 않는다).
-      await resetTurnState(dir);
-      try {
-        await acquireOwnership(dir, { app: 'extension', cols, rows });
-        this.ownerDir = dir;
-        this.replayStream = createWriteStream(replayLogPath(dir), { flags: 'a', encoding: 'utf8' });
-        this.replayStream.on('error', (err) => output.warn(`replay.log write error: ${String(err)}`));
-      } catch (err) {
-        // 표지를 못 남기면 기록 없이 띄운다 — 탭은 뜬다.
-        output.warn(`owner.json acquire 실패 — 화면 기록 없이 띄운다: ${String(err)}`);
-      }
-    }
-
-    try {
-      this.ensureSpawnHelperExecutable();
-      const shellCmd = quoteCommandLine([command, ...args]);
-      this.ptyProcess = pty.spawn('/bin/zsh', ['-lc', `exec ${shellCmd}`], {
-        name: 'xterm-256color',
-        cols,
-        rows,
-        cwd,
-        env: ptyEnv,
-      });
-
-      output.log(`ChatPanel PTY pid=${this.ptyProcess.pid}`);
-      this.ptyExited = false;
-
-      if (this.opts.model && this.opts.workspaceId && this.opts.sessionId && this.opts.turnSignalFilePath) {
-        // 턴 기록은 종료 훅 신호가 트리거다. 신호가 transcript 경로까지 실어 오므로 여기서
-        // modelSessionId를 넘길 필요가 없다 (0.5.0 A-2).
-        registerCapture({
-          workspaceId: this.opts.workspaceId,
-          sessionId: this.opts.sessionId,
-          model: this.opts.model,
-          workspacePath: this.opts.cwd,
-          signalFilePath: this.opts.turnSignalFilePath,
-          // 서브의 턴은 워크스페이스 직하가 아니라 그 세션 폴더에 쌓인다 (0.5.0 B-8).
-          subagent: !!this.opts.parentSessionId,
-        });
-        this.captureRegistered = true;
-      }
-
-      this.ptyProcess.onData((data) => {
-        // replay.log: RAW (필터 전 원본 — 데스크탑 ptySession과 동일 규약). 두 앱이 같은
-        // replay.log를 써야 어느 쪽 세션이든 상대가 미러링할 수 있다 (V-12 / Plan 2).
-        if (this.replayStream && !this.replayStream.destroyed) {
-          this.replayStream.write(data);
-        }
-        // 기록은 transcript 파일에서 읽음(M2-5) — 여기선 표시만(webview output). replay.log는 위에서 RAW 기록.
-        if (!this.disposed && data) {
-          this.panel.webview.postMessage({ type: 'output', data });
-        }
-      });
-
-      this.startModelSessionIdWatcher();
-      this.startHookErrorWatcher();
-      this.startCommandAfterTurnStart();
-
-      this.ptyProcess.onExit(({ exitCode, signal }) => {
-        output.log(`ChatPanel PTY exited: code=${exitCode} signal=${signal ?? 'none'}`);
-        this.ptyExited = true;
-        this.modelSessionWatchAbort?.abort();
-        this.hookErrorWatchAbort?.abort();
-        this.afterStartAbort?.abort();
-        if (this.replayStream && !this.replayStream.destroyed) {
-          this.replayStream.end();
-          this.replayStream = null;
-        }
-        if (this.ownerDir) {
-          // ownerDir를 먼저 null — 양보/종료 후 dispose()가 owner.json을 재-release해서
-          // 다음 소유자(인수한 데스크탑)의 owner.json을 지우는 일을 막는다 (Plan 2b 인수 순서).
-          const dir = this.ownerDir;
-          this.ownerDir = null;
-          void releaseOwnership(dir).catch(() => {
-            /* best-effort */
-          });
-        }
-        if (!this.disposed) {
-          this.panel.webview.postMessage({
-            type: 'output',
-            data: `\r\n[AgentBridge] Process exited (code=${exitCode}). Close this tab when ready.\r\n`,
-          });
-        }
-      });
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      output.error(`ChatPanel PTY spawn failed: ${msg}`);
-      // PTY보다 먼저 잡아 둔 기록과 소유 표지를 푼다 — 안 그러면 뜨지 않은 세션이 살아 있는 것으로 남는다.
-      if (this.replayStream && !this.replayStream.destroyed) {
-        this.replayStream.end();
-        this.replayStream = null;
-      }
-      if (this.ownerDir) {
-        const dir = this.ownerDir;
-        this.ownerDir = null;
-        void releaseOwnership(dir).catch(() => {
-          /* best-effort */
-        });
-      }
-      this.panel.webview.postMessage({
-        type: 'output',
-        data: `\r\n[AgentBridge] Failed to spawn: ${msg}\r\n`,
-      });
-    }
-  }
-
-  // codex/agy 세션 id 캡처 — spawn 직후 fire-and-forget.
-  // 훅이 <워크스페이스>/sessions/<세션 id>/captured.json에 native id를 쓰면 그것만 읽는다.
-  // 폴더를 뒤져 알아맞히는 경로는 두지 않는다 — 틀린 id는 없는 id보다 나쁘다 (spec A-1).
-  // 캡처되면 sessionRegistry.setModelSessionId로 영속화 → 다음 reopen에서 resume 인자 생성.
-  // 훅이 제 일을 못 했다는 사실을 드러낸다 (0.5.0 A-2). 폴백을 걷어낸 뒤로 이 상태를 덮어 줄
-  // 것이 없으므로, 조용히 절름발이로 도는 대신 UI에 띄운다.
-  private startHookErrorWatcher(): void {
-    const { workspaceId, sessionId, model } = this.opts;
-    if (!workspaceId || !sessionId || !model) return;
-    const ctrl = new AbortController();
-    this.hookErrorWatchAbort = ctrl;
-    const errorFilePath = resolveHookErrorFile(
-      workspaceStore.getWorkspacePath(workspaceId),
-      sessionId,
-    );
-    const watcher = watchHookErrors({
-      errorFilePath,
-      signal: ctrl.signal,
-      logger: { log: (m) => output.log(m), warn: (m) => output.warn(m) },
-      onError: (err) => setHookDisabled(workspaceId, model, err.message, 'runtime'),
-    });
-    ctrl.signal.addEventListener('abort', () => watcher.stop(), { once: true });
-  }
-
-  // 첫 턴이 시작된 뒤 명령 하나를 넣는다 (SpawnOptions.commandAfterTurnStart). 한 번만 쓴다 —
-  // PTY를 다시 띄워도 같은 명령을 또 넣지 않는다.
-  private startCommandAfterTurnStart(): void {
-    const { workspaceId, sessionId, commandAfterTurnStart } = this.opts;
-    if (!workspaceId || !sessionId || !commandAfterTurnStart) return;
-    this.opts.commandAfterTurnStart = undefined;
-    const ctrl = new AbortController();
-    this.afterStartAbort = ctrl;
-    void sendAfterTurnStart({
-      workspaceDir: workspaceStore.getWorkspacePath(workspaceId),
-      sessionId,
-      text: commandAfterTurnStart,
-      send: (text) => this.sendCommand(text),
-      signal: ctrl.signal,
-      logger: { log: (m) => output.log(m), warn: (m) => output.warn(m) },
-    });
-  }
-
-  private startModelSessionIdWatcher(): void {
-    const { workspaceId, sessionId, model, hookCaptureFilePath } = this.opts;
-    if (!workspaceId || !sessionId || !hookCaptureFilePath) return;
-    if (model !== 'codex' && model !== 'agy') return;
-
-    const ctrl = new AbortController();
-    this.modelSessionWatchAbort = ctrl;
-
-    void captureSessionIdFromHook({ captureFilePath: hookCaptureFilePath, signal: ctrl.signal })
-      .then((modelSessionId) => {
-        if (!modelSessionId) return;
-        void setModelSessionId(workspaceId, sessionId, modelSessionId)
-          // 하니스 세션이 생겼으니 넣지 않은 이름을 넣는다 (0.11.0 spec/03 §3).
-          .then(() => flushPendingTitle(workspaceId, sessionId))
-          .catch((err) => {
-            output.warn(`ChatPanel: setModelSessionId 실패 — ${String(err)}`);
-          });
-      })
-      .catch((err) => output.warn(`ChatPanel: ${model} 캡처 실패 — ${String(err)}`));
-  }
-
-  private ensureSpawnHelperExecutable(): void {
-    try {
-      const nodePtyPath = require.resolve('node-pty');
-      const prebuildsDir = join(nodePtyPath, '..', '..', 'prebuilds');
-      const helpers = [
-        join(prebuildsDir, 'darwin-arm64', 'spawn-helper'),
-        join(prebuildsDir, 'darwin-x64', 'spawn-helper'),
-      ];
-      for (const h of helpers) {
-        try { chmodSync(h, 0o755); } catch { /* may not exist */ }
-      }
-    } catch {
-      output.warn('Could not auto-fix spawn-helper permissions');
-    }
-  }
-
+  // 끌어 놓은 파일을 core에 저장하고 돌려받은 경로를 입력에 넣게 한다(spec/03 13.1절).
   private async handleAttachSave(reqId: string, name: string, base64: string): Promise<void> {
+    const workspaceId = env?.hub.api.workspace()?.workspaceId;
     try {
-      const { attachmentPathFor, writeAttachment } = await import('../core/attachmentStore');
-      const path = await import('path');
-      // 자리는 저장소 루트의 attachments/ 하나. 파일명 정리와 프로젝트 구분(경로 다이제스트)은
-      // attachmentPathFor가 맡는다.
-      const absPath = attachmentPathFor(this.opts.cwd, name);
-      await writeAttachment(absPath, base64);
-      // cwd 기준 relative — @ mention 단축용. 저장소가 프로젝트 밖이라 사실상 절대경로가 나간다.
-      const rel = path.relative(this.opts.cwd, absPath);
-      const useRel = rel && !rel.startsWith('..') && !path.isAbsolute(rel);
-      const insertPath = useRel ? rel : absPath;
+      if (!workspaceId) throw new Error('워크스페이스가 없다');
+      const { path: absPath } = await env!.hub.api.attachment.save({ workspaceId, name, dataBase64: base64 });
+      // 작업 폴더 안이면 상대 경로로 줄인다(@ 멘션 단축). 저장소가 프로젝트 밖이라 대개 절대 경로가 나간다.
+      const cwd = this.tab.cwd;
+      const rel = cwd ? path.relative(cwd, absPath) : '';
+      const insertPath = rel && !rel.startsWith('..') && !path.isAbsolute(rel) ? rel : absPath;
       output.log(`attachment saved: ${absPath} → "${insertPath}"`);
-      this.panel.webview.postMessage({ type: 'attachSaved', reqId, path: insertPath });
+      void this.panel.webview.postMessage({ type: 'attachSaved', reqId, path: insertPath });
     } catch (err) {
-      output.warn(`attachment save failed: ${err instanceof Error ? err.message : String(err)}`);
-      this.panel.webview.postMessage({ type: 'attachSaved', reqId, path: null });
+      output.warn(`attachment save failed: ${errorText(err)}`);
+      void this.panel.webview.postMessage({ type: 'attachSaved', reqId, path: null });
+    }
+  }
+
+  private async listSessions(): Promise<SessionListItem[]> {
+    const workspaceId = env?.hub.api.workspace()?.workspaceId;
+    if (!workspaceId) return [];
+    try {
+      return await env!.hub.api.session.list({ workspaceId });
+    } catch (e) {
+      output.warn(`세션 목록을 받지 못했다: ${errorText(e)}`);
+      return [];
     }
   }
 
   private async handleGetSessions(): Promise<void> {
-    const folderUri = vscode.workspace.workspaceFolders?.[0]?.uri;
-    if (!folderUri) {
-      this.panel.webview.postMessage({ type: 'sessions', sessions: [] });
+    const workspaceId = env?.hub.api.workspace()?.workspaceId ?? '';
+    const sessions = (await this.listSessions()).map((s) => ({
+      sessionId: s.sessionId,
+      workspaceId,
+      name: sessionLabel(s),
+      model: s.model ?? '',
+      active: s.running,
+      lastActiveAt: s.lastChattedAt ?? s.createdAt,
+    }));
+    void this.panel.webview.postMessage({ type: 'sessions', sessions });
+  }
+
+  // 웹뷰 메시지는 세션을 '지목'만 한다. 이 창 워크스페이스의 목록에 실재하는 세션일 때만 그 목록 줄로 명령을 부른다.
+  private async runSessionCommand(command: string, workspaceId: unknown, sessionId: unknown): Promise<void> {
+    if (workspaceId !== env?.hub.api.workspace()?.workspaceId) {
+      output.warn('chatPanel: webview 메시지의 workspaceId가 이 창 워크스페이스와 다르다 — 무시');
       return;
     }
-    const wid = workspaceStore.getOrCreateWorkspaceId(folderUri.fsPath);
-    const sessions = await getSessions(wid);
-    this.panel.webview.postMessage({ type: 'sessions', sessions });
-  }
-
-  // webview 메시지의 소유권 검증 (V-29) — 메시지는 세션을 "지목"만 할 수 있고, 실제 데이터는
-  // 전부 호스트 저장소에서 가져온다. 이 패널의 워크스페이스에 실재하는 세션만 통과.
-  // 정상 사용에선 검증 실패가 발생하지 않으므로, 경고 로그가 찍히면 그 자체가 이상 신호.
-  private async resolveOwnedSession(workspaceId: string, sessionId: string): Promise<SessionMeta | null> {
-    const folderUri = vscode.workspace.workspaceFolders?.[0]?.uri;
-    if (!folderUri) return null;
-    const ownWid = workspaceStore.getOrCreateWorkspaceId(folderUri.fsPath);
-    if (workspaceId !== ownWid) {
-      output.warn('chatPanel: webview 메시지의 workspaceId가 패널 워크스페이스와 불일치 — 무시');
-      return null;
+    const item = (await this.listSessions()).find((s) => s.sessionId === sessionId);
+    if (!item) {
+      output.warn('chatPanel: webview 메시지가 지목한 세션이 워크스페이스에 없다 — 무시');
+      return;
     }
-    const sessions = await getSessions(ownWid);
-    const session = sessions.find((s) => s.sessionId === sessionId) ?? null;
-    if (!session) {
-      output.warn('chatPanel: webview 메시지가 지목한 세션이 워크스페이스에 없음 — 무시');
-    }
-    return session;
-  }
-
-  private async handleOpenSession(workspaceId: string, sessionId: string): Promise<void> {
-    const session = await this.resolveOwnedSession(workspaceId, sessionId);
-    if (!session) return;
-    // 메시지의 model 값 대신 저장소의 세션 객체 전체를 전달 — modelSessionId(resume용)도 함께 간다.
-    vscode.commands.executeCommand('agentbridge.openSession', session);
-  }
-
-  private async handleRenameSession(workspaceId: string, sessionId: string): Promise<void> {
-    const session = await this.resolveOwnedSession(workspaceId, sessionId);
-    if (!session) return;
-    const newName = await vscode.window.showInputBox({ prompt: vscode.l10n.t('Session name'), value: session.name });
-    if (newName === undefined || !newName.trim()) return;
-    updateSessionTabTitle(sessionId, newName);
-    await renameSession(workspaceId, sessionId, newName);
-    this.handleGetSessions();
-  }
-
-  private async handleDeleteSession(workspaceId: string, sessionId: string): Promise<void> {
-    const session = await this.resolveOwnedSession(workspaceId, sessionId);
-    if (!session) return;
-    // 확인 모달에는 메시지가 주장한 이름이 아니라 저장소의 실제 이름을 띄운다 (이름표 바꿔치기 차단).
-    const answer = await vscode.window.showWarningMessage(vscode.l10n.t('Delete session "{0}"?', session.name), { modal: true }, vscode.l10n.t('Delete'));
-    if (answer !== vscode.l10n.t('Delete')) return;
-    const activePanel = activePanels.get(sessionId);
-    if (activePanel) activePanel.markDeleted();
-    if (activePanel && activePanel !== this) activePanel.dispose();
-    await deleteSession(workspaceId, sessionId);
-    this.handleGetSessions();
-    if (activePanel === this) this.panel.dispose();
-  }
-
-  dispose(): void {
-    if (this.disposed) return;
-    this.disposed = true;
-    ChatPanel.untrack(this);
-
-    if (this.opts.sessionId) activePanels.delete(this.opts.sessionId);
-
-    this.modelSessionWatchAbort?.abort();
-    this.hookErrorWatchAbort?.abort();
-    this.afterStartAbort?.abort();
-    void this.flushCapture(); // fire-and-forget finalize (마지막 턴 flush 보장은 disposeAndFlush).
-
-    if (this.replayStream && !this.replayStream.destroyed) {
-      this.replayStream.end();
-      this.replayStream = null;
-    }
-    if (this.ownerDir) {
-      void releaseOwnership(this.ownerDir).catch(() => {
-        /* best-effort */
-      });
-      this.ownerDir = null;
-    }
-
-    if (this.ptyProcess) {
-      try { this.ptyProcess.kill(); } catch { /* already exited */ }
-      // SIGKILL fallback after grace period. `disposed` guard above prevents re-entry,
-      // so we don't need to track the timer handle — fire-and-forget is intentional.
-      setTimeout(() => {
-        try { this.ptyProcess?.kill('SIGKILL' as unknown as string); } catch { /* gone */ }
-      }, 3000);
-    }
-
-    try { this.panel.dispose(); } catch { /* already disposed */ }
-
-    if (!this.deletedExternally) this.onDisposeCallback?.();
-  }
-
-  // 앱/익스텐션 종료(deactivate) 시 — 진행 중 turn을 flush 완료까지 await한 뒤 dispose (V-07).
-  // 일반 dispose()는 flushCapture()를 fire-and-forget으로 호출해 마지막 턴이 유실될 수 있음.
-  async disposeAndFlush(): Promise<void> {
-    if (this.disposed) return;
-    try {
-      await this.flushCapture();
-    } catch {
-      /* noop — flush 실패해도 종료는 진행 */
-    }
-    this.dispose();
-  }
-
-  // 캡처 세션 종료 + 마지막 열린 턴 flush. dispose/disposeAndFlush 양쪽에서 호출되나 1회만 수행.
-  private async flushCapture(): Promise<void> {
-    if (!this.captureRegistered || !this.opts.sessionId) return;
-    this.captureRegistered = false;
-    await unregisterCapture(this.opts.sessionId);
+    await vscode.commands.executeCommand(command, item);
+    if (command !== 'agentbridge.openSession' && this.panelOpen) await this.handleGetSessions();
   }
 
   private buildHtml(): string {
     const webview = this.panel.webview;
-    const xtermCss = webview.asWebviewUri(
-      vscode.Uri.joinPath(this.extensionUri, 'out', 'vendor', '@xterm', 'xterm', 'css', 'xterm.css'),
-    );
-    const xtermJs = webview.asWebviewUri(
-      vscode.Uri.joinPath(this.extensionUri, 'out', 'vendor', '@xterm', 'xterm', 'lib', 'xterm.js'),
-    );
-    const fitJs = webview.asWebviewUri(
-      vscode.Uri.joinPath(this.extensionUri, 'out', 'vendor', '@xterm', 'addon-fit', 'lib', 'addon-fit.js'),
-    );
-    const webglJs = webview.asWebviewUri(
-      vscode.Uri.joinPath(this.extensionUri, 'out', 'vendor', '@xterm', 'addon-webgl', 'lib', 'addon-webgl.js'),
-    );
-    const unicode11Js = webview.asWebviewUri(
-      vscode.Uri.joinPath(this.extensionUri, 'out', 'vendor', '@xterm', 'addon-unicode11', 'lib', 'addon-unicode11.js'),
-    );
+    const assets = env!.assets;
+    const vendor = (...seg: string[]) => webview.asWebviewUri(vscode.Uri.joinPath(assets, 'out', 'vendor', '@xterm', ...seg));
+    const xtermCss = vendor('xterm', 'css', 'xterm.css');
+    const xtermJs = vendor('xterm', 'lib', 'xterm.js');
+    const fitJs = vendor('addon-fit', 'lib', 'addon-fit.js');
+    const webglJs = vendor('addon-webgl', 'lib', 'addon-webgl.js');
+    const unicode11Js = vendor('addon-unicode11', 'lib', 'addon-unicode11.js');
     const nonce = getNonce();
-    const modelLabel = this.opts.model ? CLI_DISPLAY_NAME[this.opts.model] : 'CLI';
-    // TUI 부팅 대기 화면용 에셋 — agent 로고 + AgentBridge 마크(데스크톱과 공통 디자인).
-    const loadingModel = this.opts.model ?? 'claude';
-    const loadingLogo = webview.asWebviewUri(
-      vscode.Uri.joinPath(this.extensionUri, 'media', 'logos', `${loadingModel}.svg`),
-    );
+    const harness = this.tab.harness ?? 'claude';
+    const modelLabel = this.tab.harness ? CLI_DISPLAY_NAME[this.tab.harness] : 'CLI';
+    // TUI 부팅 대기 화면용 에셋 — 하니스 로고 + AgentBridge 마크(데스크톱과 공통 디자인).
+    const loadingLogo = webview.asWebviewUri(vscode.Uri.joinPath(assets, 'media', 'logos', `${harness}.svg`));
     // 브랜드 마크는 테마에 맞춰 변형 선택 — 컬러(주황/보라/파랑)는 유지, 계단 회색만 명/암 적응.
     const isLightTheme =
       vscode.window.activeColorTheme.kind === vscode.ColorThemeKind.Light ||
       vscode.window.activeColorTheme.kind === vscode.ColorThemeKind.HighContrastLight;
     const brandMark = webview.asWebviewUri(
-      vscode.Uri.joinPath(this.extensionUri, 'media', isLightTheme ? 'icon-light.svg' : 'icon-dark.svg'),
+      vscode.Uri.joinPath(assets, 'media', isLightTheme ? 'icon-light.svg' : 'icon-dark.svg'),
     );
 
-    // VS Code 재시작 시 panel을 복구하기 위한 최소 state. serializer.deserializeWebviewPanel에서
-    // 다시 받아 buildOpts로 재구성한다.
-    // '<'를 유니코드 이스케이프 표기로 치환 — 값에 닫는 script 태그가 들어와도 블록을 탈출하지 못하게 (V-28).
-    const restoreState = JSON.stringify({
-      sessionId: this.opts.sessionId ?? null,
-      model: this.opts.model ?? null,
-      workspaceId: this.opts.workspaceId ?? null,
-      modelSessionId: this.opts.modelSessionId ?? null,
-      terminalName: this.opts.terminalName,
-    }).replace(/</g, '\\u003c');
-
-    // webview script 안 JS 문자열로 끼워 넣는 자기 세션 ID — JSON.stringify로 따옴표/역슬래시를
-    // 안전한 리터럴로 만들고, <까지 치환해 script 탈출을 차단 (V-28).
-    const ownSessionIdJs = JSON.stringify(this.opts.sessionId ?? '').replace(/</g, '\\u003c');
+    // 창을 다시 열 때 탭을 되살리는 상태. 세션 id는 새 세션이면 create 답 뒤에 'state' 메시지로 온다.
+    // '<'를 유니코드 이스케이프로 바꿔 값이 script 블록을 벗어나지 못하게 한다.
+    const restoreState = JSON.stringify(this.tab.restoreState()).replace(/</g, '\\u003c');
 
     return /*html*/ `<!DOCTYPE html>
 <html lang="en">
@@ -1355,7 +1275,7 @@ export class ChatPanel {
     .ab-loading-sub { font-size: 11.5px; color: var(--vscode-descriptionForeground); letter-spacing: 0.01em; }
   </style>
 </head>
-<body data-model="${this.opts.model ?? 'claude'}">
+<body data-model="${harness}">
   <div class="sp-overlay" id="spOverlay"></div>
   <div class="header">
     <span class="title">AgentBridge</span>
@@ -1417,7 +1337,9 @@ export class ChatPanel {
   <script nonce="${nonce}" src="${unicode11Js}"></script>
   <script nonce="${nonce}">
     const vscode = acquireVsCodeApi();
-    vscode.setState(${restoreState});
+    const restored = ${restoreState};
+    if (restored) vscode.setState(restored);
+    let ownSessionId = restored ? restored.sessionId : '';
 
     // VS Code 테마 변수를 읽어 xterm theme 객체를 구성. IDE 테마가 바뀌면 MutationObserver가
     // body의 style/class 변화를 감지해 term.options.theme를 다시 할당, 라이브로 색상 갱신.
@@ -1491,8 +1413,6 @@ export class ChatPanel {
       console.warn('WebGL addon failed, using canvas renderer', e);
     }
 
-    fitAddon.fit();
-
     // Shift+Enter → Option+Enter(\\x1b\\r) 매핑. 한글 IME race 회피 상태 머신 — 원본 AgentBridge
     // (02_AgentBridge_App/src/renderer/src/components/XtermView.tsx)에서 그대로 포팅.
     // 한글 조합 중에는 newline을 보류하고 composition commit이 PTY로 빠져나간 직후 송신해야
@@ -1557,17 +1477,59 @@ export class ChatPanel {
       return false;
     });
 
-    // 패널 드래그 중 fit()은 매 프레임 발화한다. 매번 호스트로 resize를 보내면 PTY SIGWINCH가
-    // 연발되어 CLI가 중간 폭마다 화면을 다시 그리며 스크롤백에 깨진 조각이 누적된다.
-    // → fit()은 즉시(캔버스는 패널을 따라감), 호스트 통보만 trailing debounce로 마지막 1회.
-    const PTY_RESIZE_DEBOUNCE_MS = 200;
-    let ptyResizeTimer = null;
-    term.onResize(({ cols, rows }) => {
-      if (ptyResizeTimer) clearTimeout(ptyResizeTimer);
-      ptyResizeTimer = setTimeout(() => {
-        ptyResizeTimer = null;
-        vscode.postMessage({ type: 'resize', cols, rows });
-      }, PTY_RESIZE_DEBOUNCE_MS);
+
+    // PTY 크기로 그린다(spec/03 7.3절). 창이 더 크면 남는 자리를 비우고(왼쪽 위에 붙인다), 더 작으면 글자를
+    // 줄여 전체를 넣는다. 창 크기(기본 글자 크기로 들어가는 열·행)는 따로 호스트에 알린다 — core가 크기 주인을
+    // 정해 PTY 크기를 바꾸고 session.size로 알려 준다.
+    const BASE_FONT_SIZE = 13;
+    const MIN_FONT_SIZE = 6;
+    let ptyCols = 0;
+    let ptyRows = 0;
+    function baseFit() {
+      if (term.options.fontSize !== BASE_FONT_SIZE) term.options.fontSize = BASE_FONT_SIZE;
+      const d = fitAddon.proposeDimensions();
+      return d && d.cols > 0 && d.rows > 0 ? { cols: d.cols, rows: d.rows } : null;
+    }
+    function layout() {
+      const fit = baseFit();
+      if (!ptyCols || !ptyRows) {
+        if (fit && (term.cols !== fit.cols || term.rows !== fit.rows)) term.resize(fit.cols, fit.rows);
+        return fit;
+      }
+      if (fit && (ptyCols > fit.cols || ptyRows > fit.rows)) {
+        // 글자 크기를 바꾸면 xterm이 그 자리에서 칸 크기를 다시 잰다. 어림한 크기에서 시작해 들어갈 때까지 줄인다.
+        let size = Math.max(MIN_FONT_SIZE, Math.floor(BASE_FONT_SIZE * Math.min(fit.cols / ptyCols, fit.rows / ptyRows) * 2) / 2);
+        term.options.fontSize = size;
+        for (;;) {
+          const d = fitAddon.proposeDimensions();
+          if (!d || (d.cols >= ptyCols && d.rows >= ptyRows) || size <= MIN_FONT_SIZE) break;
+          size = Math.max(MIN_FONT_SIZE, size - 0.5);
+          term.options.fontSize = size;
+        }
+      }
+      if (term.cols !== ptyCols || term.rows !== ptyRows) term.resize(ptyCols, ptyRows);
+      return fit;
+    }
+    function setPtySize(cols, rows) {
+      ptyCols = cols;
+      ptyRows = rows;
+      layout();
+    }
+
+    // 창 크기를 끄는 중에는 매 프레임 바뀐다. 그때마다 알리면 PTY 크기가 연달아 바뀌어 하니스가 중간 폭마다
+    // 화면을 다시 그리고 스크롤백에 깨진 조각이 쌓인다. 그리기는 바로 하고 알림은 마지막 한 번만 한다.
+    const FIT_NOTIFY_DEBOUNCE_MS = 200;
+    let fitTimer = null;
+    let lastFit = null;
+    window.addEventListener('resize', () => {
+      const fit = layout();
+      if (fitTimer) clearTimeout(fitTimer);
+      fitTimer = setTimeout(() => {
+        fitTimer = null;
+        if (!fit || (lastFit && lastFit.cols === fit.cols && lastFit.rows === fit.rows)) return;
+        lastFit = fit;
+        vscode.postMessage({ type: 'fit', cols: fit.cols, rows: fit.rows });
+      }, FIT_NOTIFY_DEBOUNCE_MS);
     });
 
     // Shift+Drag-and-drop file attach — document-level capture phase로 IDE 핸들러보다 먼저 가로채야 작동.
@@ -1764,9 +1726,6 @@ export class ChatPanel {
       });
     }, true);
 
-    window.addEventListener('resize', () => {
-      fitAddon.fit();
-    });
 
     // --- Panels ---
     const sessionPanel = document.getElementById('sessionPanel');
@@ -1795,7 +1754,7 @@ export class ChatPanel {
       }
       spList.innerHTML = sessions.map(s => {
         const desc = s.active ? 'active' : (s.lastActiveAt || '');
-        return '<div class="sp-item' + (s.sessionId === ${ownSessionIdJs} ? ' active' : '') + '" data-sid="' + esc(s.sessionId) + '" data-wid="' + esc(s.workspaceId) + '" data-model="' + esc(s.model) + '">'
+        return '<div class="sp-item' + (s.sessionId === ownSessionId ? ' active' : '') + '" data-sid="' + esc(s.sessionId) + '" data-wid="' + esc(s.workspaceId) + '" data-model="' + esc(s.model) + '">'
           + '<span class="sp-item-name">' + esc(s.name) + '</span>'
           + '<span class="sp-item-desc">' + esc(desc) + '</span>'
           + '<div class="sp-item-actions">'
@@ -1865,14 +1824,38 @@ export class ChatPanel {
       toggleModelPanel(false);
     });
 
+    // PTY 출력은 base64 바이트다. 바이트 그대로 넘기면 xterm이 조각 사이에 걸친 UTF-8 글자를 이어 읽는다.
+    function b64ToBytes(s) {
+      const bin = atob(s);
+      const bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+      return bytes;
+    }
+    function hideLoading() {
+      const loadingEl = document.getElementById('ab-loading');
+      if (loadingEl) loadingEl.classList.add('hidden');
+    }
+
     window.addEventListener('message', (e) => {
       const msg = e.data;
-      if (msg.type === 'output') {
-        const loadingEl = document.getElementById('ab-loading');
-        if (loadingEl) loadingEl.classList.add('hidden');
+      if (msg.type === 'snapshot') {
+        // snapshot은 그 시점 화면 전체다. PTY 크기로 맞추고 지운 뒤 그린다. 출력이 있었던 세션이면 부팅 대기 화면을 거둔다.
+        setPtySize(msg.cols, msg.rows);
+        term.reset();
+        term.write(b64ToBytes(msg.data));
+        if (msg.seq > 0) hideLoading();
+      } else if (msg.type === 'output') {
+        hideLoading();
+        term.write(b64ToBytes(msg.data));
+      } else if (msg.type === 'text') {
+        hideLoading();
         term.write(msg.data);
-      }
-      if (msg.type === 'sessions') {
+      } else if (msg.type === 'size') {
+        setPtySize(msg.cols, msg.rows);
+      } else if (msg.type === 'state') {
+        vscode.setState(msg.state);
+        ownSessionId = msg.state.sessionId;
+      } else if (msg.type === 'sessions') {
         allSessions = msg.sessions || [];
         const q = spSearchInput.value.toLowerCase();
         const filtered = q ? allSessions.filter(s => s.name.toLowerCase().includes(q)) : allSessions;
@@ -1880,7 +1863,8 @@ export class ChatPanel {
       }
     });
 
-    vscode.postMessage({ type: 'ready', cols: term.cols, rows: term.rows });
+    lastFit = layout() || { cols: 120, rows: 30 };
+    vscode.postMessage({ type: 'ready', cols: lastFit.cols, rows: lastFit.rows });
   </script>
 </body>
 </html>`;
@@ -1892,9 +1876,7 @@ function getNonce(): string {
   return randomBytes(16).toString('base64');
 }
 
-// 호스트 쪽 HTML 이스케이프 — webview HTML 템플릿에 끼워 넣는 표시값은 모두 이 함수를 거친다.
-// 현재 끼워 넣는 값(CLI_DISPLAY_NAME enum, terminalName)은 코드가 만드는 고정값이지만,
-// 값의 출처가 바뀌어도 안전하도록 방어 계층을 유지한다 (V-28).
+// 호스트 쪽 HTML 이스케이프 — 웹뷰 HTML 템플릿에 끼워 넣는 표시값은 모두 이 함수를 거친다.
 function escapeHtml(s: string): string {
   return s
     .replace(/&/g, '&amp;')
@@ -1904,5 +1886,164 @@ function escapeHtml(s: string): string {
     .replace(/'/g, '&#39;');
 }
 
-/** 세션 탭 관련 명령·serializer 등록 자리. 채우는 것은 B5-2다. */
-export function registerSessionTabs(_context: vscode.ExtensionContext, _api: import('../core/coreApi').CoreApi): void {}
+// ─── 등록 ───
+
+interface ModelChoice extends vscode.QuickPickItem {
+  model: Harness;
+}
+
+const MODEL_CHOICES: ModelChoice[] = [
+  { label: 'Claude', description: 'Anthropic Claude Code', model: 'claude' },
+  { label: 'Codex', description: 'OpenAI Codex CLI', model: 'codex' },
+  { label: 'Antigravity', description: 'Antigravity CLI', model: 'agy' },
+];
+
+function timeAgo(iso: string): string {
+  const diff = Date.now() - new Date(iso).getTime();
+  const mins = Math.floor(diff / 60_000);
+  if (mins < 1) return 'just now';
+  if (mins < 60) return `${mins}m ago`;
+  const hours = Math.floor(mins / 60);
+  if (hours < 24) return `${hours}h ago`;
+  return `${Math.floor(hours / 24)}d ago`;
+}
+
+/** 세션 탭 명령·serializer와 core 이벤트(spec/03 5.5절)를 잇는다. */
+export function registerSessionTabs(context: vscode.ExtensionContext, api: CoreApi): void {
+  const hub = new TabHub(api);
+  env = { hub, assets: assetRootUri(context.extensionUri) };
+
+  const listSessions = async (): Promise<SessionListItem[]> => {
+    const workspaceId = api.workspace()?.workspaceId;
+    return workspaceId ? api.session.list({ workspaceId }) : [];
+  };
+
+  // 그 세션의 탭을 앞으로 가져오거나 새로 연다. background면 열기만 하고 초점은 옮기지 않는다(session.openTab).
+  // 같은 세션을 동시에 두 번 열지 않게 여는 중인 것을 쥔다.
+  const opening = new Map<string, Promise<void>>();
+  const showSession = (
+    sessionId: string,
+    background: boolean,
+    known?: Partial<SessionListItem>,
+  ): Promise<void> => {
+    const existing = getActivePanel(sessionId);
+    if (existing) {
+      if (!background) existing.reveal(false);
+      return Promise.resolve();
+    }
+    const pending = opening.get(sessionId);
+    if (pending) return pending;
+    const run = (async () => {
+      let item: Partial<SessionListItem> | undefined = known;
+      if (item?.model === undefined) {
+        try {
+          item = (await listSessions()).find((s) => s.sessionId === sessionId) ?? item;
+        } catch (e) {
+          output.warn(`세션 목록을 받지 못했다: ${errorText(e)}`);
+        }
+      }
+      const harness = item?.model ?? null;
+      await ChatPanel.open({
+        sessionId,
+        harness,
+        title: sessionLabel({ title: item?.title, model: harness }),
+        preserveFocus: background,
+      });
+    })().finally(() => opening.delete(sessionId));
+    opening.set(sessionId, run);
+    return run;
+  };
+
+  const startNew = async (harness: Harness): Promise<void> => {
+    const folder = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
+    if (!folder) {
+      void vscode.window.showWarningMessage(vscode.l10n.t('AgentBridge: Open a workspace folder first.'));
+      return;
+    }
+    output.log(`New session [${harness}]: cwd=${folder}`);
+    await ChatPanel.open({ harness, title: CLI_DISPLAY_NAME[harness], preserveFocus: false, createIn: folder });
+  };
+
+  context.subscriptions.push(
+    ...hub.wire({
+      reveal: (sessionId) => void showSession(sessionId, false),
+      openTab: (sessionId) => void showSession(sessionId, true),
+      listed: (items) => void syncIsolatedTrees(items),
+    }),
+
+    vscode.commands.registerCommand('agentbridge.newSession', async () => {
+      const picked = await vscode.window.showQuickPick<ModelChoice>(MODEL_CHOICES, {
+        placeHolder: vscode.l10n.t('Select a model to start'),
+      });
+      if (picked) await startNew(picked.model);
+    }),
+
+    // 탭 머리 아이콘의 고르기 창은 모델 셋 아래에 '보드 열기'를 둔다. 왼쪽 목록 머리에는 보드 열기
+    // 단추가 따로 있어 ＋의 창(agentbridge.newSession)에는 넣지 않는다.
+    vscode.commands.registerCommand('agentbridge.newSessionFromTab', async () => {
+      const openBoard: vscode.QuickPickItem = { label: `$(robot) ${vscode.l10n.t('Open Board')}` };
+      const picked = await vscode.window.showQuickPick<ModelChoice | vscode.QuickPickItem>(
+        [...MODEL_CHOICES, { label: '', kind: vscode.QuickPickItemKind.Separator }, openBoard],
+        { placeHolder: vscode.l10n.t('Select a model to start') },
+      );
+      if (!picked) return;
+      if (picked === openBoard) {
+        void vscode.commands.executeCommand('agentbridge.openBoard');
+        return;
+      }
+      await startNew((picked as ModelChoice).model);
+    }),
+
+    // 탭 머리의 모델 고르기 창이 부르는 내부 명령(매니페스트에 없다).
+    vscode.commands.registerCommand('agentbridge.newSessionWithModel', async (model: Harness) => {
+      if (HARNESSES.includes(model)) await startNew(model);
+    }),
+
+    // 인자는 `{ sessionId }`면 된다. 세션 목록 줄(SessionListItem)을 그대로 넘겨도 된다.
+    vscode.commands.registerCommand('agentbridge.openSession', async (arg?: Partial<SessionListItem>) => {
+      if (!arg?.sessionId) return;
+      await showSession(arg.sessionId, false, arg);
+    }),
+
+    vscode.commands.registerCommand('agentbridge.selectSession', async () => {
+      if (!vscode.workspace.workspaceFolders?.[0]) {
+        void vscode.window.showWarningMessage(vscode.l10n.t('AgentBridge: Open a workspace folder first.'));
+        return;
+      }
+      let sessions: SessionListItem[];
+      try {
+        sessions = await listSessions();
+      } catch (e) {
+        output.warn(`세션 목록을 받지 못했다: ${errorText(e)}`);
+        return;
+      }
+      if (sessions.length === 0) {
+        void vscode.window.showInformationMessage(vscode.l10n.t('No sessions yet. Create one first.'));
+        return;
+      }
+      interface SessionChoice extends vscode.QuickPickItem {
+        session: SessionListItem;
+      }
+      const items: SessionChoice[] = sessions.map((s) => ({
+        label: sessionLabel(s),
+        description: `${s.model ? CLI_DISPLAY_NAME[s.model] : 'Terminal'} · ${s.running ? 'active' : timeAgo(s.lastChattedAt ?? s.createdAt)}`,
+        session: s,
+      }));
+      const picked = await vscode.window.showQuickPick(items, { placeHolder: vscode.l10n.t('Select a session') });
+      if (picked) await showSession(picked.session.sessionId, false, picked.session);
+    }),
+
+    // 창을 다시 열 때 열려 있던 탭을 되살린다. 웹뷰가 서면 session.open으로 붙는다 — 살아 있으면 다시 붙고,
+    // 끝났으면 core가 이어 연다(spec/03 7.4절). 그 사이 지워진 세션은 not-found로 탭을 닫는다.
+    vscode.window.registerWebviewPanelSerializer('agentbridge.chat', {
+      async deserializeWebviewPanel(panel: vscode.WebviewPanel, raw: unknown): Promise<void> {
+        const state = parseRestoreState(raw);
+        if (!state || !vscode.workspace.workspaceFolders?.[0] || getActivePanel(state.sessionId)) {
+          panel.dispose();
+          return;
+        }
+        ChatPanel.revive(panel, state);
+      },
+    }),
+  );
+}

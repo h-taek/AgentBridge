@@ -7,7 +7,7 @@ import { CoreClient } from './core/coreClient';
 import { createCoreApi } from './core/coreApi';
 import { coreLocation, readVersion, selfInstall, spawnServe } from './core/coreInstall';
 import * as output from './log/output';
-import { registerSessionTabs } from './views/chatPanel';
+import { markShuttingDown, registerSessionTabs } from './views/chatPanel';
 import { registerSidebar } from './views/sidebar';
 
 export function activate(context: vscode.ExtensionContext): void {
@@ -71,6 +71,11 @@ export function activate(context: vscode.ExtensionContext): void {
 
   registerSessionTabs(context, api);
   registerSidebar(context, api, join(loc.root, 'settings.json'));
+}
+
+// 창이 내려가는 중이다. 이때 닫히는 세션 탭에는 닫기 확인을 띄우지 않는다(연결이 끊기며 core가 뗀다).
+export function deactivate(): void {
+  markShuttingDown();
 }
 
 function detectApp(): App {
