@@ -13,7 +13,6 @@
 
 pub mod args;
 pub mod cleanup;
-mod codex_config;
 pub mod names;
 pub(crate) mod report;
 
@@ -608,15 +607,13 @@ async fn discard_tree(repo: &Path, tree: &Path, name: &str) {
 pub const DEFAULT_EFFORT: &str = "high";
 
 /// 모델을 준 하니스만 목록으로 검사하고(하나라도 걸리면 오류 문구들), 하니스마다 띄울 effort를 정한다(spec/02 4.9절):
-/// 준 effort가 있으면 그것, 아니면 띄울 모델(준 모델, 없으면 `defaults`의 하니스 설정 기본 모델)의 effort 목록에 `high`가
-/// 있을 때 `high`(없거나 effort를 받지 않는 모델이면 effort 없이). 기본 모델을 모르거나, 그 목록을 받지 못했거나, 목록에서
-/// 그 모델을 찾지 못하면 `high`다 — 기본 모델은 검사 대상이 아니라 조회 실패로 띄우기를 막지 않는다. 목록 조회는
-/// `lookup`(시험이 바꿔 끼운다)으로 모델을 준 하니스와 기본 모델을 아는 하니스마다 동시에 한다.
+/// 준 effort가 있으면 그것, 모델을 줬으면 그 모델의 effort 목록에 `high`가 있을 때 `high`(없거나 effort를 받지 않는
+/// 모델이면 effort 없이), 모델을 주지 않았으면 목록을 보지 않고 `high`. 목록 조회는 `lookup`(시험이 바꿔 끼운다)으로
+/// 모델을 준 하니스마다 동시에 한다.
 async fn check_models<F, Fut>(
     harnesses: &[Harness],
     models: &BTreeMap<Harness, String>,
     efforts: &BTreeMap<Harness, String>,
-    defaults: &BTreeMap<Harness, String>,
     lookup: F,
 ) -> Result<BTreeMap<Harness, String>, CoreError>
 where
@@ -629,7 +626,7 @@ where
     let asked: std::collections::BTreeSet<Harness> = harnesses
         .iter()
         .copied()
-        .filter(|h| models.contains_key(h) || defaults.contains_key(h))
+        .filter(|h| models.contains_key(h))
         .collect();
     for h in asked {
         let f = lookup(h);
@@ -660,84 +657,19 @@ where
     let mut out = BTreeMap::new();
     for h in harnesses {
         let rows = listed.get(h).and_then(|rows| rows.as_ref().ok());
-        let accepts_default = |row: &crate::models::ListedModel| {
-            row.efforts
-                .iter()
-                .any(|e| e == DEFAULT_EFFORT)
-                .then(|| DEFAULT_EFFORT.to_owned())
-        };
-        let effort = match (efforts.get(h), models.get(h), defaults.get(h)) {
-            (Some(e), _, _) => Some(e.clone()),
-            (None, Some(m), _) => rows
+        let effort = match (efforts.get(h), models.get(h)) {
+            (Some(e), _) => Some(e.clone()),
+            (None, Some(m)) => rows
                 .and_then(|rows| rows.iter().find(|r| &r.id == m))
-                .and_then(accepts_default),
-            (None, None, Some(d)) => match rows.and_then(|rows| find_default(rows, d)) {
-                Some(row) => accepts_default(row),
-                None => Some(DEFAULT_EFFORT.to_owned()),
-            },
-            (None, None, None) => Some(DEFAULT_EFFORT.to_owned()),
+                .filter(|row| row.efforts.iter().any(|e| e == DEFAULT_EFFORT))
+                .map(|_| DEFAULT_EFFORT.to_owned()),
+            (None, None) => Some(DEFAULT_EFFORT.to_owned()),
         };
         if let Some(e) = effort {
             out.insert(*h, e);
         }
     }
     Ok(out)
-}
-
-/// 목록에서 하니스 설정의 기본 모델 행. 설정에는 전체 이름, 별칭(claude `opus`), effort 꼬리가 붙은 id(agy
-/// `<이름>-<effort>`)가 적힐 수 있다.
-fn find_default<'a>(
-    rows: &'a [crate::models::ListedModel],
-    model: &str,
-) -> Option<&'a crate::models::ListedModel> {
-    rows.iter().find(|r| {
-        r.id == model
-            || r.aliases.iter().any(|a| a == model)
-            || r.efforts.iter().any(|e| format!("{}-{e}", r.id) == model)
-    })
-}
-
-/// `--model` 없이 띄울 하니스의 설정 기본 모델(research/03 3절 표의 '정하는 곳'): claude `settings.json`의 `model`,
-/// codex `config.toml`(`launch_args`는 설정 `launchArgs.codex`: 적용될 프로필을 고른다. [`codex_config::default_model`]),
-/// agy `antigravity-cli/settings.json`의 `model`. 못 읽거나 없으면 없다.
-fn settings_default_model(
-    home: &crate::paths::HomeEnv,
-    h: Harness,
-    launch_args: &[String],
-) -> Option<String> {
-    let json_model = |p: PathBuf| {
-        let v: serde_json::Value = serde_json::from_slice(&std::fs::read(p).ok()?).ok()?;
-        v["model"]
-            .as_str()
-            .map(str::trim)
-            .filter(|m| !m.is_empty())
-            .map(str::to_owned)
-    };
-    match h {
-        Harness::Claude => json_model(home.claude_dir().join("settings.json")),
-        Harness::Agy => json_model(home.gemini_dir().join("antigravity-cli/settings.json")),
-        Harness::Codex => {
-            // 실제 기동에 넘기는 인자만 본다(금지 인자는 기동 때 빠진다).
-            let kept = crate::launch_args::filter_launch_args(h, launch_args).kept;
-            // `--profile <이름>`은 `~/.codex/<이름>.config.toml`(파일형 프로필)에도 적용된다. 그 파일의 `model`이 가장 앞선다
-            // (그다음 `[profiles.<이름>]`, 맨 위 `model`). 우선순위는 근거 없이 고른 순서다(research/01 3절은 파일이 적용된다는 것까지).
-            if let Some(name) = codex_config::launch_profile_name(&kept)
-                .filter(|n| !n.is_empty() && !n.contains(['/', '\\']) && n != "..")
-            {
-                let file = home.codex_dir().join(format!("{name}.config.toml"));
-                if let Ok(text) = std::fs::read_to_string(file) {
-                    match codex_config::file_profile_model(&text) {
-                        codex_config::FileProfileModel::Set(m) => return Some(m),
-                        codex_config::FileProfileModel::Unknown => return None,
-                        codex_config::FileProfileModel::Unset => {}
-                    }
-                }
-            }
-            let toml =
-                std::fs::read_to_string(home.codex_dir().join("config.toml")).unwrap_or_default();
-            codex_config::default_model(&toml, &kept)
-        }
-    }
 }
 
 /// 실제 하니스에서 모델 목록을 받는다.
@@ -807,22 +739,10 @@ async fn agent_start(c: CliCtx, args: Vec<String>) -> Result<String, CoreError> 
     ) {
         return Err(CoreError::not_allowed(NESTED_REFUSAL));
     }
-    let settings = core.settings();
-    let defaults = req
-        .harnesses
-        .iter()
-        .copied()
-        .filter(|h| !req.models.contains_key(h))
-        .filter_map(|h| {
-            let model = settings_default_model(core.home(), h, settings.launch_args(h))?;
-            Some((h, model))
-        })
-        .collect();
     let efforts = check_models(
         &req.harnesses,
         &req.models,
         &req.efforts,
-        &defaults,
         lookup_models(core),
     )
     .await?;
@@ -1490,17 +1410,16 @@ mod tests {
         pairs.iter().map(|(h, v)| (*h, (*v).to_owned())).collect()
     }
 
-    // 잡는 결함: `--effort`를 생략한 서브를 effort 없이 띄우거나, 모델이 받지 않는 high를 넘기거나, 모델도 설정 기본 모델도
-    // 없는 하니스까지 목록을 조회하거나, 준 effort를 기본값으로 덮는다.
-    // 기대값 출처: spec/02 4.9절 '모델과 effort'(생략하면 high, 기본 모델로 뜰 때도 같다, 그 모델의 effort 목록에 high가
-    // 없으면 effort 없이, 모델을 받은 하니스만 목록을 받아 검사).
+    // 잡는 결함: `--effort`를 생략한 서브를 effort 없이 띄우거나, 모델이 받지 않는 high를 넘기거나, 모델을 주지 않은
+    // 하니스까지 목록을 조회하거나, 준 effort를 기본값으로 덮는다.
+    // 기대값 출처: spec/02 4.9절 '모델과 effort'(생략하면 high, 준 모델의 effort 목록에 high가 없으면 effort 없이,
+    // --model이 없으면 목록을 보지 않고 high, 모델을 받은 하니스만 목록을 받아 검사).
     #[tokio::test]
     async fn launch_effort_defaults_to_high() {
         let seen = Arc::new(Mutex::new(vec![]));
         let got = check_models(
             &[Claude, Codex, Agy],
             &map(&[(Claude, "claude-opus-5-5"), (Codex, "gpt-6-luna")]),
-            &BTreeMap::new(),
             &BTreeMap::new(),
             fake(seen.clone()),
         )
@@ -1515,7 +1434,6 @@ mod tests {
             &[Claude],
             &map(&[(Claude, "claude-opus-5-5")]),
             &map(&[(Claude, "max")]),
-            &BTreeMap::new(),
             fake(Arc::default()),
         )
         .await
@@ -1531,7 +1449,6 @@ mod tests {
             &[Claude, Codex],
             &map(&[(Claude, "claude-opus-5-5"), (Codex, "no-such")]),
             &BTreeMap::new(),
-            &BTreeMap::new(),
             fake(Arc::default()),
         )
         .await
@@ -1540,149 +1457,5 @@ mod tests {
             e.message,
             "codex에 no-such 모델이 없다. 받는 모델: gpt-6-luna. 전체는 agent models로 본다"
         );
-    }
-
-    // 잡는 결함: `--model` 없이 띄울 때 하니스 설정의 기본 모델이 effort를 받지 않거나 목록에 high가 없는데도 high를 넘긴다
-    // (목록을 안 보고 무조건 high). 별칭(claude `opus`)·effort 꼬리(agy `<이름>-<effort>`)로 적힌 기본 모델을 목록에서 못
-    // 찾는다. 기본 모델의 목록 조회 실패로 띄우기를 막거나 effort를 빼 버린다.
-    // 기대값 출처: spec/02 4.9절 '기본 모델로 뜰 때도 같다 … effort 목록에 high가 없으면 effort 없이'. 조회 실패·목록에 없음은
-    // spec이 정하지 않아 '기본 모델을 모를 때'와 같은 high(F1-3 지시).
-    #[tokio::test]
-    async fn default_model_decides_effort() {
-        let lookup = |agy: Result<Vec<ListedModel>, CoreError>| {
-            move |h| {
-                let rows = match h {
-                    Claude => Ok(vec![
-                        ListedModel {
-                            aliases: vec!["opus".to_owned()],
-                            ..row("claude-opus-5-5", &["low", "high"])
-                        },
-                        row("claude-haiku-old", &[]),
-                    ]),
-                    Codex => Ok(vec![row("gpt-6-luna", &["low", "medium"])]),
-                    Agy => agy.clone(),
-                };
-                Box::pin(async move { rows }) as BoxFuture<'static, _>
-            }
-        };
-        let all = [Claude, Codex, Agy];
-        let got = check_models(
-            &all,
-            &BTreeMap::new(),
-            &BTreeMap::new(),
-            &map(&[
-                (Claude, "claude-haiku-old"),
-                (Codex, "gpt-6-luna"),
-                (Agy, "gemini-4-carbon"),
-            ]),
-            lookup(Err(CoreError::failed("agy models 실패"))),
-        )
-        .await
-        .unwrap();
-        assert_eq!(got, map(&[(Agy, "high")]));
-
-        let got = check_models(
-            &all,
-            &BTreeMap::new(),
-            &BTreeMap::new(),
-            &map(&[(Claude, "opus"), (Agy, "gemini-4-carbon-medium")]),
-            lookup(Ok(vec![row("gemini-4-carbon", &["medium"])])),
-        )
-        .await
-        .unwrap();
-        assert_eq!(got, map(&[(Claude, "high"), (Codex, "high")]));
-    }
-
-    // 잡는 결함: 기본 모델을 하니스 설정의 다른 자리(codex 첫 표 뒤의 `model`, 다른 파일)에서 읽거나, 맨 위 `profile`이 모델을
-    // 바꾸는데도 맨 위 `model`을 믿거나(또는 프로필에 모델이 있는데 무조건 모른다고 하거나), 실제 기동 인자(설정
-    // `launchArgs.codex`)의 `--profile`을 안 보고, 금지 인자(`-c model=…`)를 효력 있는 것으로 센다. 문법별 사례는
-    // `codex_config`의 시험이 가른다.
-    // 기대값 출처: research/03 3절 표의 '정하는 곳', G2-1 지시.
-    #[test]
-    fn default_model_comes_from_harness_settings() {
-        let d = tempfile::tempdir().unwrap();
-        let home = crate::paths::HomeEnv::isolated(d.path());
-        for h in [Claude, Codex, Agy] {
-            assert_eq!(settings_default_model(&home, h, &[]), None);
-        }
-        let write = |rel: &str, body: &str| {
-            let p = d.path().join(rel);
-            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
-            std::fs::write(p, body).unwrap();
-        };
-        write(".claude/settings.json", r#"{"model":"opus"}"#);
-        write(
-            ".gemini/antigravity-cli/settings.json",
-            r#"{"model":"gemini-4-carbon"}"#,
-        );
-        write(
-            ".codex/config.toml",
-            "approval_policy = \"never\"\nmodel = \"gpt-6-luna\" # 주석\n\n[profiles.fast]\nmodel = \"gpt-6-mini\"\n",
-        );
-        assert_eq!(
-            settings_default_model(&home, Claude, &[]).as_deref(),
-            Some("opus")
-        );
-        assert_eq!(
-            settings_default_model(&home, Agy, &[]).as_deref(),
-            Some("gemini-4-carbon")
-        );
-        assert_eq!(
-            settings_default_model(&home, Codex, &[]).as_deref(),
-            Some("gpt-6-luna")
-        );
-        write(
-            ".codex/config.toml",
-            "[profiles.fast]\nmodel = \"gpt-6-mini\"\n",
-        );
-        assert_eq!(settings_default_model(&home, Codex, &[]), None);
-        write(
-            ".codex/config.toml",
-            "model = \"gpt-6-luna\"\nprofile = \"fast\"\n[profiles.fast]\nmodel = \"gpt-6-mini\"\n[profiles.slow]\nmodel = \"gpt-6-pro\"\n",
-        );
-        let args = |a: &[&str]| a.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
-        let codex = |a: &[&str]| settings_default_model(&home, Codex, &args(a));
-        assert_eq!(codex(&[]).as_deref(), Some("gpt-6-mini"));
-        assert_eq!(codex(&["--profile", "slow"]).as_deref(), Some("gpt-6-pro"));
-        // 금지 인자(`-c model=…`)는 기동 때 빠지므로 기본 모델을 바꾸지 못한다.
-        assert_eq!(codex(&["-c", "model=\"x\""]).as_deref(), Some("gpt-6-mini"));
-    }
-
-    // 잡는 결함: `--profile <이름>`이 적용하는 파일형 프로필(`~/.codex/<이름>.config.toml`)의 `model`을 안 읽어, config.toml에 모델이
-    // 없거나 다르면 기본 모델을 모르는 것으로(또는 틀리게) 처리해 effort가 `high`로 폴백한다.
-    // 기대값 출처: research/01 3절 codex 0.177.1(파일형 프로필이 `--profile`에 적용됨) + 라운드 2 재검토 G2-1. 우선순위(파일 > `[profiles.<이름>]` > 맨 위)는 근거 없이 고른 순서다.
-    // 경우: 파일에만 model / 셋 다 있음 / 파일에 model이 없음 / 파일이 없음 / 프로필을 안 고름 / 경로가 섞인 이름.
-    #[test]
-    fn file_profile_model_applies_to_the_named_launch_profile() {
-        let d = tempfile::tempdir().unwrap();
-        let home = crate::paths::HomeEnv::isolated(d.path());
-        let write = |rel: &str, body: &str| {
-            let p = d.path().join(rel);
-            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
-            std::fs::write(p, body).unwrap();
-        };
-        let args = |a: &[&str]| a.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
-        let codex = |a: &[&str]| settings_default_model(&home, Codex, &args(a));
-
-        // 파일에만 model: config.toml이 아예 없어도 읽는다.
-        write(".codex/fast.config.toml", "model = \"gpt-6-mini\"\n");
-        assert_eq!(codex(&["--profile", "fast"]).as_deref(), Some("gpt-6-mini"));
-        assert_eq!(codex(&["-p", "fast"]).as_deref(), Some("gpt-6-mini"));
-        // 프로필을 안 고르면 파일은 적용되지 않는다.
-        assert_eq!(codex(&[]), None);
-        // 셋 다 있으면 파일이 이긴다.
-        write(
-            ".codex/config.toml",
-            "model = \"top\"\n[profiles.fast]\nmodel = \"in-table\"\n",
-        );
-        assert_eq!(codex(&["-p", "fast"]).as_deref(), Some("gpt-6-mini"));
-        // 파일에 model이 없으면 표, 맨 위 순서로 넘어간다.
-        write(".codex/fast.config.toml", "approval_policy = \"never\"\n");
-        assert_eq!(codex(&["-p", "fast"]).as_deref(), Some("in-table"));
-        // 파일이 없으면 기존 동작.
-        assert_eq!(codex(&["-p", "other"]), None);
-        // 경로가 섞인 이름은 파일로 읽지 않는다.
-        write("escape.config.toml", "model = \"escaped\"\n");
-        assert_eq!(codex(&["-p", "../escape"]), None);
     }
 }
