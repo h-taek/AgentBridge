@@ -322,6 +322,47 @@ describe('세션 탭 컨트롤러', () => {
     expect(t.timers).toEqual([]);
   });
 
+  // 잡는 결함: 쓰기 실패 뒤 다시 그리기 요청이 실패하면 새 snapshot 없이(깨진 화면 위로) 보류한 입력을 보낸다.
+  it('다시 그리기가 실패하면 새 snapshot을 그릴 때까지 입력을 보내지 않고 다시 한다', async () => {
+    const t = setup();
+    const first = fakeAttach();
+    const second = fakeAttach();
+    let n = 0;
+    t.deps.attachSession = async () => {
+      n += 1;
+      if (n === 2) throw { kind: 'timeout', message: 'slow' };
+      return n === 1 ? first.a : second.a;
+    };
+    const c = new SessionController(t.deps, t.screen, { sessionId: 's1' }, t.hooks, t.texts);
+    c.layout(true, { cols: 80, rows: 24 });
+    c.start();
+    await flush();
+    c.redraw();
+    c.input('x');
+    await flush();
+    expect(t.log.filter((l) => l.startsWith('input'))).toEqual([]);
+    t.fire();
+    await flush();
+    expect(t.log.filter((l) => l === 'snapshot' || l.startsWith('input'))).toEqual(['snapshot', 'snapshot', 'input x']);
+  });
+
+  // 잡는 결함: 붙는 중에 친 첫 키는 focus를 건너뛰어 입력만 나가 이 화면이 크기 주인이 되지 못하고, 기다리는 focus가 그 사이
+  // 바뀐 창 크기(resize 100×30)를 옛 크기(80×24)로 덮는다.
+  it('붙는 중 첫 키의 focus는 붙은 뒤 첫 입력 앞에, 보낼 때의 창 크기로 나간다', async () => {
+    const t = setup();
+    let release!: (a: SessionAttach) => void;
+    t.deps.attachSession = () => new Promise((r) => (release = r));
+    const c = new SessionController(t.deps, t.screen, { sessionId: 's1' }, t.hooks, t.texts);
+    c.layout(true, { cols: 80, rows: 24 });
+    c.start();
+    c.keyFocus();
+    c.input('x');
+    c.layout(true, { cols: 100, rows: 30 });
+    release(fakeAttach().a);
+    await flush();
+    expect(t.log.filter((l) => l.startsWith('focus') || l.startsWith('input'))).toEqual(['focus 100x30', 'input x']);
+  });
+
   // 잡는 결함: 다른 화면이 같은 세션을 보는데도(닫아도 세션이 안 끝남) 묻거나, 판정하지 못했는데 묻는다(spec/02 2.2절).
   it('닫기 확인은 작업 중이고 다른 화면이 없을 때만 묻는다', () => {
     const s = { shuttingDown: false, removed: false, running: true };

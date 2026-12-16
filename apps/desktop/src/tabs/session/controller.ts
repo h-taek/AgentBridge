@@ -89,8 +89,11 @@ export function encodeUtf8Base64(s: string): string {
 
 const sameSize = (a: Size | null, b: Size | null) => !!a && !!b && a.cols === b.cols && a.rows === b.rows;
 
-/** 입력 대기열 항목. 끌어 놓기는 받는 즉시 자리(input: null)를 잡고 경로를 받으면 채운다. focus는 그 키의 입력보다 먼저 나간다. */
-type Out = { input: string | null } | { focus: Size };
+/**
+ * 입력 대기열 항목. 끌어 놓기는 받는 즉시 자리(input: null)를 잡고 경로를 받으면 채운다. focus는 그 키의 입력보다 먼저 나가고,
+ * 크기는 보낼 때의 창 크기를 쓴다(기다리는 사이 바뀐 크기를 옛 크기로 덮지 않게).
+ */
+type Out = { input: string | null } | { focus: true };
 
 export class SessionController {
   sessionId: string | null;
@@ -202,13 +205,11 @@ export class SessionController {
     this.focusSent = false;
   }
 
+  /** 붙는 중이어도 대기열에 넣는다 — 붙은 뒤 첫 입력보다 먼저 나간다. */
   private queueFocus(): void {
-    const fit = this.fit;
-    if (!this.attach || !this.sessionId || !this.visible || !fit || this.disposed) return;
+    if (!this.visible || this.disposed) return;
     this.focusSent = true;
-    this.told = fit;
-    this.cancelFit();
-    this.outbox.push({ focus: fit });
+    if (!this.outbox.some((o) => 'focus' in o)) this.outbox.push({ focus: true });
     this.pump();
   }
 
@@ -381,8 +382,8 @@ export class SessionController {
           this.attach = old;
           return;
         }
+        // 새 snapshot을 적용하기 전에는 입력을 보내지 않는다(그린 화면을 믿을 수 없다). 간격을 두어 다시 한다.
         this.attach = old;
-        this.drawn = true;
         this.failures += 1;
         this.retryTimer = this.deps.setTimeout(() => {
           this.retryTimer = null;
@@ -445,8 +446,17 @@ export class SessionController {
     if (!head || ('input' in head && head.input === null)) return;
     this.sending = true;
     if ('focus' in head) {
+      const fit = this.fit;
+      if (!fit || !this.visible) {
+        this.outbox.shift();
+        this.sending = false;
+        this.pump();
+        return;
+      }
+      this.told = fit;
+      this.cancelFit();
       this.deps
-        .focus(sessionId, head.focus.cols, head.focus.rows)
+        .focus(sessionId, fit.cols, fit.rows)
         .catch(noop)
         .finally(() => {
           if (this.outbox[0] === head) this.outbox.shift();
