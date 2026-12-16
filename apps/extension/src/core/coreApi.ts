@@ -19,7 +19,7 @@ import type {
   SessionOpenParams,
   SessionOpenResult,
 } from '@agentbridge/ui/protocol';
-import { CoreRequestError, type ConnectedInfo, type CoreClient, type Disposable, type EventMethod, type EventParams } from './coreClient';
+import type { ConnectedInfo, CoreClient, Disposable, EventMethod, EventParams } from './coreClient';
 
 type Call<M extends MethodName> = (params: RequestParams<M>) => Promise<RequestResult<M>>;
 
@@ -111,22 +111,21 @@ export function createCoreApi(client: CoreClient): CoreApi {
           },
         }),
       open: (params, opts) =>
-        client
-          .request('session.open', params, {
-            onReply: (r) => {
-              try {
-                opts?.onSnapshot?.(r);
-              } catch (e) {
-                resyncing.add(params.sessionId);
-                throw e;
-              }
-              resyncing.delete(params.sessionId);
-            },
-          })
-          .catch((e: unknown) => {
-            if (e instanceof CoreRequestError && e.kind === 'timeout') resyncing.add(params.sessionId);
-            throw e;
-          }),
+        client.request('session.open', params, {
+          onReply: (r) => {
+            try {
+              opts?.onSnapshot?.(r);
+            } catch (e) {
+              resyncing.add(params.sessionId);
+              throw e;
+            }
+            resyncing.delete(params.sessionId);
+          },
+          // 시한 실패는 그 순간(뒤 줄의 출력보다 먼저) 문을 닫는다.
+          onFail: (e) => {
+            if (e.kind === 'timeout') resyncing.add(params.sessionId);
+          },
+        }),
       detach: call('session.detach'),
       input: call('session.input'),
       resize: call('session.resize'),

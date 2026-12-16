@@ -364,6 +364,7 @@ describe('coreClient', () => {
     assert.strictEqual(machine.installs, 1);
     assert.strictEqual(machine.coresStarted, 2); // 옛 core + 새 core 하나
     assert.strictEqual(machine.core!.received.filter((m) => m === 'hello').length, 2);
+    assert.ok(a.calls.spawn <= 1 && b.calls.spawn <= 1, `serve 띄우기 ${a.calls.spawn}·${b.calls.spawn}번`);
   });
 
   it('resync를 받은 세션의 출력은 session.open 답까지 버리고, 답 바로 뒤 출력은 snapshot 다음에 넘긴다', async () => {
@@ -603,5 +604,70 @@ describe('coreClient', () => {
     await api.session.open({ sessionId: 's1', cols: 80, rows: 24 }, { onSnapshot });
     await waitFor(() => log.length === 4, '다시 연 뒤');
     assert.deepStrictEqual(log, ['changed', 'snapshot', 'changed', 's1#6']);
+  });
+
+  // ─── 검토 라운드 2 ───
+
+  it('host.workspaces.set 답 전에 교체 알림을 받고 끊겨도 설치·띄우기 없이 새 core를 기다려 붙는다', async () => {
+    machine = new Machine(sock, NEW);
+    const old = await machine.startCore(NEW);
+    old.handlers['host.workspaces.set'] = () => {
+      old.emit('core.closing', { reason: 'replace' });
+      setTimeout(() => old.shutdown(), 10);
+      return NO_REPLY;
+    };
+    const { c, calls } = client(NEW, { timing: { ...TIMING, connectLimitMs: 1000 } });
+    c.start(NEW);
+    await waitFor(() => old.stopped, '옛 core 내려감');
+    await new Promise((r) => setTimeout(r, 100));
+    assert.strictEqual(calls.install, 0);
+    assert.strictEqual(calls.spawn, 0);
+    await machine.startCore(NEW); // 바꾸는 화면이 띄운 새 core
+    await waitFor(() => c.state === 'ready', '새 core에 붙음');
+    assert.strictEqual(calls.install, 0);
+  });
+
+  it('시한이 지난 뒤 처리되는 session.open 답은 타이머보다 먼저 와도 시한 실패이고 snapshot을 넘기지 않는다', async () => {
+    machine = new Machine(sock, NEW);
+    const core = await machine.startCore(NEW);
+    core.handlers['session.open'] = (p, write, id) => {
+      // 답을 쓴 뒤 이벤트 고리를 붙잡아, 답이 시한 타이머보다 먼저 읽히게 한다.
+      setTimeout(() => {
+        write([
+          { jsonrpc: '2.0', id, result: { snapshot: { seq: 5, dataBase64: '' }, cols: 80, rows: 24, running: true } },
+          { jsonrpc: '2.0', method: 'session.output', params: { sessionId: p.sessionId, seq: 6, dataBase64: '' } },
+        ]);
+        const end = Date.now() + 120;
+        while (Date.now() < end) { /* 붙잡기 */ }
+      }, 10);
+      return NO_REPLY;
+    };
+    const { c } = client(NEW, { timing: { ...TIMING, requestTimeoutMs: 60 } });
+    const api = createCoreApi(c);
+    const log: string[] = [];
+    api.on('session.output', (p) => log.push(`${p.sessionId}#${p.seq}`));
+    c.start(NEW);
+    await waitFor(() => c.state === 'ready', 'ready');
+    await assert.rejects(
+      api.session.open({ sessionId: 's1', cols: 80, rows: 24 }, { onSnapshot: () => log.push('snapshot') }),
+      (e: CoreRequestError) => e.kind === 'timeout',
+    );
+    await new Promise((r) => setTimeout(r, 20));
+    assert.deepStrictEqual(log, []);
+  });
+
+  it('기동 한도를 넘겨도 이 화면이 띄운 serve가 살아 있으면 다시 시도할 때 또 띄우지 않는다', async () => {
+    machine = new Machine(sock, NEW);
+    let exit: () => void = () => {};
+    machine.spawnOverride = () => ({ exited: new Promise<void>((r) => { exit = r; }) }); // 떴지만 소켓을 아직 못 연 serve
+    const { c, calls } = client(NEW, { timing: { ...TIMING, connectLimitMs: 100, requestTimeoutMs: 300 } });
+    c.start(NEW);
+    await waitFor(() => calls.failed.length === 1, '첫 실패');
+    await assert.rejects(c.request('core.ping', {})); // 다음 요청이 다시 붙기를 시작한다
+    assert.strictEqual(calls.spawn, 1);
+    exit(); // 그 serve가 끝나면 다음 시도는 새로 띄운다
+    machine.spawnOverride = null;
+    await c.request('core.ping', {});
+    assert.strictEqual(calls.spawn, 2);
   });
 });
