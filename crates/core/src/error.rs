@@ -3,6 +3,8 @@
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
+use crate::protocol::CloseReason;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, TS)]
 #[serde(rename_all = "kebab-case")]
 pub enum ErrorKind {
@@ -37,6 +39,8 @@ pub struct CoreError {
     pub core_version: Option<String>,
     /// `version-mismatch`·`sessions-changed`의 도는 세션 수.
     pub running_sessions: Option<u32>,
+    /// `hello`가 받은 `closing`의 이유(`replace`·`idle`). 다른 오류에는 없다.
+    pub close_reason: Option<CloseReason>,
 }
 
 impl CoreError {
@@ -46,6 +50,7 @@ impl CoreError {
             message: message.into(),
             core_version: None,
             running_sessions: None,
+            close_reason: None,
         }
     }
     pub fn invalid(message: impl Into<String>) -> Self {
@@ -65,6 +70,11 @@ impl CoreError {
     }
     pub fn closing() -> Self {
         Self::new(ErrorKind::Closing, "core가 내려가는 중이다")
+    }
+    /// 내려가는 이유를 싣는다(`hello`의 `closing`).
+    pub fn with_close_reason(mut self, r: CloseReason) -> Self {
+        self.close_reason = Some(r);
+        self
     }
     pub fn with_running_sessions(mut self, n: u32) -> Self {
         self.running_sessions = Some(n);

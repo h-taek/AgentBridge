@@ -20,6 +20,8 @@ class FakeCore {
   readonly handlers: Record<string, Handler> = {};
   running = 0;
   closing = false;
+  /** 내려가는 중에 받은 요청의 closing 오류에 싣는 이유(core가 `error.data.reason`으로 준다). */
+  closeReason: 'replace' | 'idle' | undefined;
   /** search.query에 이 원문을 그대로 답한다(줄 상한·쪼개진 글자 시험용). */
   rawReply: ((id: number) => string) | null = null;
   /** rawReply를 이 바이트 자리에서 두 번에 나눠 쓴다. */
@@ -79,7 +81,7 @@ class FakeCore {
     };
     const ok = (result: unknown) => write([{ jsonrpc: '2.0', id: msg.id, result }]);
     const err = (data: object) => write([{ jsonrpc: '2.0', id: msg.id, error: { code: -32000, message: 'fake', data } }]);
-    if (this.closing) return err({ kind: 'closing' });
+    if (this.closing) return err({ kind: 'closing', reason: this.closeReason });
     if (msg.method === 'search.query' && this.rawReply) {
       const buf = Buffer.from(this.rawReply(msg.id), 'utf8');
       const at = this.splitAt ? this.splitAt(buf) : buf.length;
@@ -105,6 +107,7 @@ class FakeCore {
       ok({});
       this.emit('core.closing', { reason: 'replace' });
       this.closing = true;
+      this.closeReason = 'replace';
       setTimeout(() => this.shutdown(), 30); // 도는 PTY를 끝내는 시간
       return;
     }
@@ -701,7 +704,7 @@ describe('coreClient', () => {
       const old = await machine.startCore(NEW);
       old.handlers['host.workspaces.set'] = (p, write, id) => {
         if (how === 'closing 답') {
-          write([{ jsonrpc: '2.0', id, error: { code: -32000, message: 'closing', data: { kind: 'closing' } } }]);
+          write([{ jsonrpc: '2.0', id, error: { code: -32000, message: 'closing', data: { kind: 'closing', reason: 'replace' } } }]);
         } else {
           old.emit('core.closing', { reason: 'replace' });
           write([{ jsonrpc: '2.0', id, result: { workspaces: p.workspaces.map((path: string) => ({ path, workspaceId: 'ws-1' })) } }]);
@@ -726,11 +729,11 @@ describe('coreClient', () => {
     });
   }
 
-  it('hello 답이 closing이면 다른 화면의 교체로 보고 설치·띄우기 없이 새 core를 기다려 붙는다', async () => {
+  it('hello 답이 closing(replace)이면 다른 화면의 교체로 보고 설치·띄우기 없이 새 core를 기다려 붙는다', async () => {
     machine = new Machine(sock, NEW);
     const old = await machine.startCore(NEW);
     old.handlers['hello'] = (_p, write, id) => {
-      write([{ jsonrpc: '2.0', id, error: { code: -32000, message: 'closing', data: { kind: 'closing' } } }]);
+      write([{ jsonrpc: '2.0', id, error: { code: -32000, message: 'closing', data: { kind: 'closing', reason: 'replace' } } }]);
       setTimeout(() => old.shutdown(), 30);
       return NO_REPLY;
     };
@@ -743,6 +746,43 @@ describe('coreClient', () => {
     await machine.startCore(NEW); // 바꾸는 화면이 띄운 새 core
     await waitFor(() => c.state === 'ready', '새 core에 붙음');
     assert.strictEqual(calls.install, 0);
+  });
+
+  // 잡는 결함(E-5): core가 일반 종료(idle)로 내려가는 중에 붙은 화면도 교체로 보고 새 core를 기다려, 10초 동안 아무것도 띄우지 않는다.
+  // 시계를 바꾸지 않고 기다림의 한도(connectLimitMs)를 크게 잡아, 한도보다 훨씬 이르게 띄우는지(일반 종료)와
+  // 한도가 지나서야 띄우는지(교체)를 일어난 일로 잰다.
+  for (const where of ['hello', 'host.workspaces.set'] as const) {
+    it(`${where} 답이 closing(idle)이면 교체를 기다리지 않고 바로 새 core를 띄워 붙는다`, async () => {
+      machine = new Machine(sock, NEW);
+      const old = await machine.startCore(NEW);
+      old.handlers[where] = (_p, write, id) => {
+        write([{ jsonrpc: '2.0', id, error: { code: -32000, message: 'closing', data: { kind: 'closing', reason: 'idle' } } }]);
+        setTimeout(() => old.shutdown(), 30);
+        return NO_REPLY;
+      };
+      const { c, calls } = client(NEW, { timing: { ...TIMING, connectLimitMs: 10_000 } });
+      const t0 = Date.now();
+      c.start(NEW);
+      await waitFor(() => c.state === 'ready' && machine.core !== old, '새 core에 붙음', 5000);
+      assert.ok(Date.now() - t0 < 5000, '교체 대기 한도(10초)를 기다리지 않는다');
+      assert.strictEqual(calls.spawn, 1, '일반 종료는 이 화면이 새 core를 띄운다');
+    });
+  }
+
+  it('hello 답이 closing(replace)인데 새 core가 안 뜨면 대기 한도가 지나서야 일반 복구로 띄운다', async () => {
+    machine = new Machine(sock, NEW);
+    const old = await machine.startCore(NEW);
+    old.handlers['hello'] = (_p, write, id) => {
+      write([{ jsonrpc: '2.0', id, error: { code: -32000, message: 'closing', data: { kind: 'closing', reason: 'replace' } } }]);
+      setTimeout(() => old.shutdown(), 30);
+      return NO_REPLY;
+    };
+    const { c, calls } = client(NEW, { timing: { ...TIMING, connectLimitMs: 700 } });
+    c.start(NEW);
+    await waitFor(() => old.stopped, '옛 core 내려감');
+    const stoppedAt = Date.now();
+    await waitFor(() => calls.spawn >= 1, '대기 한도 뒤 띄움', 5000);
+    assert.ok(Date.now() - stoppedAt >= 600, `한도(700ms)가 지나기 전에 띄우지 않는다(${Date.now() - stoppedAt}ms)`);
   });
 
   it('준비 전(host.workspaces.set 답 전)에 알림을 받고 끊긴 연결도 onDisconnected로 끝을 한 번 알린다 — 그 알림의 단추가 다음 core로 가지 않게', async () => {
@@ -762,6 +802,58 @@ describe('coreClient', () => {
     c.start(NEW);
     await waitFor(() => log.includes('connected'), '새 core에 붙음');
     assert.deepStrictEqual(log, ['notice', 'lost', 'connected']);
+  });
+
+  // 잡는 결함(f4): 준비 전에 받은 알림의 단추를 소켓이 닫히기 전에 누르면, 그 요청이 대기열에 들어 있다가 다음 core가 ready일 때 나간다.
+  it('준비 전(host.workspaces.set 답 전)에 받은 알림의 단추를 연결이 닫히기 전에 눌러도, 새 core에는 notice.action이 가지 않는다', async () => {
+    machine = new Machine(sock, NEW);
+    const old = await machine.startCore(NEW);
+    old.handlers['host.workspaces.set'] = () => {
+      old.emit('notice', { noticeId: 'notice-1', kind: 'hook-failed', message: 'm', actions: [{ id: 'reinstall', label: '다시 설치' }] });
+      return NO_REPLY; // 준비 전에 머문다
+    };
+    const { c } = client(NEW);
+    const api = createCoreApi(c);
+    let pressed: Promise<unknown> | undefined;
+    api.on('notice', (n) => {
+      // 알림 처리기 안에서(동기) 알림을 낸 연결을 잡고, 아직 준비 전인 채로 단추를 누른다.
+      const issuedOn = api.currentConnection();
+      assert.notStrictEqual(issuedOn, null);
+      pressed = api.notice.action({ noticeId: n.noticeId, actionId: 'reinstall' }, issuedOn!).then(
+        () => 'sent',
+        (e: CoreRequestError) => e.kind,
+      );
+    });
+    c.start(NEW);
+    await waitFor(() => pressed !== undefined, '알림이 와서 단추를 누름');
+    assert.notStrictEqual(c.state, 'ready');
+    old.shutdown(); // 준비 전에 연결이 닫힌다
+    assert.strictEqual(await pressed, 'disconnected');
+    await waitFor(() => c.state === 'ready' && machine.core !== old, '새 core에 붙음');
+    await c.request('core.ping', {}); // 왕복: 앞서 보낸 줄이 있었다면 새 core가 이미 받았다
+    assert.ok(!machine.core!.received.includes('notice.action'), `새 core가 받은 요청: ${machine.core!.received.join(', ')}`);
+  });
+
+  it('알림을 낸 연결이 ready로 붙으면 그 연결로 notice.action이 간다', async () => {
+    machine = new Machine(sock, NEW);
+    const core = await machine.startCore(NEW);
+    let release: () => void = () => undefined;
+    core.handlers['host.workspaces.set'] = (p, write, id) => {
+      core.emit('notice', { noticeId: 'notice-1', kind: 'hook-failed', message: 'm' });
+      release = () => write([{ jsonrpc: '2.0', id, result: { workspaces: p.workspaces.map((path: string) => ({ path, workspaceId: 'ws-1' })) } }]);
+      return NO_REPLY;
+    };
+    const { c } = client(NEW);
+    const api = createCoreApi(c);
+    let pressed: Promise<unknown> | undefined;
+    api.on('notice', (n) => {
+      pressed = api.notice.action({ noticeId: n.noticeId, actionId: 'reinstall' }, api.currentConnection()!);
+    });
+    c.start(NEW);
+    await waitFor(() => pressed !== undefined, '알림이 와서 단추를 누름');
+    release();
+    await pressed;
+    assert.ok(core.received.includes('notice.action'));
   });
 
   it('16MiB를 넘는 요청은 보내지 않고 그 요청만 invalid로 실패하며 연결은 그대로다', async () => {

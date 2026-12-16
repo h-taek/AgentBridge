@@ -302,21 +302,20 @@ pub fn build_args(home: &HomeEnv, harness: Harness, i: &ArgsInput<'_>) -> BuiltA
     match harness {
         Harness::Claude => {
             a.extend(i.user.iter().cloned());
-            let resumable = req.resume && claude_transcript_exists(home, &req.session_id);
+            // 이어 열 기록은 지금 하니스 세션 id(`/clear`로 바뀐다)의 것이다. 옛 기록(null)은 세션 id다.
+            let claude_id = req.model_session_id.as_deref().unwrap_or(&req.session_id);
+            let resumable = req.resume && claude_transcript_exists(home, claude_id);
             if req.resume && !resumable {
                 tracing::info!(
                     session = req.session_id,
                     "claude 기록이 없어 새 세션으로 띄운다"
                 );
             }
-            a.extend([
-                if resumable {
-                    "--resume".into()
-                } else {
-                    "--session-id".into()
-                },
-                req.session_id.clone(),
-            ]);
+            a.extend(if resumable {
+                ["--resume".into(), claude_id.into()]
+            } else {
+                ["--session-id".into(), req.session_id.clone()]
+            });
             a.extend(["--add-dir".into(), i.ws_dir.to_string_lossy().into_owned()]);
             a.extend(i.instructions.iter().cloned());
             a.extend(model);

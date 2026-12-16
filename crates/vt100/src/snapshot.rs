@@ -230,20 +230,19 @@ mod tests {
         restored.process(&p.screen().snapshot_formatted());
 
         for (name, term) in [("원본", &mut p), ("스냅숏에서 복원", &mut restored)] {
-            feed(term, "\x1b8Y\x1b[?1049l\x1b[HX");
+            // 대체 화면의 저장 속성(파랑 배경)은 ESC 8이 돌려준다. 대체 화면을 나가기 전에 읽는다.
+            feed(term, "\x1b8Y");
+            assert_eq!(
+                term.screen().cell(0, 0).unwrap().bgcolor(),
+                crate::Color::Idx(4),
+                "{name}: 대체 화면의 ESC 8은 그 화면에서 저장한 파랑 배경"
+            );
+            feed(term, "\x1b[?1049l\x1b[HX");
             assert_eq!(
                 cell_colors(term),
                 (crate::Color::Idx(1), crate::Color::Default),
                 "{name}: 기본 화면으로 돌아오면 `?1049h` 때의 빨강 글자"
             );
         }
-        // 대체 화면의 저장 속성(파랑 배경)은 ESC 8이 돌려준다.
-        let mut q = crate::Parser::new(5, 10, 0);
-        feed(&mut q, "\x1b[31m\x1b[?1049h\x1b[44m\x1b7\x1b[0m");
-        feed(&mut q, "\x1b8Y");
-        assert_eq!(
-            q.screen().cell(0, 0).unwrap().bgcolor(),
-            crate::Color::Idx(4)
-        );
     }
 }

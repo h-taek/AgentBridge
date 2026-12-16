@@ -738,13 +738,18 @@ async fn setting_a_folder_refreshes_a_stale_mark_and_skips_a_same_mark() {
         "다른 표지는 지금 폴더 값으로 바뀐다"
     );
 
-    let before = std::fs::read(&json_path).unwrap();
-    tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    // 원자 쓰기는 새 파일로 바꿔 넣으므로, 같은 내용을 다시 써도 inode가 달라진다. 내용 비교로는 그 재쓰기를 못 잡는다.
+    use std::os::unix::fs::MetadataExt as _;
+    let stamp = |p: &std::path::Path| {
+        let m = std::fs::metadata(p).unwrap();
+        (m.ino(), m.mtime(), m.mtime_nsec())
+    };
+    let before = (std::fs::read(&json_path).unwrap(), stamp(&json_path));
     set(&mut a, &[f.as_str()]).await.unwrap();
     assert_eq!(
-        std::fs::read(&json_path).unwrap(),
+        (std::fs::read(&json_path).unwrap(), stamp(&json_path)),
         before,
-        "같은 표지면 쓰지 않는다(updatedAt도 그대로)"
+        "같은 표지면 쓰지 않는다(파일이 그대로: 내용·inode·수정 시각)"
     );
 }
 

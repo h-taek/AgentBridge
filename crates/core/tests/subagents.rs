@@ -853,9 +853,9 @@ async fn concurrent_starts_issue_distinct_names() {
     assert_eq!(names.len(), 2, "{names:?}");
 }
 
-// 잡는 결함: `--effort` 없이 띄운 서브에 기본 effort(high)를 남기지 않거나, 끝난 서브 탭을 다시 열 때 남은 모델·effort를 다시
-// 넘기지 않거나, 부모 id를 빠뜨려 메인처럼 열거나(지시문이 메인 것), worktree가 남았는데 원본 폴더에서 연다. 서브 행의
-// 괄호에 모델·effort가 빠진다.
+// 잡는 결함: `--effort` 없이 띄운 서브에 기본 effort(high)를 남기지 않거나, 끝난 서브 탭을 다시 열 때 남은 모델·effort를(모델
+// 없이 기본 effort만 남은 경우도) 다시 넘기지 않거나, 부모 id를 빠뜨려 메인처럼 열거나(지시문이 메인 것), worktree가 남았는데
+// 원본 폴더에서 연다. 서브 행의 괄호에 모델·effort가 빠진다.
 // 기대값 출처: spec/02 4.9절 '모델과 effort'(subEffort, 다시 열 때, 서브 행 괄호), spec/03 7.2절 인자 표.
 #[tokio::test(flavor = "multi_thread")]
 async fn reopened_sub_keeps_model_parent_and_tree() {
@@ -882,6 +882,20 @@ async fn reopened_sub_keeps_model_parent_and_tree() {
     let rec = rig.session_json(&ws, &sid);
     assert_eq!(rec["subEffort"], "high", "{rec}");
     assert!(rec.get("subModel").is_none_or(Value::is_null), "{rec}");
+    ok(&rig, &ws, &main, &["agent", "stop", "golden-gate"]).await;
+
+    // 기본값으로 띄운 서브(모델 없음, effort high)를 다시 열면 effort만 그대로 넘긴다.
+    host.request(
+        "session.open",
+        json!({ "sessionId": sid, "cols": 80, "rows": 24 }),
+    )
+    .await
+    .unwrap();
+    let args = rig.pty.last_plan().args.join(" ");
+    assert!(
+        args.contains("--effort high") && !args.contains("--model"),
+        "{args}"
+    );
     ok(&rig, &ws, &main, &["agent", "stop", "golden-gate"]).await;
 
     // `--model`으로 띄운 서브의 기록(모델 목록 조회는 실제 하니스를 불러 시험에서 거치지 않는다).

@@ -251,6 +251,34 @@ fn excerpt_survives_case_mapping_that_changes_length() {
     assert!(excerpt("xİy", "i̇y").is_some());
 }
 
+// 잡는 결함(F2-5): 검색어는 문자열 단위로 소문자로 바꾸고(그리스어 `ΟΣ` → `ος`, 끝 시그마) 본문은 글자 단위로 바꿔(`ΟΣ` → `οσ`)
+// 같은 글을 찾아도 맞지 않는다. 기존 시험은 `excerpt`에 이미 소문자인 검색어를 넣어 검색어를 만드는 `search_blocking` 경로를 지나지 않는다.
+// 기대값: 사용자가 본문과 같은 글(`ΟΣ`)을 치면 찾고, 끝 시그마로 쓴 소문자 본문(`ος`)도 예전처럼 찾는다. `İ`는 두 글자로 바뀌어도 찾는다.
+#[test]
+fn query_and_text_are_case_folded_the_same_way() {
+    let fx = Fx::new();
+    workspace(&fx.paths, "w1", "A", json!([session("s1", Some("t"))]));
+    let turns = [
+        turn("upper", "s1", "ΣΟΦΟΣ", "x"),
+        turn("lower", "s1", "σοφος", "x"),
+        turn("istanbul", "s1", "İstanbul 여행", "x"),
+        turn("other", "s1", "아무 말", "x"),
+    ];
+    std::fs::write(fx.paths.turns_jsonl("w1"), jsonl(&turns)).unwrap();
+    let found = |q: &str| -> Vec<String> {
+        let mut v: Vec<_> = search_blocking(&fx.paths, q, &ids(&["w1"]))
+            .conversations
+            .into_iter()
+            .filter_map(|c| c.turn_id)
+            .collect();
+        v.sort();
+        v
+    };
+    assert_eq!(found("ΣΟΦΟΣ"), ["lower", "upper"]);
+    assert_eq!(found("σοφος"), ["lower", "upper"]);
+    assert_eq!(found("İSTANBUL"), ["istanbul"]);
+}
+
 /// 등록된 `search.query` 처리기를 요청 그대로 부른다. `host`가 없으면 화면이 아닌 연결(CLI)이다.
 async fn request(
     core: &crate::core::Core,

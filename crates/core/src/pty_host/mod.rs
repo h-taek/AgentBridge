@@ -2,9 +2,11 @@
 //!
 //! 주인: B3-1.
 //!
-//! 스레드 셋이 PTY 하나를 맡는다.
-//! - 읽기: master fd 복제본을 `poll`로 읽어 제어 문자열·UTF-8 경계로 자른 덩어리(`chunker`)를 seq를 매겨 `replay.log`·
-//!   가상 터미널·구독자에 차례로 넣는다. 덜 끝난 꼬리는 다음 읽기와 합치고, 50ms 안에 다음 읽기가 없으면 그대로 넘긴다.
+//! 스레드 넷이 PTY 하나를 맡는다.
+//! - 읽기: master fd 복제본을 `poll`로 읽어 제어 문자열·UTF-8 경계로 자른 덩어리(`chunker`)를 `replay.log` 기록 대기열·
+//!   seq를 매긴 가상 터미널·구독자에 차례로 넣는다. 덜 끝난 꼬리는 다음 읽기와 합치고, 50ms 안에 다음 읽기가 없으면 그대로 넘긴다.
+//! - 기록: 대기열의 덩어리를 받은 순서대로 `replay.log`에 쓴다. 디스크가 느려도 읽기가 막히지 않게 따로 돌고, 대기열이
+//!   한도(`REPLAY_BUFFER_LIMIT`)를 넘으면 그때만 읽기가 기다린다.
 //! - 쓰기: 입력을 받은 순서대로 PTY에 쓴다. 자식이 입력을 안 읽어 PTY 입력 버퍼가 차도 부른 쪽은 막히지 않는다.
 //!   portable-pty의 writer는 버릴 때 자식에게 줄바꿈과 EOF를 보내므로 쓰지 않고 fd에 직접 쓴다.
 //! - 기다림: 자식이 끝나기를 회수 없이 기다린 뒤, 신호 잠금 안에서 회수한다. 신호는 같은 잠금 안에서 회수 전에만 보내므로
@@ -19,11 +21,10 @@ mod chunker;
 
 use std::collections::VecDeque;
 use std::fs::File;
-use std::io::Write as _;
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant, SystemTime};
 
 use portable_pty::{CommandBuilder, MasterPty, PtySize};
@@ -57,6 +58,8 @@ const IDLE_POLL: Duration = Duration::from_millis(200);
 const TERM_GRACE: Duration = Duration::from_secs(3);
 /// 새 구독이 따라잡을 수 있게 들고 있는 지난 덩어리 수.
 const BACKLOG_CHUNKS: usize = SUBSCRIPTION_CHUNKS;
+/// `replay.log` 기록 대기열이 들고 있는 바이트 상한. 디스크가 막힌 동안 이만큼은 읽기가 기다리지 않고, 넘으면 기록이 따라올 때까지 기다린다.
+const REPLAY_BUFFER_LIMIT: usize = 4 * 1024 * 1024;
 /// 띄우기 직전에 지우는 턴 시작 표시(spec/03 7.1절 3단계). 새 PTY는 턴이 진행 중이지 않은 상태에서 시작한다.
 const TURN_START: &str = "turn-start.json";
 
@@ -91,9 +94,9 @@ struct OutState {
 struct Shared {
     pid: libc::pid_t,
     out: Mutex<OutState>,
-    /// `replay.log`. 디스크 쓰기가 느려도 `out` 잠금(스냅숏·구독·크기)을 붙들지 않게 따로 잠근다. 쓰는 쪽은 읽기 스레드 하나라
-    /// 순서는 그대로이고, 닫으면(`close_replay`) 비어 이후 출력은 기록하지 않는다.
-    replay: Mutex<Option<File>>,
+    /// `replay.log` 기록. 쓰기는 기록 스레드가 하므로 디스크가 느려도 읽기와 `out` 잠금(스냅숏·구독·크기)이 막히지 않는다.
+    /// 넣는 쪽은 읽기 스레드 하나라 순서는 그대로이고, 닫으면(`close_replay`) 이후 출력은 기록하지 않는다. 기록이 없으면 비어 있다.
+    replay: Option<ReplayLog>,
     exit_tx: watch::Sender<Option<ExitInfo>>,
     /// 회수했으면 참. 신호는 이 잠금 안에서 회수 전에만 보낸다.
     reaped: Mutex<bool>,
@@ -111,17 +114,8 @@ struct Finish {
 
 impl Shared {
     fn deliver(&self, data: Vec<u8>) {
-        {
-            let mut replay = self.replay.lock().unwrap_or_else(PoisonError::into_inner);
-            if let Some(f) = replay.as_mut()
-                && let Err(e) = f.write_all(&data)
-            {
-                tracing::warn!(
-                    pid = self.pid,
-                    "replay.log 쓰기 실패, 이 세션의 기록을 멈춘다: {e}"
-                );
-                *replay = None;
-            }
+        if let Some(log) = &self.replay {
+            log.push(&data);
         }
         let mut s = self.out_state();
         s.seq += 1;
@@ -148,7 +142,7 @@ impl Shared {
                 last_output_at: None,
                 closed: false,
             }),
-            replay: Mutex::new(replay),
+            replay: replay.and_then(|f| ReplayLog::start(f, REPLAY_BUFFER_LIMIT, pid)),
             exit_tx,
             reaped: Mutex::new(false),
             exited: AtomicBool::new(false),
@@ -214,6 +208,192 @@ impl Shared {
                 }
             }
         })
+    }
+}
+
+/// `replay.log`에 쓰는 대상. 시험이 막히는 쓰기를 흉내 낼 수 있게 `File`에서 떼어 둔다.
+trait ReplaySink: std::io::Write + Send + 'static {
+    /// 디스크에 다 썼다는 보장까지.
+    fn sync(&mut self) -> std::io::Result<()>;
+}
+
+impl ReplaySink for File {
+    fn sync(&mut self) -> std::io::Result<()> {
+        self.sync_data()
+    }
+}
+
+/// `replay.log` 기록: 읽기 스레드가 넣은 덩어리를 받은 순서대로 기록 스레드가 쓴다. 대기열은 바이트 상한이 있다.
+struct ReplayLog {
+    inner: Arc<ReplayInner>,
+}
+
+struct ReplayInner {
+    state: Mutex<ReplayState>,
+    /// 대기열·종료·끝남이 바뀔 때마다 알린다(기록 스레드와 넣는 쪽, 닫는 쪽이 같이 쓴다).
+    changed: Condvar,
+    limit: usize,
+}
+
+#[derive(Default)]
+struct ReplayState {
+    queue: VecDeque<Vec<u8>>,
+    /// 대기열 바이트와 지금 쓰는 덩어리의 바이트(다 쓴 뒤에 뺀다).
+    queued: usize,
+    /// 더 받지 않는다(닫았거나 쓰기가 실패했다).
+    closed: bool,
+    /// 기록 스레드가 남은 것을 다 쓰고 fsync까지 마쳤다.
+    finished: bool,
+    sync_error: Option<String>,
+}
+
+enum Push {
+    Queued,
+    /// 상한 때문에 지금은 못 넣는다.
+    Full,
+    /// 닫혀서 받지 않는다.
+    Stopped,
+}
+
+impl ReplayLog {
+    /// 기록 스레드를 띄운다. 못 띄우면 기록 없이 간다(화면은 뜬다).
+    fn start(sink: impl ReplaySink, limit: usize, pid: libc::pid_t) -> Option<ReplayLog> {
+        let inner = Arc::new(ReplayInner {
+            state: Mutex::default(),
+            changed: Condvar::new(),
+            limit,
+        });
+        let writer = inner.clone();
+        std::thread::Builder::new()
+            .name(format!("pty-replay-{pid}"))
+            .spawn(move || writer.run(sink, pid))
+            .map_err(|e| {
+                tracing::warn!(
+                    pid,
+                    "replay.log 기록 스레드를 띄우지 못해 기록 없이 간다: {e}"
+                )
+            })
+            .ok()?;
+        Some(ReplayLog { inner })
+    }
+
+    /// 대기열에 넣는다. 상한을 넘게 되면 기록이 따라올 때까지 기다린다(그때만 읽기가 멈춘다).
+    fn push(&self, data: &[u8]) {
+        let mut st = self.inner.lock();
+        loop {
+            match self.inner.try_push_locked(&mut st, data) {
+                Push::Queued | Push::Stopped => return,
+                Push::Full => {
+                    st = self
+                        .inner
+                        .changed
+                        .wait(st)
+                        .unwrap_or_else(PoisonError::into_inner);
+                }
+            }
+        }
+    }
+
+    #[cfg(test)]
+    fn try_push(&self, data: &[u8]) -> Push {
+        self.inner.try_push_locked(&mut self.inner.lock(), data)
+    }
+
+    /// 이후 출력을 받지 않는다. 기다리지 않는다.
+    fn begin_close(&self) {
+        self.inner.lock().closed = true;
+        self.inner.changed.notify_all();
+    }
+
+    /// 대기열을 다 쓰고 fsync할 때까지 기다린다. `begin_close` 뒤에 부른다.
+    fn wait_closed(&self) -> Result<(), String> {
+        let mut st = self.inner.lock();
+        while !st.finished {
+            st = self
+                .inner
+                .changed
+                .wait(st)
+                .unwrap_or_else(PoisonError::into_inner);
+        }
+        st.sync_error.take().map_or(Ok(()), Err)
+    }
+}
+
+impl Drop for ReplayLog {
+    /// 닫지 않고 버려져도 기록 스레드가 남은 것을 쓰고 끝나게 한다(기다리지 않는다).
+    fn drop(&mut self) {
+        self.begin_close();
+    }
+}
+
+impl ReplayInner {
+    fn lock(&self) -> MutexGuard<'_, ReplayState> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn try_push_locked(&self, st: &mut ReplayState, data: &[u8]) -> Push {
+        if st.closed {
+            return Push::Stopped;
+        }
+        // 덩어리 하나가 상한보다 커도 대기열이 비었으면 받는다.
+        if st.queued > 0 && st.queued + data.len() > self.limit {
+            return Push::Full;
+        }
+        st.queued += data.len();
+        st.queue.push_back(data.to_vec());
+        self.changed.notify_all();
+        Push::Queued
+    }
+
+    /// 기록 스레드 본체. 대기열이 비고 닫힐 때까지 받은 순서대로 쓰고, 끝에서 fsync한다. 패닉으로 풀려도 끝났음을 알린다.
+    fn run(&self, mut sink: impl ReplaySink, pid: libc::pid_t) {
+        struct Finish<'a>(&'a ReplayInner, Option<String>);
+        impl Drop for Finish<'_> {
+            fn drop(&mut self) {
+                let mut st = self.0.lock();
+                st.finished = true;
+                st.sync_error = self.1.take();
+                drop(st);
+                self.0.changed.notify_all();
+            }
+        }
+        let mut finish = Finish(self, None);
+        let mut failed = false;
+        loop {
+            let chunk = {
+                let mut st = self.lock();
+                loop {
+                    if let Some(c) = st.queue.pop_front() {
+                        break Some(c);
+                    }
+                    if st.closed {
+                        break None;
+                    }
+                    st = self
+                        .changed
+                        .wait(st)
+                        .unwrap_or_else(PoisonError::into_inner);
+                }
+            };
+            let Some(chunk) = chunk else { break };
+            if let Err(e) = sink.write_all(&chunk) {
+                tracing::warn!(pid, "replay.log 쓰기 실패, 이 세션의 기록을 멈춘다: {e}");
+                failed = true;
+            }
+            let mut st = self.lock();
+            st.queued -= chunk.len();
+            if failed {
+                // 더 쓰지 않는다. 기다리는 넣는 쪽이 풀리고 이후 출력은 버려진다.
+                st.closed = true;
+                st.queue.clear();
+                st.queued = 0;
+            }
+            drop(st);
+            self.changed.notify_all();
+        }
+        if !failed {
+            finish.1 = sink.sync().err().map(|e| e.to_string());
+        }
     }
 }
 
@@ -427,20 +607,17 @@ impl PtyHandle for PtyProcess {
     }
 
     fn close_replay(&self) -> BoxFuture<'static, Result<(), CoreError>> {
-        // fsync는 디스크를 기다리므로 비동기 실행기 스레드에서 하지 않는다. 바로 시작해 이후 출력은 기록하지 않는다.
+        // 지금부터 이후 출력은 기록하지 않는다(대기열에 이미 든 것은 다 쓴다). 대기열을 다 쓰고 fsync하기를 기다리는 일은
+        // 디스크를 기다리므로 비동기 실행기 스레드에서 하지 않는다.
+        if let Some(log) = &self.shared.replay {
+            log.begin_close();
+        }
         let shared = self.shared.clone();
-        let task = tokio::task::spawn_blocking(move || {
-            let file = shared
-                .replay
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .take();
-            match file {
-                Some(f) => f.sync_data().map_err(|e| {
-                    CoreError::failed(format!("replay.log를 디스크에 쓰지 못했다: {e}"))
-                }),
-                None => Ok(()),
-            }
+        let task = tokio::task::spawn_blocking(move || match &shared.replay {
+            Some(log) => log
+                .wait_closed()
+                .map_err(|e| CoreError::failed(format!("replay.log를 디스크에 쓰지 못했다: {e}"))),
+            None => Ok(()),
         });
         Box::pin(async move {
             task.await
@@ -891,5 +1068,80 @@ mod tests {
             .expect("읽기 스레드가 패닉한 뒤 wait가 풀리지 않는다");
         assert_eq!(exit.code, 0);
         drop(w);
+    }
+
+    /// 쓰기를 열어 줄 때까지 막히고, 쓴 것을 모으는 기록 대상.
+    struct GatedSink {
+        gate: std::sync::mpsc::Receiver<()>,
+        written: Arc<Mutex<Vec<u8>>>,
+        synced: Arc<AtomicBool>,
+    }
+
+    impl std::io::Write for GatedSink {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            self.gate.recv().expect("gate");
+            self.written.lock().unwrap().extend_from_slice(buf);
+            Ok(buf.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    impl ReplaySink for GatedSink {
+        fn sync(&mut self) -> std::io::Result<()> {
+            self.synced.store(true, Ordering::SeqCst);
+            Ok(())
+        }
+    }
+
+    // 잡는 결함(F2-3): 기록이 막힌 동안 대기열이 한도 없이 커져 메모리가 끝없이 쌓인다(또는 한도에 닿아도 읽기가 안 멈춘다).
+    //   함께: 닫으면 대기열에 든 것이 받은 순서대로 다 써지고 fsync된 뒤에야 닫기가 끝난다.
+    // 기존 시험이 못 잡는 이유: 통합 시험은 한도 안의 출력만 낸다. 한도 경계는 쓰기를 한 덩어리씩 열어 주는 기록 대상이 있어야 정확히 볼 수 있다.
+    // 기대값 출처: 손으로 정한 한도 250바이트와 100바이트 덩어리(쓰는 중인 덩어리도 한도에 센다 → 둘까지 들어가고 셋째는 찬다).
+    // 경우: 막힌 채 셋째가 찬다 → 쓰기 하나를 열면 셋째가 들어간다 → 닫기는 남은 것을 순서대로 쓰고 fsync한 뒤 끝난다.
+    #[test]
+    fn replay_queue_is_bounded_and_close_writes_everything_in_order() {
+        let (open, gate) = std::sync::mpsc::channel();
+        let written = Arc::new(Mutex::new(Vec::new()));
+        let synced = Arc::new(AtomicBool::new(false));
+        let log = ReplayLog::start(
+            GatedSink {
+                gate,
+                written: written.clone(),
+                synced: synced.clone(),
+            },
+            250,
+            -1,
+        )
+        .unwrap();
+
+        assert!(matches!(log.try_push(&[1; 100]), Push::Queued));
+        assert!(matches!(log.try_push(&[2; 100]), Push::Queued));
+        assert!(
+            matches!(log.try_push(&[3; 100]), Push::Full),
+            "한도(250)를 넘겨 셋째는 못 들어간다"
+        );
+
+        open.send(()).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !matches!(log.try_push(&[3; 100]), Push::Queued) {
+            assert!(
+                Instant::now() < deadline,
+                "쓰기가 하나 끝났는데 자리가 안 난다"
+            );
+            std::thread::yield_now();
+        }
+
+        log.begin_close();
+        assert!(matches!(log.try_push(&[4; 100]), Push::Stopped));
+        for _ in 0..2 {
+            open.send(()).unwrap();
+        }
+        log.wait_closed().unwrap();
+
+        let want: Vec<u8> = [[1u8; 100], [2; 100], [3; 100]].concat();
+        assert_eq!(*written.lock().unwrap(), want);
+        assert!(synced.load(Ordering::SeqCst), "닫기는 fsync 뒤에 끝난다");
     }
 }

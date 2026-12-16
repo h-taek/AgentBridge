@@ -177,6 +177,7 @@ fn samples() -> Vec<Sample> {
         session_id: "s1".into(),
         model: Some(Harness::Codex),
         model_session_id: None,
+        prior_model_session_ids: None,
         created_at: "2026-12-16T00:00:00.000Z".into(),
         closed_at: None,
         title: None,
@@ -214,6 +215,7 @@ fn samples() -> Vec<Sample> {
     let mismatch = CoreError::new(ErrorKind::VersionMismatch, "버전이 다르다")
         .with_core_version("0.12.2")
         .with_running_sessions(3);
+    let closing = CoreError::closing().with_close_reason(CloseReason::Idle);
     vec![
         event(
             "event_session_output",
@@ -250,6 +252,7 @@ fn samples() -> Vec<Sample> {
         .absent(&[&["hostId"]]),
         error("rpc_error_version_mismatch", &mismatch)
             .ints(&[&["code"], &["data", "runningSessions"]]),
+        error("rpc_error_closing_idle", &closing).ints(&[&["code"]]),
         reply(
             "session_list",
             "session.list",

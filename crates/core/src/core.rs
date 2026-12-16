@@ -82,6 +82,8 @@ pub(crate) struct Life {
     /// 도는 세션 수(`SpawnReservation::commit`이 올리고 `RunningGuard`가 내린다).
     running_sessions: u32,
     readonly: Option<String>,
+    /// 내려가기로 정한 이유. Closing으로 넘어가는 전이가 같은 잠금 안에서 적는다(Running이면 없다).
+    close_reason: Option<CloseReason>,
 }
 
 impl Life {
@@ -95,13 +97,19 @@ impl Life {
             spawn_reservations: 0,
             running_sessions: 0,
             readonly: None,
+            close_reason: None,
         }
     }
 
     fn running(&self) -> Result<(), CoreError> {
         match self.phase {
             Phase::Running => Ok(()),
-            _ => Err(CoreError::closing()),
+            // 수락을 거절하는 `closing`에도 이유를 싣는다 — 화면이 일반 종료를 교체로 오해하지 않게(spec/03 5.1절).
+            _ => {
+                let mut e = CoreError::closing();
+                e.close_reason = self.close_reason;
+                Err(e)
+            }
         }
     }
 
@@ -148,6 +156,7 @@ impl Life {
             && self.idle_generation == generation
         {
             self.phase = Phase::Closing;
+            self.close_reason = Some(CloseReason::Idle);
             return true;
         }
         false
@@ -194,13 +203,15 @@ impl Life {
             );
         }
         self.phase = Phase::Closing;
+        self.close_reason = Some(CloseReason::Replace);
         Ok(())
     }
 
     /// Running이면 Closing으로 넘어가고 참.
-    fn begin_close(&mut self) -> bool {
+    fn begin_close(&mut self, reason: CloseReason) -> bool {
         if self.phase == Phase::Running {
             self.phase = Phase::Closing;
+            self.close_reason = Some(reason);
             return true;
         }
         false
@@ -623,6 +634,11 @@ impl Core {
     /// core가 내려가는 중이거나 내려갔다. 새 요청은 `closing`으로 거절된다.
     pub fn is_closing(&self) -> bool {
         self.phase() != Phase::Running
+    }
+
+    /// 내려가는 중이거나 내려갔으면 그 이유(Running이면 없다). `hello`가 `closing`에 싣는다.
+    pub fn close_reason(&self) -> Option<CloseReason> {
+        self.0.life.lock().expect("life").close_reason
     }
 
     /// 복구가 실패해 저장소를 바꾸는 요청을 거절하는 중이면 그 사유.
@@ -1200,7 +1216,7 @@ impl Core {
 
     /// 내려간다(시험·교체 밖의 경로). 이미 내려가는 중이면 아무것도 하지 않는다.
     pub async fn shutdown(&self, reason: CloseReason) {
-        let began = self.0.life.lock().expect("life").begin_close();
+        let began = self.0.life.lock().expect("life").begin_close(reason);
         if began {
             self.finish_shutdown(reason).await;
         }
@@ -1313,6 +1329,31 @@ mod tests {
         l.try_replace(1).unwrap();
         assert_eq!(l.reserve_spawn().unwrap_err().kind, ErrorKind::Closing);
         assert_eq!(l.begin_op(false).unwrap_err().kind, ErrorKind::Closing);
+    }
+
+    // 잡는 결함: 내려가는 이유가 전이마다 적히지 않아 `hello`의 `closing`이 교체와 일반 종료를 가리지 못한다.
+    #[test]
+    fn every_transition_to_closing_records_its_reason() {
+        let mut l = Life::new();
+        assert_eq!(l.close_reason, None);
+        assert!(l.begin_close(CloseReason::Idle));
+        assert_eq!(l.close_reason, Some(CloseReason::Idle));
+
+        let mut l = Life::new();
+        l.try_replace(0).unwrap();
+        assert_eq!(l.close_reason, Some(CloseReason::Replace));
+        assert_eq!(
+            l.begin_op(false).unwrap_err().close_reason,
+            Some(CloseReason::Replace),
+            "수락을 거절하는 closing도 이유를 싣는다"
+        );
+
+        let mut l = Life::new();
+        let h = l.attach_host(None, conn()).unwrap();
+        l.detach_host(&h);
+        let g = l.arm_idle().unwrap();
+        assert!(l.idle_fire(g));
+        assert_eq!(l.close_reason, Some(CloseReason::Idle));
     }
 
     // 잡는 결함(검토 6): 복구가 실패한 저장소에 바꾸는 요청이 들어간다.

@@ -12,6 +12,8 @@
 //!   읽기가 같은 세션을 겹쳐 읽어도 두 번 쓰지 않는다).
 //! - 메인 세션: `workspaces/<id>/{turns.jsonl,.transcriptCursors.json}`. 서브: `sessions/<sid>/` 아래 같은 이름이고
 //!   `context.changed`·압축·회전이 없다.
+//! - claude는 `/clear`로 하니스 세션 id와 기록 파일이 바뀐다(spec/03 10.3절). 전환은 `switch_claude_record`가 쓰기 줄
+//!   안에서 한다. 읽기 한 번은 받은 경로가 넘어가기 전 기록이면 지금 하니스 세션 id의 기록을 읽는다(`current_record`).
 //! - 읽기 전용 core(복구 실패)에서는 아무것도 쓰지 않는다. 쓰기 줄 안에서 그 워크스페이스의 `workspace.json`이 없으면
 //!   (이어받기로 옮겨짐) 쓰지 않는다.
 
@@ -30,11 +32,13 @@ use serde_json::{Map, Value};
 use crate::contracts::{TurnEvents, TurnSignal, TurnTarget};
 use crate::core::Core;
 use crate::error::CoreError;
-use crate::fsutil::{atomic_write, iso_from};
+use crate::fsutil::{atomic_write, iso_from, now_iso};
 use crate::harness::Harness;
+use crate::paths::Paths;
 use crate::protocol::{Event, WorkspaceRef};
 use crate::registry::{BoxFuture, Registry};
 use crate::types::{SessionKind, SessionMeta, TurnRecord};
+use crate::workspace_store::{self, SessionPatch};
 use reader::{Carry, ReaderCtx};
 
 /// 종료 신호 하나에 대한 다시 읽기 간격(spec/03 8.1절).
@@ -163,12 +167,128 @@ pub fn tick_files(place: &Place, input: &TickInput) -> std::io::Result<Vec<TurnR
     };
     if next != cursor {
         cursors.insert(sid.clone(), Value::from(next));
-        let body = serde_json::to_vec(&Value::Object(cursors)).expect("cursors serialize");
-        if let Err(e) = atomic_write(&place.cursors, &body) {
+        if let Err(e) = save_cursors(&place.cursors, cursors) {
             tracing::warn!("cursor 저장 실패 {}: {e}", place.cursors.display());
         }
     }
     Ok(appended)
+}
+
+fn save_cursors(path: &Path, cursors: Map<String, Value>) -> std::io::Result<()> {
+    let body = serde_json::to_vec(&Value::Object(cursors)).expect("cursors serialize");
+    atomic_write(path, &body)
+}
+
+/// 읽을 기록. claude에서 받은 경로의 파일 이름이 넘어가기 전 하니스 세션 id(`priorModelSessionIds`)면 같은 폴더의 지금
+/// id 기록이다 — 전환 전에 예약된 다시 읽기나 따라잡기가 읽은 옛 종료 신호가 새 기록의 읽기 위치를 옛 파일로 덮지 않게.
+/// 쓰기 줄 안에서 부른다.
+fn current_record(paths: &Paths, target: &TurnTarget, given: &Path) -> PathBuf {
+    if target.harness != Harness::Claude {
+        return given.to_path_buf();
+    }
+    let Ok(meta) = workspace_store::get_session(paths, &target.workspace_id, &target.session_id)
+    else {
+        return given.to_path_buf();
+    };
+    let stem = given.file_stem().and_then(|s| s.to_str());
+    match (stem, meta.model_session_id) {
+        (Some(stem), Some(now))
+            if stem != now
+                && meta
+                    .prior_model_session_ids
+                    .is_some_and(|ids| ids.iter().any(|id| id == stem)) =>
+        {
+            given.with_file_name(format!("{now}.jsonl"))
+        }
+        _ => given.to_path_buf(),
+    }
+}
+
+/// claude 기록 전환(`/clear`, spec/03 10.3절). 세션의 지금 하니스 세션 id(null이면 세션 id)가 `new_id`와 다르면, 그
+/// 워크스페이스 쓰기 줄 안에서: 옛 기록의 남은 꼬리를 읽어 턴을 마감 → 그 세션의 읽기 위치를 0으로 → 옛 id를
+/// `priorModelSessionIds` 끝에 더하고 `modelSessionId`를 `new_id`로. 판정도 줄 안에서 하므로 같은 전환 신호가 겹쳐 와도
+/// 한 번만 넘어간다. 읽기 위치를 먼저 되돌리므로, 기록을 바꾸기 전에 멈춰도 다음 신호가 전환을 다시 한다(옛 꼬리는
+/// 턴 id로 거른다). 넘어갔으면 참.
+///
+/// 옛 기록은 새 기록(`new_transcript`)과 같은 폴더의 `<옛 id>.jsonl`, 없으면 claude 프로젝트 폴더 전체에서 찾는다.
+pub async fn switch_claude_record(
+    core: &Core,
+    target: &TurnTarget,
+    new_id: &str,
+    new_transcript: Option<&Path>,
+) -> Result<bool, CoreError> {
+    if core.readonly_reason().is_some() {
+        return Ok(false);
+    }
+    let sub = target.parent_session_id.is_some();
+    let place = Place::of(core, &target.workspace_id, &target.session_id, sub);
+    let detail = core.settings().turns_assistant_detail;
+    let paths = core.paths();
+    let (ws, sid) = (&target.workspace_id, &target.session_id);
+    let (switched, appended) = core
+        .queues()
+        .workspace(ws)
+        .run(|| async {
+            if !paths.workspace_json(ws).exists() {
+                return Ok((false, vec![]));
+            }
+            let now = now_iso();
+            let mut doc = workspace_store::read_workspace(paths, ws, &now)?;
+            let meta = doc
+                .sessions()
+                .into_iter()
+                .find(|m| m.session_id == *sid)
+                .ok_or_else(|| CoreError::not_found(format!("세션이 없다: {sid}")))?;
+            let old = meta.model_session_id.clone().unwrap_or_else(|| sid.clone());
+            if old == new_id {
+                return Ok((false, vec![]));
+            }
+            let old_path = new_transcript
+                .map(|p| p.with_file_name(format!("{old}.jsonl")))
+                .filter(|p| p.is_file())
+                .or_else(|| crate::harness_name::find_claude_transcript(core.home(), &old));
+            let appended = match &old_path {
+                Some(old_path) => tick_files(
+                    &place,
+                    &TickInput {
+                        harness: Harness::Claude,
+                        transcript: old_path,
+                        ctx: ReaderCtx {
+                            workspace_id: ws.clone(),
+                            session_id: sid.clone(),
+                            detail,
+                            turn_closed: false,
+                        },
+                        finalize: true,
+                    },
+                )?,
+                None => {
+                    tracing::warn!(
+                        session = sid,
+                        "넘어가기 전 claude 기록({old})을 찾지 못해 꼬리를 읽지 않는다"
+                    );
+                    vec![]
+                }
+            };
+            let mut cursors = load_cursors(&place.cursors);
+            cursors.insert(sid.clone(), Value::from(0u64));
+            save_cursors(&place.cursors, cursors)?;
+            let mut prior = meta.prior_model_session_ids.unwrap_or_default();
+            prior.push(old);
+            let patch = SessionPatch {
+                model_session_id: Some(Some(new_id.to_owned())),
+                prior_model_session_ids: Some(prior),
+                ..Default::default()
+            };
+            doc.update_session(sid, &patch, &now)?;
+            workspace_store::write_workspace(paths, ws, &doc)?;
+            Ok::<_, CoreError>((true, appended))
+        })
+        .await??;
+    if !appended.is_empty() {
+        after_append(core, target, &place, &default_last_chatted()).await;
+    }
+    Ok(switched)
 }
 
 /// 쓰기 줄 안에서 읽기 한 번, 덧붙인 것이 있으면 줄을 놓은 뒤 후처리.
@@ -202,9 +322,10 @@ async fn tick(
                 );
                 return Ok(vec![]);
             }
+            let transcript = current_record(core.paths(), target, transcript);
             let input = TickInput {
                 harness: target.harness,
-                transcript,
+                transcript: &transcript,
                 ctx: ReaderCtx {
                     workspace_id: target.workspace_id.clone(),
                     session_id: target.session_id.clone(),
@@ -289,7 +410,7 @@ async fn after_append(
 /// 세션 하나의 신호 상태.
 struct Entry {
     target: Mutex<TurnTarget>,
-    /// 첫 종료 신호의 transcript 경로. 세션 도중 바뀐 적이 관측되지 않아 첫 경로를 지킨다.
+    /// 마지막 종료 신호의 transcript 경로(claude는 `/clear`로 바뀐다). 세션 끝의 읽기가 쓴다.
     transcript: Mutex<Option<PathBuf>>,
     /// 턴 세대. 턴 시작 표시마다 그 워크스페이스 쓰기 줄 안에서 1씩 는다. 종료 신호는 받은 때의 세대를 쥐고, 읽기는 줄 안에서
     /// 세대가 그대로일 때만 그 신호의 '완료'로 턴을 닫는다(agy: 앞 턴의 늦은 다시 읽기가 다음 턴을 닫지 않게).
@@ -372,18 +493,8 @@ impl TurnEvents for Recorder {
             return Box::pin(async move { Err(CoreError::invalid(msg)) });
         };
         let entry = self.entry(&target);
-        let transcript = {
-            let mut t = entry.transcript.lock().expect("transcript");
-            match &*t {
-                Some(first) if *first != path => tracing::warn!(
-                    "transcript 경로가 바뀌었다 ({}) — 첫 경로를 지킨다",
-                    target.session_id
-                ),
-                Some(_) => {}
-                None => *t = Some(path),
-            }
-            t.clone().expect("set above")
-        };
+        *entry.transcript.lock().expect("transcript") = Some(path.clone());
+        let transcript = path;
         // 신호가 닫는 턴의 세대. 훅 처리가 받은 순간의 세대를 실어 오면 그것을 쓴다(처리가 다음 턴 시작보다 늦어도
         // 앞 턴의 신호로 다음 턴을 닫지 않는다).
         let signal_gen = signal

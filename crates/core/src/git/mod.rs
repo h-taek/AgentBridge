@@ -357,12 +357,25 @@ pub async fn list_missing_paths(repo: &Path) -> Result<Vec<String>, CoreError> {
         READ_LIMIT,
     )
     .await?;
-    Ok(nul_fields(&out)
-        .into_iter()
-        .filter_map(|l| l.strip_prefix("!! "))
-        .filter(|l| !l.is_empty())
-        .map(str::to_owned)
-        .collect())
+    Ok(ignored_in_status(&out))
+}
+
+/// `status --porcelain -z` 레코드에서 `!!` 경로. 레코드는 `XY <경로>`이고, 이름 바꿈·복사(X나 Y가 `R`·`C`)는 상태 없는
+/// 이전 경로 필드가 하나 더 붙는다 — 그 필드를 레코드로 읽으면 `!! `로 시작하는 이전 이름이 무시 파일로 잡힌다.
+fn ignored_in_status(out: &str) -> Vec<String> {
+    let mut fields = out.split('\0');
+    let mut ignored = vec![];
+    while let Some(record) = fields.next() {
+        let (Some(xy), Some(path)) = (record.get(..2), record.get(3..)) else {
+            continue;
+        };
+        if xy.contains(['R', 'C']) {
+            fields.next();
+        } else if xy == "!!" && !path.is_empty() {
+            ignored.push(path.to_owned());
+        }
+    }
+    ignored
 }
 
 /// 격리 서브의 첫 프롬프트 앞에 붙는 안내문(spec/05 4.3절).
@@ -849,5 +862,30 @@ mod tests {
     fn conflict_files_include_first_line() {
         let msg = "git apply --check /t/merge.patch 실패 — error: b.txt: already exists in working directory\nerror: patch failed: a.txt:3\nerror: a.txt: patch does not apply";
         assert_eq!(conflict_files(msg), ["b.txt", "a.txt"]);
+    }
+
+    // 잡는 결함: 이름을 바꾼 추적 파일의 이전 경로 필드(`status -z`에서 rename 레코드 뒤에 붙는 상태 없는 필드)를 레코드로
+    // 읽어, 이전 이름이 `!! `로 시작하면 무시 파일로 안내문 누락 목록에 넣는다.
+    // 기대값 출처: git status --porcelain -z 형식(rename은 '새 경로 NUL 이전 경로'), spec/02 4.9절 '`!!` 항목'.
+    #[tokio::test]
+    async fn missing_paths_skip_rename_source() {
+        let d = tempfile::tempdir().unwrap();
+        let repo = d.path();
+        sh(repo, &["init", "-q", "-b", "main"]);
+        for (k, v) in [
+            ("user.name", "t"),
+            ("user.email", "t@t"),
+            ("commit.gpgsign", "false"),
+        ] {
+            sh(repo, &["config", k, v]);
+        }
+        std::fs::write(repo.join(".gitignore"), "skip/\n").unwrap();
+        std::fs::create_dir_all(repo.join("skip")).unwrap();
+        std::fs::write(repo.join("skip/x"), "x").unwrap();
+        std::fs::write(repo.join("!! old.txt"), "same\n").unwrap();
+        sh(repo, &["add", "-A"]);
+        sh(repo, &["commit", "-qm", "i"]);
+        sh(repo, &["mv", "!! old.txt", "new.txt"]);
+        assert_eq!(list_missing_paths(repo).await.unwrap(), ["skip/"]);
     }
 }

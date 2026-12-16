@@ -8,6 +8,8 @@
 //!   줄도 쥐지 않은 채 부른다.
 //! - 종료 신호에는 받은 순간의 턴 세대(원본은 턴 기록, `TurnEvents::current_generation`)를 싣는다
 //!   (`TurnSignal::start_generation`). 처리가 다음 턴 시작보다 늦어도 앞 턴의 신호로 다음 턴을 닫지 않는다.
+//! - claude 기록 전환(`/clear`): 서브에이전트 아닌 신호의 stdin `session_id`가 지금 하니스 세션 id와 다르면
+//!   `transcript::switch_claude_record`로 넘어간 뒤 그 신호를 처리한다.
 //! - 훅이 알려 준 하니스 세션 id는 `cli_dispatch::valid_session_id` 형식일 때만 받는다(하니스 폴더의 경로 조각으로 쓰인다).
 //! - 쓸 수 없는 신호(transcript 경로 없음)와 표시 쓰기 실패는 추측하지 않고 `hook-error.json`과 훅 상태(`Runtime`)에 사유를
 //!   남긴다(spec/03 8.1·10.3절).
@@ -178,10 +180,7 @@ pub(crate) async fn process(
             }
         }
     }
-    if !is_start && !is_stop {
-        return out;
-    }
-    let target = TurnTarget {
+    let mut target = TurnTarget {
         workspace_id: ws.clone(),
         session_id: sid.clone(),
         harness: agent,
@@ -192,6 +191,43 @@ pub(crate) async fn process(
             .map(|l| l.cwd.clone())
             .unwrap_or_else(|| session_cwd(core, &ws, &meta)),
     };
+
+    // claude 기록 전환(`/clear`). 하니스 내장 서브에이전트의 신호는 보지 않는다.
+    if agent == Harness::Claude
+        && text(&payload, "agent_id").is_none()
+        && let Some(id) = text(&payload, "session_id").filter(|id| workspace_store::is_uuid(id))
+        && Some(id.as_str()) != Some(meta.model_session_id.as_deref().unwrap_or(&sid))
+    {
+        let new_transcript = text(&payload, "transcript_path").map(PathBuf::from);
+        match crate::transcript::switch_claude_record(core, &target, &id, new_transcript.as_deref())
+            .await
+        {
+            Ok(switched) => {
+                if switched {
+                    core.session_meta_changed(&ws);
+                }
+                if let Some(l) = &live {
+                    *l.model_session_id.lock().expect("msid") = Some(id.clone());
+                }
+                target.model_session_id = Some(id);
+            }
+            // 넘어가지 못한 채 새 기록을 옛 읽기 위치로 읽지 않는다. 다음 신호가 전환을 다시 한다.
+            Err(e) => {
+                fail(
+                    core,
+                    &ws,
+                    &sid,
+                    agent,
+                    event,
+                    &format!("claude 기록 전환 실패 — {}", e.message),
+                );
+                return out;
+            }
+        }
+    }
+    if !is_start && !is_stop {
+        return out;
+    }
     let paths = core.paths();
 
     if is_start {

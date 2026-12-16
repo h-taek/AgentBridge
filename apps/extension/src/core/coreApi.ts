@@ -19,7 +19,7 @@ import type {
   SessionOpenParams,
   SessionOpenResult,
 } from '@agentbridge/ui/protocol';
-import type { ConnectedInfo, CoreClient, Disposable, EventMethod, EventParams } from './coreClient';
+import type { ConnectedInfo, ConnectionId, CoreClient, Disposable, EventMethod, EventParams } from './coreClient';
 
 type Call<M extends MethodName> = (params: RequestParams<M>) => Promise<RequestResult<M>>;
 
@@ -38,6 +38,8 @@ export interface CoreApi {
    * 같은 연결에 두 번 부르지 않는다. 다시 붙어도 구독은 이어진다.
    */
   onDisconnected(handler: () => void): Disposable;
+  /** 지금 이벤트를 주는 연결. 이벤트 처리기 안에서(동기로) 불러 그 이벤트를 낸 연결을 잡는다. 연결이 없으면 null. */
+  currentConnection(): ConnectionId | null;
   /** core 이벤트 구독. 다시 붙어도 이어진다. session.output은 resync 문을 거친다. */
   on<M extends EventMethod>(method: M, handler: (params: EventParams<M>) => void): Disposable;
 
@@ -81,7 +83,8 @@ export interface CoreApi {
   viewer: { open: Call<'viewer.open'>; close: Call<'viewer.close'>; resolve: Call<'viewer.resolve'> };
   search: { query: Call<'search.query'> };
   monitor: { list: Call<'monitor.list'> };
-  notice: { action: Call<'notice.action'> };
+  /** 알림 단추는 알림을 낸 연결(`currentConnection()`)의 core에만 뜻이 있다. 그 연결이 끝났으면 다음 연결로 넘기지 않고 끊김으로 실패한다. */
+  notice: { action(params: RequestParams<'notice.action'>, connection: ConnectionId): Promise<RequestResult<'notice.action'>> };
 }
 
 export function createCoreApi(client: CoreClient): CoreApi {
@@ -95,6 +98,7 @@ export function createCoreApi(client: CoreClient): CoreApi {
     workspace: () => client.workspaces()[0],
     onConnected: (handler) => client.onConnected(handler),
     onDisconnected: (handler) => client.onDisconnected(handler),
+    currentConnection: () => client.currentConnection(),
     on(method, handler) {
       if (method !== 'session.output') return client.on(method, handler);
       const h = handler as (p: EventParams<'session.output'>) => void;
@@ -168,6 +172,6 @@ export function createCoreApi(client: CoreClient): CoreApi {
     viewer: { open: call('viewer.open'), close: call('viewer.close'), resolve: call('viewer.resolve') },
     search: { query: call('search.query') },
     monitor: { list: call('monitor.list') },
-    notice: { action: call('notice.action') },
+    notice: { action: (params, connection) => client.request('notice.action', params, { connection }) },
   };
 }

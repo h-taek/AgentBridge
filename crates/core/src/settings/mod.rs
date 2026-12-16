@@ -420,6 +420,7 @@ fn reload_in_lane(core: &Core) {
     let changed = core.replace_settings(loaded.clone());
     if changed {
         core.set_standing_notice(STANDING_KEY, invalid_notice(core, &loaded));
+        crate::launch_args::sync_dropped_notices(core);
         core.emit_all(Event::SettingsChanged);
     }
 }

@@ -102,7 +102,15 @@ export interface RequestOptions<M extends MethodName> {
   onReply?: (result: RequestResult<M>) => void;
   /** 시한·처리기 오류로 실패한 순간(그 뒤 줄의 이벤트보다 먼저) 부른다. core가 준 오류 답과 끊김에는 부르지 않는다. */
   onFail?: (error: CoreRequestError) => void;
+  /**
+   * 이 연결로만 보낸다(`currentConnection()`이 준 값). 그 연결이 이미 끝났거나, 준비를 기다리는 사이 끝나면 다음 연결로 넘기지 않고
+   * 끊김으로 실패한다. 이벤트가 낸 단추처럼 그 연결의 core에만 뜻이 있는 요청에 쓴다.
+   */
+  connection?: ConnectionId;
 }
+
+/** 연결 하나를 가리키는 번호. 연결마다 새로 매긴다. */
+export type ConnectionId = number;
 
 /** 받는 한 줄의 상한(개행 뺀 바이트, spec/03 5.1절). 넘으면 그 연결을 닫는다. */
 const MAX_LINE_BYTES = 16 * 1024 * 1024;
@@ -111,6 +119,9 @@ const MAX_LINE_BYTES = 16 * 1024 * 1024;
 const SLOW_METHODS: ReadonlySet<MethodName> = new Set<MethodName>(['session.create', 'session.open', 'context.refine']);
 
 const disconnected = () => new CoreRequestError('core 연결이 끊겼다', 'disconnected');
+
+/** core가 교체(`core.replace`)로 내려가는 중이라고 답한 오류인가(spec/03 5.1절 `closing`의 `error.data.reason`). */
+const isReplaceClosing = (e: unknown): boolean => e instanceof CoreRequestError && e.kind === 'closing' && e.data?.reason === 'replace';
 
 // ─── 연결 하나: 줄 단위 JSON-RPC ───
 
@@ -143,6 +154,8 @@ class Connection {
   private isClosed = false;
   /** 이 연결로 core.closing{replace}를 받았다(다른 화면이 core를 바꾼다). */
   replaced = false;
+  /** `CoreClient`가 연결을 쥘 때 매기는 번호. */
+  serial: ConnectionId = 0;
   private nextId = 1;
   private readonly pending = new Map<number, Pending>();
   readonly closed: Promise<void>;
@@ -298,6 +311,8 @@ class Connection {
 type Step = Connection | 'retry' | 'stop';
 
 interface Waiter {
+  /** 이 연결로만 보낼 요청이면 그 연결. */
+  connection?: ConnectionId;
   send(): void;
   fail(e: Error): void;
 }
@@ -326,6 +341,7 @@ export class CoreClient {
   private readonly disconnectedListeners = new Set<() => void>();
   // onConnected로 알린 연결(준비 전에 이벤트를 화면에 넘긴 연결 포함). 그 연결의 끝(core.closing 또는 소켓 닫힘)을 한 번만 알린다.
   private announced: Connection | null = null;
+  private connectionCount = 0;
   private readonly opts: CoreClientOptions;
 
   constructor(opts: CoreClientOptions) {
@@ -363,9 +379,13 @@ export class CoreClient {
     const deadline = Date.now() + limit;
     const onReply = opts?.onReply as ((v: unknown) => void) | undefined;
     const onFail = opts?.onFail;
+    const connection = opts?.connection;
+    // 이 연결로만 보낼 요청은 그 연결이 지금 연결일 때만 받는다(끝난 연결이면 즉시, 기다리는 사이 끝나면 보내는 순간 실패).
+    const outOfConnection = () => connection !== undefined && this.conn?.serial !== connection;
+    if (outOfConnection()) return Promise.reject(disconnected());
     return new Promise((resolve, reject) => {
       const send = () => {
-        if (!this.conn) {
+        if (!this.conn || outOfConnection()) {
           reject(disconnected());
           return;
         }
@@ -376,6 +396,7 @@ export class CoreClient {
         return;
       }
       const waiter: Waiter = {
+        connection,
         send: () => {
           clearTimeout(timer);
           send();
@@ -393,6 +414,14 @@ export class CoreClient {
       this.waiters.push(waiter);
       if (this.stateValue === 'failed') this.kick();
     });
+  }
+
+  /**
+   * 지금 이벤트를 주는 연결. 이벤트 처리기 안에서(동기로) 불러 그 이벤트를 낸 연결을 잡아 두고, 그 이벤트가 낳는 요청에
+   * `RequestOptions.connection`으로 넘긴다. 연결이 없으면 null.
+   */
+  currentConnection(): ConnectionId | null {
+    return this.conn?.serial ?? null;
   }
 
   /** core 이벤트 구독. 다시 붙어도 이어진다. 처리기는 줄을 받은 순서대로 동기로 불린다. */
@@ -556,6 +585,7 @@ export class CoreClient {
       }
       if (step === 'stop') return;
       if (step === 'retry') continue;
+      step.serial = ++this.connectionCount;
       this.conn = step;
       const result = await this.handshake(step);
       if (result === 'stop') return;
@@ -563,6 +593,11 @@ export class CoreClient {
       if (this.conn === step) this.conn = null;
       if (this.disposed) return;
       this.announceLost(step);
+      // 이 연결로만 보내기로 한 대기 요청은 다음 연결로 넘기지 않고 끊김으로 끝낸다.
+      for (const w of this.waiters.filter((x) => x.connection === step.serial)) {
+        this.waiters.splice(this.waiters.indexOf(w), 1);
+        w.fail(disconnected());
+      }
       // 준비 중이든 ready 뒤든 이 연결로 교체 알림을 받았으면, 새 core는 바꾸는 화면이 띄운다(spec/03 2.2절 3단계).
       if (step.replaced) {
         this.passiveUntil = Date.now() + this.timing.connectLimitMs;
@@ -635,8 +670,9 @@ export class CoreClient {
       )) as HelloResult;
     } catch (e) {
       if (e instanceof CoreRequestError && e.kind === 'version-mismatch') return this.replace(conn, e.data);
-      // 내려가는 core(closing)는 다른 화면의 core.replace일 수 있다 — 교체 알림을 받았을 때처럼 새 core를 기다린다.
-      if (e instanceof CoreRequestError && e.kind === 'closing') conn.replaced = true;
+      // 교체(replace)로 내려가는 core는 다른 화면이 새 core를 띄운다 — 교체 알림을 받았을 때처럼 새 core를 기다린다.
+      // 일반 종료(idle)로 내려가는 core는 기다릴 새 core가 없으니 이 화면이 2.1절대로 띄운다.
+      if (isReplaceClosing(e)) conn.replaced = true;
       conn.close();
       if (e instanceof CoreRequestError && (e.kind === 'closing' || e.kind === 'disconnected' || e.kind === 'timeout')) return 'retry';
       this.fail(e instanceof Error ? e : new Error(String(e)));
@@ -653,7 +689,7 @@ export class CoreClient {
         )) as HostWorkspacesSetResult;
         workspaces = r.workspaces;
       } catch (e) {
-        if (e instanceof CoreRequestError && e.kind === 'closing') conn.replaced = true; // 내려가는 core: 교체 대기로
+        if (isReplaceClosing(e)) conn.replaced = true; // 교체로 내려가는 core: 교체 대기로
         if (e instanceof CoreRequestError && (e.kind === 'disconnected' || e.kind === 'timeout' || e.kind === 'closing')) {
           conn.close();
           return 'retry';

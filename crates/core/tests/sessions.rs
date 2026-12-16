@@ -9,6 +9,7 @@ use std::time::Duration;
 use agentbridge_core::contracts::{NewSession, PtyHandle, TurnEvents, TurnSignal, TurnTarget};
 use agentbridge_core::registry::BoxFuture;
 use agentbridge_core::types::SessionKind;
+use agentbridge_core::workspace_store::{self, SessionPatch};
 use agentbridge_core::{Core, CoreError};
 use fake_harness::{Rig, RigOptions, after, run_script, until};
 use serde_json::{Value, json};
@@ -918,4 +919,158 @@ async fn unreadable_workspace_json_makes_core_readonly() {
         why.contains("w-broken") || why.contains("workspace"),
         "{why}"
     );
+}
+
+/// claude 기록 한 줄씩.
+fn claude_prompt(uuid: &str, text: &str) -> String {
+    json!({"type":"user","promptSource":"typed","uuid":uuid,"timestamp":"2026-12-16T00:00:00.000Z","message":{"role":"user","content":text}}).to_string() + "\n"
+}
+
+fn claude_answer(text: &str, end: bool) -> String {
+    let stop = if end { json!("end_turn") } else { Value::Null };
+    json!({"type":"assistant","timestamp":"2026-12-16T00:00:01.000Z","message":{"role":"assistant","stop_reason":stop,"content":[{"type":"text","text":text}]}}).to_string() + "\n"
+}
+
+fn append(p: &std::path::Path, text: &str) {
+    use std::io::Write;
+    std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(p)
+        .unwrap()
+        .write_all(text.as_bytes())
+        .unwrap();
+}
+
+fn users(p: &std::path::Path) -> Vec<String> {
+    std::fs::read_to_string(p)
+        .unwrap_or_default()
+        .lines()
+        .map(|l| {
+            serde_json::from_str::<Value>(l).unwrap()["user"]
+                .as_str()
+                .unwrap()
+                .to_owned()
+        })
+        .collect()
+}
+
+// 잡는 결함: claude `/clear` 뒤 새 기록(새 session_id·transcript_path)을 읽지 않아 그 뒤 턴이 빠진다. 넘어가며 옛 기록의 남은
+// 꼬리(끊긴 턴)를 버리거나, 새 기록을 옛 읽기 위치부터 읽어 앞 턴을 건너뛰거나, 겹쳐 온 같은 전환 신호로 두 번 넘어가거나,
+// 이어 열기·이름이 `/clear` 전 대화를 가리킨다. 넘어간 뒤 옛 기록을 가리키는 종료 신호(전환 전 예약된 읽기, 뜰 때 따라잡기의
+// turn-signal.json, 세션 끝 읽기)가 새 기록의 읽기 위치를 옛 파일로 덮어 그 뒤 턴이 빠진다. 옛 기록(modelSessionId null)도 같다.
+// 기대값 출처: spec/03 10.3절 'claude 기록 전환', 6.3절 SessionMeta, 7.2절 이어 열기; research/01 2절 `/clear` 훅 순서(2.1.348).
+#[tokio::test(flavor = "multi_thread")]
+async fn claude_clear_switches_record() {
+    let rig = Rig::start().await;
+    let (mut a, ws) = rig.host(true).await;
+    let (sid, _) = rig.create(&mut a, "claude", json!({})).await;
+    // 옛 TS 기록: claude 세션의 modelSessionId가 null이면 sessionId가 하니스 세션 id다.
+    let patch = SessionPatch {
+        model_session_id: Some(None),
+        ..Default::default()
+    };
+    workspace_store::update_session(&rig.core, &ws, &sid, patch)
+        .await
+        .unwrap();
+    let dir = rig.home.path().join(".claude/projects/-proj");
+    std::fs::create_dir_all(&dir).unwrap();
+    let new1 = "0f8e2d4c-1b3a-4c5d-8e9f-a1b2c3d4e5f6";
+    let new2 = "1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d";
+    let (old_p, new1_p, new2_p) = (
+        dir.join(format!("{sid}.jsonl")),
+        dir.join(format!("{new1}.jsonl")),
+        dir.join(format!("{new2}.jsonl")),
+    );
+    let turns = rig.core.paths().turns_jsonl(&ws);
+    let ev = |id: &str, p: &std::path::Path| json!({ "session_id": id, "transcript_path": p });
+
+    // `/clear` 전: 한 턴이 끝나고, 다음 턴은 끊겼다(종료 신호 없음). 끊긴 답이 길어 옛 기록이 새 기록 앞부분보다 길다.
+    append(
+        &old_p,
+        &(claude_prompt("u1", "q1") + &claude_answer("a1", true)),
+    );
+    append(
+        &old_p,
+        &json!({"type":"custom-title","customTitle":"옛 이름"}).to_string(),
+    );
+    append(&old_p, "\n");
+    rig.hook(&ws, &sid, "claude", "UserPromptSubmit", ev(&sid, &old_p))
+        .await;
+    rig.hook(&ws, &sid, "claude", "Stop", ev(&sid, &old_p))
+        .await;
+    until("q1", || lines(&turns) == 1).await;
+    append(
+        &old_p,
+        &(claude_prompt("u2", "q2") + &claude_answer(&"끊긴 답 ".repeat(300), false)),
+    );
+
+    // `/clear` 뒤: 새 기록의 턴은 옛 기록 길이보다 앞에 있고, 뒤에 긴 줄이 붙어 새 기록이 옛 기록보다 길다.
+    append(
+        &new1_p,
+        &(claude_prompt("u3", "q3")
+            + &claude_answer("a3", true)
+            + &json!({"type":"custom-title","customTitle":"새 이름"}).to_string()
+            + "\n"
+            + &json!({"type":"ai-title","aiTitle":"x".repeat(8000)}).to_string()
+            + "\n"),
+    );
+    let (r1, r2) = tokio::join!(
+        rig.hook(&ws, &sid, "claude", "UserPromptSubmit", ev(new1, &new1_p)),
+        rig.hook(&ws, &sid, "claude", "UserPromptSubmit", ev(new1, &new1_p)),
+    );
+    let _ = (r1, r2);
+    rig.hook(&ws, &sid, "claude", "Stop", ev(new1, &new1_p))
+        .await;
+    until("q3", || lines(&turns) == 3).await;
+    assert_eq!(users(&turns), ["q1", "q2", "q3"]);
+    let m = rig.session_json(&ws, &sid);
+    assert_eq!(
+        (
+            m["modelSessionId"].clone(),
+            m["priorModelSessionIds"].clone()
+        ),
+        (json!(new1), json!([sid])),
+        "겹쳐 온 전환 신호에도 한 번만 넘어간다"
+    );
+    until("이름은 새 기록에서 읽는다", || {
+        rig.session_json(&ws, &sid)["title"] == "새 이름"
+    })
+    .await;
+
+    // 이어 열기는 지금 하니스 세션 id로.
+    a.request("session.detach", json!({ "sessionId": sid }))
+        .await
+        .unwrap();
+    a.request(
+        "session.open",
+        json!({ "sessionId": sid, "cols": 80, "rows": 24 }),
+    )
+    .await
+    .unwrap();
+    assert_eq!(after(&rig.pty.last_plan().args, "--resume"), Some(new1));
+
+    // 두 번째 `/clear`: 전환 신호만 받고 core가 내려간다. turn-signal.json은 앞 기록을 가리킨 채다.
+    append(
+        &new2_p,
+        &(claude_prompt("u4", "q4")
+            + &claude_answer("a4", true)
+            + &json!({"type":"ai-title","aiTitle":"y".repeat(16000)}).to_string()
+            + "\n"),
+    );
+    rig.hook(&ws, &sid, "claude", "UserPromptSubmit", ev(new2, &new2_p))
+        .await;
+    assert_eq!(
+        rig.session_json(&ws, &sid)["priorModelSessionIds"],
+        json!([sid, new1])
+    );
+    let Rig { home, core, .. } = rig;
+    drop(a);
+    core.shutdown(agentbridge_core::protocol::CloseReason::Idle)
+        .await;
+    drop(core);
+    let rig = Rig::start_in(home, RigOptions::default()).await;
+    let turns = rig.core.paths().turns_jsonl(&ws);
+    until("q4", || lines(&turns) == 4).await;
+    assert_eq!(users(&turns), ["q1", "q2", "q3", "q4"]);
 }

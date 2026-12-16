@@ -228,41 +228,60 @@ enum Mode {
 
 impl CompactionTrigger for Scheduler {
     fn check(&self, core: Core, ws: String) {
-        if !is_safe_segment(&ws)
-            || core.settings().refine_policy == RefinePolicy::Off
-            || core.is_closing()
-            || core.readonly_reason().is_some()
-        {
+        if !is_safe_segment(&ws) || core.is_closing() || core.readonly_reason().is_some() {
             return;
         }
-        // Publish the claim before spawning, so the caller's following rotation
-        // cannot overtake the background read of turns.jsonl.
+        // 남은 저널은 자동 정제가 꺼져 있어도 마친다. 안 마치면 도는 작업이 없는데도 회전이 다음 시작까지 막힌다.
         if is_stale_journal(core.paths(), &ws) {
             let scheduler = Self {
                 runner: self.runner.clone(),
             };
             tokio::spawn(async move {
-                let healed = core
+                // 복구와 작업 등록을 한 줄 안에서 한다. 줄을 놓은 틈에 회전이 끼면 압축이 읽을 턴이 먼저 archive로 간다.
+                let job = core
                     .queues()
                     .workspace(&ws)
-                    .run(|| async { heal_stale_journal(&core, &ws) })
+                    .run(|| async {
+                        heal_stale_journal(&core, &ws);
+                        automatic_allowed(&core)
+                            .then(|| Job::claim_for_check(core.paths(), &ws).ok())
+                            .flatten()
+                    })
                     .await;
-                if matches!(healed, Ok(true)) {
-                    scheduler.check(core, ws);
+                if let Ok(Some(job)) = job {
+                    scheduler.spawn_automatic(core, ws, job);
                 }
             });
             return;
         }
+        if !automatic_allowed(&core) {
+            return;
+        }
+        // Publish the claim before spawning, so the caller's following rotation
+        // cannot overtake the background read of turns.jsonl.
         let Ok(job) = Job::claim_for_check(core.paths(), &ws) else {
             return;
         };
-        let scheduler = Self {
+        Self {
             runner: self.runner.clone(),
-        };
+        }
+        .spawn_automatic(core, ws, job);
+    }
+}
+
+/// 자동 압축을 돌려도 되는 상태인가: 자동 정제가 켜져 있고 닫히는 중도 읽기 전용도 아니다.
+fn automatic_allowed(core: &Core) -> bool {
+    core.settings().refine_policy != RefinePolicy::Off
+        && !core.is_closing()
+        && core.readonly_reason().is_none()
+}
+
+impl Scheduler {
+    fn spawn_automatic(self, core: Core, ws: String, job: Job) {
         // No OpGuard here: refining waits on an external CLI for up to a minute per
         // batch, and shutdown must not wait for it. The commit takes its own guard.
         tokio::spawn(async move {
-            match scheduler.run(&core, &ws, Mode::Automatic, job).await {
+            match self.run(&core, &ws, Mode::Automatic, job).await {
                 Err(err) if err.kind == ErrorKind::Closing => {}
                 Err(err) => tracing::warn!(workspace = %ws, %err, "자동 압축 실패"),
                 Ok(_) => {}

@@ -574,6 +574,42 @@ async fn stale_journal_is_finished_and_automatic_check_then_runs() {
     );
 }
 
+// 잡는 결함(F2-2): 자동 정제가 꺼져 있으면 남은 저널을 아무도 마치지 않아, 도는 작업이 없는데도 회전이 다음 시작까지 막힌다.
+// 기존 시험은 자동 정제가 켜진 경우만 본다. 기대값: 꺼져 있어도 턴 덧붙임 직후의 확인이 저널을 마치고(IR 교체·턴 제거) 회전이 풀린다.
+#[tokio::test]
+async fn stale_journal_is_finished_when_automatic_refine_is_off() {
+    let (_tmp, core) = core();
+    let records: Vec<_> = (0..1010).map(record).collect();
+    let files = leave_committed_journal(&core, &records);
+    set_settings(
+        &core,
+        crate::settings::SettingsValues {
+            refine_policy: RefinePolicy::Off,
+            ..Default::default()
+        },
+    );
+    let runner = FailingRunner::new(0);
+    Scheduler {
+        runner: runner.clone(),
+    }
+    .check(core.clone(), WS.into());
+    tokio::time::timeout(Duration::from_secs(2), async {
+        while journal_exists(&files.journal) {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("꺼진 상태에서도 남은 저널을 마쳐야 한다");
+    settle(&core).await;
+
+    assert_eq!(runner.calls.load(std::sync::atomic::Ordering::SeqCst), 0);
+    assert_eq!(turns::read_all(&files.turns).unwrap().len(), 1007);
+    assert!(
+        rotate(&core, &files, SystemTime::now()).await.is_some(),
+        "회전이 풀렸다"
+    );
+}
+
 // 잡는 결함: 커밋이 설정 `memory.maxArchiveSnapshots`를 쓰지 않고(고정값·무시) 스냅샷이 설정 상한을 넘어 쌓인다(spec/02 3.4절).
 // 기존 시험은 기본값 15 아래에서만 돌아 상한을 보지 않는다. 기대값은 설정 5(하한)에 오래된 것부터 지워 5개가 남는 것.
 // 경우: 이전 IR이 있고 낡은 스냅샷 7개가 있는 워크스페이스의 수동 정제 한 번(새 스냅샷 1개가 더해진다).

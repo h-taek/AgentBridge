@@ -18,6 +18,8 @@ const LEVEL: Partial<Record<NoticeKind, Level>> = {
   'refine-failed': 'info',
   'refine-no-candidate': 'warn',
   'launch-args-dropped': 'warn',
+  'cli-not-found': 'warn',
+  'rename-failed': 'warn',
   'codex-hooks-trust': 'info',
   'hook-failed': 'warn',
   'orphan-trees-cleaned': 'info',
@@ -47,8 +49,6 @@ const mutedKey = (kind: string): string => `notify.muted.${kind}`;
 
 let storage: vscode.Memento | undefined;
 const seen = new Set<string>();
-/** core 연결 세대. 알림을 낸 연결이 끝나면 올라가, 옛 알림의 늦은 단추가 새 연결로 가지 않게 한다. */
-let generation = 0;
 /** 연결의 끝(onDisconnected)을 구독한 CoreApi. */
 const watched = new WeakSet<CoreApi>();
 
@@ -56,17 +56,18 @@ export function init(state: vscode.Memento): void {
   storage = state;
 }
 
-/** 알림을 낸 연결이 끝났다 — 본 번호를 비우고(새 core는 notice-1부터 센다), 옛 연결이 낸 알림의 늦은 단추를 무효로 만든다. */
+/** 알림을 낸 연결이 끝났다 — 본 번호를 비운다(새 core는 notice-1부터 센다). 옛 알림의 단추는 연결에 묶여 있어 새 연결로 가지 않는다. */
 function connectionLost(): void {
   seen.clear();
-  generation += 1;
 }
 
 const isMuted = (kind: NoticeKind): boolean => storage?.get<boolean>(mutedKey(kind), false) ?? false;
 
 /** core가 보낸 알림 하나를 보인다. 단추를 누르면 core에 알리고, 설정 파일 안내는 편집기로 연다. */
 export async function showNotice(n: NoticeEvent, api: CoreApi, openSettings: () => Thenable<unknown>): Promise<void> {
-  // 연결 수명으로만 세대를 가른다. 같은 core도 상시 알림을 키 순으로 다시 보내 번호가 거꾸로 올 수 있다.
+  // 이벤트 처리기가 동기로 부르는 첫 줄에서 알림을 낸 연결을 잡는다. 단추는 그 연결로만 보낸다(await 뒤에는 연결이 바뀌었을 수 있다).
+  const issuedOn = api.currentConnection();
+  // 연결 수명으로만 본 번호를 비운다. 같은 core도 상시 알림을 키 순으로 다시 보내 번호가 거꾸로 올 수 있다.
   if (!watched.has(api)) {
     watched.add(api);
     api.onDisconnected(connectionLost);
@@ -74,7 +75,6 @@ export async function showNotice(n: NoticeEvent, api: CoreApi, openSettings: () 
   const plan = planNotice(n, seen, isMuted);
   if (!plan) return;
   seen.add(n.noticeId);
-  const issuedBy = generation;
   const buttons = plan.actions.map((a) => a.label);
   const show =
     plan.level === 'error' ? vscode.window.showErrorMessage
@@ -86,13 +86,10 @@ export async function showNotice(n: NoticeEvent, api: CoreApi, openSettings: () 
   if (!action) return;
   // '다시 보지 않기'는 core 단추 하나로 처리한다 — core에 알리는 것과 함께 이 화면의 전역 상태에도 남긴다.
   if (action.id === MUTE_ACTION) await storage?.update(mutedKey(n.kind), true);
-  // 보내는 순간 알림을 낸 연결이 이미 끝났으면(저장을 기다리는 사이 포함) 그 단추는 새 연결로 보내지 않는다.
-  if (issuedBy !== generation) {
-    output.log(`notice: ${n.noticeId}의 단추는 끊긴 연결의 알림이라 보내지 않는다`);
-    return;
-  }
+  // 알림을 낸 연결이 이미 끝났으면(저장을 기다리는 사이, 또는 준비를 기다리는 사이 포함) 요청이 끊김으로 실패한다 — 새 core로 가지 않는다.
   try {
-    await api.notice.action({ noticeId: n.noticeId, actionId: action.id });
+    if (issuedOn === null) throw new Error('알림을 낸 연결이 없다');
+    await api.notice.action({ noticeId: n.noticeId, actionId: action.id }, issuedOn);
   } catch (err) {
     output.warn(`notice: action failed — ${err instanceof Error ? err.message : String(err)}`);
   }

@@ -52,6 +52,10 @@ pub struct ErrorData {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub running_sessions: Option<u32>,
+    /// `closing`의 이유(`hello`가 내려가는 core를 만났을 때). 화면은 `replace`일 때만 새 core를 기다린다(spec/03 2.2절).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub reason: Option<CloseReason>,
 }
 
 /// JSON-RPC 오류 객체. 표준 오류(-32700·-32600·-32601)는 `data`가 없다.
@@ -74,6 +78,7 @@ impl From<&CoreError> for RpcError {
                 kind: e.kind,
                 core_version: e.core_version.clone(),
                 running_sessions: e.running_sessions,
+                reason: e.close_reason,
             }),
         }
     }
@@ -109,6 +114,7 @@ impl RpcError {
                 message: self.message.clone(),
                 core_version: d.core_version.clone(),
                 running_sessions: d.running_sessions,
+                close_reason: d.reason,
             },
             None => CoreError::failed(self.message.clone()),
         }

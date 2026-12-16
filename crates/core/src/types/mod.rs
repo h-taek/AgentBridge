@@ -87,8 +87,12 @@ pub struct SessionMeta {
     pub session_id: String,
     /// 하니스. 셸 세션은 null.
     pub model: Option<Harness>,
-    /// null이면 캡처 대기 또는 셸 세션.
+    /// null이면 캡처 대기 또는 셸 세션. 옛 기록의 claude 세션은 세션 id와 같다고 본다.
     pub model_session_id: Option<String>,
+    /// claude가 `/clear`로 넘어가기 전 하니스 세션 id들(옛 것부터, spec/03 10.3절).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub prior_model_session_ids: Option<Vec<String>>,
     pub created_at: String,
     pub closed_at: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

@@ -1,0 +1,23 @@
+{
+  "kind": "error",
+  "type": "P.RpcError",
+  "line": {
+    "jsonrpc": "2.0",
+    "id": 7,
+    "error": {
+      "code": -32000,
+      "message": "core가 내려가는 중이다",
+      "data": {
+        "kind": "closing",
+        "reason": "idle"
+      }
+    }
+  },
+  "integers": [
+    [
+      "code"
+    ]
+  ],
+  "absent": [],
+  "nulls": []
+}

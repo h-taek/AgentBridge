@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use agentbridge_core::contracts::fake::FakeSessionDirectory;
 use agentbridge_core::protocol::{
-    CliRunResult, Event, MAX_LINE_BYTES, PROTOCOL, SessionOutputParams,
+    CliRunResult, CloseReason, Event, MAX_LINE_BYTES, PROTOCOL, SessionOutputParams,
 };
 use agentbridge_core::{VERSION, protocol::methods};
 use common::{Client, TestCore, kind};
@@ -203,6 +203,55 @@ async fn idle_shutdown_after_last_host() {
     );
     assert!(!t.core.paths().core_json().exists());
     assert!(!t.sock().exists());
+}
+
+// 잡는 결함: 내려가는 core의 `hello` 오류가 교체와 일반 종료를 가리지 못해, 화면이 일반 종료에도 새 core를 띄워 줄
+// 다른 화면을 기다린다(spec/03 5.1절 `closing`의 `error.data.reason`). 붙들린 기동 예약이 내려가기를 늦춰 그 사이 hello를 받는다.
+#[tokio::test]
+async fn hello_while_closing_names_why_it_closes() {
+    // 교체로 내려가는 중.
+    let t = TestCore::start().await;
+    let held = t.core.reserve_spawn().unwrap();
+    let mut attached = t.host().await;
+    let mut newer = Client::connect(&t.sock()).await;
+    newer
+        .hello(json!({ "client": "host", "version": "9.9.9", "protocol": PROTOCOL }))
+        .await
+        .unwrap_err();
+    newer
+        .request("core.replace", json!({ "expectedSessions": 1 }))
+        .await
+        .unwrap();
+    let mut late = Client::connect(&t.sock()).await;
+    let e = late.hello_host().await.unwrap_err();
+    assert_eq!(kind(&e), "closing");
+    assert_eq!(e["data"]["reason"], json!("replace"));
+    // 이미 붙은 화면이 내려가는 중에 보낸 요청의 closing도 같은 이유를 싣는다.
+    let e = attached
+        .request("host.workspaces.set", json!({ "workspaces": [] }))
+        .await
+        .unwrap_err();
+    assert_eq!(kind(&e), "closing");
+    assert_eq!(e["data"]["reason"], json!("replace"));
+    drop(held);
+    tokio::time::timeout(Duration::from_secs(5), t.core.wait_stopped())
+        .await
+        .unwrap();
+
+    // 일반 종료(idle)로 내려가는 중.
+    let t = TestCore::start().await;
+    let held = t.core.reserve_spawn().unwrap();
+    let core = t.core.clone();
+    let down = tokio::spawn(async move { core.shutdown(CloseReason::Idle).await });
+    while !t.core.is_closing() {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    let mut late = Client::connect(&t.sock()).await;
+    let e = late.hello_host().await.unwrap_err();
+    assert_eq!(kind(&e), "closing");
+    assert_eq!(e["data"]["reason"], json!("idle"));
+    drop(held);
+    down.await.unwrap();
 }
 
 // 잡는 결함: 화면이 물어본 뒤 세션이 새로 떴는데도 교체가 진행돼 그 세션이 말없이 끝난다(spec/03 2.2절).

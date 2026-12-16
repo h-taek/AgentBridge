@@ -60,6 +60,7 @@ function fakeCore() {
       lost.add(h);
       return { dispose: () => lost.delete(h) };
     },
+    currentConnection: () => 1,
     on: ((method: string, h: Handler) => {
       let set = handlers.get(method);
       if (!set) handlers.set(method, (set = new Set()));

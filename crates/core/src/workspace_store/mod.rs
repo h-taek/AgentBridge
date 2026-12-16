@@ -91,7 +91,8 @@ impl SessionDirectory for WorkspaceSessions {
 
 // ─── 파일 읽기·쓰기 ───
 
-fn is_uuid(s: &str) -> bool {
+/// 하이픈 넣은 UUID(세션 id, claude 하니스 세션 id의 형식)인가.
+pub fn is_uuid(s: &str) -> bool {
     let b = s.as_bytes();
     b.len() == 36
         && b.iter().enumerate().all(|(i, c)| {
@@ -196,6 +197,8 @@ impl SessionInit {
 #[derive(Debug, Clone, Default)]
 pub struct SessionPatch {
     pub model_session_id: Option<Option<String>>,
+    /// 목록 전체를 이 값으로 바꾼다.
+    pub prior_model_session_ids: Option<Vec<String>>,
     pub closed_at: Option<Option<String>>,
     pub title: Option<Option<String>>,
     pub pending_harness_title: Option<Option<String>>,
@@ -232,6 +235,9 @@ fn set_or_remove(
 impl SessionPatch {
     fn apply(&self, m: &mut Map<String, Value>) {
         set_or_remove(m, "modelSessionId", &self.model_session_id, true);
+        if let Some(ids) = &self.prior_model_session_ids {
+            m.insert("priorModelSessionIds".into(), json!(ids));
+        }
         set_or_remove(m, "closedAt", &self.closed_at, true);
         set_or_remove(m, "title", &self.title, false);
         set_or_remove(m, "pendingHarnessTitle", &self.pending_harness_title, false);

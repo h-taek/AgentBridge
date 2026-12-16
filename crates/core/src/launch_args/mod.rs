@@ -197,6 +197,22 @@ pub fn notify_dropped(core: &Core, harness: Harness, dropped: &[String]) {
     );
 }
 
+/// 설정이 바뀐 뒤 이미 떠 있는 `launch-args-dropped` 알림을 하니스별로 새 설정에 맞춘다(spec/03 5.5절): 금지 인자가 빠졌으면
+/// 거두고, 뺀 인자가 바뀌었으면 그 문구로 바꾼다. 알림이 없는 하니스는 건드리지 않는다. 알림은 세션을 띄울 때 낸다.
+pub fn sync_dropped_notices(core: &Core) {
+    let settings = core.settings();
+    let standing = core.standing_notices();
+    for harness in Harness::ALL {
+        let has_notice = standing
+            .iter()
+            .any(|n| n.kind == NoticeKind::LaunchArgsDropped && n.harness == Some(harness));
+        if has_notice {
+            let filtered = filter_launch_args(harness, settings.launch_args(harness));
+            notify_dropped(core, harness, &filtered.dropped);
+        }
+    }
+}
+
 /// 현재 설정의 `launchArgs.<harness>`를 읽어 금지 인자를 거르고, 빠진 인자가 있으면 알린다.
 pub fn filter_for_session(core: &Core, harness: Harness) -> Vec<String> {
     let settings = core.settings();
@@ -238,6 +254,48 @@ mod tests {
         let notices = core.standing_notices();
         assert_eq!(notices.len(), 1, "뺀 것이 없으면 그 하니스 알림을 거둔다");
         assert_eq!(notices[0].harness, Some(Harness::Codex));
+    }
+
+    // 잡는 결함(F2-4): 설정에서 금지 인자를 지우거나 바꿔도 `launch-args-dropped` 상시 알림이 다음 세션을 띄울 때까지 남아, 그 사이
+    // 붙는 화면이 옛 알림을 받는다(spec/03 5.5절: 설정에서 금지 인자가 빠지면 거둔다).
+    // 기존 시험은 알림 함수를 직접 불러 설정 갱신 경로를 지나지 않는다. 기대값: 설정 파일을 고친 뒤 다시 읽은 직후의 상시 알림 목록.
+    #[tokio::test]
+    async fn settings_change_syncs_the_dropped_notice_without_a_launch() {
+        let home = tempfile::Builder::new()
+            .prefix("ab")
+            .tempdir_in("/tmp")
+            .unwrap();
+        let core = Core::start_in_process(home.path(), false).await.unwrap();
+        let write = |args: &str| {
+            let path = core.paths().settings_json();
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, format!(r#"{{"launchArgs.claude": {args}}}"#)).unwrap();
+        };
+        let dropped_messages = || {
+            core.standing_notices()
+                .into_iter()
+                .filter(|n| n.kind == NoticeKind::LaunchArgsDropped)
+                .map(|n| n.message)
+                .collect::<Vec<_>>()
+        };
+
+        write(r#"["--model","a"]"#);
+        crate::settings::reload(&core).await;
+        filter_for_session(&core, Harness::Claude);
+        assert_eq!(dropped_messages().len(), 1);
+
+        write(r#"["--resume","b"]"#);
+        crate::settings::reload(&core).await;
+        let messages = dropped_messages();
+        assert_eq!(messages.len(), 1);
+        assert!(messages[0].contains("--resume b") && !messages[0].contains("--model a"));
+
+        write("[]");
+        crate::settings::reload(&core).await;
+        assert!(
+            dropped_messages().is_empty(),
+            "금지 인자를 지웠는데 알림이 남았다"
+        );
     }
 
     #[test]

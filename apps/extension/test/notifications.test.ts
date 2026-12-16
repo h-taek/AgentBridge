@@ -14,6 +14,10 @@ describe('notifications.planNotice', () => {
     assert.equal(planNotice(notice({ kind: 'recovery-failed' }), none, () => false)?.level, 'error');
     assert.equal(planNotice(notice({ kind: 'orphan-trees-cleaned' }), none, () => false)?.level, 'info');
   });
+  it('하니스를 못 찾았거나 이름 넣기에 실패한 알림은 경고로 보인다(옛 동작: showWarningMessage)', () => {
+    assert.equal(planNotice(notice({ kind: 'cli-not-found' }), none, () => false)?.level, 'warn');
+    assert.equal(planNotice(notice({ kind: 'rename-failed' }), none, () => false)?.level, 'warn');
+  });
   it('화면이 모르는 종류의 알림도 core 문구를 그대로 보인다', () => {
     const plan = planNotice(notice({ kind: 'kind-from-newer-core' as never, message: '새 종류' }), none, () => false);
     assert.deepEqual(plan, { level: 'info', message: 'AgentBridge: 새 종류', actions: [] });

@@ -1,7 +1,7 @@
 // 화면 시험용 가짜 CoreApi. 요청은 이름으로 넘긴 함수가 답하고(없으면 시험이 실패하게 던진다), 이벤트는 emit으로 직접 쏜다.
 import type { MethodName, RequestParams, RequestResult, HostWorkspace } from '@agentbridge/ui/protocol';
 import type { CoreApi } from '../src/core/coreApi';
-import type { ConnectedInfo, EventMethod, EventParams } from '../src/core/coreClient';
+import { CoreRequestError, type ConnectedInfo, type EventMethod, type EventParams } from '../src/core/coreClient';
 
 type Impl = { [M in MethodName]?: (params: RequestParams<M>) => RequestResult<M> | Promise<RequestResult<M>> };
 
@@ -20,6 +20,8 @@ export function fakeCore(impl: Impl = {}, workspace: HostWorkspace | undefined =
   const handlers = new Map<string, Array<(p: unknown) => void>>();
   const connected: Array<(i: ConnectedInfo) => void> = [];
   const lost: Array<() => void> = [];
+  // 연결 번호. disconnect()가 연결을 끝내며 올린다 — 옛 연결에 묶인 요청은 실제 클라이언트처럼 끊김으로 실패한다.
+  let connection = 1;
   const call = (method: MethodName) => async (params: unknown) => {
     calls.push({ method, params });
     const fn = impl[method] as ((p: unknown) => unknown) | undefined;
@@ -63,7 +65,13 @@ export function fakeCore(impl: Impl = {}, workspace: HostWorkspace | undefined =
     viewer: { open: call('viewer.open'), close: call('viewer.close'), resolve: call('viewer.resolve') },
     search: { query: call('search.query') },
     monitor: { list: call('monitor.list') },
-    notice: { action: call('notice.action') },
+    currentConnection: () => connection,
+    notice: {
+      action: async (params: unknown, onConnection: number) => {
+        if (onConnection !== connection) throw new CoreRequestError('core 연결이 끊겼다', 'disconnected');
+        return call('notice.action')(params);
+      },
+    },
   } as unknown as CoreApi;
   return {
     api,
@@ -73,7 +81,10 @@ export function fakeCore(impl: Impl = {}, workspace: HostWorkspace | undefined =
       connected.slice().forEach((h) =>
         h({ hostId: 'h', coreVersion: '0', workspaces: [], reconnect: false, ...info }),
       ),
-    disconnect: () => lost.slice().forEach((h) => h()),
+    disconnect: () => {
+      connection += 1;
+      lost.slice().forEach((h) => h());
+    },
   };
 }
 

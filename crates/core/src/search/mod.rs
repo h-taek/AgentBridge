@@ -28,22 +28,29 @@ pub const MAX_HITS: usize = 100;
 const CONTEXT_BEFORE: usize = 40;
 const CONTEXT_AFTER: usize = 80;
 
-/// 찾는 글(소문자). 공백뿐이면 `None`.
-fn needle(text: &str) -> Option<String> {
-    let t = text.trim();
-    (!t.is_empty()).then(|| t.to_lowercase())
+/// 비교용으로 글자 하나를 바꾼다: 소문자로 바꾸고(`İ` → `i̇`처럼 둘이 될 수 있다), 끝 시그마 `ς`는 `σ`로 합친다.
+/// 문자열 통째로 소문자로 바꾸면 `ΟΣ`의 `Σ`가 앞뒤에 따라 `ς`가 되어 글자별로 바꾼 본문(`οσ`)과 어긋나므로, 검색어와
+/// 본문 모두 이 함수로 글자별로 바꾼다.
+fn fold(c: char) -> impl Iterator<Item = char> {
+    c.to_lowercase().map(|l| if l == 'ς' { 'σ' } else { l })
 }
 
-/// `text`에서 `needle`이 처음 나오는 대목을 한 줄로 돌려준다. 없으면 `None`.
-/// 글자마다 소문자로 바꿔 비교하고 맞은 자리는 원문의 글자 위치로 되돌린다(`İ`처럼 소문자가 두 글자가 되는 글자가 앞에
-/// 있어도 대목이 어긋나지 않는다).
+/// 찾는 글(비교용으로 바꾼 것). 공백뿐이면 `None`.
+fn needle(text: &str) -> Option<String> {
+    let t = text.trim();
+    (!t.is_empty()).then(|| t.chars().flat_map(fold).collect())
+}
+
+/// `text`에서 `needle`(`needle()`가 바꾼 글)이 처음 나오는 대목을 한 줄로 돌려준다. 없으면 `None`.
+/// 본문도 글자마다 같은 방식(`fold`)으로 바꿔 비교하고 맞은 자리는 원문의 글자 위치로 되돌린다(`İ`처럼 소문자가 두 글자가
+/// 되는 글자가 앞에 있어도 대목이 어긋나지 않는다).
 pub fn excerpt(text: &str, needle: &str) -> Option<String> {
     let needle: Vec<char> = needle.chars().collect();
     let chars: Vec<char> = text.chars().collect();
     let mut lower: Vec<char> = Vec::with_capacity(chars.len());
     let mut origin: Vec<usize> = Vec::with_capacity(chars.len());
     for (i, c) in chars.iter().enumerate() {
-        for l in c.to_lowercase() {
+        for l in fold(*c) {
             lower.push(l);
             origin.push(i);
         }
@@ -192,8 +199,13 @@ fn search_one(
         });
     }
 
-    // 스냅샷(새것부터). 요약과 그때 흡수된 턴을 함께 본다.
-    for path in turns::list_snapshots(&paths.archive_dir(ws)) {
+    // 스냅샷(새것부터). 요약과 그때 흡수된 턴을 함께 본다. 상한에 닿았으면 폴더 목록도 읽지 않는다.
+    let snapshots = if full(conversations) {
+        vec![]
+    } else {
+        turns::list_snapshots(&paths.archive_dir(ws))
+    };
+    for path in snapshots {
         if full(conversations) {
             break;
         }

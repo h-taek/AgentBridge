@@ -357,8 +357,9 @@ impl Conn {
         let p: HelloParams = serde_json::from_value(params)
             .map_err(|e| CoreError::invalid(format!("hello 인자가 틀렸다: {e}")))?;
         let core = self.core.clone();
-        if core.is_closing() {
-            return Err(CoreError::closing());
+        // 내려가는 중이면 이유(교체·일반 종료)를 싣는다 — 화면은 교체일 때만 새 core를 기다린다(spec/03 2.2절).
+        if let Some(reason) = core.close_reason() {
+            return Err(CoreError::closing().with_close_reason(reason));
         }
         let running = core.session_count();
         let result = |host_id: Option<String>| HelloResult {

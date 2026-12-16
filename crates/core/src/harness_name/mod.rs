@@ -328,10 +328,15 @@ async fn update_agy_title_via_server(
 
 // ─── 읽기·넣기 ───
 
+/// claude 하니스 세션 id: `modelSessionId`(`/clear`로 바뀐다), 옛 기록(null)이면 `sessionId`.
+fn claude_id(m: &SessionMeta) -> &str {
+    m.model_session_id.as_deref().unwrap_or(&m.session_id)
+}
+
 /// 하니스가 저장한 이름. 하니스 세션 id를 모르면 읽지 않는다.
 pub fn read_name(home: &HomeEnv, m: &SessionMeta) -> Option<String> {
     match m.model? {
-        Harness::Claude => read_claude_session_name(home, &m.session_id),
+        Harness::Claude => read_claude_session_name(home, claude_id(m)),
         Harness::Codex => read_codex_thread_name(home, m.model_session_id.as_deref()?),
         Harness::Agy => read_agy_conversation_title(home, m.model_session_id.as_deref()?),
     }
@@ -349,11 +354,12 @@ async fn write_name(
     match m.model {
         None => Ok(false),
         Some(Harness::Claude) => {
-            if live.is_some() && rename_claude_via_socket(home, &m.session_id, name).await? {
+            let id = claude_id(m);
+            if live.is_some() && rename_claude_via_socket(home, id, name).await? {
                 // 소켓은 답이 없고 기록에 쓰는 것은 조금 뒤다. 새 이름이 보일 때까지(3초) 기다린다.
                 for _ in 0..15 {
-                    if find_claude_transcript(home, &m.session_id).is_none()
-                        || read_claude_session_name(home, &m.session_id).as_deref() == Some(name)
+                    if find_claude_transcript(home, id).is_none()
+                        || read_claude_session_name(home, id).as_deref() == Some(name)
                     {
                         break;
                     }
@@ -361,7 +367,7 @@ async fn write_name(
                 }
                 return Ok(true);
             }
-            Ok(append_claude_custom_title(home, &m.session_id, name)?)
+            Ok(append_claude_custom_title(home, id, name)?)
         }
         Some(Harness::Codex) => {
             let Some(thread) = &m.model_session_id else {
@@ -392,21 +398,45 @@ async fn write_name(
     }
 }
 
+/// 이름 넣기 실패. 하니스 이름으로 실제로 되돌렸는지를 가른다.
+enum FlushError {
+    /// 하니스에 넣지 못해 기록을 하니스 이름으로 되돌렸다.
+    Reverted(CoreError),
+    /// 되돌리지 않았다: 기록을 읽거나 고치지 못했다(하니스에 넣은 뒤 표시를 못 지웠거나, 넣지도 되돌리지도 못했다).
+    Other(CoreError),
+}
+
+impl From<FlushError> for CoreError {
+    fn from(e: FlushError) -> CoreError {
+        match e {
+            FlushError::Reverted(e) | FlushError::Other(e) => e,
+        }
+    }
+}
+
 /// 넣지 않은 이름을 넣는다. 넣지 못하면 하니스 이름으로 되돌리고 실패를 돌려준다. 세션 이름 잠금 안에서 부른다.
-async fn flush_locked(core: &Core, hub: &Hub, ws: &str, sid: &str) -> Result<(), CoreError> {
-    let m = workspace_store::get_session(core.paths(), ws, sid)?;
+async fn flush_locked(core: &Core, hub: &Hub, ws: &str, sid: &str) -> Result<(), FlushError> {
+    let m = workspace_store::get_session(core.paths(), ws, sid).map_err(FlushError::Other)?;
     let Some(name) = m.pending_harness_title.clone() else {
         return Ok(());
     };
     match write_name(core, hub, &m, &name).await {
         Ok(false) => Ok(()),
         Ok(true) => {
-            // 넣었으니 하니스 이름은 이 이름이다. 다시 읽어 맞추는 것은 다음 턴 기록 때 한다.
+            // 넣었으니 하니스 이름은 이 이름이다. 다시 읽어 맞추는 것은 다음 턴 기록 때 한다. 표시를 못 지우면 다음에 같은
+            // 이름을 다시 넣는다.
             let patch = SessionPatch {
                 pending_harness_title: Some(None),
                 ..Default::default()
             };
-            workspace_store::update_session(core, ws, sid, patch).await
+            workspace_store::update_session(core, ws, sid, patch)
+                .await
+                .map_err(|e| {
+                    FlushError::Other(CoreError::failed(format!(
+                        "하니스에 이름을 넣었지만 기록을 고치지 못했다: {}",
+                        e.message
+                    )))
+                })
         }
         Err(e) => {
             let harness = read_name(core.home(), &m);
@@ -415,19 +445,31 @@ async fn flush_locked(core: &Core, hub: &Hub, ws: &str, sid: &str) -> Result<(),
                 title: Some(harness),
                 ..Default::default()
             };
-            workspace_store::update_session(core, ws, sid, patch).await?;
+            if let Err(r) = workspace_store::update_session(core, ws, sid, patch).await {
+                return Err(FlushError::Other(CoreError::failed(format!(
+                    "하니스에 이름을 넣지 못했고 하니스 이름으로 되돌리지도 못했다: {}; {}",
+                    e.message, r.message
+                ))));
+            }
             core.session_meta_changed(ws);
-            Err(CoreError::failed(format!(
+            Err(FlushError::Reverted(CoreError::failed(format!(
                 "하니스에 이름을 넣지 못했다: {}",
                 e.message
-            )))
+            ))))
         }
     }
 }
 
-/// 미뤄 둔 이름 넣기가 실패했다: 로그를 남기고 그 워크스페이스를 연 화면에 알린다(spec/02 2.5절, spec/03 5.5절).
-/// 하니스 이름으로 되돌리는 것은 `flush_locked`가 이미 했다. 사용자가 바로 부른 `rename`은 오류로 답하므로 여기를 거치지 않는다.
-fn notify_deferred_failure(core: &Core, ws: &str, sid: &str, err: &CoreError) {
+/// 미뤄 둔 이름 넣기가 실패했다: 로그를 남기고, 하니스 이름으로 실제로 되돌렸을 때만 그 워크스페이스를 연 화면에 알린다
+/// (spec/02 2.5절, spec/03 5.5절). 사용자가 바로 부른 `rename`은 오류로 답하므로 여기를 거치지 않는다.
+fn notify_deferred_failure(core: &Core, ws: &str, sid: &str, err: FlushError) {
+    let err = match err {
+        FlushError::Reverted(e) => e,
+        FlushError::Other(e) => {
+            tracing::warn!(session = sid, "이름 넣기: {e}");
+            return;
+        }
+    };
     tracing::warn!(session = sid, "이름 넣기: {err}");
     let harness = workspace_store::get_session(core.paths(), ws, sid)
         .ok()
@@ -448,7 +490,7 @@ pub(crate) async fn flush(core: &Core, hub: &Hub, ws: &str, sid: &str) {
     let lock = hub.names.lock_of(sid);
     let _g = lock.lock().await;
     if let Err(e) = flush_locked(core, hub, ws, sid).await {
-        notify_deferred_failure(core, ws, sid, &e);
+        notify_deferred_failure(core, ws, sid, e);
     }
 }
 
@@ -471,7 +513,7 @@ pub(crate) async fn rename(
     };
     workspace_store::update_session(core, ws, sid, patch).await?;
     core.session_meta_changed(ws);
-    flush_locked(core, hub, ws, sid).await
+    Ok(flush_locked(core, hub, ws, sid).await?)
 }
 
 struct Service(Arc<Hub>);
@@ -487,7 +529,7 @@ impl SessionNames for Service {
             };
             if m.pending_harness_title.is_some() {
                 if let Err(e) = flush_locked(&core, &hub, &ws, &sid).await {
-                    notify_deferred_failure(&core, &ws, &sid, &e);
+                    notify_deferred_failure(&core, &ws, &sid, e);
                 }
                 return;
             }

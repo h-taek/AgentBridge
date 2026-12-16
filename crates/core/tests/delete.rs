@@ -978,3 +978,130 @@ async fn files_written_while_ending_are_deleted() {
     delete(&mut host, &sid).await.unwrap();
     assert_deleted(&rig, &ws, &sid, &h);
 }
+
+/// claude 세션이 `/clear`로 `new`로 넘어간 상태(`priorModelSessionIds`에 세션 id).
+async fn set_cleared(rig: &Rig, ws: &str, sid: &str, new: &str) {
+    let patch = SessionPatch {
+        model_session_id: Some(Some(new.to_owned())),
+        prior_model_session_ids: Some(vec![sid.to_owned()]),
+        ..Default::default()
+    };
+    workspace_store::update_session(&rig.core, ws, sid, patch)
+        .await
+        .unwrap();
+}
+
+// 잡는 결함: `/clear`로 넘어간 claude 세션을 지울 때 넘어가기 전 기록(`priorModelSessionIds`의 id 파일)을 남기거나, 삭제
+// 도중 죽은 뒤 복구가 그 파일의 옮김을 '허용된 자리 밖'으로 거절해 core가 읽기 전용으로 뜨고 옮긴 파일을 되돌리지 못한다.
+// 기대값 출처: spec/03 7.6절 2단계(priorModelSessionIds의 id마다 파일도 모은다)·4단계 delete.json·'뜰 때' 규칙.
+#[tokio::test(flavor = "multi_thread")]
+async fn claude_prior_records_deleted_and_recovered() {
+    let mut rig = rig_in(None).await;
+    let cases = [
+        None,
+        Some((CrashPoint::AfterFirstMove, false)),
+        Some((CrashPoint::AfterCommit, true)),
+    ];
+    for (i, case) in cases.into_iter().enumerate() {
+        let (mut host, ws) = rig.host(true).await;
+        let (sid, _) = rig.create(&mut host, "claude", json!({})).await;
+        let new = format!("00000000-0000-4000-8000-00000000000{i}");
+        set_cleared(&rig, &ws, &sid, &new).await;
+        let mut h = Harn::claude(rig.home.path(), &sid);
+        h.files.extend(Harn::claude(rig.home.path(), &new).files);
+        match case {
+            None => {
+                delete(&mut host, &sid).await.unwrap();
+                assert_deleted(&rig, &ws, &sid, &h);
+            }
+            Some((at, deleted)) => {
+                rig = crash_then_restart(rig, &mut host, &sid, at).await;
+                assert!(rig.core.readonly_reason().is_none(), "{at:?}");
+                if deleted {
+                    assert_deleted(&rig, &ws, &sid, &h);
+                } else {
+                    assert_kept(&rig, &ws, &sid, &h);
+                }
+            }
+        }
+    }
+}
+
+// 잡는 결함: claude 하니스 세션 id를 UUID로 거르지 않아 일반 이름(`notes`)이면 모든 프로젝트 폴더의 같은 이름 항목을 지우고,
+// 모은 항목의 유형을 보지 않아 `<id>.jsonl` 자리의 폴더(세션을 끝내며 생긴 것 포함)를 통째로 지운다.
+// 기대값 출처: 최종 재검토 CL-a 판정 — claude id는 UUID만, 파일 자리는 일반 파일·폴더 자리는 폴더, 어긋나면 failed이고
+// 아무것도 바꾸지 않는다(spec/03 7.6절 2단계 '검사').
+#[tokio::test(flavor = "multi_thread")]
+async fn claude_unexpected_entries_are_refused() {
+    let host_pty = Arc::new(WritesOnExit::default());
+    let files = host_pty.files.clone();
+    let rig = rig_with(
+        None,
+        RigOptions {
+            settings: None,
+            configure: Box::new(move |r| r.provide_pty_host(host_pty)),
+        },
+    )
+    .await;
+    let (mut host, ws) = rig.host(true).await;
+
+    // UUID가 아닌 하니스 세션 id.
+    let (sid, _) = rig.create(&mut host, "claude", json!({})).await;
+    set_msid(&rig, &ws, &sid, Some("notes")).await;
+    let notes = put(
+        &rig.home.path().join(".claude/projects/-a/notes.jsonl"),
+        "내 메모",
+    );
+    let e = delete(&mut host, &sid).await.unwrap_err();
+    assert_eq!(kind(&e), "failed", "{e}");
+    assert!(notes.is_file() && has_session(&rig, &ws, &sid));
+
+    // 세션을 끝내며 `<id>.jsonl` 자리에 폴더가 생긴다.
+    let (sid, _) = rig.create(&mut host, "claude", json!({})).await;
+    let h = Harn::claude(rig.home.path(), &sid);
+    let inside = rig
+        .home
+        .path()
+        .join(format!(".claude/projects/-c/{sid}.jsonl/keep"));
+    files.lock().unwrap().push(inside.clone());
+    let e = delete(&mut host, &sid).await.unwrap_err();
+    assert_eq!(kind(&e), "failed", "{e}");
+    assert!(inside.is_file());
+    assert_kept(&rig, &ws, &sid, &h);
+}
+
+// 잡는 결함: committed 삭제의 마지막 정리가 `trash/<id>/`를 지우다 멈출 때 delete.json을 먼저 지워, 다음에 뜰 때 '기록을
+// 쓰다 죽음'으로 읽고 같은 오류로 복구가 실패해 core가 읽기 전용으로 뜬다.
+// 기대값 출처: spec/03 2.3절, 7.6절 '뜰 때' 첫 항목(committed의 7단계 실패는 읽기 전용 사유가 아니고 다음에 뜰 때 다시 한다).
+#[tokio::test(flavor = "multi_thread")]
+async fn trash_cleanup_failure_keeps_record() {
+    let rig = rig_in(None).await;
+    let (mut host, ws) = rig.host(true).await;
+    let (sid, _) = rig.create(&mut host, "claude", json!({})).await;
+    let h = Harn::claude(rig.home.path(), &sid);
+    let locked = std::cell::RefCell::new(None);
+    let mut rig =
+        crash_then_restart_with(rig, &mut host, &sid, CrashPoint::AfterMetaDelete, |rig| {
+            // 옮겨 둔 `<id>/` 폴더를 지울 수 없게 한다.
+            let parked = std::fs::read_dir(trash(rig, &sid).join("files"))
+                .unwrap()
+                .map(|e| e.unwrap().path())
+                .find(|p| p.join("sub.jsonl").is_file())
+                .unwrap();
+            chmod(&parked, 0o555);
+            *locked.borrow_mut() = Some(parked);
+        })
+        .await;
+    for _ in 0..2 {
+        assert!(
+            rig.core.readonly_reason().is_none(),
+            "{:?}",
+            rig.core.readonly_reason()
+        );
+        assert!(trash(&rig, &sid).exists());
+        rig = restart(rig).await;
+    }
+    chmod(locked.borrow().as_ref().unwrap(), 0o755);
+    let rig = restart(rig).await;
+    assert_deleted(&rig, &ws, &sid, &h);
+}

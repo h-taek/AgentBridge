@@ -175,6 +175,76 @@ async fn late_viewer_sees_same_screen_as_from_start() {
     );
 }
 
+// 잡는 결함(F2-3): 읽기 스레드가 `replay.log` 쓰기를 마친 뒤에야 seq를 올리고 구독·가상 터미널에 넘겨, 디스크가 느리면 상한 안의
+// 출력까지 화면에 안 나온다. 닫을 때 기록이 덜 써진 채 끝나는 것도 함께 본다.
+// 기존 시험이 못 잡는 이유: 위 시험은 스냅숏 호출이 답하는 것만 보고 출력이 계속 나오는지는 보지 않는다.
+// 기대값 출처: 지시(기록이 막힌 동안에도 상한 안에서 출력이 진행되고, 닫으면 기록이 다 써진다). 기록 내용은 자식이 낸 바이트 수.
+// 경우: `replay.log`가 가득 찬 파이프인 채 2MB를 내고 끝 표지를 찍는다 → 화면에 표지가 보인다 → 파이프를 비우며 닫으면 2MB+표지가 다 써진다.
+#[tokio::test]
+async fn output_flows_while_replay_log_stalls_and_close_writes_it_all() {
+    use std::io::Read as _;
+    use std::os::unix::ffi::OsStrExt as _;
+    use std::os::unix::fs::OpenOptionsExt as _;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let cwd = tmp.path().join("work");
+    let session = tmp.path().join("session");
+    std::fs::create_dir_all(&cwd).unwrap();
+    std::fs::create_dir_all(&session).unwrap();
+    let fifo = session.join("replay.log");
+    let c = std::ffi::CString::new(fifo.as_os_str().as_bytes()).unwrap();
+    // SAFETY: c는 끝이 NUL인 경로다.
+    assert_eq!(unsafe { libc::mkfifo(c.as_ptr(), 0o600) }, 0);
+    let mut reader = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NONBLOCK)
+        .open(&fifo)
+        .unwrap();
+    let handle = PortablePtyHost
+        .spawn(SpawnPlan {
+            program: PathBuf::from("/bin/sh"),
+            args: vec![
+                "-c".into(),
+                "head -c 2000000 /dev/zero | tr '\\0' x; printf 'DONE-MARK\\n'; sleep 30".into(),
+            ],
+            env: BTreeMap::from([("PATH".to_owned(), "/usr/bin:/bin".to_owned())]),
+            cwd,
+            cols: 40,
+            rows: 10,
+            kind: SessionKind::Shell,
+            replay_dir: session,
+        })
+        .unwrap();
+    let h = handle.as_ref();
+
+    // 파이프를 읽지 않는 동안에도 상한 안의 출력은 화면과 seq에 나온다.
+    wait_screen(h, "DONE-MARK").await;
+    assert!(h.snapshot().seq > 1);
+
+    // 이제 파이프를 비우며 닫는다. 닫기가 끝났을 때 기록은 다 써져 있고 파이프 쪽은 EOF다.
+    let drain = std::thread::spawn(move || {
+        let mut total = 0usize;
+        let mut buf = vec![0u8; 1 << 16];
+        loop {
+            match reader.read(&mut buf) {
+                Ok(0) => return total,
+                Ok(n) => total += n,
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                    std::thread::sleep(Duration::from_millis(2));
+                }
+                Err(e) => panic!("{e}"),
+            }
+        }
+    });
+    // FIFO는 fsync가 거절될 수 있어 결과값은 보지 않는다. 확인할 것은 닫기가 끝났을 때 다 써졌는지다.
+    let _ = tokio::time::timeout(Duration::from_secs(20), h.close_replay())
+        .await
+        .expect("닫기가 끝나지 않는다");
+    let total = drain.join().unwrap();
+    handle.terminate().await;
+    assert_eq!(total, 2_000_000 + "DONE-MARK\r\n".len());
+}
+
 /// 그 pid가 이미 회수돼 이 프로세스의 자식도 아니고(좀비 아님) 살아 있지도 않은가.
 fn reaped_and_gone(pid: libc::pid_t) -> bool {
     let mut status = 0;
@@ -312,7 +382,8 @@ fn zero_size_is_rejected_before_spawning() {
 
 // 잡는 결함: 디스크가 `replay.log`를 느리게 받는 동안 읽기 스레드가 `out` 잠금을 쥔 채 막혀, 같은 잠금을 쓰는 스냅숏·
 // 크기·구독 호출(비동기 실행기 스레드에서 불린다)이 함께 멈춘다. 기존 시험은 쓰기가 늘 즉시 끝나는 일반 파일만 쓴다.
-// 기대값 출처: spec/03 7.3절(붙은 화면이 늘 현재 스냅숏을 받는다). 경우: `replay.log`가 가득 찬 파이프(읽는 쪽이 안 읽음).
+// 기대값 출처: spec/03 7.3절(붙은 화면이 늘 현재 스냅숏을 받는다). 경우: `replay.log`가 가득 찬 파이프(읽는 쪽이 안 읽음)이고
+// 출력(12MB)이 기록 대기열 상한을 넘어 읽기 스레드가 기록을 기다리는 중이다. 상한 안의 경우는 아래 시험이 본다.
 #[test]
 fn snapshot_is_not_blocked_by_a_stalled_replay_log() {
     use std::io::Read as _;
@@ -339,7 +410,7 @@ fn snapshot_is_not_blocked_by_a_stalled_replay_log() {
             program: PathBuf::from("/bin/sh"),
             args: vec![
                 "-c".into(),
-                "head -c 3000000 /dev/zero | tr '\\0' x; sleep 30".into(),
+                "head -c 12000000 /dev/zero | tr '\\0' x; sleep 30".into(),
             ],
             env: BTreeMap::from([("PATH".to_owned(), "/usr/bin:/bin".to_owned())]),
             cwd,
