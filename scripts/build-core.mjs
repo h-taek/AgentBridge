@@ -9,7 +9,7 @@
 // `--dist`면 배포 빌드라 semver만. cargo만으로 만든 빌드는 '<version>+dev.local'이다(crates/core/build.rs).
 import { execFileSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { chmodSync, copyFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -34,8 +34,12 @@ run('cargo', ['build', '--release', '-p', 'agentbridge'], {
 const binDir = join(repo, 'apps/extension/bin');
 const exe = join(binDir, 'agentbridge');
 mkdirSync(binDir, { recursive: true });
-copyFileSync(join(repo, 'target/release/agentbridge'), exe);
-chmodSync(exe, 0o755);
+// 제자리에서 덮어쓰지 않고 새 파일로 바꿔 넣는다. 도는 개발 core가 같은 파일을 쓰고 있을 때 제자리에 쓰면
+// macOS가 서명 캐시가 어긋난 새 실행을 SIGKILL로 죽인다(다른 창의 F5가 띄운 core가 돌 때).
+const tmp = `${exe}.${process.pid}.tmp`;
+copyFileSync(join(repo, 'target/release/agentbridge'), tmp);
+chmodSync(tmp, 0o755);
+renameSync(tmp, exe);
 
 const schema = execFileSync(exe, ['settings-schema'], { encoding: 'utf8' });
 mkdirSync(join(repo, 'schemas'), { recursive: true });
