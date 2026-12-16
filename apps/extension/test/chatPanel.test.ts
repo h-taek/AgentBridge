@@ -226,37 +226,111 @@ describe('chatPanel', () => {
       assert.equal(core.sent('session.input').length, 0);
       answer();
       await creating;
+      await flush();
 
       assert.deepEqual(inputsSent(core), ['a', 'b']);
       assert.ok(core.sent('session.input').every((c) => c.params.sessionId === 's5'));
     });
 
-    it('다시 붙은 뒤 탭을 다시 열기 전에 나가 core가 받지 않은 입력은 snapshot 뒤 받은 차례대로 다시 보낸다 — 끊긴 연결에 나간 입력은 다시 보내지 않는다', async () => {
+
+    // 입력 답을 시험이 정한다. 부른 차례대로 deferred가 쌓인다.
+    function inputReplies(core: ReturnType<typeof fakeCore>) {
+      const pending: Array<{ data: string; ok(): void; fail(e: Error): void }> = [];
+      core.replies['session.input'] = (p) =>
+        new Promise((ok, fail) =>
+          pending.push({ data: Buffer.from(p.dataBase64 as string, 'base64').toString('utf8'), ok: () => ok({}), fail }),
+        );
+      return pending;
+    }
+
+    it('앞 입력의 답을 받은 뒤 다음 입력을 보낸다 — 다시 붙는 중 앞 입력이 거절되고 뒤 입력이 먼저 들어가 순서가 바뀌지 않게', async () => {
       const core = fakeCore();
       core.replies['session.list'] = () => [];
       const hub = new TabHub(core.api);
       hub.wire(noHandlers);
       const { tab } = await openTab(core, hub, 3);
-      let n = 0;
-      core.replies['session.input'] = () => {
-        n += 1;
-        if (n === 1) throw new CoreRequestError('끊겼다', 'disconnected');
-        if (n === 2) throw new CoreRequestError('도는 세션이 아니다', 'not-found');
-        return {};
-      };
+      const pending = inputReplies(core);
       let reopen!: () => void;
       core.replies['session.open'] = () => new Promise((r) => (reopen = () => r(snap(0))));
 
-      tab.input('lost'); // 이전 연결에 나갔다 — 들어갔는지 모른다
-      tab.input('early'); // 다시 붙자마자 나갔지만 core가 거절했다
-      core.connect(true);
-      tab.input('typed'); // 다시 여는 중에 쳤다
+      tab.input('A'); // 끊긴 사이 대기열에 들어가 새 core에 다시 열기보다 먼저 나간다
+      tab.input('B');
       await flush();
+      assert.deepEqual(pending.map((p) => p.data), ['A']);
+
+      core.connect(true);
+      pending[0].fail(new CoreRequestError('도는 세션이 아니다', 'not-found'));
+      await flush();
+      tab.input('C');
+      await flush();
+      assert.deepEqual(pending.map((p) => p.data), ['A']);
+
       reopen();
+      for (let i = 1; i <= 3; i++) {
+        await flush();
+        await flush();
+        pending[i]?.ok();
+      }
+      assert.deepEqual(pending.map((p) => p.data), ['A', 'A', 'B', 'C']);
+    });
+
+    it('다시 연 snapshot 뒤에 거절 답이 오면 그 입력을 다시 보낸다 — 사라지지 않게', async () => {
+      const core = fakeCore();
+      core.replies['session.list'] = () => [];
+      const hub = new TabHub(core.api);
+      hub.wire(noHandlers);
+      const { tab } = await openTab(core, hub, 3);
+      const pending = inputReplies(core);
+
+      tab.input('A');
+      await flush();
+      core.replies['session.open'] = () => snap(0);
+      core.connect(true);
+      await flush();
+      pending[0].fail(new CoreRequestError('도는 세션이 아니다', 'not-found'));
       await flush();
       await flush();
 
-      assert.deepEqual(inputsSent(core), ['lost', 'early', 'early', 'typed']);
+      assert.deepEqual(pending.map((p) => p.data), ['A', 'A']);
+    });
+
+    it('지금 그린 화면에서 보낸 입력이 거절되면(프로세스가 끝남 등) 다시 보내지 않고 다음 입력으로 간다', async () => {
+      const core = fakeCore();
+      const { tab } = await openTab(core, new TabHub(core.api), 3);
+      const pending = inputReplies(core);
+
+      tab.input('A');
+      tab.input('B');
+      await flush();
+      pending[0].fail(new CoreRequestError('도는 세션이 아니다', 'not-found'));
+      await flush();
+      await flush();
+
+      assert.deepEqual(pending.map((p) => p.data), ['A', 'B']);
+    });
+
+    it('끊긴 연결에 나간 입력은 다시 보내지 않고, 그 뒤 입력은 다시 연 snapshot 뒤에 보낸다', async () => {
+      const core = fakeCore();
+      core.replies['session.list'] = () => [];
+      const hub = new TabHub(core.api);
+      hub.wire(noHandlers);
+      const { tab } = await openTab(core, hub, 3);
+      const pending = inputReplies(core);
+
+      tab.input('lost');
+      await flush();
+      pending[0].fail(new CoreRequestError('끊겼다', 'disconnected'));
+      await flush();
+      tab.input('next');
+      await flush();
+      assert.deepEqual(pending.map((p) => p.data), ['lost']);
+
+      core.replies['session.open'] = () => snap(0);
+      core.connect(true);
+      await flush();
+      await flush();
+
+      assert.deepEqual(pending.map((p) => p.data), ['lost', 'next']);
     });
   });
 
@@ -282,6 +356,71 @@ describe('chatPanel', () => {
       assert.deepEqual(v.drawnOutputs(), ['out10']);
     });
 
+    it('다시 열기가 기다리는 사이 탭을 닫았으면 늦게 온 답을 받는 즉시 뗀다 — 닫은 탭이 세션에 다시 붙어 남지 않게', async () => {
+      const core = fakeCore();
+      const hub = new TabHub(core.api);
+      hub.wire(noHandlers);
+      const { tab } = await openTab(core, hub, 5);
+      let answer!: () => void;
+      core.replies['session.open'] = () => new Promise((r) => (answer = () => r(snap(9))));
+      core.replies['session.closePlan'] = () => ({ working: false, otherViewers: 0 });
+
+      core.emit('session.resync', { sessionId: 's1' });
+      await flush();
+      await tab.requestClose({ shuttingDown: false, askDisabled: false, ask: async () => true });
+      answer();
+      await flush();
+      await flush();
+
+      assert.deepEqual(core.calls.filter((c) => c.method !== 'session.closePlan').map((c) => c.method).slice(-3), [
+        'session.open',
+        'session.detach',
+        'session.detach',
+      ]);
+    });
+
+    it('연결이 끊긴 것을 안 뒤에는 다시 열기를 보내지 않고, 다시 붙을 때 연다', async () => {
+      const core = fakeCore();
+      core.replies['session.list'] = () => [];
+      const hub = new TabHub(core.api);
+      hub.retryDelay = () => 5;
+      hub.wire(noHandlers);
+      await openTab(core, hub, 5);
+      const other = new SessionTab(hub, { sessionId: 's2', harness: 'codex', title: 'Codex' });
+      hub.add(other);
+      other.fit = { cols: 100, rows: 30 };
+      other.attachView(fakeView().view);
+      await other.open();
+      core.replies['session.open'] = () => {
+        throw new CoreRequestError('답이 없다', 'timeout');
+      };
+      core.replies['session.input'] = () => {
+        throw new CoreRequestError('끊겼다', 'disconnected');
+      };
+
+      core.emit('session.resync', { sessionId: 's1' }); // 실패 → 5ms 뒤 다시 열기 예약
+      other.input('x'); // 끊김을 알게 된다
+      await sleep(30);
+      assert.equal(core.sent('session.open').length, 3);
+
+      core.replies['session.open'] = () => snap(9);
+      core.connect(true);
+      await flush();
+      assert.equal(core.sent('session.open').length, 5);
+    });
+  });
+
+  it('새 세션의 id를 받으면 뷰에 알린다 — 활성인 새 탭이 사이드바 목록 선택을 맞추게', async () => {
+    const core = fakeCore();
+    const tab = new SessionTab(new TabHub(core.api), { harness: 'claude', title: 'Claude' });
+    tab.fit = { cols: 100, rows: 30 };
+    const assigned: string[] = [];
+    tab.attachView({ ...fakeView().view, sessionAssigned: (id: string) => assigned.push(id) } as TabView);
+    core.replies['session.create'] = () => ({ sessionId: 's7', snapshot: { seq: 0, dataBase64: '' } });
+
+    await tab.create('/ws');
+
+    assert.deepEqual(assigned, ['s7']);
   });
 
   it('웹뷰가 서기 전에 세션이 지워졌으면 붙는 순간 탭을 닫는다', () => {
@@ -314,7 +453,11 @@ describe('chatPanel', () => {
 
   describe('웹뷰 xterm 쓰기 줄', () => {
     // 웹뷰 스크립트에 그대로 들어가는 원문을 돌린다. xterm은 write를 줄에 넣고 나중에 해석하지만 reset·resize는 바로 한다.
-    const createTermQueue = new Function(`${TERM_QUEUE_JS}\nreturn createTermQueue;`)() as (term: unknown) => {
+    const createTermQueue = new Function(`${TERM_QUEUE_JS}\nreturn createTermQueue;`)() as (
+      term: unknown,
+      onFail?: () => void,
+      maxParsing?: number,
+    ) => {
       write(data: string): void;
       sync(fn: () => void): void;
     };
@@ -336,6 +479,47 @@ describe('chatPanel', () => {
 
       done.shift()!();
       assert.deepEqual(log, ['write old', 'reset·resize', 'write snapshot']);
+    });
+
+    it('xterm이 write를 거절하면(해석 못 한 출력이 너무 많음) 줄을 되돌리고 새 snapshot을 청한다 — 뒤 크기 바꾸기가 멈추지 않게', () => {
+      const log: string[] = [];
+      let redraw = 0;
+      const q = createTermQueue(
+        {
+          write: () => {
+            throw new Error('write data discarded, use flow control to avoid losing data');
+          },
+        },
+        () => (redraw += 1),
+      );
+
+      q.write('flood');
+      q.sync(() => log.push('resize'));
+
+      assert.equal(redraw, 1);
+      assert.deepEqual(log, ['resize']);
+    });
+
+    it('해석 중인 출력이 상한을 넘으면 다음 출력은 앞 출력의 해석이 끝난 뒤에 넘긴다', () => {
+      const log: string[] = [];
+      const done: Array<() => void> = [];
+      const q = createTermQueue(
+        {
+          write: (data: string, cb: () => void) => {
+            log.push(data);
+            done.push(cb);
+          },
+        },
+        () => undefined,
+        4,
+      );
+
+      q.write('abcd');
+      q.write('e');
+      assert.deepEqual(log, ['abcd']);
+
+      done.shift()!();
+      assert.deepEqual(log, ['abcd', 'e']);
     });
   });
 
