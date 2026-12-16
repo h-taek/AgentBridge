@@ -1,0 +1,1564 @@
+//! core 연결 — 가짜 core(유닉스 소켓 서버)로 붙기·버전 교체·다시 붙기·시한·줄 상한을 본다(spec/03 2.1~2.3·5·7.3절).
+//! 익스텐션 `apps/extension/test/coreClient.test.ts`의 경우를 같은 기대값으로 옮겼다. 화면 쪽(snapshot·resync 문·처리기 예외)은
+//! 프런트 `src/core/link.test.ts`다. 익스텐션의 `onConnected`·`onDisconnected`는 여기서 채널의 상태 메시지와 `epoch`다.
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::{Duration, Instant};
+
+use serde_json::{Value, json};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::{UnixListener, UnixStream};
+use tokio::runtime::Handle;
+use tokio::sync::{mpsc, oneshot};
+use tokio::task::AbortHandle;
+
+use super::install::{InstallOutcome, ServeHandle};
+use super::link::{BoxFuture, Link, LinkHost, MAX_LINE_BYTES, Sink, Timing};
+
+const OLD: &str = "0.12.2";
+const NEW: &str = "0.13.0";
+
+type Tx = mpsc::UnboundedSender<Vec<u8>>;
+/// 요청 처리기. `None`이면 답하지 않는다.
+type Handler = Arc<dyn Fn(&Value, &Tx, u64) -> Option<Value> + Send + Sync>;
+type SplitAt = Arc<dyn Fn(&[u8]) -> usize + Send + Sync>;
+type Release = Arc<Mutex<Option<Box<dyn FnOnce() + Send>>>>;
+
+fn send(tx: &Tx, msgs: &[Value]) {
+    let mut bytes = Vec::new();
+    for m in msgs {
+        bytes.extend(serde_json::to_vec(m).unwrap());
+        bytes.push(b'\n');
+    }
+    let _ = tx.send(bytes);
+}
+
+fn ok(id: u64, result: Value) -> Value {
+    json!({ "jsonrpc": "2.0", "id": id, "result": result })
+}
+
+fn err(id: u64, data: Value) -> Value {
+    json!({ "jsonrpc": "2.0", "id": id, "error": { "code": -32000, "message": "fake", "data": data } })
+}
+
+fn ev(method: &str, params: Value) -> Value {
+    json!({ "jsonrpc": "2.0", "method": method, "params": params })
+}
+
+fn later(ms: u64, f: impl FnOnce() + Send + 'static) {
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(ms)).await;
+        f();
+    });
+}
+
+async fn sleep(ms: u64) {
+    tokio::time::sleep(Duration::from_millis(ms)).await;
+}
+
+async fn wait_for(cond: impl Fn() -> bool, what: &str) {
+    wait_ms(cond, what, 3000).await;
+}
+
+async fn wait_ms(cond: impl Fn() -> bool, what: &str, ms: u64) {
+    let end = Instant::now() + Duration::from_millis(ms);
+    while !cond() {
+        assert!(Instant::now() < end, "기다림 시한: {what}");
+        sleep(5).await;
+    }
+}
+
+// ─── 가짜 core ───
+
+#[derive(Default)]
+struct CoreState {
+    received: Vec<String>,
+    handlers: HashMap<String, Handler>,
+    running: u64,
+    closing: bool,
+    close_reason: Option<&'static str>,
+    /// search.query에 이 원문을 그대로 답한다(줄 상한·쪼개진 글자 시험용).
+    raw_reply: Option<Arc<dyn Fn(u64) -> Vec<u8> + Send + Sync>>,
+    /// raw_reply를 이 바이트 자리에서 두 번에 나눠 쓴다.
+    split_at: Option<SplitAt>,
+    hosts: Vec<Tx>,
+    tasks: Vec<AbortHandle>,
+    stopped: bool,
+}
+
+/// 가짜 core. hello 버전 판정, host.workspaces.set, core.replace(도는 세션 수 비교 뒤 내려가기)를 흉내 낸다.
+#[derive(Clone)]
+struct FakeCore {
+    st: Arc<Mutex<CoreState>>,
+    sock: PathBuf,
+    version: String,
+}
+
+impl FakeCore {
+    fn start(sock: &Path, version: &str) -> FakeCore {
+        let listener = UnixListener::bind(sock).unwrap();
+        let core = FakeCore {
+            st: Arc::default(),
+            sock: sock.to_path_buf(),
+            version: version.into(),
+        };
+        let c = core.clone();
+        let accept = tokio::spawn(async move {
+            while let Ok((s, _)) = listener.accept().await {
+                c.accept(s);
+            }
+        });
+        core.lock().tasks.push(accept.abort_handle());
+        core
+    }
+
+    fn lock(&self) -> MutexGuard<'_, CoreState> {
+        self.st.lock().unwrap()
+    }
+
+    fn received(&self) -> Vec<String> {
+        self.lock().received.clone()
+    }
+
+    fn count(&self, method: &str) -> usize {
+        self.lock().received.iter().filter(|m| *m == method).count()
+    }
+
+    fn stopped(&self) -> bool {
+        self.lock().stopped
+    }
+
+    fn handle_with(
+        &self,
+        method: &str,
+        h: impl Fn(&Value, &Tx, u64) -> Option<Value> + Send + Sync + 'static,
+    ) {
+        self.lock().handlers.insert(method.into(), Arc::new(h));
+    }
+
+    fn emit(&self, method: &str, params: Value) {
+        let hosts = self.lock().hosts.clone();
+        for h in hosts {
+            send(&h, &[ev(method, params.clone())]);
+        }
+    }
+
+    /// core.replace 뒤나 마지막 화면이 떠났을 때처럼 내려간다.
+    fn shutdown(&self) {
+        let mut st = self.lock();
+        if st.stopped {
+            return;
+        }
+        st.closing = true;
+        st.stopped = true;
+        for t in st.tasks.drain(..) {
+            t.abort();
+        }
+        st.hosts.clear();
+        let _ = std::fs::remove_file(&self.sock);
+    }
+
+    fn accept(&self, s: UnixStream) {
+        let (mut rd, mut wr) = s.into_split();
+        let (tx, mut rx) = mpsc::unbounded_channel::<Vec<u8>>();
+        let writer = tokio::spawn(async move {
+            while let Some(b) = rx.recv().await {
+                if wr.write_all(&b).await.is_err() {
+                    break;
+                }
+            }
+        });
+        let me = self.clone();
+        let reader = tokio::spawn(async move {
+            let mut buf = Vec::new();
+            let mut chunk = vec![0u8; 1 << 20];
+            loop {
+                let n = match rd.read(&mut chunk).await {
+                    Ok(0) | Err(_) => break,
+                    Ok(n) => n,
+                };
+                buf.extend_from_slice(&chunk[..n]);
+                while let Some(i) = buf.iter().position(|b| *b == b'\n') {
+                    let line: Vec<u8> = buf.drain(..=i).collect();
+                    me.handle(&tx, serde_json::from_slice(&line).unwrap());
+                }
+            }
+            me.lock().hosts.retain(|h| !h.same_channel(&tx));
+        });
+        let mut st = self.lock();
+        st.tasks.push(writer.abort_handle());
+        st.tasks.push(reader.abort_handle());
+    }
+
+    fn handle(&self, tx: &Tx, msg: Value) {
+        let method = msg["method"].as_str().unwrap().to_owned();
+        let id = msg["id"].as_u64().unwrap();
+        let params = &msg["params"];
+        let mut st = self.lock();
+        st.received.push(method.clone());
+        if st.closing {
+            let reason = st.close_reason;
+            return send(
+                tx,
+                &[err(id, json!({ "kind": "closing", "reason": reason }))],
+            );
+        }
+        if method == "search.query"
+            && let Some(raw) = st.raw_reply.clone()
+        {
+            let buf = raw(id);
+            let at = st.split_at.as_ref().map_or(buf.len(), |f| f(&buf));
+            let _ = tx.send(buf[..at].to_vec());
+            if at < buf.len() {
+                let (tx, rest) = (tx.clone(), buf[at..].to_vec());
+                later(20, move || {
+                    let _ = tx.send(rest);
+                });
+            }
+            return;
+        }
+        if let Some(h) = st.handlers.get(&method).cloned() {
+            drop(st);
+            if let Some(r) = h(params, tx, id) {
+                send(tx, &[ok(id, r)]);
+            }
+            return;
+        }
+        match method.as_str() {
+            "hello" if params["version"] != json!(self.version) => send(
+                tx,
+                &[err(
+                    id,
+                    json!({ "kind": "version-mismatch", "coreVersion": self.version, "runningSessions": st.running }),
+                )],
+            ),
+            "hello" => {
+                st.hosts.push(tx.clone());
+                let r = json!({ "coreVersion": self.version, "protocol": 1, "hostId": format!("h{}", st.hosts.len()), "runningSessions": st.running });
+                send(tx, &[ok(id, r)]);
+            }
+            "core.replace" if params["expectedSessions"] != json!(st.running) => send(
+                tx,
+                &[err(
+                    id,
+                    json!({ "kind": "sessions-changed", "runningSessions": st.running }),
+                )],
+            ),
+            "core.replace" => {
+                drop(st);
+                send(tx, &[ok(id, json!({}))]);
+                self.emit("core.closing", json!({ "reason": "replace" }));
+                let mut st = self.lock();
+                st.closing = true;
+                st.close_reason = Some("replace");
+                let me = self.clone();
+                later(30, move || me.shutdown()); // 도는 PTY를 끝내는 시간
+            }
+            "host.workspaces.set" => send(tx, &[ok(id, workspaces_result(params))]),
+            _ => send(tx, &[ok(id, json!({}))]),
+        }
+    }
+}
+
+fn workspaces_result(params: &Value) -> Value {
+    let list: Vec<Value> = params["workspaces"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| json!({ "path": p, "workspaceId": "ws-1" }))
+        .collect();
+    json!({ "workspaces": list })
+}
+
+/// 응답 처리기에서 core 자신을 내려가게 한다(`closing` 오류로 답하고 잠시 뒤 내려감).
+fn closing_then_down(core: &FakeCore, method: &str, reason: &'static str) {
+    let c = core.clone();
+    core.handle_with(method, move |_, tx, id| {
+        send(
+            tx,
+            &[err(id, json!({ "kind": "closing", "reason": reason }))],
+        );
+        let c = c.clone();
+        later(30, move || c.shutdown());
+        None
+    });
+}
+
+// ─── 설치본·잠금을 흉내 낸 기기 하나. 도는 core가 잠금을 쥔다(spec/03 12.1절) ───
+
+struct Machine {
+    sock: PathBuf,
+    installed: String,
+    installs: u32,
+    spawns: u32,
+    cores_started: u32,
+    core: Option<FakeCore>,
+    spawn_override: Option<Box<dyn FnMut() -> Option<ServeHandle> + Send>>,
+    /// 떠 있는 serve(끝나지 않는 손잡이).
+    live: Vec<oneshot::Sender<()>>,
+}
+
+#[derive(Clone)]
+struct M(Arc<Mutex<Machine>>);
+
+impl M {
+    fn new(sock: &Path, installed: &str) -> M {
+        M(Arc::new(Mutex::new(Machine {
+            sock: sock.into(),
+            installed: installed.into(),
+            installs: 0,
+            spawns: 0,
+            cores_started: 0,
+            core: None,
+            spawn_override: None,
+            live: Vec::new(),
+        })))
+    }
+
+    fn lock(&self) -> MutexGuard<'_, Machine> {
+        self.0.lock().unwrap()
+    }
+
+    fn start_core(&self, version: &str) -> FakeCore {
+        let sock = self.lock().sock.clone();
+        let core = FakeCore::start(&sock, version);
+        let mut m = self.lock();
+        m.core = Some(core.clone());
+        m.cores_started += 1;
+        core
+    }
+
+    fn old_core(&self, running: u64) -> FakeCore {
+        let core = self.start_core(OLD);
+        core.lock().running = running;
+        core
+    }
+
+    fn core(&self) -> FakeCore {
+        self.lock().core.clone().unwrap()
+    }
+
+    fn core_up(&self) -> bool {
+        self.lock().core.as_ref().is_some_and(|c| !c.stopped())
+    }
+
+    fn installs(&self) -> u32 {
+        self.lock().installs
+    }
+}
+
+fn exited_now() -> ServeHandle {
+    let (tx, exited) = oneshot::channel();
+    let _ = tx.send(());
+    ServeHandle { exited }
+}
+
+#[derive(Default)]
+struct Calls {
+    install: u32,
+    spawn: u32,
+    confirm: Vec<u64>,
+}
+
+type Answer = Arc<dyn Fn(u64) -> Option<bool> + Send + Sync>;
+
+struct TestHost {
+    m: M,
+    version: String,
+    calls: Arc<Mutex<Calls>>,
+    install: Option<Arc<dyn Fn() -> InstallOutcome + Send + Sync>>,
+}
+
+impl LinkHost for TestHost {
+    fn sock_path(&self) -> PathBuf {
+        self.m.lock().sock.clone()
+    }
+
+    fn version(&self) -> BoxFuture<Result<String, String>> {
+        let v = self.version.clone();
+        Box::pin(async move { Ok(v) })
+    }
+
+    fn install(&self) -> BoxFuture<Result<InstallOutcome, String>> {
+        self.calls.lock().unwrap().install += 1;
+        let outcome = match &self.install {
+            Some(f) => f(),
+            None if self.m.core_up() => InstallOutcome::CoreRunning,
+            None => {
+                let mut m = self.m.lock();
+                if m.installed == self.version {
+                    InstallOutcome::Unchanged
+                } else if m.installed > self.version {
+                    InstallOutcome::NewerInstalled
+                } else {
+                    m.installs += 1;
+                    m.installed = self.version.clone();
+                    InstallOutcome::Installed
+                }
+            }
+        };
+        Box::pin(async move { Ok(outcome) })
+    }
+
+    fn spawn_serve(&self) -> ServeHandle {
+        self.calls.lock().unwrap().spawn += 1;
+        let overridden = {
+            let mut m = self.m.lock();
+            m.spawns += 1;
+            m.spawn_override.as_mut().and_then(|f| f())
+        };
+        if let Some(h) = overridden {
+            return h;
+        }
+        if self.m.core_up() {
+            return exited_now(); // 잠금을 못 잡아 바로 끝남
+        }
+        let installed = self.m.lock().installed.clone();
+        self.m.start_core(&installed);
+        let (tx, exited) = oneshot::channel();
+        self.m.lock().live.push(tx);
+        ServeHandle { exited }
+    }
+}
+
+const TIMING: Timing = Timing {
+    retry: Duration::from_millis(10),
+    connect_limit: Duration::from_millis(3000),
+    respawn_delay: Duration::from_millis(50),
+    core_running_retry: Duration::from_millis(50),
+    request_timeout: Duration::from_millis(3000),
+    slow_request_timeout: Duration::from_secs(120),
+};
+
+fn timing(f: impl FnOnce(&mut Timing)) -> Timing {
+    let mut t = TIMING;
+    f(&mut t);
+    t
+}
+
+struct Opts {
+    timing: Timing,
+    answer: Answer,
+    install: Option<Arc<dyn Fn() -> InstallOutcome + Send + Sync>>,
+}
+
+impl Default for Opts {
+    fn default() -> Self {
+        Self {
+            timing: TIMING,
+            answer: Arc::new(|_| Some(true)),
+            install: None,
+        }
+    }
+}
+
+/// 화면 하나. 채널 메시지를 모두 모으고, 교체 질문에는 `answer`대로 답한다.
+struct Client {
+    link: Arc<Link>,
+    sink: Sink,
+    msgs: Arc<Mutex<Vec<Value>>>,
+    calls: Arc<Mutex<Calls>>,
+    next: AtomicU64,
+}
+
+fn client(m: &M, version: &str, opts: Opts) -> Client {
+    let calls = Arc::new(Mutex::new(Calls::default()));
+    let host = TestHost {
+        m: m.clone(),
+        version: version.into(),
+        calls: Arc::clone(&calls),
+        install: opts.install,
+    };
+    let link = Link::new(Box::new(host), opts.timing, Handle::current());
+    let msgs = Arc::new(Mutex::new(Vec::new()));
+    let (tx, mut rx) = mpsc::unbounded_channel::<Value>();
+    let (l, ms, cs, answer) = (
+        Arc::clone(&link),
+        Arc::clone(&msgs),
+        Arc::clone(&calls),
+        opts.answer,
+    );
+    tokio::spawn(async move {
+        while let Some(msg) = rx.recv().await {
+            ms.lock().unwrap().push(msg.clone());
+            if msg["type"] == "state" && msg["state"] == "confirm-replace" {
+                let n = msg["runningSessions"].as_u64().unwrap();
+                cs.lock().unwrap().confirm.push(n);
+                if let Some(a) = answer(n) {
+                    l.answer(msg["questionId"].as_str().unwrap(), a);
+                }
+            }
+        }
+    });
+    let c = Client {
+        link,
+        sink: Arc::new(move |m| {
+            let _ = tx.send(m);
+        }),
+        msgs,
+        calls,
+        next: AtomicU64::new(1),
+    };
+    drop(c.link.set_workspaces(vec!["/w/project".into()]));
+    c
+}
+
+impl Client {
+    fn start(&self) {
+        self.link.subscribe(Arc::clone(&self.sink));
+    }
+
+    fn msgs(&self) -> Vec<Value> {
+        self.msgs.lock().unwrap().clone()
+    }
+
+    fn states(&self) -> Vec<Value> {
+        self.msgs()
+            .into_iter()
+            .filter(|m| m["type"] == "state")
+            .collect()
+    }
+
+    fn state(&self) -> String {
+        self.states()
+            .last()
+            .map_or(String::new(), |m| m["state"].as_str().unwrap().to_owned())
+    }
+
+    fn ready(&self) -> bool {
+        self.state() == "ready"
+    }
+
+    fn ready_epochs(&self) -> Vec<u64> {
+        self.states()
+            .iter()
+            .filter(|m| m["state"] == "ready")
+            .map(|m| m["epoch"].as_u64().unwrap())
+            .collect()
+    }
+
+    fn count_state(&self, state: &str) -> usize {
+        self.states().iter().filter(|m| m["state"] == state).count()
+    }
+
+    fn events(&self, method: &str) -> Vec<Value> {
+        self.msgs()
+            .into_iter()
+            .filter(|m| m["type"] == "event" && m["method"] == method)
+            .collect()
+    }
+
+    fn install(&self) -> u32 {
+        self.calls.lock().unwrap().install
+    }
+
+    fn spawn(&self) -> u32 {
+        self.calls.lock().unwrap().spawn
+    }
+
+    fn confirm(&self) -> Vec<u64> {
+        self.calls.lock().unwrap().confirm.clone()
+    }
+
+    fn send(&self, method: &str, params: Value) -> u64 {
+        let id = self.next.fetch_add(1, Ordering::SeqCst);
+        self.link.request(id, method.into(), params);
+        id
+    }
+
+    /// 그 요청의 답(`reply`의 result 또는 `error`의 오류).
+    async fn result(&self, id: u64) -> Result<Value, Value> {
+        let find = || {
+            self.msgs()
+                .into_iter()
+                .find(|m| m["reqId"] == json!(id) && (m["type"] == "reply" || m["type"] == "error"))
+        };
+        wait_ms(|| find().is_some(), "요청의 답", 5000).await;
+        let m = find().unwrap();
+        if m["type"] == "reply" {
+            Ok(m["result"].clone())
+        } else {
+            Err(m["error"].clone())
+        }
+    }
+
+    async fn request(&self, method: &str, params: Value) -> Result<Value, Value> {
+        let id = self.send(method, params);
+        self.result(id).await
+    }
+}
+
+fn kind(r: Result<Value, Value>) -> String {
+    r.expect_err("오류여야 한다")["kind"]
+        .as_str()
+        .unwrap()
+        .to_owned()
+}
+
+fn setup() -> (tempfile::TempDir, PathBuf) {
+    let dir = tempfile::tempdir().unwrap();
+    let sock = dir.path().join("core.sock");
+    (dir, sock)
+}
+
+#[tokio::test]
+async fn without_a_core_it_installs_then_spawns_and_respawns_a_serve_that_exits_at_once() {
+    let (_d, sock) = setup();
+    let m = M::new(&sock, OLD);
+    let mut first = true;
+    m.lock().spawn_override = Some(Box::new(move || {
+        // 다른 설치가 잠금을 쥐고 있던 경우
+        std::mem::take(&mut first).then(exited_now)
+    }));
+    let c = client(&m, NEW, Opts::default());
+    let pinged = c.send("core.ping", json!({}));
+    c.start();
+    c.result(pinged).await.unwrap();
+    assert!(c.ready());
+    assert_eq!(m.installs(), 1);
+    assert_eq!(m.lock().spawns, 2);
+    let ws: Vec<Value> = c
+        .msgs()
+        .into_iter()
+        .filter(|x| x["type"] == "workspaces")
+        .collect();
+    assert_eq!(
+        ws[0]["result"],
+        json!({ "workspaces": [{ "path": "/w/project", "workspaceId": "ws-1" }] })
+    );
+    assert_eq!(
+        m.core().received(),
+        ["hello", "host.workspaces.set", "core.ping"]
+    );
+}
+
+#[tokio::test]
+async fn an_old_core_without_running_sessions_is_replaced_without_asking() {
+    let (_d, sock) = setup();
+    let m = M::new(&sock, OLD);
+    let old = m.old_core(0);
+    let c = client(&m, NEW, Opts::default());
+    c.start();
+    wait_for(|| c.ready(), "ready").await;
+    assert!(c.confirm().is_empty());
+    assert!(old.received().contains(&"core.replace".into()));
+    assert_eq!(m.core().version, NEW);
+    assert_eq!(m.installs(), 1);
+}
+
+#[tokio::test]
+async fn running_sessions_are_asked_about_and_asked_again_when_the_count_changes() {
+    let (_d, sock) = setup();
+    let m = M::new(&sock, OLD);
+    let old = m.old_core(1);
+    let o = old.clone();
+    let c = client(
+        &m,
+        NEW,
+        Opts {
+            answer: Arc::new(move |n| {
+                if n == 1 {
+                    o.lock().running = 2; // 질문 창이 떠 있는 사이 세션이 하나 더 떴다
+                }
+                Some(true)
+            }),
+            ..Opts::default()
+        },
+    );
+    c.start();
+    wait_for(|| c.ready(), "ready").await;
+    assert_eq!(c.confirm(), [1, 2]);
+    assert_eq!(m.core().version, NEW);
+}
+
+#[tokio::test]
+async fn a_deferred_replace_waits_unattached_and_retries_when_the_old_core_goes_down() {
+    let (_d, sock) = setup();
+    let m = M::new(&sock, OLD);
+    let old = m.old_core(2);
+    let c = client(
+        &m,
+        NEW,
+        Opts {
+            answer: Arc::new(|_| Some(false)),
+            ..Opts::default()
+        },
+    );
+    c.start();
+    let pinged = c.send("core.ping", json!({}));
+    wait_for(
+        || c.state() == "waiting-replace" && c.confirm().len() == 1,
+        "질문",
+    )
+    .await;
+    sleep(100).await;
+    assert_eq!(c.state(), "waiting-replace");
+    assert!(!old.received().contains(&"core.replace".into()));
+
+    old.shutdown(); // 옛 창이 모두 닫혀 옛 core가 내려갔다
+    c.result(pinged).await.unwrap();
+    assert_eq!(m.core().version, NEW);
+    assert!(m.core().received().contains(&"core.ping".into()));
+    assert_eq!(c.confirm(), [2]);
+}
+
+#[tokio::test]
+async fn an_older_app_does_not_take_down_a_newer_core_and_asks_for_an_update() {
+    for (mine, theirs) in [
+        (OLD, NEW),
+        // 같은 semver의 개발 빌드 시각
+        (
+            "0.13.0+dev.20261216100000000.ab12",
+            "0.13.0+dev.20261216110000000.cd34",
+        ),
+    ] {
+        let (_d, sock) = setup();
+        let m = M::new(&sock, theirs);
+        let core = m.start_core(theirs);
+        let c = client(&m, mine, Opts::default());
+        c.start();
+        wait_for(|| c.count_state("update-needed") == 1, "업데이트 안내").await;
+        let update = c
+            .states()
+            .into_iter()
+            .find(|s| s["state"] == "update-needed")
+            .unwrap();
+        assert_eq!(update["coreVersion"], json!(theirs), "{mine}");
+        assert!(!core.received().contains(&"core.replace".into()));
+        assert_eq!(kind(c.request("core.ping", json!({})).await), "unavailable");
+    }
+}
+
+#[tokio::test]
+async fn a_lost_connection_fails_requests_in_flight_and_events_keep_flowing_after_reconnecting() {
+    let (_d, sock) = setup();
+    let m = M::new(&sock, NEW);
+    let first = m.start_core(NEW);
+    first.handle_with("context.get", |_, _, _| None);
+    let c = client(&m, NEW, Opts::default());
+    c.start();
+    wait_for(|| c.ready(), "ready").await;
+
+    let inflight = c.send("context.get", json!({ "workspaceId": "ws-1" }));
+    wait_for(
+        || first.received().contains(&"context.get".into()),
+        "context.get 도착",
+    )
+    .await;
+    first.shutdown(); // core가 죽었다
+    assert_eq!(kind(c.result(inflight).await), "disconnected");
+
+    wait_for(|| c.ready_epochs().len() == 2, "다시 붙음").await;
+    assert_eq!(c.ready_epochs(), [1, 2]);
+    let second = m.core();
+    assert_eq!(m.lock().cores_started, 2);
+    assert!(second.received().contains(&"host.workspaces.set".into()));
+    second.emit("sessions.changed", json!({ "workspaceId": "ws-1" }));
+    wait_for(|| c.events("sessions.changed").len() == 1, "이벤트").await;
+    assert_eq!(c.events("sessions.changed")[0]["epoch"], 2);
+}
+
+// 익스텐션의 onDisconnected(같은 연결의 끝을 한 번만 알림)는 상태 메시지다: 연결마다 ready 한 번, 끝나면 connecting 한 번.
+#[tokio::test]
+async fn each_connection_is_announced_once_as_ready_and_once_as_lost() {
+    let (_d, sock) = setup();
+    let m = M::new(&sock, NEW);
+    let first = m.start_core(NEW);
+    let c = client(&m, NEW, Opts::default());
+    c.start();
+    wait_for(|| c.ready(), "붙음").await;
+
+    first.emit("core.closing", json!({ "reason": "idle" }));
+    wait_for(|| c.events("core.closing").len() == 1, "closing").await;
+    first.shutdown();
+    wait_for(|| c.ready_epochs().len() == 2, "다시 붙음").await;
+    m.core().shutdown();
+    wait_for(|| c.states().len() == 5, "두 번째 연결이 닫힘").await;
+    let seen: Vec<(String, u64)> = c
+        .states()
+        .iter()
+        .map(|s| {
+            (
+                s["state"].as_str().unwrap().into(),
+                s["epoch"].as_u64().unwrap(),
+            )
+        })
+        .collect();
+    let want = [
+        ("connecting", 0),
+        ("ready", 1),
+        ("connecting", 1),
+        ("ready", 2),
+        ("connecting", 2),
+    ];
+    assert_eq!(seen, want.map(|(s, e)| (s.to_owned(), e)));
+}
+
+#[tokio::test]
+async fn a_request_without_an_answer_times_out_and_the_connection_stays() {
+    let (_d, sock) = setup();
+    let m = M::new(&sock, NEW);
+    let core = m.start_core(NEW);
+    core.handle_with("session.list", |_, _, _| None);
+    let c = client(
+        &m,
+        NEW,
+        Opts {
+            timing: timing(|t| t.request_timeout = Duration::from_millis(100)),
+            ..Opts::default()
+        },
+    );
+    c.start();
+    wait_for(|| c.ready(), "ready").await;
+    let started = Instant::now();
+    assert_eq!(
+        kind(
+            c.request("session.list", json!({ "workspaceId": "ws-1" }))
+                .await
+        ),
+        "timeout"
+    );
+    assert!(started.elapsed() >= Duration::from_millis(90));
+    c.request("core.ping", json!({})).await.unwrap();
+}
+
+#[tokio::test]
+async fn two_apps_replacing_an_old_core_at_once_install_once_and_share_one_new_core() {
+    let (_d, sock) = setup();
+    let m = M::new(&sock, OLD);
+    let old = m.old_core(0);
+    let a = client(&m, NEW, Opts::default());
+    let b = client(&m, NEW, Opts::default());
+    a.start();
+    b.start();
+    wait_for(|| a.ready() && b.ready(), "둘 다 ready").await;
+    assert!(old.stopped());
+    assert_eq!(m.installs(), 1);
+    assert_eq!(m.lock().cores_started, 2); // 옛 core + 새 core 하나
+    assert_eq!(m.core().count("hello"), 2);
+    assert!(
+        a.spawn() <= 1 && b.spawn() <= 1,
+        "serve 띄우기 {}·{}번",
+        a.spawn(),
+        b.spawn()
+    );
+}
+
+#[tokio::test]
+async fn an_old_app_that_sees_a_replace_reconnects_without_installing_and_asks_for_an_update() {
+    let (_d, sock) = setup();
+    let m = M::new(&sock, OLD);
+    m.old_core(0);
+    let old_win = client(&m, OLD, Opts::default());
+    old_win.start();
+    wait_for(|| old_win.ready(), "옛 창 ready").await;
+    let new_win = client(&m, NEW, Opts::default());
+    new_win.start();
+    wait_for(
+        || new_win.ready() && old_win.count_state("update-needed") == 1,
+        "교체와 안내",
+    )
+    .await;
+    assert_eq!(old_win.states().last().unwrap()["coreVersion"], NEW);
+    assert_eq!(old_win.install(), 0);
+    assert_eq!(old_win.spawn(), 0);
+    assert_eq!(m.lock().cores_started, 2);
+}
+
+#[tokio::test]
+async fn when_no_new_core_appears_after_a_replace_notice_it_recovers_normally_after_the_limit() {
+    let (_d, sock) = setup();
+    let m = M::new(&sock, NEW);
+    let core = m.start_core(NEW);
+    let c = client(
+        &m,
+        NEW,
+        Opts {
+            timing: timing(|t| t.connect_limit = Duration::from_millis(300)),
+            ..Opts::default()
+        },
+    );
+    c.start();
+    wait_for(|| c.ready(), "ready").await;
+    core.emit("core.closing", json!({ "reason": "replace" }));
+    sleep(20).await;
+    core.shutdown();
+    sleep(150).await;
+    assert_eq!(c.install(), 0);
+    wait_for(|| c.ready_epochs().len() == 2, "일반 복구").await;
+    assert_eq!(c.install(), 1);
+}
+
+#[tokio::test]
+async fn when_another_app_finishes_the_replace_during_the_question_it_attaches_without_an_answer() {
+    let (_d, sock) = setup();
+    let m = M::new(&sock, OLD);
+    let old = m.old_core(1);
+    let c = client(
+        &m,
+        NEW,
+        Opts {
+            answer: Arc::new(|_| None),
+            ..Opts::default()
+        },
+    ); // 질문 창은 닫히지 않는다
+    c.start();
+    wait_for(|| c.confirm().len() == 1, "질문").await;
+    m.lock().installed = NEW.into(); // 다른 창이 설치하고 옛 core를 내린 뒤 새 core를 띄웠다
+    old.shutdown();
+    m.start_core(NEW);
+    wait_for(|| c.ready(), "새 core에 붙음").await;
+    assert_eq!(c.confirm(), [1]);
+}
+
+#[tokio::test]
+async fn a_permanent_core_replace_error_fails_without_asking_again() {
+    let (_d, sock) = setup();
+    let m = M::new(&sock, OLD);
+    let old = m.old_core(0);
+    old.handle_with("core.replace", |_, tx, id| {
+        send(tx, &[err(id, json!({ "kind": "invalid" }))]);
+        None
+    });
+    let c = client(&m, NEW, Opts::default());
+    c.start();
+    wait_for(|| c.count_state("failed") == 1, "실패").await;
+    sleep(100).await;
+    assert_eq!(old.count("core.replace"), 1);
+    assert_eq!(c.state(), "failed");
+}
+
+#[tokio::test]
+async fn an_unanswered_hello_closes_the_socket_after_the_limit_and_reconnects() {
+    let (_d, sock) = setup();
+    let m = M::new(&sock, NEW);
+    let core = m.start_core(NEW);
+    core.handle_with("hello", |_, _, _| None);
+    let c = client(
+        &m,
+        NEW,
+        Opts {
+            timing: timing(|t| t.request_timeout = Duration::from_millis(100)),
+            ..Opts::default()
+        },
+    );
+    c.start();
+    wait_for(|| core.received().contains(&"hello".into()), "첫 hello").await;
+    core.lock().handlers.remove("hello");
+    wait_for(|| c.ready(), "ready").await;
+    assert!(core.count("hello") >= 2);
+}
+
+#[tokio::test]
+async fn dispose_while_connecting_leaves_no_retry_behind() {
+    let (_d, sock) = setup();
+    let m = M::new(&sock, NEW);
+    let c = client(
+        &m,
+        NEW,
+        Opts {
+            install: Some(Arc::new(|| InstallOutcome::CoreRunning)),
+            ..Opts::default()
+        },
+    );
+    c.start();
+    wait_for(|| c.install() == 1, "설치 시도").await;
+    sleep(10).await;
+    c.link.dispose();
+    sleep(300).await; // 재시도 간격(50ms)의 여러 배
+    assert_eq!(c.install(), 1);
+    assert_eq!(c.spawn(), 0);
+}
+
+#[tokio::test]
+async fn incoming_lines_up_to_16mib_are_read_and_longer_ones_close_the_connection_at_once() {
+    let (_d, sock) = setup();
+    let m = M::new(&sock, NEW);
+    let core = m.start_core(NEW);
+    // 개행을 뺀 길이가 len 바이트인 답 줄
+    fn line(id: u64, len: usize) -> Vec<u8> {
+        let empty = format!(r#"{{"jsonrpc":"2.0","id":{id},"result":{{"pad":""}}}}"#);
+        format!(
+            r#"{{"jsonrpc":"2.0","id":{id},"result":{{"pad":"{}"}}}}"#,
+            "x".repeat(len - empty.len())
+        )
+        .into_bytes()
+    }
+    let c = client(&m, NEW, Opts::default());
+    c.start();
+    wait_for(|| c.ready(), "ready").await;
+    let query = json!({ "text": "a", "workspaceIds": [] });
+    let raw = |f: fn(u64) -> Vec<u8>| core.lock().raw_reply = Some(Arc::new(f));
+
+    raw(|id| [line(id, MAX_LINE_BYTES), b"\n".to_vec()].concat());
+    c.request("search.query", query.clone()).await.unwrap();
+
+    raw(|id| [line(id, MAX_LINE_BYTES + 1), b"\n".to_vec()].concat());
+    assert_eq!(
+        kind(c.request("search.query", query.clone()).await),
+        "disconnected"
+    );
+    wait_for(|| c.ready_epochs().len() == 2, "다시 붙음").await;
+
+    raw(|id| line(id, MAX_LINE_BYTES + 1)); // 개행 없이 상한 + 1바이트
+    assert_eq!(kind(c.request("search.query", query).await), "disconnected");
+}
+
+#[tokio::test]
+async fn a_line_split_inside_a_utf8_character_is_read_intact() {
+    let (_d, sock) = setup();
+    let m = M::new(&sock, NEW);
+    let core = m.start_core(NEW);
+    let c = client(&m, NEW, Opts::default());
+    c.start();
+    wait_for(|| c.ready(), "ready").await;
+    core.lock().raw_reply = Some(Arc::new(|id| {
+        format!(
+            "{}\n",
+            json!({ "jsonrpc": "2.0", "id": id, "result": { "t": "한글" } })
+        )
+        .into_bytes()
+    }));
+    let han = "한".as_bytes();
+    core.lock().split_at = Some(Arc::new(move |buf| {
+        buf.windows(han.len()).position(|w| w == han).unwrap() + 1
+    }));
+    let r = c
+        .request("search.query", json!({ "text": "a", "workspaceIds": [] }))
+        .await
+        .unwrap();
+    assert_eq!(r["t"], "한글");
+}
+
+#[tokio::test]
+async fn a_replace_notice_before_the_workspaces_answer_waits_for_the_new_core_without_installing() {
+    let (_d, sock) = setup();
+    let m = M::new(&sock, NEW);
+    let old = m.start_core(NEW);
+    let o = old.clone();
+    old.handle_with("host.workspaces.set", move |_, _, _| {
+        o.emit("core.closing", json!({ "reason": "replace" }));
+        let o = o.clone();
+        later(10, move || o.shutdown());
+        None
+    });
+    let c = client(
+        &m,
+        NEW,
+        Opts {
+            timing: timing(|t| t.connect_limit = Duration::from_millis(1000)),
+            ..Opts::default()
+        },
+    );
+    c.start();
+    wait_for(|| old.stopped(), "옛 core 내려감").await;
+    sleep(100).await;
+    assert_eq!(c.install(), 0);
+    assert_eq!(c.spawn(), 0);
+    m.start_core(NEW); // 바꾸는 화면이 띄운 새 core
+    wait_for(|| c.ready(), "새 core에 붙음").await;
+    assert_eq!(c.install(), 0);
+}
+
+#[tokio::test]
+async fn a_serve_still_alive_after_the_start_limit_is_not_spawned_again() {
+    let (_d, sock) = setup();
+    let m = M::new(&sock, NEW);
+    let exit: Arc<Mutex<Option<oneshot::Sender<()>>>> = Arc::default();
+    let e = Arc::clone(&exit);
+    m.lock().spawn_override = Some(Box::new(move || {
+        // 떴지만 소켓을 아직 못 연 serve
+        let (tx, exited) = oneshot::channel();
+        *e.lock().unwrap() = Some(tx);
+        Some(ServeHandle { exited })
+    }));
+    let c = client(
+        &m,
+        NEW,
+        Opts {
+            timing: timing(|t| {
+                t.connect_limit = Duration::from_millis(100);
+                t.request_timeout = Duration::from_millis(300);
+            }),
+            ..Opts::default()
+        },
+    );
+    c.start();
+    wait_for(|| c.count_state("failed") == 1, "첫 실패").await;
+    assert!(c.request("core.ping", json!({})).await.is_err()); // 다음 요청이 다시 붙기를 시작한다
+    assert_eq!(c.spawn(), 1);
+    drop(exit.lock().unwrap().take()); // 그 serve가 끝나면 다음 시도는 새로 띄운다
+    m.lock().spawn_override = None;
+    sleep(10).await;
+    c.request("core.ping", json!({})).await.unwrap();
+    assert_eq!(c.spawn(), 2);
+}
+
+#[tokio::test]
+async fn a_core_going_down_during_the_handshake_is_never_announced_ready_and_queued_requests_wait()
+{
+    for closing_answer in [true, false] {
+        let (_d, sock) = setup();
+        let m = M::new(&sock, NEW);
+        let old = m.start_core(NEW);
+        let o = old.clone();
+        old.handle_with("host.workspaces.set", move |p, tx, id| {
+            if closing_answer {
+                send(
+                    tx,
+                    &[err(id, json!({ "kind": "closing", "reason": "replace" }))],
+                );
+            } else {
+                o.emit("core.closing", json!({ "reason": "replace" }));
+                send(tx, &[ok(id, workspaces_result(p))]);
+            }
+            let o = o.clone();
+            later(30, move || o.shutdown());
+            None
+        });
+        let c = client(
+            &m,
+            NEW,
+            Opts {
+                timing: timing(|t| t.connect_limit = Duration::from_millis(1000)),
+                ..Opts::default()
+            },
+        );
+        let ping = c.send("core.ping", json!({}));
+        c.start();
+        wait_for(|| old.stopped(), "옛 core 내려감").await;
+        sleep(50).await;
+        assert!(c.ready_epochs().is_empty(), "closing 답 {closing_answer}");
+        assert!(!old.received().contains(&"core.ping".into()));
+        let fresh = m.start_core(NEW);
+        c.result(ping).await.unwrap();
+        assert!(fresh.received().contains(&"core.ping".into()));
+        assert_eq!(c.install(), 0);
+        assert_eq!(c.spawn(), 0);
+    }
+}
+
+#[tokio::test]
+async fn a_closing_replace_hello_answer_waits_for_the_new_core_without_installing() {
+    let (_d, sock) = setup();
+    let m = M::new(&sock, NEW);
+    let old = m.start_core(NEW);
+    closing_then_down(&old, "hello", "replace");
+    let c = client(
+        &m,
+        NEW,
+        Opts {
+            timing: timing(|t| t.connect_limit = Duration::from_millis(1000)),
+            ..Opts::default()
+        },
+    );
+    c.start();
+    wait_for(|| old.stopped(), "옛 core 내려감").await;
+    sleep(100).await;
+    assert_eq!(c.install(), 0);
+    assert_eq!(c.spawn(), 0);
+    m.start_core(NEW); // 바꾸는 화면이 띄운 새 core
+    wait_for(|| c.ready(), "새 core에 붙음").await;
+    assert_eq!(c.install(), 0);
+}
+
+// 두 화면이 동시에 옛 core를 바꾸려 할 때 늦은 화면의 core.replace가 closing(replace)을 받으면 새 core를 기다린다.
+#[tokio::test]
+async fn a_closing_core_replace_answer_waits_for_replace_and_spawns_at_once_for_idle() {
+    for idle in [false, true] {
+        let (_d, sock) = setup();
+        let m = M::new(&sock, OLD);
+        let old = m.old_core(0);
+        closing_then_down(&old, "core.replace", if idle { "idle" } else { "replace" });
+        let c = client(
+            &m,
+            NEW,
+            Opts {
+                timing: timing(|t| t.connect_limit = Duration::from_secs(10)),
+                ..Opts::default()
+            },
+        );
+        c.start();
+        wait_for(|| old.stopped(), "옛 core 내려감").await;
+        if idle {
+            // 일반 종료는 이 화면이 새 core를 띄운다
+            wait_ms(|| c.spawn() >= 1, "새 core 띄움", 5000).await;
+            continue;
+        }
+        sleep(150).await;
+        assert_eq!(c.install(), 0);
+        assert_eq!(c.spawn(), 0);
+        m.lock().installed = NEW.into();
+        m.start_core(NEW); // 먼저 바꾼 화면이 띄운 새 core
+        wait_for(|| c.ready(), "새 core에 붙음").await;
+        assert_eq!(c.install(), 0);
+        assert_eq!(c.spawn(), 0);
+    }
+}
+
+// core가 일반 종료(idle)로 내려가는 중에 붙은 화면이 교체로 보고 한도(10초) 동안 아무것도 띄우지 않는 결함.
+#[tokio::test]
+async fn a_closing_idle_answer_spawns_a_new_core_at_once() {
+    for method in ["hello", "host.workspaces.set"] {
+        let (_d, sock) = setup();
+        let m = M::new(&sock, NEW);
+        let old = m.start_core(NEW);
+        closing_then_down(&old, method, "idle");
+        let c = client(
+            &m,
+            NEW,
+            Opts {
+                timing: timing(|t| t.connect_limit = Duration::from_secs(10)),
+                ..Opts::default()
+            },
+        );
+        let t0 = Instant::now();
+        c.start();
+        wait_ms(
+            || c.ready() && m.lock().cores_started == 2,
+            "새 core에 붙음",
+            5000,
+        )
+        .await;
+        assert!(
+            t0.elapsed() < Duration::from_secs(5),
+            "{method}: 교체 대기 한도를 기다리지 않는다"
+        );
+        assert_eq!(c.spawn(), 1, "{method}");
+    }
+}
+
+#[tokio::test]
+async fn a_closing_replace_hello_answer_without_a_new_core_recovers_only_after_the_limit() {
+    let (_d, sock) = setup();
+    let m = M::new(&sock, NEW);
+    let old = m.start_core(NEW);
+    closing_then_down(&old, "hello", "replace");
+    let c = client(
+        &m,
+        NEW,
+        Opts {
+            timing: timing(|t| t.connect_limit = Duration::from_millis(700)),
+            ..Opts::default()
+        },
+    );
+    c.start();
+    wait_for(|| old.stopped(), "옛 core 내려감").await;
+    let stopped_at = Instant::now();
+    wait_ms(|| c.spawn() >= 1, "대기 한도 뒤 띄움", 5000).await;
+    assert!(
+        stopped_at.elapsed() >= Duration::from_millis(600),
+        "한도(700ms)가 지나기 전에 띄우지 않는다({:?})",
+        stopped_at.elapsed()
+    );
+}
+
+// 익스텐션은 준비 전에 받은 알림의 연결이 끝나면 onDisconnected로 알렸다. 데스크톱은 알림에 그 연결의 epoch를 싣고,
+// 다음 연결은 새 epoch로 ready가 된다.
+#[tokio::test]
+async fn a_notice_received_before_ready_carries_the_epoch_of_its_connection() {
+    let (_d, sock) = setup();
+    let m = M::new(&sock, NEW);
+    let old = m.start_core(NEW);
+    let o = old.clone();
+    old.handle_with("host.workspaces.set", move |_, _, _| {
+        o.emit(
+            "notice",
+            json!({ "noticeId": "notice-1", "kind": "hook-failed", "message": "m" }),
+        );
+        let o = o.clone();
+        later(10, move || o.shutdown());
+        None
+    });
+    let c = client(&m, NEW, Opts::default());
+    c.start();
+    wait_for(|| c.ready(), "새 core에 붙음").await;
+    assert_eq!(c.events("notice")[0]["epoch"], 1);
+    assert_eq!(c.ready_epochs(), [2]);
+}
+
+// 준비 전에 받은 알림의 단추를 연결이 닫히기 전에 누르면, 그 요청이 대기열에 있다가 다음 core가 ready일 때 나가는 결함.
+#[tokio::test]
+async fn a_notice_button_pressed_before_ready_never_reaches_the_next_core() {
+    let (_d, sock) = setup();
+    let m = M::new(&sock, NEW);
+    let old = m.start_core(NEW);
+    let o = old.clone();
+    old.handle_with("host.workspaces.set", move |_, _, _| {
+        o.emit(
+            "notice",
+            json!({ "noticeId": "notice-1", "kind": "hook-failed", "message": "m", "actions": [{ "id": "reinstall", "label": "다시 설치" }] }),
+        );
+        None // 준비 전에 머문다
+    });
+    let c = client(&m, NEW, Opts::default());
+    c.start();
+    wait_for(|| c.events("notice").len() == 1, "알림").await;
+    let epoch = c.events("notice")[0]["epoch"].as_u64().unwrap();
+    c.link
+        .notice_action(epoch, "notice-1".into(), "reinstall".into());
+    assert_ne!(c.state(), "ready");
+    old.shutdown(); // 준비 전에 연결이 닫힌다
+    wait_for(|| c.ready(), "새 core에 붙음").await;
+    c.request("core.ping", json!({})).await.unwrap(); // 왕복: 앞서 보낸 줄이 있었다면 새 core가 이미 받았다
+    assert!(
+        !m.core().received().contains(&"notice.action".into()),
+        "{:?}",
+        m.core().received()
+    );
+}
+
+#[tokio::test]
+async fn a_notice_button_goes_to_its_connection_once_that_connection_is_ready() {
+    let (_d, sock) = setup();
+    let m = M::new(&sock, NEW);
+    let core = m.start_core(NEW);
+    let release: Release = Arc::default();
+    let (o, r) = (core.clone(), Arc::clone(&release));
+    core.handle_with("host.workspaces.set", move |p, tx, id| {
+        o.emit(
+            "notice",
+            json!({ "noticeId": "notice-1", "kind": "hook-failed", "message": "m" }),
+        );
+        let (tx, answer) = (tx.clone(), ok(id, workspaces_result(p)));
+        *r.lock().unwrap() = Some(Box::new(move || send(&tx, &[answer])));
+        None
+    });
+    let c = client(&m, NEW, Opts::default());
+    c.start();
+    wait_for(|| c.events("notice").len() == 1, "알림").await;
+    let epoch = c.events("notice")[0]["epoch"].as_u64().unwrap();
+    c.link
+        .notice_action(epoch, "notice-1".into(), "reinstall".into());
+    (release.lock().unwrap().take().unwrap())();
+    wait_for(
+        || core.received().contains(&"notice.action".into()),
+        "notice.action",
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn a_request_over_16mib_is_not_sent_and_only_it_fails_as_invalid() {
+    let (_d, sock) = setup();
+    let m = M::new(&sock, NEW);
+    let core = m.start_core(NEW);
+    let c = client(&m, NEW, Opts::default());
+    c.start();
+    wait_for(|| c.ready(), "ready").await;
+    let big = "A".repeat(16 * 1024 * 1024);
+    let r = c
+        .request(
+            "attachment.save",
+            json!({ "workspaceId": "ws-1", "name": "big.bin", "dataBase64": big }),
+        )
+        .await;
+    assert_eq!(kind(r), "invalid");
+    c.request("core.ping", json!({})).await.unwrap();
+    assert!(!core.received().contains(&"attachment.save".into()));
+    assert!(c.ready());
+}
+
+#[tokio::test]
+async fn open_create_and_refine_use_the_long_limit_and_the_rest_the_default() {
+    let (_d, sock) = setup();
+    let m = M::new(&sock, NEW);
+    let core = m.start_core(NEW);
+    let delayed = |result: Value| {
+        move |_: &Value, tx: &Tx, id: u64| {
+            let (tx, answer) = (tx.clone(), ok(id, result.clone()));
+            later(150, move || send(&tx, &[answer]));
+            None
+        }
+    };
+    core.handle_with("session.open", delayed(json!({ "snapshot": { "seq": 0, "dataBase64": "" }, "cols": 80, "rows": 24, "running": true })));
+    core.handle_with(
+        "session.create",
+        delayed(json!({ "sessionId": "s9", "snapshot": { "seq": 0, "dataBase64": "" } })),
+    );
+    core.handle_with("context.refine", delayed(json!({})));
+    core.handle_with("session.list", delayed(json!([])));
+    let c = client(
+        &m,
+        NEW,
+        Opts {
+            timing: timing(|t| {
+                t.request_timeout = Duration::from_millis(50);
+                t.slow_request_timeout = Duration::from_millis(1000);
+            }),
+            ..Opts::default()
+        },
+    );
+    c.start();
+    wait_for(|| c.ready(), "ready").await;
+    let slow = [
+        c.send("session.open", json!({ "sessionId": "s1", "cols": 80, "rows": 24 })),
+        c.send("session.create", json!({ "workspacePath": "/w/project", "kind": "cli", "harness": "claude", "cols": 80, "rows": 24 })),
+        c.send("context.refine", json!({ "workspaceId": "ws-1" })),
+    ];
+    for id in slow {
+        c.result(id).await.unwrap();
+    }
+    assert_eq!(
+        kind(
+            c.request("session.list", json!({ "workspaceId": "ws-1" }))
+                .await
+        ),
+        "timeout"
+    );
+}
+
+// ─── 데스크톱에서 새로 생긴 경계 ───
+
+// 잡는 결함: 답과 이벤트를 다른 길(명령의 돌려받는 값과 채널)로 보내, snapshot 답보다 그 뒤 출력이 먼저 화면에 닿는다.
+#[tokio::test]
+async fn a_reply_and_the_output_after_it_reach_the_channel_in_socket_order() {
+    let (_d, sock) = setup();
+    let m = M::new(&sock, NEW);
+    let core = m.start_core(NEW);
+    core.handle_with("session.open", |p, tx, id| {
+        send(
+            tx,
+            &[
+                ok(id, json!({ "snapshot": { "seq": 5, "dataBase64": "" }, "cols": 80, "rows": 24, "running": true })),
+                ev("session.output", json!({ "sessionId": p["sessionId"], "seq": 6, "dataBase64": "" })),
+            ],
+        );
+        None
+    });
+    let c = client(&m, NEW, Opts::default());
+    c.start();
+    wait_for(|| c.ready(), "ready").await;
+    let id = c.send(
+        "session.open",
+        json!({ "sessionId": "s1", "cols": 80, "rows": 24 }),
+    );
+    wait_for(|| c.events("session.output").len() == 1, "출력").await;
+    let msgs = c.msgs();
+    let reply = msgs.iter().position(|m| m["reqId"] == json!(id)).unwrap();
+    let output = msgs
+        .iter()
+        .position(|m| m["method"] == "session.output")
+        .unwrap();
+    assert!(reply < output);
+}
+
+// 잡는 결함: 교체 질문이 바뀐 뒤 들어온 지난 질문의 답(다른 questionId)으로 core를 내린다.
+#[tokio::test]
+async fn an_answer_to_another_question_is_ignored() {
+    let (_d, sock) = setup();
+    let m = M::new(&sock, OLD);
+    let old = m.old_core(1);
+    let c = client(
+        &m,
+        NEW,
+        Opts {
+            answer: Arc::new(|_| None),
+            ..Opts::default()
+        },
+    );
+    c.start();
+    wait_for(|| c.confirm().len() == 1, "질문").await;
+    c.link.answer("q0", true);
+    sleep(100).await;
+    assert!(!old.received().contains(&"core.replace".into()));
+    let q = c.states().last().unwrap()["questionId"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    c.link.answer(&q, true);
+    wait_for(|| c.ready(), "교체 뒤 ready").await;
+}
+
+// 잡는 결함: 목록을 바꿀 때마다 그대로 보내 core가 낡은 목록을 늦게 받거나, 건너뛴 목록의 명령이 끝나지 않는다.
+#[tokio::test]
+async fn workspace_lists_sent_while_one_is_in_flight_collapse_to_the_last() {
+    let (_d, sock) = setup();
+    let m = M::new(&sock, NEW);
+    let core = m.start_core(NEW);
+    let lists: Arc<Mutex<Vec<Value>>> = Arc::default();
+    let l = Arc::clone(&lists);
+    core.handle_with("host.workspaces.set", move |p, tx, id| {
+        l.lock().unwrap().push(p["workspaces"].clone());
+        let (tx, answer) = (tx.clone(), ok(id, workspaces_result(p)));
+        later(100, move || send(&tx, &[answer]));
+        None
+    });
+    let c = client(&m, NEW, Opts::default());
+    c.start();
+    wait_for(|| c.ready(), "ready").await;
+    let a = c.link.set_workspaces(vec!["/a".into()]);
+    let b = c.link.set_workspaces(vec!["/b".into()]);
+    let last = c.link.set_workspaces(vec!["/c".into()]);
+    let (a, b, last) = tokio::join!(a, b, last);
+    assert_eq!(
+        *lists.lock().unwrap(),
+        [json!(["/w/project"]), json!(["/a"]), json!(["/c"])]
+    );
+    let want = json!({ "workspaces": [{ "path": "/c", "workspaceId": "ws-1" }] });
+    assert_eq!(
+        [a.unwrap(), b.unwrap(), last.unwrap()],
+        [want.clone(), want.clone(), want]
+    );
+}
+
+// 잡는 결함: 화면이 그리지 못하는 세션 출력을 백엔드가 끝없이 쌓거나(앱 메모리), ack를 무시해 그린 출력까지 세어 멀쩡한 세션을
+// 다시 열게 하거나, 넘친 뒤 다시 연 답이 와도 출력을 계속 버린다.
+#[tokio::test]
+async fn undrawn_output_over_4mib_is_dropped_with_a_resync_until_the_session_is_opened_again() {
+    let (_d, sock) = setup();
+    let m = M::new(&sock, NEW);
+    let core = m.start_core(NEW);
+    core.handle_with("session.open", |_, _, _| {
+        Some(json!({ "snapshot": { "seq": 4, "dataBase64": "" }, "cols": 80, "rows": 24, "running": true }))
+    });
+    let c = client(&m, NEW, Opts::default());
+    c.start();
+    wait_for(|| c.ready(), "ready").await;
+    c.request(
+        "session.open",
+        json!({ "sessionId": "s1", "cols": 80, "rows": 24 }),
+    )
+    .await
+    .unwrap();
+    // 디코딩하면 n MiB인 base64
+    let mib = |n: usize| "A".repeat(n * 1024 * 1024 / 3 * 4);
+    let output = |seq: u64, data: String| {
+        core.emit(
+            "session.output",
+            json!({ "sessionId": "s1", "seq": seq, "dataBase64": data }),
+        )
+    };
+    let outputs = || {
+        c.events("session.output")
+            .iter()
+            .map(|e| e["params"]["seq"].as_u64().unwrap())
+            .collect::<Vec<_>>()
+    };
+
+    output(1, mib(3));
+    wait_for(|| outputs().len() == 1, "첫 출력").await;
+    c.link.ack("s1", 1);
+    output(2, mib(3)); // 그린 3MiB는 세지 않는다
+    output(3, mib(2)); // 그리지 않은 5MiB — 넘친다
+    output(4, "QQ==".into());
+    wait_for(|| c.msgs().iter().any(|m| m["type"] == "resync"), "resync").await;
+    c.request(
+        "session.open",
+        json!({ "sessionId": "s1", "cols": 80, "rows": 24 }),
+    )
+    .await
+    .unwrap();
+    output(5, "QQ==".into());
+    wait_for(|| outputs().contains(&5), "다시 연 뒤 출력").await;
+    assert_eq!(outputs(), [1, 2, 5]);
+    let resyncs: Vec<Value> = c
+        .msgs()
+        .into_iter()
+        .filter(|m| m["type"] == "resync")
+        .collect();
+    assert_eq!(resyncs, [json!({ "type": "resync", "sessionId": "s1" })]);
+}
