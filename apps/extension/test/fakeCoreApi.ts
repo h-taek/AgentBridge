@@ -11,12 +11,15 @@ export interface FakeCore {
   calls: Array<{ method: string; params: unknown }>;
   emit<M extends EventMethod>(method: M, params?: EventParams<M>): void;
   connect(info?: Partial<ConnectedInfo>): void;
+  /** onConnected로 알린 연결이 끝났다(onDisconnected). */
+  disconnect(): void;
 }
 
 export function fakeCore(impl: Impl = {}, workspace: HostWorkspace | undefined = { path: '/repo', workspaceId: 'w1' }): FakeCore {
   const calls: FakeCore['calls'] = [];
   const handlers = new Map<string, Array<(p: unknown) => void>>();
   const connected: Array<(i: ConnectedInfo) => void> = [];
+  const lost: Array<() => void> = [];
   const call = (method: MethodName) => async (params: unknown) => {
     calls.push({ method, params });
     const fn = impl[method] as ((p: unknown) => unknown) | undefined;
@@ -28,6 +31,10 @@ export function fakeCore(impl: Impl = {}, workspace: HostWorkspace | undefined =
     onConnected: (h: (i: ConnectedInfo) => void) => {
       connected.push(h);
       return { dispose: () => connected.splice(connected.indexOf(h), 1) };
+    },
+    onDisconnected: (h: () => void) => {
+      lost.push(h);
+      return { dispose: () => lost.splice(lost.indexOf(h), 1) };
     },
     on: (method: string, h: (p: unknown) => void) => {
       handlers.set(method, [...(handlers.get(method) ?? []), h]);
@@ -66,6 +73,7 @@ export function fakeCore(impl: Impl = {}, workspace: HostWorkspace | undefined =
       connected.slice().forEach((h) =>
         h({ hostId: 'h', coreVersion: '0', workspaces: [], reconnect: false, ...info }),
       ),
+    disconnect: () => lost.slice().forEach((h) => h()),
   };
 }
 

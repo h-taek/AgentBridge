@@ -30,6 +30,7 @@ interface Call {
 function fakeCore() {
   const handlers = new Map<string, Set<Handler>>();
   const connected = new Set<(info: ConnectedInfo) => void>();
+  const lost = new Set<() => void>();
   const calls: Call[] = [];
   const replies: Record<string, (params: Record<string, unknown>) => unknown> = {};
   const workspace = { path: '/ws', workspaceId: 'w1' };
@@ -54,6 +55,10 @@ function fakeCore() {
     onConnected: (h) => {
       connected.add(h);
       return { dispose: () => connected.delete(h) };
+    },
+    onDisconnected: (h) => {
+      lost.add(h);
+      return { dispose: () => lost.delete(h) };
     },
     on: ((method: string, h: Handler) => {
       let set = handlers.get(method);
@@ -95,6 +100,9 @@ function fakeCore() {
     replies,
     emit(method: string, params: unknown) {
       for (const h of handlers.get(method) ?? []) h(params);
+    },
+    disconnect() {
+      for (const h of lost) h();
     },
     connect(reconnect: boolean) {
       for (const h of connected) h({ hostId: 'h', coreVersion: '0', workspaces: [workspace], reconnect });
@@ -334,6 +342,53 @@ describe('chatPanel', () => {
     });
   });
 
+  describe('연결이 끝날 때 입력', () => {
+    it('연결이 끝났다는 알림(onDisconnected)을 받은 뒤의 입력은 다시 연 snapshot 뒤에 보낸다', async () => {
+      const core = fakeCore();
+      core.replies['session.list'] = () => [];
+      const hub = new TabHub(core.api);
+      hub.wire(noHandlers);
+      const { tab } = await openTab(core, hub, 3);
+
+      core.disconnect();
+      tab.input('x');
+      await flush();
+      assert.equal(core.sent('session.input').length, 0);
+
+      core.replies['session.open'] = () => snap(0);
+      core.connect(true);
+      await flush();
+      await flush();
+      assert.deepEqual(inputsSent(core), ['x']);
+    });
+
+    it('core가 내려가는 중(closing)이라 거절한 입력은 버리지 않고, 뒤 입력과 함께 다시 연 snapshot 뒤 차례로 보낸다', async () => {
+      const core = fakeCore();
+      core.replies['session.list'] = () => [];
+      const hub = new TabHub(core.api);
+      hub.wire(noHandlers);
+      const { tab } = await openTab(core, hub, 3);
+      let n = 0;
+      core.replies['session.input'] = () => {
+        n += 1;
+        if (n === 1) throw new CoreRequestError('내려가는 중', 'closing');
+        return {};
+      };
+
+      tab.input('A');
+      await flush();
+      await flush();
+      tab.input('B');
+      await flush();
+      assert.deepEqual(inputsSent(core), ['A']);
+
+      core.replies['session.open'] = () => snap(0);
+      core.connect(true);
+      for (let i = 0; i < 4; i++) await flush();
+      assert.deepEqual(inputsSent(core), ['A', 'A', 'B']);
+    });
+  });
+
   describe('다시 열기 실패', () => {
     it('resync 뒤 다시 열기가 실패하면(시한 등) 간격을 두고 다시 열고, 성공한 snapshot부터 출력을 이어 그린다', async () => {
       const core = fakeCore();
@@ -457,9 +512,12 @@ describe('chatPanel', () => {
       term: unknown,
       onFail?: () => void,
       maxParsing?: number,
+      redrawDelayMs?: number,
     ) => {
       write(data: string): void;
       sync(fn: () => void): void;
+      snapshotArrived(): void;
+      recovered(): void;
     };
 
     it('reset·크기 바꾸기는 앞서 넣은 출력이 다 해석된 뒤에 돌고, 뒤 출력은 그 다음에 넣는다', () => {
@@ -498,6 +556,85 @@ describe('chatPanel', () => {
 
       assert.equal(redraw, 1);
       assert.deepEqual(log, ['resize']);
+    });
+
+    it('쓰기가 실패한 뒤 온 snapshot의 reset은 실패 전에 xterm에 넘긴 쓰기의 해석이 끝난 뒤에 돈다', () => {
+      const log: string[] = [];
+      const done: Array<() => void> = [];
+      const q = createTermQueue(
+        {
+          write: (data: string, cb: () => void) => {
+            if (data === 'boom') throw new Error('write data discarded');
+            log.push(`write ${data}`);
+            done.push(cb);
+          },
+        },
+        () => log.push('redraw'),
+      );
+
+      q.write('old');
+      q.write('boom');
+      q.snapshotArrived();
+      q.sync(() => log.push('reset'));
+      assert.deepEqual(log, ['write old', 'redraw']);
+
+      done.shift()!();
+      assert.deepEqual(log, ['write old', 'redraw', 'reset']);
+    });
+
+    it('새 snapshot을 받기 전 실패가 거듭돼도 redraw는 한 번만 청한다', async () => {
+      let redraw = 0;
+      const q = createTermQueue(
+        {
+          write: () => {
+            throw new Error('write data discarded');
+          },
+        },
+        () => (redraw += 1),
+        undefined,
+        5,
+      );
+
+      q.write('a');
+      q.write('b');
+      await sleep(20);
+
+      assert.equal(redraw, 1);
+    });
+
+    it('복구가 연달아 실패하면 간격을 늘려 가며 세 번까지만 청하고, 복구되면 다시 처음부터 센다', async () => {
+      let redraw = 0;
+      const q = createTermQueue(
+        {
+          write: () => {
+            throw new Error('write data discarded');
+          },
+        },
+        () => (redraw += 1),
+        undefined,
+        10,
+      );
+      const failAgain = () => {
+        q.snapshotArrived();
+        q.write('x');
+      };
+
+      q.write('x');
+      assert.equal(redraw, 1);
+      failAgain();
+      assert.equal(redraw, 1, '두 번째는 간격을 두고 청한다');
+      await sleep(15);
+      assert.equal(redraw, 2);
+      failAgain();
+      await sleep(30);
+      assert.equal(redraw, 3);
+      failAgain();
+      await sleep(60);
+      assert.equal(redraw, 3, '상한');
+
+      q.recovered();
+      failAgain();
+      assert.equal(redraw, 4);
     });
 
     it('해석 중인 출력이 상한을 넘으면 다음 출력은 앞 출력의 해석이 끝난 뒤에 넘긴다', () => {

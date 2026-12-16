@@ -33,6 +33,11 @@ export interface CoreApi {
   workspace(): HostWorkspace | undefined;
   /** 붙을 때마다. 다시 붙었으면(reconnect) 화면은 목록·보드·맥락을 새로 받고 열린 세션 탭을 session.open으로 다시 연다(spec/03 2.3절). */
   onConnected(handler: (info: ConnectedInfo) => void): Disposable;
+  /**
+   * onConnected로 알린 연결이 끝날 때 한 번 — 그 연결로 core.closing을 받았거나(내려가는 중) 소켓이 닫혔을 때 먼저 오는 쪽.
+   * 같은 연결에 두 번 부르지 않는다. 다시 붙어도 구독은 이어진다.
+   */
+  onDisconnected(handler: () => void): Disposable;
   /** core 이벤트 구독. 다시 붙어도 이어진다. session.output은 resync 문을 거친다. */
   on<M extends EventMethod>(method: M, handler: (params: EventParams<M>) => void): Disposable;
 
@@ -89,6 +94,7 @@ export function createCoreApi(client: CoreClient): CoreApi {
   return {
     workspace: () => client.workspaces()[0],
     onConnected: (handler) => client.onConnected(handler),
+    onDisconnected: (handler) => client.onDisconnected(handler),
     on(method, handler) {
       if (method !== 'session.output') return client.on(method, handler);
       const h = handler as (p: EventParams<'session.output'>) => void;

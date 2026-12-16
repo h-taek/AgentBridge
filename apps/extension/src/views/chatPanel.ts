@@ -113,38 +113,56 @@ export function parseRestoreState(raw: unknown): RestoreState | null {
 /**
  * 웹뷰 스크립트에 그대로 들어가는 xterm 쓰기 줄(시험이 같은 원문을 돌린다). 원문에 역따옴표·역슬래시를 쓰지 않는다
  * (템플릿 문자열에 들어간다).
- *   - xterm은 write를 줄에 넣고 나중에 해석하지만 reset·resize는 바로 한다. 그래서 reset·resize(sync)는 앞서 넣은
- *     출력이 다 해석된 뒤(write 완료 콜백)에 돌리고, 그 뒤에 온 출력은 그 다음에 넣는다.
+ *   - xterm은 write를 줄에 넣고 나중에 해석하지만 reset·resize는 바로 한다. 그래서 reset·resize(sync)는 xterm에 넘긴
+ *     출력이 다 해석된 뒤(write 완료 콜백)에 돌리고, 그 뒤에 온 출력은 그 다음에 넣는다. 쓰기가 실패한 뒤에도 이미 넘긴
+ *     쓰기의 완료는 계속 센다 — 새 snapshot의 reset이 그 출력보다 먼저 돌면 snapshot 위에 옛 출력이 얹힌다.
  *   - 해석을 기다리는 양이 maxParsing을 넘으면 다음 출력은 앞 출력의 해석이 끝난 뒤에 넘긴다. xterm은 기다리는 양이
  *     50MB를 넘으면 write를 거절한다.
- *   - write나 sync가 던지면 줄을 비우고 onFail을 부른다(호스트에 새 snapshot을 청한다). 지난 회차의 완료 콜백은 버린다.
+ *   - write나 sync가 던지면 아직 넘기지 않은 것을 버리고 onFail로 새 snapshot을 청한다(호스트가 session.open). 그 snapshot이
+ *     오기 전(snapshotArrived)의 실패는 한 번으로 합친다. 복구(recovered) 없이 연달아 실패하면 redrawDelayMs부터 두 배씩
+ *     간격을 두고 세 번까지만 청한다.
  */
 export const TERM_QUEUE_JS = `
-    function createTermQueue(term, onFail, maxParsing) {
+    function createTermQueue(term, onFail, maxParsing, redrawDelayMs) {
       const limit = maxParsing || 8 * 1024 * 1024;
+      const firstDelay = redrawDelayMs || 1000;
+      const maxRedraws = 3;
       let waiting = [];
       let parsing = 0;
-      let round = 0;
+      let asked = false;
+      let streak = 0;
+      let timer = null;
+      function requestRedraw() {
+        asked = true;
+        if (onFail) onFail();
+      }
       function fail() {
         waiting = [];
-        parsing = 0;
-        round++;
-        if (onFail) onFail();
+        if (asked || timer || streak >= maxRedraws) return;
+        const delay = streak === 0 ? 0 : firstDelay * Math.pow(2, streak - 1);
+        streak++;
+        if (delay === 0) {
+          requestRedraw();
+          return;
+        }
+        timer = setTimeout(() => {
+          timer = null;
+          requestRedraw();
+        }, delay);
       }
       function canIssue(size) {
         return parsing === 0 || parsing + size <= limit;
       }
       function issue(data) {
-        const myRound = round;
         const size = data.length;
         parsing += size;
         try {
           term.write(data, () => {
-            if (myRound !== round) return;
             parsing -= size;
             drain();
           });
         } catch (e) {
+          parsing -= size;
           fail();
         }
       }
@@ -173,6 +191,12 @@ export const TERM_QUEUE_JS = `
         sync(fn) {
           waiting.push({ sync: fn });
           drain();
+        },
+        snapshotArrived() {
+          asked = false;
+        },
+        recovered() {
+          streak = 0;
         },
       };
     }`;
@@ -382,6 +406,11 @@ export class SessionTab {
     this.view?.close();
   }
 
+  /** 연결이 끝났다(onDisconnected). 송신을 닫는다 — 그 뒤 입력은 다시 붙어 연 snapshot 뒤에 보낸다. */
+  connectionLost(): void {
+    this.drawn = false;
+  }
+
   /** 세션 목록의 이 세션 줄로 이름·작업 폴더를 맞춘다. */
   applyListItem(item: SessionListItem): void {
     this.cwd = item.cwd;
@@ -410,8 +439,9 @@ export class SessionTab {
   //   - core가 거절했고 그 뒤 탭을 다시 열었거나 다시 여는 중(다시 붙자마자 PTY가 서기 전에 나간 것): 맨 앞에 둔 채
   //     지금 snapshot 뒤에(아직이면 다음 snapshot 뒤에) 다시 보낸다.
   //   - 지금 그린 화면에서 core가 거절함(프로세스가 끝남 등): 버리고 다음으로.
+  //   - core가 내려가는 중(closing): 받지 않았으므로 맨 앞에 둔 채 송신을 닫는다.
   //   - 끊긴 연결·시한: 들어갔는지 알 수 없어 다시 보내지 않는다. 끊김이면 송신을 닫는다 — 다시 붙으면 onConnected가
-  //     탭을 다시 열고 그 snapshot 뒤에 남은 입력을 보낸다.
+  //     탭을 다시 열고 그 snapshot 뒤에 남은 입력을 보낸다. 연결이 끝났다는 알림(onDisconnected)도 송신을 닫는다.
   private pump(): void {
     const sessionId = this.sessionId;
     if (this.sending || !sessionId || !this.drawn || this.ended || this.outbox.length === 0) return;
@@ -425,6 +455,12 @@ export class SessionTab {
           this.outbox.shift();
         },
         (e: unknown) => {
+          // core가 내려가는 중이라 받지 않았다: 맨 앞에 둔 채 송신을 닫는다(다시 붙어 연 snapshot 뒤에 보낸다).
+          if (e instanceof CoreRequestError && e.kind === 'closing') {
+            this.drawn = false;
+            this.hub.connected = false;
+            return;
+          }
           const rejected = e instanceof CoreRequestError && !CLIENT_ERROR_KINDS.has(e.kind);
           if (rejected && !(this.drawn && gen === this.drawGen)) return;
           this.outbox.shift();
@@ -520,7 +556,7 @@ export class TabHub {
   private listAgain = false;
   /** 다시 열기 간격(실패 횟수별). 시험이 바꾼다. */
   retryDelay: (attempt: number) => number = openRetryDelay;
-  /** 연결이 붙어 있다고 보는가. 요청이 '끊김'으로 실패하면 거짓, 붙으면 참. 다시 열기 재시도는 참일 때만 보낸다. */
+  /** 연결이 붙어 있다고 보는가. 연결이 끝나거나(onDisconnected) 요청이 끊김·closing으로 실패하면 거짓, 붙으면 참. 다시 열기 재시도는 참일 때만 보낸다. */
   connected = true;
 
   constructor(readonly api: CoreApi) {}
@@ -554,6 +590,10 @@ export class TabHub {
       api.on('session.openTab', (p) => h.openTab(p.sessionId)),
       api.on('sessions.changed', (p) => {
         if (p.workspaceId === api.workspace()?.workspaceId) void this.refresh(h);
+      }),
+      api.onDisconnected(() => {
+        this.connected = false;
+        for (const tab of this.all()) tab.connectionLost();
       }),
       api.onConnected((info) => {
         this.connected = true;
@@ -2058,11 +2098,13 @@ export class ChatPanel implements TabView {
         // snapshot은 그 시점 화면 전체다. 앞 출력이 다 해석된 뒤 지우고 snapshot의 크기로 맞춘 다음 그린다.
         // 출력이 있었던 세션이면 부팅 대기 화면을 거둔다.
         const bytes = b64ToBytes(msg.data);
+        termQueue.snapshotArrived();
         termQueue.sync(() => {
           term.reset();
           setPtySize(msg.cols, msg.rows);
         });
         termQueue.write(bytes);
+        termQueue.sync(() => termQueue.recovered());
         if (msg.seq > 0) hideLoading();
       } else if (msg.type === 'output') {
         hideLoading();

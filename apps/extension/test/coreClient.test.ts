@@ -339,6 +339,28 @@ describe('coreClient', () => {
     await waitFor(() => seen.length === 1, '이벤트');
   });
 
+  it('알린 연결이 core.closing을 받거나 닫히면 onDisconnected를 한 번 부르고(같은 연결에 두 번 부르지 않는다), 다시 붙은 뒤에도 부른다', async () => {
+    machine = new Machine(sock, NEW);
+    const first = await machine.startCore(NEW);
+    const { c } = client(NEW);
+    const api = createCoreApi(c);
+    const events: string[] = [];
+    api.onConnected((i) => events.push(i.reconnect ? 'reconnect' : 'connect'));
+    api.onDisconnected(() => events.push('lost'));
+    c.start(NEW);
+    await waitFor(() => events.length === 1, '붙음');
+
+    first.emit('core.closing', { reason: 'idle' });
+    await waitFor(() => events.length === 2, 'closing');
+    first.shutdown();
+    await waitFor(() => events.includes('reconnect'), '다시 붙음');
+    assert.deepStrictEqual(events, ['connect', 'lost', 'reconnect']);
+
+    machine.core!.shutdown();
+    await waitFor(() => events.length === 4, '두 번째 연결이 닫힘');
+    assert.deepStrictEqual(events.slice(0, 4), ['connect', 'lost', 'reconnect', 'lost']);
+  });
+
   it('답이 없는 요청은 시한에 실패하고 연결은 그대로 쓴다', async () => {
     machine = new Machine(sock, NEW);
     const core = await machine.startCore(NEW);

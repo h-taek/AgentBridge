@@ -323,6 +323,9 @@ export class CoreClient {
   private readonly sleeps = new Set<{ timer: NodeJS.Timeout; wake(): void }>();
   private readonly listeners = new Map<string, Set<(params: unknown) => void>>();
   private readonly connectedListeners = new Set<(info: ConnectedInfo) => void>();
+  private readonly disconnectedListeners = new Set<() => void>();
+  // onConnected로 알린 연결. 그 연결의 끝(core.closing 또는 소켓 닫힘)을 한 번만 알린다.
+  private announced: Connection | null = null;
   private readonly opts: CoreClientOptions;
 
   constructor(opts: CoreClientOptions) {
@@ -410,6 +413,27 @@ export class CoreClient {
     return { dispose: () => this.connectedListeners.delete(handler) };
   }
 
+  /**
+   * onConnected로 알린 연결이 끝날 때 한 번. 그 연결로 core.closing을 받았을 때(내려가는 중)나 소켓이 닫혔을 때
+   * 먼저 오는 쪽에서 부르고, 같은 연결에 두 번 부르지 않는다. dispose로 닫을 때는 부르지 않는다. 다시 붙어도 구독은 이어진다.
+   */
+  onDisconnected(handler: () => void): Disposable {
+    this.disconnectedListeners.add(handler);
+    return { dispose: () => this.disconnectedListeners.delete(handler) };
+  }
+
+  private announceLost(conn: Connection): void {
+    if (this.announced !== conn || this.disposed) return;
+    this.announced = null;
+    for (const h of [...this.disconnectedListeners]) {
+      try {
+        h();
+      } catch (e) {
+        this.log(`끊김 처리기 오류: ${String(e)}`);
+      }
+    }
+  }
+
   /** 연결·붙는 중인 소켓·재시도 타이머를 모두 닫는다. 그 뒤로는 serve를 띄우지 않는다. */
   dispose(): void {
     this.stateValue = 'disposed';
@@ -480,6 +504,8 @@ export class CoreClient {
   }
 
   private dispatch = (method: string, params: unknown): void => {
+    // 알린 연결이 내려가기 시작했다. 이벤트는 지금 연결에서만 오므로 그 연결의 끝으로 알린다.
+    if (method === 'core.closing' && this.announced && this.announced === this.conn) this.announceLost(this.announced);
     const set = this.listeners.get(method);
     if (!set) return;
     for (const h of [...set]) {
@@ -533,6 +559,7 @@ export class CoreClient {
       if (result === 'ready') await step.closed;
       if (this.conn === step) this.conn = null;
       if (this.disposed) return;
+      this.announceLost(step);
       // 준비 중이든 ready 뒤든 이 연결로 교체 알림을 받았으면, 새 core는 바꾸는 화면이 띄운다(spec/03 2.2절 3단계).
       if (step.replaced) {
         this.passiveUntil = Date.now() + this.timing.connectLimitMs;
@@ -649,6 +676,7 @@ export class CoreClient {
     };
     this.everConnected = true;
     this.log(`core ${hello.coreVersion}에 붙었다${info.reconnect ? ' (다시 붙음)' : ''}`);
+    this.announced = conn;
     for (const w of this.waiters.splice(0)) w.send();
     for (const h of [...this.connectedListeners]) {
       try {
