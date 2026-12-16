@@ -20,6 +20,10 @@ class FakeCore {
   readonly handlers: Record<string, Handler> = {};
   running = 0;
   closing = false;
+  /** search.query에 이 원문을 그대로 답한다(줄 상한·쪼개진 글자 시험용). */
+  rawReply: ((id: number) => string) | null = null;
+  /** rawReply를 이 바이트 자리에서 두 번에 나눠 쓴다. */
+  splitAt: ((buf: Buffer) => number) | null = null;
   stopped = false;
   private readonly server: net.Server;
   private readonly conns = new Set<net.Socket>();
@@ -76,6 +80,19 @@ class FakeCore {
     const ok = (result: unknown) => write([{ jsonrpc: '2.0', id: msg.id, result }]);
     const err = (data: object) => write([{ jsonrpc: '2.0', id: msg.id, error: { code: -32000, message: 'fake', data } }]);
     if (this.closing) return err({ kind: 'closing' });
+    if (msg.method === 'search.query' && this.rawReply) {
+      const buf = Buffer.from(this.rawReply(msg.id), 'utf8');
+      const at = this.splitAt ? this.splitAt(buf) : buf.length;
+      c.write(buf.subarray(0, at));
+      if (at < buf.length) setTimeout(() => c.write(buf.subarray(at)), 20);
+      return;
+    }
+    const h = this.handlers[msg.method];
+    if (h) {
+      const r = h(msg.params, write, msg.id);
+      if (r !== NO_REPLY) ok(r);
+      return;
+    }
     if (msg.method === 'hello') {
       if (msg.params.version !== this.version) {
         return err({ kind: 'version-mismatch', coreVersion: this.version, runningSessions: this.running });
@@ -86,6 +103,7 @@ class FakeCore {
     if (msg.method === 'core.replace') {
       if (msg.params.expectedSessions !== this.running) return err({ kind: 'sessions-changed', runningSessions: this.running });
       ok({});
+      this.emit('core.closing', { reason: 'replace' });
       this.closing = true;
       setTimeout(() => this.shutdown(), 30); // 도는 PTY를 끝내는 시간
       return;
@@ -93,9 +111,7 @@ class FakeCore {
     if (msg.method === 'host.workspaces.set') {
       return ok({ workspaces: msg.params.workspaces.map((path: string) => ({ path, workspaceId: 'ws-1' })) });
     }
-    const h = this.handlers[msg.method];
-    const r = h ? h(msg.params, write, msg.id) : {};
-    if (r !== NO_REPLY) ok(r);
+    ok({});
   }
 }
 
@@ -131,6 +147,7 @@ class Machine {
       install: async (): Promise<SelfInstallOutcome> => {
         if (this.coreUp) return 'core-running';
         if (this.installedVersion === version) return 'unchanged';
+        if (this.installedVersion > version) return 'newer-installed';
         this.installs++;
         this.installedVersion = version;
         return 'installed';
@@ -177,11 +194,19 @@ describe('coreClient', () => {
   });
 
   function client(version: string, extra: Partial<CoreClientOptions> = {}) {
-    const calls = { confirm: [] as number[], updateNeeded: [] as (string | null)[], failed: [] as Error[] };
+    const calls = { confirm: [] as number[], updateNeeded: [] as (string | null)[], failed: [] as Error[], install: 0, spawn: 0 };
+    const m = machine.options(version);
     const c = new CoreClient({
       sockPath: sock,
       app: 'vscode',
-      ...machine.options(version),
+      install: () => {
+        calls.install++;
+        return m.install();
+      },
+      spawnServe: () => {
+        calls.spawn++;
+        return m.spawnServe();
+      },
       confirmReplace: async (n) => {
         calls.confirm.push(n);
         return true;
@@ -366,5 +391,217 @@ describe('coreClient', () => {
     await api.session.open({ sessionId: 's1', cols: 80, rows: 24 }, { onSnapshot: (r) => log.push(`snapshot#${r.snapshot.seq}`) });
     await waitFor(() => log.length === 3, '답 뒤 출력');
     assert.deepStrictEqual(log, ['s2#9', 'snapshot#5', 's1#6']);
+  });
+
+  // ─── 검토 라운드 1 ───
+
+  it('교체로 내려간 core를 본 옛 창은 설치·띄우기 없이 다시 붙어 보고, 새 core면 업데이트를 안내한다', async () => {
+    machine = new Machine(sock, OLD);
+    await oldCore(0);
+    const oldWin = client(OLD);
+    oldWin.c.start(OLD);
+    await waitFor(() => oldWin.c.state === 'ready', '옛 창 ready');
+    const newWin = client(NEW);
+    newWin.c.start(NEW);
+    await waitFor(() => newWin.c.state === 'ready' && oldWin.calls.updateNeeded.length === 1, '교체와 안내');
+    assert.deepStrictEqual(oldWin.calls.updateNeeded, [NEW]);
+    assert.strictEqual(oldWin.calls.install, 0);
+    assert.strictEqual(oldWin.calls.spawn, 0);
+    assert.strictEqual(machine.coresStarted, 2);
+  });
+
+  it('교체 알림 뒤 새 core가 한도 안에 뜨지 않으면 그때 일반 복구로 띄운다', async () => {
+    machine = new Machine(sock, NEW);
+    const core = await machine.startCore(NEW);
+    const { c, calls } = client(NEW, { timing: { ...TIMING, connectLimitMs: 300 } });
+    c.start(NEW);
+    await waitFor(() => c.state === 'ready', 'ready');
+    core.emit('core.closing', { reason: 'replace' });
+    await new Promise((r) => setTimeout(r, 20));
+    core.shutdown();
+    await new Promise((r) => setTimeout(r, 150));
+    assert.strictEqual(calls.install, 0);
+    await waitFor(() => c.state === 'ready' && machine.core !== core, '일반 복구');
+    assert.strictEqual(calls.install, 1);
+  });
+
+  it('교체 질문이 떠 있는 사이 다른 창이 교체를 끝내면 답을 기다리지 않고 새 core에 붙는다', async () => {
+    machine = new Machine(sock, OLD);
+    const old = await oldCore(1);
+    const { c, calls } = client(NEW, {
+      confirmReplace: (n) => {
+        calls.confirm.push(n);
+        return new Promise<boolean>(() => {}); // 모달은 닫히지 않는다
+      },
+    });
+    c.start(NEW);
+    await waitFor(() => calls.confirm.length === 1, '질문');
+    machine.installedVersion = NEW; // 다른 창이 설치하고 옛 core를 내린 뒤 새 core를 띄웠다
+    old.shutdown();
+    await machine.startCore(NEW);
+    await waitFor(() => c.state === 'ready', '새 core에 붙음');
+    assert.deepStrictEqual(calls.confirm, [1]);
+  });
+
+  it('core.replace가 영구 오류면 다시 묻는 고리를 돌지 않고 실패로 끝낸다', async () => {
+    machine = new Machine(sock, OLD);
+    const old = await oldCore(0);
+    old.handlers['core.replace'] = (_p, write, id) => {
+      write([{ jsonrpc: '2.0', id, error: { code: -32000, message: 'bad', data: { kind: 'invalid' } } }]);
+      return NO_REPLY;
+    };
+    const { c, calls } = client(NEW);
+    c.start(NEW);
+    await waitFor(() => calls.failed.length === 1, '실패');
+    await new Promise((r) => setTimeout(r, 100));
+    assert.strictEqual(old.received.filter((m) => m === 'core.replace').length, 1);
+    assert.strictEqual(c.state, 'failed');
+  });
+
+  it('hello에 답이 없으면 시한 뒤 소켓을 닫고 다시 붙는다', async () => {
+    machine = new Machine(sock, NEW);
+    const core = await machine.startCore(NEW);
+    core.handlers['hello'] = () => NO_REPLY;
+    const { c } = client(NEW, { timing: { ...TIMING, requestTimeoutMs: 100 } });
+    c.start(NEW);
+    await waitFor(() => core.received.includes('hello'), '첫 hello');
+    delete core.handlers['hello'];
+    await waitFor(() => c.state === 'ready', 'ready');
+    assert.ok(core.received.filter((m) => m === 'hello').length >= 2);
+  });
+
+  it('시한을 넘긴 session.open의 늦은 답은 snapshot을 넘기지 않고 출력을 막으며, 다시 연 답에서 연다', async () => {
+    machine = new Machine(sock, NEW);
+    const core = await machine.startCore(NEW);
+    let opens = 0;
+    core.handlers['session.open'] = (p, write, id) => {
+      const seq = ++opens === 1 ? 5 : 7;
+      const send = () =>
+        write([
+          { jsonrpc: '2.0', id, result: { snapshot: { seq, dataBase64: '' }, cols: 80, rows: 24, running: true } },
+          { jsonrpc: '2.0', method: 'session.output', params: { sessionId: p.sessionId, seq: seq + 1, dataBase64: '' } },
+        ]);
+      if (opens === 1) setTimeout(send, 150);
+      else send();
+      return NO_REPLY;
+    };
+    const { c } = client(NEW, { timing: { ...TIMING, requestTimeoutMs: 100 } });
+    const api = createCoreApi(c);
+    const log: string[] = [];
+    api.on('session.output', (p) => log.push(`${p.sessionId}#${p.seq}`));
+    const onSnapshot = (r: { snapshot: { seq: number } }) => log.push(`snapshot#${r.snapshot.seq}`);
+    c.start(NEW);
+    await waitFor(() => c.state === 'ready', 'ready');
+
+    await assert.rejects(api.session.open({ sessionId: 's1', cols: 80, rows: 24 }, { onSnapshot }), (e: CoreRequestError) => e.kind === 'timeout');
+    await new Promise((r) => setTimeout(r, 120)); // 늦은 답과 그 뒤 출력이 온다
+    assert.deepStrictEqual(log, []);
+    await api.session.open({ sessionId: 's1', cols: 80, rows: 24 }, { onSnapshot });
+    await waitFor(() => log.length === 2, '다시 연 뒤 출력');
+    assert.deepStrictEqual(log, ['snapshot#7', 's1#8']);
+  });
+
+  it('붙는 중 dispose하면 재시도 타이머를 남기지 않는다', async () => {
+    machine = new Machine(sock, NEW);
+    let installs = 0;
+    const timers = () => process.getActiveResourcesInfo().filter((r) => r === 'Timeout').length;
+    await new Promise((r) => setTimeout(r, 100)); // 앞 시험이 남긴 짧은 타이머가 끝나길 기다린다
+    const before = timers();
+    const { c } = client(NEW, {
+      install: async () => {
+        installs++;
+        return 'core-running';
+      },
+      timing: { ...TIMING, coreRunningRetryMs: 60_000 },
+    });
+    c.start(NEW);
+    await waitFor(() => installs === 1, '설치 시도');
+    await new Promise((r) => setTimeout(r, 10));
+    c.dispose();
+    await new Promise((r) => setImmediate(r));
+    assert.strictEqual(timers(), before);
+  });
+
+  it('받는 줄은 16MiB까지 받고, 넘는 줄은 끝났든 덜 왔든 넘는 즉시 연결을 닫는다', async () => {
+    const MAX = 16 * 1024 * 1024;
+    machine = new Machine(sock, NEW);
+    const core = await machine.startCore(NEW);
+    // 개행을 뺀 길이가 len 바이트인 답 줄
+    const line = (id: number, len: number) => {
+      const empty = JSON.stringify({ jsonrpc: '2.0', id, result: { pad: '' } });
+      return JSON.stringify({ jsonrpc: '2.0', id, result: { pad: 'x'.repeat(len - empty.length) } });
+    };
+    const { c } = client(NEW);
+    c.start(NEW);
+    await waitFor(() => c.state === 'ready', 'ready');
+    const query = () => c.request('search.query', { text: 'a', workspaceIds: [] });
+
+    core.rawReply = (id) => line(id, MAX) + '\n';
+    await query();
+
+    core.rawReply = (id) => line(id, MAX + 1) + '\n';
+    await assert.rejects(query(), (e: CoreRequestError) => e.kind === 'disconnected');
+    await waitFor(() => c.state === 'ready', '다시 붙음');
+
+    core.rawReply = (id) => line(id, MAX + 1); // 개행 없이 상한 + 1바이트
+    await assert.rejects(query(), (e: CoreRequestError) => e.kind === 'disconnected');
+  });
+
+  it('줄이 UTF-8 글자 가운데서 쪼개져 와도 그대로 읽는다', async () => {
+    machine = new Machine(sock, NEW);
+    const core = await machine.startCore(NEW);
+    const { c } = client(NEW);
+    c.start(NEW);
+    await waitFor(() => c.state === 'ready', 'ready');
+    core.rawReply = (id) => JSON.stringify({ jsonrpc: '2.0', id, result: { t: '한글' } }) + '\n';
+    core.splitAt = (buf) => buf.indexOf(Buffer.from('한')) + 1;
+    const r = (await c.request('search.query', { text: 'a', workspaceIds: [] })) as unknown as { t: string };
+    assert.strictEqual(r.t, '한글');
+  });
+
+  it('onSnapshot·이벤트 처리기가 던져도 같은 덩어리의 뒤 줄을 잃지 않고, 그 세션 출력은 막는다', async () => {
+    machine = new Machine(sock, NEW);
+    const core = await machine.startCore(NEW);
+    let pingId = -1;
+    core.handlers['core.ping'] = (_p, _w, id) => {
+      pingId = id;
+      return NO_REPLY;
+    };
+    let opens = 0;
+    core.handlers['session.open'] = (p, write, id) => {
+      opens++;
+      write([
+        { jsonrpc: '2.0', id, result: { snapshot: { seq: 5, dataBase64: '' }, cols: 80, rows: 24, running: true } },
+        { jsonrpc: '2.0', method: 'sessions.changed', params: { workspaceId: 'ws-1' } },
+        { jsonrpc: '2.0', method: 'session.output', params: { sessionId: p.sessionId, seq: 6, dataBase64: '' } },
+        ...(opens === 1 ? [{ jsonrpc: '2.0', id: pingId, result: {} }] : []),
+      ]);
+      return NO_REPLY;
+    };
+    const { c } = client(NEW);
+    const api = createCoreApi(c);
+    const log: string[] = [];
+    api.on('sessions.changed', () => {
+      throw new Error('처리기 고장');
+    });
+    api.on('sessions.changed', () => log.push('changed'));
+    api.on('session.output', (p) => log.push(`${p.sessionId}#${p.seq}`));
+    c.start(NEW);
+    await waitFor(() => c.state === 'ready', 'ready');
+
+    const ping = c.request('core.ping', {});
+    await waitFor(() => pingId >= 0, 'ping 도착');
+    let throwIt = true;
+    const onSnapshot = () => {
+      if (throwIt) throw new Error('그리기 고장');
+      log.push('snapshot');
+    };
+    await assert.rejects(api.session.open({ sessionId: 's1', cols: 80, rows: 24 }, { onSnapshot }));
+    await ping;
+    assert.deepStrictEqual(log, ['changed']);
+    throwIt = false;
+    await api.session.open({ sessionId: 's1', cols: 80, rows: 24 }, { onSnapshot });
+    await waitFor(() => log.length === 4, '다시 연 뒤');
+    assert.deepStrictEqual(log, ['changed', 'snapshot', 'changed', 's1#6']);
   });
 });

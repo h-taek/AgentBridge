@@ -5,6 +5,8 @@
 //      on('session.output') 처리기에 넘기지 않는다. 문은 답을 받은 순간(그 뒤 줄의 출력보다 먼저) 열린다.
 //      session.open·create의 onSnapshot도 그 순간 불리므로, onSnapshot에서 snapshot을 그리면 그 뒤 출력이 순서대로 이어진다.
 //      화면은 seq가 snapshot.seq 이하인 출력을 버린다(같은 출력이 snapshot에 이미 들어 있다).
+//      open이 시한으로 실패하거나 onSnapshot이 던지면 그 세션의 문은 닫힌 채 둔다(늦은 답은 버린다). 화면이 다시 open하면
+//      그 답에서 연다.
 //   2. session.openTab(spec/03 5.5·7.3절): 그 세션을 탭으로 열되 초점을 옮기지 않는다(보이는 탭을 바꾸지 않는다).
 //      화면은 session.open으로 붙어 snapshot을 받는다.
 import type {
@@ -17,7 +19,7 @@ import type {
   SessionOpenParams,
   SessionOpenResult,
 } from '@agentbridge/ui/protocol';
-import type { ConnectedInfo, CoreClient, Disposable, EventMethod, EventParams } from './coreClient';
+import { CoreRequestError, type ConnectedInfo, type CoreClient, type Disposable, type EventMethod, type EventParams } from './coreClient';
 
 type Call<M extends MethodName> = (params: RequestParams<M>) => Promise<RequestResult<M>>;
 
@@ -97,14 +99,34 @@ export function createCoreApi(client: CoreClient): CoreApi {
 
     host: { focus: call('host.focus') },
     session: {
-      create: (params, opts) => client.request('session.create', params, { onReply: opts?.onSnapshot }),
-      open: (params, opts) =>
-        client.request('session.open', params, {
+      create: (params, opts) =>
+        client.request('session.create', params, {
           onReply: (r) => {
-            resyncing.delete(params.sessionId);
-            opts?.onSnapshot?.(r);
+            try {
+              opts?.onSnapshot?.(r);
+            } catch (e) {
+              resyncing.add(r.sessionId);
+              throw e;
+            }
           },
         }),
+      open: (params, opts) =>
+        client
+          .request('session.open', params, {
+            onReply: (r) => {
+              try {
+                opts?.onSnapshot?.(r);
+              } catch (e) {
+                resyncing.add(params.sessionId);
+                throw e;
+              }
+              resyncing.delete(params.sessionId);
+            },
+          })
+          .catch((e: unknown) => {
+            if (e instanceof CoreRequestError && e.kind === 'timeout') resyncing.add(params.sessionId);
+            throw e;
+          }),
       detach: call('session.detach'),
       input: call('session.input'),
       resize: call('session.resize'),

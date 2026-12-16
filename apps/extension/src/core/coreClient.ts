@@ -99,7 +99,10 @@ export interface RequestOptions<M extends MethodName> {
   onReply?: (result: RequestResult<M>) => void;
 }
 
-const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+/** 받는 한 줄의 상한(개행 뺀 바이트, spec/03 5.1절). 넘으면 그 연결을 닫는다. */
+const MAX_LINE_BYTES = 16 * 1024 * 1024;
+
+const disconnected = () => new CoreRequestError('core 연결이 끊겼다', 'disconnected');
 
 // ─── 연결 하나: 줄 단위 JSON-RPC ───
 
@@ -107,70 +110,108 @@ interface Pending {
   resolve(v: unknown): void;
   reject(e: Error): void;
   onReply?(v: unknown): void;
+  timer?: NodeJS.Timeout;
 }
 
 class Connection {
-  private buf: Buffer = Buffer.alloc(0);
+  /** 아직 개행이 오지 않은 조각들. 조각마다 통째로 복사하지 않고 줄이 끝날 때 한 번 붙인다. */
+  private parts: Buffer[] = [];
+  private partsLen = 0;
+  private isClosed = false;
   private nextId = 1;
   private readonly pending = new Map<number, Pending>();
   readonly closed: Promise<void>;
+  private readonly sock: net.Socket;
+  private readonly onEvent: (method: string, params: unknown) => void;
 
-  private constructor(
-    private readonly sock: net.Socket,
-    private readonly onEvent: (method: string, params: unknown) => void,
-  ) {
+  private constructor(sock: net.Socket, onEvent: (method: string, params: unknown) => void) {
+    this.sock = sock;
+    this.onEvent = onEvent;
     sock.on('data', (d: Buffer) => this.feed(d));
     sock.on('error', () => { /* close가 뒤따른다 */ });
     this.closed = new Promise((resolve) => {
       sock.once('close', () => {
-        const err = new CoreRequestError('core 연결이 끊겼다', 'disconnected');
-        for (const p of this.pending.values()) p.reject(err);
+        this.isClosed = true;
+        for (const p of this.pending.values()) {
+          clearTimeout(p.timer);
+          p.reject(disconnected());
+        }
         this.pending.clear();
         resolve();
       });
     });
   }
 
-  /** 붙지 못하면 null. */
-  static open(path: string, onEvent: (method: string, params: unknown) => void): Promise<Connection | null> {
+  /** 붙지 못하면 null. `own`은 붙는 중인 소켓을 받는다(dispose가 닫을 수 있게). */
+  static open(
+    path: string,
+    onEvent: (method: string, params: unknown) => void,
+    own: (sock: net.Socket | null) => void,
+  ): Promise<Connection | null> {
     return new Promise((resolve) => {
       const sock = net.createConnection(path);
-      const onError = () => {
+      own(sock);
+      const fail = () => {
+        own(null);
         sock.destroy();
         resolve(null);
       };
-      sock.once('error', onError);
+      sock.once('error', fail);
+      sock.once('close', fail);
       sock.once('connect', () => {
-        sock.off('error', onError);
+        sock.off('error', fail);
+        sock.off('close', fail);
+        own(null);
         resolve(new Connection(sock, onEvent));
       });
     });
   }
 
-  request(method: string, params: unknown, onReply?: (v: unknown) => void): Promise<unknown> {
-    if (this.sock.destroyed) return Promise.reject(new CoreRequestError('core 연결이 끊겼다', 'disconnected'));
+  /** `deadline`(시각, ms)까지 답이 없으면 시한 실패로 돌려주고 기다림 목록에서 지운다. 늦은 답은 버린다. */
+  request(method: string, params: unknown, opts: { onReply?: (v: unknown) => void; deadline?: number } = {}): Promise<unknown> {
+    if (this.isClosed || this.sock.destroyed) return Promise.reject(disconnected());
     const id = this.nextId++;
     return new Promise((resolve, reject) => {
-      this.pending.set(id, { resolve, reject, onReply });
+      const p: Pending = { resolve, reject, onReply: opts.onReply };
+      if (opts.deadline !== undefined) {
+        const limit = opts.deadline - Date.now();
+        p.timer = setTimeout(() => {
+          this.pending.delete(id);
+          reject(new CoreRequestError(`${method}: core가 시한 안에 답하지 않았다`, 'timeout'));
+        }, Math.max(0, limit));
+      }
+      this.pending.set(id, p);
       this.sock.write(JSON.stringify({ jsonrpc: '2.0', id, method, params }) + '\n');
     });
   }
 
   close(): void {
+    this.isClosed = true;
     this.sock.destroy();
   }
 
   private feed(d: Buffer): void {
-    this.buf = this.buf.length ? Buffer.concat([this.buf, d]) : d;
-    let i: number;
-    while ((i = this.buf.indexOf(0x0a)) >= 0) {
-      const line = this.buf.subarray(0, i).toString('utf8');
-      this.buf = this.buf.subarray(i + 1);
-      if (line) this.handle(line);
+    let start = 0;
+    while (!this.isClosed) {
+      const i = d.indexOf(0x0a, start);
+      if (i < 0) break;
+      if (this.partsLen + (i - start) > MAX_LINE_BYTES) {
+        this.close();
+        return;
+      }
+      const line = this.partsLen > 0 ? Buffer.concat([...this.parts, d.subarray(start, i)]) : d.subarray(start, i);
+      this.parts = [];
+      this.partsLen = 0;
+      start = i + 1;
+      if (line.length > 0) this.handle(line.toString('utf8'));
     }
+    if (this.isClosed || start >= d.length) return;
+    this.parts.push(d.subarray(start));
+    this.partsLen += d.length - start;
+    if (this.partsLen > MAX_LINE_BYTES) this.close();
   }
 
-  // 한 줄씩 동기로 처리한다 — 답의 onReply가 그 뒤 줄의 이벤트보다 먼저 돈다.
+  // 한 줄씩 동기로 처리한다 — 답의 onReply가 그 뒤 줄의 이벤트보다 먼저 돈다. 처리기가 던져도 뒤 줄은 이어 처리한다.
   private handle(line: string): void {
     let msg: { id?: unknown; method?: unknown; params?: unknown; result?: unknown; error?: { message?: string; data?: ErrorData } };
     try {
@@ -182,12 +223,18 @@ class Connection {
       const p = this.pending.get(msg.id);
       if (!p) return;
       this.pending.delete(msg.id);
+      clearTimeout(p.timer);
       if (msg.error) {
         p.reject(new CoreRequestError(msg.error.message ?? 'core 오류', msg.error.data?.kind ?? 'failed', msg.error.data));
-      } else {
-        p.onReply?.(msg.result);
-        p.resolve(msg.result);
+        return;
       }
+      try {
+        p.onReply?.(msg.result);
+      } catch (e) {
+        p.reject(new CoreRequestError(`답 처리기 오류: ${e instanceof Error ? e.message : String(e)}`, 'failed'));
+        return;
+      }
+      p.resolve(msg.result);
       return;
     }
     if (typeof msg.method === 'string') this.onEvent(msg.method, msg.params);
@@ -207,16 +254,26 @@ export class CoreClient {
   private readonly timing: Timing;
   private stateValue: CoreClientState = 'idle';
   private version: string | null = null;
+  /** 지금 열린 연결(hello 전·교체 중 포함). 요청은 ready일 때만 보낸다. */
   private conn: Connection | null = null;
+  /** 붙는 중인 소켓. */
+  private connecting: net.Socket | null = null;
   private loop: Promise<void> | null = null;
   private everConnected = false;
+  /** 붙어 있는 core가 core.closing{replace}를 보냈다. */
+  private replacedByOther = false;
+  /** 다른 화면이 교체 중이라 띄우지 않고 다시 붙어 보기만 하는 한도(시각, ms). */
+  private passiveUntil: number | null = null;
   private workspacePaths: string[] = [];
   private workspaceResults: HostWorkspace[] = [];
   private waiters: Waiter[] = [];
+  private readonly sleeps = new Set<{ timer: NodeJS.Timeout; wake(): void }>();
   private readonly listeners = new Map<string, Set<(params: unknown) => void>>();
   private readonly connectedListeners = new Set<(info: ConnectedInfo) => void>();
+  private readonly opts: CoreClientOptions;
 
-  constructor(private readonly opts: CoreClientOptions) {
+  constructor(opts: CoreClientOptions) {
+    this.opts = opts;
     this.timing = { ...DEFAULT_TIMING, ...opts.timing };
   }
 
@@ -240,43 +297,44 @@ export class CoreClient {
     return this.workspaceResults;
   }
 
+  /** 요청 하나. 붙기를 기다린 시간을 포함해 시한(30초)을 넘기면 실패하고, 그 뒤 온 답은 버린다(onReply도 부르지 않는다). */
   request<M extends MethodName>(method: M, params: RequestParams<M>, opts?: RequestOptions<M>): Promise<RequestResult<M>> {
-    if (this.stateValue === 'disposed') return Promise.reject(new CoreRequestError('core 연결이 끊겼다', 'disconnected'));
+    if (this.stateValue === 'disposed') return Promise.reject(disconnected());
     if (this.stateValue === 'update-needed') {
       return Promise.reject(new CoreRequestError('화면을 업데이트해야 core에 붙는다', 'unavailable'));
     }
     const limit = this.timing.requestTimeoutMs;
+    const deadline = Date.now() + limit;
+    const onReply = opts?.onReply as ((v: unknown) => void) | undefined;
     return new Promise((resolve, reject) => {
-      let done = false;
-      const finish = (f: () => void) => {
-        if (done) return;
-        done = true;
-        clearTimeout(timer);
-        f();
-      };
-      const timer = setTimeout(
-        () => finish(() => reject(new CoreRequestError(`${method}: core가 ${limit / 1000}초 안에 답하지 않았다`, 'timeout'))),
-        limit,
-      );
       const send = () => {
-        if (done) return;
         if (!this.conn) {
-          finish(() => reject(new CoreRequestError('core 연결이 끊겼다', 'disconnected')));
+          reject(disconnected());
           return;
         }
-        this.conn
-          .request(method, params, opts?.onReply as ((v: unknown) => void) | undefined)
-          .then(
-            (r) => finish(() => resolve(r as RequestResult<M>)),
-            (e: Error) => finish(() => reject(e)),
-          );
+        this.conn.request(method, params, { onReply, deadline }).then((r) => resolve(r as RequestResult<M>), reject);
       };
       if (this.stateValue === 'ready') {
         send();
-      } else {
-        this.waiters.push({ send, fail: (e) => finish(() => reject(e)) });
-        if (this.stateValue === 'failed') this.kick();
+        return;
       }
+      const waiter: Waiter = {
+        send: () => {
+          clearTimeout(timer);
+          send();
+        },
+        fail: (e) => {
+          clearTimeout(timer);
+          reject(e);
+        },
+      };
+      const timer = setTimeout(() => {
+        const i = this.waiters.indexOf(waiter);
+        if (i >= 0) this.waiters.splice(i, 1);
+        reject(new CoreRequestError(`${method}: core가 ${limit / 1000}초 안에 답하지 않았다`, 'timeout'));
+      }, limit);
+      this.waiters.push(waiter);
+      if (this.stateValue === 'failed') this.kick();
     });
   }
 
@@ -298,12 +356,19 @@ export class CoreClient {
     return { dispose: () => this.connectedListeners.delete(handler) };
   }
 
+  /** 연결·붙는 중인 소켓·재시도 타이머를 모두 닫는다. 그 뒤로는 serve를 띄우지 않는다. */
   dispose(): void {
     this.stateValue = 'disposed';
+    this.connecting?.destroy();
+    this.connecting = null;
     this.conn?.close();
     this.conn = null;
-    const err = new CoreRequestError('core 연결이 끊겼다', 'disconnected');
-    for (const w of this.waiters.splice(0)) w.fail(err);
+    for (const s of [...this.sleeps]) {
+      clearTimeout(s.timer);
+      s.wake();
+    }
+    this.sleeps.clear();
+    for (const w of this.waiters.splice(0)) w.fail(disconnected());
   }
 
   // ─── 안쪽 ───
@@ -318,6 +383,20 @@ export class CoreClient {
 
   private setState(s: CoreClientState): void {
     if (!this.disposed) this.stateValue = s;
+  }
+
+  private sleep(ms: number): Promise<void> {
+    if (this.disposed) return Promise.resolve();
+    return new Promise((resolve) => {
+      const entry = {
+        timer: setTimeout(() => {
+          this.sleeps.delete(entry);
+          resolve();
+        }, ms),
+        wake: resolve,
+      };
+      this.sleeps.add(entry);
+    });
   }
 
   private kick(): void {
@@ -347,6 +426,9 @@ export class CoreClient {
   }
 
   private dispatch = (method: string, params: unknown): void => {
+    if (method === 'core.closing' && (params as { reason?: string } | undefined)?.reason === 'replace') {
+      this.replacedByOther = true;
+    }
     const set = this.listeners.get(method);
     if (!set) return;
     for (const h of [...set]) {
@@ -359,7 +441,10 @@ export class CoreClient {
   };
 
   private async open(): Promise<Connection | null> {
-    const c = await Connection.open(this.opts.sockPath, this.dispatch);
+    if (this.disposed) return null;
+    const c = await Connection.open(this.opts.sockPath, this.dispatch, (s) => {
+      this.connecting = s;
+    });
     if (c && this.disposed) {
       c.close();
       return null;
@@ -372,18 +457,35 @@ export class CoreClient {
       this.setState('connecting');
       let step: Step | null = await this.open();
       if (this.disposed) return;
-      if (!step) step = await this.bringUp();
+      if (!step) {
+        // 다른 화면이 core를 바꾸는 중: 새 core는 그 화면이 띄우므로 설치도 띄우기도 하지 않고 다시 붙어 보기만 한다
+        // (spec/03 2.2절 3단계). 한도 안에 못 붙으면 2.1절대로 띄운다.
+        if (this.passiveUntil !== null && Date.now() < this.passiveUntil) {
+          await this.sleep(this.timing.retryMs);
+          continue;
+        }
+        this.passiveUntil = null;
+        step = await this.bringUp();
+      }
       if (step === 'stop') return;
       if (step === 'retry') continue;
+      this.conn = step;
       const result = await this.handshake(step);
       if (result === 'stop') return;
       if (result === 'ready') {
         await step.closed;
-        this.conn = null;
+        if (this.conn === step) this.conn = null;
         if (this.disposed) return;
-        this.log('core 연결이 끊겼다. 다시 붙는다');
+        if (this.replacedByOther) {
+          this.replacedByOther = false;
+          this.passiveUntil = Date.now() + this.timing.connectLimitMs;
+          this.log('다른 화면이 core를 바꾼다. 새 core에 다시 붙어 본다');
+        } else {
+          this.log('core 연결이 끊겼다. 다시 붙는다');
+        }
       } else {
-        await sleep(this.timing.retryMs);
+        if (this.conn === step) this.conn = null;
+        await this.sleep(this.timing.retryMs);
       }
     }
   }
@@ -403,7 +505,7 @@ export class CoreClient {
       return 'stop';
     }
     if (outcome === 'core-running') {
-      await sleep(this.timing.coreRunningRetryMs);
+      await this.sleep(this.timing.coreRunningRetryMs);
       return 'retry';
     }
     const deadline = Date.now() + this.timing.connectLimitMs;
@@ -413,34 +515,39 @@ export class CoreClient {
       if (serve === h) exitedAt = Date.now();
     });
     watch(serve);
-    while (!this.disposed && Date.now() < deadline) {
+    while (Date.now() < deadline) {
       const c = await this.open();
+      if (this.disposed) return 'stop';
       if (c) return c;
       if (exitedAt !== null && Date.now() - exitedAt >= this.timing.respawnDelayMs) {
         serve = this.opts.spawnServe();
         exitedAt = null;
         watch(serve);
       }
-      await sleep(this.timing.retryMs);
+      await this.sleep(this.timing.retryMs);
+      if (this.disposed) return 'stop';
     }
-    if (this.disposed) return 'stop';
     this.fail(new Error(`core를 ${this.timing.connectLimitMs / 1000}초 안에 띄우지 못했다`));
     return 'stop';
+  }
+
+  /** hello·host.workspaces.set·core.replace에 거는 시한. */
+  private deadline(): number {
+    return Date.now() + this.timing.requestTimeoutMs;
   }
 
   private async handshake(conn: Connection): Promise<'ready' | 'retry' | 'stop'> {
     let hello: HelloResult;
     try {
-      hello = (await conn.request('hello', {
-        client: 'host',
-        app: this.opts.app,
-        version: this.version!,
-        protocol: PROTOCOL_VERSION,
-      })) as HelloResult;
+      hello = (await conn.request(
+        'hello',
+        { client: 'host', app: this.opts.app, version: this.version!, protocol: PROTOCOL_VERSION },
+        { deadline: this.deadline() },
+      )) as HelloResult;
     } catch (e) {
       if (e instanceof CoreRequestError && e.kind === 'version-mismatch') return this.replace(conn, e.data);
       conn.close();
-      if (e instanceof CoreRequestError && (e.kind === 'closing' || e.kind === 'disconnected')) return 'retry';
+      if (e instanceof CoreRequestError && (e.kind === 'closing' || e.kind === 'disconnected' || e.kind === 'timeout')) return 'retry';
       this.fail(e instanceof Error ? e : new Error(String(e)));
       return 'stop';
     }
@@ -448,10 +555,17 @@ export class CoreClient {
     let workspaces: HostWorkspace[] = [];
     if (this.workspacePaths.length > 0) {
       try {
-        const r = (await conn.request('host.workspaces.set', { workspaces: this.workspacePaths })) as HostWorkspacesSetResult;
+        const r = (await conn.request(
+          'host.workspaces.set',
+          { workspaces: this.workspacePaths },
+          { deadline: this.deadline() },
+        )) as HostWorkspacesSetResult;
         workspaces = r.workspaces;
       } catch (e) {
-        if (e instanceof CoreRequestError && e.kind === 'disconnected') return 'retry';
+        if (e instanceof CoreRequestError && (e.kind === 'disconnected' || e.kind === 'timeout')) {
+          conn.close();
+          return 'retry';
+        }
         this.log(`host.workspaces.set 실패: ${String(e)}`);
       }
     }
@@ -460,7 +574,8 @@ export class CoreClient {
       return 'stop';
     }
     this.workspaceResults = workspaces;
-    this.conn = conn;
+    this.passiveUntil = null;
+    this.replacedByOther = false;
     this.setState('ready');
     const info: ConnectedInfo = {
       hostId: hello.hostId ?? '',
@@ -493,12 +608,17 @@ export class CoreClient {
     for (;;) {
       if (running > 0) {
         this.setState('waiting');
-        const yes = await this.opts.confirmReplace(running);
+        // 질문 창이 떠 있는 사이 연결이 닫히면(다른 화면이 교체를 끝냄) 답을 기다리지 않고 처음부터 한다. 늦은 답은 버린다.
+        const answer = await Promise.race([this.opts.confirmReplace(running), conn.closed.then(() => null)]);
         if (this.disposed) {
           conn.close();
           return 'stop';
         }
-        if (!yes) {
+        if (answer === null) {
+          this.log('교체 질문 중 옛 core 연결이 닫혔다. 다시 붙는다');
+          return 'retry';
+        }
+        if (!answer) {
           // 미루면 붙지 않고 기다린다. 옛 core가 내려가면 이 연결이 닫히고 처음부터 다시 한다.
           this.log(`옛 core ${coreVersion ?? ''} 교체를 미뤘다. 옛 core가 내려가길 기다린다`);
           await conn.closed;
@@ -506,7 +626,7 @@ export class CoreClient {
         }
       }
       try {
-        await conn.request('core.replace', { expectedSessions: running });
+        await conn.request('core.replace', { expectedSessions: running }, { deadline: this.deadline() });
         this.log(`옛 core ${coreVersion ?? ''}를 내렸다`);
         await conn.closed;
         return 'retry';
@@ -515,10 +635,14 @@ export class CoreClient {
           running = e.data?.runningSessions ?? running;
           continue;
         }
-        // 다른 화면이 먼저 바꿔 내려가는 중(closing)이거나 끊겼다.
         conn.close();
-        await conn.closed;
-        return 'retry';
+        // 다른 화면이 먼저 바꿔 내려가는 중(closing)·끊김·무응답은 다시 붙기로, 그 밖의 오류는 실패로 끝낸다.
+        if (e instanceof CoreRequestError && (e.kind === 'closing' || e.kind === 'disconnected' || e.kind === 'timeout')) {
+          await conn.closed;
+          return 'retry';
+        }
+        this.fail(e instanceof Error ? e : new Error(String(e)));
+        return 'stop';
       }
     }
   }
