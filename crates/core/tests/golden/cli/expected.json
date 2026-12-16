@@ -1,0 +1,898 @@
+{
+  "fixedAt": "2026-01-02T03:04:05.000Z",
+  "workspaceId": "ws-golden",
+  "workspacePath": "/ab-golden/no-such-repo",
+  "projectKey": "no-such-repo-247100cd",
+  "scenes": [
+    {
+      "name": "full",
+      "cases": [
+        {
+          "argv": [
+            "context"
+          ],
+          "stdout": "## 작업 상태 (압축된 맥락)\n\n2026-01-01T00:30:00.000Z까지의 대화를 압축한 상태다. 그 뒤 3턴은 아직 여기 없다 — `turns --last 3`로 원문을 본다.\n\n### Intent\ngoal: CLI 출력을 Rust로 옮긴다\nrole: 이식 담당\nconstraints:\n  - TS와 같은 문구\n  - 새 의존 없음\n\n### Decisions\n- 주제 3 → 선택 3\n  rationale: 이유 3\n- 선택 4\n- 주제 5 → 선택 5\n  rationale: 이유 5\n- 주제 6 → 선택 6\n- 주제 7 → 선택 7\n  rationale: 이유 7\n- 선택 8\n- 주제 9 → 선택 9\n  rationale: 이유 9\n- 주제 10 → 선택 10\n- 주제 11 → 선택 11\n  rationale: 이유 11\n- 선택 12\n\n### Files\n- [deleted] src/file3.ts\n- [read] src/file4.ts — 요약 4\n- [modified] src/file5.ts\n- [created] src/file6.ts\n- [deleted] src/file7.ts — 요약 7\n- [read] src/file8.ts\n- [modified] src/file9.ts\n- [created] src/file10.ts — 요약 10\n- [deleted] src/file11.ts\n- [read] src/file12.ts\n- [modified] src/file13.ts — 요약 13\n- [created] src/file14.ts\n- [deleted] src/file15.ts\n- [read] src/file16.ts — 요약 16\n- [modified] src/file17.ts\n\n### Commands\n- `cmd-3 --flag`\n- `cmd-4 --flag` (exit 1) — 명령 요약 4\n- `cmd-5 --flag`\n- `cmd-6 --flag` — 명령 요약 6\n- `cmd-7 --flag` (exit 0)\n- `cmd-8 --flag` — 명령 요약 8\n- `cmd-9 --flag`\n- `cmd-10 --flag` (exit 1) — 명령 요약 10\n- `cmd-11 --flag`\n- `cmd-12 --flag` — 명령 요약 12\n\n### Tests\n- [pending] test 3\n- [skipped] test 4\n- [passed] test 5\n- [failed] test 6 — 실패 6\n- [pending] test 7\n\n### Pending\n- 할 일 3\n  blockers: 막힘 3a, 막힘 3b\n- 할 일 4\n  next: 다음 4\n- 할 일 5\n  blockers: 막힘 5a, 막힘 5b\n- 할 일 6\n- 할 일 7\n  blockers: 막힘 7a, 막힘 7b\n  next: 다음 7\n",
+          "stderr": "",
+          "exitCode": 0
+        },
+        {
+          "argv": [
+            "turns"
+          ],
+          "stdout": "## 최근 대화 원문 (3턴, 오래된 것부터)\n\n[agy · 2026-01-01T00:06:00.000Z]\nuser: 질문 5\nassistant: 답변 5\n둘째 줄 5\n\n[claude · 2026-01-01T00:07:00.000Z]\nuser: 질문 6\nassistant: 답변 6\n둘째 줄 6\ntools:\n  - Bash(ls 6)\n  - Read()\n\n[codex · 2026-01-01T00:08:00.000Z]\nuser: 질문 7\nassistant: 답변 7\n둘째 줄 7\n",
+          "stderr": "",
+          "exitCode": 0
+        },
+        {
+          "argv": [
+            "turns",
+            "--last",
+            "5"
+          ],
+          "stdout": "## 최근 대화 원문 (5턴, 오래된 것부터)\n\n[claude · 2026-01-01T00:04:00.000Z]\nuser: 질문 3\nassistant: \n\n[codex · 2026-01-01T00:05:00.000Z]\nuser: 질문 4\nassistant: 답변 4\n둘째 줄 4\ntools:\n  - Bash(ls 4)\n  - Read()\n\n[agy · 2026-01-01T00:06:00.000Z]\nuser: 질문 5\nassistant: 답변 5\n둘째 줄 5\n\n[claude · 2026-01-01T00:07:00.000Z]\nuser: 질문 6\nassistant: 답변 6\n둘째 줄 6\ntools:\n  - Bash(ls 6)\n  - Read()\n\n[codex · 2026-01-01T00:08:00.000Z]\nuser: 질문 7\nassistant: 답변 7\n둘째 줄 7\n",
+          "stderr": "",
+          "exitCode": 0
+        },
+        {
+          "argv": [
+            "turns",
+            "--last",
+            "1"
+          ],
+          "stdout": "## 최근 대화 원문 (1턴, 오래된 것부터)\n\n[codex · 2026-01-01T00:08:00.000Z]\nuser: 질문 7\nassistant: 답변 7\n둘째 줄 7\n",
+          "stderr": "",
+          "exitCode": 0
+        },
+        {
+          "argv": [
+            "turns",
+            "--last",
+            "99"
+          ],
+          "stdout": "## 최근 대화 원문 (7턴, 오래된 것부터)\n\n[codex · 2026-01-01T00:02:00.000Z]\nuser: 질문 1\nassistant: 답변 1\n둘째 줄 1\n\n[agy · 2026-01-01T00:03:00.000Z]\nuser: 여러 줄\n질문이다\n\nassistant: 답변 2\n둘째 줄 2\ntools:\n  - Bash(ls 2)\n  - Read()\n\n[claude · 2026-01-01T00:04:00.000Z]\nuser: 질문 3\nassistant: \n\n[codex · 2026-01-01T00:05:00.000Z]\nuser: 질문 4\nassistant: 답변 4\n둘째 줄 4\ntools:\n  - Bash(ls 4)\n  - Read()\n\n[agy · 2026-01-01T00:06:00.000Z]\nuser: 질문 5\nassistant: 답변 5\n둘째 줄 5\n\n[claude · 2026-01-01T00:07:00.000Z]\nuser: 질문 6\nassistant: 답변 6\n둘째 줄 6\ntools:\n  - Bash(ls 6)\n  - Read()\n\n[codex · 2026-01-01T00:08:00.000Z]\nuser: 질문 7\nassistant: 답변 7\n둘째 줄 7\n",
+          "stderr": "",
+          "exitCode": 0
+        },
+        {
+          "argv": [
+            "turns",
+            "--last",
+            "0"
+          ],
+          "stdout": "",
+          "stderr": "agentbridge: --last에는 1 이상의 정수가 온다\n",
+          "exitCode": 2
+        },
+        {
+          "argv": [
+            "turns",
+            "--last",
+            "abc"
+          ],
+          "stdout": "",
+          "stderr": "agentbridge: --last에는 1 이상의 정수가 온다\n",
+          "exitCode": 2
+        },
+        {
+          "argv": [
+            "turns",
+            "--last"
+          ],
+          "stdout": "",
+          "stderr": "agentbridge: --last에는 1 이상의 정수가 온다\n",
+          "exitCode": 2
+        },
+        {
+          "argv": [
+            "memory",
+            "global"
+          ],
+          "stdout": "## 전역 기억 (3건, 요약)\n\n줄 앞의 값이 이름이다. 전문은 --full로 본다.\n\n- feedback-style — 설명은 쉬운 말로\n  feedback · pinned\n- ref-links — 자주 여는 링크\n  reference\n- user-role — 사용자 역할\n  user\n",
+          "stderr": "",
+          "exitCode": 0
+        },
+        {
+          "argv": [
+            "memory",
+            "global",
+            "--full"
+          ],
+          "stdout": "## 전역 기억 (3건, 전문)\n\n- feedback-style — 설명은 쉬운 말로\n  feedback · pinned\n  첫 줄\n  \n  셋째 줄(둘째는 빈 줄)\n    들여쓴 줄\n- ref-links — 자주 여는 링크\n  reference\n  링크 모음\n- user-role — 사용자 역할\n  user\n  개발자\n",
+          "stderr": "",
+          "exitCode": 0
+        },
+        {
+          "argv": [
+            "memory",
+            "project"
+          ],
+          "stdout": "## 프로젝트 기억 (2건, 요약)\n\n줄 앞의 값이 이름이다. 전문은 --full로 본다.\n\n- deploy-notes — 배포 메모\n  reference · pinned\n- release-flow — 발행 순서\n  project\n",
+          "stderr": "",
+          "exitCode": 0
+        },
+        {
+          "argv": [
+            "memory",
+            "project",
+            "--full"
+          ],
+          "stdout": "## 프로젝트 기억 (2건, 전문)\n\n- deploy-notes — 배포 메모\n  reference · pinned\n  배포 전 확인\n  - 하나\n  - 둘\n- release-flow — 발행 순서\n  project\n  1. 태그\n  2. 발행\n",
+          "stderr": "",
+          "exitCode": 0
+        },
+        {
+          "argv": [
+            "memory",
+            "read",
+            "feedback-style"
+          ],
+          "stdout": "## feedback-style (global · feedback · pinned)\n설명은 쉬운 말로\n\n첫 줄\n\n셋째 줄(둘째는 빈 줄)\n  들여쓴 줄\n",
+          "stderr": "",
+          "exitCode": 0
+        },
+        {
+          "argv": [
+            "memory",
+            "read",
+            "release-flow"
+          ],
+          "stdout": "## release-flow (project · project)\n발행 순서\n\n1. 태그\n2. 발행\n",
+          "stderr": "",
+          "exitCode": 0
+        },
+        {
+          "argv": [
+            "memory",
+            "read",
+            "user-role"
+          ],
+          "stdout": "## user-role (global · user)\n사용자 역할\n\n개발자\n",
+          "stderr": "",
+          "exitCode": 0
+        },
+        {
+          "argv": [
+            "memory",
+            "read",
+            "nothing-here"
+          ],
+          "stdout": "\"nothing-here\"에 해당하는 기억이 없다. 이름은 기억 목차 줄 앞에 있다.\n",
+          "stderr": "",
+          "exitCode": 0
+        },
+        {
+          "argv": [
+            "memory",
+            "read"
+          ],
+          "stdout": "",
+          "stderr": "agentbridge: memory read에는 기억 이름이 온다\n",
+          "exitCode": 2
+        },
+        {
+          "argv": [
+            "memory",
+            "read",
+            "--full"
+          ],
+          "stdout": "",
+          "stderr": "agentbridge: memory read에는 기억 이름이 온다\n",
+          "exitCode": 2
+        }
+      ],
+      "memoryReads": "{\"id\":\"feedback-style\",\"scope\":\"global\",\"at\":\"2026-01-02T03:04:05.000Z\"}\n{\"id\":\"release-flow\",\"scope\":\"project\",\"at\":\"2026-01-02T03:04:05.000Z\"}\n{\"id\":\"user-role\",\"scope\":\"global\",\"at\":\"2026-01-02T03:04:05.000Z\"}\n"
+    },
+    {
+      "name": "no-pending",
+      "cases": [
+        {
+          "argv": [
+            "context"
+          ],
+          "stdout": "## 작업 상태 (압축된 맥락)\n\n2026-01-01T00:05:00.000Z까지의 대화를 압축한 상태다. 그 뒤 쌓인 턴은 없다.\n\n### Intent\ngoal: (unset)\n\n### Decisions\n(no decisions)\n\n### Files\n(no file changes)\n\n### Commands\n(no commands run)\n\n### Tests\n(no test results)\n\n### Pending\n(no pending items)\n",
+          "stderr": "",
+          "exitCode": 0
+        },
+        {
+          "argv": [
+            "turns"
+          ],
+          "stdout": "기록된 턴이 없다.\n",
+          "stderr": "",
+          "exitCode": 0
+        },
+        {
+          "argv": [
+            "turns",
+            "--last",
+            "5"
+          ],
+          "stdout": "기록된 턴이 없다.\n",
+          "stderr": "",
+          "exitCode": 0
+        },
+        {
+          "argv": [
+            "turns",
+            "--last",
+            "1"
+          ],
+          "stdout": "기록된 턴이 없다.\n",
+          "stderr": "",
+          "exitCode": 0
+        },
+        {
+          "argv": [
+            "turns",
+            "--last",
+            "99"
+          ],
+          "stdout": "기록된 턴이 없다.\n",
+          "stderr": "",
+          "exitCode": 0
+        },
+        {
+          "argv": [
+            "turns",
+            "--last",
+            "0"
+          ],
+          "stdout": "",
+          "stderr": "agentbridge: --last에는 1 이상의 정수가 온다\n",
+          "exitCode": 2
+        },
+        {
+          "argv": [
+            "turns",
+            "--last",
+            "abc"
+          ],
+          "stdout": "",
+          "stderr": "agentbridge: --last에는 1 이상의 정수가 온다\n",
+          "exitCode": 2
+        },
+        {
+          "argv": [
+            "turns",
+            "--last"
+          ],
+          "stdout": "",
+          "stderr": "agentbridge: --last에는 1 이상의 정수가 온다\n",
+          "exitCode": 2
+        },
+        {
+          "argv": [
+            "memory",
+            "global"
+          ],
+          "stdout": "전역 기억이 아직 없다.\n",
+          "stderr": "",
+          "exitCode": 0
+        },
+        {
+          "argv": [
+            "memory",
+            "global",
+            "--full"
+          ],
+          "stdout": "전역 기억이 아직 없다.\n",
+          "stderr": "",
+          "exitCode": 0
+        },
+        {
+          "argv": [
+            "memory",
+            "project"
+          ],
+          "stdout": "프로젝트 기억이 아직 없다.\n",
+          "stderr": "",
+          "exitCode": 0
+        },
+        {
+          "argv": [
+            "memory",
+            "project",
+            "--full"
+          ],
+          "stdout": "프로젝트 기억이 아직 없다.\n",
+          "stderr": "",
+          "exitCode": 0
+        },
+        {
+          "argv": [
+            "memory",
+            "read",
+            "feedback-style"
+          ],
+          "stdout": "\"feedback-style\"에 해당하는 기억이 없다. 이름은 기억 목차 줄 앞에 있다.\n",
+          "stderr": "",
+          "exitCode": 0
+        },
+        {
+          "argv": [
+            "memory",
+            "read",
+            "release-flow"
+          ],
+          "stdout": "\"release-flow\"에 해당하는 기억이 없다. 이름은 기억 목차 줄 앞에 있다.\n",
+          "stderr": "",
+          "exitCode": 0
+        },
+        {
+          "argv": [
+            "memory",
+            "read",
+            "user-role"
+          ],
+          "stdout": "\"user-role\"에 해당하는 기억이 없다. 이름은 기억 목차 줄 앞에 있다.\n",
+          "stderr": "",
+          "exitCode": 0
+        },
+        {
+          "argv": [
+            "memory",
+            "read",
+            "nothing-here"
+          ],
+          "stdout": "\"nothing-here\"에 해당하는 기억이 없다. 이름은 기억 목차 줄 앞에 있다.\n",
+          "stderr": "",
+          "exitCode": 0
+        },
+        {
+          "argv": [
+            "memory",
+            "read"
+          ],
+          "stdout": "",
+          "stderr": "agentbridge: memory read에는 기억 이름이 온다\n",
+          "exitCode": 2
+        },
+        {
+          "argv": [
+            "memory",
+            "read",
+            "--full"
+          ],
+          "stdout": "",
+          "stderr": "agentbridge: memory read에는 기억 이름이 온다\n",
+          "exitCode": 2
+        }
+      ],
+      "memoryReads": null
+    },
+    {
+      "name": "empty",
+      "cases": [
+        {
+          "argv": [
+            "context"
+          ],
+          "stdout": "저장된 작업 상태가 없다. 아직 압축된 맥락이 쌓이지 않았다.\n",
+          "stderr": "",
+          "exitCode": 0
+        },
+        {
+          "argv": [
+            "turns"
+          ],
+          "stdout": "기록된 턴이 없다.\n",
+          "stderr": "",
+          "exitCode": 0
+        },
+        {
+          "argv": [
+            "turns",
+            "--last",
+            "5"
+          ],
+          "stdout": "기록된 턴이 없다.\n",
+          "stderr": "",
+          "exitCode": 0
+        },
+        {
+          "argv": [
+            "turns",
+            "--last",
+            "1"
+          ],
+          "stdout": "기록된 턴이 없다.\n",
+          "stderr": "",
+          "exitCode": 0
+        },
+        {
+          "argv": [
+            "turns",
+            "--last",
+            "99"
+          ],
+          "stdout": "기록된 턴이 없다.\n",
+          "stderr": "",
+          "exitCode": 0
+        },
+        {
+          "argv": [
+            "turns",
+            "--last",
+            "0"
+          ],
+          "stdout": "",
+          "stderr": "agentbridge: --last에는 1 이상의 정수가 온다\n",
+          "exitCode": 2
+        },
+        {
+          "argv": [
+            "turns",
+            "--last",
+            "abc"
+          ],
+          "stdout": "",
+          "stderr": "agentbridge: --last에는 1 이상의 정수가 온다\n",
+          "exitCode": 2
+        },
+        {
+          "argv": [
+            "turns",
+            "--last"
+          ],
+          "stdout": "",
+          "stderr": "agentbridge: --last에는 1 이상의 정수가 온다\n",
+          "exitCode": 2
+        },
+        {
+          "argv": [
+            "memory",
+            "global"
+          ],
+          "stdout": "전역 기억이 아직 없다.\n",
+          "stderr": "",
+          "exitCode": 0
+        },
+        {
+          "argv": [
+            "memory",
+            "global",
+            "--full"
+          ],
+          "stdout": "전역 기억이 아직 없다.\n",
+          "stderr": "",
+          "exitCode": 0
+        },
+        {
+          "argv": [
+            "memory",
+            "project"
+          ],
+          "stdout": "프로젝트 기억이 아직 없다.\n",
+          "stderr": "",
+          "exitCode": 0
+        },
+        {
+          "argv": [
+            "memory",
+            "project",
+            "--full"
+          ],
+          "stdout": "프로젝트 기억이 아직 없다.\n",
+          "stderr": "",
+          "exitCode": 0
+        },
+        {
+          "argv": [
+            "memory",
+            "read",
+            "feedback-style"
+          ],
+          "stdout": "\"feedback-style\"에 해당하는 기억이 없다. 이름은 기억 목차 줄 앞에 있다.\n",
+          "stderr": "",
+          "exitCode": 0
+        },
+        {
+          "argv": [
+            "memory",
+            "read",
+            "release-flow"
+          ],
+          "stdout": "\"release-flow\"에 해당하는 기억이 없다. 이름은 기억 목차 줄 앞에 있다.\n",
+          "stderr": "",
+          "exitCode": 0
+        },
+        {
+          "argv": [
+            "memory",
+            "read",
+            "user-role"
+          ],
+          "stdout": "\"user-role\"에 해당하는 기억이 없다. 이름은 기억 목차 줄 앞에 있다.\n",
+          "stderr": "",
+          "exitCode": 0
+        },
+        {
+          "argv": [
+            "memory",
+            "read",
+            "nothing-here"
+          ],
+          "stdout": "\"nothing-here\"에 해당하는 기억이 없다. 이름은 기억 목차 줄 앞에 있다.\n",
+          "stderr": "",
+          "exitCode": 0
+        },
+        {
+          "argv": [
+            "memory",
+            "read"
+          ],
+          "stdout": "",
+          "stderr": "agentbridge: memory read에는 기억 이름이 온다\n",
+          "exitCode": 2
+        },
+        {
+          "argv": [
+            "memory",
+            "read",
+            "--full"
+          ],
+          "stdout": "",
+          "stderr": "agentbridge: memory read에는 기억 이름이 온다\n",
+          "exitCode": 2
+        }
+      ],
+      "memoryReads": null
+    },
+    {
+      "name": "snapshot-only",
+      "cases": [
+        {
+          "argv": [
+            "context"
+          ],
+          "stdout": "저장된 작업 상태가 없다. 아직 압축된 맥락이 쌓이지 않았다.\n",
+          "stderr": "",
+          "exitCode": 0
+        },
+        {
+          "argv": [
+            "turns"
+          ],
+          "stdout": "## 최근 대화 원문 (3턴, 오래된 것부터)\n\n[agy · 2026-01-01T00:03:00.000Z]\nuser: 여러 줄\n질문이다\n\nassistant: 답변 2\n둘째 줄 2\ntools:\n  - Bash(ls 2)\n  - Read()\n\n[claude · 2026-01-01T00:04:00.000Z]\nuser: 질문 3\nassistant: \n\n[codex · 2026-01-01T00:05:00.000Z]\nuser: 질문 4\nassistant: 답변 4\n둘째 줄 4\ntools:\n  - Bash(ls 4)\n  - Read()\n",
+          "stderr": "",
+          "exitCode": 0
+        },
+        {
+          "argv": [
+            "turns",
+            "--last",
+            "5"
+          ],
+          "stdout": "## 최근 대화 원문 (4턴, 오래된 것부터)\n\n[codex · 2026-01-01T00:02:00.000Z]\nuser: 질문 1\nassistant: 답변 1\n둘째 줄 1\n\n[agy · 2026-01-01T00:03:00.000Z]\nuser: 여러 줄\n질문이다\n\nassistant: 답변 2\n둘째 줄 2\ntools:\n  - Bash(ls 2)\n  - Read()\n\n[claude · 2026-01-01T00:04:00.000Z]\nuser: 질문 3\nassistant: \n\n[codex · 2026-01-01T00:05:00.000Z]\nuser: 질문 4\nassistant: 답변 4\n둘째 줄 4\ntools:\n  - Bash(ls 4)\n  - Read()\n",
+          "stderr": "",
+          "exitCode": 0
+        },
+        {
+          "argv": [
+            "turns",
+            "--last",
+            "1"
+          ],
+          "stdout": "## 최근 대화 원문 (1턴, 오래된 것부터)\n\n[codex · 2026-01-01T00:05:00.000Z]\nuser: 질문 4\nassistant: 답변 4\n둘째 줄 4\ntools:\n  - Bash(ls 4)\n  - Read()\n",
+          "stderr": "",
+          "exitCode": 0
+        },
+        {
+          "argv": [
+            "turns",
+            "--last",
+            "99"
+          ],
+          "stdout": "## 최근 대화 원문 (4턴, 오래된 것부터)\n\n[codex · 2026-01-01T00:02:00.000Z]\nuser: 질문 1\nassistant: 답변 1\n둘째 줄 1\n\n[agy · 2026-01-01T00:03:00.000Z]\nuser: 여러 줄\n질문이다\n\nassistant: 답변 2\n둘째 줄 2\ntools:\n  - Bash(ls 2)\n  - Read()\n\n[claude · 2026-01-01T00:04:00.000Z]\nuser: 질문 3\nassistant: \n\n[codex · 2026-01-01T00:05:00.000Z]\nuser: 질문 4\nassistant: 답변 4\n둘째 줄 4\ntools:\n  - Bash(ls 4)\n  - Read()\n",
+          "stderr": "",
+          "exitCode": 0
+        },
+        {
+          "argv": [
+            "turns",
+            "--last",
+            "0"
+          ],
+          "stdout": "",
+          "stderr": "agentbridge: --last에는 1 이상의 정수가 온다\n",
+          "exitCode": 2
+        },
+        {
+          "argv": [
+            "turns",
+            "--last",
+            "abc"
+          ],
+          "stdout": "",
+          "stderr": "agentbridge: --last에는 1 이상의 정수가 온다\n",
+          "exitCode": 2
+        },
+        {
+          "argv": [
+            "turns",
+            "--last"
+          ],
+          "stdout": "",
+          "stderr": "agentbridge: --last에는 1 이상의 정수가 온다\n",
+          "exitCode": 2
+        },
+        {
+          "argv": [
+            "memory",
+            "global"
+          ],
+          "stdout": "전역 기억이 아직 없다.\n",
+          "stderr": "",
+          "exitCode": 0
+        },
+        {
+          "argv": [
+            "memory",
+            "global",
+            "--full"
+          ],
+          "stdout": "전역 기억이 아직 없다.\n",
+          "stderr": "",
+          "exitCode": 0
+        },
+        {
+          "argv": [
+            "memory",
+            "project"
+          ],
+          "stdout": "프로젝트 기억이 아직 없다.\n",
+          "stderr": "",
+          "exitCode": 0
+        },
+        {
+          "argv": [
+            "memory",
+            "project",
+            "--full"
+          ],
+          "stdout": "프로젝트 기억이 아직 없다.\n",
+          "stderr": "",
+          "exitCode": 0
+        },
+        {
+          "argv": [
+            "memory",
+            "read",
+            "feedback-style"
+          ],
+          "stdout": "\"feedback-style\"에 해당하는 기억이 없다. 이름은 기억 목차 줄 앞에 있다.\n",
+          "stderr": "",
+          "exitCode": 0
+        },
+        {
+          "argv": [
+            "memory",
+            "read",
+            "release-flow"
+          ],
+          "stdout": "\"release-flow\"에 해당하는 기억이 없다. 이름은 기억 목차 줄 앞에 있다.\n",
+          "stderr": "",
+          "exitCode": 0
+        },
+        {
+          "argv": [
+            "memory",
+            "read",
+            "user-role"
+          ],
+          "stdout": "\"user-role\"에 해당하는 기억이 없다. 이름은 기억 목차 줄 앞에 있다.\n",
+          "stderr": "",
+          "exitCode": 0
+        },
+        {
+          "argv": [
+            "memory",
+            "read",
+            "nothing-here"
+          ],
+          "stdout": "\"nothing-here\"에 해당하는 기억이 없다. 이름은 기억 목차 줄 앞에 있다.\n",
+          "stderr": "",
+          "exitCode": 0
+        },
+        {
+          "argv": [
+            "memory",
+            "read"
+          ],
+          "stdout": "",
+          "stderr": "agentbridge: memory read에는 기억 이름이 온다\n",
+          "exitCode": 2
+        },
+        {
+          "argv": [
+            "memory",
+            "read",
+            "--full"
+          ],
+          "stdout": "",
+          "stderr": "agentbridge: memory read에는 기억 이름이 온다\n",
+          "exitCode": 2
+        }
+      ],
+      "memoryReads": null
+    },
+    {
+      "name": "no-project-side",
+      "cases": [
+        {
+          "argv": [
+            "context"
+          ],
+          "stdout": "저장된 작업 상태가 없다. 아직 압축된 맥락이 쌓이지 않았다.\n",
+          "stderr": "",
+          "exitCode": 0
+        },
+        {
+          "argv": [
+            "turns"
+          ],
+          "stdout": "기록된 턴이 없다.\n",
+          "stderr": "",
+          "exitCode": 0
+        },
+        {
+          "argv": [
+            "turns",
+            "--last",
+            "5"
+          ],
+          "stdout": "기록된 턴이 없다.\n",
+          "stderr": "",
+          "exitCode": 0
+        },
+        {
+          "argv": [
+            "turns",
+            "--last",
+            "1"
+          ],
+          "stdout": "기록된 턴이 없다.\n",
+          "stderr": "",
+          "exitCode": 0
+        },
+        {
+          "argv": [
+            "turns",
+            "--last",
+            "99"
+          ],
+          "stdout": "기록된 턴이 없다.\n",
+          "stderr": "",
+          "exitCode": 0
+        },
+        {
+          "argv": [
+            "turns",
+            "--last",
+            "0"
+          ],
+          "stdout": "",
+          "stderr": "agentbridge: --last에는 1 이상의 정수가 온다\n",
+          "exitCode": 2
+        },
+        {
+          "argv": [
+            "turns",
+            "--last",
+            "abc"
+          ],
+          "stdout": "",
+          "stderr": "agentbridge: --last에는 1 이상의 정수가 온다\n",
+          "exitCode": 2
+        },
+        {
+          "argv": [
+            "turns",
+            "--last"
+          ],
+          "stdout": "",
+          "stderr": "agentbridge: --last에는 1 이상의 정수가 온다\n",
+          "exitCode": 2
+        },
+        {
+          "argv": [
+            "memory",
+            "global"
+          ],
+          "stdout": "## 전역 기억 (3건, 요약)\n\n줄 앞의 값이 이름이다. 전문은 --full로 본다.\n\n- feedback-style — 설명은 쉬운 말로\n  feedback · pinned\n- ref-links — 자주 여는 링크\n  reference\n- user-role — 사용자 역할\n  user\n",
+          "stderr": "",
+          "exitCode": 0
+        },
+        {
+          "argv": [
+            "memory",
+            "global",
+            "--full"
+          ],
+          "stdout": "## 전역 기억 (3건, 전문)\n\n- feedback-style — 설명은 쉬운 말로\n  feedback · pinned\n  첫 줄\n  \n  셋째 줄(둘째는 빈 줄)\n    들여쓴 줄\n- ref-links — 자주 여는 링크\n  reference\n  링크 모음\n- user-role — 사용자 역할\n  user\n  개발자\n",
+          "stderr": "",
+          "exitCode": 0
+        },
+        {
+          "argv": [
+            "memory",
+            "project"
+          ],
+          "stdout": "이 워크스페이스의 프로젝트 기억 자리를 찾을 수 없다.\n",
+          "stderr": "",
+          "exitCode": 0
+        },
+        {
+          "argv": [
+            "memory",
+            "project",
+            "--full"
+          ],
+          "stdout": "이 워크스페이스의 프로젝트 기억 자리를 찾을 수 없다.\n",
+          "stderr": "",
+          "exitCode": 0
+        },
+        {
+          "argv": [
+            "memory",
+            "read",
+            "feedback-style"
+          ],
+          "stdout": "## feedback-style (global · feedback · pinned)\n설명은 쉬운 말로\n\n첫 줄\n\n셋째 줄(둘째는 빈 줄)\n  들여쓴 줄\n",
+          "stderr": "",
+          "exitCode": 0
+        },
+        {
+          "argv": [
+            "memory",
+            "read",
+            "release-flow"
+          ],
+          "stdout": "\"release-flow\"에 해당하는 기억이 없다. 이름은 기억 목차 줄 앞에 있다.\n",
+          "stderr": "",
+          "exitCode": 0
+        },
+        {
+          "argv": [
+            "memory",
+            "read",
+            "user-role"
+          ],
+          "stdout": "## user-role (global · user)\n사용자 역할\n\n개발자\n",
+          "stderr": "",
+          "exitCode": 0
+        },
+        {
+          "argv": [
+            "memory",
+            "read",
+            "nothing-here"
+          ],
+          "stdout": "\"nothing-here\"에 해당하는 기억이 없다. 이름은 기억 목차 줄 앞에 있다.\n",
+          "stderr": "",
+          "exitCode": 0
+        },
+        {
+          "argv": [
+            "memory",
+            "read"
+          ],
+          "stdout": "",
+          "stderr": "agentbridge: memory read에는 기억 이름이 온다\n",
+          "exitCode": 2
+        },
+        {
+          "argv": [
+            "memory",
+            "read",
+            "--full"
+          ],
+          "stdout": "",
+          "stderr": "agentbridge: memory read에는 기억 이름이 온다\n",
+          "exitCode": 2
+        }
+      ],
+      "memoryReads": "{\"id\":\"feedback-style\",\"scope\":\"global\",\"at\":\"2026-01-02T03:04:05.000Z\"}\n{\"id\":\"user-role\",\"scope\":\"global\",\"at\":\"2026-01-02T03:04:05.000Z\"}\n"
+    }
+  ]
+}
