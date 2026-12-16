@@ -1,14 +1,20 @@
 //! 앱 저장소(계획 3.3절). `~/Library/Application Support/<번들 식별자>/`(개발 빌드는 `<번들 식별자>.dev`)에 이름마다
-//! JSON 파일 하나를 둔다. 파일마다 `version: 1`이고, 깨졌거나 모르는 `version`이면 기본값으로 쓰게 `null`을 돌려주고
-//! 그 파일은 `<이름>.broken-<시각>.json`으로 옮겨 둔다(원본을 지우지 않는다). 옮기면 프런트가 알림을 띄우도록
-//! `app-store:broken` 이벤트를 보낸다.
+//! JSON 파일 하나를 둔다. 파일마다 `version: 1`이고, 깨졌거나 모르는 `version`이거나 파일별 형식(필드 타입)이 틀리면
+//! 기본값으로 쓰게 `null`을 돌려주고 그 파일은 `<이름>.broken-<시각>.json`으로 옮겨 둔다(원본을 지우지 않고, 앞 백업을
+//! 덮지 않는다). 프런트가 알림을 띄우도록 `app-store:broken` 이벤트 `{ name, file, error }`를 보낸다. 옮기지 못했으면
+//! 원본은 그 자리에 그대로 두고 `file`은 `null`, `error`에 사유를 싣는다.
+//! 같은 이름의 읽기·격리·쓰기는 한 줄로 선다(격리 중에 들어온 정상 저장을 옮기지 않게).
 
+use std::collections::HashMap;
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use serde::Deserialize;
+use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use tauri::{AppHandle, Emitter, Manager, Runtime, State, ipc::Invoke};
 
@@ -18,22 +24,38 @@ pub const FORMAT_VERSION: u64 = 1;
 pub const BROKEN_EVENT: &str = "app-store:broken";
 const BUNDLE_ID: &str = "com.h-taek.agentbridge";
 
-/// 읽은 결과. `Broken`은 파일을 `moved_to`로 옮겼다는 뜻이다(호출자는 기본값을 쓴다).
+/// 읽은 결과. `Broken`은 깨진 파일이라는 뜻이다(호출자는 기본값을 쓴다). `moved_to`는 옮겨 둔 곳이고,
+/// 옮기지 못했으면 원본이 그대로 있고 사유가 `Err`에 있다.
 #[derive(Debug, PartialEq)]
 pub enum ReadOutcome {
     Missing,
     Value(Value),
-    Broken { moved_to: PathBuf },
+    Broken { moved_to: Result<PathBuf, String> },
 }
 
 /// 저장 폴더 하나. 관리 상태로 둔다.
 pub struct Store {
     root: PathBuf,
+    locks: Mutex<HashMap<String, Arc<Mutex<()>>>>,
 }
 
 impl Store {
     pub fn new(root: PathBuf) -> Self {
-        Self { root }
+        Self {
+            root,
+            locks: Mutex::default(),
+        }
+    }
+
+    /// 이름마다 하나인 잠금. 읽기·격리·쓰기가 같은 이름에서는 한 줄로 선다.
+    fn lock_for(&self, name: &str) -> Arc<Mutex<()>> {
+        Arc::clone(
+            self.locks
+                .lock()
+                .unwrap()
+                .entry(name.to_string())
+                .or_default(),
+        )
     }
 
     /// 이름은 소문자·숫자·`-`만 허용한다(`app-settings` 같은 파일 이름 줄기). 경로 구분자나 `.`이 들어가면 폴더 밖을 건드릴 수 있다.
@@ -53,32 +75,65 @@ impl Store {
     }
 
     pub fn read(&self, name: &str) -> AppResult<ReadOutcome> {
+        self.read_at(name, now_millis())
+    }
+
+    fn read_at(&self, name: &str, now_ms: u128) -> AppResult<ReadOutcome> {
         let path = self.path_of(name)?;
+        let lock = self.lock_for(name);
+        let _guard = lock.lock().unwrap();
         let bytes = match fs::read(&path) {
             Ok(bytes) => bytes,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(ReadOutcome::Missing),
             Err(e) => return Err(e.into()),
         };
         match serde_json::from_slice::<Value>(&bytes) {
-            Ok(value) if has_known_version(&value) => Ok(ReadOutcome::Value(value)),
-            _ => {
-                let moved_to = self
-                    .root
-                    .join(format!("{name}.broken-{}.json", now_millis()));
-                fs::rename(&path, &moved_to)?;
-                Ok(ReadOutcome::Broken { moved_to })
+            Ok(value) if is_valid(name, &value) => Ok(ReadOutcome::Value(value)),
+            _ => Ok(ReadOutcome::Broken {
+                moved_to: self
+                    .quarantine(name, &path, now_ms)
+                    .map_err(|e| e.to_string()),
+            }),
+        }
+    }
+
+    /// 깨진 파일을 `<이름>.broken-<시각>.json`으로 옮긴다. 있는 백업은 덮지 않고(`-1`, `-2`… 를 붙인다), 실패하면 원본은 그대로다.
+    fn quarantine(&self, name: &str, path: &Path, now_ms: u128) -> std::io::Result<PathBuf> {
+        for attempt in 0.. {
+            let suffix = if attempt == 0 {
+                String::new()
+            } else {
+                format!("-{attempt}")
+            };
+            let dest = self
+                .root
+                .join(format!("{name}.broken-{now_ms}{suffix}.json"));
+            // 하드 링크는 대상이 이미 있으면 실패한다. rename과 달리 앞 백업을 덮어쓸 수 없다.
+            match fs::hard_link(path, &dest) {
+                Ok(()) => {
+                    if let Err(e) = fs::remove_file(path) {
+                        let _ = fs::remove_file(&dest);
+                        return Err(e);
+                    }
+                    return Ok(dest);
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                Err(e) => return Err(e),
             }
         }
+        unreachable!()
     }
 
     /// 같은 폴더의 임시 파일에 다 쓰고 바꿔 넣는다. 쓰다 죽어도 옛 파일은 그대로다.
     pub fn write(&self, name: &str, value: &Value) -> AppResult<()> {
         let path = self.path_of(name)?;
-        if !has_known_version(value) {
+        if !is_valid(name, value) {
             return Err(AppError::invalid(format!(
-                "저장할 값은 version이 {FORMAT_VERSION}인 객체여야 한다"
+                "저장할 값은 version이 {FORMAT_VERSION}이고 {name}의 형식에 맞는 객체여야 한다"
             )));
         }
+        let lock = self.lock_for(name);
+        let _guard = lock.lock().unwrap();
         fs::create_dir_all(&self.root)?;
         static SEQ: AtomicU64 = AtomicU64::new(0);
         let tmp = self.root.join(format!(
@@ -108,6 +163,68 @@ fn has_known_version(value: &Value) -> bool {
         == Some(FORMAT_VERSION)
 }
 
+// 파일별 형식. 필드는 모두 없어도 되지만(프런트가 기본값을 채운다) 있으면 타입이 맞아야 한다. 모르는 필드는 둔다.
+#[derive(Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum LanguageShape {
+    Ko,
+    En,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[allow(dead_code)]
+struct AppSettingsShape {
+    language: Option<LanguageShape>,
+    restore_window: Option<bool>,
+    confirm_close: Option<bool>,
+    terminal: Option<TerminalShape>,
+    appearance: Option<AppearanceShape>,
+    muted_notices: Option<Vec<String>>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[allow(dead_code)]
+struct TerminalShape {
+    shell: Option<String>,
+    font_size: Option<f64>,
+}
+
+#[derive(Deserialize)]
+#[allow(dead_code)]
+struct AppearanceShape {
+    snow: Option<bool>,
+    transparency: Option<bool>,
+}
+
+#[derive(Deserialize)]
+#[allow(dead_code)]
+struct WorkspacesShape {
+    workspaces: Option<HashMap<String, WorkspaceShape>>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[allow(dead_code)]
+struct WorkspaceShape {
+    extra_roots: Option<Vec<String>>,
+}
+
+fn has_shape<T: DeserializeOwned>(value: &Value) -> bool {
+    serde_json::from_value::<T>(value.clone()).is_ok()
+}
+
+/// 정상 파일인가: 객체이고 `version`이 1이며 파일별 형식이 맞다. `window-state` 등 그 밖의 이름은 `version`만 본다.
+fn is_valid(name: &str, value: &Value) -> bool {
+    has_known_version(value)
+        && match name {
+            "app-settings" => has_shape::<AppSettingsShape>(value),
+            "workspaces" => has_shape::<WorkspacesShape>(value),
+            _ => true,
+        }
+}
+
 fn now_millis() -> u128 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -134,10 +251,20 @@ async fn app_store_read<R: Runtime>(
         ReadOutcome::Missing => Ok(None),
         ReadOutcome::Value(value) => Ok(Some(value)),
         ReadOutcome::Broken { moved_to } => {
-            let file = moved_to
-                .file_name()
-                .map(|n| n.to_string_lossy().into_owned());
-            let _ = app.emit(BROKEN_EVENT, json!({ "name": name, "file": file }));
+            let (file, error) = match moved_to {
+                Ok(path) => (
+                    path.file_name().map(|n| n.to_string_lossy().into_owned()),
+                    None,
+                ),
+                Err(error) => (None, Some(error)),
+            };
+            if let Some(error) = &error {
+                tracing::warn!("깨진 앱 저장소 파일을 옮기지 못했다({name}): {error}");
+            }
+            let _ = app.emit(
+                BROKEN_EVENT,
+                json!({ "name": name, "file": file, "error": error }),
+            );
             Ok(None)
         }
     }
@@ -166,6 +293,7 @@ pub fn on_exit<R: Runtime>(_app: &AppHandle<R>) {}
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::os::unix::fs::PermissionsExt;
 
     fn store() -> (tempfile::TempDir, Store) {
         let dir = tempfile::tempdir().unwrap();
@@ -199,8 +327,11 @@ mod tests {
 
             let outcome = store.read("app-settings").unwrap();
 
-            let ReadOutcome::Broken { moved_to } = outcome else {
-                panic!("{bytes:?}는 깨진 파일로 다뤄져야 한다: {outcome:?}");
+            let ReadOutcome::Broken {
+                moved_to: Ok(moved_to),
+            } = outcome
+            else {
+                panic!("{bytes:?}는 깨진 파일로 다뤄져 옮겨져야 한다: {outcome:?}");
             };
             let name = moved_to.file_name().unwrap().to_string_lossy().into_owned();
             assert!(
@@ -211,6 +342,45 @@ mod tests {
             assert_eq!(files(dir.path()), [name]);
             assert_eq!(store.read("app-settings").unwrap(), ReadOutcome::Missing);
         }
+    }
+
+    // 잡는 결함: version만 1이면 필드 타입이 틀린 파일(손으로 고친 설정 등)도 정상으로 받아 설정 화면이 엉뚱한 값을 읽는다.
+    #[test]
+    fn wrong_field_types_count_as_broken_even_with_version_one() {
+        let cases: [(&str, &str); 8] = [
+            ("app-settings", r#"{"version":1,"language":"fr"}"#),
+            ("app-settings", r#"{"version":1,"restoreWindow":"yes"}"#),
+            (
+                "app-settings",
+                r#"{"version":1,"terminal":{"fontSize":"13"}}"#,
+            ),
+            ("app-settings", r#"{"version":1,"terminal":{"shell":5}}"#),
+            ("app-settings", r#"{"version":1,"appearance":{"snow":1}}"#),
+            ("app-settings", r#"{"version":1,"mutedNotices":[1]}"#),
+            ("workspaces", r#"{"version":1,"workspaces":[]}"#),
+            (
+                "workspaces",
+                r#"{"version":1,"workspaces":{"/x":{"extraRoots":"a"}}}"#,
+            ),
+        ];
+        for (name, text) in cases {
+            let (dir, store) = store();
+            fs::write(dir.path().join(format!("{name}.json")), text).unwrap();
+
+            let outcome = store.read(name).unwrap();
+
+            assert!(
+                matches!(outcome, ReadOutcome::Broken { .. }),
+                "{text}: {outcome:?}"
+            );
+        }
+        let (dir, store) = store();
+        let good = json!({ "version": 1, "language": "ko", "terminal": { "shell": null, "fontSize": 14 }, "extraField": 1 });
+        fs::write(dir.path().join("app-settings.json"), good.to_string()).unwrap();
+        assert_eq!(
+            store.read("app-settings").unwrap(),
+            ReadOutcome::Value(good)
+        );
     }
 
     // 잡는 결함: 정상 파일을 깨진 것으로 오판해 옮기거나, 쓴 값이 다시 읽히지 않는다.
@@ -279,5 +449,111 @@ mod tests {
         }
         assert!(!outside.exists());
         assert!(files(dir.path()).is_empty());
+    }
+
+    // 잡는 결함: 같은 시각에 두 번 깨졌을 때 두 번째 격리가 앞 백업을 덮어써 사용자의 원본 하나가 사라진다.
+    #[test]
+    fn quarantine_never_overwrites_an_earlier_backup() {
+        let (dir, store) = store();
+        let path = dir.path().join("app-settings.json");
+
+        fs::write(&path, b"first broken").unwrap();
+        let first = store.read_at("app-settings", 1000).unwrap();
+        fs::write(&path, b"second broken").unwrap();
+        let second = store.read_at("app-settings", 1000).unwrap();
+
+        let (ReadOutcome::Broken { moved_to: Ok(a) }, ReadOutcome::Broken { moved_to: Ok(b) }) =
+            (first, second)
+        else {
+            panic!("둘 다 옮겨져야 한다");
+        };
+        assert_ne!(a, b);
+        assert_eq!(fs::read(a).unwrap(), b"first broken");
+        assert_eq!(fs::read(b).unwrap(), b"second broken");
+    }
+
+    // 잡는 결함: 옮기지 못했는데도 원본을 지우거나 오류로 앱을 막는다. 기본값으로 쓰고 경고만 해야 한다.
+    #[test]
+    fn failed_quarantine_leaves_the_original_in_place_and_reports_it() {
+        let (dir, store) = store();
+        let path = dir.path().join("app-settings.json");
+        fs::write(&path, b"{ broken").unwrap();
+        fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o500)).unwrap();
+
+        let outcome = store.read("app-settings");
+
+        fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o700)).unwrap();
+        assert!(
+            matches!(outcome, Ok(ReadOutcome::Broken { moved_to: Err(_) })),
+            "{outcome:?}"
+        );
+        assert_eq!(fs::read(&path).unwrap(), b"{ broken");
+        assert_eq!(files(dir.path()), ["app-settings.json"]);
+    }
+
+    // 잡는 결함: 쓰기가 실패했을 때 그 파일의 이전 내용이 사라지거나 반쯤 쓴 임시 파일이 남는다.
+    #[test]
+    fn failed_write_to_an_unwritable_folder_keeps_the_previous_content() {
+        let (dir, store) = store();
+        let old = json!({ "version": 1, "restoreWindow": false });
+        store.write("app-settings", &old).unwrap();
+        fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o500)).unwrap();
+
+        let result = store.write(
+            "app-settings",
+            &json!({ "version": 1, "restoreWindow": true }),
+        );
+
+        fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o700)).unwrap();
+        assert!(result.is_err());
+        assert_eq!(store.read("app-settings").unwrap(), ReadOutcome::Value(old));
+        assert_eq!(files(dir.path()), ["app-settings.json"]);
+    }
+
+    // 잡는 결함: 격리가 한창인 파일에 들어온 정상 저장을 읽기가 깨진 것으로 보고 옮겨 버린다(읽기·격리·쓰기가 한 줄로 서지 않는다).
+    #[test]
+    fn reads_and_writes_of_one_file_wait_for_each_other_but_other_files_do_not() {
+        let (_dir, store) = store();
+        let store = Arc::new(store);
+        let held = store.lock_for("app-settings");
+        let guard = held.lock().unwrap();
+        let wait = |work: Box<dyn FnOnce(&Store) + Send>| {
+            let (tx, rx) = std::sync::mpsc::channel();
+            let store = Arc::clone(&store);
+            std::thread::spawn(move || {
+                work(&store);
+                let _ = tx.send(());
+            });
+            rx
+        };
+        let blocked_read = wait(Box::new(|s| {
+            let _ = s.read("app-settings");
+        }));
+        let blocked_write = wait(Box::new(|s| {
+            let _ = s.write("app-settings", &json!({ "version": 1 }));
+        }));
+        let other = wait(Box::new(|s| {
+            let _ = s.read("workspaces");
+        }));
+
+        let short = std::time::Duration::from_millis(200);
+        assert!(
+            other
+                .recv_timeout(std::time::Duration::from_secs(5))
+                .is_ok()
+        );
+        assert!(blocked_read.recv_timeout(short).is_err());
+        assert!(blocked_write.recv_timeout(short).is_err());
+        drop(guard);
+        assert!(
+            blocked_read
+                .recv_timeout(std::time::Duration::from_secs(5))
+                .is_ok()
+        );
+        assert!(
+            blocked_write
+                .recv_timeout(std::time::Duration::from_secs(5))
+                .is_ok()
+        );
     }
 }
