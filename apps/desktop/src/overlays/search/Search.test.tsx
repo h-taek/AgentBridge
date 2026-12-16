@@ -112,3 +112,24 @@ describe('search window', () => {
     expect(document.querySelector('.spot')).toBeNull();
   });
 });
+
+describe('global shortcuts while the search window is open', () => {
+  // 잡는 결함: 검색 창이 떠 있어도 전역 단축키(⌘N 등)가 창 뒤에서 실행된다. ⌘K는 창을 닫는다.
+  it('blocks other shortcuts and lets ⌘K close the window', async () => {
+    const { registry } = await boot();
+    registry.registerCommand({ id: 'x.new', titleKey: 'x.new', descKey: 'x.new.d', keybinding: 'Cmd+N', run: ran });
+    const off = registry.listenKeybindings();
+    try {
+      press({ key: 'k', code: 'KeyK', metaKey: true });
+      expect(document.querySelector('.spot')).not.toBeNull();
+      press({ key: 'n', code: 'KeyN', metaKey: true });
+      expect(ran).not.toHaveBeenCalled();
+      press({ key: 'k', code: 'KeyK', metaKey: true });
+      expect(document.querySelector('.spot')).toBeNull();
+      press({ key: 'n', code: 'KeyN', metaKey: true });
+      expect(ran).toHaveBeenCalledTimes(1);
+    } finally {
+      off();
+    }
+  });
+});

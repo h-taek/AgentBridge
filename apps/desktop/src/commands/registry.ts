@@ -6,6 +6,7 @@
 // 화면에는 macOS 기호(⌃⌥⇧⌘)로 보인다(formatKeybinding).
 import { createSignal } from 'solid-js';
 import { overlayState } from '../overlays';
+import { searchOpen } from '../overlays/search/state';
 
 export interface Command {
   id: string;
@@ -129,6 +130,8 @@ export function listenKeybindings(target: Window = window): () => void {
     if (e.isComposing || e.defaultPrevented || overlayState.dialog() || overlayState.menu()) return;
     const c = commandForKey(e);
     if (!c) return;
+    // 검색 창이 떠 있는 동안은 ⌘K(닫기)만 받는다. 나머지 키는 검색 창이 처리한다.
+    if (searchOpen() && c.id !== 'search.open') return;
     e.preventDefault();
     e.stopPropagation();
     void c.run();
