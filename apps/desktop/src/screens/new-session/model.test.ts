@@ -1,0 +1,103 @@
+import { describe, expect, it } from 'vitest';
+import type { ModelRow } from '@agentbridge/ui/protocol';
+import ko from '../../i18n/newSession.ko.json';
+import en from '../../i18n/newSession.en.json';
+import { composePrompt, resolvePick, runSubmit, splitModels, type SubmitDeps } from './model';
+
+const row = (id: string, tier: ModelRow['tier'], efforts: string[] = []): ModelRow => ({ id, tier, efforts });
+
+describe('composePrompt', () => {
+  // 잡는 결함: 공백이 든 경로를 그대로 넣으면 에이전트가 경로 둘로 읽고, 글 없이 파일만 붙였을 때 앞에 빈 줄이 남는다.
+  it('quotes only paths with whitespace and puts mentions after the text', () => {
+    expect(composePrompt('고쳐 줘  ', ['/a/b.png', '/a b/c.md'])).toBe('고쳐 줘\n\n@/a/b.png @"/a b/c.md"');
+    expect(composePrompt('', ['/a/b.png'])).toBe('@/a/b.png');
+    expect(composePrompt('글만', [])).toBe('글만');
+  });
+});
+
+describe('resolvePick', () => {
+  const rows = [row('off-model', 'off', ['low', 'high']), row('first', 'smart', ['low', 'high', 'xhigh']), row('second', undefined, ['low', 'medium'])];
+
+  // 잡는 결함: '더 많은 모델'(off)이 첫 모델로 골라져 사용자가 끈 모델로 세션이 열린다.
+  it('keeps off models out of the default and sends them only when picked', () => {
+    expect(splitModels(rows).more.map((r) => r.id)).toEqual(['off-model']);
+    expect(resolvePick(rows, null, null).model?.id).toBe('first');
+    expect(resolvePick(rows, 'off-model', null).model?.id).toBe('off-model');
+  });
+
+  // 잡는 결함: 앞 모델에서 고른 effort를 그대로 보내 새 모델이 못 받는 값으로 세션이 열리지 못한다.
+  it('drops an effort the model does not support and falls back to high, else the highest', () => {
+    expect(resolvePick(rows, 'second', 'xhigh').effort).toBe('medium');
+    expect(resolvePick(rows, 'first', 'xhigh').effort).toBe('xhigh');
+    expect(resolvePick(rows, 'first', null).effort).toBe('high');
+    expect(resolvePick([row('plain', 'smart')], null, 'high')).toEqual({ model: row('plain', 'smart'), effort: undefined });
+  });
+});
+
+describe('runSubmit', () => {
+  function fake(opts: { open?: boolean; id?: string | null; saveFails?: boolean } = {}) {
+    const calls: string[] = [];
+    const deps: SubmitDeps = {
+      isOpen: () => opts.open ?? false,
+      openWorkspace: (p) => void calls.push(`open ${p}`),
+      workspaceId: async () => {
+        calls.push('id');
+        return opts.id === undefined ? 'ws-1' : opts.id;
+      },
+      saveAttachment: async (id, name) => {
+        calls.push(`save ${id} ${name}`);
+        if (opts.saveFails) throw new Error('boom');
+        return `/att/${name}`;
+      },
+      startSession: (p, pending) => void calls.push(`start ${p} ${JSON.stringify(pending)}`),
+    };
+    return { deps, calls };
+  }
+  const input = (files: string[]) => ({
+    folder: '/new',
+    text: '시작',
+    files: files.map((name) => ({ name, read: async () => 'QQ==' })),
+    harness: 'codex' as const,
+    model: 'm',
+    effort: 'high',
+  });
+
+  // 잡는 결함: 워크스페이스 id를 받기 전에 파일을 저장해 core가 거절하거나, 저장한 경로가 첫 지시에 빠진다.
+  it('opens a new folder, waits for its id, saves files with it, then starts with their paths', async () => {
+    const { deps, calls } = fake();
+    expect(await runSubmit(deps, input(['a.png']))).toEqual({ ok: true });
+    expect(calls).toEqual([
+      'open /new',
+      'id',
+      'save ws-1 a.png',
+      `start /new ${JSON.stringify({ harness: 'codex', model: 'm', effort: 'high', prompt: '시작\n\n@/att/a.png' })}`,
+    ]);
+  });
+
+  // 잡는 결함: 이미 열린 워크스페이스를 다시 열거나 id를 기다리느라 세션 시작이 늦어진다.
+  it('starts at once in an open workspace when there are no files', async () => {
+    const { deps, calls } = fake({ open: true });
+    await runSubmit(deps, input([]));
+    expect(calls).toHaveLength(1);
+    expect(calls[0]).toMatch(/^start \/new /);
+  });
+
+  // 잡는 결함: 폴더가 막혀 닫혔거나 파일 저장이 실패했는데도 세션을 시작해 첨부 없는 지시가 나간다.
+  it('does not start a session when the workspace is refused or a file fails to save', async () => {
+    const refused = fake({ id: null });
+    expect(await runSubmit(refused.deps, input(['a.png']))).toMatchObject({ ok: false, step: 'workspace' });
+    expect(refused.calls.some((c) => c.startsWith('start') || c.startsWith('save'))).toBe(false);
+    const failing = fake({ saveFails: true });
+    expect(await runSubmit(failing.deps, input(['a.png']))).toMatchObject({ ok: false, step: 'attachment' });
+    expect(failing.calls.some((c) => c.startsWith('start'))).toBe(false);
+  });
+});
+
+describe('newSession strings', () => {
+  // 잡는 결함: 한쪽 언어에 키가 빠져 다른 언어 문구가 섞이거나 {0} 자리가 한쪽에만 있다.
+  it('has the same keys and placeholders in ko and en', () => {
+    expect(Object.keys(ko).sort()).toEqual(Object.keys(en).sort());
+    const holes = (s: string) => (s.match(/\{\w+\}/g) ?? []).sort();
+    for (const k of Object.keys(ko) as (keyof typeof ko)[]) expect(holes(en[k]), k).toEqual(holes(ko[k]));
+  });
+});

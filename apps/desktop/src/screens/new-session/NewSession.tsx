@@ -1,0 +1,263 @@
+// 새 세션 화면(spec/02 6.2절, 목업 03). 폴더를 고르고 하니스·모델·추론 강도를 골라 첫 지시를 보내 세션을 시작한다.
+// 열린 워크스페이스가 없을 때 가운데에 오는 시작 화면이기도 하다. 탭바가 없다.
+import { For, Show, createEffect, createRoot, createSignal, onCleanup, onMount, untrack } from 'solid-js';
+import { unwrap } from 'solid-js/store';
+import { readAppSettings } from '../../app_store/api';
+import { on, request } from '../../core/client';
+import { t } from '../../i18n';
+import { toast } from '../../overlays';
+import { basename } from '../../state/actions';
+import { openNewSession, openWorkspace, setCenter, startSession, state } from '../../state/store';
+import { Chevron } from '../../ui/chevron';
+import { StatusDot } from '../../ui/dot';
+import { Icon } from '../../ui/icons';
+import { loadCatalog } from './catalog';
+import {
+  attach,
+  busy,
+  chosenFolder,
+  clearDraft,
+  detach,
+  files,
+  harness,
+  prompt,
+  setBusy,
+  setChosenFolder,
+  setPrompt,
+} from './draft';
+import { Floor } from './Floor';
+import { formatSize, HARNESS_NAME, MAX_ATTACHMENT_BYTES, runSubmit, type SubmitDeps } from './model';
+import { currentPick, effortLabel, isMissing, openFolderPicker, openModelPicker } from './Pickers';
+import { Snow } from './Snow';
+import './new-session.css';
+
+/** 워크스페이스 id가 정해질 때까지 기다린다. 막혀서 닫혔거나(목록에서 사라짐) 시한을 넘기면 null. */
+const WORKSPACE_WAIT_MS = 30_000;
+function waitWorkspaceId(path: string): Promise<string | null> {
+  return new Promise((resolve) => {
+    createRoot((dispose) => {
+      const done = (id: string | null) => {
+        clearTimeout(timer);
+        dispose();
+        resolve(id);
+      };
+      const timer = setTimeout(() => done(null), WORKSPACE_WAIT_MS);
+      createEffect(() => {
+        const w = state.workspaces.find((x) => x.path === path);
+        if (!w) done(null);
+        else if (w.workspaceId) done(w.workspaceId);
+      });
+    });
+  });
+}
+
+const deps: SubmitDeps = {
+  isOpen: (path) => state.workspaces.some((w) => w.path === path),
+  openWorkspace,
+  workspaceId: waitWorkspaceId,
+  saveAttachment: async (workspaceId, name, dataBase64) => (await request('attachment.save', { workspaceId, name, dataBase64 })).path,
+  startSession,
+};
+
+function toBase64(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const url = String(reader.result);
+      resolve(url.slice(url.indexOf(',') + 1));
+    };
+    reader.onerror = () => reject(reader.error ?? new Error('read failed'));
+    reader.readAsDataURL(file);
+  });
+}
+
+const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e));
+
+/** 쓰는 폴더: 고른 폴더, 없으면 초점 워크스페이스, 그것도 없으면 첫 워크스페이스. */
+const folder = () => chosenFolder() ?? state.focusPath ?? state.workspaces[0]?.path ?? null;
+
+const MAX_INPUT_HEIGHT = 240;
+
+export function NewSession() {
+  let col!: HTMLDivElement;
+  let box!: HTMLDivElement;
+  let text!: HTMLTextAreaElement;
+  let filesEl!: HTMLDivElement;
+  let picker!: HTMLInputElement;
+  const [snow, setSnow] = createSignal(false);
+  const [filesH, setFilesH] = createSignal(0);
+
+  const canSend = () => !busy() && folder() !== null && (prompt().trim() !== '' || files().length > 0);
+
+  onMount(() => {
+    text.focus();
+    void loadCatalog();
+    void readAppSettings()
+      .then((s) => setSnow(s.appearance.snow))
+      .catch(() => undefined);
+    const off = on('settings.changed', () => void loadCatalog());
+    const ro = new ResizeObserver(() => setFilesH(filesEl.offsetHeight));
+    ro.observe(filesEl);
+    onCleanup(() => {
+      off();
+      ro.disconnect();
+    });
+  });
+
+  // 이슈 작업 시작 등이 넘긴 내용을 입력 칸과 폴더에 채운다. 받은 뒤에는 비워 같은 내용을 다시 채우지 않는다.
+  createEffect(() => {
+    const d = state.newSessionDraft;
+    if (!d) return;
+    untrack(() => {
+      const draft = { ...unwrap(d) };
+      if (draft.workspacePath !== undefined) setChosenFolder(draft.workspacePath);
+      if (draft.prompt !== undefined) setPrompt(draft.prompt);
+      queueMicrotask(() => openNewSession());
+    });
+  });
+
+  // 여러 줄이면 입력 칸이 위로 늘어난다(.box-wrap은 아래 끝을 고정).
+  createEffect(() => {
+    prompt();
+    text.style.height = 'auto';
+    text.style.height = `${Math.min(text.scrollHeight, MAX_INPUT_HEIGHT)}px`;
+  });
+
+  const submit = async () => {
+    const target = folder();
+    if (!target || !canSend()) return;
+    if (isMissing(harness())) {
+      void toast({ kind: 'error', message: t('newSession.err.missingHarness', [HARNESS_NAME[harness()]]) });
+      return;
+    }
+    const pick = currentPick();
+    setBusy(true);
+    try {
+      const result = await runSubmit(deps, {
+        folder: target,
+        text: prompt(),
+        files: files().map((f) => ({ name: f.file.name, read: () => toBase64(f.file) })),
+        harness: harness(),
+        model: pick.model?.id,
+        effort: pick.effort,
+      });
+      if (result.ok) clearDraft();
+      else {
+        const key = result.step === 'workspace' ? 'newSession.err.workspace' : 'newSession.err.attachment';
+        void toast({ kind: 'error', message: t(key, [result.message]) });
+      }
+    } catch (e) {
+      void toast({ kind: 'error', message: errorText(e) });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const onKeyDown = (e: KeyboardEvent) => {
+    if (e.key !== 'Enter' || e.shiftKey || e.isComposing || e.keyCode === 229) return;
+    e.preventDefault();
+    void submit();
+  };
+
+  const onPicked = () => {
+    const list = [...(picker.files ?? [])];
+    picker.value = '';
+    const [fit, big] = [list.filter((f) => f.size <= MAX_ATTACHMENT_BYTES), list.filter((f) => f.size > MAX_ATTACHMENT_BYTES)];
+    for (const f of big) void toast({ kind: 'warn', message: t('newSession.attach.tooLarge', [f.name]) });
+    if (fit.length) attach(fit);
+  };
+
+  return (
+    <div ref={col} class="ns-col" data-probe="new-session.root">
+      <div class="seg" data-probe="new-session.toggle">
+        <button type="button" class="on" data-probe="new-session.toggle.on">
+          {t('newSession.toggle.session')}
+        </button>
+        <button type="button" onClick={() => setCenter('home')}>
+          {t('newSession.toggle.board')}
+        </button>
+      </div>
+      <main class="ns">
+        <h2>{folder() ? t('newSession.title', [basename(folder()!)]) : t('newSession.titleNone')}</h2>
+        <div class="box-wrap" style={{ height: `${58 + filesH()}px` }}>
+          <div ref={box} class="box" classList={{ 'has-files': files().length > 0 }} data-probe="new-session.input">
+            <div class="row1">
+              <button type="button" class="ib" title={t('newSession.attach')} onClick={() => picker.click()}>
+                <Icon name="plus" />
+              </button>
+              <input ref={picker} type="file" multiple hidden onChange={onPicked} />
+              <textarea
+                ref={text}
+                rows={1}
+                spellcheck={false}
+                placeholder={t('newSession.input.placeholder')}
+                value={prompt()}
+                onInput={(e) => setPrompt(e.currentTarget.value)}
+                onKeyDown={onKeyDown}
+                data-probe="new-session.input.text"
+              />
+              <button type="button" class="send" title={t('newSession.send')} disabled={!canSend()} onClick={() => void submit()} data-probe="new-session.send">
+                <svg class="i" width="18" height="18" viewBox="0 0 24 24" aria-hidden="true">
+                  <path d="M12 19V5M6 11l6-6 6 6" />
+                </svg>
+              </button>
+            </div>
+            <div ref={filesEl} class="files">
+              <For each={files()}>
+                {(f) => (
+                  <span class="chip" data-probe="new-session.chip">
+                    <Show when={f.preview} fallback={<span class="fic"><Icon name="file" /></span>}>
+                      <img class="thumb" src={f.preview} alt="" />
+                    </Show>
+                    <span class="t">
+                      <b>{f.file.name}</b>
+                      <em>
+                        {f.preview ? t('newSession.attach.image') : t('newSession.attach.file')} · {formatSize(f.file.size)}
+                      </em>
+                    </span>
+                    <button type="button" class="x" title={t('newSession.attach.remove')} onClick={() => detach(f.id)}>
+                      <Icon name="x" />
+                    </button>
+                  </span>
+                )}
+              </For>
+            </div>
+          </div>
+        </div>
+        <div class="opts" data-probe="new-session.opts">
+          <button
+            type="button"
+            class="pick"
+            title={t('newSession.folder')}
+            data-probe="new-session.pick"
+            onClick={(e) => openFolderPicker(e.currentTarget.getBoundingClientRect(), setChosenFolder)}
+          >
+            <Icon name="folder" />
+            <span>{folder() ? basename(folder()!) : t('newSession.folder.none')}</span>
+            <Chevron dir="down" kind="dropdown" />
+          </button>
+          <span class="sp" />
+          <button
+            type="button"
+            class="pick"
+            title={t('newSession.model.title')}
+            data-probe="new-session.pick"
+            onClick={(e) => openModelPicker(e.currentTarget.getBoundingClientRect())}
+          >
+            <StatusDot harness={harness()} activity="idle" size={14} />
+            <span>
+              {HARNESS_NAME[harness()]}
+              <Show when={currentPick().model}>{(m) => ` ${m().id}`}</Show>
+            </span>
+            <Show when={currentPick().effort}>{(e) => <em>{effortLabel(e())}</em>}</Show>
+            <Chevron dir="down" kind="dropdown" />
+          </button>
+        </div>
+      </main>
+      <Show when={snow()}>
+        <Snow host={() => col} box={() => box} />
+      </Show>
+      <Floor />
+    </div>
+  );
+}
