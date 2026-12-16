@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const h = vi.hoisted(() => ({
   keyHandler: null as ((e: KeyboardEvent) => boolean) | null,
+  onData: null as ((d: string) => void) | null,
   failWebgl: false,
   webgls: [] as { disposed: number; lose: () => void }[],
 }));
@@ -18,7 +19,8 @@ vi.mock('@xterm/xterm', () => ({
       a.load?.();
     }
     open() {}
-    onData() {
+    onData(fn: (d: string) => void) {
+      h.onData = fn;
       return { dispose() {} };
     }
     attachCustomKeyEventHandler(fn: (e: KeyboardEvent) => boolean) {
@@ -57,14 +59,16 @@ const { createTerm } = await import('./term');
 
 function make() {
   const keys: string[] = [];
+  const sent: string[] = [];
   const view = createTerm(document.createElement('div'), {
     fontSize: 13,
-    onInput: () => undefined,
+    onInput: (d) => void sent.push(`input ${d}`),
+    onReply: (d) => void sent.push(`reply ${d}`),
     onKey: () => keys.push('key'),
     onBlur: () => undefined,
     onRedraw: () => undefined,
   });
-  return { view, keys };
+  return { view, keys, sent };
 }
 
 const key = (defaultPrevented: boolean) =>
@@ -107,5 +111,18 @@ describe('세션 탭 xterm', () => {
     view.setWebgl(false);
     view.setWebgl(true);
     expect(h.webgls).toHaveLength(3);
+  });
+  // 잡는 결함: xterm onData로 오는 터미널 응답(커서 위치 응답 등)을 사용자 입력과 같이 다뤄, focus가 크기를 기다리는 동안 응답까지
+  // 묶이거나, 반대로 사용자 입력이 응답으로 분류돼 focus보다 먼저 나간다.
+  it('사용자 이벤트 직후의 onData는 입력, 그 밖은 터미널 응답으로 넘긴다', () => {
+    const now = vi.spyOn(performance, 'now').mockReturnValue(1000);
+    const { sent } = make();
+    h.keyHandler!(key(false));
+    h.onData!('a');
+    now.mockReturnValue(5000);
+    h.onData!('\x1b[3;1R');
+    h.onData!('\x1b\r');
+    expect(sent).toEqual(['input a', 'reply \x1b[3;1R', 'input \x1b\r']);
+    now.mockRestore();
   });
 });

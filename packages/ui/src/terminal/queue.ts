@@ -17,6 +17,11 @@ export interface TermQueue {
   /** `done`은 그 출력의 해석이 끝나면 부른다(실패해 버려진 출력은 부르지 않는다). */
   write(data: string | Uint8Array, done?: () => void): void;
   sync(fn: () => void): void;
+  /**
+   * 새 snapshot을 한 작업으로 그린다: 앞 출력의 해석이 끝난 뒤 prepare(reset·크기 맞추기), 이어 data를 쓰고, 그 해석이 끝나면
+   * 복구로 세고 done을 부른다. prepare나 쓰기가 실패하면 done을 부르지 않고 다시 그리기를 청한다(snapshotArrived도 여기서 한다).
+   */
+  snapshot(prepare: () => void, data: string | Uint8Array, done: () => void): void;
   snapshotArrived(): void;
   recovered(): void;
 }
@@ -28,7 +33,10 @@ export interface TermQueueOptions {
   setTimeout?: (fn: () => void, ms: number) => unknown;
 }
 
-type Op = { data: string | Uint8Array; done?: () => void } | { sync: () => void };
+type Op =
+  | { data: string | Uint8Array; done?: () => void }
+  | { sync: () => void }
+  | { prepare: () => void; snapshot: string | Uint8Array; done: () => void };
 
 export function createTermQueue(term: QueueTerm, onFail?: () => void, opts: TermQueueOptions = {}): TermQueue {
   const limit = opts.maxParsing || 8 * 1024 * 1024;
@@ -80,10 +88,26 @@ export function createTermQueue(term: QueueTerm, onFail?: () => void, opts: Term
   function drain(): void {
     while (waiting.length > 0) {
       const op = waiting[0];
-      if ('sync' in op ? parsing > 0 : !canIssue(op.data.length)) return;
+      if ('data' in op ? !canIssue(op.data.length) : parsing > 0) return;
       waiting.shift();
-      if (!('sync' in op)) {
+      if ('data' in op) {
         issue(op.data, op.done);
+        continue;
+      }
+      if ('prepare' in op) {
+        try {
+          op.prepare();
+        } catch {
+          fail();
+          return;
+        }
+        const finish = () => {
+          if (!failed) streak = 0;
+          op.done();
+        };
+        // 빈 snapshot은 쓸 것이 없다.
+        if (op.snapshot.length === 0) finish();
+        else issue(op.snapshot, finish);
         continue;
       }
       try {
@@ -101,6 +125,12 @@ export function createTermQueue(term: QueueTerm, onFail?: () => void, opts: Term
     },
     sync(fn) {
       waiting.push({ sync: fn });
+      drain();
+    },
+    snapshot(prepare, data, done) {
+      asked = false;
+      failed = false;
+      waiting.push({ prepare, snapshot: data, done });
       drain();
     },
     snapshotArrived() {

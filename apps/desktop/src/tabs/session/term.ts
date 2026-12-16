@@ -7,11 +7,13 @@ import { Unicode11Addon } from '@xterm/addon-unicode11';
 import { WebglAddon } from '@xterm/addon-webgl';
 import { Terminal } from '@xterm/xterm';
 import '@xterm/xterm/css/xterm.css';
-import { attachInputRules, createTermQueue, layoutToPty, type Size } from '@agentbridge/ui/terminal';
+import { attachInputRules, createTermQueue, layoutToPty, SHIFT_ENTER, type Size } from '@agentbridge/ui/terminal';
 import type { Screen } from './controller';
 
 export const FONT_FAMILY = 'ui-monospace, "SF Mono", Menlo, monospace';
 export const LINE_HEIGHT = 1.55;
+/** 사용자 이벤트 뒤 이 시간 안의 onData는 사용자 입력이다. */
+const USER_WINDOW_MS = 100;
 
 // VS Code Dark Modern 터미널 색(익스텐션 웹뷰의 기본값과 같다). 바탕은 투명.
 const THEME = {
@@ -51,6 +53,8 @@ export interface TermOptions {
   fontSize: number;
   /** 사용자 입력(입력 규칙을 거친 것). */
   onInput(data: string): void;
+  /** 터미널 응답(커서 위치 응답 등 — 사용자 이벤트 없이 xterm이 낸 onData). */
+  onReply(data: string): void;
   /** 사용자가 키를 눌렀다(xterm에 넘기는 키). */
   onKey(): void;
   onBlur(): void;
@@ -80,15 +84,33 @@ export function createTerm(el: HTMLElement, o: TermOptions): TermView {
   const relayout = () => layoutToPty(term, fit, o.fontSize, pty);
   const queue = createTermQueue(term, o.onRedraw);
 
+  // xterm onData는 사용자 입력과 터미널 응답(커서 위치 응답 등)을 함께 낸다. 공개 API로는 가를 수 없어, 사용자 이벤트(키·입력·
+  // 조합 확정·붙여넣기·마우스) 직후 USER_WINDOW_MS 안에 온 것을 사용자 입력으로 본다(조합 확정은 xterm이 setTimeout 0 뒤에 낸다).
+  // Shift+Enter는 입력 규칙이 미뤄 낼 수 있어 늘 사용자 입력이다.
+  let userUntil = -Infinity;
+  const markUser = () => {
+    userUntil = performance.now() + USER_WINDOW_MS;
+  };
+  const send = (d: string) => (d === SHIFT_ENTER || performance.now() <= userUntil ? o.onInput(d) : o.onReply(d));
   // 화면의 단축키가 먼저 처리한 키(capture에서 preventDefault)는 xterm에 넘기지 않는다. xterm에 넘기는 키는 xterm이 처리하기
   // 전에 알린다(그 키의 입력보다 session.focus가 먼저 나가게).
-  const detachInput = attachInputRules(term, o.onInput, (e) => {
+  const detachInput = attachInputRules(term, send, (e) => {
     if (e.defaultPrevented) return false;
+    markUser();
     if (e.type === 'keydown' && !e.metaKey) o.onKey();
     return true;
   });
   const textarea = term.textarea;
   textarea?.addEventListener('blur', o.onBlur);
+  const userEvents: [EventTarget | undefined, string][] = [
+    [textarea, 'input'],
+    [textarea, 'compositionend'],
+    [textarea, 'paste'],
+    [el, 'mousedown'],
+    [el, 'mouseup'],
+    [el, 'wheel'],
+  ];
+  for (const [target, type] of userEvents) target?.addEventListener(type, markUser, true);
 
   let webgl: WebglAddon | null = null;
   // 이 표시 구간에서 WebGL을 붙이지 못했거나 장치를 잃었다. 가려졌다 다시 보일 때까지 다시 붙이지 않는다.
@@ -101,18 +123,16 @@ export function createTerm(el: HTMLElement, o: TermOptions): TermView {
 
   return {
     snapshot(bytes, cols, rows, applied) {
-      queue.snapshotArrived();
-      queue.sync(() => {
-        term.reset();
-        pty = { cols, rows };
-        relayout();
-      });
-      queue.write(bytes);
-      // 앞 단계가 실패하면 쓰기 줄이 이 차례를 버려 applied를 부르지 않는다.
-      queue.sync(() => {
-        queue.recovered();
-        applied();
-      });
+      // reset·크기 맞추기·쓰기를 한 작업으로: 다 성공했을 때만 applied, 실패하면 쓰기 줄이 다시 그리기를 청한다(onRedraw).
+      queue.snapshot(
+        () => {
+          term.reset();
+          pty = { cols, rows };
+          relayout();
+        },
+        bytes,
+        applied,
+      );
     },
     output(bytes, drawn) {
       queue.write(bytes, drawn);
@@ -163,6 +183,7 @@ export function createTerm(el: HTMLElement, o: TermOptions): TermView {
     },
     dispose() {
       textarea?.removeEventListener('blur', o.onBlur);
+      for (const [target, type] of userEvents) target?.removeEventListener(type, markUser, true);
       detachInput();
       dropWebgl();
       term.dispose();

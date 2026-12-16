@@ -212,4 +212,35 @@ describe('xterm 쓰기 줄', () => {
     done.shift()!();
     assert.deepEqual(log, ['abcd', 'e']);
   });
+  // 잡는 결함: snapshot의 reset·크기 바꾸기나 쓰기가 실패해 대기열을 비운 뒤에도, 그 뒤에 넣은 '적용 끝' 표시가 돌아 그리지 못한
+  // 화면에서 입력이 풀린다.
+  it('snapshot은 reset·크기·쓰기를 한 작업으로 하고 다 성공했을 때만 done을 부르며, 실패하면 다시 그리기를 청한다', () => {
+    const log: string[] = [];
+    let redraw = 0;
+    const throwing = {
+      write: () => {
+        throw new Error('write data discarded');
+      },
+    };
+    const q1 = createTermQueue(throwing, () => (redraw += 1));
+    q1.snapshot(() => log.push('reset'), 'snap', () => log.push('done'));
+    assert.deepEqual(log, ['reset']);
+    assert.equal(redraw, 1);
+
+    const q2 = createTermQueue({ write: (_d, cb) => cb() }, () => (redraw += 1));
+    q2.snapshot(
+      () => {
+        throw new Error('reset 실패');
+      },
+      'snap',
+      () => log.push('done'),
+    );
+    q2.write('after');
+    assert.deepEqual(log, ['reset']);
+    assert.equal(redraw, 2);
+
+    const q3 = createTermQueue({ write: (_d, cb) => cb() });
+    q3.snapshot(() => log.push('reset'), 'snap', () => log.push('done'));
+    assert.deepEqual(log, ['reset', 'reset', 'done']);
+  });
 });

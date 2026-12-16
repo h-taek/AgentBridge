@@ -93,7 +93,7 @@ const sameSize = (a: Size | null, b: Size | null) => !!a && !!b && a.cols === b.
  * 입력 대기열 항목. 끌어 놓기는 받는 즉시 자리(input: null)를 잡고 경로를 받으면 채운다. focus는 그 키의 입력보다 먼저 나가고,
  * 크기는 보낼 때의 창 크기를 쓴다(기다리는 사이 바뀐 크기를 옛 크기로 덮지 않게).
  */
-type Out = { input: string | null } | { focus: true };
+type Out = { input: string | null } | { focus: true } | { reply: string };
 
 export class SessionController {
   sessionId: string | null;
@@ -241,11 +241,20 @@ export class SessionController {
     };
   }
 
-  /** core 연결이 끊겼다. 다시 붙어 새 snapshot을 그릴 때까지 입력을 보내지 않는다. */
+  /** core 연결이 끊겼다. 다시 붙어 새 snapshot을 그릴 때까지 입력을 보내지 않는다(적용 중인 snapshot의 완료도 무효). */
   connectionLost(): void {
-    if (!this.drawn) return;
     this.drawn = false;
     this.drawGen += 1;
+  }
+
+  /**
+   * 터미널 응답(커서 위치 응답 등 — 사용자 키가 아닌 xterm onData). snapshot을 적용한 뒤에는 focus의 크기 측정이나 끌어 놓기
+   * 자리를 기다리지 않고 보낸다.
+   */
+  reply(data: string): void {
+    if (this.disposed || !data) return;
+    this.outbox.push({ reply: data });
+    this.pump();
   }
 
   /** session.size. */
@@ -437,46 +446,55 @@ export class SessionController {
     }, retryDelay(this.failures));
   }
 
-  // 맨 앞 항목을 보낸다. 채워지지 않은 끌어 놓기 자리면 기다린다. focus는 답과 관계없이 빼고 다음으로.
-  // 입력은 답에 따라:
+  /** 보낼 수 있는 항목인가: 채워진 입력, 잴 크기가 있는 focus, 터미널 응답. */
+  private sendable(o: Out): boolean {
+    if ('input' in o) return o.input !== null;
+    if ('focus' in o) return !!this.fit && this.visible;
+    return true;
+  }
+
+  private drop(o: Out): void {
+    const i = this.outbox.indexOf(o);
+    if (i >= 0) this.outbox.splice(i, 1);
+  }
+
+  // 맨 앞 항목을 보낸다. 맨 앞이 채워지지 않은 끌어 놓기 자리나 크기를 기다리는 focus면 그 뒤 사용자 입력도 기다리고, 터미널
+  // 응답만 먼저 보낸다. focus는 그 순간의 창 크기로 보내고 답과 관계없이 뺀다.
+  // 입력·응답은 답에 따라:
   //   - 받음: 빼고 다음으로.
-  //   - core가 거절했고 그 뒤 다시 그렸거나 연결이 끊겼다(다시 붙는 사이 나가 core가 받지 않은 것): 맨 앞에 둔 채 다음
-  //     snapshot 뒤에 다시 보낸다.
+  //   - core가 거절했고 그 뒤 다시 그렸거나 연결이 끊겼다(다시 붙는 사이 나가 core가 받지 않은 것): 남겨 두고 다음 snapshot 뒤에
+  //     다시 보낸다.
   //   - 지금 그린 화면에서 core가 거절함(프로세스가 끝남 등): 버리고 다음으로.
-  //   - core가 내려가는 중(closing): 받지 않았으므로 맨 앞에 둔 채 다시 그릴 때까지 멈춘다.
+  //   - core가 내려가는 중(closing): 받지 않았으므로 남겨 두고 다시 그릴 때까지 멈춘다.
   //   - 끊긴 연결·시한: 들어갔는지 알 수 없어 다시 보내지 않는다. 끊김이면 다시 그릴 때까지 멈춘다.
   private pump(): void {
     const sessionId = this.sessionId;
     if (this.sending || !sessionId || !this.attach || !this.drawn || this.disposed) return;
     const head = this.outbox[0];
-    if (!head || ('input' in head && head.input === null)) return;
+    if (!head) return;
+    const item = this.sendable(head) ? head : this.outbox.find((o) => 'reply' in o);
+    if (!item) return;
     this.sending = true;
-    if ('focus' in head) {
-      const fit = this.fit;
-      if (!fit || !this.visible) {
-        // 크기를 잴 수 없다(가려짐). focus와 뒤 입력을 함께 붙잡고, 다시 보이면(layout) 그 크기로 보낸다.
-        this.sending = false;
-        return;
-      }
+    if ('focus' in item) {
+      const fit = this.fit!;
       this.told = fit;
       this.cancelFit();
       this.deps
         .focus(sessionId, fit.cols, fit.rows)
         .catch(noop)
         .finally(() => {
-          if (this.outbox[0] === head) this.outbox.shift();
+          this.drop(item);
           this.sending = false;
           this.pump();
         });
       return;
     }
+    const data = 'reply' in item ? item.reply : (item.input as string);
     const gen = this.drawGen;
     this.deps
-      .input(sessionId, encodeUtf8Base64(head.input as string))
+      .input(sessionId, encodeUtf8Base64(data))
       .then(
-        () => {
-          if (this.outbox[0] === head) this.outbox.shift();
-        },
+        () => this.drop(item),
         (e: unknown) => {
           const kind = errorKind(e);
           if (kind === 'closing') {
@@ -485,7 +503,7 @@ export class SessionController {
           }
           const rejected = kind !== undefined && !CLIENT_ERROR_KINDS.has(kind);
           if (rejected && !(this.drawn && gen === this.drawGen)) return;
-          if (this.outbox[0] === head) this.outbox.shift();
+          this.drop(item);
           if (kind === 'disconnected') this.drawn = false;
         },
       )

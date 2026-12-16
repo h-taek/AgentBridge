@@ -410,6 +410,40 @@ describe('세션 탭 컨트롤러', () => {
     expect(t.log.filter((l) => l.startsWith('focus') || l.startsWith('input'))).toEqual(['focus 120x40', 'input x']);
   });
 
+  // 잡는 결함: 연결이 끊긴 뒤 앞 snapshot의 적용이 끝나면 그 완료가 입력을 풀어, 다시 붙기 전 core로 입력이 나간다.
+  it('연결이 끊기면 적용 중인 snapshot의 완료는 입력을 풀지 않는다', async () => {
+    const t = setup();
+    const f = fakeAttach();
+    t.deps.attachSession = async () => f.a;
+    t.hold.snapshots = true;
+    const c = new SessionController(t.deps, t.screen, { sessionId: 's1' }, t.hooks, t.texts);
+    c.layout(true, { cols: 80, rows: 24 });
+    c.start();
+    await flush();
+    c.input('x');
+    c.connectionLost();
+    t.applied.shift()!();
+    await flush();
+    expect(t.log.filter((l) => l.startsWith('input'))).toEqual([]);
+  });
+
+  // 잡는 결함: 가려진 탭에서 focus가 크기를 기다리는 동안 터미널 응답(커서 위치 응답 등)까지 묶여, 하니스가 응답을 기다리며 멈춘다.
+  it('focus가 크기를 기다리는 동안에도 터미널 응답은 snapshot 적용 뒤 바로 보낸다', async () => {
+    const t = setup();
+    let release!: (a: SessionAttach) => void;
+    t.deps.attachSession = () => new Promise((r) => (release = r));
+    const c = new SessionController(t.deps, t.screen, { sessionId: 's1' }, t.hooks, t.texts);
+    c.layout(true, { cols: 80, rows: 24 });
+    c.start();
+    c.keyFocus();
+    c.input('x');
+    c.reply('\x1b[3;1R');
+    c.layout(false, null);
+    release(fakeAttach().a);
+    await flush();
+    expect(t.log.filter((l) => l.startsWith('focus') || l.startsWith('input'))).toEqual(['input \x1b[3;1R']);
+  });
+
   // 잡는 결함: 다른 화면이 같은 세션을 보는데도(닫아도 세션이 안 끝남) 묻거나, 판정하지 못했는데 묻는다(spec/02 2.2절).
   it('닫기 확인은 작업 중이고 다른 화면이 없을 때만 묻는다', () => {
     const s = { shuttingDown: false, removed: false, running: true };

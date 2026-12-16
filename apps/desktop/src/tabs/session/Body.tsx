@@ -128,6 +128,7 @@ export function SessionBody(props: {
       view = createTerm(el, {
         fontSize: settings.terminal.fontSize,
         onInput: (d) => ctl?.input(d),
+        onReply: (d) => ctl?.reply(d),
         onKey: () => ctl?.keyFocus(),
         onBlur: () => ctl?.blurred(),
         onRedraw: () => ctl?.redraw(),
