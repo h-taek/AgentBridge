@@ -182,6 +182,8 @@ class Viewer {
   private pickSub: vscode.Disposable | undefined;
   /** 선택창이 열려 있다(구독을 걸기 전 조회를 기다리는 동안 포함). */
   private pickOpen = false;
+  /** 선택창을 연 회차. 열 때와 닫을 때 올라, 지난 회차의 늦은 조회 결과가 적용되지 않게 한다. */
+  private pickEpoch = 0;
   private lastList = '';
   /** 웹뷰 세대. 다시 시도(retry)로 웹뷰가 바뀌면 올라가 진행 중이던 조회·확인 결과를 버리게 한다. */
   private gen = 0;
@@ -348,9 +350,10 @@ class Viewer {
       case 'pickSession': {
         const gen = this.gen;
         this.pickOpen = true;
-        await this.pushSessions(true);
-        // 조회를 기다리는 사이 선택창이 닫혔거나 웹뷰가 바뀌었으면 구독을 걸지 않는다.
-        if (gen !== this.gen || this.disposed || !this.pickOpen) return;
+        const epoch = ++this.pickEpoch;
+        await this.pushSessions(true, epoch);
+        // 조회를 기다리는 사이 선택창이 닫혔거나(다시 열렸어도 다른 회차) 웹뷰가 바뀌었으면 구독을 걸지 않는다.
+        if (gen !== this.gen || this.disposed || !this.pickOpen || epoch !== this.pickEpoch) return;
         this.pickSub ??= this.api.on('sessions.changed', () => void this.pushSessions(false));
         return;
       }
@@ -402,11 +405,12 @@ class Viewer {
   //
   // force가 아니면 목록이 실제로 달라졌을 때만 보낸다. 안 그러면 창이 열려 있는 내내 같은
   // 목록을 다시 그려 선택이 흔들린다.
-  private async pushSessions(force: boolean): Promise<void> {
+  private async pushSessions(force: boolean, epoch?: number): Promise<void> {
     if (this.disposed) return;
     const gen = this.gen;
     const sessions = await this.candidates();
     if (this.disposed || gen !== this.gen) return;
+    if (epoch !== undefined && epoch !== this.pickEpoch) return;
     this.sessions = sessions;
     if (this.chosen && !this.sessions.some((s) => s.sessionId === this.chosen)) {
       this.chosen = '';
@@ -420,6 +424,7 @@ class Viewer {
 
   private stopPick(): void {
     this.pickOpen = false;
+    this.pickEpoch += 1;
     this.pickSub?.dispose();
     this.pickSub = undefined;
   }
@@ -770,6 +775,8 @@ if (!SERVER_ORIGIN) {
   // 1단계 — 출처를 알려주는 API가 없어 웹뷰가 자기 출처를 직접 보고한다.
   let acked = false, tries = 0;
   window.addEventListener('message', (e) => {
+    // 익스텐션이 웹뷰로 보낸 것은 웹뷰 자기 출처로 온다(VS Code는 window.parent를 자기 자신으로 바꿔 두므로 발신 창으로는 못 가른다).
+    if (e.origin !== window.origin) return;
     const d = e.data || {};
     if (d.t === 'ack') { acked = true; return; }
     if (d.t === 'state') showState(d.detail || '', d.state === 'serverError');
@@ -810,7 +817,7 @@ if (!SERVER_ORIGIN) {
   let offTimer = 0;
   let pageState = 'loading';  // '' | 'loading' | 'missing' | 'serverError'
   let agent = false;
-  let picked = null;          // { el, rect }
+  let picked = null;          // { el, rect, nav } — nav는 짚은 때의 이동 번호
   let sessions = [];
   let sessionId = '';
   let picker = '';            // '' | 'modal' | 'drop' — 무엇이 열려 있나
@@ -1057,7 +1064,7 @@ if (!SERVER_ORIGIN) {
     if (!picked || !sessionId || send.disabled) return;
     // 답이 올 때까지 잠근다. 엔터와 클릭이 겹치면 같은 요소가 두 번 간다.
     send.disabled = true;
-    vs.postMessage({ t: 'send', sessionId: sessionId, el: picked.el, note: note.value, nav: navSeq });
+    vs.postMessage({ t: 'send', sessionId: sessionId, el: picked.el, note: note.value, nav: picked.nav });
   });
   note.addEventListener('keydown', (e) => {
     if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send.click(); }
@@ -1087,8 +1094,9 @@ if (!SERVER_ORIGIN) {
     typeof el.lineIsAncestor === 'boolean' && typeof el.selector === 'string' &&
     typeof el.tag === 'string' && typeof el.text === 'string';
   window.addEventListener('message', (e) => {
-    if (e.source === window.parent) {
-      // 익스텐션이 보낸 것.
+    if (e.source !== frame.contentWindow) {
+      // 익스텐션이 보낸 것 — 웹뷰 자기 출처에서 온 것만 받는다. 서버 출처(보는 페이지)나 그 밖의 출처는 버린다.
+      if (e.origin !== window.origin) return;
       const d = e.data || {};
       if (d.t === 'state') {
         pageState = d.state || '';
@@ -1131,7 +1139,7 @@ if (!SERVER_ORIGIN) {
       return;
     }
     // 안쪽(iframe)에서 온 것.
-    if (e.source !== frame.contentWindow || e.origin !== SERVER_ORIGIN) return;
+    if (e.origin !== SERVER_ORIGIN) return;
     const d = e.data || {};
     if (d.ab === 'ready') {
       gotReady = true;
@@ -1139,6 +1147,7 @@ if (!SERVER_ORIGIN) {
       // 호스트가 이 페이지를 viewer.resolve로 확인할 때까지 보내기를 닫아 둔다(pageConfirmed가 연다).
       ready = false;
       navSeq += 1;
+      setPanel(false); // 옛 페이지에서 짚은 요소는 새 페이지로 보내지 않는다
       state.hidden = true;
       pageState = '';
       fresh.hidden = true;
@@ -1156,10 +1165,11 @@ if (!SERVER_ORIGIN) {
       gotReady = false;
       clearTimeout(offTimer);
       ready = false;
+      setPanel(false); // 이동이 시작되면 열려 있던 요소 패널과 짚은 요소를 버린다
       step({ k: 'leave', y: typeof d.y === 'number' ? d.y : 0 });
     } else if (d.ab === 'pick') {
       if (!isEl(d.el) || !isRect(d.rect)) return;
-      picked = { el: d.el, rect: d.rect };
+      picked = { el: d.el, rect: d.rect, nav: navSeq };
       brief.textContent = TEXT.line + ' ' + d.el.line;
       detail.textContent = [
         TEXT.line + ' ' + d.el.line + (d.el.lineIsAncestor ? ' ' + TEXT.ancestor : ''),

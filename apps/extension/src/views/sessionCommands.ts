@@ -44,7 +44,7 @@ export async function deleteSessionCommand(api: CoreApi, ref?: SessionRef): Prom
   let message: string;
   if (plan.kind === 'subsession') {
     message = vscode.l10n.t(
-      'Delete sub-session "{0}"? Its record and conversation log are removed.',
+      'Delete sub-session "{0}"? Its record and conversation log are removed, including the harness\'s own copy.',
       session.name,
     );
   } else if (plan.childCount === 0) {

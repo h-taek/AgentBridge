@@ -7,6 +7,7 @@ import { strict as assert } from 'assert';
 import { buildViewerHtml, pageTitle, serveTarget, sourceTarget, isPickedElement, HtmlViewerProvider } from '../src/views/viewerPanel';
 import * as vscode from 'vscode';
 import { fakeCore } from './fakeCoreApi';
+import { runWebviewScript } from './webviewHarness';
 
 const ASSETS = {
   claude: 'https://webview/media/logos/claude.svg',
@@ -408,6 +409,31 @@ describe('views/viewerPanel — core 뷰어', () => {
     assert.equal(core.calls.some((c) => c.method === 'session.sendPrompt'), false);
   });
 
+  it('선택창을 닫았다 다시 연 뒤 지난 회차의 늦은 조회 결과는 적용도 구독도 하지 않는다', async () => {
+    const waiting: Array<(v: unknown[]) => void> = [];
+    const item = (id: string) => ({ ...sub1, sessionId: id, title: id });
+    const { core, posted, send } = mount({
+      'session.list': () => new Promise((r) => { waiting.push(r as never); }) as never,
+    });
+    send({ t: 'origin', origin });
+    await tick();
+    send({ t: 'pickSession' });
+    await tick();
+    send({ t: 'pickerClosed' });
+    send({ t: 'pickSession' });
+    await tick();
+    waiting[1]([item('second')]);
+    await tick();
+    waiting[0]([item('first')]);
+    await tick();
+    const lists = posted.filter((m) => m.t === 'sessions').map((m) => (m.list as Array<{ sessionId: string }>).map((x) => x.sessionId));
+    assert.deepEqual(lists, [['second']]);
+    const before = core.calls.filter((c) => c.method === 'session.list').length;
+    core.emit('sessions.changed', { workspaceId: 'w1' });
+    await tick();
+    assert.equal(core.calls.filter((c) => c.method === 'session.list').length - before, 1, '구독은 하나뿐이다');
+  });
+
   // ── 구독 수명 ──
   it('후보 조회를 기다리는 사이 선택창이 닫히면 sessions.changed 구독을 걸지 않는다', async () => {
     let release: (v: never[]) => void = () => undefined;
@@ -442,13 +468,6 @@ describe('views/viewerPanel — core 뷰어', () => {
     assert.equal(core.calls.filter((c) => c.method === 'session.list').length, before);
   });
 
-  // ── 웹뷰 스크립트의 메시지 경계(렌더된 스크립트 문구) ──
-  it('안쪽 메시지는 우리 iframe 창과 서버 출처에서 온 것만, 익스텐션 메시지는 부모 창에서 온 것만 받는다', () => {
-    const body = scriptBody(build(51234));
-    assert.match(body, /e\.source === window\.parent/);
-    assert.match(body, /e\.source !== frame\.contentWindow \|\| e\.origin !== SERVER_ORIGIN/);
-  });
-
   it('짚은 요소·좌표는 형태를 검사한 것만 받고, 이동 번호가 맞는 확인만 받는다', () => {
     const body = scriptBody(build(51234));
     assert.match(body, /if \(!isEl\(d\.el\) \|\| !isRect\(d\.rect\)\) return;/);
@@ -465,5 +484,79 @@ describe('views/viewerPanel — isPickedElement', () => {
     assert.equal(isPickedElement({ line: 1, lineIsAncestor: 'no', selector: 'a', tag: 'a', text: '' }), false);
     assert.equal(isPickedElement(null), false);
     assert.equal(isPickedElement('x'), false);
+  });
+});
+
+// ── 렌더된 웹뷰 스크립트의 메시지 처리기를 실제로 돌린다 ──
+describe('views/viewerPanel — 웹뷰 메시지 경계(실행)', () => {
+  const SERVER = 'http://127.0.0.1:51234';
+  const SELF = 'vscode-webview://abc';
+  const boot = () => runWebviewScript(scriptBody(buildViewerHtml(ASSETS, CSP, 51234, SERVER + '/docs/a.html')), SELF);
+  const state = (detail: string) => ({ t: 'state', state: 'serverError', detail });
+
+  it('웹뷰 자기 출처에서 온 익스텐션 메시지는 받는다 — 부모 창이 자기 자신이어도 발신 창으로 가르지 않는다', () => {
+    const h = boot();
+    h.dispatch({ source: {}, origin: SELF, data: state('받음') });
+    assert.equal(h.sets['msg.textContent'], '받음');
+  });
+
+  it('서버 출처의 메시지는 익스텐션 메시지로 받지 않는다', () => {
+    const h = boot();
+    h.dispatch({ source: {}, origin: SERVER, data: state('가짜') });
+    assert.equal(h.sets['msg.textContent'], undefined);
+  });
+
+  it('우리 iframe 창이 보낸 익스텐션 형식 메시지는 받지 않는다', () => {
+    const h = boot();
+    h.dispatch({ source: h.frameWin, origin: SELF, data: state('가짜') });
+    h.dispatch({ source: h.frameWin, origin: SERVER, data: state('가짜') });
+    assert.equal(h.sets['msg.textContent'], undefined);
+  });
+
+  it('iframe 메시지는 서버 출처에서 온 것만 받고(ready → pageReady), 다른 출처는 거른다', () => {
+    const h = boot();
+    h.dispatch({ source: h.frameWin, origin: 'https://evil.example', data: { ab: 'ready', url: '/x.html' } });
+    assert.equal(h.posted.length, 0);
+    h.dispatch({ source: h.frameWin, origin: SERVER, data: { ab: 'ready', url: '/x.html' } });
+    assert.deepEqual(h.posted.map((m) => m.t), ['pageReady']);
+    assert.equal(h.posted[0].url, '/x.html');
+  });
+
+  it('시작 단계의 ack·state도 웹뷰 자기 출처에서 온 것만 받는다', () => {
+    const h = runWebviewScript(scriptBody(buildViewerHtml(ASSETS, CSP)), SELF);
+    h.dispatch({ source: {}, origin: 'https://evil.example', data: state('가짜') });
+    assert.equal(h.sets['msg.textContent'], undefined);
+    h.dispatch({ source: {}, origin: SELF, data: state('받음') });
+    assert.equal(h.sets['msg.textContent'], '받음');
+  });
+
+  it('보내기 닫힘 — 페이지 이동이 시작되면(leave) 열려 있던 요소 패널을 닫는다', () => {
+    const SERVER = 'http://127.0.0.1:51234';
+    const h = runWebviewScript(scriptBody(buildViewerHtml(ASSETS, CSP, 51234, SERVER + '/docs/a.html')), 'vscode-webview://abc');
+    const el = { line: 4, lineIsAncestor: false, selector: 'p', tag: 'p', text: 't' };
+    h.dispatch({ source: h.frameWin, origin: SERVER, data: { ab: 'ready', url: '/docs/a.html' } });
+    h.dispatch({ source: h.frameWin, origin: SERVER, data: { ab: 'pick', el, rect: { x: 1, y: 1, w: 1, h: 1 } } });
+    assert.equal(h.sets['panel.hidden'], false);
+    h.dispatch({ source: h.frameWin, origin: SERVER, data: { ab: 'leave', y: 0 } });
+    assert.equal(h.sets['panel.hidden'], true);
+  });
+
+  it('새 페이지가 뜨면(ready) 옛 페이지에서 열려 있던 요소 패널을 닫는다', () => {
+    const SERVER = 'http://127.0.0.1:51234';
+    const h = runWebviewScript(scriptBody(buildViewerHtml(ASSETS, CSP, 51234, SERVER + '/docs/a.html')), 'vscode-webview://abc');
+    const el = { line: 4, lineIsAncestor: false, selector: 'p', tag: 'p', text: 't' };
+    h.dispatch({ source: h.frameWin, origin: SERVER, data: { ab: 'pick', el, rect: { x: 1, y: 1, w: 1, h: 1 } } });
+    assert.equal(h.sets['panel.hidden'], false);
+    h.dispatch({ source: h.frameWin, origin: SERVER, data: { ab: 'ready', url: '/docs/b.html' } });
+    assert.equal(h.sets['panel.hidden'], true);
+  });
+
+  it('짚은 요소가 형태에 맞지 않으면 패널을 열지 않는다', () => {
+    const h = boot();
+    h.dispatch({ source: h.frameWin, origin: SERVER, data: { ab: 'pick', el: { line: 'x' }, rect: { x: 1, y: 1, w: 1, h: 1 } } });
+    assert.equal(h.sets['brief.textContent'], undefined);
+    const el = { line: 4, lineIsAncestor: false, selector: 'p', tag: 'p', text: 't' };
+    h.dispatch({ source: h.frameWin, origin: SERVER, data: { ab: 'pick', el, rect: { x: 1, y: 1, w: 1, h: 1 } } });
+    assert.match(String(h.sets['brief.textContent']), /4$/);
   });
 });

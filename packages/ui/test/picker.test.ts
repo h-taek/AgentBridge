@@ -30,6 +30,11 @@ describe('viewerPicker 산출물', () => {
     assert.match(readFileSync(out, 'utf8'), /\.source !== parent/);
   });
 
+  it('mode 값과 scroll 좌표는 형태를 검사한 것만 받는다', () => {
+    assert.match(src(), /\.mode !== "agent" && \w+\.mode !== "read"/);
+    assert.match(src(), /typeof \w+\.y != ?"number"|typeof \w+\.y !== "number"/);
+  });
+
   it('밖으로 보낼 때 targetOrigin을 준다', () => {
     assert.match(readFileSync(out, 'utf8'), /parent\.postMessage\(\w+, \w+\)/);
   });

@@ -27,6 +27,8 @@ export function registerSidebar(context: vscode.ExtensionContext, api: CoreApi, 
   const openSettings = (): Thenable<unknown> => openSettingsFile(settingsFile);
   sub(
     api.on('notice', (n) => void notifications.showNotice(n, api, openSettings)),
+    // core가 내려가는 순간 옛 연결의 알림 번호와 단추를 버린다(재기동한 core는 notice-1부터 센다).
+    api.on('core.closing', () => notifications.connectionLost()),
     vscode.commands.registerCommand('agentbridge.openSettings', openSettings),
   );
 

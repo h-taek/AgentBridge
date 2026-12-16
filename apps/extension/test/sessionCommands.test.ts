@@ -37,6 +37,7 @@ describe('sessionCommands', () => {
     await deleteSessionCommand(core.api, { sessionId: 'sub' });
     const [message, options] = warned[0] as [string, { modal: boolean; detail: string }];
     assert.match(message, /Delete sub-session "Sub"/);
+    assert.match(message, /removed, including the harness's own copy\.$/);
     assert.equal(options.modal, true);
     assert.match(options.detail, /no longer be reopened in the harness/);
     assert.deepEqual(core.calls.find((c) => c.method === 'session.delete')?.params, { sessionId: 'sub' });

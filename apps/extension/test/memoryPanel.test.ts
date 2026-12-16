@@ -241,16 +241,20 @@ describe('MemoryPanelProvider — 정제 시한·웹뷰 폐기', () => {
     const errors: string[] = [];
     const win = vscode.window as unknown as Record<string, (m: string) => Promise<undefined>>;
     const real = { e: win.showErrorMessage, i: win.showInformationMessage };
+    const info: string[] = [];
     win.showErrorMessage = async (m) => { errors.push(m); return undefined; };
-    win.showInformationMessage = async () => undefined;
+    win.showInformationMessage = async (m) => { info.push(m); return undefined; };
     try {
       let goal = 'old';
       const { core, posted, provider } = mount({
         'context.get': () => ctx({ ir: ir(goal) as never }),
         'context.refine': () => { throw new CoreRequestError('시한을 넘겼다', 'timeout'); },
       });
+      const getsBefore = core.calls.filter((c) => c.method === 'context.get').length;
       await provider.runRefine();
       assert.deepEqual(errors, []);
+      assert.equal(info.length, 0, '시한 실패는 알림을 띄우지 않는다');
+      assert.equal(core.calls.filter((c) => c.method === 'context.get').length, getsBefore, '곧바로 다시 읽지 않는다');
       assert.deepEqual(posted.filter((m) => m.type === 'ir:refining').map((m) => m.active), [true, false]);
       goal = 'refined';
       core.emit('context.changed', { workspaceId: 'w1' });

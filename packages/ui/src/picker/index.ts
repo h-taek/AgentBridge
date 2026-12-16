@@ -89,6 +89,7 @@
     if (e.source !== parent) return; // 부모(뷰어 웹뷰)가 보낸 것만 — 페이지 안의 다른 프레임이 흉내 내지 못하게
     const d = e.data as { ab?: string; mode?: string; y?: number };
     if (d?.ab === 'mode') {
+      if (d.mode !== 'agent' && d.mode !== 'read') return;
       agent = d.mode === 'agent';
       if (!agent) {
         box.style.display = 'none';
@@ -98,7 +99,8 @@
     } else if (d?.ab === 'reload') {
       location.reload();
     } else if (d?.ab === 'scroll') {
-      const y = d.y ?? 0;
+      if (typeof d.y !== 'number' || !isFinite(d.y)) return;
+      const y = d.y;
       scrollTo(0, y);
       if (document.readyState !== 'complete') {
         addEventListener('load', () => scrollTo(0, y), { once: true });

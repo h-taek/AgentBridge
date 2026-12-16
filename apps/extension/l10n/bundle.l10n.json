@@ -100,7 +100,7 @@
   "The page is still being checked. Try again in a moment.": "The page is still being checked. Try again in a moment.",
   "AgentBridge: Refinement is taking a while. The result appears when it finishes.": "AgentBridge: Refinement is taking a while. The result appears when it finishes.",
   "AgentBridge: \"{0}\" is too large to attach. Files up to {1} MB can be attached.": "AgentBridge: \"{0}\" is too large to attach. Files up to {1} MB can be attached.",
-  "Delete sub-session \"{0}\"? Its record and conversation log are removed.": "Delete sub-session \"{0}\"? Its record and conversation log are removed.",
+  "Delete sub-session \"{0}\"? Its record and conversation log are removed, including the harness's own copy.": "Delete sub-session \"{0}\"? Its record and conversation log are removed, including the harness's own copy.",
   "Delete session \"{0}\"? Its sub-session \"{1}\" will also be removed.": "Delete session \"{0}\"? Its sub-session \"{1}\" will also be removed.",
   "Delete session \"{0}\"? Its {1} sub-sessions ({2}) will also be removed.": "Delete session \"{0}\"? Its {1} sub-sessions ({2}) will also be removed."
 }

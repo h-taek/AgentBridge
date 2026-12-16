@@ -48,6 +48,10 @@ const mutedKey = (kind: string): string => `notify.muted.${kind}`;
 
 let storage: vscode.Memento | undefined;
 const seen = new Set<string>();
+/** 가장 큰 알림 번호(notice-N의 N). 번호가 되돌아가면 core가 새로 떴다는 뜻이다. */
+let maxSeq = 0;
+/** core 연결 세대. 알림을 낸 연결이 바뀌면 올라가, 옛 알림의 늦은 단추가 새 연결로 가지 않게 한다. */
+let generation = 0;
 let cliNotFoundShown = false;
 
 export function init(state: vscode.Memento): void {
@@ -57,15 +61,32 @@ export function init(state: vscode.Memento): void {
 /** 새 core 연결이 시작됐다 — 알림 번호는 core마다 notice-1부터라 본 번호를 비운다. */
 export function resetSeen(): void {
   seen.clear();
+  maxSeq = 0;
 }
+
+/** 연결이 끊겼거나 core가 새로 떴다 — 본 번호를 비우고, 옛 연결이 낸 알림의 늦은 단추를 무효로 만든다. */
+export function connectionLost(): void {
+  resetSeen();
+  generation += 1;
+}
+
+const seqOf = (id: string): number => Number(/(\d+)$/.exec(id)?.[1] ?? NaN);
 
 const isMuted = (kind: NoticeKind): boolean => storage?.get<boolean>(mutedKey(kind), false) ?? false;
 
 /** core가 보낸 알림 하나를 보인다. 단추를 누르면 core에 알리고, 설정 파일 안내는 편집기로 연다. */
 export async function showNotice(n: NoticeEvent, api: CoreApi, openSettings: () => Thenable<unknown>): Promise<void> {
+  // 번호가 앞서 본 가장 큰 번호보다 작으면 새 core의 알림이다(재기동한 core는 notice-1부터 센다). onConnected가
+  // hello 직후의 상시 알림보다 늦게 불려도 옛 번호에 가려지지 않게, 여기서도 연결이 바뀐 것으로 본다.
+  const seq = seqOf(n.noticeId);
+  if (Number.isFinite(seq)) {
+    if (seq < maxSeq) connectionLost();
+    maxSeq = Math.max(maxSeq, seq);
+  }
   const plan = planNotice(n, seen, isMuted);
   if (!plan) return;
   seen.add(n.noticeId);
+  const issuedBy = generation;
   const buttons = plan.actions.map((a) => a.label);
   const show =
     plan.level === 'error' ? vscode.window.showErrorMessage
@@ -75,8 +96,14 @@ export async function showNotice(n: NoticeEvent, api: CoreApi, openSettings: () 
   if (!choice) return;
   const action = plan.actions.find((a) => a.label === choice);
   if (!action) return;
+  // 알림을 낸 연결이 이미 끊겼으면(core가 새로 떴으면) 그 알림의 단추는 새 연결로 보내지 않는다.
+  const stale = issuedBy !== generation;
   // '다시 보지 않기'는 core 단추 하나로 처리한다 — core에 알리는 것과 함께 이 화면의 전역 상태에도 남긴다.
   if (action.id === MUTE_ACTION) await storage?.update(mutedKey(n.kind), true);
+  if (stale) {
+    output.log(`notice: ${n.noticeId}의 단추는 끊긴 연결의 알림이라 보내지 않는다`);
+    return;
+  }
   try {
     await api.notice.action({ noticeId: n.noticeId, actionId: action.id });
   } catch (err) {

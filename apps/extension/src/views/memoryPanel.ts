@@ -137,6 +137,7 @@ export class MemoryPanelProvider implements vscode.WebviewViewProvider {
 
     this.postMessage({ type: 'ir:refining', active: true });
     const startedAt = Date.now();
+    let timedOut = false;
     try {
       // 요약 하니스 고르기·정제·IR 쓰기는 core가 한다(spec/03 8절). 실패·대체 하니스 안내는 core의 notice가 알린다.
       const result = await this.api.context.refine({ workspaceId });
@@ -153,16 +154,15 @@ export class MemoryPanelProvider implements vscode.WebviewViewProvider {
         // 시한을 넘겼을 뿐 core의 정제는 계속될 수 있다. 실패로 보이지 않고, 끝나면 context.changed가
         // 결과를 다시 그린다.
         output.log(`memoryPanel: refine request timed out — ${msg}`);
-        vscode.window.showInformationMessage(
-          vscode.l10n.t('AgentBridge: Refinement is taking a while. The result appears when it finishes.'),
-        );
+        timedOut = true;
       } else {
         output.warn(`memoryPanel: refine failed — ${msg}`);
         vscode.window.showErrorMessage(vscode.l10n.t('AgentBridge: Refine failed — {0}', msg));
       }
     } finally {
       this.postMessage({ type: 'ir:refining', active: false });
-      await this.sendIR();
+      // 시한 실패는 진행 표시만 끈다 — 정제는 core에서 계속될 수 있고, 끝나면 context.changed가 결과를 그린다.
+      if (!timedOut) await this.sendIR();
     }
   }
 

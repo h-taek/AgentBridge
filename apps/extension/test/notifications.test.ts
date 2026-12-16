@@ -2,7 +2,7 @@
 import { strict as assert } from 'assert';
 import * as vscode from 'vscode';
 import type { NoticeEvent } from '@agentbridge/ui/protocol';
-import { init, planNotice, showNotice, openSidebarOnFirstRun, resetSeen } from '../src/core/notifications';
+import { init, planNotice, showNotice, openSidebarOnFirstRun, resetSeen, connectionLost } from '../src/core/notifications';
 import { fakeCore } from './fakeCoreApi';
 
 const notice = (over: Partial<NoticeEvent> = {}): NoticeEvent => ({ noticeId: 'n1', kind: 'hook-failed', message: '훅 설치 실패', ...over });
@@ -42,6 +42,28 @@ describe('notifications.showNotice', () => {
     await showNotice(notice({ actions: [{ id: 'reinstall', label: '다시 설치' }] }), core.api, async () => undefined);
     assert.deepEqual(shown[0].slice(1), ['다시 설치']);
     assert.deepEqual(core.calls[0], { method: 'notice.action', params: { noticeId: 'n1', actionId: 'reinstall' } });
+  });
+
+  it('core가 새로 떠 번호가 되돌아가면(notice-3 뒤 notice-1) 새 core의 알림이 가려지지 않는다', async () => {
+    const core = fakeCore();
+    await showNotice(notice({ noticeId: 'notice-3', kind: 'hook-failed' }), core.api, async () => undefined);
+    await showNotice(notice({ noticeId: 'notice-1', kind: 'hook-failed' }), core.api, async () => undefined);
+    assert.equal(shown.length, 2);
+  });
+
+  it('알림을 낸 연결이 끊긴 뒤 누른 옛 알림의 단추는 새 연결로 notice.action을 보내지 않는다', async () => {
+    const core = fakeCore({ 'notice.action': () => ({}) });
+    let press: (v: string) => void = () => undefined;
+    win.showWarningMessage = (...a) => { shown.push(a); return new Promise((r) => { press = r as never; }) as never; };
+    const pending = showNotice(
+      notice({ noticeId: 'notice-9', kind: 'hook-failed', actions: [{ id: 'reinstall', label: '다시 설치' }] }),
+      core.api,
+      async () => undefined,
+    );
+    connectionLost();
+    press('다시 설치');
+    await pending;
+    assert.equal(core.calls.length, 0);
   });
 
   it('같은 알림 id는 두 번 보이지 않는다', async () => {
