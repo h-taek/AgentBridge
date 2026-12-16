@@ -15,8 +15,8 @@ export interface MenuOptions {
   minWidth?: number;
 }
 
-/** 확인 창의 줄. 글자만이거나, 하니스 점·이름·옆에 흐린 설명. */
-export type ConfirmLine = string | { label: string; detail?: string; harness?: Harness };
+/** 확인 창의 줄. 글자만이거나, 하니스 점·이름·옆에 흐린 설명, 또는 묶음 머리(한 창에 두 묶음을 모을 때). */
+export type ConfirmLine = string | { label: string; detail?: string; harness?: Harness } | { header: string };
 
 export interface ConfirmOptions {
   title: string;

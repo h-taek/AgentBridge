@@ -262,6 +262,8 @@ function ConfirmLayer(props: { state: ConfirmState }) {
               {(line) =>
                 typeof line === 'string' ? (
                   <li>{line}</li>
+                ) : 'header' in line ? (
+                  <li class="hd">{line.header}</li>
                 ) : (
                   <li>
                     <Show when={line.harness}>

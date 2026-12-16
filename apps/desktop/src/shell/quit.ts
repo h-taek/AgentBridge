@@ -2,13 +2,13 @@
 // - 뜨면 quit_generation으로 이 문서의 세대를 받아 quit_set_guard(true, 세대)로 가드를 건다. 문서 load 뒤 세대를 다시 읽어
 //   달라졌으면(커밋 처리보다 앞서 받은 세대) 다시 건다.
 // - quit:requested {id, reason}을 받으면 곧바로 quit_ack. false(마감 지남)면 확인 창 없이 가드만 다시 건다.
-// - 앱 설정 '닫기 전 확인'이 켜져 있고 모은 quitItem이 있으면 확인 창. 취소면 quit_cancel, 닫기면 beforeQuit 처리기와
-//   미뤄 둔 창 상태 저장을 마친 뒤 quit_continue. 설정이 꺼져 있어도 가드는 건다(세션 탭 detach를 마친 뒤 끝내야 한다, spec/03 7.4절).
+// - 앱 설정 '닫기 전 확인'이 켜져 있고 모은 quitItem이 있거나, 저장 못 한 수정(discardItem)이 있으면(설정과 상관없이)
+//   확인 창. 취소면 quit_cancel, 닫기면 beforeQuit 처리기와 미뤄 둔 창 상태 저장을 마친 뒤 quit_continue. 설정이 꺼져 있어도 가드는 건다(세션 탭 detach를 마친 뒤 끝내야 한다, spec/03 7.4절).
 import { listen } from '@tauri-apps/api/event';
 import { readAppSettings } from '../app_store/api';
 import { call } from '../invoke';
 import { flushSave, state } from '../state/store';
-import { collectQuitLines, confirmClosing } from './actions';
+import { collectDiscardLines, collectQuitLines, confirmClosing } from './actions';
 
 /**
  * 끝내기 전에 기다릴 처리기(세션 탭의 detach 등)에 주는 시간. 넘으면 기다리지 않고 끝낸다.
@@ -62,9 +62,9 @@ const defaultPrompt: QuitPrompt = {
     } catch {
       // 못 읽으면 켠 것으로 본다.
     }
-    if (!enabled) return true;
     const tabs = state.workspaces.flatMap((w) => Object.values(w.groups).flatMap((g) => g.tabs));
-    return confirmClosing(await collectQuitLines(tabs));
+    // 저장 못 한 수정은 설정과 상관없이 묻는다.
+    return confirmClosing(enabled ? await collectQuitLines(tabs) : [], await collectDiscardLines(tabs));
   },
 };
 

@@ -52,6 +52,16 @@ async function fresh() {
     quitItem: async (t) => (t.data.working ? { label: t.title, workspace: 'a', harness: 'claude' } : null),
     beforeClose: async () => false,
   });
+  // 편집기 탭의 가짜: data.band면 닫으면 사라질 수정이 있다.
+  registry.registerTabKind<{ path: string; band: boolean }>({
+    id: 'editor',
+    icon: 'file',
+    title: (t) => t.title,
+    Body: () => null,
+    serialize: (d) => d,
+    restore: (j) => j as { path: string; band: boolean },
+    discardItem: async (t) => (t.data.band ? { label: t.title, workspace: 'a' } : null),
+  });
   const store = await import('../state/store');
   const actions = await import('./actions');
   return { store, actions };
@@ -199,6 +209,78 @@ describe('closing several tabs', () => {
     expect(await actions.requestCloseTabs(['s2', 's3'])).toBe(true);
     expect(confirmCalls).toHaveLength(0);
     expect(openTabIds(store)).toEqual([]);
+  });
+});
+
+describe('closing unsaved edits', () => {
+  const lineLabels = (o: unknown) =>
+    (o as { list: ({ label: string } | { header: string })[] }).list.map((l) => ('header' in l ? `#${l.header}` : l.label));
+
+  // 잡는 결함: 앱 설정 '닫기 전 확인'을 끄면 바깥 변경과 어긋난 내 수정이 묻지도 않고 버려진다(VS Code는 늘 묻는다).
+  it('asks before discarding edits even when confirm-before-close is off', async () => {
+    const { store, actions } = await fresh();
+    settings.confirmClose = false;
+    store.openWorkspace('/ws/a');
+    store.openTab('/ws/a', { id: 'e1', kind: 'editor', title: 'x.ts', data: { path: '/ws/a/x.ts', band: true } });
+    answer = 'cancel';
+
+    expect(await actions.requestCloseTabs(['e1'])).toBe(false);
+    expect(confirmCalls).toHaveLength(1);
+    expect(lineLabels(confirmCalls[0])).toEqual(['x.ts']);
+    expect(store.state.workspaces[0].groups[store.state.workspaces[0].focusGroupId].tabs.map((t) => t.id)).toEqual(['e1']);
+  });
+
+  // 잡는 결함: 일하는 세션과 버릴 수정이 함께 있으면 확인 창이 두 번 뜨거나 한쪽 줄이 빠진다(spec/02 2.2절: 한 창에 모은다).
+  it('puts working sessions and unsaved edits in one dialog with a header each', async () => {
+    const { store, actions } = await fresh();
+    store.openWorkspace('/ws/a');
+    store.openTab('/ws/a', { id: 's1', kind: 'session', title: 's1', data: { sessionId: 's1', working: true } });
+    store.openTab('/ws/a', { id: 'e1', kind: 'editor', title: 'x.ts', data: { path: '/ws/a/x.ts', band: true } });
+    store.openTab('/ws/a', { id: 'e2', kind: 'editor', title: 'y.ts', data: { path: '/ws/a/y.ts', band: false } });
+    answer = 'cancel';
+
+    expect(await actions.requestCloseWorkspaces(['/ws/a'])).toBe(false);
+    expect(confirmCalls).toHaveLength(1);
+    const { t } = await import('../i18n');
+    expect(lineLabels(confirmCalls[0])).toEqual([
+      `#${t('shell.close.sessionsHeader')}`,
+      's1',
+      `#${t('shell.close.discardsHeader')}`,
+      'x.ts',
+    ]);
+  });
+
+  // 잡는 결함: 창 닫기(⌘Q)에서 설정이 꺼져 있으면 버릴 수정을 묻지 않고 끝낸다.
+  it('asks on quit when confirm-before-close is off', async () => {
+    const { store } = await fresh();
+    const { startQuitGuard } = await import('./quit');
+    settings.confirmClose = false;
+    store.openWorkspace('/ws/a');
+    store.openTab('/ws/a', { id: 'e1', kind: 'editor', title: 'x.ts', data: { path: '/ws/a/x.ts', band: true } });
+    answer = 'cancel';
+    let request: (id: number) => void = () => {};
+    const calls: string[] = [];
+    startQuitGuard(
+      {
+        generation: async () => 1,
+        setGuard: async () => true,
+        ack: async () => true,
+        cancel: async (id) => void calls.push(`cancel:${id}`),
+        proceed: async (id) => void calls.push(`continue:${id}`),
+        onRequested: async (fn) => {
+          request = fn;
+          return () => {};
+        },
+      },
+      undefined,
+      { readyState: 'complete', defaultView: null } as unknown as Document,
+    );
+    await flush();
+    request(1);
+    for (let i = 0; i < 5; i++) await flush();
+    expect(confirmCalls).toHaveLength(1);
+    expect(lineLabels(confirmCalls[0])).toEqual(['x.ts']);
+    expect(calls).toEqual(['cancel:1']);
   });
 });
 

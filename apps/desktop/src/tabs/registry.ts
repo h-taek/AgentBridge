@@ -21,6 +21,11 @@ export interface TabKind<D = unknown> {
   beforeClose?(tab: Tab & { data: D }): Promise<boolean>;
   /** 창 닫기·탭 여럿 닫기 확인에 모을 줄(작업 중인 세션). 없으면 null. harness가 있으면 줄 앞에 하니스 점을 그린다. */
   quitItem?(tab: Tab & { data: D }): Promise<{ label: string; workspace: string; harness?: Harness } | null>;
+  /**
+   * 닫으면 사라질, 저장하지 못한 수정(편집기 탭의 바깥 변경 띠). 없으면 null. 앱 설정 '닫기 전 확인'과 상관없이 탭 하나·여럿·창
+   * 닫기에서 모아 묻는다(VS Code처럼 저장 못 한 수정은 늘 묻는다).
+   */
+  discardItem?(tab: Tab & { data: D }): Promise<{ label: string; workspace: string } | null>;
 }
 
 export function defineTabKind<D>(kind: TabKind<D>): TabKind<D> {

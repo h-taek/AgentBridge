@@ -147,6 +147,15 @@
 .dlg li .dt {
   color: var(--dim2);
 }
+.dlg li.hd {
+  height: auto;
+  padding: 8px 0 3px;
+  font-size: 11.5px;
+  color: var(--dim2);
+}
+.dlg li.hd:first-child {
+  padding-top: 0;
+}
 .dlg .bt {
   display: flex;
   justify-content: flex-end;
