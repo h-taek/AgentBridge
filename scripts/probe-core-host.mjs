@@ -19,6 +19,7 @@ let nextId = 1;
 const waiting = new Map();
 const events = [];
 let screen = '';
+let screenAll = ''; // 확인 창 세기용(잘리지 않음)
 let sessionId = null;
 
 conn.on('data', (d) => {
@@ -37,6 +38,7 @@ conn.on('data', (d) => {
     if (msg.method === 'session.output' && msg.params?.sessionId === sessionId) {
       const text = Buffer.from(msg.params.dataBase64, 'base64').toString('utf8');
       screen = (screen + text).slice(-20000);
+      screenAll += text;
       answerQueries(text);
       answerTrust();
       continue;
@@ -72,12 +74,14 @@ function answerQueries(text) {
 // 사람이 하던 폴더 신뢰 확인(claude의 '이 폴더를 신뢰하는가'·'--add-dir 폴더를 더할까')에 '예'로 답한다.
 let trustAnswered = 0;
 function answerTrust() {
-  const tail = plain(screen.slice(-4000)).replace(/\s+/g, '');
-  const asks = (tail.match(/Yes,Itrustthisfolder|Yes,addit|Trustandcontinue/g) || []).length;
+  const tail = plain(screenAll).replace(/\s+/g, '');
+  const asks = (tail.match(/Yes,Itrustthisfolder|Yes,addit|Trustandcontinue|Trustallandcontinue/g) || []).length;
   if (asks > trustAnswered) {
     trustAnswered = asks;
-    // claude는 '아니오'가 기본 선택이라 한 칸 내리고, codex는 '신뢰'가 기본이라 바로 Enter.
-    const down = /Trustandcontinue/.test(tail) ? '' : '\x1b[B';
+    // claude는 '아니오'가, codex 훅 검토는 '검토'가 기본 선택이라 한 칸 내리고, codex 폴더 신뢰는 '신뢰'가 기본이라 바로 Enter.
+    const last = tail.slice(tail.search(/(Yes,Itrustthisfolder|Yes,addit|Trustandcontinue|Trustallandcontinue)(?!.*(Yes,Itrustthisfolder|Yes,addit|Trustandcontinue|Trustallandcontinue))/));
+    // codex 훅 검토는 응용 커서 모드라 화살표 대신 번호 키로 고른다.
+    const down = /^Trustandcontinue/.test(last) ? '' : /^Trustallandcontinue/.test(last) ? '2' : '\x1b[B';
     setTimeout(() => {
       if (down) call('session.input', { sessionId, dataBase64: Buffer.from(down).toString('base64') }).catch(() => {});
       setTimeout(() => {
