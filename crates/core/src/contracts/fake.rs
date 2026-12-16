@@ -271,9 +271,16 @@ impl SubagentOps for FakeSubagentOps {
         _core: Core,
         _ws: String,
         session_id: String,
-    ) -> BoxFuture<'static, Result<(), CoreError>> {
-        self.cleaned.lock().expect("fake").push(session_id);
-        Box::pin(async { Ok(()) })
+    ) -> BoxFuture<'static, Result<crate::protocol::SubReceipt, CoreError>> {
+        self.cleaned.lock().expect("fake").push(session_id.clone());
+        Box::pin(async move {
+            Ok(crate::protocol::SubReceipt {
+                name: session_id.clone(),
+                isolated: false,
+                ok: true,
+                text: format!("{session_id}을 정리했다."),
+            })
+        })
     }
     fn subs_of(
         &self,

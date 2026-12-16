@@ -301,6 +301,25 @@ pub struct SessionSendPromptParams {
     pub text: String,
 }
 
+/// `session.delete`의 답: 7단계에서 정리한 서브마다 영수증 하나(서브가 없으면 빈 목록). 정리에 실패하면 삭제 전체가
+/// 오류이므로 여기에는 성공한 정리만 있다.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionDeleteResult {
+    pub receipts: Vec<SubReceipt>,
+}
+
+/// 서브 정리 영수증(spec/02 4.13절). `text`는 `agent close`가 내는 영수증 문장 그대로다.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct SubReceipt {
+    pub name: String,
+    /// 지운 worktree나 브랜치가 있었는가.
+    pub isolated: bool,
+    pub ok: bool,
+    pub text: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct SessionClosePlanResult {

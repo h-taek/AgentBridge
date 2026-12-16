@@ -72,7 +72,12 @@ export async function deleteSessionCommand(api: CoreApi, ref?: SessionRef): Prom
 
   // 하니스 쪽 삭제와 서브 정리(worktree·브랜치)는 core가 한 번에 한다. 전부 되거나 전부 안 된다.
   try {
-    await api.session.delete({ sessionId: session.sessionId });
+    const { receipts } = await api.session.delete({ sessionId: session.sessionId });
+    // 영수증은 무엇이 사라졌고 어떻게 되살리는지를 담는다(강제로 지워도 커밋은 남는다). 격리를 쓴 서브만 알린다.
+    const shown = receipts.filter((r) => r.isolated);
+    if (shown.length > 0) {
+      void vscode.window.showInformationMessage(shown.map((r) => r.text).join('\n'), { modal: false });
+    }
   } catch (err) {
     const reason = err instanceof Error ? err.message : String(err);
     output.warn(`session delete failed — ${reason}`);

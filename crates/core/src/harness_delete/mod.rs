@@ -28,7 +28,7 @@ use crate::error::{CoreError, ErrorKind};
 use crate::fsutil::atomic_write;
 use crate::harness::Harness;
 use crate::paths::HomeEnv;
-use crate::protocol::{Empty, Event, SessionRef, methods};
+use crate::protocol::{Event, SessionDeleteResult, SessionRef, SubReceipt, methods};
 use crate::registry::Registry;
 use crate::workspace_store;
 
@@ -610,7 +610,7 @@ fn is_running(core: &Core, sid: &str) -> bool {
 }
 
 /// 세션 하나를 지운다(spec/03 7.6절 1~7단계).
-pub async fn delete_session(core: &Core, sid: &str) -> Result<(), CoreError> {
+pub async fn delete_session(core: &Core, sid: &str) -> Result<SessionDeleteResult, CoreError> {
     if !valid_session_id(sid) {
         return Err(CoreError::invalid(format!(
             "세션 id 형식이 아니다: {sid:?}"
@@ -624,7 +624,8 @@ pub async fn delete_session(core: &Core, sid: &str) -> Result<(), CoreError> {
         .session(sid)
         .run(|| async move { delete_in_lane(&core2, &ws2, sid).await })
         .await??;
-    finish(core, Some(&ws), sid).await
+    let receipts = finish(core, Some(&ws), sid).await?;
+    Ok(SessionDeleteResult { receipts })
 }
 
 /// 1~6단계. 세션 줄 안에서 부른다.
@@ -758,7 +759,8 @@ async fn delete_in_lane(core: &Core, ws: &str, sid: &str) -> Result<(), CoreErro
 
 /// 7단계: 서브 정리 → 세션 폴더 삭제 → 기록 삭제 → `trash/<id>/` 삭제 → `session.removed`·`sessions.changed`. 어느 하나가
 /// 실패하면 거기서 멈추고 `trash/`와 기록을 남겨 다음에 뜰 때 이어서 한다(정리에 실패한 서브는 살아 있는 이름으로 남는다).
-async fn finish(core: &Core, ws: Option<&str>, sid: &str) -> Result<(), CoreError> {
+async fn finish(core: &Core, ws: Option<&str>, sid: &str) -> Result<Vec<SubReceipt>, CoreError> {
+    let mut receipts = vec![];
     if let Some(ws) = ws {
         let meta = match workspace_store::get_session(core.paths(), ws, sid) {
             Ok(m) => Some(m),
@@ -779,7 +781,8 @@ async fn finish(core: &Core, ws: Option<&str>, sid: &str) -> Result<(), CoreErro
                     .await?
             };
             for s in subs {
-                ops.cleanup(core.clone(), ws.to_owned(), s.clone())
+                let receipt = ops
+                    .cleanup(core.clone(), ws.to_owned(), s.clone())
                     .await
                     .map_err(|e| {
                         CoreError::new(
@@ -790,6 +793,7 @@ async fn finish(core: &Core, ws: Option<&str>, sid: &str) -> Result<(), CoreErro
                             ),
                         )
                     })?;
+                receipts.push(receipt);
             }
             crash(core, CrashPoint::AfterSubCleanup)?;
             match std::fs::remove_dir_all(core.paths().session_dir(ws, sid)) {
@@ -814,7 +818,7 @@ async fn finish(core: &Core, ws: Option<&str>, sid: &str) -> Result<(), CoreErro
     if let Some(ws) = ws {
         core.session_meta_changed(ws);
     }
-    Ok(())
+    Ok(receipts)
 }
 
 // ─── 뜰 때 복구 ───
@@ -879,15 +883,17 @@ async fn recover_one(core: &Core, sid: &str) -> Result<(), CoreError> {
         }
     }
     if committed {
-        return finish(core, locate(core, sid)?.as_deref(), sid).await;
+        // 뜰 때 이어 한 삭제는 보낼 화면이 없어 영수증을 버린다.
+        return finish(core, locate(core, sid)?.as_deref(), sid)
+            .await
+            .map(|_| ());
     }
     restore_and_drop(&trash, &rec.moves)
 }
 
 pub fn register(r: &mut Registry) {
     r.handle::<methods::SessionDelete, _, _>(|ctx, p| async move {
-        delete_session(&ctx.core, &p.session_id).await?;
-        Ok(Empty {})
+        delete_session(&ctx.core, &p.session_id).await
     });
 }
 

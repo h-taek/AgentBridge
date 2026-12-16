@@ -47,7 +47,7 @@ methods! {
     SessionSendPrompt => "session.sendPrompt": SessionSendPromptParams => Empty;
     SessionClosePlan => "session.closePlan": SessionRef => SessionClosePlanResult;
     SessionRename => "session.rename": SessionRenameParams => Empty;
-    SessionDelete => "session.delete": SessionRef => Empty;
+    SessionDelete => "session.delete": SessionRef => SessionDeleteResult;
     SessionList => "session.list": WorkspaceRef => Vec<SessionListItem>;
 
     AttachmentSave => "attachment.save": AttachmentSaveParams => PathResult;
@@ -166,6 +166,7 @@ pub(super) fn export_types(cfg: &ts_rs::Config) -> Result<(), ts_rs::ExportError
         SessionSizeParams,
         SessionSendPromptParams,
         SessionClosePlanResult,
+        SessionDeleteResult,
         SessionRenameParams,
         WorkspaceRef,
         SessionListItem,

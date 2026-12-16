@@ -211,7 +211,8 @@ async fn claude_delete_removes_all_copies() {
     let (mut host, ws) = rig.host(true).await;
     let (sid, _) = rig.create(&mut host, "claude", json!({})).await;
     let h = Harn::claude(rig.home.path(), &sid);
-    delete(&mut host, &sid).await.unwrap();
+    let reply = delete(&mut host, &sid).await.unwrap();
+    assert_eq!(reply, json!({ "receipts": [] }), "서브가 없으면 빈 목록");
     assert_deleted(&rig, &ws, &sid, &h);
     assert!(rig.pty.last().fake().was_terminated(), "도는 세션을 끝낸다");
     let ev = host
@@ -342,7 +343,8 @@ fn git(dir: &Path, args: &[&str]) {
     assert!(s.status.success(), "{}", String::from_utf8_lossy(&s.stderr));
 }
 
-// 잡는 결함: 메인을 지울 때 그 서브를 정리하지 않아 서브 PTY·worktree·브랜치가 남거나, 서브 기록만 남는다.
+// 잡는 결함: 메인을 지울 때 그 서브를 정리하지 않아 서브 PTY·worktree·브랜치가 남거나, 서브 기록만 남거나,
+// 지운 격리 서브의 영수증을 답에 싣지 않아 화면이 무엇이 사라졌는지 알리지 못한다.
 // 기대값 출처: spec/03 7.6절 7단계, spec/02 4.13절 '정리 시점'.
 #[tokio::test(flavor = "multi_thread")]
 async fn main_delete_cleans_subs() {
@@ -383,7 +385,17 @@ async fn main_delete_cleans_subs() {
         .unwrap()
         .to_owned();
 
-    delete(&mut host, &main).await.unwrap();
+    let reply = delete(&mut host, &main).await.unwrap();
+    let receipts = reply["receipts"].as_array().expect("receipts 배열");
+    assert_eq!(receipts.len(), 1, "{reply}");
+    assert_eq!(receipts[0]["name"], "golden-gate");
+    assert_eq!(receipts[0]["isolated"], true);
+    assert_eq!(receipts[0]["ok"], true);
+    let text = receipts[0]["text"].as_str().unwrap();
+    assert!(
+        text.contains("golden-gate을 정리했다") && text.contains("agentbridge/golden-gate"),
+        "{text}"
+    );
     assert!(sub_pty.fake().was_terminated(), "서브 PTY를 끝낸다");
     assert!(!tree.exists(), "서브 worktree를 지운다");
     let out = std::process::Command::new("git")

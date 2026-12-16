@@ -232,14 +232,14 @@ pub trait CompactionTrigger: Send + Sync {
 // ─── 서브 (B4-1 구현·사용) ───
 
 pub trait SubagentOps: Send + Sync {
-    /// 서브 하나 정리(spec/02 4.13절). 그 서브의 세션 줄을 구현이 잡는다. 부른 쪽은 세션 줄을 쥐지 않은 채 부른다
+    /// 서브 하나 정리(spec/02 4.13절). 정리가 끝까지 가면 영수증을, 멈추면 영수증 글을 담은 오류를 돌려준다. 그 서브의 세션 줄을 구현이 잡는다. 부른 쪽은 세션 줄을 쥐지 않은 채 부른다
     /// (메인 삭제는 메인 세션 줄을 놓은 뒤 서브마다 부른다 — 모듈 머리말의 삭제 줄 순서).
     fn cleanup(
         &self,
         core: Core,
         workspace_id: String,
         session_id: String,
-    ) -> BoxFuture<'static, Result<(), CoreError>>;
+    ) -> BoxFuture<'static, Result<crate::protocol::SubReceipt, CoreError>>;
     /// 메인 세션의 서브 id 목록.
     fn subs_of(
         &self,

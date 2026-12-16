@@ -6,25 +6,28 @@ import { fakeCore, listItem } from './fakeCoreApi';
 
 describe('sessionCommands', () => {
   const win = vscode.window as unknown as Record<string, (...a: unknown[]) => Promise<unknown>>;
-  const real = { w: win.showWarningMessage, i: win.showInputBox, e: win.showErrorMessage };
+  const real = { w: win.showWarningMessage, i: win.showInputBox, e: win.showErrorMessage, n: win.showInformationMessage };
   let warned: unknown[][];
   let answer: string | undefined;
   let input: string | undefined;
   let errors: string[];
+  let infos: string[];
   beforeEach(() => {
     warned = [];
     errors = [];
+    infos = [];
     answer = 'Delete';
     input = undefined;
     win.showWarningMessage = async (...a) => { warned.push(a); return answer; };
     win.showInputBox = async () => input;
     win.showErrorMessage = async (m) => { errors.push(String(m)); return undefined; };
+    win.showInformationMessage = async (m) => { infos.push(String(m)); return undefined; };
   });
-  afterEach(() => { win.showWarningMessage = real.w; win.showInputBox = real.i; win.showErrorMessage = real.e; });
+  afterEach(() => { win.showWarningMessage = real.w; win.showInputBox = real.i; win.showErrorMessage = real.e; win.showInformationMessage = real.n; });
 
   const impl = (extra: Parameters<typeof fakeCore>[0] = {}): Parameters<typeof fakeCore>[0] => ({
     'session.list': () => [listItem('main', { title: 'Main' }), listItem('sub', { title: 'Sub', parentSessionId: 'main' })],
-    'session.delete': () => ({}),
+    'session.delete': () => ({ receipts: [] }),
     'session.rename': () => ({}),
     ...extra,
   });
@@ -56,6 +59,26 @@ describe('sessionCommands', () => {
     const core = fakeCore(impl({ 'session.delete': () => { throw new Error('agy 대화를 다른 곳에서 쓰고 있다'); } }));
     await deleteSessionCommand(core.api, { sessionId: 'main' });
     assert.match(errors[0], /agy 대화를 다른 곳에서 쓰고 있다/);
+  });
+
+  it('격리 서브의 영수증 문장만 줄바꿈으로 이어 알림 하나로 보이고, 격리 없는 영수증은 알리지 않는다', async () => {
+    const receipts = [
+      { name: 'golden-gate', isolated: true, ok: true, text: 'golden-gate을 정리했다 — 파일 2개 변경(+3/-1).' },
+      { name: 'plain', isolated: false, ok: true, text: 'plain을 정리했다.' },
+      { name: 'bay', isolated: true, ok: true, text: 'bay를 정리했다 — 변경 내역을 못 읽었다.' },
+    ];
+    const core = fakeCore(impl({ 'session.delete': () => ({ receipts }) }));
+    await deleteSessionCommand(core.api, { sessionId: 'main' });
+    assert.deepEqual(infos, [`${receipts[0].text}\n${receipts[2].text}`]);
+  });
+
+  it('영수증이 없거나 격리 서브가 없으면 알림을 띄우지 않는다', async () => {
+    const plain = [{ name: 'plain', isolated: false, ok: true, text: 'plain을 정리했다.' }];
+    for (const receipts of [[], plain]) {
+      const core = fakeCore(impl({ 'session.delete': () => ({ receipts }) }));
+      await deleteSessionCommand(core.api, { sessionId: 'main' });
+    }
+    assert.deepEqual(infos, []);
   });
 
   it('이름 바꾸기는 입력받은 이름을 session.rename으로 보낸다', async () => {

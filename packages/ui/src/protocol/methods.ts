@@ -34,6 +34,7 @@ import type { SearchQueryResult } from "./SearchQueryResult";
 import type { SessionClosePlanResult } from "./SessionClosePlanResult";
 import type { SessionCreateParams } from "./SessionCreateParams";
 import type { SessionCreateResult } from "./SessionCreateResult";
+import type { SessionDeleteResult } from "./SessionDeleteResult";
 import type { SessionDetachResult } from "./SessionDetachResult";
 import type { SessionInputParams } from "./SessionInputParams";
 import type { SessionListItem } from "./SessionListItem";
@@ -71,7 +72,7 @@ export type RequestMap = {
   "session.sendPrompt": { params: SessionSendPromptParams; result: Empty };
   "session.closePlan": { params: SessionRef; result: SessionClosePlanResult };
   "session.rename": { params: SessionRenameParams; result: Empty };
-  "session.delete": { params: SessionRef; result: Empty };
+  "session.delete": { params: SessionRef; result: SessionDeleteResult };
   "session.list": { params: WorkspaceRef; result: Array<SessionListItem> };
   "attachment.save": { params: AttachmentSaveParams; result: PathResult };
   "board.get": { params: Empty; result: Board };

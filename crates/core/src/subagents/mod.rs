@@ -1135,7 +1135,7 @@ impl SubagentOps for Ops {
         core: Core,
         workspace_id: String,
         session_id: String,
-    ) -> BoxFuture<'static, Result<(), CoreError>> {
+    ) -> BoxFuture<'static, Result<crate::protocol::SubReceipt, CoreError>> {
         Box::pin(async move {
             let meta = workspace_store::get_session(core.paths(), &workspace_id, &session_id)?;
             let name = meta
@@ -1143,7 +1143,12 @@ impl SubagentOps for Ops {
                 .ok_or_else(|| CoreError::invalid(format!("서브가 아니다: {session_id}")))?;
             let r = cleanup_sub(&core, &workspace_id, &session_id, &name).await?;
             if r.ok {
-                Ok(())
+                Ok(crate::protocol::SubReceipt {
+                    name: r.name.clone(),
+                    isolated: r.isolated,
+                    ok: true,
+                    text: cleanup::render(&r),
+                })
             } else {
                 Err(CoreError::failed(cleanup::render(&r)))
             }
