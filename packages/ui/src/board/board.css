@@ -1,4 +1,4 @@
-/* 캐릭터 보드 CSS. 익스텐션 웹뷰와 데스크톱 홈이 같이 쓴다. VS Code 색 변수(--vscode-*)는 호스트가 준다 — 익스텐션은 VS Code가, 데스크톱은 Dark Modern 값을 홈 화면이 채운다. */
+/* 캐릭터 보드 CSS. 익스텐션 웹뷰와 데스크톱 홈이 같이 쓴다. 모든 규칙은 .board-view 아래에 둔다 — 호스트 앱의 .card 같은 이름과 겹치지 않게. VS Code 색 변수(--vscode-*)는 호스트가 준다 — 익스텐션은 VS Code가, 데스크톱은 Dark Modern 값을 홈 화면이 채운다. */
 .board-view {
   --board-run: var(--vscode-charts-blue, #5cc8ff);
   --board-wait: var(--vscode-charts-red, #ff5f57);
@@ -42,16 +42,17 @@
   overflow-x: hidden;
   overflow-y: auto;
 }
-/* 판 크기를 알리는 칸. 판을 키우고 줄일 때(transform) 스크롤 길이는 줄인 크기를 따라가야 해서 한 겹 둔다. */
-.board-sizer { position: relative; }
-.board-canvas { position: relative; transform-origin: 0 0; }
-.board-canvas svg { position: absolute; left: 0; top: 0; }
-.edge { fill: var(--ws, var(--board-edge)); }
-.fill { fill: var(--board-box); }
-.clear { fill: var(--board-bg); }
+/* 판 크기를 알리는 칸. 판을 키우고 줄일 때(transform) 스크롤 길이는 보이는 크기를 따라가야 해서 한 겹 둔다.
+   줄이기 전 크기의 판이 칸 밖으로 넘친 부분은 잘라 스크롤 영역에 넣지 않는다. */
+.board-view .board-sizer { position: relative; overflow: hidden; }
+.board-view .board-canvas { position: relative; transform-origin: 0 0; }
+.board-view .board-canvas svg { position: absolute; left: 0; top: 0; }
+.board-view .edge { fill: var(--ws, var(--board-edge)); }
+.board-view .fill { fill: var(--board-box); }
+.board-view .clear { fill: var(--board-bg); }
 /* 워크스페이스 이름표 — 박스 위 선에 붙어 아래로 내려오는 꼬리표. 첫 카드 윗부분에 겹친다. 아래 두
    모서리를 한 픽셀(3px) 계단으로 깎는다. 글자는 바탕색이라 테마가 밝으면 흰 글자가 된다. */
-.ws {
+.board-view .ws {
   position: absolute;
   z-index: 2;
   box-sizing: border-box;
@@ -65,9 +66,9 @@
   clip-path: polygon(0 0, 100% 0, 100% calc(100% - 3px), calc(100% - 3px) calc(100% - 3px),
     calc(100% - 3px) 100%, 3px 100%, 3px calc(100% - 3px), 0 calc(100% - 3px));
 }
-.ws > span { display: block; overflow: hidden; text-overflow: ellipsis; cursor: text; }
+.board-view .ws > span { display: block; overflow: hidden; text-overflow: ellipsis; cursor: text; }
 /* 이름 바로 고치기 입력칸 (spec/05 §8) */
-.rename {
+.board-view .rename {
   box-sizing: border-box;
   width: 100%;
   min-width: 60px;
@@ -78,8 +79,8 @@
   color: var(--vscode-input-foreground);
   font: inherit;
 }
-.ws .rename { width: 140px; font-weight: 800; }
-.card {
+.board-view .ws .rename { width: 140px; font-weight: 800; }
+.board-view .card {
   position: absolute;
   box-sizing: border-box;
   user-select: none;
@@ -97,7 +98,7 @@
   font: inherit;
   cursor: pointer;
 }
-.card::before {
+.board-view .card::before {
   content: "";
   position: absolute;
   inset: var(--px);
@@ -107,7 +108,7 @@
 /* 하이라이트 픽셀. 테두리에서 한 픽셀 안쪽 면의 오른쪽 위 칸(깎여 비어 있는 칸)을 기준으로, 오른쪽에서
    c칸·위에서 r칸 자리에 한 픽셀씩 그림자로 찍는다: 윗줄 c 3~7, 둘째 줄 c 1~2, 셋째 줄 c 1, 그 아래 c 0.
    계단 모양은 안으로 줄여도 같으므로 한 칸 안쪽에서도 모서리를 그대로 따라간다. */
-.card::after {
+.board-view .card::after {
   content: "";
   position: absolute;
   top: calc(var(--px) * 2);
@@ -125,19 +126,19 @@
     0 calc(var(--px) * 7) var(--board-hi);
   pointer-events: none;
 }
-.card:not(.closed) { --board-hi: color-mix(in srgb, var(--ws), #fff 55%); }
-.card > * { position: relative; }
-.card:hover::before { background: var(--vscode-list-hoverBackground, var(--board-card-bg)); }
-.card:focus-visible { outline: none; background: var(--vscode-focusBorder); }
-.card.closed { opacity: .7; }
-.card.closed:hover { opacity: .85; }
-.card.hidden { opacity: .45; }
-.card.hidden:hover { opacity: .6; }
+.board-view .card:not(.closed) { --board-hi: color-mix(in srgb, var(--ws), #fff 55%); }
+.board-view .card > * { position: relative; }
+.board-view .card:hover::before { background: var(--vscode-list-hoverBackground, var(--board-card-bg)); }
+.board-view .card:focus-visible { outline: none; background: var(--vscode-focusBorder); }
+.board-view .card.closed { opacity: .7; }
+.board-view .card.closed:hover { opacity: .85; }
+.board-view .card.hidden { opacity: .45; }
+.board-view .card.hidden:hover { opacity: .6; }
 /* 끄는 동안 — 원래 자리는 흐리게 남기고, 복사본이 포인터를 따라온다. */
-.card.lifted { opacity: .25; }
-.card.ghost { position: fixed; z-index: 10; pointer-events: none; opacity: .9; }
+.board-view .card.lifted { opacity: .25; }
+.board-view .card.ghost { position: fixed; z-index: 10; pointer-events: none; opacity: .9; }
 /* 여러 장을 끌 때 끄는 카드에 붙는 장수 */
-.card.ghost .count {
+.board-view .card.ghost .count {
   position: absolute;
   right: 6px;
   bottom: 6px;
@@ -149,13 +150,13 @@
   font-weight: 700;
 }
 /* Shift+클릭으로 고른 카드 — 안쪽 면을 회색으로 칠한다. 호버(list-hoverBackground)보다 한 단계 밝다. */
-.card.selected::before {
+.board-view .card.selected::before {
   background: var(--vscode-list-inactiveSelectionBackground, color-mix(in srgb, var(--vscode-foreground) 18%, var(--board-card-bg)));
 }
-.card.selected { opacity: 1; }
+.board-view .card.selected { opacity: 1; }
 .board-view.dragging, .board-view.dragging * { cursor: grabbing !important; }
 /* 숨김 칸 — 뱀 순서 맨 끝 한 칸. 늘 보인다. 숫자는 숨긴 카드 수(없으면 비움)다. */
-.zone {
+.board-view .zone {
   position: absolute;
   box-sizing: border-box;
   display: grid;
@@ -167,20 +168,20 @@
   clip-path: var(--board-pixel);
   cursor: pointer;
 }
-.zone::before {
+.board-view .zone::before {
   content: "";
   position: absolute;
   inset: var(--px);
   background: var(--board-bg);
   clip-path: var(--board-pixel);
 }
-.zone > * { position: relative; image-rendering: pixelated; }
-.zone .count { min-height: 17px; font-size: 13px; line-height: 17px; font-weight: 600; color: var(--vscode-descriptionForeground); }
-.zone.open { background: var(--vscode-descriptionForeground); }
-.zone.empty { cursor: default; }
-.zone.over { background: var(--vscode-foreground); }
-.card canvas { align-self: center; image-rendering: pixelated; }
-.card .name {
+.board-view .zone > * { position: relative; image-rendering: pixelated; }
+.board-view .zone .count { min-height: 17px; font-size: 13px; line-height: 17px; font-weight: 600; color: var(--vscode-descriptionForeground); }
+.board-view .zone.open { background: var(--vscode-descriptionForeground); }
+.board-view .zone.empty { cursor: default; }
+.board-view .zone.over { background: var(--vscode-foreground); }
+.board-view .card canvas { align-self: center; image-rendering: pixelated; }
+.board-view .card .name {
   max-width: 100%;
   cursor: text;
   font-weight: 600;
@@ -188,4 +189,4 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.card .time { position: absolute; line-height: 1; color: var(--vscode-descriptionForeground); }
+.board-view .card .time { position: absolute; line-height: 1; color: var(--vscode-descriptionForeground); }
