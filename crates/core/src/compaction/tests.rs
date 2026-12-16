@@ -168,14 +168,6 @@ async fn rotation_before_commit_defers_and_rotation_after_commit_excludes_absorb
         "정제 입력을 읽기 전에도 회전을 미룬다"
     );
     wait_started(&runner).await;
-    // 1000턴이면 자동 조건도 차서 수동 커밋 뒤 자동 압축이 이어진다. 여기서는 회전만 본다.
-    set_settings(
-        &core,
-        crate::settings::SettingsValues {
-            refine_policy: RefinePolicy::Off,
-            ..Default::default()
-        },
-    );
     assert!(
         rotate(&core, &files, now).await.is_none(),
         "정제 중에도 회전을 미룬다"
@@ -193,8 +185,14 @@ async fn rotation_before_commit_defers_and_rotation_after_commit_excludes_absorb
     runner.finish.notify_one();
     assert_eq!(task.await.unwrap().outcome, RefineOutcome::Success);
 
-    let rotated = rotate(&core, &files, now).await.expect("커밋 이후 회전");
-    let archived = turns::read_all(&rotated).unwrap();
+    // The job's end does the deferred rotation, after its commit.
+    let rotated: Vec<_> = fs::read_dir(&files.archive)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .filter(|p| p.to_string_lossy().ends_with(".jsonl.archive"))
+        .collect();
+    assert_eq!(rotated.len(), 1, "커밋 이후 회전");
+    let archived = turns::read_all(&rotated[0]).unwrap();
     let snapshots = turns::list_snapshots(&files.archive);
     assert_eq!(snapshots.len(), 1);
     let absorbed = turns::read_all(&snapshots[0]).unwrap();
@@ -380,4 +378,98 @@ async fn manual_refine_starts_automatic_compaction_for_turns_that_arrived_meanwh
     runner.finish.notify_one();
     wait_idle(&core).await;
     assert_eq!(turns::read_all(&files.turns).unwrap(), arrivals);
+}
+
+/// Fails the first `fail` runs, then returns a valid IR.
+struct FailingRunner {
+    fail: usize,
+    calls: std::sync::atomic::AtomicUsize,
+    started: Notify,
+}
+
+impl FailingRunner {
+    fn new(fail: usize) -> Arc<Self> {
+        Arc::new(Self {
+            fail,
+            calls: Default::default(),
+            started: Notify::new(),
+        })
+    }
+}
+
+impl Runner for FailingRunner {
+    fn run<'a>(
+        &'a self,
+        _core: &'a Core,
+        _harness: Harness,
+        _cwd: &'a Path,
+        _prompt: &'a str,
+    ) -> BoxFuture<'a, Result<String, RefineOutcome>> {
+        Box::pin(async move {
+            let call = self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            self.started.notify_one();
+            if call < self.fail {
+                return Err(RefineOutcome::SpawnError);
+            }
+            Ok(r#"{"intent":{"goal":"refined"}}"#.into())
+        })
+    }
+}
+
+async fn settle(core: &Core) {
+    wait_idle(core).await;
+    // The job is released inside the workspace lane; queue behind that run.
+    core.queues().workspace(WS).run(|| async {}).await.unwrap();
+}
+
+#[tokio::test]
+async fn failed_refine_still_rotates_turns_it_deferred() {
+    let (_tmp, core) = core();
+    let files = Files::new(core.paths(), WS);
+    let records: Vec<_> = (0..1000).map(record).collect();
+    turns::rewrite(&files.turns, &records).unwrap();
+    let runner = FailingRunner::new(usize::MAX);
+    Scheduler {
+        runner: runner.clone(),
+    }
+    .check(core.clone(), WS.into());
+    settle(&core).await;
+
+    assert_eq!(runner.calls.load(std::sync::atomic::Ordering::SeqCst), 1);
+    assert!(
+        turns::read_all(&files.turns).unwrap().is_empty(),
+        "회전됐다"
+    );
+    let archived: Vec<_> = fs::read_dir(&files.archive)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .filter(|p| p.to_string_lossy().ends_with(".jsonl.archive"))
+        .collect();
+    assert_eq!(archived.len(), 1);
+    assert_eq!(turns::read_all(&archived[0]).unwrap(), records);
+}
+
+#[tokio::test]
+async fn failed_manual_refine_looks_at_the_automatic_trigger_again() {
+    let (_tmp, core) = core();
+    let files = Files::new(core.paths(), WS);
+    let records: Vec<_> = (0..6).map(record).collect();
+    turns::rewrite(&files.turns, &records).unwrap();
+    let runner = FailingRunner::new(1);
+    let scheduler = Scheduler {
+        runner: runner.clone(),
+    };
+    let job = Job::claim(core.paths(), WS).unwrap();
+    let manual = scheduler.run(&core, WS, Mode::Manual, job).await.unwrap();
+    assert_eq!(manual.outcome, RefineOutcome::SpawnError);
+
+    tokio::time::timeout(Duration::from_secs(2), async {
+        while runner.calls.load(std::sync::atomic::Ordering::SeqCst) < 2 {
+            runner.started.notified().await;
+        }
+    })
+    .await
+    .expect("수동 실패 뒤 자동 압축을 다시 본다");
+    settle(&core).await;
+    assert_eq!(turns::read_all(&files.turns).unwrap(), records[3..]);
 }

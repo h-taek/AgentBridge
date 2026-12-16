@@ -142,13 +142,44 @@ fn first_object(text: &str) -> Option<Value> {
     serde_json::from_str(balanced_object(text)?).ok()
 }
 
+const IR_KEYS: [&str; 6] = [
+    "intent",
+    "decisions",
+    "files",
+    "commands",
+    "tests",
+    "pending",
+];
+
+fn has_ir_key(value: &Value) -> bool {
+    value
+        .as_object()
+        .is_some_and(|object| IR_KEYS.iter().any(|key| object.contains_key(*key)))
+}
+
+fn select_object(output: &str) -> Option<Value> {
+    // Fence insides are the odd pieces between ``` marks; the last piece is never
+    // inside a closed fence.
+    let pieces: Vec<_> = output.split("```").collect();
+    let closed = &pieces[..pieces.len() - 1];
+    let mut insides = closed.iter().copied().skip(1).step_by(2);
+    let Some(first) = insides.next() else {
+        return first_object(output);
+    };
+    // The TypeScript path: the first fence pair, any object.
+    if let Some(value) = first_object(first) {
+        return Some(value);
+    }
+    // That fence was not JSON (a diff, or a fence inside a JSON string). Later fences,
+    // then the whole output, count only as IR so an unrelated `{}` cannot pass.
+    insides
+        .chain([output])
+        .filter_map(first_object)
+        .find(has_ir_key)
+}
+
 pub(crate) fn parse_output(output: &str) -> Option<Body> {
-    // The first fence pair can sit inside a JSON string; then retry on the whole output.
-    let value = output
-        .split_once("```")
-        .and_then(|(_, fenced)| fenced.split_once("```"))
-        .and_then(|(inside, _)| first_object(inside))
-        .or_else(|| first_object(output))?;
+    let value = select_object(output)?;
     let intent = &value["intent"];
     Some(Body {
         intent: IrIntent {

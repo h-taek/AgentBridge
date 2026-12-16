@@ -204,9 +204,26 @@ impl Scheduler {
         mode: Mode,
         job: Job,
     ) -> Result<ContextRefineResult, CoreError> {
+        let mut job = Some(job);
+        let outcome = self.batches(core, ws, mode, &mut job).await;
+        finish(core, ws, job).await;
+        // Automatic checks were refused as busy during a manual run, whatever its
+        // outcome. A failed automatic run does not re-arm itself; the next turn does.
+        if matches!(mode, Mode::Manual) {
+            self.check(core.clone(), ws.into());
+        }
+        outcome
+    }
+
+    async fn batches(
+        &self,
+        core: &Core,
+        ws: &str,
+        mode: Mode,
+        job: &mut Option<Job>,
+    ) -> Result<ContextRefineResult, CoreError> {
         let files = Files::new(core.paths(), ws);
         let lane = core.queues().workspace(ws);
-        let mut job = Some(job);
         let mut final_result = refine::result(RefineOutcome::Empty, None);
         loop {
             if core.is_closing() {
@@ -290,12 +307,32 @@ impl Scheduler {
             }
             final_result = result;
             if matches!(mode, Mode::Manual) {
-                // Automatic checks were refused as busy meanwhile; look once more.
-                drop(job.take());
-                self.check(core.clone(), ws.into());
                 return Ok(final_result);
             }
         }
+    }
+}
+
+/// Releases the claim and, in the same lane run, does the rotation that turn appends
+/// skipped while the job ran (spec/03 8.1). Runs however the job ended.
+async fn finish(core: &Core, ws: &str, job: Option<Job>) {
+    let files = Files::new(core.paths(), ws);
+    let rotated = core
+        .queues()
+        .workspace(ws)
+        .run(|| async move {
+            drop(job);
+            if core.readonly_reason().is_some() || in_progress(core.paths(), ws) {
+                return Ok(None);
+            }
+            turns::rotate_if_needed(&files.turns, &files.archive, SystemTime::now())
+        })
+        .await;
+    match rotated {
+        Ok(Ok(Some(to))) => tracing::info!("turns.jsonl 회전 → {}", to.display()),
+        Ok(Ok(None)) => {}
+        Ok(Err(err)) => tracing::warn!(workspace = %ws, %err, "turns.jsonl 회전 실패"),
+        Err(err) => tracing::warn!(workspace = %ws, %err, "회전 줄을 잡지 못했다"),
     }
 }
 

@@ -329,34 +329,45 @@ async fn claude_error_result_counts_as_quota() {
     );
 }
 
+#[derive(Clone, Default)]
+struct Log(Arc<std::sync::Mutex<Vec<u8>>>);
+
+impl std::io::Write for Log {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().unwrap().extend_from_slice(buf);
+        Ok(buf.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+impl Log {
+    fn subscriber(&self) -> impl tracing::Subscriber + Send + Sync {
+        let writer = self.clone();
+        tracing_subscriber::fmt()
+            .with_ansi(false)
+            .with_writer(move || writer.clone())
+            .finish()
+    }
+
+    fn text(&self) -> String {
+        String::from_utf8(self.0.lock().unwrap().clone()).unwrap()
+    }
+}
+
 #[test]
 fn failed_run_logs_harness_reason_and_stderr_tail() {
-    #[derive(Clone, Default)]
-    struct Log(Arc<std::sync::Mutex<Vec<u8>>>);
-    impl std::io::Write for Log {
-        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-            self.0.lock().unwrap().extend_from_slice(buf);
-            Ok(buf.len())
-        }
-        fn flush(&mut self) -> std::io::Result<()> {
-            Ok(())
-        }
-    }
     let log = Log::default();
-    let writer = log.clone();
-    let subscriber = tracing_subscriber::fmt()
-        .with_ansi(false)
-        .with_writer(move || writer.clone())
-        .finish();
     let stderr = format!(
         "{}\nerror: model is not supported when using Codex with a ChatGPT account",
         "noise ".repeat(1000)
     );
-    let outcome = tracing::subscriber::with_default(subscriber, || {
+    let outcome = tracing::subscriber::with_default(log.subscriber(), || {
         classify(Harness::Codex, finished(1, Collected::default(), &stderr))
     });
     assert_eq!(outcome, Err(RefineOutcome::SpawnError));
-    let log = String::from_utf8(log.0.lock().unwrap().clone()).unwrap();
+    let log = log.text();
     assert!(log.contains("codex"), "{log}");
     assert!(log.contains("exit status: 1"), "{log}");
     assert!(log.contains("not supported when using Codex"), "{log}");
@@ -416,5 +427,52 @@ fn arguments_follow_the_spec_per_harness() {
     assert_eq!(
         args(Harness::Agy, "P"),
         ["-p", "P", "--dangerously-skip-permissions"]
+    );
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn unusable_responses_are_logged_per_candidate() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = HomeEnv::isolated(dir.path());
+    let core = Core::new(
+        home.clone(),
+        Paths::new(&home, false),
+        "test".into(),
+        Default::default(),
+        Duration::from_secs(5),
+        Registry::new(),
+    );
+    let log = Log::default();
+    let _guard = tracing::subscriber::set_default(log.subscriber());
+    let runner = FakeRunner(&[
+        (Harness::Agy, Ok("  ")),
+        (Harness::Codex, Ok("not JSON")),
+        (Harness::Claude, Ok(r#"{"intent":{"goal":"ok"}}"#)),
+    ]);
+    let (result, _) = dispatch(
+        &runner,
+        Dispatch {
+            core: &core,
+            workspace: "w",
+            cwd: dir.path(),
+            prompt: "summarize",
+            settings: &priority(),
+            trigger: Harness::Codex,
+        },
+    )
+    .await;
+    assert_eq!(result.outcome, RefineOutcome::Success);
+    let lines = log.text();
+    assert!(
+        lines
+            .lines()
+            .any(|l| l.contains("agy") && l.contains("응답 없음")),
+        "{lines}"
+    );
+    assert!(
+        lines
+            .lines()
+            .any(|l| l.contains("codex") && l.contains("응답 형식 오류")),
+        "{lines}"
     );
 }

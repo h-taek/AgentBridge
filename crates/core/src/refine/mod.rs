@@ -143,12 +143,19 @@ pub(crate) async fn dispatch(
             );
         }
         let output = runner.run(req.core, harness, req.cwd, req.prompt).await;
-        let body = output.and_then(|text| {
-            if text.trim().is_empty() {
-                return Err(RefineOutcome::Empty);
-            }
-            ir::parse_output(&text).ok_or(RefineOutcome::InvalidIr)
-        });
+        let body = output
+            .and_then(|text| {
+                if text.trim().is_empty() {
+                    return Err(RefineOutcome::Empty);
+                }
+                ir::parse_output(&text).ok_or(RefineOutcome::InvalidIr)
+            })
+            .inspect_err(|&outcome| {
+                // Run failures are logged by the runner; these two only show up here.
+                if matches!(outcome, RefineOutcome::Empty | RefineOutcome::InvalidIr) {
+                    tracing::warn!(%harness, reason = reason(outcome), "정제 응답을 쓸 수 없다");
+                }
+            });
         match body {
             Ok(body) => return (result(RefineOutcome::Success, Some(harness)), Some(body)),
             // A run stopped by shutdown is not a harness failure: no fallback, no notice.

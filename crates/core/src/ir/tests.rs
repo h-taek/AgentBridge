@@ -91,3 +91,16 @@ fn fence_inside_a_json_string_falls_back_to_the_whole_output() {
         Some("예: ```rs\nfoo\n```")
     );
 }
+
+#[test]
+fn fallback_skips_objects_without_ir_keys_for_a_later_json_fence() {
+    let output =
+        "Note {} here\n```diff\n- a\n+ b\n```\n```json\n{\"intent\":{\"goal\":\"g\"}}\n```";
+    let body = parse_output(output).expect("뒤 json 펜스를 받는다");
+    assert_eq!(body.intent.goal, "g");
+}
+
+#[test]
+fn fallback_without_any_ir_key_is_invalid() {
+    assert_eq!(parse_output("```diff\n- a\n```\n{\"a\":1}"), None);
+}
