@@ -56,9 +56,14 @@ export type ChannelMessage =
   | { type: 'error'; reqId: number; error: { kind: string; message: string; data?: ErrorData } }
   | { type: 'event'; epoch: number; method: string; params?: unknown }
   | { type: 'workspaces'; epoch: number; result: HostWorkspacesSetResult }
-  | { type: 'resync'; sessionId: string };
+  | { type: 'resync'; sessionId: string }
+  /** 시한으로 끝난 open·create가 그 연결(epoch)에서 늦게 성공해 붙었다(붙기 번호 openGen). 붙은 화면이 없으면 떼 달라고 한다. */
+  | { type: 'late'; epoch: number; sessionId: string; openGen: number };
 
-/** `core_link_*` 명령. 문서 세대(`generation`)는 백엔드가 발급하고, 지난 세대의 명령은 백엔드가 버린다. */
+/**
+ * `core_link_*` 명령. 문서 세대(`generation`)는 백엔드가 발급하고, 지난 세대의 명령은 백엔드가 버린다(subscribe·request·
+ * setWorkspaces는 `data.reason: 'generation'` 오류로 알린다. 화면은 세대를 다시 받아 한 번 다시 건다).
+ */
 export interface Backend {
   /** 이 문서의 세대. */
   generation(): Promise<number>;
@@ -66,10 +71,12 @@ export interface Backend {
   subscribe(generation: number, onMessage: (m: ChannelMessage) => void): Promise<void>;
   /** 채널이 걸려 있지 않으면(채널이 죽음) 실패한다 — 화면은 채널을 다시 건다. */
   request(generation: number, reqId: number, method: string, params: unknown): Promise<void>;
-  answer(questionId: string, accept: boolean): Promise<void>;
+  answer(generation: number, questionId: string, accept: boolean): Promise<void>;
   setWorkspaces(generation: number, paths: string[]): Promise<HostWorkspacesSetResult>;
   ack(generation: number, sessionId: string, seq: number, openGen: number): Promise<void>;
-  noticeAction(epoch: number, noticeId: string, actionId: string): Promise<void>;
+  noticeAction(generation: number, epoch: number, noticeId: string, actionId: string): Promise<void>;
+  /** 늦게 성공한 붙기(`late`)를 뗀다. 그 연결·붙기 번호가 아직 그 세션의 마지막일 때만 떼고, core가 뗀 뒤에 끝난다. */
+  detachLate(generation: number, epoch: number, sessionId: string, openGen: number): Promise<void>;
 }
 
 /** core가 준 오류 종류 + timeout·disconnected·unavailable·invalid + 백엔드 오류 종류. */
@@ -91,6 +98,11 @@ function toCoreError(e: unknown): CoreError {
     if (typeof kind === 'string' && typeof message === 'string') return new CoreError(message, kind, data);
   }
   return new CoreError(e instanceof Error ? e.message : String(e), 'unavailable');
+}
+
+/** 지난 문서 세대라 백엔드가 받지 않았다. */
+function isStale(e: unknown): boolean {
+  return (toCoreError(e).data as { reason?: unknown } | undefined)?.reason === 'generation';
 }
 
 export interface SessionAttach {
@@ -205,7 +217,14 @@ export function createLink(backend: Backend, clock: { now(): number } = Date) {
     registered = 'pending';
     const attempt: Promise<boolean> = (async () => {
       generation = await backend.generation();
-      await backend.subscribe(generation, handle);
+      try {
+        await backend.subscribe(generation, handle);
+      } catch (e) {
+        // 세대를 받은 뒤 거는 사이 세대가 바뀌었다(첫 로드). 한 번만 다시 받아 건다.
+        if (!isStale(e)) throw e;
+        generation = await backend.generation();
+        await backend.subscribe(generation, handle);
+      }
     })().then(
       () => {
         if (registration === attempt) registered = 'ok';
@@ -231,6 +250,20 @@ export function createLink(backend: Backend, clock: { now(): number } = Date) {
       throw unregistered();
     }
     if (!(await registration)) throw unregistered();
+  }
+
+  /** 채널을 건 뒤 이 문서의 세대로 명령을 보낸다. 지난 세대로 거절되면 세대를 다시 받아 한 번 다시 걸고 다시 보낸다. */
+  async function withGeneration<T>(command: (generation: number) => Promise<T>): Promise<T> {
+    await whenRegistered();
+    const attempt = registration;
+    try {
+      return await command(generation);
+    } catch (e) {
+      if (!isStale(e)) throw e;
+      if (registration === attempt) registration = register();
+      await whenRegistered();
+      return await command(generation);
+    }
   }
 
   // ─── 채널 메시지 ───
@@ -283,6 +316,14 @@ export function createLink(backend: Backend, clock: { now(): number } = Date) {
       case 'resync':
         resync(m.sessionId);
         return;
+      case 'late': {
+        // 그 세션의 차례에서(앞의 open 뒤, 다음 open 앞) 붙은 화면이 없을 때만 뗀다.
+        const g = groupFor(m.sessionId, { cols: 80, rows: 24 });
+        void enqueue(g, async () => {
+          if (g.attaches.size === 0) await backend.detachLate(generation, m.epoch, m.sessionId, m.openGen).catch(noop);
+        });
+        return;
+      }
     }
   }
 
@@ -318,18 +359,11 @@ export function createLink(backend: Backend, clock: { now(): number } = Date) {
     const reqId = nextReq++;
     return new Promise((resolve, reject) => {
       pending.set(reqId, { resolve: resolve as (v: unknown) => void, reject, ...hooks });
-      whenRegistered()
-        .then(() => {
-          const attempt = registration;
-          return backend.request(generation, reqId, method, params).catch((e: unknown) => {
-            // 백엔드가 받지 않았다(채널이 죽음). 다음 요청이 채널을 다시 건다.
-            if (registration === attempt && registered === 'ok') registered = 'failed';
-            throw toCoreError(e);
-          });
-        })
-        .catch((e: unknown) => {
-          if (pending.delete(reqId)) reject(toCoreError(e));
-        });
+      withGeneration((gen) => backend.request(gen, reqId, method, params)).catch((e: unknown) => {
+        // 백엔드가 받지 않았다(채널이 죽음). 다음 요청이 채널을 다시 건다.
+        if (!isStale(e) && registered === 'ok') registered = 'failed';
+        if (pending.delete(reqId)) reject(toCoreError(e));
+      });
     });
   }
 
@@ -378,9 +412,10 @@ export function createLink(backend: Backend, clock: { now(): number } = Date) {
     return run;
   }
 
+  /** 크기는 그 세션의 차례에서 실제로 보낼 때 기억한다(앞 open이 덮지 않게). 다시 열기는 마지막으로 보낸 크기를 쓴다. */
   function sized(g: Group, method: 'session.resize' | 'session.focus', cols: number, rows: number): Promise<void> {
-    g.view = { cols, rows };
     return enqueue(g, async () => {
+      g.view = { cols, rows };
       await send(method, { sessionId: g.sessionId, cols, rows });
     });
   }
@@ -592,20 +627,19 @@ export function createLink(backend: Backend, clock: { now(): number } = Date) {
     },
     async setWorkspaces(paths: string[]): Promise<HostWorkspacesSetResult> {
       try {
-        await whenRegistered();
-        return await backend.setWorkspaces(generation, paths);
+        return await withGeneration((gen) => backend.setWorkspaces(gen, paths));
       } catch (e) {
         throw toCoreError(e);
       }
     },
     answerReplace(questionId: string, accept: boolean): void {
       whenRegistered()
-        .then(() => backend.answer(questionId, accept))
+        .then(() => backend.answer(generation, questionId, accept))
         .catch(noop);
     },
     noticeAction(epoch: number, noticeId: string, actionId: string): void {
       whenRegistered()
-        .then(() => backend.noticeAction(epoch, noticeId, actionId))
+        .then(() => backend.noticeAction(generation, epoch, noticeId, actionId))
         .catch(noop);
     },
     attachSession,

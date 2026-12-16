@@ -58,8 +58,6 @@ pub struct Timing {
     pub core_running_retry: Duration,
     pub request_timeout: Duration,
     pub slow_request_timeout: Duration,
-    /// 목록 갱신(`host.workspaces.set`)의 복구 시한. 넘도록 core가 답하지 않으면 그 연결을 닫고 다시 붙는다.
-    pub workspaces_limit: Duration,
 }
 
 impl Default for Timing {
@@ -71,7 +69,6 @@ impl Default for Timing {
             core_running_retry: Duration::from_secs(1),
             request_timeout: Duration::from_secs(30),
             slow_request_timeout: Duration::from_secs(120),
-            workspaces_limit: Duration::from_secs(30),
         }
     }
 }
@@ -169,8 +166,11 @@ struct ConnSlot {
     room: Arc<Notify>,
     /// 이 연결에서 화면이 붙은 세션(open·create 답을 받고 아직 detach하지 않음).
     attached: HashSet<String>,
-    /// 늦게 성공한 open으로 core에 붙었지만, 같은 세션의 open이 가 있어 떼기를 미룬 세션. 그 open이 실패하면 뗀다.
-    stray: HashSet<String>,
+    /// 늦게 성공한 open으로 core에 붙었지만, 같은 세션의 open이 가 있어 알리기를 미룬 세션과 그 붙기 번호.
+    /// 그 open이 실패하면 화면에 알린다(`late`).
+    stray: HashMap<String, u64>,
+    /// 세션마다 이 연결에서 마지막으로 core에 붙은 open·create(늦은 성공 포함)의 붙기 번호.
+    open_gens: HashMap<String, u64>,
 }
 
 /// 준비 전에 들어와 기다리는 요청.
@@ -208,10 +208,6 @@ struct Workspaces {
     answered: u64,
     /// core에 가 있는 갱신의 연결. 그 답(또는 그 연결의 끝)까지 같은 연결로 다음 목록을 보내지 않는다.
     in_flight: Option<u64>,
-    /// 보낸 갱신의 번호. 복구 시한이 그 갱신의 것인지 가린다.
-    sent: u64,
-    /// 가 있는 갱신의 복구 시한. 넘으면 그 연결을 닫고 다시 붙어 마지막 목록을 보낸다.
-    watchdog: Option<AbortHandle>,
     /// 쓰기 대기열이 차서 못 보낸 갱신이 자리가 나기를 기다린다.
     room_wait: bool,
     waiters: Vec<WorkspacesWaiter>,
@@ -378,6 +374,11 @@ impl State {
     }
 }
 
+/// 지난 문서 세대의 명령. 화면은 세대를 다시 받아 한 번 다시 건다(`data.reason: 'generation'`).
+fn stale_generation() -> AppError {
+    unavailable("지난 문서 세대다").with_data(json!({ "reason": "generation" }))
+}
+
 fn disconnected() -> AppError {
     AppError::new(error::DISCONNECTED, "core 연결이 끊겼다")
 }
@@ -508,7 +509,7 @@ impl Link {
     pub fn subscribe(self: &Arc<Self>, generation: u64, sink: Sink) -> AppResult<()> {
         let mut st = self.lock();
         if generation != st.page {
-            return Err(unavailable("지난 문서의 채널이다"));
+            return Err(stale_generation());
         }
         let reload = st.doc.is_some_and(|d| d != generation);
         st.doc = Some(generation);
@@ -538,7 +539,10 @@ impl Link {
 
     /// 그 세대의 문서가 건 채널이 살아 있다.
     fn registered(st: &State, generation: u64) -> AppResult<()> {
-        if generation == st.page && st.doc == Some(generation) && st.sink.is_some() {
+        if generation != st.page {
+            return Err(stale_generation());
+        }
+        if st.doc == Some(generation) && st.sink.is_some() {
             Ok(())
         } else {
             Err(unavailable("이 문서의 채널이 걸려 있지 않다"))
@@ -587,10 +591,11 @@ impl Link {
         Ok(())
     }
 
-    /// 교체 질문의 답. 지난 질문의 답은 버린다.
-    pub fn answer(&self, question_id: &str, accept: bool) {
+    /// 교체 질문의 답. 지난 질문·지난 문서 세대의 답은 버린다.
+    pub fn answer(&self, generation: u64, question_id: &str, accept: bool) {
         let mut st = self.lock();
-        if st.question.as_ref().is_some_and(|(q, _)| q == question_id)
+        if generation == st.page
+            && st.question.as_ref().is_some_and(|(q, _)| q == question_id)
             && let Some((_, tx)) = st.question.take()
         {
             let _ = tx.send(accept);
@@ -611,7 +616,7 @@ impl Link {
             let mut st = self.lock();
             match st.phase {
                 _ if generation != st.page => {
-                    let _ = tx.send(Err(unavailable("지난 문서의 목록이다")));
+                    let _ = tx.send(Err(stale_generation()));
                 }
                 Phase::Disposed => {
                     let _ = tx.send(Err(disconnected()));
@@ -667,13 +672,20 @@ impl Link {
         }
     }
 
-    /// 알림 단추. 알림을 낸 연결(`epoch`)에만 보낸다. 그 연결이 끝났거나 준비 전에 끝나면 버린다.
-    pub fn notice_action(self: &Arc<Self>, epoch: u64, notice_id: String, action_id: String) {
+    /// 알림 단추. 알림을 낸 연결(`epoch`)에만 보낸다. 그 연결이 끝났거나 준비 전에 끝나면 버린다. 지난 문서 세대의 것도 버린다.
+    pub fn notice_action(
+        self: &Arc<Self>,
+        generation: u64,
+        epoch: u64,
+        notice_id: String,
+        action_id: String,
+    ) {
         let mut st = self.lock();
-        if st
-            .conn
-            .as_ref()
-            .is_none_or(|c| c.closed || c.serial != epoch)
+        if generation != st.page
+            || st
+                .conn
+                .as_ref()
+                .is_none_or(|c| c.closed || c.serial != epoch)
         {
             return;
         }
@@ -865,6 +877,7 @@ impl Link {
             if let Some(c) = st.live_conn() {
                 c.attached.remove(s);
                 c.stray.remove(s);
+                c.open_gens.remove(s);
             }
         }
         let to = Target::Front {
@@ -945,9 +958,11 @@ impl Link {
                     if let Some(s) = opened {
                         st.open_count += 1;
                         open_gen = Some(st.open_count);
+                        let open_gen = st.open_count;
                         if let Some(c) = st.live_conn() {
                             c.attached.insert(s.clone());
                             c.stray.remove(&s);
+                            c.open_gens.insert(s.clone(), open_gen);
                         }
                         st.undrawn.insert(
                             s,
@@ -1010,8 +1025,9 @@ impl Link {
         }
     }
 
-    /// 시한으로 끝난 open·create의 늦은 답. 성공했는데 화면이 그 세션을 원하지 않으면 이 연결에서 뗀다.
-    /// 같은 세션의 open이 가 있으면 그 결과를 기다린다(그 open이 실패하면 `settle`이 뗀다).
+    /// 시한으로 끝난 open·create의 늦은 답. 성공했으면 그 붙기에 번호를 주고, 화면이 그 세션을 원하지 않으면 화면에 알린다
+    /// (`late`). 화면은 그 세션의 차례에서 붙은 화면이 없으면 `detach_late`로 떼 달라고 한다. 같은 세션의 open이 가 있으면
+    /// 그 결과를 기다린다(그 open이 실패하면 `settle`이 알린다).
     fn late(self: &Arc<Self>, st: &mut State, session: Option<String>, r: AppResult<Value>) {
         let Ok(result) = r else {
             return;
@@ -1024,22 +1040,74 @@ impl Link {
         }) else {
             return;
         };
-        if !st.wanted(&s) {
-            self.fire(st, "session.detach", json!({ "sessionId": s }));
-        } else if let Some(c) = st.live_conn()
-            && !c.attached.contains(&s)
-        {
-            c.stray.insert(s);
+        let wanted = st.wanted(&s);
+        st.open_count += 1;
+        let open_gen = st.open_count;
+        let Some(c) = st.live_conn() else {
+            return;
+        };
+        if c.attached.contains(&s) {
+            return;
+        }
+        c.open_gens.insert(s.clone(), open_gen);
+        if wanted {
+            c.stray.insert(s, open_gen);
+        } else {
+            let epoch = c.serial;
+            st.emit(json!({ "type": "late", "epoch": epoch, "sessionId": s, "openGen": open_gen }));
         }
     }
 
-    /// 그 세션의 open이 실패로 끝났다. 늦게 붙은 채 떼기를 미뤘고 이제 원하는 화면이 없으면 뗀다.
-    fn settle(self: &Arc<Self>, st: &mut State, session: &str) {
-        if st.live_conn().is_some_and(|c| c.stray.contains(session)) && !st.wanted(session) {
-            if let Some(c) = st.live_conn() {
-                c.stray.remove(session);
+    /// 그 세션의 open이 실패로 끝났다. 늦게 붙은 채 알리기를 미뤘고 이제 원하는 화면이 없으면 화면에 알린다.
+    fn settle(&self, st: &mut State, session: &str) {
+        if st.wanted(session) {
+            return;
+        }
+        let Some(c) = st.live_conn() else {
+            return;
+        };
+        let epoch = c.serial;
+        if let Some(open_gen) = c.stray.remove(session) {
+            st.emit(json!({ "type": "late", "epoch": epoch, "sessionId": session, "openGen": open_gen }));
+        }
+    }
+
+    /// 화면이 늦게 성공한 붙기(`late`)를 떼 달라고 한다. 그 연결(`epoch`)이 지금 연결이고, 그 세션의 마지막 붙기가 그 붙기
+    /// (`open_gen`)이며, 화면이 붙어 있지 않을 때만 뗀다 — 그 사이 새 탭이 연 붙기를 떼지 않게. core가 뗀 뒤에 끝난다.
+    pub fn detach_late(
+        self: &Arc<Self>,
+        generation: u64,
+        epoch: u64,
+        session_id: String,
+        open_gen: u64,
+    ) -> impl Future<Output = AppResult<()>> + Send + 'static + use<> {
+        let rx = {
+            let mut st = self.lock();
+            let current = generation == st.page
+                && st.live_conn().is_some_and(|c| {
+                    c.serial == epoch
+                        && c.open_gens.get(&session_id) == Some(&open_gen)
+                        && !c.attached.contains(&session_id)
+                });
+            if current {
+                if let Some(c) = st.live_conn() {
+                    c.open_gens.remove(&session_id);
+                    c.stray.remove(&session_id);
+                }
+                st.undrawn.remove(&session_id);
+                let deadline = Instant::now() + self.timing.request_timeout;
+                let params = json!({ "sessionId": session_id });
+                self.send_internal(&mut st, "session.detach", params, Some(deadline))
+                    .ok()
+            } else {
+                None
             }
-            self.fire(st, "session.detach", json!({ "sessionId": session }));
+        };
+        async move {
+            match rx {
+                Some(rx) => rx.await.unwrap_or_else(|_| Err(disconnected())).map(drop),
+                None => Ok(()),
+            }
         }
     }
 
@@ -1069,31 +1137,15 @@ impl Link {
                 return;
             }
         };
+        // 갱신은 소켓을 닫지 않는다. 다시 붙으면 core는 이 화면이 떠난 것으로 보고 이 화면만 보던 셸을 끝낸다.
+        // 답을 기다리는 동안 들어온 목록은 마지막 것만 이 답 뒤에 보낸다.
         st.workspaces.in_flight = Some(serial);
-        st.workspaces.sent += 1;
-        let sent = st.workspaces.sent;
-        // 복구 시한: core가 끝내 답하지 않으면 그 연결을 닫는다. 다시 붙으면 handshake가 마지막 목록을 보낸다.
-        let (me, limit) = (Arc::clone(self), self.timing.workspaces_limit);
-        let watchdog = self.rt.spawn(async move {
-            tokio::time::sleep(limit).await;
-            let mut st = me.lock();
-            if st.workspaces.in_flight == Some(serial) && st.workspaces.sent == sent {
-                tracing::warn!("core가 host.workspaces.set에 답하지 않는다. 다시 붙는다");
-                me.close_conn(&mut st, serial);
-            }
-        });
-        if let Some(old) = st.workspaces.watchdog.replace(watchdog.abort_handle()) {
-            old.abort();
-        }
         let me = Arc::clone(self);
         self.rt.spawn(async move {
             let r = rx.await.unwrap_or_else(|_| Err(disconnected()));
             let mut st = me.lock();
-            if st.workspaces.in_flight == Some(serial) && st.workspaces.sent == sent {
+            if st.workspaces.in_flight == Some(serial) {
                 st.workspaces.in_flight = None;
-                if let Some(w) = st.workspaces.watchdog.take() {
-                    w.abort();
-                }
             }
             // 끊긴 연결의 답은 버린다. 다시 붙으면 handshake가 마지막 목록을 보낸다.
             let current = st
@@ -1184,7 +1236,8 @@ impl Link {
             tasks: [write_task, read_task],
             room,
             attached: HashSet::new(),
-            stray: HashSet::new(),
+            stray: HashMap::new(),
+            open_gens: HashMap::new(),
         });
         Some(serial)
     }
@@ -1826,10 +1879,11 @@ mod tests {
         link.handle_line(&mut st, serial, output, now + Duration::from_millis(100));
         drop(st);
 
-        // 늦은 답은 시한 실패로만 가고, 바로 뒤 출력은 이벤트로 간다(화면은 시한 실패를 받은 순간 그 세션 출력을 막는다).
+        // 늦은 답은 시한 실패와 늦은 성공 알림(late)으로만 가고 snapshot은 넘기지 않는다. 바로 뒤 출력은 이벤트로 간다
+        // (화면은 시한 실패를 받은 순간 그 세션 출력을 막는다).
         let seen = seen.lock().unwrap();
         let kinds: Vec<&str> = seen.iter().map(|m| m["type"].as_str().unwrap()).collect();
-        assert_eq!(kinds, ["error", "event"]);
+        assert_eq!(kinds, ["error", "late", "event"]);
         assert_eq!(seen[0]["reqId"], 7);
         assert_eq!(seen[0]["error"]["kind"], "timeout");
     }

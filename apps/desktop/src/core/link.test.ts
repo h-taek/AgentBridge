@@ -5,7 +5,7 @@ import { createLink, type Backend, type ChannelMessage, type SessionAttach } fro
 
 const flush = () => new Promise((r) => setTimeout(r, 0));
 
-function fake(subscribe?: Backend['subscribe'], request?: Backend['request']) {
+function fake(subscribe?: Backend['subscribe'], request?: Backend['request'], generation?: Backend['generation']) {
   // 채널을 걸기 전에 넣은 메시지는 걸 때 넘긴다(백엔드는 채널을 걸면 지금 상태부터 보낸다).
   const early: ChannelMessage[] = [];
   let deliver: (m: ChannelMessage) => void = (m) => early.push(m);
@@ -16,8 +16,9 @@ function fake(subscribe?: Backend['subscribe'], request?: Backend['request']) {
   const sent: { reqId: number; method: string; params: Record<string, unknown> }[] = [];
   const acks: [string, number, number][] = [];
   const notices: [number, string, string][] = [];
+  const lates: [number, string, number][] = [];
   const backend: Backend = {
-    generation: async () => 1,
+    generation: generation ?? (async () => 1),
     subscribe:
       subscribe ??
       (async (_generation, fn) => {
@@ -33,8 +34,11 @@ function fake(subscribe?: Backend['subscribe'], request?: Backend['request']) {
     ack: async (_generation, sessionId, seq, openGen) => {
       acks.push([sessionId, seq, openGen]);
     },
-    noticeAction: async (epoch, noticeId, actionId) => {
+    noticeAction: async (_generation, epoch, noticeId, actionId) => {
       notices.push([epoch, noticeId, actionId]);
+    },
+    detachLate: async (_generation, epoch, sessionId, openGen) => {
+      lates.push([epoch, sessionId, openGen]);
     },
   };
   const link = createLink(backend);
@@ -43,6 +47,7 @@ function fake(subscribe?: Backend['subscribe'], request?: Backend['request']) {
     sent,
     acks,
     notices,
+    lates,
     setDeliver,
     /** 채널 메시지를 한 덩어리로(같은 작업 안에서 차례로) 넣는다. */
     push: (...ms: ChannelMessage[]) => ms.forEach((m) => deliver(m)),
@@ -391,5 +396,70 @@ describe('core link (화면 쪽)', () => {
     void f.link.request('core.ping', {});
     await flush();
     expect(f.all('core.ping')).toHaveLength(1);
+  });
+
+  // 잡는 결함: resize를 대기열에 넣을 때 크기를 기억하고 앞의 open이 실행하며 그 값을 덮어, 'open(100열) 직후 resize(140열)' 뒤
+  // 다시 열기가 100열로 연다.
+  it('다시 열기는 대기열이 실제로 보낸 마지막 크기를 쓴다', async () => {
+    const f = fake();
+    f.push(ready(1));
+    const attaching = f.link.attachSession({ open: { sessionId: 's1', cols: 100, rows: 30 } });
+    void f.link.request('session.resize', { sessionId: 's1', cols: 140, rows: 40 });
+    await flush();
+    f.push(opened(f.last('session.open').reqId, 5));
+    await attaching;
+    await flush();
+    f.push({ type: 'reply', reqId: f.last('session.resize').reqId, result: {} }, { type: 'resync', sessionId: 's1' });
+    await flush();
+    expect(f.last('session.open').params).toEqual({ sessionId: 's1', cols: 140, rows: 40 });
+  });
+
+  // 잡는 결함: 시한으로 끝난 open의 늦은 성공을 떼는 detach가 그 세션의 차례 밖에서 나가, 그 사이 새 탭이 연 세션까지 뗀다.
+  it('늦게 성공한 open은 그 세션 차례에서, 붙은 화면이 없을 때만 떼 달라고 한다', async () => {
+    const f = fake();
+    f.push(ready(1));
+    const attaching = f.link.attachSession({ open: { sessionId: 's1', cols: 80, rows: 24 } });
+    await flush();
+    f.push({ type: 'late', epoch: 1, sessionId: 's1', openGen: 3 }, { type: 'late', epoch: 1, sessionId: 's2', openGen: 4 });
+    await flush();
+    expect(f.lates).toEqual([[1, 's2', 4]]);
+    f.push(opened(f.last('session.open').reqId, 5, 5));
+    await attaching;
+    await flush();
+    expect(f.lates).toEqual([[1, 's2', 4]]);
+  });
+
+  // 잡는 결함: 세대를 받은 뒤 채널을 걸기 전에 세대가 바뀌면(첫 로드) 등록이 지난 세대로 거절돼 그 문서의 요청이 모두 버려진다.
+  it('지난 세대로 거절되면 세대를 다시 받아 한 번 다시 걸고 그 요청을 다시 보낸다', async () => {
+    let gen = 1;
+    let lagging = false;
+    const stale = { kind: 'unavailable', message: '지난 문서 세대다', data: { reason: 'generation' } };
+    const subscribed: number[] = [];
+    const f = fake(
+      async (g, fn) => {
+        subscribed.push(g);
+        if (g !== gen) throw stale;
+        f.setDeliver(fn);
+      },
+      async (g, reqId, method, params) => {
+        if (g !== gen) throw stale;
+        f.sent.push({ reqId, method, params: params as Record<string, unknown> });
+      },
+      async () => (lagging ? gen - 1 : gen),
+    );
+    gen = 2; // 세대를 받은 뒤 채널을 걸기 전에 바뀐다(첫 로드)
+    void f.link.request('core.ping', {});
+    await flush();
+    expect(subscribed).toEqual([1, 2]);
+    expect(f.all('core.ping')).toHaveLength(1);
+    gen = 3; // 등록 뒤에 바뀐다: 요청이 거절되면 다시 걸고 다시 보낸다
+    void f.link.request('core.ping', {});
+    await flush();
+    expect(subscribed).toEqual([1, 2, 3]);
+    expect(f.all('core.ping')).toHaveLength(2);
+    gen = 5; // 다시 받은 세대도 늘 지난 것이면 거듭 걸지 않고 끝낸다
+    lagging = true;
+    await expect(f.link.request('core.ping', {})).rejects.toMatchObject({ kind: 'unavailable' });
+    expect(subscribed).toEqual([1, 2, 3, 4, 4]);
   });
 });

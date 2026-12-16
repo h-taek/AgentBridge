@@ -451,7 +451,6 @@ const TIMING: Timing = Timing {
     core_running_retry: Duration::from_millis(50),
     request_timeout: Duration::from_millis(3000),
     slow_request_timeout: Duration::from_secs(120),
-    workspaces_limit: Duration::from_millis(3000),
 };
 
 fn timing(f: impl FnOnce(&mut Timing)) -> Timing {
@@ -517,7 +516,7 @@ fn client(m: &M, version: &str, opts: Opts) -> Client {
                 let n = msg["runningSessions"].as_u64().unwrap();
                 cs.lock().unwrap().confirm.push(n);
                 if let Some(a) = answer(n) {
-                    l.answer(msg["questionId"].as_str().unwrap(), a);
+                    l.answer(l.generation(), msg["questionId"].as_str().unwrap(), a);
                 }
             }
         }
@@ -1362,7 +1361,7 @@ async fn a_notice_received_before_ready_carries_the_epoch_of_its_connection() {
     assert_eq!(c.ready_epochs(), [2]);
     // 그 알림의 단추(지난 epoch)는 다음 core로 가지 않는다.
     c.link
-        .notice_action(1, "notice-1".into(), "reinstall".into());
+        .notice_action(c.generation(), 1, "notice-1".into(), "reinstall".into());
     c.request("core.ping", json!({})).await.unwrap();
     assert!(!m.core().received().contains(&"notice.action".into()));
 }
@@ -1386,7 +1385,7 @@ async fn a_notice_button_pressed_before_ready_never_reaches_the_next_core() {
     wait_for(|| c.events("notice").len() == 1, "알림").await;
     let epoch = c.events("notice")[0]["epoch"].as_u64().unwrap();
     c.link
-        .notice_action(epoch, "notice-1".into(), "reinstall".into());
+        .notice_action(c.generation(), epoch, "notice-1".into(), "reinstall".into());
     assert_ne!(c.state(), "ready");
     old.shutdown(); // 준비 전에 연결이 닫힌다
     wait_for(|| c.ready(), "새 core에 붙음").await;
@@ -1398,6 +1397,7 @@ async fn a_notice_button_pressed_before_ready_never_reaches_the_next_core() {
     );
 }
 
+// 잡는 결함(덧붙임): 다시 불러오기 전 문서가 누른 알림 단추가 늦게 접수돼 core에 간다.
 #[tokio::test]
 async fn a_notice_button_goes_to_its_connection_once_that_connection_is_ready() {
     let (_d, sock) = setup();
@@ -1418,14 +1418,20 @@ async fn a_notice_button_goes_to_its_connection_once_that_connection_is_ready() 
     c.start();
     wait_for(|| c.events("notice").len() == 1, "알림").await;
     let epoch = c.events("notice")[0]["epoch"].as_u64().unwrap();
+    // 다시 불러오기 전 문서가 누른 단추는 버린다.
+    let stale = c.page_loading();
     c.link
-        .notice_action(epoch, "notice-1".into(), "reinstall".into());
+        .notice_action(stale, epoch, "notice-1".into(), "reinstall".into());
+    c.link
+        .notice_action(c.generation(), epoch, "notice-1".into(), "reinstall".into());
     (release.lock().unwrap().take().unwrap())();
     wait_for(
         || core.received().contains(&"notice.action".into()),
         "notice.action",
     )
     .await;
+    sleep(100).await;
+    assert_eq!(core.count("notice.action"), 1);
 }
 
 #[tokio::test]
@@ -1533,7 +1539,7 @@ async fn a_reply_and_the_output_after_it_reach_the_channel_in_socket_order() {
     assert!(reply < output);
 }
 
-// 잡는 결함: 교체 질문이 바뀐 뒤 들어온 지난 질문의 답(다른 questionId)으로 core를 내린다.
+// 잡는 결함: 교체 질문이 바뀐 뒤 들어온 지난 질문의 답(다른 questionId)이나 다시 불러오기 전 문서의 답으로 core를 내린다.
 #[tokio::test]
 async fn an_answer_to_another_question_is_ignored() {
     let (_d, sock) = setup();
@@ -1549,14 +1555,19 @@ async fn an_answer_to_another_question_is_ignored() {
     );
     c.start();
     wait_for(|| c.confirm().len() == 1, "질문").await;
-    c.link.answer("q0", true);
+    c.link.answer(c.generation(), "q0", true);
     sleep(100).await;
     assert!(!old.received().contains(&"core.replace".into()));
     let q = c.states().last().unwrap()["questionId"]
         .as_str()
         .unwrap()
         .to_owned();
-    c.link.answer(&q, true);
+    // 다시 불러오기 전 문서의 답도 버린다.
+    let stale = c.page_loading();
+    c.link.answer(stale, &q, true);
+    sleep(100).await;
+    assert!(!old.received().contains(&"core.replace".into()));
+    c.link.answer(c.generation(), &q, true);
     wait_for(|| c.ready(), "교체 뒤 ready").await;
 }
 
@@ -2072,35 +2083,46 @@ async fn requests_right_after_a_new_document_registers_wait_for_the_new_connecti
     c.request("core.ping", json!({})).await.unwrap();
 }
 
-// 잡는 결함: core가 host.workspaces.set에 끝내 답하지 않으면 갱신이 영영 끝나지 않아 그 뒤 목록을 보내지 못한다.
+// 잡는 결함: core가 목록 갱신에 늦게 답하는 동안 연결을 닫고 다시 붙어, core가 이 화면이 떠난 것으로 보고 이 화면만 보던 셸을
+// 끝낸다. 갱신은 소켓을 닫지 않고 답을 기다리며, 그 사이 들어온 목록은 마지막 것만 답 뒤에 보낸다.
 #[tokio::test]
-async fn an_unanswered_workspace_update_reconnects_after_the_limit_and_sends_the_latest() {
+async fn a_late_workspace_answer_keeps_the_connection_and_the_last_list_follows_it() {
     let (_d, sock) = setup();
     let m = M::new(&sock, NEW);
     let core = m.start_core(NEW);
     let lists: Arc<Mutex<Vec<Value>>> = Arc::default();
     let l = Arc::clone(&lists);
-    core.handle_with("host.workspaces.set", move |p, _, _| {
-        let mut l = l.lock().unwrap();
-        l.push(p["workspaces"].clone());
-        // 처음 받은 "/a"에만 답하지 않는다
-        (l.iter().filter(|x| **x == json!(["/a"])).count() != 1 || p["workspaces"] != json!(["/a"]))
-            .then(|| workspaces_result(p))
+    core.handle_with("host.workspaces.set", move |p, tx, id| {
+        l.lock().unwrap().push(p["workspaces"].clone());
+        let delay = if p["workspaces"] == json!(["/a"]) {
+            600
+        } else {
+            0
+        };
+        let (tx, answer) = (tx.clone(), ok(id, workspaces_result(p)));
+        later(delay, move || send(&tx, &[answer]));
+        None
     });
     let c = client(
         &m,
         NEW,
         Opts {
-            timing: timing(|t| t.workspaces_limit = Duration::from_millis(200)),
+            timing: timing(|t| t.request_timeout = Duration::from_millis(200)),
             ..Opts::default()
         },
     );
     c.start();
     wait_for(|| c.ready(), "ready").await;
-    drop(c.link_set_workspaces(&["/a"]));
-    wait_for(|| c.ready_epochs().contains(&2), "다시 붙음").await;
-    wait_for(|| lists.lock().unwrap().len() == 3, "새 연결로 최신 목록").await;
-    assert_eq!(lists.lock().unwrap()[2], json!(["/a"]));
+    assert_eq!(kind_of(c.link_set_workspaces(&["/a"]).await), "timeout");
+    drop(c.link_set_workspaces(&["/b"]));
+    drop(c.link_set_workspaces(&["/c"]));
+    wait_for(|| lists.lock().unwrap().len() == 3, "답 뒤 마지막 목록").await;
+    sleep(100).await;
+    assert_eq!(
+        *lists.lock().unwrap(),
+        [json!(["/w/project"]), json!(["/a"]), json!(["/c"])]
+    );
+    assert_eq!(c.ready_epochs(), [1]);
 }
 
 // 잡는 결함: 목록 한 줄이 16MiB를 넘으면 갱신이 조용히 버려져 명령이 시한까지 매달린다.
@@ -2143,19 +2165,22 @@ async fn a_workspace_update_refused_by_a_full_write_queue_is_sent_once_there_is_
     assert!(core.received().contains(&"host.workspaces.set".into()));
 }
 
-// 잡는 결함: 시한으로 끝난 session.open·create가 core에서 늦게 성공하면 화면 없는 세션에 이 화면이 붙은 채 남는다(탭을 닫아도 세션이
-// 끝나지 않는다). 그 사이 같은 세션을 다시 열어 붙었으면 떼지 않는다.
+// 잡는 결함: 시한으로 끝난 session.open·create가 core에서 늦게 성공하면 화면 없는 세션에 이 화면이 붙은 채 남거나(탭을 닫아도 세션이
+// 끝나지 않는다), 그 붙기를 떼는 detach가 그 사이 새 탭이 연 붙기까지 뗀다. 늦은 성공은 화면에 알리고, 화면이 떼 달라고 할 때
+// 그 붙기가 아직 그 세션의 마지막 붙기일 때만 뗀다.
 #[tokio::test]
-async fn a_late_success_of_a_timed_out_open_or_create_is_detached_unless_the_session_is_attached() {
+async fn a_late_success_of_a_timed_out_open_or_create_is_reported_and_detached_only_while_current()
+{
     let (_d, sock) = setup();
     let m = M::new(&sock, NEW);
     let core = m.start_core(NEW);
-    let opens = Arc::new(AtomicU64::new(0));
-    let n = Arc::clone(&opens);
+    let seen: Arc<Mutex<Vec<Value>>> = Arc::default();
     core.handle_with("session.open", move |p, tx, id| {
         let answer = ok(id, json!({ "snapshot": { "seq": 0, "dataBase64": "" }, "cols": 80, "rows": 24, "running": true }));
-        // s1의 첫 open만 늦게 답한다
-        if p["sessionId"] == "s2" || n.fetch_add(1, Ordering::SeqCst) == 0 {
+        // 세션마다 첫 open만 늦게 답한다
+        let mut seen = seen.lock().unwrap();
+        if !seen.contains(&p["sessionId"]) {
+            seen.push(p["sessionId"].clone());
             let tx = tx.clone();
             later(300, move || send(&tx, &[answer]));
             return None;
@@ -2184,15 +2209,37 @@ async fn a_late_success_of_a_timed_out_open_or_create_is_detached_unless_the_ses
     c.start();
     wait_for(|| c.ready(), "ready").await;
     let open = |s: &str| json!({ "sessionId": s, "cols": 80, "rows": 24 });
-    // s1: 시한 실패 뒤 다시 열어 붙었다 — 늦은 성공을 떼지 않는다. s2: 붙은 화면이 없다 — 뗀다. create: 뗀다.
+    // s1: 시한 실패 뒤 다시 열어 붙었다 — 알리지 않는다. s2·create(s9): 붙은 화면이 없다 — 알린다.
     assert_eq!(kind(c.request("session.open", open("s1")).await), "timeout");
     c.request("session.open", open("s1")).await.unwrap();
     assert_eq!(kind(c.request("session.open", open("s2")).await), "timeout");
     let create = json!({ "workspacePath": "/w/project", "kind": "cli", "harness": "claude", "cols": 80, "rows": 24 });
     assert_eq!(kind(c.request("session.create", create).await), "timeout");
-    sleep(400).await;
-    c.request("core.ping", json!({})).await.unwrap();
-    assert_eq!(core.count("session.detach"), 2);
+    let lates = || -> Vec<Value> {
+        c.msgs()
+            .into_iter()
+            .filter(|m| m["type"] == "late")
+            .collect()
+    };
+    wait_for(|| lates().len() == 2, "늦은 성공 알림").await;
+    let late = lates();
+    assert_eq!(
+        (late[0]["sessionId"].clone(), late[1]["sessionId"].clone()),
+        (json!("s2"), json!("s9"))
+    );
+    let gen_of = |m: &Value| m["openGen"].as_u64().unwrap();
+    // 화면이 떼 달라고 하기 전에는 떼지 않는다. 그 사이 새 탭이 s2를 열어 붙었으면 앞 붙기의 떼기는 버린다.
+    assert_eq!(core.count("session.detach"), 0);
+    c.request("session.open", open("s2")).await.unwrap();
+    c.link
+        .detach_late(c.generation(), 1, "s2".into(), gen_of(&late[0]))
+        .await
+        .unwrap();
+    c.link
+        .detach_late(c.generation(), 1, "s9".into(), gen_of(&late[1]))
+        .await
+        .unwrap();
+    assert_eq!(core.count("session.detach"), 1);
 }
 
 // 잡는 결함: core가 답하지 않는 동안 보낸 요청의 답 대기가 끝없이 쌓인다.
@@ -2227,11 +2274,12 @@ async fn commands_from_the_document_before_a_reload_are_dropped() {
     c.start();
     wait_for(|| c.ready(), "ready").await;
     let old = c.page_loading();
-    assert!(
-        c.link
-            .request(old, 99, "core.ping".into(), json!({}))
-            .is_err()
-    );
+    let stale = c
+        .link
+        .request(old, 99, "core.ping".into(), json!({}))
+        .unwrap_err();
+    // 화면은 이 표시를 보고 세대를 다시 받아 다시 건다.
+    assert_eq!(stale.data, Some(json!({ "reason": "generation" })));
     assert!(c.link.subscribe(old, Arc::clone(&c.sink)).is_err());
     assert_eq!(
         kind_of(c.link.set_workspaces(old, vec!["/old".into()]).await),

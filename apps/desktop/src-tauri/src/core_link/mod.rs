@@ -5,7 +5,8 @@
 //! 배포 빌드는 실제 HOME과 리소스 폴더의 `bin/agentbridge`를 쓴다.
 //!
 //! 문서 세대: 메인 웹뷰가 문서를 불러오기 시작할 때마다(이 모듈이 더하는 플러그인의 페이지 로드 훅) 세대가 오른다. 화면은 로드된 뒤
-//! `core_link_generation`으로 자기 세대를 받아 subscribe·request·set_workspaces·ack에 싣는다. 지난 세대의 명령은 버린다.
+//! `core_link_generation`으로 자기 세대를 받아 모든 명령에 싣는다. 지난 세대의 명령은 버린다(subscribe·request·set_workspaces는
+//! `data.reason: 'generation'`인 unavailable 오류로 알린다).
 
 mod install;
 mod link;
@@ -118,8 +119,8 @@ fn core_link_request(
 }
 
 #[tauri::command]
-fn core_link_answer(link: State<'_, CoreLink>, question_id: String, accept: bool) {
-    link.0.answer(&question_id, accept);
+fn core_link_answer(link: State<'_, CoreLink>, generation: u64, question_id: String, accept: bool) {
+    link.0.answer(generation, &question_id, accept);
 }
 
 #[tauri::command]
@@ -146,11 +147,26 @@ fn core_link_ack(
 #[tauri::command]
 fn core_link_notice_action(
     link: State<'_, CoreLink>,
+    generation: u64,
     epoch: u64,
     notice_id: String,
     action_id: String,
 ) {
-    link.0.notice_action(epoch, notice_id, action_id);
+    link.0
+        .notice_action(generation, epoch, notice_id, action_id);
+}
+
+/// 시한으로 끝났다가 늦게 성공한 붙기(채널 `late`)를 뗀다. 그 연결·붙기 번호가 맞을 때만 떼고, core가 뗀 뒤에 끝난다.
+#[tauri::command]
+async fn core_link_detach_late(
+    link: State<'_, CoreLink>,
+    generation: u64,
+    epoch: u64,
+    session_id: String,
+    open_gen: u64,
+) -> AppResult<()> {
+    let done = link.0.detach_late(generation, epoch, session_id, open_gen);
+    done.await
 }
 
 pub fn handler<R: Runtime>() -> impl Fn(Invoke<R>) -> bool + Send + Sync + 'static {
@@ -161,7 +177,8 @@ pub fn handler<R: Runtime>() -> impl Fn(Invoke<R>) -> bool + Send + Sync + 'stat
         core_link_answer,
         core_link_set_workspaces,
         core_link_ack,
-        core_link_notice_action
+        core_link_notice_action,
+        core_link_detach_late
     ]
 }
 
@@ -174,17 +191,18 @@ pub fn init<R: Runtime>(app: &AppHandle<R>) -> AppResult<()> {
         rt,
     );
     // 메인 웹뷰가 문서를 불러오기 시작하면 문서 세대를 올린다. lib.rs의 페이지 로드 훅은 quit이 쓰므로 플러그인 훅으로 받는다.
+    // 등록에 실패해도 앱은 띄운다(세대가 오르지 않아 다시 불러온 문서가 앞 문서와 같은 세대로 남는다).
     let on_load = Arc::clone(&link);
-    app.plugin(
-        tauri::plugin::Builder::<R>::new("core-link")
-            .on_page_load(move |webview, payload| {
-                if webview.label() == MAIN && payload.event() == PageLoadEvent::Started {
-                    on_load.page_loading();
-                }
-            })
-            .build(),
-    )
-    .map_err(|e| AppError::new(crate::error::IO, e.to_string()))?;
+    let plugin = tauri::plugin::Builder::<R>::new("core-link")
+        .on_page_load(move |webview, payload| {
+            if webview.label() == MAIN && payload.event() == PageLoadEvent::Started {
+                on_load.page_loading();
+            }
+        })
+        .build();
+    if let Err(e) = app.plugin(plugin) {
+        tracing::warn!("core 연결의 페이지 로드 훅을 걸지 못했다: {e}");
+    }
     // 자식 웹뷰가 붙은 창에서는 get_webview_window가 None이라 창으로 찾는다(계획 4.4절 끝).
     if let Some(window) = app.get_window(MAIN) {
         link.set_focused(window.is_focused().unwrap_or(false));
