@@ -1,0 +1,197 @@
+// 세션·터미널 탭 몸체(목업 10 세션·터미널 뷰). 붙기·떼기·다시 붙기·크기는 SessionController, 그리기는 term.ts다.
+// - 되살린 탭은 처음 보일 때 붙고, session.openTab으로 생긴 탭은 보이지 않아도 바로 붙는다(계획 4.2절). pending 탭은 잰 크기로
+//   처음 보일 때 만든다.
+// - 앱이 끝나기 전에 뗀다(beforeQuit, spec/03 7.4절). 몸체가 사라질 때(탭 닫기) 뗀다.
+import { createEffect, on as track, onCleanup, onMount, untrack } from 'solid-js';
+import { readAppSettings } from '../../app_store/api';
+import { DEFAULT_APP_SETTINGS } from '../../app_store/files';
+import { attachSession, on, onReady, request } from '../../core/client';
+import { t } from '../../i18n';
+import { toast } from '../../overlays';
+import { beforeQuit } from '../../shell/quit';
+import { findTab } from '../../state/actions';
+import type { PendingSession, SessionTabData, Tab } from '../../state/model';
+import { closeTab, setTabData, state } from '../../state/store';
+import { SessionController, type SessionSource } from './controller';
+import { listenDrops, mentionPath, readDropped, relativeTo, shellQuote } from './drop';
+import { attachNow, live } from './live';
+import type { TermView } from './term';
+import './session.css';
+
+export type SessionKindId = 'session' | 'terminal';
+
+function errorText(e: unknown): string {
+  return e instanceof Error ? e.message : typeof e === 'object' && e && 'message' in e ? String(e.message) : String(e);
+}
+
+function createSource(workspacePath: string, pending: PendingSession, shell: string | null): SessionSource {
+  if ('shell' in pending) return { create: { workspacePath, kind: 'shell', ...(shell ? { shell } : {}) } };
+  const { harness, model, effort, prompt } = pending;
+  return {
+    create: {
+      workspacePath,
+      kind: 'cli',
+      harness,
+      ...(model ? { model } : {}),
+      ...(effort ? { effort } : {}),
+      ...(prompt ? { prompt } : {}),
+    },
+  };
+}
+
+export function SessionBody(props: {
+  tab: Tab & { data: SessionTabData };
+  visible: boolean;
+  focused: boolean;
+  kind: SessionKindId;
+}) {
+  let el!: HTMLDivElement;
+  let pad!: HTMLDivElement;
+  // 몸체는 탭 id마다 하나라 탭 id와 종류는 바뀌지 않는다.
+  const tabId = untrack(() => props.tab.id);
+  const kind = untrack(() => props.kind);
+  let view: TermView | null = null;
+  let ctl: SessionController | null = null;
+  let disposed = false;
+  const offs: (() => void)[] = [];
+
+  const workspacePath = () => findTab(state, tabId)?.path ?? null;
+  const sessionItem = () => {
+    const path = workspacePath();
+    const id = ctl?.sessionId;
+    return path && id ? state.sessions[path]?.find((i) => i.sessionId === id) : undefined;
+  };
+
+  /** 보이는지와 지금 창 크기를 컨트롤러에 알리고, 처음 보이면 붙는다. */
+  const relayout = () => {
+    if (!view || !ctl) return;
+    const visible = props.visible;
+    view.setWebgl(visible);
+    ctl.layout(visible, visible ? view.measure() : null);
+    if (visible) ctl.start();
+  };
+
+  async function dropPaths(paths: string[]): Promise<void> {
+    if (!ctl) return;
+    if (kind === 'terminal') {
+      ctl.input(paths.map(shellQuote).join(' ') + ' ');
+      return;
+    }
+    const path = workspacePath();
+    const workspaceId = state.workspaces.find((w) => w.path === path)?.workspaceId;
+    if (!workspaceId) return;
+    const cwd = sessionItem()?.cwd;
+    const parts: string[] = [];
+    for (const p of paths) {
+      try {
+        const got = await readDropped(p);
+        if (got.kind === 'dir') {
+          parts.push(mentionPath(relativeTo(cwd, p)));
+          continue;
+        }
+        const name = p.split('/').pop() || p;
+        const saved = await request('attachment.save', { workspaceId, name, dataBase64: got.dataBase64 });
+        parts.push(mentionPath(relativeTo(cwd, saved.path)));
+      } catch (e) {
+        const tooLarge = (e as { data?: { reason?: unknown } } | null)?.data?.reason === 'too-large';
+        const name = p.split('/').pop() || p;
+        void toast({
+          kind: 'warn',
+          message: tooLarge ? t('session.drop.tooLarge', [name]) : t('session.drop.failed', [name, errorText(e)]),
+        });
+      }
+    }
+    if (parts.length > 0) ctl.input(parts.map((x) => '@' + x).join(' ') + ' ');
+  }
+
+  onMount(() => {
+    listenDrops();
+    void (async () => {
+      const settings = await readAppSettings().catch(() => DEFAULT_APP_SETTINGS);
+      if (disposed) return;
+      const data = props.tab.data;
+      const path = workspacePath();
+      let source: SessionSource;
+      if ('sessionId' in data) source = { sessionId: data.sessionId };
+      else if (path) source = createSource(path, data.pending, settings.terminal.shell);
+      else return;
+
+      // xterm은 세션·터미널 탭이 처음 뜰 때 불러온다(앱 시작을 가볍게).
+      const { createTerm } = await import('./term');
+      if (disposed) return;
+      pad.style.fontSize = `${settings.terminal.fontSize}px`;
+      view = createTerm(el, {
+        fontSize: settings.terminal.fontSize,
+        onInput: (d) => ctl?.input(d),
+        onKey: () => ctl?.keyFocus(),
+        onBlur: () => ctl?.blurred(),
+        onRedraw: () => ctl?.redraw(),
+      });
+      ctl = new SessionController(
+        {
+          attachSession,
+          input: (sessionId, dataBase64) => request('session.input', { sessionId, dataBase64 }),
+          focus: (sessionId, cols, rows) => request('session.focus', { sessionId, cols, rows }),
+          onReady: (fn) => onReady(() => fn()),
+          setTimeout: (fn, ms) => setTimeout(fn, ms),
+          clearTimeout: (h) => clearTimeout(h as ReturnType<typeof setTimeout>),
+        },
+        view,
+        source,
+        {
+          assigned: (sessionId) => setTabData(tabId, { sessionId }),
+          removed: () => closeTab(tabId),
+        },
+        {
+          createFailed: (reason) => t('session.createFailed', [reason]),
+          openFailed: (reason) => t('session.openFailed', [reason]),
+          exited: (code) => t('session.exited', [code]),
+        },
+      );
+      const c = ctl;
+      live.set(tabId, { tabId, kind, ctl: c, dropPaths });
+      offs.push(
+        on('session.size', (p) => {
+          if (p.sessionId === c.sessionId) c.onSize(p.cols, p.rows);
+        }),
+        on('session.exit', (p) => {
+          if (p.sessionId === c.sessionId) c.onExit(p.code);
+        }),
+        beforeQuit(() => c.dispose()),
+      );
+      const ro = new ResizeObserver(() => relayout());
+      ro.observe(el);
+      offs.push(() => ro.disconnect());
+      if (c.sessionId && attachNow.delete(c.sessionId)) c.start();
+      relayout();
+      if (props.focused) view.focus();
+    })();
+  });
+
+  createEffect(track(() => props.visible, () => relayout(), { defer: true }));
+  createEffect(
+    track(
+      () => props.focused,
+      (focused) => {
+        if (focused) view?.focus();
+      },
+      { defer: true },
+    ),
+  );
+
+  onCleanup(() => {
+    disposed = true;
+    offs.forEach((off) => off());
+    if (live.get(tabId)?.ctl === ctl) live.delete(tabId);
+    void ctl?.dispose();
+    view?.dispose();
+  });
+
+  return (
+    <div class="sterm" data-session-tab={tabId} onPointerDown={() => ctl?.pointerFocus()}>
+      <div class="sterm-pad" ref={pad} data-probe={`tab.${kind}.term`}>
+        <div class="sterm-xterm" ref={el} />
+      </div>
+    </div>
+  );
+}

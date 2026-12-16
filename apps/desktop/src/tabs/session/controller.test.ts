@@ -1,0 +1,208 @@
+// 세션 탭 하나의 붙기·크기·입력 규칙(계획 4.3절·8절 '세션 탭'). snapshot·resync 출력 버림은 core 연결(src/core/link.test.ts)이 잡는다.
+// 기대값은 계획 4.3절과 익스텐션 chatPanel.test.ts '입력 보관'의 경우다.
+import { describe, expect, it } from 'vitest';
+import type { SessionAttach } from '../../core/link';
+import { decideClose, FIT_NOTIFY_MS, SessionController, type Screen, type SessionDeps } from './controller';
+
+const flush = () => new Promise((r) => setTimeout(r, 0));
+
+function fakeAttach(sessionId = 's1', openGen = 1) {
+  const fns = { output: [] as ((b: Uint8Array, seq: number, gen: number) => void)[], reset: [] as ((a: SessionAttach) => void)[] };
+  const calls: string[] = [];
+  const a: SessionAttach = {
+    sessionId,
+    snapshot: { seq: 5, dataBase64: '' },
+    cols: 80,
+    rows: 24,
+    running: true,
+    openGen,
+    onOutput: (fn) => (fns.output.push(fn), () => undefined),
+    onReset: (fn) => (fns.reset.push(fn), () => undefined),
+    onGone: () => () => undefined,
+    ack: (seq, gen) => void calls.push(`ack ${seq}@${gen}`),
+    resize: async (c, r) => void calls.push(`resize ${c}x${r}`),
+    detach: async () => void calls.push('detach'),
+  };
+  return { a, calls, emit: (seq: number) => fns.output.forEach((f) => f(new Uint8Array([seq]), seq, openGen)), reset: () => fns.reset.forEach((f) => f(a)) };
+}
+
+function setup(o: { input?: SessionDeps['input'] } = {}) {
+  const log: string[] = [];
+  const timers: { fn: () => void; ms: number; live: boolean }[] = [];
+  const drawn: (() => void)[] = [];
+  const screen: Screen = {
+    snapshot: () => void log.push('snapshot'),
+    output: (b, done) => {
+      log.push(`output ${b[0]}`);
+      drawn.push(done);
+    },
+    text: (line) => void log.push(`text ${line}`),
+    ptySize: () => undefined,
+  };
+  const deps: SessionDeps = {
+    attachSession: async () => fakeAttach().a,
+    input: o.input ?? (async (_id, b64) => void log.push(`input ${atob(b64)}`)),
+    focus: async (_id, c, r) => void log.push(`focus ${c}x${r}`),
+    onReady: () => () => undefined,
+    setTimeout: (fn, ms) => {
+      const h = { fn, ms, live: true };
+      timers.push(h);
+      return h;
+    },
+    clearTimeout: (h) => void ((h as { live: boolean }).live = false),
+  };
+  const hooks = { assigned: (id: string) => void log.push(`assigned ${id}`), removed: () => void log.push('removed') };
+  const texts = { createFailed: (r: string) => `create ${r}`, openFailed: (r: string) => `open ${r}`, exited: (c: number) => `exit ${c}` };
+  const fire = () => timers.filter((t) => t.live).forEach((t) => ((t.live = false), t.fn()));
+  return { log, timers, drawn, deps, screen, hooks, texts, fire };
+}
+
+describe('세션 탭 컨트롤러', () => {
+  // 잡는 결함: 가려진 탭(display:none)의 크기 변화가 session.resize로 나가 core가 이 화면 크기를 엉뚱하게 기억하거나,
+  // 탭을 오가기만 해도 session.focus가 나가 사용자가 입력하던 다른 화면(VS Code)의 PTY 크기를 빼앗는다.
+  it('resize는 보이는 동안 크기가 바뀔 때만 200ms 묶어 보내고, focus는 누르거나 초점 뒤 첫 키를 칠 때만 보낸다', async () => {
+    const t = setup();
+    const { a, calls } = fakeAttach();
+    t.deps.attachSession = async () => a;
+    const c = new SessionController(t.deps, t.screen, { sessionId: 's1' }, t.hooks, t.texts);
+    c.layout(true, { cols: 100, rows: 30 });
+    c.start();
+    await flush();
+    c.layout(false, null);
+    c.layout(false, { cols: 50, rows: 10 });
+    t.fire();
+    expect(calls).toEqual([]);
+    c.layout(true, { cols: 120, rows: 40 });
+    c.layout(true, { cols: 130, rows: 40 });
+    expect(calls).toEqual([]);
+    expect(t.timers.filter((x) => x.live).map((x) => x.ms)).toEqual([FIT_NOTIFY_MS]);
+    t.fire();
+    expect(calls).toEqual(['resize 130x40']);
+
+    expect(t.log.filter((l) => l.startsWith('focus'))).toEqual([]);
+    c.keyFocus();
+    c.keyFocus();
+    c.blurred();
+    c.pointerFocus();
+    expect(t.log.filter((l) => l.startsWith('focus'))).toEqual(['focus 130x40', 'focus 130x40']);
+  });
+
+  // 잡는 결함: 그리기 전에 ack해 백엔드가 그리지 않은 출력을 그렸다고 세거나(4MiB 넘은 출력이 resync 없이 쌓임), ack를 빠뜨려
+  // 4MiB마다 resync로 화면이 다시 그려진다.
+  it('출력은 xterm이 해석한 뒤에 그 붙기 번호로 ack한다', async () => {
+    const t = setup();
+    const f = fakeAttach('s1', 3);
+    t.deps.attachSession = async () => f.a;
+    const c = new SessionController(t.deps, t.screen, { sessionId: 's1' }, t.hooks, t.texts);
+    c.layout(true, { cols: 80, rows: 24 });
+    c.start();
+    await flush();
+    f.emit(6);
+    expect(f.calls).toEqual([]);
+    t.drawn.shift()!();
+    expect(f.calls).toEqual(['ack 6@3']);
+  });
+
+  // 잡는 결함: 첫 snapshot 전 입력이 그릴 바탕 없이 나가거나 순서가 섞이고, 다시 붙는 중 거절된 입력이 사라지거나,
+  // 끝난 프로세스가 거절한 입력을 끝없이 다시 보낸다.
+  it('입력은 snapshot 뒤 하나씩 차례로 보내고, 다시 그리기 전 거절은 다음 snapshot 뒤 다시, 그린 화면의 거절은 버린다', async () => {
+    const answers: ((ok: boolean) => void)[] = [];
+    const sent: string[] = [];
+    const t = setup({
+      input: (_id, b64) =>
+        new Promise((res, rej) => {
+          sent.push(b64);
+          answers.push((ok) => (ok ? res(undefined) : rej({ kind: 'failed', message: 'no pty' })));
+        }),
+    });
+    let release!: (a: SessionAttach) => void;
+    const f = fakeAttach();
+    t.deps.attachSession = () => new Promise((r) => (release = r));
+    const c = new SessionController(t.deps, t.screen, { sessionId: 's1' }, t.hooks, t.texts);
+    c.layout(true, { cols: 80, rows: 24 });
+    c.start();
+    c.input('a');
+    c.input('b');
+    expect(sent).toEqual([]);
+    release(f.a);
+    await flush();
+    expect(sent.map(atob)).toEqual(['a']);
+    answers.shift()!(true);
+    await flush();
+    expect(sent.map(atob)).toEqual(['a', 'b']);
+
+    // 'b'가 나간 사이 다시 열었다(resync): 거절된 'b'는 버리지 않고 새 snapshot 뒤에 다시 보낸다.
+    f.reset();
+    answers.shift()!(false);
+    await flush();
+    expect(sent.map(atob)).toEqual(['a', 'b', 'b']);
+    // 지금 그린 화면에서 거절(프로세스가 끝남): 버리고 다음으로.
+    answers.shift()!(false);
+    c.input('c');
+    await flush();
+    expect(sent.map(atob)).toEqual(['a', 'b', 'b', 'c']);
+  });
+
+  // 잡는 결함: 쓰기 실패 뒤 새 snapshot을 받으려고 앞 붙기를 먼저 떼면, 이 화면이 마지막 화면일 때 core가 세션을 끝낸다.
+  it('다시 그리기는 새로 붙은 뒤에 앞 붙기를 뗀다', async () => {
+    const t = setup();
+    const order: string[] = [];
+    const first = fakeAttach();
+    const second = fakeAttach();
+    first.a.detach = async () => void order.push('detach first');
+    let n = 0;
+    t.deps.attachSession = async () => {
+      n += 1;
+      order.push(`attach ${n}`);
+      return n === 1 ? first.a : second.a;
+    };
+    const c = new SessionController(t.deps, t.screen, { sessionId: 's1' }, t.hooks, t.texts);
+    c.layout(true, { cols: 80, rows: 24 });
+    c.start();
+    await flush();
+    c.redraw();
+    await flush();
+    expect(order).toEqual(['attach 1', 'attach 2', 'detach first']);
+    first.emit(9);
+    expect(t.log).not.toContain('output 9');
+  });
+
+  // 잡는 결함: 지워진 세션을 되살린 탭이 빈 화면으로 남아 끝없이 다시 열거나, pending 탭이 보이기 전 크기 없이 세션을 만든다.
+  it('지워진 세션이면 탭을 버리고, pending은 잰 크기로 만들고 세션 id를 탭에 넣는다', async () => {
+    const t = setup();
+    t.deps.attachSession = async () => {
+      throw { kind: 'not-found', message: 'gone' };
+    };
+    const gone = new SessionController(t.deps, t.screen, { sessionId: 's1' }, t.hooks, t.texts);
+    gone.start();
+    await flush();
+    expect(t.log).toEqual(['removed']);
+    expect(t.timers).toEqual([]);
+
+    const targets: unknown[] = [];
+    t.deps.attachSession = async (target) => {
+      targets.push(target);
+      return fakeAttach('s9').a;
+    };
+    const create = { workspacePath: '/ws/a', kind: 'cli' as const, harness: 'claude' as const, prompt: 'hi' };
+    const fresh = new SessionController(t.deps, t.screen, { create }, t.hooks, t.texts);
+    fresh.start();
+    expect(targets).toEqual([]);
+    fresh.layout(true, { cols: 90, rows: 33 });
+    fresh.start();
+    await flush();
+    expect(targets).toEqual([{ create: { ...create, cols: 90, rows: 33 } }]);
+    expect(t.log).toContain('assigned s9');
+  });
+
+  // 잡는 결함: 다른 화면이 같은 세션을 보는데도(닫아도 세션이 안 끝남) 묻거나, 판정하지 못했는데 묻는다(spec/02 2.2절).
+  it('닫기 확인은 작업 중이고 다른 화면이 없을 때만 묻는다', () => {
+    const s = { shuttingDown: false, removed: false, running: true };
+    expect(decideClose(s, { working: true, otherViewers: 0 })).toBe('ask');
+    expect(decideClose(s, { working: true, otherViewers: 1 })).toBe('close');
+    expect(decideClose(s, { working: false, otherViewers: 0 })).toBe('close');
+    expect(decideClose(s, null)).toBe('close');
+    expect(decideClose({ ...s, running: false }, { working: true, otherViewers: 0 })).toBe('close');
+    expect(decideClose({ ...s, removed: true }, { working: true, otherViewers: 0 })).toBe('close');
+  });
+});

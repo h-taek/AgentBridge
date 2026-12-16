@@ -1,0 +1,156 @@
+// 세션·터미널 탭의 xterm(계획 4.3절). 그리기 규칙(쓰기 줄, PTY 크기로 그리기, 입력 규칙)은 packages/ui/src/terminal이다.
+//   - WebGL은 보이는 터미널에만 붙이고, 가려지면 떼어 버린다(dispose). 다시 보이면 새로 붙인다 — 장치를 잃은 터미널도 같다.
+//     장치를 잃으면 그 애드온을 버리고 기본(DOM) 그리기로 돌아간다(research 04 7절).
+//   - 생김새는 목업 10의 .term: 글꼴 ui-monospace·SF Mono·Menlo, 줄 높이 1.55, 바탕은 비워 창 흐림이 보이게 한다.
+import { FitAddon } from '@xterm/addon-fit';
+import { Unicode11Addon } from '@xterm/addon-unicode11';
+import { WebglAddon } from '@xterm/addon-webgl';
+import { Terminal } from '@xterm/xterm';
+import '@xterm/xterm/css/xterm.css';
+import { attachInputRules, createTermQueue, layoutToPty, type Size } from '@agentbridge/ui/terminal';
+import type { Screen } from './controller';
+
+export const FONT_FAMILY = 'ui-monospace, "SF Mono", Menlo, monospace';
+export const LINE_HEIGHT = 1.55;
+
+// VS Code Dark Modern 터미널 색(익스텐션 웹뷰의 기본값과 같다). 바탕은 투명.
+const THEME = {
+  background: 'rgba(0,0,0,0)',
+  foreground: '#cccccc',
+  cursor: '#cccccc',
+  cursorAccent: '#1e1e1e',
+  selectionBackground: '#264f78',
+  black: '#000000',
+  red: '#cd3131',
+  green: '#0dbc79',
+  yellow: '#e5e510',
+  blue: '#2472c8',
+  magenta: '#bc3fbc',
+  cyan: '#11a8cd',
+  white: '#e5e5e5',
+  brightBlack: '#666666',
+  brightRed: '#f14c4c',
+  brightGreen: '#23d18b',
+  brightYellow: '#f5f543',
+  brightBlue: '#3b8eea',
+  brightMagenta: '#d670d6',
+  brightCyan: '#29b8db',
+  brightWhite: '#ffffff',
+};
+
+export interface TermView extends Screen {
+  /** 기본 글자 크기로 들어가는 창 크기를 재고 PTY 크기로 다시 맞춘다. 가려져 잴 수 없으면 null. */
+  measure(): Size | null;
+  /** 보이면 WebGL을 붙이고, 가려지면 뗀다. */
+  setWebgl(on: boolean): void;
+  focus(): void;
+  dispose(): void;
+}
+
+export interface TermOptions {
+  fontSize: number;
+  /** 사용자 입력(입력 규칙을 거친 것). */
+  onInput(data: string): void;
+  /** 사용자가 키를 눌렀다(xterm에 넘기는 키). */
+  onKey(): void;
+  onBlur(): void;
+  /** 쓰기가 실패해 그린 화면을 믿을 수 없다. 새 snapshot이 필요하다. */
+  onRedraw(): void;
+}
+
+export function createTerm(el: HTMLElement, o: TermOptions): TermView {
+  const term = new Terminal({
+    fontFamily: FONT_FAMILY,
+    fontSize: o.fontSize,
+    lineHeight: LINE_HEIGHT,
+    theme: THEME,
+    allowTransparency: true,
+    cursorBlink: true,
+    allowProposedApi: true,
+    drawBoldTextInBrightColors: true,
+  });
+  const unicode11 = new Unicode11Addon();
+  term.loadAddon(unicode11);
+  term.unicode.activeVersion = '11';
+  const fit = new FitAddon();
+  term.loadAddon(fit);
+  term.open(el);
+
+  let pty: Size | null = null;
+  const relayout = () => layoutToPty(term, fit, o.fontSize, pty);
+  const queue = createTermQueue(term, o.onRedraw);
+
+  // 화면의 단축키가 먼저 처리한 키(capture에서 preventDefault)는 xterm에 넘기지 않는다.
+  const detachInput = attachInputRules(term, o.onInput, (e) => !e.defaultPrevented);
+  const textarea = term.textarea;
+  const onKeyDown = (e: KeyboardEvent) => {
+    if (!e.defaultPrevented && !e.metaKey) o.onKey();
+  };
+  textarea?.addEventListener('keydown', onKeyDown);
+  textarea?.addEventListener('blur', o.onBlur);
+
+  let webgl: WebglAddon | null = null;
+  const dropWebgl = () => {
+    const a = webgl;
+    webgl = null;
+    a?.dispose();
+  };
+
+  return {
+    snapshot(bytes, cols, rows) {
+      queue.snapshotArrived();
+      queue.sync(() => {
+        term.reset();
+        pty = { cols, rows };
+        relayout();
+      });
+      queue.write(bytes);
+      queue.sync(() => queue.recovered());
+    },
+    output(bytes, drawn) {
+      queue.write(bytes, drawn);
+    },
+    text(line) {
+      queue.write(`\r\n${line}\r\n`);
+    },
+    ptySize(cols, rows) {
+      queue.sync(() => {
+        pty = { cols, rows };
+        relayout();
+      });
+    },
+    measure() {
+      if (el.offsetParent === null) return null;
+      return relayout();
+    },
+    setWebgl(on) {
+      if (!on) {
+        dropWebgl();
+        return;
+      }
+      if (webgl) return;
+      try {
+        const a = new WebglAddon();
+        a.onContextLoss(() => {
+          if (webgl === a) dropWebgl();
+          else a.dispose();
+        });
+        term.loadAddon(a);
+        webgl = a;
+      } catch {
+        // WebGL을 못 쓰면 기본 그리기로 둔다.
+        webgl = null;
+      }
+    },
+    focus() {
+      term.focus();
+    },
+    dispose() {
+      textarea?.removeEventListener('keydown', onKeyDown);
+      textarea?.removeEventListener('blur', o.onBlur);
+      detachInput();
+      dropWebgl();
+      term.dispose();
+    },
+  };
+}

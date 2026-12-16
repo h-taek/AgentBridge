@@ -14,7 +14,8 @@ export interface QueueTerm {
 }
 
 export interface TermQueue {
-  write(data: string | Uint8Array): void;
+  /** `done`은 그 출력의 해석이 끝나면 부른다(실패해 버려진 출력은 부르지 않는다). */
+  write(data: string | Uint8Array, done?: () => void): void;
   sync(fn: () => void): void;
   snapshotArrived(): void;
   recovered(): void;
@@ -27,7 +28,7 @@ export interface TermQueueOptions {
   setTimeout?: (fn: () => void, ms: number) => unknown;
 }
 
-type Op = { data: string | Uint8Array } | { sync: () => void };
+type Op = { data: string | Uint8Array; done?: () => void } | { sync: () => void };
 
 export function createTermQueue(term: QueueTerm, onFail?: () => void, opts: TermQueueOptions = {}): TermQueue {
   const limit = opts.maxParsing || 8 * 1024 * 1024;
@@ -62,12 +63,13 @@ export function createTermQueue(term: QueueTerm, onFail?: () => void, opts: Term
     }, delay);
   }
   const canIssue = (size: number) => parsing === 0 || parsing + size <= limit;
-  function issue(data: string | Uint8Array): void {
+  function issue(data: string | Uint8Array, done?: () => void): void {
     const size = data.length;
     parsing += size;
     try {
       term.write(data, () => {
         parsing -= size;
+        done?.();
         drain();
       });
     } catch {
@@ -81,7 +83,7 @@ export function createTermQueue(term: QueueTerm, onFail?: () => void, opts: Term
       if ('sync' in op ? parsing > 0 : !canIssue(op.data.length)) return;
       waiting.shift();
       if (!('sync' in op)) {
-        issue(op.data);
+        issue(op.data, op.done);
         continue;
       }
       try {
@@ -93,9 +95,9 @@ export function createTermQueue(term: QueueTerm, onFail?: () => void, opts: Term
     }
   }
   return {
-    write(data) {
-      if (waiting.length === 0 && canIssue(data.length)) issue(data);
-      else waiting.push({ data });
+    write(data, done) {
+      if (waiting.length === 0 && canIssue(data.length)) issue(data, done);
+      else waiting.push({ data, done });
     },
     sync(fn) {
       waiting.push({ sync: fn });
