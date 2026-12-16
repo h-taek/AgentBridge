@@ -8,18 +8,6 @@
   "agentbridge.deleteSession.title": "Delete Session",
   "agentbridge.openSession.title": "AgentBridge: Open Session",
   "agentbridge.selectSession.title": "AgentBridge: Select Session",
-  "agentbridge.refine.policy.description": "IR refinement model selection policy",
-  "agentbridge.refine.policy.enumDescription.priority": "Try CLIs in priority order (free tier first)",
-  "agentbridge.refine.policy.enumDescription.fixed": "Always use a single fixed CLI",
-  "agentbridge.refine.policy.enumDescription.active": "Use whichever CLI triggered the compaction",
-  "agentbridge.refine.policy.enumDescription.off": "Disable automatic refinement",
-  "agentbridge.refine.priorityOrder.description": "CLI try order when policy is 'priority'. Free tier first recommended.",
-  "agentbridge.refine.fixedCli.description": "CLI to use when policy is 'fixed'",
-  "agentbridge.turns.assistantDetail.description": "How much assistant response to keep in turns.jsonl",
-  "agentbridge.turns.assistantDetail.enumDescription.full": "Up to 50KB of assistant response",
-  "agentbridge.turns.assistantDetail.enumDescription.compact": "~5,000 characters (head 4,000 + tail 1,000)",
-  "agentbridge.turns.assistantDetail.enumDescription.minimal": "~1,000 characters (head 800 + tail 200)",
-  "agentbridge.memory.maxArchiveSnapshots.description": "Max IR snapshots to keep in the Context panel; the oldest beyond this limit are deleted.",
   "agentbridge.board.cardSize.description": "Card size on the board. It scales with the height of the screen the window is on.",
   "agentbridge.board.cardSize.enumDescription.small": "Small",
   "agentbridge.board.cardSize.enumDescription.medium": "Medium",
@@ -30,7 +18,5 @@
   "agentbridge.htmlViewer.displayName": "AgentBridge HTML Viewer",
   "agentbridge.openHtmlViewer.title": "AgentBridge: Open HTML Viewer",
   "agentbridge.closeHtmlViewer.title": "AgentBridge: Back to Source",
-  "agentbridge.launchArgs.claude.description": "Arguments to pass when launching this harness. Each element is one argument (e.g., [\"--remote-control\"]). Arguments that set the session, working directory, model, or effort, as well as standalone words (prompts or subcommands), are omitted.",
-  "agentbridge.launchArgs.codex.description": "Arguments to pass when launching this harness. Each element is one argument (e.g., [\"--remote-control\"]). Arguments that set the session, working directory, model, or effort, as well as standalone words (prompts or subcommands), are omitted.",
-  "agentbridge.launchArgs.agy.description": "Arguments to pass when launching this harness. Each element is one argument (e.g., [\"--remote-control\"]). Arguments that set the session, working directory, model, or effort, as well as standalone words (prompts or subcommands), are omitted."
+  "agentbridge.openSettings.title": "AgentBridge: Open Settings"
 }

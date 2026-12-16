@@ -52,7 +52,7 @@ const pickerOptions = {
 // 열린 창 보드 웹뷰 스크립트 — 웹뷰 안에서 도는 코드라 익스텐션 번들과 따로 IIFE로 낸다.
 // boardView가 asWebviewUri와 nonce로 싣는다.
 const boardOptions = {
-  entryPoints: ['src/webview/board.ts'],
+  entryPoints: ['../../packages/ui/src/board/board.ts'],
   bundle: true,
   outfile: 'out/boardWebview.js',
   platform: 'browser',

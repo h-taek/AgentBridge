@@ -14,9 +14,9 @@ import {
   type BoardGeometry,
   type CardSize,
   type Rect,
-} from './boardLayout';
-import { drawSprite, type SpriteHarness, type SpriteState, type StatePalette } from './boardSprites';
-import { hatFor, type Hat } from './boardHats';
+} from './boardLayout.ts';
+import { drawSprite, type SpriteHarness, type SpriteState, type StatePalette } from './boardSprites.ts';
+import { hatFor, type Hat } from './boardHats.ts';
 
 // 호스트의 BoardWindowView와 같은 모양. 그 모듈은 node 쪽 의존을 끌고 와 여기서 import하지 않는다.
 interface CardData {

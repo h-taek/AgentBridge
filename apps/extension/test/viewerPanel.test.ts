@@ -4,7 +4,9 @@
 // 부족하다 — 템플릿이 평가되고 나서야 깨지는 종류가 있다. 그래서 실제로 만들어진 HTML에서
 // 스크립트를 뽑아 파서에 태운다(sessionsView.test.ts와 같은 방식).
 import { strict as assert } from 'assert';
-import { buildViewerHtml, pageTitle, serveTarget, sourceTarget } from '../src/views/viewerPanel';
+import { buildViewerHtml, pageTitle, serveTarget, sourceTarget, HtmlViewerProvider } from '../src/views/viewerPanel';
+import * as vscode from 'vscode';
+import { fakeCore } from './fakeCoreApi';
 
 const ASSETS = {
   claude: 'https://webview/media/logos/claude.svg',
@@ -168,4 +170,148 @@ describe('views/viewerPanel HTML', () => {
       scriptBody(build(51234)),
       /history\.(back|forward|go)\(|navigation\.(back|forward|traverseTo)\(/,
     ));
+});
+
+// ── core 뷰어와 이어지는 흐름 ──
+describe('views/viewerPanel — core 뷰어', () => {
+  const tick = (): Promise<void> => new Promise((r) => setImmediate(r));
+
+  function mount(impl: Parameters<typeof fakeCore>[0]) {
+    (vscode.workspace as unknown as { workspaceFolders: unknown }).workspaceFolders = [{ uri: { fsPath: '/repo' } }];
+    const core = fakeCore({
+      'viewer.open': () => ({ viewerId: 'v1', url: 'http://127.0.0.1:51234/docs/a.html' }),
+      'viewer.close': () => ({}),
+      ...impl,
+    });
+    const provider = new HtmlViewerProvider(
+      { fsPath: '/ext', toString: () => 'file:///ext' } as never,
+      core.api,
+      (doc, el, note) => `${doc}|${el.line}|${note}`,
+    );
+    const posted: Array<Record<string, unknown>> = [];
+    let onMessage: (m: unknown) => void = () => undefined;
+    let onDispose: () => void = () => undefined;
+    const panel = {
+      title: 'a.html',
+      webview: {
+        options: {}, html: '', cspSource: 'csp',
+        asWebviewUri: () => ({ toString: () => 'x' }),
+        onDidReceiveMessage: (cb: (m: unknown) => void) => { onMessage = cb; return { dispose() {} }; },
+        postMessage: (m: never) => { posted.push(m); return Promise.resolve(true); },
+      },
+      active: true,
+      onDidChangeViewState: () => ({ dispose() {} }),
+      onDidDispose: (cb: () => void) => { onDispose = cb; return { dispose() {} }; },
+    };
+    provider.resolveCustomEditor({ uri: { fsPath: '/repo/docs/a.html' } as never, dispose() {} }, panel as never);
+    return { core, posted, panel, send: (m: unknown) => onMessage(m), dispose: () => onDispose() };
+  }
+  const origin = 'vscode-webview://abc';
+
+  it('웹뷰 출처를 받으면 viewer.open으로 열고 받은 주소를 iframe에 싣는다', async () => {
+    const { core, panel, send } = mount({});
+    send({ t: 'origin', origin });
+    await tick();
+    assert.deepEqual(core.calls.find((c) => c.method === 'viewer.open')?.params, {
+      root: '/repo', file: '/repo/docs/a.html', webviewOrigin: origin,
+    });
+    assert.match(panel.webview.html, /<iframe[^>]+src="http:\/\/127\.0\.0\.1:51234\/docs\/a\.html"/);
+    assert.match(panel.webview.html, /frame-src http:\/\/127\.0\.0\.1:51234;/);
+  });
+
+  it('지금 페이지는 짚기 스크립트가 알려 준 주소를 viewer.resolve로 확인한 것만 받는다', async () => {
+    const { core, panel, send } = mount({
+      'viewer.resolve': (p) => {
+        if (p.url.endsWith('/docs/b.html')) return { file: '/repo/docs/b.html' };
+        throw new Error('not-found');
+      },
+    });
+    send({ t: 'origin', origin });
+    await tick();
+    send({ t: 'pageReady', url: 'http://127.0.0.1:51234/docs/b.html?x=1#top' });
+    await tick();
+    assert.deepEqual(core.calls.find((c) => c.method === 'viewer.resolve')?.params, {
+      viewerId: 'v1', url: 'http://127.0.0.1:51234/docs/b.html',
+    });
+    assert.equal(panel.title, 'b.html');
+    send({ t: 'pageReady', url: 'http://127.0.0.1:51234/secret.html' });
+    await tick();
+    assert.equal(panel.title, 'b.html', '확인에 실패한 주소로 바뀌지 않는다');
+  });
+
+  it('viewer.fileChanged가 오면 다시 그리라고 하고, 에이전트 모드면 미뤄 둔다', async () => {
+    const { core, posted, send } = mount({});
+    send({ t: 'origin', origin });
+    await tick();
+    const exists = require('fs').existsSync;
+    require('fs').existsSync = () => true;
+    try {
+      core.emit('viewer.fileChanged', { viewerId: 'other' });
+      assert.equal(posted.some((m) => m.t === 'reload'), false);
+      core.emit('viewer.fileChanged', { viewerId: 'v1' });
+      assert.equal(posted.some((m) => m.t === 'reload'), true);
+      send({ t: 'mode', on: true });
+      core.emit('viewer.fileChanged', { viewerId: 'v1' });
+      assert.equal(posted.at(-1)?.t, 'stale');
+    } finally {
+      require('fs').existsSync = exists;
+    }
+  });
+
+  it('뷰어 탭을 닫으면 viewer.close를 부른다', async () => {
+    const { core, send, dispose } = mount({});
+    send({ t: 'origin', origin });
+    await tick();
+    dispose();
+    await tick();
+    assert.deepEqual(core.calls.find((c) => c.method === 'viewer.close')?.params, { viewerId: 'v1' });
+  });
+
+  it('core가 다시 떠서 붙으면(reconnect) 뷰어를 닫고 기동 화면부터 다시 건다', async () => {
+    const { core, panel, send } = mount({});
+    send({ t: 'origin', origin });
+    await tick();
+    core.connect({ reconnect: true });
+    await tick();
+    assert.ok(core.calls.some((c) => c.method === 'viewer.close'));
+    assert.equal(/<iframe/.test(panel.webview.html), false);
+  });
+
+  it('다른 화면이 연 격리 서브가 cwd와 함께 후보에 오르고, 고른 세션에 session.sendPrompt로 보낸다', async () => {
+    const sub = {
+      sessionId: 'sub1', model: 'codex', modelSessionId: null, createdAt: 'x', closedAt: null,
+      running: true, activity: 'idle', cwd: '/repo', viewers: 0, title: 'Sub 1', parentSessionId: 'main',
+    };
+    const { core, posted, send } = mount({ 'session.list': () => [sub] as never, 'session.sendPrompt': () => ({}) });
+    send({ t: 'origin', origin });
+    await tick();
+    send({ t: 'pickSession' });
+    await tick();
+    const list = posted.filter((m) => m.t === 'sessions').at(-1)?.list as Array<{ sessionId: string; name: string }>;
+    assert.deepEqual(list, [{ sessionId: 'sub1', name: 'Sub 1', model: 'codex' }]);
+    send({ t: 'send', sessionId: 'sub1', note: '고쳐 줘', el: { line: 7 } });
+    await tick();
+    assert.deepEqual(core.calls.find((c) => c.method === 'session.sendPrompt')?.params, {
+      sessionId: 'sub1', text: 'docs/a.html|7|고쳐 줘',
+    });
+    assert.deepEqual(posted.filter((m) => m.t === 'sent').at(-1), { t: 'sent', ok: true });
+  });
+
+  it('선택창이 열려 있는 동안 sessions.changed로 후보를 다시 센다', async () => {
+    let running = true;
+    const item = () => ({
+      sessionId: 's', model: 'claude', modelSessionId: null, createdAt: 'x', closedAt: null,
+      running, activity: 'idle', cwd: '/repo', viewers: 1,
+    });
+    const { core, posted, send } = mount({ 'session.list': () => [item()] as never });
+    send({ t: 'origin', origin });
+    await tick();
+    send({ t: 'pickSession' });
+    await tick();
+    assert.equal((posted.filter((m) => m.t === 'sessions').at(-1)?.list as unknown[]).length, 1);
+    running = false;
+    core.emit('sessions.changed', { workspaceId: 'w1' });
+    await tick();
+    assert.equal((posted.filter((m) => m.t === 'sessions').at(-1)?.list as unknown[]).length, 0);
+  });
 });

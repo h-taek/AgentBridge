@@ -95,5 +95,9 @@
   "AgentBridge: Switching to the new version will end {0} running session(s).": "AgentBridge: Switching to the new version will end {0} running session(s).",
   "AgentBridge: A newer AgentBridge core is in use. Update this extension.": "AgentBridge: A newer AgentBridge core is in use. Update this extension.",
   "AgentBridge: Could not connect to the core: {0}": "AgentBridge: Could not connect to the core: {0}",
-  "AgentBridge: Could not read the bundled core executable: {0}": "AgentBridge: Could not read the bundled core executable: {0}"
+  "AgentBridge: Could not read the bundled core executable: {0}": "AgentBridge: Could not read the bundled core executable: {0}",
+  "AgentBridge: Memory refinement is turned off.": "AgentBridge: Memory refinement is turned off.",
+  "AgentBridge: Could not rename the session — {0}": "AgentBridge: Could not rename the session — {0}",
+  "AgentBridge: Could not delete the session — {0}": "AgentBridge: Could not delete the session — {0}",
+  "This conversation can no longer be reopened in the harness either.": "This conversation can no longer be reopened in the harness either."
 }

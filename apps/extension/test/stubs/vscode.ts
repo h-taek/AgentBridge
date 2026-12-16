@@ -16,6 +16,8 @@ class EventEmitterStub<T> {
 export const EventEmitter = EventEmitterStub;
 
 export const configValues: Record<string, unknown> = {};
+/** 사용자 전역 settings.json 값(inspect().globalValue). 시험이 채운다. */
+export const globalConfigValues: Record<string, unknown> = {};
 
 export const workspace = {
   workspaceFolders: undefined as undefined | Array<{ uri: { fsPath: string } }>,
@@ -24,7 +26,16 @@ export const workspace = {
       const fullKey = section ? `${section}.${key}` : key;
       return configValues[fullKey] ?? def;
     },
+    inspect: (key: string) => ({
+      key,
+      globalValue: globalConfigValues[section ? `${section}.${key}` : key],
+    }),
   }),
+  getWorkspaceFolder: (uri: { fsPath: string }) =>
+    (workspace as unknown as { workspaceFolders?: Array<{ uri: { fsPath: string } }> }).workspaceFolders?.find((f) =>
+      uri.fsPath.startsWith(f.uri.fsPath),
+    ),
+  onDidChangeConfiguration: (_cb: unknown) => ({ dispose: () => { /* noop */ } }),
   fs: {},
 };
 
@@ -38,7 +49,11 @@ export const window = {
   showInformationMessage: (..._args: unknown[]) => Promise.resolve(undefined),
   showWarningMessage: (..._args: unknown[]) => Promise.resolve(undefined),
   showErrorMessage: (..._args: unknown[]) => Promise.resolve(undefined),
+  showInputBox: (..._args: unknown[]) => Promise.resolve(undefined as string | undefined),
+  activeColorTheme: { kind: 2 },
 };
+
+export const ColorThemeKind = { Light: 1, Dark: 2, HighContrast: 3, HighContrastLight: 4 } as const;
 
 export const Uri = {
   file: (p: string) => ({ fsPath: p, toString: () => `file://${p}` }),

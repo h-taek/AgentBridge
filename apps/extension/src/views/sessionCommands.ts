@@ -1,0 +1,81 @@
+// 세션 이름 바꾸기·삭제 명령. 사이드바 목록과 세션 탭 위 목록(5-2)이 같은 명령을 부르므로 확인 창 문구와
+// 삭제 경로는 여기 한 곳에만 둔다. 인자는 session.list의 한 줄(SessionListItem)이나 { sessionId }다.
+import * as vscode from 'vscode';
+import type { CoreApi } from '../core/coreApi';
+import * as output from '../log/output';
+import { planDeleteConfirm, rowKindOf, childSessions, toSessionEntries, type SessionEntry } from './sessionTreeModel';
+
+export interface SessionRef {
+  sessionId: string;
+}
+
+async function loadEntries(api: CoreApi): Promise<SessionEntry[]> {
+  const workspaceId = api.workspace()?.workspaceId;
+  if (!workspaceId) return [];
+  return toSessionEntries(await api.session.list({ workspaceId }));
+}
+
+export async function renameSessionCommand(api: CoreApi, ref?: SessionRef): Promise<void> {
+  if (!ref?.sessionId) return;
+  const session = (await loadEntries(api)).find((s) => s.sessionId === ref.sessionId);
+  if (!session) return;
+  const newName = await vscode.window.showInputBox({
+    prompt: vscode.l10n.t('Session name'),
+    value: session.name,
+  });
+  if (newName === undefined || !newName.trim()) return;
+  try {
+    await api.session.rename({ sessionId: session.sessionId, title: newName.trim() });
+  } catch (err) {
+    void vscode.window.showErrorMessage(
+      vscode.l10n.t('AgentBridge: Could not rename the session — {0}', err instanceof Error ? err.message : String(err)),
+    );
+  }
+}
+
+export async function deleteSessionCommand(api: CoreApi, ref?: SessionRef): Promise<void> {
+  if (!ref?.sessionId) return;
+  const all = await loadEntries(api);
+  const session = all.find((s) => s.sessionId === ref.sessionId);
+  if (!session) return;
+
+  // 확인 문구를 행 종류에 맞춘다 — 메인 행은 아래 서브 개수·이름을 함께 낸다.
+  const plan = planDeleteConfirm(rowKindOf(session, all), childSessions(all, session.sessionId));
+  let message: string;
+  if (plan.kind === 'subsession') {
+    message = vscode.l10n.t(
+      'Delete sub-session "{0}"? Its record and conversation log are removed.',
+      session.name,
+    );
+  } else if (plan.childCount === 0) {
+    message = vscode.l10n.t('Delete session "{0}"?', session.name);
+  } else if (plan.childCount === 1) {
+    message = vscode.l10n.t(
+      'Delete session "{0}"? Its sub-session "{1}" will also be removed.',
+      session.name, plan.childNames[0],
+    );
+  } else {
+    message = vscode.l10n.t(
+      'Delete session "{0}"? Its {1} sub-sessions ({2}) will also be removed.',
+      session.name, plan.childCount, plan.childNames.join(', '),
+    );
+  }
+
+  const del = vscode.l10n.t('Delete');
+  const answer = await vscode.window.showWarningMessage(
+    message,
+    // spec/02 2.1 — 하니스 쪽 대화 데이터까지 지워지므로 확인 창에 알린다.
+    { modal: true, detail: vscode.l10n.t('This conversation can no longer be reopened in the harness either.') },
+    del,
+  );
+  if (answer !== del) return;
+
+  // 하니스 쪽 삭제와 서브 정리(worktree·브랜치)는 core가 한 번에 한다. 전부 되거나 전부 안 된다.
+  try {
+    await api.session.delete({ sessionId: session.sessionId });
+  } catch (err) {
+    const reason = err instanceof Error ? err.message : String(err);
+    output.warn(`session delete failed — ${reason}`);
+    void vscode.window.showErrorMessage(vscode.l10n.t('AgentBridge: Could not delete the session — {0}', reason));
+  }
+}

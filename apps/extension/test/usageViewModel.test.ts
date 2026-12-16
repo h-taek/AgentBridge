@@ -3,13 +3,15 @@
 // 웹뷰 스크립트는 템플릿 문자열 안이라 tsc도 mocha도 안 본다. 그래서 판정할 값은 여기서 만들고
 // 웹뷰는 받은 것을 그리기만 한다(memoryPanelModel과 같은 방식).
 import { strict as assert } from 'assert';
-import type { CliKind, UsageSnapshot, UsageWindow } from '@agentbridge/core';
+import type { UsageSnapshot, UsageWindow } from '@agentbridge/ui/protocol';
+import type { CliKind } from '../src/shared/types';
 import {
   buildUsageStrip,
+  toUsageMap,
   NARROW_BELOW_PX,
   WARN_BELOW_PERCENT,
 } from '../src/views/usageViewModel';
-import type { UsageMap } from '../src/core/usage/usageStore';
+import type { UsageMap } from '../src/views/usageViewModel';
 
 const NOW = 1_788_000_000_000;
 const WIDE = 320;
@@ -167,5 +169,13 @@ describe('views/usageViewModel', () => {
     it('CLI 표시 이름을 싣는다', () => {
       assert.equal(meterOf(three, 'agy')!.tooltip.cliLabel, 'Antigravity');
     });
+  });
+});
+
+describe('usageViewModel — usage.get 응답 옮기기', () => {
+  it('하니스별 맵으로 묶고, 응답에 없는 하니스는 줄에서 뺀다', () => {
+    const map = toUsageMap([ok('claude', [win('session', 10)]), ok('agy', [win('session', 20)])]);
+    const strip = buildUsageStrip(map, WIDE, NOW);
+    assert.deepEqual(strip.meters.map((m) => m.cli), ['claude', 'agy']);
   });
 });

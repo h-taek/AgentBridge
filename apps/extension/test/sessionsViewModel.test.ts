@@ -1,24 +1,24 @@
 // 0.6.0 — 세션 목록을 웹뷰로 옮기면서, 트리가 공짜로 해주던 것(2단 접기, 부모 집계, 순서)을
 // 우리가 쥐게 됐다. 그 판정을 전부 여기 순수 함수에 두고 웹뷰는 받은 행을 그리기만 한다.
 import { strict as assert } from 'assert';
-import type { SessionActivity } from '@agentbridge/core';
-import type { SessionMeta } from '../src/core/sessionRegistry';
+import type { SessionActivity } from '@agentbridge/ui/protocol';
+import type { SessionEntry } from '../src/views/sessionTreeModel';
 import { buildSessionRows, needsTwistColumn, timeAgo } from '../src/views/sessionsViewModel';
 
 const NOW = Date.parse('2026-09-08T12:00:00Z');
 
-const meta = (over: Partial<SessionMeta> & { sessionId: string }): SessionMeta => ({
-  workspaceId: 'ws',
+const meta = (over: Partial<SessionEntry> & { sessionId: string }): SessionEntry => ({
+  cwd: '/repo',
+  activity: 'idle',
   model: 'claude',
   name: over.sessionId,
-  createdAt: new Date(NOW - 3_600_000).toISOString(),
   lastActiveAt: new Date(NOW - 60_000).toISOString(),
   active: true,
   ...over,
 });
 
 const build = (
-  sessions: SessionMeta[],
+  sessions: SessionEntry[],
   opts: { activity?: Record<string, SessionActivity>; collapsed?: string[] } = {},
 ) =>
   buildSessionRows({

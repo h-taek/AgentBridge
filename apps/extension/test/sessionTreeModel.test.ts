@@ -1,8 +1,10 @@
 // 0.5.0 W4·W5 — 세션 트리 순수 계산부(부모·자식 분류, 행 종류, 아이콘 키, 집계값, 삭제 확인 문구).
 // 근거: docs/plan/impl/0.5.0/02_stage2_session_tree.md W4·W5, docs/spec/02_requirements.md 2.1절.
 import { strict as assert } from 'assert';
-import type { SessionMeta } from '../src/core/sessionRegistry';
 import {
+  toSessionEntries,
+  aggregateActivity,
+  type SessionEntry,
   rowKindOf,
   rootSessions,
   childSessions,
@@ -12,12 +14,12 @@ import {
   planDeleteConfirm,
 } from '../src/views/sessionTreeModel';
 
-function mkSession(overrides: Partial<SessionMeta> & { sessionId: string }): SessionMeta {
+function mkSession(overrides: Partial<SessionEntry> & { sessionId: string }): SessionEntry {
   return {
-    workspaceId: 'w1',
+    cwd: '/repo',
+    activity: 'idle',
     model: 'claude',
     name: overrides.sessionId,
-    createdAt: '2026-06-25T00:00:00.000Z',
     lastActiveAt: '2026-06-25T00:00:00.000Z',
     active: true,
     ...overrides,
@@ -156,5 +158,47 @@ describe('sessionTreeModel — 닫힌 세션의 표시 값', () => {
     assert.equal(visibleActivity(false, 'done'), 'idle');
     assert.equal(visibleActivity(false, 'unknown'), 'idle');
     assert.equal(visibleActivity(false, 'idle'), 'idle');
+  });
+});
+
+describe('sessionTreeModel — session.list 줄 옮기기', () => {
+  const item = (sessionId: string, over: Record<string, unknown> = {}) =>
+    ({
+      sessionId, model: 'claude', modelSessionId: null, createdAt: '2026-06-25T00:00:00.000Z', closedAt: null,
+      running: true, activity: 'idle', cwd: '/repo', viewers: 1, ...over,
+    }) as never;
+
+  it('셸 세션과 정리된 서브는 뺀다', () => {
+    const out = toSessionEntries([
+      item('shell', { model: null }),
+      item('cleaned', { cleanedAt: '2026-06-26T00:00:00.000Z' }),
+      item('a'),
+    ]);
+    assert.deepEqual(out.map((s) => s.sessionId), ['a']);
+  });
+
+  it('열린 세션이 먼저, 그 안에서 마지막 대화가 최근인 순이다', () => {
+    const out = toSessionEntries([
+      item('closed-new', { closedAt: '2026-06-27T00:00:00.000Z', lastChattedAt: '2026-06-27T00:00:00.000Z' }),
+      item('open-old', { lastChattedAt: '2026-06-26T00:00:00.000Z' }),
+      item('open-new', { lastChattedAt: '2026-06-27T00:00:00.000Z' }),
+    ]);
+    assert.deepEqual(out.map((s) => s.sessionId), ['open-new', 'open-old', 'closed-new']);
+  });
+
+  it('이름이 없으면 하니스 이름을 쓰고, 격리 서브의 cwd를 싣는다', () => {
+    const [s] = toSessionEntries([item('a', { cwd: '/repo/.worktrees/sub', parentSessionId: 'p' })]);
+    assert.equal(s.name, 'Claude');
+    assert.equal(s.cwd, '/repo/.worktrees/sub');
+    assert.equal(s.parentSessionId, 'p');
+  });
+});
+
+describe('sessionTreeModel — aggregateActivity', () => {
+  it('자기와 자식 중 우선순위가 높은 것(unknown > running > done > idle)을 고른다', () => {
+    assert.equal(aggregateActivity('idle', ['done', 'running']), 'running');
+    assert.equal(aggregateActivity('done', ['idle']), 'done');
+    assert.equal(aggregateActivity('running', ['unknown']), 'unknown');
+    assert.equal(aggregateActivity('idle', []), 'idle');
   });
 });

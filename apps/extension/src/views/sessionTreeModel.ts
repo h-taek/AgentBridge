@@ -2,34 +2,85 @@
 // 부모·자식 분류(고아 승격 포함), 행 종류 판정, 아이콘 키 조립, 부모 행 집계값, 삭제 확인
 // 문구 조립을 담는다. TreeItem 생성과 vscode.l10n.t 호출은 sessionTreeView.ts·extension.ts 몫이다.
 
-import type { SessionMeta } from '../core/sessionRegistry';
-import { aggregateActivity, type SessionActivity } from '@agentbridge/core';
+import type { SessionActivity, SessionListItem } from '@agentbridge/ui/protocol';
+import { CLI_DISPLAY_NAME, type CliKind } from '../shared/types';
+
+// 목록이 그리는 세션 한 건. core의 session.list 줄(SessionListItem)에서 화면용 이름·시각·열림 여부만 뽑는다.
+export interface SessionEntry {
+  sessionId: string;
+  model: CliKind;
+  name: string;
+  lastActiveAt: string;
+  active: boolean;
+  parentSessionId?: string;
+  /** 작업 폴더(격리 서브는 worktree). */
+  cwd: string;
+  activity: SessionActivity;
+  lastOpenedAt?: string;
+  agentName?: string;
+  /** 보드 숨김 */
+  boardHiddenAt?: string;
+}
+
+/** 셸 세션(model null)은 목록에 없다. 정리된 서브는 뺀다. 열린 것이 먼저, 그 안에서 최근 대화 순. */
+export function toSessionEntries(items: readonly SessionListItem[]): SessionEntry[] {
+  return items
+    .filter((s) => s.model !== null && !s.cleanedAt)
+    .map((s): SessionEntry => ({
+      sessionId: s.sessionId,
+      model: s.model as CliKind,
+      name: s.title ?? CLI_DISPLAY_NAME[s.model as CliKind],
+      lastActiveAt: s.lastChattedAt ?? s.createdAt,
+      active: s.closedAt === null,
+      parentSessionId: s.parentSessionId,
+      cwd: s.cwd,
+      activity: s.activity,
+      lastOpenedAt: s.lastOpenedAt,
+      agentName: s.agentName,
+      boardHiddenAt: s.boardHiddenAt,
+    }))
+    .sort((a, b) => {
+      if (a.active !== b.active) return a.active ? -1 : 1;
+      return b.lastActiveAt.localeCompare(a.lastActiveAt);
+    });
+}
+
+const PRIORITY: SessionActivity[] = ['unknown', 'running', 'done', 'idle'];
+
+// 부모 행의 값 = 자기 활동과 접힌 자식들 값 중 우선순위가 가장 높은 것.
+export function aggregateActivity(self: SessionActivity, children: SessionActivity[]): SessionActivity {
+  let best = self;
+  for (const child of children) {
+    if (PRIORITY.indexOf(child) < PRIORITY.indexOf(best)) best = child;
+  }
+  return best;
+}
 
 export type RowKind = 'session' | 'subsession';
 
 // 실제로 이 워크스페이스 안에 존재하는 부모를 가리키는지. 자기 자신을 부모로 가리키는
 // degenerate 레코드는 무한루프를 막기 위해 부모가 없는 것으로 친다.
-function hasLiveParent(session: SessionMeta, byId: Map<string, SessionMeta>): boolean {
+function hasLiveParent(session: SessionEntry, byId: Map<string, SessionEntry>): boolean {
   if (!session.parentSessionId) return false;
   if (session.parentSessionId === session.sessionId) return false;
   return byId.has(session.parentSessionId);
 }
 
 // 행 종류 — 부모가 실제로 존재하면 서브 행, 그 외(부모 없음·고아)는 메인 행이다.
-export function rowKindOf(session: SessionMeta, allSessions: SessionMeta[]): RowKind {
+export function rowKindOf(session: SessionEntry, allSessions: SessionEntry[]): RowKind {
   const byId = new Map(allSessions.map((s) => [s.sessionId, s]));
   return hasLiveParent(session, byId) ? 'subsession' : 'session';
 }
 
 // 최상위 행 — 부모가 없거나, 부모가 이 워크스페이스에 없는 고아(고아가 화면에서 사라지지 않는다).
-export function rootSessions(allSessions: SessionMeta[]): SessionMeta[] {
+export function rootSessions(allSessions: SessionEntry[]): SessionEntry[] {
   const byId = new Map(allSessions.map((s) => [s.sessionId, s]));
   return allSessions.filter((s) => !hasLiveParent(s, byId));
 }
 
 // 한 세션의 직속 자식. 자기 자신을 부모로 가리키는 레코드는 자기 자식으로 잡지 않는다 —
 // 트리는 2단이라 자식의 자식은 다루지 않으므로 여기서 잡는 것도 직속 한 단뿐이다.
-export function childSessions(allSessions: SessionMeta[], parentSessionId: string): SessionMeta[] {
+export function childSessions(allSessions: SessionEntry[], parentSessionId: string): SessionEntry[] {
   return allSessions.filter(
     (s) => s.parentSessionId === parentSessionId && s.sessionId !== parentSessionId,
   );
@@ -75,7 +126,7 @@ export interface DeleteConfirmPlan {
   childNames: string[];
 }
 
-export function planDeleteConfirm(rowKind: RowKind, children: SessionMeta[]): DeleteConfirmPlan {
+export function planDeleteConfirm(rowKind: RowKind, children: SessionEntry[]): DeleteConfirmPlan {
   if (rowKind === 'subsession') return { kind: 'subsession', childCount: 0, childNames: [] };
   return { kind: 'session', childCount: children.length, childNames: children.map((c) => c.name) };
 }

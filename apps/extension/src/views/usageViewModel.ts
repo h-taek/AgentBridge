@@ -4,8 +4,18 @@
 // 그리기만 한다. 문구 조립(l10n)은 호출부 몫이라 여기서는 숫자만 준다.
 
 import modelColors from '@agentbridge/assets/colors.json';
-import { CLI_DISPLAY_NAME, CLI_KINDS, type CliKind, type UsageSnapshot } from '@agentbridge/core';
-import type { UsageMap } from '../core/usage/usageStore';
+import type { UsageSnapshot } from '@agentbridge/ui/protocol';
+import { CLI_DISPLAY_NAME, type CliKind } from '../shared/types';
+
+const CLI_KINDS: readonly CliKind[] = ['claude', 'codex', 'agy'];
+/** usage.get의 snapshots를 하니스별로 찾기 쉽게 묶은 것. 자격증명이 없는 하니스는 없다. */
+export type UsageMap = Partial<Record<CliKind, UsageSnapshot>>;
+
+export function toUsageMap(snapshots: readonly UsageSnapshot[]): UsageMap {
+  const map: UsageMap = {};
+  for (const s of snapshots) map[s.cli] = s;
+  return map;
+}
 
 /** 줄 안쪽 폭이 이보다 좁으면 숫자를 알약 밑선에 겹친다. */
 export const NARROW_BELOW_PX = 265;

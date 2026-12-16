@@ -1,16 +1,9 @@
 import * as vscode from 'vscode';
 import { randomBytes } from 'crypto';
-import { getSessions, type SessionMeta } from '../core/sessionRegistry';
-import * as workspaceStore from '../core/workspaceStore';
-import { whenWorkspaceReady } from '../core/workspaceReady';
-import {
-  readSessionActivityInputs,
-  computeSessionActivity,
-  type SessionActivity,
-} from '@agentbridge/core';
+import type { CoreApi } from '../core/coreApi';
 import { buildSessionRows, needsTwistColumn, type SessionRowView } from './sessionsViewModel';
-import type { UsageStore } from '../core/usage/usageStore';
-import { buildUsageStrip, type UsageStripView } from './usageViewModel';
+import { toSessionEntries, type SessionEntry } from './sessionTreeModel';
+import { buildUsageStrip, toUsageMap, type UsageMap, type UsageStripView } from './usageViewModel';
 
 // 세션 목록. 0.6.0에서 기본 트리를 웹뷰로 바꿨다 — 사용량 줄을 헤더 바로 아래 한 줄로 두려면
 // 이 자리가 우리가 그릴 수 있는 면이어야 했다. 별도 뷰로 두면 섹션 하나가 늘고, 확장은 뷰의
@@ -19,34 +12,55 @@ import { buildUsageStrip, type UsageStripView } from './usageViewModel';
 // 트리가 공짜로 해주던 것(접기, 우클릭, 키보드)은 여기서 직접 만든다. 판정은 전부
 // sessionsViewModel·usageViewModel에 있고 이 파일의 스크립트는 받은 것을 그리기만 한다 —
 // 웹뷰 스크립트는 tsc가 보지 않기 때문이다.
+//
+// 목록은 core의 session.list를 받아 그린다. 다시 받는 때는 sessions.changed·붙을 때·뷰가 보일 때뿐이다(폴링 없음).
 
 const COLLAPSED_KEY = 'sessionsView.collapsed';
 
 export interface SessionsViewActions {
-  open(session: SessionMeta): void;
-  rename(session: SessionMeta): void;
-  delete(session: SessionMeta): void;
+  open(session: SessionEntry): void;
+  rename(session: SessionEntry): void;
+  delete(session: SessionEntry): void;
 }
 
 export class SessionsViewProvider implements vscode.WebviewViewProvider {
   static readonly viewType = 'agentbridge.sessions';
 
   private view: vscode.WebviewView | undefined;
-  private sessions: SessionMeta[] = [];
+  private sessions: SessionEntry[] = [];
   private rows: SessionRowView[] = [];
+  private usage: UsageMap = {};
   private selected: string | undefined;
   private width = 320;
-  private lastSnapshot: string | undefined;
 
   constructor(
     private readonly assets: vscode.Uri,
-    private readonly usage: UsageStore,
+    private readonly api: CoreApi,
     private readonly storage: vscode.Memento,
     private readonly actions: SessionsViewActions,
   ) {}
 
   get visible(): boolean {
     return this.view?.visible ?? false;
+  }
+
+  /** 이 창이 보는 워크스페이스의 세션 목록(명령이 id로 세션을 찾는 근거). */
+  getSessions(): readonly SessionEntry[] {
+    return this.sessions;
+  }
+
+  /** core 이벤트를 받아 다시 그리게 이어 붙인다. */
+  subscribe(): vscode.Disposable[] {
+    return [
+      this.api.on('sessions.changed', ({ workspaceId }) => {
+        if (workspaceId === this.api.workspace()?.workspaceId) void this.refresh();
+      }),
+      this.api.on('usage.changed', () => void this.loadUsage()),
+      this.api.onConnected(() => {
+        void this.refresh();
+        void this.loadUsage();
+      }),
+    ];
   }
 
   resolveWebviewView(webviewView: vscode.WebviewView): void {
@@ -61,7 +75,7 @@ export class SessionsViewProvider implements vscode.WebviewViewProvider {
       switch (msg.type) {
         case 'ready':
           void this.refresh();
-          void this.usage.refresh();
+          void this.loadUsage(true);
           break;
         case 'width':
           if (typeof msg.width === 'number') {
@@ -89,12 +103,12 @@ export class SessionsViewProvider implements vscode.WebviewViewProvider {
     webviewView.onDidChangeVisibility(() => {
       if (webviewView.visible) {
         void this.refresh();
-        void this.usage.refresh();
+        void this.loadUsage(true);
       }
     });
   }
 
-  private withSession(id: string | undefined, run: (s: SessionMeta) => void): void {
+  private withSession(id: string | undefined, run: (s: SessionEntry) => void): void {
     const session = this.sessions.find((s) => s.sessionId === id);
     if (session) run(session);
   }
@@ -108,7 +122,8 @@ export class SessionsViewProvider implements vscode.WebviewViewProvider {
     if (next.has(sessionId)) next.delete(sessionId);
     else next.add(sessionId);
     await this.storage.update(COLLAPSED_KEY, [...next]);
-    await this.refresh();
+    this.rebuild();
+    this.post();
   }
 
   /** 채팅 탭이 활성화되면 그 행을 고르고 보이는 자리로 끌어온다 (트리의 reveal 대체). */
@@ -118,62 +133,39 @@ export class SessionsViewProvider implements vscode.WebviewViewProvider {
   }
 
   async refresh(): Promise<void> {
-    await this.compute();
-    this.lastSnapshot = this.snapshot();
-    this.post();
-  }
-
-  /**
-   * 4초 폴링 전용. 행 데이터가 지난번과 같으면 다시 그리지 않는다.
-   * timeAgo는 매 렌더 달라지므로 스냅샷에서 뺀다 — 트리 때와 같은 규칙이다.
-   */
-  async refreshIfChanged(): Promise<void> {
-    if (!this.visible) return;
-    await this.compute();
-    const snapshot = this.snapshot();
-    if (snapshot === this.lastSnapshot) return;
-    this.lastSnapshot = snapshot;
-    this.post();
-  }
-
-  private snapshot(): string {
-    return JSON.stringify(
-      this.rows.map((r) => [r.sessionId, r.kind, r.name, r.iconKey, r.depth, r.collapsed, r.hasChildren]),
-    );
-  }
-
-  private async compute(): Promise<void> {
-    const folderUri = vscode.workspace.workspaceFolders?.[0]?.uri;
-    if (!folderUri) {
+    const ws = this.api.workspace();
+    if (!ws?.workspaceId) {
       this.sessions = [];
       this.rows = [];
+      this.post();
       return;
     }
-    await whenWorkspaceReady(); // 이어받기보다 먼저 새 워크스페이스를 만들지 않는다
-    const wid = workspaceStore.getOrCreateWorkspaceId(folderUri.fsPath);
-    const wsDir = workspaceStore.getWorkspacePath(wid);
-    this.sessions = await getSessions(wid);
+    try {
+      this.sessions = toSessionEntries(await this.api.session.list({ workspaceId: ws.workspaceId }));
+    } catch {
+      return; // 붙지 못했으면 다시 붙을 때(onConnected) 새로 받는다
+    }
+    this.rebuild();
+    this.post();
+  }
 
-    const activities = new Map<string, SessionActivity>();
-    await Promise.all(
-      this.sessions.map(async (s) => {
-        activities.set(s.sessionId, await this.computeActivity(s, wsDir));
-      }),
-    );
-
+  private rebuild(): void {
     this.rows = buildSessionRows({
       sessions: this.sessions,
-      activityOf: (id) => activities.get(id) ?? 'idle',
+      activityOf: (id) => this.sessions.find((s) => s.sessionId === id)?.activity ?? 'idle',
       collapsed: this.collapsed(),
       now: Date.now(),
     });
   }
 
-  private async computeActivity(session: SessionMeta, wsDir: string): Promise<SessionActivity> {
-    if (!session.active) return 'idle'; // 닫힘은 파일을 읽을 것도 없다
-    const inputs = await readSessionActivityInputs(wsDir, session.sessionId);
-    const viewedAt = session.lastOpenedAt ? new Date(session.lastOpenedAt).getTime() : undefined;
-    return computeSessionActivity({ ...inputs, viewedAt }, Date.now());
+  private async loadUsage(refresh = false): Promise<void> {
+    try {
+      const r = refresh ? await this.api.usage.refresh({}) : await this.api.usage.get({});
+      this.usage = toUsageMap(r.snapshots);
+      this.renderUsage();
+    } catch {
+      /* 붙지 못했으면 다시 붙을 때 받는다 */
+    }
   }
 
   private post(): void {
@@ -192,7 +184,7 @@ export class SessionsViewProvider implements vscode.WebviewViewProvider {
 
   renderUsage(): void {
     if (!this.view) return;
-    const strip = buildUsageStrip(this.usage.getAll(), this.width, Date.now());
+    const strip = buildUsageStrip(this.usage, this.width, Date.now());
     void this.view.webview.postMessage({
       type: 'usage',
       strip,

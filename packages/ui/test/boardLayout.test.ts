@@ -1,4 +1,5 @@
-import { strict as assert } from 'assert';
+import { describe, it } from 'node:test';
+import { strict as assert } from 'node:assert';
 import {
   columns,
   snakeCell,
@@ -16,7 +17,7 @@ import {
   SPRITE_W,
   type BoardLayout,
   type Rect,
-} from '../src/webview/boardLayout';
+} from '../src/board/boardLayout.ts';
 
 const g = BOARD_GEOMETRY;
 // 바깥 폭 = 양쪽 여백 + n열.

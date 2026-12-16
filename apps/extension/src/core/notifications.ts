@@ -1,43 +1,118 @@
 import * as vscode from 'vscode';
+import type { NoticeEvent, NoticeKind } from '@agentbridge/ui/protocol';
+import type { CoreApi } from './coreApi';
 import * as output from '../log/output';
 import type { CliKind } from '../shared/types';
 
-type NotifyCategory =
-  | 'cli-not-found'
-  | 'hook-fire-failed'
-  | 'refine-failed'
-  | 'refine-off'
-  | 'agy-fallback'
-  | 'codex-hooks-trust-v2'
-  | 'first-run';
+// core의 notice 이벤트를 VS Code 알림으로 보인다(spec/03 5.5절). 문구와 단추는 core가 정하고,
+// 화면은 같은 알림을 한 번만 보이고 '다시 보지 않기'를 종류별로 전역 상태에 기억한다.
+// CLI 없음 안내만 core가 모르는 일(세션을 띄우는 쪽의 사정)이라 화면이 직접 낸다.
 
-const sessionMuted = new Set<NotifyCategory>();
-let globalStorage: vscode.Memento | undefined;
+type Level = 'info' | 'warn' | 'error';
 
-export function init(storage: vscode.Memento): void {
-  globalStorage = storage;
+/** 이 종류의 알림에는 '다시 보지 않기'를 붙인다(spec/03 5.5절 표). */
+const MUTABLE: ReadonlySet<NoticeKind> = new Set<NoticeKind>(['codex-hooks-trust', 'refine-fallback']);
+
+const LEVEL: Record<NoticeKind, Level> = {
+  'refine-fallback': 'warn',
+  'refine-failed': 'info',
+  'refine-no-candidate': 'warn',
+  'launch-args-dropped': 'warn',
+  'codex-hooks-trust': 'info',
+  'hook-failed': 'warn',
+  'orphan-trees-cleaned': 'info',
+  'settings-invalid': 'warn',
+  'recovery-failed': 'error',
+};
+
+export interface NoticePlan {
+  level: Level;
+  message: string;
+  /** core가 준 단추. 누르면 notice.action. */
+  actions: Array<{ id: string; label: string }>;
+  /** 화면이 붙이는 '다시 보지 않기' 단추가 있는가. */
+  mutable: boolean;
 }
 
-function isPermanentlyMuted(cat: NotifyCategory): boolean {
-  return globalStorage?.get<boolean>(`notify.muted.${cat}`, false) ?? false;
+/** 알림을 어떻게 보일지 정한다. 이미 본 알림이거나 끈 종류면 undefined. */
+export function planNotice(n: NoticeEvent, seen: ReadonlySet<string>, muted: (k: NoticeKind) => boolean): NoticePlan | undefined {
+  if (seen.has(n.noticeId) || muted(n.kind)) return undefined;
+  return {
+    level: LEVEL[n.kind] ?? 'info',
+    message: `AgentBridge: ${n.message}`,
+    actions: n.actions ?? [],
+    mutable: MUTABLE.has(n.kind),
+  };
 }
 
-function mutePerma(cat: NotifyCategory): void {
-  void globalStorage?.update(`notify.muted.${cat}`, true);
+const FIRST_RUN_KEY = 'notify.firstRunDone';
+const mutedKey = (kind: string): string => `notify.muted.${kind}`;
+
+let storage: vscode.Memento | undefined;
+const seen = new Set<string>();
+let cliNotFoundShown = false;
+
+export function init(state: vscode.Memento): void {
+  storage = state;
 }
 
-function shouldShow(cat: NotifyCategory): boolean {
+const isMuted = (kind: NoticeKind): boolean => storage?.get<boolean>(mutedKey(kind), false) ?? false;
+
+/** core가 보낸 알림 하나를 보인다. 단추를 누르면 core에 알리고, 설정 파일 안내는 편집기로 연다. */
+export async function showNotice(n: NoticeEvent, api: CoreApi, openSettings: () => Thenable<unknown>): Promise<void> {
+  const plan = planNotice(n, seen, isMuted);
+  if (!plan) return;
+  seen.add(n.noticeId);
+  const mute = vscode.l10n.t("Don't show again");
+  const buttons = [...plan.actions.map((a) => a.label), ...(plan.mutable ? [mute] : [])];
+  const show =
+    plan.level === 'error' ? vscode.window.showErrorMessage
+    : plan.level === 'warn' ? vscode.window.showWarningMessage
+    : vscode.window.showInformationMessage;
+  const choice = await show(plan.message, ...buttons);
+  if (!choice) return;
+  if (choice === mute) {
+    await storage?.update(mutedKey(n.kind), true);
+    return;
+  }
+  const action = plan.actions.find((a) => a.label === choice);
+  if (!action) return;
+  try {
+    await api.notice.action({ noticeId: n.noticeId, actionId: action.id });
+  } catch (err) {
+    output.warn(`notice: action failed — ${err instanceof Error ? err.message : String(err)}`);
+  }
+  if (n.kind === 'settings-invalid') await openSettings();
+}
+
+/** 처음 설치한 뒤 첫 활성화에는 사이드바를 연다. */
+export function openSidebarOnFirstRun(): void {
+  if (!storage || storage.get<boolean>(FIRST_RUN_KEY, false)) return;
+  void storage.update(FIRST_RUN_KEY, true);
+  void vscode.commands.executeCommand('agentbridge.sessions.focus');
+}
+
+export function notifyCliNotFound(name: string): void {
+  if (cliNotFoundShown) return;
+  cliNotFoundShown = true;
+  void vscode.window.showWarningMessage(
+    vscode.l10n.t('AgentBridge: `{0}` CLI not found in PATH. Install it first.', name),
+  );
+}
+
+// ── 옛 모듈용(B6에서 옛 core 모듈과 함께 삭제) ─────────────────────────────
+// 옛 coreInstances가 아직 부른다. 새 구조에서는 core의 notice 이벤트가 같은 안내를 한다.
+const sessionMuted = new Set<string>();
+
+function shouldShow(cat: string): boolean {
   if (sessionMuted.has(cat)) return false;
-  if (isPermanentlyMuted(cat)) return false;
+  if (storage?.get<boolean>(mutedKey(cat), false)) return false;
   sessionMuted.add(cat);
   return true;
 }
 
-export function notifyCliNotFound(name: string): void {
-  if (!shouldShow('cli-not-found')) return;
-  vscode.window.showWarningMessage(
-    vscode.l10n.t('AgentBridge: `{0}` CLI not found in PATH. Install it first.', name),
-  );
+function mutePerma(cat: string): void {
+  void storage?.update(mutedKey(cat), true);
 }
 
 export function notifyRefineFailed(reason: string): void {
@@ -78,37 +153,6 @@ export function notifyRefineFallback(
     )
     .then((choice) => {
       if (choice === vscode.l10n.t('Don\'t show again')) mutePerma('agy-fallback');
-    });
-}
-
-// 키를 새로 둔 것은 훅 집합이 바뀌어(PermissionRequest 추가) 이미 '확인'을 누른 사용자에게도
-// 신뢰 안내가 한 번 더 떠야 하기 때문이다.
-export function notifyCodexHooksTrust(): void {
-  if (!shouldShow('codex-hooks-trust-v2')) return;
-  vscode.window
-    .showInformationMessage(
-      vscode.l10n.t('AgentBridge: In the Codex terminal, type `/hooks` and approve trust to carry over session state and history.'),
-      vscode.l10n.t('Got it'),
-    )
-    .then((choice) => {
-      if (choice === vscode.l10n.t('Got it')) mutePerma('codex-hooks-trust-v2');
-    });
-}
-
-export function notifyFirstRun(): void {
-  if (!shouldShow('first-run')) return;
-  if (isPermanentlyMuted('first-run')) return;
-  vscode.window
-    .showInformationMessage(
-      vscode.l10n.t('Welcome to AgentBridge! Open the sidebar to manage sessions and memory across AI CLIs.'),
-      vscode.l10n.t('Open Sidebar'),
-      vscode.l10n.t('Don\'t show again'),
-    )
-    .then((choice) => {
-      if (choice === vscode.l10n.t('Open Sidebar')) {
-        vscode.commands.executeCommand('agentbridge.sessions.focus');
-      }
-      if (choice === vscode.l10n.t('Don\'t show again')) mutePerma('first-run');
     });
 }
 

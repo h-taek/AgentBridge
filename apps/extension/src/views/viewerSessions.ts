@@ -3,6 +3,7 @@
 // 순수 함수로 작성되어 VS Code API나 웹뷰에 의존하지 않는다.
 
 import * as path from 'path';
+import type { SessionListItem } from '@agentbridge/ui/protocol';
 import type { CliKind } from '../shared/types';
 
 export interface ViewerSession {
@@ -11,6 +12,16 @@ export interface ViewerSession {
   model: CliKind;
   cwd: string;
   alive: boolean;
+}
+
+// session.list 줄을 고르기 후보 모양으로 옮긴다. running이 곧 alive이고, cwd는 격리 서브면 worktree다.
+// 다른 화면이 연 세션도 이 줄에 들어 있다(셸 세션은 하니스가 없어 뺀다).
+export function toViewerSessions(items: readonly SessionListItem[]): ViewerSession[] {
+  return items.flatMap((s) =>
+    s.model === null
+      ? []
+      : [{ sessionId: s.sessionId, name: s.title ?? s.model, model: s.model, cwd: s.cwd, alive: s.running }],
+  );
 }
 
 // 작업 디렉터리가 대상 파일의 상위이거나 같은 디렉터리인지 판정한다.

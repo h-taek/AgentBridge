@@ -1,0 +1,54 @@
+// 설정 — 옛 VS Code 설정은 settings.migrate로 한 번 옮기고, 매니페스트에는 화면 동작 설정만 남는다.
+import { strict as assert } from 'assert';
+import { readFileSync } from 'fs';
+import { join } from 'path';
+import { globalConfigValues } from './stubs/vscode';
+import { migrateLegacySettings, readLegacySettings } from '../src/settings/config';
+import { fakeCore } from './fakeCoreApi';
+
+describe('settings/config — 옛 설정 옮기기', () => {
+  afterEach(() => { for (const k of Object.keys(globalConfigValues)) delete globalConfigValues[k]; });
+
+  it('사용자 전역에 값이 있는 옛 키만 settings.json 키로 모은다', () => {
+    globalConfigValues['agentbridge.refine.policy'] = 'fixed';
+    globalConfigValues['agentbridge.launchArgs.claude'] = ['--remote-control'];
+    globalConfigValues['agentbridge.board.cardSize'] = 'large'; // 화면 동작 설정은 옮기지 않는다
+    assert.deepEqual(readLegacySettings(), { 'refine.policy': 'fixed', 'launchArgs.claude': ['--remote-control'] });
+  });
+
+  it('값이 있으면 settings.migrate로 보내고, 없으면 보내지 않는다', async () => {
+    const core = fakeCore({ 'settings.migrate': () => ({ written: true }) });
+    assert.equal(await migrateLegacySettings(core.api), false);
+    assert.equal(core.calls.length, 0);
+    globalConfigValues['agentbridge.memory.maxArchiveSnapshots'] = 20;
+    assert.equal(await migrateLegacySettings(core.api), true);
+    assert.deepEqual(core.calls[0], { method: 'settings.migrate', params: { values: { 'memory.maxArchiveSnapshots': 20 } } });
+  });
+});
+
+describe('매니페스트(루트 package.json)', () => {
+  const manifest = JSON.parse(readFileSync(join(__dirname, '..', '..', '..', 'package.json'), 'utf8')) as {
+    contributes: {
+      configuration: { properties: Record<string, unknown> };
+      jsonValidation: Array<{ fileMatch: string[]; url: string }>;
+      commands: Array<{ command: string }>;
+    };
+  };
+
+  it('설정 키는 화면 동작 둘뿐이다 — 옛 core 동작 설정 키가 없다', () => {
+    assert.deepEqual(Object.keys(manifest.contributes.configuration.properties).sort(), [
+      'agentbridge.board.cardSize',
+      'agentbridge.session.confirmClose',
+    ]);
+  });
+
+  it('settings.json에 core의 JSON Schema를 건다', () => {
+    assert.deepEqual(manifest.contributes.jsonValidation, [
+      { fileMatch: ['**/agentbridge/settings.json', '**/agentbridge/dev/settings.json'], url: './schemas/settings.schema.json' },
+    ]);
+  });
+
+  it('설정 열기 명령이 있다', () => {
+    assert.ok(manifest.contributes.commands.some((c) => c.command === 'agentbridge.openSettings'));
+  });
+});

@@ -5,7 +5,9 @@
   "description": "Web front-end code shared by the AgentBridge screens (board, viewer navigation, picker script, message types).",
   "type": "module",
   "exports": {
-    "./protocol": "./src/protocol/index.ts"
+    "./protocol": "./src/protocol/index.ts",
+    "./payload": "./src/payload/index.ts",
+    "./viewerNav": "./src/viewerNav/index.ts"
   },
   "scripts": {
     "build": "node scripts/build.mjs",

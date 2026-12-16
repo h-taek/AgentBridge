@@ -1,6 +1,7 @@
-import { strict as assert } from 'assert';
-import { drawSprite, type SpriteHarness, type SpriteState } from '../src/webview/boardSprites';
-import { hatFor } from '../src/webview/boardHats';
+import { describe, it } from 'node:test';
+import { strict as assert } from 'node:assert';
+import { drawSprite, type SpriteHarness, type SpriteState } from '../src/board/boardSprites.ts';
+import { hatFor } from '../src/board/boardHats.ts';
 
 const PAL = { run: '#00f', wait: '#f00', done: '#0f0', quiet: '#ff0', idle: '#888' };
 

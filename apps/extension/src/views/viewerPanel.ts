@@ -2,15 +2,11 @@ import * as vscode from 'vscode';
 import { randomBytes } from 'crypto';
 import * as path from 'path';
 import * as fs from 'fs';
-import { startViewerServer, resolveServedPage, watchServedFiles, buildViewerPrompt } from '@agentbridge/core';
-import type { ViewerServer, ViewerWatch, PickedElement } from '@agentbridge/core';
-import { assetRootUri, assetRootPath } from '../core/assetRoot';
+import type { PickedElement } from '@agentbridge/ui/payload';
+import type { CoreApi } from '../core/coreApi';
+import { assetRootUri } from '../core/assetRoot';
 import * as output from '../log/output';
-import { getActivePanel, getAllPanels } from './chatPanel';
-import { getSessions } from '../core/sessionRegistry';
-import * as workspaceStore from '../core/workspaceStore';
-import { candidateSessions, docRelativePath, type ViewerSession } from './viewerSessions';
-import { queueSend } from './viewerSend';
+import { candidateSessions, docRelativePath, toViewerSessions, type ViewerSession } from './viewerSessions';
 import { navStep, navCan, zoomStep, parseZoom } from './viewerNav';
 
 // HTML 뷰어 (0.7.0 spec 3.1·3.4). 에이전트가 만든 로컬 HTML을 앱 안에서 보고, 요소를 짚어
@@ -31,8 +27,8 @@ import { navStep, navCan, zoomStep, parseZoom } from './viewerNav';
 
 type ViewerState = 'missing' | 'serverError';
 
-// 선택창이 열려 있는 동안 세션 목록을 다시 세는 주기.
-const SESSION_POLL_MS = 1000;
+/** 요소를 보낼 글을 만드는 함수(packages/ui의 payload). 익스텐션 시험이 ui의 런타임 값을 못 읽어 밖에서 받는다. */
+export type BuildPrompt = (docPath: string, el: PickedElement, note: string) => string;
 
 interface FromWebview {
   t?: string;
@@ -98,7 +94,11 @@ export class HtmlViewerProvider implements vscode.CustomReadonlyEditorProvider, 
   private readonly live = new Map<vscode.WebviewPanel, Viewer>();
   private active: Viewer | undefined;
 
-  constructor(private readonly extensionUri: vscode.Uri) {}
+  constructor(
+    private readonly extensionUri: vscode.Uri,
+    private readonly api: CoreApi,
+    private readonly buildPrompt: BuildPrompt,
+  ) {}
 
   // 커스텀 에디터는 문서 모델을 우리가 만든다. 뷰어는 읽기 전용이라 uri 말고 들 것이 없다.
   openCustomDocument(uri: vscode.Uri): vscode.CustomDocument {
@@ -113,7 +113,7 @@ export class HtmlViewerProvider implements vscode.CustomReadonlyEditorProvider, 
       return;
     }
 
-    const viewer = new Viewer(doc.uri, panel, this.extensionUri);
+    const viewer = new Viewer(doc.uri, panel, this.extensionUri, this.api, this.buildPrompt);
     this.live.set(panel, viewer);
     this.active = viewer;
     output.log(`viewer: resolve ${doc.uri.fsPath}`);
@@ -153,23 +153,25 @@ export class HtmlViewerProvider implements vscode.CustomReadonlyEditorProvider, 
 class Viewer {
   page: vscode.Uri;
   private root = '';
-  private server: ViewerServer | undefined;
-  private watch: ViewerWatch | undefined;
+  /** core가 연 뷰어. 탭을 닫거나 다시 시도하면 viewer.close로 닫는다. */
+  private viewerId: string | undefined;
+  private subs: vscode.Disposable[] = [];
   private disposed = false;
   private started = false;
   private agentMode = false;
   private pendingReload = false;
   private chosen = '';
   private sessions: ViewerSession[] = [];
-  // 선택창이 열려 있는 동안만 도는 목록 갱신. 세션은 다른 탭에서 아무 때나 생기고 닫히는데
-  // 그것을 알려 주는 이벤트가 없어 짧게 다시 센다.
-  private poll: NodeJS.Timeout | undefined;
+  // 선택창이 열려 있는 동안만 sessions.changed를 받아 목록을 다시 센다(다른 화면이 연 서브도 포함).
+  private pickSub: vscode.Disposable | undefined;
   private lastList = '';
 
   constructor(
     readonly uri: vscode.Uri,
     private readonly panel: vscode.WebviewPanel,
     private readonly extensionUri: vscode.Uri,
+    private readonly api: CoreApi,
+    private readonly buildPrompt: BuildPrompt,
   ) {
     this.page = uri;
   }
@@ -181,6 +183,15 @@ class Viewer {
     const webview = this.panel.webview;
     webview.options = { enableScripts: true, localResourceRoots: [assetRootUri(this.extensionUri)] };
     webview.onDidReceiveMessage((msg: FromWebview) => void this.onMessage(msg));
+    this.subs.push(
+      this.api.on('viewer.fileChanged', ({ viewerId }) => {
+        if (viewerId === this.viewerId) this.onFileChange();
+      }),
+      // core가 다시 떠서 붙으면 그 core의 뷰어는 없다. 처음부터 다시 연다.
+      this.api.onConnected((info) => {
+        if (info.reconnect && this.started) this.retry();
+      }),
+    );
 
     // 1단계 — 기동 화면. iframe도 frame-src도 아직 없다.
     webview.html = buildViewerHtml(this.assets(), webview.cspSource);
@@ -214,58 +225,53 @@ class Viewer {
     this.root = target.root;
     this.page = vscode.Uri.file(target.file);
 
+    let opened;
     try {
-      this.server = await startViewerServer({
-        root: this.root,
-        webviewOrigin: origin,
-        pickerPath: path.join(assetRootPath(this.extensionUri.fsPath), 'out', 'viewerPicker.js'),
-      });
+      opened = await this.api.viewer.open({ root: this.root, file: target.file, webviewOrigin: origin });
     } catch (err) {
       // 화면에는 한 줄만 띄우고 원인은 출력 채널에 남긴다.
-      output.error(`viewer: 서버 기동 실패 — ${String(err)}`);
+      output.error(`viewer: 뷰어 열기 실패 — ${String(err)}`);
       this.setState('serverError', vscode.l10n.t('Failed to start viewer server'));
       return;
     }
     if (this.disposed) {
-      void this.server.close();
+      void this.api.viewer.close({ viewerId: opened.viewerId }).catch(() => undefined);
       return;
     }
+    this.viewerId = opened.viewerId;
 
     // 2단계 — 받은 포트만 frame-src에 넣고 iframe을 싣는다.
-    const rel = path
-      .relative(this.root, target.file)
-      .split(path.sep)
-      .map(encodeURIComponent)
-      .join('/');
     webview.html = buildViewerHtml(
       this.assets(),
       webview.cspSource,
-      this.server.port,
-      `${this.server.origin}/${rel}`,
+      Number(new URL(opened.url).port),
+      opened.url,
     );
 
-    output.log(`viewer: ${this.server.origin}/${rel}`);
+    output.log(`viewer: ${opened.url}`);
+  }
 
-    this.watch = watchServedFiles(() => this.onFileChange());
+  // 열었던 뷰어를 core에서 닫는다. 이미 없으면 무시한다.
+  private closeViewer(): void {
+    const viewerId = this.viewerId;
+    this.viewerId = undefined;
+    if (viewerId) void this.api.viewer.close({ viewerId }).catch(() => undefined);
   }
 
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
-    this.stopPoll();
-    this.watch?.close();
-    this.watch = undefined;
-    void this.server?.close();
+    this.stopPick();
+    for (const sub of this.subs) sub.dispose();
+    this.subs = [];
+    this.closeViewer();
   }
 
   // 상태 화면의 재시도. 처음부터 다시 건다 — 기동 화면을 새로 넣으면 웹뷰가 자기 출처를 다시
-  // 알려 오고 그때 서버를 새로 띄운다.
+  // 알려 오고 그때 뷰어를 새로 연다.
   private retry(): void {
     if (this.disposed) return;
-    this.watch?.close();
-    this.watch = undefined;
-    void this.server?.close();
-    this.server = undefined;
+    this.closeViewer();
     this.started = false;
     this.panel.webview.html = buildViewerHtml(this.assets(), this.panel.webview.cspSource);
   }
@@ -308,10 +314,10 @@ class Viewer {
         return;
       case 'pickSession':
         await this.pushSessions(true);
-        if (!this.poll) this.poll = setInterval(() => void this.pushSessions(false), SESSION_POLL_MS);
+        this.pickSub ??= this.api.on('sessions.changed', () => void this.pushSessions(false));
         return;
       case 'pickerClosed':
-        this.stopPoll();
+        this.stopPick();
         return;
       case 'send':
         await this.send(msg);
@@ -324,19 +330,20 @@ class Viewer {
     }
   }
 
-  // 짚기 스크립트가 보낸 경로는 서버가 내보낸 HTML일 때만 받는다(0.8.0 spec/04 §1).
-  // 지금 페이지가 바뀌면 감시를 새로 걸어 지나온 페이지의 파일 변화에는 반응하지 않는다.
+  // 짚기 스크립트가 알려 준 지금 페이지 주소는 core가 실제로 내보낸 HTML일 때만 받는다(0.8.0 spec/04 §1).
+  // 그렇지 않으면(not-found) 지금 페이지를 바꾸지 않는다.
   private async onPageReady(url: string): Promise<void> {
-    if (this.disposed || !this.server || !this.root) return;
-    const urlPath = url.split(/[?#]/)[0];
-    const next = resolveServedPage(this.root, urlPath, this.server.servedFiles());
-    if (!next) return;
-    this.page = vscode.Uri.file(next);
-    this.panel.title = pageTitle(next);
+    if (this.disposed || !this.viewerId) return;
+    let file: string;
+    try {
+      file = (await this.api.viewer.resolve({ viewerId: this.viewerId, url: url.split(/[?#]/)[0] })).file;
+    } catch {
+      return;
+    }
+    if (this.disposed) return;
+    this.page = vscode.Uri.file(file);
+    this.panel.title = pageTitle(file);
     this.pendingReload = false;
-    this.watch?.close();
-    this.watch = watchServedFiles(() => this.onFileChange());
-    this.watch.update(this.server.pageFiles(next));
     if (this.chosen) await this.pushSessions(true);
   }
 
@@ -358,25 +365,22 @@ class Viewer {
     this.post({ t: 'sessions', list });
   }
 
-  private stopPoll(): void {
-    if (!this.poll) return;
-    clearInterval(this.poll);
-    this.poll = undefined;
+  private stopPick(): void {
+    this.pickSub?.dispose();
+    this.pickSub = undefined;
   }
 
+  // 후보는 core의 session.list로 센다 — 다른 화면이 연 세션(격리 서브 포함)도 running과 cwd를 갖고 나온다.
   private async candidates(): Promise<ViewerSession[]> {
-    const folder = vscode.workspace.getWorkspaceFolder(this.page);
-    if (!folder) return [];
-    const workspaceId = workspaceStore.getOrCreateWorkspaceId(folder.uri.fsPath);
-    const meta = await getSessions(workspaceId);
-    const names = new Map(meta.map((m) => [m.sessionId, m.name]));
-    const all = getAllPanels().map((p) => ({
-      sessionId: p.sessionId,
-      name: names.get(p.sessionId) ?? p.model,
-      model: p.model,
-      cwd: p.cwd,
-      alive: p.alive,
-    }));
+    const workspaceId = this.api.workspace()?.workspaceId;
+    if (!workspaceId) return [];
+    let items;
+    try {
+      items = await this.api.session.list({ workspaceId });
+    } catch {
+      return [];
+    }
+    const all = toViewerSessions(items);
     return candidateSessions(all, this.page.fsPath);
   }
 
@@ -385,15 +389,20 @@ class Viewer {
     const el = msg.el;
     if (!sessionId || !el) return;
     const session = this.sessions.find((s) => s.sessionId === sessionId);
-    const panel = getActivePanel(sessionId);
-    if (!session || !panel || !panel.alive) {
+    if (!session || !session.alive) {
       this.post({ t: 'sent', ok: false, error: vscode.l10n.t('Session is not running') });
       return;
     }
     // 문서 경로는 고른 세션의 작업 디렉터리 기준이다. 세션마다 답이 다를 수 있어 고른 뒤에 센다.
-    const text = buildViewerPrompt(docRelativePath(session.cwd, this.page.fsPath), el, msg.note ?? '');
+    const text = this.buildPrompt(docRelativePath(session.cwd, this.page.fsPath), el, msg.note ?? '');
     output.log(`viewer: send → ${sessionId} 줄 ${el.line} (${text.length}자)`);
-    const ok = await queueSend(sessionId, () => panel.sendPrompt(text));
+    // 같은 세션에 연달아 보내는 줄 세우기(400ms 간격)는 core가 한다(spec/03 7.3절).
+    let ok = true;
+    try {
+      await this.api.session.sendPrompt({ sessionId, text });
+    } catch {
+      ok = false;
+    }
     this.post(
       ok
         ? { t: 'sent', ok: true }

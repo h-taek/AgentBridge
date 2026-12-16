@@ -1,6 +1,7 @@
 // 익스텐션 진입점(spec/03 13절). core에 붙는 연결을 만들고, 화면 등록 둘(세션 탭·사이드바)에 core 함수 묶음을 넘긴다.
 import * as vscode from 'vscode';
 import { homedir } from 'os';
+import { join } from 'path';
 import type { App } from '@agentbridge/ui/protocol';
 import { CoreClient } from './core/coreClient';
 import { createCoreApi } from './core/coreApi';
@@ -69,7 +70,7 @@ export function activate(context: vscode.ExtensionContext): void {
   );
 
   registerSessionTabs(context, api);
-  registerSidebar(context, api);
+  registerSidebar(context, api, join(loc.root, 'settings.json'));
 }
 
 function detectApp(): App {

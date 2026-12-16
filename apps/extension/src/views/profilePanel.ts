@@ -1,78 +1,31 @@
 import * as vscode from 'vscode';
-import { mkdirSync, watch, type FSWatcher } from 'fs';
-import { join } from 'path';
+import { dirname } from 'path';
+import type { MemoryEntry, MemoryScope } from '@agentbridge/ui/protocol';
+import type { CoreApi } from '../core/coreApi';
 import * as output from '../log/output';
-import * as workspaceStore from '../core/workspaceStore';
-import { whenWorkspaceReady } from '../core/workspaceReady';
-import { toMemoryRow, orderMemoryRows, isProfileDocPath, shouldRefreshOnProfileFileChange } from './memoryPanelModel';
-import {
-  readMemories,
-  setDocPinned,
-  profileDocsDir,
-  getGlobalDir,
-  resolveProfile,
-  resolveProjectProfileId,
-  adoptPathKeyedProject,
-  type MemoryScope,
-} from '@agentbridge/core';
+import { toMemoryRow, orderMemoryRows, isProfileDocPath } from './memoryPanelModel';
 
 // 장기 기억 뷰 (0.11.0 spec/02 §2). 기억 목록을 고정·유형으로 묶어 보이고, 더블클릭으로 파일을
 // 열어 고치며, 고정을 토글한다. 기억은 두 자리로 갈린다 — 전역은 모든 워크스페이스가 공유하는
 // default 프로필이고, 프로젝트는 git remote로 정해지는 저장소 단위 자리다. 상단 전환으로 한 번에
 // 한쪽만 보여준다.
+//
+// 목록은 core의 memory.list로 받고 memory.changed 이벤트가 오면 다시 받는다(파일 감시는 core가 한다).
+// 편집기로 여는 것만 화면이 직접 한다(core가 준 경로, spec/03 13.1절).
 const EMPTY_SIDE = { docs: [], profileDir: '' };
 
 export class ProfileSection {
   private view: vscode.WebviewView | undefined;
-  // git 호출을 매 갱신마다 하지 않도록 폴더별로 기억한다. remote가 없으면 null이 캐시된다.
-  private projectProfileCache = new Map<string, string | null>();
-  private docWatcher: FSWatcher | null = null;
-  private docWatchTimer: ReturnType<typeof setTimeout> | null = null;
-  private disposed = false;
+  /** 마지막으로 받은 목록. 웹뷰가 경로로 가리키는 기억을 이름·자리로 바꾸는 근거다. */
+  private entries: Record<MemoryScope, MemoryEntry[]> = { global: [], project: [] };
+  /** 기억 폴더(docs/). 열기 허용 판정의 기준이다. */
+  private docsDirs: Record<MemoryScope, string> = { global: '', project: '' };
+
+  constructor(private readonly api: CoreApi) {}
 
   // Context 뷰가 이 섹션을 품는다 — 웹뷰는 그쪽이 만들고 여기는 손잡이만 받는다.
   attach(view: vscode.WebviewView): void {
     this.view = view;
-  }
-
-  // 프로필 폴더(~/agentbridge/global) 아래 .md 변경을 감시해 목록을 다시 보낸다. createSessionFileWatcher와 같은 방식(재귀 fs.watch + 150ms debounce)을 따른다.
-  startWatching(): void {
-    if (this.docWatcher || this.disposed) return;
-    const globalDir = getGlobalDir();
-    const schedule = (): void => {
-      if (this.docWatchTimer) clearTimeout(this.docWatchTimer);
-      this.docWatchTimer = setTimeout(() => {
-        this.docWatchTimer = null;
-        if (!this.disposed) this.refresh();
-      }, 150);
-    };
-    try {
-      mkdirSync(globalDir, { recursive: true });
-      this.docWatcher = watch(globalDir, { recursive: true }, (_event, eventPath) => {
-        if (shouldRefreshOnProfileFileChange(eventPath)) schedule();
-      });
-      this.docWatcher.on('error', (err) => {
-        output.warn(`profilePanel: fs.watch error (${globalDir}) — ${String(err)}`);
-      });
-    } catch (err) {
-      output.warn(`profilePanel: fs.watch 미지원 (${globalDir}) — ${String(err)}`);
-    }
-  }
-
-  dispose(): void {
-    this.disposed = true;
-    if (this.docWatchTimer) {
-      clearTimeout(this.docWatchTimer);
-      this.docWatchTimer = null;
-    }
-    if (this.docWatcher) {
-      try {
-        this.docWatcher.close();
-      } catch {
-        /* noop */
-      }
-      this.docWatcher = null;
-    }
   }
 
   // 호스트가 못 알아본 메시지를 넘겨받는다. 처리했으면 true.
@@ -95,100 +48,58 @@ export class ProfileSection {
     }
   }
 
-  // 기억이 바뀌었을 때(모델의 쓰기, 파일 변경) 목록을 다시 보낸다.
+  // 기억이 바뀌었을 때(memory.changed, 붙을 때) 목록을 다시 보낸다.
   refresh(): void {
     void this.sendData();
   }
 
-  private async getWorkspaceId(): Promise<string | null> {
-    const folderUri = vscode.workspace.workspaceFolders?.[0]?.uri;
-    if (!folderUri) return null;
-    await whenWorkspaceReady(); // 이어받기보다 먼저 새 워크스페이스를 만들지 않는다
-    return workspaceStore.getOrCreateWorkspaceId(folderUri.fsPath);
-  }
-
-  // 프로젝트 지식 자리. remote가 있으면 그것으로, 없으면 폴더 경로로 정해진다.
-  // 폴더가 안 열려 있을 때만 null이다.
-  private async getProjectProfileId(): Promise<string | null> {
-    const folderPath = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
-    if (!folderPath) return null;
-    const cached = this.projectProfileCache.get(folderPath);
-    if (cached !== undefined) return cached;
-    const logger = { log: output.log, warn: output.warn };
-    const id = await resolveProjectProfileId(folderPath, { logger });
-    // 로컬로 쌓다가 remote가 생긴 경우 자리를 한 번 옮긴다.
-    adoptPathKeyedProject(join(getGlobalDir(), 'projects'), folderPath, id, logger);
-    this.projectProfileCache.set(folderPath, id);
-    return id;
-  }
-
-  private async readSide(
-    globalDir: string,
-    profileId: string,
-    scope: MemoryScope,
-  ): Promise<{ docs: unknown[]; profileDir: string }> {
-    const docs = await readMemories(globalDir, profileId, scope);
-    return {
-      docs: orderMemoryRows(docs.map(toMemoryRow)),
-      profileDir: join(globalDir, scope === 'project' ? 'projects' : 'profiles', profileId),
-    };
-  }
-
   private async sendData(): Promise<void> {
-    const wid = await this.getWorkspaceId();
-    if (!wid) {
+    const workspaceId = this.api.workspace()?.workspaceId;
+    if (!workspaceId) {
       this.postMessage({ type: 'ltm:data', global: EMPTY_SIDE, project: null });
       return;
     }
-    const globalDir = getGlobalDir();
-    const projectProfileId = await this.getProjectProfileId();
-    const [global, project] = await Promise.all([
-      this.readSide(globalDir, resolveProfile(wid), 'global'),
-      projectProfileId ? this.readSide(globalDir, projectProfileId, 'project') : Promise.resolve(null),
-    ]);
-    this.postMessage({ type: 'ltm:data', global, project });
-  }
-
-  // 어느 자리인지는 웹뷰가 실어 보낸다.
-  private async resolveSide(scope: MemoryScope): Promise<string | null> {
-    if (scope === 'project') return this.getProjectProfileId();
-    const wid = await this.getWorkspaceId();
-    return wid ? resolveProfile(wid) : null;
+    try {
+      const [list, paths] = await Promise.all([
+        this.api.memory.list({ workspaceId }),
+        this.api.memory.paths({ workspaceId }),
+      ]);
+      this.entries = { global: list.global, project: list.project };
+      this.docsDirs = { global: paths.global, project: paths.project };
+      const side = (scope: MemoryScope) => ({
+        docs: orderMemoryRows(this.entries[scope].map(toMemoryRow)),
+        // 웹뷰는 이 경로의 마지막 마디(프로필 이름)만 보인다. 기억 폴더(docs/)의 위 폴더다.
+        profileDir: this.docsDirs[scope] ? dirname(this.docsDirs[scope]) : '',
+      });
+      this.postMessage({ type: 'ltm:data', global: side('global'), project: side('project') });
+    } catch (err) {
+      output.warn(`profilePanel: memory.list failed — ${err instanceof Error ? err.message : String(err)}`);
+    }
   }
 
   private async handleOpenFolder(scope: MemoryScope): Promise<void> {
-    const profileId = await this.resolveSide(scope);
-    if (!profileId) return;
-    const dir = join(getGlobalDir(), scope === 'project' ? 'projects' : 'profiles', profileId);
+    const dir = scope === 'project' || scope === 'global' ? this.docsDirs[scope] : '';
+    if (!dir) return;
     await vscode.commands.executeCommand('revealFileInOS', vscode.Uri.file(dir));
   }
 
   private async handlePinDoc(docPath: string, pinned: boolean, scope: MemoryScope): Promise<void> {
-    if ((scope !== 'global' && scope !== 'project') || typeof docPath !== 'string' || !docPath) {
-      await this.sendData();
-      return;
-    }
-    const profileId = await this.resolveSide(scope);
-    if (!profileId) {
-      await this.sendData();
-      return;
-    }
-    try {
-      await setDocPinned(getGlobalDir(), profileId, scope, docPath, pinned);
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      output.warn(`profilePanel: pin failed — ${msg}`);
-      void vscode.window.showWarningMessage(vscode.l10n.t('AgentBridge: Failed to update the document pin — {0}.', msg));
+    const entry = this.find(scope, docPath);
+    const workspaceId = this.api.workspace()?.workspaceId ?? undefined;
+    if (entry) {
+      try {
+        await this.api.memory.setPinned({ scope, name: entry.name, pinned, workspaceId });
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        output.warn(`profilePanel: pin failed — ${msg}`);
+        void vscode.window.showWarningMessage(vscode.l10n.t('AgentBridge: Failed to update the document pin — {0}.', msg));
+      }
     }
     await this.sendData();
   }
 
   private async handleOpenDoc(docPath: string, scope: MemoryScope): Promise<void> {
-    if ((scope !== 'global' && scope !== 'project') || typeof docPath !== 'string' || !docPath) return;
-    const profileId = await this.resolveSide(scope);
-    if (!profileId) return;
-    const docsDir = profileDocsDir(getGlobalDir(), profileId, scope);
-    if (!isProfileDocPath(docsDir, docPath)) {
+    if (!this.find(scope, docPath) || !isProfileDocPath(this.docsDirs[scope], docPath)) {
       output.warn(`profilePanel: rejected doc:open outside profile docs — ${docPath}`);
       return;
     }
@@ -199,6 +110,11 @@ export class ProfileSection {
       output.warn(`profilePanel: open doc failed — ${msg}`);
       void vscode.window.showWarningMessage(vscode.l10n.t('AgentBridge: Failed to open the document — {0}.', msg));
     }
+  }
+
+  private find(scope: MemoryScope, docPath: string): MemoryEntry | undefined {
+    if (scope !== 'global' && scope !== 'project') return undefined;
+    return typeof docPath === 'string' ? this.entries[scope].find((e) => e.path === docPath) : undefined;
   }
 
   private postMessage(msg: unknown): void {

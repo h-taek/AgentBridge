@@ -9,7 +9,7 @@
   "scripts": {
     "compile": "node ../../scripts/build-core.mjs && node esbuild.mjs",
     "watch": "node ../../scripts/build-core.mjs && node esbuild.mjs --watch",
-    "typecheck": "tsc -p . --noEmit && tsc -p tsconfig.board.json",
+    "typecheck": "tsc -p . --noEmit",
     "test": "mocha",
     "vscode:prepublish": "npm run typecheck && node ../../scripts/build-core.mjs --dist && node esbuild.mjs --production",
     "lint": "eslint src",
