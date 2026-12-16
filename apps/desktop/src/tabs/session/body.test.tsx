@@ -66,12 +66,14 @@ const settle = async () => {
   for (let i = 0; i < 5; i++) await new Promise((r) => setTimeout(r, 0));
 };
 
-function mount(sessionId: string, visible: () => boolean) {
+function mount(sessionId: string) {
   const tab = { id: `t-${sessionId}`, kind: 'session', title: 'x', data: { sessionId } };
   store.openTab('/ws/a', tab, { focus: false });
   const el = document.createElement('div');
   document.body.append(el);
-  return render(() => <SessionBody tab={tab} visible={visible()} focused={false} kind="session" />, el);
+  const [visible, setVisible] = createSignal(false);
+  const dispose = render(() => <SessionBody tab={tab} visible={visible()} focused={false} kind="session" />, el);
+  return { dispose, setVisible };
 }
 
 describe('세션 탭이 붙는 때', () => {
@@ -82,8 +84,7 @@ describe('세션 탭이 붙는 때', () => {
   // 잡는 결함: 되살린 탭 20개가 앱을 열자마자 모두 붙어(spec/02 6.1절), 보지도 않는 세션을 이어 열고 PTY를 띄운다.
   it('되살린 탭은 보이기 전에는 붙지 않고 처음 보일 때 잰 크기로 붙는다', async () => {
     store.openWorkspace('/ws/a');
-    const [visible, setVisible] = createSignal(false);
-    const dispose = mount('s1', visible);
+    const { dispose, setVisible } = mount('s1');
     await settle();
     expect(targets).toEqual([]);
     setVisible(true);
@@ -97,7 +98,7 @@ describe('세션 탭이 붙는 때', () => {
   it('session.openTab으로 생긴 탭은 보이지 않아도 바로 붙는다', async () => {
     store.openWorkspace('/ws/a');
     attachNow.add('s2');
-    const dispose = mount('s2', () => false);
+    const { dispose } = mount('s2');
     await settle();
     expect(targets).toEqual([{ open: { sessionId: 's2', cols: 80, rows: 24 } }]);
     dispose();
