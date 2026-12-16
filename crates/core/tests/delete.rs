@@ -1,7 +1,7 @@
 //! 세션 삭제와 하니스 쪽 대화 데이터 삭제, 뜰 때 복구(spec/03 7.6절, spec/02 2.1절).
 //!
 //! 하니스 쪽 명령(codex `delete --force <id>`, agy `conversations clean -y <id>`)은 이 파일이 임시 HOME에 쓰는 가짜 스크립트다.
-//! 스크립트는 `$HOME/fake-delete`의 줄(`sleep=<초>`, `fail=1`, `noise=1`)을 읽는다. core가 죽은 것은 시험 전용 멈춤 지점
+//! 스크립트는 `$HOME/fake-delete`의 줄(`sleep=<초>`, `fail=1`, `noise=1`, `leave_pb=1`)을 읽는다. core가 죽은 것은 시험 전용 멈춤 지점
 //! (`harness_delete::set_crash_point`)에서 삭제가 손을 놓은 뒤 core를 내리고 같은 HOME으로 다시 띄워 흉내 낸다.
 
 mod common;
@@ -42,6 +42,7 @@ mode="$(cat "$HOME/fake-delete" 2>/dev/null)"
 if printf '%s\n' "$mode" | grep -q '^fail=1'; then echo "agy: 지우지 못했다" >&2; exit 1; fi
 d="$HOME/.gemini/antigravity-cli"
 rm -f "$d/conversations/$4.db" "$d/presence/$4.lock"
+if printf '%s\n' "$mode" | grep -q '^leave_pb=1'; then printf old > "$d/conversations/$4.pb"; fi
 echo "Deleted 1 conversation(s)"
 "#;
 
@@ -766,4 +767,46 @@ async fn crash_then_restart_with(
     between(&rig);
     let Rig { home, .. } = rig;
     rig_in(Some(home)).await
+}
+
+// 잡는 결함: 옛 형식 agy 대화(`conversations/<id>.pb`)를 옮겨 지우지 않고 잔존 확인도 `.db`만 봐서, `.pb` 세션을 지우면
+// 하니스 쪽 대화가 남은 채 AgentBridge 기록만 지워진다. 명령 뒤 `.pb`가 남았는데 성공으로 본다.
+// 기대값 출처: spec/03 7.6절 agy 행·4단계 목록·5단계 잔존 확인(배치 4 라운드 2 판정).
+#[tokio::test(flavor = "multi_thread")]
+async fn agy_legacy_pb_conversation() {
+    let rig = rig_in(None).await;
+    let (mut host, ws) = rig.host(true).await;
+    let d = rig.home.path().join(".gemini/antigravity-cli");
+
+    // `.pb`만 있는 세션: 옮겨 지운다.
+    let (sid, _) = rig.create(&mut host, "agy", json!({})).await;
+    let id = "agy-legacy-1";
+    set_msid(&rig, &ws, &sid, Some(id)).await;
+    let mut a = Harn::agy(rig.home.path(), id);
+    std::fs::remove_file(d.join(format!("conversations/{id}.db"))).unwrap();
+    a.files.retain(|f| f.extension().is_none_or(|e| e != "db"));
+    a.files
+        .push(put(&d.join(format!("conversations/{id}.pb")), "pb"));
+    delete(&mut host, &sid).await.unwrap();
+    assert_deleted(&rig, &ws, &sid, &a);
+
+    // 명령 뒤 `.pb`가 남는다: 대화가 남은 것이라 되돌리고 failed.
+    let (sid, _) = rig.create(&mut host, "agy", json!({})).await;
+    let id = "agy-legacy-2";
+    set_msid(&rig, &ws, &sid, Some(id)).await;
+    let a = Harn::agy(rig.home.path(), id);
+    let brain_and_rest: Vec<_> = a
+        .files
+        .iter()
+        .filter(|f| f.extension().is_none_or(|e| e != "db"))
+        .cloned()
+        .collect();
+    mode(&rig, "leave_pb=1");
+    let e = delete(&mut host, &sid).await.unwrap_err();
+    assert_eq!(kind(&e), "failed", "{e}");
+    assert!(has_session(&rig, &ws, &sid) && !trash(&rig, &sid).exists());
+    assert!(
+        brain_and_rest.iter().all(|f| f.is_file()),
+        "옮긴 것을 되돌린다"
+    );
 }

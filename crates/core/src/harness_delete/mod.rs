@@ -180,7 +180,8 @@ fn entries(dir: &Path) -> Result<Vec<std::fs::DirEntry>, CoreError> {
 }
 
 /// 파일로 지울 것(있는 것만). claude는 모든 프로젝트 폴더의 `<id>.jsonl`·`<id>/`와 `session-env/<id>/`, agy는
-/// `brain/<id>/`·`annotations/<id>.pbtxt`·`implicit/<id>.pb`. 하니스 폴더를 못 읽으면 오류다.
+/// `brain/<id>/`·`annotations/<id>.pbtxt`·`implicit/<id>.pb`·옛 형식 대화 `conversations/<id>.pb`. 하니스 폴더를 못 읽으면
+/// 오류다.
 fn harness_files(home: &HomeEnv, harness: Harness, id: &str) -> Result<Vec<PathBuf>, CoreError> {
     let mut out = vec![];
     match harness {
@@ -206,6 +207,7 @@ fn harness_files(home: &HomeEnv, harness: Harness, id: &str) -> Result<Vec<PathB
             out.push(agy.join("brain").join(id));
             out.push(agy.join("annotations").join(format!("{id}.pbtxt")));
             out.push(agy.join("implicit").join(format!("{id}.pb")));
+            out.push(agy.join("conversations").join(format!("{id}.pb")));
         }
         Harness::Codex => {}
     }
@@ -260,11 +262,15 @@ fn codex_rollout_exists(home: &HomeEnv, id: &str) -> Result<bool, CoreError> {
         || walk(&codex.join("archived_sessions"), &suffix, 4)?)
 }
 
-/// 하니스 명령 뒤 그 대화가 하니스에 남았는가(codex는 rollout 파일, agy는 `conversations/<id>.db`). 못 읽으면 오류.
+/// 하니스 명령 뒤 그 대화가 하니스에 남았는가(codex는 rollout 파일, agy는 `conversations/<id>.db`와 옛 형식
+/// `conversations/<id>.pb`). 못 읽으면 오류.
 fn conversation_remains(home: &HomeEnv, harness: Harness, id: &str) -> Result<bool, CoreError> {
     match harness {
         Harness::Codex => codex_rollout_exists(home, id),
-        Harness::Agy => present(&agy_dir(home).join("conversations").join(format!("{id}.db"))),
+        Harness::Agy => {
+            let dir = agy_dir(home).join("conversations");
+            Ok(present(&dir.join(format!("{id}.db")))? || present(&dir.join(format!("{id}.pb")))?)
+        }
         Harness::Claude => Ok(false),
     }
 }
@@ -516,7 +522,34 @@ fn plain_absolute(p: &Path) -> bool {
             .all(|c| matches!(c, Component::RootDir | Component::Normal(_)))
 }
 
-/// 복구가 읽은 `moves`가 그 세션의 `trash/<id>/files/` 아래와 그 하니스 폴더 안의 그 대화 항목 사이인가(기록이 틀리거나
+/// 그 하니스·대화에서 파일로 지울 수 있는 자리(4단계 목록과 같은 모양). claude의 프로젝트 폴더는 `projects/` 바로 아래 아무
+/// 폴더다.
+fn allowed_from(home: &HomeEnv, harness: Harness, id: &str, from: &Path) -> bool {
+    match harness {
+        Harness::Claude => {
+            let claude = home.claude_dir();
+            from == claude.join("session-env").join(id)
+                || from.parent().and_then(Path::parent) == Some(claude.join("projects").as_path())
+                    && from
+                        .file_name()
+                        .is_some_and(|n| n == id || *n == *format!("{id}.jsonl"))
+        }
+        Harness::Agy => {
+            let agy = agy_dir(home);
+            [
+                agy.join("brain").join(id),
+                agy.join("annotations").join(format!("{id}.pbtxt")),
+                agy.join("implicit").join(format!("{id}.pb")),
+                agy.join("conversations").join(format!("{id}.pb")),
+            ]
+            .iter()
+            .any(|p| p == from)
+        }
+        Harness::Codex => false,
+    }
+}
+
+/// 복구가 읽은 `moves`가 그 세션의 `trash/<id>/files/` 아래와 그 하니스·대화의 지울 수 있는 자리 사이인가(기록이 틀리거나
 /// 망가져도 밖의 파일을 옮기지 않게).
 fn check_moves(core: &Core, sid: &str, rec: &DeleteRecord) -> Result<(), CoreError> {
     if rec.moves.is_empty() {
@@ -527,21 +560,10 @@ fn check_moves(core: &Core, sid: &str, rec: &DeleteRecord) -> Result<(), CoreErr
             "delete.json에 하니스나 대화 id 없이 옮긴 기록이 있다",
         ));
     };
-    let root = h.global_dir(core.home());
     let files = core.paths().trash_session_dir(sid).join("files");
-    let names = [
-        id.to_owned(),
-        format!("{id}.jsonl"),
-        format!("{id}.pbtxt"),
-        format!("{id}.pb"),
-    ];
     for m in &rec.moves {
         let to_ok = plain_absolute(&m.to) && m.to.parent() == Some(files.as_path());
-        let from_ok = plain_absolute(&m.from)
-            && m.from.starts_with(&root)
-            && m.from
-                .file_name()
-                .is_some_and(|n| names.iter().any(|x| n == x.as_str()));
+        let from_ok = plain_absolute(&m.from) && allowed_from(core.home(), h, id, &m.from);
         if !to_ok || !from_ok {
             return Err(CoreError::failed(format!(
                 "delete.json의 옮김이 허용된 자리 밖이다: {} → {}",
