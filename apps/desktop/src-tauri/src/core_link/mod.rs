@@ -29,16 +29,10 @@ struct RealHost {
 }
 
 impl RealHost {
-    /// 실행 파일에 줄 환경: 로그인 셸 환경(Finder로 띄운 앱도 PATH가 맞게). 개발 빌드는 HOME을 개발 HOME으로 둔다.
+    /// 실행 파일에 줄 환경: 로그인 셸의 PATH 등에 core 자리의 HOME(`Location.home`)을 얹는다.
     fn env(&self) -> impl Future<Output = ShellEnv> + Send + 'static {
-        let home = self.loc.dev.then(|| self.loc.home.clone());
-        async move {
-            let mut env = (*shell_env().await).clone();
-            if let Some(home) = home {
-                env.insert("HOME".into(), home.to_string_lossy().into_owned());
-            }
-            env
-        }
+        let home = self.loc.home.clone();
+        async move { install::child_env(&*shell_env().await, &home) }
     }
 }
 
@@ -92,10 +86,13 @@ fn locate<R: Runtime>(app: &AppHandle<R>) -> AppResult<Location> {
 }
 
 #[tauri::command]
-fn core_link_subscribe(link: State<'_, CoreLink>, channel: Channel<Value>) {
-    link.0.subscribe(Arc::new(move |msg| {
-        let _ = channel.send(msg);
-    }));
+fn core_link_subscribe(link: State<'_, CoreLink>, doc: String, channel: Channel<Value>) {
+    link.0.subscribe(
+        doc,
+        Arc::new(move |msg| {
+            let _ = channel.send(msg);
+        }),
+    );
 }
 
 #[tauri::command]
@@ -118,8 +115,8 @@ async fn core_link_set_workspaces(
 }
 
 #[tauri::command]
-fn core_link_ack(link: State<'_, CoreLink>, session_id: String, seq: u64) {
-    link.0.ack(&session_id, seq);
+fn core_link_ack(link: State<'_, CoreLink>, session_id: String, seq: u64, open_gen: u64) {
+    link.0.ack(&session_id, seq, open_gen);
 }
 
 #[tauri::command]

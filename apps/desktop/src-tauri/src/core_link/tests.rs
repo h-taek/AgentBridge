@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{UnixListener, UnixStream};
 use tokio::runtime::Handle;
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::{mpsc, oneshot, watch};
 use tokio::task::AbortHandle;
 
 use super::install::{InstallOutcome, ServeHandle};
@@ -95,6 +95,8 @@ struct FakeCore {
     st: Arc<Mutex<CoreState>>,
     sock: PathBuf,
     version: String,
+    /// 거짓이면 받은 줄을 읽지 않는다(화면의 쓰기 대기열이 쌓이는 경우).
+    reading: Arc<watch::Sender<bool>>,
 }
 
 impl FakeCore {
@@ -104,6 +106,7 @@ impl FakeCore {
             st: Arc::default(),
             sock: sock.to_path_buf(),
             version: version.into(),
+            reading: Arc::new(watch::channel(true).0),
         };
         let c = core.clone();
         let accept = tokio::spawn(async move {
@@ -165,25 +168,31 @@ impl FakeCore {
         let (mut rd, mut wr) = s.into_split();
         let (tx, mut rx) = mpsc::unbounded_channel::<Vec<u8>>();
         let writer = tokio::spawn(async move {
+            // 빈 줄 묶음은 쓰기 쪽을 닫으라는 뜻이다(답을 쓴 바로 뒤 소켓이 닫히는 경우).
             while let Some(b) = rx.recv().await {
-                if wr.write_all(&b).await.is_err() {
+                if b.is_empty() || wr.write_all(&b).await.is_err() {
                     break;
                 }
             }
         });
         let me = self.clone();
+        let mut reading = self.reading.subscribe();
         let reader = tokio::spawn(async move {
             let mut buf = Vec::new();
             let mut chunk = vec![0u8; 1 << 20];
             loop {
+                let _ = reading.wait_for(|r| *r).await;
                 let n = match rd.read(&mut chunk).await {
                     Ok(0) | Err(_) => break,
                     Ok(n) => n,
                 };
+                // 새로 받은 조각에서만 개행을 찾는다(큰 줄을 조각마다 처음부터 다시 훑지 않게).
+                let mut from = buf.len();
                 buf.extend_from_slice(&chunk[..n]);
-                while let Some(i) = buf.iter().position(|b| *b == b'\n') {
-                    let line: Vec<u8> = buf.drain(..=i).collect();
+                while let Some(i) = buf[from..].iter().position(|b| *b == b'\n') {
+                    let line: Vec<u8> = buf.drain(..=from + i).collect();
                     me.handle(&tx, serde_json::from_slice(&line).unwrap());
+                    from = 0;
                 }
             }
             me.lock().hosts.retain(|h| !h.same_channel(&tx));
@@ -353,7 +362,10 @@ impl M {
 fn exited_now() -> ServeHandle {
     let (tx, exited) = oneshot::channel();
     let _ = tx.send(());
-    ServeHandle { exited }
+    ServeHandle {
+        exited,
+        cancel: None,
+    }
 }
 
 #[derive(Default)]
@@ -370,6 +382,7 @@ struct TestHost {
     version: String,
     calls: Arc<Mutex<Calls>>,
     install: Option<Arc<dyn Fn() -> InstallOutcome + Send + Sync>>,
+    install_delay: Duration,
 }
 
 impl LinkHost for TestHost {
@@ -400,7 +413,11 @@ impl LinkHost for TestHost {
                 }
             }
         };
-        Box::pin(async move { Ok(outcome) })
+        let delay = self.install_delay;
+        Box::pin(async move {
+            tokio::time::sleep(delay).await;
+            Ok(outcome)
+        })
     }
 
     fn spawn_serve(&self) -> ServeHandle {
@@ -420,7 +437,10 @@ impl LinkHost for TestHost {
         self.m.start_core(&installed);
         let (tx, exited) = oneshot::channel();
         self.m.lock().live.push(tx);
-        ServeHandle { exited }
+        ServeHandle {
+            exited,
+            cancel: None,
+        }
     }
 }
 
@@ -443,6 +463,9 @@ struct Opts {
     timing: Timing,
     answer: Answer,
     install: Option<Arc<dyn Fn() -> InstallOutcome + Send + Sync>>,
+    /// self-install이 걸리는 시간.
+    install_delay: Duration,
+    workspaces: Vec<String>,
 }
 
 impl Default for Opts {
@@ -451,6 +474,8 @@ impl Default for Opts {
             timing: TIMING,
             answer: Arc::new(|_| Some(true)),
             install: None,
+            install_delay: Duration::ZERO,
+            workspaces: vec!["/w/project".into()],
         }
     }
 }
@@ -471,6 +496,7 @@ fn client(m: &M, version: &str, opts: Opts) -> Client {
         version: version.into(),
         calls: Arc::clone(&calls),
         install: opts.install,
+        install_delay: opts.install_delay,
     };
     let link = Link::new(Box::new(host), opts.timing, Handle::current());
     let msgs = Arc::new(Mutex::new(Vec::new()));
@@ -502,13 +528,23 @@ fn client(m: &M, version: &str, opts: Opts) -> Client {
         calls,
         next: AtomicU64::new(1),
     };
-    drop(c.link.set_workspaces(vec!["/w/project".into()]));
+    drop(c.link.set_workspaces(opts.workspaces));
     c
 }
 
 impl Client {
     fn start(&self) {
-        self.link.subscribe(Arc::clone(&self.sink));
+        self.link.subscribe("doc-1".into(), Arc::clone(&self.sink));
+    }
+
+    /// 그 요청(session.open·create)의 답에 실린 붙기 번호.
+    fn open_gen(&self, id: u64) -> u64 {
+        let reply = self
+            .msgs()
+            .into_iter()
+            .find(|m| m["reqId"] == json!(id) && m["type"] == "reply")
+            .unwrap();
+        reply["openGen"].as_u64().unwrap()
     }
 
     fn msgs(&self) -> Vec<Value> {
@@ -772,7 +808,9 @@ async fn each_connection_is_announced_once_as_ready_and_once_as_lost() {
     wait_for(|| c.ready(), "붙음").await;
 
     first.emit("core.closing", json!({ "reason": "idle" }));
-    wait_for(|| c.events("core.closing").len() == 1, "closing").await;
+    // 소켓이 닫히기 전, 내려간다는 알림을 받은 때 끊김을 알린다.
+    wait_for(|| c.state() == "connecting", "closing 단계의 끊김 통지").await;
+    assert_eq!(c.events("core.closing").len(), 1);
     first.shutdown();
     wait_for(|| c.ready_epochs().len() == 2, "다시 붙음").await;
     m.core().shutdown();
@@ -961,16 +999,22 @@ async fn dispose_while_connecting_leaves_no_retry_behind() {
         NEW,
         Opts {
             install: Some(Arc::new(|| InstallOutcome::CoreRunning)),
+            timing: timing(|t| t.core_running_retry = Duration::from_secs(60)),
             ..Opts::default()
         },
     );
+    let before = alive_tasks();
     c.start();
     wait_for(|| c.install() == 1, "설치 시도").await;
     sleep(10).await;
     c.link.dispose();
-    sleep(300).await; // 재시도 간격(50ms)의 여러 배
+    sleep(10).await;
+    assert_eq!(
+        alive_tasks(),
+        before,
+        "재시도를 기다리는 작업이 남지 않는다"
+    );
     assert_eq!(c.install(), 1);
-    assert_eq!(c.spawn(), 0);
 }
 
 #[tokio::test]
@@ -1073,7 +1117,10 @@ async fn a_serve_still_alive_after_the_start_limit_is_not_spawned_again() {
         // 떴지만 소켓을 아직 못 연 serve
         let (tx, exited) = oneshot::channel();
         *e.lock().unwrap() = Some(tx);
-        Some(ServeHandle { exited })
+        Some(ServeHandle {
+            exited,
+            cancel: None,
+        })
     }));
     let c = client(
         &m,
@@ -1278,6 +1325,11 @@ async fn a_notice_received_before_ready_carries_the_epoch_of_its_connection() {
     wait_for(|| c.ready(), "새 core에 붙음").await;
     assert_eq!(c.events("notice")[0]["epoch"], 1);
     assert_eq!(c.ready_epochs(), [2]);
+    // 그 알림의 단추(지난 epoch)는 다음 core로 가지 않는다.
+    c.link
+        .notice_action(1, "notice-1".into(), "reinstall".into());
+    c.request("core.ping", json!({})).await.unwrap();
+    assert!(!m.core().received().contains(&"notice.action".into()));
 }
 
 // 준비 전에 받은 알림의 단추를 연결이 닫히기 전에 누르면, 그 요청이 대기열에 있다가 다음 core가 ready일 때 나가는 결함.
@@ -1518,12 +1570,12 @@ async fn undrawn_output_over_4mib_is_dropped_with_a_resync_until_the_session_is_
     let c = client(&m, NEW, Opts::default());
     c.start();
     wait_for(|| c.ready(), "ready").await;
-    c.request(
+    let open = c.send(
         "session.open",
         json!({ "sessionId": "s1", "cols": 80, "rows": 24 }),
-    )
-    .await
-    .unwrap();
+    );
+    c.result(open).await.unwrap();
+    let open_gen = c.open_gen(open);
     // 디코딩하면 n MiB인 base64
     let mib = |n: usize| "A".repeat(n * 1024 * 1024 / 3 * 4);
     let output = |seq: u64, data: String| {
@@ -1541,7 +1593,7 @@ async fn undrawn_output_over_4mib_is_dropped_with_a_resync_until_the_session_is_
 
     output(1, mib(3));
     wait_for(|| outputs().len() == 1, "첫 출력").await;
-    c.link.ack("s1", 1);
+    c.link.ack("s1", 1, open_gen);
     output(2, mib(3)); // 그린 3MiB는 세지 않는다
     output(3, mib(2)); // 그리지 않은 5MiB — 넘친다
     output(4, "QQ==".into());
@@ -1561,4 +1613,407 @@ async fn undrawn_output_over_4mib_is_dropped_with_a_resync_until_the_session_is_
         .filter(|m| m["type"] == "resync")
         .collect();
     assert_eq!(resyncs, [json!({ "type": "resync", "sessionId": "s1" })]);
+}
+
+// ─── 검토 라운드 1 ───
+
+fn alive_tasks() -> usize {
+    Handle::current().metrics().num_alive_tasks()
+}
+
+// 잡는 결함: core.replace 답 바로 뒤 소켓이 닫혀 끊김 표시를 아무도 구독하지 않은 채 보내면 그 값이 남지 않아, 닫힘을 기다리는
+// 붙기 흐름이 영영 멈추고 새 core를 설치·기동하지 못한다.
+#[tokio::test]
+async fn a_socket_closed_right_after_the_replace_answer_still_moves_on_to_the_new_core() {
+    let (_d, sock) = setup();
+    let m = M::new(&sock, OLD);
+    let old = m.old_core(0);
+    let o = old.clone();
+    old.handle_with("core.replace", move |_, tx, id| {
+        send(tx, &[ok(id, json!({}))]);
+        let _ = tx.send(Vec::new()); // 답을 쓴 바로 뒤 닫는다
+        o.lock().closing = true;
+        let o = o.clone();
+        later(50, move || o.shutdown());
+        None
+    });
+    let c = client(&m, NEW, Opts::default());
+    c.start();
+    wait_ms(|| c.ready(), "새 core에 붙음", 5000).await;
+    assert_eq!(m.core().version, NEW);
+}
+
+// 잡는 결함: 붙는 중(hello 답 전) dispose한 연결이 끝난 줄 모르고 다시 붙어 hello를 또 보내 core에 화면을 남긴다.
+#[tokio::test]
+async fn dispose_during_the_handshake_does_not_connect_again() {
+    let (_d, sock) = setup();
+    let m = M::new(&sock, NEW);
+    let core = m.start_core(NEW);
+    core.handle_with("hello", |_, _, _| None);
+    let c = client(&m, NEW, Opts::default());
+    c.start();
+    wait_for(|| core.count("hello") == 1, "hello").await;
+    c.link.dispose();
+    sleep(200).await;
+    assert_eq!(core.count("hello"), 1);
+}
+
+// 잡는 결함: 화면이 붙지 못하는 동안 요청이 끝없이 쌓여(건수·바이트) 앱 메모리를 다 쓴다.
+#[tokio::test]
+async fn requests_waiting_for_a_connection_are_capped_by_count_and_bytes() {
+    let (_d, sock) = setup();
+    let m = M::new(&sock, NEW);
+    let c = client(
+        &m,
+        NEW,
+        Opts {
+            install: Some(Arc::new(|| InstallOutcome::CoreRunning)),
+            ..Opts::default()
+        },
+    );
+    c.start();
+    let ids: Vec<u64> = (0..1025).map(|_| c.send("core.ping", json!({}))).collect();
+    assert_eq!(kind(c.result(ids[1024]).await), "unavailable");
+    assert!(
+        c.msgs().iter().all(|m| m["reqId"] != json!(ids[1023])),
+        "상한 안의 요청은 기다린다"
+    );
+
+    let (_d, sock) = setup();
+    let m = M::new(&sock, NEW);
+    let c = client(
+        &m,
+        NEW,
+        Opts {
+            install: Some(Arc::new(|| InstallOutcome::CoreRunning)),
+            ..Opts::default()
+        },
+    );
+    c.start();
+    let big =
+        json!({ "workspaceId": "ws-1", "name": "b", "dataBase64": "A".repeat(15 * 1024 * 1024) });
+    let ids: Vec<u64> = (0..5)
+        .map(|_| c.send("attachment.save", big.clone()))
+        .collect();
+    assert_eq!(kind(c.result(ids[4]).await), "unavailable");
+    assert!(
+        c.msgs().iter().all(|m| m["reqId"] != json!(ids[3])),
+        "상한 안의 요청은 기다린다"
+    );
+}
+
+// 잡는 결함: core가 줄을 읽지 않는 동안 소켓 쓰기 대기열이 끝없이 쌓인다.
+#[tokio::test]
+async fn the_socket_write_queue_is_capped() {
+    let (_d, sock) = setup();
+    let m = M::new(&sock, NEW);
+    let core = m.start_core(NEW);
+    let c = client(&m, NEW, Opts::default());
+    c.start();
+    wait_for(|| c.ready(), "ready").await;
+    core.reading.send_replace(false);
+    let big =
+        json!({ "workspaceId": "ws-1", "name": "b", "dataBase64": "A".repeat(15 * 1024 * 1024) });
+    let ids: Vec<u64> = (0..5)
+        .map(|_| c.send("attachment.save", big.clone()))
+        .collect();
+    assert_eq!(kind(c.result(ids[4]).await), "unavailable");
+    assert!(c.msgs().iter().all(|m| m["reqId"] != json!(ids[3])));
+    core.reading.send_replace(true);
+}
+
+// 잡는 결함: 시한이 지나 화면에는 실패로 알린 요청을 쓰기 대기열에서 뒤늦게 core에 보내 실제로 실행한다.
+#[tokio::test]
+async fn a_queued_line_past_its_deadline_is_not_written() {
+    let (_d, sock) = setup();
+    let m = M::new(&sock, NEW);
+    let core = m.start_core(NEW);
+    let c = client(
+        &m,
+        NEW,
+        Opts {
+            timing: timing(|t| t.request_timeout = Duration::from_millis(500)),
+            ..Opts::default()
+        },
+    );
+    c.start();
+    wait_for(|| c.ready(), "ready").await;
+    core.reading.send_replace(false);
+    // core가 1MiB만 읽고 멈춰, 이 줄을 쓰는 동안 뒤 줄이 대기열에서 시한을 넘긴다.
+    let big =
+        json!({ "workspaceId": "ws-1", "name": "b", "dataBase64": "A".repeat(4 * 1024 * 1024) });
+    c.send("attachment.save", big);
+    let ping = c.send("session.rename", json!({ "sessionId": "s1", "title": "t" }));
+    assert_eq!(kind(c.result(ping).await), "timeout");
+    core.reading.send_replace(true);
+    wait_for(
+        || core.received().contains(&"attachment.save".into()),
+        "앞 줄",
+    )
+    .await;
+    c.request("core.ping", json!({})).await.unwrap();
+    assert!(!core.received().contains(&"session.rename".into()));
+}
+
+// 잡는 결함: 답을 받은 요청의 시한 타이머가 시한까지 살아 있어(기본 30초) 요청마다 작업과 연결 참조가 쌓인다.
+#[tokio::test]
+async fn answered_requests_leave_no_timer_behind() {
+    let (_d, sock) = setup();
+    let m = M::new(&sock, NEW);
+    m.start_core(NEW);
+    let c = client(&m, NEW, Opts::default());
+    c.start();
+    wait_for(|| c.ready(), "ready").await;
+    c.request("core.ping", json!({})).await.unwrap();
+    sleep(20).await;
+    let before = alive_tasks();
+    for _ in 0..20 {
+        c.request("core.ping", json!({})).await.unwrap();
+    }
+    sleep(20).await;
+    assert!(alive_tasks() <= before, "{} → {}", before, alive_tasks());
+}
+
+// 잡는 결함: 갱신 하나가 로컬 시한을 넘겼다고 끝난 것으로 보고 다음 목록을 보내, core에서 앞 목록이 뒤 목록보다 늦게 처리된다.
+#[tokio::test]
+async fn a_slow_workspace_update_is_followed_only_after_it_completes() {
+    let (_d, sock) = setup();
+    let m = M::new(&sock, NEW);
+    let core = m.start_core(NEW);
+    let lists: Arc<Mutex<Vec<Value>>> = Arc::default();
+    let l = Arc::clone(&lists);
+    core.handle_with("host.workspaces.set", move |p, tx, id| {
+        l.lock().unwrap().push(p["workspaces"].clone());
+        let delay = if p["workspaces"] == json!(["/a"]) {
+            300
+        } else {
+            0
+        };
+        let (tx, answer) = (tx.clone(), ok(id, workspaces_result(p)));
+        later(delay, move || send(&tx, &[answer]));
+        None
+    });
+    let c = client(
+        &m,
+        NEW,
+        Opts {
+            timing: timing(|t| t.request_timeout = Duration::from_millis(100)),
+            ..Opts::default()
+        },
+    );
+    c.start();
+    wait_for(|| c.ready(), "ready").await;
+    assert_eq!(
+        kind_of(c.link.set_workspaces(vec!["/a".into()]).await),
+        "timeout"
+    );
+    drop(c.link.set_workspaces(vec!["/b".into()]));
+    sleep(100).await;
+    assert_eq!(
+        lists.lock().unwrap().len(),
+        2,
+        "앞 갱신이 끝나기 전에 보내지 않는다"
+    );
+    wait_for(|| lists.lock().unwrap().len() == 3, "앞 갱신 뒤 최신 목록").await;
+    assert_eq!(lists.lock().unwrap()[2], json!(["/b"]));
+}
+
+fn kind_of(r: crate::error::AppResult<Value>) -> String {
+    r.expect_err("오류여야 한다").kind
+}
+
+// 잡는 결함: 연 워크스페이스가 없을 때 붙으면 workspaces 메시지가 없어 화면이 목록 상태(비었음)를 모른다.
+#[tokio::test]
+async fn an_empty_workspace_list_is_still_reported_on_connect() {
+    let (_d, sock) = setup();
+    let m = M::new(&sock, NEW);
+    let core = m.start_core(NEW);
+    let c = client(
+        &m,
+        NEW,
+        Opts {
+            workspaces: Vec::new(),
+            ..Opts::default()
+        },
+    );
+    c.start();
+    wait_for(|| c.ready(), "ready").await;
+    wait_for(
+        || c.msgs().iter().any(|m| m["type"] == "workspaces"),
+        "workspaces",
+    )
+    .await;
+    let ws = c
+        .msgs()
+        .into_iter()
+        .find(|m| m["type"] == "workspaces")
+        .unwrap();
+    assert_eq!(ws["result"], json!({ "workspaces": [] }));
+    assert!(!core.received().contains(&"host.workspaces.set".into()));
+}
+
+// 잡는 결함: base64 끝 패딩까지 바이트로 세어 4MiB 경계에서 멀쩡한 세션을 다시 열게 한다.
+#[tokio::test]
+async fn undrawn_output_counts_decoded_bytes_at_the_4mib_boundary() {
+    let (_d, sock) = setup();
+    let m = M::new(&sock, NEW);
+    let core = m.start_core(NEW);
+    core.handle_with("session.open", |_, _, _| {
+        Some(json!({ "snapshot": { "seq": 0, "dataBase64": "" }, "cols": 80, "rows": 24, "running": true }))
+    });
+    let c = client(&m, NEW, Opts::default());
+    c.start();
+    wait_for(|| c.ready(), "ready").await;
+    c.request(
+        "session.open",
+        json!({ "sessionId": "s1", "cols": 80, "rows": 24 }),
+    )
+    .await
+    .unwrap();
+    // 디코딩하면 정확히 4MiB(4194304 = 3 × 1398101 + 1)
+    let four_mib = format!("{}AA==", "A".repeat(1_398_101 * 4));
+    core.emit(
+        "session.output",
+        json!({ "sessionId": "s1", "seq": 1, "dataBase64": four_mib }),
+    );
+    core.emit(
+        "session.output",
+        json!({ "sessionId": "s1", "seq": 2, "dataBase64": "" }),
+    );
+    wait_for(|| c.events("session.output").len() == 2, "경계 안 출력").await;
+    core.emit(
+        "session.output",
+        json!({ "sessionId": "s1", "seq": 3, "dataBase64": "AA==" }),
+    );
+    wait_for(
+        || c.msgs().iter().any(|m| m["type"] == "resync"),
+        "1바이트 넘침",
+    )
+    .await;
+}
+
+// 잡는 결함: 메인 웹뷰를 다시 불러와도 core 화면 연결을 그대로 두어, 앞 문서가 붙였던 세션이 떠나지 않는다(유일한 화면이던
+// 셸 세션이 계속 돈다). 같은 문서가 채널을 다시 거는 것(등록 재시도)은 연결을 끊지 않는다.
+#[tokio::test]
+async fn a_reloaded_document_reconnects_so_the_old_page_sessions_are_left() {
+    let (_d, sock) = setup();
+    let m = M::new(&sock, NEW);
+    let core = m.start_core(NEW);
+    let c = client(&m, NEW, Opts::default());
+    c.start();
+    wait_for(|| c.ready(), "ready").await;
+    c.start(); // 같은 문서의 재등록 — 지금 상태만 다시 받는다
+    sleep(50).await;
+    assert_eq!(core.count("hello"), 1);
+
+    core.handle_with("context.get", |_, _, _| None);
+    let late = c.send("context.get", json!({ "workspaceId": "ws-1" }));
+    wait_for(
+        || core.received().contains(&"context.get".into()),
+        "앞 문서 요청 도착",
+    )
+    .await;
+    c.link.subscribe("doc-2".into(), Arc::clone(&c.sink));
+    wait_for(|| c.ready_epochs().contains(&2), "새 연결").await;
+    assert_eq!(core.count("hello"), 2);
+    assert_eq!(core.lock().hosts.len(), 1, "앞 연결은 닫혔다");
+    sleep(20).await;
+    assert!(
+        c.msgs().iter().all(|m| m["reqId"] != json!(late)),
+        "앞 문서의 요청 답은 새 채널에 가지 않는다"
+    );
+}
+
+// 잡는 결함: 다시 연(이어 연) 세션에서 앞 붙기의 큰 seq로 온 늦은 ack가 새 PTY의 출력을 그린 것으로 쳐, 화면이 못 그린 출력이
+// 4MiB를 넘어도 resync를 보내지 않는다.
+#[tokio::test]
+async fn an_ack_from_an_earlier_open_does_not_count_for_the_current_one() {
+    let (_d, sock) = setup();
+    let m = M::new(&sock, NEW);
+    let core = m.start_core(NEW);
+    core.handle_with("session.open", |_, _, _| {
+        Some(json!({ "snapshot": { "seq": 0, "dataBase64": "" }, "cols": 80, "rows": 24, "running": true }))
+    });
+    let c = client(&m, NEW, Opts::default());
+    c.start();
+    wait_for(|| c.ready(), "ready").await;
+    let first = c.send(
+        "session.open",
+        json!({ "sessionId": "s1", "cols": 80, "rows": 24 }),
+    );
+    c.result(first).await.unwrap();
+    let old = c.open_gen(first);
+    let again = c.send(
+        "session.open",
+        json!({ "sessionId": "s1", "cols": 80, "rows": 24 }),
+    );
+    c.result(again).await.unwrap();
+    assert_ne!(c.open_gen(again), old);
+    let mib = |n: usize| "A".repeat(n * 1024 * 1024 / 3 * 4);
+    core.emit(
+        "session.output",
+        json!({ "sessionId": "s1", "seq": 1, "dataBase64": mib(3) }),
+    );
+    wait_for(|| c.events("session.output").len() == 1, "출력").await;
+    c.link.ack("s1", 1000, old);
+    core.emit(
+        "session.output",
+        json!({ "sessionId": "s1", "seq": 2, "dataBase64": mib(2) }),
+    );
+    wait_for(|| c.msgs().iter().any(|m| m["type"] == "resync"), "resync").await;
+}
+
+// 잡는 결함: 앱이 끝날 때 아직 프로세스를 띄우지 않은 serve 기동(로그인 셸 환경을 읽는 중)이 남아, 앱이 끝난 뒤 core를 띄운다.
+#[tokio::test]
+async fn dispose_cancels_a_serve_start_that_has_not_spawned_yet() {
+    let (_d, sock) = setup();
+    let m = M::new(&sock, NEW);
+    let mm = m.clone();
+    m.lock().spawn_override = Some(Box::new(move || {
+        let (tx, exited) = oneshot::channel();
+        let mm = mm.clone();
+        let start = tokio::spawn(async move {
+            sleep(100).await; // 환경을 읽는 사이
+            mm.start_core(NEW);
+            let _ = tx.send(());
+        });
+        Some(ServeHandle {
+            exited,
+            cancel: Some(start.abort_handle()),
+        })
+    }));
+    let c = client(&m, NEW, Opts::default());
+    c.start();
+    wait_for(|| c.spawn() == 1, "기동").await;
+    c.link.dispose();
+    sleep(200).await;
+    assert_eq!(m.lock().cores_started, 0);
+}
+
+// 잡는 결함: 설치(self-install) 도중 dispose하면 그 종료 표시를 아무도 구독하지 않아 값이 남지 않고, 설치가 끝난 뒤 시작한 재시도
+// 대기(core-running 재시도)가 종료를 못 보고 한참 살아 있다.
+#[tokio::test]
+async fn dispose_during_the_install_leaves_no_retry_behind() {
+    let (_d, sock) = setup();
+    let m = M::new(&sock, NEW);
+    let c = client(
+        &m,
+        NEW,
+        Opts {
+            install: Some(Arc::new(|| InstallOutcome::CoreRunning)),
+            install_delay: Duration::from_millis(50),
+            timing: timing(|t| t.core_running_retry = Duration::from_secs(60)),
+            ..Opts::default()
+        },
+    );
+    let before = alive_tasks();
+    c.start();
+    wait_for(|| c.install() == 1, "설치 시작").await;
+    c.link.dispose();
+    sleep(100).await;
+    assert_eq!(
+        alive_tasks(),
+        before,
+        "재시도를 기다리는 작업이 남지 않는다"
+    );
 }

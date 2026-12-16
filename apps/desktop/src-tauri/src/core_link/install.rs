@@ -180,6 +180,15 @@ pub async fn self_install(exe: &Path, env: &ShellEnv) -> Result<InstallOutcome, 
 /// 띄운 serve. 그 serve가 끝나면 `exited`가 풀린다. 잠금을 못 잡은 serve는 바로 끝난다.
 pub struct ServeHandle {
     pub exited: oneshot::Receiver<()>,
+    /// 아직 프로세스를 띄우지 않았으면 기동을 취소한다(앱이 끝날 때). 띄운 뒤에는 기다리기만 그만둔다.
+    pub cancel: Option<tokio::task::AbortHandle>,
+}
+
+/// 실행 파일에 줄 환경: 로그인 셸 환경(Finder로 띄운 앱도 PATH가 맞게)에 core 자리의 HOME을 얹는다(개발·배포 같다).
+pub fn child_env(shell: &ShellEnv, home: &Path) -> ShellEnv {
+    let mut env = shell.clone();
+    env.insert("HOME".into(), home.to_string_lossy().into_owned());
+    env
 }
 
 /// core 서버를 떼어(새 프로세스 묶음) 띄운다. 앱이 끝나도 core는 붙은 화면이 모두 떠난 뒤 스스로 내려간다(spec/03 2.1절).
@@ -189,7 +198,7 @@ pub fn spawn_serve(
     env: impl Future<Output = ShellEnv> + Send + 'static,
 ) -> ServeHandle {
     let (tx, exited) = oneshot::channel();
-    tauri::async_runtime::spawn(async move {
+    let task = tauri::async_runtime::spawn(async move {
         let env = env.await;
         let child = Command::new(&exe)
             .args(if dev {
@@ -212,7 +221,10 @@ pub fn spawn_serve(
         }
         let _ = tx.send(());
     });
-    ServeHandle { exited }
+    ServeHandle {
+        exited,
+        cancel: Some(task.inner().abort_handle()),
+    }
 }
 
 #[cfg(test)]
@@ -255,5 +267,18 @@ mod tests {
         );
         let release = location("/Users/x".into(), false, "/app/bin/agentbridge".into());
         assert_eq!(release.sock, Path::new("/Users/x/agentbridge/core.sock"));
+    }
+
+    // 잡는 결함: 로그인 셸이 HOME을 바꾸면(셸 설정의 export HOME) self-install·serve가 앱이 붙는 소켓과 다른 HOME에 core를
+    // 깔고 띄워, 앱은 영영 붙지 못한다.
+    #[test]
+    fn child_processes_get_the_core_home_and_the_shell_path() {
+        let shell = ShellEnv::from([
+            ("HOME".into(), "/from/shell".into()),
+            ("PATH".into(), "/opt/homebrew/bin:/usr/bin".into()),
+        ]);
+        let env = child_env(&shell, Path::new("/Users/x"));
+        assert_eq!(env["HOME"], "/Users/x");
+        assert_eq!(env["PATH"], "/opt/homebrew/bin:/usr/bin");
     }
 }

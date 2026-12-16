@@ -6,15 +6,15 @@ import { call } from '../invoke';
 import { createLink, type ChannelMessage } from './link';
 
 const link = createLink({
-  subscribe(onMessage) {
+  subscribe(doc, onMessage) {
     const channel = new Channel<ChannelMessage>();
     channel.onmessage = onMessage;
-    return call('core_link_subscribe', { channel });
+    return call('core_link_subscribe', { doc, channel });
   },
   request: (reqId, method, params) => call('core_link_request', { reqId, method, params }),
   answer: (questionId, accept) => call('core_link_answer', { questionId, accept }),
   setWorkspaces: (paths) => call<HostWorkspacesSetResult>('core_link_set_workspaces', { paths }),
-  ack: (sessionId, seq) => call('core_link_ack', { sessionId, seq }),
+  ack: (sessionId, seq, openGen) => call('core_link_ack', { sessionId, seq, openGen }),
   noticeAction: (epoch, noticeId, actionId) => call('core_link_notice_action', { epoch, noticeId, actionId }),
 });
 

@@ -3,8 +3,8 @@
 //
 // 화면이 지킬 약속 두 가지의 자리가 여기 있다(익스텐션 coreApi.ts와 같다).
 //   1. resync 문(spec/03 7.3절): session.resync(core)나 resync(백엔드, 그리지 않은 출력 4MiB 초과)를 받은 세션의 출력은
-//      그 세션의 session.open 답을 받을 때까지 넘기지 않는다. 문은 답을 받은 순간(그 뒤 줄의 출력보다 먼저) 열린다.
-//      open이 시한으로 실패하거나 snapshot 처리기가 던지면 그 세션의 문은 닫힌 채 둔다.
+//      그 세션의 session.open 답을 받을 때까지 넘기지 않는다. 문은 답의 snapshot을 적용한 순간(그 뒤 줄의 출력보다 먼저) 열린다.
+//      open이 시한으로 실패하거나 snapshot 처리기가 던지면 그 세션의 문은 닫힌 채 둔다. 다시 열기는 세션마다 하나씩만 한다.
 //   2. snapshot.seq 이하인 출력은 그 snapshot에 이미 들어 있으므로 세션 붙기 처리기에 넘기지 않는다.
 import { createSignal, type Accessor } from 'solid-js';
 import type {
@@ -21,7 +21,7 @@ import type {
 export type ConnState = 'connecting' | 'ready' | 'confirm-replace' | 'waiting-replace' | 'update-needed' | 'failed';
 
 export interface Conn {
-  /** 연결마다 1씩 는다. 알림 단추는 그 알림을 낸 연결의 epoch로 보낸다. */
+  /** 연결마다 1씩 는다. 알림 단추는 그 알림을 낸 연결의 epoch로 보낸다(on 처리기의 두 번째 인자). */
   epoch: number;
   state: ConnState;
   /** 복구 실패로 읽기 전용인 core의 사유. */
@@ -41,7 +41,8 @@ export type EventParams<M extends EventMethod> = Extract<Event, { method: M }> e
 
 export type ChannelMessage =
   | ({ type: 'state' } & Conn)
-  | { type: 'reply'; reqId: number; result: unknown }
+  /** session.open·create 답에는 그 붙기의 번호(openGen)가 실린다. ack는 이 번호로 보낸다. */
+  | { type: 'reply'; reqId: number; result: unknown; openGen?: number }
   | { type: 'error'; reqId: number; error: { kind: string; message: string; data?: ErrorData } }
   | { type: 'event'; epoch: number; method: string; params?: unknown }
   | { type: 'workspaces'; epoch: number; result: HostWorkspacesSetResult }
@@ -49,11 +50,12 @@ export type ChannelMessage =
 
 /** `core_link_*` 명령. */
 export interface Backend {
-  subscribe(onMessage: (m: ChannelMessage) => void): Promise<void>;
+  /** 이 문서(`doc`)의 채널을 건다. 다른 문서가 걸면 백엔드는 다시 불러온 것으로 보고 core에 새로 붙는다. */
+  subscribe(doc: string, onMessage: (m: ChannelMessage) => void): Promise<void>;
   request(reqId: number, method: string, params: unknown): Promise<void>;
   answer(questionId: string, accept: boolean): Promise<void>;
   setWorkspaces(paths: string[]): Promise<HostWorkspacesSetResult>;
-  ack(sessionId: string, seq: number): Promise<void>;
+  ack(sessionId: string, seq: number, openGen: number): Promise<void>;
   noticeAction(epoch: number, noticeId: string, actionId: string): Promise<void>;
 }
 
@@ -85,14 +87,16 @@ export interface SessionAttach {
   cols: number;
   rows: number;
   running: boolean;
-  /** 출력. snapshot.seq 이하는 넘기지 않는다. 처리기를 걸기 전에 온 출력은 처음 건 처리기에 넘긴다. */
+  /** 출력. snapshot.seq 이하는 넘기지 않는다. 처리기를 걸기 전에 온 출력은 처음 건 처리기에 넘긴다(끝난 뒤에는 넘기지 않는다). */
   onOutput(fn: (bytes: Uint8Array, seq: number) => void): () => void;
   /** resync(core·로컬)나 다시 붙기로 다시 열었을 때 새 snapshot. */
   onReset(fn: (a: SessionAttach) => void): () => void;
   /** 다시 열기가 실패했다(지워진 세션이면 not-found). 이 붙기는 끝났다. */
   onGone(fn: (reason: 'not-found' | 'error') => void): () => void;
-  /** 그 세션 출력을 seq까지 그렸다. 100ms마다 한 번 이하로 백엔드에 알린다. */
+  /** 그 세션 출력을 seq까지 그렸다. 100ms마다 한 번 이하로 백엔드에 알린다. 다시 열면 처음부터 센다. */
   ack(seq: number): void;
+  /** session.resize를 보내고 그 크기를 기억한다(다시 열 때 쓴다). session.focus의 크기도 request로 보내면 기억한다. */
+  resize(cols: number, rows: number): Promise<void>;
   detach(): Promise<void>;
 }
 
@@ -105,19 +109,29 @@ interface Pending {
   resolve(v: unknown): void;
   reject(e: CoreError): void;
   /** 답을 받은 순간(그 뒤 줄보다 먼저) 부른다. 던지면 그 요청은 실패한다. */
-  onReply?(v: unknown): void;
+  onReply?(v: unknown, openGen?: number): void;
   /** 오류를 받은 순간(그 뒤 줄보다 먼저) 부른다. */
   onError?(e: CoreError): void;
 }
 
+type Size = { cols: number; rows: number };
+
 interface Attach extends SessionAttach {
-  viewCols: number;
-  viewRows: number;
   ended: boolean;
   openGen: number;
   deliver(bytes: Uint8Array, seq: number): void;
-  reset(): void;
+  /** 새 snapshot을 적용하고 onReset을 부른다. 처리기가 던지면 그대로 던진다. */
+  apply(r: RequestResult<'session.open'>, openGen: number): void;
+  /** 등록을 풀고 쌓인 출력·ack를 버린다. */
+  end(): void;
   gone(reason: 'not-found' | 'error'): void;
+}
+
+/** 한 세션의 붙기들. 다시 열기는 세션마다 하나씩만 하고, 크기는 그 세션 화면의 마지막 크기다. */
+interface Group {
+  attaches: Set<Attach>;
+  view: Size;
+  reopening: boolean;
 }
 
 function decodeBase64(s: string): Uint8Array {
@@ -142,22 +156,53 @@ function addTo<T>(set: Set<T>, v: T): () => void {
   return () => void set.delete(v);
 }
 
+const noop = () => undefined;
+
 export function createLink(backend: Backend, clock: { now(): number } = Date) {
   const [conn, setConn] = createSignal<Conn>({ epoch: 0, state: 'connecting' });
   const pending = new Map<number, Pending>();
-  const listeners = new Map<string, Set<(p: unknown) => void>>();
+  const listeners = new Map<string, Set<(p: unknown, epoch: number) => void>>();
   const readyFns = new Set<(r: { epoch: number; reconnected: boolean }) => void>();
   const workspaceFns = new Set<(r: HostWorkspacesSetResult, epoch: number) => void>();
   const resyncing = new Set<string>();
-  const attaches = new Map<string, Set<Attach>>();
+  const groups = new Map<string, Group>();
   let nextReq = 1;
   let readyEpoch = 0;
   let everReady = false;
 
-  // 채널을 건 뒤에 요청을 보낸다(백엔드는 채널을 걸기 전 요청의 답을 보낼 곳이 없다).
-  const subscribed = backend.subscribe(handle).catch((e: unknown) => {
-    setConn({ epoch: 0, state: 'failed', error: toCoreError(e).message });
-  });
+  // ─── 채널 등록 ───
+  // 이 문서의 id. 백엔드는 다른 문서가 채널을 걸면 다시 불러온 것으로 본다.
+  const doc = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
+  let registered: 'pending' | 'ok' | 'failed' = 'pending';
+  let registration = register();
+
+  function register(): Promise<boolean> {
+    registered = 'pending';
+    return backend.subscribe(doc, handle).then(
+      () => {
+        registered = 'ok';
+        return true;
+      },
+      (e: unknown) => {
+        registered = 'failed';
+        setConn((c) => ({ ...c, state: 'failed', error: toCoreError(e).message }));
+        return false;
+      },
+    );
+  }
+
+  const unregistered = () => new CoreError('core 연결 채널을 걸지 못했다', 'unavailable');
+
+  /** 채널을 건 뒤에 부른다. 등록이 실패했으면 다시 등록을 시작하고 unavailable로 실패한다(다시 등록된 뒤에만 받는다). */
+  async function whenRegistered(): Promise<void> {
+    if (registered === 'failed') {
+      registration = register();
+      throw unregistered();
+    }
+    if (!(await registration)) throw unregistered();
+  }
+
+  // ─── 채널 메시지 ───
 
   function handle(m: ChannelMessage): void {
     switch (m.type) {
@@ -171,7 +216,7 @@ export function createLink(backend: Backend, clock: { now(): number } = Date) {
           if (reconnected) resyncing.clear();
           callEach(readyFns, { epoch: c.epoch, reconnected });
           // core가 바뀌거나 죽은 사이 열려 있던 세션은 다시 연다(spec/03 2.3절. 끝난 세션이면 core가 이어 연다).
-          if (reconnected) for (const a of allAttaches()) a.reset();
+          if (reconnected) for (const sessionId of [...groups.keys()]) reopen(sessionId);
         }
         return;
       }
@@ -190,7 +235,7 @@ export function createLink(backend: Backend, clock: { now(): number } = Date) {
           return;
         }
         try {
-          p.onReply?.(m.result);
+          p.onReply?.(m.result, m.openGen);
         } catch (e) {
           p.reject(new CoreError(`답 처리기 오류: ${e instanceof Error ? e.message : String(e)}`, 'failed'));
           return;
@@ -199,7 +244,7 @@ export function createLink(backend: Backend, clock: { now(): number } = Date) {
         return;
       }
       case 'event':
-        dispatch(m.method, m.params);
+        dispatch(m.method, m.params, m.epoch);
         return;
       case 'workspaces':
         callEach(workspaceFns, m.result, m.epoch);
@@ -210,30 +255,28 @@ export function createLink(backend: Backend, clock: { now(): number } = Date) {
     }
   }
 
-  function* allAttaches(): Iterable<Attach> {
-    for (const set of [...attaches.values()]) yield* [...set];
-  }
-
   function resync(sessionId: string): void {
     resyncing.add(sessionId);
-    for (const a of [...(attaches.get(sessionId) ?? [])]) a.reset();
+    reopen(sessionId);
   }
 
-  function dispatch(method: string, params: unknown): void {
+  function dispatch(method: string, params: unknown, epoch: number): void {
     if (method === 'session.output') {
       const p = params as EventParams<'session.output'>;
       if (resyncing.has(p.sessionId)) return;
-      callEach(listeners.get(method) ?? [], params);
-      const set = attaches.get(p.sessionId);
-      if (set?.size) {
+      callEach(listeners.get(method) ?? [], params, epoch);
+      const g = groups.get(p.sessionId);
+      if (g?.attaches.size) {
         const bytes = decodeBase64(p.dataBase64);
-        for (const a of [...set]) a.deliver(bytes, p.seq);
+        for (const a of [...g.attaches]) a.deliver(bytes, p.seq);
       }
       return;
     }
-    callEach(listeners.get(method) ?? [], params);
+    callEach(listeners.get(method) ?? [], params, epoch);
     if (method === 'session.resync') resync((params as EventParams<'session.resync'>).sessionId);
   }
+
+  // ─── 요청 ───
 
   function send<M extends MethodName>(
     method: M,
@@ -243,7 +286,7 @@ export function createLink(backend: Backend, clock: { now(): number } = Date) {
     const reqId = nextReq++;
     return new Promise((resolve, reject) => {
       pending.set(reqId, { resolve: resolve as (v: unknown) => void, reject, ...hooks });
-      subscribed
+      whenRegistered()
         .then(() => backend.request(reqId, method, params))
         .catch((e: unknown) => {
           if (pending.delete(reqId)) reject(toCoreError(e));
@@ -251,12 +294,15 @@ export function createLink(backend: Backend, clock: { now(): number } = Date) {
     });
   }
 
-  /** session.open. 답을 받은 순간 resync 문을 연다. 시한 실패·snapshot 처리기 예외면 문을 닫아 둔다. */
-  function openSession(params: RequestParams<'session.open'>, onSnapshot?: (r: RequestResult<'session.open'>) => void) {
+  /** session.open. snapshot을 적용한 순간 resync 문을 연다. 시한 실패·snapshot 처리기 예외면 문을 닫아 둔다. */
+  function openSession(
+    params: RequestParams<'session.open'>,
+    onSnapshot?: (r: RequestResult<'session.open'>, openGen: number) => void,
+  ) {
     return send('session.open', params, {
-      onReply: (r) => {
+      onReply: (r, openGen) => {
         try {
-          onSnapshot?.(r as RequestResult<'session.open'>);
+          onSnapshot?.(r as RequestResult<'session.open'>, openGen ?? 0);
         } catch (e) {
           resyncing.add(params.sessionId);
           throw e;
@@ -271,16 +317,62 @@ export function createLink(backend: Backend, clock: { now(): number } = Date) {
 
   function request<M extends MethodName>(method: M, params: RequestParams<M>): Promise<RequestResult<M>> {
     if (method === 'session.open') return openSession(params as RequestParams<'session.open'>) as Promise<RequestResult<M>>;
+    // 그 세션 화면의 마지막 크기를 기억해 다시 열 때 쓴다.
+    if (method === 'session.resize' || method === 'session.focus') {
+      const p = params as RequestParams<'session.resize'>;
+      const g = groups.get(p.sessionId);
+      if (g) g.view = { cols: p.cols, rows: p.rows };
+    }
     return send(method, params);
   }
 
-  function on<M extends EventMethod>(method: M, fn: (p: EventParams<M>) => void): () => void {
+  function on<M extends EventMethod>(method: M, fn: (p: EventParams<M>, epoch: number) => void): () => void {
     let set = listeners.get(method);
     if (!set) listeners.set(method, (set = new Set()));
-    return addTo(set, fn as (p: unknown) => void);
+    return addTo(set, fn as (p: unknown, epoch: number) => void);
   }
 
-  function makeAttach(sessionId: string, snapshot: Snapshot, size: { cols: number; rows: number }, running: boolean, view: { cols: number; rows: number }): Attach {
+  // ─── 세션 붙기 ───
+
+  const detachCore = (sessionId: string) => void send('session.detach', { sessionId }).catch(noop);
+
+  function cleanup(sessionId: string, g: Group): void {
+    if (g.attaches.size === 0 && !g.reopening && groups.get(sessionId) === g) groups.delete(sessionId);
+  }
+
+  /** 그 세션을 다시 연다. 이미 다시 여는 중이면 그 답을 쓴다(그 답의 snapshot은 그 사이 resync 뒤의 것이다). */
+  function reopen(sessionId: string): void {
+    const g = groups.get(sessionId);
+    if (!g || g.reopening || g.attaches.size === 0) return;
+    g.reopening = true;
+    openSession({ sessionId, ...g.view }, (r, openGen) => {
+      const live = [...g.attaches];
+      // 기다리는 사이 붙기가 모두 끝났다. 닫을 때 보낸 detach보다 이 open이 core에서 늦게 처리됐을 수 있어 다시 뗀다.
+      if (live.length === 0) {
+        detachCore(sessionId);
+        return;
+      }
+      for (const a of live) a.apply(r, openGen);
+    }).then(
+      () => {
+        g.reopening = false;
+        cleanup(sessionId, g);
+      },
+      (e: unknown) => {
+        g.reopening = false;
+        const kind = toCoreError(e).kind;
+        // 끊겨서 실패했으면 다시 붙을 때 다시 연다.
+        if (kind !== 'disconnected') {
+          for (const a of [...g.attaches]) a.gone(kind === 'not-found' ? 'not-found' : 'error');
+          // 늦게 붙었을 수 있는 화면 없는 세션을 뗀다.
+          if (kind !== 'not-found') detachCore(sessionId);
+        }
+        cleanup(sessionId, g);
+      },
+    );
+  }
+
+  function makeAttach(sessionId: string, r: RequestResult<'session.open'>, openGen: number): Attach {
     const outputFns = new Set<(bytes: Uint8Array, seq: number) => void>();
     const resetFns = new Set<(a: SessionAttach) => void>();
     const goneFns = new Set<(reason: 'not-found' | 'error') => void>();
@@ -288,27 +380,25 @@ export function createLink(backend: Backend, clock: { now(): number } = Date) {
     let ackSeq = 0;
     let ackAt = -Infinity;
     let ackTimer: ReturnType<typeof setTimeout> | undefined;
+    const resetAck = () => {
+      clearTimeout(ackTimer);
+      ackTimer = undefined;
+      ackSeq = 0;
+      ackAt = -Infinity;
+    };
     const flushAck = () => {
       ackTimer = undefined;
       ackAt = clock.now();
-      backend.ack(sessionId, ackSeq).catch(() => undefined);
-    };
-    const unregister = () => {
-      a.ended = true;
-      clearTimeout(ackTimer);
-      attaches.get(sessionId)?.delete(a);
-      if (attaches.get(sessionId)?.size === 0) attaches.delete(sessionId);
+      backend.ack(sessionId, ackSeq, a.openGen).catch(noop);
     };
     const a: Attach = {
       sessionId,
-      snapshot,
-      cols: size.cols,
-      rows: size.rows,
-      running,
-      viewCols: view.cols,
-      viewRows: view.rows,
+      snapshot: r.snapshot,
+      cols: r.cols,
+      rows: r.rows,
+      running: r.running,
       ended: false,
-      openGen: 0,
+      openGen,
       onOutput(fn) {
         const off = addTo(outputFns, fn);
         const queued = early;
@@ -326,8 +416,11 @@ export function createLink(backend: Backend, clock: { now(): number } = Date) {
         if (wait <= 0) flushAck();
         else ackTimer = setTimeout(flushAck, wait);
       },
+      async resize(cols, rows) {
+        await request('session.resize', { sessionId, cols, rows });
+      },
       async detach() {
-        unregister();
+        a.end();
         await send('session.detach', { sessionId });
       },
       deliver(bytes, seq) {
@@ -335,37 +428,39 @@ export function createLink(backend: Backend, clock: { now(): number } = Date) {
         if (outputFns.size === 0) early.push([bytes, seq]);
         else callEach(outputFns, bytes, seq);
       },
-      reset() {
-        if (a.ended) return;
-        const gen = ++a.openGen;
+      apply(next, gen) {
+        a.snapshot = next.snapshot;
+        a.cols = next.cols;
+        a.rows = next.rows;
+        a.running = next.running;
+        a.openGen = gen;
         early = [];
-        openSession({ sessionId, cols: a.viewCols, rows: a.viewRows }, (r) => {
-          if (a.ended || gen !== a.openGen) return;
-          a.snapshot = r.snapshot;
-          a.cols = r.cols;
-          a.rows = r.rows;
-          a.running = r.running;
-          for (const fn of [...resetFns]) fn(a);
-        }).catch((e: unknown) => {
-          if (a.ended || gen !== a.openGen) return;
-          const kind = toCoreError(e).kind;
-          // 끊겨서 실패했으면 다시 붙을 때 다시 연다.
-          if (kind === 'disconnected') return;
-          a.gone(kind === 'not-found' ? 'not-found' : 'error');
-        });
+        resetAck();
+        for (const fn of [...resetFns]) fn(a);
+      },
+      end() {
+        if (a.ended) return;
+        a.ended = true;
+        early = [];
+        resetAck();
+        const g = groups.get(sessionId);
+        if (!g) return;
+        g.attaches.delete(a);
+        cleanup(sessionId, g);
       },
       gone(reason) {
-        unregister();
+        a.end();
         callEach(goneFns, reason);
       },
     };
     return a;
   }
 
-  function register(a: Attach): void {
-    let set = attaches.get(a.sessionId);
-    if (!set) attaches.set(a.sessionId, (set = new Set()));
-    set.add(a);
+  function addAttach(a: Attach, view: Size): void {
+    let g = groups.get(a.sessionId);
+    if (!g) groups.set(a.sessionId, (g = { attaches: new Set(), view, reopening: false }));
+    g.view = view;
+    g.attaches.add(a);
   }
 
   async function attachSession(o: AttachTarget): Promise<SessionAttach> {
@@ -374,17 +469,17 @@ export function createLink(backend: Backend, clock: { now(): number } = Date) {
     if ('create' in o) {
       const view = { cols: o.create.cols, rows: o.create.rows };
       await send('session.create', o.create, {
-        onReply: (v) => {
+        onReply: (v, openGen) => {
           const r = v as RequestResult<'session.create'>;
-          attached = makeAttach(r.sessionId, r.snapshot, view, true, view);
-          register(attached);
+          attached = makeAttach(r.sessionId, { snapshot: r.snapshot, ...view, running: true }, openGen ?? 0);
+          addAttach(attached, view);
         },
       });
     } else {
       const view = { cols: o.open.cols, rows: o.open.rows };
-      await openSession(o.open, (r) => {
-        attached = makeAttach(o.open.sessionId, r.snapshot, r, r.running, view);
-        register(attached);
+      await openSession(o.open, (r, openGen) => {
+        attached = makeAttach(o.open.sessionId, r, openGen);
+        addAttach(attached, view);
       });
     }
     return attached!;
@@ -393,28 +488,33 @@ export function createLink(backend: Backend, clock: { now(): number } = Date) {
   return {
     conn: conn as Accessor<Conn>,
     request,
+    /** core 이벤트. 처리기는 그 이벤트를 낸 연결의 epoch를 함께 받는다(알림 단추는 이 epoch로 보낸다). */
     on,
     /** 붙을 때마다(새 epoch로 ready가 될 때). 처음 붙었으면 reconnected가 거짓이다. 이미 붙은 뒤 건 처리기는 다음 붙기부터 불린다. */
     onReady(fn: (r: { epoch: number; reconnected: boolean }) => void): () => void {
       return addTo(readyFns, fn);
     },
-    /** host.workspaces.set 답(처음·갱신·다시 붙음 모두). */
+    /** host.workspaces.set 답(처음·갱신·다시 붙음 모두, 빈 목록 포함). */
     onWorkspaces(fn: (r: HostWorkspacesSetResult, epoch: number) => void): () => void {
       return addTo(workspaceFns, fn);
     },
     async setWorkspaces(paths: string[]): Promise<HostWorkspacesSetResult> {
-      await subscribed;
       try {
+        await whenRegistered();
         return await backend.setWorkspaces(paths);
       } catch (e) {
         throw toCoreError(e);
       }
     },
     answerReplace(questionId: string, accept: boolean): void {
-      void subscribed.then(() => backend.answer(questionId, accept)).catch(() => undefined);
+      whenRegistered()
+        .then(() => backend.answer(questionId, accept))
+        .catch(noop);
     },
     noticeAction(epoch: number, noticeId: string, actionId: string): void {
-      void subscribed.then(() => backend.noticeAction(epoch, noticeId, actionId)).catch(() => undefined);
+      whenRegistered()
+        .then(() => backend.noticeAction(epoch, noticeId, actionId))
+        .catch(noop);
     },
     attachSession,
   };
