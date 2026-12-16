@@ -9,9 +9,9 @@
 // 블록으로 쓰고 `return`한 값이 결과다. 결과는 JSON으로 표준 출력에 나온다. 실패하면 오류를 표준 오류에 내고 1로 끝난다.
 import { readFileSync } from 'node:fs';
 import { createConnection } from 'node:net';
-import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { randomUUID } from 'node:crypto';
+import { devHome } from './dev-home.mjs';
 
 const LIMIT_MS = 40_000;
 
@@ -37,17 +37,28 @@ if (flag === '-e') {
   usage();
 }
 
-// 개발 앱과 같은 위치: 개발 core 루트(<HOME>/agentbridge/dev), HOME은 AGENTBRIDGE_DEV_HOME이 있으면 그것이다.
-const sock = join(process.env.AGENTBRIDGE_DEV_HOME || homedir(), 'agentbridge/dev/desktop-probe.sock');
+// 개발 앱과 같은 위치: 개발 core 루트(<개발 HOME>/agentbridge/dev). 개발 HOME 규칙은 scripts/dev-home.mjs다.
+const sock = join(devHome(), 'agentbridge/dev/desktop-probe.sock');
 
 const conn = createConnection(sock);
-const timer = setTimeout(() => fail(`${LIMIT_MS / 1000}초 안에 답이 오지 않았다`), LIMIT_MS);
+conn.setEncoding('utf8'); // 글자 하나가 두 조각에 걸쳐 와도 깨지지 않게 스트림 디코더로 읽는다
 let buffered = '';
+let finished = false;
 
-function fail(message, code = 1) {
-  console.error(`probe-desktop: ${message}`);
-  process.exit(code);
+// process.exit()를 부르지 않는다: 표준 출력이 파이프일 때 아직 안 나간 출력이 잘리지 않게, 출력이 다 나간 뒤 프로세스가 스스로 끝난다.
+function finish(code, report) {
+  if (finished) return;
+  finished = true;
+  clearTimeout(timer);
+  conn.destroy();
+  process.exitCode = code;
+  report?.();
 }
+function fail(message, code = 1) {
+  finish(code, () => console.error(`probe-desktop: ${message}`));
+}
+
+const timer = setTimeout(() => fail(`${LIMIT_MS / 1000}초 안에 답이 오지 않았다`), LIMIT_MS);
 
 conn.on('connect', () => conn.write(`${JSON.stringify(request)}\n`));
 conn.on('error', (e) => {
@@ -59,9 +70,12 @@ conn.on('data', (chunk) => {
   buffered += chunk;
   const end = buffered.indexOf('\n');
   if (end < 0) return;
-  clearTimeout(timer);
-  const reply = JSON.parse(buffered.slice(0, end));
-  if (!reply.ok) fail(reply.error ?? '알 수 없는 오류');
-  console.log(request.shot ? reply.path : JSON.stringify(reply.result));
-  process.exit(0);
+  let reply;
+  try {
+    reply = JSON.parse(buffered.slice(0, end));
+  } catch (e) {
+    return fail(`답을 읽지 못했다: ${e.message}`);
+  }
+  if (!reply.ok) return fail(reply.error ?? '알 수 없는 오류');
+  finish(0, () => console.log(request.shot ? reply.path : JSON.stringify(reply.result)));
 });
