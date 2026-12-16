@@ -1,5 +1,6 @@
 // 앱 상태 store(계획 3.4절). actions.ts의 순수 함수를 같은 이름으로 감싸고, core와 앱 저장소에 닿는 일을 맡는다.
 // - 열린 워크스페이스 목록이 바뀌면 setWorkspaces를 부르고 답의 workspaceId를 넣는다(막힘·같은 id는 빼고 알린다).
+//   core가 확인한 목록을 따로 쥐고, 요청이 통째로 실패하면 확인되지 않은(새로 연) 폴더를 알림과 함께 되돌린다.
 // - state.sessions를 session.list·sessions.changed로 유지한다. 다시 붙으면 새로 받는다.
 // - 상태가 바뀌면 window-state.json에 쓴다(복원을 마친 뒤부터).
 import { createRoot, createSignal } from 'solid-js';
@@ -77,18 +78,32 @@ export async function openSessionTab(sessionId: string, opts: { focus: boolean }
 
 // ─── 워크스페이스 목록 ↔ core ───
 
-let syncing: Promise<void> = Promise.resolve();
+/** core가 마지막으로 확인한 워크스페이스 경로. 복원한 워크스페이스는 지난 실행에서 확인된 것으로 본다. */
+let confirmed: string[] = [];
+let syncSeq = 0;
 
 /** 지금 목록을 core에 알린다. 백엔드가 하나씩 보내고 마지막 목록만 남기므로 여기서는 부르기만 한다. */
 function syncWorkspaces(): Promise<void> {
   const paths = state.workspaces.map((w) => w.path);
-  syncing = setWorkspaces(paths).then(
+  const seq = ++syncSeq;
+  return setWorkspaces(paths).then(
     (result) => applyIds(result),
     (e: unknown) => {
-      toast({ kind: 'error', message: t('shell.workspace.syncFailed', [errorText(e)]) });
+      // 뒤에 보낸 목록이 있으면 그 답이 정한다.
+      if (seq === syncSeq) rollBack(errorText(e));
     },
   );
-  return syncing;
+}
+
+/** 목록 요청이 통째로 실패했다. 확인된 목록과 id는 그대로 두고, 확인되지 않은 폴더는 닫는다(그러면 확인된 목록을 다시 보낸다). */
+function rollBack(reason: string): void {
+  const extra = state.workspaces.map((w) => w.path).filter((p) => !confirmed.includes(p));
+  if (extra.length === 0) {
+    toast({ kind: 'error', message: t('shell.workspace.syncFailed', [reason]) });
+    return;
+  }
+  toast({ kind: 'error', message: t('shell.workspace.openFailed', [extra.join(', '), reason]) });
+  apply((s) => extra.reduce(A.closeWorkspace, s));
 }
 
 function applyIds(result: HostWorkspacesSetResult): void {
@@ -99,6 +114,7 @@ function applyIds(result: HostWorkspacesSetResult): void {
     (w) => w.workspaceId !== before.workspaces.find((b) => b.path === w.path)?.workspaceId || !(w.path in before.sessions),
   );
   apply(() => next);
+  confirmed = next.workspaces.map((w) => w.path);
   for (const d of dropped) {
     const message =
       d.reason === 'blocked'
@@ -133,13 +149,25 @@ export function errorText(e: unknown): string {
 // ─── 저장 ───
 
 let saveTimer: ReturnType<typeof setTimeout> | undefined;
+let saving: Promise<void> = Promise.resolve();
 
 function scheduleSave(): void {
   if (!restored()) return;
   clearTimeout(saveTimer);
-  saveTimer = setTimeout(() => {
-    void writeWindowState(A.serialize(unwrap(state))).catch(() => undefined);
-  }, 400);
+  saveTimer = setTimeout(() => void saveNow(), 400);
+}
+
+function saveNow(): Promise<void> {
+  saveTimer = undefined;
+  saving = writeWindowState(A.serialize(unwrap(state))).catch(() => undefined);
+  return saving;
+}
+
+/** 미뤄 둔 창 상태 저장을 바로 하고 쓰기를 마칠 때까지 기다린다(종료를 승인한 뒤). */
+export function flushSave(): Promise<void> {
+  if (saveTimer === undefined) return saving;
+  clearTimeout(saveTimer);
+  return saveNow();
 }
 
 /** 앱이 뜰 때 한 번: 앱 설정 '창 복원'이 켜져 있으면 지난 워크스페이스와 탭을 되살린다. 시작 화면은 홈이다(없으면 새 세션). */
@@ -150,6 +178,7 @@ export async function restoreWindow(): Promise<void> {
       const saved = await readWindowState();
       if (saved) setState(reconcile(A.restore(saved), { key: 'id', merge: true }));
     }
+    confirmed = state.workspaces.map((w) => w.path);
   } catch {
     // 저장소를 못 읽으면 빈 상태로 시작한다.
   }

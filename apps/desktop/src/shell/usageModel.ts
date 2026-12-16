@@ -2,8 +2,6 @@
 import type { Harness, UsageSnapshot } from '@agentbridge/ui/protocol';
 
 const ORDER: readonly Harness[] = ['claude', 'codex', 'agy'];
-/** 줄 폭이 이보다 좁으면 숫자를 고리 아래쪽에 겹친다. */
-export const NARROW_BELOW_PX = 265;
 /** 잔량이 이보다 적으면 숫자만 경고색. */
 export const WARN_BELOW_PERCENT = 15;
 /** 잔량이 0보다 크면 채움을 이만큼(비율)은 그린다. */

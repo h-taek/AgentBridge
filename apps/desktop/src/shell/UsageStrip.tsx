@@ -6,8 +6,7 @@ import { For, Show, createSignal, onCleanup } from 'solid-js';
 import { on, onReady, request } from '../core/client';
 import { t } from '../i18n';
 import { openPopover } from '../overlays';
-import { state } from '../state/store';
-import { meters, NARROW_BELOW_PX, type Meter } from './usageModel';
+import { meters, type Meter } from './usageModel';
 
 const COLORS = colors as Record<Harness, string>;
 const NAMES: Record<Harness, string> = { claude: 'Claude', codex: 'Codex', agy: 'Antigravity' };
@@ -61,11 +60,10 @@ export function UsageStrip() {
   const offs = [on('usage.changed', () => void load('usage.get')), onReady(() => void load('usage.get'))];
   onCleanup(() => offs.forEach((off) => off()));
   const list = () => meters(snapshots(), Date.now());
-  // 줄 폭이 265px 미만이면 숫자를 고리 아래쪽에 겹친다. 줄은 왼쪽 패널 폭을 따른다.
-  const narrow = () => state.left.width < NARROW_BELOW_PX;
   return (
     <Show when={list().length > 0}>
-      <div class="usage" classList={{ narrow: narrow() }}>
+      {/* 데스크톱은 숫자를 늘 고리 옆에 둔다(spec/02 5.1절). */}
+      <div class="usage">
         <For each={list()}>
           {(m) => {
             let el!: HTMLSpanElement;

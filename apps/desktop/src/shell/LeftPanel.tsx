@@ -1,4 +1,6 @@
-// 왼쪽 패널(spec/02 6.1절, 목업 01 .side): 윗단 메뉴 넷, 아랫단 워크스페이스별 세션 목록, 맨 아래 사용량과 설정 톱니.
+// 왼쪽 패널(spec/02 6.1절, 목업 01 .side): 윗단 메뉴 넷, 아랫단 워크스페이스별 세션 목록, 맨 아래 사용량·새로고침·설정 톱니.
+// 묶음은 워크스페이스 경로로, 줄은 세션 id로 유지한다(목록이 새로 와도 접힘·펼침·이름 고치기가 남는다).
+// 키보드: 묶음 머리·세션 줄·서브 수는 Tab으로 닿고 Enter/Space로 연다. ↑↓로 줄 사이를 옮기고 Shift+F10·메뉴 키로 우클릭 메뉴.
 import { For, Show, createMemo, createSignal, onCleanup } from 'solid-js';
 import type { SessionListItem } from '@agentbridge/ui/protocol';
 import { conn, request } from '../core/client';
@@ -21,9 +23,23 @@ function useNow() {
   return now;
 }
 
+const samePaths = (a: string[], b: string[]) => a.length === b.length && a.every((p, i) => p === b[i]);
+
+/** 목록 안 키보드 이동: ↑↓로 앞뒤 줄·머리에 초점을 옮긴다. */
+function moveFocus(from: HTMLElement, step: 1 | -1): void {
+  const list = from.closest('.list');
+  if (!list) return;
+  const items = [...list.querySelectorAll<HTMLElement>('[data-nav]')];
+  items[items.indexOf(from) + step]?.focus();
+}
+
+/** Shift+F10·메뉴 키. */
+const isMenuKey = (e: KeyboardEvent) => e.key === 'ContextMenu' || (e.key === 'F10' && e.shiftKey);
+
 export function LeftPanel() {
   const focused = () => state.workspaces.find((w) => w.path === state.focusPath);
   const loading = () => conn().state === 'connecting' || conn().state === 'waiting-replace';
+  const paths = createMemo(() => state.workspaces.map((w) => w.path), undefined, { equals: samePaths });
   return (
     <aside class="side" data-probe="shell.left">
       <div class="stop" data-tauri-drag-region>
@@ -54,12 +70,15 @@ export function LeftPanel() {
             </div>
           }
         >
-          <For each={state.workspaces}>{(w) => <WorkspaceSessions path={w.path} title={w.title} />}</For>
+          <For each={paths()}>{(path) => <WorkspaceSessions path={path} />}</For>
         </Show>
       </div>
       <div class="sfoot" data-probe="shell.left.foot">
         <UsageStrip />
         <span class="sp" />
+        <button type="button" class="ib refresh" title={t('shell.left.refresh')} data-probe="shell.left.refresh" onClick={() => void runCommand('shell.refresh')}>
+          <Icon name="reload" />
+        </button>
         <button type="button" class="ib" title={t('shell.left.settings')} onClick={() => setCenter('settings')}>
           <Icon name="gear" />
         </button>
@@ -80,16 +99,22 @@ function MenuItem(props: { icon: string; label: string; keys?: string; on?: bool
   );
 }
 
-function WorkspaceSessions(props: { path: string; title: string }) {
+const rowKey = (r: Row) => (r.type === 'more' ? 'more' : `${r.type}:${r.entry.sessionId}`);
+
+function WorkspaceSessions(props: { path: string }) {
   const now = useNow();
+  const title = () => state.workspaces.find((w) => w.path === props.path)?.title ?? '';
   // 접었다 다시 펴면 처음 모양(메인 6개 + '더 보기', 서브 접힘)으로 돌아간다.
   const [open, setOpen] = createSignal(true);
   const [showAll, setShowAll] = createSignal(false);
   const [expanded, setExpanded] = createSignal<ReadonlySet<string>>(new Set());
-  const [renaming, setRenaming] = createSignal<string | null>(null);
+  // 이름 고치기: 고치는 세션과 입력 중인 글. 목록 응답과 따로 쥔다.
+  const [renaming, setRenaming] = createSignal<{ id: string; text: string } | null>(null);
   const items = (): SessionListItem[] => state.sessions[props.path] ?? [];
   const entries = createMemo(() => toEntries(items()));
   const rows = createMemo(() => buildRows(entries(), showAll(), expanded()));
+  const byKey = createMemo(() => new Map(rows().map((r) => [rowKey(r), r])));
+  const keys = createMemo(() => rows().map(rowKey), undefined, { equals: samePaths });
   const toggle = () => {
     const next = !open();
     setOpen(next);
@@ -110,31 +135,48 @@ function WorkspaceSessions(props: { path: string; title: string }) {
         class="wh"
         classList={{ shown: open() }}
         role="button"
+        tabindex={0}
+        aria-expanded={open()}
+        data-nav
         data-probe="shell.left.ws-head"
         onClick={(e) => {
           if (!(e.target as Element).closest('.add')) toggle();
         }}
+        onKeyDown={(e) => {
+          if (e.target !== e.currentTarget) return;
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            toggle();
+          } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+            e.preventDefault();
+            moveFocus(e.currentTarget, e.key === 'ArrowDown' ? 1 : -1);
+          }
+        }}
       >
         <Chevron dir={open() ? 'down' : 'right'} kind="toggle" />
-        <span class="name">{props.title}</span>
+        <span class="name">{title()}</span>
         <span class="sp" />
         <button type="button" class="add" title={t('shell.left.addSession')} onClick={() => openNewSession({ workspacePath: props.path })}>
           <Icon name="plus" size={13} />
         </button>
       </div>
       <Show when={open()}>
-        <For each={rows()}>
-          {(row) => (
-            <SessionRow
-              row={row}
-              now={now()}
-              renaming={renaming()}
-              setRenaming={setRenaming}
-              onMore={() => setShowAll(true)}
-              onSubs={toggleSubs}
-              workspacePath={props.path}
-              entries={entries()}
-            />
+        <For each={keys()}>
+          {(key) => (
+            <Show when={byKey().get(key)}>
+              {(row) => (
+                <SessionRow
+                  row={row()}
+                  now={now()}
+                  renaming={renaming()}
+                  setRenaming={setRenaming}
+                  onMore={() => setShowAll(true)}
+                  onSubs={toggleSubs}
+                  workspacePath={props.path}
+                  entries={entries()}
+                />
+              )}
+            </Show>
           )}
         </For>
       </Show>
@@ -144,8 +186,8 @@ function WorkspaceSessions(props: { path: string; title: string }) {
 
 interface RowProps {
   now: number;
-  renaming: string | null;
-  setRenaming: (id: string | null) => void;
+  renaming: { id: string; text: string } | null;
+  setRenaming: (r: { id: string; text: string } | null) => void;
   onMore: () => void;
   onSubs: (id: string) => void;
   workspacePath: string;
@@ -157,7 +199,19 @@ function SessionRow(props: RowProps & { row: Row }) {
     <Show
       when={props.row.type !== 'more' && (props.row as Exclude<Row, { type: 'more' }>)}
       fallback={
-        <button type="button" class="row morer" data-probe="shell.left.more" onClick={() => props.onMore()}>
+        <button
+          type="button"
+          class="row morer"
+          data-nav
+          data-probe="shell.left.more"
+          onClick={() => props.onMore()}
+          onKeyDown={(e) => {
+            if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+              e.preventDefault();
+              moveFocus(e.currentTarget, e.key === 'ArrowDown' ? 1 : -1);
+            }
+          }}
+        >
           {t('shell.left.more')}
         </button>
       }
@@ -180,44 +234,73 @@ function EntryRow(props: RowProps & { row: Exclude<Row, { type: 'more' }> }) {
     const a = timeAgo(e().lastActiveAt, props.now);
     return t(`shell.time.${a.key}`, [a.n]);
   };
-  const onContext = async (ev: MouseEvent) => {
-    ev.preventDefault();
+  const showMenu = async (anchor: DOMRect) => {
     const entry = e();
-    const picked = await openMenu(new DOMRect(ev.clientX, ev.clientY, 0, 0), [
+    const picked = await openMenu(anchor, [
       { id: 'rename', label: t('shell.session.rename') },
       { separator: true },
       { id: 'delete', label: t('shell.session.delete') },
     ]);
-    if (picked === 'rename') props.setRenaming(entry.sessionId);
+    if (picked === 'rename') props.setRenaming({ id: entry.sessionId, text: entry.name });
     if (picked === 'delete') await deleteSession(entry, props.entries, props.workspacePath);
   };
+  const editing = () => (props.renaming?.id === e().sessionId ? props.renaming : null);
   return (
     <div
       class="row"
       classList={{ child: props.row.type === 'sub', closed: !e().open, sel: selected() }}
       role="button"
+      tabindex={0}
+      data-nav
       data-probe="shell.left.session"
       data-session={e().sessionId}
       onClick={() => void openSessionTab(e().sessionId, { focus: true })}
-      onContextMenu={(ev) => void onContext(ev)}
+      onContextMenu={(ev) => {
+        ev.preventDefault();
+        void showMenu(new DOMRect(ev.clientX, ev.clientY, 0, 0));
+      }}
+      onKeyDown={(ev) => {
+        if (ev.target !== ev.currentTarget) return;
+        if (ev.key === 'Enter' || ev.key === ' ') {
+          ev.preventDefault();
+          void openSessionTab(e().sessionId, { focus: true });
+        } else if (ev.key === 'ArrowDown' || ev.key === 'ArrowUp') {
+          ev.preventDefault();
+          moveFocus(ev.currentTarget, ev.key === 'ArrowDown' ? 1 : -1);
+        } else if (isMenuKey(ev)) {
+          ev.preventDefault();
+          void showMenu(ev.currentTarget.getBoundingClientRect());
+        }
+      }}
     >
       <StatusDot harness={e().harness} activity={props.row.activity} closed={!e().open} />
-      <Show when={props.renaming === e().sessionId} fallback={<span class="nm">{e().name}</span>}>
-        <RenameInput entry={e()} done={() => props.setRenaming(null)} workspacePath={props.workspacePath} />
+      <Show when={editing()} fallback={<span class="nm">{e().name}</span>}>
+        {(edit) => (
+          <RenameInput
+            entry={e()}
+            text={edit().text}
+            onText={(text) => props.setRenaming({ id: e().sessionId, text })}
+            done={() => props.setRenaming(null)}
+            workspacePath={props.workspacePath}
+          />
+        )}
       </Show>
       <span class="r">
         <Show when={subCount() > 0}>
-          <span
+          <button
+            type="button"
             class="subn"
             data-probe="shell.left.subcount"
+            aria-expanded={false}
             title={t('shell.left.subCount', [subCount()])}
             onClick={(ev) => {
               ev.stopPropagation();
               props.onSubs(e().sessionId);
             }}
+            onKeyDown={(ev) => ev.stopPropagation()}
           >
             {subCount()}
-          </span>
+          </button>
         </Show>
         {ago()}
       </span>
@@ -225,7 +308,7 @@ function EntryRow(props: RowProps & { row: Exclude<Row, { type: 'more' }> }) {
   );
 }
 
-function RenameInput(props: { entry: SessionEntry; done: () => void; workspacePath: string }) {
+function RenameInput(props: { entry: SessionEntry; text: string; onText: (t: string) => void; done: () => void; workspacePath: string }) {
   let input!: HTMLInputElement;
   let finished = false;
   const commit = async () => {
@@ -249,7 +332,8 @@ function RenameInput(props: { entry: SessionEntry; done: () => void; workspacePa
     <input
       ref={input}
       class="rename"
-      value={props.entry.name}
+      value={props.text}
+      onInput={(ev) => props.onText(ev.currentTarget.value)}
       onClick={(ev) => ev.stopPropagation()}
       onKeyDown={(ev) => {
         ev.stopPropagation();

@@ -1,26 +1,39 @@
 // 윗단 탭바(spec/02 6.1절, 목업 01·02 .tbar): 맨 앞 홈 탭(아이콘만), 워크스페이스마다 탭 하나(Chrome형).
 // 나란히 띄운 두 워크스페이스는 한 묶음(.pair)으로 붙는다. 빈 자리는 창 끌기 자리다.
-import { For, Show } from 'solid-js';
+// 워크스페이스 탭이 많으면 탭 줄이 가로로 스크롤되고 초점 탭이 보이게 옮겨진다. 탭은 경로로 묶는다.
+// 키보드: 워크스페이스 탭은 Tab으로 닿고 ←→로 옆 탭으로 옮겨 연다. Enter/Space로 열고 Shift+F10·메뉴 키로 우클릭 메뉴.
+import { For, Show, createEffect, createMemo } from 'solid-js';
 import { t } from '../i18n';
 import { openMenu } from '../overlays';
+import { findWorkspace } from '../state/actions';
 import { focusWorkspace, setCenter, setLeft, setRightPanel, setSideBySide, state } from '../state/store';
 import { Icon } from '../ui/icons';
-import type { WorkspaceView } from '../state/model';
 import { copyText, pickWorkspaceFolder, requestCloseWorkspaces, revealInFinder } from './actions';
 
+const SEP = '\u0000';
+
 export function TabBar() {
-  // 탭바에 그릴 단위: 홀로 선 워크스페이스 하나, 또는 나란히 띄운 둘.
-  const units = () => {
-    const pair = state.sideBySide;
-    const out: WorkspaceView[][] = [];
-    for (const w of state.workspaces) {
-      if (pair && w.path === pair[1]) continue;
-      if (pair && w.path === pair[0]) out.push(state.workspaces.filter((x) => x.path === pair[0] || x.path === pair[1]));
-      else out.push([w]);
-    }
-    return out;
-  };
+  let strip!: HTMLDivElement;
+  // 탭바에 그릴 단위: 홀로 선 워크스페이스 하나, 또는 나란히 띄운 둘. 경로로 이은 글을 키로 쓴다.
+  const units = createMemo(
+    () => {
+      const pair = state.sideBySide;
+      const out: string[] = [];
+      for (const w of state.workspaces) {
+        if (pair && w.path === pair[1]) continue;
+        out.push(pair && w.path === pair[0] ? `${pair[0]}${SEP}${pair[1]}` : w.path);
+      }
+      return out;
+    },
+    undefined,
+    { equals: (a, b) => a.length === b.length && a.every((x, i) => x === b[i]) },
+  );
   const onTabs = () => state.center === 'tabs';
+  createEffect(() => {
+    const path = state.focusPath;
+    if (!path || !onTabs()) return;
+    queueMicrotask(() => strip.querySelector<HTMLElement>(`[data-path="${CSS.escape(path)}"]`)?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' }));
+  });
   return (
     <div class="tbar" classList={{ noleft: !state.left.open }} data-probe="shell.tabbar" data-tauri-drag-region>
       <Show when={!state.left.open}>
@@ -38,21 +51,31 @@ export function TabBar() {
       >
         <Icon name="home" />
       </button>
-      <For each={units()}>
-        {(unit) =>
-          unit.length === 2 ? (
-            <div class="pair" classList={{ off: !(onTabs() && unit.some((w) => w.path === state.focusPath)) }} data-probe="shell.tabbar.pair">
-              <WorkspaceTab w={unit[0]} inPair />
-              <span class="join">
-                <Icon name="split" size={14} />
-              </span>
-              <WorkspaceTab w={unit[1]} inPair />
-            </div>
-          ) : (
-            <WorkspaceTab w={unit[0]} />
-          )
-        }
-      </For>
+      <div
+        ref={strip}
+        class="wtabs"
+        role="tablist"
+        onWheel={(e) => {
+          if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) strip.scrollLeft += e.deltaY;
+        }}
+      >
+        <For each={units()}>
+          {(unit) => {
+            const [a, b] = unit.split(SEP);
+            return b !== undefined ? (
+              <div class="pair" classList={{ off: !(onTabs() && (state.focusPath === a || state.focusPath === b)) }} data-probe="shell.tabbar.pair">
+                <WorkspaceTab path={a} inPair />
+                <span class="join">
+                  <Icon name="split" size={14} />
+                </span>
+                <WorkspaceTab path={b} inPair />
+              </div>
+            ) : (
+              <WorkspaceTab path={a} />
+            );
+          }}
+        </For>
+      </div>
       <button type="button" class="ib tool" title={t('shell.tabbar.openWorkspace')} onClick={() => void pickWorkspaceFolder()}>
         <Icon name="plus" />
       </button>
@@ -66,39 +89,61 @@ export function TabBar() {
   );
 }
 
-function WorkspaceTab(props: { w: WorkspaceView; inPair?: boolean }) {
-  const focused = () => state.center === 'tabs' && state.focusPath === props.w.path;
-  const onContext = async (e: MouseEvent) => {
-    e.preventDefault();
-    const paths = state.workspaces.map((w) => w.path);
-    const i = paths.indexOf(props.w.path);
-    const picked = await openMenu(new DOMRect(e.clientX, e.clientY, 0, 0), [
-      { id: 'close', label: t('shell.menu.close'), keybinding: '⇧⌘W' },
-      { id: 'others', label: t('shell.menu.closeOthers'), disabled: paths.length < 2 },
-      { id: 'right', label: t('shell.menu.closeRight'), disabled: i === paths.length - 1 },
-      { separator: true },
-      { id: 'split', label: t('shell.menu.openSplit'), disabled: paths.length < 2 },
-      { separator: true },
-      { id: 'reveal', label: t('shell.menu.reveal') },
-      { id: 'copy', label: t('shell.menu.copyPath') },
-    ]);
-    switch (picked) {
-      case 'close':
-        return void requestCloseWorkspaces([props.w.path]);
-      case 'others':
-        return void requestCloseWorkspaces(paths.filter((p) => p !== props.w.path));
-      case 'right':
-        return void requestCloseWorkspaces(paths.slice(i + 1));
-      case 'split': {
-        // 이 탭을 초점 워크스페이스 옆에 띄운다. 이 탭이 초점이면 이웃(오른쪽, 끝이면 왼쪽)과 띄운다.
-        const base = state.focusPath && state.focusPath !== props.w.path ? state.focusPath : props.w.path;
-        const other = base === props.w.path ? (paths[i + 1] ?? paths[i - 1]) : props.w.path;
-        return setSideBySide(base, other);
+async function workspaceMenu(path: string, anchor: DOMRect): Promise<void> {
+  const paths = state.workspaces.map((w) => w.path);
+  const i = paths.indexOf(path);
+  const picked = await openMenu(anchor, [
+    { id: 'close', label: t('shell.menu.close'), keybinding: '⇧⌘W' },
+    { id: 'others', label: t('shell.menu.closeOthers'), disabled: paths.length < 2 },
+    { id: 'right', label: t('shell.menu.closeRight'), disabled: i === paths.length - 1 },
+    { separator: true },
+    { id: 'split', label: t('shell.menu.openSplit'), disabled: paths.length < 2 },
+    { separator: true },
+    { id: 'reveal', label: t('shell.menu.reveal') },
+    { id: 'copy', label: t('shell.menu.copyPath') },
+  ]);
+  switch (picked) {
+    case 'close':
+      return void requestCloseWorkspaces([path]);
+    case 'others':
+      return void requestCloseWorkspaces(paths.filter((p) => p !== path));
+    case 'right':
+      return void requestCloseWorkspaces(paths.slice(i + 1));
+    case 'split': {
+      // 이 탭을 초점 워크스페이스 옆에 띄운다. 이 탭이 초점이면 이웃(오른쪽, 끝이면 왼쪽)과 띄운다.
+      const base = state.focusPath && state.focusPath !== path ? state.focusPath : path;
+      const other = base === path ? (paths[i + 1] ?? paths[i - 1]) : path;
+      return setSideBySide(base, other);
+    }
+    case 'reveal':
+      return void revealInFinder(path);
+    case 'copy':
+      return void copyText(path);
+  }
+}
+
+function WorkspaceTab(props: { path: string; inPair?: boolean }) {
+  const w = () => findWorkspace(state, props.path);
+  const focused = () => state.center === 'tabs' && state.focusPath === props.path;
+  // 초점 워크스페이스 탭(없으면 첫 탭)만 Tab 순서에 든다.
+  const tabbable = () => state.focusPath === props.path || (state.focusPath === null && state.workspaces[0]?.path === props.path);
+  const onKey = (e: KeyboardEvent) => {
+    if (e.target !== e.currentTarget) return;
+    const el = e.currentTarget as HTMLElement;
+    if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault();
+      focusWorkspace(props.path);
+    } else if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
+      e.preventDefault();
+      const tabs = [...(el.closest('.wtabs')?.querySelectorAll<HTMLElement>('.wtab[data-path]') ?? [])];
+      const next = tabs[tabs.indexOf(el) + (e.key === 'ArrowRight' ? 1 : -1)];
+      if (next?.dataset.path) {
+        focusWorkspace(next.dataset.path);
+        next.focus();
       }
-      case 'reveal':
-        return void revealInFinder(props.w.path);
-      case 'copy':
-        return void copyText(props.w.path);
+    } else if (e.key === 'ContextMenu' || (e.key === 'F10' && e.shiftKey)) {
+      e.preventDefault();
+      void workspaceMenu(props.path, el.getBoundingClientRect());
     }
   };
   return (
@@ -106,21 +151,28 @@ function WorkspaceTab(props: { w: WorkspaceView; inPair?: boolean }) {
       class="wtab"
       classList={{ on: !props.inPair && focused(), focus: !!props.inPair && focused() }}
       role="tab"
+      tabindex={tabbable() ? 0 : -1}
       aria-selected={focused()}
-      title={props.w.path}
+      title={props.path}
       data-probe="shell.tabbar.tab"
-      onClick={() => focusWorkspace(props.w.path)}
-      onContextMenu={(e) => void onContext(e)}
+      data-path={props.path}
+      onClick={() => focusWorkspace(props.path)}
+      onKeyDown={onKey}
+      onContextMenu={(e) => {
+        e.preventDefault();
+        void workspaceMenu(props.path, new DOMRect(e.clientX, e.clientY, 0, 0));
+      }}
     >
-      <span class="nm">{props.w.title}</span>
+      <span class="nm">{w()?.title}</span>
       <span class="sp" />
       <button
         type="button"
         class="x"
+        tabindex={-1}
         aria-label={t('shell.menu.close')}
         onClick={(e) => {
           e.stopPropagation();
-          void requestCloseWorkspaces([props.w.path]);
+          void requestCloseWorkspaces([props.path]);
         }}
       >
         <Icon name="x" size={14} />

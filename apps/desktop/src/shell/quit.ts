@@ -2,16 +2,19 @@
 // - 뜨면 quit_generation으로 이 문서의 세대를 받아 quit_set_guard(true, 세대)로 가드를 건다. 문서 load 뒤 세대를 다시 읽어
 //   달라졌으면(커밋 처리보다 앞서 받은 세대) 다시 건다.
 // - quit:requested {id, reason}을 받으면 곧바로 quit_ack. false(마감 지남)면 확인 창 없이 가드만 다시 건다.
-// - 앱 설정 '닫기 전 확인'이 켜져 있고 모은 quitItem이 있으면 확인 창. 취소면 quit_cancel, 닫기면 beforeQuit 처리기를 마친 뒤
-//   quit_continue. 설정이 꺼져 있어도 가드는 건다(세션 탭 detach를 마친 뒤 끝내야 한다, spec/03 7.4절).
+// - 앱 설정 '닫기 전 확인'이 켜져 있고 모은 quitItem이 있으면 확인 창. 취소면 quit_cancel, 닫기면 beforeQuit 처리기와
+//   미뤄 둔 창 상태 저장을 마친 뒤 quit_continue. 설정이 꺼져 있어도 가드는 건다(세션 탭 detach를 마친 뒤 끝내야 한다, spec/03 7.4절).
 import { listen } from '@tauri-apps/api/event';
 import { readAppSettings } from '../app_store/api';
 import { call } from '../invoke';
-import { state } from '../state/store';
+import { flushSave, state } from '../state/store';
 import { collectQuitLines, confirmClosing } from './actions';
 
-/** 끝내기 전에 기다릴 처리기(세션 탭의 detach 등)에 주는 시간. 넘으면 기다리지 않고 끝낸다. */
-export const BEFORE_QUIT_LIMIT_MS = 3000;
+/**
+ * 끝내기 전에 기다릴 처리기(세션 탭의 detach 등)에 주는 시간. 넘으면 기다리지 않고 끝낸다.
+ * core는 detach 뒤 PTY를 SIGTERM하고 3초까지 기다려 정리하므로 그보다 넉넉히 둔다.
+ */
+export const BEFORE_QUIT_LIMIT_MS = 10_000;
 
 const handlers = new Set<() => Promise<void>>();
 
@@ -21,9 +24,11 @@ export function beforeQuit(fn: () => Promise<void>): () => void {
   return () => handlers.delete(fn);
 }
 
-async function runBeforeQuit(): Promise<void> {
+export async function runBeforeQuit(): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
   const all = Promise.allSettled([...handlers].map((fn) => fn()));
-  await Promise.race([all, new Promise((r) => setTimeout(r, BEFORE_QUIT_LIMIT_MS))]);
+  await Promise.race([all, new Promise((r) => (timer = setTimeout(r, BEFORE_QUIT_LIMIT_MS)))]);
+  clearTimeout(timer);
 }
 
 export interface QuitBackend {
@@ -95,6 +100,7 @@ export function startQuitGuard(backend: QuitBackend = tauriBackend, prompt: Quit
         return;
       }
       await runBeforeQuit();
+      await flushSave();
       await backend.proceed(id);
     } finally {
       if (asking === id) asking = null;

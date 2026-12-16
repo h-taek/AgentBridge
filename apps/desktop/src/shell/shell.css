@@ -7,7 +7,8 @@
   user-select: none;
   -webkit-user-select: none;
 }
-.shell button {
+/* 단추 초기화는 :where로 우선순위를 0으로 둔다(.mi·.rt 같은 부품 규칙이 이긴다). */
+:where(.shell) :where(button) {
   font: inherit;
   color: inherit;
   background: none;
@@ -16,8 +17,21 @@
   margin: 0;
   text-align: inherit;
 }
-.shell input {
+:where(.shell) :where(input) {
   font: inherit;
+}
+/* 사용량 줄에 마우스를 올릴 때만 새로고침 단추가 보인다(spec/02 5.1절, 목업 01 .sfoot .refresh). */
+.sfoot .refresh {
+  opacity: 0;
+}
+.sfoot:hover .refresh,
+.sfoot .refresh:focus-visible {
+  opacity: 1;
+}
+/* 키보드 초점 테두리는 흰색 명도로만(spec/02 6.1절). */
+.shell :focus-visible {
+  outline: 1px solid rgba(255, 255, 255, 0.55);
+  outline-offset: -1px;
 }
 .ib {
   width: 26px;
@@ -282,16 +296,6 @@
 .unit.warn .num {
   color: var(--wait);
 }
-/* 줄 폭이 좁으면 숫자를 고리 아래쪽에 겹친다(spec/02 5.1절). */
-.usage.narrow .num {
-  position: absolute;
-  left: 50%;
-  bottom: -5px;
-  transform: translateX(-50%);
-  font-size: 9.5px;
-  line-height: 1;
-  text-shadow: 0 0 2px #000;
-}
 .usage-tip div {
   white-space: nowrap;
 }
@@ -322,6 +326,27 @@
 }
 .tbar .tool {
   align-self: center;
+}
+/* 워크스페이스 탭 줄. 넘치면 가로로 스크롤한다. 고른 탭의 둥근 꼬리(::before/::after, 옆으로 8px)가 잘리지 않게
+   안쪽 여백을 두고 같은 만큼 바깥으로 당겨 탭 자리는 그대로 둔다. */
+.wtabs {
+  display: flex;
+  align-items: flex-end;
+  align-self: stretch;
+  gap: 2px;
+  min-width: 0;
+  flex: 0 1 auto;
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding: 0 8px;
+  margin: 0 -8px;
+  scrollbar-width: none;
+}
+.wtabs::-webkit-scrollbar {
+  display: none;
+}
+.wtabs .wtab {
+  flex-shrink: 0;
 }
 .wtab {
   height: 29px;
@@ -446,8 +471,9 @@
   min-width: 0;
   min-height: 0;
 }
+/* 나란히 띄운 두 카드의 비율은 목업 01과 같다(앞 카드 1.55 : 뒤 카드 1). */
 .stage.two {
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr);
 }
 .card {
   --cb: #3a3a3a;
@@ -570,8 +596,20 @@
   height: 30px;
   flex-shrink: 0;
   display: flex;
-  overflow: hidden;
+  overflow-x: auto;
+  overflow-y: hidden;
   border-bottom: 1px solid var(--line);
+  scrollbar-width: thin;
+}
+/* 탭이 넘치면 가로로 스크롤한다(VS Code처럼 얇은 막대, 올릴 때만). */
+.tabs::-webkit-scrollbar {
+  height: 3px;
+}
+.tabs::-webkit-scrollbar-thumb {
+  background: transparent;
+}
+.tabs:hover::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.2);
 }
 .tabs::after {
   content: '';
@@ -612,15 +650,26 @@
   position: relative;
   min-height: 0;
 }
-.view {
+/* 탭 몸체 층: 탭 영역 위에서 각 몸체가 자기 그룹 자리(.views)를 따라간다(Stage.tsx). 몸체는 자리 사각형 안에만 그려
+   카드 테두리·꼬리·분할선을 가리지 않는다. 탭 끌기의 놓기 표시도 이 층에 그린다. */
+.bodies {
   position: absolute;
   inset: 0;
+  pointer-events: none;
+}
+.bodies .body {
+  position: absolute;
   display: flex;
   flex-direction: column;
   min-height: 0;
+  overflow: hidden;
+  pointer-events: auto;
 }
-.view[hidden] {
+.bodies .body[hidden] {
   display: none;
+}
+.bodies.dragging .body {
+  pointer-events: none;
 }
 .drop-zone {
   position: absolute;

@@ -96,12 +96,28 @@
   z-index: 999;
   background: rgba(0, 0, 0, 0.28);
 }
+/* 창 높이를 넘지 않는다. 넘치면 줄 목록만 스크롤한다. */
 .dlg {
   left: 50%;
   transform: translateX(-50%);
   width: 380px;
+  max-height: calc(100vh - 16px);
+  display: flex;
+  flex-direction: column;
   padding: 18px 20px 16px;
   border-radius: 10px;
+}
+.dlg > * {
+  flex-shrink: 0;
+}
+.dlg > ul {
+  flex-shrink: 1;
+  min-height: 0;
+  overflow-y: auto;
+}
+.mn:focus,
+.dlg:focus {
+  outline: none;
 }
 .dlg h4 {
   margin: 0 0 8px;

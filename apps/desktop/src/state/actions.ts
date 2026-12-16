@@ -5,10 +5,12 @@
 // - 그룹의 마지막 탭을 닫으면 그 그룹은 이웃에 합쳐진다(워크스페이스의 마지막 그룹은 빈 그룹으로 남는다).
 // - 나란히 보기에서 한쪽을 닫으면 카드가 풀린다.
 // - restore(serialize(s))는 s와 같다(가운데는 언제나 홈, 세션 목록은 메모리라 싣지 않는다).
-// - 열린 워크스페이스가 없으면 탭 화면 대신 새 세션 화면이다(spec/02 6.2절).
+// - 열린 워크스페이스가 없으면 홈·탭 화면 대신 새 세션 화면이다(spec/02 6.2절).
 import type { HostWorkspacesSetResult, SessionListItem } from '@agentbridge/ui/protocol';
 import { getTabKind } from '../tabs/registry';
 import {
+  LEFT_MAX_WIDTH,
+  LEFT_MIN_WIDTH,
   RIGHT_MAX_WIDTH,
   RIGHT_MIN_WIDTH,
   SESSION_KINDS,
@@ -178,10 +180,15 @@ export function closeWorkspace(s: AppState, path: string): AppState {
   n.workspaces.splice(i, 1);
   if (n.sideBySide?.includes(path)) n.sideBySide = null;
   if (n.focusPath === path) n.focusPath = (n.workspaces[i] ?? n.workspaces[i - 1])?.path ?? null;
-  if (n.workspaces.length === 0 && n.center === 'tabs') n.center = 'new-session';
+  settleCenter(n);
   const { [path]: _gone, ...sessions } = n.sessions;
   n.sessions = sessions;
   return n;
+}
+
+/** 열린 워크스페이스가 없으면 가운데는 홈·탭 화면이 아니라 새 세션 화면이다(spec/02 6.2절). 그 밖의 화면은 그대로 둔다. */
+function settleCenter(n: AppState): void {
+  if (n.workspaces.length === 0 && (n.center === 'tabs' || n.center === 'home')) n.center = 'new-session';
 }
 
 export function focusWorkspace(s: AppState, path: string): AppState {
@@ -407,7 +414,8 @@ export function resizeLayout(s: AppState, workspacePath: string, at: number[], s
 
 export function setCenter(s: AppState, center: Center): AppState {
   const n = draft(s);
-  n.center = center === 'tabs' && n.workspaces.length === 0 ? 'new-session' : center;
+  n.center = center;
+  settleCenter(n);
   return n;
 }
 
@@ -581,6 +589,8 @@ export function restore(json: unknown): AppState {
     if (!isObj(raw) || typeof raw.path !== 'string' || !Array.isArray(raw.groups)) continue;
     if (findWorkspace(n, raw.path)) continue;
     const groups: Record<string, Group> = {};
+    // 저장된 탭을 모두 되살리지 못해 비게 된 그룹. 사용자가 만든 빈 분할(저장 때부터 빈 그룹)은 그대로 둔다.
+    const lost = new Set<string>();
     for (const g of raw.groups) {
       if (!isObj(g) || typeof g.id !== 'string' || !Array.isArray(g.tabs)) continue;
       const tabs: Tab[] = [];
@@ -593,6 +603,7 @@ export function restore(json: unknown): AppState {
       }
       const activeTabId = tabs.some((t) => t.id === g.activeTabId) ? (g.activeTabId as string) : (tabs[0]?.id ?? null);
       groups[g.id] = { id: g.id, tabs, activeTabId };
+      if (tabs.length === 0 && g.tabs.length > 0) lost.add(g.id);
     }
     let w: WorkspaceView = {
       path: raw.path,
@@ -602,7 +613,7 @@ export function restore(json: unknown): AppState {
       layout: raw.layout as Layout,
       focusGroupId: typeof raw.focusGroupId === 'string' ? raw.focusGroupId : '',
     };
-    w = repairWorkspace(w);
+    w = repairWorkspace(w, lost);
     n.workspaces.push(w);
   }
   if (typeof json.focusPath === 'string' && findWorkspace(n, json.focusPath)) n.focusPath = json.focusPath;
@@ -617,13 +628,17 @@ export function restore(json: unknown): AppState {
     if (r.side === 'files' || r.side === 'git' || r.side === 'github') n.rightPanel.side = r.side;
     if (typeof r.width === 'number') n.rightPanel.width = Math.max(RIGHT_MIN_WIDTH, Math.min(RIGHT_MAX_WIDTH, r.width));
   }
-  if (isObj(json.left) && typeof json.left.open === 'boolean') n.left.open = json.left.open;
+  if (isObj(json.left)) {
+    const l = json.left;
+    if (typeof l.open === 'boolean') n.left.open = l.open;
+    if (typeof l.width === 'number' && l.width >= LEFT_MIN_WIDTH && l.width <= LEFT_MAX_WIDTH) n.left.width = l.width;
+  }
   n.center = n.workspaces.length > 0 ? 'home' : 'new-session';
   return n;
 }
 
-/** 배치가 그룹 표와 맞지 않거나, 탭을 버려 빈 그룹이 생겼으면 고친다. */
-function repairWorkspace(w: WorkspaceView): WorkspaceView {
+/** 배치가 그룹 표와 맞지 않거나, 탭을 버려 빈 그룹(lost)이 생겼으면 고친다. */
+function repairWorkspace(w: WorkspaceView, lost: ReadonlySet<string>): WorkspaceView {
   const valid = (l: unknown): l is Layout =>
     isObj(l) &&
     (typeof l.group === 'string'
@@ -645,7 +660,7 @@ function repairWorkspace(w: WorkspaceView): WorkspaceView {
   const groups: Record<string, Group> = {};
   for (const id of used) groups[id] = w.groups[id];
   let next: WorkspaceView = { ...w, groups, focusGroupId: used.includes(w.focusGroupId) ? w.focusGroupId : used[0] };
-  for (const id of used) if (next.groups[id].tabs.length === 0) removeEmptyGroup(next, id);
+  for (const id of used) if (lost.has(id)) removeEmptyGroup(next, id);
   next = { ...next };
   return next;
 }

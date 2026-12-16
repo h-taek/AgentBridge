@@ -46,6 +46,8 @@ function MenuList(props: {
   const checks = () => props.items.some((i) => isEntry(i) && i.checked !== undefined);
 
   onMount(() => {
+    // 맨 위 메뉴로 초점을 옮겨 키가 뒤 화면(터미널 등)으로 새지 않게 한다.
+    el.focus({ preventScroll: true });
     if (props.opts.minWidth) el.style.minWidth = `${props.opts.minWidth}px`;
     const a = props.anchor;
     if (props.submenu) place(el, a.right + 2, a.top - 4, a.bottom + 4);
@@ -70,7 +72,10 @@ function MenuList(props: {
     if (!props.active || sub()) return;
     const list = entries();
     const i = list.findIndex((x) => x.id === hi());
-    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+    if (['ArrowDown', 'ArrowUp', 'ArrowLeft', 'ArrowRight', 'Enter', ' ', 'Tab'].includes(e.key)) e.stopPropagation();
+    if (e.key === 'Tab') {
+      e.preventDefault();
+    } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       e.preventDefault();
       const step = e.key === 'ArrowDown' ? 1 : -1;
       const next = list[(i + step + list.length) % list.length] ?? list[0];
@@ -93,6 +98,7 @@ function MenuList(props: {
         class="ov mn"
         classList={{ rc: props.context }}
         role="menu"
+        tabindex={-1}
         data-probe={props.submenu ? 'overlay.submenu' : 'overlay.menu'}
       >
         <For each={props.items}>
@@ -155,7 +161,16 @@ function MenuList(props: {
   );
 }
 
+/** 오버레이가 뜰 때의 초점. 닫히면 그리로 돌려보낸다. */
+function rememberFocus(): void {
+  const prev = document.activeElement as HTMLElement | null;
+  onCleanup(() => {
+    if (prev?.isConnected && prev !== document.body) prev.focus({ preventScroll: true });
+  });
+}
+
 function MenuLayer(props: { state: MenuState }) {
+  rememberFocus();
   const onKey = (e: KeyboardEvent) => {
     if (e.key === 'Escape') {
       e.preventDefault();
@@ -191,28 +206,45 @@ function MenuLayer(props: { state: MenuState }) {
 
 function ConfirmLayer(props: { state: ConfirmState }) {
   let box!: HTMLDivElement;
+  rememberFocus();
   const primary = () => props.state.actions.find((a) => a.primary);
   const onKey = (e: KeyboardEvent) => {
     if (e.key === 'Escape') {
       e.preventDefault();
       e.stopPropagation();
       props.state.resolve(null);
-    } else if (e.key === 'Enter' && primary() && !(e.target instanceof HTMLButtonElement)) {
+    } else if (e.key === 'Enter') {
+      e.stopPropagation();
+      if (primary() && !(e.target instanceof HTMLButtonElement && box.contains(e.target))) {
+        e.preventDefault();
+        props.state.resolve(primary()!.id);
+      }
+    } else if (e.key === 'Tab') {
+      // Tab 초점을 확인 창 단추 안에 가둔다.
       e.preventDefault();
-      props.state.resolve(primary()!.id);
+      e.stopPropagation();
+      const buttons = [...box.querySelectorAll<HTMLButtonElement>('button')];
+      if (buttons.length === 0) return;
+      const i = buttons.indexOf(document.activeElement as HTMLButtonElement);
+      const next = e.shiftKey ? (i <= 0 ? buttons.length - 1 : i - 1) : (i + 1) % buttons.length;
+      buttons[next].focus();
+    } else if (!box.contains(e.target as Node)) {
+      // 창 밖(뒤 화면)으로 가는 키는 막는다.
+      e.stopPropagation();
     }
   };
   window.addEventListener('keydown', onKey, true);
   onCleanup(() => window.removeEventListener('keydown', onKey, true));
   onMount(() => {
-    // 가운데 위쪽(창 높이 32% 자리에 가운데를 둔다, 목업 11 modal).
-    box.style.top = `${Math.max(MARGIN, window.innerHeight * 0.32 - box.offsetHeight / 2)}px`;
-    box.querySelector<HTMLButtonElement>('button.pri')?.focus();
+    // 가운데 위쪽(창 높이 32% 자리에 가운데를 둔다, 목업 11 modal). 창 높이 안에 들게 한다(넘으면 목록만 스크롤, CSS).
+    const h = box.offsetHeight;
+    box.style.top = `${Math.max(MARGIN, Math.min(window.innerHeight * 0.32 - h / 2, window.innerHeight - h - MARGIN))}px`;
+    (box.querySelector<HTMLButtonElement>('button.pri') ?? box.querySelector<HTMLButtonElement>('button'))?.focus();
   });
   return (
     <>
       <div class="scr" data-probe="overlay.scrim" />
-      <div ref={box} class="ov dlg" role="alertdialog" aria-modal="true" data-probe="overlay.confirm">
+      <div ref={box} class="ov dlg" role="alertdialog" aria-modal="true" tabindex={-1} data-probe="overlay.confirm">
         <h4>{props.state.title}</h4>
         <Show when={props.state.body}>
           <p>{props.state.body}</p>

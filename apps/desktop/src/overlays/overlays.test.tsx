@@ -1,5 +1,5 @@
 // 오버레이 띄우기(계획 3.6절). jsdom에 OverlayHost를 달고 키·클릭으로 고른다.
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { render } from 'solid-js/web';
 import { OverlayHost } from './host';
 import { confirm, openMenu, overlayOpen } from '.';
@@ -58,5 +58,47 @@ describe('menu', () => {
     await Promise.resolve();
     item('Deep').click();
     expect(await picked).toBe('deep');
+  });
+});
+
+describe('focus', () => {
+  // 잡는 결함: 메뉴·확인 창이 떠도 초점이 뒤 화면(터미널 입력 칸)에 남아 방향키·Enter·Esc가 그리로 새고, 닫힌 뒤 초점이 돌아오지 않는다.
+  // 확인 창에서 Tab이 창 밖(뒤 화면)으로 나간다.
+  it('moves focus into the top overlay, traps Tab in the dialog and gives it back', async () => {
+    const term = document.createElement('textarea');
+    document.body.appendChild(term);
+    const leaked = vi.fn();
+    term.addEventListener('keydown', leaked);
+    term.focus();
+    const press = (k: string, shiftKey = false) =>
+      document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: k, shiftKey, bubbles: true, cancelable: true }));
+
+    const menu = openMenu(new DOMRect(10, 10, 0, 0), [{ id: 'a', label: 'A' }]);
+    await Promise.resolve();
+    expect(document.activeElement?.closest('.mn')).not.toBeNull();
+    press('ArrowDown');
+    press('Enter');
+    expect(await menu).toBe('a');
+    expect(document.activeElement).toBe(term);
+
+    const dialog = confirm({
+      title: 't',
+      actions: [
+        { id: 'cancel', label: 'Cancel' },
+        { id: 'ok', label: 'OK', primary: true },
+      ],
+    });
+    await Promise.resolve();
+    const buttons = [...document.querySelectorAll<HTMLButtonElement>('.dlg button')];
+    expect(document.activeElement).toBe(buttons[1]);
+    press('Tab');
+    expect(document.activeElement).toBe(buttons[0]);
+    press('Tab', true);
+    expect(document.activeElement).toBe(buttons[1]);
+    press('Escape');
+    expect(await dialog).toBeNull();
+    expect(document.activeElement).toBe(term);
+    expect(leaked).not.toHaveBeenCalled();
+    term.remove();
   });
 });

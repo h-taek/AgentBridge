@@ -96,16 +96,21 @@ describe('side by side', () => {
   });
 
   // 잡는 결함: 마지막 워크스페이스를 닫으면 가운데가 빈 탭 화면으로 남는다(열린 워크스페이스가 없으면 새 세션 화면, spec/02 6.2절).
+  // 홈 화면에서 닫아도 같다.
   it('shows the new session screen once no workspace is open', () => {
     let s = A.openWorkspace(initialState(), '/ws/a');
     s = A.closeWorkspace(s, '/ws/a');
     expect(s.center).toBe('new-session');
     expect(A.setCenter(s, 'tabs').center).toBe('new-session');
+    expect(A.setCenter(s, 'home').center).toBe('new-session');
+    s = A.setCenter(A.openWorkspace(s, '/ws/a'), 'home');
+    expect(A.closeWorkspace(s, '/ws/a').center).toBe('new-session');
   });
 });
 
 describe('serialize / restore', () => {
   // 잡는 결함: 창 상태를 저장·복원하는 사이 워크스페이스 순서·탭·분할 비율·초점·나란히 보기·패널이 하나라도 바뀐다.
+  // 사용자가 만든 빈 분할이 합쳐지거나 왼쪽 패널 폭이 기본값으로 돌아간다.
   it('round-trips', () => {
     let s = A.openWorkspace(initialState(), '/ws/a');
     s = A.openWorkspace(s, '/ws/b');
@@ -117,9 +122,14 @@ describe('serialize / restore', () => {
     s = A.focusTab(s, 't1');
     s = A.setSideBySide(s, '/ws/a', '/ws/b');
     s = A.setRightPanel(s, { side: 'git', width: 300, open: false });
-    s = A.setLeft(s, { open: false });
+    s = A.setLeft(s, { open: false, width: 300 });
+    s = A.openWorkspace(s, '/ws/c');
+    s = A.openTab(s, '/ws/c', tab('only'));
+    s = A.splitGroup(s, A.findTab(s, 'only')!.groupId, 'row', 'only');
+    s = A.focusWorkspace(s, '/ws/a');
     s = A.setCenter(s, 'home');
     expect(Object.keys(w.groups)).toHaveLength(2);
+    expect(Object.keys(A.findWorkspace(s, '/ws/c')!.groups)).toHaveLength(2);
 
     expect(A.restore(JSON.parse(JSON.stringify(A.serialize(s))))).toEqual(s);
   });

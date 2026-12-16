@@ -7,6 +7,7 @@ import { sessionIdOf } from '../state/actions';
 import { setRightPanel, state } from '../state/store';
 import { getPanel, type PanelId } from '../panels/registry';
 import { Icon } from '../ui/icons';
+import { dragWithPointer } from './drag';
 
 const SIDES: { id: PanelId; icon: string; label: string; size: number }[] = [
   { id: 'files', icon: 'files', label: 'shell.right.files', size: 17 },
@@ -28,21 +29,14 @@ export function RightPanel() {
   const ws = () => state.focusPath;
   const ctx = () => (ws() ? { workspacePath: ws()!, cwd: panelCwd(ws()!) } : null);
   const panel = () => getPanel(state.rightPanel.side);
-  const startResize = (e: MouseEvent) => {
-    e.preventDefault();
+  const startResize = (e: PointerEvent) => {
     const start = e.clientX;
     const width = state.rightPanel.width;
-    const move = (ev: MouseEvent) => setRightPanel({ width: width + (start - ev.clientX) });
-    const up = () => {
-      window.removeEventListener('mousemove', move);
-      window.removeEventListener('mouseup', up);
-    };
-    window.addEventListener('mousemove', move);
-    window.addEventListener('mouseup', up);
+    dragWithPointer(e, (ev) => setRightPanel({ width: width + (start - ev.clientX) }));
   };
   return (
     <aside class="right" style={{ width: `${state.rightPanel.width}px` }} data-probe="shell.right">
-      <div class="resize" onMouseDown={startResize} />
+      <div class="resize" onPointerDown={startResize} />
       <div class="rh" data-probe="shell.right.head" data-tauri-drag-region>
         <For each={SIDES}>
           {(side) => (

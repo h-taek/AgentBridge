@@ -74,3 +74,24 @@ describe('quit guard', () => {
     expect(f.calls).toEqual(['ack:2', 'ack:2', 'cancel:2']);
   });
 });
+
+describe('before quit', () => {
+  // 잡는 결함: core가 PTY를 정리하는(SIGTERM 뒤 최대 3초) 동안 기다리지 않고 끝내 세션 정리가 끊긴다.
+  // 반대로 detach가 끝나지 않으면 시한에서 넘어가지 않아 앱이 끝나지 않는다.
+  it('waits for the handlers up to ten seconds and then goes on', async () => {
+    vi.useFakeTimers();
+    try {
+      const { beforeQuit, runBeforeQuit } = await import('./quit');
+      const off = beforeQuit(() => new Promise<void>(() => {}));
+      let done = false;
+      void runBeforeQuit().then(() => (done = true));
+      await vi.advanceTimersByTimeAsync(9_999);
+      expect(done).toBe(false);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(done).toBe(true);
+      off();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});

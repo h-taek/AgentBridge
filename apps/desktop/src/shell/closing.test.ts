@@ -72,6 +72,21 @@ describe('workspace list', () => {
     await flush();
     expect(setWorkspaces).toHaveBeenLastCalledWith(['/ws/b']);
   });
+
+  // 잡는 결함: 목록 전송이 통째로 실패해도 새로 연 폴더가 화면에 남아, core가 모르는 워크스페이스에 세션을 만들려 한다.
+  // 이미 확인된 워크스페이스의 id가 지워진다.
+  it('rolls back newly opened folders when the whole request fails', async () => {
+    const { store } = await fresh();
+    store.openWorkspace('/ws/a');
+    await flush();
+    setWorkspaces.mockRejectedValueOnce(new Error('timeout'));
+    store.openWorkspace('/ws/b');
+    await flush();
+    expect(store.state.workspaces.map((w) => [w.path, w.workspaceId])).toEqual([['/ws/a', 'id:/ws/a']]);
+    expect(setWorkspaces).toHaveBeenLastCalledWith(['/ws/a']);
+    const overlays = await import('../overlays');
+    expect(vi.mocked(overlays.toast)).toHaveBeenCalledWith(expect.objectContaining({ kind: 'error' }));
+  });
 });
 
 describe('closing several tabs', () => {
@@ -138,5 +153,52 @@ describe('restored workspaces', () => {
     await store.restoreWindow();
     await flush();
     expect(request).toHaveBeenCalledWith('session.list', { workspaceId: 'id:/ws/a' });
+  });
+});
+
+describe('quitting', () => {
+  // 잡는 결함: 종료를 승인하면 400ms 뒤로 미룬 창 상태 저장이 쓰이기 전에 앱이 끝나, 마지막 변경(방금 연 탭)이 복원되지 않는다.
+  it('writes the pending window state before it ends', async () => {
+    vi.resetModules();
+    const api = await import('../app_store/api');
+    let written: unknown = null;
+    let finishWrite: () => void = () => {};
+    vi.spyOn(api, 'readAppSettings').mockResolvedValue({ restoreWindow: false, confirmClose: false } as never);
+    vi.spyOn(api, 'writeWindowState').mockImplementation(
+      (v: unknown) =>
+        new Promise<void>((r) => {
+          written = v;
+          finishWrite = r;
+        }),
+    );
+    const store = await import('../state/store');
+    const { startQuitGuard } = await import('./quit');
+    await store.restoreWindow();
+    let request: (id: number) => void = () => {};
+    const calls: string[] = [];
+    startQuitGuard(
+      {
+        generation: async () => 1,
+        setGuard: async () => true,
+        ack: async () => true,
+        cancel: async () => {},
+        proceed: async (id) => void calls.push(`continue:${id}`),
+        onRequested: async (fn) => {
+          request = fn;
+          return () => {};
+        },
+      },
+      { ask: async () => true },
+      { readyState: 'complete', defaultView: null } as unknown as Document,
+    );
+    await flush();
+    store.openWorkspace('/ws/last');
+    request(1);
+    await flush();
+    expect(JSON.stringify(written)).toContain('/ws/last');
+    expect(calls).toEqual([]);
+    finishWrite();
+    await flush();
+    expect(calls).toEqual(['continue:1']);
   });
 });
