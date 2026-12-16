@@ -4,7 +4,7 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
@@ -451,6 +451,7 @@ const TIMING: Timing = Timing {
     core_running_retry: Duration::from_millis(50),
     request_timeout: Duration::from_millis(3000),
     slow_request_timeout: Duration::from_secs(120),
+    workspaces_limit: Duration::from_millis(3000),
 };
 
 fn timing(f: impl FnOnce(&mut Timing)) -> Timing {
@@ -487,6 +488,8 @@ struct Client {
     msgs: Arc<Mutex<Vec<Value>>>,
     calls: Arc<Mutex<Calls>>,
     next: AtomicU64,
+    /// 이 화면 문서의 세대.
+    generation: AtomicU64,
 }
 
 fn client(m: &M, version: &str, opts: Opts) -> Client {
@@ -521,20 +524,50 @@ fn client(m: &M, version: &str, opts: Opts) -> Client {
     });
     let c = Client {
         link,
-        sink: Arc::new(move |m| {
-            let _ = tx.send(m);
-        }),
+        sink: Arc::new(move |m| tx.send(m).is_ok()),
         msgs,
         calls,
         next: AtomicU64::new(1),
+        generation: AtomicU64::new(0),
     };
-    drop(c.link.set_workspaces(opts.workspaces));
+    c.generation.store(c.link.generation(), Ordering::SeqCst);
+    drop(c.link.set_workspaces(c.generation(), opts.workspaces));
     c
 }
 
 impl Client {
+    fn generation(&self) -> u64 {
+        self.generation.load(Ordering::SeqCst)
+    }
+
     fn start(&self) {
-        self.link.subscribe("doc-1".into(), Arc::clone(&self.sink));
+        self.link
+            .subscribe(self.generation(), Arc::clone(&self.sink))
+            .unwrap();
+    }
+
+    /// 메인 웹뷰가 문서를 다시 불러온다(앞 문서 세대가 끝난다). 새 문서는 아직 채널을 걸지 않았다.
+    fn page_loading(&self) -> u64 {
+        let old = self.generation();
+        self.generation
+            .store(self.link.page_loading(), Ordering::SeqCst);
+        old
+    }
+
+    /// 다시 불러온 새 문서가 채널을 건다.
+    fn reload(&self) {
+        self.page_loading();
+        self.start();
+    }
+
+    fn link_set_workspaces(
+        &self,
+        paths: &[&str],
+    ) -> impl Future<Output = crate::error::AppResult<Value>> + use<> {
+        self.link.set_workspaces(
+            self.generation(),
+            paths.iter().map(|p| p.to_string()).collect(),
+        )
     }
 
     /// 그 요청(session.open·create)의 답에 실린 붙기 번호.
@@ -601,7 +634,9 @@ impl Client {
 
     fn send(&self, method: &str, params: Value) -> u64 {
         let id = self.next.fetch_add(1, Ordering::SeqCst);
-        self.link.request(id, method.into(), params);
+        self.link
+            .request(self.generation(), id, method.into(), params)
+            .unwrap();
         id
     }
 
@@ -650,8 +685,8 @@ async fn without_a_core_it_installs_then_spawns_and_respawns_a_serve_that_exits_
         std::mem::take(&mut first).then(exited_now)
     }));
     let c = client(&m, NEW, Opts::default());
-    let pinged = c.send("core.ping", json!({}));
     c.start();
+    let pinged = c.send("core.ping", json!({}));
     c.result(pinged).await.unwrap();
     assert!(c.ready());
     assert_eq!(m.installs(), 1);
@@ -1174,8 +1209,8 @@ async fn a_core_going_down_during_the_handshake_is_never_announced_ready_and_que
                 ..Opts::default()
             },
         );
-        let ping = c.send("core.ping", json!({}));
         c.start();
+        let ping = c.send("core.ping", json!({}));
         wait_for(|| old.stopped(), "옛 core 내려감").await;
         sleep(50).await;
         assert!(c.ready_epochs().is_empty(), "closing 답 {closing_answer}");
@@ -1542,9 +1577,9 @@ async fn workspace_lists_sent_while_one_is_in_flight_collapse_to_the_last() {
     let c = client(&m, NEW, Opts::default());
     c.start();
     wait_for(|| c.ready(), "ready").await;
-    let a = c.link.set_workspaces(vec!["/a".into()]);
-    let b = c.link.set_workspaces(vec!["/b".into()]);
-    let last = c.link.set_workspaces(vec!["/c".into()]);
+    let a = c.link.set_workspaces(c.generation(), vec!["/a".into()]);
+    let b = c.link.set_workspaces(c.generation(), vec!["/b".into()]);
+    let last = c.link.set_workspaces(c.generation(), vec!["/c".into()]);
     let (a, b, last) = tokio::join!(a, b, last);
     assert_eq!(
         *lists.lock().unwrap(),
@@ -1593,7 +1628,7 @@ async fn undrawn_output_over_4mib_is_dropped_with_a_resync_until_the_session_is_
 
     output(1, mib(3));
     wait_for(|| outputs().len() == 1, "첫 출력").await;
-    c.link.ack("s1", 1, open_gen);
+    c.link.ack(c.generation(), "s1", 1, open_gen);
     output(2, mib(3)); // 그린 3MiB는 세지 않는다
     output(3, mib(2)); // 그리지 않은 5MiB — 넘친다
     output(4, "QQ==".into());
@@ -1804,10 +1839,14 @@ async fn a_slow_workspace_update_is_followed_only_after_it_completes() {
     c.start();
     wait_for(|| c.ready(), "ready").await;
     assert_eq!(
-        kind_of(c.link.set_workspaces(vec!["/a".into()]).await),
+        kind_of(
+            c.link
+                .set_workspaces(c.generation(), vec!["/a".into()])
+                .await
+        ),
         "timeout"
     );
-    drop(c.link.set_workspaces(vec!["/b".into()]));
+    drop(c.link.set_workspaces(c.generation(), vec!["/b".into()]));
     sleep(100).await;
     assert_eq!(
         lists.lock().unwrap().len(),
@@ -1913,7 +1952,7 @@ async fn a_reloaded_document_reconnects_so_the_old_page_sessions_are_left() {
         "앞 문서 요청 도착",
     )
     .await;
-    c.link.subscribe("doc-2".into(), Arc::clone(&c.sink));
+    c.reload();
     wait_for(|| c.ready_epochs().contains(&2), "새 연결").await;
     assert_eq!(core.count("hello"), 2);
     assert_eq!(core.lock().hosts.len(), 1, "앞 연결은 닫혔다");
@@ -1955,7 +1994,7 @@ async fn an_ack_from_an_earlier_open_does_not_count_for_the_current_one() {
         json!({ "sessionId": "s1", "seq": 1, "dataBase64": mib(3) }),
     );
     wait_for(|| c.events("session.output").len() == 1, "출력").await;
-    c.link.ack("s1", 1000, old);
+    c.link.ack(c.generation(), "s1", 1000, old);
     core.emit(
         "session.output",
         json!({ "sessionId": "s1", "seq": 2, "dataBase64": mib(2) }),
@@ -2016,4 +2055,226 @@ async fn dispose_during_the_install_leaves_no_retry_behind() {
         before,
         "재시도를 기다리는 작업이 남지 않는다"
     );
+}
+
+// ─── 검토 라운드 2 ───
+
+// 잡는 결함: 새 문서가 채널을 걸어 소켓을 닫는 순간 상태가 ready로 남아, 그 사이 새 페이지의 요청이 대기열이 아니라 끊김으로 실패한다.
+#[tokio::test]
+async fn requests_right_after_a_new_document_registers_wait_for_the_new_connection() {
+    let (_d, sock) = setup();
+    let m = M::new(&sock, NEW);
+    m.start_core(NEW);
+    let c = client(&m, NEW, Opts::default());
+    c.start();
+    wait_for(|| c.ready(), "ready").await;
+    c.reload();
+    c.request("core.ping", json!({})).await.unwrap();
+}
+
+// 잡는 결함: core가 host.workspaces.set에 끝내 답하지 않으면 갱신이 영영 끝나지 않아 그 뒤 목록을 보내지 못한다.
+#[tokio::test]
+async fn an_unanswered_workspace_update_reconnects_after_the_limit_and_sends_the_latest() {
+    let (_d, sock) = setup();
+    let m = M::new(&sock, NEW);
+    let core = m.start_core(NEW);
+    let lists: Arc<Mutex<Vec<Value>>> = Arc::default();
+    let l = Arc::clone(&lists);
+    core.handle_with("host.workspaces.set", move |p, _, _| {
+        let mut l = l.lock().unwrap();
+        l.push(p["workspaces"].clone());
+        // 처음 받은 "/a"에만 답하지 않는다
+        (l.iter().filter(|x| **x == json!(["/a"])).count() != 1 || p["workspaces"] != json!(["/a"]))
+            .then(|| workspaces_result(p))
+    });
+    let c = client(
+        &m,
+        NEW,
+        Opts {
+            timing: timing(|t| t.workspaces_limit = Duration::from_millis(200)),
+            ..Opts::default()
+        },
+    );
+    c.start();
+    wait_for(|| c.ready(), "ready").await;
+    drop(c.link_set_workspaces(&["/a"]));
+    wait_for(|| c.ready_epochs().contains(&2), "다시 붙음").await;
+    wait_for(|| lists.lock().unwrap().len() == 3, "새 연결로 최신 목록").await;
+    assert_eq!(lists.lock().unwrap()[2], json!(["/a"]));
+}
+
+// 잡는 결함: 목록 한 줄이 16MiB를 넘으면 갱신이 조용히 버려져 명령이 시한까지 매달린다.
+#[tokio::test]
+async fn an_oversized_workspace_list_fails_at_once_as_invalid() {
+    let (_d, sock) = setup();
+    let m = M::new(&sock, NEW);
+    m.start_core(NEW);
+    let c = client(&m, NEW, Opts::default());
+    c.start();
+    wait_for(|| c.ready(), "ready").await;
+    let started = Instant::now();
+    let r = c
+        .link_set_workspaces(&[&"p".repeat(16 * 1024 * 1024)])
+        .await;
+    assert_eq!(kind_of(r), "invalid");
+    assert!(started.elapsed() < Duration::from_secs(2));
+}
+
+// 잡는 결함: 쓰기 대기열이 찼을 때 목록 갱신을 조용히 버려, 대기열이 비어도 core가 최신 목록을 받지 못한다.
+#[tokio::test]
+async fn a_workspace_update_refused_by_a_full_write_queue_is_sent_once_there_is_room() {
+    let (_d, sock) = setup();
+    let m = M::new(&sock, NEW);
+    let core = m.start_core(NEW);
+    let c = client(&m, NEW, Opts::default());
+    c.start();
+    wait_for(|| c.ready(), "ready").await;
+    core.reading.send_replace(false);
+    // 쓰기 대기열을 64MiB 가까이 채운다(한 줄 16MiB 상한 안의 줄 넷)
+    let big = json!({ "workspaceId": "ws-1", "name": "b", "dataBase64": "A".repeat(16 * 1024 * 1024 - 200) });
+    for _ in 0..4 {
+        c.send("attachment.save", big.clone());
+    }
+    let long = "/x".repeat(500);
+    let update = c.link_set_workspaces(&[&long]);
+    sleep(100).await;
+    core.reading.send_replace(true);
+    update.await.unwrap();
+    assert!(core.received().contains(&"host.workspaces.set".into()));
+}
+
+// 잡는 결함: 시한으로 끝난 session.open·create가 core에서 늦게 성공하면 화면 없는 세션에 이 화면이 붙은 채 남는다(탭을 닫아도 세션이
+// 끝나지 않는다). 그 사이 같은 세션을 다시 열어 붙었으면 떼지 않는다.
+#[tokio::test]
+async fn a_late_success_of_a_timed_out_open_or_create_is_detached_unless_the_session_is_attached() {
+    let (_d, sock) = setup();
+    let m = M::new(&sock, NEW);
+    let core = m.start_core(NEW);
+    let opens = Arc::new(AtomicU64::new(0));
+    let n = Arc::clone(&opens);
+    core.handle_with("session.open", move |p, tx, id| {
+        let answer = ok(id, json!({ "snapshot": { "seq": 0, "dataBase64": "" }, "cols": 80, "rows": 24, "running": true }));
+        // s1의 첫 open만 늦게 답한다
+        if p["sessionId"] == "s2" || n.fetch_add(1, Ordering::SeqCst) == 0 {
+            let tx = tx.clone();
+            later(300, move || send(&tx, &[answer]));
+            return None;
+        }
+        Some(answer["result"].clone())
+    });
+    core.handle_with("session.create", |_, tx, id| {
+        let (tx, answer) = (
+            tx.clone(),
+            ok(
+                id,
+                json!({ "sessionId": "s9", "snapshot": { "seq": 0, "dataBase64": "" } }),
+            ),
+        );
+        later(300, move || send(&tx, &[answer]));
+        None
+    });
+    let c = client(
+        &m,
+        NEW,
+        Opts {
+            timing: timing(|t| t.slow_request_timeout = Duration::from_millis(100)),
+            ..Opts::default()
+        },
+    );
+    c.start();
+    wait_for(|| c.ready(), "ready").await;
+    let open = |s: &str| json!({ "sessionId": s, "cols": 80, "rows": 24 });
+    // s1: 시한 실패 뒤 다시 열어 붙었다 — 늦은 성공을 떼지 않는다. s2: 붙은 화면이 없다 — 뗀다. create: 뗀다.
+    assert_eq!(kind(c.request("session.open", open("s1")).await), "timeout");
+    c.request("session.open", open("s1")).await.unwrap();
+    assert_eq!(kind(c.request("session.open", open("s2")).await), "timeout");
+    let create = json!({ "workspacePath": "/w/project", "kind": "cli", "harness": "claude", "cols": 80, "rows": 24 });
+    assert_eq!(kind(c.request("session.create", create).await), "timeout");
+    sleep(400).await;
+    c.request("core.ping", json!({})).await.unwrap();
+    assert_eq!(core.count("session.detach"), 2);
+}
+
+// 잡는 결함: core가 답하지 않는 동안 보낸 요청의 답 대기가 끝없이 쌓인다.
+#[tokio::test]
+async fn requests_waiting_for_an_answer_are_capped() {
+    let (_d, sock) = setup();
+    let m = M::new(&sock, NEW);
+    let core = m.start_core(NEW);
+    core.handle_with("core.ping", |_, _, _| None);
+    let c = client(&m, NEW, Opts::default());
+    c.start();
+    wait_for(|| c.ready(), "ready").await;
+    let ids: Vec<u64> = (0..1025).map(|_| c.send("core.ping", json!({}))).collect();
+    assert_eq!(kind(c.result(ids[1024]).await), "unavailable");
+    assert!(c.msgs().iter().all(|m| m["reqId"] != json!(ids[1023])));
+}
+
+// 잡는 결함: 다시 불러오기 전 문서의 명령이 늦게 접수되면(같은 문서 id를 쓰는 다른 페이지 포함) 새 문서의 상태를 바꾼다 —
+// 앞 페이지의 요청이 core에 가고, 앞 페이지의 목록이 새 목록을 덮고, 앞 페이지의 채널이 다시 걸린다.
+#[tokio::test]
+async fn commands_from_the_document_before_a_reload_are_dropped() {
+    let (_d, sock) = setup();
+    let m = M::new(&sock, NEW);
+    let core = m.start_core(NEW);
+    let lists: Arc<Mutex<Vec<Value>>> = Arc::default();
+    let l = Arc::clone(&lists);
+    core.handle_with("host.workspaces.set", move |p, _, _| {
+        l.lock().unwrap().push(p["workspaces"].clone());
+        Some(workspaces_result(p))
+    });
+    let c = client(&m, NEW, Opts::default());
+    c.start();
+    wait_for(|| c.ready(), "ready").await;
+    let old = c.page_loading();
+    assert!(
+        c.link
+            .request(old, 99, "core.ping".into(), json!({}))
+            .is_err()
+    );
+    assert!(c.link.subscribe(old, Arc::clone(&c.sink)).is_err());
+    assert_eq!(
+        kind_of(c.link.set_workspaces(old, vec!["/old".into()]).await),
+        "unavailable"
+    );
+    c.start();
+    wait_for(|| c.ready_epochs().contains(&2), "새 문서로 다시 붙음").await;
+    c.request("core.ping", json!({})).await.unwrap();
+    assert_eq!(core.count("core.ping"), 1);
+    assert_eq!(
+        *lists.lock().unwrap(),
+        [json!(["/w/project"]), json!(["/w/project"])]
+    );
+}
+
+// 잡는 결함: 채널이 죽으면(첫 상태도 못 보냄, 또는 그 뒤 전송 실패) 화면이 모른 채 요청이 영영 답을 받지 못한다.
+#[tokio::test]
+async fn a_dead_channel_fails_registration_and_later_requests_until_registered_again() {
+    let (_d, sock) = setup();
+    let m = M::new(&sock, NEW);
+    m.start_core(NEW);
+    let c = client(&m, NEW, Opts::default());
+    let dead: Sink = Arc::new(|_| false);
+    assert!(c.link.subscribe(c.generation(), Arc::clone(&dead)).is_err());
+    c.start();
+    wait_for(|| c.ready(), "ready").await;
+    // 그 뒤 채널이 죽는다: 다음 메시지에서 등록이 풀리고, 요청은 받지 않는다(화면이 다시 건다).
+    let alive = Arc::new(AtomicBool::new(true));
+    let a = Arc::clone(&alive);
+    let sink = Arc::clone(&c.sink);
+    let flaky: Sink = Arc::new(move |m| a.load(Ordering::SeqCst) && sink(m));
+    c.link.subscribe(c.generation(), flaky).unwrap();
+    alive.store(false, Ordering::SeqCst);
+    c.link.set_focused(true);
+    let _ = c
+        .link
+        .request(c.generation(), 500, "core.ping".into(), json!({}));
+    sleep(100).await;
+    assert!(
+        c.link
+            .request(c.generation(), 501, "core.ping".into(), json!({}))
+            .is_err()
+    );
+    c.start();
+    c.request("core.ping", json!({})).await.unwrap();
 }

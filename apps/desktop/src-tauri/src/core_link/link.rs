@@ -4,12 +4,14 @@
 //!   - 끊기면 답을 못 받은 요청을 실패시키고 같은 길로 다시 붙는다. 다시 붙으면 마지막 워크스페이스 목록을 보낸다.
 //!   - 화면의 요청은 준비(ready) 전이면 기다렸다가 보낸다. 시한(기본 30초, 느린 요청 120초)은 기다린 시간을 포함한다.
 //!     기다리는 요청과 소켓에 다 쓰지 못한 줄에는 상한이 있다. 시한이 지나도록 쓰지 못한 줄은 쓰지 않는다.
-//!   - 메인 웹뷰 문서가 바뀌면(다시 불러오기) core 연결을 닫고 새로 붙는다 — 앞 문서가 붙였던 세션이 떠나게.
+//!   - 메인 웹뷰가 문서를 새로 불러올 때마다 문서 세대를 올린다. 화면의 명령은 자기 문서의 세대를 싣고 오고, 지난 세대의 것은 버린다.
+//!     새 세대의 문서가 채널을 걸면 core 연결을 닫고 새로 붙는다 — 앞 문서가 붙였던 세션이 떠나게.
+//!   - 시한으로 끝난 session.open·create가 core에서 늦게 성공하면, 그 세션에 붙은 화면이 없을 때 그 연결에서 뗀다.
 //!
 //! 화면에 가는 것(답·오류·이벤트·상태)은 모두 채널 하나로 간다. 소켓에서 읽은 줄은 잠금 안에서 줄 순서대로 채널에 넣으므로
 //! `session.open` 답(snapshot)과 그 뒤 출력의 순서가 경계에서 바뀌지 않는다.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -21,7 +23,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::UnixStream;
 use tokio::net::unix::{OwnedReadHalf, OwnedWriteHalf};
 use tokio::runtime::Handle;
-use tokio::sync::{mpsc, oneshot, watch};
+use tokio::sync::{Notify, mpsc, oneshot, watch};
 use tokio::task::AbortHandle;
 use tokio::time::Instant;
 
@@ -41,6 +43,8 @@ const MAX_WAITERS: usize = 1024;
 const MAX_WAITING_BYTES: usize = 64 * 1024 * 1024;
 /// 소켓에 다 쓰지 못한 줄의 상한(core가 읽지 않을 때). 넘는 요청은 바로 `unavailable`이다.
 const MAX_QUEUED_BYTES: usize = 64 * 1024 * 1024;
+/// 보내고 답을 기다리는 화면 요청의 상한. 넘는 요청은 바로 `unavailable`이다.
+const MAX_PENDING: usize = 1024;
 
 #[derive(Clone, Copy, Debug)]
 pub struct Timing {
@@ -54,6 +58,8 @@ pub struct Timing {
     pub core_running_retry: Duration,
     pub request_timeout: Duration,
     pub slow_request_timeout: Duration,
+    /// 목록 갱신(`host.workspaces.set`)의 복구 시한. 넘도록 core가 답하지 않으면 그 연결을 닫고 다시 붙는다.
+    pub workspaces_limit: Duration,
 }
 
 impl Default for Timing {
@@ -65,6 +71,7 @@ impl Default for Timing {
             core_running_retry: Duration::from_secs(1),
             request_timeout: Duration::from_secs(30),
             slow_request_timeout: Duration::from_secs(120),
+            workspaces_limit: Duration::from_secs(30),
         }
     }
 }
@@ -81,8 +88,8 @@ pub trait LinkHost: Send + Sync + 'static {
     fn spawn_serve(&self) -> ServeHandle;
 }
 
-/// 채널에 메시지 하나를 넣는다(계획 3.2절의 채널 메시지).
-pub type Sink = Arc<dyn Fn(Value) + Send + Sync>;
+/// 채널에 메시지 하나를 넣는다(계획 3.2절의 채널 메시지). 거짓이면 채널이 죽었다.
+pub type Sink = Arc<dyn Fn(Value) -> bool + Send + Sync>;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Phase {
@@ -127,6 +134,8 @@ enum Target {
     },
     /// 백엔드 자신의 요청(hello·host.workspaces.set·core.replace·알림 단추 등).
     Internal(oneshot::Sender<AppResult<Value>>),
+    /// 화면에는 시한 실패로 알린 session.open·create. core에서 끝날 때까지 쥐고, 늦게 성공하면 붙은 화면이 없을 때 뗀다.
+    Late { session: Option<String> },
 }
 
 struct Pending {
@@ -156,6 +165,12 @@ struct ConnSlot {
     replaced: bool,
     closed_tx: watch::Sender<bool>,
     tasks: [AbortHandle; 2],
+    /// 쓰기 대기열에서 줄 하나가 빠질 때마다 알린다(대기열이 차서 못 보낸 목록 갱신이 기다린다).
+    room: Arc<Notify>,
+    /// 이 연결에서 화면이 붙은 세션(open·create 답을 받고 아직 detach하지 않음).
+    attached: HashSet<String>,
+    /// 늦게 성공한 open으로 core에 붙었지만, 같은 세션의 open이 가 있어 떼기를 미룬 세션. 그 open이 실패하면 뗀다.
+    stray: HashSet<String>,
 }
 
 /// 준비 전에 들어와 기다리는 요청.
@@ -193,6 +208,12 @@ struct Workspaces {
     answered: u64,
     /// core에 가 있는 갱신의 연결. 그 답(또는 그 연결의 끝)까지 같은 연결로 다음 목록을 보내지 않는다.
     in_flight: Option<u64>,
+    /// 보낸 갱신의 번호. 복구 시한이 그 갱신의 것인지 가린다.
+    sent: u64,
+    /// 가 있는 갱신의 복구 시한. 넘으면 그 연결을 닫고 다시 붙어 마지막 목록을 보낸다.
+    watchdog: Option<AbortHandle>,
+    /// 쓰기 대기열이 차서 못 보낸 갱신이 자리가 나기를 기다린다.
+    room_wait: bool,
     waiters: Vec<WorkspacesWaiter>,
     waiter_count: u64,
 }
@@ -240,9 +261,9 @@ struct State {
     read_only: Option<String>,
     error: Option<String>,
     sink: Option<Sink>,
-    /// 채널을 건 메인 웹뷰 문서. 다른 문서가 채널을 걸면 다시 불러온 것이다.
-    doc: Option<String>,
-    /// 문서가 바뀔 때마다 1씩 는다. 앞 문서의 요청 답은 새 채널에 보내지 않고 상태도 바꾸지 않는다.
+    /// 채널을 건 문서의 세대. 다른 세대가 채널을 걸면 다시 불러온 것이다.
+    doc: Option<u64>,
+    /// 문서 세대. 메인 웹뷰가 문서를 불러오기 시작할 때마다 1씩 는다. 지난 세대의 명령·답은 버린다.
     page: u64,
     workspaces: Workspaces,
     undrawn: HashMap<String, Undrawn>,
@@ -252,14 +273,29 @@ struct State {
 }
 
 impl State {
-    fn emit(&self, msg: Value) {
-        if let Some(sink) = &self.sink {
-            sink(msg);
+    fn emit(&mut self, msg: Value) {
+        if self.sink.as_ref().is_none_or(|sink| sink(msg)) {
+            return;
+        }
+        // 채널이 죽었다. 등록을 풀고 그 채널의 대기 요청을 끝낸다. 화면의 다음 명령이 등록 없음으로 실패해 다시 건다.
+        self.sink = None;
+        self.last_state = None;
+        self.drop_front_waiters(None);
+    }
+
+    /// 화면 요청의 대기를 지운다(`keep` 세대의 것은 둔다).
+    fn drop_front_waiters(&mut self, keep: Option<u64>) {
+        let mut i = 0;
+        while i < self.waiters.len() {
+            match &self.waiters[i].out {
+                Outgoing::Front { page, .. } if Some(*page) != keep => drop(self.take_waiter(i)),
+                _ => i += 1,
+            }
         }
     }
 
     /// 화면 요청의 답·오류. 앞 문서의 요청은 부르는 쪽(`deliver`·`send_front`)이 거르고, 앞 문서의 대기 요청은 문서가 바뀔 때 지운다.
-    fn emit_front(&self, req_id: u64, r: AppResult<Value>, open_gen: Option<u64>) {
+    fn emit_front(&mut self, req_id: u64, r: AppResult<Value>, open_gen: Option<u64>) {
         self.emit(match r {
             Ok(result) => {
                 let mut m = json!({ "type": "reply", "reqId": req_id, "result": result });
@@ -300,6 +336,17 @@ impl State {
 
     fn live_conn(&mut self) -> Option<&mut ConnSlot> {
         self.conn.as_mut().filter(|c| !c.closed)
+    }
+
+    /// 화면이 지금 연결에서 그 세션을 원한다: 붙어 있거나 그 세션의 open이 가 있다.
+    fn wanted(&mut self, session: &str) -> bool {
+        self.live_conn().is_some_and(|c| {
+            c.attached.contains(session)
+                || c.pending.values().any(|p| {
+                    p.method == "session.open"
+                        && matches!(&p.to, Target::Front { session: Some(s), .. } if s == session)
+                })
+        })
     }
 
     fn take_waiter(&mut self, i: usize) -> Waiter {
@@ -443,41 +490,73 @@ impl Link {
 
     // ─── 화면 쪽 명령 ───
 
-    /// 메인 웹뷰 문서 `doc`이 채널을 건다. 지금 상태를 곧바로 보낸다. 처음 걸 때 붙기를 시작한다(그 전에 온 알림을 잃지 않게).
-    /// 같은 문서가 다시 걸면(등록 재시도) 채널만 바꾼다. 다른 문서가 걸면(다시 불러오기) core 연결을 닫고 새로 붙는다 —
-    /// core는 화면이 떠난 것으로 보고 앞 문서가 붙였던 세션을 뗀다(spec/03 7.4절).
-    pub fn subscribe(self: &Arc<Self>, doc: String, sink: Sink) {
+    /// 메인 웹뷰가 문서를 불러오기 시작했다(탐색·다시 불러오기). 새 문서 세대를 돌려준다.
+    pub fn page_loading(&self) -> u64 {
         let mut st = self.lock();
-        let reload = st.doc.as_ref().is_some_and(|d| *d != doc);
-        st.doc = Some(doc);
+        st.page += 1;
+        st.page
+    }
+
+    /// 지금 문서 세대. 문서는 로드된 뒤 이것을 받아 모든 명령에 싣는다.
+    pub fn generation(&self) -> u64 {
+        self.lock().page
+    }
+
+    /// 문서 세대 `generation`의 문서가 채널을 건다. 지금 상태를 곧바로 보낸다(못 보내면 등록 오류). 처음 걸 때 붙기를 시작한다
+    /// (그 전에 온 알림을 잃지 않게). 같은 세대가 다시 걸면(등록 재시도) 채널만 바꾼다. 새 세대가 걸면(다시 불러오기) core 연결을
+    /// 닫고 새로 붙는다 — core는 화면이 떠난 것으로 보고 앞 문서가 붙였던 세션을 뗀다(spec/03 7.4절).
+    pub fn subscribe(self: &Arc<Self>, generation: u64, sink: Sink) -> AppResult<()> {
+        let mut st = self.lock();
+        if generation != st.page {
+            return Err(unavailable("지난 문서의 채널이다"));
+        }
+        let reload = st.doc.is_some_and(|d| d != generation);
+        st.doc = Some(generation);
         st.sink = Some(sink);
         if reload {
-            st.page += 1;
-            let page = st.page;
-            let mut i = 0;
-            while i < st.waiters.len() {
-                match &st.waiters[i].out {
-                    Outgoing::Front { page: p, .. } if *p != page => drop(st.take_waiter(i)),
-                    _ => i += 1,
-                }
-            }
+            st.drop_front_waiters(Some(generation));
             if let Some(serial) = st.conn.as_ref().map(|c| c.serial) {
                 self.close_conn(&mut st, serial);
+            }
+            // 닫은 연결로 보내지 않게 같은 잠금 안에서 준비 상태를 내린다. 그 사이 새 문서의 요청은 다음 연결을 기다린다.
+            if st.phase == Phase::Ready {
+                st.phase = Phase::Connecting;
             }
         }
         st.last_state = None;
         st.publish();
+        if st.sink.is_none() {
+            return Err(unavailable("채널에 상태를 보내지 못했다"));
+        }
         if st.phase == Phase::Idle
             || (reload && matches!(st.phase, Phase::Failed | Phase::UpdateNeeded))
         {
             self.kick(&mut st);
         }
+        Ok(())
+    }
+
+    /// 그 세대의 문서가 건 채널이 살아 있다.
+    fn registered(st: &State, generation: u64) -> AppResult<()> {
+        if generation == st.page && st.doc == Some(generation) && st.sink.is_some() {
+            Ok(())
+        } else {
+            Err(unavailable("이 문서의 채널이 걸려 있지 않다"))
+        }
     }
 
     /// 요청 하나. 답·오류는 채널로 간다. 준비 전이면 시한 안에서 기다렸다가 보낸다.
-    pub fn request(self: &Arc<Self>, req_id: u64, method: String, params: Value) {
+    /// 그 문서의 채널이 걸려 있지 않으면(지난 문서, 채널이 죽음) 받지 않고 오류다 — 화면은 채널을 다시 건다.
+    pub fn request(
+        self: &Arc<Self>,
+        generation: u64,
+        req_id: u64,
+        method: String,
+        params: Value,
+    ) -> AppResult<()> {
         let mut st = self.lock();
-        let page = st.page;
+        Self::registered(&st, generation)?;
+        let page = generation;
         let deadline = Instant::now() + self.limit(&method);
         match st.phase {
             Phase::Disposed => st.emit_front(req_id, Err(disconnected()), None),
@@ -498,13 +577,14 @@ impl Link {
                 };
                 if let Err(e) = self.wait(&mut st, None, out, deadline, bytes) {
                     st.emit_front(req_id, Err(e), None);
-                    return;
+                    return Ok(());
                 }
                 if phase == Phase::Failed {
                     self.kick(&mut st);
                 }
             }
         }
+        Ok(())
     }
 
     /// 교체 질문의 답. 지난 질문의 답은 버린다.
@@ -518,16 +598,21 @@ impl Link {
     }
 
     /// 열린 워크스페이스 목록. 이 목록(또는 그 뒤에 들어온 목록)의 `host.workspaces.set` 답으로 끝난다.
-    /// 붙지 않았으면 붙을 때 보내고, 시한(기본 시한) 안에 답이 없으면 `timeout`이다.
+    /// 붙지 않았으면 붙을 때 보내고, 시한(기본 시한) 안에 답이 없으면 `timeout`이다. 지난 문서 세대의 목록은 받지 않는다.
+    /// 기다리는 쪽(명령)이 취소되면 그 기다림을 바로 지운다.
     pub fn set_workspaces(
         self: &Arc<Self>,
+        generation: u64,
         paths: Vec<String>,
-    ) -> impl Future<Output = AppResult<Value>> + Send + 'static {
+    ) -> impl Future<Output = AppResult<Value>> + Send + 'static + use<> {
         let (tx, rx) = oneshot::channel();
         let mut id = 0;
         {
             let mut st = self.lock();
             match st.phase {
+                _ if generation != st.page => {
+                    let _ = tx.send(Err(unavailable("지난 문서의 목록이다")));
+                }
                 Phase::Disposed => {
                     let _ = tx.send(Err(disconnected()));
                 }
@@ -549,22 +634,29 @@ impl Link {
                 }
             }
         }
-        let (me, limit) = (Arc::clone(self), self.timing.request_timeout);
+        struct Forget(Arc<Link>, u64);
+        impl Drop for Forget {
+            fn drop(&mut self) {
+                self.0.lock().workspaces.waiters.retain(|w| w.id != self.1);
+            }
+        }
+        let (forget, limit) = (Forget(Arc::clone(self), id), self.timing.request_timeout);
         async move {
+            let _forget = forget;
             match tokio::time::timeout(limit, rx).await {
                 Ok(Ok(r)) => r,
                 Ok(Err(_)) => Err(disconnected()),
-                Err(_) => {
-                    me.lock().workspaces.waiters.retain(|w| w.id != id);
-                    Err(timed_out("host.workspaces.set"))
-                }
+                Err(_) => Err(timed_out("host.workspaces.set")),
             }
         }
     }
 
-    /// 화면이 그 세션 출력을 `seq`까지 그렸다. `open_gen`은 그 화면이 붙은 open·create 답의 번호다.
-    pub fn ack(&self, session_id: &str, seq: u64, open_gen: u64) {
+    /// 화면이 그 세션 출력을 `seq`까지 그렸다. `open_gen`은 그 화면이 붙은 open·create 답의 번호다. 지난 문서 세대의 것은 버린다.
+    pub fn ack(&self, generation: u64, session_id: &str, seq: u64, open_gen: u64) {
         let mut st = self.lock();
+        if generation != st.page {
+            return;
+        }
         if let Some(u) = st.undrawn.get_mut(session_id)
             && u.open_gen == open_gen
         {
@@ -608,7 +700,7 @@ impl Link {
     }
 
     /// 연결·재시도를 모두 닫는다. 그 뒤로는 serve를 띄우지 않는다(아직 띄우지 않은 기동은 취소한다).
-    pub fn dispose(&self) {
+    pub fn dispose(self: &Arc<Self>) {
         // 구독자가 없어도 값이 남게 바꿔 넣는다(뒤에 구독하는 기다림이 종료를 본다).
         self.disposed.send_replace(true);
         let mut st = self.lock();
@@ -700,6 +792,9 @@ impl Link {
         if deadline.is_some_and(|d| Instant::now() >= d) {
             return Err(timed_out(method));
         }
+        if matches!(to, Target::Front { .. }) && conn.pending.len() >= MAX_PENDING {
+            return Err(unavailable("core가 답하지 않은 요청이 너무 많다"));
+        }
         let id = conn.next_id;
         let mut bytes = serde_json::to_vec(
             &json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params }),
@@ -731,8 +826,7 @@ impl Link {
                     else {
                         return;
                     };
-                    let e = timed_out(&p.method);
-                    me.deliver(&mut st, p, Err(e));
+                    me.expire(&mut st, serial, id, p, None);
                 })
                 .abort_handle()
         });
@@ -768,6 +862,10 @@ impl Link {
             && let Some(s) = &session
         {
             st.undrawn.remove(s);
+            if let Some(c) = st.live_conn() {
+                c.attached.remove(s);
+                c.stray.remove(s);
+            }
         }
         let to = Target::Front {
             page,
@@ -815,7 +913,7 @@ impl Link {
         rx.await.unwrap_or_else(|_| Err(disconnected()))
     }
 
-    fn deliver(&self, st: &mut State, p: Pending, r: AppResult<Value>) {
+    fn deliver(self: &Arc<Self>, st: &mut State, p: Pending, r: AppResult<Value>) {
         if let Some(timer) = &p.timer {
             timer.abort();
         }
@@ -823,6 +921,7 @@ impl Link {
             Target::Internal(tx) => {
                 let _ = tx.send(r);
             }
+            Target::Late { session } => self.late(st, session, r),
             Target::Front {
                 page,
                 req_id,
@@ -846,6 +945,10 @@ impl Link {
                     if let Some(s) = opened {
                         st.open_count += 1;
                         open_gen = Some(st.open_count);
+                        if let Some(c) = st.live_conn() {
+                            c.attached.insert(s.clone());
+                            c.stray.remove(&s);
+                        }
                         st.undrawn.insert(
                             s,
                             Undrawn {
@@ -854,9 +957,89 @@ impl Link {
                             },
                         );
                     }
+                } else if p.method == "session.open"
+                    && let Some(s) = &session
+                {
+                    self.settle(st, s);
                 }
                 st.emit_front(req_id, r, open_gen);
             }
+        }
+    }
+
+    /// 시한이 지난 요청을 화면에 시한 실패로 알린다. session.open·create는 core에서 끝날 때까지 쥔다 — 이미 답(`reply`)을
+    /// 받았으면 그 답으로, 아직이면 그 연결의 기다림 목록에 남겨 늦은 답으로 정리한다.
+    fn expire(
+        self: &Arc<Self>,
+        st: &mut State,
+        serial: u64,
+        id: u64,
+        p: Pending,
+        reply: Option<AppResult<Value>>,
+    ) {
+        let session = match &p.to {
+            Target::Front { session, .. }
+                if matches!(p.method.as_str(), "session.open" | "session.create") =>
+            {
+                Some(session.clone())
+            }
+            _ => None,
+        };
+        let method = p.method.clone();
+        self.deliver(st, p, Err(timed_out(&method)));
+        let Some(session) = session else {
+            return;
+        };
+        match reply {
+            Some(r) => self.late(st, session, r),
+            None => {
+                if let Some(c) = st.conn.as_mut().filter(|c| c.serial == serial && !c.closed) {
+                    let to = Target::Late { session };
+                    let (deadline, timer) = (None, None);
+                    c.pending.insert(
+                        id,
+                        Pending {
+                            method,
+                            deadline,
+                            timer,
+                            to,
+                        },
+                    );
+                }
+            }
+        }
+    }
+
+    /// 시한으로 끝난 open·create의 늦은 답. 성공했는데 화면이 그 세션을 원하지 않으면 이 연결에서 뗀다.
+    /// 같은 세션의 open이 가 있으면 그 결과를 기다린다(그 open이 실패하면 `settle`이 뗀다).
+    fn late(self: &Arc<Self>, st: &mut State, session: Option<String>, r: AppResult<Value>) {
+        let Ok(result) = r else {
+            return;
+        };
+        let Some(s) = session.or_else(|| {
+            result
+                .get("sessionId")
+                .and_then(Value::as_str)
+                .map(str::to_owned)
+        }) else {
+            return;
+        };
+        if !st.wanted(&s) {
+            self.fire(st, "session.detach", json!({ "sessionId": s }));
+        } else if let Some(c) = st.live_conn()
+            && !c.attached.contains(&s)
+        {
+            c.stray.insert(s);
+        }
+    }
+
+    /// 그 세션의 open이 실패로 끝났다. 늦게 붙은 채 떼기를 미뤘고 이제 원하는 화면이 없으면 뗀다.
+    fn settle(self: &Arc<Self>, st: &mut State, session: &str) {
+        if st.live_conn().is_some_and(|c| c.stray.contains(session)) && !st.wanted(session) {
+            if let Some(c) = st.live_conn() {
+                c.stray.remove(session);
+            }
+            self.fire(st, "session.detach", json!({ "sessionId": session }));
         }
     }
 
@@ -876,16 +1059,41 @@ impl Link {
         let generation = ws.generation;
         let params = json!({ "workspaces": ws.latest });
         // 시한 없이 답(또는 연결의 끝)까지 쫓는다. 시한으로 끝을 놓치고 다음 목록을 보내면 core에서 순서가 뒤집힐 수 있다.
-        let Ok(rx) = self.send_internal(st, "host.workspaces.set", params, None) else {
-            return;
+        let rx = match self.send_internal(st, "host.workspaces.set", params, None) {
+            Ok(rx) => rx,
+            Err(e) if e.kind == error::UNAVAILABLE => return self.wait_for_room(st),
+            Err(e) => {
+                // 보낼 수 없는 목록(한 줄 상한 초과). 이 목록을 기다리는 명령에 바로 알리고 다시 보내지 않는다.
+                st.workspaces.answered = generation;
+                st.resolve_workspaces(generation, &Err(e));
+                return;
+            }
         };
         st.workspaces.in_flight = Some(serial);
+        st.workspaces.sent += 1;
+        let sent = st.workspaces.sent;
+        // 복구 시한: core가 끝내 답하지 않으면 그 연결을 닫는다. 다시 붙으면 handshake가 마지막 목록을 보낸다.
+        let (me, limit) = (Arc::clone(self), self.timing.workspaces_limit);
+        let watchdog = self.rt.spawn(async move {
+            tokio::time::sleep(limit).await;
+            let mut st = me.lock();
+            if st.workspaces.in_flight == Some(serial) && st.workspaces.sent == sent {
+                tracing::warn!("core가 host.workspaces.set에 답하지 않는다. 다시 붙는다");
+                me.close_conn(&mut st, serial);
+            }
+        });
+        if let Some(old) = st.workspaces.watchdog.replace(watchdog.abort_handle()) {
+            old.abort();
+        }
         let me = Arc::clone(self);
         self.rt.spawn(async move {
             let r = rx.await.unwrap_or_else(|_| Err(disconnected()));
             let mut st = me.lock();
-            if st.workspaces.in_flight == Some(serial) {
+            if st.workspaces.in_flight == Some(serial) && st.workspaces.sent == sent {
                 st.workspaces.in_flight = None;
+                if let Some(w) = st.workspaces.watchdog.take() {
+                    w.abort();
+                }
             }
             // 끊긴 연결의 답은 버린다. 다시 붙으면 handshake가 마지막 목록을 보낸다.
             let current = st
@@ -895,6 +1103,30 @@ impl Link {
             if current && !matches!(&r, Err(e) if transient(e)) {
                 me.workspaces_answered(&mut st, serial, generation, r);
             }
+            me.pump_workspaces(&mut st);
+        });
+    }
+
+    /// 쓰기 대기열이 차서 목록 갱신을 못 보냈다. 줄이 빠지면(또는 그 연결이 끝나면) 마지막 목록을 다시 보내 본다.
+    fn wait_for_room(self: &Arc<Self>, st: &mut State) {
+        if st.workspaces.room_wait {
+            return;
+        }
+        let Some((room, mut closed)) = st
+            .live_conn()
+            .map(|c| (Arc::clone(&c.room), c.closed_tx.subscribe()))
+        else {
+            return;
+        };
+        st.workspaces.room_wait = true;
+        let me = Arc::clone(self);
+        self.rt.spawn(async move {
+            tokio::select! {
+                _ = room.notified() => {}
+                _ = closed.wait_for(|c| *c) => {}
+            }
+            let mut st = me.lock();
+            st.workspaces.room_wait = false;
             me.pump_workspaces(&mut st);
         });
     }
@@ -931,9 +1163,10 @@ impl Link {
         let (rd, wr) = stream.into_split();
         let (writer, rx) = mpsc::unbounded_channel();
         let queued = Arc::new(AtomicUsize::new(0));
+        let room = Arc::new(Notify::new());
         let write_task = self
             .rt
-            .spawn(write_loop(wr, rx, Arc::clone(&queued)))
+            .spawn(write_loop(wr, rx, Arc::clone(&queued), Arc::clone(&room)))
             .abort_handle();
         let read_task = self
             .rt
@@ -949,12 +1182,15 @@ impl Link {
             replaced: false,
             closed_tx: watch::channel(false).0,
             tasks: [write_task, read_task],
+            room,
+            attached: HashSet::new(),
+            stray: HashSet::new(),
         });
         Some(serial)
     }
 
     /// 그 연결을 닫고 답을 못 받은 요청을 끊김으로 실패시킨다. 이미 닫혔으면 아무것도 하지 않는다.
-    fn close_conn(&self, st: &mut State, serial: u64) {
+    fn close_conn(self: &Arc<Self>, st: &mut State, serial: u64) {
         let Some(conn) = st.conn.as_mut().filter(|c| c.serial == serial && !c.closed) else {
             return;
         };
@@ -970,7 +1206,7 @@ impl Link {
         }
     }
 
-    fn close(&self, serial: u64) {
+    fn close(self: &Arc<Self>, serial: u64) {
         let mut st = self.lock();
         self.close_conn(&mut st, serial);
     }
@@ -1032,7 +1268,7 @@ impl Link {
     }
 
     // 한 줄씩 잠금 안에서 처리한다 — 답이 그 뒤 줄의 이벤트보다 먼저 채널에 들어간다.
-    fn handle_line(&self, st: &mut State, serial: u64, line: &[u8], now: Instant) {
+    fn handle_line(self: &Arc<Self>, st: &mut State, serial: u64, line: &[u8], now: Instant) {
         let Ok(msg) = serde_json::from_slice::<Value>(line) else {
             return;
         };
@@ -1043,12 +1279,6 @@ impl Link {
             let Some(p) = conn.pending.remove(&id) else {
                 return;
             };
-            // 시한 타이머보다 답이 먼저 처리되는 경우: 시한이 지났으면 답을 버린다.
-            if p.deadline.is_some_and(|d| now >= d) {
-                let e = timed_out(&p.method);
-                self.deliver(st, p, Err(e));
-                return;
-            }
             let r = match msg.get("error") {
                 Some(err) => {
                     let e = rpc_error(err);
@@ -1061,6 +1291,11 @@ impl Link {
                 }
                 None => Ok(msg.get("result").cloned().unwrap_or(Value::Null)),
             };
+            // 시한 타이머보다 답이 먼저 처리되는 경우: 시한이 지났으면 시한 실패로 알리고 답은 늦은 답으로 정리한다.
+            if p.deadline.is_some_and(|d| now >= d) {
+                self.expire(st, serial, id, p, Some(r));
+                return;
+            }
             self.deliver(st, p, r);
             return;
         }
@@ -1523,11 +1758,13 @@ async fn write_loop(
     mut wr: OwnedWriteHalf,
     mut rx: mpsc::UnboundedReceiver<Line>,
     queued: Arc<AtomicUsize>,
+    room: Arc<Notify>,
 ) {
     while let Some(line) = rx.recv().await {
         let stale = line.deadline.is_some_and(|d| Instant::now() >= d);
         let written = stale || wr.write_all(&line.bytes).await.is_ok();
         queued.fetch_sub(line.bytes.len(), Ordering::SeqCst);
+        room.notify_one();
         if !written {
             break;
         }
@@ -1567,7 +1804,10 @@ mod tests {
         let s = Arc::clone(&seen);
         let (sock, _peer) = UnixStream::pair().unwrap();
         let mut st = link.lock();
-        st.sink = Some(Arc::new(move |m| s.lock().unwrap().push(m)));
+        st.sink = Some(Arc::new(move |m| {
+            s.lock().unwrap().push(m);
+            true
+        }));
         st.phase = Phase::Ready;
         let serial = link.install_conn(&mut st, sock).unwrap();
         let now = Instant::now();

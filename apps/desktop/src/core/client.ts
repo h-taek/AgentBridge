@@ -6,18 +6,20 @@ import { call } from '../invoke';
 import { createLink, type ChannelMessage } from './link';
 
 const link = createLink({
-  subscribe(doc, onMessage) {
+  generation: () => call<number>('core_link_generation'),
+  subscribe(generation, onMessage) {
     const channel = new Channel<ChannelMessage>();
     channel.onmessage = onMessage;
-    return call('core_link_subscribe', { doc, channel });
+    return call('core_link_subscribe', { generation, channel });
   },
-  request: (reqId, method, params) => call('core_link_request', { reqId, method, params }),
+  request: (generation, reqId, method, params) => call('core_link_request', { generation, reqId, method, params }),
   answer: (questionId, accept) => call('core_link_answer', { questionId, accept }),
-  setWorkspaces: (paths) => call<HostWorkspacesSetResult>('core_link_set_workspaces', { paths }),
-  ack: (sessionId, seq, openGen) => call('core_link_ack', { sessionId, seq, openGen }),
+  setWorkspaces: (generation, paths) =>
+    call<HostWorkspacesSetResult>('core_link_set_workspaces', { generation, paths }),
+  ack: (generation, sessionId, seq, openGen) => call('core_link_ack', { generation, sessionId, seq, openGen }),
   noticeAction: (epoch, noticeId, actionId) => call('core_link_notice_action', { epoch, noticeId, actionId }),
 });
 
 export const { conn, request, on, onReady, onWorkspaces, setWorkspaces, answerReplace, noticeAction, attachSession } = link;
 export { CoreError } from './link';
-export type { AttachTarget, Conn, ConnState, EventMethod, EventParams, SessionAttach } from './link';
+export type { AttachTarget, Conn, ConnState, EventMethod, EventParams, PublicMethod, SessionAttach } from './link';

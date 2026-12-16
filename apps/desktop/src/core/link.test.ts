@@ -5,23 +5,32 @@ import { createLink, type Backend, type ChannelMessage, type SessionAttach } fro
 
 const flush = () => new Promise((r) => setTimeout(r, 0));
 
-function fake(subscribe?: Backend['subscribe']) {
-  let deliver: (m: ChannelMessage) => void = () => undefined;
+function fake(subscribe?: Backend['subscribe'], request?: Backend['request']) {
+  // 채널을 걸기 전에 넣은 메시지는 걸 때 넘긴다(백엔드는 채널을 걸면 지금 상태부터 보낸다).
+  const early: ChannelMessage[] = [];
+  let deliver: (m: ChannelMessage) => void = (m) => early.push(m);
+  const setDeliver = (fn: (m: ChannelMessage) => void) => {
+    deliver = fn;
+    early.splice(0).forEach(fn);
+  };
   const sent: { reqId: number; method: string; params: Record<string, unknown> }[] = [];
   const acks: [string, number, number][] = [];
   const notices: [number, string, string][] = [];
   const backend: Backend = {
+    generation: async () => 1,
     subscribe:
       subscribe ??
-      (async (_doc, fn) => {
-        deliver = fn;
+      (async (_generation, fn) => {
+        setDeliver(fn);
       }),
-    request: async (reqId, method, params) => {
-      sent.push({ reqId, method, params: params as Record<string, unknown> });
-    },
+    request:
+      request ??
+      (async (_generation, reqId, method, params) => {
+        sent.push({ reqId, method, params: params as Record<string, unknown> });
+      }),
     answer: async () => undefined,
     setWorkspaces: async () => ({ workspaces: [] }),
-    ack: async (sessionId, seq, openGen) => {
+    ack: async (_generation, sessionId, seq, openGen) => {
       acks.push([sessionId, seq, openGen]);
     },
     noticeAction: async (epoch, noticeId, actionId) => {
@@ -34,7 +43,7 @@ function fake(subscribe?: Backend['subscribe']) {
     sent,
     acks,
     notices,
-    setDeliver: (fn: (m: ChannelMessage) => void) => (deliver = fn),
+    setDeliver,
     /** 채널 메시지를 한 덩어리로(같은 작업 안에서 차례로) 넣는다. */
     push: (...ms: ChannelMessage[]) => ms.forEach((m) => deliver(m)),
     /** 그 메서드로 보낸 요청들. */
@@ -139,6 +148,7 @@ describe('core link (화면 쪽)', () => {
     expect(log).toEqual(['changed', 'gone:error']);
     // 끝난 붙기는 core에서도 뗀다(늦게 붙었을 수 있는 화면 없는 세션을 남기지 않는다).
     expect(f.last('session.detach').params).toEqual({ sessionId: 's1' });
+    f.push({ type: 'reply', reqId: f.last('session.detach').reqId, result: {} });
 
     const again = await attach(f, 9, ev('sessions.changed', { workspaceId: 'ws-1' }), out('s1', 10));
     log.push(`snapshot#${again.snapshot.seq}`);
@@ -205,9 +215,9 @@ describe('core link (화면 쪽)', () => {
     expect(log).toEqual(['reset 10', 'out#11']);
   });
 
-  // 잡는 결함: 탭을 닫은(detach) 사이 진행 중이던 다시 열기가 성공해 화면 없는 세션이 core에 다시 붙고, 끝난 붙기에 처리기를 걸면
-  // 쌓여 있던 출력이 나온다.
-  it('detach 뒤 끝난 다시 열기는 core에서 다시 떼고, 끝난 붙기는 쌓인 출력을 넘기지 않는다', async () => {
+  // 잡는 결함: 탭을 닫은(detach) 사이 진행 중이던 다시 열기가 core에서 detach보다 늦게 처리돼 화면 없는 세션이 다시 붙고,
+  // 끝난 붙기에 처리기를 걸면 쌓여 있던 출력이 나온다.
+  it('다시 여는 중 detach는 그 open의 답 뒤에 core에서 떼고, 끝난 붙기는 쌓인 출력을 넘기지 않는다', async () => {
     const f = fake();
     f.push(ready(1));
     const a = await attach(f, 5, out('s1', 6));
@@ -216,32 +226,38 @@ describe('core link (화면 쪽)', () => {
     const reopen = f.last('session.open').reqId;
     void a.detach();
     await flush();
+    expect(f.all('session.detach')).toHaveLength(0); // 진행 중인 open의 답 뒤에 뗀다
     f.push(opened(reopen, 10));
     await flush();
-    expect(f.all('session.detach')).toHaveLength(2);
+    expect(f.all('session.detach')).toHaveLength(1);
     const seen: number[] = [];
     a.onOutput((_b, seq) => seen.push(seq));
     expect(seen).toEqual([]);
   });
 
   // 잡는 결함: 출력 조각마다 ack를 백엔드로 보내 IPC가 넘치거나, 묶은 뒤 마지막 seq를 보내지 않거나, 다시 연 뒤 앞 붙기의 큰 seq를
-  // 새 PTY의 ack로 보낸다.
+  // 새 PTY의 ack로 보낸다(다시 연 뒤에 끝난 앞 출력의 그리기 완료 포함).
   it('ack는 100ms에 한 번 이하로 묶고, 다시 열면 붙기 번호와 함께 처음부터 센다', async () => {
     const f = fake();
     f.push(ready(1));
     const a = await attach(f, 5);
+    const drawn: [number, number][] = [];
+    a.onOutput((_b, seq, openGen) => drawn.push([seq, openGen]));
+    f.push(out('s1', 10));
     vi.useFakeTimers();
-    a.ack(6);
-    a.ack(7);
-    a.ack(8);
+    a.ack(6, 1);
+    a.ack(7, 1);
+    a.ack(8, 1);
     expect(f.acks).toEqual([['s1', 6, 1]]);
     await vi.advanceTimersByTimeAsync(100);
-    a.ack(9); // 100ms 안이라 미뤄진다
+    a.ack(9, 1); // 100ms 안이라 미뤄진다
     f.push({ type: 'resync', sessionId: 's1' });
     await vi.advanceTimersByTimeAsync(0);
     f.push(opened(f.last('session.open').reqId, 3, 2));
     await vi.advanceTimersByTimeAsync(100);
-    a.ack(4);
+    const [seq, openGen] = drawn[0];
+    a.ack(seq, openGen); // 다시 열기 전에 넘긴 출력을 이제 다 그렸다
+    a.ack(4, a.openGen);
     expect(f.acks).toEqual([
       ['s1', 6, 1],
       ['s1', 8, 1],
@@ -258,7 +274,9 @@ describe('core link (화면 쪽)', () => {
     await flush();
     expect(f.last('session.resize').params).toEqual({ sessionId: 's1', cols: 100, rows: 30 });
     void f.link.request('session.focus', { sessionId: 's1', cols: 120, rows: 40 });
-    f.push({ type: 'resync', sessionId: 's1' });
+    f.push({ type: 'reply', reqId: f.last('session.resize').reqId, result: {} });
+    await flush();
+    f.push({ type: 'resync', sessionId: 's1' }, { type: 'reply', reqId: f.last('session.focus').reqId, result: {} });
     await flush();
     expect(f.last('session.open').params).toEqual({ sessionId: 's1', cols: 120, rows: 40 });
   });
@@ -288,6 +306,90 @@ describe('core link (화면 쪽)', () => {
     void f.link.request('core.ping', {});
     await flush();
     expect(tries).toBe(2);
+    expect(f.all('core.ping')).toHaveLength(1);
+  });
+
+  // 잡는 결함: 다시 열기 답과 새 resync가 한 덩어리로 오면 '다시 여는 중' 표시가 아직 남아 두 번째 다시 열기를 놓쳐, 그 세션 출력이 영영 막힌다.
+  it('다시 열기 답 바로 뒤의 resync는 다시 연다', async () => {
+    const f = fake();
+    const log: string[] = [];
+    f.push(ready(1));
+    const a = await attach(f, 5);
+    a.onOutput((_b, seq) => log.push(`out#${seq}`));
+    f.push({ type: 'resync', sessionId: 's1' });
+    await flush();
+    f.push(opened(f.last('session.open').reqId, 10), { type: 'resync', sessionId: 's1' }, out('s1', 11));
+    await flush();
+    expect(f.all('session.open')).toHaveLength(3);
+    f.push(opened(f.last('session.open').reqId, 12), out('s1', 13));
+    expect(log).toEqual(['out#13']);
+  });
+
+  // 잡는 결함: 다시 열기가 끊김으로 실패한 답과 새 ready가 한 덩어리로 오면 '다시 여는 중' 표시가 남아, 다시 붙은 뒤 그 세션을 열지 않는다.
+  it('끊김 실패 바로 뒤의 새 ready는 다시 연다', async () => {
+    const f = fake();
+    f.push(ready(1));
+    await attach(f, 5);
+    f.push({ type: 'resync', sessionId: 's1' });
+    await flush();
+    f.push(failed(f.last('session.open').reqId, 'disconnected'), { type: 'state', epoch: 1, state: 'connecting' }, ready(2));
+    await flush();
+    expect(f.all('session.open')).toHaveLength(3);
+  });
+
+  // 잡는 결함: 공개 request로 session.open·create·detach를 보내 세션별 순서(붙기·다시 열기·떼기)를 우회한다.
+  it('세션 붙기·떼기 요청은 공개 request로 보낼 수 없다', async () => {
+    const f = fake();
+    f.push(ready(1));
+    for (const [method, params] of [
+      ['session.open', { sessionId: 's1', cols: 80, rows: 24 }],
+      ['session.create', { workspacePath: '/w', kind: 'shell', cols: 80, rows: 24 }],
+      ['session.detach', { sessionId: 's1' }],
+    ] as const) {
+      // @ts-expect-error 형으로도 막는다
+      await expect(f.link.request(method, params)).rejects.toMatchObject({ kind: 'invalid' });
+    }
+    await flush();
+    expect(f.sent).toEqual([]);
+  });
+
+  // 잡는 결함: 다시 여는 사이 보낸 resize가 진행 중인 open보다 먼저 core에 닿아, 늦게 처리된 open의 옛 크기가 최신 크기를 덮는다.
+  it('다시 여는 중 보낸 resize는 그 open의 답 뒤에 보낸다', async () => {
+    const f = fake();
+    f.push(ready(1));
+    const a = await attach(f, 5);
+    f.push({ type: 'resync', sessionId: 's1' });
+    await flush();
+    void a.resize(100, 30);
+    await flush();
+    expect(f.all('session.resize')).toHaveLength(0);
+    f.push(opened(f.last('session.open').reqId, 10));
+    await flush();
+    expect(f.last('session.resize').params).toEqual({ sessionId: 's1', cols: 100, rows: 30 });
+  });
+
+  // 잡는 결함: 백엔드에서 채널이 죽어 등록이 풀렸는데 화면이 채널을 다시 걸지 않아, 그 뒤 요청의 답이 영영 오지 않는다.
+  it('백엔드가 요청을 받지 않으면 unavailable로 끝내고 다음 요청 전에 채널을 다시 건다', async () => {
+    let subscribes = 0;
+    let refuse = true;
+    const f = fake(
+      async (_generation, fn) => {
+        subscribes++;
+        f.setDeliver(fn);
+      },
+      async (_generation, reqId, method, params) => {
+        if (refuse) throw { kind: 'unavailable', message: '이 문서의 채널이 걸려 있지 않다' };
+        f.sent.push({ reqId, method, params: params as Record<string, unknown> });
+      },
+    );
+    f.push(ready(1));
+    await expect(f.link.request('core.ping', {})).rejects.toMatchObject({ kind: 'unavailable' });
+    refuse = false;
+    await expect(f.link.request('core.ping', {})).rejects.toMatchObject({ kind: 'unavailable' });
+    await flush();
+    expect(subscribes).toBe(2);
+    void f.link.request('core.ping', {});
+    await flush();
     expect(f.all('core.ping')).toHaveLength(1);
   });
 });

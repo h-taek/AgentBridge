@@ -3,6 +3,9 @@
 //! 개발 빌드(`debug_assertions`)는 개발 HOME의 개발 core(`<개발 HOME>/agentbridge/dev`)에 붙고, 앱에 실린 실행 파일
 //! (`src-tauri/bin/agentbridge`)을 `serve --dev`로 띄운다. 그래서 F5 창과 개발 앱이 같은 개발 core에 붙는다.
 //! 배포 빌드는 실제 HOME과 리소스 폴더의 `bin/agentbridge`를 쓴다.
+//!
+//! 문서 세대: 메인 웹뷰가 문서를 불러오기 시작할 때마다(이 모듈이 더하는 플러그인의 페이지 로드 훅) 세대가 오른다. 화면은 로드된 뒤
+//! `core_link_generation`으로 자기 세대를 받아 subscribe·request·set_workspaces·ack에 싣는다. 지난 세대의 명령은 버린다.
 
 mod install;
 mod link;
@@ -15,6 +18,7 @@ use std::sync::Arc;
 
 use serde_json::Value;
 use tauri::ipc::{Channel, Invoke};
+use tauri::webview::PageLoadEvent;
 use tauri::{AppHandle, Manager, Runtime, State, WindowEvent};
 
 use crate::env::{ShellEnv, shell_env};
@@ -85,19 +89,32 @@ fn locate<R: Runtime>(app: &AppHandle<R>) -> AppResult<Location> {
     Ok(install::location(home, false, bundled))
 }
 
+const MAIN: &str = "main";
+
 #[tauri::command]
-fn core_link_subscribe(link: State<'_, CoreLink>, doc: String, channel: Channel<Value>) {
-    link.0.subscribe(
-        doc,
-        Arc::new(move |msg| {
-            let _ = channel.send(msg);
-        }),
-    );
+fn core_link_generation(link: State<'_, CoreLink>) -> u64 {
+    link.0.generation()
 }
 
 #[tauri::command]
-fn core_link_request(link: State<'_, CoreLink>, req_id: u64, method: String, params: Value) {
-    link.0.request(req_id, method, params);
+fn core_link_subscribe(
+    link: State<'_, CoreLink>,
+    generation: u64,
+    channel: Channel<Value>,
+) -> AppResult<()> {
+    link.0
+        .subscribe(generation, Arc::new(move |msg| channel.send(msg).is_ok()))
+}
+
+#[tauri::command]
+fn core_link_request(
+    link: State<'_, CoreLink>,
+    generation: u64,
+    req_id: u64,
+    method: String,
+    params: Value,
+) -> AppResult<()> {
+    link.0.request(generation, req_id, method, params)
 }
 
 #[tauri::command]
@@ -108,15 +125,22 @@ fn core_link_answer(link: State<'_, CoreLink>, question_id: String, accept: bool
 #[tauri::command]
 async fn core_link_set_workspaces(
     link: State<'_, CoreLink>,
+    generation: u64,
     paths: Vec<String>,
 ) -> AppResult<Value> {
-    let answer = link.0.set_workspaces(paths);
+    let answer = link.0.set_workspaces(generation, paths);
     answer.await
 }
 
 #[tauri::command]
-fn core_link_ack(link: State<'_, CoreLink>, session_id: String, seq: u64, open_gen: u64) {
-    link.0.ack(&session_id, seq, open_gen);
+fn core_link_ack(
+    link: State<'_, CoreLink>,
+    generation: u64,
+    session_id: String,
+    seq: u64,
+    open_gen: u64,
+) {
+    link.0.ack(generation, &session_id, seq, open_gen);
 }
 
 #[tauri::command]
@@ -131,6 +155,7 @@ fn core_link_notice_action(
 
 pub fn handler<R: Runtime>() -> impl Fn(Invoke<R>) -> bool + Send + Sync + 'static {
     tauri::generate_handler![
+        core_link_generation,
         core_link_subscribe,
         core_link_request,
         core_link_answer,
@@ -148,8 +173,20 @@ pub fn init<R: Runtime>(app: &AppHandle<R>) -> AppResult<()> {
         Timing::default(),
         rt,
     );
+    // 메인 웹뷰가 문서를 불러오기 시작하면 문서 세대를 올린다. lib.rs의 페이지 로드 훅은 quit이 쓰므로 플러그인 훅으로 받는다.
+    let on_load = Arc::clone(&link);
+    app.plugin(
+        tauri::plugin::Builder::<R>::new("core-link")
+            .on_page_load(move |webview, payload| {
+                if webview.label() == MAIN && payload.event() == PageLoadEvent::Started {
+                    on_load.page_loading();
+                }
+            })
+            .build(),
+    )
+    .map_err(|e| AppError::new(crate::error::IO, e.to_string()))?;
     // 자식 웹뷰가 붙은 창에서는 get_webview_window가 None이라 창으로 찾는다(계획 4.4절 끝).
-    if let Some(window) = app.get_window("main") {
+    if let Some(window) = app.get_window(MAIN) {
         link.set_focused(window.is_focused().unwrap_or(false));
         let on_focus = Arc::clone(&link);
         window.on_window_event(move |event| {
