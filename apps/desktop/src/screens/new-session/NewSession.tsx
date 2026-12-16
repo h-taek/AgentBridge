@@ -11,7 +11,7 @@ import { clearNewSessionDraft, openWorkspace, setNewSessionFolder, startSession,
 import { Chevron } from '../../ui/chevron';
 import { StatusDot } from '../../ui/dot';
 import { Icon } from '../../ui/icons';
-import { HomeBoard } from '../home/Body';
+import { HomeBoard } from '../home/HomeBoard';
 import { loadCatalog, stillMissing } from './catalog';
 import { allTabs, newPendingTab, watchCreate, watching } from './created';
 import {
