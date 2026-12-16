@@ -9,7 +9,9 @@ import { CoreRequestError } from '../src/core/coreClient';
 import type { CoreApi } from '../src/core/coreApi';
 import {
   ChatPanel,
+  MAX_ATTACHMENT_BYTES,
   SessionTab,
+  TERM_QUEUE_JS,
   TabHub,
   parseRestoreState,
   registerSessionTabs,
@@ -73,7 +75,7 @@ function fakeCore() {
       delete: unused,
       list: req('session.list'),
     },
-    attachment: { save: unused },
+    attachment: { save: req('attachment.save') },
     board: { get: unused, open: unused, setHidden: unused, renameWorkspace: unused },
     context: { get: unused, refine: unused, reset: unused },
     memory: { list: unused, read: unused, setPinned: unused, paths: unused },
@@ -138,6 +140,9 @@ async function openTab(core: ReturnType<typeof fakeCore>, hub: TabHub, snapshotS
 }
 
 const noHandlers = { reveal: () => undefined, openTab: () => undefined, listed: () => undefined };
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const inputsSent = (core: ReturnType<typeof fakeCore>) =>
+  core.sent('session.input').map((c) => Buffer.from(c.params.dataBase64 as string, 'base64').toString('utf8'));
 
 describe('chatPanel', () => {
   describe('snapshot 뒤 출력 이어 그리기', () => {
@@ -200,6 +205,137 @@ describe('chatPanel', () => {
       await flush();
 
       assert.equal(core.sent('session.open').length, 1);
+    });
+  });
+
+  describe('입력 보관', () => {
+    it('새 탭이 첫 snapshot 전에 받은 입력은 모아 두었다가 snapshot 뒤 차례로 보낸다', async () => {
+      const core = fakeCore();
+      const hub = new TabHub(core.api);
+      const tab = new SessionTab(hub, { harness: 'claude', title: 'Claude' });
+      tab.fit = { cols: 100, rows: 30 };
+      tab.attachView(fakeView().view);
+      let answer!: () => void;
+      core.replies['session.create'] = () =>
+        new Promise((r) => (answer = () => r({ sessionId: 's5', snapshot: { seq: 0, dataBase64: '' } })));
+
+      const creating = tab.create('/ws');
+      await flush();
+      tab.input('a');
+      tab.input('b');
+      assert.equal(core.sent('session.input').length, 0);
+      answer();
+      await creating;
+
+      assert.deepEqual(inputsSent(core), ['a', 'b']);
+      assert.ok(core.sent('session.input').every((c) => c.params.sessionId === 's5'));
+    });
+
+    it('다시 붙은 뒤 탭을 다시 열기 전에 나가 core가 받지 않은 입력은 snapshot 뒤 받은 차례대로 다시 보낸다 — 끊긴 연결에 나간 입력은 다시 보내지 않는다', async () => {
+      const core = fakeCore();
+      core.replies['session.list'] = () => [];
+      const hub = new TabHub(core.api);
+      hub.wire(noHandlers);
+      const { tab } = await openTab(core, hub, 3);
+      let n = 0;
+      core.replies['session.input'] = () => {
+        n += 1;
+        if (n === 1) throw new CoreRequestError('끊겼다', 'disconnected');
+        if (n === 2) throw new CoreRequestError('도는 세션이 아니다', 'not-found');
+        return {};
+      };
+      let reopen!: () => void;
+      core.replies['session.open'] = () => new Promise((r) => (reopen = () => r(snap(0))));
+
+      tab.input('lost'); // 이전 연결에 나갔다 — 들어갔는지 모른다
+      tab.input('early'); // 다시 붙자마자 나갔지만 core가 거절했다
+      core.connect(true);
+      tab.input('typed'); // 다시 여는 중에 쳤다
+      await flush();
+      reopen();
+      await flush();
+      await flush();
+
+      assert.deepEqual(inputsSent(core), ['lost', 'early', 'early', 'typed']);
+    });
+  });
+
+  describe('다시 열기 실패', () => {
+    it('resync 뒤 다시 열기가 실패하면(시한 등) 간격을 두고 다시 열고, 성공한 snapshot부터 출력을 이어 그린다', async () => {
+      const core = fakeCore();
+      const hub = new TabHub(core.api);
+      hub.retryDelay = () => 0;
+      hub.wire(noHandlers);
+      const { v } = await openTab(core, hub, 5);
+      let n = 0;
+      core.replies['session.open'] = () => {
+        n += 1;
+        if (n === 1) throw new CoreRequestError('답이 없다', 'timeout');
+        return snap(9);
+      };
+
+      core.emit('session.resync', { sessionId: 's1' });
+      await sleep(20);
+      core.emit('session.output', out('s1', 10));
+
+      assert.equal(core.sent('session.open').length, 3);
+      assert.deepEqual(v.drawnOutputs(), ['out10']);
+    });
+
+  });
+
+  it('웹뷰가 서기 전에 세션이 지워졌으면 붙는 순간 탭을 닫는다', () => {
+    const core = fakeCore();
+    const hub = new TabHub(core.api);
+    hub.wire(noHandlers);
+    const tab = new SessionTab(hub, { sessionId: 's1', harness: 'claude', title: 'Claude' });
+    hub.add(tab);
+
+    core.emit('session.removed', { sessionId: 's1' });
+    const v = fakeView();
+    tab.attachView(v.view);
+
+    assert.equal(v.closed(), 1);
+  });
+
+  it('core의 한 줄 상한(16MiB)을 넘는 첨부는 보내지 않는다 — 넘는 줄은 연결을 닫아 이 창의 세션이 모두 떨어진다', async () => {
+    const core = fakeCore();
+    core.replies['attachment.save'] = () => ({ path: '/root/attachments/x' });
+    const { tab } = await openTab(core, new TabHub(core.api), 1);
+
+    assert.equal(await tab.saveAttachment('a.png', 'A'.repeat(16 * 1024 * 1024)), 'too-large');
+    assert.equal(core.sent('attachment.save').length, 0);
+
+    // 웹뷰가 읽기 전에 거르는 원본 상한의 파일은 긴 한글 이름이어도 한 줄에 든다.
+    const largest = Buffer.alloc(MAX_ATTACHMENT_BYTES).toString('base64');
+    assert.equal(await tab.saveAttachment('가'.repeat(80) + '.png', largest), '/root/attachments/x');
+    assert.equal(core.sent('attachment.save').length, 1);
+  });
+
+  describe('웹뷰 xterm 쓰기 줄', () => {
+    // 웹뷰 스크립트에 그대로 들어가는 원문을 돌린다. xterm은 write를 줄에 넣고 나중에 해석하지만 reset·resize는 바로 한다.
+    const createTermQueue = new Function(`${TERM_QUEUE_JS}\nreturn createTermQueue;`)() as (term: unknown) => {
+      write(data: string): void;
+      sync(fn: () => void): void;
+    };
+
+    it('reset·크기 바꾸기는 앞서 넣은 출력이 다 해석된 뒤에 돌고, 뒤 출력은 그 다음에 넣는다', () => {
+      const log: string[] = [];
+      const done: Array<() => void> = [];
+      const q = createTermQueue({
+        write: (data: string, cb: () => void) => {
+          log.push(`write ${data}`);
+          done.push(cb);
+        },
+      });
+
+      q.write('old');
+      q.sync(() => log.push('reset·resize'));
+      q.write('snapshot');
+      assert.deepEqual(log, ['write old']);
+
+      done.shift()!();
+      assert.deepEqual(log, ['write old', 'reset·resize', 'write snapshot']);
     });
   });
 

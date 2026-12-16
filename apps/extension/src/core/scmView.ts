@@ -59,15 +59,20 @@ async function gitApi(): Promise<GitApi | null> {
   return null;
 }
 
-// 이 경로를 소스 제어 뷰에 등록한다. 이미 있으면 아무 일도 안 일어난다.
-export async function registerRepo(treePath: string): Promise<void> {
+// 이 경로를 소스 제어 뷰에 등록한다. 이미 있으면 아무 일도 안 일어난다. 등록됐으면 참.
+export async function registerRepo(treePath: string): Promise<boolean> {
   try {
     const api = await gitApi();
-    if (!api) return;
-    await api.openRepository(vscode.Uri.file(treePath));
+    if (!api) return false;
+    if (!(await api.openRepository(vscode.Uri.file(treePath)))) {
+      output.warn(`scmView: 저장소로 열리지 않았다 — ${treePath}`);
+      return false;
+    }
     output.log(`scmView: 소스 제어 뷰에 등록 — ${treePath}`);
+    return true;
   } catch (err) {
     output.warn(`scmView: 등록 실패 — ${String(err)}`);
+    return false;
   }
 }
 
@@ -75,19 +80,22 @@ export async function registerRepo(treePath: string): Promise<void> {
 //
 // 넘길 객체를 경로로 되찾을 때 rootUri를 한 번 더 본다. 등록 안 된 경로로 물으면 확장이 그것을
 // 품은 다른 저장소를 줄 수 있는데, 그대로 넘기면 사용자의 원본 저장소를 뷰에서 닫는다.
-export async function unregisterRepo(treePath: string): Promise<void> {
+// 뗐거나 뗄 것이 없으면 참.
+export async function unregisterRepo(treePath: string): Promise<boolean> {
   try {
     const api = await gitApi();
-    if (!api) return;
+    if (!api) return false;
     const target = vscode.Uri.file(treePath).fsPath;
     const repo =
       api.repositories.find((r) => r.rootUri.fsPath === target) ??
       api.getRepository(vscode.Uri.file(treePath));
-    if (!repo || repo.rootUri.fsPath !== target) return;
+    if (!repo || repo.rootUri.fsPath !== target) return true;
     await vscode.commands.executeCommand('git.close', repo);
     output.log(`scmView: 소스 제어 뷰에서 해제 — ${treePath}`);
+    return true;
   } catch (err) {
     output.warn(`scmView: 해제 실패 — ${String(err)}`);
+    return false;
   }
 }
 
@@ -112,19 +120,20 @@ export function isolatedTrees(items: readonly SessionListItem[]): string[] {
 const attached = new Set<string>();
 let syncing: Promise<void> = Promise.resolve();
 
-/** 목록의 격리 서브 worktree를 붙이고, 목록에서 빠진 것(정리됨)은 뗀다. 부른 순서대로 하나씩 돈다. */
+/**
+ * 목록의 격리 서브 worktree를 붙이고, 목록에서 빠진 것(정리됨)은 뗀다. 부른 순서대로 하나씩 돈다.
+ * 붙이기·떼기가 실패하면 상태를 그대로 둬 다음 목록에서 다시 한다.
+ */
 export function syncIsolatedTrees(items: readonly SessionListItem[]): Promise<void> {
   const want = new Set(isolatedTrees(items));
   syncing = syncing.then(async () => {
     for (const tree of want) {
       if (attached.has(tree)) continue;
-      attached.add(tree);
-      await registerRepo(tree);
+      if (await registerRepo(tree)) attached.add(tree);
     }
     for (const tree of [...attached]) {
       if (want.has(tree)) continue;
-      attached.delete(tree);
-      await unregisterRepo(tree);
+      if (await unregisterRepo(tree)) attached.delete(tree);
     }
   });
   return syncing;

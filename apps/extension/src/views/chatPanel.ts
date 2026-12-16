@@ -9,6 +9,7 @@ import * as vscode from 'vscode';
 import { randomBytes } from 'crypto';
 import * as path from 'path';
 import type {
+  AttachmentSaveParams,
   Harness,
   SessionExitParams,
   SessionListItem,
@@ -50,6 +51,26 @@ function sessionLabel(item: Pick<SessionListItem, 'title' | 'model'>): string {
 
 const noop = (): void => undefined;
 
+// ─── 첨부 크기 ───
+
+// core가 받는 한 줄의 상한(줄바꿈 제외, spec/03 5.1절). 넘는 줄을 보내면 core가 연결을 닫아 이 창이 모든 세션에서 떨어진다.
+const MAX_LINE_BYTES = 16 * 1024 * 1024;
+
+/** 끌어 놓은 파일 원본의 상한. base64(4/3배)에 요청의 나머지(이름·id 등)를 더해도 한 줄에 들게 64KiB를 남긴다. */
+export const MAX_ATTACHMENT_BYTES = Math.floor(((MAX_LINE_BYTES - 64 * 1024) / 4) * 3);
+
+/** 이 attachment.save 요청이 core의 한 줄 상한을 넘는가. 실제로 보낼 줄의 바이트로 잰다. */
+export function attachmentTooLarge(params: AttachmentSaveParams): boolean {
+  const line = JSON.stringify({ jsonrpc: '2.0', id: Number.MAX_SAFE_INTEGER, method: 'attachment.save', params });
+  return Buffer.byteLength(line, 'utf8') > MAX_LINE_BYTES;
+}
+
+// 클라이언트가 내는 오류 — core가 그 입력을 받았는지 알 수 없다.
+const CLIENT_ERROR_KINDS: ReadonlySet<string> = new Set(['timeout', 'disconnected', 'unavailable']);
+
+/** session.open이 실패한 뒤 다시 열기까지(실패 횟수별). 1초부터 두 배씩, 30초까지. */
+export const openRetryDelay = (attempt: number): number => Math.min(30_000, 1000 * 2 ** (attempt - 1));
+
 // ─── 웹뷰와 주고받는 메시지 ───
 
 export interface Size {
@@ -88,6 +109,43 @@ export function parseRestoreState(raw: unknown): RestoreState | null {
     typeof s.title === 'string' ? s.title : typeof s.terminalName === 'string' ? s.terminalName : '';
   return { sessionId: s.sessionId, harness, title: title || (harness ? CLI_DISPLAY_NAME[harness] : 'Terminal') };
 }
+
+/**
+ * 웹뷰 스크립트에 그대로 들어가는 xterm 쓰기 줄(시험이 같은 원문을 돌린다). xterm은 write를 줄에 넣고 나중에 해석하지만
+ * reset·resize는 바로 한다. 그래서 reset·resize는 앞서 넣은 출력이 다 해석된 뒤(write 완료 콜백)에 돌리고,
+ * 그 뒤에 온 출력은 그 다음에 넣는다. 원문에 역따옴표·역슬래시를 쓰지 않는다(템플릿 문자열에 들어간다).
+ */
+export const TERM_QUEUE_JS = `
+    function createTermQueue(term) {
+      const waiting = [];
+      let parsing = 0;
+      function issue(data) {
+        parsing++;
+        term.write(data, () => {
+          parsing--;
+          drain();
+        });
+      }
+      function drain() {
+        while (waiting.length > 0) {
+          const op = waiting[0];
+          if (op.sync && parsing > 0) return;
+          waiting.shift();
+          if (op.sync) op.sync();
+          else issue(op.data);
+        }
+      }
+      return {
+        write(data) {
+          if (waiting.length === 0) issue(data);
+          else waiting.push({ data: data });
+        },
+        sync(fn) {
+          waiting.push({ sync: fn });
+          drain();
+        },
+      };
+    }`;
 
 // ─── 탭 하나의 세션 상태 ───
 
@@ -128,6 +186,13 @@ export class SessionTab {
   private drawn = false;
   private lastSeq = 0;
   private creating = false;
+  // snapshot 전(새 탭, 다시 여는 중)에 받은 입력. 다음 snapshot을 그린 뒤 받은 차례대로 보낸다.
+  private held: { n: number; data: string }[] = [];
+  private inputCount = 0;
+  // 다시 열기: 마지막 open만 그린다. 실패하면 간격을 늘려 가며 다시 연다.
+  private openGen = 0;
+  private openFailures = 0;
+  private retryTimer: ReturnType<typeof setTimeout> | undefined;
 
   constructor(
     private readonly hub: TabHub,
@@ -142,14 +207,22 @@ export class SessionTab {
     return this.sessionId ? { sessionId: this.sessionId, harness: this.harness, title: this.title } : null;
   }
 
+  /** 웹뷰가 섰다. 그 사이 세션이 지워졌으면 로딩 화면을 남기지 않고 닫는다. */
   attachView(view: TabView): void {
     this.view = view;
+    if (this.removed) view.close();
   }
 
   /** 패널이 닫혔다. 다시 붙기 전까지 출력을 버리고, 다시 붙으면 open으로 snapshot부터 그린다. */
   detachView(): void {
     this.view = null;
     this.drawn = false;
+    this.stopRetry();
+  }
+
+  private stopRetry(): void {
+    if (this.retryTimer) clearTimeout(this.retryTimer);
+    this.retryTimer = undefined;
   }
 
   /** 새 세션을 띄우고 이 탭을 붙인다. 크기는 웹뷰가 알린 창 크기다. */
@@ -180,35 +253,52 @@ export class SessionTab {
       // 띄우는 사이 창 크기가 바뀌었으면 마지막 크기를 알린다.
       if (this.fit && (this.fit.cols !== fit.cols || this.fit.rows !== fit.rows)) this.fitChanged(this.fit);
     } catch (e) {
-      this.text(`\r\n[AgentBridge] Failed to start the session: ${errorText(e)}\r\n`);
+      // 시한으로 실패했으면 core에서는 늦게 세션이 생겼을 수 있지만 이 탭은 그 세션을 알아볼 길이 없다.
+      this.text(
+        `\r\n[AgentBridge] Failed to start the session: ${errorText(e)}\r\nClose this tab and start a new session.\r\n`,
+      );
     } finally {
       this.creating = false;
     }
   }
 
   /** 세션에 붙어 snapshot을 받는다. 끝난 세션이면 core가 이어 연다. resync·다시 붙기·되살리기가 같은 길이다. */
+  //
+  // 실패하면(시한 포함) 탭이 닫히거나 세션이 지워지기 전까지 간격을 늘려 가며 다시 연다. 출력은 성공한 snapshot부터
+  // 다시 그린다. 연결이 끊겨 실패한 것은 다시 붙을 때 onConnected가 다시 연다.
   async open(): Promise<void> {
+    this.stopRetry();
     const sessionId = this.sessionId;
     const fit = this.fit;
     if (!sessionId || !fit || this.ended || this.removed || !this.view) return;
+    const gen = ++this.openGen;
     this.drawn = false;
     try {
       await this.hub.api.session.open(
         { sessionId, cols: fit.cols, rows: fit.rows },
         {
           onSnapshot: (r) => {
+            if (gen !== this.openGen || this.ended) return;
+            this.openFailures = 0;
             this.running = r.running;
             this.draw(r.snapshot, r.cols, r.rows);
           },
         },
       );
     } catch (e) {
+      if (gen !== this.openGen || this.ended) return;
       if (e instanceof CoreRequestError && e.kind === 'not-found') {
         this.removed = true;
         this.view?.close();
         return;
       }
-      this.text(`\r\n[AgentBridge] Could not open the session: ${errorText(e)}\r\n`);
+      if (this.openFailures === 0) this.text(`\r\n[AgentBridge] Could not open the session: ${errorText(e)}. Retrying.\r\n`);
+      this.openFailures += 1;
+      if (e instanceof CoreRequestError && e.kind === 'disconnected') return;
+      this.retryTimer = setTimeout(() => {
+        this.retryTimer = undefined;
+        if (gen === this.openGen) void this.open();
+      }, this.hub.retryDelay(this.openFailures));
     }
   }
 
@@ -217,6 +307,9 @@ export class SessionTab {
     this.lastSeq = snapshot.seq;
     this.drawn = true;
     this.view.post({ type: 'snapshot', cols, rows, seq: snapshot.seq, data: snapshot.dataBase64 });
+    const held = this.held;
+    this.held = [];
+    for (const item of held) this.sendInput(item);
   }
 
   private text(data: string): void {
@@ -262,10 +355,41 @@ export class SessionTab {
   }
 
   input(data: string): void {
-    if (!this.sessionId || this.ended) return;
+    if (this.ended) return;
+    const item = { n: ++this.inputCount, data };
+    if (!this.sessionId || !this.drawn) {
+      this.held.push(item);
+      return;
+    }
+    this.sendInput(item);
+  }
+
+  private sendInput(item: { n: number; data: string }): void {
+    const sessionId = this.sessionId;
+    if (!sessionId) return;
     this.hub.api.session
-      .input({ sessionId: this.sessionId, dataBase64: Buffer.from(data, 'utf8').toString('base64') })
-      .catch(noop);
+      .input({ sessionId, dataBase64: Buffer.from(item.data, 'utf8').toString('base64') })
+      .catch((e: unknown) => {
+        // 다시 붙자마자(탭을 다시 열기 전에) 나가 core가 거절한 입력은 다음 snapshot 뒤에 다시 보낸다.
+        // 끊긴 연결에 나갔거나 시한이 지난 입력은 들어갔는지 알 수 없어 다시 보내지 않는다.
+        if (!(e instanceof CoreRequestError) || CLIENT_ERROR_KINDS.has(e.kind) || this.drawn || this.ended) return;
+        this.held.push(item);
+        this.held.sort((a, b) => a.n - b.n);
+      });
+  }
+
+  /**
+   * 끌어 놓은 파일을 core에 저장하고 입력에 넣을 경로를 돌려준다(spec/03 13.1절). 작업 폴더 안이면 상대 경로로 줄인다.
+   * 요청 한 줄이 core 상한을 넘으면 보내지 않고 'too-large'.
+   */
+  async saveAttachment(name: string, dataBase64: string): Promise<string | 'too-large'> {
+    const workspaceId = this.hub.api.workspace()?.workspaceId;
+    if (!workspaceId) throw new Error('워크스페이스가 없다');
+    const params = { workspaceId, name, dataBase64 };
+    if (attachmentTooLarge(params)) return 'too-large';
+    const { path: absPath } = await this.hub.api.attachment.save(params);
+    const rel = this.cwd ? path.relative(this.cwd, absPath) : '';
+    return rel && !rel.startsWith('..') && !path.isAbsolute(rel) ? rel : absPath;
   }
 
   /** 이 탭에 초점이 왔다. 이 화면이 크기 주인이 되고 core가 열람 시각을 남긴다(spec/03 7.3·7.5절). */
@@ -310,6 +434,8 @@ export class SessionTab {
   leave(detach = true): void {
     if (this.ended) return;
     this.ended = true;
+    this.stopRetry();
+    this.held = [];
     this.hub.remove(this);
     if (detach && this.sessionId) this.hub.api.session.detach({ sessionId: this.sessionId }).catch(noop);
   }
@@ -330,6 +456,8 @@ export class TabHub {
   private readonly tabs = new Map<string, SessionTab>();
   private listing: Promise<void> | null = null;
   private listAgain = false;
+  /** 다시 열기 간격(실패 횟수별). 시험이 바꾼다. */
+  retryDelay: (attempt: number) => number = openRetryDelay;
 
   constructor(readonly api: CoreApi) {}
 
@@ -480,6 +608,8 @@ export class ChatPanel implements TabView {
     panels.add(this);
     this.wirePanel();
     ChatPanel.track(this);
+    // 패널을 놓는 사이 세션이 지워졌다(복원·다시 열기 포함). 로딩 화면을 남기지 않는다.
+    if (tab.removed) this.close();
   }
 
   static async open(opts: OpenOptions): Promise<ChatPanel | undefined> {
@@ -727,6 +857,9 @@ export class ChatPanel implements TabView {
         case 'attachSave':
           void this.handleAttachSave(msg.reqId, msg.name, msg.base64);
           break;
+        case 'attachTooLarge':
+          warnAttachmentTooLarge(String(msg.name));
+          break;
         case 'input':
           this.tab.input(msg.data);
           break;
@@ -895,15 +1028,14 @@ export class ChatPanel implements TabView {
 
   // 끌어 놓은 파일을 core에 저장하고 돌려받은 경로를 입력에 넣게 한다(spec/03 13.1절).
   private async handleAttachSave(reqId: string, name: string, base64: string): Promise<void> {
-    const workspaceId = env?.hub.api.workspace()?.workspaceId;
     try {
-      if (!workspaceId) throw new Error('워크스페이스가 없다');
-      const { path: absPath } = await env!.hub.api.attachment.save({ workspaceId, name, dataBase64: base64 });
-      // 작업 폴더 안이면 상대 경로로 줄인다(@ 멘션 단축). 저장소가 프로젝트 밖이라 대개 절대 경로가 나간다.
-      const cwd = this.tab.cwd;
-      const rel = cwd ? path.relative(cwd, absPath) : '';
-      const insertPath = rel && !rel.startsWith('..') && !path.isAbsolute(rel) ? rel : absPath;
-      output.log(`attachment saved: ${absPath} → "${insertPath}"`);
+      const insertPath = await this.tab.saveAttachment(name, base64);
+      if (insertPath === 'too-large') {
+        warnAttachmentTooLarge(name);
+        void this.panel.webview.postMessage({ type: 'attachSaved', reqId, path: null });
+        return;
+      }
+      output.log(`attachment saved: "${insertPath}"`);
       void this.panel.webview.postMessage({ type: 'attachSaved', reqId, path: insertPath });
     } catch (err) {
       output.warn(`attachment save failed: ${errorText(err)}`);
@@ -1635,6 +1767,12 @@ export class ChatPanel implements TabView {
       if (dt.files && paths.size === 0) {
         for (let i = 0; i < dt.files.length; i++) {
           const f = dt.files[i];
+          // core가 받는 한 줄에 들지 않는 파일은 읽지 않는다. 호스트가 이유를 알린다.
+          if (f.size > MAX_ATTACHMENT_BYTES) {
+            failed++;
+            vscode.postMessage({ type: 'attachTooLarge', name: f.name });
+            continue;
+          }
           pending.push(new Promise((resolve) => {
             const reader = new FileReader();
             reader.onload = () => {
@@ -1824,6 +1962,10 @@ export class ChatPanel implements TabView {
       toggleModelPanel(false);
     });
 
+    ${TERM_QUEUE_JS}
+    const termQueue = createTermQueue(term);
+    const MAX_ATTACHMENT_BYTES = ${MAX_ATTACHMENT_BYTES};
+
     // PTY 출력은 base64 바이트다. 바이트 그대로 넘기면 xterm이 조각 사이에 걸친 UTF-8 글자를 이어 읽는다.
     function b64ToBytes(s) {
       const bin = atob(s);
@@ -1839,19 +1981,23 @@ export class ChatPanel implements TabView {
     window.addEventListener('message', (e) => {
       const msg = e.data;
       if (msg.type === 'snapshot') {
-        // snapshot은 그 시점 화면 전체다. PTY 크기로 맞추고 지운 뒤 그린다. 출력이 있었던 세션이면 부팅 대기 화면을 거둔다.
-        setPtySize(msg.cols, msg.rows);
-        term.reset();
-        term.write(b64ToBytes(msg.data));
+        // snapshot은 그 시점 화면 전체다. 앞 출력이 다 해석된 뒤 지우고 snapshot의 크기로 맞춘 다음 그린다.
+        // 출력이 있었던 세션이면 부팅 대기 화면을 거둔다.
+        const bytes = b64ToBytes(msg.data);
+        termQueue.sync(() => {
+          term.reset();
+          setPtySize(msg.cols, msg.rows);
+        });
+        termQueue.write(bytes);
         if (msg.seq > 0) hideLoading();
       } else if (msg.type === 'output') {
         hideLoading();
-        term.write(b64ToBytes(msg.data));
+        termQueue.write(b64ToBytes(msg.data));
       } else if (msg.type === 'text') {
         hideLoading();
-        term.write(msg.data);
+        termQueue.write(msg.data);
       } else if (msg.type === 'size') {
-        setPtySize(msg.cols, msg.rows);
+        termQueue.sync(() => setPtySize(msg.cols, msg.rows));
       } else if (msg.type === 'state') {
         vscode.setState(msg.state);
         ownSessionId = msg.state.sessionId;
@@ -1884,6 +2030,13 @@ function escapeHtml(s: string): string {
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;')
     .replace(/'/g, '&#39;');
+}
+
+function warnAttachmentTooLarge(name: string): void {
+  const limitMb = (Math.floor((MAX_ATTACHMENT_BYTES / 1024 / 1024) * 10) / 10).toString();
+  void vscode.window.showWarningMessage(
+    vscode.l10n.t('AgentBridge: "{0}" is too large to attach. Files up to {1} MB can be attached.', name, limitMb),
+  );
 }
 
 // ─── 등록 ───

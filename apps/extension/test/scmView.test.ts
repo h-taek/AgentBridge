@@ -12,6 +12,7 @@ let opened: string[] = [];
 let closed: unknown[] = [];
 let repositories: Array<{ rootUri: { fsPath: string } }> = [];
 let openThrows = false;
+let closeThrows = false;
 
 const api = {
   state: 'initialized',
@@ -35,6 +36,7 @@ describe('scmView', () => {
     closed = [];
     repositories = [];
     openThrows = false;
+    closeThrows = false;
     (vscode.extensions as { getExtension: (id: string) => unknown }).getExtension = () => ({
       isActive: true,
       exports: { getAPI: () => api },
@@ -43,7 +45,10 @@ describe('scmView', () => {
     (
       vscode.commands as unknown as { executeCommand: (...a: unknown[]) => Promise<unknown> }
     ).executeCommand = async (...args: unknown[]) => {
-      if (args[0] === 'git.close') closed.push(args[1]);
+      if (args[0] === 'git.close') {
+        if (closeThrows) throw new Error('닫을 수 없다');
+        closed.push(args[1]);
+      }
       return undefined;
     };
   });
@@ -93,6 +98,23 @@ describe('scmView', () => {
         { sessionId: 'main', model: 'claude', cwd: '/tmp/ws' } as SessionListItem,
       ]);
       assert.deepEqual(opened, [TREE]);
+    });
+
+    it('등록이 실패하면 다음 목록에서 다시 등록한다', async () => {
+      openThrows = true;
+      await syncIsolatedTrees([sub('golden-gate', TREE)]);
+      openThrows = false;
+      await syncIsolatedTrees([sub('golden-gate', TREE)]);
+      assert.deepEqual(opened, [TREE]);
+    });
+
+    it('해제가 실패하면 다음 목록에서 다시 해제한다', async () => {
+      await syncIsolatedTrees([sub('golden-gate', TREE)]);
+      closeThrows = true;
+      await syncIsolatedTrees([]);
+      closeThrows = false;
+      await syncIsolatedTrees([]);
+      assert.equal(closed.length, 1);
     });
 
     it('정리되어 목록에서 빠지거나 cleanedAt이 붙으면 뗀다', async () => {
