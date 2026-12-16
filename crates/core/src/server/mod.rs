@@ -462,8 +462,13 @@ pub fn register(r: &mut Registry) {
     r.handle::<methods::CorePing, _, _>(|_ctx, _p| async move { Ok(Empty {}) });
     r.handle::<methods::CoreReplace, _, _>(|ctx, p| async move {
         ctx.core.try_replace(p.expected_sessions)?;
+        // Closing으로 넘어간 순간부터 종료를 보장한다. 답을 먼저 넣고, 넣지 못했어도(연결이 끊겼거나 줄이 꽉 찼다) 내려간다
+        // (after_reply는 답을 못 넣으면 버려지므로 쓰지 않는다).
+        if let Err(e) = ctx.core.reply_now(&ctx, &Empty {}) {
+            tracing::warn!("core.replace 답을 넣지 못했다: {e} — 그대로 내려간다");
+        }
         let core = ctx.core.clone();
-        ctx.after_reply(async move { core.finish_shutdown(CloseReason::Replace).await });
+        tokio::spawn(async move { core.finish_shutdown(CloseReason::Replace).await });
         Ok(Empty {})
     });
     r.handle::<methods::NoticeAction, _, _>(|ctx, p| async move {

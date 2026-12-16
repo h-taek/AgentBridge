@@ -1504,3 +1504,105 @@ async fn after_reply_skipped_when_reply_not_queued() {
 async fn direct_snapshot_reply_to_closed_connection_fails() {
     reply_to_closed_connection(true).await;
 }
+
+// ─── 묶음 A 수정 라운드 1 ───
+
+/// 연결 전체 상한(server/conn.rs `CONN_LIMIT`, 16MiB 답 하나 + 여유).
+const CONN_LIMIT: usize = 32 * 1024 * 1024;
+
+/// 그 화면의 보낼 줄이 연결 전체 상한에서 `room`바이트만 남게 제어 이벤트(알림) 둘을 넣는다. 화면이 읽지 않으면 줄이
+/// 빠지지 않는다(쓰는 중인 줄도 상한에 든다).
+fn fill_outbox(t: &TestCore, host: &str, room: usize) {
+    use agentbridge_core::protocol::codec::encode_event;
+    use agentbridge_core::protocol::{NoticeEvent, NoticeKind};
+    let notice = |n: usize| {
+        Event::Notice(NoticeEvent {
+            notice_id: "notice-fill".into(),
+            kind: NoticeKind::RefineFailed,
+            harness: None,
+            message: "x".repeat(n),
+            actions: None,
+        })
+    };
+    let overhead = encode_event(&notice(0)).unwrap().len();
+    let first = MAX_LINE_BYTES - overhead;
+    let second = CONN_LIMIT - room - MAX_LINE_BYTES - overhead;
+    for n in [first, second] {
+        assert!(t.core.emit_to(host, notice(n)), "알림을 넣지 못했다");
+    }
+}
+
+// 잡는 결함(묶음 A 수정 1): 교체를 수락해 Closing으로 넘어간 뒤 답이 연결 큐에 들어가지 못하면(화면이 끊기거나 줄이 꽉
+// 참) 종료를 after_reply와 함께 버려, core가 Closing에 멈춘 채 소켓·core.lock을 남긴다.
+#[tokio::test]
+async fn replace_shuts_down_even_if_reply_is_not_queued() {
+    let t = TestCore::start().await;
+    let mut h = t.host().await;
+    let host = h.host_id.clone().unwrap();
+    fill_outbox(&t, &host, 10);
+    h.send_raw(
+        b"{\"jsonrpc\":\"2.0\",\"id\":5,\"method\":\"core.replace\",\"params\":{\"expectedSessions\":0}}\n",
+    )
+    .await
+    .unwrap();
+    tokio::time::timeout(Duration::from_secs(15), t.core.wait_stopped())
+        .await
+        .expect("교체를 수락했는데 내려가지 않았다");
+    assert!(!t.sock().exists(), "소켓이 남았다");
+}
+
+// 잡는 결함(묶음 A 수정 4): 내려가는 중(Closing)에 넘침 처리기가 실패하면 연결을 닫아, 줄에 든 `core.closing`이 화면에
+// 닿지 않는다.
+#[tokio::test]
+async fn overflow_failure_while_closing_keeps_closing_event() {
+    let entered = Arc::new(tokio::sync::Notify::new());
+    let gate = Arc::new(tokio::sync::Notify::new());
+    let (e2, g2) = (entered.clone(), gate.clone());
+    let t = TestCore::start_with(move |r| {
+        r.on_host_overflow(move |_core, _h, _epoch| {
+            let (entered, gate) = (e2.clone(), g2.clone());
+            async move {
+                entered.notify_one();
+                gate.notified().await;
+                Err(agentbridge_core::CoreError::failed("resync 실패"))
+            }
+        });
+    })
+    .await;
+    let mut h = t.host().await;
+    let host = h.host_id.clone().unwrap();
+    // 쓰기 작업이 첫 출력을 꺼내 쓰다가 막히게 한다(화면이 읽지 않는다). 뒤에 넣을 core.closing은 그 뒤에 선다.
+    t.core.emit_to(&host, output(0));
+    for _ in 0..10 {
+        tokio::task::yield_now().await;
+    }
+    flood(&t, &host, 1);
+    entered.notified().await;
+    let core = t.core.clone();
+    let shutdown = tokio::spawn(async move {
+        core.shutdown(agentbridge_core::protocol::CloseReason::Idle)
+            .await
+    });
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    while !t.core.is_closing() {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "내려가기가 시작되지 않았다"
+        );
+        tokio::task::yield_now().await;
+    }
+    gate.notify_one();
+    // 처리기 실패의 뒤처리(닫을지 판정)가 끝나 수락 작업이 0이 되면 내려가기가 화면 목록을 비운다. 그때까지 읽지 않는다
+    // (읽으면 닫히기 전에 core.closing이 먼저 나갈 수 있다).
+    wait_hosts(&t, 0).await;
+    let mut saw_closing = false;
+    tokio::time::timeout(Duration::from_secs(15), async {
+        while let Some(v) = h.read_line().await {
+            saw_closing |= v["method"] == "core.closing";
+        }
+    })
+    .await
+    .expect("연결이 끝나지 않았다");
+    assert!(saw_closing, "core.closing이 화면에 닿지 않았다");
+    shutdown.await.unwrap();
+}

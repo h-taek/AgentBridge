@@ -49,14 +49,15 @@ fn repo_of(workspace_dir: &Path) -> Option<PathBuf> {
         .map(PathBuf::from)
 }
 
-/// 프로젝트 기억 폴더를 다른 키 자리로 옮긴 횟수. 옮기는 쪽이 기억 줄 안에서 올린다(경로 키 → origin 키 이전, 이어받기의
-/// 경로 키 이동). 키를 기억 줄 밖에서 조회한 쪽은 줄 안에서 이 값이 조회 전과 같은지 보고, 다르면 다시 조회한다.
+/// 프로젝트 기억 폴더 자리가 바뀐 횟수: 다른 키 자리로 옮겼거나(경로 키 → origin 키 이전, 이어받기의 경로 키 이동) 키
+/// 자리를 처음 만들었다. 바꾼 쪽이 기억 줄 안에서 올린다. 키를 기억 줄 밖에서 조회한 쪽은 줄 안에서 이 값이 조회 전과 같은지
+/// 보고, 다르면 다시 조회한다(조회와 줄 사이에 다른 키의 자리가 생겼거나 옮겨졌으면 낡은 키로 쓰지 않는다).
 /// 프로세스 하나에 core가 하나라 전역으로 둔다(시험에서 core 여럿이 같이 돌면 한 번 더 조회할 뿐이다).
-static PROJECT_MOVES: AtomicU64 = AtomicU64::new(0);
+static PROJECT_DIRS_CHANGED: AtomicU64 = AtomicU64::new(0);
 
-/// 기억 줄 안에서 프로젝트 기억 폴더를 다른 키 자리로 옮겼다.
-pub(crate) fn note_project_moved() {
-    PROJECT_MOVES.fetch_add(1, Ordering::SeqCst);
+/// 기억 줄 안에서 프로젝트 기억 폴더를 다른 키 자리로 옮겼거나 키 자리를 처음 만들었다.
+pub(crate) fn note_project_dir_changed() {
+    PROJECT_DIRS_CHANGED.fetch_add(1, Ordering::SeqCst);
 }
 
 /// 줄 밖 조회를 몇 번까지 하는가. 그동안 위치·키 상태가 계속 바뀌면 마지막에는 줄 안에서 조회한다(반드시 끝난다).
@@ -79,7 +80,7 @@ fn settle_project_in_lane(
     let adopted = !readonly
         && git_remote::adopt_path_keyed_project(&paths.projects_dir(), repo, &remote.profile_id);
     if adopted {
-        note_project_moved();
+        note_project_dir_changed();
         if let Err(e) = migrate::retarget_journals(paths, &path_side, &remote) {
             tracing::warn!("memory: 이전 저널의 프로젝트 자리를 고치지 못했다: {e}");
         }
@@ -94,7 +95,7 @@ fn settle_project_in_lane(
 /// 프로젝트 자리를 정하고 같은 기억 줄 안에서 `f`를 한다. 저장소 경로는 `repo_of_now`가 준다(없으면 프로젝트 자리 없음).
 ///
 /// 키 조회(git config, 최대 3초)는 기억 줄 밖에서 한다. 줄 안에서는 조회에 쓴 저장소 경로(`repo_of_now`를 다시 부른 값)와
-/// 키 상태(`PROJECT_MOVES`)가 그대로인지 보고, 바뀌었으면 줄을 놓고 다시 조회한다. 그대로면 이전·`f`를 같은 줄 안에서 하므로
+/// 키 상태(`PROJECT_DIRS_CHANGED`)가 그대로인지 보고, 바뀌었으면 줄을 놓고 다시 조회한다. 그대로면 이전·`f`를 같은 줄 안에서 하므로
 /// 그사이 다른 작업이 프로필을 옮기지 못한다. 옮겼으면 `memory.changed`.
 async fn with_project<T, F, Fut>(
     core: &Core,
@@ -112,7 +113,7 @@ where
     for attempt in 1..=KEY_LOOKUP_TRIES {
         let in_lane_lookup = attempt == KEY_LOOKUP_TRIES;
         let repo = repo_of_now();
-        let moves = PROJECT_MOVES.load(Ordering::SeqCst);
+        let changes = PROJECT_DIRS_CHANGED.load(Ordering::SeqCst);
         let key = match &repo {
             Some(r) if !in_lane_lookup => Some(git_remote::resolve_project_profile_key(r).await),
             _ => None,
@@ -127,7 +128,9 @@ where
                     };
                     (repo, key)
                 } else {
-                    if repo_of_now() != repo || PROJECT_MOVES.load(Ordering::SeqCst) != moves {
+                    if repo_of_now() != repo
+                        || PROJECT_DIRS_CHANGED.load(Ordering::SeqCst) != changes
+                    {
                         return None;
                     }
                     (repo, key)
@@ -139,8 +142,17 @@ where
                     }
                     _ => (None, false),
                 };
+                // 이 작업이 키 자리를 처음 만들면(첫 기억 쓰기 등) 줄 밖에서 조회 중인 다른 작업이 다시 조회하게 한다.
+                let created_from = project
+                    .as_ref()
+                    .filter(|s| !s.dir(&paths).exists())
+                    .cloned();
                 let f = f.take().expect("f는 자리를 정한 한 번만 부른다");
-                Some((f(paths.clone(), project).await, adopted))
+                let out = f(paths.clone(), project).await;
+                if created_from.is_some_and(|s| s.dir(&paths).exists()) {
+                    note_project_dir_changed();
+                }
+                Some((out, adopted))
             })
             .await?;
         if let Some((out, adopted)) = done {

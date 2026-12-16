@@ -776,3 +776,49 @@ async fn moved_workspace_path_is_rechecked_in_the_lane() {
     drop(writer);
     assert_eq!(names_of(reader.await.unwrap()), ["moved"]);
 }
+
+// 잡는 결함(묶음 A 수정 3): 빈 프로젝트에서 첫 쓰기 A가 origin 없음(경로 키)으로 조회한 직후, origin이 생기고 둘째 쓰기 B가
+// origin 키 폴더를 처음 만든다. 줄 안 재확인이 키 폴더의 최초 생성을 보지 못하면 A가 옛 경로 키 자리에 써서 두 자리로
+// 갈리고, 이후 자동 이전도 되지 않는다(origin 키 자리가 이미 있다).
+#[tokio::test(flavor = "multi_thread")]
+async fn first_origin_key_folder_is_seen_by_the_recheck() {
+    let tmp = tempfile::tempdir().unwrap();
+    let core = core_in(&tmp.path().join("home"));
+    let repo = tmp.path().join("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    git(&repo, &["init", "-q"]);
+    let ws = core.paths().workspace_dir("repo-1234");
+    std::fs::create_dir_all(&ws).unwrap();
+    std::fs::write(
+        ws.join("workspace.json"),
+        json!({ "workspacePath": repo, "sessions": [{ "sessionId": "main" }] }).to_string(),
+    )
+    .unwrap();
+    let path_side = Side::project(crate::git_remote::profile_id_for_path(&repo));
+    let caller = WriteCaller {
+        workspace_dir: ws.clone(),
+        session_id: Some("main".into()),
+    };
+    let fifo = block_git_config(&repo);
+    let first = {
+        let (core, caller) = (core.clone(), caller.clone());
+        tokio::spawn(
+            async move { write::write(&core, &caller, add(Some("project"), "first")).await },
+        )
+    };
+    let writer = git_stuck_on(fifo).await;
+    swap_in_origin(&repo);
+    write::write(&core, &caller, add(Some("project"), "second"))
+        .await
+        .unwrap();
+    drop(writer);
+    first.await.unwrap().unwrap();
+    assert_eq!(
+        names_of(super::list_for_cli(&core, &ws, MemoryScope::Project).await),
+        ["first", "second"]
+    );
+    assert!(
+        !path_side.dir(core.paths()).exists(),
+        "옛 경로 키 자리에 썼다"
+    );
+}

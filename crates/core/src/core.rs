@@ -914,8 +914,12 @@ impl Core {
             };
             // 그 사이 다음 세대가 시작됐으면 그 처리기에 맡긴다(앞 세대의 늦은 실패로 닫지 않는다). 세대 비교와 닫기는 보낼 줄의
             // 같은 잠금 안이라 비교 뒤에 다음 세대가 끼어들지 못한다.
+            // 내려가는 중이면 닫지 않는다(종료가 `core.closing`과 남은 줄을 쓰는 중이다). Running 확인과 닫기는 수명 잠금 안에서.
             if failed {
-                conn.kill_if_epoch(epoch);
+                let life = core.0.life.lock().expect("life");
+                if life.phase == Phase::Running {
+                    conn.kill_if_epoch(epoch);
+                }
             }
         });
     }
@@ -982,6 +986,17 @@ impl Core {
                 Err(crate::protocol::codec::reply_too_large())
             }
         }
+    }
+
+    /// 처리기가 성공 답을 직접 넣는다(`reply_snapshot_and_resume`에서 넘침 풀기를 뺀 것). 답이 보낼 줄에 들어갔으면 `Ok`,
+    /// 연결이 닫혀 못 넣었거나 이미 답했으면 `Err`. 답이 성패와 상관없이 해야 할 일(교체의 내려가기)을 답 뒤에 이어 갈 때 쓴다.
+    pub fn reply_now<T: serde::Serialize>(
+        &self,
+        ctx: &crate::registry::Ctx,
+        result: &T,
+    ) -> Result<(), CoreError> {
+        self.reply_snapshot_and_resume(ctx, None, result)
+            .map(|_| ())
     }
 
     fn encode(ev: &Event) -> Option<(Vec<u8>, bool)> {

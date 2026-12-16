@@ -113,17 +113,17 @@ pub fn valid_session_id(id: &str) -> bool {
 }
 
 /// `agent check --wait --for <초>`의 기다림 초. `--for`가 없으면 `None`.
-/// 1 이상의 정수이고, CLI 시한(초 + 10)을 나타낼 수 있어야 한다. 아니면 인자 오류 문구. CLI 시한과 core 처리기가 함께 쓴다.
+/// 값이 없거나 다음이 `--`로 시작하면 `--for에 값이 없다`. 값은 1 이상의 정수이고, CLI 시한(초 + 10)을 나타낼 수 있어야
+/// 한다. 아니면 `--for에는 1 이상의 정수가 온다`(spec/02 4.1절). CLI 시한과 core 처리기가 함께 쓴다.
 pub fn wait_for_secs(argv: &[String]) -> Result<Option<u64>, String> {
     let Some(i) = argv.iter().position(|a| a == "--for") else {
         return Ok(None);
     };
+    let Some(v) = argv.get(i + 1).filter(|v| !v.starts_with("--")) else {
+        return Err("--for에 값이 없다".to_owned());
+    };
     let bad = || "--for에는 1 이상의 정수가 온다".to_owned();
-    let n = argv
-        .get(i + 1)
-        .and_then(|v| v.parse::<u64>().ok())
-        .filter(|n| *n >= 1)
-        .ok_or_else(bad)?;
+    let n = v.parse::<u64>().ok().filter(|n| *n >= 1).ok_or_else(bad)?;
     // 시한(초 + 10)이 Duration·시각 계산에서 넘치지 않는 범위(약 31년).
     if n > 1_000_000_000 {
         return Err(bad());

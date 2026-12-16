@@ -295,7 +295,7 @@ async fn finish(f: Finish<'_>) -> TakeoverResult {
                     }
                     std::fs::rename(&from, &to).map_err(|e| e.to_string())?;
                     // 줄 밖에서 키를 조회한 기억 작업이 줄 안에서 다시 조회하게 한다.
-                    crate::memory::note_project_moved();
+                    crate::memory::note_project_dir_changed();
                     // 끝나지 않은 기억 이전 저널이 옛 키를 가리키면 새 자리로 돌린다(같은 기억 줄 안). 실패해도 이동은 끝났으니 이어간다.
                     if let Err(e) = crate::memory::migrate::retarget_journals(
                         f.paths,
@@ -365,6 +365,17 @@ enum Plan {
     Move(Vec<WorkspaceListEntry>),
 }
 
+/// 새 id 자리의 기록이 이 폴더의 경로·표지 그대로다(정상 재등록, 이어받을 것이 없다).
+fn is_steady(paths: &Paths, folder_str: &str, new_id: &str, mark: &FolderMark) -> bool {
+    read_raw(&paths.workspace_json(new_id)).is_ok_and(|m| {
+        let mk: Option<FolderMark> = m
+            .get("folderMark")
+            .and_then(|v| serde_json::from_value(v.clone()).ok());
+        is_same_path(m.get("workspacePath").and_then(Value::as_str), folder_str)
+            && same_mark(&mk, mark)
+    })
+}
+
 fn plan(paths: &Paths, folder_str: &str, new_id: &str, mark: &FolderMark) -> Plan {
     let new_meta = paths.workspace_json(new_id);
     if new_meta.exists() {
@@ -411,8 +422,9 @@ fn plan(paths: &Paths, folder_str: &str, new_id: &str, mark: &FolderMark) -> Pla
 /// 새 폴더(`folder`, 정규화된 경로)로 열 때 옛 워크스페이스 기록을 이어받는다.
 /// 새 id의 워크스페이스 줄 안에서 부른다.
 ///
-/// 이어받을 것이 없으면(`Plan::Nothing`) 전역 직렬화를 잡지 않고 바로 끝낸다 — 무관한 폴더의 등록이 다른 폴더의 이어받기를
-/// 기다리지 않는다. 이어받을 것이 있으면 직렬화를 잡고 그 안에서 처음부터 다시 판정한다(그사이 다른 이어받기가 끝냈을 수 있다).
+/// 새 id 자리의 기록이 이 폴더의 경로·표지 그대로인 정상 재등록이면 전역 직렬화를 잡지 않고 바로 끝낸다 — 무관한 폴더의
+/// 재등록이 다른 폴더의 이어받기를 기다리지 않는다. 그 밖(기록이 없는 새 폴더의 후보 찾기 포함)은 직렬화 안에서 판정한다:
+/// 진행 중인 이어받기의 중간 상태를 보고 '후보 없음'을 확정하면 같은 폴더의 다음 이동이 빈 기록을 만든다.
 pub async fn take_over_renamed_workspace(
     paths: &Paths,
     folder: &Path,
@@ -423,7 +435,7 @@ pub async fn take_over_renamed_workspace(
     let Some(mark) = deps.read_folder_mark(folder) else {
         return TakeoverResult::None;
     };
-    if matches!(plan(paths, &folder_str, &new_id, &mark), Plan::Nothing) {
+    if is_steady(paths, &folder_str, &new_id, &mark) {
         return TakeoverResult::None;
     }
     let _serial = TAKEOVER_SERIAL.lock().await;
@@ -757,10 +769,12 @@ mod tests {
         assert_eq!(deps.calls.load(std::sync::atomic::Ordering::SeqCst), 1);
     }
 
-    // 잡는 결함(묶음 A 5): 다른 폴더의 이어받기가 도는 동안(전역 직렬화를 쥐고 worktree 복구 중) 이어받을 것이 없는 등록 —
-    // 기록 경로가 그대로인 폴더, 기록도 후보도 없는 새 폴더 — 까지 그 이어받기가 끝나기를 기다린다.
+    // 잡는 결함(묶음 A 5): 다른 폴더의 이어받기가 도는 동안(전역 직렬화를 쥐고 worktree 복구 중) 기록 경로·표지가 그대로인
+    // 정상 재등록까지 그 이어받기가 끝나기를 기다린다.
+    // 잡는 결함(묶음 A 수정 2): 기록이 없는 새 폴더의 '후보 없음'을 직렬화 밖에서 확정해, 진행 중 이어받기와 겹친 같은 폴더의
+    // 다음 이동 등록이 후보를 놓치고 빈 기록을 만든다. 새 폴더는 진행 중 이어받기가 끝난 뒤에 판정한다.
     #[tokio::test]
-    async fn unrelated_registration_does_not_wait_for_takeover() {
+    async fn only_steady_registration_skips_the_takeover_serial() {
         let home = tempfile::tempdir().unwrap();
         let work = tempfile::tempdir().unwrap();
         let (paths, old, old_id) = seeded(home.path(), &work.path().join("old"));
@@ -774,27 +788,46 @@ mod tests {
             calls: Default::default(),
             release: tokio::sync::Notify::new(),
         });
+        // 끝난 순서(0부터).
+        let order = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let t1 = {
-            let (paths, new, deps) = (paths.clone(), new.clone(), deps.clone());
+            let (paths, new, deps, order) =
+                (paths.clone(), new.clone(), deps.clone(), order.clone());
             tokio::spawn(async move {
-                take_over_renamed_workspace(&paths, Path::new(&new), &*deps).await
+                let r = take_over_renamed_workspace(&paths, Path::new(&new), &*deps).await;
+                (r, order.fetch_add(1, std::sync::atomic::Ordering::SeqCst))
             })
         };
         while deps.calls.load(std::sync::atomic::Ordering::SeqCst) == 0 {
             tokio::time::sleep(std::time::Duration::from_millis(5)).await;
         }
-        for folder in [&steady, &fresh] {
-            let r = tokio::time::timeout(
-                std::time::Duration::from_secs(10),
-                take_over_renamed_workspace(&paths, Path::new(folder), &fake(false)),
-            )
-            .await
-            .unwrap_or_else(|_| panic!("{folder}의 등록이 진행 중인 이어받기를 기다렸다"));
-            assert_eq!(r, TakeoverResult::None);
+        let r = tokio::time::timeout(
+            std::time::Duration::from_secs(10),
+            take_over_renamed_workspace(&paths, Path::new(&steady), &fake(false)),
+        )
+        .await
+        .expect("정상 재등록이 진행 중인 이어받기를 기다렸다");
+        assert_eq!(r, TakeoverResult::None);
+        let t2 = {
+            let (paths, fresh, order) = (paths.clone(), fresh.clone(), order.clone());
+            tokio::spawn(async move {
+                let r = take_over_renamed_workspace(&paths, Path::new(&fresh), &fake(false)).await;
+                (r, order.fetch_add(1, std::sync::atomic::Ordering::SeqCst))
+            })
+        };
+        // 직렬화 밖에서 판정한다면 새 폴더 등록은 여기서 끝난다(이 시험은 단일 스레드 런타임이라 차례를 넘겨야 돈다).
+        for _ in 0..10 {
+            tokio::task::yield_now().await;
         }
-        assert!(!t1.is_finished());
         deps.release.notify_one();
-        assert!(matches!(t1.await.unwrap(), TakeoverResult::TookOver { .. }));
+        let (r1, o1) = t1.await.unwrap();
+        let (r2, o2) = t2.await.unwrap();
+        assert!(matches!(r1, TakeoverResult::TookOver { .. }), "{r1:?}");
+        assert_eq!(r2, TakeoverResult::None);
+        assert!(
+            o1 < o2,
+            "새 폴더 등록이 진행 중인 이어받기보다 먼저 판정을 끝냈다"
+        );
     }
 
     // 잡는 결함(재검토 2-1): A→B→C로 옮길 때 중간 폴더(B 이름)의 메타가 아직 옛 id(A)를 적고 있으면, 후보 id로 경로를 만들어

@@ -224,7 +224,7 @@ async fn session_end_records_tail_and_moves_cursor() {
         .turn_ended(r.core.clone(), t.clone(), stop(&r.transcript, true))
         .await
         .unwrap();
-    tokio::time::sleep(Duration::from_millis(120)).await;
+    assert!(scheduled_reads_done(&r, "s1").await);
     let turns = r.core.paths().turns_jsonl("w1");
     assert!(
         ids(&turns).is_empty(),
@@ -244,7 +244,7 @@ async fn session_end_records_tail_and_moves_cursor() {
         .turn_ended(r.core.clone(), t, stop(&r.transcript, true))
         .await
         .unwrap();
-    tokio::time::sleep(Duration::from_millis(150)).await;
+    assert!(scheduled_reads_done(&r, "s1").await);
     assert!(ids(&turns).is_empty());
 }
 
@@ -424,7 +424,7 @@ async fn agy_old_stop_does_not_close_next_turn() {
         .turn_ended(r.core.clone(), t.clone(), late)
         .await
         .unwrap();
-    tokio::time::sleep(Duration::from_millis(350)).await;
+    assert!(scheduled_reads_done(&r, "s1").await);
     assert_eq!(ids(&turns), ["agy:s1#0"], "다음 턴을 앞 신호로 닫았다");
     // 그 턴 자신의 종료 신호가 오면 닫는다.
     r.rec

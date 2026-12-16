@@ -65,6 +65,24 @@ fn identity_and_connection_failures() {
         String::from_utf8_lossy(&out.stderr),
         "agentbridge: --for에는 1 이상의 정수가 온다\n"
     );
+    // 값이 없거나 다음이 `--`로 시작하면 값 없음 문구다(spec/02 4.1절).
+    for argv in [
+        ["agent", "check", "--wait", "--for"].as_slice(),
+        ["agent", "check", "--for", "--wait"].as_slice(),
+    ] {
+        let out = common::command(h)
+            .args(argv)
+            .env("AGENTBRIDGE_WS_DIR", &ws)
+            .env("AGENTBRIDGE_WS_SESSION", "s1")
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(2), "{argv:?}");
+        assert_eq!(
+            String::from_utf8_lossy(&out.stderr),
+            "agentbridge: --for에 값이 없다\n",
+            "{argv:?}"
+        );
+    }
 
     let out = common::command(h)
         .arg("context")
