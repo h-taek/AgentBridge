@@ -7,6 +7,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use agentbridge_core::contracts::{OutputChunk, PtyHandle, PtyHost, SpawnPlan, SubscriptionEvent};
+use agentbridge_core::error::{CoreError, ErrorKind};
 use agentbridge_core::pty_host::PortablePtyHost;
 use agentbridge_core::types::SessionKind;
 
@@ -27,6 +28,10 @@ struct Spawned {
 }
 
 fn spawn(script: &str, cols: u16, rows: u16) -> Spawned {
+    try_spawn(script, cols, rows).unwrap_or_else(|e| panic!("띄우지 못했다: {e:?}"))
+}
+
+fn try_spawn(script: &str, cols: u16, rows: u16) -> Result<Spawned, CoreError> {
     let tmp = tempfile::tempdir().unwrap();
     let cwd = tmp.path().join("work");
     let session = tmp.path().join("session");
@@ -41,25 +46,23 @@ fn spawn(script: &str, cols: u16, rows: u16) -> Spawned {
             signal_log.to_string_lossy().into_owned(),
         ),
     ]);
-    let handle = PortablePtyHost
-        .spawn(SpawnPlan {
-            program: PathBuf::from("/bin/sh"),
-            args: vec![fake_child(script)],
-            env,
-            cwd: cwd.clone(),
-            cols,
-            rows,
-            kind: SessionKind::Shell,
-            replay_dir: session.clone(),
-        })
-        .unwrap();
-    Spawned {
+    let handle = PortablePtyHost.spawn(SpawnPlan {
+        program: PathBuf::from("/bin/sh"),
+        args: vec![fake_child(script)],
+        env,
+        cwd: cwd.clone(),
+        cols,
+        rows,
+        kind: SessionKind::Shell,
+        replay_dir: session.clone(),
+    })?;
+    Ok(Spawned {
         _tmp: tmp,
         cwd,
         session,
         signal_log,
         handle,
-    }
+    })
 }
 
 /// 화면에 글이 보일 때까지 기다린다.
@@ -291,4 +294,18 @@ fn core_killed_child_gets_sighup() {
         std::thread::sleep(Duration::from_millis(20));
     }
     assert_eq!(std::fs::read_to_string(&log).unwrap(), "HUP\n");
+}
+
+// 잡는 결함: 크기 0(화면이 아직 그려지지 않은 웹뷰가 보낸 값)으로 띄우면 가상 터미널이 패닉해 core가 죽거나, 자식만 떠서 남는다.
+// 기존 시험이 못 잡는 이유: 다른 시험은 모두 양의 크기로 띄운다.
+// 기대값 출처: 검토 #1(자식을 띄우기 전에 `invalid`로 거절).
+// 경우: 폭 0, 높이 0(가상 터미널이 패닉하는 자리가 다르다).
+#[test]
+fn zero_size_is_rejected_before_spawning() {
+    for (cols, rows) in [(0, 10), (40, 0)] {
+        match try_spawn("stream.sh", cols, rows) {
+            Err(e) => assert_eq!(e.kind, ErrorKind::Invalid, "{cols}x{rows}"),
+            Ok(s) => panic!("{cols}x{rows}가 pid {}로 떴다", s.handle.pid()),
+        }
+    }
 }

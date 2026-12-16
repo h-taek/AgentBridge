@@ -153,7 +153,8 @@ pub(crate) mod tests {
                 if cell.is_wide_continuation() {
                     continue;
                 }
-                let text = if cell.has_contents() {
+                // 폭을 줄여 끝 칸에 걸친 전각 글자는 그 폭의 터미널에 그릴 수 없다. 빈칸으로 본다(속성은 남는다).
+                let text = if cell.has_contents() && !(cell.is_wide() && c + 1 == cols) {
                     cell.contents()
                 } else {
                     " "
@@ -314,6 +315,46 @@ pub(crate) mod tests {
         steps.push(Step::Out(b"after resize\r\nshort"));
         steps.push(Step::Out(b"\r\nmore\r\nlines\r\n\x1b[45mend"));
         check_resume("크기 바꾼 뒤", 20, 6, &steps, 17);
+        // 7. 폭을 줄여 끝 칸에 전각 글자가 걸친 줄(스크롤백·보이는 줄): 그 글자 때문에 줄이 넘어가거나 더 밀려 올라가지 않아야 한다.
+        let wide: Vec<Vec<u8>> = (0..8)
+            .map(|k| format!("{k}123456789a가나\r\n").into_bytes())
+            .collect();
+        let mut steps: Vec<Step> = wide.iter().map(|l| Step::Out(l)).collect();
+        steps.push(Step::Resize(12, 4));
+        steps.push(Step::Out(b"\x1b[1;1Htop"));
+        check_resume("끝 칸 전각", 20, 4, &steps, 9);
+    }
+
+    // 잡는 결함: 대체 화면이 켜진 채 붙은 화면(xterm)에서 `?1049l`로 돌아올 때 기본 화면의 속성·원점 모드가 틀린다.
+    //   xterm은 `?1049h`가 그 순간의 속성을 기본 화면 몫으로 저장하고, 원점 모드는 화면 구분 없이 하나라서, 스냅숏이 기본
+    //   화면을 그린 마지막 칸의 색이나 켜 둔 원점 모드를 대체 화면으로 끌고 들어가면 안 된다.
+    // 기존 시험이 못 잡는 이유: vt100은 저장 속성이 화면 전체에 하나이고 원점 모드는 화면마다라서, vt100 둘을 견주는
+    //   위 시험에서는 이 차이가 드러나지 않는다. 그래서 `?1049h`를 처리하는 순간의 상태를 직접 본다.
+    // 기대값 출처: 원래 흐름에서 `?1049h`가 처리될 때의 속성(빨간 배경), 대체 화면의 원점 모드(꺼짐).
+    // 경우: 기본 화면이 원점 모드·스크롤 영역을 켜고, 마지막으로 그린 칸(초록)과 그때 속성(빨강)이 다른 채 대체 화면으로 들어감.
+    #[test]
+    fn alt_screen_entry_carries_main_saved_attrs_and_no_origin_mode() {
+        let mut t = VirtualTerminal::new(20, 6);
+        t.feed(b"\x1b[2;5r\x1b[?6h\x1b[42mgreen\x1b[41m\x1b[?1049h\x1b[Halt");
+        let snap = t.snapshot();
+        let find = |needle: &[u8]| snap.windows(needle.len()).rposition(|w| w == needle);
+        let enter = find(b"\x1b[?1049h").expect("대체 화면 진입");
+
+        let mut at_entry = vt100::Parser::new(6, 20, 0);
+        at_entry.process(&snap[..enter]);
+        let s = at_entry.screen();
+        assert_eq!(
+            (s.fgcolor(), s.bgcolor(), s.bold(), s.inverse()),
+            (vt100::Color::Default, vt100::Color::Idx(1), false, false),
+            "?1049h 때 속성은 원래 흐름의 그때 속성"
+        );
+
+        let last_on = find(b"\x1b[?6h");
+        let last_off = find(b"\x1b[?6l");
+        assert!(
+            last_on.is_none_or(|on| last_off.is_some_and(|off| off > on) && on < enter),
+            "대체 화면에 원점 모드가 남으면 안 된다"
+        );
     }
 
     fn session_dir_with(log: &[u8], size: Option<(u16, u16)>) -> tempfile::TempDir {

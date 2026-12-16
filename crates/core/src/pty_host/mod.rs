@@ -9,6 +9,8 @@
 //!   portable-pty의 writer는 버릴 때 자식에게 줄바꿈과 EOF를 보내므로 쓰지 않고 fd에 직접 쓴다.
 //! - 기다림: 자식이 끝나기를 회수 없이 기다린 뒤, 신호 잠금 안에서 회수한다. 신호는 같은 잠금 안에서 회수 전에만 보내므로
 //!   회수된 pid(다른 프로세스가 다시 받을 수 있는 번호)에 신호가 가지 않는다.
+//! - 종료 알림(`wait`)은 회수와 출력 읽기 끝(남은 출력을 다 읽고 구독을 닫음)이 둘 다 된 뒤에 나간다. 그래서 `wait` 뒤의
+//!   `close_replay`·`session.exit`가 마지막 출력보다 앞서지 않는다.
 //!
 //! 끝내기는 portable-pty의 `kill()`(SIGHUP)을 쓰지 않고 자식 pid에 SIGTERM → 3초 → SIGKILL을 보낸다(plan 2절).
 //! core가 비정상으로 죽으면 master fd가 닫혀 커널이 자식에게 SIGHUP을 보낸다.
@@ -47,6 +49,8 @@ const FLUSH_AFTER: Duration = Duration::from_millis(50);
 const MAX_PENDING: usize = 64 * 1024;
 /// 자식이 끝난 뒤 남은 출력을 기다리는 조용한 시간. 손주 프로세스가 PTY를 쥐고 있어도 읽기가 끝나게 한다.
 const EXIT_DRAIN: Duration = Duration::from_millis(100);
+/// 자식이 끝난 뒤 남은 출력을 읽는 상한. 손주가 쉬지 않고 써도 `wait`가 풀리게 한다.
+const EXIT_DRAIN_MAX: Duration = Duration::from_secs(1);
 /// 할 일이 없을 때 읽기 스레드가 멈춤 표시를 보는 간격.
 const IDLE_POLL: Duration = Duration::from_millis(200);
 /// SIGTERM 뒤 SIGKILL까지(spec/03 7.4절).
@@ -93,6 +97,14 @@ struct Shared {
     reaped: Mutex<bool>,
     /// 자식이 끝났다(회수 전에도 참이 될 수 있다).
     exited: AtomicBool,
+    /// 종료 알림의 두 조건: 회수한 종료 코드와 출력 읽기 끝.
+    finish: Mutex<Finish>,
+}
+
+#[derive(Default)]
+struct Finish {
+    code: Option<i32>,
+    output_done: bool,
 }
 
 impl Shared {
@@ -118,11 +130,51 @@ impl Shared {
         s.backlog.push_back(chunk);
     }
 
-    fn close_output(&self) {
-        let mut s = self.out.lock().expect("pty out");
-        s.closed = true;
-        // 보내는 쪽을 버리면 받는 쪽은 남은 것을 다 받은 뒤 `Closed`를 받는다.
-        s.subscribers.clear();
+    fn new(pid: libc::pid_t, cols: u16, rows: u16, replay: Option<File>) -> Shared {
+        let (exit_tx, _) = watch::channel(None);
+        Shared {
+            pid,
+            out: Mutex::new(OutState {
+                seq: 0,
+                term: VirtualTerminal::new(cols, rows),
+                size: (cols, rows),
+                backlog: VecDeque::new(),
+                subscribers: Vec::new(),
+                replay,
+                last_output_at: None,
+                closed: false,
+            }),
+            exit_tx,
+            reaped: Mutex::new(false),
+            exited: AtomicBool::new(false),
+            finish: Mutex::new(Finish::default()),
+        }
+    }
+
+    /// 읽기 스레드가 끝날 때: 구독을 닫고 종료 알림의 한 조건을 채운다.
+    fn output_ended(&self) {
+        {
+            let mut s = self.out.lock().expect("pty out");
+            s.closed = true;
+            // 보내는 쪽을 버리면 받는 쪽은 남은 것을 다 받은 뒤 `Closed`를 받는다.
+            s.subscribers.clear();
+        }
+        self.finish(|f| f.output_done = true);
+    }
+
+    /// 기다림 스레드가 자식을 회수했을 때.
+    fn child_reaped(&self, code: i32) {
+        self.finish(|f| f.code = Some(code));
+    }
+
+    /// 종료 알림은 자식을 회수했고 출력 읽기도 끝나(구독자에게 마지막 덩어리가 들어가고 구독이 닫힌 뒤) 둘 다일 때 낸다.
+    /// 그래야 `wait` 뒤의 `close_replay`·`session.exit`가 마지막 출력보다 앞서지 않는다.
+    fn finish(&self, update: impl FnOnce(&mut Finish)) {
+        let mut f = self.finish.lock().expect("pty finish");
+        update(&mut f);
+        if let (Some(code), true) = (f.code, f.output_done) {
+            self.exit_tx.send_replace(Some(ExitInfo { code }));
+        }
     }
 
     /// 아직 회수하지 않았을 때만 신호를 보낸다.
@@ -166,13 +218,21 @@ pub struct PtyProcess {
 
 impl PtyProcess {
     fn spawn(plan: SpawnPlan) -> Result<Arc<PtyProcess>, CoreError> {
+        if plan.cols == 0 || plan.rows == 0 {
+            return Err(CoreError::invalid("PTY 크기는 1 이상이다"));
+        }
         if !plan.cwd.is_dir() {
             return Err(CoreError::failed(format!(
                 "작업 폴더가 없다: {}",
                 plan.cwd.display()
             )));
         }
-        let replay = prepare_replay_dir(&plan);
+        // 띄우기 직전(spec/03 7.1절 3단계): 새 PTY는 턴이 진행 중이지 않은 상태에서 시작한다.
+        match std::fs::remove_file(plan.replay_dir.join(TURN_START)) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => tracing::warn!("turn-start.json을 지우지 못했다: {e}"),
+        }
 
         let pty = portable_pty::native_pty_system()
             .openpty(PtySize {
@@ -187,66 +247,62 @@ impl PtyProcess {
             .spawn_command(command(&plan))
             .map_err(|e| CoreError::failed(format!("하니스를 띄우지 못했다: {e}")))?;
         drop(pty.slave);
-        let pid = child
+        let Some(pid) = child
             .process_id()
             .and_then(|p| libc::pid_t::try_from(p).ok())
-            .ok_or_else(|| CoreError::failed("띄운 프로세스의 pid가 없다"))?;
+        else {
+            return Err(CoreError::failed("띄운 프로세스의 pid가 없다"));
+        };
         // std `Child`는 버려도 기다리거나 죽이지 않는다. 회수는 아래 기다림 스레드가 한다.
         drop(child);
 
-        let master_fd = pty
+        // 여기부터 실패하면 띄운 자식을 죽이고 회수한 뒤 돌려준다.
+        let fds = pty
             .master
             .as_raw_fd()
-            .ok_or_else(|| CoreError::failed("PTY master fd가 없다"))?;
-        let (read_fd, write_fd) = match (dup_fd(master_fd), dup_fd(master_fd)) {
-            (Ok(r), Ok(w)) => (r, w),
-            (Err(e), _) | (_, Err(e)) => {
-                // SAFETY: 방금 띄운 우리 자식이다.
-                unsafe { libc::kill(pid, libc::SIGKILL) };
+            .ok_or_else(|| std::io::Error::other("master fd가 없다"))
+            .and_then(|fd| Ok((dup_fd(fd)?, dup_fd(fd)?)));
+        let (read_fd, write_fd) = match fds {
+            Ok(fds) => fds,
+            Err(e) => {
+                kill_and_reap(pid);
                 return Err(CoreError::failed(format!("PTY fd를 복제하지 못했다: {e}")));
             }
         };
+        let replay = open_replay(&plan);
 
-        let (exit_tx, _) = watch::channel(None);
-        let shared = Arc::new(Shared {
-            pid,
-            out: Mutex::new(OutState {
-                seq: 0,
-                term: VirtualTerminal::new(plan.cols, plan.rows),
-                size: (plan.cols, plan.rows),
-                backlog: VecDeque::new(),
-                subscribers: Vec::new(),
-                replay,
-                last_output_at: None,
-                closed: false,
-            }),
-            exit_tx,
-            reaped: Mutex::new(false),
-            exited: AtomicBool::new(false),
-        });
+        let shared = Arc::new(Shared::new(pid, plan.cols, plan.rows, replay));
         let stop = Arc::new(AtomicBool::new(false));
+        let thread_err =
+            |e: std::io::Error| CoreError::failed(format!("스레드를 띄우지 못했다: {e}"));
 
         {
             let shared = shared.clone();
-            std::thread::Builder::new()
+            if let Err(e) = std::thread::Builder::new()
                 .name(format!("pty-wait-{pid}"))
                 .spawn(move || wait_child(&shared))
-                .map_err(|e| CoreError::failed(format!("스레드를 띄우지 못했다: {e}")))?;
+            {
+                kill_and_reap(pid);
+                return Err(thread_err(e));
+            }
         }
+        // 기다림 스레드가 떴으니, 이 뒤의 실패는 SIGKILL만 보내면 그 스레드가 회수한다.
         {
-            let shared = shared.clone();
+            let reader = shared.clone();
             let stop = stop.clone();
-            std::thread::Builder::new()
+            if let Err(e) = std::thread::Builder::new()
                 .name(format!("pty-read-{pid}"))
                 .spawn(move || {
-                    let exited = &shared.exited;
-                    pump(&read_fd, exited, &stop, |data| shared.deliver(data));
-                    shared.close_output();
+                    pump(&read_fd, &reader.exited, &stop, |data| reader.deliver(data));
+                    reader.output_ended();
                 })
-                .map_err(|e| CoreError::failed(format!("스레드를 띄우지 못했다: {e}")))?;
+            {
+                shared.signal(libc::SIGKILL);
+                return Err(thread_err(e));
+            }
         }
         let (tx, rx) = std::sync::mpsc::channel::<Vec<u8>>();
-        std::thread::Builder::new()
+        if let Err(e) = std::thread::Builder::new()
             .name(format!("pty-write-{pid}"))
             .spawn(move || {
                 for data in rx {
@@ -256,7 +312,11 @@ impl PtyProcess {
                     }
                 }
             })
-            .map_err(|e| CoreError::failed(format!("스레드를 띄우지 못했다: {e}")))?;
+        {
+            stop.store(true, Ordering::SeqCst);
+            shared.signal(libc::SIGKILL);
+            return Err(thread_err(e));
+        }
 
         Ok(Arc::new(PtyProcess {
             shared,
@@ -397,17 +457,12 @@ impl PtyHandle for PtyProcess {
     }
 }
 
-/// 세션 폴더를 만들고, 턴 시작 표시를 지우고, `replay-size.json`을 쓰고, `replay.log`를 덧붙이기로 연다.
-/// 기록을 못 열어도 PTY는 띄운다(화면은 뜬다).
-fn prepare_replay_dir(plan: &SpawnPlan) -> Option<File> {
+/// 띄운 뒤: 세션 폴더를 만들고 `replay-size.json`을 쓰고 `replay.log`를 덧붙이기로 연다.
+/// 기록을 못 열어도 PTY는 그대로 둔다(화면은 뜬다).
+fn open_replay(plan: &SpawnPlan) -> Option<File> {
     if let Err(e) = std::fs::create_dir_all(&plan.replay_dir) {
         tracing::warn!("세션 폴더를 만들지 못해 화면 기록 없이 띄운다: {e}");
         return None;
-    }
-    match std::fs::remove_file(plan.replay_dir.join(TURN_START)) {
-        Ok(()) => {}
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-        Err(e) => tracing::warn!("turn-start.json을 지우지 못했다: {e}"),
     }
     if let Err(e) = screen::write_replay_size(&plan.replay_dir, plan.cols, plan.rows) {
         tracing::warn!("replay-size.json 쓰기 실패: {e}");
@@ -418,6 +473,17 @@ fn prepare_replay_dir(plan: &SpawnPlan) -> Option<File> {
         .open(plan.replay_dir.join(REPLAY_LOG))
         .map_err(|e| tracing::warn!("replay.log를 열지 못해 화면 기록 없이 띄운다: {e}"))
         .ok()
+}
+
+/// 띄우기 뒤 단계가 실패했을 때: 자식을 죽이고 회수한다(좀비를 남기지 않는다).
+fn kill_and_reap(pid: libc::pid_t) {
+    // SAFETY: 아직 회수하지 않은 우리 자식이다.
+    unsafe { libc::kill(pid, libc::SIGKILL) };
+    let mut status: libc::c_int = 0;
+    // SAFETY: status는 쓸 수 있는 자리다.
+    while unsafe { libc::waitpid(pid, &mut status, 0) } < 0
+        && std::io::Error::last_os_error().raw_os_error() == Some(libc::EINTR)
+    {}
 }
 
 /// `/bin/zsh -lc "exec <program> <args>"`. 환경은 계획의 값으로 비우고 채운 뒤 글자·터미널 값을 덮는다(spec/03 7.1절).
@@ -453,7 +519,7 @@ fn dup_fd(fd: RawFd) -> std::io::Result<OwnedFd> {
     Ok(unsafe { OwnedFd::from_raw_fd(new) })
 }
 
-/// 자식이 끝나기를 회수 없이 기다린 뒤, 신호 잠금 안에서 회수하고 종료 코드를 알린다.
+/// 자식이 끝나기를 회수 없이 기다린 뒤, 신호 잠금 안에서 회수한다. 종료 알림은 읽기도 끝난 뒤에 나간다(`Shared::finish`).
 fn wait_child(shared: &Shared) {
     let pid = shared.pid;
     loop {
@@ -491,7 +557,7 @@ fn wait_child(shared: &Shared) {
             1
         }
     };
-    shared.exit_tx.send_replace(Some(ExitInfo { code }));
+    shared.child_reaped(code);
 }
 
 /// 신호로 끝났으면 128 + 신호 번호.
@@ -508,8 +574,14 @@ fn pump(fd: &OwnedFd, exited: &AtomicBool, stop: &AtomicBool, mut sink: impl FnM
     let mut chunker = Chunker::new();
     let mut buf = vec![0u8; 64 * 1024];
     let mut last_read = Instant::now();
+    let mut exited_at: Option<Instant> = None;
     loop {
         if stop.load(Ordering::SeqCst) {
+            break;
+        }
+        if exited.load(Ordering::SeqCst)
+            && exited_at.get_or_insert_with(Instant::now).elapsed() >= EXIT_DRAIN_MAX
+        {
             break;
         }
         let pending = chunker.pending_len() > 0;
@@ -618,6 +690,7 @@ fn write_all_fd(fd: RawFd, mut data: &[u8]) -> std::io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::contracts::SubscriptionEvent;
 
     // 잡는 결함: PTY 출력을 바이트 아무 자리에서 끊어 그 사이에 스냅숏을 뜨면, 제어 문자열·UTF-8 글자 가운데서 끊긴
     //   경우 늦게 붙은 화면이 처음부터 본 화면과 어긋난다(research/04: 픽스처 19바이트 지점에서 실측).
@@ -683,16 +756,22 @@ mod tests {
         let (r, w) = unsafe { (OwnedFd::from_raw_fd(fds[0]), OwnedFd::from_raw_fd(fds[1])) };
         let stop = AtomicBool::new(false);
         let exited = AtomicBool::new(false);
-        let got: Mutex<Vec<(Duration, Vec<u8>)>> = Mutex::default();
-        let start = Instant::now();
+        let got: Mutex<Vec<(Instant, Vec<u8>)>> = Mutex::default();
+        let mut written = Instant::now();
         std::thread::scope(|s| {
             s.spawn(|| {
                 pump(&r, &exited, &stop, |d| {
-                    got.lock().unwrap().push((start.elapsed(), d))
+                    got.lock().unwrap().push((Instant::now(), d))
                 })
             });
+            // 읽기는 쓴 뒤에 일어나므로 '쓰기 직전 + 50ms'는 꼬리가 나올 수 있는 가장 이른 때다.
+            written = Instant::now();
             write_all_fd(w.as_raw_fd(), b"done\x1b[1").unwrap();
-            std::thread::sleep(Duration::from_millis(300));
+            // 파이프를 열어 둔 채 기다린다 — 닫으면 끝에서 꼬리를 내주므로 타이머로 나왔는지 가릴 수 없다.
+            let deadline = Instant::now() + Duration::from_secs(2);
+            while got.lock().unwrap().len() < 2 && Instant::now() < deadline {
+                std::thread::sleep(Duration::from_millis(5));
+            }
             drop(w);
         });
         let got = got.into_inner().unwrap();
@@ -700,10 +779,52 @@ mod tests {
             got.iter().map(|(_, d)| d.as_slice()).collect::<Vec<_>>(),
             vec![b"done".as_slice(), b"\x1b[1".as_slice()]
         );
-        let (first, tail) = (got[0].0, got[1].0);
+        let tail = got[1].0.duration_since(written);
         assert!(
-            tail >= first + FLUSH_AFTER && tail < first + Duration::from_millis(250),
-            "꼬리는 50ms 조용한 뒤에 나온다: {first:?} → {tail:?}"
+            tail >= FLUSH_AFTER && tail < Duration::from_secs(1),
+            "꼬리는 파이프가 열린 채 50ms 조용한 뒤에 나온다: 쓰기부터 {tail:?}"
+        );
+    }
+
+    // 잡는 결함: 하니스가 스스로 끝날 때 `wait`가 출력 읽기보다 먼저 풀려, 세션이 `close_replay`·`session.exit`를 마지막 출력
+    //   앞에 해 replay.log와 화면에서 끝 출력이 잘린다(검토 #9).
+    // 기존 시험이 못 잡는 이유: 실제 자식으로는 macOS가 세션 리더 종료 때 터미널을 회수해 읽기가 `waitid`보다 먼저 끝나는 일이
+    //   거의 늘이라, 같은 순서를 실제 PTY로는 재현하지 못했다(고치기 전 코드로 11번 모두 통과). 그래서 두 스레드가 부르는
+    //   자리를 순서를 정해 직접 부른다.
+    // 기대값 출처: `PtyHandle::wait` 약속(출력 읽기가 끝나 구독자에게 마지막 덩어리가 들어간 뒤 풀림).
+    // 경우: 회수가 먼저, 마지막 덩어리와 읽기 끝이 나중.
+    #[tokio::test]
+    async fn wait_resolves_only_after_output_ends() {
+        let shared = Shared::new(-1, 20, 5, None);
+        let (tx, mut sub) = OutputSubscription::channel(16);
+        shared.out.lock().unwrap().subscribers.push(tx);
+        let mut wait = shared.wait_exit();
+
+        shared.child_reaped(0);
+        assert!(
+            tokio::time::timeout(Duration::ZERO, &mut wait)
+                .await
+                .is_err(),
+            "읽기가 끝나기 전에 wait가 풀렸다"
+        );
+
+        shared.deliver(b"LAST".to_vec());
+        shared.output_ended();
+        let exit = tokio::time::timeout(Duration::ZERO, &mut wait)
+            .await
+            .expect("읽기가 끝났는데 wait가 안 풀린다");
+        assert_eq!(exit.code, 0);
+        assert_eq!(
+            sub.recv().await,
+            SubscriptionEvent::Chunk(OutputChunk {
+                seq: 1,
+                data: b"LAST".to_vec()
+            })
+        );
+        assert_eq!(
+            tokio::time::timeout(Duration::ZERO, sub.recv()).await,
+            Ok(SubscriptionEvent::Closed),
+            "wait가 풀린 때 구독은 이미 닫혔다"
         );
     }
 }
