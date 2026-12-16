@@ -1,0 +1,114 @@
+// 검색 창 연결(대조 장부 207~220): 키 처리와 열기가 실제 store·명령 등록부에 닿는다. core 연결·앱 저장소·파일 백엔드는 가짜다.
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { SessionListItem } from '@agentbridge/ui/protocol';
+
+const ran = vi.fn();
+const query = vi.fn(async (_m: string, _p: unknown) => ({ conversations: [], sessions: [] }) as unknown);
+vi.mock('../../core/client', () => ({
+  conn: () => ({ epoch: 1, state: 'ready' }),
+  setWorkspaces: async (paths: string[]) => ({ workspaces: paths.map((path) => ({ path, workspaceId: `id:${path}` })) }),
+  request: async (m: string, p: unknown) => (m === 'session.list' ? [session] : query(m, p)),
+  on: () => () => {},
+  onReady: () => () => {},
+  onWorkspaces: () => () => {},
+}));
+vi.mock('../../app_store/api', () => ({
+  readAppSettings: async () => ({ confirmClose: false }),
+  readWindowState: async () => null,
+  writeWindowState: async () => {},
+}));
+vi.mock('../../panels/files/api', () => ({
+  fsFind: vi.fn(async () => [{ path: '/ws/src/pty.rs', root: '/ws', relative: 'ws/src/pty.rs' }]),
+}));
+vi.mock('..', () => ({
+  holdOverlay: () => () => {},
+  toast: vi.fn(async () => null),
+  overlayState: { dialog: () => null, menu: () => null },
+}));
+
+const session: SessionListItem = {
+  sessionId: 's1',
+  model: 'claude',
+  modelSessionId: null,
+  createdAt: '2026-12-01T00:00:00Z',
+  closedAt: null,
+  running: true,
+  activity: 'idle',
+  cwd: '/ws',
+  viewers: 0,
+  title: 'pty work',
+};
+
+// jsdom에는 scrollIntoView가 없다.
+Element.prototype.scrollIntoView = () => {};
+
+const wait = (ms = 250) => new Promise((r) => setTimeout(r, ms));
+
+async function boot() {
+  vi.resetModules();
+  const store = await import('../../state/store');
+  const registry = await import('../../commands/registry');
+  registry.registerCommand({ id: 'x.pty', titleKey: 'x.pty', descKey: 'x.pty.d', run: ran });
+  await import('./commands');
+  store.openWorkspace('/ws');
+  await wait(20);
+  return { store, registry };
+}
+
+const press = (init: KeyboardEventInit) =>
+  window.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, cancelable: true, ...init }));
+const type = async (text: string) => {
+  const input = document.querySelector<HTMLInputElement>('.spot input')!;
+  input.value = text;
+  input.dispatchEvent(new InputEvent('input', { bubbles: true }));
+  await wait();
+};
+const rows = () => [...document.querySelectorAll('.spot .it')].map((r) => r.querySelector('b')!.textContent);
+
+afterEach(() => {
+  // 열린 채 끝난 시험의 창이 window 키 처리기를 남기지 않게 닫는다.
+  press({ key: 'Escape', code: 'Escape' });
+  document.body.innerHTML = '';
+  ran.mockClear();
+});
+
+describe('search window', () => {
+  // 잡는 결함: ⌘↵가 옆 칸 대신 초점 그룹에 열거나, ↑↓가 묶음 순서를 따르지 않아 다른 줄이 열린다(장부 219·220).
+  it('opens the chosen file beside on ⌘↵ and closes', async () => {
+    const { store, registry } = await boot();
+    await registry.runCommand('search.open');
+    await type('pty');
+    expect(rows()).toEqual(['pty work', 'pty.rs', 'x.pty']);
+    press({ key: 'ArrowDown', code: 'ArrowDown' });
+    press({ key: 'Enter', code: 'Enter', metaKey: true });
+    const w = store.state.workspaces[0];
+    expect(Object.keys(w.groups)).toHaveLength(2);
+    expect(Object.values(w.groups).flatMap((g) => g.tabs.map((t) => t.data))).toEqual([{ path: '/ws/src/pty.rs' }]);
+    expect(document.querySelector('.spot')).toBeNull();
+  });
+
+  // 잡는 결함: 한글 조합 중 Enter(글자 확정)가 항목을 열어 버린다.
+  it('ignores Enter while composing', async () => {
+    const { registry } = await boot();
+    await registry.runCommand('search.open');
+    await type('>pty');
+    press({ key: 'Enter', code: 'Enter', isComposing: true });
+    expect(ran).not.toHaveBeenCalled();
+    expect(document.querySelector('.spot')).not.toBeNull();
+  });
+
+  // 잡는 결함: '>'로 시작해도 세션·파일이 섞이거나, 고른 명령이 실행되지 않는다. Esc가 창을 닫지 않는다(장부 209·211).
+  it("lists only commands after '>', runs the chosen one on Enter, and Esc closes", async () => {
+    const { registry } = await boot();
+    await registry.runCommand('search.open');
+    await type('>pty');
+    expect(rows()).toEqual(['x.pty']);
+    press({ key: 'Enter', code: 'Enter' });
+    expect(ran).toHaveBeenCalledTimes(1);
+
+    await registry.runCommand('search.open');
+    expect(document.querySelector('.spot')).not.toBeNull();
+    press({ key: 'Escape', code: 'Escape' });
+    expect(document.querySelector('.spot')).toBeNull();
+  });
+});

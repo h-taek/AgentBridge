@@ -1,0 +1,156 @@
+// 검색 창 규칙(spec/02 6.4절, 대조 장부 210~220). 기대값은 spec 문장과 손으로 구한 값이다.
+import { describe, expect, it } from 'vitest';
+import type { SearchConversationHit, SessionListItem } from '@agentbridge/ui/protocol';
+import type { Command } from '../../commands/registry';
+import {
+  commandRows,
+  conversationRows,
+  fileRows,
+  flatten,
+  highlight,
+  parseInput,
+  sessionRows,
+  splitKeys,
+  type Row,
+  type WorkspaceInfo,
+} from './model';
+
+const ws: WorkspaceInfo[] = [
+  { path: '/w/a', workspaceId: 'wa', title: '01_AgentBridge' },
+  { path: '/w/b', workspaceId: 'wb', title: 'Treluma' },
+];
+
+const item = (sessionId: string, extra: Partial<SessionListItem> = {}): SessionListItem => ({
+  sessionId,
+  model: 'claude',
+  modelSessionId: null,
+  createdAt: '2026-12-01T00:00:00Z',
+  closedAt: null,
+  running: true,
+  activity: 'idle',
+  cwd: '/w/a',
+  viewers: 0,
+  ...extra,
+});
+
+describe('parseInput', () => {
+  // 잡는 결함: '>'로 시작해도 일반 검색으로 처리되어 세션·대화·파일이 섞여 나온다(장부 211).
+  it("treats only a leading '>' as commands-only", () => {
+    expect(parseInput('>새 터미널')).toEqual({ commandsOnly: true, text: '새 터미널' });
+    expect(parseInput('>')).toEqual({ commandsOnly: true, text: '' });
+    expect(parseInput('  pty ')).toEqual({ commandsOnly: false, text: 'pty' });
+    expect(parseInput('a > b')).toEqual({ commandsOnly: false, text: 'a > b' });
+  });
+});
+
+describe('highlight', () => {
+  // 잡는 결함: 대소문자를 가려 'PTY'를 못 강조하거나, 찾는 글의 '.'가 정규식으로 해석되어 'axb'까지 강조한다.
+  it('marks case-insensitive literal matches only', () => {
+    expect(highlight('Refactor PTY host', 'pty')).toEqual([
+      { text: 'Refactor ', hit: false },
+      { text: 'PTY', hit: true },
+      { text: ' host', hit: false },
+    ]);
+    expect(highlight('a.b axb', 'a.b').filter((p) => p.hit)).toHaveLength(1);
+    expect(highlight('크기 바뀜 재현', '바뀜')[1]).toEqual({ text: '바뀜', hit: true });
+    expect(highlight('abc', '')).toEqual([{ text: 'abc', hit: false }]);
+  });
+});
+
+describe('sessionRows', () => {
+  // 잡는 결함: 한 워크스페이스만 찾거나, 셸 세션이 섞이거나, 오래된 세션이 위에 온다. 줄 모양은 이름 / 워크스페이스 / 마지막 활동(장부 212·217·218).
+  it('searches titles in every open workspace, newest activity first, without shell sessions', () => {
+    const rows = sessionRows(
+      ws,
+      {
+        '/w/a': [
+          item('s1', { title: 'refactor pty', lastChattedAt: '2026-12-10T00:00:00Z' }),
+          item('shell', { title: 'pty shell', model: null }),
+          item('s9', { title: 'other', lastChattedAt: '2026-12-16T00:00:00Z' }),
+        ],
+        '/w/b': [item('s2', { title: 'PTY 크기 바뀜 재현', lastChattedAt: '2026-12-15T00:00:00Z' })],
+      },
+      'pty',
+    );
+    expect(rows.map((r) => [r.target, r.title, r.sub, r.when])).toEqual([
+      [{ kind: 'session', sessionId: 's2' }, 'PTY 크기 바뀜 재현', 'Treluma', '2026-12-15T00:00:00Z'],
+      [{ kind: 'session', sessionId: 's1' }, 'refactor pty', '01_AgentBridge', '2026-12-10T00:00:00Z'],
+    ]);
+  });
+});
+
+describe('conversationRows', () => {
+  const hit = (extra: Partial<SearchConversationHit>): SearchConversationHit => ({
+    source: 'turn',
+    workspaceId: 'wa',
+    title: '01_AgentBridge',
+    excerpt: '… pty …',
+    updatedAt: '2026-12-10T00:00:00Z',
+    ...extra,
+  });
+
+  // 잡는 결함: 원문 턴이 컨텍스트 화면으로 가거나, 요약·스냅샷이 엉뚱한 워크스페이스·문서로 간다(장부 219).
+  it('opens a turn in its session and a summary or snapshot in the context screen of its workspace', () => {
+    const rows = conversationRows(
+      [
+        hit({ source: 'turn', sessionId: 's1', turnId: 't1', title: 'refactor pty' }),
+        hit({ source: 'ir', workspaceId: 'wb' }),
+        hit({ source: 'snapshot', snapshotName: '2026-12-01.jsonl' }),
+      ],
+      ws,
+    );
+    expect(rows.map((r) => r.target)).toEqual([
+      { kind: 'session', sessionId: 's1' },
+      { kind: 'context', workspacePath: '/w/b', doc: { kind: 'summary' } },
+      { kind: 'context', workspacePath: '/w/a', doc: { kind: 'snapshot', name: '2026-12-01.jsonl' } },
+    ]);
+    expect(rows[0]).toMatchObject({ title: 'refactor pty', sub: '… pty …', when: '2026-12-10T00:00:00Z' });
+  });
+
+  // 잡는 결함: 열 곳을 모르는 결과(닫힌 워크스페이스의 요약, 세션 id 없는 턴)가 눌러도 아무 일 없는 줄로 남는다.
+  it('drops hits that have nowhere to open', () => {
+    expect(
+      conversationRows([hit({ source: 'ir', workspaceId: 'gone' }), hit({ source: 'turn' })], ws),
+    ).toEqual([]);
+  });
+});
+
+describe('fileRows', () => {
+  // 잡는 결함: 경로가 뿌리 폴더 이름이 아니라 절대 경로로 보이거나, 제목이 경로 전체가 된다(장부 214·217).
+  it('shows the file name over the root-relative path and opens the absolute path', () => {
+    const [row] = fileRows([{ path: '/w/a/crates/core/src/pty/host.rs', root: '/w/a', relative: '01_AgentBridge/crates/core/src/pty/host.rs' }]);
+    expect(row).toMatchObject({
+      title: 'host.rs',
+      sub: '01_AgentBridge/crates/core/src/pty/host.rs',
+      target: { kind: 'file', path: '/w/a/crates/core/src/pty/host.rs' },
+    });
+  });
+});
+
+describe('commandRows', () => {
+  const tr = (k: string) => ({ 'a.t': '새 터미널 탭', 'a.d': '초점 칸에 zsh를 연다', 'b.t': '설정', 'b.d': '설정을 연다', 'c.t': '검색', 'c.d': '찾기' })[k] ?? k;
+  const cmd = (id: string, extra: Partial<Command> = {}): Command => ({ id, titleKey: `${id}.t`, descKey: `${id}.d`, run: () => {}, ...extra });
+  const all = [cmd('a', { keybinding: 'Ctrl+`' }), cmd('b', { when: () => false }), cmd('c')];
+
+  // 잡는 결함: 지금 못 쓰는(when 거짓) 명령이 목록에 나와 눌러도 안 되거나, 이름이 아니라 하는 일에 있는 글은 못 찾거나,
+  // 검색 창이 자기를 여는 명령을 목록에 넣는다. 단축키는 키마다 나눠 보인다(장부 216·218).
+  it('lists usable commands matched by title or description, without the search command itself', () => {
+    expect(commandRows(all, 'zsh', tr, 'c').map((r) => [r.title, r.keys])).toEqual([['새 터미널 탭', ['⌃', '`']]]);
+    expect(commandRows(all, '', tr, 'c').map((r) => r.target)).toEqual([{ kind: 'command', id: 'a' }]);
+    expect(commandRows(all, '설정', tr, 'c')).toEqual([]);
+  });
+
+  it('splits modifier symbols one by one', () => {
+    expect(splitKeys('⇧⌘W')).toEqual(['⇧', '⌘', 'W']);
+  });
+});
+
+describe('flatten', () => {
+  // 잡는 결함: ↑↓가 화면에 보이는 순서(세션 · 대화 · 파일 · 명령)와 다르게 움직인다.
+  it('orders groups sessions, conversations, files, commands', () => {
+    const r = (key: string) => ({ key }) as Row;
+    expect(
+      flatten({ commands: [r('c')], files: [r('f')], conversations: [r('v')], sessions: [r('s')] }).map((x) => x.key),
+    ).toEqual(['s', 'v', 'f', 'c']);
+  });
+});

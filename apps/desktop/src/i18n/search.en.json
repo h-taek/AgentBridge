@@ -1,0 +1,9 @@
+{
+  "label": "Search",
+  "group.sessions": "Sessions",
+  "group.conversations": "Conversations",
+  "group.files": "Files",
+  "group.commands": "Commands",
+  "cmd.open": "Search",
+  "cmd.open.desc": "Find sessions, conversations, files and commands"
+}
