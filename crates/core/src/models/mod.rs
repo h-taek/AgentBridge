@@ -4,8 +4,11 @@ mod lookup;
 mod render;
 mod scores;
 
+use std::future::Future;
+
 use crate::{
     core::Core,
+    error::CoreError,
     harness::Harness,
     protocol::{Empty, HarnessModels, ModelRow, ModelsTableResult, methods},
     registry::Registry,
@@ -29,6 +32,18 @@ pub fn register(r: &mut Registry) {
 /// Runs model lookups in parallel and combines their ordered results with the
 /// shared usage cache and the local score table.
 pub async fn table(core: &Core, harnesses: &[Harness]) -> ModelsTableResult {
+    table_with(core, harnesses, |harness, version| async move {
+        lookup(harness, &version).await
+    })
+    .await
+}
+
+/// `table`의 본체. 하니스별 조회를 `find`로 받는다(시험이 가짜 조회를 건다).
+async fn table_with<F, Fut>(core: &Core, harnesses: &[Harness], find: F) -> ModelsTableResult
+where
+    F: Fn(Harness, String) -> Fut,
+    Fut: Future<Output = Result<Vec<ListedModel>, CoreError>> + Send + 'static,
+{
     let harnesses = if harnesses.is_empty() {
         &Harness::ALL
     } else {
@@ -38,11 +53,7 @@ pub async fn table(core: &Core, harnesses: &[Harness]) -> ModelsTableResult {
     let mut order = Vec::new();
     for &harness in harnesses {
         let version = core.version().to_owned();
-        order.push(
-            tasks
-                .spawn(async move { lookup(harness, &version).await })
-                .id(),
-        );
+        order.push(tasks.spawn(find(harness, version)).id());
     }
     let file = core.paths().model_scores_json();
     let (usage, scores, mut listed) =
@@ -94,5 +105,59 @@ pub async fn table(core: &Core, harnesses: &[Harness]) -> ModelsTableResult {
     ModelsTableResult {
         harnesses,
         scores_error,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use super::*;
+    use crate::paths::{HomeEnv, Paths};
+    use crate::registry::Registry;
+
+    // 잡는 결함(spec/02 4.14): 한 하니스의 조회 실패(오류·패닉)가 다른 하니스의 표까지 비우거나 요청 전체를 실패시킨다.
+    #[tokio::test]
+    async fn one_harness_failing_does_not_spread_to_the_others() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = HomeEnv::isolated(dir.path());
+        let core = Core::new(
+            home.clone(),
+            Paths::new(&home, false),
+            "test".into(),
+            Default::default(),
+            Duration::from_secs(5),
+            Registry::new(),
+        );
+        let result = table_with(&core, &Harness::ALL, |harness, _| async move {
+            match harness {
+                Harness::Claude => Err(CoreError::failed("형식이 다름")),
+                Harness::Codex => Ok(vec![ListedModel {
+                    id: "gpt-x".into(),
+                    efforts: vec!["high".into()],
+                    aliases: vec![],
+                }]),
+                Harness::Agy => panic!("조회 작업이 죽었다"),
+            }
+        })
+        .await;
+        let by = |h: Harness| result.harnesses.iter().find(|r| r.harness == h).unwrap();
+        assert_eq!(
+            result
+                .harnesses
+                .iter()
+                .map(|r| r.harness)
+                .collect::<Vec<_>>(),
+            Harness::ALL,
+            "요청한 순서를 지킨다"
+        );
+        assert_eq!(by(Harness::Claude).error.as_deref(), Some("형식이 다름"));
+        assert!(by(Harness::Claude).models.is_empty());
+        assert!(by(Harness::Agy).error.is_some());
+        assert!(by(Harness::Agy).models.is_empty());
+        let codex = by(Harness::Codex);
+        assert!(codex.error.is_none());
+        assert_eq!(codex.models.len(), 1);
+        assert_eq!(codex.models[0].id, "gpt-x");
     }
 }

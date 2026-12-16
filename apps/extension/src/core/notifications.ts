@@ -6,14 +6,14 @@ import * as output from '../log/output';
 // core의 notice 이벤트를 VS Code 알림으로 보인다(spec/03 5.5절). 문구와 단추는 core가 정하고,
 // 화면은 같은 알림을 연결마다 한 번만 보이고(번호는 core마다 새로 센다), core가 준 '다시 보지 않기' 단추를 누르면
 // 그 종류를 전역 상태에 기억한다.
-// CLI 없음 안내만 core가 모르는 일(세션을 띄우는 쪽의 사정)이라 화면이 직접 낸다.
 
 type Level = 'info' | 'warn' | 'error';
 
 /** core가 보내는 '다시 보지 않기' 단추의 id(crates/core protocol notice_action_id::MUTE). */
 const MUTE_ACTION = 'mute';
 
-const LEVEL: Record<NoticeKind, Level> = {
+// core가 화면보다 먼저 새 종류를 내도 문구는 그대로 보이게, 모르는 종류는 info로 본다(planNotice).
+const LEVEL: Partial<Record<NoticeKind, Level>> = {
   'refine-fallback': 'warn',
   'refine-failed': 'info',
   'refine-no-candidate': 'warn',
@@ -51,7 +51,6 @@ const seen = new Set<string>();
 let generation = 0;
 /** 연결의 끝(onDisconnected)을 구독한 CoreApi. */
 const watched = new WeakSet<CoreApi>();
-let cliNotFoundShown = false;
 
 export function init(state: vscode.Memento): void {
   storage = state;
@@ -105,12 +104,4 @@ export function openSidebarOnFirstRun(): void {
   if (!storage || storage.get<boolean>(FIRST_RUN_KEY, false)) return;
   void storage.update(FIRST_RUN_KEY, true);
   void vscode.commands.executeCommand('agentbridge.sessions.focus');
-}
-
-export function notifyCliNotFound(name: string): void {
-  if (cliNotFoundShown) return;
-  cliNotFoundShown = true;
-  void vscode.window.showWarningMessage(
-    vscode.l10n.t('AgentBridge: `{0}` CLI not found in PATH. Install it first.', name),
-  );
 }

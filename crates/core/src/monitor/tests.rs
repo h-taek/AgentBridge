@@ -317,6 +317,13 @@ async fn cli_messages_and_refusals() {
     // 거절은 파일을 바꾸지 않는다.
     assert_eq!(std::fs::read(&file).unwrap(), before);
     assert_eq!(fx.run(&["monitor", "foo"]).await.exit_code, 2);
+    // 잘못된 키로 빼려 하면 '없다'가 아니라 키 오류다. 파일은 그대로다.
+    for bad in ["BAD", "a_b", &"k".repeat(41)] {
+        let r = fx.run(&["monitor", "remove", bad]).await;
+        assert_eq!(r.exit_code, 2, "{bad}");
+        assert!(r.stderr.starts_with("agentbridge: 모니터 키는"), "{bad}");
+    }
+    assert_eq!(std::fs::read(&file).unwrap(), before);
 }
 
 // 잡는 결함: 목록이 읽기 전용 core에서 막히거나 쓰는 명령이 읽기로 등록된다.
@@ -435,4 +442,38 @@ async fn monitor_changed_goes_only_to_hosts_with_that_workspace_open() {
     fx.run(&["monitor", "remove", "a"]).await; // 없는 키: 바뀐 것 없음
     assert!(next(open).await.is_none());
     assert!(next(other).await.is_none());
+}
+
+// 잡는 결함: JSON `null`을 값으로 받아 항목에 비정상 칸이 남거나, 필수 칸의 `null`을 통과시킨다.
+// 선택 칸의 `null`은 없는 것과 같고, 필수 칸의 `null`은 칸 이름을 적고 거절한다.
+#[test]
+fn null_is_absent_for_optional_fields_and_rejected_for_required_ones() {
+    let item = parse(
+        "k",
+        json!({"kind":"progress","title":"t","value":1,"max":2,"label":null}),
+    )
+    .unwrap();
+    assert!(
+        matches!(item.body, MonitorBody::Progress { label: None, .. }),
+        "{item:?}"
+    );
+    for (v, field) in [
+        (
+            json!({"kind":"progress","title":null,"value":1,"max":2}),
+            "title",
+        ),
+        (
+            json!({"kind":"progress","title":"t","value":null,"max":2}),
+            "value",
+        ),
+        (json!({"kind":"text","title":"t","text":null}), "text"),
+        (json!({"kind":"line","title":"t","series":null}), "series"),
+        (
+            json!({"kind":"line","title":"t","series":[{"label":"a","points":[[1,null]]}]}),
+            "points",
+        ),
+    ] {
+        let msg = err(parse("k", v));
+        assert!(msg.contains(field), "{field}: {msg}");
+    }
 }

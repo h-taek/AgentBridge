@@ -10,10 +10,11 @@ use std::sync::Arc;
 
 use crate::cli_dispatch::valid_session_id;
 use crate::contracts::SpawnPlan;
-use crate::core::Core;
+use crate::core::{Core, NewNotice, NoticeTarget};
 use crate::error::CoreError;
 use crate::harness::Harness;
 use crate::paths::HomeEnv;
+use crate::protocol::NoticeKind;
 use crate::registry::{BoxFuture, Registry};
 use crate::types::SessionKind;
 
@@ -137,10 +138,19 @@ pub async fn plan(
             agy_csrf_token: None,
         });
     };
-    let program = locator
-        .resolve(harness)
-        .await
-        .ok_or_else(|| CoreError::failed(format!("{harness} CLI를 찾을 수 없다")))?;
+    let Some(program) = locator.resolve(harness).await else {
+        // 띄우려는 하니스의 실행 파일이 없다. 그 워크스페이스를 연 화면에 알리고 요청은 실패한다(spec/03 5.5절).
+        core.notify(
+            NoticeTarget::WorkspaceHosts(req.workspace_id.clone()),
+            NewNotice {
+                kind: NoticeKind::CliNotFound,
+                harness: Some(harness),
+                message: format!("`{harness}` CLI를 PATH에서 찾을 수 없다. 먼저 설치한다."),
+                actions: vec![],
+            },
+        );
+        return Err(CoreError::failed(format!("{harness} CLI를 찾을 수 없다")));
+    };
     let ws_dir = core.paths().workspace_dir(&req.workspace_id);
     let cli = core.exe_path();
     let mut env = env;
@@ -237,33 +247,41 @@ pub struct BuiltArgs {
 }
 
 /// 모델·추론 강도 인자(spec/03 7.2절): claude `--model`·`--effort`, codex `-c model=`·`-c model_reasoning_effort=`,
-/// agy `--model`(추론 강도는 `<모델>-<강도>`로 붙인다).
+/// agy `--model`(추론 강도는 `<모델>-<강도>`로 붙인다). 모델 없이 추론 강도만 있으면(서브의 기본 `high`, 이어 열기의
+/// `subEffort`) claude `--effort <값>`, codex `-c model_reasoning_effort="<값>"`, agy `--effort <값>`만 넘긴다.
 pub fn model_args(harness: Harness, model: Option<&str>, effort: Option<&str>) -> Vec<String> {
-    let Some(model) = model.filter(|m| !m.is_empty()) else {
-        return vec![];
-    };
+    let model = model.filter(|m| !m.is_empty());
     let effort = effort.filter(|e| !e.is_empty());
     let toml = |v: &str| serde_json::to_string(v).expect("string");
-    match harness {
-        Harness::Claude => {
-            let mut a = vec!["--model".into(), model.into()];
-            if let Some(e) = effort {
+    let codex_effort = |e: &str| {
+        [
+            "-c".to_owned(),
+            format!("model_reasoning_effort={}", toml(e)),
+        ]
+    };
+    match (harness, model, effort) {
+        (_, None, None) => vec![],
+        (Harness::Claude | Harness::Agy, None, Some(e)) => vec!["--effort".into(), e.into()],
+        (Harness::Codex, None, Some(e)) => codex_effort(e).into(),
+        (Harness::Claude, Some(m), e) => {
+            let mut a = vec!["--model".into(), m.into()];
+            if let Some(e) = e {
                 a.extend(["--effort".into(), e.into()]);
             }
             a
         }
-        Harness::Codex => {
-            let mut a = vec!["-c".into(), format!("model={}", toml(model))];
-            if let Some(e) = effort {
-                a.extend(["-c".into(), format!("model_reasoning_effort={}", toml(e))]);
+        (Harness::Codex, Some(m), e) => {
+            let mut a = vec!["-c".into(), format!("model={}", toml(m))];
+            if let Some(e) = e {
+                a.extend(codex_effort(e));
             }
             a
         }
-        Harness::Agy => vec![
+        (Harness::Agy, Some(m), e) => vec![
             "--model".into(),
-            match effort {
-                Some(e) => format!("{model}-{e}"),
-                None => model.into(),
+            match e {
+                Some(e) => format!("{m}-{e}"),
+                None => m.into(),
             },
         ],
     }
@@ -470,6 +488,33 @@ pub fn register(_r: &mut Registry) {}
 
 #[cfg(test)]
 mod tests {
+    // 잡는 결함: 모델 없이 effort만 있을 때(서브 기본 high, 이어 열기) effort를 버려 서브가 하니스 기본 강도로 뜬다.
+    #[test]
+    fn effort_without_model_is_passed_per_harness() {
+        use super::model_args;
+        use crate::harness::Harness;
+        let v = |a: &[&str]| a.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
+        assert_eq!(
+            model_args(Harness::Claude, None, Some("high")),
+            v(&["--effort", "high"])
+        );
+        assert_eq!(
+            model_args(Harness::Codex, None, Some("high")),
+            v(&["-c", "model_reasoning_effort=\"high\""])
+        );
+        assert_eq!(
+            model_args(Harness::Agy, None, Some("high")),
+            v(&["--effort", "high"])
+        );
+        // 빈 문자열은 없는 것으로 본다. 둘 다 없으면 아무것도 넘기지 않는다.
+        assert!(model_args(Harness::Claude, Some(""), Some("")).is_empty());
+        // 모델이 있을 때는 그대로다.
+        assert_eq!(
+            model_args(Harness::Agy, Some("gemini-x"), Some("high")),
+            v(&["--model", "gemini-x-high"])
+        );
+    }
+
     use super::*;
 
     // 잡는 결함: 사용자가 둔 쓰기 허용 폴더를 우리 `-c`가 덮어 지우거나, 프로필 아래 값까지 합쳐 넓게 연다.

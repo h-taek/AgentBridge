@@ -391,12 +391,33 @@ async fn agent_read(c: CliCtx, args: Vec<String>) -> Result<String, CoreError> {
     let sub = find(&subs, name)?;
     let p = me.core.paths();
     let dir = p.session_dir(&me.ws, &sub.sid);
-    // 읽음 표시는 이 명령만 쓴다.
-    report::mark_read(&p.report_read_json(&me.ws, &sub.sid), now_ms())?;
+    // 읽음 표시는 이 명령만 쓴다. 출력을 다 만든 뒤에 쓴다 — 읽다 실패하면 안 읽음으로 남는다.
+    let at = now_ms();
+    let out = read_output(
+        sub,
+        name,
+        &dir,
+        &p.session_turns_jsonl(&me.ws, &sub.sid),
+        screen,
+        last,
+    )?;
+    report::mark_read(&p.report_read_json(&me.ws, &sub.sid), at)?;
+    Ok(out)
+}
+
+/// `agent read`의 출력(spec/02 4.10절).
+fn read_output(
+    sub: &SubRow,
+    name: &str,
+    dir: &Path,
+    turns_file: &Path,
+    screen: bool,
+    last: Option<u64>,
+) -> Result<String, CoreError> {
     if screen {
-        return screen_section(&dir);
+        return screen_section(dir);
     }
-    let all = crate::turns::read_all(&p.session_turns_jsonl(&me.ws, &sub.sid))?;
+    let all = crate::turns::read_all(turns_file)?;
     let Some(last_turn) = all.last() else {
         return Ok(format!(
             "{name}: 아직 기록된 턴이 없다.{}\n\n{}",
@@ -405,7 +426,7 @@ async fn agent_read(c: CliCtx, args: Vec<String>) -> Result<String, CoreError> {
             } else {
                 " 세션은 이미 끝났다."
             },
-            screen_section(&dir)?
+            screen_section(dir)?
         ));
     };
     let turns = match last {
@@ -434,7 +455,7 @@ async fn agent_read(c: CliCtx, args: Vec<String>) -> Result<String, CoreError> {
             SessionActivity::Running | SessionActivity::Unknown
         );
     if empty_reply || active {
-        out.push(screen_section(&dir)?);
+        out.push(screen_section(dir)?);
     }
     Ok(out.join("\n"))
 }
@@ -582,19 +603,29 @@ async fn discard_tree(repo: &Path, tree: &Path, name: &str) {
     }
 }
 
-/// 모델을 준 하니스만 목록을 받아 검사한다. 하나라도 걸리면 오류 문구들.
-async fn validate_models(
-    core: &Core,
+/// `--effort`를 생략했을 때 띄우는 값(spec/02 4.9절).
+pub const DEFAULT_EFFORT: &str = "high";
+
+/// 모델을 준 하니스만 목록을 받아 검사하고(하나라도 걸리면 오류 문구들), 하니스마다 띄울 effort를 정한다(spec/02 4.9절):
+/// 준 effort가 있으면 그것, 모델만 주었으면 그 모델의 effort 목록에 `high`가 있을 때 `high`(없거나 effort를 받지 않는
+/// 모델이면 effort 없이), 모델도 없으면(하니스 설정의 기본 모델) 목록 없이는 그 모델을 알 수 없어 `high`. 목록 조회는
+/// `lookup`(시험이 바꿔 끼운다)으로 하니스마다 동시에 한다.
+async fn check_models<F, Fut>(
+    harnesses: &[Harness],
     models: &BTreeMap<Harness, String>,
     efforts: &BTreeMap<Harness, String>,
-) -> Result<(), CoreError> {
-    if models.is_empty() {
-        return Ok(());
-    }
+    lookup: F,
+) -> Result<BTreeMap<Harness, String>, CoreError>
+where
+    F: Fn(Harness) -> Fut,
+    Fut: std::future::Future<Output = Result<Vec<crate::models::ListedModel>, CoreError>>
+        + Send
+        + 'static,
+{
     let mut set = tokio::task::JoinSet::new();
     for h in models.keys().copied() {
-        let version = core.version().to_owned();
-        set.spawn(async move { (h, crate::models::lookup(h, &version).await) });
+        let f = lookup(h);
+        set.spawn(async move { (h, f.await) });
     }
     let mut listed = HashMap::new();
     while let Some(r) = set.join_next().await {
@@ -615,10 +646,36 @@ async fn validate_models(
             errors.push(e.message);
         }
     }
-    if errors.is_empty() {
-        Ok(())
-    } else {
-        Err(CoreError::invalid(errors.join("\n")))
+    if !errors.is_empty() {
+        return Err(CoreError::invalid(errors.join("\n")));
+    }
+    let mut out = BTreeMap::new();
+    for h in harnesses {
+        let effort = match (efforts.get(h), models.get(h)) {
+            (Some(e), _) => Some(e.clone()),
+            (None, Some(m)) => listed
+                .get(h)
+                .and_then(|rows| rows.as_ref().ok())
+                .and_then(|rows| rows.iter().find(|r| &r.id == m))
+                .filter(|row| row.efforts.iter().any(|e| e == DEFAULT_EFFORT))
+                .map(|_| DEFAULT_EFFORT.to_owned()),
+            (None, None) => Some(DEFAULT_EFFORT.to_owned()),
+        };
+        if let Some(e) = effort {
+            out.insert(*h, e);
+        }
+    }
+    Ok(out)
+}
+
+/// 실제 하니스에서 모델 목록을 받는다.
+fn lookup_models(
+    core: &Core,
+) -> impl Fn(Harness) -> BoxFuture<'static, Result<Vec<crate::models::ListedModel>, CoreError>> {
+    let version = core.version().to_owned();
+    move |h| {
+        let version = version.clone();
+        Box::pin(async move { crate::models::lookup(h, &version).await })
     }
 }
 
@@ -678,7 +735,13 @@ async fn agent_start(c: CliCtx, args: Vec<String>) -> Result<String, CoreError> 
     ) {
         return Err(CoreError::not_allowed(NESTED_REFUSAL));
     }
-    validate_models(core, &req.models, &req.efforts).await?;
+    let efforts = check_models(
+        &req.harnesses,
+        &req.models,
+        &req.efforts,
+        lookup_models(core),
+    )
+    .await?;
     let repo = workspace_path(core, &me.ws)?;
     if req.isolate && !git::is_git_repo(&repo).await {
         return Err(CoreError::invalid(format!(
@@ -727,7 +790,7 @@ async fn agent_start(c: CliCtx, args: Vec<String>) -> Result<String, CoreError> 
                     kind: SessionKind::Cli,
                     harness: Some(h),
                     model: req.models.get(&h).cloned(),
-                    effort: req.efforts.get(&h).cloned(),
+                    effort: efforts.get(&h).cloned(),
                     title: Some(req.title.clone()),
                     prompt: Some(prompt),
                     shell: None,
@@ -745,7 +808,7 @@ async fn agent_start(c: CliCtx, args: Vec<String>) -> Result<String, CoreError> 
                 name,
                 harness: h,
                 model: req.models.get(&h).cloned(),
-                effort: req.efforts.get(&h).cloned(),
+                effort: efforts.get(&h).cloned(),
             }),
             Err(e) => {
                 tracing::warn!(name, "서브를 띄우지 못했다: {e}");
@@ -903,14 +966,24 @@ async fn agent_merge(c: CliCtx, args: Vec<String>) -> Result<String, CoreError> 
     check_name(name)?;
     let repo = workspace_path(&me.core, &me.ws)?;
     let r = git::merge(&repo, &me.core.paths().tree_dir(&me.ws, name)).await?;
+    let out = git::render_merge(name, &r);
     if r.applied {
         let patch = SessionPatch {
             merged_at: Some(now_iso()),
             ..Default::default()
         };
-        workspace_store::update_session(&me.core, &me.ws, &sub.sid, patch).await?;
+        // 이미 얹었으니 얹은 사실은 그대로 알리고, 머지 표시를 못 남긴 것을 덧붙여 실패로 낸다.
+        if let Err(e) = workspace_store::update_session(&me.core, &me.ws, &sub.sid, patch).await {
+            return Err(CoreError::new(
+                e.kind,
+                format!(
+                    "{out}\n\n머지 표시를 남기지 못했다 — {}. 라운드 정리가 이 서브를 머지한 서브로 보지 못한다.",
+                    e.message
+                ),
+            ));
+        }
     }
-    Ok(git::render_merge(name, &r))
+    Ok(out)
 }
 
 // ─── 정리 ───
@@ -1255,4 +1328,87 @@ pub fn register(r: &mut Registry) {
         });
         Ok(())
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::models::ListedModel;
+    use Harness::{Agy, Claude, Codex};
+
+    fn row(id: &str, efforts: &[&str]) -> ListedModel {
+        ListedModel {
+            id: id.to_owned(),
+            efforts: efforts.iter().map(|e| (*e).to_owned()).collect(),
+            aliases: vec![],
+        }
+    }
+
+    /// 하니스마다 정해 둔 목록을 내고, 조회한 하니스를 적는 가짜 조회.
+    fn fake(
+        seen: Arc<Mutex<Vec<Harness>>>,
+    ) -> impl Fn(Harness) -> BoxFuture<'static, Result<Vec<ListedModel>, CoreError>> {
+        move |h| {
+            seen.lock().unwrap().push(h);
+            let rows = match h {
+                Claude => vec![row("claude-opus-5-5", &["low", "high", "max"])],
+                Codex => vec![row("gpt-6-luna", &["low", "medium"])],
+                Agy => vec![row("gemini-4-carbon", &[])],
+            };
+            Box::pin(async move { Ok(rows) })
+        }
+    }
+
+    fn map(pairs: &[(Harness, &str)]) -> BTreeMap<Harness, String> {
+        pairs.iter().map(|(h, v)| (*h, (*v).to_owned())).collect()
+    }
+
+    // 잡는 결함: `--effort`를 생략한 서브를 effort 없이 띄우거나, 모델이 받지 않는 high를 넘기거나, 모델을 받지 않은
+    // 하니스까지 목록을 조회하거나, 준 effort를 기본값으로 덮는다.
+    // 기대값 출처: spec/02 4.9절 '모델과 effort'(생략하면 high, 기본 모델로 뜰 때도 같다, 그 모델의 effort 목록에 high가
+    // 없으면 effort 없이, 모델을 받은 하니스만 목록을 받아 검사).
+    #[tokio::test]
+    async fn launch_effort_defaults_to_high() {
+        let seen = Arc::new(Mutex::new(vec![]));
+        let got = check_models(
+            &[Claude, Codex, Agy],
+            &map(&[(Claude, "claude-opus-5-5"), (Codex, "gpt-6-luna")]),
+            &BTreeMap::new(),
+            fake(seen.clone()),
+        )
+        .await
+        .unwrap();
+        assert_eq!(got, map(&[(Claude, "high"), (Agy, "high")]));
+        let mut seen = seen.lock().unwrap().clone();
+        seen.sort();
+        assert_eq!(seen, [Claude, Codex], "모델을 받은 하니스만 조회한다");
+
+        let got = check_models(
+            &[Claude],
+            &map(&[(Claude, "claude-opus-5-5")]),
+            &map(&[(Claude, "max")]),
+            fake(Arc::default()),
+        )
+        .await
+        .unwrap();
+        assert_eq!(got, map(&[(Claude, "max")]));
+    }
+
+    // 잡는 결함: 하니스 여럿 중 하나의 모델만 틀렸을 때 나머지를 띄우거나(검사가 하니스마다 따로 통과), 걸린 사유를 빠뜨린다.
+    // 기대값 출처: spec/02 4.9절 '하나라도 걸리면 아무것도 띄우지 않는다'와 표의 문구.
+    #[tokio::test]
+    async fn one_bad_model_refuses_all() {
+        let e = check_models(
+            &[Claude, Codex],
+            &map(&[(Claude, "claude-opus-5-5"), (Codex, "no-such")]),
+            &BTreeMap::new(),
+            fake(Arc::default()),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(
+            e.message,
+            "codex에 no-such 모델이 없다. 받는 모델: gpt-6-luna. 전체는 agent models로 본다"
+        );
+    }
 }

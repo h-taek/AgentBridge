@@ -374,6 +374,77 @@ fn failed_run_logs_harness_reason_and_stderr_tail() {
     assert!(log.len() < 2000, "stderr는 끝 일부만 남긴다: {}", log.len());
 }
 
+// 잡는 결함(spec/02 1.x·8.3절): 시한 60초를 넘겨도 정제 자식이 계속 돌아 요약이 끝나지 않고 자식이 남는다. 넘기면 실패로 치고
+// 자식을 거둬야 한다.
+#[tokio::test]
+async fn run_over_the_time_limit_fails_and_the_child_is_reaped() {
+    assert_eq!(LIMIT, Duration::from_secs(60), "spec/03 8.3절의 시한");
+    let mut child = tokio::process::Command::new("/bin/sh")
+        .args(["-c", "exec sleep 30"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()
+        .unwrap();
+    let began = std::time::Instant::now();
+    let captured = capture(
+        &mut child,
+        Harness::Claude,
+        None,
+        Duration::from_millis(200),
+        &|| false,
+    )
+    .await;
+    assert!(matches!(captured, Err(Failure::Timeout)));
+    assert!(began.elapsed() < Duration::from_secs(5));
+    assert!(child.try_wait().unwrap().is_some(), "자식은 멈춰 거둬졌다");
+    assert_eq!(
+        classify(Harness::Claude, captured).unwrap_err(),
+        RefineOutcome::SpawnError,
+        "시한 초과는 실패로 친다(다음 후보로 넘어간다)"
+    );
+}
+
+// 잡는 결함(spec/03 5.5절): 모든 후보가 실패했는데 `refine-failed` 알림이 가지 않아 요약이 조용히 멈춘다.
+#[tokio::test]
+async fn failure_of_the_only_candidate_raises_refine_failed() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = HomeEnv::isolated(dir.path());
+    let core = Core::new(
+        home.clone(),
+        Paths::new(&home, false),
+        "test".into(),
+        Default::default(),
+        Duration::from_secs(5),
+        Registry::new(),
+    );
+    let conn = watch_workspace(&core).await;
+    let runner = FakeRunner(&[(Harness::Claude, Err(RefineOutcome::SpawnError))]);
+    let settings = SettingsValues {
+        refine_policy: RefinePolicy::Fixed,
+        refine_fixed_cli: Harness::Claude,
+        ..SettingsValues::default()
+    };
+    let (result, body) = dispatch(
+        &runner,
+        Dispatch {
+            core: &core,
+            workspace: "w",
+            cwd: dir.path(),
+            prompt: "summarize",
+            settings: &settings,
+            trigger: Harness::Claude,
+        },
+    )
+    .await;
+    assert_eq!(result.outcome, RefineOutcome::SpawnError);
+    assert!(body.is_none());
+    let notice = next_notice(&conn).await;
+    assert_eq!(notice["kind"], "refine-failed");
+    assert_eq!(notice["harness"], "claude");
+}
+
 #[tokio::test]
 async fn closing_core_stops_the_refine_child() {
     let mut child = tokio::process::Command::new("/bin/sh")

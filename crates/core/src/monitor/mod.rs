@@ -338,6 +338,10 @@ pub(crate) async fn cmd_remove(ctx: CliCtx, args: Vec<String>) -> CliRunResult {
         Ok(k) => k.to_owned(),
         Err(r) => return r,
     };
+    // 만들 수 없는 키는 '없다'가 아니라 키 오류로 알린다(오타를 놓치지 않게).
+    if let Err(m) = validate_key(&key) {
+        return reject(m);
+    }
     match remove_item(&ctx.core, &ctx.session.workspace_id, &key).await {
         Ok(true) => CliRunResult::ok(format!("모니터 항목을 뺐다 ({key}).\n")),
         Ok(false) => CliRunResult::ok(format!("\"{key}\" 모니터 항목이 없다.\n")),

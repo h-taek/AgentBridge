@@ -5,17 +5,14 @@
     "method": "notice",
     "params": {
       "noticeId": "notice-1",
-      "kind": "recovery-failed",
-      "message": "복구 실패"
+      "kind": "cli-not-found",
+      "harness": "claude",
+      "message": "claude CLI를 찾을 수 없다"
     },
     "jsonrpc": "2.0"
   },
   "integers": [],
   "absent": [
-    [
-      "params",
-      "harness"
-    ],
     [
       "params",
       "actions"

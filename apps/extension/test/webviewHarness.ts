@@ -7,6 +7,8 @@ export interface Harness {
   posted: Array<Record<string, unknown>>;
   /** `id.prop`으로 쓴 값(마지막). */
   sets: Record<string, unknown>;
+  /** `id`에 `addEventListener(type, …)`로 건 처리기를 그 요소의 이벤트로 돌린다. 만든 요소는 태그 이름이 id다. */
+  fire(id: string, type: string): void;
   /** iframe의 contentWindow(안쪽 메시지의 발신 창). */
   frameWin: object;
 }
@@ -15,6 +17,7 @@ export function runWebviewScript(script: string, windowOrigin: string): Harness 
   const handlers: Array<(e: unknown) => void> = [];
   const posted: Array<Record<string, unknown>> = [];
   const sets: Record<string, unknown> = {};
+  const listeners: Record<string, Array<(e: unknown) => void>> = {};
   const frameWin = { postMessage: () => undefined };
   const make = (id: string): unknown => {
     const store: Record<string | symbol, unknown> = {};
@@ -25,6 +28,8 @@ export function runWebviewScript(script: string, windowOrigin: string): Harness 
         if (id === 'frame' && p === 'contentWindow') return frameWin;
         if (p in store) return store[p];
         if (p === 'hidden') return false;
+        if (p === 'contains') return () => false;
+        if (p === 'addEventListener') return (type: string, h: (e: unknown) => void) => { (listeners[`${id}:${type}`] ??= []).push(h); };
         return make(id + '.' + String(p));
       },
       set(_t, p, v) { store[p] = v; sets[`${id}.${String(p)}`] = v; return true; },
@@ -55,5 +60,6 @@ export function runWebviewScript(script: string, windowOrigin: string): Harness 
   return {
     dispatch: (e) => handlers.forEach((h) => h(e)),
     posted, sets, frameWin,
+    fire: (id, type) => (listeners[`${id}:${type}`] ?? []).forEach((h) => h({ target: make('target'), stopPropagation() {}, preventDefault() {} })),
   };
 }

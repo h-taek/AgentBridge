@@ -1,4 +1,4 @@
-//! 뷰어 통합 시험(plan 2-6): 줄 도장·경로 판정·HTTP 서빙은 정답 파일(`golden/viewer/`, `scripts/golden/viewer.mjs`)과 비교한다.
+//! 뷰어 통합 시험(plan 2-6): 줄 도장·경로 판정·HTTP 서빙은 동결한 정답 파일(`golden/viewer/`)과 비교한다. 정답을 만든 생성기(`scripts/golden`)는 지웠다(이력 ed5627d). 정답은 동결본이다.
 //! 감시(rename·삭제·이웃·.tmp·내보낸 파일)와 닫기·연결 끊김은 실제 파일 변경과 `viewer.fileChanged` 이벤트로 본다.
 //! 서버 출처 `http://127.0.0.1:<port>`는 정답과 같게 `<origin>`으로 가린다.
 
@@ -538,4 +538,54 @@ async fn watch_set_is_capped_so_requests_do_not_pile_up() {
     // 상한 안에 든 파일은 여전히 감시한다
     std::fs::write(p.root.join("f0.png"), "changed").unwrap();
     expect_change(&mut p).await;
+}
+
+/// 날 것의 요청 한 번의 응답 머리(상태 줄과 헤더). `extra`는 요청 헤더 줄들(`\r\n` 포함)이다.
+fn raw_head(port: u16, method: &str, path: &str, extra: &str) -> String {
+    let mut s = TcpStream::connect(("127.0.0.1", port)).expect("connect");
+    s.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+    let req = format!(
+        "{method} {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n{extra}Connection: close\r\n\r\n"
+    );
+    s.write_all(req.as_bytes()).unwrap();
+    let mut all = Vec::new();
+    s.read_to_end(&mut all).unwrap();
+    let split = all
+        .windows(4)
+        .position(|w| w == b"\r\n\r\n")
+        .expect("header end");
+    String::from_utf8_lossy(&all[..split]).into_owned()
+}
+
+// 잡는 결함(spec/02 5.4): 뷰어 서버가 CORS 허용 헤더를 내면 다른 출처의 웹 페이지가 사용자의 프로젝트 파일을 읽어 가고,
+// 모든 인터페이스에 묶이면 같은 네트워크의 남이 그 파일을 읽는다.
+#[tokio::test(flavor = "multi_thread")]
+async fn viewer_server_sends_no_cors_headers_and_listens_on_loopback_only() {
+    let tc = TestCore::start().await;
+    let p = open_page(&tc).await;
+    let evil = "Origin: http://evil.example\r\n";
+    for (method, path, extra) in [
+        ("GET", "/page.html", evil.to_owned()),
+        ("GET", "/style.css", evil.to_owned()),
+        ("GET", "/missing.html", evil.to_owned()),
+        (
+            "OPTIONS",
+            "/page.html",
+            format!("{evil}Access-Control-Request-Method: GET\r\n"),
+        ),
+    ] {
+        let head = raw_head(p.port, method, path, &extra).to_ascii_lowercase();
+        assert!(!head.contains("access-control-"), "{method} {path}: {head}");
+    }
+
+    let out = std::process::Command::new("lsof")
+        .args(["-nP", &format!("-iTCP:{}", p.port), "-sTCP:LISTEN"])
+        .output()
+        .expect("lsof");
+    let text = String::from_utf8_lossy(&out.stdout);
+    let listens: Vec<&str> = text.lines().filter(|l| l.contains("LISTEN")).collect();
+    assert!(!listens.is_empty(), "듣는 소켓을 찾지 못했다: {text}");
+    for l in listens {
+        assert!(l.contains(&format!("127.0.0.1:{}", p.port)), "{l}");
+    }
 }

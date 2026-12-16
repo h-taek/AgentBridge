@@ -7,7 +7,7 @@ import type { CoreApi } from '../core/coreApi';
 import { assetRootUri } from '../core/assetRoot';
 import * as output from '../log/output';
 import { candidateSessions, docRelativePath, toViewerSessions, type ViewerSession } from './viewerSessions';
-import { navStep, navCan, zoomStep, parseZoom } from './viewerNav';
+import { navStep, navCan, zoomStep, parseZoom } from '@agentbridge/ui/viewerNav';
 
 // HTML 뷰어 (0.7.0 spec 3.1·3.4). 에이전트가 만든 로컬 HTML을 앱 안에서 보고, 요소를 짚어
 // 고른 세션에 되돌려준다.
@@ -1176,8 +1176,13 @@ if (!SERVER_ORIGIN) {
       setPanel(false); // 이동이 시작되면 열려 있던 요소 패널과 짚은 요소를 버린다
       step({ k: 'leave', y: typeof d.y === 'number' ? d.y : 0 });
     } else if (d.ab === 'pick') {
+      // 요소 선택은 에이전트 모드이고 호스트가 이 페이지를 확인한 뒤에만 받는다(spec/02 5.2절).
+      if (!agent || !ready) return;
       if (!isEl(d.el) || !isRect(d.rect)) return;
       picked = { el: d.el, rect: d.rect, nav: navSeq };
+      // 패널이 열린 채 다시 짚으면 앞 요소의 보내기 답을 기다리지 않는다 — 늦게 온 그 답이 새 패널을 닫지 못하게.
+      pendingReq = 0;
+      send.disabled = false;
       brief.textContent = TEXT.line + ' ' + d.el.line;
       detail.textContent = [
         TEXT.line + ' ' + d.el.line + (d.el.lineIsAncestor ? ' ' + TEXT.ancestor : ''),
@@ -1189,7 +1194,7 @@ if (!SERVER_ORIGIN) {
       place(d.rect);
       note.focus();
     } else if (d.ab === 'rect') {
-      if (!isRect(d.rect)) return;
+      if (!agent || !ready || !isRect(d.rect)) return;
       if (!panel.hidden) {
         if (picked) picked.rect = d.rect;
         place(d.rect);

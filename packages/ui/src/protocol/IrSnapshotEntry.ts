@@ -4,11 +4,11 @@ import type { Ir } from "./Ir";
 /**
  * 보관된 이전 스냅샷 하나(`archive/compressed_<TS>.jsonl`).
  */
-export type IrSnapshotEntry = { 
+export type IrSnapshotEntry = {
 /**
  * 파일 이름.
  */
-name: string, archivedAt: string, ir: Ir, 
+name: string, archivedAt: string, ir: Ir,
 /**
  * 흡수된 원본 턴 수.
  */

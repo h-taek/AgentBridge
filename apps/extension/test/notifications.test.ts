@@ -14,6 +14,10 @@ describe('notifications.planNotice', () => {
     assert.equal(planNotice(notice({ kind: 'recovery-failed' }), none, () => false)?.level, 'error');
     assert.equal(planNotice(notice({ kind: 'orphan-trees-cleaned' }), none, () => false)?.level, 'info');
   });
+  it('화면이 모르는 종류의 알림도 core 문구를 그대로 보인다', () => {
+    const plan = planNotice(notice({ kind: 'kind-from-newer-core' as never, message: '새 종류' }), none, () => false);
+    assert.deepEqual(plan, { level: 'info', message: 'AgentBridge: 새 종류', actions: [] });
+  });
   it('이미 본 알림과 끈 종류는 보이지 않는다', () => {
     assert.equal(planNotice(notice(), new Set(['n1']), () => false), undefined);
     assert.equal(planNotice(notice({ kind: 'codex-hooks-trust' }), none, (k) => k === 'codex-hooks-trust'), undefined);

@@ -3,7 +3,7 @@
 /**
  * 서브 정리 영수증(spec/02 4.13절). `text`는 `agent close`가 내는 영수증 문장 그대로다.
  */
-export type SubReceipt = { name: string, 
+export type SubReceipt = { name: string,
 /**
  * 지운 worktree나 브랜치가 있었는가.
  */

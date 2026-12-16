@@ -16,6 +16,7 @@
 import * as esbuild from 'esbuild';
 import { rmSync, cpSync, readFileSync, writeFileSync, mkdirSync } from 'fs';
 import { join } from 'path';
+import { XTERM_VENDOR } from './vendor.mjs';
 
 const production = process.argv.includes('--production');
 const watch = process.argv.includes('--watch');
@@ -51,13 +52,7 @@ const boardOptions = {
 // xterm webview 에셋 — out/vendor/@xterm/<pkg>/{css,lib}. webview가 asWebviewUri로 로드하므로
 // 번들 불가, 파일로 동봉해야 한다. chatPanel의 로드 경로도 여기를 가리킨다.
 function vendorXterm() {
-  const want = [
-    ['@xterm/xterm', ['css', 'lib', 'package.json']],
-    ['@xterm/addon-fit', ['lib', 'package.json']],
-    ['@xterm/addon-webgl', ['lib', 'package.json']],
-    ['@xterm/addon-unicode11', ['lib', 'package.json']],
-  ];
-  for (const [pkg, subs] of want) {
+  for (const [pkg, subs] of XTERM_VENDOR) {
     for (const sub of subs) {
       cpSync(join('node_modules', pkg, sub), join('out/vendor', pkg, sub), {
         recursive: true,

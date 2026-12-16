@@ -15,6 +15,7 @@ mod limits;
 use std::process::ExitCode;
 
 use agentbridge_core::paths::HomeEnv;
+use agentbridge_core::protocol::CloseReason;
 use agentbridge_core::{StartError, StartOptions, VERSION};
 
 fn main() -> ExitCode {
@@ -68,6 +69,18 @@ fn serve(args: &[String]) -> i32 {
         .build()
         .expect("tokio runtime");
     let code = rt.block_on(async move {
+        // 신호(로그아웃·kill)를 받아도 화면이 모두 떨어졌을 때와 같은 절차로 내려간다(spec/03 2.1절).
+        // core를 띄우는 동안 온 신호도 놓치지 않게 먼저 등록한다.
+        let (mut sigterm, mut sigint) = match (
+            tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()),
+            tokio::signal::unix::signal(tokio::signal::unix::SignalKind::interrupt()),
+        ) {
+            (Ok(t), Ok(i)) => (t, i),
+            (Err(e), _) | (_, Err(e)) => {
+                eprintln!("agentbridge: 신호 처리기를 등록하지 못했다: {e}");
+                return 1;
+            }
+        };
         let mut opts = StartOptions::new(home, dev);
         opts.init_log = true;
         if !dev {
@@ -81,6 +94,11 @@ fn serve(args: &[String]) -> i32 {
         }
         match agentbridge_core::start(opts).await {
             Ok(core) => {
+                tokio::select! {
+                    () = core.wait_stopped() => {}
+                    _ = sigterm.recv() => core.shutdown(CloseReason::Idle).await,
+                    _ = sigint.recv() => core.shutdown(CloseReason::Idle).await,
+                }
                 core.wait_stopped().await;
                 0
             }

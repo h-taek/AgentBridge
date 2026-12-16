@@ -249,17 +249,23 @@ async fn run_headless(
         }
     };
     let exe = PathBuf::from(command.as_std().get_program());
-    if let Some((key, dir)) =
-        home::prepare(core.home(), core.paths(), harness, &exe).map_err(|err| {
-            tracing::warn!(%harness, %err, "정제 HOME 준비 실패");
-            RefineOutcome::SpawnError
-        })?
-    {
+    // 박스 준비는 동기 파일 작업(재생성 때 삭제 재시도로 잠들기도 한다)이라 Tokio 워커 밖에서 한다.
+    let (home_env, paths, exe_path) = (core.home().clone(), core.paths().clone(), exe.clone());
+    let prepared =
+        tokio::task::spawn_blocking(move || home::prepare(&home_env, &paths, harness, &exe_path))
+            .await
+            .map_err(|err| {
+                tracing::warn!(%harness, %err, "정제 HOME 준비 작업이 끝나지 않았다");
+                RefineOutcome::SpawnError
+            })?
+            .map_err(|err| {
+                tracing::warn!(%harness, %err, "정제 HOME 준비 실패");
+                RefineOutcome::SpawnError
+            })?;
+    if let Some((key, dir)) = prepared {
         command.env(key, dir);
     }
     command
-        .env_remove("CODEX_THREAD_ID")
-        .env_remove("ANTIGRAVITY_CONVERSATION_ID")
         .args(args(harness, prompt))
         .current_dir(if harness == Harness::Agy {
             std::env::temp_dir()

@@ -571,7 +571,8 @@ mod tests {
 
     // 잡는 결함: 이름 풀이 옛 TS와 달라 같은 저장소의 남은 폴더·브랜치 이름과 어긋나거나, 발급 규칙(비어 있는 이름 판정,
     // 안 쓴 이름 먼저, 가장 오래 전 사용, 같은 이름은 최근 값, 같은 시각은 풀 순서, 500개가 다 차면 접미사)이 달라진다.
-    // 기대값 출처: TS `BRIDGE_NAMES`·`issueBridgeName` 정답(scripts/golden/git.mjs).
+    // 기대값 출처: TS `BRIDGE_NAMES`·`issueBridgeName` 정답. 생성기(scripts/golden)는 지웠다(이력 ed5627d). 정답은
+    // 동결본이다.
     #[test]
     fn names_match_golden() {
         assert_eq!(BRIDGE_NAMES.to_vec(), strs(&golden("names.json")));

@@ -67,12 +67,14 @@ pub(crate) fn compute(core: &Core, hub: &Hub, now: u64) -> (Board, Vec<(String, 
         let Ok(all) = workspace_store::list_sessions(core.paths(), &ws) else {
             continue;
         };
-        let latest = all
+        let sessions = tree_order(&filter_and_sort(all));
+        // 닫힌 워크스페이스끼리의 순서 기준: 하니스 세션의 마지막 활동(셸 세션과 정리된 서브는 대화가 아니다).
+        let latest = sessions
             .iter()
+            .filter(|s| s.model.is_some())
             .map(|s| last_active(s).to_owned())
             .max()
             .unwrap_or_default();
-        let sessions = tree_order(&filter_and_sort(all));
         let mut cards: Vec<BoardCard> = vec![];
         let mut latest_closed: Option<(u64, BoardCard)> = None;
         let mut hidden_ids: Vec<String> = vec![];

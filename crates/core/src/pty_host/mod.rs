@@ -75,7 +75,7 @@ impl PtyHost for PortablePtyHost {
     }
 }
 
-/// 출력 쪽 상태. 덩어리 하나를 넣는 일(seq·`replay.log`·가상 터미널·지난 덩어리·구독자)과 스냅숏·구독 시작이 이 잠금
+/// 출력 쪽 상태. 덩어리 하나를 넣는 일(seq·가상 터미널·지난 덩어리·구독자)과 스냅숏·구독 시작이 이 잠금
 /// 하나로 줄을 서므로, 스냅숏의 seq와 내용이 늘 맞고 구독은 빈틈·겹침 없이 이어진다.
 struct OutState {
     seq: u64,
@@ -83,7 +83,6 @@ struct OutState {
     size: (u16, u16),
     backlog: VecDeque<OutputChunk>,
     subscribers: Vec<OutputSender>,
-    replay: Option<File>,
     last_output_at: Option<SystemTime>,
     /// 읽기가 끝나 더 오지 않는다.
     closed: bool,
@@ -92,6 +91,9 @@ struct OutState {
 struct Shared {
     pid: libc::pid_t,
     out: Mutex<OutState>,
+    /// `replay.log`. 디스크 쓰기가 느려도 `out` 잠금(스냅숏·구독·크기)을 붙들지 않게 따로 잠근다. 쓰는 쪽은 읽기 스레드 하나라
+    /// 순서는 그대로이고, 닫으면(`close_replay`) 비어 이후 출력은 기록하지 않는다.
+    replay: Mutex<Option<File>>,
     exit_tx: watch::Sender<Option<ExitInfo>>,
     /// 회수했으면 참. 신호는 이 잠금 안에서 회수 전에만 보낸다.
     reaped: Mutex<bool>,
@@ -109,18 +111,21 @@ struct Finish {
 
 impl Shared {
     fn deliver(&self, data: Vec<u8>) {
+        {
+            let mut replay = self.replay.lock().unwrap_or_else(PoisonError::into_inner);
+            if let Some(f) = replay.as_mut()
+                && let Err(e) = f.write_all(&data)
+            {
+                tracing::warn!(
+                    pid = self.pid,
+                    "replay.log 쓰기 실패, 이 세션의 기록을 멈춘다: {e}"
+                );
+                *replay = None;
+            }
+        }
         let mut s = self.out_state();
         s.seq += 1;
         let chunk = OutputChunk { seq: s.seq, data };
-        if let Some(f) = s.replay.as_mut()
-            && let Err(e) = f.write_all(&chunk.data)
-        {
-            tracing::warn!(
-                pid = self.pid,
-                "replay.log 쓰기 실패, 이 세션의 기록을 멈춘다: {e}"
-            );
-            s.replay = None;
-        }
         s.term.feed(&chunk.data);
         s.last_output_at = Some(SystemTime::now());
         s.subscribers.retain(|tx| tx.send(chunk.clone()));
@@ -140,10 +145,10 @@ impl Shared {
                 size: (cols, rows),
                 backlog: VecDeque::new(),
                 subscribers: Vec::new(),
-                replay,
                 last_output_at: None,
                 closed: false,
             }),
+            replay: Mutex::new(replay),
             exit_tx,
             reaped: Mutex::new(false),
             exited: AtomicBool::new(false),
@@ -422,14 +427,25 @@ impl PtyHandle for PtyProcess {
     }
 
     fn close_replay(&self) -> BoxFuture<'static, Result<(), CoreError>> {
-        let file = self.shared.out_state().replay.take();
-        let result = match file {
-            Some(f) => f
-                .sync_data()
-                .map_err(|e| CoreError::failed(format!("replay.log를 디스크에 쓰지 못했다: {e}"))),
-            None => Ok(()),
-        };
-        Box::pin(async move { result })
+        // fsync는 디스크를 기다리므로 비동기 실행기 스레드에서 하지 않는다. 바로 시작해 이후 출력은 기록하지 않는다.
+        let shared = self.shared.clone();
+        let task = tokio::task::spawn_blocking(move || {
+            let file = shared
+                .replay
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .take();
+            match file {
+                Some(f) => f.sync_data().map_err(|e| {
+                    CoreError::failed(format!("replay.log를 디스크에 쓰지 못했다: {e}"))
+                }),
+                None => Ok(()),
+            }
+        });
+        Box::pin(async move {
+            task.await
+                .unwrap_or_else(|e| Err(CoreError::failed(format!("replay.log 닫기 실패: {e}"))))
+        })
     }
 
     fn terminate(&self) -> BoxFuture<'static, ExitInfo> {

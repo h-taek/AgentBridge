@@ -10,17 +10,22 @@ mod fake_harness;
 use std::collections::BTreeMap;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use agentbridge_core::adapter::HarnessLocator;
+use agentbridge_core::contracts::fake::FakePtyHost;
+use agentbridge_core::contracts::{
+    ExitInfo, OutputSubscription, PtyHandle, PtyHost, PtySnapshot, SpawnPlan,
+};
+use agentbridge_core::error::CoreError;
 use agentbridge_core::harness::Harness;
 use agentbridge_core::harness_delete::{self, CrashPoint};
 use agentbridge_core::protocol::CloseReason;
 use agentbridge_core::registry::BoxFuture;
 use agentbridge_core::workspace_store::{self, SessionPatch};
 use common::{Client, kind};
-use fake_harness::Rig;
+use fake_harness::{Rig, RigOptions};
 use serde_json::{Value, json};
 
 const CODEX: &str = r#"#!/bin/sh
@@ -70,9 +75,13 @@ impl HarnessLocator for DeleteLocator {
 
 /// 가짜 하니스 명령을 가리키는 core.
 async fn rig_in(home: Option<tempfile::TempDir>) -> Rig {
+    rig_with(home, Default::default()).await
+}
+
+async fn rig_with(home: Option<tempfile::TempDir>, o: RigOptions) -> Rig {
     let rig = match home {
-        Some(h) => Rig::start_in(h, Default::default()).await,
-        None => Rig::start().await,
+        Some(h) => Rig::start_in(h, o).await,
+        None => Rig::start_with(o).await,
     };
     let bin = rig.home.path().join("fake-bin");
     std::fs::create_dir_all(&bin).unwrap();
@@ -203,17 +212,41 @@ async fn recover_again(rig: &Rig) {
 }
 
 // 잡는 결함: 삭제가 claude 기록 일부(다른 프로젝트 폴더의 사본, `<id>/`, `session-env/<id>/`)를 남기거나, 세션 기록·폴더를
-// 남기거나, 도는 세션을 끝내지 않거나, 화면에 `session.removed`를 보내지 않는다.
-// 기대값 출처: spec/03 7.6절 표·7단계.
+// 남기거나, 도는 세션을 끝내지 않거나, 화면에 `session.removed`를 보내지 않는다. 워크스페이스 공용 기록(turns·ir·archive)의
+// 그 세션 턴까지 지운다. `modelSessionId`가 null인 옛 claude 기록이면 하니스 파일을 남긴다.
+// 기대값 출처: spec/03 7.6절 표·2·7단계·끝 문단, spec/02 2.1절.
 #[tokio::test(flavor = "multi_thread")]
 async fn claude_delete_removes_all_copies() {
     let rig = rig_in(None).await;
     let (mut host, ws) = rig.host(true).await;
     let (sid, _) = rig.create(&mut host, "claude", json!({})).await;
     let h = Harn::claude(rig.home.path(), &sid);
+    // 워크스페이스 공용 기록에 들어간 이 세션의 턴과 요약.
+    let p = rig.core.paths();
+    let turn = format!("{{\"id\":\"claude:1\",\"sessionId\":\"{sid}\"}}\n");
+    let shared = [
+        put(&p.turns_jsonl(&ws), &turn),
+        put(
+            &p.ir_json(&ws),
+            &format!("{{\"turnIds\":[\"claude:1\"],\"s\":\"{sid}\"}}"),
+        ),
+        put(&p.archive_dir(&ws).join("snap.json"), &turn),
+    ];
+    let before: Vec<String> = shared
+        .iter()
+        .map(|f| std::fs::read_to_string(f).unwrap())
+        .collect();
     let reply = delete(&mut host, &sid).await.unwrap();
     assert_eq!(reply, json!({ "receipts": [] }), "서브가 없으면 빈 목록");
     assert_deleted(&rig, &ws, &sid, &h);
+    let after: Vec<String> = shared
+        .iter()
+        .map(|f| std::fs::read_to_string(f).unwrap())
+        .collect();
+    assert_eq!(
+        before, after,
+        "워크스페이스 대화 기록·요약의 그 세션 턴은 남는다"
+    );
     assert!(rig.pty.last().fake().was_terminated(), "도는 세션을 끝낸다");
     let ev = host
         .next_event_named("session.removed", Duration::from_secs(5))
@@ -224,6 +257,13 @@ async fn claude_delete_removes_all_copies() {
         kind(&delete(&mut host, &sid).await.unwrap_err()),
         "not-found"
     );
+
+    // 옛 TS 기록: claude 세션의 `modelSessionId`가 null이면 `sessionId`가 하니스 세션 id다(spec/03 7.6절 2단계).
+    let (old, _) = rig.create(&mut host, "claude", json!({})).await;
+    set_msid(&rig, &ws, &old, None).await;
+    let h = Harn::claude(rig.home.path(), &old);
+    delete(&mut host, &old).await.unwrap();
+    assert_deleted(&rig, &ws, &old, &h);
 }
 
 // 잡는 결함: 지울 파일 중 하나가 심링크(하니스 폴더 밖을 가리킴)인데 그대로 옮기거나 일부를 옮긴 채 끝난다. 옮기다 실패하면
@@ -418,8 +458,8 @@ async fn crash_then_restart(rig: Rig, host: &mut Client, sid: &str, at: CrashPoi
 
 // 잡는 결함: core가 삭제 4~7단계 사이에서 죽은 뒤 다시 뜰 때, 하니스 쪽과 AgentBridge 쪽 중 한쪽만 지워진 상태로 남거나
 // (옮긴 파일을 되돌리지 않음, committed인데 기록을 안 지움, 기록을 쓰다 죽은 빈 trash를 남김), 같은 복구를 다시 돌리면
-// 결과가 달라진다.
-// 기대값 출처: spec/03 7.6절 '뜰 때' 규칙.
+// 결과가 달라진다. `modelSessionId`가 null인 옛 claude 기록이면 하니스 파일을 남긴다.
+// 기대값 출처: spec/03 7.6절 2단계·'뜰 때' 규칙.
 #[tokio::test(flavor = "multi_thread")]
 async fn crash_between_steps_recovers_claude() {
     let cases = [
@@ -435,6 +475,8 @@ async fn crash_between_steps_recovers_claude() {
         let rig = rig_in(None).await;
         let (mut host, ws) = rig.host(true).await;
         let (sid, _) = rig.create(&mut host, "claude", json!({})).await;
+        // 옛 기록(null)으로: 복구도 `sessionId`를 하니스 세션 id로 적은 delete.json을 따라야 한다.
+        set_msid(&rig, &ws, &sid, None).await;
         let h = Harn::claude(rig.home.path(), &sid);
         let rig = crash_then_restart(rig, &mut host, &sid, at).await;
         for _ in 0..2 {
@@ -756,7 +798,9 @@ async fn sub_cleanup_failure_stops_delete() {
 }
 
 // 잡는 결함: 7단계가 세션 기록을 먼저 지우고 세션 폴더 삭제 오류를 버려, 기록 없는 세션 폴더가 남은 채 삭제가 성공한다.
-// 기대값 출처: 배치 4 검토 I5 판정 — 세션 폴더를 먼저 지우고 기록은 그 뒤, 폴더 삭제 오류는 실패.
+// 뜰 때 committed 기록의 7단계가 실패하면 core를 읽기 전용으로 띄우거나 trash를 지워 다시 할 길을 잃는다.
+// 기대값 출처: 배치 4 검토 I5 판정 — 세션 폴더를 먼저 지우고 기록은 그 뒤, 폴더 삭제 오류는 실패. spec/03 2.3절 첫 줄,
+// 7.6절 '뜰 때' 첫 항목.
 #[tokio::test(flavor = "multi_thread")]
 async fn session_dir_failure_keeps_record() {
     let rig = rig_in(None).await;
@@ -772,9 +816,17 @@ async fn session_dir_failure_keeps_record() {
     put(&dir.join("keep"), "x");
     chmod(&dir, 0o555);
     let e = delete(&mut host, &sid).await;
-    chmod(&dir, 0o755);
     assert!(e.is_err());
     assert!(has_session(&rig, &ws, &sid) && trash(&rig, &sid).exists());
+    // 뜰 때 committed 기록의 7단계가 또 실패해도 읽기 전용이 아니다. trash를 남겨 다음에 뜰 때 다시 한다(spec/03 2.3·7.6절).
+    let rig = restart(rig).await;
+    assert!(
+        rig.core.readonly_reason().is_none(),
+        "{:?}",
+        rig.core.readonly_reason()
+    );
+    assert!(has_session(&rig, &ws, &sid) && trash(&rig, &sid).exists());
+    chmod(&dir, 0o755);
     let rig = restart(rig).await;
     assert!(!has_session(&rig, &ws, &sid) && !dir.exists() && !trash(&rig, &sid).exists());
 }
@@ -834,4 +886,95 @@ async fn agy_legacy_pb_conversation() {
     assert_eq!(kind(&e), "failed", "{e}");
     assert!(pb.is_file(), ".pb가 남았다");
     assert_kept(&rig, &ws, &sid, &a);
+}
+
+/// 끝낼 때 하니스가 파일을 새로 쓰는 PTY(claude가 끝나며 `<id>/` 아래를 쓰는 것을 흉내 낸다).
+#[derive(Default)]
+struct WritesOnExit {
+    inner: FakePtyHost,
+    files: Arc<Mutex<Vec<PathBuf>>>,
+}
+
+struct ExitHandle {
+    inner: Arc<dyn PtyHandle>,
+    files: Arc<Mutex<Vec<PathBuf>>>,
+}
+
+impl PtyHost for WritesOnExit {
+    fn spawn(&self, plan: SpawnPlan) -> Result<Arc<dyn PtyHandle>, CoreError> {
+        Ok(Arc::new(ExitHandle {
+            inner: self.inner.spawn(plan)?,
+            files: self.files.clone(),
+        }))
+    }
+    fn screen_text_from_replay(&self, dir: &Path) -> Result<String, CoreError> {
+        self.inner.screen_text_from_replay(dir)
+    }
+}
+
+impl PtyHandle for ExitHandle {
+    fn pid(&self) -> u32 {
+        self.inner.pid()
+    }
+    fn write(&self, data: &[u8]) -> Result<(), CoreError> {
+        self.inner.write(data)
+    }
+    fn resize(&self, cols: u16, rows: u16) -> Result<(), CoreError> {
+        self.inner.resize(cols, rows)
+    }
+    fn size(&self) -> (u16, u16) {
+        self.inner.size()
+    }
+    fn snapshot(&self) -> PtySnapshot {
+        self.inner.snapshot()
+    }
+    fn subscribe(&self, from_seq: u64) -> Result<OutputSubscription, CoreError> {
+        self.inner.subscribe(from_seq)
+    }
+    fn close_replay(&self) -> BoxFuture<'static, Result<(), CoreError>> {
+        self.inner.close_replay()
+    }
+    fn terminate(&self) -> BoxFuture<'static, ExitInfo> {
+        for f in self.files.lock().unwrap().drain(..) {
+            put(&f, "끝나며 쓴 것");
+        }
+        self.inner.terminate()
+    }
+    fn wait(&self) -> BoxFuture<'static, ExitInfo> {
+        self.inner.wait()
+    }
+    fn screen_text(&self) -> String {
+        self.inner.screen_text()
+    }
+    fn last_output_at(&self) -> Option<std::time::SystemTime> {
+        self.inner.last_output_at()
+    }
+}
+
+// 잡는 결함: 도는 세션을 지울 때 지울 파일 목록을 세션을 끝내기 전에만 모아, 하니스가 끝나며 새로 쓴 파일(claude `<id>/`)이
+// 하니스 쪽에 남는다.
+// 기대값 출처: spec/03 7.6절 3단계 '끝낸 뒤 2를 다시 한다'.
+#[tokio::test(flavor = "multi_thread")]
+async fn files_written_while_ending_are_deleted() {
+    let host_pty = Arc::new(WritesOnExit::default());
+    let files = host_pty.files.clone();
+    let rig = rig_with(
+        None,
+        RigOptions {
+            settings: None,
+            configure: Box::new(move |r| r.provide_pty_host(host_pty)),
+        },
+    )
+    .await;
+    let (mut host, ws) = rig.host(true).await;
+    let (sid, _) = rig.create(&mut host, "claude", json!({})).await;
+    let mut h = Harn::claude(rig.home.path(), &sid);
+    let late = rig
+        .home
+        .path()
+        .join(format!(".claude/projects/-c/{sid}/subagents/agent-1.jsonl"));
+    files.lock().unwrap().push(late.clone());
+    h.files.push(late);
+    delete(&mut host, &sid).await.unwrap();
+    assert_deleted(&rig, &ws, &sid, &h);
 }

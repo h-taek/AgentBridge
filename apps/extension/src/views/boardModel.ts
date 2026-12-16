@@ -7,7 +7,7 @@ import type { Board, SessionActivity } from '@agentbridge/ui/protocol';
 import type { CliKind } from '../shared/types';
 import { timeAgo } from './sessionsViewModel';
 
-export interface BoardCardView {
+interface BoardCardView {
   sessionId: string;
   name: string;
   model: CliKind;

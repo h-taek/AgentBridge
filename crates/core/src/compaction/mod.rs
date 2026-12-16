@@ -88,6 +88,45 @@ pub fn in_progress(paths: &Paths, ws: &str) -> bool {
     running.contains_key(&path) || journal_exists(&path)
 }
 
+/// A journal with no running job is a commit that stopped after its commit point (the apply failed). Finish it
+/// before anyone claims, or every refine, reset and rotation would stay busy until the next start.
+/// Call inside the workspace lane. Returns whether a stale journal was completed.
+fn heal_stale_journal(core: &Core, ws: &str) -> bool {
+    let path = core.paths().compaction_json(ws);
+    if core.is_closing()
+        || core.readonly_reason().is_some()
+        || IN_FLIGHT
+            .lock()
+            .expect("compaction jobs")
+            .contains_key(&path)
+        || !journal_exists(&path)
+    {
+        return false;
+    }
+    let keep = core.settings().memory_max_archive_snapshots as usize;
+    match Files::new(core.paths(), ws).recover(keep) {
+        Ok(done) => {
+            if done {
+                changed(core, ws);
+            }
+            done
+        }
+        Err(err) => {
+            tracing::warn!(workspace = %ws, %err, "남은 압축 저널을 마치지 못했다");
+            false
+        }
+    }
+}
+
+fn is_stale_journal(paths: &Paths, ws: &str) -> bool {
+    let path = paths.compaction_json(ws);
+    !IN_FLIGHT
+        .lock()
+        .expect("compaction jobs")
+        .contains_key(&path)
+        && journal_exists(&path)
+}
+
 fn busy() -> CoreError {
     CoreError::busy("요약이 진행 중입니다. 잠시 뒤 다시 시도하세요.")
 }
@@ -160,7 +199,16 @@ pub fn register(r: &mut Registry) {
         let scheduler = scheduler.clone();
         async move {
             require_workspace(ctx.core.paths(), &p.workspace_id)?;
-            let job = Job::claim(ctx.core.paths(), &p.workspace_id)?;
+            let core = &ctx.core;
+            let ws = &p.workspace_id;
+            let job = core
+                .queues()
+                .workspace(ws)
+                .run(|| async {
+                    heal_stale_journal(core, ws);
+                    Job::claim(core.paths(), ws)
+                })
+                .await??;
             scheduler
                 .run(&ctx.core, &p.workspace_id, Mode::Manual, job)
                 .await
@@ -189,6 +237,22 @@ impl CompactionTrigger for Scheduler {
         }
         // Publish the claim before spawning, so the caller's following rotation
         // cannot overtake the background read of turns.jsonl.
+        if is_stale_journal(core.paths(), &ws) {
+            let scheduler = Self {
+                runner: self.runner.clone(),
+            };
+            tokio::spawn(async move {
+                let healed = core
+                    .queues()
+                    .workspace(&ws)
+                    .run(|| async { heal_stale_journal(&core, &ws) })
+                    .await;
+                if matches!(healed, Ok(true)) {
+                    scheduler.check(core, ws);
+                }
+            });
+            return;
+        }
         let Ok(job) = Job::claim_for_check(core.paths(), &ws) else {
             return;
         };
@@ -351,6 +415,7 @@ async fn finish(core: &Core, ws: &str, job: Option<Job>) -> bool {
             let Ok(_op) = core.begin_op(true) else {
                 return (refused, Ok(None));
             };
+            heal_stale_journal(core, ws);
             if in_progress(core.paths(), ws) {
                 return (refused, Ok(None));
             }
@@ -485,14 +550,12 @@ fn read_snapshot(path: PathBuf) -> Option<IrSnapshotEntry> {
 
 async fn reset(core: &Core, ws: &str) -> Result<(), CoreError> {
     require_workspace(core.paths(), ws)?;
-    if in_progress(core.paths(), ws) {
-        return Err(busy());
-    }
     core.queues()
         .workspace(ws)
         .run(|| async {
             require_writable(core)?;
             require_workspace(core.paths(), ws)?;
+            heal_stale_journal(core, ws);
             let _job = Job::claim(core.paths(), ws)?;
             Files::new(core.paths(), ws).reset()?;
             changed(core, ws);

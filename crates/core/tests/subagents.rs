@@ -357,6 +357,11 @@ fn write_at(path: &Path, v: Value) {
     std::fs::write(path, v.to_string()).unwrap();
 }
 
+fn chmod(p: &Path, mode: u32) {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(p, std::fs::Permissions::from_mode(mode)).unwrap();
+}
+
 fn now_ms() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -365,9 +370,11 @@ fn now_ms() -> u64 {
 }
 
 // 잡는 결함: 완료 신호가 와도 `agent check`가 깨우지 않거나, `agent read`가 읽음 표시를 안 꺼 같은 보고로 계속 깨우거나,
-// `check`가 읽음을 끄거나, 출력이 멈춘 서브를 '모름'으로 깨우지 않는다. 그리고 stop·send의 끝난 서브 문구, 서브 세션의
-// `agent start`·`session new` 거절, 모르는 이름 거절, 저장소가 아닌 곳의 격리 거절이 spec과 다르다.
-// 기대값 출처: spec/02 4.7·4.9·4.10·4.11절 문구.
+// 읽다 실패했는데 읽음 표시를 써 보고를 놓치거나, `check`가 읽음을 끄거나, 출력이 멈춘 서브를 '모름'으로 깨우지 않는다.
+// `agent read`가 지금 화면을 붙이는 조건(마지막 턴 답이 비었거나 도는 중·모름)이 틀린다. 그리고 stop·send의 끝난 서브
+// 문구, 서브 세션의 `agent start`·`session new` 거절, 모르는 이름 거절, 저장소가 아닌 곳의 격리 거절이 spec과 다르다.
+// 저장소 폴더가 사라진 곳의 비격리 서브 정리가 git 조회 실패로 멈춘다.
+// 기대값 출처: spec/02 4.7·4.9·4.10·4.11·4.13절 문구.
 #[tokio::test(flavor = "multi_thread")]
 async fn report_check_read_stop_send() {
     let rig = Rig::start().await;
@@ -533,6 +540,18 @@ async fn report_check_read_stop_send() {
             .starts_with("## 끝난 서브"),
         "check는 읽음을 끄지 않는다"
     );
+    // 읽다 실패하면 읽음 표시를 쓰지 않는다(안 읽음으로 남는다).
+    let turns_file = p.session_turns_jsonl(&ws, &sid);
+    chmod(&turns_file, 0o000);
+    let (_, _, code) = cli(&rig, &ws, &main, &["agent", "read", "golden-gate"]).await;
+    chmod(&turns_file, 0o644);
+    assert_eq!(code, 2);
+    assert!(
+        ok(&rig, &ws, &main, &["agent", "check"])
+            .await
+            .starts_with("## 끝난 서브"),
+        "읽기에 실패한 보고는 안 읽은 채로 남는다"
+    );
     assert_eq!(
         ok(&rig, &ws, &main, &["agent", "read", "golden-gate"]).await,
         "## golden-gate (claude) 의 기록 — 1턴, 오래된 것부터\n\n[2026-12-16T00:00:05.000Z]\nuser: 질문\nassistant: 답\n\n"
@@ -569,6 +588,20 @@ async fn report_check_read_stop_send() {
         "agentbridge: --screen은 --last와 함께 쓰지 않는다\n"
     );
 
+    // 지금 화면은 턴 기록 뒤에 붙는다: 도는 중.
+    let dir = p.session_dir(&ws, &sid);
+    std::fs::write(dir.join("replay.log"), "hello").unwrap();
+    write_at(&p.turn_start_json(&ws, &sid), json!({ "at": now_ms() }));
+    write_at(
+        &p.turn_signal_json(&ws, &sid),
+        json!({ "complete": true, "at": now_ms() - 1_000 }),
+    );
+    let running = ok(&rig, &ws, &main, &["agent", "read", "golden-gate"]).await;
+    assert!(
+        running.contains("assistant: 답\n\n### 지금 화면 (") && running.ends_with("\n\nhello\n"),
+        "{running}"
+    );
+
     // 출력 없이 오래 도는 서브는 '모름'으로 깨운다.
     write_at(
         &p.turn_start_json(&ws, &sid),
@@ -588,6 +621,11 @@ async fn report_check_read_stop_send() {
     assert!(
         stuck.starts_with("## 상태를 알 수 없는 서브 1개\n\n  golden-gate  (claude)  일\n"),
         "{stuck}"
+    );
+    let unknown = ok(&rig, &ws, &main, &["agent", "read", "golden-gate"]).await;
+    assert!(
+        unknown.ends_with("\n\nhello\n"),
+        "모름이면 지금 화면을 붙인다: {unknown}"
     );
 
     // 끝내기. 끝난 서브의 마지막 턴에 완료 신호가 없으면 지금 화면을 붙인다.
@@ -609,8 +647,6 @@ async fn report_check_read_stop_send() {
         .await,
         "agentbridge: golden-gate은 지금 도는 세션이 아니다. 탭이 닫혔으면 끝난 것이다.\n"
     );
-    let dir = p.session_dir(&ws, &sid);
-    std::fs::write(dir.join("replay.log"), "hello").unwrap();
     std::fs::write(dir.join("replay-size.json"), r#"{"cols":20,"rows":5}"#).unwrap();
     assert_eq!(
         ok(&rig, &ws, &main, &["agent", "check"]).await,
@@ -625,6 +661,20 @@ async fn report_check_read_stop_send() {
         )
         .await,
         "### 지금 화면 (20×5)\n\nhello\n"
+    );
+    // 끝난 서브라도 마지막 턴의 답이 비었으면 지금 화면을 붙인다.
+    write_turn(&rig, &ws, &sid, "  ");
+    assert!(
+        ok(&rig, &ws, &main, &["agent", "read", "golden-gate"])
+            .await
+            .ends_with("assistant:   \n\n### 지금 화면 (20×5)\n\nhello\n")
+    );
+
+    // 저장소 폴더가 사라져도(git 저장소도 아니었다) 비격리 서브는 정리된다.
+    std::fs::remove_dir_all(&rig.proj).unwrap();
+    assert_eq!(
+        ok(&rig, &ws, &main, &["agent", "close", "golden-gate"]).await,
+        "golden-gate을 정리했다. 격리를 안 쓴 서브라 지운 폴더와 브랜치가 없다.\n"
     );
 }
 
@@ -713,4 +763,158 @@ async fn orphan_sweep_leaves_foreign_trees() {
     assert!(git(&rig.proj, &["branch", "--list", "feature"]).contains("feature"));
     assert_eq!(git(&other, &["rev-parse", "HEAD"]), other_head);
     assert!(other.join("dirty.txt").is_file());
+}
+
+// 잡는 결함: 격리 서브 하나의 worktree를 만들지 못하면 나머지까지 띄우지 않거나, 하나도 못 띄웠는데 성공으로 답하거나,
+// 띄우지 못한 서브의 worktree·브랜치·기록을 남긴다. 변경을 원본에 얹은 뒤 머지 표시를 못 남기면 얹은 사실 없이 오류만 낸다.
+// 기대값 출처: spec/02 4.9절 '격리 서브 하나를 만들다 실패하면 그 서브만 없던 것으로 하고 나머지는 계속 띄운다. 하나도 못
+// 띄우면 서브를 하나도 띄우지 못했다로 거절한다'. 머지 표시 실패 문구는 R1-6 판정(메인 승인).
+#[tokio::test(flavor = "multi_thread")]
+async fn isolated_start_skips_failed_sub() {
+    let rig = Rig::start().await;
+    init_repo(&rig.proj);
+    let (mut host, ws) = rig.host(true).await;
+    let (main, _) = rig.create(&mut host, "claude", json!({})).await;
+    // 둘째로 발급되는 이름의 브랜치 ref를 잠가 그 worktree만 만들지 못하게 한다.
+    let lock = rig
+        .proj
+        .join(".git/refs/heads/agentbridge/london-bridge.lock");
+    std::fs::create_dir_all(lock.parent().unwrap()).unwrap();
+    std::fs::write(&lock, "").unwrap();
+    let start = [
+        "agent",
+        "start",
+        "--title",
+        "t",
+        "--prompt",
+        "p",
+        "--isolate",
+        "--harness",
+        "claude,codex",
+    ];
+    assert_eq!(
+        ok(&rig, &ws, &main, &start).await,
+        "서브 1개를 띄웠다 (각자 새 worktree에서 돈다).\n\n  golden-gate  (claude)\n\n보고는 `agent check`로 확인하고 `agent read <이름>`으로 읽는다.\n끝나면 `agent close <이름>`으로 정리한다 — 폴더와 브랜치가 함께 사라진다.\n"
+    );
+    std::fs::remove_file(&lock).unwrap();
+    let p = rig.core.paths().clone();
+    assert!(!p.tree_dir(&ws, "london-bridge").exists());
+    assert_eq!(subs(&rig, &ws).len(), 1);
+
+    // 하나도 못 띄운다(하니스 기동 실패): 거절하고 만든 worktree·브랜치·기록을 걷는다.
+    rig.pty.fail(true);
+    assert_eq!(
+        refused(&rig, &ws, &main, &start).await,
+        "agentbridge: 서브를 하나도 띄우지 못했다\n"
+    );
+    assert_eq!(subs(&rig, &ws).len(), 1);
+    let b = branches(&rig.proj);
+    assert!(b.contains("golden-gate") && b.lines().count() == 1, "{b}");
+    let trees: Vec<_> = std::fs::read_dir(p.trees_dir(&ws))
+        .unwrap()
+        .flatten()
+        .collect();
+    assert_eq!(trees.len(), 1);
+
+    // 얹은 뒤 머지 표시를 못 남김: 얹은 사실과 표시 실패를 함께 알리고 실패로 끝낸다.
+    std::fs::write(p.tree_dir(&ws, "golden-gate").join("a.txt"), "two\n").unwrap();
+    let ws_dir = p.workspace_json(&ws).parent().unwrap().to_path_buf();
+    chmod(&ws_dir, 0o555);
+    let (_, err, code) = cli(&rig, &ws, &main, &["agent", "merge", "golden-gate"]).await;
+    chmod(&ws_dir, 0o755);
+    assert_eq!(code, 2);
+    assert!(
+        err.starts_with("agentbridge: golden-gate의 변경 1개 파일을 원본에 얹었다.\n")
+            && err.contains("\n\n머지 표시를 남기지 못했다 — "),
+        "{err}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(rig.proj.join("a.txt")).unwrap(),
+        "two\n"
+    );
+}
+
+// 잡는 결함: 두 `agent start`가 동시에 들어오면 같은 이름이 두 번 나가, 두 서브가 같은 식별 이름(폴더·브랜치)을 가리킨다.
+// 기대값 출처: spec/02 4.8절 '발급은 core의 agent start 처리 한 곳에서만 일어나 한 번에 여럿을 띄워도 같은 이름이 두 번
+// 나가지 않는다'.
+#[tokio::test(flavor = "multi_thread")]
+async fn concurrent_starts_issue_distinct_names() {
+    let rig = Rig::start().await;
+    let (mut host, ws) = rig.host(true).await;
+    let (main, _) = rig.create(&mut host, "claude", json!({})).await;
+    let start = ["agent", "start", "--title", "t", "--prompt", "p"];
+    tokio::join!(ok(&rig, &ws, &main, &start), ok(&rig, &ws, &main, &start));
+    let mut names: Vec<String> = subs(&rig, &ws)
+        .iter()
+        .map(|s| s["agentName"].as_str().unwrap().to_owned())
+        .collect();
+    names.sort();
+    names.dedup();
+    assert_eq!(names.len(), 2, "{names:?}");
+}
+
+// 잡는 결함: `--effort` 없이 띄운 서브에 기본 effort(high)를 남기지 않거나, 끝난 서브 탭을 다시 열 때 남은 모델·effort를 다시
+// 넘기지 않거나, 부모 id를 빠뜨려 메인처럼 열거나(지시문이 메인 것), worktree가 남았는데 원본 폴더에서 연다. 서브 행의
+// 괄호에 모델·effort가 빠진다.
+// 기대값 출처: spec/02 4.9절 '모델과 effort'(subEffort, 다시 열 때, 서브 행 괄호), spec/03 7.2절 인자 표.
+#[tokio::test(flavor = "multi_thread")]
+async fn reopened_sub_keeps_model_parent_and_tree() {
+    let rig = Rig::start().await;
+    init_repo(&rig.proj);
+    let (mut host, ws) = rig.host(true).await;
+    let (main, _) = rig.create(&mut host, "claude", json!({})).await;
+    ok(
+        &rig,
+        &ws,
+        &main,
+        &[
+            "agent",
+            "start",
+            "--title",
+            "t",
+            "--prompt",
+            "p",
+            "--isolate",
+        ],
+    )
+    .await;
+    let sid = sub_id(&rig, &ws, "golden-gate");
+    let rec = rig.session_json(&ws, &sid);
+    assert_eq!(rec["subEffort"], "high", "{rec}");
+    assert!(rec.get("subModel").is_none_or(Value::is_null), "{rec}");
+    ok(&rig, &ws, &main, &["agent", "stop", "golden-gate"]).await;
+
+    // `--model`으로 띄운 서브의 기록(모델 목록 조회는 실제 하니스를 불러 시험에서 거치지 않는다).
+    let p = rig.core.paths().clone();
+    let mut doc = rig.workspace_json(&ws);
+    for s in doc["sessions"].as_array_mut().unwrap() {
+        if s["sessionId"] == sid.as_str() {
+            s["subModel"] = json!("claude-opus-5-5");
+            s["subEffort"] = json!("max");
+        }
+    }
+    std::fs::write(p.workspace_json(&ws), doc.to_string()).unwrap();
+    assert_eq!(
+        ok(&rig, &ws, &main, &["agent", "list"]).await,
+        "## 서브 1개\n\n  golden-gate  (claude, claude-opus-5-5, max, 끝남)  t\n"
+    );
+
+    host.request(
+        "session.open",
+        json!({ "sessionId": sid, "cols": 80, "rows": 24 }),
+    )
+    .await
+    .unwrap();
+    let plan = rig.pty.last_plan();
+    assert_eq!(plan.cwd, p.tree_dir(&ws, "golden-gate"));
+    let args = plan.args.join(" ");
+    assert!(
+        args.contains("--model claude-opus-5-5 --effort max"),
+        "{args}"
+    );
+    let instructions = std::fs::read_to_string(p.claude_instructions_md(&ws, &sid)).unwrap();
+    assert!(
+        instructions.contains("This session is a subagent"),
+        "다시 연 서브도 서브 지시문을 받는다"
+    );
 }

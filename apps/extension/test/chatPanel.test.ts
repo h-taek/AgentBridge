@@ -147,6 +147,11 @@ async function openTab(core: ReturnType<typeof fakeCore>, hub: TabHub, snapshotS
   return { tab, v };
 }
 
+/** core에 닿지 않는 동안: session.open 요청은 답 없이 기다린다(다시 붙기를 기다리는 요청처럼). */
+const unreachable = (core: ReturnType<typeof fakeCore>) => {
+  core.replies['session.open'] = () => new Promise(() => undefined);
+};
+
 const noHandlers = { reveal: () => undefined, openTab: () => undefined, listed: () => undefined };
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const inputsSent = (core: ReturnType<typeof fakeCore>) =>
@@ -329,6 +334,7 @@ describe('chatPanel', () => {
       await flush();
       pending[0].fail(new CoreRequestError('끊겼다', 'disconnected'));
       await flush();
+      unreachable(core);
       tab.input('next');
       await flush();
       assert.deepEqual(pending.map((p) => p.data), ['lost']);
@@ -350,6 +356,7 @@ describe('chatPanel', () => {
       hub.wire(noHandlers);
       const { tab } = await openTab(core, hub, 3);
 
+      unreachable(core);
       core.disconnect();
       tab.input('x');
       await flush();
@@ -360,6 +367,46 @@ describe('chatPanel', () => {
       await flush();
       await flush();
       assert.deepEqual(inputsSent(core), ['x']);
+    });
+
+    it('다시 붙기가 실패해 서 있어도 입력이 session.open을 보내 깨우고, 그 snapshot 뒤에 입력을 보낸다', async () => {
+      const core = fakeCore();
+      core.replies['session.list'] = () => [];
+      const hub = new TabHub(core.api);
+      hub.wire(noHandlers);
+      const { tab } = await openTab(core, hub, 3);
+
+      core.disconnect(); // 다시 붙지 못한 채 선다: onConnected가 오지 않는다
+      const opens = core.sent('session.open').length;
+      tab.input('x');
+      tab.input('y'); // 깨우는 open은 하나만 나간다
+      await flush();
+      await flush();
+
+      assert.equal(core.sent('session.open').length, opens + 1);
+      assert.deepEqual(inputsSent(core), ['x', 'y']);
+    });
+
+    it('core.closing 뒤 늦게 온 open 답의 snapshot은 그리지 않고, 보내기를 다시 열지도 않는다', async () => {
+      const core = fakeCore();
+      core.replies['session.list'] = () => [];
+      const hub = new TabHub(core.api);
+      hub.wire(noHandlers);
+      const { tab, v } = await openTab(core, hub, 3);
+      let answer!: () => void;
+      core.replies['session.open'] = () => new Promise((r) => (answer = () => r(snap(9))));
+      const reopening = tab.open();
+      await flush();
+
+      core.disconnect(); // 내려가는 core가 이 연결의 끝을 알렸다
+      unreachable(core);
+      answer(); // 그런데 앞서 보낸 open의 답이 늦게 온다
+      await reopening;
+      tab.input('x');
+      await flush();
+
+      assert.equal(v.posted.filter((m) => m.type === 'snapshot').length, 1, '처음 snapshot만 그렸다');
+      assert.equal(core.sent('session.input').length, 0);
     });
 
     it('core가 내려가는 중(closing)이라 거절한 입력은 버리지 않고, 뒤 입력과 함께 다시 연 snapshot 뒤 차례로 보낸다', async () => {
@@ -378,6 +425,7 @@ describe('chatPanel', () => {
       tab.input('A');
       await flush();
       await flush();
+      unreachable(core);
       tab.input('B');
       await flush();
       assert.deepEqual(inputsSent(core), ['A']);
@@ -513,6 +561,7 @@ describe('chatPanel', () => {
       onFail?: () => void,
       maxParsing?: number,
       redrawDelayMs?: number,
+      maxRedrawDelayMs?: number,
     ) => {
       write(data: string): void;
       sync(fn: () => void): void;
@@ -602,18 +651,25 @@ describe('chatPanel', () => {
       assert.equal(redraw, 1);
     });
 
-    it('복구가 연달아 실패하면 간격을 늘려 가며 세 번까지만 청하고, 복구되면 다시 처음부터 센다', async () => {
+    // setTimeout을 시험이 쥔다 — 청하는 간격을 기다리지 않고 센다.
+    const withTimers = () => {
+      const timers: Array<{ ms: number; fire(): void }> = [];
+      const make = new Function('setTimeout', `${TERM_QUEUE_JS}\nreturn createTermQueue;`)((fire: () => void, ms: number) => {
+        timers.push({ ms, fire });
+        return timers.length;
+      }) as typeof createTermQueue;
+      return { timers, make };
+    };
+    const brokenTerm = {
+      write: () => {
+        throw new Error('write data discarded');
+      },
+    };
+
+    it('복구가 연달아 실패하면 간격을 두 배씩 늘려 상한까지 가고, 상한 뒤에도 그 간격으로 계속 청한다', () => {
+      const { timers, make } = withTimers();
       let redraw = 0;
-      const q = createTermQueue(
-        {
-          write: () => {
-            throw new Error('write data discarded');
-          },
-        },
-        () => (redraw += 1),
-        undefined,
-        10,
-      );
+      const q = make(brokenTerm, () => (redraw += 1), undefined, 10, 40);
       const failAgain = () => {
         q.snapshotArrived();
         q.write('x');
@@ -621,20 +677,52 @@ describe('chatPanel', () => {
 
       q.write('x');
       assert.equal(redraw, 1);
-      failAgain();
-      assert.equal(redraw, 1, '두 번째는 간격을 두고 청한다');
-      await sleep(15);
-      assert.equal(redraw, 2);
-      failAgain();
-      await sleep(30);
-      assert.equal(redraw, 3);
-      failAgain();
-      await sleep(60);
-      assert.equal(redraw, 3, '상한');
+      for (let i = 0; i < 5; i++) {
+        failAgain();
+        timers[i].fire();
+      }
 
+      assert.deepEqual(timers.map((t) => t.ms), [10, 20, 40, 40, 40]);
+      assert.equal(redraw, 6, '상한 뒤에도 다시 그릴 길이가 남는다');
+    });
+
+    it('복구된 snapshot(실패 없이 끝난 것) 뒤에는 간격을 처음부터 센다', () => {
+      const { timers, make } = withTimers();
+      let redraw = 0;
+      const q = make(brokenTerm, () => (redraw += 1), undefined, 10, 40);
+      q.write('x');
+      q.snapshotArrived();
+      q.write('x');
+      assert.equal(timers.length, 1, '두 번째는 간격을 둔다');
+      timers[0].fire();
+      assert.equal(redraw, 2);
+
+      q.snapshotArrived();
       q.recovered();
-      failAgain();
-      assert.equal(redraw, 4);
+      q.write('x');
+      assert.equal(redraw, 3, '처음부터 세므로 바로 청한다');
+      assert.equal(timers.length, 1);
+    });
+
+    it('snapshot의 reset·크기 바꾸기가 실패했으면 그 snapshot은 복구로 세지 않는다 — 간격이 처음으로 돌아가 같은 실패를 빠르게 되풀이하지 않게', () => {
+      const { timers, make } = withTimers();
+      let redraw = 0;
+      const q = make({ write: (_d: string, cb: () => void) => cb() }, () => (redraw += 1), undefined, 10, 40);
+      // 웹뷰가 snapshot을 받을 때의 순서 그대로: 도착 → reset·크기 → 그리기 → 복구 표시
+      const snapshot = () => {
+        q.snapshotArrived();
+        q.sync(() => {
+          throw new Error('reset 실패');
+        });
+        q.write('snap');
+        q.sync(() => q.recovered());
+      };
+
+      snapshot();
+      assert.equal(redraw, 1);
+      snapshot();
+      assert.equal(redraw, 1, '두 번째 실패는 바로 청하지 않고 간격을 둔다');
+      assert.equal(timers.length, 1);
     });
 
     it('해석 중인 출력이 상한을 넘으면 다음 출력은 앞 출력의 해석이 끝난 뒤에 넘긴다', () => {
@@ -840,6 +928,21 @@ describe('chatPanel', () => {
       assert.ok(m, '스크립트를 찾지 못했다');
       assert.doesNotThrow(() => new Function(m[1]));
       assert.equal(/\$\{/.test(doc), false);
+    });
+
+    it('@ 멘션 표기는 렌더된 스크립트에서도 공백 든 경로만 따옴표로 감싸고 안의 따옴표는 이스케이프한다', () => {
+      // 템플릿 리터럴이 `\s`를 `s`로, `\\"`를 `"`로 바꿔 내보낸 적이 있다 — 소스가 아니라 렌더 결과를 본다.
+      const script = /<script nonce="[^"]+">([\s\S]*?)<\/script>/.exec(html('Claude'))![1];
+      const fn = /function quoteMentionPath\(p\) \{[^}]*\}/.exec(script);
+      assert.ok(fn, 'quoteMentionPath를 찾지 못했다');
+      const quote = new Function(`${fn[0]}\nreturn quoteMentionPath;`)() as (p: string) => string;
+      assert.equal(quote('/ws/my docs/a.md'), '"/ws/my docs/a.md"');
+      assert.equal(quote('/ws/a"b c.md'), '"/ws/a\\"b c.md"');
+      assert.equal(quote('/ws/session/a.md'), '/ws/session/a.md'); // 's'가 든 경로는 감싸지 않는다
+    });
+
+    it('CSP가 style 속성을 막으므로 렌더된 HTML에 인라인 style 속성이 없다', () => {
+      assert.equal(/\sstyle\s*=/.test(html('Claude')), false);
     });
 
     it('세션 이름에 닫는 script 태그가 있어도 스크립트 블록을 벗어나지 못한다', () => {

@@ -35,14 +35,27 @@ fn needle(text: &str) -> Option<String> {
 }
 
 /// `text`에서 `needle`이 처음 나오는 대목을 한 줄로 돌려준다. 없으면 `None`.
+/// 글자마다 소문자로 바꿔 비교하고 맞은 자리는 원문의 글자 위치로 되돌린다(`İ`처럼 소문자가 두 글자가 되는 글자가 앞에
+/// 있어도 대목이 어긋나지 않는다).
 pub fn excerpt(text: &str, needle: &str) -> Option<String> {
-    let lower = text.to_lowercase();
-    let at = lower.find(needle)?;
-    let start_char = lower[..at].chars().count();
+    let needle: Vec<char> = needle.chars().collect();
     let chars: Vec<char> = text.chars().collect();
-    let start = start_char.saturating_sub(CONTEXT_BEFORE).min(chars.len());
-    let end = (start_char + needle.chars().count() + CONTEXT_AFTER).min(chars.len());
-    let body: String = chars[start..end.max(start)].iter().collect();
+    let mut lower: Vec<char> = Vec::with_capacity(chars.len());
+    let mut origin: Vec<usize> = Vec::with_capacity(chars.len());
+    for (i, c) in chars.iter().enumerate() {
+        for l in c.to_lowercase() {
+            lower.push(l);
+            origin.push(i);
+        }
+    }
+    let first = *needle.first()?;
+    let at = (0..lower.len().checked_sub(needle.len())? + 1)
+        .find(|&k| lower[k] == first && lower[k..k + needle.len()] == needle[..])?;
+    let match_start = origin[at];
+    let match_end = origin[at + needle.len() - 1] + 1;
+    let start = match_start.saturating_sub(CONTEXT_BEFORE);
+    let end = (match_end + CONTEXT_AFTER).min(chars.len());
+    let body: String = chars[start..end].iter().collect();
     let body = body.split_whitespace().collect::<Vec<_>>().join(" ");
     Some(format!(
         "{}{body}{}",
@@ -137,18 +150,20 @@ fn search_one(
         }
     }
 
-    let mut push = |hit: SearchConversationHit| {
-        if conversations.len() < MAX_HITS {
-            conversations.push(hit);
-        }
-    };
+    // 대화 건수가 상한에 닿으면 더 읽지 않는다.
+    let full = |c: &Vec<SearchConversationHit>| c.len() >= MAX_HITS;
 
     // 원문 턴(최근, 새것부터).
-    if let Ok(all) = turns::read_all(&paths.turns_jsonl(ws)) {
+    if !full(conversations)
+        && let Ok(all) = turns::read_all(&paths.turns_jsonl(ws))
+    {
         for t in all.iter().rev() {
+            if full(conversations) {
+                break;
+            }
             let texts: Vec<String> = turn_texts(t).iter().map(|s| (*s).to_owned()).collect();
             if let Some(ex) = first_hit(&texts, needle) {
-                push(SearchConversationHit {
+                conversations.push(SearchConversationHit {
                     source: ConversationSource::Turn,
                     workspace_id: ws.to_owned(),
                     session_id: Some(t.session_id.clone()),
@@ -162,10 +177,11 @@ fn search_one(
     }
 
     // 요약.
-    if let Ok(Some(ir)) = crate::ir::read(&paths.ir_json(ws))
+    if !full(conversations)
+        && let Ok(Some(ir)) = crate::ir::read(&paths.ir_json(ws))
         && let Some(ex) = first_hit(&ir_texts(&ir), needle)
     {
-        push(SearchConversationHit {
+        conversations.push(SearchConversationHit {
             source: ConversationSource::Ir,
             workspace_id: ws.to_owned(),
             session_id: None,
@@ -178,6 +194,9 @@ fn search_one(
 
     // 스냅샷(새것부터). 요약과 그때 흡수된 턴을 함께 본다.
     for path in turns::list_snapshots(&paths.archive_dir(ws)) {
+        if full(conversations) {
+            break;
+        }
         let Some((ir, snap_turns)) = read_snapshot(&path) else {
             continue;
         };
@@ -186,7 +205,7 @@ fn search_one(
             texts.extend(turn_texts(t).iter().map(|s| (*s).to_owned()));
         }
         if let Some(ex) = first_hit(&texts, needle) {
-            push(SearchConversationHit {
+            conversations.push(SearchConversationHit {
                 source: ConversationSource::Snapshot,
                 workspace_id: ws.to_owned(),
                 session_id: None,
@@ -210,6 +229,9 @@ pub fn search_blocking(paths: &Paths, text: &str, workspace_ids: &[String]) -> S
     };
     let mut seen = std::collections::HashSet::new();
     for ws in workspace_ids {
+        if out.sessions.len() >= MAX_HITS && out.conversations.len() >= MAX_HITS {
+            break;
+        }
         if !is_safe_segment(ws) || !seen.insert(ws.as_str()) {
             continue;
         }

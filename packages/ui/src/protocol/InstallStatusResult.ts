@@ -2,15 +2,15 @@
 import type { HookIssue } from "./HookIssue";
 import type { InstallItem } from "./InstallItem";
 
-export type InstallStatusResult = { 
+export type InstallStatusResult = {
 /**
  * 설치본 실행 파일 경로.
  */
-cliPath: string, 
+cliPath: string,
 /**
  * 설치본 실행 파일 버전. 없거나 읽지 못하면 없다.
  */
-cliVersion?: string, hooks: Array<InstallItem>, skills: Array<InstallItem>, 
+cliVersion?: string, hooks: Array<InstallItem>, skills: Array<InstallItem>,
 /**
  * claude `permissions.allow` 규칙, codex 규칙 파일.
  */

@@ -58,6 +58,8 @@ pub struct Screen {
 
     attrs: crate::attrs::Attrs,
     saved_attrs: crate::attrs::Attrs,
+    // AgentBridge 추가: 대체 화면의 ESC 7은 기본 화면이 `?1049h`로 저장해 둔 속성을 덮지 않는다(xterm은 화면마다 저장).
+    saved_attrs_alt: crate::attrs::Attrs,
 
     modes: u8,
     mouse_protocol_mode: MouseProtocolMode,
@@ -74,6 +76,7 @@ impl Screen {
 
             attrs: crate::attrs::Attrs::default(),
             saved_attrs: crate::attrs::Attrs::default(),
+            saved_attrs_alt: crate::attrs::Attrs::default(),
 
             modes: 0,
             mouse_protocol_mode: MouseProtocolMode::default(),
@@ -608,12 +611,20 @@ impl Screen {
 
     fn save_cursor(&mut self) {
         self.grid_mut().save_cursor();
-        self.saved_attrs = self.attrs;
+        if self.alternate_screen() {
+            self.saved_attrs_alt = self.attrs;
+        } else {
+            self.saved_attrs = self.attrs;
+        }
     }
 
     fn restore_cursor(&mut self) {
         self.grid_mut().restore_cursor();
-        self.attrs = self.saved_attrs;
+        self.attrs = if self.alternate_screen() {
+            self.saved_attrs_alt
+        } else {
+            self.saved_attrs
+        };
     }
 
     fn set_mode(&mut self, mode: u8) {
@@ -1281,5 +1292,9 @@ impl Screen {
 
     pub(crate) fn saved_attrs_ref(&self) -> &crate::attrs::Attrs {
         &self.saved_attrs
+    }
+
+    pub(crate) fn saved_attrs_alt_ref(&self) -> &crate::attrs::Attrs {
+        &self.saved_attrs_alt
     }
 }

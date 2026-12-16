@@ -237,6 +237,20 @@ fn excerpt_windows_the_match_on_one_line() {
     );
 }
 
+// 잡는 결함: 소문자로 바꾸면 길이가 달라지는 글자(`İ` → `i̇`)가 앞에 있으면 찾은 자리를 원문의 글자 위치로 잘못 옮겨, 대목이
+// 찾은 글을 빗나간다.
+#[test]
+fn excerpt_survives_case_mapping_that_changes_length() {
+    let text = format!("{}needle 뒤", "İ".repeat(60));
+    let ex = excerpt(&text, "needle").unwrap();
+    assert!(ex.contains("needle 뒤"), "{ex}");
+    assert!(ex.starts_with('…'));
+    // 원문 글자는 그대로 보인다(소문자로 바뀐 글이 아니다).
+    assert!(ex.contains('İ'));
+    // 찾는 글이 늘어난 글자를 포함해도 맞는다.
+    assert!(excerpt("xİy", "i̇y").is_some());
+}
+
 /// 등록된 `search.query` 처리기를 요청 그대로 부른다. `host`가 없으면 화면이 아닌 연결(CLI)이다.
 async fn request(
     core: &crate::core::Core,

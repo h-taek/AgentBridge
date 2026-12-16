@@ -8,14 +8,9 @@
 // 버그가 다시 난다 — 로드가 조용히 실패하고 아이콘만 안 보이거나 활성화가 통째로 죽는다.
 
 import * as vscode from 'vscode';
-import { join } from 'path';
 
 const ASSET_SEGMENTS = ['apps', 'extension'] as const;
 
 export function assetRootUri(extensionUri: vscode.Uri): vscode.Uri {
   return vscode.Uri.joinPath(extensionUri, ...ASSET_SEGMENTS);
-}
-
-export function assetRootPath(extensionPath: string): string {
-  return join(extensionPath, ...ASSET_SEGMENTS);
 }

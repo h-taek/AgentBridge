@@ -26,6 +26,7 @@ const ESC: u8 = 0x1b;
 const BEL: u8 = 0x07;
 const CAN: u8 = 0x18;
 const SUB: u8 = 0x1a;
+const DEL: u8 = 0x7f;
 
 pub(crate) struct Chunker {
     state: State,
@@ -80,6 +81,8 @@ impl Chunker {
             }
             // 문자열 끝(ST). 문자열 안의 다른 `ESC`는 문자열을 끝내고 새 이스케이프를 연다.
             State::StrEsc if b == b'\\' => State::Ground,
+            // DEL은 이스케이프 도중에도 무시된다(vte).
+            State::Esc | State::StrEsc if b == DEL => self.state,
             State::Esc | State::StrEsc => match b {
                 b'[' => State::Csi,
                 b']' => State::Osc,
@@ -133,5 +136,19 @@ impl Chunker {
             0xf0..=0xf4 => self.utf8_left = 3,
             _ => {}
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // 잡는 결함: `ESC` 바로 뒤의 DEL(무시되는 바이트)을 이스케이프의 끝으로 봐 덩어리가 `ESC DEL`에서 잘리고 뒤따르는 `[31m`
+    // 이 따로 떨어진다. 그러면 그 사이에서 뜬 스냅숏·구독이 제어 문자열 가운데서 끊긴다. 기대값은 vte 규칙(DEL 무시).
+    #[test]
+    fn del_inside_escape_does_not_end_it() {
+        let mut c = Chunker::new();
+        assert_eq!(c.push(b"\x1b\x7f"), None, "아직 이스케이프 안이다");
+        assert_eq!(c.push(b"[31m"), Some(b"\x1b\x7f[31m".to_vec()));
     }
 }

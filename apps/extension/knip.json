@@ -2,7 +2,6 @@
   "$schema": "https://unpkg.com/knip@5/schema.json",
   "entry": [
     "src/extension.ts",
-    "src/webview/deck.ts",
     "test/**/*.test.ts",
     "test/stubs/vscode.ts"
   ],
@@ -12,7 +11,7 @@
     "@xterm/addon-fit",
     "@xterm/addon-webgl",
     "@xterm/addon-unicode11",
-    "@types/mocha"
-  ],
-  "ignoreBinaries": ["vsce"]
+    "@types/mocha",
+    "vscode"
+  ]
 }

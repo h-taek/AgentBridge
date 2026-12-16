@@ -374,6 +374,15 @@ enum Ran {
     Finished(Option<String>),
 }
 
+/// 하니스 삭제 명령에 넘기지 않는 세션 신원 변수.
+const SESSION_IDENTITY_VARS: [&str; 5] = [
+    "AGENTBRIDGE_WS_DIR",
+    "AGENTBRIDGE_WS_SESSION",
+    "AGENTBRIDGE_CLI",
+    "CODEX_THREAD_ID",
+    "ANTIGRAVITY_CONVERSATION_ID",
+];
+
 /// 표준 오류에서 남기는 양. 그 뒤도 끝까지 읽어 비운다(파이프가 차서 명령이 멈추지 않게).
 const STDERR_KEEP: usize = 64 * 1024;
 
@@ -403,10 +412,14 @@ async fn run_command(
     if let Err(e) = write_record(rec_path, rec) {
         return Ran::NotStarted(e);
     }
-    let spawned = tokio::process::Command::new(&program)
-        .args(&args)
-        .env_clear()
-        .envs(loc.env().await)
+    let mut cmd = tokio::process::Command::new(&program);
+    cmd.args(&args).env_clear().envs(loc.env().await);
+    // 세션 신원 변수는 넘기지 않는다(core가 세션 안에서 떴으면 로그인 셸 환경에 실려 온다). R2a의 env_probe 헤드리스 목록
+    // (HEADLESS_DROP)과 같은 다섯이다 — 머지 뒤 그 함수로 합칠 수 있다.
+    for k in SESSION_IDENTITY_VARS {
+        cmd.env_remove(k);
+    }
+    let spawned = cmd
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::piped())
@@ -628,6 +641,52 @@ pub async fn delete_session(core: &Core, sid: &str) -> Result<SessionDeleteResul
     Ok(SessionDeleteResult { receipts })
 }
 
+/// 지울 하니스와 하니스 세션 id(셸 세션은 둘 다 없다). claude 세션의 `modelSessionId`가 null이면(옛 기록) `sessionId`를
+/// 하니스 세션 id로 쓴다(spec/03 7.6절 2단계 — 옛 TS는 claude 세션도 null로 적었다).
+fn harness_target(
+    meta: &crate::types::SessionMeta,
+    sid: &str,
+) -> Result<(Option<Harness>, Option<String>), CoreError> {
+    let harness = meta
+        .model
+        .filter(|_| meta.kind != Some(crate::types::SessionKind::Shell));
+    let msid = match harness {
+        None => None,
+        Some(Harness::Claude) => Some(
+            meta.model_session_id
+                .clone()
+                .unwrap_or_else(|| sid.to_owned()),
+        ),
+        Some(_) => meta.model_session_id.clone(),
+    };
+    if let Some(id) = &msid
+        && !valid_harness_id(id)
+    {
+        return Err(CoreError::failed(format!(
+            "하니스 세션 id 형식이 아니다: {id:?}"
+        )));
+    }
+    Ok((harness, msid))
+}
+
+/// 2단계: 지울 파일을 모아 검사한다.
+fn checked_files(
+    home: &HomeEnv,
+    harness: Option<Harness>,
+    msid: Option<&str>,
+) -> Result<Vec<PathBuf>, CoreError> {
+    let (Some(h), Some(id)) = (harness, msid) else {
+        return Ok(vec![]);
+    };
+    let files = harness_files(home, h, id)?;
+    let root = h.global_dir(home);
+    for f in &files {
+        check_inside(&root, f)
+            .map_err(|why| CoreError::failed(format!("하니스 대화 파일을 지울 수 없다 — {why}")))?;
+    }
+    Ok(files)
+}
+
 /// 1~6단계. 세션 줄 안에서 부른다.
 async fn delete_in_lane(core: &Core, ws: &str, sid: &str) -> Result<(), CoreError> {
     let p = core.paths();
@@ -636,53 +695,35 @@ async fn delete_in_lane(core: &Core, ws: &str, sid: &str) -> Result<(), CoreErro
     if trash.exists() {
         return Err(CoreError::busy("이 세션은 지우는 중이다"));
     }
-    let meta = workspace_store::get_session(p, ws, sid)?;
-    let harness = meta
-        .model
-        .filter(|_| meta.kind != Some(crate::types::SessionKind::Shell));
-    let msid = meta.model_session_id.clone().filter(|_| harness.is_some());
-    if let Some(id) = &msid
-        && !valid_harness_id(id)
-    {
-        return Err(CoreError::failed(format!(
-            "하니스 세션 id 형식이 아니다: {id:?}"
-        )));
-    }
+    let (mut harness, mut msid) = harness_target(&workspace_store::get_session(p, ws, sid)?, sid)?;
     let running = is_running(core, sid);
-    let agy_id = msid.as_deref().filter(|_| harness == Some(Harness::Agy));
+    let agy_id =
+        |h: Option<Harness>, id: &Option<String>| id.clone().filter(|_| h == Some(Harness::Agy));
 
     // 1. 이 core가 돌리는 세션이면 잠금을 쥔 것이 우리 agy라 3단계 뒤에 본다.
-    if let Some(id) = agy_id
+    if let Some(id) = agy_id(harness, &msid)
         && !running
-        && agy_presence_held(home, id)?
+        && agy_presence_held(home, &id)?
     {
         return Err(busy_agy());
     }
 
-    // 2. 지울 파일을 모아 검사한다.
-    let files = match (harness, &msid) {
-        (Some(h), Some(id)) => harness_files(home, h, id)?,
-        _ => vec![],
-    };
-    if let Some(h) = harness {
-        let root = h.global_dir(home);
-        for f in &files {
-            check_inside(&root, f).map_err(|why| {
-                CoreError::failed(format!("하니스 대화 파일을 지울 수 없다 — {why}"))
-            })?;
-        }
-    }
+    // 2. 지울 파일을 모아 검사한다(돌고 있으면 끝내기 전에 한 번 봐서, 지울 수 없는 세션을 끝내지 않는다).
+    let mut files = checked_files(home, harness, msid.as_deref())?;
 
-    // 3. 돌고 있으면 끝낸다.
+    // 3. 돌고 있으면 끝내고 2를 다시 한다 — 끝나며 하니스가 새로 쓴 파일(claude `<id>/`, agy annotations·implicit)과 그
+    // 사이 확정된 하니스 세션 id까지 모은다.
     if running {
         core.session_lifecycle()
             .close_in_lane(core.clone(), sid.to_owned())
             .await?;
-        if let Some(id) = agy_id
-            && agy_presence_held(home, id)?
+        (harness, msid) = harness_target(&workspace_store::get_session(p, ws, sid)?, sid)?;
+        if let Some(id) = agy_id(harness, &msid)
+            && agy_presence_held(home, &id)?
         {
             return Err(busy_agy());
         }
+        files = checked_files(home, harness, msid.as_deref())?;
     }
 
     // 4. 기록을 먼저 쓰고 옮긴다.
@@ -824,7 +865,8 @@ async fn finish(core: &Core, ws: Option<&str>, sid: &str) -> Result<Vec<SubRecei
 // ─── 뜰 때 복구 ───
 
 /// 소켓을 열기 전에 `trash/` 아래 남은 삭제를 `delete.json`으로 판정해 마무리하거나 되돌린다(spec/03 7.6절). 하나라도
-/// 실패하면 첫 실패를 돌려준다(core는 읽기 전용으로 뜬다). 두 번 돌려도 결과가 같다.
+/// 실패하면 첫 실패를 돌려준다(core는 읽기 전용으로 뜬다). 단 `committed`인 삭제의 7단계 실패는 core.log에만 남기고 실패로
+/// 치지 않는다. 두 번 돌려도 결과가 같다.
 pub async fn recover(core: &Core) -> Result<(), CoreError> {
     let mut names: Vec<String> = entries(&core.paths().trash_dir())
         .map_err(|e| CoreError::failed(format!("삭제 복구 — {}", e.message)))?
@@ -883,10 +925,21 @@ async fn recover_one(core: &Core, sid: &str) -> Result<(), CoreError> {
         }
     }
     if committed {
-        // 뜰 때 이어 한 삭제는 보낼 화면이 없어 영수증을 버린다.
-        return finish(core, locate(core, sid)?.as_deref(), sid)
-            .await
-            .map(|_| ());
+        // 7단계 실패는 읽기 전용 사유가 아니다: core.log에 남기고 `trash/<id>/`를 둔 채 넘어가 다음에 뜰 때 다시 한다
+        // (spec/03 2.3·7.6절). 뜰 때 이어 한 삭제는 보낼 화면이 없어 영수증을 core.log에만 남긴다(되살리기 SHA를 잃지 않게).
+        let done = async { finish(core, locate(core, sid)?.as_deref(), sid).await }.await;
+        match done {
+            Ok(receipts) => {
+                for r in receipts {
+                    tracing::info!(sid, "삭제 복구로 정리한 서브 영수증:\n{}", r.text);
+                }
+            }
+            Err(e) => tracing::error!(
+                sid,
+                "삭제 복구: 7단계(정리·기록 삭제)에서 멈췄다. trash를 남기고 다음에 뜰 때 다시 한다 — {e}"
+            ),
+        }
+        return Ok(());
     }
     restore_and_drop(&trash, &rec.moves)
 }

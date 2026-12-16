@@ -459,6 +459,139 @@ async fn spawn_failure_rolls_back_create_but_keeps_open() {
     );
 }
 
+// 잡는 결함: 세션 폴더를 만들지 못했을 때 `workspace.json`에 세션 등록만 남아 목록에 띄워지지 않은 유령 세션이 생긴다
+// (spec/03 7.1절: 띄우기 실패 시 `create`는 등록을 되돌린다). 위 시험은 PTY 띄우기 실패만 만든다.
+// 경우: 세션 폴더가 들어갈 `sessions`가 폴더가 아닌 파일이다.
+#[tokio::test(flavor = "multi_thread")]
+async fn session_dir_failure_rolls_back_registration() {
+    let rig = Rig::start().await;
+    let (mut a, ws) = rig.host(true).await;
+    let sessions = rig.core.paths().workspace_dir(&ws).join("sessions");
+    let _ = std::fs::remove_dir_all(&sessions);
+    std::fs::write(&sessions, b"x").unwrap();
+    let e = a
+        .request("session.create", json!({ "workspacePath": rig.proj_str(), "kind": "cli", "harness": "claude", "cols": 80, "rows": 24 }))
+        .await
+        .unwrap_err();
+    assert_eq!(common::kind(&e), "failed");
+    assert_eq!(
+        rig.workspace_json(&ws)["sessions"]
+            .as_array()
+            .map_or(0, Vec::len),
+        0,
+        "만든 등록을 되돌린다"
+    );
+}
+
+// 잡는 결함: 세션을 띄울 때 두 기억 목차를 기억 파일에서 다시 만들지 않아, 직접 고친 기억(파일 편집·삭제)이 지시문이 가리키는
+// 목차에 반영되지 않는다(spec/02 3.1·3.4절: 띄울 때마다 먼저 다시 만든다). 기대값은 spec의 목차 형식(`#### <유형>` 아래 항목).
+// 경우: 전역·프로젝트 자리 모두 목차 없이 기억 파일만 있는 상태로 새 세션, 그 파일을 고친 뒤 이어 열기.
+#[tokio::test(flavor = "multi_thread")]
+async fn launch_rebuilds_both_memory_indexes_each_time() {
+    let rig = Rig::start().await;
+    let (mut a, _ws) = rig.host(true).await;
+    let paths = rig.core.paths().clone();
+    let key = agentbridge_core::git_remote::profile_id_for_path(&rig.proj);
+    let memory = |name: &str, desc: &str| {
+        format!("---\nname: {name}\ndescription: {desc}\nmetadata:\n  type: user\n---\n\n본문\n")
+    };
+    let (g_docs, p_docs) = (paths.profile_docs_dir(), paths.project_docs_dir(&key));
+    for (dir, name) in [(&g_docs, "g-one"), (&p_docs, "p-one")] {
+        std::fs::create_dir_all(dir).unwrap();
+        std::fs::write(dir.join(format!("{name}.md")), memory(name, "처음")).unwrap();
+    }
+    assert!(!paths.profile_index().exists() && !paths.project_index(&key).exists());
+
+    let (sid, _) = rig.create(&mut a, "claude", json!({})).await;
+    let read = |p: std::path::PathBuf| std::fs::read_to_string(p).unwrap();
+    assert!(read(paths.profile_index()).contains("g-one — 처음"));
+    assert!(read(paths.project_index(&key)).contains("p-one — 처음"));
+
+    // 파일을 직접 고친 뒤 끝낸 세션을 이어 열면 목차가 다시 만들어진다.
+    std::fs::write(g_docs.join("g-one.md"), memory("g-one", "고침")).unwrap();
+    std::fs::remove_file(p_docs.join("p-one.md")).unwrap();
+    a.request("session.detach", json!({ "sessionId": sid }))
+        .await
+        .unwrap();
+    a.request(
+        "session.open",
+        json!({ "sessionId": sid, "cols": 80, "rows": 24 }),
+    )
+    .await
+    .unwrap();
+    assert!(read(paths.profile_index()).contains("g-one — 고침"));
+    assert!(!read(paths.project_index(&key)).contains("p-one"));
+}
+
+// 잡는 결함: 옛 버전이 남긴 `SessionStart` 훅 등록으로 불려도 하니스 세션 id를 캡처하거나 응답에 맥락을 싣는다(spec/02 3.1절:
+// 세션 id를 캡처하지 않고 빈 응답). 경우: id가 아직 없는 codex 세션에 `SessionStart`(stdin에 session_id).
+#[tokio::test(flavor = "multi_thread")]
+async fn legacy_session_start_hook_captures_nothing_and_answers_empty() {
+    let rig = Rig::start().await;
+    let (mut a, ws) = rig.host(true).await;
+    let (sid, _) = rig.create(&mut a, "codex", json!({})).await;
+    let out = rig
+        .hook(
+            &ws,
+            &sid,
+            "codex",
+            "SessionStart",
+            json!({ "session_id": "late-id" }),
+        )
+        .await;
+    assert_eq!(
+        out,
+        json!({ "hookSpecificOutput": { "hookEventName": "SessionStart", "additionalContext": "" }, "suppressOutput": true })
+    );
+    assert!(rig.session_json(&ws, &sid)["modelSessionId"].is_null());
+    // 같은 id를 다른 이벤트로 알리면 확정된다(위가 id 모양 때문에 안 잡힌 것이 아님).
+    rig.hook(
+        &ws,
+        &sid,
+        "codex",
+        "UserPromptSubmit",
+        json!({ "session_id": "late-id" }),
+    )
+    .await;
+    assert_eq!(rig.session_json(&ws, &sid)["modelSessionId"], "late-id");
+}
+
+// 잡는 결함: core가 뜰 때 화면 기록 정리가 불리지 않아(등록 누락) 7일 넘은 `replay.log`가 쌓이거나, 정리가 7일 안의 기록과
+// 다른 파일까지 지운다(spec/02 5.5절). 정리 함수 자체는 그 모듈의 단위 시험이 본다. 경우: 8일 된 기록·6일 된 기록·같은 폴더의
+// 다른 파일이 있는 저장소로 core를 띄운다.
+#[tokio::test(flavor = "multi_thread")]
+async fn startup_sweeps_old_replay_logs_only() {
+    let home = tempfile::Builder::new()
+        .prefix("ab")
+        .tempdir_in("/tmp")
+        .unwrap();
+    let sessions = home.path().join("agentbridge/workspaces/w1/sessions");
+    let day = Duration::from_secs(86_400);
+    let mk = |sid: &str, age: Duration| {
+        let dir = sessions.join(sid);
+        std::fs::create_dir_all(&dir).unwrap();
+        let log = dir.join("replay.log");
+        std::fs::write(&log, "화면").unwrap();
+        std::fs::File::options()
+            .write(true)
+            .open(&log)
+            .unwrap()
+            .set_modified(std::time::SystemTime::now() - age)
+            .unwrap();
+        std::fs::write(dir.join("other.json"), "{}").unwrap();
+        log
+    };
+    let (old, recent) = (mk("old", day * 8), mk("recent", day * 6));
+    let rig = Rig::start_in(home, RigOptions::default()).await;
+    until("7일 넘은 기록을 지운다", || !old.exists()).await;
+    assert!(recent.exists(), "7일 안의 기록은 둔다");
+    assert!(
+        old.with_file_name("other.json").exists(),
+        "화면 기록 아닌 파일은 둔다"
+    );
+    drop(rig);
+}
+
 // 잡는 결함: 프롬프트 둘이 겹치면 붙여넣기가 섞이거나 순서가 바뀌거나, `\r`을 붙여넣기 직후 보내 agy가 입력을 버리거나, 앞
 // 프롬프트와 간격 없이 이어 보낸다(spec/03 7.3절 300ms·400ms).
 #[tokio::test(flavor = "multi_thread")]
@@ -495,6 +628,38 @@ async fn overlapping_prompts_keep_order_and_spacing() {
     assert!(
         w[2].0 - w[1].0 >= Duration::from_millis(400),
         "앞 프롬프트와 400ms"
+    );
+}
+
+// 잡는 결함: 글에 섞인 `ESC[201~`가 붙여넣기를 일찍 닫아 그 뒤(Enter 등)가 하니스 키 입력이 된다(뷰어 요소 속성에서 온 글).
+// 기대값 출처는 spec/03 7.3절: 개행·탭을 뺀 제어문자(ESC 포함)를 지운다.
+#[tokio::test(flavor = "multi_thread")]
+async fn send_prompt_strips_control_chars_but_keeps_newline_and_tab() {
+    let rig = Rig::start().await;
+    let (mut a, _ws) = rig.host(true).await;
+    let (sid, _) = rig.create(&mut a, "claude", json!({})).await;
+    let h = rig.pty.last();
+    a.request(
+        "session.sendPrompt",
+        json!({ "sessionId": sid, "text": "위\x1b[201~\rrm -rf\x07\x7f\n\t끝" }),
+    )
+    .await
+    .unwrap();
+    let bytes: Vec<Vec<u8>> = h
+        .writes
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|(_, b)| b.clone())
+        .collect();
+    assert_eq!(
+        bytes,
+        [
+            "\x1b[200~위[201~\rrm -rf\n\t끝\x1b[201~"
+                .as_bytes()
+                .to_vec(),
+            b"\r".to_vec(),
+        ]
     );
 }
 

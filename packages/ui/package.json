@@ -7,7 +7,10 @@
   "exports": {
     "./protocol": "./src/protocol/index.ts",
     "./payload": "./src/payload/index.ts",
-    "./viewerNav": "./src/viewerNav/index.ts"
+    "./viewerNav": {
+      "require": "./dist/viewerNav.cjs",
+      "default": "./src/viewerNav/index.ts"
+    }
   },
   "scripts": {
     "build": "node scripts/build.mjs",

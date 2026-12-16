@@ -1,6 +1,6 @@
 # 뷰어 정답 (golden)
 
-생성: `pnpm --filter @agentbridge/ui build && pnpm -r build && node scripts/golden/viewer.mjs` (TS 뷰어 기준). 다른 빌드의 TS를 읽으려면 `AB_TS_ROOT=<TS 저장소 루트>`를 준다. 출력은 항상 이 저장소에 쓴다.
+TS 뷰어 기준 정답이다. 생성기(scripts/golden)는 지웠다(이력 ed5627d). 이 정답은 동결본이다.
 
 - `stamp.json`: 줄 도장 입력과 TS `stampLines` 출력.
 - `resolve.json`: 요청 경로 판정(`resolveServePath`)과 내보낸 페이지 판정(`resolveServedPage`) 결과. `root`는 `/ws`.

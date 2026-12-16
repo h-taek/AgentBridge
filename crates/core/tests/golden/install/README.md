@@ -1,6 +1,6 @@
 # install golden
 
-생성 스크립트: `node scripts/golden/install.mjs`
+생성기(scripts/golden)는 지웠다(이력 ed5627d). 이 정답은 동결본이다.
 
 - 고정 시각: `1765843200000` (`2025-12-16T00:00:00.000Z`, Node 내장 fake timer로 `Date` 전체 고정)
 - 고정 경로: `/fixed/home`, `/fixed/trees/*` 등 존재하지 않는 합성 절대 경로

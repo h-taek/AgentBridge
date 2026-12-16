@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 
 use super::hooks::{is_real_dir, is_real_file};
 use crate::error::CoreError;
-use crate::fsutil::atomic_write;
+use crate::fsutil::atomic_write_preserving;
 use crate::harness::Harness;
 use crate::paths::HomeEnv;
 use crate::protocol::InstallItem;
@@ -17,6 +17,33 @@ use crate::templates::{
 fn is_our_skill_content(home: &HomeEnv, dir_name: &str, content: &str) -> bool {
     extract_skill_version(content).is_some()
         || render_skill_by_name(dir_name, &home.installed_exe()).as_deref() == Some(content)
+}
+
+/// 표지 줄이 없던 옛 판의 `agentbridge-orchestration`·`agentbridge-memory-cleanup`도 앞머리 `name:`이 그 폴더 이름과 같으면
+/// 우리 것으로 본다(spec/03 12.2절). `agentbridge-cli`는 처음부터 표지가 있어 해당이 없다.
+fn is_unmarked_old_skill(dir_name: &str, content: &str) -> bool {
+    matches!(
+        dir_name,
+        ORCHESTRATION_SKILL_DIR_NAME | CLEANUP_SKILL_DIR_NAME
+    ) && frontmatter_name(content) == Some(dir_name)
+}
+
+/// 맨 앞 `---` 앞머리 안의 `name:` 값.
+fn frontmatter_name(content: &str) -> Option<&str> {
+    let mut lines = content.lines();
+    if lines.next()?.trim_end() != "---" {
+        return None;
+    }
+    for line in lines {
+        let line = line.trim_end();
+        if line == "---" {
+            return None;
+        }
+        if let Some(v) = line.strip_prefix("name:") {
+            return Some(v.trim().trim_matches(['"', '\'']));
+        }
+    }
+    None
 }
 
 /// 하니스별 전역 스킬 루트 폴더(spec/04 1절).
@@ -45,7 +72,7 @@ fn write_if_changed(path: &Path, content: &str) -> Result<bool, CoreError> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
         Err(e) => return Err(CoreError::from(e)),
     }
-    atomic_write(path, content.as_bytes())?;
+    atomic_write_preserving(path, content.as_bytes())?;
     Ok(true)
 }
 
@@ -134,8 +161,9 @@ pub fn uninstall_skills(home: &HomeEnv) -> Vec<PathBuf> {
             // 우리 소유로 확인된 파일만 지운다. 같은 이름의 사용자 스킬은 둔다.
             if is_real_dir(&dir)
                 && is_real_file(&file)
-                && std::fs::read_to_string(&file)
-                    .is_ok_and(|c| is_our_skill_content(home, dir_name, &c))
+                && std::fs::read_to_string(&file).is_ok_and(|c| {
+                    is_our_skill_content(home, dir_name, &c) || is_unmarked_old_skill(dir_name, &c)
+                })
                 && std::fs::remove_file(&file).is_ok()
             {
                 let _ = std::fs::remove_dir(&dir);
@@ -187,5 +215,38 @@ mod tests {
 
         assert_eq!(uninstall_skills(&home), vec![old]);
         assert!(cli.is_file() && cleanup.is_file() && legacy.is_file());
+    }
+
+    // 잡는 결함: 표지 줄이 없는 옛 오케스트레이션·정리 스킬이 uninstall 뒤에도 남는다. 같은 이름 폴더의 남의 스킬은 지키고,
+    // 이름이 맞아도 `agentbridge-cli`는 표지 없이 우리 것으로 보지 않는다.
+    #[test]
+    fn uninstall_removes_unmarked_old_skills_by_frontmatter_name() {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = HomeEnv::isolated(tmp.path());
+        let skill = |name| skill_file_path(&home, Harness::Claude, name);
+        let orchestration = skill(ORCHESTRATION_SKILL_DIR_NAME);
+        let cleanup = skill(CLEANUP_SKILL_DIR_NAME);
+        let cli = skill(SKILL_DIR_NAME);
+        for (path, content) in [
+            (
+                &orchestration,
+                "---\nname: agentbridge-orchestration\ndescription: old\n---\n\n# Old\n",
+            ),
+            (
+                &cleanup,
+                "---\nname: my-own-cleanup\ndescription: mine\n---\n\n# Mine\n",
+            ),
+            (
+                &cli,
+                "---\nname: agentbridge-cli\ndescription: x\n---\n\n# No marker\n",
+            ),
+        ] {
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, content).unwrap();
+        }
+
+        assert_eq!(uninstall_skills(&home), vec![orchestration.clone()]);
+        assert!(!orchestration.exists());
+        assert!(cleanup.is_file() && cli.is_file());
     }
 }

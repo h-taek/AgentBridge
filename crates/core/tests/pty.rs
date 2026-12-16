@@ -309,3 +309,75 @@ fn zero_size_is_rejected_before_spawning() {
         }
     }
 }
+
+// 잡는 결함: 디스크가 `replay.log`를 느리게 받는 동안 읽기 스레드가 `out` 잠금을 쥔 채 막혀, 같은 잠금을 쓰는 스냅숏·
+// 크기·구독 호출(비동기 실행기 스레드에서 불린다)이 함께 멈춘다. 기존 시험은 쓰기가 늘 즉시 끝나는 일반 파일만 쓴다.
+// 기대값 출처: spec/03 7.3절(붙은 화면이 늘 현재 스냅숏을 받는다). 경우: `replay.log`가 가득 찬 파이프(읽는 쪽이 안 읽음).
+#[test]
+fn snapshot_is_not_blocked_by_a_stalled_replay_log() {
+    use std::io::Read as _;
+    use std::os::unix::ffi::OsStrExt as _;
+    use std::os::unix::fs::OpenOptionsExt as _;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let cwd = tmp.path().join("work");
+    let session = tmp.path().join("session");
+    std::fs::create_dir_all(&cwd).unwrap();
+    std::fs::create_dir_all(&session).unwrap();
+    let fifo = session.join("replay.log");
+    let c = std::ffi::CString::new(fifo.as_os_str().as_bytes()).unwrap();
+    // SAFETY: c는 끝이 NUL인 경로다.
+    assert_eq!(unsafe { libc::mkfifo(c.as_ptr(), 0o600) }, 0);
+    // 읽는 쪽을 먼저 열어 둬야 쓰는 쪽 열기가 막히지 않는다. 읽지는 않아 파이프가 찬다.
+    let mut reader = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NONBLOCK)
+        .open(&fifo)
+        .unwrap();
+    let handle = PortablePtyHost
+        .spawn(SpawnPlan {
+            program: PathBuf::from("/bin/sh"),
+            args: vec![
+                "-c".into(),
+                "head -c 3000000 /dev/zero | tr '\\0' x; sleep 30".into(),
+            ],
+            env: BTreeMap::from([("PATH".to_owned(), "/usr/bin:/bin".to_owned())]),
+            cwd,
+            cols: 40,
+            rows: 10,
+            kind: SessionKind::Shell,
+            replay_dir: session,
+        })
+        .unwrap();
+    std::thread::sleep(Duration::from_millis(500)); // 파이프가 차서 쓰기가 막힐 때까지.
+
+    let (tx, rx) = std::sync::mpsc::channel();
+    let h = handle.clone();
+    std::thread::spawn(move || tx.send(h.snapshot().seq).ok());
+    let answered = rx.recv_timeout(Duration::from_secs(3));
+
+    // 정리: 파이프를 계속 비워 막힌 쓰기를 풀고 자식을 끝낸다.
+    let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let drain = {
+        let stop = stop.clone();
+        std::thread::spawn(move || {
+            let mut sink = vec![0u8; 1 << 16];
+            while !stop.load(std::sync::atomic::Ordering::SeqCst) {
+                if !matches!(reader.read(&mut sink), Ok(n) if n > 0) {
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+            }
+        })
+    };
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    rt.block_on(handle.terminate());
+    stop.store(true, std::sync::atomic::Ordering::SeqCst);
+    drain.join().unwrap();
+    assert!(
+        answered.is_ok(),
+        "replay.log가 막힌 동안에도 스냅숏이 답한다"
+    );
+}

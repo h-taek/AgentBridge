@@ -60,7 +60,7 @@ const MAX_LINE_BYTES = 16 * 1024 * 1024;
 export const MAX_ATTACHMENT_BYTES = Math.floor(((MAX_LINE_BYTES - 64 * 1024) / 4) * 3);
 
 /** 이 attachment.save 요청이 core의 한 줄 상한을 넘는가. 실제로 보낼 줄의 바이트로 잰다. */
-export function attachmentTooLarge(params: AttachmentSaveParams): boolean {
+function attachmentTooLarge(params: AttachmentSaveParams): boolean {
   const line = JSON.stringify({ jsonrpc: '2.0', id: Number.MAX_SAFE_INTEGER, method: 'attachment.save', params });
   return Buffer.byteLength(line, 'utf8') > MAX_LINE_BYTES;
 }
@@ -69,7 +69,7 @@ export function attachmentTooLarge(params: AttachmentSaveParams): boolean {
 const CLIENT_ERROR_KINDS: ReadonlySet<string> = new Set(['timeout', 'disconnected', 'unavailable']);
 
 /** session.open이 실패한 뒤 다시 열기까지(실패 횟수별). 1초부터 두 배씩, 30초까지. */
-export const openRetryDelay = (attempt: number): number => Math.min(30_000, 1000 * 2 ** (attempt - 1));
+const openRetryDelay = (attempt: number): number => Math.min(30_000, 1000 * 2 ** (attempt - 1));
 
 // ─── 웹뷰와 주고받는 메시지 ───
 
@@ -120,16 +120,18 @@ export function parseRestoreState(raw: unknown): RestoreState | null {
  *     50MB를 넘으면 write를 거절한다.
  *   - write나 sync가 던지면 아직 넘기지 않은 것을 버리고 onFail로 새 snapshot을 청한다(호스트가 session.open). 그 snapshot이
  *     오기 전(snapshotArrived)의 실패는 한 번으로 합친다. 복구(recovered) 없이 연달아 실패하면 redrawDelayMs부터 두 배씩
- *     간격을 두고 세 번까지만 청한다.
+ *     간격을 늘려 가며 maxRedrawDelayMs까지 청한다 — 상한 뒤에도 그 간격으로 계속 청한다(한 번 멈추면 깨진 화면이 그대로 남는다).
+ *   - recovered는 snapshotArrived 뒤 실패가 없었을 때만 센다. 그 snapshot의 reset·크기 바꾸기·쓰기가 실패했으면 복구가 아니다.
  */
 export const TERM_QUEUE_JS = `
-    function createTermQueue(term, onFail, maxParsing, redrawDelayMs) {
+    function createTermQueue(term, onFail, maxParsing, redrawDelayMs, maxRedrawDelayMs) {
       const limit = maxParsing || 8 * 1024 * 1024;
       const firstDelay = redrawDelayMs || 1000;
-      const maxRedraws = 3;
+      const maxDelay = Math.max(firstDelay, maxRedrawDelayMs || 30000);
       let waiting = [];
       let parsing = 0;
       let asked = false;
+      let failed = false;
       let streak = 0;
       let timer = null;
       function requestRedraw() {
@@ -138,8 +140,9 @@ export const TERM_QUEUE_JS = `
       }
       function fail() {
         waiting = [];
-        if (asked || timer || streak >= maxRedraws) return;
-        const delay = streak === 0 ? 0 : firstDelay * Math.pow(2, streak - 1);
+        failed = true;
+        if (asked || timer) return;
+        const delay = streak === 0 ? 0 : Math.min(firstDelay * Math.pow(2, streak - 1), maxDelay);
         streak++;
         if (delay === 0) {
           requestRedraw();
@@ -194,9 +197,10 @@ export const TERM_QUEUE_JS = `
         },
         snapshotArrived() {
           asked = false;
+          failed = false;
         },
         recovered() {
-          streak = 0;
+          if (!failed) streak = 0;
         },
       };
     }`;
@@ -248,6 +252,11 @@ export class SessionTab {
   private sending = false;
   // 그린 snapshot의 회차. 거절된 입력이 지금 화면에서 나간 것인지 가른다.
   private drawGen = 0;
+  // 연결이 끝난 횟수. 요청을 보낸 뒤 연결이 끝났으면(core.closing 뒤 늦게 온 답 등) 그 답의 snapshot은 그리지 않는다 —
+  // 그리면 닫아 둔 송신이 다시 열려 내려가는 core로 입력이 간다. 다시 붙은 뒤의 open이 그린다.
+  private lostGen = 0;
+  // session.open이 가 있다. 끊긴 채 입력이 들어오면 이것이 없을 때만 다시 열어 본다.
+  private opening = false;
   // 다시 열기: 마지막 open만 그린다. 실패하면 간격을 늘려 가며 다시 연다.
   private openGen = 0;
   private openFailures = 0;
@@ -290,6 +299,7 @@ export class SessionTab {
     const harness = this.harness;
     if (!fit || !harness || this.sessionId || this.creating) return;
     this.creating = true;
+    const lostAt = this.lostGen;
     try {
       await this.hub.api.session.create(
         { workspacePath, kind: 'cli', harness, cols: fit.cols, rows: fit.rows },
@@ -306,6 +316,7 @@ export class SessionTab {
             this.running = true;
             const state = this.restoreState();
             if (state) this.view?.post({ type: 'state', state });
+            if (lostAt !== this.lostGen) return;
             this.draw(r.snapshot, fit.cols, fit.rows);
           },
         },
@@ -332,7 +343,9 @@ export class SessionTab {
     const fit = this.fit;
     if (!sessionId || !fit || this.ended || this.removed || !this.view) return;
     const gen = ++this.openGen;
+    const lostAt = this.lostGen;
     this.drawn = false;
+    this.opening = true;
     try {
       await this.hub.api.session.open(
         { sessionId, cols: fit.cols, rows: fit.rows },
@@ -344,7 +357,7 @@ export class SessionTab {
               if (!this.hub.get(sessionId)) this.hub.api.session.detach({ sessionId }).catch(noop);
               return;
             }
-            if (gen !== this.openGen) return;
+            if (gen !== this.openGen || lostAt !== this.lostGen) return;
             this.openFailures = 0;
             this.running = r.running;
             this.draw(r.snapshot, r.cols, r.rows);
@@ -369,6 +382,8 @@ export class SessionTab {
         // 끊긴 것을 알면 보내지 않는다 — 대기열에 쌓인 open이 다시 붙은 뒤 늦게 나간다. 다시 붙으면 onConnected가 연다.
         if (gen === this.openGen && this.hub.connected) void this.open();
       }, this.hub.retryDelay(this.openFailures));
+    } finally {
+      if (gen === this.openGen) this.opening = false;
     }
   }
 
@@ -409,6 +424,7 @@ export class SessionTab {
   /** 연결이 끝났다(onDisconnected). 송신을 닫는다 — 그 뒤 입력은 다시 붙어 연 snapshot 뒤에 보낸다. */
   connectionLost(): void {
     this.drawn = false;
+    this.lostGen += 1;
   }
 
   /** 세션 목록의 이 세션 줄로 이름·작업 폴더를 맞춘다. */
@@ -431,6 +447,9 @@ export class SessionTab {
   input(data: string): void {
     if (this.ended) return;
     this.outbox.push(data);
+    // snapshot을 그린 화면이 아니면 입력은 쌓이기만 한다. 다시 붙기가 실패해 서 있으면 아무 요청도 가지 않아 core 연결이
+    // 다시 시도되지 않으므로, 입력이 session.open을 보내 깨운다. 그 snapshot 뒤에 쌓인 입력이 나간다.
+    if (!this.drawn && !this.opening && !this.creating && this.sessionId && this.view) void this.open();
     this.pump();
   }
 
@@ -1383,6 +1402,9 @@ export class ChatPanel implements TabView {
       border-radius: 50%;
       flex-shrink: 0;
     }
+    .mp-item[data-model="claude"] .mp-item-dot { background: ${modelColors.claude}; }
+    .mp-item[data-model="codex"] .mp-item-dot { background: ${modelColors.codex}; }
+    .mp-item[data-model="agy"] .mp-item-dot { background: ${modelColors.agy}; }
     .mp-item-name { flex: 1; }
     .mp-item-desc {
       font-size: 11px;
@@ -1510,17 +1532,17 @@ export class ChatPanel implements TabView {
     </div>
     <div class="model-panel" id="modelPanel">
       <div class="mp-item" data-model="claude">
-        <span class="mp-item-dot" style="background:${modelColors.claude}"></span>
+        <span class="mp-item-dot"></span>
         <span class="mp-item-name">Claude</span>
         <span class="mp-item-desc">Anthropic</span>
       </div>
       <div class="mp-item" data-model="codex">
-        <span class="mp-item-dot" style="background:${modelColors.codex}"></span>
+        <span class="mp-item-dot"></span>
         <span class="mp-item-name">Codex</span>
         <span class="mp-item-desc">OpenAI</span>
       </div>
       <div class="mp-item" data-model="agy">
-        <span class="mp-item-dot" style="background:${modelColors.agy}"></span>
+        <span class="mp-item-dot"></span>
         <span class="mp-item-name">Antigravity</span>
         <span class="mp-item-desc">Google</span>
       </div>
@@ -1756,7 +1778,7 @@ export class ChatPanel implements TabView {
     }
     // @ 멘션 표기 — 공백이 있는 경로만 큰따옴표로 감싸고, 없으면 그대로 쓴다.
     function quoteMentionPath(p) {
-      return /\s/.test(p) ? '"' + p.replace(/"/g, '\\"') + '"' : p;
+      return /\\s/.test(p) ? '"' + p.replace(/"/g, '\\\\"') + '"' : p;
     }
     function hasFileLikeType(types) {
       if (!types) return false;

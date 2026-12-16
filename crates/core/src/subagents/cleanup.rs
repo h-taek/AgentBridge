@@ -68,11 +68,28 @@ pub struct Hooks<'a> {
     pub record: Box<dyn FnOnce() -> BoxFuture<'a, Result<(), CoreError>> + Send + 'a>,
 }
 
+/// 파일만 보고 git 저장소가 아님을 가를 수 있는가: 저장소 폴더가 없거나, 그 폴더와 위 폴더 어디에도 `.git`이 없다
+/// (워크스페이스는 저장소의 하위 폴더일 수 있다). 그 밖(못 읽음 포함)은 git에게 묻는다.
+fn plainly_not_git(repo: &Path) -> bool {
+    match std::fs::metadata(repo) {
+        Err(e) => e.kind() == std::io::ErrorKind::NotFound,
+        Ok(_) => !repo
+            .ancestors()
+            .any(|d| std::fs::symlink_metadata(d.join(".git")).is_ok()),
+    }
+}
+
 /// 정리 여섯 단계(영수증까지). 실패는 영수증에 담는다.
 pub async fn run(t: Target<'_>, hooks: Hooks<'_>) -> Receipt {
     let tree_exists = t.tree.is_dir();
-    // 브랜치를 묻지 못했으면 '없음'으로 여기지 않고 아무것도 하기 전에 멈춘다(남은 브랜치를 놓친 채 정리 표시를 남기지 않게).
-    let branches = git::list_agent_branches(t.repo).await;
+    // worktree 폴더가 없고 파일로 git 저장소가 아님을 가를 수 있으면 격리를 안 쓴 서브다(git을 부르지 않는다 — git이 안
+    // 돌거나 저장소 폴더가 사라져도 정리된다). 그 밖에 브랜치를 묻지 못했으면 '없음'으로 여기지 않고 아무것도 하기 전에
+    // 멈춘다(남은 브랜치를 놓친 채 정리 표시를 남기지 않게).
+    let branches = if !tree_exists && plainly_not_git(t.repo) {
+        Ok(vec![])
+    } else {
+        git::list_agent_branches(t.repo).await
+    };
     let branch_exists = branches
         .as_ref()
         .is_ok_and(|b| b.iter().any(|n| n == t.name));
@@ -139,6 +156,13 @@ pub async fn run(t: Target<'_>, hooks: Hooks<'_>) -> Receipt {
             .await;
             if let Err(e) = sealed {
                 return fail(r, Step::Commit, e);
+            }
+        } else if branch_exists {
+            // 폴더를 지운 뒤 브랜치에서 멈췄던 정리를 다시 부른 것이다. 지우기 전에 브랜치 끝을 복구 식별자로 잡는다(마감
+            // 커밋이 있었으면 그 커밋이고, 둘이었어도 앞 것은 그 부모다).
+            match git::branch_head(t.repo, t.name).await {
+                Ok(sha) => r.recovery_sha = Some(sha),
+                Err(e) => return fail(r, Step::Commit, e),
             }
         }
         done(&mut r, Step::Commit);
@@ -356,8 +380,10 @@ mod tests {
     }
 
     // 잡는 결함: 마감 커밋 전 '더러움'을 HEAD 대비 워킹트리로만 봐서, 스테이징만 하고 파일을 되돌린 작업(인덱스에만 남음)을
-    // 깨끗하다고 보고 커밋 없이 worktree를 강제로 지워 그 작업을 잃는다.
-    // 기대값 출처: 배치 4 검토 minor 판정 — 더러움에 인덱스를 넣는다.
+    // 깨끗하다고 보고 커밋 없이 worktree를 강제로 지워 그 작업을 잃는다. 브랜치 삭제가 실패한 뒤 다시 부른 정리가 되살리기
+    // SHA 없이 브랜치를 지워 마감 커밋을 가리킬 길을 잃는다.
+    // 기대값 출처: 배치 4 검토 minor 판정 — 더러움에 인덱스를 넣는다. spec/02 4.13절 '다시 부르면 이어간다'·'복구 식별자로
+    // 되살린다'.
     #[tokio::test]
     async fn seal_keeps_index_only_change() {
         let d = tempfile::tempdir().unwrap();
@@ -380,18 +406,38 @@ mod tests {
         sh(&tree, &["add", "a.txt"]);
         std::fs::write(tree.join("a.txt"), "one\n").unwrap();
 
+        // 다른 worktree가 같은 브랜치를 쓰게 해 첫 정리가 브랜치 단계에서 멈추게 한다(마감 커밋·폴더 삭제는 끝난다).
+        let other = d.path().join("other");
+        sh(
+            &repo,
+            &[
+                "worktree",
+                "add",
+                "-f",
+                other.to_str().unwrap(),
+                "agentbridge/t1",
+            ],
+        );
         let recorded = std::sync::atomic::AtomicBool::new(false);
-        let r = run(
-            Target {
-                name: "t1",
-                repo: &repo,
-                tree: &tree,
-            },
-            noop_hooks(&recorded),
-        )
-        .await;
-        assert!(r.ok && r.sealed, "{r:?}");
-        let sha = r.recovery_sha.unwrap();
+        let target = || Target {
+            name: "t1",
+            repo: &repo,
+            tree: &tree,
+        };
+        let first = run(target(), noop_hooks(&recorded)).await;
+        assert!(
+            !first.ok && first.sealed && first.failed_at == Some(Step::Branch),
+            "{first:?}"
+        );
+        let sha = first.recovery_sha.clone().unwrap();
+        sh(
+            &repo,
+            &["worktree", "remove", "--force", other.to_str().unwrap()],
+        );
+        // 다시 부른 정리(폴더 없음, 브랜치 남음)의 영수증도 같은 되살리기 SHA를 싣는다.
+        let r = run(target(), noop_hooks(&recorded)).await;
+        assert!(r.ok, "{r:?}");
+        assert_eq!(r.recovery_sha.as_deref(), Some(sha.as_str()));
         let log = sh(&repo, &["log", "--format=%H", &sha]);
         let kept = log
             .lines()
@@ -399,19 +445,22 @@ mod tests {
         assert!(kept, "스테이징한 내용이 마감 커밋 이력에 남는다");
     }
 
-    // 잡는 결함: 브랜치 조회가 실패하면(원본 폴더가 옮겨지거나 사라짐) '브랜치 없음'으로 여겨 격리 아님으로 정리하고 기록에
-    // 정리 표시를 남겨, 남은 브랜치를 다시 정리할 길이 없어진다. git 저장소가 아닌 폴더는 브랜치가 없는 것이 맞다.
-    // 기대값 출처: 배치 4 검토 minor 판정.
+    // 잡는 결함: 브랜치 조회가 실패하면(저장소가 망가짐) '브랜치 없음'으로 여겨 격리 아님으로 정리하고 기록에 정리 표시를
+    // 남겨, 남은 브랜치를 다시 정리할 길이 없어진다. git 저장소가 아닌 폴더는 브랜치가 없는 것이 맞다.
+    // 기대값 출처: 배치 4 검토 minor 판정. 폴더가 없을 때는 R1-4(비격리로 본다)로 바뀌어 tests/subagents.rs가 본다.
     #[tokio::test]
     async fn branch_lookup_error_stops_cleanup() {
         let d = tempfile::tempdir().unwrap();
-        let gone = d.path().join("moved-away");
+        let broken = d.path().join("broken");
+        std::fs::create_dir_all(&broken).unwrap();
+        sh(&broken, &["init", "-q"]);
+        std::fs::write(broken.join(".git/config"), "[core\nbad").unwrap();
         let tree = d.path().join("trees/t1");
         let recorded = std::sync::atomic::AtomicBool::new(false);
         let r = run(
             Target {
                 name: "t1",
-                repo: &gone,
+                repo: &broken,
                 tree: &tree,
             },
             noop_hooks(&recorded),

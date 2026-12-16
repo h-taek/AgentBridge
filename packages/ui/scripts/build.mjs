@@ -1,5 +1,9 @@
-// packages/ui 빌드: 짚기 스크립트(뷰어 페이지 안에서 도는 코드)를 dist/picker.js 하나로 번들한다.
-// core 실행 파일이 이 파일을 넣는다(crates/core/build.rs → assets::PICKER_JS).
+// packages/ui 빌드:
+//   - 짚기 스크립트(뷰어 페이지 안에서 도는 코드)를 dist/picker.js 하나로 번들한다.
+//     core 실행 파일이 이 파일을 넣는다(crates/core/build.rs → assets::PICKER_JS).
+//   - 뷰어 이동 계산(src/viewerNav)을 dist/viewerNav.cjs로 낸다. 이 패키지는 "type": "module"이라 익스텐션 시험(mocha +
+//     ts-node, CJS)이 원본(.ts)을 require하지 못한다. package.json exports의 require 조건이 이 파일을 가리킨다.
+//     익스텐션 번들(esbuild)은 원본을 그대로 묶는다.
 // esbuild는 저장소 루트의 개발 의존을 쓴다(이 패키지는 의존을 따로 두지 않는다).
 import { build } from 'esbuild';
 import { fileURLToPath } from 'node:url';
@@ -12,6 +16,17 @@ await build({
   bundle: true,
   format: 'iife',
   target: 'es2020',
+  legalComments: 'none',
+  logLevel: 'warning',
+});
+
+await build({
+  entryPoints: [root + 'src/viewerNav/index.ts'],
+  outfile: root + 'dist/viewerNav.cjs',
+  bundle: true,
+  format: 'cjs',
+  platform: 'node',
+  target: 'node20',
   legalComments: 'none',
   logLevel: 'warning',
 });

@@ -726,6 +726,44 @@ describe('coreClient', () => {
     });
   }
 
+  it('hello 답이 closing이면 다른 화면의 교체로 보고 설치·띄우기 없이 새 core를 기다려 붙는다', async () => {
+    machine = new Machine(sock, NEW);
+    const old = await machine.startCore(NEW);
+    old.handlers['hello'] = (_p, write, id) => {
+      write([{ jsonrpc: '2.0', id, error: { code: -32000, message: 'closing', data: { kind: 'closing' } } }]);
+      setTimeout(() => old.shutdown(), 30);
+      return NO_REPLY;
+    };
+    const { c, calls } = client(NEW, { timing: { ...TIMING, connectLimitMs: 1000 } });
+    c.start(NEW);
+    await waitFor(() => old.stopped, '옛 core 내려감');
+    await new Promise((r) => setTimeout(r, 100));
+    assert.strictEqual(calls.install, 0);
+    assert.strictEqual(calls.spawn, 0);
+    await machine.startCore(NEW); // 바꾸는 화면이 띄운 새 core
+    await waitFor(() => c.state === 'ready', '새 core에 붙음');
+    assert.strictEqual(calls.install, 0);
+  });
+
+  it('준비 전(host.workspaces.set 답 전)에 알림을 받고 끊긴 연결도 onDisconnected로 끝을 한 번 알린다 — 그 알림의 단추가 다음 core로 가지 않게', async () => {
+    machine = new Machine(sock, NEW);
+    const old = await machine.startCore(NEW);
+    old.handlers['host.workspaces.set'] = () => {
+      old.emit('notice', { noticeId: 'notice-1', kind: 'hook-failed', message: 'm' });
+      setTimeout(() => old.shutdown(), 10);
+      return NO_REPLY;
+    };
+    const { c } = client(NEW);
+    const api = createCoreApi(c);
+    const log: string[] = [];
+    api.on('notice', () => log.push('notice'));
+    api.onDisconnected(() => log.push('lost'));
+    api.onConnected(() => log.push('connected'));
+    c.start(NEW);
+    await waitFor(() => log.includes('connected'), '새 core에 붙음');
+    assert.deepStrictEqual(log, ['notice', 'lost', 'connected']);
+  });
+
   it('16MiB를 넘는 요청은 보내지 않고 그 요청만 invalid로 실패하며 연결은 그대로다', async () => {
     machine = new Machine(sock, NEW);
     const core = await machine.startCore(NEW);

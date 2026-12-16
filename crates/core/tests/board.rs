@@ -173,6 +173,35 @@ async fn board_selects_orders_and_hides_cards() {
     assert_eq!(b["groups"][0]["cards"][0]["hidden"], true);
 }
 
+// 잡는 결함: 닫힌 워크스페이스의 정렬 시각에 셸 세션이나 정리된 서브의 시각이 섞여, 대화가 더 오래된 워크스페이스가
+// 앞에 온다(spec/02 2.7절: 최근 대화 순). 경우: 하니스 대화는 A가 더 오래됐지만 A에만 최근 셸 세션·정리된 서브가 있다.
+#[tokio::test(flavor = "multi_thread")]
+async fn closed_workspace_order_ignores_shell_and_cleaned_sessions() {
+    let rig = Rig::start().await;
+    let (mut a, _ws) = rig.host(true).await;
+    let mut cleaned = sess(&uuid(12), 1, Some(&uuid(11)), false);
+    cleaned["cleanedAt"] = json!(ago(1));
+    let shell = json!({
+        "sessionId": uuid(13), "model": null, "modelSessionId": null, "kind": "shell",
+        "createdAt": ago(2), "closedAt": ago(1), "lastChattedAt": ago(1),
+    });
+    write_ws(
+        &rig,
+        "old-0001",
+        vec![sess(&uuid(11), 100, None, false), cleaned, shell],
+    );
+    write_ws(&rig, "newer-0001", vec![sess(&uuid(14), 50, None, false)]);
+
+    let b = a.request("board.get", json!({})).await.unwrap();
+    let ids: Vec<&str> = b["groups"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|g| g["workspaceId"].as_str().unwrap())
+        .collect();
+    assert_eq!(ids, ["newer-0001", "old-0001"]);
+}
+
 async fn open_on_board(c: &mut common::Client, sid: &str) -> Value {
     c.request("board.open", json!({ "sessionId": sid }))
         .await

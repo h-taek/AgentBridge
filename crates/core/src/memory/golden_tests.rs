@@ -1,4 +1,5 @@
-//! 정답 대조(plan 3.2절): `scripts/golden/memory.mjs`가 TS로 만든 `tests/golden/memory/*.json`과 같은지 본다.
+//! 정답 대조(plan 3.2절): `tests/golden/memory/*.json`과 같은지 본다. 정답은 TS 구현이 낸 동결본이다. 생성기
+//! (`scripts/golden`)는 지웠다(이력 ed5627d).
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};

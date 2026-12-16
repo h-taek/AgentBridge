@@ -56,6 +56,17 @@ pub struct Request {
     pub params: Value,
 }
 
+/// 오류 답에 되돌려 싣는 id의 상한(바이트). 넘으면 `null`로 답한다(JSON-RPC: id를 알 수 없을 때). 거대한 id를 오류 답에
+/// 그대로 실으면 오류 답 자체가 줄 상한을 넘는다.
+const MAX_ECHOED_ID_BYTES: usize = 1024;
+
+fn echoable_id(id: &Value) -> Value {
+    match id {
+        Value::String(s) if s.len() > MAX_ECHOED_ID_BYTES => Value::Null,
+        other => other.clone(),
+    }
+}
+
 /// 봉투 검사 실패: 답에 실을 id와 오류.
 pub type Rejected = Box<(Value, RpcError)>;
 
@@ -80,7 +91,7 @@ pub fn parse_request(line: &[u8]) -> Result<Request, Rejected> {
             ));
         }
     };
-    let reply_id = id.clone().unwrap_or(Value::Null);
+    let reply_id = id.as_ref().map_or(Value::Null, echoable_id);
     if obj.get("jsonrpc").and_then(Value::as_str) != Some("2.0") {
         return Err(rej(
             reply_id,
@@ -137,7 +148,10 @@ pub fn reply_too_large() -> CoreError {
 pub fn encode_ok_reply(id: &Value, result: Value) -> Result<Vec<u8>, Vec<u8>> {
     let line = render_reply(id, Ok(result));
     if line.len() > MAX_LINE_BYTES + 1 {
-        return Err(render_reply(id, Err(RpcError::from(&reply_too_large()))));
+        return Err(render_reply(
+            &echoable_id(id),
+            Err(RpcError::from(&reply_too_large())),
+        ));
     }
     Ok(line)
 }
@@ -149,7 +163,7 @@ pub fn encode_reply(id: &Value, result: Result<Value, RpcError>) -> Vec<u8> {
         Err(e) => {
             let line = render_reply(id, Err(e));
             if line.len() > MAX_LINE_BYTES + 1 {
-                return render_reply(id, Err(RpcError::from(&reply_too_large())));
+                return render_reply(&echoable_id(id), Err(RpcError::from(&reply_too_large())));
             }
             line
         }
@@ -207,6 +221,25 @@ mod tests {
         let (_, e) =
             *parse_request(br#"{"jsonrpc":"2.0","id":{},"method":"core.ping"}"#).unwrap_err();
         assert_eq!(e.code, -32600);
+    }
+
+    // 잡는 결함: 받은 거대한 문자열 id를 오류 답에 그대로 실어 오류 답마저 줄 상한(16MiB)을 넘는다.
+    #[test]
+    fn huge_id_is_not_echoed_in_error_replies() {
+        let id = Value::String("i".repeat(MAX_LINE_BYTES - 200));
+        let big = Value::String("x".repeat(MAX_LINE_BYTES));
+        let line = encode_reply(&id, Ok(big));
+        assert!(line.len() <= MAX_LINE_BYTES + 1, "{}바이트", line.len());
+        let v: Value = serde_json::from_slice(&line).unwrap();
+        assert_eq!(v["id"], Value::Null);
+        assert_eq!(v["error"]["data"]["kind"], "failed");
+
+        let bad = format!(r#"{{"id":"{}","method":"core.ping"}}"#, "i".repeat(5000));
+        let (reply_id, e) = *parse_request(bad.as_bytes()).unwrap_err();
+        assert_eq!((reply_id, e.code), (Value::Null, -32600));
+        // 보통 크기의 id는 그대로 돌려준다.
+        let (reply_id, _) = *parse_request(br#"{"id":"abc","method":"core.ping"}"#).unwrap_err();
+        assert_eq!(reply_id, json!("abc"));
     }
 
     // 잡는 결함: 16MiB를 넘는 답을 그대로 보내 화면이 연결을 닫는다.

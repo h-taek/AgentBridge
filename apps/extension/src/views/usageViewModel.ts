@@ -23,7 +23,7 @@ export const NARROW_BELOW_PX = 265;
 /** 잔량이 이보다 적으면 숫자만 빨갛게 한다. 알약 색은 건드리지 않는다. */
 export const WARN_BELOW_PERCENT = 15;
 
-export interface UsageTooltip {
+interface UsageTooltip {
   cliLabel: string;
   sessionRemaining: number | null;
   weeklyRemaining: number | null;
@@ -31,7 +31,7 @@ export interface UsageTooltip {
   resetsInMs: number | null;
 }
 
-export interface UsageMeterView {
+interface UsageMeterView {
   cli: CliKind;
   color: string;
   /** 0~1. 채움 길이의 근거이며 반올림하지 않는다. */

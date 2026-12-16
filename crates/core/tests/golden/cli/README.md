@@ -1,6 +1,6 @@
 # golden/cli
 
-`node scripts/golden/cli.mjs`가 지금 TS 구현(`packages/core/dist/agentCli`)으로 만든 정답이다. 먼저 `pnpm install --offline --frozen-lockfile && pnpm -r build`. pnpm을 못 쓰면 `AB_TS_ROOT`(이미 빌드된 메인 폴더)를 준다.
+TS 구현(`packages/core/dist/agentCli`)으로 만든 정답이다. 생성기(scripts/golden)는 지웠다(이력 ed5627d). 이 정답은 동결본이다.
 
 - `scenes.json` — 입력. 장면마다 임시 저장소(`agentbridge/` 아래 상대 경로 → 파일 내용). `workspaces/ws-golden/` 의 `workspace.json`·`ir.json`·`turns.jsonl`·`archive/` 스냅샷과 기억 폴더(`global/…`)다. 프로젝트 기억 폴더 이름(`projectKey`)은 TS가 정한 값이고 Rust 시험이 같은 키를 내는지 따로 본다.
 - `expected.json` — 출력. 장면 × 명령(`argv`)마다 표준 출력(끝 개행 포함)·표준 오류·종료 코드, 장면 끝의 `memory-reads.jsonl`.

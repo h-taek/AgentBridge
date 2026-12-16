@@ -160,9 +160,9 @@ Then:
   none). Include in the question each candidate model from both tiers with its
   coding, reasoning and agent index and its input and output price per million
   tokens.
-- Effort: do not pass `--effort`. Pass `--model` only; the sub runs at that
-  harness and model's own default effort. Set how hard the work is through the
-  tier, not the effort. Pass `--effort` only when the user names one.
+- Effort: do not pass `--effort`. Pass `--model` only; `agent start` runs the
+  sub at `high`. Set how hard the work is through the tier, not the effort.
+  Pass `--effort` only when the user names one.
 - Do not infer the vendor from the harness name — agy runs Claude models. The
   model tells you the vendor.
 - Work you will review yourself: you are the reviewer, so choose the

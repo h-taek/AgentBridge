@@ -1,6 +1,6 @@
 # transcript 정답
 
-`scripts/golden/transcript.mjs`가 TS(`packages/core/dist`)의 transcript 리더·`CaptureSession`으로 만든다. 입력은 `apps/extension/test/fixtures/transcript/*.jsonl`이고, 대조는 `crates/core/src/transcript/golden_tests.rs`가 한다.
+TS(`packages/core/dist`)의 transcript 리더·`CaptureSession`으로 만든 정답이다. 생성기(scripts/golden)는 지웠다(이력 ed5627d). 이 정답은 동결본이다. 입력은 `apps/extension/test/fixtures/transcript/*.jsonl`이고, 대조는 `crates/core/src/transcript/golden_tests.rs`가 한다.
 
 파일마다 칸:
 

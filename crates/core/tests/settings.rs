@@ -135,3 +135,37 @@ async fn migrate_validates_values() {
     assert_eq!(kind(&e), "invalid");
     assert!(!t.core.paths().settings_json().exists());
 }
+
+// 잡는 결함(spec/03 9절): JSON으로는 읽히는 파일에 틀린 값이 있을 때 알림이 가지 않거나, 틀린 키 하나 때문에 멀쩡한 키까지
+// 기본값으로 돌아가거나, `set`이 파일을 거절한다(깨진 파일이 아니므로 쓸 수 있어야 한다).
+#[tokio::test]
+async fn wrong_value_in_a_valid_file_notifies_and_only_that_key_falls_back() {
+    let t = start_with_file(
+        r#"{"refine.policy": "sometimes", "turns.assistantDetail": "full", "x.mine": 1}"#,
+    )
+    .await;
+    let mut h = t.host().await;
+    let notice = h
+        .next_event_named("notice", Duration::from_secs(5))
+        .await
+        .expect("settings-invalid 알림");
+    assert_eq!(notice["params"]["kind"], "settings-invalid");
+
+    let got = h.request("settings.get", json!({})).await.unwrap();
+    assert_eq!(got["values"]["refine.policy"], "active", "틀린 키는 기본값");
+    assert_eq!(
+        got["values"]["turns.assistantDetail"], "full",
+        "멀쩡한 키는 그대로"
+    );
+    let errors = got["errors"].as_array().unwrap();
+    assert_eq!(errors.len(), 1);
+    assert!(errors[0].to_string().contains("refine.policy"));
+
+    h.request(
+        "settings.set",
+        json!({ "patch": { "memory.maxArchiveSnapshots": 7 } }),
+    )
+    .await
+    .expect("틀린 값만 있는 파일에는 쓸 수 있다");
+    assert!(read(&t).contains("x.mine"), "모르는 키는 그대로");
+}

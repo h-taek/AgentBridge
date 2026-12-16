@@ -23,7 +23,7 @@ import type { ConnectedInfo, CoreClient, Disposable, EventMethod, EventParams } 
 
 type Call<M extends MethodName> = (params: RequestParams<M>) => Promise<RequestResult<M>>;
 
-export interface SnapshotOptions<R> {
+interface SnapshotOptions<R> {
   /** 답을 받은 순간 불린다 — 그 뒤에 온 session.output보다 먼저다. */
   onSnapshot?: (result: R) => void;
 }
@@ -34,7 +34,7 @@ export interface CoreApi {
   /** 붙을 때마다. 다시 붙었으면(reconnect) 화면은 목록·보드·맥락을 새로 받고 열린 세션 탭을 session.open으로 다시 연다(spec/03 2.3절). */
   onConnected(handler: (info: ConnectedInfo) => void): Disposable;
   /**
-   * onConnected로 알린 연결이 끝날 때 한 번 — 그 연결로 core.closing을 받았거나(내려가는 중) 소켓이 닫혔을 때 먼저 오는 쪽.
+   * onConnected로 알린 연결(준비 전에 이벤트를 화면에 넘긴 연결 포함)이 끝날 때 한 번 — 그 연결로 core.closing을 받았거나(내려가는 중) 소켓이 닫혔을 때 먼저 오는 쪽.
    * 같은 연결에 두 번 부르지 않는다. 다시 붙어도 구독은 이어진다.
    */
   onDisconnected(handler: () => void): Disposable;

@@ -2,11 +2,11 @@
 import type { Harness } from "./Harness";
 import type { SessionKind } from "./SessionKind";
 
-export type SessionCreateParams = { workspacePath: string, kind: SessionKind, 
+export type SessionCreateParams = { workspacePath: string, kind: SessionKind,
 /**
  * `kind: 'cli'`면 있어야 한다.
  */
-harness?: Harness, model?: string, effort?: string, title?: string, prompt?: string, 
+harness?: Harness, model?: string, effort?: string, title?: string, prompt?: string,
 /**
  * 셸 세션의 셸. 없으면 `$SHELL`, 그것도 없으면 `/bin/zsh`.
  */

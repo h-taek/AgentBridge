@@ -554,44 +554,84 @@ describe('views/viewerPanel — 웹뷰 메시지 경계(실행)', () => {
     assert.equal(h.sets['msg.textContent'], '받음');
   });
 
-  it('보내기 닫힘 — 페이지 이동이 시작되면(leave) 열려 있던 요소 패널을 닫는다', () => {
-    const SERVER = 'http://127.0.0.1:51234';
-    const h = runWebviewScript(scriptBody(buildViewerHtml(ASSETS, CSP, 51234, SERVER + '/docs/a.html')), 'vscode-webview://abc');
-    const el = { line: 4, lineIsAncestor: false, selector: 'p', tag: 'p', text: 't' };
-    h.dispatch({ source: h.frameWin, origin: SERVER, data: { ab: 'ready', url: '/docs/a.html' } });
-    h.dispatch({ source: h.frameWin, origin: SERVER, data: { ab: 'pick', el, rect: { x: 1, y: 1, w: 1, h: 1 } } });
+  const EL = { line: 4, lineIsAncestor: false, selector: 'p', tag: 'p', text: 't' };
+  const RECT = { x: 1, y: 1, w: 1, h: 1 };
+  const fromFrame = (h: ReturnType<typeof boot>, data: Record<string, unknown>) =>
+    h.dispatch({ source: h.frameWin, origin: SERVER, data });
+  const fromExt = (h: ReturnType<typeof boot>, data: Record<string, unknown>) =>
+    h.dispatch({ source: {}, origin: SELF, data });
+  /** 페이지가 뜨고 호스트가 확인했으며, 세션을 골라 에이전트 모드가 켜진 상태(spec/02 5.2절의 선택 가능 조건). */
+  function agentBoot() {
+    const h = boot();
+    fromFrame(h, { ab: 'ready', url: '/docs/a.html' });
+    fromExt(h, { t: 'pageConfirmed', nav: 1, ok: true });
+    fromExt(h, { t: 'sessions', list: [{ sessionId: 's1', model: 'claude', name: 'n' }] });
+    h.fire('div', 'click'); // 선택창의 첫 줄(모달 쪽) — 세션을 고르고 에이전트 모드로 들어간다
+    assert.ok(h.posted.some((m) => m.t === 'mode' && m.on === true), '에이전트 모드로 들어가지 못했다');
+    return h;
+  }
+
+  it('읽기 모드에서는 페이지가 보내는 요소 선택(pick·rect)을 받지 않는다', () => {
+    const h = boot();
+    fromFrame(h, { ab: 'ready', url: '/docs/a.html' });
+    fromExt(h, { t: 'pageConfirmed', nav: 1, ok: true }); // 확인은 됐지만 읽기 모드
+    fromFrame(h, { ab: 'pick', el: EL, rect: RECT });
+    assert.equal(h.sets['brief.textContent'], undefined);
+    assert.notEqual(h.sets['panel.hidden'], false);
+  });
+
+  it('에이전트 모드여도 페이지가 확인되기 전(이동 직후)에는 요소 선택을 받지 않는다', () => {
+    const h = agentBoot();
+    fromFrame(h, { ab: 'ready', url: '/docs/b.html' }); // 새 페이지 — 확인 전
+    fromFrame(h, { ab: 'pick', el: EL, rect: RECT });
+    assert.equal(h.sets['panel.hidden'], true);
+    fromExt(h, { t: 'pageConfirmed', nav: 2, ok: true });
+    fromFrame(h, { ab: 'pick', el: EL, rect: RECT });
     assert.equal(h.sets['panel.hidden'], false);
-    h.dispatch({ source: h.frameWin, origin: SERVER, data: { ab: 'leave', y: 0 } });
+  });
+
+  it('보내기 닫힘 — 페이지 이동이 시작되면(leave) 열려 있던 요소 패널을 닫는다', () => {
+    const h = agentBoot();
+    fromFrame(h, { ab: 'pick', el: EL, rect: RECT });
+    assert.equal(h.sets['panel.hidden'], false);
+    fromFrame(h, { ab: 'leave', y: 0 });
     assert.equal(h.sets['panel.hidden'], true);
   });
 
   it('새 페이지가 뜨면(ready) 옛 페이지에서 열려 있던 요소 패널을 닫는다', () => {
-    const SERVER = 'http://127.0.0.1:51234';
-    const h = runWebviewScript(scriptBody(buildViewerHtml(ASSETS, CSP, 51234, SERVER + '/docs/a.html')), 'vscode-webview://abc');
-    const el = { line: 4, lineIsAncestor: false, selector: 'p', tag: 'p', text: 't' };
-    h.dispatch({ source: h.frameWin, origin: SERVER, data: { ab: 'pick', el, rect: { x: 1, y: 1, w: 1, h: 1 } } });
+    const h = agentBoot();
+    fromFrame(h, { ab: 'pick', el: EL, rect: RECT });
     assert.equal(h.sets['panel.hidden'], false);
-    h.dispatch({ source: h.frameWin, origin: SERVER, data: { ab: 'ready', url: '/docs/b.html' } });
+    fromFrame(h, { ab: 'ready', url: '/docs/b.html' });
     assert.equal(h.sets['panel.hidden'], true);
   });
 
   it('지금 패널이 보낸 요청이 아닌 sent 답(옛 요청의 성공 답)은 새 요소 패널을 닫지 않는다', () => {
-    const SERVER = 'http://127.0.0.1:51234';
-    const h = runWebviewScript(scriptBody(buildViewerHtml(ASSETS, CSP, 51234, SERVER + '/docs/a.html')), 'vscode-webview://abc');
-    const el = { line: 4, lineIsAncestor: false, selector: 'p', tag: 'p', text: 't' };
-    h.dispatch({ source: h.frameWin, origin: SERVER, data: { ab: 'pick', el, rect: { x: 1, y: 1, w: 1, h: 1 } } });
+    const h = agentBoot();
+    fromFrame(h, { ab: 'pick', el: EL, rect: RECT });
     assert.equal(h.sets['panel.hidden'], false);
-    h.dispatch({ source: {}, origin: 'vscode-webview://abc', data: { t: 'sent', req: 1, ok: true } });
-    h.dispatch({ source: {}, origin: 'vscode-webview://abc', data: { t: 'sent', ok: true } });
+    fromExt(h, { t: 'sent', req: 1, ok: true });
+    fromExt(h, { t: 'sent', ok: true });
     assert.equal(h.sets['panel.hidden'], false, '요청 번호가 안 맞는 답은 무시한다');
   });
 
+  it('같은 페이지에서 보낸 뒤 답이 오기 전에 다른 요소를 다시 짚으면, 늦게 온 앞 요소의 답이 새 패널을 닫지 않는다', () => {
+    const h = agentBoot();
+    fromFrame(h, { ab: 'pick', el: EL, rect: RECT });
+    h.fire('send', 'click');
+    const req = h.posted.find((m) => m.t === 'send')?.req;
+    assert.equal(typeof req, 'number');
+    fromFrame(h, { ab: 'pick', el: { ...EL, line: 9 }, rect: RECT }); // 답 전에 새 요소
+    assert.equal(h.sets['send.disabled'], false, '새 요소는 앞 요소의 답을 기다리며 잠기지 않는다');
+    fromExt(h, { t: 'sent', req, ok: true });
+    assert.equal(h.sets['panel.hidden'], false);
+  });
+
   it('짚은 요소가 형태에 맞지 않으면 패널을 열지 않는다', () => {
-    const h = boot();
-    h.dispatch({ source: h.frameWin, origin: SERVER, data: { ab: 'pick', el: { line: 'x' }, rect: { x: 1, y: 1, w: 1, h: 1 } } });
+    const h = agentBoot();
+    fromFrame(h, { ab: 'pick', el: { line: 'x' }, rect: RECT });
     assert.equal(h.sets['brief.textContent'], undefined);
-    const el = { line: 4, lineIsAncestor: false, selector: 'p', tag: 'p', text: 't' };
-    h.dispatch({ source: h.frameWin, origin: SERVER, data: { ab: 'pick', el, rect: { x: 1, y: 1, w: 1, h: 1 } } });
+    fromFrame(h, { ab: 'pick', el: EL, rect: RECT });
     assert.match(String(h.sets['brief.textContent']), /4$/);
   });
 });

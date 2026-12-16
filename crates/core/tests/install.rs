@@ -1320,3 +1320,56 @@ fn skill_uninstall_keeps_same_name_user_skills_without_our_marker() {
     );
     assert!(!ours.exists());
 }
+
+// 잡는 결함(spec/02 4.6): 세션을 띄울 때의 설치가 사용자 프로젝트 폴더에 훅·스킬·설정 파일을 만들거나 바꾼다.
+#[tokio::test]
+async fn prepare_for_session_never_writes_into_the_project_folder() {
+    let t = TestCore::start().await;
+    let project = t.home.path().join("project");
+    std::fs::create_dir_all(project.join("src")).unwrap();
+    std::fs::write(project.join("src/main.rs"), "fn main() {}\n").unwrap();
+    std::fs::write(project.join("README.md"), "mine\n").unwrap();
+    let before = collect_tree_snapshots(&project);
+    let dirs_before = std::fs::read_dir(&project).unwrap().count();
+
+    for harness in Harness::ALL {
+        prepare_for_session(&t.core, harness, Some(&project)).await;
+    }
+
+    assert_eq!(collect_tree_snapshots(&project), before);
+    assert_eq!(std::fs::read_dir(&project).unwrap().count(), dirs_before);
+    // 설치 자체는 일어났다(전역 쪽에만).
+    for harness in Harness::ALL {
+        assert!(
+            skill_file_path(t.core.home(), harness, SKILL_DIR_NAME).is_file(),
+            "{harness}"
+        );
+    }
+}
+
+// 잡는 결함(spec/02 4.6): CLI 경로가 바뀌었는데(옛 경로를 박은 스킬) 내용이 같은 버전이라며 스킬을 다시 쓰지 않아,
+// 에이전트가 없는 실행 파일을 부른다.
+#[test]
+fn skills_are_rewritten_when_the_cli_path_changes() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = HomeEnv::isolated(tmp.path());
+    let old = Path::new("/old/place/agentbridge/bin/agentbridge");
+    let stale = [
+        (SKILL_DIR_NAME, render_cli_skill(old)),
+        (CLEANUP_SKILL_DIR_NAME, render_cleanup_skill(old)),
+    ];
+    for (dir, body) in &stale {
+        let path = skill_file_path(&home, Harness::Claude, dir);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, body).unwrap();
+    }
+
+    agentbridge_core::install::install_skills(&home, Harness::Claude).unwrap();
+
+    let now = home.installed_exe();
+    let read = |dir| std::fs::read_to_string(skill_file_path(&home, Harness::Claude, dir)).unwrap();
+    assert_eq!(read(SKILL_DIR_NAME), render_cli_skill(&now));
+    assert_eq!(read(CLEANUP_SKILL_DIR_NAME), render_cleanup_skill(&now));
+    assert!(!read(SKILL_DIR_NAME).contains("/old/place"));
+    assert!(!read(CLEANUP_SKILL_DIR_NAME).contains("/old/place"));
+}

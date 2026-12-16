@@ -513,3 +513,107 @@ async fn failed_manual_refine_without_refused_checks_does_not_rerun() {
     );
     assert_eq!(runner.calls.load(std::sync::atomic::Ordering::SeqCst), 1);
 }
+
+// 잡는 결함: 커밋이 저널을 쓴 뒤 적용에 실패해 `compaction.json`이 남으면 도는 작업이 없는데도 초기화·자동 요약이 다시
+// 뜰 때까지 늘 busy다(8.4절 3). 저널이 있고 도는 작업이 없으면 줄 안에서 적용을 먼저 마친 뒤 처리한다.
+// 기존 시험은 저널이 남은 채 이어지는 요청을 보지 않아 못 잡는다. 기대값은 8.4절 3(IR 교체·처리한 턴 제거·저널 삭제).
+fn leave_committed_journal(core: &Core, records: &[TurnRecord]) -> Files {
+    let files = Files::new(core.paths(), WS);
+    turns::rewrite(&files.turns, records).unwrap();
+    ir::write(
+        &files.current.with_file_name("ir.json.next"),
+        &make_ir("committed"),
+    )
+    .unwrap();
+    crate::fsutil::atomic_write(
+        &files.journal,
+        br#"{"processedTurnIds":["0","1","2"],"snapshot":null}"#,
+    )
+    .unwrap();
+    files
+}
+
+#[tokio::test]
+async fn stale_journal_does_not_block_reset() {
+    let (_tmp, core) = core();
+    let records: Vec<_> = (0..6).map(record).collect();
+    let files = leave_committed_journal(&core, &records);
+
+    reset(&core, WS).await.unwrap();
+    assert!(!files.journal.exists());
+}
+
+#[tokio::test]
+async fn stale_journal_is_finished_and_automatic_check_then_runs() {
+    let (_tmp, core) = core();
+    let records: Vec<_> = (0..9).map(record).collect();
+    let files = leave_committed_journal(&core, &records);
+    let runner = FailingRunner::new(usize::MAX);
+    Scheduler {
+        runner: runner.clone(),
+    }
+    .check(core.clone(), WS.into());
+    settle(&core).await;
+
+    assert!(!files.journal.exists(), "저널을 마쳤다");
+    assert_eq!(
+        get_context(&core, WS)
+            .await
+            .unwrap()
+            .ir
+            .unwrap()
+            .intent
+            .goal,
+        "committed",
+        "저널의 IR이 적용됐다"
+    );
+    assert_eq!(
+        runner.calls.load(std::sync::atomic::Ordering::SeqCst),
+        1,
+        "마친 뒤 남은 턴(6개)으로 자동 요약이 돈다"
+    );
+}
+
+// 잡는 결함: 커밋이 설정 `memory.maxArchiveSnapshots`를 쓰지 않고(고정값·무시) 스냅샷이 설정 상한을 넘어 쌓인다(spec/02 3.4절).
+// 기존 시험은 기본값 15 아래에서만 돌아 상한을 보지 않는다. 기대값은 설정 5(하한)에 오래된 것부터 지워 5개가 남는 것.
+// 경우: 이전 IR이 있고 낡은 스냅샷 7개가 있는 워크스페이스의 수동 정제 한 번(새 스냅샷 1개가 더해진다).
+#[tokio::test]
+async fn commit_prunes_snapshots_to_the_configured_limit() {
+    let (_tmp, core) = core();
+    set_settings(
+        &core,
+        crate::settings::SettingsValues {
+            refine_policy: RefinePolicy::Fixed,
+            refine_fixed_cli: Harness::Agy,
+            memory_max_archive_snapshots: 5,
+            ..Default::default()
+        },
+    );
+    let files = Files::new(core.paths(), WS);
+    fs::create_dir_all(&files.archive).unwrap();
+    for i in 1..=7u64 {
+        let at = SystemTime::UNIX_EPOCH + Duration::from_secs(86_400 * i);
+        fs::write(files.archive.join(turns::snapshot_name(at)), "{}\n").unwrap();
+    }
+    ir::write(&files.current, &make_ir("previous")).unwrap();
+    turns::rewrite(&files.turns, &(0..6).map(record).collect::<Vec<_>>()).unwrap();
+    let runner = Arc::new(WaitingRunner::default());
+    runner.finish.notify_one();
+    let job = Job::claim(core.paths(), WS).unwrap();
+    Scheduler { runner }
+        .run(&core, WS, Mode::Manual, job)
+        .await
+        .unwrap();
+
+    let kept: Vec<String> = turns::list_snapshots(&files.archive)
+        .iter()
+        .map(|p| p.file_name().unwrap().to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(kept.len(), 5, "{kept:?}");
+    assert!(
+        !kept.contains(&turns::snapshot_name(
+            SystemTime::UNIX_EPOCH + Duration::from_secs(86_400)
+        )),
+        "가장 오래된 것부터 지운다"
+    );
+}

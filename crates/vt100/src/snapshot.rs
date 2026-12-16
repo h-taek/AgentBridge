@@ -41,7 +41,7 @@ impl crate::Screen {
             }
             let alt = self.alternate_grid_ref();
             write_grid(&mut out, alt);
-            write_cursor_state(&mut out, alt, self.saved_attrs_ref());
+            write_cursor_state(&mut out, alt, self.saved_attrs_alt_ref());
         } else {
             write_cursor_state(&mut out, main, self.saved_attrs_ref());
         }
@@ -204,5 +204,46 @@ fn write_cursor_state(
     } else {
         // 줄 끝에 걸린 커서(다음 글자에서 줄이 넘어가는 자리)는 원본 함수가 끝 글자를 다시 써서 만든다.
         grid.write_cursor_position_formatted(out, None, None);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    fn feed(p: &mut crate::Parser, s: &str) {
+        p.process(s.as_bytes());
+    }
+
+    fn cell_colors(p: &crate::Parser) -> (crate::Color, crate::Color) {
+        let c = p.screen().cell(0, 0).unwrap();
+        (c.fgcolor(), c.bgcolor())
+    }
+
+    // 잡는 결함: 대체 화면에서 ESC 7을 하면 기본 화면이 `?1049h`로 저장해 둔 속성이 덮여, 대체 화면을 빠져나올 때와 대체
+    // 화면 중에 뜬 스냅숏의 기본 화면 복귀 속성이 틀린다. 기대값은 xterm 규칙(저장 커서는 화면마다)이다.
+    // 경우: 대체 화면 안의 ESC 7 뒤 `?1049l`로 나오기, 그 상태의 스냅숏을 새 터미널에 먹인 뒤 같은 동작.
+    #[test]
+    fn alternate_screen_esc7_keeps_main_saved_attrs() {
+        let mut p = crate::Parser::new(5, 10, 0);
+        // 기본 화면 속성(빨강 글자)으로 `?1049h`, 대체 화면에서 파랑 배경을 ESC 7로 저장.
+        feed(&mut p, "\x1b[31m\x1b[?1049h\x1b[44m\x1b7\x1b[0m");
+        let mut restored = crate::Parser::new(5, 10, 0);
+        restored.process(&p.screen().snapshot_formatted());
+
+        for (name, term) in [("원본", &mut p), ("스냅숏에서 복원", &mut restored)] {
+            feed(term, "\x1b8Y\x1b[?1049l\x1b[HX");
+            assert_eq!(
+                cell_colors(term),
+                (crate::Color::Idx(1), crate::Color::Default),
+                "{name}: 기본 화면으로 돌아오면 `?1049h` 때의 빨강 글자"
+            );
+        }
+        // 대체 화면의 저장 속성(파랑 배경)은 ESC 8이 돌려준다.
+        let mut q = crate::Parser::new(5, 10, 0);
+        feed(&mut q, "\x1b[31m\x1b[?1049h\x1b[44m\x1b7\x1b[0m");
+        feed(&mut q, "\x1b8Y");
+        assert_eq!(
+            q.screen().cell(0, 0).unwrap().bgcolor(),
+            crate::Color::Idx(4)
+        );
     }
 }

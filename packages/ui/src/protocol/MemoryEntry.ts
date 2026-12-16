@@ -4,7 +4,7 @@ import type { MemoryType } from "./MemoryType";
 /**
  * 기억 목록의 한 줄.
  */
-export type MemoryEntry = { name: string, description: string, type: MemoryType, pinned: boolean, 
+export type MemoryEntry = { name: string, description: string, type: MemoryType, pinned: boolean,
 /**
  * 기억 파일 절대 경로.
  */

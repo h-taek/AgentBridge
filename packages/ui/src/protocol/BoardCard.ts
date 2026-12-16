@@ -5,15 +5,15 @@ import type { SessionActivity } from "./SessionActivity";
 /**
  * 보드 카드 하나(spec/02 2.7절). 숨긴 카드도 판에 남고 `hidden`이 참이다(숨김은 카드 선정 뒤 적용).
  */
-export type BoardCard = { sessionId: string, harness: Harness, 
+export type BoardCard = { sessionId: string, harness: Harness,
 /**
  * 세션 이름.
  */
-title: string, parentSessionId?: string, 
+title: string, parentSessionId?: string,
 /**
  * 하니스 프로세스가 돈다(열린 카드).
  */
-running: boolean, activity: SessionActivity, 
+running: boolean, activity: SessionActivity,
 /**
  * 마지막 활동 시각(마지막 대화, 없으면 생성 시각).
  */

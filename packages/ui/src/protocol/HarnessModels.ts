@@ -3,7 +3,7 @@ import type { Harness } from "./Harness";
 import type { ModelRow } from "./ModelRow";
 import type { UsageSnapshot } from "./UsageSnapshot";
 
-export type HarnessModels = { harness: Harness, usage?: UsageSnapshot, models: Array<ModelRow>, 
+export type HarnessModels = { harness: Harness, usage?: UsageSnapshot, models: Array<ModelRow>,
 /**
  * 조회 실패 사유. 있으면 `models`는 비었다.
  */

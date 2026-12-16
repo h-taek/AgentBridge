@@ -63,6 +63,12 @@ fn generated_ts_is_current() {
         .into_iter()
         .collect();
     assert!(
+        fresh
+            .iter()
+            .all(|(_, body)| body.lines().all(|l| l == l.trim_end())),
+        "생성물에 줄 끝 공백이 있다"
+    );
+    assert!(
         differ.is_empty(),
         "packages/ui/src/protocol이 Rust 정의와 다르다: {differ:?}. AGENTBRIDGE_UPDATE_PROTOCOL=1 cargo test -p agentbridge-core --test protocol 로 다시 만든다"
     );
@@ -222,13 +228,13 @@ fn samples() -> Vec<Sample> {
             "event_notice",
             Event::Notice(NoticeEvent {
                 notice_id: "notice-1".into(),
-                kind: NoticeKind::RecoveryFailed,
-                harness: None,
-                message: "복구 실패".into(),
+                kind: NoticeKind::CliNotFound,
+                harness: Some(Harness::Claude),
+                message: "claude CLI를 찾을 수 없다".into(),
                 actions: None,
             }),
         )
-        .absent(&[&["params", "harness"], &["params", "actions"]]),
+        .absent(&[&["params", "actions"]]),
         event("event_board_changed", Event::BoardChanged).absent(&[&["params"]]),
         reply(
             "hello_result_cli",

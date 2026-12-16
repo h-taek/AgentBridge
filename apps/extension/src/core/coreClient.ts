@@ -60,7 +60,7 @@ export interface Timing {
   slowRequestTimeoutMs: number;
 }
 
-export const DEFAULT_TIMING: Timing = {
+const DEFAULT_TIMING: Timing = {
   retryMs: 200,
   connectLimitMs: 10_000,
   respawnDelayMs: 1_000,
@@ -324,7 +324,7 @@ export class CoreClient {
   private readonly listeners = new Map<string, Set<(params: unknown) => void>>();
   private readonly connectedListeners = new Set<(info: ConnectedInfo) => void>();
   private readonly disconnectedListeners = new Set<() => void>();
-  // onConnected로 알린 연결. 그 연결의 끝(core.closing 또는 소켓 닫힘)을 한 번만 알린다.
+  // onConnected로 알린 연결(준비 전에 이벤트를 화면에 넘긴 연결 포함). 그 연결의 끝(core.closing 또는 소켓 닫힘)을 한 번만 알린다.
   private announced: Connection | null = null;
   private readonly opts: CoreClientOptions;
 
@@ -414,7 +414,7 @@ export class CoreClient {
   }
 
   /**
-   * onConnected로 알린 연결이 끝날 때 한 번. 그 연결로 core.closing을 받았을 때(내려가는 중)나 소켓이 닫혔을 때
+   * onConnected로 알린 연결(준비 전에 이벤트를 화면에 넘긴 연결 포함)이 끝날 때 한 번. 그 연결로 core.closing을 받았을 때(내려가는 중)나 소켓이 닫혔을 때
    * 먼저 오는 쪽에서 부르고, 같은 연결에 두 번 부르지 않는다. dispose로 닫을 때는 부르지 않는다. 다시 붙어도 구독은 이어진다.
    */
   onDisconnected(handler: () => void): Disposable {
@@ -504,6 +504,9 @@ export class CoreClient {
   }
 
   private dispatch = (method: string, params: unknown): void => {
+    // 준비(ready) 전에 온 이벤트(알림)도 화면에 넘어간다. 그 연결이 준비 전에 끝나도 끝을 알려야, 그 이벤트로 만든
+    // 것(알림 단추)이 다음 core로 가지 않는다.
+    if (this.stateValue === 'connecting' && this.conn && this.announced === null) this.announced = this.conn;
     // 알린 연결이 내려가기 시작했다. 이벤트는 지금 연결에서만 오므로 그 연결의 끝으로 알린다.
     if (method === 'core.closing' && this.announced && this.announced === this.conn) this.announceLost(this.announced);
     const set = this.listeners.get(method);
@@ -632,6 +635,8 @@ export class CoreClient {
       )) as HelloResult;
     } catch (e) {
       if (e instanceof CoreRequestError && e.kind === 'version-mismatch') return this.replace(conn, e.data);
+      // 내려가는 core(closing)는 다른 화면의 core.replace일 수 있다 — 교체 알림을 받았을 때처럼 새 core를 기다린다.
+      if (e instanceof CoreRequestError && e.kind === 'closing') conn.replaced = true;
       conn.close();
       if (e instanceof CoreRequestError && (e.kind === 'closing' || e.kind === 'disconnected' || e.kind === 'timeout')) return 'retry';
       this.fail(e instanceof Error ? e : new Error(String(e)));

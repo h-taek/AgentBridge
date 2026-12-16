@@ -6,6 +6,43 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 /// 같은 폴더의 임시 파일에 쓰고 fsync한 뒤 대상 이름으로 바꾼다. 부모 폴더가 없으면 만든다.
 pub fn atomic_write(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    write_via_tmp(path, bytes, None)
+}
+
+/// 하니스 쪽 파일(설정·훅·스킬·신뢰 기록)을 다시 쓴다(spec/03 6.2절). `atomic_write`와 같되 기존 파일의 권한을 임시 파일에
+/// 옮기고(`~/.codex/config.toml`의 0600이 0644가 되지 않게), `path`가 심링크면(dotfiles) 링크는 두고 그 대상 파일을 같은 방식으로 바꾼다.
+pub fn atomic_write_preserving(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let target = resolve_symlinks(path)?;
+    let perm = std::fs::metadata(&target).ok().map(|m| m.permissions());
+    write_via_tmp(&target, bytes, perm)
+}
+
+/// 심링크를 끝까지 따라간 경로. 가리키는 곳이 아직 없는 링크도 그 자리를 돌려준다. 고리는 오류다.
+fn resolve_symlinks(path: &Path) -> std::io::Result<PathBuf> {
+    let mut cur = path.to_path_buf();
+    for _ in 0..40 {
+        match std::fs::symlink_metadata(&cur) {
+            Ok(m) if m.file_type().is_symlink() => {
+                let link = std::fs::read_link(&cur)?;
+                cur = match cur.parent() {
+                    Some(parent) => parent.join(link),
+                    None => link,
+                };
+            }
+            _ => return Ok(cur),
+        }
+    }
+    Err(std::io::Error::other(format!(
+        "심링크가 너무 깊거나 고리다: {}",
+        path.display()
+    )))
+}
+
+fn write_via_tmp(
+    path: &Path,
+    bytes: &[u8],
+    perm: Option<std::fs::Permissions>,
+) -> std::io::Result<()> {
     let parent = path
         .parent()
         .ok_or_else(|| std::io::Error::other("부모 폴더가 없는 경로다"))?;
@@ -13,6 +50,9 @@ pub fn atomic_write(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     let (tmp, mut f) = create_tmp(path)?;
     let result = (|| {
         f.write_all(bytes)?;
+        if let Some(perm) = perm {
+            f.set_permissions(perm)?;
+        }
         f.sync_all()?;
         std::fs::rename(&tmp, path)
     })();
@@ -106,6 +146,54 @@ pub fn iso_from(t: SystemTime) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // 잡는 결함: 임시 파일+rename이 기존 권한을 잃어 ~/.codex/config.toml(0600)이 0644로 풀린다.
+    #[test]
+    fn preserving_write_keeps_existing_mode() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = tempfile::tempdir().unwrap();
+        let f = d.path().join("config.toml");
+        std::fs::write(&f, "old").unwrap();
+        std::fs::set_permissions(&f, std::fs::Permissions::from_mode(0o600)).unwrap();
+        atomic_write_preserving(&f, b"new").unwrap();
+        assert_eq!(std::fs::read(&f).unwrap(), b"new");
+        let mode = std::fs::metadata(&f).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600);
+    }
+
+    // 잡는 결함: 심링크(dotfiles)된 설정 파일을 다시 쓰면 링크가 일반 파일로 바뀌어 dotfiles 쪽 원본은 그대로 남는다.
+    #[test]
+    fn preserving_write_follows_symlink_and_keeps_link_and_mode() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = tempfile::tempdir().unwrap();
+        let dots = d.path().join("dotfiles");
+        std::fs::create_dir(&dots).unwrap();
+        let real = dots.join("hooks.json");
+        std::fs::write(&real, "old").unwrap();
+        std::fs::set_permissions(&real, std::fs::Permissions::from_mode(0o600)).unwrap();
+        let home = d.path().join("home");
+        std::fs::create_dir(&home).unwrap();
+        let link = home.join("hooks.json");
+        std::os::unix::fs::symlink("../dotfiles/hooks.json", &link).unwrap();
+
+        atomic_write_preserving(&link, b"new").unwrap();
+
+        assert!(
+            std::fs::symlink_metadata(&link)
+                .unwrap()
+                .file_type()
+                .is_symlink(),
+            "링크는 그대로"
+        );
+        assert_eq!(std::fs::read(&real).unwrap(), b"new");
+        let mode = std::fs::metadata(&real).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600);
+        let tmp_left = std::fs::read_dir(&dots)
+            .unwrap()
+            .flatten()
+            .any(|e| is_tmp_name(&e.file_name()));
+        assert!(!tmp_left);
+    }
 
     // 잡는 결함(검토 2-1): 같은 대상에 동시에 쓰면 같은 임시 파일을 같이 열어 한쪽 rename이 실패하거나 내용이 섞인다.
     #[test]

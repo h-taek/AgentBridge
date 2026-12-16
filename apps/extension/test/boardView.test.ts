@@ -1,5 +1,6 @@
 // 보드 뷰 — board.get으로 받은 판을 웹뷰에 보내고(board.changed가 오면 다시 받음), 카드 누르기는 board.open으로 core에 묻는다.
 import { strict as assert } from 'assert';
+import { resolve } from 'path';
 import * as vscode from 'vscode';
 import type { Board } from '@agentbridge/ui/protocol';
 import { BoardViewProvider } from '../src/views/boardView';
@@ -163,5 +164,21 @@ describe('BoardViewProvider — 시간 표시', () => {
     } finally {
       Date.now = realNow;
     }
+  });
+});
+
+describe('보드 웹뷰 스크립트', () => {
+  // 웹뷰가 싣는 out/boardWebview.js는 packages/ui의 board.ts를 esbuild가 묶은 것이다. 번들이 깨지거나(해소 안 되는
+  // import) 내놓은 글이 문법 오류면 보드가 빈 화면이 되는데, 어느 쪽도 tsc·mocha가 보지 않는다. 같은 입력을
+  // 메모리에서 묶어 파서에 태운다(new Function은 파싱만 한다).
+  it('묶인 스크립트가 문법 오류 없이 파싱된다', () => {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { buildSync } = require('esbuild') as typeof import('esbuild');
+    const out = buildSync({
+      entryPoints: [resolve(__dirname, '../../../packages/ui/src/board/board.ts')],
+      bundle: true, write: false, platform: 'browser', format: 'iife', target: 'es2022', logLevel: 'silent',
+    });
+    assert.equal(out.outputFiles.length, 1);
+    assert.doesNotThrow(() => new Function(out.outputFiles[0].text));
   });
 });

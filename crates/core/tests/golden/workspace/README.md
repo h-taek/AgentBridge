@@ -1,6 +1,6 @@
 # golden/workspace
 
-`node scripts/golden/workspace.mjs`(pnpm을 못 쓰면 `AB_TS_ROOT=<이미 빌드된 폴더>`)가 지금 TS 구현(`packages/core/dist`, `apps/extension/src/core/attachmentStore.ts`)으로 만든 정답이다. 먼저 `pnpm install --offline --frozen-lockfile && pnpm -r build`.
+TS 구현(`packages/core/dist`, `apps/extension/src/core/attachmentStore.ts`)으로 만든 정답이다. 생성기(scripts/golden)는 지웠다(이력 ed5627d). 이 정답은 동결본이다.
 
 - 시각: `globalThis.Date`를 고정 시각을 돌려주는 하위 클래스로 바꿔 `Date.now()`와 `new Date()`를 함께 고정한다(`@sinonjs/fake-timers`는 저장소에 없다).
 - 경로: `/golden/...`처럼 없는 고정 경로(canonical = 글자 그대로). 이어받기만 실행마다 새 `/tmp` 실경로 임시 폴더에서 돈다.

@@ -1,4 +1,4 @@
-//! 정답 대조(plan 3.2절): `scripts/golden/cli.mjs`가 TS로 만든 `tests/golden/cli/`와 같은지 본다.
+//! 정답 대조(plan 3.2절): 동결한 `tests/golden/cli/`와 같은지 본다. 정답을 만든 생성기(`scripts/golden`)는 지웠다(이력 ed5627d). 정답은 동결본이다.
 //! 장면(`scenes.json`)의 파일을 임시 저장소에 쓰고 명령마다 표준 출력·표준 오류·종료 코드를 대조한다.
 
 use std::path::Path;

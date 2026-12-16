@@ -5,11 +5,11 @@ import type { ModelTier } from "./ModelTier";
 /**
  * 모델 행 하나(spec/02 4.14절).
  */
-export type ModelRow = { id: string, tier?: ModelTier, 
+export type ModelRow = { id: string, tier?: ModelTier,
 /**
  * 낮은 순. 없으면 비었다.
  */
-efforts: Array<string>, 
+efforts: Array<string>,
 /**
  * 모델표 기록. 없으면 '표에 없음'.
  */

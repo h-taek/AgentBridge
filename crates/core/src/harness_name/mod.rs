@@ -17,10 +17,11 @@ use serde_json::{Value, json};
 
 use crate::cli_dispatch::valid_session_id;
 use crate::contracts::SessionNames;
-use crate::core::Core;
+use crate::core::{Core, NewNotice, NoticeTarget};
 use crate::error::CoreError;
 use crate::harness::Harness;
 use crate::paths::HomeEnv;
+use crate::protocol::NoticeKind;
 use crate::registry::{BoxFuture, Registry};
 use crate::sessions::Hub;
 use crate::types::SessionMeta;
@@ -278,7 +279,7 @@ pub fn write_agy_title_file(home: &HomeEnv, id: &str, name: &str) -> std::io::Re
     } else {
         format!("{line}\n{text}")
     };
-    crate::fsutil::atomic_write(&file, next.as_bytes())
+    crate::fsutil::atomic_write_preserving(&file, next.as_bytes())
 }
 
 /// 켜진 세션: 그 agy 프로세스가 127.0.0.1에 연 포트 중 평문 HTTP 쪽에 `UpdateConversation`.
@@ -424,12 +425,30 @@ async fn flush_locked(core: &Core, hub: &Hub, ws: &str, sid: &str) -> Result<(),
     }
 }
 
-/// 하니스 세션이 생겼을 때 넣지 않은 이름을 넣는다(실패는 로그).
+/// 미뤄 둔 이름 넣기가 실패했다: 로그를 남기고 그 워크스페이스를 연 화면에 알린다(spec/02 2.5절, spec/03 5.5절).
+/// 하니스 이름으로 되돌리는 것은 `flush_locked`가 이미 했다. 사용자가 바로 부른 `rename`은 오류로 답하므로 여기를 거치지 않는다.
+fn notify_deferred_failure(core: &Core, ws: &str, sid: &str, err: &CoreError) {
+    tracing::warn!(session = sid, "이름 넣기: {err}");
+    let harness = workspace_store::get_session(core.paths(), ws, sid)
+        .ok()
+        .and_then(|m| m.model);
+    core.notify(
+        NoticeTarget::WorkspaceHosts(ws.to_owned()),
+        NewNotice {
+            kind: NoticeKind::RenameFailed,
+            harness,
+            message: format!("하니스에 세션 이름을 넣지 못해 하니스 이름으로 되돌렸다. {err}"),
+            actions: vec![],
+        },
+    );
+}
+
+/// 하니스 세션이 생겼을 때 넣지 않은 이름을 넣는다(실패는 로그와 알림).
 pub(crate) async fn flush(core: &Core, hub: &Hub, ws: &str, sid: &str) {
     let lock = hub.names.lock_of(sid);
     let _g = lock.lock().await;
     if let Err(e) = flush_locked(core, hub, ws, sid).await {
-        tracing::warn!(session = sid, "이름 넣기: {e}");
+        notify_deferred_failure(core, ws, sid, &e);
     }
 }
 
@@ -468,7 +487,7 @@ impl SessionNames for Service {
             };
             if m.pending_harness_title.is_some() {
                 if let Err(e) = flush_locked(&core, &hub, &ws, &sid).await {
-                    tracing::warn!(session = sid, "이름 넣기: {e}");
+                    notify_deferred_failure(&core, &ws, &sid, &e);
                 }
                 return;
             }
@@ -548,5 +567,39 @@ mod tests {
             !append_claude_custom_title(&h, "none", "x").unwrap(),
             "기록이 없으면 넣을 곳이 없다"
         );
+    }
+
+    // 잡는 결함(spec/02 2.5): codex가 `session_index.jsonl`에 같은 스레드의 이름을 여러 번 덧붙일 때 첫 이름을 쓰거나,
+    // id가 비슷한 다른 스레드·빈 이름·깨진 줄이 섞인 파일에서 엉뚱한 이름을 읽거나 멈춘다.
+    #[test]
+    fn codex_thread_name_is_the_last_non_empty_one_for_that_exact_thread() {
+        let home = tempfile::tempdir().unwrap();
+        let h = HomeEnv::isolated(home.path());
+        assert_eq!(read_codex_thread_name(&h, "t1"), None, "파일이 없다");
+        let dir = h.codex_dir();
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("session_index.jsonl"),
+            [
+                r#"{"id":"t1","thread_name":"처음 이름","updated_at":"a"}"#,
+                r#"{"id":"t10","thread_name":"다른 스레드"}"#,
+                "not json but mentions t1",
+                r#"{"id":"t1","thread_name":"   "}"#,
+                r#"{"id":"t1","thread_name":"바뀐 이름"}"#,
+                r#"{"id":"t1","other":"이름 칸 없음"}"#,
+                "",
+            ]
+            .join("\n"),
+        )
+        .unwrap();
+        assert_eq!(
+            read_codex_thread_name(&h, "t1").as_deref(),
+            Some("바뀐 이름")
+        );
+        assert_eq!(
+            read_codex_thread_name(&h, "t10").as_deref(),
+            Some("다른 스레드")
+        );
+        assert_eq!(read_codex_thread_name(&h, "t2"), None);
     }
 }

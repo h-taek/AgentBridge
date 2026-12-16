@@ -2,7 +2,7 @@
 import type { Harness } from "./Harness";
 import type { RefineOutcome } from "./RefineOutcome";
 
-export type ContextRefineResult = { outcome: RefineOutcome, 
+export type ContextRefineResult = { outcome: RefineOutcome,
 /**
  * 마지막으로 실행한 하니스.
  */

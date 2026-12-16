@@ -142,3 +142,55 @@ fn unrepresentable_for_is_argument_error() {
         String::from_utf8_lossy(&out.stderr)
     );
 }
+
+/// `hello`에 오류로 답하는 가짜 core. 받은 첫 줄을 읽고 `kind`·`message`로 답한 뒤 닫는다.
+fn fake_core_rejecting_hello(
+    sock: &std::path::Path,
+    kind: &'static str,
+) -> std::thread::JoinHandle<()> {
+    use std::io::{BufRead, BufReader, Write};
+    let listener = std::os::unix::net::UnixListener::bind(sock).unwrap();
+    std::thread::spawn(move || {
+        let (stream, _) = listener.accept().unwrap();
+        let mut line = String::new();
+        BufReader::new(&stream).read_line(&mut line).unwrap();
+        let reply = serde_json::json!({
+            "jsonrpc": "2.0", "id": 1,
+            "error": { "code": -32000, "message": format!("거절 {kind}"), "data": { "kind": kind } }
+        });
+        let mut w = &stream;
+        writeln!(w, "{reply}").unwrap();
+    })
+}
+
+// 잡는 결함: core가 `hello`·요청 단계에서 오류로 답할 때 CLI 종료 코드가 spec과 다르다. 신원·인자 거절(`invalid`)은 2,
+// 버전 불일치·못 찾음·내려가는 중 같은 나머지는 1이어야 에이전트가 '다시 시도할 일'과 '고칠 일'을 가른다.
+#[test]
+fn core_errors_before_the_handler_map_to_exit_codes() {
+    let home = common::temp_home();
+    let ws = home.path().join("agentbridge/workspaces/app-1a2b");
+    std::fs::create_dir_all(home.path().join("agentbridge")).unwrap();
+    let sock = home.path().join("agentbridge/core.sock");
+    for (kind, want_code, want_err) in [
+        ("invalid", 2, "agentbridge: 거절 invalid\n"),
+        ("not-found", 1, "agentbridge: 거절 not-found\n"),
+        ("closing", 1, "agentbridge: 거절 closing\n"),
+        (
+            "protocol-mismatch",
+            1,
+            "CLI와 core의 버전이 맞지 않는다. AgentBridge 화면을 다시 연다.\n",
+        ),
+    ] {
+        let _ = std::fs::remove_file(&sock);
+        let server = fake_core_rejecting_hello(&sock, kind);
+        let out = common::command(home.path())
+            .arg("context")
+            .env("AGENTBRIDGE_WS_DIR", &ws)
+            .env("AGENTBRIDGE_WS_SESSION", "s1")
+            .output()
+            .unwrap();
+        server.join().unwrap();
+        assert_eq!(out.status.code(), Some(want_code), "{kind}");
+        assert_eq!(String::from_utf8_lossy(&out.stderr), want_err, "{kind}");
+    }
+}

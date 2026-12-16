@@ -5,7 +5,7 @@ import type { MemoryType } from "./MemoryType";
 /**
  * 기억 한 건의 전문.
  */
-export type MemoryDoc = { scope: MemoryScope, body: string, name: string, description: string, type: MemoryType, pinned: boolean, 
+export type MemoryDoc = { scope: MemoryScope, body: string, name: string, description: string, type: MemoryType, pinned: boolean,
 /**
  * 기억 파일 절대 경로.
  */

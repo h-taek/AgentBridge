@@ -174,14 +174,16 @@ pub fn filter_launch_args<S: AsRef<str>>(harness: Harness, args: &[S]) -> Filter
     FilteredLaunchArgs { kept, dropped }
 }
 
-/// 제외된 실행 인자가 있으면 로그를 남기고 화면마다 한 번 알림을 보낸다(spec/02 2.3절).
+/// 제외된 실행 인자가 있으면 로그를 남기고 화면마다 한 번 알림을 보낸다(spec/02 2.3절). 알림은 하니스당 하나이고
+/// 뺀 인자가 바뀌면 그 문구로 바뀐다. 뺀 것이 없으면 거둔다(spec/03 5.5절).
 pub fn notify_dropped(core: &Core, harness: Harness, dropped: &[String]) {
+    let key = format!("launch-args-dropped:{harness}");
     if dropped.is_empty() {
+        core.set_standing_notice(&key, None);
         return;
     }
     let joined = dropped.join(" ");
     tracing::info!(%harness, dropped = %joined, "launchArgs에서 금지 인자를 제외했다");
-    let key = format!("launch-args-dropped:{harness}:{joined}");
     core.set_standing_notice(
         &key,
         Some(NewNotice {
@@ -209,6 +211,34 @@ pub fn register(_r: &mut Registry) {}
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // 잡는 결함: 금지 인자를 설정에서 고치거나 지워도 옛 알림이 남고, 고칠 때마다 알림이 하나씩 쌓인다.
+    #[tokio::test]
+    async fn dropped_notice_is_one_per_harness_and_cleared() {
+        let home = tempfile::Builder::new()
+            .prefix("ab")
+            .tempdir_in("/tmp")
+            .unwrap();
+        let core = Core::start_in_process(home.path(), false).await.unwrap();
+        let args = |s: &[&str]| s.iter().map(|a| (*a).to_owned()).collect::<Vec<_>>();
+
+        notify_dropped(&core, Harness::Claude, &args(&["--model", "a"]));
+        notify_dropped(&core, Harness::Claude, &args(&["--resume", "b"]));
+        notify_dropped(&core, Harness::Codex, &args(&["--model", "c"]));
+        let notices = core.standing_notices();
+        assert_eq!(notices.len(), 2, "하니스당 하나");
+        assert!(
+            notices
+                .iter()
+                .any(|n| n.harness == Some(Harness::Claude) && n.message.contains("--resume b"))
+        );
+        assert!(!notices.iter().any(|n| n.message.contains("--model a")));
+
+        notify_dropped(&core, Harness::Claude, &[]);
+        let notices = core.standing_notices();
+        assert_eq!(notices.len(), 1, "뺀 것이 없으면 그 하니스 알림을 거둔다");
+        assert_eq!(notices[0].harness, Some(Harness::Codex));
+    }
 
     #[test]
     fn filters_denied_options_values_and_positionals() {

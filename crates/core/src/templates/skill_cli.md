@@ -209,9 +209,9 @@ review — can still be named by path; the instruction itself goes in the prompt
 
 `--model` picks the model a sub runs on: run `agent models` first and take the
 model by the full name shown there. `--effort` is optional — without it the
-sub runs at that harness and model's default effort. Pass it only when the user
-names one, and only a value the table lists for that model (`agent start`
-refuses others; a model marked `(effort 없음)` takes none). With several
+sub runs at `high` (a model that takes no effort runs without one). Pass it only
+when the user names one, and only a value the table lists for that model
+(`agent start` refuses others; a model marked `(effort 없음)` takes none). With several
 harnesses, pair each value with its harness
 (`--model claude=claude-opus-5-5,codex=gpt-6.2-sol`). Without `--model` the
 sub runs on its harness's own settings.

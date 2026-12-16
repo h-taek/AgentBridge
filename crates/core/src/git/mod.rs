@@ -3,7 +3,9 @@
 //!
 //! 주인: B4-1. 요청 처리기는 없다(`subagents`가 부른다).
 //!
-//! git은 셸을 거치지 않고 인자 배열로 부른다(경로에 공백이 있어도 된다). 환경은 이 프로세스의 것을 쓴다. 조회는 10초,
+//! git은 셸을 거치지 않고 인자 배열로 부른다(경로에 공백이 있어도 된다). 늘 `-c core.quotepath=false`를 붙여 사람이 읽는
+//! 출력(stat, 오류 글)의 한글 경로를 `"\354…"`로 바꾸지 않고, 경로 목록은 `-z`(NUL 구분)로 받아 공백·따옴표·개행이 든
+//! 이름도 그대로 읽는다. 환경은 이 프로세스의 것을 쓴다. 조회는 10초,
 //! 파일을 푸는 조작(worktree 만들기·마감 커밋·`add -A`·적용)은 120초를 시한으로 둔다. 큰 저장소에서 반쯤 만든 worktree가
 //! 남지 않게 하려는 것이다.
 //!
@@ -40,7 +42,8 @@ async fn run_raw(
     limit: Duration,
 ) -> Result<std::process::Output, CoreError> {
     let mut cmd = tokio::process::Command::new("git");
-    cmd.args(args)
+    cmd.args(["-c", "core.quotepath=false"])
+        .args(args)
         .current_dir(cwd)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -93,6 +96,11 @@ async fn run(
 ) -> Result<String, CoreError> {
     let out = run_bytes(cwd, args, env, limit).await?;
     Ok(String::from_utf8_lossy(&out).into_owned())
+}
+
+/// `-z` 출력의 NUL로 끊은 조각(빈 조각 뺌).
+fn nul_fields(out: &str) -> Vec<&str> {
+    out.split('\0').filter(|f| !f.is_empty()).collect()
 }
 
 fn lines(out: &str) -> Vec<&str> {
@@ -180,9 +188,15 @@ pub async fn owns_worktree(repo: &Path, tree: &Path, name: &str) -> Result<bool,
     let canon = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
     let want = canon(tree);
     let branch = format!("refs/heads/{AGENT_BRANCH_PREFIX}{name}");
-    let out = run(repo, &["worktree", "list", "--porcelain"], &[], READ_LIMIT).await?;
-    for block in out.split("\n\n") {
-        let field = |key: &str| block.lines().find_map(|l| l.strip_prefix(key));
+    let out = run(
+        repo,
+        &["worktree", "list", "--porcelain", "-z"],
+        &[],
+        READ_LIMIT,
+    )
+    .await?;
+    for block in out.split("\0\0") {
+        let field = |key: &str| block.split('\0').find_map(|l| l.strip_prefix(key));
         if field("worktree ").is_some_and(|p| canon(Path::new(p)) == want) {
             return Ok(field("branch ") == Some(branch.as_str()));
         }
@@ -303,6 +317,15 @@ pub async fn prune_worktrees(repo: &Path) -> Result<(), CoreError> {
         .map(drop)
 }
 
+/// 브랜치 `agentbridge/<이름>`의 끝 커밋 SHA.
+pub async fn branch_head(repo: &Path, name: &str) -> Result<String, CoreError> {
+    let r = format!("refs/heads/{AGENT_BRANCH_PREFIX}{name}");
+    Ok(run(repo, &["rev-parse", "--verify", &r], &[], READ_LIMIT)
+        .await?
+        .trim()
+        .to_owned())
+}
+
 /// 브랜치 `agentbridge/<이름>`을 강제로 지운다(머지 여부가 삭제를 정하지 않는다). 다른 worktree에 체크아웃돼 있으면
 /// 우회하지 않고 그 자리를 알리는 오류를 낸다.
 pub async fn delete_branch(repo: &Path, name: &str) -> Result<(), CoreError> {
@@ -329,15 +352,14 @@ pub async fn delete_branch(repo: &Path, name: &str) -> Result<(), CoreError> {
 pub async fn list_missing_paths(repo: &Path) -> Result<Vec<String>, CoreError> {
     let out = run(
         repo,
-        &["status", "--porcelain", "--ignored"],
+        &["status", "--porcelain", "--ignored", "-z"],
         &[],
         READ_LIMIT,
     )
     .await?;
-    Ok(out
-        .split('\n')
+    Ok(nul_fields(&out)
+        .into_iter()
         .filter_map(|l| l.strip_prefix("!! "))
-        .map(str::trim)
         .filter(|l| !l.is_empty())
         .map(str::to_owned)
         .collect())
@@ -412,7 +434,7 @@ pub async fn snapshot_against(dir: &Path, base: &str) -> Result<Snapshot, CoreEr
     let stat = run(dir, &["diff", "--cached", "--stat", base], &env, READ_LIMIT).await?;
     let names = run(
         dir,
-        &["diff", "--cached", "--name-only", base],
+        &["diff", "--cached", "--name-only", "-z", base],
         &env,
         READ_LIMIT,
     )
@@ -427,7 +449,7 @@ pub async fn snapshot_against(dir: &Path, base: &str) -> Result<Snapshot, CoreEr
     Ok(Snapshot {
         stat: stat.trim_end().to_owned(),
         patch,
-        files: lines(&names).into_iter().map(str::to_owned).collect(),
+        files: nul_fields(&names).into_iter().map(str::to_owned).collect(),
     })
 }
 
@@ -589,13 +611,21 @@ pub async fn merge(repo: &Path, tree: &Path) -> Result<MergeResult, CoreError> {
             .await?
             .trim(),
     );
-    if let Err(e) = run(&top, &["apply", "--check", &patch_arg], &[], WRITE_LIMIT).await {
+    // git이 돌지 못했거나 시한을 넘긴 것은 충돌이 아니라 실행 오류다(`?`). 거절(0 아닌 종료)만 충돌로 본다.
+    let check_args = ["apply", "--check", patch_arg.as_str()];
+    let check = run_raw(&top, &check_args, &[], WRITE_LIMIT).await?;
+    if !check.status.success() {
+        let message = format!(
+            "{} 실패 — {}",
+            what(&check_args),
+            String::from_utf8_lossy(&check.stderr).trim()
+        );
         return Ok(MergeResult {
             applied: false,
             files: snap.files,
-            conflicts: conflict_files(&e.message),
+            conflicts: conflict_files(&message),
             skipped: Some(MergeSkip::Conflict),
-            error: Some(e.message),
+            error: Some(message),
         });
     }
     run(&top, &["apply", &patch_arg], &[], WRITE_LIMIT).await?;
@@ -669,7 +699,8 @@ mod tests {
 
     // 잡는 결함: 격리 서브 첫 프롬프트의 안내문이 spec/05 4절 문안과 달라지거나(누락 0·1~12·13개 이상 갈래), 12개 경계에서
     // 'showing 12 of N'으로 넘어가는 자리가 하나 어긋난다.
-    // 기대값 출처: TS `buildIsolationPreamble` 정답(scripts/golden/git.mjs), spec/05 4.3절과 같은 글.
+    // 기대값 출처: TS `buildIsolationPreamble` 정답, spec/05 4.3절과 같은 글. 생성기(scripts/golden)는 지웠다(이력 ed5627d).
+    // 정답은 동결본이다.
     #[test]
     fn preamble_matches_golden() {
         for c in golden("preamble.json") {
@@ -737,8 +768,9 @@ mod tests {
 
     // 잡는 결함: 임시 인덱스 패치가 지운 파일(빈 인덱스에서 시작)·바이너리(`--binary` 없음)·파일 모드 변경을 빠뜨리거나
     // 무시 대상을 담아, diff가 실제 변경과 다르고 merge가 원본에 일부만 얹힌다. 패치를 글자로 바꾸며 비UTF-8 텍스트 파일의
-    // 바이트가 깨져 merge가 충돌로 거절된다.
-    // 기대값 출처: spec/02 4.12절 'agent diff'·'agent merge', 배치 4 검토 I8 판정.
+    // 바이트가 깨져 merge가 충돌로 거절된다. 한글·공백이 든 경로를 git 인용(`"\355\225\234…"`)째 읽어 diff·머지 영수증·
+    // 격리 안내문의 누락 목록에 깨진 이름이 나간다.
+    // 기대값 출처: spec/02 4.12절 'agent diff'·'agent merge', spec/05 4절, 배치 4 검토 I8 판정.
     #[tokio::test]
     async fn snapshot_and_merge_carry_deletes_binary_and_mode() {
         use std::os::unix::fs::PermissionsExt;
@@ -755,13 +787,16 @@ mod tests {
         }
         std::fs::write(repo.join("gone.txt"), "x\n").unwrap();
         std::fs::write(repo.join("run.sh"), "echo\n").unwrap();
-        std::fs::write(repo.join(".gitignore"), "skip/\n").unwrap();
+        std::fs::write(repo.join(".gitignore"), "skip/\n비밀 메모.txt\n").unwrap();
+        std::fs::write(repo.join("비밀 메모.txt"), "x").unwrap();
         // 텍스트로 다뤄지는 비UTF-8 파일(latin-1).
         std::fs::write(repo.join("latin1.txt"), b"caf\xe9\n").unwrap();
         sh(&repo, &["add", "-A"]);
         sh(&repo, &["commit", "-qm", "i"]);
+        assert_eq!(list_missing_paths(&repo).await.unwrap(), ["비밀 메모.txt"]);
         let tree = d.path().join("tree");
         add_worktree(&repo, &tree, "t1").await.unwrap();
+        std::fs::write(tree.join("새 파일.txt"), "new\n").unwrap();
         std::fs::remove_file(tree.join("gone.txt")).unwrap();
         std::fs::set_permissions(tree.join("run.sh"), std::fs::Permissions::from_mode(0o755))
             .unwrap();
@@ -773,10 +808,20 @@ mod tests {
         let diff = subagent_diff(&repo, &tree).await.unwrap();
         assert_eq!(
             diff.snapshot.files,
-            ["bin.dat", "gone.txt", "latin1.txt", "run.sh"]
+            ["bin.dat", "gone.txt", "latin1.txt", "run.sh", "새 파일.txt"]
+        );
+        assert!(
+            diff.snapshot.stat.contains(" 새 파일.txt "),
+            "{}",
+            diff.snapshot.stat
         );
         let r = merge(&repo, &tree).await.unwrap();
         assert!(r.applied, "{r:?}");
+        assert!(render_merge("t1", &r).contains("\n  새 파일.txt\n"));
+        assert_eq!(
+            std::fs::read_to_string(repo.join("새 파일.txt")).unwrap(),
+            "new\n"
+        );
         assert!(!repo.join("gone.txt").exists());
         assert_eq!(
             std::fs::read(repo.join("latin1.txt")).unwrap(),

@@ -559,7 +559,10 @@ async fn create_in_lane(
         add_new_session(doc, &init, now)
     })
     .await?;
-    std::fs::create_dir_all(core.paths().session_dir(&c.ws, &sid))?;
+    if let Err(e) = std::fs::create_dir_all(core.paths().session_dir(&c.ws, &sid)) {
+        rollback_registration(core, &c.ws, &sid, "세션 폴더를 만들지 못한 뒤").await;
+        return Err(e.into());
+    }
     let spec = SpawnSpec {
         ws: c.ws.clone(),
         sid: sid.clone(),
@@ -581,12 +584,16 @@ async fn create_in_lane(
             Ok(l)
         }
         Err(e) => {
-            // 기록과 세션 폴더(지시문·크기 기록)를 함께 지운다.
-            if let Err(e2) = workspace_store::delete_session(core, &c.ws, &sid).await {
-                tracing::error!(session = sid, "띄우기 실패 뒤 등록을 되돌리지 못했다: {e2}");
-            }
+            rollback_registration(core, &c.ws, &sid, "띄우기 실패 뒤").await;
             Err(e)
         }
+    }
+}
+
+/// 기록과 세션 폴더(지시문·크기 기록)를 함께 지운다.
+async fn rollback_registration(core: &Core, ws: &str, sid: &str, when: &str) {
+    if let Err(e) = workspace_store::delete_session(core, ws, sid).await {
+        tracing::error!(session = sid, "{when} 등록을 되돌리지 못했다: {e}");
     }
 }
 
@@ -637,7 +644,12 @@ pub(crate) async fn send_prompt_live(live: &Live, text: &str) -> Result<(), Core
     if text.is_empty() {
         return Err(CoreError::invalid("빈 프롬프트다"));
     }
-    send_line(live, format!("\x1b[200~{text}\x1b[201~").as_bytes()).await
+    // 붙여넣기 끝 표시 `ESC[201~`가 글에 섞여 들어오면 뒤가 하니스 키 입력이 된다. 개행·탭을 뺀 제어문자를 지운다.
+    let clean: String = text
+        .chars()
+        .filter(|c| !c.is_control() || matches!(c, '\n' | '\r' | '\t'))
+        .collect();
+    send_line(live, format!("\x1b[200~{clean}\x1b[201~").as_bytes()).await
 }
 
 /// 명령을 감싸지 않고 넣고 300ms 뒤 `\r`(첫 턴 뒤 `/remote-control`).

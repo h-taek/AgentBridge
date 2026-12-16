@@ -7,7 +7,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use serde_json::{Map, Value, json};
 
 use crate::error::CoreError;
-use crate::fsutil::{atomic_write, exclusive_write};
+use crate::fsutil::{atomic_write_preserving, exclusive_write};
 use crate::harness::Harness;
 use crate::paths::HomeEnv;
 use crate::protocol::InstallItem;
@@ -96,7 +96,7 @@ fn write_if_changed(path: &Path, content: &str) -> Result<bool, CoreError> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
         Err(e) => return Err(CoreError::from(e)),
     }
-    atomic_write(path, content.as_bytes())?;
+    atomic_write_preserving(path, content.as_bytes())?;
     Ok(true)
 }
 
@@ -980,7 +980,7 @@ fn modify_json_if_changed(
         return Ok(false);
     }
     let encoded = serde_json::to_string_pretty(&Value::Object(root))?;
-    atomic_write(path, encoded.as_bytes())?;
+    atomic_write_preserving(path, encoded.as_bytes())?;
     Ok(true)
 }
 

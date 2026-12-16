@@ -6,27 +6,27 @@ import type { SessionKind } from "./SessionKind";
 /**
  * `session.list`의 한 줄: `SessionMeta`에 도는 상태를 더한 것.
  */
-export type SessionListItem = { running: boolean, activity: SessionActivity, 
+export type SessionListItem = { running: boolean, activity: SessionActivity,
 /**
  * 세션의 작업 폴더(격리 서브는 worktree).
  */
-cwd: string, 
+cwd: string,
 /**
  * 붙은 화면 수.
  */
-viewers: number, sessionId: string, 
+viewers: number, sessionId: string,
 /**
  * 하니스. 셸 세션은 null.
  */
-model: Harness | null, 
+model: Harness | null,
 /**
  * null이면 캡처 대기 또는 셸 세션.
  */
-modelSessionId: string | null, createdAt: string, closedAt: string | null, title?: string, pendingHarnessTitle?: string, kind?: SessionKind, 
+modelSessionId: string | null, createdAt: string, closedAt: string | null, title?: string, pendingHarnessTitle?: string, kind?: SessionKind,
 /**
  * 셸 세션의 셸 경로.
  */
-shell?: string, lastChattedAt?: string, 
+shell?: string, lastChattedAt?: string,
 /**
  * 띄운 모델(메인 세션도 쓴다).
  */

@@ -104,7 +104,7 @@ export async function unregisterRepo(treePath: string): Promise<boolean> {
 // 격리 서브는 cwd가 그 서브의 worktree(`…/trees/<식별 이름>`)다. 정리된 서브와 worktree가 사라진 서브는
 // core가 워크스페이스 폴더를 cwd로 준다. 판정을 경로 모양으로 하는 것은 워크스페이스 경로 비교(정규화 차이)에
 // 기대지 않기 위해서다 — 워크스페이스 폴더를 worktree로 잘못 보면 떼는 순간 사용자의 원본 저장소가 뷰에서 닫힌다.
-export function isolatedTrees(items: readonly SessionListItem[]): string[] {
+function isolatedTrees(items: readonly SessionListItem[]): string[] {
   return items
     .filter(
       (i) =>

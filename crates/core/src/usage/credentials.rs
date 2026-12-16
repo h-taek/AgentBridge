@@ -172,4 +172,67 @@ mod tests {
             "new"
         );
     }
+
+    // 잡는 결함(spec/02 1.1): 자격증명 파일을 쓰거나(갱신 결과 저장) 리프레시 토큰을 읽어 쓰는 코드가 들어온다. 파일은 바이트·수정
+    // 시각·폴더 구성이 그대로이고, 접근 토큰이 없으면 리프레시 토큰이 있어도 자격증명이 없는 것이다.
+    #[tokio::test]
+    async fn credential_files_are_only_read_and_refresh_tokens_are_ignored() {
+        let dir = tempfile::tempdir().unwrap();
+        type Parse = fn(&[u8]) -> Option<Ticket>;
+        let files: [(&str, &str, Parse); 3] = [
+            (
+                "claude.json",
+                r#"{"claudeAiOauth":{"accessToken":"ACCESS","refreshToken":"REFRESH-C","subscriptionType":"max"}}"#,
+                parse_claude,
+            ),
+            (
+                "codex.json",
+                r#"{"tokens":{"access_token":"ACCESS","refresh_token":"REFRESH-X","id_token":"ID","account_id":"acct"}}"#,
+                parse_codex,
+            ),
+            (
+                "agy.json",
+                r#"{"token":{"access_token":"ACCESS","refresh_token":"REFRESH-A","expiry":"2026-09-08T12:00:00Z"}}"#,
+                parse_agy,
+            ),
+        ];
+        let listing = || {
+            let mut v: Vec<_> = std::fs::read_dir(dir.path())
+                .unwrap()
+                .flatten()
+                .map(|e| {
+                    let m = e.metadata().unwrap();
+                    (e.file_name(), m.len(), m.modified().unwrap())
+                })
+                .collect();
+            v.sort();
+            v
+        };
+        for (name, body, _) in &files {
+            std::fs::write(dir.path().join(name), body).unwrap();
+        }
+        let before = listing();
+        for (name, _, parse) in &files {
+            let t = read_file(&dir.path().join(name), *parse).await.unwrap();
+            assert_eq!(t.access_token, "ACCESS");
+            for field in [t.account_id.as_deref(), t.plan_name.as_deref()]
+                .into_iter()
+                .flatten()
+            {
+                assert!(!field.starts_with("REFRESH") && field != "ID", "{field}");
+            }
+        }
+        assert_eq!(
+            listing(),
+            before,
+            "읽기만 한다: 파일도 새 파일도 바뀌지 않는다"
+        );
+        // 접근 토큰 없이 리프레시 토큰만 있으면 자격증명이 없다.
+        assert!(parse_claude(br#"{"claudeAiOauth":{"refreshToken":"R"}}"#).is_none());
+        assert!(parse_codex(br#"{"tokens":{"refresh_token":"R","id_token":"I"}}"#).is_none());
+        assert!(parse_agy(br#"{"token":{"refresh_token":"R"}}"#).is_none());
+        assert!(
+            parse_claude(br#"{"claudeAiOauth":{"accessToken":"","refreshToken":"R"}}"#).is_none()
+        );
+    }
 }

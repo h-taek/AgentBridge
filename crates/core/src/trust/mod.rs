@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use serde_json::{Map, Value};
 
 use crate::error::CoreError;
-use crate::fsutil::atomic_write;
+use crate::fsutil::atomic_write_preserving;
 use crate::paths::HomeEnv;
 use crate::registry::Registry;
 
@@ -78,7 +78,7 @@ pub fn trust_agy_workspace(home: &HomeEnv, workspace_path: &Path) -> Result<(), 
     );
 
     let encoded = serde_json::to_string_pretty(&Value::Object(settings))?;
-    atomic_write(&file_path, encoded.as_bytes())?;
+    atomic_write_preserving(&file_path, encoded.as_bytes())?;
     Ok(())
 }
 
@@ -108,7 +108,7 @@ pub fn trust_claude_folder(home: &HomeEnv, folder_path: &Path) -> Result<(), Cor
     config.insert("projects".into(), Value::Object(projects));
 
     let encoded = serde_json::to_string_pretty(&Value::Object(config))?;
-    atomic_write(&file_path, encoded.as_bytes())?;
+    atomic_write_preserving(&file_path, encoded.as_bytes())?;
     Ok(())
 }
 

@@ -2,6 +2,7 @@
 //! 내려가기, `core.replace`, CLI 분배.
 
 mod common;
+mod fake_harness;
 
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -1605,4 +1606,94 @@ async fn overflow_failure_while_closing_keeps_closing_event() {
     .expect("연결이 끝나지 않았다");
     assert!(saw_closing, "core.closing이 화면에 닿지 않았다");
     shutdown.await.unwrap();
+}
+
+struct NoHarness;
+
+impl agentbridge_core::adapter::HarnessLocator for NoHarness {
+    fn resolve(
+        &self,
+        _: agentbridge_core::harness::Harness,
+    ) -> agentbridge_core::registry::BoxFuture<'static, Option<std::path::PathBuf>> {
+        Box::pin(async { None })
+    }
+    fn env(
+        &self,
+    ) -> agentbridge_core::registry::BoxFuture<'static, std::collections::BTreeMap<String, String>>
+    {
+        Box::pin(async { Default::default() })
+    }
+}
+
+// 잡는 결함: 띄우려는 하니스의 실행 파일이 없는데 요청만 실패하고 화면에는 아무 알림이 가지 않아, 사용자가 왜 안 뜨는지 모른다.
+#[tokio::test]
+async fn missing_harness_executable_raises_cli_not_found_notice() {
+    let t = TestCore::start().await;
+    agentbridge_core::sessions::set_locator(&t.core, Arc::new(NoHarness));
+    let project = tempfile::Builder::new()
+        .prefix("abp")
+        .tempdir_in("/tmp")
+        .unwrap();
+    let path = std::fs::canonicalize(project.path()).unwrap();
+    let mut h = t.host().await;
+    h.request(
+        "host.workspaces.set",
+        json!({ "workspaces": [path.to_string_lossy()] }),
+    )
+    .await
+    .unwrap();
+
+    let err = h
+        .request(
+            "session.create",
+            json!({ "workspacePath": path.to_string_lossy(), "kind": "cli", "harness": "codex", "cols": 80, "rows": 24 }),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(kind(&err), "failed");
+    let notice = h
+        .next_event_named("notice", Duration::from_secs(5))
+        .await
+        .expect("cli-not-found 알림");
+    assert_eq!(notice["params"]["kind"], "cli-not-found");
+    assert_eq!(notice["params"]["harness"], "codex");
+}
+
+// 잡는 결함: 미뤄 둔 하니스 이름 넣기가 실패해도 로그만 남아, 사용자는 이름이 하니스 이름으로 되돌아간 이유를 모른다.
+#[tokio::test(flavor = "multi_thread")]
+async fn deferred_rename_failure_raises_notice_and_reverts_title() {
+    let rig = fake_harness::Rig::start().await;
+    let (mut a, ws) = rig.host(true).await;
+    let (sid, _) = rig.create(&mut a, "agy", json!({})).await;
+    a.request(
+        "session.rename",
+        json!({ "sessionId": sid, "title": "내 이름" }),
+    )
+    .await
+    .unwrap();
+    // 하니스 세션 id가 생길 때 넣을 곳(annotations 폴더 자리)이 파일이라 넣기가 실패한다.
+    let annotations = rig.home.path().join(".gemini/antigravity-cli/annotations");
+    std::fs::create_dir_all(annotations.parent().unwrap()).unwrap();
+    std::fs::write(&annotations, "막는 파일").unwrap();
+    a.request("session.detach", json!({ "sessionId": sid }))
+        .await
+        .unwrap();
+    rig.hook(
+        &ws,
+        &sid,
+        "agy",
+        "PreInvocation",
+        json!({ "conversationId": "g9" }),
+    )
+    .await;
+
+    let notice = a
+        .next_event_named("notice", Duration::from_secs(10))
+        .await
+        .expect("rename-failed 알림");
+    assert_eq!(notice["params"]["kind"], "rename-failed");
+    assert_eq!(notice["params"]["harness"], "agy");
+    let m = rig.session_json(&ws, &sid);
+    assert!(m.get("pendingHarnessTitle").is_none(), "보관 이름을 비운다");
+    assert_ne!(m["title"], "내 이름", "하니스 이름으로 되돌린다");
 }

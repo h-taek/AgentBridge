@@ -5,15 +5,15 @@ import type { IrSnapshotEntry } from "./IrSnapshotEntry";
 import type { IrSource } from "./IrSource";
 import type { TurnRecord } from "./TurnRecord";
 
-export type ContextGetResult = { 
+export type ContextGetResult = {
 /**
  * `irSource`가 `none`이면 없다.
  */
-ir?: Ir, irSource: IrSource, 
+ir?: Ir, irSource: IrSource,
 /**
  * 아직 요약에 흡수되지 않은 원문 턴.
  */
-turns: Array<TurnRecord>, 
+turns: Array<TurnRecord>,
 /**
  * 최신이 앞이다.
  */

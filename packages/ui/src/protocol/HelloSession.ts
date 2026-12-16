@@ -3,7 +3,7 @@
 /**
  * CLI·훅이 싣는 세션 신원(환경 변수 `AGENTBRIDGE_WS_DIR`·`AGENTBRIDGE_WS_SESSION`).
  */
-export type HelloSession = { workspaceDir: string, 
+export type HelloSession = { workspaceDir: string,
 /**
  * `AGENTBRIDGE_WS_SESSION`이 비었으면 없다.
  */

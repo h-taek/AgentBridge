@@ -705,3 +705,93 @@ fn folder_mark_is_stable_decimal() {
     assert!(workspace_store::read_folder_mark(&moved.join("none")).is_none());
     std::fs::remove_dir_all(&moved).unwrap();
 }
+
+// 잡는 결함: 폴더를 다시 잡을 때 워크스페이스의 표지가 지금 폴더 값으로 갱신되지 않거나(폴더를 지우고 같은 경로로 다시 만든
+// 경우), 값이 같은데도 `workspace.json`을 다시 쓴다(spec/02 2.6절). 시작 때 채우는 시험은 표지가 있는 것을 건드리지 않는
+// 쪽만 본다. 경우: 저장된 표지가 지금 폴더와 다름 → 갱신, 같음 → 파일 그대로.
+#[tokio::test]
+async fn setting_a_folder_refreshes_a_stale_mark_and_skips_a_same_mark() {
+    let t = TestCore::start().await;
+    let folder = mkfolder("mark-refresh");
+    let f = folder.to_string_lossy().into_owned();
+    let mut a = t.host().await;
+    let id =
+        s(&set(&mut a, &[f.as_str()]).await.unwrap()["workspaces"][0]["workspaceId"]).to_owned();
+    let json_path = t.core.paths().workspace_json(&id);
+
+    let mut doc = read_workspace(t.core.paths(), &id, "x").unwrap();
+    doc.set_folder_mark(
+        &FolderMark {
+            dev: "9".into(),
+            ino: "9".into(),
+            birthtime_ns: "9".into(),
+        },
+        "2026-01-01T00:00:00.000Z",
+    );
+    write_workspace(t.core.paths(), &id, &doc).unwrap();
+    set(&mut a, &[f.as_str()]).await.unwrap();
+    assert_eq!(
+        read_workspace(t.core.paths(), &id, "x")
+            .unwrap()
+            .folder_mark(),
+        workspace_store::read_folder_mark(&folder),
+        "다른 표지는 지금 폴더 값으로 바뀐다"
+    );
+
+    let before = std::fs::read(&json_path).unwrap();
+    tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    set(&mut a, &[f.as_str()]).await.unwrap();
+    assert_eq!(
+        std::fs::read(&json_path).unwrap(),
+        before,
+        "같은 표지면 쓰지 않는다(updatedAt도 그대로)"
+    );
+}
+
+// 잡는 결함: 이어받기가 옮기기 전 단계에서 실패하면 폴더를 열지 못하거나 옛 기록을 건드린다. 기대 동작은 새 워크스페이스를
+// 만들고 옛 기록은 그대로 두는 것이다(spec/02 2.6절). 옮기기(rename)만 실패시키려고 옛 워크스페이스 폴더에 변경 불가 표시를
+// 건다(macOS). 경우: 표지가 같고 저장된 경로가 다른 후보 하나가 있는데 폴더 이름 바꾸기가 거절된다.
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn takeover_failure_before_the_move_creates_a_new_workspace() {
+    let t = TestCore::start().await;
+    let folder = mkfolder("takeover-fails");
+    let f = folder.to_string_lossy().into_owned();
+    let old_id = "old-takeover-0001";
+    let now = "2026-01-01T00:00:00.000Z";
+    let mut old = new_doc(old_id, "/nonexistent-zz/old-place", now);
+    old.set_folder_mark(&workspace_store::read_folder_mark(&folder).unwrap(), now);
+    std::fs::create_dir_all(t.core.paths().workspace_dir(old_id)).unwrap();
+    write_workspace(t.core.paths(), old_id, &old).unwrap();
+    let old_dir = t.core.paths().workspace_dir(old_id);
+    let chflags = |flag: &str| {
+        assert!(
+            std::process::Command::new("/usr/bin/chflags")
+                .args([flag, old_dir.to_str().unwrap()])
+                .status()
+                .unwrap()
+                .success()
+        );
+    };
+    chflags("uchg");
+
+    let mut a = t.host().await;
+    let r = set(&mut a, &[f.as_str()]).await;
+    chflags("nouchg");
+    let new_id = workspace_id(&folder);
+    assert_eq!(s(&r.unwrap()["workspaces"][0]["workspaceId"]), new_id);
+    assert_eq!(
+        read_workspace(t.core.paths(), &new_id, "x")
+            .unwrap()
+            .workspace_path(),
+        Some(folder.to_string_lossy().as_ref()),
+        "새 워크스페이스가 만들어졌다"
+    );
+    assert_eq!(
+        read_workspace(t.core.paths(), old_id, "x")
+            .unwrap()
+            .workspace_path(),
+        Some("/nonexistent-zz/old-place"),
+        "옛 기록은 그대로다"
+    );
+}

@@ -872,6 +872,10 @@ pub enum NoticeKind {
     RefineFailed,
     RefineNoCandidate,
     LaunchArgsDropped,
+    /// 띄우려는 하니스의 실행 파일을 로그인 셸에서 찾지 못했다.
+    CliNotFound,
+    /// 미뤄 둔 하니스 이름 넣기가 실패해 하니스 이름으로 되돌렸다.
+    RenameFailed,
     CodexHooksTrust,
     HookFailed,
     OrphanTreesCleaned,
@@ -1139,10 +1143,35 @@ fn ts_config() -> ts_rs::Config {
 }
 
 /// 모든 메시지 타입을 `dir`에 TS 파일로 내보낸다(타입마다 파일 하나, `methods.ts`, `index.ts`).
+/// ts-rs는 필드에 doc 주석이 있으면 `{ `·`field: T, ` 뒤에 공백을 남긴다. 생성물의 줄 끝 공백을 지운다.
+fn trim_generated_lines(dir: &Path) -> Result<(), String> {
+    for entry in std::fs::read_dir(dir).map_err(|e| e.to_string())? {
+        let path = entry.map_err(|e| e.to_string())?.path();
+        if path.extension().is_none_or(|e| e != "ts") {
+            continue;
+        }
+        let text = std::fs::read_to_string(&path).map_err(|e| e.to_string())?;
+        if !text.lines().any(|l| l.ends_with([' ', '\t'])) {
+            continue;
+        }
+        let mut out: String = text
+            .lines()
+            .map(str::trim_end)
+            .collect::<Vec<_>>()
+            .join("\n");
+        if text.ends_with('\n') {
+            out.push('\n');
+        }
+        std::fs::write(&path, out).map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
 pub fn export_ts(dir: &Path) -> Result<(), String> {
     let cfg = ts_config().with_out_dir(dir);
     std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     methods::export_types(&cfg).map_err(|e| e.to_string())?;
+    trim_generated_lines(dir)?;
     let mut names: BTreeSet<String> = BTreeSet::new();
     for entry in std::fs::read_dir(dir).map_err(|e| e.to_string())? {
         let name = entry

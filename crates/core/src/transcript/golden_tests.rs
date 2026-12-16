@@ -1,5 +1,6 @@
-//! 정답 대조(plan 3.2절): `scripts/golden/transcript.mjs`가 TS로 만든 `tests/golden/transcript/*.json`과 같은지 본다.
-//! 입력은 `apps/extension/test/fixtures/transcript`의 세 파일이다.
+//! 정답 대조(plan 3.2절): `tests/golden/transcript/*.json`과 같은지 본다. 정답은 TS 구현이 낸 동결본이다. 생성기
+//! (`scripts/golden`)는 지웠다(이력 ed5627d).
+//! 입력은 `tests/golden/transcript`의 `*.jsonl` 세 파일이다.
 //!
 //! 잡는 결함: 리더 셋·턴 마감·상한·cursor 규칙을 옮기다 지금 TS와 다른 턴·다른 바이트가 나온다(같은 transcript에서
 //! 다른 `turns.jsonl`, 미완 꼬리에서 cursor가 앞으로 가거나 다음 읽기에서 이어지지 않음). 기대값은 TS 구현(독립 기준)이 낸 값.
@@ -23,9 +24,9 @@ fn repo() -> PathBuf {
 }
 
 fn load(name: &str) -> (Harness, String, Vec<Value>, Value) {
-    let text = std::fs::read_to_string(repo().join(format!(
-        "apps/extension/test/fixtures/transcript/{name}.jsonl"
-    )))
+    let text = std::fs::read_to_string(
+        repo().join(format!("crates/core/tests/golden/transcript/{name}.jsonl")),
+    )
     .unwrap();
     let records = text
         .split('\n')

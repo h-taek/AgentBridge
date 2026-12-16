@@ -94,7 +94,10 @@ pub fn run(args: &[String]) -> i32 {
             eprintln!("{PROTOCOL_MISMATCH}");
             1
         }
-        Ok(Err(CallError::Rpc(e))) => fail(&e.message, 1),
+        // 신원·인자를 core가 거절한 것(`invalid`)은 CLI가 먼저 거절하는 같은 경우와 같게 2, 그 밖은 1이다(spec/02 4.1절).
+        Ok(Err(CallError::Rpc(e))) => {
+            fail(&e.message, if e.kind == ErrorKind::Invalid { 2 } else { 1 })
+        }
         Ok(Err(CallError::Io(m))) => fail(&m, 1),
         Ok(Ok(v)) => match serde_json::from_value::<CliRunResult>(v) {
             Ok(r) => {

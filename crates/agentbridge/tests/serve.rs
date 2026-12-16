@@ -69,3 +69,40 @@ fn serve_outside_installed_path_exits() {
         "core로 뜨지 않고 바로 끝나야 한다"
     );
 }
+
+// 잡는 결함: SIGTERM·SIGINT(로그아웃, kill)로 죽으면 소켓과 core.json이 남아 다음 화면이 죽은 core에 붙으려 한다.
+#[test]
+fn signal_takes_core_down_cleanly() {
+    for sig in [libc::SIGTERM, libc::SIGINT] {
+        let home = common::temp_home();
+        let exe = common::install_into(home.path());
+        let mut c = common::command_at(&exe, home.path())
+            .arg("serve")
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        let sock = home.path().join("agentbridge/core.sock");
+        let info = home.path().join("agentbridge/core.json");
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !(sock.exists() && info.exists()) {
+            assert!(Instant::now() < deadline, "core가 5초 안에 떠야 한다");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        unsafe { libc::kill(c.id() as i32, sig) };
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let status = loop {
+            if let Some(s) = c.try_wait().unwrap() {
+                break s;
+            }
+            if Instant::now() >= deadline {
+                let _ = c.kill();
+                panic!("신호 {sig}를 받고 10초 안에 내려가야 한다");
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        };
+        assert_eq!(status.code(), Some(0), "정상 종료여야 한다(신호 {sig})");
+        assert!(!sock.exists(), "소켓이 지워져야 한다(신호 {sig})");
+        assert!(!info.exists(), "core.json이 지워져야 한다(신호 {sig})");
+    }
+}

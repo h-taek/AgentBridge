@@ -5,19 +5,19 @@ import type { SessionKind } from "./SessionKind";
 /**
  * `workspace.json`의 세션 명부 한 줄(spec/03 6.3절).
  */
-export type SessionMeta = { sessionId: string, 
+export type SessionMeta = { sessionId: string,
 /**
  * 하니스. 셸 세션은 null.
  */
-model: Harness | null, 
+model: Harness | null,
 /**
  * null이면 캡처 대기 또는 셸 세션.
  */
-modelSessionId: string | null, createdAt: string, closedAt: string | null, title?: string, pendingHarnessTitle?: string, kind?: SessionKind, 
+modelSessionId: string | null, createdAt: string, closedAt: string | null, title?: string, pendingHarnessTitle?: string, kind?: SessionKind,
 /**
  * 셸 세션의 셸 경로.
  */
-shell?: string, lastChattedAt?: string, 
+shell?: string, lastChattedAt?: string,
 /**
  * 띄운 모델(메인 세션도 쓴다).
  */

@@ -2,7 +2,7 @@
 import type { Harness } from "./Harness";
 import type { HookEnv } from "./HookEnv";
 
-export type HookEventParams = { agent: Harness, event: string, 
+export type HookEventParams = { agent: Harness, event: string,
 /**
  * 훅 입력 그대로.
  */

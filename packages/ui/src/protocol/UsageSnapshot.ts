@@ -7,7 +7,7 @@ import type { UsageWindow } from "./UsageWindow";
 /**
  * 하니스 하나의 사용량 스냅샷(spec/03 11절).
  */
-export type UsageSnapshot = { cli: Harness, planName: string | null, windows: Array<UsageWindow>, groups?: Array<UsageGroup>, 
+export type UsageSnapshot = { cli: Harness, planName: string | null, windows: Array<UsageWindow>, groups?: Array<UsageGroup>,
 /**
  * 조회 시각(epoch ms).
  */
