@@ -331,39 +331,20 @@ fn on_should_terminate<R: Runtime>(app: &AppHandle<R>) -> bool {
 }
 
 /// Dock의 종료·Apple Event quit·`terminate:`는 tao가 받지 않아 확인 없이 끝난다(research 13 7절). tao의 앱 대리자 클래스에
-/// `applicationShouldTerminate:`를 더해 같은 확인 흐름으로 보낸다. 앱을 만들 때(setup, 메인 스레드) 한 번 부른다.
+/// `applicationShouldTerminate:`를 걸어 같은 확인 흐름으로 보낸다. 앱을 만들 때(setup, 메인 스레드) 한 번 부른다.
 #[cfg(target_os = "macos")]
 fn install_should_terminate<R: Runtime>(app: &AppHandle<R>) {
-    use objc2::runtime::{AnyClass, AnyObject, Imp, Sel};
-    use objc2::{ffi, msg_send, sel};
-    use std::sync::OnceLock;
-
-    type Check = Box<dyn Fn() -> bool + Send + Sync>;
-    static CHECK: OnceLock<Check> = OnceLock::new();
-    // NSApplicationTerminateReply
-    const TERMINATE_CANCEL: usize = 0;
-    const TERMINATE_NOW: usize = 1;
-
-    extern "C-unwind" fn should_terminate(
-        _this: &AnyObject,
-        _cmd: Sel,
-        _sender: *mut AnyObject,
-    ) -> usize {
-        match CHECK.get() {
-            Some(check) if check() => TERMINATE_CANCEL,
-            _ => TERMINATE_NOW,
-        }
-    }
+    use objc2::msg_send;
+    use objc2::runtime::{AnyClass, AnyObject};
 
     let handle = app.clone();
-    if CHECK
-        .set(Box::new(move || on_should_terminate(&handle)))
-        .is_err()
-    {
+    if !should_terminate::set_check(Box::new(move || on_should_terminate(&handle))) {
+        tracing::warn!("Dock 종료 확인을 이미 걸었다");
         return;
     }
     unsafe {
         let Some(ns_app) = AnyClass::get(c"NSApplication") else {
+            tracing::warn!("NSApplication이 없어 Dock 종료를 확인 흐름에 걸지 못했다");
             return;
         };
         let ns_app: *mut AnyObject = msg_send![ns_app, sharedApplication];
@@ -372,24 +353,98 @@ fn install_should_terminate<R: Runtime>(app: &AppHandle<R>) {
             tracing::warn!("앱 대리자가 없어 Dock 종료를 확인 흐름에 걸지 못했다");
             return;
         }
-        let class = ffi::object_getClass(delegate) as *mut AnyClass;
-        let imp: Imp = std::mem::transmute::<
-            extern "C-unwind" fn(&AnyObject, Sel, *mut AnyObject) -> usize,
-            Imp,
-        >(should_terminate);
-        // NSUInteger 반환, self·_cmd·sender.
-        if !ffi::class_addMethod(
-            class,
-            sel!(applicationShouldTerminate:),
-            imp,
-            c"Q@:@".as_ptr(),
-        )
-        .as_bool()
-        {
-            tracing::warn!(
-                "앱 대리자에 applicationShouldTerminate:가 이미 있어 Dock 종료를 확인 흐름에 걸지 못했다"
-            );
+        let class = objc2::ffi::object_getClass(delegate) as *mut AnyClass;
+        if let Err(e) = should_terminate::hook_class(class) {
+            tracing::warn!("Dock 종료를 확인 흐름에 걸지 못했다: {e}");
         }
+    }
+}
+
+/// `applicationShouldTerminate:` 걸기. 클래스(또는 상위 클래스)에 이미 구현이 있으면 버리지 않고, 확인 흐름이 막지 않을 때
+/// 그 구현의 답을 돌려준다.
+#[cfg(target_os = "macos")]
+mod should_terminate {
+    use objc2::runtime::{AnyClass, AnyObject, Imp, Sel};
+    use objc2::{ffi, sel};
+    use std::sync::{Mutex, OnceLock};
+
+    pub type Check = Box<dyn Fn() -> bool + Send + Sync>;
+    type Handler = unsafe extern "C-unwind" fn(&AnyObject, Sel, *mut AnyObject) -> usize;
+
+    static CHECK: OnceLock<Check> = OnceLock::new();
+    /// 건 클래스마다 원래 구현(없으면 None). 클래스 주소로 찾는다.
+    static PREVIOUS: Mutex<Vec<(usize, Option<Imp>)>> = Mutex::new(Vec::new());
+    // NSApplicationTerminateReply
+    pub const TERMINATE_CANCEL: usize = 0;
+    pub const TERMINATE_NOW: usize = 1;
+
+    /// 확인 흐름(멈췄으면 true). 한 번만 걸 수 있다.
+    pub fn set_check(check: Check) -> bool {
+        CHECK.set(check).is_ok()
+    }
+
+    /// 받는 객체의 클래스에서 위로 올라가며 건 클래스의 원래 구현을 찾는다.
+    unsafe fn previous_for(this: &AnyObject) -> Option<Imp> {
+        let table = PREVIOUS.lock().unwrap_or_else(|e| e.into_inner());
+        let mut class = unsafe { ffi::object_getClass(this) };
+        while !class.is_null() {
+            if let Some((_, prev)) = table.iter().find(|(c, _)| *c == class as usize) {
+                return *prev;
+            }
+            class = unsafe { ffi::class_getSuperclass(class) };
+        }
+        None
+    }
+
+    unsafe extern "C-unwind" fn hook(this: &AnyObject, cmd: Sel, sender: *mut AnyObject) -> usize {
+        if CHECK.get().is_some_and(|check| check()) {
+            return TERMINATE_CANCEL;
+        }
+        match unsafe { previous_for(this) } {
+            Some(prev) => {
+                let prev = unsafe { std::mem::transmute::<Imp, Handler>(prev) };
+                unsafe { prev(this, cmd, sender) }
+            }
+            None => TERMINATE_NOW,
+        }
+    }
+
+    /// `class`에 건다. 그 클래스에 직접 있는 구현은 바꿔 끼우고, 상위 클래스에서 물려받은 구현은 아래에 더한 구현이 부른다.
+    ///
+    /// # Safety
+    /// `class`는 살아 있는 Objective-C 클래스여야 하고, 메인 스레드에서 부른다.
+    pub unsafe fn hook_class(class: *mut AnyClass) -> Result<(), &'static str> {
+        let sel = sel!(applicationShouldTerminate:);
+        let imp = unsafe { std::mem::transmute::<Handler, Imp>(hook) };
+        let method = unsafe { ffi::class_getInstanceMethod(class, sel) };
+        let inherited = if method.is_null() {
+            None
+        } else {
+            unsafe { ffi::method_getImplementation(method) }
+        };
+        if inherited.is_some_and(|p| p as usize == imp as usize) {
+            return Err("이미 걸었다");
+        }
+        let mut table = PREVIOUS.lock().unwrap_or_else(|e| e.into_inner());
+        table.retain(|(c, _)| *c != class as usize);
+        table.push((class as usize, inherited));
+        drop(table);
+        // NSUInteger 반환, self·_cmd·sender.
+        if unsafe { ffi::class_addMethod(class, sel, imp, c"Q@:@".as_ptr()) }.as_bool() {
+            return Ok(());
+        }
+        // 이 클래스에 직접 있다: 바꿔 끼우고 돌려받은 원래 구현을 쥔다.
+        let own = unsafe { ffi::method_setImplementation(method, imp) };
+        let mut table = PREVIOUS.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(entry) = table.iter_mut().find(|(c, _)| *c == class as usize) {
+            entry.1 = own;
+        }
+        Ok(())
+    }
+
+    #[cfg(test)]
+    pub fn check_is_set() -> bool {
+        CHECK.get().is_some()
     }
 }
 
@@ -441,6 +496,64 @@ mod tests {
     use std::sync::Arc;
     use tauri::test::{MockRuntime, mock_builder, mock_context, noop_assets};
     use tauri::{Listener, RunEvent, WebviewWindowBuilder};
+
+    /// 잡는 결함: 앱 대리자 클래스가 상위 클래스에서 `applicationShouldTerminate:`를 물려받았을 때 그 답(나중에 끝냄 등)을 버리고
+    /// 바로 끝낸다. 클래스에 직접 구현이 있으면 걸지 못해 Dock 종료가 확인 없이 끝난다.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn the_dock_quit_hook_keeps_the_delegate_answer_and_cancels_when_held() {
+        use objc2::runtime::{AnyClass, AnyObject, ClassBuilder, Sel};
+        use objc2::{msg_send, sel};
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        static HOLD: AtomicBool = AtomicBool::new(false);
+        const LATER: usize = 2; // NSTerminateLater
+        extern "C-unwind" fn later(_: &AnyObject, _: Sel, _: *mut AnyObject) -> usize {
+            LATER
+        }
+        assert!(!should_terminate::check_is_set());
+        assert!(should_terminate::set_check(Box::new(
+            || HOLD.load(Ordering::SeqCst)
+        )));
+
+        let object = AnyClass::get(c"NSObject").unwrap();
+        let with_answer = |name: &std::ffi::CStr| {
+            let mut b = ClassBuilder::new(name, object).unwrap();
+            unsafe {
+                b.add_method(
+                    sel!(applicationShouldTerminate:),
+                    later as extern "C-unwind" fn(_, _, _) -> _,
+                )
+            };
+            b.register()
+        };
+        let base = with_answer(c"AgentBridgeQuitTestBase");
+        let inherits = ClassBuilder::new(c"AgentBridgeQuitTestInherits", base)
+            .unwrap()
+            .register();
+        let own = with_answer(c"AgentBridgeQuitTestOwn");
+        for class in [inherits, own] {
+            unsafe { should_terminate::hook_class(class as *const AnyClass as *mut AnyClass) }
+                .unwrap();
+        }
+        let ask = |class: &AnyClass| -> usize {
+            unsafe {
+                let obj: *mut AnyObject = msg_send![class, new];
+                let answer: usize =
+                    msg_send![obj, applicationShouldTerminate: std::ptr::null_mut::<AnyObject>()];
+                let _: () = msg_send![obj, release];
+                answer
+            }
+        };
+
+        assert_eq!(ask(inherits), LATER);
+        assert_eq!(ask(own), LATER);
+        assert_eq!(ask(base), LATER);
+        HOLD.store(true, Ordering::SeqCst);
+        assert_eq!(ask(inherits), should_terminate::TERMINATE_CANCEL);
+        assert_eq!(ask(own), should_terminate::TERMINATE_CANCEL);
+        assert_eq!(ask(base), LATER);
+    }
 
     fn app_with(main_window: bool) -> tauri::App<MockRuntime> {
         let app = mock_builder()
