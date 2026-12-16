@@ -16,7 +16,7 @@ pub mod mobile;
 pub mod probe;
 pub mod quit;
 
-use tauri::{AppHandle, Manager, RunEvent, Runtime, ipc::Invoke, menu::Menu};
+use tauri::{AppHandle, Manager, RunEvent, Runtime, ipc::Invoke};
 
 use crate::error::AppResult;
 
@@ -151,10 +151,12 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .invoke_handler(dispatcher())
         .on_window_event(quit::on_window_event)
+        .on_page_load(quit::on_page_load)
+        .on_menu_event(quit::on_menu_event)
         .setup(|app| {
             init_modules(app.handle())?;
-            // 편집 메뉴(⌘C·⌘V·⌘X·⌘A·⌘Z)가 있어야 WKWebView가 그 단축키를 처리한다.
-            app.set_menu(Menu::default(app.handle())?)?;
+            // 편집 메뉴(⌘C·⌘V·⌘X·⌘A·⌘Z)가 있어야 WKWebView가 그 단축키를 처리한다. 기본 메뉴에서 Quit만 확인 흐름으로 바꾼다.
+            app.set_menu(quit::app_menu(app.handle())?)?;
             #[cfg(target_os = "macos")]
             apply_window_vibrancy(app.handle());
             Ok(())
@@ -335,5 +337,6 @@ mod tests {
             invoke(&main, "quit_set_guard", json!({ "enabled": true })),
             Ok(Value::Null)
         );
+        assert_eq!(invoke(&main, "quit_cancel", json!({})), Ok(Value::Null));
     }
 }
