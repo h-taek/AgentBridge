@@ -653,3 +653,95 @@ async fn commit_prunes_snapshots_to_the_configured_limit() {
         "가장 오래된 것부터 지운다"
     );
 }
+
+fn limit_five(core: &Core) {
+    set_settings(
+        core,
+        crate::settings::SettingsValues {
+            memory_max_archive_snapshots: 5,
+            ..Default::default()
+        },
+    );
+}
+
+fn seed_snapshots(files: &Files, count: u64) {
+    fs::create_dir_all(&files.archive).unwrap();
+    for i in 1..=count {
+        let at = SystemTime::UNIX_EPOCH + Duration::from_secs(86_400 * i);
+        fs::write(files.archive.join(turns::snapshot_name(at)), "{}\n").unwrap();
+    }
+}
+
+// 잡는 결함: 기동 복구가 스냅샷을 설정 상한으로 잘라, 옛 설정(상한 100)에서 쌓인 스냅샷이 새 core 첫 기동 때
+// 기본 15로 지워진다(실데이터 사본 9개 워크스페이스에서 441개 삭제, spec/03 8.4절 4단계: 뜰 때는 상한을 적용하지 않는다).
+// 경우: 저널 없는 워크스페이스에 상한(5)보다 많은 스냅샷 8개.
+#[tokio::test]
+async fn startup_recovery_without_journal_keeps_every_snapshot() {
+    let (_tmp, core) = core();
+    limit_five(&core);
+    let files = Files::new(core.paths(), WS);
+    seed_snapshots(&files, 8);
+
+    recover(&core).await.unwrap();
+
+    assert_eq!(turns::list_snapshots(&files.archive).len(), 8);
+}
+
+// 잡는 결함: 저널이 남은 채 죽은 커밋을 기동 때 마저 하면서 상한까지 적용해 스냅샷을 지운다(상한은 다음 새 커밋 몫).
+// 경우: 상한보다 많은 스냅샷 8개 + 스냅샷 1개를 더하는 커밋 저널. 마저 한 뒤 9개가 모두 남는다.
+#[tokio::test]
+async fn startup_recovery_finishing_a_journal_keeps_every_snapshot() {
+    let (_tmp, core) = core();
+    limit_five(&core);
+    let files = Files::new(core.paths(), WS);
+    seed_snapshots(&files, 8);
+    let records = [record(0), record(1)];
+    let staging = "compressed_2026-01-02T03-04-05-000Z.jsonl.staging";
+    ir::write(&files.current, &make_ir("before")).unwrap();
+    ir::write(
+        &files.current.with_file_name("ir.json.next"),
+        &make_ir("after"),
+    )
+    .unwrap();
+    turns::rewrite(&files.turns, &records).unwrap();
+    crate::fsutil::atomic_write(
+        &files.archive.join(staging),
+        &turns::snapshot_bytes(T, &make_ir("before"), &records[..1]),
+    )
+    .unwrap();
+    crate::fsutil::atomic_write(
+        &files.journal,
+        format!(r#"{{"processedTurnIds":["0"],"snapshot":"{staging}"}}"#).as_bytes(),
+    )
+    .unwrap();
+
+    recover(&core).await.unwrap();
+
+    assert!(!journal_exists(&files.journal), "저널은 마쳐야 한다");
+    assert_eq!(ir::read(&files.current).unwrap().unwrap(), make_ir("after"));
+    assert_eq!(turns::list_snapshots(&files.archive).len(), 9);
+}
+
+// 잡는 결함: 일하는 중 낡은 저널을 마치는 경로(heal_stale_journal)도 커밋이 아닌데 스냅샷을 지운다.
+#[tokio::test]
+async fn healing_a_stale_journal_keeps_every_snapshot() {
+    let (_tmp, core) = core();
+    limit_five(&core);
+    let files = Files::new(core.paths(), WS);
+    seed_snapshots(&files, 8);
+    ir::write(&files.current, &make_ir("before")).unwrap();
+    ir::write(
+        &files.current.with_file_name("ir.json.next"),
+        &make_ir("after"),
+    )
+    .unwrap();
+    crate::fsutil::atomic_write(
+        &files.journal,
+        br#"{"processedTurnIds":[],"snapshot":null}"#,
+    )
+    .unwrap();
+
+    assert!(heal_stale_journal(&core, WS));
+
+    assert_eq!(turns::list_snapshots(&files.archive).len(), 8);
+}

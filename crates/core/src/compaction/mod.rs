@@ -103,8 +103,7 @@ fn heal_stale_journal(core: &Core, ws: &str) -> bool {
     {
         return false;
     }
-    let keep = core.settings().memory_max_archive_snapshots as usize;
-    match Files::new(core.paths(), ws).recover(keep) {
+    match Files::new(core.paths(), ws).recover() {
         Ok(done) => {
             if done {
                 changed(core, ws);
@@ -156,7 +155,6 @@ pub async fn recover(core: &Core) -> Result<(), CoreError> {
         Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(()),
         Err(err) => return Err(err.into()),
     };
-    let keep = core.settings().memory_max_archive_snapshots as usize;
     for entry in entries {
         let entry = entry?;
         if !entry.file_type()?.is_dir() {
@@ -173,7 +171,7 @@ pub async fn recover(core: &Core) -> Result<(), CoreError> {
         core.queues()
             .workspace(&ws)
             .run(|| async {
-                if Files::new(core.paths(), &ws).recover(keep)? {
+                if Files::new(core.paths(), &ws).recover()? {
                     changed(core, &ws);
                 }
                 Ok::<(), CoreError>(())

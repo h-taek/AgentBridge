@@ -311,10 +311,21 @@ pub fn build_args(home: &HomeEnv, harness: Harness, i: &ArgsInput<'_>) -> BuiltA
                     "claude 기록이 없어 새 세션으로 띄운다"
                 );
             }
-            a.extend(if resumable {
-                ["--resume".into(), claude_id.into()]
+            // 새로 띄울 때: 아직 넘어간 적 없는 세션(지금 id가 세션 id)은 그 id로 띄운다. `/clear`로 넘어간 세션은 세션 id와
+            // 지금 id를 이미 썼으므로 새 id를 발급한다. 앞의 id들은 첫 훅의 기록 전환이 `priorModelSessionIds`에 남기고,
+            // 새 기록은 cursor가 다른 기록의 위치라 처음부터 읽힌다(spec/03 10.3절).
+            let fresh_id = if resumable {
+                None
+            } else if claude_id == req.session_id {
+                Some(req.session_id.clone())
             } else {
-                ["--session-id".into(), req.session_id.clone()]
+                let id = uuid::Uuid::new_v4().to_string();
+                out.model_session_id = Some(id.clone());
+                Some(id)
+            };
+            a.extend(match fresh_id {
+                None => ["--resume".into(), claude_id.into()],
+                Some(id) => ["--session-id".into(), id],
             });
             a.extend(["--add-dir".into(), i.ws_dir.to_string_lossy().into_owned()]);
             a.extend(i.instructions.iter().cloned());

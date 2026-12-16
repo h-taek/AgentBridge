@@ -9,7 +9,7 @@
 //! - 같은 세션의 일은 차례로 한다(읽기와 넣기가 겹치면 넣기 전 이름으로 덮인다).
 
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -57,9 +57,49 @@ pub fn find_claude_transcript(home: &HomeEnv, id: &str) -> Option<PathBuf> {
         .find(|p| p.is_file())
 }
 
+/// 파일 글. 없으면 `None`(읽을 이름이 없음을 확인한 것)이고, 그 밖의 실패는 오류다.
+fn read_if_exists(p: &Path) -> std::io::Result<Option<String>> {
+    match std::fs::read_to_string(p) {
+        Ok(t) => Ok(Some(t)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+
+/// 기록 파일을 찾는다. 프로젝트 폴더 목록을 읽지 못하면 오류다(`find_claude_transcript`는 그것도 '없음'이다).
+fn find_claude_transcript_checked(home: &HomeEnv, id: &str) -> std::io::Result<Option<PathBuf>> {
+    if !valid_session_id(id) {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            format!("claude 세션 id 형식이 아니다: {id:?}"),
+        ));
+    }
+    let rd = match std::fs::read_dir(home.claude_dir().join("projects")) {
+        Ok(rd) => rd,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e),
+    };
+    for d in rd {
+        let p = d?.path().join(format!("{id}.jsonl"));
+        if p.is_file() {
+            return Ok(Some(p));
+        }
+    }
+    Ok(None)
+}
+
 /// 기록 전체에서 마지막 `custom-title`, 없으면 마지막 `ai-title`.
 pub fn read_claude_session_name(home: &HomeEnv, id: &str) -> Option<String> {
-    let text = std::fs::read_to_string(find_claude_transcript(home, id)?).ok()?;
+    read_claude_session_name_checked(home, id).ok().flatten()
+}
+
+fn read_claude_session_name_checked(home: &HomeEnv, id: &str) -> std::io::Result<Option<String>> {
+    let Some(file) = find_claude_transcript_checked(home, id)? else {
+        return Ok(None);
+    };
+    let Some(text) = read_if_exists(&file)? else {
+        return Ok(None);
+    };
     let (mut custom, mut ai) = (None, None);
     for line in text.lines() {
         if !line.contains("\"custom-title\"") && !line.contains("\"ai-title\"") {
@@ -79,7 +119,7 @@ pub fn read_claude_session_name(home: &HomeEnv, id: &str) -> Option<String> {
             _ => {}
         }
     }
-    custom.or(ai)
+    Ok(custom.or(ai))
 }
 
 /// 꺼진 세션: 기록 끝에 `custom-title` 한 줄. 기록이 없으면 넣을 곳이 없다(거짓).
@@ -159,7 +199,13 @@ async fn rename_claude_via_socket(home: &HomeEnv, id: &str, name: &str) -> Resul
 
 /// `session_index.jsonl`에서 그 스레드의 마지막 `thread_name`.
 pub fn read_codex_thread_name(home: &HomeEnv, thread: &str) -> Option<String> {
-    let text = std::fs::read_to_string(home.codex_dir().join("session_index.jsonl")).ok()?;
+    read_codex_thread_name_checked(home, thread).ok().flatten()
+}
+
+fn read_codex_thread_name_checked(home: &HomeEnv, thread: &str) -> std::io::Result<Option<String>> {
+    let Some(text) = read_if_exists(&home.codex_dir().join("session_index.jsonl"))? else {
+        return Ok(None);
+    };
     let mut name = None;
     for line in text.lines().filter(|l| l.contains(thread)) {
         let Ok(rec) = serde_json::from_str::<Value>(line) else {
@@ -174,7 +220,7 @@ pub fn read_codex_thread_name(home: &HomeEnv, thread: &str) -> Option<String> {
             name = Some(n.to_owned());
         }
     }
-    name
+    Ok(name)
 }
 
 // ─── agy ───
@@ -258,7 +304,20 @@ pub fn parse_agy_title(pbtxt: &str) -> Option<String> {
 }
 
 pub fn read_agy_conversation_title(home: &HomeEnv, id: &str) -> Option<String> {
-    parse_agy_title(&std::fs::read_to_string(agy_annotation_file(home, id)?).ok()?)
+    read_agy_conversation_title_checked(home, id).ok().flatten()
+}
+
+fn read_agy_conversation_title_checked(
+    home: &HomeEnv,
+    id: &str,
+) -> std::io::Result<Option<String>> {
+    let file = agy_annotation_file(home, id).ok_or_else(|| {
+        std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            format!("agy 대화 id 형식이 아니다: {id:?}"),
+        )
+    })?;
+    Ok(read_if_exists(&file)?.and_then(|t| parse_agy_title(&t)))
 }
 
 /// 꺼진 세션: annotations 파일의 `title` 줄만 바꾼다(없으면 맨 앞에 넣는다).
@@ -333,12 +392,26 @@ fn claude_id(m: &SessionMeta) -> &str {
     m.model_session_id.as_deref().unwrap_or(&m.session_id)
 }
 
-/// 하니스가 저장한 이름. 하니스 세션 id를 모르면 읽지 않는다.
+/// 하니스가 저장한 이름. 하니스 세션 id를 모르면 읽지 않는다. 읽지 못한 것도 `None`이다(이름 없음과 가르려면
+/// `read_name_checked`).
 pub fn read_name(home: &HomeEnv, m: &SessionMeta) -> Option<String> {
-    match m.model? {
-        Harness::Claude => read_claude_session_name(home, claude_id(m)),
-        Harness::Codex => read_codex_thread_name(home, m.model_session_id.as_deref()?),
-        Harness::Agy => read_agy_conversation_title(home, m.model_session_id.as_deref()?),
+    read_name_checked(home, m).ok().flatten()
+}
+
+/// 하니스가 저장한 이름. `Ok(None)`은 하니스에 이름이 없음을 확인한 것이고, 조회·읽기 실패와 하니스 세션 id를 모름은
+/// 오류다.
+fn read_name_checked(home: &HomeEnv, m: &SessionMeta) -> std::io::Result<Option<String>> {
+    let unknown = || std::io::Error::other("하니스 세션 id를 모른다");
+    match m.model {
+        None => Err(std::io::Error::other("하니스 세션이 아니다")),
+        Some(Harness::Claude) => read_claude_session_name_checked(home, claude_id(m)),
+        Some(Harness::Codex) => {
+            read_codex_thread_name_checked(home, m.model_session_id.as_deref().ok_or_else(unknown)?)
+        }
+        Some(Harness::Agy) => read_agy_conversation_title_checked(
+            home,
+            m.model_session_id.as_deref().ok_or_else(unknown)?,
+        ),
     }
 }
 
@@ -398,18 +471,21 @@ async fn write_name(
     }
 }
 
-/// 이름 넣기 실패. 하니스 이름으로 실제로 되돌렸는지를 가른다.
+/// 이름 넣기 실패. 하니스에 넣지 못했는지, 넣지 못했다면 하니스 이름으로 실제로 되돌렸는지를 가른다.
 enum FlushError {
-    /// 하니스에 넣지 못해 기록을 하니스 이름으로 되돌렸다.
+    /// 하니스에 넣지 못해 기록을 확인한 하니스 이름으로 되돌렸다.
     Reverted(CoreError),
-    /// 되돌리지 않았다: 기록을 읽거나 고치지 못했다(하니스에 넣은 뒤 표시를 못 지웠거나, 넣지도 되돌리지도 못했다).
+    /// 하니스에 넣지 못했고 되돌리지 않았다(하니스 이름을 읽지 못했거나 기록을 고치지 못함). 기록의 표시 이름과 넣지 않은
+    /// 이름이 그대로라 다음 턴 기록 때 다시 넣는다.
+    NotPut(CoreError),
+    /// 하니스 쪽 실패가 아니다: 기록을 읽지 못했거나, 넣은 뒤 넣지 않은 이름 표시를 지우지 못했다.
     Other(CoreError),
 }
 
 impl From<FlushError> for CoreError {
     fn from(e: FlushError) -> CoreError {
         match e {
-            FlushError::Reverted(e) | FlushError::Other(e) => e,
+            FlushError::Reverted(e) | FlushError::NotPut(e) | FlushError::Other(e) => e,
         }
     }
 }
@@ -439,14 +515,24 @@ async fn flush_locked(core: &Core, hub: &Hub, ws: &str, sid: &str) -> Result<(),
                 })
         }
         Err(e) => {
-            let harness = read_name(core.home(), &m);
+            // 하니스 이름을 확인했을 때만 되돌린다. 읽지 못했으면 기록(표시 이름·넣지 않은 이름)을 그대로 둔다 — 다음
+            // 턴 기록 때 다시 넣는다.
+            let harness = match read_name_checked(core.home(), &m) {
+                Ok(name) => name,
+                Err(r) => {
+                    return Err(FlushError::NotPut(CoreError::failed(format!(
+                        "하니스에 이름을 넣지 못했고 하니스 이름도 읽지 못해 되돌리지 않았다: {}; {r}",
+                        e.message
+                    ))));
+                }
+            };
             let patch = SessionPatch {
                 pending_harness_title: Some(None),
                 title: Some(harness),
                 ..Default::default()
             };
             if let Err(r) = workspace_store::update_session(core, ws, sid, patch).await {
-                return Err(FlushError::Other(CoreError::failed(format!(
+                return Err(FlushError::NotPut(CoreError::failed(format!(
                     "하니스에 이름을 넣지 못했고 하니스 이름으로 되돌리지도 못했다: {}; {}",
                     e.message, r.message
                 ))));
@@ -460,11 +546,21 @@ async fn flush_locked(core: &Core, hub: &Hub, ws: &str, sid: &str) -> Result<(),
     }
 }
 
-/// 미뤄 둔 이름 넣기가 실패했다: 로그를 남기고, 하니스 이름으로 실제로 되돌렸을 때만 그 워크스페이스를 연 화면에 알린다
-/// (spec/02 2.5절, spec/03 5.5절). 사용자가 바로 부른 `rename`은 오류로 답하므로 여기를 거치지 않는다.
+/// 미뤄 둔 이름 넣기가 실패했다: 로그를 남기고, 하니스에 넣지 못했으면 그 워크스페이스를 연 화면에 알린다(spec/02 2.5절,
+/// spec/03 5.5절). 알림 글은 하니스 이름으로 실제로 되돌렸는지에 따라 다르다. 사용자가 바로 부른 `rename`은 오류로
+/// 답하므로 여기를 거치지 않는다.
 fn notify_deferred_failure(core: &Core, ws: &str, sid: &str, err: FlushError) {
-    let err = match err {
-        FlushError::Reverted(e) => e,
+    let (err, message) = match err {
+        FlushError::Reverted(e) => {
+            let m = format!("하니스에 세션 이름을 넣지 못해 하니스 이름으로 되돌렸다. {e}");
+            (e, m)
+        }
+        FlushError::NotPut(e) => {
+            let m = format!(
+                "하니스에 세션 이름을 넣지 못했다. 표시 이름은 그대로 두고 다음 턴 기록 때 다시 넣는다. {e}"
+            );
+            (e, m)
+        }
         FlushError::Other(e) => {
             tracing::warn!(session = sid, "이름 넣기: {e}");
             return;
@@ -479,7 +575,7 @@ fn notify_deferred_failure(core: &Core, ws: &str, sid: &str, err: FlushError) {
         NewNotice {
             kind: NoticeKind::RenameFailed,
             harness,
-            message: format!("하니스에 세션 이름을 넣지 못해 하니스 이름으로 되돌렸다. {err}"),
+            message,
             actions: vec![],
         },
     );

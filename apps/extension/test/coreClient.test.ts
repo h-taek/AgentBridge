@@ -748,6 +748,38 @@ describe('coreClient', () => {
     assert.strictEqual(calls.install, 0);
   });
 
+  // 잡는 결함(G3-2): 두 화면이 동시에 옛 core를 바꾸려 할 때 늦은 화면의 `core.replace`가 closing(replace) 오류를 받으면 교체 대기로
+  // 가지 않아, 먼저 바꾼 화면이 새 core를 띄우는 사이 설치·띄우기를 해 두 core를 띄우려 든다(spec/03 2.2절 3단계).
+  // 기존 시험이 못 잡는 이유: closing(replace) 답은 hello·host.workspaces.set에서만 시험했다. 버전이 다른 연결은 core.closing 방송을 못 받는다.
+  // 기대값 출처: spec/03 2.2절(요청이 reason: 'replace'인 closing 오류를 받은 화면은 설치도 core 띄우기도 하지 않는다).
+  // 경우: 옛 core가 core.replace에 closing(replace)로 답하고 내려간다 → 다른 화면이 새 core를 띄운다.
+  for (const idle of [false, true]) {
+    it(`core.replace 답이 closing(${idle ? 'idle' : 'replace'})이면 ${idle ? '교체 대기 없이 바로 띄워' : '설치·띄우기 없이 새 core를 기다려'} 붙는다`, async () => {
+      machine = new Machine(sock, OLD);
+      const old = await oldCore(0);
+      old.handlers['core.replace'] = (_p, write, id) => {
+        write([{ jsonrpc: '2.0', id, error: { code: -32000, message: 'closing', data: { kind: 'closing', reason: idle ? 'idle' : 'replace' } } }]);
+        setTimeout(() => old.shutdown(), 30);
+        return NO_REPLY;
+      };
+      const { c, calls } = client(NEW, { timing: { ...TIMING, connectLimitMs: 10_000 } });
+      c.start(NEW);
+      await waitFor(() => old.stopped, '옛 core 내려감');
+      if (idle) {
+        await waitFor(() => calls.spawn >= 1, '일반 종료는 이 화면이 새 core를 띄운다', 5000);
+        return;
+      }
+      await new Promise((r) => setTimeout(r, 150));
+      assert.strictEqual(calls.install, 0);
+      assert.strictEqual(calls.spawn, 0);
+      machine.installedVersion = NEW;
+      await machine.startCore(NEW); // 먼저 바꾼 화면이 띄운 새 core
+      await waitFor(() => c.state === 'ready', '새 core에 붙음');
+      assert.strictEqual(calls.install, 0);
+      assert.strictEqual(calls.spawn, 0);
+    });
+  }
+
   // 잡는 결함(E-5): core가 일반 종료(idle)로 내려가는 중에 붙은 화면도 교체로 보고 새 core를 기다려, 10초 동안 아무것도 띄우지 않는다.
   // 시계를 바꾸지 않고 기다림의 한도(connectLimitMs)를 크게 잡아, 한도보다 훨씬 이르게 띄우는지(일반 종료)와
   // 한도가 지나서야 띄우는지(교체)를 일어난 일로 잰다.

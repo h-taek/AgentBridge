@@ -124,6 +124,18 @@ fn split_reads_match_ts() {
     }
 }
 
+/// cursor 파일 글에서 claude 값(`{ modelSessionId, offset }`)을 위치 숫자로 바꾼 글(옛 TS 형식).
+fn offsets_only(v: Value) -> Value {
+    let Value::String(text) = v else { return v };
+    let mut m: serde_json::Map<String, Value> = serde_json::from_str(&text).unwrap();
+    for x in m.values_mut() {
+        if let Some(n) = x.get("offset") {
+            *x = n.clone();
+        }
+    }
+    Value::String(serde_json::to_string(&m).unwrap())
+}
+
 #[test]
 fn stepwise_ticks_match_ts() {
     for name in FIXTURES {
@@ -157,8 +169,9 @@ fn stepwise_ticks_match_ts() {
                     step["turns"],
                     "{name} closed={closed} {k}줄 turns"
                 );
+                // claude cursor는 기록 id를 함께 적는다(`{ modelSessionId, offset }`). 위치만 옛 TS와 견준다.
                 assert_eq!(
-                    read(&place.cursors),
+                    offsets_only(read(&place.cursors)),
                     step["cursors"],
                     "{name} closed={closed} {k}줄 cursor"
                 );

@@ -1038,6 +1038,22 @@ async fn claude_clear_switches_record() {
     })
     .await;
 
+    // 넘어가기 전 기록의 늦게 처리된 종료 신호는 되돌리지 않고 종료 표시도 덮지 않는다.
+    let signal = rig.core.paths().turn_signal_json(&ws, &sid);
+    let before = std::fs::read(&signal).unwrap();
+    rig.hook(&ws, &sid, "claude", "Stop", ev(&sid, &old_p))
+        .await;
+    let m = rig.session_json(&ws, &sid);
+    assert_eq!(
+        (
+            m["modelSessionId"].clone(),
+            m["priorModelSessionIds"].clone()
+        ),
+        (json!(new1), json!([sid])),
+        "늦은 옛 신호로 되돌아갔다"
+    );
+    assert_eq!(std::fs::read(&signal).unwrap(), before);
+
     // 이어 열기는 지금 하니스 세션 id로.
     a.request("session.detach", json!({ "sessionId": sid }))
         .await
@@ -1073,4 +1089,203 @@ async fn claude_clear_switches_record() {
     let turns = rig.core.paths().turns_jsonl(&ws);
     until("q4", || lines(&turns) == 4).await;
     assert_eq!(users(&turns), ["q1", "q2", "q3", "q4"]);
+
+    // 지금 id의 기록이 없으면 이미 쓴 id(세션 id·앞 id들)가 아닌 새 id로 띄우고, 첫 훅을 기다리지 않고 그 id를 적는다(그
+    // 사이 세션을 지워도 새 기록까지 지우게). 첫 훅은 다시 넘어가지 않는다.
+    std::fs::remove_file(&new2_p).unwrap();
+    let (mut a, _) = rig.host(true).await;
+    a.request(
+        "session.open",
+        json!({ "sessionId": sid, "cols": 80, "rows": 24 }),
+    )
+    .await
+    .unwrap();
+    let args = rig.pty.last_plan().args;
+    assert_eq!(after(&args, "--resume"), None);
+    let fresh = after(&args, "--session-id").unwrap().to_owned();
+    assert!(
+        ![sid.as_str(), new1, new2].contains(&fresh.as_str()),
+        "이미 쓴 id로 띄웠다: {fresh}"
+    );
+    let recorded = || {
+        let m = rig.session_json(&ws, &sid);
+        (
+            m["modelSessionId"].clone(),
+            m["priorModelSessionIds"].clone(),
+        )
+    };
+    let expected = (json!(fresh), json!([sid, new1, new2]));
+    assert_eq!(recorded(), expected, "띄운 직후");
+    rig.hook(
+        &ws,
+        &sid,
+        "claude",
+        "UserPromptSubmit",
+        ev(&fresh, &dir.join(format!("{fresh}.jsonl"))),
+    )
+    .await;
+    assert_eq!(recorded(), expected, "첫 훅 뒤");
+}
+
+// 잡는 결함: `/clear`로 넘어간 뒤 claude 안 `/resume`으로 넘어가기 전 기록에 돌아가면 그 기록의 신호를 모두 늦은 신호로
+// 버려 그 뒤 턴이 빠지거나, 돌아간 기록을 처음부터 다시 읽어 이미 보관된 턴을 다시 쌓는다(중복 거르기는 지금 `turns.jsonl`만
+// 본다). 돌아간 뒤에는 떠나온 기록의 늦은 종료 신호를 버린다.
+// 기대값 출처: spec/03 10.3절 'claude 기록 전환' — 앞 id로 온 턴 시작은 그 기록으로 돌아가는 전환, 그 밖의 신호는 늦은
+// 신호(최종 수정 라운드 2 메인 판정 G1-9), 6.3절 cursor 형식.
+#[tokio::test(flavor = "multi_thread")]
+async fn claude_resume_back_to_cleared_record() {
+    let rig = Rig::start().await;
+    let (mut a, ws) = rig.host(true).await;
+    let (sid, _) = rig.create(&mut a, "claude", json!({})).await;
+    let dir = rig.home.path().join(".claude/projects/-proj");
+    std::fs::create_dir_all(&dir).unwrap();
+    let new = "6f7a8b9c-0d1e-4f2a-8b3c-4d5e6f7a8b9c";
+    let (old_p, new_p) = (
+        dir.join(format!("{sid}.jsonl")),
+        dir.join(format!("{new}.jsonl")),
+    );
+    let ev = |id: &str, p: &std::path::Path| json!({ "session_id": id, "transcript_path": p });
+    let turns = rig.core.paths().turns_jsonl(&ws);
+    let recorded = || {
+        let m = rig.session_json(&ws, &sid);
+        (
+            m["modelSessionId"].clone(),
+            m["priorModelSessionIds"].clone(),
+        )
+    };
+
+    append(
+        &old_p,
+        &(claude_prompt("u1", "q1") + &claude_answer("a1", true)),
+    );
+    rig.hook(&ws, &sid, "claude", "UserPromptSubmit", ev(&sid, &old_p))
+        .await;
+    rig.hook(&ws, &sid, "claude", "Stop", ev(&sid, &old_p))
+        .await;
+    until("q1", || lines(&turns) == 1).await;
+    // `/clear`.
+    append(
+        &new_p,
+        &(claude_prompt("u2", "q2") + &claude_answer("a2", true)),
+    );
+    rig.hook(&ws, &sid, "claude", "UserPromptSubmit", ev(new, &new_p))
+        .await;
+    rig.hook(&ws, &sid, "claude", "Stop", ev(new, &new_p)).await;
+    until("q2", || lines(&turns) == 2).await;
+    // 늦게 처리된 앞 기록의 종료 신호는 버린다.
+    rig.hook(&ws, &sid, "claude", "Stop", ev(&sid, &old_p))
+        .await;
+    assert_eq!(recorded(), (json!(new), json!([sid])));
+    // 앞 턴들은 보관 파일로 넘어갔다.
+    std::fs::write(&turns, "").unwrap();
+
+    // `/resume`으로 앞 기록에 돌아가 턴을 잇는다.
+    append(
+        &old_p,
+        &(claude_prompt("u3", "q3") + &claude_answer("a3", true)),
+    );
+    rig.hook(&ws, &sid, "claude", "UserPromptSubmit", ev(&sid, &old_p))
+        .await;
+    assert_eq!(recorded(), (json!(sid), json!([new])));
+    rig.hook(&ws, &sid, "claude", "Stop", ev(&sid, &old_p))
+        .await;
+    until("q3", || lines(&turns) == 1).await;
+    assert_eq!(users(&turns), ["q3"], "돌아간 기록을 처음부터 다시 읽었다");
+    // 떠나온 기록의 늦은 종료 신호는 버린다.
+    rig.hook(&ws, &sid, "claude", "Stop", ev(new, &new_p)).await;
+    assert_eq!(recorded(), (json!(sid), json!([new])));
+}
+
+// 잡는 결함: `/clear`로 넘어간 뒤 종료 신호가 한 번도 오지 않고 새 기록이 다른 프로젝트 폴더에 생기면, 세션 끝의 읽기와 뜰
+// 때 따라잡기가 읽을 기록을 몰라(받은 경로가 없음, 옛 기록 폴더에서만 찾음) 넘어간 뒤의 턴을 놓친다.
+// 기대값 출처: spec/03 10.3절 'claude 기록 전환', 8.1절 '세션 끝에 미완 꼬리 기록', 2.3절 따라잡기.
+#[tokio::test(flavor = "multi_thread")]
+async fn claude_clear_without_stop_reads_record_in_other_folder() {
+    let rig = Rig::start().await;
+    let (mut a, ws) = rig.host(true).await;
+    let (sid, _) = rig.create(&mut a, "claude", json!({})).await;
+    let projects = rig.home.path().join(".claude/projects");
+    let new = "2b3c4d5e-6f7a-4b8c-9d0e-1f2a3b4c5d6e";
+    let (old_p, new_p) = (
+        projects.join("-proj").join(format!("{sid}.jsonl")),
+        projects.join("-moved").join(format!("{new}.jsonl")),
+    );
+    std::fs::create_dir_all(old_p.parent().unwrap()).unwrap();
+    std::fs::create_dir_all(new_p.parent().unwrap()).unwrap();
+    let ev = |id: &str, p: &std::path::Path| json!({ "session_id": id, "transcript_path": p });
+    let turns = rig.core.paths().turns_jsonl(&ws);
+
+    append(
+        &old_p,
+        &(claude_prompt("u1", "q1") + &claude_answer("a1", true)),
+    );
+    rig.hook(&ws, &sid, "claude", "UserPromptSubmit", ev(&sid, &old_p))
+        .await;
+    append(
+        &new_p,
+        &(claude_prompt("u2", "q2") + &claude_answer("a2", true)),
+    );
+    rig.hook(&ws, &sid, "claude", "UserPromptSubmit", ev(new, &new_p))
+        .await;
+    a.request("session.detach", json!({ "sessionId": sid }))
+        .await
+        .unwrap();
+    until("세션 끝에 새 기록", || lines(&turns) == 2).await;
+    assert_eq!(users(&turns), ["q1", "q2"]);
+
+    let Rig { home, core, .. } = rig;
+    drop(a);
+    core.shutdown(agentbridge_core::protocol::CloseReason::Idle)
+        .await;
+    drop(core);
+    append(
+        &new_p,
+        &(claude_prompt("u3", "q3") + &claude_answer("a3", true)),
+    );
+    let rig = Rig::start_in(home, RigOptions::default()).await;
+    let turns = rig.core.paths().turns_jsonl(&ws);
+    until("뜰 때 따라잡기", || lines(&turns) == 3).await;
+    assert_eq!(users(&turns), ["q1", "q2", "q3"]);
+}
+
+// 잡는 결함: 하니스에 이름을 넣지 못했을 때, 하니스 이름을 읽지 못한 것(권한 오류)을 '이름 없음'으로 보고 표시 이름을 지운 채
+// 하니스 이름으로 되돌렸다고 한다.
+// 기대값 출처: spec/02 2.5절 '반영에 실패하면 하니스 이름으로 되돌린다' — 되돌릴 하니스 이름을 확인했을 때만 되돌린다(최종
+// 재검토 CL-c 후속 판정).
+#[tokio::test(flavor = "multi_thread")]
+async fn rename_failure_keeps_title_when_harness_name_is_unreadable() {
+    use std::os::unix::fs::PermissionsExt;
+    let rig = Rig::start().await;
+    let (mut a, ws) = rig.host(true).await;
+    let (sid, _) = rig.create(&mut a, "agy", json!({})).await;
+    a.request("session.detach", json!({ "sessionId": sid }))
+        .await
+        .unwrap();
+    rig.hook(
+        &ws,
+        &sid,
+        "agy",
+        "PreInvocation",
+        json!({ "conversationId": "g1" }),
+    )
+    .await;
+    let dir = rig.home.path().join(".gemini/antigravity-cli/annotations");
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("g1.pbtxt");
+    std::fs::write(&file, "title:\"하니스 이름\"").unwrap();
+    let chmod = |p: &std::path::Path, m: u32| {
+        std::fs::set_permissions(p, std::fs::Permissions::from_mode(m)).unwrap()
+    };
+    chmod(&file, 0o000);
+    chmod(&dir, 0o555);
+    let r = a
+        .request(
+            "session.rename",
+            json!({ "sessionId": sid, "title": "새 이름" }),
+        )
+        .await;
+    chmod(&dir, 0o755);
+    chmod(&file, 0o644);
+    assert!(r.is_err(), "하니스에 넣지 못했다: {r:?}");
+    assert_eq!(rig.session_json(&ws, &sid)["title"], "새 이름");
 }

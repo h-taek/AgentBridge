@@ -56,6 +56,8 @@ const EXIT_DRAIN_MAX: Duration = Duration::from_secs(1);
 const IDLE_POLL: Duration = Duration::from_millis(200);
 /// SIGTERM 뒤 SIGKILL까지(spec/03 7.4절).
 const TERM_GRACE: Duration = Duration::from_secs(3);
+/// `close_replay`가 기록 대기열을 다 쓰고 fsync하기를 기다리는 상한. 디스크가 멈춰도 세션 종료(SIGTERM)가 이만큼보다 늦어지지 않는다.
+const REPLAY_CLOSE_WAIT: Duration = Duration::from_secs(3);
 /// 새 구독이 따라잡을 수 있게 들고 있는 지난 덩어리 수.
 const BACKLOG_CHUNKS: usize = SUBSCRIPTION_CHUNKS;
 /// `replay.log` 기록 대기열이 들고 있는 바이트 상한. 디스크가 막힌 동안 이만큼은 읽기가 기다리지 않고, 넘으면 기록이 따라올 때까지 기다린다.
@@ -379,6 +381,8 @@ impl ReplayInner {
             if let Err(e) = sink.write_all(&chunk) {
                 tracing::warn!(pid, "replay.log 쓰기 실패, 이 세션의 기록을 멈춘다: {e}");
                 failed = true;
+                // 닫는 쪽이 성공으로 오해하지 않게 결과로 남긴다(쓰다 만 기록은 뒤가 잘렸다).
+                finish.1 = Some(format!("쓰기 실패로 기록이 중간에 멈췄다: {e}"));
             }
             let mut st = self.lock();
             st.queued -= chunk.len();
@@ -620,8 +624,17 @@ impl PtyHandle for PtyProcess {
             None => Ok(()),
         });
         Box::pin(async move {
-            task.await
-                .unwrap_or_else(|e| Err(CoreError::failed(format!("replay.log 닫기 실패: {e}"))))
+            // 디스크가 멈춘 채면 기록 스레드가 끝나지 않는다. 시한이 지나면 기다리기를 멈추고(기록 스레드는 남은 것을 계속 쓴다)
+            // 호출자가 다음 단계(SIGTERM)로 간다.
+            match tokio::time::timeout(REPLAY_CLOSE_WAIT, task).await {
+                Ok(r) => r.unwrap_or_else(|e| {
+                    Err(CoreError::failed(format!("replay.log 닫기 실패: {e}")))
+                }),
+                Err(_) => Err(CoreError::failed(format!(
+                    "replay.log를 {}초 안에 디스크에 쓰지 못했다(디스크가 멈춘 듯하다) — 기다리지 않고 끝낸다",
+                    REPLAY_CLOSE_WAIT.as_secs()
+                ))),
+            }
         })
     }
 

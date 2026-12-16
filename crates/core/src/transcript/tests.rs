@@ -384,7 +384,10 @@ fn retry_after_torn_append_keeps_turn_and_cursor() {
         "깨진 줄이 남았다: {text}"
     );
     let size = std::fs::metadata(&transcript).unwrap().len();
-    assert_eq!(super::load_cursors(&place.cursors)["s1"], json!(size));
+    assert_eq!(
+        super::load_cursors(&place.cursors)["s1"]["offset"],
+        json!(size)
+    );
 }
 
 // 잡는 결함(검토 2-2 둘째): agy 앞 턴의 종료 신호로 예약된 다시 읽기가, 다음 턴이 시작된 뒤 그 턴의 입력과 일부 답을 만나
@@ -582,4 +585,71 @@ async fn rotation_waits_while_compaction_is_in_progress() {
         .await
         .unwrap();
     until("다음 턴에 회전", || archived() == 1).await;
+}
+
+// 잡는 결함: `/clear` 전환이 읽기 위치를 0으로 먼저 쓴 뒤 세션 기록(`workspace.json`) 쓰기에서 실패하면, 지금 id는 옛 기록
+// 그대로인데 읽기 위치가 0이라 다음 전환 시도가 옛 기록을 처음부터 다시 읽어 이미 보관(압축·회전)된 턴을 다시 쌓는다(중복
+// 거르기는 지금 `turns.jsonl`만 본다). 기록 쓰기만 실패시키려고 `workspace.json`에 변경 불가 표시를 건다(macOS).
+// 기대값 출처: spec/03 10.3절(옛 기록의 남은 꼬리만 마감하고 새 기록은 처음부터 읽는다), 8.1절 중복 방지.
+#[cfg(target_os = "macos")]
+#[tokio::test(flavor = "multi_thread")]
+async fn failed_clear_switch_does_not_reread_archived_turns() {
+    let r = rig().await;
+    let sid = "4d5e6f7a-8b9c-4d0e-9f1a-2b3c4d5e6f7a";
+    let new = "5e6f7a8b-9c0d-4e1f-8a2b-3c4d5e6f7a8b";
+    crate::workspace_store::add_session(
+        &r.core,
+        "w1",
+        crate::workspace_store::SessionInit::new(sid, Harness::Claude, SessionKind::Cli),
+    )
+    .await
+    .unwrap();
+    let dir = r._home.path().join(".claude/projects/-proj");
+    std::fs::create_dir_all(&dir).unwrap();
+    let (old_p, new_p) = (
+        dir.join(format!("{sid}.jsonl")),
+        dir.join(format!("{new}.jsonl")),
+    );
+    let t = target(sid, Harness::Claude, None);
+    let turns = r.core.paths().turns_jsonl("w1");
+    append(&old_p, &(user("q1", "u1") + &answer("a1", "end_turn")));
+    r.rec
+        .turn_ended(r.core.clone(), t.clone(), stop(&old_p, true))
+        .await
+        .unwrap();
+    until("q1", || ids(&turns) == ["claude:u1"]).await;
+    assert!(scheduled_reads_done(&r, sid).await);
+    // q1은 보관 파일로 넘어갔다.
+    std::fs::write(&turns, "").unwrap();
+    append(&new_p, &(user("q2", "u2") + &answer("a2", "end_turn")));
+
+    let ws_json = r.core.paths().workspace_json("w1");
+    let chflags = |flag: &str| {
+        assert!(
+            std::process::Command::new("/usr/bin/chflags")
+                .args([flag, ws_json.to_str().unwrap()])
+                .status()
+                .unwrap()
+                .success()
+        );
+    };
+    chflags("uchg");
+    let failed = switch_claude_record(&r.core, &t, new, Some(&new_p), true).await;
+    chflags("nouchg");
+    assert!(failed.is_err(), "기록 쓰기가 실패해야 한다: {failed:?}");
+    assert_eq!(
+        switch_claude_record(&r.core, &t, new, Some(&new_p), true)
+            .await
+            .unwrap(),
+        ClaudeRecord::Switched
+    );
+    assert!(ids(&turns).is_empty(), "보관된 옛 턴을 다시 쌓았다");
+    r.rec
+        .turn_ended(r.core.clone(), t, stop(&new_p, true))
+        .await
+        .unwrap();
+    until("새 기록은 처음부터", || {
+        ids(&turns) == ["claude:u2"]
+    })
+    .await;
 }

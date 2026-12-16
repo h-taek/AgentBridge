@@ -58,7 +58,10 @@ impl Files {
             snapshot,
         };
         atomic_write(&self.journal, &serde_json::to_vec(&journal)?)?;
-        self.apply(journal, keep)
+        self.apply(journal)?;
+        // Retention runs only on a new commit (spec/03 8.4). Startup recovery and journal healing never delete snapshots.
+        turns::prune_snapshots(&self.archive, keep);
+        Ok(())
     }
 
     fn stage(
@@ -84,7 +87,7 @@ impl Files {
         }
     }
 
-    fn apply(&self, journal: Journal, keep: usize) -> Result<(), CoreError> {
+    fn apply(&self, journal: Journal) -> Result<(), CoreError> {
         let snapshot = journal
             .snapshot
             .as_deref()
@@ -110,25 +113,20 @@ impl Files {
             rename_pending(&staged, &final_path)?;
         }
         fs::remove_file(&self.journal)?;
-        turns::prune_snapshots(&self.archive, keep);
         Ok(())
     }
 
     /// Returns true if a committed transaction was completed.
-    pub(super) fn recover(&self, keep: usize) -> Result<bool, CoreError> {
+    pub(super) fn recover(&self) -> Result<bool, CoreError> {
         let completed = match fs::read(&self.journal) {
             Ok(bytes) => {
-                self.apply(serde_json::from_slice(&bytes)?, keep)?;
+                self.apply(serde_json::from_slice(&bytes)?)?;
                 true
             }
             Err(err) if err.kind() == io::ErrorKind::NotFound => false,
             Err(err) => return Err(err.into()),
         };
         self.clean_uncommitted()?;
-        // Also finish retention if the previous process died after unlinking the journal.
-        if !completed {
-            turns::prune_snapshots(&self.archive, keep);
-        }
         Ok(completed)
     }
 

@@ -6,8 +6,10 @@
 //! 앞은 실패하면 되돌리고 그 뒤(`committed`)는 실패해도 끝까지 마친다. 진행은 `trash/<sessionId>/delete.json`에 먼저 적고
 //! 움직이므로, core가 어디서 죽어도 다음에 뜰 때 소켓을 열기 전에 `recover`가 그 기록으로 마무리하거나 되돌린다.
 //!
-//! 줄: 1~6단계는 그 세션 줄 하나만 쥔다(세션을 끝내는 것은 `close_in_lane`). 세션 줄을 놓은 뒤 7단계에서 서브를 하나씩
-//! `SubagentOps::cleanup`으로 정리하고(서브마다 자기 세션 줄), 워크스페이스 줄에서 기록을 지운다. 삭제가 끝날 때까지
+//! 줄: 1~6단계는 그 세션 줄 하나만 쥔다(세션을 끝내는 것은 `close_in_lane`). 끝낸 뒤 지울 목록을 확정하기 전에 그
+//! 세션의 처리 중인 훅을 기다리고 새 훅을 막는다(`capture::hold_for_delete`, 7단계까지 쥔다). 세션 줄을 놓은 뒤
+//! 7단계에서 서브를 하나씩 `SubagentOps::cleanup`으로 정리하고(서브마다 자기 세션 줄), 워크스페이스 줄에서 기록을
+//! 지운다. 삭제가 끝날 때까지
 //! `trash/<sessionId>/`가 있으므로 그 사이 `session.open`은 `not-found`, 다른 `session.delete`는 `busy`다.
 //!
 //! agy의 '다른 곳에서 쓰는 중' 검사는 `presence/<id>.lock`에 배타 잠금(`flock`)을 바로 잡아 보는 것이다. 실제 agy가 이
@@ -658,12 +660,17 @@ pub async fn delete_session(core: &Core, sid: &str) -> Result<SessionDeleteResul
         locate(core, sid)?.ok_or_else(|| CoreError::not_found(format!("세션이 없다: {sid}")))?;
     let core2 = core.clone();
     let ws2 = ws.clone();
-    core.queues()
+    // 훅을 막은 채(`hold`) 7단계까지 간다. 기록을 지우는 동안 늦은 훅이 지울 세션의 기록을 고치지 않게.
+    let hold = core
+        .queues()
         .session(sid)
         .run(|| async move { delete_in_lane(&core2, &ws2, sid).await })
         .await??;
-    let receipts = finish(core, Some(&ws), sid).await?;
-    Ok(SessionDeleteResult { receipts })
+    let receipts = finish(core, Some(&ws), sid).await;
+    drop(hold);
+    Ok(SessionDeleteResult {
+        receipts: receipts?,
+    })
 }
 
 /// 지울 하니스 쪽 대화(셸 세션은 비었다).
@@ -730,44 +737,44 @@ fn checked_files(home: &HomeEnv, t: &Target) -> Result<Vec<PathBuf>, CoreError> 
     Ok(files)
 }
 
-/// 1~6단계. 세션 줄 안에서 부른다.
-async fn delete_in_lane(core: &Core, ws: &str, sid: &str) -> Result<(), CoreError> {
+/// 1~6단계. 세션 줄 안에서 부른다. 돌려준 `DeleteHold`를 쥔 동안 그 세션의 훅은 받지 않는다.
+async fn delete_in_lane(
+    core: &Core,
+    ws: &str,
+    sid: &str,
+) -> Result<crate::capture::DeleteHold, CoreError> {
     let p = core.paths();
     let home = core.home();
     let trash = p.trash_session_dir(sid);
     if trash.exists() {
         return Err(CoreError::busy("이 세션은 지우는 중이다"));
     }
-    let mut target = harness_target(&workspace_store::get_session(p, ws, sid)?, sid)?;
     let running = is_running(core, sid);
     let agy_id =
         |h: Option<Harness>, id: &Option<String>| id.clone().filter(|_| h == Some(Harness::Agy));
 
-    // 1. 이 core가 돌리는 세션이면 잠금을 쥔 것이 우리 agy라 3단계 뒤에 본다.
+    // 2. 돌고 있으면 끝내기 전에 한 번 모아 검사한다(지울 수 없는 세션을 끝내지 않는다). 3. 그다음 끝낸다.
+    if running {
+        checked_files(
+            home,
+            &harness_target(&workspace_store::get_session(p, ws, sid)?, sid)?,
+        )?;
+        core.session_lifecycle()
+            .close_in_lane(core.clone(), sid.to_owned())
+            .await?;
+    }
+    // 이미 받은 훅이 하니스 세션 id(claude `/clear`의 새 id, codex·agy 캡처)를 기록할 때까지 기다리고 새 훅을 막은 뒤
+    // 목록을 확정한다 — 끝나며 하니스가 새로 쓴 파일(claude `<id>/`, agy annotations·implicit)과 그 사이 확정된 id까지.
+    let hold = crate::capture::hold_for_delete(core, sid).await;
+    let target = harness_target(&workspace_store::get_session(p, ws, sid)?, sid)?;
+
+    // 1. 이 core가 돌리던 세션이면 잠금을 쥔 것이 우리 agy라 끝낸 뒤에 본다.
     if let Some(id) = agy_id(target.harness, &target.msid)
-        && !running
         && agy_presence_held(home, &id)?
     {
         return Err(busy_agy());
     }
-
-    // 2. 지울 파일을 모아 검사한다(돌고 있으면 끝내기 전에 한 번 봐서, 지울 수 없는 세션을 끝내지 않는다).
-    let mut files = checked_files(home, &target)?;
-
-    // 3. 돌고 있으면 끝내고 2를 다시 한다 — 끝나며 하니스가 새로 쓴 파일(claude `<id>/`, agy annotations·implicit)과 그
-    // 사이 확정된 하니스 세션 id까지 모은다.
-    if running {
-        core.session_lifecycle()
-            .close_in_lane(core.clone(), sid.to_owned())
-            .await?;
-        target = harness_target(&workspace_store::get_session(p, ws, sid)?, sid)?;
-        if let Some(id) = agy_id(target.harness, &target.msid)
-            && agy_presence_held(home, &id)?
-        {
-            return Err(busy_agy());
-        }
-        files = checked_files(home, &target)?;
-    }
+    let files = checked_files(home, &target)?;
     let Target {
         harness,
         msid,
@@ -844,7 +851,8 @@ async fn delete_in_lane(core: &Core, ws: &str, sid: &str) -> Result<(), CoreErro
     // 6. 여기부터는 되돌리지 않는다.
     rec.committed = true;
     write_record(&rec_path, &rec)?;
-    crash(core, CrashPoint::AfterCommit)
+    crash(core, CrashPoint::AfterCommit)?;
+    Ok(hold)
 }
 
 /// 7단계: 서브 정리 → 세션 폴더 삭제 → 기록 삭제 → `trash/<id>/` 삭제 → `session.removed`·`sessions.changed`. 어느 하나가
@@ -934,7 +942,14 @@ fn remove_trash(paths: &crate::paths::Paths, sid: &str) -> Result<(), CoreError>
         })?;
     }
     gone(std::fs::remove_file(&record))?;
-    gone(std::fs::remove_dir(&trash))?;
+    // 기록까지 지웠으면 삭제는 끝났다. 빈 폴더를 못 지우면(부모 `trash/` 권한 등) 남겨 두고 다음에 뜰 때 다시 지운다
+    // (`recover_one`이 기록 없는 폴더의 정리 실패를 읽기 전용 사유로 치지 않는다).
+    if let Err(e) = gone(std::fs::remove_dir(&trash)) {
+        tracing::warn!(
+            sid,
+            "빈 trash 폴더를 지우지 못했다. 다음에 뜰 때 다시 지운다 — {e}"
+        );
+    }
     Ok(())
 }
 
@@ -971,9 +986,15 @@ async fn recover_one(core: &Core, sid: &str) -> Result<(), CoreError> {
     let trash = core.paths().trash_session_dir(sid);
     let raw = match std::fs::read(core.paths().trash_delete_json(sid)) {
         Ok(b) => b,
-        // 기록을 쓰다 죽었다: 아무것도 옮기지 않았다.
+        // 기록이 없다(기록을 쓰다 죽음, 또는 기록까지 지우고 빈 폴더만 남음): 옮긴 것이 없다. 지우지 못해도 되돌릴 것이 없어
+        // 읽기 전용 사유가 아니다 — core.log에 남기고 다음에 뜰 때 다시 지운다.
         Err(e) if e.kind() == IoKind::NotFound => {
-            std::fs::remove_dir_all(&trash)?;
+            if let Err(e) = std::fs::remove_dir_all(&trash) {
+                tracing::error!(
+                    sid,
+                    "삭제 복구: 기록 없는 trash 폴더를 지우지 못했다. 다음에 뜰 때 다시 지운다 — {e}"
+                );
+            }
             return Ok(());
         }
         Err(e) => return Err(e.into()),

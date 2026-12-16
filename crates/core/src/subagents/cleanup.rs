@@ -3,9 +3,10 @@
 //!
 //! 중간에 실패하면 되돌리지 않고 멈춘 단계와 남은 단계를 영수증에 적는다. 같은 정리를 다시 부르면 남은 단계부터 이어간다:
 //! 격리 여부는 worktree 폴더, `agentbridge/<이름>` 브랜치, 정리 진행 기록 가운데 하나라도 남아 있는가로 본다. 진행 기록은
-//! worktree 폴더를 지우기 전에 영수증 재료(변경 요약·되살리기 SHA·마감 커밋 여부)를 담아 쓰고 기록 단계가 끝나면 지운다
-//! — 폴더와 브랜치를 지운 뒤 멈췄거나 core가 죽어도 다시 부른 정리가 같은 되살리기 SHA를 내고, 저장소를 못 읽으면
-//! 브랜치를 확인할 때까지 멈춘다.
+//! worktree 폴더를 지우기 전에 영수증 재료(변경 요약·되살리기 SHA·마감 커밋 여부)를 담아 쓴다 — 폴더와 브랜치를 지운 뒤
+//! 멈췄거나 core가 죽어도 다시 부른 정리가 같은 되살리기 SHA를 내고, 저장소를 못 읽으면 브랜치를 확인할 때까지 멈춘다.
+//! 진행 기록은 `run`이 지우지 않는다. 부르는 쪽이 영수증을 core 로그에 남긴 뒤 `finish_progress`로 지운다 — 기록에 정리
+//! 표시가 남은 뒤 그 사이에 죽어도 `recover_leftover`가 남은 기록의 영수증을 로그에 남기고 지운다.
 
 use std::io::ErrorKind;
 use std::path::Path;
@@ -56,6 +57,32 @@ pub struct Receipt {
     pub failed_at: Option<Step>,
     pub error: Option<String>,
     pub remaining: Vec<Step>,
+}
+
+impl Receipt {
+    /// 아직 아무것도 하지 않은 영수증(여섯 단계가 모두 남았다).
+    fn new(name: &str) -> Receipt {
+        Receipt {
+            name: name.to_owned(),
+            isolated: true,
+            changed_files: None,
+            insertions: 0,
+            deletions: 0,
+            untracked: 0,
+            recovery_sha: None,
+            sealed: false,
+            ok: false,
+            failed_at: None,
+            error: None,
+            remaining: vec![
+                Step::Pty,
+                Step::Commit,
+                Step::Worktree,
+                Step::Branch,
+                Step::Record,
+            ],
+        }
+    }
 }
 
 /// 정리 진행 기록: 지우기 전에 모은 영수증 재료.
@@ -138,26 +165,7 @@ fn plainly_not_git(repo: &Path) -> bool {
 
 /// 정리 여섯 단계(영수증까지). 실패는 영수증에 담는다.
 pub async fn run(t: Target<'_>, hooks: Hooks<'_>) -> Receipt {
-    let mut r = Receipt {
-        name: t.name.to_owned(),
-        isolated: true,
-        changed_files: None,
-        insertions: 0,
-        deletions: 0,
-        untracked: 0,
-        recovery_sha: None,
-        sealed: false,
-        ok: false,
-        failed_at: None,
-        error: None,
-        remaining: vec![
-            Step::Pty,
-            Step::Commit,
-            Step::Worktree,
-            Step::Branch,
-            Step::Record,
-        ],
-    };
+    let mut r = Receipt::new(t.name);
     let fail = |mut r: Receipt, step: Step, e: CoreError| {
         r.failed_at = Some(step);
         r.error = Some(e.message);
@@ -260,19 +268,48 @@ pub async fn run(t: Target<'_>, hooks: Hooks<'_>) -> Receipt {
         done(&mut r, Step::Branch);
     }
 
-    // 5. 기록 폴더를 지우고 기록에 닫힘·정리 표시. 진행 기록은 그 뒤에 지운다(정리 표시가 남았으니 다시 부를 일이 없다).
+    // 5. 기록 폴더를 지우고 기록에 닫힘·정리 표시. 진행 기록은 지우지 않는다(`finish_progress` 참고).
     if let Err(e) = (hooks.record)().await {
         return fail(r, Step::Record, e);
-    }
-    if let Some(p) = t.progress
-        && let Err(e) = std::fs::remove_file(p)
-        && e.kind() != ErrorKind::NotFound
-    {
-        tracing::warn!(name = t.name, "정리 진행 기록을 지우지 못했다: {e}");
     }
     done(&mut r, Step::Record);
     r.ok = true;
     r
+}
+
+/// 끝난 정리의 진행 기록을 지운다. 영수증을 core 로그에 남긴 *뒤*에 지운다 — 되살리기 SHA가 영수증에만 있으므로, 로그에
+/// 남기기 전에 기록이 사라지면 그 사이에 죽었을 때 SHA를 되찾을 길이 없다. 지우지 못하면 경고만 하고 남긴다
+/// (`recover_leftover`가 다음에 다시 처리한다).
+pub fn finish_progress(progress: &Path, r: &Receipt) {
+    tracing::info!(name = r.name, "서브 정리 영수증:\n{}", render(r));
+    discard(&r.name, progress);
+}
+
+fn discard(name: &str, progress: &Path) {
+    match std::fs::remove_file(progress) {
+        Ok(()) => {}
+        Err(e) if e.kind() == ErrorKind::NotFound => {}
+        Err(e) => tracing::warn!(name, "정리 진행 기록을 지우지 못했다: {e}"),
+    }
+}
+
+/// 정리 표시가 이미 남은 서브에 남아 있는 진행 기록을 처리한다: 거기 담긴 영수증을 로그에 남기고 지운다. 기록이 없으면
+/// 없음을 돌려주고, 읽지 못하면(깨진 JSON 등) 남겨 둔 채 오류를 돌려준다. 남은 기록이 있었으면 그 영수증을 돌려준다.
+pub fn recover_leftover(name: &str, progress: &Path) -> Result<Option<Receipt>, CoreError> {
+    let Some(saved) = read_progress(progress)? else {
+        return Ok(None);
+    };
+    let mut r = Receipt::new(name);
+    saved.apply(&mut r);
+    r.ok = true;
+    r.remaining.clear();
+    tracing::info!(
+        name,
+        "정리 표시 뒤 남은 진행 기록의 영수증을 로그에 남긴다:\n{}",
+        render(&r)
+    );
+    discard(name, progress);
+    Ok(Some(r))
 }
 
 /// 6. 영수증 글(spec/02 4.13절).
@@ -652,7 +689,47 @@ mod tests {
         assert_eq!(r.recovery_sha, first.recovery_sha);
         assert_eq!(r.changed_files, Some(1));
         assert!(!branches_contain(&repo, "agentbridge/t1"));
-        assert!(!progress.exists(), "정리가 끝나면 진행 기록을 지운다");
+        // 정리가 끝나도 `run`은 진행 기록을 지우지 않는다 — 부르는 쪽이 영수증을 로그에 남긴 뒤 `finish_progress`로 지운다.
+        assert!(progress.exists());
+        finish_progress(&progress, &r);
+        assert!(!progress.exists());
+    }
+
+    // 잡는 결함: 정리 표시를 남긴 뒤 영수증을 로그에 남기기 전에 죽으면 되살리기 SHA가 사라진다(진행 기록이 이미 지워졌거나,
+    // 남았어도 다시 처리할 길이 없다). 깨진 기록을 지워 SHA의 마지막 흔적을 없앤다.
+    // 기대값 출처: G2-2 지시 '영수증이 로그에 남을 때까지 진행 기록을 두고, 남은 진행 파일도 멱등하게 처리'.
+    #[test]
+    fn leftover_progress_yields_receipt_once_and_keeps_broken_file() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("s1.cleanup.json");
+        assert!(
+            recover_leftover("t1", &p).unwrap().is_none(),
+            "기록이 없으면 할 일이 없다"
+        );
+
+        std::fs::write(
+            &p,
+            r#"{"changedFiles":2,"insertions":5,"deletions":1,"untracked":1,"recoverySha":"abc123","sealed":true}"#,
+        )
+        .unwrap();
+        let r = recover_leftover("t1", &p)
+            .unwrap()
+            .expect("남은 기록의 영수증");
+        assert!(
+            r.ok && r.isolated && r.sealed && r.remaining.is_empty(),
+            "{r:?}"
+        );
+        assert_eq!(r.recovery_sha.as_deref(), Some("abc123"));
+        assert_eq!(r.changed_files, Some(2));
+        assert!(!p.exists());
+        assert!(
+            recover_leftover("t1", &p).unwrap().is_none(),
+            "다시 불러도 같다"
+        );
+
+        std::fs::write(&p, "{broken").unwrap();
+        assert!(recover_leftover("t1", &p).is_err());
+        assert!(p.exists(), "읽지 못한 기록은 남긴다");
     }
 
     fn branches_contain(repo: &Path, branch: &str) -> bool {

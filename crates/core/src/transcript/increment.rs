@@ -25,12 +25,14 @@ pub struct Increment {
 pub fn read_jsonl_increment(path: &Path, from: u64) -> std::io::Result<Increment> {
     let mut f = match std::fs::File::open(path) {
         Ok(f) => f,
+        // 파일이 없으면(아직 생기지 않음, 지워짐) 읽을 것이 없다. 처음부터 다시 읽는 것이 아니다.
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            tracing::debug!("transcript가 없어 읽지 않는다: {}", path.display());
             return Ok(Increment {
                 records: vec![],
                 offsets: vec![],
                 offset: from,
-                restarted: from > 0,
+                restarted: false,
             });
         }
         Err(e) => return Err(e),

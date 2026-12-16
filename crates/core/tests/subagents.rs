@@ -932,3 +932,75 @@ async fn reopened_sub_keeps_model_parent_and_tree() {
         "다시 연 서브도 서브 지시문을 받는다"
     );
 }
+
+// 잡는 결함: (1) 정리가 끝난 서브의 진행 기록이 남는다(영수증을 로그에 남긴 뒤 지우지 않는다). (2) 정리 표시를 남긴 뒤 죽어
+// 남은 진행 기록(되살리기 SHA의 마지막 흔적)을 다음에 워크스페이스를 열 때 처리하지 않거나, 정리가 멈춘 서브(정리 표시 없음)의
+// 진행 기록까지 지워 이어갈 재료를 잃는다.
+// 기대값 출처: G2-2 지시, spec/02 4.13절 '같은 정리를 다시 부르면 남은 단계부터 이어간다'.
+#[tokio::test(flavor = "multi_thread")]
+async fn leftover_cleanup_progress_is_recovered_only_for_cleaned_subs() {
+    let rig = Rig::start().await;
+    init_repo(&rig.proj);
+    let (mut host, ws) = rig.host(true).await;
+    let (main, _) = rig.create(&mut host, "claude", json!({})).await;
+    for title in ["a", "b"] {
+        ok(
+            &rig,
+            &ws,
+            &main,
+            &[
+                "agent",
+                "start",
+                "--title",
+                title,
+                "--prompt",
+                "p",
+                "--isolate",
+            ],
+        )
+        .await;
+    }
+    let names: Vec<String> = subs(&rig, &ws)
+        .iter()
+        .map(|s| s["agentName"].as_str().unwrap().to_owned())
+        .collect();
+    let (cleaned, live) = (names[0].clone(), names[1].clone());
+    let progress = |name: &str| {
+        rig.core
+            .paths()
+            .sessions_dir(&ws)
+            .join(format!("{}.cleanup.json", sub_id(&rig, &ws, name)))
+    };
+    let (cleaned_file, live_file) = (progress(&cleaned), progress(&live));
+
+    ok(&rig, &ws, &main, &["agent", "close", &cleaned]).await;
+    assert!(
+        !cleaned_file.exists(),
+        "끝난 정리는 진행 기록을 남기지 않는다"
+    );
+
+    let leftover = r#"{"changedFiles":1,"insertions":2,"deletions":0,"untracked":0,"recoverySha":"abc123","sealed":true}"#;
+    std::fs::write(&cleaned_file, "{broken").unwrap();
+    std::fs::write(&live_file, leftover).unwrap();
+    agentbridge_core::subagents::recover_cleanup_progress(&rig.core, &ws).await;
+    assert!(cleaned_file.exists(), "읽지 못한 기록은 남긴다");
+    assert!(
+        live_file.exists(),
+        "정리 표시가 없는 서브의 기록은 이어갈 재료다"
+    );
+
+    std::fs::write(&cleaned_file, leftover).unwrap();
+    drop(host);
+    rig.core
+        .shutdown(agentbridge_core::protocol::CloseReason::Idle)
+        .await;
+    let Rig { home, .. } = rig;
+    let rig = Rig::start_in(home, Default::default()).await;
+    let (_host, _) = rig.host(true).await;
+    until(
+        "워크스페이스를 열 때 남은 진행 기록 처리",
+        || !cleaned_file.exists(),
+    )
+    .await;
+    assert!(live_file.exists());
+}

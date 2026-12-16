@@ -34,6 +34,18 @@ const READ_CHUNK: usize = 64 * 1024;
 /// 읽기가 끝난 연결의 남은 줄을 다 쓰기를 기다리는 상한.
 const LINGER: Duration = Duration::from_secs(1);
 
+/// 화면에 보낼 오류. `closing`이면 이유(`replace`·`idle`)를 싣는다 — 어느 경로의 `closing`이든 화면이 교체와 일반 종료를
+/// 가릴 수 있게(spec/03 5.1절). 이미 이유가 있으면 그대로 둔다.
+fn rpc_error(core: &Core, e: &CoreError) -> RpcError {
+    if e.kind == ErrorKind::Closing
+        && e.close_reason.is_none()
+        && let Some(reason) = core.close_reason()
+    {
+        return RpcError::from(&e.clone().with_close_reason(reason));
+    }
+    RpcError::from(e)
+}
+
 /// 소켓을 열고 권한을 `0600`으로 맞춘다. 권한을 못 맞추면 만든 소켓 파일을 지운다.
 pub(crate) fn bind(paths: &Paths) -> std::io::Result<UnixListener> {
     let sock = paths.core_sock();
@@ -189,7 +201,7 @@ impl Conn {
         };
         let (id, method, mut params) = (req.id, req.method, req.params);
         if method == methods::Hello::NAME {
-            let r = self.hello(params).map_err(|e| RpcError::from(&e));
+            let r = self.hello(params).map_err(|e| rpc_error(&self.core, &e));
             let ok = r.is_ok();
             self.reply(&id, r);
             if ok && let State::Host(h) = &self.state {
@@ -200,13 +212,13 @@ impl Conn {
             return;
         }
         if let Err(e) = self.check_kind(&method) {
-            self.reply(&id, Err(RpcError::from(&e)));
+            self.reply(&id, Err(rpc_error(&self.core, &e)));
             return;
         }
         if method == methods::HostFocus::NAME {
             // 받은 순서대로 기록한다(spec/03 7.3절).
             let r = match (&self.state, self.core.is_closing()) {
-                (_, true) => Err(RpcError::from(&CoreError::closing())),
+                (_, true) => Err(rpc_error(&self.core, &CoreError::closing())),
                 (State::Host(h), false) => {
                     self.core.record_focus(h);
                     Ok(serde_json::json!({}))
@@ -219,7 +231,7 @@ impl Conn {
         // 진행 중 상한(모든 요청). 아래 인자 읽기·명령 찾기도 이 상한 안에서 한다.
         let Some(inflight) = self.shared.begin_request() else {
             let e = CoreError::busy("이 연결에 진행 중인 요청이 너무 많다");
-            self.reply(&id, Err(RpcError::from(&e)));
+            self.reply(&id, Err(rpc_error(&self.core, &e)));
             return;
         };
         // 처리기·세션 줄·읽기 전용 판정. `cli.run`은 여기서 명령을 한 번 찾아 판정과 실행에 함께 쓴다.
@@ -230,7 +242,7 @@ impl Conn {
                     Ok(p) => p.argv,
                     Err(e) => {
                         let e = CoreError::invalid(format!("cli.run 인자가 틀렸다: {e}"));
-                        self.reply(&id, Err(RpcError::from(&e)));
+                        self.reply(&id, Err(rpc_error(&self.core, &e)));
                         return;
                     }
                 };
@@ -259,7 +271,7 @@ impl Conn {
                         Some(s) => Some(s),
                         None => {
                             let e = CoreError::invalid(format!("{method} 인자가 틀렸다"));
-                            self.reply(&id, Err(RpcError::from(&e)));
+                            self.reply(&id, Err(rpc_error(&self.core, &e)));
                             return;
                         }
                     },
@@ -281,7 +293,7 @@ impl Conn {
             _ => match self.core.begin_op(mutating) {
                 Ok(g) => Some(g),
                 Err(e) => {
-                    self.reply(&id, Err(RpcError::from(&e)));
+                    self.reply(&id, Err(rpc_error(&self.core, &e)));
                     return;
                 }
             },
@@ -315,7 +327,8 @@ impl Conn {
             // 성공 답이 실제로 보낼 줄에 들어갔을 때만 성공으로 정한다(연결이 닫혀 못 넣었으면 after_reply를 버린다).
             if ctx.claim_reply() {
                 let ok = r.is_ok();
-                let queued = shared.reply(encode_reply(&id, r.map_err(|e| RpcError::from(&e))));
+                let queued =
+                    shared.reply(encode_reply(&id, r.map_err(|e| rpc_error(&ctx.core, &e))));
                 for after in ctx.finish_after_reply(ok && queued) {
                     tokio::spawn(after);
                 }

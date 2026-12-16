@@ -9,18 +9,25 @@
 //! - 종료 신호에는 받은 순간의 턴 세대(원본은 턴 기록, `TurnEvents::current_generation`)를 싣는다
 //!   (`TurnSignal::start_generation`). 처리가 다음 턴 시작보다 늦어도 앞 턴의 신호로 다음 턴을 닫지 않는다.
 //! - claude 기록 전환(`/clear`): 서브에이전트 아닌 신호의 stdin `session_id`가 지금 하니스 세션 id와 다르면
-//!   `transcript::switch_claude_record`로 넘어간 뒤 그 신호를 처리한다.
+//!   `transcript::switch_claude_record`로 넘어간 뒤 그 신호를 처리한다. 넘어가기 전 id로 온 턴 시작(`UserPromptSubmit`)은
+//!   `/resume`으로 그 기록에 돌아간 것으로 받아 넘어가고, 그 밖의 신호(늦게 처리된 종료 신호 따위, `Stale`)는 버린다(지금
+//!   id·턴 시작·종료 표시·턴 기록을 건드리지 않는다).
+//! - 삭제와의 경계(`hold_for_delete`): 처리 중인 훅을 세션마다 센다. 삭제는 세션을 끝낸 뒤 지울 목록을 확정하기 전에 새 훅을
+//!   막고 처리 중인 훅이 다 끝나기를 기다린다. 그래서 이미 받은 훅의 하니스 세션 id(claude `/clear`의 새 id, codex·agy
+//!   캡처)가 목록에 들고, 그 뒤 온 훅은 삭제 중인 세션을 고치지 않는다. 훅 처리는 세션 줄을 잡지 않으므로 삭제가 세션 줄을
+//!   쥔 채 기다려도 막히지 않는다.
 //! - 훅이 알려 준 하니스 세션 id는 `cli_dispatch::valid_session_id` 형식일 때만 받는다(하니스 폴더의 경로 조각으로 쓰인다).
 //! - 쓸 수 없는 신호(transcript 경로 없음)와 표시 쓰기 실패는 추측하지 않고 `hook-error.json`과 훅 상태(`Runtime`)에 사유를
 //!   남긴다(spec/03 8.1·10.3절).
 
+use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock, Mutex};
 
 use serde_json::{Value, json};
 
 use crate::contracts::{TurnSignal, TurnTarget};
-use crate::core::Core;
+use crate::core::{Core, WeakCore};
 use crate::error::CoreError;
 use crate::fsutil::atomic_write;
 use crate::harness::Harness;
@@ -28,6 +35,7 @@ use crate::protocol::{HookEventParams, HookOutput, methods};
 use crate::registry::{Registry, SessionIdentity};
 use crate::sessions::list::now_ms;
 use crate::sessions::{Hub, send_command_live, session_cwd};
+use crate::transcript::ClaudeRecord;
 use crate::types::{HookIssueKind, SessionKind};
 use crate::workspace_store::{self, SessionPatch};
 
@@ -96,6 +104,160 @@ fn write_json(path: PathBuf, v: &Value) -> Result<(), CoreError> {
     atomic_write(&path, v.to_string().as_bytes()).map_err(CoreError::from)
 }
 
+// ─── 삭제와의 경계 ───
+
+#[derive(Default)]
+struct GateEntry {
+    /// 처리 중인 훅 수.
+    inflight: usize,
+    /// 삭제가 목록을 확정하는 중이다. 새 훅을 받지 않는다.
+    deleting: bool,
+}
+
+#[derive(Default)]
+struct Gate {
+    sessions: Mutex<HashMap<String, GateEntry>>,
+    changed: tokio::sync::Notify,
+}
+
+/// 시험 전용: 훅이 받아들여진 뒤 기록 전환 앞에서 멈춘다. `reached`를 알리고 `release`를 기다린다.
+#[doc(hidden)]
+#[derive(Default)]
+pub struct HookPause {
+    pub reached: tokio::sync::Notify,
+    pub release: tokio::sync::Notify,
+}
+
+struct Slot {
+    core: WeakCore,
+    gate: Arc<Gate>,
+    pause: Option<Arc<HookPause>>,
+}
+
+static SLOTS: LazyLock<Mutex<Vec<Slot>>> = LazyLock::new(Mutex::default);
+
+fn with_slot<T>(core: &Core, f: impl FnOnce(&mut Slot) -> T) -> T {
+    let mut slots = SLOTS.lock().expect("capture slots");
+    slots.retain(|s| s.core.upgrade().is_some());
+    let i = match slots
+        .iter()
+        .position(|s| s.core.upgrade().is_some_and(|c| Arc::ptr_eq(&c.0, &core.0)))
+    {
+        Some(i) => i,
+        None => {
+            slots.push(Slot {
+                core: core.downgrade(),
+                gate: Arc::default(),
+                pause: None,
+            });
+            slots.len() - 1
+        }
+    };
+    f(&mut slots[i])
+}
+
+fn gate(core: &Core) -> Arc<Gate> {
+    with_slot(core, |s| s.gate.clone())
+}
+
+#[doc(hidden)]
+pub fn set_pause(core: &Core, pause: Option<Arc<HookPause>>) {
+    with_slot(core, |s| s.pause = pause);
+}
+
+/// 시험 전용: 삭제가 그 세션의 새 훅을 막고 처리 중인 훅을 기다리는 중인가.
+#[doc(hidden)]
+pub fn delete_holding(core: &Core, sid: &str) -> bool {
+    let g = gate(core);
+    let sessions = g.sessions.lock().expect("gate");
+    sessions.get(sid).is_some_and(|e| e.deleting)
+}
+
+/// 처리 중인 훅 하나. 놓으면 센 수를 줄인다.
+struct Inflight {
+    gate: Arc<Gate>,
+    sid: String,
+}
+
+impl Drop for Inflight {
+    fn drop(&mut self) {
+        let mut sessions = self.gate.sessions.lock().expect("gate");
+        if let Some(e) = sessions.get_mut(&self.sid) {
+            e.inflight -= 1;
+            if e.inflight == 0 && !e.deleting {
+                sessions.remove(&self.sid);
+            }
+        }
+        drop(sessions);
+        self.gate.changed.notify_waiters();
+    }
+}
+
+/// 훅 하나를 받아들인다. 그 세션을 지우는 중이면 받지 않는다.
+fn enter(core: &Core, sid: &str) -> Option<Inflight> {
+    let gate = gate(core);
+    let mut sessions = gate.sessions.lock().expect("gate");
+    let e = sessions.entry(sid.to_owned()).or_default();
+    if e.deleting {
+        return None;
+    }
+    e.inflight += 1;
+    drop(sessions);
+    Some(Inflight {
+        gate,
+        sid: sid.to_owned(),
+    })
+}
+
+/// 삭제가 지울 목록을 확정하는 동안 쥔다. 놓으면 그 세션의 훅을 다시 받는다.
+pub(crate) struct DeleteHold {
+    gate: Arc<Gate>,
+    sid: String,
+}
+
+impl Drop for DeleteHold {
+    fn drop(&mut self) {
+        let mut sessions = self.gate.sessions.lock().expect("gate");
+        if let Some(e) = sessions.get_mut(&self.sid) {
+            e.deleting = false;
+            if e.inflight == 0 {
+                sessions.remove(&self.sid);
+            }
+        }
+    }
+}
+
+/// 그 세션의 새 훅을 막고, 이미 받은 훅의 처리가 다 끝날 때까지 기다린다(spec/03 7.6절 3단계 '그 사이 확정된 하니스 세션
+/// id까지 모은다'). 세션 줄 안에서 부른다. 훅 처리는 세션 줄을 잡지 않아 기다림이 막히지 않는다.
+pub(crate) async fn hold_for_delete(core: &Core, sid: &str) -> DeleteHold {
+    let gate = gate(core);
+    gate.sessions
+        .lock()
+        .expect("gate")
+        .entry(sid.to_owned())
+        .or_default()
+        .deleting = true;
+    loop {
+        let changed = gate.changed.notified();
+        tokio::pin!(changed);
+        changed.as_mut().enable();
+        let busy = gate
+            .sessions
+            .lock()
+            .expect("gate")
+            .get(sid)
+            .is_some_and(|e| e.inflight > 0);
+        if !busy {
+            break;
+        }
+        changed.await;
+    }
+    DeleteHold {
+        gate,
+        sid: sid.to_owned(),
+    }
+}
+
 /// 훅 이벤트 하나. 응답은 늘 맥락 없는 기본 응답이다(spec/03 10.3절).
 pub(crate) async fn process(
     core: &Core,
@@ -114,6 +276,10 @@ pub(crate) async fn process(
     if core.readonly_reason().is_some() {
         return out;
     }
+    // 지우는 중인 세션의 훅은 받지 않는다(처리 중인 것은 삭제가 기다린다).
+    let Some(_inflight) = enter(core, &sid) else {
+        return out;
+    };
     let agent = p.agent;
     let event = p.event.as_str();
     let is_start = START_EVENTS.contains(&event);
@@ -192,6 +358,11 @@ pub(crate) async fn process(
             .unwrap_or_else(|| session_cwd(core, &ws, &meta)),
     };
 
+    if let Some(pause) = with_slot(core, |s| s.pause.clone()) {
+        pause.reached.notify_one();
+        pause.release.notified().await;
+    }
+
     // claude 기록 전환(`/clear`). 하니스 내장 서브에이전트의 신호는 보지 않는다.
     if agent == Harness::Claude
         && text(&payload, "agent_id").is_none()
@@ -199,11 +370,25 @@ pub(crate) async fn process(
         && Some(id.as_str()) != Some(meta.model_session_id.as_deref().unwrap_or(&sid))
     {
         let new_transcript = text(&payload, "transcript_path").map(PathBuf::from);
-        match crate::transcript::switch_claude_record(core, &target, &id, new_transcript.as_deref())
-            .await
+        match crate::transcript::switch_claude_record(
+            core,
+            &target,
+            &id,
+            new_transcript.as_deref(),
+            is_start,
+        )
+        .await
         {
-            Ok(switched) => {
-                if switched {
+            // 넘어가기 전 기록의 턴 시작이 아닌 늦은 신호: 지금 id·턴 표시·턴 기록을 그대로 둔다.
+            Ok(ClaudeRecord::Stale) => {
+                tracing::info!(
+                    session = sid,
+                    "넘어가기 전 claude 기록({id})의 늦은 신호라 버린다"
+                );
+                return out;
+            }
+            Ok(state) => {
+                if state == ClaudeRecord::Switched {
                     core.session_meta_changed(&ws);
                 }
                 if let Some(l) = &live {

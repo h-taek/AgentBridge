@@ -14,6 +14,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use agentbridge_core::adapter::HarnessLocator;
+use agentbridge_core::capture;
 use agentbridge_core::contracts::fake::FakePtyHost;
 use agentbridge_core::contracts::{
     ExitInfo, OutputSubscription, PtyHandle, PtyHost, PtySnapshot, SpawnPlan,
@@ -25,7 +26,7 @@ use agentbridge_core::protocol::CloseReason;
 use agentbridge_core::registry::BoxFuture;
 use agentbridge_core::workspace_store::{self, SessionPatch};
 use common::{Client, kind};
-use fake_harness::{Rig, RigOptions};
+use fake_harness::{Rig, RigOptions, until};
 use serde_json::{Value, json};
 
 const CODEX: &str = r#"#!/bin/sh
@@ -1071,37 +1072,98 @@ async fn claude_unexpected_entries_are_refused() {
 }
 
 // 잡는 결함: committed 삭제의 마지막 정리가 `trash/<id>/`를 지우다 멈출 때 delete.json을 먼저 지워, 다음에 뜰 때 '기록을
-// 쓰다 죽음'으로 읽고 같은 오류로 복구가 실패해 core가 읽기 전용으로 뜬다.
-// 기대값 출처: spec/03 2.3절, 7.6절 '뜰 때' 첫 항목(committed의 7단계 실패는 읽기 전용 사유가 아니고 다음에 뜰 때 다시 한다).
+// 쓰다 죽음'으로 읽고 같은 오류로 복구가 실패해 core가 읽기 전용으로 뜬다. 부모 `trash/`에서 폴더를 지울 권한만 없으면 안쪽과
+// delete.json은 지워지고 마지막 폴더 삭제만 실패하는데, 다음에 뜰 때 기록 없는 그 폴더를 지우지 못한 것을 복구 실패로 친다.
+// 기대값 출처: spec/03 2.3절, 7.6절 '뜰 때' 첫 항목(committed의 7단계 실패는 읽기 전용 사유가 아니고 다음에 뜰 때 다시 한다),
+// 기록 없는 trash 폴더 정리 실패도 읽기 전용 사유가 아니다(최종 수정 라운드 2 판정).
 #[tokio::test(flavor = "multi_thread")]
 async fn trash_cleanup_failure_keeps_record() {
-    let rig = rig_in(None).await;
+    for parent in [false, true] {
+        let rig = rig_in(None).await;
+        let (mut host, ws) = rig.host(true).await;
+        let (sid, _) = rig.create(&mut host, "claude", json!({})).await;
+        let h = Harn::claude(rig.home.path(), &sid);
+        let locked = std::cell::RefCell::new(None);
+        let mut rig =
+            crash_then_restart_with(rig, &mut host, &sid, CrashPoint::AfterMetaDelete, |rig| {
+                let target = if parent {
+                    // 부모 `trash/`: `trash/<id>/` 안은 지워지고 그 폴더만 못 지운다.
+                    rig.core.paths().trash_dir()
+                } else {
+                    // 옮겨 둔 `<id>/` 폴더를 지울 수 없게 한다.
+                    std::fs::read_dir(trash(rig, &sid).join("files"))
+                        .unwrap()
+                        .map(|e| e.unwrap().path())
+                        .find(|p| p.join("sub.jsonl").is_file())
+                        .unwrap()
+                };
+                chmod(&target, 0o555);
+                *locked.borrow_mut() = Some(target);
+            })
+            .await;
+        for _ in 0..2 {
+            assert!(
+                rig.core.readonly_reason().is_none(),
+                "parent={parent} {:?}",
+                rig.core.readonly_reason()
+            );
+            assert!(trash(&rig, &sid).exists());
+            rig = restart(rig).await;
+        }
+        chmod(locked.borrow().as_ref().unwrap(), 0o755);
+        let rig = restart(rig).await;
+        assert_deleted(&rig, &ws, &sid, &h);
+    }
+}
+
+// 잡는 결함: 삭제가 세션을 끝낸 뒤 지울 목록을 확정할 때 이미 받은 훅(claude `/clear`의 새 id)의 처리를 기다리지 않아, 그 훅이
+// 목록 확정 뒤에 새 id를 기록하면 delete.json에는 넘어가기 전 id만 들고 새 기록 파일이 하니스 쪽에 남는다.
+// 기대값 출처: spec/03 7.6절 3단계(끝낸 뒤 그 사이 확정된 하니스 세션 id까지 모은다)·전부 되거나 전부 안 됨, 10.3절.
+#[tokio::test(flavor = "multi_thread")]
+async fn delete_waits_for_accepted_clear_hook() {
+    let rig = Arc::new(rig_in(None).await);
     let (mut host, ws) = rig.host(true).await;
     let (sid, _) = rig.create(&mut host, "claude", json!({})).await;
-    let h = Harn::claude(rig.home.path(), &sid);
-    let locked = std::cell::RefCell::new(None);
-    let mut rig =
-        crash_then_restart_with(rig, &mut host, &sid, CrashPoint::AfterMetaDelete, |rig| {
-            // 옮겨 둔 `<id>/` 폴더를 지울 수 없게 한다.
-            let parked = std::fs::read_dir(trash(rig, &sid).join("files"))
-                .unwrap()
-                .map(|e| e.unwrap().path())
-                .find(|p| p.join("sub.jsonl").is_file())
-                .unwrap();
-            chmod(&parked, 0o555);
-            *locked.borrow_mut() = Some(parked);
-        })
-        .await;
-    for _ in 0..2 {
-        assert!(
-            rig.core.readonly_reason().is_none(),
-            "{:?}",
-            rig.core.readonly_reason()
-        );
-        assert!(trash(&rig, &sid).exists());
-        rig = restart(rig).await;
+    let new = "3c4d5e6f-7a8b-4c9d-8e0f-1a2b3c4d5e6f";
+    let mut h = Harn::claude(rig.home.path(), &sid);
+    h.files.extend(Harn::claude(rig.home.path(), new).files);
+    let new_p = rig
+        .home
+        .path()
+        .join(format!(".claude/projects/-a/{new}.jsonl"));
+    let pause = Arc::new(capture::HookPause::default());
+    capture::set_pause(&rig.core, Some(pause.clone()));
+
+    // 훅은 받아들여진 뒤 기록 전환 앞에서 멈춰 있다.
+    let (r2, ws2, sid2) = (rig.clone(), ws.clone(), sid.clone());
+    let hook = tokio::spawn(async move {
+        r2.hook(
+            &ws2,
+            &sid2,
+            "claude",
+            "UserPromptSubmit",
+            json!({ "session_id": new, "transcript_path": new_p }),
+        )
+        .await
+    });
+    pause.reached.notified().await;
+    let sid3 = sid.clone();
+    let mut del = tokio::spawn(async move {
+        let r = delete(&mut host, &sid3).await;
+        (host, r)
+    });
+    // 삭제가 끝나거나 훅을 기다리기 시작하면 훅을 놓는다.
+    let mut done = None;
+    tokio::select! {
+        r = &mut del => done = Some(r.unwrap()),
+        _ = until("삭제가 받은 훅을 기다린다", || capture::delete_holding(&rig.core, &sid)) => {}
     }
-    chmod(locked.borrow().as_ref().unwrap(), 0o755);
-    let rig = restart(rig).await;
+    pause.release.notify_one();
+    hook.await.unwrap();
+    let (_host, r) = match done {
+        Some(d) => d,
+        None => del.await.unwrap(),
+    };
+    r.unwrap();
     assert_deleted(&rig, &ws, &sid, &h);
 }

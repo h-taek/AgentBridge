@@ -245,6 +245,106 @@ async fn output_flows_while_replay_log_stalls_and_close_writes_it_all() {
     assert_eq!(total, 2_000_000 + "DONE-MARK\r\n".len());
 }
 
+/// `replay.log` 자리에 FIFO를 만들고, 쓰는 쪽 열기가 막히지 않게 읽는 쪽을 먼저 연다(안 읽으면 파이프가 찬다).
+fn stalled_replay_dir(tmp: &Path) -> (PathBuf, std::fs::File) {
+    use std::os::unix::ffi::OsStrExt as _;
+    use std::os::unix::fs::OpenOptionsExt as _;
+
+    let session = tmp.join("session");
+    std::fs::create_dir_all(&session).unwrap();
+    let fifo = session.join("replay.log");
+    let c = std::ffi::CString::new(fifo.as_os_str().as_bytes()).unwrap();
+    // SAFETY: c는 끝이 NUL인 경로다.
+    assert_eq!(unsafe { libc::mkfifo(c.as_ptr(), 0o600) }, 0);
+    let reader = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NONBLOCK)
+        .open(&fifo)
+        .unwrap();
+    (session, reader)
+}
+
+fn shell_plan(script: &str, tmp: &Path, replay_dir: PathBuf) -> SpawnPlan {
+    let cwd = tmp.join("work");
+    std::fs::create_dir_all(&cwd).unwrap();
+    SpawnPlan {
+        program: PathBuf::from("/bin/sh"),
+        args: vec!["-c".into(), script.into()],
+        env: BTreeMap::from([("PATH".to_owned(), "/usr/bin:/bin".to_owned())]),
+        cwd,
+        cols: 40,
+        rows: 10,
+        kind: SessionKind::Shell,
+        replay_dir,
+    }
+}
+
+// 잡는 결함(G3-1): 기록 장치가 멈춘 채면 세션 종료가 `replay.log` 닫기를 끝없이 기다려 SIGTERM이 나가지 않는다(종료가 밀린다).
+// 기존 시험이 못 잡는 이유: 위 시험은 닫기 전에 파이프를 비워 주므로 닫기가 끝나는 경우만 본다. 안 비워 주면 어떻게 되는지는 본 적이 없다.
+// 기대값 출처: 지시(replay 닫기에 시한 3초, 넘으면 오류로 알리고 다음 단계로) + spec/03 7.4절(SIGTERM, 3초 뒤 SIGKILL). 순서는 닫기 → terminate.
+// 경우: `replay.log`가 읽는 쪽이 없는 가득 찬 파이프다 → 닫기는 3초 안팎에 오류로 돌아온다 → 이어 terminate가 SIGTERM으로 끝낸다(SIGKILL 아님).
+#[tokio::test]
+async fn stalled_replay_close_gives_up_and_term_still_goes_out() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (session, reader) = stalled_replay_dir(tmp.path());
+    let handle = PortablePtyHost
+        .spawn(shell_plan(
+            "head -c 300000 /dev/zero | tr '\\0' x; printf 'DONE-MARK\\n'; sleep 30",
+            tmp.path(),
+            session,
+        ))
+        .unwrap();
+    let h = handle.as_ref();
+    wait_screen(h, "DONE-MARK").await;
+
+    let started = Instant::now();
+    let closed = tokio::time::timeout(Duration::from_secs(10), h.close_replay())
+        .await
+        .expect("닫기가 시한 없이 기다린다");
+    let took = started.elapsed();
+    assert!(closed.is_err(), "다 쓰지 못한 닫기는 성공이 아니다");
+    assert!(
+        took >= Duration::from_secs(2) && took < Duration::from_secs(5),
+        "시한(3초)을 지킨다: {took:?}"
+    );
+
+    let started = Instant::now();
+    let exit = handle.terminate().await;
+    assert_eq!(exit.code, 128 + libc::SIGTERM, "SIGTERM으로 끝났다");
+    assert!(started.elapsed() < Duration::from_secs(3));
+    drop(reader);
+}
+
+// 잡는 결함(G3-1): `replay.log` 쓰기가 실패해 기록을 멈췄는데도 닫기가 성공을 돌려줘, 기록이 중간에 끊긴 것을 아무도 모른다.
+// 기존 시험이 못 잡는 이유: 쓰기 실패를 흉내 낸 시험이 없었다(기록 스레드 안 시험은 막힘만 본다).
+// 기대값 출처: 지시(쓰기 실패는 결과로 알려 로그에 남긴다). 경우: 읽는 쪽이 사라진 파이프(쓰기가 EPIPE) → 자식이 출력을 낸다.
+#[tokio::test]
+async fn replay_write_failure_is_reported_by_close() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (session, reader) = stalled_replay_dir(tmp.path());
+    let go = tmp.path().join("go");
+    let handle = PortablePtyHost
+        .spawn(shell_plan(
+            &format!(
+                "while [ ! -e '{}' ]; do sleep 0.05; done; printf 'DONE-MARK\\n'; sleep 30",
+                go.display()
+            ),
+            tmp.path(),
+            session,
+        ))
+        .unwrap();
+    drop(reader); // 열기는 끝났고 읽는 쪽이 없어진다. 이제부터 쓰면 실패한다.
+    std::fs::write(&go, b"").unwrap();
+    let h = handle.as_ref();
+    wait_screen(h, "DONE-MARK").await;
+
+    let closed = tokio::time::timeout(Duration::from_secs(10), h.close_replay())
+        .await
+        .expect("닫기가 끝나지 않는다");
+    handle.terminate().await;
+    assert!(closed.is_err(), "쓰기가 실패했는데 닫기가 성공이라고 한다");
+}
+
 /// 그 pid가 이미 회수돼 이 프로세스의 자식도 아니고(좀비 아님) 살아 있지도 않은가.
 fn reaped_and_gone(pid: libc::pid_t) -> bool {
     let mut status = 0;

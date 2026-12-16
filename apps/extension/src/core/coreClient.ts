@@ -120,8 +120,6 @@ const SLOW_METHODS: ReadonlySet<MethodName> = new Set<MethodName>(['session.crea
 
 const disconnected = () => new CoreRequestError('core 연결이 끊겼다', 'disconnected');
 
-/** core가 교체(`core.replace`)로 내려가는 중이라고 답한 오류인가(spec/03 5.1절 `closing`의 `error.data.reason`). */
-const isReplaceClosing = (e: unknown): boolean => e instanceof CoreRequestError && e.kind === 'closing' && e.data?.reason === 'replace';
 
 // ─── 연결 하나: 줄 단위 JSON-RPC ───
 
@@ -152,7 +150,11 @@ class Connection {
   private parts: Buffer[] = [];
   private partsLen = 0;
   private isClosed = false;
-  /** 이 연결로 core.closing{replace}를 받았다(다른 화면이 core를 바꾼다). */
+  /**
+   * 이 연결로 교체(`core.replace`)로 내려간다는 것을 알았다 — 다른 화면이 core를 바꾸고 새 core를 띄운다(spec/03 2.2절).
+   * 알리는 길은 둘이고 여기서만 판정한다: `core.closing {reason: 'replace'}` 이벤트(붙은 화면만 받는다), 그리고 어느 요청이든
+   * `error.data.reason: 'replace'`인 `closing` 오류 답(버전이 다른 연결의 `core.replace`·`hello`·`host.workspaces.set` 등).
+   */
   replaced = false;
   /** `CoreClient`가 연결을 쥘 때 매기는 번호. */
   serial: ConnectionId = 0;
@@ -286,6 +288,7 @@ class Connection {
         return;
       }
       if (msg.error) {
+        if (msg.error.data?.kind === 'closing' && msg.error.data.reason === 'replace') this.replaced = true;
         p.reject(new CoreRequestError(msg.error.message ?? 'core 오류', msg.error.data?.kind ?? 'failed', msg.error.data));
         return;
       }
@@ -670,9 +673,8 @@ export class CoreClient {
       )) as HelloResult;
     } catch (e) {
       if (e instanceof CoreRequestError && e.kind === 'version-mismatch') return this.replace(conn, e.data);
-      // 교체(replace)로 내려가는 core는 다른 화면이 새 core를 띄운다 — 교체 알림을 받았을 때처럼 새 core를 기다린다.
+      // 교체(replace)로 내려가는 core는 다른 화면이 새 core를 띄운다 — 연결이 그 이유를 알아(`conn.replaced`) 새 core를 기다린다.
       // 일반 종료(idle)로 내려가는 core는 기다릴 새 core가 없으니 이 화면이 2.1절대로 띄운다.
-      if (isReplaceClosing(e)) conn.replaced = true;
       conn.close();
       if (e instanceof CoreRequestError && (e.kind === 'closing' || e.kind === 'disconnected' || e.kind === 'timeout')) return 'retry';
       this.fail(e instanceof Error ? e : new Error(String(e)));
@@ -689,7 +691,6 @@ export class CoreClient {
         )) as HostWorkspacesSetResult;
         workspaces = r.workspaces;
       } catch (e) {
-        if (isReplaceClosing(e)) conn.replaced = true; // 교체로 내려가는 core: 교체 대기로
         if (e instanceof CoreRequestError && (e.kind === 'disconnected' || e.kind === 'timeout' || e.kind === 'closing')) {
           conn.close();
           return 'retry';

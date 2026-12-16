@@ -13,6 +13,7 @@
 
 pub mod args;
 pub mod cleanup;
+mod codex_config;
 pub mod names;
 pub(crate) mod report;
 
@@ -697,9 +698,13 @@ fn find_default<'a>(
 }
 
 /// `--model` 없이 띄울 하니스의 설정 기본 모델(research/03 3절 표의 '정하는 곳'): claude `settings.json`의 `model`,
-/// codex `config.toml` 맨 위의 `model`, agy `antigravity-cli/settings.json`의 `model`. 못 읽거나 없으면 없다. codex에
-/// 맨 위 `profile`이 있으면 그 프로필이 모델을 바꿀 수 있어 모르는 것으로 본다.
-fn settings_default_model(home: &crate::paths::HomeEnv, h: Harness) -> Option<String> {
+/// codex `config.toml`(`launch_args`는 설정 `launchArgs.codex`: 적용될 프로필을 고른다. [`codex_config::default_model`]),
+/// agy `antigravity-cli/settings.json`의 `model`. 못 읽거나 없으면 없다.
+fn settings_default_model(
+    home: &crate::paths::HomeEnv,
+    h: Harness,
+    launch_args: &[String],
+) -> Option<String> {
     let json_model = |p: PathBuf| {
         let v: serde_json::Value = serde_json::from_slice(&std::fs::read(p).ok()?).ok()?;
         v["model"]
@@ -713,29 +718,11 @@ fn settings_default_model(home: &crate::paths::HomeEnv, h: Harness) -> Option<St
         Harness::Agy => json_model(home.gemini_dir().join("antigravity-cli/settings.json")),
         Harness::Codex => {
             let toml = std::fs::read_to_string(home.codex_dir().join("config.toml")).ok()?;
-            codex_top_level_model(&toml)
+            // 실제 기동에 넘기는 인자만 본다(금지 인자는 기동 때 빠진다).
+            let kept = crate::launch_args::filter_launch_args(h, launch_args).kept;
+            codex_config::default_model(&toml, &kept)
         }
     }
-}
-
-/// codex `config.toml`의 첫 표(`[…]`) 앞에 놓인 `model = "…"`. 맨 위에 `profile`이 있으면 없다.
-fn codex_top_level_model(toml: &str) -> Option<String> {
-    let key = regex::Regex::new(r#"^(\w+)\s*=\s*(?:"([^"]*)"|'([^']*)')"#).expect("regex");
-    let mut model = None;
-    for line in toml.lines().map(str::trim) {
-        if line.starts_with('[') {
-            break;
-        }
-        let Some(c) = key.captures(line) else {
-            continue;
-        };
-        match &c[1] {
-            "profile" => return None,
-            "model" => model = c.get(2).or_else(|| c.get(3)).map(|m| m.as_str().to_owned()),
-            _ => {}
-        }
-    }
-    model.filter(|m| !m.is_empty())
 }
 
 /// 실제 하니스에서 모델 목록을 받는다.
@@ -805,12 +792,16 @@ async fn agent_start(c: CliCtx, args: Vec<String>) -> Result<String, CoreError> 
     ) {
         return Err(CoreError::not_allowed(NESTED_REFUSAL));
     }
+    let settings = core.settings();
     let defaults = req
         .harnesses
         .iter()
         .copied()
         .filter(|h| !req.models.contains_key(h))
-        .filter_map(|h| Some((h, settings_default_model(core.home(), h)?)))
+        .filter_map(|h| {
+            let model = settings_default_model(core.home(), h, settings.launch_args(h))?;
+            Some((h, model))
+        })
         .collect();
     let efforts = check_models(
         &req.harnesses,
@@ -1113,7 +1104,7 @@ pub async fn cleanup_sub(
                     })
                 }),
             };
-            cleanup::run(
+            let receipt = cleanup::run(
                 cleanup::Target {
                     name,
                     repo: &repo,
@@ -1122,7 +1113,12 @@ pub async fn cleanup_sub(
                 },
                 hooks,
             )
-            .await
+            .await;
+            // 되살리기 SHA는 영수증에만 남는다. 로그에 남긴 뒤 진행 기록을 지운다(부르는 쪽이 받기 전에 죽어도 로그에 남는다).
+            if receipt.ok {
+                cleanup::finish_progress(&progress, &receipt);
+            }
+            receipt
         })
         .await?;
     if receipt.ok {
@@ -1201,6 +1197,33 @@ async fn agent_close(c: CliCtx, args: Vec<String>) -> Result<String, CoreError> 
     Ok(cleanup::render(
         &cleanup_sub(core, &me.ws, &sub.sid, name).await?,
     ))
+}
+
+/// 정리 표시가 남은 서브에 아직 있는 진행 기록을 처리한다(영수증을 로그에 남기고 지운다): 정리 표시를 남긴 뒤 영수증을 로그에
+/// 남기기 전에 죽었거나 기록을 지우지 못한 경우다. 서브마다 그 세션 줄 안에서 하고, 하나가 안 돼도 나머지를 한다.
+pub async fn recover_cleanup_progress(core: &Core, ws: &str) {
+    let sessions = match workspace_store::list_sessions(core.paths(), ws) {
+        Ok(l) => l,
+        Err(e) => {
+            tracing::warn!(ws, "정리 진행 기록 복구: 세션 명부를 못 읽었다: {e}");
+            return;
+        }
+    };
+    for s in sessions {
+        let (Some(name), Some(_)) = (s.agent_name, s.cleaned_at) else {
+            continue;
+        };
+        let progress = cleanup_progress(core, ws, &s.session_id);
+        let r = core
+            .queues()
+            .session(&s.session_id)
+            .run(|| async { cleanup::recover_leftover(&name, &progress) })
+            .await
+            .and_then(|r| r);
+        if let Err(e) = r {
+            tracing::warn!(name, "정리 진행 기록 복구: 처리하지 못해 남겨 둔다: {e}");
+        }
+    }
 }
 
 /// 세션 기록 없이 `trees/`에 남은 폴더(고아)를 정리한다. 정리한 이름들.
@@ -1382,7 +1405,7 @@ pub fn register(r: &mut Registry) {
         done(agent_models_set(c, a).await)
     });
 
-    // 화면이 워크스페이스를 처음 열 때 고아 worktree를 청소한다(spec/02 4.13절). git이 오래 걸릴 수 있어 워크스페이스 줄을
+    // 화면이 워크스페이스를 처음 열 때 정리 표시 뒤 남은 진행 기록을 처리하고 고아 worktree를 청소한다(spec/02 4.13절). git이 오래 걸릴 수 있어 워크스페이스 줄을
     // 쥔 등록 처리기 안에서 기다리지 않고 따로 돈다. 정리한 것이 있으면 그 워크스페이스를 연 화면에 알린다.
     r.on_workspace_registered(|core, w| async move {
         let Ok(op) = core.begin_op(true) else {
@@ -1390,6 +1413,7 @@ pub fn register(r: &mut Registry) {
         };
         tokio::spawn(async move {
             let _op = op;
+            recover_cleanup_progress(&core, &w.workspace_id).await;
             let swept = sweep_orphans(&core, &w.workspace_id, &w.workspace_path).await;
             if !swept.is_empty() {
                 // 등록은 그 폴더를 알린 화면의 목록 갱신보다 먼저 끝난다. 그 화면이 목록에 오를 때까지 잠깐 기다린다.
@@ -1554,15 +1578,17 @@ mod tests {
         assert_eq!(got, map(&[(Claude, "high"), (Codex, "high")]));
     }
 
-    // 잡는 결함: 기본 모델을 하니스 설정의 다른 자리(codex 프로필 표 안의 `model`, 다른 파일)에서 읽거나, 맨 위 `profile`이
-    // 모델을 바꾸는데도 맨 위 `model`을 믿는다.
-    // 기대값 출처: research/03 3절 표의 '정하는 곳'. codex 프로필은 F1-3 판단(모르면 high).
+    // 잡는 결함: 기본 모델을 하니스 설정의 다른 자리(codex 첫 표 뒤의 `model`, 다른 파일)에서 읽거나, 맨 위 `profile`이 모델을
+    // 바꾸는데도 맨 위 `model`을 믿거나(또는 프로필에 모델이 있는데 무조건 모른다고 하거나), 실제 기동 인자(설정
+    // `launchArgs.codex`)의 `--profile`을 안 보고, 금지 인자(`-c model=…`)를 효력 있는 것으로 센다. 문법별 사례는
+    // `codex_config`의 시험이 가른다.
+    // 기대값 출처: research/03 3절 표의 '정하는 곳', G2-1 지시.
     #[test]
     fn default_model_comes_from_harness_settings() {
         let d = tempfile::tempdir().unwrap();
         let home = crate::paths::HomeEnv::isolated(d.path());
         for h in [Claude, Codex, Agy] {
-            assert_eq!(settings_default_model(&home, h), None);
+            assert_eq!(settings_default_model(&home, h, &[]), None);
         }
         let write = |rel: &str, body: &str| {
             let p = d.path().join(rel);
@@ -1579,26 +1605,31 @@ mod tests {
             "approval_policy = \"never\"\nmodel = \"gpt-6-luna\" # 주석\n\n[profiles.fast]\nmodel = \"gpt-6-mini\"\n",
         );
         assert_eq!(
-            settings_default_model(&home, Claude).as_deref(),
+            settings_default_model(&home, Claude, &[]).as_deref(),
             Some("opus")
         );
         assert_eq!(
-            settings_default_model(&home, Agy).as_deref(),
+            settings_default_model(&home, Agy, &[]).as_deref(),
             Some("gemini-4-carbon")
         );
         assert_eq!(
-            settings_default_model(&home, Codex).as_deref(),
+            settings_default_model(&home, Codex, &[]).as_deref(),
             Some("gpt-6-luna")
         );
         write(
             ".codex/config.toml",
             "[profiles.fast]\nmodel = \"gpt-6-mini\"\n",
         );
-        assert_eq!(settings_default_model(&home, Codex), None);
+        assert_eq!(settings_default_model(&home, Codex, &[]), None);
         write(
             ".codex/config.toml",
-            "model = \"gpt-6-luna\"\nprofile = \"fast\"\n[profiles.fast]\nmodel = \"gpt-6-mini\"\n",
+            "model = \"gpt-6-luna\"\nprofile = \"fast\"\n[profiles.fast]\nmodel = \"gpt-6-mini\"\n[profiles.slow]\nmodel = \"gpt-6-pro\"\n",
         );
-        assert_eq!(settings_default_model(&home, Codex), None);
+        let args = |a: &[&str]| a.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
+        let codex = |a: &[&str]| settings_default_model(&home, Codex, &args(a));
+        assert_eq!(codex(&[]).as_deref(), Some("gpt-6-mini"));
+        assert_eq!(codex(&["--profile", "slow"]).as_deref(), Some("gpt-6-pro"));
+        // 금지 인자(`-c model=…`)는 기동 때 빠지므로 기본 모델을 바꾸지 못한다.
+        assert_eq!(codex(&["-c", "model=\"x\""]).as_deref(), Some("gpt-6-mini"));
     }
 }

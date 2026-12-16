@@ -254,6 +254,43 @@ async fn hello_while_closing_names_why_it_closes() {
     down.await.unwrap();
 }
 
+// 잡는 결함: 두 화면의 교체 요청이 엇갈릴 때 늦은 쪽(버전이 다른 화면의 `core.replace`, 붙은 화면의 `host.focus`)이 받는 `closing`에
+// 이유가 없어, 화면이 다른 화면의 교체를 일반 종료로 오해하고 새 core를 기다리지 않고 직접 띄운다(spec/03 2.2·5.1절).
+// 기존 시험이 못 잡는 이유: `hello`·`host.workspaces.set`의 `closing`만 이유를 확인한다.
+// 기대값 출처: spec/03 5.1절(`closing`은 `error.data.reason`에 `core.closing`과 같은 값을 싣는다).
+// 경우: 버전이 다른 화면 둘이 붙고, 하나가 먼저 교체한다(붙들린 기동 예약이 내려가기를 늦춘다) → 늦은 화면의 `core.replace`와 붙은 화면의 `host.focus`.
+#[tokio::test]
+async fn crossing_replace_requests_name_why_it_closes() {
+    let t = TestCore::start().await;
+    let held = t.core.reserve_spawn().unwrap();
+    let mut attached = t.host().await;
+    let mut first = Client::connect(&t.sock()).await;
+    let mut second = Client::connect(&t.sock()).await;
+    for c in [&mut first, &mut second] {
+        c.hello(json!({ "client": "host", "version": "9.9.9", "protocol": PROTOCOL }))
+            .await
+            .unwrap_err();
+    }
+    first
+        .request("core.replace", json!({ "expectedSessions": 1 }))
+        .await
+        .unwrap();
+
+    let e = second
+        .request("core.replace", json!({ "expectedSessions": 1 }))
+        .await
+        .unwrap_err();
+    assert_eq!(kind(&e), "closing");
+    assert_eq!(e["data"]["reason"], json!("replace"), "늦은 core.replace");
+    let e = attached.request("host.focus", json!({})).await.unwrap_err();
+    assert_eq!(kind(&e), "closing");
+    assert_eq!(e["data"]["reason"], json!("replace"), "host.focus");
+    drop(held);
+    tokio::time::timeout(Duration::from_secs(5), t.core.wait_stopped())
+        .await
+        .unwrap();
+}
+
 // 잡는 결함: 화면이 물어본 뒤 세션이 새로 떴는데도 교체가 진행돼 그 세션이 말없이 끝난다(spec/03 2.2절).
 #[tokio::test]
 async fn replace_checks_running_sessions_and_shuts_down() {
@@ -1708,41 +1745,68 @@ async fn missing_harness_executable_raises_cli_not_found_notice() {
     assert_eq!(notice["params"]["harness"], "codex");
 }
 
-// 잡는 결함: 미뤄 둔 하니스 이름 넣기가 실패해도 로그만 남아, 사용자는 이름이 하니스 이름으로 되돌아간 이유를 모른다.
+// 잡는 결함: 미뤄 둔 하니스 이름 넣기가 실패해도 로그만 남아, 사용자는 이름이 하니스에 들어가지 않은 것을 모른다. 하니스
+// 이름을 읽을 수 있으면 그 이름으로 되돌려야 하는데 되돌리지 않거나, 읽지 못했는데 표시 이름을 지우고 넣지 않은 이름을 버려
+// 다시 넣을 길이 없어진다.
+// 기대값 출처: spec/02 2.5절 '반영에 실패하면 실패를 알리고 하니스 이름으로 되돌린다', 최종 수정 라운드 2 메인 판정 G1-11
+// (넣기 실패는 늘 알리고, 하니스 이름을 읽지 못하면 기록을 그대로 둔다).
 #[tokio::test(flavor = "multi_thread")]
-async fn deferred_rename_failure_raises_notice_and_reverts_title() {
-    let rig = fake_harness::Rig::start().await;
-    let (mut a, ws) = rig.host(true).await;
-    let (sid, _) = rig.create(&mut a, "agy", json!({})).await;
-    a.request(
-        "session.rename",
-        json!({ "sessionId": sid, "title": "내 이름" }),
-    )
-    .await
-    .unwrap();
-    // 하니스 세션 id가 생길 때 넣을 곳(annotations 폴더 자리)이 파일이라 넣기가 실패한다.
-    let annotations = rig.home.path().join(".gemini/antigravity-cli/annotations");
-    std::fs::create_dir_all(annotations.parent().unwrap()).unwrap();
-    std::fs::write(&annotations, "막는 파일").unwrap();
-    a.request("session.detach", json!({ "sessionId": sid }))
+async fn deferred_rename_failure_raises_notice_and_reverts_only_known_name() {
+    use std::os::unix::fs::PermissionsExt;
+    for readable in [false, true] {
+        let rig = fake_harness::Rig::start().await;
+        let (mut a, ws) = rig.host(true).await;
+        let (sid, _) = rig.create(&mut a, "agy", json!({})).await;
+        a.request(
+            "session.rename",
+            json!({ "sessionId": sid, "title": "내 이름" }),
+        )
         .await
         .unwrap();
-    rig.hook(
-        &ws,
-        &sid,
-        "agy",
-        "PreInvocation",
-        json!({ "conversationId": "g9" }),
-    )
-    .await;
+        let annotations = rig.home.path().join(".gemini/antigravity-cli/annotations");
+        std::fs::create_dir_all(annotations.parent().unwrap()).unwrap();
+        if readable {
+            // 넣을 곳(annotations 폴더)에 쓸 수 없고, 하니스 이름은 없다고 읽힌다.
+            std::fs::create_dir_all(&annotations).unwrap();
+            std::fs::set_permissions(&annotations, std::fs::Permissions::from_mode(0o555)).unwrap();
+        } else {
+            // annotations 폴더 자리가 파일이라 넣기도 읽기도 실패한다.
+            std::fs::write(&annotations, "막는 파일").unwrap();
+        }
+        a.request("session.detach", json!({ "sessionId": sid }))
+            .await
+            .unwrap();
+        rig.hook(
+            &ws,
+            &sid,
+            "agy",
+            "PreInvocation",
+            json!({ "conversationId": "g9" }),
+        )
+        .await;
 
-    let notice = a
-        .next_event_named("notice", Duration::from_secs(10))
-        .await
-        .expect("rename-failed 알림");
-    assert_eq!(notice["params"]["kind"], "rename-failed");
-    assert_eq!(notice["params"]["harness"], "agy");
-    let m = rig.session_json(&ws, &sid);
-    assert!(m.get("pendingHarnessTitle").is_none(), "보관 이름을 비운다");
-    assert_ne!(m["title"], "내 이름", "하니스 이름으로 되돌린다");
+        let notice = a
+            .next_event_named("notice", Duration::from_secs(10))
+            .await
+            .expect("rename-failed 알림");
+        if readable {
+            std::fs::set_permissions(&annotations, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        assert_eq!(
+            notice["params"]["kind"], "rename-failed",
+            "readable={readable}"
+        );
+        assert_eq!(notice["params"]["harness"], "agy");
+        let m = rig.session_json(&ws, &sid);
+        if readable {
+            assert!(m.get("pendingHarnessTitle").is_none(), "보관 이름을 비운다");
+            assert_ne!(m["title"], "내 이름", "하니스 이름으로 되돌린다");
+        } else {
+            assert_eq!(
+                (m["title"].clone(), m["pendingHarnessTitle"].clone()),
+                (json!("내 이름"), json!("내 이름")),
+                "읽지 못하면 기록을 그대로 둔다"
+            );
+        }
+    }
 }
