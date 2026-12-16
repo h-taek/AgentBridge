@@ -100,7 +100,7 @@ export function createTerm(el: HTMLElement, o: TermOptions): TermView {
   };
 
   return {
-    snapshot(bytes, cols, rows) {
+    snapshot(bytes, cols, rows, applied) {
       queue.snapshotArrived();
       queue.sync(() => {
         term.reset();
@@ -108,7 +108,11 @@ export function createTerm(el: HTMLElement, o: TermOptions): TermView {
         relayout();
       });
       queue.write(bytes);
-      queue.sync(() => queue.recovered());
+      // 앞 단계가 실패하면 쓰기 줄이 이 차례를 버려 applied를 부르지 않는다.
+      queue.sync(() => {
+        queue.recovered();
+        applied();
+      });
     },
     output(bytes, drawn) {
       queue.write(bytes, drawn);

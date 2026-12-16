@@ -31,8 +31,15 @@ function setup(o: { input?: SessionDeps['input'] } = {}) {
   const log: string[] = [];
   const timers: { fn: () => void; ms: number; live: boolean }[] = [];
   const drawn: (() => void)[] = [];
+  /** 참이면 snapshot 적용 완료를 시험이 부른다(applied). */
+  const hold = { snapshots: false };
+  const applied: (() => void)[] = [];
   const screen: Screen = {
-    snapshot: () => void log.push('snapshot'),
+    snapshot: (_b, _c, _r, done) => {
+      log.push('snapshot');
+      if (hold.snapshots) applied.push(done);
+      else done?.();
+    },
     output: (b, done) => {
       log.push(`output ${b[0]}`);
       drawn.push(done);
@@ -59,7 +66,7 @@ function setup(o: { input?: SessionDeps['input'] } = {}) {
   };
   const texts = { openFailed: (r: string) => `open ${r}`, exited: (c: number) => `exit ${c}` };
   const fire = () => timers.filter((t) => t.live).forEach((t) => ((t.live = false), t.fn()));
-  return { log, timers, drawn, deps, screen, hooks, texts, fire };
+  return { log, timers, drawn, deps, screen, hooks, texts, fire, hold, applied };
 }
 
 describe('세션 탭 컨트롤러', () => {
@@ -361,6 +368,46 @@ describe('세션 탭 컨트롤러', () => {
     release(fakeAttach().a);
     await flush();
     expect(t.log.filter((l) => l.startsWith('focus') || l.startsWith('input'))).toEqual(['focus 100x30', 'input x']);
+  });
+
+  // 잡는 결함: 다시 붙기로 받은 snapshot을 쓰기 줄에 넣자마자 입력을 풀어, 보류한 입력이 그 snapshot이 화면에 반영되기 전에 나간다.
+  it('보류한 입력은 snapshot 적용이 끝난 뒤에 나간다', async () => {
+    const t = setup();
+    const f = fakeAttach();
+    t.deps.attachSession = async () => f.a;
+    const c = new SessionController(t.deps, t.screen, { sessionId: 's1' }, t.hooks, t.texts);
+    c.layout(true, { cols: 80, rows: 24 });
+    c.start();
+    await flush();
+    t.hold.snapshots = true;
+    c.connectionLost();
+    c.input('x');
+    f.reset();
+    await flush();
+    expect(t.log.filter((l) => l.startsWith('input'))).toEqual([]);
+    t.applied.shift()!();
+    await flush();
+    expect(t.log.filter((l) => l.startsWith('input'))).toEqual(['input x']);
+  });
+
+  // 잡는 결함: 붙는 중 첫 키 뒤 다른 탭으로 옮기면(크기를 잴 수 없음) focus만 버려지고 입력이 혼자 나가 이 화면이 크기 주인이
+  // 되지 못한다.
+  it('focus를 보낼 크기가 없으면 focus와 뒤 입력을 함께 붙잡고, 다시 보이면 그 크기로 보낸다', async () => {
+    const t = setup();
+    let release!: (a: SessionAttach) => void;
+    t.deps.attachSession = () => new Promise((r) => (release = r));
+    const c = new SessionController(t.deps, t.screen, { sessionId: 's1' }, t.hooks, t.texts);
+    c.layout(true, { cols: 80, rows: 24 });
+    c.start();
+    c.keyFocus();
+    c.input('x');
+    c.layout(false, null);
+    release(fakeAttach().a);
+    await flush();
+    expect(t.log.filter((l) => l.startsWith('focus') || l.startsWith('input'))).toEqual([]);
+    c.layout(true, { cols: 120, rows: 40 });
+    await flush();
+    expect(t.log.filter((l) => l.startsWith('focus') || l.startsWith('input'))).toEqual(['focus 120x40', 'input x']);
   });
 
   // 잡는 결함: 다른 화면이 같은 세션을 보는데도(닫아도 세션이 안 끝남) 묻거나, 판정하지 못했는데 묻는다(spec/02 2.2절).

@@ -14,8 +14,8 @@ import type { AttachTarget, SessionAttach } from '../../core/link';
 
 /** xterm 쪽. 그리기 차례(쓰기 줄)는 이 뒤에 있다. */
 export interface Screen {
-  /** 새 snapshot: 앞서 넣은 출력의 해석이 끝난 뒤 지우고 PTY 크기로 맞춘 다음 그린다. */
-  snapshot(bytes: Uint8Array, cols: number, rows: number): void;
+  /** 새 snapshot: 앞서 넣은 출력의 해석이 끝난 뒤 지우고 PTY 크기로 맞춘 다음 그린다. 다 그리면 applied를 부른다(실패하면 부르지 않는다). */
+  snapshot(bytes: Uint8Array, cols: number, rows: number, applied: () => void): void;
   /** 출력을 넣는다. 해석이 끝나면 drawn을 부른다. */
   output(bytes: Uint8Array, drawn: () => void): void;
   /** 안내 한 줄(세션 출력이 아님). */
@@ -169,6 +169,7 @@ export class SessionController {
     }
     if (!this.attach || !fit || sameSize(fit, this.told)) {
       this.cancelFit();
+      this.pump();
       return;
     }
     if (this.fitTimer !== null) this.deps.clearTimeout(this.fitTimer);
@@ -176,6 +177,7 @@ export class SessionController {
       this.fitTimer = null;
       this.tellFit();
     }, FIT_NOTIFY_MS);
+    this.pump();
   }
 
   private cancelFit(): void {
@@ -400,12 +402,16 @@ export class SessionController {
     });
   }
 
+  /** 새 snapshot을 그린다. 입력은 그 snapshot이 화면에 다 반영된 뒤에 푼다(그 사이 연결이 끊기거나 새 snapshot이 오면 풀지 않는다). */
   private draw(a: { snapshot: Snapshot; cols: number; rows: number; running: boolean }): void {
     this.running = a.running;
-    this.drawn = true;
-    this.drawGen += 1;
-    this.screen.snapshot(decodeBase64(a.snapshot.dataBase64), a.cols, a.rows);
-    this.pump();
+    this.drawn = false;
+    const gen = ++this.drawGen;
+    this.screen.snapshot(decodeBase64(a.snapshot.dataBase64), a.cols, a.rows, () => {
+      if (gen !== this.drawGen || this.disposed) return;
+      this.drawn = true;
+      this.pump();
+    });
   }
 
   private gone(reason: 'not-found' | 'error'): void {
@@ -448,9 +454,8 @@ export class SessionController {
     if ('focus' in head) {
       const fit = this.fit;
       if (!fit || !this.visible) {
-        this.outbox.shift();
+        // 크기를 잴 수 없다(가려짐). focus와 뒤 입력을 함께 붙잡고, 다시 보이면(layout) 그 크기로 보낸다.
         this.sending = false;
-        this.pump();
         return;
       }
       this.told = fit;
