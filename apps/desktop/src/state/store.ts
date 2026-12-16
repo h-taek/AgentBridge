@@ -32,7 +32,7 @@ function apply(fn: (s: AppState) => AppState): void {
 
 // ─── 감싼 동작 ───
 
-export const openWorkspace = (path: string) => apply((s) => A.openWorkspace(s, path));
+export const openWorkspace = (path: string, opts?: { stay?: boolean }) => apply((s) => A.openWorkspace(s, path, opts));
 export const closeWorkspace = (path: string) => apply((s) => A.closeWorkspace(s, path));
 export const focusWorkspace = (path: string) => apply((s) => A.focusWorkspace(s, path));
 export const setSideBySide = (a: string, b: string | null) => apply((s) => A.setSideBySide(s, a, b));
@@ -64,6 +64,7 @@ export const openFileTab = (path: string, opts?: { line?: number; beside?: boole
 export const openDiffTab = (src: DiffSource, opts?: { beside?: boolean }) => apply((s) => A.openDiffTab(s, src, opts));
 export const openContext = (path: string, doc?: ContextDoc) => apply((s) => A.openContext(s, path, doc));
 export const openNewSession = (d?: { workspacePath?: string; prompt?: string }) => apply((s) => A.openNewSession(s, d));
+export const setNewSessionFolder = (path: string | null) => apply((s) => A.setNewSessionFolder(s, path));
 export const serialize = () => A.serialize(unwrap(state));
 export const findSessionTab = (sessionId: string) => A.findSessionTab(unwrap(state), sessionId);
 

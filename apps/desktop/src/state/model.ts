@@ -49,6 +49,8 @@ export interface AppState {
   /** 컨텍스트 화면이 열 문서. */
   contextTarget: ContextDoc | null;
   newSessionDraft: { workspacePath?: string; prompt?: string } | null;
+  /** 새 세션 화면이 고른 폴더(메모리에만). 없으면 초점 워크스페이스. */
+  newSessionFolder: string | null;
   rightPanel: { open: boolean; side: 'files' | 'git' | 'github'; width: number };
   left: { open: boolean; width: number };
   /** 워크스페이스 경로 → session.list 결과(메모리에만). */
@@ -76,6 +78,7 @@ export function initialState(): AppState {
     center: 'new-session',
     contextTarget: null,
     newSessionDraft: null,
+    newSessionFolder: null,
     rightPanel: { open: true, side: 'files', width: RIGHT_WIDTH },
     left: { open: true, width: LEFT_WIDTH },
     sessions: {},

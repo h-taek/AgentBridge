@@ -18,10 +18,17 @@ describe('composePrompt', () => {
 describe('resolvePick', () => {
   const rows = [row('off-model', 'off', ['low', 'high']), row('first', 'smart', ['low', 'high', 'xhigh']), row('second', undefined, ['low', 'medium'])];
 
-  // 잡는 결함: '더 많은 모델'(off)이 첫 모델로 골라져 사용자가 끈 모델로 세션이 열린다.
-  it('keeps off models out of the default and sends them only when picked', () => {
+  // 잡는 결함: 고르기 전에 첫 모델·effort를 정해 보내 하니스 자체 설정이 무시된다. 모델을 고르지 않았으면 effort를 골랐어도 보내지 않는다.
+  it('decides nothing until a model is picked', () => {
+    expect(resolvePick(rows, null, null)).toEqual({});
+    expect(resolvePick(rows, null, 'high')).toEqual({});
+    expect(resolvePick(rows, 'gone', null)).toEqual({});
+  });
+
+  // 잡는 결함: '더 많은 모델'(off)이 앞 목록에 섞이거나 골라도 쓰이지 않는다.
+  it('lists off models only under more and uses them when picked', () => {
+    expect(splitModels(rows).main.map((r) => r.id)).toEqual(['first', 'second']);
     expect(splitModels(rows).more.map((r) => r.id)).toEqual(['off-model']);
-    expect(resolvePick(rows, null, null).model?.id).toBe('first');
     expect(resolvePick(rows, 'off-model', null).model?.id).toBe('off-model');
   });
 
@@ -30,7 +37,7 @@ describe('resolvePick', () => {
     expect(resolvePick(rows, 'second', 'xhigh').effort).toBe('medium');
     expect(resolvePick(rows, 'first', 'xhigh').effort).toBe('xhigh');
     expect(resolvePick(rows, 'first', null).effort).toBe('high');
-    expect(resolvePick([row('plain', 'smart')], null, 'high')).toEqual({ model: row('plain', 'smart'), effort: undefined });
+    expect(resolvePick([row('plain', 'smart')], 'plain', 'high')).toEqual({ model: row('plain', 'smart'), effort: undefined });
   });
 });
 

@@ -156,6 +156,12 @@ function ModelMenu(props: { close: () => void }) {
   };
 
   const toggle = (kind: Sub['kind'], row: HTMLElement) => setSub((s) => (s?.kind === kind ? null : { kind, top: row.offsetTop - 4 }));
+  /** 모델을 고르기 전 상태로 돌아간다: 모델·effort를 보내지 않는다. */
+  const chooseDefault = () => {
+    setModelPick(null);
+    setEffortPick(null);
+    props.close();
+  };
   const chooseModel = (id: string) => {
     setModelPick(id);
     props.close();
@@ -182,13 +188,18 @@ function ModelMenu(props: { close: () => void }) {
       </div>
       <div class="sep" />
       <div class="hd2">{t('newSession.model.head')}</div>
+      <div class="it" onClick={chooseDefault}>
+        <span class="lb">{t('newSession.model.default')}</span>
+        <span class="rt n">
+          <Show when={!pick().model}>
+            <Icon name="check" />
+          </Show>
+        </span>
+      </div>
       <For each={split().main}>
         {(m, i) => (
           <div class="it" onClick={() => chooseModel(m.id)}>
             <span class="lb">{m.id}</span>
-            <Show when={i() === 0}>
-              <span class="dfl">{t('newSession.model.default')}</span>
-            </Show>
             <span class="rt n">
               <Show when={pick().model?.id === m.id} fallback={i() < 9 ? i() + 1 : ''}>
                 <Icon name="check" />

@@ -367,16 +367,6 @@
   font-size: 12.5px;
   color: var(--dim2);
 }
-.nsp .dfl {
-  display: inline-flex;
-  align-items: center;
-  height: 20px;
-  padding: 0 8px;
-  border-radius: 10px;
-  background: rgba(255, 255, 255, 0.07);
-  font-size: 11.5px;
-  color: var(--dim);
-}
 .nsp .sep {
   height: 1px;
   margin: 5px 10px;

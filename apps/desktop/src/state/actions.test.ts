@@ -127,6 +127,20 @@ describe('side by side', () => {
   });
 });
 
+describe('opening a workspace without leaving the new session screen', () => {
+  // 잡는 결함: 새 세션 화면이 첨부를 저장하려고 새 폴더를 열 때 가운데가 빈 탭 화면으로 바뀐다. 세션 탭이 생긴 뒤에야 탭 화면으로 간다.
+  it('keeps the screen with stay and goes to the tabs once a tab opens', () => {
+    const from = A.openNewSession(initialState());
+    const stayed = A.openWorkspace(from, '/ws/a', { stay: true });
+    expect(stayed.workspaces.map((w) => w.path)).toEqual(['/ws/a']);
+    expect(stayed.center).toBe('new-session');
+    expect(A.openWorkspace(from, '/ws/a').center).toBe('tabs');
+    const started = A.startSession(stayed, '/ws/a', { harness: 'claude', prompt: 'hi' });
+    expect(started.center).toBe('tabs');
+    expect(started.focusPath).toBe('/ws/a');
+  });
+});
+
 describe('left panel width', () => {
   // 잡는 결함: 왼쪽 패널을 끌어 264px보다 좁히거나 480px보다 넓힐 수 있다(사용량 줄이 넘치거나 가운데가 너무 좁아진다).
   // 저장된 폭이 범위 밖이면 그대로 되살린다.

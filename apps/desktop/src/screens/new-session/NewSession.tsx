@@ -7,7 +7,7 @@ import { on, request } from '../../core/client';
 import { t } from '../../i18n';
 import { toast } from '../../overlays';
 import { basename } from '../../state/actions';
-import { openNewSession, openWorkspace, setCenter, startSession, state } from '../../state/store';
+import { openNewSession, openWorkspace, setCenter, setNewSessionFolder, startSession, state } from '../../state/store';
 import { Chevron } from '../../ui/chevron';
 import { StatusDot } from '../../ui/dot';
 import { Icon } from '../../ui/icons';
@@ -53,7 +53,8 @@ function waitWorkspaceId(path: string): Promise<string | null> {
 
 const deps: SubmitDeps = {
   isOpen: (path) => state.workspaces.some((w) => w.path === path),
-  openWorkspace,
+  // 새 폴더도 세션 탭이 생길 때까지 이 화면에 남는다(실패하면 글과 파일이 그대로 있다). 열어 둔 폴더는 실패해도 닫지 않는다.
+  openWorkspace: (path) => openWorkspace(path, { stay: true }),
   workspaceId: waitWorkspaceId,
   saveAttachment: async (workspaceId, name, dataBase64) => (await request('attachment.save', { workspaceId, name, dataBase64 })).path,
   startSession,
@@ -69,6 +70,12 @@ function toBase64(file: File): Promise<string> {
     reader.onerror = () => reject(reader.error ?? new Error('read failed'));
     reader.readAsDataURL(file);
   });
+}
+
+/** 폴더를 고른다. 오른쪽 파일 패널이 고른 폴더를 따르도록 store에도 알린다. */
+function chooseFolder(path: string): void {
+  setChosenFolder(path);
+  setNewSessionFolder(path);
 }
 
 const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e));
@@ -110,7 +117,7 @@ export function NewSession() {
     if (!d) return;
     untrack(() => {
       const draft = { ...unwrap(d) };
-      if (draft.workspacePath !== undefined) setChosenFolder(draft.workspacePath);
+      if (draft.workspacePath !== undefined) chooseFolder(draft.workspacePath);
       if (draft.prompt !== undefined) setPrompt(draft.prompt);
       queueMicrotask(() => openNewSession());
     });
@@ -230,7 +237,7 @@ export function NewSession() {
             class="pick"
             title={t('newSession.folder')}
             data-probe="new-session.pick"
-            onClick={(e) => openFolderPicker(e.currentTarget.getBoundingClientRect(), setChosenFolder)}
+            onClick={(e) => openFolderPicker(e.currentTarget.getBoundingClientRect(), chooseFolder)}
           >
             <Icon name="folder" />
             <span>{folder() ? basename(folder()!) : t('newSession.folder.none')}</span>
@@ -249,7 +256,9 @@ export function NewSession() {
               {HARNESS_NAME[harness()]}
               <Show when={currentPick().model}>{(m) => ` ${m().id}`}</Show>
             </span>
-            <Show when={currentPick().effort}>{(e) => <em>{effortLabel(e())}</em>}</Show>
+            <Show when={currentPick().model} fallback={<em>{t('newSession.model.default')}</em>}>
+              <Show when={currentPick().effort}>{(e) => <em>{effortLabel(e())}</em>}</Show>
+            </Show>
             <Chevron dir="down" kind="dropdown" />
           </button>
         </div>

@@ -22,11 +22,12 @@ export interface Resolved {
 }
 
 /**
- * 사용자가 고른 모델·effort를 모델 목록에 맞춰 푼다. 고른 적이 없거나 목록에 없으면 앞 목록 첫 모델이다.
- * 고른 effort를 그 모델이 지원하지 않으면 처음 쓸 값으로 돌아간다.
+ * 사용자가 고른 모델·effort를 모델 목록에 맞춰 푼다. 모델을 고르지 않았으면(또는 목록에 없으면) 아무것도 정하지 않는다 —
+ * 세션은 모델·effort 없이 열려 하니스 자체 설정으로 돈다. 모델을 골랐을 때만 effort가 정해지고, 고른 effort를 그 모델이
+ * 지원하지 않으면 처음 쓸 값으로 돌아간다.
  */
 export function resolvePick(rows: readonly ModelRow[], modelId: string | null, effort: string | null): Resolved {
-  const model = rows.find((r) => r.id === modelId) ?? splitModels(rows).main[0];
+  const model = modelId === null ? undefined : rows.find((r) => r.id === modelId);
   if (!model) return {};
   return { model, effort: effort !== null && model.efforts.includes(effort) ? effort : defaultEffort(model.efforts) };
 }

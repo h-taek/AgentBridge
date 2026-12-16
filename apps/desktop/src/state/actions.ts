@@ -166,9 +166,14 @@ export function visibleWorkspaces(s: AppState): string[] {
 
 // ─── 워크스페이스 ───
 
-export function openWorkspace(s: AppState, path: string): AppState {
+/** `stay`면 보던 화면(center)과 초점을 옮기지 않고 목록에만 더한다(새 세션 화면이 세션을 시작하기 전에 폴더를 열 때). */
+export function openWorkspace(s: AppState, path: string, opts: { stay?: boolean } = {}): AppState {
   const n = draft(s);
   if (!findWorkspace(n, path)) n.workspaces.push(emptyWorkspace(path));
+  if (opts.stay) {
+    n.focusPath ??= path;
+    return n;
+  }
   n.focusPath = path;
   n.center = 'tabs';
   return n;
@@ -564,6 +569,14 @@ export function openNewSession(s: AppState, d?: { workspacePath?: string; prompt
   const n = draft(s);
   n.newSessionDraft = d ?? null;
   n.center = 'new-session';
+  return n;
+}
+
+/** 새 세션 화면이 고른 폴더. 오른쪽 파일 패널이 center가 new-session일 때 따른다. */
+export function setNewSessionFolder(s: AppState, path: string | null): AppState {
+  if (s.newSessionFolder === path) return s;
+  const n = draft(s);
+  n.newSessionFolder = path;
   return n;
 }
 
