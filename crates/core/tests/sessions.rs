@@ -172,6 +172,33 @@ async fn new_and_resumed_args_follow_harness_table() {
     }
 }
 
+// 잡는 결함: claude를 `--add-dir <워크스페이스 데이터 폴더>`로 띄우면서 그 폴더를 `~/.claude.json`에 신뢰로 미리 기록하지
+// 않아 새 세션마다 "새 폴더를 추가한다" 질문이 뜬다. 반대로 사용자 프로젝트 폴더(cwd)까지 신뢰로 기록한다.
+// 기대값 출처: spec/03 7.2절(늘 붙는 인자 아래 문단). 기록 규칙 자체(기존 키 보존, 이미 true면 안 씀)는 trust 단위 시험이 본다.
+#[tokio::test(flavor = "multi_thread")]
+async fn claude_launch_trusts_workspace_data_folder_only() {
+    let rig = Rig::start().await;
+    let (mut a, ws) = rig.host(true).await;
+    let ws_dir = rig.core.paths().workspace_dir(&ws);
+    let config = rig.home.path().join(".claude.json");
+    assert!(!config.exists(), "시작 전에는 신뢰 기록이 없다");
+
+    rig.create(&mut a, "claude", json!({})).await;
+    let plan = rig.pty.last_plan();
+    assert_eq!(after(&plan.args, "--add-dir"), ws_dir.to_str());
+
+    let parsed: Value = serde_json::from_str(&std::fs::read_to_string(&config).unwrap()).unwrap();
+    let projects = parsed["projects"].as_object().unwrap();
+    assert_eq!(
+        projects[ws_dir.to_str().unwrap()]["hasTrustDialogAccepted"],
+        json!(true)
+    );
+    assert!(
+        !projects.contains_key(plan.cwd.to_str().unwrap()),
+        "사용자 프로젝트 폴더는 기록하지 않는다: {projects:?}"
+    );
+}
+
 // 잡는 결함: 사용자 실행 인자가 우리 인자 뒤에 붙거나 금지 인자가 빠지지 않거나 뺀 것을 알리지 않는다. agy를 첫 프롬프트와
 // 함께 띄울 때 `--remote-control`을 기동 인자에 남기거나 첫 턴 시작 뒤 넣지 않는다.
 #[tokio::test(flavor = "multi_thread")]

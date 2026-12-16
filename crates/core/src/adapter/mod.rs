@@ -176,6 +176,13 @@ pub async fn plan(
             storage_root: core.paths().root(),
         },
     );
+    // claude는 `--add-dir`로 넘기는 워크스페이스 데이터 폴더를 처음 보면 세션마다 추가 여부를 묻는다. 미리 신뢰로 기록한다.
+    // 사용자 프로젝트 폴더(cwd)는 기록하지 않는다. 실패해도 로그만 남기고 띄운다(spec/03 7.2절).
+    if harness == Harness::Claude
+        && let Err(e) = crate::trust::trust_claude_folder(core.home(), &ws_dir)
+    {
+        tracing::warn!(path = %ws_dir.display(), "claude 워크스페이스 폴더 신뢰 선점 실패: {e}");
+    }
     let mut agy_csrf_token = None;
     if harness == Harness::Agy {
         let token = uuid::Uuid::new_v4().to_string();
