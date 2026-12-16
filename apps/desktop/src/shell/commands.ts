@@ -70,7 +70,7 @@ registerCommand({
   titleKey: 'shell.cmd.closeWorkspace',
   descKey: 'shell.cmd.closeWorkspace.desc',
   keybinding: 'Shift+Cmd+W',
-  when: () => focused() !== undefined && state.center !== 'settings',
+  when: () => focused() !== undefined,
   run: () => void requestCloseWorkspaces([state.focusPath!]),
 });
 

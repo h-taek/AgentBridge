@@ -8,7 +8,7 @@ import { runCommand } from '../commands/registry';
 import { t } from '../i18n';
 import { confirm, openMenu, toast } from '../overlays';
 import { findSessionTab } from '../state/actions';
-import { openContext, openNewSession, openSessionTab, refreshSessions, setCenter, setLeft, state, errorText } from '../state/store';
+import { openContext, openNewSession, openSessionTab, refreshSessions, resizeLeft, setCenter, setLeft, state, errorText } from '../state/store';
 import { Chevron } from '../ui/chevron';
 import { StatusDot } from '../ui/dot';
 import { Icon } from '../ui/icons';
@@ -45,7 +45,7 @@ export function LeftPanel() {
   const startResize = (e: PointerEvent) => {
     const start = e.clientX;
     const width = state.left.width;
-    dragWithPointer(e, (ev) => setLeft({ width: width + (ev.clientX - start) }));
+    dragWithPointer(e, (ev) => resizeLeft(width + (ev.clientX - start)));
   };
   return (
     <aside class="side" style={{ width: `${state.left.width}px` }} data-probe="shell.left">
@@ -121,27 +121,16 @@ function WorkspaceSessions(props: { path: string }) {
   const items = (): SessionListItem[] => state.sessions[props.path] ?? [];
   const entries = createMemo(() => toEntries(items()));
   const rows = createMemo(() => buildRows(entries(), showAll(), expanded()));
-  // 이름을 고치는 동안에는 그 줄을 목록 재배치·6개 제한에서 빼지 않는다: 시작 때의 줄 순서를 고정하고(사라진 줄은 빼고
-  // 새 줄은 뒤에 붙인다), 고치는 줄이 목록에서 빠지면 마지막에 알던 모양으로 남긴다.
+  // 이름을 고치는 동안에는 보이는 줄의 순서·자리를 통째로 얼린다(목록에서 빠진 줄도 마지막 모양으로 자리를 지키고, 새 줄은
+  // 붙이지 않는다). 줄 내용(상태 점·시간)은 목록에 남아 있으면 최신을 쓴다. 편집이 끝나면 최신 목록을 보인다.
   const [frozen, setFrozen] = createSignal<{ id: string; keys: string[]; rows: Map<string, Row> } | null>(null);
   const byKey = createMemo(() => {
-    const map = new Map(rows().map((r) => [rowKey(r), r]));
+    const live = new Map(rows().map((r) => [rowKey(r), r]));
     const f = frozen();
-    if (f) for (const [k, r] of f.rows) if (!map.has(k) && r.type !== 'more' && r.entry.sessionId === f.id) map.set(k, r);
-    return map;
+    if (!f) return live;
+    return new Map(f.keys.map((k) => [k, live.get(k) ?? f.rows.get(k)!]));
   });
-  const keys = createMemo(
-    () => {
-      const now = rows().map(rowKey);
-      const f = frozen();
-      if (!f) return now;
-      const map = byKey();
-      const kept = f.keys.filter((k) => map.has(k));
-      return [...kept, ...now.filter((k) => !kept.includes(k))];
-    },
-    undefined,
-    { equals: samePaths },
-  );
+  const keys = createMemo(() => frozen()?.keys ?? rows().map(rowKey), undefined, { equals: samePaths });
   const rename = (r: { id: string; text: string } | null) => {
     if (r && frozen()?.id !== r.id) setFrozen({ id: r.id, keys: keys(), rows: new Map(byKey()) });
     if (!r) setFrozen(null);

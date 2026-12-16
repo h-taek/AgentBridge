@@ -4,7 +4,7 @@ import { For, Show } from 'solid-js';
 import { Dynamic } from 'solid-js/web';
 import { t } from '../i18n';
 import { sessionIdOf } from '../state/actions';
-import { setRightPanel, state } from '../state/store';
+import { resizeRight, setRightPanel, state } from '../state/store';
 import { getPanel, type PanelId } from '../panels/registry';
 import { Icon } from '../ui/icons';
 import { dragWithPointer } from './drag';
@@ -32,7 +32,7 @@ export function RightPanel() {
   const startResize = (e: PointerEvent) => {
     const start = e.clientX;
     const width = state.rightPanel.width;
-    dragWithPointer(e, (ev) => setRightPanel({ width: width + (start - ev.clientX) }));
+    dragWithPointer(e, (ev) => resizeRight(width + (start - ev.clientX)));
   };
   return (
     <aside class="right" style={{ width: `${state.rightPanel.width}px` }} data-probe="shell.right">

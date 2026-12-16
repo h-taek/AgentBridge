@@ -71,7 +71,8 @@ describe('session list', () => {
   });
 
   // 잡는 결함: 이름을 고치는 줄이 목록 갱신으로 다른 자리로 옮겨 가거나 6개 제한 밖으로 밀려 사라져, 입력과 초점을 잃는다.
-  it('keeps the row being renamed in place and focused while the list reorders', async () => {
+  // 세션 둘이 위로 올라오면 앞줄이 빠져 입력 줄이 당겨지고 새 줄이 '더 보기' 아래에 붙는다. 편집이 끝나면 최신 목록이 아니다.
+  it('freezes the visible rows while a row is renamed and shows the latest list after', async () => {
     vi.resetModules();
     list = Array.from({ length: 7 }, (_, i) => item(i + 1));
     const store = await import('../state/store');
@@ -83,23 +84,29 @@ describe('session list', () => {
     store.openWorkspace('/ws');
     await flush();
     await flush();
-    const order = () => [...root.querySelectorAll<HTMLElement>('[data-probe="shell.left.session"]')].map((r) => r.dataset.session);
+    const order = () =>
+      [...root.querySelectorAll<HTMLElement>('.list .row')].map((r) => r.dataset.session ?? (r.classList.contains('morer') ? 'more' : '?'));
     // 맨 아래(여섯째) 줄 s2를 고친다. 최근 대화 순이라 s7..s2가 보인다.
-    expect(order()).toEqual(['s7', 's6', 's5', 's4', 's3', 's2']);
+    const shown = ['s7', 's6', 's5', 's4', 's3', 's2', 'more'];
+    expect(order()).toEqual(shown);
     root.querySelector<HTMLElement>('[data-session="s2"]')!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
     await flush();
     await flush();
     const input = root.querySelector<HTMLInputElement>('[data-session="s2"] input.rename')!;
     expect(document.activeElement).toBe(input);
 
-    // s1이 방금 대화해 맨 위로 오면 s2는 일곱째가 되어 6개 밖으로 밀린다.
-    list = [...Array.from({ length: 7 }, (_, i) => item(i + 1)).slice(1), item(1, 'idle', '2026-12-31T00:00:00Z')];
+    // s1과 새 세션 s8이 방금 대화해 맨 위로 온다. 최신 목록의 여섯 줄은 s8 s1 s7 s6 s5 s4다.
+    list = [...Array.from({ length: 7 }, (_, i) => item(i + 1)).slice(1), item(1, 'idle', '2026-12-30T00:00:00Z'), item(8, 'idle', '2026-12-31T00:00:00Z')];
     await store.refreshSessions('/ws');
     await flush();
 
-    expect(order().indexOf('s2')).toBe(5);
+    expect(order()).toEqual(shown);
     expect(root.querySelector('[data-session="s2"] input.rename')).toBe(input);
     expect(document.activeElement).toBe(input);
+
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    await flush();
+    expect(order()).toEqual(['s8', 's1', 's7', 's6', 's5', 's4', 'more']);
     dispose();
   });
 
@@ -131,6 +138,7 @@ describe('session list', () => {
   // 잡는 결함: 왼쪽 패널 오른쪽 가장자리를 끌어도 폭이 바뀌지 않는다(폭이 CSS에 고정).
   it('resizes from its right edge', async () => {
     vi.resetModules();
+    Object.defineProperty(window, 'innerWidth', { value: 1400, configurable: true });
     list = [];
     const store = await import('../state/store');
     const { render } = await import('solid-js/web');
@@ -147,6 +155,16 @@ describe('session list', () => {
     handle!.dispatchEvent(new MouseEvent('pointermove', { clientX: 900 }));
     expect(store.state.left.width).toBe(480);
     handle!.dispatchEvent(new MouseEvent('pointerup'));
+
+    // 창이 1100px이고 오른쪽이 300이면 왼쪽은 400까지만 넓어진다(가운데 최소 400). 줄이는 것은 지금 끄는 왼쪽이다.
+    store.setRightPanel({ open: true, width: 300 });
+    store.setLeft({ width: 264 });
+    Object.defineProperty(window, 'innerWidth', { value: 1100, configurable: true });
+    handle!.dispatchEvent(new MouseEvent('pointerdown', { clientX: 264, bubbles: true, cancelable: true }));
+    handle!.dispatchEvent(new MouseEvent('pointermove', { clientX: 900 }));
+    expect([store.state.left.width, store.state.rightPanel.width]).toEqual([400, 300]);
+    handle!.dispatchEvent(new MouseEvent('pointerup'));
+    Object.defineProperty(window, 'innerWidth', { value: 1024, configurable: true });
     dispose();
   });
 });

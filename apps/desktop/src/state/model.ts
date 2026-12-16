@@ -62,6 +62,8 @@ export const LEFT_WIDTH = 264;
 /** 왼쪽 패널 폭(가장자리 끌기)의 범위. 최소는 기본 폭이다(사용량 줄이 들어가는 폭). */
 export const LEFT_MIN_WIDTH = 264;
 export const LEFT_MAX_WIDTH = 480;
+/** 양옆 패널을 열어도 가운데에 남기는 최소 폭. */
+export const CENTER_MIN_WIDTH = 400;
 export const RIGHT_WIDTH = 256;
 export const RIGHT_MIN_WIDTH = 200;
 export const RIGHT_MAX_WIDTH = 640;

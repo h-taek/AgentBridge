@@ -9,6 +9,7 @@
 import type { HostWorkspacesSetResult, SessionListItem } from '@agentbridge/ui/protocol';
 import { getTabKind } from '../tabs/registry';
 import {
+  CENTER_MIN_WIDTH,
   LEFT_MAX_WIDTH,
   LEFT_MIN_WIDTH,
   RIGHT_MAX_WIDTH,
@@ -430,6 +431,30 @@ export function setLeft(s: AppState, patch: Partial<AppState['left']>): AppState
   const n = draft(s);
   Object.assign(n.left, patch);
   n.left.width = clampLeft(n.left.width);
+  return n;
+}
+
+/**
+ * 창 폭 안에 양옆 패널과 가운데 최소 폭(400)이 들게 패널 폭을 줄인다. 넘치면 지금 끄는 쪽(dragging)을 먼저, 그다음 오른쪽,
+ * 왼쪽 순으로 각자 최소값까지 줄인다. 닫힌 패널은 셈에 넣지 않는다.
+ */
+export function fitPanels(s: AppState, windowWidth: number, dragging?: 'left' | 'right'): AppState {
+  const used = (s.left.open ? s.left.width : 0) + (s.rightPanel.open ? s.rightPanel.width : 0);
+  let over = used + CENTER_MIN_WIDTH - windowWidth;
+  if (over <= 0) return s;
+  const n = draft(s);
+  const cut = (side: 'left' | 'right') => {
+    if (over <= 0) return;
+    const panel = side === 'left' ? n.left : n.rightPanel;
+    if (!panel.open) return;
+    const d = Math.min(over, panel.width - (side === 'left' ? LEFT_MIN_WIDTH : RIGHT_MIN_WIDTH));
+    if (d <= 0) return;
+    panel.width -= d;
+    over -= d;
+  };
+  if (dragging) cut(dragging);
+  cut('right');
+  cut('left');
   return n;
 }
 

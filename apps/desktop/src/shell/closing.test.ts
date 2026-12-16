@@ -4,6 +4,7 @@ import type { HostWorkspacesSetResult } from '@agentbridge/ui/protocol';
 
 const setWorkspaces = vi.fn<(paths: string[]) => Promise<HostWorkspacesSetResult>>();
 const readyHandlers: ((e: { reconnected: boolean }) => void)[] = [];
+const workspaceHandlers: ((r: HostWorkspacesSetResult) => void)[] = [];
 const settings = { confirmClose: true };
 const confirmCalls: unknown[] = [];
 let answer: string | null = 'close';
@@ -16,7 +17,10 @@ vi.mock('../core/client', () => ({
     readyHandlers.push(fn);
     return () => {};
   },
-  onWorkspaces: () => () => {},
+  onWorkspaces: (fn: (r: HostWorkspacesSetResult) => void) => {
+    workspaceHandlers.push(fn);
+    return () => {};
+  },
 }));
 vi.mock('../app_store/api', () => ({
   readAppSettings: async () => ({ ...settings }),
@@ -24,6 +28,7 @@ vi.mock('../app_store/api', () => ({
   writeWindowState: async () => {},
 }));
 vi.mock('../overlays', () => ({
+  overlayState: { dialog: () => null, menu: () => null },
   toast: vi.fn(async () => null),
   confirm: vi.fn(async (o: unknown) => {
     confirmCalls.push(o);
@@ -59,6 +64,7 @@ beforeEach(() => {
   }));
   confirmCalls.length = 0;
   readyHandlers.length = 0;
+  workspaceHandlers.length = 0;
   answer = 'close';
   settings.confirmClose = true;
 });
@@ -107,6 +113,29 @@ describe('workspace list', () => {
     answers[1].fail(new Error('timeout'));
     await flush();
     expect(store.state.workspaces.map((w) => w.path)).toEqual(['/ws/a']);
+  });
+
+  // 잡는 결함: 채널(onWorkspaces)로 늦게 온 앞 목록의 답이 확인 목록을 뒤로 돌려, 그 뒤 전송이 실패하면 이미 확인된 B까지 되돌린다.
+  it('ignores an older answer that arrives through the workspaces channel', async () => {
+    const { store } = await fresh();
+    store.connectStore();
+    const answers: { ok: (r: HostWorkspacesSetResult) => void; fail: (e: Error) => void }[] = [];
+    setWorkspaces.mockImplementation(() => new Promise((ok, fail) => answers.push({ ok, fail })));
+    store.openWorkspace('/ws/a');
+    store.openWorkspace('/ws/b');
+    await flush();
+    const ab = { workspaces: [{ path: '/ws/a', workspaceId: 'id:/ws/a' }, { path: '/ws/b', workspaceId: 'id:/ws/b' }] };
+    answers[1].ok(ab);
+    answers[0].ok(ab);
+    await flush();
+    // 앞 목록 [a]의 답이 채널로 늦게 온다.
+    workspaceHandlers.forEach((fn) => fn({ workspaces: [{ path: '/ws/a', workspaceId: 'id:/ws/a' }] }));
+    await flush();
+    store.openWorkspace('/ws/c');
+    await flush();
+    answers[2].fail(new Error('timeout'));
+    await flush();
+    expect(store.state.workspaces.map((w) => w.path)).toEqual(['/ws/a', '/ws/b']);
   });
 
   // 잡는 결함: 확인된 폴더를 닫는 전송이 실패하면 화면에서만 사라지고 core는 계속 그 워크스페이스를 연 것으로 안다.
@@ -170,6 +199,58 @@ describe('closing several tabs', () => {
     expect(await actions.requestCloseTabs(['s2', 's3'])).toBe(true);
     expect(confirmCalls).toHaveLength(0);
     expect(openTabIds(store)).toEqual([]);
+  });
+});
+
+describe('closing the workspace from the settings screen', () => {
+  // 잡는 결함: 설정 화면에서 ⇧⌘W가 아무 일도 안 한다. 마지막 워크스페이스를 닫으면 새 세션 화면으로 가야 한다(spec/02 6.2절).
+  it('closes the last workspace with Shift+Cmd+W and shows the new session screen', async () => {
+    const { store } = await fresh();
+    const { listenKeybindings } = await import('../commands/registry');
+    await import('./commands');
+    const off = listenKeybindings();
+    store.openWorkspace('/ws/a');
+    store.setCenter('settings');
+    await flush();
+    window.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyW', key: 'W', shiftKey: true, metaKey: true, bubbles: true, cancelable: true }));
+    await flush();
+    await flush();
+    expect(store.state.workspaces).toEqual([]);
+    expect(store.state.center).toBe('new-session');
+    off();
+  });
+});
+
+describe('panel widths', () => {
+  // 잡는 결함: 창이 960px인데 왼쪽 480·오른쪽 500을 되살리거나, 창을 줄여도 패널 폭이 그대로라 가운데가 0px이 된다.
+  // 끄는 쪽이 아니면 오른쪽부터(최소 200까지), 그다음 왼쪽(최소 264까지) 줄여 가운데 400px을 남긴다.
+  it('leaves the center at least 400px on restore and on window resize', async () => {
+    const width = (w: number) => Object.defineProperty(window, 'innerWidth', { value: w, configurable: true });
+    vi.resetModules();
+    const api = await import('../app_store/api');
+    const saved = (left: number, right: number) => ({
+      format: 1,
+      workspaces: [],
+      rightPanel: { open: true, side: 'files', width: right },
+      left: { open: true, width: left },
+    });
+    vi.spyOn(api, 'readAppSettings').mockResolvedValue({ restoreWindow: true } as never);
+    vi.spyOn(api, 'readWindowState').mockResolvedValue(saved(480, 500));
+    const store = await import('../state/store');
+    store.connectStore();
+    width(960);
+    await store.restoreWindow();
+    // 960 - 400 = 560: 오른쪽을 최소 200으로, 남는 360이 왼쪽이다.
+    expect([store.state.left.width, store.state.rightPanel.width]).toEqual([360, 200]);
+
+    width(1400);
+    store.setRightPanel({ width: 500 });
+    store.setLeft({ width: 480 });
+    width(1300);
+    window.dispatchEvent(new Event('resize'));
+    // 넘친 80을 오른쪽에서 줄인다.
+    expect([store.state.left.width, store.state.rightPanel.width]).toEqual([480, 420]);
+    width(1024);
   });
 });
 

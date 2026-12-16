@@ -50,8 +50,13 @@ export const dropTab = (tabId: string, groupId: string, zone: 'center' | 'right'
   apply((s) => A.dropTab(s, tabId, groupId, zone));
 export const resizeLayout = (path: string, at: number[], sizes: number[]) => apply((s) => A.resizeLayout(s, path, at, sizes));
 export const setCenter = (center: Center) => apply((s) => A.setCenter(s, center));
-export const setRightPanel = (patch: Partial<AppState['rightPanel']>) => apply((s) => A.setRightPanel(s, patch));
-export const setLeft = (patch: Partial<AppState['left']>) => apply((s) => A.setLeft(s, patch));
+/** 패널 폭을 창 폭에 맞춘다(가운데 최소 400, A.fitPanels). */
+const fit = (s: AppState, dragging?: 'left' | 'right') => A.fitPanels(s, window.innerWidth, dragging);
+export const setRightPanel = (patch: Partial<AppState['rightPanel']>) => apply((s) => fit(A.setRightPanel(s, patch)));
+export const setLeft = (patch: Partial<AppState['left']>) => apply((s) => fit(A.setLeft(s, patch)));
+/** 가장자리 끌기. 넘치면 끄는 쪽을 줄인다. */
+export const resizeLeft = (width: number) => apply((s) => fit(A.setLeft(s, { width }), 'left'));
+export const resizeRight = (width: number) => apply((s) => fit(A.setRightPanel(s, { width }), 'right'));
 export const startSession = (workspacePath: string, pending: PendingSession) =>
   apply((s) => A.startSession(s, workspacePath, pending));
 export const openFileTab = (path: string, opts?: { line?: number; beside?: boolean }) =>
@@ -83,27 +88,44 @@ let confirmed: string[] = [];
 /** 보낸 차례와, 답(또는 실패)을 반영한 마지막 차례. 늦게 온 앞 차례의 답은 버린다. */
 let syncSeq = 0;
 let settledSeq = 0;
+/** 반영하지 않은 차례마다 보낸 목록(경로를 정렬해 이은 글). 채널로 온 답의 차례를 찾는 데 쓴다. */
+const sentLists = new Map<number, string>();
 /** 마지막 전송이 core에 닿지 못했다. 다시 붙으면 지금 목록을 다시 보낸다(다음 전송은 어차피 지금 목록을 보낸다). */
 let unsent = false;
+
+const listKey = (paths: string[]) => [...paths].sort().join('\n');
+
+/** 차례 seq의 결과를 반영한다. 이미 더 늦은 차례를 반영했으면 버린다. */
+function settle(seq: number, outcome: { result: HostWorkspacesSetResult } | { error: unknown }): void {
+  if (seq < settledSeq) return;
+  settledSeq = seq;
+  for (const k of sentLists.keys()) if (k < seq) sentLists.delete(k);
+  if ('result' in outcome) {
+    if (seq === syncSeq) unsent = false;
+    applyIds(outcome.result);
+  } else if (seq === syncSeq) {
+    // 뒤에 보낸 목록이 있으면 그 답이 정한다.
+    rollBack(errorText(outcome.error));
+  }
+}
 
 /** 지금 목록을 core에 알린다. 백엔드가 하나씩 보내고 마지막 목록만 남기므로 여기서는 부르기만 한다. */
 function syncWorkspaces(): Promise<void> {
   const paths = state.workspaces.map((w) => w.path);
   const seq = ++syncSeq;
+  sentLists.set(seq, listKey(paths));
   return setWorkspaces(paths).then(
-    (result) => {
-      if (seq < settledSeq) return;
-      settledSeq = seq;
-      if (seq === syncSeq) unsent = false;
-      applyIds(result);
-    },
-    (e: unknown) => {
-      if (seq < settledSeq) return;
-      settledSeq = seq;
-      // 뒤에 보낸 목록이 있으면 그 답이 정한다.
-      if (seq === syncSeq) rollBack(errorText(e));
-    },
+    (result) => settle(seq, { result }),
+    (error: unknown) => settle(seq, { error }),
   );
+}
+
+/** 채널(onWorkspaces)로 온 답: 같은 목록을 보낸 가장 늦은 차례의 답으로 친다. 그런 차례가 없으면(이미 지난 목록) 버린다. */
+function onChannelAnswer(result: HostWorkspacesSetResult): void {
+  const key = listKey(result.workspaces.map((r) => r.path));
+  let seq = 0;
+  for (const [k, v] of sentLists) if (v === key && k > seq) seq = k;
+  if (seq > 0) settle(seq, { result });
 }
 
 /**
@@ -193,7 +215,7 @@ export async function restoreWindow(): Promise<void> {
     const settings = await readAppSettings();
     if (settings.restoreWindow) {
       const saved = await readWindowState();
-      if (saved) setState(reconcile(A.restore(saved), { key: 'id', merge: true }));
+      if (saved) setState(reconcile(fit(A.restore(saved)), { key: 'id', merge: true }));
     }
     confirmed = state.workspaces.map((w) => w.path);
   } catch {
@@ -203,16 +225,22 @@ export async function restoreWindow(): Promise<void> {
   void syncWorkspaces();
 }
 
+/** 창이 좁아지면 패널 폭을 다시 맞춘다. */
+function fitToWindow(): void {
+  apply((s) => fit(s));
+}
+
 /** core 이벤트 구독. 공통 틀이 한 번 부른다. */
 export function connectStore(): () => void {
   return createRoot((dispose) => {
+    window.addEventListener('resize', fitToWindow);
     const offs = [
       on('sessions.changed', (p) => {
         const w = state.workspaces.find((x) => x.workspaceId === p.workspaceId);
         if (w) void refreshSessions(w.path);
       }),
       // 다시 붙으면 목록을 새로 받는다(백엔드가 마지막 워크스페이스 목록을 다시 보내고 그 답이 onWorkspaces로 온다).
-      onWorkspaces((r) => applyIds(r)),
+      onWorkspaces((r) => onChannelAnswer(r)),
       onReady(({ reconnected }) => {
         if (!reconnected) return;
         if (unsent) void syncWorkspaces();
@@ -220,6 +248,7 @@ export function connectStore(): () => void {
       }),
     ];
     return () => {
+      window.removeEventListener('resize', fitToWindow);
       offs.forEach((off) => off());
       dispose();
     };
