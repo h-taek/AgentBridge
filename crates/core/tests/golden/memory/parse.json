@@ -1,0 +1,128 @@
+[
+  {
+    "raw": "---\nname: a\ndescription: d\nmetadata:\n  type: user\n---\n\nbody\n",
+    "parsed": {
+      "name": "a",
+      "description": "d",
+      "type": "user",
+      "pinned": false,
+      "body": "body"
+    }
+  },
+  {
+    "raw": "﻿---\r\nname: crlf\r\ndescription: 콜론: 포함\r\nmetadata:\r\n  type: feedback\r\n  pinned: true\r\n---\r\n\r\n본문\r\n",
+    "parsed": {
+      "name": "crlf",
+      "description": "콜론: 포함",
+      "type": "feedback",
+      "pinned": true,
+      "body": "본문"
+    }
+  },
+  {
+    "raw": "---\nname: no-body\ndescription:\nmetadata:\n  type: project\n---",
+    "parsed": {
+      "name": "no-body",
+      "description": "",
+      "type": "project",
+      "pinned": false,
+      "body": ""
+    }
+  },
+  {
+    "raw": "---\nname: a\nmetadata:\n  type: reference\n  pinned: yes\n---\nx",
+    "parsed": {
+      "name": "a",
+      "description": "",
+      "type": "reference",
+      "pinned": false,
+      "body": "x"
+    }
+  },
+  {
+    "raw": "---\nname: a\nmetadata:\n  type: other\n---\nx",
+    "parsed": null
+  },
+  {
+    "raw": "---\ndescription: no name\nmetadata:\n  type: user\n---\nx",
+    "parsed": null
+  },
+  {
+    "raw": "---\nname: a\n  type: user\n---\nx",
+    "parsed": null
+  },
+  {
+    "raw": "---\nname: a\nmetadata:\n  type: user\n----\nx",
+    "parsed": null
+  },
+  {
+    "raw": "---\nname: a\nmetadata:\n  type: user\n---trailing\n---\nbody",
+    "parsed": {
+      "name": "a",
+      "description": "",
+      "type": "user",
+      "pinned": false,
+      "body": "body"
+    }
+  },
+  {
+    "raw": "---\nname:   spaced  \ndescription:\tdesc\t\nmetadata:\n\ttype: user\n---\n  \n  body  \n\n",
+    "parsed": {
+      "name": "spaced",
+      "description": "desc",
+      "type": "user",
+      "pinned": false,
+      "body": "body"
+    }
+  },
+  {
+    "raw": "---\nname: a\nmetadata:\n  type: user\n  pinned: true\nother:\n  pinned: true\n---\n",
+    "parsed": {
+      "name": "a",
+      "description": "",
+      "type": "user",
+      "pinned": true,
+      "body": ""
+    }
+  },
+  {
+    "raw": "---\nname: a b\nmetadata:\n  type: user\n---\n",
+    "parsed": null
+  },
+  {
+    "raw": "---\nname: ab\nmetadata:\n  type: user\n---\n",
+    "parsed": {
+      "name": "ab",
+      "description": "",
+      "type": "user",
+      "pinned": false,
+      "body": ""
+    }
+  },
+  {
+    "raw": "---\nname: a\rb\nmetadata:\n  type: user\n---\n",
+    "parsed": null
+  },
+  {
+    "raw": "---\nNAME_x: a\nname: real\nmetadata:\n  type: user\n---\n",
+    "parsed": {
+      "name": "real",
+      "description": "",
+      "type": "user",
+      "pinned": false,
+      "body": ""
+    }
+  },
+  {
+    "raw": "# 제목\n\n## Summary\n\n요약\n",
+    "parsed": null
+  },
+  {
+    "raw": "",
+    "parsed": null
+  },
+  {
+    "raw": "---\n\n---\n",
+    "parsed": null
+  }
+]

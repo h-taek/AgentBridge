@@ -1,15 +1,11 @@
 import * as vscode from 'vscode';
 import { randomBytes } from 'crypto';
-import { promises as fs } from 'fs';
+import type { Ir } from '@agentbridge/ui/protocol';
+import type { CoreApi } from '../core/coreApi';
+import { CoreRequestError } from '../core/coreClient';
 import * as output from '../log/output';
-import * as workspaceStore from '../core/workspaceStore';
-import { whenWorkspaceReady } from '../core/workspaceReady';
-import { readIR } from '@agentbridge/core';
-import { readAllTurns, listArchives } from '../core/turnsStore';
-import { runManualCompaction, resetMemory } from '../core/compactionScheduler';
-import { getHookDisabledReasons } from '../core/hookStatusStore';
-import type { CliKind, IR } from '../shared/types';
-import { collapseCommand } from './memoryPanelModel';
+import type { CliKind } from '../shared/types';
+import { collapseCommand, toArchiveCard, toHookBadgeItems } from './memoryPanelModel';
 import type { ProfileSection } from './profilePanel';
 
 // 탭 선택과 접힌 섹션 목록이 사는 자리.
@@ -27,9 +23,24 @@ export class MemoryPanelProvider implements vscode.WebviewViewProvider {
   // 열리게 하려면 접기를 우리가 쥐어야 한다. VS Code는 뷰를 접는 API를 주지 않는다.
   private readonly profile: ProfileSection;
 
-  constructor(storage: vscode.Memento, profile: ProfileSection) {
+  constructor(storage: vscode.Memento, profile: ProfileSection, private readonly api: CoreApi) {
     this.storage = storage;
     this.profile = profile;
+  }
+
+  /** core 이벤트를 받아 다시 그리게 이어 붙인다. 훅 꺼짐 표시는 context.get의 hooks로 오므로 hooks.changed도 같은 길이다. */
+  subscribe(): vscode.Disposable[] {
+    return [
+      this.api.on('context.changed', ({ workspaceId }) => {
+        if (workspaceId === this.api.workspace()?.workspaceId) void this.sendIR();
+      }),
+      this.api.on('hooks.changed', () => void this.sendIR()),
+      this.api.on('memory.changed', () => this.profile.refresh()),
+      this.api.onConnected(() => {
+        void this.sendIR();
+        this.profile.refresh();
+      }),
+    ];
   }
 
   private readUiState(): { tab: string; collapsed: string[]; ltmOpen: boolean } {
@@ -77,55 +88,34 @@ export class MemoryPanelProvider implements vscode.WebviewViewProvider {
     webviewView.onDidChangeVisibility(() => {
       if (webviewView.visible) void this.sendIR();
     });
-  }
-
-  notifyIRUpdated(): void {
-    output.log(`memoryPanel: notifyIRUpdated called (view=${!!this.view})`);
-    void this.sendIR();
-  }
-
-  private async getWorkspaceId(): Promise<string | null> {
-    const folderUri = vscode.workspace.workspaceFolders?.[0]?.uri;
-    if (!folderUri) return null;
-    await whenWorkspaceReady(); // 이어받기보다 먼저 새 워크스페이스를 만들지 않는다
-    return workspaceStore.getOrCreateWorkspaceId(folderUri.fsPath);
-  }
-
-  private async loadIR(workspaceId: string): Promise<IR | null> {
-    // core readIR로 위임 — 손상(meta 누락) ir.json 방어 검증을 core와 공유 (V-14).
-    return readIR(workspaceStore.getWorkspacePath(workspaceId));
+    webviewView.onDidDispose(() => {
+      this.profile.detach(webviewView);
+      if (this.view === webviewView) this.view = undefined;
+    });
   }
 
   private async sendIR(): Promise<void> {
-    const wid = await this.getWorkspaceId();
-    if (!wid) {
+    const workspaceId = this.api.workspace()?.workspaceId;
+    if (!workspaceId) {
       this.postMessage({ type: 'ir:data', ir: null, turns: [], archives: [], ui: this.readUiState() });
       return;
     }
-    const [ir, turns, allArchives] = await Promise.all([this.loadIR(wid), readAllTurns(wid), listArchives(wid)]);
-
-    let displayIR = ir;
-    let archives = allArchives;
-    if (!displayIR && allArchives.length > 0) {
-      const latest = allArchives[0];
-      try {
-        const raw = await fs.readFile(latest.archivePath, 'utf8');
-        const firstLine = raw.split('\n')[0];
-        const meta = JSON.parse(firstLine) as { ir?: IR };
-        if (meta.ir) displayIR = meta.ir as IR;
-      } catch { /* fall through */ }
-      archives = allArchives.slice(1);
+    let ctx;
+    try {
+      ctx = await this.api.context.get({ workspaceId });
+    } catch (err) {
+      output.warn(`memoryPanel: context.get failed — ${err instanceof Error ? err.message : String(err)}`);
+      return;
     }
-
-    const hookDisabled = getHookDisabledReasons(wid);
-    output.log(`memoryPanel: sendIR — wid=${wid}, turnCount=${turns.length}, hasIR=${!!displayIR}, archives=${archives.length}, hookDisabled=${hookDisabled.length}, hasView=${!!this.view}`);
+    // IR이 없어 최신 스냅샷의 IR을 보이는 경우, 그 스냅샷은 '이전 스냅샷' 목록에서 뺀다.
+    const snapshots = ctx.irSource === 'snapshot' ? ctx.snapshots.slice(1) : ctx.snapshots;
     this.postMessage({
       type: 'ir:data',
-      ir: displayIR ? withCommandHeads(displayIR) : null,
-      // 개수만 보내던 것을 본문까지 보낸다 (0.5.0 B-10). 최신이 위로 온다.
-      turns: turns.slice().reverse(),
-      archives,
-      hookDisabled,
+      ir: ctx.ir ? withCommandHeads(ctx.ir) : null,
+      // core가 최신이 앞이 되게 준다.
+      turns: ctx.turns,
+      archives: snapshots.map(toArchiveCard),
+      hookDisabled: toHookBadgeItems(ctx.hooks),
       ui: this.readUiState(),
     });
   }
@@ -139,36 +129,40 @@ export class MemoryPanelProvider implements vscode.WebviewViewProvider {
   }
 
   private async handleRefine(): Promise<void> {
-    const wid = await this.getWorkspaceId();
-    if (!wid) {
+    const workspaceId = this.api.workspace()?.workspaceId;
+    if (!workspaceId) {
       vscode.window.showWarningMessage(vscode.l10n.t('AgentBridge: No workspace open.'));
       return;
     }
 
-    const folderUri = vscode.workspace.workspaceFolders?.[0]?.uri;
-    const workspacePath = folderUri?.fsPath ?? '';
-
-    // activeModel은 직전 IR의 lastModel 기준(없으면 claude). 정제 파이프라인 본체
-    // (inFlight/disk lock · refine · IR write · 2-phase archive · ir:updated emit)는
-    // core runManual이 담당 — 자동 compaction과 동일 경로로 통일, 호스트 중복 제거 (V-13).
-    const currentIR = await this.loadIR(wid);
-    const activeModel: CliKind = (currentIR?.meta.lastModel as CliKind) ?? 'claude';
-
     this.postMessage({ type: 'ir:refining', active: true });
+    const startedAt = Date.now();
+    let timedOut = false;
     try {
-      const result = await runManualCompaction(wid, activeModel, workspacePath, 60_000);
-      if (result.ok) {
-        vscode.window.showInformationMessage(vscode.l10n.t('AgentBridge: Refined ({0}ms)', result.durationMs));
-      } else {
-        vscode.window.showWarningMessage(vscode.l10n.t('AgentBridge: Refine failed — {0}', result.error ?? vscode.l10n.t('unknown error')));
+      // 요약 하니스 고르기·정제·IR 쓰기는 core가 한다(spec/03 8절). 실패·대체 하니스 안내는 core의 notice가 알린다.
+      const result = await this.api.context.refine({ workspaceId });
+      if (result.outcome === 'success') {
+        vscode.window.showInformationMessage(
+          vscode.l10n.t('AgentBridge: Refined ({0}ms)', Date.now() - startedAt),
+        );
+      } else if (result.outcome === 'off') {
+        vscode.window.showInformationMessage(vscode.l10n.t('AgentBridge: Memory refinement is turned off.'));
       }
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
-      output.warn(`memoryPanel: refine failed — ${msg}`);
-      vscode.window.showErrorMessage(vscode.l10n.t('AgentBridge: Refine failed — {0}', msg));
+      if (err instanceof CoreRequestError && err.kind === 'timeout') {
+        // 시한을 넘겼을 뿐 core의 정제는 계속될 수 있다. 실패로 보이지 않고, 끝나면 context.changed가
+        // 결과를 다시 그린다.
+        output.log(`memoryPanel: refine request timed out — ${msg}`);
+        timedOut = true;
+      } else {
+        output.warn(`memoryPanel: refine failed — ${msg}`);
+        vscode.window.showErrorMessage(vscode.l10n.t('AgentBridge: Refine failed — {0}', msg));
+      }
     } finally {
       this.postMessage({ type: 'ir:refining', active: false });
-      await this.sendIR();
+      // 시한 실패는 진행 표시만 끈다 — 정제는 core에서 계속될 수 있고, 끝나면 context.changed가 결과를 그린다.
+      if (!timedOut) await this.sendIR();
     }
   }
 
@@ -190,8 +184,8 @@ export class MemoryPanelProvider implements vscode.WebviewViewProvider {
   }
 
   private async handleReset(): Promise<void> {
-    const wid = await this.getWorkspaceId();
-    if (!wid) return;
+    const workspaceId = this.api.workspace()?.workspaceId;
+    if (!workspaceId) return;
 
     const answer = await vscode.window.showWarningMessage(
       vscode.l10n.t('AgentBridge: Reset all memory (IR + turns) for this workspace?'),
@@ -200,15 +194,16 @@ export class MemoryPanelProvider implements vscode.WebviewViewProvider {
     );
     if (answer !== vscode.l10n.t('Reset')) return;
 
-    // V-06/V-14: reset도 compaction과 같은 락으로 직렬화하고, 쓰기 로직은 core resetMemory로 통합.
-    const result = await resetMemory(wid);
-    if (!result.ok) {
-      if (result.error === 'compaction-in-progress') {
+    try {
+      await this.api.context.reset({ workspaceId });
+    } catch (err) {
+      if (err instanceof CoreRequestError && err.kind === 'busy') {
         vscode.window.showWarningMessage(
           vscode.l10n.t('AgentBridge: Memory compaction is in progress. Please try again in a moment.'),
         );
       } else {
-        vscode.window.showErrorMessage(vscode.l10n.t('AgentBridge: Memory reset failed — {0}', result.error ?? vscode.l10n.t('unknown error')));
+        const msg = err instanceof Error ? err.message : String(err);
+        vscode.window.showErrorMessage(vscode.l10n.t('AgentBridge: Memory reset failed — {0}', msg));
       }
       return;
     }
@@ -710,10 +705,11 @@ ${this.profile.css()}
     const openUsers = {};
     const openToolLists = {};
 
+    // 속성 값(title="…")에도 쓰므로 따옴표까지 이스케이프한다. 도구 인자·경로·실패 문구에는 따옴표가 흔하다.
     function esc(s) {
       const d = document.createElement('div');
       d.textContent = s == null ? '' : String(s);
-      return d.innerHTML;
+      return d.innerHTML.replace(/"/g, '&quot;').replace(/'/g, '&#39;');
     }
 
     function timeAgo(iso) {
@@ -1119,9 +1115,9 @@ ${this.profile.css()}
 
 // 명령 줄의 접힌 형태를 호스트에서 만들어 붙인다 — 웹뷰가 계산하면 검증할 자리가 없다.
 // IR 자체에는 없는 표시용 필드라 반환 타입을 따로 둔다(디스크의 ir.json은 안 바뀐다).
-type DisplayIR = Omit<IR, 'commands'> & { commands: Array<IR['commands'][number] & { head: string }> };
+type DisplayIR = Omit<Ir, 'commands'> & { commands: Array<Ir['commands'][number] & { head: string }> };
 
-function withCommandHeads(ir: IR): DisplayIR {
+function withCommandHeads(ir: Ir): DisplayIR {
   return {
     ...ir,
     commands: (ir.commands ?? []).map((c) => ({ ...c, head: collapseCommand(c.cmd) })),

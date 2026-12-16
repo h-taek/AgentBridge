@@ -142,6 +142,10 @@
         "command": "agentbridge.closeHtmlViewer",
         "title": "%agentbridge.closeHtmlViewer.title%",
         "icon": "$(go-to-file)"
+      },
+      {
+        "command": "agentbridge.openSettings",
+        "title": "%agentbridge.openSettings.title%"
       }
     ],
     "menus": {
@@ -192,75 +196,6 @@
     "configuration": {
       "title": "AgentBridge",
       "properties": {
-        "agentbridge.refine.policy": {
-          "type": "string",
-          "enum": [
-            "priority",
-            "fixed",
-            "active",
-            "off"
-          ],
-          "default": "active",
-          "enumDescriptions": [
-            "%agentbridge.refine.policy.enumDescription.priority%",
-            "%agentbridge.refine.policy.enumDescription.fixed%",
-            "%agentbridge.refine.policy.enumDescription.active%",
-            "%agentbridge.refine.policy.enumDescription.off%"
-          ],
-          "description": "%agentbridge.refine.policy.description%"
-        },
-        "agentbridge.refine.priorityOrder": {
-          "type": "array",
-          "items": {
-            "type": "string",
-            "enum": [
-              "agy",
-              "codex",
-              "claude"
-            ]
-          },
-          "default": [
-            "agy",
-            "codex",
-            "claude"
-          ],
-          "minItems": 3,
-          "maxItems": 3,
-          "uniqueItems": true,
-          "description": "%agentbridge.refine.priorityOrder.description%"
-        },
-        "agentbridge.refine.fixedCli": {
-          "type": "string",
-          "enum": [
-            "agy",
-            "codex",
-            "claude"
-          ],
-          "default": "agy",
-          "description": "%agentbridge.refine.fixedCli.description%"
-        },
-        "agentbridge.turns.assistantDetail": {
-          "type": "string",
-          "enum": [
-            "full",
-            "compact",
-            "minimal"
-          ],
-          "default": "compact",
-          "enumDescriptions": [
-            "%agentbridge.turns.assistantDetail.enumDescription.full%",
-            "%agentbridge.turns.assistantDetail.enumDescription.compact%",
-            "%agentbridge.turns.assistantDetail.enumDescription.minimal%"
-          ],
-          "description": "%agentbridge.turns.assistantDetail.description%"
-        },
-        "agentbridge.memory.maxArchiveSnapshots": {
-          "type": "number",
-          "default": 15,
-          "minimum": 5,
-          "maximum": 100,
-          "description": "%agentbridge.memory.maxArchiveSnapshots.description%"
-        },
         "agentbridge.board.cardSize": {
           "type": "string",
           "enum": [
@@ -280,30 +215,6 @@
           "type": "boolean",
           "default": true,
           "description": "%agentbridge.session.confirmClose.description%"
-        },
-        "agentbridge.launchArgs.claude": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          },
-          "default": [],
-          "description": "%agentbridge.launchArgs.claude.description%"
-        },
-        "agentbridge.launchArgs.codex": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          },
-          "default": [],
-          "description": "%agentbridge.launchArgs.codex.description%"
-        },
-        "agentbridge.launchArgs.agy": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          },
-          "default": [],
-          "description": "%agentbridge.launchArgs.agy.description%"
         }
       }
     },
@@ -318,6 +229,15 @@
           }
         ],
         "priority": "option"
+      }
+    ],
+    "jsonValidation": [
+      {
+        "fileMatch": [
+          "**/agentbridge/settings.json",
+          "**/agentbridge/dev/settings.json"
+        ],
+        "url": "./schemas/settings.schema.json"
       }
     ]
   },

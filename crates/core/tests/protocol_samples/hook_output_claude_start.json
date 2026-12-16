@@ -1,0 +1,22 @@
+{
+  "kind": "reply",
+  "type": "P.RequestResult<\"hook.event\">",
+  "line": {
+    "jsonrpc": "2.0",
+    "id": 7,
+    "result": {
+      "hookSpecificOutput": {
+        "hookEventName": "UserPromptSubmit",
+        "additionalContext": ""
+      },
+      "suppressOutput": true
+    }
+  },
+  "integers": [],
+  "absent": [
+    [
+      "decision"
+    ]
+  ],
+  "nulls": []
+}

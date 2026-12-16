@@ -1,20 +1,17 @@
-// 오른쪽 사이드바의 열린 창 보드 (0.10.0). 보이는 동안 4초마다 한 판을 읽어 웹뷰에 보내고,
-// 카드를 누르면 그 세션으로 간다. 그리기는 웹뷰(out/boardWebview.js) 몫이다.
+// 오른쪽 사이드바의 캐릭터 보드. core의 board.get으로 받은 판을 웹뷰에 그린다. 다시 받는 때는 board.changed·
+// 붙을 때·뷰가 보일 때뿐이다(폴링 없음). 카드를 누르면 board.open으로 core가 어느 창에 열지 정한다.
+// 그리기는 웹뷰(packages/ui의 board → out/boardWebview.js) 몫이다.
 
 import * as vscode from 'vscode';
 import { randomBytes } from 'crypto';
-import { sendHostRequest, HOST_SESSION_REVEAL, HOST_SESSION_TITLE } from '@agentbridge/core';
-import { readBoard } from './boardSource';
-import { getActivePanel } from './chatPanel';
-import type { BoardWindowView } from './boardModel';
-import type { CardSize } from '../webview/boardLayout';
-import { getSessions, renameWorkspace, setBoardHidden } from '../core/sessionRegistry';
-import { renameSession } from '../core/sessionNaming';
+import type { Board } from '@agentbridge/ui/protocol';
+import type { CoreApi } from '../core/coreApi';
+import { toBoardWindows, type BoardWindowView } from './boardModel';
 import * as output from '../log/output';
 
-const POLL_MS = 4000;
+type CardSize = 'small' | 'medium' | 'large';
 
-/** 보드 웹뷰가 보내는 것. 카드는 워크스페이스·세션 id로만 가리키고, 경로와 창은 호스트의 판에서 찾는다. */
+/** 보드 웹뷰가 보내는 것. 카드는 워크스페이스·세션 id로만 가리킨다. */
 interface BoardMessage {
   type?: string;
   workspaceId?: string;
@@ -25,37 +22,33 @@ interface BoardMessage {
   cards?: Array<{ workspaceId?: string; sessionId?: string }>;
 }
 
-let requestSeq = 0;
-
-/**
- * 닫힌 세션을 왼쪽 목록에서 누른 것과 같은 길로 연다. 그 세션이 목록에 없으면 false다.
- * 이 창 보드의 닫힌 카드와, 다른 창 보드가 보낸 탭 앞으로 요청이 쓴다.
- */
-export async function openClosedSession(workspaceId: string, sessionId: string): Promise<boolean> {
-  const session = (await getSessions(workspaceId)).find((s) => s.sessionId === sessionId);
-  if (!session) return false;
-  await vscode.commands.executeCommand('agentbridge.openSession', session);
-  return true;
-}
-
 export class BoardViewProvider implements vscode.WebviewViewProvider {
   static readonly viewType = 'agentbridge.board';
 
   private view?: vscode.WebviewView;
-  private timer?: ReturnType<typeof setInterval>;
-  private reading = false;
-  private readFailing = false;
   private board: BoardWindowView[] = [];
+  /** 마지막으로 받은 판. 'N분 전' 표시는 시간이 가면 달라지므로 이것으로 화면 쪽에서 다시 만든다. */
+  private raw: Board | undefined;
+  private timer: ReturnType<typeof setInterval> | undefined;
   private lastSent = '';
 
   /**
    * @param assets 에셋 루트(apps/extension). 웹뷰 스크립트는 그 아래 out/에 있다.
-   * @param onSessionRenamed 이 창 세션의 이름을 보드에서 고쳤을 때 — 탭 제목과 왼쪽 목록을 갱신한다.
    */
   constructor(
     private readonly assets: vscode.Uri,
-    private readonly onSessionRenamed: (sessionId: string, name: string) => void = () => {},
+    private readonly api: CoreApi,
+    /** '방금·N분 전' 표시를 다시 그리는 주기(ms). core를 부르지 않고 받아 둔 판의 시각 표시만 새로 센다. */
+    private readonly relativeTimeMs = 60_000,
   ) {}
+
+  /** core 이벤트를 받아 다시 그리게 이어 붙인다. */
+  subscribe(): vscode.Disposable[] {
+    return [
+      this.api.on('board.changed', () => void this.load()),
+      this.api.onConnected(() => void this.load()),
+    ];
+  }
 
   resolveWebviewView(webviewView: vscode.WebviewView): void {
     this.view = webviewView;
@@ -68,66 +61,54 @@ export class BoardViewProvider implements vscode.WebviewViewProvider {
 
     webviewView.webview.onDidReceiveMessage((msg: BoardMessage) => {
       if (msg.type === 'ready') {
-        // 웹뷰가 새로 떴다(숨었다 다시 보이면 새로 뜬다). 들고 있던 판을 먼저 주고 새로 읽는다.
+        // 웹뷰가 새로 떴다(숨었다 다시 보이면 새로 뜬다). 들고 있던 판을 먼저 주고 새로 받는다.
         this.lastSent = '';
         this.post();
-        void this.tick();
+        void this.load();
       } else if (msg.type === 'open' && msg.workspaceId && msg.sessionId) {
-        this.open(msg.workspaceId, msg.sessionId);
+        void this.open(msg.workspaceId, msg.sessionId);
       } else if (msg.type === 'hide' && Array.isArray(msg.cards)) {
         void this.write('hide', this.setHidden(msg.cards, msg.hidden === true));
       } else if (msg.type === 'renameSession' && msg.workspaceId && msg.sessionId && msg.name?.trim()) {
-        this.renameSession(msg.workspaceId, msg.sessionId, msg.name.trim());
+        void this.write('rename session', this.api.session.rename({ sessionId: msg.sessionId, title: msg.name.trim() }));
       } else if (msg.type === 'renameWorkspace' && msg.workspaceId && msg.name?.trim()) {
-        void this.write('rename workspace', renameWorkspace(msg.workspaceId, msg.name.trim()));
+        void this.write(
+          'rename workspace',
+          this.api.board.renameWorkspace({ workspaceId: msg.workspaceId, title: msg.name.trim() }),
+        );
       }
     });
 
-    webviewView.onDidChangeVisibility(() => this.syncPolling());
+    webviewView.onDidChangeVisibility(() => {
+      if (webviewView.visible) void this.load();
+    });
     const config = vscode.workspace.onDidChangeConfiguration((e) => {
       if (e.affectsConfiguration('agentbridge.board.cardSize')) this.post();
     });
+    this.timer = setInterval(() => this.rebuild(), this.relativeTimeMs);
+    this.timer.unref?.();
     webviewView.onDidDispose(() => {
+      if (this.timer) clearInterval(this.timer);
+      this.timer = undefined;
       config.dispose();
-      this.stop();
       this.view = undefined;
     });
-    this.syncPolling();
+    if (webviewView.visible) void this.load();
   }
 
-  dispose(): void {
-    this.stop();
-  }
-
-  private syncPolling(): void {
-    if (this.view?.visible) {
-      if (this.timer) return;
-      void this.tick();
-      this.timer = setInterval(() => void this.tick(), POLL_MS);
-    } else {
-      this.stop();
-    }
-  }
-
-  private stop(): void {
-    if (this.timer) clearInterval(this.timer);
-    this.timer = undefined;
-  }
-
-  private async tick(): Promise<void> {
-    if (this.reading) return;
-    this.reading = true;
+  private async load(): Promise<void> {
     try {
-      this.board = await readBoard();
-      this.readFailing = false;
-      this.post();
+      this.raw = await this.api.board.get({});
+      this.rebuild();
     } catch (err) {
-      // 같은 실패가 4초마다 쌓이지 않게, 실패는 한 번만 적고 읽기가 다시 성공할 때까지 입을 닫는다.
-      if (!this.readFailing) output.log(`board: read failed — ${err instanceof Error ? err.message : String(err)}`);
-      this.readFailing = true;
-    } finally {
-      this.reading = false;
+      output.log(`board: read failed — ${err instanceof Error ? err.message : String(err)}`);
     }
+  }
+
+  private rebuild(): void {
+    if (!this.raw) return;
+    this.board = toBoardWindows(this.raw, this.api.workspace()?.workspaceId ?? undefined, Date.now());
+    this.post();
   }
 
   // 판이 바뀌었을 때만 보낸다. 같은 판을 다시 그리면 키보드 초점이 흔들린다.
@@ -146,76 +127,33 @@ export class BoardViewProvider implements vscode.WebviewViewProvider {
     });
   }
 
-  // 판을 바꾸는 쓰기가 끝나면 바로 다시 읽어 보낸다 — 다음 주기까지 기다리면 옛 판이 잠깐 돌아온다.
-  private async write(what: string, done: Promise<void>): Promise<void> {
+  // 판을 바꾸는 요청이 실패하면 기록만 한다. 성공하면 core가 board.changed를 보내 다시 그린다.
+  private async write(what: string, done: Promise<unknown>): Promise<void> {
     try {
       await done;
     } catch (err) {
       output.log(`board: ${what} failed — ${String(err)}`);
     }
-    await this.tick();
   }
 
-  // 여러 장을 차례로 쓴다. 같은 워크스페이스는 workspace.json 잠금을 나눠 쓰므로 한꺼번에 쏘지 않는다.
   private async setHidden(cards: Array<{ workspaceId?: string; sessionId?: string }>, hidden: boolean): Promise<void> {
-    for (const c of cards) {
-      if (typeof c.workspaceId !== 'string' || typeof c.sessionId !== 'string') continue;
-      await setBoardHidden(c.workspaceId, c.sessionId, hidden);
-    }
+    const sessionIds = cards.flatMap((c) => (typeof c.sessionId === 'string' ? [c.sessionId] : []));
+    if (sessionIds.length > 0) await this.api.board.setHidden({ sessionIds, hidden });
   }
 
-  // 세션 이름은 왼쪽 목록의 이름 바꾸기와 같은 값이다. 열린 탭 제목과 목록은 그 세션을 쥔 창이 고친다.
-  private renameSession(workspaceId: string, sessionId: string, name: string): void {
-    const win = this.board.find((w) => w.workspaceId === workspaceId);
-    const card = win?.cards.find((c) => c.sessionId === sessionId);
-    if (!win || !card) return;
-    void this.write(
-      'rename session',
-      // 하니스에 넣는 것은 그 세션을 쥔 창이 한다(켜진 하니스 프로세스가 그 창에 있다).
-      renameSession(workspaceId, sessionId, name, { push: win.isThisWindow }).then(() => {
-        if (win.isThisWindow) {
-          this.onSessionRenamed(sessionId, name);
-          return;
-        }
-        requestSeq += 1;
-        void sendHostRequest(card.sessionDir, {
-          id: `${process.pid}-${Date.now()}-board-${requestSeq}`,
-          kind: HOST_SESSION_TITLE,
-          at: Date.now(),
-          payload: { sessionId, name },
-        }).catch((err) => output.log(`board: title request failed — ${String(err)}`));
-      }),
-    );
-  }
-
-  // 웹뷰가 보낸 것은 어느 카드인지뿐이다. 경로와 창은 호스트가 들고 있는 판에서 찾는다.
-  private open(workspaceId: string, sessionId: string): void {
-    const win = this.board.find((w) => w.workspaceId === workspaceId);
-    const card = win?.cards.find((c) => c.sessionId === sessionId);
-    if (!win || !card) return;
-
-    if (win.isThisWindow) {
-      // 이 창 세션은 탭을 앞으로 가져오고, 닫힌 세션이면 연다.
-      const panel = getActivePanel(sessionId);
-      if (panel) panel.reveal();
-      else
-        void openClosedSession(workspaceId, sessionId).catch((err) =>
-          output.log(`board: open failed — ${String(err)}`),
-        );
-      return;
+  // 웹뷰가 보낸 것은 어느 카드인지뿐이다. 어느 창에 열지는 core가 정한다(spec/03 7.3절) — 연 창이 없으면
+  // 돌려받은 폴더를 새 창으로 연다. 지금 판에 없는 카드는 아무것도 하지 않는다.
+  async open(workspaceId: string, sessionId: string): Promise<void> {
+    const card = this.board.find((w) => w.workspaceId === workspaceId)?.cards.find((c) => c.sessionId === sessionId);
+    if (!card) return;
+    try {
+      const r = await this.api.board.open({ sessionId });
+      if (r.needsWindow) {
+        await vscode.commands.executeCommand('vscode.openFolder', vscode.Uri.file(r.needsWindow), { forceNewWindow: true });
+      }
+    } catch (err) {
+      output.log(`board: open failed — ${String(err)}`);
     }
-
-    void vscode.commands.executeCommand('vscode.openFolder', vscode.Uri.file(win.folderPath), {
-      forceNewWindow: true,
-    });
-    requestSeq += 1;
-    // 결과는 기다리지 않는다. 집히지 않은 요청은 시한이 지나면 통로가 스스로 치운다.
-    void sendHostRequest(card.sessionDir, {
-      id: `${process.pid}-${Date.now()}-board-${requestSeq}`,
-      kind: HOST_SESSION_REVEAL,
-      at: Date.now(),
-      payload: { sessionId },
-    }).catch((err) => output.log(`board: reveal request failed — ${String(err)}`));
   }
 
   private buildHtml(webview: vscode.Webview): string {

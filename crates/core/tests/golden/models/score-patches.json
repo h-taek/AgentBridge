@@ -1,0 +1,38 @@
+[
+  {
+    "today": "2026-09-07",
+    "patch": {
+      "id": "한글",
+      "coding": 0,
+      "note": "예전 비고",
+      "tier": "frontier"
+    },
+    "confirmation": "한글 기록 (확인 2026-09-07) 등급 frontier"
+  },
+  {
+    "today": "2026-09-07",
+    "patch": {
+      "id": "latin",
+      "reasoning": 89
+    },
+    "confirmation": "latin 기록 (확인 2026-09-07)"
+  },
+  {
+    "today": "2026-09-08",
+    "patch": {
+      "id": "latin",
+      "tier": "light"
+    },
+    "confirmation": "latin 등급 light"
+  },
+  {
+    "today": "2026-09-08",
+    "patch": {
+      "id": "한글",
+      "priceIn": 0.5,
+      "priceOut": 4,
+      "note": ""
+    },
+    "confirmation": "한글 기록 (확인 2026-09-08)"
+  }
+]

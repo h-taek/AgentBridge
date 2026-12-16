@@ -96,3 +96,11 @@ probe/
 /AgentBridge.code-workspace
 /.dev_view/
 /.data_view/
+target/
+
+# Rust core 빌드 생성물
+apps/extension/bin/
+schemas/
+
+# 패키징 때 scripts/build-notice.mjs가 만드는 제3자 라이선스 고지
+/NOTICE

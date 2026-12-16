@@ -2,7 +2,7 @@ import { strict as assert } from 'assert';
 import { createGroupLocker } from '../src/views/groupLock';
 
 // 채팅 패널 에디터 그룹 자동 잠금 상태 머신 검증.
-// 설계: docs/0.1.0/plan/02_editor_group_lock.md §4.1
+// 설계: docs/plan/impl/0.1.0/02_editor_group_lock.md §4.1
 describe('groupLock', () => {
   function makeDeps(): {
     calls: string[];

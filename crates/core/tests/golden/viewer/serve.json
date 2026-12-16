@@ -1,0 +1,243 @@
+{
+  "files": {
+    "index.html": "<html>\n<body>\n<p>home</p>\n</body>\n</html>\n",
+    "sub/page.html": "<!DOCTYPE html>\n<html>\n<head>\n<link rel=\"stylesheet\" href=\"style.css\">\n</head>\n<body><img src=\"logo.png\"></body>\n</html>",
+    "sub/style.css": "p{color:red}",
+    "sub/logo.png": "PNGDATA",
+    "sub/data.bin": "BIN",
+    "sub/한글 파일.html": "<p>\n한글</p>",
+    ".hidden/secret.html": "<p>hidden</p>",
+    ".env": "SECRET=1",
+    "node_modules/pkg/index.js": "x",
+    "emptydir/.keep": ""
+  },
+  "outside": {
+    "secret.html": "<p>outside</p>"
+  },
+  "links": [
+    {
+      "at": "escape.html",
+      "to": "../outside/secret.html"
+    },
+    {
+      "at": "linked-dir",
+      "to": "../outside"
+    },
+    {
+      "at": "hidden-link.html",
+      "to": ".hidden/secret.html"
+    }
+  ],
+  "cases": [
+    {
+      "name": "html-ok",
+      "method": "GET",
+      "path": "/index.html",
+      "host": "ok",
+      "status": 200,
+      "contentType": "text/html; charset=utf-8",
+      "bodyBytes": 178,
+      "body": "<html data-ab-line=\"1\">\n<body data-ab-line=\"2\">\n<p data-ab-line=\"3\">home</p>\n</body>\n</html>\n<script src=\"/__agentbridge/picker.js\" data-ab-origin=\"<origin>\"></script>\n"
+    },
+    {
+      "name": "html-query-hash",
+      "method": "GET",
+      "path": "/index.html?v=1#top",
+      "host": "ok",
+      "status": 200,
+      "contentType": "text/html; charset=utf-8",
+      "bodyBytes": 178,
+      "body": "<html data-ab-line=\"1\">\n<body data-ab-line=\"2\">\n<p data-ab-line=\"3\">home</p>\n</body>\n</html>\n<script src=\"/__agentbridge/picker.js\" data-ab-origin=\"<origin>\"></script>\n"
+    },
+    {
+      "name": "nested-html",
+      "method": "GET",
+      "path": "/sub/page.html",
+      "host": "ok",
+      "status": 200,
+      "contentType": "text/html; charset=utf-8",
+      "bodyBytes": 290,
+      "body": "<!DOCTYPE html>\n<html data-ab-line=\"2\">\n<head data-ab-line=\"3\">\n<link data-ab-line=\"4\" rel=\"stylesheet\" href=\"style.css\">\n</head>\n<body data-ab-line=\"6\"><img data-ab-line=\"6\" src=\"logo.png\"></body>\n</html>\n<script src=\"/__agentbridge/picker.js\" data-ab-origin=\"<origin>\"></script>"
+    },
+    {
+      "name": "css",
+      "method": "GET",
+      "path": "/sub/style.css",
+      "host": "ok",
+      "status": 200,
+      "contentType": "text/css; charset=utf-8",
+      "bodyBytes": 12,
+      "body": null
+    },
+    {
+      "name": "png",
+      "method": "GET",
+      "path": "/sub/logo.png",
+      "host": "ok",
+      "status": 200,
+      "contentType": "image/png",
+      "bodyBytes": 7,
+      "body": null
+    },
+    {
+      "name": "unknown-ext",
+      "method": "GET",
+      "path": "/sub/data.bin",
+      "host": "ok",
+      "status": 200,
+      "contentType": "application/octet-stream",
+      "bodyBytes": 3,
+      "body": null
+    },
+    {
+      "name": "korean-name",
+      "method": "GET",
+      "path": "/sub/%ED%95%9C%EA%B8%80%20%ED%8C%8C%EC%9D%BC.html",
+      "host": "ok",
+      "status": 200,
+      "contentType": "text/html; charset=utf-8",
+      "bodyBytes": 116,
+      "body": "<p data-ab-line=\"1\">\n한글</p>\n<script src=\"/__agentbridge/picker.js\" data-ab-origin=\"<origin>\"></script>"
+    },
+    {
+      "name": "head-html",
+      "method": "HEAD",
+      "path": "/index.html",
+      "host": "ok",
+      "status": 200,
+      "contentType": "text/html; charset=utf-8",
+      "bodyBytes": 0,
+      "body": ""
+    },
+    {
+      "name": "post-405",
+      "method": "POST",
+      "path": "/index.html",
+      "host": "ok",
+      "status": 405,
+      "contentType": null,
+      "bodyBytes": 18,
+      "body": null
+    },
+    {
+      "name": "dotfile-403",
+      "method": "GET",
+      "path": "/.env",
+      "host": "ok",
+      "status": 403,
+      "contentType": null,
+      "bodyBytes": 9,
+      "body": null
+    },
+    {
+      "name": "hidden-dir-403",
+      "method": "GET",
+      "path": "/.hidden/secret.html",
+      "host": "ok",
+      "status": 403,
+      "contentType": null,
+      "bodyBytes": 9,
+      "body": null
+    },
+    {
+      "name": "node-modules-403",
+      "method": "GET",
+      "path": "/node_modules/pkg/index.js",
+      "host": "ok",
+      "status": 403,
+      "contentType": null,
+      "bodyBytes": 9,
+      "body": null
+    },
+    {
+      "name": "traversal-raw-403",
+      "method": "GET",
+      "path": "/../outside/secret.html",
+      "host": "ok",
+      "status": 403,
+      "contentType": null,
+      "bodyBytes": 9,
+      "body": null
+    },
+    {
+      "name": "traversal-encoded-403",
+      "method": "GET",
+      "path": "/%2e%2e/outside/secret.html",
+      "host": "ok",
+      "status": 403,
+      "contentType": null,
+      "bodyBytes": 9,
+      "body": null
+    },
+    {
+      "name": "symlink-escape-403",
+      "method": "GET",
+      "path": "/escape.html",
+      "host": "ok",
+      "status": 403,
+      "contentType": null,
+      "bodyBytes": 9,
+      "body": null
+    },
+    {
+      "name": "symlink-dir-escape-403",
+      "method": "GET",
+      "path": "/linked-dir/secret.html",
+      "host": "ok",
+      "status": 403,
+      "contentType": null,
+      "bodyBytes": 9,
+      "body": null
+    },
+    {
+      "name": "symlink-to-hidden-403",
+      "method": "GET",
+      "path": "/hidden-link.html",
+      "host": "ok",
+      "status": 403,
+      "contentType": null,
+      "bodyBytes": 9,
+      "body": null
+    },
+    {
+      "name": "directory-404",
+      "method": "GET",
+      "path": "/emptydir",
+      "host": "ok",
+      "status": 404,
+      "contentType": null,
+      "bodyBytes": 9,
+      "body": null
+    },
+    {
+      "name": "missing-404",
+      "method": "GET",
+      "path": "/none.html",
+      "host": "ok",
+      "status": 404,
+      "contentType": null,
+      "bodyBytes": 9,
+      "body": null
+    },
+    {
+      "name": "host-evil-403",
+      "method": "GET",
+      "path": "/index.html",
+      "host": "evil",
+      "status": 403,
+      "contentType": null,
+      "bodyBytes": 9,
+      "body": null
+    },
+    {
+      "name": "picker-js",
+      "method": "GET",
+      "path": "/__agentbridge/picker.js",
+      "host": "ok",
+      "status": 200,
+      "contentType": "text/javascript; charset=utf-8",
+      "bodyBytes": 5119,
+      "body": null
+    }
+  ]
+}

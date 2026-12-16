@@ -1,0 +1,86 @@
+[
+  {
+    "receipt": {
+      "name": "golden-gate",
+      "sealed": false,
+      "ok": true,
+      "remaining": [],
+      "isolated": false
+    },
+    "text": "golden-gate을 정리했다. 격리를 안 쓴 서브라 지운 폴더와 브랜치가 없다."
+  },
+  {
+    "receipt": {
+      "name": "golden-gate",
+      "sealed": true,
+      "ok": true,
+      "remaining": [],
+      "isolated": true,
+      "changedFiles": 3,
+      "insertions": 10,
+      "deletions": 2,
+      "untracked": 1,
+      "recoverySha": "abc123"
+    },
+    "text": "golden-gate을 정리했다 — 파일 3개 변경(+10/-2), 새 파일 1개.\n  폴더 trees/golden-gate와 브랜치 agentbridge/golden-gate를 지웠다.\n  되살리려면: git checkout -b golden-gate-복구 abc123  (마감 커밋을 만들어 두었다)"
+  },
+  {
+    "receipt": {
+      "name": "golden-gate",
+      "sealed": false,
+      "ok": true,
+      "remaining": [],
+      "isolated": true,
+      "changedFiles": 0,
+      "insertions": 0,
+      "deletions": 0,
+      "untracked": 0,
+      "recoverySha": "def456"
+    },
+    "text": "golden-gate을 정리했다 — 파일 0개 변경(+0/-0).\n  폴더 trees/golden-gate와 브랜치 agentbridge/golden-gate를 지웠다.\n  되살리려면: git checkout -b golden-gate-복구 def456"
+  },
+  {
+    "receipt": {
+      "name": "golden-gate",
+      "sealed": false,
+      "ok": true,
+      "remaining": [],
+      "isolated": true
+    },
+    "text": "golden-gate을 정리했다 — 변경 내역을 못 읽었다.\n  폴더 trees/golden-gate와 브랜치 agentbridge/golden-gate를 지웠다."
+  },
+  {
+    "receipt": {
+      "name": "golden-gate",
+      "sealed": false,
+      "ok": false,
+      "remaining": [
+        "branch",
+        "record"
+      ],
+      "isolated": true,
+      "changedFiles": 1,
+      "insertions": 1,
+      "deletions": 0,
+      "untracked": 0,
+      "recoverySha": "aaa111",
+      "failedAt": "branch",
+      "error": "브랜치를 지울 수 없다"
+    },
+    "text": "golden-gate을 정리했다 — 파일 1개 변경(+1/-0).\n  폴더 trees/golden-gate와 브랜치 agentbridge/golden-gate를 지웠다.\n  되살리려면: git checkout -b golden-gate-복구 aaa111\n  branch 단계에서 멈췄다: 브랜치를 지울 수 없다\n  남은 것: branch, record. 같은 정리를 다시 부르면 이어서 한다."
+  },
+  {
+    "receipt": {
+      "name": "golden-gate",
+      "sealed": false,
+      "ok": false,
+      "remaining": [
+        "record"
+      ],
+      "isolated": false,
+      "failedAt": "record",
+      "error": "EACCES"
+    },
+    "text": "golden-gate을 정리했다. 격리를 안 쓴 서브라 지운 폴더와 브랜치가 없다.\n  record 단계에서 멈췄다: EACCES\n  남은 것: record. 같은 정리를 다시 부르면 이어서 한다."
+  }
+]

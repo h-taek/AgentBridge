@@ -1,0 +1,56 @@
+[
+  {
+    "parentPath": "/golden/repo",
+    "worktreePath": "/golden/ws/trees/golden-gate",
+    "missing": [],
+    "text": "This directory (/golden/ws/trees/golden-gate) is a git worktree of the parent repository — a fresh checkout containing only git-tracked files. Untracked and gitignored files from the parent do not exist here.\n\nThe parent repository is at: /golden/repo\nRead its instruction files there first (e.g. CLAUDE.md, AGENTS.md, GEMINI.md) — this worktree does not have them.\n\nNothing else is gitignored in the original — this checkout has everything git tracks.\n\nIf something you need (like installed dependencies) is missing, handle it yourself as needed."
+  },
+  {
+    "parentPath": "/golden/repo",
+    "worktreePath": "/golden/ws/trees/golden-gate",
+    "missing": [
+      "path-1/",
+      "path-2/"
+    ],
+    "text": "This directory (/golden/ws/trees/golden-gate) is a git worktree of the parent repository — a fresh checkout containing only git-tracked files. Untracked and gitignored files from the parent do not exist here.\n\nThe parent repository is at: /golden/repo\nRead its instruction files there first (e.g. CLAUDE.md, AGENTS.md, GEMINI.md) — this worktree does not have them.\n\nAlso missing here (gitignored in the original repo): path-1/, path-2/.\n\nIf something you need (like installed dependencies) is missing, handle it yourself as needed."
+  },
+  {
+    "parentPath": "/golden/repo",
+    "worktreePath": "/golden/ws/trees/golden-gate",
+    "missing": [
+      "path-1/",
+      "path-2/",
+      "path-3/",
+      "path-4/",
+      "path-5/",
+      "path-6/",
+      "path-7/",
+      "path-8/",
+      "path-9/",
+      "path-10/",
+      "path-11/",
+      "path-12/"
+    ],
+    "text": "This directory (/golden/ws/trees/golden-gate) is a git worktree of the parent repository — a fresh checkout containing only git-tracked files. Untracked and gitignored files from the parent do not exist here.\n\nThe parent repository is at: /golden/repo\nRead its instruction files there first (e.g. CLAUDE.md, AGENTS.md, GEMINI.md) — this worktree does not have them.\n\nAlso missing here (gitignored in the original repo): path-1/, path-2/, path-3/, path-4/, path-5/, path-6/, path-7/, path-8/, path-9/, path-10/, path-11/, path-12/.\n\nIf something you need (like installed dependencies) is missing, handle it yourself as needed."
+  },
+  {
+    "parentPath": "/golden/repo",
+    "worktreePath": "/golden/ws/trees/golden-gate",
+    "missing": [
+      "path-1/",
+      "path-2/",
+      "path-3/",
+      "path-4/",
+      "path-5/",
+      "path-6/",
+      "path-7/",
+      "path-8/",
+      "path-9/",
+      "path-10/",
+      "path-11/",
+      "path-12/",
+      "path-13/"
+    ],
+    "text": "This directory (/golden/ws/trees/golden-gate) is a git worktree of the parent repository — a fresh checkout containing only git-tracked files. Untracked and gitignored files from the parent do not exist here.\n\nThe parent repository is at: /golden/repo\nRead its instruction files there first (e.g. CLAUDE.md, AGENTS.md, GEMINI.md) — this worktree does not have them.\n\nAlso missing here (gitignored in the original repo), showing 12 of 13 total: path-1/, path-2/, path-3/, path-4/, path-5/, path-6/, path-7/, path-8/, path-9/, path-10/, path-11/, path-12/, and more.\n\nIf something you need (like installed dependencies) is missing, handle it yourself as needed."
+  }
+]

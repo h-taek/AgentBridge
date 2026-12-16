@@ -1,0 +1,27 @@
+{
+  "kind": "reply",
+  "type": "P.RequestResult<\"hello\">",
+  "line": {
+    "jsonrpc": "2.0",
+    "id": 7,
+    "result": {
+      "coreVersion": "0.12.2",
+      "protocol": 1,
+      "runningSessions": 0
+    }
+  },
+  "integers": [
+    [
+      "protocol"
+    ],
+    [
+      "runningSessions"
+    ]
+  ],
+  "absent": [
+    [
+      "hostId"
+    ]
+  ],
+  "nulls": []
+}

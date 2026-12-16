@@ -7,11 +7,11 @@
     "node": ">=20"
   },
   "scripts": {
-    "compile": "node ../../scripts/sync-helper.mjs && node esbuild.mjs",
-    "watch": "node ../../scripts/sync-helper.mjs && node esbuild.mjs --watch",
-    "typecheck": "tsc -p . --noEmit && tsc -p tsconfig.board.json",
-    "test": "mocha",
-    "vscode:prepublish": "npm run typecheck && node ../../scripts/sync-helper.mjs && node esbuild.mjs --production",
+    "compile": "node ../../scripts/build-core.mjs && node esbuild.mjs",
+    "watch": "node ../../scripts/build-core.mjs && node esbuild.mjs --watch",
+    "typecheck": "tsc -p . --noEmit",
+    "test": "pnpm --filter @agentbridge/ui build && mocha",
+    "vscode:prepublish": "npm run typecheck && node ../../scripts/build-core.mjs --dist && node ../../scripts/build-notice.mjs && node esbuild.mjs --production",
     "lint": "eslint src",
     "lint:fix": "eslint src --fix",
     "knip": "knip",
@@ -20,12 +20,11 @@
   },
   "dependencies": {
     "@agentbridge/assets": "workspace:*",
-    "@agentbridge/core": "workspace:*",
+    "@agentbridge/ui": "workspace:*",
     "@xterm/addon-fit": "0.12.0-beta.220",
     "@xterm/addon-unicode11": "0.10.0-beta.220",
     "@xterm/addon-webgl": "0.20.0-beta.219",
-    "@xterm/xterm": "6.1.0-beta.220",
-    "node-pty": "1.1.0"
+    "@xterm/xterm": "6.1.0-beta.220"
   },
   "devDependencies": {
     "@types/mocha": "^10.0.10",
@@ -39,7 +38,6 @@
     "knip": "^6.14.2",
     "madge": "^8.0.0",
     "mocha": "^11.7.6",
-    "smol-toml": "1.6.1",
     "ts-node": "^10.9.2",
     "typescript": "^5.5.0"
   }

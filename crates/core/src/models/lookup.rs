@@ -1,0 +1,332 @@
+use std::{
+    collections::HashSet,
+    time::{Duration, Instant},
+};
+
+use serde_json::{Value, json};
+
+use crate::{codex_app_server, env_probe, error::CoreError, harness::Harness, proc};
+
+const LIMIT: Duration = Duration::from_secs(15);
+const AGY_EFFORTS: &[&str] = &["minimal", "low", "medium", "high", "xhigh", "max", "ultra"];
+
+#[derive(Debug, Clone)]
+pub struct ListedModel {
+    pub id: String,
+    pub efforts: Vec<String>,
+    pub aliases: Vec<String>,
+}
+
+fn strings(values: &Value) -> impl Iterator<Item = &str> {
+    values
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .filter(|s| !s.is_empty())
+}
+
+fn parse_claude(response: &Value) -> Result<Vec<ListedModel>, CoreError> {
+    let envelope = &response["response"];
+    for value in [response, envelope] {
+        if value["subtype"] == "error" {
+            return Err(CoreError::failed(
+                value["error"]
+                    .as_str()
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or("claude list_models 오류"),
+            ));
+        }
+    }
+    let raw = [
+        response,
+        &envelope["response"]["models"],
+        &envelope["models"],
+        &response["models"],
+    ]
+    .into_iter()
+    .find_map(Value::as_array)
+    .ok_or_else(|| CoreError::failed("claude 응답 형식이 다르다"))?;
+    let mut rows: Vec<ListedModel> = Vec::new();
+    for item in raw {
+        let Some(value) = item["value"]
+            .as_str()
+            .filter(|s| !s.is_empty() && *s != "default")
+        else {
+            continue;
+        };
+        let Some(id) = item["resolvedModel"]
+            .as_str()
+            .filter(|s| !s.is_empty())
+            .or_else(|| value.starts_with("claude-").then_some(value))
+        else {
+            continue;
+        };
+        let alias = (value != id).then(|| value.to_owned());
+        if let Some(row) = rows.iter_mut().find(|r| r.id == id) {
+            if let Some(alias) = alias
+                && !row.aliases.contains(&alias)
+            {
+                row.aliases.push(alias);
+            }
+        } else {
+            let efforts = if item["supportsEffort"] == true {
+                strings(&item["supportedEffortLevels"])
+                    .map(str::to_owned)
+                    .collect()
+            } else {
+                Vec::new()
+            };
+            rows.push(ListedModel {
+                id: id.into(),
+                efforts,
+                aliases: alias.into_iter().collect(),
+            });
+        }
+    }
+    Ok(rows)
+}
+
+fn add_codex(
+    page: &Value,
+    seen: &mut HashSet<String>,
+    rows: &mut Vec<ListedModel>,
+) -> Result<(), CoreError> {
+    let data = page["data"]
+        .as_array()
+        .ok_or_else(|| CoreError::failed("codex model/list 응답 형식이 다르다"))?;
+    for item in data {
+        let Some(id) = item["model"].as_str().filter(|s| !s.is_empty()) else {
+            continue;
+        };
+        if seen.insert(id.to_owned()) {
+            let efforts = item["supportedReasoningEfforts"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|e| e["reasoningEffort"].as_str())
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned)
+                .collect();
+            rows.push(ListedModel {
+                id: id.into(),
+                efforts,
+                aliases: Vec::new(),
+            });
+        }
+    }
+    Ok(())
+}
+
+fn split_agy(id: &str) -> (&str, Option<&str>) {
+    if let Some((base, effort)) = id.rsplit_once('-')
+        && !base.is_empty()
+        && AGY_EFFORTS.contains(&effort)
+    {
+        return (base, Some(effort));
+    }
+    (id, None)
+}
+
+fn parse_agy(stdout: &str) -> Result<Vec<ListedModel>, CoreError> {
+    let mut rows: Vec<ListedModel> = Vec::new();
+    for line in stdout.lines().map(str::trim) {
+        let Some((id, _)) = line.split_once('\t') else {
+            continue;
+        };
+        let id = id.trim();
+        if id.is_empty() || id.chars().any(char::is_whitespace) {
+            continue;
+        }
+        let (id, effort) = split_agy(id);
+        let row = if let Some(pos) = rows.iter().position(|r| r.id == id) {
+            &mut rows[pos]
+        } else {
+            rows.push(ListedModel {
+                id: id.into(),
+                efforts: Vec::new(),
+                aliases: Vec::new(),
+            });
+            rows.last_mut().expect("inserted row")
+        };
+        if let Some(effort) = effort
+            && !row.efforts.iter().any(|e| e == effort)
+        {
+            row.efforts.push(effort.to_owned());
+        }
+    }
+    if rows.is_empty() && !stdout.trim().is_empty() {
+        return Err(CoreError::failed("agy models 출력 형식이 다르다"));
+    }
+    for row in &mut rows {
+        row.efforts
+            .sort_by_key(|e| AGY_EFFORTS.iter().position(|candidate| candidate == e));
+    }
+    Ok(rows)
+}
+
+async fn codex(version: &str) -> Result<Vec<ListedModel>, CoreError> {
+    codex_app_server::connect(version, LIMIT, |mut client| {
+        Box::pin(async move {
+            let mut rows = Vec::new();
+            let mut seen = HashSet::new();
+            let mut cursors = HashSet::new();
+            let mut params = json!({});
+            loop {
+                let page = client.request("model/list", params).await?;
+                add_codex(&page, &mut seen, &mut rows)?;
+                let Some(cursor) = page["nextCursor"].as_str().filter(|s| !s.is_empty()) else {
+                    return Ok(rows);
+                };
+                if !cursors.insert(cursor.to_owned()) {
+                    return Err(CoreError::failed("codex model/list 쪽이 반복되었다"));
+                }
+                params = json!({"cursor": cursor});
+            }
+        })
+    })
+    .await
+}
+
+/// Performs a fresh lookup. Claude aliases are retained for selection diagnostics.
+pub async fn lookup(harness: Harness, version: &str) -> Result<Vec<ListedModel>, CoreError> {
+    let rows = if harness == Harness::Codex {
+        codex(version).await?
+    } else {
+        let start = Instant::now();
+        let mut command = tokio::time::timeout(LIMIT, env_probe::command(harness))
+            .await
+            .map_err(|_| proc::timeout_error(LIMIT))??;
+        let left = LIMIT.saturating_sub(start.elapsed());
+        match harness {
+            Harness::Claude => {
+                let id = uuid::Uuid::new_v4().to_string();
+                command.args([
+                    "-p",
+                    "--input-format",
+                    "stream-json",
+                    "--output-format",
+                    "stream-json",
+                    "--verbose",
+                ]);
+                let response = proc::line_session(&mut command, left, move |io| Box::pin(async move {
+                    io.send_json(&json!({"type": "control_request", "request_id": id, "request": {"subtype": "list_models"}})).await?;
+                    while let Some(line) = io.next_line().await? {
+                        if let Ok(msg) = serde_json::from_str::<Value>(&line)
+                            && msg["type"] == "control_response" && msg["response"]["request_id"] == id
+                        {
+                            return Ok(msg);
+                        }
+                    }
+                    Err(CoreError::failed("claude가 모델 목록 응답 없이 끝났다"))
+                })).await?;
+                parse_claude(&response)?
+            }
+            Harness::Agy => {
+                let out = proc::capture(command.arg("models"), left).await?;
+                if !out.status.success() {
+                    let stderr = String::from_utf8_lossy(&out.stderr);
+                    return Err(CoreError::failed(if stderr.trim().is_empty() {
+                        format!("agy models 실패 ({})", out.status)
+                    } else {
+                        stderr.trim().to_owned()
+                    }));
+                }
+                parse_agy(&String::from_utf8_lossy(&out.stdout))?
+            }
+            Harness::Codex => unreachable!(),
+        }
+    };
+    if rows.is_empty() {
+        return Err(CoreError::failed("모델 목록이 비어 있다"));
+    }
+    Ok(rows)
+}
+
+pub fn validate_selection(
+    harness: Harness,
+    model: Option<&str>,
+    effort: Option<&str>,
+    listed: Result<&[ListedModel], &CoreError>,
+) -> Result<(), CoreError> {
+    let Some(model) = model else {
+        return if effort.is_some() {
+            Err(CoreError::invalid(format!(
+                "{harness}에 --effort만 있다. --model과 함께 쓴다"
+            )))
+        } else {
+            Ok(())
+        };
+    };
+    let rows = listed.map_err(|err| {
+        CoreError::failed(format!(
+            "{harness}의 모델 목록을 받지 못해 검사할 수 없다 ({err})"
+        ))
+    })?;
+    let Some(row) = rows.iter().find(|r| r.id == model) else {
+        if let Some(aliased) = rows
+            .iter()
+            .find(|r| r.aliases.iter().any(|alias| alias == model))
+        {
+            return Err(CoreError::invalid(format!(
+                "{harness}의 {model}는 별칭이다. {}로 쓴다",
+                aliased.id
+            )));
+        }
+        let names = rows
+            .iter()
+            .map(|r| r.id.as_str())
+            .collect::<Vec<_>>()
+            .join(", ");
+        return Err(CoreError::invalid(format!(
+            "{harness}에 {model} 모델이 없다. 받는 모델: {names}. 전체는 agent models로 본다"
+        )));
+    };
+    if let Some(effort) = effort {
+        if row.efforts.is_empty() {
+            return Err(CoreError::invalid(format!(
+                "{harness}의 {model}은 effort를 받지 않는다"
+            )));
+        }
+        if !row.efforts.iter().any(|e| e == effort) {
+            return Err(CoreError::invalid(format!(
+                "{harness}의 {model}은 --effort {effort}를 받지 않는다. 받는 값: {}. 전체는 agent models로 본다",
+                row.efforts.join(" ")
+            )));
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn vendor_models_keep_order_and_fold_aliases_or_effort_variants() {
+        let claude = parse_claude(&json!({"response":{"response":{"models":[
+            {"value":"default"}, {"value":"local"}, {"value":"opus","resolvedModel":"claude-opus"},
+            {"value":"claude-opus"}
+        ]}}}))
+        .unwrap();
+        assert_eq!(claude.len(), 1);
+        assert_eq!(
+            validate_selection(Harness::Claude, Some("opus"), None, Ok(&claude))
+                .unwrap_err()
+                .message,
+            "claude의 opus는 별칭이다. claude-opus로 쓴다"
+        );
+        let agy = parse_agy("gemini-high\tGemini\ngemini-low\tGemini\nother\tOther").unwrap();
+        assert_eq!(agy[0].efforts, ["low", "high"]);
+        assert_eq!(agy[1].id, "other");
+        let mut codex = Vec::new();
+        let mut seen = HashSet::new();
+        add_codex(&json!({"data":[{"model":"first"}]}), &mut seen, &mut codex).unwrap();
+        add_codex(&json!({"data":[{"model":"second","supportedReasoningEfforts":[{"reasoningEffort":"high"}]},{"model":"first"}]}), &mut seen, &mut codex).unwrap();
+        assert_eq!(
+            codex.iter().map(|row| row.id.as_str()).collect::<Vec<_>>(),
+            ["first", "second"]
+        );
+        assert_eq!(codex[1].efforts, ["high"]);
+    }
+}

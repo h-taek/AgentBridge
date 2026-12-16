@@ -1,0 +1,20 @@
+{
+  "name": "@agentbridge/ui",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Web front-end code shared by the AgentBridge screens (board, viewer navigation, picker script, message types).",
+  "type": "module",
+  "exports": {
+    "./protocol": "./src/protocol/index.ts",
+    "./payload": "./src/payload/index.ts",
+    "./viewerNav": {
+      "require": "./dist/viewerNav.cjs",
+      "default": "./src/viewerNav/index.ts"
+    }
+  },
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "typecheck": "tsc -p .",
+    "test": "node --test"
+  }
+}

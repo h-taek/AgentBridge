@@ -1,0 +1,43 @@
+{
+  "kind": "reply",
+  "type": "P.RequestResult<\"settings.get\">",
+  "line": {
+    "jsonrpc": "2.0",
+    "id": 7,
+    "result": {
+      "values": {
+        "refine.policy": "active",
+        "refine.priorityOrder": [
+          "agy",
+          "codex",
+          "claude"
+        ],
+        "refine.fixedCli": "agy",
+        "turns.assistantDetail": "compact",
+        "memory.maxArchiveSnapshots": 15,
+        "launchArgs.claude": [],
+        "launchArgs.codex": [],
+        "launchArgs.agy": []
+      },
+      "errors": [
+        {
+          "message": "깨졌다"
+        }
+      ]
+    }
+  },
+  "integers": [
+    [
+      "values",
+      "memory.maxArchiveSnapshots"
+    ]
+  ],
+  "absent": [
+    [
+      "errors",
+      "0",
+      "key"
+    ]
+  ],
+  "nulls": []
+}

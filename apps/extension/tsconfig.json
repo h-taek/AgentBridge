@@ -2,9 +2,12 @@
   "extends": "../../tsconfig.base.json",
   "compilerOptions": {
     "outDir": "out",
-    "rootDir": "src",
-    "declaration": false
+    "declaration": false,
+    "baseUrl": ".",
+    "paths": {
+      "@agentbridge/ui/*": ["../../packages/ui/src/*"]
+    }
   },
   "include": ["src/**/*"],
-  "exclude": ["node_modules", "out", "probe", "webview", "src/webview/board.ts", "src/webview/boardSprites.ts"]
+  "exclude": ["node_modules", "out", "probe"]
 }

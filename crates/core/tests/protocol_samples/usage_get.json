@@ -1,0 +1,53 @@
+{
+  "kind": "reply",
+  "type": "P.RequestResult<\"usage.get\">",
+  "line": {
+    "jsonrpc": "2.0",
+    "id": 7,
+    "result": {
+      "snapshots": [
+        {
+          "cli": "claude",
+          "planName": null,
+          "windows": [
+            {
+              "id": "session",
+              "usedPercent": 12.5,
+              "resetsAt": null
+            }
+          ],
+          "fetchedAt": 1765843200000,
+          "status": "ok"
+        }
+      ]
+    }
+  },
+  "integers": [
+    [
+      "snapshots",
+      "0",
+      "fetchedAt"
+    ]
+  ],
+  "absent": [
+    [
+      "snapshots",
+      "0",
+      "groups"
+    ]
+  ],
+  "nulls": [
+    [
+      "snapshots",
+      "0",
+      "planName"
+    ],
+    [
+      "snapshots",
+      "0",
+      "windows",
+      "0",
+      "resetsAt"
+    ]
+  ]
+}

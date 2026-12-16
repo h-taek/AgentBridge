@@ -1,3 +1,9 @@
-// 익스텐션 전용 타입은 @agentbridge/core에서 re-export.
-export type { CliKind, IR, TurnRecord } from '@agentbridge/core';
-export { CLI_DISPLAY_NAME } from '@agentbridge/core';
+// 화면이 쓰는 core 타입은 packages/ui의 protocol(Rust에서 생성)에서 가져온다.
+import type { Harness } from '@agentbridge/ui/protocol';
+export type { Harness as CliKind } from '@agentbridge/ui/protocol';
+
+export const CLI_DISPLAY_NAME: Record<Harness, string> = {
+  claude: 'Claude',
+  codex: 'Codex',
+  agy: 'Antigravity',
+};

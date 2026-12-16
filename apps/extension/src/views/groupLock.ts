@@ -9,7 +9,7 @@
 // - 명령 실패는 흡수하고 warn 로그만 남긴다 — 잠금은 부가 기능이라 채팅을 막으면 안 됨.
 //
 // vscode 모듈을 직접 import하지 않고 의존성을 주입받는다 (mocha 단위 테스트 가능).
-// 설계: docs/0.1.0/plan/02_editor_group_lock.md
+// 설계: docs/plan/impl/0.1.0/02_editor_group_lock.md
 
 export interface GroupLockerDeps {
   executeCommand: (command: string) => PromiseLike<unknown>;

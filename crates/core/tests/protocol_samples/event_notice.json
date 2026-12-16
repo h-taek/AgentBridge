@@ -1,0 +1,22 @@
+{
+  "kind": "event",
+  "type": "P.Event",
+  "line": {
+    "method": "notice",
+    "params": {
+      "noticeId": "notice-1",
+      "kind": "cli-not-found",
+      "harness": "claude",
+      "message": "claude CLI를 찾을 수 없다"
+    },
+    "jsonrpc": "2.0"
+  },
+  "integers": [],
+  "absent": [
+    [
+      "params",
+      "actions"
+    ]
+  ],
+  "nulls": []
+}

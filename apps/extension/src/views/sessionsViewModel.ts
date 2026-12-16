@@ -3,8 +3,8 @@
 // 트리를 웹뷰로 옮기면서 2단 접기·부모 집계·순서를 우리가 쥐게 됐다. 판정은 전부 여기 두고
 // 웹뷰는 받은 행을 그리기만 한다 — 웹뷰 스크립트는 tsc가 안 보기 때문이다.
 
-import type { SessionActivity, CliKind } from '@agentbridge/core';
-import type { SessionMeta } from '../core/sessionRegistry';
+import type { SessionActivity } from '@agentbridge/ui/protocol';
+import type { CliKind } from '../shared/types';
 import {
   rowKindOf,
   rootSessions,
@@ -13,6 +13,7 @@ import {
   rowActivity,
   visibleActivity,
   type RowKind,
+  type SessionEntry,
 } from './sessionTreeModel';
 
 export interface SessionRowView {
@@ -30,7 +31,7 @@ export interface SessionRowView {
 }
 
 export interface SessionRowsInput {
-  sessions: SessionMeta[];
+  sessions: SessionEntry[];
   activityOf(sessionId: string): SessionActivity;
   collapsed: ReadonlySet<string>;
   now: number;
@@ -40,10 +41,10 @@ export function buildSessionRows(input: SessionRowsInput): SessionRowView[] {
   const { sessions, activityOf, collapsed, now } = input;
 
   // 닫힌 세션에는 상태가 없다. 집계보다 먼저 잘라야 닫힌 자식이 부모를 물들이지 않는다.
-  const visible = (s: SessionMeta): SessionActivity =>
+  const visible = (s: SessionEntry): SessionActivity =>
     visibleActivity(s.active, activityOf(s.sessionId));
 
-  const row = (s: SessionMeta, depth: 0 | 1, kind: RowKind, children: SessionMeta[]): SessionRowView => {
+  const row = (s: SessionEntry, depth: 0 | 1, kind: RowKind, children: SessionEntry[]): SessionRowView => {
     const activity = rowActivity(kind, visible(s), children.map(visible));
     return {
       sessionId: s.sessionId,

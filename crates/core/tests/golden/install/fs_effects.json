@@ -1,0 +1,32 @@
+{
+  "fixedNowMs": 1765843200000,
+  "trustFresh": {
+    ".claude.json": "{\n  \"projects\": {\n    \"/fixed/trees/MixedCase-Bridge\": {\n      \"hasTrustDialogAccepted\": true\n    }\n  }\n}",
+    ".gemini/antigravity-cli/settings.json": "{\n  \"trustedWorkspaces\": [\n    \"/fixed/trees/MixedCase-Bridge\"\n  ]\n}"
+  },
+  "trustPreserved": {
+    ".claude.json": "{\n  \"numStartups\": 12,\n  \"projects\": {\n    \"/existing/proj\": {\n      \"hasTrustDialogAccepted\": false,\n      \"allowedTools\": [\n        \"Read\"\n      ]\n    },\n    \"/fixed/trees/Tower-Bridge\": {\n      \"lastSessionId\": \"abc\",\n      \"hasTrustDialogAccepted\": true\n    }\n  }\n}",
+    ".gemini/antigravity-cli/settings.json": "{\n  \"theme\": \"dark\",\n  \"nested\": {\n    \"keep\": [\n      1,\n      2\n    ]\n  },\n  \"trustedWorkspaces\": [\n    \"/existing/ws\",\n    \"/fixed/trees/Tower-Bridge\"\n  ]\n}"
+  },
+  "codexConfigToml": {
+    "fresh": "# AgentBridge BEGIN\n[features]\nhooks = true\n# AgentBridge END\n",
+    "preserveUserSection": "# user comment\n[user_section]\nmy_setting = \"preserved\"\n\n# AgentBridge BEGIN\n[features]\nhooks = true\n# AgentBridge END\n",
+    "migrateLegacyMarker": "[model]\nname = \"o3\"\n\n\n# AgentBridge BEGIN\n[features]\nhooks = true\n# AgentBridge END\n",
+    "userAlreadyHasFeaturesWithStaleBlock": "[features]\nhooks = true\nweb_search = true\n\n",
+    "userAlreadyHasFeaturesNoBlock": "[features]\nhooks = false\n"
+  },
+  "brokenJsonBackup": {
+    "backupKey": ".codex/hooks.json.broken.1765843200000.bak",
+    "backupBytes": "{not valid json"
+  },
+  "legacyCleanupKeepForeign": {
+    "home/.agents/hooks.json": "{\n  \"orca-status\": {\n    \"enabled\": true\n  }\n}",
+    "project/.agents/hooks.json": "{\n  \"someone-else\": {\n    \"enabled\": true\n  }\n}",
+    "project/.codex/config.toml": "[user]\nkeep = 1\n\n",
+    "project/.codex/hooks.json": "{\n  \"hooks\": {\n    \"UserPromptSubmit\": [\n      {\n        \"hooks\": [\n          {\n            \"type\": \"command\",\n            \"command\": \"theirs\"\n          }\n        ]\n      }\n    ]\n  }\n}"
+  },
+  "legacyCleanupEmptyShells": {
+    "remainingProjectEntries": [],
+    "files": {}
+  }
+}

@@ -4,6 +4,7 @@
 // 웹뷰는 받은 것을 그리기만 한다.
 
 import { isAbsolute, relative, resolve, sep } from 'path';
+import type { HookIssue, IrSnapshotEntry } from '@agentbridge/ui/protocol';
 
 export interface MemorySource {
   name: string;
@@ -46,12 +47,6 @@ export function isProfileDocPath(profileDocsDir: string, docPath: string): boole
   return true;
 }
 
-// 프로필 감시기가 목록을 다시 보낼 파일 변경인지 판정한다. 기억 파일(*.md)만 받는다.
-export function shouldRefreshOnProfileFileChange(eventPath: string | null | undefined): boolean {
-  if (!eventPath) return false;
-  return String(eventPath).endsWith('.md');
-}
-
 // 명령의 접힌 줄. 공백으로 잘라 앞 두 낱말만 남긴다.
 //
 // 따옴표도 경로도 플래그도 구분하지 않는다 — 규칙이 한 줄이어야 어긋나는 자리가 없다.
@@ -60,4 +55,30 @@ export function shouldRefreshOnProfileFileChange(eventPath: string | null | unde
 // 전문은 눌러서 본다.
 export function collapseCommand(cmd: string): string {
   return cmd.trim().split(/\s+/).slice(0, 2).join(' ');
+}
+
+// 이전 스냅샷 한 장이 웹뷰에 보이는 모양. 항목 수 칩과 목표 한 줄을 호스트에서 만든다.
+export interface ArchiveCard {
+  intentGoal: string;
+  updatedAt: string;
+  counts: { decisions: number; files: number; commands: number; tests: number; pending: number };
+}
+
+export function toArchiveCard(s: IrSnapshotEntry): ArchiveCard {
+  return {
+    intentGoal: s.ir.intent.goal,
+    updatedAt: s.ir.meta.updatedAt,
+    counts: {
+      decisions: s.ir.decisions.length,
+      files: s.ir.files.length,
+      commands: s.ir.commands.length,
+      tests: s.ir.tests.length,
+      pending: s.ir.pending.length,
+    },
+  };
+}
+
+// Context 패널의 '훅 꺼짐' 줄. 웹뷰는 하니스를 model 필드로 읽는다.
+export function toHookBadgeItems(hooks: readonly HookIssue[]): Array<{ model: HookIssue['harness']; reason: string }> {
+  return hooks.map((h) => ({ model: h.harness, reason: h.reason }));
 }

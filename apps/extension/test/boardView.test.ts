@@ -1,142 +1,184 @@
-// 보드 카드를 눌렀을 때 — 이 창 카드는 탭만 앞으로, 다른 창 카드는 그 폴더 창을 열고 그 세션 폴더로
-// 세션 열기 요청 하나를 보낸다. 판에 없는 카드는 아무것도 하지 않는다.
+// 보드 뷰 — board.get으로 받은 판을 웹뷰에 보내고(board.changed가 오면 다시 받음), 카드 누르기는 board.open으로 core에 묻는다.
 import { strict as assert } from 'assert';
-import { promises as fs, existsSync, readdirSync } from 'fs';
-import { tmpdir } from 'os';
-import { join } from 'path';
+import { resolve } from 'path';
 import * as vscode from 'vscode';
-import { hostRequestsDir, hostResultPath, HOST_REQ_SUFFIX, HOST_SESSION_REVEAL, type HostRequest } from '@agentbridge/core';
+import type { Board } from '@agentbridge/ui/protocol';
 import { BoardViewProvider } from '../src/views/boardView';
-import * as chatPanelModule from '../src/views/chatPanel';
-import type { BoardWindowView } from '../src/views/boardModel';
+import { fakeCore } from './fakeCoreApi';
 
-type Call = unknown[];
+const board = (title: string): Board => ({
+  groups: [{
+    workspaceId: 'w1', title: 'repo', workspacePath: '/repo', open: true,
+    cards: [{ sessionId: 'a', harness: 'claude', title, running: true, activity: 'idle', lastActivityAt: new Date().toISOString(), hidden: false }],
+  }],
+});
 
-// 시험에서 쓰는 비공개 자리 — 판을 직접 넣고 카드 누르기를 직접 부른다.
-interface BoardViewInternals {
-  board: BoardWindowView[];
-  open(workspaceId: string, sessionId: string): void;
+function makeView() {
+  const posted: Array<{ type: string; windows?: Array<{ cards: Array<{ name: string }> }> }> = [];
+  let onMessage: (m: unknown) => void = () => undefined;
+  const view = {
+    visible: true,
+    webview: {
+      options: {}, html: '', cspSource: 'csp',
+      asWebviewUri: () => ({ toString: () => 'x' }),
+      onDidReceiveMessage: (cb: (m: unknown) => void) => { onMessage = cb; return { dispose() {} }; },
+      postMessage: (m: never) => { posted.push(m); return Promise.resolve(true); },
+    },
+    onDidChangeVisibility: () => ({ dispose() {} }),
+    onDidDispose: () => ({ dispose() {} }),
+  };
+  return { view: view as unknown as vscode.WebviewView, posted, send: (m: unknown) => onMessage(m) };
 }
 
-function card(sessionId: string, sessionDir: string): BoardWindowView['cards'][number] {
-  return {
-    sessionId,
-    sessionDir,
-    name: sessionId,
-    model: 'claude',
-    activity: 'idle',
-    timeAgo: '1m',
-  } as BoardWindowView['cards'][number];
-}
+const tick = (): Promise<void> => new Promise((r) => setImmediate(r));
+const assets = { fsPath: '/ext', toString: () => 'file:///ext' } as unknown as vscode.Uri;
 
-describe('BoardViewProvider.open — 카드 누르기', () => {
-  const commands = vscode.commands as unknown as { executeCommand: (...a: unknown[]) => Promise<unknown> };
-  const realExecute = commands.executeCommand;
-  let calls: Call[];
-  let root: string;
-  let thisDir: string;
-  let otherDir: string;
-  let provider: BoardViewProvider;
-  let view: BoardViewInternals;
+describe('BoardViewProvider', () => {
+  let opened: unknown[][];
+  const exec = vscode.commands as unknown as { executeCommand: (...a: unknown[]) => Promise<unknown> };
+  const real = exec.executeCommand;
+  beforeEach(() => {
+    opened = [];
+    exec.executeCommand = async (...a) => { opened.push(a); return undefined; };
+  });
+  afterEach(() => { exec.executeCommand = real; });
 
-  beforeEach(async () => {
-    calls = [];
-    commands.executeCommand = (...a: unknown[]) => {
-      calls.push(a);
-      return Promise.resolve(undefined);
-    };
-    root = await fs.mkdtemp(join(tmpdir(), 'ab-board-view-'));
-    thisDir = join(root, 'ws-this', 'sessions', 's-this');
-    otherDir = join(root, 'ws-other', 'sessions', 's-other');
-    provider = new BoardViewProvider(vscode.Uri.file(root) as unknown as vscode.Uri);
-    view = provider as unknown as BoardViewInternals;
-    view.board = [
-      {
-        workspaceId: 'ws-this',
-        workspacePath: '/projects/this',
-        folderPath: '/projects/this',
-        title: 'this',
-        isThisWindow: true,
-        cards: [card('s-this', thisDir)],
-      },
-      {
-        workspaceId: 'ws-other',
-        workspacePath: '/projects/other',
-        folderPath: '/opened/other-folder',
-        title: 'other',
-        isThisWindow: false,
-        cards: [card('s-other', otherDir)],
-      },
-    ] as BoardWindowView[];
+  it('board.changed 이벤트를 받으면 판을 다시 받아 웹뷰에 보낸다(폴링 없음)', async () => {
+    let title = 'first';
+    const core = fakeCore({ 'board.get': () => board(title) });
+    const p = new BoardViewProvider(assets, core.api);
+    p.subscribe();
+    const { view, posted } = makeView();
+    p.resolveWebviewView(view);
+    await tick();
+    assert.equal(posted.at(-1)?.windows?.[0].cards[0].name, 'first');
+    title = 'second';
+    core.emit('board.changed');
+    await tick();
+    assert.equal(posted.at(-1)?.windows?.[0].cards[0].name, 'second');
   });
 
-  afterEach(async () => {
-    commands.executeCommand = realExecute;
-    provider.dispose();
-    await fs.rm(root, { recursive: true, force: true });
+  it('다시 붙으면 판을 새로 받는다', async () => {
+    let title = 'before';
+    const core = fakeCore({ 'board.get': () => board(title) });
+    const p = new BoardViewProvider(assets, core.api);
+    p.subscribe();
+    const { view, posted } = makeView();
+    p.resolveWebviewView(view);
+    await tick();
+    title = 'after';
+    core.connect({ reconnect: true });
+    await tick();
+    assert.equal(posted.at(-1)?.windows?.[0].cards[0].name, 'after');
   });
 
-  const openFolderCalls = (): Call[] => calls.filter((c) => c[0] === 'vscode.openFolder');
-
-  // 요청 파일이 생길 때까지 기다린다. 보낸 쪽이 결과를 기다리며 남지 않도록 결과를 써서 닫는다.
-  async function takeRequest(sessionDir: string): Promise<HostRequest> {
-    const dir = hostRequestsDir(sessionDir);
-    const find = (): string | undefined => {
-      try {
-        return readdirSync(dir).find((n) => n.endsWith(HOST_REQ_SUFFIX));
-      } catch {
-        return undefined;
-      }
-    };
-    for (let i = 0; i < 100 && !find(); i++) await new Promise((r) => setTimeout(r, 10));
-    const req = JSON.parse(await fs.readFile(join(dir, find()!), 'utf8')) as HostRequest;
-    await fs.writeFile(hostResultPath(sessionDir, req.id), JSON.stringify({ id: req.id, ok: true, output: '', at: Date.now() }));
-    return req;
-  }
-
-  it('이 창 카드는 탭만 앞으로 가져온다 — 폴더를 열지 않고 요청도 보내지 않는다', async () => {
-    const mutable = chatPanelModule as unknown as { getActivePanel: unknown };
-    const real = mutable.getActivePanel;
-    const asked: string[] = [];
-    let revealed = 0;
-    mutable.getActivePanel = (sid: string) => {
-      asked.push(sid);
-      return { reveal: () => { revealed += 1; } };
-    };
-    try {
-      view.open('ws-this', 's-this');
-    } finally {
-      mutable.getActivePanel = real;
-    }
-    assert.deepEqual(asked, ['s-this']);
-    assert.equal(revealed, 1, '그 세션 탭의 reveal()이 불려야 한다');
-    await new Promise((r) => setTimeout(r, 50));
-    assert.deepEqual(openFolderCalls(), []);
-    assert.equal(existsSync(hostRequestsDir(thisDir)), false);
-    assert.equal(existsSync(thisDir), false);
-  });
-
-  it('다른 창 카드는 그 창이 연 폴더(창 표시의 경로)를 새 창으로 열고 그 세션 폴더로 세션 열기 요청 하나를 보낸다', async () => {
-    view.open('ws-other', 's-other');
-    const opened = openFolderCalls();
-    assert.equal(opened.length, 1);
-    // workspacePath('/projects/other')가 아니라 창 표시가 적은 경로다.
-    assert.equal((opened[0][1] as { fsPath: string }).fsPath, '/opened/other-folder');
+  it('카드를 누르면 board.open을 부르고, 열 창이 없다고 답하면 그 폴더를 새 창으로 연다', async () => {
+    const core = fakeCore({
+      'board.get': () => board('x'),
+      'board.open': () => ({ needsWindow: '/other/repo' }),
+    });
+    const p = new BoardViewProvider(assets, core.api);
+    const { view, send } = makeView();
+    p.resolveWebviewView(view);
+    await tick();
+    send({ type: 'open', workspaceId: 'w1', sessionId: 'a' });
+    await tick();
+    assert.deepEqual(core.calls.filter((c) => c.method === 'board.open').map((c) => c.params), [{ sessionId: 'a' }]);
+    assert.equal(opened[0][0], 'vscode.openFolder');
     assert.deepEqual(opened[0][2], { forceNewWindow: true });
+  });
 
-    const req = await takeRequest(otherDir);
-    assert.equal(req.kind, HOST_SESSION_REVEAL);
-    assert.deepEqual(req.payload, { sessionId: 's-other' });
-    // 다른 세션 폴더에는 아무것도 가지 않는다
-    assert.equal(existsSync(hostRequestsDir(thisDir)), false);
+  it('창이 열려 있으면(needsWindow 없음) 폴더를 열지 않는다', async () => {
+    const core = fakeCore({ 'board.get': () => board('x'), 'board.open': () => ({ revealedIn: 'h1' }) });
+    const p = new BoardViewProvider(assets, core.api);
+    const { view, send } = makeView();
+    p.resolveWebviewView(view);
+    await tick();
+    send({ type: 'open', workspaceId: 'w1', sessionId: 'a' });
+    await tick();
+    assert.equal(opened.length, 0);
   });
 
   it('지금 판에 없는 카드는 아무것도 하지 않는다', async () => {
-    view.open('ws-other', 's-gone');
-    view.open('ws-gone', 's-other');
-    await new Promise((r) => setTimeout(r, 50));
-    assert.deepEqual(calls, []);
-    assert.equal(existsSync(otherDir), false);
-    assert.equal(existsSync(thisDir), false);
+    const core = fakeCore({ 'board.get': () => board('x') });
+    const p = new BoardViewProvider(assets, core.api);
+    const { view, send } = makeView();
+    p.resolveWebviewView(view);
+    await tick();
+    send({ type: 'open', workspaceId: 'w1', sessionId: 'nope' });
+    await tick();
+    assert.equal(core.calls.some((c) => c.method === 'board.open'), false);
+  });
+
+  it('숨기기·이름 바꾸기는 core 요청으로 간다', async () => {
+    const core = fakeCore({
+      'board.get': () => board('x'), 'board.setHidden': () => ({}), 'session.rename': () => ({}), 'workspace.rename': () => ({}),
+    });
+    const p = new BoardViewProvider(assets, core.api);
+    const { view, send } = makeView();
+    p.resolveWebviewView(view);
+    await tick();
+    send({ type: 'hide', hidden: true, cards: [{ workspaceId: 'w1', sessionId: 'a' }] });
+    send({ type: 'renameSession', workspaceId: 'w1', sessionId: 'a', name: ' 새 이름 ' });
+    send({ type: 'renameWorkspace', workspaceId: 'w1', name: 'proj' });
+    await tick();
+    const by = (m: string) => core.calls.find((c) => c.method === m)?.params;
+    assert.deepEqual(by('board.setHidden'), { sessionIds: ['a'], hidden: true });
+    assert.deepEqual(by('session.rename'), { sessionId: 'a', title: '새 이름' });
+    assert.deepEqual(by('workspace.rename'), { workspaceId: 'w1', title: 'proj' });
+  });
+});
+
+describe('BoardViewProvider — 시간 표시', () => {
+  it("받아 둔 판의 '몇 분 전'을 core를 다시 부르지 않고 주기마다 새로 센다", async () => {
+    const realNow = Date.now;
+    let now = Date.parse('2026-09-08T12:00:00Z');
+    Date.now = () => now;
+    try {
+      const core = fakeCore({
+        'board.get': () => ({
+          groups: [{
+            workspaceId: 'w1', title: 'repo', workspacePath: '/repo', open: true,
+            cards: [{ sessionId: 'a', harness: 'claude', title: 't', running: true, activity: 'idle', lastActivityAt: '2026-09-08T11:58:00Z', hidden: false }],
+          }],
+        }),
+      });
+      const p = new BoardViewProvider(assets, core.api, 5);
+      const posted: Array<{ type: string; windows?: Array<{ cards: Array<{ timeAgo: string }> }> }> = [];
+      p.resolveWebviewView({
+        visible: true,
+        webview: {
+          options: {}, html: '', cspSource: 'csp', asWebviewUri: () => ({ toString: () => 'x' }),
+          onDidReceiveMessage: () => ({ dispose() {} }),
+          postMessage: (m: never) => { posted.push(m); return Promise.resolve(true); },
+        },
+        onDidChangeVisibility: () => ({ dispose() {} }),
+        onDidDispose: () => ({ dispose() {} }),
+      } as never);
+      await tick();
+      assert.equal(posted.at(-1)?.windows?.[0].cards[0].timeAgo, '2m ago');
+      now += 3 * 60_000;
+      await new Promise((r) => setTimeout(r, 30));
+      assert.equal(posted.at(-1)?.windows?.[0].cards[0].timeAgo, '5m ago');
+      assert.equal(core.calls.filter((c) => c.method === 'board.get').length, 1);
+    } finally {
+      Date.now = realNow;
+    }
+  });
+});
+
+describe('보드 웹뷰 스크립트', () => {
+  // 웹뷰가 싣는 out/boardWebview.js는 packages/ui의 board.ts를 esbuild가 묶은 것이다. 번들이 깨지거나(해소 안 되는
+  // import) 내놓은 글이 문법 오류면 보드가 빈 화면이 되는데, 어느 쪽도 tsc·mocha가 보지 않는다. 같은 입력을
+  // 메모리에서 묶어 파서에 태운다(new Function은 파싱만 한다).
+  it('묶인 스크립트가 문법 오류 없이 파싱된다', () => {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { buildSync } = require('esbuild') as typeof import('esbuild');
+    const out = buildSync({
+      entryPoints: [resolve(__dirname, '../../../packages/ui/src/board/board.ts')],
+      bundle: true, write: false, platform: 'browser', format: 'iife', target: 'es2022', logLevel: 'silent',
+    });
+    assert.equal(out.outputFiles.length, 1);
+    assert.doesNotThrow(() => new Function(out.outputFiles[0].text));
   });
 });

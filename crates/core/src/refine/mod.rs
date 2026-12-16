@@ -1,0 +1,547 @@
+//! 요약 후보 정책, 격리 HOME과 헤드리스 정제 실행.
+
+mod home;
+
+use std::path::{Path, PathBuf};
+use std::process::Stdio;
+use std::sync::LazyLock;
+use std::time::{Duration, SystemTime};
+
+use regex::Regex;
+use serde_json::Value;
+use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWriteExt, BufReader};
+use tokio::process::Child;
+use tokio::sync::Mutex;
+
+use crate::contracts::UsageView;
+use crate::core::{Core, NewNotice, NoticeTarget};
+use crate::harness::Harness;
+use crate::ir::{self, Body};
+use crate::protocol::{ContextRefineResult, NoticeKind, RefineOutcome};
+use crate::registry::{BoxFuture, Registry};
+use crate::settings::{RefinePolicy, SettingsValues};
+
+pub fn register(_r: &mut Registry) {}
+
+const LIMIT: Duration = Duration::from_secs(60);
+/// Collected assistant text (and claude error results).
+const MAX_TEXT: usize = 1024 * 1024;
+/// One stdout line; claude's `system` init line can be several hundred KiB.
+const MAX_LINE: usize = 64 * 1024 * 1024;
+const STDERR_TAIL: usize = 64 * 1024;
+const LOG_TAIL_CHARS: usize = 500;
+const CLOSING_POLL: Duration = Duration::from_millis(100);
+
+pub(crate) trait Runner: Send + Sync {
+    fn run<'a>(
+        &'a self,
+        core: &'a Core,
+        harness: Harness,
+        cwd: &'a Path,
+        prompt: &'a str,
+    ) -> BoxFuture<'a, Result<String, RefineOutcome>>;
+}
+
+#[derive(Default)]
+pub(crate) struct Headless {
+    agy: Mutex<()>,
+    codex: Mutex<()>,
+}
+
+impl Runner for Headless {
+    fn run<'a>(
+        &'a self,
+        core: &'a Core,
+        harness: Harness,
+        cwd: &'a Path,
+        prompt: &'a str,
+    ) -> BoxFuture<'a, Result<String, RefineOutcome>> {
+        Box::pin(async move {
+            // Keep the shared box intact until the child using it exits.
+            let _box_user = match harness {
+                Harness::Claude => None,
+                Harness::Codex => Some(self.codex.lock().await),
+                Harness::Agy => Some(self.agy.lock().await),
+            };
+            if core.readonly_reason().is_some() || core.is_closing() {
+                return Err(RefineOutcome::SpawnError);
+            }
+            run_headless(core, harness, cwd, prompt).await
+        })
+    }
+}
+
+pub(crate) fn candidates(
+    settings: &SettingsValues,
+    trigger: Harness,
+    usage: &dyn UsageView,
+    now: SystemTime,
+) -> Vec<Harness> {
+    let mut order = match settings.refine_policy {
+        RefinePolicy::Off => vec![],
+        RefinePolicy::Active => vec![trigger],
+        RefinePolicy::Fixed => vec![settings.refine_fixed_cli],
+        RefinePolicy::Priority if settings.refine_priority_order.is_empty() => {
+            vec![Harness::Agy, Harness::Codex, Harness::Claude]
+        }
+        RefinePolicy::Priority => settings.refine_priority_order.clone(),
+    };
+    order.retain(|&harness| !usage.is_exhausted(harness, now));
+    order
+}
+
+pub(crate) struct Dispatch<'a> {
+    pub core: &'a Core,
+    pub workspace: &'a str,
+    pub cwd: &'a Path,
+    pub prompt: &'a str,
+    pub settings: &'a SettingsValues,
+    pub trigger: Harness,
+}
+
+pub(crate) async fn dispatch(
+    runner: &dyn Runner,
+    req: Dispatch<'_>,
+) -> (ContextRefineResult, Option<Body>) {
+    if req.settings.refine_policy == RefinePolicy::Off {
+        return (result(RefineOutcome::Off, None), None);
+    }
+    let order = candidates(
+        req.settings,
+        req.trigger,
+        &*req.core.usage_view(),
+        SystemTime::now(),
+    );
+    if order.is_empty() {
+        notify(
+            req.core,
+            req.workspace,
+            NoticeKind::RefineNoCandidate,
+            None,
+            "사용량 한도로 지금 요약할 수 있는 하니스가 없습니다.".into(),
+        );
+        return (result(RefineOutcome::NoCandidate, None), None);
+    }
+
+    let mut previous = None;
+    for harness in order {
+        if let Some((failed, outcome)) = previous {
+            let tokens = if harness == Harness::Agy {
+                ""
+            } else {
+                " 사용자 토큰을 소모할 수 있습니다."
+            };
+            notify(
+                req.core,
+                req.workspace,
+                NoticeKind::RefineFallback,
+                Some(harness),
+                format!(
+                    "{failed} 요약 {}. {harness}로 다시 시도합니다.{tokens}",
+                    reason(outcome)
+                ),
+            );
+        }
+        let output = runner.run(req.core, harness, req.cwd, req.prompt).await;
+        let body = output
+            .and_then(|text| {
+                if text.trim().is_empty() {
+                    return Err(RefineOutcome::Empty);
+                }
+                ir::parse_output(&text).ok_or(RefineOutcome::InvalidIr)
+            })
+            .inspect_err(|&outcome| {
+                // Run failures are logged by the runner; these two only show up here.
+                if matches!(outcome, RefineOutcome::Empty | RefineOutcome::InvalidIr) {
+                    tracing::warn!(%harness, reason = reason(outcome), "정제 응답을 쓸 수 없다");
+                }
+            });
+        match body {
+            Ok(body) => return (result(RefineOutcome::Success, Some(harness)), Some(body)),
+            // A run stopped by shutdown is not a harness failure: no fallback, no notice.
+            Err(outcome) if req.core.is_closing() => {
+                return (result(outcome, Some(harness)), None);
+            }
+            Err(outcome) => previous = Some((harness, outcome)),
+        }
+    }
+    let (harness, outcome) = previous.expect("at least one attempted harness");
+    notify(
+        req.core,
+        req.workspace,
+        NoticeKind::RefineFailed,
+        Some(harness),
+        format!("{harness} 요약 {}.", reason(outcome)),
+    );
+    (result(outcome, Some(harness)), None)
+}
+
+pub(crate) fn result(outcome: RefineOutcome, harness: Option<Harness>) -> ContextRefineResult {
+    ContextRefineResult { outcome, harness }
+}
+
+fn reason(outcome: RefineOutcome) -> &'static str {
+    match outcome {
+        RefineOutcome::Quota => "사용량 한도 소진",
+        RefineOutcome::Empty => "응답 없음",
+        RefineOutcome::InvalidIr => "응답 형식 오류",
+        RefineOutcome::Unavailable => "하니스 사용 불가",
+        _ => "실행 실패",
+    }
+}
+
+pub(crate) fn notify(
+    core: &Core,
+    workspace: &str,
+    kind: NoticeKind,
+    harness: Option<Harness>,
+    message: String,
+) {
+    core.notify(
+        NoticeTarget::WorkspaceHosts(workspace.into()),
+        NewNotice {
+            kind,
+            harness,
+            message,
+            actions: vec![],
+        },
+    );
+}
+
+fn args(harness: Harness, prompt: &str) -> Vec<&str> {
+    match harness {
+        Harness::Claude => vec![
+            "-p",
+            prompt,
+            "--output-format",
+            "stream-json",
+            "--verbose",
+            "--permission-mode",
+            "acceptEdits",
+            "--model",
+            "claude-haiku-4-5",
+        ],
+        Harness::Codex => vec![
+            "-c",
+            r#"model="gpt-6-luna""#,
+            "exec",
+            "--json",
+            "--skip-git-repo-check",
+            "-s",
+            "read-only",
+            "-",
+        ],
+        Harness::Agy => vec!["-p", prompt, "--dangerously-skip-permissions"],
+    }
+}
+
+async fn run_headless(
+    core: &Core,
+    harness: Harness,
+    cwd: &Path,
+    prompt: &str,
+) -> Result<String, RefineOutcome> {
+    let mut command = match crate::env_probe::command(harness).await {
+        Ok(command) => command,
+        Err(err) => {
+            tracing::warn!(%harness, %err, "정제 실행 파일을 찾지 못했다");
+            return Err(RefineOutcome::Unavailable);
+        }
+    };
+    let exe = PathBuf::from(command.as_std().get_program());
+    // 박스 준비는 동기 파일 작업(재생성 때 삭제 재시도로 잠들기도 한다)이라 Tokio 워커 밖에서 한다.
+    let (home_env, paths, exe_path) = (core.home().clone(), core.paths().clone(), exe.clone());
+    let prepared =
+        tokio::task::spawn_blocking(move || home::prepare(&home_env, &paths, harness, &exe_path))
+            .await
+            .map_err(|err| {
+                tracing::warn!(%harness, %err, "정제 HOME 준비 작업이 끝나지 않았다");
+                RefineOutcome::SpawnError
+            })?
+            .map_err(|err| {
+                tracing::warn!(%harness, %err, "정제 HOME 준비 실패");
+                RefineOutcome::SpawnError
+            })?;
+    if let Some((key, dir)) = prepared {
+        command.env(key, dir);
+    }
+    command
+        .args(args(harness, prompt))
+        .current_dir(if harness == Harness::Agy {
+            std::env::temp_dir()
+        } else {
+            cwd.to_owned()
+        });
+    let input = (harness == Harness::Codex).then_some(prompt);
+    let mut child = match command
+        .stdin(if input.is_some() {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        })
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()
+    {
+        Ok(child) => child,
+        Err(err) => {
+            tracing::warn!(%harness, %err, "정제 실행 실패: 띄우지 못했다");
+            return Err(RefineOutcome::SpawnError);
+        }
+    };
+    let captured = capture(&mut child, harness, input, LIMIT, &|| core.is_closing()).await;
+    classify(harness, captured)
+}
+
+/// Why a headless run produced no usable output.
+#[derive(Debug, PartialEq)]
+enum Failure {
+    Io,
+    Timeout,
+    OutputLimit,
+    Closing,
+}
+
+#[derive(Debug, Default, PartialEq)]
+struct Collected {
+    /// Assistant text that the IR is parsed from.
+    text: String,
+    /// claude `result` events with `is_error: true`.
+    error: String,
+    /// claude reported an error result, whatever its text (it can be empty or not a string).
+    is_error: bool,
+}
+
+struct Captured {
+    status: std::process::ExitStatus,
+    collected: Collected,
+    stderr: String,
+}
+
+/// Runs the child to the end, stopping it on timeout, output overflow or core shutdown.
+async fn capture(
+    child: &mut Child,
+    harness: Harness,
+    input: Option<&str>,
+    limit: Duration,
+    closing: &(dyn Fn() -> bool + Sync),
+) -> Result<Captured, Failure> {
+    let stdout = child.stdout.take().expect("piped stdout");
+    let stderr = child.stderr.take().expect("piped stderr");
+    let stdin = child.stdin.take();
+    let send = async move {
+        if let Some((mut stdin, payload)) = stdin.zip(input)
+            && let Err(err) = stdin.write_all(payload.as_bytes()).await
+            && err.kind() != std::io::ErrorKind::BrokenPipe
+        {
+            return Err(Failure::Io);
+        }
+        Ok(())
+    };
+    let watch_closing = async {
+        loop {
+            tokio::time::sleep(CLOSING_POLL).await;
+            if closing() {
+                return;
+            }
+        }
+    };
+    let outcome = {
+        let wait = async { child.wait().await.map_err(|_| Failure::Io) };
+        let work =
+            async { tokio::try_join!(wait, collect(harness, stdout), stderr_tail(stderr), send) };
+        tokio::select! {
+            done = tokio::time::timeout(limit, work) => done.unwrap_or(Err(Failure::Timeout)),
+            () = watch_closing => Err(Failure::Closing),
+        }
+    };
+    match outcome {
+        Ok((status, collected, stderr, ())) => Ok(Captured {
+            status,
+            collected,
+            stderr,
+        }),
+        Err(failure) => {
+            stop(child).await;
+            Err(failure)
+        }
+    }
+}
+
+/// Reads stdout line by line and keeps only the text the IR needs, so large
+/// events (claude's `system` init line lists every tool) do not count.
+async fn collect(harness: Harness, stdout: impl AsyncRead + Unpin) -> Result<Collected, Failure> {
+    let mut collected = Collected::default();
+    let mut reader = BufReader::new(stdout);
+    let mut line = Vec::new();
+    loop {
+        let buf = reader.fill_buf().await.map_err(|_| Failure::Io)?;
+        if buf.is_empty() {
+            collected.line(harness, &line)?;
+            return Ok(collected);
+        }
+        let (take, end) = match buf.iter().position(|&b| b == b'\n') {
+            Some(i) => (i, true),
+            None => (buf.len(), false),
+        };
+        if line.len() + take > MAX_LINE {
+            return Err(Failure::OutputLimit);
+        }
+        line.extend_from_slice(&buf[..take]);
+        reader.consume(take + usize::from(end));
+        if end {
+            collected.line(harness, &line)?;
+            line.clear();
+        }
+    }
+}
+
+impl Collected {
+    fn line(&mut self, harness: Harness, raw: &[u8]) -> Result<(), Failure> {
+        let line = String::from_utf8_lossy(raw);
+        let line = line.trim();
+        if line.is_empty() {
+            return Ok(());
+        }
+        if harness == Harness::Agy {
+            if !self.text.is_empty() {
+                self.text.push('\n');
+            }
+            self.text.push_str(line);
+        } else if let Ok(event) = serde_json::from_str::<Value>(line) {
+            match (harness, event["type"].as_str()) {
+                (Harness::Claude, Some("assistant")) => {
+                    for block in event["message"]["content"].as_array().into_iter().flatten() {
+                        if block["type"] == "text"
+                            && let Some(part) = block["text"].as_str()
+                        {
+                            self.text.push_str(part);
+                        }
+                    }
+                }
+                (Harness::Claude, Some("result")) if event["is_error"] == true => {
+                    self.is_error = true;
+                    if let Some(part) = event["result"].as_str() {
+                        self.error.push_str(part);
+                    }
+                }
+                (Harness::Codex, Some("item.completed")) => {
+                    if let Some(part) = event["item"]["text"].as_str() {
+                        self.text.push_str(part);
+                    }
+                }
+                _ => {}
+            }
+        }
+        if self.text.len() + self.error.len() > MAX_TEXT {
+            return Err(Failure::OutputLimit);
+        }
+        Ok(())
+    }
+}
+
+/// Keeps the last `STDERR_TAIL` bytes: enough for quota detection and the log.
+async fn stderr_tail(mut pipe: impl AsyncRead + Unpin) -> Result<String, Failure> {
+    let mut buffer = [0; 8192];
+    let mut tail = Vec::new();
+    loop {
+        let n = pipe.read(&mut buffer).await.map_err(|_| Failure::Io)?;
+        if n == 0 {
+            return Ok(String::from_utf8_lossy(&tail).into_owned());
+        }
+        tail.extend_from_slice(&buffer[..n]);
+        if tail.len() > STDERR_TAIL {
+            tail.drain(..tail.len() - STDERR_TAIL);
+        }
+    }
+}
+
+/// Maps a finished run to its outcome and logs why a run failed.
+fn classify(
+    harness: Harness,
+    captured: Result<Captured, Failure>,
+) -> Result<String, RefineOutcome> {
+    let captured = match captured {
+        Ok(captured) => captured,
+        Err(Failure::Closing) => {
+            tracing::info!(%harness, "core가 내려가 정제를 멈췄다");
+            return Err(RefineOutcome::SpawnError);
+        }
+        Err(failure) => {
+            let reason = match failure {
+                Failure::Timeout => "시한 60초 초과",
+                Failure::OutputLimit => "출력 상한 초과",
+                _ => "입출력 오류",
+            };
+            tracing::warn!(%harness, reason, "정제 실행 실패");
+            return Err(RefineOutcome::SpawnError);
+        }
+    };
+    let Captured {
+        status,
+        collected,
+        stderr,
+    } = captured;
+    let failed = !status.success();
+    if quota_error(&stderr)
+        || quota_error(&collected.error)
+        || (failed && quota_error(&collected.text))
+    {
+        tracing::warn!(%harness, "정제 실패: 사용량 한도");
+        return Err(RefineOutcome::Quota);
+    }
+    // claude can end with an error result and still exit 0; its earlier text is not a summary.
+    if failed || collected.is_error {
+        tracing::warn!(
+            %harness,
+            %status,
+            error_result = collected.is_error,
+            error = last_chars(&collected.error, LOG_TAIL_CHARS),
+            stderr = last_chars(&stderr, LOG_TAIL_CHARS),
+            "정제 실행 실패: 종료 코드 또는 오류 결과"
+        );
+        return Err(RefineOutcome::SpawnError);
+    }
+    Ok(collected.text)
+}
+
+fn last_chars(text: &str, count: usize) -> &str {
+    let text = text.trim_end();
+    let start = text
+        .char_indices()
+        .rev()
+        .nth(count.saturating_sub(1))
+        .map_or(0, |(i, _)| i);
+    &text[start..]
+}
+
+async fn stop(child: &mut Child) {
+    if let Some(pid) = child.id() {
+        // SAFETY: this is the still-owned PID of the child.
+        unsafe { libc::kill(pid as libc::pid_t, libc::SIGTERM) };
+        if !matches!(
+            tokio::time::timeout(Duration::from_secs(1), child.wait()).await,
+            Ok(Ok(_))
+        ) {
+            let _ = child.kill().await;
+        }
+    }
+}
+
+fn quota_error(text: &str) -> bool {
+    static QUOTA: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(concat!(
+            r"(?i)quota\s*(?:exceeded|exhausted|limit|reached|hit|error)|",
+            r"exceed(?:ed|ing)?\s+(?:your\s+)?quota|out\s+of\s+quota|",
+            r"rate[\s_-]*limit|resource[\s_-]*exhausted|",
+            r"status[:\s]+429\b|\b429\s+(?:too\s+many|error|status|response|resource|client)|",
+            r"too\s+many\s+requests",
+        ))
+        .expect("known quota pattern")
+    });
+    QUOTA.is_match(text)
+}
+
+#[cfg(test)]
+mod tests;

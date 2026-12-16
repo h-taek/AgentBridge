@@ -2,16 +2,12 @@ import * as vscode from 'vscode';
 import { randomBytes } from 'crypto';
 import * as path from 'path';
 import * as fs from 'fs';
-import { startViewerServer, resolveServedPage, watchServedFiles, buildViewerPrompt } from '@agentbridge/core';
-import type { ViewerServer, ViewerWatch, PickedElement } from '@agentbridge/core';
-import { assetRootUri, assetRootPath } from '../core/assetRoot';
+import type { PickedElement } from '@agentbridge/ui/payload';
+import type { CoreApi } from '../core/coreApi';
+import { assetRootUri } from '../core/assetRoot';
 import * as output from '../log/output';
-import { getActivePanel, getAllPanels } from './chatPanel';
-import { getSessions } from '../core/sessionRegistry';
-import * as workspaceStore from '../core/workspaceStore';
-import { candidateSessions, docRelativePath, type ViewerSession } from './viewerSessions';
-import { queueSend } from './viewerSend';
-import { navStep, navCan, zoomStep, parseZoom } from './viewerNav';
+import { candidateSessions, docRelativePath, toViewerSessions, type ViewerSession } from './viewerSessions';
+import { navStep, navCan, zoomStep, parseZoom } from '@agentbridge/ui/viewerNav';
 
 // HTML 뷰어 (0.7.0 spec 3.1·3.4). 에이전트가 만든 로컬 HTML을 앱 안에서 보고, 요소를 짚어
 // 고른 세션에 되돌려준다.
@@ -27,21 +23,39 @@ import { navStep, navCan, zoomStep, parseZoom } from './viewerNav';
 // 사용자가 치는 글과 세션 이름은 iframe 안에 두지 않는다. 인라인 패널과 세션 선택 창은 웹뷰가
 // 그리고, 안쪽은 요소의 화면 좌표만 보낸다(spec 3.4).
 //
-// 화면은 docs/0.7.0/plan/mockups/viewer-ui.html에서 합의한 것을 옮긴 것이다.
+// 화면은 docs/plan/mockups/extension/viewer_panel.html에서 합의한 것을 옮긴 것이다.
 
 type ViewerState = 'missing' | 'serverError';
 
-// 선택창이 열려 있는 동안 세션 목록을 다시 세는 주기.
-const SESSION_POLL_MS = 1000;
+/** 요소를 보낼 글을 만드는 함수(packages/ui의 payload). 익스텐션 시험이 ui의 런타임 값을 못 읽어 밖에서 받는다. */
+export type BuildPrompt = (docPath: string, el: PickedElement, note: string) => string;
 
 interface FromWebview {
   t?: string;
   origin?: string;
+  /** 페이지 이동 번호. 웹뷰가 이동마다 올린다(pageReady·send가 싣는다). */
+  nav?: number;
+  /** 보내기 요청 번호. 웹뷰가 보낼 때마다 올리고 sent 답이 그대로 싣는다. */
+  req?: number;
   url?: string;
   sessionId?: string;
   el?: PickedElement;
   note?: string;
   on?: boolean;
+}
+
+// 웹뷰가 넘긴 요소 정보의 모양. 보는 HTML은 에이전트가 만든 임의 페이지라 가짜 값이 올 수 있다.
+export function isPickedElement(el: unknown): el is PickedElement {
+  if (typeof el !== 'object' || el === null) return false;
+  const e = el as Record<string, unknown>;
+  return (
+    Number.isInteger(e.line) &&
+    (e.line as number) >= 0 &&
+    typeof e.lineIsAncestor === 'boolean' &&
+    typeof e.selector === 'string' &&
+    typeof e.tag === 'string' &&
+    typeof e.text === 'string'
+  );
 }
 
 // 탭 제목은 지금 페이지의 파일 이름이다(0.8.0 spec/04 §3).
@@ -98,7 +112,11 @@ export class HtmlViewerProvider implements vscode.CustomReadonlyEditorProvider, 
   private readonly live = new Map<vscode.WebviewPanel, Viewer>();
   private active: Viewer | undefined;
 
-  constructor(private readonly extensionUri: vscode.Uri) {}
+  constructor(
+    private readonly extensionUri: vscode.Uri,
+    private readonly api: CoreApi,
+    private readonly buildPrompt: BuildPrompt,
+  ) {}
 
   // 커스텀 에디터는 문서 모델을 우리가 만든다. 뷰어는 읽기 전용이라 uri 말고 들 것이 없다.
   openCustomDocument(uri: vscode.Uri): vscode.CustomDocument {
@@ -113,7 +131,7 @@ export class HtmlViewerProvider implements vscode.CustomReadonlyEditorProvider, 
       return;
     }
 
-    const viewer = new Viewer(doc.uri, panel, this.extensionUri);
+    const viewer = new Viewer(doc.uri, panel, this.extensionUri, this.api, this.buildPrompt);
     this.live.set(panel, viewer);
     this.active = viewer;
     output.log(`viewer: resolve ${doc.uri.fsPath}`);
@@ -153,23 +171,34 @@ export class HtmlViewerProvider implements vscode.CustomReadonlyEditorProvider, 
 class Viewer {
   page: vscode.Uri;
   private root = '';
-  private server: ViewerServer | undefined;
-  private watch: ViewerWatch | undefined;
+  /** core가 연 뷰어. 탭을 닫거나 다시 시도하면 viewer.close로 닫는다. */
+  private viewerId: string | undefined;
+  private subs: vscode.Disposable[] = [];
   private disposed = false;
   private started = false;
   private agentMode = false;
   private pendingReload = false;
   private chosen = '';
   private sessions: ViewerSession[] = [];
-  // 선택창이 열려 있는 동안만 도는 목록 갱신. 세션은 다른 탭에서 아무 때나 생기고 닫히는데
-  // 그것을 알려 주는 이벤트가 없어 짧게 다시 센다.
-  private poll: NodeJS.Timeout | undefined;
+  // 선택창이 열려 있는 동안만 sessions.changed를 받아 목록을 다시 센다(다른 화면이 연 서브도 포함).
+  private pickSub: vscode.Disposable | undefined;
+  /** 선택창이 열려 있다(구독을 걸기 전 조회를 기다리는 동안 포함). */
+  private pickOpen = false;
+  /** 선택창을 연 회차. 열 때와 닫을 때 올라, 지난 회차의 늦은 조회 결과가 적용되지 않게 한다. */
+  private pickEpoch = 0;
   private lastList = '';
+  /** 웹뷰 세대. 다시 시도(retry)로 웹뷰가 바뀌면 올라가 진행 중이던 조회·확인 결과를 버리게 한다. */
+  private gen = 0;
+  /** 웹뷰가 알려 온 가장 최근 이동 번호와, 그중 viewer.resolve 확인이 끝난 번호. 보내기는 확인된 이동에서만 열린다. */
+  private latestNav = 0;
+  private confirmedNav = -1;
 
   constructor(
     readonly uri: vscode.Uri,
     private readonly panel: vscode.WebviewPanel,
     private readonly extensionUri: vscode.Uri,
+    private readonly api: CoreApi,
+    private readonly buildPrompt: BuildPrompt,
   ) {
     this.page = uri;
   }
@@ -181,6 +210,15 @@ class Viewer {
     const webview = this.panel.webview;
     webview.options = { enableScripts: true, localResourceRoots: [assetRootUri(this.extensionUri)] };
     webview.onDidReceiveMessage((msg: FromWebview) => void this.onMessage(msg));
+    this.subs.push(
+      this.api.on('viewer.fileChanged', ({ viewerId }) => {
+        if (viewerId === this.viewerId) this.onFileChange();
+      }),
+      // core가 다시 떠서 붙으면 그 core의 뷰어는 없다. 처음부터 다시 연다.
+      this.api.onConnected((info) => {
+        if (info.reconnect && this.started) this.retry();
+      }),
+    );
 
     // 1단계 — 기동 화면. iframe도 frame-src도 아직 없다.
     webview.html = buildViewerHtml(this.assets(), webview.cspSource);
@@ -214,59 +252,64 @@ class Viewer {
     this.root = target.root;
     this.page = vscode.Uri.file(target.file);
 
+    let opened;
     try {
-      this.server = await startViewerServer({
-        root: this.root,
-        webviewOrigin: origin,
-        pickerPath: path.join(assetRootPath(this.extensionUri.fsPath), 'out', 'viewerPicker.js'),
-      });
+      opened = await this.api.viewer.open({ root: this.root, file: target.file, webviewOrigin: origin });
     } catch (err) {
       // 화면에는 한 줄만 띄우고 원인은 출력 채널에 남긴다.
-      output.error(`viewer: 서버 기동 실패 — ${String(err)}`);
+      output.error(`viewer: 뷰어 열기 실패 — ${String(err)}`);
       this.setState('serverError', vscode.l10n.t('Failed to start viewer server'));
       return;
     }
     if (this.disposed) {
-      void this.server.close();
+      void this.api.viewer.close({ viewerId: opened.viewerId }).catch(() => undefined);
       return;
     }
+    this.viewerId = opened.viewerId;
 
     // 2단계 — 받은 포트만 frame-src에 넣고 iframe을 싣는다.
-    const rel = path
-      .relative(this.root, target.file)
-      .split(path.sep)
-      .map(encodeURIComponent)
-      .join('/');
     webview.html = buildViewerHtml(
       this.assets(),
       webview.cspSource,
-      this.server.port,
-      `${this.server.origin}/${rel}`,
+      Number(new URL(opened.url).port),
+      opened.url,
     );
 
-    output.log(`viewer: ${this.server.origin}/${rel}`);
+    output.log(`viewer: ${opened.url}`);
+  }
 
-    this.watch = watchServedFiles(() => this.onFileChange());
+  // 열었던 뷰어를 core에서 닫는다. 이미 없으면 무시한다.
+  private closeViewer(): void {
+    const viewerId = this.viewerId;
+    this.viewerId = undefined;
+    if (viewerId) void this.api.viewer.close({ viewerId }).catch(() => undefined);
   }
 
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
-    this.stopPoll();
-    this.watch?.close();
-    this.watch = undefined;
-    void this.server?.close();
+    this.stopPick();
+    for (const sub of this.subs) sub.dispose();
+    this.subs = [];
+    this.closeViewer();
   }
 
   // 상태 화면의 재시도. 처음부터 다시 건다 — 기동 화면을 새로 넣으면 웹뷰가 자기 출처를 다시
-  // 알려 오고 그때 서버를 새로 띄운다.
+  // 알려 오고 그때 뷰어를 새로 연다.
   private retry(): void {
     if (this.disposed) return;
-    this.watch?.close();
-    this.watch = undefined;
-    void this.server?.close();
-    this.server = undefined;
+    this.closeViewer();
     this.started = false;
+    // 웹뷰가 새로 뜨므로 옛 웹뷰에 딸린 상태(후보 구독·에이전트 모드·고른 세션·이동 번호)를 모두 버린다.
+    this.gen += 1;
+    this.stopPick();
+    this.agentMode = false;
+    this.pendingReload = false;
+    this.chosen = '';
+    this.sessions = [];
+    this.lastList = '';
+    this.latestNav = 0;
+    this.confirmedNav = -1;
     this.panel.webview.html = buildViewerHtml(this.assets(), this.panel.webview.cspSource);
   }
 
@@ -293,7 +336,7 @@ class Viewer {
         await this.onOrigin(msg.origin ?? '');
         return;
       case 'pageReady':
-        await this.onPageReady(msg.url ?? '');
+        await this.onPageReady(msg.url ?? '', typeof msg.nav === 'number' ? msg.nav : 0);
         return;
       case 'chose':
         this.chosen = msg.sessionId ?? '';
@@ -306,12 +349,18 @@ class Viewer {
           this.post({ t: 'reload' });
         }
         return;
-      case 'pickSession':
-        await this.pushSessions(true);
-        if (!this.poll) this.poll = setInterval(() => void this.pushSessions(false), SESSION_POLL_MS);
+      case 'pickSession': {
+        const gen = this.gen;
+        this.pickOpen = true;
+        const epoch = ++this.pickEpoch;
+        await this.pushSessions(true, epoch);
+        // 조회를 기다리는 사이 선택창이 닫혔거나(다시 열렸어도 다른 회차) 웹뷰가 바뀌었으면 구독을 걸지 않는다.
+        if (gen !== this.gen || this.disposed || !this.pickOpen || epoch !== this.pickEpoch) return;
+        this.pickSub ??= this.api.on('sessions.changed', () => void this.pushSessions(false, epoch));
         return;
+      }
       case 'pickerClosed':
-        this.stopPoll();
+        this.stopPick();
         return;
       case 'send':
         await this.send(msg);
@@ -324,20 +373,33 @@ class Viewer {
     }
   }
 
-  // 짚기 스크립트가 보낸 경로는 서버가 내보낸 HTML일 때만 받는다(0.8.0 spec/04 §1).
-  // 지금 페이지가 바뀌면 감시를 새로 걸어 지나온 페이지의 파일 변화에는 반응하지 않는다.
-  private async onPageReady(url: string): Promise<void> {
-    if (this.disposed || !this.server || !this.root) return;
-    const urlPath = url.split(/[?#]/)[0];
-    const next = resolveServedPage(this.root, urlPath, this.server.servedFiles());
-    if (!next) return;
-    this.page = vscode.Uri.file(next);
-    this.panel.title = pageTitle(next);
-    this.pendingReload = false;
-    this.watch?.close();
-    this.watch = watchServedFiles(() => this.onFileChange());
-    this.watch.update(this.server.pageFiles(next));
-    if (this.chosen) await this.pushSessions(true);
+  // 짚기 스크립트가 알려 준 지금 페이지 주소는 core가 실제로 내보낸 HTML일 때만 받는다(0.8.0 spec/04 §1).
+  // 이동마다 번호가 붙어 오고, 가장 최근 이동의 확인 결과만 적용한다 — 빠르게 연달아 이동하면 늦게 온
+  // 옛 확인 답이 제목·지금 페이지를 되돌리지 못한다. 확인(과 후보 갱신)이 끝나면 웹뷰에 알려 보내기를 연다.
+  private async onPageReady(url: string, nav: number): Promise<void> {
+    if (this.disposed || !this.viewerId) return;
+    const gen = this.gen;
+    this.latestNav = nav;
+    this.confirmedNav = -1;
+    const stale = (): boolean => this.disposed || gen !== this.gen || nav !== this.latestNav;
+    let file: string | undefined;
+    try {
+      file = (await this.api.viewer.resolve({ viewerId: this.viewerId, url: url.split(/[?#]/)[0] })).file;
+    } catch {
+      file = undefined; // 내보낸 HTML이 아니다(not-found)
+    }
+    if (stale()) return;
+    if (file) {
+      this.page = vscode.Uri.file(file);
+      this.panel.title = pageTitle(file);
+      this.pendingReload = false;
+      if (this.chosen) {
+        await this.pushSessions(true);
+        if (stale()) return;
+      }
+      this.confirmedNav = nav;
+    }
+    this.post({ t: 'pageConfirmed', nav, ok: !!file });
   }
 
   // 고를 수 있는 세션을 웹뷰에 넘긴다. 고르는 화면은 웹뷰가 그린다 — 뷰어는 오른쪽 편집기
@@ -345,9 +407,13 @@ class Viewer {
   //
   // force가 아니면 목록이 실제로 달라졌을 때만 보낸다. 안 그러면 창이 열려 있는 내내 같은
   // 목록을 다시 그려 선택이 흔들린다.
-  private async pushSessions(force: boolean): Promise<void> {
+  private async pushSessions(force: boolean, epoch?: number): Promise<void> {
     if (this.disposed) return;
-    this.sessions = await this.candidates();
+    const gen = this.gen;
+    const sessions = await this.candidates();
+    if (this.disposed || gen !== this.gen) return;
+    if (epoch !== undefined && epoch !== this.pickEpoch) return;
+    this.sessions = sessions;
     if (this.chosen && !this.sessions.some((s) => s.sessionId === this.chosen)) {
       this.chosen = '';
     }
@@ -358,46 +424,56 @@ class Viewer {
     this.post({ t: 'sessions', list });
   }
 
-  private stopPoll(): void {
-    if (!this.poll) return;
-    clearInterval(this.poll);
-    this.poll = undefined;
+  private stopPick(): void {
+    this.pickOpen = false;
+    this.pickEpoch += 1;
+    this.pickSub?.dispose();
+    this.pickSub = undefined;
   }
 
+  // 후보는 core의 session.list로 센다 — 다른 화면이 연 세션(격리 서브 포함)도 running과 cwd를 갖고 나온다.
   private async candidates(): Promise<ViewerSession[]> {
-    const folder = vscode.workspace.getWorkspaceFolder(this.page);
-    if (!folder) return [];
-    const workspaceId = workspaceStore.getOrCreateWorkspaceId(folder.uri.fsPath);
-    const meta = await getSessions(workspaceId);
-    const names = new Map(meta.map((m) => [m.sessionId, m.name]));
-    const all = getAllPanels().map((p) => ({
-      sessionId: p.sessionId,
-      name: names.get(p.sessionId) ?? p.model,
-      model: p.model,
-      cwd: p.cwd,
-      alive: p.alive,
-    }));
+    const workspaceId = this.api.workspace()?.workspaceId;
+    if (!workspaceId) return [];
+    let items;
+    try {
+      items = await this.api.session.list({ workspaceId });
+    } catch {
+      return [];
+    }
+    const all = toViewerSessions(items);
     return candidateSessions(all, this.page.fsPath);
   }
 
   private async send(msg: FromWebview): Promise<void> {
+    const req = msg.req;
     const sessionId = msg.sessionId ?? '';
     const el = msg.el;
-    if (!sessionId || !el) return;
+    if (!sessionId || !isPickedElement(el)) return;
+    // 지금 페이지가 확인되기 전(또는 다른 이동의 요소)이면 직전 페이지 경로로 보내게 되므로 막는다.
+    if (msg.nav !== this.confirmedNav) {
+      this.post({ t: 'sent', req, ok: false, error: vscode.l10n.t('The page is still being checked. Try again in a moment.') });
+      return;
+    }
     const session = this.sessions.find((s) => s.sessionId === sessionId);
-    const panel = getActivePanel(sessionId);
-    if (!session || !panel || !panel.alive) {
-      this.post({ t: 'sent', ok: false, error: vscode.l10n.t('Session is not running') });
+    if (!session || !session.alive) {
+      this.post({ t: 'sent', req, ok: false, error: vscode.l10n.t('Session is not running') });
       return;
     }
     // 문서 경로는 고른 세션의 작업 디렉터리 기준이다. 세션마다 답이 다를 수 있어 고른 뒤에 센다.
-    const text = buildViewerPrompt(docRelativePath(session.cwd, this.page.fsPath), el, msg.note ?? '');
+    const text = this.buildPrompt(docRelativePath(session.cwd, this.page.fsPath), el, msg.note ?? '');
     output.log(`viewer: send → ${sessionId} 줄 ${el.line} (${text.length}자)`);
-    const ok = await queueSend(sessionId, () => panel.sendPrompt(text));
+    // 같은 세션에 연달아 보내는 줄 세우기(400ms 간격)는 core가 한다(spec/03 7.3절).
+    let ok = true;
+    try {
+      await this.api.session.sendPrompt({ sessionId, text });
+    } catch {
+      ok = false;
+    }
     this.post(
       ok
-        ? { t: 'sent', ok: true }
-        : { t: 'sent', ok: false, error: vscode.l10n.t('Could not send to that session') },
+        ? { t: 'sent', req, ok: true }
+        : { t: 'sent', req, ok: false, error: vscode.l10n.t('Could not send to that session') },
     );
   }
 
@@ -702,6 +778,8 @@ if (!SERVER_ORIGIN) {
   // 1단계 — 출처를 알려주는 API가 없어 웹뷰가 자기 출처를 직접 보고한다.
   let acked = false, tries = 0;
   window.addEventListener('message', (e) => {
+    // 익스텐션이 웹뷰로 보낸 것은 웹뷰 자기 출처로 온다(VS Code는 window.parent를 자기 자신으로 바꿔 두므로 발신 창으로는 못 가른다).
+    if (e.origin !== window.origin) return;
     const d = e.data || {};
     if (d.t === 'ack') { acked = true; return; }
     if (d.t === 'state') showState(d.detail || '', d.state === 'serverError');
@@ -736,12 +814,14 @@ if (!SERVER_ORIGIN) {
   const SESS_MIN = 48;
   let nav = { stack: [], idx: -1, off: false, expect: null };
   let z = 100;
-  let ready = false;          // 짚기 스크립트가 떴다
+  let ready = false;          // 짚기 스크립트가 떴고 호스트가 그 페이지를 확인했다
+  let reqSeq = 0, pendingReq = 0; // 보내기 요청 번호와 답을 기다리는 번호
+  let navSeq = 0;             // 페이지 이동 번호(짚기 스크립트가 ready를 알릴 때마다 오른다)
   let gotReady = false;       // 이번 페이지 이동에서 준비 신호를 받았나
   let offTimer = 0;
   let pageState = 'loading';  // '' | 'loading' | 'missing' | 'serverError'
   let agent = false;
-  let picked = null;          // { el, rect }
+  let picked = null;          // { el, rect, nav } — nav는 짚은 때의 이동 번호
   let sessions = [];
   let sessionId = '';
   let picker = '';            // '' | 'modal' | 'drop' — 무엇이 열려 있나
@@ -834,7 +914,7 @@ if (!SERVER_ORIGIN) {
   const setPanel = (open) => {
     panel.hidden = !open;
     if (!open) {
-      picked = null; note.value = ''; warn.hidden = true; closePicker();
+      picked = null; pendingReq = 0; note.value = ''; warn.hidden = true; closePicker();
       detail.hidden = true; more.classList.remove('open');
       send.disabled = false;
     }
@@ -988,7 +1068,8 @@ if (!SERVER_ORIGIN) {
     if (!picked || !sessionId || send.disabled) return;
     // 답이 올 때까지 잠근다. 엔터와 클릭이 겹치면 같은 요소가 두 번 간다.
     send.disabled = true;
-    vs.postMessage({ t: 'send', sessionId: sessionId, el: picked.el, note: note.value });
+    pendingReq = ++reqSeq;
+    vs.postMessage({ t: 'send', req: pendingReq, sessionId: sessionId, el: picked.el, note: note.value, nav: picked.nav });
   });
   note.addEventListener('keydown', (e) => {
     if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send.click(); }
@@ -1010,9 +1091,17 @@ if (!SERVER_ORIGIN) {
     if (e.key === 'Escape') escape();
   });
 
+  // 보는 HTML은 에이전트가 만든 임의 페이지다. 누가 보냈는지는 발신 창으로 가른다 — 익스텐션 쪽은 웹뷰를
+  // 품은 부모 창, 안쪽은 우리 iframe(그 출처가 서버 출처일 때)뿐이다. 그 밖(페이지 안의 다른 프레임 등)은 버린다.
+  const num = (v) => typeof v === 'number' && isFinite(v);
+  const isRect = (r) => !!r && typeof r === 'object' && num(r.x) && num(r.y) && num(r.w) && num(r.h);
+  const isEl = (el) => !!el && typeof el === 'object' && Number.isInteger(el.line) && el.line >= 0 &&
+    typeof el.lineIsAncestor === 'boolean' && typeof el.selector === 'string' &&
+    typeof el.tag === 'string' && typeof el.text === 'string';
   window.addEventListener('message', (e) => {
-    if (e.origin !== SERVER_ORIGIN) {
-      // 익스텐션이 보낸 것. 웹뷰 출처는 우리 것이라 페이지가 흉내 낼 수 없다.
+    if (e.source !== frame.contentWindow) {
+      // 익스텐션이 보낸 것 — 웹뷰 자기 출처에서 온 것만 받는다. 서버 출처(보는 페이지)나 그 밖의 출처는 버린다.
+      if (e.origin !== window.origin) return;
       const d = e.data || {};
       if (d.t === 'state') {
         pageState = d.state || '';
@@ -1021,8 +1110,18 @@ if (!SERVER_ORIGIN) {
         if (d.state === 'missing') showState(TEXT.missing.replace('{0}', d.detail || ''), false);
         else if (d.state === 'serverError') showState(d.detail || '', true);
         drawBar();
+      } else if (d.t === 'pageConfirmed') {
+        // 가장 최근 이동에 대한 확인만 받는다. 확인된 페이지에서만 보내기를 연다.
+        if (d.nav !== navSeq) return;
+        if (d.ok) {
+          ready = true;
+          bar.classList.remove('lock');
+          drawSess();
+        }
+        drawBar();
+        fitBar();
       } else if (d.t === 'sessions') {
-        sessions = d.list || [];
+        sessions = Array.isArray(d.list) ? d.list : [];
         // 고른 세션이 목록에서 사라졌다(탭이 닫혔다). 보낼 곳이 없으므로 읽기로 돌아간다.
         if (sessionId && !sessions.some((v) => v.sessionId === sessionId)) {
           sessionId = '';
@@ -1038,6 +1137,9 @@ if (!SERVER_ORIGIN) {
         fresh.hidden = false;
         fitBar();
       } else if (d.t === 'sent') {
+        // 지금 패널이 보낸 요청의 답만 적용한다 — 이동 뒤 새 요소에 쓰는 중 도착한 옛 답이 패널을 닫지 못하게.
+        if (!d.req || d.req !== pendingReq) return;
+        pendingReq = 0;
         send.disabled = false;
         if (d.ok) setPanel(false);
         else { warn.textContent = d.error || ''; warn.hidden = false; }
@@ -1045,31 +1147,42 @@ if (!SERVER_ORIGIN) {
       return;
     }
     // 안쪽(iframe)에서 온 것.
+    if (e.origin !== SERVER_ORIGIN) return;
     const d = e.data || {};
     if (d.ab === 'ready') {
       gotReady = true;
       clearTimeout(offTimer);
-      ready = true;
+      // 호스트가 이 페이지를 viewer.resolve로 확인할 때까지 보내기를 닫아 둔다(pageConfirmed가 연다).
+      ready = false;
+      navSeq += 1;
+      setPanel(false); // 옛 페이지에서 짚은 요소는 새 페이지로 보내지 않는다
       state.hidden = true;
       pageState = '';
       fresh.hidden = true;
       why.hidden = true;
-      bar.classList.remove('lock');
-      vs.postMessage({ t: 'pageReady', url: d.url || '' });
-      step({ k: 'at', url: d.url || '', full: true });
+      bar.classList.add('lock');
+      vs.postMessage({ t: 'pageReady', url: typeof d.url === 'string' ? d.url : '', nav: navSeq });
+      step({ k: 'at', url: typeof d.url === 'string' ? d.url : '', full: true });
       fitBar();
       // 다시 그린 페이지 안의 스크립트는 읽기 모드로 시작한다. 밖이 에이전트 모드면 다시
       // 말해 줘야 한다 — 안 하면 모드는 켜져 보이는데 오버레이가 안 뜬다.
       if (agent) toFrame({ ab: 'mode', mode: 'agent' });
     } else if (d.ab === 'hash') {
-      step({ k: 'at', url: d.url || '', full: false });
+      step({ k: 'at', url: typeof d.url === 'string' ? d.url : '', full: false });
     } else if (d.ab === 'leave') {
       gotReady = false;
       clearTimeout(offTimer);
       ready = false;
+      setPanel(false); // 이동이 시작되면 열려 있던 요소 패널과 짚은 요소를 버린다
       step({ k: 'leave', y: typeof d.y === 'number' ? d.y : 0 });
     } else if (d.ab === 'pick') {
-      picked = { el: d.el, rect: d.rect };
+      // 요소 선택은 에이전트 모드이고 호스트가 이 페이지를 확인한 뒤에만 받는다(spec/02 5.2절).
+      if (!agent || !ready) return;
+      if (!isEl(d.el) || !isRect(d.rect)) return;
+      picked = { el: d.el, rect: d.rect, nav: navSeq };
+      // 패널이 열린 채 다시 짚으면 앞 요소의 보내기 답을 기다리지 않는다 — 늦게 온 그 답이 새 패널을 닫지 못하게.
+      pendingReq = 0;
+      send.disabled = false;
       brief.textContent = TEXT.line + ' ' + d.el.line;
       detail.textContent = [
         TEXT.line + ' ' + d.el.line + (d.el.lineIsAncestor ? ' ' + TEXT.ancestor : ''),
@@ -1081,6 +1194,7 @@ if (!SERVER_ORIGIN) {
       place(d.rect);
       note.focus();
     } else if (d.ab === 'rect') {
+      if (!agent || !ready || !isRect(d.rect)) return;
       if (!panel.hidden) {
         if (picked) picked.rect = d.rect;
         place(d.rect);

@@ -33,7 +33,7 @@ export type RestorePlan =
   | { kind: 'fallback' };
 
 // 그룹 포커스 명령이 여덟째까지라 그 너머 자리는 다루지 않는다.
-export const MAX_RESTORE_COLUMN = 8;
+const MAX_RESTORE_COLUMN = 8;
 
 // 제목으로 찾는다. 같은 제목의 채팅 탭이 둘이면 앞의 것을 고른다.
 export function locate(groups: GroupSnapshot[], label: string): Spot | undefined {
@@ -70,7 +70,7 @@ export function planRestore(place: Place | undefined, groupCount: number): Resto
 export const PANE_MIN_COLS = 50;
 export const PANE_MIN_ROWS = 30;
 // 칸 번호로 다룰 수 있는 칸 수. 칸 포커스 명령이 여덟째까지다.
-export const MAX_PANES = 8;
+const MAX_PANES = 8;
 
 /** 편집 영역 바둑판. columns[i]는 왼쪽에서 i번째 세로줄의 칸 번호(viewColumn)를 위에서 아래 순서로. */
 export interface Grid {
