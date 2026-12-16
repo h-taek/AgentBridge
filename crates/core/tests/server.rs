@@ -1029,7 +1029,8 @@ async fn overflow_cycle_resumes_after_snapshot_by_epoch() {
 // 잡는 결함(2차 재검토 1): 넘침 처리기가 없으면 resync 없이 출력이 다시 흘러 화면이 빈 구간을 모른다.
 #[tokio::test]
 async fn overflow_without_handler_closes_connection() {
-    let t = TestCore::start().await;
+    // sessions가 거는 넘침 처리기를 떼어 처리기가 없는 core로 띄운다.
+    let t = TestCore::start_with(|r| r.clear_host_overflow()).await;
     let mut h = t.host().await;
     let host = h.host_id.clone().unwrap();
     for seq in 1..=100 {

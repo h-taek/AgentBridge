@@ -413,6 +413,16 @@ impl Registry {
         }
     }
 
+    /// 시험용: 넘침 처리기를 뗀다(처리기가 없는 core). 시험의 `configure`(덮어쓰기 허용)에서만 부른다.
+    #[doc(hidden)]
+    pub fn clear_host_overflow(&mut self) {
+        assert!(
+            self.allow_override,
+            "시험의 configure에서만 넘침 처리기를 뗀다"
+        );
+        self.host_overflow = None;
+    }
+
     /// core가 내려간다. 수락한 요청이 끝난(또는 10초가 지난) 뒤, 연결을 닫기 전에 등록 순서대로 끝까지 기다린다.
     pub fn on_shutdown<F, Fut>(&mut self, f: F)
     where
