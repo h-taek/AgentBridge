@@ -235,10 +235,17 @@ function ConfirmLayer(props: { state: ConfirmState }) {
   };
   window.addEventListener('keydown', onKey, true);
   onCleanup(() => window.removeEventListener('keydown', onKey, true));
-  onMount(() => {
-    // 가운데 위쪽(창 높이 32% 자리에 가운데를 둔다, 목업 11 modal). 창 높이 안에 들게 한다(넘으면 목록만 스크롤, CSS).
+  // 가운데 위쪽(창 높이 32% 자리에 가운데를 둔다, 목업 11 modal). 창 높이 안에 들게 한다(넘으면 목록만 스크롤).
+  // 떠 있는 동안 창 크기가 바뀌면 다시 잰다.
+  const place = () => {
+    box.style.maxHeight = `${window.innerHeight - MARGIN * 2}px`;
     const h = box.offsetHeight;
     box.style.top = `${Math.max(MARGIN, Math.min(window.innerHeight * 0.32 - h / 2, window.innerHeight - h - MARGIN))}px`;
+  };
+  window.addEventListener('resize', place);
+  onCleanup(() => window.removeEventListener('resize', place));
+  onMount(() => {
+    place();
     (box.querySelector<HTMLButtonElement>('button.pri') ?? box.querySelector<HTMLButtonElement>('button'))?.focus();
   });
   return (

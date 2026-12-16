@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { HostWorkspacesSetResult } from '@agentbridge/ui/protocol';
 
 const setWorkspaces = vi.fn<(paths: string[]) => Promise<HostWorkspacesSetResult>>();
+const readyHandlers: ((e: { reconnected: boolean }) => void)[] = [];
 const settings = { confirmClose: true };
 const confirmCalls: unknown[] = [];
 let answer: string | null = 'close';
@@ -11,7 +12,10 @@ vi.mock('../core/client', () => ({
   setWorkspaces: (paths: string[]) => setWorkspaces(paths),
   request: vi.fn(async () => []),
   on: () => () => {},
-  onReady: () => () => {},
+  onReady: (fn: (e: { reconnected: boolean }) => void) => {
+    readyHandlers.push(fn);
+    return () => {};
+  },
   onWorkspaces: () => () => {},
 }));
 vi.mock('../app_store/api', () => ({
@@ -54,6 +58,7 @@ beforeEach(() => {
     workspaces: paths.map((path) => ({ path, workspaceId: `id:${path}` })),
   }));
   confirmCalls.length = 0;
+  readyHandlers.length = 0;
   answer = 'close';
   settings.confirmClose = true;
 });
@@ -86,6 +91,39 @@ describe('workspace list', () => {
     expect(setWorkspaces).toHaveBeenLastCalledWith(['/ws/a']);
     const overlays = await import('../overlays');
     expect(vi.mocked(overlays.toast)).toHaveBeenCalledWith(expect.objectContaining({ kind: 'error' }));
+  });
+
+  // 잡는 결함: A·B를 연달아 열고 A의 답이 B를 보낸 뒤에 오면, 그 답이 확인하지 않은 B까지 확인된 것으로 쳐서 B의 전송이
+  // 실패해도 B가 화면에 남는다.
+  it('counts as confirmed only the paths an answer confirmed', async () => {
+    const { store } = await fresh();
+    const answers: { paths: string[]; ok: (r: HostWorkspacesSetResult) => void; fail: (e: Error) => void }[] = [];
+    setWorkspaces.mockImplementation((paths) => new Promise((ok, fail) => answers.push({ paths, ok, fail })));
+    store.openWorkspace('/ws/a');
+    store.openWorkspace('/ws/b');
+    await flush();
+    answers[0].ok({ workspaces: [{ path: '/ws/a', workspaceId: 'id:/ws/a' }] });
+    await flush();
+    answers[1].fail(new Error('timeout'));
+    await flush();
+    expect(store.state.workspaces.map((w) => w.path)).toEqual(['/ws/a']);
+  });
+
+  // 잡는 결함: 확인된 폴더를 닫는 전송이 실패하면 화면에서만 사라지고 core는 계속 그 워크스페이스를 연 것으로 안다.
+  // 다시 붙을 때 지금 목록을 다시 보내야 한다.
+  it('sends the list again on reconnect after closing failed to reach the core', async () => {
+    const { store } = await fresh();
+    store.connectStore();
+    store.openWorkspace('/ws/a');
+    store.openWorkspace('/ws/b');
+    await flush();
+    setWorkspaces.mockRejectedValueOnce(new Error('disconnected'));
+    store.closeWorkspace('/ws/b');
+    await flush();
+    setWorkspaces.mockClear();
+    readyHandlers.forEach((fn) => fn({ reconnected: true }));
+    await flush();
+    expect(setWorkspaces).toHaveBeenCalledWith(['/ws/a']);
   });
 });
 
@@ -200,5 +238,39 @@ describe('quitting', () => {
     finishWrite();
     await flush();
     expect(calls).toEqual(['continue:1']);
+  });
+});
+
+describe('saving', () => {
+  // 잡는 결함: 앞 저장을 쓰는 중에 종료 직전 저장이 같이 돌아, 늦게 끝난 앞 저장이 최신 상태를 덮어쓴다.
+  it('queues writes so the last one written is the latest state', async () => {
+    vi.resetModules();
+    const api = await import('../app_store/api');
+    // 앞 시험의 store가 남긴 저장 타이머도 이 가짜로 올 수 있어 이 시험의 워크스페이스가 든 쓰기만 센다.
+    const writes: { value: string; done: () => void }[] = [];
+    vi.spyOn(api, 'readAppSettings').mockResolvedValue({ restoreWindow: false } as never);
+    vi.spyOn(api, 'writeWindowState').mockImplementation((v: unknown) => {
+      const value = JSON.stringify(v);
+      return new Promise<void>((done) => {
+        if (value.includes('/ws/first')) writes.push({ value, done });
+        else done();
+      });
+    });
+    const store = await import('../state/store');
+    await store.restoreWindow();
+    store.openWorkspace('/ws/first');
+    await new Promise((r) => setTimeout(r, 450));
+    expect(writes).toHaveLength(1);
+
+    store.openWorkspace('/ws/second');
+    const flushed = store.flushSave();
+    await flush();
+    expect(writes).toHaveLength(1);
+    writes[0].done();
+    await flush();
+    expect(writes).toHaveLength(2);
+    expect(writes[1].value).toContain('/ws/second');
+    writes[1].done();
+    await flushed;
   });
 });

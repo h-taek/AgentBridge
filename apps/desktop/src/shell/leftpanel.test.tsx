@@ -25,7 +25,7 @@ vi.mock('../overlays', () => ({
 
 const flush = () => new Promise((r) => setTimeout(r, 0));
 
-const item = (n: number, activity: SessionListItem['activity'] = 'idle'): SessionListItem => ({
+const item = (n: number, activity: SessionListItem['activity'] = 'idle', lastChattedAt?: string): SessionListItem => ({
   sessionId: `s${n}`,
   model: 'claude',
   modelSessionId: null,
@@ -35,6 +35,7 @@ const item = (n: number, activity: SessionListItem['activity'] = 'idle'): Sessio
   activity,
   cwd: '/ws',
   viewers: 0,
+  ...(lastChattedAt ? { lastChattedAt } : {}),
 });
 
 describe('session list', () => {
@@ -69,6 +70,39 @@ describe('session list', () => {
     dispose();
   });
 
+  // 잡는 결함: 이름을 고치는 줄이 목록 갱신으로 다른 자리로 옮겨 가거나 6개 제한 밖으로 밀려 사라져, 입력과 초점을 잃는다.
+  it('keeps the row being renamed in place and focused while the list reorders', async () => {
+    vi.resetModules();
+    list = Array.from({ length: 7 }, (_, i) => item(i + 1));
+    const store = await import('../state/store');
+    const { render } = await import('solid-js/web');
+    const { LeftPanel } = await import('./LeftPanel');
+    const root = document.createElement('div');
+    document.body.appendChild(root);
+    const dispose = render(() => <LeftPanel />, root);
+    store.openWorkspace('/ws');
+    await flush();
+    await flush();
+    const order = () => [...root.querySelectorAll<HTMLElement>('[data-probe="shell.left.session"]')].map((r) => r.dataset.session);
+    // 맨 아래(여섯째) 줄 s2를 고친다. 최근 대화 순이라 s7..s2가 보인다.
+    expect(order()).toEqual(['s7', 's6', 's5', 's4', 's3', 's2']);
+    root.querySelector<HTMLElement>('[data-session="s2"]')!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+    await flush();
+    await flush();
+    const input = root.querySelector<HTMLInputElement>('[data-session="s2"] input.rename')!;
+    expect(document.activeElement).toBe(input);
+
+    // s1이 방금 대화해 맨 위로 오면 s2는 일곱째가 되어 6개 밖으로 밀린다.
+    list = [...Array.from({ length: 7 }, (_, i) => item(i + 1)).slice(1), item(1, 'idle', '2026-12-31T00:00:00Z')];
+    await store.refreshSessions('/ws');
+    await flush();
+
+    expect(order().indexOf('s2')).toBe(5);
+    expect(root.querySelector('[data-session="s2"] input.rename')).toBe(input);
+    expect(document.activeElement).toBe(input);
+    dispose();
+  });
+
   // 잡는 결함: 세션 줄에 키보드로 닿거나 열 수 없다(Tab 순서에 없고 Enter가 아무 일도 안 한다). ↓로 다음 줄로 가지 않는다.
   it('opens a session with Enter and moves between rows with the arrow keys', async () => {
     vi.resetModules();
@@ -91,6 +125,28 @@ describe('session list', () => {
     second.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
     await flush();
     expect(store.findSessionTab(second.dataset.session!)).not.toBeNull();
+    dispose();
+  });
+
+  // 잡는 결함: 왼쪽 패널 오른쪽 가장자리를 끌어도 폭이 바뀌지 않는다(폭이 CSS에 고정).
+  it('resizes from its right edge', async () => {
+    vi.resetModules();
+    list = [];
+    const store = await import('../state/store');
+    const { render } = await import('solid-js/web');
+    const { LeftPanel } = await import('./LeftPanel');
+    const root = document.createElement('div');
+    document.body.appendChild(root);
+    const dispose = render(() => <LeftPanel />, root);
+    const handle = root.querySelector<HTMLElement>('.side .resize');
+    expect(handle).not.toBeNull();
+    handle!.dispatchEvent(new MouseEvent('pointerdown', { clientX: 264, bubbles: true, cancelable: true }));
+    handle!.dispatchEvent(new MouseEvent('pointermove', { clientX: 330 }));
+    expect(store.state.left.width).toBe(330);
+    expect(root.querySelector<HTMLElement>('.side')!.style.width).toBe('330px');
+    handle!.dispatchEvent(new MouseEvent('pointermove', { clientX: 900 }));
+    expect(store.state.left.width).toBe(480);
+    handle!.dispatchEvent(new MouseEvent('pointerup'));
     dispose();
   });
 });

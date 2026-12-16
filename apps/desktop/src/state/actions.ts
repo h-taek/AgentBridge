@@ -180,7 +180,8 @@ export function closeWorkspace(s: AppState, path: string): AppState {
   n.workspaces.splice(i, 1);
   if (n.sideBySide?.includes(path)) n.sideBySide = null;
   if (n.focusPath === path) n.focusPath = (n.workspaces[i] ?? n.workspaces[i - 1])?.path ?? null;
-  settleCenter(n);
+  // 마지막 워크스페이스를 닫으면 어느 화면에서 닫았든 새 세션 화면이다(컨텍스트·메모리·설정에서 ⇧⌘W).
+  if (n.workspaces.length === 0) n.center = 'new-session';
   const { [path]: _gone, ...sessions } = n.sessions;
   n.sessions = sessions;
   return n;
@@ -268,11 +269,10 @@ export function openTab(
   opts: { groupId?: string; focus?: boolean } = {},
 ): AppState {
   const focus = opts.focus ?? true;
+  // 같은 id(또는 같은 세션)의 탭이 이미 있으면 새로 만들지 않고 그 탭으로 초점만 옮긴다(focus가 참일 때).
   const sessionId = sessionIdOf(tab);
-  if (sessionId !== null) {
-    const open = findSessionTab(s, sessionId);
-    if (open) return focus ? focusTab(s, open.tab.id) : s;
-  }
+  const open = findTab(s, tab.id) ?? (sessionId !== null ? findSessionTab(s, sessionId) : null);
+  if (open) return focus ? focusTab(s, open.tab.id) : s;
   let n = findWorkspace(s, path) ? draft(s) : openWorkspace(s, path);
   if (!focus && n !== s && !findWorkspace(s, path)) {
     // 초점을 옮기지 않는 열기: 워크스페이스는 열되 보던 화면은 그대로 둔다.
@@ -429,8 +429,11 @@ export function setRightPanel(s: AppState, patch: Partial<AppState['rightPanel']
 export function setLeft(s: AppState, patch: Partial<AppState['left']>): AppState {
   const n = draft(s);
   Object.assign(n.left, patch);
+  n.left.width = clampLeft(n.left.width);
   return n;
 }
+
+const clampLeft = (w: number) => Math.round(Math.max(LEFT_MIN_WIDTH, Math.min(LEFT_MAX_WIDTH, w)));
 
 // ─── 화면 사이를 잇는 동작 ───
 
@@ -631,7 +634,7 @@ export function restore(json: unknown): AppState {
   if (isObj(json.left)) {
     const l = json.left;
     if (typeof l.open === 'boolean') n.left.open = l.open;
-    if (typeof l.width === 'number' && l.width >= LEFT_MIN_WIDTH && l.width <= LEFT_MAX_WIDTH) n.left.width = l.width;
+    if (typeof l.width === 'number' && Number.isFinite(l.width)) n.left.width = clampLeft(l.width);
   }
   n.center = n.workspaces.length > 0 ? 'home' : 'new-session';
   return n;

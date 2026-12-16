@@ -13,6 +13,7 @@ import { Chevron } from '../ui/chevron';
 import { StatusDot } from '../ui/dot';
 import { Icon } from '../ui/icons';
 import { buildRows, timeAgo, toEntries, type Row, type SessionEntry } from './sessionRows';
+import { dragWithPointer } from './drag';
 import { UsageStrip } from './UsageStrip';
 
 /** 1분마다 다시 그려 지난 시간 표시를 맞춘다. */
@@ -40,8 +41,15 @@ export function LeftPanel() {
   const focused = () => state.workspaces.find((w) => w.path === state.focusPath);
   const loading = () => conn().state === 'connecting' || conn().state === 'waiting-replace';
   const paths = createMemo(() => state.workspaces.map((w) => w.path), undefined, { equals: samePaths });
+  // 오른쪽 가장자리를 끌어 폭을 바꾼다(VS Code 사이드바처럼, 264~480).
+  const startResize = (e: PointerEvent) => {
+    const start = e.clientX;
+    const width = state.left.width;
+    dragWithPointer(e, (ev) => setLeft({ width: width + (ev.clientX - start) }));
+  };
   return (
-    <aside class="side" data-probe="shell.left">
+    <aside class="side" style={{ width: `${state.left.width}px` }} data-probe="shell.left">
+      <div class="resize" onPointerDown={startResize} />
       <div class="stop" data-tauri-drag-region>
         <span class="lights" data-tauri-drag-region />
         <button type="button" class="ib" title={t('shell.left.toggle')} onClick={() => setLeft({ open: false })}>
@@ -113,8 +121,32 @@ function WorkspaceSessions(props: { path: string }) {
   const items = (): SessionListItem[] => state.sessions[props.path] ?? [];
   const entries = createMemo(() => toEntries(items()));
   const rows = createMemo(() => buildRows(entries(), showAll(), expanded()));
-  const byKey = createMemo(() => new Map(rows().map((r) => [rowKey(r), r])));
-  const keys = createMemo(() => rows().map(rowKey), undefined, { equals: samePaths });
+  // 이름을 고치는 동안에는 그 줄을 목록 재배치·6개 제한에서 빼지 않는다: 시작 때의 줄 순서를 고정하고(사라진 줄은 빼고
+  // 새 줄은 뒤에 붙인다), 고치는 줄이 목록에서 빠지면 마지막에 알던 모양으로 남긴다.
+  const [frozen, setFrozen] = createSignal<{ id: string; keys: string[]; rows: Map<string, Row> } | null>(null);
+  const byKey = createMemo(() => {
+    const map = new Map(rows().map((r) => [rowKey(r), r]));
+    const f = frozen();
+    if (f) for (const [k, r] of f.rows) if (!map.has(k) && r.type !== 'more' && r.entry.sessionId === f.id) map.set(k, r);
+    return map;
+  });
+  const keys = createMemo(
+    () => {
+      const now = rows().map(rowKey);
+      const f = frozen();
+      if (!f) return now;
+      const map = byKey();
+      const kept = f.keys.filter((k) => map.has(k));
+      return [...kept, ...now.filter((k) => !kept.includes(k))];
+    },
+    undefined,
+    { equals: samePaths },
+  );
+  const rename = (r: { id: string; text: string } | null) => {
+    if (r && frozen()?.id !== r.id) setFrozen({ id: r.id, keys: keys(), rows: new Map(byKey()) });
+    if (!r) setFrozen(null);
+    setRenaming(r);
+  };
   const toggle = () => {
     const next = !open();
     setOpen(next);
@@ -169,7 +201,7 @@ function WorkspaceSessions(props: { path: string }) {
                   row={row()}
                   now={now()}
                   renaming={renaming()}
-                  setRenaming={setRenaming}
+                  setRenaming={rename}
                   onMore={() => setShowAll(true)}
                   onSubs={toggleSubs}
                   workspacePath={props.path}

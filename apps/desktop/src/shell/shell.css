@@ -24,6 +24,9 @@
 .sfoot .refresh {
   opacity: 0;
 }
+.sfoot .ib {
+  flex-shrink: 0;
+}
 .sfoot:hover .refresh,
 .sfoot .refresh:focus-visible {
   opacity: 1;
@@ -67,8 +70,10 @@
   left: 76px;
   z-index: 6;
 }
+/* 폭은 상태 값(state.left.width, 264~480)을 쓴다. */
 .side {
-  width: 264px;
+  position: relative;
+  flex-shrink: 0;
   background: var(--solid);
   border-right: 1px solid var(--line);
   display: flex;
@@ -249,27 +254,30 @@
 .row.morer:hover {
   color: var(--ink);
 }
+/* 세 하니스가 모두 100%여도(고리 셋·세 자리 숫자 셋) 새로고침·톱니 단추와 함께 왼쪽 패널 최소 폭 264px에 든다.
+   18 + 4 + '100%'(약 28) = 50px 단위 셋과 간격 8px 둘 = 166px, 단추 26px 둘, 간격 4px 셋, 안쪽 여백 14 + 6 = 250px. */
 .sfoot {
   flex-shrink: 0;
   border-top: 1px solid var(--line);
   height: 40px;
   display: flex;
   align-items: center;
-  gap: 12px;
-  padding: 0 10px 0 18px;
+  gap: 4px;
+  padding: 0 6px 0 14px;
   font-size: 12px;
   color: var(--dim);
 }
 .usage {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 8px;
+  flex-shrink: 0;
 }
 .unit {
   position: relative;
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: 4px;
 }
 .unit.dim {
   opacity: 0.45;
@@ -388,11 +396,12 @@
   padding: 0 10px;
   flex-shrink: 0;
 }
+/* 묶음도 줄어들지 않는다. 넘치면 묶음 전체가 탭 줄 가로 스크롤에 들어간다. */
 .pair {
   display: flex;
+  flex-shrink: 0;
   background: var(--stagebg);
   border-radius: 8px 8px 0 0;
-  min-width: 0;
 }
 .pair,
 .wtab.on {
@@ -695,6 +704,15 @@
   min-height: 0;
   display: flex;
   flex-direction: column;
+}
+.side .resize {
+  position: absolute;
+  right: -3px;
+  top: 0;
+  bottom: 0;
+  width: 6px;
+  cursor: col-resize;
+  z-index: 5;
 }
 .right .resize {
   position: absolute;

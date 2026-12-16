@@ -59,9 +59,9 @@ export interface AppState {
 export const SESSION_KINDS: ReadonlySet<TabKindId> = new Set(['session', 'terminal']);
 
 export const LEFT_WIDTH = 264;
-/** 저장된 왼쪽 패널 폭으로 받는 범위(밖이면 기본값). */
-export const LEFT_MIN_WIDTH = 200;
-export const LEFT_MAX_WIDTH = 640;
+/** 왼쪽 패널 폭(가장자리 끌기)의 범위. 최소는 기본 폭이다(사용량 줄이 들어가는 폭). */
+export const LEFT_MIN_WIDTH = 264;
+export const LEFT_MAX_WIDTH = 480;
 export const RIGHT_WIDTH = 256;
 export const RIGHT_MIN_WIDTH = 200;
 export const RIGHT_MAX_WIDTH = 640;

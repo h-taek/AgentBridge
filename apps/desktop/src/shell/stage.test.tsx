@@ -80,6 +80,42 @@ describe('tab bodies', () => {
   });
 });
 
+describe('body order', () => {
+  // 잡는 결함: 몸체 DOM이 탭·워크스페이스 순서를 따라가서, 탭 순서만 바꿔도 몸체 노드가 다시 끼워진다(iframe이 다시 로드되고
+  // xterm 캔버스가 비워진다).
+  it('keeps body nodes in place when tabs or workspaces are reordered', async () => {
+    vi.resetModules();
+    const store = await import('../state/store');
+    const { render } = await import('solid-js/web');
+    const { Stage } = await import('./Stage');
+    const root = document.createElement('div');
+    document.body.appendChild(root);
+    const dispose = render(() => <Stage />, root);
+    const open = (path: string, id: string) => store.openTab(path, { id, kind: 'none', title: id, data: {} });
+    store.openWorkspace('/ws/a');
+    open('/ws/a', 'x');
+    open('/ws/a', 'y');
+    open('/ws/a', 'z');
+    store.openWorkspace('/ws/b');
+    open('/ws/b', 'w');
+    store.openWorkspace('/ws/c');
+    await flush();
+    const layer = root.querySelector('.bodies')!;
+    const records: MutationRecord[] = [];
+    const watch = new MutationObserver((r) => records.push(...r));
+    watch.observe(layer, { childList: true });
+
+    store.moveTab('z', store.state.workspaces[0].focusGroupId, 0);
+    store.dropTab('x', store.state.workspaces[0].focusGroupId, 'right');
+    store.setSideBySide('/ws/a', '/ws/c');
+    await flush();
+
+    records.push(...watch.takeRecords());
+    expect(records.filter((r) => r.addedNodes.length > 0 || r.removedNodes.length > 0)).toEqual([]);
+    dispose();
+  });
+});
+
 describe('tab heads', () => {
   // 잡는 결함: 탭 머리에 키보드로 닿거나 옆 탭으로 옮겨 갈 수 없다.
   it('moves to the next tab with the arrow key', async () => {
@@ -123,5 +159,28 @@ describe('dragging', () => {
       expect(moves).toEqual([5]);
       el.remove();
     }
+  });
+});
+
+describe('workspace tabs', () => {
+  // 잡는 결함: 키보드로 워크스페이스 탭의 메뉴에서 나란히 보기를 고르면 묶음이 바뀌며 탭 요소가 새로 만들어져 초점이 사라진다.
+  it('keeps keyboard focus on the focused workspace tab after the pair changes', async () => {
+    vi.resetModules();
+    const store = await import('../state/store');
+    const { render } = await import('solid-js/web');
+    const { TabBar } = await import('./TabBar');
+    const root = document.createElement('div');
+    document.body.appendChild(root);
+    const dispose = render(() => <TabBar />, root);
+    store.openWorkspace('/ws/a');
+    store.openWorkspace('/ws/b');
+    store.openWorkspace('/ws/c');
+    store.focusWorkspace('/ws/a');
+    await flush();
+    root.querySelector<HTMLElement>('.wtab[data-path="/ws/a"]')!.focus();
+    store.setSideBySide('/ws/a', '/ws/c');
+    await flush();
+    expect((document.activeElement as HTMLElement).dataset.path).toBe('/ws/a');
+    dispose();
   });
 });

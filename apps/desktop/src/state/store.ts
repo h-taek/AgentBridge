@@ -78,25 +78,40 @@ export async function openSessionTab(sessionId: string, opts: { focus: boolean }
 
 // ─── 워크스페이스 목록 ↔ core ───
 
-/** core가 마지막으로 확인한 워크스페이스 경로. 복원한 워크스페이스는 지난 실행에서 확인된 것으로 본다. */
+/** core가 마지막으로 확인한 워크스페이스 경로(답이 id를 준 경로). 복원한 워크스페이스는 지난 실행에서 확인된 것으로 본다. */
 let confirmed: string[] = [];
+/** 보낸 차례와, 답(또는 실패)을 반영한 마지막 차례. 늦게 온 앞 차례의 답은 버린다. */
 let syncSeq = 0;
+let settledSeq = 0;
+/** 마지막 전송이 core에 닿지 못했다. 다시 붙으면 지금 목록을 다시 보낸다(다음 전송은 어차피 지금 목록을 보낸다). */
+let unsent = false;
 
 /** 지금 목록을 core에 알린다. 백엔드가 하나씩 보내고 마지막 목록만 남기므로 여기서는 부르기만 한다. */
 function syncWorkspaces(): Promise<void> {
   const paths = state.workspaces.map((w) => w.path);
   const seq = ++syncSeq;
   return setWorkspaces(paths).then(
-    (result) => applyIds(result),
+    (result) => {
+      if (seq < settledSeq) return;
+      settledSeq = seq;
+      if (seq === syncSeq) unsent = false;
+      applyIds(result);
+    },
     (e: unknown) => {
+      if (seq < settledSeq) return;
+      settledSeq = seq;
       // 뒤에 보낸 목록이 있으면 그 답이 정한다.
       if (seq === syncSeq) rollBack(errorText(e));
     },
   );
 }
 
-/** 목록 요청이 통째로 실패했다. 확인된 목록과 id는 그대로 두고, 확인되지 않은 폴더는 닫는다(그러면 확인된 목록을 다시 보낸다). */
+/**
+ * 목록 요청이 통째로 실패했다. 확인된 목록과 id는 그대로 두고, 확인되지 않은 폴더는 닫는다(그러면 확인된 목록을 다시 보낸다).
+ * 닫은 폴더가 아직 확인 목록에 남아 있으면(core는 아직 연 것으로 안다) 다시 붙을 때 다시 보낸다.
+ */
 function rollBack(reason: string): void {
+  unsent = true;
   const extra = state.workspaces.map((w) => w.path).filter((p) => !confirmed.includes(p));
   if (extra.length === 0) {
     toast({ kind: 'error', message: t('shell.workspace.syncFailed', [reason]) });
@@ -114,7 +129,8 @@ function applyIds(result: HostWorkspacesSetResult): void {
     (w) => w.workspaceId !== before.workspaces.find((b) => b.path === w.path)?.workspaceId || !(w.path in before.sessions),
   );
   apply(() => next);
-  confirmed = next.workspaces.map((w) => w.path);
+  const gone = new Set(dropped.map((d) => d.path));
+  confirmed = result.workspaces.filter((r) => r.workspaceId !== null && !gone.has(r.path)).map((r) => r.path);
   for (const d of dropped) {
     const message =
       d.reason === 'blocked'
@@ -157,9 +173,10 @@ function scheduleSave(): void {
   saveTimer = setTimeout(() => void saveNow(), 400);
 }
 
+/** 쓰기를 줄 세운다. 앞 쓰기가 끝난 뒤 그때의 상태를 쓰므로 마지막에 쓰이는 것이 최신이다. */
 function saveNow(): Promise<void> {
   saveTimer = undefined;
-  saving = writeWindowState(A.serialize(unwrap(state))).catch(() => undefined);
+  saving = saving.then(() => writeWindowState(A.serialize(unwrap(state))).catch(() => undefined));
   return saving;
 }
 
@@ -197,7 +214,9 @@ export function connectStore(): () => void {
       // 다시 붙으면 목록을 새로 받는다(백엔드가 마지막 워크스페이스 목록을 다시 보내고 그 답이 onWorkspaces로 온다).
       onWorkspaces((r) => applyIds(r)),
       onReady(({ reconnected }) => {
-        if (reconnected) void refreshAllSessions();
+        if (!reconnected) return;
+        if (unsent) void syncWorkspaces();
+        void refreshAllSessions();
       }),
     ];
     return () => {

@@ -40,7 +40,8 @@ const slots = new Map<string, HTMLElement>();
 const [rects, setRects] = createSignal<ReadonlyMap<string, Rect>>(new Map());
 let layer: HTMLElement | undefined;
 let measuring = false;
-const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(() => scheduleMeasure());
+// ResizeObserver 콜백은 배치 뒤·그리기 전에 불리므로 그 자리에서 재면 바뀐 좌표가 같은 프레임에 그려진다.
+const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(() => measure());
 
 function scheduleMeasure(): void {
   if (measuring) return;
@@ -124,9 +125,18 @@ function Bodies(props: { visible: string[] }) {
     observer?.unobserve(el);
     window.removeEventListener('resize', scheduleMeasure);
   });
-  const ids = createMemo(
-    () => state.workspaces.flatMap((w) => Object.values(w.groups).flatMap((g) => g.tabs.map((x) => x.id))),
-    undefined,
+  // 몸체는 생긴 순서로 둔다. 탭·워크스페이스 순서가 바뀌어도 DOM 노드를 다시 끼우지 않는다(iframe이 다시 불러오지 않게).
+  // 닫힌 탭만 빼고, 새 탭은 뒤에 붙인다.
+  const ids = createMemo<string[]>(
+    (prev) => {
+      const now = state.workspaces.flatMap((w) => Object.values(w.groups).flatMap((g) => g.tabs.map((x) => x.id)));
+      const live = new Set(now);
+      const kept = prev.filter((id) => live.has(id));
+      const seen = new Set(kept);
+      for (const id of now) if (!seen.has(id)) kept.push(id);
+      return kept;
+    },
+    [],
     { equals: (a, b) => a.length === b.length && a.every((x, i) => x === b[i]) },
   );
   const hint = () => {

@@ -61,6 +61,24 @@ describe('menu', () => {
   });
 });
 
+describe('confirm placement', () => {
+  // 잡는 결함: 확인 창이 떠 있는 동안 창 높이가 줄면 처음 잰 자리에 남아 창 밖으로 밀려난다.
+  it('places itself again when the window is resized', async () => {
+    const height = (h: number) => Object.defineProperty(window, 'innerHeight', { value: h, configurable: true });
+    height(900);
+    const pending = confirm({ title: 't', actions: [{ id: 'ok', label: 'OK', primary: true }] });
+    await Promise.resolve();
+    const box = document.querySelector<HTMLElement>('.dlg')!;
+    const before = box.style.top;
+    height(400);
+    window.dispatchEvent(new Event('resize'));
+    expect(box.style.top).not.toBe(before);
+    expect(parseFloat(box.style.top)).toBeLessThanOrEqual(400 * 0.32);
+    key('Escape');
+    await pending;
+  });
+});
+
 describe('focus', () => {
   // 잡는 결함: 메뉴·확인 창이 떠도 초점이 뒤 화면(터미널 입력 칸)에 남아 방향키·Enter·Esc가 그리로 새고, 닫힌 뒤 초점이 돌아오지 않는다.
   // 확인 창에서 Tab이 창 밖(뒤 화면)으로 나간다.

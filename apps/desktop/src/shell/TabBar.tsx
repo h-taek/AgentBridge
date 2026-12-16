@@ -2,7 +2,7 @@
 // 나란히 띄운 두 워크스페이스는 한 묶음(.pair)으로 붙는다. 빈 자리는 창 끌기 자리다.
 // 워크스페이스 탭이 많으면 탭 줄이 가로로 스크롤되고 초점 탭이 보이게 옮겨진다. 탭은 경로로 묶는다.
 // 키보드: 워크스페이스 탭은 Tab으로 닿고 ←→로 옆 탭으로 옮겨 연다. Enter/Space로 열고 Shift+F10·메뉴 키로 우클릭 메뉴.
-import { For, Show, createEffect, createMemo } from 'solid-js';
+import { For, Show, createEffect, createMemo, on } from 'solid-js';
 import { t } from '../i18n';
 import { openMenu } from '../overlays';
 import { findWorkspace } from '../state/actions';
@@ -29,6 +29,17 @@ export function TabBar() {
     { equals: (a, b) => a.length === b.length && a.every((x, i) => x === b[i]) },
   );
   const onTabs = () => state.center === 'tabs';
+  // 키보드 초점이 탭 줄에 있었는가. 묶음이 바뀌어 초점을 쥔 탭 요소가 새로 만들어지면 초점 워크스페이스 탭으로 돌려준다.
+  let hadFocus = false;
+  createEffect(
+    on(units, () => {
+      queueMicrotask(() => {
+        const lost = !document.activeElement || document.activeElement === document.body;
+        if (!hadFocus || !lost || !state.focusPath) return;
+        strip.querySelector<HTMLElement>(`[data-path="${CSS.escape(state.focusPath)}"]`)?.focus();
+      });
+    }, { defer: true }),
+  );
   createEffect(() => {
     const path = state.focusPath;
     if (!path || !onTabs()) return;
@@ -55,6 +66,11 @@ export function TabBar() {
         ref={strip}
         class="wtabs"
         role="tablist"
+        onFocusIn={() => (hadFocus = true)}
+        onFocusOut={(e) => {
+          // 탭 요소가 사라져 초점을 잃는 때(relatedTarget 없음)는 그대로 둔다.
+          if (e.relatedTarget && !strip.contains(e.relatedTarget as Node)) hadFocus = false;
+        }}
         onWheel={(e) => {
           if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) strip.scrollLeft += e.deltaY;
         }}

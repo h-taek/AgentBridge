@@ -57,6 +57,20 @@ describe('session tabs are one per session', () => {
     s = A.openSessionTab(s, 's1', { focus: true });
     expect(focusedTabId(s)).toBe(A.findSessionTab(s, 's1')!.tab.id);
   });
+
+  // 잡는 결함: 이미 있는 탭 id로 다시 열면 같은 id 탭이 하나 더 생긴다(몸체도 둘). 있으면 그 탭으로 초점만(focus 옵션대로).
+  it('does not add a second tab with an id that is already open', () => {
+    let s = A.openWorkspace(initialState(), '/ws/a');
+    s = A.openTab(s, '/ws/a', tab('q3'));
+    s = A.openTab(s, '/ws/a', tab('other'));
+    s = A.openTab(s, '/ws/a', tab('q3'), { focus: false });
+    const ids = () => Object.values(A.findWorkspace(s, '/ws/a')!.groups).flatMap((g) => g.tabs.map((t) => t.id));
+    expect(ids()).toEqual(['q3', 'other']);
+    expect(focusedTabId(s)).toBe('other');
+    s = A.openTab(s, '/ws/a', tab('q3'));
+    expect(ids()).toEqual(['q3', 'other']);
+    expect(focusedTabId(s)).toBe('q3');
+  });
 });
 
 describe('groups', () => {
@@ -105,6 +119,22 @@ describe('side by side', () => {
     expect(A.setCenter(s, 'home').center).toBe('new-session');
     s = A.setCenter(A.openWorkspace(s, '/ws/a'), 'home');
     expect(A.closeWorkspace(s, '/ws/a').center).toBe('new-session');
+    // 설정 화면에서 ⇧⌘W로 마지막을 닫아도 같다. 워크스페이스가 없을 때 설정을 여는 것은 그대로 된다.
+    s = A.setCenter(s, 'settings');
+    s = A.closeWorkspace(s, '/ws/a');
+    expect(s.center).toBe('new-session');
+    expect(A.setCenter(s, 'settings').center).toBe('settings');
+  });
+});
+
+describe('left panel width', () => {
+  // 잡는 결함: 왼쪽 패널을 끌어 264px보다 좁히거나 480px보다 넓힐 수 있다(사용량 줄이 넘치거나 가운데가 너무 좁아진다).
+  // 저장된 폭이 범위 밖이면 그대로 되살린다.
+  it('stays between 264 and 480', () => {
+    const s = initialState();
+    expect(A.setLeft(s, { width: 100 }).left.width).toBe(264);
+    expect(A.setLeft(s, { width: 900 }).left.width).toBe(480);
+    expect(A.restore({ ...(A.serialize(s) as object), left: { open: true, width: 999 } }).left.width).toBe(480);
   });
 });
 

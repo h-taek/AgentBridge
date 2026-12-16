@@ -125,8 +125,8 @@ export function commandForKey(e: KeyboardEvent): Command | undefined {
 /** 창의 키 입력에서 단축키를 받는다(터미널·입력 칸보다 먼저, capture). 공통 틀이 한 번 부른다. */
 export function listenKeybindings(target: Window = window): () => void {
   const onKey = (e: KeyboardEvent) => {
-    // 확인 창이 떠 있는 동안에는 단축키를 받지 않는다(창의 Esc·Enter가 먼저다).
-    if (e.isComposing || e.defaultPrevented || overlayState.dialog()) return;
+    // 메뉴·확인 창이 떠 있는 동안에는 단축키를 받지 않는다(그 오버레이의 키가 먼저다).
+    if (e.isComposing || e.defaultPrevented || overlayState.dialog() || overlayState.menu()) return;
     const c = commandForKey(e);
     if (!c) return;
     e.preventDefault();
