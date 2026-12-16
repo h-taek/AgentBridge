@@ -138,6 +138,20 @@ function vendorAssets() {
   }
 }
 
+// 세션 탭 웹뷰의 터미널 입력 규칙(packages/ui/src/terminal) — 데스크톱 앱과 같은 코드. chatPanel이 asWebviewUri와 nonce로
+// 싣고, 웹뷰 인라인 스크립트가 전역 AgentBridgeTerminal로 쓴다.
+const terminalOptions = {
+  entryPoints: ['../../packages/ui/src/terminal/webview.ts'],
+  bundle: true,
+  outfile: 'out/terminal/terminalWebview.js',
+  platform: 'browser',
+  format: 'iife',
+  target: 'es2022',
+  sourcemap: !production,
+  minify: production,
+  logLevel: 'info',
+};
+
 // 단일 outfile 빌드는 이전 tsc 산출물(out/core, out/views 등)을 지우지 않으므로 선청소.
 rmSync('out', { recursive: true, force: true });
 vendorXterm();
@@ -146,10 +160,13 @@ vendorAssets();
 if (watch) {
   const ctx = await esbuild.context(options);
   const boardCtx = await esbuild.context(boardOptions);
+  const terminalCtx = await esbuild.context(terminalOptions);
   await ctx.watch();
   await boardCtx.watch();
+  await terminalCtx.watch();
   console.log('esbuild: watching…');
 } else {
   await esbuild.build(options);
   await esbuild.build(boardOptions);
+  await esbuild.build(terminalOptions);
 }

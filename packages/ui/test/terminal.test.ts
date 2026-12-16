@@ -1,0 +1,215 @@
+import { describe, it } from 'node:test';
+import { strict as assert } from 'node:assert';
+import { createInputRules, createTermQueue, SHIFT_ENTER, type InputClock } from '../src/terminal/index.ts';
+
+function clock() {
+  let t = 1000;
+  const timers: { at: number; fn: () => void; live: boolean }[] = [];
+  const c: InputClock = {
+    now: () => t,
+    setTimeout: (fn, ms) => {
+      const h = { at: t + ms, fn, live: true };
+      timers.push(h);
+      return h;
+    },
+    clearTimeout: (h) => {
+      (h as { live: boolean }).live = false;
+    },
+  };
+  const advance = (ms: number) => {
+    t += ms;
+    for (const h of timers) if (h.live && h.at <= t) {
+      h.live = false;
+      h.fn();
+    }
+  };
+  return { c, advance };
+}
+
+const key = (k: string, shiftKey: boolean) => ({ type: 'keydown', key: k, shiftKey, preventDefault: () => undefined });
+
+describe('터미널 입력 규칙', () => {
+  // 잡는 결함: Shift+Enter가 xterm의 그냥 Enter(CR)로 나가 하니스가 줄바꿈 대신 제출한다.
+  it('Shift+Enter는 xterm에 넘기지 않고 ESC CR을 보낸다. 다른 키는 xterm이 처리한다', () => {
+    const sent: string[] = [];
+    const { c } = clock();
+    const r = createInputRules((d) => sent.push(d), c);
+    assert.equal(r.onKey(key('Enter', true)), false);
+    assert.equal(r.onKey(key('Enter', false)), true);
+    assert.equal(r.onKey(key('a', true)), true);
+    assert.deepEqual(sent, [SHIFT_ENTER]);
+  });
+
+  // 잡는 결함: 한글 조합 중 Shift+Enter를 바로 보내 줄바꿈이 조합 글자보다 먼저 나가 글자가 다음 줄로 밀리거나,
+  // IME가 한 번에 두 번 낸 keydown으로 줄바꿈이 두 번 들어가거나, 조합 확정이 오지 않아 줄바꿈이 사라진다.
+  it('조합 중 Shift+Enter는 조합 글자가 나간 직후에 보내고, 50ms 안 두 번째는 버리며, 확정이 없으면 200ms 뒤 보낸다', () => {
+    const sent: string[] = [];
+    const { c, advance } = clock();
+    const r = createInputRules((d) => sent.push(d), c);
+    r.compositionStart();
+    r.onKey(key('Enter', true));
+    advance(10);
+    r.onKey(key('Enter', true));
+    assert.deepEqual(sent, []);
+    r.compositionEnd();
+    r.onData('한');
+    assert.deepEqual(sent, ['한', SHIFT_ENTER]);
+    advance(500);
+    assert.deepEqual(sent, ['한', SHIFT_ENTER]);
+
+    r.compositionStart();
+    r.onKey(key('Enter', true));
+    advance(199);
+    assert.deepEqual(sent, ['한', SHIFT_ENTER]);
+    advance(1);
+    assert.deepEqual(sent, ['한', SHIFT_ENTER, SHIFT_ENTER]);
+  });
+});
+
+// 익스텐션 chatPanel.test.ts '웹뷰 xterm 쓰기 줄'과 같은 기대값이다.
+describe('xterm 쓰기 줄', () => {
+  const withTimers = () => {
+    const timers: { ms: number; fire(): void }[] = [];
+    const setTimeout = (fire: () => void, ms: number) => timers.push({ ms, fire });
+    return { timers, setTimeout };
+  };
+  const brokenTerm = {
+    write: () => {
+      throw new Error('write data discarded');
+    },
+  };
+
+  it('reset·크기 바꾸기는 앞서 넣은 출력이 다 해석된 뒤에 돌고, 뒤 출력은 그 다음에 넣는다', () => {
+    const log: string[] = [];
+    const done: (() => void)[] = [];
+    const q = createTermQueue({
+      write: (data, cb) => {
+        log.push(`write ${String(data)}`);
+        done.push(cb);
+      },
+    });
+    q.write('old');
+    q.sync(() => log.push('reset·resize'));
+    q.write('snapshot');
+    assert.deepEqual(log, ['write old']);
+    done.shift()!();
+    assert.deepEqual(log, ['write old', 'reset·resize', 'write snapshot']);
+  });
+
+  it('xterm이 write를 거절하면 줄을 되돌리고 새 snapshot을 청한다 — 뒤 크기 바꾸기가 멈추지 않게', () => {
+    const log: string[] = [];
+    let redraw = 0;
+    const q = createTermQueue(brokenTerm, () => (redraw += 1));
+    q.write('flood');
+    q.sync(() => log.push('resize'));
+    assert.equal(redraw, 1);
+    assert.deepEqual(log, ['resize']);
+  });
+
+  it('쓰기가 실패한 뒤 온 snapshot의 reset은 실패 전에 xterm에 넘긴 쓰기의 해석이 끝난 뒤에 돈다', () => {
+    const log: string[] = [];
+    const done: (() => void)[] = [];
+    const q = createTermQueue(
+      {
+        write: (data, cb) => {
+          if (data === 'boom') throw new Error('write data discarded');
+          log.push(`write ${String(data)}`);
+          done.push(cb);
+        },
+      },
+      () => log.push('redraw'),
+    );
+    q.write('old');
+    q.write('boom');
+    q.snapshotArrived();
+    q.sync(() => log.push('reset'));
+    assert.deepEqual(log, ['write old', 'redraw']);
+    done.shift()!();
+    assert.deepEqual(log, ['write old', 'redraw', 'reset']);
+  });
+
+  it('새 snapshot을 받기 전 실패가 거듭돼도 redraw는 한 번만 청한다', () => {
+    const { timers, setTimeout } = withTimers();
+    let redraw = 0;
+    const q = createTermQueue(brokenTerm, () => (redraw += 1), { redrawDelayMs: 5, setTimeout });
+    q.write('a');
+    q.write('b');
+    timers.forEach((t) => t.fire());
+    assert.equal(redraw, 1);
+  });
+
+  it('복구가 연달아 실패하면 간격을 두 배씩 늘려 상한까지 가고, 상한 뒤에도 그 간격으로 계속 청한다', () => {
+    const { timers, setTimeout } = withTimers();
+    let redraw = 0;
+    const q = createTermQueue(brokenTerm, () => (redraw += 1), { redrawDelayMs: 10, maxRedrawDelayMs: 40, setTimeout });
+    q.write('x');
+    assert.equal(redraw, 1);
+    for (let i = 0; i < 5; i++) {
+      q.snapshotArrived();
+      q.write('x');
+      timers[i].fire();
+    }
+    assert.deepEqual(timers.map((t) => t.ms), [10, 20, 40, 40, 40]);
+    assert.equal(redraw, 6);
+  });
+
+  it('복구된 snapshot(실패 없이 끝난 것) 뒤에는 간격을 처음부터 센다', () => {
+    const { timers, setTimeout } = withTimers();
+    let redraw = 0;
+    const q = createTermQueue(brokenTerm, () => (redraw += 1), { redrawDelayMs: 10, maxRedrawDelayMs: 40, setTimeout });
+    q.write('x');
+    q.snapshotArrived();
+    q.write('x');
+    assert.equal(timers.length, 1);
+    timers[0].fire();
+    assert.equal(redraw, 2);
+    q.snapshotArrived();
+    q.recovered();
+    q.write('x');
+    assert.equal(redraw, 3);
+    assert.equal(timers.length, 1);
+  });
+
+  it('snapshot의 reset·크기 바꾸기가 실패했으면 그 snapshot은 복구로 세지 않는다', () => {
+    const { timers, setTimeout } = withTimers();
+    let redraw = 0;
+    const q = createTermQueue({ write: (_d, cb) => cb() }, () => (redraw += 1), {
+      redrawDelayMs: 10,
+      maxRedrawDelayMs: 40,
+      setTimeout,
+    });
+    const snapshot = () => {
+      q.snapshotArrived();
+      q.sync(() => {
+        throw new Error('reset 실패');
+      });
+      q.write('snap');
+      q.sync(() => q.recovered());
+    };
+    snapshot();
+    assert.equal(redraw, 1);
+    snapshot();
+    assert.equal(redraw, 1);
+    assert.equal(timers.length, 1);
+  });
+
+  it('해석 중인 출력이 상한을 넘으면 다음 출력은 앞 출력의 해석이 끝난 뒤에 넘긴다', () => {
+    const log: string[] = [];
+    const done: (() => void)[] = [];
+    const q = createTermQueue(
+      {
+        write: (data, cb) => {
+          log.push(String(data));
+          done.push(cb);
+        },
+      },
+      () => undefined,
+      { maxParsing: 4 },
+    );
+    q.write('abcd');
+    q.write('e');
+    assert.deepEqual(log, ['abcd']);
+    done.shift()!();
+    assert.deepEqual(log, ['abcd', 'e']);
+  });
+});

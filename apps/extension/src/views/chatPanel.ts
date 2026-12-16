@@ -879,6 +879,7 @@ export class ChatPanel implements TabView {
       vscode.Uri.joinPath(assets, 'out', 'vendor', '@xterm', 'addon-fit', 'lib'),
       vscode.Uri.joinPath(assets, 'out', 'vendor', '@xterm', 'addon-webgl', 'lib'),
       vscode.Uri.joinPath(assets, 'out', 'vendor', '@xterm', 'addon-unicode11', 'lib'),
+      vscode.Uri.joinPath(assets, 'out', 'terminal'),
       vscode.Uri.joinPath(assets, 'media'),
     ];
   }
@@ -1190,6 +1191,7 @@ export class ChatPanel implements TabView {
     const fitJs = vendor('addon-fit', 'lib', 'addon-fit.js');
     const webglJs = vendor('addon-webgl', 'lib', 'addon-webgl.js');
     const unicode11Js = vendor('addon-unicode11', 'lib', 'addon-unicode11.js');
+    const terminalJs = webview.asWebviewUri(vscode.Uri.joinPath(assets, 'out', 'terminal', 'terminalWebview.js'));
     const nonce = getNonce();
     const harness = this.tab.harness ?? 'claude';
     const modelLabel = this.tab.harness ? CLI_DISPLAY_NAME[this.tab.harness] : 'CLI';
@@ -1569,6 +1571,7 @@ export class ChatPanel implements TabView {
   <script nonce="${nonce}" src="${fitJs}"></script>
   <script nonce="${nonce}" src="${webglJs}"></script>
   <script nonce="${nonce}" src="${unicode11Js}"></script>
+  <script nonce="${nonce}" src="${terminalJs}"></script>
   <script nonce="${nonce}">
     const vscode = acquireVsCodeApi();
     const restored = ${restoreState};
@@ -1647,35 +1650,10 @@ export class ChatPanel implements TabView {
       console.warn('WebGL addon failed, using canvas renderer', e);
     }
 
-    // Shift+Enter → Option+Enter(\\x1b\\r) 매핑. 한글 IME race 회피 상태 머신 — 원본 AgentBridge
-    // (02_AgentBridge_App/src/renderer/src/components/XtermView.tsx)에서 그대로 포팅.
-    // 한글 조합 중에는 newline을 보류하고 composition commit이 PTY로 빠져나간 직후 송신해야
-    // 한글이 다음 줄로 밀리지 않는다. 50ms dedupe, 200ms fallback.
-    const SHIFT_ENTER_LOCK_MS = 50;
-    const SHIFT_ENTER_FALLBACK_MS = 200;
-    let isComposingState = false;
-    let pendingShiftEnter = false;
-    let lastShiftEnterAt = 0;
-    let pendingFallbackTimer = null;
+    // 입력 규칙(Shift+Enter → ESC CR, 한글 조합 중 Shift+Enter는 조합 글자가 나간 직후)은 데스크톱 앱과 같은 코드다
+    // (packages/ui/src/terminal/input.ts → out/terminal/terminalWebview.js).
+    AgentBridgeTerminal.attachInputRules(term, (data) => vscode.postMessage({ type: 'input', data }));
 
-    const emitShiftEnterNewline = () => {
-      if (pendingFallbackTimer) {
-        clearTimeout(pendingFallbackTimer);
-        pendingFallbackTimer = null;
-      }
-      pendingShiftEnter = false;
-      vscode.postMessage({ type: 'input', data: '\\x1b\\r' });
-    };
-
-    term.onData((data) => {
-      vscode.postMessage({ type: 'input', data });
-      // composition commit된 글자가 PTY로 흘러나간 직후 pending \\x1b\\r 처리.
-      if (pendingShiftEnter) {
-        emitShiftEnterNewline();
-      }
-    });
-
-    const xtermTextarea = container.querySelector('textarea');
     // 키보드 포커스 위치를 확장에 알린다 — 서브 칸을 끼운 뒤 포커스를 돌려줄 탭을 고르는 데 쓴다.
     // 포커스를 받았는데 쥔 요소가 없으면 터미널에 넘긴다. IDE가 탭에 포커스를 줘도 웹뷰 안에서는
     // 본문이 쥐고 있을 때가 있어, 그대로 두면 입력이 어디에도 안 들어간다.
@@ -1685,30 +1663,6 @@ export class ChatPanel implements TabView {
     });
     window.addEventListener('blur', () => {
       vscode.postMessage({ type: 'focus', focused: false });
-    });
-    if (xtermTextarea) {
-      xtermTextarea.addEventListener('compositionstart', () => { isComposingState = true; });
-      xtermTextarea.addEventListener('compositionend', () => { isComposingState = false; });
-    }
-
-    term.attachCustomKeyEventHandler((e) => {
-      if (e.type !== 'keydown' || e.key !== 'Enter' || !e.shiftKey) return true;
-      e.preventDefault();
-      const now = performance.now();
-      if (now - lastShiftEnterAt < SHIFT_ENTER_LOCK_MS) {
-        // IME가 한 번의 사용자 입력에 keydown을 두 번 발사 — 50ms 안 두 번째는 무시.
-        return false;
-      }
-      lastShiftEnterAt = now;
-      if (isComposingState) {
-        pendingShiftEnter = true;
-        pendingFallbackTimer = setTimeout(() => {
-          if (pendingShiftEnter) emitShiftEnterNewline();
-        }, SHIFT_ENTER_FALLBACK_MS);
-      } else {
-        emitShiftEnterNewline();
-      }
-      return false;
     });
 
 

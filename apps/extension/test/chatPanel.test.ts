@@ -948,7 +948,7 @@ describe('chatPanel', () => {
 
     it('세션 이름에 닫는 script 태그가 있어도 스크립트 블록을 벗어나지 못한다', () => {
       const doc = html('</script><script>alert(1)</script>');
-      assert.equal(doc.split('<script nonce=').length - 1, 5); // xterm·fit·webgl·unicode11 + 본문
+      assert.equal(doc.split('<script nonce=').length - 1, 6); // xterm·fit·webgl·unicode11·터미널 입력 규칙 + 본문
       assert.equal(doc.includes('alert(1)</script>'), false);
     });
   });
