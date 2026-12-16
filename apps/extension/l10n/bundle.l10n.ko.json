@@ -90,5 +90,10 @@
   "Zoom: click to enter": "배율: 눌러서 입력",
   "AgentBridge: {0} launch args {1} are set by AgentBridge, so they were left out.": "AgentBridge: {0} 실행 인자 중 {1}는 AgentBridge가 정하는 값이라 빼고 띄웠다.",
   "Drag a card here to hide it. Click to show hidden cards.": "카드를 여기로 끌어다 놓으면 숨깁니다. 누르면 숨긴 카드를 펼칩니다.",
-  "Could not rename the session in the harness: {0}": "하니스에서 세션 이름을 바꾸지 못했습니다: {0}"
+  "Could not rename the session in the harness: {0}": "하니스에서 세션 이름을 바꾸지 못했습니다: {0}",
+  "Switch to New Core": "새 core로 바꾸기",
+  "AgentBridge: Switching to the new version will end {0} running session(s).": "AgentBridge: 새 버전으로 바꾸면 도는 세션 {0}개가 끝난다.",
+  "AgentBridge: A newer AgentBridge core is in use. Update this extension.": "AgentBridge: 더 새 버전의 core가 돌고 있다. 이 익스텐션을 업데이트한다.",
+  "AgentBridge: Could not connect to the core: {0}": "AgentBridge: core에 붙지 못했다: {0}",
+  "AgentBridge: Could not read the bundled core executable: {0}": "AgentBridge: 싣고 온 core 실행 파일을 읽지 못했다: {0}"
 }

@@ -23,6 +23,9 @@ importers:
       '@agentbridge/core':
         specifier: workspace:*
         version: link:../../packages/core
+      '@agentbridge/ui':
+        specifier: workspace:*
+        version: link:../../packages/ui
       '@xterm/addon-fit':
         specifier: 0.12.0-beta.220
         version: 0.12.0-beta.220(@xterm/xterm@6.1.0-beta.220)

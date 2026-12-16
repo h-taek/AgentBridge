@@ -90,5 +90,10 @@
   "Zoom: click to enter": "Zoom: click to enter",
   "AgentBridge: {0} launch args {1} are set by AgentBridge, so they were left out.": "AgentBridge: {0} launch args {1} are set by AgentBridge, so they were left out.",
   "Drag a card here to hide it. Click to show hidden cards.": "Drag a card here to hide it. Click to show hidden cards.",
-  "Could not rename the session in the harness: {0}": "Could not rename the session in the harness: {0}"
+  "Could not rename the session in the harness: {0}": "Could not rename the session in the harness: {0}",
+  "Switch to New Core": "Switch to New Core",
+  "AgentBridge: Switching to the new version will end {0} running session(s).": "AgentBridge: Switching to the new version will end {0} running session(s).",
+  "AgentBridge: A newer AgentBridge core is in use. Update this extension.": "AgentBridge: A newer AgentBridge core is in use. Update this extension.",
+  "AgentBridge: Could not connect to the core: {0}": "AgentBridge: Could not connect to the core: {0}",
+  "AgentBridge: Could not read the bundled core executable: {0}": "AgentBridge: Could not read the bundled core executable: {0}"
 }

@@ -1903,3 +1903,6 @@ function escapeHtml(s: string): string {
     .replace(/"/g, '&quot;')
     .replace(/'/g, '&#39;');
 }
+
+/** 세션 탭 관련 명령·serializer 등록 자리. 채우는 것은 B5-2다. */
+export function registerSessionTabs(_context: vscode.ExtensionContext, _api: import('../core/coreApi').CoreApi): void {}
