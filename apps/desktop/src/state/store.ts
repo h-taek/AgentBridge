@@ -42,6 +42,7 @@ export const openTab = (path: string, tab: Tab, opts?: { groupId?: string; focus
 export const closeTab = (tabId: string) => apply((s) => A.closeTab(s, tabId));
 export const closeTabs = (tabIds: readonly string[]) => apply((s) => A.closeTabs(s, tabIds));
 export const focusTab = (tabId: string) => apply((s) => A.focusTab(s, tabId));
+export const setTabData = (tabId: string, data: unknown) => apply((s) => A.setTabData(s, tabId, data));
 export const moveTab = (tabId: string, groupId: string, index: number) => apply((s) => A.moveTab(s, tabId, groupId, index));
 export const splitGroup = (groupId: string, dir: 'row' | 'column', tabId?: string) =>
   apply((s) => A.splitGroup(s, groupId, dir, tabId));

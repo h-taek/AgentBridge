@@ -307,6 +307,15 @@ export function closeTab(s: AppState, tabId: string): AppState {
   return n;
 }
 
+/** 탭의 데이터를 바꾼다(새 세션 탭이 session.create 답을 받아 { pending }을 { sessionId }로). 배치·초점은 그대로 둔다. */
+export function setTabData(s: AppState, tabId: string, data: unknown): AppState {
+  const place = findTab(s, tabId);
+  if (!place) return s;
+  const n = draft(s);
+  findWorkspace(n, place.path)!.groups[place.groupId].tabs[place.index].data = structuredClone(data);
+  return n;
+}
+
 function removeEmptyGroup(w: WorkspaceView, groupId: string): void {
   const order = groupOrder(w.layout);
   if (order.length <= 1) return;

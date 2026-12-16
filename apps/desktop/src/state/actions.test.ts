@@ -58,6 +58,22 @@ describe('session tabs are one per session', () => {
     expect(focusedTabId(s)).toBe(A.findSessionTab(s, 's1')!.tab.id);
   });
 
+  // 잡는 결함: 새 세션 탭이 create 답을 받아 데이터를 { sessionId }로 바꿔도 그 세션이 탭으로 잡히지 않아, 같은 세션의
+  // session.reveal·목록 열기가 탭을 하나 더 열거나 저장된 창 상태에 pending이 남는다.
+  it('a pending tab that got its session id is the tab of that session', () => {
+    let s = A.openWorkspace(initialState(), '/ws/a');
+    s = A.startSession(s, '/ws/a', { harness: 'claude', prompt: 'hi' });
+    const id = focusedTabId(s)!;
+    s = A.openTab(s, '/ws/a', tab('mine'));
+    s = A.setTabData(s, id, { sessionId: 's1' });
+    s = A.setSessions(s, '/ws/a', [item('s1')]);
+    s = A.openSessionTab(s, 's1', { focus: true });
+    const tabs = Object.values(A.findWorkspace(s, '/ws/a')!.groups).flatMap((g) => g.tabs);
+    expect(tabs.map((t) => t.id)).toEqual([id, 'mine']);
+    expect(focusedTabId(s)).toBe(id);
+    expect(JSON.stringify(A.serialize(s))).not.toContain('pending');
+  });
+
   // 잡는 결함: 이미 있는 탭 id로 다시 열면 같은 id 탭이 하나 더 생긴다(몸체도 둘). 있으면 그 탭으로 초점만(focus 옵션대로).
   it('does not add a second tab with an id that is already open', () => {
     let s = A.openWorkspace(initialState(), '/ws/a');
