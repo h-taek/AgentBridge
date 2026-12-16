@@ -84,7 +84,7 @@ fn three_conversation_sources_carry_their_own_identifiers() {
         fx.paths.archive_dir("w1").join(snap),
         format!(
             "{}{}",
-            jsonl(&[json!({ "type": "ir_snapshot", "archivedAt": "x", "ir": ir("옛 목표") })]),
+            jsonl(&[json!({ "type": "ir_snapshot", "archivedAt": "2026-01-01T00:40:00.000Z", "ir": ir("옛 목표") })]),
             jsonl(&[turn("t0", "s1", "옛 질문", "바나나는 노랗다")])
         ),
     )
@@ -109,6 +109,8 @@ fn three_conversation_sources_carry_their_own_identifiers() {
     assert_eq!(turn_hit.snapshot_name, None);
     assert_eq!(turn_hit.title, "배포 작업");
     assert_eq!(turn_hit.excerpt, "바나나 껍질을 어떻게 하지");
+    // 시각은 원천마다 다르다: 턴 끝난 시각, 요약 마지막 수정, 스냅샷 보관 시각(스냅샷 안 요약의 수정 시각이 아니다).
+    assert_eq!(turn_hit.updated_at, "2026-01-01T00:01:00.000Z");
 
     let ir_hit = &out.conversations[1];
     assert_eq!(
@@ -121,6 +123,7 @@ fn three_conversation_sources_carry_their_own_identifiers() {
     );
     assert_eq!(ir_hit.title, "알파 프로젝트");
     assert_eq!(ir_hit.excerpt, "바나나 앱 만들기");
+    assert_eq!(ir_hit.updated_at, "2026-01-01T00:30:00.000Z");
 
     let snap_hit = &out.conversations[2];
     assert_eq!(snap_hit.workspace_id, "w1");
@@ -131,6 +134,7 @@ fn three_conversation_sources_carry_their_own_identifiers() {
     );
     assert_eq!(snap_hit.title, "알파 프로젝트");
     assert_eq!(snap_hit.excerpt, "바나나는 노랗다");
+    assert_eq!(snap_hit.updated_at, "2026-01-01T00:40:00.000Z");
 }
 
 // 잡는 결함: 세션 찾기가 대화 본문까지 훑거나, 대소문자를 가리거나, 제목 없는 세션을 하니스 이름으로 잘못 맞힌다.
@@ -141,13 +145,23 @@ fn sessions_match_titles_only_case_insensitively_across_workspaces() {
         &fx.paths,
         "w1",
         "Alpha",
-        json!([session("s1", Some("Release Notes")), session("s2", None)]),
+        json!([
+            {
+                "sessionId": "s1", "model": "claude", "modelSessionId": null, "closedAt": null,
+                "title": "Release Notes", "createdAt": "2026-01-01T00:00:00.000Z",
+                "lastChattedAt": "2026-01-02T00:00:00.000Z",
+            },
+            session("s2", None),
+        ]),
     );
     workspace(
         &fx.paths,
         "w2",
         "Beta",
-        json!([session("s3", Some("release prep"))]),
+        json!([{
+            "sessionId": "s3", "model": "claude", "modelSessionId": null, "closedAt": null,
+            "title": "release prep", "createdAt": "2026-01-03T00:00:00.000Z",
+        }]),
     );
     std::fs::write(
         fx.paths.turns_jsonl("w1"),
@@ -175,6 +189,9 @@ fn sessions_match_titles_only_case_insensitively_across_workspaces() {
             ("w2", "s3", "release prep", "Beta")
         ]
     );
+    // 마지막 활동: 마지막 대화가 있으면 그 시각, 없으면 생성 시각.
+    let at: Vec<_> = out.sessions.iter().map(|s| s.updated_at.as_str()).collect();
+    assert_eq!(at, ["2026-01-02T00:00:00.000Z", "2026-01-03T00:00:00.000Z"]);
     // 본문은 대화 결과로 따로 나온다. 제목 없는 세션 s2의 본문 히트 제목은 하니스 이름이다.
     assert_eq!(out.conversations.len(), 1);
     assert_eq!(out.conversations[0].title, "Claude");

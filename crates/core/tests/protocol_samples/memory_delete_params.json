@@ -1,0 +1,20 @@
+{
+  "kind": "request",
+  "type": "P.RequestParams<\"memory.delete\">",
+  "line": {
+    "jsonrpc": "2.0",
+    "id": 7,
+    "method": "memory.delete",
+    "params": {
+      "scope": "global",
+      "name": "old-note"
+    }
+  },
+  "integers": [],
+  "absent": [
+    [
+      "workspaceId"
+    ]
+  ],
+  "nulls": []
+}

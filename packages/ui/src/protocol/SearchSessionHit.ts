@@ -8,4 +8,8 @@ title: string,
 /**
  * 워크스페이스 제목.
  */
-workspaceTitle: string, };
+workspaceTitle: string,
+/**
+ * 세션의 마지막 활동 시각(ISO 8601). 마지막 대화, 없으면 생성 시각.
+ */
+updatedAt: string, };

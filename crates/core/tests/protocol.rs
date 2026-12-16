@@ -348,6 +348,75 @@ fn samples() -> Vec<Sample> {
         )
         .absent(&[&["items", "0", "xLabel"], &["items", "1", "label"]]),
         request(
+            "memory_delete_params",
+            "memory.delete",
+            &MemoryDeleteParams {
+                scope: MemoryScope::Global,
+                name: "old-note".into(),
+                workspace_id: None,
+            },
+        )
+        .absent(&[&["workspaceId"]]),
+        reply(
+            "install_harnesses",
+            "install.harnesses",
+            &InstallHarnessesResult {
+                harnesses: vec![
+                    HarnessInstallInfo {
+                        harness: Harness::Claude,
+                        path: Some("/usr/local/bin/claude".into()),
+                        version: Some("2.1.0 (Claude Code)".into()),
+                        logged_in: true,
+                    },
+                    HarnessInstallInfo {
+                        harness: Harness::Codex,
+                        path: Some("/usr/local/bin/codex".into()),
+                        version: None,
+                        logged_in: false,
+                    },
+                    HarnessInstallInfo {
+                        harness: Harness::Agy,
+                        path: None,
+                        version: None,
+                        logged_in: false,
+                    },
+                ],
+            },
+        )
+        .absent(&[
+            &["harnesses", "1", "version"],
+            &["harnesses", "2", "path"],
+            &["harnesses", "2", "version"],
+        ]),
+        reply(
+            "search_query",
+            "search.query",
+            &SearchQueryResult {
+                sessions: vec![SearchSessionHit {
+                    workspace_id: "app-1a2b".into(),
+                    session_id: "s1".into(),
+                    title: "배포 작업".into(),
+                    workspace_title: "알파".into(),
+                    updated_at: "2026-12-16T00:00:00.000Z".into(),
+                }],
+                conversations: vec![SearchConversationHit {
+                    source: ConversationSource::Ir,
+                    workspace_id: "app-1a2b".into(),
+                    session_id: None,
+                    turn_id: None,
+                    snapshot_name: None,
+                    title: "알파".into(),
+                    excerpt: "배포 목표".into(),
+                    updated_at: "2026-12-16T00:30:00.000Z".into(),
+                }],
+            },
+        )
+        .absent(&[
+            &["conversations", "0", "sessionId"],
+            &["conversations", "0", "turnId"],
+            &["conversations", "0", "snapshotName"],
+        ]),
+        request(
             "hook_event_params",
             "hook.event",
             &HookEventParams {

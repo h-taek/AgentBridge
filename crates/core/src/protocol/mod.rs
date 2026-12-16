@@ -541,6 +541,17 @@ pub struct MemorySetPinnedParams {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
+pub struct MemoryDeleteParams {
+    pub scope: MemoryScope,
+    pub name: String,
+    /// `project` 기억을 지울 때 어느 워크스페이스의 프로젝트인지.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub workspace_id: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
 pub struct MemoryPathsResult {
     /// 전역 기억 폴더(`docs/`).
     pub global: String,
@@ -695,6 +706,30 @@ pub struct InstallStatusResult {
     pub issues: Vec<HookIssue>,
 }
 
+/// 하니스 하나의 설치·로그인 상태(설정의 에이전트 페이지).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct HarnessInstallInfo {
+    pub harness: Harness,
+    /// 로그인 셸에서 찾은 실행 파일 절대 경로. 못 찾으면 없다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub path: Option<String>,
+    /// 그 실행 파일 `--version` 출력의 첫 줄. 실행하지 못했거나 시한을 넘기면 없다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub version: Option<String>,
+    /// 사용량 조회가 읽는 인증 정보가 있는가.
+    pub logged_in: bool,
+}
+
+/// `claude`·`codex`·`agy` 순서로 셋 다 담는다.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct InstallHarnessesResult {
+    pub harnesses: Vec<HarnessInstallInfo>,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct InstallRepairParams {
@@ -759,6 +794,8 @@ pub struct SearchSessionHit {
     pub title: String,
     /// 워크스페이스 제목.
     pub workspace_title: String,
+    /// 세션의 마지막 활동 시각(ISO 8601). 마지막 대화, 없으면 생성 시각.
+    pub updated_at: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -792,6 +829,8 @@ pub struct SearchConversationHit {
     pub title: String,
     /// 찾은 대목.
     pub excerpt: String,
+    /// 그 기록을 남긴 시각(ISO 8601). 원문 턴은 턴이 끝난 시각, 요약은 요약을 마지막으로 고친 시각, 스냅샷은 보관한 시각.
+    pub updated_at: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]

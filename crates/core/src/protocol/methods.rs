@@ -64,6 +64,7 @@ methods! {
     MemoryList => "memory.list": WorkspaceRef => MemoryListResult;
     MemoryRead => "memory.read": MemoryReadParams => MemoryDoc;
     MemorySetPinned => "memory.setPinned": MemorySetPinnedParams => Empty;
+    MemoryDelete => "memory.delete": MemoryDeleteParams => Empty;
     MemoryPaths => "memory.paths": WorkspaceRef => MemoryPathsResult;
 
     UsageGet => "usage.get": Empty => UsageResult;
@@ -79,6 +80,7 @@ methods! {
 
     InstallStatus => "install.status": Empty => InstallStatusResult;
     InstallRepair => "install.repair": InstallRepairParams => Empty;
+    InstallHarnesses => "install.harnesses": Empty => InstallHarnessesResult;
 
     ViewerOpen => "viewer.open": ViewerOpenParams => ViewerOpenResult;
     ViewerClose => "viewer.close": ViewerRef => Empty;
@@ -120,6 +122,7 @@ pub const READ_ONLY: &[&str] = &[
     "settings.get",
     "settings.schema",
     "install.status",
+    "install.harnesses",
     "viewer.open",
     "viewer.close",
     "viewer.resolve",
@@ -183,6 +186,7 @@ pub(super) fn export_types(cfg: &ts_rs::Config) -> Result<(), ts_rs::ExportError
         MemoryReadParams,
         MemoryDoc,
         MemorySetPinnedParams,
+        MemoryDeleteParams,
         MemoryPathsResult,
         UsageResult,
         ModelsTableParams,
@@ -195,6 +199,7 @@ pub(super) fn export_types(cfg: &ts_rs::Config) -> Result<(), ts_rs::ExportError
         JsonSchema,
         InstallStatusResult,
         InstallRepairParams,
+        InstallHarnessesResult,
         ViewerOpenParams,
         ViewerOpenResult,
         ViewerRef,

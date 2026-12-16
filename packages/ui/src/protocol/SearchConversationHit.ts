@@ -17,4 +17,8 @@ title: string,
 /**
  * 찾은 대목.
  */
-excerpt: string, };
+excerpt: string,
+/**
+ * 그 기록을 남긴 시각(ISO 8601). 원문 턴은 턴이 끝난 시각, 요약은 요약을 마지막으로 고친 시각, 스냅샷은 보관한 시각.
+ */
+updatedAt: string, };

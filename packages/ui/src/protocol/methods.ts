@@ -15,9 +15,11 @@ import type { HookEventParams } from "./HookEventParams";
 import type { HookOutput } from "./HookOutput";
 import type { HostWorkspacesSetParams } from "./HostWorkspacesSetParams";
 import type { HostWorkspacesSetResult } from "./HostWorkspacesSetResult";
+import type { InstallHarnessesResult } from "./InstallHarnessesResult";
 import type { InstallRepairParams } from "./InstallRepairParams";
 import type { InstallStatusResult } from "./InstallStatusResult";
 import type { JsonSchema } from "./JsonSchema";
+import type { MemoryDeleteParams } from "./MemoryDeleteParams";
 import type { MemoryDoc } from "./MemoryDoc";
 import type { MemoryListResult } from "./MemoryListResult";
 import type { MemoryPathsResult } from "./MemoryPathsResult";
@@ -85,6 +87,7 @@ export type RequestMap = {
   "memory.list": { params: WorkspaceRef; result: MemoryListResult };
   "memory.read": { params: MemoryReadParams; result: MemoryDoc };
   "memory.setPinned": { params: MemorySetPinnedParams; result: Empty };
+  "memory.delete": { params: MemoryDeleteParams; result: Empty };
   "memory.paths": { params: WorkspaceRef; result: MemoryPathsResult };
   "usage.get": { params: Empty; result: UsageResult };
   "usage.refresh": { params: Empty; result: UsageResult };
@@ -96,6 +99,7 @@ export type RequestMap = {
   "settings.schema": { params: Empty; result: JsonSchema };
   "install.status": { params: Empty; result: InstallStatusResult };
   "install.repair": { params: InstallRepairParams; result: Empty };
+  "install.harnesses": { params: Empty; result: InstallHarnessesResult };
   "viewer.open": { params: ViewerOpenParams; result: ViewerOpenResult };
   "viewer.close": { params: ViewerRef; result: Empty };
   "viewer.resolve": { params: ViewerResolveParams; result: ViewerResolveResult };
@@ -138,6 +142,7 @@ export const METHOD_NAMES: readonly MethodName[] = [
   "memory.list",
   "memory.read",
   "memory.setPinned",
+  "memory.delete",
   "memory.paths",
   "usage.get",
   "usage.refresh",
@@ -149,6 +154,7 @@ export const METHOD_NAMES: readonly MethodName[] = [
   "settings.schema",
   "install.status",
   "install.repair",
+  "install.harnesses",
   "viewer.open",
   "viewer.close",
   "viewer.resolve",

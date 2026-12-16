@@ -1,6 +1,7 @@
 //! 실행 파일 정식 위치 설치, 하니스 전역 훅·스킬·허용 규칙 설치와 제거, 옛 훅 정리, 설치 상태 조회,
 //! 훅 상태와 `hooks.changed`, `install.*`, `hook-failed`·`codex-hooks-trust` 알림(spec/03 3.9·10·12절).
 
+mod harnesses;
 mod hooks;
 mod skills;
 mod state;
@@ -346,6 +347,9 @@ pub fn register(r: &mut Registry) {
     r.handle::<methods::InstallStatus, _, _>(
         |ctx, _p| async move { status_snapshot(&ctx.core).await },
     );
+    r.handle::<methods::InstallHarnesses, _, _>(|ctx, _p| async move {
+        Ok(harnesses::all(ctx.core.home()).await)
+    });
     r.handle::<methods::InstallRepair, _, _>(|ctx, p| async move {
         repair_harness(&ctx.core, p.harness).await?;
         Ok(Empty {})

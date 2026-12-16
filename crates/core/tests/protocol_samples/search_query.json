@@ -1,0 +1,47 @@
+{
+  "kind": "reply",
+  "type": "P.RequestResult<\"search.query\">",
+  "line": {
+    "jsonrpc": "2.0",
+    "id": 7,
+    "result": {
+      "sessions": [
+        {
+          "workspaceId": "app-1a2b",
+          "sessionId": "s1",
+          "title": "배포 작업",
+          "workspaceTitle": "알파",
+          "updatedAt": "2026-12-16T00:00:00.000Z"
+        }
+      ],
+      "conversations": [
+        {
+          "source": "ir",
+          "workspaceId": "app-1a2b",
+          "title": "알파",
+          "excerpt": "배포 목표",
+          "updatedAt": "2026-12-16T00:30:00.000Z"
+        }
+      ]
+    }
+  },
+  "integers": [],
+  "absent": [
+    [
+      "conversations",
+      "0",
+      "sessionId"
+    ],
+    [
+      "conversations",
+      "0",
+      "turnId"
+    ],
+    [
+      "conversations",
+      "0",
+      "snapshotName"
+    ]
+  ],
+  "nulls": []
+}

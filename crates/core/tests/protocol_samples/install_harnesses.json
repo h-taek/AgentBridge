@@ -1,0 +1,46 @@
+{
+  "kind": "reply",
+  "type": "P.RequestResult<\"install.harnesses\">",
+  "line": {
+    "jsonrpc": "2.0",
+    "id": 7,
+    "result": {
+      "harnesses": [
+        {
+          "harness": "claude",
+          "path": "/usr/local/bin/claude",
+          "version": "2.1.0 (Claude Code)",
+          "loggedIn": true
+        },
+        {
+          "harness": "codex",
+          "path": "/usr/local/bin/codex",
+          "loggedIn": false
+        },
+        {
+          "harness": "agy",
+          "loggedIn": false
+        }
+      ]
+    }
+  },
+  "integers": [],
+  "absent": [
+    [
+      "harnesses",
+      "1",
+      "version"
+    ],
+    [
+      "harnesses",
+      "2",
+      "path"
+    ],
+    [
+      "harnesses",
+      "2",
+      "version"
+    ]
+  ],
+  "nulls": []
+}

@@ -229,6 +229,11 @@ async fn launch_renewal(
     }
 }
 
+/// Whether the credential that usage lookups read exists. Local read only, no network request.
+pub async fn has_credentials(harness: Harness, home: &HomeEnv) -> bool {
+    credentials::read(harness, home).await.is_some()
+}
+
 /// One vendor lookup: read the credential, request, and renew it at most once.
 async fn lookup_one<R: Future<Output = ()>>(
     cli: Harness,

@@ -31,8 +31,8 @@ use crate::fsutil::now_iso;
 use crate::git_remote;
 use crate::paths::Paths;
 use crate::protocol::{
-    Empty, Event, MemoryListResult, MemoryPathsResult, MemoryReadParams, MemorySetPinnedParams,
-    methods,
+    Empty, Event, MemoryDeleteParams, MemoryListResult, MemoryPathsResult, MemoryReadParams,
+    MemorySetPinnedParams, methods,
 };
 use crate::registry::{Registry, WorkspaceRegistered};
 use crate::types::{MemoryDoc, MemoryScope};
@@ -430,6 +430,18 @@ pub fn register(r: &mut Registry) {
         if changed {
             ctx.core.emit_all(Event::MemoryChanged);
         }
+        Ok(Empty {})
+    });
+
+    r.handle::<methods::MemoryDelete, _, _>(|ctx, p: MemoryDeleteParams| async move {
+        with_side(
+            &ctx.core,
+            p.scope,
+            p.workspace_id.as_deref(),
+            |paths, side| store::delete(paths, std::slice::from_ref(side), &p.name),
+        )
+        .await?;
+        ctx.core.emit_all(Event::MemoryChanged);
         Ok(Empty {})
     });
 

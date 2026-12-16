@@ -676,6 +676,81 @@ async fn failed_recovery_makes_core_read_only() {
     h.request("settings.get", json!({})).await.unwrap();
 }
 
+// 잡는 결함: `memory.delete`가 기억 파일·목차 줄을 지우지 않거나, 지우고도 화면에 `memory.changed`가 가지 않아 목록이 낡은
+// 채 남거나, 없는 이름·워크스페이스 없는 프로젝트 지정이 오류가 아니다. 복구가 실패한 읽기 전용 core에서는 지우지 않는다.
+// (`memory.changed`는 폴더 감시도 내므로 이 시험이 요청 쪽 발행까지 따로 증명하지는 않는다.)
+#[tokio::test]
+async fn memory_delete_removes_and_notifies_and_is_refused_when_read_only() {
+    use agentbridge_core::memory::{self, Side, store};
+    use agentbridge_core::types::MemoryType;
+
+    let t = TestCore::start().await;
+    let ws = t.ws_dir("w-1");
+    std::fs::create_dir_all(&ws).unwrap();
+    std::fs::write(
+        ws.join("workspace.json"),
+        json!({ "workspacePath": t.home.path().join("no-repo") }).to_string(),
+    )
+    .unwrap();
+    let key = memory::project_key_for_workspace_dir(&t.core, &ws)
+        .await
+        .unwrap();
+    let side = Side::project(key);
+    let input = store::AddInput {
+        name: "gone".into(),
+        description: "d".into(),
+        memory_type: MemoryType::Project,
+        body: "x".into(),
+    };
+    let paths = t.core.paths();
+    store::add(
+        paths,
+        &side,
+        std::slice::from_ref(&side),
+        &input,
+        "2026-01-01T00:00:00.000Z",
+    )
+    .unwrap();
+
+    let mut h = t.host().await;
+    let gone = json!({ "scope": "project", "name": "gone", "workspaceId": "w-1" });
+    h.request("memory.read", gone.clone()).await.unwrap();
+    h.request("memory.delete", gone.clone()).await.unwrap();
+    assert!(
+        h.next_event_named("memory.changed", Duration::from_secs(5))
+            .await
+            .is_some(),
+        "지운 뒤 화면에 memory.changed가 간다"
+    );
+    let e = h.request("memory.read", gone.clone()).await.unwrap_err();
+    assert_eq!(kind(&e), "not-found");
+    assert!(
+        !std::fs::read_to_string(side.index_path(paths))
+            .unwrap()
+            .contains("gone"),
+        "목차에서 빠진다"
+    );
+    let e = h.request("memory.delete", gone).await.unwrap_err();
+    assert_eq!(kind(&e), "not-found");
+    let e = h
+        .request("memory.delete", json!({ "scope": "project", "name": "x" }))
+        .await
+        .unwrap_err();
+    assert_eq!(kind(&e), "invalid");
+
+    let ro = TestCore::start_with(|r| {
+        r.on_startup(|_core| async { Err(agentbridge_core::CoreError::failed("복구 실패")) });
+    })
+    .await;
+    let mut h = ro.host().await;
+    let e = h
+        .request("memory.delete", json!({ "scope": "global", "name": "a" }))
+        .await
+        .unwrap_err();
+    assert_eq!(kind(&e), "failed");
+    assert!(e["message"].as_str().unwrap().starts_with("복구 실패"));
+}
+
 // 잡는 결함(검토 9): 워크스페이스 최초 초기화가 한 번 실패하면 core가 도는 동안 다시 하지 않는다.
 #[tokio::test]
 async fn workspace_init_is_retried_until_success() {
