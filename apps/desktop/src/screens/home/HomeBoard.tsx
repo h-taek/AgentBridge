@@ -84,7 +84,7 @@ export function HomeBoard(props: { topInset?: number }) {
         renameSession: (sessionId, title) => request('session.rename', { sessionId, title }),
         renameWorkspace: (workspaceId, title) => request('workspace.rename', { workspaceId, title }),
       },
-      hasWorkspace: (path) => state.workspaces.some((w) => w.path === path),
+      hasWorkspace: (workspaceId) => state.workspaces.some((w) => w.workspaceId === workspaceId),
       // 카드가 열리기 전에 탭 화면으로 나가지 않는다 — 세션 탭이 열릴 때(session.reveal) 그때 나간다.
       openWorkspace: (path) => openWorkspace(path, { stay: true }),
       workspaceReady,

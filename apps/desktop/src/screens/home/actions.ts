@@ -12,8 +12,8 @@ export interface HomeDeps {
     renameSession(sessionId: string, title: string): Promise<unknown>;
     renameWorkspace(workspaceId: string, title: string): Promise<unknown>;
   };
-  /** 이 앱이 연 워크스페이스인가. */
-  hasWorkspace(path: string): boolean;
+  /** 이 앱이 연 워크스페이스인가. 경로는 심볼릭 링크 등으로 달라질 수 있어 core가 푼 workspaceId로 가린다. */
+  hasWorkspace(workspaceId: string): boolean;
   openWorkspace(path: string): void;
   /** 워크스페이스가 core에서 id를 받을 때까지 기다린다. 막힌 폴더이거나 시한이 지나면 false. */
   workspaceReady(path: string): Promise<boolean>;
@@ -30,7 +30,7 @@ export async function openCard(deps: HomeDeps, workspaceId: string, sessionId: s
   const group = deps.board()?.groups.find((g) => g.workspaceId === workspaceId);
   // 지금 판에 없는 카드는 아무것도 하지 않는다.
   if (!group?.cards.some((c) => c.sessionId === sessionId)) return;
-  if (!deps.hasWorkspace(group.workspacePath)) {
+  if (!deps.hasWorkspace(group.workspaceId)) {
     deps.openWorkspace(group.workspacePath);
     if (!(await deps.workspaceReady(group.workspacePath))) return;
   }

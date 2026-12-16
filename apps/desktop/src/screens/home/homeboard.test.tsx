@@ -21,7 +21,7 @@ const board: Board = {
 const request = vi.fn(async (method: string, _params?: unknown): Promise<unknown> => (method === 'board.get' ? board : null));
 vi.mock('../../core/client', () => ({
   conn: () => ({ epoch: 1, state: 'ready' }),
-  setWorkspaces: async (paths: string[]) => ({ workspaces: paths.map((path) => ({ path, workspaceId: `id:${path}` })) }),
+  setWorkspaces: async (paths: string[]) => ({ workspaces: paths.map((path) => ({ path, workspaceId: path === '/link/repo' ? 'w1' : `id:${path}` })) }),
   request: (method: string, params?: unknown) => request(method, params),
   on: () => () => {},
   onReady: () => () => {},
@@ -40,7 +40,7 @@ vi.mock('../../overlays', () => ({
 }));
 
 import { HomeBoard } from './HomeBoard';
-import { setCenter, openWorkspace, state } from '../../state/store';
+import { closeWorkspace, setCenter, openWorkspace, state } from '../../state/store';
 
 const flush = () => new Promise((r) => setTimeout(r, 0));
 let dispose: () => void;
@@ -62,6 +62,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   dispose?.();
+  for (const w of [...state.workspaces]) closeWorkspace(w.path); // store는 모듈 하나라 시험 사이에 남는다
   host.remove();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
@@ -107,6 +108,18 @@ describe('홈 몸체 마운트', () => {
     await flush();
     expect(request).toHaveBeenCalledWith('session.rename', { sessionId: 's1', title: '새 이름' });
     expect(cardsIn()[0].querySelector('.name')!.textContent).toBe('one');
+  });
+
+  it('심볼릭 링크 경로로 연 워크스페이스의 카드는 같은 workspaceId로 열린 것으로 보고 다시 등록하지 않는다', async () => {
+    openWorkspace('/link/repo'); // core가 보드의 '/repo'와 같은 workspaceId 'w1'로 푼다
+    setCenter('home');
+    dispose = render(() => <HomeBoard />, host);
+    await flush();
+    const before = state.workspaces.map((w) => w.path);
+    cardsIn()[0].dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    await flush();
+    expect(state.workspaces.map((w) => w.path)).toEqual(before);
+    expect(request).toHaveBeenCalledWith('board.open', { sessionId: 's1' });
   });
 
   it('이 앱이 열지 않은 워크스페이스의 카드를 눌러도 카드가 열릴 때까지 홈에 머문다', async () => {
