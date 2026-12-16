@@ -43,9 +43,15 @@ function licenseFiles(dir, declared) {
 
 // ─── 1. Rust 크레이트 ───
 
-/** `rootName` 크레이트(manifest가 가리키는 워크스페이스의 멤버)에 링크되는 Rust 크레이트. manifest가 없으면 저장소 루트 워크스페이스다. */
-function rustEntries(rootName, manifest) {
-  const host = /^host: (.+)$/m.exec(execFileSync('rustc', ['-vV'], { encoding: 'utf8' }))?.[1];
+/** 데스크톱 앱의 대상. 이 플랫폼의 의존만 내려받고 읽는다(필요 없는 플랫폼 의존 때문에 오프라인 개발 실행이 깨지지 않게). */
+const DESKTOP_TARGET = 'aarch64-apple-darwin';
+
+/**
+ * `rootName` 크레이트(manifest가 가리키는 워크스페이스의 멤버)에 링크되는 Rust 크레이트. manifest가 없으면 저장소 루트 워크스페이스다.
+ * `target`이 없으면 이 기기의 호스트 플랫폼에 걸리는 것만 센다.
+ */
+function rustEntries(rootName, manifest, target) {
+  const host = target ?? /^host: (.+)$/m.exec(execFileSync('rustc', ['-vV'], { encoding: 'utf8' }))?.[1];
   if (!host) throw new Error('rustc -vV에서 host를 읽지 못했다');
   const meta = JSON.parse(
     execFileSync(
@@ -249,10 +255,13 @@ if (wantExtension) {
 if (wantDesktop) {
   // apps/desktop/src-tauri/resources/NOTICE — 데스크톱 앱 묶음용(agentbridge 실행 파일을 함께 싣는다).
   // cargo metadata --offline이 읽을 크레이트 소스를 먼저 받아 둔다(이미 있으면 바로 끝난다).
-  execFileSync('cargo', ['fetch', '--locked', '--manifest-path', 'apps/desktop/src-tauri/Cargo.toml'], { cwd: repo, stdio: 'inherit' });
+  execFileSync('cargo', ['fetch', '--locked', '--target', DESKTOP_TARGET, '--manifest-path', 'apps/desktop/src-tauri/Cargo.toml'], {
+    cwd: repo,
+    stdio: 'inherit',
+  });
   const desktopRust = [
     ...new Map(
-      [...rust, ...rustEntries('agentbridge-desktop', 'apps/desktop/src-tauri/Cargo.toml')].map((e) => [`${e.name}@${e.version}`, e]),
+      [...rust, ...rustEntries('agentbridge-desktop', 'apps/desktop/src-tauri/Cargo.toml', DESKTOP_TARGET)].map((e) => [`${e.name}@${e.version}`, e]),
     ).values(),
   ].sort(sortByName);
   const desktopNpm = (await desktopPackageDirs()).map(npmEntry).sort((a, b) => a.name.localeCompare(b.name));

@@ -16,7 +16,7 @@ publish = false
 name = "agentbridge_desktop_lib"
 
 [build-dependencies]
-tauri-build = "2.8"
+tauri-build = { version = "2.8", features = [] }
 
 [dependencies]
 tauri = { version = "2.13", features = ["unstable", "macos-private-api"] }
