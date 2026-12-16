@@ -665,13 +665,8 @@ let env: PanelEnv | undefined;
 const panels = new Set<ChatPanel>();
 
 /** 그 세션의 열린 탭. */
-export function getActivePanel(sessionId: string): ChatPanel | undefined {
+function getActivePanel(sessionId: string): ChatPanel | undefined {
   return [...panels].find((p) => p.sessionId === sessionId && !p.tab.ended);
-}
-
-/** 열린 탭 전부. */
-export function getAllPanels(): ChatPanel[] {
-  return [...panels].filter((p) => !p.tab.ended);
 }
 
 interface OpenOptions {
@@ -1031,41 +1026,13 @@ export class ChatPanel implements TabView {
     if (this.panelOpen && !this.disposed && this.panel.active) chatPanelEvents.fire({ sessionId });
   }
 
-  // ─── 옛 모듈(subagents·boardView·viewerPanel)이 부르는 자리. 그 모듈이 core로 옮겨 가면 지운다(B5-3·B6) ───
-
   get sessionId(): string {
     return this.tab.sessionId ?? '';
-  }
-
-  get model(): Harness {
-    return this.tab.harness ?? 'claude';
-  }
-
-  get cwd(): string {
-    return this.tab.cwd ?? '';
-  }
-
-  get alive(): boolean {
-    return this.tab.running && !this.tab.ended;
-  }
-
-  sendPrompt(text: string): boolean {
-    return this.tab.sendPrompt(text);
-  }
-
-  markDeleted(): void {
-    this.tab.removed = true;
   }
 
   // preserveFocus를 켜면 이 탭이 자기 그룹에서 앞으로 나오되 키보드 포커스는 있던 자리에 남는다.
   reveal(preserveFocus = false): void {
     if (this.panelOpen && !this.disposed) this.panel.reveal(undefined, preserveFocus);
-  }
-
-  /** 확인 없이 탭을 닫고 세션에서 뗀다. */
-  dispose(): void {
-    this.tab.leave(!this.tab.removed);
-    this.close();
   }
 
   // ─── 닫기(spec/02 2.2절) ───

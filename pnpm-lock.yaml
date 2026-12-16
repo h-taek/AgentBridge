@@ -20,9 +20,6 @@ importers:
       '@agentbridge/assets':
         specifier: workspace:*
         version: link:../../packages/assets
-      '@agentbridge/core':
-        specifier: workspace:*
-        version: link:../../packages/core
       '@agentbridge/ui':
         specifier: workspace:*
         version: link:../../packages/ui
@@ -38,9 +35,6 @@ importers:
       '@xterm/xterm':
         specifier: 6.1.0-beta.220
         version: 6.1.0-beta.220
-      node-pty:
-        specifier: 1.1.0
-        version: 1.1.0
     devDependencies:
       '@types/mocha':
         specifier: ^10.0.10
@@ -75,9 +69,6 @@ importers:
       mocha:
         specifier: ^11.7.6
         version: 11.7.6
-      smol-toml:
-        specifier: 1.6.1
-        version: 1.6.1
       ts-node:
         specifier: ^10.9.2
         version: 10.9.2(@types/node@20.19.41)(typescript@5.9.3)
@@ -86,22 +77,6 @@ importers:
         version: 5.9.3
 
   packages/assets: {}
-
-  packages/core:
-    dependencies:
-      '@xterm/addon-unicode11':
-        specifier: 0.10.0-beta.220
-        version: 0.10.0-beta.220(@xterm/xterm@6.1.0-beta.220)
-      '@xterm/headless':
-        specifier: 6.1.0-beta.220
-        version: 6.1.0-beta.220
-    devDependencies:
-      '@types/node':
-        specifier: ^20.16.10
-        version: 20.19.41
-      typescript:
-        specifier: ^5.6.3
-        version: 5.9.3
 
   packages/ui: {}
 
@@ -766,9 +741,6 @@ packages:
     resolution: {integrity: sha512-IaAcDDP0lhHIdYJuTFKZIMsRqlN8iR5U8lW9MiTK4mUAjettqZN2z/tkSsl4yV3GZ9/siOZofDl+GO1TK7y7ww==}
     peerDependencies:
       '@xterm/xterm': ^6.1.0-beta.220
-
-  '@xterm/headless@6.1.0-beta.220':
-    resolution: {integrity: sha512-oc+cI28eP/ktv91ddk1MxsEdfS41dnNvB3eMjNxfP7v+SaM7aXgXAL8Kj0/zzbpX/dG0nbA9wi3YvsybzCN3OQ==}
 
   '@xterm/xterm@6.1.0-beta.220':
     resolution: {integrity: sha512-rwEKE75wfwfNWeGnjl0iQRA1W50HigKoGcGMeF3o5CqDSdI9IjmwzpV9xHXqLH6CYj6s9N1g6bbKFVDou9dJ/A==}
@@ -1486,12 +1458,6 @@ packages:
 
   natural-compare@1.4.0:
     resolution: {integrity: sha512-OWND8ei3VtNC9h7V60qff3SVobHr996CTwgxubgyQYEpg290h9J0buyECNNJexkFm5sOajh5G116RYA1c8ZMSw==}
-
-  node-addon-api@7.1.1:
-    resolution: {integrity: sha512-5m3bsyrjFWE1xf7nz7YXdN4udnVtXK6/Yfgn5qnahL6bCkf2yKt4k3nuTKAtT4r3IG8JNR2ncsIMdZuAzJjHQQ==}
-
-  node-pty@1.1.0:
-    resolution: {integrity: sha512-20JqtutY6JPXTUnL0ij1uad7Qe1baT46lyolh2sSENDd4sTzKZ4nmAFkeAARDKwmlLjPx6XKRlwRUxwjOy+lUg==}
 
   node-source-walk@7.0.2:
     resolution: {integrity: sha512-71kFFjYaSshDTA8/a2HiTYPLdASWjLJxUyJxGE+ffxU+KhxSBtM9kiLUX+R2yooFdSFKMFpi4n3PFtDy6qXv8A==}
@@ -2488,8 +2454,6 @@ snapshots:
     dependencies:
       '@xterm/xterm': 6.1.0-beta.220
 
-  '@xterm/headless@6.1.0-beta.220': {}
-
   '@xterm/xterm@6.1.0-beta.220': {}
 
   acorn-jsx@5.3.2(acorn@8.16.0):
@@ -3249,12 +3213,6 @@ snapshots:
   nanoid@3.3.12: {}
 
   natural-compare@1.4.0: {}
-
-  node-addon-api@7.1.1: {}
-
-  node-pty@1.1.0:
-    dependencies:
-      node-addon-api: 7.1.1
 
   node-source-walk@7.0.2:
     dependencies:

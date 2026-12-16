@@ -2,7 +2,6 @@ import * as vscode from 'vscode';
 import type { NoticeEvent, NoticeKind } from '@agentbridge/ui/protocol';
 import type { CoreApi } from './coreApi';
 import * as output from '../log/output';
-import type { CliKind } from '../shared/types';
 
 // core의 notice 이벤트를 VS Code 알림으로 보인다(spec/03 5.5절). 문구와 단추는 core가 정하고,
 // 화면은 같은 알림을 연결마다 한 번만 보이고(번호는 core마다 새로 센다), core가 준 '다시 보지 않기' 단추를 누르면
@@ -113,79 +112,5 @@ export function notifyCliNotFound(name: string): void {
   cliNotFoundShown = true;
   void vscode.window.showWarningMessage(
     vscode.l10n.t('AgentBridge: `{0}` CLI not found in PATH. Install it first.', name),
-  );
-}
-
-// ── 옛 모듈용(B6에서 옛 core 모듈과 함께 삭제) ─────────────────────────────
-// 옛 coreInstances가 아직 부른다. 새 구조에서는 core의 notice 이벤트가 같은 안내를 한다.
-const sessionMuted = new Set<string>();
-
-function shouldShow(cat: string): boolean {
-  if (sessionMuted.has(cat)) return false;
-  if (storage?.get<boolean>(mutedKey(cat), false)) return false;
-  sessionMuted.add(cat);
-  return true;
-}
-
-function mutePerma(cat: string): void {
-  void storage?.update(mutedKey(cat), true);
-}
-
-export function notifyRefineFailed(reason: string): void {
-  if (!shouldShow('refine-failed')) return;
-  output.warn(`refine failed: ${reason}`);
-  vscode.window.showInformationMessage(
-    vscode.l10n.t('AgentBridge: Memory refinement failed — {0}. Will retry on next trigger.', reason),
-  );
-}
-
-export function notifyRefineOff(): void {
-  if (!shouldShow('refine-off')) return;
-  output.log('refine is disabled by user setting');
-}
-
-export type RefineFallbackReason = 'unavailable' | 'quota' | 'spawn-error';
-
-export function notifyRefineFallback(
-  triedCli: string,
-  usedModel: string,
-  reason: RefineFallbackReason,
-): void {
-  if (!shouldShow('agy-fallback')) return;
-  // "Antigravity CLI not installed"처럼 단정하지 않고 실제 fallback 사유를 그대로 노출.
-  // 무료 토큰을 제공하는 agy 외 CLI로 떨어진 경우만 토큰 소모 가능성을 함께 안내.
-  const detail = (() => {
-    switch (reason) {
-      case 'unavailable': return vscode.l10n.t('{0} unavailable (not installed or spawn failed)', triedCli);
-      case 'quota': return vscode.l10n.t('{0} quota exhausted', triedCli);
-      case 'spawn-error': return vscode.l10n.t('{0} returned an unusable response', triedCli);
-    }
-  })();
-  const tokenNote = usedModel === 'agy' ? '' : vscode.l10n.t(' (may consume your tokens)');
-  vscode.window
-    .showWarningMessage(
-      vscode.l10n.t('AgentBridge: Memory refinement fell back to {0}{1} — {2}.', usedModel, tokenNote, detail),
-      vscode.l10n.t('Don\'t show again'),
-    )
-    .then((choice) => {
-      if (choice === vscode.l10n.t('Don\'t show again')) mutePerma('agy-fallback');
-    });
-}
-
-const notifiedLaunchArgs = new Set<string>();
-
-export function notifyLaunchArgsDropped(kind: CliKind, dropped: string[]): void {
-  if (dropped.length === 0) return;
-  const joined = dropped.join(' ');
-  // 출력 로그는 어댑터가 띄울 때마다 남긴다. 여기서는 창마다 한 번 알림만 띄운다.
-  const key = `${kind}:${joined}`;
-  if (notifiedLaunchArgs.has(key)) return;
-  notifiedLaunchArgs.add(key);
-  vscode.window.showWarningMessage(
-    vscode.l10n.t(
-      'AgentBridge: {0} launch args {1} are set by AgentBridge, so they were left out.',
-      kind,
-      joined,
-    ),
   );
 }

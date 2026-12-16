@@ -20,13 +20,11 @@
   },
   "dependencies": {
     "@agentbridge/assets": "workspace:*",
-    "@agentbridge/core": "workspace:*",
     "@agentbridge/ui": "workspace:*",
     "@xterm/addon-fit": "0.12.0-beta.220",
     "@xterm/addon-unicode11": "0.10.0-beta.220",
     "@xterm/addon-webgl": "0.20.0-beta.219",
-    "@xterm/xterm": "6.1.0-beta.220",
-    "node-pty": "1.1.0"
+    "@xterm/xterm": "6.1.0-beta.220"
   },
   "devDependencies": {
     "@types/mocha": "^10.0.10",
@@ -40,7 +38,6 @@
     "knip": "^6.14.2",
     "madge": "^8.0.0",
     "mocha": "^11.7.6",
-    "smol-toml": "1.6.1",
     "ts-node": "^10.9.2",
     "typescript": "^5.5.0"
   }
