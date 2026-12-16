@@ -18,9 +18,25 @@ export function createState(tabs: readonly Tab[], tabId: string): CreateState {
   return data && typeof data === 'object' && 'pending' in data ? 'pending' : 'created';
 }
 
-/** 앞서 없던 탭 중 아직 만들어지지 않은 세션 탭(제출로 생긴 탭). 없으면 null. */
-export function newPendingTab(before: ReadonlySet<string>, tabs: readonly Tab[]): Tab | null {
-  return tabs.find((t) => !before.has(t.id) && createState([t], t.id) === 'pending') ?? null;
+/** 입력 칸의 지금 내용과 마지막으로 제출한 내용. 파일은 이름표 id 목록이다. */
+export interface Composer {
+  prompt: string;
+  files: readonly number[];
+}
+
+/** 마지막으로 제출한 내용. 되돌림이 늦게 와도 그 뒤 입력 칸이 바뀌었는지 가르는 데 쓴다. */
+let submission: Composer | null = null;
+export const noteSubmission = (c: Composer): void => {
+  submission = c;
+};
+
+/**
+ * 세션 만들기 실패의 되돌림을 입력 칸에 채워도 되는가: 칸이 비었거나 그 제출 이후 바뀌지 않았을 때만이다.
+ * 그 사이 다른 글을 쓰고 있으면 덮지 않는다.
+ */
+export function canRestoreInto(current: Composer, last: Composer | null = submission): boolean {
+  if (current.prompt.trim() === '' && current.files.length === 0) return true;
+  return last !== null && current.prompt === last.prompt && current.files.join() === last.files.join();
 }
 
 /** 지켜보는 동안 true. 같은 첫 지시를 다시 보내지 못하게 보내기 단추를 막는 데 쓴다. */

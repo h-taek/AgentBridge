@@ -1,6 +1,6 @@
 // 새 세션 화면(spec/02 6.2절, 목업 03). 폴더를 고르고 하니스·모델·추론 강도를 골라 첫 지시를 보내 세션을 시작한다.
 // 열린 워크스페이스가 없을 때 가운데에 오는 시작 화면이기도 하다. 탭바가 없다.
-import { For, Show, createEffect, createRoot, createSignal, onCleanup, onMount, untrack } from 'solid-js';
+import { For, Show, createComputed, createEffect, createRoot, createSignal, onCleanup, onMount, untrack } from 'solid-js';
 import { unwrap } from 'solid-js/store';
 import { readAppSettings } from '../../app_store/api';
 import { on, request } from '../../core/client';
@@ -10,10 +10,11 @@ import { basename } from '../../state/actions';
 import { clearNewSessionDraft, openWorkspace, setNewSessionFolder, startSession, state } from '../../state/store';
 import { Chevron } from '../../ui/chevron';
 import { StatusDot } from '../../ui/dot';
+import type { NewSessionDraft } from '../../state/model';
 import { Icon } from '../../ui/icons';
 import { HomeBoard } from '../home/HomeBoard';
 import { loadCatalog, stillMissing } from './catalog';
-import { allTabs, newPendingTab, watchCreate, watching } from './created';
+import { canRestoreInto, noteSubmission, watchCreate, watching } from './created';
 import {
   attach,
   busy,
@@ -84,6 +85,18 @@ const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e));
  */
 const folder = () => state.newSessionFolder ?? state.focusPath ?? state.workspaces[0]?.path ?? null;
 
+/**
+ * 작성 중인 폴더. 받아 둔 초안이 없을 때의 `state.newSessionFolder`를 늘 따라 둔다. 늦게 온 생성 실패의 되돌림이
+ * openNewSession으로 폴더를 바꿔 놓았을 때, 쓰던 글을 지키기로 하면 이 폴더로 돌려놓는다.
+ */
+let writingFolder: string | null = null;
+createRoot(() => {
+  createComputed(() => {
+    const f = state.newSessionFolder;
+    if (state.newSessionDraft === null) writingFolder = f;
+  });
+});
+
 const MAX_INPUT_HEIGHT = 240;
 /** 보드 칸 위쪽 여백: 전환 단추(14 + 42)가 보드를 가리지 않게 한다(목업 03 .ns-board). */
 const BOARD_TOP_INSET = 62;
@@ -116,6 +129,16 @@ export function NewSession() {
     });
   });
 
+  // 세션 만들기 실패의 되돌림: 하니스·모델·effort와 첫 지시를 채운다. 첫 지시에는 이미 저장한 파일의 @경로가 들어 있어 파일 이름표는 비운다.
+  const restore = (d: NewSessionDraft) => {
+    if (d.harness !== undefined) setHarness(d.harness);
+    setModelPick(d.model ?? null);
+    setEffortPick(d.effort ?? null);
+    if (d.prompt !== undefined) replacePrompt(d.prompt);
+    if (d.workspacePath !== undefined) setNewSessionFolder(d.workspacePath);
+    setMode('session');
+  };
+
   // 이슈 작업 시작·세션 만들기 실패의 되돌림 등이 넘긴 내용을 입력 칸과 고르기에 채운다(폴더는 openNewSession이 정했다).
   // 받은 뒤에는 비워 같은 내용을 다시 채울 수 있게 한다.
   createEffect(() => {
@@ -123,14 +146,22 @@ export function NewSession() {
     if (!d) return;
     untrack(() => {
       const draft = { ...unwrap(d) };
-      if (draft.harness !== undefined) {
-        // 만들기 실패의 되돌림: 첫 지시에는 이미 저장한 파일의 @경로가 들어 있어 파일 이름표는 비운다.
-        setHarness(draft.harness);
-        setModelPick(draft.model ?? null);
-        setEffortPick(draft.effort ?? null);
-        if (draft.prompt !== undefined) replacePrompt(draft.prompt);
-      } else if (draft.prompt !== undefined) setPrompt(draft.prompt);
-      setMode('session');
+      if (draft.harness === undefined) {
+        if (draft.prompt !== undefined) setPrompt(draft.prompt);
+        setMode('session');
+      } else if (canRestoreInto({ prompt: prompt(), files: files().map((f) => f.id) })) {
+        restore(draft);
+      } else {
+        // 늦게 온 실패: 지금 다른 글을 쓰는 중이라 덮지 않는다. 폴더도 쓰던 폴더로 돌려놓고, 되돌리기는 알림 동작으로 남긴다.
+        setNewSessionFolder(writingFolder);
+        void toast({
+          kind: 'warn',
+          message: t('newSession.restore.message'),
+          actions: [{ id: 'restore', label: t('newSession.restore.action') }],
+        }).then((id) => {
+          if (id === 'restore') restore(draft);
+        });
+      }
       queueMicrotask(clearNewSessionDraft);
     });
   });
@@ -146,32 +177,34 @@ export function NewSession() {
   const submit = async () => {
     const target = folder();
     if (!target || !canSend()) return;
-    if (await stillMissing(harness())) {
-      void toast({ kind: 'error', message: t('newSession.err.missingHarness', [HARNESS_NAME[harness()]]) });
-      return;
-    }
-    const pick = currentPick();
-    const before = new Set(allTabs(state.workspaces).map((t) => t.id));
-    const submitted = prompt();
+    // 첫 await 전에 잠그고 그때의 값을 잡는다: 설치 재조회 중 다시 눌러도 같은 첫 지시로 탭이 둘 열리지 않는다.
     setBusy(true);
+    const chosen = harness();
+    const pick = currentPick();
+    const submitted = prompt();
+    const sent = files();
+    const sentIds = sent.map((f) => f.id).join();
     try {
+      if (await stillMissing(chosen)) {
+        void toast({ kind: 'error', message: t('newSession.err.missingHarness', [HARNESS_NAME[chosen]]) });
+        return;
+      }
       const result = await runSubmit(deps, {
         folder: target,
         text: submitted,
-        files: files().map((f) => ({ name: f.file.name, read: () => toBase64(f.file) })),
-        harness: harness(),
+        files: sent.map((f) => ({ name: f.file.name, read: () => toBase64(f.file) })),
+        harness: chosen,
         model: pick.model?.id,
         effort: pick.effort,
       });
       if (result.ok) {
-        // 글과 파일은 session.create가 성공한 뒤에 비운다. 실패하면 세션 탭이 닫히고 되돌림이 이 화면을 다시 채운다.
-        const created = newPendingTab(before, allTabs(state.workspaces));
-        const done = () => {
-          if (prompt() === submitted) clearDraft();
-          setNewSessionFolder(null);
-        };
-        if (created) watchCreate(created.id, done);
-        else done();
+        // 글과 파일은 이 제출의 session.create가 성공한 뒤에만, 그 사이 바뀌지 않았을 때 비운다.
+        // 실패하면 세션 탭이 닫히고 되돌림이 이 화면을 다시 채운다.
+        noteSubmission({ prompt: submitted, files: sent.map((f) => f.id) });
+        watchCreate(result.tabId, () => {
+          if (prompt() === submitted && files().map((f) => f.id).join() === sentIds) clearDraft();
+          if (state.newSessionFolder === target) setNewSessionFolder(null);
+        });
       } else {
         const key = result.step === 'workspace' ? 'newSession.err.workspace' : 'newSession.err.attachment';
         void toast({ kind: 'error', message: t(key, [result.message]) });

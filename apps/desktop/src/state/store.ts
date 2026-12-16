@@ -58,8 +58,12 @@ export const setLeft = (patch: Partial<AppState['left']>) => apply((s) => fit(A.
 /** 가장자리 끌기. 넘치면 끄는 쪽을 줄인다. */
 export const resizeLeft = (width: number) => apply((s) => fit(A.setLeft(s, { width }), 'left'));
 export const resizeRight = (width: number) => apply((s) => fit(A.setRightPanel(s, { width }), 'right'));
-export const startSession = (workspacePath: string, pending: PendingSession) =>
-  apply((s) => A.startSession(s, workspacePath, pending));
+/** 세션(셸이면 터미널) 탭을 열고 그 탭의 id를 돌려준다. */
+export function startSession(workspacePath: string, pending: PendingSession): string {
+  const tabId = A.newId('t');
+  apply((s) => A.startSession(s, workspacePath, pending, tabId));
+  return tabId;
+}
 export const openFileTab = (path: string, opts?: { line?: number; beside?: boolean }) =>
   apply((s) => A.openFileTab(s, path, opts));
 export const openDiffTab = (src: DiffSource, opts?: { beside?: boolean }) => apply((s) => A.openDiffTab(s, src, opts));

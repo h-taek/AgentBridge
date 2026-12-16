@@ -56,7 +56,10 @@ describe('runSubmit', () => {
         if (opts.saveFails) throw new Error('boom');
         return `/att/${name}`;
       },
-      startSession: (p, pending) => void calls.push(`start ${p} ${JSON.stringify(pending)}`),
+      startSession: (p, pending) => {
+        calls.push(`start ${p} ${JSON.stringify(pending)}`);
+        return 't1';
+      },
     };
     return { deps, calls };
   }
@@ -72,7 +75,7 @@ describe('runSubmit', () => {
   // 잡는 결함: 워크스페이스 id를 받기 전에 파일을 저장해 core가 거절하거나, 저장한 경로가 첫 지시에 빠진다.
   it('opens a new folder, waits for its id, saves files with it, then starts with their paths', async () => {
     const { deps, calls } = fake();
-    expect(await runSubmit(deps, input(['a.png']))).toEqual({ ok: true });
+    expect(await runSubmit(deps, input(['a.png']))).toEqual({ ok: true, tabId: 't1' });
     expect(calls).toEqual([
       'open /new',
       'id',

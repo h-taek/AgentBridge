@@ -66,10 +66,11 @@ export interface SubmitDeps {
   /** 그 워크스페이스의 id가 정해질 때까지 기다린다. 막혀서 닫혔거나 시한을 넘기면 null. */
   workspaceId(path: string): Promise<string | null>;
   saveAttachment(workspaceId: string, name: string, dataBase64: string): Promise<string>;
-  startSession(path: string, pending: PendingSession): void;
+  /** 세션 탭을 열고 그 탭의 id를 돌려준다. */
+  startSession(path: string, pending: PendingSession): string;
 }
 
-export type SubmitResult = { ok: true } | { ok: false; step: 'workspace' | 'attachment'; message: string };
+export type SubmitResult = { ok: true; tabId: string } | { ok: false; step: 'workspace' | 'attachment'; message: string };
 
 /**
  * 제출 순서(계획 D3.2): 새 폴더면 워크스페이스를 연 뒤 id를 받고, 그 id로 파일을 저장하고, 경로를 넣은 첫 지시로 세션을 시작한다.
@@ -90,13 +91,13 @@ export async function runSubmit(deps: SubmitDeps, input: SubmitInput): Promise<S
       }
     }
   }
-  deps.startSession(input.folder, {
+  const tabId = deps.startSession(input.folder, {
     harness: input.harness,
     model: input.model,
     effort: input.effort,
     prompt: composePrompt(input.text, paths),
   });
-  return { ok: true };
+  return { ok: true, tabId };
 }
 
 /** core가 받는 한 줄의 상한(spec/03 5.1절)에서 요청의 나머지 64KiB를 뺀 base64 원본 크기. 넘는 줄을 보내면 core가 연결을 닫는다. */

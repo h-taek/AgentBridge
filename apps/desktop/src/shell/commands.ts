@@ -53,7 +53,7 @@ registerCommand({
   descKey: 'shell.cmd.newTerminal.desc',
   keybinding: 'Ctrl+`',
   when: () => focused() !== undefined,
-  run: () => startSession(state.focusPath!, { shell: true }),
+  run: () => void startSession(state.focusPath!, { shell: true }),
 });
 
 registerCommand({

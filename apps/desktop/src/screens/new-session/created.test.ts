@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { Tab } from '../../state/model';
-import { createState, newPendingTab, watchCreate, watching } from './created';
+import { canRestoreInto, createState, watchCreate, watching } from './created';
 
 vi.mock('../../core/client', () => ({
   setWorkspaces: async (paths: string[]) => ({ workspaces: paths.map((path) => ({ path, workspaceId: `id:${path}` })) }),
@@ -27,14 +27,19 @@ describe('createState', () => {
     expect(createState([tab('a', { sessionId: 's1' })], 'a')).toBe('created');
     expect(createState([tab('b', { sessionId: 's1' })], 'a')).toBe('gone');
   });
+});
 
-  // 잡는 결함: 제출 전에 열려 있던 pending 탭(다른 세션)을 이번 제출의 탭으로 잡아 엉뚱한 탭의 성공으로 초안을 비운다.
-  it('picks the new pending tab, not one that was open before', () => {
-    const old = tab('old', { pending: { harness: 'claude', prompt: 'x' } });
-    const fresh = tab('new', { pending: { harness: 'codex', prompt: 'y' } });
-    expect(newPendingTab(new Set(['old']), [old, fresh])?.id).toBe('new');
-    expect(newPendingTab(new Set(['old', 'new']), [old, fresh])).toBeNull();
-    expect(newPendingTab(new Set(), [tab('t', { sessionId: 's' })])).toBeNull();
+describe('canRestoreInto', () => {
+  const sent = { prompt: 'A 글', files: [1] };
+
+  // 잡는 결함: 늦게 온 생성 실패의 되돌림이, 그 사이 새로 쓰던 다른 글(B)을 덮어 지운다. 비었거나 제출 그대로면 채워도 된다.
+  it('fills an empty or unchanged composer but never one being written over', () => {
+    expect(canRestoreInto({ prompt: '', files: [] }, sent)).toBe(true);
+    expect(canRestoreInto({ prompt: ' \n', files: [] }, null)).toBe(true);
+    expect(canRestoreInto({ prompt: 'A 글', files: [1] }, sent)).toBe(true);
+    expect(canRestoreInto({ prompt: 'B 글', files: [1] }, sent)).toBe(false);
+    expect(canRestoreInto({ prompt: 'A 글', files: [] }, sent)).toBe(false);
+    expect(canRestoreInto({ prompt: 'B 글', files: [] }, null)).toBe(false);
   });
 });
 
@@ -44,19 +49,23 @@ describe('watchCreate', () => {
   it('calls back only when the pending tab turns into a session, and stops watching either way', async () => {
     const store = await import('../../state/store');
     store.openWorkspace('/ws/a');
-    const pending = (id: string) => ({ id, kind: 'session', title: id, data: { pending: { harness: 'claude', prompt: id } } });
-    store.openTab('/ws/a', pending('t1'));
-    store.openTab('/ws/a', pending('t2'));
+    // 제출이 돌려받은 탭 id로 감시한다: 같은 때 열린 다른 pending 탭(터미널 등)의 성공으로 비우지 않는다.
+    const t1 = store.startSession('/ws/a', { harness: 'claude', prompt: 't1' });
+    const t2 = store.startSession('/ws/a', { harness: 'codex', prompt: 't2' });
     const created: string[] = [];
-    watchCreate('t1', () => created.push('t1'));
+    watchCreate(t1, () => created.push('t1'));
     expect(watching()).toBe(true);
-    store.setTabData('t1', { sessionId: 's1' });
+    store.setTabData(t2, { sessionId: 'other' });
+    await flush();
+    expect(created).toEqual([]);
+    store.setTabData(t1, { sessionId: 's1' });
     await flush();
     expect(created).toEqual(['t1']);
     expect(watching()).toBe(false);
 
-    watchCreate('t2', () => created.push('t2'));
-    store.closeTab('t2');
+    const t3 = store.startSession('/ws/a', { harness: 'agy', prompt: 't3' });
+    watchCreate(t3, () => created.push('t3'));
+    store.closeTab(t3);
     await flush();
     expect(created).toEqual(['t1']);
     expect(watching()).toBe(false);

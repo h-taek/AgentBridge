@@ -497,10 +497,10 @@ export function openSessionTab(s: AppState, sessionId: string, opts: { focus: bo
 }
 
 /** pending 데이터로 세션(셸이면 터미널) 탭을 연다. 세션 탭이 크기를 재서 session.create를 부르고 { sessionId }로 바꾼다. */
-export function startSession(s: AppState, workspacePath: string, pending: PendingSession): AppState {
+export function startSession(s: AppState, workspacePath: string, pending: PendingSession, tabId: string = newId('t')): AppState {
   const shell = 'shell' in pending;
   const tab: Tab = {
-    id: newId('t'),
+    id: tabId,
     kind: shell ? 'terminal' : 'session',
     title: shell ? 'Terminal' : HARNESS_NAME[pending.harness],
     data: { pending },
