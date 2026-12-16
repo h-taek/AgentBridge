@@ -205,10 +205,20 @@ async fn answer(write: &mut OwnedWriteHalf, body: Value) -> std::io::Result<()> 
     write.write_all(line.as_bytes()).await
 }
 
+/// 접속자의 유효 UID가 앱의 것일 때만 받는다. 조회에 실패해도 받지 않는다.
+fn peer_allowed(peer_uid: std::io::Result<u32>, app_uid: u32) -> bool {
+    peer_uid.is_ok_and(|uid| uid == app_uid)
+}
+
+/// 요청을 읽기 전에 접속자를 확인한다. 소켓 파일 권한이 뚫려도 다른 사용자의 요청은 읽지 않고 끊는다.
 async fn serve_connection<R: Runtime>(
     app: AppHandle<R>,
     stream: UnixStream,
+    app_uid: u32,
 ) -> std::io::Result<()> {
+    if !peer_allowed(stream.peer_cred().map(|cred| cred.uid()), app_uid) {
+        return Ok(());
+    }
     let (read, mut write) = stream.into_split();
     let mut lines = BufReader::new(read).lines();
     while let Some(line) = lines.next_line().await? {
@@ -277,7 +287,7 @@ fn init_at<R: Runtime>(app: &AppHandle<R>, root: Option<PathBuf>) -> AppResult<(
                 Ok((stream, _)) => {
                     let app = app.clone();
                     tauri::async_runtime::spawn(async move {
-                        if let Err(e) = serve_connection(app, stream).await {
+                        if let Err(e) = serve_connection(app, stream, my_uid()).await {
                             tracing::debug!("검사 통로 연결이 끝났다: {e}");
                         }
                     });
@@ -405,6 +415,37 @@ mod tests {
         std::fs::write(&file, "내 파일").unwrap();
         assert!(bind_private(&file).is_err());
         assert_eq!(std::fs::read_to_string(&file).unwrap(), "내 파일");
+    }
+
+    // 잡는 결함: 접속자의 UID를 안 봐서 소켓 파일 권한이 뚫리면 다른 사용자가 앱 웹뷰에서 JS를 돌린다.
+    // 같은 프로세스의 소켓 쌍은 접속자 UID가 내 UID이므로, 앱 UID를 다른 값으로 주면 '다른 사용자의 접속'이 된다.
+    #[tokio::test]
+    async fn connections_from_another_uid_are_dropped_before_reading() {
+        let app = mock_builder().build(mock_context(noop_assets())).unwrap();
+        let request = b"{\"id\":\"x\",\"eval\":\"1\"}\n";
+
+        for (app_uid, answered) in [(my_uid(), true), (my_uid() + 1, false)] {
+            let (mut client, server) = UnixStream::pair().unwrap();
+            client.write_all(request).await.unwrap();
+            let served = tokio::spawn(serve_connection(app.handle().clone(), server, app_uid));
+            let mut reply = String::new();
+            let mut reader = tokio::io::BufReader::new(&mut client);
+            // 받는 쪽은 답을 쓰고, 끊는 쪽은 바로 닫아 EOF(0바이트)가 온다.
+            let got = tokio::time::timeout(Duration::from_secs(5), reader.read_line(&mut reply))
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(got > 0, answered, "app_uid={app_uid} reply={reply:?}");
+            drop(client);
+            served.await.unwrap().unwrap();
+        }
+    }
+
+    #[test]
+    fn peer_lookup_failure_or_mismatch_is_refused() {
+        assert!(peer_allowed(Ok(501), 501));
+        assert!(!peer_allowed(Ok(0), 501));
+        assert!(!peer_allowed(Err(std::io::Error::other("no cred")), 501));
     }
 
     // 잡는 결함: 개발 HOME 기본값이 개발 실행·검사 CLI와 달라 앱과 CLI가 서로 다른 소켓을 본다.
