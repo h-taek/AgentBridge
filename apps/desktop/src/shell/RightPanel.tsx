@@ -25,9 +25,19 @@ function panelCwd(path: string): string {
   return item?.cwd ?? path;
 }
 
+/**
+ * 쪽마다 따라갈 폴더. 파일 쪽은 새 세션 화면에서 고른 폴더를 따른다 — 열린 워크스페이스가 아니어도(그때는 미리 보기 트리, 목업 03).
+ */
+function sideContext(side: PanelId): { workspacePath: string; cwd: string } | null {
+  if (side === 'files' && state.center === 'new-session' && state.newSessionFolder) {
+    return { workspacePath: state.newSessionFolder, cwd: state.newSessionFolder };
+  }
+  const ws = state.focusPath;
+  return ws ? { workspacePath: ws, cwd: panelCwd(ws) } : null;
+}
+
 export function RightPanel() {
-  const ws = () => state.focusPath;
-  const ctx = () => (ws() ? { workspacePath: ws()!, cwd: panelCwd(ws()!) } : null);
+  const ctx = () => sideContext(state.rightPanel.side);
   const panel = () => getPanel(state.rightPanel.side);
   const startResize = (e: PointerEvent) => {
     const start = e.clientX;
@@ -49,7 +59,7 @@ export function RightPanel() {
               onClick={() => setRightPanel({ side: side.id })}
             >
               <Icon name={side.icon} size={side.size} />
-              <Show when={ctx() && getPanel(side.id)?.badge?.(ctx()!)}>
+              <Show when={sideContext(side.id) && getPanel(side.id)?.badge?.(sideContext(side.id)!)}>
                 {(n) => <span class="rc">{n()}</span>}
               </Show>
             </button>

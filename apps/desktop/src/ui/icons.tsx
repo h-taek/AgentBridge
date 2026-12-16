@@ -86,6 +86,26 @@ const PATHS: Record<string, JSX.Element> = {
     </>
   ),
   folder: <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />,
+  'file-plus': (
+    <>
+      <path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z" />
+      <path d="M14 3v5h5" />
+      <path d="M12 11.5v6M9 14.5h6" />
+    </>
+  ),
+  'folder-plus': (
+    <>
+      <path d="M3 6.5A1.5 1.5 0 0 1 4.5 5H9l2 2h8.5A1.5 1.5 0 0 1 21 8.5v9a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 17.5z" />
+      <path d="M12 10.5v5M9.5 13h5" />
+    </>
+  ),
+  'ws-edit': (
+    <>
+      <rect x="3" y="4" width="18" height="16" rx="2" />
+      <path d="M9 4v16" />
+      <path d="M13 10h4M13 14h4" />
+    </>
+  ),
   reload: (
     <>
       <path d="M20 12a8 8 0 1 1-2.3-5.6" />

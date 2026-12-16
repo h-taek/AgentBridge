@@ -267,3 +267,21 @@ describe('opening a file that is already open', () => {
     });
   });
 });
+
+describe('file rename follows open editor tabs', () => {
+  // 잡는 결함: 파일 패널에서 폴더 이름을 바꿨는데 그 아래 파일의 편집기 탭이 옛 경로를 쥐고 있어, 자동 저장이 옛 자리에 파일을
+  // 되살린다. 이름 앞부분만 같은 다른 폴더(`/ws/a/lib`와 `/ws/a/lib2`)의 탭까지 옮긴다. 파일 이름을 바꿔도 탭 제목이 옛 이름이다.
+  it('moves tabs under the renamed path and leaves look-alike paths alone', () => {
+    let s = A.openWorkspace(initialState(), '/ws/a');
+    s = A.openFileTab(s, '/ws/a/lib/x.ts');
+    s = A.openFileTab(s, '/ws/a/lib2/y.ts');
+    s = A.renameFileTabs(s, '/ws/a/lib', '/ws/a/src');
+    const tabs = Object.values(A.findWorkspace(s, '/ws/a')!.groups).flatMap((g) => g.tabs);
+    expect(tabs.map((t) => [(t.data as { path: string }).path, t.title])).toEqual([
+      ['/ws/a/src/x.ts', 'x.ts'],
+      ['/ws/a/lib2/y.ts', 'y.ts'],
+    ]);
+    s = A.renameFileTabs(s, '/ws/a/src/x.ts', '/ws/a/src/z.ts');
+    expect(A.findWorkspace(s, '/ws/a')!.groups[A.findWorkspace(s, '/ws/a')!.focusGroupId].tabs[0].title).toBe('z.ts');
+  });
+});

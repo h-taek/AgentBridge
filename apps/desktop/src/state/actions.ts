@@ -559,6 +559,29 @@ export function openFileTab(s: AppState, filePath: string, opts: { line?: number
   return openOrFocus(s, path, tab, (t) => (t.data as { path?: string }).path === filePath, opts.beside);
 }
 
+/**
+ * 파일·폴더 이름이 바뀌었다(파일 패널). 그 경로나 그 아래 파일을 연 편집기 탭의 경로와 제목을 따라 바꾼다(VS Code와 같음).
+ */
+export function renameFileTabs(s: AppState, from: string, to: string): AppState {
+  const prefix = from.endsWith('/') ? from : `${from}/`;
+  const moved = (p: string) => (p === from ? to : p.startsWith(prefix) ? to + p.slice(from.length) : null);
+  let n: AppState | null = null;
+  for (const [wi, w] of s.workspaces.entries()) {
+    for (const [gid, g] of Object.entries(w.groups)) {
+      g.tabs.forEach((tab, ti) => {
+        const path = tab.kind === 'editor' ? (tab.data as { path?: unknown }).path : undefined;
+        const next = typeof path === 'string' ? moved(path) : null;
+        if (next === null) return;
+        n ??= draft(s);
+        const target = n.workspaces[wi].groups[gid].tabs[ti];
+        target.data = { ...(target.data as object), path: next };
+        target.title = basename(next);
+      });
+    }
+  }
+  return n ?? s;
+}
+
 export function openDiffTab(s: AppState, src: DiffSource, opts: { beside?: boolean } = {}): AppState {
   const path = workspaceFor(s, src.cwd);
   if (path === null) return s;

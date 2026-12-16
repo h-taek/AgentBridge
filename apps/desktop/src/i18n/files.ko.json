@@ -1,0 +1,14 @@
+{
+  "newFile": "새 파일",
+  "newFolder": "새 폴더",
+  "reveal": "Finder에 표시",
+  "copyPath": "경로 복사",
+  "copyRelativePath": "상대 경로 복사",
+  "rename": "이름 바꾸기",
+  "delete": "삭제",
+  "removeRoot": "작업 공간에서 폴더 제거",
+  "editWorkspace": "작업 공간 편집",
+  "addRoots": "작업 공간에 폴더 추가",
+  "exists": "이 위치에 '{0}'이(가) 이미 있습니다",
+  "failed": "{0}"
+}

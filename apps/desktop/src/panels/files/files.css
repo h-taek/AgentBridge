@@ -1,0 +1,118 @@
+/* 오른쪽 파일 트리(목업 01 .right .rsec · .fr · .rfoot). */
+.ftree {
+  min-height: 100%;
+  padding-bottom: 6px;
+  outline: none;
+}
+.ftree .rsec {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: 26px;
+  padding: 0 8px 0 10px;
+  margin-top: 4px;
+  font-size: 13px;
+  color: var(--dim);
+  white-space: nowrap;
+  cursor: pointer;
+}
+.ftree .rsec .rn {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ftree .rsec .meta {
+  margin-left: 4px;
+  font-size: 12px;
+  color: var(--dim2);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ftree .fr {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 24px;
+  padding-right: 8px;
+  font-size: 13px;
+  white-space: nowrap;
+  color: var(--fg);
+  cursor: pointer;
+}
+.ftree .fr:hover,
+.ftree .rsec:hover {
+  background: var(--hover);
+}
+.ftree .fr.sel,
+.ftree .rsec.sel {
+  background: var(--pick);
+  color: var(--ink);
+}
+.ftree .fr .tw {
+  width: 18px;
+  height: 18px;
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  color: var(--dim);
+}
+.ftree .fr > svg.i {
+  width: 15px;
+  height: 15px;
+  flex-shrink: 0;
+  color: var(--dim);
+}
+.ftree .fr .nm {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+/* git 표시 자리(D6). */
+.ftree .fr .g {
+  margin-left: auto;
+  padding-left: 8px;
+  font-size: 11.5px;
+  color: var(--dim);
+}
+/* 안내선: 맨 안쪽 열린 폴더의 선만 보이고, 트리에 마우스를 올리면 모두 보인다. */
+.ftree .fr .ig {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  background: rgba(255, 255, 255, 0.14);
+  opacity: 0;
+  pointer-events: none;
+}
+.ftree .fr .ig.in,
+.ftree:hover .fr .ig {
+  opacity: 1;
+}
+.ftree .fr.err {
+  color: var(--dim);
+  cursor: default;
+}
+.ftree .fr.err:hover {
+  background: none;
+}
+.ftree .fin {
+  flex: 1;
+  min-width: 0;
+  height: 20px;
+  padding: 0 4px;
+  border: 1px solid rgba(255, 255, 255, 0.55);
+  border-radius: 2px;
+  background: rgba(0, 0, 0, 0.25);
+  color: var(--ink);
+  outline: none;
+}
+.rfoot .ib.ff {
+  width: 28px;
+  height: 28px;
+  border-radius: 6px;
+}
+.rfoot .ib.ff:disabled {
+  opacity: 0.4;
+  cursor: default;
+  background: none;
+  color: var(--dim);
+}

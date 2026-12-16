@@ -1,0 +1,14 @@
+{
+  "newFile": "New File",
+  "newFolder": "New Folder",
+  "reveal": "Reveal in Finder",
+  "copyPath": "Copy Path",
+  "copyRelativePath": "Copy Relative Path",
+  "rename": "Rename",
+  "delete": "Delete",
+  "removeRoot": "Remove Folder from Workspace",
+  "editWorkspace": "Edit Workspace",
+  "addRoots": "Add Folder to Workspace",
+  "exists": "A file or folder '{0}' already exists at this location",
+  "failed": "{0}"
+}
