@@ -84,12 +84,11 @@ export function UsageStrip() {
                 ref={el}
                 class="unit"
                 classList={{ warn: m.warn, dim: m.dim }}
-                data-probe="shell.left.usage"
                 data-harness={m.harness}
                 onMouseEnter={show}
                 onMouseLeave={hide}
               >
-                <svg class="ring" viewBox="0 0 20 20" aria-hidden="true">
+                <svg class="ring" viewBox="0 0 20 20" aria-hidden="true" data-probe="shell.left.usage">
                   <circle cx="10" cy="10" r={R} />
                   <Show when={m.fill > 0}>
                     <circle
