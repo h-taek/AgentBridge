@@ -8,6 +8,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use crate::cli_dispatch::valid_session_id;
 use crate::contracts::SpawnPlan;
 use crate::core::Core;
 use crate::error::CoreError;
@@ -374,6 +375,9 @@ pub fn build_args(home: &HomeEnv, harness: Harness, i: &ArgsInput<'_>) -> BuiltA
 
 /// claude 기록 파일(`<claude 폴더>/projects/*/<id>.jsonl`)이 있는가. 있을 때만 `--resume`이다.
 pub fn claude_transcript_exists(home: &HomeEnv, session_id: &str) -> bool {
+    if !valid_session_id(session_id) {
+        return false;
+    }
     let Ok(rd) = std::fs::read_dir(home.claude_dir().join("projects")) else {
         return false;
     };
@@ -384,6 +388,9 @@ pub fn claude_transcript_exists(home: &HomeEnv, session_id: &str) -> bool {
 /// agy 대화 파일(`conversations/<id>.db`, 옛 `.pb`)이 비지 않은 파일로 있는가. agy는 없는 id를 받으면 경고만 찍고 새
 /// 대화를 만들므로 앞에서 확인한다.
 pub fn agy_conversation_exists(home: &HomeEnv, id: &str) -> bool {
+    if !valid_session_id(id) {
+        return false;
+    }
     let dir = home
         .gemini_dir()
         .join("antigravity-cli")

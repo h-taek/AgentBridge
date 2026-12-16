@@ -5,8 +5,13 @@
 //! 여기서 건다(그 모듈들의 `register`는 비어 있다).
 //!
 //! 줄: 세션 하나의 create·open·detach·focus와 끝내기는 그 세션 줄(`Queues::session`) 안에서 한다. 그래서 두 화면이
-//! 동시에 떠나도 마지막 하나만 끝낸다. 입력·크기·초점·프롬프트는 서버가 받은 순서대로 세션마다 하나씩 돈다
-//! (`Registry::handle_session_ordered`). 훅 처리(`capture`)는 세션 줄을 잡지 않는다.
+//! 동시에 떠나도 마지막 하나만 끝낸다. 입력·크기·초점은 서버가 받은 순서대로 세션마다 하나씩 돈다
+//! (`Registry::handle_session_ordered`). 프롬프트(`session.sendPrompt`)는 붙여넣기 뒤 300ms·앞 프롬프트와 400ms를 기다리므로
+//! 세션마다 따로 둔 프롬프트 줄(`prompt_lane`)에서 받은 순서대로 돈다(입력·크기·초점을 막지 않는다). 훅 처리(`capture`)는
+//! 세션 줄을 잡지 않는다.
+//!
+//! 요청의 세션 id는 경로 조각으로 쓰이므로 `cli_dispatch::valid_session_id` 형식이 아니면 `invalid`다. 화면 크기는 cols·rows
+//! 모두 1 이상이어야 한다(PTY를 건드리기 전에 거절한다).
 
 pub mod list;
 pub(crate) mod live;
@@ -44,6 +49,34 @@ pub const PROMPT_GAP: Duration = Duration::from_millis(400);
 const ACTIVITY_TICK: Duration = Duration::from_secs(5);
 /// 크기를 모를 때(서브·`session new`)의 PTY 크기.
 pub const DEFAULT_SIZE: (u16, u16) = (120, 40);
+/// 하니스가 스스로 끝났을 때 남은 출력을 화면에 다 보내기를 기다리는 상한.
+const EXIT_DRAIN_WAIT: Duration = Duration::from_millis(500);
+
+/// 요청의 세션 id(경로 조각으로 쓰인다).
+pub(crate) fn check_sid(sid: &str) -> Result<(), CoreError> {
+    if crate::cli_dispatch::valid_session_id(sid) {
+        Ok(())
+    } else {
+        Err(CoreError::invalid(format!(
+            "세션 id 형식이 아니다: {sid:?}"
+        )))
+    }
+}
+
+/// 화면 크기(0이면 가상 터미널을 만들 수 없다).
+fn check_size(cols: u16, rows: u16) -> Result<(), CoreError> {
+    if cols == 0 || rows == 0 {
+        return Err(CoreError::invalid(format!(
+            "화면 크기가 0이다: {cols}x{rows}"
+        )));
+    }
+    Ok(())
+}
+
+/// 프롬프트 줄 이름(세션 줄과 따로 받은 순서대로 돈다). `/`는 세션 id에 없어 세션 줄과 겹치지 않는다.
+fn prompt_lane(sid: &str) -> String {
+    format!("{sid}/prompt")
+}
 
 // ─── 공유 상태 ───
 
@@ -52,8 +85,6 @@ pub(crate) struct Hub {
     /// 세션 id → 워크스페이스 id(닫힌 세션 찾기).
     index: Mutex<HashMap<String, String>>,
     locator: Mutex<Arc<dyn HarnessLocator>>,
-    /// 훅 처리가 세션마다 부른 `turn_started` 수(`TurnSignal::start_generation`).
-    pub(crate) turn_gen: Mutex<HashMap<String, u64>>,
     pub(crate) board: crate::board::BoardState,
     pub(crate) names: crate::harness_name::Names,
 }
@@ -64,7 +95,6 @@ impl Hub {
             live: Mutex::default(),
             index: Mutex::default(),
             locator: Mutex::new(crate::adapter::default_locator()),
-            turn_gen: Mutex::default(),
             board: crate::board::BoardState::default(),
             names: crate::harness_name::Names::default(),
         }
@@ -80,10 +110,6 @@ impl Hub {
 
     fn locator(&self) -> Arc<dyn HarnessLocator> {
         self.locator.lock().expect("locator").clone()
-    }
-
-    pub(crate) fn reset_gen(&self, sid: &str) {
-        self.turn_gen.lock().expect("gen").remove(sid);
     }
 
     /// 세션 활동. 돌지 않는 세션과 셸 세션은 표시 없음.
@@ -260,7 +286,6 @@ async fn spawn_session(core: &Core, hub: &Arc<Hub>, s: SpawnSpec) -> Result<Arc<
         .insert(s.sid.clone(), s.ws.clone());
     // 세션 맵에 넣은 뒤 수락 작업을 놓는다(맵 잠금 밖).
     drop(op);
-    hub.turn_gen.lock().expect("gen").remove(&s.sid);
     tokio::spawn(live::pump(core.downgrade(), live.clone()));
     let (weak, hub2, l2) = (core.downgrade(), hub.clone(), live.clone());
     tokio::spawn(async move {
@@ -276,7 +301,7 @@ async fn spawn_session(core: &Core, hub: &Arc<Hub>, s: SpawnSpec) -> Result<Arc<
     Ok(live)
 }
 
-/// 끝내는 순서(spec/03 7.4절): 진행 중인 턴 기록 → `replay.log` 닫기 → SIGTERM·3초·SIGKILL → `closedAt` →
+/// 끝내는 순서(spec/03 7.4절): 진행 중인 턴 기록 → (스스로 끝났으면 남은 출력 보내기) → `replay.log` 닫기 → SIGTERM·3초·SIGKILL → `closedAt` →
 /// `session.exit`·`sessions.changed`. 이미 끝났거나 끝내는 중이면 거짓. 세션 줄 안에서 부른다.
 pub(crate) async fn end_session(
     core: &Core,
@@ -296,7 +321,10 @@ pub(crate) async fn end_session(
     {
         tracing::warn!(session = live.sid, "끝날 때 턴을 기록하지 못했다: {e}");
     }
-    hub.reset_gen(&live.sid);
+    if exit_code.is_some() {
+        // 스스로 끝났다: 남은 출력을 화면과 replay.log에 다 넘긴 뒤 닫고 `session.exit`을 보낸다.
+        live.wait_pumped(EXIT_DRAIN_WAIT).await;
+    }
     if let Err(e) = live.handle.close_replay().await {
         tracing::warn!(session = live.sid, "replay.log를 닫지 못했다: {e}");
     }
@@ -332,17 +360,17 @@ async fn detach_in_lane(
     if live.is_ended() {
         return false;
     }
-    let (resize, empty) = {
+    let empty = {
         let mut out = live.out.lock().expect("out");
         let r = if explicit || out.is_viewer(host) {
             out.detach(host)
         } else {
             None
         };
+        live.apply_resize(core, &mut out, r);
         out.expire_pending(Instant::now(), |h| core.host(h).is_some());
-        (r, out.is_empty())
+        out.is_empty()
     };
-    live.apply_resize(core, resize);
     if empty {
         return end_session(core, hub, live, None).await;
     }
@@ -398,7 +426,9 @@ fn reserve_viewers(core: &Core, hub: &Arc<Hub>, live: &Arc<Live>, hosts: &[HostI
     schedule_pending_check(core, hub, live);
 }
 
-/// 화면을 스냅숏과 함께 붙이고 답을 직접 넣는다(넘침 중이면 출력을 다시 흐르게 한다, spec/03 7.3절).
+/// 화면을 스냅숏과 함께 붙이고 답을 직접 넣는다(넘침 중이면 출력을 다시 흐르게 한다, spec/03 7.3절). 답의 크기는
+/// 스냅숏을 뜬 PTY 크기다. 이 화면이 주인이 되어 크기가 바뀌면 답 뒤에 `session.size`가 간다. 답을 넣지 못하면 붙이지
+/// 않는다.
 fn attach_and_reply<T: serde::Serialize + Clone>(
     ctx: &Ctx,
     live: &Arc<Live>,
@@ -407,23 +437,28 @@ fn attach_and_reply<T: serde::Serialize + Clone>(
     make: impl FnOnce(Snapshot, (u16, u16)) -> T,
 ) -> Result<T, CoreError> {
     let core = &ctx.core;
+    let mut out = live.out.lock().expect("out");
+    // 넘침 세대·스냅숏·답·붙이기를 출력 보내기와 같은 잠금 안에서 한다(그 사이 넘침을 놓치지 않는다).
     let epoch = core.host_overflow_epoch(host);
-    let (result, resize) = {
-        let mut out = live.out.lock().expect("out");
-        let snap = live.handle.snapshot();
-        let resize = out.attach(host, size, snap.seq);
-        let result = make(
-            Snapshot {
-                seq: snap.seq,
-                data_base64: B64.encode(&snap.data),
-            },
-            out.size(),
-        );
-        core.reply_snapshot_and_resume(ctx, epoch, &result)?;
-        (result, resize)
-    };
-    live.apply_resize(core, resize);
+    let snap = live.handle.snapshot();
+    let result = make(
+        Snapshot {
+            seq: snap.seq,
+            data_base64: B64.encode(&snap.data),
+        },
+        live.handle.size(),
+    );
+    core.reply_snapshot_and_resume(ctx, epoch, &result)?;
+    let resize = out.attach(host, size, snap.seq);
+    live.apply_resize(core, &mut out, resize);
     Ok(result)
+}
+
+/// 새로 띄운 세션에 화면을 붙이지 못했고 붙은 화면도 붙을 화면도 없으면 끝낸다. 세션 줄 안에서 부른다.
+async fn end_if_unviewed(core: &Core, hub: &Hub, live: &Arc<Live>) {
+    if live.out.lock().expect("out").is_empty() {
+        end_session(core, hub, live, None).await;
+    }
 }
 
 /// 붙인 뒤 그 화면이 이미 떠났으면(끊김 처리가 먼저 돌았다) 스스로 뗀다.
@@ -546,10 +581,11 @@ async fn create_in_lane(
             Ok(l)
         }
         Err(e) => {
+            // 기록과 세션 폴더(지시문·크기 기록)를 함께 지운다.
             if let Err(e2) = workspace_store::delete_session(core, &c.ws, &sid).await {
                 tracing::error!(session = sid, "띄우기 실패 뒤 등록을 되돌리지 못했다: {e2}");
             }
-            Err(CoreError::failed(e.message))
+            Err(e)
         }
     }
 }
@@ -581,9 +617,7 @@ async fn resume_in_lane(
         prompt: None,
         size,
     };
-    let live = spawn_session(core, hub, spec)
-        .await
-        .map_err(|e| CoreError::failed(e.message))?;
+    let live = spawn_session(core, hub, spec).await?;
     let patch = SessionPatch {
         closed_at: Some(None),
         last_chatted_at: Some(now_iso()),
@@ -625,6 +659,7 @@ async fn send_line(live: &Live, body: &[u8]) -> Result<(), CoreError> {
 
 /// 도는 세션에 프롬프트를 보낸다(`agent send` 등 core 안에서 부르는 길).
 pub async fn send_prompt(core: &Core, session_id: &str, text: &str) -> Result<(), CoreError> {
+    check_sid(session_id)?;
     let hub = hub_of(core).ok_or_else(|| CoreError::failed("세션 상태가 없다"))?;
     let live = live_of(&hub, session_id)?;
     send_prompt_live(&live, text).await
@@ -690,7 +725,14 @@ pub async fn recover(core: &Core) -> Result<(), CoreError> {
                 .map(|m| m.session_id)
                 .collect(),
             Err(err) => {
-                tracing::warn!(ws, "세션 명부를 읽지 못해 복구를 건너뛴다: {err}");
+                tracing::error!(ws, "세션 명부를 읽지 못했다: {err}");
+                first_err.get_or_insert(CoreError::new(
+                    err.kind,
+                    format!(
+                        "워크스페이스 {ws}의 workspace.json을 읽지 못했다: {}",
+                        err.message
+                    ),
+                ));
                 continue;
             }
         };
@@ -765,6 +807,7 @@ impl SessionLifecycle for Service {
                         .map(|l| l.handle.size())
                 })
                 .unwrap_or(DEFAULT_SIZE);
+            check_size(size.0, size.1)?;
             let mut init = session_init(
                 &sid,
                 req.harness,
@@ -883,6 +926,7 @@ pub fn register(r: &mut Registry) {
         let hub = h.clone();
         async move {
             let host = host_of(&ctx)?;
+            check_size(p.cols, p.rows)?;
             let core = ctx.core.clone();
             let harness = match p.kind {
                 SessionKind::Cli => Some(
@@ -919,7 +963,14 @@ pub fn register(r: &mut Registry) {
                         session_id: sid.clone(),
                         snapshot,
                     }
-                })?;
+                });
+                let r = match r {
+                    Ok(r) => r,
+                    Err(e) => {
+                        end_if_unviewed(&core, &hub, &live).await;
+                        return Err(e);
+                    }
+                };
                 drop_if_gone(&core, &hub, &live, &host).await;
                 Ok(r)
             })
@@ -932,6 +983,8 @@ pub fn register(r: &mut Registry) {
         let hub = h.clone();
         async move {
             let host = host_of(&ctx)?;
+            check_sid(&p.session_id)?;
+            check_size(p.cols, p.rows)?;
             let core = ctx.core.clone();
             let sid = p.session_id.clone();
             let lane = core.queues().session(&sid);
@@ -939,22 +992,31 @@ pub fn register(r: &mut Registry) {
                 if core.paths().trash_session_dir(&sid).exists() {
                     return Err(CoreError::not_found(format!("삭제 중인 세션이다: {sid}")));
                 }
-                let live = match hub.get(&sid).filter(|l| !l.is_ended()) {
-                    Some(l) => l,
+                let (live, spawned) = match hub.get(&sid).filter(|l| !l.is_ended()) {
+                    Some(l) => (l, false),
                     None => {
                         let (ws, meta) = hub.locate(&core, &sid)?;
-                        resume_in_lane(&core, &hub, &ws, &meta, (p.cols, p.rows)).await?
+                        let l = resume_in_lane(&core, &hub, &ws, &meta, (p.cols, p.rows)).await?;
+                        (l, true)
                     }
                 };
-                let r =
-                    attach_and_reply(&ctx, &live, &host, (p.cols, p.rows), |snapshot, size| {
-                        SessionOpenResult {
-                            snapshot,
-                            cols: size.0,
-                            rows: size.1,
-                            running: true,
+                let r = attach_and_reply(&ctx, &live, &host, (p.cols, p.rows), |snapshot, size| {
+                    SessionOpenResult {
+                        snapshot,
+                        cols: size.0,
+                        rows: size.1,
+                        running: true,
+                    }
+                });
+                let r = match r {
+                    Ok(r) => r,
+                    Err(e) => {
+                        if spawned {
+                            end_if_unviewed(&core, &hub, &live).await;
                         }
-                    })?;
+                        return Err(e);
+                    }
+                };
                 drop_if_gone(&core, &hub, &live, &host).await;
                 Ok(r)
             })
@@ -967,6 +1029,7 @@ pub fn register(r: &mut Registry) {
         let hub = h.clone();
         async move {
             let host = host_of(&ctx)?;
+            check_sid(&p.session_id)?;
             let core = ctx.core.clone();
             let lane = core.queues().session(&p.session_id);
             let ended = lane
@@ -988,13 +1051,15 @@ pub fn register(r: &mut Registry) {
             let hub = h.clone();
             async move {
                 let host = host_of(&ctx)?;
+                check_sid(&p.session_id)?;
                 let live = live_of(&hub, &p.session_id)?;
                 let data = B64
                     .decode(&p.data_base64)
                     .map_err(|e| CoreError::invalid(format!("dataBase64를 읽지 못했다: {e}")))?;
                 live.handle.write(&data)?;
-                let resize = live.out.lock().expect("out").touch(&host, None);
-                live.apply_resize(&ctx.core, resize);
+                let mut out = live.out.lock().expect("out");
+                let resize = out.touch(&host, None);
+                live.apply_resize(&ctx.core, &mut out, resize);
                 Ok(Empty {})
             }
         },
@@ -1007,13 +1072,12 @@ pub fn register(r: &mut Registry) {
             let hub = h.clone();
             async move {
                 let host = host_of(&ctx)?;
+                check_sid(&p.session_id)?;
+                check_size(p.cols, p.rows)?;
                 let live = live_of(&hub, &p.session_id)?;
-                let resize = live
-                    .out
-                    .lock()
-                    .expect("out")
-                    .resize(&host, (p.cols, p.rows));
-                live.apply_resize(&ctx.core, resize);
+                let mut out = live.out.lock().expect("out");
+                let resize = out.resize(&host, (p.cols, p.rows));
+                live.apply_resize(&ctx.core, &mut out, resize);
                 Ok(Empty {})
             }
         },
@@ -1026,16 +1090,17 @@ pub fn register(r: &mut Registry) {
             let hub = h.clone();
             async move {
                 let host = host_of(&ctx)?;
+                check_sid(&p.session_id)?;
+                check_size(p.cols, p.rows)?;
                 let core = ctx.core.clone();
                 let lane = core.queues().session(&p.session_id);
                 lane.run(|| async {
                     let live = live_of(&hub, &p.session_id)?;
-                    let resize = live
-                        .out
-                        .lock()
-                        .expect("out")
-                        .touch(&host, Some((p.cols, p.rows)));
-                    live.apply_resize(&core, resize);
+                    {
+                        let mut out = live.out.lock().expect("out");
+                        let resize = out.touch(&host, Some((p.cols, p.rows)));
+                        live.apply_resize(&core, &mut out, resize);
+                    }
                     let patch = SessionPatch {
                         last_opened_at: Some(now_iso()),
                         ..Default::default()
@@ -1051,10 +1116,11 @@ pub fn register(r: &mut Registry) {
 
     let h = hub.clone();
     r.handle_session_ordered::<methods::SessionSendPrompt, _, _, _>(
-        |p| p.session_id.clone(),
+        |p| prompt_lane(&p.session_id),
         move |_ctx, p| {
             let hub = h.clone();
             async move {
+                check_sid(&p.session_id)?;
                 let live = live_of(&hub, &p.session_id)?;
                 send_prompt_live(&live, &p.text).await?;
                 Ok(Empty {})
@@ -1067,6 +1133,7 @@ pub fn register(r: &mut Registry) {
         let hub = h.clone();
         async move {
             let host = host_of(&ctx)?;
+            check_sid(&p.session_id)?;
             Ok(match hub.get(&p.session_id).filter(|l| !l.is_ended()) {
                 None => SessionClosePlanResult {
                     working: false,
@@ -1084,6 +1151,7 @@ pub fn register(r: &mut Registry) {
     r.handle::<methods::SessionRename, _, _>(move |ctx, p| {
         let hub = h.clone();
         async move {
+            check_sid(&p.session_id)?;
             if p.title.trim().is_empty() {
                 return Err(CoreError::invalid("빈 이름은 저장하지 않는다"));
             }
@@ -1096,7 +1164,12 @@ pub fn register(r: &mut Registry) {
     let h = hub.clone();
     r.handle::<methods::SessionList, _, _>(move |ctx, p| {
         let hub = h.clone();
-        async move { list_items(&ctx.core, &hub, &p.workspace_id).await }
+        async move {
+            if !crate::workspace_id::is_safe_segment(&p.workspace_id) {
+                return Err(CoreError::invalid("워크스페이스 ID가 잘못됐다"));
+            }
+            list_items(&ctx.core, &hub, &p.workspace_id).await
+        }
     });
 
     // 화면 연결이 끊기면 그 화면이 보던 세션 모두에 `detach`와 같이 한다(spec/03 7.4절).

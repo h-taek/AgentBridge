@@ -1,8 +1,9 @@
 //! 도는 세션 하나: PTY 손잡이, 붙은 화면 상태, 출력 흘리기, 끝내기(spec/03 7.3·7.4절).
 //!
-//! 잠금 순서: `Live::out`(화면 상태) → `Core`의 수명 잠금(`emit_to` 안). 그래서 `Core::if_host_alive`의 닫힘 안에서는
-//! `out`을 잡지 않는다. 출력 보내기와 스냅숏 답(`session.open`)은 같은 `out` 잠금 안에서 해 `seq <= N`은 스냅숏에,
-//! `seq > N`은 출력으로 간다.
+//! 잠금 순서: `Live::out`(화면 상태) → PTY 손잡이 안 잠금(스냅숏·크기) → `Core`의 수명 잠금(`emit_to` 안). 그래서
+//! `Core::if_host_alive`의 닫힘 안에서는 `out`을 잡지 않는다. 출력 보내기와 스냅숏 답(`session.open`)은 같은 `out` 잠금
+//! 안에서 해 `seq <= N`은 스냅숏에, `seq > N`은 출력으로 간다. PTY 크기 바꾸기도 이 잠금 안에서 해 스냅숏을 뜬 크기와
+//! 답의 크기가 늘 맞는다.
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -18,7 +19,7 @@ use crate::protocol::{
     Event, SessionExitParams, SessionOutputParams, SessionRef, SessionSizeParams,
 };
 use crate::types::SessionActivity;
-use crate::views::ViewState;
+use crate::views::{Resize, ViewState};
 
 pub(crate) const B64: base64::engine::GeneralPurpose = base64::engine::general_purpose::STANDARD;
 
@@ -42,6 +43,8 @@ pub(crate) struct Live {
     pub agy_csrf_token: Option<String>,
     pub model_session_id: Mutex<Option<String>>,
     pub last_activity: Mutex<Option<SessionActivity>>,
+    /// 출력 흘리기(`pump`)가 끝났다(구독이 닫혀 남은 출력을 다 보냈다).
+    pumped: tokio::sync::watch::Sender<bool>,
 }
 
 pub(crate) struct LiveInit {
@@ -74,6 +77,7 @@ impl Live {
             agy_csrf_token: i.agy_csrf_token,
             model_session_id: Mutex::new(i.model_session_id),
             last_activity: Mutex::new(None),
+            pumped: tokio::sync::watch::Sender::new(false),
         }
     }
 
@@ -139,14 +143,21 @@ impl Live {
         }
     }
 
-    /// PTY 크기를 바꾸고 붙은 화면 모두에 `session.size`를 보낸다.
-    pub fn apply_resize(&self, core: &Core, size: Option<(u16, u16)>) {
+    /// 출력 흘리기가 남은 출력을 다 보낼 때까지 기다린다(최대 `limit`).
+    pub async fn wait_pumped(&self, limit: std::time::Duration) {
+        let mut rx = self.pumped.subscribe();
+        let _ = tokio::time::timeout(limit, rx.wait_for(|done| *done)).await;
+    }
+
+    /// PTY 크기를 바꾸고, 성공하면 화면 상태에 기록하고 붙은 화면 모두에 `session.size`를 보낸다. `out` 잠금 안에서 부른다.
+    pub fn apply_resize(&self, core: &Core, out: &mut ViewState, size: Resize) {
         let Some((cols, rows)) = size else { return };
         if let Err(e) = self.handle.resize(cols, rows) {
             tracing::warn!(session = self.sid, "PTY 크기를 바꾸지 못했다: {e}");
             return;
         }
-        for h in self.viewers() {
+        out.sized((cols, rows));
+        for h in out.viewers() {
             core.emit_to(
                 &h,
                 Event::SessionSize(SessionSizeParams {
@@ -173,21 +184,30 @@ impl Live {
 }
 
 /// PTY 출력을 붙은 화면에 흘린다. 이 구독이 밀려 끊기면 놓친 자리부터 다시 받고, 그 자리를 더는 들고 있지 않으면
-/// 붙은 화면 모두에 `session.resync`를 보내고 지금 자리부터 받는다. 프로세스가 끝나면 멈춘다.
+/// 붙은 화면 모두에 `session.resync`를 보내고 지금 자리부터 받는다. 다시 받기가 실패하면 세션이 끝날 때까지 다시 해 본다.
+/// 구독이 닫히면(프로세스가 끝나 남은 출력을 다 받았다) 멈추고 끝났다고 알린다(`wait_pumped`).
 pub(crate) async fn pump(core: WeakCore, live: Arc<Live>) {
+    struct Done(Arc<Live>);
+    impl Drop for Done {
+        fn drop(&mut self) {
+            self.0.pumped.send_replace(true);
+        }
+    }
+    let _done = Done(live.clone());
     let mut from = 0u64;
     loop {
         let mut sub = match live.handle.subscribe(from) {
             Ok(s) => s,
             Err(e) => {
                 tracing::warn!(session = live.sid, "출력을 이어 받지 못했다: {e}");
+                if live.is_ended() {
+                    return;
+                }
                 let Some(c) = core.upgrade() else { return };
                 live.resync_all(&c);
                 from = live.handle.snapshot().seq;
-                match live.handle.subscribe(from) {
-                    Ok(s) => s,
-                    Err(_) => return,
-                }
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+                continue;
             }
         };
         loop {

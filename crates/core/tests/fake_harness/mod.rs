@@ -8,6 +8,7 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -29,49 +30,75 @@ pub fn scripts_dir() -> PathBuf {
 
 // ─── PTY ───
 
-/// 쓴 바이트와 시각을 적는 PTY 손잡이(나머지는 `FakePtyHandle`).
+/// 실제 PTY로 돌린다(`AB_REAL_PTY=1`). 가짜 하니스 스크립트가 PTY 안에서 돌고(`AB_FAKE_STAY`로 머문다), 가짜 PTY에만 있는
+/// 손잡이(`fake()`: 출력 넣기·종료 흉내)를 쓰는 시험은 그 자리에서 멈춘다.
+pub fn real_pty() -> bool {
+    std::env::var_os("AB_REAL_PTY").is_some_and(|v| v == "1")
+}
+
+/// 쓴 바이트와 시각을 적는 PTY 손잡이. 크기 바꾸기·구독 실패를 넣을 수 있다.
 pub struct RecHandle {
-    pub fake: Arc<FakePtyHandle>,
+    inner: Arc<dyn PtyHandle>,
+    fake: Option<Arc<FakePtyHandle>>,
     pub writes: Mutex<Vec<(Instant, Vec<u8>)>>,
+    pub fail_resize: AtomicBool,
+    pub fail_subscribe: AtomicU32,
+}
+
+impl RecHandle {
+    /// 가짜 PTY 손잡이(출력 넣기·종료 흉내). 실제 PTY 모드에서는 멈춘다.
+    pub fn fake(&self) -> &FakePtyHandle {
+        self.fake
+            .as_deref()
+            .expect("가짜 PTY에서만 도는 시험이다(AB_REAL_PTY=1)")
+    }
 }
 
 impl PtyHandle for RecHandle {
     fn pid(&self) -> u32 {
-        self.fake.pid()
+        self.inner.pid()
     }
     fn write(&self, data: &[u8]) -> Result<(), CoreError> {
         self.writes
             .lock()
             .unwrap()
             .push((Instant::now(), data.to_vec()));
-        self.fake.write(data)
+        self.inner.write(data)
     }
     fn resize(&self, cols: u16, rows: u16) -> Result<(), CoreError> {
-        self.fake.resize(cols, rows)
+        if self.fail_resize.load(Ordering::SeqCst) {
+            return Err(CoreError::failed("크기 바꾸기 실패(시험)"));
+        }
+        self.inner.resize(cols, rows)
     }
     fn size(&self) -> (u16, u16) {
-        self.fake.size()
+        self.inner.size()
     }
     fn snapshot(&self) -> PtySnapshot {
-        self.fake.snapshot()
+        self.inner.snapshot()
     }
     fn subscribe(&self, from_seq: u64) -> Result<OutputSubscription, CoreError> {
-        self.fake.subscribe(from_seq)
+        let left = self.fail_subscribe.load(Ordering::SeqCst);
+        if left > 0 {
+            self.fail_subscribe.store(left - 1, Ordering::SeqCst);
+            return Err(CoreError::invalid("구독 실패(시험)"));
+        }
+        self.inner.subscribe(from_seq)
     }
     fn close_replay(&self) -> BoxFuture<'static, Result<(), CoreError>> {
-        self.fake.close_replay()
+        self.inner.close_replay()
     }
     fn terminate(&self) -> BoxFuture<'static, ExitInfo> {
-        self.fake.terminate()
+        self.inner.terminate()
     }
     fn wait(&self) -> BoxFuture<'static, ExitInfo> {
-        self.fake.wait()
+        self.inner.wait()
     }
     fn screen_text(&self) -> String {
-        self.fake.screen_text()
+        self.inner.screen_text()
     }
     fn last_output_at(&self) -> Option<std::time::SystemTime> {
-        self.fake.last_output_at()
+        self.inner.last_output_at()
     }
 }
 
@@ -79,26 +106,73 @@ impl PtyHandle for RecHandle {
 pub struct RecPtyHost {
     pub fake: FakePtyHost,
     pub handles: Mutex<Vec<Arc<RecHandle>>>,
+    /// 실제 PTY 모드에서 띄운 계획(가짜 모드는 `fake.spawns`).
+    real_plans: Mutex<Vec<SpawnPlan>>,
+    /// 다음에 띄우는 손잡이의 처음 구독을 이 수만큼 실패시킨다.
+    pub fail_subscribe_next: AtomicU32,
+    /// 실제 PTY 모드에서 가짜 하니스가 받은 인자를 적을 폴더.
+    pub args_dir: Mutex<Option<PathBuf>>,
 }
 
 impl PtyHost for RecPtyHost {
     fn spawn(&self, plan: SpawnPlan) -> Result<Arc<dyn PtyHandle>, CoreError> {
-        self.fake.spawn(plan)?;
-        let fake = self.fake.handles.lock().unwrap().last().unwrap().clone();
+        let (inner, fake): (Arc<dyn PtyHandle>, _) = if real_pty() {
+            if *self.fake.fail_spawn.lock().unwrap() {
+                return Err(CoreError::failed("띄우기 실패(시험)"));
+            }
+            let mut plan = plan;
+            let n = self.real_plans.lock().unwrap().len();
+            let dir = self
+                .args_dir
+                .lock()
+                .unwrap()
+                .clone()
+                .unwrap_or_else(std::env::temp_dir);
+            plan.env.insert(
+                "AB_FAKE_ARGS".into(),
+                dir.join(format!("pty-{n}.args"))
+                    .to_string_lossy()
+                    .into_owned(),
+            );
+            plan.env.insert(
+                "AB_FAKE_HOOK".into(),
+                scripts_dir()
+                    .join("hook-relay")
+                    .to_string_lossy()
+                    .into_owned(),
+            );
+            plan.env.insert("AB_FAKE_STAY".into(), "1".into());
+            let h = agentbridge_core::pty_host::PortablePtyHost.spawn(plan.clone())?;
+            self.real_plans.lock().unwrap().push(plan);
+            (h, None)
+        } else {
+            self.fake.spawn(plan)?;
+            let fake = self.fake.handles.lock().unwrap().last().unwrap().clone();
+            (fake.clone() as Arc<dyn PtyHandle>, Some(fake))
+        };
         let h = Arc::new(RecHandle {
+            inner,
             fake,
             writes: Mutex::new(vec![]),
+            fail_resize: AtomicBool::new(false),
+            fail_subscribe: AtomicU32::new(self.fail_subscribe_next.swap(0, Ordering::SeqCst)),
         });
         self.handles.lock().unwrap().push(h.clone());
         Ok(h)
     }
     fn screen_text_from_replay(&self, dir: &Path) -> Result<String, CoreError> {
+        if real_pty() {
+            return agentbridge_core::pty_host::PortablePtyHost.screen_text_from_replay(dir);
+        }
         self.fake.screen_text_from_replay(dir)
     }
 }
 
 impl RecPtyHost {
     pub fn plans(&self) -> Vec<SpawnPlan> {
+        if real_pty() {
+            return self.real_plans.lock().unwrap().clone();
+        }
         self.fake.spawns.lock().unwrap().clone()
     }
     pub fn last_plan(&self) -> SpawnPlan {
@@ -189,6 +263,7 @@ impl Rig {
         let proj = home.path().join("proj");
         std::fs::create_dir_all(&proj).unwrap();
         let pty = Arc::new(RecPtyHost::default());
+        *pty.args_dir.lock().unwrap() = Some(home.path().to_path_buf());
         let p2 = pty.clone();
         let configure = o.configure;
         let core = Core::start_in_process_with(home.path(), false, move |r| {

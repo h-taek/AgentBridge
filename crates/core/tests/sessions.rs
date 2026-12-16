@@ -6,7 +6,7 @@ mod fake_harness;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use agentbridge_core::contracts::{NewSession, TurnEvents, TurnSignal, TurnTarget};
+use agentbridge_core::contracts::{NewSession, PtyHandle, TurnEvents, TurnSignal, TurnTarget};
 use agentbridge_core::registry::BoxFuture;
 use agentbridge_core::types::SessionKind;
 use agentbridge_core::{Core, CoreError};
@@ -290,16 +290,23 @@ async fn sub_and_shell_sessions() {
     );
 }
 
-/// 종료 신호의 세대를 적고, 문이 닫혀 있으면 `turn_ended`를 열릴 때까지 붙잡는 턴 기록.
+/// 턴 시작마다 세대를 올리고(세대의 원본), 종료 신호에 실려 온 세대를 적고, 문이 닫혀 있으면 `turn_ended`를 열릴 때까지
+/// 붙잡는 턴 기록.
 #[derive(Default)]
 struct GateTurns {
+    generation: std::sync::atomic::AtomicU64,
     gens: Mutex<Vec<Option<u64>>>,
     hold: Mutex<Option<Arc<tokio::sync::Notify>>>,
 }
 
 impl TurnEvents for GateTurns {
     fn turn_started(&self, _c: Core, _t: TurnTarget) -> BoxFuture<'static, Result<(), CoreError>> {
+        self.generation
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         Box::pin(async { Ok(()) })
+    }
+    fn current_generation(&self, _session_id: &str) -> Option<u64> {
+        Some(self.generation.load(std::sync::atomic::Ordering::SeqCst))
     }
     fn turn_ended(
         &self,
@@ -432,6 +439,12 @@ async fn spawn_failure_rolls_back_create_but_keeps_open() {
         1,
         "만든 기록을 되돌린다"
     );
+    let dirs: Vec<_> = std::fs::read_dir(rig.core.paths().workspace_dir(&ws).join("sessions"))
+        .unwrap()
+        .flatten()
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(dirs, std::slice::from_ref(&sid), "만든 세션 폴더도 지운다");
     let e = a
         .request(
             "session.open",
@@ -571,4 +584,173 @@ async fn rename_waits_for_harness_session_then_puts_name() {
             .is_none()
     })
     .await;
+}
+
+// 잡는 결함: 0 크기(cols 또는 rows가 0)를 PTY까지 넘겨 가상 터미널이 패닉하거나 자식이 회수되지 않는다. create·open·
+// resize·focus 모두 PTY를 건드리기 전에 거절해야 한다.
+#[tokio::test(flavor = "multi_thread")]
+async fn zero_size_is_refused_before_pty() {
+    let rig = Rig::start().await;
+    let (mut a, _ws) = rig.host(true).await;
+    let e = a
+        .request(
+            "session.create",
+            json!({ "workspacePath": rig.proj_str(), "kind": "cli", "harness": "claude", "cols": 0, "rows": 30 }),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(common::kind(&e), "invalid");
+    assert!(rig.pty.plans().is_empty(), "PTY를 띄우지 않는다");
+    let (sid, _) = rig.create(&mut a, "claude", json!({})).await;
+    let h = rig.pty.last();
+    for (m, p) in [
+        (
+            "session.resize",
+            json!({ "sessionId": sid, "cols": 0, "rows": 0 }),
+        ),
+        (
+            "session.focus",
+            json!({ "sessionId": sid, "cols": 80, "rows": 0 }),
+        ),
+        (
+            "session.open",
+            json!({ "sessionId": sid, "cols": 0, "rows": 24 }),
+        ),
+    ] {
+        let e = a.request(m, p).await.unwrap_err();
+        assert_eq!(common::kind(&e), "invalid", "{m}");
+    }
+    assert_eq!(h.size(), (100, 30));
+    a.request("session.detach", json!({ "sessionId": sid }))
+        .await
+        .unwrap();
+    let n = rig.pty.plans().len();
+    let e = a
+        .request(
+            "session.open",
+            json!({ "sessionId": sid, "cols": 80, "rows": 0 }),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(common::kind(&e), "invalid");
+    assert_eq!(rig.pty.plans().len(), n, "이어 열기도 띄우지 않는다");
+}
+
+// 잡는 결함: 요청·훅에서 온 세션 id가 경로 조각으로 쓰여 저장소·하니스 폴더 밖 파일을 가리킨다(`../`). 요청은 `invalid`로
+// 거절하고, 훅의 하니스 세션 id는 받지 않는다.
+#[tokio::test(flavor = "multi_thread")]
+async fn path_like_ids_are_refused() {
+    let rig = Rig::start().await;
+    let (mut a, ws) = rig.host(true).await;
+    for (m, p) in [
+        (
+            "session.open",
+            json!({ "sessionId": "../x", "cols": 80, "rows": 24 }),
+        ),
+        (
+            "session.rename",
+            json!({ "sessionId": "../x", "title": "t" }),
+        ),
+        ("board.open", json!({ "sessionId": "../x" })),
+        (
+            "board.setHidden",
+            json!({ "sessionIds": ["../x"], "hidden": true }),
+        ),
+    ] {
+        let e = a.request(m, p).await.unwrap_err();
+        assert_eq!(common::kind(&e), "invalid", "{m}");
+    }
+    let (sid, _) = rig.create(&mut a, "agy", json!({})).await;
+    rig.hook(
+        &ws,
+        &sid,
+        "agy",
+        "PreInvocation",
+        json!({ "conversationId": "../../evil" }),
+    )
+    .await;
+    assert!(rig.session_json(&ws, &sid)["modelSessionId"].is_null());
+}
+
+// 잡는 결함: 프롬프트 보내기(붙여넣기 → 300ms → `\r`, 앞 프롬프트와 400ms)가 세션의 입력 줄을 잡아 그동안 사용자의 키
+// 입력(Ctrl-C 포함)·크기·초점이 막힌다.
+#[tokio::test(flavor = "multi_thread")]
+async fn input_is_not_held_behind_prompt() {
+    let rig = Rig::start().await;
+    let (mut a, _ws) = rig.host(true).await;
+    let (sid, _) = rig.create(&mut a, "claude", json!({})).await;
+    let h = rig.pty.last();
+    let mut line = serde_json::to_vec(&json!({ "jsonrpc": "2.0", "id": 500, "method": "session.sendPrompt", "params": { "sessionId": sid, "text": "긴 일" } })).unwrap();
+    line.push(b'\n');
+    a.send_raw(&line).await.unwrap();
+    until("붙여넣기", || h.writes.lock().unwrap().len() == 1).await;
+    a.request(
+        "session.input",
+        json!({ "sessionId": sid, "dataBase64": "Aw==" }),
+    )
+    .await
+    .unwrap();
+    let w: Vec<Vec<u8>> = h
+        .writes
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|(_, b)| b.clone())
+        .collect();
+    assert_eq!(
+        w[1], b"\x03",
+        "입력이 프롬프트의 \\r보다 먼저 닿는다: {w:?}"
+    );
+    a.wait_reply(500).await.unwrap();
+}
+
+// 잡는 결함: 세션이 끝난 뒤 늦게 온 시작 훅이 턴 세대를 한쪽(훅 처리)만 되돌려, 이어 연 세션의 모든 agy 턴이 종료 신호로
+// 닫히지 않는다(세대 원본이 둘).
+#[tokio::test(flavor = "multi_thread")]
+async fn late_start_after_end_keeps_next_turns_closing() {
+    let rig = Rig::start().await;
+    let (mut a, ws) = rig.host(true).await;
+    let (sid, _) = rig.create(&mut a, "agy", json!({})).await;
+    a.request("session.detach", json!({ "sessionId": sid }))
+        .await
+        .unwrap();
+    rig.hook(
+        &ws,
+        &sid,
+        "agy",
+        "PreInvocation",
+        json!({ "conversationId": "late-1" }),
+    )
+    .await;
+    a.request(
+        "session.open",
+        json!({ "sessionId": sid, "cols": 80, "rows": 24 }),
+    )
+    .await
+    .unwrap();
+    let plan = rig.pty.last_plan();
+    run_script(&plan, &rig.home.path().join("late.args")).await;
+    let turns = rig.core.paths().turns_jsonl(&ws);
+    until("이어 연 세션의 턴이 닫힘", || lines(&turns) == 1).await;
+}
+
+// 잡는 결함: 뜰 때 세션 명부(workspace.json)를 읽지 못해도 건너뛰고 정상으로 떠, 닫히지 않은 세션이 '도는 중'으로 남은 채
+// 저장소를 바꾼다(spec/03 2.3절: 읽기 전용 + 복구 실패 알림).
+#[tokio::test(flavor = "multi_thread")]
+async fn unreadable_workspace_json_makes_core_readonly() {
+    let home = tempfile::Builder::new()
+        .prefix("ab")
+        .tempdir_in("/tmp")
+        .unwrap();
+    let wj = home
+        .path()
+        .join("agentbridge/workspaces/w-broken/workspace.json");
+    std::fs::create_dir_all(wj.parent().unwrap()).unwrap();
+    std::fs::write(&wj, b"{ broken").unwrap();
+    let rig = Rig::start_in(home, RigOptions::default()).await;
+    let why = rig.core.readonly_reason().expect("읽기 전용으로 뜬다");
+    assert!(
+        why.contains("w-broken") || why.contains("workspace"),
+        "{why}"
+    );
 }

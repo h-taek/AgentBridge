@@ -248,10 +248,17 @@ async fn after_append(
         core.compaction_trigger().check(core.clone(), ws.clone());
         let turns = place.turns.clone();
         let archive = core.paths().archive_dir(&ws);
+        let paths = core.paths().clone();
         let rotated = core
             .queues()
             .workspace(&ws)
-            .run(|| async { crate::turns::rotate_if_needed(&turns, &archive, SystemTime::now()) })
+            .run(|| async {
+                // 요약이 진행 중이면 회전하지 않는다(요약이 읽은 턴과 파일이 어긋난다). 다음 턴 덧붙임 때 다시 본다.
+                if crate::compaction::in_progress(&paths, &ws) {
+                    return Ok(None);
+                }
+                crate::turns::rotate_if_needed(&turns, &archive, SystemTime::now())
+            })
             .await;
         match rotated {
             Ok(Ok(Some(to))) => tracing::info!("turns.jsonl 회전 → {}", to.display()),
@@ -401,6 +408,14 @@ impl TurnEvents for Recorder {
             }
         });
         Box::pin(async { Ok(()) })
+    }
+
+    fn current_generation(&self, session_id: &str) -> Option<u64> {
+        self.entries
+            .lock()
+            .expect("entries")
+            .get(session_id)
+            .map(|e| e.generation.load(Ordering::SeqCst))
     }
 
     fn session_ended(

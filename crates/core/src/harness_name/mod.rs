@@ -15,6 +15,7 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 
+use crate::cli_dispatch::valid_session_id;
 use crate::contracts::SessionNames;
 use crate::core::Core;
 use crate::error::CoreError;
@@ -46,6 +47,9 @@ impl Names {
 
 /// 기록 파일(`<claude 폴더>/projects/*/<id>.jsonl`).
 pub fn find_claude_transcript(home: &HomeEnv, id: &str) -> Option<PathBuf> {
+    if !valid_session_id(id) {
+        return None;
+    }
     let rd = std::fs::read_dir(home.claude_dir().join("projects")).ok()?;
     rd.flatten()
         .map(|d| d.path().join(format!("{id}.jsonl")))
@@ -120,7 +124,7 @@ async fn rename_claude_via_socket(home: &HomeEnv, id: &str, name: &str) -> Resul
         let sock = reg.get("messagingSocketPath").and_then(Value::as_str);
         let alive = pid
             .parse::<i32>()
-            .is_ok_and(|p| unsafe { libc::kill(p, 0) } == 0);
+            .is_ok_and(|p| p > 0 && unsafe { libc::kill(p, 0) } == 0);
         if reg.get("sessionId").and_then(Value::as_str) != Some(id) || sock.is_none() || !alive {
             continue;
         }
@@ -174,7 +178,14 @@ pub fn read_codex_thread_name(home: &HomeEnv, thread: &str) -> Option<String> {
 
 // ─── agy ───
 
-fn agy_annotation_file(home: &HomeEnv, id: &str) -> PathBuf {
+fn agy_annotation_file(home: &HomeEnv, id: &str) -> Option<PathBuf> {
+    if !valid_session_id(id) {
+        return None;
+    }
+    Some(agy_annotation_path(home, id))
+}
+
+fn agy_annotation_path(home: &HomeEnv, id: &str) -> PathBuf {
     home.gemini_dir()
         .join("antigravity-cli")
         .join("annotations")
@@ -246,12 +257,17 @@ pub fn parse_agy_title(pbtxt: &str) -> Option<String> {
 }
 
 pub fn read_agy_conversation_title(home: &HomeEnv, id: &str) -> Option<String> {
-    parse_agy_title(&std::fs::read_to_string(agy_annotation_file(home, id)).ok()?)
+    parse_agy_title(&std::fs::read_to_string(agy_annotation_file(home, id)?).ok()?)
 }
 
 /// 꺼진 세션: annotations 파일의 `title` 줄만 바꾼다(없으면 맨 앞에 넣는다).
 pub fn write_agy_title_file(home: &HomeEnv, id: &str, name: &str) -> std::io::Result<()> {
-    let file = agy_annotation_file(home, id);
+    let file = agy_annotation_file(home, id).ok_or_else(|| {
+        std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            format!("agy 대화 id 형식이 아니다: {id:?}"),
+        )
+    })?;
     let text = std::fs::read_to_string(&file).unwrap_or_default();
     let line = format_agy_title_line(name);
     let re = regex::Regex::new(r"(?m)^title:.*$").expect("regex");
@@ -492,12 +508,16 @@ mod tests {
         let name = "이름 \"따옴\"\n\\끝";
         write_agy_title_file(&h, "g1", name).unwrap();
         assert_eq!(read_agy_conversation_title(&h, "g1").as_deref(), Some(name));
-        let f = agy_annotation_file(&h, "g1");
+        let f = agy_annotation_path(&h, "g1");
         std::fs::write(&f, "other:1\ntitle:\"old\"\nmore:2\n").unwrap();
         write_agy_title_file(&h, "g1", "새").unwrap();
         assert_eq!(
             std::fs::read_to_string(&f).unwrap(),
             "other:1\ntitle:\"새\"\nmore:2\n"
+        );
+        assert!(
+            write_agy_title_file(&h, "../g1", "x").is_err(),
+            "경로 조각이 될 수 없는 id는 쓰지 않는다"
         );
         // agy가 바이트로 쓴 한글(`가` = EA B0 80).
         assert_eq!(

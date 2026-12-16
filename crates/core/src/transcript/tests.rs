@@ -516,3 +516,48 @@ async fn moved_workspace_is_not_written() {
         "옮겨 간 옛 자리를 다시 만들었다"
     );
 }
+
+// 잡는 결함: 요약(압축)이 진행 중인데 턴 덧붙임 뒤 회전이 turns.jsonl을 보관 파일로 옮겨, 요약이 커밋할 때 읽은 턴과 파일이
+// 어긋난다. 진행 표시가 없어지면 다음 턴에서 다시 판정해 회전한다.
+#[tokio::test(flavor = "multi_thread")]
+async fn rotation_waits_while_compaction_is_in_progress() {
+    let r = rig().await;
+    let t = target("s1", Harness::Claude, None);
+    let turns = r.core.paths().turns_jsonl("w1");
+    let filler: String = (0..crate::types::turns_rotate::MAX_RECORDS)
+        .map(|i| json!({"id": format!("claude:f{i}")}).to_string() + "\n")
+        .collect();
+    std::fs::write(&turns, filler).unwrap();
+    let journal = r.core.paths().compaction_json("w1");
+    std::fs::write(&journal, b"{}").unwrap();
+    let archive = r.core.paths().archive_dir("w1");
+    let archived = || {
+        std::fs::read_dir(&archive).map_or(0, |d| {
+            d.flatten()
+                .filter(|e| e.file_name().to_string_lossy().starts_with("turns_"))
+                .count()
+        })
+    };
+
+    append(
+        &r.transcript,
+        &(user("q1", "u1") + &answer("a1", "end_turn")),
+    );
+    r.rec
+        .turn_ended(r.core.clone(), t.clone(), stop(&r.transcript, true))
+        .await
+        .unwrap();
+    until("후처리", || !r.chatted.lock().unwrap().is_empty()).await;
+    assert_eq!(archived(), 0, "요약 중에는 회전하지 않는다");
+
+    std::fs::remove_file(&journal).unwrap();
+    append(
+        &r.transcript,
+        &(user("q2", "u2") + &answer("a2", "end_turn")),
+    );
+    r.rec
+        .turn_ended(r.core.clone(), t, stop(&r.transcript, true))
+        .await
+        .unwrap();
+    until("다음 턴에 회전", || archived() == 1).await;
+}

@@ -6,8 +6,9 @@
 //!   옮겨진 워크스페이스 id로 온 신호는 서버가 `not-found`로 거른다.
 //! - 세션 줄을 잡지 않는다. 그래서 훅 처리 중 같은 세션의 `detach`가 와도 막히지 않는다. 턴 기록(`TurnEvents`)은 어떤
 //!   줄도 쥐지 않은 채 부른다.
-//! - 종료 신호에는 받은 순간까지 그 세션에 부른 `turn_started` 수를 싣는다(`TurnSignal::start_generation`). 처리가 다음 턴
-//!   시작보다 늦어도 앞 턴의 신호로 다음 턴을 닫지 않는다.
+//! - 종료 신호에는 받은 순간의 턴 세대(원본은 턴 기록, `TurnEvents::current_generation`)를 싣는다
+//!   (`TurnSignal::start_generation`). 처리가 다음 턴 시작보다 늦어도 앞 턴의 신호로 다음 턴을 닫지 않는다.
+//! - 훅이 알려 준 하니스 세션 id는 `cli_dispatch::valid_session_id` 형식일 때만 받는다(하니스 폴더의 경로 조각으로 쓰인다).
 //! - 쓸 수 없는 신호(transcript 경로 없음)와 표시 쓰기 실패는 추측하지 않고 `hook-error.json`과 훅 상태(`Runtime`)에 사유를
 //!   남긴다(spec/03 8.1·10.3절).
 
@@ -122,15 +123,10 @@ pub(crate) async fn process(
     if meta.kind == Some(SessionKind::Shell) {
         return out;
     }
-    // 받은 순간의 턴 세대. 시작은 여기서 올리고 종료는 여기서 읽는다(첫 기다림보다 앞에서).
-    let generation = {
-        let mut g = hub.turn_gen.lock().expect("gen");
-        let n = g.entry(sid.clone()).or_insert(0);
-        if is_start {
-            *n += 1;
-        }
-        *n
-    };
+    // 종료 신호가 닫는 턴의 세대는 받은 순간(첫 기다림보다 앞에서) 읽는다.
+    let generation = is_stop
+        .then(|| core.turn_events().current_generation(&sid))
+        .flatten();
     let live = hub.get(&sid).filter(|l| l.ws == ws);
 
     // 세션 id 확정(codex·agy, SessionStart 말고 모든 이벤트).
@@ -140,6 +136,16 @@ pub(crate) async fn process(
             Harness::Codex => p.env.codex_thread_id.clone(),
             Harness::Agy => p.env.antigravity_conversation_id.clone(),
             Harness::Claude => None,
+        });
+        let id = id.filter(|id| {
+            let ok = crate::cli_dispatch::valid_session_id(id);
+            if !ok {
+                tracing::warn!(
+                    session = sid,
+                    "하니스 세션 id 형식이 아니라 받지 않는다: {id:?}"
+                );
+            }
+            ok
         });
         if let Some(id) = id.filter(|id| model_session_id.as_ref() != Some(id)) {
             let patch = SessionPatch {
@@ -153,14 +159,13 @@ pub(crate) async fn process(
                     }
                     model_session_id = Some(id);
                     core.session_meta_changed(&ws);
-                    // 하니스 세션이 생겼으니 넣지 못한 이름을 넣는다(spec/03 7.1절 4단계).
-                    if meta.pending_harness_title.is_some() {
-                        let (core2, hub2, ws2, sid2) =
-                            (core.clone(), hub.clone(), ws.clone(), sid.clone());
-                        tokio::spawn(async move {
-                            crate::harness_name::flush(&core2, &hub2, &ws2, &sid2).await;
-                        });
-                    }
+                    // 하니스 세션이 생겼으니 넣지 못한 이름을 넣는다(spec/03 7.1절 4단계). 넣을 이름은 `flush`가 그때의
+                    // 기록에서 읽는다(그 사이 들어온 이름 바꾸기를 놓치지 않는다).
+                    let (core2, hub2, ws2, sid2) =
+                        (core.clone(), hub.clone(), ws.clone(), sid.clone());
+                    tokio::spawn(async move {
+                        crate::harness_name::flush(&core2, &hub2, &ws2, &sid2).await;
+                    });
                 }
                 Err(e) => fail(
                     core,
@@ -193,7 +198,11 @@ pub(crate) async fn process(
         let body = json!({
             "agent": agent,
             "event": event,
-            "sessionId": stdin_session_id(agent, &payload).unwrap_or_default(),
+            "sessionId": match agent {
+                Harness::Claude => text(&payload, "session_id"),
+                _ => stdin_session_id(agent, &payload),
+            }
+            .unwrap_or_default(),
             "at": now_ms(),
         });
         if let Err(e) = write_json(paths.turn_start_json(&ws, &sid), &body) {
@@ -233,7 +242,7 @@ pub(crate) async fn process(
                 .filter(|s| !s.is_empty())
                 .map(PathBuf::from),
             complete: body.get("complete") == Some(&Value::Bool(true)),
-            start_generation: Some(generation),
+            start_generation: generation,
         };
         if let Err(e) = core
             .turn_events()

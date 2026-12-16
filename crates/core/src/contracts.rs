@@ -189,8 +189,8 @@ pub struct TurnSignal {
     pub event: String,
     pub transcript_path: Option<PathBuf>,
     pub complete: bool,
-    /// 이 신호가 닫는 턴의 세대: 훅 처리(B3-2 `capture`)가 이 종료 신호를 받은 순간까지 그 세션에 부른 `turn_started`
-    /// 수. 있으면 `turn_ended`는 이 세대로 '완료'를 판정한다(늦게 처리된 앞 턴의 신호가 다음 턴을 닫지 않게).
+    /// 이 신호가 닫는 턴의 세대: 훅 처리(B3-2 `capture`)가 이 종료 신호를 받은 순간 `TurnEvents::current_generation`으로
+    /// 읽은 값. 있으면 `turn_ended`는 이 세대로 '완료'를 판정한다(늦게 처리된 앞 턴의 신호가 다음 턴을 닫지 않게).
     /// 없으면 받은 순간의 세대로 판정한다.
     pub start_generation: Option<u64>,
 }
@@ -215,6 +215,11 @@ pub trait TurnEvents: Send + Sync {
         core: Core,
         target: TurnTarget,
     ) -> BoxFuture<'static, Result<(), CoreError>>;
+    /// 그 세션의 지금 턴 세대(턴 세대의 원본은 턴 기록이다). 훅 처리가 종료 신호를 받은 순간 읽어
+    /// `TurnSignal::start_generation`에 싣는다. 세대를 모르면 `None`.
+    fn current_generation(&self, _session_id: &str) -> Option<u64> {
+        None
+    }
 }
 
 // ─── 압축 (B3-3 구현, B2-2 사용) ───

@@ -6,6 +6,8 @@
 //! - 크기 주인은 마지막으로 `session.input`이나 `session.focus`를 보낸 화면이다. 주인이 바뀌면 PTY 크기를 그 화면의
 //!   크기로 바꾼다. 주인이 아닌 화면의 `session.resize`는 그 화면의 크기로만 기억한다.
 //! - 주인이 떠나면 남은 화면 중 이 세션에 마지막으로 입력·초점을 준 화면이, 그런 화면이 없으면 먼저 붙은 화면이 주인이다.
+//! - 크기를 바꾸는 계산(`attach`·`detach`·`touch`·`resize`)은 바꿀 크기를 제안만 한다. PTY 크기 바꾸기가 성공하면 부르는
+//!   쪽이 `sized`로 기록한다(실패한 크기를 바뀐 것으로 치지 않는다).
 //! - '붙을 화면'은 `session.openTab`을 받고 아직 `session.open`으로 붙지 않은 화면이다. 마지막 화면이 떠났는지 판정할 때
 //!   붙은 화면으로 친다. 30초 안에 붙지 않았고 연결도 끊겼으면 떠난 것으로 본다(`expire_pending`).
 
@@ -35,7 +37,7 @@ pub struct ViewState {
     viewers: BTreeMap<HostId, Viewer>,
     pending: BTreeMap<HostId, Instant>,
     owner: Option<HostId>,
-    /// 지금 PTY 크기.
+    /// 지금 PTY 크기(바꾸기에 성공한 크기).
     size: (u16, u16),
     seq: u64,
 }
@@ -110,7 +112,7 @@ impl ViewState {
         );
         if self.owner.is_none() {
             self.owner = Some(host.to_owned());
-            return self.set_size(size);
+            return self.want(size);
         }
         None
     }
@@ -139,7 +141,7 @@ impl ViewState {
             .as_ref()
             .and_then(|h| self.viewers.get(h))
             .map(|v| (v.cols, v.rows));
-        size.and_then(|s| self.set_size(s))
+        size.and_then(|s| self.want(s))
     }
 
     /// 입력·초점을 준 화면이 주인이 된다. `size`가 있으면(초점) 그 화면의 크기도 바꾼다.
@@ -153,7 +155,7 @@ impl ViewState {
         }
         let s = (v.cols, v.rows);
         self.owner = Some(host.to_owned());
-        self.set_size(s)
+        self.want(s)
     }
 
     /// 화면 창 크기가 바뀌었다. 주인이면 PTY도 바꾼다.
@@ -162,17 +164,22 @@ impl ViewState {
         v.cols = size.0;
         v.rows = size.1;
         if self.owner.as_deref() == Some(host) {
-            return self.set_size(size);
+            return self.want(size);
         }
         None
     }
 
-    fn set_size(&mut self, size: (u16, u16)) -> Resize {
+    /// 지금 크기와 다르면 바꿀 크기로 제안한다(기록하지 않는다).
+    fn want(&self, size: (u16, u16)) -> Resize {
         if size == self.size || size.0 == 0 || size.1 == 0 {
             return None;
         }
-        self.size = size;
         Some(size)
+    }
+
+    /// PTY 크기를 바꿨다.
+    pub fn sized(&mut self, size: (u16, u16)) {
+        self.size = size;
     }
 
     /// 30초가 지났고 연결도 끊긴 붙을 화면을 푼다. 푼 것이 있으면 참.
@@ -196,23 +203,33 @@ mod tests {
     #[test]
     fn owner_follows_input_and_hands_over_to_last_touched() {
         let mut v = ViewState::new((80, 24));
-        assert_eq!(
-            v.attach("a", (100, 30), 0),
-            Some((100, 30)),
-            "첫 화면이 주인"
-        );
+        // PTY 크기 바꾸기가 늘 성공한다고 보고 기록한다.
+        let ok = |v: &mut ViewState, r: Resize| {
+            if let Some(s) = r {
+                v.sized(s);
+            }
+            r
+        };
+        let r = v.attach("a", (100, 30), 0);
+        assert_eq!(ok(&mut v, r), Some((100, 30)), "첫 화면이 주인");
         assert_eq!(v.attach("b", (120, 40), 5), None);
         assert_eq!(v.attach("c", (90, 20), 5), None);
         assert_eq!(v.resize("b", (121, 41)), None, "주인 아닌 화면의 resize");
-        assert_eq!(v.touch("c", None), Some((90, 20)), "입력한 화면이 주인");
-        assert_eq!(v.touch("b", Some((130, 50))), Some((130, 50)), "초점");
-        assert_eq!(v.touch("c", None), Some((90, 20)));
-        assert_eq!(v.resize("c", (95, 25)), Some((95, 25)), "주인의 resize");
+        let r = v.touch("c", None);
+        assert_eq!(ok(&mut v, r), Some((90, 20)), "입력한 화면이 주인");
+        let r = v.touch("b", Some((130, 50)));
+        assert_eq!(ok(&mut v, r), Some((130, 50)), "초점");
+        let r = v.touch("c", None);
+        assert_eq!(ok(&mut v, r), Some((90, 20)));
+        let r = v.resize("c", (95, 25));
+        assert_eq!(ok(&mut v, r), Some((95, 25)), "주인의 resize");
         // 주인 c가 떠나면 마지막으로 만진 b가 잇는다(a는 만진 적 없음).
-        assert_eq!(v.detach("c"), Some((130, 50)));
+        let r = v.detach("c");
+        assert_eq!(ok(&mut v, r), Some((130, 50)));
         assert_eq!(v.owner(), Some("b"));
+        let r = v.detach("b");
         assert_eq!(
-            v.detach("b"),
+            ok(&mut v, r),
             Some((100, 30)),
             "만진 화면이 없으면 먼저 붙은 화면"
         );

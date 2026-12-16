@@ -249,6 +249,7 @@ pub(crate) fn wire(r: &mut Registry, hub: &Arc<Hub>) {
         let hub = h.clone();
         async move {
             let core = &ctx.core;
+            crate::sessions::check_sid(&p.session_id)?;
             let (ws, _) = hub.locate(core, &p.session_id)?;
             let target = pick_host(core, ctx.conn.host_id.as_deref(), ctx.conn.app, &ws);
             if let Some(t) = target
@@ -284,6 +285,9 @@ pub(crate) fn wire(r: &mut Registry, hub: &Arc<Hub>) {
             let core = &ctx.core;
             let at = p.hidden.then(now_iso);
             let mut first_err: Option<CoreError> = None;
+            for sid in &p.session_ids {
+                crate::sessions::check_sid(sid)?;
+            }
             for sid in &p.session_ids {
                 let r = async {
                     let (ws, _) = hub.locate(core, sid)?;
