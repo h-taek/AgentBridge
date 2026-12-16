@@ -163,7 +163,16 @@ fn has_known_version(value: &Value) -> bool {
         == Some(FORMAT_VERSION)
 }
 
-// 파일별 형식. 필드는 모두 없어도 되지만(프런트가 기본값을 채운다) 있으면 타입이 맞아야 한다. 모르는 필드는 둔다.
+// 파일별 형식. 필드는 모두 없어도 되지만(프런트가 기본값을 채운다) 있으면 타입이 맞아야 하고 null은 안 된다
+// (`terminal.shell`만 null을 받는다). 모르는 필드는 둔다.
+
+/// 누락(`default`로 `None`)은 받고 `null`은 거절한다. `Option<T>` 그대로 쓰면 null도 `None`으로 받는다.
+fn not_null<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(
+    deserializer: D,
+) -> Result<Option<T>, D::Error> {
+    T::deserialize(deserializer).map(Some)
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "lowercase")]
 enum LanguageShape {
@@ -175,11 +184,17 @@ enum LanguageShape {
 #[serde(rename_all = "camelCase")]
 #[allow(dead_code)]
 struct AppSettingsShape {
+    #[serde(default, deserialize_with = "not_null")]
     language: Option<LanguageShape>,
+    #[serde(default, deserialize_with = "not_null")]
     restore_window: Option<bool>,
+    #[serde(default, deserialize_with = "not_null")]
     confirm_close: Option<bool>,
+    #[serde(default, deserialize_with = "not_null")]
     terminal: Option<TerminalShape>,
+    #[serde(default, deserialize_with = "not_null")]
     appearance: Option<AppearanceShape>,
+    #[serde(default, deserialize_with = "not_null")]
     muted_notices: Option<Vec<String>>,
 }
 
@@ -187,20 +202,25 @@ struct AppSettingsShape {
 #[serde(rename_all = "camelCase")]
 #[allow(dead_code)]
 struct TerminalShape {
+    /// 명세상 null 허용(기본 셸).
     shell: Option<String>,
+    #[serde(default, deserialize_with = "not_null")]
     font_size: Option<f64>,
 }
 
 #[derive(Deserialize)]
 #[allow(dead_code)]
 struct AppearanceShape {
+    #[serde(default, deserialize_with = "not_null")]
     snow: Option<bool>,
+    #[serde(default, deserialize_with = "not_null")]
     transparency: Option<bool>,
 }
 
 #[derive(Deserialize)]
 #[allow(dead_code)]
 struct WorkspacesShape {
+    #[serde(default, deserialize_with = "not_null")]
     workspaces: Option<HashMap<String, WorkspaceShape>>,
 }
 
@@ -208,6 +228,7 @@ struct WorkspacesShape {
 #[serde(rename_all = "camelCase")]
 #[allow(dead_code)]
 struct WorkspaceShape {
+    #[serde(default, deserialize_with = "not_null")]
     extra_roots: Option<Vec<String>>,
 }
 
@@ -380,6 +401,72 @@ mod tests {
         assert_eq!(
             store.read("app-settings").unwrap(),
             ReadOutcome::Value(good)
+        );
+    }
+
+    // 잡는 결함: 필드가 null이어도 정상으로 받아(누락과 구분 못 함) 화면이 null을 값으로 읽는다. null은 terminal.shell만 허용한다.
+    #[test]
+    fn null_is_refused_everywhere_except_terminal_shell() {
+        let refused = [
+            ("app-settings", json!({ "version": 1, "language": null })),
+            (
+                "app-settings",
+                json!({ "version": 1, "confirmClose": null }),
+            ),
+            (
+                "app-settings",
+                json!({ "version": 1, "restoreWindow": null }),
+            ),
+            ("app-settings", json!({ "version": 1, "terminal": null })),
+            (
+                "app-settings",
+                json!({ "version": 1, "terminal": { "fontSize": null } }),
+            ),
+            ("app-settings", json!({ "version": 1, "appearance": null })),
+            (
+                "app-settings",
+                json!({ "version": 1, "appearance": { "snow": null } }),
+            ),
+            (
+                "app-settings",
+                json!({ "version": 1, "mutedNotices": null }),
+            ),
+            ("workspaces", json!({ "version": 1, "workspaces": null })),
+            (
+                "workspaces",
+                json!({ "version": 1, "workspaces": { "/x": null } }),
+            ),
+            (
+                "workspaces",
+                json!({ "version": 1, "workspaces": { "/x": { "extraRoots": null } } }),
+            ),
+        ];
+        for (name, value) in refused {
+            let (dir, store) = store();
+            assert_eq!(
+                store.write(name, &value).unwrap_err().kind,
+                crate::error::INVALID,
+                "쓰기 {value}"
+            );
+            fs::write(dir.path().join(format!("{name}.json")), value.to_string()).unwrap();
+            assert!(
+                matches!(store.read(name).unwrap(), ReadOutcome::Broken { .. }),
+                "읽기 {value}"
+            );
+        }
+        let (_dir, store) = store();
+        let allowed = json!({ "version": 1, "terminal": { "shell": null, "fontSize": 13 } });
+        store.write("app-settings", &allowed).unwrap();
+        assert_eq!(
+            store.read("app-settings").unwrap(),
+            ReadOutcome::Value(allowed)
+        );
+        // 누락은 기본값 몫이라 허용한다.
+        let missing = json!({ "version": 1 });
+        store.write("workspaces", &missing).unwrap();
+        assert_eq!(
+            store.read("workspaces").unwrap(),
+            ReadOutcome::Value(missing)
         );
     }
 
