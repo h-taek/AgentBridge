@@ -1,8 +1,8 @@
 //! `drop_*` 명령: 메인 창에 끌어 놓은 파일을 읽는다(세션 탭이 core `attachment.save`로 저장하고 돌려받은 경로를 입력에 넣는다).
 //!
 //! 웹뷰는 아무 경로나 읽을 수 없어야 한다. 그래서 백엔드가 메인 웹뷰의 끌어 놓기마다 묶음(id·경로 집합)을 만들어 화면에
-//! `drop:dropped { batch, paths, position }`으로 알리고, 읽기는 묶음 id와 경로를 함께 받아 승인한다. 메인 웹뷰는 창 내용이라
-//! 그 끌어 놓기는 메인 창의 창 이벤트로만 온다(자식 웹뷰 — 브라우저 탭 — 의 끌어 놓기는 그 웹뷰의 이벤트라 받지 않는다).
+//! `drop:dropped { batch, paths, position }`으로 알리고, 읽기는 묶음 id와 경로를 함께 받아 승인한다. 끌어 놓기는 메인 웹뷰
+//! (label main)의 웹뷰 이벤트 한 곳에서만 받는다(init의 주석 — 브라우저 탭 같은 다른 웹뷰의 끌어 놓기는 받지 않는다).
 //! 메인 웹뷰가 새 문서를 불러오면 앞 문서의 묶음(접수한 것 포함)을 모두 회수한다.
 //! - 세션 탭만 그 묶음을 첨부로 접수한다(`drop_accept`). 접수하지 않은 묶음(터미널 탭·탭 밖에 놓음)은 읽을 수 없고, 5분이
 //!   지나거나 접수 안 된 묶음이 16개를 넘으면 오래된 것부터 버린다. 접수한 묶음은 완료(`drop_done`)까지 남는다.
@@ -23,7 +23,7 @@ use std::time::{Duration, Instant};
 use serde::Serialize;
 use serde_json::json;
 use tauri::{
-    AppHandle, DragDropEvent, Emitter, Manager, PhysicalPosition, Runtime, State, WindowEvent,
+    AppHandle, DragDropEvent, Emitter, Manager, PhysicalPosition, Runtime, State, WebviewEvent,
     ipc::Invoke, webview::PageLoadEvent,
 };
 
@@ -284,13 +284,17 @@ pub fn init<R: Runtime>(app: &AppHandle<R>) -> AppResult<()> {
     if let Err(e) = app.plugin(plugin) {
         tracing::warn!("끌어 놓기의 페이지 로드 훅을 걸지 못했다: {e}");
     }
-    if let Some(window) = app.get_window(MAIN) {
+    // 이 앱은 tauri `unstable`을 켜서 메인 웹뷰도 창의 자식(WindowChild)이고, 그 끌어 놓기는 웹뷰 이벤트로만 온다
+    // (tauri-runtime-wry 2.14 lib.rs 4321·4595줄). 창 이벤트로는 오지 않으므로 여기 한 곳에서만 받는다.
+    if let Some(webview) = app.get_webview(MAIN) {
         let handle = app.clone();
-        window.on_window_event(move |event| {
-            if let WindowEvent::DragDrop(DragDropEvent::Drop { paths, position }) = event {
+        webview.on_webview_event(move |event| {
+            if let WebviewEvent::DragDrop(DragDropEvent::Drop { paths, position }) = event {
                 dropped(&handle, paths, position);
             }
         });
+    } else {
+        tracing::warn!("메인 웹뷰가 없어 끌어 놓기를 받지 못한다");
     }
     Ok(())
 }
@@ -488,6 +492,22 @@ mod tests {
         let e = drops.read(id, &big, 10).unwrap_err();
         assert_eq!(e.kind, INVALID);
         assert_eq!(e.data.unwrap()["reason"], "too-large");
+    }
+
+    // 잡는 결함: 끌어 놓기를 받는 자리가 런타임의 전달 경로와 어긋나 메인 창 파일 드롭이 하나도 오지 않는다. 이 앱은 tauri의
+    // `unstable` 기능을 켜고(Cargo.toml), 그러면 tauri-runtime-wry 2.14가 창의 웹뷰도 WindowChild로 만들어(lib.rs 4321줄)
+    // 그 끌어 놓기를 WebviewEvent::DragDrop으로만 보낸다(lib.rs 4595줄 — 창 이벤트는 WindowContent일 때만). 그래서 메인 웹뷰의
+    // 웹뷰 이벤트 한 곳에서만 받는다. 기능을 바꾸면 이 시험이 받는 자리를 다시 보게 한다.
+    #[test]
+    fn drops_are_taken_from_the_main_webview_event_because_unstable_is_on() {
+        let cargo = include_str!("../../Cargo.toml");
+        let tauri_line = cargo.lines().find(|l| l.starts_with("tauri = ")).unwrap();
+        assert!(tauri_line.contains("\"unstable\""), "{tauri_line}");
+        let source = include_str!("mod.rs");
+        let init =
+            &source[source.find("pub fn init<").unwrap()..source.find("pub fn on_exit<").unwrap()];
+        assert!(init.contains("get_webview(MAIN)") && init.contains("WebviewEvent::DragDrop"));
+        assert!(!init.contains("WindowEvent::DragDrop"));
     }
 
     // 잡는 결함: 브라우저 탭 웹뷰(원격 페이지)가 끌어 놓은 파일을 읽어 간다(계획 4.5절의 명령 경계).
