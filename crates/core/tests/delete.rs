@@ -1,0 +1,486 @@
+//! 세션 삭제와 하니스 쪽 대화 데이터 삭제, 뜰 때 복구(spec/03 7.6절, spec/02 2.1절).
+//!
+//! 하니스 쪽 명령(codex `delete --force <id>`, agy `conversations clean -y <id>`)은 이 파일이 임시 HOME에 쓰는 가짜 스크립트다.
+//! 스크립트는 `$HOME/fake-delete`의 줄(`sleep=<초>`, `fail=1`)을 읽는다. core가 죽은 것은 시험 전용 멈춤 지점
+//! (`harness_delete::set_crash_point`)에서 삭제가 손을 놓은 뒤 core를 내리고 같은 HOME으로 다시 띄워 흉내 낸다.
+
+mod common;
+mod fake_harness;
+
+use std::collections::BTreeMap;
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::Duration;
+
+use agentbridge_core::adapter::HarnessLocator;
+use agentbridge_core::harness::Harness;
+use agentbridge_core::harness_delete::{self, CrashPoint};
+use agentbridge_core::protocol::CloseReason;
+use agentbridge_core::registry::BoxFuture;
+use agentbridge_core::workspace_store::{self, SessionPatch};
+use common::{Client, kind};
+use fake_harness::Rig;
+use serde_json::{Value, json};
+
+const CODEX: &str = r#"#!/bin/sh
+# 가짜 codex: delete --force <id>
+[ "$1" = delete ] || exit 64
+mode="$(cat "$HOME/fake-delete" 2>/dev/null)"
+s="$(printf '%s\n' "$mode" | sed -n 's/^sleep=//p')"
+[ -n "$s" ] && sleep "$s"
+if printf '%s\n' "$mode" | grep -q '^fail=1'; then echo "codex: 지우지 못했다" >&2; exit 1; fi
+find "$HOME/.codex/sessions" -name "rollout-*-$3.jsonl" -exec rm -f {} +
+echo "Deleted session $3."
+"#;
+
+const AGY: &str = r#"#!/bin/sh
+# 가짜 agy: conversations clean -y <id>
+[ "$1 $2" = "conversations clean" ] || exit 64
+mode="$(cat "$HOME/fake-delete" 2>/dev/null)"
+if printf '%s\n' "$mode" | grep -q '^fail=1'; then echo "agy: 지우지 못했다" >&2; exit 1; fi
+d="$HOME/.gemini/antigravity-cli"
+rm -f "$d/conversations/$4.db" "$d/presence/$4.lock"
+echo "Deleted 1 conversation(s)"
+"#;
+
+struct DeleteLocator {
+    bin: PathBuf,
+    home: PathBuf,
+}
+
+impl HarnessLocator for DeleteLocator {
+    fn resolve(&self, harness: Harness) -> BoxFuture<'static, Option<PathBuf>> {
+        let p = self.bin.join(harness.as_str());
+        Box::pin(async move { Some(p) })
+    }
+    fn env(&self) -> BoxFuture<'static, BTreeMap<String, String>> {
+        let env = BTreeMap::from([
+            ("PATH".to_owned(), "/usr/bin:/bin".to_owned()),
+            ("HOME".to_owned(), self.home.to_string_lossy().into_owned()),
+        ]);
+        Box::pin(async move { env })
+    }
+}
+
+/// 가짜 하니스 명령을 가리키는 core.
+async fn rig_in(home: Option<tempfile::TempDir>) -> Rig {
+    let rig = match home {
+        Some(h) => Rig::start_in(h, Default::default()).await,
+        None => Rig::start().await,
+    };
+    let bin = rig.home.path().join("fake-bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    for (name, body) in [("codex", CODEX), ("agy", AGY)] {
+        let f = bin.join(name);
+        std::fs::write(&f, body).unwrap();
+        std::fs::set_permissions(&f, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    harness_delete::set_locator(
+        &rig.core,
+        Arc::new(DeleteLocator {
+            bin,
+            home: rig.home.path().to_path_buf(),
+        }),
+    );
+    rig
+}
+
+/// core를 내리고 같은 HOME으로 다시 띄운다(뜰 때 `harness_delete::recover`가 돈다).
+async fn restart(rig: Rig) -> Rig {
+    rig.core.shutdown(CloseReason::Idle).await;
+    let Rig { home, .. } = rig;
+    rig_in(Some(home)).await
+}
+
+fn mode(rig: &Rig, m: &str) {
+    std::fs::write(rig.home.path().join("fake-delete"), m).unwrap();
+}
+
+async fn set_msid(rig: &Rig, ws: &str, sid: &str, msid: Option<&str>) {
+    let patch = SessionPatch {
+        model_session_id: Some(msid.map(str::to_owned)),
+        ..Default::default()
+    };
+    workspace_store::update_session(&rig.core, ws, sid, patch)
+        .await
+        .unwrap();
+}
+
+fn put(path: &Path, body: &str) -> PathBuf {
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(path, body).unwrap();
+    path.to_path_buf()
+}
+
+/// 하니스 쪽 파일들. 지운 뒤에는 없고, 되돌린 뒤에는 그대로다.
+struct Harn {
+    files: Vec<PathBuf>,
+}
+
+impl Harn {
+    fn claude(home: &Path, id: &str) -> Harn {
+        let c = home.join(".claude");
+        Harn {
+            files: vec![
+                put(&c.join(format!("projects/-a/{id}.jsonl")), "a"),
+                put(&c.join(format!("projects/-a/{id}/sub.jsonl")), "s"),
+                put(&c.join(format!("projects/-b/{id}.jsonl")), "b"),
+                put(&c.join(format!("session-env/{id}/env")), "e"),
+            ],
+        }
+    }
+    fn codex(home: &Path, id: &str) -> Harn {
+        Harn {
+            files: vec![put(
+                &home.join(format!(
+                    ".codex/sessions/2026/12/16/rollout-2026-12-16T00-00-00-{id}.jsonl"
+                )),
+                "r",
+            )],
+        }
+    }
+    fn agy(home: &Path, id: &str) -> Harn {
+        let d = home.join(".gemini/antigravity-cli");
+        Harn {
+            files: vec![
+                put(&d.join(format!("conversations/{id}.db")), "db"),
+                put(
+                    &d.join(format!(
+                        "brain/{id}/.system_generated/logs/transcript_full.jsonl"
+                    )),
+                    "t",
+                ),
+                put(&d.join(format!("annotations/{id}.pbtxt")), "title"),
+                put(&d.join(format!("implicit/{id}.pb")), "i"),
+            ],
+        }
+    }
+    fn all_present(&self) -> bool {
+        self.files.iter().all(|f| f.is_file())
+    }
+    fn all_gone(&self) -> bool {
+        self.files.iter().all(|f| !f.exists())
+    }
+}
+
+async fn delete(c: &mut Client, sid: &str) -> Result<Value, Value> {
+    c.request("session.delete", json!({ "sessionId": sid }))
+        .await
+}
+
+fn has_session(rig: &Rig, ws: &str, sid: &str) -> bool {
+    !rig.session_json(ws, sid).is_null()
+}
+
+fn trash(rig: &Rig, sid: &str) -> PathBuf {
+    rig.core.paths().trash_session_dir(sid)
+}
+
+/// 삭제가 다 된 상태: 하니스 파일·기록·세션 폴더·trash가 없다.
+fn assert_deleted(rig: &Rig, ws: &str, sid: &str, h: &Harn) {
+    assert!(h.all_gone(), "하니스 쪽 파일이 남았다");
+    assert!(!has_session(rig, ws, sid), "세션 기록이 남았다");
+    assert!(!rig.core.paths().session_dir(ws, sid).exists());
+    assert!(!trash(rig, sid).exists());
+}
+
+/// 아무것도 안 지운 상태: 하니스 파일과 기록이 그대로이고 trash가 없다.
+fn assert_kept(rig: &Rig, ws: &str, sid: &str, h: &Harn) {
+    assert!(h.all_present(), "하니스 쪽 파일이 제자리에 없다");
+    assert!(has_session(rig, ws, sid), "세션 기록이 사라졌다");
+    assert!(!trash(rig, sid).exists());
+}
+
+/// 같은 복구를 한 번 더 돌려도 결과가 같다.
+async fn recover_again(rig: &Rig) {
+    harness_delete::recover(&rig.core).await.unwrap();
+}
+
+// 잡는 결함: 삭제가 claude 기록 일부(다른 프로젝트 폴더의 사본, `<id>/`, `session-env/<id>/`)를 남기거나, 세션 기록·폴더를
+// 남기거나, 도는 세션을 끝내지 않거나, 화면에 `session.removed`를 보내지 않는다.
+// 기대값 출처: spec/03 7.6절 표·7단계.
+#[tokio::test(flavor = "multi_thread")]
+async fn claude_delete_removes_all_copies() {
+    let rig = rig_in(None).await;
+    let (mut host, ws) = rig.host(true).await;
+    let (sid, _) = rig.create(&mut host, "claude", json!({})).await;
+    let h = Harn::claude(rig.home.path(), &sid);
+    delete(&mut host, &sid).await.unwrap();
+    assert_deleted(&rig, &ws, &sid, &h);
+    assert!(rig.pty.last().fake().was_terminated(), "도는 세션을 끝낸다");
+    let ev = host
+        .next_event_named("session.removed", Duration::from_secs(5))
+        .await
+        .unwrap();
+    assert_eq!(ev["params"]["sessionId"], sid.as_str());
+    assert_eq!(
+        kind(&delete(&mut host, &sid).await.unwrap_err()),
+        "not-found"
+    );
+}
+
+// 잡는 결함: 지울 파일 중 하나가 심링크(하니스 폴더 밖을 가리킴)인데 그대로 옮기거나 일부를 옮긴 채 끝난다. 옮기다 실패하면
+// 앞서 옮긴 것을 되돌리지 않는다. 명령이 실패하면(대화가 남음) 옮긴 agy 파일을 되돌리지 않거나 세션 기록을 지운다.
+// `modelSessionId`가 없는 세션(캡처 전)은 하니스 쪽 없이 지워져야 한다.
+// 기대값 출처: spec/03 7.6절 2·4·5단계와 '`failed`로 끝난 경우'.
+#[tokio::test(flavor = "multi_thread")]
+async fn failures_change_nothing() {
+    let rig = rig_in(None).await;
+    let (mut host, ws) = rig.host(true).await;
+
+    // 경로 검사 실패: 심링크.
+    let (sid, _) = rig.create(&mut host, "claude", json!({})).await;
+    let h = Harn::claude(rig.home.path(), &sid);
+    let outside = put(&rig.home.path().join("outside.jsonl"), "o");
+    let link = rig
+        .home
+        .path()
+        .join(format!(".claude/projects/-c/{sid}.jsonl"));
+    std::fs::create_dir_all(link.parent().unwrap()).unwrap();
+    std::os::unix::fs::symlink(&outside, &link).unwrap();
+    let e = delete(&mut host, &sid).await.unwrap_err();
+    assert_eq!(kind(&e), "failed");
+    assert_kept(&rig, &ws, &sid, &h);
+    assert!(link.is_symlink() && outside.is_file());
+    std::fs::remove_file(&link).unwrap();
+
+    // 이동 실패: 둘째 폴더를 읽기 전용으로. 첫 폴더에서 옮긴 것이 되돌아온다.
+    let ro = rig.home.path().join(".claude/projects/-b");
+    std::fs::set_permissions(&ro, std::fs::Permissions::from_mode(0o555)).unwrap();
+    let e = delete(&mut host, &sid).await.unwrap_err();
+    std::fs::set_permissions(&ro, std::fs::Permissions::from_mode(0o755)).unwrap();
+    assert_eq!(kind(&e), "failed");
+    assert_kept(&rig, &ws, &sid, &h);
+
+    // 명령 실패: agy 파일을 옮긴 뒤 명령이 대화를 못 지웠다.
+    let (asid, _) = rig.create(&mut host, "agy", json!({})).await;
+    let id = "agy-conv-1";
+    set_msid(&rig, &ws, &asid, Some(id)).await;
+    let a = Harn::agy(rig.home.path(), id);
+    mode(&rig, "fail=1");
+    let e = delete(&mut host, &asid).await.unwrap_err();
+    assert_eq!(
+        (kind(&e), e["message"].as_str().unwrap()),
+        ("failed", "agy: 지우지 못했다")
+    );
+    assert_kept(&rig, &ws, &asid, &a);
+    assert!(
+        rig.session_json(&ws, &asid)["closedAt"].is_string(),
+        "3단계에서 끝낸 세션은 닫힌 채 남는다"
+    );
+
+    // `modelSessionId`가 없는 codex 세션: 명령 없이 지운다.
+    mode(&rig, "fail=1");
+    let (csid, _) = rig.create(&mut host, "codex", json!({})).await;
+    assert!(rig.session_json(&ws, &csid)["modelSessionId"].is_null());
+    delete(&mut host, &csid).await.unwrap();
+    assert!(!has_session(&rig, &ws, &csid) && !trash(&rig, &csid).exists());
+}
+
+// 잡는 결함: agy 대화를 다른 프로세스가 쓰는데 지우거나, 이 core가 돌리는 agy 세션을 '다른 곳에서 쓰는 중'으로 오인해
+// 거절하거나(1단계 검사는 그 세션을 끝낸 뒤로 미룬다), 거절 뒤 무언가 바뀐다.
+// 기대값 출처: spec/03 7.6절 1단계(메인 결정, 2026-12-16).
+#[tokio::test(flavor = "multi_thread")]
+async fn agy_presence_lock_is_busy() {
+    let rig = rig_in(None).await;
+    let (mut host, ws) = rig.host(true).await;
+    let (sid, _) = rig.create(&mut host, "agy", json!({})).await;
+    let id = "agy-conv-2";
+    set_msid(&rig, &ws, &sid, Some(id)).await;
+    let a = Harn::agy(rig.home.path(), id);
+    let lock = put(
+        &rig.home
+            .path()
+            .join(format!(".gemini/antigravity-cli/presence/{id}.lock")),
+        "",
+    );
+
+    // 이 core가 돌리는 세션인데 다른 프로세스가 잠금을 쥐었다: 세션을 끝낸 뒤 busy.
+    let holder = std::fs::File::open(&lock).unwrap();
+    rustix::fs::flock(&holder, rustix::fs::FlockOperation::LockExclusive).unwrap();
+    let e = delete(&mut host, &sid).await.unwrap_err();
+    assert_eq!(
+        (kind(&e), e["message"].as_str().unwrap()),
+        ("busy", "이 대화를 agy가 다른 곳에서 쓰고 있다")
+    );
+    assert_kept(&rig, &ws, &sid, &a);
+    assert!(rig.session_json(&ws, &sid)["closedAt"].is_string());
+    // 끝난 세션: 1단계에서 바로 busy.
+    let e = delete(&mut host, &sid).await.unwrap_err();
+    assert_eq!(kind(&e), "busy");
+    drop(holder);
+    delete(&mut host, &sid).await.unwrap();
+    assert_deleted(&rig, &ws, &sid, &a);
+
+    // 잠금 파일이 있어도 아무도 쥐지 않았으면 도는 세션을 지운다.
+    let (sid2, _) = rig.create(&mut host, "agy", json!({})).await;
+    let id2 = "agy-conv-3";
+    set_msid(&rig, &ws, &sid2, Some(id2)).await;
+    let a2 = Harn::agy(rig.home.path(), id2);
+    put(
+        &rig.home
+            .path()
+            .join(format!(".gemini/antigravity-cli/presence/{id2}.lock")),
+        "",
+    );
+    delete(&mut host, &sid2).await.unwrap();
+    assert_deleted(&rig, &ws, &sid2, &a2);
+}
+
+fn git(dir: &Path, args: &[&str]) {
+    let s = std::process::Command::new("git")
+        .args(args)
+        .current_dir(dir)
+        .output()
+        .unwrap();
+    assert!(s.status.success(), "{}", String::from_utf8_lossy(&s.stderr));
+}
+
+// 잡는 결함: 메인을 지울 때 그 서브를 정리하지 않아 서브 PTY·worktree·브랜치가 남거나, 서브 기록만 남는다.
+// 기대값 출처: spec/03 7.6절 7단계, spec/02 4.13절 '정리 시점'.
+#[tokio::test(flavor = "multi_thread")]
+async fn main_delete_cleans_subs() {
+    let rig = rig_in(None).await;
+    for a in [
+        vec!["init", "-q", "-b", "main"],
+        vec!["config", "user.email", "t@t"],
+        vec!["config", "user.name", "t"],
+        vec!["config", "commit.gpgsign", "false"],
+        vec!["commit", "-q", "--allow-empty", "-m", "init"],
+    ] {
+        git(&rig.proj, &a);
+    }
+    let (mut host, ws) = rig.host(true).await;
+    let (main, _) = rig.create(&mut host, "claude", json!({})).await;
+    let mut c = Client::connect(&rig.sock()).await;
+    c.hello_cli(&rig.core.paths().workspace_dir(&ws), &main)
+        .await
+        .unwrap();
+    let r = c
+        .request(
+            "cli.run",
+            json!({ "argv": ["agent", "start", "--title", "t", "--prompt", "p", "--isolate"] }),
+        )
+        .await
+        .unwrap();
+    assert_eq!(r["exitCode"], 0, "{r}");
+    let sub_pty = rig.pty.last();
+    let tree = rig.core.paths().tree_dir(&ws, "golden-gate");
+    assert!(tree.is_dir());
+    let sub = rig.workspace_json(&ws)["sessions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["agentName"] == "golden-gate")
+        .unwrap()["sessionId"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+
+    delete(&mut host, &main).await.unwrap();
+    assert!(sub_pty.fake().was_terminated(), "서브 PTY를 끝낸다");
+    assert!(!tree.exists(), "서브 worktree를 지운다");
+    let out = std::process::Command::new("git")
+        .args(["branch", "--list", "agentbridge/*"])
+        .current_dir(&rig.proj)
+        .output()
+        .unwrap();
+    assert!(out.stdout.is_empty(), "서브 브랜치를 지운다");
+    assert!(!has_session(&rig, &ws, &main) && !has_session(&rig, &ws, &sub));
+    assert!(!rig.core.paths().session_dir(&ws, &sub).exists());
+}
+
+/// 삭제를 `at`에서 멈추게 하고 core를 다시 띄운다.
+async fn crash_then_restart(rig: Rig, host: &mut Client, sid: &str, at: CrashPoint) -> Rig {
+    harness_delete::set_crash_point(&rig.core, Some(at));
+    let e = delete(host, sid).await.unwrap_err();
+    assert!(e["message"].as_str().unwrap().contains("시험 멈춤"), "{e}");
+    restart(rig).await
+}
+
+// 잡는 결함: core가 삭제 4~7단계 사이에서 죽은 뒤 다시 뜰 때, 하니스 쪽과 AgentBridge 쪽 중 한쪽만 지워진 상태로 남거나
+// (옮긴 파일을 되돌리지 않음, committed인데 기록을 안 지움, 기록을 쓰다 죽은 빈 trash를 남김), 같은 복구를 다시 돌리면
+// 결과가 달라진다.
+// 기대값 출처: spec/03 7.6절 '뜰 때' 규칙.
+#[tokio::test(flavor = "multi_thread")]
+async fn crash_between_steps_recovers_claude() {
+    let cases = [
+        (CrashPoint::BeforeRecord, false),
+        (CrashPoint::AfterRecord, false),
+        (CrashPoint::AfterFirstMove, false),
+        (CrashPoint::AfterMoves, false),
+        (CrashPoint::AfterCommit, true),
+        (CrashPoint::AfterSubCleanup, true),
+        (CrashPoint::AfterMetaDelete, true),
+    ];
+    for (at, deleted) in cases {
+        let rig = rig_in(None).await;
+        let (mut host, ws) = rig.host(true).await;
+        let (sid, _) = rig.create(&mut host, "claude", json!({})).await;
+        let h = Harn::claude(rig.home.path(), &sid);
+        let rig = crash_then_restart(rig, &mut host, &sid, at).await;
+        for _ in 0..2 {
+            if deleted {
+                assert_deleted(&rig, &ws, &sid, &h);
+            } else {
+                assert_kept(&rig, &ws, &sid, &h);
+            }
+            recover_again(&rig).await;
+        }
+        assert!(rig.core.readonly_reason().is_none(), "{at:?}");
+    }
+}
+
+// 잡는 결함: 하니스 명령(되돌릴 수 없는 단계) 앞뒤에서 죽은 뒤의 판정이 틀린다 — 명령이 아직 도는데 기다리지 않고 판정해
+// 대화가 지워졌는데 기록을 되살리거나, 명령이 실패해 대화가 남았는데 기록을 지우거나, 명령이 대화를 지운 뒤(committed 전)
+// 죽었는데 마저 하지 않는다.
+// 기대값 출처: spec/03 7.6절 5단계와 '뜰 때' 규칙.
+#[tokio::test(flavor = "multi_thread")]
+async fn crash_around_command_recovers() {
+    // codex: 명령이 도는 중에 죽음 → 다시 뜬 core가 끝나기를 기다린 뒤 대화가 없어졌으니 마저 지운다.
+    let rig = rig_in(None).await;
+    let (mut host, ws) = rig.host(true).await;
+    let (sid, _) = rig.create(&mut host, "codex", json!({})).await;
+    let id = "019b0000-0000-7000-8000-000000000001";
+    set_msid(&rig, &ws, &sid, Some(id)).await;
+    let h = Harn::codex(rig.home.path(), id);
+    mode(&rig, "sleep=1");
+    let rig = crash_then_restart(rig, &mut host, &sid, CrashPoint::CommandRunning).await;
+    assert_deleted(&rig, &ws, &sid, &h);
+    recover_again(&rig).await;
+    assert_deleted(&rig, &ws, &sid, &h);
+
+    // codex: 도는 명령이 결국 실패 → 대화가 남았으니 세션을 그대로 둔다.
+    let (mut host, _) = rig.host(true).await;
+    let (sid, _) = rig.create(&mut host, "codex", json!({})).await;
+    let id = "019b0000-0000-7000-8000-000000000002";
+    set_msid(&rig, &ws, &sid, Some(id)).await;
+    let h = Harn::codex(rig.home.path(), id);
+    mode(&rig, "sleep=1\nfail=1");
+    let rig = crash_then_restart(rig, &mut host, &sid, CrashPoint::CommandRunning).await;
+    assert_kept(&rig, &ws, &sid, &h);
+    recover_again(&rig).await;
+    assert_kept(&rig, &ws, &sid, &h);
+
+    // agy: 옮긴 뒤 명령 전에 죽음 → 옮긴 것을 되돌린다.
+    mode(&rig, "");
+    let (mut host, _) = rig.host(true).await;
+    let (sid, _) = rig.create(&mut host, "agy", json!({})).await;
+    let id = "agy-conv-4";
+    set_msid(&rig, &ws, &sid, Some(id)).await;
+    let a = Harn::agy(rig.home.path(), id);
+    let rig = crash_then_restart(rig, &mut host, &sid, CrashPoint::AfterMoves).await;
+    assert_kept(&rig, &ws, &sid, &a);
+
+    // agy: 명령이 대화를 지운 뒤 committed 전에 죽음 → 마저 지운다.
+    let (mut host, _) = rig.host(true).await;
+    let (sid, _) = rig.create(&mut host, "agy", json!({})).await;
+    let id = "agy-conv-5";
+    set_msid(&rig, &ws, &sid, Some(id)).await;
+    let a = Harn::agy(rig.home.path(), id);
+    let rig = crash_then_restart(rig, &mut host, &sid, CrashPoint::AfterCommand).await;
+    assert_deleted(&rig, &ws, &sid, &a);
+    recover_again(&rig).await;
+    assert_deleted(&rig, &ws, &sid, &a);
+}

@@ -1,0 +1,57 @@
+[
+  {
+    "result": {
+      "applied": false,
+      "files": [],
+      "conflicts": [],
+      "reason": "not-isolated"
+    },
+    "text": "golden-gate은 격리 없이 원본 폴더에서 돌았다. 그 변경은 이미 원본에 있으므로 얹을 것이 없다."
+  },
+  {
+    "result": {
+      "applied": false,
+      "files": [],
+      "conflicts": [],
+      "reason": "no-changes"
+    },
+    "text": "golden-gate이 바꾼 파일이 없다. 얹을 것이 없다."
+  },
+  {
+    "result": {
+      "applied": true,
+      "files": [
+        "a.txt",
+        "폴더/b.txt"
+      ],
+      "conflicts": []
+    },
+    "text": "golden-gate의 변경 2개 파일을 원본에 얹었다.\n\n  a.txt\n  폴더/b.txt\n\n커밋하지 않았고 이력도 옮기지 않았다. 서브는 그대로 살아 있다 — 정리는 close가 한다."
+  },
+  {
+    "result": {
+      "applied": false,
+      "files": [
+        "a.txt"
+      ],
+      "conflicts": [
+        "a.txt"
+      ],
+      "reason": "conflict",
+      "error": "git apply 실패"
+    },
+    "text": "golden-gate의 변경을 얹지 못했다. 원본은 전혀 건드리지 않았다.\n\n걸린 파일:\n  a.txt\n\n걸린 자리는 이 서브와 원본이 같은 곳을 고친 자리다. 이 서브의 변경 전부는 `agent diff golden-gate`으로 본다."
+  },
+  {
+    "result": {
+      "applied": false,
+      "files": [
+        "a.txt"
+      ],
+      "conflicts": [],
+      "reason": "conflict",
+      "error": "git apply --check 실패 — fatal: 원문"
+    },
+    "text": "golden-gate의 변경을 얹지 못했다. 원본은 전혀 건드리지 않았다.\n\ngit apply --check 실패 — fatal: 원문"
+  }
+]
