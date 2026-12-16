@@ -35,10 +35,10 @@ const options = {
   logLevel: 'info',
 };
 
-// 열린 창 보드 웹뷰 스크립트 — 웹뷰 안에서 도는 코드라 익스텐션 번들과 따로 IIFE로 낸다.
-// boardView가 asWebviewUri와 nonce로 싣는다.
+// 캐릭터 보드 웹뷰 스크립트 — 웹뷰 안에서 도는 코드라 익스텐션 번들과 따로 IIFE로 낸다. 같은 이름의 CSS(out/boardWebview.css)도
+// 함께 나온다. boardView가 asWebviewUri와 nonce로 싣는다.
 const boardOptions = {
-  entryPoints: ['../../packages/ui/src/board/board.ts'],
+  entryPoints: ['../../packages/ui/src/board/webview.ts'],
   bundle: true,
   outfile: 'out/boardWebview.js',
   platform: 'browser',

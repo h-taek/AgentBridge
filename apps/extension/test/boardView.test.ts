@@ -129,6 +129,29 @@ describe('BoardViewProvider', () => {
   });
 });
 
+describe('BoardViewProvider — 웹뷰 페이지', () => {
+  // 그리기 코드는 packages/ui의 공용 보드가 맡고 CSS도 그쪽 파일(board.css → out/boardWebview.css)이다. 페이지가 그 CSS를
+  // 싣지 않으면 카드가 모양 없이 한 자리에 쌓인다.
+  it('보드 스크립트와 그 CSS를 함께 싣는다', () => {
+    const p = new BoardViewProvider(assets, fakeCore({}).api);
+    const asked: string[] = [];
+    const view = {
+      visible: false,
+      webview: {
+        options: {}, html: '', cspSource: 'csp',
+        asWebviewUri: (u: { fsPath: string }) => { asked.push(u.fsPath); return { toString: () => u.fsPath }; },
+        onDidReceiveMessage: () => ({ dispose() {} }),
+        postMessage: () => Promise.resolve(true),
+      },
+      onDidChangeVisibility: () => ({ dispose() {} }),
+      onDidDispose: () => ({ dispose() {} }),
+    };
+    p.resolveWebviewView(view as never);
+    assert.deepEqual(asked.sort(), ['/ext/out/boardWebview.css', '/ext/out/boardWebview.js']);
+    assert.match(view.webview.html, /<link rel="stylesheet" href="\/ext\/out\/boardWebview\.css">/);
+  });
+});
+
 describe('BoardViewProvider — 시간 표시', () => {
   it("받아 둔 판의 '몇 분 전'을 core를 다시 부르지 않고 주기마다 새로 센다", async () => {
     const realNow = Date.now;
@@ -168,17 +191,18 @@ describe('BoardViewProvider — 시간 표시', () => {
 });
 
 describe('보드 웹뷰 스크립트', () => {
-  // 웹뷰가 싣는 out/boardWebview.js는 packages/ui의 board.ts를 esbuild가 묶은 것이다. 번들이 깨지거나(해소 안 되는
+  // 웹뷰가 싣는 out/boardWebview.js는 packages/ui의 board/webview.ts를 esbuild가 묶은 것이다. 번들이 깨지거나(해소 안 되는
   // import) 내놓은 글이 문법 오류면 보드가 빈 화면이 되는데, 어느 쪽도 tsc·mocha가 보지 않는다. 같은 입력을
   // 메모리에서 묶어 파서에 태운다(new Function은 파싱만 한다).
   it('묶인 스크립트가 문법 오류 없이 파싱된다', () => {
     // eslint-disable-next-line @typescript-eslint/no-require-imports
     const { buildSync } = require('esbuild') as typeof import('esbuild');
     const out = buildSync({
-      entryPoints: [resolve(__dirname, '../../../packages/ui/src/board/board.ts')],
-      bundle: true, write: false, platform: 'browser', format: 'iife', target: 'es2022', logLevel: 'silent',
+      entryPoints: [resolve(__dirname, '../../../packages/ui/src/board/webview.ts')],
+      bundle: true, write: false, outdir: 'out', platform: 'browser', format: 'iife', target: 'es2022', logLevel: 'silent',
     });
-    assert.equal(out.outputFiles.length, 1);
-    assert.doesNotThrow(() => new Function(out.outputFiles[0].text));
+    const js = out.outputFiles.filter((f) => f.path.endsWith('.js'));
+    assert.equal(js.length, 1);
+    assert.doesNotThrow(() => new Function(js[0].text));
   });
 });
