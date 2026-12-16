@@ -4,6 +4,31 @@ This project follows the [Keep a Changelog](https://keepachangelog.com/en/1.1.0/
 
 <p align="center"><a href="https://github.com/h-taek/AgentBridge/blob/main/CHANGELOG.ko.md">한국어</a></p>
 
+## [0.13.0] — 2026-12-16
+
+### Added
+
+- **One session in several windows.** The same session can be open in more than one window at once, and it keeps running when one of them closes.
+- **Settings file.** AgentBridge settings live in `~/agentbridge/settings.json`. **AgentBridge: Open Settings** opens it with completion and error checks. Values already set in the IDE move over on first start.
+
+### Changed
+
+- **One background program for every window.** Sessions, records, and memory are handled by a single AgentBridge program that all windows share, instead of inside each window. It stops shortly after the last window closes.
+- **Deleting a session deletes it in the agent.** The agent's own conversation is removed too, so it no longer shows up in the agent's resume list.
+- **Summaries skip CLIs out of quota.** A CLI whose quota has run out is skipped instead of tried first.
+- **Subagents run at high effort.** A subagent started without an effort level uses high.
+
+### Fixed
+
+- **Conversations after `/clear`.** After `/clear` in Claude Code, turns stopped being recorded and reopening went back to the conversation before it.
+- **Repeated folder question.** Claude Code asked in every new session whether to add the AgentBridge data folder.
+- **Paths with spaces.** Shift-dropped paths with spaces were not quoted.
+- **Agent settings files.** Rewriting an agent's settings file did not keep the file's permissions or its symlink.
+
+### Removed
+
+- **AgentBridge options in IDE settings.** Background work, turn record, snapshot, and launch argument options moved to the settings file. Card size and close confirmation stay in IDE settings.
+
 ## [0.12.2] — 2026-12-15
 
 ### Fixed

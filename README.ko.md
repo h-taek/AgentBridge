@@ -8,7 +8,7 @@
 <h1 align="center">AgentBridge</h1>
 
 <p align="center">
-  <img alt="version 0.12.2" src="https://img.shields.io/badge/version-0.12.2-orange">
+  <img alt="version 0.13.0" src="https://img.shields.io/badge/version-0.13.0-orange">
   <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/License-MIT-green.svg"></a>
   <img alt="macOS Apple Silicon" src="https://img.shields.io/badge/macOS-Apple%20Silicon-4493F8">
 </p>
@@ -99,9 +99,10 @@ Claude Code, Codex, Antigravity를 번갈아 쓰면 모델을 바꿀 때마다 �
 - 기존 CLI와 구독 사용 — 자체 서버나 별도 계정이 없다. 모델 비용은 기존에 쓰던 CLI 구독 범위 안에서만 발생한다.
 - 구독 잔량 표시 — 세 CLI(Claude Code·Codex·Antigravity)의 구독 잔량을 Sessions 헤더 아래 아이콘으로 표시한다. 주간 잔량과 리셋 시각은 마우스오버 툴팁에서 확인 가능하다.
 - 프로젝트 폴더 보존 — 훅과 스킬은 사용자 에이전트 설정에 설치한다. 저장소에는 AgentBridge 파일을 쓰지 않는다.
-- 저비용 백그라운드 작업 — 작업 요약은 지정한 CLI를 헤드리스로 실행해 처리한다. 할당량이 소진되면 다음 CLI로 넘어간다.
+- 저비용 백그라운드 작업 — 작업 요약은 지정한 CLI를 헤드리스로 실행해 처리한다. 할당량이 소진된 CLI는 건너뛰고 다음 CLI로 넘어간다.
 - 파일 경로 끌어다 놓기 — Shift를 누른 채 파일을 채팅 화면에 놓으면 경로가 `@경로`로 입력줄에 들어간다. 탐색기의 파일과 편집기 탭, IDE 바깥의 파일 모두 된다.
 - 세션 복원 — IDE를 다시 열어도 각 CLI의 `--resume` 기능으로 이전 세션이 이어진다.
+- 여러 창에서 한 세션 — 같은 세션을 여러 창에서 동시에 열 수 있다.
 - CLI 방식 유지 — 권한 확인과 도구 승인, 세션 관리는 각 CLI의 방식을 따른다.
 
 ## 지원 에이전트
@@ -116,7 +117,7 @@ Claude Code, Codex, Antigravity를 번갈아 쓰면 모델을 바꿀 때마다 �
 
 인증은 각 CLI를 한 번 실행해 안내를 따르면 된다. Antigravity는 `agy /auth`를 쓴다.
 
-백그라운드 작업은 기본적으로 지금 대화 중인 CLI가 처리한다. Antigravity 무료 할당량으로 처리하려면 Antigravity(`agy`)를 설치·인증하고 `agentbridge.refine.policy`를 `priority`로 둔다. Antigravity를 쓸 수 없으면 `agentbridge.refine.priorityOrder`의 다음 CLI로 넘어간다.
+백그라운드 작업은 기본적으로 지금 대화 중인 CLI가 처리한다. Antigravity 무료 할당량으로 처리하려면 Antigravity(`agy`)를 설치·인증하고 설정 파일의 `refine.policy`를 `priority`로 둔다. Antigravity를 쓸 수 없으면 `refine.priorityOrder`의 다음 CLI로 넘어간다.
 
 ## 설치
 
@@ -130,7 +131,7 @@ Claude Code, Codex, Antigravity를 번갈아 쓰면 모델을 바꿀 때마다 �
 
 1. Sessions 패널 제목줄의 `+` 버튼을 누른다. 편집기 탭 오른쪽 위의 AgentBridge 아이콘도 같은 일을 한다.
 2. 뜬 목록에서 모델을 고르면 채팅 탭이 열리고 그 CLI가 바로 뜬다.
-3. 연 세션은 Sessions 패널에 쌓인다. 눌러 다시 열고, 행에 마우스를 올려 이름을 바꾸거나 지운다. 이름은 에이전트가 세션에 붙인 이름이고, 바꾸면 에이전트 쪽 이름도 함께 바뀐다.
+3. 연 세션은 Sessions 패널에 쌓인다. 눌러 다시 열고, 행에 마우스를 올려 이름을 바꾸거나 지운다. 이름은 에이전트가 세션에 붙인 이름이고, 바꾸면 에이전트 쪽 이름도 함께 바뀐다. 지우면 에이전트 쪽 대화도 함께 지워진다.
 4. Context 패널에서 지금까지의 요약과 대화 원문을, Long-term Memory 패널에서 고정한 기억부터 유형별로 묶인 기억 목록을 본다.
 
 서브에이전트가 필요하면 채팅 탭의 에이전트에게 말하면 된다. 띄우고, 상태를 보고, 결과를 읽고, 변경을 합치는 방법이 스킬로 이미 등록돼 있다.
@@ -138,24 +139,30 @@ Claude Code, Codex, Antigravity를 번갈아 쓰면 모델을 바꿀 때마다 �
 ## 동작 방식
 
 - 로컬 CLI 직접 실행 — 로컬에 이미 인증된 CLI를 터미널 세션에서 직접 구동한다. 중간에 외부 중계 서버를 두지 않는다.
+- 모든 창이 함께 쓰는 프로그램 하나 — 로컬의 AgentBridge 프로그램 하나가 세션과 기록을 쥐고, IDE 창은 모두 그 프로그램에 붙는다. 마지막 창을 닫으면 곧 내려간다.
 - 맥락 조회 — 세션은 기억 사본 대신 기억 목차의 위치만 알고 시작한다. 에이전트가 필요한 요약이나 최근 턴, 기억을 직접 가져가므로 프롬프트 크기를 키우지 않고 기록을 보존한다.
 - 프로젝트 폴더 무결성 — 훅과 스킬은 사용자 설정의 표시된 블록에 설치되어 기존 설정을 건드리지 않는다. 데이터는 모두 `~/agentbridge/` 아래에 저장하며, `agentbridge uninstall`로 훅과 스킬을 제거할 수 있다.
 - Shift 드래그로 경로 삽입 — 채팅 화면은 Shift가 눌린 드래그만 IDE보다 먼저 가로챈다. 탐색기와 편집기 탭에서 온 것은 경로를 그대로 읽고, IDE 바깥에서 온 파일은 `~/agentbridge/attachments/`로 복사한 뒤 그 경로를 넣는다. 표기는 세 CLI가 모두 아는 `@경로`다.
 
 ## 설정
 
-VS Code 설정(`settings.json` 또는 설정 화면):
+`~/agentbridge/settings.json`(**AgentBridge: 설정 열기**로 연다):
 
 | 키 | 기본값 | 설명 |
 |---|---|---|
-| `agentbridge.refine.policy` | `active` | 백그라운드 작업 처리 CLI 선택 정책 |
-| `agentbridge.refine.priorityOrder` | `[agy, codex, claude]` | `priority` 정책 CLI 시도 순서 |
-| `agentbridge.refine.fixedCli` | `agy` | `fixed` 정책 고정 CLI |
-| `agentbridge.turns.assistantDetail` | `compact` | 턴 기록에 저장할 답변 양 |
-| `agentbridge.memory.maxArchiveSnapshots` | `15` | 보관할 이전 스냅샷 수 |
+| `refine.policy` | `active` | 백그라운드 작업 처리 CLI 선택 정책 |
+| `refine.priorityOrder` | `[agy, codex, claude]` | `priority` 정책 CLI 시도 순서 |
+| `refine.fixedCli` | `agy` | `fixed` 정책 고정 CLI |
+| `turns.assistantDetail` | `compact` | 턴 기록에 저장할 답변 양 |
+| `memory.maxArchiveSnapshots` | `15` | 보관할 이전 스냅샷 수 |
+| `launchArgs.claude` · `.codex` · `.agy` | `[]` | 탭을 띄울 때 해당 CLI에 붙일 인자 목록 (예: `["--remote-control"]`) |
+
+IDE 설정(`settings.json` 또는 설정 화면):
+
+| 키 | 기본값 | 설명 |
+|---|---|---|
 | `agentbridge.session.confirmClose` | `true` | 작업 중인 세션 탭을 닫을 때 확인 |
 | `agentbridge.board.cardSize` | `medium` | 캐릭터 보드의 카드 크기 (`small` · `medium` · `large`) |
-| `agentbridge.launchArgs.claude` · `.codex` · `.agy` | `[]` | 탭을 띄울 때 해당 CLI에 붙일 인자 목록 (예: `["--remote-control"]`) |
 
 ## 데이터 위치
 
@@ -169,9 +176,10 @@ VS Code 설정(`settings.json` 또는 설정 화면):
 │   ├── turns.jsonl         ← 대화 원문
 │   ├── archive/            ← 이전 스냅샷
 │   ├── sessions/<세션id>/  ← 탭별 리플레이 버퍼(7일 보관), 훅 신호
-│   ├── windows/            ← 이 워크스페이스를 연 창 표시(보드)
 │   ├── orchestration/      ← 오케스트레이션 장부(계획마다 하나)
 │   └── trees/<이름>/       ← 격리된 서브에이전트 워크트리
+├── settings.json           ← 설정
+├── logs/core.log           ← AgentBridge 프로그램 로그
 ├── attachments/            ← 채팅에 붙여 넣은 파일
 ├── model-scores.json       ← 모델표(지수·가격·등급)
 └── global/
@@ -183,9 +191,11 @@ VS Code 설정(`settings.json` 또는 설정 화면):
 
 ```
 ~/.claude/settings.json          ~/.claude/skills/agentbridge-cli, agentbridge-orchestration, agentbridge-memory-cleanup/
-~/.codex/hooks.json              ~/.agents/skills/agentbridge-cli, agentbridge-orchestration, agentbridge-memory-cleanup/
+~/.codex/hooks.json, config.toml   ~/.agents/skills/agentbridge-cli, agentbridge-orchestration, agentbridge-memory-cleanup/
 ~/.gemini/config/hooks.json      ~/.gemini/config/skills/agentbridge-cli, agentbridge-orchestration, agentbridge-memory-cleanup/
 ```
+
+Codex에는 샌드박스 안의 Codex 세션이 AgentBridge 명령을 실행할 수 있게 하는 `~/.codex/rules/agentbridge.rules`도 생긴다.
 
 ## 프라이버시
 

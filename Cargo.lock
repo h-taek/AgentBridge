@@ -4,7 +4,7 @@ version = 4
 
 [[package]]
 name = "agentbridge"
-version = "0.12.2"
+version = "0.13.0"
 dependencies = [
  "agentbridge-core",
  "libc",
@@ -16,7 +16,7 @@ dependencies = [
 
 [[package]]
 name = "agentbridge-core"
-version = "0.12.2"
+version = "0.13.0"
 dependencies = [
  "anyhow",
  "axum",

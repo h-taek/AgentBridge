@@ -8,7 +8,7 @@
 <h1 align="center">AgentBridge</h1>
 
 <p align="center">
-  <img alt="version 0.12.2" src="https://img.shields.io/badge/version-0.12.2-orange">
+  <img alt="version 0.13.0" src="https://img.shields.io/badge/version-0.13.0-orange">
   <a href="https://github.com/h-taek/AgentBridge/blob/main/LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/License-MIT-green.svg"></a>
   <img alt="macOS Apple Silicon" src="https://img.shields.io/badge/macOS-Apple%20Silicon-4493F8">
 </p>
@@ -99,9 +99,10 @@ That record is never pushed into the prompt. A session starts with only the loca
 - Your CLIs, your subscriptions — no server of ours, no separate account. Model costs stay inside the CLI subscriptions you already pay for.
 - Subscription quota display — remaining subscription quota for Claude Code, Codex, and Antigravity appears as icons under the Sessions header. Hover for a tooltip with the weekly remaining quota and reset time.
 - Your project folder untouched — hooks and skills install into your own agent settings. No AgentBridge file is written to the repository.
-- Cheap background work — summaries run headless on a CLI you pick. When its quota runs out, the next CLI takes over.
+- Cheap background work — summaries run headless on a CLI you pick. A CLI whose quota has run out is skipped and the next one takes over.
 - Drag paths in — hold Shift and drop a file on the chat, and its path lands in the input line as `@path`. Explorer files, editor tabs, and files from outside the IDE all work.
 - Sessions that reopen — reopen the IDE and each CLI picks up where it left off through its own `--resume`.
+- One session in several windows — the same session can be open in more than one window at once.
 - CLI behavior preserved — permission prompts, tool approval, and session management stay the way each CLI does them.
 
 ## Supported agents
@@ -116,7 +117,7 @@ AgentBridge runs the CLIs installed on your machine. At least one of the three i
 
 To authenticate, run each CLI once and follow its prompts. Antigravity uses `agy /auth`.
 
-Background work runs on the CLI you are talking to by default. To run it on Antigravity's free quota instead, install and authenticate Antigravity (`agy`) and set `agentbridge.refine.policy` to `priority`. When Antigravity is unavailable, the next CLI in `agentbridge.refine.priorityOrder` takes over.
+Background work runs on the CLI you are talking to by default. To run it on Antigravity's free quota instead, install and authenticate Antigravity (`agy`) and set `refine.policy` to `priority` in the settings file. When Antigravity is unavailable, the next CLI in `refine.priorityOrder` takes over.
 
 ## Install
 
@@ -130,7 +131,7 @@ Once installed, an AgentBridge icon appears in the activity bar. Clicking it ope
 
 1. Press the `+` button in the Sessions panel title bar. The AgentBridge icon at the top right of an editor tab does the same thing.
 2. Pick a model from the list, and a chat tab opens with that CLI already running.
-3. Sessions collect in the Sessions panel. Click one to reopen it, or hover a row to rename or delete it. The name is the one the agent gave the session, and renaming it renames it in the agent too.
+3. Sessions collect in the Sessions panel. Click one to reopen it, or hover a row to rename or delete it. The name is the one the agent gave the session, and renaming it renames it in the agent too. Deleting it also deletes the agent's own conversation.
 4. The Context panel holds the running summary and the raw turns; the Long-term Memory panel lists the memories, pinned first and then by type.
 
 When you need a helper, just say so to the agent in the chat tab. Launching one, checking on it, reading its result, and merging its changes are already in its skills.
@@ -138,24 +139,30 @@ When you need a helper, just say so to the agent in the chat tab. Launching one,
 ## How it works
 
 - Your local CLIs, run directly — AgentBridge starts the CLIs you have already authenticated in a terminal session of its own. No relay server sits in between.
+- One program for every window — a single local AgentBridge program holds the sessions and the records, and every IDE window attaches to it. It stops shortly after the last window closes.
 - Context on demand — a session starts with only the location of the memory index rather than a copy of your memory. The agent pulls the summary, recent turns, or memories it needs, so the prompt stays small and the record stays whole.
 - Your project folder intact — hooks and skills install into a marked block inside your own settings, leaving the rest alone. Everything is stored under `~/agentbridge/`, and `agentbridge uninstall` removes the hooks and skills.
 - Shift-drag to insert paths — the chat intercepts a drag ahead of the IDE only while Shift is held. Paths from the explorer and editor tabs are read as they are; files from outside the IDE are copied into `~/agentbridge/attachments/` and that path is inserted. The notation is `@path`, which all three CLIs understand.
 
 ## Settings
 
-VS Code settings (`settings.json` or the settings UI):
+`~/agentbridge/settings.json` (open it with **AgentBridge: Open Settings**):
 
 | Key | Default | Description |
 |---|---|---|
-| `agentbridge.refine.policy` | `active` | Policy for picking the CLI that handles background work |
-| `agentbridge.refine.priorityOrder` | `[agy, codex, claude]` | CLI try order under the `priority` policy |
-| `agentbridge.refine.fixedCli` | `agy` | CLI pinned under the `fixed` policy |
-| `agentbridge.turns.assistantDetail` | `compact` | How much of each answer to keep in the turn record |
-| `agentbridge.memory.maxArchiveSnapshots` | `15` | How many previous snapshots to keep |
+| `refine.policy` | `active` | Policy for picking the CLI that handles background work |
+| `refine.priorityOrder` | `[agy, codex, claude]` | CLI try order under the `priority` policy |
+| `refine.fixedCli` | `agy` | CLI pinned under the `fixed` policy |
+| `turns.assistantDetail` | `compact` | How much of each answer to keep in the turn record |
+| `memory.maxArchiveSnapshots` | `15` | How many previous snapshots to keep |
+| `launchArgs.claude` · `.codex` · `.agy` | `[]` | Arguments added to that CLI when a tab opens (for example `["--remote-control"]`) |
+
+IDE settings (`settings.json` or the settings UI):
+
+| Key | Default | Description |
+|---|---|---|
 | `agentbridge.session.confirmClose` | `true` | Ask before closing a session tab that is still working |
 | `agentbridge.board.cardSize` | `medium` | Card size on the Character board (`small` · `medium` · `large`) |
-| `agentbridge.launchArgs.claude` · `.codex` · `.agy` | `[]` | Arguments added to that CLI when a tab opens (for example `["--remote-control"]`) |
 
 ## Where data lives
 
@@ -169,9 +176,10 @@ Everything is stored under `~/agentbridge/`, split per project folder.
 │   ├── turns.jsonl         ← raw turns
 │   ├── archive/            ← previous snapshots
 │   ├── sessions/<id>/      ← per-tab replay buffer (kept 7 days), hook signals
-│   ├── windows/            ← markers of the windows that opened this workspace (board)
 │   ├── orchestration/      ← orchestration ledger, one per plan
 │   └── trees/<name>/       ← isolated subagent worktrees
+├── settings.json           ← settings
+├── logs/core.log           ← AgentBridge program log
 ├── attachments/            ← files dropped into the chat
 ├── model-scores.json       ← model table (indexes, prices, tiers)
 └── global/
@@ -183,9 +191,11 @@ Each agent's global settings file gains one marked block for the hooks and skill
 
 ```
 ~/.claude/settings.json          ~/.claude/skills/agentbridge-cli, agentbridge-orchestration, agentbridge-memory-cleanup/
-~/.codex/hooks.json              ~/.agents/skills/agentbridge-cli, agentbridge-orchestration, agentbridge-memory-cleanup/
+~/.codex/hooks.json, config.toml   ~/.agents/skills/agentbridge-cli, agentbridge-orchestration, agentbridge-memory-cleanup/
 ~/.gemini/config/hooks.json      ~/.gemini/config/skills/agentbridge-cli, agentbridge-orchestration, agentbridge-memory-cleanup/
 ```
+
+Codex also gets `~/.codex/rules/agentbridge.rules`, which lets a sandboxed Codex session run the AgentBridge command.
 
 ## Privacy
 
