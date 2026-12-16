@@ -59,7 +59,7 @@ function setup(o: { input?: SessionDeps['input'] } = {}) {
 
 describe('세션 탭 컨트롤러', () => {
   // 잡는 결함: 가려진 탭(display:none)의 크기 변화가 session.resize로 나가 core가 이 화면 크기를 엉뚱하게 기억하거나,
-  // 탭을 오가기만 해도 session.focus가 나가 사용자가 입력하던 다른 화면(VS Code)의 PTY 크기를 빼앗는다.
+  // 탭을 오가기만 해도 session.focus가 나가 사용자가 입력하던 다른 화면(VS Code)의 PTY 크기를 빼앗거나, 떼기가 두 번 나간다.
   it('resize는 보이는 동안 크기가 바뀔 때만 200ms 묶어 보내고, focus는 누르거나 초점 뒤 첫 키를 칠 때만 보낸다', async () => {
     const t = setup();
     const { a, calls } = fakeAttach();
@@ -85,6 +85,10 @@ describe('세션 탭 컨트롤러', () => {
     c.blurred();
     c.pointerFocus();
     expect(t.log.filter((l) => l.startsWith('focus'))).toEqual(['focus 130x40', 'focus 130x40']);
+
+    // 앱 종료(beforeQuit)와 탭 닫기(몸체 정리)가 둘 다 떼어도 session.detach는 한 번이다.
+    await Promise.all([c.dispose(), c.dispose()]);
+    expect(calls.filter((x) => x === 'detach')).toEqual(['detach']);
   });
 
   // 잡는 결함: 그리기 전에 ack해 백엔드가 그리지 않은 출력을 그렸다고 세거나(4MiB 넘은 출력이 resync 없이 쌓임), ack를 빠뜨려
