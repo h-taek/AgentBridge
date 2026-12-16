@@ -18,6 +18,7 @@ await build({
   target: 'es2020',
   legalComments: 'none',
   logLevel: 'warning',
+  absWorkingDir: root, // 번들 안 경로 주석이 부른 폴더에 따라 달라지지 않게(뷰어 골든이 길이를 본다)
 });
 
 await build({
@@ -29,4 +30,5 @@ await build({
   target: 'node20',
   legalComments: 'none',
   logLevel: 'warning',
+  absWorkingDir: root, // 번들 안 경로 주석이 부른 폴더에 따라 달라지지 않게(뷰어 골든이 길이를 본다)
 });
