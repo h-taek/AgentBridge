@@ -43,10 +43,11 @@ pub fn run(args: &[String]) -> i32 {
     let session_id = std::env::var("AGENTBRIDGE_WS_SESSION")
         .ok()
         .filter(|s| !s.is_empty());
+    // 경로 구분자 등 세션 id로 쓸 수 없는 값은 신원을 모르는 것으로 거절한다(spec/02 4.1절 문구).
     if let Some(s) = &session_id
         && !valid_session_id(s)
     {
-        return fail(&format!("AGENTBRIDGE_WS_SESSION 형식이 틀렸다: {s}"), 2);
+        return fail("이 세션의 신원을 알 수 없다", 2);
     }
     if needs_identity(args) && session_id.is_none() {
         return fail("이 세션의 신원을 알 수 없다", 2);

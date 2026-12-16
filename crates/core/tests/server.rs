@@ -1428,3 +1428,79 @@ async fn direct_reply_then_panic_keeps_success() {
         assert!(v.get("id").is_none(), "같은 요청에 답이 또 왔다: {v}");
     }
 }
+
+// ─── 최종 수정 묶음 A 회귀 시험 ───
+
+/// 처리기가 성공을 돌려주기 전에 화면이 끊겨 답이 연결 큐에 들어가지 못한다. `direct`면 처리기가 스냅숏 답을 직접 넣는다
+/// (`Core::reply_snapshot_and_resume`, 세션 열기가 화면을 붙이는 길). 걸어 둔 after_reply는 버려져야 한다.
+async fn reply_to_closed_connection(direct: bool) {
+    let (tx, rx) = tokio::sync::oneshot::channel::<()>();
+    let tx = Arc::new(Mutex::new(Some(tx)));
+    let (direct_tx, direct_rx) = tokio::sync::oneshot::channel::<bool>();
+    let direct_tx = Arc::new(Mutex::new(Some(direct_tx)));
+    let entered = Arc::new(tokio::sync::Notify::new());
+    let gate = Arc::new(tokio::sync::Notify::new());
+    let (e2, g2) = (entered.clone(), gate.clone());
+    let t = TestCore::start_with(move |r| {
+        r.handle::<methods::SessionOpen, _, _>(move |ctx, p| {
+            let tx = tx.lock().unwrap().take().unwrap();
+            let direct_tx = direct_tx.lock().unwrap().take().unwrap();
+            let (entered, gate) = (e2.clone(), g2.clone());
+            async move {
+                ctx.after_reply(async move {
+                    let _ = tx.send(());
+                });
+                entered.notify_one();
+                gate.notified().await;
+                let result = agentbridge_core::protocol::SessionOpenResult {
+                    snapshot: agentbridge_core::protocol::Snapshot {
+                        seq: 0,
+                        data_base64: String::new(),
+                    },
+                    cols: p.cols,
+                    rows: p.rows,
+                    running: true,
+                };
+                if direct {
+                    let r = ctx.core.reply_snapshot_and_resume(&ctx, None, &result);
+                    let _ = direct_tx.send(r.is_ok());
+                    r?;
+                }
+                Ok(result)
+            }
+        });
+    })
+    .await;
+    let mut h = t.host().await;
+    h.send_raw(
+        b"{\"jsonrpc\":\"2.0\",\"id\":77,\"method\":\"session.open\",\"params\":{\"sessionId\":\"s1\",\"cols\":80,\"rows\":24}}\n",
+    )
+    .await
+    .unwrap();
+    entered.notified().await;
+    drop(h);
+    wait_hosts(&t, 0).await; // 읽기가 끝나 연결이 더 받지 않는다.
+    gate.notify_one();
+    if direct {
+        assert!(
+            !direct_rx.await.unwrap(),
+            "닫힌 연결에 넣지 못한 스냅숏 답을 성공으로 돌려줬다(화면을 붙인다)"
+        );
+    }
+    let ran = tokio::time::timeout(Duration::from_secs(5), rx)
+        .await
+        .unwrap();
+    assert!(ran.is_err(), "큐에 넣지 못한 답의 after_reply가 돌았다");
+}
+
+// 잡는 결함(묶음 A 1): 답이 닫힌 연결 큐에 들어가지 못했는데 성공으로 보고 after_reply를 돌린다.
+#[tokio::test]
+async fn after_reply_skipped_when_reply_not_queued() {
+    reply_to_closed_connection(false).await;
+}
+
+// 잡는 결함(묶음 A 1): 스냅숏 답이 닫힌 연결 큐에 들어가지 못했는데 Ok를 돌려줘 세션 열기가 화면을 붙이고 after_reply를 돌린다.
+#[tokio::test]
+async fn direct_snapshot_reply_to_closed_connection_fails() {
+    reply_to_closed_connection(true).await;
+}

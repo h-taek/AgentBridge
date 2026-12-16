@@ -41,6 +41,31 @@ fn identity_and_connection_failures() {
     assert_eq!(out.status.code(), Some(2));
     assert!(String::from_utf8_lossy(&out.stderr).contains("이 세션의 신원을 알 수 없다"));
 
+    // 경로 구분자를 품은 세션 id도 같은 문구로 거절한다.
+    let out = common::command(h)
+        .args(["agent", "list"])
+        .env("AGENTBRIDGE_WS_DIR", &ws)
+        .env("AGENTBRIDGE_WS_SESSION", "a/b")
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(2));
+    assert_eq!(
+        String::from_utf8_lossy(&out.stderr),
+        "agentbridge: 이 세션의 신원을 알 수 없다\n"
+    );
+
+    let out = common::command(h)
+        .args(["agent", "check", "--wait", "--for", "0"])
+        .env("AGENTBRIDGE_WS_DIR", &ws)
+        .env("AGENTBRIDGE_WS_SESSION", "s1")
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(2));
+    assert_eq!(
+        String::from_utf8_lossy(&out.stderr),
+        "agentbridge: --for에는 1 이상의 정수가 온다\n"
+    );
+
     let out = common::command(h)
         .arg("context")
         .env("AGENTBRIDGE_WS_DIR", &ws)

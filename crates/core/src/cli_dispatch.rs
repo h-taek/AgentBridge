@@ -118,7 +118,7 @@ pub fn wait_for_secs(argv: &[String]) -> Result<Option<u64>, String> {
     let Some(i) = argv.iter().position(|a| a == "--for") else {
         return Ok(None);
     };
-    let bad = || "--for에는 1 이상의 초를 정수로 준다".to_owned();
+    let bad = || "--for에는 1 이상의 정수가 온다".to_owned();
     let n = argv
         .get(i + 1)
         .and_then(|v| v.parse::<u64>().ok())

@@ -859,8 +859,9 @@ impl Core {
     /// 실패(오류·패닉)하면 그 연결의 마지막 세대가 아직 `epoch`일 때만 닫는다. 내려가는 중이면 아무것도 하지 않는다.
     pub(crate) fn conn_overflow_started(&self, conn_id: u64, epoch: u64) {
         let handler = self.0.handlers.host_overflow.clone();
-        // Running 확인과 수락 작업 등록을 같은 잠금에서 한다. 내려가는 중이면 처리기를 띄우지도, 연결을 닫지도 않는다
-        // (종료가 남은 줄을 쓰는 중이다).
+        // Running 확인과 수락 작업 등록(또는 연결 닫기)을 같은 잠금에서 한다. 내려가는 중이면 처리기를 띄우지도, 연결을
+        // 닫지도 않는다(종료가 `core.closing`과 남은 줄을 쓰는 중이다). 닫기도 이 잠금 안에서 해, 확인 뒤 내려가기가 시작돼
+        // 종료 전송을 끊는 일이 없다. 닫기는 연결 상태만 바꾸고 Core를 부르지 않는다.
         let found = {
             let mut life = self.0.life.lock().expect("life");
             if life.phase != Phase::Running {
@@ -883,13 +884,15 @@ impl Core {
                         },
                     ))
                 }
-                _ => None,
+                _ => {
+                    if let Some(c) = self.0.conns.lock().expect("conns").map.get(&conn_id) {
+                        c.kill();
+                    }
+                    None
+                }
             }
         };
         let Some((host_id, conn, f, guard)) = found else {
-            if let Some(c) = self.0.conns.lock().expect("conns").map.get(&conn_id) {
-                c.kill();
-            }
             return;
         };
         let core = self.clone();
@@ -909,9 +912,10 @@ impl Core {
                     true
                 }
             };
-            // 그 사이 다음 세대가 시작됐으면 그 처리기에 맡긴다(앞 세대의 늦은 실패로 닫지 않는다).
-            if failed && conn.outbox.last_epoch() == epoch {
-                conn.kill();
+            // 그 사이 다음 세대가 시작됐으면 그 처리기에 맡긴다(앞 세대의 늦은 실패로 닫지 않는다). 세대 비교와 닫기는 보낼 줄의
+            // 같은 잠금 안이라 비교 뒤에 다음 세대가 끼어들지 못한다.
+            if failed {
+                conn.kill_if_epoch(epoch);
             }
         });
     }
@@ -933,8 +937,10 @@ impl Core {
     /// 출력을 다시 흐르게 하는 일을 같은 잠금 안에서 한다. 풀었으면 `Ok(true)`. `epoch`가 `None`(넘치지 않았다)이거나
     /// 세대가 다르면(앞 넘침의 늦은 완료) 답만 넣고 풀지 않는다(`Ok(false)`).
     ///
-    /// - 성공 답을 넣는 순간 요청은 성공으로 정해진다. `after_reply`는 이때 돌고, 처리기가 뒤에 실패·패닉해도 돈다(로그만
-    ///   남는다). 서버는 다시 답하지 않고, 처리기가 돌려주는 값은 직렬화하지 않는다.
+    /// - 성공 답이 보낼 줄에 들어가는 순간 요청은 성공으로 정해진다. `after_reply`는 이때 돌고, 처리기가 뒤에 실패·패닉해도
+    ///   돈다(로그만 남는다). 서버는 다시 답하지 않고, 처리기가 돌려주는 값은 직렬화하지 않는다.
+    /// - 연결이 닫혔거나 닫는 중이라 답이 줄에 들어가지 못하면 `Err(failed)`이고 `after_reply`는 버린다. 부른 쪽은 답을 전제로
+    ///   한 일(화면 붙이기)을 하지 않는다.
     /// - 답이 16MiB를 넘으면 `failed`('답이 너무 크다') 답만 넣고 풀지 않으며 `Err`를 돌려준다(`after_reply`는 버린다).
     /// - 이미 답한 요청이면 `Err(failed)`이고 아무것도 넣지 않는다.
     ///
@@ -957,20 +963,21 @@ impl Core {
         }
         match crate::protocol::codec::encode_ok_reply(&slot.id, value) {
             Ok(line) => {
-                let resumed = match epoch {
+                let (queued, resumed) = match epoch {
                     Some(e) => slot.conn.reply_and_resume(line, e),
-                    None => {
-                        slot.conn.reply(line);
-                        false
-                    }
+                    None => (slot.conn.reply(line), false),
                 };
-                for after in ctx.finish_after_reply(true) {
+                let after = ctx.finish_after_reply(queued);
+                if !queued {
+                    return Err(CoreError::failed("답을 보낼 연결이 닫혔다"));
+                }
+                for after in after {
                     tokio::spawn(after);
                 }
                 Ok(resumed)
             }
             Err(failed_line) => {
-                slot.conn.reply(failed_line);
+                let _ = slot.conn.reply(failed_line);
                 ctx.finish_after_reply(false);
                 Err(crate::protocol::codec::reply_too_large())
             }

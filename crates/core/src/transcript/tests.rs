@@ -137,6 +137,25 @@ async fn until(what: &str, f: impl Fn() -> bool) {
     panic!("기다렸지만 오지 않았다: {what}");
 }
 
+/// 세션 `sid`의 종료 신호가 예약한 다시 읽기가 모두 돌고 끝날 때까지 기다린다(예약 작업이 쥔 세션 항목을 놓을 때까지).
+/// 예약이 없었으면 바로 거짓을 돌려준다. 고정 시간만 기다린 뒤 '쓰지 않았다'를 보면, 부하로 예약 읽기가 늦게 돌 때 잘못
+/// 쓴 결함을 놓친다.
+async fn scheduled_reads_done(r: &Rig, sid: &str) -> bool {
+    let Some(entry) = r.rec.entries.lock().unwrap().get(sid).cloned() else {
+        return false;
+    };
+    let deadline = std::time::Instant::now() + Duration::from_secs(30);
+    // 남은 참조: 신호 상태 표(`entries`)와 이 함수. 예약 작업이 끝나면 그 몫이 빠진다.
+    while Arc::strong_count(&entry) > 2 {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "예약된 다시 읽기가 끝나지 않았다"
+        );
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    true
+}
+
 // 잡는 결함: 신호 때 한 번만 읽어, 훅보다 늦게 닿은 턴 닫는 레코드를 놓친다(spec/03 8.1절 다시 읽기). 그리고 덧붙인 뒤
 // 압축 확인·lastChattedAt·이름 다시 읽기가 빠진다. 정답 대조는 파일 함수만 보아 이 배선을 지나지 않는다.
 #[tokio::test(flavor = "multi_thread")]
@@ -243,8 +262,8 @@ async fn readonly_core_writes_nothing() {
         .turn_ended(r.core.clone(), t.clone(), stop(&r.transcript, true))
         .await
         .unwrap();
+    scheduled_reads_done(&r, "s1").await;
     r.rec.session_ended(r.core.clone(), t).await.unwrap();
-    tokio::time::sleep(Duration::from_millis(120)).await;
     assert!(!r.core.paths().turns_jsonl("w1").exists());
     assert!(!r.core.paths().transcript_cursors("w1").exists());
 }
@@ -510,7 +529,10 @@ async fn moved_workspace_is_not_written() {
         )
         .await
         .unwrap();
-    tokio::time::sleep(Duration::from_millis(350)).await;
+    assert!(
+        scheduled_reads_done(&r, "s1").await,
+        "다시 읽기가 예약되지 않았다"
+    );
     assert!(
         !p.workspace_dir("w1").exists(),
         "옮겨 간 옛 자리를 다시 만들었다"

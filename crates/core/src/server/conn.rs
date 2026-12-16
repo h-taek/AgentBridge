@@ -163,11 +163,6 @@ impl Outbox {
         self.state.lock().expect("outbox").overflow
     }
 
-    /// 마지막으로 시작한 넘침 세대(0이면 넘친 적 없음).
-    pub(crate) fn last_epoch(&self) -> u64 {
-        self.state.lock().expect("outbox").last_epoch
-    }
-
     pub(crate) fn push_event(&self, line: Vec<u8>, droppable: bool) -> Push {
         if !droppable {
             return self.push_control(line, false);
@@ -219,11 +214,33 @@ impl Outbox {
         self.state.lock().expect("outbox").writing -= len;
     }
 
+    /// 마지막 넘침 세대가 `epoch`이면 더 받지 않게 하고 참. 비교와 닫기를 같은 잠금 안에서 해, 그 사이 다음 세대가
+    /// 시작되지 못한다.
+    fn drain_if_last_epoch(&self, epoch: u64) -> bool {
+        let close = {
+            let mut s = self.state.lock().expect("outbox");
+            let close = s.last_epoch == epoch;
+            if close {
+                s.draining = true;
+            }
+            close
+        };
+        if close {
+            self.notify.notify_one();
+        }
+        close
+    }
+
     /// 더 받지 않고 남은 줄만 보낸다.
     pub(crate) fn drain(&self) {
         self.state.lock().expect("outbox").draining = true;
         self.notify.notify_one();
     }
+}
+
+/// 답·제어 줄을 넣은 결과가 '줄에 들어갔다'인가(`OverflowStarted`도 그 줄은 들어갔다).
+fn queued(p: Push) -> bool {
+    matches!(p, Push::Queued | Push::OverflowStarted(_))
 }
 
 type OverflowHook = Box<dyn Fn(u64) + Send + Sync>;
@@ -268,6 +285,15 @@ impl ConnShared {
     pub(crate) fn kill(&self) {
         self.killed.send_replace(true);
         self.outbox.drain();
+    }
+
+    /// 마지막 넘침 세대가 아직 `epoch`일 때만 연결을 닫는다(세대 비교와 닫기가 한 잠금 안이다). 닫았으면 참.
+    pub(crate) fn kill_if_epoch(&self, epoch: u64) -> bool {
+        if !self.outbox.drain_if_last_epoch(epoch) {
+            return false;
+        }
+        self.killed.send_replace(true);
+        true
     }
 
     pub(crate) fn is_killed(&self) -> bool {
@@ -315,17 +341,18 @@ impl ConnShared {
         }
     }
 
-    /// 답을 넣는다. 자리가 없으면 연결을 닫는다.
-    pub(crate) fn reply(&self, line: Vec<u8>) {
+    /// 답을 넣는다. 자리가 없으면 연결을 닫는다. 답이 보낼 줄에 들어갔으면 참(닫혔거나 닫는 중이면 거짓).
+    pub(crate) fn reply(&self, line: Vec<u8>) -> bool {
         let p = self.outbox.push_reply(line);
         self.after_push(p);
+        queued(p)
     }
 
-    /// 답을 넣고 세대 `epoch`의 넘침을 푼다(같은 잠금 안). 풀었으면 참.
-    pub(crate) fn reply_and_resume(&self, line: Vec<u8>, epoch: u64) -> bool {
+    /// 답을 넣고 세대 `epoch`의 넘침을 푼다(같은 잠금 안). (답이 들어갔는가, 풀었는가).
+    pub(crate) fn reply_and_resume(&self, line: Vec<u8>, epoch: u64) -> (bool, bool) {
         let (p, resumed) = self.outbox.push_reply_and_resume(line, epoch);
         self.after_push(p);
-        resumed
+        (queued(p), resumed)
     }
 
     /// 이벤트를 넣는다. 넘침이 시작되면 넘침 처리를, 자리가 없으면 연결을 닫는다.

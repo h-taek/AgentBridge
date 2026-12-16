@@ -22,6 +22,7 @@ mod golden_tests;
 mod tests;
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use crate::core::Core;
@@ -48,11 +49,28 @@ fn repo_of(workspace_dir: &Path) -> Option<PathBuf> {
         .map(PathBuf::from)
 }
 
-/// 기억 줄 안에서 부른다. 저장소 `repo`의 프로젝트 자리를 정한다. 키가 origin 기준이면 경로 키 폴더 → origin 키 이전을 먼저
-/// 시도하고(읽기 전용이면 하지 않는다), 옮기지 못해 경로 키 폴더만 남아 있으면 경로 키를 쓴다. 옮겼으면 끝나지 않은 이전
-/// 저널도 새 자리를 가리키게 한다. (자리, 옮겼는가).
-async fn resolve_project_in_lane(paths: &Paths, readonly: bool, repo: &Path) -> (Side, bool) {
-    let key = git_remote::resolve_project_profile_key(repo).await;
+/// 프로젝트 기억 폴더를 다른 키 자리로 옮긴 횟수. 옮기는 쪽이 기억 줄 안에서 올린다(경로 키 → origin 키 이전, 이어받기의
+/// 경로 키 이동). 키를 기억 줄 밖에서 조회한 쪽은 줄 안에서 이 값이 조회 전과 같은지 보고, 다르면 다시 조회한다.
+/// 프로세스 하나에 core가 하나라 전역으로 둔다(시험에서 core 여럿이 같이 돌면 한 번 더 조회할 뿐이다).
+static PROJECT_MOVES: AtomicU64 = AtomicU64::new(0);
+
+/// 기억 줄 안에서 프로젝트 기억 폴더를 다른 키 자리로 옮겼다.
+pub(crate) fn note_project_moved() {
+    PROJECT_MOVES.fetch_add(1, Ordering::SeqCst);
+}
+
+/// 줄 밖 조회를 몇 번까지 하는가. 그동안 위치·키 상태가 계속 바뀌면 마지막에는 줄 안에서 조회한다(반드시 끝난다).
+const KEY_LOOKUP_TRIES: usize = 3;
+
+/// 기억 줄 안에서 부른다. 조회한 키(`key`)로 저장소 `repo`의 프로젝트 자리를 정한다. 키가 origin 기준이면 경로 키 폴더 →
+/// origin 키 이전을 먼저 시도하고(읽기 전용이면 하지 않는다), 옮기지 못해 경로 키 폴더만 남아 있으면 경로 키를 쓴다.
+/// 옮겼으면 끝나지 않은 이전 저널도 새 자리를 가리키게 한다. (자리, 옮겼는가).
+fn settle_project_in_lane(
+    paths: &Paths,
+    readonly: bool,
+    repo: &Path,
+    key: git_remote::ProjectProfileKey,
+) -> (Side, bool) {
     if key.keyed_by == git_remote::KeyedBy::Path {
         return (Side::project(key.id), false);
     }
@@ -60,8 +78,11 @@ async fn resolve_project_in_lane(paths: &Paths, readonly: bool, repo: &Path) -> 
     let remote = Side::project(key.id);
     let adopted = !readonly
         && git_remote::adopt_path_keyed_project(&paths.projects_dir(), repo, &remote.profile_id);
-    if adopted && let Err(e) = migrate::retarget_journals(paths, &path_side, &remote) {
-        tracing::warn!("memory: 이전 저널의 프로젝트 자리를 고치지 못했다: {e}");
+    if adopted {
+        note_project_moved();
+        if let Err(e) = migrate::retarget_journals(paths, &path_side, &remote) {
+            tracing::warn!("memory: 이전 저널의 프로젝트 자리를 고치지 못했다: {e}");
+        }
     }
     if path_side.dir(paths).exists() && !remote.dir(paths).exists() {
         (path_side, adopted)
@@ -70,34 +91,76 @@ async fn resolve_project_in_lane(paths: &Paths, readonly: bool, repo: &Path) -> 
     }
 }
 
-/// 기억 줄을 잡고, 그 안에서 이 워크스페이스의 프로젝트 자리를 정한 뒤(정하지 못하면 `None`) 같은 줄 안에서 `f`를 한다.
-/// 키 계산·이전과 실제 읽기·쓰기가 한 줄 안이라, 그사이 다른 작업이 프로필을 옮기지 못한다. 옮겼으면 `memory.changed`.
-async fn in_lane<T, F, Fut>(core: &Core, workspace_dir: &Path, f: F) -> Result<T, CoreError>
+/// 프로젝트 자리를 정하고 같은 기억 줄 안에서 `f`를 한다. 저장소 경로는 `repo_of_now`가 준다(없으면 프로젝트 자리 없음).
+///
+/// 키 조회(git config, 최대 3초)는 기억 줄 밖에서 한다. 줄 안에서는 조회에 쓴 저장소 경로(`repo_of_now`를 다시 부른 값)와
+/// 키 상태(`PROJECT_MOVES`)가 그대로인지 보고, 바뀌었으면 줄을 놓고 다시 조회한다. 그대로면 이전·`f`를 같은 줄 안에서 하므로
+/// 그사이 다른 작업이 프로필을 옮기지 못한다. 옮겼으면 `memory.changed`.
+async fn with_project<T, F, Fut>(
+    core: &Core,
+    repo_of_now: impl Fn() -> Option<PathBuf>,
+    f: F,
+) -> Result<T, CoreError>
 where
     F: FnOnce(Paths, Option<Side>) -> Fut,
     Fut: std::future::Future<Output = T>,
 {
     let paths = core.paths().clone();
     let readonly = core.readonly_reason().is_some();
-    let repo = repo_of(workspace_dir);
-    let (out, adopted) = core
-        .queues()
-        .memory()
-        .run(|| async move {
-            let (project, adopted) = match &repo {
-                Some(r) => {
-                    let (side, adopted) = resolve_project_in_lane(&paths, readonly, r).await;
-                    (Some(side), adopted)
-                }
-                None => (None, false),
-            };
-            (f(paths, project).await, adopted)
-        })
-        .await?;
-    if adopted {
-        core.emit_all(Event::MemoryChanged);
+    let lane = core.queues().memory();
+    let mut f = Some(f);
+    for attempt in 1..=KEY_LOOKUP_TRIES {
+        let in_lane_lookup = attempt == KEY_LOOKUP_TRIES;
+        let repo = repo_of_now();
+        let moves = PROJECT_MOVES.load(Ordering::SeqCst);
+        let key = match &repo {
+            Some(r) if !in_lane_lookup => Some(git_remote::resolve_project_profile_key(r).await),
+            _ => None,
+        };
+        let done = lane
+            .run(|| async {
+                let (repo, key) = if in_lane_lookup {
+                    let repo = repo_of_now();
+                    let key = match &repo {
+                        Some(r) => Some(git_remote::resolve_project_profile_key(r).await),
+                        None => None,
+                    };
+                    (repo, key)
+                } else {
+                    if repo_of_now() != repo || PROJECT_MOVES.load(Ordering::SeqCst) != moves {
+                        return None;
+                    }
+                    (repo, key)
+                };
+                let (project, adopted) = match (repo, key) {
+                    (Some(r), Some(k)) => {
+                        let (side, adopted) = settle_project_in_lane(&paths, readonly, &r, k);
+                        (Some(side), adopted)
+                    }
+                    _ => (None, false),
+                };
+                let f = f.take().expect("f는 자리를 정한 한 번만 부른다");
+                Some((f(paths.clone(), project).await, adopted))
+            })
+            .await?;
+        if let Some((out, adopted)) = done {
+            if adopted {
+                core.emit_all(Event::MemoryChanged);
+            }
+            return Ok(out);
+        }
     }
-    Ok(out)
+    unreachable!("마지막 시도는 줄 안에서 조회해 늘 끝난다")
+}
+
+/// 기억 줄을 잡고, 그 안에서 이 워크스페이스의 프로젝트 자리를 정한 뒤(정하지 못하면 `None`) 같은 줄 안에서 `f`를 한다
+/// ([`with_project`]: 키 조회는 줄 밖, 위치·키 상태 재확인과 이전·`f`는 줄 안).
+async fn in_lane<T, F, Fut>(core: &Core, workspace_dir: &Path, f: F) -> Result<T, CoreError>
+where
+    F: FnOnce(Paths, Option<Side>) -> Fut,
+    Fut: std::future::Future<Output = T>,
+{
+    with_project(core, || repo_of(workspace_dir), f).await
 }
 
 fn sides_with(project: Option<Side>) -> Vec<Side> {
@@ -241,22 +304,17 @@ pub async fn sync_indexes_for_launch(core: &Core, workspace_dir: &Path) -> Launc
 /// 워크스페이스 첫 등록: 경로 키 프로젝트 폴더를 origin 키로 옮기고(있으면) 그 자리의 `workspaces.json`에 경로를 적는다
 /// (옮기지 못했으면 경로 키 자리). 워크스페이스 줄 안에서 불리고 기억 줄을 잡는다. 실패하면 다음 등록 때 다시 불린다.
 pub async fn on_workspace_registered(core: Core, w: WorkspaceRegistered) -> Result<(), CoreError> {
-    let paths = core.paths().clone();
-    let readonly = core.readonly_reason().is_some();
     let path = w.workspace_path.clone();
-    let adopted = core
-        .queues()
-        .memory()
-        .run(|| async move {
-            let (side, adopted) = resolve_project_in_lane(&paths, readonly, &path).await;
+    with_project(
+        &core,
+        || Some(w.workspace_path.clone()),
+        |paths, side| async move {
+            let side = side.ok_or_else(|| CoreError::failed("프로젝트 자리를 정하지 못했다"))?;
             store::record_project_workspace(&paths, &side.profile_id, &path.to_string_lossy())?;
-            Ok::<bool, CoreError>(adopted)
-        })
-        .await??;
-    if adopted {
-        core.emit_all(Event::MemoryChanged);
-    }
-    Ok(())
+            Ok::<(), CoreError>(())
+        },
+    )
+    .await?
 }
 
 /// core가 뜰 때: 옛 형식 기억 이전. 실패해도 core는 뜬다(기억이 옛 형식으로 남을 뿐이다).

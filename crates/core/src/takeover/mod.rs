@@ -16,7 +16,9 @@ use crate::paths::Paths;
 use crate::registry::{BoxFuture, Registry};
 use crate::types::FolderMark;
 use crate::workspace_id::{canonical_workspace_path, resolve_lexical, workspace_id};
-use crate::workspace_store::{list_workspaces, read_folder_mark, read_raw, write_raw};
+use crate::workspace_store::{
+    WorkspaceListEntry, list_workspaces, read_folder_mark, read_raw, write_raw,
+};
 
 pub fn register(_r: &mut Registry) {}
 
@@ -292,6 +294,8 @@ async fn finish(f: Finish<'_>) -> TakeoverResult {
                         return Ok(());
                     }
                     std::fs::rename(&from, &to).map_err(|e| e.to_string())?;
+                    // 줄 밖에서 키를 조회한 기억 작업이 줄 안에서 다시 조회하게 한다.
+                    crate::memory::note_project_moved();
                     // 끝나지 않은 기억 이전 저널이 옛 키를 가리키면 새 자리로 돌린다(같은 기억 줄 안). 실패해도 이동은 끝났으니 이어간다.
                     if let Err(e) = crate::memory::migrate::retarget_journals(
                         f.paths,
@@ -350,40 +354,83 @@ fn failed(step: &'static str, error: String) -> TakeoverResult {
     TakeoverResult::Failed { step, error }
 }
 
+/// 이어받기 판정. 디스크만 읽는다.
+enum Plan {
+    /// 이어받을 것이 없다: 정상 등록(기록 경로가 이 폴더), 이름이 같은 다른 프로젝트(표지가 다르거나 없음), 기록도 후보도
+    /// 없는 새 폴더.
+    Nothing,
+    /// 새 id 자리에 같은 표지의 옛 경로 기록이 있다(끊긴 이어받기).
+    Resume { old_id: String, old_path: String },
+    /// 새 id 자리가 없고 표지가 같은 다른 경로의 기록(하나 이상)이 있다.
+    Move(Vec<WorkspaceListEntry>),
+}
+
+fn plan(paths: &Paths, folder_str: &str, new_id: &str, mark: &FolderMark) -> Plan {
+    let new_meta = paths.workspace_json(new_id);
+    if new_meta.exists() {
+        // 정상 / 끊긴 이어받기 / 다른 프로젝트 충돌을 가른다.
+        let Ok(existing) = read_raw(&new_meta) else {
+            return Plan::Nothing;
+        };
+        let recorded = existing.get("workspacePath").and_then(Value::as_str);
+        if is_same_path(recorded, folder_str) {
+            return Plan::Nothing;
+        }
+        let existing_mark: Option<FolderMark> = existing
+            .get("folderMark")
+            .and_then(|v| serde_json::from_value(v.clone()).ok());
+        if !same_mark(&existing_mark, mark) {
+            // 표지가 다르거나 없으면 이름이 같은 다른 프로젝트다 — 뒤이은 등록이 충돌로 거절한다.
+            return Plan::Nothing;
+        }
+        let old_id = existing
+            .get("workspaceId")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+            .unwrap_or(new_id)
+            .to_owned();
+        return Plan::Resume {
+            old_id,
+            old_path: recorded.unwrap_or_default().to_owned(),
+        };
+    }
+    // 새 id 자리가 없을 때: 표지가 같고 경로가 이 폴더가 아닌 후보.
+    let candidates: Vec<_> = list_workspaces(paths)
+        .into_iter()
+        .filter(|e| {
+            same_mark(&e.folder_mark, mark) && !is_same_path(Some(&e.workspace_path), folder_str)
+        })
+        .collect();
+    if candidates.is_empty() {
+        Plan::Nothing
+    } else {
+        Plan::Move(candidates)
+    }
+}
+
 /// 새 폴더(`folder`, 정규화된 경로)로 열 때 옛 워크스페이스 기록을 이어받는다.
 /// 새 id의 워크스페이스 줄 안에서 부른다.
+///
+/// 이어받을 것이 없으면(`Plan::Nothing`) 전역 직렬화를 잡지 않고 바로 끝낸다 — 무관한 폴더의 등록이 다른 폴더의 이어받기를
+/// 기다리지 않는다. 이어받을 것이 있으면 직렬화를 잡고 그 안에서 처음부터 다시 판정한다(그사이 다른 이어받기가 끝냈을 수 있다).
 pub async fn take_over_renamed_workspace(
     paths: &Paths,
     folder: &Path,
     deps: &dyn TakeoverDeps,
 ) -> TakeoverResult {
-    let _serial = TAKEOVER_SERIAL.lock().await;
     let folder_str = folder.to_string_lossy().into_owned();
     let new_id = workspace_id(folder);
     let Some(mark) = deps.read_folder_mark(folder) else {
         return TakeoverResult::None;
     };
-    let new_meta = paths.workspace_json(&new_id);
+    if matches!(plan(paths, &folder_str, &new_id, &mark), Plan::Nothing) {
+        return TakeoverResult::None;
+    }
+    let _serial = TAKEOVER_SERIAL.lock().await;
 
-    if new_meta.exists() {
-        // 정상 / 끊긴 이어받기 / 다른 프로젝트 충돌을 가른다.
-        let Ok(existing) = read_raw(&new_meta) else {
-            return TakeoverResult::None;
-        };
-        let recorded = existing.get("workspacePath").and_then(Value::as_str);
-        if is_same_path(recorded, &folder_str) {
-            return TakeoverResult::None;
-        }
-        let existing_mark: Option<FolderMark> = existing
-            .get("folderMark")
-            .and_then(|v| serde_json::from_value(v.clone()).ok());
-        if same_mark(&existing_mark, &mark) {
-            let old_id = existing
-                .get("workspaceId")
-                .and_then(Value::as_str)
-                .filter(|s| !s.is_empty())
-                .unwrap_or(&new_id)
-                .to_owned();
+    let candidates = match plan(paths, &folder_str, &new_id, &mark) {
+        Plan::Nothing => return TakeoverResult::None,
+        Plan::Resume { old_id, old_path } => {
             // 2~4단계는 새 id의 워크스페이스 줄 안에서(되풀이해도 같은 결과다).
             return deps
                 .in_workspace_lane(
@@ -395,35 +442,22 @@ pub async fn take_over_renamed_workspace(
                         new_id: &new_id,
                         mark: &mark,
                         old_id,
-                        old_path: recorded.unwrap_or_default().to_owned(),
+                        old_path,
                         resumed: true,
                         deps,
                     })),
                 )
                 .await;
         }
-        // 표지가 다르거나 없으면 이름이 같은 다른 프로젝트다 — 뒤이은 등록이 충돌로 거절한다.
-        return TakeoverResult::None;
-    }
-
-    // 새 id 자리가 없을 때: 표지가 같고 경로가 이 폴더가 아닌 후보.
-    let candidates: Vec<_> = list_workspaces(paths)
-        .into_iter()
-        .filter(|e| {
-            same_mark(&e.folder_mark, &mark) && !is_same_path(Some(&e.workspace_path), &folder_str)
-        })
-        .collect();
-    match candidates.len() {
-        0 => return TakeoverResult::None,
-        1 => {}
-        _ => {
-            let ids: Vec<String> = candidates.iter().map(|c| c.dir_id.clone()).collect();
-            tracing::info!(
-                "workspaceTakeover: 이어받을 후보가 둘 이상이라 건너뛴다 ({})",
-                ids.join(", ")
-            );
-            return TakeoverResult::Ambiguous { candidates: ids };
-        }
+        Plan::Move(candidates) => candidates,
+    };
+    if candidates.len() > 1 {
+        let ids: Vec<String> = candidates.iter().map(|c| c.dir_id.clone()).collect();
+        tracing::info!(
+            "workspaceTakeover: 이어받을 후보가 둘 이상이라 건너뛴다 ({})",
+            ids.join(", ")
+        );
+        return TakeoverResult::Ambiguous { candidates: ids };
     }
     let cand = &candidates[0];
     // 폴더 이름(물리 id)으로 옮긴다: 이어받기가 중간에 끊긴 폴더는 메타의 id와 폴더 이름이 다르다.
@@ -721,6 +755,46 @@ mod tests {
             "이미 끝난 이어받기는 되풀이하지 않는다"
         );
         assert_eq!(deps.calls.load(std::sync::atomic::Ordering::SeqCst), 1);
+    }
+
+    // 잡는 결함(묶음 A 5): 다른 폴더의 이어받기가 도는 동안(전역 직렬화를 쥐고 worktree 복구 중) 이어받을 것이 없는 등록 —
+    // 기록 경로가 그대로인 폴더, 기록도 후보도 없는 새 폴더 — 까지 그 이어받기가 끝나기를 기다린다.
+    #[tokio::test]
+    async fn unrelated_registration_does_not_wait_for_takeover() {
+        let home = tempfile::tempdir().unwrap();
+        let work = tempfile::tempdir().unwrap();
+        let (paths, old, old_id) = seeded(home.path(), &work.path().join("old"));
+        std::fs::create_dir_all(paths.tree_dir(&old_id, "sub-1")).unwrap();
+        let new = rename_to(&old, &work.path().join("renamed"));
+        let (_, steady, _) = seeded(home.path(), &work.path().join("steady"));
+        let fresh = work.path().join("fresh");
+        std::fs::create_dir_all(&fresh).unwrap();
+        let fresh = canonical_workspace_path(&fresh);
+        let deps = std::sync::Arc::new(Gated {
+            calls: Default::default(),
+            release: tokio::sync::Notify::new(),
+        });
+        let t1 = {
+            let (paths, new, deps) = (paths.clone(), new.clone(), deps.clone());
+            tokio::spawn(async move {
+                take_over_renamed_workspace(&paths, Path::new(&new), &*deps).await
+            })
+        };
+        while deps.calls.load(std::sync::atomic::Ordering::SeqCst) == 0 {
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+        for folder in [&steady, &fresh] {
+            let r = tokio::time::timeout(
+                std::time::Duration::from_secs(10),
+                take_over_renamed_workspace(&paths, Path::new(folder), &fake(false)),
+            )
+            .await
+            .unwrap_or_else(|_| panic!("{folder}의 등록이 진행 중인 이어받기를 기다렸다"));
+            assert_eq!(r, TakeoverResult::None);
+        }
+        assert!(!t1.is_finished());
+        deps.release.notify_one();
+        assert!(matches!(t1.await.unwrap(), TakeoverResult::TookOver { .. }));
     }
 
     // 잡는 결함(재검토 2-1): A→B→C로 옮길 때 중간 폴더(B 이름)의 메타가 아직 옛 id(A)를 적고 있으면, 후보 id로 경로를 만들어

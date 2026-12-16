@@ -142,11 +142,17 @@ pub fn encode_ok_reply(id: &Value, result: Value) -> Result<Vec<u8>, Vec<u8>> {
     Ok(line)
 }
 
-/// 답 한 줄(개행 포함). 상한을 넘는 답은 `failed`로 바꾼다.
+/// 답 한 줄(개행 포함). 상한을 넘는 답은 성공이든 오류든 `failed`로 바꾼다.
 pub fn encode_reply(id: &Value, result: Result<Value, RpcError>) -> Vec<u8> {
     match result {
         Ok(v) => encode_ok_reply(id, v).unwrap_or_else(|failed| failed),
-        Err(e) => render_reply(id, Err(e)),
+        Err(e) => {
+            let line = render_reply(id, Err(e));
+            if line.len() > MAX_LINE_BYTES + 1 {
+                return render_reply(id, Err(RpcError::from(&reply_too_large())));
+            }
+            line
+        }
     }
 }
 
@@ -208,6 +214,17 @@ mod tests {
     fn oversized_reply_becomes_failed() {
         let big = Value::String("x".repeat(MAX_LINE_BYTES));
         let line = encode_reply(&json!(1), Ok(big));
+        let v: Value = serde_json::from_slice(&line).unwrap();
+        assert_eq!(v["error"]["data"]["kind"], "failed");
+        assert_eq!(v["error"]["message"], "답이 너무 크다");
+    }
+
+    // 잡는 결함(묶음 A 4): 오류 문구가 큰 오류 답은 상한을 보지 않아 16MiB를 넘는 줄을 보내고 화면이 연결을 닫는다.
+    #[test]
+    fn oversized_error_reply_becomes_failed() {
+        let e = RpcError::from(&CoreError::invalid("x".repeat(MAX_LINE_BYTES)));
+        let line = encode_reply(&json!(1), Err(e));
+        assert!(line.len() <= MAX_LINE_BYTES + 1, "{}바이트", line.len());
         let v: Value = serde_json::from_slice(&line).unwrap();
         assert_eq!(v["error"]["data"]["kind"], "failed");
         assert_eq!(v["error"]["message"], "답이 너무 크다");

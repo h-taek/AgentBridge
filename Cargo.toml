@@ -1,7 +1,9 @@
 [workspace]
 resolver = "3"
 members = ["crates/core", "crates/agentbridge"]
-# vt100은 들여온 원본이다(고치지 않는다). 경로 의존으로만 쓰고 워크스페이스 검사(clippy)에서 뺀다.
+# vt100은 0.16.2 원본을 들여와 스냅숏 함수(src/snapshot.rs와 그것이 읽는 상태 함수)를 더하고, 원본 한 줄(Grid::set_size에서
+# 폭을 줄일 때 끝 칸에 남은 전각 반쪽을 비우는 호출)을 고친 사본이다. 더하고 고친 자리에는 'AgentBridge 추가·수정' 주석이 있다.
+# 경로 의존으로만 쓰고 워크스페이스 검사(clippy)에서 뺀다.
 exclude = ["crates/vt100"]
 
 [workspace.package]

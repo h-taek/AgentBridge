@@ -631,3 +631,148 @@ async fn pending_journal_follows_adopted_project() {
     assert_eq!(names, ["a", "b", "kept"]);
     assert!(!core.paths().migrate_backup_dir("20990101-000000").exists());
 }
+
+/// `repo`의 git 설정이 FIFO를 include하게 한다. 이 FIFO를 쓰기로 연 쪽이 닫기 전까지 그 저장소의 `git config` 조회는 멈춘다.
+fn block_git_config(repo: &Path) -> std::path::PathBuf {
+    let fifo = repo.join(".git/block.fifo");
+    let ok = std::process::Command::new("mkfifo")
+        .arg(&fifo)
+        .status()
+        .unwrap()
+        .success();
+    assert!(ok, "mkfifo");
+    let config = repo.join(".git/config");
+    let mut text = std::fs::read_to_string(&config).unwrap();
+    text.push_str(&format!("[include]\n\tpath = {}\n", fifo.display()));
+    std::fs::write(&config, text).unwrap();
+    fifo
+}
+
+/// git이 FIFO를 읽기로 열 때까지(= 조회가 그 자리에서 멈출 때까지) 기다리고, 쓰기 끝을 준다. 떨어뜨리면 git이 이어 간다.
+async fn git_stuck_on(fifo: std::path::PathBuf) -> std::fs::File {
+    let open = tokio::task::spawn_blocking(move || {
+        std::fs::OpenOptions::new().write(true).open(fifo).unwrap()
+    });
+    tokio::time::timeout(Duration::from_secs(10), open)
+        .await
+        .expect("git 조회가 시작되지 않았다")
+        .unwrap()
+}
+
+/// 조회가 이미 읽은 설정은 그대로 두고, 다음 조회부터 FIFO 없이 origin이 보이게 설정 파일을 바꿔 끼운다.
+fn swap_in_origin(repo: &Path) {
+    let config = repo.join(".git/config");
+    let text = std::fs::read_to_string(&config).unwrap();
+    let kept = text.split("[include]").next().unwrap().to_owned();
+    let tmp = repo.join(".git/config.swap");
+    std::fs::write(
+        &tmp,
+        kept + "[remote \"origin\"]\n\turl = https://github.com/acme/repo.git\n",
+    )
+    .unwrap();
+    std::fs::rename(tmp, config).unwrap();
+}
+
+fn names_of(v: Option<Vec<super::MemoryRecord>>) -> Vec<String> {
+    v.unwrap().iter().map(|r| r.name().to_owned()).collect()
+}
+
+// 잡는 결함(묶음 A 6): 기억 조회가 기억 줄을 쥔 채 git config(최대 3초)를 불러 그동안 다른 기억 작업이 모두 선다. 그리고
+// 조회를 줄 밖으로 뺀 뒤 줄 안에서 키 상태를 다시 보지 않으면, 조회와 줄 사이에 다른 작업이 경로 키 폴더를 origin 키로
+// 옮겼을 때 낡은 경로 키로 읽어 기존 기억이 사라져 보인다.
+#[tokio::test(flavor = "multi_thread")]
+async fn key_lookup_runs_outside_the_lane_and_is_rechecked() {
+    let tmp = tempfile::tempdir().unwrap();
+    let core = core_in(&tmp.path().join("home"));
+    let (repo, ws, path_side) = local_repo(&core, tmp.path());
+    let fifo = block_git_config(&repo);
+    let mut reader = {
+        let (core, ws) = (core.clone(), ws.clone());
+        tokio::spawn(async move { super::list_for_cli(&core, &ws, MemoryScope::Project).await })
+    };
+    let writer = git_stuck_on(fifo).await;
+    // 읽기의 조회가 멈춘 동안 origin이 생기고, 첫 등록이 경로 키 폴더를 origin 키로 옮긴다(기억 줄이 비어 있어야 끝난다).
+    swap_in_origin(&repo);
+    let register = super::on_workspace_registered(
+        core.clone(),
+        WorkspaceRegistered {
+            workspace_id: "repo-1234".into(),
+            workspace_path: repo.clone(),
+        },
+    );
+    tokio::select! {
+        r = register => r.unwrap(),
+        _ = &mut reader => panic!("조회가 멈춘 동안 기억 줄이 잡혀 있었다"),
+    }
+    assert!(!path_side.dir(core.paths()).exists());
+    drop(writer);
+    assert_eq!(names_of(reader.await.unwrap()), ["kept"]);
+}
+
+// 잡는 결함(묶음 A 6): 워크스페이스 첫 등록이 기억 줄을 쥔 채 git config를 불러 그동안 다른 기억 작업이 선다.
+// 다른 기억 작업은 다른 저장소의 기억 읽기다(그도 조회를 한 번 하므로, 줄이 막혀 있었다면 등록보다 늦게 끝난다).
+#[tokio::test(flavor = "multi_thread")]
+async fn registration_key_lookup_runs_outside_the_lane() {
+    let tmp = tempfile::tempdir().unwrap();
+    let core = core_in(&tmp.path().join("home"));
+    let (repo, _ws, _side) = local_repo(&core, tmp.path());
+    let other = tmp.path().join("other");
+    std::fs::create_dir_all(&other).unwrap();
+    git(&other, &["init", "-q"]);
+    let other_ws = core.paths().workspace_dir("other-5678");
+    std::fs::create_dir_all(&other_ws).unwrap();
+    std::fs::write(
+        other_ws.join("workspace.json"),
+        json!({ "workspacePath": other }).to_string(),
+    )
+    .unwrap();
+    let fifo = block_git_config(&repo);
+    let mut register = tokio::spawn(super::on_workspace_registered(
+        core.clone(),
+        WorkspaceRegistered {
+            workspace_id: "repo-1234".into(),
+            workspace_path: repo.clone(),
+        },
+    ));
+    let writer = git_stuck_on(fifo).await;
+    tokio::select! {
+        sides = super::sides_for_workspace_dir(&core, &other_ws) => assert_eq!(sides.len(), 2),
+        _ = &mut register => panic!("조회가 멈춘 동안 기억 줄이 잡혀 있었다"),
+    }
+    drop(writer);
+    register.await.unwrap().unwrap();
+}
+
+// 잡는 결함(묶음 A 6): 조회를 줄 밖으로 뺀 뒤 줄 안에서 워크스페이스 위치를 다시 보지 않아, 조회 중 이어받기가 기록 경로를
+// 바꾸면 옛 저장소의 키로 읽고 쓴다.
+#[tokio::test(flavor = "multi_thread")]
+async fn moved_workspace_path_is_rechecked_in_the_lane() {
+    let tmp = tempfile::tempdir().unwrap();
+    let core = core_in(&tmp.path().join("home"));
+    let (repo, ws, _side) = local_repo(&core, tmp.path());
+    let other = tmp.path().join("other");
+    std::fs::create_dir_all(&other).unwrap();
+    git(&other, &["init", "-q"]);
+    let other_side = Side::project(crate::git_remote::profile_id_for_path(&other));
+    store::add(
+        core.paths(),
+        &other_side,
+        std::slice::from_ref(&other_side),
+        &input("moved"),
+        T,
+    )
+    .unwrap();
+    let fifo = block_git_config(&repo);
+    let reader = {
+        let (core, ws) = (core.clone(), ws.clone());
+        tokio::spawn(async move { super::list_for_cli(&core, &ws, MemoryScope::Project).await })
+    };
+    let writer = git_stuck_on(fifo).await;
+    std::fs::write(
+        ws.join("workspace.json"),
+        json!({ "workspacePath": other, "sessions": [{ "sessionId": "main" }] }).to_string(),
+    )
+    .unwrap();
+    drop(writer);
+    assert_eq!(names_of(reader.await.unwrap()), ["moved"]);
+}

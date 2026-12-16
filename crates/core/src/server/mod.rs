@@ -155,7 +155,7 @@ async fn serve_conn(core: Core, stream: UnixStream, conn_id: u64) {
 
 impl Conn {
     fn reply(&self, id: &Value, result: Result<Value, RpcError>) {
-        self.shared.reply(encode_reply(id, result));
+        let _ = self.shared.reply(encode_reply(id, result));
     }
 
     fn info(&self) -> ConnInfo {
@@ -312,10 +312,11 @@ impl Conn {
                 }
             };
             // 답할 권리를 잡은 쪽만 답한다. 처리기가 이미 직접 답했으면 그때 성패가 정해졌다.
+            // 성공 답이 실제로 보낼 줄에 들어갔을 때만 성공으로 정한다(연결이 닫혀 못 넣었으면 after_reply를 버린다).
             if ctx.claim_reply() {
                 let ok = r.is_ok();
-                shared.reply(encode_reply(&id, r.map_err(|e| RpcError::from(&e))));
-                for after in ctx.finish_after_reply(ok) {
+                let queued = shared.reply(encode_reply(&id, r.map_err(|e| RpcError::from(&e))));
+                for after in ctx.finish_after_reply(ok && queued) {
                     tokio::spawn(after);
                 }
             } else if let Err(e) = r {
