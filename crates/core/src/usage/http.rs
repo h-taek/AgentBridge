@@ -9,7 +9,7 @@ use crate::{
     types::{UsageSnapshot, UsageStatus},
 };
 
-use super::{Ticket, normalize, now_ms};
+use super::{Ticket, boxed, normalize, now_ms};
 
 const MAX_BODY_BYTES: usize = 1024 * 1024;
 
@@ -160,15 +160,15 @@ where
     F: Future<Output = RefreshOutcome>,
 {
     use UsageStatus::Unauthenticated;
-    let Some(mut ticket) = read().await else {
+    let Some(mut ticket) = boxed(&mut read).await else {
         return Ok(None);
     };
     let mut refresh = Some(refresh);
     if ticket.expires_at.is_some_and(|expires| expires <= now_ms()) {
-        if refresh.take().expect("one refresh")().await == RefreshOutcome::InProgress {
+        if boxed(refresh.take().expect("one refresh")).await == RefreshOutcome::InProgress {
             return Err(RefreshInProgress);
         }
-        let Some(renewed) = read().await else {
+        let Some(renewed) = boxed(&mut read).await else {
             log_failure(
                 cli,
                 Unauthenticated,
@@ -179,14 +179,14 @@ where
         };
         ticket = renewed;
     }
-    let mut result = attempt(cli, request(&ticket)).await;
+    let mut result = boxed(|| attempt(cli, request(&ticket))).await;
     if matches!(result, Attempt::Status(Unauthenticated))
         && let Some(refresh) = refresh
     {
-        if refresh().await == RefreshOutcome::InProgress {
+        if boxed(refresh).await == RefreshOutcome::InProgress {
             return Err(RefreshInProgress);
         }
-        let Some(renewed) = read().await else {
+        let Some(renewed) = boxed(&mut read).await else {
             log_failure(
                 cli,
                 Unauthenticated,
@@ -196,7 +196,7 @@ where
             return Ok(Some(failed(cli, Unauthenticated, ticket)));
         };
         ticket = renewed;
-        result = attempt(cli, request(&ticket)).await;
+        result = boxed(|| attempt(cli, request(&ticket))).await;
     }
     Ok(Some(match result {
         Attempt::Normalized(mut snap) => {

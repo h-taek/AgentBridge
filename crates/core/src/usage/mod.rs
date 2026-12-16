@@ -6,6 +6,7 @@ mod normalize;
 
 use std::{
     collections::BTreeMap,
+    pin::Pin,
     sync::{
         Arc, RwLock,
         atomic::{AtomicU64, Ordering},
@@ -25,6 +26,7 @@ use crate::{
     env_probe,
     error::{CoreError, ErrorKind},
     harness::Harness,
+    paths::HomeEnv,
     proc::{self, QuietError, TimeoutSignal},
     protocol::{ClientKind, Event, Method, UsageResult, methods},
     registry::{ConnInfo, Ctx, Registry},
@@ -46,6 +48,14 @@ pub struct Ticket {
     pub account_id: Option<String>,
     pub expires_at: Option<u64>,
     pub plan_name: Option<String>,
+}
+
+/// Builds a future on the heap. The caller's frame then holds a pointer instead
+/// of a slot per call site for the future's full size: in a debug build those
+/// slots made one `fetch_one` poll frame about 650 KiB, which overflowed a
+/// 2 MiB tokio worker stack once a credential renewal was involved.
+fn boxed<T>(make: impl FnOnce() -> T) -> Pin<Box<T>> {
+    Box::pin(make())
 }
 
 fn now_ms() -> u64 {
@@ -219,6 +229,27 @@ async fn launch_renewal(
     }
 }
 
+/// One vendor lookup: read the credential, request, and renew it at most once.
+async fn lookup_one<R: Future<Output = ()>>(
+    cli: Harness,
+    renewal: &Renewal,
+    home: &HomeEnv,
+    request: impl Fn(&Ticket) -> reqwest::RequestBuilder,
+    launch: impl FnOnce() -> R,
+) -> Result<Option<UsageSnapshot>, RefreshInProgress> {
+    let observed = renewal.epoch();
+    fetch_one(
+        cli,
+        || renewal.read(credentials::read(cli, home)),
+        || async {
+            renewal.complete_since(observed, boxed(launch)).await;
+            RefreshOutcome::Finished
+        },
+        request,
+    )
+    .await
+}
+
 impl Store {
     fn get(&self) -> UsageResult {
         UsageResult {
@@ -235,7 +266,13 @@ impl Store {
         if core.readonly_reason().is_some() || core.is_closing() {
             return;
         }
-        launch_renewal(cli, core.version(), REFRESH_LIMIT, env_probe::command(cli)).await;
+        launch_renewal(
+            cli,
+            core.version(),
+            REFRESH_LIMIT,
+            boxed(|| env_probe::command(cli)),
+        )
+        .await;
     }
 
     fn schedule(
@@ -264,18 +301,12 @@ impl Store {
                 match store.client.get_or_init(|| http_client().ok()) {
                     Some(client) => {
                         let base = core.process_env().get("CLOUD_CODE_URL").map(String::as_str);
-                        let renewal = &store.renewing[index(cli)];
-                        let observed = renewal.epoch();
-                        fetch_one(
+                        lookup_one(
                             cli,
-                            || renewal.read(credentials::read(cli, core.home())),
-                            || async {
-                                renewal
-                                    .complete_since(observed, Self::launch_renewal(&core, cli))
-                                    .await;
-                                RefreshOutcome::Finished
-                            },
+                            &store.renewing[index(cli)],
+                            core.home(),
                             |ticket| http::request(client, cli, base, ticket),
+                            || Self::launch_renewal(&core, cli),
                         )
                         .await
                     }
@@ -510,6 +541,95 @@ mod tests {
             );
         }
         assert!(!logged.contains("fixture-private"), "{logged}");
+    }
+
+    /// Debug builds give `fetch_one` a poll frame of hundreds of KiB, and a
+    /// tokio worker has 2 MiB. The lookup must fit in half of that on a worker
+    /// thread; an overflow aborts the process, so it runs in a child.
+    #[test]
+    fn lookup_with_credential_renewal_fits_in_half_a_default_worker_stack() {
+        const NAME: &str =
+            "usage::tests::lookup_with_credential_renewal_fits_in_half_a_default_worker_stack";
+        const CHILD: &str = "AGENTBRIDGE_USAGE_STACK_CHILD";
+        if std::env::var_os(CHILD).is_none() {
+            let out = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", NAME, "--test-threads=1"])
+                .env(CHILD, "1")
+                .output()
+                .unwrap();
+            assert!(
+                out.status.success(),
+                "{:?}\n{}",
+                out.status,
+                String::from_utf8_lossy(&out.stderr)
+            );
+            return;
+        }
+        let home = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(home.path().join(".codex")).unwrap();
+        std::fs::write(
+            home.path().join(".codex/auth.json"),
+            r#"{"tokens":{"access_token":"fixture"}}"#,
+        )
+        .unwrap();
+        let home = HomeEnv {
+            home: home.path().to_owned(),
+            codex_home: None,
+            claude_config_dir: None,
+        };
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .thread_stack_size(1024 * 1024)
+            .enable_all()
+            .build()
+            .unwrap();
+        let (snapshot, renewals) = runtime.block_on(async {
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let url = format!("http://{}", listener.local_addr().unwrap());
+            tokio::spawn(async move {
+                use tokio::io::{AsyncReadExt, AsyncWriteExt};
+                loop {
+                    let (mut conn, _) = listener.accept().await.unwrap();
+                    let _ = conn.read(&mut [0; 1024]).await;
+                    let _ = conn
+                        .write_all(b"HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n")
+                        .await;
+                }
+            });
+            let renewals = Arc::new(AtomicU64::new(0));
+            let counted = renewals.clone();
+            let snapshot = tokio::spawn(async move {
+                let client = http_client().unwrap();
+                let renewal = Renewal::default();
+                lookup_one(
+                    Harness::Codex,
+                    &renewal,
+                    &home,
+                    |_| client.get(&url),
+                    || async {
+                        // Same shape as the real renewal: the login-shell probe
+                        // future is about 17 KiB.
+                        launch_renewal(Harness::Codex, "test", REFRESH_LIMIT, async {
+                            let pad = [0u8; 17_000];
+                            tokio::task::yield_now().await;
+                            std::hint::black_box(&pad);
+                            Ok(tokio::process::Command::new("/usr/bin/true"))
+                        })
+                        .await;
+                        counted.fetch_add(1, Ordering::SeqCst);
+                    },
+                )
+                .await
+            })
+            .await
+            .unwrap();
+            (snapshot, renewals.load(Ordering::SeqCst))
+        });
+        assert_eq!(renewals, 1);
+        assert_eq!(
+            snapshot.unwrap().unwrap().status,
+            UsageStatus::Unauthenticated
+        );
     }
 
     #[test]
