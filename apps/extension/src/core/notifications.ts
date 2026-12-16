@@ -58,14 +58,8 @@ export function init(state: vscode.Memento): void {
   storage = state;
 }
 
-/**
- * 아무것도 하지 않는다. 본 번호는 연결이 끝날 때(onDisconnected)만 비운다 — 새 core의 상시 알림은 hello 직후,
- * onConnected보다 먼저 온다. 사이드바의 호출이 사라지면 지운다.
- */
-export function resetSeen(): void {}
-
 /** 알림을 낸 연결이 끝났다 — 본 번호를 비우고(새 core는 notice-1부터 센다), 옛 연결이 낸 알림의 늦은 단추를 무효로 만든다. */
-export function connectionLost(): void {
+function connectionLost(): void {
   seen.clear();
   generation += 1;
 }

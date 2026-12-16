@@ -27,16 +27,12 @@ export function registerSidebar(context: vscode.ExtensionContext, api: CoreApi, 
   const openSettings = (): Thenable<unknown> => openSettingsFile(settingsFile);
   sub(
     api.on('notice', (n) => void notifications.showNotice(n, api, openSettings)),
-    // core가 내려가는 순간 옛 연결의 알림 번호와 단추를 버린다(재기동한 core는 notice-1부터 센다).
-    api.on('core.closing', () => notifications.connectionLost()),
     vscode.commands.registerCommand('agentbridge.openSettings', openSettings),
   );
 
   // ── 옛 VS Code 설정 → settings.json (파일이 없을 때만 core가 받는다) ──
   sub(
     api.onConnected(() => {
-      // core마다 알림 번호가 notice-1부터라, 새 core의 알림이 옛 core의 번호에 가려지지 않게 한다.
-      notifications.resetSeen();
       migrateLegacySettings(api).catch((e: Error) => output.warn(`settings.migrate failed — ${e.message}`));
     }),
   );
