@@ -7,10 +7,11 @@ import { on, request } from '../../core/client';
 import { t } from '../../i18n';
 import { toast } from '../../overlays';
 import { basename } from '../../state/actions';
-import { clearNewSessionDraft, openWorkspace, setCenter, setNewSessionFolder, startSession, state } from '../../state/store';
+import { clearNewSessionDraft, openWorkspace, setNewSessionFolder, startSession, state } from '../../state/store';
 import { Chevron } from '../../ui/chevron';
 import { StatusDot } from '../../ui/dot';
 import { Icon } from '../../ui/icons';
+import { HomeBoard } from '../home/Body';
 import { loadCatalog, stillMissing } from './catalog';
 import { allTabs, newPendingTab, watchCreate, watching } from './created';
 import {
@@ -84,6 +85,8 @@ const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 const folder = () => state.newSessionFolder ?? state.focusPath ?? state.workspaces[0]?.path ?? null;
 
 const MAX_INPUT_HEIGHT = 240;
+/** 보드 칸 위쪽 여백: 전환 단추(14 + 42)가 보드를 가리지 않게 한다(목업 03 .ns-board). */
+const BOARD_TOP_INSET = 62;
 
 export function NewSession() {
   let col!: HTMLDivElement;
@@ -93,6 +96,8 @@ export function NewSession() {
   let picker!: HTMLInputElement;
   const [snow, setSnow] = createSignal(false);
   const [filesH, setFilesH] = createSignal(0);
+  /** 새 세션 | 보드. 화면을 바꾸지 않고 같은 자리에서 오간다(워크스페이스가 없어도 된다). */
+  const [mode, setMode] = createSignal<'session' | 'board'>('session');
 
   const canSend = () => !busy() && !watching() && folder() !== null && (prompt().trim() !== '' || files().length > 0);
 
@@ -125,6 +130,7 @@ export function NewSession() {
         setEffortPick(draft.effort ?? null);
         if (draft.prompt !== undefined) replacePrompt(draft.prompt);
       } else if (draft.prompt !== undefined) setPrompt(draft.prompt);
+      setMode('session');
       queueMicrotask(clearNewSessionDraft);
     });
   });
@@ -132,6 +138,7 @@ export function NewSession() {
   // 여러 줄이면 입력 칸이 위로 늘어난다(.box-wrap은 아래 끝을 고정).
   createEffect(() => {
     prompt();
+    mode(); // 보드에서 돌아오면 숨겨져 있던 동안 잰 높이를 다시 잰다.
     text.style.height = 'auto';
     text.style.height = `${Math.min(text.scrollHeight, MAX_INPUT_HEIGHT)}px`;
   });
@@ -191,12 +198,22 @@ export function NewSession() {
   };
 
   return (
-    <div ref={col} class="ns-col" data-probe="new-session.root">
+    <div ref={col} class="ns-col" classList={{ board: mode() === 'board' }} data-probe="new-session.root">
       <div class="seg" data-probe="new-session.toggle">
-        <button type="button" class="on" data-probe="new-session.toggle.on">
+        <button
+          type="button"
+          classList={{ on: mode() === 'session' }}
+          data-probe={mode() === 'session' ? 'new-session.toggle.on' : undefined}
+          onClick={() => setMode('session')}
+        >
           {t('newSession.toggle.session')}
         </button>
-        <button type="button" onClick={() => setCenter('home')}>
+        <button
+          type="button"
+          classList={{ on: mode() === 'board' }}
+          data-probe={mode() === 'board' ? 'new-session.toggle.on' : undefined}
+          onClick={() => setMode('board')}
+        >
           {t('newSession.toggle.board')}
         </button>
       </div>
@@ -279,10 +296,17 @@ export function NewSession() {
           </button>
         </div>
       </main>
-      <Show when={snow()}>
-        <Snow host={() => col} box={() => box} />
+      <Show when={mode() === 'session'}>
+        <Show when={snow()}>
+          <Snow host={() => col} box={() => box} />
+        </Show>
+        <Floor />
       </Show>
-      <Floor />
+      <Show when={mode() === 'board'}>
+        <div class="ns-board" data-probe="new-session.board">
+          <HomeBoard topInset={BOARD_TOP_INSET} />
+        </div>
+      </Show>
     </div>
   );
 }
