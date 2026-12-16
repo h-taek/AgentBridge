@@ -486,7 +486,7 @@ describe('coreClient', () => {
       else send();
       return NO_REPLY;
     };
-    const { c } = client(NEW, { timing: { ...TIMING, requestTimeoutMs: 100 } });
+    const { c } = client(NEW, { timing: { ...TIMING, requestTimeoutMs: 100, slowRequestTimeoutMs: 100 } });
     const api = createCoreApi(c);
     const log: string[] = [];
     api.on('session.output', (p) => log.push(`${p.sessionId}#${p.seq}`));
@@ -642,7 +642,7 @@ describe('coreClient', () => {
       }, 10);
       return NO_REPLY;
     };
-    const { c } = client(NEW, { timing: { ...TIMING, requestTimeoutMs: 60 } });
+    const { c } = client(NEW, { timing: { ...TIMING, requestTimeoutMs: 60, slowRequestTimeoutMs: 60 } });
     const api = createCoreApi(c);
     const log: string[] = [];
     api.on('session.output', (p) => log.push(`${p.sessionId}#${p.seq}`));
@@ -669,5 +669,76 @@ describe('coreClient', () => {
     machine.spawnOverride = null;
     await c.request('core.ping', {});
     assert.strictEqual(calls.spawn, 2);
+  });
+
+  // ─── 검토 라운드 3 ───
+
+  for (const how of ['closing 답', '교체 알림 뒤 성공 답'] as const) {
+    it(`준비 중 core가 내려가면(${how}) ready로 공개하지 않고 대기 요청도 보내지 않은 채 새 core를 기다린다`, async () => {
+      machine = new Machine(sock, NEW);
+      const old = await machine.startCore(NEW);
+      old.handlers['host.workspaces.set'] = (p, write, id) => {
+        if (how === 'closing 답') {
+          write([{ jsonrpc: '2.0', id, error: { code: -32000, message: 'closing', data: { kind: 'closing' } } }]);
+        } else {
+          old.emit('core.closing', { reason: 'replace' });
+          write([{ jsonrpc: '2.0', id, result: { workspaces: p.workspaces.map((path: string) => ({ path, workspaceId: 'ws-1' })) } }]);
+        }
+        setTimeout(() => old.shutdown(), 30);
+        return NO_REPLY;
+      };
+      const { c, calls } = client(NEW, { timing: { ...TIMING, connectLimitMs: 1000 } });
+      const states: string[] = [];
+      c.onConnected(() => states.push(c.state));
+      const ping = c.request('core.ping', {});
+      c.start(NEW);
+      await waitFor(() => old.stopped, '옛 core 내려감');
+      await new Promise((r) => setTimeout(r, 50));
+      assert.deepStrictEqual(states, []);
+      assert.ok(!old.received.includes('core.ping'));
+      const fresh = await machine.startCore(NEW);
+      await ping;
+      assert.ok(fresh.received.includes('core.ping'));
+      assert.strictEqual(calls.install, 0);
+      assert.strictEqual(calls.spawn, 0);
+    });
+  }
+
+  it('16MiB를 넘는 요청은 보내지 않고 그 요청만 invalid로 실패하며 연결은 그대로다', async () => {
+    machine = new Machine(sock, NEW);
+    const core = await machine.startCore(NEW);
+    const { c } = client(NEW);
+    c.start(NEW);
+    await waitFor(() => c.state === 'ready', 'ready');
+    const big = 'A'.repeat(16 * 1024 * 1024);
+    await assert.rejects(
+      c.request('attachment.save', { workspaceId: 'ws-1', name: 'big.bin', dataBase64: big }),
+      (e: CoreRequestError) => e.kind === 'invalid',
+    );
+    await c.request('core.ping', {});
+    assert.ok(!core.received.includes('attachment.save'));
+    assert.strictEqual(c.state, 'ready');
+  });
+
+  it('session.open·create·context.refine은 긴 시한을 쓰고 나머지 요청은 기본 시한을 쓴다', async () => {
+    machine = new Machine(sock, NEW);
+    const core = await machine.startCore(NEW);
+    const later = (result: unknown) => (_p: unknown, write: (m: object[]) => void, id: number) => {
+      setTimeout(() => write([{ jsonrpc: '2.0', id, result }]), 150);
+      return NO_REPLY;
+    };
+    core.handlers['session.open'] = later({ snapshot: { seq: 0, dataBase64: '' }, cols: 80, rows: 24, running: true });
+    core.handlers['session.create'] = later({ sessionId: 's9', snapshot: { seq: 0, dataBase64: '' } });
+    core.handlers['context.refine'] = later({});
+    core.handlers['session.list'] = later([]);
+    const { c } = client(NEW, { timing: { ...TIMING, requestTimeoutMs: 50, slowRequestTimeoutMs: 1000 } });
+    c.start(NEW);
+    await waitFor(() => c.state === 'ready', 'ready');
+    await Promise.all([
+      c.request('session.open', { sessionId: 's1', cols: 80, rows: 24 }),
+      c.request('session.create', { workspacePath: '/w/project', kind: 'cli', harness: 'claude', cols: 80, rows: 24 }),
+      c.request('context.refine', { workspaceId: 'ws-1' }),
+    ]);
+    await assert.rejects(c.request('session.list', { workspaceId: 'ws-1' }), (e: CoreRequestError) => e.kind === 'timeout');
   });
 });

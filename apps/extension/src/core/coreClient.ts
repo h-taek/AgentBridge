@@ -56,6 +56,8 @@ export interface Timing {
   /** self-install이 core-running이면 붙기부터 다시 하기까지. */
   coreRunningRetryMs: number;
   requestTimeoutMs: number;
+  /** 하니스를 띄우거나 실행하는 요청(SLOW_METHODS)의 시한. */
+  slowRequestTimeoutMs: number;
 }
 
 export const DEFAULT_TIMING: Timing = {
@@ -64,6 +66,7 @@ export const DEFAULT_TIMING: Timing = {
   respawnDelayMs: 1_000,
   coreRunningRetryMs: 1_000,
   requestTimeoutMs: 30_000,
+  slowRequestTimeoutMs: 120_000,
 };
 
 export interface CoreClientOptions {
@@ -103,6 +106,9 @@ export interface RequestOptions<M extends MethodName> {
 
 /** 받는 한 줄의 상한(개행 뺀 바이트, spec/03 5.1절). 넘으면 그 연결을 닫는다. */
 const MAX_LINE_BYTES = 16 * 1024 * 1024;
+
+/** 하니스를 띄우거나(경로 조회·콜드 스타트) 실행하는(정제 60초 + 기록) 요청. 긴 시한을 쓴다. */
+const SLOW_METHODS: ReadonlySet<MethodName> = new Set<MethodName>(['session.create', 'session.open', 'context.refine']);
 
 const disconnected = () => new CoreRequestError('core 연결이 끊겼다', 'disconnected');
 
@@ -200,6 +206,11 @@ class Connection {
   ): Promise<unknown> {
     if (this.isClosed || this.sock.destroyed) return Promise.reject(disconnected());
     const id = this.nextId++;
+    const line = JSON.stringify({ jsonrpc: '2.0', id, method, params });
+    // core는 상한을 넘는 줄을 받으면 연결을 닫는다(spec/03 5.1절). 이 창의 모든 세션이 떨어지지 않게 그 요청만 실패시킨다.
+    if (Buffer.byteLength(line, 'utf8') > MAX_LINE_BYTES) {
+      return Promise.reject(new CoreRequestError(`${method}: 요청이 너무 크다(한 줄 16MiB 상한)`, 'invalid'));
+    }
     return new Promise((resolve, reject) => {
       const p: Pending = { resolve, reject, onReply: opts.onReply, onFail: opts.onFail, deadline: opts.deadline, method };
       if (opts.deadline !== undefined) {
@@ -213,7 +224,7 @@ class Connection {
         }, opts.deadline - Date.now());
       }
       this.pending.set(id, p);
-      this.sock.write(JSON.stringify({ jsonrpc: '2.0', id, method, params }) + '\n');
+      this.sock.write(line + '\n');
     });
   }
 
@@ -345,7 +356,7 @@ export class CoreClient {
     if (this.stateValue === 'update-needed') {
       return Promise.reject(new CoreRequestError('화면을 업데이트해야 core에 붙는다', 'unavailable'));
     }
-    const limit = this.timing.requestTimeoutMs;
+    const limit = SLOW_METHODS.has(method) ? this.timing.slowRequestTimeoutMs : this.timing.requestTimeoutMs;
     const deadline = Date.now() + limit;
     const onReply = opts?.onReply as ((v: unknown) => void) | undefined;
     const onFail = opts?.onFail;
@@ -610,7 +621,8 @@ export class CoreClient {
         )) as HostWorkspacesSetResult;
         workspaces = r.workspaces;
       } catch (e) {
-        if (e instanceof CoreRequestError && (e.kind === 'disconnected' || e.kind === 'timeout')) {
+        if (e instanceof CoreRequestError && e.kind === 'closing') conn.replaced = true; // 내려가는 core: 교체 대기로
+        if (e instanceof CoreRequestError && (e.kind === 'disconnected' || e.kind === 'timeout' || e.kind === 'closing')) {
           conn.close();
           return 'retry';
         }
@@ -620,6 +632,11 @@ export class CoreClient {
     if (this.disposed) {
       conn.close();
       return 'stop';
+    }
+    // 준비 중 교체 알림을 받았으면 내려가는 core다. ready로 공개하지 않고 교체 대기(run)로 간다.
+    if (conn.replaced) {
+      conn.close();
+      return 'retry';
     }
     this.workspaceResults = workspaces;
     this.passiveUntil = null;
