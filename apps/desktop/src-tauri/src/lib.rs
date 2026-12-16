@@ -7,6 +7,7 @@
 pub mod app_store;
 pub mod browser;
 pub mod core_link;
+pub mod drop;
 pub mod env;
 pub mod error;
 pub mod fs;
@@ -33,9 +34,10 @@ pub enum Module {
     Browser,
     Mobile,
     Quit,
+    Drop,
 }
 
-const PREFIXES: [(&str, Module); 10] = [
+const PREFIXES: [(&str, Module); 11] = [
     ("core_link_", Module::CoreLink),
     ("app_store_", Module::AppStore),
     ("env_", Module::Env),
@@ -46,6 +48,7 @@ const PREFIXES: [(&str, Module); 10] = [
     ("browser_", Module::Browser),
     ("mobile_", Module::Mobile),
     ("quit_", Module::Quit),
+    ("drop_", Module::Drop),
 ];
 
 /// 명령 이름의 접두사로 모듈을 고른다. 어느 모듈의 것도 아니면 `None`이다.
@@ -77,6 +80,7 @@ pub fn dispatcher<R: Runtime>() -> impl Fn(Invoke<R>) -> bool + Send + Sync + 's
     let browser = browser::handler::<R>();
     let mobile = mobile::handler::<R>();
     let quit = quit::handler::<R>();
+    let drop = drop::handler::<R>();
     move |invoke| {
         let command = invoke.message.command().to_string();
         let label = invoke.message.webview().label().to_string();
@@ -94,6 +98,7 @@ pub fn dispatcher<R: Runtime>() -> impl Fn(Invoke<R>) -> bool + Send + Sync + 's
             Some(Module::Browser) => browser(invoke),
             Some(Module::Mobile) => mobile(invoke),
             Some(Module::Quit) => quit(invoke),
+            Some(Module::Drop) => drop(invoke),
             None => false,
         }
     }
@@ -109,12 +114,14 @@ fn init_modules<R: Runtime>(app: &AppHandle<R>) -> AppResult<()> {
     browser::init(app)?;
     mobile::init(app)?;
     quit::init(app)?;
+    drop::init(app)?;
     probe::init(app)
 }
 
 fn exit_modules<R: Runtime>(app: &AppHandle<R>) {
     probe::on_exit(app);
     quit::on_exit(app);
+    drop::on_exit(app);
     mobile::on_exit(app);
     browser::on_exit(app);
     github::on_exit(app);
