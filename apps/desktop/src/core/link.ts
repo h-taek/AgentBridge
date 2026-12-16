@@ -125,7 +125,7 @@ export interface SessionAttach {
   onGone(fn: (reason: 'not-found' | 'error') => void): () => void;
   /** 그 출력을 seq까지 그렸다. `openGen`이 지금 붙기와 다르면(그 사이 다시 열었으면) 버린다. 100ms마다 한 번 이하로 알린다. */
   ack(seq: number, openGen: number): void;
-  /** session.resize를 그 세션의 차례로 보내고 그 크기를 기억한다(다시 열 때 쓴다). */
+  /** session.resize를 그 세션의 차례로 보내고, core가 받아들이면 그 크기를 기억한다(다시 열 때 쓴다). 1보다 작은 크기는 보내지 않는다. */
   resize(cols: number, rows: number): Promise<void>;
   /** 이 붙기를 끝낸다. 그 세션의 마지막 붙기면 core에서도 뗀다(앞 차례의 답 뒤에). */
   detach(): Promise<void>;
@@ -137,6 +137,8 @@ export type AttachTarget = { create: SessionCreateParams } | { open: { sessionId
 const ACK_INTERVAL_MS = 100;
 
 interface Pending {
+  /** 백엔드가 이 요청을 접수한 문서 세대. 접수 전이면 없다. */
+  generation?: number;
   resolve(v: unknown): void;
   reject(e: CoreError): void;
   /** 답을 받은 순간(그 뒤 줄보다 먼저) 부른다. 던지면 그 요청은 실패한다. */
@@ -195,6 +197,11 @@ function addTo<T>(set: Set<T>, v: T): () => void {
 
 const noop = () => undefined;
 
+const disconnectedError = () => new CoreError('core 연결이 다시 붙어 답이 오지 않는다', 'disconnected');
+
+/** 보낼 수 있는 터미널 크기(1 이상). */
+const validSize = (cols: number, rows: number) => cols >= 1 && rows >= 1;
+
 export function createLink(backend: Backend, clock: { now(): number } = Date) {
   const [conn, setConn] = createSignal<Conn>({ epoch: 0, state: 'connecting' });
   const pending = new Map<number, Pending>();
@@ -227,7 +234,10 @@ export function createLink(backend: Backend, clock: { now(): number } = Date) {
       }
     })().then(
       () => {
-        if (registration === attempt) registered = 'ok';
+        if (registration === attempt) {
+          registered = 'ok';
+          dropStalePending();
+        }
         return true;
       },
       (e: unknown) => {
@@ -242,6 +252,27 @@ export function createLink(backend: Backend, clock: { now(): number } = Date) {
   }
 
   const unregistered = () => new CoreError('core 연결 채널을 걸지 못했다', 'unavailable');
+
+  /**
+   * 새 세대로 다시 등록하면 백엔드는 core에 새로 붙으므로 앞 세대에서 접수된 요청의 답은 오지 않는다. 그 요청들을 끊김으로
+   * 끝낸다(그 세션의 차례가 멈추지 않게, 끊긴 open은 다시 붙을 때 다시 연다).
+   */
+  function dropStalePending(): void {
+    for (const [reqId, p] of [...pending]) {
+      if (p.generation !== undefined && p.generation !== generation) failPending(reqId, disconnectedError());
+    }
+  }
+
+  function failPending(reqId: number, e: CoreError): void {
+    const p = pending.get(reqId);
+    if (!p) return;
+    pending.delete(reqId);
+    try {
+      p.onError?.(e);
+    } finally {
+      p.reject(e);
+    }
+  }
 
   /** 채널을 건 뒤에 부른다. 등록이 실패했으면 다시 등록을 시작하고 unavailable로 실패한다(다시 등록된 뒤에만 받는다). */
   async function whenRegistered(): Promise<void> {
@@ -288,16 +319,11 @@ export function createLink(backend: Backend, clock: { now(): number } = Date) {
       case 'error': {
         const p = pending.get(m.reqId);
         if (!p) return;
-        pending.delete(m.reqId);
         if (m.type === 'error') {
-          const e = new CoreError(m.error.message, m.error.kind, m.error.data);
-          try {
-            p.onError?.(e);
-          } finally {
-            p.reject(e);
-          }
+          failPending(m.reqId, new CoreError(m.error.message, m.error.kind, m.error.data));
           return;
         }
+        pending.delete(m.reqId);
         try {
           p.onReply?.(m.result, m.openGen);
         } catch (e) {
@@ -359,11 +385,23 @@ export function createLink(backend: Backend, clock: { now(): number } = Date) {
     const reqId = nextReq++;
     return new Promise((resolve, reject) => {
       pending.set(reqId, { resolve: resolve as (v: unknown) => void, reject, ...hooks });
-      withGeneration((gen) => backend.request(gen, reqId, method, params)).catch((e: unknown) => {
-        // 백엔드가 받지 않았다(채널이 죽음). 다음 요청이 채널을 다시 건다.
-        if (!isStale(e) && registered === 'ok') registered = 'failed';
-        if (pending.delete(reqId)) reject(toCoreError(e));
-      });
+      withGeneration(async (gen) => {
+        await backend.request(gen, reqId, method, params);
+        return gen;
+      }).then(
+        (gen) => {
+          const p = pending.get(reqId);
+          if (!p) return;
+          // 접수한 사이 새 세대로 다시 등록했으면 이 요청의 답은 오지 않는다.
+          if (gen === generation) p.generation = gen;
+          else failPending(reqId, disconnectedError());
+        },
+        (e: unknown) => {
+          // 백엔드가 받지 않았다(채널이 죽음). 다음 요청이 채널을 다시 건다.
+          if (!isStale(e) && registered === 'ok') registered = 'failed';
+          if (pending.delete(reqId)) reject(toCoreError(e));
+        },
+      );
     });
   }
 
@@ -374,6 +412,7 @@ export function createLink(backend: Backend, clock: { now(): number } = Date) {
     // 붙은 세션의 크기는 그 세션의 차례로 보낸다(진행 중인 open 뒤에).
     if (method === 'session.resize' || method === 'session.focus') {
       const p = params as RequestParams<'session.resize'>;
+      if (!validSize(p.cols, p.rows)) return Promise.resolve({} as RequestResult<M>);
       const g = groups.get(p.sessionId);
       if (g) return sized(g, method, p.cols, p.rows) as unknown as Promise<RequestResult<M>>;
     }
@@ -412,11 +451,15 @@ export function createLink(backend: Backend, clock: { now(): number } = Date) {
     return run;
   }
 
-  /** 크기는 그 세션의 차례에서 실제로 보낼 때 기억한다(앞 open이 덮지 않게). 다시 열기는 마지막으로 보낸 크기를 쓴다. */
+  /**
+   * 크기는 그 세션의 차례에서 보내고 core가 받아들인 뒤에 기억한다(앞 open이 덮지 않게, 거절된 크기로 다시 열지 않게).
+   * 다시 열기는 마지막으로 받아들여진 크기를 쓴다. 1보다 작은 열·행(가려진 터미널의 잰 값)은 보내지 않는다.
+   */
   function sized(g: Group, method: 'session.resize' | 'session.focus', cols: number, rows: number): Promise<void> {
+    if (!validSize(cols, rows)) return Promise.resolve();
     return enqueue(g, async () => {
-      g.view = { cols, rows };
       await send(method, { sessionId: g.sessionId, cols, rows });
+      g.view = { cols, rows };
     });
   }
 

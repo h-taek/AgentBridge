@@ -462,4 +462,52 @@ describe('core link (화면 쪽)', () => {
     await expect(f.link.request('core.ping', {})).rejects.toMatchObject({ kind: 'unavailable' });
     expect(subscribed).toEqual([1, 2, 3, 4, 4]);
   });
+  // 잡는 결함: 가려진 탭의 fit 값(0열·0행)이 resize·focus로 나가 PTY가 0칸이 되거나, core가 거절한 크기를 기억해 다시 열기가
+  // 그 크기로 연다.
+  it('1보다 작은 크기는 보내지 않고, 거절된 크기는 다시 열기에 쓰지 않는다', async () => {
+    const f = fake();
+    f.push(ready(1));
+    const a = await attach(f, 5);
+    await a.resize(0, 24);
+    await f.link.request('session.focus', { sessionId: 's1', cols: 120, rows: 0 });
+    expect(f.all('session.resize')).toHaveLength(0);
+    expect(f.all('session.focus')).toHaveLength(0);
+
+    const rejected = a.resize(100, 30);
+    await flush();
+    f.push(failed(f.last('session.resize').reqId, 'invalid'));
+    await expect(rejected).rejects.toMatchObject({ kind: 'invalid' });
+    f.push({ type: 'resync', sessionId: 's1' });
+    await flush();
+    expect(f.last('session.open').params).toEqual({ sessionId: 's1', cols: 80, rows: 24 });
+  });
+
+  // 잡는 결함: 세대가 바뀌어 다시 등록하면 백엔드가 core에 새로 붙어 앞 세대에서 접수된 요청의 답이 오지 않는데, 그 요청이
+  // 끝나지 않아 그 세션의 차례(open 뒤 resize·detach)가 영영 멈춘다.
+  it('새 세대로 다시 등록하면 앞 세대에서 접수된 요청을 disconnected로 끝내 세션 차례가 이어진다', async () => {
+    let gen = 1;
+    const stale = { kind: 'unavailable', message: '지난 문서 세대다', data: { reason: 'generation' } };
+    const f = fake(
+      async (g, fn) => {
+        if (g !== gen) throw stale;
+        f.setDeliver(fn);
+      },
+      async (g, reqId, method, params) => {
+        if (g !== gen) throw stale;
+        f.sent.push({ reqId, method, params: params as Record<string, unknown> });
+      },
+      async () => gen,
+    );
+    f.push(ready(1));
+    const attaching = f.link.attachSession({ open: { sessionId: 's1', cols: 80, rows: 24 } });
+    void f.link.request('session.resize', { sessionId: 's1', cols: 100, rows: 30 }).catch(() => undefined);
+    await flush();
+    expect(f.all('session.open')).toHaveLength(1);
+    gen = 2; // 다시 불러오기 등으로 세대가 바뀌었다
+    void f.link.request('core.ping', {});
+    await flush();
+    await expect(attaching).rejects.toMatchObject({ kind: 'disconnected' });
+    await flush();
+    expect(f.all('session.resize')).toHaveLength(1);
+  });
 });
