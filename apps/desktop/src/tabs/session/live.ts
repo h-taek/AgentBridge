@@ -6,7 +6,7 @@ export interface LiveTab {
   kind: 'session' | 'terminal';
   ctl: SessionController;
   /** 끌어 놓은 경로를 입력에 넣는다. */
-  dropPaths(paths: string[]): Promise<void>;
+  dropPaths(batch: number, paths: string[]): Promise<void>;
 }
 
 export const live = new Map<string, LiveTab>();

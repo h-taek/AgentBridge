@@ -1,14 +1,17 @@
 //! `drop_*` 명령: 메인 창에 끌어 놓은 파일을 읽는다(세션 탭이 core `attachment.save`로 저장하고 돌려받은 경로를 입력에 넣는다).
 //!
-//! 웹뷰는 아무 경로나 읽을 수 없어야 한다. 그래서 백엔드가 메인 창의 끌어 놓기 이벤트에서 받은 경로만 기억하고
-//! (끌어 놓기마다 묶음 하나), `drop_read`는 묶음에 든 경로만, 묶음 안에서 경로마다 한 번 읽는다. 끌어 놓기가 겹쳐도 앞 묶음의
-//! 아직 안 읽은 경로는 그대로 읽을 수 있다. 다 읽었거나 5분이 지난 묶음은 버린다.
-//! - 묶음 밖 경로, 심볼릭 링크를 따라간 결과가 묶음 밖인 것은 `outside-root`로 거절한다.
-//! - 확인한 파일을 링크를 따라가지 않고(O_NOFOLLOW) 열고, 그 핸들에서 종류·크기를 보고 읽는다(검사와 읽는 파일이 같다).
-//! - 폴더는 읽지 않고 `{ kind: 'dir' }`로 답한다(화면은 경로를 그대로 입력에 넣는다).
+//! 웹뷰는 아무 경로나 읽을 수 없어야 한다. 그래서 백엔드가 메인 창의 끌어 놓기마다 묶음(id·경로 집합)을 만들어 화면에
+//! `drop:dropped { batch, paths, position }`으로 알리고, 읽기는 묶음 id와 경로를 함께 받아 승인한다.
+//! - 세션 탭만 그 묶음을 첨부로 접수한다(`drop_accept`). 접수하지 않은 묶음(터미널 탭·탭 밖에 놓음)은 읽을 수 없고, 5분이
+//!   지나거나 접수 안 된 묶음이 16개를 넘으면 오래된 것부터 버린다. 접수한 묶음은 완료(`drop_done`)까지 남는다.
+//! - 묶음 안 경로마다 한 번 읽는다(같은 경로가 두 번 와도 한 번). 묶음 밖 경로, 심볼릭 링크를 따라간 결과가 묶음 밖인 것은
+//!   `outside-root`로 거절한다.
+//! - 확인한 파일을 링크를 따라가지 않고 막히지 않게(O_NOFOLLOW·O_NONBLOCK) 열고, 그 핸들에서 일반 파일·폴더만 받는다(FIFO 등은
+//!   거절 — 열기나 읽기가 영영 멈추지 않게). 폴더는 읽지 않고 `{ kind: 'dir' }`로 답한다.
 //! - 파일은 core 한 줄 상한(16MiB)에 base64로 들어가는 크기까지만 읽는다(익스텐션 chatPanel의 MAX_ATTACHMENT_BYTES와 같다).
 //! - 읽기는 작업 스레드에서 한다.
 
+use std::collections::HashSet;
 use std::io::Read;
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
@@ -16,35 +19,46 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
+use serde_json::json;
 use tauri::{
-    AppHandle, DragDropEvent, Manager, Runtime, State, WebviewEvent, WindowEvent, ipc::Invoke,
+    AppHandle, DragDropEvent, Emitter, Manager, PhysicalPosition, Runtime, State, WebviewEvent,
+    WindowEvent, ipc::Invoke,
 };
 
 use crate::error::{AppError, AppResult, INVALID, IO, OUTSIDE_ROOT};
 
 const MAIN: &str = "main";
+/// 화면에 알리는 끌어 놓기 이벤트.
+pub const DROPPED_EVENT: &str = "drop:dropped";
 /// core가 받는 한 줄 상한(spec/03 5.1절)에서 요청의 나머지 몫 64KiB를 빼고 base64로 늘어나는 몫(4/3)을 덜어낸 크기.
 pub const MAX_DROP_BYTES: u64 = ((16 * 1024 * 1024 - 64 * 1024) / 4 * 3) as u64;
-/// 끌어 놓기 묶음을 쥐고 있는 시간. 화면은 놓자마자 읽는다(파일마다 저장을 기다리므로 넉넉히).
-const BATCH_TTL: Duration = Duration::from_secs(5 * 60);
-/// 쥐고 있는 묶음 수의 상한(읽지 않는 끌어 놓기 — 터미널 탭·탭 밖 — 가 쌓이지 않게).
-const MAX_BATCHES: usize = 16;
-
-/// 끌어 놓은 경로 하나. `real`은 부모 폴더의 심볼릭 링크만 풀고 마지막 이름은 그대로 둔 경로다 — 묶음에 든 것이 링크면
-/// 링크 자신이 `real`이라, 링크를 따라간 결과는 그 링크가 가리키는 것이 같은 묶음에 들어 있을 때만 맞는다.
-struct Entry {
-    given: PathBuf,
-    real: Option<PathBuf>,
-    read: bool,
-}
+/// 접수되지 않은 묶음을 쥐고 있는 시간. 세션 탭은 받자마자 접수한다.
+const PENDING_TTL: Duration = Duration::from_secs(5 * 60);
+/// 접수되지 않은 묶음 수의 상한(터미널 탭·탭 밖에 놓은 묶음이 쌓이지 않게).
+const MAX_PENDING: usize = 16;
+/// 창 이벤트와 웹뷰 이벤트가 같은 끌어 놓기를 둘 다 알릴 때 하나로 본다.
+const SAME_DROP: Duration = Duration::from_millis(200);
 
 struct Batch {
+    id: u64,
     at: Instant,
-    entries: Vec<Entry>,
+    accepted: bool,
+    /// 부모 폴더의 심볼릭 링크만 풀고 마지막 이름은 그대로 둔 경로들 — 묶음에 든 것이 링크면 링크 자신이 들어 있어, 링크를
+    /// 따라간 결과는 그 링크가 가리키는 것이 같은 묶음에 들어 있을 때만 맞는다.
+    reals: Vec<PathBuf>,
+    /// 아직 읽지 않은 경로.
+    unread: HashSet<PathBuf>,
 }
 
 #[derive(Default)]
-pub struct Drops(Mutex<Vec<Batch>>);
+struct Inner {
+    next: u64,
+    batches: Vec<Batch>,
+    last: Option<(Instant, Vec<PathBuf>)>,
+}
+
+#[derive(Default)]
+pub struct Drops(Mutex<Inner>);
 
 #[derive(Debug, PartialEq, Serialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
@@ -69,77 +83,116 @@ fn outside(path: &Path) -> AppError {
     )
 }
 
+fn no_batch(batch: u64) -> AppError {
+    AppError::new(OUTSIDE_ROOT, format!("끌어 놓기 묶음 {batch}이 없다"))
+}
+
+impl Inner {
+    /// 접수되지 않은 묶음 중 오래된 것과 넘치는 것을 버린다.
+    fn prune(&mut self, now: Instant) {
+        self.batches
+            .retain(|b| b.accepted || now.duration_since(b.at) < PENDING_TTL);
+        let pending = self.batches.iter().filter(|b| !b.accepted).count();
+        let mut over = pending.saturating_sub(MAX_PENDING);
+        self.batches.retain(|b| {
+            if over > 0 && !b.accepted {
+                over -= 1;
+                return false;
+            }
+            true
+        });
+    }
+}
+
 impl Drops {
-    /// 새 끌어 놓기 묶음을 더한다.
-    pub fn record(&self, paths: &[PathBuf]) {
-        self.record_at(paths, Instant::now());
+    /// 새 끌어 놓기 묶음을 만들고 그 id를 돌려준다. 바로 앞(200ms 안)과 같은 경로들이면 같은 끌어 놓기로 보고 None.
+    pub fn record(&self, paths: &[PathBuf]) -> Option<u64> {
+        self.record_at(paths, Instant::now())
     }
 
-    fn record_at(&self, paths: &[PathBuf], at: Instant) {
-        let entries = paths
-            .iter()
-            .map(|p| Entry {
-                given: p.clone(),
-                real: resolve_parent(p),
-                read: false,
-            })
-            .collect();
-        let mut batches = self.0.lock().unwrap_or_else(|e| e.into_inner());
-        batches.retain(|b| at.duration_since(b.at) < BATCH_TTL);
-        batches.push(Batch { at, entries });
-        let over = batches.len().saturating_sub(MAX_BATCHES);
-        batches.drain(..over);
-    }
-
-    /// 그 경로의 읽기 권한을 쓴다(묶음 안 한 번). 돌려주는 것은 그 묶음의 경로들(링크를 따라간 결과를 대조한다).
-    fn grant(&self, path: &Path, now: Instant) -> AppResult<Vec<PathBuf>> {
-        let mut batches = self.0.lock().unwrap_or_else(|e| e.into_inner());
-        batches.retain(|b| now.duration_since(b.at) < BATCH_TTL);
-        let (i, j) = batches
-            .iter()
-            .enumerate()
-            .find_map(|(i, b)| {
-                b.entries
-                    .iter()
-                    .position(|e| !e.read && e.given == path)
-                    .map(|j| (i, j))
-            })
-            .ok_or_else(|| outside(path))?;
-        batches[i].entries[j].read = true;
-        let reals = batches[i]
-            .entries
-            .iter()
-            .filter_map(|e| e.real.clone())
-            .collect();
-        if batches[i].entries.iter().all(|e| e.read) {
-            batches.remove(i);
+    fn record_at(&self, paths: &[PathBuf], now: Instant) -> Option<u64> {
+        let mut inner = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        if inner
+            .last
+            .as_ref()
+            .is_some_and(|(at, last)| now.duration_since(*at) < SAME_DROP && last == paths)
+        {
+            return None;
         }
-        Ok(reals)
+        inner.last = Some((now, paths.to_vec()));
+        inner.prune(now);
+        inner.next += 1;
+        let id = inner.next;
+        inner.batches.push(Batch {
+            id,
+            at: now,
+            accepted: false,
+            reals: paths.iter().filter_map(|p| resolve_parent(p)).collect(),
+            unread: paths.iter().cloned().collect(),
+        });
+        Some(id)
+    }
+
+    /// 첨부로 접수한다. 그 뒤로는 완료까지 버리지 않는다.
+    pub fn accept(&self, batch: u64) -> AppResult<()> {
+        self.accept_at(batch, Instant::now())
+    }
+
+    fn accept_at(&self, batch: u64, now: Instant) -> AppResult<()> {
+        let mut inner = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        inner.prune(now);
+        let b = inner
+            .batches
+            .iter_mut()
+            .find(|b| b.id == batch)
+            .ok_or_else(|| no_batch(batch))?;
+        b.accepted = true;
+        Ok(())
+    }
+
+    /// 묶음을 끝낸다(다 읽었거나 그만둠).
+    pub fn done(&self, batch: u64) {
+        let mut inner = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        inner.batches.retain(|b| b.id != batch);
+    }
+
+    /// 접수한 묶음에서 그 경로의 읽기 권한을 쓴다(한 번). 돌려주는 것은 그 묶음의 경로들(링크를 따라간 결과를 대조한다).
+    fn grant(&self, batch: u64, path: &Path) -> AppResult<Vec<PathBuf>> {
+        let mut inner = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        let b = inner
+            .batches
+            .iter_mut()
+            .find(|b| b.id == batch && b.accepted)
+            .ok_or_else(|| no_batch(batch))?;
+        if !b.unread.remove(path) {
+            return Err(outside(path));
+        }
+        Ok(b.reals.clone())
     }
 
     /// 권한을 쓰고 바로 읽는다(시험용 — 명령은 읽기를 작업 스레드로 넘긴다).
     #[cfg(test)]
-    fn read(&self, path: &Path, limit: u64) -> AppResult<Dropped> {
-        let reals = self.grant(path, Instant::now())?;
+    fn read(&self, batch: u64, path: &Path, limit: u64) -> AppResult<Dropped> {
+        let reals = self.grant(batch, path)?;
         read_granted(path, &reals, limit)
     }
 }
 
-/// 링크를 따라가지 않고 연다. 마지막 이름이 링크면 실패한다.
-fn open_nofollow(path: &Path) -> std::io::Result<std::fs::File> {
+/// 링크를 따라가지 않고, 막히지 않게 연다. 마지막 이름이 링크면 실패하고, FIFO를 열어도 기다리지 않는다.
+fn open_checked(path: &Path) -> std::io::Result<std::fs::File> {
     std::fs::OpenOptions::new()
         .read(true)
-        .custom_flags(libc::O_NOFOLLOW)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
         .open(path)
 }
 
-/// 묶음 경로(`reals`)에 드는 파일을 읽는다. 검사한 경로를 링크를 따라가지 않고 열어 그 핸들에서 종류·크기를 본다.
+/// 묶음 경로(`reals`)에 드는 파일을 읽는다. 검사한 경로를 열어 그 핸들에서 종류·크기를 본다.
 fn read_granted(path: &Path, reals: &[PathBuf], limit: u64) -> AppResult<Dropped> {
     let target = std::fs::canonicalize(path)?;
     if !reals.contains(&target) {
         return Err(outside(path));
     }
-    let file = open_nofollow(&target)?;
+    let file = open_checked(&target)?;
     let meta = file.metadata()?;
     if meta.is_dir() {
         return Ok(Dropped::Dir);
@@ -152,7 +205,7 @@ fn read_granted(path: &Path, reals: &[PathBuf], limit: u64) -> AppResult<Dropped
     }
     let too_large = || {
         AppError::new(INVALID, format!("파일이 너무 크다: {}", path.display()))
-            .with_data(serde_json::json!({ "reason": "too-large", "limit": limit }))
+            .with_data(json!({ "reason": "too-large", "limit": limit }))
     };
     if meta.len() > limit {
         return Err(too_large());
@@ -188,26 +241,46 @@ fn base64(bytes: &[u8]) -> String {
 }
 
 #[tauri::command]
-async fn drop_read(drops: State<'_, Drops>, path: PathBuf) -> AppResult<Dropped> {
-    let reals = drops.grant(&path, Instant::now())?;
+fn drop_accept(drops: State<'_, Drops>, batch: u64) -> AppResult<()> {
+    drops.accept(batch)
+}
+
+#[tauri::command]
+async fn drop_read(drops: State<'_, Drops>, batch: u64, path: PathBuf) -> AppResult<Dropped> {
+    let reals = drops.grant(batch, &path)?;
     tauri::async_runtime::spawn_blocking(move || read_granted(&path, &reals, MAX_DROP_BYTES))
         .await
         .map_err(|e| AppError::new(IO, e.to_string()))?
 }
 
-pub fn handler<R: Runtime>() -> impl Fn(Invoke<R>) -> bool + Send + Sync + 'static {
-    tauri::generate_handler![drop_read]
+#[tauri::command]
+fn drop_done(drops: State<'_, Drops>, batch: u64) {
+    drops.done(batch);
 }
 
-/// 메인 창(과 그 웹뷰)의 끌어 놓기를 기록한다. Tauri는 웹뷰에 이벤트를 보낸 뒤 이 청취자를 부르고, 둘 다 메인 스레드에서
-/// 차례로 돌아 화면이 이벤트를 받고 `drop_read`를 부르기 전에 기록이 끝난다.
+pub fn handler<R: Runtime>() -> impl Fn(Invoke<R>) -> bool + Send + Sync + 'static {
+    tauri::generate_handler![drop_accept, drop_read, drop_done]
+}
+
+fn dropped<R: Runtime>(app: &AppHandle<R>, paths: &[PathBuf], position: &PhysicalPosition<f64>) {
+    let Some(batch) = app.state::<Drops>().record(paths) else {
+        return;
+    };
+    let payload =
+        json!({ "batch": batch, "paths": paths, "position": { "x": position.x, "y": position.y } });
+    if let Err(e) = app.emit_to(MAIN, DROPPED_EVENT, payload) {
+        tracing::warn!("끌어 놓기를 화면에 알리지 못했다: {e}");
+    }
+}
+
+/// 메인 창(과 그 웹뷰)의 끌어 놓기를 묶음으로 기록하고 화면에 알린다.
 pub fn init<R: Runtime>(app: &AppHandle<R>) -> AppResult<()> {
     app.manage(Drops::default());
     if let Some(window) = app.get_window(MAIN) {
         let handle = app.clone();
         window.on_window_event(move |event| {
-            if let WindowEvent::DragDrop(DragDropEvent::Drop { paths, .. }) = event {
-                handle.state::<Drops>().record(paths);
+            if let WindowEvent::DragDrop(DragDropEvent::Drop { paths, position }) = event {
+                dropped(&handle, paths, position);
             }
         });
     }
@@ -215,8 +288,8 @@ pub fn init<R: Runtime>(app: &AppHandle<R>) -> AppResult<()> {
     if let Some(webview) = app.get_webview(MAIN) {
         let handle = app.clone();
         webview.on_webview_event(move |event| {
-            if let WebviewEvent::DragDrop(DragDropEvent::Drop { paths, .. }) = event {
-                handle.state::<Drops>().record(paths);
+            if let WebviewEvent::DragDrop(DragDropEvent::Drop { paths, position }) = event {
+                dropped(&handle, paths, position);
             }
         });
     }
@@ -239,6 +312,13 @@ mod tests {
         e.kind
     }
 
+    /// 묶음을 만들고 접수한다(세션 탭이 받은 끌어 놓기).
+    fn accepted(drops: &Drops, paths: &[PathBuf]) -> u64 {
+        let id = drops.record(paths).unwrap();
+        drops.accept(id).unwrap();
+        id
+    }
+
     // 잡는 결함: 인코딩이 틀려 core가 다른 내용의 파일을 저장한다(채움 자리·끝 조각).
     #[test]
     fn base64_matches_rfc_4648_vectors() {
@@ -256,49 +336,75 @@ mod tests {
         assert_eq!(base64(&[0xff, 0xfe, 0x00]), "//4A");
     }
 
-    // 잡는 결함: 화면(웹뷰)이 끌어 놓지 않은 아무 경로나 읽어 가거나, 한 번 놓은 파일을 몇 번이고 다시 읽거나,
-    // 끌어 놓기가 겹치면 앞 묶음의 아직 안 읽은 파일이 거절되어 첨부가 빠진다.
+    // 잡는 결함: 터미널 탭·탭 밖에 놓은(첨부로 접수하지 않은) 파일을 읽거나, 경로만으로 다른 묶음의 권한을 쓰거나, 한 묶음에
+    // 같은 경로가 두 번 오면 두 번 읽는다.
     #[test]
-    fn reads_each_dropped_path_once_even_when_drops_overlap() {
+    fn reads_only_accepted_batches_once_per_path() {
         let dir = tempfile::tempdir().unwrap();
         let a = write(dir.path(), "a.txt", b"foobar");
         let b = write(dir.path(), "b.txt", b"b");
-        let c = write(dir.path(), "c.txt", b"c");
         let drops = Drops::default();
 
+        let not_accepted = drops.record(std::slice::from_ref(&a)).unwrap();
         assert_eq!(
-            kind(drops.read(&a, MAX_DROP_BYTES).unwrap_err()),
+            kind(drops.read(not_accepted, &a, MAX_DROP_BYTES).unwrap_err()),
             OUTSIDE_ROOT
         );
-        drops.record(std::slice::from_ref(&a));
-        drops.record(std::slice::from_ref(&b));
+        let first = accepted(&drops, &[a.clone(), a.clone()]);
+        let second = accepted(&drops, std::slice::from_ref(&b));
         assert_eq!(
-            drops.read(&a, MAX_DROP_BYTES).unwrap(),
+            kind(drops.read(second, &a, MAX_DROP_BYTES).unwrap_err()),
+            OUTSIDE_ROOT
+        );
+        assert_eq!(
+            drops.read(first, &a, MAX_DROP_BYTES).unwrap(),
             Dropped::File {
                 data_base64: "Zm9vYmFy".into()
             }
         );
         assert_eq!(
-            kind(drops.read(&a, MAX_DROP_BYTES).unwrap_err()),
+            kind(drops.read(first, &a, MAX_DROP_BYTES).unwrap_err()),
             OUTSIDE_ROOT
         );
-        assert!(drops.read(&b, MAX_DROP_BYTES).is_ok());
-        assert_eq!(
-            kind(drops.read(&c, MAX_DROP_BYTES).unwrap_err()),
-            OUTSIDE_ROOT
-        );
+        assert!(drops.read(second, &b, MAX_DROP_BYTES).is_ok());
     }
 
-    // 잡는 결함: 읽지 않는 끌어 놓기(터미널 탭·탭 밖)가 권한으로 계속 남아, 오래전에 놓은 경로를 나중에 읽어 간다.
+    // 잡는 결함: 처리 중인(접수한) 끌어 놓기가 5분·묶음 수 상한에 걸려 남은 파일이 거절되거나, 접수 안 된 묶음이 쌓인다.
     #[test]
-    fn drops_expire() {
+    fn accepted_batches_stay_until_done_and_pending_ones_are_bounded() {
         let dir = tempfile::tempdir().unwrap();
         let a = write(dir.path(), "a.txt", b"a");
         let drops = Drops::default();
         let start = Instant::now();
-        drops.record_at(std::slice::from_ref(&a), start);
+        let kept = drops.record_at(std::slice::from_ref(&a), start).unwrap();
+        drops.accept_at(kept, start).unwrap();
+        let stale = drops.record_at(&[dir.path().join("x")], start).unwrap();
+        let later = start + PENDING_TTL;
+        assert!(drops.accept_at(stale, later).is_err());
+        for i in 0..=MAX_PENDING {
+            drops.record_at(&[dir.path().join(format!("p{i}"))], later);
+        }
+        assert!(drops.accept_at(stale + 1, later).is_err());
+        assert!(drops.accept_at(stale + 2, later).is_ok());
 
-        assert!(drops.grant(&a, start + BATCH_TTL).is_err());
+        assert!(drops.read(kept, &a, MAX_DROP_BYTES).is_ok());
+        drops.done(kept);
+        assert!(drops.accept(kept).is_err());
+    }
+
+    // 잡는 결함: 창 이벤트와 웹뷰 이벤트가 같은 끌어 놓기를 둘 다 알려 같은 경로가 입력에 두 번 들어간다.
+    #[test]
+    fn the_same_drop_reported_twice_makes_one_batch() {
+        let drops = Drops::default();
+        let p = vec![PathBuf::from("/tmp/a")];
+        let now = Instant::now();
+        assert!(drops.record_at(&p, now).is_some());
+        assert!(
+            drops
+                .record_at(&p, now + Duration::from_millis(10))
+                .is_none()
+        );
+        assert!(drops.record_at(&p, now + SAME_DROP).is_some());
     }
 
     // 잡는 결함: 끌어 놓은 심볼릭 링크를 따라가 묶음 밖 파일(링크가 가리키는 아무 파일)을 읽거나, 폴더를 파일처럼 읽으려다 실패한다.
@@ -314,43 +420,63 @@ mod tests {
         let folder = dir.path().join("folder");
         std::fs::create_dir(&folder).unwrap();
         let drops = Drops::default();
-        drops.record(&[
-            to_secret.clone(),
-            to_inner.clone(),
-            inner.clone(),
-            folder.clone(),
-        ]);
+        let id = accepted(
+            &drops,
+            &[
+                to_secret.clone(),
+                to_inner.clone(),
+                inner.clone(),
+                folder.clone(),
+            ],
+        );
 
         assert_eq!(
-            kind(drops.read(&to_secret, MAX_DROP_BYTES).unwrap_err()),
+            kind(drops.read(id, &to_secret, MAX_DROP_BYTES).unwrap_err()),
             OUTSIDE_ROOT
         );
-        assert!(drops.read(&to_inner, MAX_DROP_BYTES).is_ok());
-        assert_eq!(drops.read(&folder, MAX_DROP_BYTES).unwrap(), Dropped::Dir);
+        assert!(drops.read(id, &to_inner, MAX_DROP_BYTES).is_ok());
+        assert_eq!(
+            drops.read(id, &folder, MAX_DROP_BYTES).unwrap(),
+            Dropped::Dir
+        );
     }
 
-    // 잡는 결함: 검사한 뒤 그 자리가 링크로 바뀌면 링크를 따라가 다른 파일을 읽는다(검사와 여는 파일이 다름).
+    // 잡는 결함: 검사한 뒤 그 자리가 링크로 바뀌면 링크를 따라가 다른 파일을 읽거나, FIFO를 놓으면 열기에서 영영 멈춰 작업 스레드를
+    // 잡아 둔다.
     #[test]
-    fn opening_does_not_follow_a_link() {
+    fn opening_does_not_follow_links_or_block_on_fifos() {
         let dir = tempfile::tempdir().unwrap();
         let secret = write(dir.path(), "secret.txt", b"s");
         let link = dir.path().join("link");
         std::os::unix::fs::symlink(&secret, &link).unwrap();
+        assert!(open_checked(&link).is_err());
 
-        assert!(open_nofollow(&link).is_err());
-        assert!(open_nofollow(&secret).is_ok());
+        let fifo = dir.path().join("fifo");
+        let c = std::ffi::CString::new(fifo.to_str().unwrap()).unwrap();
+        assert_eq!(unsafe { libc::mkfifo(c.as_ptr(), 0o600) }, 0);
+        let drops = Drops::default();
+        let id = accepted(&drops, std::slice::from_ref(&fifo));
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = tx.send(drops.read(id, &fifo, MAX_DROP_BYTES).map_err(|e| e.kind));
+        });
+        let got = rx
+            .recv_timeout(Duration::from_secs(5))
+            .expect("FIFO 읽기가 멈췄다");
+        assert_eq!(got, Err(INVALID.to_string()));
     }
 
     // 잡는 결함: core 한 줄 상한을 넘는 파일을 읽어 보내 core가 연결을 닫고 이 앱의 세션이 모두 떨어진다.
     #[test]
     fn refuses_files_over_the_limit() {
         let dir = tempfile::tempdir().unwrap();
-        let p = write(dir.path(), "big.bin", &[7; 11]);
+        let fits = write(dir.path(), "fits.bin", &[7; 10]);
+        let big = write(dir.path(), "big.bin", &[7; 11]);
         let drops = Drops::default();
-        drops.record(&[p.clone(), p.clone()]);
+        let id = accepted(&drops, &[fits.clone(), big.clone()]);
 
-        assert!(drops.read(&p, 11).is_ok());
-        let e = drops.read(&p, 10).unwrap_err();
+        assert!(drops.read(id, &fits, 10).is_ok());
+        let e = drops.read(id, &big, 10).unwrap_err();
         assert_eq!(e.kind, INVALID);
         assert_eq!(e.data.unwrap()["reason"], "too-large");
     }
@@ -358,7 +484,6 @@ mod tests {
     // 잡는 결함: 브라우저 탭 웹뷰(원격 페이지)가 끌어 놓은 파일을 읽어 간다(계획 4.5절의 명령 경계).
     #[test]
     fn only_the_main_webview_can_read_drops() {
-        use serde_json::json;
         use tauri::ipc::{CallbackFn, InvokeBody};
         use tauri::test::{INVOKE_KEY, mock_builder, mock_context, noop_assets};
         use tauri::webview::InvokeRequest;
@@ -366,7 +491,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let p = write(dir.path(), "a.txt", b"foo");
         let drops = Drops::default();
-        drops.record(std::slice::from_ref(&p));
+        let id = accepted(&drops, std::slice::from_ref(&p));
         let app = mock_builder()
             .manage(drops)
             .invoke_handler(crate::dispatcher())
@@ -383,7 +508,7 @@ mod tests {
                     callback: CallbackFn(0),
                     error: CallbackFn(1),
                     url: "tauri://localhost".parse().unwrap(),
-                    body: InvokeBody::Json(json!({ "path": p })),
+                    body: InvokeBody::Json(json!({ "batch": id, "path": p })),
                     headers: Default::default(),
                     invoke_key: INVOKE_KEY.to_string(),
                 },

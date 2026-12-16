@@ -13,7 +13,7 @@ import { findTab } from '../../state/actions';
 import type { PendingSession, SessionTabData, Tab } from '../../state/model';
 import { closeTab, openNewSession, setTabData, state } from '../../state/store';
 import { errorText, SessionController, type SessionSource } from './controller';
-import { listenDrops, mentionPath, readDropped, relativeTo, shellQuote } from './drop';
+import { acceptDrop, finishDrop, listenDrops, mentionPath, readDropped, relativeTo, shellQuote } from './drop';
 import { attachNow, live } from './live';
 import type { TermView } from './term';
 import './session.css';
@@ -68,42 +68,45 @@ export function SessionBody(props: {
   };
 
   /** 끌어 놓은 경로를 입력에 넣는다. 받는 즉시 입력 대기열에 자리를 잡아, 놓은 뒤 바로 친 키가 경로보다 먼저 들어가지 않게 한다. */
-  async function dropPaths(paths: string[]): Promise<void> {
+  async function dropPaths(batch: number, dropped: string[]): Promise<void> {
     if (!ctl) return;
+    const paths = [...new Set(dropped)];
     if (kind === 'terminal') {
       ctl.input(paths.map(shellQuote).join(' ') + ' ');
       return;
     }
-    const c = ctl;
-    const fill = c.reserve();
-    const path = workspacePath();
-    const workspaceId = state.workspaces.find((w) => w.path === path)?.workspaceId;
-    if (!workspaceId) {
-      fill('');
-      return;
-    }
-    const cwd = sessionItem()?.cwd;
+    const fill = ctl.reserve();
     const parts: string[] = [];
-    for (const p of paths) {
-      try {
-        const got = await readDropped(p);
-        if (got.kind === 'dir') {
-          parts.push(mentionPath(relativeTo(cwd, p)));
-          continue;
+    try {
+      await acceptDrop(batch);
+      const path = workspacePath();
+      const workspaceId = state.workspaces.find((w) => w.path === path)?.workspaceId;
+      if (!workspaceId) return;
+      const cwd = sessionItem()?.cwd;
+      for (const p of paths) {
+        const name = p.split('/').pop() || p;
+        try {
+          const got = await readDropped(batch, p);
+          if (got.kind === 'dir') {
+            parts.push(mentionPath(relativeTo(cwd, p)));
+            continue;
+          }
+          const saved = await request('attachment.save', { workspaceId, name, dataBase64: got.dataBase64 });
+          parts.push(mentionPath(relativeTo(cwd, saved.path)));
+        } catch (e) {
+          const tooLarge = (e as { data?: { reason?: unknown } } | null)?.data?.reason === 'too-large';
+          void toast({
+            kind: 'warn',
+            message: tooLarge ? t('session.drop.tooLarge', [name]) : t('session.drop.failed', [name, errorText(e)]),
+          });
         }
-        const name = p.split('/').pop() || p;
-        const saved = await request('attachment.save', { workspaceId, name, dataBase64: got.dataBase64 });
-        parts.push(mentionPath(relativeTo(cwd, saved.path)));
-      } catch (e) {
-        const tooLarge = (e as { data?: { reason?: unknown } } | null)?.data?.reason === 'too-large';
-        const name = p.split('/').pop() || p;
-        void toast({
-          kind: 'warn',
-          message: tooLarge ? t('session.drop.tooLarge', [name]) : t('session.drop.failed', [name, errorText(e)]),
-        });
       }
+    } catch (e) {
+      void toast({ kind: 'warn', message: t('session.drop.failed', [paths.join(', '), errorText(e)]) });
+    } finally {
+      fill(parts.length > 0 ? parts.map((x) => '@' + x).join(' ') + ' ' : '');
+      void finishDrop(batch).catch(() => undefined);
     }
-    fill(parts.length > 0 ? parts.map((x) => '@' + x).join(' ') + ' ' : '');
   }
 
   onMount(() => {

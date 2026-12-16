@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { AttachTarget, SessionAttach } from '../../core/link';
 
 const targets: AttachTarget[] = [];
+const calls: string[] = [];
 let failCreate = false;
 
 vi.mock('../../core/client', () => ({
@@ -29,12 +30,16 @@ vi.mock('../../core/client', () => ({
       release: () => undefined,
     };
   },
-  request: async () => ({}),
+  request: async (method: string, params: { dataBase64?: string }) => {
+    if (method === 'session.input') calls.push(`input ${atob(params.dataBase64 ?? '')}`);
+    if (method === 'session.list') return [];
+    return method === 'attachment.save' ? { path: '/att/a.png' } : {};
+  },
   conn: () => ({ epoch: 1, state: 'ready' }),
   on: () => () => undefined,
   onReady: () => () => undefined,
   onWorkspaces: () => () => undefined,
-  setWorkspaces: async () => ({ workspaces: [] }),
+  setWorkspaces: async (paths: string[]) => ({ workspaces: paths.map((path) => ({ path, workspaceId: `w${path}` })) }),
 }));
 vi.mock('../../overlays', () => ({ toast: async () => null, confirm: async () => null }));
 vi.mock('../../app_store/api', () => ({
@@ -54,8 +59,12 @@ vi.mock('./term', () => ({
     ptySize: () => undefined,
   }),
 }));
-vi.mock('@tauri-apps/api/webview', () => ({
-  getCurrentWebview: () => ({ onDragDropEvent: async () => () => undefined }),
+vi.mock('@tauri-apps/api/event', () => ({ listen: async () => () => undefined }));
+vi.mock('../../invoke', () => ({
+  call: async (cmd: string, args: { batch: number; path?: string }) => {
+    calls.push(`${cmd} ${args.batch}${args.path ? ' ' + args.path : ''}`);
+    return cmd === 'drop_read' ? { kind: 'file', dataBase64: 'eA==' } : undefined;
+  },
 }));
 
 globalThis.ResizeObserver ??= class {
@@ -64,7 +73,7 @@ globalThis.ResizeObserver ??= class {
 } as unknown as typeof ResizeObserver;
 
 const { SessionBody } = await import('./Body');
-const { attachNow } = await import('./live');
+const { attachNow, live } = await import('./live');
 const store = await import('../../state/store');
 
 const settle = async () => {
@@ -123,6 +132,19 @@ describe('세션 탭이 붙는 때', () => {
     expect(JSON.stringify(store.state.workspaces)).not.toContain('t-new');
     expect(store.state.center).toBe('new-session');
     expect(store.state.newSessionDraft).toEqual({ workspacePath: '/ws/a', ...pending });
+    dispose();
+  });
+  // 잡는 결함: 세션 탭이 끌어 놓기의 묶음 id를 접수·읽기에 넘기지 않아 백엔드가 거절하거나, 한 묶음에 같은 경로가 두 번이면
+  // 두 번 읽어 같은 첨부가 두 번 들어가거나, 끝난 묶음을 닫지 않아 권한이 남는다.
+  it('끌어 놓기는 그 묶음을 접수하고 경로마다 한 번 읽은 뒤 닫는다', async () => {
+    store.openWorkspace('/ws/a');
+    const { dispose, setVisible } = mount('s3');
+    setVisible(true);
+    await settle();
+    calls.length = 0;
+    await live.get('t-s3')!.dropPaths(7, ['/x/a.png', '/x/a.png']);
+    await settle();
+    expect(calls.filter((c) => c.startsWith('drop_'))).toEqual(['drop_accept 7', 'drop_read 7 /x/a.png', 'drop_done 7']);
     dispose();
   });
 });
