@@ -6,6 +6,7 @@ import type { FsChanges } from '../../panels/files/api';
 
 const files = new Map<string, string>();
 const listeners: ((c: FsChanges) => void)[] = [];
+let writeError: unknown = null;
 
 vi.mock('../../panels/files/api', () => ({
   fsRead: async (path: string) => {
@@ -13,7 +14,12 @@ vi.mock('../../panels/files/api', () => ({
     if (text === undefined) throw { kind: 'not-found', message: 'gone' };
     return { content: text, version: `v:${text}`, binary: false, tooLarge: false };
   },
-  fsWrite: async (path: string, content: string) => {
+  fsWrite: async (path: string, content: string, expected: string | null) => {
+    if (writeError) throw writeError;
+    const disk = files.get(path);
+    if (expected !== null && (disk === undefined ? null : `v:${disk}`) !== expected) {
+      throw { kind: 'conflict', message: 'changed', data: { diskVersion: disk === undefined ? null : `v:${disk}` } };
+    }
     files.set(path, content);
     return { version: `v:${content}` };
   },
@@ -39,7 +45,13 @@ vi.mock('../../app_store/api', () => ({
   writeWindowState: async () => undefined,
 }));
 
+// jsdom에는 글 범위의 상자 재기가 없다(CodeMirror가 커서 자리를 잴 때 쓴다).
+Range.prototype.getClientRects ??= () => [] as unknown as DOMRectList;
+Range.prototype.getBoundingClientRect ??= () => new DOMRect();
+
 const { EditorBody } = await import('./Body');
+const { EditorView } = await import('@codemirror/view');
+const kind = (await import('./index')).default;
 
 const settle = async () => {
   for (let i = 0; i < 10; i++) await new Promise((r) => setTimeout(r, 0));
@@ -81,6 +93,43 @@ describe('editor tab and the file watcher', () => {
     emit({ workspacePath: '/ws/a', changes: [{ path: '/core/s2.json', kind: 'modify' }] });
     await settle();
     expect(content()).toBe('renamed');
+    dispose();
+  });
+
+  // 잡는 결함: 닫기·끝내기 직전 마지막 저장이 실패하거나 충돌해도 확인 창에 오르지 않아 수정이 말없이 사라진다.
+  it('asks before closing when the last save fails or conflicts', async () => {
+    const tab = { id: 'e2', kind: 'editor' as const, title: 'x.ts', data: { path: '/ws/a/x.ts' } };
+    const el = document.createElement('div');
+    document.body.append(el);
+    const mount = (path: string, content: string) => {
+      files.set(path, content);
+      el.replaceChildren();
+      return render(() => <EditorBody tab={{ ...tab, data: { path } }} visible={true} focused={false} />, el);
+    };
+    const type = (text: string) => {
+      const view = EditorView.findFromDOM(el.querySelector<HTMLElement>('.cm-editor')!)!;
+      view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: text } });
+    };
+
+    // 쓰기 오류: 탭 제목에 표시가 남고 확인 창 줄이 된다.
+    let dispose = mount('/ws/a/x.ts', 'a');
+    await settle();
+    writeError = { kind: 'io', message: 'disk full' };
+    type('mine');
+    const tabWith = { ...tab, data: { path: '/ws/a/x.ts' } };
+    expect(await kind.discardItem!(tabWith)).toMatchObject({ label: 'x.ts' });
+    expect(kind.title(tabWith)).not.toBe('x.ts');
+    writeError = null;
+    dispose();
+    await settle();
+
+    // 충돌: 바깥에서 바뀐 파일을 덮어쓰지 않고 확인 창 줄이 된다.
+    dispose = mount('/ws/a/x.ts', 'a');
+    await settle();
+    type('mine');
+    files.set('/ws/a/x.ts', 'outside');
+    expect(await kind.discardItem!(tabWith)).toMatchObject({ label: 'x.ts' });
+    expect(files.get('/ws/a/x.ts')).toBe('outside');
     dispose();
   });
 });

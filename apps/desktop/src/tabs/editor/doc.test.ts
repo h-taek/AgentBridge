@@ -1,4 +1,5 @@
 // 편집기 탭의 저장과 바깥 변경 따라가기(spec/02 6.3절). fs는 메모리 가짜이고, version은 백엔드처럼 내용으로 정해진다.
+// expectedVersion null은 '없을 때만 만든다(있으면 conflict)'다(D4.1).
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { FileDoc, SAVE_DELAY_MS, type DocFs } from './doc';
 
@@ -22,7 +23,8 @@ function fakeFs(initial: string) {
       beforeWrite?.();
       beforeWrite = null;
       const disk = files.get(path);
-      if (expected !== null && (disk === undefined ? null : versionOf(disk)) !== expected) {
+      const diskVersion = disk === undefined ? null : versionOf(disk);
+      if (expected === null ? diskVersion !== null : diskVersion !== expected) {
         throw { kind: 'conflict', message: 'changed', data: { diskVersion: disk === undefined ? null : versionOf(disk) } };
       }
       files.set(path, content);
@@ -49,8 +51,9 @@ function fakeFs(initial: string) {
   };
 }
 
-async function openDoc(initial = 'a') {
-  const disk = fakeFs(initial);
+async function openDoc(initial: string | null = 'a') {
+  const disk = fakeFs(initial ?? '');
+  if (initial === null) disk.files.delete(PATH);
   const doc = new FileDoc(disk.fs, PATH);
   await doc.open();
   let text = doc.text;
@@ -92,6 +95,48 @@ describe('saving', () => {
     doc.dispose();
     await settle();
     expect(disk.files.get(PATH)).toBe('ab');
+  });
+
+  // 잡는 결함: 다시 만들려던 사이 바깥에서 같은 파일이 생겼는데 그 파일을 덮어쓴다(띠로 물어야 한다).
+  it('raises the band instead of overwriting a file recreated outside', async () => {
+    const { doc, disk, type } = await openDoc('a');
+    disk.files.delete(PATH);
+    await doc.externalChange();
+    disk.files.set(PATH, 'outside');
+    type('mine');
+    await vi.advanceTimersByTimeAsync(SAVE_DELAY_MS);
+    expect(disk.files.get(PATH)).toBe('outside');
+    expect(doc.band()).toBe(true);
+    expect(doc.theirs()).toBe('outside');
+  });
+
+  // 잡는 결함: 앱을 다시 켤 때 지워진 파일의 탭이 '열 수 없음'으로 막혀, 고쳐서 다시 만들 수 없다.
+  it('opens a missing file as a deleted, empty file that edits recreate', async () => {
+    const { doc, disk, type } = await openDoc(null);
+    expect(doc.status().kind).toBe('ready');
+    expect(doc.deleted()).toBe(true);
+    expect(doc.text).toBe('');
+    type('new');
+    await vi.advanceTimersByTimeAsync(SAVE_DELAY_MS);
+    expect(disk.files.get(PATH)).toBe('new');
+    expect(doc.deleted()).toBe(false);
+  });
+
+  // 잡는 결함: 닫기 직전 마지막 저장이 실패해도 표시가 없어 수정이 말없이 사라진다.
+  it('marks a failed save until a later save succeeds', async () => {
+    const { doc, disk, type } = await openDoc('a');
+    const write = disk.fs.write;
+    disk.fs.write = async () => {
+      throw { kind: 'io', message: 'disk full' };
+    };
+    type('ab');
+    await doc.flush();
+    expect(doc.saveFailed()).toBe(true);
+    disk.fs.write = write;
+    type('abc');
+    await vi.advanceTimersByTimeAsync(SAVE_DELAY_MS);
+    expect(disk.files.get(PATH)).toBe('abc');
+    expect(doc.saveFailed()).toBe(false);
   });
 
   // 잡는 결함: 지워진 파일을 고치면 지난 version으로 써서 conflict가 나고 저장이 영영 안 된다(VS Code는 다시 만든다).
@@ -149,6 +194,21 @@ describe('outside changes', () => {
     expect(text()).toBe('abc');
     await vi.advanceTimersByTimeAsync(SAVE_DELAY_MS);
     expect(disk.files.get(PATH)).toBe('abc');
+  });
+
+  // 잡는 결함: 띠가 뜬 뒤 파일이 지워진 채 '디스크 것으로'를 누르면 버리려던 내 수정이 남는다.
+  it('keep-disk on a deleted file drops my edits and shows it as deleted', async () => {
+    const { doc, disk, type, text } = await openDoc('a');
+    type('mine');
+    disk.files.set(PATH, 'outside');
+    await doc.externalChange();
+    disk.files.delete(PATH);
+    await doc.keepDisk();
+    expect(text()).toBe('a');
+    expect(doc.deleted()).toBe(true);
+    expect(doc.band()).toBe(false);
+    await vi.advanceTimersByTimeAsync(SAVE_DELAY_MS * 2);
+    expect(disk.files.has(PATH)).toBe(false);
   });
 
   // 잡는 결함: '내 것으로'가 옛 version으로 써서 늘 conflict가 나거나, 그 사이 또 바뀐 파일을 덮어쓴다.

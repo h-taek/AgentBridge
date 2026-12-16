@@ -8,9 +8,11 @@ import { docs, EditorBody, type EditorTabData } from './Body';
 export default defineTabKind<EditorTabData>({
   id: 'editor',
   icon: 'file',
+  // 저장이 실패한 탭은 VS Code의 고친 표시처럼 점을 남긴다.
   title: (tab) => {
+    const doc = docs[tab.id];
     const name = basename(tab.data.path);
-    return docs[tab.id]?.deleted() ? `${name} ${t('editor.deleted')}` : name;
+    return `${name}${doc?.deleted() ? ` ${t('editor.deleted')}` : ''}${doc?.saveFailed() ? ' ●' : ''}`;
   },
   Body: EditorBody,
   serialize: (data) => ({ path: data.path }),
@@ -18,9 +20,13 @@ export default defineTabKind<EditorTabData>({
     const path = (json as { path?: unknown } | null)?.path;
     return typeof path === 'string' && path ? { path } : null;
   },
-  // 띠가 뜬 탭(바깥 변경과 어긋난 내 수정)을 닫으면 '내 수정 버림'을 묻는다. 그 밖의 수정은 닫을 때 저장한다(Body).
+  // 닫기·끝내기 확인을 모을 때 걸린 저장을 먼저 마친다. 그래도 남은 수정 — 띠(바깥 변경과 어긋남·저장 충돌)나 저장 오류 —
+  // 이면 '내 수정 버림'을 묻는다.
   discardItem: async (tab) => {
-    if (!docs[tab.id]?.band()) return null;
+    const doc = docs[tab.id];
+    if (!doc) return null;
+    await doc.flush();
+    if (!doc.band() && !(doc.saveFailed() && doc.dirty())) return null;
     const path = findTab(state, tab.id)?.path;
     const workspace = state.workspaces.find((w) => w.path === path)?.title ?? path ?? '';
     return { label: basename(tab.data.path), workspace };

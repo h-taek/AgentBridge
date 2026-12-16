@@ -46,6 +46,9 @@ export class FileDoc {
   readonly deleted: () => boolean;
   /** 띠가 떴을 때의 디스크 내용(비교 화면의 왼쪽). */
   readonly theirs: () => string | null;
+  /** 마지막 저장이 오류로 실패했다(충돌은 띠). 다음 저장이 되거나 디스크 내용으로 바뀌면 풀린다. */
+  readonly saveFailed: () => boolean;
+  private readonly setSaveFailed: (on: boolean) => void;
   private readonly setStatus: (s: DocStatus) => void;
   private readonly setBandSig: (on: boolean) => void;
   private readonly setDeleted: (on: boolean) => void;
@@ -67,6 +70,9 @@ export class FileDoc {
     const [band, setBand] = createSignal(false);
     const [deleted, setDeleted] = createSignal(false);
     const [theirs, setTheirs] = createSignal<string | null>(null);
+    const [saveFailed, setSaveFailed] = createSignal(false);
+    this.saveFailed = saveFailed;
+    this.setSaveFailed = (v) => setSaveFailed(v);
     this.status = status;
     this.band = band;
     this.deleted = deleted;
@@ -116,7 +122,7 @@ export class FileDoc {
     return this.enqueue(() => this.save());
   }
 
-  /** 닫기·끝내기 전: 걸린 저장을 바로 한다. 띠가 뜬 탭은 쓰지 않는다(닫기 확인이 '내 수정 버림'을 물었다). */
+  /** 닫기·끝내기 전: 걸린 저장을 바로 한다. 띠가 뜬 탭은 쓰지 않는다(닫기 확인이 '내 수정 버림'을 묻는다). */
   flush(): Promise<void> {
     const pending = this.timer !== undefined;
     this.cancelTimer();
@@ -147,8 +153,14 @@ export class FileDoc {
       try {
         r = await this.fs.read(this.currentPath);
       } catch (e) {
-        if (kindOf(e) === 'not-found') this.setDeleted(true);
-        else this.onError(messageOf(e));
+        if (kindOf(e) !== 'not-found') {
+          this.onError(messageOf(e));
+          return;
+        }
+        // 지워졌다: 내 수정을 버리고 마지막으로 안 내용으로 되돌린 채 '(삭제됨)'으로 둔다.
+        this.setDeleted(true);
+        this.setSaveFailed(false);
+        if (this.base) this.surface?.setText(this.base.text);
         return;
       }
       this.setDeleted(false);
@@ -217,13 +229,21 @@ export class FileDoc {
       this.base = { text: r.content ?? '', version: r.version };
       this.setStatus(r.tooLarge ? { kind: 'tooLarge' } : r.binary || r.content === null ? { kind: 'binary' } : { kind: 'ready' });
     } catch (e) {
-      this.setStatus({ kind: 'error', message: messageOf(e) });
+      if (kindOf(e) !== 'not-found') {
+        this.setStatus({ kind: 'error', message: messageOf(e) });
+        return;
+      }
+      // 지워진 파일(다시 켠 앱이 되살린 탭 등): 빈 내용으로 열고 '(삭제됨)'. 고치면 다시 만든다.
+      this.base = { text: '', version: '' };
+      this.setDeleted(true);
+      this.setStatus({ kind: 'ready' });
     }
   }
 
   /** 읽은 내용을 화면에 넣고 기준으로 삼는다. 글자가 아니게 됐으면 안내로 바꾼다. */
   private applyRead(r: FsReadResult): void {
     this.base = { text: r.content ?? '', version: r.version };
+    this.setSaveFailed(false);
     if (r.content === null) {
       this.setStatus(r.tooLarge ? { kind: 'tooLarge' } : { kind: 'binary' });
       return;
@@ -272,6 +292,7 @@ export class FileDoc {
       const { version } = await this.fs.write(this.currentPath, text, recreate ? null : this.base.version);
       this.base = { text, version };
       this.setDeleted(false);
+      this.setSaveFailed(false);
     } catch (e) {
       const diskVersion = (e as { data?: { diskVersion?: unknown } }).data?.diskVersion;
       if (kindOf(e) === 'conflict' && diskVersion === null) {
@@ -283,6 +304,7 @@ export class FileDoc {
         await this.raiseBand();
         return;
       }
+      this.setSaveFailed(true);
       this.onError(messageOf(e));
     }
   }

@@ -19,6 +19,7 @@ import { basename, findTab } from '../../state/actions';
 import type { Tab } from '../../state/model';
 import { state } from '../../state/store';
 import { Icon } from '../../ui/icons';
+import '../../ui/ui.css';
 import { editing, external, loadLanguage, look, replaceText } from './cm';
 import { FileDoc } from './doc';
 import { displayPath } from './paths';
