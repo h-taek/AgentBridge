@@ -168,6 +168,14 @@ async fn rotation_before_commit_defers_and_rotation_after_commit_excludes_absorb
         "정제 입력을 읽기 전에도 회전을 미룬다"
     );
     wait_started(&runner).await;
+    // 1000턴이면 자동 조건도 차서 수동 커밋 뒤 자동 압축이 이어진다. 여기서는 회전만 본다.
+    set_settings(
+        &core,
+        crate::settings::SettingsValues {
+            refine_policy: RefinePolicy::Off,
+            ..Default::default()
+        },
+    );
     assert!(
         rotate(&core, &files, now).await.is_none(),
         "정제 중에도 회전을 미룬다"
@@ -254,4 +262,122 @@ fn trigger_uses_turn_count_or_body_size() {
     records[0].assistant_body = "한".repeat(64 * 1024);
     assert!(should_compact(&records));
     assert!(!should_compact(&records[..3]));
+}
+
+async fn wait_idle(core: &Core) {
+    tokio::time::timeout(Duration::from_secs(2), async {
+        while in_progress(core.paths(), WS) {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap();
+}
+
+fn set_settings(core: &Core, values: crate::settings::SettingsValues) {
+    core.replace_settings(crate::settings::Loaded {
+        values,
+        ..Default::default()
+    });
+}
+
+#[tokio::test]
+async fn background_refine_neither_delays_shutdown_nor_commits_after_it() {
+    let (_tmp, core) = core();
+    let files = Files::new(core.paths(), WS);
+    let records: Vec<_> = (0..6).map(record).collect();
+    turns::rewrite(&files.turns, &records).unwrap();
+    let runner = Arc::new(WaitingRunner::default());
+    Scheduler {
+        runner: runner.clone(),
+    }
+    .check(core.clone(), WS.into());
+    wait_started(&runner).await;
+
+    let began = std::time::Instant::now();
+    core.shutdown(crate::protocol::CloseReason::Idle).await;
+    assert!(
+        began.elapsed() < Duration::from_secs(3),
+        "정제가 도는 동안에도 내려가기를 붙잡지 않는다: {:?}",
+        began.elapsed()
+    );
+
+    runner.finish.notify_one();
+    wait_idle(&core).await;
+    assert_eq!(
+        turns::read_all(&files.turns).unwrap(),
+        records,
+        "턴은 남는다"
+    );
+    assert!(
+        ir::read(&files.current).unwrap().is_none(),
+        "커밋하지 않는다"
+    );
+}
+
+#[tokio::test]
+async fn ir_last_model_is_the_conversation_harness_not_the_refiner() {
+    let (_tmp, core) = core();
+    set_settings(
+        &core,
+        crate::settings::SettingsValues {
+            refine_policy: RefinePolicy::Fixed,
+            refine_fixed_cli: Harness::Agy,
+            ..Default::default()
+        },
+    );
+    let files = Files::new(core.paths(), WS);
+    let runner = Arc::new(WaitingRunner::default());
+    let scheduler = Scheduler {
+        runner: runner.clone(),
+    };
+    let finish_next = || runner.finish.notify_one();
+
+    // 자동: 대화를 일으킨 하니스는 마지막 턴의 모델(codex)이다.
+    turns::rewrite(&files.turns, &(0..6).map(record).collect::<Vec<_>>()).unwrap();
+    finish_next();
+    let job = Job::claim(core.paths(), WS).unwrap();
+    scheduler
+        .run(&core, WS, Mode::Automatic, job)
+        .await
+        .unwrap();
+    assert_eq!(
+        ir::read(&files.current).unwrap().unwrap().meta.last_model,
+        Harness::Codex
+    );
+
+    // 수동: 직전 IR의 마지막 모델을 잇는다.
+    ir::write(&files.current, &make_ir("previous")).unwrap();
+    finish_next();
+    let job = Job::claim(core.paths(), WS).unwrap();
+    scheduler.run(&core, WS, Mode::Manual, job).await.unwrap();
+    assert_eq!(
+        ir::read(&files.current).unwrap().unwrap().meta.last_model,
+        Harness::Claude
+    );
+}
+
+#[tokio::test]
+async fn manual_refine_starts_automatic_compaction_for_turns_that_arrived_meanwhile() {
+    let (_tmp, core) = core();
+    let files = Files::new(core.paths(), WS);
+    turns::rewrite(&files.turns, &(0..6).map(record).collect::<Vec<_>>()).unwrap();
+    let runner = Arc::new(WaitingRunner::default());
+    let task = scheduled(&core, runner.clone());
+    wait_started(&runner).await;
+    let arrivals: Vec<_> = (6..9).map(record).collect();
+    core.queues()
+        .workspace(WS)
+        .run(|| async {
+            turns::append(&files.turns, &arrivals).unwrap();
+        })
+        .await
+        .unwrap();
+    runner.finish.notify_one();
+    assert_eq!(task.await.unwrap().outcome, RefineOutcome::Success);
+
+    wait_started(&runner).await;
+    runner.finish.notify_one();
+    wait_idle(&core).await;
+    assert_eq!(turns::read_all(&files.turns).unwrap(), arrivals);
 }

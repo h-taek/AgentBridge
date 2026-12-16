@@ -13,7 +13,7 @@ use serde::Deserialize;
 
 use crate::contracts::CompactionTrigger;
 use crate::core::Core;
-use crate::error::CoreError;
+use crate::error::{CoreError, ErrorKind};
 use crate::fsutil::{iso_from, now_iso};
 use crate::harness::Harness;
 use crate::ir;
@@ -161,10 +161,13 @@ enum Mode {
 
 impl CompactionTrigger for Scheduler {
     fn check(&self, core: Core, ws: String) {
-        if !is_safe_segment(&ws) || core.settings().refine_policy == RefinePolicy::Off {
+        if !is_safe_segment(&ws)
+            || core.settings().refine_policy == RefinePolicy::Off
+            || core.is_closing()
+            || core.readonly_reason().is_some()
+        {
             return;
         }
-        let Ok(op) = core.begin_op(true) else { return };
         // Publish the claim before spawning, so the caller's following rotation
         // cannot overtake the background read of turns.jsonl.
         let Ok(job) = Job::claim(core.paths(), &ws) else {
@@ -173,10 +176,13 @@ impl CompactionTrigger for Scheduler {
         let scheduler = Self {
             runner: self.runner.clone(),
         };
+        // No OpGuard here: refining waits on an external CLI for up to a minute per
+        // batch, and shutdown must not wait for it. The commit takes its own guard.
         tokio::spawn(async move {
-            let _op = op;
-            if let Err(err) = scheduler.run(&core, &ws, Mode::Automatic, job).await {
-                tracing::warn!(workspace = %ws, %err, "자동 압축 실패");
+            match scheduler.run(&core, &ws, Mode::Automatic, job).await {
+                Err(err) if err.kind == ErrorKind::Closing => {}
+                Err(err) => tracing::warn!(workspace = %ws, %err, "자동 압축 실패"),
+                Ok(_) => {}
             }
         });
     }
@@ -203,6 +209,9 @@ impl Scheduler {
         let mut job = Some(job);
         let mut final_result = refine::result(RefineOutcome::Empty, None);
         loop {
+            if core.is_closing() {
+                return Err(CoreError::closing());
+            }
             require_writable(core)?;
             let settings = core.settings();
             if settings.refine_policy == RefinePolicy::Off {
@@ -233,19 +242,26 @@ impl Scheduler {
                 },
             )
             .await;
-            let Some(body) = body else { return Ok(result) };
+            let Some(body) = body else {
+                if core.is_closing() {
+                    return Err(CoreError::closing());
+                }
+                return Ok(result);
+            };
 
             let now = SystemTime::now();
             let next = body.assemble(
                 ws,
                 &input.path,
-                result.harness.expect("successful harness"),
+                input.trigger,
                 input.previous.as_ref(),
                 &iso_from(now),
             );
             let commit = lane
                 .run(|| async {
-                    require_writable(core)?;
+                    // Shutdown waits for this guard, so a started commit finishes; once
+                    // closing, the turns stay and the next start refines them again.
+                    let _op = core.begin_op(true)?;
                     require_workspace(core.paths(), ws)?;
                     files.clean_uncommitted()?;
                     files.commit(
@@ -260,6 +276,9 @@ impl Scheduler {
                 })
                 .await?;
             if let Err(err) = commit {
+                if err.kind == ErrorKind::Closing {
+                    return Err(err);
+                }
                 refine::notify(
                     core,
                     ws,
@@ -271,6 +290,9 @@ impl Scheduler {
             }
             final_result = result;
             if matches!(mode, Mode::Manual) {
+                // Automatic checks were refused as busy meanwhile; look once more.
+                drop(job.take());
+                self.check(core.clone(), ws.into());
                 return Ok(final_result);
             }
         }

@@ -80,3 +80,14 @@ fn new_ir_keeps_existing_identity_and_creation_time() {
     assert_eq!(next.meta.workspace_path, "/moved/project");
     assert_eq!(next.meta.last_model, Harness::Agy);
 }
+
+#[test]
+fn fence_inside_a_json_string_falls_back_to_the_whole_output() {
+    let output =
+        r#"{"intent":{"goal":"g"},"files":[{"path":"a.rs","summary":"예: ```rs\nfoo\n```"}]}"#;
+    let body = parse_output(output).expect("펜스 안이 깨지면 원문 전체로 다시 맞춘다");
+    assert_eq!(
+        body.files[0].summary.as_deref(),
+        Some("예: ```rs\nfoo\n```")
+    );
+}

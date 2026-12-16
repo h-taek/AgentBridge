@@ -217,3 +217,204 @@ fn agy_seeds_onboarding_in_the_box_with_shared_macos_services() {
     .unwrap();
     assert_eq!(marker["onboardingComplete"], true);
 }
+
+#[tokio::test]
+async fn stop_escalates_to_sigkill_when_sigterm_is_ignored() {
+    use std::os::unix::process::ExitStatusExt;
+    use tokio::io::AsyncBufReadExt;
+
+    let mut child = tokio::process::Command::new("/bin/sh")
+        .args(["-c", "trap '' TERM; echo ready; exec sleep 30"])
+        .stdout(Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()
+        .unwrap();
+    let mut ready = String::new();
+    tokio::io::BufReader::new(child.stdout.take().unwrap())
+        .read_line(&mut ready)
+        .await
+        .unwrap();
+
+    let began = std::time::Instant::now();
+    stop(&mut child).await;
+    let took = began.elapsed();
+    assert!(
+        took >= Duration::from_millis(900),
+        "SIGTERM 뒤 1초를 기다린다: {took:?}"
+    );
+    assert!(took < Duration::from_secs(5), "{took:?}");
+    let status = child.try_wait().unwrap().expect("거둬졌다");
+    assert_eq!(status.signal(), Some(libc::SIGKILL));
+}
+
+#[test]
+fn quota_patterns_follow_typescript_strong_patterns() {
+    for text in [
+        "Quota exceeded for model",
+        "You exceeded your quota",
+        "out of quota",
+        "Rate limit reached",
+        "RESOURCE_EXHAUSTED",
+        "HTTP status: 429",
+        "429 Too Many Requests",
+        "too many requests",
+    ] {
+        assert!(quota_error(text), "{text}");
+    }
+    for text in [
+        "see line 429 of main.rs",
+        "quota is 80% used",
+        "limit the rate",
+    ] {
+        assert!(!quota_error(text), "{text}");
+    }
+}
+
+#[tokio::test]
+async fn assistant_text_follows_each_harness_stream() {
+    let claude = format!(
+        "{}\n{}\n{}\n",
+        serde_json::json!({"type":"system","subtype":"init","tools":"x".repeat(2 * MAX_TEXT)}),
+        serde_json::json!({"type":"assistant","message":{"content":[
+            {"type":"text","text":"{\"intent\":"},
+            {"type":"tool_use","name":"Read"},
+            {"type":"text","text":"{}}"}
+        ]}}),
+        serde_json::json!({"type":"result","is_error":false,"result":"done"}),
+    );
+    let codex = [
+        r#"{"type":"thread.started","thread_id":"t"}"#,
+        r#"{"type":"item.completed","item":{"type":"reasoning","text":"a"}}"#,
+        r#"{"type":"item.started","item":{"type":"agent_message","text":"ignored"}}"#,
+        r#"{"type":"item.completed","item":{"type":"agent_message","text":"b"}}"#,
+    ]
+    .join("\n");
+    for (harness, stdout, text) in [
+        (Harness::Claude, claude.as_str(), r#"{"intent":{}}"#),
+        (Harness::Codex, codex.as_str(), "ab"),
+        (Harness::Agy, "  first  \n\n{\"a\":1}", "first\n{\"a\":1}"),
+    ] {
+        let collected = collect(harness, stdout.as_bytes()).await.unwrap();
+        assert_eq!(collected.text, text, "{harness}");
+        assert_eq!(collected.error, "", "{harness}");
+    }
+}
+
+#[tokio::test]
+async fn collected_text_has_its_own_cap() {
+    let line = "x".repeat(1024);
+    let stdout = vec![line.as_str(); MAX_TEXT / 1024 + 1].join("\n");
+    assert_eq!(
+        collect(Harness::Agy, stdout.as_bytes()).await,
+        Err(Failure::OutputLimit)
+    );
+}
+
+fn finished(code: i32, collected: Collected, stderr: &str) -> Result<Captured, Failure> {
+    use std::os::unix::process::ExitStatusExt;
+    Ok(Captured {
+        status: std::process::ExitStatus::from_raw(code << 8),
+        collected,
+        stderr: stderr.into(),
+    })
+}
+
+#[tokio::test]
+async fn claude_error_result_counts_as_quota() {
+    let stdout = r#"{"type":"result","is_error":true,"result":"API Error: Rate limit reached"}"#;
+    let collected = collect(Harness::Claude, stdout.as_bytes()).await.unwrap();
+    assert_eq!(
+        classify(Harness::Claude, finished(1, collected, "")),
+        Err(RefineOutcome::Quota)
+    );
+}
+
+#[test]
+fn failed_run_logs_harness_reason_and_stderr_tail() {
+    #[derive(Clone, Default)]
+    struct Log(Arc<std::sync::Mutex<Vec<u8>>>);
+    impl std::io::Write for Log {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(buf);
+            Ok(buf.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    let log = Log::default();
+    let writer = log.clone();
+    let subscriber = tracing_subscriber::fmt()
+        .with_ansi(false)
+        .with_writer(move || writer.clone())
+        .finish();
+    let stderr = format!(
+        "{}\nerror: model is not supported when using Codex with a ChatGPT account",
+        "noise ".repeat(1000)
+    );
+    let outcome = tracing::subscriber::with_default(subscriber, || {
+        classify(Harness::Codex, finished(1, Collected::default(), &stderr))
+    });
+    assert_eq!(outcome, Err(RefineOutcome::SpawnError));
+    let log = String::from_utf8(log.0.lock().unwrap().clone()).unwrap();
+    assert!(log.contains("codex"), "{log}");
+    assert!(log.contains("exit status: 1"), "{log}");
+    assert!(log.contains("not supported when using Codex"), "{log}");
+    assert!(log.len() < 2000, "stderr는 끝 일부만 남긴다: {}", log.len());
+}
+
+#[tokio::test]
+async fn closing_core_stops_the_refine_child() {
+    let mut child = tokio::process::Command::new("/bin/sh")
+        .args(["-c", "exec sleep 30"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()
+        .unwrap();
+    let began = std::time::Instant::now();
+    let captured = capture(&mut child, Harness::Agy, None, LIMIT, &|| true).await;
+    assert!(matches!(captured, Err(Failure::Closing)));
+    assert!(
+        began.elapsed() < Duration::from_secs(3),
+        "{:?}",
+        began.elapsed()
+    );
+    assert!(child.try_wait().unwrap().is_some(), "자식은 멈춰 거둬졌다");
+}
+
+#[test]
+fn arguments_follow_the_spec_per_harness() {
+    assert_eq!(
+        args(Harness::Claude, "P"),
+        [
+            "-p",
+            "P",
+            "--output-format",
+            "stream-json",
+            "--verbose",
+            "--permission-mode",
+            "acceptEdits",
+            "--model",
+            "claude-haiku-4-5"
+        ]
+    );
+    assert_eq!(
+        args(Harness::Codex, "P"),
+        [
+            "-c",
+            r#"model="gpt-6-luna""#,
+            "exec",
+            "--json",
+            "--skip-git-repo-check",
+            "-s",
+            "read-only",
+            "-"
+        ]
+    );
+    assert_eq!(
+        args(Harness::Agy, "P"),
+        ["-p", "P", "--dangerously-skip-permissions"]
+    );
+}

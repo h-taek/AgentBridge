@@ -4,15 +4,12 @@ mod home;
 
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
-use std::sync::{
-    LazyLock,
-    atomic::{AtomicUsize, Ordering},
-};
+use std::sync::LazyLock;
 use std::time::{Duration, SystemTime};
 
 use regex::Regex;
 use serde_json::Value;
-use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
+use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::process::Child;
 use tokio::sync::Mutex;
 
@@ -27,7 +24,13 @@ use crate::settings::{RefinePolicy, SettingsValues};
 pub fn register(_r: &mut Registry) {}
 
 const LIMIT: Duration = Duration::from_secs(60);
-const MAX_OUTPUT: usize = 1024 * 1024;
+/// Collected assistant text (and claude error results).
+const MAX_TEXT: usize = 1024 * 1024;
+/// One stdout line; claude's `system` init line can be several hundred KiB.
+const MAX_LINE: usize = 64 * 1024 * 1024;
+const STDERR_TAIL: usize = 64 * 1024;
+const LOG_TAIL_CHARS: usize = 500;
+const CLOSING_POLL: Duration = Duration::from_millis(100);
 
 pub(crate) trait Runner: Send + Sync {
     fn run<'a>(
@@ -60,7 +63,7 @@ impl Runner for Headless {
                 Harness::Codex => Some(self.codex.lock().await),
                 Harness::Agy => Some(self.agy.lock().await),
             };
-            if core.readonly_reason().is_some() {
+            if core.readonly_reason().is_some() || core.is_closing() {
                 return Err(RefineOutcome::SpawnError);
             }
             run_headless(core, harness, cwd, prompt).await
@@ -148,6 +151,10 @@ pub(crate) async fn dispatch(
         });
         match body {
             Ok(body) => return (result(RefineOutcome::Success, Some(harness)), Some(body)),
+            // A run stopped by shutdown is not a harness failure: no fallback, no notice.
+            Err(outcome) if req.core.is_closing() => {
+                return (result(outcome, Some(harness)), None);
+            }
             Err(outcome) => previous = Some((harness, outcome)),
         }
     }
@@ -194,15 +201,46 @@ pub(crate) fn notify(
     );
 }
 
+fn args(harness: Harness, prompt: &str) -> Vec<&str> {
+    match harness {
+        Harness::Claude => vec![
+            "-p",
+            prompt,
+            "--output-format",
+            "stream-json",
+            "--verbose",
+            "--permission-mode",
+            "acceptEdits",
+            "--model",
+            "claude-haiku-4-5",
+        ],
+        Harness::Codex => vec![
+            "-c",
+            r#"model="gpt-6-luna""#,
+            "exec",
+            "--json",
+            "--skip-git-repo-check",
+            "-s",
+            "read-only",
+            "-",
+        ],
+        Harness::Agy => vec!["-p", prompt, "--dangerously-skip-permissions"],
+    }
+}
+
 async fn run_headless(
     core: &Core,
     harness: Harness,
     cwd: &Path,
     prompt: &str,
 ) -> Result<String, RefineOutcome> {
-    let mut command = crate::env_probe::command(harness)
-        .await
-        .map_err(|_| RefineOutcome::Unavailable)?;
+    let mut command = match crate::env_probe::command(harness).await {
+        Ok(command) => command,
+        Err(err) => {
+            tracing::warn!(%harness, %err, "정제 실행 파일을 찾지 못했다");
+            return Err(RefineOutcome::Unavailable);
+        }
+    };
     let exe = PathBuf::from(command.as_std().get_program());
     if let Some((key, dir)) =
         home::prepare(core.home(), core.paths(), harness, &exe).map_err(|err| {
@@ -214,44 +252,15 @@ async fn run_headless(
     }
     command
         .env_remove("CODEX_THREAD_ID")
-        .env_remove("ANTIGRAVITY_CONVERSATION_ID");
-    match harness {
-        Harness::Claude => {
-            command.current_dir(cwd).args([
-                "-p",
-                prompt,
-                "--output-format",
-                "stream-json",
-                "--verbose",
-                "--permission-mode",
-                "acceptEdits",
-                "--model",
-                "claude-haiku-4-5",
-            ]);
-        }
-        Harness::Codex => {
-            command.current_dir(cwd).args([
-                "-c",
-                r#"model="gpt-5.4-mini""#,
-                "exec",
-                "--json",
-                "--skip-git-repo-check",
-                "-s",
-                "read-only",
-                "-",
-            ]);
-        }
-        Harness::Agy => {
-            command.current_dir(std::env::temp_dir()).args([
-                "-p",
-                prompt,
-                "--dangerously-skip-permissions",
-            ]);
-        }
-    }
-
+        .env_remove("ANTIGRAVITY_CONVERSATION_ID")
+        .args(args(harness, prompt))
+        .current_dir(if harness == Harness::Agy {
+            std::env::temp_dir()
+        } else {
+            cwd.to_owned()
+        });
     let input = (harness == Harness::Codex).then_some(prompt);
-    let mut child = command
+    let mut child = match command
         .stdin(if input.is_some() {
             Stdio::piped()
         } else {
@@ -261,68 +270,232 @@ async fn run_headless(
         .stderr(Stdio::piped())
         .kill_on_drop(true)
         .spawn()
-        .map_err(|_| RefineOutcome::SpawnError)?;
+    {
+        Ok(child) => child,
+        Err(err) => {
+            tracing::warn!(%harness, %err, "정제 실행 실패: 띄우지 못했다");
+            return Err(RefineOutcome::SpawnError);
+        }
+    };
+    let captured = capture(&mut child, harness, input, LIMIT, &|| core.is_closing()).await;
+    classify(harness, captured)
+}
+
+/// Why a headless run produced no usable output.
+#[derive(Debug, PartialEq)]
+enum Failure {
+    Io,
+    Timeout,
+    OutputLimit,
+    Closing,
+}
+
+#[derive(Debug, Default, PartialEq)]
+struct Collected {
+    /// Assistant text that the IR is parsed from.
+    text: String,
+    /// claude `result` events with `is_error: true`.
+    error: String,
+}
+
+struct Captured {
+    status: std::process::ExitStatus,
+    collected: Collected,
+    stderr: String,
+}
+
+/// Runs the child to the end, stopping it on timeout, output overflow or core shutdown.
+async fn capture(
+    child: &mut Child,
+    harness: Harness,
+    input: Option<&str>,
+    limit: Duration,
+    closing: &(dyn Fn() -> bool + Sync),
+) -> Result<Captured, Failure> {
     let stdout = child.stdout.take().expect("piped stdout");
     let stderr = child.stderr.take().expect("piped stderr");
     let stdin = child.stdin.take();
-    let total = AtomicUsize::new(0);
     let send = async move {
         if let Some((mut stdin, payload)) = stdin.zip(input)
             && let Err(err) = stdin.write_all(payload.as_bytes()).await
             && err.kind() != std::io::ErrorKind::BrokenPipe
         {
-            return Err(RefineOutcome::SpawnError);
+            return Err(Failure::Io);
         }
         Ok(())
     };
-    let captured = tokio::time::timeout(LIMIT, async {
-        let wait = async { child.wait().await.map_err(|_| RefineOutcome::SpawnError) };
-        tokio::try_join!(
-            wait,
-            read_pipe(stdout, &total),
-            read_pipe(stderr, &total),
-            send
-        )
-    })
-    .await;
-    let (status, stdout, stderr, ()) = match captured {
-        Ok(Ok(output)) => output,
-        _ => {
-            stop(&mut child).await;
+    let watch_closing = async {
+        loop {
+            tokio::time::sleep(CLOSING_POLL).await;
+            if closing() {
+                return;
+            }
+        }
+    };
+    let outcome = {
+        let wait = async { child.wait().await.map_err(|_| Failure::Io) };
+        let work =
+            async { tokio::try_join!(wait, collect(harness, stdout), stderr_tail(stderr), send) };
+        tokio::select! {
+            done = tokio::time::timeout(limit, work) => done.unwrap_or(Err(Failure::Timeout)),
+            () = watch_closing => Err(Failure::Closing),
+        }
+    };
+    match outcome {
+        Ok((status, collected, stderr, ())) => Ok(Captured {
+            status,
+            collected,
+            stderr,
+        }),
+        Err(failure) => {
+            stop(child).await;
+            Err(failure)
+        }
+    }
+}
+
+/// Reads stdout line by line and keeps only the text the IR needs, so large
+/// events (claude's `system` init line lists every tool) do not count.
+async fn collect(harness: Harness, stdout: impl AsyncRead + Unpin) -> Result<Collected, Failure> {
+    let mut collected = Collected::default();
+    let mut reader = BufReader::new(stdout);
+    let mut line = Vec::new();
+    loop {
+        let buf = reader.fill_buf().await.map_err(|_| Failure::Io)?;
+        if buf.is_empty() {
+            collected.line(harness, &line)?;
+            return Ok(collected);
+        }
+        let (take, end) = match buf.iter().position(|&b| b == b'\n') {
+            Some(i) => (i, true),
+            None => (buf.len(), false),
+        };
+        if line.len() + take > MAX_LINE {
+            return Err(Failure::OutputLimit);
+        }
+        line.extend_from_slice(&buf[..take]);
+        reader.consume(take + usize::from(end));
+        if end {
+            collected.line(harness, &line)?;
+            line.clear();
+        }
+    }
+}
+
+impl Collected {
+    fn line(&mut self, harness: Harness, raw: &[u8]) -> Result<(), Failure> {
+        let line = String::from_utf8_lossy(raw);
+        let line = line.trim();
+        if line.is_empty() {
+            return Ok(());
+        }
+        if harness == Harness::Agy {
+            if !self.text.is_empty() {
+                self.text.push('\n');
+            }
+            self.text.push_str(line);
+        } else if let Ok(event) = serde_json::from_str::<Value>(line) {
+            match (harness, event["type"].as_str()) {
+                (Harness::Claude, Some("assistant")) => {
+                    for block in event["message"]["content"].as_array().into_iter().flatten() {
+                        if block["type"] == "text"
+                            && let Some(part) = block["text"].as_str()
+                        {
+                            self.text.push_str(part);
+                        }
+                    }
+                }
+                (Harness::Claude, Some("result")) if event["is_error"] == true => {
+                    if let Some(part) = event["result"].as_str() {
+                        self.error.push_str(part);
+                    }
+                }
+                (Harness::Codex, Some("item.completed")) => {
+                    if let Some(part) = event["item"]["text"].as_str() {
+                        self.text.push_str(part);
+                    }
+                }
+                _ => {}
+            }
+        }
+        if self.text.len() + self.error.len() > MAX_TEXT {
+            return Err(Failure::OutputLimit);
+        }
+        Ok(())
+    }
+}
+
+/// Keeps the last `STDERR_TAIL` bytes: enough for quota detection and the log.
+async fn stderr_tail(mut pipe: impl AsyncRead + Unpin) -> Result<String, Failure> {
+    let mut buffer = [0; 8192];
+    let mut tail = Vec::new();
+    loop {
+        let n = pipe.read(&mut buffer).await.map_err(|_| Failure::Io)?;
+        if n == 0 {
+            return Ok(String::from_utf8_lossy(&tail).into_owned());
+        }
+        tail.extend_from_slice(&buffer[..n]);
+        if tail.len() > STDERR_TAIL {
+            tail.drain(..tail.len() - STDERR_TAIL);
+        }
+    }
+}
+
+/// Maps a finished run to its outcome and logs why a run failed.
+fn classify(
+    harness: Harness,
+    captured: Result<Captured, Failure>,
+) -> Result<String, RefineOutcome> {
+    let captured = match captured {
+        Ok(captured) => captured,
+        Err(Failure::Closing) => {
+            tracing::info!(%harness, "core가 내려가 정제를 멈췄다");
+            return Err(RefineOutcome::SpawnError);
+        }
+        Err(failure) => {
+            let reason = match failure {
+                Failure::Timeout => "시한 60초 초과",
+                Failure::OutputLimit => "출력 상한 초과",
+                _ => "입출력 오류",
+            };
+            tracing::warn!(%harness, reason, "정제 실행 실패");
             return Err(RefineOutcome::SpawnError);
         }
     };
-    let stdout = String::from_utf8_lossy(&stdout);
-    let stderr = String::from_utf8_lossy(&stderr);
-    let text = assistant_text(harness, &stdout);
-    if quota_error(&stderr) || (status.code().is_some_and(|n| n != 0) && quota_error(&text)) {
+    let Captured {
+        status,
+        collected,
+        stderr,
+    } = captured;
+    let failed = !status.success();
+    if quota_error(&stderr)
+        || quota_error(&collected.error)
+        || (failed && quota_error(&collected.text))
+    {
+        tracing::warn!(%harness, "정제 실패: 사용량 한도");
         return Err(RefineOutcome::Quota);
     }
-    if !status.success() {
+    if failed {
+        tracing::warn!(
+            %harness,
+            %status,
+            error = last_chars(&collected.error, LOG_TAIL_CHARS),
+            stderr = last_chars(&stderr, LOG_TAIL_CHARS),
+            "정제 실행 실패: 종료 코드"
+        );
         return Err(RefineOutcome::SpawnError);
     }
-    Ok(text)
+    Ok(collected.text)
 }
 
-async fn read_pipe(
-    mut pipe: impl AsyncRead + Unpin,
-    total: &AtomicUsize,
-) -> Result<Vec<u8>, RefineOutcome> {
-    let mut buffer = [0; 8192];
-    let mut output = Vec::new();
-    loop {
-        let n = pipe
-            .read(&mut buffer)
-            .await
-            .map_err(|_| RefineOutcome::SpawnError)?;
-        if n == 0 {
-            return Ok(output);
-        }
-        if total.fetch_add(n, Ordering::Relaxed) + n > MAX_OUTPUT {
-            return Err(RefineOutcome::SpawnError);
-        }
-        output.extend_from_slice(&buffer[..n]);
-    }
+fn last_chars(text: &str, count: usize) -> &str {
+    let text = text.trim_end();
+    let start = text
+        .char_indices()
+        .rev()
+        .nth(count.saturating_sub(1))
+        .map_or(0, |(i, _)| i);
+    &text[start..]
 }
 
 async fn stop(child: &mut Child) {
@@ -336,36 +509,6 @@ async fn stop(child: &mut Child) {
             let _ = child.kill().await;
         }
     }
-}
-
-fn assistant_text(harness: Harness, stdout: &str) -> String {
-    if harness == Harness::Agy {
-        return stdout.into();
-    }
-    let mut text = String::new();
-    for line in stdout.lines() {
-        let Ok(event) = serde_json::from_str::<Value>(line) else {
-            continue;
-        };
-        match (harness, event["type"].as_str()) {
-            (Harness::Claude, Some("assistant")) => {
-                for block in event["message"]["content"].as_array().into_iter().flatten() {
-                    if block["type"] == "text"
-                        && let Some(part) = block["text"].as_str()
-                    {
-                        text.push_str(part);
-                    }
-                }
-            }
-            (Harness::Codex, Some("item.completed")) => {
-                if let Some(part) = event["item"]["text"].as_str() {
-                    text.push_str(part);
-                }
-            }
-            _ => {}
-        }
-    }
-    text
 }
 
 fn quota_error(text: &str) -> bool {

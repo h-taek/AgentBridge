@@ -138,12 +138,17 @@ fn tail<T>(values: &Value, cap: usize, parse: impl Fn(&Value) -> Option<T>) -> V
     kept
 }
 
+fn first_object(text: &str) -> Option<Value> {
+    serde_json::from_str(balanced_object(text)?).ok()
+}
+
 pub(crate) fn parse_output(output: &str) -> Option<Body> {
-    let candidate = output
+    // The first fence pair can sit inside a JSON string; then retry on the whole output.
+    let value = output
         .split_once("```")
         .and_then(|(_, fenced)| fenced.split_once("```"))
-        .map_or(output, |(inside, _)| inside);
-    let value: Value = serde_json::from_str(balanced_object(candidate)?).ok()?;
+        .and_then(|(inside, _)| first_object(inside))
+        .or_else(|| first_object(output))?;
     let intent = &value["intent"];
     Some(Body {
         intent: IrIntent {
