@@ -259,14 +259,24 @@ async fn spawn_session(core: &Core, hub: &Arc<Hub>, s: SpawnSpec) -> Result<Arc<
         }
     }
     // claude를 이어 열 기록이 없어 새 id로 띄웠다: 첫 훅을 기다리지 않고 지금 적는다(그 사이 지워도 새 기록까지 지운다).
-    // 못 적으면 첫 훅의 기록 전환이 같은 일을 한다.
+    // 적은 뒤에 띄운 것으로 답한다. 못 적으면 띄운 PTY를 닫고 실패로 답한다(삭제가 모르는 하니스 기록이 생기지 않게).
     if s.harness == Some(Harness::Claude)
         && let Some(new) = &launch.model_session_id
         && Some(new) != s.model_session_id.as_ref()
         && *new != s.sid
         && let Err(e) = crate::transcript::adopt_claude_id(core, &s.ws, &s.sid, new).await
     {
-        tracing::warn!(session = s.sid, "새 claude 세션 id를 적지 못했다: {e}");
+        if let Err(c) = handle.close_replay().await {
+            tracing::warn!(session = s.sid, "replay.log를 온전히 닫지 못했다: {c}");
+        }
+        handle.terminate().await;
+        return Err(CoreError::new(
+            e.kind,
+            format!(
+                "새 claude 세션 id를 적지 못해 띄우지 않았다 — {}",
+                e.message
+            ),
+        ));
     }
     let (guard, op) = reservation.commit();
     let live = Arc::new(Live::new(

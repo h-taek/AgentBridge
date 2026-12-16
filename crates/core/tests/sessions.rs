@@ -1289,3 +1289,267 @@ async fn rename_failure_keeps_title_when_harness_name_is_unreadable() {
     assert!(r.is_err(), "하니스에 넣지 못했다: {r:?}");
     assert_eq!(rig.session_json(&ws, &sid)["title"], "새 이름");
 }
+
+// 잡는 결함: 업그레이드 전 숫자만 있는 cursor가 옛 기록의 끝에 있으면 `/clear` 전환이 그 숫자에 옛 기록 id를 붙이지 않아,
+// 새 기록을 옛 기록의 위치부터 읽어 앞 턴을 건너뛰고 `/resume`으로 돌아갈 옛 기록의 위치도 잃는다. 이어 열 기록이 없어 새
+// id를 적을 때(`adopt`)도 같다. 그리고 `/clear` 뒤 `/resume`으로 돌아온 기록이 없어졌을 때 이미 쓴 그 id(세션 id)로 다시
+// 띄운다.
+// 기대값 출처: spec/03 6.3절 cursor 형식(숫자만 있는 옛 값은 지금 기록의 위치), 10.3절 claude 기록 전환, 7.2절 '기록 파일이
+// 없어 새로 띄우면 새 UUID'.
+#[tokio::test(flavor = "multi_thread")]
+async fn claude_legacy_numeric_cursor_and_used_id_after_resume() {
+    let rig = Rig::start().await;
+    let (mut a, ws) = rig.host(true).await;
+    let (sid, _) = rig.create(&mut a, "claude", json!({})).await;
+    let dir = rig.home.path().join(".claude/projects/-proj");
+    std::fs::create_dir_all(&dir).unwrap();
+    let new = "7a8b9c0d-1e2f-4a3b-8c4d-5e6f7a8b9c0d";
+    let (old_p, new_p) = (
+        dir.join(format!("{sid}.jsonl")),
+        dir.join(format!("{new}.jsonl")),
+    );
+    let ev = |id: &str, p: &std::path::Path| json!({ "session_id": id, "transcript_path": p });
+    let turns = rig.core.paths().turns_jsonl(&ws);
+    let cursors = rig.core.paths().transcript_cursors(&ws);
+    // 업그레이드 전 core가 남긴 값: 지금 기록(세션 id의 기록) 끝의 숫자.
+    let legacy = |p: &std::path::Path| {
+        let end = std::fs::metadata(p).unwrap().len();
+        std::fs::write(&cursors, format!("{{\"{sid}\":{end}}}")).unwrap();
+    };
+    let long_tail = || json!({"type":"ai-title","aiTitle":"x".repeat(4000)}).to_string() + "\n";
+
+    append(
+        &old_p,
+        &(claude_prompt("u1", "q1") + &claude_answer("a1", true)),
+    );
+    rig.hook(&ws, &sid, "claude", "UserPromptSubmit", ev(&sid, &old_p))
+        .await;
+    rig.hook(&ws, &sid, "claude", "Stop", ev(&sid, &old_p))
+        .await;
+    until("q1", || lines(&turns) == 1).await;
+    legacy(&old_p);
+
+    // `/clear`: 새 기록의 턴은 옛 기록 길이보다 앞에 있다.
+    append(
+        &new_p,
+        &(claude_prompt("u2", "q2") + &claude_answer("a2", true) + &long_tail()),
+    );
+    rig.hook(&ws, &sid, "claude", "UserPromptSubmit", ev(new, &new_p))
+        .await;
+    rig.hook(&ws, &sid, "claude", "Stop", ev(new, &new_p)).await;
+    until("새 기록의 첫 턴", || lines(&turns) == 2).await;
+    assert_eq!(users(&turns), ["q1", "q2"]);
+
+    // 앞 턴들은 보관 파일로 넘어갔다. `/resume`으로 옛 기록에 돌아가면 옛 기록의 끝부터 잇는다.
+    std::fs::write(&turns, "").unwrap();
+    append(
+        &old_p,
+        &(claude_prompt("u3", "q3") + &claude_answer("a3", true)),
+    );
+    rig.hook(&ws, &sid, "claude", "UserPromptSubmit", ev(&sid, &old_p))
+        .await;
+    rig.hook(&ws, &sid, "claude", "Stop", ev(&sid, &old_p))
+        .await;
+    until("q3", || lines(&turns) == 1).await;
+    assert_eq!(users(&turns), ["q3"], "옛 기록을 처음부터 다시 읽었다");
+
+    // 돌아온 기록이 없어졌다. 숫자 cursor가 다시 그 기록 끝을 가리킨다.
+    a.request("session.detach", json!({ "sessionId": sid }))
+        .await
+        .unwrap();
+    legacy(&old_p);
+    std::fs::remove_file(&old_p).unwrap();
+    a.request(
+        "session.open",
+        json!({ "sessionId": sid, "cols": 80, "rows": 24 }),
+    )
+    .await
+    .unwrap();
+    let args = rig.pty.last_plan().args;
+    assert_eq!(after(&args, "--resume"), None);
+    let fresh = after(&args, "--session-id").unwrap().to_owned();
+    assert!(
+        ![sid.as_str(), new].contains(&fresh.as_str()),
+        "이미 쓴 id로 띄웠다: {fresh}"
+    );
+    let fresh_p = dir.join(format!("{fresh}.jsonl"));
+    append(
+        &fresh_p,
+        &(claude_prompt("u4", "q4") + &claude_answer("a4", true) + &long_tail()),
+    );
+    rig.hook(
+        &ws,
+        &sid,
+        "claude",
+        "UserPromptSubmit",
+        ev(&fresh, &fresh_p),
+    )
+    .await;
+    rig.hook(&ws, &sid, "claude", "Stop", ev(&fresh, &fresh_p))
+        .await;
+    until("새 id 기록의 첫 턴", || lines(&turns) == 2).await;
+    assert_eq!(users(&turns), ["q3", "q4"]);
+}
+
+// 잡는 결함: 넘어가기 전 기록의 종료 신호가 지금 id를 줄 밖에서 읽은 뒤 멈춘 사이 새 기록으로 넘어가고 새 기록의 종료 표시가
+// 쓰이면, 다시 돈 옛 신호가 늦은 신호 판정을 건너뛰고 `turn-signal.json`을 옛 기록으로 덮는다(뜰 때 따라잡기가 옛 신호를 읽는다).
+// 기대값 출처: spec/03 10.3절 — 넘어가기 전 id로 온 턴 시작 아닌 신호는 버린다.
+#[tokio::test(flavor = "multi_thread")]
+async fn paused_old_stop_does_not_overwrite_new_signal() {
+    let rig = Arc::new(Rig::start().await);
+    let (mut a, ws) = rig.host(true).await;
+    let (sid, _) = rig.create(&mut a, "claude", json!({})).await;
+    let dir = rig.home.path().join(".claude/projects/-proj");
+    std::fs::create_dir_all(&dir).unwrap();
+    let new = "8b9c0d1e-2f3a-4b4c-9d5e-6f7a8b9c0d1e";
+    let (old_p, new_p) = (
+        dir.join(format!("{sid}.jsonl")),
+        dir.join(format!("{new}.jsonl")),
+    );
+    let ev = |id: &str, p: &std::path::Path| json!({ "session_id": id, "transcript_path": p });
+    append(
+        &old_p,
+        &(claude_prompt("u1", "q1") + &claude_answer("a1", true)),
+    );
+    append(
+        &new_p,
+        &(claude_prompt("u2", "q2") + &claude_answer("a2", true)),
+    );
+    rig.hook(&ws, &sid, "claude", "UserPromptSubmit", ev(&sid, &old_p))
+        .await;
+
+    // 옛 기록의 종료 신호가 지금 id(옛 id)를 읽은 뒤 멈춘다.
+    let pause = Arc::new(agentbridge_core::capture::HookPause::default());
+    agentbridge_core::capture::set_pause(&rig.core, Some(pause.clone()));
+    let (r2, ws2, sid2, old2) = (rig.clone(), ws.clone(), sid.clone(), old_p.clone());
+    let late = tokio::spawn(async move {
+        r2.hook(&ws2, &sid2, "claude", "Stop", ev(&sid2, &old2))
+            .await
+    });
+    pause.reached.notified().await;
+    agentbridge_core::capture::set_pause(&rig.core, None);
+    rig.hook(&ws, &sid, "claude", "UserPromptSubmit", ev(new, &new_p))
+        .await;
+    rig.hook(&ws, &sid, "claude", "Stop", ev(new, &new_p)).await;
+    let signal = rig.core.paths().turn_signal_json(&ws, &sid);
+    let signal_id = || {
+        serde_json::from_slice::<Value>(&std::fs::read(&signal).unwrap()).unwrap()["sessionId"]
+            .clone()
+    };
+    assert_eq!(signal_id(), json!(new));
+    pause.release.notify_one();
+    late.await.unwrap();
+    assert_eq!(signal_id(), json!(new), "늦은 옛 신호가 종료 표시를 덮었다");
+    let m = rig.session_json(&ws, &sid);
+    assert_eq!(
+        (
+            m["modelSessionId"].clone(),
+            m["priorModelSessionIds"].clone()
+        ),
+        (json!(new), json!([sid]))
+    );
+}
+
+// 잡는 결함: 이어 열 기록이 없어 새로 발급한 claude id를 세션 기록에 적지 못해도 이어 열기를 성공으로 답해, 첫 훅 전에 세션을
+// 지우면 삭제 목록에 그 id가 없어 새 하니스 기록이 남는다. 실패로 답하면서 띄운 PTY를 남긴다.
+// 기대값 출처: spec/03 7.2절(띄운 직후 그 id를 `modelSessionId`로 적는다), 7.6절 전부 되거나 전부 안 됨(최종 수정 라운드 3
+// 메인 판정 H1-3). 기록 쓰기만 실패시키려고 `workspace.json`에 변경 불가 표시를 건다(macOS).
+#[cfg(target_os = "macos")]
+#[tokio::test(flavor = "multi_thread")]
+async fn open_fails_when_fresh_claude_id_is_not_recorded() {
+    let rig = Rig::start().await;
+    let (mut a, ws) = rig.host(true).await;
+    let (sid, _) = rig.create(&mut a, "claude", json!({})).await;
+    let new = "9c0d1e2f-3a4b-4c5d-8e6f-7a8b9c0d1e2f";
+    let p = rig
+        .home
+        .path()
+        .join(format!(".claude/projects/-proj/{new}.jsonl"));
+    // `/clear`로 넘어갔고 넘어간 기록은 아직 없다.
+    rig.hook(
+        &ws,
+        &sid,
+        "claude",
+        "UserPromptSubmit",
+        json!({ "session_id": new, "transcript_path": p }),
+    )
+    .await;
+    a.request("session.detach", json!({ "sessionId": sid }))
+        .await
+        .unwrap();
+    let ws_json = rig.core.paths().workspace_json(&ws);
+    let chflags = |flag: &str| {
+        assert!(
+            std::process::Command::new("/usr/bin/chflags")
+                .args([flag, ws_json.to_str().unwrap()])
+                .status()
+                .unwrap()
+                .success()
+        );
+    };
+    chflags("uchg");
+    let r = a
+        .request(
+            "session.open",
+            json!({ "sessionId": sid, "cols": 80, "rows": 24 }),
+        )
+        .await;
+    chflags("nouchg");
+    assert!(r.is_err(), "새 id를 적지 못했는데 열렸다: {r:?}");
+    assert!(
+        after(&rig.pty.last_plan().args, "--session-id").is_some(),
+        "새 id로 띄운 경우다"
+    );
+    assert!(rig.pty.last().fake().was_terminated(), "띄운 PTY를 남겼다");
+    let m = rig.session_json(&ws, &sid);
+    assert_eq!(
+        (
+            m["modelSessionId"].clone(),
+            m["priorModelSessionIds"].clone()
+        ),
+        (json!(new), json!([sid]))
+    );
+}
+
+// 잡는 결함: 켜진 claude 세션에 소켓으로 이름을 넣은 뒤 3초 안에 기록에서 그 이름을 확인하지 못해도 성공으로 보아, 넣지 못한
+// 이름을 넣은 것으로 하고 실패를 알리지 않는다.
+// 기대값 출처: spec/02 2.5절 '반영에 실패하면 하니스 이름으로 되돌린다'(최종 수정 라운드 3 메인 판정 H1-7).
+#[tokio::test(flavor = "multi_thread")]
+async fn claude_socket_rename_without_confirmation_fails() {
+    let rig = Rig::start().await;
+    let (mut a, _) = rig.host(true).await;
+    let (sid, _) = rig.create(&mut a, "claude", json!({})).await;
+    let claude = rig.home.path().join(".claude");
+    let dir = claude.join("projects/-proj");
+    std::fs::create_dir_all(&dir).unwrap();
+    append(
+        &dir.join(format!("{sid}.jsonl")),
+        &claude_prompt("u1", "q1"),
+    );
+    // 받기만 하고 기록에 이름을 쓰지 않는 claude 세션 소켓.
+    let sessions = claude.join("sessions");
+    std::fs::create_dir_all(&sessions).unwrap();
+    let sock = sessions.join("c.sock");
+    let listener = tokio::net::UnixListener::bind(&sock).unwrap();
+    tokio::spawn(async move {
+        while let Ok((mut s, _)) = listener.accept().await {
+            let mut buf = vec![];
+            let _ = tokio::io::AsyncReadExt::read_to_end(&mut s, &mut buf).await;
+        }
+    });
+    let pid = std::process::id();
+    std::fs::write(
+        sessions.join(format!("{pid}.json")),
+        json!({ "sessionId": sid, "messagingSocketPath": sock }).to_string(),
+    )
+    .unwrap();
+    std::fs::write(sessions.join(format!("{pid}.k.key")), "tok").unwrap();
+
+    let r = a
+        .request(
+            "session.rename",
+            json!({ "sessionId": sid, "title": "새 이름" }),
+        )
+        .await;
+    assert!(r.is_err(), "반영을 확인하지 못했는데 성공했다: {r:?}");
+}

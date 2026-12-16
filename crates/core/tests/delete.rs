@@ -1167,3 +1167,93 @@ async fn delete_waits_for_accepted_clear_hook() {
     r.unwrap();
     assert_deleted(&rig, &ws, &sid, &h);
 }
+
+// 잡는 결함: 서브 정리가 정리 표시를 남긴 뒤 영수증을 로그에 남기기 전에 멈춰 진행 기록(`sessions/<서브>.cleanup.json`)이
+// 남았는데, 메인 삭제의 7단계가 그 기록을 처리하지 않고 세션 기록을 지운다. 워크스페이스 등록 때 복구는 기록에 남은 서브만
+// 훑으므로 되살리기 SHA를 다시 얻을 길이 끊긴다.
+// 기대값 출처: spec/02 4.13절 정리 영수증(되살리기 식별자), 최종 수정 라운드 3 메인 판정 H1-4.
+#[tokio::test(flavor = "multi_thread")]
+async fn delete_settles_leftover_sub_cleanup_progress() {
+    let rig = rig_in(None).await;
+    init_git(&rig.proj);
+    let (mut host, ws) = rig.host(true).await;
+    let (main, _) = rig.create(&mut host, "claude", json!({})).await;
+    let sub = start_isolated_sub(&rig, &ws, &main).await;
+    let mut c = Client::connect(&rig.sock()).await;
+    c.hello_cli(&rig.core.paths().workspace_dir(&ws), &main)
+        .await
+        .unwrap();
+    let r = c
+        .request(
+            "cli.run",
+            json!({ "argv": ["agent", "close", "golden-gate"] }),
+        )
+        .await
+        .unwrap();
+    assert_eq!(r["exitCode"], 0, "{r}");
+    assert!(!rig.session_json(&ws, &sub)["cleanedAt"].is_null());
+    // 정리 표시 뒤 영수증을 남기기 전에 멈춘 정리가 남긴 진행 기록.
+    let progress = rig
+        .core
+        .paths()
+        .sessions_dir(&ws)
+        .join(format!("{sub}.cleanup.json"));
+    put(
+        &progress,
+        &json!({"changedFiles": 1, "insertions": 2, "deletions": 0, "untracked": 0,
+                "recoverySha": "0123456789abcdef0123456789abcdef01234567", "sealed": true})
+        .to_string(),
+    );
+
+    delete(&mut host, &main).await.unwrap();
+    assert!(!has_session(&rig, &ws, &main) && !has_session(&rig, &ws, &sub));
+    assert!(
+        !progress.exists(),
+        "기록을 지우며 남은 정리 진행 기록을 처리하지 않았다"
+    );
+}
+
+// 잡는 결함: 삭제가 처리 중인 훅을 기다리다 취소되면 새 훅 차단을 풀지 않아 그 세션의 훅을 계속 버리고, 훅이 끝나지 않으면
+// 삭제가 끝없이 기다린다.
+// 기대값 출처: spec/03 7.6절 '`failed`로 끝난 경우 세션 기록과 하니스 대화는 그대로다', 최종 수정 라운드 3 메인 판정 H1-5
+// (기다림 시한 10초).
+#[tokio::test(flavor = "multi_thread")]
+async fn hook_wait_is_released_on_cancel_and_timeout() {
+    let rig = Arc::new(rig_in(None).await);
+    let (mut host, ws) = rig.host(true).await;
+    let (sid, _) = rig.create(&mut host, "claude", json!({})).await;
+    let pause = Arc::new(capture::HookPause::default());
+    capture::set_pause(&rig.core, Some(pause.clone()));
+    let (r2, ws2, sid2) = (rig.clone(), ws.clone(), sid.clone());
+    let hook = tokio::spawn(async move {
+        r2.hook(&ws2, &sid2, "claude", "Stop", json!({ "session_id": sid2 }))
+            .await
+    });
+    pause.reached.notified().await;
+
+    let (core, sid3) = (rig.core.clone(), sid.clone());
+    let del = tokio::spawn(async move { harness_delete::delete_session(&core, &sid3).await });
+    until("삭제가 받은 훅을 기다린다", || {
+        capture::delete_holding(&rig.core, &sid)
+    })
+    .await;
+    del.abort();
+    assert!(del.await.unwrap_err().is_cancelled());
+    assert!(
+        !capture::delete_holding(&rig.core, &sid),
+        "취소된 삭제가 훅 차단을 남겼다"
+    );
+
+    let r = tokio::time::timeout(
+        capture::DELETE_HOOK_WAIT + Duration::from_secs(5),
+        harness_delete::delete_session(&rig.core, &sid),
+    )
+    .await
+    .expect("끝나지 않는 훅을 끝없이 기다렸다");
+    assert!(r.is_err(), "{r:?}");
+    assert!(!capture::delete_holding(&rig.core, &sid));
+    assert!(has_session(&rig, &ws, &sid) && !trash(&rig, &sid).exists());
+    // 멈춘 훅의 시험 연결은 자기 응답 시한(10초)을 이미 넘겼다.
+    pause.release.notify_one();
+    hook.abort();
+}

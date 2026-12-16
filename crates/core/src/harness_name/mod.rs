@@ -66,7 +66,8 @@ fn read_if_exists(p: &Path) -> std::io::Result<Option<String>> {
     }
 }
 
-/// 기록 파일을 찾는다. 프로젝트 폴더 목록을 읽지 못하면 오류다(`find_claude_transcript`는 그것도 '없음'이다).
+/// 기록 파일을 찾는다. 프로젝트 폴더 목록이나 어느 프로젝트 폴더의 그 자리를 조회하지 못했고 다른 폴더에서도 찾지 못하면
+/// 오류다(`find_claude_transcript`는 그것도 '없음'이다).
 fn find_claude_transcript_checked(home: &HomeEnv, id: &str) -> std::io::Result<Option<PathBuf>> {
     if !valid_session_id(id) {
         return Err(std::io::Error::new(
@@ -79,13 +80,22 @@ fn find_claude_transcript_checked(home: &HomeEnv, id: &str) -> std::io::Result<O
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(e) => return Err(e),
     };
+    let mut failed = None;
     for d in rd {
         let p = d?.path().join(format!("{id}.jsonl"));
-        if p.is_file() {
-            return Ok(Some(p));
+        match std::fs::metadata(&p) {
+            Ok(m) if m.is_file() => return Ok(Some(p)),
+            Ok(_) => {}
+            // 프로젝트 폴더가 아닌 항목(`projects/` 아래 파일)과 그 폴더에 없는 기록.
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+                ) => {}
+            Err(e) => failed = Some(e),
         }
     }
-    Ok(None)
+    failed.map_or(Ok(None), Err)
 }
 
 /// 기록 전체에서 마지막 `custom-title`, 없으면 마지막 `ai-title`.
@@ -193,6 +203,22 @@ async fn rename_claude_via_socket(home: &HomeEnv, id: &str, name: &str) -> Resul
         return Ok(true);
     }
     Ok(false)
+}
+
+/// 소켓으로 넣은 이름이 기록에 보일 때까지 기다린다(소켓은 답이 없고 기록에 쓰는 것은 조금 뒤다, 3초). 기록이 아직 없으면
+/// 확인할 곳이 없어 넣은 것으로 본다. 3초 안에 보이지 않으면 실패다.
+async fn confirm_claude_name(home: &HomeEnv, id: &str, name: &str) -> Result<(), CoreError> {
+    for _ in 0..15 {
+        if find_claude_transcript(home, id).is_none()
+            || read_claude_session_name(home, id).as_deref() == Some(name)
+        {
+            return Ok(());
+        }
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+    Err(CoreError::failed(
+        "claude 세션 소켓으로 보낸 이름이 3초 안에 기록에 보이지 않았다",
+    ))
 }
 
 // ─── codex ───
@@ -429,15 +455,7 @@ async fn write_name(
         Some(Harness::Claude) => {
             let id = claude_id(m);
             if live.is_some() && rename_claude_via_socket(home, id, name).await? {
-                // 소켓은 답이 없고 기록에 쓰는 것은 조금 뒤다. 새 이름이 보일 때까지(3초) 기다린다.
-                for _ in 0..15 {
-                    if find_claude_transcript(home, id).is_none()
-                        || read_claude_session_name(home, id).as_deref() == Some(name)
-                    {
-                        break;
-                    }
-                    tokio::time::sleep(Duration::from_millis(200)).await;
-                }
+                confirm_claude_name(home, id, name).await?;
                 return Ok(true);
             }
             Ok(append_claude_custom_title(home, id, name)?)
@@ -705,6 +723,38 @@ mod tests {
             !append_claude_custom_title(&h, "none", "x").unwrap(),
             "기록이 없으면 넣을 곳이 없다"
         );
+    }
+
+    // 잡는 결함: claude 기록이 든 프로젝트 폴더를 조회하지 못한 것(권한 오류)을 '기록 없음'으로 보아 '하니스 이름 없음'을
+    // 확인한 것으로 돌려줘, 이름 넣기 실패 때 표시 이름을 비운다. 반대로 다른 프로젝트 폴더에 기록이 있는데 조회 못 한 폴더
+    // 하나 때문에 이름을 읽지 못한다.
+    // 기대값 출처: spec/02 2.5절 — 되돌릴 하니스 이름을 확인했을 때만 되돌린다(최종 수정 라운드 3 메인 판정 H1-7).
+    #[test]
+    fn claude_name_lookup_error_is_not_absence() {
+        use std::os::unix::fs::PermissionsExt;
+        let home = tempfile::tempdir().unwrap();
+        let h = HomeEnv::isolated(home.path());
+        let projects = h.claude_dir().join("projects");
+        let (locked, open) = (projects.join("-locked"), projects.join("-open"));
+        std::fs::create_dir_all(&locked).unwrap();
+        std::fs::create_dir_all(&open).unwrap();
+        std::fs::write(
+            locked.join("s1.jsonl"),
+            "{\"type\":\"custom-title\",\"customTitle\":\"이름\"}\n",
+        )
+        .unwrap();
+        std::fs::write(
+            open.join("s2.jsonl"),
+            "{\"type\":\"custom-title\",\"customTitle\":\"다른 이름\"}\n",
+        )
+        .unwrap();
+        let chmod = |m| std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(m));
+        chmod(0o000).unwrap();
+        let hidden = read_claude_session_name_checked(&h, "s1");
+        let elsewhere = read_claude_session_name_checked(&h, "s2");
+        chmod(0o755).unwrap();
+        assert!(hidden.is_err(), "조회 오류를 없음으로 봤다: {hidden:?}");
+        assert_eq!(elsewhere.unwrap().as_deref(), Some("다른 이름"));
     }
 
     // 잡는 결함(spec/02 2.5): codex가 `session_index.jsonl`에 같은 스레드의 이름을 여러 번 덧붙일 때 첫 이름을 쓰거나,

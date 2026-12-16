@@ -235,6 +235,18 @@ fn save_cursors(path: &Path, cursors: Map<String, Value>) -> std::io::Result<()>
     atomic_write(path, &body)
 }
 
+/// 숫자만 있는 옛 cursor 값을 `record`(지금 claude 기록) 위치로 적는다. 기록을 바꾸기 전에 쓰기 줄 안에서 부른다 — 숫자는
+/// '지금 기록의 위치'로 읽히므로, 바꾼 뒤에 남으면 새 기록에 옛 기록의 위치를 대고, 돌아올 옛 기록의 위치는 잃는다.
+fn pin_legacy_cursor(place: &Place, sid: &str, record: &str) -> std::io::Result<()> {
+    let mut cursors = load_cursors(&place.cursors);
+    let Some(Value::Number(n)) = cursors.get(sid) else {
+        return Ok(());
+    };
+    let pinned = cursor_value(None, Some(record), n.as_u64().unwrap_or(0));
+    cursors.insert(sid.to_owned(), pinned);
+    save_cursors(&place.cursors, cursors)
+}
+
 /// 읽을 기록. 쓰기 줄 안에서 부른다. claude가 아니면 받은 경로다(없으면 읽지 않는다).
 ///
 /// claude는 받은 경로의 파일 이름이 넘어가기 전 하니스 세션 id(`priorModelSessionIds`)이거나 받은 경로가 없고 넘어간 적이
@@ -290,15 +302,23 @@ pub enum ClaudeRecord {
 /// 바꾸기 전에 멈춰도 옛 기록의 위치가 그대로라, 다음 신호가 전환을 다시 할 때 옛 꼬리를 다시 읽지 않는다.
 ///
 /// 옛 기록은 새 기록(`new_transcript`)과 같은 폴더의 `<옛 id>.jsonl`, 없으면 claude 프로젝트 폴더 전체에서 찾는다.
+///
+/// `mark`(턴 시작·종료 표시 파일과 내용)는 `Stale`이 아니면 같은 줄 안에서 쓴다. 판정과 쓰기 사이에 다른 신호가 기록을
+/// 바꾸면 늦은 옛 신호가 새 기록의 표시를 덮기 때문이다. 표시를 쓰지 못한 것은 `mark_error`로 돌려준다(전환은 그대로다).
 pub async fn switch_claude_record(
     core: &Core,
     target: &TurnTarget,
     new_id: &str,
     new_transcript: Option<&Path>,
     turn_start: bool,
-) -> Result<ClaudeRecord, CoreError> {
+    mark: Option<(&Path, &[u8])>,
+) -> Result<SwitchResult, CoreError> {
+    let write_mark = || {
+        mark.and_then(|(path, body)| atomic_write(path, body).err())
+            .map(CoreError::from)
+    };
     if core.readonly_reason().is_some() {
-        return Ok(ClaudeRecord::Current);
+        return Ok(SwitchResult::of(ClaudeRecord::Current, write_mark()));
     }
     let sub = target.parent_session_id.is_some();
     let place = Place::of(core, &target.workspace_id, &target.session_id, sub);
@@ -310,7 +330,10 @@ pub async fn switch_claude_record(
         .workspace(ws)
         .run(|| async {
             if !paths.workspace_json(ws).exists() {
-                return Ok((ClaudeRecord::Current, vec![]));
+                return Ok((
+                    SwitchResult::of(ClaudeRecord::Current, write_mark()),
+                    vec![],
+                ));
             }
             let now = now_iso();
             let mut doc = workspace_store::read_workspace(paths, ws, &now)?;
@@ -322,11 +345,16 @@ pub async fn switch_claude_record(
             let old = meta.model_session_id.clone().unwrap_or_else(|| sid.clone());
             let mut prior = meta.prior_model_session_ids.unwrap_or_default();
             if old == new_id {
-                return Ok((ClaudeRecord::Current, vec![]));
+                return Ok((
+                    SwitchResult::of(ClaudeRecord::Current, write_mark()),
+                    vec![],
+                ));
             }
             if !turn_start && prior.iter().any(|id| id == new_id) {
-                return Ok((ClaudeRecord::Stale, vec![]));
+                return Ok((SwitchResult::of(ClaudeRecord::Stale, None), vec![]));
             }
+            // 숫자만 있는 옛 cursor는 떠나는 기록의 위치다. 기록을 바꾸기 전에 그 id를 붙인다(못 붙이면 넘어가지 않는다).
+            pin_legacy_cursor(&place, sid, &old)?;
             let old_path = new_transcript
                 .map(|p| p.with_file_name(format!("{old}.jsonl")))
                 .filter(|p| p.is_file())
@@ -363,13 +391,30 @@ pub async fn switch_claude_record(
             };
             doc.update_session(sid, &patch, &now)?;
             workspace_store::write_workspace(paths, ws, &doc)?;
-            Ok::<_, CoreError>((ClaudeRecord::Switched, appended))
+            Ok::<_, CoreError>((
+                SwitchResult::of(ClaudeRecord::Switched, write_mark()),
+                appended,
+            ))
         })
         .await??;
     if !appended.is_empty() {
         after_append(core, target, &place, &default_last_chatted()).await;
     }
     Ok(state)
+}
+
+/// `switch_claude_record`의 결과.
+#[derive(Debug)]
+pub struct SwitchResult {
+    pub state: ClaudeRecord,
+    /// 넘겨받은 턴 시작·종료 표시를 쓰지 못했다.
+    pub mark_error: Option<CoreError>,
+}
+
+impl SwitchResult {
+    fn of(state: ClaudeRecord, mark_error: Option<CoreError>) -> SwitchResult {
+        SwitchResult { state, mark_error }
+    }
 }
 
 /// 새로 발급한 claude 하니스 세션 id로 띄웠다(이어 열 기록이 없음, `adapter::build_args`): 그 워크스페이스 쓰기 줄에서
@@ -382,6 +427,8 @@ pub async fn adopt_claude_id(
     new_id: &str,
 ) -> Result<(), CoreError> {
     let (sid, new_id) = (sid.to_owned(), new_id.to_owned());
+    let core2 = core.clone();
+    let ws2 = ws.to_owned();
     workspace_store::mutate(core, ws, move |doc, now| {
         let meta = doc
             .sessions()
@@ -392,6 +439,9 @@ pub async fn adopt_claude_id(
         if old == new_id {
             return Ok(());
         }
+        // 숫자만 있는 옛 cursor는 떠나는 기록의 위치다(`switch_claude_record`와 같다).
+        let place = Place::of(&core2, &ws2, &sid, meta.parent_session_id.is_some());
+        pin_legacy_cursor(&place, &sid, &old)?;
         let mut prior = meta.prior_model_session_ids.unwrap_or_default();
         prior.retain(|id| *id != new_id);
         prior.push(old);

@@ -51,6 +51,33 @@ pub fn default_model(toml: &str, launch_args: &[String]) -> Option<String> {
     }
 }
 
+/// 기동 인자가 고른 프로필 이름(`--profile`/`-p`). 가릴 수 없거나 고르지 않았으면 없다.
+pub fn launch_profile_name(launch_args: &[String]) -> Option<String> {
+    match launch_profile(launch_args) {
+        LaunchProfile::Named(n) => Some(n),
+        _ => None,
+    }
+}
+
+/// 파일형 프로필(`~/.codex/<이름>.config.toml`)의 맨 위 `model`.
+pub enum FileProfileModel {
+    /// 파일에 `model`이 없다. 설정 파일의 값으로 넘어간다.
+    Unset,
+    Set(String),
+    /// 읽지 못한 모양이거나 문자열이 아닌 값이다.
+    Unknown,
+}
+
+pub fn file_profile_model(toml: &str) -> FileProfileModel {
+    match parse(toml).map(|cfg| cfg.model) {
+        Some(None) => FileProfileModel::Unset,
+        Some(Some(Val::Str(m))) => {
+            non_empty(&m).map_or(FileProfileModel::Unknown, FileProfileModel::Set)
+        }
+        _ => FileProfileModel::Unknown,
+    }
+}
+
 fn non_empty(m: &str) -> Option<String> {
     let m = m.trim();
     (!m.is_empty()).then(|| m.to_owned())
@@ -457,6 +484,25 @@ mod tests {
         assert_eq!(model(dotted, &[]).as_deref(), Some("gpt-6-mini"));
         let quoted = "profile = \"fast\"\n[profiles.\"fast\"]\n\"model\" = \"gpt-6-mini\"\n";
         assert_eq!(model(quoted, &[]).as_deref(), Some("gpt-6-mini"));
+    }
+
+    // 잡는 결함: 파일형 프로필 파일의 `model`을 문자열이 아니거나 비었는데도 모델로 읽거나, 없는 것과 모르는 것을 섞는다.
+    // 기대값 출처: TOML 값 모양(문자열만 모델 이름이 된다). 경우: 문자열, 없음, 숫자, 빈 문자열, 깨진 모양.
+    #[test]
+    fn file_profile_model_distinguishes_unset_from_unknown() {
+        let read = |t: &str| match file_profile_model(t) {
+            FileProfileModel::Set(m) => Some(Some(m)),
+            FileProfileModel::Unset => Some(None),
+            FileProfileModel::Unknown => None,
+        };
+        assert_eq!(
+            read("model = \"gpt-6-mini\"\n"),
+            Some(Some("gpt-6-mini".into()))
+        );
+        assert_eq!(read("approval_policy = \"never\"\n"), Some(None));
+        assert_eq!(read("model = 5\n"), None);
+        assert_eq!(read("model = \"\"\n"), None);
+        assert_eq!(read("model = \"a\nmodel = \"b\"\n"), None);
     }
 
     // 잡는 결함: 가릴 수 없는 프로필(없는 프로필, 설정 덮어쓰기로 바뀐 프로필, 표 밖에 적은 프로필)을 맨 위 model로 대신해

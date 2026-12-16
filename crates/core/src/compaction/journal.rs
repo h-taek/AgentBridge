@@ -53,14 +53,17 @@ impl Files {
             .filter(|_| !processed.is_empty())
             .map(|previous| self.stage(previous, processed, now))
             .transpose()?;
+        let adds_snapshot = snapshot.is_some();
         let journal = Journal {
             processed_turn_ids: processed.iter().map(|turn| turn.id.clone()).collect(),
             snapshot,
         };
         atomic_write(&self.journal, &serde_json::to_vec(&journal)?)?;
         self.apply(journal)?;
-        // Retention runs only on a new commit (spec/03 8.4). Startup recovery and journal healing never delete snapshots.
-        turns::prune_snapshots(&self.archive, keep);
+        // Retention runs only when this commit added a snapshot (spec/03 8.4 step 5). Startup recovery and journal healing never delete snapshots.
+        if adds_snapshot {
+            turns::prune_snapshots(&self.archive, keep);
+        }
         Ok(())
     }
 

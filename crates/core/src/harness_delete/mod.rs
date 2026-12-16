@@ -765,7 +765,7 @@ async fn delete_in_lane(
     }
     // 이미 받은 훅이 하니스 세션 id(claude `/clear`의 새 id, codex·agy 캡처)를 기록할 때까지 기다리고 새 훅을 막은 뒤
     // 목록을 확정한다 — 끝나며 하니스가 새로 쓴 파일(claude `<id>/`, agy annotations·implicit)과 그 사이 확정된 id까지.
-    let hold = crate::capture::hold_for_delete(core, sid).await;
+    let hold = crate::capture::hold_for_delete(core, sid).await?;
     let target = harness_target(&workspace_store::get_session(p, ws, sid)?, sid)?;
 
     // 1. 이 core가 돌리던 세션이면 잠금을 쥔 것이 우리 agy라 끝낸 뒤에 본다.
@@ -905,6 +905,7 @@ async fn finish(core: &Core, ws: Option<&str>, sid: &str) -> Result<Vec<SubRecei
                 }
                 _ => {}
             }
+            settle_cleanup_progress(core, ws, sid).await?;
             workspace_store::delete_session(core, ws, sid).await?;
             crash(core, CrashPoint::AfterMetaDelete)?;
         }
@@ -917,6 +918,49 @@ async fn finish(core: &Core, ws: Option<&str>, sid: &str) -> Result<Vec<SubRecei
         core.session_meta_changed(ws);
     }
     Ok(receipts)
+}
+
+/// 기록을 지우기 전에, 지울 세션 묶음(그 세션과 그 아래 서브) 가운데 정리 표시가 남은 서브의 남은 정리 진행 기록
+/// (`sessions/<세션 id>.cleanup.json`)을 처리한다: 영수증을 로그에 남기고 지운다. 정리 표시를 남긴 뒤 영수증을 로그에 남기기
+/// 전에 죽은 정리다. 기록이 지워지면 워크스페이스 등록 때 복구(`recover_cleanup_progress`)가 그 서브를 찾지 못해 되살리기
+/// SHA를 다시 얻을 길이 끊긴다. 처리하지 못하면 멈추고 다음에 뜰 때 다시 한다. 서브마다 그 세션 줄 안에서 한다.
+async fn settle_cleanup_progress(core: &Core, ws: &str, sid: &str) -> Result<(), CoreError> {
+    let sessions = workspace_store::list_sessions(core.paths(), ws)?;
+    let mut tree = vec![sid.to_owned()];
+    let mut i = 0;
+    while i < tree.len() {
+        for s in &sessions {
+            if s.parent_session_id.as_deref() == Some(tree[i].as_str())
+                && !tree.contains(&s.session_id)
+            {
+                tree.push(s.session_id.clone());
+            }
+        }
+        i += 1;
+    }
+    for s in sessions.iter().filter(|s| tree.contains(&s.session_id)) {
+        let (Some(name), Some(_)) = (&s.agent_name, &s.cleaned_at) else {
+            continue;
+        };
+        let progress = core
+            .paths()
+            .sessions_dir(ws)
+            .join(format!("{}.cleanup.json", s.session_id));
+        core.queues()
+            .session(&s.session_id)
+            .run(|| async { crate::subagents::cleanup::recover_leftover(name, &progress) })
+            .await?
+            .map_err(|e| {
+                CoreError::new(
+                    e.kind,
+                    format!(
+                        "서브 {name}의 남은 정리 진행 기록을 처리하지 못해 기록을 지우지 않았다. 다음에 뜰 때 이어서 한다 — {}",
+                        e.message
+                    ),
+                )
+            })?;
+    }
+    Ok(())
 }
 
 /// `trash/<id>/`를 지운다. `delete.json`은 마지막이다 — 안의 것을 지우다 멈추면 committed 기록이 남아 다음에 뜰 때 7단계를

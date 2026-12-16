@@ -634,13 +634,14 @@ async fn failed_clear_switch_does_not_reread_archived_turns() {
         );
     };
     chflags("uchg");
-    let failed = switch_claude_record(&r.core, &t, new, Some(&new_p), true).await;
+    let failed = switch_claude_record(&r.core, &t, new, Some(&new_p), true, None).await;
     chflags("nouchg");
     assert!(failed.is_err(), "기록 쓰기가 실패해야 한다: {failed:?}");
     assert_eq!(
-        switch_claude_record(&r.core, &t, new, Some(&new_p), true)
+        switch_claude_record(&r.core, &t, new, Some(&new_p), true, None)
             .await
-            .unwrap(),
+            .unwrap()
+            .state,
         ClaudeRecord::Switched
     );
     assert!(ids(&turns).is_empty(), "보관된 옛 턴을 다시 쌓았다");

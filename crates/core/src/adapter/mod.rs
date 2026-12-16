@@ -311,12 +311,12 @@ pub fn build_args(home: &HomeEnv, harness: Harness, i: &ArgsInput<'_>) -> BuiltA
                     "claude 기록이 없어 새 세션으로 띄운다"
                 );
             }
-            // 새로 띄울 때: 아직 넘어간 적 없는 세션(지금 id가 세션 id)은 그 id로 띄운다. `/clear`로 넘어간 세션은 세션 id와
-            // 지금 id를 이미 썼으므로 새 id를 발급한다. 앞의 id들은 첫 훅의 기록 전환이 `priorModelSessionIds`에 남기고,
-            // 새 기록은 cursor가 다른 기록의 위치라 처음부터 읽힌다(spec/03 10.3절).
+            // 새 세션은 세션 id로 띄운다. 이어 열 기록이 없어 새로 띄울 때는 지금 id가 세션 id여도(`/clear` 뒤 `/resume`으로
+            // 돌아온 기록, 지워진 기록) 이미 쓴 id일 수 있어 새 id를 발급한다(spec/03 7.2절). 띄운 직후 그 id를 적고
+            // (`transcript::adopt_claude_id`), 새 기록은 cursor가 다른 기록의 위치라 처음부터 읽힌다(spec/03 10.3절).
             let fresh_id = if resumable {
                 None
-            } else if claude_id == req.session_id {
+            } else if !req.resume && claude_id == req.session_id {
                 Some(req.session_id.clone())
             } else {
                 let id = uuid::Uuid::new_v4().to_string();

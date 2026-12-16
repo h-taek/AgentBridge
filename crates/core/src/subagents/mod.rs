@@ -717,9 +717,24 @@ fn settings_default_model(
         Harness::Claude => json_model(home.claude_dir().join("settings.json")),
         Harness::Agy => json_model(home.gemini_dir().join("antigravity-cli/settings.json")),
         Harness::Codex => {
-            let toml = std::fs::read_to_string(home.codex_dir().join("config.toml")).ok()?;
             // 실제 기동에 넘기는 인자만 본다(금지 인자는 기동 때 빠진다).
             let kept = crate::launch_args::filter_launch_args(h, launch_args).kept;
+            // `--profile <이름>`은 `~/.codex/<이름>.config.toml`(파일형 프로필)에도 적용된다. 그 파일의 `model`이 가장 앞선다
+            // (그다음 `[profiles.<이름>]`, 맨 위 `model`). 우선순위는 근거 없이 고른 순서다(research/01 3절은 파일이 적용된다는 것까지).
+            if let Some(name) = codex_config::launch_profile_name(&kept)
+                .filter(|n| !n.is_empty() && !n.contains(['/', '\\']) && n != "..")
+            {
+                let file = home.codex_dir().join(format!("{name}.config.toml"));
+                if let Ok(text) = std::fs::read_to_string(file) {
+                    match codex_config::file_profile_model(&text) {
+                        codex_config::FileProfileModel::Set(m) => return Some(m),
+                        codex_config::FileProfileModel::Unknown => return None,
+                        codex_config::FileProfileModel::Unset => {}
+                    }
+                }
+            }
+            let toml =
+                std::fs::read_to_string(home.codex_dir().join("config.toml")).unwrap_or_default();
             codex_config::default_model(&toml, &kept)
         }
     }
@@ -1631,5 +1646,43 @@ mod tests {
         assert_eq!(codex(&["--profile", "slow"]).as_deref(), Some("gpt-6-pro"));
         // 금지 인자(`-c model=…`)는 기동 때 빠지므로 기본 모델을 바꾸지 못한다.
         assert_eq!(codex(&["-c", "model=\"x\""]).as_deref(), Some("gpt-6-mini"));
+    }
+
+    // 잡는 결함: `--profile <이름>`이 적용하는 파일형 프로필(`~/.codex/<이름>.config.toml`)의 `model`을 안 읽어, config.toml에 모델이
+    // 없거나 다르면 기본 모델을 모르는 것으로(또는 틀리게) 처리해 effort가 `high`로 폴백한다.
+    // 기대값 출처: research/01 3절 codex 0.177.1(파일형 프로필이 `--profile`에 적용됨) + 라운드 2 재검토 G2-1. 우선순위(파일 > `[profiles.<이름>]` > 맨 위)는 근거 없이 고른 순서다.
+    // 경우: 파일에만 model / 셋 다 있음 / 파일에 model이 없음 / 파일이 없음 / 프로필을 안 고름 / 경로가 섞인 이름.
+    #[test]
+    fn file_profile_model_applies_to_the_named_launch_profile() {
+        let d = tempfile::tempdir().unwrap();
+        let home = crate::paths::HomeEnv::isolated(d.path());
+        let write = |rel: &str, body: &str| {
+            let p = d.path().join(rel);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, body).unwrap();
+        };
+        let args = |a: &[&str]| a.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
+        let codex = |a: &[&str]| settings_default_model(&home, Codex, &args(a));
+
+        // 파일에만 model: config.toml이 아예 없어도 읽는다.
+        write(".codex/fast.config.toml", "model = \"gpt-6-mini\"\n");
+        assert_eq!(codex(&["--profile", "fast"]).as_deref(), Some("gpt-6-mini"));
+        assert_eq!(codex(&["-p", "fast"]).as_deref(), Some("gpt-6-mini"));
+        // 프로필을 안 고르면 파일은 적용되지 않는다.
+        assert_eq!(codex(&[]), None);
+        // 셋 다 있으면 파일이 이긴다.
+        write(
+            ".codex/config.toml",
+            "model = \"top\"\n[profiles.fast]\nmodel = \"in-table\"\n",
+        );
+        assert_eq!(codex(&["-p", "fast"]).as_deref(), Some("gpt-6-mini"));
+        // 파일에 model이 없으면 표, 맨 위 순서로 넘어간다.
+        write(".codex/fast.config.toml", "approval_policy = \"never\"\n");
+        assert_eq!(codex(&["-p", "fast"]).as_deref(), Some("in-table"));
+        // 파일이 없으면 기존 동작.
+        assert_eq!(codex(&["-p", "other"]), None);
+        // 경로가 섞인 이름은 파일로 읽지 않는다.
+        write("escape.config.toml", "model = \"escaped\"\n");
+        assert_eq!(codex(&["-p", "../escape"]), None);
     }
 }

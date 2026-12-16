@@ -15,7 +15,8 @@
 //! - 삭제와의 경계(`hold_for_delete`): 처리 중인 훅을 세션마다 센다. 삭제는 세션을 끝낸 뒤 지울 목록을 확정하기 전에 새 훅을
 //!   막고 처리 중인 훅이 다 끝나기를 기다린다. 그래서 이미 받은 훅의 하니스 세션 id(claude `/clear`의 새 id, codex·agy
 //!   캡처)가 목록에 들고, 그 뒤 온 훅은 삭제 중인 세션을 고치지 않는다. 훅 처리는 세션 줄을 잡지 않으므로 삭제가 세션 줄을
-//!   쥔 채 기다려도 막히지 않는다.
+//!   쥔 채 기다려도 막히지 않는다. 기다림에는 시한(`DELETE_HOOK_WAIT`)이 있다.
+//! - claude 훅의 지금 id 비교와 턴 시작·종료 표시 쓰기는 같은 워크스페이스 쓰기 줄 안에서 한다(`switch_claude_record`).
 //! - 훅이 알려 준 하니스 세션 id는 `cli_dispatch::valid_session_id` 형식일 때만 받는다(하니스 폴더의 경로 조각으로 쓰인다).
 //! - 쓸 수 없는 신호(transcript 경로 없음)와 표시 쓰기 실패는 추측하지 않고 `hook-error.json`과 훅 상태(`Runtime`)에 사유를
 //!   남긴다(spec/03 8.1·10.3절).
@@ -227,9 +228,13 @@ impl Drop for DeleteHold {
     }
 }
 
+/// 삭제가 처리 중인 훅을 기다리는 시한. 넘으면 지울 목록을 확정하기 전에 삭제를 실패로 끝낸다(아직 아무것도 옮기지 않았다).
+pub const DELETE_HOOK_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
+
 /// 그 세션의 새 훅을 막고, 이미 받은 훅의 처리가 다 끝날 때까지 기다린다(spec/03 7.6절 3단계 '그 사이 확정된 하니스 세션
-/// id까지 모은다'). 세션 줄 안에서 부른다. 훅 처리는 세션 줄을 잡지 않아 기다림이 막히지 않는다.
-pub(crate) async fn hold_for_delete(core: &Core, sid: &str) -> DeleteHold {
+/// id까지 모은다'). 세션 줄 안에서 부른다. 훅 처리는 세션 줄을 잡지 않아 기다림이 막히지 않는다. 막는 순간 해제 가드를
+/// 만들어, 기다리다 취소되거나 시한(`DELETE_HOOK_WAIT`)을 넘겨 실패해도 그 세션의 훅을 다시 받는다.
+pub(crate) async fn hold_for_delete(core: &Core, sid: &str) -> Result<DeleteHold, CoreError> {
     let gate = gate(core);
     gate.sessions
         .lock()
@@ -237,25 +242,36 @@ pub(crate) async fn hold_for_delete(core: &Core, sid: &str) -> DeleteHold {
         .entry(sid.to_owned())
         .or_default()
         .deleting = true;
-    loop {
-        let changed = gate.changed.notified();
-        tokio::pin!(changed);
-        changed.as_mut().enable();
-        let busy = gate
-            .sessions
-            .lock()
-            .expect("gate")
-            .get(sid)
-            .is_some_and(|e| e.inflight > 0);
-        if !busy {
-            break;
-        }
-        changed.await;
-    }
-    DeleteHold {
-        gate,
+    let hold = DeleteHold {
+        gate: gate.clone(),
         sid: sid.to_owned(),
-    }
+    };
+    let drained = async {
+        loop {
+            let changed = gate.changed.notified();
+            tokio::pin!(changed);
+            changed.as_mut().enable();
+            let busy = gate
+                .sessions
+                .lock()
+                .expect("gate")
+                .get(sid)
+                .is_some_and(|e| e.inflight > 0);
+            if !busy {
+                break;
+            }
+            changed.await;
+        }
+    };
+    tokio::time::timeout(DELETE_HOOK_WAIT, drained)
+        .await
+        .map_err(|_| {
+            CoreError::failed(format!(
+                "처리 중인 훅이 {}초 안에 끝나지 않아 지우지 않았다",
+                DELETE_HOOK_WAIT.as_secs()
+            ))
+        })?;
+    Ok(hold)
 }
 
 /// 훅 이벤트 하나. 응답은 늘 맥락 없는 기본 응답이다(spec/03 10.3절).
@@ -363,38 +379,86 @@ pub(crate) async fn process(
         pause.release.notified().await;
     }
 
-    // claude 기록 전환(`/clear`). 하니스 내장 서브에이전트의 신호는 보지 않는다.
+    let paths = core.paths();
+    // 턴 시작·종료 표시. 하니스 내장 서브에이전트의 종료는 부모 턴이 아니다(agy는 `agent_id`가 없다).
+    let sub_stop = is_stop && agent != Harness::Agy && text(&payload, "agent_id").is_some();
+    let mark = if is_start {
+        let body = json!({
+            "agent": agent,
+            "event": event,
+            "sessionId": match agent {
+                Harness::Claude => text(&payload, "session_id"),
+                _ => stdin_session_id(agent, &payload),
+            }
+            .unwrap_or_default(),
+            "at": now_ms(),
+        });
+        Some((paths.turn_start_json(&ws, &sid), body))
+    } else if is_stop && !sub_stop {
+        Some((
+            paths.turn_signal_json(&ws, &sid),
+            turn_signal_json(agent, event, &payload, now_ms()),
+        ))
+    } else {
+        None
+    };
+    let mark_failed = |e: CoreError| {
+        let what = if is_start {
+            "턴 시작 표시 쓰기 실패"
+        } else {
+            "턴 종료 신호 쓰기 실패"
+        };
+        fail(
+            core,
+            &ws,
+            &sid,
+            agent,
+            event,
+            &format!("{what} — {}", e.message),
+        );
+    };
+    let mut mark_written = false;
+
+    // claude 기록 전환(`/clear`). 하니스 내장 서브에이전트의 신호는 보지 않는다. 지금 id와의 비교와 턴 표시 쓰기는 같은
+    // 쓰기 줄 안에서 한다(줄 밖에서 읽은 메타로 견주면, 그 사이 다른 기록으로 넘어간 뒤의 늦은 옛 신호가 표시를 덮는다).
     if agent == Harness::Claude
         && text(&payload, "agent_id").is_none()
         && let Some(id) = text(&payload, "session_id").filter(|id| workspace_store::is_uuid(id))
-        && Some(id.as_str()) != Some(meta.model_session_id.as_deref().unwrap_or(&sid))
+        && (mark.is_some()
+            || Some(id.as_str()) != Some(meta.model_session_id.as_deref().unwrap_or(&sid)))
     {
         let new_transcript = text(&payload, "transcript_path").map(PathBuf::from);
+        let mark_bytes = mark.as_ref().map(|(p, b)| (p.as_path(), b.to_string()));
         match crate::transcript::switch_claude_record(
             core,
             &target,
             &id,
             new_transcript.as_deref(),
             is_start,
+            mark_bytes.as_ref().map(|(p, b)| (*p, b.as_bytes())),
         )
         .await
         {
             // 넘어가기 전 기록의 턴 시작이 아닌 늦은 신호: 지금 id·턴 표시·턴 기록을 그대로 둔다.
-            Ok(ClaudeRecord::Stale) => {
+            Ok(r) if r.state == ClaudeRecord::Stale => {
                 tracing::info!(
                     session = sid,
                     "넘어가기 전 claude 기록({id})의 늦은 신호라 버린다"
                 );
                 return out;
             }
-            Ok(state) => {
-                if state == ClaudeRecord::Switched {
+            Ok(r) => {
+                if r.state == ClaudeRecord::Switched {
                     core.session_meta_changed(&ws);
                 }
                 if let Some(l) = &live {
                     *l.model_session_id.lock().expect("msid") = Some(id.clone());
                 }
                 target.model_session_id = Some(id);
+                mark_written = true;
+                if let Some(e) = r.mark_error {
+                    mark_failed(e);
+                }
             }
             // 넘어가지 못한 채 새 기록을 옛 읽기 위치로 읽지 않는다. 다음 신호가 전환을 다시 한다.
             Err(e) => {
@@ -413,48 +477,24 @@ pub(crate) async fn process(
     if !is_start && !is_stop {
         return out;
     }
-    let paths = core.paths();
+    if !mark_written
+        && let Some((path, body)) = &mark
+        && let Err(e) = write_json(path.clone(), body)
+    {
+        mark_failed(e);
+    }
 
     if is_start {
-        let body = json!({
-            "agent": agent,
-            "event": event,
-            "sessionId": match agent {
-                Harness::Claude => text(&payload, "session_id"),
-                _ => stdin_session_id(agent, &payload),
-            }
-            .unwrap_or_default(),
-            "at": now_ms(),
-        });
-        if let Err(e) = write_json(paths.turn_start_json(&ws, &sid), &body) {
-            fail(
-                core,
-                &ws,
-                &sid,
-                agent,
-                event,
-                &format!("턴 시작 표시 쓰기 실패 — {}", e.message),
-            );
-        }
         if let Err(e) = core.turn_events().turn_started(core.clone(), target).await {
             fail(core, &ws, &sid, agent, event, &e.message);
         }
     } else {
-        // 하니스 내장 서브에이전트의 종료는 부모 턴이 아니다.
-        if agent != Harness::Agy && text(&payload, "agent_id").is_some() {
+        if sub_stop {
             return out;
         }
-        let body = turn_signal_json(agent, event, &payload, now_ms());
-        if let Err(e) = write_json(paths.turn_signal_json(&ws, &sid), &body) {
-            fail(
-                core,
-                &ws,
-                &sid,
-                agent,
-                event,
-                &format!("턴 종료 신호 쓰기 실패 — {}", e.message),
-            );
-        }
+        let Some((_, body)) = &mark else {
+            return out;
+        };
         let signal = TurnSignal {
             event: event.to_owned(),
             transcript_path: body
