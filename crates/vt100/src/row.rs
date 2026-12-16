@@ -428,3 +428,15 @@ impl Row {
         (prev_pos, prev_attrs)
     }
 }
+
+// AgentBridge 추가(원본 0.16.2에 없음): `Grid::set_size`가 폭을 줄인 뒤 부른다.
+impl Row {
+    /// 끝 칸이 짝(뒤 절반)을 잃은 전각 글자의 앞 절반이면 비운다(속성은 남긴다).
+    pub(crate) fn clear_cut_wide(&mut self) {
+        if let Some(last) = self.cells.last_mut() {
+            if last.is_wide() {
+                last.clear(*last.attrs());
+            }
+        }
+    }
+}

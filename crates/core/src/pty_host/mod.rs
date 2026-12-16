@@ -23,7 +23,7 @@ use std::io::Write as _;
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant, SystemTime};
 
 use portable_pty::{CommandBuilder, MasterPty, PtySize};
@@ -109,7 +109,7 @@ struct Finish {
 
 impl Shared {
     fn deliver(&self, data: Vec<u8>) {
-        let mut s = self.out.lock().expect("pty out");
+        let mut s = self.out_state();
         s.seq += 1;
         let chunk = OutputChunk { seq: s.seq, data };
         if let Some(f) = s.replay.as_mut()
@@ -151,10 +151,16 @@ impl Shared {
         }
     }
 
+    /// 출력 쪽 상태. 읽기 스레드가 가상 터미널 안에서 패닉해 잠금이 오염돼도 다른 호출과 출력 끝 알림이 이어서 패닉하지 않게
+    /// 오염을 무시하고 연다.
+    fn out_state(&self) -> MutexGuard<'_, OutState> {
+        self.out.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
     /// 읽기 스레드가 끝날 때: 구독을 닫고 종료 알림의 한 조건을 채운다.
     fn output_ended(&self) {
         {
-            let mut s = self.out.lock().expect("pty out");
+            let mut s = self.out_state();
             s.closed = true;
             // 보내는 쪽을 버리면 받는 쪽은 남은 것을 다 받은 뒤 `Closed`를 받는다.
             s.subscribers.clear();
@@ -170,7 +176,7 @@ impl Shared {
     /// 종료 알림은 자식을 회수했고 출력 읽기도 끝나(구독자에게 마지막 덩어리가 들어가고 구독이 닫힌 뒤) 둘 다일 때 낸다.
     /// 그래야 `wait` 뒤의 `close_replay`·`session.exit`가 마지막 출력보다 앞서지 않는다.
     fn finish(&self, update: impl FnOnce(&mut Finish)) {
-        let mut f = self.finish.lock().expect("pty finish");
+        let mut f = self.finish.lock().unwrap_or_else(PoisonError::into_inner);
         update(&mut f);
         if let (Some(code), true) = (f.code, f.output_done) {
             self.exit_tx.send_replace(Some(ExitInfo { code }));
@@ -293,8 +299,7 @@ impl PtyProcess {
             if let Err(e) = std::thread::Builder::new()
                 .name(format!("pty-read-{pid}"))
                 .spawn(move || {
-                    pump(&read_fd, &reader.exited, &stop, |data| reader.deliver(data));
-                    reader.output_ended();
+                    read_output(&read_fd, &reader, &stop, |data| reader.deliver(data));
                 })
             {
                 shared.signal(libc::SIGKILL);
@@ -367,7 +372,7 @@ impl PtyHandle for PtyProcess {
             })
             .map_err(|e| CoreError::failed(format!("PTY 크기를 바꾸지 못했다: {e}")))?;
         {
-            let mut s = self.shared.out.lock().expect("pty out");
+            let mut s = self.shared.out_state();
             s.term.resize(cols, rows);
             s.size = (cols, rows);
         }
@@ -378,11 +383,11 @@ impl PtyHandle for PtyProcess {
     }
 
     fn size(&self) -> (u16, u16) {
-        self.shared.out.lock().expect("pty out").size
+        self.shared.out_state().size
     }
 
     fn snapshot(&self) -> PtySnapshot {
-        let s = self.shared.out.lock().expect("pty out");
+        let s = self.shared.out_state();
         PtySnapshot {
             seq: s.seq,
             data: s.term.snapshot(),
@@ -390,7 +395,7 @@ impl PtyHandle for PtyProcess {
     }
 
     fn subscribe(&self, from_seq: u64) -> Result<OutputSubscription, CoreError> {
-        let mut s = self.shared.out.lock().expect("pty out");
+        let mut s = self.shared.out_state();
         if from_seq > s.seq {
             return Err(CoreError::invalid(format!(
                 "아직 없는 seq다: {from_seq} > {}",
@@ -417,7 +422,7 @@ impl PtyHandle for PtyProcess {
     }
 
     fn close_replay(&self) -> BoxFuture<'static, Result<(), CoreError>> {
-        let file = self.shared.out.lock().expect("pty out").replay.take();
+        let file = self.shared.out_state().replay.take();
         let result = match file {
             Some(f) => f
                 .sync_data()
@@ -449,11 +454,11 @@ impl PtyHandle for PtyProcess {
     }
 
     fn screen_text(&self) -> String {
-        self.shared.out.lock().expect("pty out").term.text()
+        self.shared.out_state().term.text()
     }
 
     fn last_output_at(&self) -> Option<SystemTime> {
-        self.shared.out.lock().expect("pty out").last_output_at
+        self.shared.out_state().last_output_at
     }
 }
 
@@ -635,6 +640,18 @@ fn pump(fd: &OwnedFd, exited: &AtomicBool, stop: &AtomicBool, mut sink: impl FnM
     if let Some(rest) = chunker.take_pending() {
         sink(rest);
     }
+}
+
+/// 읽기 스레드 본체: 출력을 다 읽고 나면 출력 끝을 알린다. 패닉으로 풀려도 알린다 — 안 그러면 `wait`가 영영 풀리지 않는다.
+fn read_output(fd: &OwnedFd, shared: &Shared, stop: &AtomicBool, deliver: impl FnMut(Vec<u8>)) {
+    struct EndGuard<'a>(&'a Shared);
+    impl Drop for EndGuard<'_> {
+        fn drop(&mut self) {
+            self.0.output_ended();
+        }
+    }
+    let _end = EndGuard(shared);
+    pump(fd, &shared.exited, stop, deliver);
 }
 
 /// 읽을 것이 있거나 끊겼으면 참, 시간이 다 되면 거짓.
@@ -826,5 +843,37 @@ mod tests {
             Ok(SubscriptionEvent::Closed),
             "wait가 풀린 때 구독은 이미 닫혔다"
         );
+    }
+
+    // 잡는 결함: 읽기 스레드가 패닉하거나 비정상으로 끝나면 출력 끝이 알려지지 않아, 자식이 회수돼도 `wait`가 영영 풀리지
+    //   않는다(세션 정리·core 종료가 멈춤, 재검토 3-1 #1).
+    // 기존 시험이 못 잡는 이유: `wait_resolves_only_after_output_ends`는 읽기가 정상으로 끝나는 길만 본다.
+    // 기대값 출처: 재검토 지시(읽기가 비정상으로 끝나도 출력 종료 상태가 전달된다).
+    // 경우: 덩어리를 넘기다 패닉.
+    #[tokio::test]
+    async fn wait_resolves_even_if_reader_panics() {
+        let shared = Arc::new(Shared::new(-1, 20, 5, None));
+        let wait = shared.wait_exit();
+        let mut fds = [0; 2];
+        // SAFETY: fds는 두 칸짜리 배열이다.
+        assert_eq!(unsafe { libc::pipe(fds.as_mut_ptr()) }, 0);
+        // SAFETY: 방금 만든 fd라 다른 주인이 없다.
+        let (r, w) = unsafe { (OwnedFd::from_raw_fd(fds[0]), OwnedFd::from_raw_fd(fds[1])) };
+        write_all_fd(w.as_raw_fd(), b"x").unwrap();
+        let reader = shared.clone();
+        let t = std::thread::spawn(move || {
+            let stop = AtomicBool::new(false);
+            read_output(&r, &reader, &stop, |_| {
+                panic!("가상 터미널이 패닉했다고 친다")
+            });
+        });
+        assert!(t.join().is_err(), "읽기 스레드가 패닉해야 한다");
+
+        shared.child_reaped(0);
+        let exit = tokio::time::timeout(Duration::from_secs(1), wait)
+            .await
+            .expect("읽기 스레드가 패닉한 뒤 wait가 풀리지 않는다");
+        assert_eq!(exit.code, 0);
+        drop(w);
     }
 }

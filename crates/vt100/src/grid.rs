@@ -75,6 +75,9 @@ impl Grid {
         self.size = size;
         for row in &mut self.rows {
             row.resize(size.cols, crate::Cell::new());
+            // AgentBridge 수정(원본 0.16.2에 없음): 폭을 줄여 끝 칸에 전각 글자의 앞 절반만 남으면 그 칸에 다시 그리거나
+            // 지울 때 잘린 뒤 칸을 찾다 패닉한다. `Row::truncate`처럼 그 칸을 비운다.
+            row.clear_cut_wide();
         }
         self.rows.resize(usize::from(size.rows), self.new_row());
 
