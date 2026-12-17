@@ -304,3 +304,16 @@ describe('file rename follows open editor tabs', () => {
     expect(A.findWorkspace(s, '/ws/a')!.groups[A.findWorkspace(s, '/ws/a')!.focusGroupId].tabs[0].title).toBe('z.ts');
   });
 });
+
+// 잡는 결함: 컨텍스트·메모리·설정을 닫으면 보던 화면으로 돌아가야 한다(spec/02 6.5절). 전체 화면끼리 옮겨 다녀도 처음 보던 화면을 기억하고,
+// 그 사이 워크스페이스가 다 닫혔으면 새 세션 화면으로 간다.
+describe('closing a full screen', () => {
+  it('returns to the screen it was opened from, and falls back to the new session screen once no workspace is open', () => {
+    let s = A.openWorkspace(initialState(), '/ws/a');
+    s = A.openContext(s, '/ws/a', { kind: 'summary' });
+    s = A.setCenter(s, 'memory');
+    expect(A.closeScreen(s).center).toBe('tabs');
+    s = A.closeWorkspace(A.setCenter(s, 'context'), '/ws/a');
+    expect(A.closeScreen(s).center).toBe('new-session');
+  });
+});

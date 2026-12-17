@@ -51,6 +51,8 @@ export const dropTab = (tabId: string, groupId: string, zone: 'center' | 'right'
   apply((s) => A.dropTab(s, tabId, groupId, zone));
 export const resizeLayout = (path: string, at: number[], sizes: number[]) => apply((s) => A.resizeLayout(s, path, at, sizes));
 export const setCenter = (center: Center) => apply((s) => A.setCenter(s, center));
+/** 전체 화면을 닫고 직전 화면으로 돌아간다(A.closeScreen). 메모리·설정 화면도 이것을 쓴다. */
+export const closeScreen = () => apply((s) => A.closeScreen(s));
 /** 패널 폭을 창 폭에 맞춘다(가운데 최소 400, A.fitPanels). */
 const fit = (s: AppState, dragging?: 'left' | 'right') => A.fitPanels(s, window.innerWidth, dragging);
 export const setRightPanel = (patch: Partial<AppState['rightPanel']>) => apply((s) => fit(A.setRightPanel(s, patch)));

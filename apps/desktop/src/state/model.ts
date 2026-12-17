@@ -55,6 +55,8 @@ export interface AppState {
   focusPath: string | null;
   sideBySide: [string, string] | null;
   center: Center;
+  /** 전체 화면(컨텍스트·메모리·설정)에 들어가기 전 화면. 닫을 때 돌아갈 곳이다(closeScreen). 전체 화면끼리 옮겨도 처음 값을 유지한다. */
+  returnCenter: Center | null;
   /** 컨텍스트 화면이 열 문서. */
   contextTarget: ContextDoc | null;
   newSessionDraft: NewSessionDraft | null;
@@ -85,6 +87,7 @@ export function initialState(): AppState {
     focusPath: null,
     sideBySide: null,
     center: 'new-session',
+    returnCenter: null,
     contextTarget: null,
     newSessionDraft: null,
     newSessionFolder: null,
