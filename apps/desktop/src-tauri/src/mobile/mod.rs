@@ -59,74 +59,165 @@ pub struct Mobile {
     data_root: std::sync::OnceLock<std::path::PathBuf>,
 }
 
-/// 이 앱이 켠 시뮬레이터(UDID)와 에뮬레이터(AVD 이름).
-#[derive(Default)]
-struct Owned {
-    ios: std::sync::Mutex<std::collections::BTreeSet<String>>,
-    /// AVD 이름 → 앱이 띄운 에뮬레이터 프로세스 번호(`adb::Pid`). 띄우는 순간부터 적는다.
-    avds: std::sync::Mutex<std::collections::BTreeMap<String, adb::Pid>>,
+/// 시뮬레이터 하나의 켜기 상태.
+enum Ios {
+    /// 켜는 호출이 아직 안 끝났다. 끝나면 우리가 켰는지(`true`)가 실린다 — 이미 켜져 있던(사용자의) 시뮬레이터는 `false`다.
+    Booting(watch::Sender<Option<bool>>),
+    /// 우리가 켰다.
+    Ours,
 }
+
+#[derive(Default)]
+struct OwnedInner {
+    /// 앱을 끝내는 중이다. 그 뒤로는 새 기동을 받지 않는다.
+    closing: bool,
+    ios: std::collections::BTreeMap<String, Ios>,
+    /// 앱이 띄운 에뮬레이터 인스턴스(우리 자식 프로세스와 시리얼). AVD 이름이 아니라 이 인스턴스가 소유 단위다.
+    avds: Vec<Arc<adb::Instance>>,
+}
+
+/// 앱을 끝낼 때 꺼야 할 것.
+struct Closing {
+    /// 우리가 켠 것(끝낼 때 끈다).
+    ios: Vec<String>,
+    /// 켜는 호출이 아직 안 끝난 것. 결과를 기다려 우리가 켰으면 끈다.
+    ios_booting: Vec<(String, watch::Receiver<Option<bool>>)>,
+    avds: Vec<Arc<adb::Instance>>,
+}
+
+/// 이 앱이 켠 시뮬레이터(UDID)와 에뮬레이터 인스턴스. 앱을 끝낼 때 이것만 끈다(사용자가 켠 기기는 둔다).
+#[derive(Default)]
+struct Owned(std::sync::Mutex<OwnedInner>);
 
 impl Owned {
-    fn ios_booting(&self, udid: &str) {
-        self.ios.lock().unwrap().insert(udid.to_string());
+    fn closing_error() -> AppError {
+        AppError::new(UNAVAILABLE, "앱이 끝나는 중이라 기기를 켜지 않는다")
     }
 
-    fn ios_forget(&self, udid: &str) {
-        self.ios.lock().unwrap().remove(udid);
+    /// 새 기동을 받을 수 있는가(앱을 끝내는 중이 아닌가).
+    fn ensure_open(&self) -> AppResult<()> {
+        if self.0.lock().unwrap().closing {
+            return Err(Self::closing_error());
+        }
+        Ok(())
     }
 
-    /// 에뮬레이터를 띄우기 전에 적고, 프로세스 번호를 적을 칸을 돌려준다.
-    fn avd_booting(&self, avd: &str) -> adb::Pid {
-        let pid = adb::Pid::default();
-        self.avds
-            .lock()
-            .unwrap()
-            .insert(avd.to_string(), pid.clone());
-        pid
+    /// 시뮬레이터를 켜기 시작한다. 결과가 정해지기 전에는 '켜는 중'으로만 둔다.
+    fn ios_begin(&self, udid: &str) -> AppResult<()> {
+        let mut inner = self.0.lock().unwrap();
+        if inner.closing {
+            return Err(Self::closing_error());
+        }
+        let (tx, _) = watch::channel(None);
+        inner.ios.insert(udid.to_string(), Ios::Booting(tx));
+        Ok(())
     }
 
-    fn avd_forget(&self, avd: &str) {
-        self.avds.lock().unwrap().remove(avd);
+    /// 켜는 호출이 끝났다. 우리가 켰으면 우리 것으로, 아니면 기록을 지운다.
+    fn ios_done(&self, udid: &str, ours: bool) {
+        let mut inner = self.0.lock().unwrap();
+        if let Some(Ios::Booting(tx)) = inner.ios.get(udid) {
+            tx.send_replace(Some(ours));
+        }
+        if ours {
+            inner.ios.insert(udid.to_string(), Ios::Ours);
+        } else {
+            inner.ios.remove(udid);
+        }
     }
 
-    fn take(&self) -> (Vec<String>, Vec<(String, adb::Pid)>) {
-        let ios = std::mem::take(&mut *self.ios.lock().unwrap());
-        let avds = std::mem::take(&mut *self.avds.lock().unwrap());
-        (ios.into_iter().collect(), avds.into_iter().collect())
+    /// 에뮬레이터를 띄운 직후 알린다. 앱을 끝내는 중이면 받지 않는다(`false` — 부른 쪽이 방금 띄운 것을 끈다).
+    fn avd_register(&self, instance: Arc<adb::Instance>) -> bool {
+        let mut inner = self.0.lock().unwrap();
+        if inner.closing {
+            return false;
+        }
+        inner.avds.retain(|i| !Arc::ptr_eq(i, &instance));
+        inner.avds.push(instance);
+        true
+    }
+
+    /// 앱을 끝내기 시작한다: 새 기동을 막고 끌 것을 가져간다.
+    fn close(&self) -> Closing {
+        let mut inner = self.0.lock().unwrap();
+        inner.closing = true;
+        let mut ios = Vec::new();
+        let mut ios_booting = Vec::new();
+        inner.ios.retain(|udid, state| match state {
+            Ios::Ours => {
+                ios.push(udid.clone());
+                false
+            }
+            Ios::Booting(tx) => {
+                ios_booting.push((udid.clone(), tx.subscribe()));
+                true
+            }
+        });
+        Closing {
+            ios,
+            ios_booting,
+            avds: std::mem::take(&mut inner.avds),
+        }
     }
 }
 
-/// 시뮬레이터를 켠다. 켜는 호출이 끝나기 전에 앱이 켜는 중이라고 적어, 그사이 앱을 끝내도 끈다. 이미 켜져 있었거나(사용자의 것) 실패했으면 도로 지운다.
+/// 시뮬레이터를 켠다. 켜는 호출이 끝나기 전에 앱이 켜는 중이라고 적는다(그사이 앱을 끝내면 결과를 기다려 우리가 켰으면 끈다). 이미 켜져 있었거나
+/// (사용자의 것) 실패했으면 우리 것이 아니다.
 async fn boot_simulator(
     owned: &Owned,
     udid: &str,
     boot: impl std::future::Future<Output = AppResult<bool>>,
 ) -> AppResult<()> {
-    owned.ios_booting(udid);
+    owned.ios_begin(udid)?;
     match boot.await {
-        Ok(true) => Ok(()),
-        Ok(false) => {
-            owned.ios_forget(udid);
+        Ok(ours) => {
+            owned.ios_done(udid, ours);
             Ok(())
         }
         Err(e) => {
-            owned.ios_forget(udid);
+            owned.ios_done(udid, false);
             Err(e)
         }
     }
 }
 
-/// 앱이 켠 기기를 끈다. 시한 안에 못 끝난 것은 그대로 둔다.
+/// 앱이 켠 기기를 끈다. 시한 안에 못 끝난 것은 그대로 둔다. 끝내기 시작하면 새 기동은 거절되고, 켜는 중인 시뮬레이터는 결과를 기다린다.
 async fn shut_down_owned(mobile: &Mobile) {
-    let (ios, avds) = mobile.owned.take();
-    if ios.is_empty() && avds.is_empty() {
+    let closing = mobile.owned.close();
+    shut_down(closing, |udid: String| async move {
+        ios_only(simctl::shutdown(&udid)).await
+    })
+    .await;
+}
+
+async fn shut_down<F, Fut>(closing: Closing, shutdown_ios: F)
+where
+    F: Fn(String) -> Fut,
+    Fut: std::future::Future<Output = AppResult<()>>,
+{
+    let Closing {
+        ios,
+        ios_booting,
+        avds,
+    } = closing;
+    if ios.is_empty() && ios_booting.is_empty() && avds.is_empty() {
         return;
     }
     let work = async {
         let simulators = async {
             for udid in &ios {
-                if let Err(e) = ios_only(simctl::shutdown(udid)).await {
+                if let Err(e) = shutdown_ios(udid.clone()).await {
+                    tracing::warn!("시뮬레이터 {udid}를 끄지 못했다: {e}");
+                }
+            }
+            for (udid, mut result) in ios_booting {
+                // 켜는 호출이 끝나길 기다린다. 우리가 켠 경우에만 끈다(이미 켜져 있던 것은 사용자의 것이다).
+                if result
+                    .wait_for(Option::is_some)
+                    .await
+                    .is_ok_and(|r| *r == Some(true))
+                    && let Err(e) = shutdown_ios(udid.clone()).await
+                {
                     tracing::warn!("시뮬레이터 {udid}를 끄지 못했다: {e}");
                 }
             }
@@ -137,6 +228,10 @@ async fn shut_down_owned(mobile: &Mobile) {
             }
             if let Some(sdk) = adb::find_sdk().await {
                 adb::kill_emulators(&sdk, &avds).await;
+            } else {
+                for instance in &avds {
+                    instance.terminate().await;
+                }
             }
         };
         tokio::join!(simulators, emulators);
@@ -279,13 +374,12 @@ async fn mobile_boot(state: State<'_, Mobile>, device: DeviceRef) -> AppResult<(
             {
                 return Ok(());
             }
-            // 띄우기 전에 적는다: 부팅이 adb에 붙기 전에 앱을 끝내도 그 프로세스를 끌 수 있다. 실패했으면 도로 지운다.
-            let pid = state.owned.avd_booting(&device.id);
-            let result = adb::boot_avd(&sdk, &device.id, &state.booting, &pid).await;
-            if result.is_err() {
-                state.owned.avd_forget(&device.id);
-            }
-            result
+            // 끝나는 중이면 거절한다. 띄운 직후 인스턴스를 알려, 부팅이 adb에 붙기 전에 앱을 끝내도 그 프로세스를 끌 수 있다.
+            state.owned.ensure_open()?;
+            adb::boot_avd(&sdk, &device.id, &state.booting, &|instance| {
+                state.owned.avd_register(instance)
+            })
+            .await
         }
     }
 }
@@ -472,29 +566,61 @@ async fn connect(
 mod tests {
     use super::*;
 
-    // 잡는 결함: 시뮬레이터 소유 기록이 켜는 호출이 끝난 뒤에야 생겨 그사이 앱을 끝내면 앱이 켠 시뮬레이터가 남는다. 이미 켜져 있던
-    // (사용자의) 시뮬레이터나 켜기에 실패한 것은 기록에 남으면 안 된다.
+    // 잡는 결함: 시뮬레이터 소유가 켜는 호출이 끝난 뒤에야 생기거나(그사이 앱을 끝내면 놓친다), 이미 켜져 있던(사용자의) 시뮬레이터를
+    // 결과가 정해지기 전에 우리 것으로 보고 끈다. 끝내는 중에는 새 기동을 받지 않는다.
     #[tokio::test]
-    async fn a_simulator_is_owned_from_the_start_of_the_boot_call_unless_it_was_not_ours() {
+    async fn a_simulator_is_ours_only_once_the_boot_call_says_so_and_closing_stops_new_boots() {
         let owned = Owned::default();
         let seen = boot_simulator(&owned, "U1", async {
-            assert_eq!(owned.take().0, ["U1"]);
-            owned.ios_booting("U1");
+            // 켜는 중에는 '우리 것'이 아니라 '켜는 중'이다.
+            let closing = owned.close();
+            assert!(closing.ios.is_empty());
+            assert_eq!(closing.ios_booting.len(), 1);
             Ok(true)
         })
         .await;
         assert!(seen.is_ok());
-        assert_eq!(owned.take().0, ["U1"]);
-
-        owned.ios_booting("U2");
-        owned.take();
-        boot_simulator(&owned, "U2", async { Ok(false) })
+        // 끝내기가 시작된 뒤에는 새 기동이 거절된다.
+        let refused = boot_simulator(&owned, "U2", async { Ok(true) })
             .await
-            .unwrap();
-        assert!(owned.take().0.is_empty());
-        let failed = boot_simulator(&owned, "U3", async { Err(AppError::new(IO, "x")) }).await;
-        assert!(failed.is_err());
-        assert!(owned.take().0.is_empty());
+            .unwrap_err();
+        assert_eq!(refused.kind, UNAVAILABLE);
+        assert!(owned.ensure_open().is_err());
+        assert!(!owned.avd_register(adb_instance_for_test().await));
+    }
+
+    async fn adb_instance_for_test() -> Arc<adb::Instance> {
+        adb::test_instance("Pixel_8")
+    }
+
+    // 잡는 결함: 앱을 끝낼 때 켜는 중인 시뮬레이터의 결과를 기다리지 않아 이미 켜져 있던 시뮬레이터를 끄거나 우리가 켠 것을 놓친다.
+    #[tokio::test]
+    async fn closing_waits_for_simulators_still_booting_and_shuts_down_only_ours() {
+        let owned = Arc::new(Owned::default());
+        for udid in ["A", "B", "C"] {
+            owned.ios_begin(udid).unwrap();
+        }
+        owned.ios_done("C", true); // 이미 우리가 켠 것
+        let closing = owned.close();
+        let finish = owned.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(60)).await;
+            finish.ios_done("A", true); // 우리가 켰다
+            finish.ios_done("B", false); // 이미 켜져 있었다(사용자의 것)
+        });
+        let shut = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+        let log = shut.clone();
+        shut_down(closing, move |udid| {
+            let log = log.clone();
+            async move {
+                log.lock().unwrap().push(udid);
+                Ok(())
+            }
+        })
+        .await;
+        let mut got = shut.lock().unwrap().clone();
+        got.sort();
+        assert_eq!(got, ["A", "C"]);
     }
 
     // 잡는 결함: 새 시작이 앞 스트림의 정리(서버 종료·포트 제거)가 끝나기 전에 시작해 서로 겹친다. 기다리는 중 자기가 멈추면 바로 그만둔다.
