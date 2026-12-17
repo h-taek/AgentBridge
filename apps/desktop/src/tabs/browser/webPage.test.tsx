@@ -180,9 +180,35 @@ describe('WebPage', () => {
     expect(host.querySelector<HTMLElement>('[data-probe="browser.panel"]')!.hidden).toBe(false);
     expect(host.querySelector('[data-probe="browser.top.target"]')!.getAttribute('aria-pressed')).toBe('false');
 
-    // 다시 짚으려면 다시 켠다.
+    // 다시 짚으려면 다시 켠다. 켜는 순간 앞 요소의 패널은 닫혀 웹뷰를 가리던 것이 풀린다.
     host.querySelector<HTMLElement>('[data-probe="browser.top.target"]')!.click();
     expect(m.setPick).toHaveBeenLastCalledWith('t-1', true);
+    expect(host.querySelector<HTMLElement>('[data-probe="browser.panel"]')!.hidden).toBe(true);
+  });
+
+  // 잡는 결함: 패널이 남은 채 과녁을 다시 켜면 웹뷰가 계속 사진으로 덮여 새로 짚을 페이지를 볼 수 없다.
+  it('uncovers the page when the target is switched on again after a pick', async () => {
+    await mount();
+    host.querySelector<HTMLElement>('[data-probe="browser.top.target"]')!.click();
+    host.querySelector<HTMLElement>('.pk-opt')!.click();
+    m.handler!({ type: 'pick', id: 't-1', msg: { ab: 'pick', el, rect } });
+    await flush();
+    expect(host.querySelector('[data-probe="browser.shot"]')).not.toBeNull(); // 패널이 떠 있는 동안은 가린다
+    host.querySelector<HTMLElement>('[data-probe="browser.top.target"]')!.click();
+    await flush();
+    expect(host.querySelector('[data-probe="browser.shot"]')).toBeNull();
+    expect(m.calls.at(-1)).not.toBe('hide');
+  });
+
+  // 잡는 결함: 백엔드는 요소를 받아 모드를 껐는데 화면이 그 요소를 거절(모양·확인 전)하면 화면의 과녁만 켜진 채 남는다.
+  it('turns the target off even when the screen rejects the element the backend consumed', async () => {
+    await mount();
+    host.querySelector<HTMLElement>('[data-probe="browser.top.target"]')!.click();
+    host.querySelector<HTMLElement>('.pk-opt')!.click();
+    m.handler!({ type: 'pick', id: 't-1', msg: { ab: 'pick', el: { line: 'x' }, rect } });
+    expect(host.querySelector<HTMLElement>('[data-probe="browser.panel"]')!.hidden).toBe(true);
+    expect(host.querySelector('[data-probe="browser.top.target"]')!.getAttribute('aria-pressed')).toBe('false');
+    expect(m.setPick).toHaveBeenLastCalledWith('t-1', false);
   });
 
   // 잡는 결함: 너무 큰 요소를 짚었는데 말없이 아무 일도 안 일어난다.

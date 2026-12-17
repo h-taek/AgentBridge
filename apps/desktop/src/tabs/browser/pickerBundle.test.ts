@@ -35,13 +35,63 @@ function fromParent(data: unknown) {
   window.dispatchEvent(ev);
 }
 
+/**
+ * 사용자의 입력을 흉내 낸다. jsdom은 `new Event`로 만든 이벤트의 `isTrusted`를 항상 false로 두고 바꿀 수 없다. 그래서 스크립트가 창에 다는
+ * 리스너를 감싸, `userInput`이 켜진 동안 받는 이벤트를 `isTrusted`가 true인 것으로 보이게 한다(브라우저가 실제 입력에 하는 일).
+ * 페이지 스크립트가 만든 합성 이벤트는 켜지 않은 채로 보내므로 false 그대로다.
+ */
+let userInput = false;
+const asTrusted = (e: Event): Event =>
+  new Proxy(e, {
+    get(target, key) {
+      if (key === 'isTrusted') return true;
+      const value = Reflect.get(target, key) as unknown;
+      return typeof value === 'function' ? (value as (...a: unknown[]) => unknown).bind(target) : value;
+    },
+  });
+
+function user<T>(fn: () => T): T {
+  userInput = true;
+  try {
+    return fn();
+  } finally {
+    userInput = false;
+  }
+}
+
+const click = (id: string, real = true) => {
+  const ev = new MouseEvent('click', { bubbles: true, cancelable: true });
+  const target = document.getElementById(id)!;
+  if (real) user(() => target.dispatchEvent(ev));
+  else target.dispatchEvent(ev);
+  return ev.defaultPrevented;
+};
+
+const press = (key: string, real: boolean) => {
+  const ev = new KeyboardEvent('keydown', { key, bubbles: true });
+  if (real) user(() => document.body.dispatchEvent(ev));
+  else document.body.dispatchEvent(ev);
+};
+
 // 스크립트는 창에 리스너를 달아 떼지 못한다. 파일에서 한 번만 넣고 시험마다 문서 내용과 모드만 바꾼다.
-beforeAll(() => install());
+beforeAll(() => {
+  const add = window.addEventListener.bind(window);
+  window.addEventListener = ((type: string, listener: EventListener, options?: boolean | AddEventListenerOptions) =>
+    add(type, (e: Event) => listener(userInput ? asTrusted(e) : e), options)) as typeof window.addEventListener;
+  try {
+    install();
+  } finally {
+    window.addEventListener = add as typeof window.addEventListener;
+  }
+});
 beforeEach(() => {
   messages = [];
   window.addEventListener('message', onMessage);
 });
-afterEach(() => window.removeEventListener('message', onMessage));
+afterEach(() => {
+  window.removeEventListener('message', onMessage);
+  fromParent({ ab: 'mode', mode: 'read' }); // 시험이 중간에 실패해도 다음 시험이 에이전트 모드를 물려받지 않게
+});
 
 describe('picker bundle', () => {
   // 잡는 결함: 큰 요소의 텍스트가 통째로 앱에 가서 선택 메시지가 64KiB를 넘는다. 보낼 글은 200자에서 자르므로 자른 줄을 알 수 있게 201자까지만 보낸다.
@@ -49,26 +99,59 @@ describe('picker bundle', () => {
     document.body.insertAdjacentHTML('beforeend', `<p id="big" data-ab-line="3">${'가'.repeat(5000)}</p>`);
     fromParent({ ab: 'mode', mode: 'agent' });
     await tick();
-    document.getElementById('big')!.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+    click('big');
     await tick();
     const pick = messages.find((m) => m.ab === 'pick') as { el: { text: string; line: number } } | undefined;
     expect(pick?.el.text).toHaveLength(201);
     expect(pick?.el.line).toBe(3);
-    fromParent({ ab: 'mode', mode: 'read' });
+  });
+
+  // 잡는 결함: 페이지 스크립트가 `click()`·`dispatchEvent`로 합성 클릭·Escape를 만들어 사용자 모르게 선택·전송을 일으킨다. 선택은 사용자의 입력으로만 일어난다.
+  it('ignores synthetic clicks and Escape but handles real ones', async () => {
+    document.body.insertAdjacentHTML('beforeend', '<p id="t1">대상</p>');
+    fromParent({ ab: 'mode', mode: 'agent' });
+    await tick();
+    click('t1', false);
+    press('Escape', false);
+    await tick();
+    expect(messages.filter((m) => m.ab === 'pick' || m.ab === 'escape')).toEqual([]);
+
+    press('Escape', true);
+    click('t1');
+    await tick();
+    expect(messages.map((m) => m.ab)).toEqual(expect.arrayContaining(['pick', 'escape']));
   });
 
   // 잡는 결함: 링크·양식이 이 뷰어 서버 밖으로 가는데 막지 않는다(spec/02 5.4절). 같은 출처 링크는 막으면 안 된다. 읽기 모드에서도 막는다.
-  it('blocks links and forms that leave the server origin and lets same-origin links through', async () => {
-    document.body.insertAdjacentHTML('beforeend', `<a id="out" href="http://127.0.0.1:9999/x">out</a><a id="in" href="#next">in</a><form id="f" action="https://example.com/post"></form>`);
-    const click = (id: string) => {
-      const ev = new MouseEvent('click', { bubbles: true, cancelable: true });
-      document.getElementById(id)!.dispatchEvent(ev);
-      return ev.defaultPrevented;
-    };
+  it('blocks links that leave the server origin and lets same-origin links through', async () => {
+    document.body.insertAdjacentHTML('beforeend', '<a id="out" href="http://127.0.0.1:9999/x">out</a><a id="in" href="#next">in</a><a id="rel" href="/page2.html">rel</a>');
     expect(click('out')).toBe(true);
     expect(click('in')).toBe(false);
-    document.getElementById('f')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    expect(click('rel')).toBe(false);
     await tick();
-    expect(messages.filter((m) => m.ab === 'blocked').map((m) => m.url)).toEqual(['http://127.0.0.1:9999/x', 'https://example.com/post']);
+    expect(messages.filter((m) => m.ab === 'blocked').map((m) => m.url)).toEqual(['http://127.0.0.1:9999/x']);
+  });
+
+  // 잡는 결함: 제출 단추의 `formaction`이나 `<input name=action>`으로 가린 `form.action`이 검사를 빠져나가 서버 밖으로 제출된다.
+  it('checks the address a form submission really goes to', async () => {
+    document.body.insertAdjacentHTML(
+      'beforeend',
+      `<form id="plain" action="/ok.html"><button id="plainBtn"></button></form>
+       <form id="viaButton" action="/ok.html"><button id="b1" formaction="https://example.com/steal"></button></form>
+       <form id="clobbered" action="https://example.com/post"><input name="action" value="/ok.html"></form>
+       <form id="sameBtn" action="https://example.com/post"><button id="b2" formaction="/local.html"></button></form>`,
+    );
+    const submit = (formId: string, submitterId?: string) => {
+      const ev = new Event('submit', { bubbles: true, cancelable: true });
+      if (submitterId) Object.defineProperty(ev, 'submitter', { value: document.getElementById(submitterId) });
+      document.getElementById(formId)!.dispatchEvent(ev);
+      return ev.defaultPrevented;
+    };
+    expect(submit('plain', 'plainBtn')).toBe(false);
+    expect(submit('viaButton', 'b1')).toBe(true);
+    expect(submit('clobbered')).toBe(true);
+    expect(submit('sameBtn', 'b2')).toBe(false); // 단추의 formaction이 양식의 action을 대신한다
+    await tick();
+    expect(messages.filter((m) => m.ab === 'blocked').map((m) => m.url)).toEqual(['https://example.com/steal', 'https://example.com/post']);
   });
 });

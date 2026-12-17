@@ -16,6 +16,7 @@
 
 mod native;
 mod policy;
+mod sign;
 
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
@@ -31,7 +32,10 @@ use tokio::sync::oneshot;
 
 use crate::error::{AppError, AppResult, NOT_FOUND, UNAVAILABLE};
 use native::PageState;
-use policy::{Bounds, MAX_SCRIPT_BYTES, Navigation, id_of, judge, label_of, parse_web_url};
+use policy::{
+    Bounds, MAX_PICK_BYTES, MAX_SCRIPT_BYTES, Navigation, PickRequest, id_of, is_picked_element,
+    is_rect, judge, label_of, parse_web_url,
+};
 
 /// 브라우저 탭 웹뷰(라벨 `browser-*`)가 부를 수 있는 앱 명령. 메인 웹뷰가 아닌 웹뷰는 이 함수가 허락한 명령만 쓴다.
 /// 원격 출처에는 앱 명령 권한을 주지 않는다(계획 4.5절). 이 함수는 계속 아무것도 허락하지 않는다.
@@ -51,12 +55,14 @@ struct Inner {
 
 /// 짚기 메시지 하나에 대한 판정.
 #[derive(Debug, PartialEq)]
-enum Accept {
+enum Verdict {
     Drop,
     /// 메인으로 넘긴다.
     Forward,
     /// 요소를 하나 받았다. 메인으로 넘기고 짚기 모드를 끈다(과녁 한 번에 하나).
     Disarm,
+    /// 상한(64KiB)을 넘는 선택이다. 메인에 알린다.
+    TooLarge,
 }
 
 #[derive(Clone, Default)]
@@ -117,46 +123,50 @@ impl Browser {
         self.0.visible.lock().unwrap().contains(label)
     }
 
-    /// 짚기 스크립트가 탐색 가로채기로 보낸 메시지를 판정한다. 원격 페이지가 위조할 수 있는 길이라(가로채기 요청이 어느 프레임에서
-    /// 왔는지 알 수 없다) 세 가지를 모두 요구한다: 그 탭이 짚기 모드이고, 보이고, 모드를 켤 때 알려 준 열쇠를 싣고 있다.
+    /// 짚기 스크립트가 탐색 가로채기로 보낸 메시지를 판정한다. 원격 페이지가 위조할 수 있는 길이라(가로채기 요청이 어느 프레임에서 왔는지
+    /// 알 수 없다) 차례로 요구한다: 그 탭이 짚기 모드이고, 보이고, 서명이 모드를 켤 때 알려 준 열쇠로 만든 것이어야 한다. 그 뒤에야 크기·모양을
+    /// 본다 — 위조에는 알림도 내지 않고, 화면이 거절할 모양이면 모드를 소모하지 않는다(백엔드와 화면의 모드가 갈리지 않게).
     /// 요소(`pick`)는 모드를 한 번 켠 동안 하나만 받는다.
-    fn accept(&self, label: &str, msg: &Value) -> Accept {
+    fn accept(&self, label: &str, req: &PickRequest) -> (Verdict, Option<Value>) {
         let Some(nonce) = self.nonce_of(label) else {
-            return Accept::Drop;
+            return (Verdict::Drop, None);
         };
-        if !self.is_visible(label) || msg.get("nonce").and_then(Value::as_str) != Some(&nonce) {
-            return Accept::Drop;
+        if !self.is_visible(label) || !sign::verify(&nonce, req.data.as_bytes(), &req.mac) {
+            return (Verdict::Drop, None);
         }
-        match msg.get("ab").and_then(Value::as_str) {
-            Some("pick") => {
+        if req.data.len() > MAX_PICK_BYTES {
+            return (Verdict::TooLarge, None);
+        }
+        let Ok(Value::Object(msg)) = serde_json::from_str::<Value>(&req.data) else {
+            return (Verdict::Drop, None);
+        };
+        let shaped = |key: &str, ok: fn(&Value) -> bool| msg.get(key).is_some_and(ok);
+        let verdict = match msg.get("ab").and_then(Value::as_str) {
+            Some("pick") if shaped("el", is_picked_element) && shaped("rect", is_rect) => {
                 self.disarm(label);
-                Accept::Disarm
+                Verdict::Disarm
             }
-            Some("rect" | "escape") => Accept::Forward,
-            _ => Accept::Drop,
-        }
+            Some("rect") if shaped("rect", is_rect) => Verdict::Forward,
+            Some("escape") => Verdict::Forward,
+            _ => Verdict::Drop,
+        };
+        (verdict, Some(Value::Object(msg)))
     }
 
-    /// 짚은 요소를 메인으로 넘긴다. 열쇠는 떼고 보낸다.
-    fn pick(&self, label: &str, msg: Value) -> Accept {
-        let verdict = self.accept(label, &msg);
-        if verdict != Accept::Drop
-            && let (Some(id), Value::Object(mut map)) = (id_of(label), msg)
-        {
-            map.remove("nonce");
-            self.emit(json!({ "type": "pick", "id": id, "msg": Value::Object(map) }));
+    /// 짚은 요소를 메인으로 넘긴다.
+    fn pick(&self, label: &str, req: &PickRequest) -> Verdict {
+        let (verdict, msg) = self.accept(label, req);
+        let Some(id) = id_of(label) else {
+            return verdict;
+        };
+        match (&verdict, msg) {
+            (Verdict::Forward | Verdict::Disarm, Some(msg)) => {
+                self.emit(json!({ "type": "pick", "id": id, "msg": msg }));
+            }
+            (Verdict::TooLarge, _) => self.emit(json!({ "type": "pickTooLarge", "id": id })),
+            _ => {}
         }
         verdict
-    }
-
-    /// 64KiB를 넘는 선택 메시지가 왔다. 짚기 모드이고 보이는 탭이면 화면에 알린다.
-    fn too_large(&self, label: &str) {
-        if self.nonce_of(label).is_some()
-            && self.is_visible(label)
-            && let Some(id) = id_of(label)
-        {
-            self.emit(json!({ "type": "pickTooLarge", "id": id }));
-        }
     }
 }
 
@@ -232,17 +242,13 @@ async fn browser_open<R: Runtime>(
         .initialization_script(pick_script)
         .on_navigation(move |target| match judge(target) {
             Navigation::Allow => true,
-            Navigation::Pick(msg) => {
+            Navigation::Pick(req) => {
                 // 요소를 하나 받으면 페이지의 짚기 스크립트도 읽기 모드로 돌린다.
-                if nav_browser.pick(&nav_label, msg) == Accept::Disarm
+                if nav_browser.pick(&nav_label, &req) == Verdict::Disarm
                     && let Some(webview) = nav_app.get_webview(&nav_label)
                 {
                     let _ = webview.eval(MODE_READ);
                 }
-                false
-            }
-            Navigation::PickTooLarge => {
-                nav_browser.too_large(&nav_label);
                 false
             }
             Navigation::Deny => false,
@@ -574,89 +580,156 @@ mod tests {
         (browser, rx)
     }
 
-    // 잡는 결함: 원격 페이지(그 안 프레임 포함)가 `abpick:`로 요소 선택을 위조해 메인에 넘긴다. 읽기 모드·숨은 탭·열쇠 없음이나 틀린
-    // 열쇠·두 번째 선택을 모두 버려야 한다(요소를 하나 받으면 모드가 꺼진다). 열쇠는 메인으로 넘기지 않는다.
+    /// 모드를 켠 탭이 보내는 서명된 요청을 만든다(스크립트가 하는 일).
+    fn signed(nonce: &str, msg: Value) -> PickRequest {
+        let data = serde_json::to_string(&msg).unwrap();
+        PickRequest {
+            mac: sign::sign_for_test(nonce, data.as_bytes()),
+            data,
+        }
+    }
+
+    fn element() -> Value {
+        json!({ "line": 3, "lineIsAncestor": false, "selector": "#a", "tag": "p", "text": "x" })
+    }
+
+    fn rect() -> Value {
+        json!({ "x": 1, "y": 2, "w": 3, "h": 4 })
+    }
+
+    // 잡는 결함: 원격 페이지(그 안 프레임 포함)가 `abpick:`로 요소 선택을 위조해 메인에 넘긴다. 읽기 모드·숨은 탭·서명 없음이나 틀린 열쇠의
+    // 서명·두 번째 선택을 모두 버려야 한다(요소를 하나 받으면 모드가 꺼진다).
     #[test]
-    fn pick_messages_need_armed_visible_key_and_pass_once_per_arming() {
+    fn pick_messages_need_armed_visible_signature_and_pass_once_per_arming() {
         let (browser, rx) = with_sink();
         let label = "browser-t1";
-        let pick = |nonce: Option<&str>| {
-            let mut msg = json!({ "ab": "pick", "el": { "text": "x" } });
-            if let Some(n) = nonce {
-                msg["nonce"] = json!(n);
-            }
-            msg
-        };
+        let pick = json!({ "ab": "pick", "el": element(), "rect": rect() });
 
         browser.set_visible(label, true);
         assert_eq!(
-            browser.pick(label, pick(None)),
-            Accept::Drop,
+            browser.pick(label, &signed("any", pick.clone())),
+            Verdict::Drop,
             "읽기 모드의 요소 정보는 버린다"
         );
 
         let key = browser.arm(label);
-        assert_eq!(browser.pick(label, pick(None)), Accept::Drop, "열쇠 없음");
+        let forged = PickRequest {
+            data: pick.to_string(),
+            mac: "0".repeat(64),
+        };
+        assert_eq!(browser.pick(label, &forged), Verdict::Drop, "서명이 틀리다");
         assert_eq!(
-            browser.pick(label, pick(Some("guess"))),
-            Accept::Drop,
-            "틀린 열쇠"
+            browser.pick(label, &signed("guess", pick.clone())),
+            Verdict::Drop,
+            "열쇠를 모르고 만든 서명"
         );
         assert_eq!(
-            browser.pick("browser-t2", pick(Some(&key))),
-            Accept::Drop,
+            browser.pick("browser-t2", &signed(&key, pick.clone())),
+            Verdict::Drop,
             "다른 탭의 짚기 모드"
         );
         browser.set_visible(label, false);
         assert_eq!(
-            browser.pick(label, pick(Some(&key))),
-            Accept::Drop,
+            browser.pick(label, &signed(&key, pick.clone())),
+            Verdict::Drop,
             "숨은 탭"
         );
         assert!(rx.try_recv().is_err());
 
         browser.set_visible(label, true);
         assert_eq!(
-            browser.pick(label, json!({ "ab": "mystery", "nonce": key })),
-            Accept::Drop
+            browser.pick(label, &signed(&key, json!({ "ab": "mystery" }))),
+            Verdict::Drop
         );
         assert_eq!(
-            browser.pick(label, json!({ "ab": "rect", "rect": {}, "nonce": key })),
-            Accept::Forward
+            browser.pick(
+                label,
+                &signed(&key, json!({ "ab": "rect", "rect": rect() }))
+            ),
+            Verdict::Forward
         );
-        assert_eq!(browser.pick(label, pick(Some(&key))), Accept::Disarm);
         assert_eq!(
-            browser.pick(label, pick(Some(&key))),
-            Accept::Drop,
+            browser.pick(label, &signed(&key, pick.clone())),
+            Verdict::Disarm
+        );
+        assert_eq!(
+            browser.pick(label, &signed(&key, pick.clone())),
+            Verdict::Drop,
             "한 번 켠 동안 요소는 하나만 받는다"
         );
         let got: Vec<Value> = rx.try_iter().collect();
         assert_eq!(
             got,
             vec![
-                json!({ "type": "pick", "id": "t1", "msg": { "ab": "rect", "rect": {} } }),
-                json!({ "type": "pick", "id": "t1", "msg": { "ab": "pick", "el": { "text": "x" } } }),
+                json!({ "type": "pick", "id": "t1", "msg": { "ab": "rect", "rect": rect() } }),
+                json!({ "type": "pick", "id": "t1", "msg": pick }),
             ]
         );
 
-        // 다시 켜면 새 열쇠다. 앞 열쇠는 못 쓴다.
+        // 다시 켜면 새 열쇠다. 앞 열쇠의 서명은 못 쓴다.
         let again = browser.arm(label);
         assert_ne!(again, key);
-        assert_eq!(browser.pick(label, pick(Some(&key))), Accept::Drop);
-        assert_eq!(browser.pick(label, pick(Some(&again))), Accept::Disarm);
+        assert_eq!(
+            browser.pick(label, &signed(&key, pick.clone())),
+            Verdict::Drop
+        );
+        assert_eq!(browser.pick(label, &signed(&again, pick)), Verdict::Disarm);
     }
 
-    // 잡는 결함: 64KiB를 넘는 선택이 말없이 버려져 패널이 안 열린다. 위조(읽기 모드·숨은 탭)에는 알림도 내지 않는다.
+    // 잡는 결함: 백엔드는 `pick`이라는 이름만 보고 모드를 소모하는데 화면은 모양이 틀리면 거절해, 화면은 켜진 채 백엔드는 꺼진다.
     #[test]
-    fn oversized_pick_is_reported_only_for_an_armed_visible_tab() {
+    fn a_misshapen_pick_does_not_spend_the_arming() {
         let (browser, rx) = with_sink();
         let label = "browser-t1";
-        browser.too_large(label);
-        browser.arm(label);
-        browser.too_large(label);
-        assert!(rx.try_recv().is_err());
         browser.set_visible(label, true);
-        browser.too_large(label);
+        let key = browser.arm(label);
+        for bad in [
+            json!({ "ab": "pick" }),
+            json!({ "ab": "pick", "el": { "line": 1 }, "rect": rect() }),
+            json!({ "ab": "pick", "el": element(), "rect": { "x": 1 } }),
+            json!({ "ab": "rect", "rect": "x" }),
+        ] {
+            assert_eq!(browser.pick(label, &signed(&key, bad)), Verdict::Drop);
+        }
+        assert!(rx.try_recv().is_err());
+        assert_eq!(
+            browser.pick(
+                label,
+                &signed(
+                    &key,
+                    json!({ "ab": "pick", "el": element(), "rect": rect() })
+                )
+            ),
+            Verdict::Disarm,
+            "모양이 틀린 것들이 모드를 소모하지 않았다"
+        );
+    }
+
+    // 잡는 결함: 64KiB를 넘는 선택이 말없이 버려져 패널이 안 열린다. 위조(서명 없음·읽기 모드·숨은 탭)에는 알림도 내지 않는다.
+    #[test]
+    fn oversized_pick_is_reported_only_when_the_signature_holds() {
+        let (browser, rx) = with_sink();
+        let label = "browser-t1";
+        let big = json!({ "ab": "pick", "pad": "a".repeat(MAX_PICK_BYTES) });
+        assert_eq!(
+            browser.pick(label, &signed("any", big.clone())),
+            Verdict::Drop,
+            "읽기 모드"
+        );
+        let key = browser.arm(label);
+        assert_eq!(
+            browser.pick(label, &signed(&key, big.clone())),
+            Verdict::Drop,
+            "숨은 탭"
+        );
+        browser.set_visible(label, true);
+        let forged = PickRequest {
+            data: big.to_string(),
+            mac: "0".repeat(64),
+        };
+        assert_eq!(browser.pick(label, &forged), Verdict::Drop, "서명이 틀리다");
+        assert!(rx.try_recv().is_err());
+        assert_eq!(browser.pick(label, &signed(&key, big)), Verdict::TooLarge);
         assert_eq!(
             rx.try_recv().unwrap(),
             json!({ "type": "pickTooLarge", "id": "t1" })

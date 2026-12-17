@@ -5,10 +5,12 @@ use tauri::Url;
 
 use crate::error::{AppError, AppResult};
 
-/// 짚은 요소를 넘기는 탐색의 스킴(계획 4.4절). 짚기 스크립트가 `abpick://p?d=<JSON>`으로 이동을 시도한다.
+/// 짚은 요소를 넘기는 탐색의 스킴(계획 4.4절). 짚기 스크립트가 `abpick://p?d=<JSON>&m=<서명>`으로 이동을 시도한다.
 pub const PICK_SCHEME: &str = "abpick";
 /// 짚은 요소 JSON의 상한. 요소 텍스트는 화면에서 200자로 줄지만 원격 페이지가 보내는 값이라 백엔드도 막는다.
 pub const MAX_PICK_BYTES: usize = 64 * 1024;
+/// 짚기 주소에서 읽어 보는 JSON의 하드 상한. 이보다 큰 것은 서명을 확인할 값어치도 없이 버린다(상한 초과 알림은 서명이 맞을 때만 낸다).
+pub const MAX_PICK_READ_BYTES: usize = 4 * 1024 * 1024;
 /// 탭 웹뷰 라벨의 앞부분. `lib.rs`의 `caller_allowed`가 메인이 아닌 웹뷰를 이 라벨로 알아본다.
 pub const LABEL_PREFIX: &str = "browser-";
 /// 앞 문서의 짚기 스크립트 크기 상한(번들된 picker.js는 수 KB다).
@@ -75,10 +77,8 @@ pub fn parse_web_url(text: &str) -> AppResult<Url> {
 pub enum Navigation {
     /// 그대로 이동한다.
     Allow,
-    /// 짚은 요소를 넘기는 가로채기. 이동은 취소하고 JSON을 받는다.
-    Pick(Value),
-    /// 짚은 요소 JSON이 상한을 넘었다. 이동은 취소하고 화면에 알린다.
-    PickTooLarge,
+    /// 짚은 요소를 넘기는 가로채기. 이동은 취소하고 메시지 글과 서명을 받는다. 서명·크기·모양은 `mod.rs`가 모드 상태와 함께 판정한다.
+    Pick(PickRequest),
     /// 이동을 취소한다.
     Deny,
 }
@@ -93,18 +93,51 @@ pub fn judge(url: &Url) -> Navigation {
     }
 }
 
-/// `abpick://p?d=<JSON>`의 JSON. 크기 상한을 넘으면 `PickTooLarge`, JSON 객체가 아니면 `Deny`다.
+/// 짚기 주소가 실은 것: 메시지 글(JSON)과 그 서명(소문자 16진).
+#[derive(Debug, PartialEq)]
+pub struct PickRequest {
+    pub data: String,
+    pub mac: String,
+}
+
+/// `abpick://p?d=<JSON>&m=<서명>`. 둘 다 있고 `d`가 읽기 상한 안이어야 한다.
 fn pick_payload(url: &Url) -> Navigation {
-    let Some((_, data)) = url.query_pairs().find(|(key, _)| key == "d") else {
-        return Navigation::Deny;
-    };
-    if data.len() > MAX_PICK_BYTES {
-        return Navigation::PickTooLarge;
+    let (mut data, mut mac) = (None, None);
+    for (key, value) in url.query_pairs() {
+        match &*key {
+            "d" if data.is_none() => data = Some(value.into_owned()),
+            "m" if mac.is_none() => mac = Some(value.into_owned()),
+            _ => {}
+        }
     }
-    match serde_json::from_str::<Value>(&data) {
-        Ok(value @ Value::Object(_)) => Navigation::Pick(value),
+    match (data, mac) {
+        (Some(data), Some(mac)) if data.len() <= MAX_PICK_READ_BYTES => {
+            Navigation::Pick(PickRequest { data, mac })
+        }
         _ => Navigation::Deny,
     }
+}
+
+/// 요소 선택 메시지의 `el`이 화면(`viewerModel.ts`의 `isPickedElement`)이 받는 모양인가. 모양이 다르면 모드를 소모하지 않는다.
+pub fn is_picked_element(el: &Value) -> bool {
+    let Some(e) = el.as_object() else {
+        return false;
+    };
+    e.get("line").is_some_and(Value::is_u64)
+        && e.get("lineIsAncestor").is_some_and(Value::is_boolean)
+        && ["selector", "tag", "text"]
+            .iter()
+            .all(|k| e.get(*k).is_some_and(Value::is_string))
+}
+
+/// `rect`가 화면(`isRect`)이 받는 모양인가: 유한한 숫자 네 개.
+pub fn is_rect(rect: &Value) -> bool {
+    let Some(r) = rect.as_object() else {
+        return false;
+    };
+    ["x", "y", "w", "h"]
+        .iter()
+        .all(|k| r.get(*k).is_some_and(Value::is_number))
 }
 
 #[cfg(test)]
@@ -139,25 +172,65 @@ mod tests {
         }
     }
 
-    // 잡는 결함: 짚은 요소 JSON이 퍼센트 인코딩을 못 풀어 깨지거나, 객체가 아닌 값·상한 넘는 값이 앱으로 넘어간다.
+    // 잡는 결함: 짚기 주소의 메시지·서명이 퍼센트 인코딩을 못 풀어 깨지거나, 서명이 없는 주소·읽기 상한을 넘는 주소가 앱으로 넘어간다.
     #[test]
-    fn pick_navigation_carries_a_json_object_within_the_limit() {
-        let payload = json!({ "ab": "pick", "el": { "text": "한글 & <b> 100%" } });
+    fn pick_navigation_carries_data_and_signature_within_the_read_limit() {
+        let payload =
+            serde_json::to_string(&json!({ "ab": "pick", "el": { "text": "한글 & <b> 100%" } }))
+                .unwrap();
         let encoded: String = tauri::Url::parse_with_params(
             "abpick://p",
-            &[("d", serde_json::to_string(&payload).unwrap())],
+            &[("m", "ab12".to_string()), ("d", payload.clone())],
         )
         .unwrap()
         .into();
-        assert_eq!(judge(&url(&encoded)), Navigation::Pick(payload));
+        assert_eq!(
+            judge(&url(&encoded)),
+            Navigation::Pick(PickRequest {
+                data: payload,
+                mac: "ab12".into()
+            })
+        );
 
-        assert_eq!(judge(&url("abpick://p")), Navigation::Deny);
-        assert_eq!(judge(&url("abpick://p?d=not-json")), Navigation::Deny);
-        assert_eq!(judge(&url("abpick://p?d=%5B1%5D")), Navigation::Deny);
-        let huge = "a".repeat(MAX_PICK_BYTES);
-        let huge_json = format!("{{\"a\":\"{huge}\"}}");
-        let huge_url = tauri::Url::parse_with_params("abpick://p", &[("d", huge_json)]).unwrap();
-        assert_eq!(judge(&huge_url), Navigation::PickTooLarge);
+        for denied in ["abpick://p", "abpick://p?d=%7B%7D", "abpick://p?m=ab12"] {
+            assert_eq!(judge(&url(denied)), Navigation::Deny, "{denied}");
+        }
+        let huge = tauri::Url::parse_with_params(
+            "abpick://p",
+            &[
+                ("m", "ab".to_string()),
+                ("d", "a".repeat(MAX_PICK_READ_BYTES + 1)),
+            ],
+        )
+        .unwrap();
+        assert_eq!(judge(&huge), Navigation::Deny);
+    }
+
+    // 잡는 결함: 화면이 거절할 모양의 요소를 백엔드가 받아 모드를 소모한다(백엔드와 화면의 모드가 갈린다).
+    #[test]
+    fn element_and_rect_shapes_match_what_the_screen_accepts() {
+        let el =
+            json!({ "line": 0, "lineIsAncestor": true, "selector": "#a", "tag": "p", "text": "" });
+        assert!(is_picked_element(&el));
+        for bad in [
+            json!(null),
+            json!([]),
+            json!({ "line": -1, "lineIsAncestor": true, "selector": "", "tag": "", "text": "" }),
+            json!({ "line": 1.5, "lineIsAncestor": true, "selector": "", "tag": "", "text": "" }),
+            json!({ "line": 1, "lineIsAncestor": "x", "selector": "", "tag": "", "text": "" }),
+            json!({ "line": 1, "lineIsAncestor": true, "selector": 1, "tag": "", "text": "" }),
+            json!({ "line": 1, "lineIsAncestor": true, "selector": "", "tag": "" }),
+        ] {
+            assert!(!is_picked_element(&bad), "{bad}");
+        }
+        assert!(is_rect(&json!({ "x": 1, "y": -2.5, "w": 0, "h": 3 })));
+        for bad in [
+            json!(null),
+            json!({ "x": 1, "y": 2, "w": 3 }),
+            json!({ "x": "1", "y": 2, "w": 3, "h": 4 }),
+        ] {
+            assert!(!is_rect(&bad), "{bad}");
+        }
     }
 
     // 잡는 결함: 탭 id의 특수문자가 라벨로 새어 다른 웹뷰(`main`)를 가리키거나, 브라우저 라벨이 아닌 것을 탭 id로 읽는다.

@@ -362,6 +362,12 @@ class Viewer {
       case 'pickerClosed':
         this.stopPick();
         return;
+      case 'blocked':
+        // 보는 페이지의 링크·양식이 이 뷰어 서버 밖으로 가려 해서 짚기 스크립트가 막았다. 말없이 막으면 눌러도 아무 일이 없는 것으로 보인다.
+        void vscode.window.showWarningMessage(
+          vscode.l10n.t('Navigation away from the viewer was blocked: {0}', String(msg.url ?? '').slice(0, 120)),
+        );
+        return;
       case 'send':
         await this.send(msg);
         return;
@@ -1167,6 +1173,8 @@ if (!SERVER_ORIGIN) {
       // 다시 그린 페이지 안의 스크립트는 읽기 모드로 시작한다. 밖이 에이전트 모드면 다시
       // 말해 줘야 한다 — 안 하면 모드는 켜져 보이는데 오버레이가 안 뜬다.
       if (agent) toFrame({ ab: 'mode', mode: 'agent' });
+    } else if (d.ab === 'blocked') {
+      vs.postMessage({ t: 'blocked', url: typeof d.url === 'string' ? d.url : '' });
     } else if (d.ab === 'hash') {
       step({ k: 'at', url: typeof d.url === 'string' ? d.url : '', full: false });
     } else if (d.ab === 'leave') {

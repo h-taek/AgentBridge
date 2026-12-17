@@ -1,4 +1,5 @@
 import { VIEWER_TEXT_MAX } from '../payload/index';
+import { keyOf, pickUrl } from './sign';
 
 // 서빙되는 페이지 안에서 도는 유일한 우리 코드다. 페이지는 신뢰 대상이 아니므로 이 스크립트는
 // 사용자가 치는 글을 보지 않는다 — 좌표와 요소 정보만 밖으로 보낸다(spec 3.4).
@@ -36,9 +37,10 @@ import { VIEWER_TEXT_MAX } from '../payload/index';
   // 앞 것이 묻힐 수 있어 30ms 간격으로 하나씩 보내고, 아직 안 보낸 rect는 최신 것 하나만 남긴다.
   type Out = { ab: string };
   const outbox: Record<string, unknown>[] = [];
-  // 앱이 모드를 켤 때(`eval`로만) 알려 주는 일회용 열쇠. 최상위 창 메시지마다 싣는다. 앱은 열쇠가 맞고 보이는 탭의 짚기 모드일 때만 받는다
-  // (원격 페이지·그 안 프레임이 `abpick:` 이동으로 요소 선택을 위조하지 못하게). 페이지는 이 클로저 안의 값을 읽지 못한다.
-  let nonce = '';
+  // 앱이 모드를 켤 때(`eval`로만) 알려 주는 일회용 열쇠. 최상위 창 메시지마다 이 열쇠로 서명하고(주소에는 서명만 싣는다), 앱은 서명이 맞고 보이는
+  // 탭의 짚기 모드일 때만 받는다(원격 페이지·그 안 프레임이 `abpick:` 이동으로 요소 선택을 위조하지 못하게). 열쇠는 이 클로저와 sign.ts의
+  // 바이트 배열에만 있다 — 전역·DOM·이벤트 객체·페이지가 바꿀 수 있는 내장 함수에 넘기지 않는다.
+  let key: Uint8Array | null = null;
   let outTimer = 0;
   let loading = false;
   const drain = () => {
@@ -55,7 +57,7 @@ import { VIEWER_TEXT_MAX } from '../payload/index';
     }
     const msg = outbox.shift();
     if (msg === undefined) return;
-    location.href = `abpick://p?d=${encodeURIComponent(JSON.stringify(msg))}`;
+    if (key) location.href = pickUrl(key, msg);
     if (outbox.length > 0) outTimer = window.setTimeout(drain, 30);
   };
   const sendTop = (msg: Out) => {
@@ -63,7 +65,7 @@ import { VIEWER_TEXT_MAX } from '../payload/index';
       const at = outbox.findIndex((m) => m.ab === 'rect');
       if (at >= 0) outbox.splice(at, 1);
     }
-    outbox.push({ ...msg, nonce });
+    outbox.push(msg);
     if (!outTimer && !loading) drain();
   };
   const send = (msg: Out & Record<string, unknown>) => (topLevel ? sendTop(msg) : parent.postMessage(msg, origin));
@@ -138,7 +140,7 @@ import { VIEWER_TEXT_MAX } from '../payload/index';
     if (d?.ab === 'mode') {
       if (d.mode !== 'agent' && d.mode !== 'read') return;
       agent = d.mode === 'agent';
-      nonce = agent && typeof d.nonce === 'string' ? d.nonce : '';
+      key = agent && typeof d.nonce === 'string' ? keyOf(d.nonce) : null;
       if (!agent) {
         if (box) box.style.display = 'none';
         picked = null;
@@ -181,7 +183,8 @@ import { VIEWER_TEXT_MAX } from '../payload/index';
   addEventListener(
     'click',
     (e) => {
-      if (!agent || passing) return;
+      // 합성 클릭(페이지 스크립트가 `click()`·`dispatchEvent`로 만든 것)은 짚지 않는다 — 선택은 사용자의 입력으로만 일어난다.
+      if (!agent || passing || !e.isTrusted) return;
       // shift+클릭은 짚지 않고 페이지의 일반 클릭으로 보낸다 — 메뉴를 열어야 보이는 요소를 짚으려면
       // 페이지를 조작할 수 있어야 한다(0.8.0 spec/01 §1). 그대로 흘리면 브라우저가 링크의
       // shift+클릭을 새 창 열기로 읽으므로, 원래 클릭은 막고 Shift를 뺀 클릭을 같은 요소에 다시 보낸다.
@@ -221,36 +224,44 @@ import { VIEWER_TEXT_MAX } from '../payload/index';
   // 외부 출처로의 이동 막기(spec/02 5.4절). 링크·양식이 다른 출처의 http(s) 주소로 가려 하면 막고 앱에 알린다. 개발 실행의 앱 문서에는 CSP의
   // frame-src가 붙지 않고 묶음의 frame-src는 로컬 포트 전체를 허용하므로, 이 서버 밖으로 가는 길은 페이지 안에서도 막는다.
   if (!topLevel) {
-    const leaves = (href: string): boolean => {
+    // 주소는 속성 글을 문서 기준 주소로 푼 것으로 본다. 프로퍼티(`a.href`·`form.action`)는 쓰지 않는다: `<input name=action>`이 `form.action`을
+    // 가리고, SVG `<a>`의 `href`는 문자열이 아니다.
+    const resolved = (raw: string | null): URL | null => {
       try {
-        const u = new URL(href, location.href);
-        return /^https?:$/.test(u.protocol) && u.origin !== location.origin;
+        return new URL(raw ?? '', document.baseURI);
       } catch {
-        return false;
+        return null;
       }
     };
+    const leaves = (u: URL | null): boolean => !!u && /^https?:$/.test(u.protocol) && u.origin !== location.origin;
     addEventListener(
       'click',
       (e) => {
         // 에이전트 모드의 클릭은 위의 짚기 처리기가 맡는다. 거기서 Shift로 다시 보낸 클릭(passing)은 일반 클릭이라 여기서 막는다.
         if (agent && !passing) return;
-        const a = (e.target as Element | null)?.closest?.('a[href], area[href]') as HTMLAnchorElement | null;
-        if (a && leaves(a.href)) {
+        const a = (e.target as Element | null)?.closest?.('a[href], area[href]');
+        const url = a ? resolved(a.getAttribute('href')) : null;
+        if (url && leaves(url)) {
           e.preventDefault();
           e.stopImmediatePropagation();
-          send({ ab: 'blocked', url: a.href });
+          send({ ab: 'blocked', url: url.href });
         }
       },
       true,
     );
+    // 제출은 실제로 가는 주소로 본다: 제출 단추의 `formaction`이 있으면 그것이, 없으면 양식의 `action`이 간다.
     addEventListener(
       'submit',
       (e) => {
         const form = e.target as HTMLFormElement | null;
-        if (form && leaves(form.action)) {
+        if (!form) return;
+        const submitter = (e as SubmitEvent).submitter as HTMLElement | null;
+        const own = submitter?.getAttribute('formaction');
+        const url = resolved(own !== null && own !== undefined && own !== '' ? own : form.getAttribute('action'));
+        if (url && leaves(url)) {
           e.preventDefault();
           e.stopImmediatePropagation();
-          send({ ab: 'blocked', url: form.action });
+          send({ ab: 'blocked', url: url.href });
         }
       },
       true,
@@ -261,7 +272,7 @@ import { VIEWER_TEXT_MAX } from '../payload/index';
     'keydown',
     (e) => {
       // 무엇을 닫을지는 밖이 정한다. 여기서는 키가 눌렸다는 것만 넘긴다.
-      if (agent && e.key === 'Escape') send({ ab: 'escape' });
+      if (agent && e.isTrusted && e.key === 'Escape') send({ ab: 'escape' });
     },
     true,
   );

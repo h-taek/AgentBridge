@@ -65,6 +65,7 @@
   "Cancel": "취소",
   "Session is not running": "해당 세션이 실행 중이 아님",
   "Could not send to that session": "세션에 전송하지 못함",
+  "Navigation away from the viewer was blocked: {0}": "뷰어 밖으로 가는 이동을 막았습니다: {0}",
   "Failed to start viewer server": "뷰어 서버 시작 실패",
   "Back": "뒤로",
   "Forward": "앞으로",

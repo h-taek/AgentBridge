@@ -59,6 +59,8 @@ export function createPicker(o: PickerOptions) {
 
   function setAgent(on: boolean): void {
     if (agent() === on) return;
+    // 다시 켤 때는 앞에서 짚은 요소의 패널을 닫는다. 남겨 두면 웹뷰가 계속 가려져(사진이 덮는다) 새로 짚을 페이지를 못 본다.
+    if (on) closePanel();
     setAgentSignal(on);
     o.onMode(on);
     if (!on) closePanel();

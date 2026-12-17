@@ -134,11 +134,9 @@ export function WebPage(props: {
           const gate = { agent: picker.agent(), ready: opened() && !dead() };
           if (m?.ab === 'pick') {
             const got = acceptPick(gate, m);
-            if (got) {
-              picker.pick({ ...got, nav: 0 });
-              // 백엔드는 요소를 하나 받으면 짚기 모드를 끈다. 화면의 과녁도 같이 끈다(패널은 남는다).
-              picker.disarm();
-            }
+            if (got) picker.pick({ ...got, nav: 0 });
+            // 백엔드는 요소를 하나 받으면 짚기 모드를 끈다. 화면이 그 요소를 받았든 거절했든 과녁은 같이 끈다(패널은 남는다).
+            picker.disarm();
           } else if (m?.ab === 'rect') {
             const rect = acceptRect(gate, m);
             if (rect) picker.moveRect(rect);
