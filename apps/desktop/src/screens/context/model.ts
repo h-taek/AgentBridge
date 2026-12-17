@@ -87,6 +87,17 @@ export function olderSnapshots(ctx: { irSource: string; snapshots: IrSnapshotEnt
   return ctx.irSource === 'snapshot' ? ctx.snapshots.slice(1) : ctx.snapshots;
 }
 
+/**
+ * 화면에 보일 스냅샷 목록: `olderSnapshots`에 더해, 열라고 지정된 스냅샷(검색 결과 등)이 최신이라 목록에서 빠졌어도 그 하나는
+ * 목록에 되살린다 — 지정된 문서는 중복 숨김과 별개로 찾아 연다.
+ */
+export function shownSnapshots(ctx: { irSource: string; snapshots: IrSnapshotEntry[] }, target?: string): IrSnapshotEntry[] {
+  const older = olderSnapshots(ctx);
+  return target !== undefined && ctx.snapshots.some((s) => s.name === target) && !older.some((s) => s.name === target)
+    ? ctx.snapshots
+    : older;
+}
+
 /** 시각 글. 오늘이면 시·분, 그 밖이면 월-일 시:분. 알 수 없는 값은 그대로 둔다. */
 export function formatWhen(iso: string, now: Date = new Date()): string {
   const d = new Date(iso);

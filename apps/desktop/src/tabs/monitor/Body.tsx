@@ -12,18 +12,26 @@ import { MonitorCard } from './Cards';
 import type { MonitorData } from './model';
 import './monitor.css';
 
-type View = { kind: 'loading' } | { kind: 'ready'; items: MonitorItem[]; now: number } | { kind: 'error'; message: string };
+type View = { kind: 'loading' } | { kind: 'ready'; items: MonitorItem[] } | { kind: 'error'; message: string };
+
+/** 상대 시각('N분 전')을 새로 그리는 간격. 읽지 않아도 시간은 흐른다. */
+const TICK_MS = 30_000;
 
 export function MonitorBody(props: { tab: Tab & { data: MonitorData }; visible: boolean; focused: boolean }) {
   const workspaceId = () => findWorkspace(state, props.tab.data.path)?.workspaceId ?? null;
   const [view, setView] = createSignal<View>({ kind: 'loading' });
+  /** 상대 시각의 기준. 읽을 때와 TICK_MS마다 새로 잡는다. */
+  const [now, setNow] = createSignal(Date.now());
   let seq = 0;
 
   const load = async (id: string) => {
     const mine = ++seq;
     try {
       const r = await request('monitor.list', { workspaceId: id });
-      if (mine === seq) setView({ kind: 'ready', items: r.items, now: Date.now() });
+      if (mine === seq) {
+        setNow(Date.now());
+        setView({ kind: 'ready', items: r.items });
+      }
     } catch (e) {
       if (mine === seq) setView({ kind: 'error', message: errorText(e) });
     }
@@ -37,7 +45,7 @@ export function MonitorBody(props: { tab: Tab & { data: MonitorData }; visible: 
   createEffect(
     on(workspaceId, (id) => {
       seq++;
-      if (id === null) setView({ kind: 'ready', items: [], now: Date.now() });
+      if (id === null) setView({ kind: 'ready', items: [] });
       else {
         setView({ kind: 'loading' });
         void load(id);
@@ -54,7 +62,11 @@ export function MonitorBody(props: { tab: Tab & { data: MonitorData }; visible: 
     ),
     onReady(() => untrack(reload)),
   ];
-  onCleanup(() => offs.forEach((off) => off()));
+  const tick = setInterval(() => setNow(Date.now()), TICK_MS);
+  onCleanup(() => {
+    offs.forEach((off) => off());
+    clearInterval(tick);
+  });
 
   const ready = () => {
     const v = view();
@@ -78,7 +90,7 @@ export function MonitorBody(props: { tab: Tab & { data: MonitorData }; visible: 
           {(r) => (
             <div class="mon" data-probe="monitor.list">
               <div class="mgrid">
-                <For each={r().items}>{(item) => <MonitorCard item={item} now={r().now} />}</For>
+                <For each={r().items}>{(item) => <MonitorCard item={item} now={now()} />}</For>
               </div>
             </div>
           )}

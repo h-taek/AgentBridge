@@ -6,6 +6,7 @@ const h = vi.hoisted(() => ({
   core: {} as Record<string, unknown>,
   sets: [] as unknown[],
   hold: null as null | Promise<void>,
+  failSet: false,
 }));
 
 vi.mock('../../core/client', () => ({
@@ -15,6 +16,7 @@ vi.mock('../../core/client', () => ({
       return { values: structuredClone(h.core), errors: [] };
     }
     if (method === 'settings.set') {
+      if (h.failSet) throw new Error('disk full');
       h.sets.push(params!.patch);
       await new Promise((r) => setTimeout(r, 2));
       Object.assign(h.core, params!.patch);
@@ -53,6 +55,7 @@ afterEach(() => {
   dispose?.();
   dispose = undefined;
   h.hold = null;
+  h.failSet = false;
 });
 
 describe('launch argument chips', () => {
@@ -100,5 +103,28 @@ describe('launch argument input on reopen', () => {
 
     expect(argInput().disabled).toBe(false);
     stop();
+  });
+
+  // 잡는 결함: 인자를 치고 Enter를 눌렀는데 저장하지 못하면(읽기 시한 초과·쓰기 실패) 입력칸은 이미 비어 있어 친 글이 사라진다.
+  it('puts the typed argument back into the input when saving it fails, unless something newer was typed', async () => {
+    h.core = { ...base };
+    await loadCore();
+    dispose = render(() => <Agents />, document.body);
+    await flush();
+    h.failSet = true;
+    const type = (text: string, key = 'Enter') => {
+      argInput().value = text;
+      argInput().dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }));
+    };
+    type('--model x');
+    expect(argInput().value).toBe(''); // 누르는 순간 비운다
+    await flush();
+    expect(argInput().value).toBe('--model x');
+
+    // 그 사이 새로 친 글이 있으면 덮어쓰지 않는다.
+    type('--second');
+    argInput().value = '--newer';
+    await flush();
+    expect(argInput().value).toBe('--newer');
   });
 });

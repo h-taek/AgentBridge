@@ -1,7 +1,7 @@
 // 컨텍스트 화면의 표시 계산(spec/02 6.5절 •2.1, •2.3). 기대값은 그 문장이다.
 import { describe, expect, it } from 'vitest';
 import type { Ir, IrSnapshotEntry } from '@agentbridge/ui/protocol';
-import { irToMarkdown, olderSnapshots, type SummaryLabels } from './model';
+import { irToMarkdown, olderSnapshots, shownSnapshots, type SummaryLabels } from './model';
 
 const LABELS: SummaryLabels = {
   decisions: '결정',
@@ -48,5 +48,15 @@ describe('snapshot list', () => {
     const snaps = [entry('c'), entry('b'), entry('a')];
     expect(olderSnapshots({ irSource: 'snapshot', snapshots: snaps }).map((x) => x.name)).toEqual(['b', 'a']);
     expect(olderSnapshots({ irSource: 'current', snapshots: snaps }).map((x) => x.name)).toEqual(['c', 'b', 'a']);
+  });
+
+  // 잡는 결함: 검색에서 최신 스냅샷을 골라 열면 목록에서 숨겨진 스냅샷이라 '스냅샷 없음'이 뜬다. 지정된 스냅샷은 숨김과 별개로 찾는다.
+  it('brings the hidden newest snapshot back only when it is the one asked for', () => {
+    const snaps = [entry('c'), entry('b'), entry('a')];
+    const ctx = { irSource: 'snapshot', snapshots: snaps };
+    expect(shownSnapshots(ctx, 'c').map((x) => x.name)).toEqual(['c', 'b', 'a']);
+    expect(shownSnapshots(ctx, 'b').map((x) => x.name)).toEqual(['b', 'a']);
+    expect(shownSnapshots(ctx, 'gone').map((x) => x.name)).toEqual(['b', 'a']);
+    expect(shownSnapshots(ctx).map((x) => x.name)).toEqual(['b', 'a']);
   });
 });

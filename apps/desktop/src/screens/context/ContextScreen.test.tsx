@@ -79,3 +79,22 @@ describe('대화 줄 펼침', () => {
     expect(host.querySelector('[data-probe="context.list.row"] .ctx-title')?.textContent).toBe('첫 줄');
   });
 });
+
+describe('검색에서 연 스냅샷', () => {
+  // 잡는 결함: 요약이 없어 최신 스냅샷의 요약을 대신 보일 때 그 스냅샷은 목록에서 빠져, 검색 결과에서 고르면 있는 스냅샷이 '없음'으로 뜬다.
+  it('opens the newest snapshot a search result points at even though the summary already shows it', async () => {
+    const ir = { meta: { updatedAt: '2026-12-02T01:00:00Z', lastModel: 'claude' }, intent: { goal: '스냅샷 목표' }, decisions: [], pending: [], files: [], commands: [], tests: [], blockers: [] } as never;
+    const entry = (name: string) => ({ name, archivedAt: '2026-12-02T01:00:00Z', ir, turnCount: 3 }) as never;
+    const withSnapshots = { ...ctx, irSource: 'snapshot', ir, snapshots: [entry('newest'), entry('older')] } as ContextGetResult;
+    request.mockImplementation(async (method: string) => (method === 'context.get' ? withSnapshots : null));
+    openContext('/repo', { kind: 'snapshot', name: 'newest' });
+    dispose = render(() => <ContextScreen />, host);
+    await vi.waitFor(() => {
+      if (!host.querySelector('[data-probe="context.list.detail"]')) throw new Error('not rendered yet ');
+    });
+    expect(host.textContent).not.toContain('No snapshot');
+    expect(host.querySelectorAll('[data-probe="context.list.row"]')).toHaveLength(2);
+    expect(host.querySelector('.ctx-snap')).not.toBeNull(); // 그 스냅샷 행이 펼쳐졌다
+  });
+});
+

@@ -116,4 +116,21 @@ describe('MonitorBody', () => {
     await flush();
     expect(host.querySelector('[data-probe="monitor.error"]')?.textContent).toContain('timeout');
   });
+
+  // 잡는 결함: 상대 시각('N분 전')이 읽을 때 한 번만 정해져, 다시 읽지 않는 동안 '방금'이 몇 시간이고 그대로 남는다.
+  it('refreshes the relative time on its own while nothing is reread', async () => {
+    vi.useFakeTimers();
+    try {
+      m.request.mockResolvedValue({ items: [text('a', 'A')] });
+      mount();
+      await vi.advanceTimersByTimeAsync(0);
+      const stamp = () => host.querySelector('[data-probe="monitor.card.updated"]')!.textContent;
+      expect(stamp()).toBe('just now');
+      await vi.advanceTimersByTimeAsync(5 * 60_000);
+      expect(stamp()).toBe('5 min ago');
+      expect(m.request).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

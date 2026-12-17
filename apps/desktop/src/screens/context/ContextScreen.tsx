@@ -9,7 +9,7 @@ import { closeScreen, errorText, state } from '../../state/store';
 import { Chevron } from '../../ui/chevron';
 import { Icon } from '../../ui/icons';
 import { MarkdownDoc } from '../../ui/markdown';
-import { formatWhen, irToMarkdown, olderSnapshots, type SummaryLabels } from './model';
+import { formatWhen, irToMarkdown, shownSnapshots, type SummaryLabels } from './model';
 import './context.css';
 
 type Pane = 'summary' | 'turns' | 'snapshots';
@@ -110,13 +110,14 @@ export function ContextScreen() {
   const turns = () => data()?.turns ?? [];
   const snapshots = createMemo(() => {
     const d = data();
-    return d ? olderSnapshots(d) : [];
+    const target = state.contextTarget;
+    return d ? shownSnapshots(d, target?.kind === 'snapshot' ? target.name : undefined) : [];
   });
   const summaryMarkdown = createMemo(() => {
     const ir = data()?.ir;
     return ir ? irToMarkdown(ir, summaryLabels()) : '';
   });
-  /** 열라고 받은 스냅샷이 목록에 없다(지워졌거나 최신이라 IR로 보인다). */
+  /** 열라고 받은 스냅샷이 없다(지워졌다). 최신이라 요약으로도 보이는 스냅샷은 목록에 되살려 열린다. */
   const snapshotMissing = () => {
     const target = state.contextTarget;
     return target?.kind === 'snapshot' && data() !== null && !snapshots().some((s) => s.name === target.name);

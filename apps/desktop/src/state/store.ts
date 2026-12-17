@@ -53,13 +53,43 @@ export const resizeLayout = (path: string, at: number[], sizes: number[]) => app
 export const setCenter = (center: Center) => apply((s) => A.setCenter(s, center));
 /** 전체 화면을 닫고 직전 화면으로 돌아간다(A.closeScreen). 메모리·설정 화면도 이것을 쓴다. */
 export const closeScreen = () => apply((s) => A.closeScreen(s));
-/** 패널 폭을 창 폭에 맞춘다(가운데 최소 400, A.fitPanels). */
-const fit = (s: AppState, dragging?: 'left' | 'right') => A.fitPanels(s, window.innerWidth, dragging);
-export const setRightPanel = (patch: Partial<AppState['rightPanel']>) => apply((s) => fit(A.setRightPanel(s, patch)));
-export const setLeft = (patch: Partial<AppState['left']>) => apply((s) => fit(A.setLeft(s, patch)));
-/** 가장자리 끌기. 넘치면 끄는 쪽을 줄인다. */
-export const resizeLeft = (width: number) => apply((s) => fit(A.setLeft(s, { width }), 'left'));
-export const resizeRight = (width: number) => apply((s) => fit(A.setRightPanel(s, { width }), 'right'));
+/**
+ * 사용자가 정한 패널 폭(VS Code처럼). `state.left.width`·`state.rightPanel.width`는 창이 좁아 줄어든 '보이는 폭'이고, 창이 다시
+ * 넓어지면 이 폭으로 돌아간다. 저장하는 것도 이 폭이다(좁은 창에서 끝내도 다음 실행에 정한 폭이 남는다).
+ */
+const wanted = { left: initialState().left.width, right: initialState().rightPanel.width };
+const withWanted = (s: AppState): AppState => ({
+  ...s,
+  left: { ...s.left, width: wanted.left },
+  rightPanel: { ...s.rightPanel, width: wanted.right },
+});
+/** 패널 폭을 정한 폭에서 창 폭에 맞춘다(가운데 최소 400, A.fitPanels). */
+const fit = (s: AppState, dragging?: 'left' | 'right') => A.fitPanels(withWanted(s), window.innerWidth, dragging);
+export const setRightPanel = (patch: Partial<AppState['rightPanel']>) =>
+  apply((s) => {
+    const n = A.setRightPanel(s, patch);
+    if (patch.width !== undefined) wanted.right = n.rightPanel.width;
+    return fit(n);
+  });
+export const setLeft = (patch: Partial<AppState['left']>) =>
+  apply((s) => {
+    const n = A.setLeft(s, patch);
+    if (patch.width !== undefined) wanted.left = n.left.width;
+    return fit(n);
+  });
+/** 가장자리 끌기. 넘치면 끄는 쪽을 줄인다. 끈 폭이 정한 폭이다. */
+export const resizeLeft = (width: number) =>
+  apply((s) => {
+    const n = A.setLeft(s, { width });
+    wanted.left = n.left.width;
+    return fit(n, 'left');
+  });
+export const resizeRight = (width: number) =>
+  apply((s) => {
+    const n = A.setRightPanel(s, { width });
+    wanted.right = n.rightPanel.width;
+    return fit(n, 'right');
+  });
 /** 세션(셸이면 터미널) 탭을 열고 그 탭의 id를 돌려준다. */
 export function startSession(workspacePath: string, pending: PendingSession): string {
   const tabId = A.newId('t');
@@ -74,7 +104,7 @@ export const openContext = (path: string, doc?: ContextDoc) => apply((s) => A.op
 export const openNewSession = (d?: NewSessionDraft) => apply((s) => A.openNewSession(s, d));
 export const clearNewSessionDraft = () => apply((s) => A.clearNewSessionDraft(s));
 export const setNewSessionFolder = (path: string | null) => apply((s) => A.setNewSessionFolder(s, path));
-export const serialize = () => A.serialize(unwrap(state));
+export const serialize = () => A.serialize(withWanted(unwrap(state)));
 export const findSessionTab = (sessionId: string) => A.findSessionTab(unwrap(state), sessionId);
 
 /** 그 세션의 워크스페이스. state.sessions에 없으면 열린 워크스페이스의 session.list를 다시 받아 찾고, 그래도 없으면 null. */
@@ -208,7 +238,7 @@ function scheduleSave(): void {
 /** 쓰기를 줄 세운다. 앞 쓰기가 끝난 뒤 그때의 상태를 쓰므로 마지막에 쓰이는 것이 최신이다. */
 function saveNow(): Promise<void> {
   saveTimer = undefined;
-  saving = saving.then(() => writeWindowState(A.serialize(unwrap(state))).catch(() => undefined));
+  saving = saving.then(() => writeWindowState(A.serialize(withWanted(unwrap(state)))).catch(() => undefined));
   return saving;
 }
 
@@ -225,7 +255,12 @@ export async function restoreWindow(): Promise<void> {
     const settings = await readAppSettings();
     if (settings.restoreWindow) {
       const saved = await readWindowState();
-      if (saved) setState(reconcile(fit(A.restore(saved)), { key: 'id', merge: true }));
+      if (saved) {
+        const back = A.restore(saved);
+        wanted.left = back.left.width;
+        wanted.right = back.rightPanel.width;
+        setState(reconcile(fit(back), { key: 'id', merge: true }));
+      }
     }
     confirmed = state.workspaces.map((w) => w.path);
   } catch {
@@ -235,9 +270,12 @@ export async function restoreWindow(): Promise<void> {
   void syncWorkspaces();
 }
 
-/** 창이 좁아지면 패널 폭을 다시 맞춘다. */
+/** 창 폭이 바뀌면 패널 폭을 정한 폭에서 다시 맞춘다(좁아지면 줄고, 다시 넓어지면 돌아온다). */
 function fitToWindow(): void {
-  apply((s) => fit(s));
+  apply((s) => {
+    const n = fit(s);
+    return n.left.width === s.left.width && n.rightPanel.width === s.rightPanel.width ? s : n;
+  });
 }
 
 /** core 이벤트 구독. 공통 틀이 한 번 부른다. */

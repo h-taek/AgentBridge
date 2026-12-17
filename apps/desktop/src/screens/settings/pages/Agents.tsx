@@ -44,10 +44,15 @@ function ArgInput(props: { harness: Harness; disabled: boolean }) {
         disabled={off()}
         onKeyDown={(e) => {
           if (e.key !== 'Enter') return;
-          const raw = e.currentTarget.value;
-          e.currentTarget.value = '';
+          const input = e.currentTarget;
+          const raw = input.value;
+          input.value = '';
           if (raw.trim() === '') return;
-          void editLaunchArgs(props.harness, (cur) => addToken(cur, raw)).catch(fail);
+          // 저장하지 못했으면(읽기 시한 초과 등) 친 인자를 입력칸에 돌려준다 — 그 사이 새로 친 글이 있으면 건드리지 않는다.
+          void editLaunchArgs(props.harness, (cur) => addToken(cur, raw)).catch((err) => {
+            if (input.value === '') input.value = raw;
+            fail(err);
+          });
         }}
       />
     </div>

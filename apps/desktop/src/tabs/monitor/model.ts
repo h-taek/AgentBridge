@@ -37,13 +37,19 @@ export interface DonutArc {
   color: string;
 }
 
-/** 조각마다 원둘레 안의 길이와 시작 위치를 낸다. 음수 값은 0으로 본다. 합이 0이면 조각이 없다. */
+/**
+ * 조각마다 원둘레 안의 길이와 시작 위치를 낸다. 음수 값은 0으로 본다. 합이 0이면 조각이 없다. 아주 큰 값(1e308)의 합이 넘쳐
+ * 무한이 돼도 가장 큰 값으로 나눈 몫으로 비율을 내므로 조각이 사라지지 않는다(`total`은 실제 합이라 무한일 수 있다).
+ */
 export function donutArcs(slices: LabelValue[]): { arcs: DonutArc[]; total: number } {
   const values = slices.map((s) => (Number.isFinite(s.value) && s.value > 0 ? s.value : 0));
   const total = values.reduce((a, b) => a + b, 0);
+  const peak = Math.max(0, ...values);
+  const scaled = values.map((v) => (peak > 0 ? v / peak : 0));
+  const scaledTotal = scaled.reduce((a, b) => a + b, 0);
   let start = 0;
   const arcs = slices.map((s, i) => {
-    const share = total > 0 ? values[i] / total : 0;
+    const share = scaledTotal > 0 ? scaled[i] / scaledTotal : 0;
     const length = share * DONUT_C;
     const arc = { label: s.label, value: s.value, share, length, start, color: SHADES[i % SHADES.length] };
     start += length;
@@ -82,8 +88,10 @@ export function lineRange(series: MonitorSeries[]): { x: Range; y: Range } {
 export function mapPoint(px: number, py: number, x: Range, y: Range): [number, number] {
   const w = LINE_W - PAD.left - PAD.right;
   const h = LINE_H - PAD.top - PAD.bottom;
-  const fx = x.max > x.min ? (px - x.min) / (x.max - x.min) : 0.5;
-  const fy = y.max > y.min ? (py - y.min) / (y.max - y.min) : 0.5;
+  // 절반씩 빼서 범위(max - min)가 넘쳐 무한이 되는 아주 큰 값(±1e308)에서도 비율이 NaN이 되지 않게 한다.
+  const frac = (v: number, r: Range) => (r.max > r.min ? (v / 2 - r.min / 2) / (r.max / 2 - r.min / 2) : 0.5);
+  const fx = frac(px, x);
+  const fy = frac(py, y);
   return [PAD.left + fx * w, PAD.top + (1 - fy) * h];
 }
 

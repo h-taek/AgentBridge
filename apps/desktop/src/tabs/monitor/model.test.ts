@@ -53,6 +53,13 @@ describe('donutArcs', () => {
     expect(zero.arcs[0].length).toBe(0);
   });
 
+  // 잡는 결함: 아주 큰 값(1e308 둘)의 합이 넘쳐 무한이 되고 비율이 0이 돼 조각이 모두 사라진다.
+  it('keeps the slices drawn when the values are so large that their sum overflows', () => {
+    const { arcs } = donutArcs([{ label: 'a', value: 1e308 }, { label: 'b', value: 1e308 }]);
+    expect(arcs[0].length).toBeCloseTo(DONUT_C / 2, 6);
+    expect(arcs[1].length).toBeCloseTo(DONUT_C / 2, 6);
+  });
+
   // 잡는 결함: 이웃한 두 조각이 같은 명도라 경계가 보이지 않는다.
   it('gives neighbouring slices different shades', () => {
     const slices = Array.from({ length: 12 }, (_, i) => ({ label: `s${i}`, value: 1 }));
@@ -72,6 +79,18 @@ describe('line scale', () => {
     const range = lineRange([{ label: 'a', points: [[3, 7], [3, 7]] }]);
     const [px, py] = mapPoint(3, 7, range.x, range.y);
     expect(Number.isFinite(px) && Number.isFinite(py)).toBe(true);
+  });
+});
+
+// 잡는 결함: 범위(max - min)가 넘쳐 무한이 되는 아주 큰 값(±1e308)에서 좌표가 NaN이 돼 선이 사라진다.
+describe('line scale at extreme values', () => {
+  it('maps ±1e308 to finite coordinates inside the drawing area', () => {
+    const range = lineRange([{ label: 'a', points: [[-1e308, -1e308], [1e308, 1e308]] }]);
+    const [x0, y0] = mapPoint(-1e308, -1e308, range.x, range.y);
+    const [x1, y1] = mapPoint(1e308, 1e308, range.x, range.y);
+    for (const v of [x0, y0, x1, y1]) expect(Number.isFinite(v)).toBe(true);
+    expect(x1).toBeGreaterThan(x0);
+    expect(y1).toBeLessThan(y0); // 위로 갈수록 y 좌표는 작다
   });
 });
 
