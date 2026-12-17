@@ -1,0 +1,9 @@
+// 설정 화면 등록(계획 3.5절). 등록부가 이 모듈을 뜰 때 불러오므로, 창의 모양 설정도 여기서 한 번 맞춘다.
+import { defineScreen } from '../registry';
+import { bootAppearance } from './appearance';
+import { Settings } from './Settings';
+import './settings.css';
+
+bootAppearance();
+
+export default defineScreen({ id: 'settings', Body: Settings });
