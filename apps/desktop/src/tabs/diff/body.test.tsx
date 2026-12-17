@@ -351,4 +351,40 @@ describe('diff 탭 몸체', () => {
     expect(host.querySelector('[data-probe="diff.note"]')).toBeNull();
     expect(host.querySelector('[data-probe="diff.lost"]')?.textContent).toContain('메모');
   });
+
+  it('범위 끝점은 묶음 안이 아니라 파일 전체에서 하나여야 한다. 다른 묶음에 같은 줄이 있으면 선택을 푼다', async () => {
+    const middle = ['c1', 'c2', 'c3', 'c4', 'c5', 'c6', 'c7'];
+    const next = ['S', 'p', 'q', 'T', 'u', ...middle, 'r', 'p', 'q', 'T', 'u', 'c1'].join('\n') + '\n';
+    const old = middle.join('\n') + '\n';
+    m.invoke.mockResolvedValueOnce({ root: WS, old, new: next });
+    const { host } = mount(WORKTREE);
+    await settle();
+    click(addRowWith(host, 'S', 0).querySelectorAll('b')[1]);
+    await settle();
+    click(addRowWith(host, 'T', 0).querySelectorAll('b')[1], { shiftKey: true });
+    await settle();
+    type(host.querySelector<HTMLTextAreaElement>('[data-probe="diff.note.textarea"]')!, '메모');
+    m.invoke.mockResolvedValueOnce({ root: WS, old, new: next });
+    emit({ workspacePath: WS, changes: [{ path: `${WS}/a.ts`, kind: 'modify' }] });
+    await settle();
+    expect(host.querySelector('[data-probe="diff.note"]')).toBeNull();
+    expect(host.querySelector('[data-probe="diff.lost"]')?.textContent).toContain('메모');
+  });
+
+  it('같은 줄이 아주 많은 큰 파일에서도 다시 읽기가 제곱 시간이 되지 않는다', async () => {
+    const N = 40000;
+    const old = '}\n'.repeat(N);
+    const next = 'Y\n' + '}\n'.repeat(N);
+    m.invoke.mockResolvedValueOnce({ root: WS, old, new: next });
+    const { host } = mount(WORKTREE);
+    await settle();
+    click(host.querySelector('.dt-line.dt-ctx')!.querySelectorAll('b')[1]);
+    await settle();
+    m.invoke.mockResolvedValueOnce({ root: WS, old, new: next });
+    const t0 = performance.now();
+    emit({ workspacePath: WS, changes: [{ path: `${WS}/a.ts`, kind: 'modify' }] });
+    await settle();
+    expect(performance.now() - t0).toBeLessThan(1000);
+    expect(host.querySelector('[data-probe="diff.note"]')).not.toBeNull();
+  });
 });
