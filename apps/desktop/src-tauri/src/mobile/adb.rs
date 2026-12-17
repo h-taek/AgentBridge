@@ -4,6 +4,7 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -284,22 +285,44 @@ pub async fn resolve_serial(
     Ok(None)
 }
 
-/// 앱이 켠 AVD들 중 떠 있는 것을 끈다(`adb emu kill` — 상태를 저장하고 정상 종료한다). 사용자가 따로 켠 에뮬레이터는 건드리지 않는다.
-pub async fn kill_emulators(sdk: &Sdk, avds: &[String]) {
-    for avd in avds {
-        let serial = match resolve_serial(sdk, avd, Some(avd), Some(false)).await {
-            Ok(Some(serial)) => serial,
-            _ => continue,
-        };
-        if let Err(e) = adb(sdk, &["-s", &serial, "emu", "kill"]).await {
-            tracing::warn!("에뮬레이터 {avd}를 끄지 못했다: {e}");
+/// 앱이 띄운 에뮬레이터의 프로세스 번호(= 새 프로세스 그룹 번호). 0이면 아직 띄우기 전이거나 그 프로세스가 이미 끝났다(번호가 다른 프로세스에
+/// 재사용될 수 있어 끝난 번호로는 아무것도 끄지 않는다).
+pub type Pid = Arc<AtomicU32>;
+
+/// 앱이 켠 AVD들을 끈다. adb에 붙은 것은 `adb emu kill`(상태를 저장하고 정상 종료한다), 아직 안 붙은 것(부팅 중)은 앱이 띄운 프로세스 그룹을
+/// 직접 끈다. 사용자가 따로 켠 에뮬레이터는 목록에 없어 건드리지 않는다.
+pub async fn kill_emulators(sdk: &Sdk, owned: &[(String, Pid)]) {
+    for (avd, pid) in owned {
+        if let Ok(Some(serial)) = resolve_serial(sdk, avd, Some(avd), Some(false)).await {
+            if let Err(e) = adb(sdk, &["-s", &serial, "emu", "kill"]).await {
+                tracing::warn!("에뮬레이터 {avd}를 끄지 못했다: {e}");
+            }
+            continue;
+        }
+        let pid = pid.load(Ordering::SeqCst);
+        if pid != 0 {
+            terminate_group(pid as i32).await;
         }
     }
 }
 
+/// 프로세스 그룹에 SIGTERM을 보내고 잠깐 기다린 뒤, 남았으면 SIGKILL을 보낸다.
+async fn terminate_group(pgid: i32) {
+    use crate::procs::signal_group;
+    signal_group(pgid, libc::SIGTERM);
+    for _ in 0..40 {
+        if unsafe { libc::kill(-pgid, 0) } != 0 {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    signal_group(pgid, libc::SIGKILL);
+}
+
 /// 꺼진 AVD를 뒤에서 켠다(창 없이 — Orca와 같다). 앱이 끝나도 에뮬레이터는 남는다. 4초 안에 실패로 끝나면 그 마지막 줄을 오류로 돌린다.
-pub async fn boot_avd(sdk: &Sdk, avd: &str, booting: &Booting) -> AppResult<()> {
-    boot_avd_within(sdk, avd, booting, Duration::from_secs(4)).await
+/// 띄우는 순간 `pid`에 프로세스 번호를 적는다(앱을 끝낼 때 부팅 중인 에뮬레이터를 직접 끄려고). 그 프로세스가 끝나면 0으로 되돌린다.
+pub async fn boot_avd(sdk: &Sdk, avd: &str, booting: &Booting, pid: &Pid) -> AppResult<()> {
+    boot_avd_within(sdk, avd, booting, pid, Duration::from_secs(4)).await
 }
 
 /// `boot_avd`의 시한을 정할 수 있는 꼴(시험이 짧게 준다).
@@ -307,6 +330,7 @@ async fn boot_avd_within(
     sdk: &Sdk,
     avd: &str,
     booting: &Booting,
+    pid: &Pid,
     early_window: Duration,
 ) -> AppResult<()> {
     let Some(emulator) = &sdk.emulator else {
@@ -326,7 +350,10 @@ async fn boot_avd_within(
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
+        // 새 프로세스 그룹: 런처가 띄운 qemu까지 그룹째 끌 수 있다.
+        .process_group(0)
         .spawn()?;
+    pid.store(child.id().unwrap_or(0), Ordering::SeqCst);
     booting.mark(avd);
     // stderr는 에뮬레이터가 끝날 때까지 끝까지 읽어 버린다. 읽는 쪽을 닫으면 늦게 로그를 쓰는 에뮬레이터가 SIGPIPE로 죽는다.
     // 첫 시한 안에 실패했을 때 사유로 쓰도록 끝 몇 줄만 쥔다.
@@ -351,7 +378,11 @@ async fn boot_avd_within(
             }
         })
     });
-    match tokio::time::timeout(early_window, child.wait()).await {
+    let waited = tokio::time::timeout(early_window, child.wait()).await;
+    if waited.is_ok() {
+        pid.store(0, Ordering::SeqCst);
+    }
+    match waited {
         Ok(Ok(status)) if !status.success() => {
             booting.clear(avd);
             if let Some(drain) = drain {
@@ -373,8 +404,10 @@ async fn boot_avd_within(
         Ok(Ok(_)) => Ok(()),
         // 계속 도는 에뮬레이터는 그대로 두고, 종료 신호만 받아 간다(좀비를 남기지 않는다).
         Err(_) => {
+            let pid = pid.clone();
             tokio::spawn(async move {
                 let _ = child.wait().await;
+                pid.store(0, Ordering::SeqCst);
             });
             Ok(())
         }
@@ -556,11 +589,106 @@ esac"#,
             emulator: None,
         };
         // Pixel_8은 앱이 켰고, Pixel_Off는 앱이 켰지만 지금은 꺼져 있다. Pixel_9는 사용자가 켠 것이라 목록에 없다.
-        kill_emulators(&sdk, &["Pixel_8".to_string(), "Pixel_Off".to_string()]).await;
+        kill_emulators(
+            &sdk,
+            &[
+                ("Pixel_8".to_string(), Pid::default()),
+                ("Pixel_Off".to_string(), Pid::default()),
+            ],
+        )
+        .await;
         assert_eq!(
             std::fs::read_to_string(&log).unwrap().trim(),
             "emulator-5556"
         );
+    }
+
+    // 잡는 결함: 에뮬레이터가 adb에 붙기 전(부팅 중)에 앱을 끝내면 앱이 띄운 창 없는 에뮬레이터가 그대로 남는다.
+    // 끝난 프로세스의 번호(0)로는 아무것도 끄지 않는다.
+    #[tokio::test]
+    async fn an_emulator_still_booting_is_ended_by_its_process_group() {
+        let dir = tempfile::tempdir().unwrap();
+        // adb에는 아무 기기도 안 붙어 있다. 에뮬레이터 런처는 자식(qemu 구실)을 하나 띄운다.
+        let adb = script(dir.path(), "adb", r#"echo 'List of devices attached'"#);
+        let sdk = Sdk {
+            adb,
+            emulator: None,
+        };
+        let child_pid_file = dir.path().join("grandchild");
+        let mut launcher = Command::new("sh")
+            .args([
+                "-c",
+                &format!("sleep 30 & echo $! > {}; wait", child_pid_file.display()),
+            ])
+            .process_group(0)
+            .spawn()
+            .unwrap();
+        let pid = Pid::default();
+        pid.store(launcher.id().unwrap(), Ordering::SeqCst);
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        let grandchild: i32 = std::fs::read_to_string(&child_pid_file)
+            .unwrap()
+            .trim()
+            .parse()
+            .unwrap();
+        assert!(unsafe { libc::kill(grandchild, 0) } == 0);
+
+        kill_emulators(&sdk, &[("Pixel_8".to_string(), pid)]).await;
+
+        assert!(launcher.wait().await.is_ok());
+        for _ in 0..40 {
+            if unsafe { libc::kill(grandchild, 0) } != 0 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        assert!(
+            unsafe { libc::kill(grandchild, 0) } != 0,
+            "그룹의 자식이 남았다"
+        );
+
+        // 이미 끝난 프로세스(번호 0)는 건드리지 않는다.
+        kill_emulators(&sdk, &[("Pixel_8".to_string(), Pid::default())]).await;
+    }
+
+    // 잡는 결함: 소유 기록이 4초 첫 대기가 끝난 뒤에야 생겨, 그 사이 앱을 끝내면 띄운 에뮬레이터를 기록 없이 놓친다. 띄우는 순간 번호가 적혀야 하고,
+    // 프로세스가 끝나면 0으로 돌아와 재사용된 번호를 끄지 않는다.
+    #[tokio::test]
+    async fn the_process_number_is_recorded_when_spawned_and_cleared_when_it_ends() {
+        let dir = tempfile::tempdir().unwrap();
+        let emulator = script(
+            dir.path(),
+            "emulator",
+            r#"if [ "$1" = "-list-avds" ]; then echo Pixel_8; exit 0; fi
+sleep 2"#,
+        );
+        let sdk = Sdk {
+            adb: dir.path().join("adb"),
+            emulator: Some(emulator),
+        };
+        let pid = Pid::default();
+        let booting = Booting::default();
+        let task = {
+            let pid = pid.clone();
+            tokio::spawn(async move {
+                boot_avd_within(&sdk, "Pixel_8", &booting, &pid, Duration::from_millis(1200)).await
+            })
+        };
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert!(!task.is_finished(), "첫 대기가 아직 끝나지 않았다");
+        assert_ne!(
+            pid.load(Ordering::SeqCst),
+            0,
+            "첫 대기 안에 번호가 적혀야 한다"
+        );
+        task.await.unwrap().unwrap();
+        for _ in 0..100 {
+            if pid.load(Ordering::SeqCst) == 0 {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        panic!("끝난 프로세스의 번호가 남았다");
     }
 
     // 잡는 결함: AVD 이름을 모르는 참조가 시리얼만으로 떠 있는 아무 에뮬레이터에나 붙는다(포트 번호는 다른 AVD의 것일 수 있다).
@@ -621,6 +749,7 @@ sleep 0.2"#,
             &sdk,
             "Pixel_8",
             &Booting::default(),
+            &Pid::default(),
             Duration::from_millis(150),
         )
         .await

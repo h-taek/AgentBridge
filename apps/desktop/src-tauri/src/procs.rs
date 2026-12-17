@@ -121,7 +121,7 @@ impl Procs {
     }
 }
 
-fn signal_group(pgid: i32, signal: i32) {
+pub(crate) fn signal_group(pgid: i32, signal: i32) {
     // 음수 pid는 프로세스 그룹이다. 이미 끝난 그룹이면 ESRCH라 무시한다.
     unsafe {
         libc::kill(-pgid, signal);

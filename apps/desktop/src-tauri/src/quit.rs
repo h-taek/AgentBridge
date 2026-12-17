@@ -263,10 +263,12 @@ impl Quit {
 /// 요청을 보낸 문서가 지금 메인 문서인가. 다시 로드되기 전 문서가 늦게 보낸 요청(웹뷰·스트림 시작 등)은 거절한다.
 pub fn ensure_current_document<R: Runtime>(app: &AppHandle<R>, generation: u64) -> AppResult<()> {
     match app.try_state::<Quit>() {
+        // 화면이 '세대가 낡았다'는 거절만 알아보고 다시 읽어 되풀이하도록 표시를 단다.
         Some(quit) if !quit.is_current(generation) => Err(crate::error::AppError::new(
             crate::error::CONFLICT,
             "앞 문서의 요청이다",
-        )),
+        )
+        .with_data(serde_json::json!({ "staleDocument": true }))),
         _ => Ok(()),
     }
 }
@@ -736,6 +738,11 @@ mod tests {
         quit.page_loading();
         let refused = ensure_current_document(app.handle(), old).unwrap_err();
         assert_eq!(refused.kind, crate::error::CONFLICT);
+        // 화면이 이 거절만 알아보고 세대를 다시 읽는다.
+        assert_eq!(
+            refused.data,
+            Some(serde_json::json!({ "staleDocument": true }))
+        );
         assert!(ensure_current_document(app.handle(), old + 1).is_ok());
     }
 

@@ -1,5 +1,6 @@
 // 창 닫기 확인의 화면 쪽 규약(src-tauri/src/quit.rs와 맞물린다). 백엔드는 가짜다.
 import { describe, expect, it, vi } from 'vitest';
+import { documentGeneration } from '../documentGeneration';
 import { startQuitGuard, type QuitBackend } from './quit';
 
 const flush = async () => {
@@ -39,6 +40,14 @@ describe('quit guard', () => {
     startQuitGuard(f.backend, { ask: async () => true }, loadedDoc);
     await flush();
     expect(f.calls).toEqual(['guard:3', 'guard:4']);
+  });
+
+  // 잡는 결함: 문서 세대를 커밋 전에 읽은 낡은 값으로 영구히 써서(3) 로드 뒤 확인한 세대(4)로 바뀌지 않으면 이후 웹 페이지 웹뷰·화면 스트림 시작이 모두 거절된다.
+  it('hands the generation confirmed after load to the document generation', async () => {
+    const f = fake({ generations: [3, 4] });
+    startQuitGuard(f.backend, { ask: async () => true }, loadedDoc);
+    await flush();
+    expect(await documentGeneration()).toBe(4);
   });
 
   // 잡는 결함: 마감이 지나 백엔드가 버린 요청에 확인 창을 띄워, 눌러도 아무 일도 안 일어나고 가드는 꺼진 채 남는다.

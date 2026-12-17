@@ -63,22 +63,57 @@ pub struct Mobile {
 #[derive(Default)]
 struct Owned {
     ios: std::sync::Mutex<std::collections::BTreeSet<String>>,
-    avds: std::sync::Mutex<std::collections::BTreeSet<String>>,
+    /// AVD 이름 → 앱이 띄운 에뮬레이터 프로세스 번호(`adb::Pid`). 띄우는 순간부터 적는다.
+    avds: std::sync::Mutex<std::collections::BTreeMap<String, adb::Pid>>,
 }
 
 impl Owned {
-    fn ios_booted(&self, udid: &str) {
+    fn ios_booting(&self, udid: &str) {
         self.ios.lock().unwrap().insert(udid.to_string());
     }
 
-    fn avd_booted(&self, avd: &str) {
-        self.avds.lock().unwrap().insert(avd.to_string());
+    fn ios_forget(&self, udid: &str) {
+        self.ios.lock().unwrap().remove(udid);
     }
 
-    fn take(&self) -> (Vec<String>, Vec<String>) {
+    /// 에뮬레이터를 띄우기 전에 적고, 프로세스 번호를 적을 칸을 돌려준다.
+    fn avd_booting(&self, avd: &str) -> adb::Pid {
+        let pid = adb::Pid::default();
+        self.avds
+            .lock()
+            .unwrap()
+            .insert(avd.to_string(), pid.clone());
+        pid
+    }
+
+    fn avd_forget(&self, avd: &str) {
+        self.avds.lock().unwrap().remove(avd);
+    }
+
+    fn take(&self) -> (Vec<String>, Vec<(String, adb::Pid)>) {
         let ios = std::mem::take(&mut *self.ios.lock().unwrap());
         let avds = std::mem::take(&mut *self.avds.lock().unwrap());
         (ios.into_iter().collect(), avds.into_iter().collect())
+    }
+}
+
+/// 시뮬레이터를 켠다. 켜는 호출이 끝나기 전에 앱이 켜는 중이라고 적어, 그사이 앱을 끝내도 끈다. 이미 켜져 있었거나(사용자의 것) 실패했으면 도로 지운다.
+async fn boot_simulator(
+    owned: &Owned,
+    udid: &str,
+    boot: impl std::future::Future<Output = AppResult<bool>>,
+) -> AppResult<()> {
+    owned.ios_booting(udid);
+    match boot.await {
+        Ok(true) => Ok(()),
+        Ok(false) => {
+            owned.ios_forget(udid);
+            Ok(())
+        }
+        Err(e) => {
+            owned.ios_forget(udid);
+            Err(e)
+        }
     }
 }
 
@@ -228,13 +263,12 @@ async fn running_serial(sdk: &adb::Sdk, device: &DeviceRef) -> AppResult<String>
 async fn mobile_boot(state: State<'_, Mobile>, device: DeviceRef) -> AppResult<()> {
     match device.platform {
         Platform::Ios => {
-            ios_only(async {
-                // 우리가 켠 것만 앱 종료 때 끈다. 이미 켜져 있던 시뮬레이터는 사용자의 것이다.
-                if simctl::boot(&device.id).await? {
-                    state.owned.ios_booted(&device.id);
-                }
-                Ok(())
-            })
+            // 우리가 켠 것만 앱 종료 때 끈다. 이미 켜져 있던 시뮬레이터는 사용자의 것이다.
+            ios_only(boot_simulator(
+                &state.owned,
+                &device.id,
+                simctl::boot(&device.id),
+            ))
             .await
         }
         Platform::Android => {
@@ -245,9 +279,13 @@ async fn mobile_boot(state: State<'_, Mobile>, device: DeviceRef) -> AppResult<(
             {
                 return Ok(());
             }
-            adb::boot_avd(&sdk, &device.id, &state.booting).await?;
-            state.owned.avd_booted(&device.id);
-            Ok(())
+            // 띄우기 전에 적는다: 부팅이 adb에 붙기 전에 앱을 끝내도 그 프로세스를 끌 수 있다. 실패했으면 도로 지운다.
+            let pid = state.owned.avd_booting(&device.id);
+            let result = adb::boot_avd(&sdk, &device.id, &state.booting, &pid).await;
+            if result.is_err() {
+                state.owned.avd_forget(&device.id);
+            }
+            result
         }
     }
 }
@@ -433,6 +471,31 @@ async fn connect(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // 잡는 결함: 시뮬레이터 소유 기록이 켜는 호출이 끝난 뒤에야 생겨 그사이 앱을 끝내면 앱이 켠 시뮬레이터가 남는다. 이미 켜져 있던
+    // (사용자의) 시뮬레이터나 켜기에 실패한 것은 기록에 남으면 안 된다.
+    #[tokio::test]
+    async fn a_simulator_is_owned_from_the_start_of_the_boot_call_unless_it_was_not_ours() {
+        let owned = Owned::default();
+        let seen = boot_simulator(&owned, "U1", async {
+            assert_eq!(owned.take().0, ["U1"]);
+            owned.ios_booting("U1");
+            Ok(true)
+        })
+        .await;
+        assert!(seen.is_ok());
+        assert_eq!(owned.take().0, ["U1"]);
+
+        owned.ios_booting("U2");
+        owned.take();
+        boot_simulator(&owned, "U2", async { Ok(false) })
+            .await
+            .unwrap();
+        assert!(owned.take().0.is_empty());
+        let failed = boot_simulator(&owned, "U3", async { Err(AppError::new(IO, "x")) }).await;
+        assert!(failed.is_err());
+        assert!(owned.take().0.is_empty());
+    }
 
     // 잡는 결함: 새 시작이 앞 스트림의 정리(서버 종료·포트 제거)가 끝나기 전에 시작해 서로 겹친다. 기다리는 중 자기가 멈추면 바로 그만둔다.
     #[tokio::test]

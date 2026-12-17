@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const m = vi.hoisted(() => ({ call: vi.fn() }));
 vi.mock('@tauri-apps/api/core', () => ({ Channel: class { onmessage: (data: ArrayBuffer) => void = () => undefined; } }));
 vi.mock('../../invoke', () => ({ call: m.call }));
-vi.mock('../../documentGeneration', () => ({ documentGeneration: async () => 7 }));
+vi.mock('../../documentGeneration', () => ({ withGeneration: <T,>(run: (g: number) => Promise<T>) => run(7) }));
 
 const { startStream } = await import('./api');
 

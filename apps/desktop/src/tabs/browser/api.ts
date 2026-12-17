@@ -1,6 +1,6 @@
 // 백엔드 `browser_*` 명령의 형 있는 감싸기(계획 3.1절)와 그 이벤트 채널. 일반 웹 페이지를 띄우는 자식 웹뷰가 대상이다.
 import { Channel } from '@tauri-apps/api/core';
-import { documentGeneration } from '../../documentGeneration';
+import { withGeneration } from '../../documentGeneration';
 import { call } from '../../invoke';
 
 export interface Bounds {
@@ -50,8 +50,8 @@ export function onEvents(id: string, fn: (e: BrowserEvent) => void): () => void 
   return () => listeners.delete(filtered);
 }
 
-export const open = async (o: { id: string; url: string; bounds: Bounds; visible: boolean; radius: number; pickScript: string }) =>
-  call<void>('browser_open', { generation: await documentGeneration(), ...o });
+export const open = (o: { id: string; url: string; bounds: Bounds; visible: boolean; radius: number; pickScript: string }) =>
+  withGeneration((generation) => call<void>('browser_open', { generation, ...o }));
 /** 자리·보임 요청은 번호를 싣는다. 번호가 이미 받은 것보다 작은 늦은 요청은 백엔드가 버린다(빠른 탭 전환에서 숨긴 웹뷰가 다시 보이지 않게). */
 export const setBounds = (id: string, bounds: Bounds, seq: number) => call<void>('browser_set_bounds', { id, bounds, seq });
 export const setVisible = (id: string, visible: boolean, seq: number) => call<void>('browser_set_visible', { id, visible, seq });
