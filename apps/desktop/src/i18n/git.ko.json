@@ -30,7 +30,6 @@
   "state.notRepo": "Git 저장소가 아닌 폴더",
   "state.toolMissing": "git을 찾을 수 없다",
   "state.failed": "Git 상태를 읽지 못했다: {0}",
-  "state.loading": "읽는 중",
   "guard.sessions": "이 폴더에서 도는 세션이 있어 옮길 수 없다: {0}",
   "guard.conflict": "충돌을 처리하는 중이라 옮길 수 없다",
   "guard.changes": "커밋하지 않은 변경이 있어 옮길 수 없다",

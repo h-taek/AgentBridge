@@ -30,7 +30,6 @@
   "state.notRepo": "Not a Git repository",
   "state.toolMissing": "git not found",
   "state.failed": "Could not read Git status: {0}",
-  "state.loading": "Loading",
   "guard.sessions": "Sessions are running in this folder, so you can't switch: {0}",
   "guard.conflict": "A conflict is being resolved, so you can't switch",
   "guard.changes": "There are uncommitted changes, so you can't switch",

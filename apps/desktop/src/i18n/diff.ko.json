@@ -9,7 +9,6 @@
   "cancel": "취소",
   "send": "전송",
   "sessionClosed": "세션이 실행 중이 아니다",
-  "prPending": "PR의 바뀐 파일은 GitHub 기능과 함께 나온다",
   "binary": "이진 파일이라 내용을 보이지 않는다",
   "tooLarge": "파일이 커서 보이지 않는다",
   "loadFailed": "diff를 불러오지 못했다: {0}",
