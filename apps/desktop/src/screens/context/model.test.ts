@@ -1,0 +1,52 @@
+// 컨텍스트 화면의 표시 계산(spec/02 6.5절 •2.1, •2.3). 기대값은 그 문장이다.
+import { describe, expect, it } from 'vitest';
+import type { Ir, IrSnapshotEntry } from '@agentbridge/ui/protocol';
+import { irToMarkdown, olderSnapshots, type SummaryLabels } from './model';
+
+const LABELS: SummaryLabels = {
+  decisions: '결정',
+  pending: '남은 일',
+  files: '파일',
+  commands: '명령',
+  tests: '시험',
+  blockers: '막힘',
+  nextStep: '다음',
+  exit: 'exit',
+  fileStatus: { modified: '수정', created: '생성', deleted: '삭제', read: '읽음' },
+  testStatus: { passed: '통과', failed: '실패', pending: '대기', skipped: '건너뜀' },
+};
+
+const ir = (over: Partial<Ir> = {}): Ir => ({
+  contextId: 'c1',
+  meta: { createdAt: '2026-12-01T00:00:00Z', updatedAt: '2026-12-02T01:02:00Z', lastModel: 'claude', workspacePath: '/ws/a' },
+  intent: { goal: '그래프 색 확정' },
+  decisions: [],
+  files: [],
+  commands: [],
+  tests: [],
+  pending: [],
+  ...over,
+});
+
+const entry = (name: string): IrSnapshotEntry => ({ name, archivedAt: '2026-12-01T00:00:00Z', ir: ir(), turnCount: 3 });
+
+describe('summary document', () => {
+  // 잡는 결함: 비어 있는 절의 제목이 남아 빈 소제목이 보인다. 채워진 절만 제목과 불릿이 나와야 한다.
+  it('leaves out the headings of empty sections', () => {
+    const md = irToMarkdown(ir({ decisions: [{ topic: '색', choice: '파랑', rationale: '대비' }] }), LABELS);
+    expect(md).toContain('## 결정 1');
+    expect(md).not.toContain('남은 일');
+    expect(md).not.toContain('파일');
+    expect(md).not.toContain('명령');
+    expect(md).not.toContain('시험');
+  });
+});
+
+describe('snapshot list', () => {
+  // 잡는 결함: IR이 없어 최신 스냅샷의 IR을 대신 보일 때, 그 스냅샷이 목록에도 또 나온다. 익스텐션처럼 뺀다.
+  it('drops the newest snapshot when its IR is the one shown', () => {
+    const snaps = [entry('c'), entry('b'), entry('a')];
+    expect(olderSnapshots({ irSource: 'snapshot', snapshots: snaps }).map((x) => x.name)).toEqual(['b', 'a']);
+    expect(olderSnapshots({ irSource: 'current', snapshots: snaps }).map((x) => x.name)).toEqual(['c', 'b', 'a']);
+  });
+});

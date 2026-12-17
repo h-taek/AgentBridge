@@ -1,0 +1,198 @@
+/* 컨텍스트 전체 화면 틀. 값은 목업 07_context.html의 CSS에서 옮겼다(탭바 없이 가운데 전체). 색 변수는 theme/theme.css를 쓴다. */
+.ctx {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  color: var(--fg);
+}
+.ctx-page {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  background: var(--stagebg);
+}
+.ctx-close {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  z-index: 2;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 7px;
+  background: none;
+  color: var(--dim);
+  cursor: pointer;
+}
+.ctx-close:hover {
+  background: var(--hover);
+  color: var(--ink);
+}
+.ctx-wrap {
+  max-width: 760px;
+  margin: 0 auto;
+  padding: 44px 40px 60px;
+}
+.ctx-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+.ctx-head h2 {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 600;
+  color: var(--ink);
+}
+.ctx-meta {
+  margin-top: 4px;
+  font-size: 12.5px;
+  color: var(--dim2);
+}
+.ctx-sp {
+  flex: 1;
+}
+.ctx-ib {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 7px;
+  background: none;
+  color: var(--dim);
+  cursor: pointer;
+}
+.ctx-ib:hover:not(:disabled) {
+  background: var(--hover);
+  color: var(--ink);
+}
+.ctx-ib:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+.ctx-seg {
+  display: inline-flex;
+  gap: 2px;
+  margin: 22px 0 18px;
+  padding: 3px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.06);
+}
+.ctx-seg span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 16px;
+  border-radius: 999px;
+  font-size: 13px;
+  color: var(--dim);
+  cursor: pointer;
+}
+.ctx-seg span.on {
+  background: rgba(255, 255, 255, 0.12);
+  color: var(--ink);
+}
+.ctx-seg em {
+  font-style: normal;
+  color: var(--dim2);
+}
+.ctx-empty {
+  margin: 0;
+  padding: 12px 0;
+  font-size: 13px;
+  color: var(--dim2);
+}
+.ctx-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 32px;
+  padding: 0 8px 0 12px;
+  border-radius: 6px;
+  font-size: 13.5px;
+  color: var(--fg);
+  cursor: pointer;
+}
+.ctx-line:hover {
+  background: var(--hover);
+}
+.ctx-row.open .ctx-line {
+  color: var(--ink);
+}
+.ctx-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.ctx-when {
+  font-size: 12px;
+  color: var(--dim2);
+}
+.ctx-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+}
+.ctx-detail {
+  padding: 0 8px 10px 32px;
+}
+.ctx-answer {
+  max-height: 260px;
+  margin: 4px 0 0;
+  overflow: auto;
+  padding: 12px 14px;
+  border: 1px solid var(--line2);
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.03);
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--fg);
+  white-space: pre-wrap;
+}
+.ctx-tool {
+  margin: 4px 0 0;
+  font: 12.5px ui-monospace, Menlo, monospace;
+  color: var(--dim2);
+}
+.ctx-snap {
+  margin: 4px 8px 14px 30px;
+  padding: 2px 0 2px 16px;
+  border-left: 1px solid var(--line2);
+}
+.ctx-doc {
+  font-size: 14px;
+  line-height: 1.7;
+  color: var(--fg);
+}
+.ctx-doc h2 {
+  margin: 30px 0 8px;
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--ink);
+}
+.ctx-doc h2:first-child {
+  margin-top: 0;
+}
+.ctx-doc li {
+  margin: 0 0 12px;
+}
+.ctx-doc li::marker {
+  color: var(--dim2);
+}
+.ctx-doc code {
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.07);
+  font: 12.5px ui-monospace, Menlo, monospace;
+  color: var(--ink);
+}

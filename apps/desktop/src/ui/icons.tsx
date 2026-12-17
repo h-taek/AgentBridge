@@ -15,6 +15,19 @@ const PATHS: Record<string, JSX.Element> = {
     </>
   ),
   plus: <path d="M12 5v14M5 12h14" />,
+  spark: (
+    <>
+      <path d="M12 3l1.8 4.9L18.7 9.7l-4.9 1.8L12 16.4l-1.8-4.9L5.3 9.7l4.9-1.8z" />
+      <path d="M19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8z" />
+    </>
+  ),
+  more: (
+    <>
+      <circle cx="6" cy="12" r=".8" />
+      <circle cx="12" cy="12" r=".8" />
+      <circle cx="18" cy="12" r=".8" />
+    </>
+  ),
   search: (
     <>
       <circle cx="11" cy="11" r="6.5" />
