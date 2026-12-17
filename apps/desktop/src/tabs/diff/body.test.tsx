@@ -1,6 +1,7 @@
 // diff 탭 몸체: 출처별 읽기, 다시 읽기 조건, 줄 메모 보내기와 끝난 세션 거절. git·core·Tauri·감시는 가짜다.
 import { createSignal } from 'solid-js';
 import { render } from 'solid-js/web';
+import type { JSX } from 'solid-js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { DiffSource } from '../../state/model';
 import type { FsChanges } from '../../panels/files/api';
@@ -9,6 +10,8 @@ const m = vi.hoisted(() => ({
   invoke: vi.fn(),
   request: vi.fn(),
   toast: vi.fn(),
+  popover: null as null | (() => unknown),
+  gitListeners: new Set<(cwd: string) => void>(),
   listeners: new Set<(c: unknown) => void>(),
   state: { workspaces: [] as unknown[], sessions: {} as Record<string, unknown[]> },
 }));
@@ -21,7 +24,20 @@ vi.mock('../../core/client', () => ({
   onWorkspaces: () => () => undefined,
   setWorkspaces: async () => ({ workspaces: [] }),
 }));
-vi.mock('../../overlays', () => ({ toast: m.toast, openPopover: () => () => undefined }));
+vi.mock('../../overlays', () => ({
+  toast: m.toast,
+  openPopover: (_anchor: DOMRect, render: () => unknown) => {
+    m.popover = render;
+    return () => undefined;
+  },
+}));
+vi.mock('../../panels/git/api', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../panels/git/api')>()),
+  onGitChanged: (fn: (cwd: string) => void) => {
+    m.gitListeners.add(fn);
+    return () => m.gitListeners.delete(fn);
+  },
+}));
 vi.mock('../../panels/files/api', () => ({
   onFsChanges: (fn: (c: FsChanges) => void) => {
     m.listeners.add(fn as (c: unknown) => void);
@@ -83,6 +99,8 @@ beforeEach(() => {
   m.request.mockReset();
   m.toast.mockReset();
   m.listeners.clear();
+  m.gitListeners.clear();
+  m.popover = null;
   m.state.sessions = { [WS]: [session(true)] };
 });
 
@@ -217,5 +235,88 @@ describe('diff 탭 몸체', () => {
     emit({ workspacePath: WS, changes: [{ path: `${WS}/a.ts`, kind: 'modify' }] });
     await settle();
     expect(m.invoke).toHaveBeenCalledTimes(1);
+  });
+
+  it('목록은 끝난 세션도 보이고, 보낼 때 끝났으면 거절한다', async () => {
+    m.invoke.mockResolvedValueOnce({ root: WS, old: 'a\nb\n', new: 'a\nB\n' });
+    m.state.sessions = { [WS]: [session(true), { ...session(false), sessionId: 's2', title: 'old' }] };
+    const { host } = mount(WORKTREE);
+    await settle();
+    click(host.querySelector('.dt-line.dt-add')!.querySelectorAll('b')[1]);
+    await settle();
+    click(host.querySelector('[data-probe="diff.note.session"]')!);
+    const picker = document.createElement('div');
+    render(() => m.popover!() as JSX.Element, picker);
+    expect(picker.querySelectorAll('[data-probe="diff.memo.row"]')).toHaveLength(2);
+  });
+
+  it('끝난 세션으로 보내면 보내지 않고 알린다(전송 단추는 누를 수 있다)', async () => {
+    m.invoke.mockResolvedValueOnce({ root: WS, old: 'a\nb\n', new: 'a\nB\n' });
+    m.state.sessions = { [WS]: [{ ...session(false), sessionId: 's2' }] };
+    const { host } = mount(WORKTREE);
+    await settle();
+    click(host.querySelector('.dt-line.dt-add')!.querySelectorAll('b')[1]);
+    await settle();
+    type(host.querySelector<HTMLTextAreaElement>('[data-probe="diff.note.textarea"]')!, '메모');
+    const send = host.querySelector<HTMLButtonElement>('[data-probe="diff.note.send"]')!;
+    expect(send.disabled).toBe(false);
+    click(send);
+    await settle();
+    expect(m.request).not.toHaveBeenCalled();
+    expect(m.toast).toHaveBeenCalledWith(expect.objectContaining({ kind: 'error' }));
+  });
+
+  it('다시 읽은 뒤에도 고른 줄을 따라가 메모 칸을 그 줄 아래에 둔다', async () => {
+    m.invoke.mockResolvedValueOnce({ root: WS, old: 'a\nb\n', new: 'a\nB\n' });
+    const { host } = mount(WORKTREE);
+    await settle();
+    click(host.querySelector('.dt-line.dt-add')!.querySelectorAll('b')[1]);
+    await settle();
+    type(host.querySelector<HTMLTextAreaElement>('[data-probe="diff.note.textarea"]')!, '메모');
+    m.invoke.mockResolvedValueOnce({ root: WS, old: 'a\nb\n', new: 'X\na\nB\n' });
+    emit({ workspacePath: WS, changes: [{ path: `${WS}/a.ts`, kind: 'modify' }] });
+    await settle();
+    const row = [...host.querySelectorAll('.dt-line')].find((r) => r.querySelector('.dt-code')?.textContent === 'B')!;
+    expect(row.nextElementSibling?.getAttribute('data-probe')).toBe('diff.note');
+    expect(host.querySelector<HTMLTextAreaElement>('[data-probe="diff.note.textarea"]')!.value).toBe('메모');
+  });
+
+  it('고른 줄이 사라지면 선택은 풀고 메모 글은 남기고 알린다', async () => {
+    m.invoke.mockResolvedValueOnce({ root: WS, old: 'a\nb\n', new: 'a\nB\n' });
+    const { host } = mount(WORKTREE);
+    await settle();
+    click(host.querySelector('.dt-line.dt-add')!.querySelectorAll('b')[1]);
+    await settle();
+    type(host.querySelector<HTMLTextAreaElement>('[data-probe="diff.note.textarea"]')!, '메모');
+    m.invoke.mockResolvedValueOnce({ root: WS, old: 'a\nb\n', new: 'a\nc\n' });
+    emit({ workspacePath: WS, changes: [{ path: `${WS}/a.ts`, kind: 'modify' }] });
+    await settle();
+    expect(host.querySelector('[data-probe="diff.note"]')).toBeNull();
+    expect(host.querySelector('[data-probe="diff.lost"]')?.textContent).toContain('메모');
+    expect(m.toast).toHaveBeenCalledWith(expect.objectContaining({ kind: 'warn' }));
+    // 다른 줄을 고르면 남겨 둔 글이 새 메모 칸에 들어간다.
+    click(host.querySelector('.dt-line.dt-add')!.querySelectorAll('b')[1]);
+    await settle();
+    expect(host.querySelector<HTMLTextAreaElement>('[data-probe="diff.note.textarea"]')!.value).toBe('메모');
+  });
+
+  it('Git 변경 알림이 오면 작업 트리와 스테이징 출처를 다시 읽고 커밋 출처는 읽지 않는다', async () => {
+    m.invoke.mockResolvedValue({ root: WS, old: 'a\n', new: 'b\n' });
+    mount({ source: 'staged', cwd: WS, path: 'a.ts' });
+    await settle();
+    m.gitListeners.forEach((fn) => fn('/other'));
+    await settle();
+    expect(m.invoke).toHaveBeenCalledTimes(1);
+    m.gitListeners.forEach((fn) => fn(WS));
+    await settle();
+    expect(m.invoke).toHaveBeenCalledTimes(2);
+    dispose?.();
+    m.invoke.mockClear();
+    mount({ source: 'commit', cwd: WS, path: 'a.ts', sha: 'abc' });
+    await settle();
+    m.invoke.mockClear();
+    m.gitListeners.forEach((fn) => fn(WS));
+    await settle();
+    expect(m.invoke).not.toHaveBeenCalled();
   });
 });

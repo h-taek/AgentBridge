@@ -13,5 +13,7 @@
   "binary": "Binary file: contents are not shown",
   "tooLarge": "File is too large to show",
   "loadFailed": "Could not load the diff: {0}",
-  "noChange": "No changes"
+  "noChange": "No changes",
+  "selectionLost": "The selected line is gone from the changed file. The note is kept.",
+  "lostNote": "The selected line is gone, so there is nowhere to attach the note. Select another line and this text moves into its box:"
 }

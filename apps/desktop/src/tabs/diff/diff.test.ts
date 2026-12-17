@@ -91,3 +91,33 @@ describe('diff.sideBySide', () => {
     expect(pairs.find((p) => p.left?.text === 'x')?.right?.text).toBe('z');
   });
 });
+
+describe('diff.줄 끝 차이', () => {
+  it('마지막 개행만 다르면 바뀐 것이다(git처럼 옛 쪽 줄 끝 표시를 단다)', () => {
+    const hs = hunks(diffLines('a', 'a\n'));
+    expect(hs).toHaveLength(1);
+    expect(hs[0].lines.map((o) => [o.kind, o.text])).toEqual([
+      ['del', 'a'],
+      ['meta', '\\ No newline at end of file'],
+      ['add', 'a'],
+    ]);
+  });
+
+  it('줄 끝만 CRLF로 바뀌면 바뀐 것이다. 화면 글에는 CR을 싣지 않는다', () => {
+    const hs = hunks(diffLines('a\r\n', 'a\n'));
+    expect(hs).toHaveLength(1);
+    expect(hs[0].lines.filter((o) => o.kind !== 'meta').map((o) => o.text)).toEqual(['a', 'a']);
+  });
+
+  it('양쪽 모두 마지막 개행이 없고 글이 같으면 바뀐 곳이 없다', () => {
+    expect(hunks(diffLines('a', 'a'))).toEqual([]);
+  });
+
+  it('나란히 보기에서 줄 끝 표시는 그 쪽 칸에만 선다', () => {
+    const [h] = hunks(diffLines('a', 'a\n'));
+    const pairs = sideBySide(h.lines);
+    expect(pairs.find((p) => p.left?.kind === 'meta')?.right).toBeNull();
+    expect(pairs.find((p) => p.right?.kind === 'add')?.left?.kind).toBe('del');
+  });
+});
+

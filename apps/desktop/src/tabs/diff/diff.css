@@ -49,3 +49,5 @@
 .diff-tab .dt-memo-row { display: flex; align-items: center; gap: 8px; width: 100%; padding: 5px 10px; border: 0; background: transparent; color: #e6e6e6; font: 12.5px -apple-system, sans-serif; cursor: pointer; text-align: left; }
 .diff-tab .dt-memo-row:hover { background: rgba(255,255,255,.06); }
 .diff-tab .dt-ck { width: 14px; text-align: center; }
+.diff-tab .dt-memo-row.dt-closed { opacity: .5; }
+.diff-tab .dt-line.dt-meta, .diff-tab .dt-half.dt-meta { color: #6e7681; }
