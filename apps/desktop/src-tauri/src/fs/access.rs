@@ -228,6 +228,20 @@ impl Access {
         Root::new(home.to_path_buf())
     }
 
+    /// 기억 폴더처럼 core 홈 아래의 폴더가 아직 만들어지지 않았으면 있는 가장 가까운 위 폴더를 돌려준다(Finder로 여는 대상).
+    /// 이미 있거나 core 홈 밖이면 `None` — 그대로 `check`가 판정한다.
+    pub fn nearest_existing_in_core_home(&self, path: &Path) -> Option<PathBuf> {
+        let home = self.core_home()?;
+        if !lexically_in(path, &[&home]) || std::fs::symlink_metadata(path).is_ok() {
+            return None;
+        }
+        path.ancestors()
+            .skip(1)
+            .take_while(|a| a.starts_with(&home.given) || a.starts_with(&home.real))
+            .find(|a| std::fs::symlink_metadata(a).is_ok())
+            .map(Path::to_path_buf)
+    }
+
     fn is_settings(&self, path: &Path) -> bool {
         let Some(settings) = &self.settings else {
             return false;

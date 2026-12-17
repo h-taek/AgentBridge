@@ -806,6 +806,31 @@ fn an_overflowing_batch_rescans_every_root_holding_the_changes() {
     }
 }
 
+// 잡는 결함: 묶음이 경로 변경만 상한에 넣고 '다시 읽기'는 경로마다 끝없이 쌓아, 폴더마다 다시 읽으라는 알림이 쏟아지는 때
+// (넘침 복구 중 등) 묶음이 상한 없이 커진다. 다시 읽기도 상한을 넘으면 그 뿌리의 다시 읽기 하나로 합쳐야 하고, '전부 다시 읽기'는 남아야 한다.
+#[test]
+fn an_overflowing_batch_collapses_per_folder_rescans_into_the_root_and_keeps_rescan_all() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(dir.path().join("x")).unwrap();
+    let root = access::Root::new(dir.path().join("x")).unwrap();
+    let targets = vec![watch::Target {
+        workspace: Some("a".into()),
+        root: root.clone(),
+    }];
+    let mut batch = watch::Batch::new(&targets, 2);
+    for i in 0..100 {
+        batch.push(watch::Raw::rescan(Some(root.real.join(format!("d{i}")))));
+    }
+    batch.push(watch::Raw::rescan(None));
+    assert!(batch.len() <= 3, "{}", batch.len());
+    let msgs = watch::group(&targets, batch.into_raws());
+    assert_eq!(
+        changes_of(&msgs, json!("a")),
+        vec![json!({ "path": root.given, "kind": "rescan" })],
+        "{msgs:?}"
+    );
+}
+
 // 잡는 결함: 대소문자를 가리는 볼륨에서 a와 A가 같은 파일의 하드 링크일 때 a→A를 '대소문자만 바꾸기'로 보아 아무 일도 하지
 // 않고 성공으로 알린다. 대소문자를 가리지 않는 볼륨의 진짜 대소문자 바꾸기는 된다.
 #[test]
@@ -826,6 +851,21 @@ fn find_lists_a_file_under_nested_roots_once() {
     assert_eq!(found.len(), 1, "{found:?}");
 }
 
+// 잡는 결함: 레포 안 폴더를 뿌리로 더한 워크스페이스에서 위 뿌리 기준 경로(`ws/sub/only.rs`)로 찾으면, 위 뿌리는 그 폴더를 건너뛰고
+// 안쪽 뿌리는 제 기준 경로(`sub/only.rs`)로만 맞춰 아무것도 못 찾는다.
+#[test]
+fn find_matches_a_nested_root_file_by_the_outer_roots_path_too() {
+    let f = fixture(None);
+    write(&f.ws.join("sub/only.rs"), "");
+    reg(&f.fs, &f.ws, vec![f.ws.clone(), f.ws.join("sub")]);
+    let found = f.fs.find(f.ws.to_str().unwrap(), "ws/sub/only", 10).unwrap();
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0].path, f.ws.join("sub/only.rs"));
+    // 안쪽 뿌리 기준 경로로도 여전히 찾고, 같은 파일이 두 번 나오지 않는다.
+    let inner = f.fs.find(f.ws.to_str().unwrap(), "sub/only", 10).unwrap();
+    assert_eq!(inner.len(), 1, "{inner:?}");
+}
+
 // 잡는 결함: 기억 폴더(`~/agentbridge/global/...`)를 Finder로 열 때 워크스페이스 밖이라 `outside-root`로 거절된다.
 #[test]
 fn reveal_opens_a_folder_under_the_core_home() {
@@ -838,6 +878,30 @@ fn reveal_opens_a_folder_under_the_core_home() {
     assert_eq!(
         f.fs.check(&docs, Op::Reveal).unwrap(),
         std::fs::canonicalize(&docs).unwrap()
+    );
+}
+
+// 잡는 결함: 프로젝트 기억 폴더가 아직 없으면 '폴더 열기'가 io 오류로 끝난다. 없으면 있는 가장 가까운 위 폴더(core 홈 안)를 연다.
+// 홈 밖이거나 이미 있는 경로는 그대로 둔다.
+#[test]
+fn a_missing_memory_folder_reveals_the_nearest_existing_parent_inside_the_core_home() {
+    let f = fixture(Some("core/settings.json"));
+    let core = f.ws.parent().unwrap().join("core");
+    write(&core.join("settings.json"), "{}");
+    let projects = core.join("global/projects");
+    std::fs::create_dir_all(&projects).unwrap();
+
+    let access = f.fs.access();
+    let missing = projects.join("h-taek-new/docs");
+    assert_eq!(
+        access.nearest_existing_in_core_home(&missing),
+        Some(projects.clone())
+    );
+    // 이미 있으면 바꾸지 않고, 홈 밖은 건드리지 않는다.
+    assert_eq!(access.nearest_existing_in_core_home(&projects), None);
+    assert_eq!(
+        access.nearest_existing_in_core_home(&f.out.join("nope/x")),
+        None
     );
 }
 

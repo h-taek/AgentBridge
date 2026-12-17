@@ -12,6 +12,8 @@ use super::run;
 pub struct Repo {
     /// 작업 트리 맨 위 폴더. 모든 경로는 이 기준이다.
     pub top: PathBuf,
+    /// 열 때 준 폴더가 작업 트리 맨 위에서 얼마나 안쪽인지(`pkg/` · 맨 위면 빈 글자). 링크로 닿은 폴더도 실제 위치로 잰다.
+    pub prefix: String,
     /// 이 작업 트리의 git 디렉터리(연결된 worktree면 `<공통>/worktrees/<이름>`).
     pub git_dir: PathBuf,
     /// 공통 git 디렉터리(refs·packed-refs가 있다). 연결된 worktree가 아니면 `git_dir`와 같다.
@@ -37,6 +39,7 @@ pub async fn open(cwd: &str) -> AppResult<Repo> {
         "--show-toplevel",
         "--git-dir",
         "--git-common-dir",
+        "--show-prefix",
     ];
     let out = run::run(dir, &args).await?;
     if !out.success() {
@@ -56,7 +59,10 @@ pub async fn open(cwd: &str) -> AppResult<Repo> {
     else {
         return Err(not_a_repo());
     };
+    // 맨 위 폴더에서는 접두사가 빈 줄이라 `lines()`가 줄을 하나 덜 낼 수 있다.
+    let prefix = lines.next().unwrap_or("").to_string();
     Ok(Repo {
+        prefix,
         top: PathBuf::from(top),
         git_dir: PathBuf::from(git_dir),
         common_dir: PathBuf::from(common),

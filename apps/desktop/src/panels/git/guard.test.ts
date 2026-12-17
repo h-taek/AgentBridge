@@ -1,6 +1,7 @@
 // 브랜치 옮기기 막기: 도는 세션 · 충돌 처리 중 · 커밋하지 않은 변경. core 연결·git 백엔드는 가짜다.
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { SessionListItem } from '@agentbridge/ui/protocol';
+import { AppError } from '../../invoke';
 import type { GitStatus } from './api';
 
 let list: SessionListItem[] = [];
@@ -38,6 +39,7 @@ const session = (id: string, over: Partial<SessionListItem> = {}): SessionListIt
 });
 const status = (over: Partial<GitStatus> = {}): GitStatus => ({
   root: '/ws',
+  prefix: '',
   branch: { head: 'main', oid: 'abc', upstream: null, ahead: 0, behind: 0 },
   staged: [],
   changes: [],
@@ -177,6 +179,14 @@ describe('canSwitchBranch', () => {
     await flush();
     const r2 = await can('/ws');
     expect(r2.ok === false && r2.reason).toContain('same one');
+  });
+
+  // 잡는 결함: Git 저장소가 아닌 문서 폴더에서 도는 세션 하나가 '확인 못 함'으로 세어져, 다른 깨끗한 저장소의 브랜치 전환과 PR Checkout까지 막는다.
+  it('does not let a session in a folder confirmed not to be a repository block other repos', async () => {
+    gitStatus.mockImplementation(topsOf());
+    const can = await setup([session('doc', { cwd: '/notes', title: 'notes' })]);
+    gitToplevel.mockRejectedValue(new AppError('invalid', 'Git 저장소가 아니다', { reason: 'not-a-repo' }));
+    expect(await can('/ws')).toEqual({ ok: true });
   });
 
   // 잡는 결함: 세션 폴더마다 상태 전체(gitStatus)를 읽어 느린 저장소에서 판정이 늦거나 실패한다. 세션 폴더는 가벼운 맨 위 조회만 쓴다.

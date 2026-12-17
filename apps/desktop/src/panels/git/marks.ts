@@ -29,15 +29,13 @@ export function classOf(status: Change['status']): MarkClass {
   }
 }
 
-/** git이 준 저장소 맨 위 기준 경로를, 파일 패널이 쥔 뿌리 폴더 아래의 절대 경로로 바꾼다. 뿌리 밖이면 null. */
-export function absOf(root: string, top: string, rel: string): string | null {
-  if (root === top) return `${root}/${rel}`;
-  if (root.startsWith(`${top}/`)) {
-    const sub = root.slice(top.length + 1);
-    return rel.startsWith(`${sub}/`) ? root + rel.slice(sub.length) : null;
-  }
-  // 경로 표기가 다른 흔한 경우(링크로 닿은 폴더)는 뿌리가 저장소 맨 위라고 본다.
-  return `${root}/${rel}`;
+/**
+ * git이 준 저장소 맨 위 기준 경로를, 파일 패널이 쥔 뿌리 폴더 아래의 절대 경로로 바꾼다. 뿌리 밖이면 null.
+ * `prefix`는 git이 잰 뿌리 폴더의 저장소 안 위치(`pkg/`, 맨 위면 빈 글자)다 — 뿌리가 링크 경로여도 실제 위치로 맞춘다.
+ */
+export function absOf(root: string, prefix: string, rel: string): string | null {
+  if (!prefix) return `${root}/${rel}`;
+  return rel.startsWith(prefix) ? `${root}/${rel.slice(prefix.length)}` : null;
 }
 
 /** 상태에서 절대 경로 → 표시를 만든다. 한 파일에 스테이징된 변경과 안 된 변경이 같이 있으면 더 눈에 띄는 쪽이다. */
@@ -48,7 +46,7 @@ export function buildMarks(root: string, status: GitStatus): Map<string, GitMark
     if (!cur || PRIORITY[cls] > PRIORITY[cur.cls]) out.set(path, { cls, letter });
   };
   for (const c of [...status.staged, ...status.changes]) {
-    const abs = absOf(root, status.root, c.path);
+    const abs = absOf(root, status.prefix, c.path);
     if (!abs) continue;
     const cls = classOf(c.status);
     put(abs, cls, c.status);

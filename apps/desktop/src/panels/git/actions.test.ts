@@ -28,6 +28,7 @@ vi.mock('../../app_store/api', () => ({ readAppSettings: async () => ({}), readW
 const flush = () => new Promise((r) => setTimeout(r, 0));
 const clean = (over: Partial<GitStatus> = {}): GitStatus => ({
   root: '/ws',
+  prefix: '',
   branch: { head: 'main', oid: 'abc', upstream: null, ahead: 0, behind: 0 },
   staged: [],
   changes: [],

@@ -121,6 +121,15 @@ pub fn find(
         .collect();
     for root in &roots {
         let base = root_name(&root.given);
+        // 이 뿌리를 품은 위 뿌리 기준의 경로 머리글. 안쪽 뿌리의 파일은 위 뿌리 기준으로 적은 경로(`outer/sub/x.rs`)로도 찾는다.
+        let outer_bases: Vec<String> = roots
+            .iter()
+            .filter(|o| o.real != root.real && root.real.starts_with(&o.real))
+            .map(|o| {
+                let between = root.real.strip_prefix(&o.real).unwrap_or(Path::new(""));
+                format!("{}/{}", root_name(&o.given), between.to_string_lossy())
+            })
+            .collect();
         let inner: Vec<PathBuf> = roots
             .iter()
             .filter(|o| o.real != root.real && o.real.starts_with(&root.real))
@@ -150,12 +159,19 @@ pub fn find(
                 continue;
             };
             let relative = format!("{base}/{}", rest.to_string_lossy());
-            let target = if by_path {
-                relative.to_lowercase()
+            let rank = if by_path {
+                std::iter::once(relative.clone())
+                    .chain(
+                        outer_bases
+                            .iter()
+                            .map(|b| format!("{b}/{}", rest.to_string_lossy())),
+                    )
+                    .filter_map(|p| rank(&p.to_lowercase(), &query))
+                    .min()
             } else {
-                entry.file_name().to_string_lossy().to_lowercase()
+                rank(&entry.file_name().to_string_lossy().to_lowercase(), &query)
             };
-            let Some(rank) = rank(&target, &query) else {
+            let Some(rank) = rank else {
                 continue;
             };
             best.push(Hit {

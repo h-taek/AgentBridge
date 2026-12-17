@@ -116,6 +116,9 @@ export const fsReveal = (path: string) => fsCall<void>('fs_reveal', { path });
 export const fsFind = (workspacePath: string, query: string, limit: number) =>
   fsCall<FsFound[]>('fs_find', { workspacePath, query, limit });
 
+/** 도는 파일 이름 찾기를 멈춘다(검색을 지웠거나 창을 닫았을 때). */
+export const fsFindCancel = () => fsCall<void>('fs_find_cancel', {});
+
 // ─── 감시 ───
 
 const listeners = new Set<(c: FsChanges) => void>();

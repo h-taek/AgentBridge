@@ -3,8 +3,9 @@ import { describe, expect, it } from 'vitest';
 import type { Change, GitStatus } from './api';
 import { absOf, buildMarks, classOf } from './marks';
 
-const status = (staged: Change[], changes: Change[], root = '/repo'): GitStatus => ({
-  root,
+const status = (staged: Change[], changes: Change[], prefix = ''): GitStatus => ({
+  root: '/repo',
+  prefix,
   branch: { head: 'main', oid: 'abc', upstream: null, ahead: 0, behind: 0 },
   staged,
   changes,
@@ -45,10 +46,17 @@ describe('git marks for the file tree', () => {
 
   // 잡는 결함: 파일 패널의 뿌리가 저장소의 하위 폴더일 때 경로가 어긋나 엉뚱한 줄이 칠해진다.
   it('lines up git paths with a tree root that is a sub folder of the repository', () => {
-    expect(absOf('/repo/pkg', '/repo', 'pkg/src/a.rs')).toBe('/repo/pkg/src/a.rs');
-    expect(absOf('/repo/pkg', '/repo', 'other/b.rs')).toBeNull();
-    expect(absOf('/repo', '/repo', 'a.rs')).toBe('/repo/a.rs');
-    const m = buildMarks('/repo/pkg', status([], [ch('pkg/src/a.rs', 'M'), ch('other/b.rs', 'M')], '/repo'));
+    expect(absOf('/repo/pkg', 'pkg/', 'pkg/src/a.rs')).toBe('/repo/pkg/src/a.rs');
+    expect(absOf('/repo/pkg', 'pkg/', 'other/b.rs')).toBeNull();
+    expect(absOf('/repo', '', 'a.rs')).toBe('/repo/a.rs');
+    const m = buildMarks('/repo/pkg', status([], [ch('pkg/src/a.rs', 'M'), ch('other/b.rs', 'M')], 'pkg/'));
     expect([...m.keys()].sort()).toEqual(['/repo/pkg/src', '/repo/pkg/src/a.rs']);
+  });
+
+  // 잡는 결함: 뿌리가 저장소 하위 폴더를 가리키는 링크 경로(`/links/pkg` → `/repo/pkg`)면 저장소 맨 위와 글자가 안 닿아 뿌리를
+  // 저장소 맨 위로 잘못 보고 `/links/pkg/pkg/src/a.rs` 같은 없는 경로에 표시를 단다. git이 잰 접두사로 맞춘다.
+  it('lines up git paths for a root that is a link to a sub folder of the repository', () => {
+    const m = buildMarks('/links/pkg', status([], [ch('pkg/src/a.rs', 'M'), ch('other/b.rs', 'M')], 'pkg/'));
+    expect([...m.keys()].sort()).toEqual(['/links/pkg/src', '/links/pkg/src/a.rs']);
   });
 });

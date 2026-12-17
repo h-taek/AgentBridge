@@ -369,18 +369,32 @@ impl Batch {
     }
 
     pub(super) fn push(&mut self, raw: Raw) {
-        if raw.rescan {
-            self.rescans.insert(raw.path);
+        // '전부 다시 읽기'는 하나로 늘 남긴다.
+        if raw.rescan && raw.path.is_none() {
+            self.rescans.insert(None);
             return;
         }
-        if !self.over && self.raws.len() < self.limit {
-            self.raws.push(raw);
+        if !self.over && self.raws.len() + self.rescans.len() < self.limit {
+            if raw.rescan {
+                self.rescans.insert(raw.path);
+            } else {
+                self.raws.push(raw);
+            }
             return;
         }
         if !self.over {
+            // 경로 변경과 폴더별 다시 읽기를 합쳐 상한을 넘었다: 쌓은 것을 모두 그 뿌리의 다시 읽기로 바꾼다.
             self.over = true;
             for r in std::mem::take(&mut self.raws) {
                 self.overflow(r);
+            }
+            for path in std::mem::take(&mut self.rescans) {
+                match path {
+                    None => {
+                        self.rescans.insert(None);
+                    }
+                    Some(p) => self.overflow(Raw::rescan(Some(p))),
+                }
             }
         }
         self.overflow(raw);

@@ -4,7 +4,7 @@ import { For, Show, createEffect, createMemo, createSignal, on, onCleanup, onMou
 import { allCommands, runCommand } from '../../commands/registry';
 import { request } from '../../core/client';
 import { t } from '../../i18n';
-import { fsFind } from '../../panels/files/api';
+import { fsFind, fsFindCancel } from '../../panels/files/api';
 import { timeAgo } from '../../shell/sessionRows';
 import { findSessionTab, openContext, openFileTab, openSessionTab, state, workspaceOfSession } from '../../state/store';
 import { Icon } from '../../ui/icons';
@@ -86,6 +86,7 @@ function Panel() {
       const path = state.focusPath;
       return path ? fileRows(await fsFind(path, text, FILE_LIMIT)) : [];
     },
+    cancelFiles: () => void fsFindCancel().catch(() => undefined),
   });
 
   createEffect(() => {

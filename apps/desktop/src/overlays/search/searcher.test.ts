@@ -90,4 +90,31 @@ describe('createSearcher', () => {
     await vi.advanceTimersByTimeAsync(0);
     expect(seen).toHaveLength(n);
   });
+
+  // 잡는 결함: 글을 지우거나 창을 닫아도 백엔드의 파일 찾기가 끝까지 걷는다(큰 저장소에서 CPU·디스크를 계속 쓴다).
+  it('cancels the running file search when the text is cleared or the window closes, only while one is running', async () => {
+    const cancelled: string[] = [];
+    const files: ReturnType<typeof deferred<Row[]>>[] = [];
+    const searcher = createSearcher({
+      debounceMs: 100,
+      onChange: () => undefined,
+      conversations: async () => [],
+      files: () => (files[files.length] = deferred<Row[]>()).promise,
+      cancelFiles: () => void cancelled.push('cancel'),
+    });
+    searcher.query('');
+    expect(cancelled).toEqual([]); // 요청이 없었다
+    searcher.query('pty');
+    await vi.advanceTimersByTimeAsync(100);
+    searcher.query(''); // 지움
+    expect(cancelled).toEqual(['cancel']);
+    files[0].resolve([]);
+    await vi.advanceTimersByTimeAsync(0);
+    searcher.query('');
+    expect(cancelled).toEqual(['cancel']); // 끝난 요청은 다시 멈추지 않는다
+    searcher.query('abc');
+    await vi.advanceTimersByTimeAsync(100);
+    searcher.dispose(); // 창 닫기
+    expect(cancelled).toEqual(['cancel', 'cancel']);
+  });
 });

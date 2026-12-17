@@ -10,6 +10,8 @@ export interface AsyncGroups {
 export interface SearcherOptions {
   conversations: (text: string) => Promise<Row[]>;
   files: (text: string) => Promise<Row[]>;
+  /** 파일 요청이 도는 중에 글을 지웠거나 창을 닫았다 — 백엔드에서 도는 찾기를 멈춘다(요청이 없었으면 부르지 않는다). */
+  cancelFiles?: () => void;
   onChange: (groups: AsyncGroups) => void;
   debounceMs: number;
 }
@@ -17,6 +19,8 @@ export interface SearcherOptions {
 export function createSearcher(o: SearcherOptions) {
   let seq = 0;
   let timer: ReturnType<typeof setTimeout> | undefined;
+  /** 보낸 뒤 아직 답이 안 온 파일 요청 수. */
+  let filesPending = 0;
   let groups: AsyncGroups = { conversations: [], files: [] };
   const set = (patch: Partial<AsyncGroups>) => {
     groups = { ...groups, ...patch };
@@ -26,10 +30,15 @@ export function createSearcher(o: SearcherOptions) {
   function run(mine: number, text: string): void {
     // 요청이 실패한 묶음은 query()가 비워 둔 그대로 남는다.
     for (const key of ['conversations', 'files'] as const) {
-      o[key](text).then(
-        (rows) => mine === seq && set({ [key]: rows }),
-        () => undefined,
-      );
+      if (key === 'files') filesPending += 1;
+      o[key](text)
+        .then(
+          (rows) => mine === seq && set({ [key]: rows }),
+          () => undefined,
+        )
+        .finally(() => {
+          if (key === 'files') filesPending -= 1;
+        });
     }
   }
 
@@ -42,7 +51,10 @@ export function createSearcher(o: SearcherOptions) {
     clearTimeout(timer);
     // 앞 글의 결과는 새 글의 답이 오기까지(디바운스·요청 중) 보이지 않는다.
     clear();
-    if (text === '') return;
+    if (text === '') {
+      if (filesPending > 0) o.cancelFiles?.();
+      return;
+    }
     const mine = seq;
     timer = setTimeout(() => run(mine, text), o.debounceMs);
   }

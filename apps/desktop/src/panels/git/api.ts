@@ -27,6 +27,8 @@ export interface GitBranch {
 
 export interface GitStatus {
   root: string;
+  /** 상태를 읽은 폴더가 root에서 안쪽으로 얼마나 들어가는지(`pkg/`). 맨 위면 빈 글자. 링크로 닿은 폴더도 실제 위치다. */
+  prefix: string;
   branch: GitBranch;
   staged: Change[];
   changes: Change[];

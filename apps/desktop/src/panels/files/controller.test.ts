@@ -129,6 +129,36 @@ describe('file tree state', () => {
     slow.delete('/e/a');
   });
 
+  // 잡는 결함: 폴더가 지워지거나 파일로 바뀌어 목록을 버렸는데, 그 전에 나간 그 폴더(와 그 아래)의 목록 읽기가 늦게 도착해
+  // 없어진 폴더의 옛 목록을 다시 채운다.
+  it('drops a listing in flight under a path that was removed or changed kind', async () => {
+    disk.set('/k', [dir('/k/a'), dir('/k/b')]);
+    disk.set('/k/a', [dir('/k/a/deep')]);
+    disk.set('/k/a/deep', [file('/k/a/deep/old.ts')]);
+    disk.set('/k/b', [file('/k/b/old.ts')]);
+    store.openWorkspace('/k');
+    const tree = treeFor('/k');
+    await tree.load('/k');
+    await tree.expand('/k/a');
+    await tree.expand('/k/b');
+    const emit = (changes: FsChanges['changes']) => {
+      for (const l of [...listeners]) l({ workspacePath: '/k', changes });
+    };
+    const releases: (() => void)[] = [];
+    for (const d of ['/k/a/deep', '/k/b']) slow.set(d, new Promise<void>((r) => releases.push(r)));
+    const stale = [tree.load('/k/a/deep', true), tree.load('/k/b', true)];
+    emit([{ path: '/k/a', kind: 'remove' }]); // 지워짐: 그 아래 읽기도 무효
+    emit([{ path: '/k/b', kind: 'create', isDir: false }]); // 폴더가 파일로 바뀜
+    await settle();
+    releases.forEach((r) => r());
+    await Promise.all(stale);
+    await settle();
+    expect(tree.data.children['/k/a/deep']).toBeUndefined();
+    expect(tree.data.children['/k/b']).toBeUndefined();
+    slow.delete('/k/a/deep');
+    slow.delete('/k/b');
+  });
+
   // 잡는 결함: 활성 편집기를 빠르게 바꾸면 먼저 시작해 늦게 끝난 따라가기가 나중 파일의 선택을 덮는다.
   it('lets the latest reveal win the selection', async () => {
     disk.set('/v', [dir('/v/a'), dir('/v/b')]);

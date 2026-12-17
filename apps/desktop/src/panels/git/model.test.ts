@@ -14,6 +14,7 @@ vi.mock('../files/api', () => ({ onFsChanges: () => () => {} }));
 
 const status = (oid: string, extra: Partial<GitStatus> = {}): GitStatus => ({
   root: '/r',
+  prefix: '',
   branch: { head: 'main', oid, upstream: null, ahead: 0, behind: 0 },
   staged: [],
   changes: [],

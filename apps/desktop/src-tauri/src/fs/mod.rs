@@ -175,8 +175,18 @@ impl Fs {
     }
 
     pub fn reveal(&self, path: PathBuf) -> AppResult<()> {
+        // 아직 만들어지지 않은 기억 폴더는 있는 가장 가까운 위 폴더를 연다.
+        let path = self
+            .access()
+            .nearest_existing_in_core_home(&path)
+            .unwrap_or(path);
         let real = self.check(&path, Op::Reveal)?;
         ops::reveal(&real)
+    }
+
+    /// 도는 찾기를 멈춘다(검색을 지웠거나 창을 닫았다). 도는 것이 없으면 아무 일도 없다.
+    pub fn cancel_find(&self) {
+        self.0.finding.fetch_add(1, Ordering::SeqCst);
     }
 
     pub fn find(&self, workspace: &str, query: &str, limit: usize) -> AppResult<Vec<Found>> {
@@ -257,6 +267,11 @@ async fn fs_find(
 }
 
 #[tauri::command]
+fn fs_find_cancel(fs: State<'_, Fs>) {
+    fs.cancel_find();
+}
+
+#[tauri::command]
 fn fs_generation(fs: State<'_, Fs>) -> u64 {
     fs.generation()
 }
@@ -292,6 +307,7 @@ pub fn handler<R: Runtime>() -> impl Fn(Invoke<R>) -> bool + Send + Sync + 'stat
         fs_trash,
         fs_reveal,
         fs_find,
+        fs_find_cancel,
         fs_generation,
         fs_watch_set,
         fs_preview_root,

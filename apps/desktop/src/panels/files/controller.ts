@@ -133,6 +133,16 @@ function create(key: string, isPreview: boolean): Owned {
     return job;
   };
 
+  /** 사라졌거나 종류가 바뀐 경로 아래로 이미 나간 목록 읽기를 무효로 한다(늦게 와서 없어진 폴더의 목록을 다시 채우지 않게). */
+  const invalidate = (paths: readonly string[]) => {
+    for (const dir of latest.keys()) {
+      if (paths.some((p) => isUnder(dir, p))) {
+        latest.set(dir, ++asked);
+        loading.delete(dir);
+      }
+    }
+  };
+
   /** 펼친다. 하위 항목이 폴더 하나뿐이면 그 폴더도 펼친다(한 줄로 합쳐 보인다). */
   const expand = async (path: string): Promise<void> => {
     setData('expanded', path, true);
@@ -209,8 +219,12 @@ function create(key: string, isPreview: boolean): Owned {
     },
     onChanges(msg) {
       const { reload, removed, replaced, rescan } = affected(data, msg);
-      if (replaced.length) setData(produce((d) => forget(d, replaced)));
+      if (replaced.length) {
+        invalidate(replaced);
+        setData(produce((d) => forget(d, replaced)));
+      }
       if (removed.length) {
+        invalidate(removed);
         setData(produce((d) => forget(d, removed)));
         const sel = selected();
         if (sel && removed.some((r) => isUnder(sel, r))) select(null);
@@ -261,6 +275,7 @@ function create(key: string, isPreview: boolean): Owned {
         return fail(err, name);
       }
       renameFileTabs(from, to);
+      invalidate([from]);
       setData(produce((d) => forget(d, [from])));
       await load(parent, true);
       await tree.reveal(to, isDir);
@@ -272,6 +287,7 @@ function create(key: string, isPreview: boolean): Owned {
       } catch (err) {
         return fail(err);
       }
+      invalidate([path]);
       setData(produce((d) => forget(d, [path])));
       if (selected() && isUnder(selected()!, path)) select(null);
       await load(parentOf(path), true);

@@ -42,6 +42,8 @@ pub struct Branch {
 #[serde(rename_all = "camelCase")]
 pub struct Status {
     pub root: String,
+    /// 상태를 읽은 폴더가 `root`에서 안쪽으로 얼마나 들어가는지(`pkg/` · 맨 위면 빈 글자). 링크로 닿은 폴더도 실제 위치다.
+    pub prefix: String,
     pub branch: Branch,
     pub staged: Vec<Change>,
     pub changes: Vec<Change>,
@@ -236,6 +238,7 @@ pub async fn read(repo: &Repo) -> AppResult<Status> {
     }
     Ok(Status {
         root: repo.top.to_string_lossy().into_owned(),
+        prefix: repo.prefix.clone(),
         branch,
         staged,
         changes,

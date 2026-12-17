@@ -55,6 +55,7 @@ const entry = (path: string, isDir: boolean): FsEntry => ({ name: path.slice(pat
 
 const status = (over: Partial<GitStatus>): GitStatus => ({
   root: '/r',
+  prefix: '',
   branch: { head: 'develop', oid: 'abc', upstream: null, ahead: 0, behind: 0 },
   staged: [],
   changes: [],

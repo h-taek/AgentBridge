@@ -42,6 +42,7 @@ const flush = async () => {
 };
 const status = (over: Partial<GitStatus> = {}): GitStatus => ({
   root: '/ws',
+  prefix: '',
   branch: { head: 'main', oid: 'c1', upstream: null, ahead: 0, behind: 0 },
   staged: [],
   changes: [],

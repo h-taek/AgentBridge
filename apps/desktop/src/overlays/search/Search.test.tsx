@@ -25,6 +25,7 @@ vi.mock('../../app_store/api', () => ({
 }));
 vi.mock('../../panels/files/api', () => ({
   fsFind: vi.fn(async () => [{ path: '/ws/src/pty.rs', root: '/ws', relative: 'ws/src/pty.rs' }]),
+  fsFindCancel: vi.fn(async () => undefined),
 }));
 vi.mock('..', () => ({
   holdOverlay: () => () => {},

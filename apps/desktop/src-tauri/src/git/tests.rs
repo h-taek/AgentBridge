@@ -75,6 +75,24 @@ fn names(list: &[status::Change]) -> Vec<(String, String)> {
         .collect()
 }
 
+// 잡는 결함: 파일 패널의 뿌리가 저장소 하위 폴더(또는 그 폴더를 가리키는 링크)인데 저장소 맨 위와 글자가 닿지 않아 git 표시가 엉뚱한
+// 경로에 붙는다. 상태는 읽은 폴더의 저장소 안 위치(접두사)를 실제 위치로 함께 준다.
+#[tokio::test]
+async fn status_reports_where_the_opened_folder_sits_inside_the_repo_even_through_a_link() {
+    let d = fresh();
+    write(d.path(), "pkg/src/b.txt", "x\n");
+    let at = |p: &Path| p.to_path_buf();
+    assert_eq!(open(&at(d.path())).await.prefix, "");
+    assert_eq!(open(&d.path().join("pkg")).await.prefix, "pkg/");
+    assert_eq!(open(&d.path().join("pkg/src")).await.prefix, "pkg/src/");
+    let links = tempfile::tempdir().unwrap();
+    let link = links.path().join("shortcut");
+    std::os::unix::fs::symlink(d.path().join("pkg"), &link).unwrap();
+    let repo = open(&link).await;
+    assert_eq!(repo.prefix, "pkg/");
+    assert_eq!(status::read(&repo).await.unwrap().prefix, "pkg/");
+}
+
 // ─── 상태 파싱 ───
 
 #[test]
