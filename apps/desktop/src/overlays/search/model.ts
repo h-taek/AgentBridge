@@ -128,16 +128,26 @@ export function conversationRows(hits: readonly SearchConversationHit[], workspa
   return rows;
 }
 
-/** 파일: 이름은 파일 이름, 내용은 뿌리 폴더 이름부터의 경로. 순서는 백엔드가 정한 그대로. */
+/**
+ * 파일: 이름은 파일 이름, 내용은 뿌리 폴더 이름부터의 경로. 순서는 백엔드가 정한 그대로.
+ * 하위 폴더가 추가 뿌리라 같은 파일이 두 뿌리에서 나오면 먼저 나온 한 줄로 합친다(VS Code 빠른 열기와 같음).
+ */
 export function fileRows(found: readonly FsFound[]): Row[] {
-  return found.map((f) => ({
-    key: `file:${f.path}`,
-    group: 'files' as const,
-    title: f.relative.slice(f.relative.lastIndexOf('/') + 1),
-    sub: f.relative,
-    icon: 'file' as const,
-    target: { kind: 'file' as const, path: f.path },
-  }));
+  const seen = new Set<string>();
+  const rows: Row[] = [];
+  for (const f of found) {
+    if (seen.has(f.path)) continue;
+    seen.add(f.path);
+    rows.push({
+      key: `file:${f.path}`,
+      group: 'files',
+      title: f.relative.slice(f.relative.lastIndexOf('/') + 1),
+      sub: f.relative,
+      icon: 'file',
+      target: { kind: 'file', path: f.path },
+    });
+  }
+  return rows;
 }
 
 /** '⇧⌘W' → ['⇧', '⌘', 'W']. 수식키 기호는 하나씩, 나머지는 키 하나다. */

@@ -127,6 +127,19 @@ describe('fileRows', () => {
   });
 });
 
+describe('fileRows with nested roots', () => {
+  // 잡는 결함: 하위 폴더를 추가 뿌리로 등록하면 같은 파일이 두 줄로 나와 줄 key가 겹쳐 ↑↓가 그 줄에서 멈춘다.
+  it('merges the same file found under two roots into one row with unique keys', () => {
+    const rows = fileRows([
+      { path: '/w/a/src/x.rs', root: '/w/a', relative: 'a/src/x.rs' },
+      { path: '/w/a/src/x.rs', root: '/w/a/src', relative: 'src/x.rs' },
+      { path: '/w/a/src/y.rs', root: '/w/a', relative: 'a/src/y.rs' },
+    ]);
+    expect(rows.map((r) => r.sub)).toEqual(['a/src/x.rs', 'a/src/y.rs']);
+    expect(new Set(rows.map((r) => r.key)).size).toBe(rows.length);
+  });
+});
+
 describe('commandRows', () => {
   const tr = (k: string) => ({ 'a.t': '새 터미널 탭', 'a.d': '초점 칸에 zsh를 연다', 'b.t': '설정', 'b.d': '설정을 연다', 'c.t': '검색', 'c.d': '찾기' })[k] ?? k;
   const cmd = (id: string, extra: Partial<Command> = {}): Command => ({ id, titleKey: `${id}.t`, descKey: `${id}.d`, run: () => {}, ...extra });

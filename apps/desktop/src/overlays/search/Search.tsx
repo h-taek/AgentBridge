@@ -63,7 +63,7 @@ function open(row: Row, beside: boolean): void {
 function Panel() {
   const [raw, setRaw] = createSignal('');
   const [slow, setSlow] = createSignal<AsyncGroups>({ conversations: [], files: [] });
-  /** 고른 줄의 key. 없거나 목록에서 사라졌으면 첫 줄이다(느린 묶음의 결과가 끼어도 고른 줄이 그대로다). */
+  /** 고른 줄의 key. 처음 줄이 생기면 첫 줄로 정하고, 그 뒤 느린 묶음의 결과가 위에 끼어도 그대로다. */
   const [selKey, setSelKey] = createSignal<string | null>(null);
   const now = Date.now();
   let input!: HTMLInputElement;
@@ -108,14 +108,25 @@ function Panel() {
   const flat = createMemo(() => flatten(groups()));
   const indexOf = createMemo(() => new Map(flat().map((r, i) => [r.key, i])));
   const at = createMemo(() => (flat().length === 0 ? -1 : (indexOf().get(selKey() ?? '') ?? 0)));
+  // 아직 안 골랐거나 고른 줄이 사라졌으면 지금의 첫 줄로 고정한다.
+  createEffect(() => {
+    const first = flat()[0];
+    if (first && !indexOf().has(selKey() ?? '')) setSelKey(first.key);
+  });
 
   const close = closeSearch;
+  // 이 창 인스턴스가 살아 있는가. 느린 세션 조회 뒤에는 닫혔다 다시 열린 새 창이 아니라 이 창일 때만 이어 간다.
+  let alive = true;
+  onCleanup(() => (alive = false));
   const choose = async (row: Row, beside: boolean) => {
-    if (row.target.kind === 'session' && !(await sessionExists(row.target.sessionId))) {
-      void toast({ kind: 'warn', message: t('search.sessionNotFound') });
-      return;
+    if (row.target.kind === 'session') {
+      const found = await sessionExists(row.target.sessionId);
+      if (!alive) return;
+      if (!found) {
+        void toast({ kind: 'warn', message: t('search.sessionNotFound') });
+        return;
+      }
     }
-    if (!searchOpen()) return;
     close();
     open(row, beside);
   };

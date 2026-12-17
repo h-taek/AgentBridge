@@ -3,11 +3,17 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { SessionListItem } from '@agentbridge/ui/protocol';
 
 const ran = vi.fn();
+let listGate: Promise<void> | null = null;
+let listed: SessionListItem[] = [];
 const query = vi.fn(async (_m: string, _p: unknown) => ({ conversations: [], sessions: [] }) as unknown);
 vi.mock('../../core/client', () => ({
   conn: () => ({ epoch: 1, state: 'ready' }),
   setWorkspaces: async (paths: string[]) => ({ workspaces: paths.map((path) => ({ path, workspaceId: `id:${path}` })) }),
-  request: async (m: string, p: unknown) => (m === 'session.list' ? [session] : query(m, p)),
+  request: async (m: string, p: unknown) => {
+    if (m !== 'session.list') return query(m, p);
+    await listGate;
+    return listed;
+  },
   on: () => () => {},
   onReady: () => () => {},
   onWorkspaces: () => () => {},
@@ -46,6 +52,8 @@ const wait = (ms = 250) => new Promise((r) => setTimeout(r, ms));
 
 async function boot() {
   vi.resetModules();
+  listGate = null;
+  listed = [session];
   const store = await import('../../state/store');
   const registry = await import('../../commands/registry');
   registry.registerCommand({ id: 'x.pty', titleKey: 'x.pty', descKey: 'x.pty.d', run: ran });
@@ -135,6 +143,47 @@ describe('global shortcuts while the search window is open', () => {
 });
 
 describe('selection and focus', () => {
+  // 잡는 결함: 처음 고른 줄(기본 첫 줄)이 키로 고정되지 않아, 느린 묶음의 결과가 위에 오면 ↵가 다른 줄을 연다.
+  it('keeps the default first row when a slow group puts rows above it', async () => {
+    const { registry } = await boot();
+    const files = await import('../../panels/files/api');
+    let resolve!: (v: { path: string; root: string; relative: string }[]) => void;
+    vi.mocked(files.fsFind).mockImplementationOnce(() => new Promise((r) => (resolve = r)));
+    await registry.runCommand('search.open');
+    await type('x.pt');
+    expect(rows()).toEqual(['x.pty']);
+    resolve([{ path: '/ws/src/pty.rs', root: '/ws', relative: 'ws/src/pty.rs' }]);
+    await wait(20);
+    expect(rows()).toEqual(['pty.rs', 'x.pty']);
+    press({ key: 'Enter', code: 'Enter' });
+    expect(ran).toHaveBeenCalledTimes(1);
+  });
+
+  // 잡는 결함: 느린 세션 조회 중 Esc로 닫고 ⌘K로 다시 열면, 앞 조회가 끝나며 새 창을 닫고 옛 세션을 연다.
+  it('ignores a slow session lookup that finishes after the window was closed and reopened', async () => {
+    const { registry, store } = await boot();
+    const gone = { ...session, sessionId: 's9', title: 'late' };
+    query.mockImplementationOnce(async () => ({
+      sessions: [],
+      conversations: [{ source: 'turn', workspaceId: 'id:/ws', sessionId: 's9', turnId: 't1', title: 'late', excerpt: 'zzz', updatedAt: '2026-12-10T00:00:00Z' }],
+    }));
+    const files = await import('../../panels/files/api');
+    vi.mocked(files.fsFind).mockImplementationOnce(async () => []);
+    await registry.runCommand('search.open');
+    await type('zzz');
+    let release!: () => void;
+    listGate = new Promise((r) => (release = r));
+    listed = [session, gone];
+    press({ key: 'Enter', code: 'Enter' });
+    press({ key: 'Escape', code: 'Escape' });
+    await registry.runCommand('search.open');
+    release();
+    await wait(20);
+    expect(document.querySelector('.spot')).not.toBeNull();
+    const tabs = store.state.workspaces[0].groups;
+    expect(Object.values(tabs).flatMap((g) => g.tabs)).toEqual([]);
+  });
+
   // 잡는 결함: 고른 줄을 자리 번호로만 기억해, 느린 묶음의 결과가 고른 줄 위에 끼면 ↵가 다른 줄을 연다.
   it('keeps the chosen row when a slow group inserts rows above it', async () => {
     const { registry } = await boot();
