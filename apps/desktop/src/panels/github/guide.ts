@@ -4,7 +4,7 @@
 import { toAppError } from '../../invoke';
 import { t } from '../../i18n';
 
-export type GuideKind = 'no-gh' | 'login' | 'no-remote' | 'error';
+export type GuideKind = 'no-gh' | 'login' | 'no-remote' | 'repo-changed' | 'error';
 
 export interface Guide {
   kind: GuideKind;
@@ -17,5 +17,9 @@ export function guideOf(e: unknown): Guide {
   const reason = (err.data as { reason?: string } | undefined)?.reason;
   if (err.kind === 'invalid' && reason === 'not-logged-in') return { kind: 'login', message: t('github.guide.login') };
   if (err.kind === 'invalid' && reason === 'no-github-remote') return { kind: 'no-remote', message: t('github.guide.noRemote') };
+  if (err.kind === 'invalid' && reason === 'repo-changed') {
+    const d = err.data as { expected?: string; actual?: string };
+    return { kind: 'repo-changed', message: t('github.guide.repoChanged', [d.expected ?? '', d.actual ?? '']) };
+  }
   return { kind: 'error', message: err.message };
 }

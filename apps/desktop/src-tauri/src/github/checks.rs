@@ -2,6 +2,8 @@
 //!
 //! `gh ... --json statusCheckRollup`의 항목은 두 종류다. `CheckRun`(`status`·`conclusion`)과 `StatusContext`(`state`).
 //! 실패가 하나라도 있으면 `failed`, 아니면 끝나지 않은 것이 하나라도 있으면 `pending`, 아니면 `passed`다. 항목이 없으면 `none`.
+//! 응답을 해석하지 못하면(배열이 아님 · 모르는 종류 · 필요한 값이 없음) `unreadable`이다. 빈 목록으로 읽으면 '검사 없음'으로 보여
+//! 병합 단추가 켜지므로, 읽지 못한 것은 읽지 못했다고 알린다.
 
 use serde::Serialize;
 use serde_json::Value;
@@ -13,6 +15,7 @@ pub enum Checks {
     Pending,
     Failed,
     None,
+    Unreadable,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -33,31 +36,36 @@ pub struct CheckItem {
     pub url: Option<String>,
 }
 
-fn text<'a>(v: &'a Value, key: &str) -> &'a str {
-    v.get(key).and_then(Value::as_str).unwrap_or("")
+/// 문자열 값. 없거나 문자열이 아니면 `None`이다(읽지 못한 것).
+fn text<'a>(v: &'a Value, key: &str) -> Option<&'a str> {
+    v.get(key).and_then(Value::as_str)
 }
 
 fn item(v: &Value) -> Option<CheckItem> {
-    let (name, state, url) = match text(v, "__typename") {
+    let (name, state, url) = match text(v, "__typename")? {
         "CheckRun" => {
-            let state = if text(v, "status") != "COMPLETED" {
+            let state = if text(v, "status")? != "COMPLETED" {
                 ItemState::Pending
             } else {
-                match text(v, "conclusion") {
+                match text(v, "conclusion")? {
                     "SUCCESS" | "NEUTRAL" => ItemState::Passed,
                     "SKIPPED" => ItemState::Skipped,
                     _ => ItemState::Failed,
                 }
             };
-            (text(v, "name"), state, text(v, "detailsUrl"))
+            (text(v, "name")?, state, text(v, "detailsUrl").unwrap_or(""))
         }
         "StatusContext" => {
-            let state = match text(v, "state") {
+            let state = match text(v, "state")? {
                 "SUCCESS" => ItemState::Passed,
                 "PENDING" | "EXPECTED" => ItemState::Pending,
                 _ => ItemState::Failed,
             };
-            (text(v, "context"), state, text(v, "targetUrl"))
+            (
+                text(v, "context")?,
+                state,
+                text(v, "targetUrl").unwrap_or(""),
+            )
         }
         _ => return None,
     };
@@ -68,11 +76,13 @@ fn item(v: &Value) -> Option<CheckItem> {
     })
 }
 
-pub fn items(rollup: &Value) -> Vec<CheckItem> {
-    rollup
-        .as_array()
-        .map(|a| a.iter().filter_map(item).collect())
-        .unwrap_or_default()
+/// 검사 항목들. `null`은 검사가 없는 것이고, 배열이 아니거나 항목 하나라도 해석하지 못하면 `None`(읽지 못함)이다.
+pub fn items(rollup: &Value) -> Option<Vec<CheckItem>> {
+    match rollup {
+        Value::Null => Some(Vec::new()),
+        Value::Array(a) => a.iter().map(item).collect(),
+        _ => None,
+    }
 }
 
 pub fn summarize(items: &[CheckItem]) -> Checks {
@@ -87,7 +97,9 @@ pub fn summarize(items: &[CheckItem]) -> Checks {
     }
 }
 
-/// `statusCheckRollup` 값 하나에서 한 줄 상태.
-pub fn rollup(value: &Value) -> Checks {
-    summarize(&items(value))
+/// `statusCheckRollup` 값 하나에서 한 줄 상태. 값이 없거나(`None`) 해석하지 못하면 `unreadable`이다.
+pub fn rollup(value: Option<&Value>) -> Checks {
+    value
+        .and_then(items)
+        .map_or(Checks::Unreadable, |i| summarize(&i))
 }

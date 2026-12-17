@@ -17,6 +17,11 @@ export default defineTabKind<PrTabData>({
   restore: (json) => {
     const d = json as Partial<Record<keyof PrTabData, unknown>> | null;
     if (!d || typeof d.cwd !== 'string' || !d.cwd || typeof d.number !== 'number' || !Number.isInteger(d.number)) return null;
-    return { cwd: d.cwd, number: d.number, title: typeof d.title === 'string' ? d.title : undefined };
+    return {
+      cwd: d.cwd,
+      number: d.number,
+      repo: typeof d.repo === 'string' && d.repo ? d.repo : undefined,
+      title: typeof d.title === 'string' ? d.title : undefined,
+    };
   },
 });

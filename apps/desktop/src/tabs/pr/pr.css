@@ -129,6 +129,7 @@
 .prtab .tlx.pending svg.i {
   color: #e2c08d;
 }
+.prtab .tlx.unreadable svg.i,
 .prtab .tlx.failed svg.i {
   color: #c74e39;
 }

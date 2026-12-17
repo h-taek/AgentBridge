@@ -151,7 +151,7 @@ async fn find_prefers_origin_and_falls_back_to_another_github_remote() {
             "https://github.com/first/alpha.git",
         ],
     );
-    let (_, found) = repo::find(&cwd(&d)).await.unwrap();
+    let (_, found) = repo::find(&cwd(&d), None).await.unwrap();
     assert_eq!(
         (found.owner.as_str(), found.name.as_str()),
         ("first", "alpha")
@@ -166,7 +166,7 @@ async fn find_prefers_origin_and_falls_back_to_another_github_remote() {
             "https://github.com/me/mine.git",
         ],
     );
-    let (_, found) = repo::find(&cwd(&d)).await.unwrap();
+    let (_, found) = repo::find(&cwd(&d), None).await.unwrap();
     assert_eq!((found.owner.as_str(), found.name.as_str()), ("me", "mine"));
 }
 
@@ -177,7 +177,9 @@ async fn non_github_folders_report_no_github_remote_without_calling_gh() {
     let local = repo_with_origin("/tmp/not-a-network-remote");
     let plain = tempfile::tempdir().unwrap();
     for dir in [&local, &plain] {
-        let e = lists::overview(&fake.gh(), &cwd(dir)).await.unwrap_err();
+        let e = lists::overview(&fake.gh(), &cwd(dir), None, &Default::default())
+            .await
+            .unwrap_err();
         assert_eq!(e.kind, "invalid");
         assert_eq!(reason(&e), Some("no-github-remote"));
     }
@@ -192,12 +194,14 @@ async fn logged_out_gh_is_told_apart_from_a_network_failure() {
     let out = Fake::new(
         "*\"user --jq\"*) echo 'To get started with GitHub CLI, please run:  gh auth login' >&2; exit 4;;",
     );
-    let e = repo::context(&out.gh(), &cwd(&d)).await.unwrap_err();
+    let e = repo::context(&out.gh(), &cwd(&d), None).await.unwrap_err();
     assert_eq!(reason(&e), Some("not-logged-in"));
 
     let offline =
         Fake::new("*\"user --jq\"*) echo 'error connecting to api.github.com' >&2; exit 1;;");
-    let e = repo::context(&offline.gh(), &cwd(&d)).await.unwrap_err();
+    let e = repo::context(&offline.gh(), &cwd(&d), None)
+        .await
+        .unwrap_err();
     assert_eq!(e.kind, "io");
     assert!(e.message.contains("error connecting"), "{}", e.message);
 }
@@ -240,11 +244,34 @@ fn checks_roll_up_failed_over_pending_over_passed() {
     ];
     for (items, want) in cases {
         assert_eq!(
-            checks::rollup(&Value::Array(items.clone())),
+            checks::rollup(Some(&Value::Array(items.clone()))),
             want,
             "{items:?}"
         );
     }
+}
+
+// 잡는 결함: 해석하지 못한 검사 응답(배열이 아님 · 모르는 종류 · 필요한 값이 없음 · 항목 하나만 깨짐)을 빈 목록('검사 없음')으로
+// 읽어 실패한 검사를 가린 채 Merge가 켜진다. `null`(검사 없음)과는 구분한다.
+#[test]
+fn unreadable_check_responses_are_not_taken_for_no_checks() {
+    let good = json!({ "__typename": "CheckRun", "name": "x", "status": "COMPLETED", "conclusion": "SUCCESS" });
+    for bad in [
+        json!({}),
+        json!("oops"),
+        json!([{ "__typename": "Surprise", "name": "x" }]),
+        json!([{ "name": "x", "status": "COMPLETED", "conclusion": "FAILURE" }]),
+        json!([{ "__typename": "CheckRun", "name": "x" }]),
+        json!([{ "__typename": "CheckRun", "name": "x", "status": "COMPLETED" }]),
+        json!([{ "__typename": "StatusContext", "context": "ci" }]),
+        json!([good.clone(), { "__typename": "StatusContext" }]),
+    ] {
+        assert_eq!(checks::rollup(Some(&bad)), Checks::Unreadable, "{bad}");
+    }
+    assert_eq!(checks::rollup(None), Checks::Unreadable);
+    assert_eq!(checks::rollup(Some(&Value::Null)), Checks::None);
+    assert_eq!(checks::rollup(Some(&json!([]))), Checks::None);
+    assert_eq!(checks::rollup(Some(&json!([good]))), Checks::Passed);
 }
 
 // ─── 목록 ───
@@ -274,7 +301,9 @@ exit 0;;
 async fn overview_reads_five_lists_for_the_origin_repo() {
     let d = github_repo();
     let fake = Fake::new(OVERVIEW_ARMS);
-    let o = lists::overview(&fake.gh(), &cwd(&d)).await.unwrap();
+    let o = lists::overview(&fake.gh(), &cwd(&d), None, &Default::default())
+        .await
+        .unwrap();
 
     assert_eq!(o.viewer, "octocat");
     assert_eq!(
@@ -317,12 +346,12 @@ async fn issue_reads_title_and_body_for_the_origin_repo() {
         r##"*"issue view 21"*) echo '{"number":21,"title":"훅이 사라진다","body":null}'; exit 0;;
 *"issue view 22"*) echo '{"number":22,"title":"t","body":"본문 둘째 줄"}'; exit 0;;"##,
     );
-    let a = lists::issue(&fake.gh(), &cwd(&d), 21).await.unwrap();
+    let a = lists::issue(&fake.gh(), &cwd(&d), None, 21).await.unwrap();
     assert_eq!(
         (a.number, a.title.as_str(), a.body.as_str()),
         (21, "훅이 사라진다", "")
     );
-    let b = lists::issue(&fake.gh(), &cwd(&d), 22).await.unwrap();
+    let b = lists::issue(&fake.gh(), &cwd(&d), None, 22).await.unwrap();
     assert_eq!(b.body, "본문 둘째 줄");
     assert!(
         fake.calls()
@@ -354,7 +383,8 @@ exit 0;;
 "##;
 
 // 잡는 결함: 쪽마다 이어 붙은 파일 목록(`[..][..]`)의 뒷쪽을 잃고, 이름이 바뀐 파일의 옛 쪽을 새 경로로 읽어 빈 쪽을 보이며,
-// 공백 든 경로가 깨지고, 새로 더한 파일·지운 파일의 없는 쪽을 읽으려 해 오류가 나고, 이진을 글로 보인다.
+// 공백 든 경로가 깨지고, 새로 더한 파일·지운 파일의 없는 쪽을 읽으려 해 오류가 나고, 이진을 글로 보이며, 고친 파일의
+// 조회 실패(404)를 '없는 쪽'으로 읽어 파일 전체가 새 파일처럼 보인다.
 #[tokio::test]
 async fn pr_file_versions_follow_renames_and_missing_sides() {
     let d = github_repo();
@@ -362,7 +392,7 @@ async fn pr_file_versions_follow_renames_and_missing_sides() {
     let gh = fake.gh();
     let c = cwd(&d);
 
-    let files = pr::files(&gh, &c, 7).await.unwrap();
+    let files = pr::files(&gh, &c, None, 7).await.unwrap();
     assert_eq!(
         files
             .iter()
@@ -378,7 +408,7 @@ async fn pr_file_versions_follow_renames_and_missing_sides() {
     );
     assert_eq!(files[0].previous_path.as_deref(), Some("src/old.txt"));
 
-    let v = pr::file_versions(&gh, &c, 7, "src/new name.txt")
+    let v = pr::file_versions(&gh, &c, None, 7, "src/new name.txt")
         .await
         .unwrap();
     assert_eq!(
@@ -387,32 +417,42 @@ async fn pr_file_versions_follow_renames_and_missing_sides() {
     );
     assert!(std::path::Path::new(&v.root).is_absolute());
 
-    let v = pr::file_versions(&gh, &c, 7, "added.txt").await.unwrap();
+    let v = pr::file_versions(&gh, &c, None, 7, "added.txt")
+        .await
+        .unwrap();
     assert_eq!((v.old, v.new.as_deref()), (None, Some("added\n")));
     assert!(
         !fake.called("contents/added.txt?ref=merge000"),
         "새 파일의 옛 쪽을 읽었다"
     );
 
-    let v = pr::file_versions(&gh, &c, 7, "removed.txt").await.unwrap();
+    let v = pr::file_versions(&gh, &c, None, 7, "removed.txt")
+        .await
+        .unwrap();
     assert_eq!((v.old.as_deref(), v.new), (Some("was here\n"), None));
     assert!(!fake.called("contents/removed.txt?ref=head222"));
 
-    let v = pr::file_versions(&gh, &c, 7, "bin.dat").await.unwrap();
+    let v = pr::file_versions(&gh, &c, None, 7, "bin.dat")
+        .await
+        .unwrap();
     assert!(v.binary && v.old.is_none() && v.new.is_none());
 
-    // 옛 쪽만 404인 고친 파일: 오류가 아니라 없는 쪽이다.
-    let v = pr::file_versions(&gh, &c, 7, "gone.txt").await.unwrap();
-    assert_eq!((v.old, v.new.as_deref()), (None, Some("now\n")));
+    // 고친 파일의 옛 쪽이 404면 '없는 쪽'이 아니라 오류다(빈 쪽으로 보이면 파일 전체가 새로 더한 것처럼 보인다).
+    let e = pr::file_versions(&gh, &c, None, 7, "gone.txt")
+        .await
+        .unwrap_err();
+    assert!(e.message.contains("404"), "{}", e.message);
 
-    let e = pr::file_versions(&gh, &c, 7, "nope.txt").await.unwrap_err();
+    let e = pr::file_versions(&gh, &c, None, 7, "nope.txt")
+        .await
+        .unwrap_err();
     assert_eq!(e.kind, "not-found");
 }
 
 // 잡는 결함: 옛 쪽을 PR이 합쳐질 브랜치의 지금 끝이 아니라 공통 조상(merge base)에서 읽지 않으면, 합치는 브랜치가 앞서간 PR의
-// diff에 남이 한 변경이 섞여 보인다. 공통 조상을 못 구하면 PR의 base 커밋으로 떨어진다.
+// diff에 남이 한 변경이 섞여 보인다. 공통 조상을 못 구했는데 base 커밋으로 대신하면 그 잘못된 diff를 그대로 보인다 — 오류여야 한다.
 #[tokio::test]
-async fn pr_old_side_comes_from_the_merge_base_with_a_fallback() {
+async fn pr_old_side_comes_from_the_merge_base_and_fails_without_it() {
     let d = github_repo();
     let c = cwd(&d);
     let arms = |compare: &str| {
@@ -428,16 +468,32 @@ async fn pr_old_side_comes_from_the_merge_base_with_a_fallback() {
         )
     };
     let with = Fake::new(&arms("*\"compare/\"*) echo merge000; exit 0;;"));
-    let v = pr::file_versions(&with.gh(), &c, 7, "a.txt").await.unwrap();
-    assert_eq!(v.old.as_deref(), Some("from merge base\n"));
-
-    let without = Fake::new(&arms(
-        "*\"compare/\"*) echo 'gh: Not Found (HTTP 404)' >&2; exit 1;;",
-    ));
-    let v = pr::file_versions(&without.gh(), &c, 7, "a.txt")
+    let v = pr::file_versions(&with.gh(), &c, None, 7, "a.txt")
         .await
         .unwrap();
-    assert_eq!(v.old.as_deref(), Some("from base\n"));
+    assert_eq!(v.old.as_deref(), Some("from merge base\n"));
+
+    for failing in [
+        "*\"compare/\"*) echo 'gh: Not Found (HTTP 404)' >&2; exit 1;;",
+        "*\"compare/\"*) exit 0;;",
+    ] {
+        let without = Fake::new(&arms(failing));
+        let e = pr::file_versions(&without.gh(), &c, None, 7, "a.txt")
+            .await
+            .unwrap_err();
+        assert_eq!(
+            e.kind,
+            if failing.contains("exit 1") {
+                "io"
+            } else {
+                "invalid"
+            }
+        );
+        assert!(
+            !without.called("contents/a.txt?ref=base111"),
+            "base 커밋으로 대신 읽었다"
+        );
+    }
 }
 
 // 잡는 결함: 경로의 `?`·`#`·공백·한글이 URL을 깨서 다른 파일을 읽거나 404가 난다. `/`는 그대로여야 한다.
@@ -479,7 +535,7 @@ exit 0;;
 async fn pr_detail_merges_reviews_comments_and_inline_comments_in_time_order() {
     let d = github_repo();
     let fake = Fake::new(DETAIL_ARMS);
-    let p = pr::detail(&fake.gh(), &cwd(&d), 14).await.unwrap();
+    let p = pr::detail(&fake.gh(), &cwd(&d), None, 14).await.unwrap();
 
     assert_eq!(
         (
@@ -532,7 +588,7 @@ async fn review_sends_the_body_on_stdin_and_validates_before_calling() {
     let fake = Fake::new("*) exit 0;;");
     let gh = fake.gh();
 
-    pr::review(&gh, &c, 7, "comment", "  --body 'x' $(rm)\n")
+    pr::review(&gh, &c, None, 7, "comment", "  --body 'x' $(rm)\n")
         .await
         .unwrap();
     assert_eq!(
@@ -541,14 +597,14 @@ async fn review_sends_the_body_on_stdin_and_validates_before_calling() {
     );
     assert_eq!(fake.stdin(), "--body 'x' $(rm)");
 
-    pr::review(&gh, &c, 7, "approve", "").await.unwrap();
+    pr::review(&gh, &c, None, 7, "approve", "").await.unwrap();
     assert_eq!(
         fake.calls()[1],
         "pr review 7 -R github.com/octo/demo --approve"
     );
 
     for (kind, body) in [("comment", "  "), ("request-changes", ""), ("merge", "x")] {
-        let e = pr::review(&gh, &c, 7, kind, body).await.unwrap_err();
+        let e = pr::review(&gh, &c, None, 7, kind, body).await.unwrap_err();
         assert_eq!(e.kind, "invalid", "{kind}");
     }
     assert_eq!(
@@ -557,11 +613,11 @@ async fn review_sends_the_body_on_stdin_and_validates_before_calling() {
         "검증에 걸린 것은 gh를 부르면 안 된다"
     );
 
-    pr::comment(&gh, &c, 7, "댓글\n").await.unwrap();
+    pr::comment(&gh, &c, None, 7, "댓글\n").await.unwrap();
     assert_eq!(fake.calls()[2], "pr comment 7 -R github.com/octo/demo -F -");
     assert_eq!(fake.stdin(), "댓글");
     assert_eq!(
-        pr::comment(&gh, &c, 7, "\n").await.unwrap_err().kind,
+        pr::comment(&gh, &c, None, 7, "\n").await.unwrap_err().kind,
         "invalid"
     );
 }
@@ -571,7 +627,7 @@ async fn review_sends_the_body_on_stdin_and_validates_before_calling() {
 async fn checkout_runs_gh_inside_the_requested_folder() {
     let d = github_repo();
     let fake = Fake::new("*) exit 0;;");
-    pr::checkout(&fake.gh(), &cwd(&d), 7).await.unwrap();
+    pr::checkout(&fake.gh(), &cwd(&d), None, 7).await.unwrap();
     assert_eq!(fake.calls(), ["pr checkout 7 -R github.com/octo/demo"]);
     assert_eq!(
         fake.pwds()[0].canonicalize().unwrap(),
@@ -580,7 +636,9 @@ async fn checkout_runs_gh_inside_the_requested_folder() {
 
     let failing =
         Fake::new("*) echo 'error: Your local changes would be overwritten' >&2; exit 1;;");
-    let e = pr::checkout(&failing.gh(), &cwd(&d), 7).await.unwrap_err();
+    let e = pr::checkout(&failing.gh(), &cwd(&d), None, 7)
+        .await
+        .unwrap_err();
     assert!(e.message.contains("local changes"), "{}", e.message);
 }
 
@@ -615,27 +673,36 @@ async fn merge_uses_the_repo_default_and_falls_back_when_the_field_is_missing() 
         r##"*"viewerDefaultMergeMethod"*) echo '{"data":{"repository":{"viewerDefaultMergeMethod":"SQUASH","mergeCommitAllowed":true,"squashMergeAllowed":true,"rebaseMergeAllowed":false}}}'; exit 0;;
 *"pr merge"*) exit 0;;"##,
     );
-    assert_eq!(pr::merge_method(&ok.gh(), &c).await.unwrap(), "squash");
+    assert_eq!(
+        pr::merge_method(&ok.gh(), &c, None).await.unwrap(),
+        "squash"
+    );
     assert!(ok.called("-f name=2048"), "{:?}", ok.calls());
     assert!(!ok.called("-F "), "{:?}", ok.calls());
-    pr::merge(&ok.gh(), &c, 7, "squash").await.unwrap();
+    pr::merge(&ok.gh(), &c, None, 7, "squash").await.unwrap();
     assert!(ok.called("pr merge 7 -R github.com/octo/2048 --squash"));
 
     let old = Fake::new(
         r##"*"viewerDefaultMergeMethod"*) echo 'Field viewerDefaultMergeMethod doesn'"'"'t exist' >&2; exit 1;;
 *"graphql"*) echo '{"data":{"repository":{"mergeCommitAllowed":false,"squashMergeAllowed":false,"rebaseMergeAllowed":true}}}'; exit 0;;"##,
     );
-    assert_eq!(pr::merge_method(&old.gh(), &c).await.unwrap(), "rebase");
+    assert_eq!(
+        pr::merge_method(&old.gh(), &c, None).await.unwrap(),
+        "rebase"
+    );
 
     let none = Fake::new(
         r##"*"graphql"*) echo '{"data":{"repository":{"mergeCommitAllowed":false,"squashMergeAllowed":false,"rebaseMergeAllowed":false}}}'; exit 0;;"##,
     );
     assert_eq!(
-        pr::merge_method(&none.gh(), &c).await.unwrap_err().kind,
+        pr::merge_method(&none.gh(), &c, None)
+            .await
+            .unwrap_err()
+            .kind,
         "invalid"
     );
     assert_eq!(
-        pr::merge(&ok.gh(), &c, 7, "octopus")
+        pr::merge(&ok.gh(), &c, None, 7, "octopus")
             .await
             .unwrap_err()
             .kind,
@@ -649,4 +716,160 @@ fn paged_joins_every_page() {
     assert_eq!(pr::paged(b"[1,2][3]\n[]").unwrap().len(), 3);
     assert!(pr::paged(b"").unwrap().is_empty());
     assert!(pr::paged(b"{\"message\":\"x\"}").is_err());
+}
+
+// ─── 저장소 고정 ───
+
+// 잡는 결함: PR 탭·패널이 연 저장소를 요청에 싣지 않아, 그 사이 origin이 바뀐 폴더에서 다른 저장소의 같은 번호 PR에 쓰기가
+// 나간다(리뷰·댓글·병합·체크아웃). 거절은 gh를 부르기 전에 일어나야 하고, 고정한 저장소가 같으면(대소문자 무시) 그대로 간다.
+#[tokio::test]
+async fn every_command_refuses_a_repo_that_differs_from_the_pinned_one_before_calling_gh() {
+    let d = github_repo();
+    let c = cwd(&d);
+    let fake = Fake::new("*) echo '[]'; exit 0;;");
+    let gh = fake.gh();
+    let other = Some("someone/else");
+
+    let errors = [
+        pr::files(&gh, &c, other, 7).await.unwrap_err(),
+        pr::detail(&gh, &c, other, 7).await.unwrap_err(),
+        pr::file_versions(&gh, &c, other, 7, "a.txt")
+            .await
+            .unwrap_err(),
+        pr::checkout(&gh, &c, other, 7).await.unwrap_err(),
+        pr::review(&gh, &c, other, 7, "comment", "x")
+            .await
+            .unwrap_err(),
+        pr::comment(&gh, &c, other, 7, "x").await.unwrap_err(),
+        pr::merge_method(&gh, &c, other).await.unwrap_err(),
+        pr::merge(&gh, &c, other, 7, "merge").await.unwrap_err(),
+        lists::issue(&gh, &c, other, 7).await.unwrap_err(),
+        lists::overview(&gh, &c, other, &Default::default())
+            .await
+            .unwrap_err(),
+        lists::group(&gh, &c, other, "open", 100).await.unwrap_err(),
+        repo::context(&gh, &c, other).await.unwrap_err(),
+    ];
+    for e in &errors {
+        assert_eq!(reason(e), Some("repo-changed"), "{e:?}");
+        assert_eq!(e.data.as_ref().unwrap()["expected"], "someone/else");
+        assert_eq!(e.data.as_ref().unwrap()["actual"], "octo/demo");
+    }
+    assert!(fake.calls().is_empty(), "gh를 불렀다: {:?}", fake.calls());
+
+    // 같은 저장소(대소문자만 다름)는 통과한다.
+    pr::comment(&gh, &c, Some("OCTO/Demo"), 7, "x")
+        .await
+        .unwrap();
+    assert_eq!(fake.calls(), ["pr comment 7 -R github.com/octo/demo -F -"]);
+}
+
+// 잡는 결함: 폴더의 origin을 바꾼 뒤에도 고정 없이 읽어 새 저장소의 PR이 옛 탭에 섞인다 — 같은 폴더에서 origin을 바꾸면
+// 이전에 열었던 저장소 이름으로는 더 못 쓴다.
+#[tokio::test]
+async fn changing_origin_after_opening_blocks_writes_to_the_old_pin() {
+    let d = github_repo();
+    let c = cwd(&d);
+    let fake = Fake::new("*) exit 0;;");
+    pr::merge(&fake.gh(), &c, Some("octo/demo"), 7, "merge")
+        .await
+        .unwrap();
+    git(
+        d.path(),
+        &[
+            "remote",
+            "set-url",
+            "origin",
+            "https://github.com/fork/demo.git",
+        ],
+    );
+    let e = pr::merge(&fake.gh(), &c, Some("octo/demo"), 7, "merge")
+        .await
+        .unwrap_err();
+    assert_eq!(reason(&e), Some("repo-changed"));
+    assert_eq!(fake.calls().len(), 1, "바뀐 원격으로 병합이 나갔다");
+}
+
+// ─── 더 보기 ───
+
+// 잡는 결함: 묶음 한도를 키워도 gh에 안 전해져 '더 보기'가 같은 100건만 다시 보이거나, 다른 묶음까지 한도가 번진다.
+// 한도는 한 쪽(100) 밑으로 줄지 않고 1000을 넘지 않는다.
+#[tokio::test]
+async fn overview_and_group_pass_each_groups_own_limit_to_gh() {
+    let d = github_repo();
+    let c = cwd(&d);
+    let fake = Fake::new(OVERVIEW_ARMS);
+    let limits = [("waiting", 200), ("mine", 5000), ("created", 7)]
+        .into_iter()
+        .map(|(k, v)| (k.to_string(), v))
+        .collect();
+    lists::overview(&fake.gh(), &c, None, &limits)
+        .await
+        .unwrap();
+    let calls = fake.calls();
+    let limit_for = |needle: &str| -> String {
+        let call = calls
+            .iter()
+            .find(|x| x.contains(needle))
+            .unwrap_or_else(|| panic!("{needle}: {calls:?}"));
+        call.split("--limit ")
+            .nth(1)
+            .unwrap()
+            .split(' ')
+            .next()
+            .unwrap()
+            .to_string()
+    };
+    assert_eq!(limit_for("review-requested:@me"), "200");
+    assert_eq!(limit_for("--search author:@me"), "100");
+    assert_eq!(limit_for("--assignee @me"), "1000");
+    assert_eq!(
+        limit_for(
+            "issue list -R github.com/octo/demo --state open --limit 100 --json number,title,labels --author @me"
+        ),
+        "100"
+    );
+
+    let items = lists::group(&fake.gh(), &c, None, "created", 300)
+        .await
+        .unwrap();
+    assert!(matches!(items, lists::Items::Prs(ref v) if v.len() == 2));
+    assert!(fake.called("--limit 300"));
+    let issues = lists::group(&fake.gh(), &c, None, "mine", 100)
+        .await
+        .unwrap();
+    assert!(matches!(issues, lists::Items::Issues(ref v) if v.len() == 1));
+    assert_eq!(
+        lists::group(&fake.gh(), &c, None, "nope", 100)
+            .await
+            .unwrap_err()
+            .kind,
+        "invalid"
+    );
+}
+
+// ─── 검사 판독 실패 ───
+
+// 잡는 결함: 읽지 못한 검사 응답이 빈 목록이 되어 PR 탭이 '검사 없음'으로 보이고 Merge가 켜진다. 상세와 목록 모두 `unreadable`이어야 한다.
+#[tokio::test]
+async fn unreadable_checks_surface_as_unreadable_in_detail_and_lists() {
+    let d = github_repo();
+    let c = cwd(&d);
+    let fake = Fake::new(
+        r##"*"user --jq"*) echo octocat; exit 0;;
+*"pr view 14"*) echo '{"number":14,"title":"t","state":"OPEN","statusCheckRollup":{"surprise":true},"mergeable":"MERGEABLE"}'; exit 0;;
+*"pulls/14/comments"*) echo '[]'; exit 0;;
+*"pr list"*) echo '[{"number":1,"title":"t","isDraft":false,"headRefName":"h","author":{"login":"a"}},{"number":2,"title":"t","isDraft":false,"headRefName":"h","author":{"login":"a"},"statusCheckRollup":[{"__typename":"CheckRun","name":"x","status":"COMPLETED","conclusion":"FAILURE"}]}]'; exit 0;;
+*"issue list"*) echo '[]'; exit 0;;"##,
+    );
+    let p = pr::detail(&fake.gh(), &c, None, 14).await.unwrap();
+    assert_eq!(p.checks, Checks::Unreadable);
+    assert!(p.check_items.is_empty());
+    let o = lists::overview(&fake.gh(), &c, None, &Default::default())
+        .await
+        .unwrap();
+    assert_eq!(
+        o.open.iter().map(|x| x.checks).collect::<Vec<_>>(),
+        [Checks::Unreadable, Checks::Failed]
+    );
 }

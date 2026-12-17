@@ -187,6 +187,28 @@
 .ghv .ck.no {
   color: #c74e39;
 }
+.ghv .ck.unk {
+  color: var(--dim2);
+}
+/* 묶음이 한도만큼 꽉 찼을 때 맨 끝의 '더 보기' */
+.ghv .gmore {
+  display: block;
+  width: 100%;
+  height: 24px;
+  padding: 0 10px 0 56px;
+  text-align: left;
+  font-size: 12px;
+  color: var(--dim);
+  cursor: pointer;
+}
+.ghv .gmore:hover:not(:disabled) {
+  color: var(--ink);
+  background: var(--hover);
+}
+.ghv .gmore:disabled {
+  cursor: default;
+  opacity: 0.5;
+}
 .ghv .gi .lb {
   height: 18px;
   line-height: 16px;

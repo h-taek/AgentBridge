@@ -20,6 +20,7 @@ describe('mergeBlock', () => {
     expect(mergeBlock({ ...base, checks: 'pending' })).toBeNull();
     expect(mergeBlock({ ...base, mergeable: 'unknown' })).toBeNull();
     expect(mergeBlock({ ...base, checks: 'failed' })).toBe('merge.checksFailed');
+    expect(mergeBlock({ ...base, checks: 'unreadable' })).toBe('merge.checksUnreadable');
     expect(mergeBlock({ ...base, mergeable: 'conflicting' })).toBe('merge.conflict');
     expect(mergeBlock({ ...base, draft: true })).toBe('merge.draft');
     expect(mergeBlock({ ...base, state: 'closed' })).toBe('merge.closed');
@@ -48,8 +49,8 @@ describe('ago', () => {
 describe('PR tab kind', () => {
   // 잡는 결함: 저장된 탭 데이터가 깨졌을 때(번호가 글자, 폴더 없음) 열려서 빈 PR을 읽으러 간다. 제목은 없어도 되살린다.
   it('restores only tabs that have a folder and an integer number', () => {
-    expect(kind.restore({ cwd: '/ws', number: 7, title: 'x' })).toEqual({ cwd: '/ws', number: 7, title: 'x' });
-    expect(kind.restore({ cwd: '/ws', number: 7 })).toEqual({ cwd: '/ws', number: 7, title: undefined });
+    expect(kind.restore({ cwd: '/ws', number: 7, repo: 'o/r', title: 'x' })).toEqual({ cwd: '/ws', number: 7, repo: 'o/r', title: 'x' });
+    expect(kind.restore({ cwd: '/ws', number: 7 })).toEqual({ cwd: '/ws', number: 7, repo: undefined, title: undefined });
     for (const bad of [null, {}, { cwd: '/ws', number: '7' }, { cwd: '/ws', number: 7.5 }, { cwd: '', number: 7 }, { number: 7 }]) {
       expect(kind.restore(bad), JSON.stringify(bad)).toBeNull();
     }

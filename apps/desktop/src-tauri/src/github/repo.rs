@@ -32,6 +32,11 @@ impl Repo {
         format!("{}/{}/{}", self.host, self.owner, self.name)
     }
 
+    /// `소유자/레포`. PR 탭·요청이 고정해 두는 저장소 표시다.
+    pub fn full(&self) -> String {
+        format!("{}/{}", self.owner, self.name)
+    }
+
     /// REST 경로의 앞부분.
     pub fn api(&self) -> String {
         format!("repos/{}/{}", self.owner, self.name)
@@ -56,6 +61,14 @@ pub fn no_remote() -> AppError {
 pub fn not_logged_in() -> AppError {
     AppError::invalid("GitHub CLI에 로그인되어 있지 않다")
         .with_data(json!({ "reason": "not-logged-in" }))
+}
+
+/// 화면이 고정해 둔 저장소와 지금 폴더의 원격이 다르다. 그 사이 `origin`이 바뀐 것이다.
+pub fn repo_changed(expected: &str, actual: &str) -> AppError {
+    AppError::invalid(format!(
+        "이 폴더의 GitHub 원격이 {expected}에서 {actual}로 바뀌었다"
+    ))
+    .with_data(json!({ "reason": "repo-changed", "expected": expected, "actual": actual }))
 }
 
 /// 원격 주소 하나에서 GitHub 레포를 읽는다. `https://github.com/o/r(.git)` · `git@github.com:o/r.git` ·
@@ -128,7 +141,8 @@ async fn git(cwd: &Path, args: &[&str]) -> AppResult<GitOut> {
 }
 
 /// 저장소 맨 위 폴더와 GitHub 레포. git 저장소가 아니거나 GitHub 원격이 없으면 `no-github-remote`다.
-pub async fn find(cwd: &str) -> AppResult<(String, Repo)> {
+/// `expected`(`소유자/레포`)가 있으면 지금 원격이 그것과 같을 때만 돌려준다 — 쓰기가 엉뚱한 저장소의 같은 번호 PR로 가지 않게 한다.
+pub async fn find(cwd: &str, expected: Option<&str>) -> AppResult<(String, Repo)> {
     let dir = Path::new(cwd);
     if !dir.is_absolute() {
         return Err(AppError::invalid("절대 경로가 아니다"));
@@ -155,6 +169,11 @@ pub async fn find(cwd: &str) -> AppResult<(String, Repo)> {
             continue;
         }
         if let Some(repo) = parse_remote(&url.stdout) {
+            if let Some(want) = expected
+                && !want.eq_ignore_ascii_case(&repo.full())
+            {
+                return Err(repo_changed(want, &repo.full()));
+            }
             return Ok((top, repo));
         }
     }
@@ -178,8 +197,8 @@ pub async fn viewer(gh: &Gh) -> AppResult<String> {
     Err(out.failure(&args))
 }
 
-pub async fn context(gh: &Gh, cwd: &str) -> AppResult<Context> {
-    let (root, repo) = find(cwd).await?;
+pub async fn context(gh: &Gh, cwd: &str, expected: Option<&str>) -> AppResult<Context> {
+    let (root, repo) = find(cwd, expected).await?;
     let viewer = viewer(gh).await?;
     Ok(Context { repo, viewer, root })
 }

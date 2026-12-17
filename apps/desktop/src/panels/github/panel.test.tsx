@@ -7,13 +7,14 @@ import type { Overview, PrItem, IssueItem } from './api';
 
 const api = vi.hoisted(() => ({
   githubOverview: vi.fn(),
+  githubGroup: vi.fn(),
   githubPrFiles: vi.fn(),
   githubIssue: vi.fn(),
   githubPrCheckout: vi.fn(async () => undefined),
 }));
 const guard = vi.hoisted(() => vi.fn());
 const toast = vi.hoisted(() => vi.fn(async () => null));
-vi.mock('./api', () => api);
+vi.mock('./api', async (original) => ({ ...(await original<typeof import('./api')>()), ...api }));
 vi.mock('../git/guard', () => ({ canSwitchBranch: guard }));
 vi.mock('../../overlays', () => ({ toast, openMenu: async () => null, openPopover: () => () => {}, confirm: async () => null }));
 vi.mock('../../core/client', () => ({
@@ -111,6 +112,51 @@ describe('GitHub panel body', () => {
     m.dispose();
   });
 
+  // 잡는 결함: 읽지 못한 검사 응답이 '검사 없음'(표식 없음)으로 보여 실패한 PR이 멀쩡해 보인다.
+  it('marks PRs whose checks could not be read instead of hiding the mark', async () => {
+    const m = await mount(overview({ waiting: [pr(1, { checks: 'unreadable' }), pr(2)], created: [] }));
+    const marks = m.qa('[data-probe="github.pr.row"]').map((r) => r.querySelector<HTMLElement>('[data-probe="github.pr.checks"]')?.dataset.state ?? null);
+    expect(marks).toEqual(['unreadable', null]);
+    m.dispose();
+  });
+
+  // 잡는 결함: 묶음이 100건에서 조용히 잘려 더 있는 PR이 안 보이거나, '더 보기'가 다른 묶음·한도를 건드리고 새로고침 때 100건으로 되돌아간다.
+  // 100건 미만이면 더 보기를 보이지 않는다.
+  it('shows Load more only for a full group, reads that group 100 further with the pinned repo, and keeps the limit on refresh', async () => {
+    const full = Array.from({ length: 100 }, (_, i) => pr(1000 + i));
+    const m = await mount(overview({ waiting: full, created: [pr(5)] }));
+    const more = () => m.qa('[data-probe="github.more"]');
+    expect(more()).toHaveLength(1);
+    expect(more()[0].closest('.gb')!.previousElementSibling!.getAttribute('data-group')).toBe('waiting');
+
+    api.githubGroup.mockResolvedValue([...full, ...Array.from({ length: 30 }, (_, i) => pr(2000 + i))]);
+    more()[0].click();
+    await flush();
+    expect(api.githubGroup).toHaveBeenCalledWith('/ws', 'waiting', 200, 'octo/demo');
+    expect(m.qa('[data-probe="github.pr.row"]')).toHaveLength(130 + 1);
+    expect(more()).toHaveLength(0);
+
+    api.githubOverview.mockClear();
+    m.q('[data-probe="github.refresh"]')!.click();
+    await flush();
+    expect(api.githubOverview).toHaveBeenCalledWith('/ws', expect.objectContaining({ waiting: 200, created: 100 }));
+    m.dispose();
+  });
+
+  // 잡는 결함: '더 보기' 중에 폴더의 origin이 바뀌었는데 옛 저장소 목록 뒤에 새 저장소의 항목이 이어 붙는다.
+  it('re-reads the whole panel when the repo changed under Load more', async () => {
+    const full = Array.from({ length: 100 }, (_, i) => pr(1000 + i));
+    const m = await mount(overview({ waiting: full }));
+    api.githubGroup.mockRejectedValueOnce(new AppError('invalid', 'x', { reason: 'repo-changed', expected: 'octo/demo', actual: 'fork/demo' }));
+    api.githubOverview.mockResolvedValue(overview({ repo: { host: 'github.com', owner: 'fork', name: 'demo' }, waiting: [pr(7)] }));
+    m.qa('[data-probe="github.more"]')[0].click();
+    await flush();
+    expect(m.q('[data-probe="github.repo"]')!.textContent).toBe('fork/demo');
+    expect(m.qa('[data-probe="github.pr.row"]').map((r) => r.dataset.number)).toContain('7');
+    expect(m.qa('[data-probe="github.more"]')).toHaveLength(0);
+    m.dispose();
+  });
+
   // 잡는 결함: 검사 상태 세 가지의 표식이 뒤바뀌거나, 검사가 없는 PR에도 표식이 붙는다.
   it('marks checks passed, pending and failed on PR rows only when there are checks', async () => {
     const m = await mount(overview({ waiting: [pr(1, { checks: 'passed' }), pr(2)], created: [pr(3, { checks: 'pending' }), pr(4, { checks: 'failed' })] }));
@@ -133,20 +179,20 @@ describe('GitHub panel body', () => {
     row.click();
     row.click();
     await flush();
-    expect(m.tabs('pr')).toEqual([{ cwd: '/ws', number: 14, title: 'PR 14' }]);
+    expect(m.tabs('pr')).toEqual([{ cwd: '/ws', number: 14, repo: 'octo/demo', title: 'PR 14' }]);
     expect(m.qa('[data-probe="github.pr.sub"]')).toHaveLength(0);
 
     row.querySelector<HTMLElement>('[data-probe="github.pr.toggle"]')!.click();
     await flush();
     expect(m.tabs('pr')).toHaveLength(1);
-    expect(api.githubPrFiles).toHaveBeenCalledWith('/ws', 14);
+    expect(api.githubPrFiles).toHaveBeenCalledWith('/ws', 14, 'octo/demo');
     const sub = m.q('[data-probe="github.pr.sub"]')!;
     expect(sub.querySelector('[data-probe="github.pr.description"]')!.textContent).toBe('Description');
     const files = [...sub.querySelectorAll<HTMLElement>('[data-probe="github.pr.file"]')];
     expect(files.map((f) => f.textContent)).toEqual(['host.rs+2−2M', 'silence.rs+10A']);
     files[1].click();
     await flush();
-    expect(m.tabs('diff')).toEqual([{ source: 'pr', cwd: '/ws', path: 'src/silence.rs', number: 14 }]);
+    expect(m.tabs('diff')).toEqual([{ source: 'pr', cwd: '/ws', path: 'src/silence.rs', number: 14, repo: 'octo/demo' }]);
     m.dispose();
   });
 
@@ -165,7 +211,7 @@ describe('GitHub panel body', () => {
     guard.mockResolvedValueOnce({ ok: true });
     checkout().click();
     await flush();
-    expect(api.githubPrCheckout).toHaveBeenCalledWith('/ws', 14);
+    expect(api.githubPrCheckout).toHaveBeenCalledWith('/ws', 14, 'octo/demo');
     expect(toast).toHaveBeenLastCalledWith({ kind: 'info', message: 'Checked out #14' });
 
     guard.mockResolvedValueOnce({ ok: true });
@@ -182,7 +228,7 @@ describe('GitHub panel body', () => {
     const m = await mount();
     m.q('[data-probe="github.issue.start"]')!.click();
     await flush();
-    expect(api.githubIssue).toHaveBeenCalledWith('/ws', 21);
+    expect(api.githubIssue).toHaveBeenCalledWith('/ws', 21, 'octo/demo');
     expect(m.store.state.center).toBe('new-session');
     expect(m.store.state.newSessionDraft).toEqual({ workspacePath: '/ws', prompt: '#21 Issue 21\n\n재현 순서\n1. 설치' });
     m.dispose();
@@ -237,7 +283,7 @@ describe('GitHub panel body', () => {
       expect(root.querySelector('[data-probe="github.repo"]')!.textContent).toBe('octo/alpha');
       setCwd('/b');
       await flush();
-      expect(api.githubOverview).toHaveBeenLastCalledWith('/b');
+      expect(api.githubOverview).toHaveBeenLastCalledWith('/b', expect.anything());
       expect(root.querySelector('[data-probe="github.repo"]')!.textContent).toBe('octo/beta');
       expect([...root.querySelectorAll<HTMLElement>('[data-probe="github.pr.row"]')].map((r) => r.dataset.number)).toEqual(['2', '15', '13']);
     } finally {

@@ -57,8 +57,13 @@ async function setup(sessions: SessionListItem[]) {
   return (await import('./guard')).canSwitchBranch;
 }
 
+// 폴더 → 작업 트리 맨 위(git rev-parse --show-toplevel). 없으면 폴더 자신이다. 그 밖의 값은 시험이 정한다.
+const tops: Record<string, string> = {};
+const topsOf = (over: Partial<GitStatus> = {}) => async (cwd: string) => status({ ...over, root: tops[cwd] ?? cwd });
+
 beforeEach(() => {
   gitStatus.mockReset();
+  for (const k of Object.keys(tops)) delete tops[k];
 });
 
 describe('canSwitchBranch', () => {
@@ -75,12 +80,11 @@ describe('canSwitchBranch', () => {
     const r = await can('/ws');
     expect(r.ok).toBe(false);
     expect(r.ok === false && r.reason).toContain('refactor pty');
-    expect(gitStatus).not.toHaveBeenCalled();
   });
 
   // 잡는 결함: 터미널 세션이나 격리 서브(자기 worktree)가 메인 폴더의 옮기기를 막으면 늘 막혀 쓸 수 없다.
   it('ignores terminal sessions and isolated sub sessions living in their own worktree', async () => {
-    gitStatus.mockResolvedValue(status());
+    gitStatus.mockImplementation(topsOf());
     const can = await setup([
       session('sh', { model: null, kind: 'shell' }),
       session('sub', { cwd: '/trees/sub' }),
@@ -120,5 +124,35 @@ describe('canSwitchBranch', () => {
       throw new Error('Git 저장소가 아니다');
     });
     expect(await can('/ws')).toEqual({ ok: false, reason: 'Git 저장소가 아니다' });
+  });
+
+  // 잡는 결함: 글자만 비교해, 같은 작업 트리의 하위 폴더를 워크스페이스로 연 세션(cwd가 /repo/pkg)이나 링크 경로로 닿는 세션을
+  // 놓쳐 도는 세션 발밑에서 브랜치가 바뀐다. 다른 워크스페이스에서 도는 세션도 센다.
+  it('blocks for a session in a subfolder or behind a link of the same working tree, even from another workspace', async () => {
+    tops['/ws'] = '/repo';
+    tops['/repo/pkg'] = '/repo';
+    tops['/link/to/repo'] = '/repo';
+    gitStatus.mockImplementation(topsOf());
+    const can = await setup([]);
+    const store = await import('../../state/store');
+    store.openWorkspace('/repo/pkg');
+    await flush();
+    for (const cwd of ['/repo/pkg', '/link/to/repo']) {
+      list = [session('deep', { cwd, title: 'deep one' })];
+      await store.refreshSessions('/repo/pkg');
+      await flush();
+      const r = await can('/ws');
+      expect(r.ok, cwd).toBe(false);
+      expect(r.ok === false && r.reason).toContain('deep one');
+    }
+  });
+
+  // 잡는 결함: 하위 폴더도 막으려다 격리 서브의 worktree(/repo/trees/x — 맨 위가 따로)까지 메인 옮기기를 막아 늘 막힌다.
+  it('does not count a session in a nested linked worktree that has its own top', async () => {
+    tops['/ws'] = '/repo';
+    tops['/repo/trees/x'] = '/repo/trees/x';
+    gitStatus.mockImplementation(topsOf());
+    const can = await setup([session('sub', { cwd: '/repo/trees/x' })]);
+    expect(await can('/ws')).toEqual({ ok: true });
   });
 });

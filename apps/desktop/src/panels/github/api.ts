@@ -1,5 +1,7 @@
 // 백엔드 github 모듈(src-tauri/src/github)의 형 있는 감싸기. diff 탭(D6.2)도 `githubPrFileVersions`를 쓴다.
 // `cwd`는 패널이 보는 폴더(워크스페이스 폴더나 격리 서브의 worktree)다. 읽기는 모두 사용자의 `gh` 로그인으로 나간다.
+// `repo`(`소유자/레포`)는 화면이 연 저장소다. 넘기면 백엔드가 지금 폴더의 원격과 비교해 다르면 거절한다(`repo-changed`) —
+// 그 사이 origin이 바뀐 폴더에서 다른 저장소의 같은 번호 PR에 쓰지 않게 한다.
 import { call } from '../../invoke';
 import type { FileVersions } from '../git/api';
 
@@ -9,7 +11,11 @@ export interface RepoRef {
   name: string;
 }
 
-export type Checks = 'passed' | 'pending' | 'failed' | 'none';
+/** `unreadable`: 검사 응답을 해석하지 못했다('없음'이 아니다 — 병합을 막는다). */
+export type Checks = 'passed' | 'pending' | 'failed' | 'none' | 'unreadable';
+
+/** `소유자/레포`. */
+export const repoKey = (r: RepoRef): string => `${r.owner}/${r.name}`;
 
 export interface PrItem {
   number: number;
@@ -101,24 +107,37 @@ export interface PrDetail {
 export type ReviewKind = 'comment' | 'approve' | 'request-changes';
 export type MergeMethod = 'merge' | 'squash' | 'rebase';
 
-export const githubOverview = (cwd: string) => call<Overview>('github_overview', { cwd });
+export type GroupKey = 'waiting' | 'created' | 'open' | 'mine' | 'createdIssues';
+/** 묶음 하나를 한 번에 읽는 건수이자 '더 보기'로 느는 단위. 백엔드의 `PAGE`와 같다. */
+export const PAGE = 100;
+
 export interface IssueDetail {
   number: number;
   title: string;
   body: string;
 }
 
-export const githubIssue = (cwd: string, number: number) => call<IssueDetail>('github_issue', { cwd, number });
-export const githubPrFiles = (cwd: string, number: number) => call<PrFile[]>('github_pr_files', { cwd, number });
-export const githubPrDetail = (cwd: string, number: number) => call<PrDetail>('github_pr_detail', { cwd, number });
+export const githubOverview = (cwd: string, limits: Partial<Record<GroupKey, number>> = {}, repo?: string) =>
+  call<Overview>('github_overview', { cwd, repo: repo ?? null, limits });
+/** '더 보기': 묶음 하나를 `limit`건까지 다시 읽는다. PR 묶음이면 `PrItem[]`, 이슈 묶음이면 `IssueItem[]`. */
+export const githubGroup = (cwd: string, group: GroupKey, limit: number, repo?: string) =>
+  call<PrItem[] | IssueItem[]>('github_group', { cwd, repo: repo ?? null, group, limit });
+export const githubIssue = (cwd: string, number: number, repo?: string) =>
+  call<IssueDetail>('github_issue', { cwd, repo: repo ?? null, number });
+export const githubPrFiles = (cwd: string, number: number, repo?: string) =>
+  call<PrFile[]>('github_pr_files', { cwd, repo: repo ?? null, number });
+export const githubPrDetail = (cwd: string, number: number, repo?: string) =>
+  call<PrDetail>('github_pr_detail', { cwd, repo: repo ?? null, number });
 /** diff 탭이 받는 두 쪽(`git_file_versions`와 같은 모양). 옛 쪽은 합치는 브랜치와의 공통 조상 시점이다. */
-export const githubPrFileVersions = (cwd: string, number: number, path: string) =>
-  call<FileVersions>('github_pr_file_versions', { cwd, number, path });
-export const githubPrCheckout = (cwd: string, number: number) => call<void>('github_pr_checkout', { cwd, number });
-export const githubPrReview = (cwd: string, number: number, kind: ReviewKind, body: string) =>
-  call<void>('github_pr_review', { cwd, number, kind, body });
-export const githubPrComment = (cwd: string, number: number, body: string) =>
-  call<void>('github_pr_comment', { cwd, number, body });
-export const githubMergeMethod = (cwd: string) => call<MergeMethod>('github_merge_method', { cwd });
-export const githubPrMerge = (cwd: string, number: number, method: MergeMethod) =>
-  call<void>('github_pr_merge', { cwd, number, method });
+export const githubPrFileVersions = (cwd: string, number: number, path: string, repo?: string) =>
+  call<FileVersions>('github_pr_file_versions', { cwd, repo: repo ?? null, number, path });
+export const githubPrCheckout = (cwd: string, number: number, repo?: string) =>
+  call<void>('github_pr_checkout', { cwd, repo: repo ?? null, number });
+export const githubPrReview = (cwd: string, number: number, kind: ReviewKind, body: string, repo?: string) =>
+  call<void>('github_pr_review', { cwd, repo: repo ?? null, number, kind, body });
+export const githubPrComment = (cwd: string, number: number, body: string, repo?: string) =>
+  call<void>('github_pr_comment', { cwd, repo: repo ?? null, number, body });
+export const githubMergeMethod = (cwd: string, repo?: string) =>
+  call<MergeMethod>('github_merge_method', { cwd, repo: repo ?? null });
+export const githubPrMerge = (cwd: string, number: number, method: MergeMethod, repo?: string) =>
+  call<void>('github_pr_merge', { cwd, repo: repo ?? null, number, method });

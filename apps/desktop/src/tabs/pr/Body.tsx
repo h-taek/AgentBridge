@@ -2,6 +2,7 @@
 // 읽는 때: 탭을 열 때 · 탭을 다시 고를 때 · 창 초점이 돌아올 때 · 내 조작(댓글·리뷰·병합) 직후. 폴링은 없다.
 // 제목 · 상태 · 합칠 브랜치, 본문, 검사 결과, 댓글(리뷰·코드 줄 댓글 포함)과 댓글 칸, 오른쪽에 리뷰어 · 라벨 · 바뀐 파일과
 // Checkout · Review · Merge Pull Request. 리뷰어가 본인이면 Review는 Comment만 쓴다.
+// 탭을 연 저장소(`data.repo`)를 모든 읽기·쓰기에 실어, 그 사이 폴더의 origin이 바뀌어도 다른 저장소의 같은 번호 PR에는 쓰지 않는다.
 import { For, Match, Show, Switch, createEffect, createSignal, on, onCleanup, onMount } from 'solid-js';
 import { t, language } from '../../i18n';
 import { confirm, openPopover, toast } from '../../overlays';
@@ -17,6 +18,7 @@ import {
   githubPrDetail,
   githubPrMerge,
   githubPrReview,
+  repoKey,
   type PrDetail,
   type ReviewKind,
   type TimelineEntry,
@@ -110,6 +112,7 @@ function EntryBox(props: { e: TimelineEntry; now: number }) {
 export function PrBody(props: { tab: Tab & { data: PrTabData }; visible: boolean; focused: boolean }) {
   const cwd = () => props.tab.data.cwd;
   const number = () => props.tab.data.number;
+  const repo = () => props.tab.data.repo;
   const workspacePath = () => findTab(state, props.tab.id)?.path ?? cwd();
   const [load, setLoad] = createSignal<Load>({ kind: 'loading' });
   const [busy, setBusy] = createSignal(false);
@@ -122,12 +125,13 @@ export function PrBody(props: { tab: Tab & { data: PrTabData }; visible: boolean
   const reload = async () => {
     const mine = ++seq;
     try {
-      const d = await githubPrDetail(cwd(), number());
+      const d = await githubPrDetail(cwd(), number(), repo());
       if (mine !== seq) return;
       setNow(Date.now());
       setLoad({ kind: 'ready', d });
-      // 탭 제목은 PR 제목을 따른다(탭을 되살려도 보이게 데이터에 둔다).
-      if (props.tab.data.title !== d.title) setTabData(props.tab.id, { ...props.tab.data, title: d.title });
+      // 탭 제목은 PR 제목을 따른다(탭을 되살려도 보이게 데이터에 둔다). 저장소를 모르던 탭은 처음 읽은 저장소로 고정한다.
+      const pinned = repo() ?? repoKey(d.repo);
+      if (props.tab.data.title !== d.title || repo() !== pinned) setTabData(props.tab.id, { ...props.tab.data, repo: pinned, title: d.title });
     } catch (e) {
       if (mine !== seq) return;
       const guide = guideOf(e);
@@ -174,8 +178,8 @@ export function PrBody(props: { tab: Tab & { data: PrTabData }; visible: boolean
   const sendReply = async () => {
     const body = reply().trim();
     if (!body) return;
-    const [c, n] = [cwd(), number()];
-    if (await act(() => githubPrComment(c, n, body))) setReply('');
+    const [c, n, r] = [cwd(), number(), repo()];
+    if (await act(() => githubPrComment(c, n, body, r))) setReply('');
   };
 
   const openReview = (d: PrDetail) => {
@@ -183,7 +187,7 @@ export function PrBody(props: { tab: Tab & { data: PrTabData }; visible: boolean
     const r = reviewBtn.getBoundingClientRect();
     // Review 단추 아래, 단추 오른쪽 끝에 창의 오른쪽 끝을 맞춘다.
     const anchor = new DOMRect(r.right - REVIEW_WIDTH, r.top, 0, r.height);
-    const [c, n] = [cwd(), number()];
+    const [c, n, pin] = [cwd(), number(), repo()];
     let close: () => void = () => undefined;
     close = openPopover(anchor, () => (
       <ReviewForm
@@ -191,7 +195,7 @@ export function PrBody(props: { tab: Tab & { data: PrTabData }; visible: boolean
         close={() => close()}
         send={(kind, body) =>
           act(async () => {
-            await githubPrReview(c, n, kind, body);
+            await githubPrReview(c, n, kind, body, pin);
             void toast({ kind: 'info', message: t('pr.review.sent') });
           })
         }
@@ -201,10 +205,10 @@ export function PrBody(props: { tab: Tab & { data: PrTabData }; visible: boolean
 
   const merge = async () => {
     if (busy()) return;
-    const [c, n] = [cwd(), number()];
+    const [c, n, r] = [cwd(), number(), repo()];
     let method;
     try {
-      method = await githubMergeMethod(c);
+      method = await githubMergeMethod(c, r);
     } catch (e) {
       void toast({ kind: 'error', message: errorText(e) });
       return;
@@ -218,7 +222,7 @@ export function PrBody(props: { tab: Tab & { data: PrTabData }; visible: boolean
       ],
     });
     if (pick !== 'merge') return;
-    const ok = await act(() => githubPrMerge(c, n, method));
+    const ok = await act(() => githubPrMerge(c, n, method, r));
     if (ok) void toast({ kind: 'info', message: t('pr.merge.done', [n]) });
   };
 
@@ -310,7 +314,7 @@ export function PrBody(props: { tab: Tab & { data: PrTabData }; visible: boolean
                         class="btn"
                         data-probe="pr.btn.checkout"
                         disabled={busy()}
-                        onClick={() => void act(async () => void (await checkoutPr(workspacePath(), cwd(), number())))}
+                        onClick={() => void act(async () => void (await checkoutPr(workspacePath(), cwd(), number(), repo())))}
                       >
                         {t('pr.btn.checkout')}
                       </button>

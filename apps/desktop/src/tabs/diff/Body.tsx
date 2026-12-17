@@ -121,7 +121,7 @@ export function DiffBody(props: { tab: Tab & { data: DiffSource }; visible: bool
     try {
       const r =
         s.source === 'pr'
-          ? await githubPrFileVersions(s.cwd, s.number, s.path)
+          ? await githubPrFileVersions(s.cwd, s.number, s.path, (s as { repo?: string }).repo)
           : await gitFileVersions(s.cwd, s.path, s.source, s.source === 'commit' ? s.sha : undefined);
       if (mine !== seq) return;
       setRepoRoot(r.root);

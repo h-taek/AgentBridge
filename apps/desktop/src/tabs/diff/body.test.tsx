@@ -133,9 +133,10 @@ describe('diff 탭 몸체', () => {
 
   it('PR 출처는 PR 번호로 내용을 받아 같은 diff로 그린다', async () => {
     m.invoke.mockResolvedValueOnce({ root: WS, old: 'x\n', new: 'y\n' });
-    const { host } = mount({ source: 'pr', cwd: WS, path: 'a.ts', number: 7 });
+    const { host } = mount({ source: 'pr', cwd: WS, path: 'a.ts', number: 7, repo: 'octo/demo' } as DiffSource);
     await settle();
-    expect(m.invoke).toHaveBeenCalledWith('github_pr_file_versions', { cwd: WS, number: 7, path: 'a.ts' });
+    // 탭을 연 저장소를 함께 보내 origin이 바뀐 폴더에서 다른 저장소의 같은 번호 PR을 읽지 않게 한다.
+    expect(m.invoke).toHaveBeenCalledWith('github_pr_file_versions', { cwd: WS, repo: 'octo/demo', number: 7, path: 'a.ts' });
     expect(m.invoke).not.toHaveBeenCalledWith('git_file_versions', expect.anything());
     expect(host.querySelectorAll('.dt-line.dt-add')).toHaveLength(1);
   });

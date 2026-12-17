@@ -42,5 +42,7 @@
   "merge.body": "{0} 방식으로 합친다",
   "merge.done": "PR #{0}을(를) 합쳤다",
   "loading": "읽는 중",
-  "retry": "다시 시도"
+  "retry": "다시 시도",
+  "checks.unreadable": "검사 결과를 읽지 못했다",
+  "merge.checksUnreadable": "검사 결과를 읽지 못했다"
 }

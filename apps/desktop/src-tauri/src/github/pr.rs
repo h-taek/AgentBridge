@@ -2,7 +2,10 @@
 //!
 //! - 파일 목록과 내용은 REST(`gh api`)로 읽는다. 이름이 바뀐 파일의 옛 경로(`previous_filename`)가 거기에만 있고,
 //!   로컬 저장소에는 아무것도 쓰지 않는다(`git fetch`로 ref를 만들지 않는다).
-//! - diff의 옛 쪽은 합치는 브랜치와 PR 머리의 공통 조상(merge base) 시점의 파일이다. GitHub의 PR 화면과 같다.
+//! - diff의 옛 쪽은 합치는 브랜치와 PR 머리의 공통 조상(merge base) 시점의 파일이다. GitHub의 PR 화면과 같다. 공통 조상을
+//!   못 구하면 base 커밋으로 대신하지 않고 오류다(다른 diff가 나온다).
+//! - 파일 내용은 PR 파일 상태가 `added`면 옛 쪽, `removed`면 새 쪽만 비어 있다. 그 밖의 조회 실패(404 포함)는 오류다.
+//! - 모든 명령은 `pin`(`소유자/레포`)을 받는다. 화면이 연 저장소와 지금 폴더의 원격이 다르면 거절한다(`repo::find`).
 //! - 병합 방식은 사용자의 기본(`viewerDefaultMergeMethod`)이고, 못 읽거나 막힌 방식이면 허용된 것 중 merge → squash → rebase 순이다.
 
 use serde::Serialize;
@@ -155,8 +158,8 @@ async fn files_in(gh: &Gh, repo: &Repo, number: u64) -> AppResult<Vec<PrFile>> {
     Ok(api_pages(gh, &path).await?.iter().map(file_of).collect())
 }
 
-pub async fn files(gh: &Gh, cwd: &str, number: u64) -> AppResult<Vec<PrFile>> {
-    let (_, repo) = repo::find(cwd).await?;
+pub async fn files(gh: &Gh, cwd: &str, pin: Option<&str>, number: u64) -> AppResult<Vec<PrFile>> {
+    let (_, repo) = repo::find(cwd, pin).await?;
     files_in(gh, &repo, number).await
 }
 
@@ -263,8 +266,8 @@ pub fn timeline(view: &Value, inline: &[Value]) -> Vec<Entry> {
 
 const VIEW_FIELDS: &str = "number,title,state,isDraft,url,author,createdAt,body,baseRefName,headRefName,commits,additions,deletions,changedFiles,labels,reviewRequests,latestReviews,reviews,comments,statusCheckRollup,mergeable";
 
-pub async fn detail(gh: &Gh, cwd: &str, number: u64) -> AppResult<PrDetail> {
-    let ctx = repo::context(gh, cwd).await?;
+pub async fn detail(gh: &Gh, cwd: &str, pin: Option<&str>, number: u64) -> AppResult<PrDetail> {
+    let ctx = repo::context(gh, cwd, pin).await?;
     let n = number_arg(number);
     let slug = ctx.repo.slug();
     let view_args = ["pr", "view", &n, "-R", &slug, "--json", VIEW_FIELDS];
@@ -272,10 +275,12 @@ pub async fn detail(gh: &Gh, cwd: &str, number: u64) -> AppResult<PrDetail> {
     let (view, inline) = tokio::join!(gh.run(&view_args), api_pages(gh, &inline_path));
     let view = lists::json(&view?.ok(&view_args)?)?;
     let inline = inline?;
-    let items = view
-        .get("statusCheckRollup")
-        .map(checks::items)
-        .unwrap_or_default();
+    // 읽지 못한 검사는 `unreadable`로 알리고 목록은 비운다(화면이 병합을 막는다).
+    let parsed = view.get("statusCheckRollup").and_then(checks::items);
+    let (checks, items) = match parsed {
+        Some(items) => (checks::summarize(&items), items),
+        None => (Checks::Unreadable, Vec::new()),
+    };
     Ok(PrDetail {
         number: num(&view, "number"),
         title: text(&view, "title"),
@@ -299,7 +304,7 @@ pub async fn detail(gh: &Gh, cwd: &str, number: u64) -> AppResult<PrDetail> {
         changed_files: num(&view, "changedFiles"),
         labels: view.get("labels").map(lists::labels).unwrap_or_default(),
         reviewers: reviewers(&view),
-        checks: checks::summarize(&items),
+        checks,
         check_items: items,
         mergeable: match text(&view, "mergeable").as_str() {
             "MERGEABLE" => "mergeable",
@@ -328,6 +333,7 @@ pub fn encode_path(path: &str) -> String {
 }
 
 enum Side {
+    /// PR 파일 상태가 `added`(옛 쪽) · `removed`(새 쪽)라 원래 없는 쪽. 조회하지 않는다.
     Missing,
     Big,
     Data(Vec<u8>),
@@ -343,13 +349,7 @@ async fn content(gh: &Gh, repo: &Repo, path: &str, sha: &str) -> AppResult<Side>
         "Accept: application/vnd.github.raw",
         &endpoint,
     ];
-    let out = gh.run(&args).await?;
-    if !out.success() {
-        if out.stderr.contains("404") || out.stderr.contains("Not Found") {
-            return Ok(Side::Missing);
-        }
-        return Err(out.failure(&args));
-    }
+    let out = gh.run(&args).await?.ok(&args)?;
     Ok(if out.stdout.len() > MAX_BYTES {
         Side::Big
     } else {
@@ -357,7 +357,7 @@ async fn content(gh: &Gh, repo: &Repo, path: &str, sha: &str) -> AppResult<Side>
     })
 }
 
-/// 합치는 브랜치와 PR 머리의 공통 조상. 못 구하면 PR이 가리키는 합칠 쪽 커밋이다.
+/// 합치는 브랜치와 PR 머리의 공통 조상과 PR 머리 커밋. 공통 조상을 못 구하면 오류다.
 async fn merge_base(gh: &Gh, repo: &Repo, number: u64) -> AppResult<(String, String)> {
     let path = format!("{}/pulls/{number}", repo.api());
     let args = [
@@ -382,18 +382,21 @@ async fn merge_base(gh: &Gh, repo: &Repo, number: u64) -> AppResult<(String, Str
         "--jq",
         ".merge_base_commit.sha",
     ];
-    let merged = gh.run(&cargs).await?;
-    let from = merged.text().trim().to_string();
-    let old = if merged.success() && !from.is_empty() {
-        from
-    } else {
-        base.to_string()
-    };
-    Ok((old, head.to_string()))
+    let from = gh.run(&cargs).await?.ok(&cargs)?.text().trim().to_string();
+    if from.is_empty() {
+        return Err(AppError::invalid("PR의 공통 조상을 읽지 못했다"));
+    }
+    Ok((from, head.to_string()))
 }
 
-pub async fn file_versions(gh: &Gh, cwd: &str, number: u64, path: &str) -> AppResult<Versions> {
-    let (root, repo) = repo::find(cwd).await?;
+pub async fn file_versions(
+    gh: &Gh,
+    cwd: &str,
+    pin: Option<&str>,
+    number: u64,
+    path: &str,
+) -> AppResult<Versions> {
+    let (root, repo) = repo::find(cwd, pin).await?;
     let files = files_in(gh, &repo, number).await?;
     let file = files
         .iter()
@@ -437,8 +440,8 @@ pub async fn file_versions(gh: &Gh, cwd: &str, number: u64, path: &str) -> AppRe
     Ok(v)
 }
 
-pub async fn checkout(gh: &Gh, cwd: &str, number: u64) -> AppResult<()> {
-    let (_, repo) = repo::find(cwd).await?;
+pub async fn checkout(gh: &Gh, cwd: &str, pin: Option<&str>, number: u64) -> AppResult<()> {
+    let (_, repo) = repo::find(cwd, pin).await?;
     let n = number_arg(number);
     let slug = repo.slug();
     let args = ["pr", "checkout", &n, "-R", &slug];
@@ -447,7 +450,14 @@ pub async fn checkout(gh: &Gh, cwd: &str, number: u64) -> AppResult<()> {
     Ok(())
 }
 
-pub async fn review(gh: &Gh, cwd: &str, number: u64, kind: &str, body: &str) -> AppResult<()> {
+pub async fn review(
+    gh: &Gh,
+    cwd: &str,
+    pin: Option<&str>,
+    number: u64,
+    kind: &str,
+    body: &str,
+) -> AppResult<()> {
     let flag = match kind {
         "comment" => "--comment",
         "approve" => "--approve",
@@ -458,7 +468,7 @@ pub async fn review(gh: &Gh, cwd: &str, number: u64, kind: &str, body: &str) -> 
     if body.is_empty() && kind != "approve" {
         return Err(AppError::invalid("리뷰 글이 비었다"));
     }
-    let (_, repo) = repo::find(cwd).await?;
+    let (_, repo) = repo::find(cwd, pin).await?;
     let n = number_arg(number);
     let slug = repo.slug();
     let mut args = vec!["pr", "review", &n, "-R", &slug, flag];
@@ -472,12 +482,18 @@ pub async fn review(gh: &Gh, cwd: &str, number: u64, kind: &str, body: &str) -> 
     Ok(())
 }
 
-pub async fn comment(gh: &Gh, cwd: &str, number: u64, body: &str) -> AppResult<()> {
+pub async fn comment(
+    gh: &Gh,
+    cwd: &str,
+    pin: Option<&str>,
+    number: u64,
+    body: &str,
+) -> AppResult<()> {
     let body = body.trim();
     if body.is_empty() {
         return Err(AppError::invalid("댓글이 비었다"));
     }
-    let (_, repo) = repo::find(cwd).await?;
+    let (_, repo) = repo::find(cwd, pin).await?;
     let n = number_arg(number);
     let slug = repo.slug();
     let args = ["pr", "comment", &n, "-R", &slug, "-F", "-"];
@@ -543,8 +559,8 @@ async fn merge_settings(gh: &Gh, repo: &Repo, query: &str) -> AppResult<Value> {
 }
 
 /// 이 레포에서 쓸 병합 방식: `merge` · `squash` · `rebase`.
-pub async fn merge_method(gh: &Gh, cwd: &str) -> AppResult<String> {
-    let (_, repo) = repo::find(cwd).await?;
+pub async fn merge_method(gh: &Gh, cwd: &str, pin: Option<&str>) -> AppResult<String> {
+    let (_, repo) = repo::find(cwd, pin).await?;
     // `viewerDefaultMergeMethod`를 못 읽는 환경(옛 GitHub Enterprise 등)이면 허용 목록만으로 고른다.
     let settings = match merge_settings(gh, &repo, MERGE_QUERY).await {
         Ok(s) if !s.is_null() => s,
@@ -563,14 +579,20 @@ pub async fn merge_method(gh: &Gh, cwd: &str) -> AppResult<String> {
     .ok_or_else(|| AppError::invalid("이 레포는 병합을 허용하지 않는다"))
 }
 
-pub async fn merge(gh: &Gh, cwd: &str, number: u64, method: &str) -> AppResult<()> {
+pub async fn merge(
+    gh: &Gh,
+    cwd: &str,
+    pin: Option<&str>,
+    number: u64,
+    method: &str,
+) -> AppResult<()> {
     let flag = match method {
         "merge" => "--merge",
         "squash" => "--squash",
         "rebase" => "--rebase",
         _ => return Err(AppError::invalid("모르는 병합 방식이다")),
     };
-    let (_, repo) = repo::find(cwd).await?;
+    let (_, repo) = repo::find(cwd, pin).await?;
     let n = number_arg(number);
     let slug = repo.slug();
     let args = ["pr", "merge", &n, "-R", &slug, flag];

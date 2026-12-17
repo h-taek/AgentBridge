@@ -20,7 +20,7 @@ const m = vi.hoisted(() => ({
   setTabData: vi.fn(),
   state: { workspaces: [] as unknown[] },
 }));
-vi.mock('../../panels/github/api', () => m.api);
+vi.mock('../../panels/github/api', () => ({ ...m.api, repoKey: (r: { owner: string; name: string }) => `${r.owner}/${r.name}` }));
 vi.mock('../../panels/github/actions', () => ({ checkoutPr: m.checkout, prTabId: (c: string, n: number) => `pr:${c}:${n}` }));
 vi.mock('../../overlays', () => ({
   toast: m.toast,
@@ -78,10 +78,10 @@ const flush = async () => {
 };
 let dispose: (() => void) | null = null;
 
-async function mount(first: PrDetail | Error = detail(), initialVisible = true) {
+async function mount(first: PrDetail | Error = detail(), initialVisible = true, pinned: string | null = 'octo/demo') {
   if (first instanceof Error) m.api.githubPrDetail.mockRejectedValue(first);
   else m.api.githubPrDetail.mockResolvedValue(first);
-  const data = { cwd: WS, number: 14 };
+  const data = { cwd: WS, number: 14, repo: pinned ?? undefined } as { cwd: string; number: number; repo?: string; title?: string };
   const tab = { id: 'pr:/ws:14', kind: 'pr', title: '#14', data };
   m.state.workspaces = [{ path: WS, groups: { g1: { id: 'g1', tabs: [tab], activeTabId: tab.id } }, focusGroupId: 'g1' }];
   const [visible, setVisible] = createSignal(initialVisible);
@@ -126,7 +126,7 @@ describe('PR tab body', () => {
     expect(h.q('[data-probe="pr.side.reviewers"]')!.textContent).toBe('Reviewersoctocat · Pending');
     expect(h.q('[data-probe="pr.side.labels"]')!.textContent).toBe('Labelsrefactor');
     expect(h.q('[data-probe="pr.side.files"]')!.textContent).toBe('Files changed3 · +13 −2');
-    expect(m.setTabData).toHaveBeenCalledWith('pr:/ws:14', { cwd: WS, number: 14, title: 'pty: 무음 판정을 SilenceWatch로 뺀다' });
+    expect(m.setTabData).toHaveBeenCalledWith('pr:/ws:14', { cwd: WS, number: 14, repo: 'octo/demo', title: 'pty: 무음 판정을 SilenceWatch로 뺀다' });
   });
 
   // 잡는 결함: 검사 실패·충돌 PR에서 병합 단추가 켜지거나, 꺼졌는데 이유가 안 보인다. 그 밖의 PR은 켜져 있어야 한다.
@@ -164,7 +164,8 @@ describe('PR tab body', () => {
     expect(m.confirm).toHaveBeenLastCalledWith(
       expect.objectContaining({ title: 'Merge PR #14', body: 'Merge using: Squash and merge' }),
     );
-    expect(m.api.githubPrMerge).toHaveBeenCalledWith(WS, 14, 'squash');
+    expect(m.api.githubPrMerge).toHaveBeenCalledWith(WS, 14, 'squash', 'octo/demo');
+    expect(m.api.githubMergeMethod).toHaveBeenCalledWith(WS, 'octo/demo');
     expect(m.toast).toHaveBeenLastCalledWith({ kind: 'info', message: 'Merged PR #14' });
     // 합친 뒤 다시 읽는다.
     expect(m.api.githubPrDetail).toHaveBeenCalledTimes(2);
@@ -196,7 +197,7 @@ describe('PR tab body', () => {
     expect(own.get('pr.review.approve').title).toBe("Can't be used on your own PR");
     own.get('pr.review.comment').click();
     await flush();
-    expect(m.api.githubPrReview).toHaveBeenCalledWith(WS, 14, 'comment', '확인했다');
+    expect(m.api.githubPrReview).toHaveBeenCalledWith(WS, 14, 'comment', '확인했다', 'octo/demo');
     own.off();
     dispose?.();
     document.body.innerHTML = '';
@@ -207,7 +208,7 @@ describe('PR tab body', () => {
     expect(other.get('pr.review.approve').disabled).toBe(false); // 승인은 글 없이도 된다
     other.get('pr.review.approve').click();
     await flush();
-    expect(m.api.githubPrReview).toHaveBeenLastCalledWith(WS, 14, 'approve', '');
+    expect(m.api.githubPrReview).toHaveBeenLastCalledWith(WS, 14, 'approve', '', 'octo/demo');
     expect(m.toast).toHaveBeenLastCalledWith({ kind: 'info', message: 'Review submitted' });
     other.off();
   });
@@ -222,7 +223,7 @@ describe('PR tab body', () => {
     await flush();
     btn(h, 'pr.reply.send').click();
     await flush();
-    expect(m.api.githubPrComment).toHaveBeenCalledWith(WS, 14, '고쳤다');
+    expect(m.api.githubPrComment).toHaveBeenCalledWith(WS, 14, '고쳤다', 'octo/demo');
     expect(input.value).toBe('');
     expect(m.api.githubPrDetail).toHaveBeenCalledTimes(2);
 
@@ -278,6 +279,32 @@ describe('PR tab body', () => {
     const h = await mount();
     btn(h, 'pr.btn.checkout').click();
     await flush();
-    expect(m.checkout).toHaveBeenCalledWith(WS, WS, 14);
+    expect(m.checkout).toHaveBeenCalledWith(WS, WS, 14, 'octo/demo');
+  });
+
+  // 잡는 결함: 저장소를 모르는 탭이 영영 고정되지 않아 나중에 origin이 바뀌어도 다른 저장소로 쓴다. 처음 읽은 저장소로 고정한다.
+  it('pins a tab that did not know its repo to the repo of the first read, and reads with the pin afterwards', async () => {
+    const h = await mount(detail(), true, null);
+    expect(m.api.githubPrDetail).toHaveBeenLastCalledWith(WS, 14, undefined);
+    expect(m.setTabData).toHaveBeenCalledWith('pr:/ws:14', expect.objectContaining({ repo: 'octo/demo' }));
+    h.setVisible(false);
+  });
+
+  // 잡는 결함: 검사 결과를 못 읽었는데 PR 탭이 '검사 없음'처럼 보이고 Merge가 켜진다.
+  it('turns Merge off and says so when the checks could not be read', async () => {
+    const h = await mount(detail({ checks: 'unreadable', checkItems: [] }));
+    expect(btn(h, 'pr.btn.merge').disabled).toBe(true);
+    expect(h.q('[data-probe="pr.merge.reason"]')!.textContent).toBe('Checks could not be read');
+    expect(h.q('[data-probe="pr.checks"]')!.textContent).toBe('Checks could not be read');
+  });
+
+  // 잡는 결함: origin이 바뀐 탭에서 읽기 오류가 '다시 시도'만 보여, 같은 오류를 되풀이한다. 바뀐 저장소를 알리고 다시 시도는 없다.
+  it('tells that the repo changed and offers no retry', async () => {
+    const h = await mount(new AppError('invalid', 'x', { reason: 'repo-changed', expected: 'octo/demo', actual: 'fork/demo' }));
+    const guide = h.q('[data-probe="pr.guide"]')!;
+    expect(guide.dataset.kind).toBe('repo-changed');
+    expect(guide.textContent).toContain('octo/demo');
+    expect(guide.textContent).toContain('fork/demo');
+    expect(h.q('[data-probe="pr.retry"]')).toBeNull();
   });
 });

@@ -7,6 +7,7 @@ import { openDiffTab, state } from '../../state/store';
 import { Chevron } from '../../ui/chevron';
 import { Icon } from '../../ui/icons';
 import { checkoutPr, openPrTab, startWorkingOnIssue } from './actions';
+import type { DiffSource } from '../../state/model';
 import type { Checks, IssueItem, PrFile, PrItem } from './api';
 import { BranchIcon, IssueIcon, PlayIcon, PrIcon } from './icons';
 import { handleFor, type GithubHandle, type GroupId } from './model';
@@ -21,6 +22,7 @@ function activeTab(workspacePath: string): { kind: string; data: Record<string, 
 }
 
 const MARK: Record<Exclude<Checks, 'none'>, { glyph: string; cls: string; label: string }> = {
+  unreadable: { glyph: '?', cls: 'unk', label: 'github.pr.checks.unreadable' },
   passed: { glyph: '✓', cls: 'ok', label: 'github.pr.checks.passed' },
   pending: { glyph: '●', cls: 'run', label: 'github.pr.checks.pending' },
   failed: { glyph: '✕', cls: 'no', label: 'github.pr.checks.failed' },
@@ -39,7 +41,10 @@ function FileRow(props: { h: GithubHandle; number: number; file: PrFile }) {
       classList={{ on: on() }}
       title={props.file.path}
       data-probe="github.pr.file"
-      onClick={() => openDiffTab({ source: 'pr', cwd: props.h.cwd, path: props.file.path, number: props.number })}
+      onClick={() =>
+        // 열린 저장소(`repo`)를 함께 실어 diff 탭이 그 저장소의 PR만 읽게 한다(탭 데이터가 그대로 저장·복원된다).
+        openDiffTab({ source: 'pr', cwd: props.h.cwd, path: props.file.path, number: props.number, repo: props.h.repo() } as DiffSource)
+      }
     >
       <Icon name="file" size={13} />
       <span class="t">{basename(props.file.path)}</span>
@@ -66,7 +71,7 @@ function PrRow(props: { h: GithubHandle; group: GroupId; pr: PrItem }) {
     const a = activeTab(props.h.workspacePath);
     return a?.kind === 'pr' && a.data.cwd === props.h.cwd && a.data.number === props.pr.number;
   };
-  const openTab = () => openPrTab(props.h.workspacePath, props.h.cwd, props.pr.number, props.pr.title);
+  const openTab = () => openPrTab(props.h.workspacePath, props.h.cwd, props.pr.number, props.h.repo(), props.pr.title);
   return (
     <>
       <div class="gi" classList={{ open: open(), on: active() }} data-probe="github.pr.row" data-number={props.pr.number} onClick={openTab}>
@@ -100,7 +105,7 @@ function PrRow(props: { h: GithubHandle; group: GroupId; pr: PrItem }) {
           data-probe="github.pr.checkout"
           onClick={(e) => {
             e.stopPropagation();
-            void checkoutPr(props.h.workspacePath, props.h.cwd, props.pr.number);
+            void checkoutPr(props.h.workspacePath, props.h.cwd, props.pr.number, props.h.repo());
           }}
         >
           <BranchIcon />
@@ -151,7 +156,7 @@ function IssueRow(props: { h: GithubHandle; issue: IssueItem }) {
         class="act"
         title={t('github.issue.start')}
         data-probe="github.issue.start"
-        onClick={() => void startWorkingOnIssue(props.h.workspacePath, props.h.cwd, props.issue.number)}
+        onClick={() => void startWorkingOnIssue(props.h.workspacePath, props.h.cwd, props.issue.number, props.h.repo())}
       >
         <PlayIcon />
       </button>
@@ -169,7 +174,14 @@ function Group(props: { h: GithubHandle; id: GroupId; count: number; children: i
         <span class="n">{props.count}</span>
       </div>
       <Show when={open()}>
-        <div class="gb">{props.children}</div>
+        <div class="gb">
+          {props.children}
+          <Show when={props.h.hasMore(props.id)}>
+            <button type="button" class="gmore" data-probe="github.more" disabled={props.h.view.more[props.id] === true} onClick={() => void props.h.loadMore(props.id)}>
+              {t('github.more')}
+            </button>
+          </Show>
+        </div>
       </Show>
     </>
   );

@@ -42,5 +42,7 @@
   "merge.body": "Merge using: {0}",
   "merge.done": "Merged PR #{0}",
   "loading": "Loading",
-  "retry": "Retry"
+  "retry": "Retry",
+  "checks.unreadable": "Checks could not be read",
+  "merge.checksUnreadable": "Checks could not be read"
 }

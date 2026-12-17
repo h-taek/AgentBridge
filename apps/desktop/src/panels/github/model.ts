@@ -3,10 +3,10 @@
 // 읽는 중에 또 요청이 오면 끝난 뒤 한 번만 더 읽는다. 읽다 실패해도 이전 목록은 남기고 안내를 위에 얹는다.
 import { createRoot } from 'solid-js';
 import { createStore, produce } from 'solid-js/store';
-import { githubOverview, githubPrFiles, type Overview, type PrFile } from './api';
+import { PAGE, githubGroup, githubOverview, githubPrFiles, repoKey, type GroupKey, type Overview, type PrFile } from './api';
 import { guideOf, type Guide } from './guide';
 
-export type GroupId = 'waiting' | 'created' | 'open' | 'mine' | 'createdIssues';
+export type GroupId = GroupKey;
 
 /** 창 초점으로 다시 읽는 최소 간격. */
 export const FOCUS_MIN_MS = 10_000;
@@ -23,6 +23,10 @@ export interface GithubView {
   expanded: Record<string, boolean>;
   /** PR 번호별 바뀐 파일. */
   files: Record<number, FilesState>;
+  /** 묶음별로 읽는 건수. '더 보기'가 100씩 키우고, 새로고침도 이 한도로 읽는다. */
+  limits: Record<GroupId, number>;
+  /** '더 보기'를 읽는 중인 묶음. */
+  more: Partial<Record<GroupId, boolean>>;
 }
 
 export interface GithubHandle {
@@ -35,6 +39,12 @@ export interface GithubHandle {
   toggleGroup(id: GroupId): void;
   /** PR 줄을 펼치고 접는다. 처음 펼치면 바뀐 파일을 읽는다. */
   toggleRow(key: string, number: number): void;
+  /** 묶음이 한도만큼 꽉 찼으면 더 있을 수 있다. */
+  hasMore(id: GroupId): boolean;
+  /** 묶음 하나를 100건 더 크게 다시 읽는다. */
+  loadMore(id: GroupId): Promise<void>;
+  /** 이 목록이 읽힌 저장소(`소유자/레포`). 이 목록에서 나가는 요청이 이 저장소에만 가게 고정하는 값이다. */
+  repo(): string | undefined;
 }
 
 const handles = new Map<string, GithubHandle>();
@@ -48,6 +58,8 @@ function create(cwd: string, workspacePath: string): GithubHandle {
       groups: { waiting: true, created: true, open: false, mine: true, createdIssues: false },
       expanded: {},
       files: {},
+      limits: { waiting: PAGE, created: PAGE, open: PAGE, mine: PAGE, createdIssues: PAGE },
+      more: {},
     });
     let running: Promise<void> | null = null;
     let again = false;
@@ -56,7 +68,7 @@ function create(cwd: string, workspacePath: string): GithubHandle {
     async function loadFiles(number: number): Promise<void> {
       setView('files', number, { state: 'loading' });
       try {
-        setView('files', number, { state: 'ready', items: await githubPrFiles(cwd, number) });
+        setView('files', number, { state: 'ready', items: await githubPrFiles(cwd, number, handle.repo()) });
       } catch (e) {
         setView('files', number, { state: 'error', message: guideOf(e).message });
       }
@@ -65,7 +77,7 @@ function create(cwd: string, workspacePath: string): GithubHandle {
     async function read(): Promise<void> {
       setView('loading', true);
       try {
-        const data = await githubOverview(cwd);
+        const data = await githubOverview(cwd, { ...view.limits });
         setView({ data, guide: null });
         // 바뀐 파일은 PR이 새 커밋을 받았을 수 있으니 펼쳐 둔 것만 다시 읽는다. 목록에서 사라진 PR의 것은 버린다.
         const numbers = new Set([...data.waiting, ...data.created, ...data.open].map((p) => p.number));
@@ -112,6 +124,31 @@ function create(cwd: string, workspacePath: string): GithubHandle {
       },
       toggleGroup(id) {
         setView('groups', id, !view.groups[id]);
+      },
+      hasMore(id) {
+        const list = view.data?.[id];
+        return !!list && list.length >= view.limits[id];
+      },
+      async loadMore(id) {
+        if (view.more[id] || !view.data) return;
+        const limit = view.limits[id] + PAGE;
+        setView('more', id, true);
+        try {
+          const items = await githubGroup(cwd, id, limit, handle.repo());
+          // 읽는 동안 새로고침이 목록을 바꿨을 수 있어, 한도와 목록은 함께 바꾼다.
+          setView('limits', id, limit);
+          setView('data', id as never, items as never);
+        } catch (e) {
+          const guide = guideOf(e);
+          // 그 사이 폴더의 origin이 바뀌었으면 이 목록은 옛 저장소 것이다 — 통째로 다시 읽는다.
+          if (guide.kind === 'repo-changed') void handle.refresh();
+          else setView('guide', guide);
+        } finally {
+          setView('more', id, false);
+        }
+      },
+      repo() {
+        return view.data ? repoKey(view.data.repo) : undefined;
       },
       toggleRow(key, number) {
         const on = !view.expanded[key];
