@@ -176,4 +176,32 @@ describe('editor tab and the file watcher', () => {
     expect(files.get('/ws/a/q.ts')).toBe('mine');
     dispose();
   });
+
+  // 잡는 결함: 비교 화면이 떠 있을 때 종료 확인을 통과해도 오른쪽(내 것) 편집기가 안 잠겨, 저장을 기다리는 동안 친 글이 사라진다.
+  it('locks the right side of the comparison when the app quits', async () => {
+    const { runBeforeQuit } = await import('../../shell/quit');
+    files.set('/ws/a/c.ts', 'a');
+    const el = document.createElement('div');
+    document.body.append(el);
+    const dispose = render(
+      () => <EditorBody tab={{ id: 'e4', kind: 'editor', title: 'c.ts', data: { path: '/ws/a/c.ts' } }} visible={true} focused={false} />,
+      el,
+    );
+    await settle();
+    const view = EditorView.findFromDOM(el.querySelector<HTMLElement>('.cm-editor')!)!;
+    view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: 'mine' } });
+    files.set('/ws/a/c.ts', 'outside');
+    emit({ workspacePath: '/ws/a', changes: [{ path: '/ws/a/c.ts', kind: 'modify' }] });
+    await settle();
+    el.querySelector<HTMLButtonElement>('.eband .bb')!.click();
+    await settle();
+    const right = [...el.querySelectorAll<HTMLElement>('.eb.merge .cm-editor')]
+      .map((n) => EditorView.findFromDOM(n)!)
+      .find((v) => !v.state.readOnly)!;
+    expect(right).toBeDefined();
+    const quitting = runBeforeQuit();
+    expect(right.state.readOnly).toBe(true);
+    await quitting;
+    dispose();
+  });
 });

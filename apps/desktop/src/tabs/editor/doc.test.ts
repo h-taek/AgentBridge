@@ -56,8 +56,10 @@ async function openDoc(initial: string | null = 'a') {
   if (initial === null) disk.files.delete(PATH);
   const doc = new FileDoc(disk.fs, PATH);
   await doc.open();
-  let text = doc.text;
-  doc.attach({ getText: () => text, setText: (t) => (text = t) });
+  // CodeMirror는 줄 끝을 모두 LF로 나눠 들고 있다(화면의 글은 늘 LF).
+  const lf = (t: string) => t.replace(/\r\n?/g, '\n');
+  let text = lf(doc.text);
+  doc.attach({ getText: () => text, setText: (t) => (text = lf(t)) });
   const type = (t: string) => {
     text = t;
     doc.edited();
@@ -290,5 +292,50 @@ describe('outside changes', () => {
     expect(doc.band()).toBe(false);
     expect(disk.files.get(PATH)).toBe('mine');
     expect(disk.writes.at(-1)).toEqual({ content: 'mine', expected: versionOf('again') });
+  });
+});
+
+describe('line endings', () => {
+  // 잡는 결함: 화면은 LF로 들고 있어 CRLF 파일이 열기만 해도 수정된 것으로 보이고, 닫을 때 LF로 덮어쓴다.
+  it('does not write a CRLF file that was only opened and closed', async () => {
+    const { doc, disk } = await openDoc('a\r\nb\r\n');
+    await doc.flush();
+    await settle();
+    expect(doc.dirty()).toBe(false);
+    expect(disk.writes).toEqual([]);
+  });
+
+  // 잡는 결함: 고쳐 저장하면 CRLF 파일의 모든 줄이 LF로 바뀐다.
+  it('saves an edited CRLF file with its own line endings', async () => {
+    const { doc, disk, type } = await openDoc('a\r\nb\r\n');
+    type('a\nB\n');
+    await doc.flush();
+    expect(disk.writes.map((w) => w.content)).toEqual(['a\r\nB\r\n']);
+  });
+
+  // 잡는 결함: 줄 끝 표기만 다른 바깥 변경에 깨끗한 탭이 충돌 띠를 띄운다.
+  it('shows no conflict band on a clean tab when CRLF text changes outside', async () => {
+    const { doc, disk, text } = await openDoc('a\r\nb\r\n');
+    disk.files.set(PATH, 'a\r\nb\r\nc\r\n');
+    await doc.externalChange();
+    expect(doc.band()).toBe(false);
+    expect(text()).toBe('a\nb\nc\n');
+    expect(doc.dirty()).toBe(false);
+  });
+
+  // 잡는 결함: 내 수정과 같은 내용으로 바깥에서 바뀌었는데 줄 끝이 달라 충돌로 본다.
+  it('treats an outside change equal to my edit as no conflict even if the line endings differ', async () => {
+    const { doc, disk, type } = await openDoc('a\n');
+    type('a\nb\n');
+    disk.files.set(PATH, 'a\r\nb\r\n');
+    await doc.externalChange();
+    expect(doc.band()).toBe(false);
+  });
+
+  it('keeps a mixed file in the line ending most of it uses', async () => {
+    const { doc, disk, type } = await openDoc('a\r\nb\r\nc\n');
+    type('a\nb\nc\nd');
+    await doc.flush();
+    expect(disk.writes.map((w) => w.content)).toEqual(['a\r\nb\r\nc\r\nd']);
   });
 });

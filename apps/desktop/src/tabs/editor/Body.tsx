@@ -118,7 +118,7 @@ export function EditorBody(props: { tab: Tab & { data: EditorTabData }; visible:
     merge = new MergeView({
       parent: mergeHost,
       a: { doc: doc.theirs() ?? '', extensions: [look(), support ?? [], EditorState.readOnly.of(true), EditorView.editable.of(false)] },
-      b: { doc: mine, extensions: [look(), support ?? [], history()] },
+      b: { doc: mine, extensions: [look(), support ?? [], history(), locked.of([])] },
     });
   };
 
@@ -199,7 +199,9 @@ export function EditorBody(props: { tab: Tab & { data: EditorTabData }; visible:
   });
   // 종료 확인을 통과한 순간 입력을 잠그고 그때 내용으로 마지막 저장을 한다(기다리는 동안의 입력이 빠지지 않게).
   const offQuit = beforeQuit(() => {
-    view?.dispatch({ effects: locked.reconfigure([EditorState.readOnly.of(true), EditorView.editable.of(false)]) });
+    const lock = { effects: locked.reconfigure([EditorState.readOnly.of(true), EditorView.editable.of(false)]) };
+    view?.dispatch(lock);
+    merge?.b.dispatch(lock); // 비교 화면의 오른쪽(내 것)도 잠근다 — 기다리는 동안 친 글이 어디에도 안 남는다.
     return doc.quitFlush();
   });
 

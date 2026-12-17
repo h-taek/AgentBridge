@@ -26,6 +26,19 @@ export type DocStatus =
   | { kind: 'tooLarge' }
   | { kind: 'error'; message: string };
 
+/** CodeMirror가 줄을 나누는 방식(`\r\n`·`\r`·`\n`). 화면의 글과 비교하는 모든 글은 이 표기(LF)로 맞춘다. */
+export const normalizeEol = (text: string): string => text.replace(/\r\n?/g, '\n');
+
+/** 파일이 쓰는 줄 끝: 가장 많은 쪽(같으면 LF). 섞여 있으면 많은 쪽으로 통일해 저장한다. */
+export function detectEol(text: string): string {
+  const crlf = (text.match(/\r\n/g) ?? []).length;
+  const cr = (text.match(/\r(?!\n)/g) ?? []).length;
+  const lf = (text.match(/(?<!\r)\n/g) ?? []).length;
+  if (crlf > lf && crlf >= cr) return '\r\n';
+  if (cr > lf && cr > crlf) return '\r';
+  return '\n';
+}
+
 export const SAVE_DELAY_MS = 1000;
 /** 닫기 전 저장을 기다리는 시한. 넘기면 그 탭은 '저장하지 못함'으로 묻는다. */
 export const SETTLE_LIMIT_MS = 5000;
@@ -56,8 +69,10 @@ export class FileDoc {
   private readonly setDeleted: (on: boolean) => void;
   private readonly setTheirs: (text: string | null) => void;
 
-  /** 디스크와 같다고 아는 마지막 내용과 그 version. */
+  /** 디스크와 같다고 아는 마지막 내용(줄 끝은 LF로 맞춘 것)과 그 version. */
   private base: { text: string; version: string } | null = null;
+  /** 디스크 파일의 줄 끝. 저장할 때 이 표기로 되돌려 쓴다. */
+  private eol = '\n';
   private surface: DocSurface | null = null;
   private timer: ReturnType<typeof setTimeout> | undefined;
   private queue: Promise<void> = Promise.resolve();
@@ -222,7 +237,7 @@ export class FileDoc {
       this.setBand(false);
       try {
         const r = await this.fs.read(this.currentPath);
-        this.base = { text: r.content ?? '', version: r.version };
+        this.adopt(r);
       } catch (e) {
         if (kindOf(e) !== 'not-found') {
           this.setBand(true);
@@ -264,7 +279,7 @@ export class FileDoc {
     this.setBand(true);
     try {
       const r = await this.fs.read(this.currentPath);
-      this.setTheirs(r.content ?? '');
+      this.setTheirs(normalizeEol(r.content ?? ''));
     } catch {
       this.setTheirs('');
     }
@@ -274,7 +289,7 @@ export class FileDoc {
     try {
       const r = await this.fs.read(this.currentPath);
       this.setDeleted(false);
-      this.base = { text: r.content ?? '', version: r.version };
+      this.adopt(r);
       this.setStatus(r.tooLarge ? { kind: 'tooLarge' } : r.binary || r.content === null ? { kind: 'binary' } : { kind: 'ready' });
     } catch (e) {
       if (kindOf(e) !== 'not-found') {
@@ -283,6 +298,7 @@ export class FileDoc {
       }
       // 지워진 파일(다시 켠 앱이 되살린 탭 등): 빈 내용으로 열고 '(삭제됨)'. 고치면 다시 만든다.
       this.base = { text: '', version: '' };
+      this.eol = '\n';
       this.setDeleted(true);
       this.setStatus({ kind: 'ready' });
     }
@@ -290,13 +306,20 @@ export class FileDoc {
 
   /** 읽은 내용을 화면에 넣고 기준으로 삼는다. 글자가 아니게 됐으면 안내로 바꾼다. */
   private applyRead(r: FsReadResult): void {
-    this.base = { text: r.content ?? '', version: r.version };
+    this.adopt(r);
     this.setSaveFailed(false);
     if (r.content === null) {
       this.setStatus(r.tooLarge ? { kind: 'tooLarge' } : { kind: 'binary' });
       return;
     }
-    this.surface?.setText(r.content);
+    this.surface?.setText(this.base!.text);
+  }
+
+  /** 읽은 내용을 기준으로 삼는다: 줄 끝을 LF로 맞춰 두고 파일의 줄 끝은 따로 기억한다. */
+  private adopt(r: FsReadResult): void {
+    const raw = r.content ?? '';
+    this.eol = detectEol(raw);
+    this.base = { text: normalizeEol(raw), version: r.version };
   }
 
   private async check(): Promise<void> {
@@ -321,15 +344,15 @@ export class FileDoc {
       this.applyRead(r);
       return;
     }
-    if (r.content !== null && r.content === this.surface?.getText()) {
+    if (r.content !== null && normalizeEol(r.content) === this.surface?.getText()) {
       // 바깥에서 내 수정과 같은 내용이 됐다.
-      this.base = { text: r.content, version: r.version };
+      this.adopt(r);
       this.setSaveFailed(false);
       return;
     }
     this.cancelTimer();
     this.setBand(true);
-    this.setTheirs(r.content ?? '');
+    this.setTheirs(normalizeEol(r.content ?? ''));
   }
 
   /** `text`가 없으면 화면의 지금 글을 쓴다. */
@@ -338,7 +361,8 @@ export class FileDoc {
     if (text === this.base.text && !this.deleted()) return;
     const recreate = this.deleted();
     try {
-      const { version } = await this.fs.write(this.currentPath, text, recreate ? null : this.base.version);
+      const onDisk = this.eol === '\n' ? text : text.replace(/\n/g, this.eol);
+      const { version } = await this.fs.write(this.currentPath, onDisk, recreate ? null : this.base.version);
       this.base = { text, version };
       this.setDeleted(false);
       this.setSaveFailed(false);
