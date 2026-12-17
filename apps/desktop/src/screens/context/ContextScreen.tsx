@@ -71,12 +71,12 @@ export function ContextScreen() {
   }
 
   // 워크스페이스가 바뀌면 앞 내용을 지우고 새로 받는다(id가 아직 없으면 받을 때까지 기다린다).
+  // 펼침은 여기서 지우지 않는다: 새 워크스페이스를 여는 요청은 id가 오기 전에 펼침을 정하고, 여기서 지우면 그것이 사라진다.
   createEffect(() => {
     const id = workspaceId();
     untrack(() => {
       setData(null);
       setError(null);
-      setOpenRow(null);
       void load(id);
     });
   });
@@ -263,6 +263,7 @@ export function ContextScreen() {
                     </div>
                     <Show when={openRow() === turn.id}>
                       <div class="ctx-detail" data-probe="context.list.detail">
+                        <p class="ctx-user">{turn.user}</p>
                         <p class="ctx-answer">{turn.assistantBody || t('context.turn.noAnswer')}</p>
                         <For each={turn.toolCalls}>{(c) => <p class="ctx-tool">{c.tool} {c.arg}</p>}</For>
                       </div>
