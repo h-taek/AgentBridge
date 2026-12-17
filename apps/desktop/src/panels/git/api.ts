@@ -1,0 +1,135 @@
+// 백엔드 git 모듈(src-tauri/src/git)의 형 있는 감싸기. diff 탭(D6.2)도 `gitFileVersions`를 쓴다.
+// 경로는 모두 저장소 맨 위 기준 '/' 구분이다. `cwd`는 패널이 보는 폴더(워크스페이스 폴더나 격리 서브의 worktree)다.
+import { Channel } from '@tauri-apps/api/core';
+import { AppError, call } from '../../invoke';
+
+/** `M` 고침 · `A` 새로 더함 · `D` 지움 · `R` 이름 바꿈 · `C` 복사 · `T` 종류 바뀜 · `U` 추적하지 않는 새 파일 · `!` 충돌. */
+export type ChangeStatus = 'M' | 'A' | 'D' | 'R' | 'C' | 'T' | 'U' | '!';
+
+export interface Change {
+  path: string;
+  origPath?: string;
+  status: ChangeStatus;
+  /** 이진이거나 못 센 파일은 없다. */
+  added?: number;
+  deleted?: number;
+}
+
+export interface GitBranch {
+  /** 분리된 HEAD면 null. */
+  head: string | null;
+  /** 아직 커밋이 없으면 null. */
+  oid: string | null;
+  upstream: string | null;
+  ahead: number;
+  behind: number;
+}
+
+export interface GitStatus {
+  root: string;
+  branch: GitBranch;
+  staged: Change[];
+  changes: Change[];
+  /** 진행 중인 작업. */
+  operation: 'merge' | 'rebase' | 'cherry-pick' | 'revert' | null;
+  /** 병합이 안 된(충돌) 파일 수. */
+  conflicts: number;
+}
+
+export interface CommitRef {
+  name: string;
+  kind: 'head' | 'upstream';
+}
+
+export interface Commit {
+  sha: string;
+  shortSha: string;
+  parents: string[];
+  subject: string;
+  refs: CommitRef[];
+}
+
+export interface GitGraph {
+  commits: Commit[];
+  hasMore: boolean;
+}
+
+export type CommitMode = 'commit' | 'commit-push' | 'commit-sync' | 'amend' | 'amend-push';
+
+export interface LocalBranch {
+  name: string;
+  sha: string;
+  upstream: string | null;
+  /** 다른 worktree에 체크아웃돼 있으면 그 폴더. */
+  worktree: string | null;
+}
+
+export interface Branches {
+  current: string | null;
+  local: LocalBranch[];
+  remote: { name: string; sha: string }[];
+}
+
+export type DiffSide = 'worktree' | 'staged' | 'commit';
+
+/** diff 탭이 받는 두 쪽. 이진이면 `binary`, 10MiB를 넘으면 `tooLarge`이고 `old`·`new`는 null이다. */
+export interface FileVersions {
+  /** 저장소 맨 위 절대 경로. */
+  root: string;
+  old: string | null;
+  new: string | null;
+  binary?: boolean;
+  tooLarge?: boolean;
+}
+
+export const gitStatus = (cwd: string) => call<GitStatus>('git_status', { cwd });
+export const gitGraph = (cwd: string, skip: number, limit: number) => call<GitGraph>('git_graph', { cwd, skip, limit });
+export const gitCommitFiles = (cwd: string, sha: string) => call<Change[]>('git_commit_files', { cwd, sha });
+export const gitFileVersions = (cwd: string, path: string, source: DiffSide, sha?: string) =>
+  call<FileVersions>('git_file_versions', { cwd, path, source, sha: sha ?? null });
+/** `paths`가 null이면 전부. */
+export const gitStage = (cwd: string, paths: string[] | null) => call<void>('git_stage', { cwd, paths });
+export const gitUnstage = (cwd: string, paths: string[] | null) => call<void>('git_unstage', { cwd, paths });
+export const gitCommit = (cwd: string, message: string, mode: CommitMode) =>
+  call<{ sha: string }>('git_commit', { cwd, message, mode });
+export const gitBranches = (cwd: string) => call<Branches>('git_branches', { cwd });
+export const gitSwitch = (cwd: string, kind: 'local' | 'remote' | 'new', name: string) =>
+  call<void>('git_switch', { cwd, kind, name });
+
+// ─── 저장소 감시 ───
+// 백엔드가 지켜보는 저장소는 하나다(마지막으로 건 폴더). 바뀌면 `{ cwd }`가 온다.
+
+const listeners = new Set<(cwd: string) => void>();
+let subscribed: Promise<void> | null = null;
+
+function ensureSubscribed(): Promise<void> {
+  subscribed ??= (async () => {
+    const channel = new Channel<{ cwd: string }>();
+    channel.onmessage = (m) => {
+      for (const fn of listeners) fn(m.cwd);
+    };
+    await call<void>('git_subscribe', { channel });
+  })().catch((e) => {
+    subscribed = null;
+    throw e;
+  });
+  return subscribed;
+}
+
+/** 감시 알림을 듣는다. 돌려받은 함수로 그만 듣는다. */
+export function onGitChanged(fn: (cwd: string) => void): () => void {
+  listeners.add(fn);
+  void ensureSubscribed().catch(() => undefined);
+  return () => listeners.delete(fn);
+}
+
+/** 이 폴더의 저장소를 감시한다. null이면 푼다. */
+export async function gitWatchSet(cwd: string | null): Promise<void> {
+  await ensureSubscribed();
+  await call<void>('git_watch_set', { cwd });
+}
+
+/** 저장소가 아니라는 오류인지. */
+export function isNotRepo(e: unknown): boolean {
+  return e instanceof AppError && e.kind === 'invalid' && (e.data as { reason?: string } | undefined)?.reason === 'not-a-repo';
+}

@@ -1,0 +1,96 @@
+// Graph 줄 배치: 목업 05(VS Code scmHistory 규칙)의 도형과 같은지, 곁가지 색 돌리기.
+import { describe, expect, it } from 'vitest';
+import type { Commit } from './api';
+import { BRANCH_COLORS, WHITE, drawRow, lanesBelow, layoutGraph } from './graph';
+
+const commit = (sha: string, parents: string[], refs: Commit['refs'] = []): Commit => ({
+  sha,
+  shortSha: sha.slice(0, 7),
+  parents,
+  subject: sha,
+  refs,
+});
+const HEAD = [{ name: 'develop', kind: 'head' as const }];
+const [AMBER, GREEN, ROSE] = BRANCH_COLORS;
+
+describe('graph layout', () => {
+  // 잡는 결함: 병합과 곁가지의 줄이 목업(= VS Code)과 달라지면 Graph가 엉뚱한 선을 그린다. 아래 경로 문자열은 목업 05의
+  // 실제 줄(HEAD 점 · 병합 커밋 release 0.12.1 · 곁가지 커밋 · 곁가지가 합쳐지는 시작 커밋)에서 옮겼다.
+  const rows = layoutGraph(
+    [commit('H', ['M'], HEAD), commit('M', ['P', 'S']), commit('S', ['P']), commit('P', [])],
+    'H',
+  );
+
+  it('draws the HEAD commit as a hollow big dot with only a line going down', () => {
+    const d = drawRow(rows[0]);
+    expect(d.paths).toEqual([{ d: 'M 11 11 V 22', color: WHITE }]);
+    expect(d.circles).toEqual([
+      { cx: 11, r: 7, strokeWidth: 2, fill: WHITE },
+      { cx: 11, r: 2, strokeWidth: 4, hole: true },
+    ]);
+    expect(d.width).toBe(22);
+  });
+
+  it('draws a merge commit with a curve to the second parent lane and a double dot', () => {
+    const d = drawRow(rows[1]);
+    expect(d.paths).toEqual([
+      { d: 'M 11 11 A 11 11 0 0 1 22 22 M 11 11 H 11', color: AMBER },
+      { d: 'M 11 0 V 11', color: WHITE },
+      { d: 'M 11 11 V 22', color: WHITE },
+    ]);
+    expect(d.circles.map((c) => c.r)).toEqual([6, 3]);
+    expect(d.width).toBe(33);
+  });
+
+  it('draws a side-branch commit on its own lane while the main line passes straight through', () => {
+    const d = drawRow(rows[2]);
+    expect(d.paths).toEqual([
+      { d: 'M 11 0 V 22', color: WHITE },
+      { d: 'M 22 0 V 11', color: AMBER },
+      { d: 'M 22 11 V 22', color: AMBER },
+    ]);
+    expect(d.circles).toEqual([{ cx: 22, r: 5, strokeWidth: 2, fill: AMBER }]);
+  });
+
+  it('folds the side lane back into the commit where the branches meet', () => {
+    const d = drawRow(rows[3]);
+    expect(d.paths).toEqual([
+      { d: 'M 22 0 A 11 11 0 0 1 11 11 H 11', color: AMBER },
+      { d: 'M 11 0 V 11', color: WHITE },
+    ]);
+  });
+
+  // 잡는 결함: 곁가지 색이 한 색에 몰리거나 순서가 흔들리면 이어진 줄을 눈으로 따라갈 수 없다.
+  it('hands out amber, green, rose and starts over, in order of appearance', () => {
+    const r = layoutGraph(
+      [
+        commit('A', ['B', 'X1'], HEAD),
+        commit('B', ['C', 'X2']),
+        commit('C', ['D', 'X3']),
+        commit('D', ['E', 'X4']),
+        commit('E', []),
+      ],
+      'A',
+    );
+    expect(r[3].output.map((l) => l.color)).toEqual([WHITE, AMBER, GREEN, ROSE, AMBER]);
+  });
+
+  // 잡는 결함: 상류만 앞서 나오는 기록(원격이 앞섬)에서 줄기 색이 HEAD 줄기로 이어지지 않으면 같은 브랜치가 두 색으로 갈린다.
+  it('lets the HEAD commit turn a lane started by the upstream tip into the trunk color', () => {
+    const r = layoutGraph(
+      [commit('U', ['H'], [{ name: 'origin/develop', kind: 'upstream' }]), commit('H', ['P'], HEAD), commit('P', [])],
+      'H',
+    );
+    expect(r[0].output[0].color).toBe(AMBER);
+    expect(r[1].output[0].color).toBe(WHITE);
+  });
+
+  it('draws one vertical line per output lane under an expanded commit', () => {
+    const below = lanesBelow(rows[1]);
+    expect(below.width).toBe(33);
+    expect(below.paths).toEqual([
+      { d: 'M 11 0 V 22', color: WHITE },
+      { d: 'M 22 0 V 22', color: AMBER },
+    ]);
+  });
+});

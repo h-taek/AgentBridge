@@ -1,0 +1,137 @@
+// Graph(목업 05 .gbot): 이 브랜치와 그 상류의 커밋 기록. 커밋을 누르면 그 커밋이 첫 부모 대비 바꾼 파일이 아래로 펼쳐진다.
+// 기준 브랜치 비교는 두지 않는다(spec/02 6.6절).
+import { For, Show, createMemo, createSignal } from 'solid-js';
+import { t } from '../../i18n';
+import { openDiffTab, state } from '../../state/store';
+import { Chevron } from '../../ui/chevron';
+import type { Change } from './api';
+import { drawRow, lanesBelow, layoutGraph, type GraphDraw, type GraphRow } from './graph';
+import type { GitHandle } from './model';
+import { FileRow } from './FileRow';
+
+/** 커밋을 펼쳤을 때 처음 보이는 파일 수(목업 05). 나머지는 '… N개 파일 더'를 눌러 펼친다. */
+export const SHOWN_FILES = 8;
+
+function Lanes(props: { draw: GraphDraw }) {
+  return (
+    <svg width={props.draw.width} height={props.draw.height}>
+      <For each={props.draw.paths}>{(p) => <path d={p.d} stroke={p.color} />}</For>
+      <For each={props.draw.circles}>
+        {(c) => (
+          <circle
+            cx={c.cx}
+            cy="11"
+            r={c.r}
+            stroke-width={c.strokeWidth}
+            fill={c.fill}
+            classList={{ hole: c.hole }}
+          />
+        )}
+      </For>
+    </svg>
+  );
+}
+
+function CommitFiles(props: { handle: GitHandle; row: GraphRow }) {
+  const h = () => props.handle;
+  const sha = () => props.row.commit.sha;
+  const [all, setAll] = createSignal(false);
+  const files = () => h().view.files[sha()];
+  const shown = (list: Change[]) => (all() ? list : list.slice(0, SHOWN_FILES));
+  const lane = () => ({ width: lanesBelow(props.row).width, height: 22, paths: lanesBelow(props.row).paths, circles: [] });
+  const active = () => {
+    const w = state.workspaces.find((x) => x.path === h().workspacePath);
+    const g = w?.groups[w.focusGroupId];
+    const tab = g?.tabs.find((x) => x.id === g.activeTabId);
+    return tab?.kind === 'diff' ? (tab.data as { source?: string; cwd?: string; path?: string; sha?: string }) : null;
+  };
+  return (
+    <>
+      <Show when={h().view.filesError[sha()]}>
+        {(msg) => (
+          <div class="gf in err" data-probe="git.graph.error">
+            <Lanes draw={lane()} />
+            <span class="pt">{t('git.graph.filesFailed', [msg()])}</span>
+          </div>
+        )}
+      </Show>
+      <Show when={files()}>
+        {(list) => (
+          <>
+            <For each={shown(list())}>
+              {(c) => (
+                <FileRow
+                  class="in"
+                  probe="git.graph.file"
+                  change={c}
+                  lead={<Lanes draw={lane()} />}
+                  on={active()?.source === 'commit' && active()?.sha === sha() && active()?.path === c.path && active()?.cwd === h().cwd}
+                  onOpen={() => openDiffTab({ source: 'commit', cwd: h().cwd, path: c.path, sha: sha() })}
+                />
+              )}
+            </For>
+            <Show when={!all() && list().length > SHOWN_FILES}>
+              <div class="gf in more" data-probe="git.graph.more" onClick={() => setAll(true)}>
+                <Lanes draw={lane()} />
+                <span class="pt">{t('git.graph.moreFiles', [list().length - SHOWN_FILES])}</span>
+              </div>
+            </Show>
+          </>
+        )}
+      </Show>
+    </>
+  );
+}
+
+export function GraphView(props: { handle: GitHandle }) {
+  const h = () => props.handle;
+  const rows = createMemo(() => layoutGraph(h().view.graph, h().view.status?.branch.oid ?? null));
+  const [open, setOpen] = createSignal(true);
+  return (
+    <div class="gbot" data-probe="git.bottom">
+      <div class="sec gsec" data-probe="git.graph.head" onClick={() => setOpen(!open())}>
+        <Chevron dir={open() ? 'down' : 'right'} kind="toggle" class="cv" />
+        {t('git.section.graph')}
+      </div>
+      <Show when={open()}>
+        <div class="graph" data-probe="git.graph">
+          <For each={rows()}>
+            {(row) => (
+              <>
+                <div
+                  class="gc"
+                  classList={{ open: h().view.expanded === row.commit.sha }}
+                  data-probe="git.graph.commit"
+                  data-sha={row.commit.sha}
+                  onClick={() => void h().toggleCommit(row.commit.sha)}
+                >
+                  <Lanes draw={drawRow(row)} />
+                  <span class="t" title={row.commit.subject}>{row.commit.subject}</span>
+                  <For each={row.commit.refs}>
+                    {(r) => (
+                      <span class="ref" classList={{ on: r.kind === 'head' }} data-probe="git.graph.ref">
+                        {r.name}
+                      </span>
+                    )}
+                  </For>
+                  <span class="h">{row.commit.shortSha}</span>
+                </div>
+                <Show when={h().view.expanded === row.commit.sha}>
+                  <CommitFiles handle={h()} row={row} />
+                </Show>
+              </>
+            )}
+          </For>
+          <Show when={h().view.graph.length === 0 && !h().view.graphLoading}>
+            <div class="gstate">{t('git.graph.empty')}</div>
+          </Show>
+          <Show when={h().view.hasMore}>
+            <button type="button" class="gmore" data-probe="git.graph.loadmore" onClick={() => void h().loadMore()}>
+              {t('git.graph.loadMore')}
+            </button>
+          </Show>
+        </div>
+      </Show>
+    </div>
+  );
+}

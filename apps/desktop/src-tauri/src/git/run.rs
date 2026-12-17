@@ -1,0 +1,135 @@
+//! 시스템 git 실행. 인자 배열로만 부르고 셸은 거치지 않는다(계획 D6.1).
+//!
+//! - 프롬프트가 뜨면 멈추므로 `GIT_TERMINAL_PROMPT=0`, 편집기는 `GIT_EDITOR=true`, 파싱은 `LC_ALL=C`다.
+//! - 읽기 명령이 인덱스를 다시 쓰면 감시가 그것을 변경으로 보고 다시 읽는 고리가 생기므로 `GIT_OPTIONAL_LOCKS=0`이다.
+//! - 경로 인자는 패턴이 아니라 글자 그대로 읽는다(`GIT_LITERAL_PATHSPECS=1`).
+//! - 로그인 셸 환경(PATH)으로 실행한다(`env::tool`). 시험은 앱 환경의 `git`을 쓰고 사용자 git 설정을 읽지 않는다.
+
+use std::path::Path;
+use std::process::Stdio;
+use std::time::Duration;
+
+use serde_json::json;
+use tokio::io::AsyncWriteExt;
+use tokio::process::Command;
+
+use crate::error::{AppError, AppResult, IO, TIMEOUT};
+
+/// 읽기·인덱스 조작의 시한.
+pub const SHORT: Duration = Duration::from_secs(30);
+/// 푸시·끌어오기 같은 네트워크 명령의 시한.
+pub const NETWORK: Duration = Duration::from_secs(180);
+/// 커밋(훅이 오래 걸릴 수 있다)의 시한.
+pub const COMMIT: Duration = Duration::from_secs(600);
+
+pub struct Out {
+    pub stdout: Vec<u8>,
+    pub stderr: String,
+    pub code: i32,
+}
+
+impl Out {
+    pub fn text(&self) -> String {
+        String::from_utf8_lossy(&self.stdout).into_owned()
+    }
+    pub fn success(&self) -> bool {
+        self.code == 0
+    }
+    /// 실패하면 git의 오류 글을 `io` 오류로 돌려준다.
+    pub fn ok(self, args: &[&str]) -> AppResult<Out> {
+        if self.success() {
+            return Ok(self);
+        }
+        let mut message = self.stderr.trim().to_string();
+        if message.is_empty() {
+            message = String::from_utf8_lossy(&self.stdout).trim().to_string();
+        }
+        if message.is_empty() {
+            message = format!(
+                "git {} 실패 ({})",
+                args.first().copied().unwrap_or(""),
+                self.code
+            );
+        }
+        Err(AppError::new(IO, message).with_data(json!({ "code": self.code })))
+    }
+}
+
+async fn base() -> AppResult<Command> {
+    #[cfg(test)]
+    {
+        let mut c = Command::new("git");
+        c.env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_AUTHOR_NAME", "t")
+            .env("GIT_AUTHOR_EMAIL", "t@example.com")
+            .env("GIT_COMMITTER_NAME", "t")
+            .env("GIT_COMMITTER_EMAIL", "t@example.com");
+        Ok(c)
+    }
+    #[cfg(not(test))]
+    {
+        crate::env::tool("git").await
+    }
+}
+
+/// `cwd`에서 git을 실행한다. 종료 코드가 0이 아니어도 `Out`으로 돌려준다(호출한 쪽이 판단한다).
+pub async fn run_with(
+    cwd: &Path,
+    args: &[&str],
+    stdin: Option<&[u8]>,
+    limit: Duration,
+) -> AppResult<Out> {
+    let mut cmd = base().await?;
+    cmd.current_dir(cwd)
+        .args(["-c", "color.ui=false", "-c", "core.quotepath=off"])
+        .args(args)
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .env("LC_ALL", "C")
+        .env("GIT_OPTIONAL_LOCKS", "0")
+        .env("GIT_LITERAL_PATHSPECS", "1")
+        .env("GIT_EDITOR", "true")
+        .env("GIT_MERGE_AUTOEDIT", "no")
+        .env("GCM_INTERACTIVE", "never")
+        .stdin(if stdin.is_some() {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        })
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true);
+    let mut child = cmd.spawn().map_err(AppError::from)?;
+    if let (Some(bytes), Some(mut pipe)) = (stdin, child.stdin.take()) {
+        let bytes = bytes.to_vec();
+        tokio::spawn(async move {
+            let _ = pipe.write_all(&bytes).await;
+            let _ = pipe.shutdown().await;
+        });
+    }
+    let waited = tokio::time::timeout(limit, child.wait_with_output()).await;
+    match waited {
+        Err(_) => Err(AppError::new(
+            TIMEOUT,
+            format!(
+                "git {}이(가) 시한을 넘겼다",
+                args.first().copied().unwrap_or("")
+            ),
+        )),
+        Ok(Err(e)) => Err(AppError::from(e)),
+        Ok(Ok(o)) => Ok(Out {
+            stdout: o.stdout,
+            stderr: String::from_utf8_lossy(&o.stderr).into_owned(),
+            code: o.status.code().unwrap_or(-1),
+        }),
+    }
+}
+
+pub async fn run(cwd: &Path, args: &[&str]) -> AppResult<Out> {
+    run_with(cwd, args, None, SHORT).await
+}
+
+/// 실행해서 성공이어야 하는 명령.
+pub async fn run_ok(cwd: &Path, args: &[&str]) -> AppResult<Out> {
+    run(cwd, args).await?.ok(args)
+}

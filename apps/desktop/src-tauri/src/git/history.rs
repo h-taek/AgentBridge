@@ -1,0 +1,196 @@
+//! 그래프(커밋 기록)와 커밋이 바꾼 파일. 그래프는 HEAD와 그 상류를 읽는다(`--topo-order`). 줄 배치는 화면이 한다.
+
+use serde::Serialize;
+
+use crate::error::{AppError, AppResult};
+
+use super::repo::Repo;
+use super::run;
+use super::status::{Change, parse_numstat};
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct CommitRef {
+    pub name: String,
+    /// `head`(지금 브랜치) · `upstream`(그 상류).
+    pub kind: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Commit {
+    pub sha: String,
+    pub short_sha: String,
+    pub parents: Vec<String>,
+    pub subject: String,
+    pub refs: Vec<CommitRef>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Graph {
+    pub commits: Vec<Commit>,
+    pub has_more: bool,
+}
+
+const FIELD: char = '\x1f';
+
+/// `log -z --format=%H\x1f%P\x1f%h\x1f%D\x1f%s` 출력. `head`·`upstream`은 칩으로 보일 두 이름이다.
+pub fn parse_log(raw: &[u8], head: Option<&str>, upstream: Option<&str>) -> Vec<Commit> {
+    let text = String::from_utf8_lossy(raw);
+    text.split('\0')
+        .filter(|r| !r.trim().is_empty())
+        .filter_map(|rec| {
+            let mut f = rec.trim_start_matches('\n').splitn(5, FIELD);
+            let sha = f.next()?.to_string();
+            let parents = f.next()?.split_whitespace().map(str::to_string).collect();
+            let short_sha = f.next()?.to_string();
+            let decor = f.next()?;
+            let subject = f.next().unwrap_or("").to_string();
+            let mut refs = Vec::new();
+            for part in decor.split(", ") {
+                // "HEAD -> develop", "origin/develop", "tag: v1"
+                let name = part.strip_prefix("HEAD -> ").unwrap_or(part);
+                if head.is_some_and(|h| h == name) || (head.is_none() && part == "HEAD") {
+                    refs.push(CommitRef {
+                        name: name.to_string(),
+                        kind: "head".into(),
+                    });
+                } else if upstream.is_some_and(|u| u == name) {
+                    refs.push(CommitRef {
+                        name: name.to_string(),
+                        kind: "upstream".into(),
+                    });
+                }
+            }
+            Some(Commit {
+                sha,
+                short_sha,
+                parents,
+                subject,
+                refs,
+            })
+        })
+        .collect()
+}
+
+pub async fn graph(repo: &Repo, skip: usize, limit: usize) -> AppResult<Graph> {
+    let has_head = run::run(&repo.top, &["rev-parse", "--verify", "-q", "HEAD"])
+        .await?
+        .success();
+    if !has_head {
+        return Ok(Graph {
+            commits: vec![],
+            has_more: false,
+        });
+    }
+    let head = run::run(&repo.top, &["symbolic-ref", "-q", "--short", "HEAD"]).await?;
+    let head = head.success().then(|| head.text().trim().to_string());
+    let up = run::run(
+        &repo.top,
+        &["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"],
+    )
+    .await?;
+    let upstream = up.success().then(|| up.text().trim().to_string());
+    let skip_arg = format!("--skip={skip}");
+    let max_arg = format!("--max-count={}", limit + 1);
+    let mut args = vec![
+        "log",
+        "--topo-order",
+        "-z",
+        "--format=%H\x1f%P\x1f%h\x1f%D\x1f%s",
+        &skip_arg,
+        &max_arg,
+        "HEAD",
+    ];
+    if upstream.is_some() {
+        args.push("@{u}");
+    }
+    let out = run::run_ok(&repo.top, &args).await?;
+    let mut commits = parse_log(&out.stdout, head.as_deref(), upstream.as_deref());
+    let has_more = commits.len() > limit;
+    commits.truncate(limit);
+    Ok(Graph { commits, has_more })
+}
+
+/// `--name-status -z` 출력: `M\0경로\0`, 이름 바꿈·복사는 `R100\0옛\0새\0`.
+pub fn parse_name_status(raw: &[u8]) -> Vec<Change> {
+    let text = String::from_utf8_lossy(raw);
+    let mut out = Vec::new();
+    let mut it = text.split('\0');
+    while let Some(s) = it.next() {
+        let Some(first) = s.chars().next() else {
+            continue;
+        };
+        let status = match first {
+            'M' | 'A' | 'D' | 'R' | 'C' | 'T' => first.to_string(),
+            _ => continue,
+        };
+        if first == 'R' || first == 'C' {
+            let old = it.next().unwrap_or("").to_string();
+            let new = it.next().unwrap_or("").to_string();
+            out.push(Change {
+                path: new,
+                orig_path: Some(old),
+                status,
+                added: None,
+                deleted: None,
+            });
+        } else {
+            let p = it.next().unwrap_or("").to_string();
+            out.push(Change {
+                path: p,
+                orig_path: None,
+                status,
+                added: None,
+                deleted: None,
+            });
+        }
+    }
+    out
+}
+
+/// 커밋이 첫 부모 대비 바꾼 파일(루트 커밋은 빈 트리 대비). 이름 바뀐 파일은 새 경로에 옛 경로를 붙인다.
+pub async fn commit_files(repo: &Repo, sha: &str) -> AppResult<Vec<Change>> {
+    let parent = first_parent(repo, sha).await?;
+    let mut ns = vec![
+        "diff-tree",
+        "-r",
+        "-M",
+        "-z",
+        "--no-commit-id",
+        "--name-status",
+    ];
+    let mut nu = vec!["diff-tree", "-r", "-M", "-z", "--no-commit-id", "--numstat"];
+    let range: Vec<&str> = match parent.as_deref() {
+        Some(p) => vec![p, sha],
+        None => vec!["--root", sha],
+    };
+    ns.extend(&range);
+    nu.extend(&range);
+    let (a, b) = tokio::try_join!(run::run_ok(&repo.top, &ns), run::run_ok(&repo.top, &nu))?;
+    let stat = parse_numstat(&b.stdout);
+    let mut files = parse_name_status(&a.stdout);
+    for f in &mut files {
+        if let Some((add, del)) = stat.get(&f.path) {
+            f.added = *add;
+            f.deleted = *del;
+        }
+    }
+    files.sort_by(|x, y| x.path.cmp(&y.path));
+    Ok(files)
+}
+
+/// 커밋의 첫 부모. 루트 커밋이면 없다.
+pub async fn first_parent(repo: &Repo, sha: &str) -> AppResult<Option<String>> {
+    check_rev(sha)?;
+    let out = run::run_ok(&repo.top, &["log", "-1", "--format=%P", sha]).await?;
+    Ok(out.text().split_whitespace().next().map(str::to_string))
+}
+
+/// 해시 자리에 옵션이 끼어들지 못하게 한다.
+pub fn check_rev(sha: &str) -> AppResult<()> {
+    if sha.is_empty() || sha.starts_with('-') || !sha.chars().all(|c| c.is_ascii_hexdigit()) {
+        return Err(AppError::invalid("커밋 해시가 아니다"));
+    }
+    Ok(())
+}
