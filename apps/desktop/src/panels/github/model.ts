@@ -1,0 +1,138 @@
+// GitHub 패널의 상태. 폴더(cwd)마다 하나씩 앱이 사는 동안 쥔다: 목록·접힘·펼친 PR과 그 바뀐 파일.
+// 읽는 때: 패널을 열 때 · 창 초점이 돌아올 때(10초 안에 읽었으면 건너뛴다) · 새로고침 단추. 폴링은 없다.
+// 읽는 중에 또 요청이 오면 끝난 뒤 한 번만 더 읽는다. 읽다 실패해도 이전 목록은 남기고 안내를 위에 얹는다.
+import { createRoot } from 'solid-js';
+import { createStore, produce } from 'solid-js/store';
+import { githubOverview, githubPrFiles, type Overview, type PrFile } from './api';
+import { guideOf, type Guide } from './guide';
+
+export type GroupId = 'waiting' | 'created' | 'open' | 'mine' | 'createdIssues';
+
+/** 창 초점으로 다시 읽는 최소 간격. */
+export const FOCUS_MIN_MS = 10_000;
+
+export type FilesState = { state: 'loading' } | { state: 'ready'; items: PrFile[] } | { state: 'error'; message: string };
+
+export interface GithubView {
+  data: Overview | null;
+  guide: Guide | null;
+  loading: boolean;
+  /** 묶음이 펼쳐졌는지. 처음에는 Waiting For My Review · Created By Me · My Issues가 펼쳐져 있다(목업 06). */
+  groups: Record<GroupId, boolean>;
+  /** 펼친 PR 줄(`묶음:번호`). */
+  expanded: Record<string, boolean>;
+  /** PR 번호별 바뀐 파일. */
+  files: Record<number, FilesState>;
+}
+
+export interface GithubHandle {
+  cwd: string;
+  workspacePath: string;
+  view: GithubView;
+  refresh(): Promise<void>;
+  /** 창 초점이 돌아왔을 때. 방금 읽었으면 건너뛴다. */
+  onFocus(): void;
+  toggleGroup(id: GroupId): void;
+  /** PR 줄을 펼치고 접는다. 처음 펼치면 바뀐 파일을 읽는다. */
+  toggleRow(key: string, number: number): void;
+}
+
+const handles = new Map<string, GithubHandle>();
+
+function create(cwd: string, workspacePath: string): GithubHandle {
+  return createRoot(() => {
+    const [view, setView] = createStore<GithubView>({
+      data: null,
+      guide: null,
+      loading: false,
+      groups: { waiting: true, created: true, open: false, mine: true, createdIssues: false },
+      expanded: {},
+      files: {},
+    });
+    let running: Promise<void> | null = null;
+    let again = false;
+    let readAt = 0;
+
+    async function loadFiles(number: number): Promise<void> {
+      setView('files', number, { state: 'loading' });
+      try {
+        setView('files', number, { state: 'ready', items: await githubPrFiles(cwd, number) });
+      } catch (e) {
+        setView('files', number, { state: 'error', message: guideOf(e).message });
+      }
+    }
+
+    async function read(): Promise<void> {
+      setView('loading', true);
+      try {
+        const data = await githubOverview(cwd);
+        setView({ data, guide: null });
+        // 바뀐 파일은 PR이 새 커밋을 받았을 수 있으니 펼쳐 둔 것만 다시 읽는다. 목록에서 사라진 PR의 것은 버린다.
+        const numbers = new Set([...data.waiting, ...data.created, ...data.open].map((p) => p.number));
+        setView(
+          produce((v) => {
+            for (const key of Object.keys(v.files)) if (!numbers.has(Number(key))) delete v.files[Number(key)];
+          }),
+        );
+        const wanted = new Set(
+          Object.entries(view.expanded)
+            .filter(([, on]) => on)
+            .map(([k]) => Number(k.split(':')[1])),
+        );
+        await Promise.all([...wanted].filter((n) => numbers.has(n)).map(loadFiles));
+      } catch (e) {
+        setView('guide', guideOf(e));
+      } finally {
+        readAt = Date.now();
+        setView('loading', false);
+      }
+    }
+
+    const handle: GithubHandle = {
+      cwd,
+      workspacePath,
+      view,
+      refresh() {
+        if (running) {
+          again = true;
+          return running;
+        }
+        running = (async () => {
+          do {
+            again = false;
+            await read();
+          } while (again);
+        })().finally(() => {
+          running = null;
+        });
+        return running;
+      },
+      onFocus() {
+        if (Date.now() - readAt >= FOCUS_MIN_MS) void handle.refresh();
+      },
+      toggleGroup(id) {
+        setView('groups', id, !view.groups[id]);
+      },
+      toggleRow(key, number) {
+        const on = !view.expanded[key];
+        setView('expanded', key, on);
+        if (on && view.files[number] === undefined) void loadFiles(number);
+      },
+    };
+    return handle;
+  });
+}
+
+export function handleFor(cwd: string, workspacePath: string): GithubHandle {
+  let h = handles.get(cwd);
+  if (!h) {
+    h = create(cwd, workspacePath);
+    handles.set(cwd, h);
+  }
+  return h;
+}
+
+/** 시험이 폴더별 상태를 비운다. */
+export function resetHandles(): void {
+  handles.clear();
+}

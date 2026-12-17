@@ -1,0 +1,275 @@
+/* 오른쪽 패널 GitHub(목업 06 .ghv). 값은 목업 CSS에서 옮겼다. */
+.ghv {
+  height: 100%;
+  overflow: auto;
+  padding-bottom: 12px;
+}
+.ghv button {
+  font: inherit;
+  background: none;
+  border: 0;
+  padding: 0;
+  margin: 0;
+  color: inherit;
+}
+.ghv .ghh {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 34px;
+  padding: 0 8px 0 14px;
+  font-size: 13px;
+  color: var(--ink);
+}
+.ghv .ghh > svg.i {
+  width: 15px;
+  height: 15px;
+  color: var(--dim);
+}
+.ghv .ghh .sp {
+  flex: 1;
+}
+.ghv .ghh b {
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ghv .ghh .ib {
+  width: 26px;
+  height: 26px;
+  display: grid;
+  place-items: center;
+  border-radius: 6px;
+  color: var(--dim);
+  cursor: pointer;
+  flex-shrink: 0;
+}
+.ghv .ghh .ib:hover {
+  background: var(--hover);
+  color: var(--ink);
+}
+.ghv .ghh .ib svg.i {
+  width: 14px;
+  height: 14px;
+}
+.ghv .ghmsg {
+  padding: 8px 14px;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--dim);
+}
+.ghv .ghmsg .hint {
+  margin-top: 6px;
+}
+.ghv .ghmsg code {
+  display: inline-block;
+  margin-top: 4px;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.07);
+  font:
+    12.5px ui-monospace,
+    Menlo,
+    monospace;
+  color: var(--ink);
+}
+.ghv .gsec {
+  margin: 10px 14px 2px;
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--dim2);
+}
+.ghv .gg {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: 26px;
+  padding: 0 10px;
+  font-size: 13px;
+  color: var(--fg);
+  cursor: pointer;
+}
+.ghv .gg svg.i {
+  color: var(--dim);
+}
+.ghv .gg .n {
+  margin-left: 6px;
+  font-size: 12px;
+  color: var(--dim2);
+}
+/* 펼친 묶음 · PR 아래에는 그 꺾쇠 자리에 세로 안내선(파일 트리와 같은 색). 맨 안쪽 선만 보이고, 마우스를 올리면 모두 보인다. */
+.ghv .gb,
+.ghv .gsub {
+  position: relative;
+}
+.ghv .gb::before,
+.ghv .gsub::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  background: rgba(255, 255, 255, 0.14);
+  opacity: 0;
+  pointer-events: none;
+}
+.ghv .gb::before {
+  left: 19px;
+}
+.ghv .gsub::before {
+  left: 31px;
+  opacity: 1;
+}
+.ghv .gb:not(:has(.gsub))::before,
+.ghv:hover .gb::before {
+  opacity: 1;
+}
+.ghv .gi {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 26px;
+  padding: 0 8px 0 22px;
+  font-size: 13px;
+  color: var(--fg);
+  cursor: pointer;
+  white-space: nowrap;
+}
+.ghv .gi:hover,
+.ghv .gf2:hover {
+  background: var(--hover);
+}
+.ghv .gi.on {
+  background: var(--pick);
+  color: var(--ink);
+}
+.ghv .gi .tw,
+.ghv .gi .ico {
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+}
+.ghv .gi .tw {
+  width: 18px;
+}
+.ghv .gi .tw svg.i {
+  color: var(--dim);
+}
+.ghv .gi .ico {
+  width: 14px;
+  height: 14px;
+  color: var(--dim);
+}
+.ghv .gi .t,
+.ghv .gf2 .t {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ghv .gi .t b {
+  font-weight: 500;
+  color: var(--dim);
+}
+.ghv .gi .ck {
+  font-size: 11px;
+  flex-shrink: 0;
+}
+.ghv .ck.ok {
+  color: #73c991;
+}
+.ghv .ck.run {
+  color: #e2c08d;
+}
+.ghv .ck.no {
+  color: #c74e39;
+}
+.ghv .gi .lb {
+  height: 18px;
+  line-height: 16px;
+  padding: 0 6px;
+  border-radius: 9px;
+  border: 1px solid var(--line2);
+  font-size: 11px;
+  color: var(--dim);
+  box-sizing: border-box;
+  flex-shrink: 0;
+}
+.ghv .gi .act {
+  display: none;
+  width: 22px;
+  height: 22px;
+  place-items: center;
+  border-radius: 5px;
+  color: var(--dim);
+  cursor: pointer;
+  flex-shrink: 0;
+}
+.ghv .gi:hover .act {
+  display: grid;
+}
+.ghv .gi .act:hover {
+  background: var(--hover);
+  color: var(--ink);
+}
+.ghv .gi .act svg.i {
+  width: 14px;
+  height: 14px;
+}
+.ghv .gf2 {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 24px;
+  padding: 0 10px 0 56px;
+  font-size: 12.5px;
+  color: var(--fg);
+  cursor: pointer;
+}
+.ghv .gf2.on {
+  background: var(--pick);
+  color: var(--ink);
+}
+.ghv .gf2 svg.i {
+  width: 13px;
+  height: 13px;
+  color: var(--dim);
+}
+.ghv .gf2 .pm {
+  display: inline-flex;
+  gap: 6px;
+  flex-shrink: 0;
+}
+.ghv .gf2 .pm i {
+  font-style: normal;
+  font-size: 11.5px;
+}
+.ghv .gf2 .pm .a {
+  color: #73c991;
+}
+.ghv .gf2 .pm .d {
+  color: #c74e39;
+}
+.ghv .gf2 .g {
+  width: 12px;
+  text-align: center;
+  font-size: 11.5px;
+  flex-shrink: 0;
+}
+.ghv .gf2 .g.m {
+  color: #e2c08d;
+}
+.ghv .gf2 .g.a {
+  color: #73c991;
+}
+.ghv .gf2 .g.d {
+  color: #c74e39;
+}
+.ghv .gmsg {
+  padding: 2px 10px 2px 56px;
+  font-size: 12px;
+  color: var(--dim2);
+}

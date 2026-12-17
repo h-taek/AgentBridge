@@ -131,11 +131,13 @@ describe('diff 탭 몸체', () => {
     expect(m.invoke).toHaveBeenCalledWith('git_file_versions', { cwd: WS, path: 'a.ts', source: 'commit', sha: 'abc123' });
   });
 
-  it('PR 출처는 읽지 않고 안내만 한다', async () => {
+  it('PR 출처는 PR 번호로 내용을 받아 같은 diff로 그린다', async () => {
+    m.invoke.mockResolvedValueOnce({ root: WS, old: 'x\n', new: 'y\n' });
     const { host } = mount({ source: 'pr', cwd: WS, path: 'a.ts', number: 7 });
     await settle();
-    expect(m.invoke).not.toHaveBeenCalled();
-    expect(host.querySelector('[data-probe="diff.pending"]')).not.toBeNull();
+    expect(m.invoke).toHaveBeenCalledWith('github_pr_file_versions', { cwd: WS, number: 7, path: 'a.ts' });
+    expect(m.invoke).not.toHaveBeenCalledWith('git_file_versions', expect.anything());
+    expect(host.querySelectorAll('.dt-line.dt-add')).toHaveLength(1);
   });
 
   it('이진 파일과 큰 파일은 글 대신 안내만 보인다', async () => {

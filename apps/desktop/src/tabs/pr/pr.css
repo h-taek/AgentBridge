@@ -1,0 +1,266 @@
+/* 가운데 PR 탭(목업 06 .prp). 값은 목업 CSS에서 옮겼다. */
+.prtab {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  height: 100%;
+}
+.prtab button,
+.prtab textarea {
+  font: inherit;
+  color: inherit;
+}
+.prtab .prw {
+  max-width: 980px;
+  margin: 0 auto;
+  padding: 28px 32px 60px;
+}
+.prtab .prh h1 {
+  margin: 0;
+  font-size: 22px;
+  font-weight: 600;
+  color: var(--ink);
+}
+.prtab .prh .num {
+  font-weight: 400;
+  color: var(--dim2);
+}
+.prtab .prm {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 10px 0 0;
+  padding-bottom: 18px;
+  border-bottom: 1px solid var(--line);
+  font-size: 13px;
+  color: var(--dim);
+}
+.prtab .prm b {
+  color: var(--fg);
+  font-weight: 600;
+}
+.prtab .prm code,
+.prtab .prw code {
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.07);
+  font:
+    12px ui-monospace,
+    Menlo,
+    monospace;
+  color: var(--ink);
+}
+.prtab .st-open {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 24px;
+  padding: 0 10px;
+  border-radius: 12px;
+  border: 1px solid rgba(255, 255, 255, 0.3);
+  color: var(--ink);
+  font-size: 12.5px;
+}
+.prtab .st-open svg.i {
+  width: 13px;
+  height: 13px;
+}
+.prtab .prc {
+  display: grid;
+  grid-template-columns: 1fr 220px;
+  gap: 28px;
+  margin-top: 20px;
+}
+.prtab .prmain {
+  min-width: 0;
+}
+.prtab .box {
+  border: 1px solid var(--line2);
+  border-radius: 8px;
+  margin-bottom: 14px;
+  overflow: hidden;
+}
+.prtab .bh {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 36px;
+  padding: 0 14px;
+  border-bottom: 1px solid var(--line2);
+  background: rgba(255, 255, 255, 0.03);
+  font-size: 13px;
+  color: var(--fg);
+}
+.prtab .dim {
+  color: var(--dim2);
+  font-size: 12px;
+}
+.prtab .bh .pill {
+  height: 18px;
+  line-height: 16px;
+  padding: 0 6px;
+  border-radius: 9px;
+  border: 1px solid var(--line2);
+  font-size: 11px;
+  color: var(--dim);
+  box-sizing: border-box;
+}
+.prtab .bb {
+  padding: 12px 16px;
+}
+.prtab .bb.empty {
+  color: var(--dim2);
+}
+.prtab .tlx {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 14px 14px;
+  font-size: 13px;
+  color: var(--fg);
+}
+.prtab .tlx svg.i {
+  width: 15px;
+  height: 15px;
+}
+.prtab .tlx.passed svg.i {
+  color: #73c991;
+}
+.prtab .tlx.pending svg.i {
+  color: #e2c08d;
+}
+.prtab .tlx.failed svg.i {
+  color: #c74e39;
+}
+.prtab .box.reply textarea {
+  display: block;
+  width: 100%;
+  height: 80px;
+  border: 0;
+  background: transparent;
+  padding: 12px 14px;
+  resize: none;
+  font: 13px system-ui;
+  color: var(--ink);
+  outline: none;
+}
+.prtab .rf {
+  display: flex;
+  justify-content: flex-end;
+  padding: 8px 10px;
+  border-top: 1px solid var(--line2);
+}
+.prtab .btn {
+  height: 28px;
+  line-height: 26px;
+  padding: 0 14px;
+  border-radius: 7px;
+  border: 1px solid rgba(255, 255, 255, 0.3);
+  background: none;
+  font-size: 12.5px;
+  color: var(--ink);
+  box-sizing: border-box;
+  cursor: pointer;
+  display: inline-block;
+  text-align: center;
+}
+.prtab .btn:hover:not(:disabled) {
+  border-color: #e6e6e6;
+}
+.prtab .btn:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+.prtab .sd {
+  padding-bottom: 14px;
+  margin-bottom: 14px;
+  border-bottom: 1px solid var(--line);
+  font-size: 13px;
+  color: var(--fg);
+}
+.prtab .sd h4 {
+  margin: 0 0 8px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--dim2);
+}
+.prtab .sd .lb {
+  display: inline-block;
+  height: 18px;
+  line-height: 16px;
+  padding: 0 6px;
+  margin: 0 4px 4px 0;
+  border-radius: 9px;
+  border: 1px solid var(--line2);
+  font-size: 11px;
+  color: var(--dim);
+  box-sizing: border-box;
+}
+.prtab .sbtns {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.prtab .why {
+  font-size: 12px;
+  color: var(--dim2);
+}
+.prtab .msg {
+  padding: 40px 32px;
+  text-align: center;
+  font-size: 13px;
+  color: var(--dim);
+}
+.prtab .msg code {
+  display: inline-block;
+  margin-top: 6px;
+}
+/* Review 제출 창(목업 11 .rv) */
+.pr-review {
+  width: 360px;
+  padding: 12px;
+  box-sizing: border-box;
+}
+.pr-review textarea {
+  display: block;
+  width: 100%;
+  height: 90px;
+  box-sizing: border-box;
+  padding: 8px 10px;
+  border-radius: 6px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: transparent;
+  color: var(--ink);
+  font: 13px system-ui;
+  resize: none;
+  outline: none;
+}
+.pr-review .bt {
+  display: flex;
+  gap: 8px;
+  margin-top: 10px;
+}
+.pr-review .bt .sp {
+  flex: 1;
+}
+.pr-review .btn2 {
+  height: 28px;
+  line-height: 26px;
+  padding: 0 14px;
+  border-radius: 6px;
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  background: none;
+  font: 13px var(--font);
+  color: var(--ink);
+  box-sizing: border-box;
+  cursor: pointer;
+}
+.pr-review .btn2.pri {
+  background: #e6e6e6;
+  border-color: #e6e6e6;
+  color: #141414;
+}
+.pr-review .btn2:disabled {
+  opacity: 0.35;
+  cursor: default;
+}

@@ -12,6 +12,7 @@ import { request } from '../../core/client';
 import { t } from '../../i18n';
 import { openPopover, toast } from '../../overlays';
 import { onFsChanges } from '../../panels/files/api';
+import { githubPrFileVersions } from '../../panels/github/api';
 import { gitFileVersions, onGitChanged } from '../../panels/git/api';
 import { acquireWatch, needsWorkTree } from '../../panels/git/watcher';
 import { findTab, sessionIdOf } from '../../state/actions';
@@ -29,7 +30,6 @@ import './diff.css';
 
 type Load =
   | { kind: 'loading' }
-  | { kind: 'pr' }
   | { kind: 'binary' }
   | { kind: 'large' }
   | { kind: 'error'; message: string }
@@ -118,12 +118,11 @@ export function DiffBody(props: { tab: Tab & { data: DiffSource }; visible: bool
   const reload = async () => {
     const mine = ++seq;
     const s = untrack(src);
-    if (s.source === 'pr') {
-      setLoad({ kind: 'pr' });
-      return;
-    }
     try {
-      const r = await gitFileVersions(s.cwd, s.path, s.source, s.source === 'commit' ? s.sha : undefined);
+      const r =
+        s.source === 'pr'
+          ? await githubPrFileVersions(s.cwd, s.number, s.path)
+          : await gitFileVersions(s.cwd, s.path, s.source, s.source === 'commit' ? s.sha : undefined);
       if (mine !== seq) return;
       setRepoRoot(r.root);
       if (r.binary) {
@@ -465,7 +464,6 @@ export function DiffBody(props: { tab: Tab & { data: DiffSource }; visible: bool
 
   const body = (): JSX.Element => {
     const l = load();
-    if (l.kind === 'pr') return <div class="dt-msg" data-probe="diff.pending">{t('diff.prPending')}</div>;
     if (l.kind === 'binary') return <div class="dt-msg">{t('diff.binary')}</div>;
     if (l.kind === 'large') return <div class="dt-msg">{t('diff.tooLarge')}</div>;
     if (l.kind === 'error') return <div class="dt-msg">{t('diff.loadFailed', [l.message])}</div>;

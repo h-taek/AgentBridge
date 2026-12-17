@@ -1,0 +1,267 @@
+// GitHub 패널 몸: 묶음별 목록, PR 줄 누르기·펼치기·바뀐 파일, Checkout 막기, Start Working on Issue, 안내 문구, 다시 읽는 때.
+// github 백엔드·오버레이·git 막는 판정·core는 가짜다.
+import { render } from 'solid-js/web';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { AppError } from '../../invoke';
+import type { Overview, PrItem, IssueItem } from './api';
+
+const api = vi.hoisted(() => ({
+  githubOverview: vi.fn(),
+  githubPrFiles: vi.fn(),
+  githubIssue: vi.fn(),
+  githubPrCheckout: vi.fn(async () => undefined),
+}));
+const guard = vi.hoisted(() => vi.fn());
+const toast = vi.hoisted(() => vi.fn(async () => null));
+vi.mock('./api', () => api);
+vi.mock('../git/guard', () => ({ canSwitchBranch: guard }));
+vi.mock('../../overlays', () => ({ toast, openMenu: async () => null, openPopover: () => () => {}, confirm: async () => null }));
+vi.mock('../../core/client', () => ({
+  conn: () => ({ epoch: 1, state: 'ready' }),
+  setWorkspaces: async (paths: string[]) => ({ workspaces: paths.map((path) => ({ path, workspaceId: `id:${path}` })) }),
+  request: async () => [],
+  on: () => () => {},
+  onReady: () => () => {},
+  onWorkspaces: () => () => {},
+}));
+vi.mock('../../app_store/api', () => ({ readAppSettings: async () => ({}), readWindowState: async () => null, writeWindowState: async () => {} }));
+
+const flush = async () => {
+  for (let i = 0; i < 8; i++) await new Promise((r) => setTimeout(r, 0));
+};
+const pr = (number: number, over: Partial<PrItem> = {}): PrItem => ({
+  number,
+  title: `PR ${number}`,
+  checks: 'none',
+  draft: false,
+  headRef: `b${number}`,
+  author: 'a',
+  ...over,
+});
+const issue = (number: number, labels: string[] = []): IssueItem => ({
+  number,
+  title: `Issue ${number}`,
+  labels: labels.map((name) => ({ name, color: 'ededed' })),
+});
+const overview = (over: Partial<Overview> = {}): Overview => ({
+  repo: { host: 'github.com', owner: 'octo', name: 'demo' },
+  viewer: 'octocat',
+  root: '/ws',
+  waiting: [pr(14, { checks: 'passed' })],
+  created: [pr(15, { checks: 'pending' }), pr(13, { checks: 'failed' })],
+  open: [pr(14, { checks: 'passed' }), pr(99), pr(98), pr(97)],
+  mine: [issue(21, ['bug'])],
+  createdIssues: [issue(30), issue(31)],
+  ...over,
+});
+
+async function mount(first: Overview | Error = overview(), cwd = '/ws') {
+  vi.resetModules();
+  if (first instanceof Error) api.githubOverview.mockRejectedValue(first);
+  else api.githubOverview.mockResolvedValue(first);
+  const store = await import('../../state/store');
+  const { GithubBody } = await import('./Panel');
+  store.openWorkspace('/ws');
+  await flush();
+  const root = document.createElement('div');
+  document.body.appendChild(root);
+  const dispose = render(() => <GithubBody workspacePath="/ws" cwd={cwd} />, root);
+  await flush();
+  const q = <T extends HTMLElement = HTMLElement>(sel: string) => root.querySelector<T>(sel);
+  const qa = (sel: string) => [...root.querySelectorAll<HTMLElement>(sel)];
+  const tabs = (kind: string) =>
+    store.state.workspaces.flatMap((w) => Object.values(w.groups).flatMap((g) => g.tabs.filter((t) => t.kind === kind).map((t) => t.data)));
+  return { root, q, qa, store, tabs, dispose };
+}
+
+const rowNumbers = (rows: HTMLElement[]) => rows.map((r) => Number(r.dataset.number));
+
+beforeEach(() => {
+  for (const f of Object.values(api)) f.mockClear();
+  guard.mockReset();
+  toast.mockClear();
+  api.githubPrFiles.mockResolvedValue([]);
+});
+afterEach(() => {
+  vi.restoreAllMocks();
+  document.body.innerHTML = '';
+});
+
+describe('GitHub panel body', () => {
+  // 잡는 결함: 묶음 이름·순서가 확장과 다르거나, 묶음마다 엉뚱한 목록이 걸린다(내가 만든 것 ↔ 열린 전부). 처음 접힘 상태도 목업 06과 같다.
+  it('shows the five groups in order with their own lists, open as in the mockup', async () => {
+    const m = await mount();
+    expect(m.q('[data-probe="github.repo"]')!.textContent).toBe('octo/demo');
+    const groups = m.qa('[data-probe="github.group"]');
+    expect(groups.map((g) => g.dataset.group)).toEqual(['waiting', 'created', 'open', 'mine', 'createdIssues']);
+    expect(groups.map((g) => g.textContent)).toEqual([
+      'Waiting For My Review1',
+      'Created By Me2',
+      'All Open4',
+      'My Issues1',
+      'Created Issues2',
+    ]);
+    expect(m.qa('[data-probe="github.section"]').map((s) => s.textContent)).toEqual(['Pull Requests', 'Issues']);
+    // 펼쳐진 묶음: Waiting · Created · My Issues. All Open · Created Issues는 접혀 있다.
+    expect(rowNumbers(m.qa('[data-probe="github.pr.row"]'))).toEqual([14, 15, 13]);
+    expect(rowNumbers(m.qa('[data-probe="github.issue.row"]'))).toEqual([21]);
+    m.qa('[data-probe="github.group"]')[2].click();
+    await flush();
+    expect(rowNumbers(m.qa('[data-probe="github.pr.row"]'))).toEqual([14, 15, 13, 14, 99, 98, 97]);
+    m.dispose();
+  });
+
+  // 잡는 결함: 검사 상태 세 가지의 표식이 뒤바뀌거나, 검사가 없는 PR에도 표식이 붙는다.
+  it('marks checks passed, pending and failed on PR rows only when there are checks', async () => {
+    const m = await mount(overview({ waiting: [pr(1, { checks: 'passed' }), pr(2)], created: [pr(3, { checks: 'pending' }), pr(4, { checks: 'failed' })] }));
+    const rows = m.qa('[data-probe="github.pr.row"]');
+    const state = (r: HTMLElement) => r.querySelector<HTMLElement>('[data-probe="github.pr.checks"]')?.dataset.state ?? null;
+    expect(rows.map(state)).toEqual(['passed', null, 'pending', 'failed']);
+    expect(rows[0].querySelector('.ck')!.textContent).toBe('✓');
+    m.dispose();
+  });
+
+  // 잡는 결함: 줄을 누르면 PR 탭 대신 펼쳐지거나, 펼침 꺾쇠가 탭까지 열거나, 같은 PR 탭이 거듭 열린다. 바뀐 파일을 누르면
+  // 그 PR의 diff 탭(source 'pr', 번호 포함)이 열려야 한다.
+  it('opens the PR tab on the row, expands with the chevron, and opens PR diff tabs from changed files', async () => {
+    api.githubPrFiles.mockResolvedValue([
+      { path: 'src/host.rs', status: 'M', additions: 2, deletions: 2 },
+      { path: 'src/silence.rs', status: 'A', additions: 10, deletions: 0 },
+    ]);
+    const m = await mount();
+    const row = m.qa('[data-probe="github.pr.row"]')[0];
+    row.click();
+    row.click();
+    await flush();
+    expect(m.tabs('pr')).toEqual([{ cwd: '/ws', number: 14, title: 'PR 14' }]);
+    expect(m.qa('[data-probe="github.pr.sub"]')).toHaveLength(0);
+
+    row.querySelector<HTMLElement>('[data-probe="github.pr.toggle"]')!.click();
+    await flush();
+    expect(m.tabs('pr')).toHaveLength(1);
+    expect(api.githubPrFiles).toHaveBeenCalledWith('/ws', 14);
+    const sub = m.q('[data-probe="github.pr.sub"]')!;
+    expect(sub.querySelector('[data-probe="github.pr.description"]')!.textContent).toBe('Description');
+    const files = [...sub.querySelectorAll<HTMLElement>('[data-probe="github.pr.file"]')];
+    expect(files.map((f) => f.textContent)).toEqual(['host.rs+2−2M', 'silence.rs+10A']);
+    files[1].click();
+    await flush();
+    expect(m.tabs('diff')).toEqual([{ source: 'pr', cwd: '/ws', path: 'src/silence.rs', number: 14 }]);
+    m.dispose();
+  });
+
+  // 잡는 결함: Checkout이 도는 세션·커밋하지 않은 변경 때문에 막혀야 하는데 그냥 나가거나, 막은 이유가 사용자에게 안 보인다.
+  it('blocks Checkout with the branch-switch guard and tells why', async () => {
+    const m = await mount();
+    const checkout = () => m.qa('[data-probe="github.pr.checkout"]')[0];
+    guard.mockResolvedValueOnce({ ok: false, reason: '커밋하지 않은 변경이 있어 옮길 수 없다' });
+    checkout().click();
+    await flush();
+    expect(guard).toHaveBeenCalledWith('/ws', '/ws');
+    expect(api.githubPrCheckout).not.toHaveBeenCalled();
+    expect(toast).toHaveBeenCalledWith({ kind: 'warn', message: '커밋하지 않은 변경이 있어 옮길 수 없다' });
+    expect(m.tabs('pr')).toEqual([]);
+
+    guard.mockResolvedValueOnce({ ok: true });
+    checkout().click();
+    await flush();
+    expect(api.githubPrCheckout).toHaveBeenCalledWith('/ws', 14);
+    expect(toast).toHaveBeenLastCalledWith({ kind: 'info', message: 'Checked out #14' });
+
+    guard.mockResolvedValueOnce({ ok: true });
+    api.githubPrCheckout.mockRejectedValueOnce(new AppError('io', 'error: pathspec did not match'));
+    checkout().click();
+    await flush();
+    expect(toast).toHaveBeenLastCalledWith({ kind: 'error', message: 'error: pathspec did not match' });
+    m.dispose();
+  });
+
+  // 잡는 결함: Start Working on Issue가 다른 워크스페이스로 열리거나 입력 칸에 본문이 빠진다.
+  it('starts a new session for the issue with number, title and body in the input', async () => {
+    api.githubIssue.mockResolvedValue({ number: 21, title: 'Issue 21', body: '재현 순서\n1. 설치' });
+    const m = await mount();
+    m.q('[data-probe="github.issue.start"]')!.click();
+    await flush();
+    expect(api.githubIssue).toHaveBeenCalledWith('/ws', 21);
+    expect(m.store.state.center).toBe('new-session');
+    expect(m.store.state.newSessionDraft).toEqual({ workspacePath: '/ws', prompt: '#21 Issue 21\n\n재현 순서\n1. 설치' });
+    m.dispose();
+  });
+
+  // 잡는 결함: gh 없음·로그인 없음·GitHub 원격 없음이 날 오류 글로 보이거나, 안내가 목록 뒤에 가려진다.
+  it('shows a guide instead of the lists for a missing gh, a logged-out gh and a repo without a GitHub remote', async () => {
+    const cases: [AppError, string, string][] = [
+      [new AppError('tool-missing', 'gh을(를) 찾을 수 없다'), 'no-gh', 'GitHub CLI (gh) was not found'],
+      [new AppError('invalid', 'x', { reason: 'not-logged-in' }), 'login', 'Not signed in'],
+      [new AppError('invalid', 'x', { reason: 'no-github-remote' }), 'no-remote', 'This repo has no GitHub remote'],
+    ];
+    for (const [error, kind, text] of cases) {
+      const m = await mount(error);
+      const guide = m.q('[data-probe="github.guide"]')!;
+      expect(guide.dataset.kind).toBe(kind);
+      expect(guide.textContent).toContain(text);
+      expect(m.qa('[data-probe="github.group"]')).toHaveLength(0);
+      if (kind === 'login') expect(guide.querySelector('code')!.textContent).toBe('gh auth login');
+      m.dispose();
+    }
+  });
+
+  // 잡는 결함: 일시 오류(네트워크)로 읽기가 한 번 실패하면 이미 읽은 목록까지 사라진다.
+  it('keeps the last lists when a refresh fails for an ordinary error', async () => {
+    const m = await mount();
+    api.githubOverview.mockRejectedValueOnce(new AppError('io', 'error connecting to api.github.com'));
+    m.q('[data-probe="github.refresh"]')!.click();
+    await flush();
+    expect(m.q('[data-probe="github.guide"]')!.textContent).toContain('error connecting');
+    expect(m.qa('[data-probe="github.group"]')).toHaveLength(5);
+    m.dispose();
+  });
+
+  // 잡는 결함: 다른 워크스페이스로 바꿨는데 패널이 옛 레포의 목록을 그대로 보인다(열 때만 읽으면 새 폴더는 읽히지 않는다).
+  it('reads the other repo when the panel is shown for another workspace folder', async () => {
+    vi.resetModules();
+    api.githubOverview.mockImplementation(async (cwd: string) =>
+      overview({ repo: { host: 'github.com', owner: 'octo', name: cwd === '/a' ? 'alpha' : 'beta' }, waiting: [pr(cwd === '/a' ? 1 : 2)] }),
+    );
+    // resetModules 뒤라 solid-js도 새로 불러야 컴포넌트와 같은 반응성 인스턴스를 쓴다.
+    const { createSignal } = await import('solid-js');
+    const { render: renderFresh } = await import('solid-js/web');
+    await import('../../state/store');
+    const { GithubBody } = await import('./Panel');
+    const [cwd, setCwd] = createSignal('/a');
+    const root = document.createElement('div');
+    document.body.appendChild(root);
+    const dispose = renderFresh(() => <GithubBody workspacePath={cwd()} cwd={cwd()} />, root);
+    try {
+      await flush();
+      expect(root.querySelector('[data-probe="github.repo"]')!.textContent).toBe('octo/alpha');
+      setCwd('/b');
+      await flush();
+      expect(api.githubOverview).toHaveBeenLastCalledWith('/b');
+      expect(root.querySelector('[data-probe="github.repo"]')!.textContent).toBe('octo/beta');
+      expect([...root.querySelectorAll<HTMLElement>('[data-probe="github.pr.row"]')].map((r) => r.dataset.number)).toEqual(['2', '15', '13']);
+    } finally {
+      dispose();
+    }
+  });
+
+  // 잡는 결함: 창 초점이 올 때마다 gh를 다섯 번씩 불러 속도 제한에 걸린다. 새로고침 단추는 늘 읽는다.
+  it('re-reads on the refresh button always and on window focus only after the quiet time', async () => {
+    let now = 1_000_000;
+    vi.spyOn(Date, 'now').mockImplementation(() => now);
+    const m = await mount();
+    expect(api.githubOverview).toHaveBeenCalledTimes(1);
+    now += 3_000;
+    window.dispatchEvent(new Event('focus'));
+    await flush();
+    expect(api.githubOverview).toHaveBeenCalledTimes(1);
+    now += 8_000;
+    window.dispatchEvent(new Event('focus'));
+    await flush();
+    expect(api.githubOverview).toHaveBeenCalledTimes(2);
+    m.q('[data-probe="github.refresh"]')!.click();
+    await flush();
+    expect(api.githubOverview).toHaveBeenCalledTimes(3);
+    m.dispose();
+  });
+});
