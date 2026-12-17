@@ -121,7 +121,7 @@ function DonutCard(props: { item: Extract<MonitorItem, { kind: 'donut' }> }) {
             )}
           </For>
         </svg>
-        <b>{fmt(view().total)}</b>
+        <b>{view().approx ?? fmt(view().total)}</b>
       </div>
       <Legend
         items={view().arcs.map((arc, i) => ({ color: SHADES[i % SHADES.length], label: arc.label, value: arc.value }))}

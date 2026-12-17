@@ -92,6 +92,8 @@ function create(cwd: string, workspacePath: string): GithubHandle {
         batch(() => {
           // 저장소가 바뀌었으면 앞 저장소의 목록·펼침을 남기지 않고 통째로 바꾼다(더 보기가 맡은 묶음도 앞 저장소 것이다).
           if (view.data && repoKey(view.data.repo) !== repoKey(data.repo)) {
+            // 앞 저장소를 향해 나간 모든 묶음 요청(더 보기)의 답은 이제 이 목록에 맞지 않는다.
+            for (const g of GROUPS) gen[g]++;
             setView(
               produce((v) => {
                 v.expanded = {};
@@ -172,18 +174,20 @@ function create(cwd: string, workspacePath: string): GithubHandle {
         if (view.loadingMore[id] || !view.data) return;
         const limit = Math.min(view.limits[id] + PAGE, MAX);
         const mine = ++gen[id];
+        const pin = handle.repo();
         setView('loadingMore', id, true);
         try {
-          const r = await githubGroup(cwd, id, limit, handle.repo());
-          // 읽는 동안 새로고침이 이 묶음을 맡았으면 그 결과가 더 새롭다. 한도와 목록과 '더 있음'은 함께 바꾼다.
-          if (gen[id] !== mine) return;
+          const r = await githubGroup(cwd, id, limit, pin);
+          // 읽는 동안 새로고침이 이 묶음을 맡았으면 그 결과가 더 새롭다. 요청을 낸 저장소가 지금 목록의 저장소와 다르면 버린다.
+          // 한도와 목록과 '더 있음'은 함께 바꾼다.
+          if (gen[id] !== mine || handle.repo() !== pin) return;
           batch(() => {
             setView('limits', id, limit);
             setView('data', id as never, r.items as never);
             setView('data', 'more', id, r.more);
           });
         } catch (e) {
-          if (gen[id] !== mine) return;
+          if (gen[id] !== mine || handle.repo() !== pin) return;
           const guide = guideOf(e);
           // 그 사이 폴더의 origin이 바뀌었으면 이 목록은 옛 저장소 것이다 — 통째로 다시 읽는다.
           if (guide.kind === 'repo-changed') void handle.refresh();

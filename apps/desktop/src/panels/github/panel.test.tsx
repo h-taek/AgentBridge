@@ -243,12 +243,13 @@ describe('GitHub panel body', () => {
   });
 
   // 잡는 결함: 저장소가 바뀐 새로고침이 끝났는데, 그 사이 시작한 더 보기가 맡은 묶음에 앞 저장소의 목록이 남아 새 저장소 이름 밑에 보인다.
-  it('drops the previous repo lists even for a group a Load more took over during the refresh', async () => {
+  it('drops the previous repo lists even for a group a Load more took over during the refresh, and ignores its late answer', async () => {
     const m = await mount(overview({ waiting: full, more: flags({ waiting: true }) }));
     const slow: { resolve: (v: Overview) => void } = { resolve: () => undefined };
     api.githubOverview.mockReturnValueOnce(new Promise<Overview>((r) => (slow.resolve = r)));
     m.q('[data-probe="github.refresh"]')!.click();
-    api.githubGroup.mockReturnValueOnce(new Promise(() => undefined)); // 더 보기는 끝나지 않는다
+    let resolveMore!: (v: { items: PrItem[]; more: boolean }) => void;
+    api.githubGroup.mockReturnValueOnce(new Promise((r) => (resolveMore = r))); // 더 보기는 새로고침이 끝난 뒤에야 답한다
     m.qa('[data-probe="github.more"]')[0].click();
     await flush();
     slow.resolve(overview({ repo: { host: 'github.com', owner: 'fork', name: 'demo' }, waiting: [pr(7)] }));
@@ -257,6 +258,12 @@ describe('GitHub panel body', () => {
     const numbers = m.qa('[data-probe="github.pr.row"]').map((r) => r.dataset.number);
     expect(numbers).toContain('7');
     expect(numbers).not.toContain('1000'); // 앞 저장소의 100건(full)이 남지 않는다
+    // 끝나지 않던 앞 저장소의 더 보기가 뒤늦게 답해도 새 저장소의 목록을 덮지 않는다.
+    resolveMore({ items: [...full, pr(2000)], more: false });
+    await flush();
+    const after = m.qa('[data-probe="github.pr.row"]').map((r) => r.dataset.number);
+    expect(after).toContain('7');
+    expect(after).not.toContain('2000');
     m.dispose();
   });
 

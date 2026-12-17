@@ -60,6 +60,14 @@ describe('donutArcs', () => {
     expect(arcs[1].length).toBeCloseTo(DONUT_C / 2, 6);
   });
 
+  // 잡는 결함: 합이 넘쳐 도넛 가운데 합계가 '∞'로 나온다(실제 값은 유한한 두 수의 합이다). 지수 표기로 근사한다.
+  it('shows an approximate exponent total instead of infinity when the sum overflows', () => {
+    const { total, approx } = donutArcs([{ label: 'a', value: 1e308 }, { label: 'b', value: 1e308 }]);
+    expect(total).toBe(Infinity);
+    expect(approx).toBe('2.00e+308');
+    expect(donutArcs([{ label: 'a', value: 3 }]).approx).toBeNull();
+  });
+
   // 잡는 결함: 이웃한 두 조각이 같은 명도라 경계가 보이지 않는다.
   it('gives neighbouring slices different shades', () => {
     const slices = Array.from({ length: 12 }, (_, i) => ({ label: `s${i}`, value: 1 }));

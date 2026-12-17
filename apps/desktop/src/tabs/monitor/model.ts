@@ -41,7 +41,7 @@ export interface DonutArc {
  * 조각마다 원둘레 안의 길이와 시작 위치를 낸다. 음수 값은 0으로 본다. 합이 0이면 조각이 없다. 아주 큰 값(1e308)의 합이 넘쳐
  * 무한이 돼도 가장 큰 값으로 나눈 몫으로 비율을 내므로 조각이 사라지지 않는다(`total`은 실제 합이라 무한일 수 있다).
  */
-export function donutArcs(slices: LabelValue[]): { arcs: DonutArc[]; total: number } {
+export function donutArcs(slices: LabelValue[]): { arcs: DonutArc[]; total: number; approx: string | null } {
   const values = slices.map((s) => (Number.isFinite(s.value) && s.value > 0 ? s.value : 0));
   const total = values.reduce((a, b) => a + b, 0);
   const peak = Math.max(0, ...values);
@@ -55,7 +55,14 @@ export function donutArcs(slices: LabelValue[]): { arcs: DonutArc[]; total: numb
     start += length;
     return arc;
   });
-  return { arcs, total };
+  // 합이 넘쳐 무한이면 지수 표기로 근사한다(`1.8e+308`을 넘는 값 — 로그로 더해 넘침을 피한다).
+  let approx: string | null = null;
+  if (!Number.isFinite(total) && peak > 0) {
+    const log = Math.log10(peak) + Math.log10(scaledTotal);
+    const exp = Math.floor(log);
+    approx = `${(10 ** (log - exp)).toFixed(2)}e+${exp}`;
+  }
+  return { arcs, total, approx };
 }
 
 // 꺾은선 그림 칸(목업 svg.line 300×110 안). 왼쪽은 눈금 숫자, 아래는 x 축 이름 자리다.
