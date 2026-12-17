@@ -130,15 +130,20 @@ mod tests {
             "printf '\\n  1.2.3 (build x)\\nsecond\\n'",
         );
         let failing = script(tmp.path(), "failing", "echo 9.9.9; exit 1");
-        let hanging = script(tmp.path(), "hanging", "exec sleep 30");
-        let limit = Duration::from_millis(300);
+        let hanging = script(tmp.path(), "hanging", "exec sleep 120");
+        // 끝나는 실행은 시한을 넉넉히 줘 CPU가 바쁜 기계에서 셸을 띄우는 데 걸린 시간에 흔들리지 않게 한다. 시한은 멈춘 실행에만 짧게 건다.
+        let generous = Duration::from_secs(30);
         assert_eq!(
-            probe_version(&ok, &env, limit).await.as_deref(),
+            probe_version(&ok, &env, generous).await.as_deref(),
             Some("1.2.3 (build x)")
         );
-        assert_eq!(probe_version(&failing, &env, limit).await, None);
+        assert_eq!(probe_version(&failing, &env, generous).await, None);
         let started = std::time::Instant::now();
-        assert_eq!(probe_version(&hanging, &env, limit).await, None);
-        assert!(started.elapsed() < Duration::from_secs(5));
+        assert_eq!(
+            probe_version(&hanging, &env, Duration::from_millis(300)).await,
+            None
+        );
+        // 시한에서 끊었지 멈춘 실행(120초)이 끝나기를 기다리지 않았다.
+        assert!(started.elapsed() < Duration::from_secs(60));
     }
 }

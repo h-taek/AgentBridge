@@ -3,6 +3,8 @@
 mod common;
 mod fake_harness;
 
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use agentbridge_core::contracts::{NewSession, PtyHandle};
@@ -259,25 +261,37 @@ async fn slow_host_overflow_resyncs_only_it() {
     open(&mut b, &sid, 100, 30).await;
     let h = rig.pty.last();
     const N: u64 = 100;
+    // B가 받은 마지막 `seq`. 보내는 쪽이 B보다 이만큼 이상 앞서가지 않게 해(시간이 아니라 B의 진행으로 속도를 맞춘다),
+    // CPU가 바쁜 기계에서 B의 읽기가 늦어져 B까지 넘치는 일이 없게 한다. 앞서가는 양(32개 × 약 87KB)은 넘침 한도(4MiB)보다 작다.
+    const AHEAD: u64 = 32;
+    let received = Arc::new(AtomicU64::new(0));
     let sid_b = sid.clone();
     // B는 계속 읽는다.
+    let progress = Arc::clone(&received);
     let reader = tokio::spawn(async move {
         let mut got = vec![];
         while got.last() != Some(&N) {
             let ev = b
-                .next_event(Duration::from_secs(10))
+                .next_event(Duration::from_secs(30))
                 .await
                 .expect("B 출력이 멈췄다");
             assert_ne!(ev["method"], "session.resync", "B는 넘치지 않았다");
             got.extend(outputs(&[ev], &sid_b));
+            if let Some(last) = got.last() {
+                progress.store(*last, Ordering::SeqCst);
+            }
         }
         got
     });
     // A는 읽지 않는다. 64KiB씩 N개(약 6.4MiB, base64로 더 크다).
     let chunk = vec![b'a'; 64 * 1024];
-    for _ in 0..N {
+    for i in 1..=N {
+        let started = std::time::Instant::now();
+        while i > received.load(Ordering::SeqCst) + AHEAD {
+            assert!(started.elapsed() < Duration::from_secs(30), "B가 따라오지 않는다");
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
         h.fake().emit(&chunk);
-        tokio::time::sleep(Duration::from_millis(3)).await;
     }
     assert_eq!(
         reader.await.unwrap(),
