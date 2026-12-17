@@ -260,18 +260,19 @@ export function DiffBody(props: { tab: Tab & { data: DiffSource }; visible: bool
 
   const sessionName = (s: SessionListItem) => s.title ?? s.model ?? '';
 
-  const openPicker = async (e: MouseEvent) => {
-    const anchor = (e.currentTarget as HTMLElement).getBoundingClientRect();
-    // 목업 11 · memo: 공용 메뉴로 이 워크스페이스의 세션을 보인다. 고른 세션에 ✓, 열 때 그 세션부터 짚는다.
+  let sessionPick: HTMLButtonElement | undefined;
+  // 목업 11 · memo: 공용 메뉴로 이 워크스페이스의 세션을 보인다. 고른 세션에 ✓, 열 때 그 세션부터 짚고, 닫히면 이 단추로 돌아온다.
+  const openPicker = async () => {
+    const btn = sessionPick!;
     const picked = await openMenu(
-      anchor,
+      btn.getBoundingClientRect(),
       harnessSessions().map((s) => ({
         id: s.sessionId,
         label: sessionName(s),
         checked: chosen() === s.sessionId,
         dot: { harness: s.model!, activity: s.activity, closed: !s.running },
       })),
-      { probe: 'overlay.memo', highlight: chosen() ?? undefined },
+      { probe: 'overlay.memo', highlight: chosen() ?? undefined, returnFocus: btn },
     );
     if (picked) setChosen(picked);
   };
@@ -333,7 +334,19 @@ export function DiffBody(props: { tab: Tab & { data: DiffSource }; visible: bool
               ref={(el) => queueMicrotask(() => el.focus())}
             />
             <div class="dt-foot">
-              <span class="dt-pick" data-probe="diff.note.session" onClick={openPicker} title={t('diff.sessionPick')}>
+              <button
+                type="button"
+                class="dt-pick"
+                data-probe="diff.note.session"
+                ref={sessionPick}
+                onClick={() => void openPicker()}
+                onKeyDown={(e) => {
+                  if (e.key !== 'Enter' && e.key !== ' ') return;
+                  e.preventDefault();
+                  void openPicker();
+                }}
+                title={t('diff.sessionPick')}
+              >
                 <Show when={current()} fallback={<span>{t('diff.noSession')}</span>}>
                   {(c) => (
                     <>
@@ -343,7 +356,7 @@ export function DiffBody(props: { tab: Tab & { data: DiffSource }; visible: bool
                   )}
                 </Show>
                 <Chevron dir="down" kind="dropdown" />
-              </span>
+              </button>
               <span class="dt-sp" />
               <button type="button" class="dt-cancel" data-probe="diff.note.cancel" onClick={cancel}>
                 {t('diff.cancel')}

@@ -167,16 +167,16 @@ function MenuList(props: {
   );
 }
 
-/** 오버레이가 뜰 때의 초점. 닫히면 그리로 돌려보낸다. */
-function rememberFocus(): void {
-  const prev = document.activeElement as HTMLElement | null;
+/** 오버레이가 뜰 때의 초점. 닫히면 그리로 돌려보낸다(to가 있으면 그 칸, 없으면 뜰 때 초점이 있던 칸). */
+function rememberFocus(to?: HTMLElement): void {
+  const prev = to ?? (document.activeElement as HTMLElement | null);
   onCleanup(() => {
     if (prev?.isConnected && prev !== document.body) prev.focus({ preventScroll: true });
   });
 }
 
 function MenuLayer(props: { state: MenuState }) {
-  rememberFocus();
+  rememberFocus(untrack(() => props.state.opts.returnFocus));
   const onKey = (e: KeyboardEvent) => {
     if (e.key === 'Escape') {
       e.preventDefault();

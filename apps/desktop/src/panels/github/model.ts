@@ -50,7 +50,8 @@ export interface GithubHandle {
   repo(): string | undefined;
 }
 
-const GROUPS: GroupId[] = ['waiting', 'created', 'open', 'mine', 'createdIssues'];
+/** 탭 그룹 순서. 문구 시험(github.group.*)이 이 목록을 그대로 가져다 쓴다. */
+export const GROUPS: GroupId[] = ['waiting', 'created', 'open', 'mine', 'createdIssues'];
 
 const handles = new Map<string, GithubHandle>();
 

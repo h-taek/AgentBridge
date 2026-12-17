@@ -22,6 +22,8 @@ export interface MenuOptions {
   minWidth?: number;
   /** 열 때 미리 짚을 항목 id. 방향키·Enter가 그 항목부터 움직인다(현재 고른 항목). */
   highlight?: string;
+  /** 닫힌 뒤 초점을 돌려보낼 칸. 없으면 뜰 때 초점이 있던 칸(클릭으로 뜨면 그 칸이 안 잡힐 수 있다). */
+  returnFocus?: HTMLElement;
   /** 검사 통로 이름(data-probe = overlay.<probe>). 목업 11의 오버레이 이름과 같다. */
   probe?: string;
 }

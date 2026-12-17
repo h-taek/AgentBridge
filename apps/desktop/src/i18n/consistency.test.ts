@@ -5,8 +5,10 @@ import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, dirname, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import { GROUPS } from '../overlays/search/model';
-import { DETAILS, PAGE_GROUPS, PAGE_KEYS, POLICIES } from '../screens/settings/model';
+import { GROUPS as GITHUB_GROUPS } from '../panels/github/model';
+import { GROUPS as SEARCH_GROUPS } from '../overlays/search/model';
+import { TYPE_ORDER } from '../screens/memory/model';
+import { DETAILS, PAGE_GROUPS, POLICIES } from '../screens/settings/model';
 
 const APP = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const SRC = join(APP, 'src');
@@ -42,78 +44,79 @@ function sourceFiles(dir = SRC, out: string[] = []): string[] {
   return out;
 }
 
-/** 코드가 이어 붙여 만드는 번역 키 자리. 파일마다 접두사 하나. `values`는 쓸 수 있는 값 전부(코드의 타입·배열과 같다),
+/** 번역 키를 템플릿으로 만드는 자리: `t(`접두사.${값}`)`. 파일마다 접두사 하나. `values`는 쓸 수 있는 값 전부다.
+ * 값 목록이 코드에 배열로 있으면 그 배열을 가져다 쓴다(복사하지 않는다). 타입 이름만 있으면 그 타입의 값을 옮겨 적고 주석에 위치를 남긴다.
  * 'open'이면 값 목록이 코드에 없다(core가 주는 이름이라 모르면 그 이름을 그대로 보인다) — 접두사로 키가 하나라도 있는지만 본다.
- * 새 템플릿 키 자리가 생기면 이 표에 한 줄 더해야 시험이 통과한다. */
-const TIME_KEYS = ['now', 'minutes', 'hours', 'days'] as const; // shell/sessionRows.ts timeAgo
-const DYNAMIC: { file: string; prefix: string; values: readonly string[] | 'open' }[] = [
+ * 새 자리가 생기면 이 표에 한 줄 더해야 시험이 통과한다. */
+const TIME_KEYS = ['now', 'minutes', 'hours', 'days'] as const; // shell/sessionRows.ts timeAgo 반환 타입
+const T_SITES: { file: string; prefix: string; values: readonly string[] | 'open' }[] = [
   { file: 'tabs/pr/Body.tsx', prefix: 'pr.reviewer.', values: ['pending', 'approved', 'changes-requested', 'commented', 'dismissed'] }, // panels/github/api.ts ReviewerState
-  { file: 'tabs/pr/Body.tsx', prefix: 'pr.method.', values: ['merge', 'squash', 'rebase'] }, // MergeMethod
-  { file: 'tabs/pr/Body.tsx', prefix: 'pr.status.', values: ['open', 'closed', 'merged', 'draft'] }, // 상태 + 열린 초안(Body.tsx status())
+  { file: 'tabs/pr/Body.tsx', prefix: 'pr.method.', values: ['merge', 'squash', 'rebase'] }, // panels/github/api.ts MergeMethod
+  { file: 'tabs/pr/Body.tsx', prefix: 'pr.status.', values: ['open', 'closed', 'merged', 'draft'] }, // panels/github/api.ts 상태 + Body.tsx의 열린 초안
   { file: 'tabs/pr/Body.tsx', prefix: 'pr.checks.', values: ['passed', 'pending', 'failed', 'unreadable'] }, // panels/github/api.ts Checks (none은 줄을 그리지 않아 키를 쓰지 않는다)
-  { file: 'tabs/pr/Body.tsx', prefix: 'pr.', values: ['merge.merged', 'merge.closed', 'merge.draft', 'merge.checksFailed', 'merge.checksUnreadable', 'merge.conflict'] }, // tabs/pr/merge.ts mergeBlock
+  { file: 'tabs/pr/Body.tsx', prefix: 'pr.', values: ['merge.merged', 'merge.closed', 'merge.draft', 'merge.checksFailed', 'merge.checksUnreadable', 'merge.conflict'] }, // tabs/pr/merge.ts mergeBlock 반환
   { file: 'tabs/browser/Body.tsx', prefix: 'browser.err.', values: ['empty', 'notAddress', 'notHtml', 'outside'] }, // tabs/browser/address.ts reason
   { file: 'shell/LeftPanel.tsx', prefix: 'shell.time.', values: TIME_KEYS },
   { file: 'overlays/search/Search.tsx', prefix: 'shell.time.', values: TIME_KEYS },
   { file: 'screens/home/HomeBoard.tsx', prefix: 'shell.time.', values: TIME_KEYS },
-  { file: 'overlays/search/Search.tsx', prefix: 'search.group.', values: GROUPS },
-  { file: 'panels/github/Panel.tsx', prefix: 'github.group.', values: ['waiting', 'created', 'open', 'mine', 'createdIssues'] }, // panels/github/api.ts GroupKey
+  { file: 'overlays/search/Search.tsx', prefix: 'search.group.', values: SEARCH_GROUPS },
+  { file: 'panels/github/Panel.tsx', prefix: 'github.group.', values: GITHUB_GROUPS },
   { file: 'panels/git/actions.ts', prefix: 'git.step.', values: 'open' }, // 실패 단계 이름은 core가 준다
   { file: 'screens/settings/Settings.tsx', prefix: 'settings.group.', values: PAGE_GROUPS.map((g) => g.id) },
   { file: 'screens/settings/Settings.tsx', prefix: 'settings.nav.', values: PAGE_GROUPS.flatMap((g) => g.pages) },
-  { file: 'screens/settings/pages/Usage.tsx', prefix: 'settings.usage.status.', values: ['unauthenticated', 'unavailable', 'unsupported', 'unknown'] }, // packages/ui UsageStatus, 'ok' 제외
+  { file: 'screens/settings/pages/Usage.tsx', prefix: 'settings.usage.status.', values: ['unauthenticated', 'unavailable', 'unsupported', 'unknown'] }, // packages/ui UsageStatus에서 'ok'를 뺀 값
   { file: 'screens/settings/pages/Context.tsx', prefix: 'settings.policy.', values: POLICIES },
   { file: 'screens/settings/pages/Context.tsx', prefix: 'settings.detail.', values: DETAILS },
-  { file: 'screens/memory/MemoryScreen.tsx', prefix: 'memory.group.', values: ['pinned', 'user', 'feedback', 'project', 'reference'] }, // memory/model.ts groupEntries
-  { file: 'screens/new-session/Pickers.tsx', prefix: 'newSession.effort.', values: 'open' }, // 추론 강도 이름은 모델 목록이 준다
-  { file: 'screens/settings/model.ts', prefix: 'settings.', values: 'open' }, // K(rest) 키 만들기. 쓰는 키 목록은 PAGE_KEYS로 따로 본다
+  { file: 'screens/memory/MemoryScreen.tsx', prefix: 'memory.group.', values: ['pinned', ...TYPE_ORDER] }, // 고정 묶음 + memory/model.ts TYPE_ORDER
 ];
+
+/** 번역 키를 다른 모양으로 만드는 명시한 자리. 템플릿 글(`text`)이 그 파일에 있어야 한다(없으면 표가 낡았다). */
+const BUILT_SITES: { file: string; prefix: string; text: string; values: 'open' }[] = [
+  { file: 'screens/new-session/Pickers.tsx', prefix: 'newSession.effort.', text: '`newSession.effort.${effort}`', values: 'open' }, // effortLabel. 추론 강도 이름은 모델 목록이 준다
+  { file: 'screens/settings/model.ts', prefix: 'settings.', text: '`settings.${rest}`', values: 'open' }, // K(rest). 쓰는 키는 K('...') 호출 인자로 따로 본다
+];
+
+/** 키 만들기 함수. 인자로 준 리터럴이 `접두사 + 인자`인 번역 키다. */
+const KEY_BUILDERS: { fn: string; prefix: string }[] = [{ fn: 'K', prefix: 'settings.' }];
 
 describe('문구 사전과 코드', () => {
   const { ko, en } = dictionaries();
-  const namespaces = new Set(readdirSync(I18N).map((f) => f.match(/^(.+)\.ko\.json$/)?.[1]).filter((n): n is string => !!n));
 
   // 잡는 결함: 키 이름을 고치면서 코드 쪽을 못 고쳐, 화면에 'shell.foo.bar' 같은 키 이름이 그대로 뜬다.
-  it('has every literal t(...) key in both languages', () => {
+  it('has every literal key the code asks for, in both languages', () => {
     const called = new Set<string>();
     for (const f of sourceFiles()) {
-      for (const m of readFileSync(f, 'utf8').matchAll(/\bt\(\s*(['"`])([^'"`$]+)\1/g)) called.add(m[2]);
+      const text = readFileSync(f, 'utf8');
+      for (const m of text.matchAll(/\bt\(\s*(['"`])([^'"`$]+)\1/g)) called.add(m[2]);
+      for (const b of KEY_BUILDERS) {
+        for (const m of text.matchAll(new RegExp(`\\b${b.fn}\\(\\s*(['"])([^'"]+)\\1`, 'g'))) called.add(b.prefix + m[2]);
+      }
     }
     expect(called.size).toBeGreaterThan(100); // 탐색이 비면 아래 검사가 빈 말이 된다
     const missing = [...called].filter((k) => !(k in ko) || !(k in en)).sort();
     expect(missing).toEqual([]);
   });
 
-  // 잡는 결함: 템플릿으로 만든 키가 표에 없는 자리에서 새로 생기면(키 이름이 바뀌었거나 값이 추가되었을 때) 사전과 어긋난 채 지나간다.
-  // 표에 있는 자리가 코드에서 사라져도 표가 낡았다고 알린다.
-  it('lists every template key site in the dynamic table and nothing else', () => {
+  // 잡는 결함: 번역이 아닌 문자열(git.branch.${name} 같은 것)이 템플릿으로 생기면 표에 없다고 실패한다(잘못된 실패).
+  // 반대로 t(`...${}`) 번역 자리가 표에 없이 새로 생기거나, 표의 자리가 코드에서 사라져도 알린다.
+  it('lists every t(`...${}`) template site in the table and nothing else', () => {
     const found = new Set<string>();
     for (const f of sourceFiles()) {
       const file = relative(SRC, f);
-      const text = readFileSync(f, 'utf8');
-      for (const m of text.matchAll(/`([^`$]*)\$\{/g)) {
-        // data-probe={`...`}는 검사 이름이지 번역 키가 아니다.
-        if (/data-probe=\{\s*$/.test(text.slice(Math.max(0, m.index! - 40), m.index!))) continue;
-        const head = m[1];
-        const ns = head.split('.')[0];
-        if (head.includes('.') && namespaces.has(ns)) found.add(`${file}|${head}`);
-      }
+      for (const m of readFileSync(f, 'utf8').matchAll(/\bt\(\s*`([^`$]*)\$\{/g)) found.add(`${file}|${m[1]}`);
     }
-    const listed = new Set(DYNAMIC.map((d) => `${d.file}|${d.prefix}`));
+    const listed = new Set(T_SITES.map((d) => `${d.file}|${d.prefix}`));
     expect([...found].filter((x) => !listed.has(x)).sort()).toEqual([]);
     expect([...listed].filter((x) => !found.has(x)).sort()).toEqual([]);
+    const builtMissing = BUILT_SITES.filter((b) => !readFileSync(join(SRC, b.file), 'utf8').includes(b.text)).map((b) => b.file);
+    expect(builtMissing).toEqual([]);
   });
 
   // 잡는 결함: 동적 키 접두사에 키가 하나도 없거나, 쓸 수 있는 값 가운데 사전에 없는 것이 있어 그 자리에서 키 이름이 뜬다.
   it('has every value a template key site can produce, in both languages', () => {
     const missing: string[] = [];
-    // 설정 검색이 K('...')로 만든 키 목록(PAGE_KEYS)도 같은 사전에 있어야 한다.
-    for (const key of Object.values(PAGE_KEYS).flat()) {
-      if (!(key in ko)) missing.push(`ko ${key} (PAGE_KEYS)`);
-      if (!(key in en)) missing.push(`en ${key} (PAGE_KEYS)`);
-    }
-    for (const d of DYNAMIC) {
-      const keys = [...Object.keys(ko)].filter((k) => k.startsWith(d.prefix));
+    for (const d of [...T_SITES, ...BUILT_SITES]) {
+      const keys = Object.keys(ko).filter((k) => k.startsWith(d.prefix));
       if (keys.length === 0) missing.push(`${d.file} ${d.prefix}* (접두사 키 없음)`);
       if (d.values === 'open') continue;
       for (const v of d.values) {
@@ -147,7 +150,7 @@ describe('문구 사전과 코드', () => {
       .join('\n');
     const quoted = new Set([...text.matchAll(/(['"`])([A-Za-z0-9_.\-]+)\1/g)].map((m) => m[2]));
     // 'git.step.${x}'처럼 접두사로 부르는 키는 접두사가 살아 있으면 쓰인 것으로 본다.
-    const prefixes = DYNAMIC.map((d) => d.prefix);
+    const prefixes = [...T_SITES, ...BUILT_SITES].map((d) => d.prefix);
     const unused = Object.keys(ko).filter((k) => !quoted.has(k) && !prefixes.some((p) => k.startsWith(p))).sort();
     expect(unused).toEqual([]);
   });

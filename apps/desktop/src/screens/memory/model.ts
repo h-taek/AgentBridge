@@ -8,7 +8,8 @@ export interface MemoryGroup {
   entries: MemoryEntry[];
 }
 
-const TYPE_ORDER: MemoryType[] = ['user', 'feedback', 'project', 'reference'];
+/** 유형 묶음 순서. 문구 시험(memory.group.*)이 이 목록을 그대로 가져다 쓴다. */
+export const TYPE_ORDER: MemoryType[] = ['user', 'feedback', 'project', 'reference'];
 
 /** 목록 제목은 기억 이름에서 하이픈을 공백으로 바꾼 것이다(목업 08). */
 export function titleOf(name: string): string {

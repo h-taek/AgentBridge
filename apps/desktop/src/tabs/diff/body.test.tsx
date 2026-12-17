@@ -10,8 +10,6 @@ const m = vi.hoisted(() => ({
   request: vi.fn(),
   toast: vi.fn(),
   popover: null as null | (() => unknown),
-  menu: null as null | { items: { id: string; checked?: boolean }[]; opts: { highlight?: string } },
-  menuPick: Promise.resolve(null) as Promise<string | null>,
   gitListeners: new Set<(cwd: string) => void>(),
   listeners: new Set<(c: unknown) => void>(),
   state: { workspaces: [] as unknown[], sessions: {} as Record<string, unknown[]> },
@@ -25,16 +23,10 @@ vi.mock('../../core/client', () => ({
   onWorkspaces: () => () => undefined,
   setWorkspaces: async () => ({ workspaces: [] }),
 }));
-vi.mock('../../overlays', () => ({
+// 메뉴와 오버레이 틀은 진짜를 쓴다(메모 세션 고르기의 키보드 동작을 본다). 알림만 가짜다.
+vi.mock('../../overlays', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../overlays')>()),
   toast: m.toast,
-  openMenu: (_anchor: DOMRect, items: { id: string; checked?: boolean }[], opts: { highlight?: string }) => {
-    m.menu = { items, opts };
-    return m.menuPick;
-  },
-  openPopover: (_anchor: DOMRect, render: () => unknown) => {
-    m.popover = render;
-    return () => undefined;
-  },
 }));
 vi.mock('../../panels/git/api', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../panels/git/api')>()),
@@ -54,7 +46,13 @@ vi.mock('../../state/store', () => ({
   errorText: (e: unknown) => (e instanceof Error ? e.message : String(e)),
 }));
 
+import { overlayState } from '../../overlays';
 const { DiffBody } = await import('./Body');
+const { OverlayHost } = await import('../../overlays/host');
+/** 오버레이가 그려지는 자리. 메뉴는 열려 있을 때만 있다. */
+let overlayLayer: HTMLDivElement;
+let stopOverlays: () => void;
+const overlayMenu = () => [...overlayLayer.querySelectorAll<HTMLElement>('.mn .it')].map((el) => ({ id: el.dataset.id!, textContent: el.textContent }));
 
 const WS = '/ws';
 const TAB = 'diff-1';
@@ -100,18 +98,22 @@ const type = (el: HTMLTextAreaElement, text: string) => {
 const WORKTREE: DiffSource = { source: 'worktree', cwd: WS, path: 'a.ts' };
 
 beforeEach(() => {
+  overlayLayer = document.createElement('div');
+  document.body.append(overlayLayer);
+  stopOverlays = render(() => <OverlayHost />, overlayLayer);
   m.invoke.mockReset();
   m.request.mockReset();
   m.toast.mockReset();
   m.listeners.clear();
   m.gitListeners.clear();
   m.popover = null;
-  m.menu = null;
-  m.menuPick = Promise.resolve(null);
   m.state.sessions = { [WS]: [session(true)] };
 });
 
 afterEach(() => {
+  // 앞 시험이 연 메뉴를 닫아 둔다(오버레이 상태는 모듈에 하나라 다음 시험으로 넘어가면 안 된다).
+  overlayState.menu()?.resolve(null);
+  stopOverlays();
   dispose?.();
   dispose = null;
   document.body.innerHTML = '';
@@ -256,22 +258,30 @@ describe('diff 탭 몸체', () => {
     await settle();
     click(host.querySelector('[data-probe="diff.note.session"]')!);
     await settle();
-    expect(m.menu!.items.map((i) => i.id)).toEqual(['s1', 's2']);
+    expect(overlayMenu().map((i) => i.id)).toEqual(['s1', 's2']);
+    expect(overlayMenu()[1].textContent).toContain('old');
   });
 
-  // 잡는 결함: 메모 세션 고르기가 키보드로 안 고르여서(공용 메뉴가 아닌 단추 목록), 고른 세션이 보내는 자리에 반영되지 않는다.
-  it('메모 세션 고르기는 공용 메뉴로 열고, 고른 세션으로 보낸다', async () => {
+  // 잡는 결함: 메모 세션 고르기가 클릭만 받는 칸이라 Tab으로 못 가고 Enter로 못 열며, 닫은 뒤 초점이 그 칸으로 안 돌아온다.
+  // 고른 세션이 보내는 자리에 그대로 반영돼야 한다.
+  it('메모 세션 고르기: Tab으로 닿는 단추, Enter로 열고, 방향키로 고르면 그 세션으로 보내며, 닫으면 그 단추로 초점이 돌아온다', async () => {
     m.invoke.mockResolvedValueOnce({ root: WS, old: 'a\nb\n', new: 'a\nB\n' });
     m.state.sessions = { [WS]: [session(true), { ...session(false), sessionId: 's2', title: 'old' }] };
-    m.menuPick = Promise.resolve('s2');
     const { host } = mount(WORKTREE);
     await settle();
     click(host.querySelector('.dt-line.dt-add')!.querySelectorAll('b')[1]);
     await settle();
-    click(host.querySelector('[data-probe="diff.note.session"]')!);
+    const pick = host.querySelector<HTMLElement>('[data-probe="diff.note.session"]')!;
+    expect(pick.tagName).toBe('BUTTON');
+    pick.focus();
+    pick.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
     await settle();
-    expect(m.menu!.opts.highlight).toBe('s1');
-    expect(m.menu!.items.find((i) => i.id === 's1')?.checked).toBe(true);
+    expect(overlayMenu().map((i) => i.id)).toEqual(['s1', 's2']);
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    await settle();
+    expect(overlayLayer.querySelector('.mn')).toBeNull();
+    expect(document.activeElement).toBe(pick);
     type(host.querySelector<HTMLTextAreaElement>('[data-probe="diff.note.textarea"]')!, '메모');
     click(host.querySelector<HTMLButtonElement>('[data-probe="diff.note.send"]')!);
     await settle();
