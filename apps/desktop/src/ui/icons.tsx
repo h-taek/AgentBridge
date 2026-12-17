@@ -71,6 +71,18 @@ const PATHS: Record<string, JSX.Element> = {
     </>
   ),
   x: <path d="M7 7l10 10M17 7L7 17" />,
+  phone: (
+    <>
+      <rect x="7" y="3" width="10" height="18" rx="2" />
+      <path d="M11 18h2" />
+    </>
+  ),
+  power: (
+    <>
+      <path d="M12 3v8" />
+      <path d="M6.4 7.5a7 7 0 1 0 11.2 0" />
+    </>
+  ),
   pin: (
     <>
       <path d="M9 4h6l-1 6 3 3H7l3-3z" />

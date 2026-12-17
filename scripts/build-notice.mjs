@@ -13,6 +13,8 @@
 // apps/desktop/src-tauri/resources/NOTICE(데스크톱 앱 묶음용, `--desktop`). 먼저 데스크톱 Cargo 의존을 내려받아(`cargo fetch --locked`) 둔다:
 //   1. agentbridge 실행 파일의 Rust 크레이트(위 1)와 데스크톱 앱(apps/desktop/src-tauri)에 링크되는 Rust 크레이트. 같은 이름·버전은 한 번만 싣는다.
 //   2. 데스크톱 프런트 번들(vite 빌드)에 실제로 들어간 npm 패키지. vite 빌드의 모듈 그래프에서 읽는다.
+//   3. 데스크톱 앱 소스에 옮겨 담은 코드(PORTED): serve-sim 0.1.47(Apache-2.0)의 iOS 시뮬레이터 화면 받기·전원 단추. 옮긴 소스 파일 머리에도
+//      같은 출처를 적는다. 라이선스 원문은 Rust 크레이트 절의 Apache-2.0 전문(같은 원문)을 가져다 싣는다.
 //
 // 라이선스 파일이 없는 패키지는 license 식과 저장소 주소만 적고 표준 오류에 목록을 낸다.
 // 같은 원문(Apache-2.0 전문 등)은 문서마다 처음 나온 자리에만 싣고 나머지는 그 자리를 가리킨다.
@@ -33,6 +35,44 @@ const desktop = join(repo, 'apps/desktop');
 const desktopOut = join(desktop, 'src-tauri/resources/NOTICE');
 
 const LICENSE_FILE = /^(licen[sc]e|copying|notice|unlicense)/i;
+
+/**
+ * 앱 소스에 옮겨 담은 외부 코드. 번들되는 패키지가 아니라 우리 소스에 들어온 것이라 cargo·npm 그래프에 나오지 않아 여기에 적는다.
+ * `src`는 옮긴 위치다(소스 머리의 고지와 같은 내용).
+ */
+const PORTED = [
+  {
+    name: 'serve-sim',
+    version: '0.1.47',
+    license: 'Apache-2.0',
+    repository: 'https://github.com/EvanBacon/serve-sim',
+    holder: 'Evan Bacon',
+    note: [
+      'Modified: ported to Rust (objc2) and adapted for the AgentBridge desktop app (Mobile tab).',
+      'Ported parts: Sources/SimNative/FrameCapture.swift, SimFrameworks.swift, Xcode.swift, VideoEncoder.swift and the lock button of',
+      'HIDInjector.swift; Sources/SimNativeSupport/FramebufferSurfaceSelector.swift, DeviceDisplaySizes.swift.',
+      'Located in apps/desktop/src-tauri/src/mobile/ios_capture.rs and ios_power.rs.',
+    ],
+    /** 라이선스 식에 맞는 전문을 찾을 표식. */
+    licenseMarker: /Apache License\s+Version 2\.0, January 2004/,
+  },
+];
+
+/** 옮겨 담은 코드의 고지 항목. Apache-2.0 전문은 같은 문서의 Rust 크레이트 항목에서 가져온다(없으면 패키징을 멈춘다). */
+function portedEntries(rustList) {
+  return PORTED.map((p) => {
+    const text = rustList.flatMap((e) => e.files).find((f) => p.licenseMarker.test(f.text))?.text;
+    if (!text) throw new Error(`build-notice: ${p.name}의 ${p.license} 전문을 크레이트 항목에서 찾지 못했다`);
+    return {
+      name: p.name,
+      version: p.version,
+      license: p.license,
+      repository: p.repository,
+      note: [`Copyright (c) ${p.holder}`, ...p.note],
+      files: [{ name: 'LICENSE (Apache License 2.0)', text }],
+    };
+  });
+}
 
 /** 폴더 안의 라이선스 파일(LICENSE*·LICENCE*·COPYING*·NOTICE*·UNLICENSE*)과 매니페스트가 가리킨 파일. */
 function licenseFiles(dir, declared) {
@@ -168,6 +208,7 @@ function makeRenderer() {
   return function render(e) {
     const lines = [THIN, `${e.name} ${e.version}`, `License: ${e.license}`];
     if (e.repository) lines.push(`Source: ${e.repository}`);
+    if (e.note) lines.push(...e.note);
     if (e.files.length === 0) lines.push('(No license file is shipped with this package.)');
     for (const f of e.files) {
       const hash = createHash('sha256').update(f.text).digest('hex');
@@ -193,8 +234,14 @@ function requireEntries(pairs) {
 }
 
 /** 제목·소개·두 절(Rust 크레이트, npm 패키지)로 문서 하나를 만든다. */
-function compose({ title, product, rustTitle, npmTitle, rust, npm }) {
+function compose({ title, product, rustTitle, npmTitle, rust, npm, portedTitle, ported = [] }) {
   const render = makeRenderer();
+  // 같은 원문은 처음 나온 자리에만 싣는다 — 절 순서대로 그려야 Apache-2.0 전문이 크레이트 절에 먼저 실린다.
+  const rustText = rust.map(render).join('\n\n');
+  const npmText = npm.map(render).join('\n\n');
+  const portedTail = ported.length
+    ? ['', RULE, `3. ${portedTitle} (${ported.length})`, RULE, '', ported.map(render).join('\n\n'), '']
+    : [];
   return [
     `${title} - Third-Party Notices`,
     '',
@@ -203,19 +250,21 @@ function compose({ title, product, rustTitle, npmTitle, rust, npm }) {
     '',
     `1. ${rustTitle} (${rust.length})`,
     `2. ${npmTitle} (${npm.length})`,
+    ...(ported.length ? [`3. ${portedTitle} (${ported.length})`] : []),
     '',
     RULE,
     `1. ${rustTitle} (${rust.length})`,
     RULE,
     '',
-    rust.map(render).join('\n\n'),
+    rustText,
     '',
     RULE,
     `2. ${npmTitle} (${npm.length})`,
     RULE,
     '',
-    npm.map(render).join('\n\n'),
+    npmText,
     '',
+    ...portedTail,
   ].join('\n');
 }
 
@@ -275,6 +324,8 @@ if (wantDesktop) {
       npmTitle: 'npm packages bundled into the desktop app front end',
       rust: desktopRust,
       npm: desktopNpm,
+      portedTitle: 'Third-party code ported into the desktop app source',
+      ported: portedEntries(desktopRust),
     }),
   );
   reportMissing(desktopRust, 'crate');

@@ -1,17 +1,374 @@
-//! `mobile_*` 명령. 빈 틀이다(뒤 배치가 채운다). `lib.rs`는 고치지 않고 이 모듈의 `handler`·`init`·`on_exit`만 채운다.
+//! `mobile_*` 명령(spec/02 6.3절, 계획 D10): iOS 시뮬레이터 · Android 에뮬레이터 화면을 모바일 탭에 보낸다. `lib.rs`는 고치지 않고 이
+//! 모듈의 `handler`·`init`·`on_exit`만 채운다.
+//!
+//! - iOS: serve-sim의 화면 받기를 Rust로 옮긴 것(`ios_capture`)이 IOSurface를 JPEG로 줄여 보낸다. 기기 찾기·켜기·끄기·홈은 `xcrun simctl`,
+//!   전원은 SimulatorKit HID(`ios_power`)다.
+//! - Android: `adb`로 기기를 찾고 scrcpy 서버(v2.4)를 올려 H.264를 받는다. 웹뷰가 `VideoDecoder`로 푼다. 서버 파일은 처음 쓸 때 받는다.
+//! - SDK·런타임이 없으면 기기 목록이 '설치 필요' 사유(`PlatformStatus.reason`)를 돌려준다. 대신 설치하지 않는다.
+//! - AgentBridge는 화면 탭·입력 명령을 두지 않는다(spec/02 6.3). 에이전트가 `xcrun simctl`·`adb`로 조작한다.
+//!
+//! 스트림은 탭 하나에 하나다. `mobile_stream_start`가 바이너리 채널을 받아 `stream.rs`의 메시지 규격으로 흘리고, `mobile_stream_stop`이나
+//! 같은 탭의 새 시작, 앱 종료가 멈춘다.
 
-use tauri::{AppHandle, Runtime, ipc::Invoke};
+mod adb;
+#[cfg(target_os = "macos")]
+mod ios_capture;
+#[cfg(target_os = "macos")]
+mod ios_power;
+mod process;
+mod scrcpy;
+mod simctl;
+mod stream;
+mod types;
 
-use crate::error::AppResult;
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
-pub fn handler<R: Runtime>() -> impl Fn(Invoke<R>) -> bool + Send + Sync + 'static {
-    tauri::generate_handler![]
+use tauri::ipc::{Channel, Invoke, InvokeResponseBody};
+use tauri::{AppHandle, Manager, Runtime, State};
+use tokio::sync::watch;
+
+use crate::error::{AppError, AppResult, IO, NOT_FOUND, TIMEOUT, TOOL_MISSING, UNAVAILABLE};
+use stream::Sink;
+use types::{
+    DeviceList, DeviceRef, Platform, PlatformStatus, REASON_SDK_MISSING, REASON_XCODE_MISSING,
+};
+
+/// 목록을 못 읽은 사유(도구는 있는데 실패).
+const REASON_ERROR: &str = "error";
+
+struct Running {
+    generation: u64,
+    stop: watch::Sender<bool>,
 }
 
-/// 앱을 만들 때 한 번 부른다. 관리 상태·백그라운드 작업을 여기서 연다.
-pub fn init<R: Runtime>(_app: &AppHandle<R>) -> AppResult<()> {
+#[derive(Default)]
+pub struct Mobile {
+    streams: Arc<Mutex<HashMap<String, Running>>>,
+    generation: AtomicU64,
+    booting: adb::Booting,
+    /// scrcpy 서버 파일을 둘 앱 저장소 폴더.
+    data_root: std::sync::OnceLock<std::path::PathBuf>,
+}
+
+impl Mobile {
+    fn stop(&self, tab_id: &str) {
+        if let Some(running) = self.streams.lock().unwrap().remove(tab_id) {
+            let _ = running.stop.send(true);
+        }
+    }
+}
+
+pub fn handler<R: Runtime>() -> impl Fn(Invoke<R>) -> bool + Send + Sync + 'static {
+    tauri::generate_handler![
+        mobile_devices,
+        mobile_boot,
+        mobile_restart,
+        mobile_home,
+        mobile_power,
+        mobile_stream_start,
+        mobile_stream_stop,
+    ]
+}
+
+/// 앱을 만들 때 한 번 부른다. 스트림 관리 상태를 둔다.
+pub fn init<R: Runtime>(app: &AppHandle<R>) -> AppResult<()> {
+    let data_dir = app
+        .path()
+        .data_dir()
+        .map_err(|e| AppError::new(IO, e.to_string()))?;
+    let mobile = Mobile::default();
+    let _ = mobile
+        .data_root
+        .set(crate::app_store::default_root(&data_dir));
+    app.manage(mobile);
     Ok(())
 }
 
-/// 앱이 끝날 때 한 번 부른다.
-pub fn on_exit<R: Runtime>(_app: &AppHandle<R>) {}
+/// 앱이 끝날 때 한 번 부른다. 도는 스트림을 모두 멈춘다.
+pub fn on_exit<R: Runtime>(app: &AppHandle<R>) {
+    if let Some(mobile) = app.try_state::<Mobile>() {
+        let ids: Vec<String> = mobile.streams.lock().unwrap().keys().cloned().collect();
+        for id in ids {
+            mobile.stop(&id);
+        }
+    }
+}
+
+struct ChannelSink(Channel<InvokeResponseBody>);
+
+impl Sink for ChannelSink {
+    fn send(&self, bytes: Vec<u8>) -> bool {
+        self.0.send(InvokeResponseBody::Raw(bytes)).is_ok()
+    }
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// 기기 목록과 단추
+
+#[cfg(target_os = "macos")]
+async fn ios_status() -> PlatformStatus {
+    match simctl::list().await {
+        Ok(devices) => PlatformStatus::ok(devices),
+        Err(e) if e.kind == TOOL_MISSING => PlatformStatus::unavailable(REASON_XCODE_MISSING),
+        Err(e) => {
+            tracing::warn!("시뮬레이터 목록을 읽지 못했다: {e}");
+            PlatformStatus::unavailable(REASON_ERROR)
+        }
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+async fn ios_status() -> PlatformStatus {
+    PlatformStatus::unavailable(types::REASON_NOT_MACOS)
+}
+
+async fn android_status(mobile: &Mobile) -> PlatformStatus {
+    let Some(sdk) = adb::find_sdk().await else {
+        return PlatformStatus::unavailable(REASON_SDK_MISSING);
+    };
+    match adb::list(&sdk, &mobile.booting).await {
+        Ok(devices) => PlatformStatus::ok(devices),
+        Err(e) => {
+            tracing::warn!("Android 기기 목록을 읽지 못했다: {e}");
+            PlatformStatus::unavailable(REASON_ERROR)
+        }
+    }
+}
+
+/// iOS · Android 기기 목록. 플랫폼마다 '쓸 수 있는지'와 못 쓸 때의 사유를 함께 준다.
+#[tauri::command]
+async fn mobile_devices(state: State<'_, Mobile>) -> AppResult<DeviceList> {
+    let (ios, android) = tokio::join!(ios_status(), android_status(&state));
+    Ok(DeviceList { ios, android })
+}
+
+async fn require_sdk() -> AppResult<adb::Sdk> {
+    adb::find_sdk()
+        .await
+        .ok_or_else(|| AppError::tool_missing("adb"))
+}
+
+async fn running_serial(sdk: &adb::Sdk, device: &DeviceRef) -> AppResult<String> {
+    adb::resolve_serial(sdk, &device.id, device.name.as_deref())
+        .await?
+        .ok_or_else(|| AppError::new(UNAVAILABLE, "기기가 켜져 있지 않다"))
+}
+
+/// 꺼진 기기를 켠다. 켜는 데 시간이 걸리므로 켜기를 시작시킨 데서 돌아오고, 켜졌는지는 기기 목록의 상태로 본다.
+#[tauri::command]
+async fn mobile_boot(state: State<'_, Mobile>, device: DeviceRef) -> AppResult<()> {
+    match device.platform {
+        Platform::Ios => ios_only(simctl::boot(&device.id)).await,
+        Platform::Android => {
+            let sdk = require_sdk().await?;
+            if adb::resolve_serial(&sdk, &device.id, device.name.as_deref())
+                .await?
+                .is_some()
+            {
+                return Ok(());
+            }
+            adb::boot_avd(&sdk, &device.id, &state.booting).await
+        }
+    }
+}
+
+#[tauri::command]
+async fn mobile_restart(device: DeviceRef) -> AppResult<()> {
+    match device.platform {
+        Platform::Ios => ios_only(simctl::restart(&device.id)).await,
+        Platform::Android => {
+            let sdk = require_sdk().await?;
+            adb::reboot(&sdk, &running_serial(&sdk, &device).await?).await
+        }
+    }
+}
+
+#[tauri::command]
+async fn mobile_home(device: DeviceRef) -> AppResult<()> {
+    match device.platform {
+        Platform::Ios => ios_only(simctl::home(&device.id)).await,
+        Platform::Android => {
+            let sdk = require_sdk().await?;
+            adb::keyevent(&sdk, &running_serial(&sdk, &device).await?, adb::KEY_HOME).await
+        }
+    }
+}
+
+#[tauri::command]
+async fn mobile_power(device: DeviceRef) -> AppResult<()> {
+    match device.platform {
+        Platform::Ios => power_ios(device.id).await,
+        Platform::Android => {
+            let sdk = require_sdk().await?;
+            adb::keyevent(&sdk, &running_serial(&sdk, &device).await?, adb::KEY_POWER).await
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
+async fn power_ios(udid: String) -> AppResult<()> {
+    tokio::task::spawn_blocking(move || ios_power::press_power(&udid))
+        .await
+        .map_err(|e| AppError::new(IO, e.to_string()))?
+        .map_err(|e| AppError::new(IO, e))
+}
+
+#[cfg(not(target_os = "macos"))]
+async fn power_ios(_udid: String) -> AppResult<()> {
+    Err(AppError::new(
+        UNAVAILABLE,
+        "iOS 시뮬레이터는 macOS에서만 쓴다",
+    ))
+}
+
+/// iOS 명령은 macOS에서만 한다.
+async fn ios_only(work: impl std::future::Future<Output = AppResult<()>>) -> AppResult<()> {
+    if cfg!(target_os = "macos") {
+        work.await
+    } else {
+        Err(AppError::new(
+            UNAVAILABLE,
+            "iOS 시뮬레이터는 macOS에서만 쓴다",
+        ))
+    }
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// 스트림
+
+/// 스트림을 시작한다. 바로 돌아오고, 진행과 실패는 채널의 상태 메시지로 간다. 같은 탭의 앞 스트림은 먼저 멈춘다.
+#[tauri::command]
+async fn mobile_stream_start(
+    state: State<'_, Mobile>,
+    tab_id: String,
+    device: DeviceRef,
+    channel: Channel<InvokeResponseBody>,
+) -> AppResult<()> {
+    state.stop(&tab_id);
+    let generation = state.generation.fetch_add(1, Ordering::SeqCst) + 1;
+    let (stop_tx, mut stop_rx) = watch::channel(false);
+    state.streams.lock().unwrap().insert(
+        tab_id.clone(),
+        Running {
+            generation,
+            stop: stop_tx,
+        },
+    );
+    let data_root = state.data_root.get().cloned().unwrap_or_default();
+    let sink: Arc<dyn Sink> = Arc::new(ChannelSink(channel));
+    let table = Handle(state.streams.clone());
+    tauri::async_runtime::spawn(async move {
+        sink.send(stream::status("connecting", None, None));
+        let result = connect(&device, &data_root, sink.clone(), &mut stop_rx).await;
+        let stopped = *stop_rx.borrow();
+        match result {
+            Ok(()) if !stopped => {
+                sink.send(stream::status("ended", None, None));
+            }
+            Ok(()) => {}
+            Err(e) => {
+                sink.send(stream::status("error", Some(&e.kind), Some(&e.message)));
+            }
+        }
+        table.forget(&tab_id, generation);
+    });
+    Ok(())
+}
+
+#[tauri::command]
+async fn mobile_stream_stop(state: State<'_, Mobile>, tab_id: String) -> AppResult<()> {
+    state.stop(&tab_id);
+    Ok(())
+}
+
+/// 끝난 스트림을 목록에서 뺀다(그사이 같은 탭에 새 스트림이 들어왔으면 그대로 둔다).
+struct Handle(Arc<Mutex<HashMap<String, Running>>>);
+
+impl Handle {
+    fn forget(&self, tab_id: &str, generation: u64) {
+        let mut streams = self.0.lock().unwrap();
+        if streams
+            .get(tab_id)
+            .is_some_and(|r| r.generation == generation)
+        {
+            streams.remove(tab_id);
+        }
+    }
+}
+
+async fn connect(
+    device: &DeviceRef,
+    data_root: &std::path::Path,
+    sink: Arc<dyn Sink>,
+    stop: &mut watch::Receiver<bool>,
+) -> AppResult<()> {
+    match device.platform {
+        Platform::Ios => stream::run_ios(&device.id, sink, stop).await,
+        Platform::Android => {
+            let sdk = require_sdk().await?;
+            let Some(serial) =
+                adb::resolve_serial(&sdk, &device.id, device.name.as_deref()).await?
+            else {
+                return Err(AppError::new(NOT_FOUND, "기기가 켜져 있지 않다"));
+            };
+            wait_boot_completed(&sdk, &serial, stop).await?;
+            sink.send(stream::status("downloading", None, None));
+            let jar = scrcpy::ensure_jar(data_root.to_path_buf()).await?;
+            sink.send(stream::status("connecting", None, None));
+            stream::run_android(&sdk.adb, &serial, &jar, sink.as_ref(), stop).await
+        }
+    }
+}
+
+/// 에뮬레이터가 부팅을 마칠 때까지 기다린다(adb에는 보이지만 아직 화면 서버를 못 올리는 때가 있다). 60초 시한.
+async fn wait_boot_completed(
+    sdk: &adb::Sdk,
+    serial: &str,
+    stop: &mut watch::Receiver<bool>,
+) -> AppResult<()> {
+    for _ in 0..60 {
+        if *stop.borrow() {
+            return Ok(());
+        }
+        let out = process::run(
+            &sdk.adb,
+            &["-s", serial, "shell", "getprop", "sys.boot_completed"],
+            process::SHORT,
+        )
+        .await?;
+        if out.stdout.trim() == "1" {
+            return Ok(());
+        }
+        tokio::select! {
+            _ = stop.changed() => return Ok(()),
+            () = tokio::time::sleep(Duration::from_secs(1)) => {}
+        }
+    }
+    Err(AppError::new(TIMEOUT, "기기가 부팅을 마치지 않았다"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // 잡는 결함: 같은 탭이 새 스트림을 시작했는데 앞 스트림의 끝 정리가 새 스트림을 표에서 지워 멈출 수 없게 된다.
+    #[test]
+    fn a_finished_stream_does_not_forget_its_replacement() {
+        let table: Arc<Mutex<HashMap<String, Running>>> = Arc::default();
+        let (tx, _rx) = watch::channel(false);
+        table.lock().unwrap().insert(
+            "tab".into(),
+            Running {
+                generation: 2,
+                stop: tx,
+            },
+        );
+        Handle(table.clone()).forget("tab", 1);
+        assert!(table.lock().unwrap().contains_key("tab"));
+        Handle(table.clone()).forget("tab", 2);
+        assert!(!table.lock().unwrap().contains_key("tab"));
+    }
+}

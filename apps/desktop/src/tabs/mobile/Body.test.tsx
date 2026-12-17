@@ -1,0 +1,117 @@
+// 모바일 탭 몸체: 켜진 기기가 없을 때의 안내, 켜진 첫 기기 자동 연결, 머리 줄 단추, 꺼진 기기 고르면 켜기. 백엔드·store·메뉴는 가짜다.
+import { render } from 'solid-js/web';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { t } from '../../i18n';
+import type { DeviceList } from './model';
+
+const m = vi.hoisted(() => ({
+  devices: vi.fn(),
+  boot: vi.fn(),
+  home: vi.fn(),
+  startStream: vi.fn(),
+  stop: vi.fn(),
+  setTabData: vi.fn(),
+  openMenu: vi.fn(),
+  toast: vi.fn(),
+}));
+
+vi.mock('./api', () => ({
+  devices: m.devices,
+  boot: m.boot,
+  home: m.home,
+  restart: vi.fn(),
+  power: vi.fn(),
+  startStream: m.startStream,
+}));
+vi.mock('./render', () => ({
+  FrameRenderer: class {
+    jpeg() {}
+    h264Config() {}
+    h264Frame() {}
+    dispose() {}
+  },
+  hasWebCodecs: () => true,
+}));
+vi.mock('../../state/store', () => ({
+  errorText: (e: unknown) => (e instanceof Error ? e.message : String(e)),
+  setTabData: m.setTabData,
+}));
+vi.mock('../../overlays', () => ({ openMenu: m.openMenu, toast: m.toast }));
+
+const { MobileBody } = await import('./Body');
+
+const empty = { available: true, reason: null, devices: [] };
+const flush = async () => {
+  for (let i = 0; i < 5; i++) await new Promise((r) => setTimeout(r, 0));
+};
+const probe = (host: HTMLElement, name: string) => host.querySelector<HTMLElement>(`[data-probe="${name}"]`);
+
+let host: HTMLDivElement;
+let dispose: () => void;
+const mount = (data: { path: string; device?: { platform: 'ios' | 'android'; id: string; name?: string } }) => {
+  const tab = { id: 'mobile:/ws', kind: 'mobile', title: '모바일', data };
+  dispose = render(() => <MobileBody tab={tab} visible={true} focused={true} />, host);
+};
+
+beforeEach(() => {
+  host = document.createElement('div');
+  document.body.append(host);
+  for (const fn of Object.values(m)) fn.mockReset();
+  m.startStream.mockReturnValue({ stop: m.stop });
+  m.boot.mockResolvedValue(undefined);
+  m.home.mockResolvedValue(undefined);
+});
+afterEach(() => {
+  dispose?.();
+  host.remove();
+});
+
+const withDevices = (ios: DeviceList['ios']['devices']): DeviceList => ({ ios: { ...empty, devices: ios }, android: { ...empty } });
+
+describe('MobileBody', () => {
+  // 잡는 결함: 켜진 기기가 없는데 화면을 요청하거나, 안내 없이 빈 칸이 된다. 단추는 눌러도 갈 데가 없으니 막혀 있어야 한다.
+  it('shows the no-device guidance and keeps the buttons off when nothing is booted', async () => {
+    m.devices.mockResolvedValue(withDevices([{ id: 'U1', name: 'iPhone 17', state: 'shutdown' }]));
+    mount({ path: '/ws' });
+    await flush();
+    expect(probe(host, 'mobile.state')?.textContent).toContain(t('mobile.state.none'));
+    expect(probe(host, 'mobile.device')?.textContent).toContain(t('mobile.noDevice'));
+    expect(m.startStream).not.toHaveBeenCalled();
+    for (const name of ['mobile.restart', 'mobile.home', 'mobile.power']) expect(probe(host, name)).toHaveProperty('disabled', true);
+  });
+
+  // 잡는 결함: 켜진 기기가 있어도 탭이 기기를 안 붙이거나, 붙인 기기를 탭 상태에 저장하지 않아 다시 열면 다른 기기가 된다.
+  it('attaches the first booted device, saves it in the tab, and starts its stream', async () => {
+    m.devices.mockResolvedValue(withDevices([{ id: 'U1', name: 'iPhone 18 Pro', state: 'booted' }]));
+    mount({ path: '/ws' });
+    await flush();
+    expect(m.setTabData).toHaveBeenCalledWith('mobile:/ws', { path: '/ws', device: { platform: 'ios', id: 'U1', name: 'iPhone 18 Pro' } });
+  });
+
+  // 잡는 결함: 고른 기기가 켜져 있는데 스트림이 안 열리고, 홈 단추가 그 기기가 아닌 곳으로 가거나 실패를 삼킨다.
+  it('streams the chosen booted device; the Home button targets it and reports a failure', async () => {
+    m.devices.mockResolvedValue(withDevices([{ id: 'U1', name: 'iPhone 18 Pro', state: 'booted' }]));
+    m.home.mockRejectedValue(new Error('boom'));
+    mount({ path: '/ws', device: { platform: 'ios', id: 'U1', name: 'iPhone 18 Pro' } });
+    await flush();
+    expect(m.startStream).toHaveBeenCalledTimes(1);
+    expect(m.startStream.mock.calls[0][1]).toEqual({ platform: 'ios', id: 'U1', name: 'iPhone 18 Pro' });
+    probe(host, 'mobile.home')!.click();
+    await flush();
+    expect(m.home).toHaveBeenCalledWith({ platform: 'ios', id: 'U1', name: 'iPhone 18 Pro' });
+    expect(m.toast).toHaveBeenCalledWith(expect.objectContaining({ kind: 'error' }));
+  });
+
+  // 잡는 결함: 메뉴에서 꺼진 기기를 골랐는데 켜지지 않거나, 고른 기기를 탭에 저장하지 않는다.
+  it('boots a powered-off device picked from the device menu', async () => {
+    m.devices.mockResolvedValue(withDevices([{ id: 'U2', name: 'iPad', state: 'shutdown' }]));
+    m.openMenu.mockResolvedValue('ios|U2');
+    mount({ path: '/ws' });
+    await flush();
+    probe(host, 'mobile.device')!.click();
+    await flush();
+    expect(m.openMenu.mock.calls[0][2]).toMatchObject({ probe: 'mobile-device' });
+    expect(m.boot).toHaveBeenCalledWith({ platform: 'ios', id: 'U2', name: 'iPad' });
+    expect(m.setTabData).toHaveBeenCalledWith('mobile:/ws', { path: '/ws', device: { platform: 'ios', id: 'U2', name: 'iPad' } });
+  });
+});
