@@ -10,6 +10,7 @@ import {
   fileCandidates,
   pageWidth,
   placePanel,
+  registeredPath,
   webCandidates,
 } from './viewerModel';
 
@@ -97,3 +98,14 @@ function navStepAt(urls: string[]): NavState {
   for (const url of urls) s = navStep(s, { k: 'at', url, full: true }).s;
   return s;
 }
+
+describe('registeredPath', () => {
+  // 잡는 결함: 실제 뿌리와 이름만 앞부분이 같은 폴더(`/real/repo2`)까지 등록 뿌리 아래로 바꾸거나, 실제 뿌리 밖을 가리키는 파일을 억지로 뿌리 아래로 옮긴다.
+  it('maps only paths under the real root back to the registered root', () => {
+    expect(registeredPath('/real/repo/docs/a.html', '/real/repo', '/link/repo')).toBe('/link/repo/docs/a.html');
+    expect(registeredPath('/real/repo/docs/a.html', '/real/repo/', '/link/repo/')).toBe('/link/repo/docs/a.html');
+    expect(registeredPath('/real/repo2/a.html', '/real/repo', '/link/repo')).toBe('/real/repo2/a.html');
+    expect(registeredPath('/elsewhere/a.html', '/real/repo', '/link/repo')).toBe('/elsewhere/a.html');
+    expect(registeredPath('/real/repo/a.html', null, '/link/repo')).toBe('/real/repo/a.html');
+  });
+});

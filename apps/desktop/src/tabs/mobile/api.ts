@@ -1,5 +1,6 @@
 // 백엔드 `mobile_*` 명령의 형 있는 감싸기(계획 3.1절)와 화면 스트림 채널. 메시지 규격은 `src-tauri/src/mobile/stream.rs`다.
 import { Channel } from '@tauri-apps/api/core';
+import { documentGeneration } from '../../documentGeneration';
 import { call } from '../../invoke';
 import type { DeviceList, DeviceRef } from './model';
 
@@ -41,7 +42,7 @@ export function startStream(tabId: string, device: DeviceRef, onMessage: (data: 
     if (active) onMessage(data);
   };
   enqueue(tabId, async () => {
-    if (active) id = await call<number>('mobile_stream_start', { tabId, device, channel });
+    if (active) id = await call<number>('mobile_stream_start', { generation: await documentGeneration(), tabId, device, channel });
   }).catch((e) => {
     if (active) onFail(e);
   });

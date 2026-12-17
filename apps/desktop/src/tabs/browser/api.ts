@@ -1,5 +1,6 @@
 // 백엔드 `browser_*` 명령의 형 있는 감싸기(계획 3.1절)와 그 이벤트 채널. 일반 웹 페이지를 띄우는 자식 웹뷰가 대상이다.
 import { Channel } from '@tauri-apps/api/core';
+import { documentGeneration } from '../../documentGeneration';
 import { call } from '../../invoke';
 
 export interface Bounds {
@@ -22,7 +23,8 @@ export type BrowserEvent =
   | { type: 'title'; id: string; title: string }
   | { type: 'pick'; id: string; msg: unknown }
   | { type: 'pickTooLarge'; id: string }
-  | { type: 'dead'; id: string };
+  | { type: 'dead'; id: string }
+  | { type: 'focus'; id: string };
 
 const listeners = new Set<(e: BrowserEvent) => void>();
 let subscribed: Promise<void> | null = null;
@@ -48,10 +50,11 @@ export function onEvents(id: string, fn: (e: BrowserEvent) => void): () => void 
   return () => listeners.delete(filtered);
 }
 
-export const open = (o: { id: string; url: string; bounds: Bounds; visible: boolean; radius: number; pickScript: string }) =>
-  call<void>('browser_open', o);
-export const setBounds = (id: string, bounds: Bounds) => call<void>('browser_set_bounds', { id, bounds });
-export const setVisible = (id: string, visible: boolean) => call<void>('browser_set_visible', { id, visible });
+export const open = async (o: { id: string; url: string; bounds: Bounds; visible: boolean; radius: number; pickScript: string }) =>
+  call<void>('browser_open', { generation: await documentGeneration(), ...o });
+/** 자리·보임 요청은 번호를 싣는다. 번호가 이미 받은 것보다 작은 늦은 요청은 백엔드가 버린다(빠른 탭 전환에서 숨긴 웹뷰가 다시 보이지 않게). */
+export const setBounds = (id: string, bounds: Bounds, seq: number) => call<void>('browser_set_bounds', { id, bounds, seq });
+export const setVisible = (id: string, visible: boolean, seq: number) => call<void>('browser_set_visible', { id, visible, seq });
 export const navigate = (id: string, url: string) => call<void>('browser_navigate', { id, url });
 export const reload = (id: string) => call<void>('browser_reload', { id });
 export const history = (id: string, dir: -1 | 1) => call<void>('browser_history', { id, dir });
@@ -60,3 +63,5 @@ export const state = (id: string) => call<WebState>('browser_state', { id });
 /** 지금 보이는 모습의 PNG(base64). */
 export const snapshot = (id: string) => call<string>('browser_snapshot', { id });
 export const close = (id: string) => call<void>('browser_close', { id });
+/** 폴더의 실제 경로(심볼릭 링크를 푼 것). */
+export const realPath = (path: string) => call<string>('browser_real_path', { path });

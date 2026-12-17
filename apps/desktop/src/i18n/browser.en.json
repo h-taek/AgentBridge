@@ -36,7 +36,6 @@
   "err.notAddress": "Could not read the address. Enter an http(s):// address or an HTML file path",
   "err.notHtml": "Only .html files can be opened",
   "pickTooLarge": "The picked element is too large to send",
-  "blockedExternal": "Navigation away from this viewer was blocked: {0}",
   "err.outside": "Only files inside a workspace folder can be opened",
   "cmd.open": "Open Browser",
   "cmd.open.desc": "Open a new browser tab"

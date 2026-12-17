@@ -154,8 +154,14 @@ const setT = window.setTimeout;
     };
   };
 
-  const onHost = (d: { ab?: string; mode?: string; y?: number; nonce?: unknown } | null | undefined) => {
-    if (d?.ab === 'mode') {
+  // 서버 밖으로 가는 링크·양식·스크립트 이동을 막을지 따라갈지. 기본은 막기다(익스텐션 뷰어, spec/02 5.4절). 데스크톱 브라우저 탭은 브라우저라서
+  // 호스트가 `{ab:'nav', external:'follow'}`로 따라가기로 바꾼다(spec/02 6.3절): 이동은 이 페이지에서 취소하고 주소를 호스트에 알린다.
+  let followExternal = false;
+
+  const onHost = (d: { ab?: string; mode?: string; y?: number; nonce?: unknown; external?: unknown } | null | undefined) => {
+    if (d?.ab === 'nav') {
+      followExternal = d.external === 'follow';
+    } else if (d?.ab === 'mode') {
       if (d.mode !== 'agent' && d.mode !== 'read') return;
       agent = d.mode === 'agent';
       key = agent && typeof d.nonce === 'string' ? keyOf(d.nonce) : null;
@@ -253,6 +259,8 @@ const setT = window.setTimeout;
       }
     };
     const leaves = (u: URL | null): boolean => !!u && /^https?:$/.test(u.protocol) && u.origin !== location.origin;
+    // 서버 밖으로 가려는 것을 알린다: 따라가기 모드면 `external`(호스트가 그 주소를 연다), 아니면 `blocked`(막았다는 알림).
+    const leave = (href: string) => send({ ab: followExternal ? 'external' : 'blocked', url: href });
     addEventListener(
       'click',
       (e) => {
@@ -263,11 +271,23 @@ const setT = window.setTimeout;
         if (url && leaves(url)) {
           e.preventDefault();
           e.stopImmediatePropagation();
-          send({ ab: 'blocked', url: url.href });
+          leave(url.href);
         }
       },
       true,
     );
+    // 스크립트 이동(`location = …`)은 클릭·제출 처리기를 거치지 않는다. 따라가기 모드에서만 Navigation API로 알아채 같은 길로 보낸다
+    // (없는 WebView에서는 호스트가 CSP 위반 신고로 대신 알아챈다).
+    const navigation = (window as { navigation?: EventTarget }).navigation;
+    navigation?.addEventListener('navigate', (e) => {
+      if (!followExternal) return;
+      const ev = e as Event & { destination?: { url?: string } };
+      const url = resolved(ev.destination?.url ?? null);
+      if (url && ev.destination?.url && leaves(url)) {
+        if (ev.cancelable) ev.preventDefault();
+        leave(url.href);
+      }
+    });
     // 제출은 실제로 가는 주소로 본다: 제출 단추의 `formaction`이 있으면 그것이, 없으면 양식의 `action`이 간다.
     addEventListener(
       'submit',
@@ -281,11 +301,36 @@ const setT = window.setTimeout;
         if (url && leaves(url)) {
           e.preventDefault();
           e.stopImmediatePropagation();
-          send({ ab: 'blocked', url: url.href });
+          // 따라갈 때 GET 양식은 입력값을 주소에 싣는다. POST 본문은 호스트가 다른 웹뷰로 보낼 수 없어 주소만 간다.
+          const method = (submitter?.getAttribute('formmethod') ?? form.getAttribute('method') ?? 'get').toLowerCase();
+          if (followExternal && method === 'get') {
+            const query = new URLSearchParams();
+            new FormData(form).forEach((v, k) => {
+              if (typeof v === 'string') query.append(k, v);
+            });
+            url.search = query.toString();
+          }
+          leave(url.href);
         }
       },
       true,
     );
+  }
+
+  // 최상위 창(데스크톱 일반 웹 페이지): 이 웹뷰가 눌렸다고 앱에 알려 탭·워크스페이스 초점이 따라오게 한다. 앱 화면이 받는 포인터 이벤트는
+  // 자식 웹뷰 위의 클릭을 보지 못한다. 읽는 도중 이동하면 읽기가 멈추므로 문서를 다 읽은 뒤에만, 초점을 잃을 때까지 한 번만 보낸다.
+  if (topLevel) {
+    let told = false;
+    const tell = () => {
+      if (told || document.readyState !== 'complete') return;
+      told = true;
+      location.href = 'abfocus://f';
+    };
+    addEventListener('pointerdown', tell, true);
+    addEventListener('focus', tell);
+    addEventListener('blur', () => {
+      told = false;
+    });
   }
 
   addEventListener(

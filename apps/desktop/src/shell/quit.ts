@@ -6,6 +6,7 @@
 //   확인 창. 취소면 quit_cancel, 닫기면 beforeQuit 처리기와 미뤄 둔 창 상태 저장을 마친 뒤 quit_continue. 설정이 꺼져 있어도 가드는 건다(세션 탭 detach를 마친 뒤 끝내야 한다, spec/03 7.4절).
 import { listen } from '@tauri-apps/api/event';
 import { readAppSettings } from '../app_store/api';
+import { documentGeneration } from '../documentGeneration';
 import { call } from '../invoke';
 import { flushSave, state } from '../state/store';
 import { collectDiscardLines, collectQuitLines, confirmClosing, settleBeforeClose } from './actions';
@@ -72,6 +73,8 @@ const defaultPrompt: QuitPrompt = {
 
 /** 가드를 걸고 종료 요청을 받는다. 공통 틀이 한 번 부른다. */
 export function startQuitGuard(backend: QuitBackend = tauriBackend, prompt: QuitPrompt = defaultPrompt, doc: Document = document): () => void {
+  // 웹 페이지 웹뷰·화면 스트림 시작이 싣는 이 문서의 세대를 앱 시작 때 읽어 둔다.
+  void documentGeneration();
   let generation = -1;
   let asking: number | null = null;
   let stopped = false;

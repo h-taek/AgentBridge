@@ -6,7 +6,7 @@
 import { createEffect, createMemo, createSignal, on, onCleanup, onMount, Show, untrack } from 'solid-js';
 import { buildPagePrompt } from '@agentbridge/ui/payload';
 import { t } from '../../i18n';
-import { overlayOpen, toast } from '../../overlays';
+import { overlayCovers, toast } from '../../overlays';
 import { state } from '../../state/store';
 import { AddressBar } from './AddressBar';
 import * as api from './api';
@@ -38,6 +38,8 @@ export function WebPage(props: {
   addressError?: string;
   /** 지금 주소·제목이 바뀌었다(탭 data에 남겨 앱을 다시 띄우면 그 주소로 되살린다). */
   onReport: (url: string, title: string) => void;
+  /** 웹 페이지가 눌려 초점을 얻었다(앱 화면은 웹뷰 위의 클릭을 받지 못한다). 이 탭·워크스페이스로 초점을 옮긴다. */
+  onFocus?: () => void;
 }) {
   // 탭 id와 처음 주소는 탭이 사는 동안 바뀌지 않는다(주소가 바뀌면 아래 effect가 따른다).
   const id = untrack(() => props.tabId);
@@ -49,7 +51,11 @@ export function WebPage(props: {
   const [dead, setDead] = createSignal(false);
   const [failed, setFailed] = createSignal('');
   const [shot, setShot] = createSignal<string | null>(null);
+  // 오버레이가 웹뷰와 실제로 겹치는가(메뉴·팝오버·알림은 자기 사각형, 확인 창·검색 창은 창 전체). 겹칠 때만 사진으로 바꾼다.
+  const [overlaps, setOverlaps] = createSignal(false);
 
+  /** 자리·보임 요청의 번호. 보임 effect가 돌 때마다 오르고 그 실행의 요청은 모두 같은 번호를 싣는다(백엔드는 작은 번호의 늦은 요청을 버린다). */
+  let seq = 0;
   let disposed = false;
   let starting = false;
   let reportedUrl = firstUrl;
@@ -70,7 +76,7 @@ export function WebPage(props: {
   };
 
   /** 웹뷰와 겹쳐 가리는 것이 있다. 가려진 동안은 사진을 깐다. */
-  const covered = () => overlayOpen() || picker.panelOpen() || picker.picker() !== '';
+  const covered = () => overlaps() || picker.panelOpen() || picker.picker() !== '';
   const shown = () => props.visible && opened() && !dead() && !failed();
 
   async function refresh(): Promise<void> {
@@ -129,6 +135,9 @@ export function WebPage(props: {
           setDead(true);
           picker.setAgent(false);
           break;
+        case 'focus':
+          props.onFocus?.();
+          break;
         case 'pick': {
           const m = e.msg as { ab?: string } | null;
           const gate = { agent: picker.agent(), ready: opened() && !dead() };
@@ -152,11 +161,14 @@ export function WebPage(props: {
     let raf = 0;
     const tick = () => {
       raf = requestAnimationFrame(tick);
-      if (!shown() || covered()) return;
+      if (!shown()) return;
       const b = measure();
+      // 알림·메뉴가 뜬 채 웹뷰나 오버레이가 움직여 겹침이 달라지는 경우를 따라간다.
+      setOverlaps(overlayCovers(b));
+      if (covered()) return;
       if (!lastBounds || b.x !== lastBounds.x || b.y !== lastBounds.y || b.width !== lastBounds.width || b.height !== lastBounds.height) {
         lastBounds = b;
-        void api.setBounds(id, b).catch(() => undefined);
+        void api.setBounds(id, b, seq).catch(() => undefined);
       }
     };
     raf = requestAnimationFrame(tick);
@@ -180,15 +192,24 @@ export function WebPage(props: {
     void api.close(id).catch(() => undefined);
   });
 
-  // 보임·가림. 가려지면 사진을 먼저 깔고 웹뷰를 숨기고, 다시 보이면 웹뷰를 보이고 사진을 걷는다.
-  let seq = 0;
+  // 오버레이가 웹뷰 자리와 겹치는지는 오버레이가 바뀔 때마다 다시 본다.
+  createEffect(() => {
+    if (!shown()) {
+      setOverlaps(false);
+      return;
+    }
+    setOverlaps(overlayCovers(measure()));
+  });
+
+  // 보임·가림. 가려지면 사진을 먼저 깔고 웹뷰를 숨기고, 다시 보이면 웹뷰를 보이고 사진을 걷는다. 이 실행 뒤에 다른 실행이 시작되면(빠른 탭 전환)
+  // 이 실행의 남은 일은 그만둔다 — 이미 숨긴 웹뷰를 뒤늦게 다시 보이지 않게(백엔드도 번호가 작은 요청은 버린다).
   createEffect(() => {
     const visible = shown();
     const cover = covered();
     const mine = ++seq;
     if (!opened()) return;
     if (!visible) {
-      void api.setVisible(id, false).catch(() => undefined);
+      void api.setVisible(id, false, mine).catch(() => undefined);
       setShot(null);
       return;
     }
@@ -202,15 +223,16 @@ export function WebPage(props: {
         }
         if (mine !== seq) return;
         setShot(url);
-        await api.setVisible(id, false).catch(() => undefined);
+        await api.setVisible(id, false, mine).catch(() => undefined);
       })();
       return;
     }
     void (async () => {
       const b = measure();
       lastBounds = b;
-      await api.setBounds(id, b).catch(() => undefined);
-      await api.setVisible(id, true).catch(() => undefined);
+      await api.setBounds(id, b, mine).catch(() => undefined);
+      if (mine !== seq) return;
+      await api.setVisible(id, true, mine).catch(() => undefined);
       if (mine === seq) setShot(null);
     })();
   });

@@ -1,7 +1,7 @@
 // 오버레이 띄우기(계획 3.6절): 메뉴·확인 창·알림·팝오버. 그리기는 OverlayHost(host.tsx)이고 공통 틀이 한 번 단다.
-// 오버레이가 하나라도 떠 있으면 overlayOpen이 참이다(브라우저 탭 자식 웹뷰가 이것을 보고 사진으로 바꾼다, 계획 4.4절).
-// 알림은 창 구석에 쌓이고 자식 웹뷰와 겹치는 판정에 넣지 않는다.
-import { createSignal, type Accessor, type JSX } from 'solid-js';
+// 브라우저 탭 자식 웹뷰는 앱 화면 위에 올라앉아 오버레이가 그 밑으로 들어간다. 그래서 overlayCovers(사각형)가 오버레이가 그 사각형과
+// 실제로 겹치는지 알려 준다(계획 4.4절): 확인 창·검색 창은 창 전체를 가리고, 메뉴·팝오버·알림은 자기 사각형만 가린다.
+import { createSignal, onCleanup, type Accessor, type JSX } from 'solid-js';
 import type { Harness, SessionActivity } from '@agentbridge/ui/protocol';
 
 /** 줄 앞의 하니스 상태 점(세션 고르기). closed면 끝난 세션이다. */
@@ -83,6 +83,45 @@ export const overlayState = { menu, dialog, toasts, popovers };
 
 export const overlayOpen: Accessor<boolean> = () =>
   menu() !== null || dialog() !== null || popovers().length > 0 || held() > 0;
+
+// ─── 겹침 판정 ───
+// 호스트가 메뉴·팝오버·알림의 요소를 알려 주면(trackOverlay) 그 요소의 지금 사각형으로 판정한다. 요소 목록이나 자리가 바뀌면 revision이 올라
+// 판정을 읽던 쪽이 다시 읽는다.
+const [tracked, setTracked] = createSignal<HTMLElement[]>([]);
+const [revision, setRevision] = createSignal(0);
+const bump = () => setRevision((n) => n + 1);
+
+/** 오버레이 요소를 겹침 판정에 넣는다. 올려 둔 오버레이 컴포넌트 안에서 자리를 잡은 뒤 부른다. 컴포넌트가 사라지면 저절로 뺀다. */
+export function trackOverlay(el: HTMLElement): void {
+  setTracked((list) => [...list, el]);
+  // 자리는 올린 직후 정해지므로(메뉴·팝오버의 place) 한 번 다시 읽게 한다.
+  queueMicrotask(bump);
+  const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(bump);
+  observer?.observe(el);
+  window.addEventListener('resize', bump);
+  onCleanup(() => {
+    observer?.disconnect();
+    window.removeEventListener('resize', bump);
+    setTracked((list) => list.filter((x) => x !== el));
+  });
+}
+
+export interface Rect {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+/** 이 사각형(창 안 좌표)을 오버레이가 가리는가. 확인 창·검색 창은 창 전체를 가린다. */
+export function overlayCovers(r: Rect): boolean {
+  revision();
+  if (dialog() !== null || held() > 0) return true;
+  return tracked().some((el) => {
+    const b = el.getBoundingClientRect();
+    return b.left < r.x + r.width && b.right > r.x && b.top < r.y + r.height && b.bottom > r.y;
+  });
+}
 
 /** 이 파일 밖에서 그리는 오버레이(검색 창 등)가 떠 있는 동안 잡는다. 돌려받은 함수로 놓는다. */
 export function holdOverlay(): () => void {

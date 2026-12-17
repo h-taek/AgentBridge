@@ -243,6 +243,11 @@ impl Quit {
         self.state.lock().unwrap().generation
     }
 
+    /// 이 세대가 지금 메인 문서의 것인가. 다시 로드되기 전 문서(낡은 문서)의 늦은 요청을 거르는 데 쓴다.
+    pub fn is_current(&self, generation: u64) -> bool {
+        self.generation() == generation
+    }
+
     /// 메인 웹뷰가 (다시) 로드되기 시작했다. 앞 문서가 켠 가드와 걸어 둔 대기는 더 이상 믿을 수 없다.
     fn page_loading(&self) {
         let mut s = self.state.lock().unwrap();
@@ -252,6 +257,17 @@ impl Quit {
         let owed = std::mem::take(&mut s.system_reply_owed);
         drop(s);
         self.answer(owed, false);
+    }
+}
+
+/// 요청을 보낸 문서가 지금 메인 문서인가. 다시 로드되기 전 문서가 늦게 보낸 요청(웹뷰·스트림 시작 등)은 거절한다.
+pub fn ensure_current_document<R: Runtime>(app: &AppHandle<R>, generation: u64) -> AppResult<()> {
+    match app.try_state::<Quit>() {
+        Some(quit) if !quit.is_current(generation) => Err(crate::error::AppError::new(
+            crate::error::CONFLICT,
+            "앞 문서의 요청이다",
+        )),
+        _ => Ok(()),
     }
 }
 
@@ -708,6 +724,19 @@ mod tests {
 
     fn pending_id(quit: &Quit) -> Option<u64> {
         quit.state.lock().unwrap().pending.map(|p| p.id)
+    }
+
+    // 잡는 결함: 다시 로드되기 전 문서가 늦게 보낸 요청(웹뷰 만들기·스트림 시작)이 새 문서의 화면 위에 자원을 만든다.
+    #[test]
+    fn a_request_from_the_previous_document_is_refused() {
+        let app = app_with(false);
+        let quit = app.state::<Quit>();
+        let old = quit.generation();
+        assert!(ensure_current_document(app.handle(), old).is_ok());
+        quit.page_loading();
+        let refused = ensure_current_document(app.handle(), old).unwrap_err();
+        assert_eq!(refused.kind, crate::error::CONFLICT);
+        assert!(ensure_current_document(app.handle(), old + 1).is_ok());
     }
 
     // 잡는 결함: 가드가 꺼진(프런트가 안 뜬) 때나 코드로 낸 종료까지 붙잡혀 앱이 끝나지 않는다.

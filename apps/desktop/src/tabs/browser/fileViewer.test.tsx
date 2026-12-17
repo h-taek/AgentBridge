@@ -6,6 +6,7 @@ const m = vi.hoisted(() => ({
   request: vi.fn(),
   changed: null as null | ((p: { viewerId: string }) => void),
   fsList: vi.fn(),
+  realPath: vi.fn(),
   state: { sessions: {} as Record<string, unknown[]> },
   toast: vi.fn(),
 }));
@@ -20,7 +21,7 @@ vi.mock('../../core/client', () => ({
 }));
 vi.mock('../../panels/files/api', () => ({ fsList: m.fsList }));
 vi.mock('../../state/store', () => ({ state: m.state }));
-vi.mock('../../overlays', () => ({ toast: m.toast, overlayOpen: () => false }));
+vi.mock('./api', () => ({ realPath: m.realPath }));
 
 vi.stubGlobal(
   'ResizeObserver',
@@ -41,6 +42,7 @@ const rect = { x: 1, y: 2, w: 3, h: 4 };
 let dispose: (() => void) | null = null;
 let host: HTMLElement;
 let onPage: ReturnType<typeof vi.fn<(file: string) => void>>;
+let onLeave: ReturnType<typeof vi.fn<(url: string) => void>>;
 
 async function flush() {
   for (let i = 0; i < 5; i++) await Promise.resolve();
@@ -48,6 +50,7 @@ async function flush() {
 
 async function mount() {
   onPage = vi.fn<(file: string) => void>();
+  onLeave = vi.fn<(url: string) => void>();
   host = document.createElement('div');
   document.body.append(host);
   dispose = render(
@@ -61,6 +64,7 @@ async function mount() {
         onSubmit={() => undefined}
         onPage={onPage}
         onSource={() => undefined}
+        onLeave={onLeave}
       />
     ),
     host,
@@ -82,6 +86,7 @@ function navigateTo(frame: HTMLIFrameElement, url: string) {
 
 beforeEach(() => {
   m.toast.mockReset();
+  m.realPath.mockReset().mockImplementation(async (path: string) => path);
   m.request.mockReset();
   m.state.sessions = { [WS]: [session] };
   m.fsList.mockResolvedValue([{ path: '/repo/docs/a.html' }]);
@@ -230,10 +235,50 @@ describe('FileViewer', () => {
     expect(back.classList.contains('dis')).toBe(true);
   });
 
-  // 잡는 결함: 페이지의 링크가 이 뷰어 서버 밖으로 가려 하는데 아무 안내가 없다(spec/02 5.4절).
-  it('tells the user when the page tried to leave the viewer server', async () => {
+  // 잡는 결함: 브라우저 탭인데 서버 밖으로 가는 링크·양식·스크립트 이동이 막혀 아무 일도 없다(spec/02 6.3절: 따라가고 그 탭은 일반 웹 페이지가 된다).
+  // 짚기 스크립트에 따라가기 모드를 말해 주지 않으면 스크립트는 계속 막는다. 웹 주소가 아닌 것(`javascript:`·`file:`)으로는 가지 않는다.
+  it('tells each page to follow outside links and turns the tab into a web page when one leaves', async () => {
     const frame = await mount();
-    fromFrame(frame, { ab: 'blocked', url: 'http://127.0.0.1:9999/secret' });
-    expect(m.toast).toHaveBeenCalledWith(expect.objectContaining({ kind: 'warn', message: expect.stringContaining('http://127.0.0.1:9999/secret') }));
+    const post = vi.spyOn(frame.contentWindow!, 'postMessage');
+    navigateTo(frame, '/docs/a.html');
+    await flush();
+    expect(post).toHaveBeenCalledWith({ ab: 'nav', external: 'follow' }, ORIGIN);
+
+    fromFrame(frame, { ab: 'external', url: 'javascript:alert(1)' });
+    fromFrame(frame, { ab: 'external', url: 'file:///etc/hosts' });
+    fromFrame(frame, { ab: 'external', url: 5 });
+    expect(onLeave).not.toHaveBeenCalled();
+
+    fromFrame(frame, { ab: 'external', url: 'https://example.com/a?b=1' });
+    fromFrame(frame, { ab: 'external', url: 'https://example.com/other' });
+    expect(onLeave.mock.calls).toEqual([['https://example.com/a?b=1']]);
+  });
+
+  // 잡는 결함: Navigation API가 없는 웹뷰에서 스크립트 이동이 CSP에 막혀 탭이 빈 화면으로 남는다. 막힌 주소를 신고로 받아 연다.
+  it('follows a navigation that the app CSP blocked when the script could not report it', async () => {
+    await mount();
+    const report = (directive: string, uri: string) =>
+      document.dispatchEvent(
+        Object.assign(new Event('securitypolicyviolation'), { effectiveDirective: directive, violatedDirective: directive, blockedURI: uri }),
+      );
+    report('img-src', 'https://example.com/pic.png');
+    expect(onLeave).not.toHaveBeenCalled();
+    report('frame-src', 'https://example.com/x');
+    expect(onLeave).toHaveBeenCalledWith('https://example.com/x');
+  });
+
+  // 잡는 결함: 심볼릭 링크로 연 워크스페이스에서 뷰어가 돌려준 실제 경로를 그대로 탭 주소로 써서 등록한 뿌리 밖으로 분류돼 탭이 닫힌다.
+  it('reports pages by the registered root path, not the real path the viewer resolves to', async () => {
+    m.realPath.mockResolvedValue('/real/repo');
+    m.request.mockImplementation(async (method: string, params: { url?: string }) => {
+      if (method === 'viewer.open') return { viewerId: 'v1', url: `${ORIGIN}/docs/a.html` };
+      if (method === 'viewer.resolve') return { file: `/real/repo${params.url}` };
+      return {};
+    });
+    const frame = await mount();
+    navigateTo(frame, '/docs/b.html');
+    await flush();
+    expect(m.realPath).toHaveBeenCalledWith(WS);
+    expect(onPage).toHaveBeenCalledWith('/repo/docs/b.html');
   });
 });

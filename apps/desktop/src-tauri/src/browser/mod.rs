@@ -51,6 +51,9 @@ struct Inner {
     armed: Mutex<HashMap<String, String>>,
     /// 지금 보이는 탭 웹뷰의 라벨. 숨은 탭은 짚은 요소를 받지 않는다.
     visible: Mutex<HashSet<String>>,
+    /// 탭 웹뷰마다 마지막으로 받아들인 자리·보임 요청의 번호. 번호가 더 작은 늦은 요청은 버린다(빠른 탭 전환에서 앞 요청이 뒤늦게
+    /// 숨긴 웹뷰를 다시 보이는 일을 막는다).
+    layout_seq: Mutex<HashMap<String, u64>>,
 }
 
 /// 짚기 메시지 하나에 대한 판정.
@@ -117,6 +120,17 @@ impl Browser {
         } else {
             set.remove(label);
         }
+    }
+
+    /// 자리·보임 요청을 받아들일지. 이 탭의 마지막 번호보다 작으면 늦은 요청이라 버린다.
+    fn accept_layout(&self, label: &str, seq: u64) -> bool {
+        let mut map = self.0.layout_seq.lock().unwrap();
+        let last = map.entry(label.to_string()).or_insert(0);
+        if seq < *last {
+            return false;
+        }
+        *last = seq;
+        true
     }
 
     fn is_visible(&self, label: &str) -> bool {
@@ -198,8 +212,14 @@ fn browser_subscribe<R: Runtime>(
     channel: Channel<Value>,
 ) {
     *browser.0.sink.lock().unwrap() = Some(channel);
+    close_all(&app, &browser);
+}
+
+/// 탭 웹뷰를 모두 닫고 그 상태를 지운다.
+fn close_all<R: Runtime>(app: &AppHandle<R>, browser: &Browser) {
     browser.0.armed.lock().unwrap().clear();
     browser.0.visible.lock().unwrap().clear();
+    browser.0.layout_seq.lock().unwrap().clear();
     for (label, webview) in app.webviews() {
         if id_of(&label).is_some() {
             let _ = webview.close();
@@ -207,11 +227,31 @@ fn browser_subscribe<R: Runtime>(
     }
 }
 
+/// 메인 웹뷰에 새 문서가 들어서기 시작했다(`lib.rs`의 페이지 로드 훅). 앞 문서가 만든 탭 웹뷰는 그 문서와 함께 쓸모가 없어졌다 —
+/// 다음 구독을 기다리면 새 화면(홈) 위에 앞 웹 페이지가 남는다.
+pub fn on_page_load<R: Runtime>(
+    webview: &Webview<R>,
+    payload: &tauri::webview::PageLoadPayload<'_>,
+) {
+    if webview.label() == "main"
+        && payload.event() == PageLoadEvent::Started
+        && let Some(browser) = webview.try_state::<Browser>()
+    {
+        main_document_started(webview.app_handle(), &browser);
+    }
+}
+
+fn main_document_started<R: Runtime>(app: &AppHandle<R>, browser: &Browser) {
+    *browser.0.sink.lock().unwrap() = None;
+    close_all(app, browser);
+}
+
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
 async fn browser_open<R: Runtime>(
     app: AppHandle<R>,
     browser: State<'_, Browser>,
+    generation: u64,
     id: String,
     url: String,
     bounds: Bounds,
@@ -219,6 +259,7 @@ async fn browser_open<R: Runtime>(
     radius: f64,
     pick_script: String,
 ) -> AppResult<()> {
+    crate::quit::ensure_current_document(&app, generation)?;
     let label = label_of(&id)?;
     bounds.validate()?;
     let url = parse_web_url(&url)?;
@@ -250,6 +291,15 @@ async fn browser_open<R: Runtime>(
                     && let Some(webview) = nav_app.get_webview(&nav_label)
                 {
                     let _ = webview.eval(MODE_READ);
+                }
+                false
+            }
+            Navigation::Focus => {
+                // 보이는 탭만 초점을 가져온다(가려진 탭의 페이지가 앱 초점을 뺏지 못한다).
+                if nav_browser.is_visible(&nav_label)
+                    && let Some(id) = id_of(&nav_label)
+                {
+                    nav_browser.emit(json!({ "type": "focus", "id": id }));
                 }
                 false
             }
@@ -307,9 +357,18 @@ async fn browser_open<R: Runtime>(
 }
 
 #[tauri::command]
-fn browser_set_bounds<R: Runtime>(app: AppHandle<R>, id: String, bounds: Bounds) -> AppResult<()> {
+fn browser_set_bounds<R: Runtime>(
+    app: AppHandle<R>,
+    browser: State<'_, Browser>,
+    id: String,
+    bounds: Bounds,
+    seq: u64,
+) -> AppResult<()> {
     bounds.validate()?;
     let webview = webview_of(&app, &id)?;
+    if !browser.accept_layout(webview.label(), seq) {
+        return Ok(());
+    }
     webview
         .set_position(LogicalPosition::new(bounds.x, bounds.y))
         .map_err(tauri_error)?;
@@ -324,8 +383,12 @@ fn browser_set_visible<R: Runtime>(
     browser: State<'_, Browser>,
     id: String,
     visible: bool,
+    seq: u64,
 ) -> AppResult<()> {
     let webview = webview_of(&app, &id)?;
+    if !browser.accept_layout(webview.label(), seq) {
+        return Ok(());
+    }
     // 숨기는 쪽을 먼저 적는다: 숨긴 뒤 도착하는 메시지는 받지 않는다.
     if !visible {
         browser.set_visible(webview.label(), false);
@@ -414,6 +477,7 @@ fn browser_close<R: Runtime>(
     let label = label_of(&id)?;
     browser.disarm(&label);
     browser.set_visible(&label, false);
+    browser.0.layout_seq.lock().unwrap().remove(&label);
     match app.get_webview(&label) {
         Some(webview) => webview.close().map_err(tauri_error),
         None => Ok(()),
@@ -430,6 +494,31 @@ pub fn on_web_content_process_terminate<R: Runtime>(webview: &Webview<R>) {
     }
 }
 
+/// 문서 안 링크를 시스템 브라우저로 연다(VS Code가 마크다운 링크를 여는 방식). 웹 주소와 메일 주소만 연다. 메인 웹뷰가 이동하지 않게
+/// 화면이 링크 이동을 막고 이 명령을 부른다.
+#[tauri::command]
+async fn browser_open_external(url: String) -> AppResult<()> {
+    let url = policy::parse_external_url(&url)?;
+    let status = tokio::process::Command::new("/usr/bin/open")
+        .arg(url.as_str())
+        .stdin(std::process::Stdio::null())
+        .status()
+        .await
+        .map_err(|e| AppError::new(UNAVAILABLE, e.to_string()))?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err(AppError::new(UNAVAILABLE, "주소를 열지 못했다"))
+    }
+}
+
+/// 폴더의 실제 경로(심볼릭 링크를 푼 것). 워크스페이스 HTML 뷰어가 돌려주는 실제 경로를 등록한 뿌리 기준 경로로 되돌리는 데 쓴다.
+#[tauri::command]
+async fn browser_real_path(path: String) -> AppResult<String> {
+    let real = tokio::fs::canonicalize(&path).await?;
+    Ok(real.to_string_lossy().into_owned())
+}
+
 pub fn handler<R: Runtime>() -> impl Fn(Invoke<R>) -> bool + Send + Sync + 'static {
     tauri::generate_handler![
         browser_subscribe,
@@ -442,7 +531,9 @@ pub fn handler<R: Runtime>() -> impl Fn(Invoke<R>) -> bool + Send + Sync + 'stat
         browser_set_pick,
         browser_state,
         browser_snapshot,
-        browser_close
+        browser_close,
+        browser_open_external,
+        browser_real_path
     ]
 }
 
@@ -498,6 +589,48 @@ mod tests {
             },
         )
         .map(|response| response.deserialize::<Value>().unwrap())
+    }
+
+    // 잡는 결함: 빠르게 탭을 바꿀 때 앞 요청이 뒤늦게 도착해 이미 숨긴 웹뷰를 다시 보이게 한다(번호가 작은 늦은 요청은 버린다).
+    // 다른 탭의 번호는 서로 영향이 없고, 닫은 탭의 번호는 남지 않는다.
+    #[test]
+    fn a_late_layout_request_is_dropped_per_tab() {
+        let browser = Browser::default();
+        assert!(browser.accept_layout("browser-a", 5));
+        assert!(!browser.accept_layout("browser-a", 4));
+        assert!(
+            browser.accept_layout("browser-a", 5),
+            "같은 번호는 한 번의 흐름이다"
+        );
+        assert!(browser.accept_layout("browser-a", 6));
+        assert!(browser.accept_layout("browser-b", 1));
+        browser.0.layout_seq.lock().unwrap().remove("browser-a");
+        assert!(browser.accept_layout("browser-a", 1));
+    }
+
+    // 잡는 결함: 메인 웹뷰를 다시 불러온 뒤에도 앞 문서의 웹 페이지 웹뷰가 새 화면 위에 남는다(다음 구독이 올 때까지).
+    #[test]
+    fn a_new_main_document_closes_the_tab_webviews_of_the_old_one() {
+        let app = mock_builder()
+            .manage(Browser::default())
+            .build(mock_context(noop_assets()))
+            .unwrap();
+        let _main = WebviewWindowBuilder::new(&app, "main", Default::default())
+            .build()
+            .unwrap();
+        let _tab = WebviewWindowBuilder::new(&app, "browser-t1", Default::default())
+            .build()
+            .unwrap();
+        let browser = app.state::<Browser>();
+        browser.set_visible("browser-t1", true);
+        assert!(!browser.arm("browser-t1").is_empty());
+
+        main_document_started(app.handle(), &browser);
+
+        assert!(app.get_webview("browser-t1").is_none());
+        assert!(app.get_webview("main").is_some());
+        assert!(!browser.is_visible("browser-t1"));
+        assert!(browser.nonce_of("browser-t1").is_none());
     }
 
     // 잡는 결함: 허락 목록(`allows`)이 열려 원격 출처 페이지가 앱 명령(탭 웹뷰를 만들고 닫기 포함)을 부른다.

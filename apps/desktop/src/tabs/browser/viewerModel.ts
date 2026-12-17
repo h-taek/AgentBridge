@@ -32,6 +32,29 @@ export function isPickedElement(el: unknown): el is PickedElement {
   );
 }
 
+const trimSlash = (p: string) => p.replace(/\/+$/, '');
+
+/**
+ * 뷰어가 돌려준 실제 경로(심볼릭 링크를 푼 것)를 등록한 뿌리 기준 경로로 되돌린다. 링크 경로로 연 워크스페이스에서 실제 경로를 그대로 쓰면
+ * 등록한 뿌리 밖으로 분류돼 탭이 닫힌다. 실제 뿌리 아래가 아닌 파일(뿌리 안의 링크가 밖을 가리키는 경우)은 그대로 둔다.
+ */
+export function registeredPath(file: string, realRoot: string | null, root: string): string {
+  if (!realRoot) return file;
+  const real = trimSlash(realRoot);
+  return file === real || file.startsWith(`${real}/`) ? `${trimSlash(root)}${file.slice(real.length)}` : file;
+}
+
+/** 페이지가 가려 한다고 알려 온 주소 중 탭이 열 수 있는 것(웹 주소). */
+export function externalTarget(url: unknown): string | null {
+  if (typeof url !== 'string') return null;
+  try {
+    const u = new URL(url);
+    return u.protocol === 'http:' || u.protocol === 'https:' ? u.href : null;
+  } catch {
+    return null;
+  }
+}
+
 /** 짚기 메시지의 지금 상태. 읽기 모드이거나 호스트가 이 페이지를 아직 확인하지 않았으면 요소 선택을 받지 않는다(spec/02 5.2절). */
 export interface PickGate {
   agent: boolean;

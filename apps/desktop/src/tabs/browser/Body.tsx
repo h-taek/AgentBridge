@@ -6,7 +6,7 @@ import { t } from '../../i18n';
 import { rootsOf } from '../../panels/files/roots';
 import { findTab } from '../../state/actions';
 import type { Tab } from '../../state/model';
-import { closeTab, openFileTab, setTabData, state } from '../../state/store';
+import { closeTab, focusTab, openFileTab, setTabData, state } from '../../state/store';
 import { AddressBar } from './AddressBar';
 import { classifyAddress, type Target } from './address';
 import { FileViewer } from './FileViewer';
@@ -63,6 +63,11 @@ export function BrowserBody(props: { tab: Tab & { data: BrowserTabData }; visibl
               setError('');
               setTabData(props.tab.id, { address: file });
             }}
+            onLeave={(url) => {
+              // 브라우저 탭은 브라우저다(spec/02 6.3절): 서버 밖으로 가면 그 주소를 일반 웹 페이지로 연다. 뷰어는 몸체가 바뀌며 닫힌다.
+              setError('');
+              setTabData(props.tab.id, { address: url });
+            }}
             onSource={(page) => {
               openFileTab(page);
               closeTab(props.tab.id);
@@ -78,6 +83,7 @@ export function BrowserBody(props: { tab: Tab & { data: BrowserTabData }; visibl
             focused={props.focused}
             onSubmit={submit}
             addressError={error()}
+            onFocus={() => focusTab(props.tab.id)}
             onReport={(url, title) => {
               setError('');
               setTabData(props.tab.id, { address: url, title });

@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const m = vi.hoisted(() => ({ call: vi.fn() }));
 vi.mock('@tauri-apps/api/core', () => ({ Channel: class { onmessage: (data: ArrayBuffer) => void = () => undefined; } }));
 vi.mock('../../invoke', () => ({ call: m.call }));
+vi.mock('../../documentGeneration', () => ({ documentGeneration: async () => 7 }));
 
 const { startStream } = await import('./api');
 
@@ -43,6 +44,8 @@ describe('startStream', () => {
     await tick();
     second.stop();
     await tick();
+    // 시작은 이 문서의 세대를 싣는다(앞 문서의 늦은 시작을 백엔드가 거절하게).
+    expect(m.call.mock.calls[0][1]).toMatchObject({ generation: 7, tabId: 'tab' });
     expect(m.call.mock.calls.map((c) => [c[0], (c[1] as { id?: number }).id])).toEqual([
       ['mobile_stream_start', undefined],
       ['mobile_stream_stop', 101],

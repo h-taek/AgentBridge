@@ -13,6 +13,10 @@ const m = vi.hoisted(() => ({
   closeView: vi.fn(),
   state: { sessions: {} as Record<string, unknown[]> },
   setOverlay: null as null | ((v: boolean) => void),
+  setRects: null as null | ((r: Array<{ x: number; y: number; width: number; height: number }>) => void),
+  /** 켜 두면 자리 잡기(setBounds)가 풀어 줄 때까지 끝나지 않는다(빠른 탭 전환을 흉내 낸다). */
+  gate: null as null | Promise<void>,
+  seqs: [] as Array<[string, number]>,
   toast: vi.fn(),
 }));
 
@@ -26,11 +30,14 @@ vi.mock('./api', () => ({
     m.calls.push('open');
     return m.open(o);
   },
-  setBounds: async () => {
+  setBounds: async (_id: string, _b: unknown, seq: number) => {
     m.calls.push('bounds');
+    m.seqs.push(['bounds', seq]);
+    await m.gate;
   },
-  setVisible: async (_id: string, v: boolean) => {
+  setVisible: async (_id: string, v: boolean, seq: number) => {
     m.calls.push(v ? 'show' : 'hide');
+    m.seqs.push([v ? 'show' : 'hide', seq]);
   },
   snapshot: (...a: unknown[]) => {
     m.calls.push('snapshot');
@@ -45,9 +52,14 @@ vi.mock('./api', () => ({
 }));
 vi.mock('./pickerScript', () => ({ loadPickerScript: async () => 'SCRIPT' }));
 vi.mock('../../overlays', () => {
-  const [overlayOpen, set] = createSignal(false);
-  m.setOverlay = set;
-  return { overlayOpen, toast: m.toast };
+  const FULL = { x: 0, y: 0, width: 5000, height: 5000 };
+  const [rects, setRects] = createSignal<Array<{ x: number; y: number; width: number; height: number }>>([]);
+  m.setRects = setRects;
+  m.setOverlay = (on) => setRects(on ? [FULL] : []);
+  // 실제 구현처럼 오버레이 사각형이 웹뷰 자리와 겹칠 때만 참이다.
+  const overlayCovers = (r: { x: number; y: number; width: number; height: number }) =>
+    rects().some((o) => o.x < r.x + r.width && o.x + o.width > r.x && o.y < r.y + r.height && o.y + o.height > r.y);
+  return { overlayCovers, toast: m.toast };
 });
 vi.mock('../../core/client', () => ({ request: vi.fn(async () => ({})), on: () => () => undefined, onReady: () => () => undefined }));
 vi.mock('../../state/store', () => ({ state: m.state }));
@@ -67,12 +79,12 @@ async function flush() {
   for (let i = 0; i < 8; i++) await new Promise((r) => setTimeout(r, 0));
 }
 
-async function mount(onReport = vi.fn()) {
+async function mount(onReport = vi.fn(), onFocus?: () => void) {
   host = document.createElement('div');
   document.body.append(host);
   dispose = render(
     () => (
-      <WebPage tabId="t-1" workspacePath={WS} url="https://example.com/a" visible={visible()} focused onSubmit={() => undefined} onReport={onReport} />
+      <WebPage tabId="t-1" workspacePath={WS} url="https://example.com/a" visible={visible()} focused onSubmit={() => undefined} onReport={onReport} onFocus={onFocus} />
     ),
     host,
   );
@@ -80,8 +92,13 @@ async function mount(onReport = vi.fn()) {
   return onReport;
 }
 
+// jsdom은 모든 요소의 사각형이 0이다. 웹뷰 자리를 (100,100)에서 400×300으로 둔다.
+const STAGE = { left: 100, top: 100, right: 500, bottom: 400, width: 400, height: 300, x: 100, y: 100, toJSON: () => ({}) };
 beforeEach(() => {
+  vi.spyOn(Element.prototype, 'getBoundingClientRect').mockReturnValue(STAGE);
   m.calls.length = 0;
+  m.seqs.length = 0;
+  m.gate = null;
   m.handler = null;
   m.snapshot.mockReset().mockResolvedValue('UE5H');
   m.navigate.mockReset().mockResolvedValue(undefined);
@@ -94,6 +111,7 @@ beforeEach(() => {
   setVisible(true);
 });
 afterEach(() => {
+  vi.restoreAllMocks();
   dispose?.();
   dispose = null;
   host.remove();
@@ -124,6 +142,50 @@ describe('WebPage', () => {
     await flush();
     expect(m.calls).toEqual(['bounds', 'show']);
     expect(host.querySelector('[data-probe="browser.shot"]')).toBeNull();
+  });
+
+  // 잡는 결함: 사용량 툴팁 같은 오버레이가 화면 어디에 뜨든 웹뷰를 사진으로 바꿔 입력 초점을 잃게 한다(실제로 겹칠 때만 바꿔야 한다).
+  // 알림이 웹뷰 밑에 깔려 안 보인다(알림 자리와 겹치면 바꿔야 한다).
+  it('swaps in a snapshot only for an overlay that actually overlaps the webview', async () => {
+    await mount();
+    m.calls.length = 0;
+    m.setRects!([{ x: 5, y: 700, width: 120, height: 30 }]); // 창 아래쪽 구석의 툴팁
+    await flush();
+    expect(m.calls).toEqual([]);
+    expect(host.querySelector('[data-probe="browser.shot"]')).toBeNull();
+
+    m.setRects!([{ x: 400, y: 300, width: 340, height: 60 }]); // 웹뷰 오른쪽 아래와 겹치는 알림
+    await flush();
+    expect(m.calls).toEqual(['snapshot', 'hide']);
+  });
+
+  // 잡는 결함: 탭을 빠르게 바꿀 때 자리 잡기를 기다리던 앞 요청이 뒤늦게 이미 숨긴 웹뷰를 다시 보이게 한다. 뒤 요청의 번호가 더 커서
+  // 백엔드도 앞 요청을 버릴 수 있다.
+  it('does not show the webview again after a newer request hid it', async () => {
+    await mount();
+    setVisible(false);
+    await flush();
+    let release!: () => void;
+    m.gate = new Promise<void>((r) => (release = r));
+    m.calls.length = 0;
+    m.seqs.length = 0;
+    setVisible(true); // 자리 잡기에서 멈춘다
+    await flush();
+    setVisible(false); // 다른 탭으로 바뀐다
+    await flush();
+    release();
+    await flush();
+    expect(m.calls).toEqual(['bounds', 'hide']);
+    const [bounds, hide] = m.seqs;
+    expect(hide[1]).toBeGreaterThan(bounds[1]);
+  });
+
+  // 잡는 결함: 웹 페이지를 눌러도 앱이 그 탭·워크스페이스로 초점을 옮기지 않는다(자식 웹뷰 위의 클릭은 앱 화면이 받지 못한다).
+  it('asks the app to focus its tab when the page reports being pressed', async () => {
+    const onFocus = vi.fn();
+    await mount(vi.fn(), onFocus);
+    m.handler!({ type: 'focus', id: 't-1' });
+    expect(onFocus).toHaveBeenCalledTimes(1);
   });
 
   // 잡는 결함: 읽기 모드에서 페이지가 보낸 요소 정보가 패널을 연다. 에이전트 모드에서는 요소를 받고 세션에 보낼 글에 페이지 주소가 들어가야 한다(spec/02 6.3절).

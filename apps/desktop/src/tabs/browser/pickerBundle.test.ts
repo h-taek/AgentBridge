@@ -75,6 +75,10 @@ const press = (key: string, real: boolean) => {
 
 // 스크립트는 창에 리스너를 달아 떼지 못한다. 파일에서 한 번만 넣고 시험마다 문서 내용과 모드만 바꾼다.
 beforeAll(() => {
+  // Navigation API가 있는 웹뷰를 흉내 낸다(jsdom에는 없다). 스크립트는 설치할 때 이 객체에 `navigate` 처리기를 단다.
+  const nav = document.createElement('script');
+  nav.textContent = 'window.navigation = new EventTarget(); document.documentElement.__nav = window.navigation;';
+  document.body.append(nav);
   const add = window.addEventListener.bind(window);
   window.addEventListener = ((type: string, listener: EventListener, options?: boolean | AddEventListenerOptions) =>
     add(type, (e: Event) => listener(userInput ? asTrusted(e) : e), options)) as typeof window.addEventListener;
@@ -91,6 +95,7 @@ beforeEach(() => {
 afterEach(() => {
   window.removeEventListener('message', onMessage);
   fromParent({ ab: 'mode', mode: 'read' }); // 시험이 중간에 실패해도 다음 시험이 에이전트 모드를 물려받지 않게
+  fromParent({ ab: 'nav', external: 'block' });
 });
 
 describe('picker bundle', () => {
@@ -160,5 +165,45 @@ describe('picker bundle', () => {
     expect(submit('noAction', 'b5')).toBe(false);
     await tick();
     expect(messages.filter((m) => m.ab === 'blocked').map((m) => m.url)).toEqual(['https://example.com/steal', 'https://example.com/post']);
+  });
+
+  // 잡는 결함: 브라우저 탭(따라가기 모드)에서 서버 밖으로 가는 링크·GET 양식이 막히거나 `blocked`로 알려 탭이 그 주소를 열지 못한다.
+  // 따라가기를 켜지 않은 뷰어(익스텐션)는 계속 `blocked`다. GET 양식은 입력값이 주소에 실려야 같은 곳으로 간다.
+  it('reports leaving links and GET forms as external in follow mode', async () => {
+    document.body.insertAdjacentHTML(
+      'beforeend',
+      '<a id="f-out" href="https://example.com/a">out</a><form id="f-form" action="https://example.com/search" method="get"><input name="q" value="한 글"></form>',
+    );
+    fromParent({ ab: 'nav', external: 'follow' });
+    expect(click('f-out')).toBe(true);
+    const form = document.getElementById('f-form')!;
+    const submit = new Event('submit', { bubbles: true, cancelable: true });
+    form.dispatchEvent(submit);
+    expect(submit.defaultPrevented).toBe(true);
+    await tick();
+    expect(messages.filter((m) => m.ab === 'external').map((m) => m.url)).toEqual([
+      'https://example.com/a',
+      'https://example.com/search?q=%ED%95%9C+%EA%B8%80',
+    ]);
+    expect(messages.filter((m) => m.ab === 'blocked')).toEqual([]);
+  });
+
+  // 잡는 결함: 스크립트가 `location = …`으로 서버 밖으로 가는 것을 못 알아채 아무 일도 없이 막히거나(따라가기) 막지 않은 채 알리지 않는다.
+  // 따라가기를 켜지 않은 뷰어에서는 이 길을 건드리지 않는다.
+  it('catches script navigations away from the server only in follow mode', async () => {
+    const navigate = (url: string) => {
+      const ev = Object.assign(new Event('navigate', { cancelable: true }), { destination: { url } });
+      (document.documentElement as unknown as { __nav: EventTarget }).__nav.dispatchEvent(ev);
+      return ev.defaultPrevented;
+    };
+    expect(navigate('https://example.com/x')).toBe(false);
+    await tick();
+    expect(messages).toEqual([]);
+
+    fromParent({ ab: 'nav', external: 'follow' });
+    expect(navigate(`${origin}/same.html`)).toBe(false);
+    expect(navigate('https://example.com/x')).toBe(true);
+    await tick();
+    expect(messages.filter((m) => m.ab === 'external').map((m) => m.url)).toEqual(['https://example.com/x']);
   });
 });

@@ -18,7 +18,7 @@ pub mod probe;
 pub mod procs;
 pub mod quit;
 
-use tauri::{AppHandle, Manager, RunEvent, Runtime, ipc::Invoke};
+use tauri::{AppHandle, Manager, RunEvent, Runtime, Url, WebviewWindowBuilder, ipc::Invoke};
 
 use crate::error::AppResult;
 
@@ -135,6 +135,40 @@ fn exit_modules<R: Runtime>(app: &AppHandle<R>) {
     app_store::on_exit(app);
 }
 
+/// 메인 웹뷰가 이동해도 되는 주소인가. 앱 문서(배포: `tauri://localhost`·`http://tauri.localhost`, 개발: 개발 서버의 출처)만 된다.
+/// 그 밖의 주소로 가면 앱 화면이 통째로 웹 페이지로 바뀌어 작업 화면과 앱에만 붙은 PTY 연결이 사라진다. 페이지 안의 링크는
+/// 화면이 시스템 브라우저로 연다(`browser_open_external`).
+pub fn is_app_url(url: &Url, dev_url: Option<&Url>) -> bool {
+    let bundled = match url.scheme() {
+        "tauri" => url.host_str() == Some("localhost"),
+        "http" | "https" => url.host_str() == Some("tauri.localhost"),
+        _ => false,
+    };
+    bundled
+        || dev_url.is_some_and(|dev| {
+            url.scheme() == dev.scheme()
+                && url.host_str() == dev.host_str()
+                && url.port_or_known_default() == dev.port_or_known_default()
+        })
+}
+
+/// 메인 창을 만든다. 설정(`tauri.conf.json`)의 창 정의는 그대로 쓰되(`create: false`로 자동 생성을 끄고), 앱 출처 밖으로 가는 이동을
+/// 막는 훅을 단다 — Tauri에는 설정이 만드는 창에 훅을 거는 길이 없다.
+fn create_main_window<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
+    let Some(config) = app.config().app.windows.iter().find(|w| w.label == MAIN) else {
+        return Ok(());
+    };
+    let dev_url = if tauri::is_dev() {
+        app.config().build.dev_url.clone()
+    } else {
+        None
+    };
+    WebviewWindowBuilder::from_config(app, config)?
+        .on_navigation(move |url| is_app_url(url, dev_url.as_ref()))
+        .build()?;
+    Ok(())
+}
+
 /// 창 전체에 macOS 창 흐림(vibrancy)을 깐다. 창 바탕색(rgba(16,16,16,.94))은 웹 쪽 CSS가 얹는다.
 #[cfg(target_os = "macos")]
 fn apply_window_vibrancy<R: Runtime>(app: &AppHandle<R>) {
@@ -162,11 +196,16 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .invoke_handler(dispatcher())
         .on_window_event(quit::on_window_event)
-        .on_page_load(quit::on_page_load)
+        .on_page_load(|webview, payload| {
+            quit::on_page_load(webview, payload);
+            browser::on_page_load(webview, payload);
+            mobile::on_page_load(webview, payload);
+        })
         .on_web_content_process_terminate(browser::on_web_content_process_terminate)
         .on_menu_event(quit::on_menu_event)
         .setup(|app| {
             init_modules(app.handle())?;
+            create_main_window(app.handle())?;
             // 편집 메뉴(⌘C·⌘V·⌘X·⌘A·⌘Z)가 있어야 WKWebView가 그 단축키를 처리한다. 기본 메뉴에서 Quit만 확인 흐름으로 바꾼다.
             app.set_menu(quit::app_menu(app.handle())?)?;
             #[cfg(target_os = "macos")]
@@ -192,6 +231,34 @@ mod tests {
         WebviewWindow, WebviewWindowBuilder,
         ipc::{CallbackFn, InvokeBody},
     };
+
+    // 잡는 결함: 메인 웹뷰가 앱 문서가 아닌 주소(문서 안 링크가 가리키는 웹 페이지, `file:`)로 이동해 작업 화면이 사라진다.
+    // 이름만 닮은 호스트(`tauri.localhost.evil.com`)와 개발 서버의 다른 포트도 앱이 아니다.
+    #[test]
+    fn the_main_webview_may_only_navigate_to_the_app_origin() {
+        let url = |s: &str| Url::parse(s).unwrap();
+        let dev = url("http://localhost:1420");
+        for app in [
+            "tauri://localhost/index.html",
+            "http://tauri.localhost/",
+            "https://tauri.localhost/a",
+        ] {
+            assert!(is_app_url(&url(app), None), "{app}");
+        }
+        assert!(is_app_url(&url("http://localhost:1420/#x"), Some(&dev)));
+        for outside in [
+            "https://example.com/",
+            "file:///etc/hosts",
+            "http://tauri.localhost.evil.com/",
+            "tauri://evil/",
+            "http://localhost:1420/",
+            "http://localhost:3000/",
+        ] {
+            assert!(!is_app_url(&url(outside), None), "{outside}");
+        }
+        assert!(!is_app_url(&url("http://localhost:3000/"), Some(&dev)));
+        assert!(!is_app_url(&url("https://example.com/"), Some(&dev)));
+    }
 
     // 잡는 결함: 모듈 접두사가 겹쳐 한 모듈의 명령이 다른 모듈로 가거나(`git_` ↔ `github_`), 접두사 없는 명령이 어느 모듈로든 샌다.
     #[test]

@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { render } from 'solid-js/web';
 import { OverlayHost } from './host';
-import { confirm, openMenu, overlayOpen } from '.';
+import { confirm, openMenu, openPopover, overlayCovers, overlayOpen, toast } from '.';
 
 let dispose: () => void;
 beforeEach(() => {
@@ -129,5 +129,42 @@ describe('menu highlight', () => {
     expect(document.querySelector('.mn .it.hi')?.textContent).toContain('B');
     key('Enter');
     expect(await picked).toBe('b');
+  });
+});
+
+describe('overlayCovers', () => {
+  const web = { x: 100, y: 100, width: 400, height: 300 };
+  const box = (left: number, top: number, width: number, height: number) => () =>
+    ({ left, top, width, height, right: left + width, bottom: top + height, x: left, y: top, toJSON: () => ({}) }) as DOMRect;
+
+  // 잡는 결함: 알림이 웹 페이지와 겹치는데 가림으로 치지 않아 웹뷰 밑에 깔려 안 보인다. 반대로 웹 페이지와 상관없는 자리의 툴팁까지 가림으로 쳐서
+  // 웹 페이지가 사진으로 바뀌고 입력 초점을 잃는다. 확인 창은 창 전체를 가린다.
+  it('covers a web page only where an overlay really overlaps it, and everywhere under a dialog', async () => {
+    expect(overlayCovers(web)).toBe(false);
+
+    const tip = openPopover(new DOMRect(5, 700, 100, 20), () => <span>tip</span>);
+    const pop = document.querySelector<HTMLElement>('.ov')!;
+    pop.getBoundingClientRect = box(5, 700, 120, 30);
+    expect(overlayCovers(web)).toBe(false);
+    pop.getBoundingClientRect = box(300, 300, 100, 30);
+    expect(overlayCovers(web)).toBe(true);
+    tip();
+    expect(overlayCovers(web)).toBe(false);
+
+    const note = toast({ kind: 'warn', message: '알림' });
+    const el = document.querySelector<HTMLElement>('.tst')!;
+    el.getBoundingClientRect = box(1100, 700, 340, 60);
+    expect(overlayCovers(web)).toBe(false);
+    el.getBoundingClientRect = box(400, 300, 340, 60);
+    expect(overlayCovers(web)).toBe(true);
+    el.querySelector<HTMLElement>('.x')!.click();
+    await note;
+    expect(overlayCovers(web)).toBe(false);
+
+    const dialog = confirm({ title: 't', actions: [{ id: 'ok', label: 'OK', primary: true }] });
+    expect(overlayCovers({ x: 5000, y: 5000, width: 1, height: 1 })).toBe(true);
+    key('Escape');
+    await dialog;
+    expect(overlayCovers(web)).toBe(false);
   });
 });

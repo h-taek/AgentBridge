@@ -9,13 +9,13 @@ import { navStep, parseZoom, zoomStep, type NavEvent, type NavState } from '@age
 import { buildViewerPrompt } from '@agentbridge/ui/payload';
 import { on as onCore, onReady, request } from '../../core/client';
 import { t } from '../../i18n';
-import { toast } from '../../overlays';
 import { fsList } from '../../panels/files/api';
 import { sessionTitle } from '../../state/actions';
 import { state } from '../../state/store';
 import { StatusDot } from '../../ui/dot';
 import { Icon } from '../../ui/icons';
 import { AddressBar } from './AddressBar';
+import { realPath } from './api';
 import { BrowserIcon } from './icons';
 import { createPicker } from './picker';
 import { PickLayer } from './PickLayer';
@@ -24,10 +24,12 @@ import {
   acceptRect,
   barEnabled,
   docRelativePath,
+  externalTarget,
   fileCandidates,
   fileTitle,
   isServerPath,
   pageWidth,
+  registeredPath,
   type PageState,
 } from './viewerModel';
 
@@ -62,6 +64,8 @@ export function FileViewer(props: {
   onPage: (file: string) => void;
   /** 소스로 돌아간다(spec/02 5.2절). */
   onSource: (page: string) => void;
+  /** 페이지가 링크·양식·스크립트로 이 뷰어 서버 밖의 웹 주소로 갔다. 브라우저 탭은 브라우저라서 그 주소를 일반 웹 페이지로 연다(spec/02 6.3절). */
+  onLeave: (url: string) => void;
 }) {
   let stage!: HTMLDivElement;
   let frame!: HTMLIFrameElement;
@@ -84,6 +88,10 @@ export function FileViewer(props: {
 
   let viewerId: string | null = null;
   let serverOrigin = '';
+  /** 지금 뷰어가 내보내는 뿌리(등록한 경로)와 그 실제 경로. 뷰어가 돌려주는 실제 경로를 등록 경로로 되돌리는 데 쓴다. */
+  let rootNow = untrack(() => props.root);
+  let realRoot: Promise<string | null> | null = null;
+  let leftServer = false;
   /** 시작을 거듭할 때마다 오른다. 늦게 온 앞 시작의 답을 버린다. */
   let startGen = 0;
   let disposed = false;
@@ -178,6 +186,9 @@ export function FileViewer(props: {
     const gen = ++startGen;
     closeViewer();
     resetPage();
+    rootNow = root;
+    realRoot = realPath(root).catch(() => null);
+    leftServer = false;
     setPage(file);
     setPageState('loading');
     setDetail('');
@@ -214,6 +225,10 @@ export function FileViewer(props: {
     // 빠르게 연달아 이동하면 늦게 온 옛 확인 답이 제목·지금 페이지를 되돌리지 못한다.
     if (disposed || id !== viewerId || nav !== latestNav) return;
     if (!file) return;
+    // 뷰어는 실제 경로를 돌려준다. 링크 경로로 연 워크스페이스라면 등록한 뿌리 기준 경로로 되돌려 쓴다.
+    const mapped = registeredPath(file, await realRoot, rootNow);
+    if (disposed || id !== viewerId || nav !== latestNav) return;
+    file = mapped;
     setPage(file);
     reported = file;
     props.onPage(file);
@@ -256,6 +271,8 @@ export function FileViewer(props: {
     claim = null;
     gotReady = true;
     clearTimeout(offTimer);
+    // 브라우저 탭은 브라우저다: 서버 밖으로 가는 링크·양식·스크립트 이동을 막지 말고 알려 달라고 이 문서의 스크립트에 말한다(문서마다 새로 말한다).
+    toFrame({ ab: 'nav', external: 'follow' });
     // 호스트가 이 페이지를 viewer.resolve로 확인할 때까지 보내기를 닫아 둔다.
     setReady(false);
     navSeq += 1;
@@ -288,9 +305,9 @@ export function FileViewer(props: {
         if (isServerPath(d.url) && here !== undefined && d.url.split('#')[0] === here) step({ k: 'at', url: d.url, full: false });
         break;
       }
-      case 'blocked':
-        // 페이지의 링크·양식이 이 뷰어 서버 밖으로 가려 해서 짚기 스크립트가 막았다(spec/02 5.4절).
-        void toast({ kind: 'warn', message: t('browser.blockedExternal', [String(d.url ?? '').slice(0, 120)]) });
+      case 'external':
+        // 페이지가 이 뷰어 서버 밖의 웹 주소로 가려 해서 짚기 스크립트가 이동을 취소하고 알려 왔다. 이 탭이 그 주소를 일반 웹 페이지로 연다.
+        leaveTo(d.url);
         break;
       case 'leave':
         gotReady = false;
@@ -315,6 +332,20 @@ export function FileViewer(props: {
         picker.escape();
         break;
     }
+  };
+
+  /** 서버 밖의 웹 주소로 간다: 이 탭은 일반 웹 페이지가 된다(뷰어는 탭이 바뀌며 닫힌다). */
+  function leaveTo(raw: unknown): void {
+    const url = externalTarget(raw);
+    if (!url || leftServer || disposed) return;
+    leftServer = true;
+    props.onLeave(url);
+  }
+
+  // 스크립트 이동을 알리는 Navigation API가 없는 웹뷰의 대신: 앱 문서의 CSP(`frame-src`)가 서버 밖 주소로의 이동을 막으면 그 위반 신고가
+  // 막은 주소를 알려 준다. 신고를 받으면 같은 길로 보낸다.
+  const onViolation = (e: SecurityPolicyViolationEvent) => {
+    if (e.effectiveDirective === 'frame-src' || e.violatedDirective?.startsWith('frame-src')) leaveTo(e.blockedURI);
   };
 
   // 페이지가 떴으면 기동 화면을 걷는다. 짚기 스크립트가 안 와도 읽기는 돼야 한다 — 이미지·404처럼 준비 신호가 끝내 안 오면 off 상태로
@@ -368,6 +399,7 @@ export function FileViewer(props: {
   // ─── 수명 ───
   onMount(() => {
     window.addEventListener('message', onMessage);
+    document.addEventListener('securitypolicyviolation', onViolation);
     const ro = new ResizeObserver(() => {
       setStageWidth(stage.clientWidth);
       fit();
@@ -389,6 +421,7 @@ export function FileViewer(props: {
     document.addEventListener('keydown', onKey);
     onCleanup(() => {
       window.removeEventListener('message', onMessage);
+      document.removeEventListener('securitypolicyviolation', onViolation);
       document.removeEventListener('keydown', onKey);
       ro.disconnect();
       offChanged();

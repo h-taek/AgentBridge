@@ -137,6 +137,20 @@ pub fn init<R: Runtime>(app: &AppHandle<R>) -> AppResult<()> {
     Ok(())
 }
 
+/// 메인 웹뷰에 새 문서가 들어서기 시작했다(`lib.rs`의 페이지 로드 훅). 앞 문서가 시작한 스트림은 그 문서와 함께 쓸모가 없어졌으니 멈춘다.
+/// 앞 문서가 그 뒤 늦게 보내는 시작 요청은 `mobile_stream_start`가 문서 세대로 거절한다.
+pub fn on_page_load<R: Runtime>(
+    webview: &tauri::Webview<R>,
+    payload: &tauri::webview::PageLoadPayload<'_>,
+) {
+    if webview.label() == "main"
+        && payload.event() == tauri::webview::PageLoadEvent::Started
+        && let Some(mobile) = webview.try_state::<Mobile>()
+    {
+        mobile.streams.stop_all();
+    }
+}
+
 /// 앱이 끝날 때 한 번 부른다. 도는 스트림을 모두 멈추고, 각 작업이 adb 포트 연결을 지우고 서버를 죽이는 것을 잠깐 기다린다.
 pub fn on_exit<R: Runtime>(app: &AppHandle<R>) {
     if let Some(mobile) = app.try_state::<Mobile>() {
@@ -305,12 +319,16 @@ async fn ios_only(work: impl std::future::Future<Output = AppResult<()>>) -> App
 /// 스트림을 시작한다. 바로 스트림 번호를 돌려주고, 진행과 실패는 채널의 상태 메시지로 간다. 같은 탭의 앞 스트림은 먼저 멈추고 그 정리가
 /// 끝난 뒤에 시작한다(`registry`).
 #[tauri::command]
-async fn mobile_stream_start(
+async fn mobile_stream_start<R: Runtime>(
+    app: AppHandle<R>,
     state: State<'_, Mobile>,
+    generation: u64,
     tab_id: String,
     device: DeviceRef,
     channel: Channel<InvokeResponseBody>,
 ) -> AppResult<u64> {
+    // 다시 로드되기 전 문서가 늦게 보낸 시작은 받지 않는다(그 문서의 스트림은 이미 멈췄고 채널도 죽어 있다).
+    crate::quit::ensure_current_document(&app, generation)?;
     let registry::Admission {
         id,
         mut stop,

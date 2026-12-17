@@ -4,7 +4,7 @@ import { Chevron } from '../ui/chevron';
 import { StatusDot } from '../ui/dot';
 import { Icon } from '../ui/icons';
 import { t } from '../i18n';
-import { closePopover, overlayState, type ConfirmState, type MenuItem, type MenuState, type PopoverState, type ToastState } from '.';
+import { closePopover, overlayState, trackOverlay, type ConfirmState, type MenuItem, type MenuState, type PopoverState, type ToastState } from '.';
 import './overlays.css';
 
 const MARGIN = 8;
@@ -59,6 +59,7 @@ function MenuList(props: {
       const left = props.opts.align === 'right' ? a.right - el.offsetWidth : a.left;
       place(el, left, top, a.height > 0 ? a.top - 4 : a.top);
     }
+    trackOverlay(el);
   });
 
   const openSub = (item: Entry, target: HTMLElement) => {
@@ -302,12 +303,14 @@ function ConfirmLayer(props: { state: ConfirmState }) {
 }
 
 function ToastView(props: { state: ToastState }) {
+  let el!: HTMLDivElement;
+  onMount(() => trackOverlay(el));
   if (untrack(() => props.state.kind === 'info' && !props.state.actions?.length)) {
     const timer = setTimeout(() => props.state.resolve(null), INFO_TOAST_MS);
     onCleanup(() => clearTimeout(timer));
   }
   return (
-    <div class="ov tst" role={props.state.kind === 'info' ? 'status' : 'alert'} data-kind={props.state.kind} data-probe="overlay.toast">
+    <div ref={el} class="ov tst" role={props.state.kind === 'info' ? 'status' : 'alert'} data-kind={props.state.kind} data-probe="overlay.toast">
       <Icon name={props.state.kind === 'info' ? 'info' : 'warn'} size={16} />
       <div class="tx">
         {props.state.message}
@@ -336,6 +339,7 @@ function PopoverView(props: { state: PopoverState }) {
     const a = props.state.anchor;
     const left = props.state.align === 'right' ? a.right - el.offsetWidth : a.left;
     place(el, left, a.bottom + 4, a.top - 4);
+    trackOverlay(el);
   });
   const onDown = (e: MouseEvent) => {
     if (!el.contains(e.target as Node)) closePopover(props.state.key);

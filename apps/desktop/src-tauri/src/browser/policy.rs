@@ -11,6 +11,8 @@ pub const PICK_SCHEME: &str = "abpick";
 pub const MAX_PICK_BYTES: usize = 64 * 1024;
 /// 짚기 주소에서 읽어 보는 JSON의 하드 상한. 이보다 큰 것은 서명을 확인할 값어치도 없이 버린다(상한 초과 알림은 서명이 맞을 때만 낸다).
 pub const MAX_PICK_READ_BYTES: usize = 4 * 1024 * 1024;
+/// 웹 페이지가 초점을 얻었다고 알리는 탐색의 스킴. 짚기 스크립트가 `abfocus://f`로 이동을 시도한다.
+pub const FOCUS_SCHEME: &str = "abfocus";
 /// 탭 웹뷰 라벨의 앞부분. `lib.rs`의 `caller_allowed`가 메인이 아닌 웹뷰를 이 라벨로 알아본다.
 pub const LABEL_PREFIX: &str = "browser-";
 /// 앞 문서의 짚기 스크립트 크기 상한(번들된 picker.js는 수 KB다).
@@ -72,6 +74,16 @@ pub fn parse_web_url(text: &str) -> AppResult<Url> {
     }
 }
 
+/// 문서 안 링크에서 온 주소 중 시스템이 열 것: 웹 페이지(`http`·`https`)와 메일(`mailto`)만이다. `file:`·`javascript:` 등은 거절한다.
+pub fn parse_external_url(text: &str) -> AppResult<Url> {
+    let url =
+        Url::parse(text).map_err(|e| AppError::invalid(format!("주소를 읽지 못했다: {e}")))?;
+    match url.scheme() {
+        "http" | "https" | "mailto" => Ok(url),
+        other => Err(AppError::invalid(format!("{other}: 주소는 열 수 없다"))),
+    }
+}
+
 /// 탭 웹뷰의 탐색 하나에 대한 판정.
 #[derive(Debug, PartialEq)]
 pub enum Navigation {
@@ -79,6 +91,8 @@ pub enum Navigation {
     Allow,
     /// 짚은 요소를 넘기는 가로채기. 이동은 취소하고 메시지 글과 서명을 받는다. 서명·크기·모양은 `mod.rs`가 모드 상태와 함께 판정한다.
     Pick(PickRequest),
+    /// 웹 페이지가 초점을 얻었다는 알림. 이동은 취소한다.
+    Focus,
     /// 이동을 취소한다.
     Deny,
 }
@@ -89,6 +103,7 @@ pub fn judge(url: &Url) -> Navigation {
     match url.scheme() {
         "http" | "https" | "about" => Navigation::Allow,
         PICK_SCHEME => pick_payload(url),
+        FOCUS_SCHEME => Navigation::Focus,
         _ => Navigation::Deny,
     }
 }
@@ -170,6 +185,12 @@ mod tests {
         ] {
             assert_eq!(judge(&url(denied)), Navigation::Deny, "{denied}");
         }
+    }
+
+    // 잡는 결함: 웹 페이지를 눌러도 앱이 그 탭·워크스페이스로 초점을 옮기지 않는다(초점 알림 주소를 이동으로 읽어 그대로 보내거나 거절한다).
+    #[test]
+    fn the_focus_address_is_recognized_and_never_navigates() {
+        assert_eq!(judge(&url("abfocus://f")), Navigation::Focus);
     }
 
     // 잡는 결함: 짚기 주소의 메시지·서명이 퍼센트 인코딩을 못 풀어 깨지거나, 서명이 없는 주소·읽기 상한을 넘는 주소가 앱으로 넘어간다.
@@ -268,5 +289,27 @@ mod tests {
         assert!(parse_web_url("https://example.com").is_ok());
         assert!(parse_web_url("file:///etc/hosts").is_err());
         assert!(parse_web_url("example.com").is_err());
+    }
+
+    // 잡는 결함: 문서 안 링크가 `file:`·`javascript:`·앱 스킴을 시스템에 열게 해 로컬 파일이나 다른 앱이 실행된다.
+    #[test]
+    fn only_web_and_mail_links_are_opened_by_the_system() {
+        for ok in [
+            "https://example.com/a?b=1#c",
+            "http://127.0.0.1:8080/",
+            "mailto:a@b.c",
+        ] {
+            assert!(parse_external_url(ok).is_ok(), "{ok}");
+        }
+        for bad in [
+            "file:///etc/hosts",
+            "javascript:alert(1)",
+            "tauri://localhost/",
+            "x-apple.systempreferences:",
+            "docs/a.md",
+            "",
+        ] {
+            assert!(parse_external_url(bad).is_err(), "{bad}");
+        }
     }
 }
