@@ -319,7 +319,8 @@ async fn serve(
 
     loop {
         tokio::select! {
-            _ = stop.changed() => return Ok(()),
+            // `wait_for`는 이미 와 있는 멈춤도 바로 알아챈다(`changed`는 이미 읽은 신호를 놓친다).
+            _ = stop.wait_for(|stopped| *stopped) => return Ok(()),
             read = socket.read(&mut buf) => match read {
                 Ok(0) | Err(_) => return Ok(()),
                 Ok(n) => {
@@ -380,6 +381,7 @@ pub async fn run_ios(
 
     use super::ios_capture::{IosCapture, Options};
 
+    check_stop(stop)?;
     let closed = Arc::new(tokio::sync::Notify::new());
     let udid = udid.to_string();
     let capture = {
@@ -410,7 +412,7 @@ pub async fn run_ios(
         .map_err(|e| AppError::new(IO, e))?
     };
     tokio::select! {
-        _ = stop.changed() => {}
+        _ = stop.wait_for(|stopped| *stopped) => {}
         () = closed.notified() => {}
     }
     // 스레드를 끝까지 기다리되 비동기 실행기를 막지 않는다.

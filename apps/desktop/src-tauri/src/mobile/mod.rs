@@ -254,9 +254,11 @@ async fn mobile_stream_start(
     tauri::async_runtime::spawn(async move {
         let (_guard, _done) = (guard, done);
         // 같은 탭·같은 기기의 앞 스트림이 서버·포트 연결을 다 치운 뒤에 시작한다(시한을 두고, 멈추라고 하면 그만둔다).
-        wait_for_previous(wait_for, &mut stop).await;
-        sink.send(stream::status("connecting", None, None));
-        let result = connect(&device, &data_root, sink.clone(), &mut stop).await;
+        let result = start_when_ready(wait_for, &mut stop, |stop| {
+            sink.send(stream::status("connecting", None, None));
+            connect(&device, &data_root, sink.clone(), stop)
+        })
+        .await;
         let stopped = *stop.borrow();
         match result {
             Ok(()) if !stopped => {
@@ -272,6 +274,23 @@ async fn mobile_stream_start(
         streams.forget(&tab_id, id);
     });
     Ok(id)
+}
+
+/// 앞 스트림의 정리를 기다린 뒤 `connect`를 부른다. 기다리는 중에(또는 이미) 멈춤이 와 있으면 `connect`를 부르지 않고 취소로 끝낸다.
+async fn start_when_ready<'a, F, Fut>(
+    previous: Vec<watch::Receiver<bool>>,
+    stop: &'a mut watch::Receiver<bool>,
+    connect: F,
+) -> AppResult<()>
+where
+    F: FnOnce(&'a mut watch::Receiver<bool>) -> Fut,
+    Fut: std::future::Future<Output = AppResult<()>>,
+{
+    wait_for_previous(previous, stop).await;
+    if *stop.borrow() {
+        return Err(AppError::new(stream::CANCELLED, "중지됨"));
+    }
+    connect(stop).await
 }
 
 /// 앞 스트림의 정리가 끝나길 기다린다. `PREVIOUS_CLEANUP`까지만 기다리고, 그 사이 이 스트림이 멈추면 바로 돌아온다.
@@ -360,5 +379,38 @@ mod tests {
             .unwrap()
             .unwrap();
         drop((new, older.done));
+    }
+
+    // 잡는 결함: 앞 스트림 정리를 기다리는 중에 멈춤이 와도 연결을 그대로 시작해, 이미 읽은 멈춤 신호를 다시 기다리는 연결 단계(iOS 캡처 등)가
+    // 취소되지 않고 남는다.
+    #[tokio::test]
+    async fn a_stop_that_arrives_while_waiting_means_connect_is_never_called() {
+        let streams = Streams::default();
+        let old = streams.admit("tab", "ios|U1");
+        streams.stop("tab", old.id);
+        let mut new = streams.admit("tab", "ios|U1");
+        let (id, wait_for) = (new.id, std::mem::take(&mut new.wait_for));
+        let called = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let flag = called.clone();
+        let task = tokio::spawn(async move {
+            let mut stop = new.stop;
+            start_when_ready(wait_for, &mut stop, |_| async move {
+                flag.store(true, std::sync::atomic::Ordering::SeqCst);
+                Ok(())
+            })
+            .await
+        });
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        streams.stop("tab", id);
+        let result = tokio::time::timeout(Duration::from_secs(2), task)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(result.unwrap_err().kind, stream::CANCELLED);
+        assert!(
+            !called.load(std::sync::atomic::Ordering::SeqCst),
+            "멈춘 스트림이 연결을 시작했다"
+        );
+        drop(old.done);
     }
 }
