@@ -62,22 +62,33 @@ export async function confirmClosing(sessions: ConfirmLine[], discards: ConfirmL
 /** 같은 줄을 두 번 묻지 않으려고 줄을 글자로 바꾼다. */
 const lineKey = (l: ConfirmLine) => (typeof l === 'string' ? l : 'header' in l ? `#${l.header}` : `${l.label}\u0000${l.detail ?? ''}`);
 
-/** 다시 모으기 횟수 상한(그동안에도 계속 치면 거기서 닫는다 — 닫힌 탭의 마지막 저장은 몸체가 한다). */
+/** 다시 모으기 횟수 상한. */
 const RECHECK_LIMIT = 5;
+
+const changedSinceDiscard = (tabs: readonly Tab[]) =>
+  tabs.some((tab) => getTabKind(tab.kind)?.changedSinceDiscard?.(tab as never));
 
 /**
  * 닫기 확정 직전: 앞서 모은 뒤 새 수정이 생긴 탭이 있으면 discardItem을 다시 모아 저장을 마치고, 새로 생긴 줄만 묻는다.
  * 닫아도 되면 true. 마지막 확인이 동기라 호출한 쪽이 곧바로 닫으면 그 사이 입력이 끼지 않는다.
+ * 상한만큼 다시 모아도 새 수정이 이어지면, 탭·워크스페이스 닫기('refuse')는 닫지 않고 알린다. 앱 종료('proceed')는 그대로
+ * 가고 편집기가 종료 처리기(beforeQuit)에서 입력을 잠그고 그때 내용으로 마지막 저장을 한다.
  */
-export async function settleBeforeClose(tabs: readonly Tab[], asked: readonly ConfirmLine[]): Promise<boolean> {
+export async function settleBeforeClose(
+  tabs: readonly Tab[],
+  asked: readonly ConfirmLine[],
+  stillChanging: 'refuse' | 'proceed' = 'refuse',
+): Promise<boolean> {
   const seen = new Set(asked.map(lineKey));
   for (let i = 0; i < RECHECK_LIMIT; i++) {
-    if (!tabs.some((tab) => getTabKind(tab.kind)?.changedSinceDiscard?.(tab as never))) return true;
+    if (!changedSinceDiscard(tabs)) return true;
     const fresh = (await collectDiscardLines(tabs)).filter((l) => !seen.has(lineKey(l)));
     if (fresh.length > 0 && !(await confirmClosing([], fresh))) return false;
     for (const l of fresh) seen.add(lineKey(l));
   }
-  return true;
+  if (stillChanging === 'proceed' || !changedSinceDiscard(tabs)) return true;
+  void toast({ kind: 'warn', message: t('shell.close.stillEditing') });
+  return false;
 }
 
 /** 앱 설정 '닫기 전 확인'은 닫을 때마다 읽는다(spec/02 2.2절). 못 읽으면 켠 것으로 본다. */

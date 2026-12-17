@@ -156,4 +156,24 @@ describe('editor tab and the file watcher', () => {
     expect(files.get('/ws/a/x.ts')).toBe('outside');
     dispose();
   });
+
+  // 잡는 결함: 종료 확인을 통과한 뒤 저장을 기다리는 동안에도 입력이 들어가, 그 입력은 저장되지 않고 사라진다.
+  it('locks the editor and saves its text when the app quits', async () => {
+    const { runBeforeQuit } = await import('../../shell/quit');
+    files.set('/ws/a/q.ts', 'a');
+    const el = document.createElement('div');
+    document.body.append(el);
+    const dispose = render(
+      () => <EditorBody tab={{ id: 'e3', kind: 'editor', title: 'q.ts', data: { path: '/ws/a/q.ts' } }} visible={true} focused={false} />,
+      el,
+    );
+    await settle();
+    const view = EditorView.findFromDOM(el.querySelector<HTMLElement>('.cm-editor')!)!;
+    view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: 'mine' } });
+    const quitting = runBeforeQuit();
+    expect(view.state.readOnly).toBe(true);
+    await quitting;
+    expect(files.get('/ws/a/q.ts')).toBe('mine');
+    dispose();
+  });
 });

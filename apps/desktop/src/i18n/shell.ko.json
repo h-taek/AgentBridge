@@ -55,6 +55,7 @@
   "close.bothTitle": "작업 중인 세션과 저장하지 않은 수정이 있습니다. 그래도 닫을까요?",
   "close.sessionsHeader": "작업 중인 세션",
   "close.discardsHeader": "저장하지 않은 수정",
+  "close.stillEditing": "저장 중에 수정이 계속되어 닫지 않았습니다.",
   "conn.replaceTitle": "새 버전으로 전환하면 실행 중인 세션 {0}개가 종료됩니다.",
   "conn.replace": "새 core로 전환",
   "conn.updateNeeded": "더 새 버전의 core가 실행 중입니다. 이 앱을 업데이트해 주세요.",

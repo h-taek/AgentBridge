@@ -1,7 +1,7 @@
 // 편집기 탭 몸체(목업 10 편집기 .ed, #band는 띠). 파일 상태는 FileDoc(doc.ts), 그리기는 CodeMirror(cm.ts)다.
 // - 감시(onFsChanges): 이 파일이나 그 위 폴더의 변경이면 다시 확인한다. core 설정 파일은 workspacePath가 null로 오므로 경로로만 거른다.
 // - 탭 경로가 바뀌면(파일 패널의 이름 바꾸기 → renameFileTabs) 새 경로로 다시 붙는다.
-// - 닫힐 때(onCleanup)와 앱이 끝나기 전(beforeQuit) 걸린 저장을 바로 한다.
+// - 닫힐 때(onCleanup)와 앱이 끝나기 전(beforeQuit) 걸린 저장을 바로 한다. 끝나기 전에는 입력을 잠근다.
 import { createEffect, createSignal, on, onCleanup, onMount, Show, untrack } from 'solid-js';
 import { createStore } from 'solid-js/store';
 import { history } from '@codemirror/commands';
@@ -51,6 +51,7 @@ export function EditorBody(props: { tab: Tab & { data: EditorTabData }; visible:
   let view: EditorView | null = null;
   let merge: MergeView | null = null;
   const language = new Compartment();
+  const locked = new Compartment();
   let support: LanguageSupport | null = null;
   const [comparing, setComparing] = createSignal(false);
 
@@ -88,6 +89,7 @@ export function EditorBody(props: { tab: Tab & { data: EditorTabData }; visible:
           look(),
           editing(() => void doc.saveNow()),
           language.of([]),
+          locked.of([]),
           EditorView.updateListener.of((u) => {
             if (u.docChanged && !u.transactions.some((tr) => tr.annotation(external))) doc.edited();
           }),
@@ -194,7 +196,11 @@ export function EditorBody(props: { tab: Tab & { data: EditorTabData }; visible:
   const offFs = onFsChanges((c) => {
     if (c.changes.some((x) => affects(x.path, doc.path))) void doc.externalChange();
   });
-  const offQuit = beforeQuit(() => doc.flush());
+  // 종료 확인을 통과한 순간 입력을 잠그고 그때 내용으로 마지막 저장을 한다(기다리는 동안의 입력이 빠지지 않게).
+  const offQuit = beforeQuit(() => {
+    view?.dispatch({ effects: locked.reconfigure([EditorState.readOnly.of(true), EditorView.editable.of(false)]) });
+    return doc.quitFlush();
+  });
 
   onCleanup(() => {
     offFs();

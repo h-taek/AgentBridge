@@ -318,6 +318,54 @@ describe('settling edits right before closing', () => {
   });
 });
 
+describe('edits that keep coming while closing', () => {
+  function editorTab(store: Awaited<ReturnType<typeof fresh>>['store']) {
+    store.openWorkspace('/ws/a');
+    store.openTab('/ws/a', { id: 'e1', kind: 'editor', title: 'x.ts', data: { path: '/ws/a/x.ts', band: false } });
+    editorHooks.onCollect = () => false;
+    editorHooks.changed = () => true;
+  }
+
+  // 잡는 결함: 다시 모으기를 다 써도 새 수정이 이어지면 그냥 닫아, 뿌리가 풀린 뒤의 마지막 쓰기가 거절되어 그 수정을 잃는다.
+  it('keeps the workspace open and says why', async () => {
+    const { store, actions } = await fresh();
+    editorTab(store);
+    expect(await actions.requestCloseWorkspaces(['/ws/a'])).toBe(false);
+    expect(store.state.workspaces).toHaveLength(1);
+    const overlays = await import('../overlays');
+    const { t } = await import('../i18n');
+    expect(vi.mocked(overlays.toast)).toHaveBeenCalledWith(expect.objectContaining({ message: t('shell.close.stillEditing') }));
+  });
+
+  // 잡는 결함: 앱 종료도 수정이 이어진다고 거절해, 종료가 영영 되지 않는다(종료는 편집기를 잠그고 마지막 저장을 한다).
+  it('lets the app quit', async () => {
+    const { store } = await fresh();
+    const { startQuitGuard } = await import('./quit');
+    editorTab(store);
+    let request: (id: number) => void = () => {};
+    const calls: string[] = [];
+    startQuitGuard(
+      {
+        generation: async () => 1,
+        setGuard: async () => true,
+        ack: async () => true,
+        cancel: async (id) => void calls.push(`cancel:${id}`),
+        proceed: async (id) => void calls.push(`continue:${id}`),
+        onRequested: async (fn) => {
+          request = fn;
+          return () => {};
+        },
+      },
+      undefined,
+      { readyState: 'complete', defaultView: null } as unknown as Document,
+    );
+    await flush();
+    request(1);
+    for (let i = 0; i < 10; i++) await flush();
+    expect(calls).toEqual(['continue:1']);
+  });
+});
+
 describe('closing the workspace from the settings screen', () => {
   // 잡는 결함: 설정 화면에서 ⇧⌘W가 아무 일도 안 한다. 마지막 워크스페이스를 닫으면 새 세션 화면으로 가야 한다(spec/02 6.2절).
   it('closes the last workspace with Shift+Cmd+W and shows the new session screen', async () => {

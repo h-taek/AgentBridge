@@ -124,6 +124,20 @@ describe('saving', () => {
     expect(result).toBe(false);
   });
 
+  // 잡는 결함: 시한을 넘겨 '저장하지 못함'으로 확인받은 탭의 저장을 앱 종료가 다시 기다려 종료가 늦어진다.
+  it('does not make quitting wait again for a save that already timed out', async () => {
+    const { doc, disk, type } = await openDoc('a');
+    disk.holdWrites();
+    type('ab');
+    const settled = doc.settle();
+    await vi.advanceTimersByTimeAsync(SETTLE_LIMIT_MS);
+    expect(await settled).toBe(false);
+    let done = false;
+    void doc.quitFlush().then(() => (done = true));
+    await settle();
+    expect(done).toBe(true);
+  });
+
   // 잡는 결함: 되돌리기로 디스크 내용에 돌아오거나 디스크가 내 수정과 같아져도 '저장 실패' 표시(제목 점·닫기 확인)가 남는다.
   it('clears the failed mark once nothing is left unsaved', async () => {
     const { doc, disk, type } = await openDoc('a');

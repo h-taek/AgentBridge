@@ -55,6 +55,7 @@
   "close.bothTitle": "Some sessions are still working and some files have unsaved changes. Close anyway?",
   "close.sessionsHeader": "Working sessions",
   "close.discardsHeader": "Unsaved changes",
+  "close.stillEditing": "Not closed because edits continued while saving.",
   "conn.replaceTitle": "Switching to the new version will end {0} running session(s).",
   "conn.replace": "Switch to New Core",
   "conn.updateNeeded": "A newer AgentBridge core is in use. Update this app.",

@@ -66,7 +66,7 @@ const defaultPrompt: QuitPrompt = {
     // 저장 못 한 수정은 설정과 상관없이 묻는다.
     const discards = await collectDiscardLines(tabs);
     if (!(await confirmClosing(enabled ? await collectQuitLines(tabs) : [], discards))) return false;
-    return settleBeforeClose(tabs, discards);
+    return settleBeforeClose(tabs, discards, 'proceed');
   },
 };
 

@@ -62,6 +62,8 @@ export class FileDoc {
   private timer: ReturnType<typeof setTimeout> | undefined;
   private queue: Promise<void> = Promise.resolve();
   private edits = 0;
+  /** 마지막 settle이 시한을 넘겼고 그 저장이 아직 안 끝났다(앱 종료는 다시 기다리지 않는다). */
+  private stalled = false;
   private disposed = false;
 
   constructor(
@@ -158,10 +160,24 @@ export class FileDoc {
       }
     })();
     try {
-      return await Promise.race([work, timeout]);
+      const done = await Promise.race([work, timeout]);
+      if (!done) {
+        this.stalled = true;
+        void work.then(() => (this.stalled = false));
+      }
+      return done;
     } finally {
       clearTimeout(timer);
     }
+  }
+
+  /**
+   * 앱 종료 처리기(beforeQuit): 그때 내용으로 마지막 저장을 한다. 앞서 시한을 넘겨 '저장하지 못함'으로 확인받은 저장이
+   * 아직 멈춰 있으면 기다리지 않는다.
+   */
+  quitFlush(): Promise<void> {
+    const saved = this.flush();
+    return this.stalled ? Promise.resolve() : saved;
   }
 
   /** 감시가 이 경로(또는 그 위 폴더)의 변경을 알렸다. */
