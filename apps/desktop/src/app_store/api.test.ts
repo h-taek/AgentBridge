@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { DEFAULT_APP_SETTINGS } from './files';
 
 const listen = vi.fn();
 const invoke = vi.fn();
@@ -48,5 +49,40 @@ describe('readStore', () => {
     api.onStoreBroken((b) => seen.push(b));
 
     expect(seen).toEqual([{ name: 'app-settings', file: 'app-settings.broken-1.json' }]);
+  });
+
+  // 잡는 결함: 원본을 옮기지 못한 깨진 파일을 두고도 설정 화면이 쓰기를 열어 다음 저장이 원본을 덮는다. 다시 읽어 파일이 정상이면 풀린다.
+  it('blocks writes to a name whose broken file could not be moved, until a later read succeeds', async () => {
+    const api = await freshApi();
+    let deliver: (e: { payload: unknown }) => void = () => {};
+    listen.mockImplementation(async (_name: string, fn: typeof deliver) => {
+      deliver = fn;
+      return () => {};
+    });
+    invoke
+      .mockImplementationOnce(async () => {
+        deliver({ payload: { name: 'app-settings', file: null, error: 'denied' } });
+        return null;
+      })
+      .mockImplementationOnce(async () => ({ version: 1, restoreWindow: false }));
+
+    await api.readStore('app-settings');
+    expect(api.isStoreBlocked('app-settings')).toBe(true);
+    await api.readStore('app-settings');
+    expect(api.isStoreBlocked('app-settings')).toBe(false);
+  });
+
+  // 잡는 결함: 앱 설정을 바꿨는데 열린 터미널이 그 사실을 모르고 옛 글꼴 크기로 남는다.
+  it('tells subscribers the settings that were saved', async () => {
+    const api = await freshApi();
+    listen.mockResolvedValue(() => {});
+    invoke.mockResolvedValue(undefined);
+    const seen: { terminal: { fontSize: number } }[] = [];
+    const off = api.onAppSettings((s) => seen.push(s as never));
+
+    await api.writeAppSettings({ ...DEFAULT_APP_SETTINGS, terminal: { shell: null, fontSize: 18 } });
+
+    expect(seen.at(-1)?.terminal.fontSize).toBe(18);
+    off();
   });
 });

@@ -113,5 +113,6 @@
   "row.notice.desc": "Licenses of the libraries this app uses",
   "notice.missing": "The notice file is missing. Build it with scripts/build-notice.mjs --desktop and open this page again.",
   "license.missing": "The AgentBridge license file was not found.",
-  "range.hint": "Enter a whole number from {min} to {max}"
+  "range.hint": "Enter a whole number from {min} to {max}",
+  "appStore.blocked": "The app settings file could not be moved aside, so these cannot be changed here. Fix the file and reopen this screen."
 }

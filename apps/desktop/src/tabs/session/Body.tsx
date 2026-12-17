@@ -3,7 +3,7 @@
 //   처음 보일 때 만든다.
 // - 앱이 끝나기 전에 뗀다(beforeQuit, spec/03 7.4절). 몸체가 사라질 때(탭 닫기) 뗀다.
 import { createEffect, on as track, onCleanup, onMount, untrack } from 'solid-js';
-import { readAppSettings } from '../../app_store/api';
+import { onAppSettings, readAppSettings } from '../../app_store/api';
 import { DEFAULT_APP_SETTINGS } from '../../app_store/files';
 import { attachSession, conn, on, onReady, request } from '../../core/client';
 import { t } from '../../i18n';
@@ -133,6 +133,14 @@ export function SessionBody(props: {
         onBlur: () => ctl?.blurred(),
         onRedraw: () => ctl?.redraw(),
       });
+      // 앱 설정의 글꼴 크기가 바뀌면 열린 터미널도 그 크기로 다시 맞추고, 창 크기를 core에 다시 알린다.
+      offs.push(
+        onAppSettings((s) => {
+          pad.style.fontSize = `${s.terminal.fontSize}px`;
+          view?.setFontSize(s.terminal.fontSize);
+          relayout();
+        }),
+      );
       ctl = new SessionController(
         {
           attachSession,

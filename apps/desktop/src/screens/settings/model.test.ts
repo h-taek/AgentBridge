@@ -1,6 +1,6 @@
 // 설정 화면의 순수 규칙(입력 범위, 순서 바꾸기, 인자 더하기, 목록 거르기, 깨진 파일 판정).
 import { describe, expect, it } from 'vitest';
-import { addToken, isWholeFileBroken, matchPages, moveItem, parseRange, shellOptions } from './model';
+import { addToken, isWholeFileBroken, matchPages, moveItem, parseRange, removeToken, shellOptions } from './model';
 
 describe('parseRange', () => {
   // 잡는 결함: 범위 경계를 한쪽으로 밀거나(7·33을 받음) 소수·빈 칸을 저장한다(8.5, 공백만 있는 입력).
@@ -40,6 +40,14 @@ describe('addToken', () => {
     expect(addToken(['--a'], '  --remote-control ')).toEqual(['--a', '--remote-control']);
     expect(addToken(['--a'], '   ')).toEqual(['--a']);
     expect(addToken([], '')).toEqual([]);
+  });
+});
+
+describe('removeToken', () => {
+  // 잡는 결함: 같은 인자가 두 번 있을 때 빼기 한 번에 둘 다 사라지거나, 빼려는 인자가 없는데 다른 인자가 빠진다.
+  it('removes one occurrence and keeps the rest in order', () => {
+    expect(removeToken(['--a', '--b', '--a'], '--a')).toEqual(['--b', '--a']);
+    expect(removeToken(['--a', '--b'], '--c')).toEqual(['--a', '--b']);
   });
 });
 

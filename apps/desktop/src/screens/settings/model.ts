@@ -37,6 +37,12 @@ export function addToken(list: readonly string[], raw: string): string[] {
   return t === '' ? [...list] : [...list, t];
 }
 
+/** 실행 인자 한 칩을 뺀다. 같은 인자가 여럿이면 앞의 하나만 뺀다. */
+export function removeToken(list: readonly string[], token: string): string[] {
+  const i = list.indexOf(token);
+  return i < 0 ? [...list] : [...list.slice(0, i), ...list.slice(i + 1)];
+}
+
 /** 키 없는 오류는 파일 전체가 깨졌다는 뜻이다(명세 7절 •2). 키가 있는 오류는 그 키만 틀린 것이다. */
 export function isWholeFileBroken(errors: readonly { key?: string; message: string }[]): boolean {
   return errors.some((e) => !e.key);

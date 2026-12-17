@@ -2,6 +2,7 @@
 // 쓰기는 앱 저장소만 직렬화한다(같은 파일을 두 번 읽고 쓰면 한쪽 값이 사라지므로). core 쓰기는 core가 순서를 정한다.
 import { createSignal } from 'solid-js';
 import type {
+  Harness,
   HarnessInstallInfo,
   HarnessModels,
   InstallStatusResult,
@@ -11,7 +12,7 @@ import type {
   SettingsValues,
   UsageSnapshot,
 } from '@agentbridge/ui/protocol';
-import { readAppSettings, writeAppSettings } from '../../app_store/api';
+import { isStoreBlocked, readAppSettings, writeAppSettings } from '../../app_store/api';
 import { DEFAULT_APP_SETTINGS, type AppSettings } from '../../app_store/files';
 import { on, onReady, request } from '../../core/client';
 
@@ -33,6 +34,8 @@ let queue: Promise<unknown> = Promise.resolve();
 /** 앱 설정 한 번의 읽기·바꾸기·쓰기. 앞 쓰기가 끝난 뒤에 읽으므로 두 바꿈이 서로를 지우지 않는다. */
 export function updateApp(mutate: (s: AppSettings) => AppSettings): Promise<AppSettings> {
   const run = queue.then(async () => {
+    // 옮기지 못한 깨진 파일 위에는 쓰지 않는다(백엔드도 거절하지만, 화면이 먼저 알게 한다).
+    if (isStoreBlocked('app-settings')) throw new Error('깨진 앱 설정 파일을 옮기지 못해 바꿀 수 없다. 파일을 고친 뒤 다시 연다');
     const next = mutate(await readAppSettings());
     await writeAppSettings(next);
     setApp(next);
@@ -59,10 +62,33 @@ export async function loadCore(): Promise<void> {
   }
 }
 
-/** 설정 파일에 쓴다. 틀린 값은 core가 거절하고, 성공하면 다시 읽어 화면이 파일과 같아지게 한다. */
+/**
+ * 설정 파일에 쓴다. 틀린 값은 core가 거절하고, 성공하면 다시 읽어 화면이 파일과 같아지게 한다.
+ * 다시 읽기가 실패하면 화면 값이 파일과 어긋나므로 실패로 알린다(다음 편집이 옛 값으로 시작하지 않게).
+ */
 export async function saveCore(patch: SettingsPatch): Promise<void> {
   await request('settings.set', { patch });
   await loadCore();
+  const failure = coreFailure();
+  if (failure) throw new Error(failure);
+}
+
+let argQueue: Promise<unknown> = Promise.resolve();
+
+/**
+ * 하니스의 실행 인자를 한 번 바꾼다. 편집은 줄을 서서, 앞 편집이 저장돼 다시 읽힌 값에서 다음 편집을 계산한다.
+ * core 설정을 아직 못 읽었거나 읽기가 실패했으면 거절한다(없는 값을 빈 배열로 보고 덮어쓰지 않는다).
+ */
+export function editLaunchArgs(harness: Harness, change: (current: string[]) => string[]): Promise<void> {
+  const key = `launchArgs.${harness}` as const;
+  const run = argQueue.then(async () => {
+    const values = coreValues();
+    const current = values?.[key];
+    if (!values || coreFailure() || !Array.isArray(current)) throw new Error('core 설정을 아직 읽지 못했다');
+    await saveCore({ [key]: change(current) } as SettingsPatch);
+  });
+  argQueue = run.catch(() => undefined);
+  return run;
 }
 
 // ─── 설치 · 모델표 · 사용량 ───

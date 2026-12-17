@@ -41,6 +41,8 @@ const THEME = {
 };
 
 export interface TermView extends Screen {
+  /** 기본 글자 크기를 바꾼다(앱 설정). 열린 터미널은 바로 그 크기로 다시 맞춘다. */
+  setFontSize(size: number): void;
   /** 기본 글자 크기로 들어가는 창 크기를 재고 PTY 크기로 다시 맞춘다. 가려져 잴 수 없으면 null. */
   measure(): Size | null;
   /** 보이면 WebGL을 붙이고, 가려지면 뗀다. */
@@ -81,7 +83,9 @@ export function createTerm(el: HTMLElement, o: TermOptions): TermView {
   term.open(el);
 
   let pty: Size | null = null;
-  const relayout = () => layoutToPty(term, fit, o.fontSize, pty);
+  // 기본 글자 크기. 앱 설정이 바뀌면 setFontSize가 바꾼다(열린 터미널도 따라간다).
+  let base = o.fontSize;
+  const relayout = () => layoutToPty(term, fit, base, pty);
   const queue = createTermQueue(term, o.onRedraw);
 
   // xterm onData는 사용자 입력과 터미널 응답(커서 위치 응답 등)을 함께 낸다. 공개 API로는 가를 수 없어, 사용자 이벤트(키·입력·
@@ -149,6 +153,10 @@ export function createTerm(el: HTMLElement, o: TermOptions): TermView {
     measure() {
       if (el.offsetParent === null) return null;
       return relayout();
+    },
+    setFontSize(size) {
+      base = size;
+      relayout();
     },
     setWebgl(on) {
       if (!on) {

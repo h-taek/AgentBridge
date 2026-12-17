@@ -5,7 +5,7 @@
 //! 원본은 그 자리에 그대로 두고 `file`은 `null`, `error`에 사유를 싣는다.
 //! 같은 이름의 읽기·격리·쓰기는 한 줄로 선다(격리 중에 들어온 정상 저장을 옮기지 않게).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -18,7 +18,7 @@ use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use tauri::{AppHandle, Emitter, Manager, Runtime, State, ipc::Invoke};
 
-use crate::error::{AppError, AppResult};
+use crate::error::{AppError, AppResult, IO};
 
 pub const FORMAT_VERSION: u64 = 1;
 pub const BROKEN_EVENT: &str = "app-store:broken";
@@ -37,6 +37,9 @@ pub enum ReadOutcome {
 pub struct Store {
     root: PathBuf,
     locks: Mutex<HashMap<String, Arc<Mutex<()>>>>,
+    /// 마지막 읽기에서 깨진 파일을 옮기지 못한 이름. 원본이 그대로 있으므로 그 이름의 쓰기를 막는다(원본 보존).
+    /// 다음 읽기에서 정상으로 읽히거나 옮겨지면 푼다.
+    blocked: Mutex<HashSet<String>>,
 }
 
 impl Store {
@@ -44,6 +47,7 @@ impl Store {
         Self {
             root,
             locks: Mutex::default(),
+            blocked: Mutex::default(),
         }
     }
 
@@ -84,17 +88,38 @@ impl Store {
         let _guard = lock.lock().unwrap();
         let bytes = match fs::read(&path) {
             Ok(bytes) => bytes,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(ReadOutcome::Missing),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                self.set_blocked(name, false);
+                return Ok(ReadOutcome::Missing);
+            }
             Err(e) => return Err(e.into()),
         };
-        match serde_json::from_slice::<Value>(&bytes) {
-            Ok(value) if is_valid(name, &value) => Ok(ReadOutcome::Value(value)),
-            _ => Ok(ReadOutcome::Broken {
+        let outcome = match serde_json::from_slice::<Value>(&bytes) {
+            Ok(value) if is_valid(name, &value) => ReadOutcome::Value(value),
+            _ => ReadOutcome::Broken {
                 moved_to: self
                     .quarantine(name, &path, now_ms)
                     .map_err(|e| e.to_string()),
-            }),
+            },
+        };
+        self.set_blocked(
+            name,
+            matches!(outcome, ReadOutcome::Broken { moved_to: Err(_) }),
+        );
+        Ok(outcome)
+    }
+
+    fn set_blocked(&self, name: &str, blocked: bool) {
+        let mut set = self.blocked.lock().unwrap();
+        if blocked {
+            set.insert(name.to_string());
+        } else {
+            set.remove(name);
         }
+    }
+
+    fn is_blocked(&self, name: &str) -> bool {
+        self.blocked.lock().unwrap().contains(name)
     }
 
     /// 깨진 파일을 `<이름>.broken-<시각>.json`으로 옮긴다. 있는 백업은 덮지 않고(`-1`, `-2`… 를 붙인다), 실패하면 원본은 그대로다.
@@ -134,6 +159,13 @@ impl Store {
         }
         let lock = self.lock_for(name);
         let _guard = lock.lock().unwrap();
+        if self.is_blocked(name) {
+            return Err(AppError::new(
+                IO,
+                format!("{name}: 깨진 파일을 옮기지 못해 덮어쓰지 않는다. 파일을 고친 뒤 다시 연다"),
+            )
+            .with_data(json!({ "reason": "quarantine-failed" })));
+        }
         fs::create_dir_all(&self.root)?;
         static SEQ: AtomicU64 = AtomicU64::new(0);
         let tmp = self.root.join(format!(
@@ -576,6 +608,46 @@ mod tests {
         );
         assert_eq!(fs::read(&path).unwrap(), b"{ broken");
         assert_eq!(files(dir.path()), ["app-settings.json"]);
+    }
+
+    // 잡는 결함: 깨진 파일을 옮기지 못했는데 다음 쓰기가 원본을 덮어, 사용자가 고쳐 볼 원본이 사라진다.
+    #[test]
+    fn write_is_refused_while_a_broken_file_could_not_be_moved() {
+        let (dir, store) = store();
+        let path = dir.path().join("app-settings.json");
+        fs::write(&path, b"{ broken").unwrap();
+        fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o500)).unwrap();
+        let _ = store.read("app-settings");
+        fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o700)).unwrap();
+
+        let result = store.write(
+            "app-settings",
+            &json!({ "version": 1, "restoreWindow": true }),
+        );
+
+        assert!(result.is_err(), "{result:?}");
+        assert_eq!(fs::read(&path).unwrap(), b"{ broken");
+    }
+
+    // 가드: 막힌 이름도 파일을 고친 뒤 다시 읽으면 쓸 수 있어야 한다(영원히 막히지 않는다). 막는 코드가 생기기 전에는 이 시험이
+    // 실패하지 않으므로 새 막음이 생기면서 같이 확인한다.
+    #[test]
+    fn writes_resume_once_the_file_is_fixed_and_read_again() {
+        let (dir, store) = store();
+        let path = dir.path().join("app-settings.json");
+        fs::write(&path, b"{ broken").unwrap();
+        fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o500)).unwrap();
+        let _ = store.read("app-settings");
+        fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o700)).unwrap();
+        fs::write(&path, br#"{"version":1,"restoreWindow":false}"#).unwrap();
+        assert!(matches!(store.read("app-settings"), Ok(ReadOutcome::Value(_))));
+
+        let result = store.write(
+            "app-settings",
+            &json!({ "version": 1, "restoreWindow": true }),
+        );
+
+        assert!(result.is_ok(), "{result:?}");
     }
 
     // 잡는 결함: 쓰기가 실패했을 때 그 파일의 이전 내용이 사라지거나 반쯤 쓴 임시 파일이 남는다.

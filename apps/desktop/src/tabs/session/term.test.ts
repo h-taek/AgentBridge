@@ -6,11 +6,15 @@ const h = vi.hoisted(() => ({
   onData: null as ((d: string) => void) | null,
   failWebgl: false,
   webgls: [] as { disposed: number; lose: () => void }[],
+  term: null as null | { options: Record<string, unknown> },
 }));
 
 vi.mock('@xterm/xterm', () => ({
   Terminal: class {
     options: Record<string, unknown> = {};
+    constructor() {
+      h.term = this;
+    }
     cols = 80;
     rows = 24;
     unicode = { activeVersion: '' };
@@ -124,5 +128,12 @@ describe('세션 탭 xterm', () => {
     h.onData!('\x1b\r');
     expect(sent).toEqual(['input a', 'reply \x1b[3;1R', 'input \x1b\r']);
     now.mockRestore();
+  });
+
+  // 잡는 결함: 앱 설정에서 글꼴 크기를 바꿔도 이미 열린 터미널이 옛 글꼴 크기로 남는다(VS Code는 즉시 반영한다).
+  it('moves an open terminal to a new base font size', () => {
+    const { view } = make();
+    view.setFontSize(18);
+    expect(h.term!.options.fontSize).toBe(18);
   });
 });

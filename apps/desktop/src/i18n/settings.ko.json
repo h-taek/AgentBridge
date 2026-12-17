@@ -113,5 +113,6 @@
   "row.notice.desc": "함께 쓰는 라이브러리의 라이선스",
   "notice.missing": "고지 파일이 없다. scripts/build-notice.mjs --desktop으로 만든 뒤 다시 연다.",
   "license.missing": "AgentBridge 라이선스 파일을 찾지 못했다.",
-  "range.hint": "{min}~{max} 사이의 정수만 받는다"
+  "range.hint": "{min}~{max} 사이의 정수만 받는다",
+  "appStore.blocked": "앱 설정 파일을 옮기지 못해 여기서는 바꿀 수 없다. 파일을 고친 뒤 이 화면을 다시 연다."
 }

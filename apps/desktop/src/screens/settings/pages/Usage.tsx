@@ -1,5 +1,5 @@
 // 사용량 페이지(목업 09 #p-acct): 하니스마다 요금제와 5시간 · 주간 잔량, 회복 시각. 읽기만 한다.
-import { For, Show } from 'solid-js';
+import { For, Show, createSignal, onCleanup, onMount, type Accessor } from 'solid-js';
 import type { UsageSnapshot, UsageWindow } from '@agentbridge/ui/protocol';
 import { t } from '../../../i18n';
 import { usage } from '../data';
@@ -25,8 +25,7 @@ function windowValue(w: UsageWindow, now: number): string {
   return w.resetsAt == null ? text : `${text} · ${resetText(w.resetsAt - now)}`;
 }
 
-function Block(props: { snap: UsageSnapshot }) {
-  const now = Date.now();
+function Block(props: { snap: UsageSnapshot; now: Accessor<number> }) {
   return (
     <Section title={HARNESS_NAME[props.snap.cli]}>
       <Show when={props.snap.planName}>
@@ -39,7 +38,7 @@ function Block(props: { snap: UsageSnapshot }) {
         <For each={props.snap.windows}>
           {(w) => (
             <Row id={`${props.snap.cli}.${w.id}`} name={t(w.id === 'session' ? 'settings.row.session' : 'settings.row.weekly')}>
-              <span class="v">{windowValue(w, now)}</span>
+              <span class="v">{windowValue(w, props.now())}</span>
             </Row>
           )}
         </For>
@@ -48,11 +47,19 @@ function Block(props: { snap: UsageSnapshot }) {
   );
 }
 
+/** 회복까지 남은 시간은 시간이 흐르면 줄어야 하므로 1분마다 현재 시각을 다시 잡는다. */
+const TICK_MS = 60_000;
+
 export function Usage() {
+  const [now, setNow] = createSignal(Date.now());
+  onMount(() => {
+    const id = setInterval(() => setNow(Date.now()), TICK_MS);
+    onCleanup(() => clearInterval(id));
+  });
   const list = () => HARNESSES.flatMap((h) => usage().filter((s) => s.cli === h));
   return (
     <Show when={list().length > 0} fallback={<p class="dim">{t('settings.usage.empty')}</p>}>
-      <For each={list()}>{(s) => <Block snap={s} />}</For>
+      <For each={list()}>{(s) => <Block snap={s} now={now} />}</For>
     </Show>
   );
 }

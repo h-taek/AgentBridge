@@ -6,6 +6,10 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { AttachTarget, SessionAttach } from '../../core/link';
 
 const targets: AttachTarget[] = [];
+const app = vi.hoisted(() => ({
+  listeners: [] as ((s: { terminal: { fontSize: number } }) => void)[],
+  fonts: [] as number[],
+}));
 const calls: string[] = [];
 let failCreate = false;
 
@@ -44,12 +48,19 @@ vi.mock('../../core/client', () => ({
 vi.mock('../../overlays', () => ({ toast: async () => null, confirm: async () => null }));
 vi.mock('../../app_store/api', () => ({
   readAppSettings: async () => ({ terminal: { shell: null, fontSize: 13 } }),
+  onAppSettings: (fn: (s: { terminal: { fontSize: number } }) => void) => {
+    app.listeners.push(fn);
+    return () => {
+      app.listeners = app.listeners.filter((x) => x !== fn);
+    };
+  },
   readWindowState: async () => null,
   writeWindowState: async () => undefined,
 }));
 vi.mock('./term', () => ({
   createTerm: () => ({
     measure: () => ({ cols: 100, rows: 30 }),
+    setFontSize: (n: number) => app.fonts.push(n),
     setWebgl: () => undefined,
     focus: () => undefined,
     dispose: () => undefined,
@@ -145,6 +156,17 @@ describe('세션 탭이 붙는 때', () => {
     await live.get('t-s3')!.dropPaths(7, ['/x/a.png', '/x/a.png']);
     await settle();
     expect(calls.filter((c) => c.startsWith('drop_'))).toEqual(['drop_accept 7', 'drop_read 7 /x/a.png', 'drop_done 7']);
+    dispose();
+  });
+  // 잡는 결함: 앱 설정에서 글꼴 크기를 바꿔도 열린 터미널에 전해지지 않아 옛 글자 크기로 남는다.
+  it('a changed app font size reaches an open terminal', async () => {
+    store.openWorkspace('/ws/a');
+    const { dispose, setVisible } = mount('s5');
+    setVisible(true);
+    await settle();
+    app.fonts.length = 0;
+    app.listeners.forEach((fn) => fn({ terminal: { fontSize: 18 } }));
+    expect(app.fonts).toEqual([18]);
     dispose();
   });
 });

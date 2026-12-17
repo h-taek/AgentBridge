@@ -1,35 +1,33 @@
 // 에이전트 페이지(목업 09 #p-har): 하니스마다 실행 파일, 로그인, 훅, 스킬, 실행 인자.
 // 훅 다시 설치는 core의 설치 요청이다. 실행 인자는 core 설정이라 깨진 파일이면 막는다.
 import { For, Show } from 'solid-js';
-import type { Harness, SettingsPatch } from '@agentbridge/ui/protocol';
+import type { Harness } from '@agentbridge/ui/protocol';
 import { t } from '../../../i18n';
 import { toast } from '../../../overlays';
-import { addToken, HARNESSES, HARNESS_NAME, isWholeFileBroken, skillSummary } from '../model';
+import { addToken, HARNESSES, HARNESS_NAME, isWholeFileBroken, removeToken, skillSummary } from '../model';
 import { Row, Section } from '../parts';
-import { coreValues, coreErrors, harnessInfo, install, messageOf, repairHook, saveCore } from '../data';
+import { coreFailure, coreErrors, coreValues, editLaunchArgs, harnessInfo, install, messageOf, repairHook } from '../data';
 
+/** 실행 인자 칩 입력. core 설정을 읽은 뒤에만 열리고, 깨진 파일이나 읽기 실패면 닫힌다. 편집은 줄 세워 저장한다. */
 function ArgInput(props: { harness: Harness; disabled: boolean }) {
   const key = () => `launchArgs.${props.harness}` as const;
-  const args = () => (coreValues()?.[key()] ?? []) as string[];
-  const save = async (next: string[]) => {
-    try {
-      await saveCore({ [key()]: next } as SettingsPatch);
-    } catch (e) {
-      void toast({ kind: 'error', message: t('settings.save.failed', { error: messageOf(e) }) });
-    }
-  };
+  const known = () => Array.isArray(coreValues()?.[key()]);
+  const readable = () => known() && !coreFailure();
+  const args = () => (readable() ? ((coreValues()![key()] as string[]) ?? []) : []);
+  const fail = (e: unknown) => void toast({ kind: 'error', message: t('settings.save.failed', { error: messageOf(e) }) });
+  const off = () => props.disabled || !readable();
   return (
-    <div class="argin" classList={{ off: props.disabled }} data-probe={`settings.args.${props.harness}`}>
+    <div class="argin" classList={{ off: off() }} data-probe={`settings.args.${props.harness}`}>
       <For each={args()}>
-        {(a, i) => (
+        {(a) => (
           <span class="tok">
             {a}
             <button
               type="button"
               class="tx"
               title={t('settings.launchArgs.remove')}
-              disabled={props.disabled}
-              onClick={() => void save(args().filter((_, j) => j !== i()))}
+              disabled={off()}
+              onClick={() => void editLaunchArgs(props.harness, (cur) => removeToken(cur, a)).catch(fail)}
             >
               ×
             </button>
@@ -38,12 +36,13 @@ function ArgInput(props: { harness: Harness; disabled: boolean }) {
       </For>
       <input
         placeholder={t('settings.launchArgs.placeholder')}
-        disabled={props.disabled}
+        disabled={off()}
         onKeyDown={(e) => {
           if (e.key !== 'Enter') return;
-          const next = addToken(args(), e.currentTarget.value);
+          const raw = e.currentTarget.value;
           e.currentTarget.value = '';
-          if (next.length !== args().length) void save(next);
+          if (raw.trim() === '') return;
+          void editLaunchArgs(props.harness, (cur) => addToken(cur, raw)).catch(fail);
         }}
       />
     </div>
