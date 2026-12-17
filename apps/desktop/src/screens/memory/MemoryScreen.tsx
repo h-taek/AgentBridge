@@ -133,6 +133,7 @@ export function MemoryScreen() {
     if (!wid) return;
     const answer = await confirm({
       title: t('memory.delete.title', { name: titleOf(name) }),
+      probe: 'overlay.memdel',
       actions: [
         { id: 'cancel', label: t('memory.delete.cancel') },
         { id: 'delete', label: t('memory.delete.confirm'), primary: true },

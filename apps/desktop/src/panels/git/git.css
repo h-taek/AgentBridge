@@ -382,7 +382,7 @@
 }
 /* 브랜치 목록 팝오버(목업 11 branch). 메뉴(.mn)와 같은 줄 모양에 맨 위 찾기 칸이 있다. */
 .gbp {
-  min-width: 260px;
+  min-width: 200px;
   max-width: 340px;
   max-height: 420px;
   overflow: auto;
@@ -451,7 +451,8 @@
   background: rgba(255, 255, 255, 0.08);
 }
 .gbp .hd {
-  padding: 6px 8px 3px 10px;
+  /* 줄마다 체크 칸이 있어 머리도 그 칸만큼 들여쓴다(목업 11 · .mn .hd.ckp). */
+  padding: 6px 8px 3px 30px;
   font-size: 11.5px;
   color: var(--dim2);
 }

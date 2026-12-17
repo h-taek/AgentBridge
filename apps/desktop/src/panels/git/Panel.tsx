@@ -123,7 +123,7 @@ function Loaded(props: { handle: GitHandle }) {
 
   const openBranches = (e: MouseEvent) => {
     const anchor = (e.currentTarget as HTMLElement).getBoundingClientRect();
-    const close = openPopover(anchor, () => <BranchPicker handle={h()} close={() => close()} />);
+    const close = openPopover(anchor, () => <BranchPicker handle={h()} close={() => close()} />, { frame: 'plain', probe: 'overlay.branch' });
   };
   const openModes = async (e: MouseEvent) => {
     const anchor = (e.currentTarget as HTMLElement).getBoundingClientRect();
@@ -135,7 +135,7 @@ function Loaded(props: { handle: GitHandle }) {
       { id: 'amend', label: t('git.commit.amend') },
       { id: 'amend-push', label: t('git.commit.amendPush') },
     ];
-    const id = await openMenu(anchor, items, { align: 'right' });
+    const id = await openMenu(anchor, items, { align: 'right', probe: 'overlay.commit' });
     if (id && MODES.some((m) => m.id === id)) void commit(h(), id as CommitMode);
   };
 

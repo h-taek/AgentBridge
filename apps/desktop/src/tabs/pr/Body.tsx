@@ -35,7 +35,6 @@ type Load =
   | { kind: 'ready'; d: PrDetail }
   | { kind: 'error'; guide: Guide };
 
-const REVIEW_WIDTH = 360;
 
 function ReviewForm(props: { own: boolean; close: () => void; send: (kind: ReviewKind, body: string) => Promise<boolean> }) {
   const [text, setText] = createSignal('');
@@ -184,9 +183,8 @@ export function PrBody(props: { tab: Tab & { data: PrTabData }; visible: boolean
 
   const openReview = (d: PrDetail) => {
     if (!reviewBtn) return;
-    const r = reviewBtn.getBoundingClientRect();
-    // Review 단추 아래, 단추 오른쪽 끝에 창의 오른쪽 끝을 맞춘다.
-    const anchor = new DOMRect(r.right - REVIEW_WIDTH, r.top, 0, r.height);
+    // Review 단추 아래, 단추 오른쪽 끝에 창의 오른쪽 끝을 맞춘다(목업 11 · review).
+    const anchor = reviewBtn.getBoundingClientRect();
     const [c, n, pin] = [cwd(), number(), repo()];
     let close: () => void = () => undefined;
     close = openPopover(anchor, () => (
@@ -200,7 +198,7 @@ export function PrBody(props: { tab: Tab & { data: PrTabData }; visible: boolean
           })
         }
       />
-    ));
+    ), { frame: 'plain', align: 'right', probe: 'overlay.review' });
   };
 
   const merge = async () => {

@@ -263,30 +263,33 @@ export function DiffBody(props: { tab: Tab & { data: DiffSource }; visible: bool
   const openPicker = (e: MouseEvent) => {
     const anchor = (e.currentTarget as HTMLElement).getBoundingClientRect();
     let close: () => void = () => undefined;
-    close = openPopover(anchor, () => (
-      <div class="diff-tab" data-probe="diff.memo">
-        <div class="dt-note" style={{ padding: '4px 0', width: '240px' }}>
+    // 목업 11 · memo: 메뉴 모양(.mn)으로 이 워크스페이스의 세션을 보인다. 고른 세션에 ✓.
+    close = openPopover(
+      anchor,
+      () => (
+        <div class="mn" role="menu">
           <For each={harnessSessions()}>
             {(s) => (
-              <button
-                type="button"
-                class="dt-memo-row"
-                classList={{ 'dt-closed': !s.running }}
+              <div
+                class="it"
+                classList={{ hi: chosen() === s.sessionId }}
+                role="menuitem"
                 data-probe="diff.memo.row"
                 onClick={() => {
                   setChosen(s.sessionId);
                   close();
                 }}
               >
-                <span class="dt-ck">{chosen() === s.sessionId ? '✓' : ''}</span>
-                <StatusDot harness={s.model!} activity={s.activity} closed={!s.running} size={12} />
-                <span>{sessionName(s)}</span>
-              </button>
+                <span class="ck">{chosen() === s.sessionId ? <Icon name="check" size={14} /> : null}</span>
+                <StatusDot harness={s.model!} activity={s.activity} closed={!s.running} size={15} />
+                <span class="lb">{sessionName(s)}</span>
+              </div>
             )}
           </For>
         </div>
-      </div>
-    ));
+      ),
+      { frame: 'plain', probe: 'overlay.memo' },
+    );
   };
 
   const send = async () => {

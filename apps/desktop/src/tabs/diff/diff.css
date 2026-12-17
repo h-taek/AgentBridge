@@ -46,8 +46,4 @@
 .diff-tab .dt-cancel { font-size: 11.5px; line-height: 1.45; padding: 1.5px 10px; border: 0; border-radius: 3px; background: rgba(255,255,255,.08); color: #cccccc; cursor: pointer; }
 .diff-tab .dt-send { font-size: 11.5px; line-height: 1.45; padding: 0.5px 9px; border: 1px solid #e6e6e6; border-radius: 3px; background: transparent; color: #e6e6e6; cursor: pointer; }
 .diff-tab .dt-send:disabled { opacity: .4; cursor: default; }
-.diff-tab .dt-memo-row { display: flex; align-items: center; gap: 8px; width: 100%; padding: 5px 10px; border: 0; background: transparent; color: #e6e6e6; font: 12.5px -apple-system, sans-serif; cursor: pointer; text-align: left; }
-.diff-tab .dt-memo-row:hover { background: rgba(255,255,255,.06); }
-.diff-tab .dt-ck { width: 14px; text-align: center; }
-.diff-tab .dt-memo-row.dt-closed { opacity: .5; }
 .diff-tab .dt-line.dt-meta, .diff-tab .dt-half.dt-meta { color: #6e7681; }

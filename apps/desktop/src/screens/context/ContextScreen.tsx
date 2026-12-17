@@ -158,7 +158,8 @@ export function ContextScreen() {
   async function reset(anchor: DOMRect): Promise<void> {
     const id = workspaceId();
     if (!id) return;
-    if ((await openMenu(anchor, [{ id: 'reset', label: t('context.menu.reset') }], { align: 'right' })) !== 'reset') return;
+    const picked = await openMenu(anchor, [{ id: 'reset', label: t('context.menu.reset') }], { align: 'right', minWidth: 240, probe: 'overlay.ctxmore' });
+    if (picked !== 'reset') return;
     const answer = await confirm({
       title: t('context.reset.title'),
       actions: [

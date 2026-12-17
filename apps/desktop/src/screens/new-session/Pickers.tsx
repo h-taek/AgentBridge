@@ -11,8 +11,6 @@ import { catalog, failure, isMissing, loading, refreshInstall } from './catalog'
 import { effortPick, harness, modelPick, pickHarness, setEffortPick, setModelPick } from './draft';
 import { HARNESSES, HARNESS_NAME, resolvePick, splitModels } from './model';
 
-const MODEL_MENU_WIDTH = 260;
-
 export function effortLabel(effort: string): string {
   const key = `newSession.effort.${effort}`;
   const text = t(key);
@@ -31,7 +29,7 @@ export function currentPick() {
 // ─── 폴더 ───
 
 export function openFolderPicker(anchor: DOMRect, onPick: (path: string) => void): void {
-  const close = openPopover(anchor, () => <FolderList close={() => close()} onPick={onPick} />);
+  const close = openPopover(anchor, () => <FolderList close={() => close()} onPick={onPick} />, { frame: 'plain', probe: 'overlay.folder' });
 }
 
 function FolderList(props: { close: () => void; onPick: (path: string) => void }) {
@@ -128,8 +126,7 @@ function FolderPlus() {
 
 /** 메뉴 오른쪽 끝을 단추 오른쪽 끝에 맞춘다(목업 11 · model). */
 export function openModelPicker(anchor: DOMRect): void {
-  const at = new DOMRect(anchor.right - MODEL_MENU_WIDTH, anchor.y, MODEL_MENU_WIDTH, anchor.height);
-  const close = openPopover(at, () => <ModelMenu close={() => close()} />);
+  const close = openPopover(anchor, () => <ModelMenu close={() => close()} />, { frame: 'plain', align: 'right', probe: 'overlay.model' });
 }
 
 type Sub = { kind: 'harness' | 'effort' | 'more'; top: number };

@@ -117,7 +117,7 @@ async function workspaceMenu(path: string, anchor: DOMRect): Promise<void> {
     { separator: true },
     { id: 'reveal', label: t('shell.menu.reveal') },
     { id: 'copy', label: t('shell.menu.copyPath') },
-  ]);
+  ], { probe: 'overlay.rc-wtab' });
   switch (picked) {
     case 'close':
       return void requestCloseWorkspaces([path]);

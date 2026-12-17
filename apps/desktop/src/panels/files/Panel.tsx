@@ -202,7 +202,7 @@ function Tree(props: { tree: FileTree }) {
       { id: 'rename', label: t('files.rename'), keybinding: '↵', disabled: ro },
       { id: 'delete', label: t('files.delete'), keybinding: '⌘⌫', disabled: ro },
     ];
-    const picked = await openMenu(new DOMRect(e.clientX, e.clientY, 0, 0), items);
+    const picked = await openMenu(new DOMRect(e.clientX, e.clientY, 0, 0), items, { probe: 'overlay.rc-file' });
     await run(picked, row.path, row.isDir);
   };
 
@@ -215,7 +215,7 @@ function Tree(props: { tree: FileTree }) {
       { id: 'copyPath', label: t('files.copyPath'), keybinding: '⌥⌘C' },
       { separator: true },
       { id: 'removeRoot', label: t('files.removeRoot'), disabled: ro || row.path === tree.key },
-    ]);
+    ], { probe: 'overlay.rc-root' });
     if (picked === 'removeRoot') return tree.removeRoot(row.path);
     await run(picked, row.path, true);
   };

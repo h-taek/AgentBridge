@@ -34,6 +34,7 @@ function MenuList(props: {
   anchor: DOMRect;
   opts: MenuState['opts'];
   context: boolean;
+  probe?: string;
   submenu?: boolean;
   onPick: (id: string) => void;
   onClose: () => void;
@@ -99,7 +100,7 @@ function MenuList(props: {
         classList={{ rc: props.context }}
         role="menu"
         tabindex={-1}
-        data-probe={props.submenu ? 'overlay.submenu' : 'overlay.menu'}
+        data-probe={props.submenu ? 'overlay.submenu' : (props.probe ?? 'overlay.menu')}
       >
         <For each={props.items}>
           {(item) =>
@@ -197,6 +198,7 @@ function MenuLayer(props: { state: MenuState }) {
       anchor={props.state.anchor}
       opts={props.state.opts}
       context={props.state.anchor.width === 0 && props.state.anchor.height === 0}
+      probe={props.state.opts.probe}
       active
       onPick={(id) => props.state.resolve(id)}
       onClose={() => props.state.resolve(null)}
@@ -251,7 +253,7 @@ function ConfirmLayer(props: { state: ConfirmState }) {
   return (
     <>
       <div class="scr" data-probe="overlay.scrim" />
-      <div ref={box} class="ov dlg" role="alertdialog" aria-modal="true" tabindex={-1} data-probe="overlay.confirm">
+      <div ref={box} class="ov dlg" role="alertdialog" aria-modal="true" tabindex={-1} data-probe={props.state.probe ?? 'overlay.confirm'}>
         <h4>{props.state.title}</h4>
         <Show when={props.state.body}>
           <p>{props.state.body}</p>
@@ -326,7 +328,8 @@ function PopoverView(props: { state: PopoverState }) {
   let el!: HTMLDivElement;
   onMount(() => {
     const a = props.state.anchor;
-    place(el, a.left, a.bottom + 4, a.top - 4);
+    const left = props.state.align === 'right' ? a.right - el.offsetWidth : a.left;
+    place(el, left, a.bottom + 4, a.top - 4);
   });
   const onDown = (e: MouseEvent) => {
     if (!el.contains(e.target as Node)) closePopover(props.state.key);
@@ -341,7 +344,12 @@ function PopoverView(props: { state: PopoverState }) {
     window.removeEventListener('keydown', onKey, true);
   });
   return (
-    <div ref={el} class="ov pop" data-probe="overlay.popover">
+    <div
+      ref={el}
+      class="ov"
+      classList={{ pop: props.state.frame !== 'plain' }}
+      data-probe={props.state.probe ?? 'overlay.popover'}
+    >
       {props.state.render()}
     </div>
   );

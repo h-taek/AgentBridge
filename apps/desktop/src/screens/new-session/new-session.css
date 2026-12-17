@@ -334,7 +334,7 @@
 }
 
 /* 팝오버 안 목록(목업 11 .mn.pk). 팝오버 바탕의 안쪽 여백을 지우고 목록이 면을 채운다. */
-.ov.pop:has(> .nsp) {
+.ov:has(> .nsp) {
   padding: 0;
   border-radius: 16px;
 }
@@ -348,9 +348,6 @@
 }
 .nsp:focus {
   outline: none;
-}
-.nsp.model {
-  width: 260px;
 }
 .nsp .it {
   display: flex;

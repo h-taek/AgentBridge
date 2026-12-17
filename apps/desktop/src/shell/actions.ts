@@ -46,6 +46,7 @@ export async function confirmClosing(sessions: ConfirmLine[], discards: ConfirmL
   if (sessions.length === 0 && discards.length === 0) return true;
   const both = sessions.length > 0 && discards.length > 0;
   const choice = await confirm({
+    probe: 'overlay.quit',
     title: t(both ? 'shell.close.bothTitle' : discards.length ? 'shell.close.discardTitle' : 'shell.close.title'),
     body: discards.length ? t('shell.close.discardBody') : undefined,
     list: both

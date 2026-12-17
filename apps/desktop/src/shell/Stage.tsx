@@ -397,7 +397,7 @@ async function tabMenu(path: string, gid: string, tabId: string, anchor: DOMRect
     { separator: true },
     { id: 'split-right', label: t('shell.menu.splitRight') },
     { id: 'split-down', label: t('shell.menu.splitDown') },
-  ]);
+  ], { probe: 'overlay.rc-tab' });
   const ids = tabs.map((x) => x.id);
   switch (picked) {
     case 'close':

@@ -13,6 +13,8 @@ export interface MenuOptions {
   /** 'right'면 메뉴 오른쪽 끝을 anchor 오른쪽 끝에 맞춘다. */
   align?: 'left' | 'right';
   minWidth?: number;
+  /** 검사 통로 이름(data-probe = overlay.<probe>). 목업 11의 오버레이 이름과 같다. */
+  probe?: string;
 }
 
 /** 확인 창의 줄. 글자만이거나, 하니스 점·이름·옆에 흐린 설명, 또는 묶음 머리(한 창에 두 묶음을 모을 때). */
@@ -23,6 +25,15 @@ export interface ConfirmOptions {
   body?: string;
   list?: ConfirmLine[];
   actions: { id: string; label: string; primary?: boolean }[];
+  probe?: string;
+}
+
+/** 팝오버 틀. 'plain'은 면만 깐다(안쪽 줄 모양은 내용이 정한다). 'tip'은 짧은 설명 글(툴팁)용 여백과 글자 크기. */
+export interface PopoverOptions {
+  frame?: 'plain' | 'tip';
+  /** 'right'면 팝오버 오른쪽 끝을 anchor 오른쪽 끝에 맞춘다. */
+  align?: 'left' | 'right';
+  probe?: string;
 }
 
 export interface ToastOptions {
@@ -44,7 +55,7 @@ export interface ToastState extends ToastOptions {
   key: number;
   resolve: (id: string | null) => void;
 }
-export interface PopoverState {
+export interface PopoverState extends PopoverOptions {
   key: number;
   anchor: DOMRect;
   render: () => JSX.Element;
@@ -122,9 +133,9 @@ export function toast(o: ToastOptions): Promise<string | null> {
 }
 
 /** anchor 아래에 render를 띄운다. 돌려받은 함수로 닫는다. 바깥을 누르거나 Esc면 닫힌다. */
-export function openPopover(anchor: DOMRect, render: () => JSX.Element): () => void {
+export function openPopover(anchor: DOMRect, render: () => JSX.Element, opts: PopoverOptions = {}): () => void {
   const key = nextKey++;
-  setPopovers((list) => [...list, { key, anchor, render }]);
+  setPopovers((list) => [...list, { key, anchor, render, frame: opts.frame ?? 'tip', align: opts.align, probe: opts.probe }]);
   return () => setPopovers((list) => list.filter((p) => p.key !== key));
 }
 

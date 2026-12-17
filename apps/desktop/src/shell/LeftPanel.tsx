@@ -257,11 +257,15 @@ function EntryRow(props: RowProps & { row: Exclude<Row, { type: 'more' }> }) {
   };
   const showMenu = async (anchor: DOMRect) => {
     const entry = e();
-    const picked = await openMenu(anchor, [
-      { id: 'rename', label: t('shell.session.rename') },
-      { separator: true },
-      { id: 'delete', label: t('shell.session.delete') },
-    ]);
+    const picked = await openMenu(
+      anchor,
+      [
+        { id: 'rename', label: t('shell.session.rename') },
+        { separator: true },
+        { id: 'delete', label: t('shell.session.delete') },
+      ],
+      { probe: 'overlay.rc-row' },
+    );
     if (picked === 'rename') props.setRenaming({ id: entry.sessionId, text: entry.name });
     if (picked === 'delete') await deleteSession(entry, props.entries, props.workspacePath);
   };

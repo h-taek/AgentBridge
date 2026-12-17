@@ -77,7 +77,7 @@ export function Select<T extends string>(props: {
     const picked = await openMenu(
       el.getBoundingClientRect(),
       props.options.map((o) => ({ id: o.value, label: o.label, checked: o.value === props.value })),
-      { align: 'right', minWidth: el.getBoundingClientRect().width },
+      { align: 'right', minWidth: el.getBoundingClientRect().width, probe: 'overlay.select' },
     );
     if (picked !== null && picked !== props.value) props.onChange(picked as T);
   };
