@@ -6,8 +6,7 @@ import { PrBody } from './Body';
 
 export default defineTabKind<PrTabData>({
   id: 'pr',
-  // 공통 아이콘 모음에 PR 아이콘이 없어 가장 가까운 git 아이콘을 쓴다.
-  icon: 'git',
+  icon: 'pr',
   title: (tab) => {
     const head = t('pr.tab.title', [tab.data.number]);
     return tab.data.title ? `${head} ${tab.data.title}` : head;

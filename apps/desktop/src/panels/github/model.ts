@@ -90,6 +90,17 @@ function create(cwd: string, workspacePath: string): GithubHandle {
         for (const g of GROUPS) mine[g] = ++gen[g];
         const data = await githubOverview(cwd, { ...view.limits });
         batch(() => {
+          // 저장소가 바뀌었으면 앞 저장소의 목록·펼침을 남기지 않고 통째로 바꾼다(더 보기가 맡은 묶음도 앞 저장소 것이다).
+          if (view.data && repoKey(view.data.repo) !== repoKey(data.repo)) {
+            setView(
+              produce((v) => {
+                v.expanded = {};
+                v.files = {};
+              }),
+            );
+            setView({ data, guide: null });
+            return;
+          }
           if (!view.data) {
             setView({ data, guide: null });
             return;
@@ -104,7 +115,9 @@ function create(cwd: string, workspacePath: string): GithubHandle {
           }
         });
         // 바뀐 파일은 PR이 새 커밋을 받았을 수 있으니 펼쳐 둔 것만 다시 읽는다. 목록에서 사라진 PR의 것은 버린다.
-        const numbers = new Set([...data.waiting, ...data.created, ...data.open].map((p) => p.number));
+        // 보이는 목록(응답이 아니라 지금 화면의 것) 기준이다 — 더 보기로 늘어난 PR의 펼침을 늦은 새로고침이 지우지 않게.
+        const shown = view.data ?? data;
+        const numbers = new Set([...shown.waiting, ...shown.created, ...shown.open].map((p) => p.number));
         setView(
           produce((v) => {
             for (const key of Object.keys(v.files)) if (!numbers.has(Number(key))) delete v.files[Number(key)];

@@ -143,6 +143,7 @@ async fn github_pr_merge(
     repo: Option<String>,
     number: u64,
     method: String,
+    head_sha: String,
 ) -> AppResult<()> {
-    pr::merge(&Gh::system(), &cwd, repo.as_deref(), number, &method).await
+    pr::merge(&Gh::system(), &cwd, repo.as_deref(), number, &method, &head_sha).await
 }

@@ -94,6 +94,8 @@ export interface PrDetail {
   body: string;
   base: string;
   head: string;
+  /** 읽은 때의 head 커밋. 병합은 이 커밋일 때만 한다. */
+  headSha: string;
   commits: number;
   additions: number;
   deletions: number;
@@ -143,5 +145,5 @@ export const githubPrComment = (cwd: string, number: number, body: string, repo?
   call<void>('github_pr_comment', { cwd, repo: repo ?? null, number, body });
 export const githubMergeMethod = (cwd: string, repo?: string) =>
   call<MergeMethod>('github_merge_method', { cwd, repo: repo ?? null });
-export const githubPrMerge = (cwd: string, number: number, method: MergeMethod, repo?: string) =>
-  call<void>('github_pr_merge', { cwd, repo: repo ?? null, number, method });
+export const githubPrMerge = (cwd: string, number: number, method: MergeMethod, headSha: string, repo?: string) =>
+  call<void>('github_pr_merge', { cwd, repo: repo ?? null, number, method, headSha });

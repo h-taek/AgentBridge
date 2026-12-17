@@ -218,6 +218,48 @@ describe('GitHub panel body', () => {
     m.dispose();
   });
 
+  // 잡는 결함: 더 보기로 늘어난 PR을 펼쳐 놨는데, 더 일찍 시작한 새로고침의 늦은 응답(늘어나기 전 목록)이 와서 그 PR의 바뀐 파일을 지운다.
+  it('keeps the files of a PR that Load more added when an older refresh answers late', async () => {
+    const m = await mount(overview({ waiting: full, more: flags({ waiting: true }) }));
+    const slow: { resolve: (v: Overview) => void } = { resolve: () => undefined };
+    api.githubOverview.mockReturnValueOnce(new Promise<Overview>((r) => (slow.resolve = r)));
+    m.q('[data-probe="github.refresh"]')!.click();
+    api.githubGroup.mockResolvedValueOnce({ items: [...full, pr(2005)], more: false });
+    m.qa('[data-probe="github.more"]')[0].click();
+    await flush();
+    api.githubPrFiles.mockResolvedValue([{ path: 'a.rs', status: 'M', additions: 1, deletions: 0 }]);
+    m.qa('[data-probe="github.pr.row"]')
+      .find((r) => r.dataset.number === '2005')!
+      .querySelector<HTMLElement>('[data-probe="github.pr.toggle"]')!
+      .click();
+    await flush();
+    expect(m.qa('[data-probe="github.pr.file"]')).toHaveLength(1);
+    api.githubPrFiles.mockClear();
+    slow.resolve(overview({ waiting: full, more: flags({ waiting: true }) }));
+    await flush();
+    expect(m.qa('[data-probe="github.pr.file"]')).toHaveLength(1);
+    expect(api.githubPrFiles).toHaveBeenCalledWith('/ws', 2005, 'octo/demo'); // 지우지 않고 새로 읽었다
+    m.dispose();
+  });
+
+  // 잡는 결함: 저장소가 바뀐 새로고침이 끝났는데, 그 사이 시작한 더 보기가 맡은 묶음에 앞 저장소의 목록이 남아 새 저장소 이름 밑에 보인다.
+  it('drops the previous repo lists even for a group a Load more took over during the refresh', async () => {
+    const m = await mount(overview({ waiting: full, more: flags({ waiting: true }) }));
+    const slow: { resolve: (v: Overview) => void } = { resolve: () => undefined };
+    api.githubOverview.mockReturnValueOnce(new Promise<Overview>((r) => (slow.resolve = r)));
+    m.q('[data-probe="github.refresh"]')!.click();
+    api.githubGroup.mockReturnValueOnce(new Promise(() => undefined)); // 더 보기는 끝나지 않는다
+    m.qa('[data-probe="github.more"]')[0].click();
+    await flush();
+    slow.resolve(overview({ repo: { host: 'github.com', owner: 'fork', name: 'demo' }, waiting: [pr(7)] }));
+    await flush();
+    expect(m.q('[data-probe="github.repo"]')!.textContent).toBe('fork/demo');
+    const numbers = m.qa('[data-probe="github.pr.row"]').map((r) => r.dataset.number);
+    expect(numbers).toContain('7');
+    expect(numbers).not.toContain('1000'); // 앞 저장소의 100건(full)이 남지 않는다
+    m.dispose();
+  });
+
   // 잡는 결함: 검사 상태 세 가지의 표식이 뒤바뀌거나, 검사가 없는 PR에도 표식이 붙는다.
   it('marks checks passed, pending and failed on PR rows only when there are checks', async () => {
     const m = await mount(overview({ waiting: [pr(1, { checks: 'passed' }), pr(2)], created: [pr(3, { checks: 'pending' }), pr(4, { checks: 'failed' })] }));

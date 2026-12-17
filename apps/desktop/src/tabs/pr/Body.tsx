@@ -120,6 +120,14 @@ export function PrBody(props: { tab: Tab & { data: PrTabData }; visible: boolean
   const [now, setNow] = createSignal(Date.now());
   let seq = 0;
   let reviewBtn: HTMLButtonElement | undefined;
+  /** 열려 있는 Review 팝오버를 닫는 함수. 팝오버는 공용 호스트에 있어 탭이 사라져도 남으므로 탭이 직접 닫는다. */
+  let closeReview: (() => void) | null = null;
+  let gone = false;
+  const dropReview = () => {
+    const c = closeReview;
+    closeReview = null;
+    c?.();
+  };
 
   const reload = async () => {
     const mine = ++seq;
@@ -148,12 +156,18 @@ export function PrBody(props: { tab: Tab & { data: PrTabData }; visible: boolean
     void reload();
     window.addEventListener('focus', onFocus);
   });
-  onCleanup(() => window.removeEventListener('focus', onFocus));
+  onCleanup(() => {
+    window.removeEventListener('focus', onFocus);
+    gone = true;
+    dropReview();
+  });
   createEffect(
     on(
       () => props.visible,
       (v, prev) => {
         if (v && prev === false) void reload();
+        // 다른 탭으로 옮기면 이 탭의 Review 입력도 닫는다(다른 탭 위에 남아 이 PR로 보내지 않게).
+        if (!v) dropReview();
       },
     ),
   );
@@ -186,23 +200,30 @@ export function PrBody(props: { tab: Tab & { data: PrTabData }; visible: boolean
     // Review 단추 아래, 단추 오른쪽 끝에 창의 오른쪽 끝을 맞춘다(목업 11 · review).
     const anchor = reviewBtn.getBoundingClientRect();
     const [c, n, pin] = [cwd(), number(), repo()];
+    dropReview();
     let close: () => void = () => undefined;
     close = openPopover(anchor, () => (
       <ReviewForm
         own={d.author === d.viewer}
-        close={() => close()}
+        close={() => dropReview()}
+        // 탭이 사라졌거나 가려진 뒤에는 보내지 않는다.
         send={(kind, body) =>
-          act(async () => {
-            await githubPrReview(c, n, kind, body, pin);
-            void toast({ kind: 'info', message: t('pr.review.sent') });
-          })
+          gone || !props.visible
+            ? Promise.resolve(false)
+            : act(async () => {
+                await githubPrReview(c, n, kind, body, pin);
+                void toast({ kind: 'info', message: t('pr.review.sent') });
+              })
         }
       />
     ), { frame: 'plain', align: 'right', probe: 'overlay.review' });
+    closeReview = () => close();
   };
 
-  const merge = async () => {
+  const merge = async (d: PrDetail) => {
     if (busy()) return;
+    // 사용자가 보고 있는 커밋. 확인 창이 떠 있는 동안 새 커밋이 올라오면 병합이 거절된다.
+    const sha = d.headSha;
     const [c, n, r] = [cwd(), number(), repo()];
     let method;
     try {
@@ -220,7 +241,7 @@ export function PrBody(props: { tab: Tab & { data: PrTabData }; visible: boolean
       ],
     });
     if (pick !== 'merge') return;
-    const ok = await act(() => githubPrMerge(c, n, method, r));
+    const ok = await act(() => githubPrMerge(c, n, method, sha, r));
     if (ok) void toast({ kind: 'info', message: t('pr.merge.done', [n]) });
   };
 
@@ -333,7 +354,7 @@ export function PrBody(props: { tab: Tab & { data: PrTabData }; visible: boolean
                         data-probe="pr.btn.merge"
                         disabled={busy() || block() !== null}
                         title={block() ? t(`pr.${block()}`) : undefined}
-                        onClick={() => void merge()}
+                        onClick={() => void merge(d())}
                       >
                         {t('pr.btn.merge')}
                       </button>

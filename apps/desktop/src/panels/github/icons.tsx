@@ -1,15 +1,8 @@
+import { Icon } from '../../ui/icons';
+
 // GitHub 쪽 작은 선 아이콘. 공통 아이콘 모음(ui/icons)에 없는 것만 여기 둔다(목업 06의 symbol).
 export function PrIcon(props: { size?: number; class?: string }) {
-  const size = () => props.size ?? 14;
-  return (
-    <svg class={`i ${props.class ?? ''}`} width={size()} height={size()} viewBox="0 0 24 24" aria-hidden="true">
-      <circle cx="6" cy="6" r="2.2" />
-      <circle cx="6" cy="18" r="2.2" />
-      <circle cx="18" cy="18" r="2.2" />
-      <path d="M6 8.2v7.6M18 15.8V10a3 3 0 0 0-3-3h-4" />
-      <path d="M13 4.5 10.5 7 13 9.5" />
-    </svg>
-  );
+  return <Icon name="pr" size={props.size ?? 14} class={props.class} />;
 }
 
 export function IssueIcon(props: { size?: number; class?: string }) {

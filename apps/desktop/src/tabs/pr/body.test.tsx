@@ -16,6 +16,7 @@ const m = vi.hoisted(() => ({
   toast: vi.fn(async () => null),
   confirm: vi.fn(async () => 'merge' as string | null),
   popover: null as null | (() => unknown),
+  closed: 0,
   checkout: vi.fn(async () => true),
   setTabData: vi.fn(),
   state: { workspaces: [] as unknown[] },
@@ -27,7 +28,9 @@ vi.mock('../../overlays', () => ({
   confirm: m.confirm,
   openPopover: (_a: DOMRect, render: () => unknown) => {
     m.popover = render;
-    return () => undefined;
+    return () => {
+      m.closed++;
+    };
   },
 }));
 vi.mock('../../state/store', () => ({
@@ -53,6 +56,7 @@ const detail = (over: Partial<PrDetail> = {}): PrDetail => ({
   body: 'PtyHost가 `Instant`를 들고 있던 것을 뺀다.',
   base: 'develop',
   head: 'feat/pty-silence',
+  headSha: 'a'.repeat(40),
   commits: 3,
   additions: 13,
   deletions: 2,
@@ -99,6 +103,7 @@ const btn = (h: { q: (s: string) => HTMLElement | null }, probe: string) => h.q(
 beforeEach(() => {
   for (const f of [...Object.values(m.api), m.toast, m.confirm, m.checkout, m.setTabData]) f.mockClear();
   m.popover = null;
+  m.closed = 0;
   m.confirm.mockResolvedValue('merge');
   m.api.githubMergeMethod.mockResolvedValue('squash');
 });
@@ -164,7 +169,7 @@ describe('PR tab body', () => {
     expect(m.confirm).toHaveBeenLastCalledWith(
       expect.objectContaining({ title: 'Merge PR #14', body: 'Merge using: Squash and merge' }),
     );
-    expect(m.api.githubPrMerge).toHaveBeenCalledWith(WS, 14, 'squash', 'octo/demo');
+    expect(m.api.githubPrMerge).toHaveBeenCalledWith(WS, 14, 'squash', 'a'.repeat(40), 'octo/demo');
     expect(m.api.githubMergeMethod).toHaveBeenCalledWith(WS, 'octo/demo');
     expect(m.toast).toHaveBeenLastCalledWith({ kind: 'info', message: 'Merged PR #14' });
     // 합친 뒤 다시 읽는다.
@@ -306,5 +311,47 @@ describe('PR tab body', () => {
     expect(guide.textContent).toContain('octo/demo');
     expect(guide.textContent).toContain('fork/demo');
     expect(h.q('[data-probe="pr.retry"]')).toBeNull();
+  });
+
+  // 잡는 결함: 확인 창이 떠 있는 동안 올라온 새 커밋까지 병합된다 — 병합은 사용자가 본 커밋(화면에 읽힌 head)에 묶여야 한다.
+  it('merges only the head commit the page showed when the confirm dialog opened', async () => {
+    const h = await mount(detail({ headSha: 'b'.repeat(40) }));
+    m.api.githubPrDetail.mockResolvedValue(detail({ headSha: 'c'.repeat(40) })); // 확인 중에 다시 읽어도 처음 본 커밋이다
+    m.confirm.mockImplementationOnce(async () => {
+      window.dispatchEvent(new Event('focus'));
+      await flush();
+      return 'merge';
+    });
+    btn(h, 'pr.btn.merge').click();
+    await flush();
+    await flush();
+    expect(m.api.githubPrMerge).toHaveBeenCalledWith(WS, 14, 'squash', 'b'.repeat(40), 'octo/demo');
+  });
+
+  // 잡는 결함: PR 탭을 닫거나 다른 탭으로 옮겨도 Review 팝오버가 남아 이전 PR로 Approve·Request Changes가 나간다.
+  it('closes the Review popover with its tab and refuses to submit afterwards', async () => {
+    const h = await mount(detail());
+    btn(h, 'pr.btn.review').click();
+    const box = document.createElement('div');
+    document.body.append(box);
+    const off = render(() => m.popover!() as never, box);
+    const approve = box.querySelector<HTMLButtonElement>('[data-probe="pr.review.approve"]')!;
+    // 다른 탭으로 옮김: 팝오버를 닫고, 남은 화면에서 눌러도 보내지 않는다.
+    h.setVisible(false);
+    await flush();
+    expect(m.closed).toBe(1);
+    approve.click();
+    await flush();
+    expect(m.api.githubPrReview).not.toHaveBeenCalled();
+    off();
+    h.setVisible(true);
+    await flush();
+
+    // 탭을 닫음(⌘W): 팝오버를 닫는다.
+    btn(h, 'pr.btn.review').click();
+    expect(m.closed).toBe(1);
+    dispose?.();
+    dispose = null;
+    expect(m.closed).toBe(2);
   });
 });

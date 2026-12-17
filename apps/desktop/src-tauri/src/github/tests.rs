@@ -524,7 +524,7 @@ const DETAIL_ARMS: &str = r##"
 *"user --jq"*) echo octocat; exit 0;;
 *"pr view 14"*) cat <<'EOF'
 {"number":14,"title":"무음 판정","state":"OPEN","isDraft":false,"url":"https://github.com/octo/demo/pull/14",
- "author":{"login":"h-taek"},"createdAt":"2026-12-01T00:00:00Z","body":"본문","baseRefName":"develop","headRefName":"feat/x",
+ "author":{"login":"h-taek"},"createdAt":"2026-12-01T00:00:00Z","body":"본문","baseRefName":"develop","headRefName":"feat/x","headRefOid":"0123456789abcdef0123456789abcdef01234567",
  "commits":[{"oid":"a"},{"oid":"b"},{"oid":"c"}],"additions":13,"deletions":2,"changedFiles":3,
  "labels":[{"name":"refactor","color":"ededed"}],
  "reviewRequests":[{"__typename":"User","login":"octocat"},{"__typename":"Team","name":"Core","slug":"core"}],
@@ -560,6 +560,7 @@ async fn pr_detail_merges_reviews_comments_and_inline_comments_in_time_order() {
         ),
         ("open", "develop", "feat/x", 3)
     );
+    assert_eq!(p.head_sha, SHA);
     assert_eq!(p.mergeable, "conflicting");
     assert_eq!(p.checks, Checks::Failed);
     assert_eq!(p.check_items.len(), 2);
@@ -677,6 +678,8 @@ fn merge_method_prefers_the_default_then_the_first_allowed() {
     }
 }
 
+const SHA: &str = "0123456789abcdef0123456789abcdef01234567";
+
 // 잡는 결함: 기본 병합 방식 필드를 못 읽는 저장소(GraphQL 오류)에서 병합이 통째로 막히거나, 확인 창에서 고른 방식과 실제
 // 병합 방식이 달라진다. 숫자처럼 생긴 레포 이름이 정수로 바뀌어 질의가 깨지지 않는지(`-f`)도 본다.
 #[tokio::test]
@@ -693,8 +696,15 @@ async fn merge_uses_the_repo_default_and_falls_back_when_the_field_is_missing() 
     );
     assert!(ok.called("-f name=2048"), "{:?}", ok.calls());
     assert!(!ok.called("-F "), "{:?}", ok.calls());
-    pr::merge(&ok.gh(), &c, None, 7, "squash").await.unwrap();
-    assert!(ok.called("pr merge 7 -R github.com/octo/2048 --squash"));
+    pr::merge(&ok.gh(), &c, None, 7, "squash", SHA).await.unwrap();
+    // 확인 창에서 본 커밋에만 묶는다(그 사이 새 커밋이 올라오면 gh가 거절한다).
+    assert!(
+        ok.called(&format!(
+            "pr merge 7 -R github.com/octo/2048 --squash --match-head-commit {SHA}"
+        )),
+        "{:?}",
+        ok.calls()
+    );
 
     let old = Fake::new(
         r##"*"viewerDefaultMergeMethod"*) echo 'Field viewerDefaultMergeMethod doesn'"'"'t exist' >&2; exit 1;;
@@ -716,12 +726,22 @@ async fn merge_uses_the_repo_default_and_falls_back_when_the_field_is_missing() 
         "invalid"
     );
     assert_eq!(
-        pr::merge(&ok.gh(), &c, None, 7, "octopus")
+        pr::merge(&ok.gh(), &c, None, 7, "octopus", SHA)
             .await
             .unwrap_err()
             .kind,
         "invalid"
     );
+    // 커밋을 모르거나 옵션처럼 생긴 값은 gh까지 가지 않는다.
+    for bad in ["", "--admin", "abc"] {
+        assert_eq!(
+            pr::merge(&ok.gh(), &c, None, 7, "squash", bad)
+                .await
+                .unwrap_err()
+                .kind,
+            "invalid"
+        );
+    }
 }
 
 // 잡는 결함: 쪽이 여러 개인 `--paginate` 출력(배열이 이어 붙음)에서 뒤 쪽을 버리거나, 빈 출력에서 오류를 낸다.
@@ -756,7 +776,7 @@ async fn every_command_refuses_a_repo_that_differs_from_the_pinned_one_before_ca
             .unwrap_err(),
         pr::comment(&gh, &c, other, 7, "x").await.unwrap_err(),
         pr::merge_method(&gh, &c, other).await.unwrap_err(),
-        pr::merge(&gh, &c, other, 7, "merge").await.unwrap_err(),
+        pr::merge(&gh, &c, other, 7, "merge", SHA).await.unwrap_err(),
         lists::issue(&gh, &c, other, 7).await.unwrap_err(),
         lists::overview(&gh, &c, other, &Default::default())
             .await
@@ -785,7 +805,7 @@ async fn changing_origin_after_opening_blocks_writes_to_the_old_pin() {
     let d = github_repo();
     let c = cwd(&d);
     let fake = Fake::new("*) exit 0;;");
-    pr::merge(&fake.gh(), &c, Some("octo/demo"), 7, "merge")
+    pr::merge(&fake.gh(), &c, Some("octo/demo"), 7, "merge", SHA)
         .await
         .unwrap();
     git(
@@ -797,7 +817,7 @@ async fn changing_origin_after_opening_blocks_writes_to_the_old_pin() {
             "https://github.com/fork/demo.git",
         ],
     );
-    let e = pr::merge(&fake.gh(), &c, Some("octo/demo"), 7, "merge")
+    let e = pr::merge(&fake.gh(), &c, Some("octo/demo"), 7, "merge", SHA)
         .await
         .unwrap_err();
     assert_eq!(reason(&e), Some("repo-changed"));
@@ -933,4 +953,31 @@ async fn more_is_reported_only_when_one_more_item_really_exists() {
         .unwrap();
     assert!(g.more);
     assert!(matches!(g.items, lists::Items::Prs(ref v) if v.len() == 1000));
+}
+
+// 잡는 결함: 검색으로 읽는 묶음은 gh가 1000건에서 끊어 한도 1000에서 한 건 더 읽을 수 없는데, 그 상한에서 더 있다고 알리지 못한다.
+// (한도 아래에서는 한 건 더 읽어 정확히 가른다. 검색이 아닌 묶음은 1001건까지 읽는다.)
+#[tokio::test]
+async fn search_groups_at_the_cap_report_more_when_the_cap_was_filled() {
+    let d = github_repo();
+    let c = cwd(&d);
+    let arms = |n: u32| {
+        format!(
+            r##"*"user --jq"*) echo octocat; exit 0;;
+*"--limit 1000"*) {big}; exit 0;;"##,
+            big = prs_json(n),
+        )
+    };
+    let full = Fake::new(&arms(1000));
+    let g = lists::group(&full.gh(), &c, None, "waiting", 5000)
+        .await
+        .unwrap();
+    assert!(g.more);
+    assert!(matches!(g.items, lists::Items::Prs(ref v) if v.len() == 1000));
+
+    let short = Fake::new(&arms(999));
+    let g = lists::group(&short.gh(), &c, None, "waiting", 5000)
+        .await
+        .unwrap();
+    assert!(!g.more);
 }

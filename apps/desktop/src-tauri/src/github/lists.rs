@@ -149,7 +149,9 @@ async fn prs(
     search: Option<&str>,
     limit: u32,
 ) -> AppResult<(Vec<PrItem>, bool)> {
-    let asked = (limit + 1).to_string();
+    // 검색(`--search`)은 gh가 1000건에서 끊는다. 상한에서는 한 건 더 읽어 알 수 없어, 상한만큼 왔으면 더 있는 것으로 본다.
+    let capped = search.is_some() && limit >= MAX;
+    let asked = if capped { MAX } else { limit + 1 }.to_string();
     let mut args = vec![
         "pr",
         "list",
@@ -166,7 +168,10 @@ async fn prs(
         args.extend(["--search", s]);
     }
     let out = gh.run(&args).await?.ok(&args)?;
-    Ok(trim(pr_items(&json(&out)?), limit))
+    let all = pr_items(&json(&out)?);
+    let got = all.len();
+    let (items, more) = trim(all, limit);
+    Ok((items, more || (capped && got >= MAX as usize)))
 }
 
 async fn issues(

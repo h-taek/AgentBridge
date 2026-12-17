@@ -75,6 +75,8 @@ pub struct PrDetail {
     pub body: String,
     pub base: String,
     pub head: String,
+    /// 읽은 때의 head 커밋. 병합은 이 커밋일 때만 한다(`--match-head-commit`).
+    pub head_sha: String,
     pub commits: u64,
     pub additions: u64,
     pub deletions: u64,
@@ -264,7 +266,7 @@ pub fn timeline(view: &Value, inline: &[Value]) -> Vec<Entry> {
     out
 }
 
-const VIEW_FIELDS: &str = "number,title,state,isDraft,url,author,createdAt,body,baseRefName,headRefName,commits,additions,deletions,changedFiles,labels,reviewRequests,latestReviews,reviews,comments,statusCheckRollup,mergeable";
+const VIEW_FIELDS: &str = "number,title,state,isDraft,url,author,createdAt,body,baseRefName,headRefName,headRefOid,commits,additions,deletions,changedFiles,labels,reviewRequests,latestReviews,reviews,comments,statusCheckRollup,mergeable";
 
 pub async fn detail(gh: &Gh, cwd: &str, pin: Option<&str>, number: u64) -> AppResult<PrDetail> {
     let ctx = repo::context(gh, cwd, pin).await?;
@@ -295,6 +297,7 @@ pub async fn detail(gh: &Gh, cwd: &str, pin: Option<&str>, number: u64) -> AppRe
         body: text(&view, "body"),
         base: text(&view, "baseRefName"),
         head: text(&view, "headRefName"),
+        head_sha: text(&view, "headRefOid"),
         commits: view
             .get("commits")
             .and_then(Value::as_array)
@@ -585,7 +588,12 @@ pub async fn merge(
     pin: Option<&str>,
     number: u64,
     method: &str,
+    head_sha: &str,
 ) -> AppResult<()> {
+    // 사용자가 확인 창에서 본 커밋. 그 사이 새 커밋이 올라오면 gh가 거절한다.
+    if !(40..=64).contains(&head_sha.len()) || !head_sha.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err(AppError::invalid("병합할 커밋을 알 수 없다"));
+    }
     let flag = match method {
         "merge" => "--merge",
         "squash" => "--squash",
@@ -595,7 +603,16 @@ pub async fn merge(
     let (_, repo) = repo::find(cwd, pin).await?;
     let n = number_arg(number);
     let slug = repo.slug();
-    let args = ["pr", "merge", &n, "-R", &slug, flag];
+    let args = [
+        "pr",
+        "merge",
+        &n,
+        "-R",
+        &slug,
+        flag,
+        "--match-head-commit",
+        head_sha,
+    ];
     gh.run_with(&args, None, LONG).await?.ok(&args)?;
     Ok(())
 }

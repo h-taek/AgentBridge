@@ -42,6 +42,15 @@ const PATHS: Record<string, JSX.Element> = {
       <path d="M6 7v10M18 11c0 4-6 3.5-11 6.5" />
     </>
   ),
+  pr: (
+    <>
+      <circle cx="6" cy="6" r="2.2" />
+      <circle cx="6" cy="18" r="2.2" />
+      <circle cx="18" cy="18" r="2.2" />
+      <path d="M6 8.2v7.6M18 15.8V10a3 3 0 0 0-3-3h-4" />
+      <path d="M13 4.5 10.5 7 13 9.5" />
+    </>
+  ),
   memory: (
     <>
       <rect x="3" y="4" width="18" height="4.5" rx="1" />
