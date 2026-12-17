@@ -825,3 +825,57 @@ fn find_lists_a_file_under_nested_roots_once() {
     let found = f.fs.find(f.ws.to_str().unwrap(), "only", 10).unwrap();
     assert_eq!(found.len(), 1, "{found:?}");
 }
+
+// 잡는 결함: 기억 폴더(`~/agentbridge/global/...`)를 Finder로 열 때 워크스페이스 밖이라 `outside-root`로 거절된다.
+#[test]
+fn reveal_opens_a_folder_under_the_core_home() {
+    let f = fixture(Some("core/settings.json"));
+    let core = f.ws.parent().unwrap().join("core");
+    write(&core.join("settings.json"), "{}");
+    let docs = core.join("global/profiles/default/docs");
+    std::fs::create_dir_all(&docs).unwrap();
+
+    assert_eq!(
+        f.fs.check(&docs, Op::Reveal).unwrap(),
+        std::fs::canonicalize(&docs).unwrap()
+    );
+}
+
+// 잡는 결함: 홈 허용이 Reveal을 넘어 읽기·목록·만들기까지 열린다.
+#[test]
+fn only_reveal_is_allowed_under_the_core_home() {
+    let f = fixture(Some("core/settings.json"));
+    let core = f.ws.parent().unwrap().join("core");
+    write(&core.join("settings.json"), "{}");
+    let docs = core.join("global/profiles/default/docs");
+    write(&docs.join("x.md"), "x");
+
+    assert_eq!(kind(f.fs.check(&docs.join("x.md"), Op::File)), OUTSIDE_ROOT);
+    assert_eq!(kind(f.fs.check(&docs, Op::List)), OUTSIDE_ROOT);
+    assert_eq!(kind(f.fs.check(&docs.join("new"), Op::Entry)), OUTSIDE_ROOT);
+}
+
+// 잡는 결함: 홈 허용이 홈 밖 폴더 열기까지 넓어진다.
+#[test]
+fn reveal_outside_the_core_home_and_workspace_is_refused() {
+    let f = fixture(Some("core/settings.json"));
+    let core = f.ws.parent().unwrap().join("core");
+    write(&core.join("settings.json"), "{}");
+
+    assert_eq!(kind(f.fs.check(&f.out, Op::Reveal)), OUTSIDE_ROOT);
+}
+
+// 잡는 결함: 홈 안의 폴더 링크가 밖을 가리키는데 홈 안 경로로 보여 밖이 열린다.
+#[test]
+fn a_link_in_the_core_home_to_outside_is_not_revealed() {
+    let f = fixture(Some("core/settings.json"));
+    let core = f.ws.parent().unwrap().join("core");
+    write(&core.join("settings.json"), "{}");
+    write(&f.out.join("x.md"), "x");
+    std::os::unix::fs::symlink(&f.out, core.join("escape")).unwrap();
+
+    assert_eq!(
+        kind(f.fs.check(&core.join("escape/x.md"), Op::Reveal)),
+        OUTSIDE_ROOT
+    );
+}

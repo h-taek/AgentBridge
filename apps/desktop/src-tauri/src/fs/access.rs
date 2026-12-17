@@ -1,4 +1,5 @@
 //! 허용 경로. 열린 워크스페이스의 작업 공간 뿌리 전부(`fs_watch_set`으로 알린 것)와 core 설정 파일 하나만 다룬다.
+//! Finder에 여는 동작(Reveal)은 core 홈(설정 파일이 든 폴더) 아래도 허용한다(기억 폴더).
 //! 새 세션 화면이 고른 폴더(미리 보기 뿌리, `fs_preview_root`) 아래는 목록 읽기만 된다. 그 밖은 `outside-root`다.
 //!
 //! 경로는 두 번 본다: 적힌 그대로(앞쪽이 뿌리인지)와 심볼릭 링크를 따라간 결과(실제 자리가 뿌리 안인지). 링크로 뿌리 밖을
@@ -48,7 +49,7 @@ pub enum Op {
     File,
     /// 항목 만들기·이름 바꾸기·휴지통. 작업 공간 뿌리.
     Entry,
-    /// Finder에 표시. 작업 공간 뿌리와 설정 파일.
+    /// Finder에 표시. 작업 공간 뿌리, 설정 파일, core 홈(설정 파일이 든 폴더) 아래 — 기억 폴더를 여는 자리다.
     Reveal,
 }
 
@@ -221,6 +222,12 @@ impl Access {
         self.workspaces.values().flatten().collect()
     }
 
+    /// core 홈: 설정 파일이 든 폴더(`~/agentbridge`). 여기서는 Reveal만 허용한다.
+    fn core_home(&self) -> Option<Root> {
+        let home = self.settings.as_deref()?.parent()?;
+        Root::new(home.to_path_buf())
+    }
+
     fn is_settings(&self, path: &Path) -> bool {
         let Some(settings) = &self.settings else {
             return false;
@@ -243,6 +250,18 @@ impl Access {
                 return Err(outside(path));
             }
             return Ok(real);
+        }
+        if op == Op::Reveal {
+            if let Some(home) = self.core_home() {
+                if lexically_in(path, &[&home]) {
+                    let real = resolve_entry(path)?;
+                    return if really_in(&real, &[&home]) {
+                        Ok(real)
+                    } else {
+                        Err(outside(path))
+                    };
+                }
+            }
         }
         let mut roots = self.work_roots();
         if op == Op::List {
