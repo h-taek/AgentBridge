@@ -1,5 +1,6 @@
 {
   "deleted": "(Deleted)",
+  "notSaved": "(Not Saved)",
   "band": "This file changed on disk, but you have unsaved changes",
   "compare": "Compare",
   "keepDisk": "Use Disk Version",

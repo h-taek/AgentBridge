@@ -59,6 +59,27 @@ export async function confirmClosing(sessions: ConfirmLine[], discards: ConfirmL
   return choice === 'close';
 }
 
+/** 같은 줄을 두 번 묻지 않으려고 줄을 글자로 바꾼다. */
+const lineKey = (l: ConfirmLine) => (typeof l === 'string' ? l : 'header' in l ? `#${l.header}` : `${l.label}\u0000${l.detail ?? ''}`);
+
+/** 다시 모으기 횟수 상한(그동안에도 계속 치면 거기서 닫는다 — 닫힌 탭의 마지막 저장은 몸체가 한다). */
+const RECHECK_LIMIT = 5;
+
+/**
+ * 닫기 확정 직전: 앞서 모은 뒤 새 수정이 생긴 탭이 있으면 discardItem을 다시 모아 저장을 마치고, 새로 생긴 줄만 묻는다.
+ * 닫아도 되면 true. 마지막 확인이 동기라 호출한 쪽이 곧바로 닫으면 그 사이 입력이 끼지 않는다.
+ */
+export async function settleBeforeClose(tabs: readonly Tab[], asked: readonly ConfirmLine[]): Promise<boolean> {
+  const seen = new Set(asked.map(lineKey));
+  for (let i = 0; i < RECHECK_LIMIT; i++) {
+    if (!tabs.some((tab) => getTabKind(tab.kind)?.changedSinceDiscard?.(tab as never))) return true;
+    const fresh = (await collectDiscardLines(tabs)).filter((l) => !seen.has(lineKey(l)));
+    if (fresh.length > 0 && !(await confirmClosing([], fresh))) return false;
+    for (const l of fresh) seen.add(lineKey(l));
+  }
+  return true;
+}
+
 /** 앱 설정 '닫기 전 확인'은 닫을 때마다 읽는다(spec/02 2.2절). 못 읽으면 켠 것으로 본다. */
 async function confirmEnabled(): Promise<boolean> {
   try {
@@ -87,6 +108,7 @@ export async function requestCloseTabs(tabIds: readonly string[]): Promise<boole
   } else if (!(await confirmClosing(enabled && tabs.length > 1 ? await collectQuitLines(tabs) : [], discards))) {
     return false;
   }
+  if (!(await settleBeforeClose(tabs, discards))) return false;
   closeTabs(tabs.map((x) => x.id));
   return true;
 }
@@ -97,7 +119,10 @@ export async function requestCloseWorkspaces(paths: readonly string[]): Promise<
   if (targets.length === 0) return false;
   const tabs = targets.flatMap((w) => Object.values(w.groups).flatMap((g) => g.tabs));
   const sessions = (await confirmEnabled()) ? await collectQuitLines(tabs) : [];
-  if (!(await confirmClosing(sessions, await collectDiscardLines(tabs)))) return false;
+  const discards = await collectDiscardLines(tabs);
+  if (!(await confirmClosing(sessions, discards))) return false;
+  // 뿌리가 풀리기(closeWorkspace) 전에 그 뒤 수정까지 저장을 마친다.
+  if (!(await settleBeforeClose(tabs, discards))) return false;
   for (const w of targets) closeWorkspace(w.path);
   return true;
 }

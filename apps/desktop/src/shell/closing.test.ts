@@ -37,6 +37,7 @@ vi.mock('../overlays', () => ({
 }));
 
 const flush = () => new Promise((r) => setTimeout(r, 0));
+const editorHooks: { onCollect?: (id: string) => boolean; changed?: (id: string) => boolean } = {};
 
 async function fresh() {
   vi.resetModules();
@@ -52,7 +53,7 @@ async function fresh() {
     quitItem: async (t) => (t.data.working ? { label: t.title, workspace: 'a', harness: 'claude' } : null),
     beforeClose: async () => false,
   });
-  // 편집기 탭의 가짜: data.band면 닫으면 사라질 수정이 있다.
+  // 편집기 탭의 가짜: data.band면 닫으면 사라질 수정이 있다. editorHooks로 모으는 동안의 입력·저장 실패를 흉내 낸다.
   registry.registerTabKind<{ path: string; band: boolean }>({
     id: 'editor',
     icon: 'file',
@@ -60,7 +61,11 @@ async function fresh() {
     Body: () => null,
     serialize: (d) => d,
     restore: (j) => j as { path: string; band: boolean },
-    discardItem: async (t) => (t.data.band ? { label: t.title, workspace: 'a' } : null),
+    discardItem: async (t) => {
+      const failed = editorHooks.onCollect?.(t.id) ?? false;
+      return t.data.band || failed ? { label: t.title, workspace: 'a' } : null;
+    },
+    changedSinceDiscard: (t) => editorHooks.changed?.(t.id) ?? false,
   });
   const store = await import('../state/store');
   const actions = await import('./actions');
@@ -77,6 +82,8 @@ beforeEach(() => {
   workspaceHandlers.length = 0;
   answer = 'close';
   settings.confirmClose = true;
+  editorHooks.onCollect = undefined;
+  editorHooks.changed = undefined;
 });
 
 describe('workspace list', () => {
@@ -281,6 +288,33 @@ describe('closing unsaved edits', () => {
     expect(confirmCalls).toHaveLength(1);
     expect(lineLabels(confirmCalls[0])).toEqual(['x.ts']);
     expect(calls).toEqual(['cancel:1']);
+  });
+});
+
+describe('settling edits right before closing', () => {
+  // 잡는 결함: 저장을 마친 뒤 확정 전에 더 친 글을 다시 모으지 않고 워크스페이스를 닫아, 뿌리가 풀린 뒤의 쓰기가 거절되어
+  // 그 글을 잃는다. 다시 모을 때 새로 생긴 줄(저장 실패)도 묻는다.
+  it('collects again before the workspace closes when an editor changed after collecting', async () => {
+    const { store, actions } = await fresh();
+    store.openWorkspace('/ws/a');
+    store.openTab('/ws/a', { id: 'e1', kind: 'editor', title: 'x.ts', data: { path: '/ws/a/x.ts', band: false } });
+    let edits = 1;
+    let seen = 0;
+    const openWhenCollected: number[] = [];
+    editorHooks.onCollect = () => {
+      openWhenCollected.push(store.state.workspaces.length);
+      seen = edits;
+      // 첫 모으기 뒤에 한 번 더 친다. 두 번째 모으기의 저장은 실패한다.
+      if (openWhenCollected.length === 1) edits++;
+      return openWhenCollected.length === 2;
+    };
+    editorHooks.changed = () => edits !== seen;
+    answer = 'cancel';
+
+    expect(await actions.requestCloseWorkspaces(['/ws/a'])).toBe(false);
+    expect(openWhenCollected).toEqual([1, 1]);
+    expect(confirmCalls).toHaveLength(1);
+    expect(store.state.workspaces).toHaveLength(1);
   });
 });
 

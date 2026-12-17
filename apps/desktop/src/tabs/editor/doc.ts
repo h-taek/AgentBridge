@@ -27,6 +27,8 @@ export type DocStatus =
   | { kind: 'error'; message: string };
 
 export const SAVE_DELAY_MS = 1000;
+/** 닫기 전 저장을 기다리는 시한. 넘기면 그 탭은 '저장하지 못함'으로 묻는다. */
+export const SETTLE_LIMIT_MS = 5000;
 
 interface ErrorLike {
   kind?: unknown;
@@ -59,6 +61,7 @@ export class FileDoc {
   private surface: DocSurface | null = null;
   private timer: ReturnType<typeof setTimeout> | undefined;
   private queue: Promise<void> = Promise.resolve();
+  private edits = 0;
   private disposed = false;
 
   constructor(
@@ -105,8 +108,16 @@ export class FileDoc {
     return this.enqueue(() => this.load());
   }
 
+  /** 사용자 수정 세대. 고칠 때마다 는다(닫기 확정 직전에 settle 뒤 새 수정이 있었는지 본다). */
+  get generation(): number {
+    return this.edits;
+  }
+
   /** 사용자가 고쳤다. 띠가 떠 있으면 저장하지 않는다. */
   edited(): void {
+    this.edits++;
+    // 되돌리기로 디스크 내용에 돌아왔으면 저장 실패 표시도 푼다.
+    if (!this.dirty()) this.setSaveFailed(false);
     if (this.band()) return;
     this.cancelTimer();
     this.timer = setTimeout(() => {
@@ -130,6 +141,27 @@ export class FileDoc {
     // 화면은 곧 사라지므로 지금 글을 잡아 둔다.
     const text = this.surface?.getText();
     return this.enqueue(() => this.save(text));
+  }
+
+  /**
+   * 닫기 확인을 모을 때: 걸린 저장을 마치고, 그동안 더 친 글도 저장한다. `limitMs` 안에 끝나지 않으면(저장이 멈춤) false.
+   * 저장이 실패하거나 충돌한 것은 saveFailed·band로 남는다.
+   */
+  async settle(limitMs = SETTLE_LIMIT_MS): Promise<boolean> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const timeout = new Promise<boolean>((r) => (timer = setTimeout(() => r(false), limitMs)));
+    const work = (async () => {
+      for (;;) {
+        const before = this.edits;
+        await this.flush();
+        if (this.edits === before) return true;
+      }
+    })();
+    try {
+      return await Promise.race([work, timeout]);
+    } finally {
+      clearTimeout(timer);
+    }
   }
 
   /** 감시가 이 경로(또는 그 위 폴더)의 변경을 알렸다. */
@@ -276,6 +308,7 @@ export class FileDoc {
     if (r.content !== null && r.content === this.surface?.getText()) {
       // 바깥에서 내 수정과 같은 내용이 됐다.
       this.base = { text: r.content, version: r.version };
+      this.setSaveFailed(false);
       return;
     }
     this.cancelTimer();

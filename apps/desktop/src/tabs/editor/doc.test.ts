@@ -1,7 +1,7 @@
 // 편집기 탭의 저장과 바깥 변경 따라가기(spec/02 6.3절). fs는 메모리 가짜이고, version은 백엔드처럼 내용으로 정해진다.
 // expectedVersion null은 '없을 때만 만든다(있으면 conflict)'다(D4.1).
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { FileDoc, SAVE_DELAY_MS, type DocFs } from './doc';
+import { FileDoc, SAVE_DELAY_MS, SETTLE_LIMIT_MS, type DocFs } from './doc';
 
 const PATH = '/ws/a/x.ts';
 const versionOf = (text: string) => `v:${text}`;
@@ -95,6 +95,55 @@ describe('saving', () => {
     doc.dispose();
     await settle();
     expect(disk.files.get(PATH)).toBe('ab');
+  });
+
+  // 잡는 결함: 닫기 확인을 모을 때의 저장이 도는 동안 더 친 글을 저장하지 않고 닫는다(워크스페이스를 닫으면 뒤늦은 쓰기는 뿌리 밖으로 거절된다).
+  it('settles what was typed while the closing save was running', async () => {
+    const { doc, disk, type } = await openDoc('a');
+    const release = disk.holdWrites();
+    type('ab');
+    const settled = doc.settle();
+    await settle();
+    expect(disk.files.get(PATH)).toBe('ab');
+    type('abc');
+    release();
+    expect(await settled).toBe(true);
+    expect(disk.files.get(PATH)).toBe('abc');
+  });
+
+  // 잡는 결함: 저장이 멈추면(네트워크 볼륨 등) 닫기 확인도 창 닫기 시한도 시작되지 않는다.
+  it('gives up settling after the time limit while a save hangs', async () => {
+    const { doc, disk, type } = await openDoc('a');
+    disk.holdWrites();
+    type('ab');
+    let result: boolean | undefined;
+    void doc.settle().then((r) => (result = r));
+    await vi.advanceTimersByTimeAsync(SETTLE_LIMIT_MS - 1);
+    expect(result).toBeUndefined();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(result).toBe(false);
+  });
+
+  // 잡는 결함: 되돌리기로 디스크 내용에 돌아오거나 디스크가 내 수정과 같아져도 '저장 실패' 표시(제목 점·닫기 확인)가 남는다.
+  it('clears the failed mark once nothing is left unsaved', async () => {
+    const { doc, disk, type } = await openDoc('a');
+    const write = disk.fs.write;
+    disk.fs.write = async () => {
+      throw { kind: 'io', message: 'disk full' };
+    };
+    type('ab');
+    await doc.flush();
+    expect(doc.saveFailed()).toBe(true);
+    type('a');
+    expect(doc.saveFailed()).toBe(false);
+
+    type('ab');
+    await doc.flush();
+    expect(doc.saveFailed()).toBe(true);
+    disk.files.set(PATH, 'ab');
+    await doc.externalChange();
+    expect(doc.saveFailed()).toBe(false);
+    disk.fs.write = write;
   });
 
   // 잡는 결함: 다시 만들려던 사이 바깥에서 같은 파일이 생겼는데 그 파일을 덮어쓴다(띠로 물어야 한다).

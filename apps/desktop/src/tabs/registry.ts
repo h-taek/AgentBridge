@@ -26,6 +26,11 @@ export interface TabKind<D = unknown> {
    * 닫기에서 모아 묻는다(VS Code처럼 저장 못 한 수정은 늘 묻는다).
    */
   discardItem?(tab: Tab & { data: D }): Promise<{ label: string; workspace: string } | null>;
+  /**
+   * 닫기 확정 직전에 동기로 부른다. 마지막 discardItem 뒤에 새 수정이 생겼으면 true — 닫기 흐름이 discardItem을 다시 모아
+   * 저장을 마친 뒤 닫는다(워크스페이스를 닫으면 뿌리가 풀려 그 뒤의 쓰기는 거절된다).
+   */
+  changedSinceDiscard?(tab: Tab & { data: D }): boolean;
 }
 
 export function defineTabKind<D>(kind: TabKind<D>): TabKind<D> {

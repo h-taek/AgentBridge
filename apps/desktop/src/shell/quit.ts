@@ -8,7 +8,7 @@ import { listen } from '@tauri-apps/api/event';
 import { readAppSettings } from '../app_store/api';
 import { call } from '../invoke';
 import { flushSave, state } from '../state/store';
-import { collectDiscardLines, collectQuitLines, confirmClosing } from './actions';
+import { collectDiscardLines, collectQuitLines, confirmClosing, settleBeforeClose } from './actions';
 
 /**
  * 끝내기 전에 기다릴 처리기(세션 탭의 detach 등)에 주는 시간. 넘으면 기다리지 않고 끝낸다.
@@ -64,7 +64,9 @@ const defaultPrompt: QuitPrompt = {
     }
     const tabs = state.workspaces.flatMap((w) => Object.values(w.groups).flatMap((g) => g.tabs));
     // 저장 못 한 수정은 설정과 상관없이 묻는다.
-    return confirmClosing(enabled ? await collectQuitLines(tabs) : [], await collectDiscardLines(tabs));
+    const discards = await collectDiscardLines(tabs);
+    if (!(await confirmClosing(enabled ? await collectQuitLines(tabs) : [], discards))) return false;
+    return settleBeforeClose(tabs, discards);
   },
 };
 
