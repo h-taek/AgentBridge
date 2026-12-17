@@ -42,6 +42,9 @@ const REASON_ERROR: &str = "error";
 /// 앱이 끝날 때 스트림 작업의 정리(포트 제거·서버 종료)를 기다리는 시간.
 const EXIT_CLEANUP: Duration = Duration::from_secs(3);
 
+/// 새 시작이 같은 탭·같은 기기의 앞 스트림 정리를 기다리는 최대 시간.
+const PREVIOUS_CLEANUP: Duration = Duration::from_secs(5);
+
 #[derive(Default)]
 pub struct Mobile {
     streams: Arc<Streams>,
@@ -142,7 +145,7 @@ async fn require_sdk() -> AppResult<adb::Sdk> {
 }
 
 async fn running_serial(sdk: &adb::Sdk, device: &DeviceRef) -> AppResult<String> {
-    adb::resolve_serial(sdk, &device.id, device.name.as_deref())
+    adb::resolve_serial(sdk, &device.id, device.name.as_deref(), device.physical)
         .await?
         .ok_or_else(|| AppError::new(UNAVAILABLE, "기기가 켜져 있지 않다"))
 }
@@ -154,7 +157,7 @@ async fn mobile_boot(state: State<'_, Mobile>, device: DeviceRef) -> AppResult<(
         Platform::Ios => ios_only(simctl::boot(&device.id)).await,
         Platform::Android => {
             let sdk = require_sdk().await?;
-            if adb::resolve_serial(&sdk, &device.id, device.name.as_deref())
+            if adb::resolve_serial(&sdk, &device.id, device.name.as_deref(), device.physical)
                 .await?
                 .is_some()
             {
@@ -229,28 +232,32 @@ async fn ios_only(work: impl std::future::Future<Output = AppResult<()>>) -> App
 // ---------------------------------------------------------------------------------------------------------------------
 // 스트림
 
-/// 스트림을 시작한다. 바로 돌아오고, 진행과 실패는 채널의 상태 메시지로 간다. 같은 탭의 앞 스트림은 먼저 멈춘다. `seq`는 웹뷰가 탭 안에서
-/// 늘려 가며 매기는 순번이고, 이미 멈춘 순번의 늦게 온 시작은 버린다(`registry`).
+/// 스트림을 시작한다. 바로 스트림 번호를 돌려주고, 진행과 실패는 채널의 상태 메시지로 간다. 같은 탭의 앞 스트림은 먼저 멈추고 그 정리가
+/// 끝난 뒤에 시작한다(`registry`).
 #[tauri::command]
 async fn mobile_stream_start(
     state: State<'_, Mobile>,
     tab_id: String,
-    seq: u64,
     device: DeviceRef,
     channel: Channel<InvokeResponseBody>,
-) -> AppResult<()> {
-    let Some((generation, mut stop_rx)) = state.streams.admit(&tab_id, seq) else {
-        return Ok(());
-    };
+) -> AppResult<u64> {
+    let registry::Admission {
+        id,
+        mut stop,
+        done,
+        wait_for,
+    } = state.streams.admit(&tab_id, &device.key());
     let data_root = state.data_root.get().cloned().unwrap_or_default();
     let sink: Arc<dyn Sink> = Arc::new(ChannelSink(channel));
     let streams = state.streams.clone();
     let guard = state.tasks.enter();
     tauri::async_runtime::spawn(async move {
-        let _guard = guard;
+        let (_guard, _done) = (guard, done);
+        // 같은 탭·같은 기기의 앞 스트림이 서버·포트 연결을 다 치운 뒤에 시작한다(시한을 두고, 멈추라고 하면 그만둔다).
+        wait_for_previous(wait_for, &mut stop).await;
         sink.send(stream::status("connecting", None, None));
-        let result = connect(&device, &data_root, sink.clone(), &mut stop_rx).await;
-        let stopped = *stop_rx.borrow();
+        let result = connect(&device, &data_root, sink.clone(), &mut stop).await;
+        let stopped = *stop.borrow();
         match result {
             Ok(()) if !stopped => {
                 sink.send(stream::status("ended", None, None));
@@ -262,14 +269,28 @@ async fn mobile_stream_start(
                 sink.send(stream::status("error", Some(&e.kind), Some(&e.message)));
             }
         }
-        streams.forget(&tab_id, generation);
+        streams.forget(&tab_id, id);
     });
-    Ok(())
+    Ok(id)
 }
 
+/// 앞 스트림의 정리가 끝나길 기다린다. `PREVIOUS_CLEANUP`까지만 기다리고, 그 사이 이 스트림이 멈추면 바로 돌아온다.
+async fn wait_for_previous(previous: Vec<watch::Receiver<bool>>, stop: &mut watch::Receiver<bool>) {
+    let all_done = async {
+        for mut finished in previous {
+            let _ = finished.wait_for(|done| *done).await;
+        }
+    };
+    tokio::select! {
+        _ = tokio::time::timeout(PREVIOUS_CLEANUP, all_done) => {}
+        _ = stop.wait_for(|stopped| *stopped) => {}
+    }
+}
+
+/// 웹뷰가 스트림을 멈춘다. `id`는 `mobile_stream_start`가 돌려준 번호다.
 #[tauri::command]
-async fn mobile_stream_stop(state: State<'_, Mobile>, tab_id: String, seq: u64) -> AppResult<()> {
-    state.streams.stop(&tab_id, seq);
+async fn mobile_stream_stop(state: State<'_, Mobile>, tab_id: String, id: u64) -> AppResult<()> {
+    state.streams.stop(&tab_id, id);
     Ok(())
 }
 
@@ -284,7 +305,8 @@ async fn connect(
         Platform::Android => {
             let sdk = require_sdk().await?;
             let Some(serial) =
-                adb::resolve_serial(&sdk, &device.id, device.name.as_deref()).await?
+                adb::resolve_serial(&sdk, &device.id, device.name.as_deref(), device.physical)
+                    .await?
             else {
                 return Err(AppError::new(NOT_FOUND, "기기가 켜져 있지 않다"));
             };
@@ -298,5 +320,45 @@ async fn connect(
             )
             .await
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // 잡는 결함: 새 시작이 앞 스트림의 정리(서버 종료·포트 제거)가 끝나기 전에 시작해 서로 겹친다. 기다리는 중 자기가 멈추면 바로 그만둔다.
+    #[tokio::test]
+    async fn a_new_start_waits_for_the_previous_cleanup_but_not_past_its_own_stop() {
+        let streams = Streams::default();
+        let old = streams.admit("tab", "ios|U1");
+        streams.stop("tab", old.id);
+        let mut new = streams.admit("tab", "ios|U1");
+        let waiter = tokio::spawn(async move {
+            wait_for_previous(std::mem::take(&mut new.wait_for), &mut new.stop).await;
+            new
+        });
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert!(!waiter.is_finished(), "정리가 끝나기 전에 시작했다");
+        drop(old.done);
+        let new = tokio::time::timeout(Duration::from_secs(2), waiter)
+            .await
+            .unwrap()
+            .unwrap();
+
+        // 정리가 끝나지 않아도 자기가 멈추면 기다림을 그만둔다.
+        let older = streams.admit("tab2", "ios|U2");
+        streams.stop("tab2", older.id);
+        let mut stuck = streams.admit("tab2", "ios|U2");
+        let id = stuck.id;
+        let waiter = tokio::spawn(async move {
+            wait_for_previous(std::mem::take(&mut stuck.wait_for), &mut stuck.stop).await;
+        });
+        streams.stop("tab2", id);
+        tokio::time::timeout(Duration::from_secs(2), waiter)
+            .await
+            .unwrap()
+            .unwrap();
+        drop((new, older.done));
     }
 }

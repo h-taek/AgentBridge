@@ -31,6 +31,8 @@ export interface DeviceRef {
   platform: Platform;
   id: string;
   name?: string;
+  /** 실제 기기인지(시리얼이 식별자). 모르면(옛 저장값) 없다. */
+  physical?: boolean;
 }
 
 export interface MobileData {
@@ -52,7 +54,13 @@ export function restoreMobileData(json: unknown): MobileData | null {
   if (!d || typeof d.path !== 'string') return null;
   const device = d.device;
   if (device && (device.platform === 'ios' || device.platform === 'android') && typeof device.id === 'string') {
-    return { path: d.path, device: { platform: device.platform, id: device.id, name: typeof device.name === 'string' ? device.name : undefined } };
+    return { path: d.path, device: {
+        platform: device.platform,
+        id: device.id,
+        name: typeof device.name === 'string' ? device.name : undefined,
+        physical: typeof device.physical === 'boolean' ? device.physical : undefined,
+      },
+    };
   }
   return { path: d.path };
 }
@@ -130,7 +138,7 @@ export function reasonKey(reason: string | null): string {
 export function pickDefaultDevice(list: DeviceList): DeviceRef | null {
   for (const platform of PLATFORMS) {
     const d = list[platform].devices.find((x) => x.state === 'booted');
-    if (d) return { platform, id: d.id, name: d.name };
+    if (d) return { platform, id: d.id, name: d.name, physical: d.physical === true };
   }
   return null;
 }
@@ -143,12 +151,16 @@ export function pickDefaultDevice(list: DeviceList): DeviceRef | null {
 export function resolveDevice(list: DeviceList | null, chosen: DeviceRef | undefined): { ref: DeviceRef; info: DeviceInfo } | null {
   if (!list || !chosen) return null;
   const devices = list[chosen.platform].devices;
-  const info =
-    chosen.platform === 'ios'
-      ? devices.find((d) => d.id === chosen.id)
-      : (devices.find((d) => d.physical === true && d.id === chosen.id) ?? devices.find((d) => d.physical !== true && d.name === (chosen.name ?? chosen.id)));
+  let info: DeviceInfo | undefined;
+  if (chosen.platform === 'ios') info = devices.find((d) => d.id === chosen.id);
+  else {
+    const byPhysicalId = () => devices.find((d) => d.physical === true && d.id === chosen.id);
+    const byAvdName = () => devices.find((d) => d.physical !== true && d.name === (chosen.name ?? chosen.id));
+    // 실기기인지 아는 참조는 그 방식으로만 찾는다(실기기와 AVD의 이름이 같아도 섞이지 않는다). 모르는 옛 저장값만 둘 다 본다.
+    info = chosen.physical === true ? byPhysicalId() : chosen.physical === false ? byAvdName() : (byPhysicalId() ?? byAvdName());
+  }
   if (!info) return null;
-  return { ref: { platform: chosen.platform, id: info.id, name: info.name }, info };
+  return { ref: { platform: chosen.platform, id: info.id, name: info.name, physical: info.physical === true }, info };
 }
 
 /** 끊긴 화면을 다시 붙이기까지의 간격(ms): 2 · 4 · 8초로 늘어 30초가 상한이다. `attempt`는 0부터. */

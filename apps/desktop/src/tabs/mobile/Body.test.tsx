@@ -86,7 +86,7 @@ describe('MobileBody', () => {
     m.devices.mockResolvedValue(withDevices([{ id: 'U1', name: 'iPhone 18 Pro', state: 'booted' }]));
     mount({ path: '/ws' });
     await flush();
-    expect(m.setTabData).toHaveBeenCalledWith('mobile:/ws', { path: '/ws', device: { platform: 'ios', id: 'U1', name: 'iPhone 18 Pro' } });
+    expect(m.setTabData).toHaveBeenCalledWith('mobile:/ws', { path: '/ws', device: { platform: 'ios', id: 'U1', name: 'iPhone 18 Pro', physical: false } });
   });
 
   // 잡는 결함: 고른 기기가 켜져 있는데 스트림이 안 열리고, 홈 단추가 그 기기가 아닌 곳으로 가거나 실패를 삼킨다.
@@ -96,10 +96,10 @@ describe('MobileBody', () => {
     mount({ path: '/ws', device: { platform: 'ios', id: 'U1', name: 'iPhone 18 Pro' } });
     await flush();
     expect(m.startStream).toHaveBeenCalledTimes(1);
-    expect(m.startStream.mock.calls[0][1]).toEqual({ platform: 'ios', id: 'U1', name: 'iPhone 18 Pro' });
+    expect(m.startStream.mock.calls[0][1]).toEqual({ platform: 'ios', id: 'U1', name: 'iPhone 18 Pro', physical: false });
     probe(host, 'mobile.home')!.click();
     await flush();
-    expect(m.home).toHaveBeenCalledWith({ platform: 'ios', id: 'U1', name: 'iPhone 18 Pro' });
+    expect(m.home).toHaveBeenCalledWith({ platform: 'ios', id: 'U1', name: 'iPhone 18 Pro', physical: false });
     expect(m.toast).toHaveBeenCalledWith(expect.objectContaining({ kind: 'error' }));
   });
 
@@ -112,8 +112,8 @@ describe('MobileBody', () => {
     probe(host, 'mobile.device')!.click();
     await flush();
     expect(m.openMenu.mock.calls[0][2]).toMatchObject({ probe: 'mobile-device' });
-    expect(m.boot).toHaveBeenCalledWith({ platform: 'ios', id: 'U2', name: 'iPad' });
-    expect(m.setTabData).toHaveBeenCalledWith('mobile:/ws', { path: '/ws', device: { platform: 'ios', id: 'U2', name: 'iPad' } });
+    expect(m.boot).toHaveBeenCalledWith({ platform: 'ios', id: 'U2', name: 'iPad', physical: false });
+    expect(m.setTabData).toHaveBeenCalledWith('mobile:/ws', { path: '/ws', device: { platform: 'ios', id: 'U2', name: 'iPad', physical: false } });
   });
 
   // 잡는 결함: 첫 화면을 받기 전의 실패(서버 시작 실패·끊김)에서 영영 다시 붙지 않는다. 다시 붙기는 2초 · 4초로 늘어나고, 설치 필요 같은 영구
@@ -149,6 +149,22 @@ describe('MobileBody', () => {
       m.startStream.mock.calls[2][2](status('error', 'tool-missing'));
       await vi.advanceTimersByTimeAsync(120_000);
       expect(m.startStream).toHaveBeenCalledTimes(3);
+    });
+
+    // 잡는 결함: 오류가 올 때마다 다시 붙기 타이머를 새로 걸어, 오류가 계속 오는 동안은 재연결이 영영 일어나지 않는다.
+    it('arms the reconnect timer on the first failure and does not push it back when more errors arrive', async () => {
+      m.devices.mockResolvedValue(withDevices([{ id: 'U1', name: 'iPhone 18 Pro', state: 'booted' }]));
+      mount({ path: '/ws', device: { platform: 'ios', id: 'U1', name: 'iPhone 18 Pro' } });
+      await vi.advanceTimersByTimeAsync(0);
+      const onMessage = m.startStream.mock.calls[0][2];
+      onMessage(status('error', 'io'));
+      await vi.advanceTimersByTimeAsync(900);
+      onMessage(status('error', 'io'));
+      await vi.advanceTimersByTimeAsync(900);
+      onMessage(status('error', 'io'));
+      expect(m.startStream).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(200);
+      expect(m.startStream).toHaveBeenCalledTimes(2);
     });
   });
 });

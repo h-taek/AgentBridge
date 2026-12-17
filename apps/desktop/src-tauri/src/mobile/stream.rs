@@ -140,8 +140,15 @@ pub async fn run_android(
             SHORT,
         ),
     )
-    .await?
-    .ok("adb forward")?;
+    .await;
+    let forward = match forward.and_then(|out| out.ok("adb forward")) {
+        Ok(out) => out,
+        Err(e) => {
+            // 답을 받기 전에 그만뒀어도 adb는 포트 연결을 만들었을 수 있다. 우리 소켓 이름으로 찾아 지운다.
+            remove_forward_named(adb, serial, &scid).await;
+            return Err(e);
+        }
+    };
     let port: u16 = forward
         .stdout
         .trim()
@@ -159,6 +166,23 @@ pub async fn run_android(
     )
     .await;
     result
+}
+
+/// `adb forward --list`에서 이 서버의 소켓 이름(`scrcpy_{scid}`)으로 이어진 포트를 찾아 지운다. 실패는 무시한다.
+async fn remove_forward_named(adb: &Path, serial: &str, scid: &str) {
+    let Ok(list) = process::run(adb, &["-s", serial, "forward", "--list"], SHORT).await else {
+        return;
+    };
+    let target = format!("localabstract:scrcpy_{scid}");
+    for line in list.stdout.lines() {
+        let mut fields = line.split_whitespace();
+        if let (Some(_), Some(local), Some(remote)) = (fields.next(), fields.next(), fields.next())
+            && remote == target
+            && local.starts_with("tcp:")
+        {
+            let _ = process::run(adb, &["-s", serial, "forward", "--remove", local], SHORT).await;
+        }
+    }
 }
 
 /// 켜진 에뮬레이터에서 화면 스트림을 시작한다: 부팅 마침 기다리기 → 서버 파일 준비 → 올리기·연결. `jar`는 서버 파일을 준비하는 작업이다.
@@ -608,6 +632,53 @@ mod tests {
         assert!(
             !calls.contains("push") && !calls.contains("forward"),
             "중지 뒤에도 준비가 이어졌다: {calls}"
+        );
+    }
+
+    // 잡는 결함: `adb forward tcp:0`이 포트를 만들고도 답이 오기 전에 취소되면 그 포트 연결이 adb에 남는다(우리 소켓 이름으로 찾아 지워야 한다).
+    #[tokio::test]
+    async fn cancelling_before_the_forward_answer_still_removes_that_forward() {
+        let dir = tempfile::tempdir().unwrap();
+        let log = dir.path().join("calls.log");
+        let created = dir.path().join("created");
+        let adb = dir.path().join("adb");
+        std::fs::write(
+            &adb,
+            format!(
+                "#!/bin/sh\necho \"$@\" >> {log}\nshift 2\ncase \"$1\" in\n  push) exit 0 ;;\n  forward) case \"$2\" in\n    tcp:0) echo \"$3\" > {created}; sleep 5 ;;\n    --list) echo \"emulator-5554 tcp:4242 $(cat {created})\"; echo \"emulator-5554 tcp:9999 localabstract:other\" ;;\n    --remove) exit 0 ;;\n  esac ;;\nesac\n",
+                log = log.display(),
+                created = created.display()
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&adb, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let jar = dir.path().join("server.jar");
+        std::fs::write(&jar, b"jar").unwrap();
+        let (tx, mut stop) = watch::channel(false);
+        let stopper = tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(600)).await;
+            tx.send(true).unwrap();
+        });
+        let err = run_android(
+            &adb,
+            "emulator-5554",
+            &jar,
+            &sha256_hex(b"jar"),
+            &VecSink::default(),
+            &mut stop,
+        )
+        .await
+        .unwrap_err();
+        stopper.await.unwrap();
+        assert_eq!(err.kind, CANCELLED);
+        let calls = std::fs::read_to_string(&log).unwrap_or_default();
+        assert!(
+            calls.contains("forward --remove tcp:4242"),
+            "우리 포트 연결이 남았다: {calls}"
+        );
+        assert!(
+            !calls.contains("tcp:9999"),
+            "남의 포트 연결을 건드렸다: {calls}"
         );
     }
 }

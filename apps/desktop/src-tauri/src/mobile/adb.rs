@@ -257,17 +257,26 @@ pub async fn list(sdk: &Sdk, booting: &Booting) -> AppResult<Vec<DeviceInfo>> {
 }
 
 /// 기기 참조(시리얼 또는 AVD 이름)를 켜져 있는 기기의 시리얼로 푼다. 켜져 있지 않으면 `None`이다.
-pub async fn resolve_serial(sdk: &Sdk, id: &str, name: Option<&str>) -> AppResult<Option<String>> {
+pub async fn resolve_serial(
+    sdk: &Sdk,
+    id: &str,
+    name: Option<&str>,
+    physical: Option<bool>,
+) -> AppResult<Option<String>> {
     let running = running_devices(sdk).await?;
-    // 실기기는 시리얼이 식별자다.
-    if running
-        .iter()
-        .any(|d| !d.is_emulator && d.serial == id && d.state == "device")
+    // 실기기는 시리얼이 식별자다. 에뮬레이터라고 알려진 참조는 시리얼로 찾지 않는다.
+    if physical != Some(false)
+        && running
+            .iter()
+            .any(|d| !d.is_emulator && d.serial == id && d.state == "device")
     {
         return Ok(Some(id.to_string()));
     }
-    // 에뮬레이터는 AVD 이름이 식별자다. 시리얼(emulator-5554)은 포트 번호라 다시 켜면 다른 AVD의 것이 될 수 있어 믿지 않는다.
-    // 꺼진 AVD를 고른 참조는 id가 곧 AVD 이름이다.
+    if physical == Some(true) {
+        return Ok(None);
+    }
+    // 에뮬레이터는 AVD 이름이 식별자다. 시리얼(emulator-5554)은 포트 번호라 다시 켜면 다른 AVD의 것이 될 수 있어 믿지 않고, 이름을
+    // 모르면 시리얼로 대신하지도 않는다. 꺼진 AVD를 고른 참조는 id가 곧 AVD 이름이다.
     let wanted = name.unwrap_or(id);
     for device in running
         .iter()
@@ -278,14 +287,6 @@ pub async fn resolve_serial(sdk: &Sdk, id: &str, name: Option<&str>) -> AppResul
         {
             return Ok(Some(device.serial.clone()));
         }
-    }
-    // 이름 없이 시리얼만 아는 참조(AVD 이름을 알 길이 없을 때)만 그 시리얼을 그대로 쓴다.
-    if name.is_none()
-        && running
-            .iter()
-            .any(|d| d.is_emulator && d.serial == id && d.state == "device")
-    {
-        return Ok(Some(id.to_string()));
     }
     Ok(None)
 }
@@ -500,18 +501,50 @@ esac"#,
     async fn an_emulator_is_found_by_avd_name_not_by_a_reused_serial() {
         let dir = tempfile::tempdir().unwrap();
         let sdk = two_emulators(dir.path());
-        let found = resolve_serial(&sdk, "emulator-5554", Some("Pixel_8"))
+        let found = resolve_serial(&sdk, "emulator-5554", Some("Pixel_8"), None)
             .await
             .unwrap();
         assert_eq!(found.as_deref(), Some("emulator-5556"));
         // 그 AVD가 떠 있지 않으면 같은 시리얼의 다른 에뮬레이터로 대신하지 않는다.
-        let none = resolve_serial(&sdk, "emulator-5554", Some("Pixel_Gone"))
+        let none = resolve_serial(&sdk, "emulator-5554", Some("Pixel_Gone"), None)
             .await
             .unwrap();
         assert_eq!(none, None);
         // 실기기는 시리얼이 식별자다.
-        let phone = resolve_serial(&sdk, "R58M", Some("SM_G")).await.unwrap();
+        let phone = resolve_serial(&sdk, "R58M", Some("SM_G"), None)
+            .await
+            .unwrap();
         assert_eq!(phone.as_deref(), Some("R58M"));
+    }
+
+    // 잡는 결함: AVD 이름을 모르는 참조가 시리얼만으로 떠 있는 아무 에뮬레이터에나 붙는다(포트 번호는 다른 AVD의 것일 수 있다).
+    #[tokio::test]
+    async fn an_emulator_reference_without_a_name_does_not_fall_back_to_the_serial() {
+        let dir = tempfile::tempdir().unwrap();
+        let sdk = two_emulators(dir.path());
+        assert_eq!(
+            resolve_serial(&sdk, "emulator-5554", None, None)
+                .await
+                .unwrap(),
+            None
+        );
+        // 실기기·에뮬레이터를 아는 참조는 서로의 방식으로 찾지 않는다(이름이 같아도).
+        let phone = resolve_serial(&sdk, "R58M", Some("Pixel_8"), Some(true))
+            .await
+            .unwrap();
+        assert_eq!(phone.as_deref(), Some("R58M"));
+        assert_eq!(
+            resolve_serial(&sdk, "Gone", Some("Pixel_8"), Some(true))
+                .await
+                .unwrap(),
+            None
+        );
+        assert_eq!(
+            resolve_serial(&sdk, "R58M", Some("R58M"), Some(false))
+                .await
+                .unwrap(),
+            None
+        );
     }
 
     // 잡는 결함: 켠 지 4초 뒤 stderr 파이프를 닫아, 에뮬레이터가 늦게 로그를 쓰다 SIGPIPE로 죽는다.

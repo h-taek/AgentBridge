@@ -95,9 +95,10 @@ export function MobileBody(props: { tab: Tab & { data: MobileData }; visible: bo
       setPhase('connecting');
       setFailure('');
       let retryTimer: ReturnType<typeof setTimeout> | undefined;
-      // 실패·끊김은 다시 붙는다. 같은 시각의 실패가 겹쳐도 타이머는 하나다.
+      // 실패·끊김은 다시 붙는다. 첫 실패에 타이머를 하나만 걸고, 다시 붙거나 정리하기 전에 오는 다른 오류는 시각을 미루지 않는다
+      // (오류가 계속 와도 재연결이 일어난다).
       const scheduleRetry = () => {
-        clearTimeout(retryTimer);
+        if (retryTimer !== undefined) return;
         retryTimer = setTimeout(() => setRetry((n) => n + 1), retryDelay(attempt++));
       };
       // `permanent`: 다시 해도 소용없는 오류(설치 필요·WebCodecs 없음)는 다시 붙지 않는다.
@@ -182,7 +183,7 @@ export function MobileBody(props: { tab: Tab & { data: MobileData }; visible: bo
     const target = picked === null ? null : parseMenuId(picked);
     const info = target && l[target.platform].devices.find((d) => d.id === target.id);
     if (!target || !info) return;
-    const ref: DeviceRef = { platform: target.platform, id: info.id, name: info.name };
+    const ref: DeviceRef = { platform: target.platform, id: info.id, name: info.name, physical: info.physical === true };
     setTabData(props.tab.id, { ...props.tab.data, device: ref });
     if (info.state === 'shutdown') await act(t('mobile.menu.state.booting'), () => api.boot(ref));
     else void refresh();

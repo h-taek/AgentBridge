@@ -16,6 +16,21 @@ pub struct DeviceRef {
     /// 사람이 보는 이름. Android는 시리얼이 바뀌어도 AVD 이름으로 같은 기기를 다시 찾는 데 쓴다.
     #[serde(default)]
     pub name: Option<String>,
+    /// 실제 기기(adb 시리얼이 식별자)인지. 모르면(`None`) 시리얼로 먼저 찾고 AVD 이름으로 찾는다.
+    #[serde(default)]
+    pub physical: Option<bool>,
+}
+
+impl DeviceRef {
+    /// 같은 기기를 가리키는 참조끼리 같은 글. 에뮬레이터는 AVD 이름, 그 밖은 id다.
+    pub fn key(&self) -> String {
+        let id = if self.physical == Some(true) {
+            &self.id
+        } else {
+            self.name.as_deref().unwrap_or(&self.id)
+        };
+        format!("{:?}|{id}", self.platform)
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]

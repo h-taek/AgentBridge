@@ -5,7 +5,9 @@
 //! 받은 파일의 SHA-256은 릴리스가 함께 올린 `SHA256SUMS.txt`(v2.4)의 값과 대조한다. 맞지 않으면 쓰지 않고 지운다.
 
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use sha2::{Digest, Sha256};
 
@@ -141,9 +143,46 @@ pub fn push_copy(jar: &Path, expected_sha256: &str) -> AppResult<PushCopy> {
     Ok(copy)
 }
 
-/// 시스템 `curl`로 받는다(https만, 리다이렉트 따라감, 60초 시한).
-pub fn curl_fetch(dest: &Path) -> AppResult<()> {
-    let out = std::process::Command::new("/usr/bin/curl")
+/// 자식 프로세스를 돌려 끝나길 기다린다. `cancel`이 서면 자식을 죽이고 취소 오류를 낸다(0.1초마다 본다). 실패하면 stderr를 사유로 쓴다.
+fn run_cancellable(
+    mut command: std::process::Command,
+    cancel: &AtomicBool,
+    failed: &str,
+) -> AppResult<()> {
+    use std::io::Read;
+    let mut child = command
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::piped())
+        .spawn()?;
+    loop {
+        if cancel.load(Ordering::SeqCst) {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(AppError::new(super::stream::CANCELLED, "중지됨"));
+        }
+        if let Some(status) = child.try_wait()? {
+            if status.success() {
+                return Ok(());
+            }
+            let mut text = String::new();
+            if let Some(mut stderr) = child.stderr.take() {
+                let _ = stderr.read_to_string(&mut text);
+            }
+            let text = text.trim();
+            return Err(AppError::new(
+                IO,
+                if text.is_empty() { failed } else { text },
+            ));
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+/// 시스템 `curl`로 받는다(https만, 리다이렉트 따라감, 60초 시한). `cancel`이 서면 curl을 죽이고 그만둔다.
+pub fn curl_fetch(dest: &Path, cancel: &AtomicBool) -> AppResult<()> {
+    let mut command = std::process::Command::new("/usr/bin/curl");
+    command
         .args([
             "--fail",
             "--silent",
@@ -156,26 +195,27 @@ pub fn curl_fetch(dest: &Path) -> AppResult<()> {
             "--output",
         ])
         .arg(dest)
-        .arg(DOWNLOAD_URL)
-        .output()?;
-    if out.status.success() {
-        return Ok(());
+        .arg(DOWNLOAD_URL);
+    run_cancellable(command, cancel, "scrcpy 서버를 내려받지 못했다")
+}
+
+/// 이 값이 버려지면(호출한 쪽이 취소되면) 받기 도중의 curl이 죽는다.
+struct CancelOnDrop(Arc<AtomicBool>);
+
+impl Drop for CancelOnDrop {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::SeqCst);
     }
-    let text = String::from_utf8_lossy(&out.stderr).trim().to_string();
-    Err(AppError::new(
-        IO,
-        if text.is_empty() {
-            "scrcpy 서버를 내려받지 못했다".to_string()
-        } else {
-            text
-        },
-    ))
 }
 
 pub async fn ensure_jar(data_dir: PathBuf) -> AppResult<PathBuf> {
-    tokio::task::spawn_blocking(move || ensure_jar_with(&data_dir, SERVER_SHA256, curl_fetch))
-        .await
-        .map_err(|e| AppError::new(IO, e.to_string()))?
+    let cancel = Arc::new(AtomicBool::new(false));
+    let _on_drop = CancelOnDrop(cancel.clone());
+    tokio::task::spawn_blocking(move || {
+        ensure_jar_with(&data_dir, SERVER_SHA256, |dest| curl_fetch(dest, &cancel))
+    })
+    .await
+    .map_err(|e| AppError::new(IO, e.to_string()))?
 }
 
 /// 서버 실행 인자(`adb shell` 뒤). 화면만 받으므로 `control=false`, 음성도 받지 않는다.
@@ -493,5 +533,31 @@ mod tests {
         std::fs::write(dir.path().join("target.jar"), b"good").unwrap();
         std::os::unix::fs::symlink(dir.path().join("target.jar"), &link).unwrap();
         assert!(push_copy(&link, &good).is_err());
+    }
+
+    // 잡는 결함: 서버 파일을 받는 중에 탭을 닫아도 curl이 끝까지 돌아 시간·대역폭을 쓰고 임시 파일이 남는다.
+    #[test]
+    fn cancelling_a_download_kills_the_child_promptly_and_leaves_no_temp_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let cancel = Arc::new(AtomicBool::new(false));
+        let flag = cancel.clone();
+        let stopper = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(300));
+            flag.store(true, Ordering::SeqCst);
+        });
+        let started = std::time::Instant::now();
+        let err = ensure_jar_with(dir.path(), &sha256_hex(b"jar"), |_dest| {
+            let mut command = std::process::Command::new("/bin/sleep");
+            command.arg("30");
+            run_cancellable(command, &cancel, "failed")
+        })
+        .unwrap_err();
+        stopper.join().unwrap();
+        assert_eq!(err.kind, super::super::stream::CANCELLED);
+        assert!(started.elapsed() < Duration::from_secs(5));
+        let leftovers = std::fs::read_dir(jar_path(dir.path()).parent().unwrap())
+            .unwrap()
+            .count();
+        assert_eq!(leftovers, 0);
     }
 }

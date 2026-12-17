@@ -18,23 +18,24 @@ beforeEach(() => m.call.mockReset());
 describe('startStream', () => {
   // 잡는 결함: 시작 명령이 아직 끝나지 않았는데 멈춤을 먼저 보내 백엔드에서 멈춤 → 시작 순서가 되고, 닫힌 탭의 스트림이 남는다.
   it('sends the stop only after the start in flight has finished', async () => {
-    let finishStart!: () => void;
+    let finishStart!: (id: number) => void;
     m.call.mockImplementation((command: string) =>
-      command === 'mobile_stream_start' ? new Promise<void>((resolve) => (finishStart = resolve)) : Promise.resolve(),
+      command === 'mobile_stream_start' ? new Promise<number>((resolve) => (finishStart = resolve)) : Promise.resolve(),
     );
     const handle = startStream('tab', ref, () => undefined, () => undefined);
     await tick();
     handle.stop();
     await tick();
     expect(commands()).toEqual(['mobile_stream_start']);
-    finishStart();
+    finishStart(1);
     await tick();
     expect(commands()).toEqual(['mobile_stream_start', 'mobile_stream_stop']);
   });
 
-  // 잡는 결함: 같은 탭의 시작·멈춤에 같은 순번이 안 실려, 백엔드가 늦게 온 옛 시작을 새 스트림과 구별하지 못한다.
-  it('numbers every stream per call and stops exactly that number', async () => {
-    m.call.mockResolvedValue(undefined);
+  // 잡는 결함: 멈춤이 백엔드가 발급한 스트림 번호가 아닌 웹뷰 쪽 번호로 가서, 웹뷰를 다시 불러온 뒤 번호가 겹쳐 엉뚱한 스트림을 멈추거나 못 멈춘다.
+  it('stops each stream by the number the backend issued for its start', async () => {
+    let issued = 100;
+    m.call.mockImplementation((command: string) => Promise.resolve(command === 'mobile_stream_start' ? ++issued : undefined));
     const first = startStream('tab', ref, () => undefined, () => undefined);
     await tick();
     first.stop();
@@ -42,15 +43,23 @@ describe('startStream', () => {
     await tick();
     second.stop();
     await tick();
-    const calls = m.call.mock.calls.map((c) => [c[0], (c[1] as { seq: number }).seq]);
-    const [, seq1] = calls[0];
-    const [, seq2] = calls[2];
-    expect(seq2).toBeGreaterThan(seq1 as number);
-    expect(calls).toEqual([
-      ['mobile_stream_start', seq1],
-      ['mobile_stream_stop', seq1],
-      ['mobile_stream_start', seq2],
-      ['mobile_stream_stop', seq2],
+    expect(m.call.mock.calls.map((c) => [c[0], (c[1] as { id?: number }).id])).toEqual([
+      ['mobile_stream_start', undefined],
+      ['mobile_stream_stop', 101],
+      ['mobile_stream_start', undefined],
+      ['mobile_stream_stop', 102],
     ]);
+  });
+
+  // 잡는 결함: 시작이 실패해 번호를 못 받았는데 멈춤을 보내 백엔드가 엉뚱한 번호를 받는다.
+  it('sends no stop for a start that failed', async () => {
+    m.call.mockImplementation((command: string) => (command === 'mobile_stream_start' ? Promise.reject(new Error('x')) : Promise.resolve()));
+    const onFail = vi.fn();
+    const handle = startStream('tab', ref, () => undefined, onFail);
+    await tick();
+    handle.stop();
+    await tick();
+    expect(onFail).toHaveBeenCalledTimes(1);
+    expect(commands()).toEqual(['mobile_stream_start']);
   });
 });

@@ -1,7 +1,10 @@
 //! 도는 화면 스트림의 표(탭마다 하나)와 그 작업들의 끝 기다리기.
 //!
-//! 웹뷰가 보내는 `시작`·`멈춤`은 서로 다른 명령이라 백엔드에 닿는 순서가 뒤집힐 수 있다. 그래서 스트림마다 웹뷰가 매긴 순번(`seq`, 탭 안에서
-//! 늘어난다)을 받아, 이미 멈춘 순번의 늦게 온 시작이나 더 새 스트림이 돌고 있을 때의 옛 시작은 버린다. 그렇지 않으면 탭이 없는데 스트림이 남는다.
+//! 스트림 번호는 백엔드가 매겨 `mobile_stream_start`가 돌려준다. 웹뷰는 그 번호로만 자기 스트림을 멈춘다(`mobile_stream_stop`). 웹뷰가 다시
+//! 로드돼 앞 문서의 기억이 사라져도 새 시작은 늘 받아들여지고, 같은 탭의 앞 스트림은 멈춘다(앞 문서의 채널은 이미 죽어 있다).
+//!
+//! 멈춘 스트림도 서버·adb 포트 연결을 치우는 데 시간이 걸린다. 같은 탭이나 같은 기기의 새 시작은 그 정리가 끝난 뒤에 시작해야 한다
+//! (`Admission::wait_for`). 정리가 끝나면 스트림 작업이 `DoneGuard`를 버려 알린다.
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
@@ -11,78 +14,118 @@ use std::time::Duration;
 use tokio::sync::{Notify, watch};
 
 struct Running {
-    generation: u64,
-    seq: u64,
+    id: u64,
+    device: String,
     stop: watch::Sender<bool>,
+    finished: watch::Receiver<bool>,
+}
+
+/// 멈추라는 신호를 받았지만 아직 정리 중인 스트림.
+struct Winding {
+    tab: String,
+    device: String,
+    finished: watch::Receiver<bool>,
 }
 
 #[derive(Default)]
 struct Table {
     running: HashMap<String, Running>,
-    /// 탭마다 멈춘 순번의 최댓값. 이 이하의 시작은 늦게 온 것이다.
-    stopped_up_to: HashMap<String, u64>,
+    winding: Vec<Winding>,
+}
+
+impl Table {
+    fn wind_down(&mut self, tab: &str, running: Running) {
+        let _ = running.stop.send(true);
+        self.winding.push(Winding {
+            tab: tab.to_string(),
+            device: running.device,
+            finished: running.finished,
+        });
+    }
 }
 
 #[derive(Default)]
 pub struct Streams {
     table: Mutex<Table>,
-    generation: AtomicU64,
+    next_id: AtomicU64,
+}
+
+/// 스트림 작업이 끝나면(정리까지) 버려져 '끝남'을 알린다. 작업이 패닉해도 알린다.
+pub struct DoneGuard(watch::Sender<bool>);
+
+impl Drop for DoneGuard {
+    fn drop(&mut self) {
+        let _ = self.0.send(true);
+    }
+}
+
+/// 받아들인 시작.
+pub struct Admission {
+    /// 백엔드가 매긴 스트림 번호. 웹뷰가 멈출 때 쓴다.
+    pub id: u64,
+    pub stop: watch::Receiver<bool>,
+    pub done: DoneGuard,
+    /// 시작하기 전에 끝나길 기다릴 앞 스트림들의 정리(같은 탭이나 같은 기기).
+    pub wait_for: Vec<watch::Receiver<bool>>,
 }
 
 impl Streams {
-    /// 시작을 받아들인다. 받아들이면 세대 번호와 멈춤 신호를 돌려준다(같은 탭의 앞 스트림은 멈춘다). 이미 멈춘 순번이거나 더 새
-    /// 스트림이 돌고 있으면 `None`이다.
-    pub fn admit(&self, tab: &str, seq: u64) -> Option<(u64, watch::Receiver<bool>)> {
+    /// 시작을 받아들인다. 같은 탭의 앞 스트림은 멈춘다. `device`는 기기 식별 글이다(같은 기기의 정리도 기다리게 한다).
+    pub fn admit(&self, tab: &str, device: &str) -> Admission {
         let mut table = self.table.lock().unwrap();
-        if table.stopped_up_to.get(tab).is_some_and(|&s| seq <= s) {
-            return None;
-        }
-        if table.running.get(tab).is_some_and(|r| r.seq >= seq) {
-            return None;
-        }
         if let Some(old) = table.running.remove(tab) {
-            let _ = old.stop.send(true);
+            table.wind_down(tab, old);
         }
-        let generation = self.generation.fetch_add(1, Ordering::SeqCst) + 1;
-        let (stop, rx) = watch::channel(false);
+        table.winding.retain(|w| !*w.finished.borrow());
+        let wait_for = table
+            .winding
+            .iter()
+            .filter(|w| w.tab == tab || w.device == device)
+            .map(|w| w.finished.clone())
+            .collect();
+        let id = self.next_id.fetch_add(1, Ordering::SeqCst) + 1;
+        let (stop_tx, stop) = watch::channel(false);
+        let (done_tx, finished) = watch::channel(false);
         table.running.insert(
             tab.to_string(),
             Running {
-                generation,
-                seq,
-                stop,
+                id,
+                device: device.to_string(),
+                stop: stop_tx,
+                finished,
             },
         );
-        Some((generation, rx))
+        Admission {
+            id,
+            stop,
+            done: DoneGuard(done_tx),
+            wait_for,
+        }
     }
 
-    /// `seq`까지의 스트림을 멈춘다. 그 순번 이하의 시작이 나중에 닿으면 버린다.
-    pub fn stop(&self, tab: &str, seq: u64) {
+    /// 번호가 `id`인 스트림을 멈춘다. 그 탭에서 이미 다른 스트림으로 바뀌었으면 아무것도 하지 않는다.
+    pub fn stop(&self, tab: &str, id: u64) {
         let mut table = self.table.lock().unwrap();
-        let floor = table.stopped_up_to.entry(tab.to_string()).or_insert(0);
-        *floor = (*floor).max(seq);
-        if table.running.get(tab).is_some_and(|r| r.seq <= seq)
+        if table.running.get(tab).is_some_and(|r| r.id == id)
             && let Some(running) = table.running.remove(tab)
         {
-            let _ = running.stop.send(true);
+            table.wind_down(tab, running);
         }
     }
 
     /// 끝난 스트림을 표에서 뺀다(그사이 같은 탭에 새 스트림이 들어왔으면 그대로 둔다).
-    pub fn forget(&self, tab: &str, generation: u64) {
+    pub fn forget(&self, tab: &str, id: u64) {
         let mut table = self.table.lock().unwrap();
-        if table
-            .running
-            .get(tab)
-            .is_some_and(|r| r.generation == generation)
-        {
+        if table.running.get(tab).is_some_and(|r| r.id == id) {
             table.running.remove(tab);
         }
     }
 
     pub fn stop_all(&self) {
-        for (_, running) in self.table.lock().unwrap().running.drain() {
-            let _ = running.stop.send(true);
+        let mut table = self.table.lock().unwrap();
+        let all: Vec<(String, Running)> = table.running.drain().collect();
+        for (tab, running) in all {
+            table.wind_down(&tab, running);
         }
     }
 }
@@ -130,29 +173,56 @@ impl Drop for TaskGuard {
 mod tests {
     use super::*;
 
-    // 잡는 결함: 탭을 닫아 보낸 멈춤이 시작보다 먼저 닿은 뒤 늦게 온 시작이 스트림을 띄워, 탭이 없는데 스트림이 남는다.
+    // 잡는 결함: 웹뷰를 다시 불러온 뒤(앞 문서의 기억이 사라짐) 같은 탭의 새 시작이 앞 문서가 남긴 스트림이나 멈춘 기록 때문에 조용히 버려진다.
     #[test]
-    fn a_start_that_arrives_after_its_own_stop_is_dropped() {
+    fn a_reloaded_webview_can_always_start_its_tab_again() {
         let streams = Streams::default();
-        streams.stop("tab", 5);
-        assert!(streams.admit("tab", 5).is_none());
-        assert!(streams.admit("tab", 4).is_none());
-        assert!(streams.admit("tab", 6).is_some());
+        let first = streams.admit("tab", "ios|U1");
+        streams.stop("tab", first.id);
+        let second = streams.admit("tab", "ios|U1");
+        // 다시 불러온 문서는 앞 스트림을 멈추지 못했다(채널이 죽었을 뿐 표에는 남아 있다). 새 시작이 그것을 밀어낸다.
+        let third = streams.admit("tab", "ios|U1");
+        assert!(
+            *second.stop.borrow(),
+            "새 시작이 남은 앞 스트림을 멈추지 않았다"
+        );
+        assert!(!*third.stop.borrow());
+        assert!(third.id > second.id && second.id > first.id);
     }
 
-    // 잡는 결함: 같은 탭에서 더 새 스트림이 이미 돌고 있는데 늦게 온 옛 시작이 그것을 밀어내거나, 새 시작이 옛 스트림을 안 멈춘다. 옛 스트림의
-    // 끝 정리가 새 스트림을 표에서 지워 멈출 수 없게 되는 것도 막는다.
+    // 잡는 결함: 옛 스트림의 번호로 늦게 온 멈춤이 같은 탭의 새 스트림까지 멈추거나, 옛 스트림의 끝 정리가 새 스트림을 표에서 지운다.
     #[test]
-    fn newer_start_replaces_older_and_older_cannot_replace_newer() {
+    fn a_stale_stop_or_forget_leaves_the_newer_stream_alone() {
         let streams = Streams::default();
-        let (g7, old_rx) = streams.admit("tab", 7).unwrap();
-        assert!(streams.admit("tab", 6).is_none());
-        let (_g8, _rx) = streams.admit("tab", 8).unwrap();
-        assert!(*old_rx.borrow(), "새 시작이 옛 스트림을 멈추지 않았다");
-        streams.forget("tab", g7);
-        // 옛 스트림의 정리가 새 스트림을 지우지 않았으므로 멈춤이 새 스트림에 닿는다.
-        streams.stop("tab", 8);
-        assert!(streams.admit("tab", 8).is_none());
+        let old = streams.admit("tab", "ios|U1");
+        let new = streams.admit("tab", "ios|U1");
+        streams.stop("tab", old.id);
+        streams.forget("tab", old.id);
+        assert!(!*new.stop.borrow());
+        streams.stop("tab", new.id);
+        assert!(*new.stop.borrow());
+    }
+
+    // 잡는 결함: 멈춘 스트림이 서버·포트 연결을 치우는 중인데 같은 탭(또는 같은 기기)의 새 시작이 겹쳐 시작한다. 다른 탭·다른 기기는 기다리지 않는다.
+    #[test]
+    fn a_new_start_waits_for_the_cleanup_of_the_same_tab_or_device_only() {
+        let streams = Streams::default();
+        let a = streams.admit("tab1", "android|Pixel_8");
+        let other = streams.admit("tab2", "ios|U1");
+        streams.stop("tab1", a.id);
+        streams.stop("tab2", other.id);
+        let same_tab = streams.admit("tab1", "android|Pixel_9");
+        assert_eq!(same_tab.wait_for.len(), 1);
+        let same_device = streams.admit("tab3", "android|Pixel_8");
+        assert_eq!(same_device.wait_for.len(), 1);
+        assert!(!*same_device.wait_for[0].borrow());
+        drop(a.done);
+        assert!(
+            *same_device.wait_for[0].borrow(),
+            "정리가 끝났다는 알림이 안 갔다"
+        );
+        // 끝난 정리는 다음 시작이 기다리지 않는다.
+        assert!(streams.admit("tab4", "android|Pixel_8").wait_for.is_empty());
     }
 
     // 잡는 결함: 앱이 끝날 때 스트림 작업의 정리(포트 제거·서버 종료)를 기다리지 않아 adb 포트 연결이 남는다.
