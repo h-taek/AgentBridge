@@ -21,6 +21,7 @@ export type BrowserEvent =
   | { type: 'load'; id: string; phase: 'started' | 'finished'; url: string }
   | { type: 'title'; id: string; title: string }
   | { type: 'pick'; id: string; msg: unknown }
+  | { type: 'pickTooLarge'; id: string }
   | { type: 'dead'; id: string };
 
 const listeners = new Set<(e: BrowserEvent) => void>();

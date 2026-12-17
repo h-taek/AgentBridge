@@ -1,3 +1,5 @@
+import { VIEWER_TEXT_MAX } from '../payload/index';
+
 // 서빙되는 페이지 안에서 도는 유일한 우리 코드다. 페이지는 신뢰 대상이 아니므로 이 스크립트는
 // 사용자가 치는 글을 보지 않는다 — 좌표와 요소 정보만 밖으로 보낸다(spec 3.4).
 (() => {
@@ -33,7 +35,10 @@
   // 최상위 창: 이동 시도는 문서를 다 읽은 뒤에만 한다(읽는 도중에 하면 페이지 읽기가 멈춘다, research 13 5절). 연달아 시도하면
   // 앞 것이 묻힐 수 있어 30ms 간격으로 하나씩 보내고, 아직 안 보낸 rect는 최신 것 하나만 남긴다.
   type Out = { ab: string };
-  const outbox: Out[] = [];
+  const outbox: Record<string, unknown>[] = [];
+  // 앱이 모드를 켤 때(`eval`로만) 알려 주는 일회용 열쇠. 최상위 창 메시지마다 싣는다. 앱은 열쇠가 맞고 보이는 탭의 짚기 모드일 때만 받는다
+  // (원격 페이지·그 안 프레임이 `abpick:` 이동으로 요소 선택을 위조하지 못하게). 페이지는 이 클로저 안의 값을 읽지 못한다.
+  let nonce = '';
   let outTimer = 0;
   let loading = false;
   const drain = () => {
@@ -58,7 +63,7 @@
       const at = outbox.findIndex((m) => m.ab === 'rect');
       if (at >= 0) outbox.splice(at, 1);
     }
-    outbox.push(msg);
+    outbox.push({ ...msg, nonce });
     if (!outTimer && !loading) drain();
   };
   const send = (msg: Out & Record<string, unknown>) => (topLevel ? sendTop(msg) : parent.postMessage(msg, origin));
@@ -124,14 +129,16 @@
       lineIsAncestor: stamped !== el,
       selector: selectorOf(el),
       tag: tagOf(el),
-      text: (el.textContent ?? '').trim(),
+      // 앱은 선택 메시지를 64KiB까지만 받는다. 보낼 글은 어차피 VIEWER_TEXT_MAX자에서 자르므로(payload) 그보다 하나 더 남겨 자른 것을 알 수 있게 한다.
+      text: (el.textContent ?? '').trim().slice(0, VIEWER_TEXT_MAX + 1),
     };
   };
 
-  const onHost = (d: { ab?: string; mode?: string; y?: number } | null | undefined) => {
+  const onHost = (d: { ab?: string; mode?: string; y?: number; nonce?: unknown } | null | undefined) => {
     if (d?.ab === 'mode') {
       if (d.mode !== 'agent' && d.mode !== 'read') return;
       agent = d.mode === 'agent';
+      nonce = agent && typeof d.nonce === 'string' ? d.nonce : '';
       if (!agent) {
         if (box) box.style.display = 'none';
         picked = null;
@@ -210,6 +217,45 @@
     },
     true,
   );
+
+  // 외부 출처로의 이동 막기(spec/02 5.4절). 링크·양식이 다른 출처의 http(s) 주소로 가려 하면 막고 앱에 알린다. 개발 실행의 앱 문서에는 CSP의
+  // frame-src가 붙지 않고 묶음의 frame-src는 로컬 포트 전체를 허용하므로, 이 서버 밖으로 가는 길은 페이지 안에서도 막는다.
+  if (!topLevel) {
+    const leaves = (href: string): boolean => {
+      try {
+        const u = new URL(href, location.href);
+        return /^https?:$/.test(u.protocol) && u.origin !== location.origin;
+      } catch {
+        return false;
+      }
+    };
+    addEventListener(
+      'click',
+      (e) => {
+        // 에이전트 모드의 클릭은 위의 짚기 처리기가 맡는다. 거기서 Shift로 다시 보낸 클릭(passing)은 일반 클릭이라 여기서 막는다.
+        if (agent && !passing) return;
+        const a = (e.target as Element | null)?.closest?.('a[href], area[href]') as HTMLAnchorElement | null;
+        if (a && leaves(a.href)) {
+          e.preventDefault();
+          e.stopImmediatePropagation();
+          send({ ab: 'blocked', url: a.href });
+        }
+      },
+      true,
+    );
+    addEventListener(
+      'submit',
+      (e) => {
+        const form = e.target as HTMLFormElement | null;
+        if (form && leaves(form.action)) {
+          e.preventDefault();
+          e.stopImmediatePropagation();
+          send({ ab: 'blocked', url: form.action });
+        }
+      },
+      true,
+    );
+  }
 
   addEventListener(
     'keydown',

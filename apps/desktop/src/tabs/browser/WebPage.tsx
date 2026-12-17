@@ -6,7 +6,7 @@
 import { createEffect, createMemo, createSignal, on, onCleanup, onMount, Show, untrack } from 'solid-js';
 import { buildPagePrompt } from '@agentbridge/ui/payload';
 import { t } from '../../i18n';
-import { overlayOpen } from '../../overlays';
+import { overlayOpen, toast } from '../../overlays';
 import { state } from '../../state/store';
 import { AddressBar } from './AddressBar';
 import * as api from './api';
@@ -134,13 +134,20 @@ export function WebPage(props: {
           const gate = { agent: picker.agent(), ready: opened() && !dead() };
           if (m?.ab === 'pick') {
             const got = acceptPick(gate, m);
-            if (got) picker.pick({ ...got, nav: 0 });
+            if (got) {
+              picker.pick({ ...got, nav: 0 });
+              // 백엔드는 요소를 하나 받으면 짚기 모드를 끈다. 화면의 과녁도 같이 끈다(패널은 남는다).
+              picker.disarm();
+            }
           } else if (m?.ab === 'rect') {
             const rect = acceptRect(gate, m);
             if (rect) picker.moveRect(rect);
           } else if (m?.ab === 'escape') picker.escape();
           break;
         }
+        case 'pickTooLarge':
+          void toast({ kind: 'warn', message: t('browser.pickTooLarge') });
+          break;
       }
     });
     // 보이는 동안 탭 자리의 사각형을 따라가고(분할·패널 폭 변화), 주소 칸을 맞춘다(페이지 안 이동은 로드 이벤트가 없다).

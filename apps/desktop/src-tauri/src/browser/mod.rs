@@ -17,7 +17,7 @@
 mod native;
 mod policy;
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 
 use serde_json::{Value, json};
@@ -42,12 +42,41 @@ pub fn allows(_label: &str, _command: &str) -> bool {
 #[derive(Default)]
 struct Inner {
     sink: Mutex<Option<Channel<Value>>>,
-    /// 짚기 모드인 탭 웹뷰의 라벨.
-    picking: Mutex<HashSet<String>>,
+    /// 짚기 모드인 탭 웹뷰의 라벨 → 그 모드를 켠 때 만든 일회용 열쇠. 짚기 스크립트가 메시지마다 싣고 오며, 모드를 켤 때 앱이
+    /// `eval`로만 알려 주므로 페이지(그 안 프레임 포함)는 모른다. 짚은 요소를 하나 받으면 지운다.
+    armed: Mutex<HashMap<String, String>>,
+    /// 지금 보이는 탭 웹뷰의 라벨. 숨은 탭은 짚은 요소를 받지 않는다.
+    visible: Mutex<HashSet<String>>,
+}
+
+/// 짚기 메시지 하나에 대한 판정.
+#[derive(Debug, PartialEq)]
+enum Accept {
+    Drop,
+    /// 메인으로 넘긴다.
+    Forward,
+    /// 요소를 하나 받았다. 메인으로 넘기고 짚기 모드를 끈다(과녁 한 번에 하나).
+    Disarm,
 }
 
 #[derive(Clone, Default)]
 pub struct Browser(Arc<Inner>);
+
+/// 모드를 켤 때마다 새로 만드는 열쇠. 128비트이고, 값은 OS 난수로 시드된 `RandomState`가 시각을 섞어 만든다.
+fn new_nonce() -> String {
+    use std::hash::{BuildHasher, Hasher};
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or_default();
+    (0..2)
+        .map(|i| {
+            let mut hasher = std::collections::hash_map::RandomState::new().build_hasher();
+            hasher.write_u128(now ^ (i as u128));
+            format!("{:016x}", hasher.finish())
+        })
+        .collect()
+}
 
 impl Browser {
     fn emit(&self, message: Value) {
@@ -56,36 +85,87 @@ impl Browser {
         }
     }
 
-    fn set_picking(&self, label: &str, on: bool) {
-        let mut set = self.0.picking.lock().unwrap();
-        if on {
+    /// 짚기 모드를 켠다. 새 열쇠를 돌려준다(앞 열쇠는 못 쓰게 된다).
+    fn arm(&self, label: &str) -> String {
+        let nonce = new_nonce();
+        self.0
+            .armed
+            .lock()
+            .unwrap()
+            .insert(label.to_string(), nonce.clone());
+        nonce
+    }
+
+    fn disarm(&self, label: &str) {
+        self.0.armed.lock().unwrap().remove(label);
+    }
+
+    fn nonce_of(&self, label: &str) -> Option<String> {
+        self.0.armed.lock().unwrap().get(label).cloned()
+    }
+
+    fn set_visible(&self, label: &str, visible: bool) {
+        let mut set = self.0.visible.lock().unwrap();
+        if visible {
             set.insert(label.to_string());
         } else {
             set.remove(label);
         }
     }
 
-    fn is_picking(&self, label: &str) -> bool {
-        self.0.picking.lock().unwrap().contains(label)
+    fn is_visible(&self, label: &str) -> bool {
+        self.0.visible.lock().unwrap().contains(label)
     }
 
-    /// 짚은 요소를 메인으로 넘긴다. 그 탭이 짚기 모드일 때만 받는다.
-    fn pick(&self, label: &str, msg: Value) {
-        if !self.is_picking(label) {
-            return;
+    /// 짚기 스크립트가 탐색 가로채기로 보낸 메시지를 판정한다. 원격 페이지가 위조할 수 있는 길이라(가로채기 요청이 어느 프레임에서
+    /// 왔는지 알 수 없다) 세 가지를 모두 요구한다: 그 탭이 짚기 모드이고, 보이고, 모드를 켤 때 알려 준 열쇠를 싣고 있다.
+    /// 요소(`pick`)는 모드를 한 번 켠 동안 하나만 받는다.
+    fn accept(&self, label: &str, msg: &Value) -> Accept {
+        let Some(nonce) = self.nonce_of(label) else {
+            return Accept::Drop;
+        };
+        if !self.is_visible(label) || msg.get("nonce").and_then(Value::as_str) != Some(&nonce) {
+            return Accept::Drop;
         }
-        if let Some(id) = id_of(label) {
-            self.emit(json!({ "type": "pick", "id": id, "msg": msg }));
+        match msg.get("ab").and_then(Value::as_str) {
+            Some("pick") => {
+                self.disarm(label);
+                Accept::Disarm
+            }
+            Some("rect" | "escape") => Accept::Forward,
+            _ => Accept::Drop,
+        }
+    }
+
+    /// 짚은 요소를 메인으로 넘긴다. 열쇠는 떼고 보낸다.
+    fn pick(&self, label: &str, msg: Value) -> Accept {
+        let verdict = self.accept(label, &msg);
+        if verdict != Accept::Drop
+            && let (Some(id), Value::Object(mut map)) = (id_of(label), msg)
+        {
+            map.remove("nonce");
+            self.emit(json!({ "type": "pick", "id": id, "msg": Value::Object(map) }));
+        }
+        verdict
+    }
+
+    /// 64KiB를 넘는 선택 메시지가 왔다. 짚기 모드이고 보이는 탭이면 화면에 알린다.
+    fn too_large(&self, label: &str) {
+        if self.nonce_of(label).is_some()
+            && self.is_visible(label)
+            && let Some(id) = id_of(label)
+        {
+            self.emit(json!({ "type": "pickTooLarge", "id": id }));
         }
     }
 }
 
-const MODE_AGENT: &str = "window.__abHost&&window.__abHost({ab:'mode',mode:'agent'})";
+/// 짚기 모드를 켜는 스크립트. 열쇠는 이 글 안에만 있어 페이지가 읽을 수 없다.
+fn mode_agent_script(nonce: &str) -> String {
+    format!("window.__abHost&&window.__abHost({{ab:'mode',mode:'agent',nonce:'{nonce}'}})")
+}
+
 const MODE_READ: &str = "window.__abHost&&window.__abHost({ab:'mode',mode:'read'})";
-
-fn mode_script(on: bool) -> &'static str {
-    if on { MODE_AGENT } else { MODE_READ }
-}
 
 fn webview_of<R: Runtime>(app: &AppHandle<R>, id: &str) -> AppResult<Webview<R>> {
     let label = label_of(id)?;
@@ -106,7 +186,8 @@ fn browser_subscribe<R: Runtime>(
     channel: Channel<Value>,
 ) {
     *browser.0.sink.lock().unwrap() = Some(channel);
-    browser.0.picking.lock().unwrap().clear();
+    browser.0.armed.lock().unwrap().clear();
+    browser.0.visible.lock().unwrap().clear();
     for (label, webview) in app.webviews() {
         if id_of(&label).is_some() {
             let _ = webview.close();
@@ -141,6 +222,7 @@ async fn browser_open<R: Runtime>(
 
     let nav_browser = browser.inner().clone();
     let nav_label = label.clone();
+    let nav_app = app.clone();
     let load_browser = browser.inner().clone();
     let title_browser = browser.inner().clone();
     let window_app = app.clone();
@@ -151,7 +233,16 @@ async fn browser_open<R: Runtime>(
         .on_navigation(move |target| match judge(target) {
             Navigation::Allow => true,
             Navigation::Pick(msg) => {
-                nav_browser.pick(&nav_label, msg);
+                // 요소를 하나 받으면 페이지의 짚기 스크립트도 읽기 모드로 돌린다.
+                if nav_browser.pick(&nav_label, msg) == Accept::Disarm
+                    && let Some(webview) = nav_app.get_webview(&nav_label)
+                {
+                    let _ = webview.eval(MODE_READ);
+                }
+                false
+            }
+            Navigation::PickTooLarge => {
+                nav_browser.too_large(&nav_label);
                 false
             }
             Navigation::Deny => false,
@@ -176,9 +267,10 @@ async fn browser_open<R: Runtime>(
                 json!({ "type": "load", "id": id, "phase": phase, "url": payload.url().as_str() }),
             );
             // 다시 불러온 문서의 짚기 스크립트는 읽기 모드로 시작한다. 짚기 모드면 다시 켠다.
-            if matches!(payload.event(), PageLoadEvent::Finished) && load_browser.is_picking(&label)
+            if matches!(payload.event(), PageLoadEvent::Finished)
+                && let Some(nonce) = load_browser.nonce_of(&label)
             {
-                let _ = webview.eval(MODE_AGENT);
+                let _ = webview.eval(mode_agent_script(&nonce));
             }
         })
         .on_document_title_changed(move |webview, title| {
@@ -202,6 +294,7 @@ async fn browser_open<R: Runtime>(
     if !visible {
         webview.hide().map_err(tauri_error)?;
     }
+    browser.set_visible(&label, visible);
     Ok(())
 }
 
@@ -218,14 +311,27 @@ fn browser_set_bounds<R: Runtime>(app: AppHandle<R>, id: String, bounds: Bounds)
 }
 
 #[tauri::command]
-fn browser_set_visible<R: Runtime>(app: AppHandle<R>, id: String, visible: bool) -> AppResult<()> {
+fn browser_set_visible<R: Runtime>(
+    app: AppHandle<R>,
+    browser: State<'_, Browser>,
+    id: String,
+    visible: bool,
+) -> AppResult<()> {
     let webview = webview_of(&app, &id)?;
+    // 숨기는 쪽을 먼저 적는다: 숨긴 뒤 도착하는 메시지는 받지 않는다.
+    if !visible {
+        browser.set_visible(webview.label(), false);
+    }
     if visible {
         webview.show()
     } else {
         webview.hide()
     }
-    .map_err(tauri_error)
+    .map_err(tauri_error)?;
+    if visible {
+        browser.set_visible(webview.label(), true);
+    }
+    Ok(())
 }
 
 #[tauri::command]
@@ -247,7 +353,8 @@ fn browser_history<R: Runtime>(app: AppHandle<R>, id: String, dir: i32) -> AppRe
         .map_err(tauri_error)
 }
 
-/// 짚기 모드를 켜고 끈다. 켠 동안에만 `abpick:` 탐색을 받는다.
+/// 짚기 모드를 켜고 끈다. 켜면 새 열쇠를 만들어 페이지의 짚기 스크립트에만 알린다. 켠 동안 보이는 탭에서만 `abpick:` 탐색을 받고,
+/// 요소를 하나 받으면 모드가 꺼진다.
 #[tauri::command]
 fn browser_set_pick<R: Runtime>(
     app: AppHandle<R>,
@@ -256,8 +363,13 @@ fn browser_set_pick<R: Runtime>(
     on: bool,
 ) -> AppResult<()> {
     let webview = webview_of(&app, &id)?;
-    browser.set_picking(webview.label(), on);
-    webview.eval(mode_script(on)).map_err(tauri_error)
+    let script = if on {
+        mode_agent_script(&browser.arm(webview.label()))
+    } else {
+        browser.disarm(webview.label());
+        MODE_READ.to_string()
+    };
+    webview.eval(script).map_err(tauri_error)
 }
 
 #[tauri::command]
@@ -292,7 +404,8 @@ fn browser_close<R: Runtime>(
     id: String,
 ) -> AppResult<()> {
     let label = label_of(&id)?;
-    browser.set_picking(&label, false);
+    browser.disarm(&label);
+    browser.set_visible(&label, false);
     match app.get_webview(&label) {
         Some(webview) => webview.close().map_err(tauri_error),
         None => Ok(()),
@@ -448,9 +561,7 @@ mod tests {
         );
     }
 
-    // 잡는 결함: 짚기 모드가 아닌 탭에서도 페이지가 보낸 요소 정보를 메인에 넘긴다(읽기 모드에서는 받지 않는다, spec/02 5.2절).
-    #[test]
-    fn pick_messages_pass_only_while_the_tab_is_picking() {
+    fn with_sink() -> (Browser, std::sync::mpsc::Receiver<Value>) {
         let browser = Browser::default();
         let (tx, rx) = std::sync::mpsc::channel::<Value>();
         let channel = Channel::new(move |body| {
@@ -460,24 +571,95 @@ mod tests {
             Ok(())
         });
         *browser.0.sink.lock().unwrap() = Some(channel);
+        (browser, rx)
+    }
 
-        browser.pick("browser-t1", json!({ "ab": "pick" }));
-        assert!(rx.try_recv().is_err(), "읽기 모드의 요소 정보는 버린다");
+    // 잡는 결함: 원격 페이지(그 안 프레임 포함)가 `abpick:`로 요소 선택을 위조해 메인에 넘긴다. 읽기 모드·숨은 탭·열쇠 없음이나 틀린
+    // 열쇠·두 번째 선택을 모두 버려야 한다(요소를 하나 받으면 모드가 꺼진다). 열쇠는 메인으로 넘기지 않는다.
+    #[test]
+    fn pick_messages_need_armed_visible_key_and_pass_once_per_arming() {
+        let (browser, rx) = with_sink();
+        let label = "browser-t1";
+        let pick = |nonce: Option<&str>| {
+            let mut msg = json!({ "ab": "pick", "el": { "text": "x" } });
+            if let Some(n) = nonce {
+                msg["nonce"] = json!(n);
+            }
+            msg
+        };
 
-        browser.set_picking("browser-t1", true);
-        browser.pick("browser-t2", json!({ "ab": "pick" }));
-        assert!(
-            rx.try_recv().is_err(),
-            "다른 탭의 짚기 모드는 이 탭을 열지 않는다"
+        browser.set_visible(label, true);
+        assert_eq!(
+            browser.pick(label, pick(None)),
+            Accept::Drop,
+            "읽기 모드의 요소 정보는 버린다"
         );
-        browser.pick("browser-t1", json!({ "ab": "pick", "el": {} }));
+
+        let key = browser.arm(label);
+        assert_eq!(browser.pick(label, pick(None)), Accept::Drop, "열쇠 없음");
+        assert_eq!(
+            browser.pick(label, pick(Some("guess"))),
+            Accept::Drop,
+            "틀린 열쇠"
+        );
+        assert_eq!(
+            browser.pick("browser-t2", pick(Some(&key))),
+            Accept::Drop,
+            "다른 탭의 짚기 모드"
+        );
+        browser.set_visible(label, false);
+        assert_eq!(
+            browser.pick(label, pick(Some(&key))),
+            Accept::Drop,
+            "숨은 탭"
+        );
+        assert!(rx.try_recv().is_err());
+
+        browser.set_visible(label, true);
+        assert_eq!(
+            browser.pick(label, json!({ "ab": "mystery", "nonce": key })),
+            Accept::Drop
+        );
+        assert_eq!(
+            browser.pick(label, json!({ "ab": "rect", "rect": {}, "nonce": key })),
+            Accept::Forward
+        );
+        assert_eq!(browser.pick(label, pick(Some(&key))), Accept::Disarm);
+        assert_eq!(
+            browser.pick(label, pick(Some(&key))),
+            Accept::Drop,
+            "한 번 켠 동안 요소는 하나만 받는다"
+        );
+        let got: Vec<Value> = rx.try_iter().collect();
+        assert_eq!(
+            got,
+            vec![
+                json!({ "type": "pick", "id": "t1", "msg": { "ab": "rect", "rect": {} } }),
+                json!({ "type": "pick", "id": "t1", "msg": { "ab": "pick", "el": { "text": "x" } } }),
+            ]
+        );
+
+        // 다시 켜면 새 열쇠다. 앞 열쇠는 못 쓴다.
+        let again = browser.arm(label);
+        assert_ne!(again, key);
+        assert_eq!(browser.pick(label, pick(Some(&key))), Accept::Drop);
+        assert_eq!(browser.pick(label, pick(Some(&again))), Accept::Disarm);
+    }
+
+    // 잡는 결함: 64KiB를 넘는 선택이 말없이 버려져 패널이 안 열린다. 위조(읽기 모드·숨은 탭)에는 알림도 내지 않는다.
+    #[test]
+    fn oversized_pick_is_reported_only_for_an_armed_visible_tab() {
+        let (browser, rx) = with_sink();
+        let label = "browser-t1";
+        browser.too_large(label);
+        browser.arm(label);
+        browser.too_large(label);
+        assert!(rx.try_recv().is_err());
+        browser.set_visible(label, true);
+        browser.too_large(label);
         assert_eq!(
             rx.try_recv().unwrap(),
-            json!({ "type": "pick", "id": "t1", "msg": { "ab": "pick", "el": {} } })
+            json!({ "type": "pickTooLarge", "id": "t1" })
         );
-
-        browser.set_picking("browser-t1", false);
-        browser.pick("browser-t1", json!({ "ab": "pick" }));
-        assert!(rx.try_recv().is_err());
     }
 }

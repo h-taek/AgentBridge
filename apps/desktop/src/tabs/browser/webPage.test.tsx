@@ -13,6 +13,7 @@ const m = vi.hoisted(() => ({
   closeView: vi.fn(),
   state: { sessions: {} as Record<string, unknown[]> },
   setOverlay: null as null | ((v: boolean) => void),
+  toast: vi.fn(),
 }));
 
 vi.mock('./api', () => ({
@@ -46,7 +47,7 @@ vi.mock('./pickerScript', () => ({ loadPickerScript: async () => 'SCRIPT' }));
 vi.mock('../../overlays', () => {
   const [overlayOpen, set] = createSignal(false);
   m.setOverlay = set;
-  return { overlayOpen };
+  return { overlayOpen, toast: m.toast };
 });
 vi.mock('../../core/client', () => ({ request: vi.fn(async () => ({})), on: () => () => undefined, onReady: () => () => undefined }));
 vi.mock('../../state/store', () => ({ state: m.state }));
@@ -87,6 +88,7 @@ beforeEach(() => {
   m.setPick.mockReset().mockResolvedValue(undefined);
   m.open.mockReset().mockResolvedValue(undefined);
   m.closeView.mockReset().mockResolvedValue(undefined);
+  m.toast.mockReset();
   m.state.sessions = { [WS]: [session] };
   m.setOverlay!(false);
   setVisible(true);
@@ -166,5 +168,27 @@ describe('WebPage', () => {
     dispose!();
     dispose = null;
     expect(m.closeView).toHaveBeenCalledWith('t-1');
+  });
+
+  // 잡는 결함: 요소를 하나 받은 뒤에도 과녁이 켜진 채라 같은 모드에서 위조 선택이 계속 들어온다. 한 번 켠 동안 선택은 하나다.
+  it('turns the picking mode off after one element, keeping the panel open', async () => {
+    await mount();
+    host.querySelector<HTMLElement>('[data-probe="browser.top.target"]')!.click();
+    host.querySelector<HTMLElement>('.pk-opt')!.click();
+    m.handler!({ type: 'pick', id: 't-1', msg: { ab: 'pick', el, rect } });
+    expect(m.setPick).toHaveBeenLastCalledWith('t-1', false);
+    expect(host.querySelector<HTMLElement>('[data-probe="browser.panel"]')!.hidden).toBe(false);
+    expect(host.querySelector('[data-probe="browser.top.target"]')!.getAttribute('aria-pressed')).toBe('false');
+
+    // 다시 짚으려면 다시 켠다.
+    host.querySelector<HTMLElement>('[data-probe="browser.top.target"]')!.click();
+    expect(m.setPick).toHaveBeenLastCalledWith('t-1', true);
+  });
+
+  // 잡는 결함: 너무 큰 요소를 짚었는데 말없이 아무 일도 안 일어난다.
+  it('tells the user when the picked element was too large', async () => {
+    await mount();
+    m.handler!({ type: 'pickTooLarge', id: 't-1' });
+    expect(m.toast).toHaveBeenCalledWith(expect.objectContaining({ kind: 'warn' }));
   });
 });

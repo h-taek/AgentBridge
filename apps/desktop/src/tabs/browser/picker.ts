@@ -64,6 +64,13 @@ export function createPicker(o: PickerOptions) {
     if (!on) closePanel();
   }
 
+  /** 짚기 모드만 끈다. 열려 있는 패널은 그대로 둔다(요소를 하나 받으면 과녁은 꺼지고, 다시 짚으려면 다시 켠다). */
+  function disarm(): void {
+    if (!agent()) return;
+    setAgentSignal(false);
+    o.onMode(false);
+  }
+
   function choose(id: string, enter: boolean): void {
     setSessionId(id);
     setPicker('');
@@ -164,6 +171,7 @@ export function createPicker(o: PickerOptions) {
     locked,
     candidates: o.candidates,
     setAgent,
+    disarm,
     choose,
     toggle,
     openDrop,

@@ -77,6 +77,14 @@ export function docRelativePath(cwd: string, file: string): string {
   return isUnder(cwd, file) ? file.slice(cwd.replace(/\/+$/, '').length + 1) : file;
 }
 
+/**
+ * 페이지(짚기 스크립트)가 알려 온 현재 주소가 서버 안 경로로 읽히는가. 뒤로·앞으로가 `서버 출처 + 경로`로 이동하므로 `//`·`\`·제어 문자로
+ * 다른 출처가 되는 글은 받지 않는다.
+ */
+export function isServerPath(url: unknown): url is string {
+  return typeof url === 'string' && url.startsWith('/') && !url.startsWith('//') && !/[\\\u0000-\u001f\u007f]/.test(url);
+}
+
 /** 탭 제목은 지금 페이지의 파일 이름이다(spec/02 5.3절). */
 export function fileTitle(file: string): string {
   const parts = file.replace(/\/+$/, '').split('/');

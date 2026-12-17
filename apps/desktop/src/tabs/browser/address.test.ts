@@ -6,9 +6,10 @@ const classify = (text: string) => classifyAddress(text, roots, '/Users/me');
 
 describe('classifyAddress', () => {
   // 잡는 결함: 워크스페이스 밖 파일(`..`로 빠져나가는 경로 포함)이나 HTML이 아닌 파일이 core 뷰어 서버로 열린다(spec/02 5.4절).
-  it('opens only .html/.htm files inside a workspace root with core viewer', () => {
+  it('opens only .html files inside a workspace root with core viewer', () => {
     expect(classify('/work/repo/docs/a.html')).toEqual({ kind: 'file', path: '/work/repo/docs/a.html', root: '/work/repo' });
-    expect(classify('/work/extra/b.HTM')).toEqual({ kind: 'file', path: '/work/extra/b.HTM', root: '/work/extra' });
+    expect(classify('/work/extra/b.HTML')).toEqual({ kind: 'file', path: '/work/extra/b.HTML', root: '/work/extra' });
+    expect(classify('/work/repo/a.htm')).toEqual({ kind: 'error', reason: 'notHtml' }); // core 뷰어는 .htm에 짚기 스크립트를 넣지 않는다
     expect(classify('file:///work/repo/a.html')).toMatchObject({ kind: 'file', path: '/work/repo/a.html' });
     expect(classify('~/x.html')).toEqual({ kind: 'error', reason: 'outside' }); // 홈이 뿌리 밖
     expect(classify('docs/a.html')).toEqual({ kind: 'file', path: '/work/repo/docs/a.html', root: '/work/repo' });

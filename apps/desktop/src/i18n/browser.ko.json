@@ -34,7 +34,9 @@
   "openFailed": "웹 페이지를 열지 못했다: {0}",
   "err.empty": "주소를 입력해 달라",
   "err.notAddress": "주소를 읽지 못했다. http(s):// 주소나 HTML 파일 경로를 입력해 달라",
-  "err.notHtml": "HTML 파일(.html·.htm)만 열 수 있다",
+  "err.notHtml": "HTML 파일(.html)만 열 수 있다",
+  "pickTooLarge": "선택한 요소가 너무 커서 보낼 수 없다",
+  "blockedExternal": "이 뷰어 밖으로 가는 이동은 막았다: {0}",
   "err.outside": "워크스페이스 폴더 안의 파일만 열 수 있다",
   "cmd.open": "브라우저 열기",
   "cmd.open.desc": "새 브라우저 탭을 연다"

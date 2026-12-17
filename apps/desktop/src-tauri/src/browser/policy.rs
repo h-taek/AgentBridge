@@ -77,6 +77,8 @@ pub enum Navigation {
     Allow,
     /// 짚은 요소를 넘기는 가로채기. 이동은 취소하고 JSON을 받는다.
     Pick(Value),
+    /// 짚은 요소 JSON이 상한을 넘었다. 이동은 취소하고 화면에 알린다.
+    PickTooLarge,
     /// 이동을 취소한다.
     Deny,
 }
@@ -86,23 +88,22 @@ pub enum Navigation {
 pub fn judge(url: &Url) -> Navigation {
     match url.scheme() {
         "http" | "https" | "about" => Navigation::Allow,
-        PICK_SCHEME => match pick_payload(url) {
-            Some(value) => Navigation::Pick(value),
-            None => Navigation::Deny,
-        },
+        PICK_SCHEME => pick_payload(url),
         _ => Navigation::Deny,
     }
 }
 
-/// `abpick://p?d=<JSON>`의 JSON. 크기 상한을 넘거나 JSON 객체가 아니면 `None`이다.
-fn pick_payload(url: &Url) -> Option<Value> {
-    let (_, data) = url.query_pairs().find(|(key, _)| key == "d")?;
+/// `abpick://p?d=<JSON>`의 JSON. 크기 상한을 넘으면 `PickTooLarge`, JSON 객체가 아니면 `Deny`다.
+fn pick_payload(url: &Url) -> Navigation {
+    let Some((_, data)) = url.query_pairs().find(|(key, _)| key == "d") else {
+        return Navigation::Deny;
+    };
     if data.len() > MAX_PICK_BYTES {
-        return None;
+        return Navigation::PickTooLarge;
     }
-    match serde_json::from_str::<Value>(&data).ok()? {
-        value @ Value::Object(_) => Some(value),
-        _ => None,
+    match serde_json::from_str::<Value>(&data) {
+        Ok(value @ Value::Object(_)) => Navigation::Pick(value),
+        _ => Navigation::Deny,
     }
 }
 
@@ -156,7 +157,7 @@ mod tests {
         let huge = "a".repeat(MAX_PICK_BYTES);
         let huge_json = format!("{{\"a\":\"{huge}\"}}");
         let huge_url = tauri::Url::parse_with_params("abpick://p", &[("d", huge_json)]).unwrap();
-        assert_eq!(judge(&huge_url), Navigation::Deny);
+        assert_eq!(judge(&huge_url), Navigation::PickTooLarge);
     }
 
     // 잡는 결함: 탭 id의 특수문자가 라벨로 새어 다른 웹뷰(`main`)를 가리키거나, 브라우저 라벨이 아닌 것을 탭 id로 읽는다.

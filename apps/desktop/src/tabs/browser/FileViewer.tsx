@@ -9,6 +9,7 @@ import { navStep, parseZoom, zoomStep, type NavEvent, type NavState } from '@age
 import { buildViewerPrompt } from '@agentbridge/ui/payload';
 import { on as onCore, onReady, request } from '../../core/client';
 import { t } from '../../i18n';
+import { toast } from '../../overlays';
 import { fsList } from '../../panels/files/api';
 import { sessionTitle } from '../../state/actions';
 import { state } from '../../state/store';
@@ -25,6 +26,7 @@ import {
   docRelativePath,
   fileCandidates,
   fileTitle,
+  isServerPath,
   pageWidth,
   type PageState,
 } from './viewerModel';
@@ -89,6 +91,10 @@ export function FileViewer(props: {
   let latestNav = 0;
   let confirmedNav = -1;
   let gotReady = false;
+  /** 이번 문서가 로드를 마쳤다(iframe load). 짚기 스크립트의 준비 신호는 로드와 짝이 맞을 때만 받는다. */
+  let loaded = false;
+  /** 아직 로드와 짝을 못 지은 준비 신호의 주소. */
+  let claim: string | null = null;
   let offTimer: ReturnType<typeof setTimeout> | undefined;
   /** 에이전트 모드 동안 미뤄 둔 갱신. 모드를 나갈 때 적용한다. */
   let pendingReload = false;
@@ -121,6 +127,8 @@ export function FileViewer(props: {
     setNav(r.s);
     if (r.replace !== undefined && frame.contentWindow) {
       gotReady = false;
+      loaded = false;
+      claim = null;
       clearTimeout(offTimer);
       frame.contentWindow.location.replace(serverOrigin + r.replace);
     }
@@ -155,6 +163,8 @@ export function FileViewer(props: {
     picker.closePanel();
     pendingReload = false;
     gotReady = false;
+    loaded = false;
+    claim = null;
     navSeq = 0;
     latestNav = 0;
     confirmedNav = -1;
@@ -238,32 +248,54 @@ export function FileViewer(props: {
     reloadFrame();
   }
 
+  /** 로드와 준비 신호가 짝을 이루면 새 페이지로 받는다. */
+  function acceptClaim(): void {
+    if (!loaded || claim === null) return;
+    const url = claim;
+    loaded = false;
+    claim = null;
+    gotReady = true;
+    clearTimeout(offTimer);
+    // 호스트가 이 페이지를 viewer.resolve로 확인할 때까지 보내기를 닫아 둔다.
+    setReady(false);
+    navSeq += 1;
+    picker.pageChanged();
+    setPageState('');
+    setFresh(false);
+    void confirmPage(url, navSeq);
+    step({ k: 'at', url, full: true });
+    // 다시 그린 페이지 안의 스크립트는 읽기 모드로 시작한다. 밖이 에이전트 모드면 다시 말해 줘야 한다.
+    if (picker.agent()) toFrame({ ab: 'mode', mode: 'agent' });
+  }
+
   // ─── 안쪽(iframe)에서 온 메시지 ───
   const onMessage = (e: MessageEvent) => {
     if (e.source !== frame.contentWindow || e.origin !== serverOrigin) return;
     const d = (e.data ?? {}) as { ab?: string; url?: unknown; y?: unknown };
     switch (d.ab) {
       case 'ready': {
-        gotReady = true;
-        clearTimeout(offTimer);
-        // 호스트가 이 페이지를 viewer.resolve로 확인할 때까지 보내기를 닫아 둔다.
-        setReady(false);
-        navSeq += 1;
-        picker.pageChanged();
-        setPageState('');
-        setFresh(false);
-        const url = typeof d.url === 'string' ? d.url : '';
-        void confirmPage(url, navSeq);
-        step({ k: 'at', url, full: true });
-        // 다시 그린 페이지 안의 스크립트는 읽기 모드로 시작한다. 밖이 에이전트 모드면 다시 말해 줘야 한다.
-        if (picker.agent()) toFrame({ ab: 'mode', mode: 'agent' });
+        // 페이지(짚기 스크립트)가 자기 주소를 주장하는 것이라 믿지 않는다. 실제로 문서가 로드된 뒤(iframe load)이고 서버 안 경로일 때만
+        // 현재 페이지로 받는다. 문서 하나에 준비 신호 하나다. 받은 주소가 서버가 내보낸 HTML인지는 `viewer.resolve`가 다시 확인한다.
+        if (!isServerPath(d.url)) break;
+        claim = d.url;
+        acceptClaim();
         break;
       }
-      case 'hash':
-        step({ k: 'at', url: typeof d.url === 'string' ? d.url : '', full: false });
+      case 'hash': {
+        // 같은 문서 안의 앵커 이동만이다. 다른 경로를 주장하는 것은 로드 없이 현재 페이지를 바꾸는 것이라 버린다.
+        const n = nav();
+        const here = n.idx >= 0 ? n.stack[n.idx]?.url.split('#')[0] : undefined;
+        if (isServerPath(d.url) && here !== undefined && d.url.split('#')[0] === here) step({ k: 'at', url: d.url, full: false });
+        break;
+      }
+      case 'blocked':
+        // 페이지의 링크·양식이 이 뷰어 서버 밖으로 가려 해서 짚기 스크립트가 막았다(spec/02 5.4절).
+        void toast({ kind: 'warn', message: t('browser.blockedExternal', [String(d.url ?? '').slice(0, 120)]) });
         break;
       case 'leave':
         gotReady = false;
+        loaded = false;
+        claim = null;
         clearTimeout(offTimer);
         setReady(false);
         picker.pageChanged(); // 이동이 시작되면 열려 있던 요소 패널과 짚은 요소를 버린다
@@ -291,8 +323,14 @@ export function FileViewer(props: {
     if (!src()) return;
     setPageState((s) => (s === 'missing' || s === 'serverError' ? s : ''));
     clearTimeout(offTimer);
+    loaded = true;
+    if (claim !== null) {
+      acceptClaim();
+      return;
+    }
     offTimer = setTimeout(() => {
       if (gotReady || disposed) return;
+      loaded = false;
       setReady(false);
       picker.setAgent(false);
       step({ k: 'off' });

@@ -1,5 +1,5 @@
 // 주소 칸의 글이 무엇을 가리키는지 가른다(계획 D8, spec/02 6.3절). 순수 함수라 시험한다.
-// - 워크스페이스 HTML: 절대 경로(`/…`·`~/…`)나 `file://`, 워크스페이스 뿌리 폴더 기준 상대 경로. 뿌리 안의 `.html`·`.htm`만 core 뷰어로 연다.
+// - 워크스페이스 HTML: 절대 경로(`/…`·`~/…`)나 `file://`, 워크스페이스 뿌리 폴더 기준 상대 경로. 뿌리 안의 `.html`만 core 뷰어로 연다.
 // - 웹 페이지: `http(s)://`로 시작하거나 호스트처럼 생긴 글(`localhost:5173`, `example.com/a`).
 // 상대 경로는 첫 뿌리(레포 폴더) 기준이다. 추가 뿌리의 파일은 절대 경로로 연다.
 
@@ -8,7 +8,8 @@ export type Target =
   | { kind: 'web'; url: string }
   | { kind: 'error'; reason: 'empty' | 'notAddress' | 'notHtml' | 'outside' };
 
-const HTML = /\.html?$/i;
+// core 뷰어 서버는 `.html` 파일에만 짚기 스크립트를 넣는다(익스텐션 뷰어도 `.html`만). `.htm`은 뷰어로 열지 않는다.
+const HTML = /\.html$/i;
 
 /** `/a/b/../c` → `/a/c`. 뿌리 밖으로 나가는 `..`은 그대로 남겨 뿌리 검사가 거른다. */
 export function normalizePath(path: string): string {

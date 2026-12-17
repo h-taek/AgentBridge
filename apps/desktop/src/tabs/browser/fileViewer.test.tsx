@@ -7,6 +7,7 @@ const m = vi.hoisted(() => ({
   changed: null as null | ((p: { viewerId: string }) => void),
   fsList: vi.fn(),
   state: { sessions: {} as Record<string, unknown[]> },
+  toast: vi.fn(),
 }));
 
 vi.mock('../../core/client', () => ({
@@ -19,6 +20,7 @@ vi.mock('../../core/client', () => ({
 }));
 vi.mock('../../panels/files/api', () => ({ fsList: m.fsList }));
 vi.mock('../../state/store', () => ({ state: m.state }));
+vi.mock('../../overlays', () => ({ toast: m.toast, overlayOpen: () => false }));
 
 vi.stubGlobal(
   'ResizeObserver',
@@ -72,7 +74,14 @@ function fromFrame(frame: HTMLIFrameElement, data: unknown, origin = ORIGIN, sou
   window.dispatchEvent(new MessageEvent('message', { data, origin, source }));
 }
 
+/** 새 문서가 떴다: 짚기 스크립트의 준비 신호와 iframe 로드가 함께 온다. */
+function navigateTo(frame: HTMLIFrameElement, url: string) {
+  fromFrame(frame, { ab: 'ready', url });
+  frame.dispatchEvent(new Event('load'));
+}
+
 beforeEach(() => {
+  m.toast.mockReset();
   m.request.mockReset();
   m.state.sessions = { [WS]: [session] };
   m.fsList.mockResolvedValue([{ path: '/repo/docs/a.html' }]);
@@ -111,7 +120,7 @@ describe('FileViewer', () => {
   // 잡는 결함: 서버가 내보낸 페이지로 확인되기 전에도 요소를 보낼 수 있다. 문서 경로가 현재 페이지가 아닌 처음 파일이거나 세션 폴더 기준이 아니다.
   it('sends an element only after the page is confirmed, with the doc path relative to the session cwd', async () => {
     const frame = await mount();
-    fromFrame(frame, { ab: 'ready', url: '/docs/a.html' });
+    navigateTo(frame, '/docs/a.html');
     await flush();
     host.querySelector<HTMLElement>('[data-probe="browser.bar.mode"]')!.click();
     host.querySelector<HTMLElement>('.pk-opt')!.click(); // 세션을 골라 에이전트 모드로 들어간다
@@ -123,7 +132,7 @@ describe('FileViewer', () => {
       (method: string, params: { url?: string }) =>
         method === 'viewer.resolve' ? new Promise((resolve) => (confirm = () => resolve({ file: `/repo${params.url}` }))) : Promise.resolve({}),
     );
-    fromFrame(frame, { ab: 'ready', url: '/docs/b.html#top' });
+    navigateTo(frame, '/docs/b.html#top');
     fromFrame(frame, { ab: 'pick', el, rect });
     expect(panel.hidden).toBe(true);
 
@@ -153,8 +162,8 @@ describe('FileViewer', () => {
       (method: string, params: { url?: string }) =>
         method === 'viewer.resolve' ? new Promise((resolve) => late.push(() => resolve({ file: `/repo${params.url}` }))) : Promise.resolve({}),
     );
-    fromFrame(frame, { ab: 'ready', url: '/docs/first.html' });
-    fromFrame(frame, { ab: 'ready', url: '/docs/second.html' });
+    navigateTo(frame, '/docs/first.html');
+    navigateTo(frame, '/docs/second.html');
     late[1](undefined);
     await flush();
     late[0](undefined);
@@ -166,7 +175,7 @@ describe('FileViewer', () => {
   // 잡는 결함: 에이전트 모드에서 파일이 바뀌면 짚던 상태가 날아가거나, 읽기 모드에서는 새로 고치지 않는다. 지운 파일은 대상 없음으로 보여야 한다(spec/02 5.2절).
   it('reloads in read mode, defers in agent mode, and reports a deleted page', async () => {
     const frame = await mount();
-    fromFrame(frame, { ab: 'ready', url: '/docs/a.html' });
+    navigateTo(frame, '/docs/a.html');
     await flush();
     const post = vi.spyOn(frame.contentWindow!, 'postMessage');
 
@@ -191,5 +200,40 @@ describe('FileViewer', () => {
     m.changed!({ viewerId: 'v1' });
     await flush();
     expect(host.querySelector('[data-probe="browser.state"]')?.getAttribute('data-state')).toBe('missing');
+  });
+
+  // 잡는 결함: 페이지가 로드 없이 준비 신호를 거듭 보내 현재 페이지(탭 제목·세션 후보·문서 경로)를 다른 파일로 바꾼다. 서버 밖 경로(`//host`·`\\`)와
+  // 다른 문서의 앵커라 주장하는 hash도 받지 않는다.
+  it('does not trust a page claiming its own address without a real load', async () => {
+    const frame = await mount();
+    fromFrame(frame, { ab: 'ready', url: '/docs/spoof.html' }); // 로드 없이 주장만
+    await flush();
+    expect(m.request).not.toHaveBeenCalledWith('viewer.resolve', expect.anything());
+
+    frame.dispatchEvent(new Event('load')); // 이제 짝이 맞는다
+    await flush();
+    expect(onPage).toHaveBeenCalledWith('/repo/docs/spoof.html');
+
+    onPage.mockClear();
+    m.request.mockClear();
+    for (const bad of ['//evil.example/x.html', '\\evil', '/a\u0000b', 'docs/x.html', 5]) {
+      fromFrame(frame, { ab: 'ready', url: bad });
+      frame.dispatchEvent(new Event('load'));
+    }
+    await flush();
+    expect(m.request).not.toHaveBeenCalledWith('viewer.resolve', expect.anything());
+
+    // 같은 문서의 앵커만 받고, 다른 문서를 가리키는 hash는 기록에 더하지 않는다.
+    fromFrame(frame, { ab: 'hash', url: '/docs/other.html#x' });
+    await flush();
+    const back = host.querySelector<HTMLElement>('[data-probe="browser.bar.back"]')!;
+    expect(back.classList.contains('dis')).toBe(true);
+  });
+
+  // 잡는 결함: 페이지의 링크가 이 뷰어 서버 밖으로 가려 하는데 아무 안내가 없다(spec/02 5.4절).
+  it('tells the user when the page tried to leave the viewer server', async () => {
+    const frame = await mount();
+    fromFrame(frame, { ab: 'blocked', url: 'http://127.0.0.1:9999/secret' });
+    expect(m.toast).toHaveBeenCalledWith(expect.objectContaining({ kind: 'warn', message: expect.stringContaining('http://127.0.0.1:9999/secret') }));
   });
 });
