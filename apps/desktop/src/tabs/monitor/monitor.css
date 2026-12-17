@@ -1,0 +1,160 @@
+/* 모니터 탭(목업 10 모니터). 값은 목업 CSS에서 옮겼다. */
+.mon-root {
+  flex: 1;
+  min-height: 0;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+}
+.mon-empty {
+  flex: 1;
+  display: grid;
+  place-items: center;
+  color: var(--dim2);
+  font-size: 13px;
+}
+.mon {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 18px;
+}
+.mgrid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 12px;
+}
+.mc {
+  min-width: 0;
+  padding: 14px 16px;
+  border-radius: 10px;
+  border: 1px solid var(--line2);
+}
+.mc.wide {
+  grid-column: 1 / -1;
+}
+.mt {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 8px;
+  margin-bottom: 12px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink);
+}
+.mt .ttl {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.mt .aside {
+  flex-shrink: 0;
+  font-weight: 400;
+  font-size: 12px;
+  color: var(--dim2);
+  white-space: nowrap;
+}
+.msub {
+  margin-top: 10px;
+  font-size: 12px;
+  color: var(--dim);
+}
+.mfoot {
+  margin-top: 10px;
+  font-size: 11px;
+  color: var(--dim2);
+}
+.pbar {
+  height: 8px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.1);
+}
+.pbar i {
+  display: block;
+  height: 100%;
+  border-radius: 4px;
+  background: #e6e6e6;
+}
+.donut {
+  position: relative;
+  width: 110px;
+  height: 110px;
+  margin: 0 auto;
+}
+.donut svg {
+  width: 100%;
+  height: 100%;
+  transform: rotate(-90deg);
+}
+.donut circle {
+  fill: none;
+  stroke-width: 10;
+}
+.donut .bg {
+  stroke: rgba(255, 255, 255, 0.1);
+}
+.donut b {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  font-size: 18px;
+  font-weight: 600;
+  color: var(--ink);
+}
+svg.line {
+  width: 100%;
+  height: 110px;
+  display: block;
+}
+svg.line polyline {
+  fill: none;
+  stroke-width: 2;
+}
+svg.line .ax,
+svg.bars text {
+  fill: #8a8a8a;
+  font-size: 10px;
+}
+svg.bars {
+  width: 100%;
+  height: 132px;
+  display: block;
+}
+svg.bars rect {
+  fill: rgba(230, 230, 230, 0.75);
+}
+svg.bars text {
+  text-anchor: middle;
+}
+.mlegend {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  margin-top: 10px;
+  font-size: 12px;
+  color: var(--dim);
+}
+.mlegend .lg {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.mlegend .sw {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+}
+.mlegend .lv {
+  color: var(--dim2);
+}
+.mlog {
+  font: 12.5px/1.7 ui-monospace, Menlo, monospace;
+  color: var(--fg);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

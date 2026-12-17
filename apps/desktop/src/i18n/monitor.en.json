@@ -1,0 +1,10 @@
+{
+  "tab.title": "Monitor",
+  "cmd.open": "Open Monitor",
+  "cmd.open.desc": "Opens this workspace's Monitor tab",
+  "empty": "No monitor items",
+  "loadFailed": "Could not load monitor items: {0}",
+  "time.now": "just now",
+  "time.minutes": "{0} min ago",
+  "time.hours": "{0} h ago"
+}
