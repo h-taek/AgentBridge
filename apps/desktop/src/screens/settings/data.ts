@@ -53,17 +53,60 @@ export async function loadApp(): Promise<void> {
 
 // ─── core 설정 ───
 
+/** 읽기마다 번호를 준다. 마지막 번호의 응답만 반영한다(화면을 닫고 다시 열면 앞 읽기의 늦은 응답은 버린다). */
+let coreSeq = 0;
+/** 읽기가 끝나기를 기다리는 편집. 성공이면 true, 실패면 false로 깨운다. */
+let readyWaiters: ((ok: boolean) => void)[] = [];
+/** 읽기를 기다리는 편집의 시한. 넘으면 그 편집은 저장하지 않고 실패로 알린다(큐가 영원히 멈추지 않게). */
+const READY_WAIT_MS = 30_000;
+const NOT_READ = 'core 설정을 아직 읽지 못했다';
+
+function settleWaiters(ok: boolean): void {
+  const waiting = readyWaiters;
+  readyWaiters = [];
+  for (const w of waiting) w(ok);
+}
+
+/** 앞 화면의 읽기가 아직 돌고 있을 수 있으니, 지금 읽기 번호를 올려 그 응답들을 버리게 한다. */
+function invalidateCoreReads(): void {
+  coreSeq += 1;
+}
+
 export async function loadCore(): Promise<void> {
+  const seq = ++coreSeq;
   try {
     const r = await request('settings.get', {});
+    if (seq !== coreSeq) return;
     setCoreValues(r.values);
     setCoreErrors(r.errors);
     setCoreFailure(null);
     setCoreReady(true);
+    settleWaiters(true);
   } catch (e) {
+    if (seq !== coreSeq) return;
     setCoreFailure(messageOf(e));
     setCoreReady(false);
+    settleWaiters(false);
   }
+}
+
+/** 값을 읽었으면 바로, 읽는 중이면 읽기가 끝날 때까지 기다린다. 읽기가 실패했으면 바로 거절한다. */
+function untilCoreReady(): Promise<void> {
+  const failure = coreFailure();
+  if (failure) return Promise.reject(new Error(failure));
+  if (coreReady()) return Promise.resolve();
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      readyWaiters = readyWaiters.filter((w) => w !== waiter);
+      reject(new Error(NOT_READ));
+    }, READY_WAIT_MS);
+    const waiter = (ok: boolean) => {
+      clearTimeout(timer);
+      if (ok) resolve();
+      else reject(new Error(NOT_READ));
+    };
+    readyWaiters.push(waiter);
+  });
 }
 
 /**
@@ -81,14 +124,15 @@ let argQueue: Promise<unknown> = Promise.resolve();
 
 /**
  * 하니스의 실행 인자를 한 번 바꾼다. 편집은 줄을 서서, 앞 편집이 저장돼 다시 읽힌 값에서 다음 편집을 계산한다.
- * core 설정을 아직 못 읽었거나 읽기가 실패했으면 거절한다(없는 값을 빈 배열로 보고 덮어쓰지 않는다).
+ * 설정을 다시 여는 중이면 읽기가 끝날 때까지 기다린 뒤 실행한다(친 인자를 버리지 않는다). 읽기가 실패했으면 거절한다.
  */
 export function editLaunchArgs(harness: Harness, change: (current: string[]) => string[]): Promise<void> {
   const key = `launchArgs.${harness}` as const;
   const run = argQueue.then(async () => {
+    await untilCoreReady();
     const values = coreValues();
     const current = values?.[key];
-    if (!coreReady() || !values || coreFailure() || !Array.isArray(current)) throw new Error('core 설정을 아직 읽지 못했다');
+    if (!values || !Array.isArray(current)) throw new Error(NOT_READ);
     const next = change(current);
     // 바뀐 게 없으면 쓰지 않는다(버린 빼기 등).
     if (next.length === current.length && next.every((x, i) => x === current[i])) return;
@@ -128,6 +172,7 @@ export async function loadUsage(): Promise<void> {
 /** 화면이 떠 있는 동안 core 이벤트와 연결 복구에 맞춰 자료를 다시 읽는다. 돌려받은 함수로 끈다. */
 export function startSettingsData(): () => void {
   // 화면을 열 때마다 앞 화면의 core 값을 비우고, 다시 읽어 성공해야 편집을 연다.
+  invalidateCoreReads();
   setCoreReady(false);
   setCoreValues(null);
   setCoreErrors([]);
@@ -146,5 +191,9 @@ export function startSettingsData(): () => void {
     on('usage.changed', () => void loadUsage().catch(() => undefined)),
     onReady(reload),
   ];
-  return () => offs.forEach((off) => off());
+  return () => {
+    offs.forEach((off) => off());
+    // 닫은 뒤에 늦게 온 읽기 응답은 화면 값으로 반영하지 않는다.
+    invalidateCoreReads();
+  };
 }

@@ -10,6 +10,8 @@ const h = vi.hoisted(() => ({
     'launchArgs.codex': [] as string[],
     'launchArgs.agy': [] as string[],
   } as Record<string, unknown>,
+  // settings.get 호출마다 하나씩 꺼내 쓴다(없으면 현재 h.core). 늦은 응답을 흉내 낸다.
+  gets: [] as (() => Promise<unknown>)[],
 }));
 
 vi.mock('../../app_store/api', () => ({
@@ -24,7 +26,11 @@ vi.mock('../../core/client', () => ({
   on: () => () => {},
   onReady: () => () => {},
   request: async (method: string, params?: { patch?: Record<string, unknown> }) => {
-    if (method === 'settings.get') return { values: structuredClone(h.core), errors: [] };
+    if (method === 'settings.get') {
+      const next = h.gets.shift();
+      if (next) return next();
+      return { values: structuredClone(h.core), errors: [] };
+    }
     if (method === 'settings.set') {
       await new Promise((r) => setTimeout(r, 5));
       Object.assign(h.core, params!.patch);
@@ -34,7 +40,7 @@ vi.mock('../../core/client', () => ({
   },
 }));
 
-import { editLaunchArgs, loadCore, updateApp } from './data';
+import { coreFailure, coreReady, coreValues, editLaunchArgs, loadCore, startSettingsData, updateApp } from './data';
 import { addToken } from './model';
 
 describe('app settings writes', () => {
@@ -62,5 +68,53 @@ describe('launch argument edits', () => {
     await Promise.all([first, second]);
 
     expect(h.core['launchArgs.claude']).toEqual(['--a', '--b']);
+  });
+});
+
+describe('core reads', () => {
+  beforeEach(() => {
+    h.gets = [];
+    h.core = { 'launchArgs.claude': ['now'], 'launchArgs.codex': [], 'launchArgs.agy': [] };
+  });
+
+  // 잡는 결함: 설정 화면을 닫고 다시 연 뒤, 앞 읽기의 늦은 응답이 새 읽기 값을 덮어 옛 값으로 입력이 열린다.
+  it('ignores an older read that answers after a newer one', async () => {
+    let finishOld!: (v: unknown) => void;
+    h.gets = [() => new Promise((r) => (finishOld = r))];
+    const old = loadCore();
+    await loadCore();
+    finishOld({ values: { 'launchArgs.claude': ['stale'] }, errors: [] });
+    await old;
+
+    expect(coreValues()?.['launchArgs.claude']).toEqual(['now']);
+    expect(coreReady()).toBe(true);
+  });
+
+  // 잡는 결함: 새 읽기가 성공한 뒤 앞 읽기가 실패로 돌아오면 실패 표시가 남아 멀쩡한 입력이 다시 닫힌다.
+  it('does not let an older failed read close the input after a newer read succeeded', async () => {
+    let failOld!: (e: Error) => void;
+    h.gets = [() => new Promise((_, rej) => (failOld = rej))];
+    const old = loadCore();
+    await loadCore();
+    failOld(new Error('late'));
+    await old;
+
+    expect(coreFailure()).toBeNull();
+    expect(coreReady()).toBe(true);
+  });
+
+  // 잡는 결함: 저장 대기 중에 설정을 다시 열면 아직 읽기 전이라는 이유로 인자 편집이 거절돼 친 인자가 사라진다.
+  it('runs a queued edit after the screen is read again instead of dropping it', async () => {
+    await loadCore();
+    let finish!: (v: unknown) => void;
+    h.gets = [() => new Promise((r) => (finish = r))];
+    const stop = startSettingsData();
+
+    const edit = editLaunchArgs('claude', (cur) => [...cur, '--a']);
+    finish({ values: { 'launchArgs.claude': ['now'] }, errors: [] });
+    await edit;
+
+    expect(h.core['launchArgs.claude']).toEqual(['now', '--a']);
+    stop();
   });
 });
