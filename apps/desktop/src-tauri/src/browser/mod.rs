@@ -148,6 +148,8 @@ impl Browser {
             }
             Some("rect") if shaped("rect", is_rect) => Verdict::Forward,
             Some("escape") => Verdict::Forward,
+            // 스크립트가 서명할 메시지가 상한을 넘어 대신 보낸 작은 알림이다.
+            Some("tooLarge") => Verdict::TooLarge,
             _ => Verdict::Drop,
         };
         (verdict, Some(Value::Object(msg)))
@@ -734,5 +736,22 @@ mod tests {
             rx.try_recv().unwrap(),
             json!({ "type": "pickTooLarge", "id": "t1" })
         );
+
+        // 스크립트가 상한을 넘는 메시지 대신 보내는 작은 알림도 같다(서명이 맞을 때만).
+        let small = json!({ "ab": "tooLarge" });
+        assert_eq!(
+            browser.pick(label, &signed(&key, small.clone())),
+            Verdict::TooLarge
+        );
+        assert_eq!(
+            rx.try_recv().unwrap(),
+            json!({ "type": "pickTooLarge", "id": "t1" })
+        );
+        let unsigned = PickRequest {
+            data: small.to_string(),
+            mac: "0".repeat(64),
+        };
+        assert_eq!(browser.pick(label, &unsigned), Verdict::Drop);
+        assert!(rx.try_recv().is_err());
     }
 }

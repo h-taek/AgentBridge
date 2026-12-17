@@ -139,7 +139,10 @@ describe('picker bundle', () => {
       `<form id="plain" action="/ok.html"><button id="plainBtn"></button></form>
        <form id="viaButton" action="/ok.html"><button id="b1" formaction="https://example.com/steal"></button></form>
        <form id="clobbered" action="https://example.com/post"><input name="action" value="/ok.html"></form>
-       <form id="sameBtn" action="https://example.com/post"><button id="b2" formaction="/local.html"></button></form>`,
+       <form id="sameBtn" action="https://example.com/post"><button id="b2" formaction="/local.html"></button></form>
+       <form id="emptyBtn" action="https://example.com/post"><button id="b3" formaction=""></button></form>
+       <form id="emptyAction" action=""><button id="b4"></button></form>
+       <form id="noAction"><button id="b5"></button></form>`,
     );
     const submit = (formId: string, submitterId?: string) => {
       const ev = new Event('submit', { bubbles: true, cancelable: true });
@@ -151,6 +154,10 @@ describe('picker bundle', () => {
     expect(submit('viaButton', 'b1')).toBe(true);
     expect(submit('clobbered')).toBe(true);
     expect(submit('sameBtn', 'b2')).toBe(false); // 단추의 formaction이 양식의 action을 대신한다
+    // 빈 글은 브라우저 규칙대로 문서 주소다: 빈 formaction은 양식의 action으로 넘어가지 않고, 빈 action·없는 action은 같은 문서로 간다.
+    expect(submit('emptyBtn', 'b3')).toBe(false);
+    expect(submit('emptyAction', 'b4')).toBe(false);
+    expect(submit('noAction', 'b5')).toBe(false);
     await tick();
     expect(messages.filter((m) => m.ab === 'blocked').map((m) => m.url)).toEqual(['https://example.com/steal', 'https://example.com/post']);
   });

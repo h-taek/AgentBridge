@@ -1,5 +1,10 @@
 import { VIEWER_TEXT_MAX } from '../payload/index';
-import { keyOf, pickUrl } from './sign';
+import { keyOf, pickUrl, type TopMsg } from './sign';
+
+// 서명하기 전 메시지가 지나가는 자리에서 페이지가 바꿀 수 있는 것(배열 메서드·이터레이터·프로토타입의 인덱스 접근자·`setTimeout`)을 쓰지 않도록
+// 시작할 때 원본을 잡고, 큐는 프로토타입 없는 객체에 정수 키로 둔다. 페이지가 큐에 메시지를 끼워 넣으면 그것이 앱의 서명을 받게 된다.
+const create = Object.create;
+const setT = window.setTimeout;
 
 // 서빙되는 페이지 안에서 도는 유일한 우리 코드다. 페이지는 신뢰 대상이 아니므로 이 스크립트는
 // 사용자가 치는 글을 보지 않는다 — 좌표와 요소 정보만 밖으로 보낸다(spec 3.4).
@@ -36,11 +41,13 @@ import { keyOf, pickUrl } from './sign';
   // 최상위 창: 이동 시도는 문서를 다 읽은 뒤에만 한다(읽는 도중에 하면 페이지 읽기가 멈춘다, research 13 5절). 연달아 시도하면
   // 앞 것이 묻힐 수 있어 30ms 간격으로 하나씩 보내고, 아직 안 보낸 rect는 최신 것 하나만 남긴다.
   type Out = { ab: string };
-  const outbox: Record<string, unknown>[] = [];
   // 앱이 모드를 켤 때(`eval`로만) 알려 주는 일회용 열쇠. 최상위 창 메시지마다 이 열쇠로 서명하고(주소에는 서명만 싣는다), 앱은 서명이 맞고 보이는
   // 탭의 짚기 모드일 때만 받는다(원격 페이지·그 안 프레임이 `abpick:` 이동으로 요소 선택을 위조하지 못하게). 열쇠는 이 클로저와 sign.ts의
   // 바이트 배열에만 있다 — 전역·DOM·이벤트 객체·페이지가 바꿀 수 있는 내장 함수에 넘기지 않는다.
   let key: Uint8Array | null = null;
+  const queue = create(null) as Record<number, TopMsg>;
+  let head = 0;
+  let tail = 0;
   let outTimer = 0;
   let loading = false;
   const drain = () => {
@@ -55,20 +62,31 @@ import { keyOf, pickUrl } from './sign';
       }
       return;
     }
-    const msg = outbox.shift();
-    if (msg === undefined) return;
+    if (head === tail) return;
+    const msg = queue[head];
+    delete queue[head];
+    head += 1;
     if (key) location.href = pickUrl(key, msg);
-    if (outbox.length > 0) outTimer = window.setTimeout(drain, 30);
+    if (head < tail) outTimer = setT(drain, 30);
   };
-  const sendTop = (msg: Out) => {
+  const sendTop = (msg: TopMsg) => {
     if (msg.ab === 'rect') {
-      const at = outbox.findIndex((m) => m.ab === 'rect');
-      if (at >= 0) outbox.splice(at, 1);
+      for (let i = head; i < tail; i += 1) {
+        if (queue[i].ab !== 'rect') continue;
+        for (let j = i; j < tail - 1; j += 1) queue[j] = queue[j + 1];
+        delete queue[tail - 1];
+        tail -= 1;
+        break;
+      }
     }
-    outbox.push(msg);
+    queue[tail] = msg;
+    tail += 1;
     if (!outTimer && !loading) drain();
   };
-  const send = (msg: Out & Record<string, unknown>) => (topLevel ? sendTop(msg) : parent.postMessage(msg, origin));
+  const send = (msg: Out & Record<string, unknown>) => {
+    if (!topLevel) parent.postMessage(msg, origin);
+    else if (msg.ab === 'pick' || msg.ab === 'rect' || msg.ab === 'escape') sendTop(msg as unknown as TopMsg);
+  };
 
   // 오버레이는 position:fixed라 화면 기준으로 그린다. 페이지가 스크롤되면 요소는 움직이는데
   // 상자는 그 자리에 남으므로, 스크롤·크기 변화 때마다 다시 그려야 한다.
@@ -226,9 +244,10 @@ import { keyOf, pickUrl } from './sign';
   if (!topLevel) {
     // 주소는 속성 글을 문서 기준 주소로 푼 것으로 본다. 프로퍼티(`a.href`·`form.action`)는 쓰지 않는다: `<input name=action>`이 `form.action`을
     // 가리고, SVG `<a>`의 `href`는 문자열이 아니다.
+    // 빈 글은 브라우저 규칙대로 문서 주소다(`formaction=""`·`action=""`·속성 없음).
     const resolved = (raw: string | null): URL | null => {
       try {
-        return new URL(raw ?? '', document.baseURI);
+        return raw === null || raw === '' ? new URL(location.href) : new URL(raw, document.baseURI);
       } catch {
         return null;
       }
@@ -256,8 +275,9 @@ import { keyOf, pickUrl } from './sign';
         const form = e.target as HTMLFormElement | null;
         if (!form) return;
         const submitter = (e as SubmitEvent).submitter as HTMLElement | null;
-        const own = submitter?.getAttribute('formaction');
-        const url = resolved(own !== null && own !== undefined && own !== '' ? own : form.getAttribute('action'));
+        // 제출 단추에 `formaction` 속성이 있으면(빈 글이어도) 그것이 양식의 `action` 대신 쓰인다.
+        const own = submitter?.getAttribute('formaction') ?? null;
+        const url = resolved(own !== null ? own : form.getAttribute('action'));
         if (url && leaves(url)) {
           e.preventDefault();
           e.stopImmediatePropagation();
