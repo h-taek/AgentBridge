@@ -204,7 +204,11 @@ export function SessionBody(props: {
     track(
       () => props.focused,
       (focused) => {
-        if (focused) view?.focus();
+        if (!focused) return;
+        view?.focus();
+        // 사용자가 탭을 골랐다: 크기를 잰 뒤 session.focus를 보내 미확인을 풀고 이 화면이 PTY 크기 주인이 되게 한다.
+        relayout();
+        ctl?.selected();
       },
       { defer: true },
     ),

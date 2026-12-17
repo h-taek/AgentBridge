@@ -37,6 +37,7 @@ vi.mock('../../core/client', () => ({
   request: async (method: string, params: { dataBase64?: string }) => {
     if (method === 'session.input') calls.push(`input ${atob(params.dataBase64 ?? '')}`);
     if (method === 'session.list') return [];
+    if (method === 'session.focus') calls.push(`focus ${(params as { cols?: number }).cols}`);
     return method === 'attachment.save' ? { path: '/att/a.png' } : {};
   },
   conn: () => ({ epoch: 1, state: 'ready' }),
@@ -64,7 +65,7 @@ vi.mock('./term', () => ({
     setWebgl: () => undefined,
     focus: () => undefined,
     dispose: () => undefined,
-    snapshot: () => undefined,
+    snapshot: (_b: unknown, _c: number, _r: number, done?: () => void) => done?.(),
     output: () => undefined,
     text: () => undefined,
     ptySize: () => undefined,
@@ -91,6 +92,17 @@ const settle = async () => {
   for (let i = 0; i < 5; i++) await new Promise((r) => setTimeout(r, 0));
 };
 
+function mountFocusable(sessionId: string, initially: { visible: boolean; focused: boolean }) {
+  const tab = { id: `t-${sessionId}`, kind: 'session', title: 'x', data: { sessionId } };
+  store.openTab('/ws/a', tab, { focus: false });
+  const el = document.createElement('div');
+  document.body.append(el);
+  const [visible, setVisible] = createSignal(initially.visible);
+  const [focused, setFocused] = createSignal(initially.focused);
+  const dispose = render(() => <SessionBody tab={tab} visible={visible()} focused={focused()} kind="session" />, el);
+  return { dispose, show: () => (setVisible(true), setFocused(true)) };
+}
+
 function mount(sessionId: string) {
   const tab = { id: `t-${sessionId}`, kind: 'session', title: 'x', data: { sessionId } };
   store.openTab('/ws/a', tab, { focus: false });
@@ -116,6 +128,24 @@ describe('세션 탭이 붙는 때', () => {
     await settle();
     expect(targets).toEqual([{ open: { sessionId: 's1', cols: 100, rows: 30 } }]);
     dispose();
+  });
+
+  // 잡는 결함: 사용자가 탭을 골라 결과를 읽어도 session.focus가 안 나가 보드 카드가 미확인으로 남고, 다른 화면이 쥔 PTY 크기도
+  // 안 바뀐다. 처음부터 초점을 가진 채 뜬 탭(복원)은 사용자가 고른 것이 아니라 보내지 않는다.
+  it('이미 떠 있던 탭이 사용자가 골라 초점을 받으면 잰 크기로 session.focus를 보내고, 처음부터 초점이면 보내지 않는다', async () => {
+    store.openWorkspace('/ws/a');
+    calls.length = 0;
+    const restored = mountFocusable('f1', { visible: true, focused: true });
+    await settle();
+    expect(calls.filter((c) => c.startsWith('focus'))).toEqual([]);
+    restored.dispose();
+
+    const picked = mountFocusable('f2', { visible: false, focused: false });
+    await settle();
+    picked.show();
+    await settle();
+    expect(calls.filter((c) => c.startsWith('focus'))).toEqual(['focus 100']);
+    picked.dispose();
   });
 
   // 잡는 결함: session.openTab으로 생긴 탭이 보일 때까지 붙지 않다가 닫히면, core가 이 화면을 '붙을 화면'으로 계속 쳐서

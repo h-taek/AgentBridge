@@ -7,13 +7,29 @@ const h = vi.hoisted(() => ({
   failWebgl: false,
   webgls: [] as { disposed: number; lose: () => void }[],
   term: null as null | { options: Record<string, unknown> },
+  /** 참이면 가짜 xterm이 coreService.onUserInput을 낸다. */
+  withUserSignal: false,
+  userInput: null as (() => void) | null,
+  dataHandlers: [] as ((d: string) => void)[],
 }));
 
 vi.mock('@xterm/xterm', () => ({
   Terminal: class {
     options: Record<string, unknown> = {};
+    _core: unknown;
     constructor() {
       h.term = this;
+      h.dataHandlers = [];
+      if (h.withUserSignal) {
+        this._core = {
+          coreService: {
+            onUserInput(fn: () => void) {
+              h.userInput = fn;
+              return { dispose() {} };
+            },
+          },
+        };
+      }
     }
     cols = 80;
     rows = 24;
@@ -24,7 +40,8 @@ vi.mock('@xterm/xterm', () => ({
     }
     open() {}
     onData(fn: (d: string) => void) {
-      h.onData = fn;
+      h.dataHandlers.push(fn);
+      h.onData = (d) => h.dataHandlers.forEach((f) => f(d));
       return { dispose() {} };
     }
     attachCustomKeyEventHandler(fn: (e: KeyboardEvent) => boolean) {
@@ -80,6 +97,7 @@ const key = (defaultPrevented: boolean) =>
 
 describe('세션 탭 xterm', () => {
   beforeEach(() => {
+    h.withUserSignal = false;
     h.failWebgl = false;
     h.webgls.length = 0;
   });
@@ -127,6 +145,24 @@ describe('세션 탭 xterm', () => {
     h.onData!('\x1b[3;1R');
     h.onData!('\x1b\r');
     expect(sent).toEqual(['input a', 'reply \x1b[3;1R', 'input \x1b\r']);
+    now.mockRestore();
+  });
+
+  // 잡는 결함: 시간 창으로 가르면 IME 확정이 늦거나(창 밖의 사용자 입력이 응답으로 분류) 키를 누른 채 응답이 섞여 오는 경우(창 안의
+  // 응답이 사용자 입력으로 분류)에 틀린다. xterm이 사용자 입력이라고 알린 데이터만 입력이다.
+  it('xterm이 사용자 입력이라고 알린 onData만 입력으로, 시간과 상관없이 나머지는 응답으로 넘긴다', () => {
+    h.withUserSignal = true;
+    const now = vi.spyOn(performance, 'now').mockReturnValue(1000);
+    const { sent } = make();
+    h.keyHandler!(key(false)); // 사용자 이벤트 직후라도
+    h.onData!('\x1b[3;1R'); // xterm이 사용자 입력이라 알리지 않은 응답은 응답이다
+    now.mockReturnValue(900000); // 시간이 한참 지나도
+    h.userInput!(); // xterm이 사용자 입력이라 알리면
+    h.onData!('가'); // 입력이다
+    h.onData!('\x1b[0n'); // 표시는 한 번만 쓰인다
+    h.userInput!();
+    h.onData!('\x1b\r');
+    expect(sent).toEqual(['reply \x1b[3;1R', 'input 가', 'reply \x1b[0n', 'input \x1b\r']);
     now.mockRestore();
   });
 

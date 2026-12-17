@@ -353,6 +353,38 @@ describe('세션 탭 컨트롤러', () => {
     expect(t.log.filter((l) => l === 'snapshot' || l.startsWith('input'))).toEqual(['snapshot', 'snapshot', 'input x']);
   });
 
+  // 잡는 결함: 붙는 중 첫 snapshot을 그리다 실패해 온 다시 그리기 요청이 '붙는 중'이라 버려져, 그린 화면을 믿지 못한 채 입력이 영영 잠긴다.
+  it('붙는 중에 온 다시 그리기 요청은 붙기가 끝난 뒤 한 번 하고 새 snapshot 뒤에 입력을 푼다', async () => {
+    const t = setup();
+    const first = fakeAttach();
+    const second = fakeAttach();
+    let n = 0;
+    t.deps.attachSession = async () => (++n === 1 ? first.a : second.a);
+    const c: SessionController = new SessionController(
+      t.deps,
+      {
+        ...t.screen,
+        snapshot: (_b, _c, _r, done) => {
+          t.log.push('snapshot');
+          // 첫 snapshot은 쓰기에 실패해 다시 그리기를 요청한다(done은 부르지 않는다). 두 번째는 그려진다.
+          if (n === 1) c.redraw();
+          else done?.();
+        },
+      },
+      { sessionId: 's1' },
+      t.hooks,
+      t.texts,
+    );
+    c.layout(true, { cols: 80, rows: 24 });
+    c.start();
+    c.input('x');
+    await flush();
+    await flush();
+    expect(n).toBe(2);
+    expect(t.log.filter((l) => l === 'snapshot' || l.startsWith('input'))).toEqual(['snapshot', 'snapshot', 'input x']);
+    expect(first.calls).toContain('release');
+  });
+
   // 잡는 결함: 붙는 중에 친 첫 키는 focus를 건너뛰어 입력만 나가 이 화면이 크기 주인이 되지 못하고, 기다리는 focus가 그 사이
   // 바뀐 창 크기(resize 100×30)를 옛 크기(80×24)로 덮는다.
   it('붙는 중 첫 키의 focus는 붙은 뒤 첫 입력 앞에, 보낼 때의 창 크기로 나간다', async () => {

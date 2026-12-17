@@ -7,7 +7,7 @@
 //   - 입력: 받은 차례로 하나씩, 앞 입력의 답을 받은 뒤 다음을 보낸다. snapshot을 그리기 전에는 보내지 않는다. 다시 붙는 중
 //     core가 거절한 입력은 다음 snapshot 뒤에 다시 보내고, 지금 그린 화면에서 거절된 입력(프로세스가 끝남 등)은 버린다.
 //   - 크기(4.3절): 창 크기(기본 글자 크기로 들어가는 열·행)는 화면에 보이는 동안 바뀔 때만 200ms 묶어 session.resize로 알린다.
-//     session.focus는 사용자가 이 터미널을 누르거나 초점이 온 뒤 처음 키를 칠 때만 지금 크기와 함께 보낸다.
+//     session.focus는 사용자가 이 터미널을 누르거나 탭을 골라 초점을 주거나 초점이 온 뒤 처음 키를 칠 때만 지금 크기와 함께 보낸다.
 import type { Harness, SessionClosePlanResult, SessionCreateParams, Snapshot } from '@agentbridge/ui/protocol';
 import type { Size } from '@agentbridge/ui/terminal';
 import type { AttachTarget, SessionAttach } from '../../core/link';
@@ -119,6 +119,8 @@ export class SessionController {
   private focusSent = false;
   // snapshot을 그렸고 그 뒤 연결이 끊기지 않았다. 아니면 입력은 쌓기만 한다.
   private drawn = false;
+  // 붙는 중에 온 다시 그리기 요청. 붙기가 끝나면 한 번 한다.
+  private redrawAfter = false;
   // 그린 화면의 회차. 연결이 끊기면 늘어 그 전에 나간 입력의 거절을 '지금 화면의 거절'로 보지 않는다.
   private drawGen = 0;
   private outbox: Out[] = [];
@@ -194,6 +196,14 @@ export class SessionController {
 
   /** 사용자가 이 터미널을 눌렀다. 이 화면이 크기 주인이 된다(spec/03 7.3절). */
   pointerFocus(): void {
+    this.queueFocus();
+  }
+
+  /**
+   * 사용자가 이 탭을 골라 초점을 줬다(이미 떠 있던 탭이 보이게 되며 초점을 받았다). 눌렀을 때와 같이 크기 주인이 되고 core의
+   * 미확인이 풀린다. 자동 복원·백그라운드 붙기는 초점을 받지 않으므로 여기 오지 않는다.
+   */
+  selected(): void {
     this.queueFocus();
   }
 
@@ -312,6 +322,7 @@ export class SessionController {
     if (this.inflight || this.attach || this.disposed || this.removed) return;
     this.inflight = this.connect().finally(() => {
       this.inflight = null;
+      this.runPendingRedraw();
     });
   }
 
@@ -371,7 +382,13 @@ export class SessionController {
   redraw(): void {
     const old = this.attach;
     const sessionId = this.sessionId;
-    if (!old || !sessionId || this.inflight || this.disposed) return;
+    if (this.disposed) return;
+    if (this.inflight) {
+      // 붙는 중(첫 snapshot을 그리다 실패한 경우 등)에 온 요청은 버리지 않고 붙기가 끝난 뒤 한 번 한다.
+      this.redrawAfter = true;
+      return;
+    }
+    if (!old || !sessionId) return;
     this.attach = null;
     this.drawn = false;
     const size = this.told ?? this.fit ?? HIDDEN_SIZE;
@@ -407,8 +424,15 @@ export class SessionController {
       old.release();
     })().finally(() => {
       this.inflight = null;
+      this.runPendingRedraw();
       this.pump();
     });
+  }
+
+  private runPendingRedraw(): void {
+    if (!this.redrawAfter) return;
+    this.redrawAfter = false;
+    this.redraw();
   }
 
   /** 새 snapshot을 그린다. 입력은 그 snapshot이 화면에 다 반영된 뒤에 푼다(그 사이 연결이 끊기거나 새 snapshot이 오면 풀지 않는다). */

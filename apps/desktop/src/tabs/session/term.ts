@@ -88,14 +88,21 @@ export function createTerm(el: HTMLElement, o: TermOptions): TermView {
   const relayout = () => layoutToPty(term, fit, base, pty);
   const queue = createTermQueue(term, o.onRedraw);
 
-  // xterm onData는 사용자 입력과 터미널 응답(커서 위치 응답 등)을 함께 낸다. 공개 API로는 가를 수 없어, 사용자 이벤트(키·입력·
-  // 조합 확정·붙여넣기·마우스) 직후 USER_WINDOW_MS 안에 온 것을 사용자 입력으로 본다(조합 확정은 xterm이 setTimeout 0 뒤에 낸다).
+  // xterm onData는 사용자 입력과 터미널 응답(커서 위치 응답 등)을 함께 낸다. 출처는 xterm 내부 신호로 가른다: coreService가
+  // 사용자 입력일 때만 onData 바로 앞에 onUserInput을 낸다(xterm 자신도 이 신호로 선택 해제·스크롤 내리기를 한다). 공개 API가
+  // 아니라 xterm을 올릴 때 깨질 수 있어, 신호가 없으면 사용자 이벤트(키·입력·조합 확정·붙여넣기·마우스) 직후 USER_WINDOW_MS
+  // 안에 온 것을 사용자 입력으로 보는 옛 방식으로 돌아간다(시험이 이 신호가 있음을 지킨다).
   // Shift+Enter는 입력 규칙이 미뤄 낼 수 있어 늘 사용자 입력이다.
   let userUntil = -Infinity;
   const markUser = () => {
     userUntil = performance.now() + USER_WINDOW_MS;
   };
-  const send = (d: string) => (d === SHIFT_ENTER || performance.now() <= userUntil ? o.onInput(d) : o.onReply(d));
+  const core = (term as unknown as { _core?: { coreService?: { onUserInput?: (fn: () => void) => { dispose(): void } } } })._core?.coreService;
+  const source = typeof core?.onUserInput === 'function';
+  let userInput = false;
+  const userSignal = source ? core!.onUserInput!(() => (userInput = true)) : null;
+  const send = (d: string) =>
+    d === SHIFT_ENTER || (source ? userInput : performance.now() <= userUntil) ? o.onInput(d) : o.onReply(d);
   // 화면의 단축키가 먼저 처리한 키(capture에서 preventDefault)는 xterm에 넘기지 않는다. xterm에 넘기는 키는 xterm이 처리하기
   // 전에 알린다(그 키의 입력보다 session.focus가 먼저 나가게).
   const detachInput = attachInputRules(term, send, (e) => {
@@ -104,6 +111,8 @@ export function createTerm(el: HTMLElement, o: TermOptions): TermView {
     if (e.type === 'keydown' && !e.metaKey) o.onKey();
     return true;
   });
+  // 입력 규칙의 onData 처리가 끝난 뒤(등록 순서) 이 데이터의 출처 표시를 지운다.
+  const userDone = source ? term.onData(() => (userInput = false)) : null;
   const textarea = term.textarea;
   textarea?.addEventListener('blur', o.onBlur);
   const userEvents: [EventTarget | undefined, string][] = [
@@ -193,6 +202,8 @@ export function createTerm(el: HTMLElement, o: TermOptions): TermView {
       textarea?.removeEventListener('blur', o.onBlur);
       for (const [target, type] of userEvents) target?.removeEventListener(type, markUser, true);
       detachInput();
+      userSignal?.dispose();
+      userDone?.dispose();
       dropWebgl();
       term.dispose();
     },
