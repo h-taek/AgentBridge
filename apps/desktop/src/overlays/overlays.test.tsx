@@ -120,3 +120,14 @@ describe('focus', () => {
     term.remove();
   });
 });
+
+describe('menu highlight', () => {
+  // 잡는 결함: 현재 고른 항목을 미리 짚어 열라고 해도 짚이지 않아, 열자마자 Enter를 눌러도 아무것도 고르지 않는다(메모 세션 고르기).
+  it('opens with the highlighted item ready for Enter', async () => {
+    const picked = openMenu(new DOMRect(10, 10, 0, 0), [{ id: 'a', label: 'A' }, { id: 'b', label: 'B' }], { highlight: 'b' });
+    await Promise.resolve();
+    expect(document.querySelector('.mn .it.hi')?.textContent).toContain('B');
+    key('Enter');
+    expect(await picked).toBe('b');
+  });
+});

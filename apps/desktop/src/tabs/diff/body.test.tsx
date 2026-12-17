@@ -1,7 +1,6 @@
 // diff 탭 몸체: 출처별 읽기, 다시 읽기 조건, 줄 메모 보내기와 끝난 세션 거절. git·core·Tauri·감시는 가짜다.
 import { createSignal } from 'solid-js';
 import { render } from 'solid-js/web';
-import type { JSX } from 'solid-js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { DiffSource } from '../../state/model';
 import type { FsChanges } from '../../panels/files/api';
@@ -11,6 +10,8 @@ const m = vi.hoisted(() => ({
   request: vi.fn(),
   toast: vi.fn(),
   popover: null as null | (() => unknown),
+  menu: null as null | { items: { id: string; checked?: boolean }[]; opts: { highlight?: string } },
+  menuPick: Promise.resolve(null) as Promise<string | null>,
   gitListeners: new Set<(cwd: string) => void>(),
   listeners: new Set<(c: unknown) => void>(),
   state: { workspaces: [] as unknown[], sessions: {} as Record<string, unknown[]> },
@@ -26,6 +27,10 @@ vi.mock('../../core/client', () => ({
 }));
 vi.mock('../../overlays', () => ({
   toast: m.toast,
+  openMenu: (_anchor: DOMRect, items: { id: string; checked?: boolean }[], opts: { highlight?: string }) => {
+    m.menu = { items, opts };
+    return m.menuPick;
+  },
   openPopover: (_anchor: DOMRect, render: () => unknown) => {
     m.popover = render;
     return () => undefined;
@@ -101,6 +106,8 @@ beforeEach(() => {
   m.listeners.clear();
   m.gitListeners.clear();
   m.popover = null;
+  m.menu = null;
+  m.menuPick = Promise.resolve(null);
   m.state.sessions = { [WS]: [session(true)] };
 });
 
@@ -248,9 +255,28 @@ describe('diff 탭 몸체', () => {
     click(host.querySelector('.dt-line.dt-add')!.querySelectorAll('b')[1]);
     await settle();
     click(host.querySelector('[data-probe="diff.note.session"]')!);
-    const picker = document.createElement('div');
-    render(() => m.popover!() as JSX.Element, picker);
-    expect(picker.querySelectorAll('[data-probe="diff.memo.row"]')).toHaveLength(2);
+    await settle();
+    expect(m.menu!.items.map((i) => i.id)).toEqual(['s1', 's2']);
+  });
+
+  // 잡는 결함: 메모 세션 고르기가 키보드로 안 고르여서(공용 메뉴가 아닌 단추 목록), 고른 세션이 보내는 자리에 반영되지 않는다.
+  it('메모 세션 고르기는 공용 메뉴로 열고, 고른 세션으로 보낸다', async () => {
+    m.invoke.mockResolvedValueOnce({ root: WS, old: 'a\nb\n', new: 'a\nB\n' });
+    m.state.sessions = { [WS]: [session(true), { ...session(false), sessionId: 's2', title: 'old' }] };
+    m.menuPick = Promise.resolve('s2');
+    const { host } = mount(WORKTREE);
+    await settle();
+    click(host.querySelector('.dt-line.dt-add')!.querySelectorAll('b')[1]);
+    await settle();
+    click(host.querySelector('[data-probe="diff.note.session"]')!);
+    await settle();
+    expect(m.menu!.opts.highlight).toBe('s1');
+    expect(m.menu!.items.find((i) => i.id === 's1')?.checked).toBe(true);
+    type(host.querySelector<HTMLTextAreaElement>('[data-probe="diff.note.textarea"]')!, '메모');
+    click(host.querySelector<HTMLButtonElement>('[data-probe="diff.note.send"]')!);
+    await settle();
+    expect(m.request).not.toHaveBeenCalled();
+    expect(m.toast).toHaveBeenCalledWith(expect.objectContaining({ kind: 'error' }));
   });
 
   it('끝난 세션으로 보내면 보내지 않고 알린다(전송 단추는 누를 수 있다)', async () => {

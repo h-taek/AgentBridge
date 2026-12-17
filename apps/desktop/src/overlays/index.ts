@@ -2,10 +2,17 @@
 // 오버레이가 하나라도 떠 있으면 overlayOpen이 참이다(브라우저 탭 자식 웹뷰가 이것을 보고 사진으로 바꾼다, 계획 4.4절).
 // 알림은 창 구석에 쌓이고 자식 웹뷰와 겹치는 판정에 넣지 않는다.
 import { createSignal, type Accessor, type JSX } from 'solid-js';
-import type { Harness } from '@agentbridge/ui/protocol';
+import type { Harness, SessionActivity } from '@agentbridge/ui/protocol';
+
+/** 줄 앞의 하니스 상태 점(세션 고르기). closed면 끝난 세션이다. */
+export interface MenuDot {
+  harness: Harness;
+  activity: SessionActivity;
+  closed?: boolean;
+}
 
 export type MenuItem =
-  | { id: string; label: string; keybinding?: string; checked?: boolean; disabled?: boolean; children?: MenuItem[] }
+  | { id: string; label: string; keybinding?: string; checked?: boolean; disabled?: boolean; dot?: MenuDot; children?: MenuItem[] }
   | { separator: true }
   | { header: string };
 
@@ -13,6 +20,8 @@ export interface MenuOptions {
   /** 'right'면 메뉴 오른쪽 끝을 anchor 오른쪽 끝에 맞춘다. */
   align?: 'left' | 'right';
   minWidth?: number;
+  /** 열 때 미리 짚을 항목 id. 방향키·Enter가 그 항목부터 움직인다(현재 고른 항목). */
+  highlight?: string;
   /** 검사 통로 이름(data-probe = overlay.<probe>). 목업 11의 오버레이 이름과 같다. */
   probe?: string;
 }

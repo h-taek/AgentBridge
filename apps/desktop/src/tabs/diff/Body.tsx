@@ -10,7 +10,7 @@ import { buildDiffNotePrompt } from '@agentbridge/ui/payload';
 import type { SessionListItem } from '@agentbridge/ui/protocol';
 import { request } from '../../core/client';
 import { t } from '../../i18n';
-import { openPopover, toast } from '../../overlays';
+import { openMenu, toast } from '../../overlays';
 import { onFsChanges } from '../../panels/files/api';
 import { githubPrFileVersions } from '../../panels/github/api';
 import { gitFileVersions, onGitChanged } from '../../panels/git/api';
@@ -260,36 +260,20 @@ export function DiffBody(props: { tab: Tab & { data: DiffSource }; visible: bool
 
   const sessionName = (s: SessionListItem) => s.title ?? s.model ?? '';
 
-  const openPicker = (e: MouseEvent) => {
+  const openPicker = async (e: MouseEvent) => {
     const anchor = (e.currentTarget as HTMLElement).getBoundingClientRect();
-    let close: () => void = () => undefined;
-    // 목업 11 · memo: 메뉴 모양(.mn)으로 이 워크스페이스의 세션을 보인다. 고른 세션에 ✓.
-    close = openPopover(
+    // 목업 11 · memo: 공용 메뉴로 이 워크스페이스의 세션을 보인다. 고른 세션에 ✓, 열 때 그 세션부터 짚는다.
+    const picked = await openMenu(
       anchor,
-      () => (
-        <div class="mn" role="menu">
-          <For each={harnessSessions()}>
-            {(s) => (
-              <div
-                class="it"
-                classList={{ hi: chosen() === s.sessionId }}
-                role="menuitem"
-                data-probe="diff.memo.row"
-                onClick={() => {
-                  setChosen(s.sessionId);
-                  close();
-                }}
-              >
-                <span class="ck">{chosen() === s.sessionId ? <Icon name="check" size={14} /> : null}</span>
-                <StatusDot harness={s.model!} activity={s.activity} closed={!s.running} size={15} />
-                <span class="lb">{sessionName(s)}</span>
-              </div>
-            )}
-          </For>
-        </div>
-      ),
-      { frame: 'plain', probe: 'overlay.memo' },
+      harnessSessions().map((s) => ({
+        id: s.sessionId,
+        label: sessionName(s),
+        checked: chosen() === s.sessionId,
+        dot: { harness: s.model!, activity: s.activity, closed: !s.running },
+      })),
+      { probe: 'overlay.memo', highlight: chosen() ?? undefined },
     );
+    if (picked) setChosen(picked);
   };
 
   const send = async () => {

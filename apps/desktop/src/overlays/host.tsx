@@ -35,6 +35,7 @@ function MenuList(props: {
   opts: MenuState['opts'];
   context: boolean;
   probe?: string;
+  highlight?: string;
   submenu?: boolean;
   onPick: (id: string) => void;
   onClose: () => void;
@@ -42,7 +43,8 @@ function MenuList(props: {
 }) {
   let el!: HTMLDivElement;
   const entries = () => props.items.filter(isEntry).filter((i) => !i.disabled);
-  const [hi, setHi] = createSignal<string | null>(null);
+  // 여는 순간의 고른 항목만 짚는다(이후 바뀌는 값은 무시한다).
+  const [hi, setHi] = createSignal<string | null>(untrack(() => props.highlight ?? null));
   const [sub, setSub] = createSignal<{ item: Entry; rect: DOMRect } | null>(null);
   const checks = () => props.items.some((i) => isEntry(i) && i.checked !== undefined);
 
@@ -130,6 +132,9 @@ function MenuList(props: {
                     </Show>
                   </span>
                 </Show>
+                <Show when={item.dot}>
+                  {(d) => <StatusDot harness={d().harness} activity={d().activity} closed={d().closed} size={15} />}
+                </Show>
                 <span class="lb">{item.label}</span>
                 <Show when={item.keybinding}>
                   <span class="k">{item.keybinding}</span>
@@ -199,6 +204,7 @@ function MenuLayer(props: { state: MenuState }) {
       opts={props.state.opts}
       context={props.state.anchor.width === 0 && props.state.anchor.height === 0}
       probe={props.state.opts.probe}
+      highlight={props.state.opts.highlight}
       active
       onPick={(id) => props.state.resolve(id)}
       onClose={() => props.state.resolve(null)}
