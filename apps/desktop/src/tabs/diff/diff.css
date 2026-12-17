@@ -1,47 +1,51 @@
-/* diff 탭(목업 10 .dv · .dh · .ln · .hk, 목업 05 .cmt · .note). 값은 목업 CSS를 그대로 옮겼다. */
-.dv { flex: 1; min-height: 0; display: flex; flex-direction: column; }
-.dsc { flex: 1; min-height: 0; overflow: auto; }
-.dh { flex-shrink: 0; display: flex; align-items: center; gap: 2px; height: 32px; padding: 0 8px 0 14px; background: transparent; }
-.dh .dp { font: 12.5px ui-monospace, Menlo, monospace; color: #cccccc; }
-.dh .sp { flex: 1; }
-.dh .ib { width: 24px; height: 24px; display: grid; place-items: center; border-radius: 5px; color: #9d9d9d; cursor: pointer; border: 0; background: transparent; }
-.dh .ib:hover { background: rgba(255,255,255,.06); color: #e6e6e6; }
-.dh .ib:disabled { opacity: .4; cursor: default; }
-.dh .ib svg.i { width: 15px; height: 15px; }
-.fd { padding: 4px 0 20px; }
-.fb { font: 12px/20px ui-monospace, Menlo, monospace; }
-.hk { padding: 0 12px; color: #6e7681; background: rgba(255,255,255,.025); line-height: 24px; }
-.ln { position: relative; display: grid; grid-template-columns: 40px 40px 18px 1fr; white-space: pre; color: #cccccc; }
-.ln b { font-weight: 400; color: #6e7681; text-align: right; padding-right: 8px; cursor: pointer; }
-.ln i { font-style: normal; color: #6e7681; text-align: center; }
-.ln span.code { overflow: hidden; }
-.ln.add { background: rgba(46,160,67,.16); } .ln.add i { color: #73c991; }
-.ln.del { background: rgba(248,81,73,.14); } .ln.del i { color: #f48771; }
-.ln.sel { outline: 1px solid rgba(255,255,255,.4); outline-offset: -1px; }
-.ln .add-c { position: absolute; right: 6px; top: 2px; width: 16px; height: 16px; display: none; place-items: center; cursor: pointer; color: #9d9d9d; }
-.ln:hover .add-c { display: grid; }
-.ln .add-c svg.i { width: 13px; height: 13px; }
-.sbs { display: grid; grid-template-columns: 1fr 1fr; white-space: pre; color: #cccccc; }
-.sbs .half { display: grid; grid-template-columns: 40px 18px 1fr; min-width: 0; position: relative; }
-.sbs .half.del { background: rgba(248,81,73,.14); }
-.sbs .half.add { background: rgba(46,160,67,.16); }
-.sbs .half.empty { background: rgba(255,255,255,.02); }
-.sbs .half b { font-weight: 400; color: #6e7681; text-align: right; padding-right: 8px; cursor: pointer; }
-.sbs .half i { font-style: normal; color: #6e7681; text-align: center; }
-.sbs .half span.code { overflow: hidden; }
-.msg { padding: 14px; color: #9d9d9d; font: 12.5px/1.5 -apple-system, sans-serif; }
-/* 메모 덩어리: 줄과 메모 칸을 한 덩어리로 묶는다(목업 05 .cmt · .frow · .note). */
-.cmt { position: relative; }
-.frow { white-space: normal; padding: 4px 8px 8px 18px; }
-.note { margin: 0; border: 1px solid rgba(255,255,255,.09); background: rgba(22,22,22,.95); border-radius: 8px; font: 12.5px/1.45 -apple-system, sans-serif; color: #cccccc; }
-.note .nt { display: block; width: calc(100% - 18px); margin: 9px 9px 0; min-height: 96px; resize: none; box-sizing: border-box; background: rgba(0,0,0,.25); border: 1px solid rgba(255,255,255,.1); border-radius: 3px; padding: 6px 7px; font: inherit; font-size: 12px; color: #cccccc; outline: none; }
-.note .nt:focus { border-color: rgba(255,255,255,.4); }
-.note .foot { display: flex; align-items: center; gap: 8px; padding: 8px 9px 9px; }
-.note .sp { flex: 1; }
-.note .pick { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; font-size: 12px; color: #cccccc; }
-.note .cancel { font-size: 11.5px; line-height: 1.45; padding: 1.5px 10px; border: 0; border-radius: 3px; background: rgba(255,255,255,.08); color: #cccccc; cursor: pointer; }
-.note .send { font-size: 11.5px; line-height: 1.45; padding: 0.5px 9px; border: 1px solid #e6e6e6; border-radius: 3px; background: transparent; color: #e6e6e6; cursor: pointer; }
-.note .send:disabled { opacity: .4; cursor: default; }
-.memo-row { display: flex; align-items: center; gap: 8px; width: 100%; padding: 5px 10px; border: 0; background: transparent; color: #e6e6e6; font: 12.5px -apple-system, sans-serif; cursor: pointer; text-align: left; }
-.memo-row:hover { background: rgba(255,255,255,.06); }
-.memo-row .ck { width: 14px; text-align: center; }
+/* diff 탭(목업 10 .dv · .dh · .fd · .fb · .ln · .hk, 목업 05 .cmt · .note). 값은 목업 CSS를 그대로 옮겼다.
+   모든 선택자는 탭 뿌리 `.diff-tab` 아래로 좁히고, 클래스는 `dt-` 접두사를 쓴다. 전역 스타일(ui.css 등)과 이름이 겹치지 않게 한다. */
+.diff-tab.diff-root { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.diff-tab .dt-scroll { flex: 1; min-height: 0; overflow: auto; }
+.diff-tab .dt-head { flex-shrink: 0; display: flex; align-items: center; gap: 2px; height: 32px; padding: 0 8px 0 14px; background: transparent; }
+.diff-tab .dt-path { font: 12.5px ui-monospace, Menlo, monospace; color: #cccccc; }
+.diff-tab .dt-sp { flex: 1; }
+.diff-tab .dt-btn { width: 24px; height: 24px; display: grid; place-items: center; border-radius: 5px; color: #9d9d9d; cursor: pointer; border: 0; background: transparent; }
+.diff-tab .dt-btn:hover { background: rgba(255,255,255,.06); color: #e6e6e6; }
+.diff-tab .dt-btn:disabled { opacity: .4; cursor: default; }
+.diff-tab .dt-btn svg.i { width: 15px; height: 15px; }
+/* 목업 .fd(본문 여백) > .fb(글꼴) > 묶음 머리 · 줄. 묶음 머리와 줄 번호도 이 글꼴을 물려받는다. */
+.diff-tab .dt-body { padding: 4px 0 20px; }
+.diff-tab .dt-file { font: 12px/20px ui-monospace, Menlo, monospace; }
+.diff-tab .dt-hunk { padding: 0 12px; color: #6e7681; background: rgba(255,255,255,.025); line-height: 24px; }
+.diff-tab .dt-line { position: relative; display: grid; grid-template-columns: 40px 40px 18px 1fr; white-space: pre; color: #cccccc; }
+.diff-tab .dt-line b { font-weight: 400; color: #6e7681; text-align: right; padding-right: 8px; cursor: pointer; }
+.diff-tab .dt-line i { font-style: normal; color: #6e7681; text-align: center; }
+.diff-tab .dt-code { overflow: hidden; }
+.diff-tab .dt-line.dt-add { background: rgba(46,160,67,.16); }
+.diff-tab .dt-line.dt-add i { color: #73c991; }
+.diff-tab .dt-line.dt-del { background: rgba(248,81,73,.14); }
+.diff-tab .dt-line.dt-del i { color: #f48771; }
+.diff-tab .dt-line.dt-sel { outline: 1px solid rgba(255,255,255,.4); outline-offset: -1px; }
+.diff-tab .dt-plus { position: absolute; right: 6px; top: 2px; width: 16px; height: 16px; display: none; place-items: center; cursor: pointer; color: #9d9d9d; }
+.diff-tab .dt-line:hover .dt-plus { display: grid; }
+.diff-tab .dt-plus svg.i { width: 13px; height: 13px; }
+.diff-tab .dt-split { display: grid; grid-template-columns: 1fr 1fr; white-space: pre; color: #cccccc; }
+.diff-tab .dt-half { display: grid; grid-template-columns: 40px 18px 1fr; min-width: 0; position: relative; }
+.diff-tab .dt-half.dt-del { background: rgba(248,81,73,.14); }
+.diff-tab .dt-half.dt-add { background: rgba(46,160,67,.16); }
+.diff-tab .dt-half.dt-empty { background: rgba(255,255,255,.02); }
+.diff-tab .dt-half.dt-sel { outline: 1px solid rgba(255,255,255,.4); outline-offset: -1px; }
+.diff-tab .dt-half b { font-weight: 400; color: #6e7681; text-align: right; padding-right: 8px; cursor: pointer; }
+.diff-tab .dt-half i { font-style: normal; color: #6e7681; text-align: center; }
+.diff-tab .dt-msg { padding: 14px; color: #9d9d9d; font: 12.5px/1.5 -apple-system, sans-serif; }
+/* 메모 덩어리: 줄과 메모 칸을 한 덩어리로 묶는다(목업 05 .cmt · .frow · .note). 글꼴은 칸이 따로 정한다. */
+.diff-tab .dt-cmt { position: relative; }
+.diff-tab .dt-frow { white-space: normal; padding: 4px 8px 8px 18px; }
+.diff-tab .dt-note { margin: 0; border: 1px solid rgba(255,255,255,.09); background: rgba(22,22,22,.95); border-radius: 8px; font: 12.5px/1.45 -apple-system, sans-serif; color: #cccccc; }
+.diff-tab .dt-nt { display: block; width: calc(100% - 18px); margin: 9px 9px 0; min-height: 96px; resize: none; box-sizing: border-box; background: rgba(0,0,0,.25); border: 1px solid rgba(255,255,255,.1); border-radius: 3px; padding: 6px 7px; font: inherit; font-size: 12px; color: #cccccc; outline: none; }
+.diff-tab .dt-nt:focus { border-color: rgba(255,255,255,.4); }
+.diff-tab .dt-foot { display: flex; align-items: center; gap: 8px; padding: 8px 9px 9px; }
+.diff-tab .dt-foot .dt-sp { flex: 1; }
+.diff-tab .dt-pick { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; font-size: 12px; color: #cccccc; }
+.diff-tab .dt-cancel { font-size: 11.5px; line-height: 1.45; padding: 1.5px 10px; border: 0; border-radius: 3px; background: rgba(255,255,255,.08); color: #cccccc; cursor: pointer; }
+.diff-tab .dt-send { font-size: 11.5px; line-height: 1.45; padding: 0.5px 9px; border: 1px solid #e6e6e6; border-radius: 3px; background: transparent; color: #e6e6e6; cursor: pointer; }
+.diff-tab .dt-send:disabled { opacity: .4; cursor: default; }
+.diff-tab .dt-memo-row { display: flex; align-items: center; gap: 8px; width: 100%; padding: 5px 10px; border: 0; background: transparent; color: #e6e6e6; font: 12.5px -apple-system, sans-serif; cursor: pointer; text-align: left; }
+.diff-tab .dt-memo-row:hover { background: rgba(255,255,255,.06); }
+.diff-tab .dt-ck { width: 14px; text-align: center; }

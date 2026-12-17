@@ -18,8 +18,9 @@ import { HeadRow } from '../../ui/controls';
 import { StatusDot } from '../../ui/dot';
 import { Icon } from '../../ui/icons';
 import '../../ui/ui.css';
-import { gitFileVersions } from './api';
+import { gitFileVersions } from '../../panels/git/api';
 import { diffLines, hunks, sideBySide, type DiffLine, type Hunk } from './diff';
+import { blockFilePath } from './path';
 import './diff.css';
 
 type Load =
@@ -43,12 +44,12 @@ const hasNo = (line: DiffLine, side: 'old' | 'new') => (side === 'old' ? line.ol
 export function DiffBody(props: { tab: Tab & { data: DiffSource }; visible: boolean; focused: boolean }) {
   const src = () => props.tab.data;
   const workspacePath = () => findTab(state, props.tab.id)?.path ?? null;
-  // 감시 알림은 파일 쪽 절대 경로와 비교한다. 저장소 뿌리 기준 경로를 워크스페이스 기준으로 바꾸는 일은 아직 정해지지 않았다.
-  const fullPath = () => {
-    const s = src();
-    return s.source === 'pr' ? null : `${s.cwd.replace(/\/$/, '')}/${s.path}`;
+  // 저장소 뿌리(`root`)는 응답에서 받는다. 메모 블록의 파일 경로와 감시 알림의 절대 경로가 이 뿌리를 쓴다.
+  const [repoRoot, setRepoRoot] = createSignal<string | null>(null);
+  const blockPath = () => {
+    const root = repoRoot();
+    return root === null ? src().path : blockFilePath(root, workspacePath(), src().path);
   };
-  const blockPath = () => src().path;
 
   const [load, setLoad] = createSignal<Load>({ kind: 'loading' });
   const [mode, setMode] = createSignal<'unified' | 'split'>('unified');
@@ -73,8 +74,9 @@ export function DiffBody(props: { tab: Tab & { data: DiffSource }; visible: bool
       return;
     }
     try {
-      const r = await gitFileVersions(s);
+      const r = await gitFileVersions(s.cwd, s.path, s.source, s.source === 'commit' ? s.sha : undefined);
       if (mine !== seq) return;
+      setRepoRoot(r.root);
       if (r.binary) setLoad({ kind: 'binary' });
       else if (r.tooLarge) setLoad({ kind: 'large' });
       else setLoad({ kind: 'ready', hunks: hunks(diffLines(r.old, r.new)) });
@@ -102,9 +104,20 @@ export function DiffBody(props: { tab: Tab & { data: DiffSource }; visible: bool
     ),
   );
 
+  // 감시 콜백은 평범한 변수만 읽는다. 감시할 절대 경로와 보이는지는 아래 효과가 갱신한다.
+  let watched: string | null = null;
+  let shown = untrack(() => props.visible);
+  createEffect(() => {
+    const s = src();
+    const root = repoRoot();
+    watched = s.source === 'worktree' && root !== null ? `${root.replace(/\/$/, '')}/${s.path}` : null;
+  });
+  createEffect(() => {
+    shown = props.visible;
+  });
   const offFs = onFsChanges((c) => {
-    const full = fullPath();
-    if (!full || untrack(src).source !== 'worktree' || !untrack(() => props.visible)) return;
+    const full = watched;
+    if (!full || !shown) return;
     if (c.changes.some((x) => full === x.path || full.startsWith(`${x.path}/`))) void reload();
   });
   onCleanup(offFs);
@@ -168,24 +181,26 @@ export function DiffBody(props: { tab: Tab & { data: DiffSource }; visible: bool
     const anchor = (e.currentTarget as HTMLElement).getBoundingClientRect();
     let close: () => void = () => undefined;
     close = openPopover(anchor, () => (
-      <div class="note" data-probe="diff.memo" style={{ padding: '4px 0', width: '240px' }}>
+      <div class="diff-tab" data-probe="diff.memo">
+        <div class="dt-note" style={{ padding: '4px 0', width: '240px' }}>
         <For each={runningSessions()}>
           {(s) => (
             <button
               type="button"
-              class="memo-row"
+              class="dt-memo-row"
               data-probe="diff.memo.row"
               onClick={() => {
                 setChosen(s.sessionId);
                 close();
               }}
             >
-              <span class="ck">{chosen() === s.sessionId ? '✓' : ''}</span>
+              <span class="dt-ck">{chosen() === s.sessionId ? '✓' : ''}</span>
               <StatusDot harness={s.model!} activity={s.activity} size={12} />
               <span>{sessionName(s)}</span>
             </button>
           )}
         </For>
+        </div>
       </div>
     ));
   };
@@ -232,11 +247,11 @@ export function DiffBody(props: { tab: Tab & { data: DiffSource }; visible: bool
   const Composer = () => {
     const current = () => runningSessions().find((s) => s.sessionId === chosen());
     return (
-      <div class="cmt" data-probe="diff.note">
-        <div class="frow">
-          <div class="note">
+      <div class="dt-cmt" data-probe="diff.note">
+        <div class="dt-frow">
+          <div class="dt-note">
             <textarea
-              class="nt"
+              class="dt-nt"
               data-probe="diff.note.textarea"
               placeholder={t('diff.notePlaceholder')}
               value={note()}
@@ -246,25 +261,25 @@ export function DiffBody(props: { tab: Tab & { data: DiffSource }; visible: bool
               }}
               ref={(el) => queueMicrotask(() => el.focus())}
             />
-            <div class="foot">
-              <span class="pick" data-probe="diff.note.session" onClick={openPicker} title={t('diff.sessionPick')}>
+            <div class="dt-foot">
+              <span class="dt-pick" data-probe="diff.note.session" onClick={openPicker} title={t('diff.sessionPick')}>
                 <Show when={current()} fallback={<span>{t('diff.noSession')}</span>}>
                   {(c) => (
                     <>
                       <StatusDot harness={c().model!} activity={c().activity} size={12} />
-                      <span class="nm">{sessionName(c())}</span>
+                      <span class="dt-nm">{sessionName(c())}</span>
                     </>
                   )}
                 </Show>
                 <Chevron dir="down" kind="dropdown" />
               </span>
-              <span class="sp" />
-              <button type="button" class="cancel" data-probe="diff.note.cancel" onClick={cancel}>
+              <span class="dt-sp" />
+              <button type="button" class="dt-cancel" data-probe="diff.note.cancel" onClick={cancel}>
                 {t('diff.cancel')}
               </button>
               <button
                 type="button"
-                class="send"
+                class="dt-send"
                 data-probe="diff.note.send"
                 disabled={!current() || !note().trim() || sending()}
                 onClick={() => void send()}
@@ -294,7 +309,7 @@ export function DiffBody(props: { tab: Tab & { data: DiffSource }; visible: bool
 
   const unifiedRow = (line: DiffLine, h: number, i: number) => (
     <>
-      <div class={`ln ${line.kind}`} classList={{ sel: isSelected(h, i) }} data-probe="diff.row">
+      <div class={`dt-line dt-${line.kind}`} classList={{ 'dt-sel': isSelected(h, i) }} data-probe="diff.row">
         <b data-probe="diff.gutter" onClick={(e) => pick(h, i, 'old', e.shiftKey)}>
           {line.oldNo ?? ''}
         </b>
@@ -302,8 +317,8 @@ export function DiffBody(props: { tab: Tab & { data: DiffSource }; visible: bool
           {line.newNo ?? ''}
         </b>
         <i>{line.kind === 'add' ? '+' : line.kind === 'del' ? '−' : ''}</i>
-        <span class="code">{line.text}</span>
-        <span class="add-c" data-probe="diff.add" title={t('diff.addNote')} onClick={() => addHere(h, i)}>
+        <span class="dt-code">{line.text}</span>
+        <span class="dt-plus" data-probe="diff.add" title={t('diff.addNote')} onClick={() => addHere(h, i)}>
           <Icon name="plus" size={13} />
         </span>
       </div>
@@ -319,7 +334,7 @@ export function DiffBody(props: { tab: Tab & { data: DiffSource }; visible: bool
         const li = pair.left ? hk.lines.indexOf(pair.left) : -1;
         const ri = pair.right ? hk.lines.indexOf(pair.right) : -1;
         const cell = (line: DiffLine | null, side: 'old' | 'new', idx: number) => (
-          <div class={`half ${line ? line.kind : 'empty'}`} classList={{ sel: idx >= 0 && isSelected(h, idx) }} data-probe="diff.row">
+          <div class={`dt-half dt-${line ? line.kind : 'empty'}`} classList={{ 'dt-sel': idx >= 0 && isSelected(h, idx) }} data-probe="diff.row">
             <Show when={line}>
               {(l) => (
                 <>
@@ -327,7 +342,7 @@ export function DiffBody(props: { tab: Tab & { data: DiffSource }; visible: bool
                     {side === 'old' ? (l().oldNo ?? '') : (l().newNo ?? '')}
                   </b>
                   <i>{l().kind === 'add' ? '+' : l().kind === 'del' ? '−' : ''}</i>
-                  <span class="code">{l().text}</span>
+                  <span class="dt-code">{l().text}</span>
                 </>
               )}
             </Show>
@@ -335,7 +350,7 @@ export function DiffBody(props: { tab: Tab & { data: DiffSource }; visible: bool
         );
         return (
           <>
-            <div class="sbs">
+            <div class="dt-split">
               {cell(pair.left, 'old', li)}
               {cell(pair.right, 'new', ri)}
             </div>
@@ -359,17 +374,18 @@ export function DiffBody(props: { tab: Tab & { data: DiffSource }; visible: bool
 
   const body = (): JSX.Element => {
     const l = load();
-    if (l.kind === 'pr') return <div class="msg" data-probe="diff.pending">{t('diff.prPending')}</div>;
-    if (l.kind === 'binary') return <div class="msg">{t('diff.binary')}</div>;
-    if (l.kind === 'large') return <div class="msg">{t('diff.tooLarge')}</div>;
-    if (l.kind === 'error') return <div class="msg">{t('diff.loadFailed', [l.message])}</div>;
+    if (l.kind === 'pr') return <div class="dt-msg" data-probe="diff.pending">{t('diff.prPending')}</div>;
+    if (l.kind === 'binary') return <div class="dt-msg">{t('diff.binary')}</div>;
+    if (l.kind === 'large') return <div class="dt-msg">{t('diff.tooLarge')}</div>;
+    if (l.kind === 'error') return <div class="dt-msg">{t('diff.loadFailed', [l.message])}</div>;
     if (l.kind === 'loading') return null;
-    if (!l.hunks.length) return <div class="msg">{t('diff.noChange')}</div>;
+    if (!l.hunks.length) return <div class="dt-msg">{t('diff.noChange')}</div>;
     return (
+      <div class="dt-file">
       <For each={l.hunks}>
         {(hk, h) => (
           <>
-            <div class="hk" data-probe="diff.hunk" data-hunk={h()}>
+            <div class="dt-hunk" data-probe="diff.hunk" data-hunk={h()}>
               {hk.header}
             </div>
             <Show
@@ -381,18 +397,19 @@ export function DiffBody(props: { tab: Tab & { data: DiffSource }; visible: bool
           </>
         )}
       </For>
+      </div>
     );
   };
 
   return (
-    <div class="dv" data-probe="diff.body">
+    <div class="diff-tab diff-root" data-probe="diff.body">
       <HeadRow>
-        <div class="dh" data-probe="diff.head">
-          <span class="dp">{src().path}</span>
-          <span class="sp" />
+        <div class="dt-head" data-probe="diff.head">
+          <span class="dt-path">{src().path}</span>
+          <span class="dt-sp" />
           <button
             type="button"
-            class="ib"
+            class="dt-btn"
             data-probe="diff.head.prev"
             title={t('diff.prevChange')}
             onClick={() => goHunk(-1)}
@@ -401,7 +418,7 @@ export function DiffBody(props: { tab: Tab & { data: DiffSource }; visible: bool
           </button>
           <button
             type="button"
-            class="ib"
+            class="dt-btn"
             data-probe="diff.head.next"
             title={t('diff.nextChange')}
             onClick={() => goHunk(1)}
@@ -410,7 +427,7 @@ export function DiffBody(props: { tab: Tab & { data: DiffSource }; visible: bool
           </button>
           <button
             type="button"
-            class="ib"
+            class="dt-btn"
             data-probe="diff.head.split"
             title={t('diff.split')}
             aria-pressed={mode() === 'split'}
@@ -420,8 +437,8 @@ export function DiffBody(props: { tab: Tab & { data: DiffSource }; visible: bool
           </button>
         </div>
       </HeadRow>
-      <div class="dsc">
-        <div class="fd" data-probe="diff.list">
+      <div class="dt-scroll">
+        <div class="dt-body" data-probe="diff.list">
           {body()}
         </div>
       </div>
