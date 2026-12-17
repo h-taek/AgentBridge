@@ -2,7 +2,7 @@
 //!
 //! Waiting For My Review는 `review-requested:@me`, Created By Me는 `author:@me`, All Open은 열린 PR 전부다.
 //! My Issues는 내게 배정된 열린 이슈, Created Issues는 내가 만든 열린 이슈다. 묶음마다 100건까지 읽는다.
-//! 다섯 목록은 서로 기다리지 않고 함께 읽는다. 묶음이 꽉 차면(`limit`건) 더 있을 수 있어, 화면이 '더 보기'로 그 묶음만
+//! 다섯 목록은 서로 기다리지 않고 함께 읽는다. 묶음마다 `limit`건까지만 보이고, 실제로 더 있는지는 한 건 더 읽어 알아낸다(`more`). 화면이 '더 보기'로 그 묶음만
 //! 100건 더 크게 다시 읽는다(`gh`에는 쪽 넘기기가 없어 한도를 키워 처음부터 읽는다). 한도는 최대 1000건이다.
 
 use std::collections::HashMap;
@@ -18,7 +18,8 @@ use super::repo::{self, Repo};
 
 /// 묶음 하나를 한 번에 읽는 건수이자 '더 보기'로 느는 단위.
 pub const PAGE: u32 = 100;
-const MAX: u32 = 1000;
+/// 한 묶음이 볼 수 있는 최대 건수. 이를 넘게 있으면 `more`가 참인 채 더 키울 수 없다.
+pub const MAX: u32 = 1000;
 
 /// 화면이 쥔 묶음별 한도(`waiting` · `created` · `open` · `mine` · `createdIssues`). 없으면 한 쪽이다.
 pub type Limits = HashMap<String, u32>;
@@ -62,6 +63,25 @@ pub struct Overview {
     pub open: Vec<PrItem>,
     pub mine: Vec<IssueItem>,
     pub created_issues: Vec<IssueItem>,
+    /// 묶음마다 보인 건수 뒤에 실제로 더 있는지.
+    pub more: More,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct More {
+    pub waiting: bool,
+    pub created: bool,
+    pub open: bool,
+    pub mine: bool,
+    pub created_issues: bool,
+}
+
+/// `limit + 1`건을 읽었다면 `limit`건으로 줄이고 더 있다고 알린다.
+fn trim<T>(mut v: Vec<T>, limit: u32) -> (Vec<T>, bool) {
+    let more = v.len() > limit as usize;
+    v.truncate(limit as usize);
+    (v, more)
 }
 
 pub fn json(out: &Out) -> AppResult<Value> {
@@ -123,8 +143,13 @@ pub fn issue_items(v: &Value) -> Vec<IssueItem> {
         .unwrap_or_default()
 }
 
-async fn prs(gh: &Gh, slug: &str, search: Option<&str>, limit: u32) -> AppResult<Vec<PrItem>> {
-    let limit = limit.to_string();
+async fn prs(
+    gh: &Gh,
+    slug: &str,
+    search: Option<&str>,
+    limit: u32,
+) -> AppResult<(Vec<PrItem>, bool)> {
+    let asked = (limit + 1).to_string();
     let mut args = vec![
         "pr",
         "list",
@@ -133,7 +158,7 @@ async fn prs(gh: &Gh, slug: &str, search: Option<&str>, limit: u32) -> AppResult
         "--state",
         "open",
         "--limit",
-        &limit,
+        &asked,
         "--json",
         "number,title,isDraft,headRefName,author,statusCheckRollup",
     ];
@@ -141,11 +166,16 @@ async fn prs(gh: &Gh, slug: &str, search: Option<&str>, limit: u32) -> AppResult
         args.extend(["--search", s]);
     }
     let out = gh.run(&args).await?.ok(&args)?;
-    Ok(pr_items(&json(&out)?))
+    Ok(trim(pr_items(&json(&out)?), limit))
 }
 
-async fn issues(gh: &Gh, slug: &str, who: [&str; 2], limit: u32) -> AppResult<Vec<IssueItem>> {
-    let limit = limit.to_string();
+async fn issues(
+    gh: &Gh,
+    slug: &str,
+    who: [&str; 2],
+    limit: u32,
+) -> AppResult<(Vec<IssueItem>, bool)> {
+    let asked = (limit + 1).to_string();
     let mut args = vec![
         "issue",
         "list",
@@ -154,7 +184,7 @@ async fn issues(gh: &Gh, slug: &str, who: [&str; 2], limit: u32) -> AppResult<Ve
         "--state",
         "open",
         "--limit",
-        &limit,
+        &asked,
         "--json",
         "number,title,labels",
     ];
@@ -162,9 +192,9 @@ async fn issues(gh: &Gh, slug: &str, who: [&str; 2], limit: u32) -> AppResult<Ve
     let out = gh.run(&args).await?;
     // 이슈를 끈 레포는 빈 목록이다.
     if !out.success() && out.stderr.contains("disabled issues") {
-        return Ok(Vec::new());
+        return Ok((Vec::new(), false));
     }
-    Ok(issue_items(&json(&out.ok(&args)?)?))
+    Ok(trim(issue_items(&json(&out.ok(&args)?)?), limit))
 }
 
 pub async fn overview(
@@ -192,15 +222,24 @@ pub async fn overview(
             limit_of(limits, "createdIssues")
         ),
     );
+    let ((waiting, w), (created, c), (open, o), (mine, m), (created_issues, ci)) =
+        (waiting?, created?, open?, mine?, created_issues?);
     Ok(Overview {
         repo: ctx.repo,
         viewer: ctx.viewer,
         root: ctx.root,
-        waiting: waiting?,
-        created: created?,
-        open: open?,
-        mine: mine?,
-        created_issues: created_issues?,
+        waiting,
+        created,
+        open,
+        mine,
+        created_issues,
+        more: More {
+            waiting: w,
+            created: c,
+            open: o,
+            mine: m,
+            created_issues: ci,
+        },
     })
 }
 
@@ -240,22 +279,45 @@ pub enum Items {
     Issues(Vec<IssueItem>),
 }
 
+/// '더 보기'의 답: 묶음 하나와 그 뒤에 실제로 더 있는지.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct GroupItems {
+    pub items: Items,
+    pub more: bool,
+}
+
 pub async fn group(
     gh: &Gh,
     cwd: &str,
     pin: Option<&str>,
     group: &str,
     limit: u32,
-) -> AppResult<Items> {
+) -> AppResult<GroupItems> {
     let (_, repo) = repo::find(cwd, pin).await?;
     let slug = repo.slug();
     let limit = limit.clamp(PAGE, MAX);
-    Ok(match group {
-        "waiting" => Items::Prs(prs(gh, &slug, Some("review-requested:@me"), limit).await?),
-        "created" => Items::Prs(prs(gh, &slug, Some("author:@me"), limit).await?),
-        "open" => Items::Prs(prs(gh, &slug, None, limit).await?),
-        "mine" => Items::Issues(issues(gh, &slug, ["--assignee", "@me"], limit).await?),
-        "createdIssues" => Items::Issues(issues(gh, &slug, ["--author", "@me"], limit).await?),
+    let (items, more) = match group {
+        "waiting" => {
+            let (v, m) = prs(gh, &slug, Some("review-requested:@me"), limit).await?;
+            (Items::Prs(v), m)
+        }
+        "created" => {
+            let (v, m) = prs(gh, &slug, Some("author:@me"), limit).await?;
+            (Items::Prs(v), m)
+        }
+        "open" => {
+            let (v, m) = prs(gh, &slug, None, limit).await?;
+            (Items::Prs(v), m)
+        }
+        "mine" => {
+            let (v, m) = issues(gh, &slug, ["--assignee", "@me"], limit).await?;
+            (Items::Issues(v), m)
+        }
+        "createdIssues" => {
+            let (v, m) = issues(gh, &slug, ["--author", "@me"], limit).await?;
+            (Items::Issues(v), m)
+        }
         _ => return Err(crate::error::AppError::invalid("모르는 묶음이다")),
-    })
+    };
+    Ok(GroupItems { items, more })
 }

@@ -47,6 +47,8 @@ export interface Overview {
   open: PrItem[];
   mine: IssueItem[];
   createdIssues: IssueItem[];
+  /** 묶음마다 보인 건수 뒤에 실제로 더 있는지(한 건 더 읽어 안 값). */
+  more: Record<GroupKey, boolean>;
 }
 
 /** `A` 새로 더함 · `M` 고침 · `D` 지움 · `R` 이름 바꿈. */
@@ -110,6 +112,8 @@ export type MergeMethod = 'merge' | 'squash' | 'rebase';
 export type GroupKey = 'waiting' | 'created' | 'open' | 'mine' | 'createdIssues';
 /** 묶음 하나를 한 번에 읽는 건수이자 '더 보기'로 느는 단위. 백엔드의 `PAGE`와 같다. */
 export const PAGE = 100;
+/** 한 묶음이 볼 수 있는 최대 건수. 백엔드의 `MAX`와 같다. 이 뒤로 더 있어도 키울 수 없다. */
+export const MAX = 1000;
 
 export interface IssueDetail {
   number: number;
@@ -121,7 +125,7 @@ export const githubOverview = (cwd: string, limits: Partial<Record<GroupKey, num
   call<Overview>('github_overview', { cwd, repo: repo ?? null, limits });
 /** '더 보기': 묶음 하나를 `limit`건까지 다시 읽는다. PR 묶음이면 `PrItem[]`, 이슈 묶음이면 `IssueItem[]`. */
 export const githubGroup = (cwd: string, group: GroupKey, limit: number, repo?: string) =>
-  call<PrItem[] | IssueItem[]>('github_group', { cwd, repo: repo ?? null, group, limit });
+  call<{ items: PrItem[] | IssueItem[]; more: boolean }>('github_group', { cwd, repo: repo ?? null, group, limit });
 export const githubIssue = (cwd: string, number: number, repo?: string) =>
   call<IssueDetail>('github_issue', { cwd, repo: repo ?? null, number });
 export const githubPrFiles = (cwd: string, number: number, repo?: string) =>

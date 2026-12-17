@@ -8,7 +8,7 @@ import { Chevron } from '../../ui/chevron';
 import { Icon } from '../../ui/icons';
 import { checkoutPr, openPrTab, startWorkingOnIssue } from './actions';
 import type { DiffSource } from '../../state/model';
-import type { Checks, IssueItem, PrFile, PrItem } from './api';
+import { MAX, type Checks, type IssueItem, type PrFile, type PrItem } from './api';
 import { BranchIcon, IssueIcon, PlayIcon, PrIcon } from './icons';
 import { handleFor, type GithubHandle, type GroupId } from './model';
 import './github.css';
@@ -177,9 +177,18 @@ function Group(props: { h: GithubHandle; id: GroupId; count: number; children: i
         <div class="gb">
           {props.children}
           <Show when={props.h.hasMore(props.id)}>
-            <button type="button" class="gmore" data-probe="github.more" disabled={props.h.view.more[props.id] === true} onClick={() => void props.h.loadMore(props.id)}>
-              {t('github.more')}
-            </button>
+            <Show
+              when={props.h.canGrow(props.id)}
+              fallback={
+                <div class="gnote" data-probe="github.limit">
+                  {t('github.limit', [MAX])}
+                </div>
+              }
+            >
+              <button type="button" class="gmore" data-probe="github.more" disabled={props.h.view.loadingMore[props.id] === true} onClick={() => void props.h.loadMore(props.id)}>
+                {t('github.more')}
+              </button>
+            </Show>
           </Show>
         </div>
       </Show>

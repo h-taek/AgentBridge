@@ -83,6 +83,8 @@ export interface FileVersions {
 }
 
 export const gitStatus = (cwd: string) => call<GitStatus>('git_status', { cwd });
+/** 작업 트리 맨 위 폴더(링크를 푼 실제 경로). 상태를 읽지 않는 가벼운 명령이다. 저장소가 아니면 오류. */
+export const gitToplevel = (cwd: string) => call<string>('git_toplevel', { cwd });
 export const gitGraph = (cwd: string, skip: number, limit: number) => call<GitGraph>('git_graph', { cwd, skip, limit });
 export const gitCommitFiles = (cwd: string, sha: string) => call<Change[]>('git_commit_files', { cwd, sha });
 export const gitFileVersions = (cwd: string, path: string, source: DiffSide, sha?: string) =>

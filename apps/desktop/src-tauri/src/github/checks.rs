@@ -2,7 +2,7 @@
 //!
 //! `gh ... --json statusCheckRollup`의 항목은 두 종류다. `CheckRun`(`status`·`conclusion`)과 `StatusContext`(`state`).
 //! 실패가 하나라도 있으면 `failed`, 아니면 끝나지 않은 것이 하나라도 있으면 `pending`, 아니면 `passed`다. 항목이 없으면 `none`.
-//! 응답을 해석하지 못하면(배열이 아님 · 모르는 종류 · 필요한 값이 없음) `unreadable`이다. 빈 목록으로 읽으면 '검사 없음'으로 보여
+//! 응답을 해석하지 못하면(배열이 아님 · 모르는 종류 · 낯선·빈 상태 값 · 필요한 값이 없음) `unreadable`이다. 빈 목록으로 읽으면 '검사 없음'으로 보여
 //! 병합 단추가 켜지므로, 읽지 못한 것은 읽지 못했다고 알린다.
 
 use serde::Serialize;
@@ -41,17 +41,23 @@ fn text<'a>(v: &'a Value, key: &str) -> Option<&'a str> {
     v.get(key).and_then(Value::as_str)
 }
 
+/// `gh`가 내는 값만 안다. 낯선 값(새로 생긴 상태 · 빈 값)은 진행 중으로 짐작하지 않고 `None`(읽지 못함)이다 — 병합 단추가
+/// 켜지는 쪽으로 틀리면 안 된다.
 fn item(v: &Value) -> Option<CheckItem> {
     let (name, state, url) = match text(v, "__typename")? {
         "CheckRun" => {
-            let state = if text(v, "status")? != "COMPLETED" {
-                ItemState::Pending
-            } else {
-                match text(v, "conclusion")? {
+            let state = match text(v, "status")? {
+                "COMPLETED" => match text(v, "conclusion")? {
                     "SUCCESS" | "NEUTRAL" => ItemState::Passed,
                     "SKIPPED" => ItemState::Skipped,
-                    _ => ItemState::Failed,
+                    "FAILURE" | "TIMED_OUT" | "CANCELLED" | "ACTION_REQUIRED"
+                    | "STARTUP_FAILURE" | "STALE" => ItemState::Failed,
+                    _ => return None,
+                },
+                "QUEUED" | "IN_PROGRESS" | "PENDING" | "WAITING" | "REQUESTED" => {
+                    ItemState::Pending
                 }
+                _ => return None,
             };
             (text(v, "name")?, state, text(v, "detailsUrl").unwrap_or(""))
         }
@@ -59,7 +65,8 @@ fn item(v: &Value) -> Option<CheckItem> {
             let state = match text(v, "state")? {
                 "SUCCESS" => ItemState::Passed,
                 "PENDING" | "EXPECTED" => ItemState::Pending,
-                _ => ItemState::Failed,
+                "FAILURE" | "ERROR" => ItemState::Failed,
+                _ => return None,
             };
             (
                 text(v, "context")?,

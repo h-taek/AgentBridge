@@ -47,5 +47,6 @@
   "gen.noSession": "No session to ask for a commit message",
   "gen.ended": "The session is not running",
   "gen.shell": "Terminal sessions can't be asked",
-  "gen.sent": "Asked {0} for a commit message. Copy the last line of the reply into the box"
+  "gen.sent": "Asked {0} for a commit message. Copy the last line of the reply into the box",
+  "guard.unknownSession": "Can't switch: could not check the folder of a running session: {0}"
 }

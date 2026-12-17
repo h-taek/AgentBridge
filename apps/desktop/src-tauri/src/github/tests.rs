@@ -240,6 +240,13 @@ fn checks_roll_up_failed_over_pending_over_passed() {
             Checks::Pending,
         ),
         (vec![ctx("ERROR")], Checks::Failed),
+        (vec![ctx("EXPECTED")], Checks::Pending),
+        (
+            vec![run("WAITING", ""), run("REQUESTED", ""), run("PENDING", "")],
+            Checks::Pending,
+        ),
+        (vec![run("COMPLETED", "STARTUP_FAILURE")], Checks::Failed),
+        (vec![run("COMPLETED", "ACTION_REQUIRED")], Checks::Failed),
         (vec![ctx("FAILURE")], Checks::Failed),
     ];
     for (items, want) in cases {
@@ -264,6 +271,13 @@ fn unreadable_check_responses_are_not_taken_for_no_checks() {
         json!([{ "__typename": "CheckRun", "name": "x" }]),
         json!([{ "__typename": "CheckRun", "name": "x", "status": "COMPLETED" }]),
         json!([{ "__typename": "StatusContext", "context": "ci" }]),
+        // 낯선·빈 상태를 '진행 중'이나 '실패 아님'으로 짐작하면 Merge가 켜진다.
+        json!([{ "__typename": "CheckRun", "name": "x", "status": "", "conclusion": "" }]),
+        json!([{ "__typename": "CheckRun", "name": "x", "status": "SOMETHING_NEW" }]),
+        json!([{ "__typename": "CheckRun", "name": "x", "status": "COMPLETED", "conclusion": "" }]),
+        json!([{ "__typename": "CheckRun", "name": "x", "status": "COMPLETED", "conclusion": "BRAND_NEW" }]),
+        json!([{ "__typename": "StatusContext", "context": "ci", "state": "" }]),
+        json!([{ "__typename": "StatusContext", "context": "ci", "state": "MYSTERY" }]),
         json!([good.clone(), { "__typename": "StatusContext" }]),
     ] {
         assert_eq!(checks::rollup(Some(&bad)), Checks::Unreadable, "{bad}");
@@ -820,25 +834,25 @@ async fn overview_and_group_pass_each_groups_own_limit_to_gh() {
             .unwrap()
             .to_string()
     };
-    assert_eq!(limit_for("review-requested:@me"), "200");
-    assert_eq!(limit_for("--search author:@me"), "100");
-    assert_eq!(limit_for("--assignee @me"), "1000");
+    assert_eq!(limit_for("review-requested:@me"), "201");
+    assert_eq!(limit_for("--search author:@me"), "101");
+    assert_eq!(limit_for("--assignee @me"), "1001");
     assert_eq!(
         limit_for(
-            "issue list -R github.com/octo/demo --state open --limit 100 --json number,title,labels --author @me"
+            "issue list -R github.com/octo/demo --state open --limit 101 --json number,title,labels --author @me"
         ),
-        "100"
+        "101"
     );
 
     let items = lists::group(&fake.gh(), &c, None, "created", 300)
         .await
         .unwrap();
-    assert!(matches!(items, lists::Items::Prs(ref v) if v.len() == 2));
-    assert!(fake.called("--limit 300"));
+    assert!(matches!(items.items, lists::Items::Prs(ref v) if v.len() == 2));
+    assert!(fake.called("--limit 301"));
     let issues = lists::group(&fake.gh(), &c, None, "mine", 100)
         .await
         .unwrap();
-    assert!(matches!(issues, lists::Items::Issues(ref v) if v.len() == 1));
+    assert!(matches!(issues.items, lists::Items::Issues(ref v) if v.len() == 1));
     assert_eq!(
         lists::group(&fake.gh(), &c, None, "nope", 100)
             .await
@@ -872,4 +886,51 @@ async fn unreadable_checks_surface_as_unreadable_in_detail_and_lists() {
         o.open.iter().map(|x| x.checks).collect::<Vec<_>>(),
         [Checks::Unreadable, Checks::Failed]
     );
+}
+
+// ─── 실제로 더 있는지 ───
+
+/// `count`개짜리 PR 목록을 내는 셸 조각.
+fn prs_json(count: u32) -> String {
+    format!(
+        r#"awk 'BEGIN{{printf "["; for(i=1;i<={count};i++){{printf "%s{{\"number\":%d,\"title\":\"t\",\"isDraft\":false,\"headRefName\":\"h\",\"author\":{{\"login\":\"a\"}},\"statusCheckRollup\":[]}}", (i>1?",":""), i}}; print "]"}}'"#
+    )
+}
+
+// 잡는 결함: 한도와 같은 건수가 왔다는 이유만으로 '더 있다'고 보여(정확히 100건인 묶음에 헛된 더 보기), 또는 1000건 상한에서 더 있어도
+// 알리지 못한다. 한 건 더 읽어 실제로 더 있을 때만 `more`이고, 보이는 건수는 한도를 넘지 않는다.
+#[tokio::test]
+async fn more_is_reported_only_when_one_more_item_really_exists() {
+    let d = github_repo();
+    let c = cwd(&d);
+    let arms = format!(
+        r##"*"user --jq"*) echo octocat; exit 0;;
+*"review-requested:@me"*) {w}; exit 0;;
+*"--search author:@me"*) {cr}; exit 0;;
+*"pr list"*) {o}; exit 0;;
+*"issue list"*) echo '[]'; exit 0;;"##,
+        w = prs_json(101),
+        cr = prs_json(100),
+        o = prs_json(3),
+    );
+    let fake = Fake::new(&arms);
+    let o = lists::overview(&fake.gh(), &c, None, &Default::default())
+        .await
+        .unwrap();
+    assert_eq!((o.waiting.len(), o.more.waiting), (100, true));
+    assert_eq!((o.created.len(), o.more.created), (100, false));
+    assert_eq!((o.open.len(), o.more.open), (3, false));
+    assert!(!o.more.mine && !o.more.created_issues);
+
+    // 상한(1000)에서도 한 건 더 있으면 `more`이고 보이는 건수는 1000이다.
+    let cap = Fake::new(&format!(
+        r##"*"user --jq"*) echo octocat; exit 0;;
+*"--limit 1001"*) {big}; exit 0;;"##,
+        big = prs_json(1001),
+    ));
+    let g = lists::group(&cap.gh(), &c, None, "open", 5000)
+        .await
+        .unwrap();
+    assert!(g.more);
+    assert!(matches!(g.items, lists::Items::Prs(ref v) if v.len() == 1000));
 }

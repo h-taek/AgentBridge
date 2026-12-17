@@ -24,5 +24,6 @@
   "issue.failed": "Could not read the issue: {0}",
   "more": "Load more",
   "guide.repoChanged": "This folder's GitHub remote changed from {0} to {1}. Reopen it",
-  "pr.checks.unreadable": "Checks could not be read"
+  "pr.checks.unreadable": "Checks could not be read",
+  "limit": "Showing the first {0}. See the rest on GitHub"
 }

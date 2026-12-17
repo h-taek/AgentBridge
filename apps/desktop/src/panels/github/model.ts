@@ -2,8 +2,9 @@
 // 읽는 때: 패널을 열 때 · 창 초점이 돌아올 때(10초 안에 읽었으면 건너뛴다) · 새로고침 단추. 폴링은 없다.
 // 읽는 중에 또 요청이 오면 끝난 뒤 한 번만 더 읽는다. 읽다 실패해도 이전 목록은 남기고 안내를 위에 얹는다.
 import { createRoot } from 'solid-js';
+import { batch } from 'solid-js';
 import { createStore, produce } from 'solid-js/store';
-import { PAGE, githubGroup, githubOverview, githubPrFiles, repoKey, type GroupKey, type Overview, type PrFile } from './api';
+import { MAX, PAGE, githubGroup, githubOverview, githubPrFiles, repoKey, type GroupKey, type Overview, type PrFile } from './api';
 import { guideOf, type Guide } from './guide';
 
 export type GroupId = GroupKey;
@@ -26,7 +27,7 @@ export interface GithubView {
   /** 묶음별로 읽는 건수. '더 보기'가 100씩 키우고, 새로고침도 이 한도로 읽는다. */
   limits: Record<GroupId, number>;
   /** '더 보기'를 읽는 중인 묶음. */
-  more: Partial<Record<GroupId, boolean>>;
+  loadingMore: Partial<Record<GroupId, boolean>>;
 }
 
 export interface GithubHandle {
@@ -39,13 +40,17 @@ export interface GithubHandle {
   toggleGroup(id: GroupId): void;
   /** PR 줄을 펼치고 접는다. 처음 펼치면 바뀐 파일을 읽는다. */
   toggleRow(key: string, number: number): void;
-  /** 묶음이 한도만큼 꽉 찼으면 더 있을 수 있다. */
+  /** 보인 건수 뒤에 실제로 더 있는지(백엔드가 한 건 더 읽어 알려 준 값). */
   hasMore(id: GroupId): boolean;
+  /** 한도를 더 키울 수 있는지. 상한(`MAX`)에 닿았으면 더 있어도 키울 수 없다. */
+  canGrow(id: GroupId): boolean;
   /** 묶음 하나를 100건 더 크게 다시 읽는다. */
   loadMore(id: GroupId): Promise<void>;
   /** 이 목록이 읽힌 저장소(`소유자/레포`). 이 목록에서 나가는 요청이 이 저장소에만 가게 고정하는 값이다. */
   repo(): string | undefined;
 }
+
+const GROUPS: GroupId[] = ['waiting', 'created', 'open', 'mine', 'createdIssues'];
 
 const handles = new Map<string, GithubHandle>();
 
@@ -59,8 +64,11 @@ function create(cwd: string, workspacePath: string): GithubHandle {
       expanded: {},
       files: {},
       limits: { waiting: PAGE, created: PAGE, open: PAGE, mine: PAGE, createdIssues: PAGE },
-      more: {},
+      loadingMore: {},
     });
+    // 묶음별 요청 번호. 묶음을 읽는 요청(새로고침 · 더 보기)이 시작할 때 올리고, 응답이 왔을 때 그대로인 것만 반영한다 —
+    // 느린 응답이 더 새 응답의 목록·한도를 덮어쓰지 못하게 한다.
+    const gen: Record<GroupId, number> = { waiting: 0, created: 0, open: 0, mine: 0, createdIssues: 0 };
     let running: Promise<void> | null = null;
     let again = false;
     let readAt = 0;
@@ -77,8 +85,23 @@ function create(cwd: string, workspacePath: string): GithubHandle {
     async function read(): Promise<void> {
       setView('loading', true);
       try {
+        const mine = { ...gen };
+        for (const g of GROUPS) mine[g] = ++gen[g];
         const data = await githubOverview(cwd, { ...view.limits });
-        setView({ data, guide: null });
+        batch(() => {
+          if (!view.data) {
+            setView({ data, guide: null });
+            return;
+          }
+          // 읽는 동안 더 새 요청(더 보기)이 맡은 묶음은 그 요청의 결과를 지키고, 나머지만 새 목록으로 바꾼다.
+          setView('guide', null);
+          setView('data', { repo: data.repo, viewer: data.viewer, root: data.root });
+          for (const g of GROUPS) {
+            if (gen[g] !== mine[g]) continue;
+            setView('data', g as never, data[g] as never);
+            setView('data', 'more', g, data.more[g]);
+          }
+        });
         // 바뀐 파일은 PR이 새 커밋을 받았을 수 있으니 펼쳐 둔 것만 다시 읽는다. 목록에서 사라진 PR의 것은 버린다.
         const numbers = new Set([...data.waiting, ...data.created, ...data.open].map((p) => p.number));
         setView(
@@ -126,25 +149,33 @@ function create(cwd: string, workspacePath: string): GithubHandle {
         setView('groups', id, !view.groups[id]);
       },
       hasMore(id) {
-        const list = view.data?.[id];
-        return !!list && list.length >= view.limits[id];
+        return view.data?.more[id] === true;
+      },
+      canGrow(id) {
+        return view.limits[id] < MAX;
       },
       async loadMore(id) {
-        if (view.more[id] || !view.data) return;
-        const limit = view.limits[id] + PAGE;
-        setView('more', id, true);
+        if (view.loadingMore[id] || !view.data) return;
+        const limit = Math.min(view.limits[id] + PAGE, MAX);
+        const mine = ++gen[id];
+        setView('loadingMore', id, true);
         try {
-          const items = await githubGroup(cwd, id, limit, handle.repo());
-          // 읽는 동안 새로고침이 목록을 바꿨을 수 있어, 한도와 목록은 함께 바꾼다.
-          setView('limits', id, limit);
-          setView('data', id as never, items as never);
+          const r = await githubGroup(cwd, id, limit, handle.repo());
+          // 읽는 동안 새로고침이 이 묶음을 맡았으면 그 결과가 더 새롭다. 한도와 목록과 '더 있음'은 함께 바꾼다.
+          if (gen[id] !== mine) return;
+          batch(() => {
+            setView('limits', id, limit);
+            setView('data', id as never, r.items as never);
+            setView('data', 'more', id, r.more);
+          });
         } catch (e) {
+          if (gen[id] !== mine) return;
           const guide = guideOf(e);
           // 그 사이 폴더의 origin이 바뀌었으면 이 목록은 옛 저장소 것이다 — 통째로 다시 읽는다.
           if (guide.kind === 'repo-changed') void handle.refresh();
           else setView('guide', guide);
         } finally {
-          setView('more', id, false);
+          setView('loadingMore', id, false);
         }
       },
       repo() {

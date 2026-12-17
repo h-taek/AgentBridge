@@ -5,7 +5,8 @@ import type { GitStatus } from './api';
 
 let list: SessionListItem[] = [];
 const gitStatus = vi.fn<(cwd: string) => Promise<GitStatus>>();
-vi.mock('./api', () => ({ gitStatus: (cwd: string) => gitStatus(cwd) }));
+const gitToplevel = vi.fn<(cwd: string) => Promise<string>>();
+vi.mock('./api', () => ({ gitStatus: (cwd: string) => gitStatus(cwd), gitToplevel: (cwd: string) => gitToplevel(cwd) }));
 vi.mock('../../core/client', () => ({
   conn: () => ({ epoch: 1, state: 'ready' }),
   setWorkspaces: async (paths: string[]) => ({ workspaces: paths.map((path) => ({ path, workspaceId: `id:${path}` })) }),
@@ -63,6 +64,8 @@ const topsOf = (over: Partial<GitStatus> = {}) => async (cwd: string) => status(
 
 beforeEach(() => {
   gitStatus.mockReset();
+  gitToplevel.mockReset();
+  gitToplevel.mockImplementation(async (cwd) => tops[cwd] ?? cwd);
   for (const k of Object.keys(tops)) delete tops[k];
 });
 
@@ -154,5 +157,36 @@ describe('canSwitchBranch', () => {
     gitStatus.mockImplementation(topsOf());
     const can = await setup([session('sub', { cwd: '/repo/trees/x' })]);
     expect(await can('/ws')).toEqual({ ok: true });
+  });
+
+  // 잡는 결함: 세션 폴더의 맨 위를 구하지 못했을 때(git이 느리거나 실패) 원래 경로로 대신해 '다른 작업 트리'로 보고 옮기기를 허락한다.
+  // 같은 작업 트리의 하위 폴더 세션일 수 있으므로 확인하지 못했으면 막고, 이유를 보인다.
+  it('refuses when the top of a running session folder cannot be determined', async () => {
+    tops['/ws'] = '/repo';
+    gitStatus.mockImplementation(topsOf());
+    const can = await setup([session('deep', { cwd: '/repo/pkg', title: 'deep one' })]);
+    gitToplevel.mockRejectedValue(new Error('timeout'));
+    const r = await can('/ws');
+    expect(r.ok).toBe(false);
+    expect(r.ok === false && r.reason).toContain('deep one');
+    expect(r.ok === false && r.reason).toContain('could not check the folder');
+    // 확인된 같은 작업 트리 세션이 함께 있으면 그 이유가 먼저다.
+    list = [session('deep', { cwd: '/repo/pkg', title: 'deep one' }), session('same', { cwd: '/repo', title: 'same one' })];
+    const store = await import('../../state/store');
+    await store.refreshSessions('/ws');
+    await flush();
+    const r2 = await can('/ws');
+    expect(r2.ok === false && r2.reason).toContain('same one');
+  });
+
+  // 잡는 결함: 세션 폴더마다 상태 전체(gitStatus)를 읽어 느린 저장소에서 판정이 늦거나 실패한다. 세션 폴더는 가벼운 맨 위 조회만 쓴다.
+  it('asks only for the top of session folders and reads the full status only for the folder being switched', async () => {
+    tops['/repo/pkg'] = '/repo';
+    gitStatus.mockImplementation(topsOf());
+    tops['/ws'] = '/repo';
+    const can = await setup([session('deep', { cwd: '/repo/pkg' }), session('shell', { cwd: '/elsewhere', model: null, kind: 'shell' })]);
+    await can('/ws');
+    expect(gitStatus.mock.calls.map((c) => c[0])).toEqual(['/ws']);
+    expect(gitToplevel.mock.calls.map((c) => c[0])).toEqual(['/repo/pkg']);
   });
 });

@@ -18,7 +18,7 @@ use tauri::{AppHandle, Runtime, ipc::Invoke};
 use crate::error::AppResult;
 
 use gh::Gh;
-use lists::{IssueDetail, Items, Limits, Overview};
+use lists::{GroupItems, IssueDetail, Limits, Overview};
 use pr::{PrDetail, PrFile, Versions};
 use repo::Context;
 
@@ -74,7 +74,7 @@ async fn github_group(
     repo: Option<String>,
     group: String,
     limit: u32,
-) -> AppResult<Items> {
+) -> AppResult<GroupItems> {
     lists::group(&Gh::system(), &cwd, repo.as_deref(), &group, limit).await
 }
 

@@ -63,6 +63,13 @@ async fn git_status(cwd: String) -> AppResult<Status> {
     status::read(&repo::open(&cwd).await?).await
 }
 
+/// 작업 트리 맨 위 폴더(`rev-parse --show-toplevel`, 링크를 푼 실제 경로). 상태를 읽지 않는 가벼운 명령이다 —
+/// 어느 폴더가 같은 작업 트리에 속하는지만 가를 때 쓴다(브랜치 옮기기를 막는 판정).
+#[tauri::command]
+async fn git_toplevel(cwd: String) -> AppResult<String> {
+    Ok(repo::open(&cwd).await?.top.to_string_lossy().into_owned())
+}
+
 #[tauri::command]
 async fn git_graph(cwd: String, skip: usize, limit: usize) -> AppResult<Graph> {
     history::graph(&repo::open(&cwd).await?, skip, limit.clamp(1, 500)).await
@@ -187,6 +194,7 @@ async fn git_subscribe(git: State<'_, Git>, channel: Channel<Value>) -> AppResul
 pub fn handler<R: Runtime>() -> impl Fn(Invoke<R>) -> bool + Send + Sync + 'static {
     tauri::generate_handler![
         git_status,
+        git_toplevel,
         git_graph,
         git_commit_files,
         git_file_versions,

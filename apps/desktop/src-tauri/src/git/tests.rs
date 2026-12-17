@@ -176,6 +176,36 @@ async fn status_reports_merge_conflict_as_operation_and_conflict_entry() {
     assert_eq!(names(&s.changes), [("a.txt".into(), "!".into())]);
 }
 
+// 잡는 결함: 하위 폴더나 링크 경로로 물으면 작업 트리 맨 위가 아니라 물은 경로를 돌려줘, 같은 작업 트리의 폴더가 서로 다른 것으로
+// 가려진다(브랜치 옮기기 판정이 하위 폴더 세션을 놓친다). 저장소가 아니면 오류여야 한다 — 빈 값·원래 경로로 때우지 않는다.
+#[tokio::test]
+async fn toplevel_resolves_subfolders_and_links_to_the_real_top_and_fails_outside_a_repo() {
+    let d = fresh();
+    write(d.path(), "pkg/deep/x.txt", "x\n");
+    let top = std::fs::canonicalize(d.path()).unwrap();
+    let sub = d.path().join("pkg/deep");
+    let got = super::git_toplevel(sub.to_str().unwrap().into())
+        .await
+        .unwrap();
+    assert_eq!(std::fs::canonicalize(&got).unwrap(), top);
+    assert_eq!(PathBuf::from(&got), top, "링크가 풀린 실제 경로여야 한다");
+
+    let links = tempfile::tempdir().unwrap();
+    let link = links.path().join("to-repo");
+    std::os::unix::fs::symlink(d.path(), &link).unwrap();
+    let got = super::git_toplevel(link.join("pkg").to_str().unwrap().into())
+        .await
+        .unwrap();
+    assert_eq!(PathBuf::from(got), top);
+
+    let plain = tempfile::tempdir().unwrap();
+    assert!(
+        super::git_toplevel(plain.path().to_str().unwrap().into())
+            .await
+            .is_err()
+    );
+}
+
 #[tokio::test]
 async fn open_rejects_non_repo_and_relative_path() {
     let d = tempfile::tempdir().unwrap();

@@ -53,6 +53,7 @@ const overview = (over: Partial<Overview> = {}): Overview => ({
   open: [pr(14, { checks: 'passed' }), pr(99), pr(98), pr(97)],
   mine: [issue(21, ['bug'])],
   createdIssues: [issue(30), issue(31)],
+  more: { waiting: false, created: false, open: false, mine: false, createdIssues: false },
   ...over,
 });
 
@@ -120,20 +121,22 @@ describe('GitHub panel body', () => {
     m.dispose();
   });
 
-  // 잡는 결함: 묶음이 100건에서 조용히 잘려 더 있는 PR이 안 보이거나, '더 보기'가 다른 묶음·한도를 건드리고 새로고침 때 100건으로 되돌아간다.
-  // 100건 미만이면 더 보기를 보이지 않는다.
-  it('shows Load more only for a full group, reads that group 100 further with the pinned repo, and keeps the limit on refresh', async () => {
-    const full = Array.from({ length: 100 }, (_, i) => pr(1000 + i));
-    const m = await mount(overview({ waiting: full, created: [pr(5)] }));
+  const full = Array.from({ length: 100 }, (_, i) => pr(1000 + i));
+  const flags = (over: Partial<Overview['more']>): Overview['more'] => ({ waiting: false, created: false, open: false, mine: false, createdIssues: false, ...over });
+
+  // 잡는 결함: 묶음이 100건에서 조용히 잘려 더 있는 PR이 안 보이거나, 정확히 100건뿐인 묶음에 헛된 '더 보기'가 뜬다. 단추는 백엔드가
+  // 알려 준 '실제로 더 있음'으로만 보이고, 누르면 그 묶음만 100건 더 크게(저장소 고정과 함께) 읽는다. 새로고침도 키운 한도로 읽는다.
+  it('shows Load more only where the backend says there is more, reads that group 100 further and keeps the limit on refresh', async () => {
+    const m = await mount(overview({ waiting: full, created: Array.from({ length: 100 }, (_, i) => pr(3000 + i)), more: flags({ waiting: true }) }));
     const more = () => m.qa('[data-probe="github.more"]');
     expect(more()).toHaveLength(1);
     expect(more()[0].closest('.gb')!.previousElementSibling!.getAttribute('data-group')).toBe('waiting');
 
-    api.githubGroup.mockResolvedValue([...full, ...Array.from({ length: 30 }, (_, i) => pr(2000 + i))]);
+    api.githubGroup.mockResolvedValue({ items: [...full, ...Array.from({ length: 30 }, (_, i) => pr(2000 + i))], more: false });
     more()[0].click();
     await flush();
     expect(api.githubGroup).toHaveBeenCalledWith('/ws', 'waiting', 200, 'octo/demo');
-    expect(m.qa('[data-probe="github.pr.row"]')).toHaveLength(130 + 1);
+    expect(m.qa('[data-probe="github.pr.row"]').filter((r) => Number(r.dataset.number) >= 2000 && Number(r.dataset.number) < 3000)).toHaveLength(30);
     expect(more()).toHaveLength(0);
 
     api.githubOverview.mockClear();
@@ -143,10 +146,68 @@ describe('GitHub panel body', () => {
     m.dispose();
   });
 
+  // 잡는 결함: 상한(1000건)에 닿았는데 '더 보기'가 계속 떠 같은 1000건만 다시 읽거나, 더 있다는 사실을 알리지 못한다.
+  it('stops growing at the cap and says there is more beyond it', async () => {
+    const m = await mount(overview({ waiting: full, more: flags({ waiting: true }) }));
+    api.githubGroup.mockImplementation(async (_c: string, _g: string, limit: number) => ({ items: full, more: true, limit }));
+    for (let i = 0; i < 9; i++) {
+      m.q('[data-probe="github.more"]')!.click();
+      await flush();
+    }
+    expect(api.githubGroup).toHaveBeenLastCalledWith('/ws', 'waiting', 1000, 'octo/demo');
+    expect(m.q('[data-probe="github.more"]')).toBeNull();
+    expect(m.q('[data-probe="github.limit"]')!.textContent).toBe('Showing the first 1000. See the rest on GitHub');
+    m.dispose();
+  });
+
+  // 잡는 결함: 더 보기와 새로고침의 응답이 엇갈려 도착해 느린 옛 응답이 더 큰 목록을 줄이거나, 한도와 목록이 서로 다른 값이 된다.
+  it('keeps the newer result when Load more and a refresh answer out of order', async () => {
+    const deferred = <T,>() => {
+      let resolve!: (v: T) => void;
+      const promise = new Promise<T>((r) => (resolve = r));
+      return { promise, resolve };
+    };
+    const grown = [...full, ...Array.from({ length: 30 }, (_, i) => pr(2000 + i))];
+    const waitingRows = (m: Awaited<ReturnType<typeof mount>>) =>
+      m.qa('[data-probe="github.pr.row"]').filter((r) => Number(r.dataset.number) >= 1000).length;
+
+    // A. 새로고침이 먼저 시작하고, 더 보기가 먼저 끝난 뒤 느린 새로고침 응답이 온다 → 더 큰 목록이 남는다.
+    const a = await mount(overview({ waiting: full, more: flags({ waiting: true }) }));
+    const slowRefresh = deferred<Overview>();
+    api.githubOverview.mockReturnValueOnce(slowRefresh.promise);
+    a.q('[data-probe="github.refresh"]')!.click();
+    api.githubGroup.mockResolvedValueOnce({ items: grown, more: false });
+    a.qa('[data-probe="github.more"]')[0].click();
+    await flush();
+    expect(waitingRows(a)).toBe(130);
+    slowRefresh.resolve(overview({ waiting: full, more: flags({ waiting: true }) }));
+    await flush();
+    expect(waitingRows(a)).toBe(130);
+    expect(a.qa('[data-probe="github.more"]')).toHaveLength(0);
+    a.dispose();
+
+    // B. 더 보기가 먼저 시작하고, 새로고침이 먼저 끝난 뒤 느린 더 보기 응답이 온다 → 새로고침 결과가 남고 한도는 어긋나지 않는다.
+    const b = await mount(overview({ waiting: full, more: flags({ waiting: true }) }));
+    const slowMore = deferred<{ items: PrItem[]; more: boolean }>();
+    api.githubGroup.mockReturnValueOnce(slowMore.promise);
+    b.qa('[data-probe="github.more"]')[0].click();
+    api.githubOverview.mockResolvedValueOnce(overview({ waiting: [...full], more: flags({ waiting: true }) }));
+    b.q('[data-probe="github.refresh"]')!.click();
+    await flush();
+    slowMore.resolve({ items: grown, more: false });
+    await flush();
+    expect(waitingRows(b)).toBe(100);
+    expect(b.qa('[data-probe="github.more"]')).toHaveLength(1);
+    api.githubOverview.mockClear();
+    b.q('[data-probe="github.refresh"]')!.click();
+    await flush();
+    expect(api.githubOverview).toHaveBeenCalledWith('/ws', expect.objectContaining({ waiting: 100 }));
+    b.dispose();
+  });
+
   // 잡는 결함: '더 보기' 중에 폴더의 origin이 바뀌었는데 옛 저장소 목록 뒤에 새 저장소의 항목이 이어 붙는다.
   it('re-reads the whole panel when the repo changed under Load more', async () => {
-    const full = Array.from({ length: 100 }, (_, i) => pr(1000 + i));
-    const m = await mount(overview({ waiting: full }));
+    const m = await mount(overview({ waiting: full, more: flags({ waiting: true }) }));
     api.githubGroup.mockRejectedValueOnce(new AppError('invalid', 'x', { reason: 'repo-changed', expected: 'octo/demo', actual: 'fork/demo' }));
     api.githubOverview.mockResolvedValue(overview({ repo: { host: 'github.com', owner: 'fork', name: 'demo' }, waiting: [pr(7)] }));
     m.qa('[data-probe="github.more"]')[0].click();
