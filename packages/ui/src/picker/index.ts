@@ -1,16 +1,28 @@
 // 서빙되는 페이지 안에서 도는 유일한 우리 코드다. 페이지는 신뢰 대상이 아니므로 이 스크립트는
 // 사용자가 치는 글을 보지 않는다 — 좌표와 요소 정보만 밖으로 보낸다(spec 3.4).
 (() => {
+  // 두 가지로 쓴다. (1) core 뷰어가 워크스페이스 HTML 끝에 `<script data-ab-origin>`으로 넣는다: iframe 안에서 돌고 부모
+  // 창에 postMessage로 말한다. (2) 데스크톱 앱이 브라우저 탭의 일반 웹 페이지에 초기화 스크립트로 넣는다: `window.__AB_TOP__`을
+  // 1로 둔 뒤 이 번들을 이어 붙이고, 페이지는 최상위 창이라 부모가 없다. 이때는 `abpick://p?d=<JSON>` 이동을 시도해 앱에 알리고
+  // (앱이 이동을 취소한다), 앱이 `window.__abHost(메시지)`로 말한다(계획 4.4절).
   const origin = document.currentScript?.getAttribute('data-ab-origin') ?? '';
-  if (!origin) return;
+  const topLevel = (window as { __AB_TOP__?: unknown }).__AB_TOP__ === 1 && window === window.top;
+  if (!origin && !topLevel) return;
 
-  const host = document.createElement('div');
-  host.style.cssText = 'position:fixed;inset:0;pointer-events:none;z-index:2147483647';
-  const root = host.attachShadow({ mode: 'closed' });
-  const box = document.createElement('div');
-  box.style.cssText = 'position:fixed;border:2px solid #ff8c00;pointer-events:none;display:none';
-  root.appendChild(box);
-  document.documentElement.appendChild(host);
+  // 문서 시작에는 documentElement가 없을 수 있어(초기화 스크립트) 오버레이는 처음 쓸 때 만든다. iframe 쪽은 지금처럼 바로 만든다.
+  let box: HTMLDivElement | null = null;
+  const ensureBox = (): HTMLDivElement => {
+    if (box) return box;
+    const host = document.createElement('div');
+    host.style.cssText = 'position:fixed;inset:0;pointer-events:none;z-index:2147483647';
+    const root = host.attachShadow({ mode: 'closed' });
+    box = document.createElement('div');
+    box.style.cssText = 'position:fixed;border:2px solid #ff8c00;pointer-events:none;display:none';
+    root.appendChild(box);
+    document.documentElement.appendChild(host);
+    return box;
+  };
+  if (!topLevel) ensureBox();
 
   let agent = false;
   // shift+클릭 대신 보낸 클릭이 이 리스너를 다시 지나는 동안 켠다. 안 켜면 그 클릭을 짚는다.
@@ -18,21 +30,53 @@
   let picked: Element | null = null;
   let hover: Element | null = null;
 
-  const send = (msg: unknown) => parent.postMessage(msg, origin);
+  // 최상위 창: 이동 시도는 문서를 다 읽은 뒤에만 한다(읽는 도중에 하면 페이지 읽기가 멈춘다, research 13 5절). 연달아 시도하면
+  // 앞 것이 묻힐 수 있어 30ms 간격으로 하나씩 보내고, 아직 안 보낸 rect는 최신 것 하나만 남긴다.
+  type Out = { ab: string };
+  const outbox: Out[] = [];
+  let outTimer = 0;
+  let loading = false;
+  const drain = () => {
+    outTimer = 0;
+    if (document.readyState !== 'complete') {
+      if (!loading) {
+        loading = true;
+        addEventListener('load', () => {
+          loading = false;
+          drain();
+        }, { once: true });
+      }
+      return;
+    }
+    const msg = outbox.shift();
+    if (msg === undefined) return;
+    location.href = `abpick://p?d=${encodeURIComponent(JSON.stringify(msg))}`;
+    if (outbox.length > 0) outTimer = window.setTimeout(drain, 30);
+  };
+  const sendTop = (msg: Out) => {
+    if (msg.ab === 'rect') {
+      const at = outbox.findIndex((m) => m.ab === 'rect');
+      if (at >= 0) outbox.splice(at, 1);
+    }
+    outbox.push(msg);
+    if (!outTimer && !loading) drain();
+  };
+  const send = (msg: Out & Record<string, unknown>) => (topLevel ? sendTop(msg) : parent.postMessage(msg, origin));
 
   // 오버레이는 position:fixed라 화면 기준으로 그린다. 페이지가 스크롤되면 요소는 움직이는데
   // 상자는 그 자리에 남으므로, 스크롤·크기 변화 때마다 다시 그려야 한다.
   const drawBox = (el: Element | null) => {
     if (!el || !el.isConnected) {
-      box.style.display = 'none';
+      if (box) box.style.display = 'none';
       return;
     }
+    const b = ensureBox();
     const r = el.getBoundingClientRect();
-    box.style.left = `${r.left}px`;
-    box.style.top = `${r.top}px`;
-    box.style.width = `${r.width}px`;
-    box.style.height = `${r.height}px`;
-    box.style.display = 'block';
+    b.style.left = `${r.left}px`;
+    b.style.top = `${r.top}px`;
+    b.style.width = `${r.width}px`;
+    b.style.height = `${r.height}px`;
+    b.style.display = 'block';
   };
   const rectOf = (el: Element) => {
     const r = el.getBoundingClientRect();
@@ -84,15 +128,12 @@
     };
   };
 
-  addEventListener('message', (e) => {
-    if (e.origin !== origin) return; // 페이지가 자기에게 보낸 것은 출처가 달라 걸러진다
-    if (e.source !== parent) return; // 부모(뷰어 웹뷰)가 보낸 것만 — 페이지 안의 다른 프레임이 흉내 내지 못하게
-    const d = e.data as { ab?: string; mode?: string; y?: number };
+  const onHost = (d: { ab?: string; mode?: string; y?: number } | null | undefined) => {
     if (d?.ab === 'mode') {
       if (d.mode !== 'agent' && d.mode !== 'read') return;
       agent = d.mode === 'agent';
       if (!agent) {
-        box.style.display = 'none';
+        if (box) box.style.display = 'none';
         picked = null;
         hover = null;
       }
@@ -106,7 +147,17 @@
         addEventListener('load', () => scrollTo(0, y), { once: true });
       }
     }
-  });
+  };
+  if (topLevel) {
+    // 앱이 `webview.eval`로 부른다. 목록에 드러나지 않게 한다.
+    Object.defineProperty(window, '__abHost', { value: onHost, enumerable: false, configurable: false });
+  } else {
+    addEventListener('message', (e) => {
+      if (e.origin !== origin) return; // 페이지가 자기에게 보낸 것은 출처가 달라 걸러진다
+      if (e.source !== parent) return; // 부모(뷰어 웹뷰)가 보낸 것만 — 페이지 안의 다른 프레임이 흉내 내지 못하게
+      onHost(e.data as { ab?: string; mode?: string; y?: number });
+    });
+  }
 
   addEventListener(
     'pointerover',
@@ -175,8 +226,10 @@
   };
   addEventListener('scroll', follow, true);
   addEventListener('resize', follow);
-  addEventListener('hashchange', () => send({ ab: 'hash', url: location.pathname + location.hash }));
-  addEventListener('pagehide', () => send({ ab: 'leave', y: scrollY }));
-
-  send({ ab: 'ready', url: location.pathname + location.hash });
+  // 이동 기록·스크롤 복원·준비 신호는 iframe 쪽(뷰어 이동 기록)만 쓴다. 일반 웹 페이지는 웹뷰의 자체 기록을 쓴다.
+  if (!topLevel) {
+    addEventListener('hashchange', () => send({ ab: 'hash', url: location.pathname + location.hash }));
+    addEventListener('pagehide', () => send({ ab: 'leave', y: scrollY }));
+    send({ ab: 'ready', url: location.pathname + location.hash });
+  }
 })();

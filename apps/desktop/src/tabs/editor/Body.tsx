@@ -23,6 +23,7 @@ import '../../ui/ui.css';
 import { editing, external, loadLanguage, look, replaceText } from './cm';
 import { FileDoc } from './doc';
 import { displayPath } from './paths';
+import { ViewerSwitch } from '../browser/ViewerSwitch';
 import './editor.css';
 
 export interface EditorTabData {
@@ -226,6 +227,7 @@ export function EditorBody(props: { tab: Tab & { data: EditorTabData }; visible:
           {shownPath()}
         </span>
         <span class="sp" />
+        <ViewerSwitch workspacePath={workspacePath()} path={props.tab.data.path} />
       </div>
       <Show when={doc.band()}>
         <div class="eband" role="alert" data-probe="tab.editor.band">

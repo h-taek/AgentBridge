@@ -1,6 +1,6 @@
 import { describe, it } from 'node:test';
 import { strict as assert } from 'node:assert';
-import { buildViewerPrompt, VIEWER_TEXT_MAX } from '../src/payload/index.ts';
+import { buildPagePrompt, buildViewerPrompt, VIEWER_TEXT_MAX } from '../src/payload/index.ts';
 
 const el = {
   line: 42,
@@ -49,5 +49,26 @@ describe('viewerPayload.buildViewerPrompt', () => {
   it('사용자 글이 비어도 요소 덩어리는 온전하다', () => {
     const out = buildViewerPrompt('a.html', el, '');
     assert.ok(out.trimEnd().endsWith('</agentbridge-element>'));
+  });
+});
+
+describe('buildPagePrompt (일반 웹 페이지 요소 블록)', () => {
+  const page = { selector: '#root > div:nth-of-type(2)', tag: 'div class="strip"', text: '남은 사용량' };
+
+  it('문서 자리에 주소를 쓰고 줄은 뺀다', () => {
+    const out = buildPagePrompt('https://example.com/a?x=1#top', page, '여백을 줄여라');
+    assert.match(out, /^문서: https:\/\/example\.com\/a\?x=1#top$/m);
+    assert.doesNotMatch(out, /^줄:/m);
+    assert.match(out, /^선택자: #root > div:nth-of-type\(2\)$/m);
+    assert.match(out, /^태그: div class="strip"$/m);
+    assert.match(out, /^텍스트: 남은 사용량$/m);
+    assert.ok(out.indexOf('여백을 줄여라') > out.indexOf('</agentbridge-element>'));
+  });
+
+  it('주소의 개행·<를 접고 텍스트는 200자에서 자른다', () => {
+    const out = buildPagePrompt('https://e.com/<x>\n', { ...page, text: 'a'.repeat(201) }, '');
+    assert.match(out, /^문서: https:\/\/e\.com\/&lt;x>\\n$/m);
+    assert.match(out, new RegExp(`^텍스트: a{${VIEWER_TEXT_MAX}}…$`, 'm'));
+    assert.ok(out.endsWith('</agentbridge-element>'));
   });
 });

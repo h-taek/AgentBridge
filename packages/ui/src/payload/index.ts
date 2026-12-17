@@ -46,6 +46,29 @@ export function buildViewerPrompt(docPath: string, el: PickedElement, note: stri
   return note ? `${header}\n${note}` : header;
 }
 
+// 일반 웹 페이지에서 짚은 요소 → 세션에 보낼 글(spec/02 6.3절 •1). `문서:` 자리에 페이지 주소를 쓰고 `줄:`은 뺀다 — 원본 줄이 없는
+// 페이지라서다. 값 접기·텍스트 상한은 워크스페이스 HTML의 요소 블록과 같다(buildViewerPrompt).
+export type PickedPageElement = Pick<PickedElement, 'selector' | 'tag' | 'text'>;
+
+export function buildPagePrompt(pageUrl: string, el: PickedPageElement, note: string): string {
+  let foldedText = foldValue(el.text);
+  if (foldedText.length > VIEWER_TEXT_MAX) {
+    foldedText = foldedText.slice(0, VIEWER_TEXT_MAX) + '…';
+  }
+
+  const lines = [
+    '<agentbridge-element>',
+    `문서: ${foldValue(pageUrl)}`,
+    `선택자: ${foldValue(el.selector)}`,
+    `태그: ${foldValue(el.tag)}`,
+    `텍스트: ${foldedText}`,
+    '</agentbridge-element>',
+  ];
+
+  const header = lines.join('\n');
+  return note ? `${header}\n${note}` : header;
+}
+
 // diff 탭 줄 메모 → 세션에 보낼 글(spec/02 6.6절). 파일·줄·코드를 <agentbridge-diff-note> 블록으로 싣고 메모를 뒤에 붙인다.
 //
 // 불변식:

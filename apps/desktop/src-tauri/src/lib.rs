@@ -160,6 +160,7 @@ pub fn run() {
         .invoke_handler(dispatcher())
         .on_window_event(quit::on_window_event)
         .on_page_load(quit::on_page_load)
+        .on_web_content_process_terminate(browser::on_web_content_process_terminate)
         .on_menu_event(quit::on_menu_event)
         .setup(|app| {
             init_modules(app.handle())?;

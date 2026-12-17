@@ -1,0 +1,579 @@
+/* 브라우저 탭(목업 10 .br-v·.bbar·.url, 하단 바·인라인 패널·세션 선택은 익스텐션 뷰어 모양을 데스크톱 색으로 옮겼다). */
+.br-v {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+/* ─── 위쪽 바(목업 10 .bbar) ─── */
+.bbar-wrap {
+  position: relative;
+  flex-shrink: 0;
+}
+.bbar {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  height: 38px;
+  padding: 0 8px;
+  border-bottom: 1px solid var(--line);
+}
+.bbar .br-ib,
+.bbar .ib {
+  width: 28px;
+  height: 28px;
+  display: grid;
+  place-items: center;
+  border-radius: 6px;
+  color: var(--dim);
+  cursor: pointer;
+  flex-shrink: 0;
+}
+.bbar .br-ib:hover,
+.bbar .ib:hover {
+  background: var(--hover);
+  color: var(--ink);
+}
+.bbar .br-ib.dis {
+  opacity: 0.4;
+  cursor: default;
+  pointer-events: none;
+}
+.bbar .br-ib.on {
+  background: var(--sel);
+  color: var(--ink);
+}
+.bbar .url {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 26px;
+  margin: 0 6px;
+  padding: 0 12px;
+  border-radius: 13px;
+  background: rgba(255, 255, 255, 0.06);
+  font-size: 12.5px;
+  color: var(--fg);
+}
+.bbar .url svg.i {
+  width: 13px;
+  height: 13px;
+  color: var(--dim2);
+}
+.bbar .url input {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-overflow: ellipsis;
+}
+.bbar .url input::placeholder {
+  color: var(--dim2);
+}
+.bbar-err {
+  position: absolute;
+  z-index: 6;
+  top: 40px;
+  left: 14px;
+  right: 14px;
+  padding: 4px 10px;
+  border-radius: 6px;
+  background: rgba(22, 22, 22, 0.97);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  font-size: 11.5px;
+  color: var(--wait);
+}
+
+/* ─── 무대: iframe 또는 자식 웹뷰 자리 ─── */
+.br-stage {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+.br-frame {
+  display: block;
+  border: 0;
+  background: #fff;
+  transform-origin: 0 0;
+}
+.br-shot {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  z-index: 1;
+  pointer-events: auto;
+}
+.br-state {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  background: var(--edit);
+  color: var(--dim);
+}
+.br-msg {
+  max-width: 280px;
+  margin-top: 2px;
+  font-size: 11.5px;
+  color: var(--dim);
+  text-align: center;
+}
+.br-load {
+  font-size: 11px;
+  color: var(--dim);
+}
+.br-load i {
+  font-style: normal;
+  animation: 1.2s infinite;
+}
+.br-load i:nth-child(1) {
+  animation-name: br-d1;
+}
+.br-load i:nth-child(2) {
+  animation-name: br-d2;
+}
+.br-load i:nth-child(3) {
+  animation-name: br-d3;
+}
+@keyframes br-d1 {
+  0%,
+  100% {
+    opacity: 1;
+  }
+}
+@keyframes br-d2 {
+  0%,
+  32.9% {
+    opacity: 0;
+  }
+  33%,
+  100% {
+    opacity: 1;
+  }
+}
+@keyframes br-d3 {
+  0%,
+  65.9% {
+    opacity: 0;
+  }
+  66%,
+  100% {
+    opacity: 1;
+  }
+}
+.br-btn {
+  font-size: 11.5px;
+  line-height: 1.45;
+  padding: 1.5px 10px;
+  border: 0;
+  border-radius: 3px;
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--fg);
+  cursor: pointer;
+}
+.br-btn:hover {
+  background: var(--sel);
+}
+
+/* ─── 하단 바(워크스페이스 HTML) ─── */
+.br-bar {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  height: 30px;
+  padding: 0 10px;
+  border-top: 1px solid var(--line);
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+.br-bar .nav,
+.br-bar .zoom {
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
+  flex-shrink: 0;
+}
+.br-bar .nav {
+  margin-right: 3px;
+}
+.br-bar .br-ib {
+  width: 20px;
+  height: 20px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 4px;
+  color: var(--fg);
+  cursor: pointer;
+}
+.br-bar .br-ib:not(.dis):hover {
+  background: var(--hover);
+}
+.br-bar .br-ib.dis,
+.br-bar .br-pct.dis {
+  opacity: 0.4;
+  cursor: default;
+}
+.br-pct {
+  font-size: 11px;
+  color: var(--fg);
+  min-width: 38px;
+  text-align: center;
+  padding: 0 3px;
+  height: 18px;
+  line-height: 16px;
+  border: 1px solid transparent;
+  border-radius: 3px;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+.br-pct.edit {
+  background: rgba(0, 0, 0, 0.25);
+  border-color: rgba(255, 255, 255, 0.4);
+  text-align: left;
+  cursor: text;
+}
+.br-pct input {
+  width: 30px;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: var(--fg);
+  font: inherit;
+  padding: 0;
+  margin: 0;
+}
+.br-sw {
+  width: 26px;
+  height: 14px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.16);
+  position: relative;
+  flex-shrink: 0;
+  cursor: pointer;
+}
+.br-sw i {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 10px;
+  height: 10px;
+  border-radius: 999px;
+  background: #9d9d9d;
+}
+.br-sw.on {
+  background: #e6e6e6;
+}
+.br-sw.on i {
+  left: 14px;
+  background: #1f1f1f;
+}
+.br-bar.lock .br-sw,
+.br-bar.lock .br-lab {
+  opacity: 0.55;
+  cursor: default;
+}
+.br-lab {
+  font-size: 11.5px;
+  color: var(--dim);
+  flex-shrink: 0;
+}
+.br-bar.on .br-lab {
+  color: var(--fg);
+}
+.br-bar.narrow .br-lab {
+  display: none;
+}
+.br-bar.narrower .br-fresh b {
+  display: none;
+}
+.br-bar .sp {
+  flex: 1;
+}
+.br-why {
+  font-size: 11px;
+  color: var(--dim);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.br-fresh {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  color: var(--done);
+  flex-shrink: 0;
+}
+.br-fresh b {
+  font-weight: 400;
+}
+.br-sess {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11.5px;
+  color: var(--fg);
+  min-width: 0;
+}
+.br-sess[hidden] {
+  display: none;
+}
+.br-sess b {
+  font-weight: 400;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.br-bar:not(.on) .br-sess {
+  color: var(--dim);
+  opacity: 0.75;
+}
+
+/* ─── 세션 선택 창 ─── */
+.pk-scrim {
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  background: rgba(0, 0, 0, 0.45);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.pk-modal {
+  width: 300px;
+  max-width: 90%;
+  background: rgba(22, 22, 22, 0.98);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  border-radius: 8px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
+  overflow: hidden;
+}
+.pk-modal .hd {
+  font-size: 10px;
+  line-height: 1;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--dim);
+  padding: 6px 12px 5px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.09);
+}
+.pk-list {
+  padding: 4px 0;
+  max-height: 240px;
+  overflow-y: auto;
+}
+.pk-none {
+  padding: 12px;
+  font-size: 11.5px;
+  color: var(--dim);
+}
+.pk-opt {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 12px;
+  cursor: pointer;
+}
+.pk-opt:hover {
+  background: var(--hover);
+}
+.pk-opt.sel {
+  background: var(--sel);
+}
+.pk-opt .nm {
+  font-size: 12.5px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.pk-opt .sub {
+  margin-left: auto;
+  font-size: 11px;
+  color: var(--dim);
+  white-space: nowrap;
+}
+
+/* ─── 인라인 패널 ─── */
+.pk-panel {
+  position: absolute;
+  z-index: 3;
+  width: 296px;
+  background: rgba(22, 22, 22, 0.97);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  border-radius: 8px;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45);
+  font: 12.5px/1.45 -apple-system, sans-serif;
+  color: var(--fg);
+}
+.pk-panel[hidden] {
+  display: none;
+}
+.pk-nub {
+  position: absolute;
+  top: -5px;
+  left: 22px;
+  width: 8px;
+  height: 8px;
+  background: rgba(22, 22, 22, 0.97);
+  border-left: 1px solid rgba(255, 255, 255, 0.09);
+  border-top: 1px solid rgba(255, 255, 255, 0.09);
+  transform: rotate(45deg);
+}
+.pk-who {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 9px 7px;
+  position: relative;
+}
+.pk-who .sp {
+  flex: 1;
+}
+.pk-pickbtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  min-width: 0;
+}
+.pk-pickbtn .nm {
+  font-size: 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pk-x {
+  width: 18px;
+  height: 18px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 3px;
+  color: var(--dim);
+  cursor: pointer;
+}
+.pk-x:hover {
+  background: var(--hover);
+  color: var(--fg);
+}
+/* 폭은 가장 긴 세션 이름이 정한다. 고정값이면 짧은 이름에선 허전하고 긴 이름은 잘린다 */
+.pk-drop {
+  position: absolute;
+  top: 27px;
+  left: 8px;
+  width: max-content;
+  min-width: 140px;
+  max-width: 260px;
+  background: rgba(22, 22, 22, 0.99);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  border-radius: 5px;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.5);
+  padding: 3px 0;
+  z-index: 5;
+}
+.pk-drop .pk-opt {
+  padding: 5px 10px;
+}
+.pk-drop .nm {
+  overflow: visible;
+  text-overflow: clip;
+}
+.pk-note {
+  display: block;
+  width: calc(100% - 18px);
+  margin: 0 9px;
+  min-height: 54px;
+  resize: none;
+  box-sizing: border-box;
+  background: rgba(0, 0, 0, 0.25);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 3px;
+  padding: 6px 7px;
+  font: inherit;
+  font-size: 12px;
+  color: var(--fg);
+  outline: none;
+}
+.pk-note:focus {
+  border-color: rgba(255, 255, 255, 0.4);
+}
+.pk-foot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 9px 9px;
+}
+.pk-foot .sp {
+  flex: 1;
+}
+.pk-more {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  font-size: 11px;
+  color: var(--dim);
+  cursor: pointer;
+  white-space: nowrap;
+}
+.pk-more .sep {
+  width: 1px;
+  height: 9px;
+  background: currentColor;
+  opacity: 0.4;
+  flex-shrink: 0;
+}
+.pk-more .brief {
+  font-weight: 400;
+  font-family: ui-monospace, Menlo, monospace;
+  font-size: 10.5px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.pk-send {
+  flex-shrink: 0;
+  font-size: 11.5px;
+  line-height: 1.45;
+  padding: 0.5px 9px;
+  border: 1px solid #e6e6e6;
+  border-radius: 3px;
+  background: transparent;
+  color: #e6e6e6;
+  cursor: pointer;
+}
+.pk-send:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+.pk-detail {
+  margin: 0 9px 9px;
+  padding: 7px 8px;
+  background: rgba(0, 0, 0, 0.25);
+  border-radius: 3px;
+  font-family: ui-monospace, Menlo, monospace;
+  font-size: 10.5px;
+  line-height: 1.65;
+  color: var(--dim);
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+.pk-warn {
+  margin: 0 9px 9px;
+  font-size: 11px;
+  color: var(--wait);
+}
