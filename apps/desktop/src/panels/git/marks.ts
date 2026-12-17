@@ -4,6 +4,7 @@
 import { createMemo, createRoot, createSignal, type Accessor } from 'solid-js';
 import type { Change, GitStatus } from './api';
 import { handleFor, type GitHandle } from './model';
+import { acquireWatch, needsWorkTree } from './watcher';
 
 export type MarkClass = 'm' | 'u' | 'd' | 'x';
 export interface GitMark {
@@ -71,12 +72,24 @@ function marksOf(h: GitHandle): Accessor<Map<string, GitMark>> {
   return m;
 }
 
-/** 파일 패널이 보이는 뿌리들을 알린다. 그 폴더들의 git 상태를 읽기 시작한다. */
-export function trackRoots(workspacePath: string, roots: readonly string[]): void {
-  const next = roots.map((r) => handleFor(r, workspacePath));
-  const cur = tracked();
-  if (next.length === cur.length && next.every((h, i) => h === cur[i])) return;
-  setTracked(next);
+let active: GitHandle[] | null = null;
+
+/**
+ * 파일 패널이 보이는 뿌리들을 알린다. 그 폴더들의 git 상태를 읽고 저장소 감시를 잡는다(외부 스테이징·커밋·브랜치 변경이 줄에
+ * 반영된다). 돌려받은 함수로 놓는다.
+ */
+export function trackRoots(workspacePath: string, roots: readonly string[]): () => void {
+  const handles = roots.map((r) => handleFor(r, workspacePath));
+  const releases = roots.map((r) => acquireWatch(r, needsWorkTree(r)));
+  active = handles;
+  setTracked(handles);
+  return () => {
+    for (const release of releases) release();
+    if (active === handles) {
+      active = null;
+      setTracked([]);
+    }
+  };
 }
 
 /** 이 경로의 표시. 없으면 null. */

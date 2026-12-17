@@ -841,9 +841,23 @@ fn watching_with(
     let (tx, rx) = mpsc::channel();
     let sinks = Sinks::default();
     sinks.replace(move |m| tx.send(m.clone()).is_ok());
-    let top = work_tree.then_some(r.top.as_path());
-    let h = watch::start(cwd.to_string(), &r.git_dir, &r.common_dir, top, sinks)
-        .expect("감시를 걸었다");
+    let wt = work_tree.then(|| {
+        let top = r.top.clone();
+        let load = move || -> std::collections::HashSet<String> {
+            git(&top, &["ls-files", "-z"])
+                .split('\0')
+                .filter(|p| !p.is_empty())
+                .map(str::to_string)
+                .collect()
+        };
+        watch::WorkTree {
+            top: r.top.clone(),
+            tracked: load(),
+            reload: Box::new(load),
+        }
+    });
+    let h =
+        watch::start(cwd.to_string(), &r.git_dir, &r.common_dir, wt, sinks).expect("감시를 걸었다");
     std::thread::sleep(Duration::from_millis(300));
     (h, rx)
 }
@@ -1128,4 +1142,142 @@ async fn watch_with_work_tree_on_a_linked_worktree_sees_its_file_edits() {
     write(&wt, "a.txt", "edited in worktree\n");
     rx.recv_timeout(Duration::from_secs(5))
         .expect("worktree 파일 변경 알림");
+}
+
+// ─── 검토 라운드 2 ───
+
+#[tokio::test]
+async fn stage_and_unstage_all_survive_changes_too_big_for_the_command_line() {
+    let d = fresh();
+    // 경로 9000개 × 약 165자 ≈ 1.5MB — 인자로 넘기면 운영체제 인자 길이 제한(macOS 1MiB)을 넘는다.
+    let long = "n".repeat(150);
+    for i in 0..9000 {
+        write(d.path(), &format!("deep/{long}{i}.txt"), "x\n");
+    }
+    let r = open(d.path()).await;
+    ops::stage(&r, None).await.unwrap();
+    assert_eq!(status::read(&r).await.unwrap().staged.len(), 9000);
+    ops::unstage(&r, None).await.unwrap();
+    let s = status::read(&r).await.unwrap();
+    assert!(s.staged.is_empty());
+    assert_eq!(s.changes.len(), 9000);
+}
+
+#[tokio::test]
+async fn versions_of_a_submodule_stay_subproject_lines_even_when_its_commit_exists_in_the_parent_repo()
+ {
+    let sub = tempfile::tempdir().unwrap();
+    git(sub.path(), &["init", "-q", "-b", "main"]);
+    write(sub.path(), "s.txt", "s1\n");
+    git(sub.path(), &["add", "-A"]);
+    git(sub.path(), &["commit", "-q", "-m", "s1"]);
+    let d = fresh();
+    git(
+        d.path(),
+        &[
+            "-c",
+            "protocol.file.allow=always",
+            "submodule",
+            "add",
+            "-q",
+            sub.path().to_str().unwrap(),
+            "sub",
+        ],
+    );
+    git(d.path(), &["commit", "-q", "-m", "add sub"]);
+    // 서브모듈의 커밋 객체를 상위 저장소에도 가져다 둔다(예: 같은 원격에서 받은 경우).
+    git(
+        d.path(),
+        &["fetch", "-q", sub.path().to_str().unwrap(), "main"],
+    );
+    let sha = git(d.path(), &["rev-parse", "HEAD:sub"]);
+    assert_eq!(git(d.path(), &["cat-file", "-t", &sha]), "commit");
+    let head = git(d.path(), &["rev-parse", "HEAD"]);
+    let r = open(d.path()).await;
+    let v = versions::file_versions(&r, "sub", "commit", Some(&head))
+        .await
+        .unwrap();
+    assert_eq!(v.new, Some(format!("Subproject commit {sha}\n")));
+    let v = versions::file_versions(&r, "sub", "worktree", None)
+        .await
+        .unwrap();
+    assert_eq!(v.old, Some(format!("Subproject commit {sha}\n")));
+}
+
+#[tokio::test]
+async fn watch_with_work_tree_follows_nested_gitignore_but_never_hides_tracked_files() {
+    let tree = tempfile::tempdir().unwrap();
+    git(tree.path(), &["init", "-q", "-b", "main"]);
+    write(tree.path(), ".gitignore", "ignored/\n");
+    write(tree.path(), "sub/.gitignore", "*.tmp\n");
+    write(tree.path(), "ignored/kept.txt", "k\n");
+    write(tree.path(), "a.txt", "a\n");
+    git(tree.path(), &["add", "-A"]);
+    git(tree.path(), &["add", "-f", "ignored/kept.txt"]);
+    git(tree.path(), &["commit", "-q", "-m", "first"]);
+    let r = open(tree.path()).await;
+    let (_h, rx) = watching_with(&r, tree.path().to_str().unwrap(), true);
+    // 하위 .gitignore가 빼는 파일과 무시된 폴더의 추적하지 않는 파일은 알리지 않는다.
+    write(tree.path(), "sub/x.tmp", "x\n");
+    write(tree.path(), "ignored/untracked.txt", "u\n");
+    assert!(rx.recv_timeout(Duration::from_millis(900)).is_err());
+    // 무시 패턴에 걸려도 추적 중인 파일은 알린다.
+    write(tree.path(), "ignored/kept.txt", "changed\n");
+    rx.recv_timeout(Duration::from_secs(5))
+        .expect("추적 중인 파일의 변경 알림");
+}
+
+#[tokio::test]
+async fn watch_notifies_within_the_max_delay_even_when_events_never_pause() {
+    let tree = tempfile::tempdir().unwrap();
+    git(tree.path(), &["init", "-q", "-b", "main"]);
+    write(tree.path(), "a.txt", "a\n");
+    git(tree.path(), &["add", "-A"]);
+    git(tree.path(), &["commit", "-q", "-m", "first"]);
+    let r = open(tree.path()).await;
+    let (_h, rx) = watching_with(&r, tree.path().to_str().unwrap(), true);
+    let dir = tree.path().to_path_buf();
+    let writer = std::thread::spawn(move || {
+        for i in 0..30 {
+            std::fs::write(dir.join("a.txt"), format!("v{i}\n")).unwrap();
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    });
+    // 100ms마다 계속 바뀌어도(조용한 틈 300ms가 없어도) 1초 안에 첫 알림이 온다.
+    rx.recv_timeout(Duration::from_millis(1800))
+        .expect("끊이지 않는 이벤트 속 알림");
+    writer.join().unwrap();
+}
+
+#[tokio::test]
+async fn watch_learns_files_added_to_the_index_after_it_started() {
+    let tree = tempfile::tempdir().unwrap();
+    git(tree.path(), &["init", "-q", "-b", "main"]);
+    write(tree.path(), ".gitignore", "ignored/\n");
+    write(tree.path(), "a.txt", "a\n");
+    git(tree.path(), &["add", "-A"]);
+    git(tree.path(), &["commit", "-q", "-m", "first"]);
+    let r = open(tree.path()).await;
+    let (_h, rx) = watching_with(&r, tree.path().to_str().unwrap(), true);
+    write(tree.path(), "ignored/late.txt", "l\n");
+    git(tree.path(), &["add", "-f", "ignored/late.txt"]);
+    rx.recv_timeout(Duration::from_secs(5))
+        .expect("인덱스 변경 알림");
+    while rx.try_recv().is_ok() {}
+    write(tree.path(), "ignored/late.txt", "changed\n");
+    rx.recv_timeout(Duration::from_secs(5))
+        .expect("새로 추적된 파일의 변경 알림");
+}
+
+#[tokio::test]
+async fn tracked_paths_lists_the_index() {
+    let d = fresh();
+    write(d.path(), "dir/b.txt", "b\n");
+    git(d.path(), &["add", "-A"]);
+    let mut got: Vec<String> = ops::tracked_paths(&open(d.path()).await)
+        .await
+        .into_iter()
+        .collect();
+    got.sort();
+    assert_eq!(got, ["a.txt", "dir/b.txt"]);
 }

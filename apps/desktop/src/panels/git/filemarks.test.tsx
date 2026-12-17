@@ -6,6 +6,7 @@ import type { GitStatus } from './api';
 
 const disk = new Map<string, FsEntry[]>();
 const gitStatus = vi.hoisted(() => vi.fn());
+const gitWatchSet = vi.hoisted(() => vi.fn(async (_items: unknown[]) => undefined));
 vi.mock('../files/api', () => ({
   fsList: async (dir: string) => disk.get(dir) ?? [],
   fsCreate: async () => undefined,
@@ -24,7 +25,7 @@ vi.mock('./api', () => ({
   gitStatus,
   gitGraph: async () => ({ commits: [], hasMore: false }),
   gitCommitFiles: async () => [],
-  gitWatchSet: async () => undefined,
+  gitWatchSet,
   onGitChanged: () => () => {},
   isNotRepo: () => false,
 }));
@@ -93,6 +94,10 @@ describe('git marks in the file tree', () => {
     expect(row('/r/src').querySelector('.g')!.textContent).toBe('');
     expect(row('/r/clean.txt').className).not.toContain('git-');
     expect(sc.querySelector('[data-probe="files.root"] .meta')!.textContent).toBe('develop');
+    // 파일 패널을 보는 동안(Git 패널이 닫혀 있어도) 그 저장소의 감시를 잡고, 패널이 사라지면 놓는다.
+    expect(gitWatchSet).toHaveBeenLastCalledWith([{ cwd: '/r', workTree: false }]);
     dispose();
+    await settle();
+    expect(gitWatchSet).toHaveBeenLastCalledWith([]);
   });
 });

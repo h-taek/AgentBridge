@@ -27,14 +27,25 @@ fn check_paths(paths: &[String]) -> AppResult<()> {
     Ok(())
 }
 
+/// 경로 목록을 표준 입력으로 넘긴다(NUL로 구분). 인자로 넘기면 변경이 많을 때 운영체제 인자 길이 제한에 걸린다.
+fn nul_joined(list: &[String]) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    for p in list {
+        bytes.extend_from_slice(p.as_bytes());
+        bytes.push(0);
+    }
+    bytes
+}
+
 async fn add_paths(repo: &Repo, list: &[String]) -> AppResult<()> {
     if list.is_empty() {
         return Ok(());
     }
     check_paths(list)?;
-    let mut args: Vec<&str> = vec!["add", "-A", "--"];
-    args.extend(list.iter().map(String::as_str));
-    run::run_ok(&repo.top, &args).await?;
+    let args = ["add", "-A", "--pathspec-from-file=-", "--pathspec-file-nul"];
+    run::run_with(&repo.top, &args, Some(&nul_joined(list)), run::COMMIT)
+        .await?
+        .ok(&args)?;
     Ok(())
 }
 
@@ -43,9 +54,15 @@ async fn reset_paths(repo: &Repo, list: &[String]) -> AppResult<()> {
         return Ok(());
     }
     check_paths(list)?;
-    let mut args: Vec<&str> = vec!["reset", "-q", "--"];
-    args.extend(list.iter().map(String::as_str));
-    run::run_ok(&repo.top, &args).await?;
+    let args = [
+        "reset",
+        "-q",
+        "--pathspec-from-file=-",
+        "--pathspec-file-nul",
+    ];
+    run::run_with(&repo.top, &args, Some(&nul_joined(list)), run::COMMIT)
+        .await?
+        .ok(&args)?;
     Ok(())
 }
 
@@ -349,4 +366,16 @@ pub async fn switch(repo: &Repo, kind: &str, name: &str) -> AppResult<()> {
         _ => return Err(AppError::invalid("kind는 local · remote · new 중 하나다")),
     }
     Ok(())
+}
+
+/// 인덱스에 있는 경로 전부(저장소 맨 위 기준). 작업 트리 감시가 추적 중인 파일을 무시 패턴에서 건져 내는 데 쓴다.
+pub async fn tracked_paths(repo: &Repo) -> std::collections::HashSet<String> {
+    match run::run(&repo.top, &["ls-files", "-z"]).await {
+        Ok(out) if out.success() => String::from_utf8_lossy(&out.stdout)
+            .split('\0')
+            .filter(|p| !p.is_empty())
+            .map(str::to_string)
+            .collect(),
+        _ => Default::default(),
+    }
 }

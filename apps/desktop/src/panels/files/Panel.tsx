@@ -128,7 +128,7 @@ function Tree(props: { tree: FileTree }) {
 
   // 뿌리들의 git 상태를 읽어 줄에 표시한다(미리 보기 트리는 열린 워크스페이스가 아니라 건너뛴다).
   createEffect(() => {
-    if (!tree.preview()) trackRoots(tree.key, tree.roots());
+    if (!tree.preview()) onCleanup(trackRoots(tree.key, tree.roots()));
   });
   // 펼친 뿌리를 아직 읽지 않았으면 읽는다(새로 더한 뿌리·처음 연 패널).
   createEffect(() => {

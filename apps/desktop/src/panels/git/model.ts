@@ -5,7 +5,7 @@ import { createRoot } from 'solid-js';
 import { createStore, reconcile } from 'solid-js/store';
 import { AppError } from '../../invoke';
 import { onFsChanges } from '../files/api';
-import { gitCommitFiles, gitGraph, gitStatus, gitWatchSet, isNotRepo, onGitChanged, type Change, type Commit, type GitStatus } from './api';
+import { gitCommitFiles, gitGraph, gitStatus, isNotRepo, onGitChanged, type Change, type Commit, type GitStatus } from './api';
 
 export const PAGE = 50;
 const FS_QUIET = 500;
@@ -223,31 +223,9 @@ export function handleFor(cwd: string, workspacePath: string): GitHandle {
   return h;
 }
 
-/** 그 폴더 파일의 변경이 D4 파일 감시에 잡히는지: 열린 워크스페이스의 작업 공간 뿌리 안이면 잡힌다. */
-export function coveredByFileWatch(cwd: string, roots: readonly string[]): boolean {
-  return roots.some((r) => cwd === r || cwd.startsWith(r.endsWith('/') ? r : `${r}/`));
-}
-
 /** 이 폴더가 지금 `handleFor`로 쥐고 있는 상태인지(파일 패널의 git 표시가 쓴다). */
 export function handleOf(cwd: string): GitHandle | undefined {
   return handles.get(cwd);
-}
-
-// 저장소 감시는 하나다. 건 것과 푼 것이 뒤섞이지 않게 차례로 보낸다.
-let watching: string | null = null;
-let queue: Promise<void> = Promise.resolve();
-
-/** 이 폴더를 감시한다. `workTree`: 작업 트리의 파일 변경도 본다(열린 워크스페이스 뿌리 밖 폴더). */
-export function watch(cwd: string, workTree = false): void {
-  watching = cwd;
-  queue = queue.then(() => gitWatchSet(cwd, workTree)).catch(() => undefined);
-}
-
-/** 이 폴더를 보던 패널이 닫혔다. 아직 이 폴더를 감시 중이면 푼다(다른 폴더로 옮겨 갔으면 건드리지 않는다). */
-export function unwatch(cwd: string): void {
-  if (watching !== cwd) return;
-  watching = null;
-  queue = queue.then(() => gitWatchSet(null)).catch(() => undefined);
 }
 
 /** 시험용: 쥔 상태를 모두 버린다. */
@@ -255,5 +233,4 @@ export function resetForTest(): void {
   handles.clear();
   for (const t of timers.values()) clearTimeout(t);
   timers.clear();
-  watching = null;
 }

@@ -60,46 +60,69 @@ fn subproject(sha: &str, dirty: bool) -> Side {
     )
 }
 
-/// 인덱스(`rev`가 없을 때)나 `rev` 트리의 `path`가 서브모듈이면 그 커밋 해시.
-async fn gitlink_sha(repo: &Repo, rev: Option<&str>, path: &str) -> AppResult<Option<String>> {
+/// 인덱스나 트리에서 찾은 항목: 모드(`160000` 서브모듈 · `120000` 링크 · `040000` 폴더 · 그 밖은 파일)와 객체 해시.
+struct Entry {
+    mode: String,
+    sha: String,
+}
+
+/// 인덱스(`rev`가 없을 때, 충돌 중이 아닌 0단계)나 `rev` 트리의 `path` 항목. 없으면 `None`.
+/// 서브모듈은 객체가 상위 저장소에 있든 없든 모드로 알아본다.
+async fn entry(repo: &Repo, rev: Option<&str>, path: &str) -> AppResult<Option<Entry>> {
     let out = match rev {
-        None => run::run(&repo.top, &["ls-files", "-s", "--", path]).await?,
-        Some(r) => run::run(&repo.top, &["ls-tree", r, "--", path]).await?,
+        None => run::run(&repo.top, &["ls-files", "-s", "-z", "--", path]).await?,
+        Some(r) => run::run(&repo.top, &["ls-tree", "-z", r, "--", path]).await?,
     };
     if !out.success() {
         return Ok(None);
     }
-    // ls-files -s: `160000 <sha> 0\t<path>`, ls-tree: `160000 commit <sha>\t<path>`
-    let text = out.text();
-    let Some(line) = text.lines().next() else {
-        return Ok(None);
-    };
-    let mut f = line.split(['\t', ' ']);
-    if f.next() != Some("160000") {
-        return Ok(None);
+    for rec in String::from_utf8_lossy(&out.stdout).split('\0') {
+        // ls-files -s: `<모드> <해시> <단계>\t<경로>`, ls-tree: `<모드> <종류> <해시>\t<경로>`
+        let Some((meta, name)) = rec.split_once('\t') else {
+            continue;
+        };
+        if name != path {
+            continue;
+        }
+        let f: Vec<&str> = meta.split(' ').collect();
+        let [mode, second, third] = f[..] else {
+            continue;
+        };
+        if rev.is_none() {
+            if third == "0" {
+                return Ok(Some(Entry {
+                    mode: mode.into(),
+                    sha: second.into(),
+                }));
+            }
+        } else {
+            return Ok(Some(Entry {
+                mode: mode.into(),
+                sha: third.into(),
+            }));
+        }
     }
-    let sha = if rev.is_none() { f.next() } else { f.nth(1) };
-    Ok(sha.map(str::to_string))
+    Ok(None)
 }
 
 /// git 객체 한쪽을 읽는다: 인덱스(`rev` 없음)나 `rev` 트리의 `path`. 없으면 `Missing`, 서브모듈이면 `Subproject commit` 줄.
 async fn blob(repo: &Repo, rev: Option<&str>, path: &str) -> AppResult<Side> {
-    let spec = match rev {
-        None => format!(":0:{path}"),
-        Some(r) => format!("{r}:{path}"),
+    let Some(e) = entry(repo, rev, path).await? else {
+        return Ok(Side::Missing);
     };
-    let size = run::run(&repo.top, &["cat-file", "-s", &spec]).await?;
-    if !size.success() {
-        return Ok(match gitlink_sha(repo, rev, path).await? {
-            Some(sha) => subproject(&sha, false),
-            None => Side::Missing,
-        });
+    match e.mode.as_str() {
+        "160000" => return Ok(subproject(&e.sha, false)),
+        "040000" => return Ok(Side::Missing),
+        _ => {}
     }
-    let n: u64 = size.text().trim().parse().unwrap_or(0);
-    if n > MAX_BYTES {
+    let size = run::run(&repo.top, &["cat-file", "-s", &e.sha]).await?;
+    if !size.success() {
+        return Ok(Side::Missing);
+    }
+    if size.text().trim().parse::<u64>().unwrap_or(0) > MAX_BYTES {
         return Ok(Side::Big);
     }
-    let out = run::run(&repo.top, &["cat-file", "blob", &spec]).await?;
+    let out = run::run(&repo.top, &["cat-file", "blob", &e.sha]).await?;
     Ok(if out.success() {
         Side::Data(out.stdout)
     } else {
@@ -146,9 +169,9 @@ async fn work_file(repo: &Repo, path: &str) -> AppResult<Side> {
             }
         }
         // 아직 받지 않은 서브모듈 폴더는 인덱스가 가리키는 커밋 그대로다(바뀐 곳 없음).
-        return Ok(match gitlink_sha(repo, None, path).await? {
-            Some(sha) => subproject(&sha, false),
-            None => Side::Missing,
+        return Ok(match entry(repo, None, path).await? {
+            Some(e) if e.mode == "160000" => subproject(&e.sha, false),
+            _ => Side::Missing,
         });
     }
     if !meta.is_file() {

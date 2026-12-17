@@ -1,4 +1,4 @@
-// 패널 상태: 다시 읽기 묶기, Graph 다시 읽는 때, 펼친 커밋 파일 캐시, 감시 걸기·풀기 순서.
+// 패널 상태: 다시 읽기 묶기, Graph 다시 읽는 때, 펼친 커밋 파일 캐시.
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { GitStatus } from './api';
 
@@ -6,7 +6,6 @@ const api = vi.hoisted(() => ({
   gitStatus: vi.fn(),
   gitGraph: vi.fn(),
   gitCommitFiles: vi.fn(),
-  gitWatchSet: vi.fn(async (_cwd: string | null) => undefined),
   onGitChanged: vi.fn(() => () => {}),
   isNotRepo: (e: unknown) => (e as { kind?: string } | null)?.kind === 'invalid',
 }));
@@ -30,8 +29,7 @@ async function load() {
 }
 
 beforeEach(() => {
-  for (const f of [api.gitStatus, api.gitGraph, api.gitCommitFiles, api.gitWatchSet]) f.mockReset();
-  api.gitWatchSet.mockResolvedValue(undefined);
+  for (const f of [api.gitStatus, api.gitGraph, api.gitCommitFiles]) f.mockReset();
   api.gitGraph.mockResolvedValue({ commits: [], hasMore: false });
 });
 
@@ -122,33 +120,5 @@ describe('expanded commit files', () => {
     api.gitGraph.mockResolvedValue({ commits: [{ sha: 'c2', shortSha: 'c2', parents: [], subject: 's', refs: [] }], hasMore: false });
     await h.refresh();
     expect(h.view.expanded).toBeNull();
-  });
-});
-
-describe('watch', () => {
-  // 잡는 결함: 폴더를 바꿀 때 앞 패널의 풀기가 새 폴더의 감시를 풀어 버리면 패널이 갱신되지 않는다.
-  it('does not let the old folder release the watch of the new one', async () => {
-    const m = await load();
-    m.watch('/a');
-    m.watch('/b', true);
-    m.unwatch('/a');
-    await flush();
-    await flush();
-    expect(api.gitWatchSet.mock.calls).toEqual([['/a', false], ['/b', true]]);
-    m.unwatch('/b');
-    await flush();
-    expect(api.gitWatchSet.mock.calls.at(-1)?.[0]).toBeNull();
-  });
-
-  // 잡는 결함: 열린 워크스페이스 뿌리 안 폴더까지 작업 트리를 따로 감시하면 D4 감시와 겹쳐 같은 변경을 두 번 읽고,
-  // 뿌리 밖(격리 서브의 worktree)을 안 보면 에이전트가 고친 파일이 패널에 안 뜬다.
-  it('asks for work tree watching only for folders outside the workspace roots', async () => {
-    const m = await load();
-    const roots = ['/ws', '/extra'];
-    expect(m.coveredByFileWatch('/ws', roots)).toBe(true);
-    expect(m.coveredByFileWatch('/ws/sub', roots)).toBe(true);
-    expect(m.coveredByFileWatch('/extra', roots)).toBe(true);
-    expect(m.coveredByFileWatch('/ws-trees/sub', roots)).toBe(false);
-    expect(m.coveredByFileWatch('/Users/me/agentbridge/trees/sub', roots)).toBe(false);
   });
 });

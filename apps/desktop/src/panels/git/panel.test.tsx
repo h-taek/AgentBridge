@@ -143,10 +143,10 @@ describe('Git panel body', () => {
   // 잡는 결함: 격리 서브 worktree를 보는데 작업 파일 감시를 안 걸면 에이전트가 고친 파일이 패널에 안 뜬다.
   it('watches the work tree too only when the viewed folder is outside the workspace roots', async () => {
     const inside = await mount(status());
-    expect(api.gitWatchSet).toHaveBeenLastCalledWith('/ws', false);
+    expect(api.gitWatchSet).toHaveBeenLastCalledWith([{ cwd: '/ws', workTree: false }]);
     inside.dispose();
     const sub = await mount(status(), undefined, '/trees/sub');
-    expect(api.gitWatchSet).toHaveBeenLastCalledWith('/trees/sub', true);
+    expect(api.gitWatchSet).toHaveBeenLastCalledWith([{ cwd: '/trees/sub', workTree: true }]);
     sub.dispose();
   });
 

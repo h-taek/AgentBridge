@@ -15,6 +15,7 @@ mod watch;
 #[cfg(test)]
 mod tests;
 
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use serde_json::{Value, json};
@@ -31,16 +32,30 @@ use versions::Versions;
 #[derive(Default)]
 struct Inner {
     sinks: watch::Sinks,
-    handle: Mutex<Option<watch::Handle>>,
+    /// 지켜보는 저장소들(폴더 → 작업 트리도 보는지, 감시). 화면의 구독자(Git 패널·파일 패널 표시·열린 diff 탭)가 묶어 보낸다.
+    handles: Mutex<HashMap<String, (bool, watch::Handle)>>,
+    /// 감시 목록 갱신은 한 번에 하나씩 한다(저장소를 열어 보는 동안 다음 갱신이 끼어들지 않게).
+    updating: tokio::sync::Mutex<()>,
 }
 
 #[derive(Default, Clone)]
 pub struct Git(Arc<Inner>);
 
 impl Git {
-    fn set_handle(&self, h: Option<watch::Handle>) {
-        *self.0.handle.lock().unwrap_or_else(|e| e.into_inner()) = h;
+    fn clear_handles(&self) {
+        self.0
+            .handles
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clear();
     }
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct WatchItem {
+    cwd: String,
+    work_tree: bool,
 }
 
 #[tauri::command]
@@ -95,37 +110,61 @@ async fn git_switch(cwd: String, kind: String, name: String) -> AppResult<()> {
     ops::switch(&repo::open(&cwd).await?, &kind, &name).await
 }
 
-/// 이 폴더의 저장소를 감시한다. `work_tree`가 참이면 작업 트리의 파일 변경도 본다. `cwd`가 `None`이면 감시를 푼다(패널이 닫히거나 폴더가 바뀔 때).
+/// 감시할 저장소 전부를 정한다(화면이 구독자를 묶어 폴더마다 보낸다). 이미 건 것은 그대로 두고, 빠진 것은 풀고, 새것은 건다.
+/// `work_tree`가 참이면 작업 트리의 파일 변경도 본다. 저장소가 아닌 폴더는 건너뛴다.
 #[tauri::command]
-async fn git_watch_set(
-    git: State<'_, Git>,
-    cwd: Option<String>,
-    work_tree: Option<bool>,
-) -> AppResult<()> {
+async fn git_watch_set(git: State<'_, Git>, items: Vec<WatchItem>) -> AppResult<()> {
     let git = git.inner().clone();
-    let Some(cwd) = cwd else {
-        git.set_handle(None);
-        return Ok(());
+    let _one = git.0.updating.lock().await;
+    let mut want: HashMap<String, bool> = HashMap::new();
+    for i in items {
+        *want.entry(i.cwd).or_default() |= i.work_tree;
+    }
+    let mut keep: HashMap<String, (bool, watch::Handle)> = {
+        let mut g = git.0.handles.lock().unwrap_or_else(|e| e.into_inner());
+        std::mem::take(&mut *g)
+            .into_iter()
+            .filter(|(k, (wt, _))| want.get(k) == Some(wt))
+            .collect()
     };
-    let repo = repo::open(&cwd).await;
-    let handle = repo.ok().and_then(|r| {
-        let top = work_tree.unwrap_or(false).then(|| r.top.clone());
-        watch::start(
-            cwd,
-            &r.git_dir,
-            &r.common_dir,
-            top.as_deref(),
+    for (cwd, work_tree) in want {
+        if keep.contains_key(&cwd) {
+            continue;
+        }
+        let Ok(repo) = repo::open(&cwd).await else {
+            continue;
+        };
+        let wt = if work_tree {
+            let tracked = ops::tracked_paths(&repo).await;
+            let again = repo.clone();
+            Some(watch::WorkTree {
+                top: repo.top.clone(),
+                tracked,
+                reload: Box::new(move || {
+                    tauri::async_runtime::block_on(ops::tracked_paths(&again))
+                }),
+            })
+        } else {
+            None
+        };
+        if let Some(h) = watch::start(
+            cwd.clone(),
+            &repo.git_dir,
+            &repo.common_dir,
+            wt,
             git.0.sinks.clone(),
-        )
-    });
-    git.set_handle(handle);
+        ) {
+            keep.insert(cwd, (work_tree, h));
+        }
+    }
+    *git.0.handles.lock().unwrap_or_else(|e| e.into_inner()) = keep;
     Ok(())
 }
 
 /// 채널을 받는다. 새 문서(다시 불러오기)가 다시 구독하면 앞 채널과 감시는 버린다.
 #[tauri::command]
 fn git_subscribe(git: State<'_, Git>, channel: Channel<Value>) {
-    git.set_handle(None);
+    git.clear_handles();
     git.0
         .sinks
         .replace(move |msg| channel.send(msg.clone()).is_ok());
@@ -156,7 +195,7 @@ pub fn init<R: Runtime>(app: &AppHandle<R>) -> AppResult<()> {
 /// 앱이 끝날 때 한 번 부른다.
 pub fn on_exit<R: Runtime>(app: &AppHandle<R>) {
     if let Some(git) = app.try_state::<Git>() {
-        git.set_handle(None);
+        git.clear_handles();
         git.0.sinks.clear();
     }
 }

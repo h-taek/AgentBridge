@@ -13,6 +13,7 @@ import { t } from '../../i18n';
 import { openPopover, toast } from '../../overlays';
 import { onFsChanges } from '../../panels/files/api';
 import { gitFileVersions, onGitChanged } from '../../panels/git/api';
+import { acquireWatch, needsWorkTree } from '../../panels/git/watcher';
 import { findTab, sessionIdOf } from '../../state/actions';
 import type { DiffSource, Tab } from '../../state/model';
 import { errorText, state } from '../../state/store';
@@ -231,7 +232,11 @@ export function DiffBody(props: { tab: Tab & { data: DiffSource }; visible: bool
     if (c.changes.some((x) => full === x.path || full.startsWith(`${x.path}/`))) refresh();
   });
   onCleanup(offFs);
-  // Git 변경 알림은 백엔드가 지켜보는 저장소의 것만 온다(Git 패널이 초점 워크스페이스를 건다).
+  // Git 변경 알림은 백엔드가 지켜보는 저장소의 것만 온다. 이 탭이 열려 있는 동안 그 저장소의 감시를 잡는다.
+  createEffect(() => {
+    const s = src();
+    if (s.source === 'worktree' || s.source === 'staged') onCleanup(acquireWatch(s.cwd, needsWorkTree(s.cwd)));
+  });
   const offGit = onGitChanged((cwd) => {
     if (gitWatched !== null && shown && cwd === gitWatched) refresh();
   });

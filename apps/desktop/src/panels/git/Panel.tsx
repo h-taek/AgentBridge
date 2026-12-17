@@ -11,7 +11,8 @@ import { askAgentForMessage, commit, pathsOf, stage, unstage } from './actions';
 import { BranchPicker } from './BranchPicker';
 import { GraphView } from './GraphView';
 import { rootsOf } from '../files/roots';
-import { coveredByFileWatch, handleFor, unwatch, watch, type GitHandle } from './model';
+import { handleFor, type GitHandle } from './model';
+import { acquireWatch, coveredByFileWatch } from './watcher';
 import { FileRow } from './FileRow';
 import { BranchIcon, MinusIcon, PlusIcon } from './icons';
 import './git.css';
@@ -89,9 +90,8 @@ export function GitBody(props: { workspacePath: string; cwd: string }) {
   createEffect(() => {
     const cwd = props.cwd;
     // 열린 워크스페이스 뿌리 안이면 D4 파일 감시가 작업 파일 변경을 알린다. 밖(격리 서브의 worktree)이면 git 감시가 직접 본다.
-    watch(cwd, !coveredByFileWatch(cwd, rootsOf(props.workspacePath)));
+    onCleanup(acquireWatch(cwd, !coveredByFileWatch(cwd, rootsOf(props.workspacePath))));
     void h().refresh();
-    onCleanup(() => unwatch(cwd));
   });
   return (
     <div class="gitv" data-probe="git.panel">
