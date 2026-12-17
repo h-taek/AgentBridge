@@ -1,6 +1,8 @@
 // 파일 트리 하나(워크스페이스 또는 미리 보기 폴더마다 하나)의 상태와 동작. 패널 몸(Panel.tsx)과 아래 막대(Foot.tsx)가 함께 쓴다.
-// 워크스페이스를 오가도 펼친 폴더가 남도록 경로마다 하나를 쥐고 있다.
-import { batch, createSignal, type Accessor } from 'solid-js';
+// 워크스페이스를 오가도 펼친 폴더가 남도록 경로마다 하나를 쥐고 있다. 워크스페이스를 닫으면 감시 구독과 읽어 둔 목록을 버리고
+// (펼친 상태는 남긴다) 다시 열면 펼친 폴더를 다시 읽는다. 새 세션 화면의 트리는 열린 워크스페이스여도 따로 둔 미리 보기
+// 트리다(목록 읽기만, 감시하지 않으므로 보일 때마다 다시 읽는다).
+import { batch, createEffect, createRoot, createSignal, type Accessor } from 'solid-js';
 import { createStore, produce } from 'solid-js/store';
 import { open as openDialog } from '@tauri-apps/plugin-dialog';
 import { t } from '../../i18n';
@@ -9,8 +11,8 @@ import { toast } from '../../overlays';
 import { copyText } from '../../shell/actions';
 import { openFileTab, renameFileTabs, state } from '../../state/store';
 import { fsCreate, fsList, fsRename, fsReveal, fsTrash, onFsChanges, type FsChanges } from './api';
-import { addRoots, previewRoot, removeRoot, rootsOf } from './roots';
-import { affected, forget, isUnder, parentOf, relativePath, type TreeData } from './tree';
+import { addRoots, removeRoot, rootsOf } from './roots';
+import { affected, forget, isUnder, parentOf, relativePath, rescanPlan, type TreeData } from './tree';
 
 export type Editing = { mode: 'rename'; path: string } | { mode: 'new'; dir: string; isDir: boolean };
 
@@ -25,19 +27,26 @@ export interface FileTree {
   /** 고른 줄. 폴더인지는 새 파일을 어디에 만들지 정하는 데 쓴다. */
   select(path: string | null, isDir?: boolean): void;
   editing: Accessor<Editing | null>;
+  /** 이름 칸을 연다. 칸의 글은 `draft`에 따로 둔다(목록이 바뀌어 줄이 다시 그려져도 남는다). */
   setEditing(e: Editing | null): void;
+  draft: Accessor<string>;
+  setDraft(text: string): void;
   toggle(path: string, chain?: readonly string[]): Promise<void>;
   expand(path: string): Promise<void>;
   collapse(paths: readonly string[]): void;
   load(dir: string): Promise<void>;
-  /** 이 파일이 보이게 위 폴더를 펼치고 고른다. */
+  /** 디스크에 다시 맞춘다: `dirs`(없으면 뿌리 전부) 아래 펼친 폴더는 다시 읽고 접힌 폴더의 목록은 버린다. */
+  refresh(dirs?: readonly string[]): void;
+  /** 이 파일이 보이게 위 폴더를 펼치고 고른다. 나중에 부른 것만 고른다. */
   reveal(path: string, isDir?: boolean): Promise<void>;
   onChanges(msg: FsChanges): void;
   rootOf(path: string): string | null;
   open(path: string): void;
   startNew(isDir: boolean, base?: { path: string; isDir: boolean } | null): Promise<void>;
-  commitNew(name: string): Promise<void>;
-  commitRename(from: string, name: string, isDir: boolean): Promise<void>;
+  /** 이름 칸의 글(`draft`)로 만든다. */
+  commitNew(): Promise<void>;
+  /** 이름 칸의 글(`draft`)로 바꾼다. */
+  commitRename(from: string, isDir: boolean): Promise<void>;
   trash(path: string): Promise<void>;
   revealInFinder(path: string): Promise<void>;
   copyPath(path: string): Promise<void>;
@@ -64,16 +73,31 @@ export function cleanName(raw: string): string | null {
   return name;
 }
 
-function create(key: string): FileTree {
-  const preview = () => previewRoot() === key && !state.workspaces.some((w) => w.path === key);
-  const roots = () => (preview() ? [key] : rootsOf(key));
+interface Owned extends FileTree {
+  /** 감시 알림을 받기 시작한다. 닫혀 있다가 다시 붙으면 펼친 폴더를 다시 읽는다. */
+  attach(): void;
+  /** 감시 알림을 끊고 읽어 둔 목록을 버린다(펼친 상태는 남긴다). */
+  detach(): void;
+}
+
+function create(key: string, isPreview: boolean): Owned {
+  const preview = () => isPreview;
+  const roots = () => (isPreview ? [key] : rootsOf(key));
   const [data, setData] = createStore<TreeData>({ children: {}, expanded: { [key]: true } });
   const [errors, setErrors] = createStore<Record<string, string | undefined>>({});
   const [selection, setSelection] = createSignal<{ path: string; isDir: boolean } | null>(null);
   const selected = () => selection()?.path ?? null;
   const select = (path: string | null, isDir = false) => setSelection(path === null ? null : { path, isDir });
-  const [editing, setEditing] = createSignal<Editing | null>(null);
+  const [editing, setEditingSignal] = createSignal<Editing | null>(null);
+  const [draft, setDraft] = createSignal('');
+  const setEditing = (e: Editing | null) =>
+    batch(() => {
+      setDraft(e?.mode === 'rename' ? e.path.slice(e.path.lastIndexOf('/') + 1) : '');
+      setEditingSignal(e);
+    });
   const loading = new Map<string, Promise<void>>();
+  let revealSeq = 0;
+  let off: (() => void) | null = null;
 
   const load = (dir: string): Promise<void> => {
     const running = loading.get(dir);
@@ -112,7 +136,19 @@ function create(key: string): FileTree {
       .filter((r) => isUnder(path, r))
       .sort((a, b) => b.length - a.length)[0] ?? null;
 
-  const tree: FileTree = {
+  const refresh = (dirs: readonly string[] = roots()) => {
+    const { reload, drop } = rescanPlan(data, dirs);
+    if (drop.length) {
+      setData(
+        produce((d) => {
+          for (const k of drop) delete d.children[k];
+        }),
+      );
+    }
+    for (const dir of reload) void load(dir);
+  };
+
+  const tree: Owned = {
     key,
     preview,
     roots,
@@ -122,7 +158,10 @@ function create(key: string): FileTree {
     select,
     editing,
     setEditing,
+    draft,
+    setDraft,
     load,
+    refresh,
     expand,
     collapse,
     rootOf,
@@ -131,6 +170,7 @@ function create(key: string): FileTree {
       else await expand(path);
     },
     async reveal(path, isDir = false) {
+      const mine = ++revealSeq;
       const root = rootOf(path);
       if (!root) return;
       const dirs: string[] = [];
@@ -141,15 +181,16 @@ function create(key: string): FileTree {
         setData('expanded', d, true);
         if (!data.children[d]) await load(d);
       }
-      select(path, isDir);
+      if (mine === revealSeq) select(path, isDir);
     },
     onChanges(msg) {
-      const { reload, removed } = affected(data, msg);
+      const { reload, removed, rescan } = affected(data, msg);
       if (removed.length) {
         setData(produce((d) => forget(d, removed)));
         const sel = selected();
         if (sel && removed.some((r) => isUnder(sel, r))) select(null);
       }
+      if (rescan.length) refresh(rescan);
       for (const dir of reload) void load(dir);
     },
     open(path) {
@@ -165,8 +206,9 @@ function create(key: string): FileTree {
       await expand(dir);
       setEditing({ mode: 'new', dir, isDir });
     },
-    async commitNew(raw) {
+    async commitNew() {
       const e = editing();
+      const raw = draft();
       setEditing(null);
       if (!e || e.mode !== 'new') return;
       const name = cleanName(raw);
@@ -181,7 +223,8 @@ function create(key: string): FileTree {
       await tree.reveal(path, e.isDir);
       if (!e.isDir) tree.open(path);
     },
-    async commitRename(from, raw, isDir) {
+    async commitRename(from, isDir) {
+      const raw = draft();
       setEditing(null);
       const name = cleanName(raw);
       const parent = parentOf(from);
@@ -235,22 +278,56 @@ function create(key: string): FileTree {
       await removeRoot(key, root);
       setData(produce((d) => forget(d, [root])));
     },
+    attach() {
+      if (off) return;
+      const reopened = Object.keys(data.expanded).length > 0 && Object.keys(data.children).length === 0;
+      // 패널이 닫혀 있어도 읽어 둔 목록이 디스크를 따라가게 늘 받는다.
+      off = onFsChanges((m) => {
+        if (m.workspacePath === key) tree.onChanges(m);
+      });
+      if (reopened) refresh();
+    },
+    detach() {
+      off?.();
+      off = null;
+      loading.clear();
+      batch(() => {
+        setData(
+          produce((d) => {
+            d.children = {};
+          }),
+        );
+        for (const k of Object.keys(errors)) setErrors(k, undefined);
+        setEditing(null);
+      });
+    },
   };
-  // 패널이 닫혀 있어도 읽어 둔 목록이 디스크를 따라가게 늘 받는다.
-  onFsChanges((m) => {
-    if (m.workspacePath === key) tree.onChanges(m);
-  });
   return tree;
 }
 
-const trees = new Map<string, FileTree>();
+const trees = new Map<string, Owned>();
+const previews = new Map<string, Owned>();
 
-/** 그 경로(워크스페이스 또는 미리 보기 폴더)의 트리. */
+/** 그 경로의 트리. 가운데가 새 세션 화면이면 그 폴더의 미리 보기 트리, 아니면 워크스페이스 트리다. */
 export function treeFor(path: string): FileTree {
-  let tree = trees.get(path);
+  const isPreview = state.center === 'new-session';
+  const map = isPreview ? previews : trees;
+  let tree = map.get(path);
   if (!tree) {
-    tree = create(path);
-    trees.set(path, tree);
+    tree = create(path, isPreview);
+    map.set(path, tree);
+    if (!isPreview) tree.attach();
   }
   return tree;
 }
+
+// 워크스페이스를 닫으면 그 트리를 떼고, 다시 열면 붙인다.
+createRoot(() => {
+  createEffect(() => {
+    const open = new Set(state.workspaces.map((w) => w.path));
+    for (const [key, tree] of trees) {
+      if (open.has(key)) tree.attach();
+      else tree.detach();
+    }
+  });
+});

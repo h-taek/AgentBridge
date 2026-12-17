@@ -2,7 +2,7 @@
 // VS Code 탐색기(상대 경로 복사는 뿌리가 여럿이면 뿌리 폴더 이름부터).
 import { describe, expect, it } from 'vitest';
 import type { FsEntry } from './api';
-import { affected, flatten, forget, relativePath, type EntryRow, type TreeData } from './tree';
+import { affected, flatten, forget, relativePath, rescanPlan, visibleRange, type EntryRow, type TreeData } from './tree';
 
 const dir = (path: string): FsEntry => ({ name: path.slice(path.lastIndexOf('/') + 1), path, isDir: true, isSymlink: false });
 const file = (path: string): FsEntry => ({ ...dir(path), isDir: false });
@@ -61,5 +61,58 @@ describe('tree rows', () => {
   it('copies relative paths with the root name only when there are several roots', () => {
     expect(relativePath('/u/repo/src/a.ts', '/u/repo', 1)).toBe('src/a.ts');
     expect(relativePath('/u/repo/src/a.ts', '/u/repo', 2)).toBe('repo/src/a.ts');
+  });
+});
+
+describe('tree rows while editing and on watch notices', () => {
+  // 잡는 결함: 한 줄로 합친 폴더 가운데에 새 파일을 만들거나 그 폴더 이름을 바꾸면 입력 칸을 붙일 줄이 없어 입력이 사라진다.
+  it('keeps the folder being edited as its own row inside a compacted chain', () => {
+    const data: TreeData = {
+      children: {
+        '/r': [dir('/r/crates')],
+        '/r/crates': [dir('/r/crates/core')],
+        '/r/crates/core': [dir('/r/crates/core/src')],
+        '/r/crates/core/src': [],
+      },
+      expanded: { '/r': true, '/r/crates/core': true, '/r/crates/core/src': true },
+    };
+    const rows = flatten(data, ['/r'], '/r/crates/core').filter((r): r is EntryRow => r.kind === 'entry');
+    expect(rows.map((r) => [r.path, r.label, r.depth])).toEqual([
+      ['/r/crates/core', 'crates/core', 1],
+      ['/r/crates/core/src', 'src', 2],
+    ]);
+  });
+
+  // 잡는 결함: 파일 내용만 바뀌어도(편집기 1초 자동 저장, 원자 저장의 바꿔 넣기·임시 파일) 부모 폴더를 다시 읽어 큰 폴더가
+  // 저장마다 다시 그려진다. 목록이 실제로 바뀐 변경은 다시 읽는다.
+  it('reloads a parent only when its listing changes', () => {
+    const data: TreeData = { children: { '/r': [file('/r/a.ts')] }, expanded: { '/r': true } };
+    const plan = (path: string, kind: 'create' | 'modify' | 'remove') =>
+      [...affected(data, { workspacePath: '/r', changes: [{ path, kind }] }).reload];
+    expect(plan('/r/a.ts', 'modify')).toEqual([]);
+    expect(plan('/r/a.ts', 'create')).toEqual([]);
+    expect(plan('/r/.a.ts.1-0.abtmp', 'remove')).toEqual([]);
+    expect(plan('/r/b.ts', 'create')).toEqual(['/r']);
+    expect(plan('/r/a.ts', 'remove')).toEqual(['/r']);
+  });
+
+  // 잡는 결함: 감시가 넘쳐 '다시 읽어라'가 와도 펼친 폴더를 다시 읽지 않거나, 접힌 폴더의 옛 목록을 남겨 펼칠 때 어긋난 목록을
+  // 보인다. 다른 뿌리는 건드린다.
+  it('rescans the expanded folders under a rescanned folder and drops the rest', () => {
+    const data: TreeData = {
+      children: { '/r': [], '/r/a': [], '/r/b': [], '/s': [] },
+      expanded: { '/r': true, '/r/a': true, '/s': true },
+    };
+    const { reload, drop } = rescanPlan(data, ['/r']);
+    expect(reload.sort()).toEqual(['/r', '/r/a']);
+    expect(drop).toEqual(['/r/b']);
+  });
+
+  // 잡는 결함: 보이는 줄만 그릴 때 화면 위·아래 끝에 걸친 줄을 빠뜨려 빈 띠가 보인다.
+  it('draws every row that overlaps the viewport', () => {
+    const heights = [30, 24, 24, 24, 24];
+    // 줄 위치: 0–30, 30–54, 54–78, 78–102, 102–126.
+    expect(visibleRange(heights, 40, 30)).toEqual([1, 3]);
+    expect(visibleRange(heights, 0, 30)).toEqual([0, 1]);
   });
 });

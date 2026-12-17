@@ -10,5 +10,6 @@
   "editWorkspace": "Edit Workspace",
   "addRoots": "Add Folder to Workspace",
   "exists": "A file or folder '{0}' already exists at this location",
-  "failed": "{0}"
+  "failed": "{0}",
+  "saveRootsFailed": "Could not save the workspace folders: {0}"
 }

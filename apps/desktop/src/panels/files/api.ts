@@ -2,7 +2,8 @@
 //
 // 허용 경로는 열린 워크스페이스의 작업 공간 뿌리 전부와 core 설정 파일 하나다(그 밖은 `outside-root`). 뿌리는 roots.ts가
 // 워크스페이스 목록이 바뀔 때마다 `fs_watch_set`으로 알린다. 그래서 여기 명령은 앞서 건 알리기가 끝난 뒤에 나간다 — 창을
-// 되살린 직후 편집기 탭의 첫 읽기가 알리기보다 먼저 닿아 거절되지 않게.
+// 되살린 직후 편집기 탭의 첫 읽기가 알리기보다 먼저 닿아 거절되지 않게. 알리기에는 이 문서의 세대(`fs_generation`)를 싣는다 —
+// 다시 불러온 문서 앞의 문서가 늦게 보낸 알리기를 백엔드가 버린다.
 import { Channel } from '@tauri-apps/api/core';
 import { call } from '../../invoke';
 
@@ -31,11 +32,12 @@ export interface FsFound {
   relative: string;
 }
 
-export type FsChangeKind = 'create' | 'modify' | 'remove';
+export type FsChangeKind = 'create' | 'modify' | 'remove' | 'rescan';
 
 export interface FsChanges {
   /** core 설정 파일의 변경이면 null. */
   workspacePath: string | null;
+  /** `rescan`: 감시가 넘쳐 경로마다 알리지 못했다 — 이 폴더 아래를 모두 다시 읽는다. */
   changes: { path: string; kind: FsChangeKind }[];
 }
 
@@ -60,13 +62,28 @@ async function fsCall<T>(command: string, args: Record<string, unknown>): Promis
   return call<T>(command, args);
 }
 
-export const fsWatchSet = (workspacePath: string, roots: string[]) =>
-  call<void>('fs_watch_set', { workspacePath, roots });
-export const fsPreviewRoot = (path: string | null) => call<void>('fs_preview_root', { path });
+let generation: Promise<number> | null = null;
+
+/** 이 문서의 세대. 처음 한 번 묻는다(실패하면 다음에 다시). */
+function docGeneration(): Promise<number> {
+  generation ??= call<number>('fs_generation').catch((e: unknown) => {
+    generation = null;
+    throw e;
+  });
+  return generation;
+}
+
+export const fsWatchSet = async (workspacePath: string, roots: string[]) =>
+  call<void>('fs_watch_set', { generation: await docGeneration(), workspacePath, roots });
+export const fsPreviewRoot = async (path: string | null) =>
+  call<void>('fs_preview_root', { generation: await docGeneration(), path });
 
 export const fsList = (dir: string) => fsCall<FsEntry[]>('fs_list', { dir });
 export const fsRead = (path: string) => fsCall<FsReadResult>('fs_read', { path });
-/** `expectedVersion`이 디스크 버전과 다르면 `conflict`(`data.diskVersion`)로 거절하고 쓰지 않는다. null이면 그냥 쓴다. */
+/**
+ * `expectedVersion`이 디스크 버전과 다르면 `conflict`(`data.diskVersion`)로 거절하고 쓰지 않는다. null이면 파일이 없을 때만
+ * 만든다(있으면 `conflict`). 같은 폴더의 임시 파일에 써서 바꿔 넣는다(링크는 대상에 쓰고, 하드 링크는 끊어진다).
+ */
 export const fsWrite = (path: string, content: string, expectedVersion: string | null) =>
   fsCall<{ version: string }>('fs_write', { path, content, expectedVersion });
 /** 이미 있으면 `invalid`(`data.reason: 'exists'`). */

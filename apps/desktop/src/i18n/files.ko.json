@@ -10,5 +10,6 @@
   "editWorkspace": "작업 공간 편집",
   "addRoots": "작업 공간에 폴더 추가",
   "exists": "이 위치에 '{0}'이(가) 이미 있습니다",
-  "failed": "{0}"
+  "failed": "{0}",
+  "saveRootsFailed": "작업 공간 구성을 저장하지 못했습니다: {0}"
 }

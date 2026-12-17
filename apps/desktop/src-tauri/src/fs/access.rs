@@ -2,15 +2,17 @@
 //! 새 세션 화면이 고른 폴더(미리 보기 뿌리, `fs_preview_root`) 아래는 목록 읽기만 된다. 그 밖은 `outside-root`다.
 //!
 //! 경로는 두 번 본다: 적힌 그대로(앞쪽이 뿌리인지)와 심볼릭 링크를 따라간 결과(실제 자리가 뿌리 안인지). 링크로 뿌리 밖을
-//! 가리키는 것은 거절한다. 항목 자체를 다루는 동작(만들기·이름 바꾸기·휴지통·Finder에 표시)은 마지막 이름의 링크를 따라가지
-//! 않는다 — 링크 자신을 옮기거나 지운다.
+//! 가리키는 것은 거절한다. 끊어진 링크는 가리키는 대상 경로로 판정한다. 항목 자체를 다루는 동작(만들기·이름 바꾸기·휴지통·
+//! Finder에 표시)은 마지막 이름의 링크를 따라가지 않는다 — 링크 자신을 옮기거나 지운다. 설정 파일은 부모 폴더만 풀고 마지막
+//! 이름이 링크면 거절한다. 동작은 판정이 돌려준 실제 자리에서 한다.
 
 use std::collections::HashMap;
+use std::os::unix::fs::MetadataExt;
 use std::path::{Component, Path, PathBuf};
 
 use serde_json::json;
 
-use crate::error::{AppError, AppResult, INVALID, OUTSIDE_ROOT};
+use crate::error::{AppError, AppResult, INVALID, OUTSIDE_ROOT, UNAVAILABLE};
 
 /// 뿌리 하나. `given`은 화면이 알린 경로, `real`은 링크를 푼 경로다(감시 알림은 실제 경로로 온다).
 #[derive(Clone, Debug, PartialEq)]
@@ -27,9 +29,11 @@ impl Root {
 
     /// 실제 경로(`real` 아래)를 화면이 아는 경로(`given` 아래)로 옮긴다.
     pub fn to_given(&self, real: &Path) -> Option<PathBuf> {
-        real.strip_prefix(&self.real)
-            .ok()
-            .map(|rest| self.given.join(rest))
+        let rest = real.strip_prefix(&self.real).ok()?;
+        if rest.as_os_str().is_empty() {
+            return Some(self.given.clone());
+        }
+        Some(self.given.join(rest))
     }
 }
 
@@ -52,6 +56,8 @@ pub struct Access {
     preview: Option<Root>,
     /// core 설정 파일(`<core 루트>/settings.json`).
     settings: Option<PathBuf>,
+    /// 메인 문서 세대. 새 문서를 불러올 때마다 는다.
+    generation: u64,
 }
 
 /// VS Code 기본 `files.exclude`. 트리·찾기·감시 모두 뺀다(spec/02 6.4절).
@@ -90,38 +96,41 @@ pub fn check_shape(path: &Path) -> AppResult<()> {
     }
 }
 
-/// 항목 자신의 실제 자리: 있으면 부모의 링크만 풀고 마지막 이름은 그대로, 없으면 가장 가까운 있는 조상을 풀고 나머지를 붙인다.
-pub fn resolve_entry(path: &Path) -> std::io::Result<PathBuf> {
-    if std::fs::symlink_metadata(path).is_ok() {
-        let (Some(parent), Some(name)) = (path.parent(), path.file_name()) else {
-            return Ok(path.to_path_buf());
-        };
-        return Ok(std::fs::canonicalize(parent)?.join(name));
-    }
-    let mut rest = Vec::new();
-    let mut cur = path;
-    loop {
-        match std::fs::canonicalize(cur) {
-            Ok(real) => {
-                return Ok(rest.iter().rev().fold(real, |acc, n| acc.join(n)));
+/// 링크를 따라갈 수 있는 최대 횟수(macOS `MAXSYMLINKS`).
+const MAX_HOPS: u32 = 32;
+
+/// 링크를 끝까지 따라간 자리. 없는 마디부터는 이름을 그대로 붙인다. 끊어진 링크는 그 대상 경로를 따라간다.
+fn follow(path: &Path, hops: u32) -> std::io::Result<PathBuf> {
+    match std::fs::canonicalize(path) {
+        Ok(p) => Ok(p),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            let (Some(parent), Some(name)) = (path.parent(), path.file_name()) else {
+                return Err(e);
+            };
+            let is_link = std::fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_symlink());
+            if !is_link {
+                return Ok(follow(parent, hops)?.join(name));
             }
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                let (Some(parent), Some(name)) = (cur.parent(), cur.file_name()) else {
-                    return Err(e);
-                };
-                rest.push(name.to_os_string());
-                cur = parent;
+            if hops >= MAX_HOPS {
+                return Err(std::io::Error::from_raw_os_error(libc::ELOOP));
             }
-            Err(e) => return Err(e),
+            // 상대 대상은 링크가 있는 폴더 기준이고, 절대 대상이면 join이 그것으로 바꾼다.
+            follow(&parent.join(std::fs::read_link(path)?), hops + 1)
         }
+        Err(e) => Err(e),
     }
 }
 
-/// 링크를 끝까지 따라간 자리. 없는 파일이면(쓰기로 만들 파일) 항목 자리로 본다.
-fn resolve_follow(path: &Path) -> std::io::Result<PathBuf> {
-    match std::fs::canonicalize(path) {
-        Ok(p) => Ok(p),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => resolve_entry(path),
+/// 항목 자신의 실제 자리: 있으면 부모의 링크만 풀고 마지막 이름은 그대로, 없으면 링크를 따라간 자리와 같다.
+pub fn resolve_entry(path: &Path) -> std::io::Result<PathBuf> {
+    match std::fs::symlink_metadata(path) {
+        Ok(_) => {
+            let (Some(parent), Some(name)) = (path.parent(), path.file_name()) else {
+                return Ok(path.to_path_buf());
+            };
+            Ok(follow(parent, 0)?.join(name))
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => follow(path, 0),
         Err(e) => Err(e),
     }
 }
@@ -169,10 +178,30 @@ impl Access {
         Ok(())
     }
 
-    /// 메인 문서가 새로 불러와지면 앞 문서가 알린 것을 모두 지운다(새 문서가 다시 알린다).
+    /// 메인 문서가 새로 불러와지면 앞 문서가 알린 것을 모두 지우고 세대를 올린다(새 문서가 다시 알린다).
     pub fn clear(&mut self) {
         self.workspaces.clear();
         self.preview = None;
+        self.generation += 1;
+    }
+
+    pub fn generation(&self) -> u64 {
+        self.generation
+    }
+
+    /// 지난 세대(앞 문서)의 요청이면 거절한다.
+    pub fn check_generation(&self, generation: u64) -> AppResult<()> {
+        if generation == self.generation {
+            return Ok(());
+        }
+        Err(AppError::new(
+            UNAVAILABLE,
+            format!(
+                "지난 문서의 요청이다(세대 {generation}, 지금 {})",
+                self.generation
+            ),
+        )
+        .with_data(json!({ "reason": "generation" })))
     }
 
     pub fn workspace_roots(&self, workspace: &str) -> AppResult<Vec<Root>> {
@@ -205,7 +234,13 @@ impl Access {
     pub fn check(&self, path: &Path, op: Op) -> AppResult<PathBuf> {
         check_shape(path)?;
         if matches!(op, Op::File | Op::Reveal) && self.is_settings(path) {
-            return Ok(resolve_follow(path)?);
+            let real = resolve_entry(path)?;
+            let is_link =
+                std::fs::symlink_metadata(&real).is_ok_and(|m| m.file_type().is_symlink());
+            if op == Op::File && is_link {
+                return Err(outside(path));
+            }
+            return Ok(real);
         }
         let mut roots = self.work_roots();
         if op == Op::List {
@@ -216,7 +251,7 @@ impl Access {
         }
         let real = match op {
             Op::List => std::fs::canonicalize(path)?,
-            Op::File => resolve_follow(path)?,
+            Op::File => follow(path, 0)?,
             Op::Entry | Op::Reveal => resolve_entry(path)?,
         };
         if !really_in(&real, &roots) {
@@ -225,13 +260,30 @@ impl Access {
         Ok(real)
     }
 
-    /// 뿌리 자체인지(뿌리는 이름 바꾸기·휴지통으로 다루지 않는다).
+    /// 뿌리 자체이거나 등록한 뿌리를 품은 폴더인지(옮기거나 휴지통에 넣으면 뿌리가 사라진다). 경로 글자가 아니라 디스크의
+    /// 식별자(dev·ino)로 본다. `real`은 마지막 이름의 링크를 따라가지 않은 자리다(링크 자신은 뿌리가 아니다).
     pub fn reject_root(&self, real: &Path) -> AppResult<()> {
-        if self.work_roots().iter().any(|r| r.real == real) {
-            return Err(
-                AppError::new(INVALID, format!("작업 공간 뿌리다: {}", real.display()))
-                    .with_data(json!({ "reason": "root" })),
-            );
+        let Ok(meta) = std::fs::symlink_metadata(real) else {
+            return Ok(());
+        };
+        if !meta.is_dir() {
+            return Ok(());
+        }
+        let id = (meta.dev(), meta.ino());
+        let holds = self.work_roots().iter().any(|r| {
+            r.real
+                .ancestors()
+                .any(|a| std::fs::metadata(a).is_ok_and(|m| (m.dev(), m.ino()) == id))
+        });
+        if holds {
+            return Err(AppError::new(
+                INVALID,
+                format!(
+                    "작업 공간 뿌리이거나 뿌리를 품은 폴더다: {}",
+                    real.display()
+                ),
+            )
+            .with_data(json!({ "reason": "root" })));
         }
         Ok(())
     }

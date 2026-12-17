@@ -1,5 +1,6 @@
-// 파일 트리의 순수 규칙: 줄 펼치기(정렬·한 줄로 합친 폴더·안내선)와 감시 알림으로 다시 읽을 폴더 고르기.
-// 정렬과 합치기는 VS Code 탐색기 기본값(폴더 먼저·자연 정렬·`explorer.compactFolders`)이다.
+// 파일 트리의 순수 규칙: 줄 펼치기(정렬·한 줄로 합친 폴더·안내선), 감시 알림으로 다시 읽을 폴더 고르기, 보이는 줄 고르기.
+// 정렬과 합치기는 VS Code 탐색기 기본값(폴더 먼저·자연 정렬·`explorer.compactFolders`)이다. 이름을 고치는 중인 폴더는 합치지
+// 않고 제 줄로 둔다(VS Code도 합친 폴더 안에 새 파일을 만들 때 풀어 보인다).
 import type { FsChanges, FsEntry } from './api';
 
 export interface TreeData {
@@ -37,16 +38,24 @@ export type Row = RootRow | EntryRow;
 
 const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
 
+/** 폴더별 정렬 결과. 목록을 다시 읽으면 배열이 바뀌어 새로 정렬한다. */
+const sorted = new WeakMap<readonly FsEntry[], FsEntry[]>();
+
 export function sortEntries(list: readonly FsEntry[]): FsEntry[] {
-  return [...list].sort((a, b) => Number(b.isDir) - Number(a.isDir) || collator.compare(a.name, b.name));
+  let out = sorted.get(list);
+  if (!out) {
+    out = [...list].sort((a, b) => Number(b.isDir) - Number(a.isDir) || collator.compare(a.name, b.name));
+    sorted.set(list, out);
+  }
+  return out;
 }
 
-/** 하위 항목이 폴더 하나뿐인 폴더를 이어 붙인다(읽은 폴더까지만). 링크는 잇지 않는다. */
-export function compactChain(data: TreeData, entry: FsEntry): FsEntry[] {
+/** 하위 항목이 폴더 하나뿐인 폴더를 이어 붙인다(읽은 폴더까지만). 링크와 `keep`(고치는 중인 폴더) 뒤로는 잇지 않는다. */
+export function compactChain(data: TreeData, entry: FsEntry, keep: string | null = null): FsEntry[] {
   const chain = [entry];
   for (;;) {
     const last = chain[chain.length - 1];
-    if (!last.isDir || last.isSymlink) break;
+    if (!last.isDir || last.isSymlink || last.path === keep) break;
     const kids = data.children[last.path];
     if (!kids || kids.length !== 1 || !kids[0].isDir || kids[0].isSymlink) break;
     chain.push(kids[0]);
@@ -58,12 +67,13 @@ export function compactChain(data: TreeData, entry: FsEntry): FsEntry[] {
 export const INDENT = 14;
 const GUIDE_BASE = 19;
 
-export function flatten(data: TreeData, roots: readonly string[]): Row[] {
+/** `keep`: 이름을 고치는 중인 항목이나 새 항목을 넣을 폴더 — 합친 줄에 묻히지 않고 제 줄이 된다. */
+export function flatten(data: TreeData, roots: readonly string[], keep: string | null = null): Row[] {
   const rows: Row[] = [];
   const entries: { row: EntryRow; ancestors: string[] }[] = [];
   const walk = (dir: string, root: string, depth: number, ancestors: string[]) => {
     for (const e of sortEntries(data.children[dir] ?? [])) {
-      const chain = compactChain(data, e);
+      const chain = compactChain(data, e, keep);
       const last = chain[chain.length - 1];
       const open = last.isDir && !!data.expanded[last.path];
       const row: EntryRow = {
@@ -106,16 +116,47 @@ export function isUnder(path: string, dir: string): boolean {
   return path === dir || path.startsWith(dir.endsWith('/') ? dir : `${dir}/`);
 }
 
-/** 감시 알림에서 다시 읽을 폴더(읽어 둔 폴더만)와 지워진 폴더. */
-export function affected(data: TreeData, msg: FsChanges): { reload: Set<string>; removed: string[] } {
+const nameOf = (path: string) => path.slice(path.lastIndexOf('/') + 1);
+
+/**
+ * 감시 알림에서 다시 읽을 폴더, 지워진 항목, 다시 훑을 폴더. 목록이 바뀐 변경만 부모를 다시 읽는다: 내용만 바뀐 것(`modify`),
+ * 이미 목록에 있는 이름의 `create`(바꿔 넣는 저장), 목록에 없는 이름의 `remove`(임시 파일)는 다시 읽지 않는다.
+ */
+export function affected(
+  data: TreeData,
+  msg: FsChanges,
+): { reload: Set<string>; removed: string[]; rescan: string[] } {
   const reload = new Set<string>();
   const removed: string[] = [];
+  const rescan: string[] = [];
   for (const c of msg.changes) {
+    if (c.kind === 'rescan') {
+      rescan.push(c.path);
+      continue;
+    }
+    if (c.kind === 'modify') continue;
     const parent = parentOf(c.path);
-    if (data.children[parent]) reload.add(parent);
-    if (c.kind === 'remove') removed.push(c.path);
+    const list = data.children[parent];
+    const listed = !!list?.some((e) => e.name === nameOf(c.path));
+    if (c.kind === 'remove') {
+      removed.push(c.path);
+      if (listed) reload.add(parent);
+    } else if (list && !listed) {
+      reload.add(parent);
+    }
   }
-  return { reload, removed };
+  return { reload, removed, rescan };
+}
+
+/**
+ * 다시 훑을 폴더 아래에서 펼친 폴더는 다시 읽고(읽어 둔 적이 없어도 — 다시 연 워크스페이스), 접힌 폴더의 읽어 둔 목록은
+ * 버린다(펼칠 때 새로 읽는다).
+ */
+export function rescanPlan(data: TreeData, dirs: readonly string[]): { reload: string[]; drop: string[] } {
+  const under = (key: string) => dirs.some((d) => isUnder(key, d));
+  const reload = Object.keys(data.expanded).filter((k) => data.expanded[k] && under(k));
+  const drop = Object.keys(data.children).filter((k) => !data.expanded[k] && under(k));
+  return { reload, drop };
 }
 
 /** 지워진 폴더 아래의 읽은 목록과 펼침을 버린다. */
@@ -142,4 +183,21 @@ export function tildeParent(path: string, home: string | null): string {
   const parent = parentOf(path);
   if (home && isUnder(parent, home)) return `~${parent.slice(home.replace(/\/$/, '').length)}`;
   return parent;
+}
+
+/** 줄 높이들과 스크롤 위치에서 화면에 걸친 줄의 범위 [처음, 끝). */
+export function visibleRange(heights: readonly number[], top: number, height: number): [number, number] {
+  let y = 0;
+  let start = heights.length;
+  let end = heights.length;
+  for (let i = 0; i < heights.length; i++) {
+    const next = y + heights[i];
+    if (start === heights.length && next > top) start = i;
+    if (y >= top + height) {
+      end = i;
+      break;
+    }
+    y = next;
+  }
+  return [Math.min(start, end), end];
 }

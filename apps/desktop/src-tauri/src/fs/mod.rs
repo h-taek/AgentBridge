@@ -3,7 +3,8 @@
 //! - 허용 경로는 열린 워크스페이스의 작업 공간 뿌리 전부(화면이 `fs_watch_set`으로 알린다 — 감시 대상과 같다)와 core 설정
 //!   파일(`<core 루트>/settings.json`) 하나다. 새 세션 화면이 고른 폴더(`fs_preview_root`) 아래는 `fs_list`만 된다.
 //!   그 밖은 `outside-root`다(access.rs).
-//! - 메인 웹뷰가 새 문서를 불러오면 앞 문서가 알린 뿌리·미리 보기 뿌리·구독을 지운다(새 문서가 다시 알린다).
+//! - 메인 웹뷰가 새 문서를 불러오면 앞 문서가 알린 뿌리·미리 보기 뿌리·구독을 지우고 세대를 올린다(새 문서가
+//!   `fs_generation`으로 세대를 받아 다시 알린다). 지난 세대의 `fs_watch_set`·`fs_preview_root`는 버린다.
 //! - 디스크를 만지는 일은 작업 스레드에서 한다.
 
 mod access;
@@ -15,6 +16,7 @@ mod watch;
 mod tests;
 
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use serde_json::{Value, json};
@@ -34,6 +36,8 @@ struct Inner {
     watch: watch::Watch,
     /// 쓰기의 버전 확인과 쓰기를 한 줄로 세운다(두 저장이 같은 버전을 보고 둘 다 쓰지 않게).
     writing: Mutex<()>,
+    /// 찾기 차례. 새 찾기가 오면 늘어 앞 찾기가 멈춘다.
+    finding: AtomicU64,
 }
 
 #[derive(Clone)]
@@ -46,12 +50,18 @@ fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 impl Fs {
     /// `settings`: core 설정 파일 경로(없으면 허용하지 않고 감시하지 않는다).
     pub fn new(settings: Option<PathBuf>) -> Self {
+        Self::with_batch_limit(settings, watch::BATCH_LIMIT)
+    }
+
+    /// `limit`: 감시 묶음 하나에 쌓는 변경 수의 상한(넘치면 뿌리를 다시 읽으라고 알린다).
+    pub(crate) fn with_batch_limit(settings: Option<PathBuf>, limit: usize) -> Self {
         let mut access = Access::default();
         access.set_settings(settings);
         let fs = Self(Arc::new(Inner {
             access: Mutex::new(access),
-            watch: watch::Watch::new(),
+            watch: watch::Watch::new(limit),
             writing: Mutex::default(),
+            finding: AtomicU64::new(0),
         }));
         fs.retarget();
         fs
@@ -90,14 +100,30 @@ impl Fs {
         self.0.watch.set_targets(targets);
     }
 
-    pub fn watch_set(&self, workspace: &str, roots: Vec<PathBuf>) -> AppResult<()> {
-        self.access().set_workspace(workspace, roots)?;
+    pub fn generation(&self) -> u64 {
+        self.access().generation()
+    }
+
+    /// 워크스페이스의 뿌리를 알린다. 지난 세대(앞 문서)의 알리기는 `unavailable`로 버린다.
+    pub fn watch_set(
+        &self,
+        generation: u64,
+        workspace: &str,
+        roots: Vec<PathBuf>,
+    ) -> AppResult<()> {
+        {
+            let mut access = self.access();
+            access.check_generation(generation)?;
+            access.set_workspace(workspace, roots)?;
+        }
         self.retarget();
         Ok(())
     }
 
-    pub fn preview_root(&self, path: Option<PathBuf>) -> AppResult<()> {
-        self.access().set_preview(path)
+    pub fn preview_root(&self, generation: u64, path: Option<PathBuf>) -> AppResult<()> {
+        let mut access = self.access();
+        access.check_generation(generation)?;
+        access.set_preview(path)
     }
 
     pub fn subscribe(&self, sink: impl Fn(&Value) -> bool + Send + Sync + 'static) {
@@ -154,8 +180,11 @@ impl Fs {
     }
 
     pub fn find(&self, workspace: &str, query: &str, limit: usize) -> AppResult<Vec<Found>> {
+        let me = self.0.finding.fetch_add(1, Ordering::SeqCst) + 1;
         let roots = self.access().workspace_roots(workspace)?;
-        Ok(find::find(&roots, query, limit))
+        find::find(&roots, query, limit, &|| {
+            self.0.finding.load(Ordering::SeqCst) != me
+        })
     }
 }
 
@@ -228,18 +257,24 @@ async fn fs_find(
 }
 
 #[tauri::command]
+fn fs_generation(fs: State<'_, Fs>) -> u64 {
+    fs.generation()
+}
+
+#[tauri::command]
 async fn fs_watch_set(
     fs: State<'_, Fs>,
+    generation: u64,
     workspace_path: String,
     roots: Vec<PathBuf>,
 ) -> AppResult<()> {
     let fs = fs.inner().clone();
-    blocking(move || fs.watch_set(&workspace_path, roots)).await
+    blocking(move || fs.watch_set(generation, &workspace_path, roots)).await
 }
 
 #[tauri::command]
-fn fs_preview_root(fs: State<'_, Fs>, path: Option<PathBuf>) -> AppResult<()> {
-    fs.preview_root(path)
+fn fs_preview_root(fs: State<'_, Fs>, generation: u64, path: Option<PathBuf>) -> AppResult<()> {
+    fs.preview_root(generation, path)
 }
 
 #[tauri::command]
@@ -257,6 +292,7 @@ pub fn handler<R: Runtime>() -> impl Fn(Invoke<R>) -> bool + Send + Sync + 'stat
         fs_trash,
         fs_reveal,
         fs_find,
+        fs_generation,
         fs_watch_set,
         fs_preview_root,
         fs_subscribe

@@ -304,7 +304,7 @@ mod tests {
             .build()
             .unwrap();
         // 파일 명령: 메인이 뿌리를 알린 뒤에도 브라우저 웹뷰는 그 뿌리를 읽거나 뿌리를 알리지 못한다.
-        let root = json!({ "workspacePath": dir.path(), "roots": [dir.path()] });
+        let root = json!({ "generation": 0, "workspacePath": dir.path(), "roots": [dir.path()] });
         assert!(invoke(&other, "fs_watch_set", root.clone()).is_err());
         assert_eq!(invoke(&main, "fs_watch_set", root), Ok(Value::Null));
         assert!(invoke(&other, "fs_list", json!({ "dir": dir.path() })).is_err());

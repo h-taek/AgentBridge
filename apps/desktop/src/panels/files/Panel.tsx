@@ -1,8 +1,9 @@
 // 오른쪽 파일 패널의 몸(spec/02 6.1절 •7, 목업 01 .right .scroll). 작업 공간 뿌리마다 머리 줄(.rsec)과 그 아래 트리(모든 파일,
 // 기본 제외 목록만 뺀다). 폴더 줄을 누르면 접고 펴고, 파일 줄을 누르면 편집기 탭으로 연다. 우클릭 메뉴는 목업 11 rc-file,
 // 뿌리 머리 줄은 rc-root다. 이름 바꾸기·새 파일 이름은 줄 안 입력 칸에서 받는다. 활성 편집기 파일을 따라 그 줄을 고른다.
+// 큰 폴더를 위해 스크롤 영역에 걸친 줄만 그리고(위아래는 빈 칸으로 높이만 채운다), 고른 줄이 화면 밖이면 스크롤해 보인다.
 // 줄의 git 표시(이름 색·M/U 글자)는 D6이 `data-git`과 `.g` 자리에 붙인다.
-import { For, Match, Show, Switch, createEffect, createMemo, createSignal, on, onMount, untrack } from 'solid-js';
+import { For, Match, Show, Switch, createEffect, createMemo, createSignal, on, onCleanup, onMount, untrack } from 'solid-js';
 import { homeDir } from '@tauri-apps/api/path';
 import { t } from '../../i18n';
 import { openMenu, type MenuItem } from '../../overlays';
@@ -10,7 +11,7 @@ import { state } from '../../state/store';
 import { Chevron } from '../../ui/chevron';
 import { Icon } from '../../ui/icons';
 import { treeFor, type FileTree } from './controller';
-import { INDENT, flatten, parentOf, tildeParent, type EntryRow, type RootRow } from './tree';
+import { INDENT, flatten, parentOf, tildeParent, visibleRange, type EntryRow, type RootRow } from './tree';
 import './files.css';
 
 type View =
@@ -18,6 +19,14 @@ type View =
   | { key: string; type: 'entry'; row: EntryRow }
   | { key: string; type: 'new'; depth: number; isDir: boolean }
   | { key: string; type: 'error'; depth: number; text: string };
+
+/** 줄 높이(files.css): 뿌리 머리 줄 26px + 위 여백 4px, 나머지 24px. */
+const ROOT_ROW = 30;
+const ROW = 24;
+/** 화면 위아래로 더 그려 두는 높이. */
+const OVERSCAN = 240;
+
+const heightOf = (v: View) => (v.type === 'root' ? ROOT_ROW : ROW);
 
 const [home, setHome] = createSignal<string | null>(null);
 let homeAsked = false;
@@ -45,7 +54,8 @@ function views(tree: FileTree): View[] {
   const pushNew = (depth: number) => {
     if (editing?.mode === 'new') out.push({ key: 'new', type: 'new', depth, isDir: editing.isDir });
   };
-  for (const row of flatten(tree.data, tree.roots())) {
+  const keep = editing?.mode === 'rename' ? editing.path : editing?.mode === 'new' ? editing.dir : null;
+  for (const row of flatten(tree.data, tree.roots(), keep)) {
     if (row.kind === 'root') {
       out.push({ key: `r:${row.path}`, type: 'root', row });
       if (row.open && editing?.mode === 'new' && editing.dir === row.path) pushNew(1);
@@ -67,7 +77,26 @@ function Tree(props: { tree: FileTree }) {
   let el!: HTMLDivElement;
   const all = createMemo(() => views(tree));
   const byKey = createMemo(() => new Map(all().map((v) => [v.key, v])));
-  const keys = createMemo(() => all().map((v) => v.key));
+  const heights = createMemo(() => all().map(heightOf));
+  const [viewport, setViewport] = createSignal({ top: 0, height: 800 });
+  const range = createMemo(() => {
+    const { top, height } = viewport();
+    return visibleRange(heights(), top - OVERSCAN, height + 2 * OVERSCAN);
+  });
+  /** 줄마다 위 끝 위치(마지막은 전체 높이). */
+  const offsets = createMemo(() => {
+    const out = [0];
+    for (const h of heights()) out.push(out[out.length - 1] + h);
+    return out;
+  });
+  const sum = (from: number, to: number) => offsets()[to] - offsets()[from];
+  const keys = createMemo(() => {
+    const [start, end] = range();
+    return all()
+      .slice(start, end)
+      .map((v) => v.key);
+  });
+  const scroller = () => el.parentElement;
 
   // 펼친 뿌리를 아직 읽지 않았으면 읽는다(새로 더한 뿌리·처음 연 패널).
   createEffect(() => {
@@ -85,10 +114,41 @@ function Tree(props: { tree: FileTree }) {
     ),
   );
   onMount(() => {
+    // 미리 보기는 감시하지 않으므로 보일 때마다 펼친 폴더를 다시 읽는다.
+    if (tree.preview()) tree.refresh();
+    const sc = scroller();
+    if (sc) {
+      const update = () => setViewport({ top: sc.scrollTop, height: sc.clientHeight });
+      update();
+      sc.addEventListener('scroll', update, { passive: true });
+      const ro = new ResizeObserver(update);
+      ro.observe(sc);
+      onCleanup(() => {
+        sc.removeEventListener('scroll', update);
+        ro.disconnect();
+      });
+    }
     if (homeAsked) return;
     homeAsked = true;
     homeDir().then(setHome, () => undefined);
   });
+  // 고른 줄(키보드 이동·활성 편집기 따라가기)이 화면 밖이면 스크롤해 보인다.
+  createEffect(
+    on(
+      () => tree.selected(),
+      (sel) => {
+        const sc = scroller();
+        if (!sel || !sc) return;
+        const i = all().findIndex((v) => (v.type === 'entry' || v.type === 'root') && v.row.path === sel);
+        if (i < 0) return;
+        const y = sum(0, i);
+        const h = heights()[i];
+        if (y < sc.scrollTop) sc.scrollTop = y;
+        else if (y + h > sc.scrollTop + sc.clientHeight) sc.scrollTop = y + h - sc.clientHeight;
+      },
+      { defer: true },
+    ),
+  );
 
   const entries = () => all().filter((v): v is Extract<View, { type: 'entry' | 'root' }> => v.type === 'entry' || v.type === 'root');
   const current = () => entries().find((v) => v.row.path === tree.selected());
@@ -216,6 +276,7 @@ function Tree(props: { tree: FileTree }) {
 
   return (
     <div class="ftree" ref={el} tabindex={0} data-probe="files.tree" onKeyDown={onKey}>
+      <div style={{ height: `${sum(0, range()[0])}px` }} />
       <For each={keys()}>
         {(key) => {
           const v = () => byKey().get(key);
@@ -254,8 +315,8 @@ function Tree(props: { tree: FileTree }) {
                     <span class="tw" />
                     <Icon name={nv().isDir ? 'folder' : 'file'} size={15} />
                     <NameInput
-                      value=""
-                      onCommit={(name) => void tree.commitNew(name).then(() => el.focus())}
+                      tree={tree}
+                      onCommit={() => void tree.commitNew().then(() => el.focus())}
                       onCancel={() => {
                         tree.setEditing(null);
                         el.focus();
@@ -276,6 +337,7 @@ function Tree(props: { tree: FileTree }) {
           );
         }}
       </For>
+      <div style={{ height: `${sum(range()[1], heights().length)}px` }} />
     </div>
   );
 }
@@ -315,7 +377,6 @@ function FileRow(props: {
     const e = props.tree.editing();
     return e?.mode === 'rename' && e.path === props.row.path;
   };
-  const name = () => props.row.path.slice(props.row.path.lastIndexOf('/') + 1);
   return (
     <div
       class="fr"
@@ -341,9 +402,9 @@ function FileRow(props: {
         }
       >
         <NameInput
-          value={name()}
+          tree={props.tree}
           selectStem={!props.row.isDir}
-          onCommit={(text) => void props.tree.commitRename(props.row.path, text, props.row.isDir).then(props.onDone)}
+          onCommit={() => void props.tree.commitRename(props.row.path, props.row.isDir).then(props.onDone)}
           onCancel={() => {
             props.tree.setEditing(null);
             props.onDone();
@@ -358,35 +419,43 @@ function FileRow(props: {
   );
 }
 
-/** 줄 안 이름 칸. ↵는 확정, Esc는 취소, 초점을 잃으면 확정한다(VS Code와 같음). 파일 이름은 확장자 앞까지 고른다. */
-function NameInput(props: { value: string; selectStem?: boolean; onCommit: (v: string) => void; onCancel: () => void }) {
+/**
+ * 줄 안 이름 칸. ↵는 확정, Esc는 취소, 초점을 잃으면 확정한다(VS Code와 같음). 파일 이름은 확장자 앞까지 고른다. 글은 트리의
+ * `draft`에 둔다 — 목록이 바뀌거나 스크롤로 줄이 다시 그려져도 남고, 줄이 화면에서 빠질 때 잃는 초점은 확정으로 보지 않는다.
+ */
+function NameInput(props: { tree: FileTree; selectStem?: boolean; onCommit: () => void; onCancel: () => void }) {
   let done = false;
   let input!: HTMLInputElement;
   const finish = (commit: boolean) => {
     if (done) return;
     done = true;
-    if (commit) props.onCommit(input.value);
+    if (commit) props.onCommit();
     else props.onCancel();
   };
   onMount(() => {
     input.focus();
-    const dot = props.selectStem ? props.value.lastIndexOf('.') : -1;
-    input.setSelectionRange(0, dot > 0 ? dot : props.value.length);
+    const value = input.value;
+    const dot = props.selectStem ? value.lastIndexOf('.') : -1;
+    input.setSelectionRange(0, dot > 0 ? dot : value.length);
+  });
+  onCleanup(() => {
+    done = true;
   });
   return (
     <input
       ref={input}
       class="fin"
-      value={props.value}
+      value={untrack(() => props.tree.draft())}
       spellcheck={false}
       onClick={(e) => e.stopPropagation()}
+      onInput={(e) => props.tree.setDraft(e.currentTarget.value)}
       onKeyDown={(e) => {
         e.stopPropagation();
         if (e.isComposing) return;
         if (e.key === 'Enter') finish(true);
         if (e.key === 'Escape') finish(false);
       }}
-      onBlur={() => finish(true)}
+      onBlur={() => queueMicrotask(() => input.isConnected && finish(true))}
     />
   );
 }

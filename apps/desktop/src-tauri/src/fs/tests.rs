@@ -26,6 +26,12 @@ struct Fixture {
     fs: Fs,
 }
 
+/// 지금 세대로 워크스페이스 뿌리를 알린다.
+fn reg(fs: &Fs, ws: &Path, roots: Vec<PathBuf>) {
+    fs.watch_set(fs.generation(), ws.to_str().unwrap(), roots)
+        .unwrap();
+}
+
 fn fixture(settings: Option<&str>) -> Fixture {
     let dir = tempfile::tempdir().unwrap();
     let ws = dir.path().join("ws");
@@ -33,8 +39,7 @@ fn fixture(settings: Option<&str>) -> Fixture {
     std::fs::create_dir_all(&ws).unwrap();
     std::fs::create_dir_all(&out).unwrap();
     let fs = Fs::new(settings.map(|name| dir.path().join(name)));
-    fs.watch_set(ws.to_str().unwrap(), vec![ws.clone()])
-        .unwrap();
+    reg(&fs, &ws, vec![ws.clone()]);
     Fixture {
         _dir: dir,
         ws,
@@ -71,7 +76,7 @@ fn paths_outside_the_workspace_roots_are_refused() {
     );
 
     // 워크스페이스를 닫으면(빈 목록) 그 뿌리도 밖이다.
-    f.fs.watch_set(f.ws.to_str().unwrap(), vec![]).unwrap();
+    reg(&f.fs, &f.ws, vec![]);
     assert_eq!(kind(f.fs.read(f.ws.join("a.txt"))), OUTSIDE_ROOT);
 }
 
@@ -85,7 +90,8 @@ fn preview_root_lists_only_and_only_the_settings_file_is_allowed_outside() {
     write(&core.join("state.json"), "{}");
     write(&f.out.join("x.txt"), "x");
 
-    f.fs.preview_root(Some(f.out.clone())).unwrap();
+    f.fs.preview_root(f.fs.generation(), Some(f.out.clone()))
+        .unwrap();
     assert_eq!(f.fs.list(f.out.clone()).unwrap().len(), 1);
     assert_eq!(kind(f.fs.read(f.out.join("x.txt"))), OUTSIDE_ROOT);
     assert_eq!(
@@ -99,7 +105,7 @@ fn preview_root_lists_only_and_only_the_settings_file_is_allowed_outside() {
         OUTSIDE_ROOT
     );
     assert_eq!(std::fs::read_to_string(f.out.join("x.txt")).unwrap(), "x");
-    f.fs.preview_root(None).unwrap();
+    f.fs.preview_root(f.fs.generation(), None).unwrap();
     assert_eq!(kind(f.fs.list(f.out.clone())), OUTSIDE_ROOT);
 
     let read = f.fs.read(core.join("settings.json")).unwrap();
@@ -162,13 +168,14 @@ fn find_searches_every_root_and_skips_ignored_files() {
     write(&f.ws.join("src/main.rs"), "");
     write(&extra.join("lib/main.rs"), "");
     let ws = f.ws.to_str().unwrap();
-    f.fs.watch_set(ws, vec![f.ws.clone(), extra.clone()])
-        .unwrap();
+    reg(&f.fs, &f.ws, vec![f.ws.clone(), extra.clone()]);
 
     let found = f.fs.find(ws, "MAIN", 10).unwrap();
     let rel: Vec<&str> = found.iter().map(|x| x.relative.as_str()).collect();
     assert_eq!(rel, ["ws/src/main.rs", "out/lib/main.rs"]);
     assert_eq!(found[1].path, extra.join("lib/main.rs"));
+    let best = f.fs.find(ws, "main", 1).unwrap();
+    assert_eq!(best[0].relative, "ws/src/main.rs");
 }
 
 fn wait_for(seen: &Arc<Mutex<Vec<Value>>>, ok: impl Fn(&[Value]) -> bool) -> Vec<Value> {
@@ -199,8 +206,7 @@ fn watch_reports_changes_under_the_given_root_path() {
     write(&f.ws.join("old.txt"), "x");
     std::fs::create_dir_all(f.ws.join(".git")).unwrap();
     // 설정 파일의 폴더가 생긴 뒤 감시를 다시 건다(앱에서는 core가 먼저 뜬다).
-    f.fs.watch_set(f.ws.to_str().unwrap(), vec![f.ws.clone()])
-        .unwrap();
+    reg(&f.fs, &f.ws, vec![f.ws.clone()]);
     let seen = Arc::new(Mutex::new(Vec::new()));
     let sink = Arc::clone(&seen);
     f.fs.subscribe(move |m| {
@@ -238,5 +244,316 @@ fn watch_reports_changes_under_the_given_root_path() {
     assert_eq!(
         changes_of(&msgs, Value::Null)[0]["path"],
         json!(core.join("settings.json"))
+    );
+}
+
+use std::os::unix::fs::{PermissionsExt, symlink};
+
+use crate::error::UNAVAILABLE;
+
+// 잡는 결함: 뿌리 안의 끊어진 링크에 저장하면 링크를 따라 뿌리 밖에 파일이 생긴다. 대상이 뿌리 안이면 그 대상을 만든다.
+#[test]
+fn a_dangling_link_is_written_only_when_its_target_is_inside() {
+    let f = fixture(None);
+    symlink(f.out.join("made.txt"), f.ws.join("out-link.txt")).unwrap();
+    symlink(f.ws.join("made.txt"), f.ws.join("in-link.txt")).unwrap();
+
+    assert_eq!(
+        kind(f.fs.write(f.ws.join("out-link.txt"), "x", None)),
+        OUTSIDE_ROOT
+    );
+    assert!(!f.out.join("made.txt").exists());
+    f.fs.write(f.ws.join("in-link.txt"), "y", None).unwrap();
+    assert_eq!(std::fs::read_to_string(f.ws.join("made.txt")).unwrap(), "y");
+    assert!(
+        std::fs::symlink_metadata(f.ws.join("in-link.txt"))
+            .unwrap()
+            .file_type()
+            .is_symlink()
+    );
+}
+
+// 잡는 결함: 설정 파일 자리에 놓인 링크를 따라가 허용 범위 밖 파일을 읽고 쓴다.
+#[test]
+fn a_settings_file_that_is_a_link_is_refused() {
+    let f = fixture(Some("core/settings.json"));
+    let core = f.ws.parent().unwrap().join("core");
+    std::fs::create_dir_all(&core).unwrap();
+    write(&f.out.join("secret.txt"), "out");
+    symlink(f.out.join("secret.txt"), core.join("settings.json")).unwrap();
+
+    assert_eq!(kind(f.fs.read(core.join("settings.json"))), OUTSIDE_ROOT);
+    assert_eq!(
+        kind(f.fs.write(core.join("settings.json"), "x", None)),
+        OUTSIDE_ROOT
+    );
+    assert_eq!(
+        std::fs::read_to_string(f.out.join("secret.txt")).unwrap(),
+        "out"
+    );
+}
+
+// 잡는 결함: 파일 찾기가 등록한 뒤 바뀐 뿌리 링크를 따라가 다른 폴더(뿌리 밖)를 걷는다.
+#[test]
+fn find_walks_the_root_resolved_at_registration() {
+    let dir = tempfile::tempdir().unwrap();
+    write(&dir.path().join("a/one.rs"), "");
+    write(&dir.path().join("b/two.rs"), "");
+    let link = dir.path().join("link");
+    symlink(dir.path().join("a"), &link).unwrap();
+    let fs = Fs::new(None);
+    reg(&fs, &link, vec![link.clone()]);
+    std::fs::remove_file(&link).unwrap();
+    symlink(dir.path().join("b"), &link).unwrap();
+
+    let found = fs.find(link.to_str().unwrap(), ".rs", 10).unwrap();
+    let rel: Vec<&str> = found.iter().map(|x| x.relative.as_str()).collect();
+    assert_eq!(rel, ["link/one.rs"]);
+    assert_eq!(found[0].path, link.join("one.rs"));
+}
+
+// 잡는 결함: 다른 뿌리를 품은 폴더를 옮기거나 휴지통에 넣어 등록한 뿌리가 사라진다.
+#[test]
+fn a_folder_holding_a_registered_root_is_not_moved() {
+    let f = fixture(None);
+    write(&f.ws.join("a/b/x.txt"), "x");
+    reg(&f.fs, Path::new("/other"), vec![f.ws.join("a/b")]);
+
+    let err = f.fs.rename(f.ws.join("a"), f.ws.join("c")).unwrap_err();
+    assert_eq!(err.kind, INVALID);
+    assert_eq!(err.data, Some(json!({ "reason": "root" })));
+    assert!(f.ws.join("a/b/x.txt").exists());
+}
+
+// 잡는 결함: 저장(임시 파일에 쓰고 바꿔 넣기)이 링크를 일반 파일로 바꾸거나, 파일 권한을 잃거나, 임시 파일을 남긴다.
+#[test]
+fn saving_through_a_link_keeps_the_link_and_the_file_mode() {
+    let f = fixture(None);
+    let real = f.ws.join("real.txt");
+    write(&real, "one");
+    std::fs::set_permissions(&real, std::fs::Permissions::from_mode(0o640)).unwrap();
+    symlink(&real, f.ws.join("link.txt")).unwrap();
+
+    let v = f.fs.read(f.ws.join("link.txt")).unwrap().version;
+    f.fs.write(f.ws.join("link.txt"), "two", Some(&v)).unwrap();
+
+    assert!(
+        std::fs::symlink_metadata(f.ws.join("link.txt"))
+            .unwrap()
+            .file_type()
+            .is_symlink()
+    );
+    assert_eq!(std::fs::read_to_string(&real).unwrap(), "two");
+    let mode = std::fs::metadata(&real).unwrap().permissions().mode();
+    assert_eq!(mode & 0o777, 0o640);
+    let mut names: Vec<String> = std::fs::read_dir(&f.ws)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    names.sort();
+    assert_eq!(names, ["link.txt", "real.txt"]);
+}
+
+// 잡는 결함: 확인하지 않는 저장(`expectedVersion` null)이 그 사이 생긴 파일을 덮어쓴다. 없는 파일은 만든다.
+#[test]
+fn a_write_without_a_version_only_creates() {
+    let f = fixture(None);
+    let p = f.ws.join("a.txt");
+    f.fs.write(p.clone(), "new", None).unwrap();
+    assert_eq!(std::fs::read_to_string(&p).unwrap(), "new");
+
+    write(&p, "outside");
+    let err = f.fs.write(p.clone(), "mine", None).unwrap_err();
+    assert_eq!(err.kind, CONFLICT);
+    let disk = f.fs.read(p.clone()).unwrap().version;
+    assert_eq!(err.data, Some(json!({ "diskVersion": disk })));
+    assert_eq!(std::fs::read_to_string(&p).unwrap(), "outside");
+}
+
+// 잡는 결함: 같은 파일을 가리키는 다른 이름(하드 링크)으로 바꾸기를 성공으로 알리지만 아무 일도 하지 않는다. 대소문자만 바꾸는
+// 이름 바꾸기를 '이미 있다'로 막는다.
+#[test]
+fn rename_onto_a_hard_link_is_refused_but_a_case_change_works() {
+    let f = fixture(None);
+    write(&f.ws.join("a.txt"), "a");
+    std::fs::hard_link(f.ws.join("a.txt"), f.ws.join("b.txt")).unwrap();
+    let err =
+        f.fs.rename(f.ws.join("a.txt"), f.ws.join("b.txt"))
+            .unwrap_err();
+    assert_eq!(err.data, Some(json!({ "reason": "exists" })));
+
+    f.fs.rename(f.ws.join("a.txt"), f.ws.join("A.txt")).unwrap();
+    let names: Vec<String> =
+        f.fs.list(f.ws.clone())
+            .unwrap()
+            .into_iter()
+            .map(|e| e.name)
+            .collect();
+    assert!(names.contains(&"A.txt".to_string()), "{names:?}");
+}
+
+// 잡는 결함: 다시 불러온 문서 앞의 문서가 늦게 보낸 뿌리 알리기가 새 문서의 허용 경로를 되살린다.
+#[test]
+fn registrations_from_an_earlier_document_are_dropped() {
+    let f = fixture(None);
+    write(&f.ws.join("a.txt"), "a");
+    let old = f.fs.generation();
+    f.fs.page_loaded();
+
+    let err =
+        f.fs.watch_set(old, f.ws.to_str().unwrap(), vec![f.ws.clone()])
+            .unwrap_err();
+    assert_eq!(err.kind, UNAVAILABLE);
+    assert_eq!(kind(f.fs.read(f.ws.join("a.txt"))), OUTSIDE_ROOT);
+    assert_eq!(
+        kind(f.fs.preview_root(old, Some(f.out.clone()))),
+        UNAVAILABLE
+    );
+    assert_eq!(kind(f.fs.list(f.out.clone())), OUTSIDE_ROOT);
+}
+
+// 잡는 결함: Git 밖 폴더의 찾기가 그 위 폴더의 `.gitignore`로 파일을 뺀다. Git 저장소 안 하위 폴더 뿌리가 저장소의
+// `.gitignore`를 따르지 않거나 저장소 위의 `.gitignore`까지 따른다.
+#[test]
+fn ignore_files_above_the_root_count_only_inside_its_git_repository() {
+    let dir = tempfile::tempdir().unwrap();
+    write(&dir.path().join(".gitignore"), "*.log\n");
+    write(&dir.path().join("plain/a.log"), "");
+    write(&dir.path().join("plain/.gitignore"), "*.bak\n");
+    write(&dir.path().join("plain/a.bak"), "");
+    std::fs::create_dir_all(dir.path().join("repo/.git")).unwrap();
+    write(&dir.path().join("repo/.gitignore"), "*.tmp\n");
+    write(&dir.path().join("repo/sub/b.tmp"), "");
+    write(&dir.path().join("repo/sub/b.log"), "");
+    let fs = Fs::new(None);
+    let plain = dir.path().join("plain");
+    let sub = dir.path().join("repo/sub");
+    reg(&fs, &plain, vec![plain.clone()]);
+    reg(&fs, &sub, vec![sub.clone()]);
+
+    let rel = |ws: &Path, q: &str| -> Vec<String> {
+        fs.find(ws.to_str().unwrap(), q, 10)
+            .unwrap()
+            .into_iter()
+            .map(|x| x.relative)
+            .collect()
+    };
+    assert_eq!(rel(&plain, "a."), ["plain/a.log"]);
+    assert_eq!(rel(&sub, "b."), ["sub/b.log"]);
+}
+
+// 잡는 결함: 새 찾기가 와도 앞 찾기가 끝까지 걸어 작업 스레드를 붙잡는다.
+#[test]
+fn a_superseded_find_stops() {
+    let f = fixture(None);
+    write(&f.ws.join("a.rs"), "");
+    let roots = vec![access::Root::new(f.ws.clone())];
+    let err = find::find(&roots, "a", 10, &|| true).unwrap_err();
+    assert_eq!(err.kind, UNAVAILABLE);
+    assert_eq!(err.data, Some(json!({ "reason": "superseded" })));
+}
+
+fn subscribe_all(fs: &Fs) -> Arc<Mutex<Vec<Value>>> {
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let sink = Arc::clone(&seen);
+    fs.subscribe(move |m| {
+        sink.lock().unwrap().push(m.clone());
+        true
+    });
+    seen
+}
+
+// 잡는 결함: core 설정 폴더가 앱보다 늦게 생기면 설정 파일 감시를 끝내 걸지 않는다.
+#[test]
+fn the_settings_file_is_watched_once_its_folder_appears() {
+    let f = fixture(Some("core/settings.json"));
+    let core = f.ws.parent().unwrap().join("core");
+    let seen = subscribe_all(&f.fs);
+    std::thread::sleep(Duration::from_millis(300));
+
+    write(&core.join("settings.json"), "{}");
+    std::thread::sleep(Duration::from_millis(3000));
+    write(&core.join("settings.json"), "{\"a\":1}");
+    let msgs = wait_for(&seen, |m| !changes_of(m, Value::Null).is_empty());
+    assert_eq!(
+        changes_of(&msgs, Value::Null)[0]["path"],
+        json!(core.join("settings.json")),
+        "{msgs:?}"
+    );
+}
+
+// 잡는 결함: 설정 폴더를 뿌리로 걸었다 빼면 같은 폴더의 설정 파일 감시까지 풀린다.
+#[test]
+fn removing_a_root_over_the_settings_folder_keeps_the_settings_watch() {
+    let f = fixture(Some("core/settings.json"));
+    let core = f.ws.parent().unwrap().join("core");
+    write(&core.join("settings.json"), "{}");
+    reg(&f.fs, &f.ws, vec![f.ws.clone(), core.clone()]);
+    reg(&f.fs, &f.ws, vec![f.ws.clone()]);
+    let seen = subscribe_all(&f.fs);
+    std::thread::sleep(Duration::from_millis(300));
+
+    write(&core.join("settings.json"), "{\"a\":1}");
+    let msgs = wait_for(&seen, |m| !changes_of(m, Value::Null).is_empty());
+    assert!(!changes_of(&msgs, Value::Null).is_empty(), "{msgs:?}");
+}
+
+// 잡는 결함: 변경이 한꺼번에 몰리면 경로마다 디스크를 보며 쌓아 두다 밀린다 — 넘치면 그 뿌리를 다시 읽으라고 알려야 한다.
+// `.git` 안 변경이 한도를 채워 다시 읽기를 부른다.
+#[test]
+fn a_flood_asks_to_rescan_the_root_and_excluded_changes_do_not_count() {
+    let dir = tempfile::tempdir().unwrap();
+    let ws = dir.path().join("ws");
+    std::fs::create_dir_all(ws.join(".git")).unwrap();
+    let fs = Fs::with_batch_limit(None, 8);
+    reg(&fs, &ws, vec![ws.clone()]);
+    let seen = subscribe_all(&fs);
+    std::thread::sleep(Duration::from_millis(300));
+    let wsv = json!(ws);
+    let rescan = json!({ "path": ws, "kind": "rescan" });
+
+    for i in 0..50 {
+        write(&ws.join(format!(".git/f{i}")), "x");
+    }
+    write(&ws.join("marker.txt"), "x");
+    let msgs = wait_for(&seen, |m| {
+        changes_of(m, wsv.clone())
+            .iter()
+            .any(|c| c["path"] == json!(ws.join("marker.txt")))
+    });
+    assert!(
+        !changes_of(&msgs, wsv.clone()).contains(&rescan),
+        "{msgs:?}"
+    );
+
+    for i in 0..50 {
+        write(&ws.join(format!("f{i}.txt")), "x");
+    }
+    let msgs = wait_for(&seen, |m| changes_of(m, wsv.clone()).contains(&rescan));
+    assert!(changes_of(&msgs, wsv).contains(&rescan), "{msgs:?}");
+}
+
+// 잡는 결함: FSEvents가 '놓쳤으니 다시 훑어라'를 보내도 화면이 그 폴더를 다시 읽지 않는다.
+#[test]
+fn a_rescan_notice_maps_to_the_given_folder() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = access::Root::new(dir.path().to_path_buf());
+    let targets = vec![watch::Target {
+        workspace: Some("w".into()),
+        root: root.clone(),
+    }];
+    let msgs = watch::group(
+        &targets,
+        vec![
+            watch::Raw::rescan(Some(root.real.join("sub"))),
+            watch::Raw::rescan(None),
+        ],
+    );
+    assert_eq!(
+        msgs,
+        [json!({ "workspacePath": "w", "changes": [
+            { "path": root.given, "kind": "rescan" },
+            { "path": root.given.join("sub"), "kind": "rescan" },
+        ] })]
     );
 }

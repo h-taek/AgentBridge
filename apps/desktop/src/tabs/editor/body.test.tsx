@@ -17,7 +17,8 @@ vi.mock('../../panels/files/api', () => ({
   fsWrite: async (path: string, content: string, expected: string | null) => {
     if (writeError) throw writeError;
     const disk = files.get(path);
-    if (expected !== null && (disk === undefined ? null : `v:${disk}`) !== expected) {
+    // null은 없을 때만 만든다(fs_write와 같다).
+    if ((disk === undefined ? null : `v:${disk}`) !== expected) {
       throw { kind: 'conflict', message: 'changed', data: { diskVersion: disk === undefined ? null : `v:${disk}` } };
     }
     files.set(path, content);
@@ -93,6 +94,29 @@ describe('editor tab and the file watcher', () => {
     emit({ workspacePath: '/ws/a', changes: [{ path: '/core/s2.json', kind: 'modify' }] });
     await settle();
     expect(content()).toBe('renamed');
+    dispose();
+  });
+
+  // 잡는 결함: 감시가 넘쳐 온 '다시 읽어라'(rescan, 경로는 위 폴더)를 편집기가 제 파일의 변경으로 보지 않아 바깥 변경을 놓친다.
+  it('rechecks its file when a folder above it is rescanned', async () => {
+    files.set('/ws/r/deep/a.ts', 'one');
+    const el = document.createElement('div');
+    document.body.append(el);
+    const dispose = render(
+      () => (
+        <EditorBody
+          tab={{ id: 'e3', kind: 'editor', title: 'a.ts', data: { path: '/ws/r/deep/a.ts' } }}
+          visible={true}
+          focused={false}
+        />
+      ),
+      el,
+    );
+    await settle();
+    files.set('/ws/r/deep/a.ts', 'two');
+    emit({ workspacePath: '/ws/r', changes: [{ path: '/ws/r', kind: 'rescan' }] });
+    await settle();
+    expect(el.querySelector('.cm-content')?.textContent).toBe('two');
     dispose();
   });
 

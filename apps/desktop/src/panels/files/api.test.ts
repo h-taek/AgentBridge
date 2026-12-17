@@ -11,6 +11,7 @@ describe('fs calls wait for root registration', () => {
     const order: string[] = [];
     let finish!: () => void;
     invoke.mockImplementation((cmd: string) => {
+      if (cmd === 'fs_generation') return Promise.resolve(7);
       order.push(`start ${cmd}`);
       if (cmd === 'fs_watch_set') return new Promise<void>((r) => (finish = () => (order.push('done fs_watch_set'), r())));
       return Promise.resolve({ content: '', version: 'v', binary: false, tooLarge: false });
@@ -23,5 +24,15 @@ describe('fs calls wait for root registration', () => {
     finish();
     await read;
     expect(order).toEqual(['start fs_watch_set', 'done fs_watch_set', 'start fs_read']);
+  });
+
+  // 잡는 결함: 뿌리 알리기에 문서 세대를 싣지 않아 백엔드가 새 문서의 알리기까지 지난 세대로 보고 버린다.
+  it('sends root registrations with the document generation', async () => {
+    const { fsPreviewRoot, fsWatchSet } = await import('./api');
+    invoke.mockImplementation((cmd: string) => Promise.resolve(cmd === 'fs_generation' ? 7 : undefined));
+    await fsWatchSet('/ws', ['/ws']);
+    await fsPreviewRoot('/p');
+    expect(invoke).toHaveBeenCalledWith('fs_watch_set', { generation: 7, workspacePath: '/ws', roots: ['/ws'] });
+    expect(invoke).toHaveBeenCalledWith('fs_preview_root', { generation: 7, path: '/p' });
   });
 });

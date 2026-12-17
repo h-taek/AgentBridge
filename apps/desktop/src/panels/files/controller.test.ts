@@ -1,0 +1,106 @@
+// 파일 트리 상태가 워크스페이스 열고 닫기·새 세션 화면·활성 편집기 추적을 따라가는 일. fs·core 연결·Tauri는 가짜다.
+import { describe, expect, it, vi } from 'vitest';
+import type { FsChanges, FsEntry } from './api';
+
+const disk = new Map<string, FsEntry[]>();
+const slow = new Map<string, Promise<void>>();
+const listeners = new Set<(c: FsChanges) => void>();
+
+vi.mock('./api', () => ({
+  fsList: async (dir: string) => {
+    await slow.get(dir);
+    const list = disk.get(dir);
+    if (!list) throw new Error(`no ${dir}`);
+    return list;
+  },
+  fsCreate: async () => undefined,
+  fsRename: async () => undefined,
+  fsReveal: async () => undefined,
+  fsTrash: async () => undefined,
+  onFsChanges: (fn: (c: FsChanges) => void) => {
+    listeners.add(fn);
+    return () => listeners.delete(fn);
+  },
+}));
+vi.mock('./roots', () => ({
+  rootsOf: (p: string) => [p],
+  previewRoot: () => null,
+  addRoots: async () => undefined,
+  removeRoot: async () => undefined,
+}));
+vi.mock('@tauri-apps/plugin-dialog', () => ({ open: async () => null }));
+vi.mock('@tauri-apps/api/event', () => ({ listen: async () => () => undefined }));
+vi.mock('../../overlays', () => ({ toast: async () => null, confirm: async () => null }));
+vi.mock('../../shell/actions', () => ({ copyText: async () => undefined }));
+vi.mock('../../core/client', () => ({
+  request: async () => [],
+  on: () => () => undefined,
+  onReady: () => () => undefined,
+  onWorkspaces: () => () => undefined,
+  setWorkspaces: async () => ({ workspaces: [] }),
+}));
+vi.mock('../../app_store/api', () => ({
+  readAppSettings: async () => ({}),
+  readWindowState: async () => null,
+  writeWindowState: async () => undefined,
+}));
+
+const store = await import('../../state/store');
+const { treeFor } = await import('./controller');
+
+const settle = async () => {
+  for (let i = 0; i < 10; i++) await new Promise((r) => setTimeout(r, 0));
+};
+const dir = (path: string): FsEntry => ({ name: path.slice(path.lastIndexOf('/') + 1), path, isDir: true, isSymlink: false });
+const file = (path: string): FsEntry => ({ ...dir(path), isDir: false });
+
+describe('file tree state', () => {
+  // 잡는 결함: 닫은 워크스페이스의 트리가 감시 알림을 계속 받고 옛 목록을 쥐고 있다가, 다시 열면 그동안 바뀐 디스크 대신 옛
+  // 목록을 보인다(닫힌 동안은 감시하지 않는다).
+  it('drops a closed workspace listing and reloads its open folders when reopened', async () => {
+    disk.set('/w', [dir('/w/a')]);
+    disk.set('/w/a', [file('/w/a/old.ts')]);
+    store.openWorkspace('/w');
+    const tree = treeFor('/w');
+    await tree.load('/w');
+    await tree.expand('/w/a');
+    expect(tree.data.children['/w/a']?.map((e) => e.name)).toEqual(['old.ts']);
+
+    store.closeWorkspace('/w');
+    await settle();
+    const heard = listeners.size;
+    disk.set('/w/a', [file('/w/a/new.ts')]);
+    store.openWorkspace('/w');
+    await settle();
+    expect(tree.data.children['/w/a']?.map((e) => e.name)).toEqual(['new.ts']);
+    expect(listeners.size).toBeGreaterThan(heard);
+  });
+
+  // 잡는 결함: 새 세션 화면에서 열린 워크스페이스 폴더를 고르면 그 워크스페이스의 편집 가능한 트리가 그대로 나와 새 세션 화면에서
+  // 파일을 만들고 지운다.
+  it('shows a read-only preview on the new session screen even for an open workspace', async () => {
+    disk.set('/p', []);
+    store.openWorkspace('/p');
+    expect(treeFor('/p').preview()).toBe(false);
+    store.openNewSession();
+    store.setNewSessionFolder('/p');
+    expect(treeFor('/p').preview()).toBe(true);
+    store.setCenter({ kind: 'tabs' } as never);
+  });
+
+  // 잡는 결함: 활성 편집기를 빠르게 바꾸면 먼저 시작해 늦게 끝난 따라가기가 나중 파일의 선택을 덮는다.
+  it('lets the latest reveal win the selection', async () => {
+    disk.set('/v', [dir('/v/a'), dir('/v/b')]);
+    disk.set('/v/a', [file('/v/a/x.ts')]);
+    disk.set('/v/b', [file('/v/b/y.ts')]);
+    store.openWorkspace('/v');
+    const tree = treeFor('/v');
+    let release!: () => void;
+    slow.set('/v/a', new Promise<void>((r) => (release = r)));
+    const first = tree.reveal('/v/a/x.ts');
+    await tree.reveal('/v/b/y.ts');
+    release();
+    await first;
+    expect(tree.selected()).toBe('/v/b/y.ts');
+  });
+});
