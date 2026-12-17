@@ -116,8 +116,11 @@ impl Gh {
             })
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
-            .kill_on_drop(true);
+            .kill_on_drop(true)
+            // 새 프로세스 그룹: 앱을 끝낼 때 `gh`가 띄운 git까지 그룹째 끝낸다(`procs`).
+            .process_group(0);
         let mut child = cmd.spawn().map_err(AppError::from)?;
+        let _tracked = crate::procs::PROCS.track(child.id(), crate::procs::gh_writes(args));
         if let (Some(bytes), Some(mut pipe)) = (stdin, child.stdin.take()) {
             let bytes = bytes.to_vec();
             tokio::spawn(async move {

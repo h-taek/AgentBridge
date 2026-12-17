@@ -137,14 +137,16 @@ export function reasonKey(reason: string | null): string {
 /** 켜진 기기 중 첫째(iOS가 먼저). 없으면 `null`이다. */
 export function pickDefaultDevice(list: DeviceList): DeviceRef | null {
   for (const platform of PLATFORMS) {
-    const d = list[platform].devices.find((x) => x.state === 'booted');
+    // 실제 휴대폰은 고르지 않는다(spec/02 6.3절: 모바일 탭의 범위는 시뮬레이터·에뮬레이터).
+    const d = list[platform].devices.find((x) => x.state === 'booted' && x.physical !== true);
     if (d) return { platform, id: d.id, name: d.name, physical: d.physical === true };
   }
   return null;
 }
 
 /**
- * 탭이 쥔 기기를 목록에서 찾는다. iOS는 UDID, 실제 Android 기기는 시리얼, 에뮬레이터는 AVD 이름이 식별자다. 에뮬레이터의 시리얼
+ * 탭이 쥔 기기를 목록에서 찾는다. iOS는 UDID, 에뮬레이터는 AVD 이름이 식별자다. 실제 휴대폰을 가리키는 옛 저장값은 찾지 않는다.
+ * 에뮬레이터의 시리얼
  * (`emulator-5554`)은 포트 번호라 다시 켜면 다른 AVD의 것이 될 수 있어 지금 주소로만 쓰고 저장한 시리얼은 믿지 않는다.
  * 이름 없이 id만 저장된 옛 값은 id를 이름으로 본다(꺼진 AVD는 id가 곧 AVD 이름이다).
  */
@@ -154,10 +156,8 @@ export function resolveDevice(list: DeviceList | null, chosen: DeviceRef | undef
   let info: DeviceInfo | undefined;
   if (chosen.platform === 'ios') info = devices.find((d) => d.id === chosen.id);
   else {
-    const byPhysicalId = () => devices.find((d) => d.physical === true && d.id === chosen.id);
-    const byAvdName = () => devices.find((d) => d.physical !== true && d.name === (chosen.name ?? chosen.id));
-    // 실기기인지 아는 참조는 그 방식으로만 찾는다(실기기와 AVD의 이름이 같아도 섞이지 않는다). 모르는 옛 저장값만 둘 다 본다.
-    info = chosen.physical === true ? byPhysicalId() : chosen.physical === false ? byAvdName() : (byPhysicalId() ?? byAvdName());
+    if (chosen.physical === true) return null;
+    info = devices.find((d) => d.physical !== true && d.name === (chosen.name ?? chosen.id));
   }
   if (!info) return null;
   return { ref: { platform: chosen.platform, id: info.id, name: info.name, physical: info.physical === true }, info };

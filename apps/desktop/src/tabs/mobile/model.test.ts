@@ -62,25 +62,23 @@ describe('device choice', () => {
   });
 
   // 잡는 결함: 저장해 둔 시리얼(emulator-5554)이 지금은 다른 AVD의 것인데 이름보다 먼저 믿어 엉뚱한 에뮬레이터에 붙고 메뉴 체크도 그쪽에 붙는다.
-  it('does not trust a saved emulator serial that now belongs to another AVD, but trusts a physical device serial', () => {
+  it('does not trust a saved emulator serial that now belongs to another AVD', () => {
     const l = list({
       android: {
         available: true,
         reason: null,
         devices: [
           { id: 'emulator-5554', name: 'Pixel_9', state: 'booted' },
-          { id: 'R58M', name: 'SM_G', state: 'booted', physical: true },
         ],
       },
     });
     expect(resolveDevice(l, { platform: 'android', id: 'emulator-5554', name: 'Pixel_8' })).toBeNull();
-    expect(resolveDevice(l, { platform: 'android', id: 'R58M', name: 'SM_G' })?.ref.id).toBe('R58M');
     const items = deviceMenuItems(l, { platform: 'android', id: 'emulator-5554', name: 'Pixel_8' }, t);
     expect(items.filter((i) => 'checked' in i && i.checked)).toEqual([]);
   });
 
-  // 잡는 결함: 실기기와 AVD의 이름이 같을 때 참조의 physical 구분을 무시하고 엉뚱한 쪽에 붙는다.
-  it('keeps physical and emulator apart even when they share a name', () => {
+  // 잡는 결함: 예전에 저장된 실제 휴대폰 선택을 복원해 탭이 휴대폰에 자동 연결되고, 기본 기기가 휴대폰이 된다.
+  it('never restores or picks a physical phone', () => {
     const l = list({
       android: {
         available: true,
@@ -91,8 +89,12 @@ describe('device choice', () => {
         ],
       },
     });
-    expect(resolveDevice(l, { platform: 'android', id: 'Pixel_8', name: 'Pixel_8', physical: true })?.info.physical).toBe(true);
+    expect(resolveDevice(l, { platform: 'android', id: 'Pixel_8', name: 'Pixel_8', physical: true })).toBeNull();
     expect(resolveDevice(l, { platform: 'android', id: 'Pixel_8', name: 'Pixel_8', physical: false })?.info.physical).not.toBe(true);
+    const phoneFirst = list({
+      android: { available: true, reason: null, devices: [{ id: 'R58M', name: 'SM_G', state: 'booted', physical: true }] },
+    });
+    expect(pickDefaultDevice(phoneFirst)).toBeNull();
   });
 
   // 잡는 결함: 못 쓰는 플랫폼(Xcode·SDK 없음)이 메뉴에서 고를 수 있는 항목으로 뜨거나 사유 없이 비어 보인다. 지금 기기에 체크가 안 붙는다.

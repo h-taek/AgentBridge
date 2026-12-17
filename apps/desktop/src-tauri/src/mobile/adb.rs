@@ -209,22 +209,22 @@ pub async fn list(sdk: &Sdk, booting: &Booting) -> AppResult<Vec<DeviceInfo>> {
     let mut devices = Vec::new();
     let mut seen_avds = Vec::new();
     for device in &running {
+        // 실제 휴대폰은 보이지 않는다(spec 6.3: 모바일 탭의 범위는 에뮬레이터다). 보이면 자동 연결·다시 시작이 휴대폰에 닿는다.
+        if !device.is_emulator {
+            continue;
+        }
         let state = match device.state.as_str() {
             "device" => DeviceState::Booted,
             "offline" | "connecting" => DeviceState::Booting,
             _ => continue,
         };
-        let avd = if device.is_emulator {
-            avd_name_of(sdk, &device.serial).await
-        } else {
-            None
-        };
+        let avd = avd_name_of(sdk, &device.serial).await;
         if let Some(avd) = &avd {
             if state == DeviceState::Booted {
                 booting.clear(avd);
             }
             seen_avds.push(avd.clone());
-        } else if device.is_emulator && state == DeviceState::Booting {
+        } else if state == DeviceState::Booting {
             continue;
         }
         let name = avd
@@ -234,7 +234,7 @@ pub async fn list(sdk: &Sdk, booting: &Booting) -> AppResult<Vec<DeviceInfo>> {
             id: device.serial.clone(),
             name,
             state,
-            physical: !device.is_emulator,
+            physical: false,
         });
     }
     for avd in avds {
@@ -263,18 +263,11 @@ pub async fn resolve_serial(
     name: Option<&str>,
     physical: Option<bool>,
 ) -> AppResult<Option<String>> {
-    let running = running_devices(sdk).await?;
-    // 실기기는 시리얼이 식별자다. 에뮬레이터라고 알려진 참조는 시리얼로 찾지 않는다.
-    if physical != Some(false)
-        && running
-            .iter()
-            .any(|d| !d.is_emulator && d.serial == id && d.state == "device")
-    {
-        return Ok(Some(id.to_string()));
-    }
+    // 실제 휴대폰은 다루지 않는다(spec 6.3). 예전에 저장된 실기기 참조도 찾지 않는다.
     if physical == Some(true) {
         return Ok(None);
     }
+    let running = running_devices(sdk).await?;
     // 에뮬레이터는 AVD 이름이 식별자다. 시리얼(emulator-5554)은 포트 번호라 다시 켜면 다른 AVD의 것이 될 수 있어 믿지 않고, 이름을
     // 모르면 시리얼로 대신하지도 않는다. 꺼진 AVD를 고른 참조는 id가 곧 AVD 이름이다.
     let wanted = name.unwrap_or(id);
@@ -289,6 +282,19 @@ pub async fn resolve_serial(
         }
     }
     Ok(None)
+}
+
+/// 앱이 켠 AVD들 중 떠 있는 것을 끈다(`adb emu kill` — 상태를 저장하고 정상 종료한다). 사용자가 따로 켠 에뮬레이터는 건드리지 않는다.
+pub async fn kill_emulators(sdk: &Sdk, avds: &[String]) {
+    for avd in avds {
+        let serial = match resolve_serial(sdk, avd, Some(avd), Some(false)).await {
+            Ok(Some(serial)) => serial,
+            _ => continue,
+        };
+        if let Err(e) = adb(sdk, &["-s", &serial, "emu", "kill"]).await {
+            tracing::warn!("에뮬레이터 {avd}를 끄지 못했다: {e}");
+        }
+    }
 }
 
 /// 꺼진 AVD를 뒤에서 켠다(창 없이 — Orca와 같다). 앱이 끝나도 에뮬레이터는 남는다. 4초 안에 실패로 끝나면 그 마지막 줄을 오류로 돌린다.
@@ -510,11 +516,51 @@ esac"#,
             .await
             .unwrap();
         assert_eq!(none, None);
-        // 실기기는 시리얼이 식별자다.
+        // 실제 휴대폰(R58M)은 시리얼로도 찾지 않는다.
         let phone = resolve_serial(&sdk, "R58M", Some("SM_G"), None)
             .await
             .unwrap();
-        assert_eq!(phone.as_deref(), Some("R58M"));
+        assert_eq!(phone, None);
+    }
+
+    // 잡는 결함: USB 디버깅이 승인된 실제 휴대폰이 기기 목록에 들어가 모바일 탭이 그 휴대폰에 자동 연결되고 '다시 시작'이 재부팅한다.
+    #[tokio::test]
+    async fn the_device_list_has_emulators_only() {
+        let dir = tempfile::tempdir().unwrap();
+        let sdk = two_emulators(dir.path());
+        let devices = list(&sdk, &Booting::default()).await.unwrap();
+        let names: Vec<&str> = devices.iter().map(|d| d.name.as_str()).collect();
+        assert_eq!(names, ["Pixel_9", "Pixel_8"]);
+        assert!(devices.iter().all(|d| !d.physical));
+    }
+
+    // 잡는 결함: 앱을 끝낼 때 앱이 켠 에뮬레이터를 끄지 않아 창 없이 RAM·CPU를 쓰며 남거나, 사용자가 따로 켠 에뮬레이터까지 끈다.
+    #[tokio::test]
+    async fn killing_owned_emulators_leaves_other_emulators_and_stopped_ones_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let log = dir.path().join("kills");
+        let adb = script(
+            dir.path(),
+            "adb",
+            &format!(
+                r#"case "$1" in
+  devices) printf 'List of devices attached\nemulator-5554 device product:x model:a\nemulator-5556 device product:x model:b\n' ;;
+  -s) if [ "$3" = emu ] && [ "$4" = avd ]; then case "$2" in emulator-5554) echo Pixel_9; echo OK ;; emulator-5556) echo Pixel_8; echo OK ;; esac; fi
+      if [ "$3" = emu ] && [ "$4" = kill ]; then echo "$2" >> {}; fi ;;
+esac"#,
+                log.display()
+            ),
+        );
+        let sdk = Sdk {
+            adb,
+            emulator: None,
+        };
+        // Pixel_8은 앱이 켰고, Pixel_Off는 앱이 켰지만 지금은 꺼져 있다. Pixel_9는 사용자가 켠 것이라 목록에 없다.
+        kill_emulators(&sdk, &["Pixel_8".to_string(), "Pixel_Off".to_string()]).await;
+        assert_eq!(
+            std::fs::read_to_string(&log).unwrap().trim(),
+            "emulator-5556"
+        );
     }
 
     // 잡는 결함: AVD 이름을 모르는 참조가 시리얼만으로 떠 있는 아무 에뮬레이터에나 붙는다(포트 번호는 다른 AVD의 것일 수 있다).
@@ -528,17 +574,20 @@ esac"#,
                 .unwrap(),
             None
         );
-        // 실기기·에뮬레이터를 아는 참조는 서로의 방식으로 찾지 않는다(이름이 같아도).
-        let phone = resolve_serial(&sdk, "R58M", Some("Pixel_8"), Some(true))
-            .await
-            .unwrap();
-        assert_eq!(phone.as_deref(), Some("R58M"));
-        assert_eq!(
-            resolve_serial(&sdk, "Gone", Some("Pixel_8"), Some(true))
-                .await
-                .unwrap(),
-            None
-        );
+        // 예전에 저장된 실기기 참조는 이름이 떠 있는 에뮬레이터와 같아도 찾지 않는다.
+        for (id, name) in [
+            ("R58M", "Pixel_8"),
+            ("Gone", "Pixel_8"),
+            ("emulator-5556", "Pixel_8"),
+        ] {
+            assert_eq!(
+                resolve_serial(&sdk, id, Some(name), Some(true))
+                    .await
+                    .unwrap(),
+                None,
+                "{id}"
+            );
+        }
         assert_eq!(
             resolve_serial(&sdk, "R58M", Some("R58M"), Some(false))
                 .await

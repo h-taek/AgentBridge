@@ -42,6 +42,9 @@ const REASON_ERROR: &str = "error";
 /// 앱이 끝날 때 스트림 작업의 정리(포트 제거·서버 종료)를 기다리는 시간.
 const EXIT_CLEANUP: Duration = Duration::from_secs(3);
 
+/// 앱 종료 때 앱이 켠 기기를 끄는 데 쓰는 시간.
+const EXIT_SHUTDOWN: Duration = Duration::from_secs(5);
+
 /// 새 시작이 같은 탭·같은 기기의 앞 스트림 정리를 기다리는 최대 시간.
 const PREVIOUS_CLEANUP: Duration = Duration::from_secs(5);
 
@@ -50,8 +53,62 @@ pub struct Mobile {
     streams: Arc<Streams>,
     tasks: Arc<Tasks>,
     booting: adb::Booting,
+    /// 이 앱이 켠 기기. 앱을 끝낼 때 이것만 끈다(사용자가 켠 기기는 둔다, Orca의 시뮬레이터 켠 주체 기록과 같다).
+    owned: Owned,
     /// scrcpy 서버 파일을 둘 앱 저장소 폴더.
     data_root: std::sync::OnceLock<std::path::PathBuf>,
+}
+
+/// 이 앱이 켠 시뮬레이터(UDID)와 에뮬레이터(AVD 이름).
+#[derive(Default)]
+struct Owned {
+    ios: std::sync::Mutex<std::collections::BTreeSet<String>>,
+    avds: std::sync::Mutex<std::collections::BTreeSet<String>>,
+}
+
+impl Owned {
+    fn ios_booted(&self, udid: &str) {
+        self.ios.lock().unwrap().insert(udid.to_string());
+    }
+
+    fn avd_booted(&self, avd: &str) {
+        self.avds.lock().unwrap().insert(avd.to_string());
+    }
+
+    fn take(&self) -> (Vec<String>, Vec<String>) {
+        let ios = std::mem::take(&mut *self.ios.lock().unwrap());
+        let avds = std::mem::take(&mut *self.avds.lock().unwrap());
+        (ios.into_iter().collect(), avds.into_iter().collect())
+    }
+}
+
+/// 앱이 켠 기기를 끈다. 시한 안에 못 끝난 것은 그대로 둔다.
+async fn shut_down_owned(mobile: &Mobile) {
+    let (ios, avds) = mobile.owned.take();
+    if ios.is_empty() && avds.is_empty() {
+        return;
+    }
+    let work = async {
+        let simulators = async {
+            for udid in &ios {
+                if let Err(e) = ios_only(simctl::shutdown(udid)).await {
+                    tracing::warn!("시뮬레이터 {udid}를 끄지 못했다: {e}");
+                }
+            }
+        };
+        let emulators = async {
+            if avds.is_empty() {
+                return;
+            }
+            if let Some(sdk) = adb::find_sdk().await {
+                adb::kill_emulators(&sdk, &avds).await;
+            }
+        };
+        tokio::join!(simulators, emulators);
+    };
+    if tokio::time::timeout(EXIT_SHUTDOWN, work).await.is_err() {
+        tracing::warn!("앱이 켠 기기를 시한 안에 끄지 못했다");
+    }
 }
 
 pub fn handler<R: Runtime>() -> impl Fn(Invoke<R>) -> bool + Send + Sync + 'static {
@@ -87,6 +144,8 @@ pub fn on_exit<R: Runtime>(app: &AppHandle<R>) {
         if !tauri::async_runtime::block_on(mobile.tasks.wait_idle(EXIT_CLEANUP)) {
             tracing::warn!("모바일 스트림 정리가 제때 끝나지 않았다");
         }
+        // 스트림이 쥔 포트 연결을 치운 뒤, 앱이 켠 기기를 끈다.
+        tauri::async_runtime::block_on(shut_down_owned(&mobile));
     }
 }
 
@@ -154,7 +213,16 @@ async fn running_serial(sdk: &adb::Sdk, device: &DeviceRef) -> AppResult<String>
 #[tauri::command]
 async fn mobile_boot(state: State<'_, Mobile>, device: DeviceRef) -> AppResult<()> {
     match device.platform {
-        Platform::Ios => ios_only(simctl::boot(&device.id)).await,
+        Platform::Ios => {
+            ios_only(async {
+                // 우리가 켠 것만 앱 종료 때 끈다. 이미 켜져 있던 시뮬레이터는 사용자의 것이다.
+                if simctl::boot(&device.id).await? {
+                    state.owned.ios_booted(&device.id);
+                }
+                Ok(())
+            })
+            .await
+        }
         Platform::Android => {
             let sdk = require_sdk().await?;
             if adb::resolve_serial(&sdk, &device.id, device.name.as_deref(), device.physical)
@@ -163,7 +231,9 @@ async fn mobile_boot(state: State<'_, Mobile>, device: DeviceRef) -> AppResult<(
             {
                 return Ok(());
             }
-            adb::boot_avd(&sdk, &device.id, &state.booting).await
+            adb::boot_avd(&sdk, &device.id, &state.booting).await?;
+            state.owned.avd_booted(&device.id);
+            Ok(())
         }
     }
 }

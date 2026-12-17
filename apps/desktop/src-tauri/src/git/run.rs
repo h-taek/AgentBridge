@@ -98,8 +98,11 @@ pub async fn run_with(
         })
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
-        .kill_on_drop(true);
+        .kill_on_drop(true)
+        // 새 프로세스 그룹: 앱을 끝낼 때 자식이 띄운 훅·하위 명령까지 그룹째 끝낸다(`procs`).
+        .process_group(0);
     let mut child = cmd.spawn().map_err(AppError::from)?;
+    let _tracked = crate::procs::PROCS.track(child.id(), crate::procs::git_writes(args));
     if let (Some(bytes), Some(mut pipe)) = (stdin, child.stdin.take()) {
         let bytes = bytes.to_vec();
         tokio::spawn(async move {

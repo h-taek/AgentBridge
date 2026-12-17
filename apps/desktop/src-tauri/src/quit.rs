@@ -17,13 +17,16 @@
 //!   달라졌으면 가드를 다시 건다(커밋 처리보다 앞서 받은 세대일 수 있다).
 //! - 가드가 꺼져 있거나, 이벤트를 받을 메인 웹뷰가 없거나 보내지 못하면 막지 않고 끝낸다.
 //!
+//! 시스템 종료 요청(재시동·로그아웃·Dock 종료)은 취소로 답하지 않고 '나중에 답함'으로 답해 두었다가, 끝내기·취소·ack 시한 초과·
+//! 문서 재로드로 대기가 끝날 때 AppKit에 한 번 답한다(끝내기만 '끝낸다').
+//!
 //! 종료 요청이 들어오는 길은 넷이다. 메인 창 닫기(`CloseRequested`), 마지막 창이 사라진 뒤의 `ExitRequested`,
 //! 앱 메뉴의 Quit, AppKit `terminate:`(Dock의 종료·Apple Event quit). 메뉴의 Quit는 `terminate:`로 직행하므로 기본 메뉴의
 //! Quit를 같은 확인 흐름으로 가는 항목(`app_menu`)으로 바꿔 둔다. `terminate:`는 tao의 앱 대리자에 없는
 //! `applicationShouldTerminate:`를 더해(`install_should_terminate`) 받는다. 코드로 낸 종료(`AppHandle::exit`)는 막지 않는다.
 //! 가드·세대·대기는 한 `Mutex` 안의 한 구조체라 재로드·취소·설정이 겹쳐도 서로 어긋나지 않는다.
 
-use std::sync::Mutex;
+use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
@@ -72,11 +75,18 @@ struct Inner {
     /// `quit_continue`로 끝내기로 한 뒤에는 더 막지 않는다.
     confirmed: bool,
     next_id: u64,
+    /// 지금 대기가 시스템 종료 요청(재시동·로그아웃·Dock 종료, AppKit `applicationShouldTerminate:`)에 '나중에 답함'으로
+    /// 답해 둔 것이라 AppKit에 답을 한 번 보내야 한다. 대기와 같이 생기고 같이 지워진다.
+    system_reply_owed: bool,
 }
+
+/// AppKit에 종료 요청의 답(`true`면 끝낸다)을 보낸다. macOS에서만 걸린다.
+type Reply = Box<dyn Fn(bool) + Send + Sync>;
 
 #[derive(Default)]
 pub struct Quit {
     state: Mutex<Inner>,
+    reply: OnceLock<Reply>,
 }
 
 /// 요청을 받았을 때의 판정.
@@ -91,21 +101,35 @@ enum Decision {
 impl Quit {
     /// `programmatic`은 코드로 낸 종료(`AppHandle::exit`)다. 새 대기의 마감은 `now + ack_limit`이다.
     fn request(&self, programmatic: bool, now: Instant, ack_limit: Duration) -> Decision {
+        let (decision, owed) = self.request_locked(programmatic, now, ack_limit);
+        self.answer(owed, false);
+        decision
+    }
+
+    fn request_locked(
+        &self,
+        programmatic: bool,
+        now: Instant,
+        ack_limit: Duration,
+    ) -> (Decision, bool) {
         let mut s = self.state.lock().unwrap();
         if !s.guard || s.confirmed || programmatic {
-            return Decision::Proceed;
+            return (Decision::Proceed, false);
         }
         if let Some(pending) = s.pending {
             if !pending.acked && now >= pending.deadline {
                 // 마감이 지났는데 타이머가 아직 못 돌았다. 아무도 답하지 않는 대기에 다시 걸지 않는다.
                 s.pending = None;
                 s.guard = false;
-                return Decision::Proceed;
+                return (Decision::Proceed, std::mem::take(&mut s.system_reply_owed));
             }
-            return Decision::Hold {
-                id: pending.id,
-                fresh: false,
-            };
+            return (
+                Decision::Hold {
+                    id: pending.id,
+                    fresh: false,
+                },
+                false,
+            );
         }
         s.next_id += 1;
         let id = s.next_id;
@@ -114,7 +138,24 @@ impl Quit {
             acked: false,
             deadline: now + ack_limit,
         });
-        Decision::Hold { id, fresh: true }
+        (Decision::Hold { id, fresh: true }, false)
+    }
+
+    /// 이 대기가 시스템 종료 요청의 것이라고 적는다. 대기가 이미 사라졌으면 `false`다(답할 길이 없으니 막지 않는다).
+    fn mark_system(&self, id: u64) -> bool {
+        let mut s = self.state.lock().unwrap();
+        if s.pending.is_some_and(|p| p.id == id) {
+            s.system_reply_owed = true;
+            return true;
+        }
+        false
+    }
+
+    /// 시스템 종료 요청에 답할 빚이 있으면 `allow`로 답한다. 락을 놓은 뒤 부른다.
+    fn answer(&self, owed: bool, allow: bool) {
+        if owed && let Some(reply) = self.reply.get() {
+            reply(allow);
+        }
     }
 
     /// 이벤트를 보내지 못해 이 요청은 막지 않는다.
@@ -122,6 +163,7 @@ impl Quit {
         let mut s = self.state.lock().unwrap();
         if s.pending.is_some_and(|p| p.id == id) {
             s.pending = None;
+            s.system_reply_owed = false;
         }
     }
 
@@ -133,6 +175,9 @@ impl Quit {
         {
             s.pending = None;
             s.guard = false;
+            let owed = std::mem::take(&mut s.system_reply_owed);
+            drop(s);
+            self.answer(owed, false);
             return true;
         }
         false
@@ -147,6 +192,9 @@ impl Quit {
         if !pending.acked && now >= pending.deadline {
             s.pending = None;
             s.guard = false;
+            let owed = std::mem::take(&mut s.system_reply_owed);
+            drop(s);
+            self.answer(owed, false);
             return false;
         }
         s.pending = Some(Pending {
@@ -161,20 +209,24 @@ impl Quit {
         let mut s = self.state.lock().unwrap();
         if s.pending.is_some_and(|p| p.id == id) {
             s.pending = None;
+            let owed = std::mem::take(&mut s.system_reply_owed);
+            drop(s);
+            self.answer(owed, false);
             return true;
         }
         false
     }
 
-    /// 끝내기. 지금 대기 중인 요청의 id일 때만 듣는다. `true`면 호출한 쪽이 앱을 끝낸다.
-    fn confirm(&self, id: u64) -> bool {
+    /// 끝내기. 지금 대기 중인 요청의 id일 때만 듣는다. 듣고 나면 대기가 시스템 종료 요청의 것이었는지(`Some(true)`)를 돌려주고,
+    /// 호출한 쪽이 그 요청에는 AppKit에 답을(`Quit::answer`), 아니면 창을 없애 앱을 끝낸다.
+    fn confirm(&self, id: u64) -> Option<bool> {
         let mut s = self.state.lock().unwrap();
         if s.pending.is_some_and(|p| p.id == id) {
             s.pending = None;
             s.confirmed = true;
-            return true;
+            return Some(std::mem::take(&mut s.system_reply_owed));
         }
-        false
+        None
     }
 
     /// 낡은 문서(세대가 다름)의 호출은 무시한다.
@@ -197,6 +249,9 @@ impl Quit {
         s.generation += 1;
         s.guard = false;
         s.pending = None;
+        let owed = std::mem::take(&mut s.system_reply_owed);
+        drop(s);
+        self.answer(owed, false);
     }
 }
 
@@ -231,11 +286,16 @@ async fn quit_continue<R: Runtime>(
     Ok(())
 }
 
-/// 끝내기로 한 요청이면 메인 창을 없앤다. 마지막 창이 사라지면 런타임이 `ExitRequested`를 내고, 이미 확인했으므로
+/// 끝내기로 한 요청이면 메인 창을 없앤다(시스템 종료 요청이면 AppKit에 '끝내도 좋다'고 답한다). 마지막 창이 사라지면 런타임이 `ExitRequested`를 내고, 이미 확인했으므로
 /// 그대로 끝난다(`RunEvent::Exit`에서 모듈 정리). 메인 창이 없으면 바로 끝낸다.
 fn continue_quit<R: Runtime>(app: &AppHandle<R>, quit: &Quit, id: u64) -> bool {
-    if !quit.confirm(id) {
+    let Some(owed) = quit.confirm(id) else {
         return false;
+    };
+    if owed {
+        // 시스템 종료 요청(재시동·로그아웃·Dock 종료)이다. AppKit이 답을 기다리니 창을 없애지 않고 그 답으로 끝낸다.
+        quit.answer(true, true);
+        return true;
     }
     let destroyed = app.get_window(MAIN).is_some_and(|w| w.destroy().is_ok());
     if !destroyed {
@@ -264,11 +324,13 @@ pub fn init<R: Runtime>(app: &AppHandle<R>) -> AppResult<()> {
 pub fn on_exit<R: Runtime>(_app: &AppHandle<R>) {}
 
 /// 멈춰 세우고 프런트에 알린다. 멈췄으면 `true`다(호출한 쪽이 종료·닫기를 막는다).
-/// 새 대기는 `ack_limit` 안에 ack가 없으면 풀린다.
+/// 새 대기는 `ack_limit` 안에 ack가 없으면 풀린다. `system`은 AppKit의 종료 요청이라, 멈추면 호출한 쪽이 '나중에 답함'으로
+/// 답하고 이 대기가 끝날 때 `Quit::answer`로 실제 답을 보낸다.
 fn hold_and_notify<R: Runtime>(
     app: &AppHandle<R>,
     source: Source,
     programmatic: bool,
+    system: bool,
     ack_limit: Duration,
 ) -> bool {
     let Some(quit) = app.try_state::<Quit>() else {
@@ -282,6 +344,9 @@ fn hold_and_notify<R: Runtime>(
     let payload = Requested { id, reason: source };
     if app.get_webview(MAIN).is_none() || app.emit_to(MAIN, REQUESTED_EVENT, payload).is_err() {
         quit.abandon(id);
+        return false;
+    }
+    if system && !quit.mark_system(id) {
         return false;
     }
     if fresh {
@@ -300,7 +365,7 @@ fn hold_and_notify<R: Runtime>(
 
 /// `lib.rs`의 `RunEvent::ExitRequested`가 부른다.
 pub fn on_exit_requested<R: Runtime>(app: &AppHandle<R>, api: &ExitRequestApi, code: Option<i32>) {
-    if hold_and_notify(app, Source::Quit, code.is_some(), ACK_LIMIT) {
+    if hold_and_notify(app, Source::Quit, code.is_some(), false, ACK_LIMIT) {
         api.prevent_exit();
     }
 }
@@ -309,7 +374,13 @@ pub fn on_exit_requested<R: Runtime>(app: &AppHandle<R>, api: &ExitRequestApi, c
 pub fn on_window_event<R: Runtime>(window: &Window<R>, event: &WindowEvent) {
     if let WindowEvent::CloseRequested { api, .. } = event
         && window.label() == MAIN
-        && hold_and_notify(window.app_handle(), Source::WindowClose, false, ACK_LIMIT)
+        && hold_and_notify(
+            window.app_handle(),
+            Source::WindowClose,
+            false,
+            false,
+            ACK_LIMIT,
+        )
     {
         api.prevent_close();
     }
@@ -325,9 +396,9 @@ pub fn on_page_load<R: Runtime>(webview: &Webview<R>, payload: &PageLoadPayload<
     }
 }
 
-/// `applicationShouldTerminate:`가 부른다. 확인 흐름으로 멈췄으면 `true`(AppKit에 취소를 돌려준다).
+/// `applicationShouldTerminate:`가 부른다. 확인 흐름으로 멈췄으면 `true`(AppKit에 '나중에 답함'을 돌려주고, 답은 대기가 끝날 때 보낸다).
 fn on_should_terminate<R: Runtime>(app: &AppHandle<R>) -> bool {
-    hold_and_notify(app, Source::Quit, false, ACK_LIMIT)
+    hold_and_notify(app, Source::Quit, false, true, ACK_LIMIT)
 }
 
 /// Dock의 종료·Apple Event quit·`terminate:`는 tao가 받지 않아 확인 없이 끝난다(research 13 7절). tao의 앱 대리자 클래스에
@@ -338,6 +409,13 @@ fn install_should_terminate<R: Runtime>(app: &AppHandle<R>) {
     use objc2::runtime::{AnyClass, AnyObject};
 
     let handle = app.clone();
+    if let Some(quit) = app.try_state::<Quit>() {
+        let reply_app = app.clone();
+        // AppKit의 답은 메인 스레드에서 보낸다. 대기가 끝나는 곳(명령·타이머)은 메인 스레드가 아니다.
+        let _ = quit.reply.set(Box::new(move |allow| {
+            let _ = reply_app.run_on_main_thread(move || unsafe { should_terminate::reply(allow) });
+        }));
+    }
     if !should_terminate::set_check(Box::new(move || on_should_terminate(&handle))) {
         tracing::warn!("Dock 종료 확인을 이미 걸었다");
         return;
@@ -361,7 +439,8 @@ fn install_should_terminate<R: Runtime>(app: &AppHandle<R>) {
 }
 
 /// `applicationShouldTerminate:` 걸기. 클래스(또는 상위 클래스)에 이미 구현이 있으면 버리지 않고, 확인 흐름이 막지 않을 때
-/// 그 구현의 답을 돌려준다.
+/// 그 구현의 답을 돌려준다. 확인 흐름이 막으면 취소가 아니라 '나중에 답함'(`NSTerminateLater`)을 돌려주고, 대기가 끝나면
+/// `reply`로 답한다 — 취소로 답하면 재시동·로그아웃이 그 앱 때문에 매번 한 번씩 실패한다.
 #[cfg(target_os = "macos")]
 mod should_terminate {
     use objc2::runtime::{AnyClass, AnyObject, Imp, Sel};
@@ -375,12 +454,43 @@ mod should_terminate {
     /// 건 클래스마다 원래 구현(없으면 None). 클래스 주소로 찾는다.
     static PREVIOUS: Mutex<Vec<(usize, Option<Imp>)>> = Mutex::new(Vec::new());
     // NSApplicationTerminateReply
-    pub const TERMINATE_CANCEL: usize = 0;
     pub const TERMINATE_NOW: usize = 1;
+    pub const TERMINATE_LATER: usize = 2;
 
     /// 확인 흐름(멈췄으면 true). 한 번만 걸 수 있다.
     pub fn set_check(check: Check) -> bool {
         CHECK.set(check).is_ok()
+    }
+
+    /// 나중에 답하기로 한 종료 요청에 답한다(메인 스레드). 끝내도 좋다는 답은 원래 대리자 구현이 있으면 그 답을 거친다: 취소면
+    /// 취소로, '나중에 답함'이면 그 구현이 답하도록 두고, 그 밖이면(또는 구현이 없으면) 끝낸다.
+    ///
+    /// # Safety
+    /// 메인 스레드에서 부른다.
+    pub unsafe fn reply(allow: bool) {
+        use objc2::msg_send;
+        use objc2::runtime::Bool;
+        let Some(ns_app) = AnyClass::get(c"NSApplication") else {
+            return;
+        };
+        let ns_app: *mut AnyObject = unsafe { msg_send![ns_app, sharedApplication] };
+        let mut answer = allow;
+        if allow {
+            let delegate: *mut AnyObject = unsafe { msg_send![ns_app, delegate] };
+            if !delegate.is_null()
+                && let Some(prev) = unsafe { previous_for(&*delegate) }
+            {
+                let prev = unsafe { std::mem::transmute::<Imp, Handler>(prev) };
+                let previous =
+                    unsafe { prev(&*delegate, sel!(applicationShouldTerminate:), ns_app) };
+                if previous == TERMINATE_LATER {
+                    return;
+                }
+                answer = previous != 0;
+            }
+        }
+        let _: () =
+            unsafe { msg_send![ns_app, replyToApplicationShouldTerminate: Bool::new(answer)] };
     }
 
     /// 받는 객체의 클래스에서 위로 올라가며 건 클래스의 원래 구현을 찾는다.
@@ -398,7 +508,7 @@ mod should_terminate {
 
     unsafe extern "C-unwind" fn hook(this: &AnyObject, cmd: Sel, sender: *mut AnyObject) -> usize {
         if CHECK.get().is_some_and(|check| check()) {
-            return TERMINATE_CANCEL;
+            return TERMINATE_LATER;
         }
         match unsafe { previous_for(this) } {
             Some(prev) => {
@@ -483,7 +593,7 @@ pub fn app_menu<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
 
 /// `lib.rs`의 메뉴 이벤트가 부른다. 가드가 켜져 있으면 확인 흐름으로, 꺼져 있으면 바로 끝낸다.
 pub fn on_menu_event<R: Runtime>(app: &AppHandle<R>, event: MenuEvent) {
-    if event.id() == QUIT_MENU_ID && !hold_and_notify(app, Source::Quit, false, ACK_LIMIT) {
+    if event.id() == QUIT_MENU_ID && !hold_and_notify(app, Source::Quit, false, false, ACK_LIMIT) {
         app.exit(0);
     }
 }
@@ -501,15 +611,15 @@ mod tests {
     /// 바로 끝낸다. 클래스에 직접 구현이 있으면 걸지 못해 Dock 종료가 확인 없이 끝난다.
     #[cfg(target_os = "macos")]
     #[test]
-    fn the_dock_quit_hook_keeps_the_delegate_answer_and_cancels_when_held() {
+    fn the_dock_quit_hook_keeps_the_delegate_answer_and_defers_when_held() {
         use objc2::runtime::{AnyClass, AnyObject, ClassBuilder, Sel};
         use objc2::{msg_send, sel};
         use std::sync::atomic::{AtomicBool, Ordering};
 
         static HOLD: AtomicBool = AtomicBool::new(false);
-        const LATER: usize = 2; // NSTerminateLater
-        extern "C-unwind" fn later(_: &AnyObject, _: Sel, _: *mut AnyObject) -> usize {
-            LATER
+        const BASE_ANSWER: usize = should_terminate::TERMINATE_NOW;
+        extern "C-unwind" fn answer(_: &AnyObject, _: Sel, _: *mut AnyObject) -> usize {
+            BASE_ANSWER
         }
         assert!(!should_terminate::check_is_set());
         assert!(should_terminate::set_check(Box::new(
@@ -522,7 +632,7 @@ mod tests {
             unsafe {
                 b.add_method(
                     sel!(applicationShouldTerminate:),
-                    later as extern "C-unwind" fn(_, _, _) -> _,
+                    answer as extern "C-unwind" fn(_, _, _) -> _,
                 )
             };
             b.register()
@@ -546,13 +656,14 @@ mod tests {
             }
         };
 
-        assert_eq!(ask(inherits), LATER);
-        assert_eq!(ask(own), LATER);
-        assert_eq!(ask(base), LATER);
+        assert_eq!(ask(inherits), BASE_ANSWER);
+        assert_eq!(ask(own), BASE_ANSWER);
+        assert_eq!(ask(base), BASE_ANSWER);
         HOLD.store(true, Ordering::SeqCst);
-        assert_eq!(ask(inherits), should_terminate::TERMINATE_CANCEL);
-        assert_eq!(ask(own), should_terminate::TERMINATE_CANCEL);
-        assert_eq!(ask(base), LATER);
+        // 막았을 때는 취소가 아니라 '나중에 답함'이다(재시동·로그아웃이 취소되지 않게).
+        assert_eq!(ask(inherits), should_terminate::TERMINATE_LATER);
+        assert_eq!(ask(own), should_terminate::TERMINATE_LATER);
+        assert_eq!(ask(base), BASE_ANSWER);
     }
 
     fn app_with(main_window: bool) -> tauri::App<MockRuntime> {
@@ -588,7 +699,7 @@ mod tests {
     }
 
     fn request(app: &tauri::App<MockRuntime>) -> bool {
-        hold_and_notify(app.handle(), Source::Quit, false, LIMIT)
+        hold_and_notify(app.handle(), Source::Quit, false, false, LIMIT)
     }
 
     fn guard_on(quit: &Quit) -> bool {
@@ -730,12 +841,12 @@ mod tests {
         );
 
         assert!(!quit.cancel(1));
-        assert!(!quit.confirm(1));
+        assert!(quit.confirm(1).is_none());
         assert!(!quit.ack(1, now));
 
         assert_eq!(pending_id(&quit), Some(2));
         assert!(!quit.state.lock().unwrap().pending.unwrap().acked);
-        assert!(quit.confirm(2));
+        assert!(quit.confirm(2).is_some());
         // 끝내기로 한 뒤에는 더 막지 않는다.
         assert_eq!(quit.request(false, now, LIMIT), Decision::Proceed);
     }
@@ -757,7 +868,7 @@ mod tests {
         assert_eq!(quit.request(false, now, LIMIT), Decision::Proceed);
         assert!(!quit.set_guard(true, old));
         assert!(!quit.cancel(1));
-        assert!(!quit.confirm(1));
+        assert!(quit.confirm(1).is_none());
         assert_eq!(quit.request(false, now, LIMIT), Decision::Proceed);
         let new = quit.generation();
         assert_eq!(new, old + 1);
@@ -784,6 +895,97 @@ mod tests {
         );
     }
 
+    /// 시스템 종료 요청으로 막은 대기를 가진 `Quit`과 AppKit에 간 답의 기록.
+    fn system_hold(t0: Instant) -> (Quit, Arc<Mutex<Vec<bool>>>) {
+        let quit = Quit::default();
+        let sent = Arc::new(Mutex::new(vec![]));
+        let sink = Arc::clone(&sent);
+        assert!(
+            quit.reply
+                .set(Box::new(move |allow| sink.lock().unwrap().push(allow)))
+                .is_ok()
+        );
+        quit.set_guard(true, 0);
+        assert_eq!(
+            quit.request(false, t0, LIMIT),
+            Decision::Hold { id: 1, fresh: true }
+        );
+        assert!(quit.mark_system(1));
+        (quit, sent)
+    }
+
+    // 잡는 결함: 재시동·로그아웃 요청에 '나중에 답함'으로 답해 놓고, 취소·ack 시한 초과·문서 재로드로 대기가 끝나도
+    // 답을 안 보내 시스템 종료가 멈춘다. 끝내는 길이 아닌 끝은 모두 '취소'로 한 번만 답한다.
+    #[test]
+    fn a_system_terminate_is_declined_once_when_its_pending_ends_without_quitting() {
+        let t0 = Instant::now();
+        type End = fn(&Quit, Instant);
+        let endings: [(&str, End); 5] = [
+            ("취소", |q, _| assert!(q.cancel(1))),
+            ("ack 없이 시한", |q, t| assert!(q.expire(1, t + LIMIT))),
+            ("늦은 ack", |q, t| assert!(!q.ack(1, t + LIMIT))),
+            ("문서 다시 로드", |q, _| q.page_loading()),
+            ("시한 뒤 재요청", |q, t| {
+                assert_eq!(q.request(false, t + LIMIT, LIMIT), Decision::Proceed)
+            }),
+        ];
+        for (name, end) in endings {
+            let (quit, sent) = system_hold(t0);
+            assert!(
+                sent.lock().unwrap().is_empty(),
+                "{name}: 대기 중에는 답하지 않는다"
+            );
+            end(&quit, t0);
+            assert_eq!(*sent.lock().unwrap(), [false], "{name}");
+            // 늦은 타이머가 다시 돌아도 두 번 답하지 않는다.
+            assert!(!quit.expire(1, t0 + LIMIT * 2));
+            assert_eq!(sent.lock().unwrap().len(), 1, "{name}: 한 번만");
+        }
+    }
+
+    // 잡는 결함: 시스템 종료 요청이 아닌 종료(⌘Q·창 닫기)의 대기가 끝날 때도 AppKit에 답을 보내거나,
+    // 시스템 종료 요청에서 끝내기로 했는데 창을 없애 앱이 대리자 답 없이 끝난다.
+    #[test]
+    fn only_system_terminate_pendings_are_answered_and_they_do_not_destroy_the_window() {
+        let t0 = Instant::now();
+        let quit = Quit::default();
+        let sent = Arc::new(Mutex::new(vec![]));
+        let sink = Arc::clone(&sent);
+        assert!(
+            quit.reply
+                .set(Box::new(move |allow| sink.lock().unwrap().push(allow)))
+                .is_ok()
+        );
+        quit.set_guard(true, 0);
+        quit.request(false, t0, LIMIT);
+        assert!(quit.cancel(1));
+        assert!(sent.lock().unwrap().is_empty());
+
+        let app = app_with(true);
+        let sent = Arc::new(Mutex::new(vec![]));
+        let sink = Arc::clone(&sent);
+        let quit = app.state::<Quit>();
+        assert!(
+            quit.reply
+                .set(Box::new(move |allow| sink.lock().unwrap().push(allow)))
+                .is_ok()
+        );
+        guarded(&app);
+        assert!(hold_and_notify(
+            app.handle(),
+            Source::Quit,
+            false,
+            true,
+            ACK_LIMIT
+        ));
+        assert!(continue_quit(app.handle(), &quit, 1));
+        assert_eq!(*sent.lock().unwrap(), [true]);
+        assert!(
+            app.get_window(MAIN).is_some(),
+            "AppKit이 끝내므로 창은 그대로다"
+        );
+    }
+
     // 잡는 결함: 확인 창에서 '닫기'를 눌러도 앱이 끝나지 않는다 — 끝내는 호출이 없거나, 그 뒤 오는 종료 요청을
     // 종료 훅이 다시 붙잡는다.
     #[test]
@@ -793,6 +995,7 @@ mod tests {
         assert!(hold_and_notify(
             app.handle(),
             Source::WindowClose,
+            false,
             false,
             ACK_LIMIT
         ));

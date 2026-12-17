@@ -15,6 +15,7 @@ pub mod git;
 pub mod github;
 pub mod mobile;
 pub mod probe;
+pub mod procs;
 pub mod quit;
 
 use tauri::{AppHandle, Manager, RunEvent, Runtime, ipc::Invoke};
@@ -124,6 +125,8 @@ fn exit_modules<R: Runtime>(app: &AppHandle<R>) {
     drop::on_exit(app);
     mobile::on_exit(app);
     browser::on_exit(app);
+    // 도는 git·gh 명령을 끝낸다(읽기는 바로, 쓰기는 짧게 기다린 뒤).
+    procs::on_exit();
     github::on_exit(app);
     git::on_exit(app);
     fs::on_exit(app);

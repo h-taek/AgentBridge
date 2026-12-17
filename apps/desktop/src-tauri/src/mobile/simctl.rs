@@ -89,13 +89,17 @@ fn already_in_state(out: &process::Out) -> bool {
     text.contains("current state: booted") || text.contains("current state: shutdown")
 }
 
-pub async fn boot(udid: &str) -> AppResult<()> {
+/// 시뮬레이터를 켠다. 우리가 켰으면 `true`, 이미 켜져 있었으면(사용자가 켠 것) `false`다.
+pub async fn boot(udid: &str) -> AppResult<bool> {
     let xcrun = xcrun().await?;
-    let out = process::run(&xcrun, &["simctl", "boot", udid], LONG).await?;
+    boot_outcome(process::run(&xcrun, &["simctl", "boot", udid], LONG).await?)
+}
+
+fn boot_outcome(out: process::Out) -> AppResult<bool> {
     if already_in_state(&out) {
-        return Ok(());
+        return Ok(false);
     }
-    out.ok("simctl boot").map(|_| ())
+    out.ok("simctl boot").map(|_| true)
 }
 
 pub async fn shutdown(udid: &str) -> AppResult<()> {
@@ -110,7 +114,7 @@ pub async fn shutdown(udid: &str) -> AppResult<()> {
 /// 다시 시작: 끄고 켠다.
 pub async fn restart(udid: &str) -> AppResult<()> {
     shutdown(udid).await?;
-    boot(udid).await
+    boot(udid).await.map(|_| ())
 }
 
 pub async fn home(udid: &str) -> AppResult<()> {
@@ -140,6 +144,23 @@ mod tests {
         ]
       }
     }"#;
+
+    fn out(code: i32, stderr: &str) -> process::Out {
+        process::Out {
+            stdout: String::new(),
+            stderr: stderr.to_string(),
+            code,
+        }
+    }
+
+    // 잡는 결함: 사용자가 이미 켜 둔 시뮬레이터를 앱이 켠 것으로 적어, 앱을 끝낼 때 사용자의 시뮬레이터를 끈다.
+    #[test]
+    fn only_a_simulator_this_call_booted_counts_as_ours() {
+        assert!(boot_outcome(out(0, "")).unwrap());
+        let already = out(149, "Unable to boot device in current state: Booted");
+        assert!(!boot_outcome(already).unwrap());
+        assert!(boot_outcome(out(1, "no such device")).is_err());
+    }
 
     // 잡는 결함: 못 쓰는(isAvailable false) 기기나 watchOS 기기가 목록에 섞이거나, 오래된 런타임이 새 런타임 앞에 온다.
     #[test]
