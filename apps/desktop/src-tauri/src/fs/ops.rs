@@ -1,12 +1,13 @@
 //! 파일 동작. 허용 판정(access.rs)을 마친 경로만 받는다.
 
-use std::ffi::CString;
-use std::hash::Hasher;
+use std::ffi::{CString, OsStr};
+use std::hash::{BuildHasher, Hasher};
 use std::io::{Read, Write};
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, SystemTime};
 
 use serde::Serialize;
 use serde_json::json;
@@ -147,7 +148,112 @@ fn conflict(path: &Path, disk: Option<String>) -> AppError {
     .with_data(json!({ "diskVersion": disk }))
 }
 
+/// 저장 임시 파일 이름: 이 앞붙이 + 16자리 16진수. 원본 이름을 붙이지 않아 길이가 일정하다.
+const TEMP_PREFIX: &str = ".abtmp-";
+/// 이보다 오래된 임시 파일은 중단된 저장(강제 종료)의 잔여물로 보고 지운다. 지금 도는 저장의 임시 파일은 이보다 젊다.
+const STALE_TEMP: Duration = Duration::from_secs(5 * 60);
+
 static TEMP_SEQ: AtomicU64 = AtomicU64::new(0);
+
+fn is_temp_name(name: &OsStr) -> bool {
+    name.to_str().is_some_and(|n| {
+        n.strip_prefix(TEMP_PREFIX)
+            .is_some_and(|rest| rest.len() == 16 && rest.bytes().all(|b| b.is_ascii_hexdigit()))
+    })
+}
+
+/// 폴더에 남은 오래된 저장 임시 파일을 지운다.
+fn clear_stale_temps(dir: &Path) {
+    let Ok(items) = std::fs::read_dir(dir) else {
+        return;
+    };
+    let now = SystemTime::now();
+    for item in items.flatten() {
+        if !is_temp_name(&item.file_name()) {
+            continue;
+        }
+        let old = item.metadata().is_ok_and(|m| {
+            m.is_file()
+                && m.modified()
+                    .is_ok_and(|t| now.duration_since(t).is_ok_and(|age| age > STALE_TEMP))
+        });
+        if old {
+            let _ = std::fs::remove_file(item.path());
+        }
+    }
+}
+
+/// 같은 폴더에 임시 파일을 새로 만든다. 이름이 겹치면 다른 이름으로 다시 한다(남의 파일은 열지도 지우지도 않는다).
+fn create_temp(dir: &Path) -> std::io::Result<(PathBuf, std::fs::File)> {
+    let mut last = None;
+    for _ in 0..8 {
+        let mut h = std::collections::hash_map::RandomState::new().build_hasher();
+        h.write_u64(TEMP_SEQ.fetch_add(1, Ordering::Relaxed));
+        h.write_u32(std::process::id());
+        let temp = dir.join(format!("{TEMP_PREFIX}{:016x}", h.finish()));
+        match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o666)
+            .open(&temp)
+        {
+            Ok(file) => return Ok((temp, file)),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => last = Some(e),
+            Err(e) => return Err(e),
+        }
+    }
+    Err(last.unwrap_or_else(|| std::io::ErrorKind::AlreadyExists.into()))
+}
+
+/// 내용을 읽지 못하는 항목(폴더 등)의 버전.
+fn stat_version(meta: &std::fs::Metadata) -> String {
+    format!(
+        "S{:x}-{:x}.{:x}-{:x}",
+        meta.len(),
+        meta.mtime(),
+        meta.mtime_nsec(),
+        meta.ino()
+    )
+}
+
+/// 원본의 소유자·그룹(되는 만큼)·권한·ACL·확장 속성을 새 파일에 옮긴다. 권한을 옮기지 못하면 저장 오류다.
+fn copy_metadata(src: &Path, meta: &std::fs::Metadata, dst: &std::fs::File) -> AppResult<()> {
+    use std::os::fd::AsRawFd;
+    let fd = dst.as_raw_fd();
+    // SAFETY: fd는 호출 동안 열려 있는 파일이다. 소유자를 바꿀 권한이 없으면(남의 파일) 그룹만, 그것도 안 되면 그대로 둔다.
+    unsafe {
+        if libc::fchown(fd, meta.uid(), meta.gid()) != 0 {
+            libc::fchown(fd, u32::MAX, meta.gid());
+        }
+    }
+    dst.set_permissions(std::fs::Permissions::from_mode(
+        meta.permissions().mode() & 0o7777,
+    ))?;
+    #[cfg(target_os = "macos")]
+    {
+        let from = std::fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW)
+            .open(src)?;
+        // SAFETY: 두 fd 모두 호출 동안 열려 있고, 상태 인자는 쓰지 않는다(null).
+        let rc = unsafe {
+            libc::fcopyfile(
+                from.as_raw_fd(),
+                fd,
+                std::ptr::null_mut(),
+                libc::COPYFILE_ACL | libc::COPYFILE_XATTR,
+            )
+        };
+        if rc != 0 {
+            tracing::warn!(
+                "{}의 ACL·확장 속성을 옮기지 못했다: {}",
+                src.display(),
+                std::io::Error::last_os_error()
+            );
+        }
+    }
+    Ok(())
+}
 
 /// 덮어쓰지 않고 바꿔 넣는다. 받을 이름이 있으면 `AlreadyExists`.
 fn rename_exclusive(from: &Path, to: &Path) -> std::io::Result<()> {
@@ -177,36 +283,53 @@ fn rename_exclusive(from: &Path, to: &Path) -> std::io::Result<()> {
     }
 }
 
-/// 저장. `path`는 링크를 푼 실제 자리다. `expected`가 있으면 디스크 버전이 같을 때만, 없으면 파일이 없을 때만 쓴다(어긋나면
-/// `conflict { diskVersion }`, 덮어쓰지 않는다). 같은 폴더의 임시 파일에 권한을 맞춰 전부 쓰고 fsync한 뒤 바꿔 넣는다 — 쓰다
+/// 저장. `path`는 링크를 푼 실제 자리다. `expected`가 있으면 디스크 버전이 같을 때만, 없으면 그 자리에 아무것도 없을 때만
+/// 쓴다(어긋나면 `conflict { diskVersion }`, 덮어쓰지 않는다 — 내용을 못 읽는 항목은 stat으로 지은 버전). 쓰기 권한이 없는
+/// 파일은 거절한다. 같은 폴더의 임시 파일에 원본의 소유자·권한·ACL·확장 속성을 옮기고 전부 쓴 뒤 fsync하고 바꿔 넣는다 — 쓰다
 /// 멈춰도 반쯤 쓴 파일이 남지 않는다. 하드 링크는 끊어진다(VS Code 원자 저장과 같다).
 pub fn write(path: &Path, content: &str, expected: Option<&str>) -> AppResult<String> {
-    let disk = disk_version(path)?;
-    if disk.as_deref() != expected {
-        return Err(conflict(path, disk));
-    }
-    let (Some(dir), Some(name)) = (path.parent(), path.file_name()) else {
-        return Err(not_a_file(path));
-    };
-    let mode = match std::fs::metadata(path) {
-        Ok(m) => Some(m.permissions().mode() & 0o7777),
+    let existing = match std::fs::symlink_metadata(path) {
+        Ok(m) => Some(m),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
         Err(e) => return Err(e.into()),
     };
-    let temp = dir.join(format!(
-        ".{}.{}-{}.abtmp",
-        name.to_string_lossy(),
-        std::process::id(),
-        TEMP_SEQ.fetch_add(1, Ordering::Relaxed)
-    ));
-    let put = || -> AppResult<()> {
-        let mut file = std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(0o666)
-            .open(&temp)?;
-        if let Some(mode) = mode {
-            file.set_permissions(std::fs::Permissions::from_mode(mode))?;
+    match (expected, &existing) {
+        (None, Some(meta)) => {
+            let disk = disk_version(path).ok().flatten();
+            return Err(conflict(
+                path,
+                Some(disk.unwrap_or_else(|| stat_version(meta))),
+            ));
+        }
+        (None, None) => {}
+        (Some(expected), _) => {
+            let disk = disk_version(path)?;
+            if disk.as_deref() != Some(expected) {
+                return Err(conflict(path, disk));
+            }
+        }
+    }
+    let Some(dir) = path.parent() else {
+        return Err(not_a_file(path));
+    };
+    if let Some(meta) = &existing {
+        if !meta.is_file() {
+            return Err(not_a_file(path));
+        }
+        let c = CString::new(path.as_os_str().as_bytes()).map_err(|_| not_a_file(path))?;
+        // SAFETY: NUL로 끝나는 C 문자열이다.
+        if unsafe { libc::access(c.as_ptr(), libc::W_OK) } != 0 {
+            return Err(AppError::new(
+                IO,
+                format!("쓰기 권한이 없는 파일이다: {}", path.display()),
+            ));
+        }
+    }
+    clear_stale_temps(dir);
+    let (temp, mut file) = create_temp(dir)?;
+    let mut put = || -> AppResult<()> {
+        if let Some(meta) = &existing {
+            copy_metadata(path, meta, &file)?;
         }
         file.write_all(content.as_bytes())?;
         file.sync_all()?;
@@ -216,13 +339,19 @@ pub fn write(path: &Path, content: &str, expected: Option<&str>) -> AppResult<St
         }
         match rename_exclusive(&temp, path) {
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
-                Err(conflict(path, disk_version(path)?))
+                let disk = disk_version(path).ok().flatten();
+                let meta = std::fs::symlink_metadata(path)?;
+                Err(conflict(
+                    path,
+                    Some(disk.unwrap_or_else(|| stat_version(&meta))),
+                ))
             }
             r => Ok(r?),
         }
     };
     let result = put();
     if result.is_err() {
+        // 이 저장이 만든 임시 파일만 지운다.
         let _ = std::fs::remove_file(&temp);
     }
     result?;
@@ -260,20 +389,31 @@ pub fn create(path: &Path, is_dir: bool) -> AppResult<()> {
     Ok(())
 }
 
-/// 같은 폴더에서 대소문자만 바꾸는 이름 바꾸기인지(대소문자를 가리지 않는 볼륨에서 받을 이름이 같은 항목으로 보인다).
+/// 대소문자만 바꾸는 이름 바꾸기인지: 이름이 대소문자만 다르고, 같은 폴더의 같은 항목으로 보이며, 받을 이름이 폴더에 따로
+/// 적힌 항목이 아니어야 한다(대소문자를 가리는 볼륨에서 a·A가 같은 파일의 하드 링크면 둘은 별개 항목이다).
+pub(super) fn is_case_change(from: &OsStr, to: &OsStr, same_entry: bool, to_listed: bool) -> bool {
+    from != to
+        && from.to_string_lossy().to_lowercase() == to.to_string_lossy().to_lowercase()
+        && same_entry
+        && !to_listed
+}
+
 fn case_change(from: &Path, to: &Path) -> bool {
-    let same_name = match (from.file_name(), to.file_name()) {
-        (Some(a), Some(b)) => {
-            a != b && a.to_string_lossy().to_lowercase() == b.to_string_lossy().to_lowercase()
-        }
-        _ => false,
+    let (Some(a), Some(b)) = (from.file_name(), to.file_name()) else {
+        return false;
     };
-    same_name
-        && from.parent() == to.parent()
+    let same_entry = from.parent() == to.parent()
         && matches!(
             (std::fs::symlink_metadata(from), std::fs::symlink_metadata(to)),
-            (Ok(a), Ok(b)) if a.dev() == b.dev() && a.ino() == b.ino()
-        )
+            (Ok(x), Ok(y)) if x.dev() == y.dev() && x.ino() == y.ino()
+        );
+    if !is_case_change(a, b, same_entry, false) {
+        return false;
+    }
+    let listed = to.parent().is_some_and(|dir| {
+        std::fs::read_dir(dir).is_ok_and(|items| items.flatten().any(|i| i.file_name() == b))
+    });
+    is_case_change(a, b, same_entry, listed)
 }
 
 /// 이름을 바꾼다. 받을 이름이 이미 있으면 거절한다(확인과 바꾸기를 한 번에 — 그 사이 생긴 파일도 덮지 않는다). 같은 폴더에서

@@ -1,17 +1,21 @@
 //! 감시. 열린 워크스페이스의 작업 공간 뿌리 전부와 core 설정 파일을 지켜보고, 바뀐 경로를 100ms씩 묶어 구독한 채널에
-//! `{ workspacePath, changes: [{ path, kind }] }`로 보낸다. 설정 파일의 변경은 `workspacePath: null`이다.
+//! `{ workspacePath, changes: [{ path, kind, isDir? }] }`로 보낸다. 설정 파일의 변경은 `workspacePath: null`이다.
 //!
 //! 감시 알림은 링크를 푼 실제 경로로 오므로 화면이 알린 뿌리 경로로 옮겨 보낸다. 한 경로가 두 워크스페이스의 뿌리에
-//! 들면 둘 다에 보낸다. VS Code 기본 `files.exclude`(`.git` 등) 안의 변경은 묶음에 넣기 전에 버린다.
+//! 들면 둘 다에 보낸다. VS Code 기본 `files.exclude`(`.git` 등) 안의 변경은 큐에 넣기 전에 버린다.
 //! 종류는 묶음을 낼 때 디스크를 보고 정한다: 없으면 `remove`, 있고 그 사이 만들어지거나 이름이 바뀌어 들어왔으면 `create`,
-//! 그 밖은 `modify`. 묶음 하나가 상한을 넘거나 FSEvents가 '놓쳤으니 다시 훑어라'(need_rescan)를 보내면 경로마다 보지 않고
-//! 그 폴더(넘친 것은 뿌리)를 `rescan`으로 알린다 — 화면은 그 아래 펼친 폴더를 다시 읽는다.
+//! 그 밖은 `modify`. 있는 항목은 `isDir`(링크는 따라간 결과)을 함께 싣는다 — 화면이 같은 이름의 파일↔폴더 교체를 알아본다.
+//!
+//! 다시 읽기(`rescan`): 큐나 묶음이 상한을 넘거나, FSEvents가 '놓쳤으니 다시 훑어라'(need_rescan)를 보내거나, 걸지 못했던
+//! 감시가 다시 걸리면 경로마다 보지 않고 그 폴더를 알린다. 그 폴더와 겹치는 뿌리(아래든 위든) 모두에 보내고, 설정 파일이 그
+//! 아래면 설정 파일의 변경으로 알린다. 넘칠 때는 뿌리마다 하나만 쌓는다.
 //!
 //! 감시할 경로는 경로마다 하나로 합친다(뿌리의 재귀 감시가 같은 폴더의 설정 파일 감시를 품는다). 감시를 걸지 못한 경로(아직
 //! 없는 core 폴더 등)는 2초마다 다시 건다.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
@@ -24,7 +28,7 @@ use super::access::{Root, has_excluded};
 
 /// 묶는 시간.
 const BATCH: Duration = Duration::from_millis(100);
-/// 묶음 하나에 경로마다 쌓는 변경 수의 상한. 넘으면 뿌리를 다시 읽으라고 알린다.
+/// 큐와 묶음 하나에 경로마다 쌓는 변경 수의 상한. 넘으면 뿌리를 다시 읽으라고 알린다.
 pub const BATCH_LIMIT: usize = 10_000;
 /// 걸지 못한 감시를 다시 거는 간격.
 const RETRY: Duration = Duration::from_secs(2);
@@ -39,10 +43,11 @@ pub struct Target {
 type Sink = Box<dyn Fn(&Value) -> bool + Send + Sync>;
 
 /// 감시가 알린 것 하나. `rescan`이면 `path` 아래(없으면 전부)를 다시 읽어야 한다.
+#[derive(Debug, PartialEq)]
 pub(super) struct Raw {
-    path: Option<PathBuf>,
-    created: bool,
-    rescan: bool,
+    pub(super) path: Option<PathBuf>,
+    pub(super) created: bool,
+    pub(super) rescan: bool,
 }
 
 impl Raw {
@@ -55,23 +60,112 @@ impl Raw {
     }
 }
 
+/// `path`를 품은 워크스페이스 뿌리(실제 경로)들. 없으면(설정 파일 폴더) `path` 자신.
+fn roots_holding(roots: &[PathBuf], path: &Path) -> Vec<PathBuf> {
+    let held: Vec<PathBuf> = roots
+        .iter()
+        .filter(|r| path.starts_with(r))
+        .cloned()
+        .collect();
+    if held.is_empty() {
+        vec![path.to_path_buf()]
+    } else {
+        held
+    }
+}
+
+/// 감시 콜백에서 큐로 넣는 쪽. 큐에 쌓인 경로 변경이 상한에 닿으면 더 넣지 않고 뿌리마다 다시 읽기 하나만 넣는다.
+pub(super) struct Intake {
+    tx: Sender<Raw>,
+    /// 워크스페이스 뿌리의 실제 경로(빼는 이름을 거르고 넘친 변경을 뿌리로 옮길 때 본다). 감시를 거는 동안 잡지 않는 따로 된
+    /// 자물쇠다 — 콜백이 감시 상태를 기다리면 감시를 다시 거는 쪽과 서로 막힐 수 있다.
+    roots: Mutex<Vec<PathBuf>>,
+    limit: usize,
+    /// 큐에 있는 경로 변경 수.
+    pending: AtomicUsize,
+    /// 이번 묶음에서 넘쳐 다시 읽기를 넣은 뿌리.
+    flooded: Mutex<HashSet<PathBuf>>,
+}
+
+impl Intake {
+    pub(super) fn new(tx: Sender<Raw>, roots: Vec<PathBuf>, limit: usize) -> Self {
+        Self {
+            tx,
+            roots: Mutex::new(roots),
+            limit,
+            pending: AtomicUsize::new(0),
+            flooded: Mutex::default(),
+        }
+    }
+
+    fn set_roots(&self, roots: Vec<PathBuf>) {
+        *lock(&self.roots) = roots;
+    }
+
+    /// 다시 읽기를 넣는다(상한과 상관없이 — 뿌리 수만큼만 생긴다).
+    fn rescan(&self, path: Option<PathBuf>) {
+        let _ = self.tx.send(Raw::rescan(path));
+    }
+
+    pub(super) fn send(&self, event: notify::Event) {
+        if event.need_rescan() {
+            self.rescan(event.paths.into_iter().next());
+            return;
+        }
+        let created = match event.kind {
+            EventKind::Access(_) => return,
+            EventKind::Create(_) | EventKind::Modify(ModifyKind::Name(_)) => true,
+            _ => false,
+        };
+        let roots = lock(&self.roots).clone();
+        for path in event.paths {
+            if excluded(&roots, &path) {
+                continue;
+            }
+            if self.pending.load(Ordering::SeqCst) >= self.limit {
+                for root in roots_holding(&roots, &path) {
+                    if lock(&self.flooded).insert(root.clone()) {
+                        self.rescan(Some(root));
+                    }
+                }
+                continue;
+            }
+            self.pending.fetch_add(1, Ordering::SeqCst);
+            let _ = self.tx.send(Raw {
+                path: Some(path),
+                created,
+                rescan: false,
+            });
+        }
+    }
+
+    /// 흐름 쪽이 큐에서 하나 꺼냈다.
+    fn took(&self, raw: &Raw) {
+        if !raw.rescan {
+            self.pending.fetch_sub(1, Ordering::SeqCst);
+        }
+    }
+
+    /// 묶음을 냈다. 넘침 표시를 지운다(다음에 또 넘치면 다시 알린다).
+    fn flushed(&self) {
+        lock(&self.flooded).clear();
+    }
+}
+
 #[derive(Default)]
 struct State {
     targets: Vec<Target>,
     /// 건 감시(경로 → 재귀인지).
     watched: HashMap<PathBuf, bool>,
-    /// 걸지 못한 경로가 있다(다시 건다).
-    missing: bool,
+    /// 걸지 못한 경로(다시 건다).
+    failed: HashSet<PathBuf>,
     watcher: Option<RecommendedWatcher>,
 }
 
 struct Shared {
     state: Mutex<State>,
     sinks: Mutex<Vec<Sink>>,
-    tx: Mutex<Sender<Raw>>,
-    /// 워크스페이스 뿌리의 실제 경로(감시 콜백이 빼는 이름을 거를 때 본다). 감시를 거는 동안 잡지 않는 따로 된 자물쇠다 —
-    /// 콜백이 `state`를 기다리면 감시를 다시 거는 쪽과 서로 막힐 수 있다.
-    roots: Arc<Mutex<Vec<PathBuf>>>,
+    intake: Arc<Intake>,
     limit: usize,
 }
 
@@ -83,8 +177,7 @@ impl Watch {
         let shared = Arc::new(Shared {
             state: Mutex::default(),
             sinks: Mutex::default(),
-            tx: Mutex::new(tx),
-            roots: Arc::default(),
+            intake: Arc::new(Intake::new(tx, Vec::new(), limit)),
             limit,
         });
         let weak = Arc::downgrade(&shared);
@@ -106,11 +199,13 @@ impl Watch {
 
     /// 감시할 것을 통째로 바꾼다.
     pub fn set_targets(&self, targets: Vec<Target>) {
-        *lock(&self.0.roots) = targets
-            .iter()
-            .filter(|t| t.workspace.is_some())
-            .map(|t| t.root.real.clone())
-            .collect();
+        self.0.intake.set_roots(
+            targets
+                .iter()
+                .filter(|t| t.workspace.is_some())
+                .map(|t| t.root.real.clone())
+                .collect(),
+        );
         let mut st = lock(&self.0.state);
         st.targets = targets;
         apply(&self.0, &mut st);
@@ -149,21 +244,22 @@ fn wanted(targets: &[Target]) -> HashMap<PathBuf, bool> {
     want
 }
 
-/// 건 감시를 원하는 것에 맞춘다. 걸지 못한 것은 `missing`으로 남겨 다시 건다.
+/// 건 감시를 원하는 것에 맞춘다. 걸지 못한 것은 `failed`에 남겨 다시 걸고, 다시 걸린 경로는 그 사이 놓친 변경이 있을 수
+/// 있으므로 다시 읽기를 알린다.
 fn apply(shared: &Shared, st: &mut State) {
     let want = wanted(&st.targets);
+    st.failed.retain(|p| want.contains_key(p));
     if st.watcher.is_none() && !want.is_empty() {
-        let tx = lock(&shared.tx).clone();
-        let roots = Arc::clone(&shared.roots);
+        let intake = Arc::clone(&shared.intake);
         match notify::recommended_watcher(move |res: notify::Result<notify::Event>| {
             if let Ok(event) = res {
-                send_raw(&tx, &roots, event);
+                intake.send(event);
             }
         }) {
             Ok(w) => st.watcher = Some(w),
             Err(e) => {
                 tracing::warn!("파일 감시를 열지 못했다: {e}");
-                st.missing = true;
+                st.failed.extend(want.into_keys());
                 return;
             }
         }
@@ -171,7 +267,7 @@ fn apply(shared: &Shared, st: &mut State) {
     let State {
         watched,
         watcher,
-        missing,
+        failed,
         ..
     } = st;
     let Some(watcher) = watcher.as_mut() else {
@@ -186,8 +282,6 @@ fn apply(shared: &Shared, st: &mut State) {
         let _ = watcher.unwatch(&path);
         watched.remove(&path);
     }
-    let was_missing = *missing;
-    *missing = false;
     for (path, recursive) in want {
         if watched.contains_key(&path) {
             continue;
@@ -199,13 +293,15 @@ fn apply(shared: &Shared, st: &mut State) {
         };
         match watcher.watch(&path, mode) {
             Ok(()) => {
+                if failed.remove(&path) {
+                    shared.intake.rescan(Some(path.clone()));
+                }
                 watched.insert(path, recursive);
             }
             Err(e) => {
-                if !was_missing {
+                if failed.insert(path.clone()) {
                     tracing::warn!("{}를 감시하지 못했다(다시 건다): {e}", path.display());
                 }
-                *missing = true;
             }
         }
     }
@@ -218,41 +314,34 @@ fn excluded(roots: &[PathBuf], path: &Path) -> bool {
         .any(|r| path.strip_prefix(r).is_ok_and(has_excluded))
 }
 
-fn send_raw(tx: &Sender<Raw>, roots: &Mutex<Vec<PathBuf>>, event: notify::Event) {
-    if event.need_rescan() {
-        let _ = tx.send(Raw::rescan(event.paths.into_iter().next()));
-        return;
-    }
-    let created = match event.kind {
-        EventKind::Access(_) => return,
-        EventKind::Create(_) | EventKind::Modify(ModifyKind::Name(_)) => true,
-        _ => false,
-    };
-    let roots = lock(roots).clone();
-    for path in event.paths {
-        if excluded(&roots, &path) {
-            continue;
-        }
-        let _ = tx.send(Raw {
-            path: Some(path),
-            created,
-            rescan: false,
-        });
-    }
-}
-
-/// 묶음 하나. 상한을 넘으면 그 뒤로는 경로마다 쌓지 않고 그 뿌리의 다시 읽기로 바꾼다.
-struct Batch<'a> {
-    targets: &'a [Target],
+/// 묶음 하나. 경로 변경은 상한까지만 쌓고, 넘으면 쌓은 것과 그 뒤의 것을 그 뿌리의 다시 읽기(뿌리마다 하나)로 바꾼다.
+pub(super) struct Batch {
+    roots: Vec<PathBuf>,
     limit: usize,
     raws: Vec<Raw>,
     over: bool,
+    /// 다시 읽을 실제 경로. `None`은 전부.
+    rescans: BTreeSet<Option<PathBuf>>,
 }
 
-impl Batch<'_> {
-    fn push(&mut self, raw: Raw) {
+impl Batch {
+    pub(super) fn new(targets: &[Target], limit: usize) -> Self {
+        Self {
+            roots: targets
+                .iter()
+                .filter(|t| t.workspace.is_some())
+                .map(|t| t.root.real.clone())
+                .collect(),
+            limit,
+            raws: Vec::new(),
+            over: false,
+            rescans: BTreeSet::new(),
+        }
+    }
+
+    pub(super) fn push(&mut self, raw: Raw) {
         if raw.rescan {
-            self.raws.push(raw);
+            self.rescans.insert(raw.path);
             return;
         }
         if !self.over && self.raws.len() < self.limit {
@@ -261,31 +350,32 @@ impl Batch<'_> {
         }
         if !self.over {
             self.over = true;
-            let raws = std::mem::take(&mut self.raws);
-            for r in raws {
-                let r = self.overflowed(r);
-                self.raws.push(r);
+            for r in std::mem::take(&mut self.raws) {
+                self.overflow(r);
             }
         }
-        let r = self.overflowed(raw);
-        self.raws.push(r);
+        self.overflow(raw);
     }
 
-    /// 넘친 변경 하나를 그 뿌리의 다시 읽기로 바꾼다(뿌리 밖이면 — 설정 파일 — 그 경로 그대로).
-    fn overflowed(&self, raw: Raw) -> Raw {
-        if raw.rescan {
-            return raw;
-        }
+    fn overflow(&mut self, raw: Raw) {
         let Some(path) = raw.path else {
-            return raw;
+            return;
         };
-        let root = self
-            .targets
-            .iter()
-            .filter(|t| t.workspace.is_some() && path.starts_with(&t.root.real))
-            .map(|t| t.root.real.clone())
-            .next();
-        Raw::rescan(Some(root.unwrap_or(path)))
+        for root in roots_holding(&self.roots, &path) {
+            self.rescans.insert(Some(root));
+        }
+    }
+
+    /// 쌓인 것 수(경로 변경 + 다시 읽기).
+    #[cfg(test)]
+    pub(super) fn len(&self) -> usize {
+        self.raws.len() + self.rescans.len()
+    }
+
+    pub(super) fn into_raws(self) -> Vec<Raw> {
+        let mut out = self.raws;
+        out.extend(self.rescans.into_iter().map(Raw::rescan));
+        out
     }
 }
 
@@ -299,7 +389,7 @@ fn retry(shared: &Weak<Shared>, last: &mut Instant) -> bool {
         return false;
     };
     let mut st = lock(&shared.state);
-    if st.missing {
+    if !st.failed.is_empty() {
         apply(&shared, &mut st);
     }
     true
@@ -319,25 +409,26 @@ fn flush_loop(rx: Receiver<Raw>, shared: Weak<Shared>) {
         let Some(strong) = shared.upgrade() else {
             return;
         };
-        let (targets, limit) = (lock(&strong.state).targets.clone(), strong.limit);
+        let targets = lock(&strong.state).targets.clone();
+        let intake = Arc::clone(&strong.intake);
+        let mut batch = Batch::new(&targets, strong.limit);
         drop(strong);
-        let mut batch = Batch {
-            targets: &targets,
-            limit,
-            raws: Vec::new(),
-            over: false,
-        };
+        intake.took(&first);
         batch.push(first);
         let until = Instant::now() + BATCH;
         loop {
             let left = until.saturating_duration_since(Instant::now());
             match rx.recv_timeout(left) {
-                Ok(raw) => batch.push(raw),
+                Ok(raw) => {
+                    intake.took(&raw);
+                    batch.push(raw);
+                }
                 Err(RecvTimeoutError::Timeout) => break,
                 Err(RecvTimeoutError::Disconnected) => return,
             }
         }
-        let messages = group(&targets, batch.raws);
+        intake.flushed();
+        let messages = group(&targets, batch.into_raws());
         if messages.is_empty() {
             continue;
         }
@@ -366,26 +457,20 @@ pub(super) fn group(targets: &[Target], batch: Vec<Raw>) -> Vec<Value> {
         }
         for t in targets {
             match (&t.workspace, &raw.path) {
-                (Some(_), None) => {
-                    rescans
-                        .entry(t.workspace.clone())
-                        .or_default()
-                        .insert(t.root.given.clone());
-                }
-                (Some(_), Some(p)) => {
-                    if let Some(given) = t.root.to_given(p) {
-                        rescans
-                            .entry(t.workspace.clone())
-                            .or_default()
-                            .insert(given);
+                // 뿌리 안이면 그 폴더, 뿌리를 품은 위 폴더면 뿌리 전체를 다시 읽는다.
+                (Some(_), p) => {
+                    let dir = match p {
+                        None => Some(t.root.given.clone()),
+                        Some(p) if t.root.real.starts_with(p) => Some(t.root.given.clone()),
+                        Some(p) => t.root.to_given(p),
+                    };
+                    if let Some(dir) = dir {
+                        rescans.entry(t.workspace.clone()).or_default().insert(dir);
                     }
                 }
-                // 설정 파일: 그 폴더나 파일을 다시 훑어야 하면 설정 파일이 바뀌었다고 본다.
+                // 설정 파일: 그 위 폴더를 다시 훑어야 하면 설정 파일이 바뀌었다고 본다.
                 (None, p) => {
-                    let hit = p.as_ref().is_none_or(|p| {
-                        *p == t.root.real || Some(p.as_path()) == t.root.real.parent()
-                    });
-                    if hit {
+                    if p.as_ref().is_none_or(|p| t.root.real.starts_with(p)) {
                         paths.entry(t.root.real.clone()).or_default();
                     }
                 }
@@ -400,12 +485,13 @@ pub(super) fn group(targets: &[Target], batch: Vec<Raw>) -> Vec<Value> {
         }
     }
     for (real, created) in paths {
-        let kind = if std::fs::symlink_metadata(&real).is_err() {
-            "remove"
+        let is_dir = std::fs::metadata(&real).is_ok_and(|m| m.is_dir());
+        let change = if std::fs::symlink_metadata(&real).is_err() {
+            json!({ "kind": "remove" })
         } else if created {
-            "create"
+            json!({ "kind": "create", "isDir": is_dir })
         } else {
-            "modify"
+            json!({ "kind": "modify", "isDir": is_dir })
         };
         for t in targets {
             let Some(given) = route(t, &real) else {
@@ -414,9 +500,9 @@ pub(super) fn group(targets: &[Target], batch: Vec<Raw>) -> Vec<Value> {
             if has_excluded(given.strip_prefix(&t.root.given).unwrap_or(&given)) {
                 continue;
             }
-            out.entry(t.workspace.clone())
-                .or_default()
-                .push(json!({ "path": given, "kind": kind }));
+            let mut c = change.clone();
+            c["path"] = json!(given);
+            out.entry(t.workspace.clone()).or_default().push(c);
         }
     }
     out.into_iter()

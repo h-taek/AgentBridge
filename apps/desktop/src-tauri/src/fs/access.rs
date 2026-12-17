@@ -22,9 +22,11 @@ pub struct Root {
 }
 
 impl Root {
-    pub fn new(given: PathBuf) -> Self {
-        let real = std::fs::canonicalize(&given).unwrap_or_else(|_| given.clone());
-        Self { given, real }
+    /// 등록 때 실제 폴더로 풀리는 뿌리만 만든다. 풀리지 않는 경로(아직 없음 등)는 다시 알릴 때까지 뿌리로 쓰지 않는다 — 적힌
+    /// 그대로 쓰면 그 뒤 그 자리에 생긴 링크를 따라 뿌리 밖을 걷는다.
+    pub fn new(given: PathBuf) -> Option<Self> {
+        let real = std::fs::canonicalize(&given).ok()?;
+        real.is_dir().then_some(Self { given, real })
     }
 
     /// 실제 경로(`real` 아래)를 화면이 아는 경로(`given` 아래)로 옮긴다.
@@ -164,7 +166,7 @@ impl Access {
         } else {
             self.workspaces.insert(
                 workspace.to_string(),
-                roots.into_iter().map(Root::new).collect(),
+                roots.into_iter().filter_map(Root::new).collect(),
             );
         }
         Ok(())
@@ -174,7 +176,7 @@ impl Access {
         if let Some(p) = &path {
             check_shape(p)?;
         }
-        self.preview = path.map(Root::new);
+        self.preview = path.and_then(Root::new);
         Ok(())
     }
 

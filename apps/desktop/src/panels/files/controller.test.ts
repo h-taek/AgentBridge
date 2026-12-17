@@ -88,6 +88,25 @@ describe('file tree state', () => {
     store.setCenter({ kind: 'tabs' } as never);
   });
 
+  // 잡는 결함: 워크스페이스를 닫는 동안 걸려 있던 목록 읽기가 닫은 뒤에 도착해 버린 목록을 다시 채운다.
+  it('drops a listing that arrives after the workspace closed', async () => {
+    disk.set('/c', [dir('/c/a')]);
+    disk.set('/c/a', [file('/c/a/x.ts')]);
+    store.openWorkspace('/c');
+    const tree = treeFor('/c');
+    await tree.load('/c');
+    let release!: () => void;
+    slow.set('/c/a', new Promise<void>((r) => (release = r)));
+    const loading = tree.expand('/c/a');
+    store.closeWorkspace('/c');
+    await settle();
+    release();
+    await loading;
+    await settle();
+    expect(tree.data.children['/c/a']).toBeUndefined();
+    slow.delete('/c/a');
+  });
+
   // 잡는 결함: 활성 편집기를 빠르게 바꾸면 먼저 시작해 늦게 끝난 따라가기가 나중 파일의 선택을 덮는다.
   it('lets the latest reveal win the selection', async () => {
     disk.set('/v', [dir('/v/a'), dir('/v/b')]);

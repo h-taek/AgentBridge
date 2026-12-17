@@ -34,7 +34,8 @@ export interface FileTree {
   toggle(path: string, chain?: readonly string[]): Promise<void>;
   expand(path: string): Promise<void>;
   collapse(paths: readonly string[]): void;
-  load(dir: string): Promise<void>;
+  /** `fresh`: 읽는 중인 것을 기다리지 않고 새로 읽는다(디스크가 바뀐 뒤). */
+  load(dir: string, fresh?: boolean): Promise<void>;
   /** 디스크에 다시 맞춘다: `dirs`(없으면 뿌리 전부) 아래 펼친 폴더는 다시 읽고 접힌 폴더의 목록은 버린다. */
   refresh(dirs?: readonly string[]): void;
   /** 이 파일이 보이게 위 폴더를 펼치고 고른다. 나중에 부른 것만 고른다. */
@@ -98,20 +99,36 @@ function create(key: string, isPreview: boolean): Owned {
   const loading = new Map<string, Promise<void>>();
   let revealSeq = 0;
   let off: (() => void) | null = null;
+  /** 트리 수명. 떼면(워크스페이스를 닫으면) 늘어 그 전에 나간 목록 읽기의 답을 버린다. */
+  let life = 0;
+  /** 폴더마다 마지막 목록 읽기 번호. 늦게 온 앞 읽기의 답이 나중 읽기의 답을 덮지 않게 한다. */
+  const latest = new Map<string, number>();
+  let asked = 0;
 
-  const load = (dir: string): Promise<void> => {
+  /** 폴더 목록을 읽는다. `fresh`가 아니면 읽는 중인 것을 기다린다(바뀐 뒤 다시 읽을 때는 새로 묻는다). */
+  const load = (dir: string, fresh = false): Promise<void> => {
     const running = loading.get(dir);
-    if (running) return running;
+    if (running && !fresh) return running;
+    const mine = ++asked;
+    const born = life;
+    latest.set(dir, mine);
+    const current = () => born === life && latest.get(dir) === mine;
     const job = fsList(dir)
       .then(
-        (list) =>
+        (list) => {
+          if (!current()) return;
           batch(() => {
             setData('children', dir, list);
             setErrors(dir, undefined);
-          }),
-        (e: unknown) => setErrors(dir, e instanceof Error ? e.message : String(e)),
+          });
+        },
+        (e: unknown) => {
+          if (current()) setErrors(dir, e instanceof Error ? e.message : String(e));
+        },
       )
-      .finally(() => loading.delete(dir));
+      .finally(() => {
+        if (loading.get(dir) === job) loading.delete(dir);
+      });
     loading.set(dir, job);
     return job;
   };
@@ -145,7 +162,7 @@ function create(key: string, isPreview: boolean): Owned {
         }),
       );
     }
-    for (const dir of reload) void load(dir);
+    for (const dir of reload) void load(dir, true);
   };
 
   const tree: Owned = {
@@ -191,7 +208,7 @@ function create(key: string, isPreview: boolean): Owned {
         if (sel && removed.some((r) => isUnder(sel, r))) select(null);
       }
       if (rescan.length) refresh(rescan);
-      for (const dir of reload) void load(dir);
+      for (const dir of reload) void load(dir, true);
     },
     open(path) {
       if (preview()) return;
@@ -219,7 +236,7 @@ function create(key: string, isPreview: boolean): Owned {
       } catch (err) {
         return fail(err, name);
       }
-      await load(e.dir);
+      await load(e.dir, true);
       await tree.reveal(path, e.isDir);
       if (!e.isDir) tree.open(path);
     },
@@ -237,7 +254,7 @@ function create(key: string, isPreview: boolean): Owned {
       }
       renameFileTabs(from, to);
       setData(produce((d) => forget(d, [from])));
-      await load(parent);
+      await load(parent, true);
       await tree.reveal(to, isDir);
     },
     async trash(path) {
@@ -249,7 +266,7 @@ function create(key: string, isPreview: boolean): Owned {
       }
       setData(produce((d) => forget(d, [path])));
       if (selected() && isUnder(selected()!, path)) select(null);
-      await load(parentOf(path));
+      await load(parentOf(path), true);
     },
     async revealInFinder(path) {
       try {
@@ -290,7 +307,9 @@ function create(key: string, isPreview: boolean): Owned {
     detach() {
       off?.();
       off = null;
+      life += 1;
       loading.clear();
+      latest.clear();
       batch(() => {
         setData(
           produce((d) => {

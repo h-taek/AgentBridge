@@ -1,0 +1,130 @@
+// 파일 패널 몸이 고른 줄·입력 줄을 스크롤 영역 안으로 데려오는 일. fs·core 연결·Tauri는 가짜다(jsdom에는 배치가 없어 스크롤
+// 영역의 높이·위치를 손으로 준다).
+import { render } from 'solid-js/web';
+import { describe, expect, it, vi } from 'vitest';
+import type { FsEntry } from './api';
+
+const disk = new Map<string, FsEntry[]>();
+
+vi.mock('./api', () => ({
+  fsList: async (dir: string) => {
+    const list = disk.get(dir);
+    if (!list) throw new Error(`no ${dir}`);
+    return list;
+  },
+  fsCreate: async () => undefined,
+  fsRename: async () => undefined,
+  fsReveal: async () => undefined,
+  fsTrash: async () => undefined,
+  onFsChanges: () => () => undefined,
+}));
+vi.mock('./roots', () => ({
+  rootsOf: (p: string) => [p],
+  previewRoot: () => null,
+  addRoots: async () => undefined,
+  removeRoot: async () => undefined,
+}));
+vi.mock('@tauri-apps/plugin-dialog', () => ({ open: async () => null }));
+vi.mock('@tauri-apps/api/path', () => ({ homeDir: async () => '/Users/me' }));
+vi.mock('@tauri-apps/api/event', () => ({ listen: async () => () => undefined }));
+vi.mock('../../overlays', () => ({ toast: async () => null, confirm: async () => null, openMenu: async () => null }));
+vi.mock('../../shell/actions', () => ({ copyText: async () => undefined }));
+vi.mock('../../core/client', () => ({
+  request: async () => [],
+  on: () => () => undefined,
+  onReady: () => () => undefined,
+  onWorkspaces: () => () => undefined,
+  setWorkspaces: async () => ({ workspaces: [] }),
+}));
+vi.mock('../../app_store/api', () => ({
+  readAppSettings: async () => ({}),
+  readWindowState: async () => null,
+  writeWindowState: async () => undefined,
+}));
+
+globalThis.ResizeObserver ??= class {
+  observe() {}
+  disconnect() {}
+} as unknown as typeof ResizeObserver;
+
+const store = await import('../../state/store');
+const { treeFor } = await import('./controller');
+const { FilesBody } = await import('./Panel');
+
+const settle = async () => {
+  for (let i = 0; i < 10; i++) await new Promise((r) => setTimeout(r, 0));
+};
+const dir = (path: string): FsEntry => ({ name: path.slice(path.lastIndexOf('/') + 1), path, isDir: true, isSymlink: false });
+const file = (path: string): FsEntry => ({ ...dir(path), isDir: false });
+
+/** 높이 100px 스크롤 영역에 패널 몸을 그린다. */
+function mount(ws: string) {
+  const sc = document.createElement('div');
+  let top = 0;
+  Object.defineProperty(sc, 'clientHeight', { value: 100 });
+  Object.defineProperty(sc, 'scrollTop', { get: () => top, set: (v: number) => (top = v) });
+  document.body.append(sc);
+  const dispose = render(() => <FilesBody workspacePath={ws} cwd={ws} />, sc);
+  /** 줄 `index`(뿌리 30px 다음 24px씩)가 화면 안인지. */
+  const shows = (index: number) => {
+    const y = 30 + index * 24;
+    return y >= top && y + 24 <= top + 100;
+  };
+  return { dispose, shows };
+}
+
+// 줄: 뿌리 → d(폴더) → f1…f50. 0번이 d다.
+function seed(ws: string) {
+  disk.set(ws, [dir(`${ws}/d`), ...Array.from({ length: 50 }, (_, i) => file(`${ws}/f${i + 1}`))]);
+  disk.set(`${ws}/d`, [file(`${ws}/d/in.ts`)]);
+  store.openWorkspace(ws);
+}
+
+describe('files panel scrolling', () => {
+  // 잡는 결함: 패널이 닫혀 있던 동안(다른 쪽을 보던 동안) 고른 줄이 다시 열린 패널에서 화면 밖에 있어, 보이지 않는 줄에 ⌘⌫가
+  // 걸린다.
+  it('brings a selection made while the panel was away into view on mount', async () => {
+    seed('/m');
+    const tree = treeFor('/m');
+    await tree.load('/m');
+    tree.select('/m/f40');
+    const { dispose, shows } = mount('/m');
+    await settle();
+    expect(shows(40)).toBe(true);
+    dispose();
+  });
+
+  // 잡는 결함: 고른 줄이 아직 목록에 없다가(위 폴더를 읽는 중, 막 만든 파일) 나타날 때 화면 밖에 남는다.
+  it('brings the selected row into view when it appears', async () => {
+    seed('/n');
+    const tree = treeFor('/n');
+    await tree.load('/n');
+    const { dispose, shows } = mount('/n');
+    await settle();
+    tree.select('/n/f99');
+    await settle();
+    disk.set('/n', [...disk.get('/n')!, file('/n/f99')]);
+    await tree.load('/n');
+    await settle();
+    // 줄: d(0), f1…f50(1…50), f99(51)
+    expect(shows(51)).toBe(true);
+    dispose();
+  });
+
+  // 잡는 결함: 화면 밖 폴더에 새 파일을 만들면 이름 칸이 화면 밖에 열려 무엇을 입력하는지 보이지 않는다.
+  it('brings the new name input into view', async () => {
+    disk.set('/o', Array.from({ length: 50 }, (_, i) => dir(`/o/d${i + 1}`)));
+    disk.set('/o/d50', []);
+    store.openWorkspace('/o');
+    const tree = treeFor('/o');
+    await tree.load('/o');
+    const { dispose, shows } = mount('/o');
+    await settle();
+    await tree.startNew(false, { path: '/o/d50', isDir: true });
+    await settle();
+    // 줄: d1…d50(0…49), 새 이름 칸(50)
+    expect(shows(50)).toBe(true);
+    tree.setEditing(null);
+    dispose();
+  });
+});

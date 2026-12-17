@@ -96,6 +96,23 @@ describe('tree rows while editing and on watch notices', () => {
     expect(plan('/r/a.ts', 'remove')).toEqual(['/r']);
   });
 
+  // 잡는 결함: 같은 이름의 파일을 지우고 폴더를 만든(또는 그 반대) 교체를 자기 원자 저장으로 보아 줄이 파일 모양으로 남는다.
+  it('reloads a parent when a listed name comes back as the other kind', () => {
+    const data: TreeData = { children: { '/r': [file('/r/a')] }, expanded: { '/r': true } };
+    const changes = [{ path: '/r/a', kind: 'create' as const, isDir: true }];
+    expect([...affected(data, { workspacePath: '/r', changes }).reload]).toEqual(['/r']);
+  });
+
+  // 잡는 결함: 이름을 고치는 중에 위 폴더가 접히면(키보드 ←, 다른 줄 클릭) 입력 칸이 있는 줄이 사라진다.
+  it('keeps the edited row shown while an ancestor is collapsed', () => {
+    const data: TreeData = {
+      children: { '/r': [dir('/r/a')], '/r/a': [file('/r/a/b.txt')] },
+      expanded: { '/r': true },
+    };
+    const rows = flatten(data, ['/r'], '/r/a/b.txt').filter((r): r is EntryRow => r.kind === 'entry');
+    expect(rows.map((r) => r.path)).toEqual(['/r/a', '/r/a/b.txt']);
+  });
+
   // 잡는 결함: 감시가 넘쳐 '다시 읽어라'가 와도 펼친 폴더를 다시 읽지 않거나, 접힌 폴더의 옛 목록을 남겨 펼칠 때 어긋난 목록을
   // 보인다. 다른 뿌리는 건드린다.
   it('rescans the expanded folders under a rescanned folder and drops the rest', () => {

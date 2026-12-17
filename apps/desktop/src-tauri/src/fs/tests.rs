@@ -229,7 +229,7 @@ fn watch_reports_changes_under_the_given_root_path() {
     });
     let mine = changes_of(&msgs, ws);
     assert!(
-        mine.contains(&json!({ "path": f.ws.join("new.txt"), "kind": "create" })),
+        mine.contains(&json!({ "path": f.ws.join("new.txt"), "kind": "create", "isDir": false })),
         "{msgs:?}"
     );
     assert!(
@@ -447,7 +447,7 @@ fn ignore_files_above_the_root_count_only_inside_its_git_repository() {
 fn a_superseded_find_stops() {
     let f = fixture(None);
     write(&f.ws.join("a.rs"), "");
-    let roots = vec![access::Root::new(f.ws.clone())];
+    let roots = vec![access::Root::new(f.ws.clone()).unwrap()];
     let err = find::find(&roots, "a", 10, &|| true).unwrap_err();
     assert_eq!(err.kind, UNAVAILABLE);
     assert_eq!(err.data, Some(json!({ "reason": "superseded" })));
@@ -537,7 +537,7 @@ fn a_flood_asks_to_rescan_the_root_and_excluded_changes_do_not_count() {
 #[test]
 fn a_rescan_notice_maps_to_the_given_folder() {
     let dir = tempfile::tempdir().unwrap();
-    let root = access::Root::new(dir.path().to_path_buf());
+    let root = access::Root::new(dir.path().to_path_buf()).unwrap();
     let targets = vec![watch::Target {
         workspace: Some("w".into()),
         root: root.clone(),
@@ -556,4 +556,224 @@ fn a_rescan_notice_maps_to_the_given_folder() {
             { "path": root.given.join("sub"), "kind": "rescan" },
         ] })]
     );
+}
+
+// ─── 라운드 2 ───
+
+fn set_xattr(path: &Path, name: &str, value: &[u8]) {
+    let p = std::ffi::CString::new(path.as_os_str().as_encoded_bytes()).unwrap();
+    let n = std::ffi::CString::new(name).unwrap();
+    // SAFETY: 모두 호출 동안 살아 있는 C 문자열·바이트다.
+    let rc = unsafe {
+        libc::setxattr(
+            p.as_ptr(),
+            n.as_ptr(),
+            value.as_ptr().cast(),
+            value.len(),
+            0,
+            0,
+        )
+    };
+    assert_eq!(rc, 0, "{}", std::io::Error::last_os_error());
+}
+
+fn get_xattr(path: &Path, name: &str) -> Option<Vec<u8>> {
+    let p = std::ffi::CString::new(path.as_os_str().as_encoded_bytes()).unwrap();
+    let n = std::ffi::CString::new(name).unwrap();
+    let mut buf = vec![0u8; 256];
+    // SAFETY: 위와 같고, buf는 길이만큼 쓸 수 있다.
+    let len = unsafe {
+        libc::getxattr(
+            p.as_ptr(),
+            n.as_ptr(),
+            buf.as_mut_ptr().cast(),
+            buf.len(),
+            0,
+            0,
+        )
+    };
+    (len >= 0).then(|| buf[..len as usize].to_vec())
+}
+
+// 잡는 결함: 임시 파일 이름에 원본 이름을 붙여 긴 이름(255바이트 한도 근처)의 파일은 저장이 실패한다. 강제 종료로 남은 오래된
+// 임시 파일이 폴더에 쌓인다(지금 다른 저장이 쓰는 갓 만든 임시 파일은 건드리지 않는다).
+#[test]
+fn saving_works_for_long_names_and_clears_stale_temp_files() {
+    let f = fixture(None);
+    let long = f.ws.join(format!("{}.txt", "a".repeat(240)));
+    f.fs.write(long.clone(), "x", None).unwrap();
+    assert_eq!(std::fs::read_to_string(&long).unwrap(), "x");
+
+    let stale = f.ws.join(".abtmp-0123456789abcdef");
+    let fresh = f.ws.join(".abtmp-fedcba9876543210");
+    write(&stale, "left");
+    write(&fresh, "busy");
+    std::fs::File::options()
+        .write(true)
+        .open(&stale)
+        .unwrap()
+        .set_modified(std::time::SystemTime::now() - Duration::from_secs(3600))
+        .unwrap();
+    f.fs.write(f.ws.join("b.txt"), "y", None).unwrap();
+    assert!(!stale.exists());
+    assert!(fresh.exists());
+}
+
+// 잡는 결함: 읽기 전용 파일을 저장이 새 파일로 바꿔 넣어 덮어쓴다. 바꿔 넣은 파일이 원본의 확장 속성(Finder 태그 등)을 잃는다.
+#[test]
+fn saving_refuses_a_read_only_file_and_keeps_extended_attributes() {
+    let f = fixture(None);
+    let ro = f.ws.join("ro.txt");
+    write(&ro, "keep");
+    std::fs::set_permissions(&ro, std::fs::Permissions::from_mode(0o444)).unwrap();
+    let v = f.fs.read(ro.clone()).unwrap().version;
+    assert!(f.fs.write(ro.clone(), "mine", Some(&v)).is_err());
+    assert_eq!(std::fs::read_to_string(&ro).unwrap(), "keep");
+
+    let tagged = f.ws.join("tagged.txt");
+    write(&tagged, "one");
+    set_xattr(&tagged, "com.agentbridge.test", b"tag");
+    let v = f.fs.read(tagged.clone()).unwrap().version;
+    f.fs.write(tagged.clone(), "two", Some(&v)).unwrap();
+    assert_eq!(
+        get_xattr(&tagged, "com.agentbridge.test").as_deref(),
+        Some(&b"tag"[..])
+    );
+}
+
+// 잡는 결함: 생성 전용 저장이 그 자리의 폴더를 '내용을 못 읽음'으로 보고 conflict가 아닌 오류를 내거나, diskVersion을 null로
+// 줘서 편집기가 '지워졌다'로 보고 다시 만들기를 되풀이한다.
+#[test]
+fn a_create_only_write_onto_a_folder_is_a_conflict_with_a_version() {
+    let f = fixture(None);
+    std::fs::create_dir_all(f.ws.join("d")).unwrap();
+    let err = f.fs.write(f.ws.join("d"), "x", None).unwrap_err();
+    assert_eq!(err.kind, CONFLICT);
+    assert!(err.data.unwrap()["diskVersion"].is_string());
+}
+
+// 잡는 결함: 등록 때 없던 뿌리 경로를 적힌 그대로 찾기 뿌리로 써서, 그 뒤 그 자리에 생긴 링크를 따라 뿌리 밖을 걷는다.
+#[test]
+fn a_root_unresolved_at_registration_is_not_searched() {
+    let f = fixture(None);
+    write(&f.out.join("secret.rs"), "");
+    let later = f.ws.parent().unwrap().join("later");
+    reg(&f.fs, &later, vec![later.clone()]);
+    symlink(&f.out, &later).unwrap();
+    assert!(
+        f.fs.find(later.to_str().unwrap(), "secret", 10)
+            .unwrap()
+            .is_empty()
+    );
+}
+
+// 잡는 결함: FSEvents의 '다시 훑어라'가 뿌리보다 위 폴더로 오면 그 아래 뿌리와 설정 파일을 다시 읽지 않는다.
+#[test]
+fn a_rescan_above_the_roots_reaches_every_root_below_and_the_settings_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let base = std::fs::canonicalize(dir.path()).unwrap();
+    std::fs::create_dir_all(base.join("a/ws")).unwrap();
+    let ws = access::Root::new(base.join("a/ws")).unwrap();
+    let settings = base.join("a/core/settings.json");
+    let targets = vec![
+        watch::Target {
+            workspace: Some("w".into()),
+            root: ws.clone(),
+        },
+        watch::Target {
+            workspace: None,
+            root: access::Root {
+                given: settings.clone(),
+                real: settings.clone(),
+            },
+        },
+    ];
+    let msgs = watch::group(&targets, vec![watch::Raw::rescan(Some(base.join("a")))]);
+    assert!(
+        msgs.contains(
+            &json!({ "workspacePath": "w", "changes": [{ "path": ws.given, "kind": "rescan" }] })
+        ),
+        "{msgs:?}"
+    );
+    assert!(
+        msgs.iter().any(|m| m["workspacePath"].is_null()),
+        "{msgs:?}"
+    );
+}
+
+// 잡는 결함: 늦게 생긴 core 폴더의 감시를 다시 걸어도, 그 사이 생기거나 바뀐 설정 파일을 알리지 않아 화면이 옛 내용을 쥔다.
+#[test]
+fn a_recovered_watch_announces_its_target() {
+    let f = fixture(Some("core/settings.json"));
+    let core = f.ws.parent().unwrap().join("core");
+    let seen = subscribe_all(&f.fs);
+    std::thread::sleep(Duration::from_millis(300));
+    write(&core.join("settings.json"), "{}");
+    let msgs = wait_for(&seen, |m| !changes_of(m, Value::Null).is_empty());
+    assert!(!changes_of(&msgs, Value::Null).is_empty(), "{msgs:?}");
+}
+
+fn create_event(path: PathBuf) -> notify::Event {
+    notify::Event::new(notify::EventKind::Create(notify::event::CreateKind::File)).add_path(path)
+}
+
+// 잡는 결함: 변경이 몰리면 감시 콜백이 경로마다 큐에 계속 쌓아 메모리가 끝없이 는다 — 상한을 넘으면 뿌리마다 다시 읽기 하나만
+// 넣어야 한다.
+#[test]
+fn the_watch_queue_stops_at_its_limit_with_one_rescan_per_root() {
+    let (tx, rx) = std::sync::mpsc::channel();
+    let root = PathBuf::from("/r");
+    let intake = watch::Intake::new(tx, vec![root.clone()], 3);
+    for i in 0..100 {
+        intake.send(create_event(root.join(format!("f{i}"))));
+    }
+    let queued: Vec<watch::Raw> = rx.try_iter().collect();
+    assert_eq!(queued.len(), 4, "{queued:?}");
+    assert_eq!(queued[3], watch::Raw::rescan(Some(root)));
+}
+
+// 잡는 결함: 묶음이 상한을 넘은 뒤에도 변경마다 쌓아 두고, 넘친 변경을 품은 뿌리 중 첫 뿌리만 다시 읽게 해 겹친(안쪽) 뿌리의
+// 트리가 디스크와 어긋난다.
+#[test]
+fn an_overflowing_batch_rescans_every_root_holding_the_changes() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(dir.path().join("x/sub")).unwrap();
+    let outer = access::Root::new(dir.path().join("x")).unwrap();
+    let inner = access::Root::new(dir.path().join("x/sub")).unwrap();
+    let targets = vec![
+        watch::Target {
+            workspace: Some("a".into()),
+            root: outer.clone(),
+        },
+        watch::Target {
+            workspace: Some("b".into()),
+            root: inner.clone(),
+        },
+    ];
+    let mut batch = watch::Batch::new(&targets, 2);
+    for i in 0..100 {
+        batch.push(watch::Raw {
+            path: Some(inner.real.join(format!("f{i}"))),
+            created: true,
+            rescan: false,
+        });
+    }
+    assert!(batch.len() <= 2, "{}", batch.len());
+    let msgs = watch::group(&targets, batch.into_raws());
+    for (ws, root) in [("a", &outer), ("b", &inner)] {
+        assert!(
+            changes_of(&msgs, json!(ws)).contains(&json!({ "path": root.given, "kind": "rescan" })),
+            "{msgs:?}"
+        );
+    }
+}
+
+// 잡는 결함: 대소문자를 가리는 볼륨에서 a와 A가 같은 파일의 하드 링크일 때 a→A를 '대소문자만 바꾸기'로 보아 아무 일도 하지
+// 않고 성공으로 알린다. 대소문자를 가리지 않는 볼륨의 진짜 대소문자 바꾸기는 된다.
+#[test]
+fn a_case_change_needs_the_target_name_not_listed_separately() {
+    use std::ffi::OsStr;
+    let (a, b) = (OsStr::new("a.txt"), OsStr::new("A.txt"));
+    assert!(ops::is_case_change(a, b, true, false));
+    assert!(!ops::is_case_change(a, b, true, true));
 }

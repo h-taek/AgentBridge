@@ -55,7 +55,7 @@ function views(tree: FileTree): View[] {
     if (editing?.mode === 'new') out.push({ key: 'new', type: 'new', depth, isDir: editing.isDir });
   };
   const keep = editing?.mode === 'rename' ? editing.path : editing?.mode === 'new' ? editing.dir : null;
-  for (const row of flatten(tree.data, tree.roots(), keep)) {
+  for (const row of flatten(tree.data, tree.roots(), keep, editing?.mode === 'new')) {
     if (row.kind === 'root') {
       out.push({ key: `r:${row.path}`, type: 'root', row });
       if (row.open && editing?.mode === 'new' && editing.dir === row.path) pushNew(1);
@@ -97,6 +97,22 @@ function Tree(props: { tree: FileTree }) {
       .map((v) => v.key);
   });
   const scroller = () => el.parentElement;
+  const syncViewport = () => {
+    const sc = scroller();
+    if (sc) setViewport({ top: sc.scrollTop, height: sc.clientHeight });
+  };
+  /** 줄 `i`가 스크롤 영역 밖이면 스크롤해 보인다. */
+  const bring = (i: number) => {
+    const sc = scroller();
+    if (!sc || i < 0) return;
+    const y = sum(0, i);
+    const h = heights()[i];
+    if (y < sc.scrollTop) sc.scrollTop = y;
+    else if (y + h > sc.scrollTop + sc.clientHeight) sc.scrollTop = y + h - sc.clientHeight;
+    syncViewport();
+  };
+  const indexOfPath = (path: string) =>
+    all().findIndex((v) => (v.type === 'entry' || v.type === 'root') && v.row.path === path);
 
   // 펼친 뿌리를 아직 읽지 않았으면 읽는다(새로 더한 뿌리·처음 연 패널).
   createEffect(() => {
@@ -118,13 +134,12 @@ function Tree(props: { tree: FileTree }) {
     if (tree.preview()) tree.refresh();
     const sc = scroller();
     if (sc) {
-      const update = () => setViewport({ top: sc.scrollTop, height: sc.clientHeight });
-      update();
-      sc.addEventListener('scroll', update, { passive: true });
-      const ro = new ResizeObserver(update);
+      syncViewport();
+      sc.addEventListener('scroll', syncViewport, { passive: true });
+      const ro = new ResizeObserver(syncViewport);
       ro.observe(sc);
       onCleanup(() => {
-        sc.removeEventListener('scroll', update);
+        sc.removeEventListener('scroll', syncViewport);
         ro.disconnect();
       });
     }
@@ -132,22 +147,29 @@ function Tree(props: { tree: FileTree }) {
     homeAsked = true;
     homeDir().then(setHome, () => undefined);
   });
-  // 고른 줄(키보드 이동·활성 편집기 따라가기)이 화면 밖이면 스크롤해 보인다.
+  // 고른 줄이 화면 밖이면 스크롤해 보인다: 고를 때(키보드 이동·활성 편집기 따라가기), 고른 줄이 목록에 나타날 때(위 폴더를 다
+  // 읽었을 때), 패널이 다시 붙을 때 — 보이지 않는 줄에 ⌘⌫ 같은 키가 걸리지 않게.
+  const shownSelection = createMemo(() => {
+    const sel = tree.selected();
+    return sel !== null && indexOfPath(sel) >= 0 ? sel : null;
+  });
   createEffect(
-    on(
-      () => tree.selected(),
-      (sel) => {
-        const sc = scroller();
-        if (!sel || !sc) return;
-        const i = all().findIndex((v) => (v.type === 'entry' || v.type === 'root') && v.row.path === sel);
-        if (i < 0) return;
-        const y = sum(0, i);
-        const h = heights()[i];
-        if (y < sc.scrollTop) sc.scrollTop = y;
-        else if (y + h > sc.scrollTop + sc.clientHeight) sc.scrollTop = y + h - sc.clientHeight;
-      },
-      { defer: true },
-    ),
+    on(shownSelection, (sel) => {
+      if (sel !== null) bring(indexOfPath(sel));
+    }),
+  );
+  // 이름 칸을 열면 그 줄을 화면에 데려온다.
+  const editKey = createMemo(() => {
+    const e = tree.editing();
+    if (!e) return null;
+    if (e.mode === 'new') return byKey().has('new') ? 'new' : null;
+    const i = indexOfPath(e.path);
+    return i >= 0 ? all()[i].key : null;
+  });
+  createEffect(
+    on(editKey, (key) => {
+      if (key !== null) bring(all().findIndex((v) => v.key === key));
+    }),
   );
 
   const entries = () => all().filter((v): v is Extract<View, { type: 'entry' | 'root' }> => v.type === 'entry' || v.type === 'root');

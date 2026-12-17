@@ -67,15 +67,25 @@ export function compactChain(data: TreeData, entry: FsEntry, keep: string | null
 export const INDENT = 14;
 const GUIDE_BASE = 19;
 
-/** `keep`: 이름을 고치는 중인 항목이나 새 항목을 넣을 폴더 — 합친 줄에 묻히지 않고 제 줄이 된다. */
-export function flatten(data: TreeData, roots: readonly string[], keep: string | null = null): Row[] {
+/**
+ * `keep`: 이름을 고치는 중인 항목이나 새 항목을 넣을 폴더 — 합친 줄에 묻히지 않고 제 줄이 되며, 위 폴더가 접혀 있어도 펼쳐
+ * 보인다(입력 칸이 사라지지 않게). `keepOpen`이면 `keep` 자신도 펼친다(새 항목을 넣을 폴더).
+ */
+export function flatten(
+  data: TreeData,
+  roots: readonly string[],
+  keep: string | null = null,
+  keepOpen = false,
+): Row[] {
+  const isOpen = (path: string) =>
+    !!data.expanded[path] || (keep !== null && (keep === path ? keepOpen : isUnder(keep, path)));
   const rows: Row[] = [];
   const entries: { row: EntryRow; ancestors: string[] }[] = [];
   const walk = (dir: string, root: string, depth: number, ancestors: string[]) => {
     for (const e of sortEntries(data.children[dir] ?? [])) {
       const chain = compactChain(data, e, keep);
       const last = chain[chain.length - 1];
-      const open = last.isDir && !!data.expanded[last.path];
+      const open = last.isDir && isOpen(last.path);
       const row: EntryRow = {
         kind: 'entry',
         path: last.path,
@@ -94,7 +104,7 @@ export function flatten(data: TreeData, roots: readonly string[], keep: string |
     }
   };
   for (const root of roots) {
-    const open = !!data.expanded[root];
+    const open = isOpen(root);
     rows.push({ kind: 'root', path: root, open });
     if (open) walk(root, root, 1, []);
   }
@@ -120,7 +130,8 @@ const nameOf = (path: string) => path.slice(path.lastIndexOf('/') + 1);
 
 /**
  * 감시 알림에서 다시 읽을 폴더, 지워진 항목, 다시 훑을 폴더. 목록이 바뀐 변경만 부모를 다시 읽는다: 내용만 바뀐 것(`modify`),
- * 이미 목록에 있는 이름의 `create`(바꿔 넣는 저장), 목록에 없는 이름의 `remove`(임시 파일)는 다시 읽지 않는다.
+ * 이미 목록에 같은 종류로 있는 이름의 `create`(바꿔 넣는 저장), 목록에 없는 이름의 `remove`(임시 파일)는 다시 읽지 않는다.
+ * 같은 이름이 다른 종류(파일↔폴더)로 들어온 `create`는 다시 읽는다.
  */
 export function affected(
   data: TreeData,
@@ -137,11 +148,11 @@ export function affected(
     if (c.kind === 'modify') continue;
     const parent = parentOf(c.path);
     const list = data.children[parent];
-    const listed = !!list?.some((e) => e.name === nameOf(c.path));
+    const entry = list?.find((e) => e.name === nameOf(c.path));
     if (c.kind === 'remove') {
       removed.push(c.path);
-      if (listed) reload.add(parent);
-    } else if (list && !listed) {
+      if (entry) reload.add(parent);
+    } else if (list && (!entry || (c.isDir !== undefined && c.isDir !== entry.isDir))) {
       reload.add(parent);
     }
   }

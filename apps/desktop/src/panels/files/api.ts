@@ -5,7 +5,7 @@
 // 되살린 직후 편집기 탭의 첫 읽기가 알리기보다 먼저 닿아 거절되지 않게. 알리기에는 이 문서의 세대(`fs_generation`)를 싣는다 —
 // 다시 불러온 문서 앞의 문서가 늦게 보낸 알리기를 백엔드가 버린다.
 import { Channel } from '@tauri-apps/api/core';
-import { call } from '../../invoke';
+import { AppError, call } from '../../invoke';
 
 export interface FsEntry {
   name: string;
@@ -37,8 +37,11 @@ export type FsChangeKind = 'create' | 'modify' | 'remove' | 'rescan';
 export interface FsChanges {
   /** core 설정 파일의 변경이면 null. */
   workspacePath: string | null;
-  /** `rescan`: 감시가 넘쳐 경로마다 알리지 못했다 — 이 폴더 아래를 모두 다시 읽는다. */
-  changes: { path: string; kind: FsChangeKind }[];
+  /**
+   * `rescan`: 감시가 넘쳤거나 놓쳤을 수 있다 — 이 폴더 아래를 모두 다시 읽는다. `isDir`: 있는 항목(create·modify)이 폴더인지
+   * (링크는 따라간 결과).
+   */
+  changes: { path: string; kind: FsChangeKind; isDir?: boolean }[];
 }
 
 // ─── 뿌리 알리기와 줄 세우기 ───
@@ -63,6 +66,16 @@ async function fsCall<T>(command: string, args: Record<string, unknown>): Promis
 }
 
 let generation: Promise<number> | null = null;
+
+/** 뿌리 알리기가 지난 세대로 거절됐는지. 그러면 `resetGeneration` 뒤 알린 것을 모두 다시 보낸다(roots.ts). */
+export function isGenerationError(e: unknown): boolean {
+  return e instanceof AppError && e.kind === 'unavailable' && (e.data as { reason?: string } | undefined)?.reason === 'generation';
+}
+
+/** 쥐고 있던 세대를 버린다. 다음 알리기가 세대를 다시 묻는다. */
+export function resetGeneration(): void {
+  generation = null;
+}
 
 /** 이 문서의 세대. 처음 한 번 묻는다(실패하면 다음에 다시). */
 function docGeneration(): Promise<number> {
