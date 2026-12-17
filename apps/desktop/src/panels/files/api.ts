@@ -77,6 +77,13 @@ export function resetGeneration(): void {
   generation = null;
 }
 
+/** 쥐고 있는 세대가 백엔드의 지금 세대와 다른지(페이지 로드 훅이 그 뒤 세대를 올렸는지). 아직 쥔 것이 없으면 거짓. */
+export async function generationChanged(): Promise<boolean> {
+  if (!generation) return false;
+  const [mine, now] = await Promise.all([generation.catch(() => null), call<number>('fs_generation')]);
+  return mine !== null && mine !== now;
+}
+
 /** 이 문서의 세대. 처음 한 번 묻는다(실패하면 다음에 다시). */
 function docGeneration(): Promise<number> {
   generation ??= call<number>('fs_generation').catch((e: unknown) => {

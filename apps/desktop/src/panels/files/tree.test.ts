@@ -103,6 +103,16 @@ describe('tree rows while editing and on watch notices', () => {
     expect([...affected(data, { workspacePath: '/r', changes }).reload]).toEqual(['/r']);
   });
 
+  // 잡는 결함: 폴더가 같은 이름의 파일로 바뀌어도 그 폴더 아래의 읽어 둔 목록·펼침이 남아, 다시 폴더가 되면 옛 내용이 펼쳐진다.
+  it('forgets what was under a path that changed kind', () => {
+    const data: TreeData = {
+      children: { '/r': [dir('/r/a')], '/r/a': [file('/r/a/x')] },
+      expanded: { '/r': true, '/r/a': true },
+    };
+    const changes = [{ path: '/r/a', kind: 'create' as const, isDir: false }];
+    expect(affected(data, { workspacePath: '/r', changes }).replaced).toEqual(['/r/a']);
+  });
+
   // 잡는 결함: 이름을 고치는 중에 위 폴더가 접히면(키보드 ←, 다른 줄 클릭) 입력 칸이 있는 줄이 사라진다.
   it('keeps the edited row shown while an ancestor is collapsed', () => {
     const data: TreeData = {

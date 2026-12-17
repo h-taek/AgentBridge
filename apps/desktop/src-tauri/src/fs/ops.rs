@@ -7,7 +7,6 @@ use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::{Duration, SystemTime};
 
 use serde::Serialize;
 use serde_json::json;
@@ -148,40 +147,11 @@ fn conflict(path: &Path, disk: Option<String>) -> AppError {
     .with_data(json!({ "diskVersion": disk }))
 }
 
-/// 저장 임시 파일 이름: 이 앞붙이 + 16자리 16진수. 원본 이름을 붙이지 않아 길이가 일정하다.
+/// 저장 임시 파일 이름: 이 앞붙이 + 16자리 16진수. 원본 이름을 붙이지 않아 길이가 일정하다. 이 저장이 만든 임시 파일만
+/// (실패했을 때) 지운다 — 이름이 비슷한 다른 파일은 남의 것일 수 있으므로 건드리지 않는다.
 const TEMP_PREFIX: &str = ".abtmp-";
-/// 이보다 오래된 임시 파일은 중단된 저장(강제 종료)의 잔여물로 보고 지운다. 지금 도는 저장의 임시 파일은 이보다 젊다.
-const STALE_TEMP: Duration = Duration::from_secs(5 * 60);
 
 static TEMP_SEQ: AtomicU64 = AtomicU64::new(0);
-
-fn is_temp_name(name: &OsStr) -> bool {
-    name.to_str().is_some_and(|n| {
-        n.strip_prefix(TEMP_PREFIX)
-            .is_some_and(|rest| rest.len() == 16 && rest.bytes().all(|b| b.is_ascii_hexdigit()))
-    })
-}
-
-/// 폴더에 남은 오래된 저장 임시 파일을 지운다.
-fn clear_stale_temps(dir: &Path) {
-    let Ok(items) = std::fs::read_dir(dir) else {
-        return;
-    };
-    let now = SystemTime::now();
-    for item in items.flatten() {
-        if !is_temp_name(&item.file_name()) {
-            continue;
-        }
-        let old = item.metadata().is_ok_and(|m| {
-            m.is_file()
-                && m.modified()
-                    .is_ok_and(|t| now.duration_since(t).is_ok_and(|age| age > STALE_TEMP))
-        });
-        if old {
-            let _ = std::fs::remove_file(item.path());
-        }
-    }
-}
 
 /// 같은 폴더에 임시 파일을 새로 만든다. 이름이 겹치면 다른 이름으로 다시 한다(남의 파일은 열지도 지우지도 않는다).
 fn create_temp(dir: &Path) -> std::io::Result<(PathBuf, std::fs::File)> {
@@ -216,25 +186,27 @@ fn stat_version(meta: &std::fs::Metadata) -> String {
     )
 }
 
-/// 원본의 소유자·그룹(되는 만큼)·권한·ACL·확장 속성을 새 파일에 옮긴다. 권한을 옮기지 못하면 저장 오류다.
-fn copy_metadata(src: &Path, meta: &std::fs::Metadata, dst: &std::fs::File) -> AppResult<()> {
+/// 원본의 소유자·그룹·권한·ACL·확장 속성을 새 파일에 옮긴다. 소유자를 옮길 수 없거나(남의 파일) ACL·확장 속성을 옮기지
+/// 못하면 `false` — 바꿔 넣으면 그것들을 잃으므로 제자리 쓰기로 저장한다. 권한을 옮기지 못하면 저장 오류다.
+fn copy_metadata(src: &Path, meta: &std::fs::Metadata, dst: &std::fs::File) -> AppResult<bool> {
     use std::os::fd::AsRawFd;
     let fd = dst.as_raw_fd();
-    // SAFETY: fd는 호출 동안 열려 있는 파일이다. 소유자를 바꿀 권한이 없으면(남의 파일) 그룹만, 그것도 안 되면 그대로 둔다.
-    unsafe {
-        if libc::fchown(fd, meta.uid(), meta.gid()) != 0 {
-            libc::fchown(fd, u32::MAX, meta.gid());
-        }
+    // SAFETY: fd는 호출 동안 열려 있는 파일이다.
+    if unsafe { libc::fchown(fd, meta.uid(), meta.gid()) } != 0 {
+        return Ok(false);
     }
     dst.set_permissions(std::fs::Permissions::from_mode(
         meta.permissions().mode() & 0o7777,
     ))?;
     #[cfg(target_os = "macos")]
     {
-        let from = std::fs::OpenOptions::new()
+        let Ok(from) = std::fs::OpenOptions::new()
             .read(true)
             .custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW)
-            .open(src)?;
+            .open(src)
+        else {
+            return Ok(false);
+        };
         // SAFETY: 두 fd 모두 호출 동안 열려 있고, 상태 인자는 쓰지 않는다(null).
         let rc = unsafe {
             libc::fcopyfile(
@@ -245,13 +217,24 @@ fn copy_metadata(src: &Path, meta: &std::fs::Metadata, dst: &std::fs::File) -> A
             )
         };
         if rc != 0 {
-            tracing::warn!(
-                "{}의 ACL·확장 속성을 옮기지 못했다: {}",
-                src.display(),
-                std::io::Error::last_os_error()
-            );
+            return Ok(false);
         }
     }
+    Ok(true)
+}
+
+/// 원래 파일(같은 inode)에 덮어쓴다. 소유자·ACL·확장 속성·하드 링크가 그대로 남지만 쓰다 멈추면 반쯤 쓴 내용이 남는다.
+fn write_in_place(path: &Path, content: &str) -> AppResult<()> {
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(path)?;
+    if !file.metadata()?.is_file() {
+        return Err(not_a_file(path));
+    }
+    file.set_len(0)?;
+    file.write_all(content.as_bytes())?;
+    file.sync_all()?;
     Ok(())
 }
 
@@ -286,7 +269,8 @@ fn rename_exclusive(from: &Path, to: &Path) -> std::io::Result<()> {
 /// 저장. `path`는 링크를 푼 실제 자리다. `expected`가 있으면 디스크 버전이 같을 때만, 없으면 그 자리에 아무것도 없을 때만
 /// 쓴다(어긋나면 `conflict { diskVersion }`, 덮어쓰지 않는다 — 내용을 못 읽는 항목은 stat으로 지은 버전). 쓰기 권한이 없는
 /// 파일은 거절한다. 같은 폴더의 임시 파일에 원본의 소유자·권한·ACL·확장 속성을 옮기고 전부 쓴 뒤 fsync하고 바꿔 넣는다 — 쓰다
-/// 멈춰도 반쯤 쓴 파일이 남지 않는다. 하드 링크는 끊어진다(VS Code 원자 저장과 같다).
+/// 멈춰도 반쯤 쓴 파일이 남지 않는다. 하드 링크는 끊어진다(VS Code 원자 저장과 같다). 소유자·ACL·확장 속성을 옮길 수 없으면
+/// 원래 파일에 제자리로 쓴다. 저장 대상 자체는 어떤 경우에도 지우지 않는다.
 pub fn write(path: &Path, content: &str, expected: Option<&str>) -> AppResult<String> {
     let existing = match std::fs::symlink_metadata(path) {
         Ok(m) => Some(m),
@@ -325,11 +309,14 @@ pub fn write(path: &Path, content: &str, expected: Option<&str>) -> AppResult<St
             ));
         }
     }
-    clear_stale_temps(dir);
     let (temp, mut file) = create_temp(dir)?;
+    let mut in_place = false;
     let mut put = || -> AppResult<()> {
-        if let Some(meta) = &existing {
-            copy_metadata(path, meta, &file)?;
+        if let Some(meta) = &existing
+            && !copy_metadata(path, meta, &file)?
+        {
+            in_place = true;
+            return Ok(());
         }
         file.write_all(content.as_bytes())?;
         file.sync_all()?;
@@ -350,11 +337,14 @@ pub fn write(path: &Path, content: &str, expected: Option<&str>) -> AppResult<St
         }
     };
     let result = put();
-    if result.is_err() {
+    if result.is_err() || in_place {
         // 이 저장이 만든 임시 파일만 지운다.
         let _ = std::fs::remove_file(&temp);
     }
     result?;
+    if in_place {
+        write_in_place(path, content)?;
+    }
     Ok(version_of(content.as_bytes()))
 }
 

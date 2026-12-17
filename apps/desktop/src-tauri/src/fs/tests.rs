@@ -247,7 +247,7 @@ fn watch_reports_changes_under_the_given_root_path() {
     );
 }
 
-use std::os::unix::fs::{PermissionsExt, symlink};
+use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
 
 use crate::error::UNAVAILABLE;
 
@@ -595,28 +595,28 @@ fn get_xattr(path: &Path, name: &str) -> Option<Vec<u8>> {
     (len >= 0).then(|| buf[..len as usize].to_vec())
 }
 
-// 잡는 결함: 임시 파일 이름에 원본 이름을 붙여 긴 이름(255바이트 한도 근처)의 파일은 저장이 실패한다. 강제 종료로 남은 오래된
-// 임시 파일이 폴더에 쌓인다(지금 다른 저장이 쓰는 갓 만든 임시 파일은 건드리지 않는다).
+// 잡는 결함: 임시 파일 이름에 원본 이름을 붙여 긴 이름(255바이트 한도 근처)의 파일은 저장이 실패한다. 임시 파일처럼 생긴
+// 사용자 파일(오래된 `.abtmp-<16진수>`)을 저장이 지운다 — 그 파일 자신을 저장할 때도 원본을 먼저 지운다.
 #[test]
-fn saving_works_for_long_names_and_clears_stale_temp_files() {
+fn saving_works_for_long_names_and_leaves_lookalike_files_alone() {
     let f = fixture(None);
     let long = f.ws.join(format!("{}.txt", "a".repeat(240)));
     f.fs.write(long.clone(), "x", None).unwrap();
     assert_eq!(std::fs::read_to_string(&long).unwrap(), "x");
 
-    let stale = f.ws.join(".abtmp-0123456789abcdef");
-    let fresh = f.ws.join(".abtmp-fedcba9876543210");
-    write(&stale, "left");
-    write(&fresh, "busy");
+    let mine = f.ws.join(".abtmp-0123456789abcdef");
+    write(&mine, "user data");
     std::fs::File::options()
         .write(true)
-        .open(&stale)
+        .open(&mine)
         .unwrap()
         .set_modified(std::time::SystemTime::now() - Duration::from_secs(3600))
         .unwrap();
     f.fs.write(f.ws.join("b.txt"), "y", None).unwrap();
-    assert!(!stale.exists());
-    assert!(fresh.exists());
+    assert_eq!(std::fs::read_to_string(&mine).unwrap(), "user data");
+    let v = f.fs.read(mine.clone()).unwrap().version;
+    f.fs.write(mine.clone(), "edited", Some(&v)).unwrap();
+    assert_eq!(std::fs::read_to_string(&mine).unwrap(), "edited");
 }
 
 // 잡는 결함: 읽기 전용 파일을 저장이 새 파일로 바꿔 넣어 덮어쓴다. 바꿔 넣은 파일이 원본의 확장 속성(Finder 태그 등)을 잃는다.
@@ -634,11 +634,41 @@ fn saving_refuses_a_read_only_file_and_keeps_extended_attributes() {
     write(&tagged, "one");
     set_xattr(&tagged, "com.agentbridge.test", b"tag");
     let v = f.fs.read(tagged.clone()).unwrap().version;
+    let ino = std::fs::metadata(&tagged).unwrap().ino();
     f.fs.write(tagged.clone(), "two", Some(&v)).unwrap();
     assert_eq!(
         get_xattr(&tagged, "com.agentbridge.test").as_deref(),
         Some(&b"tag"[..])
     );
+    // 내 파일이고 옮기기가 되면 바꿔 넣는다(새 inode).
+    assert_ne!(std::fs::metadata(&tagged).unwrap().ino(), ino);
+}
+
+// 잡는 결함: 원본의 ACL·확장 속성을 옮기지 못해도(확장 속성 읽기를 막는 ACL) 새 파일로 바꿔 넣어 그것들을 잃는다 — 옮기지
+// 못하면 원래 파일에 제자리로 써서 메타데이터를 그대로 둬야 한다.
+#[test]
+fn saving_writes_in_place_when_the_metadata_cannot_be_copied() {
+    let f = fixture(None);
+    let p = f.ws.join("guarded.txt");
+    write(&p, "one");
+    set_xattr(&p, "com.agentbridge.test", b"tag");
+    let ok = std::process::Command::new("/bin/chmod")
+        .args(["+a", "everyone deny readextattr"])
+        .arg(&p)
+        .status()
+        .unwrap();
+    assert!(ok.success());
+    let ino = std::fs::metadata(&p).unwrap().ino();
+    let v = f.fs.read(p.clone()).unwrap().version;
+    f.fs.write(p.clone(), "two", Some(&v)).unwrap();
+    assert_eq!(std::fs::read_to_string(&p).unwrap(), "two");
+    assert_eq!(std::fs::metadata(&p).unwrap().ino(), ino);
+    let acl = std::process::Command::new("/bin/ls")
+        .arg("-le")
+        .arg(&p)
+        .output()
+        .unwrap();
+    assert!(String::from_utf8_lossy(&acl.stdout).contains("deny readextattr"));
 }
 
 // 잡는 결함: 생성 전용 저장이 그 자리의 폴더를 '내용을 못 읽음'으로 보고 conflict가 아닌 오류를 내거나, diskVersion을 null로
@@ -717,19 +747,27 @@ fn create_event(path: PathBuf) -> notify::Event {
     notify::Event::new(notify::EventKind::Create(notify::event::CreateKind::File)).add_path(path)
 }
 
-// 잡는 결함: 변경이 몰리면 감시 콜백이 경로마다 큐에 계속 쌓아 메모리가 끝없이 는다 — 상한을 넘으면 뿌리마다 다시 읽기 하나만
-// 넣어야 한다.
+// 잡는 결함: 변경이 몰리면 감시 콜백이 큐에 끝없이 쌓는다 — 경로 변경뿐 아니라 '다시 훑어라'와 뿌리 밖 경로(설정 파일 폴더
+// 등)도 상한에 넣어야 하고, 넘치면 고정 대상(뿌리·설정 파일)마다 다시 읽기 하나만 넣는다.
 #[test]
-fn the_watch_queue_stops_at_its_limit_with_one_rescan_per_root() {
+fn the_watch_queue_stops_at_its_limit_with_one_rescan_per_fixed_target() {
     let (tx, rx) = std::sync::mpsc::channel();
     let root = PathBuf::from("/r");
-    let intake = watch::Intake::new(tx, vec![root.clone()], 3);
-    for i in 0..100 {
+    let settings = PathBuf::from("/core/settings.json");
+    let intake = watch::Intake::new(tx, vec![root.clone()], Some(settings.clone()), 3);
+    for i in 0..50 {
+        let notice = notify::Event::new(notify::EventKind::Other)
+            .set_flag(notify::event::Flag::Rescan)
+            .add_path(root.join(format!("d{i}")));
+        intake.send(notice);
+        intake.send(create_event(PathBuf::from(format!("/elsewhere/f{i}"))));
         intake.send(create_event(root.join(format!("f{i}"))));
+        intake.send(create_event(settings.clone()));
     }
     let queued: Vec<watch::Raw> = rx.try_iter().collect();
-    assert_eq!(queued.len(), 4, "{queued:?}");
-    assert_eq!(queued[3], watch::Raw::rescan(Some(root)));
+    assert_eq!(queued.len(), 5, "{queued:?}");
+    assert!(queued.contains(&watch::Raw::rescan(Some(root))));
+    assert!(queued.contains(&watch::Raw::rescan(Some(settings))));
 }
 
 // 잡는 결함: 묶음이 상한을 넘은 뒤에도 변경마다 쌓아 두고, 넘친 변경을 품은 뿌리 중 첫 뿌리만 다시 읽게 해 겹친(안쪽) 뿌리의
@@ -776,4 +814,14 @@ fn a_case_change_needs_the_target_name_not_listed_separately() {
     let (a, b) = (OsStr::new("a.txt"), OsStr::new("A.txt"));
     assert!(ops::is_case_change(a, b, true, false));
     assert!(!ops::is_case_change(a, b, true, true));
+}
+
+// 잡는 결함: 겹친 뿌리(레포 안 폴더를 뿌리로 더함)에서 같은 파일이 두 번 나와 찾기 결과 자리를 차지한다.
+#[test]
+fn find_lists_a_file_under_nested_roots_once() {
+    let f = fixture(None);
+    write(&f.ws.join("sub/only.rs"), "");
+    reg(&f.fs, &f.ws, vec![f.ws.clone(), f.ws.join("sub")]);
+    let found = f.fs.find(f.ws.to_str().unwrap(), "only", 10).unwrap();
+    assert_eq!(found.len(), 1, "{found:?}");
 }

@@ -70,7 +70,11 @@ function mount(ws: string) {
     const y = 30 + index * 24;
     return y >= top && y + 24 <= top + 100;
   };
-  return { dispose, shows };
+  const scrollTo = (y: number) => {
+    top = y;
+    sc.dispatchEvent(new Event('scroll'));
+  };
+  return { dispose, shows, sc, scrollTo };
 }
 
 // 줄: 뿌리 → d(폴더) → f1…f50. 0번이 d다.
@@ -108,6 +112,25 @@ describe('files panel scrolling', () => {
     await settle();
     // 줄: d(0), f1…f50(1…50), f99(51)
     expect(shows(51)).toBe(true);
+    dispose();
+  });
+
+  // 잡는 결함: 이름을 고치는 줄을 스크롤해 화면 밖으로 보내면 그 줄이 그려지지 않아 입력 칸과 초점을 잃는다.
+  it('keeps the name input and its focus while the row scrolls away', async () => {
+    seed('/s');
+    const tree = treeFor('/s');
+    await tree.load('/s');
+    const { dispose, sc, scrollTo } = mount('/s');
+    await settle();
+    tree.setEditing({ mode: 'rename', path: '/s/f1' });
+    await settle();
+    const input = sc.querySelector<HTMLInputElement>('input.fin')!;
+    expect(document.activeElement).toBe(input);
+    scrollTo(1000);
+    await settle();
+    expect(input.isConnected).toBe(true);
+    expect(document.activeElement).toBe(input);
+    tree.setEditing(null);
     dispose();
   });
 

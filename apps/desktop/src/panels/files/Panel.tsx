@@ -90,11 +90,24 @@ function Tree(props: { tree: FileTree }) {
     return out;
   });
   const sum = (from: number, to: number) => offsets()[to] - offsets()[from];
+  const indexOfPath = (path: string) =>
+    all().findIndex((v) => (v.type === 'entry' || v.type === 'root') && v.row.path === path);
+  /** 이름 칸이 있는 줄의 key. 이 줄은 그릴 범위와 상관없이 늘 하나로 따로 그린다(스크롤해도 입력 요소·초점이 남게). */
+  const editKey = createMemo(() => {
+    const e = tree.editing();
+    if (!e) return null;
+    if (e.mode === 'new') return byKey().has('new') ? 'new' : null;
+    const i = indexOfPath(e.path);
+    return i >= 0 ? all()[i].key : null;
+  });
+  const editIndex = () => all().findIndex((v) => v.key === editKey());
+  /** 그릴 줄. 범위 안의 이름 칸 줄은 같은 높이의 빈 칸(`ph:`)으로 둔다. */
   const keys = createMemo(() => {
     const [start, end] = range();
+    const edit = editKey();
     return all()
       .slice(start, end)
-      .map((v) => v.key);
+      .map((v) => (v.key === edit ? `ph:${v.key}` : v.key));
   });
   const scroller = () => el.parentElement;
   const syncViewport = () => {
@@ -111,8 +124,6 @@ function Tree(props: { tree: FileTree }) {
     else if (y + h > sc.scrollTop + sc.clientHeight) sc.scrollTop = y + h - sc.clientHeight;
     syncViewport();
   };
-  const indexOfPath = (path: string) =>
-    all().findIndex((v) => (v.type === 'entry' || v.type === 'root') && v.row.path === path);
 
   // 펼친 뿌리를 아직 읽지 않았으면 읽는다(새로 더한 뿌리·처음 연 패널).
   createEffect(() => {
@@ -159,13 +170,6 @@ function Tree(props: { tree: FileTree }) {
     }),
   );
   // 이름 칸을 열면 그 줄을 화면에 데려온다.
-  const editKey = createMemo(() => {
-    const e = tree.editing();
-    if (!e) return null;
-    if (e.mode === 'new') return byKey().has('new') ? 'new' : null;
-    const i = indexOfPath(e.path);
-    return i >= 0 ? all()[i].key : null;
-  });
   createEffect(
     on(editKey, (key) => {
       if (key !== null) bring(all().findIndex((v) => v.key === key));
@@ -296,69 +300,79 @@ function Tree(props: { tree: FileTree }) {
     }
   };
 
+  /** key의 줄 하나를 그린다. */
+  const renderRow = (key: string) => {
+    const v = () => byKey().get(key);
+    return (
+      <Switch>
+        <Match when={v()?.type === 'root' && (v() as Extract<View, { type: 'root' }>)}>
+          {(rv) => (
+            <RootHeader
+              tree={tree}
+              row={rv().row}
+              onClick={() => {
+                el.focus();
+                activate(rv());
+              }}
+              onMenu={(e) => void rootMenu(rv().row, e)}
+            />
+          )}
+        </Match>
+        <Match when={v()?.type === 'entry' && (v() as Extract<View, { type: 'entry' }>)}>
+          {(ev) => (
+            <FileRow
+              tree={tree}
+              row={ev().row}
+              onClick={() => {
+                el.focus();
+                activate(ev());
+              }}
+              onMenu={(e) => void fileMenu(ev().row, e)}
+              onDone={() => el.focus()}
+            />
+          )}
+        </Match>
+        <Match when={v()?.type === 'new' && (v() as Extract<View, { type: 'new' }>)}>
+          {(nv) => (
+            <div class="fr" style={{ 'padding-left': `${10 + nv().depth * INDENT}px` }}>
+              <span class="tw" />
+              <Icon name={nv().isDir ? 'folder' : 'file'} size={15} />
+              <NameInput
+                tree={tree}
+                onCommit={() => void tree.commitNew().then(() => el.focus())}
+                onCancel={() => {
+                  tree.setEditing(null);
+                  el.focus();
+                }}
+              />
+            </div>
+          )}
+        </Match>
+        <Match when={v()?.type === 'error' && (v() as Extract<View, { type: 'error' }>)}>
+          {(xv) => (
+            <div class="fr err" style={{ 'padding-left': `${10 + xv().depth * INDENT}px` }}>
+              <span class="tw" />
+              <span class="nm">{xv().text}</span>
+            </div>
+          )}
+        </Match>
+      </Switch>
+    );
+  };
+
   return (
     <div class="ftree" ref={el} tabindex={0} data-probe="files.tree" onKeyDown={onKey}>
       <div style={{ height: `${sum(0, range()[0])}px` }} />
       <For each={keys()}>
-        {(key) => {
-          const v = () => byKey().get(key);
-          return (
-            <Switch>
-              <Match when={v()?.type === 'root' && (v() as Extract<View, { type: 'root' }>)}>
-                {(rv) => (
-                  <RootHeader
-                    tree={tree}
-                    row={rv().row}
-                    onClick={() => {
-                      el.focus();
-                      activate(rv());
-                    }}
-                    onMenu={(e) => void rootMenu(rv().row, e)}
-                  />
-                )}
-              </Match>
-              <Match when={v()?.type === 'entry' && (v() as Extract<View, { type: 'entry' }>)}>
-                {(ev) => (
-                  <FileRow
-                    tree={tree}
-                    row={ev().row}
-                    onClick={() => {
-                      el.focus();
-                      activate(ev());
-                    }}
-                    onMenu={(e) => void fileMenu(ev().row, e)}
-                    onDone={() => el.focus()}
-                  />
-                )}
-              </Match>
-              <Match when={v()?.type === 'new' && (v() as Extract<View, { type: 'new' }>)}>
-                {(nv) => (
-                  <div class="fr" style={{ 'padding-left': `${10 + nv().depth * INDENT}px` }}>
-                    <span class="tw" />
-                    <Icon name={nv().isDir ? 'folder' : 'file'} size={15} />
-                    <NameInput
-                      tree={tree}
-                      onCommit={() => void tree.commitNew().then(() => el.focus())}
-                      onCancel={() => {
-                        tree.setEditing(null);
-                        el.focus();
-                      }}
-                    />
-                  </div>
-                )}
-              </Match>
-              <Match when={v()?.type === 'error' && (v() as Extract<View, { type: 'error' }>)}>
-                {(xv) => (
-                  <div class="fr err" style={{ 'padding-left': `${10 + xv().depth * INDENT}px` }}>
-                    <span class="tw" />
-                    <span class="nm">{xv().text}</span>
-                  </div>
-                )}
-              </Match>
-            </Switch>
-          );
-        }}
+        {(key) => (key.startsWith('ph:') ? <div style={{ height: `${ROW}px` }} /> : renderRow(key))}
       </For>
+      <Show when={editKey()} keyed>
+        {(key) => (
+          <div class="fedit" style={{ top: `${sum(0, editIndex())}px` }}>
+            {renderRow(key)}
+          </div>
+        )}
+      </Show>
       <div style={{ height: `${sum(range()[1], heights().length)}px` }} />
     </div>
   );

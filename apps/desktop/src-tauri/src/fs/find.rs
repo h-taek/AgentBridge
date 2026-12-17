@@ -108,8 +108,24 @@ pub fn find(
     let by_path = query.contains('/');
     // 가장 나쁜 것이 맨 위인 더미. limit개를 넘으면 맨 위를 버린다.
     let mut best: BinaryHeap<Hit> = BinaryHeap::new();
-    for root in roots {
+    // 같은 실제 파일은 한 번만 낸다: 실제 경로가 같은 뿌리는 앞의 것만 걷고, 뿌리 안에 다른 뿌리가 있으면 그 폴더는 안쪽
+    // 뿌리에서만 걷는다(가장 안쪽 뿌리 기준 경로로 나온다).
+    let mut reals: Vec<&Path> = Vec::new();
+    let roots: Vec<&Root> = roots
+        .iter()
+        .filter(|r| {
+            let new = !reals.contains(&r.real.as_path());
+            reals.push(&r.real);
+            new
+        })
+        .collect();
+    for root in &roots {
         let base = root_name(&root.given);
+        let inner: Vec<PathBuf> = roots
+            .iter()
+            .filter(|o| o.real != root.real && o.real.starts_with(&root.real))
+            .map(|o| o.real.clone())
+            .collect();
         // Git 안이면 저장소 표시(.git)를 보며 위 폴더의 .gitignore를 저장소 맨 위까지만 따른다(ignore 크레이트는
         // `require_git`이 꺼져 있으면 저장소 표시를 보지 않아 경계 없이 끝까지 올라간다). Git 밖이면 위 폴더는 보지 않고
         // 뿌리 안의 .gitignore만 따른다.
@@ -119,7 +135,9 @@ pub fn find(
             .follow_links(false)
             .require_git(in_git)
             .parents(in_git)
-            .filter_entry(|e| !is_excluded_name(e.file_name()))
+            .filter_entry(move |e| {
+                !is_excluded_name(e.file_name()) && !inner.iter().any(|i| i == e.path())
+            })
             .build();
         for (i, entry) in walk.flatten().enumerate() {
             if i % CANCEL_EVERY == 0 && cancelled() {

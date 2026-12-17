@@ -8,7 +8,7 @@ import { readWorkspaces, writeWorkspaces } from '../../app_store/api';
 import { t } from '../../i18n';
 import { toast } from '../../overlays';
 import { state } from '../../state/store';
-import { fsPreviewRoot, fsWatchSet, isGenerationError, queueRegistration, resetGeneration } from './api';
+import { fsPreviewRoot, fsWatchSet, generationChanged, isGenerationError, queueRegistration, resetGeneration } from './api';
 
 const [extra, setExtra] = createStore<Record<string, string[]>>({});
 
@@ -96,7 +96,7 @@ export function removeRoot(workspacePath: string, root: string): Promise<void> {
 /**
  * 앱이 뜰 때 한 번: 구성을 읽고, 열린 워크스페이스의 뿌리와 미리 보기 뿌리를 바뀔 때마다 백엔드에 알린다. 알리기가 지난 문서
  * 세대로 거절되면(문서가 세대를 받은 뒤 페이지 로드 훅이 세대를 올림 — 훅은 앞서 알린 것도 지운다) 세대를 다시 받아 알린 것을
- * 모두 다시 보낸다.
+ * 모두 다시 보낸다. 거절이 오지 않아도(그 뒤 알릴 일이 없음) 페이지 로드가 끝나면 세대를 확인해 바뀌었으면 다시 보낸다.
  */
 export function startFileRoots(): () => void {
   const loaded = load();
@@ -122,6 +122,13 @@ export function startFileRoots(): () => void {
       loaded.then(job).catch((e: unknown) => {
         if (isGenerationError(e)) resync();
       });
+
+    const verify = () =>
+      void queueRegistration(async () => {
+        if (await generationChanged().catch(() => false)) resync();
+      });
+    window.addEventListener('load', verify, { once: true });
+    if (document.readyState === 'complete') verify();
 
     createEffect(() => {
       const want = new Map(state.workspaces.map((w) => [w.path, rootsOf(w.path)] as const));

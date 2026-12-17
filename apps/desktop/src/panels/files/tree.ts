@@ -131,14 +131,15 @@ const nameOf = (path: string) => path.slice(path.lastIndexOf('/') + 1);
 /**
  * 감시 알림에서 다시 읽을 폴더, 지워진 항목, 다시 훑을 폴더. 목록이 바뀐 변경만 부모를 다시 읽는다: 내용만 바뀐 것(`modify`),
  * 이미 목록에 같은 종류로 있는 이름의 `create`(바꿔 넣는 저장), 목록에 없는 이름의 `remove`(임시 파일)는 다시 읽지 않는다.
- * 같은 이름이 다른 종류(파일↔폴더)로 들어온 `create`는 다시 읽는다.
+ * 같은 이름이 다른 종류(파일↔폴더)로 들어온 `create`는 다시 읽고, 그 아래 읽어 둔 목록·펼침은 버린다(`replaced`).
  */
 export function affected(
   data: TreeData,
   msg: FsChanges,
-): { reload: Set<string>; removed: string[]; rescan: string[] } {
+): { reload: Set<string>; removed: string[]; replaced: string[]; rescan: string[] } {
   const reload = new Set<string>();
   const removed: string[] = [];
+  const replaced: string[] = [];
   const rescan: string[] = [];
   for (const c of msg.changes) {
     if (c.kind === 'rescan') {
@@ -152,11 +153,14 @@ export function affected(
     if (c.kind === 'remove') {
       removed.push(c.path);
       if (entry) reload.add(parent);
-    } else if (list && (!entry || (c.isDir !== undefined && c.isDir !== entry.isDir))) {
+    } else if (list && !entry) {
       reload.add(parent);
+    } else if (entry && c.isDir !== undefined && c.isDir !== entry.isDir) {
+      reload.add(parent);
+      replaced.push(c.path);
     }
   }
-  return { reload, removed, rescan };
+  return { reload, removed, replaced, rescan };
 }
 
 /**

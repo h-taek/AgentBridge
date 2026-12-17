@@ -74,37 +74,73 @@ fn roots_holding(roots: &[PathBuf], path: &Path) -> Vec<PathBuf> {
     }
 }
 
-/// 감시 콜백에서 큐로 넣는 쪽. 큐에 쌓인 경로 변경이 상한에 닿으면 더 넣지 않고 뿌리마다 다시 읽기 하나만 넣는다.
+/// 고정 대상: 워크스페이스 뿌리와 설정 파일의 실제 경로.
+#[derive(Clone, Default)]
+struct Fixed {
+    roots: Vec<PathBuf>,
+    settings: Option<PathBuf>,
+}
+
+/// 감시 콜백(과 감시 복구)에서 큐로 넣는 쪽. 넣는 것은 무엇이든(경로 변경·다시 읽기·뿌리 밖 경로) 상한까지만 넣고, 넘치면
+/// 그 경로와 겹치는 고정 대상(뿌리·설정 파일)마다 다시 읽기 하나만 넣는다. 어느 고정 대상과도 겹치지 않는 경로는 버린다.
 pub(super) struct Intake {
     tx: Sender<Raw>,
-    /// 워크스페이스 뿌리의 실제 경로(빼는 이름을 거르고 넘친 변경을 뿌리로 옮길 때 본다). 감시를 거는 동안 잡지 않는 따로 된
-    /// 자물쇠다 — 콜백이 감시 상태를 기다리면 감시를 다시 거는 쪽과 서로 막힐 수 있다.
-    roots: Mutex<Vec<PathBuf>>,
+    /// 감시를 거는 동안 잡지 않는 따로 된 자물쇠다 — 콜백이 감시 상태를 기다리면 감시를 다시 거는 쪽과 서로 막힐 수 있다.
+    fixed: Mutex<Fixed>,
     limit: usize,
-    /// 큐에 있는 경로 변경 수.
+    /// 큐에 있는 것 수.
     pending: AtomicUsize,
-    /// 이번 묶음에서 넘쳐 다시 읽기를 넣은 뿌리.
+    /// 이번 묶음에서 넘쳐 다시 읽기를 넣은 고정 대상.
     flooded: Mutex<HashSet<PathBuf>>,
 }
 
 impl Intake {
-    pub(super) fn new(tx: Sender<Raw>, roots: Vec<PathBuf>, limit: usize) -> Self {
+    pub(super) fn new(
+        tx: Sender<Raw>,
+        roots: Vec<PathBuf>,
+        settings: Option<PathBuf>,
+        limit: usize,
+    ) -> Self {
         Self {
             tx,
-            roots: Mutex::new(roots),
+            fixed: Mutex::new(Fixed { roots, settings }),
             limit,
             pending: AtomicUsize::new(0),
             flooded: Mutex::default(),
         }
     }
 
-    fn set_roots(&self, roots: Vec<PathBuf>) {
-        *lock(&self.roots) = roots;
+    fn set_fixed(&self, fixed: Fixed) {
+        *lock(&self.fixed) = fixed;
     }
 
-    /// 다시 읽기를 넣는다(상한과 상관없이 — 뿌리 수만큼만 생긴다).
+    /// 하나 넣는다. 상한에 닿았으면 겹치는 고정 대상마다 다시 읽기 하나로 바꾼다(묶음마다 한 번).
+    fn push(&self, raw: Raw) {
+        if self.pending.load(Ordering::SeqCst) < self.limit {
+            self.pending.fetch_add(1, Ordering::SeqCst);
+            let _ = self.tx.send(raw);
+            return;
+        }
+        let fixed = lock(&self.fixed).clone();
+        let all = fixed.roots.iter().chain(fixed.settings.iter());
+        let hit: Vec<PathBuf> = match &raw.path {
+            None => all.cloned().collect(),
+            Some(p) => all
+                .filter(|t| p.starts_with(t) || t.starts_with(p))
+                .cloned()
+                .collect(),
+        };
+        for t in hit {
+            if lock(&self.flooded).insert(t.clone()) {
+                self.pending.fetch_add(1, Ordering::SeqCst);
+                let _ = self.tx.send(Raw::rescan(Some(t)));
+            }
+        }
+    }
+
+    /// 다시 읽기를 넣는다.
     fn rescan(&self, path: Option<PathBuf>) {
-        let _ = self.tx.send(Raw::rescan(path));
+        self.push(Raw::rescan(path));
     }
 
     pub(super) fn send(&self, event: notify::Event) {
@@ -117,21 +153,12 @@ impl Intake {
             EventKind::Create(_) | EventKind::Modify(ModifyKind::Name(_)) => true,
             _ => false,
         };
-        let roots = lock(&self.roots).clone();
+        let roots = lock(&self.fixed).roots.clone();
         for path in event.paths {
             if excluded(&roots, &path) {
                 continue;
             }
-            if self.pending.load(Ordering::SeqCst) >= self.limit {
-                for root in roots_holding(&roots, &path) {
-                    if lock(&self.flooded).insert(root.clone()) {
-                        self.rescan(Some(root));
-                    }
-                }
-                continue;
-            }
-            self.pending.fetch_add(1, Ordering::SeqCst);
-            let _ = self.tx.send(Raw {
+            self.push(Raw {
                 path: Some(path),
                 created,
                 rescan: false,
@@ -140,10 +167,8 @@ impl Intake {
     }
 
     /// 흐름 쪽이 큐에서 하나 꺼냈다.
-    fn took(&self, raw: &Raw) {
-        if !raw.rescan {
-            self.pending.fetch_sub(1, Ordering::SeqCst);
-        }
+    fn took(&self) {
+        self.pending.fetch_sub(1, Ordering::SeqCst);
     }
 
     /// 묶음을 냈다. 넘침 표시를 지운다(다음에 또 넘치면 다시 알린다).
@@ -177,7 +202,7 @@ impl Watch {
         let shared = Arc::new(Shared {
             state: Mutex::default(),
             sinks: Mutex::default(),
-            intake: Arc::new(Intake::new(tx, Vec::new(), limit)),
+            intake: Arc::new(Intake::new(tx, Vec::new(), None, limit)),
             limit,
         });
         let weak = Arc::downgrade(&shared);
@@ -199,13 +224,17 @@ impl Watch {
 
     /// 감시할 것을 통째로 바꾼다.
     pub fn set_targets(&self, targets: Vec<Target>) {
-        self.0.intake.set_roots(
-            targets
+        self.0.intake.set_fixed(Fixed {
+            roots: targets
                 .iter()
                 .filter(|t| t.workspace.is_some())
                 .map(|t| t.root.real.clone())
                 .collect(),
-        );
+            settings: targets
+                .iter()
+                .find(|t| t.workspace.is_none())
+                .map(|t| t.root.real.clone()),
+        });
         let mut st = lock(&self.0.state);
         st.targets = targets;
         apply(&self.0, &mut st);
@@ -413,14 +442,14 @@ fn flush_loop(rx: Receiver<Raw>, shared: Weak<Shared>) {
         let intake = Arc::clone(&strong.intake);
         let mut batch = Batch::new(&targets, strong.limit);
         drop(strong);
-        intake.took(&first);
+        intake.took();
         batch.push(first);
         let until = Instant::now() + BATCH;
         loop {
             let left = until.saturating_duration_since(Instant::now());
             match rx.recv_timeout(left) {
                 Ok(raw) => {
-                    intake.took(&raw);
+                    intake.took();
                     batch.push(raw);
                 }
                 Err(RecvTimeoutError::Timeout) => break,

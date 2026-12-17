@@ -107,6 +107,28 @@ describe('file tree state', () => {
     slow.delete('/c/a');
   });
 
+  // 잡는 결함: 감시가 넘쳐 '다시 읽어라'로 접힌 폴더의 목록을 버렸는데, 그 전에 나간 그 폴더의 목록 읽기가 늦게 도착해 옛
+  // 목록을 다시 채운다(펼칠 때 새로 읽지 않는다).
+  it('drops a listing in flight for a folder a rescan dropped', async () => {
+    disk.set('/e', [dir('/e/a')]);
+    disk.set('/e/a', [file('/e/a/old.ts')]);
+    store.openWorkspace('/e');
+    const tree = treeFor('/e');
+    await tree.load('/e');
+    await tree.expand('/e/a');
+    tree.collapse(['/e/a']);
+    let release!: () => void;
+    slow.set('/e/a', new Promise<void>((r) => (release = r)));
+    const stale = tree.load('/e/a', true);
+    for (const l of [...listeners]) l({ workspacePath: '/e', changes: [{ path: '/e', kind: 'rescan' }] });
+    await settle();
+    release();
+    await stale;
+    await settle();
+    expect(tree.data.children['/e/a']).toBeUndefined();
+    slow.delete('/e/a');
+  });
+
   // 잡는 결함: 활성 편집기를 빠르게 바꾸면 먼저 시작해 늦게 끝난 따라가기가 나중 파일의 선택을 덮는다.
   it('lets the latest reveal win the selection', async () => {
     disk.set('/v', [dir('/v/a'), dir('/v/b')]);

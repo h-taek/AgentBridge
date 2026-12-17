@@ -1,8 +1,15 @@
 /* 오른쪽 파일 트리(목업 01 .right .rsec · .fr · .rfoot). */
 .ftree {
+  position: relative;
   min-height: 100%;
   padding-bottom: 6px;
   outline: none;
+}
+/* 이름 칸이 있는 줄: 그릴 범위와 상관없이 제자리에 떠 있다(Panel.tsx). */
+.ftree .fedit {
+  position: absolute;
+  left: 0;
+  right: 0;
 }
 .ftree .rsec {
   display: flex;

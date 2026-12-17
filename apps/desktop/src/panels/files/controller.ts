@@ -155,6 +155,13 @@ function create(key: string, isPreview: boolean): Owned {
 
   const refresh = (dirs: readonly string[] = roots()) => {
     const { reload, drop } = rescanPlan(data, dirs);
+    // 접힌 폴더는 목록을 버리고, 이미 나간 그 폴더의 목록 읽기도 무효로 한다(늦게 와서 옛 목록을 다시 채우지 않게).
+    for (const dir of latest.keys()) {
+      if (!data.expanded[dir] && dirs.some((d) => isUnder(dir, d))) {
+        latest.set(dir, ++asked);
+        loading.delete(dir);
+      }
+    }
     if (drop.length) {
       setData(
         produce((d) => {
@@ -201,7 +208,8 @@ function create(key: string, isPreview: boolean): Owned {
       if (mine === revealSeq) select(path, isDir);
     },
     onChanges(msg) {
-      const { reload, removed, rescan } = affected(data, msg);
+      const { reload, removed, replaced, rescan } = affected(data, msg);
+      if (replaced.length) setData(produce((d) => forget(d, replaced)));
       if (removed.length) {
         setData(produce((d) => forget(d, removed)));
         const sel = selected();
