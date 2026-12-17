@@ -37,10 +37,13 @@ export function addToken(list: readonly string[], raw: string): string[] {
   return t === '' ? [...list] : [...list, t];
 }
 
-/** 실행 인자 한 칩을 뺀다. 같은 인자가 여럿이면 앞의 하나만 뺀다. */
-export function removeToken(list: readonly string[], token: string): string[] {
-  const i = list.indexOf(token);
-  return i < 0 ? [...list] : [...list.slice(0, i), ...list.slice(i + 1)];
+/**
+ * 클릭한 칩의 자리(index)에서 뺀다. 그 자리의 값이 화면에 그려진 값(expected)과 다르면 앞 편집이 자리를 바꾼 것이므로
+ * 아무것도 빼지 않는다(같은 값이 다른 자리에 있다고 엉뚱한 칩을 지우지 않는다).
+ */
+export function removeAt(list: readonly string[], index: number, expected: string): string[] {
+  if (list[index] !== expected) return [...list];
+  return [...list.slice(0, index), ...list.slice(index + 1)];
 }
 
 /** 키 없는 오류는 파일 전체가 깨졌다는 뜻이다(명세 7절 •2). 키가 있는 오류는 그 키만 틀린 것이다. */

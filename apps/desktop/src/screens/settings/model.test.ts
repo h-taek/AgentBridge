@@ -1,6 +1,6 @@
 // 설정 화면의 순수 규칙(입력 범위, 순서 바꾸기, 인자 더하기, 목록 거르기, 깨진 파일 판정).
 import { describe, expect, it } from 'vitest';
-import { addToken, isWholeFileBroken, matchPages, moveItem, parseRange, removeToken, shellOptions } from './model';
+import { addToken, isWholeFileBroken, matchPages, moveItem, parseRange, removeAt, shellOptions } from './model';
 
 describe('parseRange', () => {
   // 잡는 결함: 범위 경계를 한쪽으로 밀거나(7·33을 받음) 소수·빈 칸을 저장한다(8.5, 공백만 있는 입력).
@@ -43,11 +43,16 @@ describe('addToken', () => {
   });
 });
 
-describe('removeToken', () => {
-  // 잡는 결함: 같은 인자가 두 번 있을 때 빼기 한 번에 둘 다 사라지거나, 빼려는 인자가 없는데 다른 인자가 빠진다.
-  it('removes one occurrence and keeps the rest in order', () => {
-    expect(removeToken(['--a', '--b', '--a'], '--a')).toEqual(['--b', '--a']);
-    expect(removeToken(['--a', '--b'], '--c')).toEqual(['--a', '--b']);
+describe('removeAt', () => {
+  // 잡는 결함: 같은 인자가 여럿일 때 클릭한 칩이 아니라 앞의 같은 값이 지워져 인자의 의미가 바뀐다(codex의 -c a -c b).
+  it('removes the chip at the given position, not the first equal value', () => {
+    expect(removeAt(['-c', 'a', '-c', 'b'], 2, '-c')).toEqual(['-c', 'a', 'b']);
+    expect(removeAt(['-c', 'a', '-c', 'b'], 0, '-c')).toEqual(['a', '-c', 'b']);
+  });
+
+  // 잡는 결함: 앞 편집이 배열을 바꾼 뒤 옛 위치로 뺐을 때 다른 값이 지워진다. 위치의 값이 다르면 그 빼기는 버려야 한다.
+  it('leaves the list unchanged when the value at that position is no longer the expected one', () => {
+    expect(removeAt(['a', '-c', 'b'], 2, '-c')).toEqual(['a', '-c', 'b']);
   });
 });
 

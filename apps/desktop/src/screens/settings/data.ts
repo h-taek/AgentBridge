@@ -20,6 +20,8 @@ export const [app, setApp] = createSignal<AppSettings>(DEFAULT_APP_SETTINGS);
 export const [coreValues, setCoreValues] = createSignal<SettingsValues | null>(null);
 export const [coreErrors, setCoreErrors] = createSignal<SettingsError[]>([]);
 export const [coreFailure, setCoreFailure] = createSignal<string | null>(null);
+/** 이번 화면 열기에서 core 설정을 끝까지 읽었는가. 열 때 비우고, 읽기가 성공해야 참이 된다. */
+export const [coreReady, setCoreReady] = createSignal(false);
 export const [install, setInstall] = createSignal<InstallStatusResult | null>(null);
 export const [harnessInfo, setHarnessInfo] = createSignal<HarnessInstallInfo[]>([]);
 export const [models, setModels] = createSignal<{ harnesses: HarnessModels[]; scoresError?: string } | null>(null);
@@ -57,8 +59,10 @@ export async function loadCore(): Promise<void> {
     setCoreValues(r.values);
     setCoreErrors(r.errors);
     setCoreFailure(null);
+    setCoreReady(true);
   } catch (e) {
     setCoreFailure(messageOf(e));
+    setCoreReady(false);
   }
 }
 
@@ -84,8 +88,11 @@ export function editLaunchArgs(harness: Harness, change: (current: string[]) => 
   const run = argQueue.then(async () => {
     const values = coreValues();
     const current = values?.[key];
-    if (!values || coreFailure() || !Array.isArray(current)) throw new Error('core 설정을 아직 읽지 못했다');
-    await saveCore({ [key]: change(current) } as SettingsPatch);
+    if (!coreReady() || !values || coreFailure() || !Array.isArray(current)) throw new Error('core 설정을 아직 읽지 못했다');
+    const next = change(current);
+    // 바뀐 게 없으면 쓰지 않는다(버린 빼기 등).
+    if (next.length === current.length && next.every((x, i) => x === current[i])) return;
+    await saveCore({ [key]: next } as SettingsPatch);
   });
   argQueue = run.catch(() => undefined);
   return run;
@@ -120,6 +127,11 @@ export async function loadUsage(): Promise<void> {
 
 /** 화면이 떠 있는 동안 core 이벤트와 연결 복구에 맞춰 자료를 다시 읽는다. 돌려받은 함수로 끈다. */
 export function startSettingsData(): () => void {
+  // 화면을 열 때마다 앞 화면의 core 값을 비우고, 다시 읽어 성공해야 편집을 연다.
+  setCoreReady(false);
+  setCoreValues(null);
+  setCoreErrors([]);
+  setCoreFailure(null);
   const reload = () => {
     void loadApp();
     void loadCore();

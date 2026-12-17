@@ -4,22 +4,23 @@ import { For, Show } from 'solid-js';
 import type { Harness } from '@agentbridge/ui/protocol';
 import { t } from '../../../i18n';
 import { toast } from '../../../overlays';
-import { addToken, HARNESSES, HARNESS_NAME, isWholeFileBroken, removeToken, skillSummary } from '../model';
+import { addToken, HARNESSES, HARNESS_NAME, isWholeFileBroken, removeAt, skillSummary } from '../model';
 import { Row, Section } from '../parts';
-import { coreFailure, coreErrors, coreValues, editLaunchArgs, harnessInfo, install, messageOf, repairHook } from '../data';
+import { coreErrors, coreFailure, coreReady, coreValues, editLaunchArgs, harnessInfo, install, messageOf, repairHook } from '../data';
 
 /** 실행 인자 칩 입력. core 설정을 읽은 뒤에만 열리고, 깨진 파일이나 읽기 실패면 닫힌다. 편집은 줄 세워 저장한다. */
 function ArgInput(props: { harness: Harness; disabled: boolean }) {
   const key = () => `launchArgs.${props.harness}` as const;
   const known = () => Array.isArray(coreValues()?.[key()]);
-  const readable = () => known() && !coreFailure();
+  // 읽기가 끝나고 실패가 없고 이 하니스의 값이 있을 때만 연다. 앞 화면의 값으로 열지 않는다.
+  const readable = () => coreReady() && known() && !coreFailure();
   const args = () => (readable() ? ((coreValues()![key()] as string[]) ?? []) : []);
   const fail = (e: unknown) => void toast({ kind: 'error', message: t('settings.save.failed', { error: messageOf(e) }) });
   const off = () => props.disabled || !readable();
   return (
     <div class="argin" classList={{ off: off() }} data-probe={`settings.args.${props.harness}`}>
       <For each={args()}>
-        {(a) => (
+        {(a, i) => (
           <span class="tok">
             {a}
             <button
@@ -27,7 +28,11 @@ function ArgInput(props: { harness: Harness; disabled: boolean }) {
               class="tx"
               title={t('settings.launchArgs.remove')}
               disabled={off()}
-              onClick={() => void editLaunchArgs(props.harness, (cur) => removeToken(cur, a)).catch(fail)}
+              onClick={() => {
+                // 위치는 누른 순간의 값이다. 대기열에서 실행될 때는 앞 편집으로 칩이 옮겨졌을 수 있다.
+                const at = i();
+                void editLaunchArgs(props.harness, (cur) => removeAt(cur, at, a)).catch(fail);
+              }}
             >
               ×
             </button>

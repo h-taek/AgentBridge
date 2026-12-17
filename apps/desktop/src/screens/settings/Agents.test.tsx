@@ -1,9 +1,27 @@
-// 에이전트 페이지의 실행 인자 입력: core 설정을 읽기 전이나 읽기가 실패했을 때는 열려 있으면 안 된다.
-import { afterEach, describe, expect, it, vi } from 'vitest';
+// 에이전트 페이지의 실행 인자 편집. core는 가짜지만 설정 파일처럼 쓰기·다시 읽기를 흉내 낸다.
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { render } from 'solid-js/web';
 
+const h = vi.hoisted(() => ({
+  core: {} as Record<string, unknown>,
+  sets: [] as unknown[],
+  hold: null as null | Promise<void>,
+}));
+
 vi.mock('../../core/client', () => ({
-  request: vi.fn(async () => null),
+  request: async (method: string, params?: { patch?: Record<string, unknown> }) => {
+    if (method === 'settings.get') {
+      if (h.hold) await h.hold;
+      return { values: structuredClone(h.core), errors: [] };
+    }
+    if (method === 'settings.set') {
+      h.sets.push(params!.patch);
+      await new Promise((r) => setTimeout(r, 2));
+      Object.assign(h.core, params!.patch);
+      return null;
+    }
+    return null;
+  },
   on: () => () => {},
   onReady: () => () => {},
 }));
@@ -13,10 +31,10 @@ vi.mock('../../app_store/api', () => ({
   writeAppSettings: async () => {},
 }));
 
-import { setCoreFailure, setCoreValues } from './data';
+import { loadCore, startSettingsData } from './data';
 import { Agents } from './pages/Agents';
 
-const values = {
+const base = {
   'refine.policy': 'active',
   'refine.priorityOrder': ['agy', 'codex', 'claude'],
   'refine.fixedCli': 'agy',
@@ -27,31 +45,60 @@ const values = {
   'launchArgs.agy': [],
 };
 
-const argInput = () => document.querySelector<HTMLInputElement>('[data-probe="settings.args.claude"] input')!;
+const flush = () => new Promise((r) => setTimeout(r, 30));
+const block = (h: string) => document.querySelector(`[data-probe="settings.args.${h}"]`)!;
+const argInput = () => block('claude').querySelector<HTMLInputElement>('input')!;
 let dispose: (() => void) | undefined;
 afterEach(() => {
   dispose?.();
   dispose = undefined;
+  h.hold = null;
 });
 
-describe('launch argument input', () => {
-  // 잡는 결함: core 설정을 아직 못 읽었거나 읽기가 실패했는데 입력이 열려, 없는 값을 빈 배열로 보고 기존 인자를 덮어쓴다.
-  it('stays closed until the core settings have been read', () => {
-    setCoreFailure(null);
-    setCoreValues(null);
+describe('launch argument chips', () => {
+  beforeEach(async () => {
+    h.core = { ...base, 'launchArgs.codex': ['-c', 'a', '-c', 'b'] };
+    h.sets = [];
+    await loadCore();
     dispose = render(() => <Agents />, document.body);
-    expect(argInput().disabled).toBe(true);
-    dispose();
-
-    setCoreFailure('no response');
-    dispose = render(() => <Agents />, document.body);
-    expect(argInput().disabled).toBe(true);
   });
 
-  it('opens once the core settings have been read', () => {
-    setCoreFailure(null);
-    setCoreValues(values as never);
+  // 잡는 결함: 같은 인자가 여럿일 때 뒤의 칩을 빼도 앞의 같은 값이 지워져 인자의 순서·짝이 바뀐다.
+  it('removes the chip that was clicked, even when an equal argument sits before it', async () => {
+    block('codex').querySelectorAll<HTMLButtonElement>('.tx')[2].click();
+    await flush();
+
+    expect(h.core['launchArgs.codex']).toEqual(['-c', 'a', 'b']);
+  });
+
+  // 잡는 결함: 앞 편집으로 자리가 바뀐 뒤에 옛 위치로 뺀 칩이, 그 자리에 있는 다른 인자를 지운다.
+  it('drops a removal whose chip has moved since the screen was drawn', async () => {
+    const chips = block('codex').querySelectorAll<HTMLButtonElement>('.tx');
+    chips[0].click();
+    chips[2].click();
+    await flush();
+
+    expect(h.core['launchArgs.codex']).toEqual(['a', '-c', 'b']);
+    expect(h.sets).toHaveLength(1);
+  });
+});
+
+describe('launch argument input on reopen', () => {
+  // 잡는 결함: 설정 화면을 다시 열면 앞 화면의 값이 남아 새 읽기가 끝나기 전에 입력이 열린다.
+  it('closes again when the screen opens, until the core settings are read again', async () => {
+    h.core = { ...base };
+    h.sets = [];
+    await loadCore();
+    let release!: () => void;
+    h.hold = new Promise<void>((r) => (release = r));
+    const stop = startSettingsData();
     dispose = render(() => <Agents />, document.body);
+    expect(argInput().disabled).toBe(true);
+
+    release();
+    await flush();
+
     expect(argInput().disabled).toBe(false);
+    stop();
   });
 });
