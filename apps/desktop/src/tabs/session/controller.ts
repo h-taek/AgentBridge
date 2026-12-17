@@ -215,7 +215,13 @@ export class SessionController {
 
   /** 사용자가 친 키를 xterm이 처리하기 전. 초점이 온 뒤 첫 키면 크기 주인이 된다(그 키의 입력보다 먼저 나간다). */
   keyFocus(): void {
-    if (!this.focusSent) this.queueFocus();
+    if (!this.focusSent) {
+      this.queueFocus();
+      return;
+    }
+    // 탭을 골라 이미 대기한 focus가 있으면 그 focus를 입력용으로 올린다(탭을 떠나도 거두지 않는다). 이미 나간 focus면 할 일이 없다.
+    const queued = this.outbox.find((o) => 'focus' in o);
+    if (queued && 'selection' in queued) delete queued.selection;
   }
 
   /** 터미널이 초점을 잃었다. */
