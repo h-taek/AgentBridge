@@ -1,0 +1,17 @@
+{
+  "prevChange": "Previous change",
+  "nextChange": "Next change",
+  "split": "Side by side",
+  "addNote": "Add note on this line",
+  "notePlaceholder": "Describe the change",
+  "sessionPick": "Session to send to",
+  "noSession": "No running sessions",
+  "cancel": "Cancel",
+  "send": "Send",
+  "sessionClosed": "The session is not running",
+  "prPending": "Changed files in a PR come with the GitHub feature",
+  "binary": "Binary file: contents are not shown",
+  "tooLarge": "File is too large to show",
+  "loadFailed": "Could not load the diff: {0}",
+  "noChange": "No changes"
+}

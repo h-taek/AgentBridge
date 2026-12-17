@@ -45,3 +45,5 @@ export function buildViewerPrompt(docPath: string, el: PickedElement, note: stri
   const header = lines.join('\n');
   return note ? `${header}\n${note}` : header;
 }
+
+export * from './diffNote.ts';
