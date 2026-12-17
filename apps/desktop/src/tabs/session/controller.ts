@@ -93,7 +93,7 @@ const sameSize = (a: Size | null, b: Size | null) => !!a && !!b && a.cols === b.
  * 입력 대기열 항목. 끌어 놓기는 받는 즉시 자리(input: null)를 잡고 경로를 받으면 채운다. focus는 그 키의 입력보다 먼저 나가고,
  * 크기는 보낼 때의 창 크기를 쓴다(기다리는 사이 바뀐 크기를 옛 크기로 덮지 않게).
  */
-type Out = { input: string | null } | { focus: true } | { reply: string };
+type Out = { input: string | null } | { focus: true; selection?: true } | { reply: string };
 
 export class SessionController {
   sessionId: string | null;
@@ -167,6 +167,12 @@ export class SessionController {
     this.fit = visible ? fit : this.fit;
     if (!visible) {
       this.cancelFit();
+      // 탭을 골라 생긴 focus가 붙는 중이라 아직 안 나갔으면 거둔다(떠난 뒤 이 화면이 PTY 크기 주인이 되지 않게). 누르거나 키를 쳐서
+      // 생긴 focus는 뒤 입력과 함께 붙잡혀 있어야 하므로 그대로 둔다.
+      if (this.outbox.some((o) => 'focus' in o && o.selection)) {
+        this.outbox = this.outbox.filter((o) => !('focus' in o && o.selection));
+        this.focusSent = false;
+      }
       return;
     }
     if (!this.attach || !fit || sameSize(fit, this.told)) {
@@ -204,7 +210,7 @@ export class SessionController {
    * 미확인이 풀린다. 자동 복원·백그라운드 붙기는 초점을 받지 않으므로 여기 오지 않는다.
    */
   selected(): void {
-    this.queueFocus();
+    this.queueFocus(true);
   }
 
   /** 사용자가 친 키를 xterm이 처리하기 전. 초점이 온 뒤 첫 키면 크기 주인이 된다(그 키의 입력보다 먼저 나간다). */
@@ -218,10 +224,13 @@ export class SessionController {
   }
 
   /** 붙는 중이어도 대기열에 넣는다 — 붙은 뒤 첫 입력보다 먼저 나간다. */
-  private queueFocus(): void {
+  private queueFocus(selection = false): void {
     if (!this.visible || this.disposed) return;
     this.focusSent = true;
-    if (!this.outbox.some((o) => 'focus' in o)) this.outbox.push({ focus: true });
+    const queued = this.outbox.find((o) => 'focus' in o);
+    if (!queued) this.outbox.push(selection ? { focus: true, selection: true } : { focus: true });
+    // 누르거나 키를 친 focus가 겹치면 그 focus는 탭을 떠나도 거두지 않는다.
+    else if (!selection && 'selection' in queued) delete queued.selection;
     this.pump();
   }
 

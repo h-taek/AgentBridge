@@ -11,6 +11,8 @@ const app = vi.hoisted(() => ({
   fonts: [] as number[],
 }));
 const calls: string[] = [];
+/** 참이 아니면 앱 설정 읽기를 이 약속이 풀릴 때까지 붙잡는다(초기화 중 상태를 만든다). */
+const gate = { p: null as Promise<void> | null };
 let failCreate = false;
 
 vi.mock('../../core/client', () => ({
@@ -48,7 +50,10 @@ vi.mock('../../core/client', () => ({
 }));
 vi.mock('../../overlays', () => ({ toast: async () => null, confirm: async () => null }));
 vi.mock('../../app_store/api', () => ({
-  readAppSettings: async () => ({ terminal: { shell: null, fontSize: 13 } }),
+  readAppSettings: async () => {
+    if (gate.p) await gate.p;
+    return { terminal: { shell: null, fontSize: 13 } };
+  },
   onAppSettings: (fn: (s: { terminal: { fontSize: number } }) => void) => {
     app.listeners.push(fn);
     return () => {
@@ -100,7 +105,7 @@ function mountFocusable(sessionId: string, initially: { visible: boolean; focuse
   const [visible, setVisible] = createSignal(initially.visible);
   const [focused, setFocused] = createSignal(initially.focused);
   const dispose = render(() => <SessionBody tab={tab} visible={visible()} focused={focused()} kind="session" />, el);
-  return { dispose, show: () => (setVisible(true), setFocused(true)) };
+  return { dispose, show: () => (setVisible(true), setFocused(true)), hide: () => (setVisible(false), setFocused(false)) };
 }
 
 function mount(sessionId: string) {
@@ -146,6 +151,40 @@ describe('세션 탭이 붙는 때', () => {
     await settle();
     expect(calls.filter((c) => c.startsWith('focus'))).toEqual(['focus 100']);
     picked.dispose();
+  });
+
+  // 잡는 결함: 설정 읽기·xterm 로딩이 끝나기 전에 사용자가 탭을 고르면 컨트롤러가 없어 그 선택이 사라져 session.focus가 안 나간다.
+  // 초기화가 끝날 때까지 선택을 보류했다가 한 번 보내고, 그 사이 탭을 떠났으면 보내지 않는다.
+  it('초기화가 끝나기 전에 고른 탭의 선택은 초기화 뒤 한 번 보내고, 그 전에 떠났으면 버린다', async () => {
+    store.openWorkspace('/ws/a');
+    calls.length = 0;
+    let open!: () => void;
+    gate.p = new Promise<void>((r) => (open = r));
+    const kept = mountFocusable('f3', { visible: false, focused: false });
+    await settle();
+    kept.show();
+    await settle();
+    expect(calls.filter((c) => c.startsWith('focus'))).toEqual([]);
+    open();
+    gate.p = null;
+    await settle();
+    expect(calls.filter((c) => c.startsWith('focus'))).toEqual(['focus 100']);
+    kept.dispose();
+
+    calls.length = 0;
+    let open2!: () => void;
+    gate.p = new Promise<void>((r) => (open2 = r));
+    const left = mountFocusable('f4', { visible: false, focused: false });
+    await settle();
+    left.show();
+    await settle();
+    left.hide();
+    await settle();
+    open2();
+    gate.p = null;
+    await settle();
+    expect(calls.filter((c) => c.startsWith('focus'))).toEqual([]);
+    left.dispose();
   });
 
   // 잡는 결함: session.openTab으로 생긴 탭이 보일 때까지 붙지 않다가 닫히면, core가 이 화면을 '붙을 화면'으로 계속 쳐서

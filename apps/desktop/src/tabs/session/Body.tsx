@@ -58,6 +58,9 @@ export function SessionBody(props: {
     return path && id ? state.sessions[path]?.find((i) => i.sessionId === id) : undefined;
   };
 
+  /** 설정 읽기·xterm 로딩이 끝나기 전에 사용자가 이 탭을 골랐다. 초기화가 끝나면 한 번 보낸다. */
+  let selectPending = false;
+
   /** 보이는지와 지금 창 크기를 컨트롤러에 알리고, 처음 보이면 붙는다. */
   const relayout = () => {
     if (!view || !ctl) return;
@@ -187,6 +190,9 @@ export function SessionBody(props: {
       if (c.sessionId && attachNow.delete(c.sessionId)) c.start();
       relayout();
       if (props.focused) view.focus();
+      // 초기화 중에 고른 탭이 아직 보이고 초점이 있으면 그 선택을 이제 보낸다(그 사이 떠났으면 버린다).
+      if (selectPending && props.focused && props.visible) c.selected();
+      selectPending = false;
     })();
   });
 
@@ -204,11 +210,18 @@ export function SessionBody(props: {
     track(
       () => props.focused,
       (focused) => {
-        if (!focused) return;
-        view?.focus();
+        if (!focused) {
+          selectPending = false;
+          return;
+        }
+        if (!view || !ctl) {
+          selectPending = true;
+          return;
+        }
+        view.focus();
         // 사용자가 탭을 골랐다: 크기를 잰 뒤 session.focus를 보내 미확인을 풀고 이 화면이 PTY 크기 주인이 되게 한다.
         relayout();
-        ctl?.selected();
+        ctl.selected();
       },
       { defer: true },
     ),
