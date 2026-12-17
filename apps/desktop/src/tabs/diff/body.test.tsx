@@ -319,4 +319,36 @@ describe('diff 탭 몸체', () => {
     await settle();
     expect(m.invoke).not.toHaveBeenCalled();
   });
+
+  // 같은 종류·글의 줄이 여럿일 때 이웃 줄(문맥 2줄)이 달라졌으면 가까운 줄로 옮기지 않고 선택을 푼다.
+  const addRowWith = (host: HTMLElement, text: string, nth: number) =>
+    [...host.querySelectorAll('.dt-line.dt-add')].filter((r) => r.querySelector('.dt-code')?.textContent === text)[nth]!;
+
+  it('이웃 줄이 달라진 같은 글 줄에는 메모를 옮기지 않고 선택을 풀며 글을 남긴다', async () => {
+    m.invoke.mockResolvedValueOnce({ root: WS, old: 'z\n', new: 'a\n}\nb\n}\nc\n' });
+    const { host } = mount(WORKTREE);
+    await settle();
+    click(addRowWith(host, '}', 1).querySelectorAll('b')[1]);
+    await settle();
+    type(host.querySelector<HTMLTextAreaElement>('[data-probe="diff.note.textarea"]')!, '메모');
+    m.invoke.mockResolvedValueOnce({ root: WS, old: 'z\n', new: 'a\n}\nq\n}\nc\n' });
+    emit({ workspacePath: WS, changes: [{ path: `${WS}/a.ts`, kind: 'modify' }] });
+    await settle();
+    expect(host.querySelector('[data-probe="diff.note"]')).toBeNull();
+    expect(host.querySelector('[data-probe="diff.lost"]')?.textContent).toContain('메모');
+  });
+
+  it('이웃 줄까지 같은 줄이 둘이면 어느 쪽인지 정하지 않고 선택을 푼다', async () => {
+    m.invoke.mockResolvedValueOnce({ root: WS, old: 'z\n', new: 'a\n}\nb\n}\nc\n' });
+    const { host } = mount(WORKTREE);
+    await settle();
+    click(addRowWith(host, '}', 1).querySelectorAll('b')[1]);
+    await settle();
+    type(host.querySelector<HTMLTextAreaElement>('[data-probe="diff.note.textarea"]')!, '메모');
+    m.invoke.mockResolvedValueOnce({ root: WS, old: 'z\n', new: 'a\n}\nb\n}\nc\n}\nb\n}\nc\n' });
+    emit({ workspacePath: WS, changes: [{ path: `${WS}/a.ts`, kind: 'modify' }] });
+    await settle();
+    expect(host.querySelector('[data-probe="diff.note"]')).toBeNull();
+    expect(host.querySelector('[data-probe="diff.lost"]')?.textContent).toContain('메모');
+  });
 });

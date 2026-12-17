@@ -31,16 +31,17 @@ type Load =
   | { kind: 'binary' }
   | { kind: 'large' }
   | { kind: 'error'; message: string }
-  | { kind: 'ready'; hunks: Hunk[] };
+  | { kind: 'ready'; hunks: Hunk[]; ops: DiffLine[] };
 
 /**
- * 줄을 다시 찾는 표식. 종류와 글로 찾고, 번호(고른 쪽 번호)는 같은 글이 여럿일 때 가까운 쪽을 고르는 데만 쓴다.
- * 앞에 줄이 끼어들면 번호는 바뀌어도 줄은 같은 것이다.
+ * 줄을 다시 찾는 표식. 종류·글과 함께, 고른 쪽 파일에서 바로 앞 두 줄·바로 뒤 두 줄의 글을 든다.
+ * 같은 글이 여러 곳에 있어도(닫는 중괄호, 빈 줄) 이웃까지 같아야 같은 줄로 본다.
  */
 interface Mark {
   kind: LineKind;
   text: string;
-  no: number;
+  before: string[];
+  after: string[];
 }
 
 /**
@@ -57,30 +58,48 @@ interface Sel {
 }
 
 const hasNo = (line: DiffLine, side: 'old' | 'new') => (side === 'old' ? line.oldNo !== undefined : line.newNo !== undefined);
-const sideNo = (line: DiffLine, side: 'old' | 'new') => (side === 'old' ? line.oldNo : line.newNo);
-const markOf = (line: DiffLine, side: 'old' | 'new'): Mark => ({
-  kind: line.kind,
-  text: line.text,
-  no: sideNo(line, side) ?? line.newNo ?? line.oldNo ?? 0,
-});
 
-/** 표식과 같은 줄 가운데 번호가 가장 가까운 줄(같은 묶음으로 제한할 수 있다). 고른 쪽 번호가 필요하면 그 칸이 있어야 한다. */
-function locate(hks: Hunk[], mark: Mark, side: 'old' | 'new', needSide: boolean, inHunk?: number): { h: number; i: number } | null {
-  let best: { h: number; i: number } | null = null;
-  let bestGap = Infinity;
-  hks.forEach((hk, h) => {
-    if (inHunk !== undefined && h !== inHunk) return;
-    hk.lines.forEach((l, i) => {
-      if (l.kind !== mark.kind || l.text !== mark.text) return;
-      if (needSide && !hasNo(l, side)) return;
-      const gap = Math.abs(markOf(l, side).no - mark.no);
-      if (gap < bestGap) {
-        best = { h, i };
-        bestGap = gap;
-      }
-    });
-  });
-  return best;
+/** 고른 쪽 파일의 줄만(번호가 있는 줄), 파일 순서대로. */
+const sideSeq = (ops: DiffLine[], side: 'old' | 'new') => ops.filter((l) => hasNo(l, side));
+
+/** 줄의 표식. `line`은 `ops`의 줄이어야 하고 고른 쪽 번호가 있어야 한다. */
+function markOf(ops: DiffLine[], line: DiffLine, side: 'old' | 'new'): Mark {
+  const seq = sideSeq(ops, side);
+  const at = seq.indexOf(line);
+  return {
+    kind: line.kind,
+    text: line.text,
+    before: seq.slice(Math.max(0, at - 2), at).map((l) => l.text),
+    after: seq.slice(at + 1, at + 3).map((l) => l.text),
+  };
+}
+
+/** 현재 줄의 이웃이 표식의 이웃을 포함하는지(앞은 끝에 맞대고, 뒤는 처음에 맞댄다). 파일 끝 쪽은 표식이 짧을 수 있다. */
+function neighborsMatch(cur: Mark, m: Mark): boolean {
+  const beforeOk =
+    cur.before.length >= m.before.length && cur.before.slice(cur.before.length - m.before.length).every((t, i) => t === m.before[i]);
+  const afterOk = cur.after.length >= m.after.length && m.after.every((t, i) => cur.after[i] === t);
+  return beforeOk && afterOk;
+}
+
+/** 표식과 맞는 줄이 `ops`의 `[from, to)` 안에 정확히 하나면 그 자리, 없거나 여럿이면 null. */
+function locateUnique(ops: DiffLine[], m: Mark, side: 'old' | 'new', from = 0, to = ops.length): number | null {
+  const hits: number[] = [];
+  for (let k = from; k < to; k++) {
+    const l = ops[k];
+    if (l.kind !== m.kind || l.text !== m.text || !hasNo(l, side)) continue;
+    if (neighborsMatch(markOf(ops, l, side), m)) hits.push(k);
+  }
+  return hits.length === 1 ? hits[0] : null;
+}
+
+/** 전체 줄 자리를 묶음 안 (묶음 번호, 줄 번호)로. 묶음에 없으면 null(화면에 없는 줄은 고를 수 없다). */
+function viewOf(hks: Hunk[], k: number): { h: number; i: number } | null {
+  for (let h = 0; h < hks.length; h++) {
+    const i = k - hks[h].start;
+    if (i >= 0 && i < hks[h].lines.length) return { h, i };
+  }
+  return null;
 }
 
 export function DiffBody(props: { tab: Tab & { data: DiffSource }; visible: boolean; focused: boolean }) {
@@ -106,18 +125,27 @@ export function DiffBody(props: { tab: Tab & { data: DiffSource }; visible: bool
     const l = load();
     return l.kind === 'ready' ? l.hunks : [];
   };
+  const opsNow = () => {
+    const l = load();
+    return l.kind === 'ready' ? l.ops : [];
+  };
 
   // ─── 다시 읽기 ───
 
   /** 고른 줄을 새 묶음에서 찾는다. 찾으면 따라가고, 못 찾으면 선택을 풀고 글을 남기고 알린다. */
-  const followSelection = (next: Hunk[]) => {
+  const followSelection = (next: Hunk[], ops: DiffLine[]) => {
     const s = sel();
     if (!s) return;
-    const a = locate(next, s.a, s.side, true);
-    const b = a ? locate(next, s.b, s.side, false, a.h) : null;
-    if (a && b) {
-      setSel({ ...s, hunk: a.h, anchor: a.i, to: b.i });
-      return;
+    const a = locateUnique(ops, s.a, s.side);
+    const va = a === null ? null : viewOf(next, a);
+    if (va) {
+      const hunk = next[va.h];
+      const b = locateUnique(ops, s.b, s.side, hunk.start, hunk.start + hunk.lines.length);
+      const vb = b === null ? null : viewOf(next, b);
+      if (vb && vb.h === va.h) {
+        setSel({ ...s, hunk: va.h, anchor: va.i, to: vb.i });
+        return;
+      }
     }
     loseSelection();
   };
@@ -150,9 +178,10 @@ export function DiffBody(props: { tab: Tab & { data: DiffSource }; visible: bool
         setLoad({ kind: 'large' });
         loseSelection();
       } else {
-        const next = hunks(diffLines(r.old, r.new));
-        setLoad({ kind: 'ready', hunks: next });
-        followSelection(next);
+        const ops = diffLines(r.old, r.new);
+        const next = hunks(ops);
+        setLoad({ kind: 'ready', hunks: next, ops });
+        followSelection(next, ops);
       }
     } catch (e) {
       if (mine === seq) {
@@ -221,10 +250,11 @@ export function DiffBody(props: { tab: Tab & { data: DiffSource }; visible: bool
     if (!line || !hasNo(line, side)) return;
     const cur = sel();
     if (shift && cur && cur.hunk === h && cur.side === side) {
-      setSel({ ...cur, to: i, b: markOf(line, side) });
+      setSel({ ...cur, to: i, b: markOf(opsNow(), line, side) });
       return;
     }
-    setSel({ hunk: h, anchor: i, to: i, side, a: markOf(line, side), b: markOf(line, side) });
+    const mark = markOf(opsNow(), line, side);
+    setSel({ hunk: h, anchor: i, to: i, side, a: mark, b: mark });
     // 남겨 둔 글이 있으면 새 칸으로 옮기고, 없으면 빈 칸으로 연다.
     setNote(lost() ?? '');
     setLost(null);

@@ -19,6 +19,8 @@ export interface DiffLine {
 export interface Hunk {
   header: string;
   lines: DiffLine[];
+  /** 이 묶음 첫 줄의 자리(전체 줄 목록 안 번호). */
+  start: number;
 }
 
 export const NO_EOL = '\\ No newline at end of file';
@@ -151,7 +153,7 @@ export function hunks(ops: DiffLine[], context = 3): Hunk[] {
     // 바로 뒤에 붙은 줄 끝 표시는 묶음에 함께 싣는다.
     while (last + 1 < ops.length && ops[last + 1].kind === 'meta') last++;
     const lines = ops.slice(first, last + 1);
-    out.push({ header: headerOf(ops, first, lines), lines });
+    out.push({ header: headerOf(ops, first, lines), lines, start: first });
   }
   return out;
 }
