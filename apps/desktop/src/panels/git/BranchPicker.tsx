@@ -38,7 +38,8 @@ export function buildItems(b: Branches, query: string, guard: SwitchCheck | null
     .filter((r) => match(r.name))
     .map((r) => {
       const localName = r.name.slice(r.name.indexOf('/') + 1);
-      const worktree = b.local.find((l) => l.name === localName)?.worktree ?? null;
+      // 같은 이름이라도 그 원격 브랜치를 따르는 지역 브랜치일 때만 그 브랜치가 걸린 워크스페이스를 연다.
+      const worktree = b.local.find((l) => l.name === localName && l.upstream === r.name)?.worktree ?? null;
       return {
         key: `r:${r.name}`,
         label: r.name,

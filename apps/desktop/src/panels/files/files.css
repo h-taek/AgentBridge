@@ -73,12 +73,31 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
-/* git 표시 자리(D6). */
+/* git 표시(git/marks.ts): 목업 01·04 .fr .g · .fr.git-* .nm. VS Code Dark Modern 색 — 고침 연노랑, 새 파일 초록, 지움 빨강. */
 .ftree .fr .g {
   margin-left: auto;
   padding-left: 8px;
   font-size: 11.5px;
   color: var(--dim);
+}
+.ftree .fr .g.m,
+.ftree .fr.git-m .nm {
+  color: #e2c08d;
+}
+.ftree .fr .g.u,
+.ftree .fr.git-u .nm {
+  color: #73c991;
+}
+.ftree .fr .g.d,
+.ftree .fr.git-d .nm {
+  color: #c74e39;
+}
+.ftree .fr .g.x,
+.ftree .fr.git-x .nm {
+  color: #e4676b;
+}
+.ftree .fr.git-d .nm {
+  text-decoration: line-through;
 }
 /* 안내선: 맨 안쪽 열린 폴더의 선만 보이고, 트리에 마우스를 올리면 모두 보인다. */
 .ftree .fr .ig {

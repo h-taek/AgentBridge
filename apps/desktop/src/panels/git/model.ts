@@ -41,6 +41,8 @@ export interface GitHandle {
   /** 바뀐 파일 수(스테이징된 것 + 변경). 패널 머리 아이콘의 작은 수. */
   count(): number;
   refresh(): Promise<void>;
+  /** Graph를 읽을지. 보이는 동안만 켠다 — 파일 패널의 git 표시나 머리 수만 쓸 때는 git log를 돌리지 않는다. */
+  wantGraph(on: boolean): void;
   loadMore(): Promise<void>;
   toggleCommit(sha: string): Promise<void>;
   setMessage(text: string): void;
@@ -80,6 +82,8 @@ function create(cwd: string, workspacePath: string): GitHandle {
     let running: Promise<void> | null = null;
     let pending = false;
     let lastKey: string | null = null;
+    let graphWanted = false;
+    let graphStale = true;
 
     async function loadGraph(reset: boolean): Promise<void> {
       const skip = reset ? 0 : view.graph.length;
@@ -108,6 +112,10 @@ function create(cwd: string, workspacePath: string): GitHandle {
         const key = graphKey(s);
         if (key !== lastKey) {
           lastKey = key;
+          graphStale = true;
+        }
+        if (graphWanted && graphStale) {
+          graphStale = false;
           await loadGraph(true);
         }
       } catch (e) {
@@ -116,6 +124,7 @@ function create(cwd: string, workspacePath: string): GitHandle {
         setView('graph', []);
         setView('hasMore', false);
         lastKey = null;
+        graphStale = true;
       }
     }
 
@@ -141,6 +150,13 @@ function create(cwd: string, workspacePath: string): GitHandle {
       view,
       count: () => (view.status ? view.status.staged.length + view.status.changes.length : 0),
       refresh,
+      wantGraph(on) {
+        graphWanted = on;
+        if (on && graphStale && view.status) {
+          graphStale = false;
+          void loadGraph(true);
+        }
+      },
       async loadMore() {
         if (view.graphLoading || !view.hasMore) return;
         await loadGraph(false);
@@ -207,14 +223,24 @@ export function handleFor(cwd: string, workspacePath: string): GitHandle {
   return h;
 }
 
+/** 그 폴더 파일의 변경이 D4 파일 감시에 잡히는지: 열린 워크스페이스의 작업 공간 뿌리 안이면 잡힌다. */
+export function coveredByFileWatch(cwd: string, roots: readonly string[]): boolean {
+  return roots.some((r) => cwd === r || cwd.startsWith(r.endsWith('/') ? r : `${r}/`));
+}
+
+/** 이 폴더가 지금 `handleFor`로 쥐고 있는 상태인지(파일 패널의 git 표시가 쓴다). */
+export function handleOf(cwd: string): GitHandle | undefined {
+  return handles.get(cwd);
+}
+
 // 저장소 감시는 하나다. 건 것과 푼 것이 뒤섞이지 않게 차례로 보낸다.
 let watching: string | null = null;
 let queue: Promise<void> = Promise.resolve();
 
-/** 이 폴더를 감시한다. */
-export function watch(cwd: string): void {
+/** 이 폴더를 감시한다. `workTree`: 작업 트리의 파일 변경도 본다(열린 워크스페이스 뿌리 밖 폴더). */
+export function watch(cwd: string, workTree = false): void {
   watching = cwd;
-  queue = queue.then(() => gitWatchSet(cwd)).catch(() => undefined);
+  queue = queue.then(() => gitWatchSet(cwd, workTree)).catch(() => undefined);
 }
 
 /** 이 폴더를 보던 패널이 닫혔다. 아직 이 폴더를 감시 중이면 푼다(다른 폴더로 옮겨 갔으면 건드리지 않는다). */

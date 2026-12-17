@@ -95,18 +95,29 @@ async fn git_switch(cwd: String, kind: String, name: String) -> AppResult<()> {
     ops::switch(&repo::open(&cwd).await?, &kind, &name).await
 }
 
-/// 이 폴더의 저장소를 감시한다. `None`이면 감시를 푼다(패널이 닫히거나 폴더가 바뀔 때).
+/// 이 폴더의 저장소를 감시한다. `work_tree`가 참이면 작업 트리의 파일 변경도 본다. `cwd`가 `None`이면 감시를 푼다(패널이 닫히거나 폴더가 바뀔 때).
 #[tauri::command]
-async fn git_watch_set(git: State<'_, Git>, cwd: Option<String>) -> AppResult<()> {
+async fn git_watch_set(
+    git: State<'_, Git>,
+    cwd: Option<String>,
+    work_tree: Option<bool>,
+) -> AppResult<()> {
     let git = git.inner().clone();
     let Some(cwd) = cwd else {
         git.set_handle(None);
         return Ok(());
     };
     let repo = repo::open(&cwd).await;
-    let handle = repo
-        .ok()
-        .and_then(|r| watch::start(cwd, &r.git_dir, &r.common_dir, git.0.sinks.clone()));
+    let handle = repo.ok().and_then(|r| {
+        let top = work_tree.unwrap_or(false).then(|| r.top.clone());
+        watch::start(
+            cwd,
+            &r.git_dir,
+            &r.common_dir,
+            top.as_deref(),
+            git.0.sinks.clone(),
+        )
+    });
     git.set_handle(handle);
     Ok(())
 }

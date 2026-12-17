@@ -1,12 +1,14 @@
 //! 저장소의 git 디렉터리 감시(VS Code와 같다). HEAD · index · refs/ · packed-refs · MERGE_HEAD 같은 파일이 바뀌면
 //! 300ms 묶어 한 번 알린다. 연결된 worktree는 자기 git 디렉터리와 공통 git 디렉터리를 둘 다 본다.
-//! 작업 트리의 파일 변경은 보지 않는다(D4 파일 감시가 알린다).
+//! 작업 트리의 파일 변경은 보지 않는다(D4 파일 감시가 알린다). 다만 `work_tree`를 주면(패널이 열린 워크스페이스 뿌리 밖의
+//! 폴더, 곧 격리 서브의 worktree를 볼 때) 작업 트리도 지켜본다 — `.git` 안과 `.gitignore`·`info/exclude`가 거르는 경로는 뺀다.
 
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Sender, channel};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use ignore::gitignore::{Gitignore, GitignoreBuilder};
 use notify::{RecommendedWatcher, RecursiveMode, Watcher};
 use serde_json::{Value, json};
 
@@ -60,7 +62,13 @@ fn real(p: &Path) -> PathBuf {
 }
 
 /// `git_dir`·`common_dir`를 지켜보고 바뀌면 `{ cwd }`를 `sinks`로 보낸다. 감시를 하나도 못 걸면 `None`.
-pub fn start(cwd: String, git_dir: &Path, common_dir: &Path, sinks: Sinks) -> Option<Handle> {
+pub fn start(
+    cwd: String,
+    git_dir: &Path,
+    common_dir: &Path,
+    work_tree: Option<&Path>,
+    sinks: Sinks,
+) -> Option<Handle> {
     let dirs: Vec<PathBuf> = if real(git_dir) == real(common_dir) {
         vec![real(git_dir)]
     } else {
@@ -93,6 +101,23 @@ pub fn start(cwd: String, git_dir: &Path, common_dir: &Path, sinks: Sinks) -> Op
         }
         watchers.push(w);
     }
+    if let Some(top) = work_tree {
+        let top = real(top);
+        let ignored = ignore_rules(&top, common_dir);
+        let tx = tx.clone();
+        let root = top.clone();
+        let handler = move |res: notify::Result<notify::Event>| {
+            let Ok(ev) = res else { return };
+            if ev.paths.iter().any(|p| work_change(&root, &ignored, p)) {
+                let _ = tx.send(());
+            }
+        };
+        if let Ok(mut w) = notify::recommended_watcher(handler)
+            && w.watch(&top, RecursiveMode::Recursive).is_ok()
+        {
+            watchers.push(w);
+        }
+    }
     drop(tx);
     if watchers.is_empty() {
         return None;
@@ -107,4 +132,25 @@ pub fn start(cwd: String, git_dir: &Path, common_dir: &Path, sinks: Sinks) -> Op
     Some(Handle {
         _watchers: watchers,
     })
+}
+
+/// 작업 트리 맨 위의 `.gitignore`와 `info/exclude`. 하위 폴더의 `.gitignore`는 보지 않는다(거르지 못한 변경은 한 번 더 읽을 뿐이다).
+fn ignore_rules(top: &Path, common_dir: &Path) -> Gitignore {
+    let mut b = GitignoreBuilder::new(top);
+    let _ = b.add(top.join(".gitignore"));
+    let _ = b.add(common_dir.join("info").join("exclude"));
+    b.build().unwrap_or_else(|_| Gitignore::empty())
+}
+
+/// 작업 트리 안에서 바뀐 경로가 알릴 만한지: 저장소 안이고, `.git` 밑이 아니고, 무시 규칙에 안 걸린다.
+pub fn work_change(top: &Path, ignored: &Gitignore, changed: &Path) -> bool {
+    let Ok(rel) = real(changed).strip_prefix(top).map(Path::to_path_buf) else {
+        return false;
+    };
+    if rel.as_os_str().is_empty() || rel.components().any(|c| c.as_os_str() == ".git") {
+        return false;
+    }
+    !ignored
+        .matched_path_or_any_parents(&rel, changed.is_dir())
+        .is_ignore()
 }

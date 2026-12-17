@@ -9,6 +9,7 @@ use crate::error::{AppError, AppResult};
 
 use super::repo::Repo;
 use super::run;
+use super::status;
 
 fn check_paths(paths: &[String]) -> AppResult<()> {
     for p in paths {
@@ -26,38 +27,60 @@ fn check_paths(paths: &[String]) -> AppResult<()> {
     Ok(())
 }
 
-/// 스테이징. `paths`가 없으면 전부(`add -A`).
-pub async fn stage(repo: &Repo, paths: Option<&[String]>) -> AppResult<()> {
-    match paths {
-        None => {
-            run::run_ok(&repo.top, &["add", "-A"]).await?;
-        }
-        Some([]) => {}
-        Some(list) => {
-            check_paths(list)?;
-            let mut args: Vec<&str> = vec!["add", "-A", "--"];
-            args.extend(list.iter().map(String::as_str));
-            run::run_ok(&repo.top, &args).await?;
-        }
+async fn add_paths(repo: &Repo, list: &[String]) -> AppResult<()> {
+    if list.is_empty() {
+        return Ok(());
     }
+    check_paths(list)?;
+    let mut args: Vec<&str> = vec!["add", "-A", "--"];
+    args.extend(list.iter().map(String::as_str));
+    run::run_ok(&repo.top, &args).await?;
     Ok(())
 }
 
-/// 스테이징 취소. `paths`가 없으면 전부. 아직 커밋이 없는 저장소에서도 된다.
+async fn reset_paths(repo: &Repo, list: &[String]) -> AppResult<()> {
+    if list.is_empty() {
+        return Ok(());
+    }
+    check_paths(list)?;
+    let mut args: Vec<&str> = vec!["reset", "-q", "--"];
+    args.extend(list.iter().map(String::as_str));
+    run::run_ok(&repo.top, &args).await?;
+    Ok(())
+}
+
+/// 스테이징. `paths`가 없으면 패널 '변경' 묶음에 보이는 파일 전부다. 충돌 파일은 건드리지 않는다 —
+/// 충돌 해결은 사용자가 파일을 고친 뒤 그 줄에서 직접 스테이징한다(`add -A`로 한꺼번에 하면 해결한 것으로 표시된다).
+pub async fn stage(repo: &Repo, paths: Option<&[String]>) -> AppResult<()> {
+    match paths {
+        None => {
+            let shown: Vec<String> = status::read(repo)
+                .await?
+                .changes
+                .into_iter()
+                .filter(|c| c.status != "!")
+                .map(|c| c.path)
+                .collect();
+            add_paths(repo, &shown).await
+        }
+        Some(list) => add_paths(repo, list).await,
+    }
+}
+
+/// 스테이징 취소. `paths`가 없으면 패널 '스테이징된 변경' 묶음에 보이는 경로만(이름 바뀐 파일은 옛 경로도) 되돌린다 —
+/// 인덱스 전체를 되돌리는 `reset`은 병합 충돌 파일의 인덱스 단계와 병합 상태까지 지운다. 아직 커밋이 없어도 된다.
 pub async fn unstage(repo: &Repo, paths: Option<&[String]>) -> AppResult<()> {
     match paths {
         None => {
-            run::run_ok(&repo.top, &["reset", "-q"]).await?;
+            let mut shown = Vec::new();
+            for c in status::read(repo).await?.staged {
+                shown.extend(c.orig_path);
+                shown.push(c.path);
+            }
+            reset_paths(repo, &shown).await
         }
-        Some([]) => {}
-        Some(list) => {
-            check_paths(list)?;
-            let mut args: Vec<&str> = vec!["reset", "-q", "--"];
-            args.extend(list.iter().map(String::as_str));
-            run::run_ok(&repo.top, &args).await?;
-        }
+        Some(list) => reset_paths(repo, list).await,
     }
-    Ok(())
 }
 
 fn step_error(e: AppError, step: &str, committed: bool) -> AppError {
@@ -276,7 +299,7 @@ pub async fn branches(repo: &Repo) -> AppResult<Branches> {
     })
 }
 
-/// 브랜치를 옮기거나 새로 만든다. `kind`: `local` · `remote`(`origin/foo`, 같은 이름의 지역 브랜치가 있으면 그것으로) · `new`.
+/// 브랜치를 옮기거나 새로 만든다. `kind`: `local` · `remote`(`origin/foo`: 그것을 따르는 지역 브랜치가 있으면 그리로, 같은 이름의 다른 지역 브랜치가 있으면 분리된 HEAD로, 없으면 새 지역 브랜치로) · `new`.
 pub async fn switch(repo: &Repo, kind: &str, name: &str) -> AppResult<()> {
     if name.is_empty() || name.starts_with('-') {
         return Err(
@@ -295,7 +318,22 @@ pub async fn switch(repo: &Repo, kind: &str, name: &str) -> AppResult<()> {
             )
             .await?;
             if have.success() {
-                run::run_ok(&repo.top, &["switch", local]).await?;
+                // 같은 이름의 지역 브랜치는 그것이 고른 원격 브랜치를 따를 때만 쓴다. 아니면 사용자의 다른 브랜치를
+                // 건드리지 않고 고른 원격 브랜치에서 분리된 HEAD로 간다(VS Code와 같다).
+                let up = run::run_ok(
+                    &repo.top,
+                    &[
+                        "for-each-ref",
+                        "--format=%(upstream:short)",
+                        &format!("refs/heads/{local}"),
+                    ],
+                )
+                .await?;
+                if up.text().trim() == name {
+                    run::run_ok(&repo.top, &["switch", local]).await?;
+                } else {
+                    run::run_ok(&repo.top, &["switch", "--detach", name]).await?;
+                }
             } else {
                 run::run_ok(&repo.top, &["switch", "--track", name]).await?;
             }

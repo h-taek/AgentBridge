@@ -123,10 +123,13 @@ export function onGitChanged(fn: (cwd: string) => void): () => void {
   return () => listeners.delete(fn);
 }
 
-/** 이 폴더의 저장소를 감시한다. null이면 푼다. */
-export async function gitWatchSet(cwd: string | null): Promise<void> {
+/**
+ * 이 폴더의 저장소를 감시한다. null이면 푼다. `workTree`: 작업 트리의 파일 변경도 본다(D4 파일 감시가 못 보는 폴더 —
+ * 열린 워크스페이스 뿌리 밖, 곧 격리 서브의 worktree를 볼 때).
+ */
+export async function gitWatchSet(cwd: string | null, workTree = false): Promise<void> {
   await ensureSubscribed();
-  await call<void>('git_watch_set', { cwd });
+  await call<void>('git_watch_set', { cwd, workTree });
 }
 
 /** 저장소가 아니라는 오류인지. */

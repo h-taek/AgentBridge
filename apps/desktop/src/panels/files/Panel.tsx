@@ -2,7 +2,7 @@
 // 기본 제외 목록만 뺀다). 폴더 줄을 누르면 접고 펴고, 파일 줄을 누르면 편집기 탭으로 연다. 우클릭 메뉴는 목업 11 rc-file,
 // 뿌리 머리 줄은 rc-root다. 이름 바꾸기·새 파일 이름은 줄 안 입력 칸에서 받는다. 활성 편집기 파일을 따라 그 줄을 고른다.
 // 큰 폴더를 위해 스크롤 영역에 걸친 줄만 그리고(위아래는 빈 칸으로 높이만 채운다), 고른 줄이 화면 밖이면 스크롤해 보인다.
-// 줄의 git 표시(이름 색·M/U 글자)는 D6이 `data-git`과 `.g` 자리에 붙인다.
+// 줄의 git 표시(이름 색·M/U 글자)는 git/marks.ts가 주고, 뿌리 머리의 브랜치 이름도 거기서 온다.
 import { For, Match, Show, Switch, createEffect, createMemo, createSignal, on, onCleanup, onMount, untrack } from 'solid-js';
 import { homeDir } from '@tauri-apps/api/path';
 import { t } from '../../i18n';
@@ -10,6 +10,7 @@ import { openMenu, type MenuItem } from '../../overlays';
 import { state } from '../../state/store';
 import { Chevron } from '../../ui/chevron';
 import { Icon } from '../../ui/icons';
+import { branchOf, gitMark, trackRoots } from '../git/marks';
 import { treeFor, type FileTree } from './controller';
 import { INDENT, flatten, parentOf, tildeParent, visibleRange, type EntryRow, type RootRow } from './tree';
 import './files.css';
@@ -125,6 +126,10 @@ function Tree(props: { tree: FileTree }) {
     syncViewport();
   };
 
+  // 뿌리들의 git 상태를 읽어 줄에 표시한다(미리 보기 트리는 열린 워크스페이스가 아니라 건너뛴다).
+  createEffect(() => {
+    if (!tree.preview()) trackRoots(tree.key, tree.roots());
+  });
   // 펼친 뿌리를 아직 읽지 않았으면 읽는다(새로 더한 뿌리·처음 연 패널).
   createEffect(() => {
     for (const r of tree.roots()) {
@@ -393,9 +398,9 @@ function RootHeader(props: { tree: FileTree; row: RootRow; onClick: () => void; 
     >
       <Chevron dir={props.row.open ? 'down' : 'right'} kind="toggle" />
       <span class="rn">{name()}</span>
-      {/* 레포 뿌리의 브랜치 이름은 D6이 이 자리에 단다. 더한 뿌리는 부모 폴더를 흐리게 적는다. */}
+      {/* 레포 뿌리는 브랜치 이름을, 더한 뿌리는 부모 폴더를 흐리게 적는다. */}
       <span class="meta" data-slot={extra() ? undefined : 'git-branch'}>
-        {extra() ? tildeParent(props.row.path, home()) : ''}
+        {extra() ? tildeParent(props.row.path, home()) : props.tree.preview() ? '' : (branchOf(props.row.path) ?? '')}
       </span>
     </div>
   );
@@ -409,6 +414,7 @@ function FileRow(props: {
   onDone: () => void;
 }) {
   const sel = () => props.tree.selected() === props.row.path;
+  const git = () => (props.tree.preview() ? null : gitMark(props.row.path));
   const renaming = () => {
     const e = props.tree.editing();
     return e?.mode === 'rename' && e.path === props.row.path;
@@ -416,10 +422,11 @@ function FileRow(props: {
   return (
     <div
       class="fr"
-      classList={{ sel: sel() }}
+      classList={{ sel: sel(), [`git-${git()?.cls}`]: git() !== null }}
       style={{ 'padding-left': `${10 + props.row.depth * INDENT}px` }}
       data-probe={sel() ? 'files.row.sel' : 'files.row'}
       data-path={props.row.path}
+      data-git={git()?.cls}
       onClick={() => props.onClick()}
       onContextMenu={(e) => props.onMenu(e)}
     >
@@ -447,7 +454,9 @@ function FileRow(props: {
           }}
         />
       </Show>
-      <span class="g" data-slot="git" />
+      <span class={`g ${git()?.letter ? git()!.cls : ''}`} data-slot="git">
+        {git()?.letter ?? ''}
+      </span>
       <For each={props.row.guides}>
         {(g) => <span class="ig" classList={{ in: g.inner }} style={{ left: `${g.left}px` }} />}
       </For>

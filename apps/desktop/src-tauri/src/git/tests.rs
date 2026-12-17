@@ -829,10 +829,21 @@ fn watch_filter_ignores_objects_logs_hooks_and_lock_files() {
 }
 
 fn watching(r: &Repo, cwd: &str) -> (watch::Handle, mpsc::Receiver<serde_json::Value>) {
+    watching_with(r, cwd, false)
+}
+
+/// `work_tree`가 참이면 작업 트리의 파일 변경도 지켜본다.
+fn watching_with(
+    r: &Repo,
+    cwd: &str,
+    work_tree: bool,
+) -> (watch::Handle, mpsc::Receiver<serde_json::Value>) {
     let (tx, rx) = mpsc::channel();
     let sinks = Sinks::default();
     sinks.replace(move |m| tx.send(m.clone()).is_ok());
-    let h = watch::start(cwd.to_string(), &r.git_dir, &r.common_dir, sinks).expect("감시를 걸었다");
+    let top = work_tree.then_some(r.top.as_path());
+    let h = watch::start(cwd.to_string(), &r.git_dir, &r.common_dir, top, sinks)
+        .expect("감시를 걸었다");
     std::thread::sleep(Duration::from_millis(300));
     (h, rx)
 }
@@ -885,4 +896,236 @@ async fn reading_status_does_not_touch_the_index_so_watch_does_not_loop() {
         status::read(&r).await.unwrap();
     }
     assert!(rx.recv_timeout(Duration::from_millis(900)).is_err());
+}
+
+// ─── 검토 라운드 1 ───
+
+/// 병합 충돌 하나와 스테이징된 새 파일 하나가 있는 저장소.
+fn conflicted_with_staged_file() -> TempDir {
+    let d = fresh();
+    git(d.path(), &["switch", "-q", "-c", "side"]);
+    write(d.path(), "a.txt", "side\n");
+    git(d.path(), &["commit", "-q", "-am", "side"]);
+    git(d.path(), &["switch", "-q", "main"]);
+    write(d.path(), "a.txt", "main\n");
+    git(d.path(), &["commit", "-q", "-am", "main"]);
+    let r = Command::new("git")
+        .current_dir(d.path())
+        .args(["merge", "side"])
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .output()
+        .unwrap();
+    assert!(!r.status.success());
+    write(d.path(), "new.txt", "n\n");
+    git(d.path(), &["add", "new.txt"]);
+    d
+}
+
+#[tokio::test]
+async fn unstage_all_unstages_shown_files_but_keeps_the_conflict_and_the_merge() {
+    let d = conflicted_with_staged_file();
+    let r = open(d.path()).await;
+    ops::unstage(&r, None).await.unwrap();
+    let s = status::read(&r).await.unwrap();
+    assert!(s.staged.is_empty());
+    assert_eq!(s.operation.as_deref(), Some("merge"));
+    assert_eq!(s.conflicts, 1);
+    assert!(!git(d.path(), &["ls-files", "-u"]).is_empty());
+}
+
+#[tokio::test]
+async fn stage_all_stages_changes_but_does_not_mark_the_conflict_resolved() {
+    let d = conflicted_with_staged_file();
+    write(d.path(), "other.txt", "o\n");
+    let r = open(d.path()).await;
+    ops::stage(&r, None).await.unwrap();
+    let s = status::read(&r).await.unwrap();
+    assert!(s.staged.iter().any(|c| c.path == "other.txt"));
+    assert_eq!(s.conflicts, 1);
+}
+
+#[tokio::test]
+async fn versions_refuse_to_read_through_a_symlinked_directory_that_leaves_the_repo() {
+    let outside = tempfile::tempdir().unwrap();
+    std::fs::write(outside.path().join("secret.txt"), "secret\n").unwrap();
+    let d = fresh();
+    std::os::unix::fs::symlink(outside.path(), d.path().join("link")).unwrap();
+    std::os::unix::fs::symlink("a.txt", d.path().join("inner_link")).unwrap();
+    let r = open(d.path()).await;
+    let e = versions::file_versions(&r, "link/secret.txt", "worktree", None)
+        .await
+        .unwrap_err();
+    assert_eq!(e.kind, "outside-root");
+    // 파일 자체가 링크면 가리키는 글이 내용이다(git이 저장하는 것).
+    let v = versions::file_versions(&r, "inner_link", "worktree", None)
+        .await
+        .unwrap();
+    assert_eq!(v.new.as_deref(), Some("a.txt"));
+}
+
+#[tokio::test]
+async fn versions_follow_a_symlinked_directory_that_stays_inside_the_repo() {
+    let d = fresh();
+    write(d.path(), "real/f.txt", "inside\n");
+    std::os::unix::fs::symlink("real", d.path().join("alias")).unwrap();
+    let v = versions::file_versions(&open(d.path()).await, "alias/f.txt", "worktree", None)
+        .await
+        .unwrap();
+    assert_eq!(v.new.as_deref(), Some("inside\n"));
+}
+
+/// 원격에만 있는 브랜치 `topic`을 올린 사본과, 그 원격을 받아 둔 저장소.
+fn remote_with_topic() -> (TempDir, TempDir) {
+    let (d, remote) = with_remote();
+    let other = tempfile::tempdir().unwrap();
+    git(
+        other.path(),
+        &["clone", "-q", remote.path().to_str().unwrap(), "."],
+    );
+    git(other.path(), &["switch", "-q", "-c", "topic"]);
+    write(other.path(), "t.txt", "t\n");
+    git(other.path(), &["add", "-A"]);
+    git(other.path(), &["commit", "-q", "-m", "remote topic"]);
+    git(other.path(), &["push", "-q", "origin", "topic"]);
+    git(d.path(), &["fetch", "-q"]);
+    (d, remote)
+}
+
+#[tokio::test]
+async fn switch_remote_does_not_hijack_a_same_named_local_branch_that_tracks_something_else() {
+    let (d, _remote) = remote_with_topic();
+    git(d.path(), &["branch", "topic"]); // main에서 만든 사용자의 지역 브랜치, 상류 없음
+    let mine = git(d.path(), &["rev-parse", "topic"]);
+    let r = open(d.path()).await;
+    ops::switch(&r, "remote", "origin/topic").await.unwrap();
+    assert_eq!(git(d.path(), &["branch", "--show-current"]), "");
+    assert_eq!(
+        git(d.path(), &["rev-parse", "HEAD"]),
+        git(d.path(), &["rev-parse", "origin/topic"])
+    );
+    assert_eq!(git(d.path(), &["rev-parse", "topic"]), mine);
+}
+
+#[tokio::test]
+async fn switch_remote_goes_to_the_local_branch_only_when_it_tracks_that_remote_branch() {
+    let (d, _remote) = remote_with_topic();
+    git(d.path(), &["branch", "--track", "topic", "origin/topic"]);
+    ops::switch(&open(d.path()).await, "remote", "origin/topic")
+        .await
+        .unwrap();
+    assert_eq!(git(d.path(), &["branch", "--show-current"]), "topic");
+}
+
+#[tokio::test]
+async fn versions_of_a_submodule_are_subproject_commit_lines_with_dirty_mark() {
+    let sub = tempfile::tempdir().unwrap();
+    git(sub.path(), &["init", "-q", "-b", "main"]);
+    write(sub.path(), "s.txt", "s1\n");
+    git(sub.path(), &["add", "-A"]);
+    git(sub.path(), &["commit", "-q", "-m", "s1"]);
+    let d = fresh();
+    git(
+        d.path(),
+        &[
+            "-c",
+            "protocol.file.allow=always",
+            "submodule",
+            "add",
+            "-q",
+            sub.path().to_str().unwrap(),
+            "sub",
+        ],
+    );
+    git(d.path(), &["commit", "-q", "-m", "add sub"]);
+    let old = git(d.path(), &["rev-parse", "HEAD:sub"]);
+    let inner = d.path().join("sub");
+    write(&inner, "s.txt", "s2\n");
+    git(&inner, &["commit", "-q", "-am", "s2"]);
+    let new = git(&inner, &["rev-parse", "HEAD"]);
+    let r = open(d.path()).await;
+    let v = versions::file_versions(&r, "sub", "worktree", None)
+        .await
+        .unwrap();
+    assert_eq!(v.old, Some(format!("Subproject commit {old}\n")));
+    assert_eq!(v.new, Some(format!("Subproject commit {new}\n")));
+    // 서브모듈 안에 고친 파일이 있으면 -dirty.
+    write(&inner, "s.txt", "s3\n");
+    let v = versions::file_versions(&r, "sub", "worktree", None)
+        .await
+        .unwrap();
+    assert_eq!(v.new, Some(format!("Subproject commit {new}-dirty\n")));
+    // 스테이징 뒤 staged: HEAD ↔ 인덱스.
+    git(d.path(), &["add", "sub"]);
+    let v = versions::file_versions(&r, "sub", "staged", None)
+        .await
+        .unwrap();
+    assert_eq!(v.old, Some(format!("Subproject commit {old}\n")));
+    assert_eq!(v.new, Some(format!("Subproject commit {new}\n")));
+    // 커밋 뒤 commit: 부모 ↔ 커밋.
+    git(&inner, &["checkout", "-q", "--", "."]);
+    git(d.path(), &["commit", "-q", "-m", "bump sub"]);
+    let head = git(d.path(), &["rev-parse", "HEAD"]);
+    let v = versions::file_versions(&r, "sub", "commit", Some(&head))
+        .await
+        .unwrap();
+    assert_eq!(
+        (v.old, v.new),
+        (
+            Some(format!("Subproject commit {old}\n")),
+            Some(format!("Subproject commit {new}\n"))
+        )
+    );
+}
+
+#[tokio::test]
+async fn watch_with_work_tree_sees_file_edits_but_not_ignored_paths_or_git_internals() {
+    let tree = tempfile::tempdir().unwrap();
+    git(tree.path(), &["init", "-q", "-b", "main"]);
+    write(tree.path(), ".gitignore", "ignored/\n*.log\n");
+    write(tree.path(), "a.txt", "a\n");
+    git(tree.path(), &["add", "-A"]);
+    git(tree.path(), &["commit", "-q", "-m", "first"]);
+    let r = open(tree.path()).await;
+    let (_h, rx) = watching_with(&r, tree.path().to_str().unwrap(), true);
+    write(tree.path(), "ignored/x.txt", "x\n");
+    write(tree.path(), "debug.log", "x\n");
+    assert!(
+        rx.recv_timeout(Duration::from_millis(900)).is_err(),
+        "무시되는 경로의 변경은 알리지 않는다"
+    );
+    write(tree.path(), "a.txt", "edited\n");
+    rx.recv_timeout(Duration::from_secs(5))
+        .expect("작업 파일 변경 알림");
+    // 한 번에 여러 파일을 고쳐도 알림은 한 번이다.
+    while rx.try_recv().is_ok() {}
+    for i in 0..5 {
+        write(tree.path(), &format!("burst{i}.txt"), "b\n");
+    }
+    rx.recv_timeout(Duration::from_secs(5)).expect("묶음 알림");
+    assert!(rx.recv_timeout(Duration::from_millis(900)).is_err());
+}
+
+#[tokio::test]
+async fn watch_without_work_tree_ignores_plain_file_edits() {
+    let d = fresh();
+    let r = open(d.path()).await;
+    let (_h, rx) = watching_with(&r, d.path().to_str().unwrap(), false);
+    write(d.path(), "a.txt", "edited\n");
+    assert!(rx.recv_timeout(Duration::from_millis(900)).is_err());
+}
+
+#[tokio::test]
+async fn watch_with_work_tree_on_a_linked_worktree_sees_its_file_edits() {
+    let d = fresh();
+    let tree = tempfile::tempdir().unwrap();
+    let wt = tree.path().join("wt");
+    git(
+        d.path(),
+        &["worktree", "add", "-q", wt.to_str().unwrap(), "-b", "topic"],
+    );
+    let r = open(&wt).await;
+    let (_h, rx) = watching_with(&r, wt.to_str().unwrap(), true);
+    write(&wt, "a.txt", "edited in worktree\n");
+    rx.recv_timeout(Duration::from_secs(5))
+        .expect("worktree 파일 변경 알림");
 }

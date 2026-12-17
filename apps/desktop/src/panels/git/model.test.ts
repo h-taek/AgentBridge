@@ -58,6 +58,7 @@ describe('refresh', () => {
     const m = await load();
     api.gitStatus.mockResolvedValue(status('a'));
     const h = m.handleFor('/r', '/r');
+    h.wantGraph(true);
     await h.refresh();
     await h.refresh();
     expect(api.gitGraph).toHaveBeenCalledTimes(1);
@@ -68,6 +69,25 @@ describe('refresh', () => {
     await h.refresh();
     expect(api.gitGraph).toHaveBeenCalledTimes(2);
     expect(h.count()).toBe(1);
+  });
+
+  // 잡는 결함: 파일 패널의 git 표시나 머리 수만 쓰는데 매번 git log를 돌리면 파일 변경이 잦은 폴더가 느려진다.
+  it('does not read the graph until a graph view wants it, then reads what it missed', async () => {
+    const m = await load();
+    api.gitStatus.mockResolvedValue(status('a'));
+    const h = m.handleFor('/r', '/r');
+    await h.refresh();
+    expect(api.gitGraph).not.toHaveBeenCalled();
+    h.wantGraph(true);
+    await flush();
+    expect(api.gitGraph).toHaveBeenCalledTimes(1);
+    h.wantGraph(false);
+    api.gitStatus.mockResolvedValue(status('b'));
+    await h.refresh();
+    expect(api.gitGraph).toHaveBeenCalledTimes(1);
+    h.wantGraph(true);
+    await flush();
+    expect(api.gitGraph).toHaveBeenCalledTimes(2);
   });
 
   it('reports a non-repository folder as an error with no stale status', async () => {
@@ -89,6 +109,7 @@ describe('expanded commit files', () => {
     api.gitGraph.mockResolvedValue({ commits: [{ sha: 'c1', shortSha: 'c1', parents: [], subject: 's', refs: [] }], hasMore: false });
     api.gitCommitFiles.mockResolvedValue([{ path: 'a', status: 'M' }]);
     const h = m.handleFor('/r', '/r');
+    h.wantGraph(true);
     await h.refresh();
     await h.toggleCommit('c1');
     expect(h.view.expanded).toBe('c1');
@@ -109,13 +130,25 @@ describe('watch', () => {
   it('does not let the old folder release the watch of the new one', async () => {
     const m = await load();
     m.watch('/a');
-    m.watch('/b');
+    m.watch('/b', true);
     m.unwatch('/a');
     await flush();
     await flush();
-    expect(api.gitWatchSet.mock.calls.map((c) => c[0])).toEqual(['/a', '/b']);
+    expect(api.gitWatchSet.mock.calls).toEqual([['/a', false], ['/b', true]]);
     m.unwatch('/b');
     await flush();
     expect(api.gitWatchSet.mock.calls.at(-1)?.[0]).toBeNull();
+  });
+
+  // 잡는 결함: 열린 워크스페이스 뿌리 안 폴더까지 작업 트리를 따로 감시하면 D4 감시와 겹쳐 같은 변경을 두 번 읽고,
+  // 뿌리 밖(격리 서브의 worktree)을 안 보면 에이전트가 고친 파일이 패널에 안 뜬다.
+  it('asks for work tree watching only for folders outside the workspace roots', async () => {
+    const m = await load();
+    const roots = ['/ws', '/extra'];
+    expect(m.coveredByFileWatch('/ws', roots)).toBe(true);
+    expect(m.coveredByFileWatch('/ws/sub', roots)).toBe(true);
+    expect(m.coveredByFileWatch('/extra', roots)).toBe(true);
+    expect(m.coveredByFileWatch('/ws-trees/sub', roots)).toBe(false);
+    expect(m.coveredByFileWatch('/Users/me/agentbridge/trees/sub', roots)).toBe(false);
   });
 });

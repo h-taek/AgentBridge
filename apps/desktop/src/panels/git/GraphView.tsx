@@ -1,6 +1,6 @@
 // Graph(목업 05 .gbot): 이 브랜치와 그 상류의 커밋 기록. 커밋을 누르면 그 커밋이 첫 부모 대비 바꾼 파일이 아래로 펼쳐진다.
 // 기준 브랜치 비교는 두지 않는다(spec/02 6.6절).
-import { For, Show, createMemo, createSignal } from 'solid-js';
+import { For, Show, createEffect, createMemo, createSignal, onCleanup } from 'solid-js';
 import { t } from '../../i18n';
 import { openDiffTab, state } from '../../state/store';
 import { Chevron } from '../../ui/chevron';
@@ -87,6 +87,12 @@ export function GraphView(props: { handle: GitHandle }) {
   const h = () => props.handle;
   const rows = createMemo(() => layoutGraph(h().view.graph, h().view.status?.branch.oid ?? null));
   const [open, setOpen] = createSignal(true);
+  // 이 Graph가 보이는 동안만 기록을 읽는다.
+  createEffect(() => {
+    const handle = h();
+    handle.wantGraph(true);
+    onCleanup(() => handle.wantGraph(false));
+  });
   return (
     <div class="gbot" data-probe="git.bottom">
       <div class="sec gsec" data-probe="git.graph.head" onClick={() => setOpen(!open())}>

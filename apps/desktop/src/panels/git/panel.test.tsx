@@ -20,6 +20,7 @@ const menu = vi.hoisted(() => ({ pick: null as string | null }));
 const toast = vi.hoisted(() => vi.fn(async () => null));
 vi.mock('./api', () => api);
 vi.mock('../files/api', () => ({ onFsChanges: () => () => {} }));
+vi.mock('../files/roots', () => ({ rootsOf: (p: string) => [p] }));
 vi.mock('../../overlays', () => ({
   toast,
   openMenu: async () => menu.pick,
@@ -50,7 +51,11 @@ const status = (over: Partial<GitStatus> = {}): GitStatus => ({
 });
 const commit = (sha: string, parents: string[]) => ({ sha, shortSha: sha, parents, subject: `msg ${sha}`, refs: [] });
 
-async function mount(s: GitStatus | Error, graph = { commits: [] as ReturnType<typeof commit>[], hasMore: false }) {
+async function mount(
+  s: GitStatus | Error,
+  graph = { commits: [] as ReturnType<typeof commit>[], hasMore: false },
+  cwd = '/ws',
+) {
   vi.resetModules();
   if (s instanceof Error) api.gitStatus.mockRejectedValue(s);
   else api.gitStatus.mockResolvedValue(s);
@@ -61,7 +66,7 @@ async function mount(s: GitStatus | Error, graph = { commits: [] as ReturnType<t
   await flush();
   const root = document.createElement('div');
   document.body.appendChild(root);
-  const dispose = render(() => <GitBody workspacePath="/ws" cwd="/ws" />, root);
+  const dispose = render(() => <GitBody workspacePath="/ws" cwd={cwd} />, root);
   await flush();
   const q = <T extends HTMLElement = HTMLElement>(sel: string) => root.querySelector<T>(sel);
   const qa = (sel: string) => [...root.querySelectorAll<HTMLElement>(sel)];
@@ -133,6 +138,16 @@ describe('Git panel body', () => {
     await flush();
     expect(api.gitCommit).toHaveBeenCalledWith('/ws', 'feat: x', 'commit-sync');
     m.dispose();
+  });
+
+  // 잡는 결함: 격리 서브 worktree를 보는데 작업 파일 감시를 안 걸면 에이전트가 고친 파일이 패널에 안 뜬다.
+  it('watches the work tree too only when the viewed folder is outside the workspace roots', async () => {
+    const inside = await mount(status());
+    expect(api.gitWatchSet).toHaveBeenLastCalledWith('/ws', false);
+    inside.dispose();
+    const sub = await mount(status(), undefined, '/trees/sub');
+    expect(api.gitWatchSet).toHaveBeenLastCalledWith('/trees/sub', true);
+    sub.dispose();
   });
 
   it('shows a plain notice instead of the panel for a folder that is not a repository', async () => {

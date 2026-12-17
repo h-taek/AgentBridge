@@ -10,7 +10,8 @@ import type { Change, CommitMode } from './api';
 import { askAgentForMessage, commit, pathsOf, stage, unstage } from './actions';
 import { BranchPicker } from './BranchPicker';
 import { GraphView } from './GraphView';
-import { handleFor, unwatch, watch, type GitHandle } from './model';
+import { rootsOf } from '../files/roots';
+import { coveredByFileWatch, handleFor, unwatch, watch, type GitHandle } from './model';
 import { FileRow } from './FileRow';
 import { BranchIcon, MinusIcon, PlusIcon } from './icons';
 import './git.css';
@@ -87,7 +88,8 @@ export function GitBody(props: { workspacePath: string; cwd: string }) {
   // 패널이 이 폴더를 보는 동안 저장소 감시를 건다. 패널이 닫히거나 폴더가 바뀌면 푼다.
   createEffect(() => {
     const cwd = props.cwd;
-    watch(cwd);
+    // 열린 워크스페이스 뿌리 안이면 D4 파일 감시가 작업 파일 변경을 알린다. 밖(격리 서브의 worktree)이면 git 감시가 직접 본다.
+    watch(cwd, !coveredByFileWatch(cwd, rootsOf(props.workspacePath)));
     void h().refresh();
     onCleanup(() => unwatch(cwd));
   });

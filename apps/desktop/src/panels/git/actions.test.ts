@@ -45,6 +45,7 @@ function fakeHandle(status: GitStatus | null, message = ''): GitHandle & { _msg:
     view,
     count: () => 0,
     refresh: vi.fn(async () => undefined),
+    wantGraph: () => undefined,
     loadMore: async () => undefined,
     toggleCommit: async () => undefined,
     setMessage: (t: string) => {
