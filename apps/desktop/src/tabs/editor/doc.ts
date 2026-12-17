@@ -340,6 +340,11 @@ export class FileDoc {
     }
     this.setDeleted(false);
     if (this.base && r.version === this.base.version) return;
+    if (this.base && r.content !== null && normalizeEol(r.content) === this.base.text) {
+      // 줄 끝 표기만 바뀐 바깥 변경: 충돌이 아니다. 버전과 줄 끝만 새로 알고 내 수정은 그대로 이어 저장한다.
+      this.adopt(r);
+      return;
+    }
     if (!this.dirty()) {
       this.applyRead(r);
       return;

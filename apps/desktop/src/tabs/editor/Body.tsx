@@ -98,7 +98,14 @@ export function EditorBody(props: { tab: Tab & { data: EditorTabData }; visible:
       }),
     });
     view.dom.querySelector('.cm-lineNumbers')?.setAttribute('data-probe', 'tab.editor.gutter');
-    doc.attach({ getText: () => view!.state.doc.toString(), setText: (text) => replaceText(view!, text) });
+    // 비교 화면이 떠 있으면 문서의 '지금 내용'은 오른쪽(내 것)이다 — 그 수정도 수정 세대와 저장 여부에 잡힌다.
+    doc.attach({
+      getText: () => (merge ? merge.b.state.doc.toString() : view!.state.doc.toString()),
+      setText: (text) => {
+        replaceText(view!, text);
+        if (merge) replaceText(merge.b, text);
+      },
+    });
     applyLanguage(doc.path);
     goToLine(untrack(() => props.tab.data.line));
     if (untrack(() => props.focused)) view.focus();
@@ -118,7 +125,19 @@ export function EditorBody(props: { tab: Tab & { data: EditorTabData }; visible:
     merge = new MergeView({
       parent: mergeHost,
       a: { doc: doc.theirs() ?? '', extensions: [look(), support ?? [], EditorState.readOnly.of(true), EditorView.editable.of(false)] },
-      b: { doc: mine, extensions: [look(), support ?? [], history(), locked.of([])] },
+      b: {
+        doc: mine,
+        extensions: [
+          look(),
+          support ?? [],
+          history(),
+          locked.of([]),
+          // 오른쪽에서 친 글도 문서의 수정이다(종료 확인 뒤 친 글을 놓치지 않게 수정 세대를 올린다).
+          EditorView.updateListener.of((u) => {
+            if (u.docChanged && !u.transactions.some((tr) => tr.annotation(external))) doc.edited();
+          }),
+        ],
+      },
     });
   };
 

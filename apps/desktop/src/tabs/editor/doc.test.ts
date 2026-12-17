@@ -338,4 +338,16 @@ describe('line endings', () => {
     await doc.flush();
     expect(disk.writes.map((w) => w.content)).toEqual(['a\r\nb\r\nc\r\nd']);
   });
+
+  // 잡는 결함: 줄 끝 표기만 바뀐 바깥 변경(내용은 같다)이 내 수정이 있는 탭에 충돌 띠를 띄워 저장이 멈춘다.
+  it('treats an outside change that only swaps line endings as no conflict and keeps saving my edit', async () => {
+    const { doc, disk, type } = await openDoc('a\nb\n');
+    type('a\nB\n');
+    disk.files.set(PATH, 'a\r\nb\r\n');
+    await doc.externalChange();
+    expect(doc.band()).toBe(false);
+    await doc.flush();
+    // 새 줄 끝(CRLF)으로, 바깥 변경 뒤의 version을 기준으로 쓴다.
+    expect(disk.writes.map((w) => [w.content, w.expected])).toEqual([['a\r\nB\r\n', 'v:a\r\nb\r\n']]);
+  });
 });

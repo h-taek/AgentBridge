@@ -204,4 +204,29 @@ describe('editor tab and the file watcher', () => {
     await quitting;
     dispose();
   });
+
+  // 잡는 결함: 비교 화면의 오른쪽(내 것)에서 친 글이 문서의 수정 세대에 안 이어져, 종료 확인을 통과한 뒤 친 글을 닫기가 놓친다.
+  it('counts typing in the right side of the comparison as an edit after the close confirm', async () => {
+    files.set('/ws/a/d.ts', 'a');
+    const tab = { id: 'e5', kind: 'editor' as const, title: 'd.ts', data: { path: '/ws/a/d.ts' } };
+    const el = document.createElement('div');
+    document.body.append(el);
+    const dispose = render(() => <EditorBody tab={tab} visible={true} focused={false} />, el);
+    await settle();
+    const view = EditorView.findFromDOM(el.querySelector<HTMLElement>('.cm-editor')!)!;
+    view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: 'mine' } });
+    files.set('/ws/a/d.ts', 'outside');
+    emit({ workspacePath: '/ws/a', changes: [{ path: '/ws/a/d.ts', kind: 'modify' }] });
+    await settle();
+    el.querySelector<HTMLButtonElement>('.eband .bb')!.click();
+    await settle();
+    expect(await kind.discardItem!(tab)).toMatchObject({ label: 'd.ts' }); // 확인을 모음
+    expect(kind.changedSinceDiscard!(tab)).toBe(false);
+    const right = [...el.querySelectorAll<HTMLElement>('.eb.merge .cm-editor')]
+      .map((n) => EditorView.findFromDOM(n)!)
+      .find((v) => !v.state.readOnly)!;
+    right.dispatch({ changes: { from: right.state.doc.length, insert: ' more' } });
+    expect(kind.changedSinceDiscard!(tab)).toBe(true);
+    dispose();
+  });
 });
