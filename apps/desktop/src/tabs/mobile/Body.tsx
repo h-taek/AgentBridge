@@ -25,6 +25,7 @@ import {
   pickDefaultDevice,
   reasonKey,
   resolveDevice,
+  retryDelay,
   splitPacket,
   type DeviceList,
   type DeviceRef,
@@ -34,9 +35,6 @@ import { FrameRenderer, hasWebCodecs } from './render';
 import './mobile.css';
 
 const POLL_MS = 2000;
-/** 끊긴 스트림을 다시 붙이기까지(화면을 받던 중에 끊긴 경우만). */
-const RETRY_MS = 2000;
-
 type Phase = 'connecting' | 'downloading' | 'live' | 'ended' | 'error';
 
 export function MobileBody(props: { tab: Tab & { data: MobileData }; visible: boolean; focused: boolean }) {
@@ -45,6 +43,9 @@ export function MobileBody(props: { tab: Tab & { data: MobileData }; visible: bo
   const [failure, setFailure] = createSignal('');
   const [size, setSize] = createSignal<{ width: number; height: number } | null>(null);
   const [retry, setRetry] = createSignal(0);
+  // 다시 붙기: 같은 기기에서 연달아 실패하면 간격이 늘고(2·4·8초, 상한 30초) 화면이 한 번 그려지면 처음으로 돌아간다.
+  let attempt = 0;
+  let attemptKey: string | null = null;
   let canvas!: HTMLCanvasElement;
   let nameButton!: HTMLButtonElement;
 
@@ -85,19 +86,29 @@ export function MobileBody(props: { tab: Tab & { data: MobileData }; visible: bo
   createEffect(
     on([streamKey, retry], ([key]) => {
       setSize(null);
+      if (key !== attemptKey) {
+        attemptKey = key;
+        attempt = 0;
+      }
       if (key === null) return;
       const ref = untrack(() => current()!.ref);
       setPhase('connecting');
       setFailure('');
-      let wasLive = false;
       let retryTimer: ReturnType<typeof setTimeout> | undefined;
-      const fail = (message: string) => {
+      // 실패·끊김은 다시 붙는다. 같은 시각의 실패가 겹쳐도 타이머는 하나다.
+      const scheduleRetry = () => {
+        clearTimeout(retryTimer);
+        retryTimer = setTimeout(() => setRetry((n) => n + 1), retryDelay(attempt++));
+      };
+      // `permanent`: 다시 해도 소용없는 오류(설치 필요·WebCodecs 없음)는 다시 붙지 않는다.
+      const fail = (message: string, permanent = false) => {
         setFailure(message);
         setPhase('error');
+        if (!permanent) scheduleRetry();
       };
       const renderer = new FrameRenderer(canvas, {
         onFrame: (width, height) => {
-          wasLive = true;
+          attempt = 0;
           setSize({ width, height });
           setPhase('live');
         },
@@ -114,12 +125,14 @@ export function MobileBody(props: { tab: Tab & { data: MobileData }; visible: bo
               const status = parseStatus(packet.payload);
               if (!status) return;
               if (status.state === 'connecting' || status.state === 'downloading') {
-                if (!wasLive) setPhase(status.state);
+                setPhase((p) => (p === 'live' ? p : status.state));
               } else if (status.state === 'ended') {
                 setPhase('ended');
-                if (wasLive) retryTimer = setTimeout(() => setRetry((n) => n + 1), RETRY_MS);
+                scheduleRetry();
+              } else if (status.kind === 'tool-missing') {
+                fail(t(reasonKey('sdk-missing')), true);
               } else {
-                fail(status.kind === 'tool-missing' ? t(reasonKey('sdk-missing')) : t('mobile.err.failed', [status.message ?? '']));
+                fail(t('mobile.err.failed', [status.message ?? '']));
               }
               return;
             }
@@ -130,14 +143,14 @@ export function MobileBody(props: { tab: Tab & { data: MobileData }; visible: bo
             case TAG_KEY:
             case TAG_DELTA:
               if (!hasWebCodecs()) {
-                fail(t('mobile.err.webcodecs'));
+                fail(t('mobile.err.webcodecs'), true);
                 return;
               }
               if (packet.tag === TAG_CONFIG) renderer.h264Config(packet.payload);
               else renderer.h264Frame(packet.tag === TAG_KEY, packet.payload);
           }
         },
-        (e) => fail(t('mobile.err.failed', [errorText(e)])),
+        (e) => fail(t('mobile.err.failed', [errorText(e)]), (e as { kind?: string }).kind === 'tool-missing'),
       );
       onCleanup(() => {
         clearTimeout(retryTimer);

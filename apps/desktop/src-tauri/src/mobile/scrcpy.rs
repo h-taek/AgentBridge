@@ -5,6 +5,7 @@
 //! 받은 파일의 SHA-256은 릴리스가 함께 올린 `SHA256SUMS.txt`(v2.4)의 값과 대조한다. 맞지 않으면 쓰지 않고 지운다.
 
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 
 use sha2::{Digest, Sha256};
 
@@ -30,24 +31,69 @@ pub fn sha256_hex(bytes: &[u8]) -> String {
         .collect()
 }
 
+/// 한 프로세스 안에서 서버 파일 준비를 한 줄로 세운다. 스트림 여럿이 동시에 처음 써도 한 번만 받고, 서로의 임시 파일을 건드리지 않는다.
+static PREPARE: Mutex<()> = Mutex::new(());
+
+/// 심링크를 따라가지 않고 일반 파일 하나를 읽는다. 자리가 심링크면 오류다(링크가 가리키는 아무 파일이나 서버로 믿지 않는다).
+fn read_regular(path: &Path) -> std::io::Result<Vec<u8>> {
+    use std::io::Read;
+    use std::os::unix::fs::OpenOptionsExt;
+    let mut file = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW)
+        .open(path)?;
+    if !file.metadata()?.is_file() {
+        return Err(std::io::Error::other("일반 파일이 아니다"));
+    }
+    let mut bytes = Vec::new();
+    file.read_to_end(&mut bytes)?;
+    Ok(bytes)
+}
+
+/// 같은 폴더에 쓸 유일한 임시 파일 이름(프로세스 번호 + 시각 + 순번).
+fn unique_sibling(path: &Path, tag: &str) -> PathBuf {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static SEQ: AtomicU64 = AtomicU64::new(0);
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos());
+    path.with_file_name(format!(
+        "scrcpy-server-v{VERSION}.{}.{nanos}.{}.{tag}",
+        std::process::id(),
+        SEQ.fetch_add(1, Ordering::Relaxed)
+    ))
+}
+
+/// 이미 있는 파일을 건드리지 않고(배타 생성) 새 파일을 연다. 권한은 소유자만이다.
+fn create_new(path: &Path) -> std::io::Result<std::fs::File> {
+    use std::os::unix::fs::OpenOptionsExt;
+    std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(path)
+}
+
 /// 서버 파일을 준비한다. 이미 받아 둔 것이 해시와 맞으면 그대로 쓰고, 아니면 `fetch`(도착 경로를 받아 거기에 쓴다)로 받아
 /// 해시가 맞을 때만 제자리에 둔다. 앱은 `fetch`에 `curl`을 넣고 시험은 가짜를 넣는다.
+/// 프로세스 안에서 한 줄로 서고, 임시 파일은 호출마다 유일하게 배타 생성하며, 심링크는 믿지 않는다.
 pub fn ensure_jar_with(
     data_dir: &Path,
     expected_sha256: &str,
     fetch: impl FnOnce(&Path) -> AppResult<()>,
 ) -> AppResult<PathBuf> {
+    let _one_at_a_time = PREPARE.lock().unwrap_or_else(|e| e.into_inner());
     let path = jar_path(data_dir);
-    if std::fs::read(&path).is_ok_and(|b| sha256_hex(&b) == expected_sha256) {
+    if read_regular(&path).is_ok_and(|b| sha256_hex(&b) == expected_sha256) {
         return Ok(path);
     }
-    // 해시가 안 맞는 옛 파일은 믿지 않는다.
+    // 해시가 안 맞거나 일반 파일이 아닌(심링크 등) 옛 자리는 믿지 않고 치운다(심링크는 링크만 지운다).
     let _ = std::fs::remove_file(&path);
     std::fs::create_dir_all(path.parent().expect("jar path has a parent"))?;
-    let partial = path.with_extension("jar.download");
-    let _ = std::fs::remove_file(&partial);
+    let partial = unique_sibling(&path, "download");
+    drop(create_new(&partial)?);
     let result = fetch(&partial).and_then(|()| {
-        let bytes = std::fs::read(&partial)?;
+        let bytes = read_regular(&partial)?;
         if sha256_hex(&bytes) != expected_sha256 {
             return Err(AppError::new(
                 IO,
@@ -59,6 +105,40 @@ pub fn ensure_jar_with(
     });
     let _ = std::fs::remove_file(&partial);
     result.map(|()| path)
+}
+
+/// 기기에 올릴 서버 파일의 사본. 올리기 직전에 파일을 다시 읽어 해시가 맞을 때만 만들고, 올리는 것은 이 사본이다(검증한 바이트 그대로).
+/// 그래서 준비 뒤에 원본이 바뀌거나 심링크로 바뀌어도 검증하지 않은 바이트가 올라가지 않는다. 버리면 사본을 지운다.
+pub struct PushCopy {
+    path: PathBuf,
+}
+
+impl PushCopy {
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+}
+
+impl Drop for PushCopy {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.path);
+    }
+}
+
+pub fn push_copy(jar: &Path, expected_sha256: &str) -> AppResult<PushCopy> {
+    use std::io::Write;
+    let bytes = read_regular(jar)?;
+    if sha256_hex(&bytes) != expected_sha256 {
+        return Err(AppError::new(
+            IO,
+            "scrcpy 서버 파일의 해시가 공식 값과 다르다(올리지 않는다)",
+        ));
+    }
+    let path = unique_sibling(jar, "push");
+    let mut file = create_new(&path)?;
+    let copy = PushCopy { path };
+    file.write_all(&bytes)?;
+    Ok(copy)
 }
 
 /// 시스템 `curl`로 받는다(https만, 리다이렉트 따라감, 60초 시한).
@@ -316,7 +396,17 @@ mod tests {
         .unwrap_err();
         assert_eq!(err.kind, IO);
         assert!(!jar_path(dir.path()).exists());
-        assert!(!jar_path(dir.path()).with_extension("jar.download").exists());
+        let leftovers = std::fs::read_dir(jar_path(dir.path()).parent().unwrap())
+            .unwrap()
+            .filter(|e| {
+                e.as_ref()
+                    .unwrap()
+                    .file_name()
+                    .to_string_lossy()
+                    .ends_with(".download")
+            })
+            .count();
+        assert_eq!(leftovers, 0);
     }
 
     // 잡는 결함: 올바른 파일을 받아 두고도 매번 다시 내려받거나, 변조된 옛 파일을 믿고 쓴다.
@@ -333,5 +423,75 @@ mod tests {
         std::fs::write(&path, b"tampered").unwrap();
         ensure_jar_with(dir.path(), &good, |dest| Ok(std::fs::write(dest, b"good")?)).unwrap();
         assert_eq!(std::fs::read(&path).unwrap(), b"good");
+    }
+
+    // 잡는 결함: 스트림 여럿이 동시에 처음 쓰면 같은 임시 파일을 서로 지우고 써서 받기가 깨지거나 같은 파일을 여러 번 받는다.
+    #[test]
+    fn concurrent_first_use_downloads_once_and_every_caller_gets_a_valid_jar() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let dir = tempfile::tempdir().unwrap();
+        let good = sha256_hex(b"good");
+        let fetches = AtomicUsize::new(0);
+        std::thread::scope(|scope| {
+            for _ in 0..8 {
+                scope.spawn(|| {
+                    let path = ensure_jar_with(dir.path(), &good, |dest| {
+                        fetches.fetch_add(1, Ordering::SeqCst);
+                        std::thread::sleep(std::time::Duration::from_millis(30));
+                        Ok(std::fs::write(dest, b"good")?)
+                    })
+                    .unwrap();
+                    assert_eq!(std::fs::read(path).unwrap(), b"good");
+                });
+            }
+        });
+        assert_eq!(fetches.load(Ordering::SeqCst), 1);
+    }
+
+    // 잡는 결함: 서버 파일 자리를 심링크로 바꿔 두면 링크가 가리키는 아무 파일이나 맞는 해시로 읽혀 기기에 올라간다.
+    #[test]
+    fn a_symlinked_jar_is_not_trusted_even_if_the_target_has_the_right_bytes() {
+        let dir = tempfile::tempdir().unwrap();
+        let good = sha256_hex(b"good");
+        let elsewhere = dir.path().join("elsewhere.jar");
+        std::fs::write(&elsewhere, b"good").unwrap();
+        let path = jar_path(dir.path());
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::os::unix::fs::symlink(&elsewhere, &path).unwrap();
+        let fetched = std::cell::Cell::new(false);
+        let got = ensure_jar_with(dir.path(), &good, |dest| {
+            fetched.set(true);
+            Ok(std::fs::write(dest, b"good")?)
+        })
+        .unwrap();
+        assert!(fetched.get(), "심링크를 믿고 다시 받지 않았다");
+        assert!(
+            !std::fs::symlink_metadata(got)
+                .unwrap()
+                .file_type()
+                .is_symlink()
+        );
+    }
+
+    // 잡는 결함: 받은 뒤 원본이 바뀌거나 심링크로 바뀌어도 검증하지 않은 바이트를 기기에 올린다. 사본은 올린 뒤 지운다.
+    #[test]
+    fn push_copy_carries_only_verified_bytes_and_cleans_up() {
+        let dir = tempfile::tempdir().unwrap();
+        let good = sha256_hex(b"good");
+        let jar = dir.path().join("server.jar");
+        std::fs::write(&jar, b"good").unwrap();
+        let copy_path = {
+            let copy = push_copy(&jar, &good).unwrap();
+            assert_ne!(copy.path(), jar);
+            assert_eq!(std::fs::read(copy.path()).unwrap(), b"good");
+            copy.path().to_path_buf()
+        };
+        assert!(!copy_path.exists());
+        std::fs::write(&jar, b"evil").unwrap();
+        assert!(push_copy(&jar, &good).is_err());
+        let link = dir.path().join("link.jar");
+        std::fs::write(dir.path().join("target.jar"), b"good").unwrap();
+        std::os::unix::fs::symlink(dir.path().join("target.jar"), &link).unwrap();
+        assert!(push_copy(&link, &good).is_err());
     }
 }

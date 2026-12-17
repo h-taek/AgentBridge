@@ -10,6 +10,8 @@ export interface DeviceInfo {
   id: string;
   name: string;
   state: DeviceState;
+  /** 실제 기기(adb 시리얼이 식별자). 시뮬레이터·에뮬레이터는 아니다(UDID·AVD 이름이 식별자). */
+  physical?: boolean;
 }
 
 export interface PlatformStatus {
@@ -133,13 +135,25 @@ export function pickDefaultDevice(list: DeviceList): DeviceRef | null {
   return null;
 }
 
-/** 탭이 쥔 기기를 목록에서 찾는다. Android는 시리얼이 바뀌어도 이름으로 같은 기기를 찾는다. */
+/**
+ * 탭이 쥔 기기를 목록에서 찾는다. iOS는 UDID, 실제 Android 기기는 시리얼, 에뮬레이터는 AVD 이름이 식별자다. 에뮬레이터의 시리얼
+ * (`emulator-5554`)은 포트 번호라 다시 켜면 다른 AVD의 것이 될 수 있어 지금 주소로만 쓰고 저장한 시리얼은 믿지 않는다.
+ * 이름 없이 id만 저장된 옛 값은 id를 이름으로 본다(꺼진 AVD는 id가 곧 AVD 이름이다).
+ */
 export function resolveDevice(list: DeviceList | null, chosen: DeviceRef | undefined): { ref: DeviceRef; info: DeviceInfo } | null {
   if (!list || !chosen) return null;
   const devices = list[chosen.platform].devices;
-  const info = devices.find((d) => d.id === chosen.id) ?? (chosen.name !== undefined ? devices.find((d) => d.name === chosen.name) : undefined);
+  const info =
+    chosen.platform === 'ios'
+      ? devices.find((d) => d.id === chosen.id)
+      : (devices.find((d) => d.physical === true && d.id === chosen.id) ?? devices.find((d) => d.physical !== true && d.name === (chosen.name ?? chosen.id)));
   if (!info) return null;
   return { ref: { platform: chosen.platform, id: info.id, name: info.name }, info };
+}
+
+/** 끊긴 화면을 다시 붙이기까지의 간격(ms): 2 · 4 · 8초로 늘어 30초가 상한이다. `attempt`는 0부터. */
+export function retryDelay(attempt: number): number {
+  return Math.min(2000 * 2 ** attempt, 30_000);
 }
 
 const menuId = (platform: Platform, id: string) => `${platform}|${id}`;
@@ -153,6 +167,7 @@ export function parseMenuId(id: string): { platform: Platform; id: string } | nu
 /** 기기 이름 칸의 메뉴: iOS · Android 머리 아래 기기 목록과 상태, 지금 것에 체크. 못 쓰는 플랫폼은 사유 한 줄이다. */
 export function deviceMenuItems(list: DeviceList, current: DeviceRef | undefined, t: (key: string) => string): MenuItem[] {
   const items: MenuItem[] = [];
+  const currentRef = resolveDevice(list, current)?.ref;
   PLATFORMS.forEach((platform, i) => {
     if (i > 0) items.push({ separator: true });
     items.push({ header: t(HEADER_KEY[platform]) });
@@ -170,7 +185,7 @@ export function deviceMenuItems(list: DeviceList, current: DeviceRef | undefined
         id: menuId(platform, d.id),
         label: d.name,
         keybinding: t(STATE_KEY[d.state]),
-        checked: current?.platform === platform && (current.id === d.id || (current.name !== undefined && current.name === d.name)),
+        checked: currentRef?.platform === platform && currentRef.id === d.id,
       });
     }
   });

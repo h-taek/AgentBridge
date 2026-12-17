@@ -26,6 +26,9 @@ use super::process::{self, SHORT};
 use super::scrcpy::{self, Packet, StreamParser};
 use crate::error::{AppError, AppResult, IO, TIMEOUT};
 
+/// 중지(탭이 닫힘·기기 바뀜)로 준비를 그만둔 것. 실패가 아니라서 웹뷰에 오류로 알리지 않는다.
+pub const CANCELLED: &str = "cancelled";
+
 pub const TAG_STATUS: u8 = 1;
 pub const TAG_JPEG: u8 = 2;
 pub const TAG_META: u8 = 3;
@@ -36,6 +39,31 @@ pub const TAG_DELTA: u8 = 6;
 /// 웹뷰로 가는 길. 닫혔으면(탭이 사라짐) `false`다.
 pub trait Sink: Send + Sync + 'static {
     fn send(&self, bytes: Vec<u8>) -> bool;
+}
+
+fn cancelled() -> AppError {
+    AppError::new(CANCELLED, "중지됨")
+}
+
+/// 중지 신호가 이미 와 있으면 취소 오류를 낸다.
+fn check_stop(stop: &watch::Receiver<bool>) -> AppResult<()> {
+    if *stop.borrow() {
+        Err(cancelled())
+    } else {
+        Ok(())
+    }
+}
+
+/// `work`를 하되 중지 신호(또는 신호를 보낼 쪽이 사라짐)가 오면 그만두고 취소 오류를 돌려준다. 그만둔 외부 명령은 `kill_on_drop`으로 죽는다.
+async fn cancellable<T>(
+    stop: &mut watch::Receiver<bool>,
+    work: impl std::future::Future<Output = AppResult<T>>,
+) -> AppResult<T> {
+    check_stop(stop)?;
+    tokio::select! {
+        done = work => done,
+        _ = stop.wait_for(|stopped| *stopped) => Err(cancelled()),
+    }
 }
 
 pub fn packet(tag: u8, payload: &[u8]) -> Vec<u8> {
@@ -78,28 +106,39 @@ pub async fn run_android(
     adb: &Path,
     serial: &str,
     jar: &Path,
+    expected_sha256: &str,
     sink: &dyn Sink,
     stop: &mut watch::Receiver<bool>,
 ) -> AppResult<()> {
-    let jar_text = jar.to_string_lossy().into_owned();
-    process::run(
-        adb,
-        &["-s", serial, "push", &jar_text, scrcpy::DEVICE_JAR],
-        process::LONG,
+    check_stop(stop)?;
+    // 올리는 것은 방금 해시를 다시 확인한 사본이다(원본이 그 사이 바뀌어도 검증 안 된 바이트가 올라가지 않는다).
+    let copy = scrcpy::push_copy(jar, expected_sha256)?;
+    let copy_text = copy.path().to_string_lossy().into_owned();
+    let pushed = cancellable(
+        stop,
+        process::run(
+            adb,
+            &["-s", serial, "push", &copy_text, scrcpy::DEVICE_JAR],
+            process::LONG,
+        ),
     )
-    .await?
-    .ok("adb push")?;
+    .await;
+    drop(copy);
+    pushed?.ok("adb push")?;
     let scid = new_scid();
-    let forward = process::run(
-        adb,
-        &[
-            "-s",
-            serial,
-            "forward",
-            "tcp:0",
-            &format!("localabstract:scrcpy_{scid}"),
-        ],
-        SHORT,
+    let forward = cancellable(
+        stop,
+        process::run(
+            adb,
+            &[
+                "-s",
+                serial,
+                "forward",
+                "tcp:0",
+                &format!("localabstract:scrcpy_{scid}"),
+            ],
+            SHORT,
+        ),
     )
     .await?
     .ok("adb forward")?;
@@ -108,8 +147,11 @@ pub async fn run_android(
         .trim()
         .parse()
         .map_err(|_| AppError::new(IO, "adb가 로컬 포트를 알려 주지 않았다"))?;
-    let result = serve(adb, serial, port, &scid, sink, stop).await;
-    // 포트 연결은 서버와 함께 정리한다(실패해도 무시).
+    let result = match check_stop(stop) {
+        Ok(()) => serve(adb, serial, port, &scid, sink, stop).await,
+        Err(e) => Err(e),
+    };
+    // 포트 연결은 서버와 함께 정리한다(중지돼도 한다. 실패해도 무시).
     let _ = process::run(
         adb,
         &["-s", serial, "forward", "--remove", &format!("tcp:{port}")],
@@ -117,6 +159,50 @@ pub async fn run_android(
     )
     .await;
     result
+}
+
+/// 켜진 에뮬레이터에서 화면 스트림을 시작한다: 부팅 마침 기다리기 → 서버 파일 준비 → 올리기·연결. `jar`는 서버 파일을 준비하는 작업이다.
+pub async fn start_android(
+    adb: &Path,
+    serial: &str,
+    expected_sha256: &str,
+    jar: impl std::future::Future<Output = AppResult<std::path::PathBuf>>,
+    sink: &dyn Sink,
+    stop: &mut watch::Receiver<bool>,
+) -> AppResult<()> {
+    wait_boot_completed(adb, serial, stop).await?;
+    sink.send(status("downloading", None, None));
+    let jar = cancellable(stop, jar).await?;
+    sink.send(status("connecting", None, None));
+    run_android(adb, serial, &jar, expected_sha256, sink, stop).await
+}
+
+/// 에뮬레이터가 부팅을 마칠 때까지 기다린다(adb에는 보이지만 아직 화면 서버를 못 올리는 때가 있다). 60초 시한.
+async fn wait_boot_completed(
+    adb: &Path,
+    serial: &str,
+    stop: &mut watch::Receiver<bool>,
+) -> AppResult<()> {
+    for _ in 0..60 {
+        let out = cancellable(
+            stop,
+            process::run(
+                adb,
+                &["-s", serial, "shell", "getprop", "sys.boot_completed"],
+                SHORT,
+            ),
+        )
+        .await?;
+        if out.stdout.trim() == "1" {
+            return Ok(());
+        }
+        cancellable(stop, async {
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            Ok(())
+        })
+        .await?;
+    }
+    Err(AppError::new(TIMEOUT, "기기가 부팅을 마치지 않았다"))
 }
 
 async fn serve(
@@ -328,6 +414,7 @@ mod tests {
     use tokio::io::AsyncWriteExt;
     use tokio::net::TcpListener;
 
+    use super::scrcpy::sha256_hex;
     use super::*;
 
     #[derive(Default)]
@@ -391,9 +478,16 @@ mod tests {
         std::fs::write(&jar, b"jar").unwrap();
         let sink = VecSink::default();
         let (_tx, mut stop) = watch::channel(false);
-        run_android(&adb, "emulator-5554", &jar, &sink, &mut stop)
-            .await
-            .unwrap();
+        run_android(
+            &adb,
+            "emulator-5554",
+            &jar,
+            &sha256_hex(b"jar"),
+            &sink,
+            &mut stop,
+        )
+        .await
+        .unwrap();
         let got = sink.0.lock().unwrap();
         let tags: Vec<u8> = got.iter().map(|m| m[0]).collect();
         assert_eq!(tags, [TAG_META, TAG_CONFIG, TAG_KEY, TAG_DELTA]);
@@ -420,9 +514,16 @@ mod tests {
         let sink = VecSink::default();
         let (_tx, mut stop) = watch::channel(false);
         let started = std::time::Instant::now();
-        let err = run_android(&adb, "emulator-5554", &jar, &sink, &mut stop)
-            .await
-            .unwrap_err();
+        let err = run_android(
+            &adb,
+            "emulator-5554",
+            &jar,
+            &sha256_hex(b"jar"),
+            &sink,
+            &mut stop,
+        )
+        .await
+        .unwrap_err();
         assert!(
             err.message.contains("영상을 시작하기 전에 끝났다"),
             "{}",
@@ -431,5 +532,82 @@ mod tests {
         assert!(err.message.contains("boom"), "{}", err.message);
         assert!(started.elapsed() < Duration::from_secs(5));
         assert!(sink.0.lock().unwrap().is_empty());
+    }
+
+    /// 부팅이 안 끝난(getprop 0) 가짜 adb. 부른 명령을 `log`에 남긴다.
+    fn booting_adb(dir: &Path) -> (std::path::PathBuf, std::path::PathBuf) {
+        let log = dir.join("calls.log");
+        let path = dir.join("adb");
+        std::fs::write(
+            &path,
+            format!("#!/bin/sh\necho \"$@\" >> {}\nshift 2\ncase \"$1\" in\n  shell) echo 0 ;;\n  forward) echo 1 ;;\nesac\n", log.display()),
+        )
+        .unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        (path, log)
+    }
+
+    // 잡는 결함: 부팅을 기다리는 중·서버 파일을 받는 중에 탭을 닫았는데 중지가 '성공'으로 돌아가 서버 올리기·포트 이음이 이어진다.
+    #[tokio::test]
+    async fn stopping_while_waiting_for_boot_or_download_cancels_before_anything_is_pushed() {
+        let dir = tempfile::tempdir().unwrap();
+        let (adb, log) = booting_adb(dir.path());
+        let jar = dir.path().join("server.jar");
+        std::fs::write(&jar, b"jar").unwrap();
+        let sha = sha256_hex(b"jar");
+        let sink = VecSink::default();
+
+        // 부팅 대기 중 중지.
+        let (tx, mut stop) = watch::channel(false);
+        let stopper = tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            tx.send(true).unwrap();
+        });
+        let err = start_android(
+            &adb,
+            "emulator-5554",
+            &sha,
+            async { Ok(jar.clone()) },
+            &sink,
+            &mut stop,
+        )
+        .await
+        .unwrap_err();
+        stopper.await.unwrap();
+        assert_eq!(err.kind, CANCELLED);
+
+        // 서버 파일 받는 중 중지(받기는 끝나지 않는다). 부팅은 끝난 기기로 바꾼다.
+        std::fs::write(
+            &adb,
+            format!(
+                "#!/bin/sh\necho \"$@\" >> {}\nshift 2\ncase \"$1\" in\n  shell) echo 1 ;;\nesac\n",
+                log.display()
+            ),
+        )
+        .unwrap();
+        let (tx, mut stop) = watch::channel(false);
+        let stopper = tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            tx.send(true).unwrap();
+        });
+        let err = start_android(
+            &adb,
+            "emulator-5554",
+            &sha,
+            std::future::pending(),
+            &sink,
+            &mut stop,
+        )
+        .await
+        .unwrap_err();
+        stopper.await.unwrap();
+        assert_eq!(err.kind, CANCELLED);
+
+        // 부하가 크면 첫 호출이 돌기도 전에 취소될 수 있어 기록이 없을 수도 있다(그것도 '아무것도 안 올렸다'이다).
+        let calls = std::fs::read_to_string(&log).unwrap_or_default();
+        assert!(
+            !calls.contains("push") && !calls.contains("forward"),
+            "중지 뒤에도 준비가 이어졌다: {calls}"
+        );
     }
 }

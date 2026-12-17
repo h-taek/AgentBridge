@@ -219,8 +219,13 @@ fn developer_dir() -> String {
 }
 
 /// CoreSimulator와 SimulatorKit을 프로세스에 읽는다. 비공개 프레임워크라 링크하지 않고 ObjC 런타임으로만 쓴다. Xcode 27은
-/// SimulatorKit을 `Contents/SharedFrameworks`로 옮겼다.
+/// SimulatorKit을 `Contents/SharedFrameworks`로 옮겼다. 프로세스당 한 번만 한다(화면 받기·전원 단추가 부를 때마다 읽지 않는다).
 pub(super) fn load_frameworks() {
+    static LOADED: std::sync::OnceLock<()> = std::sync::OnceLock::new();
+    LOADED.get_or_init(load_frameworks_once);
+}
+
+fn load_frameworks_once() {
     let dev = developer_dir();
     let candidates = [
         "/Library/Developer/PrivateFrameworks/CoreSimulator.framework/CoreSimulator".to_string(),
@@ -631,42 +636,55 @@ fn wire_up(
     Ok(registrations)
 }
 
-fn surface_of(descriptor: &AnyObject) -> *const c_void {
-    unsafe {
-        let surface: *mut AnyObject = msg_send![descriptor, framebufferSurface];
-        surface as *const c_void
+/// 소유한 프레임버퍼 표면(IOSurface) 하나. SimulatorKit이 표면을 다시 만들거나 되돌려 쓰는 동안에도 크기 조회·잠금·인코딩이 끝날 때까지
+/// 같은 표면이 살아 있도록 가져올 때 retain하고 버릴 때 release한다(`Retained`).
+struct Surface(Id);
+
+impl Surface {
+    fn ptr(&self) -> *const c_void {
+        Retained::as_ptr(&self.0) as *const c_void
+    }
+
+    fn size(&self) -> SurfaceSize {
+        unsafe {
+            SurfaceSize {
+                width: IOSurfaceGetWidth(self.ptr()),
+                height: IOSurfaceGetHeight(self.ptr()),
+            }
+        }
     }
 }
 
-/// 살아 있는 표면 중 기기 화면과 맞는 것을 고른다(없으면 가장 큰 것).
+/// 디스크립터가 지금 가진 표면을 소유 참조로 가져온다(없으면 `None`).
+fn surface_of(descriptor: &AnyObject) -> Option<Surface> {
+    let surface: Option<Id> = unsafe { msg_send![descriptor, framebufferSurface] };
+    surface.map(Surface)
+}
+
+/// 살아 있는 표면 중 기기 화면과 맞는 것을 고른다(없으면 가장 큰 것). 고른 표면만 소유해 돌려주고 나머지는 바로 놓는다.
+/// 이 한 번 가져온 표면으로 크기 조회·seed·잠금·인코딩을 모두 한다(그 사이 표면이 바뀌어도 같은 것을 본다).
 fn best_surface(
     registrations: &[Registration],
     expected: &[SurfaceSize],
-) -> Option<(usize, *const c_void)> {
-    let surfaces: Vec<*const c_void> = registrations
+) -> Option<(usize, Surface)> {
+    let mut surfaces: Vec<Option<Surface>> = registrations
         .iter()
         .map(|r| surface_of(&r.descriptor))
         .collect();
     let sizes: Vec<SurfaceSize> = surfaces
         .iter()
-        .map(|&s| {
-            if s.is_null() {
+        .map(|s| {
+            s.as_ref().map_or(
                 SurfaceSize {
                     width: 0,
                     height: 0,
-                }
-            } else {
-                unsafe {
-                    SurfaceSize {
-                        width: IOSurfaceGetWidth(s),
-                        height: IOSurfaceGetHeight(s),
-                    }
-                }
-            }
+                },
+                Surface::size,
+            )
         })
         .collect();
     let (index, _) = select_surface(&sizes, expected)?;
-    Some((index, surfaces[index]))
+    surfaces[index].take().map(|surface| (index, surface))
 }
 
 /// 시뮬레이터 하나의 화면을 받는 중인 세션. 버리면 멈춘다.
@@ -780,13 +798,13 @@ fn capture_thread(
                 return;
             };
             // 같은 내용을 되풀이해 인코딩하지 않는다. 다만 한 장도 못 보냈거나 `force`(한가한 간격)면 보낸다.
-            let seed = unsafe { IOSurfaceGetSeed(surface) };
+            let seed = unsafe { IOSurfaceGetSeed(surface.ptr()) };
             let changed = seeds.insert(index, seed) != Some(seed);
             if frames_sent > 0 && !changed && !force {
                 return;
             }
             if let Some(mut frame) =
-                unsafe { encode_surface(surface, options.max_edge, options.quality) }
+                unsafe { encode_surface(surface.ptr(), options.max_edge, options.quality) }
             {
                 frame.encode_ms = started.elapsed().as_secs_f32() * 1000.0;
                 frames_sent += 1;

@@ -4,7 +4,7 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use tokio::io::{AsyncBufReadExt, BufReader};
@@ -234,6 +234,7 @@ pub async fn list(sdk: &Sdk, booting: &Booting) -> AppResult<Vec<DeviceInfo>> {
             id: device.serial.clone(),
             name,
             state,
+            physical: !device.is_emulator,
         });
     }
     for avd in avds {
@@ -249,6 +250,7 @@ pub async fn list(sdk: &Sdk, booting: &Booting) -> AppResult<Vec<DeviceInfo>> {
             id: avd.clone(),
             name: avd,
             state,
+            physical: false,
         });
     }
     Ok(devices)
@@ -257,27 +259,49 @@ pub async fn list(sdk: &Sdk, booting: &Booting) -> AppResult<Vec<DeviceInfo>> {
 /// 기기 참조(시리얼 또는 AVD 이름)를 켜져 있는 기기의 시리얼로 푼다. 켜져 있지 않으면 `None`이다.
 pub async fn resolve_serial(sdk: &Sdk, id: &str, name: Option<&str>) -> AppResult<Option<String>> {
     let running = running_devices(sdk).await?;
+    // 실기기는 시리얼이 식별자다.
     if running
         .iter()
-        .any(|d| d.serial == id && d.state == "device")
+        .any(|d| !d.is_emulator && d.serial == id && d.state == "device")
     {
         return Ok(Some(id.to_string()));
     }
+    // 에뮬레이터는 AVD 이름이 식별자다. 시리얼(emulator-5554)은 포트 번호라 다시 켜면 다른 AVD의 것이 될 수 있어 믿지 않는다.
+    // 꺼진 AVD를 고른 참조는 id가 곧 AVD 이름이다.
+    let wanted = name.unwrap_or(id);
     for device in running
         .iter()
         .filter(|d| d.is_emulator && d.state == "device")
     {
         if let Some(avd) = avd_name_of(sdk, &device.serial).await
-            && (avd == id || Some(avd.as_str()) == name)
+            && (avd == wanted || avd == id)
         {
             return Ok(Some(device.serial.clone()));
         }
+    }
+    // 이름 없이 시리얼만 아는 참조(AVD 이름을 알 길이 없을 때)만 그 시리얼을 그대로 쓴다.
+    if name.is_none()
+        && running
+            .iter()
+            .any(|d| d.is_emulator && d.serial == id && d.state == "device")
+    {
+        return Ok(Some(id.to_string()));
     }
     Ok(None)
 }
 
 /// 꺼진 AVD를 뒤에서 켠다(창 없이 — Orca와 같다). 앱이 끝나도 에뮬레이터는 남는다. 4초 안에 실패로 끝나면 그 마지막 줄을 오류로 돌린다.
 pub async fn boot_avd(sdk: &Sdk, avd: &str, booting: &Booting) -> AppResult<()> {
+    boot_avd_within(sdk, avd, booting, Duration::from_secs(4)).await
+}
+
+/// `boot_avd`의 시한을 정할 수 있는 꼴(시험이 짧게 준다).
+async fn boot_avd_within(
+    sdk: &Sdk,
+    avd: &str,
+    booting: &Booting,
+    early_window: Duration,
+) -> AppResult<()> {
     let Some(emulator) = &sdk.emulator else {
         return Err(AppError::tool_missing("emulator"));
     };
@@ -297,40 +321,51 @@ pub async fn boot_avd(sdk: &Sdk, avd: &str, booting: &Booting) -> AppResult<()> 
         .stderr(Stdio::piped())
         .spawn()?;
     booting.mark(avd);
-    let mut tail: Vec<String> = Vec::new();
-    let stderr = child.stderr.take();
-    let early = tokio::time::timeout(Duration::from_secs(4), async {
-        if let Some(stderr) = stderr {
-            let mut lines = BufReader::new(stderr).lines();
-            // 에뮬레이터가 계속 도는 동안은 4초 시한이 끊는다. 로그만 모은다.
-            let reader = async {
-                while let Ok(Some(line)) = lines.next_line().await {
-                    tail.push(line);
-                    if tail.len() > 3 {
-                        tail.remove(0);
+    // stderr는 에뮬레이터가 끝날 때까지 끝까지 읽어 버린다. 읽는 쪽을 닫으면 늦게 로그를 쓰는 에뮬레이터가 SIGPIPE로 죽는다.
+    // 첫 시한 안에 실패했을 때 사유로 쓰도록 끝 몇 줄만 쥔다.
+    let tail = Arc::new(Mutex::new(Vec::<String>::new()));
+    let drain = child.stderr.take().map(|stderr| {
+        let tail = tail.clone();
+        tokio::spawn(async move {
+            let mut reader = BufReader::new(stderr);
+            let mut line = Vec::new();
+            loop {
+                line.clear();
+                match reader.read_until(b'\n', &mut line).await {
+                    Ok(0) | Err(_) => break,
+                    Ok(_) => {
+                        let mut tail = tail.lock().unwrap();
+                        tail.push(String::from_utf8_lossy(&line).trim_end().to_string());
+                        if tail.len() > 3 {
+                            tail.remove(0);
+                        }
                     }
                 }
-            };
-            tokio::select! { () = reader => {}, status = child.wait() => return Some(status) }
-        }
-        Some(child.wait().await)
-    })
-    .await;
-    match early {
-        Ok(Some(Ok(status))) if !status.success() => {
+            }
+        })
+    });
+    match tokio::time::timeout(early_window, child.wait()).await {
+        Ok(Ok(status)) if !status.success() => {
             booting.clear(avd);
+            if let Some(drain) = drain {
+                // 닫힌 파이프의 마지막 줄이 모이도록 잠깐 기다린다.
+                let _ = tokio::time::timeout(Duration::from_millis(500), drain).await;
+            }
+            let tail = tail.lock().unwrap().join("\n");
             Err(AppError::new(
                 IO,
                 if tail.is_empty() {
                     format!("에뮬레이터가 곧바로 끝났다 ({status})")
                 } else {
-                    tail.join("\n")
+                    tail
                 },
             ))
         }
-        Ok(Some(Err(e))) => Err(e.into()),
-        _ => {
-            // 계속 도는 에뮬레이터는 그대로 두고, 종료 신호만 받아 간다(좀비를 남기지 않는다).
+        Ok(Err(e)) => Err(e.into()),
+        // 깨끗이 끝났다(런처가 실제 에뮬레이터에 넘긴 경우). stderr 읽기는 계속 돈다.
+        Ok(Ok(_)) => Ok(()),
+        // 계속 도는 에뮬레이터는 그대로 두고, 종료 신호만 받아 간다(좀비를 남기지 않는다).
+        Err(_) => {
             tokio::spawn(async move {
                 let _ = child.wait().await;
             });
@@ -433,5 +468,87 @@ mod tests {
             first_non_status_line("Pixel_8\nOK\n").as_deref(),
             Some("Pixel_8")
         );
+    }
+
+    use std::os::unix::fs::PermissionsExt;
+
+    fn script(dir: &Path, name: &str, body: &str) -> PathBuf {
+        let path = dir.join(name);
+        std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        path
+    }
+
+    /// 에뮬레이터 둘이 떠 있는 가짜 adb: 5554는 Pixel_9, 5556은 Pixel_8.
+    fn two_emulators(dir: &Path) -> Sdk {
+        let adb = script(
+            dir,
+            "adb",
+            r#"case "$1" in
+  devices) printf 'List of devices attached\nemulator-5554 device product:x model:a\nemulator-5556 device product:x model:b\nR58M device product:y model:SM_G\n' ;;
+  -s) if [ "$3" = emu ]; then case "$2" in emulator-5554) echo Pixel_9; echo OK ;; emulator-5556) echo Pixel_8; echo OK ;; esac; fi ;;
+esac"#,
+        );
+        Sdk {
+            adb,
+            emulator: None,
+        }
+    }
+
+    // 잡는 결함: 저장해 둔 시리얼(emulator-5554, 포트 기반)이 지금은 다른 AVD(Pixel_9)의 것인데 이름보다 먼저 믿어 엉뚱한 에뮬레이터에 붙는다.
+    #[tokio::test]
+    async fn an_emulator_is_found_by_avd_name_not_by_a_reused_serial() {
+        let dir = tempfile::tempdir().unwrap();
+        let sdk = two_emulators(dir.path());
+        let found = resolve_serial(&sdk, "emulator-5554", Some("Pixel_8"))
+            .await
+            .unwrap();
+        assert_eq!(found.as_deref(), Some("emulator-5556"));
+        // 그 AVD가 떠 있지 않으면 같은 시리얼의 다른 에뮬레이터로 대신하지 않는다.
+        let none = resolve_serial(&sdk, "emulator-5554", Some("Pixel_Gone"))
+            .await
+            .unwrap();
+        assert_eq!(none, None);
+        // 실기기는 시리얼이 식별자다.
+        let phone = resolve_serial(&sdk, "R58M", Some("SM_G")).await.unwrap();
+        assert_eq!(phone.as_deref(), Some("R58M"));
+    }
+
+    // 잡는 결함: 켠 지 4초 뒤 stderr 파이프를 닫아, 에뮬레이터가 늦게 로그를 쓰다 SIGPIPE로 죽는다.
+    #[tokio::test]
+    async fn emulator_keeps_running_after_the_early_window_even_when_it_logs_later() {
+        let dir = tempfile::tempdir().unwrap();
+        let marker = dir.path().join("survived");
+        let emulator = script(
+            dir.path(),
+            "emulator",
+            &format!(
+                r#"if [ "$1" = "-list-avds" ]; then echo Pixel_8; exit 0; fi
+sleep 0.6
+echo "late log line" >&2
+echo ok > {}
+sleep 0.2"#,
+                marker.display()
+            ),
+        );
+        let sdk = Sdk {
+            adb: dir.path().join("adb"),
+            emulator: Some(emulator),
+        };
+        boot_avd_within(
+            &sdk,
+            "Pixel_8",
+            &Booting::default(),
+            Duration::from_millis(150),
+        )
+        .await
+        .unwrap();
+        for _ in 0..40 {
+            if marker.exists() {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        panic!("에뮬레이터가 늦은 로그를 쓰다 죽었다");
     }
 }

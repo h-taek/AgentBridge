@@ -16,21 +16,21 @@ mod ios_capture;
 #[cfg(target_os = "macos")]
 mod ios_power;
 mod process;
+mod registry;
 mod scrcpy;
 mod simctl;
 mod stream;
 mod types;
 
-use std::collections::HashMap;
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Duration;
 
 use tauri::ipc::{Channel, Invoke, InvokeResponseBody};
 use tauri::{AppHandle, Manager, Runtime, State};
 use tokio::sync::watch;
 
-use crate::error::{AppError, AppResult, IO, NOT_FOUND, TIMEOUT, TOOL_MISSING, UNAVAILABLE};
+use crate::error::{AppError, AppResult, IO, NOT_FOUND, TOOL_MISSING, UNAVAILABLE};
+use registry::{Streams, Tasks};
 use stream::Sink;
 use types::{
     DeviceList, DeviceRef, Platform, PlatformStatus, REASON_SDK_MISSING, REASON_XCODE_MISSING,
@@ -39,26 +39,16 @@ use types::{
 /// 목록을 못 읽은 사유(도구는 있는데 실패).
 const REASON_ERROR: &str = "error";
 
-struct Running {
-    generation: u64,
-    stop: watch::Sender<bool>,
-}
+/// 앱이 끝날 때 스트림 작업의 정리(포트 제거·서버 종료)를 기다리는 시간.
+const EXIT_CLEANUP: Duration = Duration::from_secs(3);
 
 #[derive(Default)]
 pub struct Mobile {
-    streams: Arc<Mutex<HashMap<String, Running>>>,
-    generation: AtomicU64,
+    streams: Arc<Streams>,
+    tasks: Arc<Tasks>,
     booting: adb::Booting,
     /// scrcpy 서버 파일을 둘 앱 저장소 폴더.
     data_root: std::sync::OnceLock<std::path::PathBuf>,
-}
-
-impl Mobile {
-    fn stop(&self, tab_id: &str) {
-        if let Some(running) = self.streams.lock().unwrap().remove(tab_id) {
-            let _ = running.stop.send(true);
-        }
-    }
 }
 
 pub fn handler<R: Runtime>() -> impl Fn(Invoke<R>) -> bool + Send + Sync + 'static {
@@ -87,12 +77,12 @@ pub fn init<R: Runtime>(app: &AppHandle<R>) -> AppResult<()> {
     Ok(())
 }
 
-/// 앱이 끝날 때 한 번 부른다. 도는 스트림을 모두 멈춘다.
+/// 앱이 끝날 때 한 번 부른다. 도는 스트림을 모두 멈추고, 각 작업이 adb 포트 연결을 지우고 서버를 죽이는 것을 잠깐 기다린다.
 pub fn on_exit<R: Runtime>(app: &AppHandle<R>) {
     if let Some(mobile) = app.try_state::<Mobile>() {
-        let ids: Vec<String> = mobile.streams.lock().unwrap().keys().cloned().collect();
-        for id in ids {
-            mobile.stop(&id);
+        mobile.streams.stop_all();
+        if !tauri::async_runtime::block_on(mobile.tasks.wait_idle(EXIT_CLEANUP)) {
+            tracing::warn!("모바일 스트림 정리가 제때 끝나지 않았다");
         }
     }
 }
@@ -239,28 +229,25 @@ async fn ios_only(work: impl std::future::Future<Output = AppResult<()>>) -> App
 // ---------------------------------------------------------------------------------------------------------------------
 // 스트림
 
-/// 스트림을 시작한다. 바로 돌아오고, 진행과 실패는 채널의 상태 메시지로 간다. 같은 탭의 앞 스트림은 먼저 멈춘다.
+/// 스트림을 시작한다. 바로 돌아오고, 진행과 실패는 채널의 상태 메시지로 간다. 같은 탭의 앞 스트림은 먼저 멈춘다. `seq`는 웹뷰가 탭 안에서
+/// 늘려 가며 매기는 순번이고, 이미 멈춘 순번의 늦게 온 시작은 버린다(`registry`).
 #[tauri::command]
 async fn mobile_stream_start(
     state: State<'_, Mobile>,
     tab_id: String,
+    seq: u64,
     device: DeviceRef,
     channel: Channel<InvokeResponseBody>,
 ) -> AppResult<()> {
-    state.stop(&tab_id);
-    let generation = state.generation.fetch_add(1, Ordering::SeqCst) + 1;
-    let (stop_tx, mut stop_rx) = watch::channel(false);
-    state.streams.lock().unwrap().insert(
-        tab_id.clone(),
-        Running {
-            generation,
-            stop: stop_tx,
-        },
-    );
+    let Some((generation, mut stop_rx)) = state.streams.admit(&tab_id, seq) else {
+        return Ok(());
+    };
     let data_root = state.data_root.get().cloned().unwrap_or_default();
     let sink: Arc<dyn Sink> = Arc::new(ChannelSink(channel));
-    let table = Handle(state.streams.clone());
+    let streams = state.streams.clone();
+    let guard = state.tasks.enter();
     tauri::async_runtime::spawn(async move {
+        let _guard = guard;
         sink.send(stream::status("connecting", None, None));
         let result = connect(&device, &data_root, sink.clone(), &mut stop_rx).await;
         let stopped = *stop_rx.borrow();
@@ -268,35 +255,22 @@ async fn mobile_stream_start(
             Ok(()) if !stopped => {
                 sink.send(stream::status("ended", None, None));
             }
+            // 멈추라고 해서 그만둔 것은 실패도 끝남도 아니라 알리지 않는다.
             Ok(()) => {}
+            Err(e) if stopped || e.kind == stream::CANCELLED => {}
             Err(e) => {
                 sink.send(stream::status("error", Some(&e.kind), Some(&e.message)));
             }
         }
-        table.forget(&tab_id, generation);
+        streams.forget(&tab_id, generation);
     });
     Ok(())
 }
 
 #[tauri::command]
-async fn mobile_stream_stop(state: State<'_, Mobile>, tab_id: String) -> AppResult<()> {
-    state.stop(&tab_id);
+async fn mobile_stream_stop(state: State<'_, Mobile>, tab_id: String, seq: u64) -> AppResult<()> {
+    state.streams.stop(&tab_id, seq);
     Ok(())
-}
-
-/// 끝난 스트림을 목록에서 뺀다(그사이 같은 탭에 새 스트림이 들어왔으면 그대로 둔다).
-struct Handle(Arc<Mutex<HashMap<String, Running>>>);
-
-impl Handle {
-    fn forget(&self, tab_id: &str, generation: u64) {
-        let mut streams = self.0.lock().unwrap();
-        if streams
-            .get(tab_id)
-            .is_some_and(|r| r.generation == generation)
-        {
-            streams.remove(tab_id);
-        }
-    }
 }
 
 async fn connect(
@@ -314,61 +288,15 @@ async fn connect(
             else {
                 return Err(AppError::new(NOT_FOUND, "기기가 켜져 있지 않다"));
             };
-            wait_boot_completed(&sdk, &serial, stop).await?;
-            sink.send(stream::status("downloading", None, None));
-            let jar = scrcpy::ensure_jar(data_root.to_path_buf()).await?;
-            sink.send(stream::status("connecting", None, None));
-            stream::run_android(&sdk.adb, &serial, &jar, sink.as_ref(), stop).await
+            stream::start_android(
+                &sdk.adb,
+                &serial,
+                scrcpy::SERVER_SHA256,
+                scrcpy::ensure_jar(data_root.to_path_buf()),
+                sink.as_ref(),
+                stop,
+            )
+            .await
         }
-    }
-}
-
-/// 에뮬레이터가 부팅을 마칠 때까지 기다린다(adb에는 보이지만 아직 화면 서버를 못 올리는 때가 있다). 60초 시한.
-async fn wait_boot_completed(
-    sdk: &adb::Sdk,
-    serial: &str,
-    stop: &mut watch::Receiver<bool>,
-) -> AppResult<()> {
-    for _ in 0..60 {
-        if *stop.borrow() {
-            return Ok(());
-        }
-        let out = process::run(
-            &sdk.adb,
-            &["-s", serial, "shell", "getprop", "sys.boot_completed"],
-            process::SHORT,
-        )
-        .await?;
-        if out.stdout.trim() == "1" {
-            return Ok(());
-        }
-        tokio::select! {
-            _ = stop.changed() => return Ok(()),
-            () = tokio::time::sleep(Duration::from_secs(1)) => {}
-        }
-    }
-    Err(AppError::new(TIMEOUT, "기기가 부팅을 마치지 않았다"))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    // 잡는 결함: 같은 탭이 새 스트림을 시작했는데 앞 스트림의 끝 정리가 새 스트림을 표에서 지워 멈출 수 없게 된다.
-    #[test]
-    fn a_finished_stream_does_not_forget_its_replacement() {
-        let table: Arc<Mutex<HashMap<String, Running>>> = Arc::default();
-        let (tx, _rx) = watch::channel(false);
-        table.lock().unwrap().insert(
-            "tab".into(),
-            Running {
-                generation: 2,
-                stop: tx,
-            },
-        );
-        Handle(table.clone()).forget("tab", 1);
-        assert!(table.lock().unwrap().contains_key("tab"));
-        Handle(table.clone()).forget("tab", 2);
-        assert!(!table.lock().unwrap().contains_key("tab"));
     }
 }

@@ -37,7 +37,12 @@ pub fn parse_devices(json: &str) -> AppResult<Vec<DeviceInfo>> {
                     Some("Booting") => DeviceState::Booting,
                     _ => DeviceState::Shutdown,
                 };
-                Some(DeviceInfo { id, name, state })
+                Some(DeviceInfo {
+                    id,
+                    name,
+                    state,
+                    physical: false,
+                })
             })
             .collect();
         list.sort_by(|a, b| a.name.cmp(&b.name));

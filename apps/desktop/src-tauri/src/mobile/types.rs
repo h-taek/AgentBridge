@@ -31,6 +31,8 @@ pub struct DeviceInfo {
     pub id: String,
     pub name: String,
     pub state: DeviceState,
+    /// 실제 기기(adb 시리얼이 식별자). 시뮬레이터·에뮬레이터는 거짓이다(UDID·AVD 이름이 식별자).
+    pub physical: bool,
 }
 
 /// 한 플랫폼의 기기 목록. `available`이 거짓이면 `reason`이 '설치 필요' 안내의 종류다.

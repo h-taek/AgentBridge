@@ -61,6 +61,24 @@ describe('device choice', () => {
     expect(resolveDevice(l, { platform: 'ios', id: 'U9' })).toBeNull();
   });
 
+  // 잡는 결함: 저장해 둔 시리얼(emulator-5554)이 지금은 다른 AVD의 것인데 이름보다 먼저 믿어 엉뚱한 에뮬레이터에 붙고 메뉴 체크도 그쪽에 붙는다.
+  it('does not trust a saved emulator serial that now belongs to another AVD, but trusts a physical device serial', () => {
+    const l = list({
+      android: {
+        available: true,
+        reason: null,
+        devices: [
+          { id: 'emulator-5554', name: 'Pixel_9', state: 'booted' },
+          { id: 'R58M', name: 'SM_G', state: 'booted', physical: true },
+        ],
+      },
+    });
+    expect(resolveDevice(l, { platform: 'android', id: 'emulator-5554', name: 'Pixel_8' })).toBeNull();
+    expect(resolveDevice(l, { platform: 'android', id: 'R58M', name: 'SM_G' })?.ref.id).toBe('R58M');
+    const items = deviceMenuItems(l, { platform: 'android', id: 'emulator-5554', name: 'Pixel_8' }, t);
+    expect(items.filter((i) => 'checked' in i && i.checked)).toEqual([]);
+  });
+
   // 잡는 결함: 못 쓰는 플랫폼(Xcode·SDK 없음)이 메뉴에서 고를 수 있는 항목으로 뜨거나 사유 없이 비어 보인다. 지금 기기에 체크가 안 붙는다.
   it('builds the device menu: unavailable platform shows its reason, current device is checked', () => {
     const l = list({

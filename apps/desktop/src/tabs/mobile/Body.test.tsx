@@ -39,6 +39,7 @@ vi.mock('../../state/store', () => ({
 vi.mock('../../overlays', () => ({ openMenu: m.openMenu, toast: m.toast }));
 
 const { MobileBody } = await import('./Body');
+const { AppError } = await import('../../invoke');
 
 const empty = { available: true, reason: null, devices: [] };
 const flush = async () => {
@@ -113,5 +114,41 @@ describe('MobileBody', () => {
     expect(m.openMenu.mock.calls[0][2]).toMatchObject({ probe: 'mobile-device' });
     expect(m.boot).toHaveBeenCalledWith({ platform: 'ios', id: 'U2', name: 'iPad' });
     expect(m.setTabData).toHaveBeenCalledWith('mobile:/ws', { path: '/ws', device: { platform: 'ios', id: 'U2', name: 'iPad' } });
+  });
+
+  // 잡는 결함: 첫 화면을 받기 전의 실패(서버 시작 실패·끊김)에서 영영 다시 붙지 않는다. 다시 붙기는 2초 · 4초로 늘어나고, 설치 필요 같은 영구
+  // 오류는 되풀이하지 않는다.
+  describe('reconnecting', () => {
+    const status = (state: string, kind?: string) => {
+      const body = new TextEncoder().encode(JSON.stringify({ state, kind, message: 'boom' }));
+      return new Uint8Array([1, ...body]).buffer;
+    };
+
+    beforeEach(() => vi.useFakeTimers());
+    afterEach(() => vi.useRealTimers());
+
+    it('retries a transient failure with growing delays and gives up on a permanent one', async () => {
+      m.devices.mockResolvedValue(withDevices([{ id: 'U1', name: 'iPhone 18 Pro', state: 'booted' }]));
+      mount({ path: '/ws', device: { platform: 'ios', id: 'U1', name: 'iPhone 18 Pro' } });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(m.startStream).toHaveBeenCalledTimes(1);
+
+      m.startStream.mock.calls[0][2](status('error', 'io'));
+      await vi.advanceTimersByTimeAsync(1999);
+      expect(m.startStream).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(m.startStream).toHaveBeenCalledTimes(2);
+
+      // 시작 명령 자체가 실패해도 다시 붙는다(두 번째는 4초 뒤).
+      m.startStream.mock.calls[1][3](new AppError('io', 'start failed'));
+      await vi.advanceTimersByTimeAsync(3999);
+      expect(m.startStream).toHaveBeenCalledTimes(2);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(m.startStream).toHaveBeenCalledTimes(3);
+
+      m.startStream.mock.calls[2][2](status('error', 'tool-missing'));
+      await vi.advanceTimersByTimeAsync(120_000);
+      expect(m.startStream).toHaveBeenCalledTimes(3);
+    });
   });
 });
