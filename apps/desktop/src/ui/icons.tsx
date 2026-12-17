@@ -71,6 +71,13 @@ const PATHS: Record<string, JSX.Element> = {
     </>
   ),
   x: <path d="M7 7l10 10M17 7L7 17" />,
+  pin: (
+    <>
+      <path d="M9 4h6l-1 6 3 3H7l3-3z" />
+      <path d="M12 16v5" />
+    </>
+  ),
+  trash: <path d="M4 7h16M9 7V4.5h6V7M6.5 7l1 13h9l1-13" />,
   split: (
     <>
       <rect x="3" y="4" width="18" height="16" rx="2" />
