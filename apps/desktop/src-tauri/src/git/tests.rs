@@ -2,7 +2,7 @@
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::mpsc;
+use std::sync::{Arc, mpsc};
 use std::time::Duration;
 
 use tempfile::TempDir;
@@ -13,6 +13,7 @@ use super::repo::{self, Repo};
 use super::status::{self, parse_numstat, parse_status};
 use super::versions;
 use super::watch::{self, Sinks};
+use super::{Git, WatchItem};
 
 fn git(dir: &Path, args: &[&str]) -> String {
     let out = Command::new("git")
@@ -853,7 +854,7 @@ fn watching_with(
         watch::WorkTree {
             top: r.top.clone(),
             tracked: load(),
-            reload: Box::new(load),
+            reload: Arc::new(load),
         }
     });
     let h =
@@ -1280,4 +1281,59 @@ async fn tracked_paths_lists_the_index() {
         .collect();
     got.sort();
     assert_eq!(got, ["a.txt", "dir/b.txt"]);
+}
+
+// ─── 검토 라운드 3 ───
+
+#[tokio::test]
+async fn watch_notification_does_not_wait_for_a_slow_tracked_list_reload() {
+    let tree = tempfile::tempdir().unwrap();
+    git(tree.path(), &["init", "-q", "-b", "main"]);
+    write(tree.path(), ".gitignore", "ignored/\n");
+    write(tree.path(), "a.txt", "a\n");
+    git(tree.path(), &["add", "-A"]);
+    git(tree.path(), &["commit", "-q", "-m", "first"]);
+    let r = open(tree.path()).await;
+    let (tx, rx) = mpsc::channel();
+    let sinks = Sinks::default();
+    sinks.replace(move |m| tx.send(m.clone()).is_ok());
+    let wt = watch::WorkTree {
+        top: r.top.clone(),
+        tracked: Default::default(),
+        // 큰 저장소의 `ls-files`처럼 오래 걸린다.
+        reload: Arc::new(|| {
+            std::thread::sleep(Duration::from_secs(4));
+            Default::default()
+        }),
+    };
+    let _h = watch::start("c".into(), &r.git_dir, &r.common_dir, Some(wt), sinks).unwrap();
+    std::thread::sleep(Duration::from_millis(300));
+    write(tree.path(), "b.txt", "b\n");
+    git(tree.path(), &["add", "b.txt"]); // 인덱스 변경 → 추적 목록 갱신 요청
+    rx.recv_timeout(Duration::from_millis(2200))
+        .expect("느린 갱신에 막히지 않고 기한 안에 알린다");
+}
+
+#[tokio::test]
+async fn resubscribe_waits_for_an_update_in_progress_so_stale_handles_cannot_come_back() {
+    let d = fresh();
+    let g = Git::default();
+    g.set_watch(vec![WatchItem {
+        cwd: d.path().to_str().unwrap().into(),
+        work_tree: false,
+    }])
+    .await;
+    assert_eq!(g.0.handles.lock().unwrap().len(), 1);
+    // 갱신이 도는 중(잠금을 쥔 중)에 새 문서가 다시 구독한다.
+    let busy = g.0.updating.lock().await;
+    let g2 = g.clone();
+    let task = tokio::spawn(async move { g2.resubscribe(|_| true).await });
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert!(
+        !task.is_finished(),
+        "갱신이 끝나기 전에 다시 구독이 끝나면 갱신이 오래된 감시를 도로 넣을 수 있다"
+    );
+    drop(busy);
+    task.await.unwrap();
+    assert!(g.0.handles.lock().unwrap().is_empty());
 }

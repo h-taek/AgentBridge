@@ -7,7 +7,7 @@ vi.mock('./api', () => ({ gitWatchSet }));
 vi.mock('../../state/store', () => ({ state: { workspaces: [{ path: '/ws' }] } }));
 vi.mock('../files/roots', () => ({ rootsOf: (p: string) => [p, '/extra'] }));
 
-const { acquireWatch, needsWorkTree, resetWatchForTest } = await import('./watcher');
+const { RETRY_MS, acquireWatch, needsWorkTree, resetWatchForTest } = await import('./watcher');
 const tick = () => new Promise((r) => setTimeout(r, 0));
 const sent = () => gitWatchSet.mock.calls.map((c) => c[0]);
 
@@ -82,17 +82,45 @@ describe('acquireWatch', () => {
     ]);
   });
 
-  it('sends the full list again after a failed update', async () => {
-    gitWatchSet.mockRejectedValueOnce(new Error('down'));
-    acquireWatch('/a', false);
-    await tick();
-    await tick();
-    acquireWatch('/b', false);
-    await tick();
-    expect(sent().at(-1)).toEqual([
-      { cwd: '/a', workTree: false },
-      { cwd: '/b', workTree: false },
-    ]);
+  // 잡는 결함: 목록 전송이 한 번 실패하면 다음 구독 변경까지 감시가 어긋난 채 남는다. 최신 목록을 곧 다시 보내야 하고,
+  // 성공한 것만 적용된 것으로 쳐야 한다.
+  it('retries the latest list after a failure and records only successes', async () => {
+    vi.useFakeTimers();
+    try {
+      gitWatchSet.mockRejectedValueOnce(new Error('down'));
+      const a = acquireWatch('/a', false);
+      await vi.advanceTimersByTimeAsync(10);
+      expect(gitWatchSet).toHaveBeenCalledTimes(1);
+      // 구독이 더 바뀌지 않아도 같은 목록을 다시 보낸다.
+      await vi.advanceTimersByTimeAsync(RETRY_MS + 50);
+      expect(sent()).toEqual([[{ cwd: '/a', workTree: false }], [{ cwd: '/a', workTree: false }]]);
+      // 이미 적용된 뒤의 변경은 평소대로 최신 목록 전체를 보낸다.
+      acquireWatch('/b', false);
+      await vi.advanceTimersByTimeAsync(10);
+      expect(sent().at(-1)).toEqual([
+        { cwd: '/a', workTree: false },
+        { cwd: '/b', workTree: false },
+      ]);
+      const calls = gitWatchSet.mock.calls.length;
+      await vi.advanceTimersByTimeAsync(RETRY_MS * 3);
+      expect(gitWatchSet.mock.calls.length).toBe(calls); // 성공했으니 더 보내지 않는다
+      a();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('keeps retrying while the backend stays down, with the same latest list', async () => {
+    vi.useFakeTimers();
+    try {
+      gitWatchSet.mockRejectedValue(new Error('down'));
+      acquireWatch('/a', false);
+      await vi.advanceTimersByTimeAsync(RETRY_MS * 3 + 100);
+      expect(gitWatchSet.mock.calls.length).toBeGreaterThanOrEqual(3);
+      expect(new Set(sent().map((x) => JSON.stringify(x))).size).toBe(1);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 

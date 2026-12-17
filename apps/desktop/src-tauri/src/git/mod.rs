@@ -110,64 +110,78 @@ async fn git_switch(cwd: String, kind: String, name: String) -> AppResult<()> {
     ops::switch(&repo::open(&cwd).await?, &kind, &name).await
 }
 
-/// 감시할 저장소 전부를 정한다(화면이 구독자를 묶어 폴더마다 보낸다). 이미 건 것은 그대로 두고, 빠진 것은 풀고, 새것은 건다.
-/// `work_tree`가 참이면 작업 트리의 파일 변경도 본다. 저장소가 아닌 폴더는 건너뛴다.
+impl Git {
+    /// 감시할 저장소 전부를 정한다. 이미 건 것은 그대로 두고, 빠진 것은 풀고, 새것은 건다. 저장소가 아닌 폴더는 건너뛴다.
+    async fn set_watch(&self, items: Vec<WatchItem>) {
+        let _one = self.0.updating.lock().await;
+        let mut want: HashMap<String, bool> = HashMap::new();
+        for i in items {
+            *want.entry(i.cwd).or_default() |= i.work_tree;
+        }
+        let mut keep: HashMap<String, (bool, watch::Handle)> = {
+            let mut g = self.0.handles.lock().unwrap_or_else(|e| e.into_inner());
+            std::mem::take(&mut *g)
+                .into_iter()
+                .filter(|(k, (wt, _))| want.get(k) == Some(wt))
+                .collect()
+        };
+        for (cwd, work_tree) in want {
+            if keep.contains_key(&cwd) {
+                continue;
+            }
+            let Ok(repo) = repo::open(&cwd).await else {
+                continue;
+            };
+            let wt = if work_tree {
+                let tracked = ops::tracked_paths(&repo).await;
+                let again = repo.clone();
+                Some(watch::WorkTree {
+                    top: repo.top.clone(),
+                    tracked,
+                    reload: Arc::new(move || {
+                        tauri::async_runtime::block_on(ops::tracked_paths(&again))
+                    }),
+                })
+            } else {
+                None
+            };
+            if let Some(h) = watch::start(
+                cwd.clone(),
+                &repo.git_dir,
+                &repo.common_dir,
+                wt,
+                self.0.sinks.clone(),
+            ) {
+                keep.insert(cwd, (work_tree, h));
+            }
+        }
+        *self.0.handles.lock().unwrap_or_else(|e| e.into_inner()) = keep;
+    }
+
+    /// 새 문서(다시 불러오기)가 다시 구독한다: 앞 채널과 감시를 버리고 새 채널을 받는다.
+    /// 진행 중인 감시 목록 갱신이 끝난 뒤에 한다 — 갱신이 앞 문서가 보낸 오래된 감시를 도로 넣지 못하게.
+    async fn resubscribe(&self, sink: impl Fn(&Value) -> bool + Send + Sync + 'static) {
+        let _one = self.0.updating.lock().await;
+        self.clear_handles();
+        self.0.sinks.replace(sink);
+    }
+}
+
+/// 감시할 저장소 전부를 정한다(화면이 구독자를 묶어 폴더마다 보낸다). `work_tree`가 참이면 작업 트리의 파일 변경도 본다.
 #[tauri::command]
 async fn git_watch_set(git: State<'_, Git>, items: Vec<WatchItem>) -> AppResult<()> {
-    let git = git.inner().clone();
-    let _one = git.0.updating.lock().await;
-    let mut want: HashMap<String, bool> = HashMap::new();
-    for i in items {
-        *want.entry(i.cwd).or_default() |= i.work_tree;
-    }
-    let mut keep: HashMap<String, (bool, watch::Handle)> = {
-        let mut g = git.0.handles.lock().unwrap_or_else(|e| e.into_inner());
-        std::mem::take(&mut *g)
-            .into_iter()
-            .filter(|(k, (wt, _))| want.get(k) == Some(wt))
-            .collect()
-    };
-    for (cwd, work_tree) in want {
-        if keep.contains_key(&cwd) {
-            continue;
-        }
-        let Ok(repo) = repo::open(&cwd).await else {
-            continue;
-        };
-        let wt = if work_tree {
-            let tracked = ops::tracked_paths(&repo).await;
-            let again = repo.clone();
-            Some(watch::WorkTree {
-                top: repo.top.clone(),
-                tracked,
-                reload: Box::new(move || {
-                    tauri::async_runtime::block_on(ops::tracked_paths(&again))
-                }),
-            })
-        } else {
-            None
-        };
-        if let Some(h) = watch::start(
-            cwd.clone(),
-            &repo.git_dir,
-            &repo.common_dir,
-            wt,
-            git.0.sinks.clone(),
-        ) {
-            keep.insert(cwd, (work_tree, h));
-        }
-    }
-    *git.0.handles.lock().unwrap_or_else(|e| e.into_inner()) = keep;
+    git.inner().clone().set_watch(items).await;
     Ok(())
 }
 
 /// 채널을 받는다. 새 문서(다시 불러오기)가 다시 구독하면 앞 채널과 감시는 버린다.
 #[tauri::command]
-fn git_subscribe(git: State<'_, Git>, channel: Channel<Value>) {
-    git.clear_handles();
-    git.0
-        .sinks
-        .replace(move |msg| channel.send(msg.clone()).is_ok());
+async fn git_subscribe(git: State<'_, Git>, channel: Channel<Value>) -> AppResult<()> {
+    git.inner()
+        .clone()
+        .resubscribe(move |msg| channel.send(msg.clone()).is_ok())
+        .await;
+    Ok(())
 }
 
 pub fn handler<R: Runtime>() -> impl Fn(Invoke<R>) -> bool + Send + Sync + 'static {

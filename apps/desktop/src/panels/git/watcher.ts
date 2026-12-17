@@ -6,8 +6,12 @@ import { rootsOf } from '../files/roots';
 import { gitWatchSet, type WatchItem } from './api';
 
 const holds = new Map<string, Map<symbol, boolean>>();
+/** 실패한 전송을 다시 보내기까지의 간격. */
+export const RETRY_MS = 1000;
 let flushing = false;
-let lastSent: string | null = null;
+/** 백엔드에 마지막으로 성공해서 적용된 목록(처음 문서는 빈 목록이다). 성공한 것만 적는다. */
+let applied = '[]';
+let retry: ReturnType<typeof setTimeout> | undefined;
 let queue: Promise<void> = Promise.resolve();
 
 function snapshot(): WatchItem[] {
@@ -16,21 +20,28 @@ function snapshot(): WatchItem[] {
     .sort((a, b) => (a.cwd < b.cwd ? -1 : a.cwd > b.cwd ? 1 : 0));
 }
 
+/** 그때의 최신 목록을 보낸다. 이미 적용된 목록이면 보내지 않고, 실패하면 곧 다시 보낸다. */
+function send(): void {
+  queue = queue.then(async () => {
+    const items = snapshot();
+    const key = JSON.stringify(items);
+    if (key === applied) return;
+    try {
+      await gitWatchSet(items);
+      applied = key;
+    } catch {
+      clearTimeout(retry);
+      retry = setTimeout(send, RETRY_MS);
+    }
+  });
+}
+
 function schedule(): void {
   if (flushing) return;
   flushing = true;
   queueMicrotask(() => {
     flushing = false;
-    const items = snapshot();
-    const key = JSON.stringify(items);
-    if (key === lastSent) return;
-    lastSent = key;
-    queue = queue
-      .then(() => gitWatchSet(items))
-      .catch(() => {
-        // 실패하면 다음 변경 때 같은 목록이어도 다시 보낸다.
-        if (lastSent === key) lastSent = null;
-      });
+    send();
   });
 }
 
@@ -66,6 +77,7 @@ export function needsWorkTree(cwd: string): boolean {
 export function resetWatchForTest(): void {
   holds.clear();
   flushing = false;
-  lastSent = null;
+  applied = '[]';
+  clearTimeout(retry);
   queue = Promise.resolve();
 }
