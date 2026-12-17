@@ -54,10 +54,19 @@ struct Batch {
 struct Inner {
     next: u64,
     batches: Vec<Batch>,
+    /// 메인 웹뷰의 끌어 놓기 이벤트에 붙었는가.
+    listening: bool,
 }
 
 #[derive(Default)]
 pub struct Drops(Mutex<Inner>);
+
+impl Drops {
+    /// `init`이 메인 웹뷰를 찾아 끌어 놓기 이벤트에 붙었는가. 메인 창을 만들기 전에 `init`이 돌면 거짓이다.
+    pub fn listening(&self) -> bool {
+        self.0.lock().unwrap().listening
+    }
+}
 
 #[derive(Debug, PartialEq, Serialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
@@ -287,6 +296,7 @@ pub fn init<R: Runtime>(app: &AppHandle<R>) -> AppResult<()> {
     // 이 앱은 tauri `unstable`을 켜서 메인 웹뷰도 창의 자식(WindowChild)이고, 그 끌어 놓기는 웹뷰 이벤트로만 온다
     // (tauri-runtime-wry 2.14 lib.rs 4321·4595줄). 창 이벤트로는 오지 않으므로 여기 한 곳에서만 받는다.
     if let Some(webview) = app.get_webview(MAIN) {
+        webview.state::<Drops>().0.lock().unwrap().listening = true;
         let handle = app.clone();
         webview.on_webview_event(move |event| {
             if let WebviewEvent::DragDrop(DragDropEvent::Drop { paths, position }) = event {

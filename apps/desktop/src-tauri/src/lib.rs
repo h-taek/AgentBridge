@@ -115,8 +115,19 @@ fn init_modules<R: Runtime>(app: &AppHandle<R>) -> AppResult<()> {
     browser::init(app)?;
     mobile::init(app)?;
     quit::init(app)?;
-    drop::init(app)?;
     probe::init(app)
+}
+
+/// 앱을 세운다. 순서가 중요하다: 메인 웹뷰가 필요 없는 모듈을 먼저 세우고, 메인 창을 만든 뒤에, 메인 웹뷰에 붙는 모듈(끌어 놓기)을 세운다.
+/// 설정이 창을 만들던 때(`create: true`)와 달리 창을 `setup`에서 만들므로, 창을 찾는 `init`은 창 뒤에 와야 한다.
+fn setup_app<R: Runtime>(
+    app: &AppHandle<R>,
+    create_main_window: impl FnOnce(&AppHandle<R>) -> tauri::Result<()>,
+) -> Result<(), Box<dyn std::error::Error>> {
+    init_modules(app)?;
+    create_main_window(app)?;
+    drop::init(app)?;
+    Ok(())
 }
 
 fn exit_modules<R: Runtime>(app: &AppHandle<R>) {
@@ -138,13 +149,23 @@ fn exit_modules<R: Runtime>(app: &AppHandle<R>) {
 /// 메인 웹뷰가 이동해도 되는 주소인가. 앱 문서(배포: `tauri://localhost`·`http://tauri.localhost`, 개발: 개발 서버의 출처)만 된다.
 /// 그 밖의 주소로 가면 앱 화면이 통째로 웹 페이지로 바뀌어 작업 화면과 앱에만 붙은 PTY 연결이 사라진다. 페이지 안의 링크는
 /// 화면이 시스템 브라우저로 연다(`browser_open_external`).
+///
+/// 이 훅은 메인 웹뷰의 모든 프레임이 받는다(wry는 최상위 프레임만 가리지 않는다). 워크스페이스 HTML 뷰어는 메인 DOM의 iframe이라 그
+/// 서버(`http://127.0.0.1:<포트>`)와 빈 문서(`about:`)를 막으면 뷰어가 아예 뜨지 않는다. 앱 문서의 CSP `frame-src http://127.0.0.1:*`가 이미
+/// 허용하는 같은 범위를 여기서도 통과시킨다.
 pub fn is_app_url(url: &Url, dev_url: Option<&Url>) -> bool {
     let bundled = match url.scheme() {
         "tauri" => url.host_str() == Some("localhost"),
         "http" | "https" => url.host_str() == Some("tauri.localhost"),
         _ => false,
     };
+    let frame_content = match url.scheme() {
+        "about" => true,
+        "http" => url.host_str() == Some("127.0.0.1"),
+        _ => false,
+    };
     bundled
+        || frame_content
         || dev_url.is_some_and(|dev| {
             url.scheme() == dev.scheme()
                 && url.host_str() == dev.host_str()
@@ -204,8 +225,7 @@ pub fn run() {
         .on_web_content_process_terminate(browser::on_web_content_process_terminate)
         .on_menu_event(quit::on_menu_event)
         .setup(|app| {
-            init_modules(app.handle())?;
-            create_main_window(app.handle())?;
+            setup_app(app.handle(), create_main_window)?;
             // 편집 메뉴(⌘C·⌘V·⌘X·⌘A·⌘Z)가 있어야 WKWebView가 그 단축키를 처리한다. 기본 메뉴에서 Quit만 확인 흐름으로 바꾼다.
             app.set_menu(quit::app_menu(app.handle())?)?;
             #[cfg(target_os = "macos")]
@@ -232,7 +252,24 @@ mod tests {
         ipc::{CallbackFn, InvokeBody},
     };
 
+    // 잡는 결함: 메인 창을 `setup`에서 만들면서 끌어 놓기 `init`이 창보다 먼저 돌아 메인 웹뷰를 못 찾고 파일 끌어 놓기가 통째로 끊긴다.
+    #[test]
+    fn the_drop_module_is_set_up_after_the_main_window_exists() {
+        let app = mock_builder()
+            .invoke_handler(dispatcher())
+            .build(mock_context(noop_assets()))
+            .unwrap();
+        // 메인 창을 만드는 단계는 시험이 대신한다(진짜 창 만들기는 설정과 `from_config`가 한다).
+        setup_app(app.handle(), |app| {
+            WebviewWindowBuilder::new(app, "main", Default::default()).build()?;
+            Ok(())
+        })
+        .unwrap();
+        assert!(app.state::<drop::Drops>().listening());
+    }
+
     // 잡는 결함: 메인 웹뷰가 앱 문서가 아닌 주소(문서 안 링크가 가리키는 웹 페이지, `file:`)로 이동해 작업 화면이 사라진다.
+    // 반대로 이 훅이 iframe의 이동까지 받는다는 것을 잊고 뷰어 서버 주소를 막아 워크스페이스 HTML 뷰어가 아예 뜨지 않는다.
     // 이름만 닮은 호스트(`tauri.localhost.evil.com`)와 개발 서버의 다른 포트도 앱이 아니다.
     #[test]
     fn the_main_webview_may_only_navigate_to_the_app_origin() {
@@ -246,6 +283,14 @@ mod tests {
             assert!(is_app_url(&url(app), None), "{app}");
         }
         assert!(is_app_url(&url("http://localhost:1420/#x"), Some(&dev)));
+        // 워크스페이스 HTML 뷰어 iframe의 서버와 빈 문서: 막으면 뷰어가 뜨지 않는다.
+        for frame in [
+            "http://127.0.0.1:18765/docs/a.html",
+            "about:blank",
+            "about:srcdoc",
+        ] {
+            assert!(is_app_url(&url(frame), None), "{frame}");
+        }
         for outside in [
             "https://example.com/",
             "file:///etc/hosts",
@@ -253,6 +298,8 @@ mod tests {
             "tauri://evil/",
             "http://localhost:1420/",
             "http://localhost:3000/",
+            "https://127.0.0.1/",
+            "http://127.0.0.1.evil.com/",
         ] {
             assert!(!is_app_url(&url(outside), None), "{outside}");
         }

@@ -271,8 +271,6 @@ export function FileViewer(props: {
     claim = null;
     gotReady = true;
     clearTimeout(offTimer);
-    // 브라우저 탭은 브라우저다: 서버 밖으로 가는 링크·양식·스크립트 이동을 막지 말고 알려 달라고 이 문서의 스크립트에 말한다(문서마다 새로 말한다).
-    toFrame({ ab: 'nav', external: 'follow' });
     // 호스트가 이 페이지를 viewer.resolve로 확인할 때까지 보내기를 닫아 둔다.
     setReady(false);
     navSeq += 1;
@@ -294,6 +292,8 @@ export function FileViewer(props: {
         // 페이지(짚기 스크립트)가 자기 주소를 주장하는 것이라 믿지 않는다. 실제로 문서가 로드된 뒤(iframe load)이고 서버 안 경로일 때만
         // 현재 페이지로 받는다. 문서 하나에 준비 신호 하나다. 받은 주소가 서버가 내보낸 HTML인지는 `viewer.resolve`가 다시 확인한다.
         if (!isServerPath(d.url)) break;
+        // 따라가기 모드는 이 신호를 받자마자 말한다(로드를 기다리면 그 사이 스크립트가 서버 밖으로 가려 할 때 기본값인 '막지 않음'으로 지나간다).
+        toFrame({ ab: 'nav', external: 'follow' });
         claim = d.url;
         acceptClaim();
         break;

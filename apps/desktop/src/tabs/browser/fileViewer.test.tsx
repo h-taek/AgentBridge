@@ -254,6 +254,17 @@ describe('FileViewer', () => {
     expect(onLeave.mock.calls).toEqual([['https://example.com/a?b=1']]);
   });
 
+  // 잡는 결함: 따라가기 모드를 iframe 로드가 끝난 뒤에야 알려 줘, 페이지가 뜨자마자(로드 전·직후) 서버 밖으로 가는 스크립트 이동이 기본값인 '막지 않음'으로
+  // 지나간다(실제로 navtest.html이 2.5초 뒤 바깥 주소로 가도 탭이 바뀌지 않았다). 스크립트가 준비 신호를 보내는 즉시 말해야 한다. 서버 밖 경로의 준비 신호에는 말하지 않는다.
+  it('tells the script to follow as soon as it says ready, before the frame load event', async () => {
+    const frame = await mount();
+    const post = vi.spyOn(frame.contentWindow!, 'postMessage');
+    fromFrame(frame, { ab: 'ready', url: '//evil.example/x.html' });
+    expect(post).not.toHaveBeenCalled();
+    fromFrame(frame, { ab: 'ready', url: '/docs/a.html' }); // load는 아직 오지 않았다
+    expect(post).toHaveBeenCalledWith({ ab: 'nav', external: 'follow' }, ORIGIN);
+  });
+
   // 잡는 결함: Navigation API가 없는 웹뷰에서 스크립트 이동이 CSP에 막혀 탭이 빈 화면으로 남는다. 막힌 주소를 신고로 받아 연다.
   it('follows a navigation that the app CSP blocked when the script could not report it', async () => {
     await mount();
