@@ -3,6 +3,8 @@
 import { syntaxTree } from '@codemirror/language';
 import { RangeSetBuilder, type EditorState, type Extension } from '@codemirror/state';
 import { Decoration, type DecorationSet, EditorView, ViewPlugin, type ViewUpdate, WidgetType } from '@codemirror/view';
+import { call } from '../../invoke';
+import { isExternalLink } from '../../ui/external';
 
 /** md 파일인가(라이브 미리보기를 기본으로 켠다). */
 export function isMarkdownFile(path: string): boolean {
@@ -83,7 +85,15 @@ function build(view: EditorView, focused: boolean): DecorationSet {
         if (name === 'StrongEmphasis') marks.push({ from: node.from, to: node.to, deco: Decoration.mark({ class: 'cm-lp-strong' }) });
         if (name === 'Emphasis') marks.push({ from: node.from, to: node.to, deco: Decoration.mark({ class: 'cm-lp-em' }) });
         if (name === 'InlineCode') marks.push({ from: node.from, to: node.to, deco: Decoration.mark({ class: 'cm-lp-icode' }) });
-        if (name === 'Link') marks.push({ from: node.from, to: node.to, deco: Decoration.mark({ class: 'cm-lp-link' }) });
+        if (name === 'Link') {
+          // 주소를 글자에 붙여 둔다. 누르면 그 주소를 연다(linkClicks).
+          const url = node.node.getChild('URL');
+          const href = url ? state.doc.sliceString(url.from, url.to) : '';
+          marks.push({ from: node.from, to: node.to, deco: Decoration.mark({ class: 'cm-lp-link', attributes: href ? { 'data-href': href } : {} }) });
+        }
+        if (name === 'URL' && node.node.parent?.name !== 'Link') {
+          marks.push({ from: node.from, to: node.to, deco: Decoration.mark({ class: 'cm-lp-link', attributes: { 'data-href': state.doc.sliceString(node.from, node.to) } }) });
+        }
         if (name === 'Strikethrough') marks.push({ from: node.from, to: node.to, deco: Decoration.mark({ class: 'cm-lp-strike' }) });
         if (touches(node.from, node.to)) return undefined;
         if (name === 'HeaderMark') {
@@ -147,7 +157,7 @@ const theme = EditorView.theme({
   '.cm-lp-em': { fontStyle: 'italic' },
   '.cm-lp-strike': { textDecoration: 'line-through', color: '#9d9d9d' },
   '.cm-lp-icode': { fontFamily: 'ui-monospace, "SF Mono", Menlo, monospace', fontSize: '.9em', backgroundColor: 'rgba(255,255,255,.07)', borderRadius: '4px', padding: '1px 4px' },
-  '.cm-lp-link': { color: '#3794ff', textDecoration: 'none' },
+  '.cm-lp-link': { color: '#3794ff', textDecoration: 'none', cursor: 'pointer' },
   '.cm-lp-quote': { borderLeft: '3px solid #4b4b4b', paddingLeft: '14px !important', color: '#a8a8a8' },
   '.cm-lp-code': { fontFamily: 'ui-monospace, "SF Mono", Menlo, monospace', fontSize: '13px', backgroundColor: 'rgba(255,255,255,.04)' },
   '.cm-lp-bullet': { color: '#9d9d9d', padding: '0 .2em' },
@@ -155,6 +165,25 @@ const theme = EditorView.theme({
 });
 
 /** 라이브 미리보기 확장. md 언어(문법 트리)가 함께 있어야 기호를 찾는다. */
+/**
+ * 링크 누르기. 링크 문법이 숨겨진 줄(그려진 링크)을 누르거나 ⌘를 누른 채 누르면 웹 주소·메일 주소를 시스템 브라우저로 연다
+ * (옵시디언 라이브 미리보기·VS Code). 커서가 그 줄에 있어 문법이 보이는 동안의 그냥 누르기는 고치기 위한 누르기다.
+ */
+const linkClicks = EditorView.domEventHandlers({
+  mousedown(e, view) {
+    if (e.button !== 0) return false;
+    const el = (e.target as Element | null)?.closest?.('[data-href]');
+    const href = el?.getAttribute('data-href');
+    if (!el || !isExternalLink(href)) return false;
+    const line = view.state.doc.lineAt(view.posAtDOM(el));
+    const editing = view.hasFocus && view.state.selection.ranges.some((r) => r.from <= line.to && r.to >= line.from);
+    if (editing && !e.metaKey) return false;
+    e.preventDefault();
+    void call<void>('browser_open_external', { url: href }).catch(() => undefined);
+    return true;
+  },
+});
+
 export function livePreview(): Extension {
-  return [plugin, theme, EditorView.lineWrapping];
+  return [plugin, theme, linkClicks, EditorView.lineWrapping];
 }
