@@ -24,7 +24,6 @@
   "action.stageAll": "모두 스테이징",
   "action.unstageAll": "모두 스테이징 취소",
   "graph.moreFiles": "… {0}개 파일 더",
-  "graph.loadMore": "더 보기",
   "graph.empty": "커밋이 없다",
   "graph.filesFailed": "바뀐 파일을 읽지 못했다: {0}",
   "state.notRepo": "Git 저장소가 아닌 폴더",

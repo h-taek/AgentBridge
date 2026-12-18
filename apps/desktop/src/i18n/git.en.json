@@ -24,7 +24,6 @@
   "action.stageAll": "Stage All",
   "action.unstageAll": "Unstage All",
   "graph.moreFiles": "… {0} more files",
-  "graph.loadMore": "Load more",
   "graph.empty": "No commits",
   "graph.filesFailed": "Could not read the changed files: {0}",
   "state.notRepo": "Not a Git repository",

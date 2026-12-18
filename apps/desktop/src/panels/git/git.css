@@ -366,19 +366,9 @@
 .gitv .gf.err .pt {
   color: #f48771;
 }
+/* 목록 끝 표시(보이지 않는 1px 줄). 스크롤해 닿으면 다음 묶음을 읽는다. */
 .gitv .gmore {
-  margin: 6px 14px 0;
-  padding: 0;
-  border: 0;
-  background: transparent;
-  color: var(--dim);
-  font: inherit;
-  font-size: 12.5px;
-  text-align: left;
-  cursor: pointer;
-}
-.gitv .gmore:hover {
-  color: var(--ink);
+  height: 1px;
 }
 /* 브랜치 목록 팝오버(목업 11 branch). 메뉴(.mn)와 같은 줄 모양에 맨 위 찾기 칸이 있다. */
 .gbp {

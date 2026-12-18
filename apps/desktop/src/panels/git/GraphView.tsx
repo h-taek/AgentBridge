@@ -1,6 +1,6 @@
 // Graph(목업 05 .gbot): 이 브랜치와 그 상류의 커밋 기록. 커밋을 누르면 그 커밋이 첫 부모 대비 바꾼 파일이 아래로 펼쳐진다.
 // 기준 브랜치 비교는 두지 않는다(spec/02 6.6절).
-import { For, Show, createEffect, createMemo, createSignal, onCleanup } from 'solid-js';
+import { For, Show, createEffect, createMemo, createSignal, onCleanup, onMount } from 'solid-js';
 import { t } from '../../i18n';
 import { openDiffTab, state } from '../../state/store';
 import { Chevron } from '../../ui/chevron';
@@ -132,12 +132,45 @@ export function GraphView(props: { handle: GitHandle }) {
             <div class="gstate">{t('git.graph.empty')}</div>
           </Show>
           <Show when={h().view.hasMore}>
-            <button type="button" class="gmore" data-probe="git.graph.loadmore" onClick={() => void h().loadMore()}>
-              {t('git.graph.loadMore')}
-            </button>
+            <LoadMore handle={h()} />
           </Show>
         </div>
       </Show>
     </div>
   );
+}
+
+/** 목록 끝 표시. 스크롤해서 보이면 다음 묶음을 읽는다. 읽은 뒤에도 보이면(목록이 짧으면) 또 읽는다. */
+function LoadMore(props: { handle: GitHandle }) {
+  let el!: HTMLDivElement;
+  onMount(() => {
+    if (typeof IntersectionObserver === 'undefined') return;
+    const scroller = (): HTMLElement | null => {
+      for (let p = el.parentElement; p; p = p.parentElement) {
+        if (/(auto|scroll)/.test(getComputedStyle(p).overflowY)) return p;
+      }
+      return null;
+    };
+    const load = async () => {
+      // 줄이 붙는 동안 스크롤이 맨 아래에 붙어 따라가면 끝 표시가 계속 보여 남은 묶음을 한꺼번에 읽는다.
+      // 읽기 전 스크롤 자리로 되돌려 새 줄이 아래에 붙게 한다.
+      const sc = scroller();
+      const top = sc?.scrollTop;
+      await props.handle.loadMore();
+      if (sc && top !== undefined) sc.scrollTop = top;
+    };
+    const io = new IntersectionObserver((entries) => {
+      if (entries.some((e) => e.isIntersecting)) void load();
+    });
+    io.observe(el);
+    // 읽기가 끝나 줄이 늘면 다시 걸어, 아직 끝이 보이면 이어서 읽게 한다(관찰을 새로 걸면 첫 판정을 다시 낸다).
+    createEffect(() => {
+      if (props.handle.view.graphLoading) return;
+      void props.handle.view.graph.length;
+      io.unobserve(el);
+      io.observe(el);
+    });
+    onCleanup(() => io.disconnect());
+  });
+  return <div ref={el} class="gmore" data-probe="git.graph.loadmore" aria-hidden="true" />;
 }

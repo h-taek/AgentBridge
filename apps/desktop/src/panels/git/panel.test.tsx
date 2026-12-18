@@ -182,11 +182,25 @@ describe('Graph in the panel', () => {
     m.dispose();
   });
 
-  it('loads the next page of the graph on demand', async () => {
+  // 잡는 결함: 목록 끝까지 스크롤해도 다음 묶음을 읽지 않거나, 다 읽은 뒤에도 끝 표시가 남아 계속 읽는다.
+  it('loads the next page when the end of the graph scrolls into view', async () => {
+    let seen: ((entries: { isIntersecting: boolean }[]) => void) | undefined;
+    vi.stubGlobal(
+      'IntersectionObserver',
+      class {
+        constructor(cb: (entries: { isIntersecting: boolean }[]) => void) {
+          seen = cb;
+        }
+        observe() {}
+        unobserve() {}
+        disconnect() {}
+      },
+    );
     const m = await mount(status(), { commits: [commit('c1', ['c0'])], hasMore: true });
     api.gitGraph.mockResolvedValue({ commits: [commit('c0', [])], hasMore: false });
-    m.q('[data-probe="git.graph.loadmore"]')!.click();
+    seen!([{ isIntersecting: true }]);
     await flush();
+    vi.unstubAllGlobals();
     expect(api.gitGraph).toHaveBeenLastCalledWith('/ws', 1, 50);
     expect(m.qa('[data-probe="git.graph.commit"]')).toHaveLength(2);
     expect(m.q('[data-probe="git.graph.loadmore"]')).toBeNull();
