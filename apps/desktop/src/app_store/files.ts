@@ -22,7 +22,7 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   terminal: { shell: null, fontSize: 13 },
   appearance: { snow: true, transparency: true },
   mutedNotices: [],
-  zoom: 1,
+  zoom: 0.9,
 };
 
 export const DEFAULT_WORKSPACES: WorkspacesFile = { workspaces: {} };
