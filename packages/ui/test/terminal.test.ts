@@ -1,6 +1,6 @@
 import { describe, it } from 'node:test';
 import { strict as assert } from 'node:assert';
-import { createInputRules, createTermQueue, layoutToPty, SHIFT_ENTER, type InputClock } from '../src/terminal/index.ts';
+import { createInputRules, createTermQueue, layoutToPty, partsOf, sendInParts, SHIFT_ENTER, type InputClock } from '../src/terminal/index.ts';
 
 function clock() {
   let t = 1000;
@@ -279,5 +279,25 @@ describe('PTY 크기로 그리기', () => {
     assert.deepEqual(layoutToPty(other.term, other.fit, 13, pty, false), { cols: 60, rows: 30 });
     assert.deepEqual([other.term.cols, other.term.rows], [100, 30]);
     assert.ok((other.term.options.fontSize ?? 13) < 13, '주인이 아니면 PTY 전체가 들게 글자를 줄인다');
+  });
+});
+
+describe('첨부 조각 전송', () => {
+  // 잡는 결함: 조각 크기로 딱 나누어떨어지는 파일에 마지막 표시가 없는 빈 조각을 더 보내거나 마지막 표시를 빠뜨려 core가 제자리에
+  // 두지 않는다. 빈 파일은 아무것도 보내지 않아 경로를 못 받는다. 조각마다 업로드 id가 달라 core가 이어 붙이지 못한다.
+  // 기대값 출처: spec/03 5.4절 첨부(조각 전송), 구간은 손으로 구한 값.
+  it('구간을 빠짐없이 차례로 같은 id로 보내고 마지막 조각에만 last를 붙인다', async () => {
+    const run = async (size: number) => {
+      const sent: string[] = [];
+      const path = await sendInParts(
+        partsOf(size, async (o, l) => `${o}+${l}`, 4),
+        async (p) => (sent.push(`${p.dataBase64}${p.upload.last ? '!' : ''}@${p.upload.id}`), '/saved'),
+        'u',
+      );
+      return { path, sent };
+    };
+    assert.deepEqual(await run(8), { path: '/saved', sent: ['0+4@u', '4+4!@u'] });
+    assert.deepEqual((await run(9)).sent, ['0+4@u', '4+4@u', '8+1!@u']);
+    assert.deepEqual((await run(0)).sent, ['0+0!@u']);
   });
 });

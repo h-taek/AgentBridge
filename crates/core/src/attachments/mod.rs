@@ -12,7 +12,7 @@ use base64::engine::{DecodePaddingMode, GeneralPurpose, GeneralPurposeConfig};
 use crate::core::Core;
 use crate::error::CoreError;
 use crate::fsutil::atomic_write;
-use crate::protocol::{PathResult, methods};
+use crate::protocol::{AttachmentUpload, PathResult, methods};
 use crate::registry::Registry;
 use crate::workspace_id::{
     canonical_workspace_path, digest_hex, is_js_space, is_safe_segment, utf16_prefix,
@@ -27,7 +27,14 @@ const LEGACY_DIR_NAME: &str = ".agentbridge";
 
 pub fn register(r: &mut Registry) {
     r.handle::<methods::AttachmentSave, _, _>(|ctx, p| async move {
-        let path = save_attachment(&ctx.core, &p.workspace_id, &p.name, &p.data_base64).await?;
+        let path = save_attachment(
+            &ctx.core,
+            &p.workspace_id,
+            &p.name,
+            &p.data_base64,
+            p.upload.as_ref(),
+        )
+        .await?;
         Ok(PathResult {
             path: path.to_string_lossy().into_owned(),
         })
@@ -142,7 +149,16 @@ async fn save_attachment(
     ws: &str,
     name: &str,
     data_base64: &str,
+    upload: Option<&AttachmentUpload>,
 ) -> Result<PathBuf, CoreError> {
+    if let Some(u) = upload
+        && !(is_safe_segment(&u.id) && u.id.len() <= 64)
+    {
+        return Err(CoreError::invalid(format!(
+            "조각 전송 id가 틀렸다: {:?}",
+            u.id
+        )));
+    }
     if !is_safe_segment(ws) {
         return Err(CoreError::invalid(format!(
             "워크스페이스 id가 틀렸다: {ws:?}"
@@ -157,13 +173,39 @@ async fn save_attachment(
     let target = attachment_path_for(&core.paths().attachments_dir(), &folder, name);
     let bytes = decode_base64_lenient(data_base64);
     let out = target.clone();
+    let part = upload.map(|u| (upload_part(&core.paths().attachments_dir(), &u.id), u.last));
     tokio::task::spawn_blocking(move || {
         let _g = ATTACHMENT_FILES.lock().unwrap_or_else(|e| e.into_inner());
-        atomic_write(&out, &bytes)
+        match part {
+            None => atomic_write(&out, &bytes),
+            Some((part, last)) => append_part(&part, &bytes, last.then_some(out.as_path())),
+        }
     })
     .await
     .map_err(|e| CoreError::failed(e.to_string()))??;
     Ok(target)
+}
+
+/// 조각 전송 중인 파일의 자리. 끝나지 않은 채 남으면 1시간 정리가 지운다.
+fn upload_part(dir: &Path, id: &str) -> PathBuf {
+    dir.join(format!(".upload-{id}"))
+}
+
+/// 조각을 이어 붙이고, 마지막 조각이면(`finish`) 제자리로 옮긴다.
+fn append_part(part: &Path, bytes: &[u8], finish: Option<&Path>) -> std::io::Result<()> {
+    use std::io::Write;
+    if let Some(dir) = part.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(part)?
+        .write_all(bytes)?;
+    match finish {
+        Some(target) => std::fs::rename(part, target),
+        None => Ok(()),
+    }
 }
 
 /// 수정 시각이 1시간 넘은 일반 파일을 지운다. 지운 수.

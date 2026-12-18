@@ -47,8 +47,9 @@ export function composePrompt(text: string, paths: readonly string[]): string {
 
 export interface SubmitFile {
   name: string;
-  /** 파일 내용(base64). */
-  read(): Promise<string>;
+  size: number;
+  /** 파일의 한 구간(base64). 저장은 조각으로 나눠 보낸다(spec/03 5.4절 첨부). */
+  read(offset: number, length: number): Promise<string>;
 }
 
 export interface SubmitInput {
@@ -65,7 +66,7 @@ export interface SubmitDeps {
   openWorkspace(path: string): void;
   /** 그 워크스페이스의 id가 정해질 때까지 기다린다. 막혀서 닫혔거나 시한을 넘기면 null. */
   workspaceId(path: string): Promise<string | null>;
-  saveAttachment(workspaceId: string, name: string, dataBase64: string): Promise<string>;
+  saveAttachment(workspaceId: string, file: SubmitFile): Promise<string>;
   /** 세션 탭을 열고 그 탭의 id를 돌려준다. */
   startSession(path: string, pending: PendingSession): string;
 }
@@ -85,7 +86,7 @@ export async function runSubmit(deps: SubmitDeps, input: SubmitInput): Promise<S
     if (id === null) return { ok: false, step: 'workspace', message: input.folder };
     for (const f of input.files) {
       try {
-        paths.push(await deps.saveAttachment(id, f.name, await f.read()));
+        paths.push(await deps.saveAttachment(id, f));
       } catch (e) {
         return { ok: false, step: 'attachment', message: `${f.name}: ${e instanceof Error ? e.message : String(e)}` };
       }
@@ -99,9 +100,6 @@ export async function runSubmit(deps: SubmitDeps, input: SubmitInput): Promise<S
   });
   return { ok: true, tabId };
 }
-
-/** core가 받는 한 줄의 상한(spec/03 5.1절)에서 요청의 나머지 64KiB를 뺀 base64 원본 크기. 넘는 줄을 보내면 core가 연결을 닫는다. */
-export const MAX_ATTACHMENT_BYTES = Math.floor(((16 * 1024 * 1024 - 64 * 1024) / 4) * 3);
 
 /** 이름표에 보일 크기: 1MB 아래는 KB, 이상은 소수 한 자리 MB. */
 export function formatSize(bytes: number): string {

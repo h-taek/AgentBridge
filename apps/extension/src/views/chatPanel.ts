@@ -9,7 +9,7 @@ import * as vscode from 'vscode';
 import { randomBytes } from 'crypto';
 import * as path from 'path';
 import type {
-  AttachmentSaveParams,
+  AttachmentUpload,
   Harness,
   SessionExitParams,
   SessionListItem,
@@ -51,19 +51,6 @@ function sessionLabel(item: Pick<SessionListItem, 'title' | 'model'>): string {
 
 const noop = (): void => undefined;
 
-// ─── 첨부 크기 ───
-
-// core가 받는 한 줄의 상한(줄바꿈 제외, spec/03 5.1절). 넘는 줄을 보내면 core가 연결을 닫아 이 창이 모든 세션에서 떨어진다.
-const MAX_LINE_BYTES = 16 * 1024 * 1024;
-
-/** 끌어 놓은 파일 원본의 상한. base64(4/3배)에 요청의 나머지(이름·id 등)를 더해도 한 줄에 들게 64KiB를 남긴다. */
-export const MAX_ATTACHMENT_BYTES = Math.floor(((MAX_LINE_BYTES - 64 * 1024) / 4) * 3);
-
-/** 이 attachment.save 요청이 core의 한 줄 상한을 넘는가. 실제로 보낼 줄의 바이트로 잰다. */
-function attachmentTooLarge(params: AttachmentSaveParams): boolean {
-  const line = JSON.stringify({ jsonrpc: '2.0', id: Number.MAX_SAFE_INTEGER, method: 'attachment.save', params });
-  return Buffer.byteLength(line, 'utf8') > MAX_LINE_BYTES;
-}
 
 // 클라이언트가 내는 오류 — core가 그 입력을 받았는지 알 수 없다.
 const CLIENT_ERROR_KINDS: ReadonlySet<string> = new Set(['timeout', 'disconnected', 'unavailable']);
@@ -503,15 +490,13 @@ export class SessionTab {
   }
 
   /**
-   * 끌어 놓은 파일을 core에 저장하고 입력에 넣을 경로를 돌려준다(spec/03 13.1절). 작업 폴더 안이면 상대 경로로 줄인다.
-   * 요청 한 줄이 core 상한을 넘으면 보내지 않고 'too-large'.
+   * 끌어 놓은 파일(조각 하나)을 core에 저장하고 입력에 넣을 경로를 돌려준다(spec/03 13.1절). 작업 폴더 안이면 상대 경로로
+   * 줄인다. 웹뷰가 파일을 조각으로 나눠 같은 `upload.id`로 차례로 보낸다(5.4절 첨부).
    */
-  async saveAttachment(name: string, dataBase64: string): Promise<string | 'too-large'> {
+  async saveAttachment(name: string, dataBase64: string, upload?: AttachmentUpload): Promise<string> {
     const workspaceId = this.hub.api.workspace()?.workspaceId;
     if (!workspaceId) throw new Error('워크스페이스가 없다');
-    const params = { workspaceId, name, dataBase64 };
-    if (attachmentTooLarge(params)) return 'too-large';
-    const { path: absPath } = await this.hub.api.attachment.save(params);
+    const { path: absPath } = await this.hub.api.attachment.save({ workspaceId, name, dataBase64, ...(upload ? { upload } : {}) });
     const rel = this.cwd ? path.relative(this.cwd, absPath) : '';
     return rel && !rel.startsWith('..') && !path.isAbsolute(rel) ? rel : absPath;
   }
@@ -991,10 +976,7 @@ export class ChatPanel implements TabView {
           output.log(`[webview] ${msg.data}`);
           break;
         case 'attachSave':
-          void this.handleAttachSave(msg.reqId, msg.name, msg.base64);
-          break;
-        case 'attachTooLarge':
-          warnAttachmentTooLarge(String(msg.name));
+          void this.handleAttachSave(msg.reqId, msg.name, msg.base64, msg.upload);
           break;
         case 'input':
           this.tab.input(msg.data);
@@ -1140,15 +1122,10 @@ export class ChatPanel implements TabView {
   // ─── 웹뷰 요청 ───
 
   // 끌어 놓은 파일을 core에 저장하고 돌려받은 경로를 입력에 넣게 한다(spec/03 13.1절).
-  private async handleAttachSave(reqId: string, name: string, base64: string): Promise<void> {
+  private async handleAttachSave(reqId: string, name: string, base64: string, upload?: AttachmentUpload): Promise<void> {
     try {
-      const insertPath = await this.tab.saveAttachment(name, base64);
-      if (insertPath === 'too-large') {
-        warnAttachmentTooLarge(name);
-        void this.panel.webview.postMessage({ type: 'attachSaved', reqId, path: null });
-        return;
-      }
-      output.log(`attachment saved: "${insertPath}"`);
+      const insertPath = await this.tab.saveAttachment(name, base64, upload);
+      if (!upload || upload.last) output.log(`attachment saved: "${insertPath}"`);
       void this.panel.webview.postMessage({ type: 'attachSaved', reqId, path: insertPath });
     } catch (err) {
       output.warn(`attachment save failed: ${errorText(err)}`);
@@ -1735,6 +1712,43 @@ export class ChatPanel implements TabView {
       return false;
     }
 
+    // 첨부 조각 하나를 base64로 읽는다.
+    function readPart(blob) {
+      return new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => {
+          const result = reader.result;
+          const comma = typeof result === 'string' ? result.indexOf(',') : -1;
+          if (comma < 0) reject(new Error('read'));
+          else resolve(result.slice(comma + 1));
+        };
+        reader.onerror = () => reject(new Error('read'));
+        reader.readAsDataURL(blob);
+      });
+    }
+    // 조각 하나를 익스텐션에 보내고 저장 경로를 받는다. 조각마다 답을 기다리므로 시한도 조각마다다.
+    function sendPart(name, part) {
+      return new Promise((resolve, reject) => {
+        const reqId = 'attach-' + Date.now() + '-' + Math.random().toString(36).slice(2, 8);
+        let settled = false;
+        const finish = (p) => {
+          if (settled) return;
+          settled = true;
+          window.removeEventListener('message', handler);
+          clearTimeout(timer);
+          if (p) resolve(p);
+          else reject(new Error('save'));
+        };
+        const handler = (ev) => {
+          const m = ev.data;
+          if (m && m.type === 'attachSaved' && m.reqId === reqId) finish(m.path);
+        };
+        window.addEventListener('message', handler);
+        const timer = setTimeout(() => finish(null), 30_000);
+        vscode.postMessage({ type: 'attachSave', reqId, name, base64: part.dataBase64, upload: part.upload });
+      });
+    }
+
     // Shift 래치 — 커서가 이 화면 안에 있는 동안 Shift가 한 번이라도 눌리면 그 드래그를 우리 것으로
     // 잡고, 화면을 벗어나거나 드래그가 끝날 때까지 유지한다.
     //
@@ -1809,47 +1823,17 @@ export class ChatPanel implements TabView {
           if (f.path) paths.add(f.path);
         }
       }
-      // 1b. Sandboxed webview — 파일 내용을 읽어 익스텐션으로 보낸 뒤 임시 디스크 경로 받음.
+      // 1b. Sandboxed webview — 파일을 조각으로 읽어 익스텐션에 차례로 보내고(core가 이어 붙인다) 저장 경로를 받는다.
+      // 크기 상한이 없다(packages/ui/src/terminal/attach.ts).
       if (dt.files && paths.size === 0) {
         for (let i = 0; i < dt.files.length; i++) {
           const f = dt.files[i];
-          // core가 받는 한 줄에 들지 않는 파일은 읽지 않는다. 호스트가 이유를 알린다.
-          if (f.size > MAX_ATTACHMENT_BYTES) {
-            failed++;
-            vscode.postMessage({ type: 'attachTooLarge', name: f.name });
-            continue;
-          }
-          pending.push(new Promise((resolve) => {
-            const reader = new FileReader();
-            reader.onload = () => {
-              const result = reader.result;
-              if (typeof result !== 'string') { failed++; resolve(); return; }
-              const comma = result.indexOf(',');
-              const base64 = comma >= 0 ? result.slice(comma + 1) : '';
-              if (!base64) { failed++; resolve(); return; }
-              const reqId = 'attach-' + Date.now() + '-' + Math.random().toString(36).slice(2, 8);
-              let settled = false;
-              const finish = (ok) => {
-                if (settled) return;
-                settled = true;
-                window.removeEventListener('message', handler);
-                if (!ok) failed++;
-                resolve();
-              };
-              const handler = (ev) => {
-                const m = ev.data;
-                if (m && m.type === 'attachSaved' && m.reqId === reqId) {
-                  if (m.path) paths.add(m.path);
-                  finish(!!m.path);
-                }
-              };
-              window.addEventListener('message', handler);
-              vscode.postMessage({ type: 'attachSave', reqId, name: f.name, base64 });
-              setTimeout(() => finish(false), 10_000);
-            };
-            reader.onerror = () => { failed++; resolve(); };
-            reader.readAsDataURL(f);
-          }));
+          pending.push(
+            AgentBridgeTerminal.sendInParts(
+              AgentBridgeTerminal.partsOf(f.size, (offset, length) => readPart(f.slice(offset, offset + length))),
+              (part) => sendPart(f.name, part),
+            ).then((p) => { paths.add(p); }, () => { failed++; }),
+          );
         }
       }
 
@@ -2011,7 +1995,6 @@ export class ChatPanel implements TabView {
     ${TERM_QUEUE_JS}
     // 쓰기가 실패하면 그린 화면을 믿을 수 없다. 호스트가 session.open으로 새 snapshot을 받아 다시 그린다.
     const termQueue = createTermQueue(term, () => vscode.postMessage({ type: 'redraw' }));
-    const MAX_ATTACHMENT_BYTES = ${MAX_ATTACHMENT_BYTES};
 
     // PTY 출력은 base64 바이트다. 바이트 그대로 넘기면 xterm이 조각 사이에 걸친 UTF-8 글자를 이어 읽는다.
     function b64ToBytes(s) {
@@ -2079,13 +2062,6 @@ function escapeHtml(s: string): string {
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;')
     .replace(/'/g, '&#39;');
-}
-
-function warnAttachmentTooLarge(name: string): void {
-  const limitMb = (Math.floor((MAX_ATTACHMENT_BYTES / 1024 / 1024) * 10) / 10).toString();
-  void vscode.window.showWarningMessage(
-    vscode.l10n.t('AgentBridge: "{0}" is too large to attach. Files up to {1} MB can be attached.', name, limitMb),
-  );
 }
 
 // ─── 등록 ───

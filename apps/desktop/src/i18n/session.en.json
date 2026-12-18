@@ -4,6 +4,5 @@
   "openFailed": "[AgentBridge] Could not open the session: {0}. Retrying.",
   "close.title": "\"{0}\" is still working. Close it anyway?",
   "close.body": "Closing ends the session and the turn in progress is lost.",
-  "drop.tooLarge": "\"{0}\" is too large to attach.",
   "drop.failed": "Could not attach \"{0}\": {1}"
 }

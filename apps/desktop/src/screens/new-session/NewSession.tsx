@@ -29,8 +29,9 @@ import {
   setModelPick,
   setPrompt,
 } from './draft';
+import { partsOf, sendInParts } from '@agentbridge/ui/terminal';
 import { Floor } from './Floor';
-import { formatSize, HARNESS_NAME, MAX_ATTACHMENT_BYTES, runSubmit, type SubmitDeps } from './model';
+import { formatSize, HARNESS_NAME, runSubmit, type SubmitDeps } from './model';
 import { currentPick, effortLabel, openFolderPicker, openModelPicker } from './Pickers';
 import { Snow } from './Snow';
 import './new-session.css';
@@ -60,11 +61,12 @@ const deps: SubmitDeps = {
   // 새 폴더도 세션 탭이 생길 때까지 이 화면에 남는다(실패하면 글과 파일이 그대로 있다). 열어 둔 폴더는 실패해도 닫지 않는다.
   openWorkspace: (path) => openWorkspace(path, { stay: true }),
   workspaceId: waitWorkspaceId,
-  saveAttachment: async (workspaceId, name, dataBase64) => (await request('attachment.save', { workspaceId, name, dataBase64 })).path,
+  saveAttachment: (workspaceId, file) =>
+    sendInParts(partsOf(file.size, file.read), async (part) => (await request('attachment.save', { workspaceId, name: file.name, ...part })).path),
   startSession,
 };
 
-function toBase64(file: File): Promise<string> {
+function toBase64(file: Blob): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => {
@@ -205,7 +207,11 @@ export function NewSession() {
       const result = await runSubmit(deps, {
         folder: target,
         text: submitted,
-        files: sent.map((f) => ({ name: f.file.name, read: () => toBase64(f.file) })),
+        files: sent.map((f) => ({
+          name: f.file.name,
+          size: f.file.size,
+          read: (offset: number, length: number) => toBase64(f.file.slice(offset, offset + length)),
+        })),
         harness: chosen,
         model: pick.model?.id,
         effort: pick.effort,
@@ -238,9 +244,7 @@ export function NewSession() {
   const onPicked = () => {
     const list = [...(picker.files ?? [])];
     picker.value = '';
-    const [fit, big] = [list.filter((f) => f.size <= MAX_ATTACHMENT_BYTES), list.filter((f) => f.size > MAX_ATTACHMENT_BYTES)];
-    for (const f of big) void toast({ kind: 'warn', message: t('newSession.attach.tooLarge', [f.name]) });
-    if (fit.length) attach(fit);
+    if (list.length) attach(list);
   };
 
   return (

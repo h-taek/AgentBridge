@@ -9,7 +9,6 @@ import { CoreRequestError } from '../src/core/coreClient';
 import type { CoreApi } from '../src/core/coreApi';
 import {
   ChatPanel,
-  MAX_ATTACHMENT_BYTES,
   SessionTab,
   TERM_QUEUE_JS,
   TabHub,
@@ -539,20 +538,6 @@ describe('chatPanel', () => {
     tab.attachView(v.view);
 
     assert.equal(v.closed(), 1);
-  });
-
-  it('core의 한 줄 상한(16MiB)을 넘는 첨부는 보내지 않는다 — 넘는 줄은 연결을 닫아 이 창의 세션이 모두 떨어진다', async () => {
-    const core = fakeCore();
-    core.replies['attachment.save'] = () => ({ path: '/root/attachments/x' });
-    const { tab } = await openTab(core, new TabHub(core.api), 1);
-
-    assert.equal(await tab.saveAttachment('a.png', 'A'.repeat(16 * 1024 * 1024)), 'too-large');
-    assert.equal(core.sent('attachment.save').length, 0);
-
-    // 웹뷰가 읽기 전에 거르는 원본 상한의 파일은 긴 한글 이름이어도 한 줄에 든다.
-    const largest = Buffer.alloc(MAX_ATTACHMENT_BYTES).toString('base64');
-    assert.equal(await tab.saveAttachment('가'.repeat(80) + '.png', largest), '/root/attachments/x');
-    assert.equal(core.sent('attachment.save').length, 1);
   });
 
   describe('웹뷰 xterm 쓰기 줄', () => {

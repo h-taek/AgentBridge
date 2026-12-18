@@ -2,6 +2,7 @@
 export type { App } from "./App";
 export type { AssistantDetail } from "./AssistantDetail";
 export type { AttachmentSaveParams } from "./AttachmentSaveParams";
+export type { AttachmentUpload } from "./AttachmentUpload";
 export type { Board } from "./Board";
 export type { BoardCard } from "./BoardCard";
 export type { BoardGroup } from "./BoardGroup";

@@ -526,6 +526,46 @@ async fn rename_and_attachment_save() {
     assert_eq!(kind(&e), "not-found");
 }
 
+// 잡는 결함: 한 줄 상한을 넘는 파일을 조각으로 보낼 때 조각을 이어 붙이지 않거나(마지막 조각만 남음), 마지막 조각 전에
+// 제자리에 반쪽 파일을 두거나, 끝난 뒤 이어 붙이던 임시 파일을 남기거나, 폴더를 벗어나는 조각 id를 받는다.
+// 기대값 출처: spec/03 5.4절 첨부(조각 전송), 바이트는 손으로 쓴 base64.
+#[tokio::test]
+async fn attachment_upload_in_parts() {
+    let t = TestCore::start().await;
+    let folder = mkfolder("att-parts");
+    let mut c = t.host().await;
+    let r = set(&mut c, &[&folder.to_string_lossy()]).await.unwrap();
+    let id = s(&r["workspaces"][0]["workspaceId"]).to_owned();
+    let dir = t.core.paths().attachments_dir();
+    let target = dir.join(format!("{}-big.bin", workspace_path_digest(&folder)));
+    for (data, last) in [("aGVs", false), ("bG8g", false), ("d29ybGQ=", true)] {
+        assert!(!target.exists(), "마지막 조각 전에는 제자리에 없다");
+        let r = c
+            .request(
+                "attachment.save",
+                json!({"workspaceId": id, "name": "big.bin", "dataBase64": data,
+                       "upload": {"id": "u1", "last": last}}),
+            )
+            .await
+            .unwrap();
+        assert_eq!(PathBuf::from(s(&r["path"])), target);
+    }
+    assert_eq!(std::fs::read(&target).unwrap(), b"hello world");
+    assert!(
+        !dir.join(".upload-u1").exists(),
+        "임시 파일을 남기지 않는다"
+    );
+    let e = c
+        .request(
+            "attachment.save",
+            json!({"workspaceId": id, "name": "x", "dataBase64": "",
+                   "upload": {"id": "../u", "last": true}}),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(kind(&e), "invalid");
+}
+
 // 잡는 결함: 세션 명부 구현이 없는 세션도 있다고 하거나, 다른 줄 안에서 부른 쓰기가 줄 순서 위반으로 막힌다.
 #[tokio::test]
 async fn session_directory_and_store_functions() {

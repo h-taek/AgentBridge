@@ -10,10 +10,11 @@
 //!   `outside-root`로 거절한다.
 //! - 확인한 파일을 링크를 따라가지 않고 막히지 않게(O_NOFOLLOW·O_NONBLOCK) 열고, 그 핸들에서 일반 파일·폴더만 받는다(FIFO 등은
 //!   거절 — 열기나 읽기가 영영 멈추지 않게). 폴더는 읽지 않고 `{ kind: 'dir' }`로 답한다.
-//! - 파일은 core 한 줄 상한(16MiB)에 base64로 들어가는 크기까지만 읽는다(익스텐션 chatPanel의 MAX_ATTACHMENT_BYTES와 같다).
+//! - 파일은 조각(4MiB)씩 읽는다(크기 상한 없음 — 화면이 조각마다 core `attachment.save`로 이어 보낸다). 첫 읽기가 권한을 쓰고
+//!   연 핸들에서 남은 것이 있으면 그 핸들을 묶음에 쥐어 두고, 같은 경로의 다음 읽기는 그 핸들에서 이어 읽는다(`more`).
 //! - 읽기는 작업 스레드에서 한다.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::io::Read;
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
@@ -27,13 +28,13 @@ use tauri::{
     ipc::Invoke, webview::PageLoadEvent,
 };
 
-use crate::error::{AppError, AppResult, INVALID, IO, OUTSIDE_ROOT};
+use crate::error::{AppError, AppResult, IO, OUTSIDE_ROOT};
 
 const MAIN: &str = "main";
 /// 화면에 알리는 끌어 놓기 이벤트.
 pub const DROPPED_EVENT: &str = "drop:dropped";
-/// core가 받는 한 줄 상한(spec/03 5.1절)에서 요청의 나머지 몫 64KiB를 빼고 base64로 늘어나는 몫(4/3)을 덜어낸 크기.
-pub const MAX_DROP_BYTES: u64 = ((16 * 1024 * 1024 - 64 * 1024) / 4 * 3) as u64;
+/// 한 번에 읽는 조각 크기. base64로 늘어도 core 한 줄 상한(16MiB)에 넉넉히 든다.
+pub const PART_BYTES: u64 = 4 * 1024 * 1024;
 /// 접수되지 않은 묶음을 쥐고 있는 시간. 세션 탭은 받자마자 접수한다.
 const PENDING_TTL: Duration = Duration::from_secs(5 * 60);
 /// 접수되지 않은 묶음 수의 상한(터미널 탭·탭 밖에 놓은 묶음이 쌓이지 않게).
@@ -48,6 +49,8 @@ struct Batch {
     reals: Vec<PathBuf>,
     /// 아직 읽지 않은 경로.
     unread: HashSet<PathBuf>,
+    /// 읽기 시작해 남은 것이 있는 파일의 핸들(다음 조각을 여기서 이어 읽는다).
+    open: HashMap<PathBuf, std::fs::File>,
 }
 
 #[derive(Default)]
@@ -74,8 +77,16 @@ pub enum Dropped {
     #[serde(rename_all = "camelCase")]
     File {
         data_base64: String,
+        /// 남은 조각이 있다(같은 경로로 다시 읽는다).
+        more: bool,
     },
     Dir,
+}
+
+/// 다음 조각을 읽을 곳: 처음이면 권한을 쓴 묶음 경로들(열어 검사한다), 이어 읽기면 쥐어 둔 핸들.
+enum Source {
+    Fresh(Vec<PathBuf>),
+    Open(std::fs::File),
 }
 
 fn resolve_parent(path: &Path) -> Option<PathBuf> {
@@ -129,6 +140,7 @@ impl Drops {
             accepted: false,
             reals: paths.iter().filter_map(|p| resolve_parent(p)).collect(),
             unread: paths.iter().cloned().collect(),
+            open: HashMap::new(),
         });
         id
     }
@@ -165,26 +177,65 @@ impl Drops {
         inner.batches.retain(|b| b.id != batch);
     }
 
-    /// 접수한 묶음에서 그 경로의 읽기 권한을 쓴다(한 번). 돌려주는 것은 그 묶음의 경로들(링크를 따라간 결과를 대조한다).
-    fn grant(&self, batch: u64, path: &Path) -> AppResult<Vec<PathBuf>> {
+    /// 접수한 묶음에서 그 경로의 다음 조각을 읽을 곳을 꺼낸다. 이어 읽는 핸들이 있으면 그것을, 없으면 읽기 권한을 쓴다(한 번).
+    /// 권한이면 그 묶음의 경로들을 준다(링크를 따라간 결과를 대조한다).
+    fn take(&self, batch: u64, path: &Path) -> AppResult<Source> {
         let mut inner = self.0.lock().unwrap_or_else(|e| e.into_inner());
         let b = inner
             .batches
             .iter_mut()
             .find(|b| b.id == batch && b.accepted)
             .ok_or_else(|| no_batch(batch))?;
+        if let Some(f) = b.open.remove(path) {
+            return Ok(Source::Open(f));
+        }
         if !b.unread.remove(path) {
             return Err(outside(path));
         }
-        Ok(b.reals.clone())
+        Ok(Source::Fresh(b.reals.clone()))
     }
 
-    /// 권한을 쓰고 바로 읽는다(시험용 — 명령은 읽기를 작업 스레드로 넘긴다).
-    #[cfg(test)]
-    fn read(&self, batch: u64, path: &Path, limit: u64) -> AppResult<Dropped> {
-        let reals = self.grant(batch, path)?;
-        read_granted(path, &reals, limit)
+    /// 남은 것이 있는 핸들을 쥐어 둔다. 그사이 묶음이 끝났으면 버린다.
+    fn keep(&self, batch: u64, path: PathBuf, file: std::fs::File) {
+        let mut inner = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(b) = inner.batches.iter_mut().find(|b| b.id == batch) {
+            b.open.insert(path, file);
+        }
     }
+
+    /// 다음 조각을 바로 읽는다(시험용 — 명령은 읽기를 작업 스레드로 넘긴다).
+    #[cfg(test)]
+    fn read(&self, batch: u64, path: &Path, part: u64) -> AppResult<Dropped> {
+        let src = self.take(batch, path)?;
+        let (dropped, rest) = read_from(src, path, part)?;
+        if let Some(f) = rest {
+            self.keep(batch, path.to_path_buf(), f);
+        }
+        Ok(dropped)
+    }
+}
+
+/// 다음 조각을 읽는다. 남은 것이 있으면 이어 읽을 핸들도 돌려준다.
+fn read_from(src: Source, path: &Path, part: u64) -> AppResult<(Dropped, Option<std::fs::File>)> {
+    let file = match src {
+        Source::Open(f) => f,
+        Source::Fresh(reals) => match open_granted(path, &reals)? {
+            Some(f) => f,
+            None => return Ok((Dropped::Dir, None)),
+        },
+    };
+    let mut bytes = Vec::new();
+    let mut file = file;
+    (&mut file).take(part).read_to_end(&mut bytes)?;
+    // 조각을 꽉 채웠으면 남은 것이 있을 수 있다(딱 나누어떨어지면 다음 조각이 비어 끝난다).
+    let more = bytes.len() as u64 == part;
+    Ok((
+        Dropped::File {
+            data_base64: base64(&bytes),
+            more,
+        },
+        more.then_some(file),
+    ))
 }
 
 /// 링크를 따라가지 않고, 막히지 않게 연다. 마지막 이름이 링크면 실패하고, FIFO를 열어도 기다리지 않는다.
@@ -195,8 +246,8 @@ fn open_checked(path: &Path) -> std::io::Result<std::fs::File> {
         .open(path)
 }
 
-/// 묶음 경로(`reals`)에 드는 파일을 읽는다. 검사한 경로를 열어 그 핸들에서 종류·크기를 본다.
-fn read_granted(path: &Path, reals: &[PathBuf], limit: u64) -> AppResult<Dropped> {
+/// 묶음 경로(`reals`)에 드는 파일을 연다. 검사한 경로를 열어 그 핸들에서 종류를 본다. 폴더면 `None`.
+fn open_granted(path: &Path, reals: &[PathBuf]) -> AppResult<Option<std::fs::File>> {
     let target = std::fs::canonicalize(path)?;
     if !reals.contains(&target) {
         return Err(outside(path));
@@ -204,7 +255,7 @@ fn read_granted(path: &Path, reals: &[PathBuf], limit: u64) -> AppResult<Dropped
     let file = open_checked(&target)?;
     let meta = file.metadata()?;
     if meta.is_dir() {
-        return Ok(Dropped::Dir);
+        return Ok(None);
     }
     if !meta.is_file() {
         return Err(AppError::invalid(format!(
@@ -212,21 +263,7 @@ fn read_granted(path: &Path, reals: &[PathBuf], limit: u64) -> AppResult<Dropped
             path.display()
         )));
     }
-    let too_large = || {
-        AppError::new(INVALID, format!("파일이 너무 크다: {}", path.display()))
-            .with_data(json!({ "reason": "too-large", "limit": limit }))
-    };
-    if meta.len() > limit {
-        return Err(too_large());
-    }
-    let mut bytes = Vec::with_capacity(meta.len() as usize);
-    file.take(limit + 1).read_to_end(&mut bytes)?;
-    if bytes.len() as u64 > limit {
-        return Err(too_large());
-    }
-    Ok(Dropped::File {
-        data_base64: base64(&bytes),
-    })
+    Ok(Some(file))
 }
 
 const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
@@ -256,10 +293,16 @@ fn drop_accept(drops: State<'_, Drops>, batch: u64) -> AppResult<()> {
 
 #[tauri::command]
 async fn drop_read(drops: State<'_, Drops>, batch: u64, path: PathBuf) -> AppResult<Dropped> {
-    let reals = drops.grant(batch, &path)?;
-    tauri::async_runtime::spawn_blocking(move || read_granted(&path, &reals, MAX_DROP_BYTES))
-        .await
-        .map_err(|e| AppError::new(IO, e.to_string()))?
+    let src = drops.take(batch, &path)?;
+    let p = path.clone();
+    let (dropped, rest) =
+        tauri::async_runtime::spawn_blocking(move || read_from(src, &p, PART_BYTES))
+            .await
+            .map_err(|e| AppError::new(IO, e.to_string()))??;
+    if let Some(f) = rest {
+        drops.keep(batch, path, f);
+    }
+    Ok(dropped)
 }
 
 #[tauri::command]
@@ -314,6 +357,7 @@ pub fn on_exit<R: Runtime>(_app: &AppHandle<R>) {}
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::error::INVALID;
 
     fn write(dir: &Path, name: &str, bytes: &[u8]) -> PathBuf {
         let p = dir.join(name);
@@ -360,26 +404,27 @@ mod tests {
 
         let not_accepted = drops.record(std::slice::from_ref(&a));
         assert_eq!(
-            kind(drops.read(not_accepted, &a, MAX_DROP_BYTES).unwrap_err()),
+            kind(drops.read(not_accepted, &a, PART_BYTES).unwrap_err()),
             OUTSIDE_ROOT
         );
         let first = accepted(&drops, &[a.clone(), a.clone()]);
         let second = accepted(&drops, std::slice::from_ref(&b));
         assert_eq!(
-            kind(drops.read(second, &a, MAX_DROP_BYTES).unwrap_err()),
+            kind(drops.read(second, &a, PART_BYTES).unwrap_err()),
             OUTSIDE_ROOT
         );
         assert_eq!(
-            drops.read(first, &a, MAX_DROP_BYTES).unwrap(),
+            drops.read(first, &a, PART_BYTES).unwrap(),
             Dropped::File {
-                data_base64: "Zm9vYmFy".into()
+                data_base64: "Zm9vYmFy".into(),
+                more: false
             }
         );
         assert_eq!(
-            kind(drops.read(first, &a, MAX_DROP_BYTES).unwrap_err()),
+            kind(drops.read(first, &a, PART_BYTES).unwrap_err()),
             OUTSIDE_ROOT
         );
-        assert!(drops.read(second, &b, MAX_DROP_BYTES).is_ok());
+        assert!(drops.read(second, &b, PART_BYTES).is_ok());
     }
 
     // 잡는 결함: 처리 중인(접수한) 끌어 놓기가 5분·묶음 수 상한에 걸려 남은 파일이 거절되거나, 접수 안 된 묶음이 쌓인다.
@@ -400,7 +445,7 @@ mod tests {
         assert!(drops.accept_at(stale + 1, later).is_err());
         assert!(drops.accept_at(stale + 2, later).is_ok());
 
-        assert!(drops.read(kept, &a, MAX_DROP_BYTES).is_ok());
+        assert!(drops.read(kept, &a, PART_BYTES).is_ok());
         drops.done(kept);
         assert!(drops.accept(kept).is_err());
     }
@@ -424,7 +469,7 @@ mod tests {
         drops.page_loaded();
 
         assert_eq!(
-            kind(drops.read(kept, &a, MAX_DROP_BYTES).unwrap_err()),
+            kind(drops.read(kept, &a, PART_BYTES).unwrap_err()),
             OUTSIDE_ROOT
         );
         assert!(drops.accept(pending).is_err());
@@ -454,14 +499,11 @@ mod tests {
         );
 
         assert_eq!(
-            kind(drops.read(id, &to_secret, MAX_DROP_BYTES).unwrap_err()),
+            kind(drops.read(id, &to_secret, PART_BYTES).unwrap_err()),
             OUTSIDE_ROOT
         );
-        assert!(drops.read(id, &to_inner, MAX_DROP_BYTES).is_ok());
-        assert_eq!(
-            drops.read(id, &folder, MAX_DROP_BYTES).unwrap(),
-            Dropped::Dir
-        );
+        assert!(drops.read(id, &to_inner, PART_BYTES).is_ok());
+        assert_eq!(drops.read(id, &folder, PART_BYTES).unwrap(), Dropped::Dir);
     }
 
     // 잡는 결함: 검사한 뒤 그 자리가 링크로 바뀌면 링크를 따라가 다른 파일을 읽거나, FIFO를 놓으면 열기에서 영영 멈춰 작업 스레드를
@@ -481,7 +523,7 @@ mod tests {
         let id = accepted(&drops, std::slice::from_ref(&fifo));
         let (tx, rx) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
-            let _ = tx.send(drops.read(id, &fifo, MAX_DROP_BYTES).map_err(|e| e.kind));
+            let _ = tx.send(drops.read(id, &fifo, PART_BYTES).map_err(|e| e.kind));
         });
         let got = rx
             .recv_timeout(Duration::from_secs(5))
@@ -489,19 +531,30 @@ mod tests {
         assert_eq!(got, Err(INVALID.to_string()));
     }
 
-    // 잡는 결함: core 한 줄 상한을 넘는 파일을 읽어 보내 core가 연결을 닫고 이 앱의 세션이 모두 떨어진다.
+    // 잡는 결함: 조각 크기를 넘는 파일을 거절하거나, 이어 읽기가 처음부터 다시 읽거나 조각을 건너뛰거나, 끝을 알리지 않거나,
+    // 다 읽은 뒤에도 같은 경로를 또 읽게 한다(권한은 경로당 한 번).
+    // 기대값 출처: 모듈 머리 주석(조각 읽기), 바이트는 손으로 쓴 값.
     #[test]
-    fn refuses_files_over_the_limit() {
+    fn reads_large_files_in_parts_through_one_grant() {
         let dir = tempfile::tempdir().unwrap();
-        let fits = write(dir.path(), "fits.bin", &[7; 10]);
-        let big = write(dir.path(), "big.bin", &[7; 11]);
+        let big = write(dir.path(), "big.bin", b"abcdefg");
         let drops = Drops::default();
-        let id = accepted(&drops, &[fits.clone(), big.clone()]);
+        let id = accepted(&drops, std::slice::from_ref(&big));
 
-        assert!(drops.read(id, &fits, 10).is_ok());
-        let e = drops.read(id, &big, 10).unwrap_err();
-        assert_eq!(e.kind, INVALID);
-        assert_eq!(e.data.unwrap()["reason"], "too-large");
+        let mut got = vec![];
+        loop {
+            match drops.read(id, &big, 3).unwrap() {
+                Dropped::File { data_base64, more } => {
+                    got.push(data_base64);
+                    if !more {
+                        break;
+                    }
+                }
+                Dropped::Dir => panic!("파일이다"),
+            }
+        }
+        assert_eq!(got, [base64(b"abc"), base64(b"def"), base64(b"g")]);
+        assert_eq!(kind(drops.read(id, &big, 3).unwrap_err()), OUTSIDE_ROOT);
     }
 
     // 잡는 결함: 끌어 놓기를 받는 자리가 런타임의 전달 경로와 어긋나 메인 창 파일 드롭이 하나도 오지 않는다. 이 앱은 tauri의
@@ -558,7 +611,7 @@ mod tests {
         assert!(invoke("browser-1").is_err());
         assert_eq!(
             invoke("main").unwrap(),
-            json!({ "kind": "file", "dataBase64": "Zm9v" })
+            json!({ "kind": "file", "dataBase64": "Zm9v", "more": false })
         );
     }
 }

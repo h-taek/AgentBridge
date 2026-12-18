@@ -8,7 +8,6 @@
   "attach.remove": "Remove",
   "attach.image": "Image",
   "attach.file": "File",
-  "attach.tooLarge": "\"{0}\" is too large to attach",
   "folder": "Folder",
   "folder.none": "Choose folder",
   "folder.search": "Search folders",

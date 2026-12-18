@@ -51,7 +51,7 @@ describe('runSubmit', () => {
         calls.push('id');
         return opts.id === undefined ? 'ws-1' : opts.id;
       },
-      saveAttachment: async (id, name) => {
+      saveAttachment: async (id, { name }) => {
         calls.push(`save ${id} ${name}`);
         if (opts.saveFails) throw new Error('boom');
         return `/att/${name}`;
@@ -66,7 +66,7 @@ describe('runSubmit', () => {
   const input = (files: string[]) => ({
     folder: '/new',
     text: '시작',
-    files: files.map((name) => ({ name, read: async () => 'QQ==' })),
+    files: files.map((name) => ({ name, size: 1, read: async () => 'QQ==' })),
     harness: 'codex' as const,
     model: 'm',
     effort: 'high',

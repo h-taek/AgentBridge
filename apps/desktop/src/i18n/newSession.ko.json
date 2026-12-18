@@ -8,7 +8,6 @@
   "attach.remove": "빼기",
   "attach.image": "이미지",
   "attach.file": "파일",
-  "attach.tooLarge": "\"{0}\" 파일이 너무 커서 붙이지 못했습니다",
   "folder": "폴더",
   "folder.none": "폴더 선택",
   "folder.search": "폴더 검색",

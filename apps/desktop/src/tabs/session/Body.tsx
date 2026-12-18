@@ -6,6 +6,7 @@ import { isSfMono, loadSfMono, monoFamily } from '../../ui/monoFont';
 import { createEffect, on as track, onCleanup, onMount, untrack } from 'solid-js';
 import { onAppSettings, readAppSettings } from '../../app_store/api';
 import { DEFAULT_APP_SETTINGS } from '../../app_store/files';
+import { sendInParts } from '@agentbridge/ui/terminal';
 import { attachSession, conn, on, onReady, request } from '../../core/client';
 import { t } from '../../i18n';
 import { toast } from '../../overlays';
@@ -14,7 +15,7 @@ import { findTab } from '../../state/actions';
 import type { PendingSession, SessionTabData, Tab } from '../../state/model';
 import { closeTab, openNewSession, setTabData, state } from '../../state/store';
 import { errorText, SessionController, type SessionSource } from './controller';
-import { acceptDrop, finishDrop, listenDrops, mentionPath, readDropped, relativeTo, shellQuote } from './drop';
+import { acceptDrop, droppedParts, finishDrop, listenDrops, mentionPath, readDropped, relativeTo, shellQuote } from './drop';
 import { attachNow, live } from './live';
 import type { TermView } from './term';
 import './session.css';
@@ -98,14 +99,13 @@ export function SessionBody(props: {
             parts.push(mentionPath(relativeTo(cwd, p)));
             continue;
           }
-          const saved = await request('attachment.save', { workspaceId, name, dataBase64: got.dataBase64 });
-          parts.push(mentionPath(relativeTo(cwd, saved.path)));
+          const saved = await sendInParts(
+            droppedParts(batch, p, got),
+            async (part) => (await request('attachment.save', { workspaceId, name, ...part })).path,
+          );
+          parts.push(mentionPath(relativeTo(cwd, saved)));
         } catch (e) {
-          const tooLarge = (e as { data?: { reason?: unknown } } | null)?.data?.reason === 'too-large';
-          void toast({
-            kind: 'warn',
-            message: tooLarge ? t('session.drop.tooLarge', [name]) : t('session.drop.failed', [name, errorText(e)]),
-          });
+          void toast({ kind: 'warn', message: t('session.drop.failed', [name, errorText(e)]) });
         }
       }
     } catch (e) {

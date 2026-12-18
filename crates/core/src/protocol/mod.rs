@@ -370,6 +370,19 @@ pub struct AttachmentSaveParams {
     pub workspace_id: String,
     pub name: String,
     pub data_base64: String,
+    /// 조각으로 나눠 보내는 파일(spec/03 5.4절 첨부). 없으면 한 번에 저장한다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub upload: Option<AttachmentUpload>,
+}
+
+/// 조각 전송: 같은 `id`의 조각을 받은 차례로 이어 붙이고 `last`에서 제자리로 옮긴다.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct AttachmentUpload {
+    /// 화면이 정한 임의 id(파일 이름 한 조각에 쓸 수 있는 글자).
+    pub id: String,
+    pub last: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]

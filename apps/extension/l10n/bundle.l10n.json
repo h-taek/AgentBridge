@@ -84,7 +84,6 @@
   "AgentBridge: Could not delete the session — {0}": "AgentBridge: Could not delete the session — {0}",
   "This conversation can no longer be reopened in the harness either.": "This conversation can no longer be reopened in the harness either.",
   "The page is still being checked. Try again in a moment.": "The page is still being checked. Try again in a moment.",
-  "AgentBridge: \"{0}\" is too large to attach. Files up to {1} MB can be attached.": "AgentBridge: \"{0}\" is too large to attach. Files up to {1} MB can be attached.",
   "Delete sub-session \"{0}\"? Its record and conversation log are removed, including the harness's own copy.": "Delete sub-session \"{0}\"? Its record and conversation log are removed, including the harness's own copy.",
   "Delete session \"{0}\"? Its sub-session \"{1}\" will also be removed.": "Delete session \"{0}\"? Its sub-session \"{1}\" will also be removed.",
   "Delete session \"{0}\"? Its {1} sub-sessions ({2}) will also be removed.": "Delete session \"{0}\"? Its {1} sub-sessions ({2}) will also be removed."
