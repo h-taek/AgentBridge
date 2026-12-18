@@ -1,7 +1,7 @@
 // 오른쪽 패널 GitHub 쪽의 몸(spec/02 6.7절, 목업 06 .ghv). VS Code GitHub Pull Requests and Issues 확장처럼, 초점 워크스페이스
 // 레포의 PR 세 묶음과 이슈 두 묶음을 보인다. PR 줄을 누르면 가운데 PR 탭, 펼치면 Description과 바뀐 파일(누르면 diff 탭),
 // 줄에 올리면 Checkout. 이슈 줄에 올리면 Start Working on Issue. 이름은 그 확장의 영어 공식 이름이다.
-import { For, Match, Show, Switch, createEffect, on, onCleanup, onMount } from 'solid-js';
+import { For, Match, Show, Switch, createEffect, createSignal, on, onCleanup, onMount } from 'solid-js';
 import { t } from '../../i18n';
 import { openDiffTab, state } from '../../state/store';
 import { Chevron } from '../../ui/chevron';
@@ -212,6 +212,12 @@ export function GithubBody(props: { workspacePath: string; cwd: string }) {
     const r = h().view.data?.repo;
     return r ? `${r.owner}/${r.name}` : '';
   };
+  // 저장소 주인의 프로필 사진(GitHub이 `<주인>.png`로 준다). 못 불러오면 GitHub 아이콘을 둔다.
+  const ownerAvatar = () => {
+    const r = h().view.data?.repo;
+    return r ? `https://${r.host}/${encodeURIComponent(r.owner)}.png?size=48` : null;
+  };
+  const [brokenAvatar, setBrokenAvatar] = createSignal<string | null>(null);
   /** 로그인·gh·원격 안내는 목록 대신 보이고, 그 밖의 오류는 목록 위에 얹는다. */
   const blocking = () => {
     const g = h().view.guide;
@@ -221,7 +227,11 @@ export function GithubBody(props: { workspacePath: string; cwd: string }) {
   return (
     <div class="ghv" data-probe="github.panel">
       <div class="ghh" data-probe="github.head">
-        <Icon name="github" size={15} />
+        <Show when={ownerAvatar() !== brokenAvatar() && ownerAvatar()} fallback={<Icon name="github" size={15} />}>
+          {(src) => (
+            <img class="ava" src={src()} alt="" data-probe="github.avatar" onError={() => setBrokenAvatar(src())} />
+          )}
+        </Show>
         <b data-probe="github.repo">{repoName()}</b>
         <span class="sp" />
         <button type="button" class="ib" title={t('github.head.refresh')} data-probe="github.refresh" onClick={() => void h().refresh()}>
