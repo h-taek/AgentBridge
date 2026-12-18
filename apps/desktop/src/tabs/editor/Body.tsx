@@ -252,6 +252,15 @@ export function EditorBody(props: { tab: Tab & { data: EditorTabData }; visible:
     return doc.quitFlush();
   });
 
+  // 앱 설정의 편집기 글자 크기·줄 높이(CSS 변수)가 바뀌면 줄 높이를 다시 잰다.
+  const remeasure = () => {
+    view?.requestMeasure();
+    merge?.a.requestMeasure();
+    merge?.b.requestMeasure();
+  };
+  window.addEventListener('agentbridge:typography', remeasure);
+  onCleanup(() => window.removeEventListener('agentbridge:typography', remeasure));
+
   onCleanup(() => {
     offFs();
     offQuit();

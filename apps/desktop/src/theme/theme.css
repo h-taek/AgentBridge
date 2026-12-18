@@ -36,6 +36,11 @@
   /* 화면 배율(shell/zoom.ts가 바꾼다). 신호등(네이티브 단추)은 배율을 따르지 않으므로, 그 옆 '왼쪽 패널' 단추 자리는
      창 좌표(pt)를 배율로 나눠 정한다: 신호등 가운데 높이 12.5pt에 단추(26px) 가운데를 맞추고, 단추 칸은 78pt에서 시작한다. */
   --zoom: 1;
+  /* 글자 크기·줄 높이(앱 설정, settings/appearance.ts가 바꾼다). */
+  --editor-font-size: 12px;
+  --editor-line-height: 1.5;
+  --preview-font-size: 13px;
+  --preview-line-height: 1.5;
   --tl-btn-left: calc(78px / var(--zoom));
   --tl-btn-top: calc(12.5px / var(--zoom) - 13px);
 

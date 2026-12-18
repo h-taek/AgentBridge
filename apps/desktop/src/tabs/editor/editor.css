@@ -80,7 +80,9 @@
   min-height: 0;
   overflow: auto;
   padding: 4px 26px 40px;
-  font: 14px/1.6 -apple-system, BlinkMacSystemFont, 'Apple SD Gothic Neo', sans-serif;
+  font-family: -apple-system, BlinkMacSystemFont, 'Apple SD Gothic Neo', sans-serif;
+  font-size: var(--preview-font-size);
+  line-height: var(--preview-line-height);
   color: #cccccc;
   word-wrap: break-word;
   user-select: text;

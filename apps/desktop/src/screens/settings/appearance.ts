@@ -1,7 +1,7 @@
 // 모양 설정을 창에 반영한다. 창 바탕(--glass)은 창 흐림(macOS vibrancy) 위에 얹는 어두운 면이고, 그 불투명도를 여기서 정한다.
 // 투명 효과를 끄면 불투명한 바탕, 켜면 투명도(0~100)에 따른 반투명 바탕이다. html[data-transparency]도 붙인다.
 // 앱이 뜰 때 한 번 읽어 맞추고(index.ts가 모듈을 불러올 때), 바꿀 때마다 즉시 바꾼다.
-import { readAppSettings } from '../../app_store/api';
+import { onAppSettings, readAppSettings } from '../../app_store/api';
 import { DEFAULT_APP_SETTINGS, type AppSettings } from '../../app_store/files';
 
 /** 투명도 0은 불투명(1), 100은 가장 많이 비침(0.6). 기본 15가 예전 고정값 0.94다. */
@@ -16,8 +16,28 @@ export function applyAppearance(a: Pick<AppSettings['appearance'], 'transparency
   root.style.setProperty('--glass', a.transparency ? `rgba(16, 16, 16, ${glassAlpha(a.glassLevel)})` : '#101010');
 }
 
+/**
+ * 편집기·diff와 md 미리보기의 글자 크기·줄 높이를 CSS 변수로 건다(--editor-*, --preview-*). 터미널은 xterm 옵션이라 세션
+ * 탭이 따로 맞춘다. 바뀌면 'agentbridge:typography'를 알려 편집기가 줄 높이를 다시 재게 한다.
+ */
+export function applyTypography(s: Pick<AppSettings, 'editor' | 'preview'>): void {
+  const st = document.documentElement.style;
+  st.setProperty('--editor-font-size', `${s.editor.fontSize}px`);
+  st.setProperty('--editor-line-height', String(s.editor.lineHeight));
+  st.setProperty('--preview-font-size', `${s.preview.fontSize}px`);
+  st.setProperty('--preview-line-height', String(s.preview.lineHeight));
+  window.dispatchEvent(new Event('agentbridge:typography'));
+}
+
 export function bootAppearance(): void {
   void readAppSettings()
-    .then((s) => applyAppearance(s.appearance))
-    .catch(() => applyAppearance(DEFAULT_APP_SETTINGS.appearance));
+    .then((s) => {
+      applyAppearance(s.appearance);
+      applyTypography(s);
+    })
+    .catch(() => {
+      applyAppearance(DEFAULT_APP_SETTINGS.appearance);
+      applyTypography(DEFAULT_APP_SETTINGS);
+    });
+  onAppSettings((s) => applyTypography(s));
 }

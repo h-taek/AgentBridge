@@ -12,7 +12,7 @@
 .diff-tab .dt-btn svg.i { width: 15px; height: 15px; }
 /* 목업 .fd(본문 여백) > .fb(글꼴) > 묶음 머리 · 줄. 묶음 머리와 줄 번호도 이 글꼴을 물려받는다. */
 .diff-tab .dt-body { padding: 4px 0 20px; }
-.diff-tab .dt-file { font: 12px/20px ui-monospace, Menlo, monospace; }
+.diff-tab .dt-file { font-family: ui-monospace, Menlo, monospace; font-size: var(--editor-font-size); line-height: var(--editor-line-height); }
 .diff-tab .dt-hunk { padding: 0 12px; color: #6e7681; background: rgba(255,255,255,.025); line-height: 24px; }
 .diff-tab .dt-line { position: relative; display: grid; grid-template-columns: 40px 40px 18px 1fr; white-space: pre; color: #cccccc; }
 .diff-tab .dt-line b { font-weight: 400; color: #6e7681; text-align: right; padding-right: 8px; cursor: pointer; }

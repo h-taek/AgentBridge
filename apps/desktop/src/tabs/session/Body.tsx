@@ -131,20 +131,24 @@ export function SessionBody(props: {
       const { createTerm } = await import('./term');
       if (disposed) return;
       pad.style.fontSize = `${settings.terminal.fontSize}px`;
+      pad.style.lineHeight = String(settings.terminal.lineHeight);
       gpu = settings.terminal.gpu !== false;
       view = createTerm(el, {
         fontSize: settings.terminal.fontSize,
+        lineHeight: settings.terminal.lineHeight,
         onInput: (d) => ctl?.input(d),
         onReply: (d) => ctl?.reply(d),
         onKey: () => ctl?.keyFocus(),
         onBlur: () => ctl?.blurred(),
         onRedraw: () => ctl?.redraw(),
       });
-      // 앱 설정의 글꼴 크기가 바뀌면 열린 터미널도 그 크기로 다시 맞추고, 창 크기를 core에 다시 알린다.
+      // 앱 설정의 글꼴 크기·줄 높이가 바뀌면 열린 터미널도 다시 맞추고, 창 크기를 core에 다시 알린다.
       offs.push(
         onAppSettings((s) => {
           pad.style.fontSize = `${s.terminal.fontSize}px`;
+          pad.style.lineHeight = String(s.terminal.lineHeight);
           view?.setFontSize(s.terminal.fontSize);
+          view?.setLineHeight(s.terminal.lineHeight);
           gpu = s.terminal.gpu !== false;
           relayout();
         }),

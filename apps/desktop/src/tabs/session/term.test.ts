@@ -83,6 +83,7 @@ function make() {
   const sent: string[] = [];
   const view = createTerm(document.createElement('div'), {
     fontSize: 13,
+    lineHeight: 1.1,
     onInput: (d) => void sent.push(`input ${d}`),
     onReply: (d) => void sent.push(`reply ${d}`),
     onKey: () => keys.push('key'),

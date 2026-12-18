@@ -43,10 +43,17 @@ const darkModern = HighlightStyle.define([
 
 const theme = EditorView.theme(
   {
-    '&': { height: '100%', backgroundColor: 'transparent', color: '#cccccc', fontSize: '13px' },
+    // 글자 크기·줄 높이는 앱 설정(--editor-*)이다. 바뀌면 편집기 탭이 다시 잰다(Body.tsx).
+    '&': { height: '100%', backgroundColor: 'transparent', color: '#cccccc', fontSize: 'var(--editor-font-size)' },
     '&.cm-focused': { outline: 'none' },
-    '.cm-scroller': { fontFamily: MONO, lineHeight: '20px' },
-    '.cm-content': { padding: '6px 0 20px', font: `13px/20px ${MONO}`, caretColor: '#aeafad' },
+    '.cm-scroller': { fontFamily: MONO, lineHeight: 'var(--editor-line-height)' },
+    '.cm-content': {
+      padding: '6px 0 20px',
+      fontFamily: MONO,
+      fontSize: 'var(--editor-font-size)',
+      lineHeight: 'var(--editor-line-height)',
+      caretColor: '#aeafad',
+    },
     // 줄 번호 구분선과 글 사이 틈.
     '.cm-line': { padding: '0 4px 0 12px' },
     '.cm-cursor, .cm-dropCursor': { borderLeftColor: '#aeafad' },

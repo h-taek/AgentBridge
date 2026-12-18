@@ -4,6 +4,7 @@ import { setLanguage, t } from '../../../i18n';
 import { toast } from '../../../overlays';
 import { Select, Toggle } from '../../../ui/controls';
 import { isStoreBlocked } from '../../../app_store/api';
+import { TERMINAL_LINE_HEIGHTS, TEXT_LINE_HEIGHTS, type AppSettings } from '../../../app_store/files';
 import { app, messageOf, updateApp } from '../data';
 import { FONT_SIZE_RANGE, shellOptions } from '../model';
 import { Row, Section } from '../parts';
@@ -81,6 +82,14 @@ export function General() {
             onCommit={(n) => void save((s) => ({ ...s, terminal: { ...s.terminal, fontSize: n } }))}
           />
         </Row>
+        <Row id="lineHeight" name={t('settings.row.lineHeight')} desc={t('settings.row.lineHeight.desc')} disabled={locked()}>
+          <Select<string>
+            options={TERMINAL_LINE_HEIGHTS.map((v) => ({ value: String(v), label: v.toFixed(1) }))}
+            value={String(app().terminal.lineHeight)}
+            disabled={locked()}
+            onChange={(v) => void save((s) => ({ ...s, terminal: { ...s.terminal, lineHeight: Number(v) } }))}
+          />
+        </Row>
         <Row id="gpu" name={t('settings.row.gpu')} desc={t('settings.row.gpu.desc')} disabled={locked()}>
           <Toggle
             label={t('settings.row.gpu')}
@@ -90,6 +99,47 @@ export function General() {
           />
         </Row>
       </Section>
+      <TextSection
+        area="editor"
+        title={t('settings.section.editor')}
+        fontDesc={t('settings.row.editorFontSize.desc')}
+        lineDesc={t('settings.row.editorLineHeight.desc')}
+      />
+      <TextSection
+        area="preview"
+        title={t('settings.section.preview')}
+        fontDesc={t('settings.row.previewFontSize.desc')}
+        lineDesc={t('settings.row.previewLineHeight.desc')}
+      />
     </>
+  );
+}
+
+/** 편집기(편집기·diff 탭)와 md 미리보기의 글자 크기·줄 높이. 저장하면 바로 반영된다(settings/appearance.ts의 CSS 변수). */
+function TextSection(props: { area: 'editor' | 'preview'; title: string; fontDesc: string; lineDesc: string }) {
+  const locked = () => isStoreBlocked('app-settings');
+  const cur = () => app()[props.area];
+  const set = (patch: Partial<AppSettings['editor']>) => void save((s) => ({ ...s, [props.area]: { ...s[props.area], ...patch } }));
+  return (
+    <Section title={props.title}>
+      <Row id={`${props.area}FontSize`} name={t('settings.row.fontSize')} desc={props.fontDesc} disabled={locked()}>
+        <RangeInput
+          probe={`settings.input.${props.area}FontSize`}
+          value={cur().fontSize}
+          min={FONT_SIZE_RANGE.min}
+          max={FONT_SIZE_RANGE.max}
+          disabled={locked()}
+          onCommit={(n) => set({ fontSize: n })}
+        />
+      </Row>
+      <Row id={`${props.area}LineHeight`} name={t('settings.row.lineHeight')} desc={props.lineDesc} disabled={locked()}>
+        <Select<string>
+          options={TEXT_LINE_HEIGHTS.map((v) => ({ value: String(v), label: v.toFixed(1) }))}
+          value={String(cur().lineHeight)}
+          disabled={locked()}
+          onChange={(v) => set({ lineHeight: Number(v) })}
+        />
+      </Row>
+    </Section>
   );
 }

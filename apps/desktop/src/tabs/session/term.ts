@@ -12,7 +12,6 @@ import { attachInputRules, createTermQueue, layoutToPty, SHIFT_ENTER, type Size 
 import type { Screen } from './controller';
 
 export const FONT_FAMILY = 'Menlo, Monaco, "Courier New", monospace';
-export const LINE_HEIGHT = 1.2;
 /** 사용자 이벤트 뒤 이 시간 안의 onData는 사용자 입력이다. */
 const USER_WINDOW_MS = 100;
 
@@ -48,6 +47,8 @@ const THEME = {
 export interface TermView extends Screen {
   /** 기본 글자 크기를 바꾼다(앱 설정). 열린 터미널은 바로 그 크기로 다시 맞춘다. */
   setFontSize(size: number): void;
+  /** 줄 높이를 바꾸고 창 크기를 다시 잰다. */
+  setLineHeight(lineHeight: number): void;
   /** 기본 글자 크기로 들어가는 창 크기를 재고 PTY 크기로 다시 맞춘다. 가려져 잴 수 없으면 null. */
   measure(): Size | null;
   /** 보이면 WebGL을 붙이고, 가려지면 뗀다. */
@@ -58,6 +59,8 @@ export interface TermView extends Screen {
 
 export interface TermOptions {
   fontSize: number;
+  /** 줄 높이(글자 크기의 배수, 앱 설정 terminal.lineHeight). */
+  lineHeight: number;
   /** 사용자 입력(입력 규칙을 거친 것). */
   onInput(data: string): void;
   /** 터미널 응답(커서 위치 응답 등 — 사용자 이벤트 없이 xterm이 낸 onData). */
@@ -100,7 +103,7 @@ export function createTerm(el: HTMLElement, o: TermOptions): TermView {
   const term = new Terminal({
     fontFamily: FONT_FAMILY,
     fontSize: o.fontSize,
-    lineHeight: LINE_HEIGHT,
+    lineHeight: o.lineHeight,
     theme: THEME,
     allowTransparency: true,
     cursorBlink: true,
@@ -197,6 +200,11 @@ export function createTerm(el: HTMLElement, o: TermOptions): TermView {
     },
     setFontSize(size) {
       base = size;
+      relayout();
+    },
+    setLineHeight(lh) {
+      if (term.options.lineHeight === lh) return;
+      term.options.lineHeight = lh;
       relayout();
     },
     setWebgl(on) {

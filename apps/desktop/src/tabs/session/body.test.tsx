@@ -68,6 +68,7 @@ vi.mock('./term', () => ({
   createTerm: () => ({
     measure: () => ({ cols: 100, rows: 30 }),
     setFontSize: (n: number) => app.fonts.push(n),
+    setLineHeight: () => undefined,
     setWebgl: (on: boolean) => app.webgl.push(on),
     focus: () => undefined,
     dispose: () => undefined,
