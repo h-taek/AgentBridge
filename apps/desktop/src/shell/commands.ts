@@ -12,6 +12,7 @@ import {
   splitGroup,
   startSession,
   state,
+  stepWorkspace,
 } from '../state/store';
 import { pickWorkspaceFolder, reloadWindow, requestCloseTabs, requestCloseWorkspaces } from './actions';
 import { refreshUsage } from './UsageStrip';
@@ -29,6 +30,7 @@ registerCommand({
   titleKey: 'shell.cmd.newSession',
   descKey: 'shell.cmd.newSession.desc',
   keybinding: 'Cmd+N',
+  overWebPage: true,
   run: () => openNewSession(),
 });
 
@@ -37,6 +39,7 @@ registerCommand({
   titleKey: 'shell.cmd.settings',
   descKey: 'shell.cmd.settings.desc',
   keybinding: 'Cmd+,',
+  overWebPage: true,
   run: () => setCenter('settings'),
 });
 
@@ -63,6 +66,7 @@ registerCommand({
   titleKey: 'shell.cmd.closeTab',
   descKey: 'shell.cmd.closeTab.desc',
   keybinding: 'Cmd+W',
+  overWebPage: true,
   when: () => onTabs() && !!focusedGroup()?.activeTabId,
   run: () => void requestCloseTabs([focusedGroup()!.activeTabId!]),
 });
@@ -72,8 +76,32 @@ registerCommand({
   titleKey: 'shell.cmd.closeWorkspace',
   descKey: 'shell.cmd.closeWorkspace.desc',
   keybinding: 'Shift+Cmd+W',
+  overWebPage: true,
   when: () => focused() !== undefined,
   run: () => void requestCloseWorkspaces([state.focusPath!]),
+});
+
+// 설정 화면은 탭바가 없어 받지 않는다(spec/02 6.1절).
+const canStep = () => state.center !== 'settings' && state.workspaces.length > 0;
+
+registerCommand({
+  id: 'shell.nextWorkspace',
+  titleKey: 'shell.cmd.nextWorkspace',
+  descKey: 'shell.cmd.nextWorkspace.desc',
+  keybinding: 'Ctrl+Tab',
+  overWebPage: true,
+  when: canStep,
+  run: () => stepWorkspace(1),
+});
+
+registerCommand({
+  id: 'shell.prevWorkspace',
+  titleKey: 'shell.cmd.prevWorkspace',
+  descKey: 'shell.cmd.prevWorkspace.desc',
+  keybinding: 'Shift+Ctrl+Tab',
+  overWebPage: true,
+  when: canStep,
+  run: () => stepWorkspace(-1),
 });
 
 registerCommand({

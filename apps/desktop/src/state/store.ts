@@ -37,6 +37,7 @@ export const openWorkspace = (path: string, opts?: { stay?: boolean }) => apply(
 export const closeWorkspace = (path: string) => apply((s) => A.closeWorkspace(s, path));
 export const forgetWorkspace = (path: string) => apply((s) => A.forgetWorkspace(s, path));
 export const focusWorkspace = (path: string) => apply((s) => A.focusWorkspace(s, path));
+export const stepWorkspace = (dir: 1 | -1) => apply((s) => A.stepWorkspace(s, dir));
 export const setSideBySide = (a: string, b: string | null) => apply((s) => A.setSideBySide(s, a, b));
 export const dropWorkspace = (path: string, side: 'left' | 'right') => apply((s) => A.dropWorkspace(s, path, side));
 export const moveWorkspace = (path: string, to: number) => apply((s) => A.moveWorkspace(s, path, to));

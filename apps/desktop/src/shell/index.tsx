@@ -6,6 +6,7 @@ import { Dynamic } from 'solid-js/web';
 import { readAppSettings } from '../app_store/api';
 import '../commands/all';
 import { listenKeybindings } from '../commands/registry';
+import { startWebPageKeys } from '../commands/webPageKeys';
 import { conn } from '../core/client';
 import { setLanguage, t } from '../i18n';
 import { onStayingToast } from '../overlays';
@@ -37,6 +38,7 @@ export function Shell() {
       startConnectionScreens(),
       startQuitGuard(),
       listenKeybindings(),
+      startWebPageKeys(),
       startMonitorWatching(),
       // 닫을 때까지 남는 알림은 왼쪽 패널 안에 쌓으므로 접혀 있으면 편다(spec/02 6.1절).
       onStayingToast(() => {

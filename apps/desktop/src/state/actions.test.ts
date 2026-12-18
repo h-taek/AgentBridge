@@ -219,6 +219,26 @@ describe('side by side', () => {
   });
 });
 
+describe('stepping through workspace tabs', () => {
+  const three = () => ['/ws/a', '/ws/b', '/ws/c'].reduce((s, p) => A.openWorkspace(s, p), initialState());
+
+  // 잡는 결함: 끝 탭에서 반대쪽 끝으로 돌지 않거나, ⌃Tab과 ⌃⇧Tab의 방향이 뒤집힌다(spec/02 6.1절).
+  it('wraps around at either end', () => {
+    const last = three();
+    expect(A.stepWorkspace(last, 1).focusPath).toBe('/ws/a');
+    expect(A.stepWorkspace(last, -1).focusPath).toBe('/ws/b');
+    expect(A.stepWorkspace(A.focusWorkspace(last, '/ws/a'), -1).focusPath).toBe('/ws/c');
+  });
+
+  // 잡는 결함: 옆자리가 빈 분할 보기에서 ⌃Tab을 누르면 클릭처럼 다음 워크스페이스가 그 자리에 들어간다.
+  it('moves away from an empty split without filling it', () => {
+    const s = A.stepWorkspace(A.openSplit(three(), '/ws/a'), 1);
+    expect(s.focusPath).toBe('/ws/b');
+    expect(s.sideBySide).toBeNull();
+    expect(s.splitPending).toBe('/ws/a');
+  });
+});
+
 describe('opening a workspace without leaving the new session screen', () => {
   // 잡는 결함: 새 세션 화면이 첨부를 저장하려고 새 폴더를 열 때 가운데가 빈 탭 화면으로 바뀐다. 세션 탭이 생긴 뒤에야 탭 화면으로 간다.
   it('keeps the screen with stay and goes to the tabs once a tab opens', () => {

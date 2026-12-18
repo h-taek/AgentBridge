@@ -13,6 +13,7 @@ pub mod error;
 pub mod fs;
 pub mod git;
 pub mod github;
+pub mod keys;
 pub mod mobile;
 pub mod probe;
 pub mod procs;
@@ -36,9 +37,10 @@ pub enum Module {
     Mobile,
     Quit,
     Drop,
+    Keys,
 }
 
-const PREFIXES: [(&str, Module); 11] = [
+const PREFIXES: [(&str, Module); 12] = [
     ("core_link_", Module::CoreLink),
     ("app_store_", Module::AppStore),
     ("env_", Module::Env),
@@ -50,6 +52,7 @@ const PREFIXES: [(&str, Module); 11] = [
     ("mobile_", Module::Mobile),
     ("quit_", Module::Quit),
     ("drop_", Module::Drop),
+    ("keys_", Module::Keys),
 ];
 
 /// 명령 이름의 접두사로 모듈을 고른다. 어느 모듈의 것도 아니면 `None`이다.
@@ -82,6 +85,7 @@ pub fn dispatcher<R: Runtime>() -> impl Fn(Invoke<R>) -> bool + Send + Sync + 's
     let mobile = mobile::handler::<R>();
     let quit = quit::handler::<R>();
     let drop = drop::handler::<R>();
+    let keys = keys::handler::<R>();
     move |invoke| {
         let command = invoke.message.command().to_string();
         let label = invoke.message.webview().label().to_string();
@@ -100,6 +104,7 @@ pub fn dispatcher<R: Runtime>() -> impl Fn(Invoke<R>) -> bool + Send + Sync + 's
             Some(Module::Mobile) => mobile(invoke),
             Some(Module::Quit) => quit(invoke),
             Some(Module::Drop) => drop(invoke),
+            Some(Module::Keys) => keys(invoke),
             None => false,
         }
     }
@@ -112,6 +117,7 @@ fn init_modules<R: Runtime>(app: &AppHandle<R>) -> AppResult<()> {
     fs::init(app)?;
     git::init(app)?;
     github::init(app)?;
+    keys::init(app)?;
     browser::init(app)?;
     mobile::init(app)?;
     quit::init(app)?;
@@ -134,6 +140,7 @@ fn exit_modules<R: Runtime>(app: &AppHandle<R>) {
     probe::on_exit(app);
     quit::on_exit(app);
     drop::on_exit(app);
+    keys::on_exit(app);
     mobile::on_exit(app);
     browser::on_exit(app);
     // 도는 git·gh 명령을 끝낸다(읽기는 바로, 쓰기는 짧게 기다린 뒤).
@@ -229,7 +236,10 @@ pub fn run() {
             // 편집 메뉴(⌘C·⌘V·⌘X·⌘A·⌘Z)가 있어야 WKWebView가 그 단축키를 처리한다. 기본 메뉴에서 Quit만 확인 흐름으로 바꾼다.
             app.set_menu(quit::app_menu(app.handle())?)?;
             #[cfg(target_os = "macos")]
-            apply_window_vibrancy(app.handle());
+            {
+                apply_window_vibrancy(app.handle());
+                keys::watch(app.handle());
+            }
             Ok(())
         })
         .build(tauri::generate_context!())

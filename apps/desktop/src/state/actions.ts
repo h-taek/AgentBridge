@@ -265,6 +265,19 @@ export function focusWorkspace(s: AppState, path: string): AppState {
   return n;
 }
 
+/** 윗단 워크스페이스 탭을 왼쪽부터의 순서로 하나 옮긴다(⌃Tab·⌃⇧Tab). 끝에서는 반대쪽 끝으로 돈다.
+ *  클릭(focusWorkspace)과 달리 옆자리가 빈 분할 보기를 채우지 않는다. */
+export function stepWorkspace(s: AppState, dir: 1 | -1): AppState {
+  const count = s.workspaces.length;
+  if (count === 0) return s;
+  const at = s.workspaces.findIndex((w) => w.path === s.focusPath);
+  const next = at === -1 ? (dir === 1 ? 0 : count - 1) : (at + dir + count) % count;
+  const n = draft(s);
+  n.focusPath = s.workspaces[next].path;
+  n.center = 'tabs';
+  return n;
+}
+
 /** a와 b를 나란히 띄운다(b는 a 바로 뒤 탭으로 옮긴다). b가 null이면 나란히 보기를 푼다. */
 export function setSideBySide(s: AppState, a: string, b: string | null): AppState {
   const n = draft(s);
