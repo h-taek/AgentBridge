@@ -97,6 +97,33 @@ describe('editor tab and the file watcher', () => {
     dispose();
   });
 
+  // 잡는 결함: md 파일이 원문 편집기로 열리거나, 미리보기가 바깥에서 바뀐 내용을 따라가지 않거나, 단추로 원문 편집기에 가지 못한다.
+  it('opens a markdown file as a rendered preview that follows outside changes and switches to the source editor', async () => {
+    files.set('/ws/README.md', '# One');
+    const el = document.createElement('div');
+    document.body.append(el);
+    const dispose = render(
+      () => <EditorBody tab={{ id: 'm1', kind: 'editor', title: 'README.md', data: { path: '/ws/README.md' } }} visible={true} focused={false} />,
+      el,
+    );
+    const preview = () => el.querySelector('[data-probe="tab.editor.preview"]');
+    await settle();
+    expect(preview()!.querySelector('h1')!.textContent).toBe('One');
+    expect(el.querySelector<HTMLElement>('.eb')!.hidden).toBe(true);
+
+    files.set('/ws/README.md', '# Two');
+    emit({ workspacePath: '/ws', changes: [{ path: '/ws/README.md', kind: 'modify' }] });
+    await settle();
+    expect(preview()!.querySelector('h1')!.textContent).toBe('Two');
+
+    el.querySelector<HTMLElement>('[data-probe="tab.editor.mdmode"]')!.click();
+    await settle();
+    expect(preview()).toBeNull();
+    expect(el.querySelector<HTMLElement>('.eb')!.hidden).toBe(false);
+    expect(el.querySelector('.cm-content')!.textContent).toBe('# Two');
+    dispose();
+  });
+
   // 잡는 결함: 감시가 넘쳐 온 '다시 읽어라'(rescan, 경로는 위 폴더)를 편집기가 제 파일의 변경으로 보지 않아 바깥 변경을 놓친다.
   it('rechecks its file when a folder above it is rescanned', async () => {
     files.set('/ws/r/deep/a.ts', 'one');

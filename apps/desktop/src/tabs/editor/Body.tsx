@@ -21,7 +21,7 @@ import { state } from '../../state/store';
 import { Icon } from '../../ui/icons';
 import '../../ui/ui.css';
 import { editing, external, loadLanguage, look, replaceText } from './cm';
-import { isMarkdownFile, livePreview } from './livePreview';
+import { MdPreview, isMarkdownFile } from './mdPreview';
 import { FileDoc } from './doc';
 import { displayPath } from './paths';
 import { ViewerSwitch } from '../browser/ViewerSwitch';
@@ -54,10 +54,12 @@ export function EditorBody(props: { tab: Tab & { data: EditorTabData }; visible:
   let merge: MergeView | null = null;
   const language = new Compartment();
   const locked = new Compartment();
-  const preview = new Compartment();
-  // md 파일은 라이브 미리보기가 기본이다. 머리 줄 단추로 원문 보기로 바꾼다.
+  // md 파일은 렌더한 미리보기가 기본이다. 머리 줄 단추로 원문 편집기로 바꾼다.
   const [source, setSource] = createSignal(false);
   const previewOn = () => isMarkdownFile(props.tab.data.path) && !source();
+  /** 미리보기가 그리는 글. 미리보기가 켜져 있는 동안 편집기 문서를 따라간다(바깥 변경으로 다시 읽은 것 포함). */
+  const [mdText, setMdText] = createSignal('');
+  let previewEl: HTMLDivElement | undefined;
   let support: LanguageSupport | null = null;
   const [comparing, setComparing] = createSignal(false);
   /** 본문이 스크롤돼 머리 줄 아래로 글이 깔리면 머리 아래에 선을 긋는다. */
@@ -67,10 +69,13 @@ export function EditorBody(props: { tab: Tab & { data: EditorTabData }; visible:
     el.addEventListener('scroll', on, { passive: true });
     on();
   };
-  createEffect(() => {
-    const on = previewOn();
-    view?.dispatch({ effects: preview.reconfigure(on ? livePreview() : []) });
-  });
+  createEffect(
+    on(previewOn, (shown) => {
+      if (shown && view) setMdText(view.state.doc.toString());
+      // 보이는 본문이 바뀌면 머리 아래 선도 그 본문의 스크롤을 따른다.
+      queueMicrotask(() => setScrolled(((shown ? previewEl : view?.scrollDOM)?.scrollTop ?? 0) > 0));
+    }),
+  );
 
   const workspacePath = () => findTab(state, props.tab.id)?.path ?? null;
   const shownPath = () => {
@@ -107,8 +112,8 @@ export function EditorBody(props: { tab: Tab & { data: EditorTabData }; visible:
           editing(() => void doc.saveNow()),
           language.of([]),
           locked.of([]),
-          preview.of(untrack(previewOn) ? livePreview() : []),
           EditorView.updateListener.of((u) => {
+            if (u.docChanged && untrack(previewOn)) setMdText(u.state.doc.toString());
             if (u.docChanged && !u.transactions.some((tr) => tr.annotation(external))) doc.edited();
           }),
         ],
@@ -116,6 +121,7 @@ export function EditorBody(props: { tab: Tab & { data: EditorTabData }; visible:
     });
     view.dom.querySelector('.cm-lineNumbers')?.setAttribute('data-probe', 'tab.editor.gutter');
     trackScroll(view.scrollDOM);
+    if (untrack(previewOn)) setMdText(view.state.doc.toString());
     // 비교 화면이 떠 있으면 문서의 '지금 내용'은 오른쪽(내 것)이다 — 그 수정도 수정 세대와 저장 여부에 잡힌다.
     doc.attach({
       getText: () => (merge ? merge.b.state.doc.toString() : view!.state.doc.toString()),
@@ -314,7 +320,10 @@ export function EditorBody(props: { tab: Tab & { data: EditorTabData }; visible:
           </button>
         </div>
       </Show>
-      <div class="eb" ref={host} hidden={doc.status().kind !== 'ready' || comparing()} />
+      <div class="eb" ref={host} hidden={doc.status().kind !== 'ready' || comparing() || previewOn()} />
+      <Show when={previewOn() && doc.status().kind === 'ready' && !comparing()}>
+        <MdPreview source={mdText()} ref={(el) => (previewEl = el)} onScroll={(top) => setScrolled(top > 0)} />
+      </Show>
       <div class="eb merge" ref={mergeHost} hidden={!comparing()} />
       <Show when={statusText()}>
         <div class="emsg">{statusText()}</div>

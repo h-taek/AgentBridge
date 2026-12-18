@@ -74,3 +74,111 @@
   font-size: 13px;
   color: var(--dim);
 }
+/* md 미리보기. VS Code 마크다운 미리보기(markdown.css)의 생김새를 따른다. 본문은 탭 폭을 다 쓴다. */
+.ed .md-preview {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 4px 26px 40px;
+  font: 14px/1.6 -apple-system, BlinkMacSystemFont, 'Apple SD Gothic Neo', sans-serif;
+  color: #cccccc;
+  word-wrap: break-word;
+  user-select: text;
+  -webkit-user-select: text;
+}
+.md-preview > :first-child {
+  margin-top: 0;
+}
+.md-preview h1,
+.md-preview h2,
+.md-preview h3,
+.md-preview h4,
+.md-preview h5,
+.md-preview h6 {
+  margin: 24px 0 16px;
+  font-weight: 600;
+  line-height: 1.25;
+  color: #e6e6e6;
+}
+.md-preview h1 {
+  font-size: 2em;
+  padding-bottom: 0.3em;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.18);
+}
+.md-preview h2 {
+  font-size: 1.5em;
+  padding-bottom: 0.3em;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.18);
+}
+.md-preview h3 {
+  font-size: 1.25em;
+}
+.md-preview p,
+.md-preview ul,
+.md-preview ol,
+.md-preview blockquote,
+.md-preview pre,
+.md-preview table {
+  margin: 0 0 16px;
+}
+.md-preview ul,
+.md-preview ol {
+  padding-left: 2em;
+}
+.md-preview li + li {
+  margin-top: 0.25em;
+}
+.md-preview a {
+  color: #3794ff;
+  text-decoration: none;
+  cursor: pointer;
+}
+.md-preview a:hover {
+  text-decoration: underline;
+}
+.md-preview strong {
+  font-weight: 600;
+  color: #e6e6e6;
+}
+.md-preview code {
+  font: 0.9em ui-monospace, Menlo, monospace;
+  padding: 1px 4px;
+  border-radius: 3px;
+  background: rgba(255, 255, 255, 0.08);
+}
+.md-preview pre {
+  padding: 12px 16px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.04);
+  overflow: auto;
+  line-height: 1.45;
+}
+.md-preview pre code {
+  padding: 0;
+  background: none;
+}
+.md-preview blockquote {
+  padding: 0 16px 0 10px;
+  border-left: 5px solid rgba(255, 255, 255, 0.18);
+  background: rgba(127, 127, 127, 0.1);
+}
+.md-preview hr {
+  height: 1px;
+  margin: 24px 0;
+  border: 0;
+  background: rgba(255, 255, 255, 0.18);
+}
+.md-preview table {
+  border-collapse: collapse;
+}
+.md-preview th,
+.md-preview td {
+  padding: 5px 10px;
+  border: 1px solid rgba(255, 255, 255, 0.15);
+}
+.md-preview th {
+  font-weight: 600;
+}
+.md-preview img {
+  max-width: 100%;
+}
