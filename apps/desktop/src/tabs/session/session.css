@@ -24,3 +24,8 @@
 .sterm-xterm .xterm-viewport {
   background-color: transparent;
 }
+/* 글자 영역을 가운데에 둔다. xterm은 오른쪽에 스크롤 막대 자리(약 14px)와 칸으로 나누고 남은 폭을 두어 오른쪽 여백만
+   넓어진다. 남는 폭을 양쪽에 나눠 좌우 여백을 같게 한다. */
+.sterm-xterm .xterm-screen {
+  margin: 0 auto;
+}
