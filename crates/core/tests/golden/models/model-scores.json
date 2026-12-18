@@ -12,7 +12,17 @@
     }
   },
   "tiers": {
-    "한글": "frontier",
-    "latin": "light"
+    "claude": {
+      "한글": "frontier",
+      "latin": "light"
+    },
+    "codex": {
+      "한글": "frontier",
+      "latin": "light"
+    },
+    "agy": {
+      "한글": "frontier",
+      "latin": "off"
+    }
   }
 }

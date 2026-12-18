@@ -211,7 +211,7 @@ fn non_negative(raw: &str, label: &str) -> Result<f64, CoreError> {
     }
 }
 
-/// `agent models set <모델 id> [--coding N] [--reasoning N] [--agent N] [--price 입력/출력] [--note "문구"] [--tier 등급]`.
+/// `agent models set <모델 id> [--coding N] [--reasoning N] [--agent N] [--price 입력/출력] [--note "문구"] [--tier 등급 [--harness 하니스]]`.
 pub fn model_score(args: &[String]) -> Result<ModelsSetParams, CoreError> {
     let id = match args.first() {
         Some(id) if !id.starts_with("--") => id.clone(),
@@ -236,6 +236,7 @@ pub fn model_score(args: &[String]) -> Result<ModelsSetParams, CoreError> {
         price_out: None,
         note: None,
         tier: None,
+        harness: None,
     };
     let mut seen: Vec<&str> = vec![];
     let mut i = 1;
@@ -246,7 +247,7 @@ pub fn model_score(args: &[String]) -> Result<ModelsSetParams, CoreError> {
         }
         if !matches!(
             tok,
-            "--coding" | "--reasoning" | "--agent" | "--price" | "--note" | "--tier"
+            "--coding" | "--reasoning" | "--agent" | "--price" | "--note" | "--tier" | "--harness"
         ) {
             return Err(CoreError::invalid(format!("알 수 없는 옵션: {tok}")));
         }
@@ -281,6 +282,11 @@ pub fn model_score(args: &[String]) -> Result<ModelsSetParams, CoreError> {
                 }
                 p.note = Some(v.to_owned());
             }
+            "--harness" => {
+                p.harness = Some(Harness::parse(v).ok_or_else(|| {
+                    CoreError::invalid(format!("--harness는 claude·codex·agy 중 하나다: {v}"))
+                })?);
+            }
             _ => {
                 p.tier = Some(match v {
                     "frontier" => ModelTier::Frontier,
@@ -301,6 +307,9 @@ pub fn model_score(args: &[String]) -> Result<ModelsSetParams, CoreError> {
         return Err(CoreError::invalid(
             "적을 값이 하나도 없다 (--coding --reasoning --agent --price --note --tier 중 하나 이상)",
         ));
+    }
+    if p.harness.is_some() && p.tier.is_none() {
+        return Err(CoreError::invalid("--harness는 --tier와 함께 쓴다"));
     }
     Ok(p)
 }
@@ -426,6 +435,25 @@ mod tests {
         assert_eq!(
             err(model_score(&v(&["m", "--tier", "top"]))),
             "--tier는 frontier·smart·standard·light·off 중 하나다: top"
+        );
+        let p = model_score(&v(&["m", "--tier", "off", "--harness", "agy"])).unwrap();
+        assert_eq!(
+            (p.tier, p.harness),
+            (Some(ModelTier::Off), Some(Harness::Agy))
+        );
+        assert_eq!(
+            err(model_score(&v(&[
+                "m",
+                "--tier",
+                "off",
+                "--harness",
+                "gemini"
+            ]))),
+            "--harness는 claude·codex·agy 중 하나다: gemini"
+        );
+        assert_eq!(
+            err(model_score(&v(&["m", "--coding", "1", "--harness", "agy"]))),
+            "--harness는 --tier와 함께 쓴다"
         );
         assert_eq!(
             err(model_score(&v(&["m", "--x", "1"]))),

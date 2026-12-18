@@ -50,7 +50,7 @@ untouched.
 - A model too new to be on llm-stats yet: leave its scores blank and go on.
   Say in its note that you did not find it, and why.
 - After filling scores, if any model reads `등급 없음`, ask the user its tier —
-  one question per model — using your harness's question tool (a tool that
+  one question per model and harness — using your harness's question tool (a tool that
   shows choices), or in chat waiting for the reply when your harness has no
   such tool. The choices are `frontier`, `smart`, `standard` and `light`, and
   the question tells the user to type `off` in the tool's free-text ("Other")
@@ -58,7 +58,8 @@ untouched.
   show all five (`frontier`, `smart`, `standard`, `light`, `off`). Put in each
   question that model's coding, reasoning and agent index and its input and
   output price per million tokens. Write the user's answer with
-  `agent models set <id> --tier <tier>`. Never guess a tier yourself.
+  `agent models set <id> --tier <tier> --harness <harness>`, for the harness
+  whose row it is. Never guess a tier yourself.
 
 ### The source
 

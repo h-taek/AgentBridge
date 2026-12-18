@@ -155,7 +155,8 @@ single piece of work is not orchestration.
                                   and the efforts each takes
     agent models set <model id> [--coding N] [--reasoning N] [--agent N]
                 [--price <in>/<out>] [--note "..."]
-                [--tier frontier|smart|standard|light|off]
+                [--tier frontier|smart|standard|light|off
+                 [--harness claude|codex|agy]]
                                   write one model's scores, note or tier into
                                   the model table
     agent start --title "..." --prompt "..." [--harness claude,codex,agy]
@@ -179,7 +180,10 @@ have no date). It does not check `<model id>` against the list. Score and price
 values are finite numbers `>= 0` (zero is a value; not-a-number, negative and
 empty values are refused), `--price` needs both `<in>/<out>`, `--note ""`
 clears the note, and `--tier` takes only `frontier`, `smart`, `standard`,
-`light` or `off`. Unknown flags, extra arguments, a flag given twice, and a
+`light` or `off`. A tier belongs to one harness: the same model can have one
+tier under claude and another under agy. `--harness` names the harness the
+tier is for; without it the tier is written for every harness, and
+`--harness` without `--tier` is refused. Unknown flags, extra arguments, a flag given twice, and a
 newline or control character in `<model id>` or `--note` are refused. A file
 with an unknown field (top-level or inside a record) is wrongly shaped and
 `set` refuses it.

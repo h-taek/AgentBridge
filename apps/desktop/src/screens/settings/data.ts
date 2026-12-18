@@ -160,15 +160,17 @@ export async function loadModels(): Promise<void> {
   setModels({ harnesses: r.harnesses, scoresError: r.scoresError });
 }
 
-/** 등급을 고친다. 모델표 다시 읽기(하니스마다 모델 목록을 묻는다)는 몇 초 걸리므로 기다리지 않고, 고친 등급을 바로 화면에 넣는다.
- *  등급은 모델 id 하나에 하나라 같은 id를 가진 줄(다른 하니스)도 함께 바뀐다. */
-export async function setTier(id: string, tier: ModelTier): Promise<void> {
-  await request('models.set', { id, tier });
+/** 한 하니스의 모델 등급을 고친다. 모델표 다시 읽기(하니스마다 모델 목록을 묻는다)는 몇 초 걸리므로 기다리지 않고,
+ *  고친 등급을 바로 화면에 넣는다. 다른 하니스의 같은 모델 등급은 그대로다. */
+export async function setTier(harness: Harness, id: string, tier: ModelTier): Promise<void> {
+  await request('models.set', { id, tier, harness });
   const cur = models();
   if (cur) {
     setModels({
       ...cur,
-      harnesses: cur.harnesses.map((h) => ({ ...h, models: h.models.map((m) => (m.id === id ? { ...m, tier } : m)) })),
+      harnesses: cur.harnesses.map((h) =>
+        h.harness === harness ? { ...h, models: h.models.map((m) => (m.id === id ? { ...m, tier } : m)) } : h,
+      ),
     });
   }
 }

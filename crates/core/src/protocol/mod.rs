@@ -641,6 +641,10 @@ pub struct ModelsSetParams {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub tier: Option<ModelTier>,
+    /// 등급을 적을 하니스. 비우면 모든 하니스에 같은 등급을 적는다. `tier` 없이는 거절한다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub harness: Option<Harness>,
 }
 
 // ─── 설정 ───

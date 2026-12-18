@@ -84,7 +84,7 @@ where
                 Ok(rows) => (
                     rows.into_iter()
                         .map(|row| ModelRow {
-                            tier: scores.tier(&row.id),
+                            tier: scores.tier(harness, &row.id),
                             score: scores.score(&row.id),
                             id: row.id,
                             efforts: row.efforts,

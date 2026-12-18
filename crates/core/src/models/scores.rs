@@ -7,6 +7,7 @@ use crate::{
     core::Core,
     error::CoreError,
     fsutil::atomic_write,
+    harness::Harness,
     protocol::ModelsSetParams,
     types::{ModelScore, ModelTier},
 };
@@ -15,10 +16,20 @@ const NUMBERS: [&str; 5] = ["coding", "reasoning", "agent", "priceIn", "priceOut
 const DATE_FORMAT: &[time::format_description::BorrowedFormatItem<'_>] =
     format_description!("[year]-[month]-[day]");
 
+/// 등급은 하니스마다 따로 둔다(`tiers.<하니스>.<모델 id>`). 하니스 없이 `tiers.<모델 id>`로 적힌 옛 등급은
+/// 모든 하니스의 기본값으로 읽고, 다음 쓰기 때 하니스마다 펼쳐 적는다.
 #[derive(Default)]
 pub struct ModelScores {
     models: Map<String, Value>,
-    tiers: Map<String, Value>,
+    tiers: [Map<String, Value>; 3],
+    legacy_tiers: Map<String, Value>,
+}
+
+fn slot(harness: Harness) -> usize {
+    Harness::ALL
+        .iter()
+        .position(|h| *h == harness)
+        .expect("harness in ALL")
 }
 
 impl ModelScores {
@@ -26,8 +37,11 @@ impl ModelScores {
         serde_json::from_value(self.models.get(id)?.clone()).ok()
     }
 
-    pub fn tier(&self, id: &str) -> Option<ModelTier> {
-        serde_json::from_value(self.tiers.get(id)?.clone()).ok()
+    pub fn tier(&self, harness: Harness, id: &str) -> Option<ModelTier> {
+        let value = self.tiers[slot(harness)]
+            .get(id)
+            .or_else(|| self.legacy_tiers.get(id))?;
+        serde_json::from_value(value.clone()).ok()
     }
 }
 
@@ -134,28 +148,51 @@ pub async fn read_scores(file: &Path) -> Result<ModelScores, CoreError> {
         models.insert(id.clone(), validate_entry(id, entry)?);
     }
 
-    let tiers = if let Some(tiers) = root.get("tiers") {
+    let mut scores = ModelScores {
+        models,
+        ..Default::default()
+    };
+    if let Some(tiers) = root.get("tiers") {
         let tiers = tiers
             .as_object()
             .ok_or_else(|| CoreError::failed("tiers가 객체가 아니다"))?;
-        for (id, tier) in tiers {
-            if !valid_id(id) {
-                return Err(CoreError::failed(format!(
-                    "tiers의 모델 id가 올바르지 않다: {}",
-                    json!(id)
-                )));
-            }
-            if serde_json::from_value::<ModelTier>(tier.clone()).is_err() {
-                return Err(CoreError::failed(format!(
-                    "tiers.{id}: 등급은 frontier·smart·standard·light·off 중 하나다"
-                )));
+        for (key, value) in tiers {
+            match (Harness::parse(key), value.as_object()) {
+                (Some(harness), Some(entries)) => {
+                    for (id, tier) in entries {
+                        check_tier(&format!("tiers.{key}"), id, tier)?;
+                    }
+                    scores.tiers[slot(harness)] = entries.clone();
+                }
+                (_, None) => {
+                    check_tier("tiers", key, value)?;
+                    scores.legacy_tiers.insert(key.clone(), value.clone());
+                }
+                (None, Some(_)) => {
+                    return Err(CoreError::failed(format!(
+                        "tiers의 하니스가 올바르지 않다: {}",
+                        json!(key)
+                    )));
+                }
             }
         }
-        tiers.clone()
-    } else {
-        Map::new()
-    };
-    Ok(ModelScores { models, tiers })
+    }
+    Ok(scores)
+}
+
+fn check_tier(at: &str, id: &str, tier: &Value) -> Result<(), CoreError> {
+    if !valid_id(id) {
+        return Err(CoreError::failed(format!(
+            "{at}의 모델 id가 올바르지 않다: {}",
+            json!(id)
+        )));
+    }
+    if serde_json::from_value::<ModelTier>(tier.clone()).is_err() {
+        return Err(CoreError::failed(format!(
+            "{at}.{id}: 등급은 frontier·smart·standard·light·off 중 하나다"
+        )));
+    }
+    Ok(())
 }
 
 fn numbers(patch: &ModelsSetParams) -> [Option<f64>; 5] {
@@ -204,6 +241,9 @@ fn validate_patch(patch: &ModelsSetParams) -> Result<bool, CoreError> {
             "note에 줄바꿈이나 제어 문자를 넣지 않는다",
         ));
     }
+    if patch.harness.is_some() && patch.tier.is_none() {
+        return Err(CoreError::invalid("--harness는 --tier와 함께 쓴다"));
+    }
     let has_score = numbers(patch).iter().any(Option::is_some) || patch.note.is_some();
     if !has_score && patch.tier.is_none() {
         return Err(CoreError::invalid(
@@ -230,6 +270,7 @@ async fn write(
     let ModelScores {
         mut models,
         mut tiers,
+        legacy_tiers,
     } = read_scores(file).await.map_err(|err| {
         CoreError::failed(format!(
             "모델표 파일을 읽지 못해 쓰지 않는다: {} ({err})",
@@ -257,13 +298,37 @@ async fn write(
         }
         confirmation.push_str(&format!(" 기록 (확인 {today})"));
     }
+    // 옛 등급(하니스 없음)은 하니스마다 펼친다. 하니스별 등급이 이미 있으면 그쪽이 이긴다.
+    for map in &mut tiers {
+        for (id, tier) in &legacy_tiers {
+            if !map.contains_key(id) {
+                map.insert(id.clone(), tier.clone());
+            }
+        }
+    }
     if let Some(tier) = patch.tier {
-        tiers.insert(patch.id, json!(tier));
-        confirmation.push_str(&format!(" 등급 {}", tier_name(tier)));
+        match patch.harness {
+            Some(harness) => {
+                tiers[slot(harness)].insert(patch.id, json!(tier));
+                confirmation.push_str(&format!(" 등급 {} ({})", tier_name(tier), harness.as_str()));
+            }
+            None => {
+                for map in &mut tiers {
+                    map.insert(patch.id.clone(), json!(tier));
+                }
+                confirmation.push_str(&format!(" 등급 {}", tier_name(tier)));
+            }
+        }
     }
     let mut value = json!({"models": models});
-    if !tiers.is_empty() {
-        value["tiers"] = json!(tiers);
+    let mut by_harness = Map::new();
+    for (harness, map) in Harness::ALL.iter().zip(tiers) {
+        if !map.is_empty() {
+            by_harness.insert(harness.as_str().to_owned(), Value::Object(map));
+        }
+    }
+    if !by_harness.is_empty() {
+        value["tiers"] = Value::Object(by_harness);
     }
     let mut bytes = serde_json::to_vec_pretty(&value)?;
     bytes.push(b'\n');
@@ -309,6 +374,28 @@ mod tests {
         assert_eq!(
             std::fs::read_to_string(path).unwrap(),
             include_str!("../../tests/golden/models/model-scores.json")
+        );
+    }
+
+    // 잡는 결함: 하니스 없이 적힌 옛 등급을 읽지 못해 사용자가 정한 등급을 잃거나, 한 하니스의 등급을 고칠 때 다른 하니스의
+    // 같은 모델 등급까지 바뀐다.
+    #[tokio::test]
+    async fn keeps_legacy_tiers_for_every_harness_and_sets_one_harness_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("model-scores.json");
+        std::fs::write(&path, r#"{"models":{},"tiers":{"m":"smart","n":"light"}}"#).unwrap();
+        let old = read_scores(&path).await.unwrap();
+        assert_eq!(old.tier(Harness::Agy, "m"), Some(ModelTier::Smart));
+        let patch = serde_json::from_value(json!({"id":"m","tier":"off","harness":"agy"})).unwrap();
+        write(&path, patch, "2026-09-08", false).await.unwrap();
+        let new = read_scores(&path).await.unwrap();
+        assert_eq!(new.tier(Harness::Agy, "m"), Some(ModelTier::Off));
+        assert_eq!(new.tier(Harness::Claude, "m"), Some(ModelTier::Smart));
+        assert_eq!(new.tier(Harness::Codex, "n"), Some(ModelTier::Light));
+        let raw: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert!(
+            raw["tiers"].get("m").is_none(),
+            "옛 칸은 하니스마다 펼쳐 적는다"
         );
     }
 

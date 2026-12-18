@@ -23,9 +23,9 @@ export function Models() {
       .sort((a, b) => order.indexOf(a.harness) - order.indexOf(b.harness) || b.row.id.localeCompare(a.row.id, undefined, { numeric: true }));
     return { on: [...errors, ...rows.filter((r) => r.row.tier !== 'off')], off: rows.filter((r) => r.row.tier === 'off') };
   };
-  const change = async (id: string, tier: ModelTier) => {
+  const change = async (harness: Harness, id: string, tier: ModelTier) => {
     try {
-      await setTier(id, tier);
+      await setTier(harness, id, tier);
     } catch (e) {
       void toast({ kind: 'error', message: t('settings.save.failed', { error: messageOf(e) }) });
     }
@@ -56,7 +56,7 @@ export function Models() {
               <Select<ModelTier>
                 options={TIERS.map((v) => ({ value: v, label: v }))}
                 value={(m.tier ?? '') as ModelTier}
-                onChange={(v) => void change(m.id, v)}
+                onChange={(v) => void change(r.harness, m.id, v)}
               />
             </td>
             <td class="n">{score(m.score?.coding)}</td>

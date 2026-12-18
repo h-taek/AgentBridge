@@ -25,8 +25,9 @@ const order = (el: HTMLElement) =>
   [...el.querySelectorAll('tbody tr')].map((r) => (r.classList.contains('sep') ? '---' : `${r.querySelector('.mid')!.textContent}/${r.children[1].textContent}`));
 
 describe('모델 페이지', () => {
-  // 잡는 결함: 모델이 하니스·등록 순서대로 섞여 찾기 어렵거나, 끈(off) 모델이 쓰는 모델 사이에 끼고, 등급을 고친 뒤 화면이 몇 초 늦게 바뀐다.
-  it('groups by harness then sorts by name descending, puts off models below a divider, and shows a new tier at once', async () => {
+  // 잡는 결함: 모델이 하니스·등록 순서대로 섞여 찾기 어렵거나, 끈(off) 모델이 쓰는 모델 사이에 끼고, 등급을 고친 뒤 화면이 몇 초 늦게
+  // 바뀌거나, 한 하니스의 등급을 고쳤는데 다른 하니스의 같은 모델까지 바뀐다.
+  it('groups by harness then sorts by name descending, puts off models below a divider, and sets one harness at once', async () => {
     setModels({
       harnesses: [
         { harness: 'claude', models: [row('claude-opus-5-5', 'smart'), row('claude-opus-4-6', 'off'), row('claude-fable-5-2')] },
@@ -43,9 +44,17 @@ describe('모델 페이지', () => {
       '---',
       'claude-opus-4-6/Claude Code',
     ]);
-    await setTier('gemini-4-neon', 'off');
-    expect(h.sets).toEqual([{ id: 'gemini-4-neon', tier: 'off' }]);
-    expect(order(el).slice(-3)).toEqual(['---', 'claude-opus-4-6/Claude Code', 'gemini-4-neon/Antigravity']);
+    await setTier('agy', 'claude-opus-5-5', 'off');
+    expect(h.sets).toEqual([{ id: 'claude-opus-5-5', tier: 'off', harness: 'agy' }]);
+    // 같은 모델이어도 다른 하니스(Claude Code)의 줄은 등급이 그대로라 구분선 위에 남는다.
+    expect(order(el)).toEqual([
+      'claude-opus-5-5/Claude Code',
+      'claude-fable-5-2/Claude Code',
+      'gemini-4-neon/Antigravity',
+      '---',
+      'claude-opus-4-6/Claude Code',
+      'claude-opus-5-5/Antigravity',
+    ]);
     dispose();
   });
 });
