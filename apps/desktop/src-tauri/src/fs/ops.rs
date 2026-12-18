@@ -82,6 +82,55 @@ pub fn list(dir: &Path) -> AppResult<Vec<Entry>> {
     Ok(out)
 }
 
+/// md 미리보기 그림 한 장의 상한.
+pub const MAX_IMAGE_BYTES: u64 = 20 * 1024 * 1024;
+
+/// 그림 파일을 `data:` 주소로 읽는다(md 미리보기가 문서 옆 그림을 그린다). 확장자로 아는 그림만 읽는다.
+pub fn read_image(path: &Path) -> AppResult<String> {
+    use base64::Engine;
+    let ext = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    let mime = match ext.as_str() {
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "gif" => "image/gif",
+        "webp" => "image/webp",
+        "avif" => "image/avif",
+        "bmp" => "image/bmp",
+        "ico" => "image/x-icon",
+        "svg" => "image/svg+xml",
+        _ => {
+            return Err(AppError::invalid(format!(
+                "그림 파일이 아니다: {}",
+                path.display()
+            )));
+        }
+    };
+    let file = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW)
+        .open(path)?;
+    let meta = file.metadata()?;
+    if !meta.is_file() {
+        return Err(not_a_file(path));
+    }
+    let mut bytes = Vec::new();
+    file.take(MAX_IMAGE_BYTES + 1).read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > MAX_IMAGE_BYTES {
+        return Err(AppError::invalid(format!(
+            "그림이 너무 크다: {}",
+            path.display()
+        )));
+    }
+    Ok(format!(
+        "data:{mime};base64,{}",
+        base64::engine::general_purpose::STANDARD.encode(bytes)
+    ))
+}
+
 fn not_a_file(path: &Path) -> AppError {
     AppError::invalid(format!("파일이 아니다: {}", path.display()))
 }

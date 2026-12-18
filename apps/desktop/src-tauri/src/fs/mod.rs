@@ -27,7 +27,7 @@ use crate::error::{AppError, AppResult, IO};
 
 pub use access::{Access, EXCLUDED, Op};
 pub use find::Found;
-pub use ops::{Entry, MAX_READ_BYTES, ReadResult};
+pub use ops::{Entry, MAX_IMAGE_BYTES, MAX_READ_BYTES, ReadResult};
 
 const MAIN: &str = "main";
 
@@ -150,6 +150,12 @@ impl Fs {
         ops::read(&real)
     }
 
+    /// 그림을 `data:` 주소로 읽는다(md 미리보기). 허용 경로는 `read`와 같다.
+    pub fn read_image(&self, path: PathBuf) -> AppResult<String> {
+        let real = self.check(&path, Op::File)?;
+        ops::read_image(&real)
+    }
+
     pub fn write(&self, path: PathBuf, content: &str, expected: Option<&str>) -> AppResult<String> {
         let real = self.check(&path, Op::File)?;
         let _one = lock(&self.0.writing);
@@ -217,6 +223,12 @@ async fn fs_list(fs: State<'_, Fs>, dir: PathBuf) -> AppResult<Vec<Entry>> {
 async fn fs_read(fs: State<'_, Fs>, path: PathBuf) -> AppResult<ReadResult> {
     let fs = fs.inner().clone();
     blocking(move || fs.read(path)).await
+}
+
+#[tauri::command]
+async fn fs_read_image(fs: State<'_, Fs>, path: PathBuf) -> AppResult<String> {
+    let fs = fs.inner().clone();
+    blocking(move || fs.read_image(path)).await
 }
 
 #[tauri::command]
@@ -301,6 +313,7 @@ pub fn handler<R: Runtime>() -> impl Fn(Invoke<R>) -> bool + Send + Sync + 'stat
     tauri::generate_handler![
         fs_list,
         fs_read,
+        fs_read_image,
         fs_write,
         fs_create,
         fs_rename,

@@ -322,7 +322,7 @@ export function EditorBody(props: { tab: Tab & { data: EditorTabData }; visible:
       </Show>
       <div class="eb" ref={host} hidden={doc.status().kind !== 'ready' || comparing() || previewOn()} />
       <Show when={previewOn() && doc.status().kind === 'ready' && !comparing()}>
-        <MdPreview source={mdText()} ref={(el) => (previewEl = el)} onScroll={(top) => setScrolled(top > 0)} />
+        <MdPreview source={mdText()} path={props.tab.data.path} ref={(el) => (previewEl = el)} onScroll={(top) => setScrolled(top > 0)} />
       </Show>
       <div class="eb merge" ref={mergeHost} hidden={!comparing()} />
       <Show when={statusText()}>

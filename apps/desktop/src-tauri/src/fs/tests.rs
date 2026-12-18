@@ -943,3 +943,19 @@ fn a_link_in_the_core_home_to_outside_is_not_revealed() {
         OUTSIDE_ROOT
     );
 }
+
+// 잡는 결함: md 미리보기의 그림 읽기가 뿌리 밖 파일이나 그림이 아닌 파일(비밀 글)을 내준다, 또는 그림을 data 주소로 못 만든다.
+#[test]
+fn images_are_read_as_data_urls_only_inside_the_roots_and_only_by_image_extension() {
+    let f = fixture(None);
+    std::fs::write(f.ws.join("a.png"), [0x89, b'P', b'N', b'G']).unwrap();
+    write(&f.ws.join("notes.txt"), "secret");
+    std::fs::write(f.out.join("b.png"), [1, 2, 3]).unwrap();
+
+    assert_eq!(
+        f.fs.read_image(f.ws.join("a.png")).unwrap(),
+        "data:image/png;base64,iVBORw=="
+    );
+    assert_eq!(kind(f.fs.read_image(f.ws.join("notes.txt"))), INVALID);
+    assert_eq!(kind(f.fs.read_image(f.out.join("b.png"))), OUTSIDE_ROOT);
+}

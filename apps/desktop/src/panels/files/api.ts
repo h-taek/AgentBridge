@@ -100,6 +100,8 @@ export const fsPreviewRoot = async (path: string | null) =>
 
 export const fsList = (dir: string) => fsCall<FsEntry[]>('fs_list', { dir });
 export const fsRead = (path: string) => fsCall<FsReadResult>('fs_read', { path });
+/** 그림을 `data:` 주소로 읽는다(md 미리보기). 뿌리 밖·그림이 아닌 파일은 거절한다. */
+export const fsReadImage = (path: string) => fsCall<string>('fs_read_image', { path });
 /**
  * `expectedVersion`이 디스크 버전과 다르면 `conflict`(`data.diskVersion`)로 거절하고 쓰지 않는다. null이면 파일이 없을 때만
  * 만든다(있으면 `conflict`). 같은 폴더의 임시 파일에 써서 바꿔 넣는다(링크는 대상에 쓰고, 하드 링크는 끊어진다).
