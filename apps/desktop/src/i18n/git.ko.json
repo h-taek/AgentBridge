@@ -6,7 +6,7 @@
   "branch.remote": "원격 브랜치",
   "branch.create": "새 브랜치 만들기",
   "branch.newName": "새 브랜치 이름",
-  "branch.elsewhere": "다른 워크스페이스에서 사용 중",
+  "branch.elsewhere": "다른 프로젝트에서 사용 중",
   "branch.none": "일치하는 브랜치가 없다",
   "msg.placeholder": "커밋 메시지",
   "msg.generate": "이 세션 에이전트에게 커밋 메시지 맡기기",
@@ -46,5 +46,10 @@
   "gen.ended": "세션이 실행 중이 아니다",
   "gen.shell": "터미널 세션에는 맡길 수 없다",
   "gen.sent": "{0}에게 커밋 메시지를 요청했다. 답의 마지막 줄을 칸에 옮긴다",
-  "guard.unknownSession": "세션 폴더를 확인하지 못해 옮길 수 없다: {0}"
+  "guard.unknownSession": "세션 폴더를 확인하지 못해 옮길 수 없다: {0}",
+  "hover.files": "파일 {0}개를 변경함",
+  "hover.insertions": "{0}개 삽입(+)",
+  "hover.deletions": "{0}개 삭제(-)",
+  "hover.copy": "커밋 해시 복사",
+  "hover.github": "GitHub에서 열기"
 }

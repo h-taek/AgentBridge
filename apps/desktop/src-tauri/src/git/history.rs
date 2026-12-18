@@ -180,6 +180,92 @@ pub async fn commit_files(repo: &Repo, sha: &str) -> AppResult<Vec<Change>> {
     Ok(files)
 }
 
+/// 그래프 줄에 마우스를 올렸을 때 보이는 커밋 정보(VS Code 그래프 호버).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CommitDetail {
+    pub author: String,
+    pub email: String,
+    /// 작성 시각(ISO 8601, `%aI`).
+    pub date: String,
+    /// 커밋 메시지 전체(`%B`, 끝 공백은 뗀다).
+    pub message: String,
+    pub files: u32,
+    pub insertions: u32,
+    pub deletions: u32,
+    /// origin이 GitHub면 그 커밋의 웹 주소.
+    pub web_url: Option<String>,
+}
+
+/// 커밋 하나의 작성자·시각·메시지·변경 규모(첫 부모 대비, `--shortstat`)와 GitHub 주소.
+pub async fn commit_detail(repo: &Repo, sha: &str) -> AppResult<CommitDetail> {
+    check_rev(sha)?;
+    let meta = ["show", "-s", "--format=%an%x1f%ae%x1f%aI%x1f%B", sha];
+    let stat = [
+        "show",
+        "--shortstat",
+        "--format=",
+        "--diff-merges=first-parent",
+        sha,
+    ];
+    let (m, s) = tokio::try_join!(run::run_ok(&repo.top, &meta), run::run_ok(&repo.top, &stat))?;
+    let remote = run::run(&repo.top, &["remote", "get-url", "origin"]).await?;
+    let text = m.text();
+    let mut f = text.splitn(4, FIELD);
+    let (files, insertions, deletions) = parse_shortstat(&s.text());
+    Ok(CommitDetail {
+        author: f.next().unwrap_or("").to_string(),
+        email: f.next().unwrap_or("").to_string(),
+        date: f.next().unwrap_or("").to_string(),
+        message: f.next().unwrap_or("").trim_end().to_string(),
+        files,
+        insertions,
+        deletions,
+        web_url: if remote.success() {
+            github_commit_url(remote.text().trim(), sha)
+        } else {
+            None
+        },
+    })
+}
+
+/// ` 2 files changed, 27 insertions(+), 1 deletion(-)` → (2, 27, 1). 없는 항목은 0.
+pub fn parse_shortstat(s: &str) -> (u32, u32, u32) {
+    let (mut files, mut ins, mut del) = (0, 0, 0);
+    for part in s.trim().split(',') {
+        let mut w = part.split_whitespace();
+        let (Some(n), Some(word)) = (w.next(), w.next()) else {
+            continue;
+        };
+        let Ok(n) = n.parse::<u32>() else { continue };
+        if word.starts_with("file") {
+            files = n;
+        } else if word.starts_with("insertion") {
+            ins = n;
+        } else if word.starts_with("deletion") {
+            del = n;
+        }
+    }
+    (files, ins, del)
+}
+
+/// origin 주소(`git@github.com:o/r.git`, `https://github.com/o/r(.git)`, `ssh://git@github.com/o/r`)가 GitHub면 커밋 웹 주소.
+pub fn github_commit_url(remote: &str, sha: &str) -> Option<String> {
+    let rest = remote
+        .strip_prefix("git@github.com:")
+        .or_else(|| remote.strip_prefix("https://github.com/"))
+        .or_else(|| remote.strip_prefix("ssh://git@github.com/"))?;
+    let repo = rest.trim_end_matches('/').trim_end_matches(".git");
+    let mut parts = repo.split('/');
+    let (Some(owner), Some(name), None) = (parts.next(), parts.next(), parts.next()) else {
+        return None;
+    };
+    if owner.is_empty() || name.is_empty() {
+        return None;
+    }
+    Some(format!("https://github.com/{owner}/{name}/commit/{sha}"))
+}
+
 /// 커밋의 첫 부모. 루트 커밋이면 없다.
 pub async fn first_parent(repo: &Repo, sha: &str) -> AppResult<Option<String>> {
     check_rev(sha)?;

@@ -21,3 +21,19 @@ export function BranchIcon() {
     </svg>
   );
 }
+
+/** 그래프 참조 배지: 지금 브랜치(과녁)·원격 추적 브랜치(구름). VS Code 그래프와 같은 모양이다. */
+export function RefIcon(props: { kind: 'head' | 'upstream' }) {
+  return (
+    <svg class="i" width="12" height="12" viewBox="0 0 24 24" aria-hidden="true">
+      {props.kind === 'head' ? (
+        <>
+          <circle cx="12" cy="12" r="8" />
+          <circle cx="12" cy="12" r="3.5" />
+        </>
+      ) : (
+        <path d="M7.5 18.5h9.5a4 4 0 0 0 .6-7.95A5.5 5.5 0 0 0 7 9.6a4.5 4.5 0 0 0 .5 8.9z" />
+      )}
+    </svg>
+  );
+}

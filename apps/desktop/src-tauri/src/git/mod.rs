@@ -81,6 +81,11 @@ async fn git_commit_files(cwd: String, sha: String) -> AppResult<Vec<Change>> {
 }
 
 #[tauri::command]
+async fn git_commit_detail(cwd: String, sha: String) -> AppResult<history::CommitDetail> {
+    history::commit_detail(&repo::open(&cwd).await?, &sha).await
+}
+
+#[tauri::command]
 async fn git_file_versions(
     cwd: String,
     path: String,
@@ -197,6 +202,7 @@ pub fn handler<R: Runtime>() -> impl Fn(Invoke<R>) -> bool + Send + Sync + 'stat
         git_toplevel,
         git_graph,
         git_commit_files,
+        git_commit_detail,
         git_file_versions,
         git_stage,
         git_unstage,

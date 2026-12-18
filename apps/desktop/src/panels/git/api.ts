@@ -51,6 +51,18 @@ export interface Commit {
   refs: CommitRef[];
 }
 
+/** 그래프 호버의 커밋 정보(git_commit_detail). date는 ISO 8601. webUrl은 origin이 GitHub일 때만. */
+export interface CommitDetail {
+  author: string;
+  email: string;
+  date: string;
+  message: string;
+  files: number;
+  insertions: number;
+  deletions: number;
+  webUrl: string | null;
+}
+
 export interface GitGraph {
   commits: Commit[];
   hasMore: boolean;
@@ -88,6 +100,9 @@ export const gitStatus = (cwd: string) => call<GitStatus>('git_status', { cwd })
 /** 작업 트리 맨 위 폴더(링크를 푼 실제 경로). 상태를 읽지 않는 가벼운 명령이다. 저장소가 아니면 오류. */
 export const gitToplevel = (cwd: string) => call<string>('git_toplevel', { cwd });
 export const gitGraph = (cwd: string, skip: number, limit: number) => call<GitGraph>('git_graph', { cwd, skip, limit });
+export const gitCommitDetail = (cwd: string, sha: string) => call<CommitDetail>('git_commit_detail', { cwd, sha });
+/** 커밋 작성자의 GitHub 프로필 사진 주소(없으면 null). */
+export const githubCommitAvatar = (cwd: string, sha: string) => call<string | null>('github_commit_avatar', { cwd, sha });
 export const gitCommitFiles = (cwd: string, sha: string) => call<Change[]>('git_commit_files', { cwd, sha });
 export const gitFileVersions = (cwd: string, path: string, source: DiffSide, sha?: string) =>
   call<FileVersions>('git_file_versions', { cwd, path, source, sha: sha ?? null });

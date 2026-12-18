@@ -326,3 +326,26 @@ pub async fn group(
     };
     Ok(GroupItems { items, more })
 }
+
+/// 커밋 작성자의 GitHub 프로필 사진 주소(Git 그래프 호버, VS Code처럼). 커밋이 GitHub에 없거나 작성자가 GitHub 계정과
+/// 이어져 있지 않거나 `gh`가 실패하면 없다(사진 자리에 기본 아이콘을 둔다).
+pub async fn commit_avatar(gh: &Gh, cwd: &str, sha: &str) -> AppResult<Option<String>> {
+    if sha.is_empty() || !sha.chars().all(|c| c.is_ascii_hexdigit()) {
+        return Err(crate::error::AppError::invalid("커밋 해시가 아니다"));
+    }
+    let Ok((_, repo)) = repo::find(cwd, None).await else {
+        return Ok(None);
+    };
+    let path = format!("{}/commits/{sha}", repo.api());
+    let args = [
+        "api",
+        "--hostname",
+        repo::HOST,
+        &path,
+        "--jq",
+        ".author.avatar_url // empty",
+    ];
+    let out = gh.run(&args).await?;
+    let url = out.text().trim().to_string();
+    Ok((out.success() && url.starts_with("https://")).then_some(url))
+}

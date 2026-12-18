@@ -28,6 +28,7 @@ pub fn handler<R: Runtime>() -> impl Fn(Invoke<R>) -> bool + Send + Sync + 'stat
         github_overview,
         github_group,
         github_issue,
+        github_commit_avatar,
         github_pr_files,
         github_pr_detail,
         github_pr_file_versions,
@@ -81,6 +82,11 @@ async fn github_group(
 #[tauri::command]
 async fn github_issue(cwd: String, repo: Option<String>, number: u64) -> AppResult<IssueDetail> {
     lists::issue(&Gh::system(), &cwd, repo.as_deref(), number).await
+}
+
+#[tauri::command]
+async fn github_commit_avatar(cwd: String, sha: String) -> AppResult<Option<String>> {
+    lists::commit_avatar(&Gh::system(), &cwd, &sha).await
 }
 
 #[tauri::command]

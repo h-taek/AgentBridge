@@ -1385,3 +1385,48 @@ async fn resubscribe_waits_for_an_update_in_progress_so_stale_handles_cannot_com
     task.await.unwrap();
     assert!(g.0.handles.lock().unwrap().is_empty());
 }
+
+// 잡는 결함: 그래프 호버의 커밋 정보가 메시지 본문을 잘라 먹거나, 변경 규모를 틀리게 세거나(병합은 첫 부모 대비),
+// GitHub가 아닌 원격에 GitHub 주소를 만든다.
+#[tokio::test]
+async fn commit_detail_reads_author_message_and_size_and_github_url() {
+    let d = fresh();
+    write(d.path(), "a.txt", "one\ntwo\nthree\n");
+    write(d.path(), "b.txt", "b\n");
+    git(d.path(), &["add", "-A"]);
+    git(
+        d.path(),
+        &["commit", "-q", "-m", "제목 줄\n\n본문 첫 줄\n본문 둘째 줄"],
+    );
+    let r = open(d.path()).await;
+    let head = git(d.path(), &["rev-parse", "HEAD"]);
+    let c = history::commit_detail(&r, &head).await.unwrap();
+    assert_eq!(c.message, "제목 줄\n\n본문 첫 줄\n본문 둘째 줄");
+    assert_eq!((c.files, c.insertions, c.deletions), (2, 3, 0));
+    assert!(!c.author.is_empty() && c.date.contains('T'));
+    assert_eq!(c.web_url, None, "원격이 없으면 주소도 없다");
+    assert!(history::commit_detail(&r, "--all").await.is_err());
+
+    assert_eq!(
+        history::parse_shortstat(" 1 file changed, 1 deletion(-)"),
+        (1, 0, 1)
+    );
+    for remote in [
+        "git@github.com:o/r.git",
+        "https://github.com/o/r",
+        "ssh://git@github.com/o/r.git/",
+    ] {
+        assert_eq!(
+            history::github_commit_url(remote, "abc").as_deref(),
+            Some("https://github.com/o/r/commit/abc")
+        );
+    }
+    assert_eq!(
+        history::github_commit_url("https://gitlab.com/o/r.git", "abc"),
+        None
+    );
+    assert_eq!(
+        history::github_commit_url("https://github.com/o", "abc"),
+        None
+    );
+}

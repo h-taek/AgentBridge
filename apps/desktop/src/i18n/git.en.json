@@ -6,7 +6,7 @@
   "branch.remote": "Remote branches",
   "branch.create": "Create new branch",
   "branch.newName": "New branch name",
-  "branch.elsewhere": "In use in another workspace",
+  "branch.elsewhere": "In use in another project",
   "branch.none": "No matching branches",
   "msg.placeholder": "Commit message",
   "msg.generate": "Ask this session's agent for a commit message",
@@ -46,5 +46,10 @@
   "gen.ended": "The session is not running",
   "gen.shell": "Terminal sessions can't be asked",
   "gen.sent": "Asked {0} for a commit message. Copy the last line of the reply into the box",
-  "guard.unknownSession": "Can't switch: could not check the folder of a running session: {0}"
+  "guard.unknownSession": "Can't switch: could not check the folder of a running session: {0}",
+  "hover.files": "{0} files changed",
+  "hover.insertions": "{0} insertions(+)",
+  "hover.deletions": "{0} deletions(-)",
+  "hover.copy": "Copy Commit Hash",
+  "hover.github": "Open on GitHub"
 }
