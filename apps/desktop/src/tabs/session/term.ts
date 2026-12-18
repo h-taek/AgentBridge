@@ -76,6 +76,33 @@ export interface TermOptions {
   onRedraw(): void;
 }
 
+const INVERSE = 0x4000000; // xterm FgFlags.INVERSE
+const BG_COLOR_MODE = 0x3000000; // xterm Attributes.CM_MASK (0 = 기본 바탕)
+const PATCHED = Symbol('agentbridge.webglDefaultBg');
+
+/**
+ * xterm WebGL은 흐림·기울임 표시를 바탕 값(bg)에 함께 담아, 그 칸의 바탕이 기본색이어도 '바탕 있음'으로 보고 테마 바탕색
+ * 사각형을 불투명(알파 1)으로 칠한다. 창이 반투명이면 굵은·흐린 글자(codex 등) 뒤가 얼룩진다. 바탕이 기본색이고 뒤집기가
+ * 아닌 사각형은 테마 바탕의 투명도를 쓰게 고친다. 내부 구조(_renderer._rectangleRenderer)를 못 찾으면 손대지 않는다.
+ */
+export function patchWebglBackgrounds(addon: unknown): boolean {
+  type Rect = { _updateRectangle: (v: { attributes: Float32Array }, at: number, fg: number, bg: number, ...rest: number[]) => void };
+  const rr = (addon as { _renderer?: { _rectangleRenderer?: { value?: Rect } } })?._renderer?._rectangleRenderer?.value;
+  const proto = rr ? (Object.getPrototypeOf(rr) as Rect & { [PATCHED]?: true }) : null;
+  if (!proto || typeof proto._updateRectangle !== 'function') return false;
+  if (proto[PATCHED]) return true;
+  const original = proto._updateRectangle;
+  proto._updateRectangle = function (this: Rect & { _themeService?: { colors: { background: { rgba: number } } } }, v, at, fg, bg, ...rest) {
+    original.call(this, v, at, fg, bg, ...rest);
+    if (!(fg & INVERSE) && (bg & BG_COLOR_MODE) === 0) {
+      const rgba = this._themeService?.colors.background.rgba ?? 0;
+      v.attributes[at + 7] = (rgba & 0xff) / 255;
+    }
+  };
+  proto[PATCHED] = true;
+  return true;
+}
+
 export function createTerm(el: HTMLElement, o: TermOptions): TermView {
   const term = new Terminal({
     fontFamily: FONT_FAMILY,
@@ -202,6 +229,7 @@ export function createTerm(el: HTMLElement, o: TermOptions): TermView {
           else addon.dispose();
         });
         term.loadAddon(addon);
+        patchWebglBackgrounds(addon);
         webgl = addon;
       } catch {
         // WebGL을 못 쓰면 이 표시 구간은 기본 그리기로 둔다.

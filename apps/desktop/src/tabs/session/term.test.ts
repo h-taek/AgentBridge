@@ -76,7 +76,7 @@ vi.mock('@xterm/addon-webgl', () => ({
   },
 }));
 
-const { createTerm } = await import('./term');
+const { createTerm, patchWebglBackgrounds } = await import('./term');
 
 function make() {
   const keys: string[] = [];
@@ -172,5 +172,30 @@ describe('세션 탭 xterm', () => {
     const { view } = make();
     view.setFontSize(18);
     expect(h.term!.options.fontSize).toBe(18);
+  });
+});
+
+describe('WebGL 기본 바탕 사각형', () => {
+  // 잡는 결함: xterm WebGL이 흐림·기울임 칸(바탕은 기본색)의 바탕을 불투명한 테마 바탕색으로 칠해, 반투명 창에서 codex의 굵은·흐린
+  // 글자 뒤가 얼룩진다. 직접 지정한 바탕색과 뒤집기 칸은 원래대로 불투명해야 한다.
+  it('keeps the theme background transparency for default-colored backgrounds only', () => {
+    class Rect {
+      _themeService = { colors: { background: { rgba: 0x17171700 } } };
+      _updateRectangle(v: { attributes: Float32Array }, at: number, _fg: number, _bg: number) {
+        v.attributes[at + 7] = 1;
+      }
+    }
+    const addon = { _renderer: { _rectangleRenderer: { value: new Rect() } } };
+    expect(patchWebglBackgrounds(addon)).toBe(true);
+    const rect = addon._renderer._rectangleRenderer.value;
+    const v = { attributes: new Float32Array(8) };
+    const DIM = 0x8000000;
+    rect._updateRectangle(v, 0, 0, DIM); // 흐림 표시만 있는 기본 바탕
+    expect(v.attributes[7]).toBe(0);
+    rect._updateRectangle(v, 0, 0, 0x3000000 | 0x303030); // 직접 지정한 RGB 바탕
+    expect(v.attributes[7]).toBe(1);
+    rect._updateRectangle(v, 0, 0x4000000, DIM); // 뒤집기
+    expect(v.attributes[7]).toBe(1);
+    expect(patchWebglBackgrounds({})).toBe(false);
   });
 });
