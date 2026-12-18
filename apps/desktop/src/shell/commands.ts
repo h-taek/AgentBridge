@@ -120,9 +120,9 @@ registerCommand({
   keybinding: 'Alt+Cmd+\\',
   when: () => state.focusPath !== null,
   run: () => {
-    // 분할 보기(짝이든 빈 옆자리든)를 보고 있으면 닫는다. 아니면 초점 워크스페이스를 한쪽에 두고 옆자리를 비운다(Chrome 분할 보기).
+    // 분할 보기(묶음이든 빈 옆자리든)를 보고 있으면 닫는다. 아니면 초점 워크스페이스를 한쪽에 두고 옆자리를 비운다(Chrome 분할 보기).
     const path = state.focusPath!;
-    if (state.center === 'tabs' && (visibleWorkspaces(state).length === 2 || pendingSplitShown(state))) return closeSplit();
+    if (state.center === 'tabs' && (visibleWorkspaces(state).length >= 2 || pendingSplitShown(state))) return closeSplit();
     openSplit(path);
   },
 });

@@ -159,7 +159,7 @@ export function workspaceOfSession(s: AppState, sessionId: string): string | nul
   return null;
 }
 
-/** 화면에 보이는 워크스페이스: 나란히 보기에 초점이 있으면 그 둘, 아니면 초점 하나. */
+/** 화면에 보이는 워크스페이스: 나란히 보기에 초점이 있으면 그 묶음 전부(왼쪽부터), 아니면 초점 하나. */
 export function visibleWorkspaces(s: AppState): string[] {
   if (s.focusPath === null) return [];
   if (s.sideBySide?.includes(s.focusPath)) return [...s.sideBySide];
@@ -206,7 +206,7 @@ export function closeWorkspace(s: AppState, path: string): AppState {
   const [w] = n.workspaces.splice(i, 1);
   n.parked[path] = { title: w!.title, workspaceId: w!.workspaceId };
   if (!n.listed.includes(path)) n.listed.push(path);
-  if (n.sideBySide?.includes(path)) n.sideBySide = null;
+  if (n.sideBySide?.includes(path)) withGroup(n, n.sideBySide.filter((p) => p !== path));
   if (n.splitPending === path) n.splitPending = null;
   if (n.focusPath === path) n.focusPath = (n.workspaces[i] ?? n.workspaces[i - 1])?.path ?? null;
   // 마지막 워크스페이스를 닫으면 어느 화면에서 닫았든 새 세션 화면이다(컨텍스트·메모리·설정에서 ⇧⌘W).
@@ -258,7 +258,7 @@ function settleCenter(n: AppState): void {
 export function focusWorkspace(s: AppState, path: string): AppState {
   if (!findWorkspace(s, path)) return s;
   // 옆자리가 빈 분할 보기를 보고 있을 때 다른 워크스페이스를 고르면 그 자리에 들어간다(Chrome 분할 보기).
-  if (pendingSplitShown(s) && path !== s.splitPending) return setSideBySide(s, s.splitPending!, path);
+  if (pendingSplitShown(s) && path !== s.splitPending) return setSideBySide(s, [s.splitPending!, path]);
   const n = draft(s);
   n.focusPath = path;
   n.center = 'tabs';
@@ -278,47 +278,86 @@ export function stepWorkspace(s: AppState, dir: 1 | -1): AppState {
   return n;
 }
 
-/** a와 b를 나란히 띄운다(b는 a 바로 뒤 탭으로 옮긴다). b가 null이면 나란히 보기를 푼다. */
-export function setSideBySide(s: AppState, a: string, b: string | null): AppState {
+/** 같은 몫으로 나눈 카드 몫. */
+export function equalSizes(count: number): number[] {
+  return Array.from({ length: count }, () => 1 / count);
+}
+
+/** 카드 하나가 갖는 가장 작은 몫(두 카드면 0.2). */
+const minShare = (count: number) => 0.4 / count;
+
+/** n(초안)의 묶음을 group으로 바꾼다. 둘보다 적으면 푼다. 카드 수가 바뀌면 같은 몫으로 다시 나눈다. */
+function withGroup(n: AppState, group: string[]): void {
+  if (group.length < 2) {
+    n.sideBySide = null;
+    return;
+  }
+  n.sideBySide = group;
+  if (n.splitSizes.length !== group.length) n.splitSizes = equalSizes(group.length);
+}
+
+/**
+ * group(왼쪽부터)을 나란히 띄운다. 윗단 탭 줄에서도 맨 앞 구성원 자리에 이 순서로 붙여 놓는다. 둘보다 적으면 나란히 보기를 푼다.
+ * 초점이 묶음 밖이면 맨 앞 구성원으로 옮긴다.
+ */
+export function setSideBySide(s: AppState, group: string[]): AppState {
   const n = draft(s);
   n.splitPending = null;
-  if (b === null || a === b || !findWorkspace(n, a) || !findWorkspace(n, b)) {
+  const members = [...new Set(group)].filter((p) => findWorkspace(n, p));
+  if (members.length < 2) {
     n.sideBySide = null;
     return n;
   }
-  const moved = n.workspaces.splice(
-    n.workspaces.findIndex((w) => w.path === b),
-    1,
-  )[0];
-  n.workspaces.splice(n.workspaces.findIndex((w) => w.path === a) + 1, 0, moved);
-  n.sideBySide = [a, b];
-  if (n.focusPath !== a && n.focusPath !== b) n.focusPath = a;
+  const at = Math.min(...members.map((p) => n.workspaces.findIndex((w) => w.path === p)));
+  const byPath = new Map(n.workspaces.map((w) => [w.path, w]));
+  const rest = n.workspaces.filter((w) => !members.includes(w.path));
+  const before = rest.filter((w) => n.workspaces.indexOf(w) < at);
+  n.workspaces = [...before, ...members.map((p) => byPath.get(p)!), ...rest.slice(before.length)];
+  withGroup(n, members);
+  if (!members.includes(n.focusPath ?? '')) n.focusPath = members[0];
   n.center = 'tabs';
   return n;
 }
 
+/** 카드 하나를 나란히 보기에서 뺀다(카드의 닫기 꼬리). 하나만 남으면 푼다. 뺀 카드에 초점이 있었으면 옆 카드로 옮긴다. */
+export function removeFromSplit(s: AppState, path: string): AppState {
+  const group = s.sideBySide;
+  if (!group?.includes(path)) return s;
+  const n = draft(s);
+  const i = group.indexOf(path);
+  const rest = group.filter((p) => p !== path);
+  withGroup(n, rest);
+  if (n.focusPath === path) n.focusPath = rest[Math.min(i, rest.length - 1)];
+  return n;
+}
+
 /**
- * 워크스페이스 탭을 화면에 끌어 놓는다(세션 탭을 칸에 놓아 나누듯). 지금 보이는 워크스페이스의 왼쪽·오른쪽에 넣어 나란히 본다.
- * 이미 나란히 보는 중이면 놓은 쪽 자리를 바꾸고, 옆자리가 빈 분할이면 그 자리에 넣는다. 이미 보이는 워크스페이스는 그대로다.
+ * 워크스페이스 탭을 화면의 카드 target 위에 끌어 놓는다(세션 탭을 칸에 놓아 나누듯). target의 놓은 쪽 옆에 새 카드로 더한다.
+ * 옆자리가 빈 분할이면 그 자리에 넣는다. 이미 보이는 워크스페이스는 그대로다.
  */
-export function dropWorkspace(s: AppState, path: string, side: 'left' | 'right'): AppState {
+export function dropWorkspace(s: AppState, path: string, target: string, side: 'left' | 'right'): AppState {
   if (s.center !== 'tabs' || !findWorkspace(s, path)) return s;
-  if (pendingSplitShown(s)) return path === s.splitPending ? s : setSideBySide(s, s.splitPending!, path);
+  if (pendingSplitShown(s)) return path === s.splitPending ? s : setSideBySide(s, [s.splitPending!, path]);
   const shown = visibleWorkspaces(s);
-  if (shown.length === 0 || shown.includes(path)) return s;
-  const keep = shown.length === 2 ? (side === 'left' ? shown[1] : shown[0]) : shown[0];
-  const n = side === 'left' ? setSideBySide(s, path, keep) : setSideBySide(s, keep, path);
+  const at = shown.indexOf(target);
+  if (at < 0 || shown.includes(path)) return s;
+  const group = [...shown];
+  group.splice(side === 'left' ? at : at + 1, 0, path);
+  const n = setSideBySide(s, group);
   n.focusPath = path;
   return n;
 }
 
-/** 윗단 탭 순서를 바꾼다: path의 탭(나란히 띄운 짝이면 짝 둘)을 탭 묶음 순서 to 자리로 옮긴다(Chrome 탭 끌기). */
+/** 윗단 탭 순서를 바꾼다: path의 탭(나란히 띄운 묶음이면 묶음 전체)을 탭 묶음 순서 to 자리로 옮긴다(Chrome 탭 끌기). */
 export function moveWorkspace(s: AppState, path: string, to: number): AppState {
-  const pair = s.sideBySide;
+  const group = s.sideBySide;
   const units: string[][] = [];
   for (const w of s.workspaces) {
-    if (pair && w.path === pair[1]) continue;
-    units.push(pair && w.path === pair[0] ? [pair[0], pair[1]] : [w.path]);
+    if (group?.includes(w.path)) {
+      if (w.path === group[0]) units.push([...group]);
+      continue;
+    }
+    units.push([w.path]);
   }
   const from = units.findIndex((u) => u.includes(path));
   const at = Math.max(0, Math.min(units.length - 1, to));
@@ -331,18 +370,25 @@ export function moveWorkspace(s: AppState, path: string, to: number): AppState {
   return n;
 }
 
-const clampRatio = (r: number) => Math.max(0.2, Math.min(0.8, r));
-
-/** 나란히 보기의 두 카드 몫을 바꾼다(가운데 가름선 끌기). */
-export function setSplitRatio(s: AppState, ratio: number): AppState {
-  const r = clampRatio(ratio);
-  if (r === s.splitRatio) return s;
+/**
+ * count개 카드 중 i번째와 i+1번째 사이 가름선을 판 폭의 boundary(0~1) 자리로 옮긴다. 두 카드만 몫이 바뀌고 각자 최소 몫을 지킨다.
+ * 지금 몫이 다른 카드 수의 것이면(옆자리가 빈 분할 등) 같은 몫에서 시작한다.
+ */
+export function setSplitSize(s: AppState, count: number, i: number, boundary: number): AppState {
+  const sizes = s.splitSizes.length === count ? [...s.splitSizes] : equalSizes(count);
+  const start = sizes.slice(0, i).reduce((a, b) => a + b, 0);
+  const pair = sizes[i] + sizes[i + 1];
+  const min = minShare(count);
+  const left = Math.max(min, Math.min(pair - min, boundary - start));
+  if (left === sizes[i] && s.splitSizes.length === count) return s;
+  sizes[i] = left;
+  sizes[i + 1] = pair - left;
   const n = draft(s);
-  n.splitRatio = r;
+  n.splitSizes = sizes;
   return n;
 }
 
-/** 분할 보기로 연다: 이 워크스페이스를 한쪽에 두고 옆자리는 비운다(Chrome 분할 보기). 이미 나란히 보던 짝은 푼다. */
+/** 분할 보기로 연다: 이 워크스페이스를 한쪽에 두고 옆자리는 비운다(Chrome 분할 보기). 이미 나란히 보던 묶음은 푼다. */
 export function openSplit(s: AppState, path: string): AppState {
   if (!findWorkspace(s, path)) return s;
   const n = draft(s);
@@ -353,7 +399,7 @@ export function openSplit(s: AppState, path: string): AppState {
   return n;
 }
 
-/** 분할 보기를 닫는다(짝이든 빈 옆자리든). */
+/** 분할 보기를 닫는다(묶음이든 빈 옆자리든). */
 export function closeSplit(s: AppState): AppState {
   const n = draft(s);
   n.sideBySide = null;
@@ -825,7 +871,7 @@ export function serialize(s: AppState): Record<string, unknown> {
     opened: s.opened,
     focusPath: s.focusPath,
     sideBySide: s.sideBySide,
-    splitRatio: s.splitRatio,
+    splitSizes: s.splitSizes,
     rightPanel: s.rightPanel,
     left: s.left,
     // 탭 화면을 보다가 끝냈는가. 다음에 열 때 그 탭 화면으로 연다(VS Code). 그 밖의 화면은 새 세션 화면으로 연다.
@@ -891,11 +937,20 @@ export function restore(json: unknown): AppState {
   n.listed = [...new Set([...order, ...known])];
   if (typeof json.focusPath === 'string' && findWorkspace(n, json.focusPath)) n.focusPath = json.focusPath;
   else n.focusPath = n.workspaces[0]?.path ?? null;
-  const pair = json.sideBySide;
-  if (Array.isArray(pair) && pair.length === 2 && pair.every((p) => typeof p === 'string' && findWorkspace(n, p))) {
-    n.sideBySide = [pair[0], pair[1]];
+  const group = json.sideBySide;
+  if (Array.isArray(group) && group.length >= 2 && new Set(group).size === group.length && group.every((p) => typeof p === 'string' && findWorkspace(n, p))) {
+    n.sideBySide = group as string[];
   }
-  if (typeof json.splitRatio === 'number' && Number.isFinite(json.splitRatio)) n.splitRatio = clampRatio(json.splitRatio);
+  // 몫은 합이 1인 양수 목록만 받는다(저장본이 깨졌으면 기본값).
+  const sizes = json.splitSizes;
+  if (
+    Array.isArray(sizes) &&
+    sizes.length >= 2 &&
+    sizes.every((x) => typeof x === 'number' && Number.isFinite(x) && x > 0) &&
+    Math.abs((sizes as number[]).reduce((a, b) => a + b, 0) - 1) < 1e-6
+  ) {
+    n.splitSizes = sizes as number[];
+  }
   if (isObj(json.rightPanel)) {
     const r = json.rightPanel;
     if (typeof r.open === 'boolean') n.rightPanel.open = r.open;

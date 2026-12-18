@@ -526,6 +526,18 @@
 .pair.off .wtab {
   color: var(--dim);
 }
+/* 묶음 안 탭 사이 막대(탭 사이 막대와 같은 모양). */
+.pair .wtab + .wtab {
+  background-image: linear-gradient(var(--line2), var(--line2));
+  background-size: 1px 16px;
+  background-position: left center;
+  background-repeat: no-repeat;
+}
+/* 초점이 묶음 밖이면 묶음 아래에 회색 밑줄(Chrome 탭 그룹 방식, spec/02 6.1절). */
+.pair.off {
+  box-shadow: inset 0 -2px var(--dim2);
+  border-radius: 0;
+}
 
 .center {
   position: relative;
@@ -556,15 +568,14 @@
   min-height: 0;
 }
 /* 분할 보기가 아니면 틈을 두지 않는다. 탭 줄이 워크스페이스 탭 바로 밑에 붙는다. */
-.stage:not(.two) {
+.stage:not(.multi) {
   padding: 0;
 }
-.stage.two {
+.stage.multi {
   column-gap: 0;
 }
-/* 나란히 보기 가운데 가름선(8px 틈). 끌어 두 카드 몫을 바꾼다. */
+/* 나란히 보기 카드 사이 가름선(8px 틈, 자리는 order로 카드 사이). 끌어 이웃한 두 카드 몫을 바꾼다. */
 .wsplit {
-  order: 2;
   cursor: col-resize;
   position: relative;
 }

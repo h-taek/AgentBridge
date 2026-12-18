@@ -132,14 +132,23 @@ describe('groups', () => {
 });
 
 describe('side by side', () => {
-  // 잡는 결함: 나란히 띄운 한쪽 워크스페이스를 닫아도 카드 묶음이 남아 없는 워크스페이스를 가리킨다.
-  it('drops the pair when one side closes', () => {
-    let s = A.openWorkspace(initialState(), '/ws/a');
-    s = A.openWorkspace(s, '/ws/b');
-    s = A.setSideBySide(s, '/ws/a', '/ws/b');
-    expect(A.visibleWorkspaces(s)).toEqual(['/ws/a', '/ws/b']);
+  // 잡는 결함: 묶음의 카드 하나를 닫거나 빼면 묶음 전체가 풀리거나, 없는 워크스페이스를 가리키거나, 초점이 빠진 카드에 남거나,
+  // 카드 수가 바뀌었는데 몫이 옛 카드 수의 것으로 남는다(spec/02 6.1절).
+  it('takes out only the closed or removed card, and splits evenly again', () => {
+    let s = ['/ws/a', '/ws/b', '/ws/c'].reduce((x, p) => A.openWorkspace(x, p), initialState());
+    s = A.setSideBySide(s, ['/ws/a', '/ws/b', '/ws/c']);
+    expect(s.splitSizes).toEqual([1 / 3, 1 / 3, 1 / 3]);
 
-    s = A.closeWorkspace(s, '/ws/b');
+    const closed = A.closeWorkspace(s, '/ws/b');
+    expect(closed.sideBySide).toEqual(['/ws/a', '/ws/c']);
+    expect(closed.splitSizes).toEqual([0.5, 0.5]);
+
+    const removed = A.removeFromSplit(A.focusWorkspace(s, '/ws/b'), '/ws/b');
+    expect(removed.sideBySide).toEqual(['/ws/a', '/ws/c']);
+    expect(removed.focusPath).toBe('/ws/c');
+    expect(A.findWorkspace(removed, '/ws/b')).toBeDefined();
+
+    s = A.closeWorkspace(closed, '/ws/c');
     expect(s.sideBySide).toBeNull();
     expect(A.visibleWorkspaces(s)).toEqual(['/ws/a']);
   });
@@ -167,25 +176,40 @@ describe('side by side', () => {
     expect(s.splitPending).toBeNull();
   });
 
-  // 잡는 결함: 워크스페이스 탭을 화면에 놓아도 나란히 놓이지 않거나, 놓은 쪽과 반대 자리에 들어가거나, 이미 보이는 것을 다시 짝짓는다.
-  it('drops a workspace tab beside the shown one, on the side it was dropped', () => {
-    let s = A.openWorkspace(initialState(), '/ws/a');
-    s = A.openWorkspace(s, '/ws/b');
-    s = A.openWorkspace(s, '/ws/c');
+  // 잡는 결함: 워크스페이스 탭을 카드에 놓아도 그 카드 옆에 더해지지 않거나(묶음이면 한쪽을 바꿔치기), 놓은 쪽과 반대 자리에
+  // 들어가거나, 이미 보이는 것을 다시 넣는다(spec/02 6.1절).
+  it('adds a dropped workspace tab next to the card it was dropped on, on that side', () => {
+    let s = ['/ws/a', '/ws/b', '/ws/c', '/ws/d'].reduce((x, p) => A.openWorkspace(x, p), initialState());
     s = A.focusWorkspace(s, '/ws/a');
-    expect(A.dropWorkspace(s, '/ws/a', 'right')).toBe(s);
+    expect(A.dropWorkspace(s, '/ws/a', '/ws/a', 'right')).toBe(s);
 
-    const right = A.dropWorkspace(s, '/ws/b', 'right');
+    const right = A.dropWorkspace(s, '/ws/b', '/ws/a', 'right');
     expect(right.sideBySide).toEqual(['/ws/a', '/ws/b']);
     expect(right.focusPath).toBe('/ws/b');
-    expect(A.dropWorkspace(s, '/ws/b', 'left').sideBySide).toEqual(['/ws/b', '/ws/a']);
+    expect(A.dropWorkspace(s, '/ws/b', '/ws/a', 'left').sideBySide).toEqual(['/ws/b', '/ws/a']);
 
-    // 나란히 보는 중이면 놓은 쪽 자리를 바꾼다.
-    expect(A.dropWorkspace(right, '/ws/c', 'right').sideBySide).toEqual(['/ws/a', '/ws/c']);
-    expect(A.dropWorkspace(right, '/ws/c', 'left').sideBySide).toEqual(['/ws/c', '/ws/b']);
+    // 묶음의 가운데 카드에 놓으면 그 카드의 놓은 쪽에 더한다.
+    const three = A.dropWorkspace(right, '/ws/c', '/ws/a', 'right');
+    expect(three.sideBySide).toEqual(['/ws/a', '/ws/c', '/ws/b']);
+    expect(A.dropWorkspace(three, '/ws/d', '/ws/c', 'left').sideBySide).toEqual(['/ws/a', '/ws/d', '/ws/c', '/ws/b']);
+    expect(A.dropWorkspace(three, '/ws/d', '/ws/c', 'right').sideBySide).toEqual(['/ws/a', '/ws/c', '/ws/d', '/ws/b']);
+    expect(A.dropWorkspace(three, '/ws/b', '/ws/a', 'left')).toBe(three);
 
     // 옆자리가 빈 분할이면 그 자리에 들어간다.
-    expect(A.dropWorkspace(A.openSplit(s, '/ws/a'), '/ws/c', 'left').sideBySide).toEqual(['/ws/a', '/ws/c']);
+    expect(A.dropWorkspace(A.openSplit(s, '/ws/a'), '/ws/c', '/ws/a', 'left').sideBySide).toEqual(['/ws/a', '/ws/c']);
+  });
+
+  // 잡는 결함: 가름선을 끌면 이웃하지 않은 카드 몫도 바뀌거나, 카드가 최소 몫(0.4/카드 수)보다 좁아진다(spec/02 6.1절).
+  it('moves only the two cards beside a divider, keeping each above the minimum share', () => {
+    let s = ['/ws/a', '/ws/b', '/ws/c'].reduce((x, p) => A.openWorkspace(x, p), initialState());
+    s = A.setSideBySide(s, ['/ws/a', '/ws/b', '/ws/c']);
+    const moved = A.setSplitSize(s, 3, 0, 0.5);
+    expect(moved.splitSizes[0]).toBeCloseTo(0.5);
+    expect(moved.splitSizes[1]).toBeCloseTo(1 / 6);
+    expect(moved.splitSizes[2]).toBeCloseTo(1 / 3);
+    const pinned = A.setSplitSize(s, 3, 0, 0.9);
+    expect(pinned.splitSizes[0]).toBeCloseTo(2 / 3 - 0.4 / 3);
+    expect(pinned.splitSizes[1]).toBeCloseTo(0.4 / 3);
   });
 
   // 잡는 결함: 탭을 끌어 옮길 때 나란히 띄운 짝이 떨어지거나 순서가 다른 자리로 간다.
@@ -196,7 +220,7 @@ describe('side by side', () => {
     s = A.moveWorkspace(s, '/ws/a', 2);
     expect(s.workspaces.map((w) => w.path)).toEqual(['/ws/b', '/ws/c', '/ws/a']);
 
-    s = A.setSideBySide(s, '/ws/b', '/ws/c');
+    s = A.setSideBySide(s, ['/ws/b', '/ws/c']);
     s = A.moveWorkspace(s, '/ws/c', 1);
     expect(s.workspaces.map((w) => w.path)).toEqual(['/ws/a', '/ws/b', '/ws/c']);
   });
@@ -337,7 +361,7 @@ describe('serialize / restore', () => {
     const w = A.findWorkspace(s, '/ws/a')!;
     s = A.resizeLayout(s, '/ws/a', [], [0.3, 0.7]);
     s = A.focusTab(s, 't1');
-    s = A.setSideBySide(s, '/ws/a', '/ws/b');
+    s = A.setSideBySide(s, ['/ws/a', '/ws/b']);
     s = A.setRightPanel(s, { side: 'git', width: 300, open: false });
     s = A.setLeft(s, { open: false, width: 300, listOpen: false, recentOpen: true, folded: ['/ws/c'] });
     s = A.openWorkspace(s, '/ws/c');

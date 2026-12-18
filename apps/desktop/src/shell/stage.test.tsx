@@ -107,7 +107,7 @@ describe('body order', () => {
 
     store.moveTab('z', store.state.workspaces[0].focusGroupId, 0);
     store.dropTab('x', store.state.workspaces[0].focusGroupId, 'right');
-    store.setSideBySide('/ws/a', '/ws/c');
+    store.setSideBySide(['/ws/a', '/ws/c']);
     await flush();
 
     records.push(...watch.takeRecords());
@@ -178,9 +178,34 @@ describe('workspace tabs', () => {
     store.focusWorkspace('/ws/a');
     await flush();
     root.querySelector<HTMLElement>('.wtab[data-path="/ws/a"]')!.focus();
-    store.setSideBySide('/ws/a', '/ws/c');
+    store.setSideBySide(['/ws/a', '/ws/c']);
     await flush();
     expect((document.activeElement as HTMLElement).dataset.path).toBe('/ws/a');
+    dispose();
+  });
+});
+
+describe('side by side cards', () => {
+  // 잡는 결함: 셋 이상 나란히 띄우면 가름선이 하나만 그려지거나, 카드와 가름선의 자리(order)가 어긋나 카드끼리 붙거나 순서가 바뀐다.
+  it('puts a divider between every two cards, in group order', async () => {
+    vi.resetModules();
+    const store = await import('../state/store');
+    const { render } = await import('solid-js/web');
+    const { Stage } = await import('./Stage');
+    const root = document.createElement('div');
+    document.body.appendChild(root);
+    const dispose = render(() => <Stage />, root);
+    for (const p of ['/ws/a', '/ws/b', '/ws/c']) store.openWorkspace(p);
+    store.setSideBySide(['/ws/c', '/ws/a', '/ws/b']);
+    await flush();
+    const order = (el: Element) => Number((el as HTMLElement).style.order);
+    const cards = [...root.querySelectorAll('[data-probe="shell.card"]:not([hidden])')];
+    expect(cards.map((c) => [(c as HTMLElement).dataset.workspace, order(c)]).sort((x, y) => (x[1] as number) - (y[1] as number))).toEqual([
+      ['/ws/c', 1],
+      ['/ws/a', 3],
+      ['/ws/b', 5],
+    ]);
+    expect([...root.querySelectorAll('[data-probe="shell.stage.divider"]')].map(order)).toEqual([2, 4]);
     dispose();
   });
 });

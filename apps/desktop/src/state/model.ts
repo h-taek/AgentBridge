@@ -65,11 +65,12 @@ export interface AppState {
   /** 워크스페이스 경로 → 마지막으로 연 시각(ISO, openWorkspace). 왼쪽 목록을 최근 쓴 순서로 놓는 데 쓴다. */
   opened: Record<string, string>;
   focusPath: string | null;
-  sideBySide: [string, string] | null;
+  /** 나란히 띄운 워크스페이스(둘 이상, 화면 왼쪽부터). 윗단 탭 줄에서도 이 순서로 붙어 있다. */
+  sideBySide: string[] | null;
   /** 분할 보기로 연 워크스페이스. 옆자리가 비어 있고, 다음에 고른 워크스페이스가 그 자리에 들어간다(Chrome 분할 보기). 저장하지 않는다. */
   splitPending: string | null;
-  /** 나란히 보기에서 왼쪽 카드가 차지하는 몫(0.2~0.8). 가운데 가름선을 끌어 바꾼다. */
-  splitRatio: number;
+  /** 나란히 보기 카드의 몫(합 1, 왼쪽부터). 가름선을 끌어 바꾸고, 카드 수가 바뀌면 같은 몫으로 다시 나눈다. */
+  splitSizes: number[];
   center: Center;
   /** 전체 화면(컨텍스트·메모리·설정)에 들어가기 전 화면. 닫을 때 돌아갈 곳이다(closeScreen). 전체 화면끼리 옮겨도 처음 값을 유지한다. */
   returnCenter: Center | null;
@@ -111,7 +112,7 @@ export function initialState(): AppState {
     sideBySide: null,
     splitPending: null,
     // 처음 몫은 목업 01과 같다(앞 카드 1.55 : 뒤 카드 1).
-    splitRatio: 1.55 / 2.55,
+    splitSizes: [1.55 / 2.55, 1 / 2.55],
     center: 'new-session',
     returnCenter: null,
     contextTarget: null,

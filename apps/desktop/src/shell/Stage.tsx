@@ -10,10 +10,10 @@ import { For, Index, Show, createEffect, createMemo, createSignal, onCleanup, on
 import { Dynamic } from 'solid-js/web';
 import { t } from '../i18n';
 import { openMenu } from '../overlays';
-import { findTab, findWorkspace, sessionIdOf, visibleWorkspaces, pendingSplitShown } from '../state/actions';
+import { equalSizes, findTab, findWorkspace, sessionIdOf, visibleWorkspaces, pendingSplitShown } from '../state/actions';
 import type { Harness } from '@agentbridge/ui/protocol';
 import type { Layout, Tab } from '../state/model';
-import { dropTab, focusGroup, focusTab, moveTab, startSession, resizeLayout, setSideBySide, setSplitRatio, splitGroup, state, closeSplit, focusWorkspace } from '../state/store';
+import { dropTab, focusGroup, focusTab, moveTab, startSession, resizeLayout, removeFromSplit, setSplitSize, splitGroup, state, closeSplit, focusWorkspace } from '../state/store';
 import { getTabKind } from '../tabs/registry';
 import { StatusDot } from '../ui/dot';
 import { Icon } from '../ui/icons';
@@ -199,15 +199,19 @@ export function Stage() {
   const visible = createMemo(() => (state.center === 'tabs' ? visibleWorkspaces(state) : []));
   const pending = () => pendingSplitShown(state);
   let stage!: HTMLDivElement;
-  // 가운데 가름선 끌기: 포인터가 있는 자리를 왼쪽 카드 몫으로 삼는다(가름선 폭 8px의 가운데).
-  const startRatioDrag = (e: PointerEvent) => {
+  // 카드 수(옆자리가 빈 분할은 둘)와 몫. 저장된 몫이 다른 카드 수의 것이면 같은 몫으로 그린다.
+  const count = () => (pending() ? 2 : visible().length);
+  const multi = () => count() >= 2;
+  const sizes = () => (state.splitSizes.length === count() ? state.splitSizes : equalSizes(count()));
+  // i번째 가름선 끌기: 포인터가 있는 자리(가름선 폭 8px의 가운데)를 i번째와 i+1번째 카드의 경계로 삼는다.
+  const startSplitDrag = (i: number, e: PointerEvent) => {
     const box = stage.getBoundingClientRect();
     const cs = getComputedStyle(stage);
     const left = box.left + parseFloat(cs.paddingLeft);
-    const width = box.width - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight) - 8;
-    dragWithPointer(e, (ev) => setSplitRatio((ev.clientX - left - 4) / width));
+    const n = count();
+    const width = box.width - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight) - 8 * (n - 1);
+    dragWithPointer(e, (ev) => setSplitSize(n, i, (ev.clientX - left - 8 * i - 4) / width));
   };
-  const two = () => visible().length === 2 || pending();
   // 워크스페이스는 경로로 묶는다(배열 위치로 맞추면 앞을 닫을 때 뒤 카드가 앞 카드 자리로 다시 그려진다).
   const paths = createMemo(() => state.workspaces.map((w) => w.path), undefined, {
     equals: (a, b) => a.length === b.length && a.every((p, i) => p === b[i]),
@@ -219,7 +223,7 @@ export function Stage() {
     void state.left.open;
     void state.rightPanel.open;
     void state.rightPanel.width;
-    void state.splitRatio;
+    void state.splitSizes;
     scheduleMeasure();
   });
   return (
@@ -227,16 +231,16 @@ export function Stage() {
       <div
         ref={stage}
         class="stage"
-        classList={{ two: two() }}
-        style={two() ? { 'grid-template-columns': `minmax(0, ${state.splitRatio}fr) 8px minmax(0, ${1 - state.splitRatio}fr)` } : {}}
+        classList={{ multi: multi() }}
+        style={multi() ? { 'grid-template-columns': sizes().map((x) => `minmax(0, ${x}fr)`).join(' 8px ') } : {}}
         data-probe="shell.stage"
       >
         <For each={paths()}>
-          {(path) => <Card path={path} shown={visible().includes(path)} framed={two()} order={visible().indexOf(path) === 1 ? 3 : 1} />}
+          {(path) => <Card path={path} shown={visible().includes(path)} framed={multi()} order={2 * Math.max(0, visible().indexOf(path)) + 1} />}
         </For>
-        <Show when={two()}>
-          <div class="wsplit" data-probe="shell.stage.divider" onPointerDown={startRatioDrag} />
-        </Show>
+        <Index each={Array.from({ length: Math.max(0, count() - 1) })}>
+          {(_, i) => <div class="wsplit" style={{ order: 2 * i + 2 }} data-probe="shell.stage.divider" onPointerDown={(e) => startSplitDrag(i, e)} />}
+        </Index>
         <Show when={pending()}>
           <EmptySplit />
         </Show>
@@ -376,7 +380,7 @@ function Card(props: { path: string; shown: boolean; framed: boolean; order: num
         data-workspace={props.path}
       >
         <Show when={props.framed}>
-          <button type="button" class="ctag" title={t('shell.tabbar.removeFromSplit')} onClick={() => setSideBySide(props.path, null)}>
+          <button type="button" class="ctag" title={t('shell.tabbar.removeFromSplit')} onClick={() => removeFromSplit(props.path)}>
             <Icon name="x" size={13} />
           </button>
         </Show>

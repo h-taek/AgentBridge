@@ -38,10 +38,11 @@ export const closeWorkspace = (path: string) => apply((s) => A.closeWorkspace(s,
 export const forgetWorkspace = (path: string) => apply((s) => A.forgetWorkspace(s, path));
 export const focusWorkspace = (path: string) => apply((s) => A.focusWorkspace(s, path));
 export const stepWorkspace = (dir: 1 | -1) => apply((s) => A.stepWorkspace(s, dir));
-export const setSideBySide = (a: string, b: string | null) => apply((s) => A.setSideBySide(s, a, b));
-export const dropWorkspace = (path: string, side: 'left' | 'right') => apply((s) => A.dropWorkspace(s, path, side));
+export const setSideBySide = (group: string[]) => apply((s) => A.setSideBySide(s, group));
+export const removeFromSplit = (path: string) => apply((s) => A.removeFromSplit(s, path));
+export const dropWorkspace = (path: string, target: string, side: 'left' | 'right') => apply((s) => A.dropWorkspace(s, path, target, side));
 export const moveWorkspace = (path: string, to: number) => apply((s) => A.moveWorkspace(s, path, to));
-export const setSplitRatio = (r: number) => apply((s) => A.setSplitRatio(s, r));
+export const setSplitSize = (count: number, i: number, boundary: number) => apply((s) => A.setSplitSize(s, count, i, boundary));
 export const openSplit = (path: string) => apply((s) => A.openSplit(s, path));
 export const closeSplit = () => apply((s) => A.closeSplit(s));
 export const openTab = (path: string, tab: Tab, opts?: { groupId?: string; focus?: boolean }) =>
