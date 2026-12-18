@@ -1,7 +1,8 @@
 // 세션·터미널 탭의 xterm(계획 4.3절). 그리기 규칙(쓰기 줄, PTY 크기로 그리기, 입력 규칙)은 packages/ui/src/terminal이다.
 //   - WebGL은 보이는 터미널에만 붙이고, 가려지면 떼어 버린다(dispose). 다시 보이면 새로 붙인다 — 장치를 잃은 터미널도 같다.
 //     장치를 잃으면 그 애드온을 버리고 기본(DOM) 그리기로 돌아간다(research 04 7절).
-//   - 생김새는 목업 10의 .term: 글꼴 ui-monospace·SF Mono·Menlo, 줄 높이 1.55, 바탕은 비워 창 흐림이 보이게 한다.
+//   - 글꼴·줄 높이는 익스텐션 터미널과 같다(Menlo 계열, 1.2). TUI는 상자 선·화면 배치가 줄 높이에 맞춰 그려져 줄 간격을 넓히면
+//     선이 끊기고 화면이 벌어진다. 바탕은 비워 창 흐림이 보이게 한다.
 import { FitAddon } from '@xterm/addon-fit';
 import { Unicode11Addon } from '@xterm/addon-unicode11';
 import { WebglAddon } from '@xterm/addon-webgl';
@@ -10,14 +11,18 @@ import '@xterm/xterm/css/xterm.css';
 import { attachInputRules, createTermQueue, layoutToPty, SHIFT_ENTER, type Size } from '@agentbridge/ui/terminal';
 import type { Screen } from './controller';
 
-export const FONT_FAMILY = 'ui-monospace, "SF Mono", Menlo, monospace';
-export const LINE_HEIGHT = 1.55;
+export const FONT_FAMILY = 'Menlo, Monaco, "Courier New", monospace';
+export const LINE_HEIGHT = 1.2;
 /** 사용자 이벤트 뒤 이 시간 안의 onData는 사용자 입력이다. */
 const USER_WINDOW_MS = 100;
 
-// VS Code Dark Modern 터미널 색(익스텐션 웹뷰의 기본값과 같다). 바탕은 투명.
+// VS Code Dark Modern 터미널 색(익스텐션 웹뷰의 기본값과 같다).
+// 바탕은 투명이되 색은 실제로 보이는 바탕(창 바탕 위 카드 바탕, 화면에서 잰 #171717)이다. 투명도만 0이어야 하는 까닭:
+//   - WebGL은 꾸밈(흐림·기울임 등)이 붙은 칸의 바탕을 테마 바탕색으로 따로 칠하면서 투명도를 버린다(불투명). 색이 검정이면
+//     codex 글자 뒤가 검게 칠해진다.
+//   - 바탕색 질문(OSC 11)에 xterm이 이 색으로 답한다. 검정으로 답하면 그 답으로 색을 정하는 TUI의 화면이 어긋난다.
 const THEME = {
-  background: 'rgba(0,0,0,0)',
+  background: 'rgba(23,23,23,0)',
   foreground: '#cccccc',
   cursor: '#cccccc',
   cursorAccent: '#1e1e1e',

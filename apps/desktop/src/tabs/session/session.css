@@ -1,4 +1,4 @@
-/* 세션·터미널 탭(목업 10 .term): 안쪽 14px 18px 10px, 글자 13px(앱 설정 terminal.fontSize), 줄 높이 1.55. */
+/* 세션·터미널 탭(목업 10 .term): 안쪽 14px 18px 10px, 글자 13px(앱 설정 terminal.fontSize), 글꼴·줄 높이는 term.ts(익스텐션 터미널과 같다). */
 .sterm {
   flex: 1;
   min-height: 0;
@@ -11,7 +11,7 @@
   min-height: 0;
   display: flex;
   padding: 14px 18px 10px;
-  font: 13px/1.55 ui-monospace, 'SF Mono', Menlo, monospace;
+  font: 13px/1.2 Menlo, Monaco, 'Courier New', monospace;
   color: #cccccc;
 }
 .sterm-xterm {
