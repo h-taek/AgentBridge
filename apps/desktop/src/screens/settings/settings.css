@@ -1,10 +1,5 @@
 /* 설정 화면(목업 09). 색과 글꼴은 theme의 변수를 쓴다. 값·간격은 목업 CSS를 그대로 옮겼다. */
 
-/* 투명 효과를 끄면 창 바탕을 불투명하게 한다(appearance.ts가 html 속성을 붙인다). */
-:root[data-transparency='off'] {
-  --glass: #101010;
-}
-
 .settings {
   display: grid;
   grid-template-columns: 264px 1fr;
@@ -377,4 +372,19 @@
   font: 12px/1.5 ui-monospace, Menlo, monospace;
   color: var(--fg);
   white-space: pre-wrap;
+}
+
+/* 투명도 막대(모양 페이지). 양 끝에 '불투명 · 투명'을 적는다. */
+.glass-range {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.glass-range .gr-end {
+  font-size: 12px;
+  color: var(--dim);
+}
+.glass-range input[type='range'] {
+  width: 180px;
+  accent-color: var(--ink);
 }

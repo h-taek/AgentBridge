@@ -1,23 +1,27 @@
-// 모양 페이지(목업 09 #p-ui): 눈 내리기와 투명 효과. 앱 저장소 값이고 바로 반영한다.
+// 모양 페이지(목업 09 #p-ui): 눈 내리기, 투명 효과와 투명도. 앱 저장소 값이고 바로 반영한다.
+// 투명도 막대는 끄는 동안 창에 바로 비추고, 손을 뗄 때 한 번 저장한다(macOS 손쉬운 사용·Liquid Glass 설정처럼 보며 고른다).
 import { Show } from 'solid-js';
 import { t } from '../../../i18n';
 import { toast } from '../../../overlays';
 import { Toggle } from '../../../ui/controls';
-import { applyTransparency } from '../appearance';
+import { applyAppearance } from '../appearance';
 import { isStoreBlocked } from '../../../app_store/api';
+import type { AppSettings } from '../../../app_store/files';
 import { app, messageOf, updateApp } from '../data';
 import { Row, Section } from '../parts';
 
 export function Appearance() {
-  const setAppearance = async (patch: Partial<{ snow: boolean; transparency: boolean }>) => {
+  const setAppearance = async (patch: Partial<AppSettings['appearance']>) => {
     try {
       const next = await updateApp((s) => ({ ...s, appearance: { ...s.appearance, ...patch } }));
-      if (patch.transparency !== undefined) applyTransparency(next.appearance.transparency);
+      applyAppearance(next.appearance);
     } catch (e) {
+      applyAppearance(app().appearance);
       void toast({ kind: 'error', message: t('settings.save.failed', { error: messageOf(e) }) });
     }
   };
   const locked = () => isStoreBlocked('app-settings');
+  const glassOff = () => locked() || !app().appearance.transparency;
   return (
     <>
       <Show when={locked()}>
@@ -39,6 +43,24 @@ export function Appearance() {
             disabled={locked()}
             onChange={(v) => void setAppearance({ transparency: v })}
           />
+        </Row>
+        <Row id="glass" name={t('settings.row.glass')} desc={t('settings.row.glass.desc')} disabled={glassOff()}>
+          <div class="glass-range">
+            <span class="gr-end">{t('settings.row.glass.less')}</span>
+            <input
+              type="range"
+              min="0"
+              max="100"
+              step="1"
+              aria-label={t('settings.row.glass')}
+              data-probe="settings.glass"
+              value={app().appearance.glassLevel}
+              disabled={glassOff()}
+              onInput={(e) => applyAppearance({ transparency: true, glassLevel: e.currentTarget.valueAsNumber })}
+              onChange={(e) => void setAppearance({ glassLevel: e.currentTarget.valueAsNumber })}
+            />
+            <span class="gr-end">{t('settings.row.glass.more')}</span>
+          </div>
         </Row>
       </Section>
     </>

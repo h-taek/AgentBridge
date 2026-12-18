@@ -5,7 +5,8 @@ export interface AppSettings {
   restoreWindow: boolean;
   confirmClose: boolean;
   terminal: { shell: string | null; fontSize: number };
-  appearance: { snow: boolean; transparency: boolean };
+  /** glassLevel: 투명도 0~100. 투명 효과가 켜져 있을 때 창 바탕이 얼마나 비치는지다(appearance.ts glassAlpha). */
+  appearance: { snow: boolean; transparency: boolean; glassLevel: number };
   mutedNotices: string[];
   /** 화면 배율(⌘= · ⌘− · ⌘0). 마지막 값을 다음에 열 때도 쓴다. */
   zoom: number;
@@ -20,7 +21,7 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   restoreWindow: true,
   confirmClose: true,
   terminal: { shell: null, fontSize: 13 },
-  appearance: { snow: true, transparency: true },
+  appearance: { snow: true, transparency: true, glassLevel: 15 },
   mutedNotices: [],
   zoom: 0.9,
 };

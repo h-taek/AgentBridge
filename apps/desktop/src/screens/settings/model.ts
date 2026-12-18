@@ -82,7 +82,7 @@ export const PAGE_KEYS: Record<PageId, readonly string[]> = {
   models: [K('nav.models'), K('row.tier')],
   context: [K('nav.context'), K('row.policy'), K('row.priority'), K('row.fixedHarness'), K('row.snapshots'), K('row.detail')],
   usage: [K('nav.usage'), K('row.session'), K('row.weekly')],
-  appearance: [K('nav.appearance'), K('row.snow'), K('row.transparency')],
+  appearance: [K('nav.appearance'), K('row.snow'), K('row.transparency'), K('row.glass')],
   license: [K('nav.license'), K('row.agentbridgeLicense'), K('row.notice')],
 };
 
