@@ -319,7 +319,9 @@ function WorkspaceTab(props: { path: string; inPair?: boolean }) {
         void workspaceMenu(props.path, new DOMRect(e.clientX, e.clientY, 0, 0));
       }}
     >
-      <span class="nm">{w()?.title}</span>
+      <span class="nm" title={w()?.title}>
+        {w()?.title}
+      </span>
       <span class="sp" />
       <button
         type="button"

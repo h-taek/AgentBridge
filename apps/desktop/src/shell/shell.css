@@ -386,10 +386,10 @@
 .wtabs .wtab {
   flex-shrink: 0;
 }
+/* 워크스페이스 탭은 폭이 고정이다. 긴 이름은 말줄임표로 줄인다(.nm). */
 .wtab {
   height: 29px;
-  min-width: 140px;
-  max-width: 220px;
+  width: 200px;
   padding: 0 8px 0 12px;
   display: flex;
   align-items: center;
@@ -422,7 +422,7 @@
   color: var(--ink);
 }
 .wtab.home {
-  min-width: 0;
+  width: auto;
   padding: 0 10px;
   flex-shrink: 0;
 }
@@ -712,10 +712,12 @@
   flex: 1;
   background: rgba(0, 0, 0, 0.12);
 }
+/* 세션 탭은 제목 길이만큼 넓어지되 160px을 넘지 않는다. 넘는 제목은 말줄임표로 줄인다(.nm). */
 .tab {
   display: flex;
   align-items: center;
   gap: 6px;
+  max-width: 160px;
   padding: 0 12px;
   border-right: 1px solid var(--line);
   font-size: 13px;
@@ -737,6 +739,14 @@
 }
 .group.focus .tab.on {
   box-shadow: inset 0 1px 0 var(--acc);
+}
+.tab > :not(.nm) {
+  flex-shrink: 0;
+}
+.tab .nm {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 /* 탭 닫기(VS Code): 고른 탭과 마우스를 올린 탭에만 보이고, 자리는 늘 차지해 탭 폭이 흔들리지 않는다. */
 .tab .x {
@@ -959,7 +969,7 @@
   white-space: nowrap;
 }
 .wtab.empty {
-  min-width: 120px;
+  width: 120px;
   border: 1px dashed var(--line2);
   border-bottom: 0;
 }

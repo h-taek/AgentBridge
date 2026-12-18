@@ -629,7 +629,9 @@ function TabHead(props: { path: string; gid: string; id: string; dropBefore: boo
           onPointerDown={(e) => startTabDrag(e, props.path, props.id)}
         >
           <TabIcon tab={tab()} />
-          {title()}
+          <span class="nm" title={title()}>
+            {title()}
+          </span>
           <button
             type="button"
             class="x"
