@@ -5,9 +5,12 @@ import { toEntries } from '../../shell/sessionRows';
 import { formatKeybinding, type Command } from '../../commands/registry';
 import type { FsFound } from '../../panels/files/api';
 
-export type GroupId = 'sessions' | 'conversations' | 'files' | 'commands';
-/** 화면에 보이는 묶음 순서. */
-export const GROUPS: readonly GroupId[] = ['sessions', 'conversations', 'files', 'commands'];
+export type GroupId = 'sessions' | 'conversations' | 'files' | 'recent' | 'commands';
+/** 화면에 보이는 묶음 순서. 'recent'(최근 실행한 명령)는 명령만 찾을 때('>')만 찬다. */
+export const GROUPS: readonly GroupId[] = ['sessions', 'conversations', 'files', 'recent', 'commands'];
+
+/** 명령 팔레트 위에 보이는 최근 실행 명령 수. */
+export const RECENT_LIMIT = 3;
 
 /** ↵가 여는 곳. */
 export type Target =
@@ -180,6 +183,17 @@ export function commandRows(
       icon: 'term' as const,
       target: { kind: 'command' as const, id: c.id },
     }));
+}
+
+/**
+ * 명령 줄에서 최근 실행한 것(recent, 최근 것이 앞)을 RECENT_LIMIT개까지 앞 묶음으로 뺀다. 뺀 줄은 명령 묶음에 다시 나오지 않는다.
+ * 지금 못 쓰거나 찾는 글에 안 맞는 명령은 rows에 없으므로 최근 묶음에도 없다.
+ */
+export function splitRecent(rows: readonly Row[], recent: readonly string[]): { recent: Row[]; commands: Row[] } {
+  const byId = new Map(rows.flatMap((r) => (r.target.kind === 'command' ? [[r.target.id, r] as const] : [])));
+  const picked = recent.flatMap((id) => byId.get(id) ?? []).slice(0, RECENT_LIMIT);
+  const keys = new Set(picked.map((r) => r.key));
+  return { recent: picked.map((r) => ({ ...r, group: 'recent' as const })), commands: rows.filter((r) => !keys.has(r.key)) };
 }
 
 /** 묶음마다의 줄을 보이는 순서(세션 · 대화 · 파일 · 명령)로 한 목록에 편다. ↑↓·↵는 이 목록을 따른다. */

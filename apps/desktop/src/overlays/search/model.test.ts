@@ -4,6 +4,7 @@ import type { SearchConversationHit, SessionListItem } from '@agentbridge/ui/pro
 import type { Command } from '../../commands/registry';
 import {
   commandRows,
+  splitRecent,
   conversationRows,
   fileRows,
   flatten,
@@ -160,6 +161,21 @@ describe('commandRows', () => {
     expect(commandRows(all, 'terminal', tr, 'c')).toEqual([]);
   });
 
+  // 잡는 결함: ⌘⇧P를 다시 열면 방금 실행한 명령을 또 찾아야 한다. 최근 것이 맨 위에 최근 순으로 3개까지 오고, 아래 명령 묶음에
+  // 겹쳐 나오지 않으며, 지금 못 쓰거나 찾는 글에 안 맞는 명령은 최근 묶음에도 없다.
+  it('puts up to three recently run commands first, most recent first, without repeating them below', () => {
+    const many = ['a', 'c', 'd', 'e', 'f'].map((id) => cmd(id));
+    const rows = commandRows(many, '', tr, 'x');
+    const r = splitRecent(rows, ['e', 'b', 'a', 'f', 'd']);
+    expect(r.recent.map((x) => [x.key, x.group])).toEqual([
+      ['command:e', 'recent'],
+      ['command:a', 'recent'],
+      ['command:f', 'recent'],
+    ]);
+    expect(r.commands.map((x) => x.key)).toEqual(['command:c', 'command:d']);
+    expect(splitRecent(commandRows(many, 'zsh', tr, 'x'), ['e', 'a']).recent.map((x) => x.key)).toEqual(['command:a']);
+  });
+
   it('splits modifier symbols one by one', () => {
     expect(splitKeys('⇧⌘W')).toEqual(['⇧', '⌘', 'W']);
   });
@@ -170,7 +186,7 @@ describe('flatten', () => {
   it('orders groups sessions, conversations, files, commands', () => {
     const r = (key: string) => ({ key }) as Row;
     expect(
-      flatten({ commands: [r('c')], files: [r('f')], conversations: [r('v')], sessions: [r('s')] }).map((x) => x.key),
-    ).toEqual(['s', 'v', 'f', 'c']);
+      flatten({ commands: [r('c')], recent: [r('r')], files: [r('f')], conversations: [r('v')], sessions: [r('s')] }).map((x) => x.key),
+    ).toEqual(['s', 'v', 'f', 'r', 'c']);
   });
 });

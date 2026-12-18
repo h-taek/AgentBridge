@@ -13,6 +13,7 @@ import { holdOverlay, toast } from '..';
 import {
   GROUPS,
   commandRows,
+  splitRecent,
   conversationRows,
   fileRows,
   flatten,
@@ -23,13 +24,15 @@ import {
   type Row,
 } from './model';
 import { createSearcher, type AsyncGroups } from './searcher';
-import { closeSearch, searchOpen, searchSeed } from './state';
+import { closeSearch, noteRecentCommand, recentCommands, searchOpen, searchSeed } from './state';
 import './search.css';
 
 const DEBOUNCE_MS = 150;
 const FILE_LIMIT = 30;
 const SELF = 'search.open';
-const EMPTY: Record<GroupId, Row[]> = { sessions: [], conversations: [], files: [], commands: [] };
+/** 검색 창이 목록에 넣지 않는 명령(창을 여는 명령 둘). */
+const listed = () => allCommands().filter((c) => c.id !== 'search.commands');
+const EMPTY: Record<GroupId, Row[]> = { sessions: [], conversations: [], files: [], recent: [], commands: [] };
 
 function Hl(props: { text: string; needle: string }) {
   return (
@@ -55,6 +58,7 @@ function open(row: Row, beside: boolean): void {
       openFileTab(tg.path, { beside });
       break;
     case 'command':
+      noteRecentCommand(tg.id);
       void runCommand(tg.id);
       break;
   }
@@ -71,6 +75,8 @@ function Panel() {
   const before = document.activeElement as HTMLElement | null;
 
   const parsed = createMemo(() => parseInput(raw()));
+  // 최근 실행한 명령(창이 뜰 때 한 번 읽는다). 명령만 찾을 때 맨 위 묶음이 되고 첫 줄이 골라져 있어 ↵로 바로 다시 실행한다.
+  const recent = recentCommands();
   const workspaces = () => state.workspaces;
 
   const searcher = createSearcher({
@@ -97,13 +103,14 @@ function Panel() {
 
   const groups = createMemo<Record<GroupId, Row[]>>(() => {
     const p = parsed();
-    if (p.commandsOnly) return { ...EMPTY, commands: commandRows(allCommands(), p.text, t, SELF, tEnglish) };
+    if (p.commandsOnly) return { ...EMPTY, ...splitRecent(commandRows(listed(), p.text, t, SELF, tEnglish), recent) };
     if (p.text === '') return EMPTY;
     return {
       sessions: sessionRows(workspaces(), state.sessions, p.text),
       conversations: slow().conversations,
       files: slow().files,
-      commands: commandRows(allCommands(), p.text, t, SELF, tEnglish),
+      recent: [],
+      commands: commandRows(listed(), p.text, t, SELF, tEnglish),
     };
   });
   const flat = createMemo(() => flatten(groups()));

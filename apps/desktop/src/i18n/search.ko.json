@@ -3,6 +3,7 @@
   "group.sessions": "세션",
   "group.conversations": "대화",
   "group.files": "파일",
+  "group.recent": "최근 사용",
   "group.commands": "명령",
   "cmd.open": "검색",
   "cmd.open.desc": "세션 · 대화 · 파일 · 명령 찾기",
