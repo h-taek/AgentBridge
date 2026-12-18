@@ -95,6 +95,9 @@ function spriteState(c: BoardCardData): SpriteState {
   return c.activity === 'unknown' ? 'quiet' : c.activity;
 }
 
+/** 한 문서에 보드가 둘 떠도(홈과 새 세션 보드) 박스 마스크 id가 겹치지 않게 한다. */
+let maskSeq = 0;
+
 function rect(a: Rect, cls: string, color: string): SVGRectElement {
   const r = document.createElementNS(SVG_NS, 'rect');
   r.setAttribute('x', String(a[0]));
@@ -556,10 +559,31 @@ export function mountBoard(
     const boxes = layout.boxes
       .map((box, i) => ({ box, color: i === hiddenGroup ? HIDDEN_COLOR : boxColor(i), i }))
       .filter(({ i }) => i !== zoneGroup);
-    boxes.forEach(({ box, color }) => box.outer.forEach((a) => svg.appendChild(rect(a, 'edge', color))));
-    boxes.forEach(({ box, color }) => box.inner.forEach((a) => svg.appendChild(rect(a, 'fill', color))));
-    boxes.forEach(({ box, color }) => box.notch.forEach((a) => svg.appendChild(rect(a, 'clear', color))));
-    boxes.forEach(({ box, color }) => box.step.forEach((a) => svg.appendChild(rect(a, 'edge', color))));
+    // 박스는 테두리만 그린다. 바깥 면에서 안쪽 면과 모서리 홈을 마스크로 도려내고 계단 칸을 되살린다. 안을 바탕색으로
+    // 덮지 않으므로 보드 바탕이 비치는 호스트(데스크톱 창 투명 효과)에서도 박스 안이 바탕과 같다.
+    const defs = document.createElementNS(SVG_NS, 'defs');
+    svg.appendChild(defs);
+    boxes.forEach(({ box, color }) => {
+      const mask = document.createElementNS(SVG_NS, 'mask');
+      const id = `board-box-${++maskSeq}`;
+      mask.setAttribute('id', id);
+      mask.setAttribute('maskUnits', 'userSpaceOnUse');
+      const cut = (rects: Rect[], fill: string) =>
+        rects.forEach((a) => {
+          const r = rect(a, '', color);
+          r.setAttribute('fill', fill);
+          mask.appendChild(r);
+        });
+      cut(box.outer, 'white');
+      cut(box.inner, 'black');
+      cut(box.notch, 'black');
+      cut(box.step, 'white');
+      defs.appendChild(mask);
+      const g = document.createElementNS(SVG_NS, 'g');
+      g.setAttribute('mask', `url(#${id})`);
+      [...box.outer, ...box.step].forEach((a) => g.appendChild(rect(a, 'edge', color)));
+      svg.appendChild(g);
+    });
     root.appendChild(svg);
 
     // 이름표 — 박스 위 선에 붙어 아래로 내려오는 꼬리표. 글자를 누르면 워크스페이스 이름을 고친다.
