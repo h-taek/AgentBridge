@@ -324,7 +324,8 @@ describe('serialize / restore', () => {
     s = A.openTab(s, '/ws/c', tab('only'));
     s = A.splitGroup(s, A.findTab(s, 'only')!.groupId, 'row', 'only');
     s = A.focusWorkspace(s, '/ws/a');
-    s = A.setCenter(s, 'home');
+    // 앱을 열면 새 세션 화면이다(저장하지 않는 값).
+    s = A.openNewSession(s);
     expect(Object.keys(w.groups)).toHaveLength(2);
     expect(Object.keys(A.findWorkspace(s, '/ws/c')!.groups)).toHaveLength(2);
 
@@ -332,7 +333,7 @@ describe('serialize / restore', () => {
   });
 
   // 잡는 결함: 되살릴 수 없는 탭(지워진 세션 등, 종류의 restore가 null)이 빈 탭으로 남거나, 그 탭만 있던 그룹이 빈 칸으로 남는다.
-  // 시작 화면이 홈이 아니다(spec/02 6.1절).
+  // 시작 화면이 새 세션이 아니다(spec/02 6.1절).
   it('drops tabs that cannot be restored and merges their groups', () => {
     let s = A.openWorkspace(initialState(), '/ws/a');
     s = A.openTab(s, '/ws/a', tab('keep'));
@@ -344,7 +345,7 @@ describe('serialize / restore', () => {
     expect(A.findTab(r, 'gone')).toBeNull();
     expect(A.groupOrder(w.layout)).toEqual([A.findTab(r, 'keep')!.groupId]);
     expect(w.focusGroupId).toBe(A.findTab(r, 'keep')!.groupId);
-    expect(r.center).toBe('home');
+    expect(r.center).toBe('new-session');
   });
 });
 

@@ -869,7 +869,7 @@ export function restore(json: unknown): AppState {
     if (typeof l.open === 'boolean') n.left.open = l.open;
     if (typeof l.width === 'number' && Number.isFinite(l.width)) n.left.width = clampLeft(l.width);
   }
-  n.center = n.workspaces.length > 0 ? 'home' : 'new-session';
+  n.center = 'new-session';
   return n;
 }
 
