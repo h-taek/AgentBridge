@@ -17,21 +17,87 @@
   flex: 1;
   min-height: 0;
   overflow: auto;
-  padding: 18px;
+  padding: 16px;
 }
-.mgrid {
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 12px;
+.mon[hidden] {
+  display: none;
+}
+/* 칸 판(layout.ts의 CELL·GAP). 카드는 칸 위에 절대 위치로 놓이고 자리 · 크기가 바뀌면 이어서 움직인다. */
+.mboard {
+  position: relative;
+  min-height: 1px;
+}
+.mtile {
+  position: absolute;
+  display: flex;
+  touch-action: none;
+  user-select: none;
+  cursor: grab;
+  animation: mon-in 0.25s ease-out;
+}
+.mboard .mtile {
+  transition:
+    left 0.25s ease,
+    top 0.25s ease,
+    width 0.2s ease,
+    height 0.2s ease;
+}
+.mboard .mtile.lifted {
+  z-index: 2;
+  cursor: grabbing;
+  transition:
+    width 0.2s ease,
+    height 0.2s ease;
+}
+.mtile.lifted .mc {
+  background: var(--side);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+}
+@keyframes mon-in {
+  from {
+    opacity: 0;
+    transform: scale(0.96);
+  }
+}
+/* 끄는 동안 놓일 자리. */
+.mslot {
+  position: absolute;
+  border-radius: 10px;
+  border: 1px dashed rgba(255, 255, 255, 0.25);
+  background: rgba(255, 255, 255, 0.03);
+  transition:
+    left 0.15s ease,
+    top 0.15s ease,
+    width 0.15s ease,
+    height 0.15s ease;
+}
+/* 크기 손잡이: 카드 오른쪽 아래 모서리. 마우스를 올리면 보인다. */
+.mtile .rsz {
+  position: absolute;
+  right: 3px;
+  bottom: 3px;
+  width: 14px;
+  height: 14px;
+  cursor: nwse-resize;
+  opacity: 0;
+  transition: opacity 0.12s;
+  background:
+    linear-gradient(135deg, transparent 0 55%, rgba(255, 255, 255, 0.45) 55% 62%, transparent 62% 72%, rgba(255, 255, 255, 0.45) 72% 79%, transparent 79%);
+}
+.mtile:hover .rsz,
+.mtile.lifted .rsz {
+  opacity: 1;
 }
 .mc {
+  flex: 1;
   min-width: 0;
-  padding: 14px 16px;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  padding: 10px 12px;
   border-radius: 10px;
   border: 1px solid var(--line2);
-}
-.mc.wide {
-  grid-column: 1 / -1;
 }
 /* 카드 머리. 설정의 모델 표(.mt)와 이름이 같아 모니터 안으로 좁힌다. */
 .mc .mt {
@@ -39,8 +105,9 @@
   justify-content: space-between;
   align-items: baseline;
   gap: 8px;
-  margin-bottom: 12px;
-  font-size: 13px;
+  flex-shrink: 0;
+  margin: 0 0 8px;
+  font-size: 12.5px;
   font-weight: 600;
   color: var(--ink);
 }
@@ -58,16 +125,33 @@
   white-space: nowrap;
 }
 .msub {
-  margin-top: 10px;
+  flex-shrink: 0;
+  margin-top: 8px;
   font-size: 12px;
   color: var(--dim);
 }
 .mfoot {
-  margin-top: 10px;
+  flex-shrink: 0;
+  margin-top: auto;
+  padding-top: 6px;
   font-size: 11px;
   color: var(--dim2);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+/* 갱신 실패 문구(다른 패널의 지움 색과 같다). */
+.merr {
+  flex-shrink: 0;
+  margin-top: 6px;
+  font-size: 11px;
+  color: #f48771;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .pbar {
+  flex-shrink: 0;
   height: 8px;
   border-radius: 4px;
   background: rgba(255, 255, 255, 0.1);
@@ -76,12 +160,13 @@
   display: block;
   height: 100%;
   border-radius: 4px;
-  background: #e6e6e6;
 }
 .donut {
   position: relative;
-  width: 110px;
-  height: 110px;
+  flex: 1;
+  min-height: 0;
+  aspect-ratio: 1;
+  max-width: 100%;
   margin: 0 auto;
 }
 .donut svg {
@@ -106,8 +191,9 @@
   color: var(--ink);
 }
 svg.line {
+  flex: 1;
+  min-height: 0;
   width: 100%;
-  height: 110px;
   display: block;
 }
 svg.line polyline {
@@ -120,23 +206,22 @@ svg.bars text {
   font-size: 10px;
 }
 svg.bars {
+  flex: 1;
+  min-height: 0;
   width: 100%;
-  height: 132px;
   display: block;
-}
-svg.bars rect {
-  fill: rgba(230, 230, 230, 0.75);
 }
 svg.bars text {
   text-anchor: middle;
 }
 .mlegend {
+  flex-shrink: 0;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 4px 12px;
-  margin-top: 10px;
-  font-size: 12px;
+  margin-top: 8px;
+  font-size: 11.5px;
   color: var(--dim);
 }
 .mlegend .lg {
@@ -154,7 +239,12 @@ svg.bars text {
   color: var(--dim2);
 }
 .mlog {
-  font: 12.5px/1.7 ui-monospace, Menlo, monospace;
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  user-select: text;
+  cursor: auto;
+  font: 12px/1.6 var(--mono-font, ui-monospace), monospace;
   color: var(--fg);
   white-space: pre-wrap;
   overflow-wrap: anywhere;

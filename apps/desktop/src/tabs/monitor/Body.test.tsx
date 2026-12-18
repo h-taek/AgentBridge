@@ -27,6 +27,9 @@ vi.mock('../../state/store', () => ({
 
 const { MonitorBody } = await import('./Body');
 
+// jsdom은 배치를 하지 않아 폭이 늘 0이다. 판은 폭을 잰 뒤에 카드를 그리므로 판 폭을 준다.
+Object.defineProperty(HTMLElement.prototype, 'clientWidth', { configurable: true, get: () => 600 });
+
 const WS = '/ws';
 const tab = { id: 'monitor:/ws', kind: 'monitor', title: '모니터', data: { path: WS } };
 const text = (key: string, title: string) => ({ key, title, kind: 'text' as const, text: 'body', updatedAt: new Date().toISOString() });
@@ -73,6 +76,20 @@ describe('MonitorBody', () => {
     await flush();
     expect(m.request).toHaveBeenLastCalledWith('monitor.list', { workspaceId: 'w1' });
     expect(titles(host)).toEqual(['First', 'Third']);
+  });
+
+  // 잡는 결함: 다시 읽을 때마다 카드를 지우고 새로 만들어 값이 이어서 움직이지 못하고 깜빡인다(같은 키의 카드는 그대로 두고
+  // 값만 바꾼다).
+  it('keeps the same card element for the same key across rereads', async () => {
+    m.request.mockResolvedValueOnce({ items: [text('a', 'First')] });
+    mount();
+    await flush();
+    const before = host.querySelector('[data-probe="monitor.card"]');
+    m.request.mockResolvedValueOnce({ items: [text('a', 'Renamed')] });
+    m.handlers.get('monitor.changed')!({ workspaceId: 'w1' });
+    await flush();
+    expect(titles(host)).toEqual(['Renamed']);
+    expect(host.querySelector('[data-probe="monitor.card"]')).toBe(before);
   });
 
   // 잡는 결함: 먼저 보낸 요청의 늦은 응답이 나중 요청의 결과를 덮어써 옛 항목이 남는다.

@@ -13,14 +13,15 @@ use crate::core::Core;
 use crate::error::CoreError;
 use crate::fsutil::{atomic_write, now_iso};
 use crate::protocol::{
-    CliRunResult, Event, LabelValue, MonitorBody, MonitorItem, MonitorListResult, MonitorSeries,
-    WorkspaceRef, methods,
+    CliRunResult, Empty, Event, LabelValue, MonitorBody, MonitorItem, MonitorListResult,
+    MonitorSeries, MonitorWatch, WorkspaceRef, methods,
 };
 use crate::registry::{CliCtx, Registry};
 use crate::workspace_id::is_safe_segment;
 
 #[cfg(test)]
 mod tests;
+pub mod watch;
 
 /// 키 길이 상한.
 pub const KEY_MAX: usize = 40;
@@ -78,6 +79,21 @@ fn opt_string(o: &Map<String, Value>, key: &str) -> Result<Option<String>, Strin
     }
 }
 
+/// `color`: `#rgb`·`#rrggbb`.
+fn opt_color(o: &Map<String, Value>, what: &str) -> Result<Option<String>, String> {
+    match o.get("color") {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(s))
+            if matches!(s.len(), 4 | 7)
+                && s.starts_with('#')
+                && s[1..].bytes().all(|b| b.is_ascii_hexdigit()) =>
+        {
+            Ok(Some(s.clone()))
+        }
+        Some(_) => Err(format!("{what}는 #rgb나 #rrggbb여야 한다")),
+    }
+}
+
 fn array<'a>(
     o: &'a Map<String, Value>,
     key: &str,
@@ -108,6 +124,7 @@ fn label_values(items: &[Value], key: &str) -> Result<Vec<LabelValue>, String> {
                     o.get("value").unwrap_or(&Value::Null),
                     &format!("{key}[{i}].value"),
                 )?,
+                color: opt_color(o, &format!("{key}[{i}].color"))?,
             })
         })
         .collect()
@@ -135,7 +152,11 @@ fn series(items: &[Value]) -> Result<Vec<MonitorSeries>, String> {
                     _ => Err(format!("series[{i}].points[{j}]는 [x, y] 쌍이어야 한다")),
                 })
                 .collect::<Result<Vec<_>, String>>()?;
-            Ok(MonitorSeries { label, points })
+            Ok(MonitorSeries {
+                label,
+                points,
+                color: opt_color(o, &format!("series[{i}].color"))?,
+            })
         })
         .collect()
 }
@@ -163,6 +184,7 @@ pub fn parse_item(key: &str, json_text: &str, now: &str) -> Result<MonitorItem, 
             value: number(o.get("value").unwrap_or(&Value::Null), "value")?,
             max: number(o.get("max").unwrap_or(&Value::Null), "max")?,
             label: opt_string(o, "label")?,
+            color: opt_color(o, "color")?,
         },
         Some("text") => {
             let text = string(o.get("text"), "text")?;
@@ -195,6 +217,8 @@ pub fn parse_item(key: &str, json_text: &str, now: &str) -> Result<MonitorItem, 
         title: title.to_owned(),
         body,
         updated_at: now.to_owned(),
+        watch: None,
+        error: None,
     })
 }
 
@@ -293,6 +317,41 @@ pub async fn remove_item(core: &Core, ws: &str, key: &str) -> Result<bool, CoreE
         .await?
 }
 
+/// 갱신 명령 한 번의 결과를 넣는다. 항목이 빠졌거나 갱신 명령이 바뀌었으면 넣지 않고 거짓(그 갱신을 멈춘다).
+/// 성공이면 항목을 새 값으로 덮고(자리 · 갱신 명령 유지, 실패 문구는 지운다), 실패면 값을 두고 실패 문구만 적는다.
+pub async fn apply_watch(
+    core: &Core,
+    ws: &str,
+    key: &str,
+    watch: &MonitorWatch,
+    result: Result<MonitorItem, String>,
+) -> Result<bool, CoreError> {
+    let file = core.paths().monitors_json(ws);
+    core.queues()
+        .workspace(ws)
+        .run(|| async {
+            let mut items = load(&file);
+            let Some(slot) = items
+                .iter_mut()
+                .find(|i| i.key == key && i.watch.as_ref() == Some(watch))
+            else {
+                return Ok(false);
+            };
+            match result {
+                Ok(mut item) => {
+                    item.watch = Some(watch.clone());
+                    *slot = item;
+                }
+                Err(message) if slot.error.as_deref() == Some(message.as_str()) => return Ok(true),
+                Err(message) => slot.error = Some(message),
+            }
+            store(&file, &items)?;
+            changed(core, ws);
+            Ok(true)
+        })
+        .await?
+}
+
 /// 넣은 순서의 항목 전부. 항목이 없는(또는 아직 등록 전인) 워크스페이스는 빈 목록이다.
 pub async fn list_items(core: &Core, ws: &str) -> Result<Vec<MonitorItem>, CoreError> {
     if !is_safe_segment(ws) {
@@ -329,6 +388,50 @@ pub(crate) async fn cmd_set(ctx: CliCtx, args: Vec<String>) -> CliRunResult {
     let kind = kind_of(&item);
     match set_item(&ctx.core, &ctx.session.workspace_id, item).await {
         Ok(()) => CliRunResult::ok(format!("모니터 항목을 넣었다 ({key}, {kind}).\n")),
+        Err(e) => fail(&e),
+    }
+}
+
+pub(crate) async fn cmd_watch(ctx: CliCtx, args: Vec<String>) -> CliRunResult {
+    let key = match first_positional(&args, "monitor watch") {
+        Ok(k) => k.to_owned(),
+        Err(r) => return r,
+    };
+    if let Err(m) = validate_key(&key) {
+        return reject(m);
+    }
+    let cmd = match crate::cli::args::str_option(&args, "--cmd") {
+        Ok(Some(c)) => c,
+        Ok(None) => return reject("monitor watch에는 --cmd가 온다"),
+        Err(m) => return reject(m),
+    };
+    let every = match crate::cli::args::int_option(&args, "--every") {
+        Ok(Some(n)) => n,
+        Ok(None) => return reject("monitor watch에는 --every <초>가 온다"),
+        Err(m) => return reject(m),
+    };
+    let every = match watch::validate(&cmd, every) {
+        Ok(n) => n,
+        Err(m) => return reject(m),
+    };
+    let ws = ctx.session.workspace_id.clone();
+    if let Err(e) = require_workspace(&ctx.core, &ws) {
+        return fail(&e);
+    }
+    let Some(cwd) = watch::workspace_folder(&ctx.core, &ws) else {
+        return reject("워크스페이스 폴더를 찾을 수 없다");
+    };
+    // 넣기 전에 한 번 돌려 본다: 틀린 명령은 여기서 거절된다.
+    let mut item = match watch::run_once(&cmd, &cwd, &key, watch::RUN_LIMIT).await {
+        Ok(i) => i,
+        Err(m) => return reject(m),
+    };
+    let kind = kind_of(&item);
+    item.watch = Some(MonitorWatch { cmd, every });
+    match set_item(&ctx.core, &ws, item).await {
+        Ok(()) => CliRunResult::ok(format!(
+            "모니터 항목을 넣었다 ({key}, {kind}, {every}초마다 갱신).\n"
+        )),
         Err(e) => fail(&e),
     }
 }
@@ -370,11 +473,52 @@ pub(crate) async fn cmd_list(ctx: CliCtx, _args: Vec<String>) -> CliRunResult {
 
 pub fn register(r: &mut Registry) {
     r.cli("monitor set", cmd_set);
+    r.cli("monitor watch", cmd_watch);
     r.cli("monitor remove", cmd_remove);
     r.cli_read("monitor list", cmd_list);
     r.handle::<methods::MonitorList, _, _>(|ctx, p| async move {
         Ok(MonitorListResult {
             items: list_items(&ctx.core, &p.workspace_id).await?,
         })
+    });
+
+    // 모니터 탭을 연 화면이 하나라도 있는 동안만 갱신 명령을 돌린다(watch.rs).
+    let table: watch::Table = Default::default();
+    let t = table.clone();
+    r.handle::<methods::MonitorOpen, _, _>(move |ctx, p| {
+        let t = t.clone();
+        async move {
+            let Some(host) = ctx.conn.host_id.clone() else {
+                return Err(CoreError::invalid("화면 연결만 모니터 탭을 연다"));
+            };
+            require_workspace(&ctx.core, &p.workspace_id)?;
+            let weak = ctx.core.downgrade();
+            // 이미 끊긴 화면이면 등록하지 않는다(끊김 처리가 이 등록 뒤에 와야 치운다).
+            ctx.core.if_host_alive(&host, || {
+                t.lock()
+                    .expect("watchers")
+                    .open(&weak, host.clone(), p.workspace_id.clone())
+            });
+            Ok(Empty {})
+        }
+    });
+    let t = table.clone();
+    r.handle::<methods::MonitorClose, _, _>(move |ctx, p| {
+        let t = t.clone();
+        async move {
+            if let Some(host) = &ctx.conn.host_id {
+                t.lock().expect("watchers").close(host, &p.workspace_id);
+            }
+            Ok(Empty {})
+        }
+    });
+    let t = table.clone();
+    r.on_host_detached(move |_core, host| {
+        let t = t.clone();
+        async move { t.lock().expect("watchers").detach(&host) }
+    });
+    r.on_shutdown(move |_core, _reason| {
+        let t = table.clone();
+        async move { t.lock().expect("watchers").stop_all() }
     });
 }

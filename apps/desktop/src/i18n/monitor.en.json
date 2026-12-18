@@ -6,5 +6,8 @@
   "loadFailed": "Could not load monitor items: {0}",
   "time.now": "just now",
   "time.minutes": "{0} min ago",
-  "time.hours": "{0} h ago"
+  "time.hours": "{0} h ago",
+  "every": "every {0}s",
+  "watchFailed": "Update failed: {0}",
+  "resize": "Resize"
 }

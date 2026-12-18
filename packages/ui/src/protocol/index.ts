@@ -73,6 +73,7 @@ export type { ModelsTableResult } from "./ModelsTableResult";
 export type { MonitorItem } from "./MonitorItem";
 export type { MonitorListResult } from "./MonitorListResult";
 export type { MonitorSeries } from "./MonitorSeries";
+export type { MonitorWatch } from "./MonitorWatch";
 export type { NoticeActionParams } from "./NoticeActionParams";
 export type { NoticeButton } from "./NoticeButton";
 export type { NoticeEvent } from "./NoticeEvent";

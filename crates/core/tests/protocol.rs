@@ -327,11 +327,17 @@ fn samples() -> Vec<Sample> {
                             series: vec![MonitorSeries {
                                 label: "cpu".into(),
                                 points: vec![(0.0, 1.5), (1.0, 2.5)],
+                                color: Some("#4fc1ff".into()),
                             }],
                             x_label: None,
                             y_label: Some("%".into()),
                         },
                         updated_at: "2026-12-16T00:00:00.000Z".into(),
+                        watch: Some(MonitorWatch {
+                            cmd: "uptime-json".into(),
+                            every: 2,
+                        }),
+                        error: None,
                     },
                     MonitorItem {
                         key: "dl".into(),
@@ -340,13 +346,22 @@ fn samples() -> Vec<Sample> {
                             value: 3.0,
                             max: 10.0,
                             label: None,
+                            color: None,
                         },
                         updated_at: "2026-12-16T00:00:00.000Z".into(),
+                        watch: None,
+                        error: None,
                     },
                 ],
             },
         )
-        .absent(&[&["items", "0", "xLabel"], &["items", "1", "label"]]),
+        .absent(&[
+            &["items", "0", "xLabel"],
+            &["items", "0", "error"],
+            &["items", "1", "label"],
+            &["items", "1", "color"],
+            &["items", "1", "watch"],
+        ]),
         request(
             "memory_delete_params",
             "memory.delete",

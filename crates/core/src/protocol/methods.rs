@@ -91,6 +91,8 @@ methods! {
     SearchQuery => "search.query": SearchQueryParams => SearchQueryResult;
 
     MonitorList => "monitor.list": WorkspaceRef => MonitorListResult;
+    MonitorOpen => "monitor.open": WorkspaceRef => Empty;
+    MonitorClose => "monitor.close": WorkspaceRef => Empty;
 
     NoticeAction => "notice.action": NoticeActionParams => Empty;
 

@@ -21,6 +21,7 @@ import { RightPanel } from './RightPanel';
 import { Stage } from './Stage';
 import { TabBar } from './TabBar';
 import { startZoom } from './zoom';
+import { startMonitorWatching } from '../tabs/monitor/watching';
 import './shell.css';
 
 const SCREENS: Exclude<Center, 'tabs'>[] = ['home', 'new-session', 'context', 'memory', 'settings'];
@@ -29,7 +30,14 @@ export function Shell() {
   onMount(() => {
     // core 연결은 client 모듈을 불러오는 순간 채널을 건다. 상태를 한 번 읽어 그 모듈을 확실히 띄운다.
     void conn();
-    const offs = [connectStore(), startNotices(), startConnectionScreens(), startQuitGuard(), listenKeybindings()];
+    const offs = [
+      connectStore(),
+      startNotices(),
+      startConnectionScreens(),
+      startQuitGuard(),
+      listenKeybindings(),
+      startMonitorWatching(),
+    ];
     void readAppSettings()
       .then((s) => setLanguage(s.language))
       .catch(() => undefined);

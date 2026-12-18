@@ -108,6 +108,8 @@ export type RequestMap = {
   "viewer.resolve": { params: ViewerResolveParams; result: ViewerResolveResult };
   "search.query": { params: SearchQueryParams; result: SearchQueryResult };
   "monitor.list": { params: WorkspaceRef; result: MonitorListResult };
+  "monitor.open": { params: WorkspaceRef; result: Empty };
+  "monitor.close": { params: WorkspaceRef; result: Empty };
   "notice.action": { params: NoticeActionParams; result: Empty };
   "core.replace": { params: CoreReplaceParams; result: Empty };
   "core.ping": { params: Empty; result: Empty };
@@ -165,6 +167,8 @@ export const METHOD_NAMES: readonly MethodName[] = [
   "viewer.resolve",
   "search.query",
   "monitor.list",
+  "monitor.open",
+  "monitor.close",
   "notice.action",
   "core.replace",
   "core.ping",

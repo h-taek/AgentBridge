@@ -71,6 +71,10 @@ const COMMANDS: &[(&str, &str)] = &[
         "monitor set <키>",
         "모니터 항목을 넣거나 바꾼다 (--json '<항목>')",
     ),
+    (
+        "monitor watch <키>",
+        "모니터 항목을 명령으로 갱신한다 (--every <초> --cmd '<명령>')",
+    ),
     ("monitor remove <키>", "모니터 항목을 뺀다"),
     ("monitor list", "이 워크스페이스의 모니터 항목"),
 ];

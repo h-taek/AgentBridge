@@ -6,5 +6,8 @@
   "loadFailed": "모니터 항목을 불러오지 못했다: {0}",
   "time.now": "방금",
   "time.minutes": "{0}분 전",
-  "time.hours": "{0}시간 전"
+  "time.hours": "{0}시간 전",
+  "every": "{0}초마다",
+  "watchFailed": "갱신 실패: {0}",
+  "resize": "크기 조절"
 }

@@ -867,6 +867,10 @@ pub struct SearchQueryResult {
 pub struct LabelValue {
     pub label: String,
     pub value: f64,
+    /// `#rgb`·`#rrggbb`. 없으면 기본 색.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub color: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
@@ -875,6 +879,9 @@ pub struct MonitorSeries {
     pub label: String,
     /// `[x, y]` 쌍.
     pub points: Vec<(f64, f64)>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub color: Option<String>,
 }
 
 /// 모니터 항목의 종류별 칸(spec/02 6.9절).
@@ -887,6 +894,9 @@ pub enum MonitorBody {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[ts(optional)]
         label: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        color: Option<String>,
     },
     Text {
         text: String,
@@ -919,6 +929,24 @@ pub struct MonitorItem {
     #[serde(flatten)]
     pub body: MonitorBody,
     pub updated_at: String,
+    /// 갱신 명령(`monitor watch`). 없으면 `monitor set`으로만 바뀐다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub watch: Option<MonitorWatch>,
+    /// 마지막 갱신이 실패한 문구. 다음 갱신이 성공하면 빠진다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub error: Option<String>,
+}
+
+/// 모니터 항목의 갱신 명령과 주기(spec/02 6.9절).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct MonitorWatch {
+    /// `/bin/sh -c`로 돌릴 명령. 항목 JSON을 표준 출력으로 낸다.
+    pub cmd: String,
+    /// 한 번 끝난 뒤 다음 실행까지 기다리는 초.
+    pub every: u32,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]

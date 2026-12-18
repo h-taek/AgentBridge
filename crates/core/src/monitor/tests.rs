@@ -477,3 +477,310 @@ fn null_is_absent_for_optional_fields_and_rejected_for_required_ones() {
         assert!(msg.contains(field), "{field}: {msg}");
     }
 }
+
+// 잡는 결함: 색 칸이 아무 문자열이나 받아 카드 style에 그대로 들어가거나, 맞는 16진 색을 거절한다.
+#[test]
+fn colors_take_only_hex() {
+    let with =
+        |c: Value| json!({ "kind": "progress", "title": "t", "value": 1, "max": 2, "color": c });
+    for ok in ["#abc", "#A1b2C3"] {
+        let item = parse("k", with(json!(ok))).unwrap();
+        assert!(matches!(item.body, MonitorBody::Progress { color: Some(ref c), .. } if c == ok));
+    }
+    for bad in [
+        json!("red"),
+        json!("#abcd"),
+        json!("#ggg"),
+        json!("abc"),
+        json!(3),
+    ] {
+        assert!(
+            err(parse("k", with(bad.clone()))).contains("color"),
+            "{bad}"
+        );
+    }
+    let bars = json!({ "kind": "bar", "title": "t", "bars": [{ "label": "a", "value": 1, "color": "url(x)" }] });
+    assert!(err(parse("k", bars)).contains("bars[0].color"));
+    let series = json!({ "kind": "line", "title": "t", "series": [{ "label": "a", "points": [], "color": "#123456" }] });
+    let MonitorBody::Line { series, .. } = parse("k", series).unwrap().body else {
+        panic!()
+    };
+    assert_eq!(series[0].color.as_deref(), Some("#123456"));
+}
+
+fn alive(pid: i32) -> bool {
+    // SAFETY: 신호 0은 존재만 본다.
+    unsafe { libc::kill(pid, 0) == 0 }
+}
+
+async fn gone(pid: i32) -> bool {
+    for _ in 0..40 {
+        if !alive(pid) {
+            return true;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    false
+}
+
+// 잡는 결함: 갱신 명령이 띄운 자식(ssh 같은)이 명령이 끝나거나 시간을 넘긴 뒤에도 남는다. 실패는 무엇이 틀렸는지 적는다.
+#[tokio::test]
+async fn run_once_reads_the_item_and_leaves_no_process_behind() {
+    use std::time::Duration;
+    let dir = tempfile::tempdir().unwrap();
+    let cwd = dir.path();
+    let item = watch::run_once(
+        r#"sleep 30 >/dev/null 2>&1 & echo $! > bg; echo '{"kind":"text","title":"t","text":"ok"}'"#,
+        cwd,
+        "k",
+        Duration::from_secs(5),
+    )
+    .await
+    .unwrap();
+    assert!(matches!(item.body, MonitorBody::Text { ref text } if text == "ok"));
+    let bg: i32 = std::fs::read_to_string(cwd.join("bg"))
+        .unwrap()
+        .trim()
+        .parse()
+        .unwrap();
+    assert!(gone(bg).await, "명령이 끝난 뒤 남은 자식");
+
+    let started = std::time::Instant::now();
+    let e = watch::run_once(
+        "sleep 30 & echo $! > slow; wait",
+        cwd,
+        "k",
+        Duration::from_secs(1),
+    )
+    .await
+    .unwrap_err();
+    assert!(e.contains("1초 안에 끝나지 않았다"), "{e}");
+    assert!(started.elapsed() < Duration::from_secs(5));
+    let slow: i32 = std::fs::read_to_string(cwd.join("slow"))
+        .unwrap()
+        .trim()
+        .parse()
+        .unwrap();
+    assert!(gone(slow).await, "시간을 넘긴 명령의 자식");
+
+    let e = watch::run_once("echo nope >&2; exit 3", cwd, "k", Duration::from_secs(5))
+        .await
+        .unwrap_err();
+    assert_eq!(e, "명령이 3로 끝났다: nope");
+    let e = watch::run_once("echo '{}'", cwd, "k", Duration::from_secs(5))
+        .await
+        .unwrap_err();
+    assert!(e.starts_with("명령 출력이 모니터 항목이 아니다: "), "{e}");
+}
+
+/// 워크스페이스 폴더가 있는 고정물(갱신 명령이 그 폴더에서 돈다).
+fn fx_with_folder() -> (Fx, tempfile::TempDir) {
+    let fx = Fx::new();
+    let folder = tempfile::tempdir().unwrap();
+    std::fs::write(
+        fx.ws_dir.join("workspace.json"),
+        json!({ "workspaceId": "w1", "workspacePath": folder.path() }).to_string(),
+    )
+    .unwrap();
+    (fx, folder)
+}
+
+/// 한 번 돌 때마다 폴더의 `n`을 하나 올리고 그 수를 글 항목으로 낸다.
+const COUNTER: &str = r#"n=$(cat n 2>/dev/null || echo 0); n=$((n+1)); echo $n > n; printf '{"kind":"text","title":"t","text":"%s"}' $n"#;
+
+fn count(folder: &std::path::Path) -> u32 {
+    std::fs::read_to_string(folder.join("n"))
+        .map(|s| s.trim().parse().unwrap())
+        .unwrap_or(0)
+}
+
+// 잡는 결함: `monitor watch`가 틀린 명령·주기를 받아 넣거나, 넣을 때 한 번 돌리지 않아 카드가 비거나, 같은 키의
+// `monitor set`이 갱신 명령을 남겨 값이 다시 덮인다.
+#[tokio::test]
+async fn watch_command_runs_once_and_set_drops_it() {
+    let (fx, folder) = fx_with_folder();
+    let r = fx
+        .run(&["monitor", "watch", "c", "--every", "2", "--cmd", COUNTER])
+        .await;
+    assert_eq!(
+        (r.exit_code, r.stdout.as_str()),
+        (0, "모니터 항목을 넣었다 (c, text, 2초마다 갱신).\n"),
+        "{}",
+        r.stderr
+    );
+    assert_eq!(count(folder.path()), 1);
+    let items = list_items(&fx.core, "w1").await.unwrap();
+    assert_eq!(
+        items[0].watch,
+        Some(MonitorWatch {
+            cmd: COUNTER.into(),
+            every: 2
+        })
+    );
+
+    for (every, cmd, want) in [
+        ("0", "true", "--every에는 1 이상의 정수가 온다"),
+        ("3601", "true", "--every는 1~3600초다"),
+        ("1", " ", "--cmd가 비어 있다"),
+        ("1", "exit 1", "명령이 1로 끝났다"),
+    ] {
+        let r = fx
+            .run(&["monitor", "watch", "x", "--every", every, "--cmd", cmd])
+            .await;
+        assert_eq!(r.exit_code, 2, "{every} {cmd}");
+        assert!(r.stderr.contains(want), "{}", r.stderr);
+    }
+    assert_eq!(list_items(&fx.core, "w1").await.unwrap().len(), 1);
+
+    let text = r#"{"kind":"text","title":"t","text":"fixed"}"#;
+    fx.run(&["monitor", "set", "c", "--json", text]).await;
+    assert_eq!(list_items(&fx.core, "w1").await.unwrap()[0].watch, None);
+}
+
+// 잡는 결함: 갱신 실패가 마지막 값을 지우거나, 성공해도 실패 문구가 남거나, 빠졌거나 바뀐 항목에 옛 갱신 결과를 써 넣는다.
+#[tokio::test]
+async fn apply_watch_keeps_value_on_failure_and_skips_replaced_items() {
+    let (fx, _folder) = fx_with_folder();
+    fx.run(&["monitor", "watch", "c", "--every", "5", "--cmd", COUNTER])
+        .await;
+    let w = MonitorWatch {
+        cmd: COUNTER.into(),
+        every: 5,
+    };
+    assert!(
+        apply_watch(&fx.core, "w1", "c", &w, Err("끊김".into()))
+            .await
+            .unwrap()
+    );
+    let item = &list_items(&fx.core, "w1").await.unwrap()[0];
+    assert_eq!(item.error.as_deref(), Some("끊김"));
+    assert!(matches!(item.body, MonitorBody::Text { ref text } if text == "1"));
+
+    let fresh = parse("c", json!({ "kind": "text", "title": "t", "text": "2" })).unwrap();
+    assert!(
+        apply_watch(&fx.core, "w1", "c", &w, Ok(fresh))
+            .await
+            .unwrap()
+    );
+    let item = &list_items(&fx.core, "w1").await.unwrap()[0];
+    assert_eq!(
+        (item.error.as_deref(), item.watch.as_ref()),
+        (None, Some(&w))
+    );
+
+    let other = MonitorWatch {
+        cmd: "true".into(),
+        every: 5,
+    };
+    let late = parse("c", json!({ "kind": "text", "title": "t", "text": "late" })).unwrap();
+    assert!(
+        !apply_watch(&fx.core, "w1", "c", &other, Ok(late))
+            .await
+            .unwrap()
+    );
+    assert!(
+        !apply_watch(&fx.core, "w1", "gone", &w, Err("x".into()))
+            .await
+            .unwrap()
+    );
+    let item = &list_items(&fx.core, "w1").await.unwrap()[0];
+    assert!(matches!(item.body, MonitorBody::Text { ref text } if text == "2"));
+}
+
+async fn monitor_request(
+    core: &Core,
+    host: Option<&str>,
+    method: &str,
+) -> Result<Value, CoreError> {
+    use crate::protocol::ClientKind;
+    use crate::registry::{ConnInfo, Ctx};
+    let f = core.0.handlers.requests[method].f.clone();
+    let ctx = Ctx::new(
+        core.clone(),
+        ConnInfo {
+            conn_id: 1,
+            kind: if host.is_some() {
+                ClientKind::Host
+            } else {
+                ClientKind::Cli
+            },
+            host_id: host.map(str::to_owned),
+            app: None,
+            session: None,
+        },
+        None,
+    );
+    f(ctx, json!({ "workspaceId": "w1" })).await
+}
+
+/// `ms` 동안 갱신이 한 번도 돌지 않으면 참.
+async fn stays_still(folder: &std::path::Path, ms: u64) -> bool {
+    let before = count(folder);
+    tokio::time::sleep(std::time::Duration::from_millis(ms)).await;
+    count(folder) == before
+}
+
+async fn grows(folder: &std::path::Path) -> bool {
+    let before = count(folder);
+    for _ in 0..60 {
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        if count(folder) > before {
+            return true;
+        }
+    }
+    false
+}
+
+// 잡는 결함: 모니터 탭을 연 화면이 없는데도 갱신 명령이 계속 돌거나(앱을 꺼도 남는 반복), 다시 열면 돌지 않는다. 같은 화면이
+// 열기를 두 번 보내면(다시 붙기) 두 번 세어 닫기 한 번으로 멈추지 않는다. 화면 연결이 아닌 쪽(CLI)은 열 수 없다.
+#[tokio::test]
+async fn watches_run_only_while_a_host_has_the_monitor_open() {
+    use crate::server::conn::ConnShared;
+    use std::sync::Arc;
+    let (fx, folder) = fx_with_folder();
+    let dir = folder.path();
+    fx.run(&["monitor", "watch", "c", "--every", "1", "--cmd", COUNTER])
+        .await;
+    assert!(stays_still(dir, 1500).await, "연 화면이 없으면 돌지 않는다");
+
+    let a = fx
+        .core
+        .attach_host(None, Arc::new(ConnShared::new(1)))
+        .unwrap();
+    let b = fx
+        .core
+        .attach_host(None, Arc::new(ConnShared::new(2)))
+        .unwrap();
+    assert!(
+        monitor_request(&fx.core, None, "monitor.open")
+            .await
+            .is_err()
+    );
+    monitor_request(&fx.core, Some(&a), "monitor.open")
+        .await
+        .unwrap();
+    monitor_request(&fx.core, Some(&a), "monitor.open")
+        .await
+        .unwrap();
+    monitor_request(&fx.core, Some(&b), "monitor.open")
+        .await
+        .unwrap();
+    assert!(grows(dir).await, "열면 돈다");
+    monitor_request(&fx.core, Some(&b), "monitor.close")
+        .await
+        .unwrap();
+    assert!(grows(dir).await, "다른 화면이 열고 있으면 계속 돈다");
+    monitor_request(&fx.core, Some(&a), "monitor.close")
+        .await
+        .unwrap();
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    assert!(stays_still(dir, 2000).await, "모두 닫으면 멈춘다");
+
+    monitor_request(&fx.core, Some(&a), "monitor.open")
+        .await
+        .unwrap();
+    assert!(grows(dir).await, "다시 열면 돈다");
+    fx.core.detach_host(&a);
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    assert!(stays_still(dir, 2000).await, "화면이 끊기면 멈춘다");
+}
