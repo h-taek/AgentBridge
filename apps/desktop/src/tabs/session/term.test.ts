@@ -53,6 +53,9 @@ vi.mock('@xterm/xterm', () => ({
     }
     resize() {}
     focus() {}
+    input(d: string) {
+      h.onData?.(d);
+    }
     dispose() {}
   },
 }));
@@ -169,6 +172,43 @@ describe('세션 탭 xterm', () => {
   });
 
   // 잡는 결함: 앱 설정에서 글꼴 크기를 바꿔도 이미 열린 터미널이 옛 글꼴 크기로 남는다(VS Code는 즉시 반영한다).
+  // 잡는 결함: macOS 웹뷰는 한글 조합을 insertText(첫 자모) + insertReplacementText(바뀐 글자)로 내는데, 바꾸기를 보내지 않아
+  // '가나'가 'ㄱㄴ'으로 들어가거나, 빨리 칠 때(앞 키를 떼기 전) xterm이 insertText를 버려 글자가 빠진다. 한글 입력은 xterm에
+  // 닿기 전에 받아 보내고(넣기는 그대로, 바꾸기는 지우기 뒤 새 글자), 영문 입력은 xterm에 맡긴다.
+  it('sends web view Hangul input itself, before xterm can drop it, and leaves other input to xterm', () => {
+    const el = document.createElement('div');
+    const sent: string[] = [];
+    const view = createTerm(el, {
+      fontFamily: 'Menlo',
+      fontSize: 13,
+      lineHeight: 1.1,
+      onInput: (d) => void sent.push(d),
+      onReply: (d) => void sent.push(`reply ${d}`),
+      onKey: () => undefined,
+      onBlur: () => undefined,
+      onRedraw: () => undefined,
+    });
+    const ta = (h.term as unknown as { textarea: HTMLTextAreaElement }).textarea;
+    el.appendChild(ta);
+    let reachedXterm = 0;
+    ta.addEventListener('input', () => reachedXterm++);
+    const type = (inputType: string, data: string, from: string, to: string) => {
+      ta.value = from;
+      ta.dispatchEvent(new InputEvent('beforeinput', { inputType, data, bubbles: true }));
+      ta.value = to;
+      ta.dispatchEvent(new InputEvent('input', { inputType, data, bubbles: true }));
+    };
+    type('insertText', 'ㄱ', '', 'ㄱ');
+    type('insertReplacementText', '가', 'ㄱ', '가');
+    type('insertReplacementText', '간', '가', '간');
+    type('insertReplacementText', '가', '간', '가');
+    type('insertText', '나', '가', '가나');
+    type('insertText', 'a', '가나', '가나a');
+    expect(sent).toEqual(['ㄱ', '\x7f가', '\x7f간', '\x7f가', '나']);
+    expect(reachedXterm).toBe(1);
+    view.dispose();
+  });
+
   it('moves an open terminal to a new base font size', () => {
     const { view } = make();
     view.setFontSize(18);

@@ -80,6 +80,14 @@ const INVERSE = 0x4000000; // xterm FgFlags.INVERSE
 const BG_COLOR_MODE = 0x3000000; // xterm Attributes.CM_MASK (0 = 기본 바탕)
 const PATCHED = Symbol('agentbridge.webglDefaultBg');
 
+/** 한글 자모·음절이 든 입력(웹뷰가 조합 이벤트 없이 내는 한글 입력을 가린다). */
+const HANGUL = /\p{Script=Hangul}/u;
+
+/** insertReplacementText가 지운 글자 수: 바꾸기 앞 값 + 새 글자 - 바꾼 뒤 값(입력칸 끝에서 바꾼다). */
+export function replacedCount(before: string, after: string, data: string): number {
+  return [...before].length + [...data].length - [...after].length;
+}
+
 /**
  * xterm WebGL은 흐림·기울임 표시를 바탕 값(bg)에 함께 담아, 그 칸의 바탕이 기본색이어도 '바탕 있음'으로 보고 테마 바탕색
  * 사각형을 불투명(알파 1)으로 칠한다. 창이 반투명이면 굵은·흐린 글자(codex 등) 뒤가 얼룩진다. 바탕이 기본색이고 뒤집기가
@@ -163,6 +171,29 @@ export function createTerm(el: HTMLElement, o: TermOptions): TermView {
     [el, 'wheel'],
   ];
   for (const [target, type] of userEvents) target?.addEventListener(type, markUser, true);
+
+  // macOS 웹뷰(WKWebView)는 한글 조합에 composition 이벤트를 내지 않는다. 키를 누르기 전에 첫 자모를 insertText로 넣고, 조합이
+  // 바뀔 때마다 그 글자를 insertReplacementText로 바꾼다(ㄱ → 가 → 간). xterm은 바꾸기를 버리고, insertText도 앞 키를 아직 떼지
+  // 않았으면(빨리 칠 때) 키 처리에서 보냈다고 여겨 버린다. 그래서 한글 입력은 xterm보다 먼저(감싼 요소의 capture) 받아 직접
+  // 보낸다: 넣기는 그 글자를, 바꾸기는 바뀐 글자 수만큼 지우기(DEL) 뒤 새 글자를. 조합 이벤트를 내는 엔진(Chromium)의 조합 중
+  // 입력은 xterm의 조합 처리에 맡긴다.
+  let beforeReplace = '';
+  const onBeforeInput = (e: Event) => {
+    if ((e as InputEvent).inputType === 'insertReplacementText') beforeReplace = textarea?.value ?? '';
+  };
+  const onHangul = (e: Event) => {
+    const ev = e as InputEvent;
+    if (ev.target !== textarea || ev.isComposing || !ev.data || !HANGUL.test(ev.data)) return;
+    let data: string;
+    if (ev.inputType === 'insertText') data = ev.data;
+    else if (ev.inputType === 'insertReplacementText') data = '\x7f'.repeat(Math.max(0, replacedCount(beforeReplace, textarea.value, ev.data))) + ev.data;
+    else return;
+    ev.stopPropagation();
+    markUser();
+    term.input(data, true);
+  };
+  el.addEventListener('beforeinput', onBeforeInput, true);
+  el.addEventListener('input', onHangul, true);
 
   let webgl: WebglAddon | null = null;
   // 이 표시 구간에서 WebGL을 붙이지 못했거나 장치를 잃었다. 가려졌다 다시 보일 때까지 다시 붙이지 않는다.
@@ -251,6 +282,8 @@ export function createTerm(el: HTMLElement, o: TermOptions): TermView {
     dispose() {
       textarea?.removeEventListener('blur', o.onBlur);
       for (const [target, type] of userEvents) target?.removeEventListener(type, markUser, true);
+      el.removeEventListener('beforeinput', onBeforeInput, true);
+      el.removeEventListener('input', onHangul, true);
       detachInput();
       userSignal?.dispose();
       userDone?.dispose();
