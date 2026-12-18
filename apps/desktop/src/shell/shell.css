@@ -414,7 +414,7 @@
   flex-shrink: 0;
 }
 /* 탭 사이 구분선(크롬처럼 짧은 세로 막대). 뒤 탭의 왼쪽 가장자리에 배경 그림으로 그린다. 고른 탭·마우스를 올린 탭의 양옆에서는
-   지운다(그 탭의 배경 칠이 그림을 덮고, 바로 뒤 탭은 아래 규칙이 지운다). */
+   지운다: 그 탭 자신의 왼쪽 선과 바로 뒤 탭의 왼쪽 선. */
 .wtabs > * + .wtab,
 .wtabs > * + .pair.off {
   background-image: linear-gradient(var(--line2), var(--line2));
@@ -428,6 +428,8 @@
 .wtabs > .pair:hover + * {
   background-image: none;
 }
+.wtabs > .wtab.on,
+.wtabs > .wtab:hover,
 .wtabs > .pair.off:hover {
   background-image: none;
 }
