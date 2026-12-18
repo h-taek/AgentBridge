@@ -6,5 +6,7 @@
   "group.commands": "Commands",
   "cmd.open": "Search",
   "cmd.open.desc": "Find sessions, conversations, files and commands",
-  "sessionNotFound": "Session not found"
+  "sessionNotFound": "Session not found",
+  "cmd.commands": "Command Palette",
+  "cmd.commands.desc": "Open search for commands only (starts with '>')"
 }

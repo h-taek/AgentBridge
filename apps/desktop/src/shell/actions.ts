@@ -6,7 +6,7 @@ import { t } from '../i18n';
 import { confirm, toast, type ConfirmLine } from '../overlays';
 import { findTab } from '../state/actions';
 import type { Tab } from '../state/model';
-import { closeTabs, closeWorkspace, errorText, openWorkspace, state } from '../state/store';
+import { closeTabs, closeWorkspace, errorText, flushSave, openWorkspace, state } from '../state/store';
 import { getTabKind } from '../tabs/registry';
 
 /** 탭들의 quitItem을 모은다(창 닫기·탭 여럿 닫기 확인의 줄). */
@@ -164,4 +164,17 @@ export async function revealInFinder(path: string): Promise<void> {
   } catch (e) {
     void toast({ kind: 'error', message: t('shell.action.failed', [errorText(e)]) });
   }
+}
+
+/**
+ * 창 다시 불러오기(VS Code Reload Window). 세션은 core에서 그대로 돌고 다시 붙는다. 편집기의 저장 못 한 수정은 닫기와 같이
+ * 모아 저장을 마치고, 저장하지 못한 것이 있으면 묻는다. 창 상태를 저장한 뒤 문서를 다시 읽는다.
+ */
+export async function reloadWindow(reload: () => void = () => location.reload()): Promise<void> {
+  const tabs = state.workspaces.flatMap((w) => Object.values(w.groups).flatMap((g) => g.tabs));
+  const discards = await collectDiscardLines(tabs);
+  if (!(await confirmClosing([], discards))) return;
+  if (!(await settleBeforeClose(tabs, discards))) return;
+  await flushSave();
+  reload();
 }

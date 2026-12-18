@@ -106,6 +106,19 @@ describe('search window', () => {
     expect(document.querySelector('.spot')).not.toBeNull();
   });
 
+  // 잡는 결함: ⌘⇧P가 빈 검색 창을 열어 세션·파일이 섞이거나, 그 뒤 ⌘K로 연 창에 '>'가 남아 명령만 보인다.
+  it("opens with '>' on ⌘⇧P and lists only commands, and ⌘K opens empty afterwards", async () => {
+    const { registry } = await boot();
+    await registry.runCommand('search.commands');
+    await wait();
+    expect(document.querySelector<HTMLInputElement>('.spot input')!.value).toBe('>');
+    await type('>pty');
+    expect(rows()).toEqual(['x.pty']);
+    press({ key: 'Escape', code: 'Escape' });
+    await registry.runCommand('search.open');
+    expect(document.querySelector<HTMLInputElement>('.spot input')!.value).toBe('');
+  });
+
   // 잡는 결함: '>'로 시작해도 세션·파일이 섞이거나, 고른 명령이 실행되지 않는다. Esc가 창을 닫지 않는다(장부 209·211).
   it("lists only commands after '>', runs the chosen one on Enter, and Esc closes", async () => {
     const { registry } = await boot();

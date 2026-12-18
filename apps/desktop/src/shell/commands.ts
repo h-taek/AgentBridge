@@ -13,7 +13,7 @@ import {
   startSession,
   state,
 } from '../state/store';
-import { pickWorkspaceFolder, requestCloseTabs, requestCloseWorkspaces } from './actions';
+import { pickWorkspaceFolder, reloadWindow, requestCloseTabs, requestCloseWorkspaces } from './actions';
 import { refreshUsage } from './UsageStrip';
 import { stepZoom } from './zoom';
 
@@ -153,4 +153,12 @@ registerCommand({
   descKey: 'shell.cmd.zoomReset.desc',
   keybinding: 'Cmd+0',
   run: () => void stepZoom(0).catch(() => undefined),
+});
+
+// VS Code 'Reload Window'처럼 단축키 없이 ⌘K 명령으로만 부른다.
+registerCommand({
+  id: 'shell.reloadWindow',
+  titleKey: 'shell.cmd.reloadWindow',
+  descKey: 'shell.cmd.reloadWindow.desc',
+  run: () => void reloadWindow(),
 });

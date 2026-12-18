@@ -109,5 +109,7 @@
   "split.emptyHint": "윗단 탭을 누르거나 아래 목록에서 선택",
   "split.openFolder": "폴더 열기",
   "left.openTab": "탭 열기",
-  "left.removeFromList": "목록에서 제거"
+  "left.removeFromList": "목록에서 제거",
+  "cmd.reloadWindow": "창 다시 불러오기",
+  "cmd.reloadWindow.desc": "화면을 다시 불러온다. 세션은 끊기지 않고 다시 붙는다"
 }

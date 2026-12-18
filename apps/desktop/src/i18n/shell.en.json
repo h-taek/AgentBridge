@@ -109,5 +109,7 @@
   "split.emptyHint": "Click a tab above or pick one below",
   "split.openFolder": "Open Folder",
   "left.openTab": "Open Tab",
-  "left.removeFromList": "Remove from List"
+  "left.removeFromList": "Remove from List",
+  "cmd.reloadWindow": "Reload Window",
+  "cmd.reloadWindow.desc": "Reload the window. Sessions keep running and reattach"
 }

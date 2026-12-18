@@ -525,3 +525,24 @@ describe('saving', () => {
     await flushed;
   });
 });
+
+describe('reload window', () => {
+  // 잡는 결함: 창을 다시 불러올 때 저장하지 못한 편집기 수정을 묻지 않고 날리거나, 취소해도 다시 불러온다. 작업 중인 세션은
+  // 끊기지 않으므로(core에서 돈다) 묻지 않는다.
+  it('asks only about unsaved edits, and reloads unless cancelled', async () => {
+    const { store, actions } = await fresh();
+    store.openWorkspace('/ws/a');
+    store.openTab('/ws/a', { id: 's1', kind: 'session', title: 's1', data: { sessionId: 's1', working: true } });
+    const reload = vi.fn();
+
+    await actions.reloadWindow(reload);
+    expect(confirmCalls).toHaveLength(0);
+    expect(reload).toHaveBeenCalledTimes(1);
+
+    store.openTab('/ws/a', { id: 'e1', kind: 'editor', title: 'x.ts', data: { path: '/ws/a/x.ts', band: true } });
+    answer = 'cancel';
+    await actions.reloadWindow(reload);
+    expect(confirmCalls).toHaveLength(1);
+    expect(reload).toHaveBeenCalledTimes(1);
+  });
+});

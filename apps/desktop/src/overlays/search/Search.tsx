@@ -1,6 +1,6 @@
 // 검색 창(목업 04): 화면 위에 뜨는 Spotlight 모양 창. 한 칸에서 세션 · 대화 · 파일 · 명령을 묶음별로 찾고 '>'로 시작하면 명령만 찾는다.
 // 규칙은 model.ts, 느린 두 묶음의 요청은 searcher.ts, 열기는 Panel의 open()이다.
-import { For, Show, createEffect, createMemo, createSignal, on, onCleanup, onMount } from 'solid-js';
+import { For, Show, createEffect, createMemo, createSignal, on, onCleanup, onMount, untrack } from 'solid-js';
 import { allCommands, runCommand } from '../../commands/registry';
 import { request } from '../../core/client';
 import { t } from '../../i18n';
@@ -23,7 +23,7 @@ import {
   type Row,
 } from './model';
 import { createSearcher, type AsyncGroups } from './searcher';
-import { closeSearch, searchOpen } from './state';
+import { closeSearch, searchOpen, searchSeed } from './state';
 import './search.css';
 
 const DEBOUNCE_MS = 150;
@@ -61,7 +61,7 @@ function open(row: Row, beside: boolean): void {
 }
 
 function Panel() {
-  const [raw, setRaw] = createSignal('');
+  const [raw, setRaw] = createSignal(untrack(searchSeed));
   const [slow, setSlow] = createSignal<AsyncGroups>({ conversations: [], files: [] });
   /** 고른 줄의 key. 처음 줄이 생기면 첫 줄로 정하고, 그 뒤 느린 묶음의 결과가 위에 끼어도 그대로다. */
   const [selKey, setSelKey] = createSignal<string | null>(null);
