@@ -199,10 +199,6 @@ function WorkspaceSessions(props: { path: string }) {
         onClick={(e) => {
           if (!(e.target as Element).closest('.add')) toggle();
         }}
-        onDblClick={(e) => {
-          // 두 번 누르면 윗단 탭을 연다(닫혀 있으면 다시 열고, 열려 있으면 그 탭으로 간다).
-          if (!(e.target as Element).closest('.add')) openWorkspace(props.path);
-        }}
         onContextMenu={(e) => {
           e.preventDefault();
           void headMenu(new DOMRect(e.clientX, e.clientY, 0, 0));
