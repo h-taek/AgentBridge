@@ -62,6 +62,8 @@ export interface AppState {
   listed: string[];
   /** 탭만 닫아 왼쪽 목록에 남은 워크스페이스. 목록에서 빼야(forgetWorkspace) 사라진다. */
   parked: Record<string, ParkedWorkspace>;
+  /** 워크스페이스 경로 → 마지막으로 연 시각(ISO, openWorkspace). 왼쪽 목록을 최근 쓴 순서로 놓는 데 쓴다. */
+  opened: Record<string, string>;
   focusPath: string | null;
   sideBySide: [string, string] | null;
   /** 분할 보기로 연 워크스페이스. 옆자리가 비어 있고, 다음에 고른 워크스페이스가 그 자리에 들어간다(Chrome 분할 보기). 저장하지 않는다. */
@@ -104,6 +106,7 @@ export function initialState(): AppState {
     workspaces: [],
     listed: [],
     parked: {},
+    opened: {},
     focusPath: null,
     sideBySide: null,
     splitPending: null,

@@ -103,3 +103,18 @@ export function recentSessions(lists: readonly { path: string; entries: readonly
     .sort((a, b) => b.entry.lastActiveAt.localeCompare(a.entry.lastActiveAt))
     .slice(0, RECENT_LIMIT);
 }
+
+/**
+ * 왼쪽 '프로젝트' 목록의 순서: 최근에 쓴 것부터. 쓴 때는 그 프로젝트를 연 때(opened)와 세션의 마지막 대화 중 늦은 쪽이다.
+ * 둘 다 없는 프로젝트는 뒤로 가고, 같은 때끼리는 목록에 더한 순서를 지킨다.
+ */
+export function byRecentUse(
+  paths: readonly string[],
+  opened: Readonly<Record<string, string>>,
+  entries: (path: string) => readonly SessionEntry[],
+): string[] {
+  const used = new Map(
+    paths.map((p) => [p, entries(p).reduce((m, e) => (e.lastActiveAt > m ? e.lastActiveAt : m), opened[p] ?? '')]),
+  );
+  return [...paths].sort((a, b) => used.get(b)!.localeCompare(used.get(a)!));
+}

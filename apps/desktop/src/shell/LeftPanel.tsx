@@ -16,7 +16,7 @@ import { pickWorkspaceFolder, requestCloseWorkspaces } from './actions';
 import { Chevron } from '../ui/chevron';
 import { StatusDot } from '../ui/dot';
 import { Icon } from '../ui/icons';
-import { buildRows, recentSessions, timeAgo, toEntries, type Row, type SessionEntry } from './sessionRows';
+import { buildRows, byRecentUse, recentSessions, timeAgo, toEntries, type Row, type SessionEntry } from './sessionRows';
 import { dragWithPointer } from './drag';
 import { UsageStrip } from './UsageStrip';
 
@@ -54,8 +54,10 @@ const isMenuKey = (e: KeyboardEvent) => e.key === 'ContextMenu' || (e.key === 'F
 export function LeftPanel() {
   const focused = () => state.workspaces.find((w) => w.path === state.focusPath);
   const loading = () => conn().state === 'connecting' || conn().state === 'waiting-replace';
-  // 왼쪽 목록은 윗단 탭과 따로다: 탭만 닫은 워크스페이스도 남는다(state.listed).
-  const paths = createMemo(() => [...state.listed], undefined, { equals: samePaths });
+  // 왼쪽 목록은 윗단 탭과 따로다: 탭만 닫은 워크스페이스도 남는다(state.listed). 최근에 쓴 것(연 때·세션 대화)부터 놓는다.
+  const paths = createMemo(() => byRecentUse(state.listed, state.opened, (p) => toEntries(state.sessions[p] ?? [])), undefined, {
+    equals: samePaths,
+  });
   // '프로젝트' 묶음은 처음 PROJECTS_FIRST개만 보이고 '더 보기'마다 PROJECTS_MORE개씩 더 연다(앱을 다시 열면 처음 수).
   const [projectLimit, setProjectLimit] = createSignal(PROJECTS_FIRST);
   // 오른쪽 가장자리를 끌어 폭을 바꾼다(VS Code 사이드바처럼, 264~480).

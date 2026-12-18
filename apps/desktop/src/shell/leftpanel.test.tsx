@@ -228,7 +228,7 @@ describe('project list', () => {
 
     // 잡는 결함: '프로젝트' 묶음을 닫았다 열면 접어 둔 프로젝트가 다시 펼쳐지거나, '더 보기'로 펼친 프로젝트가 그대로 남는다.
     root.querySelector<HTMLElement>('[data-probe="shell.left.ws-head"]')!.click();
-    expect(store.state.left.folded).toEqual(['/p0']);
+    expect(store.state.left.folded).toHaveLength(1);
     const group = root.querySelector<HTMLElement>('[data-probe="shell.left.projects-toggle"]')!;
     group.click();
     await flush();
@@ -284,6 +284,22 @@ describe('project delete', () => {
     expect(deletes()).toHaveLength(2);
     expect(store.state.listed).toEqual([]);
     dispose();
+  });
+});
+
+describe('project order', () => {
+  // 잡는 결함: 방금 연 프로젝트가 저장소에서 받아 붙인 오래된 프로젝트들 뒤(‘더 보기’ 너머)로 밀리거나, 대화가 이어지는 프로젝트가
+  // 오래전에 한 번 연 프로젝트보다 아래에 있다.
+  it('orders projects by the later of when they were opened and their latest session', async () => {
+    const { byRecentUse } = await import('./sessionRows');
+    const e = (at: string) => ({ sessionId: at, harness: 'claude', name: at, lastActiveAt: at, open: true, activity: 'idle' }) as const;
+    const sessions: Record<string, ReturnType<typeof e>[]> = { '/old': [e('2026-12-10T00:00:00Z')], '/busy': [e('2026-12-18T05:00:00Z')] };
+    const order = byRecentUse(
+      ['/old', '/none', '/busy', '/new', '/never'],
+      { '/old': '2026-12-01T00:00:00Z', '/busy': '2026-12-02T00:00:00Z', '/new': '2026-12-18T09:00:00Z' },
+      (p) => sessions[p] ?? [],
+    );
+    expect(order).toEqual(['/new', '/busy', '/old', '/none', '/never']);
   });
 });
 

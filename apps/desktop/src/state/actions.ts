@@ -174,8 +174,9 @@ export function pendingSplitShown(s: AppState): boolean {
 // ─── 워크스페이스 ───
 
 /** `stay`면 보던 화면(center)과 초점을 옮기지 않고 목록에만 더한다(새 세션 화면이 세션을 시작하기 전에 폴더를 열 때). */
-export function openWorkspace(s: AppState, path: string, opts: { stay?: boolean } = {}): AppState {
+export function openWorkspace(s: AppState, path: string, opts: { stay?: boolean; now?: string } = {}): AppState {
   const n = draft(s);
+  n.opened[path] = opts.now ?? new Date().toISOString();
   if (!findWorkspace(n, path)) {
     const w = emptyWorkspace(path);
     // 탭만 닫았던 워크스페이스면 이름과 core id를 그대로 잇는다.
@@ -236,6 +237,7 @@ export function forgetWorkspace(s: AppState, path: string): AppState {
   delete n.parked[path];
   n.listed = n.listed.filter((p) => p !== path);
   n.left.folded = n.left.folded.filter((p) => p !== path);
+  delete n.opened[path];
   const { [path]: _gone, ...sessions } = n.sessions;
   n.sessions = sessions;
   return n;
@@ -807,6 +809,7 @@ export function serialize(s: AppState): Record<string, unknown> {
     })),
     listed: s.listed,
     parked: Object.entries(s.parked).map(([path, p]) => ({ path, title: p.title, workspaceId: p.workspaceId })),
+    opened: s.opened,
     focusPath: s.focusPath,
     sideBySide: s.sideBySide,
     splitRatio: s.splitRatio,
@@ -866,6 +869,9 @@ export function restore(json: unknown): AppState {
       };
     }
   }
+  if (isObj(json.opened)) {
+    for (const [path, at] of Object.entries(json.opened)) if (typeof at === 'string' && known0(n, path)) n.opened[path] = at;
+  }
   // 왼쪽 목록 순서: 저장된 순서에서 아는 경로만, 빠진 워크스페이스는 뒤에 붙인다(옛 저장본은 윗단 탭 순서).
   const known = new Set([...n.workspaces.map((w) => w.path), ...Object.keys(n.parked)]);
   const order = Array.isArray(json.listed) ? json.listed.filter((p): p is string => typeof p === 'string' && known.has(p)) : [];
@@ -895,6 +901,9 @@ export function restore(json: unknown): AppState {
   n.center = json.onTabs === true && n.focusPath !== null ? 'tabs' : 'new-session';
   return n;
 }
+
+/** 복원한 상태가 아는 워크스페이스(탭이 열렸거나 목록에만 남은 것). */
+const known0 = (s: AppState, path: string) => findWorkspace(s, path) !== null || path in s.parked;
 
 /** 배치가 그룹 표와 맞지 않거나, 탭을 버려 빈 그룹(lost)이 생겼으면 고친다. */
 function repairWorkspace(w: WorkspaceView, lost: ReadonlySet<string>): WorkspaceView {
