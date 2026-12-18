@@ -795,6 +795,8 @@ export function serialize(s: AppState): Record<string, unknown> {
     splitRatio: s.splitRatio,
     rightPanel: s.rightPanel,
     left: s.left,
+    // 탭 화면을 보다가 끝냈는가. 다음에 열 때 그 탭 화면으로 연다(VS Code). 그 밖의 화면은 새 세션 화면으로 연다.
+    onTabs: s.center === 'tabs',
   };
 }
 
@@ -869,7 +871,8 @@ export function restore(json: unknown): AppState {
     if (typeof l.open === 'boolean') n.left.open = l.open;
     if (typeof l.width === 'number' && Number.isFinite(l.width)) n.left.width = clampLeft(l.width);
   }
-  n.center = 'new-session';
+  // 탭 화면에서 끝냈고 되살린 워크스페이스가 있으면 그 탭 화면, 아니면 새 세션 화면이다(spec/02 6.1절).
+  n.center = json.onTabs === true && n.focusPath !== null ? 'tabs' : 'new-session';
   return n;
 }
 

@@ -256,7 +256,7 @@ export function flushSave(): Promise<void> {
   return saveNow();
 }
 
-/** 앱이 뜰 때 한 번: 앱 설정 '창 복원'이 켜져 있으면 지난 워크스페이스와 탭을 되살린다. 시작 화면은 새 세션이다. */
+/** 앱이 뜰 때 한 번: 앱 설정 '창 복원'이 켜져 있으면 지난 워크스페이스와 탭을 되살린다. 탭 화면에서 끝냈으면 그 화면, 아니면 새 세션 화면으로 연다. */
 export async function restoreWindow(): Promise<void> {
   try {
     const settings = await readAppSettings();

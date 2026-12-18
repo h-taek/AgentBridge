@@ -324,7 +324,7 @@ describe('serialize / restore', () => {
     s = A.openTab(s, '/ws/c', tab('only'));
     s = A.splitGroup(s, A.findTab(s, 'only')!.groupId, 'row', 'only');
     s = A.focusWorkspace(s, '/ws/a');
-    // 앱을 열면 새 세션 화면이다(저장하지 않는 값).
+    // 탭 화면이 아닌 곳에서 끝내면 새 세션 화면으로 연다.
     s = A.openNewSession(s);
     expect(Object.keys(w.groups)).toHaveLength(2);
     expect(Object.keys(A.findWorkspace(s, '/ws/c')!.groups)).toHaveLength(2);
@@ -333,7 +333,6 @@ describe('serialize / restore', () => {
   });
 
   // 잡는 결함: 되살릴 수 없는 탭(지워진 세션 등, 종류의 restore가 null)이 빈 탭으로 남거나, 그 탭만 있던 그룹이 빈 칸으로 남는다.
-  // 시작 화면이 새 세션이 아니다(spec/02 6.1절).
   it('drops tabs that cannot be restored and merges their groups', () => {
     let s = A.openWorkspace(initialState(), '/ws/a');
     s = A.openTab(s, '/ws/a', tab('keep'));
@@ -345,7 +344,18 @@ describe('serialize / restore', () => {
     expect(A.findTab(r, 'gone')).toBeNull();
     expect(A.groupOrder(w.layout)).toEqual([A.findTab(r, 'keep')!.groupId]);
     expect(w.focusGroupId).toBe(A.findTab(r, 'keep')!.groupId);
-    expect(r.center).toBe('new-session');
+  });
+
+  // 잡는 결함: 탭을 보다가 앱을 끝냈는데 다시 열면 새 세션 화면이라 하던 탭으로 한 번 더 가야 한다(VS Code는 그 화면으로 연다).
+  // 반대로 새 세션·설정 화면에서 끝냈거나 되살릴 워크스페이스가 없는데 빈 탭 화면으로 연다(spec/02 6.1절).
+  it('opens on the tabs only when the app was closed on the tabs with a workspace to show', () => {
+    const round = (s: AppState) => A.restore(JSON.parse(JSON.stringify(A.serialize(s))));
+    let s = A.openWorkspace(initialState(), '/ws/a');
+    expect(round(s).center).toBe('tabs');
+    expect(round(A.setCenter(s, 'settings')).center).toBe('new-session');
+    expect(round(A.openNewSession(s)).center).toBe('new-session');
+    s = A.forgetWorkspace(s, '/ws/a');
+    expect(round({ ...s, center: 'tabs' }).center).toBe('new-session');
   });
 });
 
