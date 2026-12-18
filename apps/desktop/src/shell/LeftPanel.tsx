@@ -196,8 +196,12 @@ function WorkspaceSessions(props: { path: string }) {
         aria-expanded={open()}
         data-nav
         data-probe="shell.left.ws-head"
+        // Finder처럼 꺾쇠는 접고 펴고, 그 밖(이름·빈 곳)을 누르면 워크스페이스를 연다(탭바가 없는 화면에서도 바로 간다).
         onClick={(e) => {
-          if (!(e.target as Element).closest('.add')) toggle();
+          const at = e.target as Element;
+          if (at.closest('.add')) return;
+          if (at.closest('.tw')) toggle();
+          else openWorkspace(props.path);
         }}
         onContextMenu={(e) => {
           e.preventDefault();
@@ -208,7 +212,10 @@ function WorkspaceSessions(props: { path: string }) {
           if (isMenuKey(e)) {
             e.preventDefault();
             void headMenu(e.currentTarget.getBoundingClientRect());
-          } else if (e.key === 'Enter' || e.key === ' ') {
+          } else if (e.key === 'Enter') {
+            e.preventDefault();
+            openWorkspace(props.path);
+          } else if (e.key === ' ' || (e.key === 'ArrowRight' && !open()) || (e.key === 'ArrowLeft' && open())) {
             e.preventDefault();
             toggle();
           } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
@@ -217,7 +224,9 @@ function WorkspaceSessions(props: { path: string }) {
           }
         }}
       >
-        <Chevron dir={open() ? 'down' : 'right'} kind="toggle" />
+        <span class="tw" data-probe="shell.left.ws-toggle">
+          <Chevron dir={open() ? 'down' : 'right'} kind="toggle" />
+        </span>
         <span class="name">{title()}</span>
         <span class="sp" />
         <button type="button" class="add" title={t('shell.left.addSession')} onClick={(e) => void addSession(e.currentTarget)}>

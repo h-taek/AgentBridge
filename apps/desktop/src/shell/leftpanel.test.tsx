@@ -135,6 +135,39 @@ describe('session list', () => {
     dispose();
   });
 
+  // 잡는 결함: 탭바가 없는 화면(새 세션 등)에서 워크스페이스로 바로 갈 길이 없다. 이름을 눌러도 목록만 접히거나, 꺾쇠를 눌러도
+  // 워크스페이스 화면으로 넘어간다(Finder: 꺾쇠는 접고 펴기, 이름은 열기).
+  it('opens the workspace from its name and folds it from the chevron', async () => {
+    vi.resetModules();
+    list = [item(1)];
+    const store = await import('../state/store');
+    const { render } = await import('solid-js/web');
+    const { LeftPanel } = await import('./LeftPanel');
+    const root = document.createElement('div');
+    document.body.appendChild(root);
+    const dispose = render(() => <LeftPanel />, root);
+    store.openWorkspace('/ws');
+    store.openNewSession();
+    await flush();
+    await flush();
+    const head = () => root.querySelector<HTMLElement>('[data-probe="shell.left.ws-head"]')!;
+    const rows = () => root.querySelectorAll('[data-probe="shell.left.session"]').length;
+    expect(store.state.center).toBe('new-session');
+    expect(rows()).toBe(1);
+
+    root.querySelector<HTMLElement>('[data-probe="shell.left.ws-toggle"]')!.click();
+    await flush();
+    expect(rows()).toBe(0);
+    expect(store.state.center).toBe('new-session');
+
+    head().querySelector<HTMLElement>('.name')!.click();
+    await flush();
+    expect(store.state.center).toBe('tabs');
+    expect(store.state.focusPath).toBe('/ws');
+    expect(rows()).toBe(0);
+    dispose();
+  });
+
   // 잡는 결함: 왼쪽 패널 오른쪽 가장자리를 끌어도 폭이 바뀌지 않는다(폭이 CSS에 고정).
   it('resizes from its right edge', async () => {
     vi.resetModules();

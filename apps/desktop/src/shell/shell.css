@@ -152,6 +152,14 @@
   color: var(--dim);
   cursor: pointer;
 }
+/* 접기·펴기 꺾쇠. 누르는 자리를 꺾쇠보다 조금 넓게 둔다. */
+.wh .tw {
+  display: grid;
+  place-items: center;
+  margin: 0 -4px;
+  padding: 0 4px;
+  align-self: stretch;
+}
 .wh .name {
   overflow: hidden;
   text-overflow: ellipsis;
@@ -160,7 +168,7 @@
 .wh.shown .name {
   color: var(--fg);
 }
-/* 윗단 탭은 닫고 목록에만 남은 워크스페이스. 두 번 누르거나 우클릭 '탭 열기'로 다시 연다. */
+/* 윗단 탭은 닫고 목록에만 남은 워크스페이스. 이름을 누르거나 우클릭 '탭 열기'로 다시 연다. */
 .wh.closed .name {
   color: var(--dim2);
 }
