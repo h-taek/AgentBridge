@@ -66,7 +66,8 @@ function targetAt(path: string, x: number, y: number): DropTarget | null {
   for (const g of document.querySelectorAll<HTMLElement>('.group[data-group]')) {
     const gid = g.dataset.group!;
     if (!(gid in groups)) continue;
-    const strip = g.querySelector('.tabs');
+    // 탭 줄 전체(탭 · '+' · 빈 곳)에 놓으면 그 줄에 들어간다. 자리는 탭 머리로 센다.
+    const strip = g.querySelector('.tabbar');
     if (inside(strip, x, y)) return { gid, index: stripIndexAt(strip, x) };
     const views = g.querySelector('.views');
     if (inside(views, x, y)) return { gid, zone: zoneAt(views, x, y) };
@@ -462,33 +463,37 @@ function GroupView(props: { path: string; gid: string }) {
         else focusGroup(props.path, props.gid);
       }}
     >
-      <div
-        ref={strip}
-        class="tabs"
-        role="tablist"
-        data-probe="card.tabs"
-        onWheel={(e) => {
-          // 세로 바퀴를 가로 스크롤로 바꾼다(VS Code 탭 줄과 같다).
-          if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) strip.scrollLeft += e.deltaY;
-        }}
-      >
-        <For each={g()?.tabs.map((x) => x.id) ?? []}>
-          {(id, i) => {
-            const at = () => {
-              const h = stripHint();
-              return h?.gid === props.gid ? h.index : -1;
-            };
-            return (
-              <TabHead
-                path={props.path}
-                gid={props.gid}
-                id={id}
-                dropBefore={at() === i()}
-                dropAfter={at() === (g()?.tabs.length ?? 0) && i() === (g()?.tabs.length ?? 0) - 1}
-              />
-            );
+      {/* 탭 줄: 탭은 안쪽 줄(.tabs)만 가로로 스크롤하고, '+'는 그 바로 뒤에 붙는다. 탭이 넘치면 안쪽 줄이 남은 폭을 다 써
+          '+'가 오른쪽 끝에 남는다(탭 위에 겹치지 않는다). */}
+      <div class="tabbar">
+        <div
+          ref={strip}
+          class="tabs"
+          role="tablist"
+          data-probe="card.tabs"
+          onWheel={(e) => {
+            // 세로 바퀴를 가로 스크롤로 바꾼다(VS Code 탭 줄과 같다).
+            if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) strip.scrollLeft += e.deltaY;
           }}
-        </For>
+        >
+          <For each={g()?.tabs.map((x) => x.id) ?? []}>
+            {(id, i) => {
+              const at = () => {
+                const h = stripHint();
+                return h?.gid === props.gid ? h.index : -1;
+              };
+              return (
+                <TabHead
+                  path={props.path}
+                  gid={props.gid}
+                  id={id}
+                  dropBefore={at() === i()}
+                  dropAfter={at() === (g()?.tabs.length ?? 0) && i() === (g()?.tabs.length ?? 0) - 1}
+                />
+              );
+            }}
+          </For>
+        </div>
         <span
           class="tab-add"
           role="button"

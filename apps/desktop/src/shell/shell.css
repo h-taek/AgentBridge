@@ -660,37 +660,39 @@
   min-width: 0;
   min-height: 0;
 }
-.tabs {
+.tabbar {
   height: 26px;
   flex-shrink: 0;
   display: flex;
+  border-bottom: 1px solid var(--line);
+}
+.tabs {
+  flex: 0 1 auto;
+  min-width: 0;
+  display: flex;
   overflow-x: auto;
   overflow-y: hidden;
-  border-bottom: 1px solid var(--line);
   scrollbar-width: none;
 }
 /* 탭이 넘치면 가로로 스크롤한다. 막대는 숨기고 바퀴·트랙패드로 민다. */
 .tabs::-webkit-scrollbar {
   display: none;
 }
-/* 탭 줄 끝 '+'. 마지막 탭 바로 뒤에 붙고, 탭이 넘치면 오른쪽 끝에 붙어 늘 보인다. */
+/* 탭 줄 끝 '+'. 마지막 탭 바로 뒤에 붙고, 탭이 넘치면 오른쪽 끝에 남는다. 바탕은 빈 곳과 같다. */
 .tab-add {
-  position: sticky;
-  right: 0;
-  z-index: 1;
   display: grid;
   place-items: center;
   flex-shrink: 0;
   width: 30px;
   color: var(--dim);
-  background: rgba(22, 22, 22, 0.96);
+  background: rgba(0, 0, 0, 0.12);
   cursor: pointer;
 }
 .tab-add:hover {
   color: var(--ink);
-  background: rgba(40, 40, 40, 0.96);
+  background: var(--hover);
 }
-.tabs::after {
+.tabbar::after {
   content: '';
   flex: 1;
   background: rgba(0, 0, 0, 0.12);
