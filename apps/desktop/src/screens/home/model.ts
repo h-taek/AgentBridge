@@ -6,7 +6,13 @@ import type { Board } from '@agentbridge/ui/protocol';
 import type { BoardLayoutOption, BoardWindowData } from '@agentbridge/ui/board';
 
 /** 한 화면에 카드 5열 × 4줄, 캐릭터 배율 4(spec/02 6.2절). 판 전체를 창 크기에 맞춰 키우고 줄인다. */
-export const HOME_LAYOUT: BoardLayoutOption = { kind: 'grid', cols: 5, rows: 4, scale: 4 };
+type GridLayout = Extract<BoardLayoutOption, { kind: 'grid' }>;
+export const HOME_LAYOUT: GridLayout = { kind: 'grid', cols: 5, rows: 4, scale: 4 };
+
+/** 닫힌 옆 패널(왼쪽·오른쪽) 하나마다 한 열을 더한다: 둘 다 열림 5열, 하나 닫힘 6열, 둘 다 닫힘 7열. 줄은 늘 4줄. */
+export function homeLayout(leftOpen: boolean, rightOpen: boolean): GridLayout {
+  return { ...HOME_LAYOUT, cols: 5 + (leftOpen ? 0 : 1) + (rightOpen ? 0 : 1) };
+}
 
 /** @param ago 마지막 활동 시각 → '3분' 같은 표시. */
 export function toBoardWindows(board: Board, now: number, ago: (iso: string, now: number) => string): BoardWindowData[] {

@@ -1,7 +1,6 @@
 // 홈 화면 = 캐릭터 보드(spec/02 2.7·6.2절). 그리기는 packages/ui의 공용 보드가 하고, 이 부품은 core의 판을 받아 넘기고
 // 보드가 보내는 동작을 core 요청과 앱 상태로 옮긴다. 판을 다시 받는 때는 board.changed·다시 붙을 때뿐이다(폴링 없음).
-// 홈 화면 등록(index.ts)과 따로 내보내, 새 세션 화면이 '보드' 모드에서 같은 부품을 그 자리에 그린다.
-import { createEffect, createRoot, onCleanup, onMount } from 'solid-js';
+import { createEffect, createRoot, on as track, onCleanup, onMount } from 'solid-js';
 import { mountBoard, type BoardMount } from '@agentbridge/ui/board';
 import type { Board } from '@agentbridge/ui/protocol';
 import { on, onReady, request } from '../../core/client';
@@ -10,7 +9,7 @@ import { toast } from '../../overlays';
 import { timeAgo } from '../../shell/sessionRows';
 import { errorText, openWorkspace, state } from '../../state/store';
 import { handleBoardPost, type HomeDeps } from './actions';
-import { HOME_LAYOUT, toBoardWindows } from './model';
+import { homeLayout, toBoardWindows } from './model';
 import './home.css';
 
 /**
@@ -43,7 +42,7 @@ const ago = (iso: string, now: number): string => {
   return t(`shell.time.${a.key}`, [a.n]);
 };
 
-/** @param topInset 위쪽 여백(px). 부르는 쪽이 정한다(새 세션 화면은 전환 단추 자리 62px). */
+/** @param topInset 위쪽 여백(px). 부르는 쪽이 정한다. */
 export function HomeBoard(props: { topInset?: number }) {
   let el!: HTMLDivElement;
 
@@ -91,7 +90,17 @@ export function HomeBoard(props: { topInset?: number }) {
       restore: draw,
       fail: (e) => void toast({ kind: 'error', message: t('shell.action.failed', [errorText(e)]) }),
     };
-    mount = mountBoard(el, { post: (msg) => handleBoardPost(deps, msg), layout: HOME_LAYOUT });
+    // 옆 패널을 여닫으면 열 수가 바뀐다(homeLayout). 보드는 붙일 때 배치를 정하므로 다시 붙이고 받아 둔 판을 그린다.
+    createEffect(
+      track(
+        () => homeLayout(state.left.open, state.rightPanel.open).cols,
+        () => {
+          mount?.dispose();
+          mount = mountBoard(el, { post: (msg) => handleBoardPost(deps, msg), layout: homeLayout(state.left.open, state.rightPanel.open) });
+          draw();
+        },
+      ),
+    );
 
     // '몇 분 전' 표시는 시간이 가면 달라지므로 받아 둔 판으로 1분마다 다시 센다. core를 부르지 않는다.
     const tick = setInterval(() => {
