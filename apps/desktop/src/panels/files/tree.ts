@@ -65,7 +65,7 @@ export function compactChain(data: TreeData, entry: FsEntry, keep: string | null
 
 /** 줄 들여쓰기 한 단(VS Code 기본 들여쓰기 8px). */
 export const INDENT = 8;
-const GUIDE_BASE = 19;
+const GUIDE_BASE = 23;
 
 /**
  * `keep`: 이름을 고치는 중인 항목이나 새 항목을 넣을 폴더 — 합친 줄에 묻히지 않고 제 줄이 되며, 위 폴더가 접혀 있어도 펼쳐

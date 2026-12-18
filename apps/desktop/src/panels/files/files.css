@@ -55,9 +55,11 @@
   background: var(--pick);
   color: var(--ink);
 }
+/* 꺾쇠 칸은 폴더 아이콘 쪽으로 4px 붙인다(아이콘 자리는 그대로). 안내선(tree.ts GUIDE_BASE)도 같이 옮긴다. */
 .ftree .fr .tw {
   width: 18px;
   height: 18px;
+  margin: 0 -4px 0 4px;
   display: grid;
   place-items: center;
   flex-shrink: 0;
