@@ -77,16 +77,22 @@ export function Snow(props: { host: () => HTMLElement | undefined; box: () => HT
         else if (f.x < -10 || f.x > W + 10) flakes[k] = spawn(-6);
       }
     };
+    // 쌓인 눈은 칸마다 따로 칠하지 않고 한 경로로 한 번에 칠한다. 화면 배율(예: 110%)에서는 3px 칸이 기기 픽셀 경계에
+    // 맞지 않아, 칸마다 칠하면 칸 사이에 흐린 세로줄이 남는다.
     const pile = (a: number[], x0: number, y0: number) => {
+      const body = new Path2D();
+      const cap = new Path2D();
       for (let i = 0; i < a.length; i++) {
         if (!a[i]) continue;
         const x = (x0 + i) * P;
         const h = a[i] * P;
-        ctx.fillStyle = '#dfe6f0';
-        ctx.fillRect(x, y0 - h, P, h);
-        ctx.fillStyle = '#ffffff';
-        ctx.fillRect(x, y0 - h, P, P);
+        body.rect(x, y0 - h, P, h);
+        cap.rect(x, y0 - h, P, P);
       }
+      ctx.fillStyle = '#dfe6f0';
+      ctx.fill(body);
+      ctx.fillStyle = '#ffffff';
+      ctx.fill(cap);
     };
     const draw = () => {
       ctx.clearRect(0, 0, W, H);
