@@ -123,6 +123,10 @@ button.ui-reset,
   padding: 0 8px 0 14px;
   background: transparent;
 }
+/* 본문이 스크롤돼 머리 아래로 글이 깔리면 아래 선을 긋는다(선은 줄 높이 안쪽). */
+.ui-head.scrolled {
+  box-shadow: inset 0 -1px 0 var(--line);
+}
 /* 머리 줄(22px) 안의 아이콘 단추는 20px로 줄인다. */
 .ui-head .ib {
   width: 20px;

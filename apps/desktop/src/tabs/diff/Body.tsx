@@ -71,6 +71,8 @@ export function DiffBody(props: { tab: Tab & { data: DiffSource }; visible: bool
 
   const [load, setLoad] = createSignal<Load>({ kind: 'loading' });
   const [mode, setMode] = createSignal<'unified' | 'split'>('unified');
+  /** 본문이 스크롤돼 머리 줄 아래로 글이 깔리면 머리 아래에 선을 긋는다. */
+  const [scrolled, setScrolled] = createSignal(false);
   const [current, setCurrent] = createSignal(0);
   const [sel, setSel] = createSignal<Sel | null>(null);
   const [note, setNote] = createSignal('');
@@ -498,7 +500,7 @@ export function DiffBody(props: { tab: Tab & { data: DiffSource }; visible: bool
   return (
     <div class="diff-tab diff-root" data-probe="diff.body">
       <HeadRow>
-        <div class="dt-head" data-probe="diff.head">
+        <div class="dt-head" classList={{ scrolled: scrolled() }} data-probe="diff.head">
           <span class="dt-path">{src().path}</span>
           <span class="dt-sp" />
           <button
@@ -531,7 +533,7 @@ export function DiffBody(props: { tab: Tab & { data: DiffSource }; visible: bool
           </button>
         </div>
       </HeadRow>
-      <div class="dt-scroll">
+      <div class="dt-scroll" onScroll={(e) => setScrolled(e.currentTarget.scrollTop > 0)}>
         <Show when={lost()}>
           {(text) => (
             <div class="dt-msg" data-probe="diff.lost">

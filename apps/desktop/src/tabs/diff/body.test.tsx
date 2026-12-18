@@ -201,6 +201,21 @@ describe('diff 탭 몸체', () => {
     expect(btn().classList.contains('dt-open')).toBe(false);
   });
 
+  // 잡는 결함: 본문을 내려 글이 머리 줄 아래로 깔려도 경계선이 없어 머리와 본문이 섞여 보이거나, 맨 위로 돌아와도 선이 남는다.
+  it('본문이 스크롤되면 머리 줄 아래에 선을 긋고 맨 위로 오면 지운다', async () => {
+    m.invoke.mockResolvedValueOnce({ root: WS, old: 'a\nb\n', new: 'a\nB\n' });
+    const { host } = mount(WORKTREE);
+    await settle();
+    const head = host.querySelector('[data-probe="diff.head"]')!;
+    const sc = host.querySelector<HTMLElement>('.dt-scroll')!;
+    sc.scrollTop = 40;
+    sc.dispatchEvent(new Event('scroll'));
+    expect(head.classList.contains('scrolled')).toBe(true);
+    sc.scrollTop = 0;
+    sc.dispatchEvent(new Event('scroll'));
+    expect(head.classList.contains('scrolled')).toBe(false);
+  });
+
   it('보내는 순간 세션이 끝났으면 보내지 않고 알린다', async () => {
     m.invoke.mockResolvedValueOnce({ root: WS, old: 'a\nb\n', new: 'a\nB\n' });
     const { host } = mount(WORKTREE);

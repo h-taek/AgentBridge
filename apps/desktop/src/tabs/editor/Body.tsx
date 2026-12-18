@@ -60,6 +60,13 @@ export function EditorBody(props: { tab: Tab & { data: EditorTabData }; visible:
   const previewOn = () => isMarkdownFile(props.tab.data.path) && !source();
   let support: LanguageSupport | null = null;
   const [comparing, setComparing] = createSignal(false);
+  /** 본문이 스크롤돼 머리 줄 아래로 글이 깔리면 머리 아래에 선을 긋는다. */
+  const [scrolled, setScrolled] = createSignal(false);
+  const trackScroll = (el: HTMLElement) => {
+    const on = () => setScrolled(el.scrollTop > 0);
+    el.addEventListener('scroll', on, { passive: true });
+    on();
+  };
   createEffect(() => {
     const on = previewOn();
     view?.dispatch({ effects: preview.reconfigure(on ? livePreview() : []) });
@@ -108,6 +115,7 @@ export function EditorBody(props: { tab: Tab & { data: EditorTabData }; visible:
       }),
     });
     view.dom.querySelector('.cm-lineNumbers')?.setAttribute('data-probe', 'tab.editor.gutter');
+    trackScroll(view.scrollDOM);
     // 비교 화면이 떠 있으면 문서의 '지금 내용'은 오른쪽(내 것)이다 — 그 수정도 수정 세대와 저장 여부에 잡힌다.
     doc.attach({
       getText: () => (merge ? merge.b.state.doc.toString() : view!.state.doc.toString()),
@@ -149,6 +157,7 @@ export function EditorBody(props: { tab: Tab & { data: EditorTabData }; visible:
         ],
       },
     });
+    trackScroll(merge.dom);
   };
 
   function endCompare() {
@@ -160,7 +169,10 @@ export function EditorBody(props: { tab: Tab & { data: EditorTabData }; visible:
     merge.destroy();
     merge = null;
     setComparing(false);
-    if (view) replaceText(view, mine, true);
+    if (view) {
+      replaceText(view, mine, true);
+      setScrolled(view.scrollDOM.scrollTop > 0);
+    }
   }
 
   const toggleCompare = () => {
@@ -253,7 +265,7 @@ export function EditorBody(props: { tab: Tab & { data: EditorTabData }; visible:
 
   return (
     <div class="ed" data-visible={props.visible}>
-      <div class="ui-head" data-probe="tab.editor.head">
+      <div class="ui-head" classList={{ scrolled: scrolled() }} data-probe="tab.editor.head">
         <span class="dp" data-probe="tab.editor.path">
           {shownPath()}
         </span>
