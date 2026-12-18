@@ -91,12 +91,13 @@ export function HomeBoard(props: { topInset?: number }) {
       fail: (e) => void toast({ kind: 'error', message: t('shell.action.failed', [errorText(e)]) }),
     };
     // 옆 패널을 여닫으면 열 수가 바뀐다(homeLayout). 보드는 붙일 때 배치를 정하므로 다시 붙이고 받아 둔 판을 그린다.
+    const closedWidth = () => (state.left.open ? 0 : state.left.width) + (state.rightPanel.open ? 0 : state.rightPanel.width);
     createEffect(
       track(
-        () => homeLayout(state.left.open, state.rightPanel.open).cols,
-        () => {
+        () => [state.left.open, state.rightPanel.open] as const,
+        ([leftOpen, rightOpen]) => {
           mount?.dispose();
-          mount = mountBoard(el, { post: (msg) => handleBoardPost(deps, msg), layout: homeLayout(state.left.open, state.rightPanel.open) });
+          mount = mountBoard(el, { post: (msg) => handleBoardPost(deps, msg), layout: homeLayout(leftOpen, rightOpen, closedWidth) });
           draw();
         },
       ),

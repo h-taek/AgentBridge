@@ -9,9 +9,18 @@ import type { BoardLayoutOption, BoardWindowData } from '@agentbridge/ui/board';
 type GridLayout = Extract<BoardLayoutOption, { kind: 'grid' }>;
 export const HOME_LAYOUT: GridLayout = { kind: 'grid', cols: 5, rows: 4, scale: 4 };
 
-/** 닫힌 옆 패널(왼쪽·오른쪽) 하나마다 한 열을 더한다: 둘 다 열림 5열, 하나 닫힘 6열, 둘 다 닫힘 7열. 줄은 늘 4줄. */
-export function homeLayout(leftOpen: boolean, rightOpen: boolean): GridLayout {
-  return { ...HOME_LAYOUT, cols: 5 + (leftOpen ? 0 : 1) + (rightOpen ? 0 : 1) };
+/**
+ * 닫힌 옆 패널(왼쪽·오른쪽) 하나마다 한 열을 더한다: 둘 다 열림 5열, 하나 닫힘 6열, 둘 다 닫힘 7열. 줄은 늘 4줄.
+ * 카드 크기는 두 패널이 다 열렸을 때의 5열 판으로 정한다(닫힌 패널 폭을 뺀 폭). 패널을 여닫아도 카드 크기가 같고,
+ * 창 크기가 바뀌면 그 5열 판을 따라 바뀐다.
+ * @param closedWidth 지금 닫혀 있는 패널들의 폭 합.
+ */
+export function homeLayout(leftOpen: boolean, rightOpen: boolean, closedWidth: () => number): GridLayout {
+  return {
+    ...HOME_LAYOUT,
+    cols: 5 + (leftOpen ? 0 : 1) + (rightOpen ? 0 : 1),
+    fit: { cols: HOME_LAYOUT.cols, width: (viewW) => viewW - closedWidth() },
+  };
 }
 
 /** @param ago 마지막 활동 시각 → '3분' 같은 표시. */

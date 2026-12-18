@@ -66,7 +66,15 @@ export type BoardPost =
  */
 export type BoardLayoutOption =
   | { kind: 'sidebar' }
-  | { kind: 'grid'; cols: number; rows: number; scale: number };
+  | {
+      kind: 'grid';
+      cols: number;
+      rows: number;
+      scale: number;
+      /** 카드 크기를 정하는 기준. 주면 배율을 cols가 아니라 fit.cols 열 판이 fit.width(칸 폭을 받아 기준 폭을 낸다)에
+       *  들어가는 크기로 정한다. 칸이 넓어져 열이 늘어도 카드 크기가 그대로다. 없으면 cols 열 판을 칸에 맞춘다. */
+      fit?: { cols: number; width: (viewW: number) => number };
+    };
 
 export interface BoardMount {
   /** 새 판을 그린다. 이름을 고치거나 카드를 끄는 중이면 끝난 뒤에 그린다. */
@@ -516,7 +524,10 @@ export function mountBoard(
       scale = layoutOpt.scale;
       g = base.g;
       boardW = base.width;
-      zoom = Math.min(viewW / base.width, viewH / base.height);
+      const fit = layoutOpt.fit;
+      const byWidth = fit ? fit.width(viewW) / gridBase({ ...layoutOpt, cols: fit.cols }).width : viewW / base.width;
+      // 기준 폭으로 정한 배율이어도 실제 칸을 넘지는 않는다.
+      zoom = Math.min(byWidth, viewW / base.width, viewH / base.height);
     } else {
       scale = spriteScaleFor(laidScreen, cardSize);
       g = boardGeometry(scale);
