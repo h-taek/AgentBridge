@@ -97,8 +97,9 @@
 .md-preview h4,
 .md-preview h5,
 .md-preview h6 {
-  margin: 24px 0 16px;
-  font-weight: 600;
+  /* 크기·간격은 em이라 미리보기 글자 크기(--preview-font-size)를 따라 커진다. 굵기는 본문 굵은 글씨(strong)와 같다. */
+  margin: 1.5em 0 1em;
+  font-weight: 700;
   line-height: 1.25;
   color: #e6e6e6;
 }
@@ -139,7 +140,7 @@
   text-decoration: underline;
 }
 .md-preview strong {
-  font-weight: 600;
+  font-weight: 700;
   color: #e6e6e6;
 }
 .md-preview code {
