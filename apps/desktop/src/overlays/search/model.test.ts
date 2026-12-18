@@ -153,6 +153,13 @@ describe('commandRows', () => {
     expect(commandRows(all, '설정', tr, 'c')).toEqual([]);
   });
 
+  // 잡는 결함: 한국어 화면에서 VS Code에서 익은 영어 이름('reload')으로 명령을 찾지 못한다. 보이는 이름은 한국어 그대로다.
+  it('also finds commands by their English title and shows the current-language title', () => {
+    const en = (k: string) => ({ 'a.t': 'New Terminal', 'c.t': 'Search' })[k] ?? k;
+    expect(commandRows(all, 'terminal', tr, 'c', en).map((r) => r.title)).toEqual(['새 터미널 탭']);
+    expect(commandRows(all, 'terminal', tr, 'c')).toEqual([]);
+  });
+
   it('splits modifier symbols one by one', () => {
     expect(splitKeys('⇧⌘W')).toEqual(['⇧', '⌘', 'W']);
   });

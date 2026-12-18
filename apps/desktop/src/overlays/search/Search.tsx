@@ -3,7 +3,7 @@
 import { For, Show, createEffect, createMemo, createSignal, on, onCleanup, onMount, untrack } from 'solid-js';
 import { allCommands, runCommand } from '../../commands/registry';
 import { request } from '../../core/client';
-import { t } from '../../i18n';
+import { t, tEnglish } from '../../i18n';
 import { fsFind, fsFindCancel } from '../../panels/files/api';
 import { timeAgo } from '../../shell/sessionRows';
 import { findSessionTab, openContext, openFileTab, openSessionTab, state, workspaceOfSession } from '../../state/store';
@@ -97,13 +97,13 @@ function Panel() {
 
   const groups = createMemo<Record<GroupId, Row[]>>(() => {
     const p = parsed();
-    if (p.commandsOnly) return { ...EMPTY, commands: commandRows(allCommands(), p.text, t, SELF) };
+    if (p.commandsOnly) return { ...EMPTY, commands: commandRows(allCommands(), p.text, t, SELF, tEnglish) };
     if (p.text === '') return EMPTY;
     return {
       sessions: sessionRows(workspaces(), state.sessions, p.text),
       conversations: slow().conversations,
       files: slow().files,
-      commands: commandRows(allCommands(), p.text, t, SELF),
+      commands: commandRows(allCommands(), p.text, t, SELF, tEnglish),
     };
   });
   const flat = createMemo(() => flatten(groups()));

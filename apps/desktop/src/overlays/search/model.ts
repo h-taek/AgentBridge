@@ -156,17 +156,21 @@ export function splitKeys(formatted: string): string[] {
   return [...Array.from(m[1]), ...(m[2] ? [m[2]] : [])];
 }
 
-/** 명령: 지금 쓸 수 있는(when) 명령 중 이름이나 하는 일에 글이 든 것. 글이 비면 전부(`>`만 친 경우). 검색 창을 여는 명령은 뺀다. */
+/**
+ * 명령: 지금 쓸 수 있는(when) 명령 중 이름이나 하는 일에 글이 든 것. 글이 비면 전부(`>`만 친 경우). 검색 창을 여는 명령은 뺀다.
+ * `alt`(영어 문구)가 있으면 영어 이름으로도 찾는다(한국어 화면에서 'reload'로 '창 다시 불러오기'를 찾는다).
+ */
 export function commandRows(
   commands: readonly Command[],
   text: string,
   tr: (key: string) => string,
   self: string,
+  alt?: (key: string) => string,
 ): Row[] {
   return commands
     .filter((c) => c.id !== self && (!c.when || c.when()))
-    .map((c) => ({ c, title: tr(c.titleKey), sub: tr(c.descKey) }))
-    .filter(({ title, sub }) => text === '' || includes(title, text) || includes(sub, text))
+    .map((c) => ({ c, title: tr(c.titleKey), sub: tr(c.descKey), en: alt?.(c.titleKey) ?? '' }))
+    .filter(({ title, sub, en }) => text === '' || includes(title, text) || includes(sub, text) || (en !== '' && includes(en, text)))
     .map(({ c, title, sub }) => ({
       key: `command:${c.id}`,
       group: 'commands' as const,

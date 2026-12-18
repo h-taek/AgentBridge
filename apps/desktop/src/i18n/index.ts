@@ -59,3 +59,8 @@ setLanguage();
 export function t(key: string, vars?: Vars): string {
   return translate(dictionaries, language(), key, vars);
 }
+
+/** 영어 문구. 한국어 화면에서도 명령을 영어 이름(VS Code에서 익은 이름)으로 찾게 할 때 쓴다. */
+export function tEnglish(key: string, vars?: Vars): string {
+  return translate(dictionaries, 'en', key, vars);
+}
