@@ -29,12 +29,12 @@ mod imp {
     use crate::error::{AppError, AppResult, UNAVAILABLE};
 
     /// 안전한 곳에서 부르는 짧은 틀: `ptr`을 WKWebView 참조로 본다.
-    unsafe fn view<'a>(ptr: *mut c_void) -> &'a AnyObject {
+    pub(super) unsafe fn view<'a>(ptr: *mut c_void) -> &'a AnyObject {
         unsafe { &*(ptr as *mut AnyObject) }
     }
 
     /// NSString 포인터 → Rust 문자열. 널이면 빈 문자열이다.
-    unsafe fn string(ns: *mut AnyObject) -> String {
+    pub(super) unsafe fn string(ns: *mut AnyObject) -> String {
         if ns.is_null() {
             return String::new();
         }
@@ -143,6 +143,68 @@ mod imp {
         }
     }
 }
+
+#[cfg(target_os = "macos")]
+mod ua {
+    use std::ffi::{CString, c_void};
+    use std::sync::Mutex;
+
+    use block2::RcBlock;
+    use objc2::runtime::AnyObject;
+    use objc2::{class, msg_send};
+
+    fn nsstring(s: &str) -> *mut AnyObject {
+        let c = CString::new(s).expect("NUL 없는 상수");
+        unsafe { msg_send![class!(NSString), stringWithUTF8String: c.as_ptr()] }
+    }
+
+    /// 웹뷰의 기본 User-Agent(`navigator.userAgent`)를 읽어 `done`에 넘긴다. 읽지 못하면 부르지 않는다.
+    pub fn default_user_agent(ptr: *mut c_void, done: impl FnOnce(String) + 'static) {
+        let done = Mutex::new(Some(done));
+        let block = RcBlock::new(move |result: *mut AnyObject, _error: *mut AnyObject| {
+            if result.is_null() {
+                return;
+            }
+            // 이 콜백 안의 `unsafe`는 "WebKit이 넘긴 result가 살아 있는 객체다"에 기댄다.
+            let is_string: bool = unsafe { msg_send![&*result, isKindOfClass: class!(NSString)] };
+            if !is_string {
+                return;
+            }
+            let text = unsafe { super::imp::string(result) };
+            if let Some(f) = done.lock().unwrap().take() {
+                f(text);
+            }
+        });
+        unsafe {
+            let wv = super::imp::view(ptr);
+            let _: () = msg_send![
+                wv,
+                evaluateJavaScript: nsstring("navigator.userAgent"),
+                completionHandler: &*block
+            ];
+        }
+    }
+
+    /// 시스템 Safari의 버전(CFBundleShortVersionString, 예: 26.2). Safari는 macOS에 딸려 와 같은 WebKit을 쓴다.
+    pub fn safari_version() -> Option<String> {
+        unsafe {
+            let bundle: *mut AnyObject =
+                msg_send![class!(NSBundle), bundleWithPath: nsstring("/Applications/Safari.app")];
+            if bundle.is_null() {
+                return None;
+            }
+            let v: *mut AnyObject = msg_send![
+                &*bundle,
+                objectForInfoDictionaryKey: nsstring("CFBundleShortVersionString")
+            ];
+            let text = super::imp::string(v);
+            (!text.is_empty()).then_some(text)
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
+pub use ua::{default_user_agent, safari_version};
 
 #[cfg(not(target_os = "macos"))]
 mod imp {

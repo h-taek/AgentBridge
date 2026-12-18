@@ -34,7 +34,7 @@ use crate::error::{AppError, AppResult, NOT_FOUND, UNAVAILABLE};
 use native::PageState;
 use policy::{
     Bounds, MAX_PICK_BYTES, MAX_SCRIPT_BYTES, Navigation, PickRequest, id_of, is_picked_element,
-    is_rect, judge, label_of, parse_web_url,
+    is_rect, judge, label_of, parse_web_url, with_safari_tail,
 };
 
 /// 브라우저 탭 웹뷰(라벨 `browser-*`)가 부를 수 있는 앱 명령. 메인 웹뷰가 아닌 웹뷰는 이 함수가 허락한 명령만 쓴다.
@@ -54,6 +54,8 @@ struct Inner {
     /// 탭 웹뷰마다 마지막으로 받아들인 자리·보임 요청의 번호. 번호가 더 작은 늦은 요청은 버린다(빠른 탭 전환에서 앞 요청이 뒤늦게
     /// 숨긴 웹뷰를 다시 보이는 일을 막는다).
     layout_seq: Mutex<HashMap<String, u64>>,
+    /// 탭 웹뷰에 쓸 User-Agent(엔진 기본 + Safari 꼬리, `learn_user_agent`). 아직 모르거나 붙일 것이 없으면 엔진 기본값을 쓴다.
+    user_agent: Mutex<Option<String>>,
 }
 
 /// 짚기 메시지 하나에 대한 판정.
@@ -281,7 +283,11 @@ async fn browser_open<R: Runtime>(
     let window_app = app.clone();
     let window_label = label.clone();
 
-    let builder = WebviewBuilder::new(&label, WebviewUrl::External(url))
+    let mut builder = WebviewBuilder::new(&label, WebviewUrl::External(url));
+    if let Some(user_agent) = browser.0.user_agent.lock().unwrap().clone() {
+        builder = builder.user_agent(&user_agent);
+    }
+    let builder = builder
         .initialization_script(pick_script)
         .on_navigation(move |target| match judge(target) {
             Navigation::Allow => true,
@@ -541,6 +547,25 @@ pub fn handler<R: Runtime>() -> impl Fn(Invoke<R>) -> bool + Send + Sync + 'stat
 pub fn init<R: Runtime>(app: &AppHandle<R>) -> AppResult<()> {
     app.manage(Browser::default());
     Ok(())
+}
+
+/// 탭 웹뷰의 User-Agent를 정한다(spec/03 14절). 앱의 `setup`(메인 창 뒤)에서 한 번 부른다. 엔진의 기본 문자열은 메인 웹뷰에서
+/// 읽고(메인은 User-Agent를 바꾸지 않는다) Safari 버전은 시스템 Safari 번들에서 읽어, 버전을 코드에 두지 않고 OS 업데이트를 따라간다.
+#[cfg(target_os = "macos")]
+pub fn learn_user_agent<R: Runtime>(app: &AppHandle<R>) {
+    let Some(webview) = app.get_webview("main") else {
+        return;
+    };
+    let browser = app.state::<Browser>().inner().clone();
+    let _ = webview.with_webview(move |platform| {
+        native::default_user_agent(platform.inner(), move |default| {
+            let Some(version) = native::safari_version() else {
+                tracing::warn!("Safari 버전을 읽지 못해 탭 웹뷰는 엔진 기본 User-Agent를 쓴다");
+                return;
+            };
+            *browser.0.user_agent.lock().unwrap() = with_safari_tail(&default, &version);
+        });
+    });
 }
 
 /// 앱이 끝날 때 한 번 부른다.

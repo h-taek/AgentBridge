@@ -239,6 +239,7 @@ pub fn run() {
             {
                 apply_window_vibrancy(app.handle());
                 keys::watch(app.handle());
+                browser::learn_user_agent(app.handle());
             }
             Ok(())
         })
