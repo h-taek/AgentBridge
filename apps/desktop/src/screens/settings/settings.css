@@ -217,7 +217,7 @@
   flex-direction: column;
   align-items: flex-end;
 }
-.num {
+.num-wrap .num {
   width: 72px;
   height: 30px;
   padding: 0 10px;
@@ -228,11 +228,11 @@
   font: inherit;
   text-align: right;
 }
-.num:focus {
+.num-wrap .num:focus {
   outline: 0;
   border-color: rgba(255, 255, 255, 0.4);
 }
-.num.bad {
+.num-wrap .num.bad {
   border-color: var(--wait);
 }
 

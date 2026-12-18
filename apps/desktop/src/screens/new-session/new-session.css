@@ -427,12 +427,13 @@
   color: var(--dim2);
 }
 /* 옆으로 펼치는 하위 목록: 메뉴가 오른쪽 맞춤이라 왼쪽으로 연다. */
+/* 팝오버(.ov) 안에 든 하위 목록이라 흐림이 페이지까지 닿지 않는다(바깥 .ov가 흐림의 기준이 된다). 그래서 뒤 글자가 비치지 않게 바탕을 거의 불투명하게 둔다. */
 .nsp-sub {
   position: absolute;
   right: calc(100% + 6px);
   min-width: 200px;
   padding: 6px;
-  background: rgba(30, 30, 30, 0.6);
+  background: rgba(30, 30, 30, 0.96);
   -webkit-backdrop-filter: blur(12px);
   backdrop-filter: blur(12px);
   border: 1px solid rgba(255, 255, 255, 0.09);
