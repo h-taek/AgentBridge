@@ -1,4 +1,4 @@
-// 기대값 출처: 목업 01 오른쪽 트리(합친 폴더 `crates/core/src/pty`, 안내선 위치 19 + 단 × 14px, 맨 안쪽 열린 폴더의 선만 `in`)와
+// 기대값 출처: 목업 01 오른쪽 트리(합친 폴더 `crates/core/src/pty`, 안내선 위치 19 + 단 × 8px, 맨 안쪽 열린 폴더의 선만 `in`)와
 // VS Code 탐색기(상대 경로 복사는 뿌리가 여럿이면 뿌리 폴더 이름부터).
 import { describe, expect, it } from 'vitest';
 import type { FsEntry } from './api';
@@ -31,10 +31,10 @@ describe('tree rows', () => {
     ]);
     expect(rows[0].path).toBe('/r/crates/core/src');
     expect(rows[2].guides).toEqual([
-      { left: 33, inner: false },
-      { left: 47, inner: true },
+      { left: 27, inner: false },
+      { left: 35, inner: true },
     ]);
-    expect(rows[3].guides).toEqual([{ left: 33, inner: false }]);
+    expect(rows[3].guides).toEqual([{ left: 27, inner: false }]);
   });
 
   // 잡는 결함: 감시 알림 뒤 읽어 둔 폴더를 다시 읽지 않아 트리가 디스크와 어긋나거나, 지운 폴더의 목록·펼침이 남아 같은 이름으로

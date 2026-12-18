@@ -63,8 +63,8 @@ export function compactChain(data: TreeData, entry: FsEntry, keep: string | null
   return chain;
 }
 
-/** 줄 들여쓰기 한 단(목업 01 `.fr`의 `--d × 14px`). */
-export const INDENT = 14;
+/** 줄 들여쓰기 한 단(VS Code 기본 들여쓰기 8px). */
+export const INDENT = 8;
 const GUIDE_BASE = 19;
 
 /**
