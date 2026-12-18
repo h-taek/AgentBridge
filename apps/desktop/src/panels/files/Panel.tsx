@@ -9,7 +9,7 @@ import { t } from '../../i18n';
 import { openMenu, type MenuItem } from '../../overlays';
 import { state } from '../../state/store';
 import { Chevron } from '../../ui/chevron';
-import { Icon } from '../../ui/icons';
+import { fileIconUrl } from './fileIcon';
 import { branchOf, gitMark, trackRoots } from '../git/marks';
 import { treeFor, type FileTree } from './controller';
 import { INDENT, flatten, parentOf, tildeParent, visibleRange, type EntryRow, type RootRow } from './tree';
@@ -341,7 +341,7 @@ function Tree(props: { tree: FileTree }) {
           {(nv) => (
             <div class="fr" style={{ 'padding-left': `${10 + nv().depth * INDENT}px` }}>
               <span class="tw" />
-              <Icon name={nv().isDir ? 'folder' : 'file'} size={15} />
+              <img class="fi" src={fileIconUrl('', nv().isDir)} alt="" />
               <NameInput
                 tree={tree}
                 onCommit={() => void tree.commitNew().then(() => el.focus())}
@@ -435,7 +435,7 @@ function FileRow(props: {
           <Chevron dir={props.row.open ? 'down' : 'right'} kind="toggle" />
         </Show>
       </span>
-      <Icon name={props.row.isDir ? 'folder' : 'file'} size={15} />
+      <img class="fi" src={fileIconUrl(props.row.path.slice(props.row.path.lastIndexOf('/') + 1), props.row.isDir)} alt="" />
       <Show
         when={renaming()}
         fallback={

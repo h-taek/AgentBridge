@@ -65,11 +65,11 @@
   flex-shrink: 0;
   color: var(--dim);
 }
-.ftree .fr > svg.i {
-  width: 15px;
-  height: 15px;
+/* 파일·폴더 종류별 아이콘(fileIcon.ts, Symbols 테마). VS Code 탐색기처럼 16px. */
+.ftree .fr > img.fi {
+  width: 16px;
+  height: 16px;
   flex-shrink: 0;
-  color: var(--dim);
 }
 .ftree .fr .nm {
   overflow: hidden;

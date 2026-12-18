@@ -15,6 +15,7 @@
 //   2. 데스크톱 프런트 번들(vite 빌드)에 실제로 들어간 npm 패키지. vite 빌드의 모듈 그래프에서 읽는다.
 //   3. 데스크톱 앱 소스에 옮겨 담은 코드(PORTED): serve-sim 0.1.47(Apache-2.0)의 iOS 시뮬레이터 화면 받기·전원 단추. 옮긴 소스 파일 머리에도
 //      같은 출처를 적는다. 라이선스 원문은 Rust 크레이트 절의 Apache-2.0 전문(같은 원문)을 가져다 싣는다.
+//      Symbols 0.0.26(MIT)의 파일 트리 아이콘·대응표(apps/desktop/vendor/symbols). 라이선스 원문은 함께 옮긴 LICENSE 파일이다.
 //
 // 라이선스 파일이 없는 패키지는 license 식과 저장소 주소만 적고 표준 오류에 목록을 낸다.
 // 같은 원문(Apache-2.0 전문 등)은 문서마다 처음 나온 자리에만 싣고 나머지는 그 자리를 가리킨다.
@@ -56,12 +57,30 @@ const PORTED = [
     /** 라이선스 식에 맞는 전문을 찾을 표식. */
     licenseMarker: /Apache License\s+Version 2\.0, January 2004/,
   },
+  {
+    name: 'vscode-symbols',
+    version: '0.0.26',
+    license: 'MIT',
+    repository: 'https://github.com/miguelsolorio/vscode-symbols',
+    holder: 'Miguel Solorio',
+    note: [
+      'Unmodified: file and folder icons (src/icons) and the icon theme mapping (src/symbol-icon-theme.json) of the Symbols icon theme.',
+      'Located in apps/desktop/vendor/symbols; used by the file tree of the AgentBridge desktop app.',
+    ],
+    /** 함께 옮긴 라이선스 파일(저장소 루트 기준). */
+    licenseFile: 'apps/desktop/vendor/symbols/LICENSE',
+  },
 ];
 
-/** 옮겨 담은 코드의 고지 항목. Apache-2.0 전문은 같은 문서의 Rust 크레이트 항목에서 가져온다(없으면 패키징을 멈춘다). */
+/**
+ * 옮겨 담은 코드의 고지 항목. `licenseFile`이 있으면 그 파일 원문을, 없으면 같은 문서의 Rust 크레이트 항목에서 `licenseMarker`에 맞는
+ * 전문을 가져온다(없으면 패키징을 멈춘다).
+ */
 function portedEntries(rustList) {
   return PORTED.map((p) => {
-    const text = rustList.flatMap((e) => e.files).find((f) => p.licenseMarker.test(f.text))?.text;
+    const text = p.licenseFile
+      ? readFileSync(join(repo, p.licenseFile), 'utf8').trim()
+      : rustList.flatMap((e) => e.files).find((f) => p.licenseMarker.test(f.text))?.text;
     if (!text) throw new Error(`build-notice: ${p.name}의 ${p.license} 전문을 크레이트 항목에서 찾지 못했다`);
     return {
       name: p.name,
@@ -69,7 +88,7 @@ function portedEntries(rustList) {
       license: p.license,
       repository: p.repository,
       note: [`Copyright (c) ${p.holder}`, ...p.note],
-      files: [{ name: 'LICENSE (Apache License 2.0)', text }],
+      files: [{ name: p.licenseFile ? 'LICENSE' : 'LICENSE (Apache License 2.0)', text }],
     };
   });
 }
