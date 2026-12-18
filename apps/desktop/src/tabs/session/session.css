@@ -10,7 +10,7 @@
   flex: 1;
   min-height: 0;
   display: flex;
-  padding: 14px 18px 10px;
+  padding: 14px 10px 10px;
   font: 13px/1.2 Menlo, Monaco, 'Courier New', monospace;
   color: #cccccc;
 }
