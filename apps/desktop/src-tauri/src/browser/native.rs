@@ -65,6 +65,13 @@ mod imp {
         }
     }
 
+    /// 트랙패드 핀치로 확대할 수 있게 한다(WKWebView `allowsMagnification`).
+    pub fn allow_magnification(ptr: *mut c_void) {
+        unsafe {
+            let _: () = msg_send![view(ptr), setAllowsMagnification: true];
+        }
+    }
+
     pub fn read_state(ptr: *mut c_void) -> PageState {
         unsafe {
             let wv = view(ptr);
@@ -217,6 +224,8 @@ mod imp {
 
     pub fn round_bottom_corners(_ptr: *mut c_void, _radius: f64) {}
 
+    pub fn allow_magnification(_ptr: *mut c_void) {}
+
     pub fn read_state(_ptr: *mut c_void) -> PageState {
         PageState::default()
     }
@@ -228,4 +237,4 @@ mod imp {
     }
 }
 
-pub use imp::{go, read_state, round_bottom_corners, snapshot};
+pub use imp::{allow_magnification, go, read_state, round_bottom_corners, snapshot};

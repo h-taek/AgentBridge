@@ -38,5 +38,12 @@
   "pickTooLarge": "선택한 요소가 너무 커서 보낼 수 없다",
   "err.outside": "프로젝트 폴더 안의 파일만 열 수 있다",
   "cmd.open": "브라우저 열기",
-  "cmd.open.desc": "새 브라우저 탭을 연다"
+  "cmd.open.desc": "새 브라우저 탭을 연다",
+  "cmd.zoomIn": "페이지 확대",
+  "cmd.zoomIn.desc": "보고 있는 웹 페이지를 사이트별로 확대한다",
+  "cmd.zoomOut": "페이지 축소",
+  "cmd.zoomOut.desc": "보고 있는 웹 페이지를 사이트별로 축소한다",
+  "cmd.zoomReset": "페이지 배율 초기화",
+  "cmd.zoomReset.desc": "보고 있는 웹 페이지를 100%로 되돌린다",
+  "zoomReset": "100%로 되돌리기"
 }

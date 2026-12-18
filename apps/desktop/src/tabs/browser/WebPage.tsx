@@ -16,6 +16,7 @@ import { createPicker } from './picker';
 import { PickLayer } from './PickLayer';
 import { loadPickerScript } from './pickerScript';
 import { acceptPick, acceptRect, webCandidates } from './viewerModel';
+import { loadSiteZoom, siteOf, stepSiteZoom, zoomOf } from './siteZoom';
 
 /** 웹뷰의 아래쪽 모서리를 카드에 맞춘다: 무대의 조상 중 처음 모서리가 둥근 것의 반경. */
 function cornerRadius(el: HTMLElement): number {
@@ -63,6 +64,10 @@ export function WebPage(props: {
   let lastBounds: api.Bounds | null = null;
 
   const candidates = createMemo(() => webCandidates(state.sessions[props.workspacePath] ?? []));
+  // 사이트별 배율(spec/02 6.3절). 웹뷰 배율은 이동해도 남으므로 사이트가 바뀌거나 값이 바뀔 때만 다시 건다.
+  const site = () => siteOf(web().url ?? reportedUrl);
+  const zoom = () => zoomOf(site());
+  let appliedZoom = 100;
   const picker = createPicker({
     candidates,
     ready: () => opened() && !dead(),
@@ -115,12 +120,20 @@ export function WebPage(props: {
     }
   }
 
+  createEffect(() => {
+    const z = zoom();
+    if (!opened() || dead() || z === appliedZoom) return;
+    appliedZoom = z;
+    void api.setZoom(id, z / 100).catch(() => undefined);
+  });
+
   // 처음 보일 때 만든다(앱을 다시 띄워 되살린 탭은 보이기 전에는 웹뷰를 만들지 않는다).
   createEffect(() => {
     if (props.visible && !opened() && !failed()) void startOpen();
   });
 
   onMount(() => {
+    void loadSiteZoom();
     // eslint-disable-next-line solid/reactivity -- 백엔드 이벤트 처리기라 신호는 그 순간 값을 읽는다(추적할 일이 아니다).
     const off = api.onEvents(id, (e) => {
       switch (e.type) {
@@ -284,18 +297,25 @@ export function WebPage(props: {
           </>
         }
         right={
-          <span
-            class="br-ib"
-            classList={{ on: picker.agent(), dis: picker.locked() }}
-            role="button"
-            aria-pressed={picker.agent()}
-            title={picker.candidates().length === 0 ? t('browser.noSession') : t('browser.pickElement')}
-            data-pk="mode"
-            data-probe="browser.top.target"
-            onClick={() => picker.toggle()}
-          >
-            <BrowserIcon name="target" />
-          </span>
+          <>
+            <Show when={zoom() !== 100}>
+              <span class="br-zoom" role="button" title={t('browser.zoomReset')} data-probe="browser.top.zoom" onClick={() => void stepSiteZoom(site()!, 0)}>
+                {zoom()}%
+              </span>
+            </Show>
+            <span
+              class="br-ib"
+              classList={{ on: picker.agent(), dis: picker.locked() }}
+              role="button"
+              aria-pressed={picker.agent()}
+              title={picker.candidates().length === 0 ? t('browser.noSession') : t('browser.pickElement')}
+              data-pk="mode"
+              data-probe="browser.top.target"
+              onClick={() => picker.toggle()}
+            >
+              <BrowserIcon name="target" />
+            </span>
+          </>
         }
       />
       <div class="br-stage" ref={stage} data-probe="browser.stage">

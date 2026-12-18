@@ -38,5 +38,12 @@
   "pickTooLarge": "The picked element is too large to send",
   "err.outside": "Only files inside a project folder can be opened",
   "cmd.open": "Open Browser",
-  "cmd.open.desc": "Open a new browser tab"
+  "cmd.open.desc": "Open a new browser tab",
+  "cmd.zoomIn": "Zoom In Page",
+  "cmd.zoomIn.desc": "Zoom in the web page, remembered per site",
+  "cmd.zoomOut": "Zoom Out Page",
+  "cmd.zoomOut.desc": "Zoom out the web page, remembered per site",
+  "cmd.zoomReset": "Reset Page Zoom",
+  "cmd.zoomReset.desc": "Reset the web page to 100%",
+  "zoomReset": "Reset to 100%"
 }

@@ -264,6 +264,14 @@ struct WorkspaceShape {
     extra_roots: Option<Vec<String>>,
 }
 
+/// `site-zoom`: 브라우저 탭의 사이트(호스트)별 배율(퍼센트, spec/02 6.3절).
+#[derive(Deserialize)]
+#[allow(dead_code)]
+struct SiteZoomShape {
+    #[serde(default, deserialize_with = "not_null")]
+    sites: Option<HashMap<String, f64>>,
+}
+
 fn has_shape<T: DeserializeOwned>(value: &Value) -> bool {
     serde_json::from_value::<T>(value.clone()).is_ok()
 }
@@ -274,6 +282,7 @@ fn is_valid(name: &str, value: &Value) -> bool {
         && match name {
             "app-settings" => has_shape::<AppSettingsShape>(value),
             "workspaces" => has_shape::<WorkspacesShape>(value),
+            "site-zoom" => has_shape::<SiteZoomShape>(value),
             _ => true,
         }
 }

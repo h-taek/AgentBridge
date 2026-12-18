@@ -355,6 +355,10 @@ async fn browser_open<R: Runtime>(
             .with_webview(move |platform| native::round_bottom_corners(platform.inner(), radius))
             .map_err(tauri_error)?;
     }
+    // 트랙패드 핀치 확대(spec/02 6.3절). 기억하지 않는다.
+    webview
+        .with_webview(move |platform| native::allow_magnification(platform.inner()))
+        .map_err(tauri_error)?;
     if !visible {
         webview.hide().map_err(tauri_error)?;
     }
@@ -420,6 +424,15 @@ fn browser_navigate<R: Runtime>(app: AppHandle<R>, id: String, url: String) -> A
 #[tauri::command]
 fn browser_reload<R: Runtime>(app: AppHandle<R>, id: String) -> AppResult<()> {
     webview_of(&app, &id)?.reload().map_err(tauri_error)
+}
+
+/// 페이지 배율(spec/02 6.3절의 사이트별 배율). `scale`은 1이 100%이고 뷰어 배율 범위(0.25~2)만 받는다.
+#[tauri::command]
+fn browser_set_zoom<R: Runtime>(app: AppHandle<R>, id: String, scale: f64) -> AppResult<()> {
+    if !(0.25..=2.0).contains(&scale) {
+        return Err(AppError::invalid("배율이 범위 밖이다"));
+    }
+    webview_of(&app, &id)?.set_zoom(scale).map_err(tauri_error)
 }
 
 /// `dir` < 0이면 뒤로, 그 밖은 앞으로.
@@ -533,6 +546,7 @@ pub fn handler<R: Runtime>() -> impl Fn(Invoke<R>) -> bool + Send + Sync + 'stat
         browser_set_visible,
         browser_navigate,
         browser_reload,
+        browser_set_zoom,
         browser_history,
         browser_set_pick,
         browser_state,

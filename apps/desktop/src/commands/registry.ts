@@ -16,6 +16,9 @@ export interface Command {
   keybinding?: string;
   /** 브라우저 탭의 웹 페이지에 초점이 있어도 앱이 받는 단축키인가(spec/02 6.8절 — 탭·창을 다루는 키만). webPageKeys.ts가 백엔드에 넘긴다. */
   overWebPage?: boolean;
+  /** 브라우저 탭의 웹 페이지에 초점이 있을 때만 이 명령을 부르는 단축키(앱 화면에서는 같은 키가 다른 명령이다 — ⌘=가 앱 배율 대신 페이지 배율).
+   *  webPageKeys.ts가 백엔드에 넘긴다. */
+  webPageKeybinding?: string;
   /** 거짓이면 단축키·검색 실행을 하지 않는다. */
   when?: () => boolean;
   run: () => void | Promise<void>;

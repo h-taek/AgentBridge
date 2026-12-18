@@ -44,6 +44,23 @@
   background: var(--sel);
   color: var(--ink);
 }
+/* 사이트별 배율이 100%가 아닐 때 주소 칸 오른쪽에 보이는 배율. 누르면 100%로(spec/02 6.3절). */
+.bbar .br-zoom {
+  height: 28px;
+  padding: 0 6px;
+  display: grid;
+  place-items: center;
+  border-radius: 6px;
+  color: var(--dim);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+.bbar .br-zoom:hover {
+  background: var(--hover);
+  color: var(--ink);
+}
 .bbar .url {
   flex: 1;
   min-width: 0;

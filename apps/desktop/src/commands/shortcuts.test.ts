@@ -2,6 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import './all';
 import { allCommands, matches } from './registry';
+import { webPageBindings } from './webPageKeys';
 
 type Mods = { cmd?: boolean; shift?: boolean; alt?: boolean; ctrl?: boolean };
 /** 표의 한 줄: 단축키 글, 입력 한 번(code·key·수식키), 묶여야 할 명령 id. spec 표를 그대로 옮긴다. */
@@ -43,13 +44,25 @@ describe('단축키 등록부', () => {
     expect(bound).toEqual(SPEC.map((r) => r.binding).sort());
   });
 
-  // 잡는 결함: 브라우저 탭 안에서 앱이 가져가는 키가 spec의 탭·창 키 여섯과 달라, 페이지의 ⌘K·⌘B 같은 키를 앱이 빼앗거나 ⌃Tab·⌘W가 페이지에서 안 먹는다.
-  it('takes only the tab and window keys over a web page', () => {
-    const over = allCommands()
-      .filter((c) => c.overWebPage)
-      .map((c) => c.keybinding)
+  // 잡는 결함: 브라우저 탭 안에서 앱이 가져가는 키가 spec과 달라, 페이지의 ⌘K·⌘B 같은 키를 앱이 빼앗거나 ⌃Tab·⌘W가 페이지에서 안 먹거나,
+  // ⌘= · ⌘− · ⌘0이 페이지 배율이 아니라 앱 배율을 바꾼다(spec/02 6.3·6.8절).
+  it('takes only the tab and window keys and the page zoom keys over a web page', () => {
+    const over = webPageBindings()
+      .map((b) => `${b.binding} ${b.id}`)
       .sort();
-    expect(over).toEqual(['Cmd+,', 'Cmd+N', 'Cmd+W', 'Ctrl+Tab', 'Shift+Cmd+W', 'Shift+Ctrl+Tab'].sort());
+    expect(over).toEqual(
+      [
+        'Cmd+, shell.settings',
+        'Cmd+N shell.newSession',
+        'Cmd+W shell.closeTab',
+        'Ctrl+Tab shell.nextWorkspace',
+        'Shift+Cmd+W shell.closeWorkspace',
+        'Shift+Ctrl+Tab shell.prevWorkspace',
+        'Cmd+= browser.zoomIn',
+        'Cmd+- browser.zoomOut',
+        'Cmd+0 browser.zoomReset',
+      ].sort(),
+    );
   });
 
   // 잡는 결함: 명령이 다른 명령과 같은 키에 묶여 한 키 입력에 두 명령이 돌거나, 키 위치를 잘못 잡아 엉뚱한 명령이 돈다.

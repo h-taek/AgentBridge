@@ -63,6 +63,8 @@ export const open = (o: { id: string; url: string; bounds: Bounds; visible: bool
 export const setBounds = (id: string, bounds: Bounds, seq: number) => call<void>('browser_set_bounds', { id, bounds: toWindow(bounds), seq });
 export const setVisible = (id: string, visible: boolean, seq: number) => call<void>('browser_set_visible', { id, visible, seq });
 export const navigate = (id: string, url: string) => call<void>('browser_navigate', { id, url });
+/** 페이지 배율. `scale`은 1이 100%(0.25~2). */
+export const setZoom = (id: string, scale: number) => call<void>('browser_set_zoom', { id, scale });
 export const reload = (id: string) => call<void>('browser_reload', { id });
 export const history = (id: string, dir: -1 | 1) => call<void>('browser_history', { id, dir });
 export const setPick = (id: string, on: boolean) => call<void>('browser_set_pick', { id, on });
