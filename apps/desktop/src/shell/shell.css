@@ -655,6 +655,23 @@
 .tabs::-webkit-scrollbar {
   display: none;
 }
+/* 탭 줄 끝 '+'. 마지막 탭 바로 뒤에 붙고, 탭이 넘치면 오른쪽 끝에 붙어 늘 보인다. */
+.tab-add {
+  position: sticky;
+  right: 0;
+  z-index: 1;
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  width: 30px;
+  color: var(--dim);
+  background: rgba(22, 22, 22, 0.96);
+  cursor: pointer;
+}
+.tab-add:hover {
+  color: var(--ink);
+  background: rgba(40, 40, 40, 0.96);
+}
 .tabs::after {
   content: '';
   flex: 1;

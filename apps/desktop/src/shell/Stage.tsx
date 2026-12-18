@@ -11,11 +11,15 @@ import { Dynamic } from 'solid-js/web';
 import { t } from '../i18n';
 import { openMenu } from '../overlays';
 import { findTab, findWorkspace, sessionIdOf, visibleWorkspaces, pendingSplitShown } from '../state/actions';
+import type { Harness } from '@agentbridge/ui/protocol';
 import type { Layout, Tab } from '../state/model';
-import { dropTab, focusGroup, focusTab, moveTab, resizeLayout, setSideBySide, setSplitRatio, splitGroup, state, closeSplit, focusWorkspace } from '../state/store';
+import { dropTab, focusGroup, focusTab, moveTab, startSession, resizeLayout, setSideBySide, setSplitRatio, splitGroup, state, closeSplit, focusWorkspace } from '../state/store';
 import { getTabKind } from '../tabs/registry';
 import { StatusDot } from '../ui/dot';
 import { Icon } from '../ui/icons';
+import { runCommand } from '../commands/registry';
+import { catalog, isMissing, refreshInstall } from '../screens/new-session/catalog';
+import { HARNESSES, HARNESS_NAME } from '../screens/new-session/model';
 import { pickWorkspaceFolder, requestCloseTabs } from './actions';
 import { dragWithPointer } from './drag';
 
@@ -485,6 +489,16 @@ function GroupView(props: { path: string; gid: string }) {
             );
           }}
         </For>
+        <span
+          class="tab-add"
+          role="button"
+          title={t('shell.addTab.title')}
+          data-probe="card.tabs.add"
+          onPointerDown={(e) => e.stopPropagation()}
+          onClick={(e) => void addTab(props.path, props.gid, e.currentTarget)}
+        >
+          <Icon name="plus" size={14} />
+        </span>
       </div>
       <div ref={views} class="views" />
     </div>
@@ -504,6 +518,38 @@ function TabIcon(props: { tab: Tab | undefined }) {
       <StatusDot harness={session()!.model!} activity={session()!.activity} closed={session()!.closedAt !== null} size={14} />
     </Show>
   );
+}
+
+/** 그룹 탭 줄 끝 '+': 이 그룹에 새 탭(세션 · 터미널 · 브라우저 · 모바일 · 모니터)을 연다. */
+async function addTab(path: string, gid: string, button: HTMLElement): Promise<void> {
+  if (Object.keys(catalog().install).length === 0) await refreshInstall();
+  const picked = await openMenu(
+    button.getBoundingClientRect(),
+    [
+      {
+        id: 'session',
+        label: t('shell.addTab.session'),
+        children: HARNESSES.map((h) => ({
+          id: `session:${h}`,
+          label: isMissing(h) ? `${HARNESS_NAME[h]} · ${t('newSession.harness.missing')}` : HARNESS_NAME[h],
+          dot: { harness: h, activity: 'idle' as const },
+          disabled: isMissing(h),
+        })),
+      },
+      { id: 'terminal', label: t('shell.addTab.terminal') },
+      { separator: true },
+      { id: 'browser.open', label: t('shell.addTab.browser') },
+      { id: 'mobile.open', label: t('shell.addTab.mobile') },
+      { id: 'monitor.open', label: t('shell.addTab.monitor') },
+    ],
+    { probe: 'overlay.tab-add', returnFocus: button },
+  );
+  if (!picked) return;
+  // 새 탭은 초점 그룹에 열리므로 누른 그룹으로 초점을 먼저 옮긴다.
+  focusGroup(path, gid);
+  if (picked.startsWith('session:')) startSession(path, { harness: picked.slice(8) as Harness, prompt: '' });
+  else if (picked === 'terminal') startSession(path, { shell: true });
+  else await runCommand(picked);
 }
 
 /** 탭 우클릭 메뉴. anchor는 클릭 자리(또는 키보드면 탭 사각형). */
