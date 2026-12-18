@@ -44,7 +44,7 @@ const darkModern = HighlightStyle.define([
 const theme = EditorView.theme(
   {
     // 글자 크기·줄 높이는 앱 설정(--editor-*)이다. 바뀌면 편집기 탭이 다시 잰다(Body.tsx).
-    '&': { height: '100%', backgroundColor: 'transparent', color: '#cccccc', fontSize: 'var(--editor-font-size)' },
+    '&': { height: '100%', backgroundColor: 'transparent', color: 'var(--fg)', fontSize: 'var(--editor-font-size)' },
     '&.cm-focused': { outline: 'none' },
     '.cm-scroller': { fontFamily: MONO, lineHeight: 'var(--editor-line-height)' },
     '.cm-content': {
@@ -66,16 +66,16 @@ const theme = EditorView.theme(
     '.cm-gutters': { backgroundColor: 'rgba(22,22,22,.95)', border: 'none', borderRight: '1px solid rgba(255,255,255,.1)', color: '#6e7681' },
     '.cm-lineNumbers': { paddingRight: '18px' },
     '.cm-lineNumbers .cm-gutterElement': { minWidth: '34px', padding: '0', textAlign: 'right' },
-    '.cm-activeLineGutter': { backgroundColor: 'rgba(31,31,31,.96)', color: '#cccccc' },
+    '.cm-activeLineGutter': { backgroundColor: 'rgba(31,31,31,.96)', color: 'var(--fg)' },
     '.cm-searchMatch': { backgroundColor: 'rgba(234,92,0,.33)' },
     '.cm-searchMatch.cm-searchMatch-selected': { backgroundColor: 'rgba(81,92,106,.8)' },
-    '.cm-panels': { backgroundColor: '#202020', color: '#cccccc' },
+    '.cm-panels': { backgroundColor: '#202020', color: 'var(--fg)' },
     '.cm-panels.cm-panels-top': { borderBottom: '1px solid #2b2b2b' },
     '.cm-panel.cm-search': { padding: '6px 8px 6px 14px', fontSize: '12.5px' },
     '.cm-panel.cm-search input, .cm-panel.cm-search button': { fontSize: '12.5px' },
-    '.cm-textfield': { backgroundColor: '#313131', border: '1px solid #3c3c3c', borderRadius: '4px', color: '#cccccc' },
+    '.cm-textfield': { backgroundColor: '#313131', border: '1px solid #3c3c3c', borderRadius: '4px', color: 'var(--fg)' },
     '.cm-textfield:focus': { outline: '1px solid rgba(255,255,255,.55)', outlineOffset: '-1px' },
-    '.cm-button': { backgroundImage: 'none', backgroundColor: 'transparent', border: '1px solid #3c3c3c', borderRadius: '4px', color: '#cccccc' },
+    '.cm-button': { backgroundImage: 'none', backgroundColor: 'transparent', border: '1px solid #3c3c3c', borderRadius: '4px', color: 'var(--fg)' },
     '.cm-button:hover': { backgroundColor: 'rgba(255,255,255,.06)' },
     '.cm-panel.cm-search label': { color: '#9d9d9d' },
   },

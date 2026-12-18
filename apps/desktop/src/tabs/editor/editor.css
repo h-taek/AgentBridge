@@ -83,7 +83,7 @@
   font-family: -apple-system, BlinkMacSystemFont, 'Apple SD Gothic Neo', sans-serif;
   font-size: var(--preview-font-size);
   line-height: var(--preview-line-height);
-  color: #cccccc;
+  color: var(--fg);
   word-wrap: break-word;
   user-select: text;
   -webkit-user-select: text;

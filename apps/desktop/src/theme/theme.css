@@ -6,7 +6,8 @@
   --edit: #1f1f1f;
   --line: #2b2b2b;
   --line2: #3c3c3c;
-  --fg: #cccccc;
+  /* 기본 글자색. 터미널(xterm 테마, session/term.ts)은 CSS 변수를 못 읽어 같은 값을 따로 적는다. */
+  --fg: #dadada;
   --ink: #e6e6e6;
   --dim: #9d9d9d;
   --dim2: #6e7681;

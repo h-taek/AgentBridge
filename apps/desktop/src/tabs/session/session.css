@@ -12,7 +12,7 @@
   display: flex;
   padding: 14px 10px 10px;
   font: 12px/1.1 Menlo, Monaco, 'Courier New', monospace;
-  color: #cccccc;
+  color: var(--fg);
 }
 .sterm-xterm {
   flex: 1;

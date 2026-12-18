@@ -1,7 +1,7 @@
 /* 홈 보드 틀. 그리기 CSS는 packages/ui의 board.css이고, 그것이 쓰는 VS Code 색 변수만 Dark Modern 값으로 채운다.
    값은 목업 02_home.html의 보드 iframe에서 옮겼다. 틀은 무대 바탕(--stagebg)만 깔고 보드는 바탕을 칠하지 않는다. */
 .home-board-frame {
-  --vscode-foreground: #cccccc;
+  --vscode-foreground: var(--fg);
   --vscode-descriptionForeground: #9d9d9d;
   --vscode-sideBar-background: #1b1b1b;
   --vscode-editorWidget-background: #181818;
@@ -11,7 +11,7 @@
   --vscode-list-inactiveSelectionBackground: #37373d;
   --vscode-focusBorder: #8b8b8b;
   --vscode-input-background: #313131;
-  --vscode-input-foreground: #cccccc;
+  --vscode-input-foreground: var(--fg);
   --vscode-badge-background: #616161;
   --vscode-badge-foreground: #f8f8f8;
   --vscode-font-family: -apple-system, BlinkMacSystemFont, 'Apple SD Gothic Neo', sans-serif;

@@ -22,8 +22,9 @@ const USER_WINDOW_MS = 100;
 //   - 바탕색 질문(OSC 11)에 xterm이 이 색으로 답한다. 검정으로 답하면 그 답으로 색을 정하는 TUI의 화면이 어긋난다.
 const THEME = {
   background: 'rgba(23,23,23,0)',
-  foreground: '#cccccc',
-  cursor: '#cccccc',
+  // 기본 글자색은 앱의 --fg(theme.css)와 같은 값이다.
+  foreground: '#dadada',
+  cursor: '#dadada',
   cursorAccent: '#1e1e1e',
   selectionBackground: '#264f78',
   black: '#000000',
