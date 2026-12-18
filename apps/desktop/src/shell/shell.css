@@ -824,7 +824,6 @@
   align-items: center;
   gap: 2px;
   padding: 0 6px 0 8px;
-  border-bottom: 1px solid var(--line);
   font-size: 12px;
   color: var(--dim);
 }
@@ -859,6 +858,9 @@
   font-variant-numeric: tabular-nums;
 }
 .rbody {
+  /* 머리 아래 선을 몸의 윗변으로 그린다. 탭 영역(무대)의 윗변과 같은 좌표(36px)에서 시작해, 배율이 정수가 아니어도
+     두 경계가 같은 기기 픽셀로 맞는다(머리의 아래 테두리로 그리면 한 픽셀 어긋난다). */
+  border-top: 1px solid var(--line);
   flex: 1;
   min-height: 0;
   overflow: auto;
