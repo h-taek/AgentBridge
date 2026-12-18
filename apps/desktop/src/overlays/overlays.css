@@ -30,14 +30,11 @@
   font: inherit;
 }
 
-/* 메뉴 */
+/* 메뉴. 폭은 항목 글에 맞춘다(짧은 메뉴가 쓸데없이 넓지 않고, 긴 글도 자르지 않는다). */
 .mn {
-  min-width: 200px;
+  min-width: 140px;
   padding: 4px;
   user-select: none;
-}
-.mn.rc {
-  width: 240px;
 }
 .mn .it {
   display: flex;
