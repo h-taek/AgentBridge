@@ -1,40 +1,41 @@
 // 선 아이콘(목업 01의 symbol을 그대로 옮겼다). 1.5px 선, 24 격자. 꺾쇠는 Chevron(chevron.tsx)을 쓴다.
 import { Show, type JSX } from 'solid-js';
 
-const PATHS: Record<string, JSX.Element> = {
-  alert: (
+// 값은 함수다: Solid의 JSX는 DOM 노드라 한 번 만든 노드를 여러 자리에 꽂으면 마지막 자리로 옮겨 가고 앞 자리에서는 사라진다.
+const PATHS: Record<string, () => JSX.Element> = {
+  alert: () => (
     <>
       <circle cx="12" cy="12" r="8.5" />
       <path d="M12 7.5v5.5M12 16.3v.2" />
     </>
   ),
-  sidebar: (
+  sidebar: () => (
     <>
       <rect x="3" y="4" width="18" height="16" rx="2.5" />
       <path d="M9 4v16" />
     </>
   ),
-  plus: <path d="M12 5v14M5 12h14" />,
-  spark: (
+  plus: () => <path d="M12 5v14M5 12h14" />,
+  spark: () => (
     <>
       <path d="M12 3l1.8 4.9L18.7 9.7l-4.9 1.8L12 16.4l-1.8-4.9L5.3 9.7l4.9-1.8z" />
       <path d="M19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8z" />
     </>
   ),
-  more: (
+  more: () => (
     <>
       <circle cx="6" cy="12" r=".8" />
       <circle cx="12" cy="12" r=".8" />
       <circle cx="18" cy="12" r=".8" />
     </>
   ),
-  search: (
+  search: () => (
     <>
       <circle cx="11" cy="11" r="6.5" />
       <path d="M20 20l-4.2-4.2" />
     </>
   ),
-  git: (
+  git: () => (
     <>
       <circle cx="6" cy="5" r="2" />
       <circle cx="6" cy="19" r="2" />
@@ -42,7 +43,7 @@ const PATHS: Record<string, JSX.Element> = {
       <path d="M6 7v10M18 11c0 4-6 3.5-11 6.5" />
     </>
   ),
-  pr: (
+  pr: () => (
     <>
       <circle cx="6" cy="6" r="2.2" />
       <circle cx="6" cy="18" r="2.2" />
@@ -51,27 +52,27 @@ const PATHS: Record<string, JSX.Element> = {
       <path d="M13 4.5 10.5 7 13 9.5" />
     </>
   ),
-  memory: (
+  memory: () => (
     <>
       <rect x="3" y="4" width="18" height="4.5" rx="1" />
       <path d="M5 8.5V18a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8.5" />
       <path d="M10 12.5h4" />
     </>
   ),
-  book: (
+  book: () => (
     <>
       <path d="M5 4.5A1.5 1.5 0 0 1 6.5 3H19v15H6.5A1.5 1.5 0 0 0 5 19.5z" />
       <path d="M5 19.5A1.5 1.5 0 0 0 6.5 21H19" />
       <path d="M9 7h6" />
     </>
   ),
-  gear: (
+  gear: () => (
     <>
       <path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z" />
       <circle cx="12" cy="12" r="3" />
     </>
   ),
-  home: (
+  home: () => (
     <>
       <rect x="3.5" y="3.5" width="7" height="7" rx="1" />
       <rect x="13.5" y="3.5" width="7" height="7" rx="1" />
@@ -79,95 +80,95 @@ const PATHS: Record<string, JSX.Element> = {
       <rect x="13.5" y="13.5" width="7" height="7" rx="1" />
     </>
   ),
-  x: <path d="M7 7l10 10M17 7L7 17" />,
-  phone: (
+  x: () => <path d="M7 7l10 10M17 7L7 17" />,
+  phone: () => (
     <>
       <rect x="7" y="3" width="10" height="18" rx="2" />
       <path d="M11 18h2" />
     </>
   ),
-  power: (
+  power: () => (
     <>
       <path d="M12 3v8" />
       <path d="M6.4 7.5a7 7 0 1 0 11.2 0" />
     </>
   ),
-  pin: (
+  pin: () => (
     <>
       <path d="M9 4h6l-1 6 3 3H7l3-3z" />
       <path d="M12 16v5" />
     </>
   ),
-  trash: <path d="M4 7h16M9 7V4.5h6V7M6.5 7l1 13h9l1-13" />,
-  split: (
+  trash: () => <path d="M4 7h16M9 7V4.5h6V7M6.5 7l1 13h9l1-13" />,
+  split: () => (
     <>
       <rect x="3" y="4" width="18" height="16" rx="2" />
       <path d="M12 4v16" />
     </>
   ),
-  'panel-r': (
+  'panel-r': () => (
     <>
       <rect x="3" y="4" width="18" height="16" rx="2.5" />
       <path d="M15 4v16" />
     </>
   ),
-  term: <path d="M5 7l5 5-5 5M12 17h7" />,
-  globe: (
+  term: () => <path d="M5 7l5 5-5 5M12 17h7" />,
+  globe: () => (
     <>
       <circle cx="12" cy="12" r="9" />
       <path d="M3 12h18M12 3c3 3.5 3 14.5 0 18M12 3c-3 3.5-3 14.5 0 18" />
     </>
   ),
-  chart: <path d="M4 20h16M7 16v-4M12 16V7M17 16v-6" />,
-  files: (
+  chart: () => <path d="M4 20h16M7 16v-4M12 16V7M17 16v-6" />,
+  files: () => (
     <>
       <path d="M15 2H9a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2V6z" />
       <path d="M15 2v4h4" />
       <path d="M4 7v12a2 2 0 0 0 2 2h9" />
     </>
   ),
-  file: (
+  file: () => (
     <>
       <path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z" />
       <path d="M14 3v5h5" />
     </>
   ),
-  chat: <path d="M4 5.5A1.5 1.5 0 0 1 5.5 4h13A1.5 1.5 0 0 1 20 5.5v9a1.5 1.5 0 0 1-1.5 1.5H10l-4 3.5V16H5.5A1.5 1.5 0 0 1 4 14.5z" />,
-  folder: <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />,
-  'file-plus': (
+  chat: () => <path d="M4 5.5A1.5 1.5 0 0 1 5.5 4h13A1.5 1.5 0 0 1 20 5.5v9a1.5 1.5 0 0 1-1.5 1.5H10l-4 3.5V16H5.5A1.5 1.5 0 0 1 4 14.5z" />,
+  folder: () => <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />,
+  'file-plus': () => (
     <>
       <path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z" />
       <path d="M14 3v5h5" />
       <path d="M12 11.5v6M9 14.5h6" />
     </>
   ),
-  'folder-plus': (
+  'folder-plus': () => (
     <>
       <path d="M3 6.5A1.5 1.5 0 0 1 4.5 5H9l2 2h8.5A1.5 1.5 0 0 1 21 8.5v9a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 17.5z" />
       <path d="M12 10.5v5M9.5 13h5" />
     </>
   ),
-  'ws-edit': (
+  'ws-edit': () => (
     <>
       <rect x="3" y="4" width="18" height="16" rx="2" />
       <path d="M9 4v16" />
       <path d="M13 10h4M13 14h4" />
     </>
   ),
-  reload: (
+  reload: () => (
     <>
       <path d="M20 12a8 8 0 1 1-2.3-5.6" />
       <path d="M20 4v4h-4" />
     </>
   ),
-  check: <path d="M5 12.5l4.5 4.5L19 7.5" />,
-  info: (
+  check: () => <path d="M5 12.5l4.5 4.5L19 7.5" />,
+  info: () => (
     <>
       <circle cx="12" cy="12" r="8.5" />
       <path d="M12 11v5M12 8h.01" />
     </>
   ),
-  warn: (
+  warn: () => (
     <>
       <path d="M12 4l9 16H3z" />
       <path d="M12 10v4M12 17h.01" />
@@ -185,7 +186,7 @@ export function Icon(props: { name: string; size?: number; class?: string }) {
       when={props.name === 'github'}
       fallback={
         <svg class={`i ${props.class ?? ''}`} width={size()} height={size()} viewBox="0 0 24 24" aria-hidden="true">
-          {PATHS[props.name]}
+          {PATHS[props.name]?.()}
         </svg>
       }
     >
