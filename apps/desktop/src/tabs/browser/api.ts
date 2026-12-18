@@ -2,6 +2,7 @@
 import { Channel } from '@tauri-apps/api/core';
 import { withGeneration } from '../../documentGeneration';
 import { call } from '../../invoke';
+import { zoom } from '../../ui/zoomLevel';
 
 export interface Bounds {
   x: number;
@@ -50,10 +51,16 @@ export function onEvents(id: string, fn: (e: BrowserEvent) => void): () => void 
   return () => listeners.delete(filtered);
 }
 
+/** 탭 자리(메인 웹뷰의 CSS 픽셀)를 창 좌표로 바꾼다. 메인 웹뷰가 화면 배율만큼 커져 있으면 그만큼 곱한다. */
+const toWindow = (b: Bounds): Bounds => {
+  const z = zoom();
+  return z === 1 ? b : { x: b.x * z, y: b.y * z, width: b.width * z, height: b.height * z };
+};
+
 export const open = (o: { id: string; url: string; bounds: Bounds; visible: boolean; radius: number; pickScript: string }) =>
-  withGeneration((generation) => call<void>('browser_open', { generation, ...o }));
+  withGeneration((generation) => call<void>('browser_open', { generation, ...o, bounds: toWindow(o.bounds), radius: o.radius * zoom() }));
 /** 자리·보임 요청은 번호를 싣는다. 번호가 이미 받은 것보다 작은 늦은 요청은 백엔드가 버린다(빠른 탭 전환에서 숨긴 웹뷰가 다시 보이지 않게). */
-export const setBounds = (id: string, bounds: Bounds, seq: number) => call<void>('browser_set_bounds', { id, bounds, seq });
+export const setBounds = (id: string, bounds: Bounds, seq: number) => call<void>('browser_set_bounds', { id, bounds: toWindow(bounds), seq });
 export const setVisible = (id: string, visible: boolean, seq: number) => call<void>('browser_set_visible', { id, visible, seq });
 export const navigate = (id: string, url: string) => call<void>('browser_navigate', { id, url });
 export const reload = (id: string) => call<void>('browser_reload', { id });

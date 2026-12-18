@@ -15,6 +15,7 @@ import {
 } from '../state/store';
 import { pickWorkspaceFolder, requestCloseTabs, requestCloseWorkspaces } from './actions';
 import { refreshUsage } from './UsageStrip';
+import { stepZoom } from './zoom';
 
 const focused = () => findWorkspace(state, state.focusPath);
 const focusedGroup = () => {
@@ -127,4 +128,29 @@ registerCommand({
   run: async () => {
     await Promise.all([refreshAllSessions(), refreshUsage()]);
   },
+});
+
+// 화면 배율(웹 브라우저와 같은 키). 설정 화면에서도 쓴다.
+registerCommand({
+  id: 'shell.zoomIn',
+  titleKey: 'shell.cmd.zoomIn',
+  descKey: 'shell.cmd.zoomIn.desc',
+  keybinding: 'Cmd+=',
+  run: () => void stepZoom(1).catch(() => undefined),
+});
+
+registerCommand({
+  id: 'shell.zoomOut',
+  titleKey: 'shell.cmd.zoomOut',
+  descKey: 'shell.cmd.zoomOut.desc',
+  keybinding: 'Cmd+-',
+  run: () => void stepZoom(-1).catch(() => undefined),
+});
+
+registerCommand({
+  id: 'shell.zoomReset',
+  titleKey: 'shell.cmd.zoomReset',
+  descKey: 'shell.cmd.zoomReset.desc',
+  keybinding: 'Cmd+0',
+  run: () => void stepZoom(0).catch(() => undefined),
 });

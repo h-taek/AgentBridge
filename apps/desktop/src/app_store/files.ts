@@ -7,6 +7,8 @@ export interface AppSettings {
   terminal: { shell: string | null; fontSize: number };
   appearance: { snow: boolean; transparency: boolean };
   mutedNotices: string[];
+  /** 화면 배율(⌘= · ⌘− · ⌘0). 마지막 값을 다음에 열 때도 쓴다. */
+  zoom: number;
 }
 
 export interface WorkspacesFile {
@@ -20,6 +22,7 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   terminal: { shell: null, fontSize: 13 },
   appearance: { snow: true, transparency: true },
   mutedNotices: [],
+  zoom: 1,
 };
 
 export const DEFAULT_WORKSPACES: WorkspacesFile = { workspaces: {} };

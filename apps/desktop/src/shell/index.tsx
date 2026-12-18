@@ -20,6 +20,7 @@ import { startQuitGuard } from './quit';
 import { RightPanel } from './RightPanel';
 import { Stage } from './Stage';
 import { TabBar } from './TabBar';
+import { startZoom } from './zoom';
 import './shell.css';
 
 const SCREENS: Exclude<Center, 'tabs'>[] = ['home', 'new-session', 'context', 'memory', 'settings'];
@@ -33,6 +34,7 @@ export function Shell() {
       .then((s) => setLanguage(s.language))
       .catch(() => undefined);
     void restoreWindow();
+    void startZoom().catch(() => undefined);
     onCleanup(() => offs.forEach((off) => off()));
   });
   const full = () => state.center === 'settings';
