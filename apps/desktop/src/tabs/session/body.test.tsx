@@ -69,6 +69,7 @@ vi.mock('./term', () => ({
     measure: () => ({ cols: 100, rows: 30 }),
     setFontSize: (n: number) => app.fonts.push(n),
     setWebgl: (on: boolean) => app.webgl.push(on),
+    setGpu: () => undefined,
     focus: () => undefined,
     dispose: () => undefined,
     snapshot: (_b: unknown, _c: number, _r: number, done?: () => void) => done?.(),

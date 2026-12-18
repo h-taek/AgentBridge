@@ -133,6 +133,7 @@ export function SessionBody(props: {
       pad.style.fontSize = `${settings.terminal.fontSize}px`;
       gpu = settings.terminal.gpu !== false;
       view = createTerm(el, {
+        gpu,
         fontSize: settings.terminal.fontSize,
         onInput: (d) => ctl?.input(d),
         onReply: (d) => ctl?.reply(d),
@@ -146,6 +147,7 @@ export function SessionBody(props: {
           pad.style.fontSize = `${s.terminal.fontSize}px`;
           view?.setFontSize(s.terminal.fontSize);
           gpu = s.terminal.gpu !== false;
+          view?.setGpu(gpu);
           relayout();
         }),
       );
