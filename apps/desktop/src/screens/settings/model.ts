@@ -76,7 +76,7 @@ export const PAGE_GROUPS: readonly { id: GroupId; pages: readonly PageId[] }[] =
 /** 페이지마다 검색에 걸리는 문구 키(페이지 이름과 줄 이름). 키는 i18n 전체 키다. */
 const K = (rest: string) => `settings.${rest}`;
 export const PAGE_KEYS: Record<PageId, readonly string[]> = {
-  general: [K('nav.general'), K('row.language'), K('row.restoreWindow'), K('row.confirmClose'), K('row.shell'), K('row.fontSize'), K('row.lineHeight'), K('row.gpu'), K('section.editor'), K('section.preview')],
+  general: [K('nav.general'), K('row.language'), K('row.restoreWindow'), K('row.confirmClose'), K('row.font'), K('row.shell'), K('row.fontSize'), K('row.lineHeight'), K('row.gpu'), K('section.editor'), K('section.preview')],
   shortcuts: [K('nav.shortcuts')],
   agents: [K('nav.agents'), K('row.binary'), K('row.login'), K('row.hooks'), K('row.skills'), K('row.launchArgs')],
   models: [K('nav.models'), K('row.tier')],

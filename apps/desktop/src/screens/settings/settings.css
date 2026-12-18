@@ -211,6 +211,9 @@
   flex-direction: column;
   align-items: flex-end;
 }
+.num-wrap .num.text {
+  width: 180px;
+}
 .num-wrap .num {
   width: 72px;
   height: 30px;

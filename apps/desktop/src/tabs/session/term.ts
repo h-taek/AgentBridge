@@ -11,7 +11,6 @@ import '@xterm/xterm/css/xterm.css';
 import { attachInputRules, createTermQueue, layoutToPty, SHIFT_ENTER, type Size } from '@agentbridge/ui/terminal';
 import type { Screen } from './controller';
 
-export const FONT_FAMILY = 'Menlo, Monaco, "Courier New", monospace';
 /** 사용자 이벤트 뒤 이 시간 안의 onData는 사용자 입력이다. */
 const USER_WINDOW_MS = 100;
 
@@ -47,6 +46,8 @@ const THEME = {
 
 export interface TermView extends Screen {
   /** 기본 글자 크기를 바꾼다(앱 설정). 열린 터미널은 바로 그 크기로 다시 맞춘다. */
+  /** 글꼴을 바꾸고 칸 크기를 다시 잰다. */
+  setFontFamily(family: string): void;
   setFontSize(size: number): void;
   /** 줄 높이를 바꾸고 창 크기를 다시 잰다. */
   setLineHeight(lineHeight: number): void;
@@ -59,6 +60,8 @@ export interface TermView extends Screen {
 }
 
 export interface TermOptions {
+  /** 고정폭 글꼴 목록(앱 설정 font, ui/monoFont.ts monoFamily). */
+  fontFamily: string;
   fontSize: number;
   /** 줄 높이(글자 크기의 배수, 앱 설정 terminal.lineHeight). */
   lineHeight: number;
@@ -102,7 +105,7 @@ export function patchWebglBackgrounds(addon: unknown): boolean {
 
 export function createTerm(el: HTMLElement, o: TermOptions): TermView {
   const term = new Terminal({
-    fontFamily: FONT_FAMILY,
+    fontFamily: o.fontFamily,
     fontSize: o.fontSize,
     lineHeight: o.lineHeight,
     theme: THEME,
@@ -201,6 +204,11 @@ export function createTerm(el: HTMLElement, o: TermOptions): TermView {
     },
     setFontSize(size) {
       base = size;
+      relayout();
+    },
+    setFontFamily(family) {
+      if (term.options.fontFamily === family) return;
+      term.options.fontFamily = family;
       relayout();
     },
     setLineHeight(lh) {

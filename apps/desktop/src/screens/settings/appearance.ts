@@ -3,6 +3,7 @@
 // 앱이 뜰 때 한 번 읽어 맞추고(index.ts가 모듈을 불러올 때), 바꿀 때마다 즉시 바꾼다.
 import { onAppSettings, readAppSettings } from '../../app_store/api';
 import { DEFAULT_APP_SETTINGS, type AppSettings } from '../../app_store/files';
+import { applyMonoFont } from '../../ui/monoFont';
 
 /** 투명도 0은 불투명(1), 100은 가장 많이 비침(0.6). 기본 15가 예전 고정값 0.94다. */
 export function glassAlpha(level: number): number {
@@ -20,7 +21,8 @@ export function applyAppearance(a: Pick<AppSettings['appearance'], 'transparency
  * 편집기·diff와 md 미리보기의 글자 크기·줄 높이를 CSS 변수로 건다(--editor-*, --preview-*). 터미널은 xterm 옵션이라 세션
  * 탭이 따로 맞춘다. 바뀌면 'agentbridge:typography'를 알려 편집기가 줄 높이를 다시 재게 한다.
  */
-export function applyTypography(s: Pick<AppSettings, 'editor' | 'preview'>): void {
+export function applyTypography(s: Pick<AppSettings, 'editor' | 'preview' | 'font'>): void {
+  void applyMonoFont(s.font);
   const st = document.documentElement.style;
   st.setProperty('--editor-font-size', `${s.editor.fontSize}px`);
   st.setProperty('--editor-line-height', String(s.editor.lineHeight));

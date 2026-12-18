@@ -7,6 +7,8 @@ export interface AppSettings {
   /** gpu: 터미널을 그래픽 가속(WebGL)으로 그린다. 끄면 일반 그리기(DOM)다(GPU를 쓰고 싶지 않은 사용자). */
   /** lineHeight: 터미널 줄 높이(글자 크기의 배수, TERMINAL_LINE_HEIGHTS 가운데 하나). */
   terminal: { shell: string | null; fontSize: number; lineHeight: number; gpu: boolean };
+  /** 고정폭 글꼴 이름(터미널·편집기·diff·md 코드 블록 공통). 비었거나 'SF Mono'면 시스템 SF Mono다(ui/monoFont.ts). */
+  font: string;
   /** 편집기·diff 탭의 글자 크기와 줄 높이(글자 크기의 배수). */
   editor: { fontSize: number; lineHeight: number };
   /** md 미리보기의 글자 크기와 줄 높이. */
@@ -27,6 +29,7 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   restoreWindow: true,
   confirmClose: true,
   terminal: { shell: null, fontSize: 12, lineHeight: 1.1, gpu: true },
+  font: 'SF Mono',
   editor: { fontSize: 12, lineHeight: 1.5 },
   preview: { fontSize: 13, lineHeight: 1.5 },
   appearance: { snow: true, transparency: true, glassLevel: 15 },

@@ -38,6 +38,8 @@
      창 좌표(pt)를 배율로 나눠 정한다: 신호등 가운데 높이 12.5pt에 단추(26px) 가운데를 맞추고, 단추 칸은 78pt에서 시작한다. */
   --zoom: 1;
   /* 글자 크기·줄 높이(앱 설정, settings/appearance.ts가 바꾼다). */
+  /* 고정폭 글꼴(앱 설정 font, ui/monoFont.ts가 바꾼다). */
+  --mono-font: ui-monospace, Menlo, Monaco, monospace;
   --editor-font-size: 12px;
   --editor-line-height: 1.5;
   --preview-font-size: 13px;

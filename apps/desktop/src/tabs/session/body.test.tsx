@@ -7,7 +7,7 @@ import type { AttachTarget, SessionAttach } from '../../core/link';
 
 const targets: AttachTarget[] = [];
 const app = vi.hoisted(() => ({
-  listeners: [] as ((s: { terminal: { fontSize: number; gpu?: boolean } }) => void)[],
+  listeners: [] as ((s: { terminal: { fontSize: number; gpu?: boolean }; font: string }) => void)[],
   fonts: [] as number[],
   webgl: [] as boolean[],
 }));
@@ -53,7 +53,7 @@ vi.mock('../../overlays', () => ({ toast: async () => null, confirm: async () =>
 vi.mock('../../app_store/api', () => ({
   readAppSettings: async () => {
     if (gate.p) await gate.p;
-    return { terminal: { shell: null, fontSize: 13 } };
+    return { terminal: { shell: null, fontSize: 13 }, font: 'Menlo' };
   },
   onAppSettings: (fn: (s: { terminal: { fontSize: number; gpu?: boolean } }) => void) => {
     app.listeners.push(fn);
@@ -69,6 +69,7 @@ vi.mock('./term', () => ({
     measure: () => ({ cols: 100, rows: 30 }),
     setFontSize: (n: number) => app.fonts.push(n),
     setLineHeight: () => undefined,
+    setFontFamily: () => undefined,
     setWebgl: (on: boolean) => app.webgl.push(on),
     focus: () => undefined,
     dispose: () => undefined,
@@ -236,7 +237,7 @@ describe('세션 탭이 붙는 때', () => {
     setVisible(true);
     await settle();
     app.fonts.length = 0;
-    app.listeners.forEach((fn) => fn({ terminal: { fontSize: 18 } }));
+    app.listeners.forEach((fn) => fn({ terminal: { fontSize: 18 }, font: 'Menlo' }));
     expect(app.fonts).toEqual([18]);
     dispose();
   });
@@ -247,9 +248,9 @@ describe('세션 탭이 붙는 때', () => {
     setVisible(true);
     await settle();
     expect(app.webgl.at(-1)).toBe(true);
-    app.listeners.forEach((fn) => fn({ terminal: { fontSize: 13, gpu: false } }));
+    app.listeners.forEach((fn) => fn({ terminal: { fontSize: 13, gpu: false }, font: 'Menlo' }));
     expect(app.webgl.at(-1)).toBe(false);
-    app.listeners.forEach((fn) => fn({ terminal: { fontSize: 13, gpu: true } }));
+    app.listeners.forEach((fn) => fn({ terminal: { fontSize: 13, gpu: true }, font: 'Menlo' }));
     expect(app.webgl.at(-1)).toBe(true);
     dispose();
   });

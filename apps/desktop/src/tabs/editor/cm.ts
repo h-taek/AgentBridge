@@ -17,7 +17,7 @@ import { tags } from '@lezer/highlight';
 /** 바깥 내용을 넣은 거래. 사용자 수정이 아니므로 자동 저장을 걸지 않는다. */
 export const external = Annotation.define<boolean>();
 
-const MONO = 'ui-monospace, "SF Mono", Menlo, monospace';
+const MONO = 'var(--mono-font)';
 
 // 목업 10 .eb .k/.ty/.fn/.va/.cm/.st/.nu 색(VS Code Dark Modern). 목업에 없는 갈래는 Dark Modern 토큰 색을 따른다.
 const darkModern = HighlightStyle.define([

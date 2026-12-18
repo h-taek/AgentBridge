@@ -225,6 +225,25 @@ async fn fs_read(fs: State<'_, Fs>, path: PathBuf) -> AppResult<ReadResult> {
     blocking(move || fs.read(path)).await
 }
 
+/// macOS의 SF Mono 글꼴 파일. 이름으로는 웹뷰에서 찾을 수 없게 숨겨져 있어, 파일을 읽어 웹 글꼴로 건다
+/// (터미널·편집기 기본 글꼴). 정해진 이 경로 하나만 읽는다.
+const SF_MONO: &str = "/System/Library/Fonts/SFNSMono.ttf";
+const SF_MONO_LIMIT: u64 = 8 * 1024 * 1024;
+
+#[tauri::command]
+async fn fs_system_mono_font() -> AppResult<String> {
+    blocking(|| {
+        use base64::Engine;
+        use std::io::Read;
+        let mut bytes = Vec::new();
+        std::fs::File::open(SF_MONO)?
+            .take(SF_MONO_LIMIT)
+            .read_to_end(&mut bytes)?;
+        Ok(base64::engine::general_purpose::STANDARD.encode(bytes))
+    })
+    .await
+}
+
 #[tauri::command]
 async fn fs_read_image(fs: State<'_, Fs>, path: PathBuf) -> AppResult<String> {
     let fs = fs.inner().clone();
@@ -314,6 +333,7 @@ pub fn handler<R: Runtime>() -> impl Fn(Invoke<R>) -> bool + Send + Sync + 'stat
         fs_list,
         fs_read,
         fs_read_image,
+        fs_system_mono_font,
         fs_write,
         fs_create,
         fs_rename,

@@ -1,10 +1,11 @@
 // 일반 페이지(목업 09 #p-gen): 앱 저장소의 값. 언어는 바로 반영한다. 앱 설정 파일을 옮기지 못했으면 모든 줄을 닫는다.
-import { Show } from 'solid-js';
+import { Show, createSignal } from 'solid-js';
 import { setLanguage, t } from '../../../i18n';
 import { toast } from '../../../overlays';
 import { Select, Toggle } from '../../../ui/controls';
 import { isStoreBlocked } from '../../../app_store/api';
 import { TERMINAL_LINE_HEIGHTS, TEXT_LINE_HEIGHTS, type AppSettings } from '../../../app_store/files';
+import { SF_MONO } from '../../../ui/monoFont';
 import { app, messageOf, updateApp } from '../data';
 import { FONT_SIZE_RANGE, shellOptions } from '../model';
 import { Row, Section } from '../parts';
@@ -58,6 +59,17 @@ export function General() {
             checked={app().confirmClose}
             disabled={locked()}
             onChange={(v) => void save((s) => ({ ...s, confirmClose: v }))}
+          />
+        </Row>
+      </Section>
+      <Section title={t('settings.section.font')}>
+        <Row id="font" name={t('settings.row.font')} desc={t('settings.row.font.desc')} disabled={locked()}>
+          <TextInput
+            probe="settings.input.font"
+            value={app().font}
+            placeholder={SF_MONO}
+            disabled={locked()}
+            onCommit={(v) => void save((s) => ({ ...s, font: v.trim() === '' ? SF_MONO : v.trim() }))}
           />
         </Row>
       </Section>
@@ -141,5 +153,35 @@ function TextSection(props: { area: 'editor' | 'preview'; title: string; fontDes
         />
       </Row>
     </Section>
+  );
+}
+
+/** 글자 입력 칸. Enter를 치거나 칸을 떠날 때 확정하고, Esc는 되돌린다. */
+function TextInput(props: { probe: string; value: string; placeholder?: string; disabled?: boolean; onCommit: (v: string) => void }) {
+  const [draft, setDraft] = createSignal<string | null>(null);
+  const commit = () => {
+    const d = draft();
+    setDraft(null);
+    if (d !== null && d !== props.value) props.onCommit(d);
+  };
+  return (
+    <span class="num-wrap">
+      <input
+        class="num text"
+        type="text"
+        data-probe={props.probe}
+        value={draft() ?? props.value}
+        placeholder={props.placeholder}
+        disabled={props.disabled}
+        spellcheck={false}
+        autocapitalize="off"
+        onInput={(e) => setDraft(e.currentTarget.value)}
+        onBlur={commit}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter') e.currentTarget.blur();
+          if (e.key === 'Escape') setDraft(null);
+        }}
+      />
+    </span>
   );
 }

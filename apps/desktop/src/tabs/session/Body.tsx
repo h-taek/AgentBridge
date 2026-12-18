@@ -2,6 +2,7 @@
 // - 되살린 탭은 처음 보일 때 붙고, session.openTab으로 생긴 탭은 보이지 않아도 바로 붙는다(계획 4.2절). pending 탭은 잰 크기로
 //   처음 보일 때 만든다.
 // - 앱이 끝나기 전에 뗀다(beforeQuit, spec/03 7.4절). 몸체가 사라질 때(탭 닫기) 뗀다.
+import { isSfMono, loadSfMono, monoFamily } from '../../ui/monoFont';
 import { createEffect, on as track, onCleanup, onMount, untrack } from 'solid-js';
 import { onAppSettings, readAppSettings } from '../../app_store/api';
 import { DEFAULT_APP_SETTINGS } from '../../app_store/files';
@@ -127,13 +128,15 @@ export function SessionBody(props: {
       else if (path) source = createSource(path, data.pending, settings.terminal.shell);
       else return;
 
-      // xterm은 세션·터미널 탭이 처음 뜰 때 불러온다(앱 시작을 가볍게).
+      // xterm은 세션·터미널 탭이 처음 뜰 때 불러온다(앱 시작을 가볍게). 글꼴은 웹 글꼴을 다 건 뒤에 재야 칸 크기가 맞다.
       const { createTerm } = await import('./term');
+      if (isSfMono(settings.font)) await loadSfMono();
       if (disposed) return;
       pad.style.fontSize = `${settings.terminal.fontSize}px`;
       pad.style.lineHeight = String(settings.terminal.lineHeight);
       gpu = settings.terminal.gpu !== false;
       view = createTerm(el, {
+        fontFamily: monoFamily(settings.font),
         fontSize: settings.terminal.fontSize,
         lineHeight: settings.terminal.lineHeight,
         onInput: (d) => ctl?.input(d),
@@ -149,6 +152,11 @@ export function SessionBody(props: {
           pad.style.lineHeight = String(s.terminal.lineHeight);
           view?.setFontSize(s.terminal.fontSize);
           view?.setLineHeight(s.terminal.lineHeight);
+          const family = monoFamily(s.font);
+          void (isSfMono(s.font) ? loadSfMono() : Promise.resolve(true)).then(() => {
+            view?.setFontFamily(family);
+            relayout();
+          });
           gpu = s.terminal.gpu !== false;
           relayout();
         }),

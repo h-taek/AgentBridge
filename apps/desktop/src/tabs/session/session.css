@@ -11,7 +11,7 @@
   min-height: 0;
   display: flex;
   padding: 14px 10px 10px;
-  font: 12px/1.1 Menlo, Monaco, 'Courier New', monospace;
+  font: 12px/1.1 var(--mono-font);
   color: var(--fg);
 }
 .sterm-xterm {
