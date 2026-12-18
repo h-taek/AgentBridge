@@ -352,6 +352,12 @@
 .mt .empty {
   color: var(--dim2);
 }
+/* 등급 off 모델 앞 구분선. */
+.mt tr.sep td {
+  padding: 0;
+  height: 14px;
+  border-bottom: 1px solid var(--line2, rgba(255, 255, 255, 0.18));
+}
 
 .expand {
   display: flex;

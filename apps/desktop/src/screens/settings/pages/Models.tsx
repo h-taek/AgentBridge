@@ -13,10 +13,16 @@ const score = (v: number | undefined) => (v === undefined ? '—' : String(v));
 
 export function Models() {
   type Line = { harness: Harness; row: ModelRow; error?: undefined } | { harness: Harness; row?: undefined; error: string };
-  const rows = (): Line[] =>
-    (models()?.harnesses ?? []).flatMap((h): Line[] =>
-      h.error ? [{ harness: h.harness, error: h.error }] : h.models.map((m) => ({ harness: h.harness, row: m })),
-    );
+  // 오류 줄을 맨 위에, 모델 줄은 하니스 순서로 묶고 그 안에서 이름 역순(새 버전이 위)으로 둔다. 등급이 off인 모델은 구분선 아래로 모은다.
+  const lines = () => {
+    const all = models()?.harnesses ?? [];
+    const order = all.map((h) => h.harness);
+    const errors: Line[] = all.flatMap((h): Line[] => (h.error ? [{ harness: h.harness, error: h.error }] : []));
+    const rows = all
+      .flatMap((h) => (h.error ? [] : h.models.map((m) => ({ harness: h.harness, row: m }))))
+      .sort((a, b) => order.indexOf(a.harness) - order.indexOf(b.harness) || b.row.id.localeCompare(a.row.id, undefined, { numeric: true }));
+    return { on: [...errors, ...rows.filter((r) => r.row.tier !== 'off')], off: rows.filter((r) => r.row.tier === 'off') };
+  };
   const change = async (id: string, tier: ModelTier) => {
     try {
       await setTier(id, tier);
@@ -24,6 +30,43 @@ export function Models() {
       void toast({ kind: 'error', message: t('settings.save.failed', { error: messageOf(e) }) });
     }
   };
+  const line = (r: Line) => (
+    <Show
+      when={r.row}
+      fallback={
+        <tr>
+          <td colSpan={6} class="warn">
+            {HARNESS_NAME[r.harness]} · {t('settings.models.harnessError', { error: r.error ?? '' })}
+          </td>
+        </tr>
+      }
+    >
+      {(_) => {
+        const m = r.row!;
+        return (
+          <tr data-probe={`settings.models.row.${m.id}`}>
+            <td>
+              <span class="mid">{m.id}</span>
+              <Show when={!m.score}>
+                <em class="dim">{t('settings.models.noScore')}</em>
+              </Show>
+            </td>
+            <td>{HARNESS_NAME[r.harness]}</td>
+            <td>
+              <Select<ModelTier>
+                options={TIERS.map((v) => ({ value: v, label: v }))}
+                value={(m.tier ?? '') as ModelTier}
+                onChange={(v) => void change(m.id, v)}
+              />
+            </td>
+            <td class="n">{score(m.score?.coding)}</td>
+            <td class="n">{score(m.score?.reasoning)}</td>
+            <td class="n">{score(m.score?.agent)}</td>
+          </tr>
+        );
+      }}
+    </Show>
+  );
   return (
     <Section title={t('settings.row.tier')}>
       <p class="note">{t('settings.tier.note')}</p>
@@ -42,45 +85,15 @@ export function Models() {
           </tr>
         </thead>
         <tbody>
-          <For each={rows()} fallback={<tr><td colSpan={6} class="empty">{t('settings.models.empty')}</td></tr>}>
-            {(r) => (
-              <Show
-                when={r.row}
-                fallback={
-                  <tr>
-                    <td colSpan={6} class="warn">
-                      {HARNESS_NAME[r.harness]} · {t('settings.models.harnessError', { error: r.error ?? '' })}
-                    </td>
-                  </tr>
-                }
-              >
-                {(_) => {
-                  const m = r.row!;
-                  return (
-                    <tr data-probe={`settings.models.row.${m.id}`}>
-                      <td>
-                        <span class="mid">{m.id}</span>
-                        <Show when={!m.score}>
-                          <em class="dim">{t('settings.models.noScore')}</em>
-                        </Show>
-                      </td>
-                      <td>{HARNESS_NAME[r.harness]}</td>
-                      <td>
-                        <Select<ModelTier>
-                          options={TIERS.map((v) => ({ value: v, label: v }))}
-                          value={(m.tier ?? '') as ModelTier}
-                          onChange={(v) => void change(m.id, v)}
-                        />
-                      </td>
-                      <td class="n">{score(m.score?.coding)}</td>
-                      <td class="n">{score(m.score?.reasoning)}</td>
-                      <td class="n">{score(m.score?.agent)}</td>
-                    </tr>
-                  );
-                }}
-              </Show>
-            )}
+          <For each={lines().on} fallback={<tr><td colSpan={6} class="empty">{t('settings.models.empty')}</td></tr>}>
+            {(r) => line(r)}
           </For>
+          <Show when={lines().off.length > 0}>
+            <tr class="sep" data-probe="settings.models.offSep">
+              <td colSpan={6} />
+            </tr>
+            <For each={lines().off}>{(r) => line(r)}</For>
+          </Show>
         </tbody>
       </table>
     </Section>
