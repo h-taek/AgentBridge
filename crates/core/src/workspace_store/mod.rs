@@ -1,5 +1,5 @@
 //! `workspace.json`(워크스페이스 메타 + 세션 명부)의 유일한 읽기·쓰기. `SessionDirectory` 구현,
-//! `host.workspaces.set`·`workspace.rename`(spec/03 3.3절).
+//! `host.workspaces.set`·`workspace.rename`·`workspace.delete`·`workspace.list`(spec/03 3.3절).
 //!
 //! 파일은 `serde_json::Value`(키 순서 보존)로 들고 고치는 칸만 건드린다. 모르는 칸과 칸 순서가 그대로 남아야
 //! 지금 TS가 쓰던 파일과 바이트가 같다(2칸 들여쓰기, 끝 개행 없음). 쓰기는 워크스페이스 줄 안에서 한다.
@@ -49,6 +49,29 @@ pub fn register(r: &mut Registry) {
         }
         rename_workspace(&ctx.core, &p.workspace_id, &p.title).await?;
         ctx.core.session_meta_changed(&p.workspace_id);
+        Ok(crate::protocol::Empty {})
+    });
+
+    r.handle::<methods::WorkspaceList, _, _>(|ctx, _p| async move {
+        let paths = ctx.core.paths().clone();
+        let entries = tokio::task::spawn_blocking(move || list_workspaces(&paths))
+            .await
+            .map_err(|e| CoreError::failed(e.to_string()))?;
+        Ok(crate::protocol::WorkspaceListResult {
+            workspaces: entries
+                .into_iter()
+                .filter(|w| w.dir_id == w.workspace_id && !w.workspace_path.is_empty())
+                .map(|w| crate::protocol::WorkspaceInfo {
+                    workspace_id: w.workspace_id,
+                    title: w.title,
+                    workspace_path: w.workspace_path,
+                })
+                .collect(),
+        })
+    });
+
+    r.handle::<methods::WorkspaceDelete, _, _>(|ctx, p| async move {
+        delete_workspace(&ctx.core, &p.workspace_id, ctx.conn.host_id.as_deref()).await?;
         Ok(crate::protocol::Empty {})
     });
 
@@ -665,6 +688,61 @@ pub async fn delete_session(
         }
     }
     Ok(deleted)
+}
+
+/// 워크스페이스의 AgentBridge 데이터를 모두 지운다(spec/02 6.1절 '프로젝트 삭제'): 세션을 하나씩 `session.delete`와 같이
+/// 지우고(하니스 쪽 대화 포함) 워크스페이스 폴더(`workspaces/<id>/`)를 지운다. 사용자의 프로젝트 폴더는 건드리지 않는다.
+/// 부른 화면(`caller`) 말고 다른 화면이 이 워크스페이스를 열고 있으면 `busy`로 거절한다(그 화면이 지운 폴더를 다시 쓴다).
+/// 세션 하나가 실패하면 그 자리에서 멈추고 오류를 돌려준다(앞서 지운 세션은 지워진 채, 폴더는 남는다).
+pub async fn delete_workspace(
+    core: &Core,
+    ws: &str,
+    caller: Option<&str>,
+) -> Result<(), CoreError> {
+    check_id(ws)?;
+    if let Some(reason) = core.readonly_reason() {
+        return Err(CoreError::failed(reason));
+    }
+    if !exists(core.paths(), ws) {
+        return Err(CoreError::not_found(format!("워크스페이스가 없다: {ws}")));
+    }
+    if core
+        .workspace_hosts(ws)
+        .iter()
+        .any(|h| Some(h.as_str()) != caller)
+    {
+        return Err(CoreError::busy("다른 화면에서 열려 있는 프로젝트다"));
+    }
+    // 메인 세션부터 지운다(서브는 부모와 함께 지워진다). 지운 뒤 명부를 다시 읽어 남은 것이 없을 때까지.
+    loop {
+        let sessions = list_sessions(core.paths(), ws)?;
+        let ids: std::collections::HashSet<&str> =
+            sessions.iter().map(|s| s.session_id.as_str()).collect();
+        let Some(top) = sessions.iter().find(|s| {
+            s.parent_session_id
+                .as_deref()
+                .is_none_or(|p| p == s.session_id || !ids.contains(p))
+        }) else {
+            break;
+        };
+        crate::harness_delete::delete_session(core, &top.session_id).await?;
+    }
+    let dir = core.paths().workspace_dir(ws);
+    core.queues()
+        .workspace(ws)
+        .run(move || async move {
+            match std::fs::remove_dir_all(&dir) {
+                Ok(()) => Ok(()),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+                Err(e) => Err(CoreError::failed(format!(
+                    "워크스페이스 폴더를 지우지 못했다: {e}"
+                ))),
+            }
+        })
+        .await??;
+    // 같은 폴더를 다시 열면 새 워크스페이스처럼 최초 초기화를 다시 돌린다.
+    core.forget_workspace_registration(ws);
+    Ok(())
 }
 
 /// 워크스페이스 제목을 바꾼다(폴더 이름은 그대로).

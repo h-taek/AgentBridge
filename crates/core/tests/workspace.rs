@@ -800,3 +800,97 @@ async fn takeover_failure_before_the_move_creates_a_new_workspace() {
         "옛 기록은 그대로다"
     );
 }
+
+// 잡는 결함: 목록이 화면이 연 워크스페이스만 주거나 지운 것을 남긴다. 프로젝트 삭제가 세션(서브 포함)이나 워크스페이스 폴더를
+// 남기거나 사용자 폴더를 건드린다. 다른 화면이 연
+// 워크스페이스를 지워 그 화면이 지운 폴더를 다시 쓴다. 지운 뒤 같은 폴더를 다시 열 때 최초 초기화가 돌지 않는다.
+#[tokio::test]
+async fn workspace_list_and_delete_cover_every_stored_workspace() {
+    let inits = Arc::new(AtomicUsize::new(0));
+    let i2 = inits.clone();
+    let t = TestCore::start_with(move |r| {
+        r.on_workspace_registered(move |_c, _w| {
+            let i = i2.clone();
+            async move {
+                i.fetch_add(1, Ordering::SeqCst);
+                Ok(())
+            }
+        });
+    })
+    .await;
+    let folder = mkfolder("지울 폴더");
+    let f = folder.to_string_lossy().into_owned();
+    let mut a = t.host().await;
+    let mut b = t.host().await;
+    let id = s(&set(&mut a, &[&f]).await.unwrap()["workspaces"][0]["workspaceId"]).to_owned();
+    set(&mut b, &[&f]).await.unwrap();
+    let (u1, u2, u3) = (
+        "11111111-1111-4111-8111-111111111111",
+        "22222222-2222-4222-8222-222222222222",
+        "33333333-3333-4333-8333-333333333333",
+    );
+    let mut child = SessionInit::new(u2, Harness::Claude, SessionKind::Shell);
+    child.parent_session_id = Some(u1.into());
+    for init in [
+        SessionInit::new(u1, Harness::Claude, SessionKind::Shell),
+        child,
+        SessionInit::new(u3, Harness::Codex, SessionKind::Shell),
+    ] {
+        workspace_store::add_session(&t.core, &id, init)
+            .await
+            .unwrap();
+    }
+    let req = json!({ "workspaceId": id });
+    let listed = |r: Value| {
+        r["workspaces"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|w| s(&w["workspaceId"]).to_owned())
+            .collect::<Vec<_>>()
+    };
+    // 목록(workspace.list)은 화면이 열었든 안 열었든 저장소의 워크스페이스를 모두 준다.
+    set(&mut a, &[]).await.unwrap();
+    assert_eq!(
+        listed(a.request("workspace.list", json!({})).await.unwrap()),
+        std::slice::from_ref(&id)
+    );
+    set(&mut a, &[&f]).await.unwrap();
+
+    let e = a
+        .request("workspace.delete", req.clone())
+        .await
+        .unwrap_err();
+    assert_eq!(kind(&e), "busy", "다른 화면이 열고 있으면 거절");
+    assert_eq!(
+        workspace_store::list_sessions(t.core.paths(), &id)
+            .unwrap()
+            .len(),
+        3
+    );
+
+    set(&mut b, &[]).await.unwrap();
+    a.request("workspace.delete", req.clone()).await.unwrap();
+    assert!(
+        !t.core.paths().workspace_dir(&id).exists(),
+        "워크스페이스 폴더가 지워진다"
+    );
+    assert!(folder.is_dir(), "사용자 폴더는 그대로");
+    let e = a.request("workspace.delete", req).await.unwrap_err();
+    assert_eq!(kind(&e), "not-found");
+    assert!(listed(a.request("workspace.list", json!({})).await.unwrap()).is_empty());
+
+    assert_eq!(inits.load(Ordering::SeqCst), 1);
+    let again = set(&mut a, &[&f]).await.unwrap();
+    assert_eq!(again["workspaces"][0]["workspaceId"], id.as_str());
+    assert!(
+        workspace_store::list_sessions(t.core.paths(), &id)
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(
+        inits.load(Ordering::SeqCst),
+        2,
+        "다시 열면 최초 초기화가 다시 돈다"
+    );
+}

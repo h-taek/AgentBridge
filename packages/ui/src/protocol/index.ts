@@ -126,6 +126,8 @@ export type { ViewerOpenResult } from "./ViewerOpenResult";
 export type { ViewerRef } from "./ViewerRef";
 export type { ViewerResolveParams } from "./ViewerResolveParams";
 export type { ViewerResolveResult } from "./ViewerResolveResult";
+export type { WorkspaceInfo } from "./WorkspaceInfo";
+export type { WorkspaceListResult } from "./WorkspaceListResult";
 export type { WorkspaceRef } from "./WorkspaceRef";
 export type { WorkspaceRenameParams } from "./WorkspaceRenameParams";
 export type { MethodName, RequestMap, RequestParams, RequestResult } from "./methods";

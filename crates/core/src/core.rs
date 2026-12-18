@@ -845,6 +845,15 @@ impl Core {
         }
     }
 
+    /// 워크스페이스를 지운 뒤(`workspace.delete`) 최초 초기화 기록을 지운다. 같은 폴더를 다시 열면 처리기가 다시 돈다.
+    pub fn forget_workspace_registration(&self, workspace_id: &str) {
+        self.0
+            .registered_workspaces
+            .lock()
+            .expect("registered")
+            .remove(workspace_id);
+    }
+
     /// 그 워크스페이스를 연 화면.
     pub fn workspace_hosts(&self, workspace_id: &str) -> Vec<HostId> {
         self.hosts()

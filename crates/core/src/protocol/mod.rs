@@ -445,6 +445,22 @@ pub struct WorkspaceRenameParams {
     pub title: String,
 }
 
+/// `workspace.list`: AgentBridge 저장소(`workspaces/`)에 있는 워크스페이스 전부(화면이 열었든 안 열었든). 최근에 바뀐 것부터.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkspaceListResult {
+    pub workspaces: Vec<WorkspaceInfo>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkspaceInfo {
+    pub workspace_id: String,
+    pub title: String,
+    /// 사용자의 프로젝트 폴더(정규화된 절대 경로). 지금은 없을 수도 있다.
+    pub workspace_path: String,
+}
+
 // ─── 맥락 ───
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]

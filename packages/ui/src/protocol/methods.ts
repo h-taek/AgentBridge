@@ -56,6 +56,7 @@ import type { ViewerOpenResult } from "./ViewerOpenResult";
 import type { ViewerRef } from "./ViewerRef";
 import type { ViewerResolveParams } from "./ViewerResolveParams";
 import type { ViewerResolveResult } from "./ViewerResolveResult";
+import type { WorkspaceListResult } from "./WorkspaceListResult";
 import type { WorkspaceRef } from "./WorkspaceRef";
 import type { WorkspaceRenameParams } from "./WorkspaceRenameParams";
 
@@ -81,6 +82,8 @@ export type RequestMap = {
   "board.open": { params: SessionRef; result: BoardOpenResult };
   "board.setHidden": { params: BoardSetHiddenParams; result: Empty };
   "workspace.rename": { params: WorkspaceRenameParams; result: Empty };
+  "workspace.delete": { params: WorkspaceRef; result: Empty };
+  "workspace.list": { params: Empty; result: WorkspaceListResult };
   "context.get": { params: WorkspaceRef; result: ContextGetResult };
   "context.refine": { params: WorkspaceRef; result: ContextRefineResult };
   "context.reset": { params: WorkspaceRef; result: Empty };
@@ -136,6 +139,8 @@ export const METHOD_NAMES: readonly MethodName[] = [
   "board.open",
   "board.setHidden",
   "workspace.rename",
+  "workspace.delete",
+  "workspace.list",
   "context.get",
   "context.refine",
   "context.reset",

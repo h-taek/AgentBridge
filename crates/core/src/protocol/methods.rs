@@ -56,6 +56,8 @@ methods! {
     BoardOpen => "board.open": SessionRef => BoardOpenResult;
     BoardSetHidden => "board.setHidden": BoardSetHiddenParams => Empty;
     WorkspaceRename => "workspace.rename": WorkspaceRenameParams => Empty;
+    WorkspaceDelete => "workspace.delete": WorkspaceRef => Empty;
+    WorkspaceList => "workspace.list": Empty => WorkspaceListResult;
 
     ContextGet => "context.get": WorkspaceRef => ContextGetResult;
     ContextRefine => "context.refine": WorkspaceRef => ContextRefineResult;
@@ -180,6 +182,7 @@ pub(super) fn export_types(cfg: &ts_rs::Config) -> Result<(), ts_rs::ExportError
         BoardOpenResult,
         BoardSetHiddenParams,
         WorkspaceRenameParams,
+        WorkspaceListResult,
         ContextGetResult,
         ContextRefineResult,
         MemoryListResult,
