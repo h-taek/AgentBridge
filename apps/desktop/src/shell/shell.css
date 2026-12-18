@@ -511,9 +511,9 @@
   min-width: 0;
   min-height: 0;
 }
-/* 분할 보기가 아니면 양옆·아래 틈을 두지 않는다(위 틈은 탭 줄과 띄우려 남긴다). */
+/* 분할 보기가 아니면 틈을 두지 않는다. 탭 줄이 워크스페이스 탭 바로 밑에 붙는다. */
 .stage:not(.two) {
-  padding: 6px 0 0;
+  padding: 0;
 }
 .stage.two {
   column-gap: 0;
