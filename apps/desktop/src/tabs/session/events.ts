@@ -3,6 +3,7 @@
 //   - session.openTab: 탭으로 열되 초점은 옮기지 않고, 보이지 않아도 바로 붙는다(붙지 않은 채 닫히면 core가 이 화면을
 //     '붙을 화면'으로 계속 쳐서 세션이 끝나지 않는다, 계획 4.2절).
 //   - session.removed: 그 세션 탭을 확인 없이 닫는다.
+//   - session.closeTab: core가 그 세션을 끝내려 한다. 탭을 확인 없이 닫고, 닫으며 평소처럼 core에서 뗀다.
 import { on } from '../../core/client';
 import { closeTab, findSessionTab, openSessionTab } from '../../state/store';
 import { attachNow, liveBySession } from './live';
@@ -18,6 +19,11 @@ export function startSessionEvents(): void {
     if (open) open.ctl.start();
     else attachNow.add(p.sessionId);
     void openSessionTab(p.sessionId, { focus: false });
+  });
+  on('session.closeTab', (p) => {
+    attachNow.delete(p.sessionId);
+    const place = findSessionTab(p.sessionId);
+    if (place) closeTab(place.tab.id);
   });
   on('session.removed', (p) => {
     attachNow.delete(p.sessionId);

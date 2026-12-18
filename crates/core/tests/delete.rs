@@ -213,9 +213,10 @@ async fn recover_again(rig: &Rig) {
 }
 
 // 잡는 결함: 삭제가 claude 기록 일부(다른 프로젝트 폴더의 사본, `<id>/`, `session-env/<id>/`)를 남기거나, 세션 기록·폴더를
-// 남기거나, 도는 세션을 끝내지 않거나, 화면에 `session.removed`를 보내지 않는다. 워크스페이스 공용 기록(turns·ir·archive)의
+// 남기거나, 도는 세션을 끝내지 않거나, 끝내기 전에 `session.closeTab`을 보내지 않거나(탭에 끝난 PTY 화면이 남는다), 화면에
+// `session.removed`를 보내지 않는다. 워크스페이스 공용 기록(turns·ir·archive)의
 // 그 세션 턴까지 지운다. `modelSessionId`가 null인 옛 claude 기록이면 하니스 파일을 남긴다.
-// 기대값 출처: spec/03 7.6절 표·2·7단계·끝 문단, spec/02 2.1절.
+// 기대값 출처: spec/03 7.6절 표·2·3·7단계·끝 문단, spec/02 2.1절.
 #[tokio::test(flavor = "multi_thread")]
 async fn claude_delete_removes_all_copies() {
     let rig = rig_in(None).await;
@@ -249,6 +250,16 @@ async fn claude_delete_removes_all_copies() {
         "워크스페이스 대화 기록·요약의 그 세션 턴은 남는다"
     );
     assert!(rig.pty.last().fake().was_terminated(), "도는 세션을 끝낸다");
+    assert_eq!(
+        host.first_of(
+            &["session.closeTab", "session.exit"],
+            Duration::from_secs(5)
+        )
+        .await
+        .as_deref(),
+        Some("session.closeTab"),
+        "끝내기 전에 탭부터 닫게 한다"
+    );
     let ev = host
         .next_event_named("session.removed", Duration::from_secs(5))
         .await

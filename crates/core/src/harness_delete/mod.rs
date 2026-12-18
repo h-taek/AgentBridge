@@ -759,6 +759,7 @@ async fn delete_in_lane(
             home,
             &harness_target(&workspace_store::get_session(p, ws, sid)?, sid)?,
         )?;
+        crate::subagents::close_tabs(core, sid);
         core.session_lifecycle()
             .close_in_lane(core.clone(), sid.to_owned())
             .await?;

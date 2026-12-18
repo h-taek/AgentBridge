@@ -954,6 +954,7 @@ async fn agent_stop(c: CliCtx, args: Vec<String>) -> Result<String, CoreError> {
     if !sub.running {
         return Ok(format!("{name}은 이미 끝나 있다."));
     }
+    close_tabs(&me.core, &sub.sid);
     me.core
         .session_lifecycle()
         .close(me.core.clone(), sub.sid.clone())
@@ -999,6 +1000,14 @@ fn cleanup_progress(core: &Core, ws: &str, sid: &str) -> PathBuf {
         .join(format!("{sid}.cleanup.json"))
 }
 
+/// 그 세션 탭을 닫으라고 모든 화면에 알린다. 세션을 끝내기 직전에 부른다 — 끝난 뒤에 알리면 탭이 닫힐 때까지 끝난 PTY 화면이
+/// 보인다(spec/03 7.4절).
+pub(crate) fn close_tabs(core: &Core, sid: &str) {
+    core.emit_all(Event::SessionCloseTab(SessionRef {
+        session_id: sid.to_owned(),
+    }));
+}
+
 /// 서브 하나를 정리한다(그 서브의 세션 줄 안에서). 끝까지 갔으면 `session.removed`를 보낸다.
 pub async fn cleanup_sub(
     core: &Core,
@@ -1016,6 +1025,7 @@ pub async fn cleanup_sub(
         .run(|| async {
             let hooks = cleanup::Hooks {
                 stop: Box::new(|| {
+                    close_tabs(core, sid);
                     Box::pin(
                         core.session_lifecycle()
                             .close_in_lane(core.clone(), sid.to_owned()),

@@ -92,6 +92,30 @@ fn sub_id(rig: &Rig, ws: &str, name: &str) -> String {
         .to_owned()
 }
 
+/// 화면이 그 서브 탭을 연다(붙은 화면에만 `session.exit`이 간다).
+async fn open(host: &mut Client, sid: &str) {
+    host.request(
+        "session.open",
+        json!({ "sessionId": sid, "cols": 80, "rows": 24 }),
+    )
+    .await
+    .unwrap();
+}
+
+/// 서브를 끝낼 때 탭을 닫으라는 알림이 PTY가 끝났다는 알림보다 먼저 온다(spec/03 7.4절).
+async fn assert_tab_closed_first(host: &mut Client) {
+    assert_eq!(
+        host.first_of(
+            &["session.closeTab", "session.exit"],
+            Duration::from_secs(5)
+        )
+        .await
+        .as_deref(),
+        Some("session.closeTab"),
+        "끝내기 전에 탭부터 닫게 한다"
+    );
+}
+
 fn branches(repo: &Path) -> String {
     git(repo, &["branch", "--list", "agentbridge/*"])
 }
@@ -99,8 +123,8 @@ fn branches(repo: &Path) -> String {
 // 잡는 결함: 격리 서브의 시작 → 변경 → diff → merge(깨끗함·충돌) → close → 라운드 정리 흐름에서 worktree·브랜치·기록·
 // 출력이 spec과 어긋난다. 예: 서브 cwd가 worktree가 아님, 안내문이 빠짐, 충돌인데 원본을 반쯤 고침, 머지 표시를 안 남겨
 // 라운드가 엉뚱한 것을 남김, 정리 뒤 폴더나 브랜치 한쪽만 남음, 마감 커밋 없이 지워 작업물을 잃음, 직전 라운드에서 남긴
-// 서브를 또 남김.
-// 기대값 출처: spec/02 4.9·4.12·4.13절 문구, spec/05 4절.
+// 서브를 또 남김. 정리가 PTY를 끝낸 뒤에야 탭을 닫게 해 정리하는 동안 끝난 화면이 남음.
+// 기대값 출처: spec/02 4.9·4.12·4.13절 문구, spec/05 4절, spec/03 7.4절.
 #[tokio::test(flavor = "multi_thread")]
 async fn isolated_start_diff_merge_close_round() {
     let rig = Rig::start().await;
@@ -213,6 +237,7 @@ async fn isolated_start_diff_merge_close_round() {
 
     // close: 마감 커밋 → 폴더 → 브랜치 → 기록.
     let lb_sid = sub_id(&rig, &ws, "london-bridge");
+    open(&mut host, &lb_sid).await;
     let receipt = ok(&rig, &ws, &main, &["agent", "close", "london-bridge"]).await;
     let lines: Vec<&str> = receipt.lines().collect();
     assert_eq!(lines[0], "london-bridge을 정리했다 — 파일 1개 변경(+1/-1).");
@@ -234,6 +259,7 @@ async fn isolated_start_diff_merge_close_round() {
     assert!(!p.session_dir(&ws, &lb_sid).exists());
     let list = ok(&rig, &ws, &main, &["agent", "list"]).await;
     assert!(list.starts_with("## 서브 1개\n\n  golden-gate  (claude, "));
+    assert_tab_closed_first(&mut host).await;
     host.next_event_named("session.removed", Duration::from_secs(5))
         .await
         .expect("session.removed");
@@ -373,8 +399,9 @@ fn now_ms() -> u64 {
 // 읽다 실패했는데 읽음 표시를 써 보고를 놓치거나, `check`가 읽음을 끄거나, 출력이 멈춘 서브를 '모름'으로 깨우지 않는다.
 // `agent read`가 지금 화면을 붙이는 조건(마지막 턴 답이 비었거나 도는 중·모름)이 틀린다. 그리고 stop·send의 끝난 서브
 // 문구, 서브 세션의 `agent start`·`session new` 거절, 모르는 이름 거절, 저장소가 아닌 곳의 격리 거절이 spec과 다르다.
-// 저장소 폴더가 사라진 곳의 비격리 서브 정리가 git 조회 실패로 멈춘다.
-// 기대값 출처: spec/02 4.7·4.9·4.10·4.11·4.13절 문구.
+// 저장소 폴더가 사라진 곳의 비격리 서브 정리가 git 조회 실패로 멈춘다. stop이 서브 탭을 닫게 하지 않거나 PTY를 끝낸 뒤에야
+// 닫게 해 끝난 화면이 남는다.
+// 기대값 출처: spec/02 4.7·4.9·4.10·4.11·4.13절 문구, spec/03 7.4절.
 #[tokio::test(flavor = "multi_thread")]
 async fn report_check_read_stop_send() {
     let rig = Rig::start().await;
@@ -628,11 +655,13 @@ async fn report_check_read_stop_send() {
         "모름이면 지금 화면을 붙인다: {unknown}"
     );
 
-    // 끝내기. 끝난 서브의 마지막 턴에 완료 신호가 없으면 지금 화면을 붙인다.
+    // 끝내기. 끝난 서브의 마지막 턴에 완료 신호가 없으면 지금 화면을 붙인다. 보던 탭은 끝내기 전에 닫힌다.
+    open(&mut host, &sub_id(&rig, &ws, "golden-gate")).await;
     assert_eq!(
         ok(&rig, &ws, &main, &["agent", "stop", "golden-gate"]).await,
         "golden-gate을 끝냈다.\n"
     );
+    assert_tab_closed_first(&mut host).await;
     assert_eq!(
         ok(&rig, &ws, &main, &["agent", "stop", "golden-gate"]).await,
         "golden-gate은 이미 끝나 있다.\n"

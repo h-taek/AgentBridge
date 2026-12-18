@@ -809,6 +809,25 @@ describe('chatPanel', () => {
       assert.equal(core.sent('session.detach').length, 0);
     });
 
+    // 잡는 결함: core가 세션을 끝내려 탭을 닫으라고 했는데(agent stop·정리·삭제) 탭이 남아 끝난 PTY 화면이 보이거나,
+    // 진행 중이라고 확인 창을 띄우거나, 떼지 않아 끝내기가 실패했을 때 아무도 보지 않는 세션이 남는다(spec/03 5.5절).
+    it('core가 탭을 닫으라고 하면 진행 중이어도 묻지 않고 닫고 뗀다', async () => {
+      const core = fakeCore();
+      const hub = new TabHub(core.api);
+      hub.wire(noHandlers);
+      const { tab, v } = await openTab(core, hub, 1);
+      core.replies['session.closePlan'] = () => ({ working: true, otherViewers: 0 });
+      let asked = 0;
+
+      core.emit('session.closeTab', { sessionId: 's1' });
+      const result = await tab.requestClose({ ...ctx(false), ask: async () => (asked++, false) });
+
+      assert.equal(v.closed(), 1);
+      assert.equal(result, 'closed');
+      assert.equal(asked, 0);
+      assert.deepEqual(core.sent('session.detach').map((c) => c.params), [{ sessionId: 's1' }]);
+    });
+
     it('새 세션의 답을 받기 전에 탭을 닫았으면 답이 오는 대로 뗀다 — 아무도 보지 않는 세션이 남지 않게', async () => {
       const core = fakeCore();
       const hub = new TabHub(core.api);

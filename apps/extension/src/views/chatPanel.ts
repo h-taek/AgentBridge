@@ -236,6 +236,8 @@ export class SessionTab {
   running = false;
   /** 세션이 삭제·정리됐다. */
   removed = false;
+  /** core가 세션을 끝내려 해 탭을 닫으라고 했다(session.closeTab). 묻지 않고 닫는다. */
+  closeOrdered = false;
   /** 이 화면이 세션에서 떨어졌다(탭을 닫음). */
   ended = false;
   /** 웹뷰가 알린 자기 창 크기(글자 크기 기본값 기준). PTY 크기가 아니다. */
@@ -278,7 +280,7 @@ export class SessionTab {
   /** 웹뷰가 섰다. 그 사이 세션이 지워졌으면 로딩 화면을 남기지 않고 닫는다. */
   attachView(view: TabView): void {
     this.view = view;
-    if (this.removed) view.close();
+    if (this.removed || this.closeOrdered) view.close();
   }
 
   /** 패널이 닫혔다. 다시 붙기 전까지 출력을 버리고, 다시 붙으면 open으로 snapshot부터 그린다. */
@@ -421,6 +423,11 @@ export class SessionTab {
     this.view?.close();
   }
 
+  onCloseTab(): void {
+    this.closeOrdered = true;
+    this.view?.close();
+  }
+
   /** 연결이 끝났다(onDisconnected). 송신을 닫는다 — 그 뒤 입력은 다시 붙어 연 snapshot 뒤에 보낸다. */
   connectionLost(): void {
     this.drawn = false;
@@ -534,6 +541,11 @@ export class SessionTab {
       this.ended = true;
       return 'closed';
     }
+    // core가 끝내는 중이다. 묻지 않고 평소처럼 뗀다 — 끝내기가 실패해도 아무도 보지 않는 세션으로 남지 않게.
+    if (this.closeOrdered && !this.removed) {
+      this.leave(!ctx.shuttingDown);
+      return 'closed';
+    }
     const state = {
       shuttingDown: ctx.shuttingDown,
       removed: this.removed,
@@ -605,6 +617,7 @@ export class TabHub {
       api.on('session.resync', (p) => void this.tabs.get(p.sessionId)?.open()),
       api.on('session.exit', (p) => this.tabs.get(p.sessionId)?.onExit(p)),
       api.on('session.removed', (p) => this.tabs.get(p.sessionId)?.onRemoved()),
+      api.on('session.closeTab', (p) => this.tabs.get(p.sessionId)?.onCloseTab()),
       api.on('session.reveal', (p) => h.reveal(p.sessionId)),
       api.on('session.openTab', (p) => h.openTab(p.sessionId)),
       api.on('sessions.changed', (p) => {

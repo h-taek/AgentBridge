@@ -1188,6 +1188,9 @@ pub enum Event {
     SessionExit(SessionExitParams),
     #[serde(rename = "session.removed")]
     SessionRemoved(SessionRef),
+    /// core가 그 세션을 끝내려 한다. 화면은 그 탭을 확인 없이 닫는다(끝난 PTY 화면이 남지 않게 끝내기 전에 보낸다).
+    #[serde(rename = "session.closeTab")]
+    SessionCloseTab(SessionRef),
     #[serde(rename = "sessions.changed")]
     SessionsChanged(WorkspaceRef),
     #[serde(rename = "session.reveal")]
