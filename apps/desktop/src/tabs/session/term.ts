@@ -13,9 +13,6 @@ import type { Screen } from './controller';
 
 export const FONT_FAMILY = 'Menlo, Monaco, "Courier New", monospace';
 export const LINE_HEIGHT = 1.2;
-/** 일반 그리기(DOM)의 줄 높이. WebGL은 블록·상자 글자를 칸에 꽉 차게 직접 그리지만 DOM은 글꼴 글자로 그려, 줄 높이가 1보다
- *  크면 줄 사이가 떠 블록 그림(claude 마스코트 등)이 끊겨 보인다. */
-export const DOM_LINE_HEIGHT = 1;
 /** 사용자 이벤트 뒤 이 시간 안의 onData는 사용자 입력이다. */
 const USER_WINDOW_MS = 100;
 
@@ -55,16 +52,12 @@ export interface TermView extends Screen {
   measure(): Size | null;
   /** 보이면 WebGL을 붙이고, 가려지면 뗀다. */
   setWebgl(on: boolean): void;
-  /** 그래픽 가속 설정. 끄면 일반 그리기에 맞게 줄 높이를 1로 둔다(아래 DOM_LINE_HEIGHT). */
-  setGpu(on: boolean): void;
   focus(): void;
   dispose(): void;
 }
 
 export interface TermOptions {
   fontSize: number;
-  /** 그래픽 가속 설정(줄 높이를 정한다, setGpu). */
-  gpu: boolean;
   /** 사용자 입력(입력 규칙을 거친 것). */
   onInput(data: string): void;
   /** 터미널 응답(커서 위치 응답 등 — 사용자 이벤트 없이 xterm이 낸 onData). */
@@ -107,7 +100,7 @@ export function createTerm(el: HTMLElement, o: TermOptions): TermView {
   const term = new Terminal({
     fontFamily: FONT_FAMILY,
     fontSize: o.fontSize,
-    lineHeight: o.gpu ? LINE_HEIGHT : DOM_LINE_HEIGHT,
+    lineHeight: LINE_HEIGHT,
     theme: THEME,
     allowTransparency: true,
     cursorBlink: true,
@@ -204,12 +197,6 @@ export function createTerm(el: HTMLElement, o: TermOptions): TermView {
     },
     setFontSize(size) {
       base = size;
-      relayout();
-    },
-    setGpu(on) {
-      const lh = on ? LINE_HEIGHT : DOM_LINE_HEIGHT;
-      if (term.options.lineHeight === lh) return;
-      term.options.lineHeight = lh;
       relayout();
     },
     setWebgl(on) {
