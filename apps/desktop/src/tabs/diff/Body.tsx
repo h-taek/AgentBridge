@@ -404,8 +404,15 @@ export function DiffBody(props: { tab: Tab & { data: DiffSource }; visible: bool
         <i>{line.kind === 'add' ? '+' : line.kind === 'del' ? '−' : ''}</i>
         <span class="dt-code">{line.text}</span>
         <Show when={line.kind !== 'meta'}>
-          <span class="dt-plus" data-probe="diff.add" title={t('diff.addNote')} onClick={() => addHere(h, i)}>
-            <Icon name="plus" size={12} />
+          {/* 메모 칸이 이 줄 아래에 열려 있으면 '−'로 늘 보이고, 누르면 닫는다. */}
+          <span
+            class="dt-plus"
+            classList={{ 'dt-open': composerAfter(h, i) }}
+            data-probe="diff.add"
+            title={composerAfter(h, i) ? t('diff.cancel') : t('diff.addNote')}
+            onClick={() => (composerAfter(h, i) ? cancel() : addHere(h, i))}
+          >
+            <Icon name={composerAfter(h, i) ? 'minus' : 'plus'} size={12} />
           </span>
         </Show>
       </div>

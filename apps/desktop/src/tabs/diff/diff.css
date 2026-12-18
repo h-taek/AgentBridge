@@ -24,7 +24,8 @@
 .diff-tab .dt-line.dt-sel { outline: 1px solid rgba(255,255,255,.4); outline-offset: -1px; }
 /* 줄 메모 '+'(목업 05 .add-c): 부호 칸 자리(줄 번호 두 칸 뒤)에 흰 네모로 뜬다. */
 .diff-tab .dt-plus { position: absolute; left: 80px; top: 1px; width: 18px; height: 18px; border-radius: 4px; background: #e6e6e6; color: #1b1b1b; display: none; place-items: center; cursor: pointer; }
-.diff-tab .dt-line:hover .dt-plus { display: grid; }
+.diff-tab .dt-line:hover .dt-plus,
+.diff-tab .dt-plus.dt-open { display: grid; }
 .diff-tab .dt-plus svg.i { width: 12px; height: 12px; }
 .diff-tab .dt-split { display: grid; grid-template-columns: 1fr 1fr; white-space: pre; color: #cccccc; }
 .diff-tab .dt-half { display: grid; grid-template-columns: 40px 18px 1fr; min-width: 0; position: relative; }

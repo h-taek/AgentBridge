@@ -185,6 +185,22 @@ describe('diff 탭 몸체', () => {
     expect(host.querySelector('[data-probe="diff.note"]')).toBeNull();
   });
 
+  // 잡는 결함: 줄의 '+'로 연 메모 칸을 같은 단추로 닫지 못하거나, 열린 동안에도 '+'로 남아 무엇을 누르면 닫히는지 알 수 없다.
+  it("줄의 '+'는 메모 칸이 열리면 '−'가 되고 누르면 닫힌다", async () => {
+    m.invoke.mockResolvedValueOnce({ root: WS, old: 'a\nb\n', new: 'a\nB\n' });
+    const { host } = mount(WORKTREE);
+    await settle();
+    const btn = () => host.querySelector('.dt-line.dt-add [data-probe="diff.add"]')!;
+    click(btn());
+    await settle();
+    expect(host.querySelector('[data-probe="diff.note"]')).not.toBeNull();
+    expect(btn().classList.contains('dt-open')).toBe(true);
+    click(btn());
+    await settle();
+    expect(host.querySelector('[data-probe="diff.note"]')).toBeNull();
+    expect(btn().classList.contains('dt-open')).toBe(false);
+  });
+
   it('보내는 순간 세션이 끝났으면 보내지 않고 알린다', async () => {
     m.invoke.mockResolvedValueOnce({ root: WS, old: 'a\nb\n', new: 'a\nB\n' });
     const { host } = mount(WORKTREE);

@@ -16,6 +16,7 @@ const PATHS: Record<string, () => JSX.Element> = {
     </>
   ),
   plus: () => <path d="M12 5v14M5 12h14" />,
+  minus: () => <path d="M5 12h14" />,
   spark: () => (
     <>
       <path d="M12 3l1.8 4.9L18.7 9.7l-4.9 1.8L12 16.4l-1.8-4.9L5.3 9.7l4.9-1.8z" />
