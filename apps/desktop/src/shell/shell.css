@@ -36,6 +36,10 @@
   outline: 1px solid rgba(255, 255, 255, 0.55);
   outline-offset: -1px;
 }
+/* 글을 쓰는 자리(편집기 본문)는 초점 테두리를 그리지 않는다(VS Code). WebKit은 마우스로 눌러도 contenteditable에 그린다. */
+.shell .cm-content:focus-visible {
+  outline: none;
+}
 .ib {
   width: 26px;
   height: 26px;
@@ -156,6 +160,10 @@
 }
 .wh.shown .name {
   color: var(--fg);
+}
+/* 윗단 탭은 닫고 목록에만 남은 워크스페이스. 두 번 누르거나 우클릭 '탭 열기'로 다시 연다. */
+.wh.closed .name {
+  color: var(--dim2);
 }
 .wh .add {
   opacity: 0;
@@ -295,7 +303,7 @@
 .ring circle + circle {
   stroke-linecap: round;
 }
-.num {
+.unit .num {
   font-size: 10.5px;
   font-weight: 600;
   color: var(--ink);
@@ -346,9 +354,14 @@
   flex: 0 1 auto;
   overflow-x: auto;
   overflow-y: hidden;
-  padding: 0 8px;
+  /* --drag-extra: 탭을 줄 끝 너머로 끄는 만큼 늘려 '+'를 함께 민다. 놓으면 미끄러지듯 돌아온다. */
+  padding: 0 calc(8px + var(--drag-extra, 0px)) 0 8px;
   margin: 0 -8px;
   scrollbar-width: none;
+  transition: padding-right 0.14s ease-out;
+}
+.wtabs.dragging {
+  transition: none;
 }
 .wtabs::-webkit-scrollbar {
   display: none;
@@ -480,9 +493,32 @@
   min-width: 0;
   min-height: 0;
 }
-/* 나란히 띄운 두 카드의 비율은 목업 01과 같다(앞 카드 1.55 : 뒤 카드 1). */
+/* 분할 보기가 아니면 양옆·아래 틈을 두지 않는다(위 틈은 탭 줄과 띄우려 남긴다). */
+.stage:not(.two) {
+  padding: 6px 0 0;
+}
 .stage.two {
-  grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr);
+  column-gap: 0;
+}
+/* 나란히 보기 가운데 가름선(8px 틈). 끌어 두 카드 몫을 바꾼다. */
+.wsplit {
+  order: 2;
+  cursor: col-resize;
+  position: relative;
+}
+.wsplit::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 3px;
+  width: 2px;
+  border-radius: 1px;
+  background: transparent;
+  transition: background 0.12s;
+}
+.wsplit:hover::after {
+  background: rgba(255, 255, 255, 0.18);
 }
 .card {
   --cb: #3a3a3a;
@@ -517,21 +553,26 @@
 .card.framed.focus {
   --cb: #6b6b6b;
 }
+/* 분할 카드 오른쪽 아래 닫기 꼬리. 테는 카드 테(.card.framed::before의 마스크로 끊긴 자리)와 두 둥근 모서리(::before·::after)로 잇는다.
+   꼬리 상자의 위·왼쪽 테는 두 모서리 사이에서만 그어야 끝이 삐져나오지 않는다 — 그래서 상자를 오른쪽·아래로 10px씩 띄운다. */
 .ctag {
   position: absolute;
-  right: 0;
-  bottom: 0;
-  width: 30px;
-  height: 26px;
-  padding: 0 0 0 8px;
+  right: 10px;
+  bottom: 10px;
+  width: 20px;
+  height: 16px;
   display: flex;
   align-items: center;
+  justify-content: center;
   border: solid var(--cb);
   border-width: 1px 0 0 1px;
   border-top-left-radius: 9px;
   color: var(--dim);
   z-index: 2;
   cursor: pointer;
+}
+.ctag svg {
+  transform: translate(4px, 4px);
 }
 .ctag:hover {
   color: var(--ink);
@@ -545,12 +586,12 @@
   background: radial-gradient(circle at 0 0, transparent 9px, var(--cb) 9px, var(--cb) 10px, transparent 10px);
 }
 .ctag::before {
-  right: 0;
+  left: 100%;
   bottom: 100%;
 }
 .ctag::after {
   right: 100%;
-  bottom: 0;
+  top: 100%;
 }
 .groups {
   flex: 1;
@@ -651,8 +692,48 @@
 .group.focus .tab.on {
   box-shadow: inset 0 1px 0 var(--acc);
 }
+/* 탭 닫기(VS Code): 고른 탭과 마우스를 올린 탭에만 보이고, 자리는 늘 차지해 탭 폭이 흔들리지 않는다. */
+.tab .x {
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  margin-right: -6px;
+  border-radius: 4px;
+  color: var(--dim2);
+  visibility: hidden;
+}
+.tab.on .x,
+.tab:hover .x {
+  visibility: visible;
+}
+.tab .x:hover {
+  color: var(--ink);
+  background: var(--hover);
+}
 .tab.drop-before {
   box-shadow: inset 2px 0 0 var(--acc);
+}
+.tab.drop-after {
+  box-shadow: inset -2px 0 0 var(--acc);
+}
+.tab.dragging {
+  opacity: 0.4;
+}
+/* 끄는 탭: 포인터를 따라가는 탭 모양(VS Code 끌기 그림). */
+.tab-ghost {
+  position: fixed;
+  left: 0;
+  top: 0;
+  height: 30px;
+  z-index: 1000;
+  pointer-events: none;
+  background: #252526;
+  color: var(--ink);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.45);
+  opacity: 0.92;
 }
 .views {
   flex: 1;
@@ -680,11 +761,13 @@
 .bodies.dragging .body {
   pointer-events: none;
 }
+/* 놓일 자리(VS Code editorGroup.dropBackground #53595D80). 자리가 바뀌면 미끄러지듯 옮긴다. */
 .drop-zone {
   position: absolute;
-  background: rgba(255, 255, 255, 0.06);
+  background: rgba(83, 89, 93, 0.5);
   pointer-events: none;
   z-index: 4;
+  transition: left 0.12s ease-out, top 0.12s ease-out, width 0.12s ease-out, height 0.12s ease-out;
 }
 .vbody {
   flex: 1;
@@ -777,4 +860,80 @@
   align-items: center;
   gap: 2px;
   padding: 0 8px;
+}
+
+/* 분할 보기의 빈 옆자리 */
+.empty-split .es {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 24px;
+}
+.empty-split .es-t {
+  color: var(--ink);
+  font-size: 13px;
+}
+.empty-split .es-h {
+  color: var(--dim);
+  font-size: 12px;
+  margin-bottom: 10px;
+}
+.empty-split .es-list {
+  display: flex;
+  flex-direction: column;
+  min-width: 220px;
+  max-width: 320px;
+  width: 100%;
+}
+.empty-split .es-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 30px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--fg);
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+.empty-split .es-row:hover {
+  background: rgba(255, 255, 255, 0.06);
+}
+.empty-split .es-row span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.wtab.empty {
+  min-width: 120px;
+  border: 1px dashed var(--line2);
+  border-bottom: 0;
+}
+.wtabs.dragging .wtab {
+  cursor: grabbing;
+}
+/* 워크스페이스 탭을 화면에 끌 때 놓일 쪽(세션 탭 .drop-zone과 같은 색). */
+.ws-drop-zone {
+  position: fixed;
+  z-index: 50;
+  pointer-events: none;
+  background: rgba(83, 89, 93, 0.5);
+  border-radius: 8px;
+  transition: left 0.12s ease-out, top 0.12s ease-out, width 0.12s ease-out, height 0.12s ease-out;
+}
+.wtabs > .lifted.off-strip {
+  opacity: 0.5;
+}
+/* 끄는 탭 묶음은 다른 탭 위로 띄운다. */
+.wtabs > .lifted {
+  position: relative;
+  z-index: 2;
+  opacity: 0.92;
 }

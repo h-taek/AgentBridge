@@ -24,9 +24,10 @@ function apply(fn: (s: AppState) => AppState): void {
   const before = unwrap(state);
   const next = fn(before);
   if (next === before) return;
-  const paths = before.workspaces.map((w) => w.path).join('\n');
+  const paths = before.listed.join('\n');
   setState(reconcile(next, { key: 'id', merge: true }));
-  if (state.workspaces.map((w) => w.path).join('\n') !== paths) void syncWorkspaces();
+  // core에는 왼쪽 목록 전체를 등록한다(탭만 닫은 워크스페이스도 세션 목록이 보이게).
+  if (state.listed.join('\n') !== paths) void syncWorkspaces();
   scheduleSave();
 }
 
@@ -34,8 +35,14 @@ function apply(fn: (s: AppState) => AppState): void {
 
 export const openWorkspace = (path: string, opts?: { stay?: boolean }) => apply((s) => A.openWorkspace(s, path, opts));
 export const closeWorkspace = (path: string) => apply((s) => A.closeWorkspace(s, path));
+export const forgetWorkspace = (path: string) => apply((s) => A.forgetWorkspace(s, path));
 export const focusWorkspace = (path: string) => apply((s) => A.focusWorkspace(s, path));
 export const setSideBySide = (a: string, b: string | null) => apply((s) => A.setSideBySide(s, a, b));
+export const dropWorkspace = (path: string, side: 'left' | 'right') => apply((s) => A.dropWorkspace(s, path, side));
+export const moveWorkspace = (path: string, to: number) => apply((s) => A.moveWorkspace(s, path, to));
+export const setSplitRatio = (r: number) => apply((s) => A.setSplitRatio(s, r));
+export const openSplit = (path: string) => apply((s) => A.openSplit(s, path));
+export const closeSplit = () => apply((s) => A.closeSplit(s));
 export const openTab = (path: string, tab: Tab, opts?: { groupId?: string; focus?: boolean }) =>
   apply((s) => A.openTab(s, path, tab, opts));
 /** 확인 없이 뺀다. 사용자가 닫는 길은 shell/closing의 requestCloseTabs다(beforeClose·모은 확인). */
@@ -151,7 +158,7 @@ function settle(seq: number, outcome: { result: HostWorkspacesSetResult } | { er
 
 /** 지금 목록을 core에 알린다. 백엔드가 하나씩 보내고 마지막 목록만 남기므로 여기서는 부르기만 한다. */
 function syncWorkspaces(): Promise<void> {
-  const paths = state.workspaces.map((w) => w.path);
+  const paths = [...state.listed];
   const seq = ++syncSeq;
   sentLists.set(seq, listKey(paths));
   return setWorkspaces(paths).then(
@@ -174,21 +181,21 @@ function onChannelAnswer(result: HostWorkspacesSetResult): void {
  */
 function rollBack(reason: string): void {
   unsent = true;
-  const extra = state.workspaces.map((w) => w.path).filter((p) => !confirmed.includes(p));
+  const extra = state.listed.filter((p) => !confirmed.includes(p));
   if (extra.length === 0) {
     toast({ kind: 'error', message: t('shell.workspace.syncFailed', [reason]) });
     return;
   }
   toast({ kind: 'error', message: t('shell.workspace.openFailed', [extra.join(', '), reason]) });
-  apply((s) => extra.reduce(A.closeWorkspace, s));
+  apply((s) => extra.reduce(A.forgetWorkspace, s));
 }
 
 function applyIds(result: HostWorkspacesSetResult): void {
   const before = unwrap(state);
   const { state: next, dropped } = A.applyWorkspaceIds(before, result);
   // id가 새로 생겼거나 바뀐 워크스페이스, 그리고 목록을 아직 받지 않은 워크스페이스(복원한 것)는 세션 목록을 받는다.
-  const newIds = next.workspaces.filter(
-    (w) => w.workspaceId !== before.workspaces.find((b) => b.path === w.path)?.workspaceId || !(w.path in before.sessions),
+  const newIds = next.listed.filter(
+    (p) => A.listedEntry(next, p)?.workspaceId !== A.listedEntry(before, p)?.workspaceId || !(p in before.sessions),
   );
   apply(() => next);
   const gone = new Set(dropped.map((d) => d.path));
@@ -200,16 +207,16 @@ function applyIds(result: HostWorkspacesSetResult): void {
         : t('shell.workspace.duplicate', [d.path, d.other ?? '']);
     toast({ kind: 'error', message });
   }
-  for (const w of newIds) void refreshSessions(w.path);
+  for (const p of newIds) void refreshSessions(p);
 }
 
 // ─── 세션 목록 ───
 
 export async function refreshSessions(path: string): Promise<void> {
-  const w = state.workspaces.find((x) => x.path === path);
-  if (!w?.workspaceId) return;
+  const workspaceId = A.listedEntry(unwrap(state), path)?.workspaceId;
+  if (!workspaceId) return;
   try {
-    const items: SessionListItem[] = await request('session.list', { workspaceId: w.workspaceId });
+    const items: SessionListItem[] = await request('session.list', { workspaceId });
     apply((s) => A.setSessions(s, path, items));
   } catch {
     // 연결이 끊겼으면 다시 붙을 때 새로 받는다.
@@ -217,7 +224,7 @@ export async function refreshSessions(path: string): Promise<void> {
 }
 
 export async function refreshAllSessions(): Promise<void> {
-  await Promise.all(state.workspaces.map((w) => refreshSessions(w.path)));
+  await Promise.all(state.listed.map((p) => refreshSessions(p)));
 }
 
 export function errorText(e: unknown): string {
@@ -262,7 +269,7 @@ export async function restoreWindow(): Promise<void> {
         setState(reconcile(fit(back), { key: 'id', merge: true }));
       }
     }
-    confirmed = state.workspaces.map((w) => w.path);
+    confirmed = [...state.listed];
   } catch {
     // 저장소를 못 읽으면 빈 상태로 시작한다.
   }
@@ -284,8 +291,8 @@ export function connectStore(): () => void {
     window.addEventListener('resize', fitToWindow);
     const offs = [
       on('sessions.changed', (p) => {
-        const w = state.workspaces.find((x) => x.workspaceId === p.workspaceId);
-        if (w) void refreshSessions(w.path);
+        const path = state.listed.find((x) => A.listedEntry(unwrap(state), x)?.workspaceId === p.workspaceId);
+        if (path) void refreshSessions(path);
       }),
       // 다시 붙으면 목록을 새로 받는다(백엔드가 마지막 워크스페이스 목록을 다시 보내고 그 답이 onWorkspaces로 온다).
       onWorkspaces((r) => onChannelAnswer(r)),

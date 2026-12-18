@@ -41,6 +41,7 @@
   "menu.closeOthers": "Close Others",
   "menu.closeRight": "Close to the Right",
   "menu.openSplit": "Open in Split View",
+  "menu.closeSplit": "Close Split View",
   "menu.reveal": "Reveal in Finder",
   "menu.copyPath": "Copy Path",
   "menu.splitRight": "Split Right",
@@ -91,5 +92,10 @@
   "cmd.openWorkspace": "Open Workspace",
   "cmd.openWorkspace.desc": "Pick a folder and open it as a workspace",
   "cmd.refresh": "Refresh",
-  "cmd.refresh.desc": "Fetch the session list and usage again"
+  "cmd.refresh.desc": "Fetch the session list and usage again",
+  "split.emptyTitle": "Choose a workspace to show alongside",
+  "split.emptyHint": "Click a tab above or pick one below",
+  "split.openFolder": "Open Folder",
+  "left.openTab": "Open Tab",
+  "left.removeFromList": "Remove from List"
 }

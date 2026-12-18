@@ -23,6 +23,7 @@ import {
   type Group,
   type Layout,
   type NewSessionDraft,
+  type ParkedWorkspace,
   type PendingSession,
   type Tab,
   type WorkspaceView,
@@ -165,12 +166,28 @@ export function visibleWorkspaces(s: AppState): string[] {
   return [s.focusPath];
 }
 
+/** 옆자리가 빈 분할 보기를 지금 보고 있는가. */
+export function pendingSplitShown(s: AppState): boolean {
+  return s.center === 'tabs' && s.splitPending !== null && s.splitPending === s.focusPath;
+}
+
 // ─── 워크스페이스 ───
 
 /** `stay`면 보던 화면(center)과 초점을 옮기지 않고 목록에만 더한다(새 세션 화면이 세션을 시작하기 전에 폴더를 열 때). */
 export function openWorkspace(s: AppState, path: string, opts: { stay?: boolean } = {}): AppState {
   const n = draft(s);
-  if (!findWorkspace(n, path)) n.workspaces.push(emptyWorkspace(path));
+  if (!findWorkspace(n, path)) {
+    const w = emptyWorkspace(path);
+    // 탭만 닫았던 워크스페이스면 이름과 core id를 그대로 잇는다.
+    const parked = n.parked[path];
+    if (parked) {
+      w.title = parked.title;
+      w.workspaceId = parked.workspaceId;
+      delete n.parked[path];
+    }
+    n.workspaces.push(w);
+  }
+  if (!n.listed.includes(path)) n.listed.push(path);
   if (opts.stay) {
     n.focusPath ??= path;
     return n;
@@ -180,18 +197,38 @@ export function openWorkspace(s: AppState, path: string, opts: { stay?: boolean 
   return n;
 }
 
+/** 윗단 탭을 닫는다. 왼쪽 목록에는 남는다(parked, 세션 목록도 그대로). */
 export function closeWorkspace(s: AppState, path: string): AppState {
   const i = s.workspaces.findIndex((w) => w.path === path);
   if (i < 0) return s;
   const n = draft(s);
-  n.workspaces.splice(i, 1);
+  const [w] = n.workspaces.splice(i, 1);
+  n.parked[path] = { title: w!.title, workspaceId: w!.workspaceId };
+  if (!n.listed.includes(path)) n.listed.push(path);
   if (n.sideBySide?.includes(path)) n.sideBySide = null;
+  if (n.splitPending === path) n.splitPending = null;
   if (n.focusPath === path) n.focusPath = (n.workspaces[i] ?? n.workspaces[i - 1])?.path ?? null;
   // 마지막 워크스페이스를 닫으면 어느 화면에서 닫았든 새 세션 화면이다(컨텍스트·메모리·설정에서 ⇧⌘W).
   if (n.workspaces.length === 0) n.center = 'new-session';
+  return n;
+}
+
+/** 왼쪽 목록에서 뺀다(탭이 열려 있으면 탭도 닫는다). core 등록과 세션 목록도 함께 놓는다. */
+export function forgetWorkspace(s: AppState, path: string): AppState {
+  if (!s.listed.includes(path) && !findWorkspace(s, path)) return s;
+  const n = draft(closeWorkspace(s, path));
+  delete n.parked[path];
+  n.listed = n.listed.filter((p) => p !== path);
   const { [path]: _gone, ...sessions } = n.sessions;
   n.sessions = sessions;
   return n;
+}
+
+/** 왼쪽 목록의 워크스페이스 이름과 core id(탭이 열렸든 닫혔든). */
+export function listedEntry(s: AppState, path: string): ParkedWorkspace | null {
+  const w = findWorkspace(s, path);
+  if (w) return { title: w.title, workspaceId: w.workspaceId };
+  return s.parked[path] ?? null;
 }
 
 /** 열린 워크스페이스가 없으면 가운데는 홈·탭 화면이 아니라 새 세션 화면이다(spec/02 6.2절). 그 밖의 화면은 그대로 둔다. */
@@ -201,6 +238,8 @@ function settleCenter(n: AppState): void {
 
 export function focusWorkspace(s: AppState, path: string): AppState {
   if (!findWorkspace(s, path)) return s;
+  // 옆자리가 빈 분할 보기를 보고 있을 때 다른 워크스페이스를 고르면 그 자리에 들어간다(Chrome 분할 보기).
+  if (pendingSplitShown(s) && path !== s.splitPending) return setSideBySide(s, s.splitPending!, path);
   const n = draft(s);
   n.focusPath = path;
   n.center = 'tabs';
@@ -210,6 +249,7 @@ export function focusWorkspace(s: AppState, path: string): AppState {
 /** a와 b를 나란히 띄운다(b는 a 바로 뒤 탭으로 옮긴다). b가 null이면 나란히 보기를 푼다. */
 export function setSideBySide(s: AppState, a: string, b: string | null): AppState {
   const n = draft(s);
+  n.splitPending = null;
   if (b === null || a === b || !findWorkspace(n, a) || !findWorkspace(n, b)) {
     n.sideBySide = null;
     return n;
@@ -225,6 +265,70 @@ export function setSideBySide(s: AppState, a: string, b: string | null): AppStat
   return n;
 }
 
+/**
+ * 워크스페이스 탭을 화면에 끌어 놓는다(세션 탭을 칸에 놓아 나누듯). 지금 보이는 워크스페이스의 왼쪽·오른쪽에 넣어 나란히 본다.
+ * 이미 나란히 보는 중이면 놓은 쪽 자리를 바꾸고, 옆자리가 빈 분할이면 그 자리에 넣는다. 이미 보이는 워크스페이스는 그대로다.
+ */
+export function dropWorkspace(s: AppState, path: string, side: 'left' | 'right'): AppState {
+  if (s.center !== 'tabs' || !findWorkspace(s, path)) return s;
+  if (pendingSplitShown(s)) return path === s.splitPending ? s : setSideBySide(s, s.splitPending!, path);
+  const shown = visibleWorkspaces(s);
+  if (shown.length === 0 || shown.includes(path)) return s;
+  const keep = shown.length === 2 ? (side === 'left' ? shown[1] : shown[0]) : shown[0];
+  const n = side === 'left' ? setSideBySide(s, path, keep) : setSideBySide(s, keep, path);
+  n.focusPath = path;
+  return n;
+}
+
+/** 윗단 탭 순서를 바꾼다: path의 탭(나란히 띄운 짝이면 짝 둘)을 탭 묶음 순서 to 자리로 옮긴다(Chrome 탭 끌기). */
+export function moveWorkspace(s: AppState, path: string, to: number): AppState {
+  const pair = s.sideBySide;
+  const units: string[][] = [];
+  for (const w of s.workspaces) {
+    if (pair && w.path === pair[1]) continue;
+    units.push(pair && w.path === pair[0] ? [pair[0], pair[1]] : [w.path]);
+  }
+  const from = units.findIndex((u) => u.includes(path));
+  const at = Math.max(0, Math.min(units.length - 1, to));
+  if (from < 0 || from === at) return s;
+  const [moved] = units.splice(from, 1);
+  units.splice(at, 0, moved!);
+  const n = draft(s);
+  const byPath = new Map(n.workspaces.map((w) => [w.path, w]));
+  n.workspaces = units.flat().map((p) => byPath.get(p)!);
+  return n;
+}
+
+const clampRatio = (r: number) => Math.max(0.2, Math.min(0.8, r));
+
+/** 나란히 보기의 두 카드 몫을 바꾼다(가운데 가름선 끌기). */
+export function setSplitRatio(s: AppState, ratio: number): AppState {
+  const r = clampRatio(ratio);
+  if (r === s.splitRatio) return s;
+  const n = draft(s);
+  n.splitRatio = r;
+  return n;
+}
+
+/** 분할 보기로 연다: 이 워크스페이스를 한쪽에 두고 옆자리는 비운다(Chrome 분할 보기). 이미 나란히 보던 짝은 푼다. */
+export function openSplit(s: AppState, path: string): AppState {
+  if (!findWorkspace(s, path)) return s;
+  const n = draft(s);
+  n.sideBySide = null;
+  n.splitPending = path;
+  n.focusPath = path;
+  n.center = 'tabs';
+  return n;
+}
+
+/** 분할 보기를 닫는다(짝이든 빈 옆자리든). */
+export function closeSplit(s: AppState): AppState {
+  const n = draft(s);
+  n.sideBySide = null;
+  n.splitPending = null;
+  return n;
+}
+
 /** 경로마다 core가 돌려준 workspaceId를 넣는다. 막힌 폴더와 앞 경로와 같은 id로 풀린 경로는 빼고 알릴 것으로 돌려준다. */
 export function applyWorkspaceIds(
   s: AppState,
@@ -233,28 +337,30 @@ export function applyWorkspaceIds(
   let n = draft(s);
   const dropped: { path: string; reason: 'blocked' | 'duplicate'; message?: string; other?: string }[] = [];
   const owner = new Map<string, string>();
-  for (const w of [...n.workspaces]) {
-    const answer = result.workspaces.find((r) => r.path === w.path);
+  for (const path of [...n.listed]) {
+    const answer = result.workspaces.find((r) => r.path === path);
     if (!answer) continue;
     if (answer.workspaceId === null) {
-      dropped.push({ path: w.path, reason: 'blocked', message: answer.error?.message });
-      n = closeWorkspace(n, w.path);
+      dropped.push({ path, reason: 'blocked', message: answer.error?.message });
+      n = forgetWorkspace(n, path);
       continue;
     }
     const first = owner.get(answer.workspaceId);
     if (first !== undefined) {
-      dropped.push({ path: w.path, reason: 'duplicate', other: first });
-      n = closeWorkspace(n, w.path);
+      dropped.push({ path, reason: 'duplicate', other: first });
+      n = forgetWorkspace(n, path);
       continue;
     }
-    owner.set(answer.workspaceId, w.path);
-    findWorkspace(n, w.path)!.workspaceId = answer.workspaceId;
+    owner.set(answer.workspaceId, path);
+    const w = findWorkspace(n, path);
+    if (w) w.workspaceId = answer.workspaceId;
+    else if (n.parked[path]) n.parked[path].workspaceId = answer.workspaceId;
   }
   return { state: n, dropped };
 }
 
 export function setSessions(s: AppState, path: string, items: SessionListItem[]): AppState {
-  if (!findWorkspace(s, path)) return s;
+  if (!s.listed.includes(path)) return s;
   return { ...s, sessions: { ...s.sessions, [path]: items } };
 }
 
@@ -682,8 +788,11 @@ export function serialize(s: AppState): Record<string, unknown> {
         }),
       })),
     })),
+    listed: s.listed,
+    parked: Object.entries(s.parked).map(([path, p]) => ({ path, title: p.title, workspaceId: p.workspaceId })),
     focusPath: s.focusPath,
     sideBySide: s.sideBySide,
+    splitRatio: s.splitRatio,
     rightPanel: s.rightPanel,
     left: s.left,
   };
@@ -729,12 +838,26 @@ export function restore(json: unknown): AppState {
     w = repairWorkspace(w, lost);
     n.workspaces.push(w);
   }
+  if (Array.isArray(json.parked)) {
+    for (const raw of json.parked) {
+      if (!isObj(raw) || typeof raw.path !== 'string' || findWorkspace(n, raw.path) || raw.path in n.parked) continue;
+      n.parked[raw.path] = {
+        title: typeof raw.title === 'string' ? raw.title : basename(raw.path),
+        workspaceId: typeof raw.workspaceId === 'string' ? raw.workspaceId : null,
+      };
+    }
+  }
+  // 왼쪽 목록 순서: 저장된 순서에서 아는 경로만, 빠진 워크스페이스는 뒤에 붙인다(옛 저장본은 윗단 탭 순서).
+  const known = new Set([...n.workspaces.map((w) => w.path), ...Object.keys(n.parked)]);
+  const order = Array.isArray(json.listed) ? json.listed.filter((p): p is string => typeof p === 'string' && known.has(p)) : [];
+  n.listed = [...new Set([...order, ...known])];
   if (typeof json.focusPath === 'string' && findWorkspace(n, json.focusPath)) n.focusPath = json.focusPath;
   else n.focusPath = n.workspaces[0]?.path ?? null;
   const pair = json.sideBySide;
   if (Array.isArray(pair) && pair.length === 2 && pair.every((p) => typeof p === 'string' && findWorkspace(n, p))) {
     n.sideBySide = [pair[0], pair[1]];
   }
+  if (typeof json.splitRatio === 'number' && Number.isFinite(json.splitRatio)) n.splitRatio = clampRatio(json.splitRatio);
   if (isObj(json.rightPanel)) {
     const r = json.rightPanel;
     if (typeof r.open === 'boolean') n.rightPanel.open = r.open;

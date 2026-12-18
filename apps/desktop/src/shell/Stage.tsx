@@ -10,21 +10,125 @@ import { For, Index, Show, createEffect, createMemo, createSignal, onCleanup, on
 import { Dynamic } from 'solid-js/web';
 import { t } from '../i18n';
 import { openMenu } from '../overlays';
-import { findTab, findWorkspace, sessionIdOf, visibleWorkspaces } from '../state/actions';
+import { findTab, findWorkspace, sessionIdOf, visibleWorkspaces, pendingSplitShown } from '../state/actions';
 import type { Layout, Tab } from '../state/model';
-import { dropTab, focusGroup, focusTab, moveTab, resizeLayout, setSideBySide, splitGroup, state } from '../state/store';
+import { dropTab, focusGroup, focusTab, moveTab, resizeLayout, setSideBySide, setSplitRatio, splitGroup, state, closeSplit, focusWorkspace } from '../state/store';
 import { getTabKind } from '../tabs/registry';
 import { StatusDot } from '../ui/dot';
 import { Icon } from '../ui/icons';
-import { requestCloseTabs } from './actions';
+import { pickWorkspaceFolder, requestCloseTabs } from './actions';
 import { dragWithPointer } from './drag';
 
-const DRAG_TYPE = 'application/x-agentbridge-tab';
+type Zone = 'center' | 'right' | 'down';
 
-/** 탭을 끄는 동안에는 몸체 층이 포인터를 받지 않아 아래 그룹 자리가 놓기를 받는다. */
+/** 탭을 끄는 동안에는 몸체 층이 포인터를 받지 않는다(몸체 속 iframe·터미널이 움직임을 삼키지 않게). */
 const [dragging, setDragging] = createSignal(false);
 /** 끄는 탭을 놓을 그룹과 자리. 표시는 몸체 위에 보이도록 몸체 층에 그린다. */
-const [dropHint, setDropHint] = createSignal<{ gid: string; zone: 'center' | 'right' | 'down' } | null>(null);
+const [dropHint, setDropHint] = createSignal<{ gid: string; zone: Zone } | null>(null);
+/** 끄는 탭을 탭 줄 사이에 넣을 자리(그 그룹 탭 줄의 몇 번째 앞). */
+const [stripHint, setStripHint] = createSignal<{ gid: string; index: number } | null>(null);
+
+// ─── 탭 끌기 ───
+// 웹뷰의 HTML 끌어 놓기는 쓰지 않는다: 창이 Finder 파일 끌어 놓기를 받으려고 끌기를 네이티브에서 가로채 페이지에 dragover·drop이
+// 오지 않는다. 포인터로 직접 끈다(VS Code처럼 탭 모양이 포인터를 따라가고, 놓일 자리를 칠한다).
+
+function stripIndexAt(strip: HTMLElement, x: number): number {
+  const heads = [...strip.querySelectorAll<HTMLElement>('.tab')];
+  const i = heads.findIndex((h) => {
+    const r = h.getBoundingClientRect();
+    return x < r.left + r.width / 2;
+  });
+  return i < 0 ? heads.length : i;
+}
+
+function zoneAt(el: HTMLElement, x: number, y: number): Zone {
+  const r = el.getBoundingClientRect();
+  if (x > r.left + r.width * 0.7) return 'right';
+  if (y > r.top + r.height * 0.7) return 'down';
+  return 'center';
+}
+
+const inside = (el: Element | null, x: number, y: number): el is HTMLElement => {
+  if (!el) return false;
+  const r = el.getBoundingClientRect();
+  return x >= r.left && x <= r.right && y >= r.top && y <= r.bottom;
+};
+
+type DropTarget = { gid: string; index: number } | { gid: string; zone: Zone };
+
+/** 포인터 아래 놓을 곳. 같은 워크스페이스의 그룹만 받는다(dropTab과 같다). */
+function targetAt(path: string, x: number, y: number): DropTarget | null {
+  const groups = findWorkspace(state, path)?.groups ?? {};
+  for (const g of document.querySelectorAll<HTMLElement>('.group[data-group]')) {
+    const gid = g.dataset.group!;
+    if (!(gid in groups)) continue;
+    const strip = g.querySelector('.tabs');
+    if (inside(strip, x, y)) return { gid, index: stripIndexAt(strip, x) };
+    const views = g.querySelector('.views');
+    if (inside(views, x, y)) return { gid, zone: zoneAt(views, x, y) };
+  }
+  return null;
+}
+
+function startTabDrag(e: PointerEvent, path: string, id: string): void {
+  if (e.button !== 0) return;
+  const src = e.currentTarget as HTMLElement;
+  const x0 = e.clientX;
+  const y0 = e.clientY;
+  let ghost: HTMLElement | null = null;
+  let target: DropTarget | null = null;
+  const show = (t: DropTarget | null) => {
+    target = t;
+    setStripHint(t && 'index' in t ? t : null);
+    setDropHint(t && 'zone' in t ? t : null);
+  };
+  const move = (ev: PointerEvent) => {
+    if (!ghost) {
+      if (Math.hypot(ev.clientX - x0, ev.clientY - y0) < 5) return;
+      ghost = src.cloneNode(true) as HTMLElement;
+      ghost.className = 'tab tab-ghost';
+      document.body.append(ghost);
+      src.classList.add('dragging');
+      setDragging(true);
+      try {
+        src.setPointerCapture(ev.pointerId);
+      } catch {
+        // 창 안 움직임은 window에서 받는다.
+      }
+    }
+    ghost.style.transform = `translate(${ev.clientX + 10}px, ${ev.clientY + 8}px)`;
+    show(targetAt(path, ev.clientX, ev.clientY));
+  };
+  const finish = (drop: boolean) => {
+    window.removeEventListener('pointermove', move, true);
+    window.removeEventListener('pointerup', up, true);
+    window.removeEventListener('pointercancel', cancel, true);
+    window.removeEventListener('keydown', key, true);
+    window.removeEventListener('blur', cancel);
+    if (!ghost) return;
+    ghost.remove();
+    src.classList.remove('dragging');
+    setDragging(false);
+    const t = target;
+    show(null);
+    if (!drop || !t) return;
+    if ('index' in t) moveTab(id, t.gid, t.index);
+    else dropTab(id, t.gid, t.zone);
+  };
+  const up = () => finish(true);
+  const cancel = () => finish(false);
+  const key = (ev: KeyboardEvent) => {
+    if (ev.key !== 'Escape' || !ghost) return;
+    ev.preventDefault();
+    ev.stopPropagation();
+    cancel();
+  };
+  window.addEventListener('pointermove', move, true);
+  window.addEventListener('pointerup', up, true);
+  window.addEventListener('pointercancel', cancel, true);
+  window.addEventListener('keydown', key, true);
+  window.addEventListener('blur', cancel);
+}
 
 // ─── 그룹 자리 ───
 
@@ -88,7 +192,17 @@ function registerSlot(gid: string, el: HTMLElement): void {
 
 export function Stage() {
   const visible = createMemo(() => (state.center === 'tabs' ? visibleWorkspaces(state) : []));
-  const two = () => visible().length === 2;
+  const pending = () => pendingSplitShown(state);
+  let stage!: HTMLDivElement;
+  // 가운데 가름선 끌기: 포인터가 있는 자리를 왼쪽 카드 몫으로 삼는다(가름선 폭 8px의 가운데).
+  const startRatioDrag = (e: PointerEvent) => {
+    const box = stage.getBoundingClientRect();
+    const cs = getComputedStyle(stage);
+    const left = box.left + parseFloat(cs.paddingLeft);
+    const width = box.width - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight) - 8;
+    dragWithPointer(e, (ev) => setSplitRatio((ev.clientX - left - 4) / width));
+  };
+  const two = () => visible().length === 2 || pending();
   // 워크스페이스는 경로로 묶는다(배열 위치로 맞추면 앞을 닫을 때 뒤 카드가 앞 카드 자리로 다시 그려진다).
   const paths = createMemo(() => state.workspaces.map((w) => w.path), undefined, {
     equals: (a, b) => a.length === b.length && a.every((p, i) => p === b[i]),
@@ -100,12 +214,27 @@ export function Stage() {
     void state.left.open;
     void state.rightPanel.open;
     void state.rightPanel.width;
+    void state.splitRatio;
     scheduleMeasure();
   });
   return (
     <>
-      <div class="stage" classList={{ two: two() }} data-probe="shell.stage">
-        <For each={paths()}>{(path) => <Card path={path} shown={visible().includes(path)} framed={two()} />}</For>
+      <div
+        ref={stage}
+        class="stage"
+        classList={{ two: two() }}
+        style={two() ? { 'grid-template-columns': `minmax(0, ${state.splitRatio}fr) 8px minmax(0, ${1 - state.splitRatio}fr)` } : {}}
+        data-probe="shell.stage"
+      >
+        <For each={paths()}>
+          {(path) => <Card path={path} shown={visible().includes(path)} framed={two()} order={visible().indexOf(path) === 1 ? 3 : 1} />}
+        </For>
+        <Show when={two()}>
+          <div class="wsplit" data-probe="shell.stage.divider" onPointerDown={startRatioDrag} />
+        </Show>
+        <Show when={pending()}>
+          <EmptySplit />
+        </Show>
       </div>
       <Bodies visible={visible()} />
     </>
@@ -167,6 +296,10 @@ function BodyFrame(props: { id: string; visible: string[] }) {
   const focused = () => shown() && state.focusPath === place()!.path && workspace()!.focusGroupId === place()!.groupId;
   const rect = () => (place() ? rects().get(place()!.groupId) : undefined);
   const kind = () => (place() ? getTabKind(place()!.tab.kind) : undefined);
+  // 몸체에 넘기는 탭·종류는 마지막 값을 쥔다. 탭이 닫히는 그 갱신에서 몸체 안 계산이 먼저 돌아 사라진 값을 읽으면(Show의
+  // keyed 접근자) 오류가 나 갱신 전체가 멈춘다(탭이 닫히지 않는다).
+  const lastTab = createMemo<Tab | undefined>((prev) => place()?.tab ?? prev);
+  const lastKind = createMemo<ReturnType<typeof getTabKind>>((prev) => kind() ?? prev);
   return (
     <div
       class="body"
@@ -186,17 +319,45 @@ function BodyFrame(props: { id: string; visible: string[] }) {
       onPointerDown={() => focusTab(props.id)}
     >
       <Show when={place()}>
-        {(p) => (
-          <Show when={kind()} fallback={<div class="vbody">{p().tab.title}</div>}>
-            {(k) => <Dynamic component={k().Body} tab={p().tab as never} visible={shown()} focused={focused()} />}
-          </Show>
-        )}
+        <Show when={kind()} fallback={<div class="vbody">{lastTab()?.title}</div>}>
+          <Dynamic component={lastKind()!.Body} tab={lastTab() as never} visible={shown()} focused={focused()} />
+        </Show>
       </Show>
     </div>
   );
 }
 
-function Card(props: { path: string; shown: boolean; framed: boolean }) {
+/** 분할 보기의 빈 옆자리(Chrome 분할 보기). 윗단 탭을 누르거나 여기 목록에서 고르면 그 워크스페이스가 들어간다. */
+function EmptySplit() {
+  const others = () => state.workspaces.filter((w) => w.path !== state.splitPending);
+  return (
+    <section class="card framed empty-split" style={{ order: 3 }} data-probe="shell.card.empty">
+      <button type="button" class="ctag" title={t('shell.menu.closeSplit')} onClick={() => closeSplit()}>
+        <Icon name="x" size={13} />
+      </button>
+      <div class="es">
+        <div class="es-t">{t('shell.split.emptyTitle')}</div>
+        <div class="es-h">{t('shell.split.emptyHint')}</div>
+        <div class="es-list">
+          <For each={others()}>
+            {(w) => (
+              <button type="button" class="es-row" title={w.path} onClick={() => focusWorkspace(w.path)}>
+                <Icon name="folder" size={14} />
+                <span>{w.path.split('/').pop()}</span>
+              </button>
+            )}
+          </For>
+          <button type="button" class="es-row" onClick={() => void pickWorkspaceFolder()}>
+            <Icon name="plus" size={14} />
+            <span>{t('shell.split.openFolder')}</span>
+          </button>
+        </div>
+      </div>
+    </section>
+  );
+}
+
+function Card(props: { path: string; shown: boolean; framed: boolean; order: number }) {
   const w = () => findWorkspace(state, props.path);
   const focus = () => state.focusPath === props.path;
   return (
@@ -205,6 +366,7 @@ function Card(props: { path: string; shown: boolean; framed: boolean }) {
         class="card"
         classList={{ framed: props.framed, focus: props.framed && focus() }}
         hidden={!props.shown}
+        style={{ order: props.order }}
         data-probe="shell.card"
         data-workspace={props.path}
       >
@@ -270,19 +432,10 @@ function SplitView(props: { path: string; node: Extract<Layout, { dir: string }>
   );
 }
 
-function hasTab(e: DragEvent): boolean {
-  return !!e.dataTransfer?.types.includes(DRAG_TYPE);
-}
-
 function GroupView(props: { path: string; gid: string }) {
   const w = () => findWorkspace(state, props.path);
   const g = () => w()?.groups[props.gid];
   const isFocus = () => state.focusPath === props.path && w()?.focusGroupId === props.gid;
-  const setZone = (zone: 'center' | 'right' | 'down' | null) => {
-    if (zone) setDropHint({ gid: props.gid, zone });
-    else if (dropHint()?.gid === props.gid) setDropHint(null);
-  };
-  const [before, setBefore] = createSignal<number | null>(null);
   let strip!: HTMLDivElement;
   let views!: HTMLDivElement;
   onMount(() => registerSlot(props.gid, views));
@@ -293,21 +446,6 @@ function GroupView(props: { path: string; gid: string }) {
     if (!id) return;
     queueMicrotask(() => strip.querySelector<HTMLElement>(`[data-tab="${CSS.escape(id)}"]`)?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' }));
   });
-
-  const stripIndex = (e: DragEvent): number => {
-    const heads = [...strip.querySelectorAll<HTMLElement>('.tab')];
-    const i = heads.findIndex((h) => {
-      const r = h.getBoundingClientRect();
-      return e.clientX < r.left + r.width / 2;
-    });
-    return i < 0 ? heads.length : i;
-  };
-  const zoneOf = (e: DragEvent, el: HTMLElement): 'center' | 'right' | 'down' => {
-    const r = el.getBoundingClientRect();
-    if (e.clientX > r.left + r.width * 0.7) return 'right';
-    if (e.clientY > r.top + r.height * 0.7) return 'down';
-    return 'center';
-  };
 
   return (
     <div
@@ -329,58 +467,40 @@ function GroupView(props: { path: string; gid: string }) {
           // 세로 바퀴를 가로 스크롤로 바꾼다(VS Code 탭 줄과 같다).
           if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) strip.scrollLeft += e.deltaY;
         }}
-        onDragOver={(e) => {
-          if (!hasTab(e)) return;
-          e.preventDefault();
-          setBefore(stripIndex(e));
-        }}
-        onDragLeave={() => setBefore(null)}
-        onDrop={(e) => {
-          const id = e.dataTransfer?.getData(DRAG_TYPE);
-          setBefore(null);
-          if (!id) return;
-          e.preventDefault();
-          moveTab(id, props.gid, stripIndex(e));
-        }}
       >
         <For each={g()?.tabs.map((x) => x.id) ?? []}>
-          {(id, i) => (
-            <TabHead path={props.path} gid={props.gid} id={id} dropBefore={before() === i()} />
-          )}
+          {(id, i) => {
+            const at = () => {
+              const h = stripHint();
+              return h?.gid === props.gid ? h.index : -1;
+            };
+            return (
+              <TabHead
+                path={props.path}
+                gid={props.gid}
+                id={id}
+                dropBefore={at() === i()}
+                dropAfter={at() === (g()?.tabs.length ?? 0) && i() === (g()?.tabs.length ?? 0) - 1}
+              />
+            );
+          }}
         </For>
       </div>
-      <div
-        ref={views}
-        class="views"
-        onDragOver={(e) => {
-          if (!hasTab(e)) return;
-          e.preventDefault();
-          setZone(zoneOf(e, e.currentTarget));
-        }}
-        onDragLeave={() => setZone(null)}
-        onDrop={(e) => {
-          const id = e.dataTransfer?.getData(DRAG_TYPE);
-          const z = zoneOf(e, e.currentTarget);
-          setZone(null);
-          if (!id) return;
-          e.preventDefault();
-          dropTab(id, props.gid, z);
-        }}
-      />
+      <div ref={views} class="views" />
     </div>
   );
 }
 
-function TabIcon(props: { tab: Tab }) {
+function TabIcon(props: { tab: Tab | undefined }) {
   const session = () => {
-    const id = sessionIdOf(props.tab);
+    const id = props.tab ? sessionIdOf(props.tab) : null;
     if (id === null) return undefined;
     return Object.values(state.sessions)
       .flat()
       .find((s) => s.sessionId === id);
   };
   return (
-    <Show when={session()?.model} fallback={<Icon name={getTabKind(props.tab.kind)?.icon ?? 'file'} size={14} />}>
+    <Show when={session()?.model} fallback={<Icon name={(props.tab && getTabKind(props.tab.kind)?.icon) ?? 'file'} size={14} />}>
       <StatusDot harness={session()!.model!} activity={session()!.activity} closed={session()!.closedAt !== null} size={14} />
     </Show>
   );
@@ -413,7 +533,7 @@ async function tabMenu(path: string, gid: string, tabId: string, anchor: DOMRect
   }
 }
 
-function TabHead(props: { path: string; gid: string; id: string; dropBefore: boolean }) {
+function TabHead(props: { path: string; gid: string; id: string; dropBefore: boolean; dropAfter: boolean }) {
   const tab = () => findWorkspace(state, props.path)?.groups[props.gid]?.tabs.find((x) => x.id === props.id);
   const active = () => findWorkspace(state, props.path)?.groups[props.gid]?.activeTabId === props.id;
   const title = () => {
@@ -438,15 +558,15 @@ function TabHead(props: { path: string; gid: string; id: string; dropBefore: boo
     }
   };
   return (
+    // 탭이 닫히는 그 갱신에서 안쪽 계산이 사라진 탭을 읽어 오류가 나지 않게, 고정된 값(keyed 접근자) 대신 tab()을 읽는다.
     <Show when={tab()}>
-      {(x) => (
+      {
         <div
           class="tab"
-          classList={{ on: active(), 'drop-before': props.dropBefore }}
+          classList={{ on: active(), 'drop-before': props.dropBefore, 'drop-after': props.dropAfter }}
           role="tab"
           tabindex={active() ? 0 : -1}
           aria-selected={active()}
-          draggable={true}
           data-probe="card.tab"
           data-tab={props.id}
           onClick={() => focusTab(props.id)}
@@ -455,20 +575,26 @@ function TabHead(props: { path: string; gid: string; id: string; dropBefore: boo
             e.preventDefault();
             void tabMenu(props.path, props.gid, props.id, new DOMRect(e.clientX, e.clientY, 0, 0));
           }}
-          onDragStart={(e) => {
-            e.dataTransfer?.setData(DRAG_TYPE, props.id);
-            if (e.dataTransfer) e.dataTransfer.effectAllowed = 'move';
-            setDragging(true);
-          }}
-          onDragEnd={() => {
-            setDragging(false);
-            setDropHint(null);
-          }}
+          onPointerDown={(e) => startTabDrag(e, props.path, props.id)}
         >
-          <TabIcon tab={x()} />
+          <TabIcon tab={tab()} />
           {title()}
+          <button
+            type="button"
+            class="x"
+            tabindex={-1}
+            aria-label={t('shell.menu.close')}
+            data-probe="card.tab.close"
+            onPointerDown={(e) => e.stopPropagation()}
+            onClick={(e) => {
+              e.stopPropagation();
+              void requestCloseTabs([props.id]);
+            }}
+          >
+            <Icon name="x" size={14} />
+          </button>
         </div>
-      )}
+      }
     </Show>
   );
 }

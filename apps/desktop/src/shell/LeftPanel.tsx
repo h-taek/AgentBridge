@@ -2,13 +2,16 @@
 // 묶음은 워크스페이스 경로로, 줄은 세션 id로 유지한다(목록이 새로 와도 접힘·펼침·이름 고치기가 남는다).
 // 키보드: 묶음 머리·세션 줄·서브 수는 Tab으로 닿고 Enter/Space로 연다. ↑↓로 줄 사이를 옮기고 Shift+F10·메뉴 키로 우클릭 메뉴.
 import { For, Show, createMemo, createSignal, onCleanup } from 'solid-js';
-import type { SessionListItem } from '@agentbridge/ui/protocol';
+import type { Harness, SessionListItem } from '@agentbridge/ui/protocol';
 import { conn, request } from '../core/client';
 import { runCommand } from '../commands/registry';
 import { t } from '../i18n';
 import { confirm, openMenu, toast } from '../overlays';
-import { findSessionTab } from '../state/actions';
-import { openContext, openNewSession, openSessionTab, refreshSessions, resizeLeft, setCenter, setLeft, state, errorText } from '../state/store';
+import { findSessionTab, listedEntry } from '../state/actions';
+import { forgetWorkspace, openContext, openNewSession, openSessionTab, openWorkspace, refreshSessions, resizeLeft, setCenter, setLeft, startSession, state, errorText } from '../state/store';
+import { catalog, isMissing, refreshInstall } from '../screens/new-session/catalog';
+import { HARNESSES, HARNESS_NAME } from '../screens/new-session/model';
+import { requestCloseWorkspaces } from './actions';
 import { Chevron } from '../ui/chevron';
 import { StatusDot } from '../ui/dot';
 import { Icon } from '../ui/icons';
@@ -40,7 +43,8 @@ const isMenuKey = (e: KeyboardEvent) => e.key === 'ContextMenu' || (e.key === 'F
 export function LeftPanel() {
   const focused = () => state.workspaces.find((w) => w.path === state.focusPath);
   const loading = () => conn().state === 'connecting' || conn().state === 'waiting-replace';
-  const paths = createMemo(() => state.workspaces.map((w) => w.path), undefined, { equals: samePaths });
+  // 왼쪽 목록은 윗단 탭과 따로다: 탭만 닫은 워크스페이스도 남는다(state.listed).
+  const paths = createMemo(() => [...state.listed], undefined, { equals: samePaths });
   // 오른쪽 가장자리를 끌어 폭을 바꾼다(VS Code 사이드바처럼, 264~480).
   const startResize = (e: PointerEvent) => {
     const start = e.clientX;
@@ -111,7 +115,39 @@ const rowKey = (r: Row) => (r.type === 'more' ? 'more' : `${r.type}:${r.entry.se
 
 function WorkspaceSessions(props: { path: string }) {
   const now = useNow();
-  const title = () => state.workspaces.find((w) => w.path === props.path)?.title ?? '';
+  const title = () => listedEntry(state, props.path)?.title ?? '';
+  // 윗단 탭이 닫혀 있다(목록에만 남은 워크스페이스).
+  const closed = () => !state.workspaces.some((w) => w.path === props.path);
+  // '+': 새 세션 화면으로 가지 않고 하니스를 고르는 메뉴를 띄워, 고르면 이 워크스페이스에 세션 탭을 바로 연다(첫 글 없이).
+  const addSession = async (button: HTMLElement) => {
+    if (Object.keys(catalog().install).length === 0) await refreshInstall();
+    const picked = await openMenu(
+      button.getBoundingClientRect(),
+      HARNESSES.map((h) => ({
+        id: h,
+        label: isMissing(h) ? `${HARNESS_NAME[h]} · ${t('newSession.harness.missing')}` : HARNESS_NAME[h],
+        dot: { harness: h, activity: 'idle' as const },
+        disabled: isMissing(h),
+      })),
+      { probe: 'overlay.left-add-session', returnFocus: button },
+    );
+    if (picked) startSession(props.path, { harness: picked as Harness, prompt: '' });
+  };
+  const headMenu = async (anchor: DOMRect) => {
+    const picked = await openMenu(
+      anchor,
+      [
+        ...(closed() ? [{ id: 'open', label: t('shell.left.openTab') }, { separator: true as const }] : []),
+        { id: 'remove', label: t('shell.left.removeFromList') },
+      ],
+      { probe: 'overlay.rc-ws-head' },
+    );
+    if (picked === 'open') openWorkspace(props.path);
+    else if (picked === 'remove') {
+      // 탭이 열려 있으면 탭 닫기 확인(돌던 세션·저장 안 한 파일)을 먼저 거친다.
+      if (closed() || (await requestCloseWorkspaces([props.path]))) forgetWorkspace(props.path);
+    }
+  };
   // 접었다 다시 펴면 처음 모양(메인 6개 + '더 보기', 서브 접힘)으로 돌아간다.
   const [open, setOpen] = createSignal(true);
   const [showAll, setShowAll] = createSignal(false);
@@ -154,7 +190,7 @@ function WorkspaceSessions(props: { path: string }) {
     <>
       <div
         class="wh"
-        classList={{ shown: open() }}
+        classList={{ shown: open(), closed: closed() }}
         role="button"
         tabindex={0}
         aria-expanded={open()}
@@ -163,9 +199,20 @@ function WorkspaceSessions(props: { path: string }) {
         onClick={(e) => {
           if (!(e.target as Element).closest('.add')) toggle();
         }}
+        onDblClick={(e) => {
+          // 두 번 누르면 윗단 탭을 연다(닫혀 있으면 다시 열고, 열려 있으면 그 탭으로 간다).
+          if (!(e.target as Element).closest('.add')) openWorkspace(props.path);
+        }}
+        onContextMenu={(e) => {
+          e.preventDefault();
+          void headMenu(new DOMRect(e.clientX, e.clientY, 0, 0));
+        }}
         onKeyDown={(e) => {
           if (e.target !== e.currentTarget) return;
-          if (e.key === 'Enter' || e.key === ' ') {
+          if (isMenuKey(e)) {
+            e.preventDefault();
+            void headMenu(e.currentTarget.getBoundingClientRect());
+          } else if (e.key === 'Enter' || e.key === ' ') {
             e.preventDefault();
             toggle();
           } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
@@ -177,7 +224,7 @@ function WorkspaceSessions(props: { path: string }) {
         <Chevron dir={open() ? 'down' : 'right'} kind="toggle" />
         <span class="name">{title()}</span>
         <span class="sp" />
-        <button type="button" class="add" title={t('shell.left.addSession')} onClick={() => openNewSession({ workspacePath: props.path })}>
+        <button type="button" class="add" title={t('shell.left.addSession')} onClick={(e) => void addSession(e.currentTarget)}>
           <Icon name="plus" size={13} />
         </button>
       </div>

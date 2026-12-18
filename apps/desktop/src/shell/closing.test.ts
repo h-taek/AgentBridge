@@ -87,7 +87,8 @@ beforeEach(() => {
 });
 
 describe('workspace list', () => {
-  // 잡는 결함: 워크스페이스를 열고 닫아도 core에 알리지 않아(host.workspaces.set) 보드의 열림·닫힘과 세션 목록이 틀린다.
+  // 잡는 결함: 워크스페이스를 열거나 목록에서 빼도 core에 알리지 않아(host.workspaces.set) 보드의 열림·닫힘과 세션 목록이 틀린다.
+  // 탭만 닫았는데 등록을 풀어 왼쪽 목록에 남은 워크스페이스의 세션 목록이 끊긴다.
   it('tells the core about every change and takes the ids it answers', async () => {
     const { store } = await fresh();
     store.openWorkspace('/ws/a');
@@ -96,7 +97,12 @@ describe('workspace list', () => {
     expect(setWorkspaces).toHaveBeenLastCalledWith(['/ws/a', '/ws/b']);
     expect(store.state.workspaces.map((w) => w.workspaceId)).toEqual(['id:/ws/a', 'id:/ws/b']);
 
+    // 탭만 닫으면 왼쪽 목록에 남아 core 등록도 그대로다. 목록에서 빼야 등록을 푼다.
+    setWorkspaces.mockClear();
     store.closeWorkspace('/ws/a');
+    await flush();
+    expect(setWorkspaces).not.toHaveBeenCalled();
+    store.forgetWorkspace('/ws/a');
     await flush();
     expect(setWorkspaces).toHaveBeenLastCalledWith(['/ws/b']);
   });
@@ -155,16 +161,16 @@ describe('workspace list', () => {
     expect(store.state.workspaces.map((w) => w.path)).toEqual(['/ws/a', '/ws/b']);
   });
 
-  // 잡는 결함: 확인된 폴더를 닫는 전송이 실패하면 화면에서만 사라지고 core는 계속 그 워크스페이스를 연 것으로 안다.
+  // 잡는 결함: 확인된 폴더를 목록에서 빼는 전송이 실패하면 화면에서만 사라지고 core는 계속 그 워크스페이스를 연 것으로 안다.
   // 다시 붙을 때 지금 목록을 다시 보내야 한다.
-  it('sends the list again on reconnect after closing failed to reach the core', async () => {
+  it('sends the list again on reconnect after removing failed to reach the core', async () => {
     const { store } = await fresh();
     store.connectStore();
     store.openWorkspace('/ws/a');
     store.openWorkspace('/ws/b');
     await flush();
     setWorkspaces.mockRejectedValueOnce(new Error('disconnected'));
-    store.closeWorkspace('/ws/b');
+    store.forgetWorkspace('/ws/b');
     await flush();
     setWorkspaces.mockClear();
     readyHandlers.forEach((fn) => fn({ reconnected: true }));

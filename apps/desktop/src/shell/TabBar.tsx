@@ -3,10 +3,11 @@
 // 워크스페이스 탭이 많으면 탭 줄이 가로로 스크롤되고 초점 탭이 보이게 옮겨진다. 탭은 경로로 묶는다.
 // 키보드: 워크스페이스 탭은 Tab으로 닿고 ←→로 옆 탭으로 옮겨 연다. Enter/Space로 열고 Shift+F10·메뉴 키로 우클릭 메뉴.
 import { For, Show, createEffect, createMemo, on } from 'solid-js';
+import { unwrap } from 'solid-js/store';
 import { t } from '../i18n';
 import { openMenu } from '../overlays';
-import { findWorkspace } from '../state/actions';
-import { focusWorkspace, setCenter, setLeft, setRightPanel, setSideBySide, state } from '../state/store';
+import { dropWorkspace as dropWorkspaceAction, findWorkspace } from '../state/actions';
+import { focusWorkspace, setCenter, setLeft, setRightPanel, state, openSplit, closeSplit, moveWorkspace, dropWorkspace } from '../state/store';
 import { Icon } from '../ui/icons';
 import { copyText, pickWorkspaceFolder, requestCloseWorkspaces, revealInFinder } from './actions';
 
@@ -21,7 +22,9 @@ export function TabBar() {
       const out: string[] = [];
       for (const w of state.workspaces) {
         if (pair && w.path === pair[1]) continue;
-        out.push(pair && w.path === pair[0] ? `${pair[0]}${SEP}${pair[1]}` : w.path);
+        // 옆자리가 빈 분할 보기는 빈 짝으로 그린다.
+        if (state.splitPending === w.path) out.push(`${w.path}${SEP}`);
+        else out.push(pair && w.path === pair[0] ? `${pair[0]}${SEP}${pair[1]}` : w.path);
       }
       return out;
     },
@@ -79,12 +82,14 @@ export function TabBar() {
           {(unit) => {
             const [a, b] = unit.split(SEP);
             return b !== undefined ? (
-              <div class="pair" classList={{ off: !(onTabs() && (state.focusPath === a || state.focusPath === b)) }} data-probe="shell.tabbar.pair">
+              <div class="pair" classList={{ off: !(onTabs() && (state.focusPath === a || (b !== '' && state.focusPath === b))) }} data-probe="shell.tabbar.pair">
                 <WorkspaceTab path={a} inPair />
                 <span class="join">
                   <Icon name="split" size={14} />
                 </span>
-                <WorkspaceTab path={b} inPair />
+                <Show when={b !== ''} fallback={<span class="wtab empty" data-probe="shell.tabbar.empty" />}>
+                  <WorkspaceTab path={b} inPair />
+                </Show>
               </div>
             ) : (
               <WorkspaceTab path={a} />
@@ -108,12 +113,14 @@ export function TabBar() {
 async function workspaceMenu(path: string, anchor: DOMRect): Promise<void> {
   const paths = state.workspaces.map((w) => w.path);
   const i = paths.indexOf(path);
+  // 이미 분할 보기에 든 탭(짝이든 빈 옆자리든)은 '분할 보기로 열기' 대신 '분할 보기 닫기'.
+  const inSplit = !!state.sideBySide?.includes(path) || state.splitPending === path;
   const picked = await openMenu(anchor, [
     { id: 'close', label: t('shell.menu.close'), keybinding: '⇧⌘W' },
     { id: 'others', label: t('shell.menu.closeOthers'), disabled: paths.length < 2 },
     { id: 'right', label: t('shell.menu.closeRight'), disabled: i === paths.length - 1 },
     { separator: true },
-    { id: 'split', label: t('shell.menu.openSplit'), disabled: paths.length < 2 },
+    inSplit ? { id: 'unsplit', label: t('shell.menu.closeSplit') } : { id: 'split', label: t('shell.menu.openSplit') },
     { separator: true },
     { id: 'reveal', label: t('shell.menu.reveal') },
     { id: 'copy', label: t('shell.menu.copyPath') },
@@ -125,17 +132,149 @@ async function workspaceMenu(path: string, anchor: DOMRect): Promise<void> {
       return void requestCloseWorkspaces(paths.filter((p) => p !== path));
     case 'right':
       return void requestCloseWorkspaces(paths.slice(i + 1));
-    case 'split': {
-      // 이 탭을 초점 워크스페이스 옆에 띄운다. 이 탭이 초점이면 이웃(오른쪽, 끝이면 왼쪽)과 띄운다.
-      const base = state.focusPath && state.focusPath !== path ? state.focusPath : path;
-      const other = base === path ? (paths[i + 1] ?? paths[i - 1]) : path;
-      return setSideBySide(base, other);
-    }
+    case 'split':
+      // 이 탭을 한쪽에 두고 옆자리는 비운다. 다음에 고른 워크스페이스가 옆자리에 들어간다(Chrome 분할 보기).
+      return openSplit(path);
+    case 'unsplit':
+      return closeSplit();
     case 'reveal':
       return void revealInFinder(path);
     case 'copy':
       return void copyText(path);
   }
+}
+
+// ─── 탭 끌기(Chrome처럼 잡고 밀어 순서 바꾸기) ───
+
+/** 방금 끌기를 했다: 끌기를 마친 뒤 따라오는 click은 탭 고르기로 치지 않는다. */
+let dragged = false;
+
+/** 탭을 화면(무대)으로 끌었을 때 놓일 쪽. 놓을 수 없는 자리면 null. */
+function stageSide(path: string, strip: HTMLElement, ev: PointerEvent): { side: 'left' | 'right'; rect: DOMRect } | null {
+  const stage = [...document.querySelectorAll<HTMLElement>('[data-probe="shell.stage"]')].find((e) => e.getBoundingClientRect().width > 0);
+  if (!stage || ev.clientY < strip.getBoundingClientRect().bottom + 8) return null;
+  const r = stage.getBoundingClientRect();
+  if (ev.clientX < r.left || ev.clientX > r.right || ev.clientY > r.bottom) return null;
+  const side = ev.clientX < r.left + r.width / 2 ? 'left' : 'right';
+  if (dropWorkspaceResult(path, side) === null) return null;
+  // 옆자리가 빈 분할이면 빈자리 전체, 아니면 놓을 쪽 절반을 칠한다.
+  const empty = document.querySelector<HTMLElement>('[data-probe="shell.card.empty"]');
+  if (empty) return { side, rect: empty.getBoundingClientRect() };
+  const half = r.width / 2;
+  return { side, rect: new DOMRect(side === 'left' ? r.left : r.left + half, r.top, half, r.height) };
+}
+
+/** 놓으면 상태가 바뀌는가(바뀌지 않으면 놓을 자리로 보이지 않는다). */
+function dropWorkspaceResult(path: string, side: 'left' | 'right'): 'changes' | null {
+  const before = unwrap(state);
+  return dropWorkspaceAction(before, path, side) === before ? null : 'changes';
+}
+
+function startTabDrag(e: PointerEvent, path: string): void {
+  if (e.button !== 0 || (e.target as Element).closest('.x')) return;
+  const el = e.currentTarget as HTMLElement;
+  const strip = el.closest('.wtabs') as HTMLElement | null;
+  if (!strip) return;
+  // 옮기는 것은 탭 묶음이다: 홀로 선 탭이면 그 탭, 나란히 띄운 짝이면 짝 전체.
+  const unit = [...strip.children].find((c) => c.contains(el)) as HTMLElement | undefined;
+  if (!unit) return;
+  const x0 = e.clientX;
+  const y0 = e.clientY;
+  const startLeft = unit.offsetLeft;
+  let moving = false;
+  let drop: { side: 'left' | 'right'; rect: DOMRect } | null = null;
+  let zone: HTMLElement | null = null;
+  dragged = false;
+  // 위치는 offsetLeft로 잰다(transform·움직이는 중인 애니메이션에 흔들리지 않는다).
+  // 끄는 탭은 줄 맨 앞보다 왼쪽으로는 가지 않는다. 맨 끝보다 오른쪽으로 끌면 탭 줄이 그만큼 늘어 '+'가 함께 밀린다(Chrome).
+  const left = (ev: PointerEvent) => {
+    const first = Math.min(...[...strip.children].map((c) => (c as HTMLElement).offsetLeft));
+    return Math.max(first, startLeft + ev.clientX - x0);
+  };
+  const place = (ev: PointerEvent) => {
+    const at = left(ev);
+    unit.style.transform = `translateX(${at - unit.offsetLeft}px)`;
+    const end = Math.max(...[...strip.children].map((c) => (c as HTMLElement).offsetLeft + (c as HTMLElement).offsetWidth));
+    strip.style.setProperty('--drag-extra', `${Math.max(0, at + unit.offsetWidth - end)}px`);
+  };
+  // 화면에 놓을 자리 표시(세션 탭 끌기의 놓일 자리와 같은 모양).
+  const showZone = (d: typeof drop) => {
+    drop = d;
+    unit.classList.toggle('off-strip', !!d);
+    if (!d) {
+      zone?.remove();
+      zone = null;
+      return;
+    }
+    if (!zone) {
+      zone = document.createElement('div');
+      zone.className = 'ws-drop-zone';
+      document.body.append(zone);
+    }
+    Object.assign(zone.style, { left: `${d.rect.left}px`, top: `${d.rect.top}px`, width: `${d.rect.width}px`, height: `${d.rect.height}px` });
+  };
+  const move = (ev: PointerEvent) => {
+    // 단추를 뗀 신호를 놓쳤으면(창 밖에서 뗌 등) 여기서 끝낸다.
+    if (ev.buttons === 0) return end();
+    if (!moving) {
+      if (Math.hypot(ev.clientX - x0, ev.clientY - y0) < 5) return;
+      moving = true;
+      dragged = true;
+      strip.classList.add('dragging');
+      unit.classList.add('lifted');
+    }
+    // 화면 위에서는 순서를 바꾸지 않고 놓일 쪽만 보인다. 짝(나란히 띄운 둘)을 끌 때는 나누지 않는다.
+    const d = unit.classList.contains('pair') ? null : stageSide(path, strip, ev);
+    showZone(d);
+    if (!d) {
+      // Chrome처럼 끄는 탭의 앞 모서리가 옆 탭의 가운데를 넘으면 자리를 바꾼다(맨 앞 탭과도 바꿀 수 있고, 폭이 달라도 흔들리지 않는다).
+      const l = left(ev);
+      const r = l + unit.offsetWidth;
+      const kids = [...strip.children];
+      const from = kids.indexOf(unit);
+      const others = kids.filter((c): c is HTMLElement => c instanceof HTMLElement && c !== unit);
+      const to = others.filter((o) => {
+        const c = o.offsetLeft + o.offsetWidth / 2;
+        return kids.indexOf(o) < from ? l >= c : r > c;
+      }).length;
+      if (to !== from) {
+        // FLIP: 옮기기 전 자리를 적어 두고, 옮긴 뒤 비켜난 탭을 옛 자리에서 새 자리로 미끄러뜨린다.
+        const before = new Map(others.map((o) => [o, o.offsetLeft]));
+        moveWorkspace(path, to);
+        for (const o of others) {
+          const dx = before.get(o)! - o.offsetLeft;
+          if (dx) o.animate([{ transform: `translateX(${dx}px)` }, { transform: 'none' }], { duration: 160, easing: 'ease-out' });
+        }
+      }
+    }
+    place(ev);
+  };
+  // 끌기 신호는 창 전체에서 받는다. 순서가 바뀌면 탭 요소가 다른 자리로 옮겨지며 포인터 붙잡기가 풀려, 탭에만 걸어 두면
+  // 화면 쪽에서 뗀 신호를 놓쳐 끌기가 끝나지 않는다.
+  const end = () => {
+    window.removeEventListener('pointermove', move, true);
+    window.removeEventListener('pointerup', end, true);
+    window.removeEventListener('pointercancel', end, true);
+    window.removeEventListener('blur', end);
+    strip.classList.remove('dragging');
+    strip.style.removeProperty('--drag-extra');
+    const target = drop;
+    showZone(null);
+    if (moving) {
+      // 놓으면 포인터 자리에서 제자리로 내려앉는다.
+      const from = unit.style.transform;
+      unit.style.transform = '';
+      unit.classList.remove('lifted');
+      if (from) unit.animate([{ transform: from }, { transform: 'none' }], { duration: 140, easing: 'ease-out' });
+    }
+    if (target) dropWorkspace(path, target.side);
+    // click이 pointerup 뒤에 오므로 그 다음 차례에 푼다.
+    setTimeout(() => (dragged = false), 0);
+  };
+  window.addEventListener('pointermove', move, true);
+  window.addEventListener('pointerup', end, true);
+  window.addEventListener('pointercancel', end, true);
+  window.addEventListener('blur', end);
 }
 
 function WorkspaceTab(props: { path: string; inPair?: boolean }) {
@@ -172,7 +311,11 @@ function WorkspaceTab(props: { path: string; inPair?: boolean }) {
       title={props.path}
       data-probe="shell.tabbar.tab"
       data-path={props.path}
-      onClick={() => focusWorkspace(props.path)}
+      onClick={() => {
+        if (dragged) return;
+        focusWorkspace(props.path);
+      }}
+      onPointerDown={(e) => startTabDrag(e, props.path)}
       onKeyDown={onKey}
       onContextMenu={(e) => {
         e.preventDefault();

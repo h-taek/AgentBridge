@@ -49,11 +49,25 @@ export interface NewSessionDraft {
   effort?: string;
 }
 
+/** 윗단 탭은 닫았지만 왼쪽 목록에 남은 워크스페이스. */
+export interface ParkedWorkspace {
+  title: string;
+  workspaceId: string | null;
+}
+
 export interface AppState {
-  /** 윗단 탭 순서. */
+  /** 윗단 탭 순서. 윗단 탭이 열린 워크스페이스만 든다. */
   workspaces: WorkspaceView[];
+  /** 왼쪽 목록 순서. 탭이 열린 워크스페이스와 탭만 닫은 워크스페이스(parked)를 함께 둔다. core에는 이 목록 전체를 등록한다. */
+  listed: string[];
+  /** 탭만 닫아 왼쪽 목록에 남은 워크스페이스. 목록에서 빼야(forgetWorkspace) 사라진다. */
+  parked: Record<string, ParkedWorkspace>;
   focusPath: string | null;
   sideBySide: [string, string] | null;
+  /** 분할 보기로 연 워크스페이스. 옆자리가 비어 있고, 다음에 고른 워크스페이스가 그 자리에 들어간다(Chrome 분할 보기). 저장하지 않는다. */
+  splitPending: string | null;
+  /** 나란히 보기에서 왼쪽 카드가 차지하는 몫(0.2~0.8). 가운데 가름선을 끌어 바꾼다. */
+  splitRatio: number;
   center: Center;
   /** 전체 화면(컨텍스트·메모리·설정)에 들어가기 전 화면. 닫을 때 돌아갈 곳이다(closeScreen). 전체 화면끼리 옮겨도 처음 값을 유지한다. */
   returnCenter: Center | null;
@@ -84,8 +98,13 @@ export const RIGHT_MAX_WIDTH = 640;
 export function initialState(): AppState {
   return {
     workspaces: [],
+    listed: [],
+    parked: {},
     focusPath: null,
     sideBySide: null,
+    splitPending: null,
+    // 처음 몫은 목업 01과 같다(앞 카드 1.55 : 뒤 카드 1).
+    splitRatio: 1.55 / 2.55,
     center: 'new-session',
     returnCenter: null,
     contextTarget: null,

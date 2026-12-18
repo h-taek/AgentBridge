@@ -144,6 +144,63 @@ describe('side by side', () => {
     expect(A.visibleWorkspaces(s)).toEqual(['/ws/a']);
   });
 
+  // 잡는 결함: 분할 보기로 열면 옆자리가 비지 않고 다음 워크스페이스가 저절로 붙는다(Chrome 분할 보기처럼 비워 두고 다음에 고른 것을 넣는다).
+  it('opens a split with an empty side that the next chosen workspace fills', () => {
+    let s = A.openWorkspace(initialState(), '/ws/a');
+    s = A.openWorkspace(s, '/ws/b');
+    s = A.openWorkspace(s, '/ws/c');
+    s = A.openSplit(s, '/ws/a');
+    expect(A.pendingSplitShown(s)).toBe(true);
+    expect(A.visibleWorkspaces(s)).toEqual(['/ws/a']);
+
+    s = A.focusWorkspace(s, '/ws/c');
+    expect(s.splitPending).toBeNull();
+    expect(s.sideBySide).toEqual(['/ws/a', '/ws/c']);
+    expect(s.workspaces.map((w) => w.path)).toEqual(['/ws/a', '/ws/c', '/ws/b']);
+  });
+
+  // 잡는 결함: 옆자리가 빈 채로 그 워크스페이스를 닫으면 빈 분할이 없는 워크스페이스를 가리킨다.
+  it('forgets the empty split when its workspace closes', () => {
+    let s = A.openWorkspace(initialState(), '/ws/a');
+    s = A.openWorkspace(s, '/ws/b');
+    s = A.closeWorkspace(A.openSplit(s, '/ws/a'), '/ws/a');
+    expect(s.splitPending).toBeNull();
+  });
+
+  // 잡는 결함: 워크스페이스 탭을 화면에 놓아도 나란히 놓이지 않거나, 놓은 쪽과 반대 자리에 들어가거나, 이미 보이는 것을 다시 짝짓는다.
+  it('drops a workspace tab beside the shown one, on the side it was dropped', () => {
+    let s = A.openWorkspace(initialState(), '/ws/a');
+    s = A.openWorkspace(s, '/ws/b');
+    s = A.openWorkspace(s, '/ws/c');
+    s = A.focusWorkspace(s, '/ws/a');
+    expect(A.dropWorkspace(s, '/ws/a', 'right')).toBe(s);
+
+    const right = A.dropWorkspace(s, '/ws/b', 'right');
+    expect(right.sideBySide).toEqual(['/ws/a', '/ws/b']);
+    expect(right.focusPath).toBe('/ws/b');
+    expect(A.dropWorkspace(s, '/ws/b', 'left').sideBySide).toEqual(['/ws/b', '/ws/a']);
+
+    // 나란히 보는 중이면 놓은 쪽 자리를 바꾼다.
+    expect(A.dropWorkspace(right, '/ws/c', 'right').sideBySide).toEqual(['/ws/a', '/ws/c']);
+    expect(A.dropWorkspace(right, '/ws/c', 'left').sideBySide).toEqual(['/ws/c', '/ws/b']);
+
+    // 옆자리가 빈 분할이면 그 자리에 들어간다.
+    expect(A.dropWorkspace(A.openSplit(s, '/ws/a'), '/ws/c', 'left').sideBySide).toEqual(['/ws/a', '/ws/c']);
+  });
+
+  // 잡는 결함: 탭을 끌어 옮길 때 나란히 띄운 짝이 떨어지거나 순서가 다른 자리로 간다.
+  it('moves a tab, and a pair as one, to the dropped place', () => {
+    let s = A.openWorkspace(initialState(), '/ws/a');
+    s = A.openWorkspace(s, '/ws/b');
+    s = A.openWorkspace(s, '/ws/c');
+    s = A.moveWorkspace(s, '/ws/a', 2);
+    expect(s.workspaces.map((w) => w.path)).toEqual(['/ws/b', '/ws/c', '/ws/a']);
+
+    s = A.setSideBySide(s, '/ws/b', '/ws/c');
+    s = A.moveWorkspace(s, '/ws/c', 1);
+    expect(s.workspaces.map((w) => w.path)).toEqual(['/ws/a', '/ws/b', '/ws/c']);
+  });
+
   // 잡는 결함: 마지막 워크스페이스를 닫으면 가운데가 빈 탭 화면으로 남는다(열린 워크스페이스가 없으면 새 세션 화면, spec/02 6.2절).
   // 홈 화면에서 닫아도 같다.
   it('shows the new session screen once no workspace is open', () => {
@@ -202,6 +259,49 @@ describe('left panel width', () => {
     expect(A.setLeft(s, { width: 100 }).left.width).toBe(264);
     expect(A.setLeft(s, { width: 900 }).left.width).toBe(480);
     expect(A.restore({ ...(A.serialize(s) as object), left: { open: true, width: 999 } }).left.width).toBe(480);
+  });
+});
+
+describe('left list', () => {
+  // 잡는 결함: 윗단 탭을 닫으면 왼쪽 목록에서도 사라져, 그 워크스페이스의 세션을 다시 열 길이 없어진다.
+  it('keeps a workspace listed after its tab closes, and reopens it with the same id', () => {
+    let s = A.openWorkspace(initialState(), '/ws/a');
+    s = A.openWorkspace(s, '/ws/b');
+    s = A.applyWorkspaceIds(s, { workspaces: [{ path: '/ws/a', workspaceId: 'A' }, { path: '/ws/b', workspaceId: 'B' }] } as never).state;
+    s = A.setSessions(s, '/ws/a', []);
+    s = A.closeWorkspace(s, '/ws/a');
+    expect(s.workspaces.map((w) => w.path)).toEqual(['/ws/b']);
+    expect(s.listed).toEqual(['/ws/a', '/ws/b']);
+    expect(A.listedEntry(s, '/ws/a')?.workspaceId).toBe('A');
+    expect('/ws/a' in s.sessions).toBe(true);
+
+    s = A.openWorkspace(s, '/ws/a');
+    expect(A.findWorkspace(s, '/ws/a')?.workspaceId).toBe('A');
+    expect(s.parked).toEqual({});
+    expect(s.listed).toEqual(['/ws/a', '/ws/b']);
+  });
+
+  // 잡는 결함: 목록에서 빼도 세션 목록이나 닫힌 탭 기록이 남아 core 등록을 풀지 못한다.
+  it('forgets a workspace whether its tab is open or closed', () => {
+    let s = A.openWorkspace(initialState(), '/ws/a');
+    s = A.openWorkspace(s, '/ws/b');
+    s = A.forgetWorkspace(A.closeWorkspace(s, '/ws/a'), '/ws/a');
+    s = A.forgetWorkspace(s, '/ws/b');
+    expect(s.listed).toEqual([]);
+    expect(s.parked).toEqual({});
+    expect(s.workspaces).toEqual([]);
+    expect(s.sessions).toEqual({});
+  });
+
+  // 잡는 결함: 앱을 다시 켜면 탭만 닫았던 워크스페이스가 왼쪽 목록에서 사라진다.
+  it('survives save and restore', () => {
+    let s = A.openWorkspace(initialState(), '/ws/a');
+    s = A.openWorkspace(s, '/ws/b');
+    s = A.closeWorkspace(s, '/ws/a');
+    const back = A.restore(JSON.parse(JSON.stringify(A.serialize(s))));
+    expect(back.listed).toEqual(['/ws/a', '/ws/b']);
+    expect(Object.keys(back.parked)).toEqual(['/ws/a']);
+    expect(back.workspaces.map((w) => w.path)).toEqual(['/ws/b']);
   });
 });
 

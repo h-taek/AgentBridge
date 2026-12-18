@@ -1,13 +1,14 @@
 // 공통 틀의 명령과 단축키(spec/02 6.8절 표). ⌘K(검색)는 검색 창(D4)이 'search.open'으로 등록한다.
 import { registerCommand } from '../commands/registry';
-import { findWorkspace, visibleWorkspaces } from '../state/actions';
+import { findWorkspace, pendingSplitShown, visibleWorkspaces } from '../state/actions';
 import {
   openContext,
   openNewSession,
   refreshAllSessions,
   setCenter,
   setLeft,
-  setSideBySide,
+  closeSplit,
+  openSplit,
   splitGroup,
   startSession,
   state,
@@ -88,14 +89,12 @@ registerCommand({
   titleKey: 'shell.cmd.sideBySide',
   descKey: 'shell.cmd.sideBySide.desc',
   keybinding: 'Alt+Cmd+\\',
-  when: () => state.workspaces.length >= 2 && state.focusPath !== null,
+  when: () => state.focusPath !== null,
   run: () => {
-    // 이미 나란히 보고 있으면 푼다. 아니면 초점 워크스페이스와 그 오른쪽(끝이면 왼쪽) 탭을 나란히 띄운다.
+    // 분할 보기(짝이든 빈 옆자리든)를 보고 있으면 닫는다. 아니면 초점 워크스페이스를 한쪽에 두고 옆자리를 비운다(Chrome 분할 보기).
     const path = state.focusPath!;
-    if (state.center === 'tabs' && visibleWorkspaces(state).length === 2) return setSideBySide(path, null);
-    const paths = state.workspaces.map((w) => w.path);
-    const i = paths.indexOf(path);
-    setSideBySide(path, paths[i + 1] ?? paths[i - 1]);
+    if (state.center === 'tabs' && (visibleWorkspaces(state).length === 2 || pendingSplitShown(state))) return closeSplit();
+    openSplit(path);
   },
 });
 
