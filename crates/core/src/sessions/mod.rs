@@ -1110,7 +1110,7 @@ pub fn register(r: &mut Registry) {
                 let live = live_of(&hub, &p.session_id)?;
                 let mut out = live.out.lock().expect("out");
                 let resize = out.resize(&host, (p.cols, p.rows));
-                live.apply_resize(&ctx.core, &mut out, resize);
+                live.answer_size(&ctx.core, &mut out, &host, resize);
                 Ok(Empty {})
             }
         },
@@ -1132,7 +1132,7 @@ pub fn register(r: &mut Registry) {
                     {
                         let mut out = live.out.lock().expect("out");
                         let resize = out.touch(&host, Some((p.cols, p.rows)));
-                        live.apply_resize(&core, &mut out, resize);
+                        live.answer_size(&core, &mut out, &host, resize);
                     }
                     let patch = SessionPatch {
                         last_opened_at: Some(now_iso()),

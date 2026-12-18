@@ -169,6 +169,25 @@ impl Live {
         }
     }
 
+    /// 크기 요청(`session.resize`·`session.focus`)의 결과를 알린다. 바꿨으면 모든 화면에, 바꾸지 않았으면 보낸 화면에만 지금
+    /// 크기를 보낸다 — 자기가 주인이라 여겨 창 크기로 먼저 그린 화면이 틀렸으면 이것으로 돌아온다(spec/03 7.3절).
+    pub fn answer_size(&self, core: &Core, out: &mut ViewState, host: &str, size: Resize) {
+        let before = out.size();
+        self.apply_resize(core, out, size);
+        if out.size() != before {
+            return;
+        }
+        let (cols, rows) = out.size();
+        core.emit_to(
+            host,
+            Event::SessionSize(SessionSizeParams {
+                session_id: self.sid.clone(),
+                cols,
+                rows,
+            }),
+        );
+    }
+
     /// 끝난 뒤 붙었던 화면에 `session.exit`을 보낸다.
     pub fn emit_exit(&self, core: &Core, viewers: &[HostId], code: i32) {
         for h in viewers {

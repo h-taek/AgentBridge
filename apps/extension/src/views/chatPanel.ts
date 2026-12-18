@@ -1679,41 +1679,18 @@ export class ChatPanel implements TabView {
     });
 
 
-    // PTY 크기로 그린다(spec/03 7.3절). 창이 더 크면 남는 자리를 비우고(왼쪽 위에 붙인다), 더 작으면 글자를
-    // 줄여 전체를 넣는다. 창 크기(기본 글자 크기로 들어가는 열·행)는 따로 호스트에 알린다 — core가 크기 주인을
-    // 정해 PTY 크기를 바꾸고 session.size로 알려 준다.
+    // PTY 크기로 그린다(spec/03 7.3절, 규칙은 데스크톱과 같은 packages/ui/src/terminal/layout.ts). 창 크기(기본 글자
+    // 크기로 들어가는 열·행)는 따로 호스트에 알린다 — core가 크기 주인을 정해 PTY 크기를 바꾸고 session.size로 알려 준다.
+    // 받은 PTY 크기가 마지막으로 알린 크기(lastFit)면 이 화면이 주인이라, 창이 바뀌면 창 크기로 바로 그린다.
     const BASE_FONT_SIZE = 13;
-    const MIN_FONT_SIZE = 6;
-    let ptyCols = 0;
-    let ptyRows = 0;
-    function baseFit() {
-      if (term.options.fontSize !== BASE_FONT_SIZE) term.options.fontSize = BASE_FONT_SIZE;
-      const d = fitAddon.proposeDimensions();
-      return d && d.cols > 0 && d.rows > 0 ? { cols: d.cols, rows: d.rows } : null;
-    }
+    let pty = null;
+    let owned = false;
     function layout() {
-      const fit = baseFit();
-      if (!ptyCols || !ptyRows) {
-        if (fit && (term.cols !== fit.cols || term.rows !== fit.rows)) term.resize(fit.cols, fit.rows);
-        return fit;
-      }
-      if (fit && (ptyCols > fit.cols || ptyRows > fit.rows)) {
-        // 글자 크기를 바꾸면 xterm이 그 자리에서 칸 크기를 다시 잰다. 어림한 크기에서 시작해 들어갈 때까지 줄인다.
-        let size = Math.max(MIN_FONT_SIZE, Math.floor(BASE_FONT_SIZE * Math.min(fit.cols / ptyCols, fit.rows / ptyRows) * 2) / 2);
-        term.options.fontSize = size;
-        for (;;) {
-          const d = fitAddon.proposeDimensions();
-          if (!d || (d.cols >= ptyCols && d.rows >= ptyRows) || size <= MIN_FONT_SIZE) break;
-          size = Math.max(MIN_FONT_SIZE, size - 0.5);
-          term.options.fontSize = size;
-        }
-      }
-      if (term.cols !== ptyCols || term.rows !== ptyRows) term.resize(ptyCols, ptyRows);
-      return fit;
+      return AgentBridgeTerminal.layoutToPty(term, fitAddon, BASE_FONT_SIZE, pty, owned);
     }
     function setPtySize(cols, rows) {
-      ptyCols = cols;
-      ptyRows = rows;
+      pty = { cols, rows };
+      owned = AgentBridgeTerminal.ownsPty(pty, lastFit);
       layout();
     }
 

@@ -1,6 +1,6 @@
 import { describe, it } from 'node:test';
 import { strict as assert } from 'node:assert';
-import { createInputRules, createTermQueue, SHIFT_ENTER, type InputClock } from '../src/terminal/index.ts';
+import { createInputRules, createTermQueue, layoutToPty, SHIFT_ENTER, type InputClock } from '../src/terminal/index.ts';
 
 function clock() {
   let t = 1000;
@@ -242,5 +242,42 @@ describe('xterm 쓰기 줄', () => {
     const q3 = createTermQueue({ write: (_d, cb) => cb() });
     q3.snapshot(() => log.push('reset'), 'snap', () => log.push('done'));
     assert.deepEqual(log, ['reset', 'reset', 'done']);
+  });
+});
+
+describe('PTY 크기로 그리기', () => {
+  // 글자 크기 1pt당 칸 너비 0.6px·높이 1.2px로 재는 가짜 xterm과 fit 애드온. 창은 780×468px — 기본 13pt로 100×30칸.
+  function fake(width: number) {
+    const term = {
+      cols: 0,
+      rows: 0,
+      options: { fontSize: 13 } as { fontSize?: number },
+      resize(c: number, r: number) {
+        term.cols = c;
+        term.rows = r;
+      },
+    };
+    const fit = {
+      proposeDimensions: () => {
+        const f = term.options.fontSize ?? 13;
+        return { cols: Math.floor(width / (f * 0.6)), rows: Math.floor(468 / (f * 1.2)) };
+      },
+    };
+    return { term, fit };
+  }
+
+  // 잡는 결함: 크기 주인인 화면의 칸이 좁아지면, 새 크기가 core를 거쳐 PTY에 닿을 때까지 옛 PTY 크기에 맞춰 글자를
+  // 줄였다가 되돌린다(탭 크기를 바꿀 때마다 깜박임). 반대로 주인이 아닌 화면이 실제 PTY와 다른 자기 창 크기로 그린다.
+  // 기대값 출처: spec/03 7.3절(PTY 크기로 그리되, 주인이면 창이 바뀌는 즉시 창 크기로), 칸 수는 손으로 구한 값.
+  it('주인이면 좁아진 창 크기로 바로 그리고, 주인이 아니면 PTY 크기에 맞춰 글자를 줄인다', () => {
+    const pty = { cols: 100, rows: 30 };
+    const own = fake(468); // 창이 60칸으로 좁아졌다
+    assert.deepEqual(layoutToPty(own.term, own.fit, 13, pty, true), { cols: 60, rows: 30 });
+    assert.deepEqual([own.term.cols, own.term.rows, own.term.options.fontSize], [60, 30, 13]);
+
+    const other = fake(468);
+    assert.deepEqual(layoutToPty(other.term, other.fit, 13, pty, false), { cols: 60, rows: 30 });
+    assert.deepEqual([other.term.cols, other.term.rows], [100, 30]);
+    assert.ok((other.term.options.fontSize ?? 13) < 13, '주인이 아니면 PTY 전체가 들게 글자를 줄인다');
   });
 });

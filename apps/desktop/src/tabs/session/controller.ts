@@ -9,19 +9,22 @@
 //   - 크기(4.3절): 창 크기(기본 글자 크기로 들어가는 열·행)는 화면에 보이는 동안 바뀔 때만 200ms 묶어 session.resize로 알린다.
 //     session.focus는 사용자가 이 터미널을 누르거나 탭을 골라 초점을 주거나 초점이 온 뒤 처음 키를 칠 때만 지금 크기와 함께 보낸다.
 import type { Harness, SessionClosePlanResult, SessionCreateParams, Snapshot } from '@agentbridge/ui/protocol';
-import type { Size } from '@agentbridge/ui/terminal';
+import { ownsPty, type Size } from '@agentbridge/ui/terminal';
 import type { AttachTarget, SessionAttach } from '../../core/link';
 
 /** xterm 쪽. 그리기 차례(쓰기 줄)는 이 뒤에 있다. */
 export interface Screen {
-  /** 새 snapshot: 앞서 넣은 출력의 해석이 끝난 뒤 지우고 PTY 크기로 맞춘 다음 그린다. 다 그리면 applied를 부른다(실패하면 부르지 않는다). */
-  snapshot(bytes: Uint8Array, cols: number, rows: number, applied: () => void): void;
+  /**
+   * 새 snapshot: 앞서 넣은 출력의 해석이 끝난 뒤 지우고 PTY 크기로 맞춘 다음 그린다. 다 그리면 applied를 부른다(실패하면 부르지 않는다).
+   * `owned`는 이 화면이 크기 주인인가(그 PTY 크기가 이 화면이 마지막으로 알린 크기) — 주인이면 창이 바뀔 때 창 크기로 바로 그린다.
+   */
+  snapshot(bytes: Uint8Array, cols: number, rows: number, applied: () => void, owned: boolean): void;
   /** 출력을 넣는다. 해석이 끝나면 drawn을 부른다. */
   output(bytes: Uint8Array, drawn: () => void): void;
   /** 안내 한 줄(세션 출력이 아님). */
   text(line: string): void;
-  /** PTY 크기가 바뀌었다(session.size). */
-  ptySize(cols: number, rows: number): void;
+  /** PTY 크기가 바뀌었다(session.size). `owned`는 snapshot과 같다. */
+  ptySize(cols: number, rows: number, owned: boolean): void;
 }
 
 export interface SessionDeps {
@@ -284,7 +287,7 @@ export class SessionController {
 
   /** session.size. */
   onSize(cols: number, rows: number): void {
-    this.screen.ptySize(cols, rows);
+    this.screen.ptySize(cols, rows, ownsPty({ cols, rows }, this.told));
   }
 
   /** session.exit. 탭은 남는다. */
@@ -455,11 +458,17 @@ export class SessionController {
     this.running = a.running;
     this.drawn = false;
     const gen = ++this.drawGen;
-    this.screen.snapshot(decodeBase64(a.snapshot.dataBase64), a.cols, a.rows, () => {
-      if (gen !== this.drawGen || this.disposed) return;
-      this.drawn = true;
-      this.pump();
-    });
+    this.screen.snapshot(
+      decodeBase64(a.snapshot.dataBase64),
+      a.cols,
+      a.rows,
+      () => {
+        if (gen !== this.drawGen || this.disposed) return;
+        this.drawn = true;
+        this.pump();
+      },
+      ownsPty({ cols: a.cols, rows: a.rows }, this.told),
+    );
   }
 
   private gone(reason: 'not-found' | 'error'): void {

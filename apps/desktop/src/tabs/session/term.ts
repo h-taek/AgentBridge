@@ -130,9 +130,11 @@ export function createTerm(el: HTMLElement, o: TermOptions): TermView {
   term.open(el);
 
   let pty: Size | null = null;
+  // 이 화면이 크기 주인이다(받은 PTY 크기가 이 화면이 알린 크기). 창이 바뀌면 창 크기로 바로 그린다.
+  let owned = false;
   // 기본 글자 크기. 앱 설정이 바뀌면 setFontSize가 바꾼다(열린 터미널도 따라간다).
   let base = o.fontSize;
-  const relayout = () => layoutToPty(term, fit, base, pty);
+  const relayout = () => layoutToPty(term, fit, base, pty, owned);
   const queue = createTermQueue(term, o.onRedraw);
 
   // xterm onData는 사용자 입력과 터미널 응답(커서 위치 응답 등)을 함께 낸다. 출처는 xterm 내부 신호로 가른다: coreService가
@@ -205,12 +207,13 @@ export function createTerm(el: HTMLElement, o: TermOptions): TermView {
   };
 
   return {
-    snapshot(bytes, cols, rows, applied) {
+    snapshot(bytes, cols, rows, applied, own) {
       // reset·크기 맞추기·쓰기를 한 작업으로: 다 성공했을 때만 applied, 실패하면 쓰기 줄이 다시 그리기를 청한다(onRedraw).
       queue.snapshot(
         () => {
           term.reset();
           pty = { cols, rows };
+          owned = own;
           relayout();
         },
         bytes,
@@ -223,9 +226,10 @@ export function createTerm(el: HTMLElement, o: TermOptions): TermView {
     text(line) {
       queue.write(`\r\n${line}\r\n`);
     },
-    ptySize(cols, rows) {
+    ptySize(cols, rows, own) {
       queue.sync(() => {
         pty = { cols, rows };
+        owned = own;
         relayout();
       });
     },

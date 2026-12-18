@@ -154,7 +154,8 @@ async fn close_plan_late_attach_and_reserved_viewer_keep_session() {
 }
 
 // 잡는 결함: 크기 주인이 입력·초점을 따라가지 않거나, 주인 아닌 화면의 resize가 PTY를 바꾸거나, 주인이 떠난 뒤 남은 화면
-// 크기로 돌아가지 않는다. 겹친 크기 요청 중 마지막 것이 이기지 않는다.
+// 크기로 돌아가지 않는다. 겹친 크기 요청 중 마지막 것이 이기지 않는다. 주인 아닌 화면이 크기를 바꿔 달라고 했을 때 지금
+// 크기를 돌려받지 못해, 자기 창 크기로 먼저 그린 채 남는다(spec/03 7.3절).
 #[tokio::test(flavor = "multi_thread")]
 async fn size_owner_follows_input_focus_and_hands_over() {
     let rig = Rig::start().await;
@@ -175,6 +176,14 @@ async fn size_owner_follows_input_focus_and_hands_over() {
     .await
     .unwrap();
     assert_eq!(h.fake().size(), (100, 30), "주인 아닌 화면의 resize");
+    let ev = b
+        .next_event_named("session.size", Duration::from_secs(2))
+        .await
+        .expect("바꾸지 않은 크기 요청에도 지금 크기를 알린다");
+    assert_eq!(
+        (ev["params"]["cols"].clone(), ev["params"]["rows"].clone()),
+        (json!(100), json!(30))
+    );
     b.request(
         "session.input",
         json!({ "sessionId": sid, "dataBase64": B64.encode("x") }),
