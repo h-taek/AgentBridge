@@ -94,7 +94,7 @@ export function TabBar() {
           }}
         </For>
       </div>
-      <button type="button" class="ib tool" title={t('shell.tabbar.openWorkspace')} onClick={() => void pickWorkspaceFolder()}>
+      <button type="button" class="ib tool ws-add" title={t('shell.tabbar.openWorkspace')} onClick={() => void pickWorkspaceFolder()}>
         <Icon name="plus" />
       </button>
       <span class="sp" data-tauri-drag-region />

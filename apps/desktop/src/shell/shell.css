@@ -355,6 +355,11 @@
 .tbar .tool {
   align-self: center;
 }
+/* 워크스페이스 탭 뒤 '+'. 탭(29px, 줄 바닥에 붙음)의 가운데 높이에 맞춰 탭의 ×와 한 줄에 선다. */
+.tbar .tool.ws-add {
+  align-self: flex-end;
+  margin-bottom: 1.5px;
+}
 /* 워크스페이스 탭 줄. 넘치면 가로로 스크롤한다. 고른 탭의 둥근 꼬리(::before/::after, 옆으로 8px)가 잘리지 않게
    안쪽 여백을 두고 같은 만큼 바깥으로 당겨 탭 자리는 그대로 둔다. */
 .wtabs {
