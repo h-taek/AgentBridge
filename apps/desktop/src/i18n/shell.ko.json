@@ -1,6 +1,8 @@
 {
   "common.cancel": "취소",
   "common.close": "닫기",
+  "common.expand": "펼치기",
+  "common.collapse": "접기",
   "common.delete": "삭제",
   "left.toggle": "왼쪽 패널 접기",
   "left.newSession": "새 세션",

@@ -1,10 +1,21 @@
 // 오버레이를 그린다(목업 11의 .mn·.dlg·.tst). 공통 틀이 한 번 단다. 면은 rgba(30,30,30,.6)에 흐림 12px(spec/02 6.1절).
 import { For, Show, createSignal, onCleanup, onMount, untrack, type JSX } from 'solid-js';
+import { Portal } from 'solid-js/web';
 import { Chevron } from '../ui/chevron';
 import { StatusDot } from '../ui/dot';
 import { Icon } from '../ui/icons';
 import { t } from '../i18n';
-import { closePopover, overlayState, trackOverlay, type ConfirmState, type MenuItem, type MenuState, type PopoverState, type ToastState } from '.';
+import {
+  closePopover,
+  overlayState,
+  toastStays,
+  trackOverlay,
+  type ConfirmState,
+  type MenuItem,
+  type MenuState,
+  type PopoverState,
+  type ToastState,
+} from '.';
 import './overlays.css';
 
 const MARGIN = 8;
@@ -304,8 +315,21 @@ function ConfirmLayer(props: { state: ConfirmState }) {
 
 function ToastView(props: { state: ToastState }) {
   let el!: HTMLDivElement;
-  onMount(() => trackOverlay(el));
-  if (untrack(() => props.state.kind === 'info' && !props.state.actions?.length)) {
+  let msg!: HTMLDivElement;
+  // 글은 3줄까지(spec/02 6.1절). 넘치면 꺾쇠를 보이고, 펼치면 다 보인다(접을 수 있게 꺾쇠는 남는다).
+  const [open, setOpen] = createSignal(false);
+  const [long, setLong] = createSignal(false);
+  onMount(() => {
+    trackOverlay(el);
+    const measure = () => setLong(open() || msg.scrollHeight > msg.clientHeight + 1);
+    measure();
+    if (typeof ResizeObserver !== 'undefined') {
+      const ro = new ResizeObserver(measure);
+      ro.observe(msg);
+      onCleanup(() => ro.disconnect());
+    }
+  });
+  if (untrack(() => !toastStays(props.state))) {
     const timer = setTimeout(() => props.state.resolve(null), INFO_TOAST_MS);
     onCleanup(() => clearTimeout(timer));
   }
@@ -313,7 +337,9 @@ function ToastView(props: { state: ToastState }) {
     <div ref={el} class="ov tst" role={props.state.kind === 'info' ? 'status' : 'alert'} data-kind={props.state.kind} data-probe="overlay.toast">
       <Icon name={props.state.kind === 'info' ? 'info' : 'warn'} size={16} />
       <div class="tx">
-        {props.state.message}
+        <div ref={msg} class="msg" classList={{ open: open() }}>
+          {props.state.message}
+        </div>
         <Show when={props.state.actions?.length}>
           <div class="acts">
             <For each={props.state.actions}>
@@ -326,9 +352,23 @@ function ToastView(props: { state: ToastState }) {
           </div>
         </Show>
       </div>
-      <button type="button" class="x" aria-label={t('shell.common.close')} onClick={() => props.state.resolve(null)}>
-        <Icon name="x" size={14} />
-      </button>
+      <div class="btns">
+        <button type="button" class="x" aria-label={t('shell.common.close')} onClick={() => props.state.resolve(null)}>
+          <Icon name="x" size={14} />
+        </button>
+        <Show when={long()}>
+          <button
+            type="button"
+            class="x"
+            aria-label={t(open() ? 'shell.common.collapse' : 'shell.common.expand')}
+            aria-expanded={open()}
+            data-probe="overlay.toast.more"
+            onClick={() => setOpen((v) => !v)}
+          >
+            <Chevron dir={open() ? 'up' : 'down'} kind="toggle" />
+          </button>
+        </Show>
+      </div>
     </div>
   );
 }
@@ -366,7 +406,7 @@ function PopoverView(props: { state: PopoverState }) {
 }
 
 export function OverlayHost(): JSX.Element {
-  const { menu, dialog, toasts, popovers } = overlayState;
+  const { menu, dialog, toasts, popovers, toastDock } = overlayState;
   return (
     <div class="overlays">
       <For each={popovers()}>{(p) => <PopoverView state={p} />}</For>
@@ -376,9 +416,23 @@ export function OverlayHost(): JSX.Element {
       <Show when={dialog()} keyed>
         {(d) => <ConfirmLayer state={d} />}
       </Show>
-      <div class="tsts" data-probe="overlay.toasts">
-        <For each={toasts()}>{(x) => <ToastView state={x} />}</For>
-      </div>
+      <Show
+        when={toastDock()}
+        keyed
+        fallback={
+          <div class="tsts" data-probe="overlay.toasts">
+            <For each={toasts()}>{(x) => <ToastView state={x} />}</For>
+          </div>
+        }
+      >
+        {(dock) => (
+          <Portal mount={dock}>
+            <div class="tsts docked" data-probe="overlay.toasts">
+              <For each={toasts()}>{(x) => <ToastView state={x} />}</For>
+            </div>
+          </Portal>
+        )}
+      </Show>
     </div>
   );
 }

@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { render } from 'solid-js/web';
 import { OverlayHost } from './host';
-import { confirm, openMenu, openPopover, overlayCovers, overlayOpen, toast } from '.';
+import { confirm, dockToasts, onStayingToast, openMenu, openPopover, overlayCovers, overlayOpen, toast } from '.';
 
 let dispose: () => void;
 beforeEach(() => {
@@ -166,5 +166,40 @@ describe('overlayCovers', () => {
     key('Escape');
     await dialog;
     expect(overlayCovers(web)).toBe(false);
+  });
+});
+
+describe('알림 자리', () => {
+  // 잡는 결함: 왼쪽 패널이 알림 자리를 냈는데 알림이 여전히 창 구석(브라우저 탭 웹뷰 위)에 그려져 웹 페이지를 사진으로 바꾼다. 패널이 접혀
+  // 자리가 사라질 때 떠 있던 알림이 같이 사라진다.
+  // 기대값 출처: spec/02 6.1절(알림은 왼쪽 패널 바닥 줄 위, 패널이 접혀 있으면 창 오른쪽 아래).
+  it('쌓을 자리가 있으면 그 안에, 자리를 거두면 창 구석으로 옮겨 남긴다', async () => {
+    const panel = document.createElement('div');
+    document.body.appendChild(panel);
+    const closePanel = render(() => <div ref={dockToasts} />, panel);
+    const note = toast({ kind: 'warn', message: '경고' });
+    expect(panel.querySelector('.tst')?.textContent).toContain('경고');
+
+    closePanel();
+    expect(panel.querySelector('.tst')).toBeNull();
+    const el = document.querySelector<HTMLElement>('.tst')!;
+    expect(el.textContent).toContain('경고');
+    el.querySelector<HTMLElement>('.x')!.click();
+    await note;
+    panel.remove();
+  });
+
+  // 잡는 결함: 6초 뒤 사라지는 안내 알림에도 접힌 패널을 펼쳐 가운데 칸 폭이 오락가락하거나, 닫을 때까지 남는 경고·단추 달린 알림에 펼치지 않아
+  // 알림이 창 구석에서 웹 페이지를 계속 멈춘다.
+  // 기대값 출처: spec/02 6.1절.
+  it('닫을 때까지 남는 알림이 뜰 때만 알린다', () => {
+    const seen: string[] = [];
+    const off = onStayingToast(() => seen.push('x'));
+    void toast({ kind: 'info', message: '안내' });
+    expect(seen).toEqual([]);
+    void toast({ kind: 'warn', message: '경고' });
+    void toast({ kind: 'info', message: '고를 것', actions: [{ id: 'a', label: 'A' }] });
+    expect(seen).toEqual(['x', 'x']);
+    off();
   });
 });

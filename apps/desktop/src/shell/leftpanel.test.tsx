@@ -21,6 +21,7 @@ vi.mock('../overlays', () => ({
   openPopover: () => () => {},
   confirm: vi.fn(async () => null),
   toast: vi.fn(async () => null),
+  dockToasts: () => {},
 }));
 
 const flush = () => new Promise((r) => setTimeout(r, 0));

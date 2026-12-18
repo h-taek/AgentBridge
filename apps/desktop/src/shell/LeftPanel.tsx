@@ -7,7 +7,7 @@ import type { Harness, SessionListItem } from '@agentbridge/ui/protocol';
 import { conn, request } from '../core/client';
 import { runCommand } from '../commands/registry';
 import { t } from '../i18n';
-import { confirm, openMenu, toast } from '../overlays';
+import { confirm, dockToasts, openMenu, toast } from '../overlays';
 import { findSessionTab, listedEntry } from '../state/actions';
 import { forgetWorkspace, openContext, openNewSession, openSessionTab, openWorkspace, refreshSessions, resizeLeft, setCenter, setLeft, startSession, state, errorText } from '../state/store';
 import { catalog, isMissing, refreshInstall } from '../screens/new-session/catalog';
@@ -124,6 +124,8 @@ export function LeftPanel() {
           <Recent />
         </Show>
       </div>
+      {/* 알림 자리: 바닥 줄 바로 위에 패널 폭으로 쌓는다(spec/02 6.1절). */}
+      <div class="tdock" ref={dockToasts} />
       <div class="sfoot" data-probe="shell.left.foot">
         <UsageStrip />
         <span class="sp" />

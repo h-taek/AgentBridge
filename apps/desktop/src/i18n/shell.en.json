@@ -1,6 +1,8 @@
 {
   "common.cancel": "Cancel",
   "common.close": "Close",
+  "common.expand": "Expand",
+  "common.collapse": "Collapse",
   "common.delete": "Delete",
   "left.toggle": "Toggle Sidebar",
   "left.newSession": "New Session",

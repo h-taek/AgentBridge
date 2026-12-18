@@ -79,7 +79,30 @@ const [popovers, setPopovers] = createSignal<PopoverState[]>([]);
 const [held, setHeld] = createSignal(0);
 let nextKey = 1;
 
-export const overlayState = { menu, dialog, toasts, popovers };
+// 알림 자리(spec/02 6.1절): 왼쪽 패널이 바닥 줄 위에 자리(dockToasts)를 내면 그 안에 쌓는다 — 브라우저 탭의 웹뷰와 겹치지 않는다.
+// 자리가 없으면(패널이 접힘·전체 화면) 창 오른쪽 아래다.
+const [toastDock, setToastDock] = createSignal<HTMLElement | null>(null);
+
+export const overlayState = { menu, dialog, toasts, popovers, toastDock };
+
+/** 알림을 쌓을 자리를 낸다. 자리를 낸 컴포넌트 안에서 부르고, 그 컴포넌트가 사라지면 저절로 거둔다. */
+export function dockToasts(el: HTMLElement): void {
+  setToastDock(el);
+  onCleanup(() => setToastDock((cur) => (cur === el ? null : cur)));
+}
+
+/** 닫을 때까지 남는 알림인가: 경고·오류와 단추가 있는 알림. 단추 없는 안내 알림만 6초 뒤 사라진다(spec/02 6.1절). */
+export function toastStays(o: ToastOptions): boolean {
+  return o.kind !== 'info' || !!o.actions?.length;
+}
+
+const stayListeners = new Set<() => void>();
+
+/** 닫을 때까지 남는 알림이 새로 뜰 때마다 부른다(셸이 접힌 왼쪽 패널을 편다). 돌려받은 함수로 그만둔다. */
+export function onStayingToast(fn: () => void): () => void {
+  stayListeners.add(fn);
+  return () => stayListeners.delete(fn);
+}
 
 export const overlayOpen: Accessor<boolean> = () =>
   menu() !== null || dialog() !== null || popovers().length > 0 || held() > 0;
@@ -179,6 +202,7 @@ export function toast(o: ToastOptions): Promise<string | null> {
       },
     };
     setToasts((list) => [...list, state]);
+    if (toastStays(o)) for (const fn of stayListeners) fn();
   });
 }
 

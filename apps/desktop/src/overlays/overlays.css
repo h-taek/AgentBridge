@@ -179,7 +179,7 @@
   outline-offset: 1px;
 }
 
-/* 알림: 창 오른쪽 아래(목업 11 toast) */
+/* 알림(목업 11 toast, spec/02 6.1절): 왼쪽 패널이 자리를 내면 그 바닥 줄 위에 패널 폭으로(.docked), 없으면 창 오른쪽 아래 */
 .tsts {
   position: fixed;
   right: 16px;
@@ -197,6 +197,33 @@
   display: flex;
   gap: 10px;
   align-items: flex-start;
+}
+.tsts.docked {
+  position: absolute;
+  left: 12px;
+  right: 12px;
+  bottom: 8px;
+  z-index: 20;
+  align-items: stretch;
+  pointer-events: none;
+}
+.tsts.docked .tst {
+  width: auto;
+}
+/* 글은 3줄까지. 넘치면 꺾쇠로 펼친다. */
+.tst .msg {
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.tst .msg.open {
+  display: block;
+}
+.tst .btns {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
 }
 .tst > svg.i {
   margin-top: 1px;

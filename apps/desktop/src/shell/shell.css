@@ -83,6 +83,12 @@
   flex-direction: column;
   min-height: 0;
 }
+/* 알림 자리(overlays .tsts.docked가 이 위로 쌓인다) */
+.tdock {
+  position: relative;
+  height: 0;
+  flex-shrink: 0;
+}
 .stop {
   height: 36px;
   flex-shrink: 0;
