@@ -191,19 +191,9 @@
   color: var(--dim2);
 }
 /* 묶음이 한도만큼 꽉 찼을 때 맨 끝의 '더 보기' */
+/* 묶음 끝 표시(보이지 않는 1px 줄). 스크롤해 닿으면 다음 100건을 읽는다. */
 .ghv .gmore {
-  display: block;
-  width: 100%;
-  height: 24px;
-  padding: 0 10px 0 56px;
-  text-align: left;
-  font-size: 12px;
-  color: var(--dim);
-  cursor: pointer;
-}
-.ghv .gmore:hover:not(:disabled) {
-  color: var(--ink);
-  background: var(--hover);
+  height: 1px;
 }
 .ghv .gnote {
   padding: 2px 10px 2px 56px;

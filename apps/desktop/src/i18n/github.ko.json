@@ -22,7 +22,6 @@
   "pr.filesFailed": "바뀐 파일을 읽지 못했다: {0}",
   "checkout.done": "#{0}을(를) Checkout했다",
   "issue.failed": "이슈를 읽지 못했다: {0}",
-  "more": "더 보기",
   "guide.repoChanged": "이 폴더의 GitHub 원격이 {0}에서 {1}로 바뀌었다. 다시 연다",
   "pr.checks.unreadable": "검사 결과를 읽지 못함",
   "limit": "처음 {0}건만 보인다. 나머지는 GitHub에서 본다"

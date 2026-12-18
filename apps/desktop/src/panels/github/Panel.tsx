@@ -5,6 +5,7 @@ import { For, Match, Show, Switch, createEffect, on, onCleanup, onMount } from '
 import { t } from '../../i18n';
 import { openDiffTab, state } from '../../state/store';
 import { Chevron } from '../../ui/chevron';
+import { LoadMore } from '../../ui/loadMore';
 import { Icon } from '../../ui/icons';
 import { checkoutPr, openPrTab, startWorkingOnIssue } from './actions';
 import type { DiffSource } from '../../state/model';
@@ -185,9 +186,12 @@ function Group(props: { h: GithubHandle; id: GroupId; count: number; children: i
                 </div>
               }
             >
-              <button type="button" class="gmore" data-probe="github.more" disabled={props.h.view.loadingMore[props.id] === true} onClick={() => void props.h.loadMore(props.id)}>
-                {t('github.more')}
-              </button>
+              <LoadMore
+                load={() => props.h.loadMore(props.id)}
+                watch={() => (props.h.view.loadingMore[props.id] ? null : props.h.view.limits[props.id])}
+                probe="github.more"
+                class="gmore"
+              />
             </Show>
           </Show>
         </div>

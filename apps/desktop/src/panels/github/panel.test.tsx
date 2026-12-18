@@ -15,6 +15,27 @@ const api = vi.hoisted(() => ({
 const guard = vi.hoisted(() => vi.fn());
 const toast = vi.hoisted(() => vi.fn(async () => null));
 vi.mock('./api', async (original) => ({ ...(await original<typeof import('./api')>()), ...api }));
+
+// 묶음 끝 표시는 스크롤해 보이면 읽는다(IntersectionObserver). 시험에서는 그 '보임'을 손으로 낸다.
+const seen = new Map<Element, (entries: { isIntersecting: boolean }[]) => void>();
+const reach = (el: Element) => seen.get(el)!([{ isIntersecting: true }]);
+beforeEach(() => {
+  seen.clear();
+  vi.stubGlobal(
+    'IntersectionObserver',
+    class {
+      constructor(private cb: (entries: { isIntersecting: boolean }[]) => void) {}
+      observe(el: Element) {
+        seen.set(el, this.cb);
+      }
+      unobserve(el: Element) {
+        seen.delete(el);
+      }
+      disconnect() {}
+    },
+  );
+});
+afterEach(() => vi.unstubAllGlobals());
 vi.mock('../git/guard', () => ({ canSwitchBranch: guard }));
 vi.mock('../../overlays', () => ({ toast, openMenu: async () => null, openPopover: () => () => {}, confirm: async () => null }));
 vi.mock('../../core/client', () => ({
@@ -133,7 +154,7 @@ describe('GitHub panel body', () => {
     expect(more()[0].closest('.gb')!.previousElementSibling!.getAttribute('data-group')).toBe('waiting');
 
     api.githubGroup.mockResolvedValue({ items: [...full, ...Array.from({ length: 30 }, (_, i) => pr(2000 + i))], more: false });
-    more()[0].click();
+    reach(more()[0]);
     await flush();
     expect(api.githubGroup).toHaveBeenCalledWith('/ws', 'waiting', 200, 'octo/demo');
     expect(m.qa('[data-probe="github.pr.row"]').filter((r) => Number(r.dataset.number) >= 2000 && Number(r.dataset.number) < 3000)).toHaveLength(30);
@@ -151,7 +172,7 @@ describe('GitHub panel body', () => {
     const m = await mount(overview({ waiting: full, more: flags({ waiting: true }) }));
     api.githubGroup.mockImplementation(async (_c: string, _g: string, limit: number) => ({ items: full, more: true, limit }));
     for (let i = 0; i < 9; i++) {
-      m.q('[data-probe="github.more"]')!.click();
+      reach(m.q('[data-probe="github.more"]')!);
       await flush();
     }
     expect(api.githubGroup).toHaveBeenLastCalledWith('/ws', 'waiting', 1000, 'octo/demo');
@@ -177,7 +198,7 @@ describe('GitHub panel body', () => {
     api.githubOverview.mockReturnValueOnce(slowRefresh.promise);
     a.q('[data-probe="github.refresh"]')!.click();
     api.githubGroup.mockResolvedValueOnce({ items: grown, more: false });
-    a.qa('[data-probe="github.more"]')[0].click();
+    reach(a.qa('[data-probe="github.more"]')[0]);
     await flush();
     expect(waitingRows(a)).toBe(130);
     slowRefresh.resolve(overview({ waiting: full, more: flags({ waiting: true }) }));
@@ -190,7 +211,7 @@ describe('GitHub panel body', () => {
     const b = await mount(overview({ waiting: full, more: flags({ waiting: true }) }));
     const slowMore = deferred<{ items: PrItem[]; more: boolean }>();
     api.githubGroup.mockReturnValueOnce(slowMore.promise);
-    b.qa('[data-probe="github.more"]')[0].click();
+    reach(b.qa('[data-probe="github.more"]')[0]);
     api.githubOverview.mockResolvedValueOnce(overview({ waiting: [...full], more: flags({ waiting: true }) }));
     b.q('[data-probe="github.refresh"]')!.click();
     await flush();
@@ -210,7 +231,7 @@ describe('GitHub panel body', () => {
     const m = await mount(overview({ waiting: full, more: flags({ waiting: true }) }));
     api.githubGroup.mockRejectedValueOnce(new AppError('invalid', 'x', { reason: 'repo-changed', expected: 'octo/demo', actual: 'fork/demo' }));
     api.githubOverview.mockResolvedValue(overview({ repo: { host: 'github.com', owner: 'fork', name: 'demo' }, waiting: [pr(7)] }));
-    m.qa('[data-probe="github.more"]')[0].click();
+    reach(m.qa('[data-probe="github.more"]')[0]);
     await flush();
     expect(m.q('[data-probe="github.repo"]')!.textContent).toBe('fork/demo');
     expect(m.qa('[data-probe="github.pr.row"]').map((r) => r.dataset.number)).toContain('7');
@@ -225,7 +246,7 @@ describe('GitHub panel body', () => {
     api.githubOverview.mockReturnValueOnce(new Promise<Overview>((r) => (slow.resolve = r)));
     m.q('[data-probe="github.refresh"]')!.click();
     api.githubGroup.mockResolvedValueOnce({ items: [...full, pr(2005)], more: false });
-    m.qa('[data-probe="github.more"]')[0].click();
+    reach(m.qa('[data-probe="github.more"]')[0]);
     await flush();
     api.githubPrFiles.mockResolvedValue([{ path: 'a.rs', status: 'M', additions: 1, deletions: 0 }]);
     m.qa('[data-probe="github.pr.row"]')
@@ -250,7 +271,7 @@ describe('GitHub panel body', () => {
     m.q('[data-probe="github.refresh"]')!.click();
     let resolveMore!: (v: { items: PrItem[]; more: boolean }) => void;
     api.githubGroup.mockReturnValueOnce(new Promise((r) => (resolveMore = r))); // 더 보기는 새로고침이 끝난 뒤에야 답한다
-    m.qa('[data-probe="github.more"]')[0].click();
+    reach(m.qa('[data-probe="github.more"]')[0]);
     await flush();
     slow.resolve(overview({ repo: { host: 'github.com', owner: 'fork', name: 'demo' }, waiting: [pr(7)] }));
     await flush();
