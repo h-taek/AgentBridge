@@ -70,8 +70,8 @@
 }
 .float-toggle {
   position: absolute;
-  top: 5px;
-  left: 76px;
+  top: var(--tl-btn-top);
+  left: var(--tl-btn-left);
   z-index: 6;
 }
 /* 폭은 상태 값(state.left.width, 264~480)을 쓴다. */
@@ -88,16 +88,16 @@
   height: 36px;
   flex-shrink: 0;
   display: flex;
-  align-items: center;
-  gap: 4px;
-  padding: 0 10px 0 14px;
+  align-items: flex-start;
+  padding: 0 10px 0 0;
 }
-/* 신호등 단추 자리(네이티브 단추가 그 위에 그려진다, 창 설정 trafficLightPosition 14·14). */
+/* 신호등 단추 자리(네이티브 단추가 그 위에 그려진다, 창 설정 trafficLightPosition 14·14). 뒤 단추 자리를 theme.css --tl-*가 정한다. */
 .lights {
-  width: 52px;
-  height: 12px;
-  margin-right: 10px;
+  width: var(--tl-btn-left);
   flex-shrink: 0;
+}
+.stop > .ib {
+  margin-top: var(--tl-btn-top);
 }
 .side .menu {
   padding: 6px 8px 10px;
@@ -338,7 +338,12 @@
   min-width: 0;
 }
 .tbar.noleft {
-  padding-left: 76px;
+  padding-left: var(--tl-btn-left);
+}
+/* 왼쪽 패널이 닫혔을 때 탭 줄 맨 앞 '왼쪽 패널' 단추. 신호등 가운데 높이에 맞춘다. */
+.tbar .tool.tl-toggle {
+  align-self: flex-start;
+  margin-top: var(--tl-btn-top);
 }
 .tbar .tool {
   align-self: center;

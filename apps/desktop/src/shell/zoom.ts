@@ -25,6 +25,8 @@ export function clampZoom(value: unknown): number {
 async function apply(z: number): Promise<void> {
   await getCurrentWebview().setZoom(z);
   setZoomLevel(z);
+  // 네이티브 신호등 옆 자리처럼 배율과 상관없이 고정된 것에 맞출 때 CSS가 나눠 쓴다(theme.css --tl-*).
+  document.documentElement.style.setProperty('--zoom', String(z));
 }
 
 /** 앱을 열 때 저장된 배율을 건다. */

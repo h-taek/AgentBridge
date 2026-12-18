@@ -51,7 +51,7 @@ export function TabBar() {
   return (
     <div class="tbar" classList={{ noleft: !state.left.open }} data-probe="shell.tabbar" data-tauri-drag-region>
       <Show when={!state.left.open}>
-        <button type="button" class="ib tool" title={t('shell.left.toggle')} onClick={() => setLeft({ open: true })}>
+        <button type="button" class="ib tool tl-toggle" title={t('shell.left.toggle')} onClick={() => setLeft({ open: true })}>
           <Icon name="sidebar" />
         </button>
       </Show>
