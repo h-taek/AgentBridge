@@ -472,10 +472,6 @@
 .pair .wtab:hover {
   background: transparent;
 }
-.pair .join {
-  align-self: center;
-  color: var(--dim2);
-}
 .pair.off {
   background: transparent;
 }

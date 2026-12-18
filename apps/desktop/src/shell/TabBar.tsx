@@ -84,9 +84,6 @@ export function TabBar() {
             return b !== undefined ? (
               <div class="pair" classList={{ off: !(onTabs() && (state.focusPath === a || (b !== '' && state.focusPath === b))) }} data-probe="shell.tabbar.pair">
                 <WorkspaceTab path={a} inPair />
-                <span class="join">
-                  <Icon name="split" size={14} />
-                </span>
                 <Show when={b !== ''} fallback={<span class="wtab empty" data-probe="shell.tabbar.empty" />}>
                   <WorkspaceTab path={b} inPair />
                 </Show>
