@@ -78,7 +78,6 @@
 .side {
   position: relative;
   flex-shrink: 0;
-  background: var(--solid);
   border-right: 1px solid var(--line);
   display: flex;
   flex-direction: column;
@@ -816,7 +815,6 @@
 /* ─── 오른쪽 패널 ─── */
 .right {
   position: relative;
-  background: var(--solid);
   border-left: 1px solid var(--line);
   min-height: 0;
   display: flex;
