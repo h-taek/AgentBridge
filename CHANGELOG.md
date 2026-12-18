@@ -8,6 +8,7 @@ This project follows the [Keep a Changelog](https://keepachangelog.com/en/1.1.0/
 
 ### Added
 
+- **Desktop app (macOS).** Use AgentBridge on its own, without an IDE: workspace and session tabs with splits, a session list, Files · Git · GitHub panels, an editor with diffs and Markdown preview, web browser and mobile screen tabs, a board, search (⌘K) and a command palette (⇧⌘P), context and memory views, and settings. It connects to the same background program as VS Code, so one session can be used from both.
 - **One session in several windows.** The same session can be open in more than one window at once, and it keeps running when one of them closes.
 - **Settings file.** AgentBridge settings live in `~/agentbridge/settings.json`. **AgentBridge: Open Settings** opens it with completion and error checks. Values already set in the IDE move over on first start.
 
