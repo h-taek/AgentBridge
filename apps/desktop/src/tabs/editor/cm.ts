@@ -1,6 +1,6 @@
 // CodeMirror 6 구성: Dark Modern 모양(목업 10 편집기 .eb·.cl), 문법 색, 언어 고르기, 파일 안 찾기, 바깥 내용 넣기.
 import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands';
-import { HighlightStyle, LanguageDescription, syntaxHighlighting, type LanguageSupport } from '@codemirror/language';
+import { HighlightStyle, LanguageDescription, LanguageSupport, StreamLanguage, syntaxHighlighting } from '@codemirror/language';
 import { languages } from '@codemirror/language-data';
 import { highlightSelectionMatches, search, searchKeymap } from '@codemirror/search';
 import { Annotation, type Extension } from '@codemirror/state';
@@ -37,6 +37,8 @@ const darkModern = HighlightStyle.define([
   { tag: tags.emphasis, fontStyle: 'italic' },
   { tag: tags.link, color: '#3794ff', textDecoration: 'underline' },
   { tag: tags.invalid, color: '#f44747' },
+  { tag: [tags.operator, tags.punctuation, tags.bracket], color: '#d4d4d4' },
+  { tag: tags.meta, color: '#569cd6' },
 ]);
 
 const theme = EditorView.theme(
@@ -45,17 +47,19 @@ const theme = EditorView.theme(
     '&.cm-focused': { outline: 'none' },
     '.cm-scroller': { fontFamily: MONO, lineHeight: '20px' },
     '.cm-content': { padding: '6px 0 20px', font: `13px/20px ${MONO}`, caretColor: '#aeafad' },
-    '.cm-line': { padding: '0' },
+    // 줄 번호 구분선과 글 사이 틈.
+    '.cm-line': { padding: '0 4px 0 12px' },
     '.cm-cursor, .cm-dropCursor': { borderLeftColor: '#aeafad' },
     '&.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground, .cm-selectionBackground, ::selection': {
       backgroundColor: '#264f78',
     },
     '.cm-activeLine': { backgroundColor: 'rgba(255,255,255,.04)' },
     '.cm-selectionMatch': { backgroundColor: 'rgba(173,214,255,.15)' },
-    '.cm-gutters': { backgroundColor: 'transparent', border: 'none', color: '#6e7681' },
+    // 줄 번호 칸은 가로로 밀어도 제자리에 남으므로 바탕을 카드 바탕(창 바탕 위 --stagebg)과 같게 칠해 밑으로 지나가는 글자를 가린다.
+    '.cm-gutters': { backgroundColor: 'rgba(22,22,22,.95)', border: 'none', borderRight: '1px solid rgba(255,255,255,.1)', color: '#6e7681' },
     '.cm-lineNumbers': { paddingRight: '18px' },
     '.cm-lineNumbers .cm-gutterElement': { minWidth: '34px', padding: '0', textAlign: 'right' },
-    '.cm-activeLineGutter': { backgroundColor: 'rgba(255,255,255,.04)', color: '#cccccc' },
+    '.cm-activeLineGutter': { backgroundColor: 'rgba(31,31,31,.96)', color: '#cccccc' },
     '.cm-searchMatch': { backgroundColor: 'rgba(234,92,0,.33)' },
     '.cm-searchMatch.cm-searchMatch-selected': { backgroundColor: 'rgba(81,92,106,.8)' },
     '.cm-panels': { backgroundColor: '#202020', color: '#cccccc' },
@@ -100,10 +104,33 @@ export function editing(onSave: () => void): Extension {
   ];
 }
 
+// .gitignore 같은 무시 목록(VS Code 'Ignore' 언어): # 주석과 줄 앞 ! 부정만 색을 넣는다.
+const ignoreLanguage = StreamLanguage.define<null>({
+  name: 'ignore',
+  token(stream) {
+    if (stream.sol()) {
+      if (stream.match(/^\s*#.*/)) return 'comment';
+      if (stream.eat('!')) return 'keyword';
+    }
+    stream.skipToEnd();
+    return null;
+  },
+});
+
+// 확장자로는 못 고르는 파일 이름을 VS Code가 붙이는 언어로 잇는다(이름은 language-data의 언어 이름).
+const NAME_LANGUAGES: [RegExp, string][] = [
+  [/^\.(editorconfig|npmrc|yarnrc|gitattributes|gitconfig|gitmodules)$|^\.env(\..+)?$|\.(conf|cfg)$/, 'Properties files'],
+  [/^\.(zshrc|zshenv|zprofile|bashrc|bash_profile|profile)$/, 'Shell'],
+  [/^Cargo\.lock$/, 'TOML'],
+  [/\.(jsonc|code-workspace)$|^\.(prettierrc|eslintrc|babelrc|swcrc)$/, 'JSON'],
+];
+
 /** 파일 이름으로 언어를 고른다. 모르는 확장자면 null. */
 export function loadLanguage(path: string): Promise<LanguageSupport | null> {
   const name = path.slice(path.lastIndexOf('/') + 1);
-  const desc = LanguageDescription.matchFilename(languages, name);
+  if (/^\.[\w.-]*ignore$/.test(name)) return Promise.resolve(new LanguageSupport(ignoreLanguage));
+  const alias = NAME_LANGUAGES.find(([re]) => re.test(name))?.[1];
+  const desc = alias ? LanguageDescription.matchLanguageName(languages, alias, false) : LanguageDescription.matchFilename(languages, name);
   return desc ? desc.load().catch(() => null) : Promise.resolve(null);
 }
 

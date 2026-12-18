@@ -8,5 +8,7 @@
   "binary": "The file is not displayed in the text editor because it is either binary or uses an unsupported text encoding.",
   "tooLarge": "The file is not displayed in the text editor because it is very large.",
   "openFailed": "Unable to open the file: {0}",
-  "saveFailed": "Failed to save '{0}': {1}"
+  "saveFailed": "Failed to save '{0}': {1}",
+  "showSource": "Show Source",
+  "showPreview": "Show Live Preview"
 }

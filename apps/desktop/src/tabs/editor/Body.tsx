@@ -21,6 +21,7 @@ import { state } from '../../state/store';
 import { Icon } from '../../ui/icons';
 import '../../ui/ui.css';
 import { editing, external, loadLanguage, look, replaceText } from './cm';
+import { isMarkdownFile, livePreview } from './livePreview';
 import { FileDoc } from './doc';
 import { displayPath } from './paths';
 import { ViewerSwitch } from '../browser/ViewerSwitch';
@@ -53,8 +54,16 @@ export function EditorBody(props: { tab: Tab & { data: EditorTabData }; visible:
   let merge: MergeView | null = null;
   const language = new Compartment();
   const locked = new Compartment();
+  const preview = new Compartment();
+  // md 파일은 라이브 미리보기가 기본이다. 머리 줄 단추로 원문 보기로 바꾼다.
+  const [source, setSource] = createSignal(false);
+  const previewOn = () => isMarkdownFile(props.tab.data.path) && !source();
   let support: LanguageSupport | null = null;
   const [comparing, setComparing] = createSignal(false);
+  createEffect(() => {
+    const on = previewOn();
+    view?.dispatch({ effects: preview.reconfigure(on ? livePreview() : []) });
+  });
 
   const workspacePath = () => findTab(state, props.tab.id)?.path ?? null;
   const shownPath = () => {
@@ -91,6 +100,7 @@ export function EditorBody(props: { tab: Tab & { data: EditorTabData }; visible:
           editing(() => void doc.saveNow()),
           language.of([]),
           locked.of([]),
+          preview.of(untrack(previewOn) ? livePreview() : []),
           EditorView.updateListener.of((u) => {
             if (u.docChanged && !u.transactions.some((tr) => tr.annotation(external))) doc.edited();
           }),
@@ -248,6 +258,18 @@ export function EditorBody(props: { tab: Tab & { data: EditorTabData }; visible:
           {shownPath()}
         </span>
         <span class="sp" />
+        <Show when={isMarkdownFile(props.tab.data.path)}>
+          <span
+            class="ib"
+            role="button"
+            aria-pressed={source()}
+            title={source() ? t('editor.showPreview') : t('editor.showSource')}
+            data-probe="tab.editor.mdmode"
+            onClick={() => setSource((v) => !v)}
+          >
+            <Icon name={source() ? 'book' : 'file'} size={15} />
+          </span>
+        </Show>
         <ViewerSwitch workspacePath={workspacePath()} path={props.tab.data.path} />
       </div>
       <Show when={doc.band()}>
