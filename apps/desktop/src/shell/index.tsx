@@ -40,7 +40,8 @@ export function Shell() {
   const full = () => state.center === 'settings';
   const showLeft = () => !full() && state.left.open;
   const showTabbar = () => state.center === 'home' || state.center === 'tabs';
-  const showRight = () => !full() && state.rightPanel.open;
+  // 새 세션 화면에는 오른쪽 패널을 두지 않는다(다시 여는 단추가 있는 탭바도 없다).
+  const showRight = () => !full() && state.center !== 'new-session' && state.rightPanel.open;
   return (
     <div class="shell" data-probe="shell.root" data-center={state.center}>
       <Show when={showLeft()}>

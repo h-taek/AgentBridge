@@ -1,6 +1,5 @@
 {
-  "toggle.session": "새 세션",
-  "toggle.board": "보드",
+  "board": "보드",
   "title": "{0}에서 무엇을 할까요?",
   "titleNone": "무엇을 할까요?",
   "input.placeholder": "할 일을 적거나 물어보세요",

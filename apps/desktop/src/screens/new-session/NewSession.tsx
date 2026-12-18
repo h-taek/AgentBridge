@@ -7,12 +7,11 @@ import { on, request } from '../../core/client';
 import { t } from '../../i18n';
 import { toast } from '../../overlays';
 import { basename } from '../../state/actions';
-import { clearNewSessionDraft, openWorkspace, setNewSessionFolder, startSession, state } from '../../state/store';
+import { clearNewSessionDraft, openWorkspace, setCenter, setNewSessionFolder, startSession, state } from '../../state/store';
 import { Chevron } from '../../ui/chevron';
 import { StatusDot } from '../../ui/dot';
 import type { NewSessionDraft } from '../../state/model';
 import { Icon } from '../../ui/icons';
-import { HomeBoard } from '../home/HomeBoard';
 import { loadCatalog, stillMissing } from './catalog';
 import { canRestoreInto, composerEmpty, noteSubmission, watchCreate, watching, whenFree } from './created';
 import {
@@ -98,8 +97,6 @@ createRoot(() => {
 });
 
 const MAX_INPUT_HEIGHT = 240;
-/** 보드 칸 위쪽 여백: 전환 단추(14 + 42)가 보드를 가리지 않게 한다(목업 03 .ns-board). */
-const BOARD_TOP_INSET = 62;
 
 export function NewSession() {
   let col!: HTMLDivElement;
@@ -109,8 +106,6 @@ export function NewSession() {
   let picker!: HTMLInputElement;
   const [snow, setSnow] = createSignal(false);
   const [filesH, setFilesH] = createSignal(0);
-  /** 새 세션 | 보드. 화면을 바꾸지 않고 같은 자리에서 오간다(워크스페이스가 없어도 된다). */
-  const [mode, setMode] = createSignal<'session' | 'board'>('session');
 
   const canSend = () => !busy() && !watching() && folder() !== null && (prompt().trim() !== '' || files().length > 0);
 
@@ -136,7 +131,6 @@ export function NewSession() {
     setEffortPick(d.effort ?? null);
     if (d.prompt !== undefined) replacePrompt(d.prompt);
     if (d.workspacePath !== undefined) setNewSessionFolder(d.workspacePath);
-    setMode('session');
   };
 
   /** 지금 쓰는 글을 지키고 되돌리기를 알림 동작으로 남긴다. */
@@ -175,7 +169,6 @@ export function NewSession() {
       const draft = { ...unwrap(d) };
       if (draft.harness === undefined) {
         if (draft.prompt !== undefined) setPrompt(draft.prompt);
-        setMode('session');
       } else if (canRestoreInto({ prompt: prompt(), files: files().map((f) => f.id) })) {
         restore(draft);
       } else {
@@ -190,7 +183,6 @@ export function NewSession() {
   // 여러 줄이면 입력 칸이 위로 늘어난다(.box-wrap은 아래 끝을 고정).
   createEffect(() => {
     prompt();
-    mode(); // 보드에서 돌아오면 숨겨져 있던 동안 잰 높이를 다시 잰다.
     text.style.height = 'auto';
     text.style.height = `${Math.min(text.scrollHeight, MAX_INPUT_HEIGHT)}px`;
   });
@@ -252,25 +244,13 @@ export function NewSession() {
   };
 
   return (
-    <div ref={col} class="ns-col" classList={{ board: mode() === 'board' }} data-probe="new-session.root">
-      <div class="seg" data-probe="new-session.toggle">
-        <button
-          type="button"
-          classList={{ on: mode() === 'session' }}
-          data-probe={mode() === 'session' ? 'new-session.toggle.on' : undefined}
-          onClick={() => setMode('session')}
-        >
-          {t('newSession.toggle.session')}
+    <div ref={col} class="ns-col" data-probe="new-session.root">
+      {/* 보드는 탭 화면의 홈 탭에 있다. 홈은 열린 워크스페이스가 있어야 보이므로 그때만 단추를 둔다. */}
+      <Show when={state.workspaces.length > 0}>
+        <button type="button" class="ns-board-btn" data-probe="new-session.board" onClick={() => setCenter('home')}>
+          {t('newSession.board')}
         </button>
-        <button
-          type="button"
-          classList={{ on: mode() === 'board' }}
-          data-probe={mode() === 'board' ? 'new-session.toggle.on' : undefined}
-          onClick={() => setMode('board')}
-        >
-          {t('newSession.toggle.board')}
-        </button>
-      </div>
+      </Show>
       <main class="ns">
         <h2>{folder() ? t('newSession.title', [basename(folder()!)]) : t('newSession.titleNone')}</h2>
         <div class="box-wrap" style={{ height: `${58 + filesH()}px` }}>
@@ -350,17 +330,10 @@ export function NewSession() {
           </button>
         </div>
       </main>
-      <Show when={mode() === 'session'}>
-        <Show when={snow()}>
-          <Snow host={() => col} box={() => box} />
-        </Show>
-        <Floor />
+      <Show when={snow()}>
+        <Snow host={() => col} box={() => box} />
       </Show>
-      <Show when={mode() === 'board'}>
-        <div class="ns-board" data-probe="new-session.board">
-          <HomeBoard topInset={BOARD_TOP_INSET} />
-        </div>
-      </Show>
+      <Floor />
     </div>
   );
 }

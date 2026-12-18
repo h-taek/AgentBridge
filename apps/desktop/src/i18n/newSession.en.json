@@ -1,6 +1,5 @@
 {
-  "toggle.session": "New session",
-  "toggle.board": "Board",
+  "board": "Board",
   "title": "What should we do in {0}?",
   "titleNone": "What should we do?",
   "input.placeholder": "Describe a task or ask a question",

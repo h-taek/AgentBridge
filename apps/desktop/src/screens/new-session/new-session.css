@@ -30,51 +30,30 @@
 }
 
 /* 보드: 같은 자리에 홈 보드를 그린다(탭바 없음). 새 세션 몸체는 숨기기만 해 쓰던 글이 그대로 남는다. */
-.ns-col.board > .ns {
-  display: none;
-}
-.ns-col > .ns-board {
-  grid-area: 1 / 1;
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-  min-height: 0;
-}
 
-/* 새 세션 | 보드 전환 */
-.ns-col .seg {
+/* 오른쪽 위 '보드' 단추: 탭 화면의 홈(보드)으로 간다. */
+.ns-col .ns-board-btn {
   position: absolute;
   top: 14px;
-  left: 50%;
-  transform: translateX(-50%);
+  right: 16px;
   z-index: 6;
-  display: flex;
-  padding: 3px;
-  border-radius: 999px;
-  background: #1c1c1c;
-  border: 1px solid var(--line);
-}
-.ns-col .seg button {
-  width: 120px;
-  height: 34px;
   display: grid;
   place-items: center;
+  height: 38px;
+  min-width: 96px;
+  padding: 0 22px;
   border-radius: 999px;
+  border: 1px solid var(--line);
+  background: #1c1c1c;
   font: inherit;
-  font-size: 14px;
-  color: var(--dim);
-  background: none;
-  border: 1px solid transparent;
-  padding: 0;
+  font-size: 16px;
+  font-weight: 500;
+  color: var(--fg);
   cursor: pointer;
 }
-.ns-col .seg button:hover {
-  color: var(--fg);
-}
-.ns-col .seg button.on {
-  background: #2c2c2c;
-  border-color: #3a3a3a;
+.ns-col .ns-board-btn:hover {
   color: var(--ink);
+  background: #2c2c2c;
 }
 
 /* 입력 칸: 아래 끝을 고정해 여러 줄이면 위로 늘어난다. 파일 이름표 줄이 생기면 .box-wrap 높이가 그만큼 늘어 아래로 늘어난다. */
