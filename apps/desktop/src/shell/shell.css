@@ -649,17 +649,11 @@
   overflow-x: auto;
   overflow-y: hidden;
   border-bottom: 1px solid var(--line);
-  scrollbar-width: thin;
+  scrollbar-width: none;
 }
-/* 탭이 넘치면 가로로 스크롤한다(VS Code처럼 얇은 막대, 올릴 때만). */
+/* 탭이 넘치면 가로로 스크롤한다. 막대는 숨기고 바퀴·트랙패드로 민다. */
 .tabs::-webkit-scrollbar {
-  height: 3px;
-}
-.tabs::-webkit-scrollbar-thumb {
-  background: transparent;
-}
-.tabs:hover::-webkit-scrollbar-thumb {
-  background: rgba(255, 255, 255, 0.2);
+  display: none;
 }
 .tabs::after {
   content: '';
