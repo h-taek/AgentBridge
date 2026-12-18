@@ -2,10 +2,10 @@
    모든 선택자는 탭 뿌리 `.diff-tab` 아래로 좁히고, 클래스는 `dt-` 접두사를 쓴다. 전역 스타일(ui.css 등)과 이름이 겹치지 않게 한다. */
 .diff-tab.diff-root { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .diff-tab .dt-scroll { flex: 1; min-height: 0; overflow: auto; }
-.diff-tab .dt-head { flex-shrink: 0; display: flex; align-items: center; gap: 2px; height: 32px; padding: 0 8px 0 14px; background: transparent; }
+.diff-tab .dt-head { flex-shrink: 0; display: flex; align-items: center; gap: 2px; height: 22px; padding: 0 8px 0 14px; background: transparent; }
 .diff-tab .dt-path { font: 12.5px ui-monospace, Menlo, monospace; color: #cccccc; }
 .diff-tab .dt-sp { flex: 1; }
-.diff-tab .dt-btn { width: 24px; height: 24px; display: grid; place-items: center; border-radius: 5px; color: #9d9d9d; cursor: pointer; border: 0; background: transparent; }
+.diff-tab .dt-btn { width: 20px; height: 20px; display: grid; place-items: center; border-radius: 5px; color: #9d9d9d; cursor: pointer; border: 0; background: transparent; }
 .diff-tab .dt-btn:hover { background: rgba(255,255,255,.06); color: #e6e6e6; }
 .diff-tab .dt-btn:disabled { opacity: .4; cursor: default; }
 .diff-tab .dt-btn svg.i { width: 15px; height: 15px; }

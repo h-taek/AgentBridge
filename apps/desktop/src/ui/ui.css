@@ -119,9 +119,14 @@ button.ui-reset,
   display: flex;
   align-items: center;
   gap: 2px;
-  height: 32px;
+  height: 22px;
   padding: 0 8px 0 14px;
   background: transparent;
+}
+/* 머리 줄(22px) 안의 아이콘 단추는 20px로 줄인다. */
+.ui-head .ib {
+  width: 20px;
+  height: 20px;
 }
 
 .ui-lines .l {

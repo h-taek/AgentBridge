@@ -643,7 +643,7 @@
   min-height: 0;
 }
 .tabs {
-  height: 30px;
+  height: 26px;
   flex-shrink: 0;
   display: flex;
   overflow-x: auto;
@@ -736,7 +736,7 @@
   position: fixed;
   left: 0;
   top: 0;
-  height: 30px;
+  height: 26px;
   z-index: 1000;
   pointer-events: none;
   background: #252526;
