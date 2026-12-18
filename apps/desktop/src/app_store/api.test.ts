@@ -80,7 +80,7 @@ describe('readStore', () => {
     const seen: { terminal: { fontSize: number } }[] = [];
     const off = api.onAppSettings((s) => seen.push(s as never));
 
-    await api.writeAppSettings({ ...DEFAULT_APP_SETTINGS, terminal: { shell: null, fontSize: 18 } });
+    await api.writeAppSettings({ ...DEFAULT_APP_SETTINGS, terminal: { ...DEFAULT_APP_SETTINGS.terminal, fontSize: 18 } });
 
     expect(seen.at(-1)?.terminal.fontSize).toBe(18);
     off();

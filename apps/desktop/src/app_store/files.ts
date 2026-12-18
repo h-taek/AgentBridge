@@ -4,7 +4,8 @@ export interface AppSettings {
   language?: 'ko' | 'en';
   restoreWindow: boolean;
   confirmClose: boolean;
-  terminal: { shell: string | null; fontSize: number };
+  /** gpu: 터미널을 그래픽 가속(WebGL)으로 그린다. 끄면 일반 그리기(DOM)라 창 투명도와 칸 바탕이 어긋나지 않는다. */
+  terminal: { shell: string | null; fontSize: number; gpu: boolean };
   /** glassLevel: 투명도 0~100. 투명 효과가 켜져 있을 때 창 바탕이 얼마나 비치는지다(appearance.ts glassAlpha). */
   appearance: { snow: boolean; transparency: boolean; glassLevel: number };
   mutedNotices: string[];
@@ -20,7 +21,7 @@ export interface WorkspacesFile {
 export const DEFAULT_APP_SETTINGS: AppSettings = {
   restoreWindow: true,
   confirmClose: true,
-  terminal: { shell: null, fontSize: 13 },
+  terminal: { shell: null, fontSize: 13, gpu: true },
   appearance: { snow: true, transparency: true, glassLevel: 15 },
   mutedNotices: [],
   zoom: 0.9,

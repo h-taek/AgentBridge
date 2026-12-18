@@ -37,6 +37,8 @@
   "shell.default": "Default shell",
   "row.fontSize": "Font size",
   "row.fontSize.desc": "Terminal font size. Applies from the next terminal tab",
+  "row.gpu": "Hardware acceleration",
+  "row.gpu.desc": "Draw terminals on the GPU. When off, bold and dim text no longer leave patches on a transparent window, but heavy output can be slower",
   "row.binary": "Executable",
   "row.binary.desc": "Path and version found in the login shell",
   "binary.missing": "Not found",

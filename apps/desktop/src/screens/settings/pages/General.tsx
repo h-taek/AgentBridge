@@ -81,6 +81,14 @@ export function General() {
             onCommit={(n) => void save((s) => ({ ...s, terminal: { ...s.terminal, fontSize: n } }))}
           />
         </Row>
+        <Row id="gpu" name={t('settings.row.gpu')} desc={t('settings.row.gpu.desc')} disabled={locked()}>
+          <Toggle
+            label={t('settings.row.gpu')}
+            checked={app().terminal.gpu}
+            disabled={locked()}
+            onChange={(v) => void save((s) => ({ ...s, terminal: { ...s.terminal, gpu: v } }))}
+          />
+        </Row>
       </Section>
     </>
   );

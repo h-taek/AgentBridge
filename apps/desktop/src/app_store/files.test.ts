@@ -9,7 +9,7 @@ describe('withDefaults', () => {
     expect(settings).toEqual({
       ...DEFAULT_APP_SETTINGS,
       language: 'en',
-      terminal: { shell: null, fontSize: 15 },
+      terminal: { shell: null, fontSize: 15, gpu: true },
       mutedNotices: ['a'],
     });
     expect(withDefaults(null)).toEqual(DEFAULT_APP_SETTINGS);

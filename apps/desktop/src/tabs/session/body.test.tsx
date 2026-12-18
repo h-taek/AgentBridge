@@ -7,8 +7,9 @@ import type { AttachTarget, SessionAttach } from '../../core/link';
 
 const targets: AttachTarget[] = [];
 const app = vi.hoisted(() => ({
-  listeners: [] as ((s: { terminal: { fontSize: number } }) => void)[],
+  listeners: [] as ((s: { terminal: { fontSize: number; gpu?: boolean } }) => void)[],
   fonts: [] as number[],
+  webgl: [] as boolean[],
 }));
 const calls: string[] = [];
 /** 참이 아니면 앱 설정 읽기를 이 약속이 풀릴 때까지 붙잡는다(초기화 중 상태를 만든다). */
@@ -54,7 +55,7 @@ vi.mock('../../app_store/api', () => ({
     if (gate.p) await gate.p;
     return { terminal: { shell: null, fontSize: 13 } };
   },
-  onAppSettings: (fn: (s: { terminal: { fontSize: number } }) => void) => {
+  onAppSettings: (fn: (s: { terminal: { fontSize: number; gpu?: boolean } }) => void) => {
     app.listeners.push(fn);
     return () => {
       app.listeners = app.listeners.filter((x) => x !== fn);
@@ -67,7 +68,7 @@ vi.mock('./term', () => ({
   createTerm: () => ({
     measure: () => ({ cols: 100, rows: 30 }),
     setFontSize: (n: number) => app.fonts.push(n),
-    setWebgl: () => undefined,
+    setWebgl: (on: boolean) => app.webgl.push(on),
     focus: () => undefined,
     dispose: () => undefined,
     snapshot: (_b: unknown, _c: number, _r: number, done?: () => void) => done?.(),
@@ -236,6 +237,19 @@ describe('세션 탭이 붙는 때', () => {
     app.fonts.length = 0;
     app.listeners.forEach((fn) => fn({ terminal: { fontSize: 18 } }));
     expect(app.fonts).toEqual([18]);
+    dispose();
+  });
+  // 잡는 결함: 설정에서 그래픽 가속을 꺼도 열린 터미널이 WebGL로 계속 그려 투명한 창에 칸 바탕 얼룩이 남거나, 다시 켜도 돌아오지 않는다.
+  it('turning hardware acceleration off or on reaches an open terminal', async () => {
+    store.openWorkspace('/ws/a');
+    const { dispose, setVisible } = mount('s6');
+    setVisible(true);
+    await settle();
+    expect(app.webgl.at(-1)).toBe(true);
+    app.listeners.forEach((fn) => fn({ terminal: { fontSize: 13, gpu: false } }));
+    expect(app.webgl.at(-1)).toBe(false);
+    app.listeners.forEach((fn) => fn({ terminal: { fontSize: 13, gpu: true } }));
+    expect(app.webgl.at(-1)).toBe(true);
     dispose();
   });
 });

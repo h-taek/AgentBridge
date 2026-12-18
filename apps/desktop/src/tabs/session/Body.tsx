@@ -61,11 +61,14 @@ export function SessionBody(props: {
   /** 설정 읽기·xterm 로딩이 끝나기 전에 사용자가 이 탭을 골랐다. 초기화가 끝나면 한 번 보낸다. */
   let selectPending = false;
 
+  /** 그래픽 가속을 쓰는가(앱 설정, 바뀌면 열린 터미널도 따른다). */
+  let gpu = true;
+
   /** 보이는지와 지금 창 크기를 컨트롤러에 알리고, 처음 보이면 붙는다. */
   const relayout = () => {
     if (!view || !ctl) return;
     const visible = props.visible;
-    view.setWebgl(visible);
+    view.setWebgl(visible && gpu);
     ctl.layout(visible, visible ? view.measure() : null);
     if (visible) ctl.start();
   };
@@ -128,6 +131,7 @@ export function SessionBody(props: {
       const { createTerm } = await import('./term');
       if (disposed) return;
       pad.style.fontSize = `${settings.terminal.fontSize}px`;
+      gpu = settings.terminal.gpu !== false;
       view = createTerm(el, {
         fontSize: settings.terminal.fontSize,
         onInput: (d) => ctl?.input(d),
@@ -141,6 +145,7 @@ export function SessionBody(props: {
         onAppSettings((s) => {
           pad.style.fontSize = `${s.terminal.fontSize}px`;
           view?.setFontSize(s.terminal.fontSize);
+          gpu = s.terminal.gpu !== false;
           relayout();
         }),
       );
