@@ -1,5 +1,5 @@
 /* 홈 보드 틀. 그리기 CSS는 packages/ui의 board.css이고, 그것이 쓰는 VS Code 색 변수만 Dark Modern 값으로 채운다.
-   값은 목업 02_home.html의 보드 iframe에서 옮겼다. 틀과 보드는 바탕을 칠하지 않는다. */
+   값은 목업 02_home.html의 보드 iframe에서 옮겼다. 틀은 무대 바탕(--stagebg)만 깔고 보드는 바탕을 칠하지 않는다. */
 .home-board-frame {
   --vscode-foreground: #cccccc;
   --vscode-descriptionForeground: #9d9d9d;
@@ -19,8 +19,10 @@
   flex-direction: column;
   flex: 1;
   min-height: 0;
+  /* 다른 화면(새 세션·컨텍스트·설정)과 같은 무대 바탕. 창 투명 효과는 그대로 비친다. */
+  background: var(--stagebg);
 }
-/* 데스크톱은 보드 바탕을 칠하지 않아 창 바탕(투명 효과)이 비친다. 박스는 테두리만 그린다(board.ts). */
+/* 보드 자체는 바탕을 칠하지 않는다. 박스는 테두리만 그린다(board.ts). */
 .home-board.board-view {
   background: transparent;
 }
