@@ -38,7 +38,7 @@
   "row.fontSize": "글꼴 크기",
   "row.fontSize.desc": "터미널 글자 크기. 새 터미널 탭부터 바뀐다",
   "row.gpu": "그래픽 가속",
-  "row.gpu.desc": "터미널을 GPU로 그린다. 끄면 창 투명도를 높여도 굵은 글자 바탕이 얼룩지지 않지만, 출력이 많을 때 느려질 수 있다",
+  "row.gpu.desc": "터미널을 GPU로 그린다. 끄면 브라우저 그리기로 바뀌어 블록 그림(claude 마스코트 등)의 줄 사이가 뜨고, 출력이 많을 때 느려질 수 있다",
   "row.binary": "실행 파일",
   "row.binary.desc": "로그인 셸에서 찾은 경로와 버전",
   "binary.missing": "찾지 못함",

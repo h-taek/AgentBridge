@@ -4,7 +4,7 @@ export interface AppSettings {
   language?: 'ko' | 'en';
   restoreWindow: boolean;
   confirmClose: boolean;
-  /** gpu: 터미널을 그래픽 가속(WebGL)으로 그린다. 끄면 일반 그리기(DOM)라 창 투명도와 칸 바탕이 어긋나지 않는다. */
+  /** gpu: 터미널을 그래픽 가속(WebGL)으로 그린다. 끄면 일반 그리기(DOM)다(GPU를 쓰고 싶지 않은 사용자). */
   terminal: { shell: string | null; fontSize: number; gpu: boolean };
   /** glassLevel: 투명도 0~100. 투명 효과가 켜져 있을 때 창 바탕이 얼마나 비치는지다(appearance.ts glassAlpha). */
   appearance: { snow: boolean; transparency: boolean; glassLevel: number };
