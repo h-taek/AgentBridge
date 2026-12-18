@@ -223,6 +223,18 @@ export async function refreshSessions(path: string): Promise<void> {
   }
 }
 
+/** AgentBridge 저장소의 워크스페이스 전부(workspace.list)를 왼쪽 목록에 더하고 그 세션 목록을 받는다. */
+export async function adoptKnownWorkspaces(): Promise<void> {
+  try {
+    const r = await request('workspace.list', {});
+    const before = new Set(state.listed);
+    apply((s) => A.adoptWorkspaces(s, r.workspaces.map((w) => ({ path: w.workspacePath, title: w.title, workspaceId: w.workspaceId }))));
+    await Promise.all(state.listed.filter((p) => !before.has(p)).map((p) => refreshSessions(p)));
+  } catch {
+    // 연결이 끊겼으면 다시 붙을 때 새로 받는다.
+  }
+}
+
 export async function refreshAllSessions(): Promise<void> {
   await Promise.all(state.listed.map((p) => refreshSessions(p)));
 }
@@ -297,6 +309,7 @@ export function connectStore(): () => void {
       // 다시 붙으면 목록을 새로 받는다(백엔드가 마지막 워크스페이스 목록을 다시 보내고 그 답이 onWorkspaces로 온다).
       onWorkspaces((r) => onChannelAnswer(r)),
       onReady(({ reconnected }) => {
+        void adoptKnownWorkspaces();
         if (!reconnected) return;
         if (unsent) void syncWorkspaces();
         void refreshAllSessions();

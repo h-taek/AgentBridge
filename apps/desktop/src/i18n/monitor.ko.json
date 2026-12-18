@@ -1,7 +1,7 @@
 {
   "tab.title": "모니터",
   "cmd.open": "모니터 열기",
-  "cmd.open.desc": "이 워크스페이스의 모니터 탭을 연다",
+  "cmd.open.desc": "이 프로젝트의 모니터 탭을 연다",
   "empty": "모니터 항목이 없다",
   "loadFailed": "모니터 항목을 불러오지 못했다: {0}",
   "time.now": "방금",

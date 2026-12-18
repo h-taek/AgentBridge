@@ -1,4 +1,5 @@
-// 왼쪽 패널(spec/02 6.1절, 목업 01 .side): 윗단 메뉴 넷, 아랫단 워크스페이스별 세션 목록, 맨 아래 사용량·새로고침·설정 톱니.
+// 왼쪽 패널(spec/02 6.1절, 목업 01 .side): 윗단 메뉴 넷, 아랫단 워크스페이스별 세션 목록과 그 아래 '최근' 묶음(모든 워크스페이스의
+// 최근 세션), 맨 아래 사용량·새로고침·설정 톱니.
 // 묶음은 워크스페이스 경로로, 줄은 세션 id로 유지한다(목록이 새로 와도 접힘·펼침·이름 고치기가 남는다).
 // 키보드: 묶음 머리·세션 줄·서브 수는 Tab으로 닿고 Enter/Space로 연다. ↑↓로 줄 사이를 옮기고 Shift+F10·메뉴 키로 우클릭 메뉴.
 import { For, Show, createMemo, createSignal, onCleanup } from 'solid-js';
@@ -11,11 +12,11 @@ import { findSessionTab, listedEntry } from '../state/actions';
 import { forgetWorkspace, openContext, openNewSession, openSessionTab, openWorkspace, refreshSessions, resizeLeft, setCenter, setLeft, startSession, state, errorText } from '../state/store';
 import { catalog, isMissing, refreshInstall } from '../screens/new-session/catalog';
 import { HARNESSES, HARNESS_NAME } from '../screens/new-session/model';
-import { requestCloseWorkspaces } from './actions';
+import { pickWorkspaceFolder, requestCloseWorkspaces } from './actions';
 import { Chevron } from '../ui/chevron';
 import { StatusDot } from '../ui/dot';
 import { Icon } from '../ui/icons';
-import { buildRows, timeAgo, toEntries, type Row, type SessionEntry } from './sessionRows';
+import { buildRows, recentSessions, timeAgo, toEntries, type Row, type SessionEntry } from './sessionRows';
 import { dragWithPointer } from './drag';
 import { UsageStrip } from './UsageStrip';
 
@@ -26,6 +27,16 @@ function useNow() {
   onCleanup(() => clearInterval(timer));
   return now;
 }
+
+/** 마지막 활동부터 지난 시간 문구('3분 전'). */
+function agoText(iso: string, now: number): string {
+  const a = timeAgo(iso, now);
+  return t(`shell.time.${a.key}`, [a.n]);
+}
+
+/** '프로젝트' 묶음에 처음 보이는 프로젝트 수와 '더 보기'로 더 여는 수. */
+export const PROJECTS_FIRST = 5;
+export const PROJECTS_MORE = 10;
 
 const samePaths = (a: string[], b: string[]) => a.length === b.length && a.every((p, i) => p === b[i]);
 
@@ -45,6 +56,8 @@ export function LeftPanel() {
   const loading = () => conn().state === 'connecting' || conn().state === 'waiting-replace';
   // 왼쪽 목록은 윗단 탭과 따로다: 탭만 닫은 워크스페이스도 남는다(state.listed).
   const paths = createMemo(() => [...state.listed], undefined, { equals: samePaths });
+  // '프로젝트' 묶음은 처음 PROJECTS_FIRST개만 보이고 '더 보기'마다 PROJECTS_MORE개씩 더 연다(앱을 다시 열면 처음 수).
+  const [projectLimit, setProjectLimit] = createSignal(PROJECTS_FIRST);
   // 오른쪽 가장자리를 끌어 폭을 바꾼다(VS Code 사이드바처럼, 264~480).
   const startResize = (e: PointerEvent) => {
     const start = e.clientX;
@@ -82,7 +95,31 @@ export function LeftPanel() {
             </div>
           }
         >
-          <For each={paths()}>{(path) => <WorkspaceSessions path={path} />}</For>
+          <GroupHead
+            label={t('shell.left.projects')}
+            open={state.left.listOpen}
+            probe="shell.left.projects-toggle"
+            toggle={() => {
+              // 닫았다 열면 '더 보기'로 펼쳤던 프로젝트는 다시 가려진다.
+              setProjectLimit(PROJECTS_FIRST);
+              setLeft({ listOpen: !state.left.listOpen });
+            }}
+            add={{ title: t('shell.left.openFolder'), probe: 'shell.left.open-folder', run: () => void pickWorkspaceFolder() }}
+          />
+          <Show when={state.left.listOpen}>
+            <For each={paths().slice(0, projectLimit())}>{(path) => <WorkspaceSessions path={path} />}</For>
+            <Show when={paths().length > projectLimit()}>
+              <button
+                type="button"
+                class="row morer proj"
+                data-probe="shell.left.more-projects"
+                onClick={() => setProjectLimit(projectLimit() + PROJECTS_MORE)}
+              >
+                {t('shell.left.more')}
+              </button>
+            </Show>
+          </Show>
+          <Recent />
         </Show>
       </div>
       <div class="sfoot" data-probe="shell.left.foot">
@@ -108,6 +145,103 @@ function MenuItem(props: { icon: string; label: string; keys?: string; on?: bool
         <span class="r">{props.keys}</span>
       </Show>
     </button>
+  );
+}
+
+/** 묶음 머리('프로젝트' · '최근'): 누르면 아래 목록을 접고 편다. */
+function GroupHead(props: {
+  label: string;
+  open: boolean;
+  probe: string;
+  toggle: () => void;
+  class?: string;
+  /** 머리 오른쪽 '+'(프로젝트: 폴더 열기, 최근: 새 세션). */
+  add?: { title: string; probe: string; run: () => void };
+}) {
+  return (
+    <div
+      class={`wh ghead ${props.class ?? ''}`}
+      classList={{ shown: props.open }}
+      role="button"
+      tabindex={0}
+      aria-expanded={props.open}
+      data-nav
+      data-probe={props.probe}
+      onClick={(e) => {
+        if (!(e.target as Element).closest('.add')) props.toggle();
+      }}
+      onKeyDown={(e) => {
+        if (e.target !== e.currentTarget) return;
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          props.toggle();
+        } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+          e.preventDefault();
+          moveFocus(e.currentTarget, e.key === 'ArrowDown' ? 1 : -1);
+        }
+      }}
+    >
+      <span class="name">{props.label}</span>
+      <Chevron dir={props.open ? 'down' : 'right'} kind="toggle" />
+      <Show when={props.add}>
+        {(a) => (
+          <>
+            <span class="sp" />
+            <button type="button" class="add" title={a().title} data-probe={a().probe} onClick={() => a().run()}>
+              <Icon name="plus" size={13} />
+            </button>
+          </>
+        )}
+      </Show>
+    </div>
+  );
+}
+
+/** '최근' 묶음: 모든 워크스페이스의 메인 세션을 최근 활동 순으로. 처음엔 접혀 있다. 줄을 누르면 그 세션 탭을 연다. */
+function Recent() {
+  const now = useNow();
+  const list = createMemo(() => recentSessions(state.listed.map((path) => ({ path, entries: toEntries(state.sessions[path] ?? []) }))));
+  return (
+    <>
+      <GroupHead
+        label={t('shell.left.recent')}
+        open={state.left.recentOpen}
+        probe="shell.left.recent-toggle"
+        toggle={() => setLeft({ recentOpen: !state.left.recentOpen })}
+        class="recent"
+        add={{ title: t('shell.left.newSession'), probe: 'shell.left.recent-new', run: () => openNewSession() }}
+      />
+      <Show when={state.left.recentOpen}>
+        <For each={list()}>
+          {(r) => (
+            <div
+              class="row"
+              classList={{ closed: !r.entry.open }}
+              role="button"
+              tabindex={0}
+              data-nav
+              data-probe="shell.left.recent"
+              data-session={r.entry.sessionId}
+              title={listedEntry(state, r.path)?.title ?? ''}
+              onClick={() => void openSessionTab(r.entry.sessionId, { focus: true })}
+              onKeyDown={(ev) => {
+                if (ev.key === 'Enter' || ev.key === ' ') {
+                  ev.preventDefault();
+                  void openSessionTab(r.entry.sessionId, { focus: true });
+                } else if (ev.key === 'ArrowDown' || ev.key === 'ArrowUp') {
+                  ev.preventDefault();
+                  moveFocus(ev.currentTarget, ev.key === 'ArrowDown' ? 1 : -1);
+                }
+              }}
+            >
+              <StatusDot harness={r.entry.harness} activity={r.entry.open ? r.entry.activity : 'idle'} closed={!r.entry.open} />
+              <span class="nm">{r.entry.name}</span>
+              <span class="r">{agoText(r.entry.lastActiveAt, now())}</span>
+            </div>
+          )}
+        </For>
+      </Show>
+    </>
   );
 }
 
@@ -138,18 +272,16 @@ function WorkspaceSessions(props: { path: string }) {
       anchor,
       [
         ...(closed() ? [{ id: 'open', label: t('shell.left.openTab') }, { separator: true as const }] : []),
-        { id: 'remove', label: t('shell.left.removeFromList') },
+        { id: 'delete', label: t('shell.left.deleteProject') },
       ],
       { probe: 'overlay.rc-ws-head' },
     );
     if (picked === 'open') openWorkspace(props.path);
-    else if (picked === 'remove') {
-      // 탭이 열려 있으면 탭 닫기 확인(돌던 세션·저장 안 한 파일)을 먼저 거친다.
-      if (closed() || (await requestCloseWorkspaces([props.path]))) forgetWorkspace(props.path);
-    }
+    else if (picked === 'delete') await deleteProject(props.path, closed(), items().length);
   };
-  // 접었다 다시 펴면 처음 모양(메인 6개 + '더 보기', 서브 접힘)으로 돌아간다.
-  const [open, setOpen] = createSignal(true);
+  // 접힘은 프로젝트마다 창 상태에 남는다('프로젝트' 묶음을 닫았다 열어도, 앱을 다시 열어도). 접었다 다시 펴면 처음 모양
+  // (메인 6개 + '더 보기', 서브 접힘)으로 돌아간다.
+  const open = () => !state.left.folded.includes(props.path);
   const [showAll, setShowAll] = createSignal(false);
   const [expanded, setExpanded] = createSignal<ReadonlySet<string>>(new Set());
   // 이름 고치기: 고치는 세션과 입력 중인 글. 목록 응답과 따로 쥔다.
@@ -174,7 +306,8 @@ function WorkspaceSessions(props: { path: string }) {
   };
   const toggle = () => {
     const next = !open();
-    setOpen(next);
+    const others = state.left.folded.filter((p) => p !== props.path);
+    setLeft({ folded: next ? others : [...others, props.path] });
     if (next) {
       setShowAll(false);
       setExpanded(new Set<string>());
@@ -196,12 +329,9 @@ function WorkspaceSessions(props: { path: string }) {
         aria-expanded={open()}
         data-nav
         data-probe="shell.left.ws-head"
-        // Finder처럼 꺾쇠는 접고 펴고, 그 밖(이름·빈 곳)을 누르면 워크스페이스를 연다(탭바가 없는 화면에서도 바로 간다).
+        // 머리 어디를 눌러도 접고 편다. 워크스페이스를 여는 것은 '+' 왼쪽의 바로가기 단추다.
         onClick={(e) => {
-          const at = e.target as Element;
-          if (at.closest('.add')) return;
-          if (at.closest('.tw')) toggle();
-          else openWorkspace(props.path);
+          if (!(e.target as Element).closest('.add, .go')) toggle();
         }}
         onContextMenu={(e) => {
           e.preventDefault();
@@ -212,10 +342,7 @@ function WorkspaceSessions(props: { path: string }) {
           if (isMenuKey(e)) {
             e.preventDefault();
             void headMenu(e.currentTarget.getBoundingClientRect());
-          } else if (e.key === 'Enter') {
-            e.preventDefault();
-            openWorkspace(props.path);
-          } else if (e.key === ' ' || (e.key === 'ArrowRight' && !open()) || (e.key === 'ArrowLeft' && open())) {
+          } else if (e.key === 'Enter' || e.key === ' ' || (e.key === 'ArrowRight' && !open()) || (e.key === 'ArrowLeft' && open())) {
             e.preventDefault();
             toggle();
           } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
@@ -224,11 +351,25 @@ function WorkspaceSessions(props: { path: string }) {
           }
         }}
       >
+        {/* 펼치면 열린 폴더, 접으면 닫힌 폴더 아이콘. */}
         <span class="tw" data-probe="shell.left.ws-toggle">
-          <Chevron dir={open() ? 'down' : 'right'} kind="toggle" />
+          <Icon name={open() ? 'folder-open' : 'folder'} size={16} />
         </span>
         <span class="name">{title()}</span>
         <span class="sp" />
+        <button
+          type="button"
+          class="go"
+          title={t('shell.left.openProject')}
+          data-probe="shell.left.ws-open"
+          onClick={() => {
+            // 바로가기로 열면 접혀 있던 세션 목록도 편다.
+            if (!open()) toggle();
+            openWorkspace(props.path);
+          }}
+        >
+          <Icon name="open" size={13} />
+        </button>
         <button type="button" class="add" title={t('shell.left.addSession')} onClick={(e) => void addSession(e.currentTarget)}>
           <Icon name="plus" size={13} />
         </button>
@@ -303,10 +444,7 @@ function EntryRow(props: RowProps & { row: Exclude<Row, { type: 'more' }> }) {
     const w = state.workspaces.find((x) => x.path === place.path)!;
     return w.focusGroupId === place.groupId && w.groups[place.groupId].activeTabId === place.tab.id;
   };
-  const ago = () => {
-    const a = timeAgo(e().lastActiveAt, props.now);
-    return t(`shell.time.${a.key}`, [a.n]);
-  };
+  const ago = () => agoText(e().lastActiveAt, props.now);
   const showMenu = async (anchor: DOMRect) => {
     const entry = e();
     const picked = await openMenu(
@@ -423,6 +561,35 @@ function RenameInput(props: { entry: SessionEntry; text: string; onText: (t: str
       onBlur={() => void commit()}
     />
   );
+}
+
+/**
+ * 프로젝트 삭제(spec/02 6.1절): 확인 창 뒤 이 프로젝트의 AgentBridge 데이터를 모두 지운다(workspace.delete — 세션마다
+ * session.delete와 같은 삭제, 그다음 워크스페이스 폴더). 사용자의 프로젝트 폴더는 그대로다. 탭이 열려 있으면 탭 닫기 확인
+ * (돌던 세션·저장 안 한 파일)을 먼저 거친다. 다 지운 뒤에야 목록에서 뺀다(실패하면 목록에 남기고 사유를 알린다).
+ */
+async function deleteProject(path: string, closed: boolean, sessions: number): Promise<void> {
+  const entry = listedEntry(state, path);
+  const choice = await confirm({
+    title: t('shell.left.deleteProjectTitle', [entry?.title ?? path]),
+    body: t('shell.left.deleteProjectBody', [sessions]),
+    actions: [
+      { id: 'cancel', label: t('shell.common.cancel') },
+      { id: 'delete', label: t('shell.common.delete'), primary: true },
+    ],
+  });
+  if (choice !== 'delete') return;
+  if (!closed && !(await requestCloseWorkspaces([path]))) return;
+  if (entry?.workspaceId) {
+    try {
+      await request('workspace.delete', { workspaceId: entry.workspaceId });
+    } catch (err) {
+      void toast({ kind: 'error', message: t('shell.left.deleteProjectFailed', [errorText(err)]) });
+      void refreshSessions(path);
+      return;
+    }
+  }
+  forgetWorkspace(path);
 }
 
 /** 세션 삭제: 확인 창(spec/02 2.1절) 뒤 session.delete. 실패하면 세션은 그대로 두고 사유를 알린다. */

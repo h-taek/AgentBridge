@@ -2,7 +2,7 @@
   "newTab": "새 브라우저",
   "address": "주소",
   "addressPlaceholder": "주소 또는 HTML 파일 경로 입력",
-  "empty": "주소를 입력해 웹 페이지나 워크스페이스의 HTML 파일을 연다",
+  "empty": "주소를 입력해 웹 페이지나 프로젝트의 HTML 파일을 연다",
   "back": "뒤로",
   "forward": "앞으로",
   "reload": "새로고침",
@@ -36,7 +36,7 @@
   "err.notAddress": "주소를 읽지 못했다. http(s):// 주소나 HTML 파일 경로를 입력해 달라",
   "err.notHtml": "HTML 파일(.html)만 열 수 있다",
   "pickTooLarge": "선택한 요소가 너무 커서 보낼 수 없다",
-  "err.outside": "워크스페이스 폴더 안의 파일만 열 수 있다",
+  "err.outside": "프로젝트 폴더 안의 파일만 열 수 있다",
   "cmd.open": "브라우저 열기",
   "cmd.open.desc": "새 브라우저 탭을 연다"
 }

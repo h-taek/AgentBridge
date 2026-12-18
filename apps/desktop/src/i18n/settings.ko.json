@@ -38,7 +38,7 @@
   "language.ko": "한국어",
   "language.en": "English",
   "row.restoreWindow": "창 복원",
-  "row.restoreWindow.desc": "앱을 열면 지난번 워크스페이스와 탭을 다시 연다",
+  "row.restoreWindow.desc": "앱을 열면 지난번 프로젝트와 탭을 다시 연다",
   "row.confirmClose": "닫기 전 확인",
   "row.confirmClose.desc": "작업 중인 세션 탭을 닫기 전에 묻는다",
   "row.shell": "셸",

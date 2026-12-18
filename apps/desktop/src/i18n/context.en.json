@@ -9,7 +9,7 @@
   "refine.failed": "Summary failed — {0}",
   "more": "More",
   "menu.reset": "Reset context",
-  "reset.title": "Clear the summary, turns and snapshots of this workspace?",
+  "reset.title": "Clear the summary, turns and snapshots of this project?",
   "reset.cancel": "Cancel",
   "reset.confirm": "Reset",
   "reset.done": "Context reset",

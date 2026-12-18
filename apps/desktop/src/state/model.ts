@@ -77,7 +77,11 @@ export interface AppState {
   /** 새 세션 화면이 고른 폴더(메모리에만). 없으면 초점 워크스페이스. */
   newSessionFolder: string | null;
   rightPanel: { open: boolean; side: 'files' | 'git' | 'github'; width: number };
-  left: { open: boolean; width: number };
+  /**
+   * 왼쪽 패널. listOpen·recentOpen: '프로젝트' 묶음(워크스페이스 목록)·'최근' 묶음(모든 워크스페이스의 최근 세션)을 폈는가.
+   * folded: 세션 목록을 접어 둔 프로젝트(워크스페이스 경로).
+   */
+  left: { open: boolean; width: number; listOpen: boolean; recentOpen: boolean; folded: string[] };
   /** 워크스페이스 경로 → session.list 결과(메모리에만). */
   sessions: Record<string, SessionListItem[]>;
 }
@@ -111,7 +115,7 @@ export function initialState(): AppState {
     newSessionDraft: null,
     newSessionFolder: null,
     rightPanel: { open: true, side: 'files', width: RIGHT_WIDTH },
-    left: { open: true, width: LEFT_WIDTH },
+    left: { open: true, width: LEFT_WIDTH, listOpen: true, recentOpen: false, folded: [] },
     sessions: {},
   };
 }

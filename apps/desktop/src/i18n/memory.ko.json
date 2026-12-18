@@ -9,7 +9,7 @@
   "group.project": "프로젝트",
   "group.reference": "참고",
   "list.empty": "에이전트가 쓴 기억이 여기에 표시됩니다",
-  "list.noWorkspace": "워크스페이스를 열면 기억 목록이 보입니다",
+  "list.noWorkspace": "프로젝트를 열면 기억 목록이 보입니다",
   "doc.empty": "기억을 고르면 내용이 여기에 보입니다",
   "pin.on": "고정 풀기",
   "pin.off": "세션 시작에 고정",

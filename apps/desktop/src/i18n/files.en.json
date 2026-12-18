@@ -6,10 +6,10 @@
   "copyRelativePath": "Copy Relative Path",
   "rename": "Rename",
   "delete": "Delete",
-  "removeRoot": "Remove Folder from Workspace",
-  "editWorkspace": "Edit Workspace",
-  "addRoots": "Add Folder to Workspace",
+  "removeRoot": "Remove Folder from Project",
+  "editWorkspace": "Edit Project",
+  "addRoots": "Add Folder to Project",
   "exists": "A file or folder '{0}' already exists at this location",
   "failed": "{0}",
-  "saveRootsFailed": "Could not save the workspace folders: {0}"
+  "saveRootsFailed": "Could not save the project folders: {0}"
 }

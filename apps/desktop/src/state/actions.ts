@@ -213,12 +213,29 @@ export function closeWorkspace(s: AppState, path: string): AppState {
   return n;
 }
 
+/**
+ * AgentBridge 저장소의 워크스페이스를 왼쪽 목록에 더한다(앱이 연 적 없는 것도 — 다른 화면이 만든 것까지 지울 수 있게).
+ * 이미 목록에 있거나 탭이 열린 경로는 그대로 두고, 없던 것만 탭이 닫힌 채(parked)로 뒤에 붙인다.
+ */
+export function adoptWorkspaces(s: AppState, found: readonly { path: string; title: string; workspaceId: string }[]): AppState {
+  const fresh = found.filter((w) => w.path !== '' && !s.listed.includes(w.path) && !findWorkspace(s, w.path));
+  if (fresh.length === 0) return s;
+  const n = draft(s);
+  for (const w of fresh) {
+    if (n.listed.includes(w.path)) continue;
+    n.parked[w.path] = { title: w.title, workspaceId: w.workspaceId };
+    n.listed.push(w.path);
+  }
+  return n;
+}
+
 /** 왼쪽 목록에서 뺀다(탭이 열려 있으면 탭도 닫는다). core 등록과 세션 목록도 함께 놓는다. */
 export function forgetWorkspace(s: AppState, path: string): AppState {
   if (!s.listed.includes(path) && !findWorkspace(s, path)) return s;
   const n = draft(closeWorkspace(s, path));
   delete n.parked[path];
   n.listed = n.listed.filter((p) => p !== path);
+  n.left.folded = n.left.folded.filter((p) => p !== path);
   const { [path]: _gone, ...sessions } = n.sessions;
   n.sessions = sessions;
   return n;
@@ -870,6 +887,9 @@ export function restore(json: unknown): AppState {
     const l = json.left;
     if (typeof l.open === 'boolean') n.left.open = l.open;
     if (typeof l.width === 'number' && Number.isFinite(l.width)) n.left.width = clampLeft(l.width);
+    if (typeof l.listOpen === 'boolean') n.left.listOpen = l.listOpen;
+    if (typeof l.recentOpen === 'boolean') n.left.recentOpen = l.recentOpen;
+    if (Array.isArray(l.folded)) n.left.folded = l.folded.filter((p): p is string => typeof p === 'string');
   }
   // 탭 화면에서 끝냈고 되살린 워크스페이스가 있으면 그 탭 화면, 아니면 새 세션 화면이다(spec/02 6.1절).
   n.center = json.onTabs === true && n.focusPath !== null ? 'tabs' : 'new-session';

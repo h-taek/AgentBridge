@@ -135,9 +135,9 @@ describe('session list', () => {
     dispose();
   });
 
-  // 잡는 결함: 탭바가 없는 화면(새 세션 등)에서 워크스페이스로 바로 갈 길이 없다. 이름을 눌러도 목록만 접히거나, 꺾쇠를 눌러도
-  // 워크스페이스 화면으로 넘어간다(Finder: 꺾쇠는 접고 펴기, 이름은 열기).
-  it('opens the workspace from its name and folds it from the chevron', async () => {
+  // 잡는 결함: 탭바가 없는 화면(새 세션 등)에서 워크스페이스로 바로 갈 길이 없거나, 접으려고 머리를 눌렀는데 워크스페이스
+  // 화면으로 넘어간다(머리는 접고 펴기, 바로가기 단추는 열기).
+  it('folds the project from its head and opens it, unfolded, only from the shortcut button', async () => {
     vi.resetModules();
     list = [item(1)];
     const store = await import('../state/store');
@@ -155,16 +155,16 @@ describe('session list', () => {
     expect(store.state.center).toBe('new-session');
     expect(rows()).toBe(1);
 
-    root.querySelector<HTMLElement>('[data-probe="shell.left.ws-toggle"]')!.click();
+    head().querySelector<HTMLElement>('.name')!.click();
     await flush();
     expect(rows()).toBe(0);
     expect(store.state.center).toBe('new-session');
 
-    head().querySelector<HTMLElement>('.name')!.click();
+    root.querySelector<HTMLElement>('[data-probe="shell.left.ws-open"]')!.click();
     await flush();
     expect(store.state.center).toBe('tabs');
     expect(store.state.focusPath).toBe('/ws');
-    expect(rows()).toBe(0);
+    expect(rows()).toBe(1);
     dispose();
   });
 
@@ -199,5 +199,110 @@ describe('session list', () => {
     handle!.dispatchEvent(new MouseEvent('pointerup'));
     Object.defineProperty(window, 'innerWidth', { value: 1024, configurable: true });
     dispose();
+  });
+});
+
+describe('project list', () => {
+  // 잡는 결함: 저장소의 프로젝트가 많을 때 목록이 끝없이 길어지거나, '더 보기'가 남은 것을 한꺼번에 다 열거나 아무것도 열지 않는다.
+  it('shows the first five projects and ten more per press, and keeps each fold across reopening', async () => {
+    vi.resetModules();
+    list = [];
+    const store = await import('../state/store');
+    const { render } = await import('solid-js/web');
+    const { LeftPanel } = await import('./LeftPanel');
+    const root = document.createElement('div');
+    document.body.appendChild(root);
+    const dispose = render(() => <LeftPanel />, root);
+    for (let i = 0; i < 17; i++) store.openWorkspace(`/p${i}`);
+    await flush();
+    const heads = () => root.querySelectorAll('[data-probe="shell.left.ws-head"]').length;
+    const more = () => root.querySelector<HTMLElement>('[data-probe="shell.left.more-projects"]');
+    expect(heads()).toBe(5);
+    more()!.click();
+    await flush();
+    expect(heads()).toBe(15);
+    more()!.click();
+    await flush();
+    expect(heads()).toBe(17);
+    expect(more()).toBeNull();
+
+    // 잡는 결함: '프로젝트' 묶음을 닫았다 열면 접어 둔 프로젝트가 다시 펼쳐지거나, '더 보기'로 펼친 프로젝트가 그대로 남는다.
+    root.querySelector<HTMLElement>('[data-probe="shell.left.ws-head"]')!.click();
+    expect(store.state.left.folded).toEqual(['/p0']);
+    const group = root.querySelector<HTMLElement>('[data-probe="shell.left.projects-toggle"]')!;
+    group.click();
+    await flush();
+    group.click();
+    await flush();
+    expect(heads()).toBe(5);
+    expect(root.querySelector('[data-probe="shell.left.ws-head"]')!.getAttribute('aria-expanded')).toBe('false');
+    dispose();
+  });
+});
+
+describe('project delete', () => {
+  // 잡는 결함: 프로젝트 삭제가 확인 없이 지우거나, core 삭제(workspace.delete)가 실패했는데 목록에서 빠져 데이터가 남은 채
+  // 사라져 보이거나, 성공했는데 목록에 남는다.
+  it('asks first, deletes through the core, and drops the project from the list only after it succeeded', async () => {
+    vi.resetModules();
+    list = [item(1)];
+    const overlays = await import('../overlays');
+    const client = await import('../core/client');
+    const store = await import('../state/store');
+    const { render } = await import('solid-js/web');
+    const { LeftPanel } = await import('./LeftPanel');
+    const root = document.createElement('div');
+    document.body.appendChild(root);
+    const dispose = render(() => <LeftPanel />, root);
+    store.openWorkspace('/ws');
+    await flush();
+    await flush();
+    const req = vi.mocked(client.request);
+    const deletes = () => req.mock.calls.filter(([m]) => m === 'workspace.delete');
+    const rightClick = async () => {
+      vi.mocked(overlays.openMenu).mockResolvedValueOnce('delete');
+      root.querySelector('[data-probe="shell.left.ws-head"]')!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true }));
+      await flush();
+      await flush();
+    };
+
+    vi.mocked(overlays.confirm).mockResolvedValueOnce('cancel');
+    await rightClick();
+    expect(deletes()).toHaveLength(0);
+    expect(store.state.listed).toEqual(['/ws']);
+
+    vi.mocked(overlays.confirm).mockResolvedValueOnce('delete');
+    req.mockRejectedValueOnce(new Error('busy'));
+    store.closeWorkspace('/ws');
+    await rightClick();
+    expect(deletes()).toEqual([['workspace.delete', { workspaceId: 'id:/ws' }]]);
+    expect(store.state.listed).toEqual(['/ws']);
+    expect(overlays.toast).toHaveBeenCalled();
+
+    vi.mocked(overlays.confirm).mockResolvedValueOnce('delete');
+    await rightClick();
+    expect(deletes()).toHaveLength(2);
+    expect(store.state.listed).toEqual([]);
+    dispose();
+  });
+});
+
+describe('recent sessions', () => {
+  // 잡는 결함: '최근' 묶음이 워크스페이스마다 따로 정렬되거나 서브가 끼어, 가장 최근에 쓴 세션이 맨 위에 오지 않는다.
+  it('lists main sessions of every workspace by latest activity, without subs, up to the limit', async () => {
+    const { recentSessions, RECENT_LIMIT } = await import('./sessionRows');
+    const e = (id: string, at: string, parent?: string) =>
+      ({ sessionId: id, harness: 'claude', name: id, lastActiveAt: at, open: true, activity: 'idle', parentSessionId: parent }) as const;
+    const r = recentSessions([
+      { path: '/a', entries: [e('a1', '2026-12-18T01:00:00Z'), e('a2', '2026-12-18T05:00:00Z', 'a1')] },
+      { path: '/b', entries: [e('b1', '2026-12-18T03:00:00Z'), e('b2', '2026-12-18T02:00:00Z', 'gone')] },
+    ]);
+    expect(r.map((x) => [x.path, x.entry.sessionId])).toEqual([
+      ['/b', 'b1'],
+      ['/b', 'b2'],
+      ['/a', 'a1'],
+    ]);
+    const many = Array.from({ length: RECENT_LIMIT + 3 }, (_, i) => e(`m${i}`, `2026-12-18T0${i % 10}:00:00Z`));
+    expect(recentSessions([{ path: '/m', entries: many }])).toHaveLength(RECENT_LIMIT);
   });
 });

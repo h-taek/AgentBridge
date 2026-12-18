@@ -9,7 +9,7 @@
   "refine.failed": "요약 실패 — {0}",
   "more": "더 보기",
   "menu.reset": "컨텍스트 초기화",
-  "reset.title": "이 워크스페이스의 요약·대화·스냅샷을 모두 비울까요?",
+  "reset.title": "이 프로젝트의 요약·대화·스냅샷을 모두 비울까요?",
   "reset.cancel": "취소",
   "reset.confirm": "초기화",
   "reset.done": "컨텍스트를 초기화했다",

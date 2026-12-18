@@ -9,7 +9,7 @@
   "group.project": "Project",
   "group.reference": "Reference",
   "list.empty": "Memories the agents write show up here",
-  "list.noWorkspace": "Open a workspace to see its memories",
+  "list.noWorkspace": "Open a project to see its memories",
   "doc.empty": "Pick a memory to read it here",
   "pin.on": "Unpin",
   "pin.off": "Pin to session start",

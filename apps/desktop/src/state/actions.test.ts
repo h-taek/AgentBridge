@@ -319,7 +319,7 @@ describe('serialize / restore', () => {
     s = A.focusTab(s, 't1');
     s = A.setSideBySide(s, '/ws/a', '/ws/b');
     s = A.setRightPanel(s, { side: 'git', width: 300, open: false });
-    s = A.setLeft(s, { open: false, width: 300 });
+    s = A.setLeft(s, { open: false, width: 300, listOpen: false, recentOpen: true, folded: ['/ws/c'] });
     s = A.openWorkspace(s, '/ws/c');
     s = A.openTab(s, '/ws/c', tab('only'));
     s = A.splitGroup(s, A.findTab(s, 'only')!.groupId, 'row', 'only');
@@ -426,5 +426,21 @@ describe('closing a full screen', () => {
     expect(A.closeScreen(s).center).toBe('tabs');
     s = A.closeWorkspace(A.setCenter(s, 'context'), '/ws/a');
     expect(A.closeScreen(s).center).toBe('new-session');
+  });
+});
+
+describe('adoptWorkspaces', () => {
+  // 잡는 결함: 저장소의 워크스페이스를 목록에 더하면서 이미 있던 항목(탭이 열린 것·이름을 바꾼 것)을 덮거나 같은 경로를 두 번 넣는다.
+  it('adds only unknown stored workspaces, closed, after the ones already listed', () => {
+    let s = A.openWorkspace(initialState(), '/ws/a');
+    s = A.adoptWorkspaces(s, [
+      { path: '/ws/a', title: 'other', workspaceId: 'x' },
+      { path: '/ws/b', title: 'b', workspaceId: 'id-b' },
+      { path: '', title: 'no path', workspaceId: 'id-c' },
+    ]);
+    expect(s.listed).toEqual(['/ws/a', '/ws/b']);
+    expect(s.workspaces.map((w) => w.path)).toEqual(['/ws/a']);
+    expect(A.listedEntry(s, '/ws/b')).toEqual({ title: 'b', workspaceId: 'id-b' });
+    expect(A.adoptWorkspaces(s, [{ path: '/ws/b', title: 'b', workspaceId: 'id-b' }])).toBe(s);
   });
 });

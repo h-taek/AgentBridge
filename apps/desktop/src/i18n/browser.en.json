@@ -2,7 +2,7 @@
   "newTab": "New browser",
   "address": "Address",
   "addressPlaceholder": "Enter an address or an HTML file path",
-  "empty": "Enter an address to open a web page or an HTML file in the workspace",
+  "empty": "Enter an address to open a web page or an HTML file in the project",
   "back": "Back",
   "forward": "Forward",
   "reload": "Reload",
@@ -36,7 +36,7 @@
   "err.notAddress": "Could not read the address. Enter an http(s):// address or an HTML file path",
   "err.notHtml": "Only .html files can be opened",
   "pickTooLarge": "The picked element is too large to send",
-  "err.outside": "Only files inside a workspace folder can be opened",
+  "err.outside": "Only files inside a project folder can be opened",
   "cmd.open": "Open Browser",
   "cmd.open.desc": "Open a new browser tab"
 }
