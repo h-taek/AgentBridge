@@ -316,11 +316,12 @@ export function DiffBody(props: { tab: Tab & { data: DiffSource }; visible: bool
 
   // ─── 그리기 ───
 
-  const Composer = () => {
+  /** 메모 칸(목업 05 .frow > .note). 통합 보기에서는 그 줄의 색을 이어받고 코드 열 아래에서 시작한다. */
+  const Composer = (props: { tint?: string; split?: boolean }) => {
     const current = () => harnessSessions().find((s) => s.sessionId === chosen());
     return (
       <div class="dt-cmt" data-probe="diff.note">
-        <div class="dt-frow">
+        <div class={`dt-frow${props.tint === 'add' || props.tint === 'del' ? ` dt-${props.tint}` : ''}`} classList={{ 'dt-frow-split': props.split }}>
           <div class="dt-note">
             <textarea
               class="dt-nt"
@@ -404,12 +405,12 @@ export function DiffBody(props: { tab: Tab & { data: DiffSource }; visible: bool
         <span class="dt-code">{line.text}</span>
         <Show when={line.kind !== 'meta'}>
           <span class="dt-plus" data-probe="diff.add" title={t('diff.addNote')} onClick={() => addHere(h, i)}>
-            <Icon name="plus" size={13} />
+            <Icon name="plus" size={12} />
           </span>
         </Show>
       </div>
       <Show when={composerAfter(h, i)}>
-        <Composer />
+        <Composer tint={line.kind} />
       </Show>
     </>
   );
@@ -445,7 +446,7 @@ export function DiffBody(props: { tab: Tab & { data: DiffSource }; visible: bool
               {cell(pair.right, 'new', ri)}
             </div>
             <Show when={(li >= 0 && composerAfter(h, li)) || (ri >= 0 && composerAfter(h, ri))}>
-              <Composer />
+              <Composer split />
             </Show>
           </>
         );

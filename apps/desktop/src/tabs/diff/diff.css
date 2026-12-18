@@ -22,9 +22,10 @@
 .diff-tab .dt-line.dt-del { background: rgba(248,81,73,.14); }
 .diff-tab .dt-line.dt-del i { color: #f48771; }
 .diff-tab .dt-line.dt-sel { outline: 1px solid rgba(255,255,255,.4); outline-offset: -1px; }
-.diff-tab .dt-plus { position: absolute; right: 6px; top: 2px; width: 16px; height: 16px; display: none; place-items: center; cursor: pointer; color: #9d9d9d; }
+/* 줄 메모 '+'(목업 05 .add-c): 부호 칸 자리(줄 번호 두 칸 뒤)에 흰 네모로 뜬다. */
+.diff-tab .dt-plus { position: absolute; left: 80px; top: 1px; width: 18px; height: 18px; border-radius: 4px; background: #e6e6e6; color: #1b1b1b; display: none; place-items: center; cursor: pointer; }
 .diff-tab .dt-line:hover .dt-plus { display: grid; }
-.diff-tab .dt-plus svg.i { width: 13px; height: 13px; }
+.diff-tab .dt-plus svg.i { width: 12px; height: 12px; }
 .diff-tab .dt-split { display: grid; grid-template-columns: 1fr 1fr; white-space: pre; color: #cccccc; }
 .diff-tab .dt-half { display: grid; grid-template-columns: 40px 18px 1fr; min-width: 0; position: relative; }
 .diff-tab .dt-half.dt-del { background: rgba(248,81,73,.14); }
@@ -36,8 +37,12 @@
 .diff-tab .dt-msg { padding: 14px; color: #9d9d9d; font: 12.5px/1.5 -apple-system, sans-serif; }
 /* 메모 덩어리: 줄과 메모 칸을 한 덩어리로 묶는다(목업 05 .cmt · .frow · .note). 글꼴은 칸이 따로 정한다. */
 .diff-tab .dt-cmt { position: relative; }
-.diff-tab .dt-frow { white-space: normal; padding: 4px 8px 8px 18px; }
-.diff-tab .dt-note { margin: 0; border: 1px solid rgba(255,255,255,.09); background: rgba(22,22,22,.95); border-radius: 8px; font: 12.5px/1.45 -apple-system, sans-serif; color: #cccccc; }
+/* 메모 칸: 통합 보기는 코드 열(줄 번호 40 + 40, 부호 18) 아래에서, 나란히 보기는 왼쪽 반의 코드 열(40 + 18) 아래에서 시작한다. */
+.diff-tab .dt-frow { white-space: normal; padding: 4px 14px 10px 98px; }
+.diff-tab .dt-frow.dt-frow-split { padding-left: 58px; }
+.diff-tab .dt-frow.dt-add { background: rgba(46,160,67,.16); }
+.diff-tab .dt-frow.dt-del { background: rgba(248,81,73,.14); }
+.diff-tab .dt-note { width: 70%; margin: 0; border: 1px solid rgba(255,255,255,.09); background: rgba(22,22,22,.95); border-radius: 8px; font: 12.5px/1.45 -apple-system, sans-serif; color: #cccccc; }
 .diff-tab .dt-nt { display: block; width: calc(100% - 18px); margin: 9px 9px 0; min-height: 96px; resize: none; box-sizing: border-box; background: rgba(0,0,0,.25); border: 1px solid rgba(255,255,255,.1); border-radius: 3px; padding: 6px 7px; font: inherit; font-size: 12px; color: #cccccc; outline: none; }
 .diff-tab .dt-nt:focus { border-color: rgba(255,255,255,.4); }
 .diff-tab .dt-foot { display: flex; align-items: center; gap: 8px; padding: 8px 9px 9px; }
