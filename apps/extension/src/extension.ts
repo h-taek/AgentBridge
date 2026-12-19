@@ -57,6 +57,17 @@ export function activate(context: vscode.ExtensionContext): void {
   );
 
   const api = createCoreApi(client);
+  // 업데이트 안내(spec/02 2.10절): 붙을 때마다 묻고, core가 이 화면 종류에 아직 안 보인 안내를 줄 때만 미리보기 탭으로 연다.
+  context.subscriptions.push(
+    api.onConnected(() => {
+      api.whatsNew
+        .take({ locale: vscode.env.language })
+        .then((r) => {
+          if (r.path) void vscode.commands.executeCommand('markdown.showPreview', vscode.Uri.file(r.path));
+        })
+        .catch((e: unknown) => output.warn(`업데이트 안내를 받지 못했다: ${String(e)}`));
+    }),
+  );
   // 보드에서 연 세션을 어느 창에 보낼지 core가 고르는 근거(spec/03 5.3절).
   const sendFocus = () => {
     if (vscode.window.state.focused) api.host.focus({}).catch(() => { /* 붙지 못했으면 다시 붙을 때 보낸다 */ });

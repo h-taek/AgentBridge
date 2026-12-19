@@ -44,6 +44,7 @@ export function fakeCore(impl: Impl = {}, workspace: HostWorkspace | undefined =
       return { dispose: () => handlers.set(method, (handlers.get(method) ?? []).filter((x) => x !== h)) };
     },
     host: { focus: call('host.focus') },
+    whatsNew: { take: call('whatsNew.take') },
     session: {
       create: call('session.create'), open: call('session.open'), detach: call('session.detach'),
       input: call('session.input'), resize: call('session.resize'), focus: call('session.focus'),

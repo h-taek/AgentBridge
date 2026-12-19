@@ -68,6 +68,7 @@ function fakeCore() {
       return { dispose: () => set!.delete(h) };
     }) as CoreApi['on'],
     host: { focus: unused },
+    whatsNew: { take: unused },
     session: {
       create: withSnapshot('session.create'),
       open: withSnapshot('session.open'),

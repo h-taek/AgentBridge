@@ -129,6 +129,8 @@ export type { ViewerOpenResult } from "./ViewerOpenResult";
 export type { ViewerRef } from "./ViewerRef";
 export type { ViewerResolveParams } from "./ViewerResolveParams";
 export type { ViewerResolveResult } from "./ViewerResolveResult";
+export type { WhatsNewTakeParams } from "./WhatsNewTakeParams";
+export type { WhatsNewTakeResult } from "./WhatsNewTakeResult";
 export type { WorkspaceInfo } from "./WorkspaceInfo";
 export type { WorkspaceListResult } from "./WorkspaceListResult";
 export type { WorkspaceRef } from "./WorkspaceRef";

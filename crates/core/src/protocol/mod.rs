@@ -1041,6 +1041,28 @@ pub struct NoticeActionParams {
     pub action_id: String,
 }
 
+// ─── 업데이트 안내 ───
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct WhatsNewTakeParams {
+    /// 화면의 표시 언어(`ko`, `en`, `en-us` …). 앞 두 글자로 문서를 고른다.
+    pub locale: String,
+}
+
+/// 보일 안내가 없으면 두 칸 모두 없다(`{}`).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct WhatsNewTakeResult {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub version: Option<String>,
+    /// 푼 마크다운 문서의 절대 경로.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub path: Option<String>,
+}
+
 // ─── core ───
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]

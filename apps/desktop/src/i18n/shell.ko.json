@@ -126,5 +126,6 @@
   "cmd.reloadWindow.desc": "화면을 다시 불러온다. 세션은 끊기지 않고 다시 붙는다",
   "drop.prompt": "{0}를 누르면 입력에 넣기",
   "drop.insert": "Shift로 놓아 경로 넣기",
-  "noFolder": "폴더 없음"
+  "noFolder": "폴더 없음",
+  "whatsNew.close": "닫기"
 }

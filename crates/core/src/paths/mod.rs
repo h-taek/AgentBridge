@@ -179,6 +179,14 @@ impl Paths {
     pub fn scratchpad_dir(&self) -> PathBuf {
         self.root.join("scratchpad")
     }
+    /// 화면 종류별로 업데이트 안내를 마지막으로 판정한 버전(spec/02 2.10절).
+    pub fn whats_new_json(&self) -> PathBuf {
+        self.root.join("whats-new.json")
+    }
+    /// 그 버전 안내 문서를 푼 폴더.
+    pub fn whats_new_version_dir(&self, version: &str) -> PathBuf {
+        self.root.join("whats-new").join(version)
+    }
 
     // ─── 장기 기억 ───
     pub fn global_dir(&self) -> PathBuf {

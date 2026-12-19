@@ -57,6 +57,8 @@ import type { ViewerOpenResult } from "./ViewerOpenResult";
 import type { ViewerRef } from "./ViewerRef";
 import type { ViewerResolveParams } from "./ViewerResolveParams";
 import type { ViewerResolveResult } from "./ViewerResolveResult";
+import type { WhatsNewTakeParams } from "./WhatsNewTakeParams";
+import type { WhatsNewTakeResult } from "./WhatsNewTakeResult";
 import type { WorkspaceListResult } from "./WorkspaceListResult";
 import type { WorkspaceRef } from "./WorkspaceRef";
 import type { WorkspaceRenameParams } from "./WorkspaceRenameParams";
@@ -113,6 +115,7 @@ export type RequestMap = {
   "monitor.open": { params: WorkspaceRef; result: Empty };
   "monitor.close": { params: WorkspaceRef; result: Empty };
   "notice.action": { params: NoticeActionParams; result: Empty };
+  "whatsNew.take": { params: WhatsNewTakeParams; result: WhatsNewTakeResult };
   "core.replace": { params: CoreReplaceParams; result: Empty };
   "core.ping": { params: Empty; result: Empty };
   "cli.run": { params: CliRunParams; result: CliRunResult };
@@ -173,6 +176,7 @@ export const METHOD_NAMES: readonly MethodName[] = [
   "monitor.open",
   "monitor.close",
   "notice.action",
+  "whatsNew.take",
   "core.replace",
   "core.ping",
   "cli.run",

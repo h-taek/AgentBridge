@@ -59,6 +59,7 @@ pub mod cli;
 pub mod monitor;
 pub mod search;
 pub mod viewer;
+pub mod whats_new;
 // ─── 기반 ───
 pub mod assets;
 pub mod cli_dispatch;
@@ -146,6 +147,7 @@ pub fn register_all(r: &mut Registry) {
     templates::register(r);
     // 뷰어·검색·모니터·CLI
     viewer::register(r);
+    whats_new::register(r);
     search::register(r);
     monitor::register(r);
     cli::register(r);

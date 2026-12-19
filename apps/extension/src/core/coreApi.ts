@@ -46,6 +46,7 @@ export interface CoreApi {
   on<M extends EventMethod>(method: M, handler: (params: EventParams<M>) => void): Disposable;
 
   host: { focus: Call<'host.focus'> };
+  whatsNew: { take: Call<'whatsNew.take'> };
   session: {
     create(params: SessionCreateParams, opts?: SnapshotOptions<SessionCreateResult>): Promise<SessionCreateResult>;
     open(params: SessionOpenParams, opts?: SnapshotOptions<SessionOpenResult>): Promise<SessionOpenResult>;
@@ -111,6 +112,7 @@ export function createCoreApi(client: CoreClient): CoreApi {
     },
 
     host: { focus: call('host.focus') },
+    whatsNew: { take: call('whatsNew.take') },
     session: {
       create: (params, opts) =>
         client.request('session.create', params, {

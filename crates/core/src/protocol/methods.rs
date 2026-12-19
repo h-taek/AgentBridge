@@ -97,6 +97,8 @@ methods! {
 
     NoticeAction => "notice.action": NoticeActionParams => Empty;
 
+    WhatsNewTake => "whatsNew.take": WhatsNewTakeParams => WhatsNewTakeResult;
+
     CoreReplace => "core.replace": CoreReplaceParams => Empty;
     CorePing => "core.ping": Empty => Empty;
 
@@ -216,6 +218,8 @@ pub(super) fn export_types(cfg: &ts_rs::Config) -> Result<(), ts_rs::ExportError
         SearchQueryResult,
         MonitorListResult,
         NoticeActionParams,
+        WhatsNewTakeParams,
+        WhatsNewTakeResult,
         CoreReplaceParams,
         CoreInfo,
         CliRunParams,

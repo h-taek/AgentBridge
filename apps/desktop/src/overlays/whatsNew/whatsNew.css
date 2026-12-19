@@ -1,0 +1,73 @@
+/* 업데이트 안내 팝업(목업 11 .wn). 면은 확인 창과 같은 .ov, 창 가운데, 폭 560px, 길면 안에서 스크롤한다. */
+.wn {
+  position: fixed;
+  z-index: 1000;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  width: 560px;
+  max-width: calc(100vw - 16px);
+  max-height: min(620px, calc(100vh - 16px));
+  overflow-y: auto;
+  padding: 22px 28px 24px;
+  box-sizing: border-box;
+  border-radius: 14px;
+}
+.wn > .x {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  width: 22px;
+  height: 22px;
+  display: grid;
+  place-items: center;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  color: var(--dim);
+  cursor: pointer;
+}
+.wn > .x:hover {
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--ink);
+}
+.wn .md-preview {
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--fg);
+  word-wrap: break-word;
+  user-select: text;
+  -webkit-user-select: text;
+}
+/* 편집기 미리보기(editor.css)의 제목 밑줄·큰 글자를 팝업 크기로 덮는다. */
+.wn .md-preview h1 {
+  margin: 0 0 6px;
+  padding: 0;
+  border: 0;
+  font-size: 20px;
+  font-weight: 600;
+  color: var(--ink);
+}
+.wn .md-preview h2 {
+  margin: 18px 0 6px;
+  padding: 0;
+  border: 0;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--ink);
+}
+.wn .md-preview p,
+.wn .md-preview li {
+  margin: 0 0 6px;
+}
+.wn .md-preview ul,
+.wn .md-preview ol {
+  margin: 0;
+  padding-left: 18px;
+}
+.wn .md-preview img {
+  display: block;
+  max-width: 100%;
+  margin: 10px 0 4px;
+  border-radius: 6px;
+}

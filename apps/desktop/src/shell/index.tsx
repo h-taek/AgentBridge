@@ -19,6 +19,7 @@ import { startConnectionScreens } from './connection';
 import { listenFileDrops } from './fileDrop';
 import { LeftPanel } from './LeftPanel';
 import { startNotices } from './notices';
+import { startWhatsNew } from '../overlays/whatsNew/WhatsNew';
 import { startQuitGuard } from './quit';
 import { RightPanel } from './RightPanel';
 import { Stage } from './Stage';
@@ -37,6 +38,7 @@ export function Shell() {
     const offs = [
       connectStore(),
       startNotices(),
+      startWhatsNew(),
       startConnectionScreens(),
       startQuitGuard(),
       listenKeybindings(),
