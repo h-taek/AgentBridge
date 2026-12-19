@@ -940,9 +940,33 @@
   border-radius: 1px;
   background: var(--ink);
 }
+/* 변경 수는 원 배지다. 아이콘 오른쪽에 놓여 가로로 배지 폭의 20%만 아이콘과 겹치고, 아이콘 윗변보다 3px 아래에 둔다. 색은 VS Code Dark Modern의 badge 색이다. */
+.rt .ri {
+  position: relative;
+  display: flex;
+}
 .rt .rc {
-  font-size: 10.5px;
+  position: absolute;
+  left: 100%;
+  top: 3px;
+  transform: translateX(-20%);
+  min-width: 14px;
+  height: 14px;
+  padding: 0 4px;
+  box-sizing: border-box;
+  border-radius: 7px;
+  background: #616161;
+  color: #f8f8f8;
+  font-size: 9.5px;
+  font-weight: 600;
+  line-height: 14px;
+  text-align: center;
   font-variant-numeric: tabular-nums;
+  pointer-events: none;
+}
+/* 아이콘 밖으로 나온 배지(70%)가 이웃 탭에 닿지 않게 오른쪽을 띄운다. */
+.rt:has(.rc) {
+  padding-right: 16px;
 }
 .rbody {
   /* 머리 아래 선을 몸의 윗변으로 그린다. 탭 영역(무대)의 윗변과 같은 좌표(36px)에서 시작해, 배율이 정수가 아니어도

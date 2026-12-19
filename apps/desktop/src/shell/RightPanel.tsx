@@ -58,10 +58,12 @@ export function RightPanel() {
               data-probe={`shell.right.${side.id}`}
               onClick={() => setRightPanel({ side: side.id })}
             >
-              <Icon name={side.icon} size={side.size} />
-              <Show when={sideContext(side.id) && getPanel(side.id)?.badge?.(sideContext(side.id)!)}>
-                {(n) => <span class="rc">{n()}</span>}
-              </Show>
+              <span class="ri">
+                <Icon name={side.icon} size={side.size} />
+                <Show when={sideContext(side.id) && getPanel(side.id)?.badge?.(sideContext(side.id)!)}>
+                  {(n) => <span class="rc">{n()}</span>}
+                </Show>
+              </span>
             </button>
           )}
         </For>
