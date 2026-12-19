@@ -101,6 +101,10 @@
 .ftree .fr.git-d .nm {
   text-decoration: line-through;
 }
+/* git이 무시하는 파일·폴더(VS Code gitDecoration.ignoredResourceForeground). */
+.ftree .fr.git-ignored .nm {
+  color: #8c8c8c;
+}
 /* 안내선: 맨 안쪽 열린 폴더의 선만 보이고, 트리에 마우스를 올리면 모두 보인다. */
 .ftree .fr .ig {
   position: absolute;

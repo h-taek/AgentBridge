@@ -1,4 +1,6 @@
 //! 브랜치와 상태 읽기. `status --porcelain=v2 -z --branch`를 파싱해 '스테이징된 변경'과 '변경' 두 묶음으로 나눈다.
+//! `--ignored=matching`으로 무시 패턴에 걸린 경로도 받는다(파일 트리가 흐리게 그린다). 무시된 폴더는 `dir/` 하나로 오고 안은 나열되지
+//! 않는다(`traditional`은 무시된 폴더 안을 전부 나열해 이 저장소에서 31만 줄·2.5초였다).
 //! 줄 수(+/−)는 `diff --numstat`으로 붙인다. 경로는 모두 저장소 맨 위 기준이다.
 
 use std::collections::HashMap;
@@ -51,6 +53,8 @@ pub struct Status {
     pub operation: Option<String>,
     /// 병합이 안 된(충돌) 파일 수.
     pub conflicts: usize,
+    /// 무시 패턴에 걸린 경로. 폴더는 `/`로 끝나고 그 아래가 모두 무시된다.
+    pub ignored: Vec<String>,
 }
 
 fn change(path: &str, status: &str) -> Change {
@@ -148,6 +152,15 @@ pub fn parse_status(raw: &[u8]) -> (Branch, Vec<Change>, Vec<Change>, usize) {
     (branch, staged, changes, conflicts)
 }
 
+/// `status --porcelain=v2 -z --ignored=matching` 출력의 무시 경로(`! <경로>`).
+pub fn parse_ignored(raw: &[u8]) -> Vec<String> {
+    String::from_utf8_lossy(raw)
+        .split('\0')
+        .filter_map(|rec| rec.strip_prefix("! "))
+        .map(str::to_string)
+        .collect()
+}
+
 /// `diff --numstat -z` 출력(이름 바꿈 포함). 새 경로 → (+, −). 이진은 줄 수가 없다(`-`).
 pub fn parse_numstat(raw: &[u8]) -> HashMap<String, (Option<u32>, Option<u32>)> {
     let text = String::from_utf8_lossy(raw);
@@ -211,6 +224,7 @@ pub async fn read(repo: &Repo) -> AppResult<Status> {
         "-z",
         "--branch",
         "--untracked-files=all",
+        "--ignored=matching",
     ];
     let unstaged = ["diff", "--numstat", "-z", "--no-renames"];
     let cached = ["diff", "--cached", "--numstat", "-z", "-M"];
@@ -244,5 +258,6 @@ pub async fn read(repo: &Repo) -> AppResult<Status> {
         changes,
         operation: operation_of(&repo.git_dir),
         conflicts,
+        ignored: parse_ignored(&status.stdout),
     })
 }

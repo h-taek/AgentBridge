@@ -1,7 +1,7 @@
 // 파일 패널 줄의 git 표시 계산: 색 종류, 폴더로 올리기, 경로 맞추기.
 import { describe, expect, it } from 'vitest';
 import type { Change, GitStatus } from './api';
-import { absOf, buildMarks, classOf } from './marks';
+import { absOf, buildIgnored, buildMarks, classOf, ignoredIn } from './marks';
 
 const status = (staged: Change[], changes: Change[], prefix = ''): GitStatus => ({
   root: '/repo',
@@ -11,6 +11,7 @@ const status = (staged: Change[], changes: Change[], prefix = ''): GitStatus => 
   changes,
   operation: null,
   conflicts: 0,
+  ignored: [],
 });
 const ch = (path: string, s: Change['status']): Change => ({ path, status: s });
 
@@ -60,3 +61,19 @@ describe('git marks for the file tree', () => {
     expect([...m.keys()].sort()).toEqual(['/links/pkg/src', '/links/pkg/src/a.rs']);
   });
 });
+
+describe('git-ignored paths for the file tree', () => {
+  // 잡는 결함: 무시된 폴더 안의 파일이 흐려지지 않거나, 이름이 앞부분만 같은 형제 폴더(target2)까지 흐려지거나, 하위 폴더를 뿌리로
+  // 연 작업 공간에서 저장소 맨 위 기준 경로를 그대로 붙여 엉뚱한 줄이 흐려진다.
+  it('dims an ignored folder with everything under it, matching whole names and the opened subfolder', () => {
+    const top = buildIgnored('/repo', { ...status([], []), ignored: ['target/', '.env'] });
+    expect(ignoredIn(top, '/repo/target')).toBe(true);
+    expect(ignoredIn(top, '/repo/target/debug/x')).toBe(true);
+    expect(ignoredIn(top, '/repo/target2')).toBe(false);
+    expect(ignoredIn(top, '/repo/.env')).toBe(true);
+    const sub = buildIgnored('/work/pkg', { ...status([], []), prefix: 'pkg/', ignored: ['pkg/dist/', 'other/'] });
+    expect(ignoredIn(sub, '/work/pkg/dist/a.js')).toBe(true);
+    expect(sub.dirs).toEqual(['/work/pkg/dist']);
+  });
+});
+

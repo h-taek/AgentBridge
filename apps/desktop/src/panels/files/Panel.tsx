@@ -10,7 +10,7 @@ import { openMenu, type MenuItem } from '../../overlays';
 import { state } from '../../state/store';
 import { Chevron } from '../../ui/chevron';
 import { fileIconUrl } from './fileIcon';
-import { branchOf, gitMark, trackRoots } from '../git/marks';
+import { branchOf, gitIgnored, gitMark, trackRoots } from '../git/marks';
 import { treeFor, type FileTree } from './controller';
 import { INDENT, flatten, parentOf, tildeParent, visibleRange, type EntryRow, type RootRow } from './tree';
 import './files.css';
@@ -415,6 +415,8 @@ function FileRow(props: {
 }) {
   const sel = () => props.tree.selected() === props.row.path;
   const git = () => (props.tree.preview() ? null : gitMark(props.row.path));
+  // 변경 표시가 없는 줄만 무시 색으로 칠한다(VS Code와 같이 변경 색이 앞선다).
+  const ignored = () => !props.tree.preview() && git() === null && gitIgnored(props.row.path);
   const renaming = () => {
     const e = props.tree.editing();
     return e?.mode === 'rename' && e.path === props.row.path;
@@ -422,7 +424,7 @@ function FileRow(props: {
   return (
     <div
       class="fr"
-      classList={{ sel: sel(), [`git-${git()?.cls}`]: git() !== null }}
+      classList={{ sel: sel(), [`git-${git()?.cls}`]: git() !== null, 'git-ignored': ignored() }}
       style={{ 'padding-left': `${10 + props.row.depth * INDENT}px` }}
       data-probe={sel() ? 'files.row.sel' : 'files.row'}
       data-path={props.row.path}

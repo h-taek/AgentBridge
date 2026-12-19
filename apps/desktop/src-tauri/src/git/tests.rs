@@ -10,7 +10,7 @@ use tempfile::TempDir;
 use super::history;
 use super::ops::{self, Mode};
 use super::repo::{self, Repo};
-use super::status::{self, parse_numstat, parse_status};
+use super::status::{self, parse_ignored, parse_numstat, parse_status};
 use super::versions;
 use super::watch::{self, Sinks};
 use super::{Git, WatchItem};
@@ -105,6 +105,8 @@ fn status_parse_splits_staged_from_unstaged_and_reads_branch_header() {
 u UU N... 100644 100644 100644 100644 h1 h2 h3 clash.rs\0\
 ? new file.txt\0";
     let (b, staged, changes, conflicts) = parse_status(raw);
+    // 무시 줄(`--ignored=matching`)은 변경 묶음에 섞이지 않고 따로 읽힌다. 폴더는 `/`를 지닌다.
+    assert_eq!(parse_ignored(raw), ["target/", ".env"]);
     assert_eq!(b.head.as_deref(), Some("develop"));
     assert_eq!(b.upstream.as_deref(), Some("origin/develop"));
     assert_eq!((b.ahead, b.behind), (2, 1));

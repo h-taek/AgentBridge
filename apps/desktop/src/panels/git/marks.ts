@@ -58,8 +58,41 @@ export function buildMarks(root: string, status: GitStatus): Map<string, GitMark
   return out;
 }
 
+/** 무시된 경로(절대 경로): 파일 집합과 폴더 목록(그 아래가 모두 무시). */
+export interface Ignored {
+  files: Set<string>;
+  dirs: string[];
+}
+
+export function buildIgnored(root: string, status: GitStatus): Ignored {
+  const files = new Set<string>();
+  const dirs: string[] = [];
+  for (const p of status.ignored) {
+    // 변경 표시와 같이 상태를 읽은 폴더(root) 기준으로 바꾼다. 그 폴더 밖의 경로는 버린다.
+    const abs = absOf(root, status.prefix, p.replace(/\/+$/, ''));
+    if (!abs) continue;
+    if (p.endsWith('/')) dirs.push(abs.replace(/\/+$/, ''));
+    else files.add(abs);
+  }
+  return { files, dirs };
+}
+
+export function ignoredIn(ig: Ignored, path: string): boolean {
+  return ig.files.has(path) || ig.dirs.some((d) => path === d || path.startsWith(`${d}/`));
+}
+
 const [tracked, setTracked] = createSignal<GitHandle[]>([]);
 const marks = new WeakMap<GitHandle, Accessor<Map<string, GitMark>>>();
+const ignores = new WeakMap<GitHandle, Accessor<Ignored>>();
+
+function ignoresOf(h: GitHandle): Accessor<Ignored> {
+  let m = ignores.get(h);
+  if (!m) {
+    m = createRoot(() => createMemo(() => (h.view.status ? buildIgnored(h.cwd, h.view.status) : { files: new Set<string>(), dirs: [] })));
+    ignores.set(h, m);
+  }
+  return m;
+}
 
 function marksOf(h: GitHandle): Accessor<Map<string, GitMark>> {
   let m = marks.get(h);
@@ -97,6 +130,11 @@ export function gitMark(path: string): GitMark | null {
     if (hit) return hit;
   }
   return null;
+}
+
+/** git이 무시하는 경로인가(VS Code 탐색기처럼 흐리게 그린다). */
+export function gitIgnored(path: string): boolean {
+  return tracked().some((h) => ignoredIn(ignoresOf(h)(), path));
 }
 
 /** 이 뿌리의 브랜치 이름(분리된 HEAD면 짧은 해시). 저장소가 아니거나 아직 못 읽었으면 null. */

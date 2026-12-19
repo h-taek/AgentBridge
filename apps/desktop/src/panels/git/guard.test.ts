@@ -45,6 +45,7 @@ const status = (over: Partial<GitStatus> = {}): GitStatus => ({
   changes: [],
   operation: null,
   conflicts: 0,
+  ignored: [],
   ...over,
 });
 const change = { path: 'a.txt', status: 'M' as const };

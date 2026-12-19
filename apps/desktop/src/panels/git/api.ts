@@ -36,6 +36,8 @@ export interface GitStatus {
   operation: 'merge' | 'rebase' | 'cherry-pick' | 'revert' | null;
   /** 병합이 안 된(충돌) 파일 수. */
   conflicts: number;
+  /** 무시 패턴에 걸린 경로(root 기준). 폴더는 `/`로 끝나고 그 아래가 모두 무시된다. */
+  ignored: string[];
 }
 
 export interface CommitRef {

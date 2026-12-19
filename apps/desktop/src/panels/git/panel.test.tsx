@@ -48,6 +48,7 @@ const status = (over: Partial<GitStatus> = {}): GitStatus => ({
   changes: [],
   operation: null,
   conflicts: 0,
+  ignored: [],
   ...over,
 });
 const commit = (sha: string, parents: string[]) => ({ sha, shortSha: sha, parents, subject: `msg ${sha}`, refs: [] });

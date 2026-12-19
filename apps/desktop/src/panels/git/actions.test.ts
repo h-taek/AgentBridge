@@ -34,6 +34,7 @@ const clean = (over: Partial<GitStatus> = {}): GitStatus => ({
   changes: [],
   operation: null,
   conflicts: 0,
+  ignored: [],
   ...over,
 });
 const staged = [{ path: 'a.txt', status: 'M' as const }];

@@ -20,6 +20,7 @@ const status = (oid: string, extra: Partial<GitStatus> = {}): GitStatus => ({
   changes: [],
   operation: null,
   conflicts: 0,
+  ignored: [],
   ...extra,
 });
 const flush = () => new Promise((r) => setTimeout(r, 0));
