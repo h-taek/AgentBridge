@@ -107,6 +107,8 @@ export function startSession(workspacePath: string, pending: PendingSession): st
 }
 export const openFileTab = (path: string, opts?: { line?: number; beside?: boolean }) =>
   apply((s) => A.openFileTab(s, path, opts));
+export const openFileTabIn = (path: string, groupId: string, zone: 'center' | 'right' | 'down') =>
+  apply((s) => A.openFileTabIn(s, path, groupId, zone));
 export const renameFileTabs = (from: string, to: string) => apply((s) => A.renameFileTabs(s, from, to));
 export const openDiffTab = (src: DiffSource, opts?: { beside?: boolean }) => apply((s) => A.openDiffTab(s, src, opts));
 export const openContext = (path: string, doc?: ContextDoc) => apply((s) => A.openContext(s, path, doc));

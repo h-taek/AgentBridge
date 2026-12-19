@@ -9,7 +9,8 @@ import { createSignal } from 'solid-js';
 import type { FsReadResult } from '../../panels/files/api';
 
 export interface DocFs {
-  read(path: string): Promise<FsReadResult>;
+  /** `force`면 큰 파일 확인 기준을 넘어도 내용을 읽는다. */
+  read(path: string, force?: boolean): Promise<FsReadResult>;
   write(path: string, content: string, expectedVersion: string | null): Promise<{ version: string }>;
 }
 
@@ -73,6 +74,8 @@ export class FileDoc {
   private base: { text: string; version: string } | null = null;
   /** 디스크 파일의 줄 끝. 저장할 때 이 표기로 되돌려 쓴다. */
   private eol = '\n';
+  /** 큰 파일 열기를 확인했다. */
+  private forced = false;
   private surface: DocSurface | null = null;
   private timer: ReturnType<typeof setTimeout> | undefined;
   private queue: Promise<void> = Promise.resolve();
@@ -214,7 +217,7 @@ export class FileDoc {
       this.setBand(false);
       let r: FsReadResult;
       try {
-        r = await this.fs.read(this.currentPath);
+        r = await this.fs.read(this.currentPath, this.forced);
       } catch (e) {
         if (kindOf(e) !== 'not-found') {
           this.onError(messageOf(e));
@@ -236,7 +239,7 @@ export class FileDoc {
     return this.enqueue(async () => {
       this.setBand(false);
       try {
-        const r = await this.fs.read(this.currentPath);
+        const r = await this.fs.read(this.currentPath, this.forced);
         this.adopt(r);
       } catch (e) {
         if (kindOf(e) !== 'not-found') {
@@ -278,16 +281,22 @@ export class FileDoc {
     this.cancelTimer();
     this.setBand(true);
     try {
-      const r = await this.fs.read(this.currentPath);
+      const r = await this.fs.read(this.currentPath, this.forced);
       this.setTheirs(normalizeEol(r.content ?? ''));
     } catch {
       this.setTheirs('');
     }
   }
 
+  /** 큰 파일 안내에서 사용자가 열기를 확인했다. 이 탭은 이후 크기와 상관없이 읽는다. */
+  openAnyway(): Promise<void> {
+    this.forced = true;
+    return this.load();
+  }
+
   private async load(): Promise<void> {
     try {
-      const r = await this.fs.read(this.currentPath);
+      const r = await this.fs.read(this.currentPath, this.forced);
       this.setDeleted(false);
       this.adopt(r);
       this.setStatus(r.tooLarge ? { kind: 'tooLarge' } : r.binary || r.content === null ? { kind: 'binary' } : { kind: 'ready' });
@@ -327,7 +336,7 @@ export class FileDoc {
     if (this.status().kind !== 'ready') return this.load();
     let r: FsReadResult;
     try {
-      r = await this.fs.read(this.currentPath);
+      r = await this.fs.read(this.currentPath, this.forced);
     } catch (e) {
       if (kindOf(e) === 'not-found') {
         // 지워짐: 걸린 저장은 거두고, 그 뒤 고치거나 수정이 남은 채 닫으면 다시 만든다.

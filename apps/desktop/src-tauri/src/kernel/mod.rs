@@ -1,0 +1,606 @@
+//! `kernel_*` 명령: 노트북 탭의 Jupyter 커널(spec/02 6.3절 노트북 탭). 데스크톱 백엔드가 커널 프로세스를 띄우고 Jupyter
+//! 메시지 규약(ZeroMQ 위, wire.rs)으로 말한다. 노트북 탭 하나에 커널 하나이고, 탭이 닫히거나 앱이 끝나면 끈다.
+//!
+//! - `kernel_specs { cwd }`: 고를 수 있는 커널(spec.rs). Python 환경은 `ipykernel`이 들어 있을 때만 올린다.
+//! - `kernel_start { spec, cwd, onEvent }` → id: 연결 파일(포트 5개, 서명 키)을 임시 폴더에 쓰고 커널을 띄운 뒤 shell ·
+//!   iopub · control 소켓을 붙인다. iopub 구독이 실제로 닿을 때까지(`kernel_info_request`의 상태 알림이 올 때까지) 기다린 뒤
+//!   돌아온다 — 그 전에 실행하면 출력 앞부분을 잃는다.
+//! - `onEvent`로 보내는 것: `{kind:'iopub'|'reply', msgType, parentId, content}`, 커널이 끝나면 `{kind:'exit', code}`.
+//! - `kernel_execute { id, code }` → msg_id(출력의 parentId와 맞춰 셀을 찾는다). `kernel_interrupt`는 SIGINT,
+//!   `kernel_restart`는 끄고 같은 정의로 다시 띄운다, `kernel_shutdown`은 `shutdown_request` 뒤 2초 안에 안 끝나면 죽인다.
+//! - 메인 문서를 다시 불러오거나 앱이 끝나면 모든 커널을 죽인다(그 탭들은 정리 없이 사라진다).
+
+mod spec;
+mod wire;
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::process::Stdio;
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use serde_json::{Value, json};
+use tauri::ipc::{Channel, Invoke};
+use tauri::{AppHandle, Manager, Runtime, State};
+use tokio::io::AsyncReadExt;
+use tokio::sync::Mutex as AsyncMutex;
+use zeromq::{DealerSocket, Socket, SocketOptions, SocketRecv, SocketSend, SubSocket, ZmqMessage};
+
+pub use spec::KernelSpec;
+
+use crate::error::{AppError, AppResult, NOT_FOUND, UNAVAILABLE};
+
+/// 커널을 띄우거나 말하지 못했다.
+fn fail(message: impl Into<String>) -> AppError {
+    AppError::new(UNAVAILABLE, message)
+}
+
+const READY_LIMIT: Duration = Duration::from_secs(60);
+const SHUTDOWN_GRACE: Duration = Duration::from_secs(2);
+
+#[derive(Default, Clone)]
+pub struct Kernels(Arc<Mutex<HashMap<String, Arc<Kernel>>>>);
+
+pub struct Kernel {
+    spec: KernelSpec,
+    cwd: PathBuf,
+    sink: Channel<Value>,
+    live: AsyncMutex<Option<Live>>,
+    /// 띄울 때마다 는다. 지난 프로세스의 끝 알림을 버린다(다시 시작).
+    generation: AtomicU64,
+    /// 지금 프로세스(묶음 대표). 앱이 끝날 때 잠금 없이 죽이려고 따로 둔다.
+    pid: AtomicU32,
+}
+
+struct Live {
+    pid: u32,
+    key: Vec<u8>,
+    session: String,
+    shell: zeromq::DealerSendHalf,
+    control: DealerSocket,
+    conn_file: PathBuf,
+    tasks: Vec<tokio::task::JoinHandle<()>>,
+}
+
+impl Drop for Live {
+    fn drop(&mut self) {
+        for t in &self.tasks {
+            t.abort();
+        }
+        let _ = std::fs::remove_file(&self.conn_file);
+    }
+}
+
+fn random_hex(n: usize) -> String {
+    let mut buf = vec![0u8; n];
+    if let Ok(mut f) = std::fs::File::open("/dev/urandom") {
+        use std::io::Read;
+        let _ = f.read_exact(&mut buf);
+    }
+    wire::hex(&buf)
+}
+
+/// 지금 UTC 시각(ISO 8601, 메시지 header의 date).
+fn now_iso() -> String {
+    let secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs() as i64;
+    // 날짜 계산: Howard Hinnant의 civil_from_days.
+    let (days, rem) = (secs.div_euclid(86_400), secs.rem_euclid(86_400));
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = yoe + era * 400 + i64::from(m <= 2);
+    format!(
+        "{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}Z",
+        rem / 3600,
+        rem % 3600 / 60,
+        rem % 60
+    )
+}
+
+fn free_ports() -> AppResult<[u16; 5]> {
+    let listeners = (0..5)
+        .map(|_| std::net::TcpListener::bind("127.0.0.1:0"))
+        .collect::<Result<Vec<_>, _>>()?;
+    let mut ports = [0u16; 5];
+    for (i, l) in listeners.iter().enumerate() {
+        ports[i] = l.local_addr()?.port();
+    }
+    Ok(ports)
+}
+
+fn frames_of(m: &ZmqMessage) -> Vec<&[u8]> {
+    m.iter().map(|b| b.as_ref()).collect()
+}
+
+fn to_zmq(frames: Vec<Vec<u8>>) -> AppResult<ZmqMessage> {
+    ZmqMessage::try_from(
+        frames
+            .into_iter()
+            .map(bytes::Bytes::from)
+            .collect::<Vec<_>>(),
+    )
+    .map_err(|e| fail(format!("빈 메시지: {e:?}")))
+}
+
+fn event(kind: &str, m: &wire::Message) -> Value {
+    json!({ "kind": kind, "msgType": m.msg_type(), "parentId": m.parent_id(), "content": m.content })
+}
+
+async fn connect<S: Socket>(socket: &mut S, port: u16) -> AppResult<()> {
+    socket
+        .connect(&format!("tcp://127.0.0.1:{port}"))
+        .await
+        .map_err(|e| fail(format!("커널에 붙지 못했다: {e}")))
+}
+
+fn options() -> SocketOptions {
+    let mut o = SocketOptions::default();
+    o.connect_timeout(READY_LIMIT);
+    o
+}
+
+/// 커널을 띄우고 붙는다. 준비될 때까지(iopub이 닿을 때까지) 기다린다.
+async fn launch(k: &Arc<Kernel>) -> AppResult<Live> {
+    let ports = free_ports()?;
+    let key = random_hex(16);
+    let conn_file = std::env::temp_dir().join(format!("agentbridge-kernel-{}.json", random_hex(6)));
+    let conn = json!({
+        "shell_port": ports[0], "iopub_port": ports[1], "stdin_port": ports[2],
+        "control_port": ports[3], "hb_port": ports[4], "ip": "127.0.0.1", "key": key,
+        "transport": "tcp", "signature_scheme": "hmac-sha256", "kernel_name": k.spec.spec_name,
+    });
+    std::fs::write(&conn_file, conn.to_string())?;
+
+    let env = crate::env::shell_env().await;
+    let argv: Vec<String> = k
+        .spec
+        .argv
+        .iter()
+        .map(|a| a.replace("{connection_file}", &conn_file.to_string_lossy()))
+        .collect();
+    let program = if Path::new(&argv[0]).is_absolute() {
+        PathBuf::from(&argv[0])
+    } else {
+        crate::env::find_in_path(&argv[0], env.get("PATH").map_or("", String::as_str))
+            .ok_or_else(|| AppError::tool_missing(&argv[0]))?
+    };
+    let mut child = tokio::process::Command::new(program)
+        .args(&argv[1..])
+        .env_clear()
+        .envs(env.iter())
+        // ipykernel은 이 값이 있으면 부모(이 앱)가 죽었을 때 스스로 끝난다 — 끝내기 훅이 돌지 못한 경우(강제 종료)의 대비다.
+        .env("JPY_PARENT_PID", std::process::id().to_string())
+        .current_dir(&k.cwd)
+        .process_group(0)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .kill_on_drop(false)
+        .spawn()
+        .map_err(|e| fail(format!("커널을 띄우지 못했다: {e}")))?;
+    let pid = child.id().unwrap_or(0);
+    k.pid.store(pid, Ordering::SeqCst);
+    let generation = k.generation.fetch_add(1, Ordering::SeqCst) + 1;
+
+    // 시작 오류(모듈 없음 등)를 알리려고 stderr 끝부분을 모은다.
+    let stderr_tail = Arc::new(Mutex::new(String::new()));
+    let mut tasks = Vec::new();
+    if let Some(mut err) = child.stderr.take() {
+        let tail = stderr_tail.clone();
+        tasks.push(tokio::spawn(async move {
+            let mut buf = [0u8; 4096];
+            while let Ok(n) = err.read(&mut buf).await {
+                if n == 0 {
+                    break;
+                }
+                let mut t = tail.lock().unwrap();
+                t.push_str(&String::from_utf8_lossy(&buf[..n]));
+                if t.len() > 4000 {
+                    let cut = t.len() - 4000;
+                    let cut = (cut..t.len())
+                        .find(|i| t.is_char_boundary(*i))
+                        .unwrap_or(t.len());
+                    t.drain(..cut);
+                }
+            }
+        }));
+    }
+    let (exited_tx, mut exited_rx) = tokio::sync::watch::channel::<Option<i32>>(None);
+    {
+        let k = k.clone();
+        tasks.push(tokio::spawn(async move {
+            let code = child.wait().await.ok().and_then(|s| s.code()).unwrap_or(-1);
+            let _ = exited_tx.send(Some(code));
+            if k.generation.load(Ordering::SeqCst) == generation {
+                let _ = k.sink.send(json!({ "kind": "exit", "code": code }));
+            }
+        }));
+    }
+    let died = |code: Option<i32>, tail: &Arc<Mutex<String>>| {
+        let tail = tail.lock().unwrap().trim().to_owned();
+        fail(format!(
+            "커널이 시작하다 끝났다(종료 코드 {}): {tail}",
+            code.unwrap_or(-1)
+        ))
+    };
+
+    let key_bytes = key.into_bytes();
+    let session = random_hex(8);
+    let mut iopub = SubSocket::with_options(options());
+    let mut shell = DealerSocket::with_options(options());
+    let mut control = DealerSocket::with_options(options());
+    let connected = async {
+        connect(&mut iopub, ports[1]).await?;
+        iopub
+            .subscribe("")
+            .await
+            .map_err(|e| fail(format!("iopub 구독 실패: {e}")))?;
+        connect(&mut shell, ports[0]).await?;
+        connect(&mut control, ports[3]).await
+    };
+    tokio::select! {
+        r = connected => r?,
+        code = exited_rx.wait_for(Option::is_some) => {
+            let code = code.ok().and_then(|c| *c);
+            return Err(died(code, &stderr_tail));
+        }
+    }
+    let (mut shell_tx, mut shell_rx) = shell.split();
+
+    // 준비 확인: kernel_info_request를 보내고, 그 부모 id가 달린 iopub 알림이 올 때까지 다시 보낸다(구독이 늦게 닿으면 앞
+    // 알림을 놓친다 — ZeroMQ PUB/SUB의 늦은 합류).
+    let ready = async {
+        loop {
+            let id = random_hex(8);
+            let frames = wire::encode(
+                &key_bytes,
+                &session,
+                &id,
+                "kernel_info_request",
+                &json!({}),
+                &now_iso(),
+            );
+            shell_tx
+                .send(to_zmq(frames)?)
+                .await
+                .map_err(|e| fail(format!("커널에 보내지 못했다: {e}")))?;
+            let wait = async {
+                loop {
+                    let Ok(m) = iopub.recv().await else {
+                        return false;
+                    };
+                    if wire::decode(&key_bytes, &frames_of(&m))
+                        .is_some_and(|m| m.parent_id() == Some(id.as_str()))
+                    {
+                        return true;
+                    }
+                }
+            };
+            if let Ok(true) = tokio::time::timeout(Duration::from_millis(500), wait).await {
+                return Ok::<(), AppError>(());
+            }
+        }
+    };
+    tokio::select! {
+        r = tokio::time::timeout(READY_LIMIT, ready) => {
+            r.map_err(|_| fail("커널이 시한 안에 준비되지 않았다"))??;
+        }
+        code = exited_rx.wait_for(Option::is_some) => {
+            let code = code.ok().and_then(|c| *c);
+            return Err(died(code, &stderr_tail));
+        }
+    }
+
+    {
+        let (sink, key) = (k.sink.clone(), key_bytes.clone());
+        tasks.push(tokio::spawn(async move {
+            while let Ok(m) = iopub.recv().await {
+                if let Some(m) = wire::decode(&key, &frames_of(&m)) {
+                    let _ = sink.send(event("iopub", &m));
+                }
+            }
+        }));
+    }
+    {
+        let (sink, key) = (k.sink.clone(), key_bytes.clone());
+        tasks.push(tokio::spawn(async move {
+            while let Ok(m) = shell_rx.recv().await {
+                if let Some(m) = wire::decode(&key, &frames_of(&m)) {
+                    let _ = sink.send(event("reply", &m));
+                }
+            }
+        }));
+    }
+    Ok(Live {
+        pid,
+        key: key_bytes,
+        session,
+        shell: shell_tx,
+        control,
+        conn_file,
+        tasks,
+    })
+}
+
+/// 커널을 끈다: control로 shutdown_request, 시한 안에 안 끝나면 SIGKILL.
+async fn stop(mut live: Live) {
+    let frames = wire::encode(
+        &live.key,
+        &live.session,
+        &random_hex(8),
+        "shutdown_request",
+        &json!({ "restart": false }),
+        &now_iso(),
+    );
+    if let Ok(m) = to_zmq(frames) {
+        let _ = tokio::time::timeout(Duration::from_millis(500), live.control.send(m)).await;
+    }
+    let pid = live.pid as i32;
+    let gone = || unsafe { libc::kill(pid, 0) } != 0;
+    let deadline = tokio::time::Instant::now() + SHUTDOWN_GRACE;
+    while !gone() && tokio::time::Instant::now() < deadline {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    if !gone() && pid > 0 {
+        unsafe { libc::kill(-pid, libc::SIGKILL) };
+    }
+}
+
+impl Kernels {
+    fn get(&self, id: &str) -> AppResult<Arc<Kernel>> {
+        self.0
+            .lock()
+            .unwrap()
+            .get(id)
+            .cloned()
+            .ok_or_else(|| AppError::new(NOT_FOUND, format!("커널이 없다: {id}")))
+    }
+
+    /// 앱이 끝날 때: 모든 커널 프로세스 묶음을 죽인다(기다리지 않는다).
+    fn kill_all(&self) {
+        for k in self.0.lock().unwrap().drain().map(|(_, k)| k) {
+            k.generation.fetch_add(1, Ordering::SeqCst);
+            let pid = k.pid.load(Ordering::SeqCst);
+            if pid > 0 {
+                unsafe { libc::kill(-(pid as i32), libc::SIGKILL) };
+            }
+        }
+    }
+}
+
+#[tauri::command]
+async fn kernel_specs(cwd: String) -> AppResult<Vec<KernelSpec>> {
+    let env = crate::env::shell_env().await;
+    let home = PathBuf::from(env.get("HOME").cloned().unwrap_or_default());
+    let mut specs = spec::installed(&spec::spec_dirs(
+        &home,
+        env.get("JUPYTER_PATH").map(String::as_str),
+    ));
+    let candidates =
+        spec::python_candidates(Path::new(&cwd), env.get("PATH").map_or("", String::as_str));
+    let checks = candidates.into_iter().map(|py| {
+        let env = env.clone();
+        async move {
+            let out = tokio::time::timeout(
+                Duration::from_secs(15),
+                tokio::process::Command::new(&py)
+                    .args(["-c", "import ipykernel"])
+                    .env_clear()
+                    .envs(env.iter())
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null())
+                    .status(),
+            )
+            .await;
+            matches!(out, Ok(Ok(s)) if s.success()).then_some(py)
+        }
+    });
+    let handles: Vec<_> = checks.map(tokio::spawn).collect();
+    let mut envs = Vec::new();
+    for h in handles {
+        if let Ok(Some(py)) = h.await {
+            envs.push(spec::from_python(&py));
+        }
+    }
+    // 환경에서 만든 커널을 앞에 둔다(프로젝트 .venv가 첫째다).
+    specs.splice(0..0, envs);
+    Ok(specs)
+}
+
+#[tauri::command]
+async fn kernel_start(
+    kernels: State<'_, Kernels>,
+    spec: KernelSpec,
+    cwd: String,
+    on_event: Channel<Value>,
+) -> AppResult<String> {
+    let id = random_hex(8);
+    let k = Arc::new(Kernel {
+        spec,
+        cwd: PathBuf::from(cwd),
+        sink: on_event,
+        live: AsyncMutex::new(None),
+        generation: AtomicU64::new(0),
+        pid: AtomicU32::new(0),
+    });
+    let live = launch(&k).await?;
+    *k.live.lock().await = Some(live);
+    kernels.0.lock().unwrap().insert(id.clone(), k);
+    Ok(id)
+}
+
+#[tauri::command]
+async fn kernel_execute(
+    kernels: State<'_, Kernels>,
+    id: String,
+    code: String,
+) -> AppResult<String> {
+    let k = kernels.get(&id)?;
+    let mut live = k.live.lock().await;
+    let live = live
+        .as_mut()
+        .ok_or_else(|| AppError::new(NOT_FOUND, "커널이 꺼져 있다"))?;
+    let msg_id = random_hex(8);
+    let content = json!({
+        "code": code, "silent": false, "store_history": true, "user_expressions": {},
+        "allow_stdin": false, "stop_on_error": true,
+    });
+    let frames = wire::encode(
+        &live.key,
+        &live.session,
+        &msg_id,
+        "execute_request",
+        &content,
+        &now_iso(),
+    );
+    live.shell
+        .send(to_zmq(frames)?)
+        .await
+        .map_err(|e| fail(format!("커널에 보내지 못했다: {e}")))?;
+    Ok(msg_id)
+}
+
+#[tauri::command]
+async fn kernel_interrupt(kernels: State<'_, Kernels>, id: String) -> AppResult<()> {
+    let k = kernels.get(&id)?;
+    if let Some(live) = k.live.lock().await.as_ref()
+        && live.pid > 0
+    {
+        unsafe { libc::kill(live.pid as i32, libc::SIGINT) };
+    }
+    Ok(())
+}
+
+#[tauri::command]
+async fn kernel_restart(kernels: State<'_, Kernels>, id: String) -> AppResult<()> {
+    let k = kernels.get(&id)?;
+    let mut slot = k.live.lock().await;
+    // 지난 프로세스의 끝 알림이 '커널 끝남'으로 가지 않게 세대를 먼저 올린다.
+    k.generation.fetch_add(1, Ordering::SeqCst);
+    if let Some(old) = slot.take() {
+        stop(old).await;
+    }
+    *slot = Some(launch(&k).await?);
+    Ok(())
+}
+
+#[tauri::command]
+async fn kernel_shutdown(kernels: State<'_, Kernels>, id: String) -> AppResult<()> {
+    let Some(k) = kernels.0.lock().unwrap().remove(&id) else {
+        return Ok(());
+    };
+    k.generation.fetch_add(1, Ordering::SeqCst);
+    if let Some(live) = k.live.lock().await.take() {
+        stop(live).await;
+    }
+    Ok(())
+}
+
+pub fn handler<R: Runtime>() -> impl Fn(Invoke<R>) -> bool + Send + Sync + 'static {
+    tauri::generate_handler![
+        kernel_specs,
+        kernel_start,
+        kernel_execute,
+        kernel_interrupt,
+        kernel_restart,
+        kernel_shutdown
+    ]
+}
+
+pub fn init<R: Runtime>(app: &AppHandle<R>) -> AppResult<()> {
+    app.manage(Kernels::default());
+    // 메인 문서를 다시 불러오면 앞 문서의 노트북 탭은 정리 없이 사라진다 — 그 탭들이 띄운 커널을 끈다.
+    let plugin = tauri::plugin::Builder::<R>::new("agentbridge-kernel")
+        .on_page_load(|webview, payload| {
+            if webview.label() == "main"
+                && payload.event() == tauri::webview::PageLoadEvent::Started
+            {
+                webview.state::<Kernels>().kill_all();
+            }
+        })
+        .build();
+    if let Err(e) = app.plugin(plugin) {
+        tracing::warn!("커널 모듈의 페이지 로드 훅을 걸지 못했다: {e}");
+    }
+    Ok(())
+}
+
+pub fn on_exit<R: Runtime>(app: &AppHandle<R>) {
+    if let Some(k) = app.try_state::<Kernels>() {
+        k.kill_all();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tauri::ipc::InvokeResponseBody;
+
+    // 잡는 결함: 연결 파일 · 서명 · 소켓 종류 · 준비 확인 중 하나가 틀려 실제 커널이 실행 요청을 버리거나 출력이 오지 않는다,
+    // 또는 다시 시작한 뒤 붙지 못한다. 실제 ipykernel이 필요해 기본으로는 돌지 않는다:
+    // AGENTBRIDGE_TEST_KERNEL_PYTHON=<ipykernel이 든 python> cargo test --lib kernel -- --ignored
+    #[tokio::test]
+    #[ignore = "실제 ipykernel이 필요하다"]
+    async fn runs_code_on_a_real_ipykernel_and_restarts() {
+        let python = std::env::var("AGENTBRIDGE_TEST_KERNEL_PYTHON")
+            .expect("AGENTBRIDGE_TEST_KERNEL_PYTHON");
+        let events: Arc<Mutex<Vec<Value>>> = Arc::default();
+        let seen = events.clone();
+        let sink = Channel::new(move |body| {
+            if let InvokeResponseBody::Json(s) = body {
+                seen.lock().unwrap().push(serde_json::from_str(&s).unwrap());
+            }
+            Ok(())
+        });
+        let dir = tempfile::tempdir().unwrap();
+        let k = Arc::new(Kernel {
+            spec: spec::from_python(Path::new(&python)),
+            cwd: dir.path().to_path_buf(),
+            sink,
+            live: AsyncMutex::new(None),
+            generation: AtomicU64::new(0),
+            pid: AtomicU32::new(0),
+        });
+        for round in 0..2 {
+            let mut live = launch(&k).await.unwrap();
+            let id = "exec-1";
+            let frames = wire::encode(
+                &live.key,
+                &live.session,
+                id,
+                "execute_request",
+                &json!({ "code": "print(6*7)", "silent": false }),
+                &now_iso(),
+            );
+            live.shell.send(to_zmq(frames).unwrap()).await.unwrap();
+            let got = async {
+                loop {
+                    let found = events.lock().unwrap().iter().any(|e| {
+                        e["parentId"] == id
+                            && e["msgType"] == "stream"
+                            && e["content"]["text"] == "42\n"
+                    });
+                    if found {
+                        return;
+                    }
+                    tokio::time::sleep(Duration::from_millis(50)).await;
+                }
+            };
+            tokio::time::timeout(Duration::from_secs(20), got)
+                .await
+                .unwrap_or_else(|_| panic!("round {round}: {:?}", events.lock().unwrap()));
+            events.lock().unwrap().clear();
+            k.generation.fetch_add(1, Ordering::SeqCst);
+            stop(live).await;
+        }
+    }
+}

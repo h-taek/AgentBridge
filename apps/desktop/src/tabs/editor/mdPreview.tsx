@@ -2,11 +2,12 @@
 // 렌더는 markdown-it(spec/02 6.5절: 외부 렌더러)이고 문서 안 HTML도 그린다(<p align="center"> 같은 README 머리).
 // HTML은 DOMPurify로 걸러 스크립트·이벤트 속성·javascript: 주소를 없앤다. <style>은 앱 전체 생김새를 바꾸므로 뺀다.
 // 링크를 누르면 웹·메일 주소는 시스템 브라우저로 열고, 그 밖의 링크는 아무 일도 하지 않는다(ui/external).
-// 그림: 웹 주소(https)는 그대로 그리고(VS Code와 같다), 상대 경로는 문서 폴더 기준으로 풀어 백엔드가 data 주소로 읽어 준다.
+// 그림: 웹 주소(https)는 그대로 그리고(VS Code와 같다), 상대 경로는 문서 폴더 기준으로 풀어 asset 프로토콜로 웹 엔진이 디스크에서
+// 바로 읽는다(spec/03 14절).
 import DOMPurify from 'dompurify';
 import MarkdownIt from 'markdown-it';
 import { createMemo, createRenderEffect } from 'solid-js';
-import { fsReadImage } from '../../panels/files/api';
+import { convertFileSrc } from '@tauri-apps/api/core';
 import { openLinkInSystemBrowser } from '../../ui/external';
 
 /** md 파일인가(미리보기를 기본으로 연다). */
@@ -48,11 +49,8 @@ export function MdPreview(props: { source: string; path: string; onScroll: (top:
       for (const img of el.querySelectorAll('img[src]')) {
         const file = localImagePath(img.getAttribute('src')!, props.path);
         if (!file) continue;
-        img.removeAttribute('src');
-        fsReadImage(file).then(
-          (url) => img.setAttribute('src', url),
-          () => img.setAttribute('data-missing', ''),
-        );
+        img.addEventListener('error', () => img.setAttribute('data-missing', ''), { once: true });
+        img.setAttribute('src', convertFileSrc(file));
       }
     });
   return (

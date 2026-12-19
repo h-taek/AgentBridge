@@ -10,7 +10,7 @@
   "send": "Send",
   "sessionClosed": "The session is not running",
   "binary": "Binary file: contents are not shown",
-  "tooLarge": "File is too large to show",
+  "tooLarge": "The file is larger than 500 MB. Opening it may be slow or use a lot of memory",
   "loadFailed": "Could not load the diff: {0}",
   "noChange": "No changes",
   "selectionLost": "The selected line is gone from the changed file. The note is kept.",

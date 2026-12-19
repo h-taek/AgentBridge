@@ -1,10 +1,9 @@
 //! `fs_*` 명령: 파일 패널·편집기·검색 창의 파일 읽기·쓰기와 이름 찾기, 감시(계획 6절 D4.1).
 //!
-//! - 허용 경로는 열린 워크스페이스의 작업 공간 뿌리 전부(화면이 `fs_watch_set`으로 알린다 — 감시 대상과 같다)와 core 설정
-//!   파일(`<core 루트>/settings.json`) 하나다. 새 세션 화면이 고른 폴더(`fs_preview_root`) 아래는 `fs_list`만 된다.
-//!   그 밖은 `outside-root`다(access.rs).
-//! - 메인 웹뷰가 새 문서를 불러오면 앞 문서가 알린 뿌리·미리 보기 뿌리·구독을 지우고 세대를 올린다(새 문서가
-//!   `fs_generation`으로 세대를 받아 다시 알린다). 지난 세대의 `fs_watch_set`·`fs_preview_root`는 버린다.
+//! - 경로 제한은 없다(spec/03 14절, access.rs). 화면이 `fs_watch_set`으로 알린 워크스페이스 뿌리는 감시 대상과 이름 찾기
+//!   범위다.
+//! - 메인 웹뷰가 새 문서를 불러오면 앞 문서가 알린 뿌리·구독을 지우고 세대를 올린다(새 문서가 `fs_generation`으로 세대를
+//!   받아 다시 알린다). 지난 세대의 `fs_watch_set`은 버린다.
 //! - 디스크를 만지는 일은 작업 스레드에서 한다.
 
 mod access;
@@ -27,7 +26,7 @@ use crate::error::{AppError, AppResult, IO};
 
 pub use access::{Access, EXCLUDED, Op};
 pub use find::Found;
-pub use ops::{Entry, MAX_IMAGE_BYTES, MAX_READ_BYTES, ReadResult};
+pub use ops::{Entry, MAX_READ_BYTES, ReadResult};
 
 const MAIN: &str = "main";
 
@@ -120,12 +119,6 @@ impl Fs {
         Ok(())
     }
 
-    pub fn preview_root(&self, generation: u64, path: Option<PathBuf>) -> AppResult<()> {
-        let mut access = self.access();
-        access.check_generation(generation)?;
-        access.set_preview(path)
-    }
-
     pub fn subscribe(&self, sink: impl Fn(&Value) -> bool + Send + Sync + 'static) {
         self.0.watch.subscribe(sink);
     }
@@ -146,14 +139,13 @@ impl Fs {
     }
 
     pub fn read(&self, path: PathBuf) -> AppResult<ReadResult> {
-        let real = self.check(&path, Op::File)?;
-        ops::read(&real)
+        self.read_sized(path, false)
     }
 
-    /// 그림을 `data:` 주소로 읽는다(md 미리보기). 허용 경로는 `read`와 같다.
-    pub fn read_image(&self, path: PathBuf) -> AppResult<String> {
+    /// `force`면 큰 파일 확인 기준(`MAX_READ_BYTES`)을 넘어도 내용을 싣는다.
+    pub fn read_sized(&self, path: PathBuf, force: bool) -> AppResult<ReadResult> {
         let real = self.check(&path, Op::File)?;
-        ops::read_image(&real)
+        ops::read(&real, force)
     }
 
     pub fn write(&self, path: PathBuf, content: &str, expected: Option<&str>) -> AppResult<String> {
@@ -220,9 +212,9 @@ async fn fs_list(fs: State<'_, Fs>, dir: PathBuf) -> AppResult<Vec<Entry>> {
 }
 
 #[tauri::command]
-async fn fs_read(fs: State<'_, Fs>, path: PathBuf) -> AppResult<ReadResult> {
+async fn fs_read(fs: State<'_, Fs>, path: PathBuf, force: Option<bool>) -> AppResult<ReadResult> {
     let fs = fs.inner().clone();
-    blocking(move || fs.read(path)).await
+    blocking(move || fs.read_sized(path, force.unwrap_or(false))).await
 }
 
 /// macOS의 SF Mono 글꼴 파일. 이름으로는 웹뷰에서 찾을 수 없게 숨겨져 있어, 파일을 읽어 웹 글꼴로 건다
@@ -242,12 +234,6 @@ async fn fs_system_mono_font() -> AppResult<String> {
         Ok(base64::engine::general_purpose::STANDARD.encode(bytes))
     })
     .await
-}
-
-#[tauri::command]
-async fn fs_read_image(fs: State<'_, Fs>, path: PathBuf) -> AppResult<String> {
-    let fs = fs.inner().clone();
-    blocking(move || fs.read_image(path)).await
 }
 
 #[tauri::command]
@@ -319,11 +305,6 @@ async fn fs_watch_set(
 }
 
 #[tauri::command]
-fn fs_preview_root(fs: State<'_, Fs>, generation: u64, path: Option<PathBuf>) -> AppResult<()> {
-    fs.preview_root(generation, path)
-}
-
-#[tauri::command]
 fn fs_subscribe(fs: State<'_, Fs>, channel: Channel<Value>) {
     fs.subscribe(move |msg| channel.send(msg.clone()).is_ok());
 }
@@ -332,7 +313,6 @@ pub fn handler<R: Runtime>() -> impl Fn(Invoke<R>) -> bool + Send + Sync + 'stat
     tauri::generate_handler![
         fs_list,
         fs_read,
-        fs_read_image,
         fs_system_mono_font,
         fs_write,
         fs_create,
@@ -343,7 +323,6 @@ pub fn handler<R: Runtime>() -> impl Fn(Invoke<R>) -> bool + Send + Sync + 'stat
         fs_find_cancel,
         fs_generation,
         fs_watch_set,
-        fs_preview_root,
         fs_subscribe
     ]
 }

@@ -142,7 +142,7 @@ pub async fn shell_env() -> Arc<ShellEnv> {
 }
 
 /// `PATH`의 앞 폴더부터 실행 가능한 파일을 찾는다.
-fn find_in_path(name: &str, path: &str) -> Option<PathBuf> {
+pub(crate) fn find_in_path(name: &str, path: &str) -> Option<PathBuf> {
     use std::os::unix::fs::PermissionsExt;
 
     path.split(':')

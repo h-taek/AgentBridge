@@ -19,7 +19,8 @@ use super::lists::{self, Label};
 use super::repo::{self, HOST, Repo};
 
 /// diff 탭이 받는 한 쪽의 크기 상한. `git_file_versions`와 같다.
-pub const MAX_BYTES: usize = 10 * 1024 * 1024;
+/// 큰 파일 확인 기준(spec/02 6.3절, git/versions.rs와 같다).
+pub const MAX_BYTES: usize = 500 * 1024 * 1024;
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -342,7 +343,7 @@ enum Side {
     Data(Vec<u8>),
 }
 
-async fn content(gh: &Gh, repo: &Repo, path: &str, sha: &str) -> AppResult<Side> {
+async fn content(gh: &Gh, repo: &Repo, path: &str, sha: &str, limit: usize) -> AppResult<Side> {
     let endpoint = format!("{}/contents/{}?ref={sha}", repo.api(), encode_path(path));
     let args = [
         "api",
@@ -353,7 +354,7 @@ async fn content(gh: &Gh, repo: &Repo, path: &str, sha: &str) -> AppResult<Side>
         &endpoint,
     ];
     let out = gh.run(&args).await?.ok(&args)?;
-    Ok(if out.stdout.len() > MAX_BYTES {
+    Ok(if out.stdout.len() > limit {
         Side::Big
     } else {
         Side::Data(out.stdout)
@@ -398,7 +399,9 @@ pub async fn file_versions(
     pin: Option<&str>,
     number: u64,
     path: &str,
+    force: bool,
 ) -> AppResult<Versions> {
+    let limit = if force { usize::MAX } else { MAX_BYTES };
     let (root, repo) = repo::find(cwd, pin).await?;
     let files = files_in(gh, &repo, number).await?;
     let file = files
@@ -411,14 +414,14 @@ pub async fn file_versions(
         if file.status == "A" {
             Ok(Side::Missing)
         } else {
-            content(gh, &repo, old_path, &base_sha).await
+            content(gh, &repo, old_path, &base_sha, limit).await
         }
     };
     let new = async {
         if file.status == "D" {
             Ok(Side::Missing)
         } else {
-            content(gh, &repo, path, &head_sha).await
+            content(gh, &repo, path, &head_sha, limit).await
         }
     };
     let (old, new) = tokio::join!(old, new);

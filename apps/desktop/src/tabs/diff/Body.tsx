@@ -117,14 +117,16 @@ export function DiffBody(props: { tab: Tab & { data: DiffSource }; visible: bool
   };
 
   let seq = 0;
+  /** 큰 파일 안내에서 사용자가 열기를 확인했다. 이 탭은 이후 크기와 상관없이 읽는다. */
+  let forced = false;
   const reload = async () => {
     const mine = ++seq;
     const s = untrack(src);
     try {
       const r =
         s.source === 'pr'
-          ? await githubPrFileVersions(s.cwd, s.number, s.path, (s as { repo?: string }).repo)
-          : await gitFileVersions(s.cwd, s.path, s.source, s.source === 'commit' ? s.sha : undefined);
+          ? await githubPrFileVersions(s.cwd, s.number, s.path, (s as { repo?: string }).repo, forced)
+          : await gitFileVersions(s.cwd, s.path, s.source, s.source === 'commit' ? s.sha : undefined, forced);
       if (mine !== seq) return;
       setRepoRoot(r.root);
       if (r.binary) {
@@ -475,7 +477,23 @@ export function DiffBody(props: { tab: Tab & { data: DiffSource }; visible: bool
   const body = (): JSX.Element => {
     const l = load();
     if (l.kind === 'binary') return <div class="dt-msg">{t('diff.binary')}</div>;
-    if (l.kind === 'large') return <div class="dt-msg">{t('diff.tooLarge')}</div>;
+    if (l.kind === 'large')
+      return (
+        <div class="dt-msg">
+          {t('diff.tooLarge')}
+          <button
+            type="button"
+            class="btn2"
+            data-probe="diff.openAnyway"
+            onClick={() => {
+              forced = true;
+              void reload();
+            }}
+          >
+            {t('editor.openAnyway')}
+          </button>
+        </div>
+      );
     if (l.kind === 'error') return <div class="dt-msg">{t('diff.loadFailed', [l.message])}</div>;
     if (l.kind === 'loading') return null;
     if (!l.hunks.length) return <div class="dt-msg">{t('diff.noChange')}</div>;

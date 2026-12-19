@@ -95,6 +95,11 @@ export function look(): Extension {
   ];
 }
 
+/** 노트북 셀 편집기의 생김새: 줄 번호 · 현재 줄 칠하기 없이 글자색과 선택만(VS Code 노트북 셀). */
+export function cellLook(): Extension {
+  return [theme, syntaxHighlighting(darkModern), drawSelection()];
+}
+
 /** 고치는 편집기(⌘S는 바깥에서 준다). */
 export function editing(onSave: () => void): Extension {
   return [

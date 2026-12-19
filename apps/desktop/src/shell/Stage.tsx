@@ -27,8 +27,8 @@ type Zone = 'center' | 'right' | 'down';
 
 /** 탭을 끄는 동안에는 몸체 층이 포인터를 받지 않는다(몸체 속 iframe·터미널이 움직임을 삼키지 않게). */
 const [dragging, setDragging] = createSignal(false);
-/** 끄는 탭을 놓을 그룹과 자리. 표시는 몸체 위에 보이도록 몸체 층에 그린다. */
-const [dropHint, setDropHint] = createSignal<{ gid: string; zone: Zone } | null>(null);
+/** 끄는 탭(이나 파일)을 놓을 그룹과 자리. 표시는 몸체 위에 보이도록 몸체 층에 그린다. `prompt`면 면 가운데에 Shift 안내를 띄운다. */
+const [dropHint, setDropHint] = createSignal<{ gid: string; zone: Zone; prompt?: boolean } | null>(null);
 /** 끄는 탭을 탭 줄 사이에 넣을 자리(그 그룹 탭 줄의 몇 번째 앞). */
 const [stripHint, setStripHint] = createSignal<{ gid: string; index: number } | null>(null);
 
@@ -59,6 +59,27 @@ const inside = (el: Element | null, x: number, y: number): el is HTMLElement => 
 };
 
 type DropTarget = { gid: string; index: number } | { gid: string; zone: Zone };
+
+/**
+ * 파일 끌어 놓기(spec/02 6.3절)가 놓일 칸과 자리. 탭 끌기와 같은 판정이고, 탭 줄에 놓으면 그 칸 가운데로 본다. 화면에 보이는 모든
+ * 워크스페이스의 칸을 본다(나란히 띄운 카드 포함).
+ */
+export function fileDropTarget(x: number, y: number): { gid: string; zone: Zone } | null {
+  const known = new Set(state.workspaces.flatMap((w) => Object.keys(w.groups)));
+  for (const g of document.querySelectorAll<HTMLElement>('.group[data-group]')) {
+    const gid = g.dataset.group!;
+    if (!known.has(gid)) continue;
+    if (inside(g.querySelector('.tabbar'), x, y)) return { gid, zone: 'center' };
+    const views = g.querySelector('.views');
+    if (inside(views, x, y)) return { gid, zone: zoneAt(views, x, y) };
+  }
+  return null;
+}
+
+/** 파일 끌기의 놓을 자리 표시(탭 끌기와 같은 면). null이면 걷는다. */
+export function showFileDrop(hint: { gid: string; zone: Zone; prompt: boolean } | null): void {
+  setDropHint(hint);
+}
 
 /** 포인터 아래 놓을 곳. 같은 워크스페이스의 그룹만 받는다(dropTab과 같다). */
 function targetAt(path: string, x: number, y: number): DropTarget | null {
@@ -289,8 +310,28 @@ function Bodies(props: { visible: string[] }) {
   return (
     <div ref={el} class="bodies" classList={{ dragging: dragging() }}>
       <For each={ids()}>{(id) => <BodyFrame id={id} visible={props.visible} />}</For>
-      <Show when={hint()}>{(style) => <div class="drop-zone" style={style()} />}</Show>
+      <Show when={hint()}>
+        {(style) => (
+          <div class="drop-zone" style={style()}>
+            <Show when={dropHint()?.prompt}>
+              <DropPrompt />
+            </Show>
+          </div>
+        )}
+      </Show>
     </div>
+  );
+}
+
+/** VS Code 'Hold __Shift__ to drop into editor'와 같은 안내. 문구의 `{0}` 자리에 굵은 Shift를 넣는다. */
+function DropPrompt() {
+  const [before, after] = t('shell.drop.prompt', ['\u0000']).split('\u0000');
+  return (
+    <span class="drop-prompt" data-probe="drop.prompt">
+      {before}
+      <b>Shift</b>
+      {after}
+    </span>
   );
 }
 

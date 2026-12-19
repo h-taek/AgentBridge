@@ -4,5 +4,6 @@
   "openFailed": "[AgentBridge] Could not open the session: {0}. Retrying.",
   "close.title": "\"{0}\" is still working. Close it anyway?",
   "close.body": "Closing ends the session and the turn in progress is lost.",
-  "drop.failed": "Could not attach \"{0}\": {1}"
+  "drop.failed": "Could not attach \"{0}\": {1}",
+  "drop.noWorkspace": "The project of this tab was not found"
 }

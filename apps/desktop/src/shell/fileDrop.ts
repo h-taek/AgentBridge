@@ -1,0 +1,179 @@
+// 파일 끌어 놓기(spec/02 6.3절 '파일 끌어 놓기'). Finder에서 끈 파일(백엔드 `drop:drag` 알림)과 파일 트리 줄 끌기(Panel.tsx)가 같은
+// 판정 · 표시 · 놓기를 쓴다. VS Code · 익스텐션과 같은 규칙이다.
+//   - 그냥 놓기: 놓은 칸에 탭으로 연다. 칸 가장자리면 그쪽으로 나눠 연다(탭 끌기와 같은 판정 · 같은 면). 칸 가운데이고 그 칸의
+//     보이는 탭이 세션 · 터미널이면 면 가운데에 Shift 안내를 띄운다. Finder 폴더는 새 프로젝트로 연다.
+//   - Shift 놓기: 세션 · 터미널 탭이면 경로를 입력에 넣는다. 끄는 도중 Shift가 한 번 보이면 놓을 때까지 유지한다(익스텐션의
+//     래치). 그동안 그 터미널 자리 안쪽 8px에 점선 테두리를 띄우고, 넣지 못하면 결과를 2.6초 띄운다.
+import { listen } from '@tauri-apps/api/event';
+import { t } from '../i18n';
+import { openFileTab, openFileTabIn, openWorkspace, state } from '../state/store';
+import { live, type LiveTab } from '../tabs/session/live';
+import { fileDropTarget, showFileDrop } from './Stage';
+
+export type DragSource = 'finder' | 'tree';
+
+interface Drag {
+  source: DragSource;
+  paths: string[];
+  dirs: boolean[];
+  /** 끄는 도중 Shift가 한 번이라도 보였다. */
+  shift: boolean;
+}
+
+type Decision = { kind: 'insert'; tab: LiveTab } | { kind: 'open'; gid: string; zone: 'center' | 'right' | 'down' } | null;
+
+const INSET = 8;
+const REPORT_MS = 2600;
+
+let drag: Drag | null = null;
+let zone: HTMLElement | null = null;
+let reportTimer: ReturnType<typeof setTimeout> | undefined;
+
+/** 그 칸에 보이는 탭이 세션 · 터미널이면 그 탭. */
+function liveIn(gid: string): LiveTab | undefined {
+  for (const w of state.workspaces) {
+    const g = w.groups[gid];
+    if (g?.activeTabId) return live.get(g.activeTabId);
+  }
+  return undefined;
+}
+
+function decide(x: number, y: number): Decision {
+  if (!drag) return null;
+  const target = fileDropTarget(x, y);
+  if (!target) return null;
+  const tab = liveIn(target.gid);
+  if (drag.shift && tab) return { kind: 'insert', tab };
+  return { kind: 'open', gid: target.gid, zone: target.zone };
+}
+
+function placeZone(tab: LiveTab, text: string, report: boolean): void {
+  const term = document.querySelector(`[data-session-tab="${tab.tabId}"]`)?.getBoundingClientRect();
+  if (!term) return;
+  zone ??= document.body.appendChild(Object.assign(document.createElement('div'), { className: 'file-insert-zone' }));
+  zone.dataset.probe = report ? 'drop.report' : 'drop.insert';
+  zone.classList.toggle('report', report);
+  zone.textContent = text;
+  Object.assign(zone.style, {
+    left: `${term.left + INSET}px`,
+    top: `${term.top + INSET}px`,
+    width: `${Math.max(0, term.width - 2 * INSET)}px`,
+    height: `${Math.max(0, term.height - 2 * INSET)}px`,
+  });
+}
+
+function hideZone(): void {
+  clearTimeout(reportTimer);
+  zone?.remove();
+  zone = null;
+}
+
+/** 넣지 못한 결과를 그 터미널 자리에 잠깐 띄운다(실패가 조용히 지나가지 않게). */
+function report(tab: LiveTab, message: string): void {
+  placeZone(tab, message, true);
+  reportTimer = setTimeout(hideZone, REPORT_MS);
+}
+
+function render(d: Decision): void {
+  if (d?.kind === 'insert') {
+    showFileDrop(null);
+    placeZone(d.tab, t('shell.drop.insert'), false);
+    return;
+  }
+  hideZone();
+  showFileDrop(d ? { gid: d.gid, zone: d.zone, prompt: d.zone === 'center' && !!liveIn(d.gid) } : null);
+}
+
+function clear(): void {
+  showFileDrop(null);
+  hideZone();
+  drag = null;
+}
+
+/** 끌기를 시작한다(Finder의 들어옴, 트리 줄 끌기의 시작). */
+export function beginFileDrag(source: DragSource, paths: string[], dirs: boolean[], shift: boolean): void {
+  clearTimeout(reportTimer);
+  drag = { source, paths, dirs, shift };
+}
+
+/** 끄는 중. 좌표는 창 안 CSS 픽셀이다. */
+export function moveFileDrag(x: number, y: number, shift: boolean): void {
+  if (!drag) return;
+  drag.shift ||= shift;
+  render(decide(x, y));
+}
+
+/** 끌기를 놓지 않고 끝낸다(창 밖으로 나감, Esc). */
+export function cancelFileDrag(): void {
+  clear();
+}
+
+/** 놓는다. Finder는 놓는 순간의 경로를 다시 준다. */
+export async function endFileDrag(x: number, y: number, shift: boolean, paths?: string[], dirs?: boolean[]): Promise<void> {
+  if (!drag) return;
+  drag.shift ||= shift;
+  if (paths) Object.assign(drag, { paths, dirs: dirs ?? paths.map(() => false) });
+  const d = decide(x, y);
+  const { source, paths: all, dirs: kinds } = drag;
+  clear();
+  if (d?.kind === 'insert') {
+    const failed = source === 'finder' ? await d.tab.dropFiles(all, kinds) : (d.tab.insertPaths(all), null);
+    if (failed) report(d.tab, failed);
+    return;
+  }
+  open(source, all, kinds, d);
+}
+
+/** 그냥 놓기: 파일은 탭으로, Finder 폴더는 새 프로젝트로. 트리 폴더는 열 것이 없다(VS Code와 같다). */
+function open(source: DragSource, paths: string[], dirs: boolean[], d: Decision): void {
+  let first = true;
+  paths.forEach((p, i) => {
+    if (dirs[i]) {
+      if (source === 'finder') openWorkspace(p);
+      return;
+    }
+    if (d?.kind === 'open' && first) openFileTabIn(p, d.gid, d.zone);
+    else openFileTab(p);
+    first = false;
+  });
+}
+
+interface DragPayload {
+  phase: 'enter' | 'over' | 'drop' | 'leave';
+  paths?: string[];
+  dirs?: boolean[];
+  /** 창 안 물리 픽셀. */
+  position?: { x: number; y: number };
+  shift: boolean;
+}
+
+let started = false;
+
+/** Finder 끌어 놓기 알림을 한 번 건다(앱이 뜰 때). */
+export function listenFileDrops(): void {
+  if (started) return;
+  started = true;
+  listen<DragPayload>('drop:drag', (e) => {
+    const p = e.payload;
+    const ratio = window.devicePixelRatio || 1;
+    const x = (p.position?.x ?? 0) / ratio;
+    const y = (p.position?.y ?? 0) / ratio;
+    switch (p.phase) {
+      case 'enter':
+        beginFileDrag('finder', p.paths ?? [], p.dirs ?? [], p.shift);
+        moveFileDrag(x, y, p.shift);
+        break;
+      case 'over':
+        moveFileDrag(x, y, p.shift);
+        break;
+      case 'drop':
+        void endFileDrag(x, y, p.shift, p.paths, p.dirs);
+        break;
+      case 'leave':
+        cancelFileDrag();
+        break;
+    }
+  }).catch(() => {
+    started = false;
+  });
+}

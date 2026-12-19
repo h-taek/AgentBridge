@@ -1,4 +1,4 @@
-//! 화면에 붙인 파일 저장(`attachment.save`)과 1시간 지난 것 삭제(spec/03 3.3절).
+//! 화면에 붙인 파일 저장(`attachment.save`), 디스크 파일 복사(`attachment.import`)와 1시간 지난 것 삭제(spec/03 3.3절).
 //!
 //! 자리는 `attachments/<경로 다이제스트 4자>-<이름>` 하나다. 같은 프로젝트에서 같은 이름을 다시 넣으면 같은 자리에 덮어쓴다.
 
@@ -35,6 +35,13 @@ pub fn register(r: &mut Registry) {
             p.upload.as_ref(),
         )
         .await?;
+        Ok(PathResult {
+            path: path.to_string_lossy().into_owned(),
+        })
+    });
+
+    r.handle::<methods::AttachmentImport, _, _>(|ctx, p| async move {
+        let path = import_attachment(&ctx.core, &p.workspace_id, Path::new(&p.path)).await?;
         Ok(PathResult {
             path: path.to_string_lossy().into_owned(),
         })
@@ -144,6 +151,60 @@ pub fn decode_base64_lenient(s: &str) -> Vec<u8> {
     engine.decode(clean).unwrap_or_default()
 }
 
+/// 워크스페이스 id → 그 폴더 경로(첨부 이름의 다이제스트에 쓴다).
+fn workspace_folder(core: &Core, ws: &str) -> Result<String, CoreError> {
+    if !is_safe_segment(ws) {
+        return Err(CoreError::invalid(format!(
+            "워크스페이스 id가 틀렸다: {ws:?}"
+        )));
+    }
+    let doc = crate::workspace_store::read_workspace(core.paths(), ws, &crate::fsutil::now_iso())?;
+    doc.workspace_path()
+        .filter(|p| !p.is_empty())
+        .map(str::to_owned)
+        .ok_or_else(|| CoreError::not_found("워크스페이스 폴더 경로가 기록돼 있지 않다"))
+}
+
+/// 디스크의 파일을 첨부 자리로 복사한다. 같은 폴더의 임시 이름에 복사한 뒤 제자리로 옮겨, 정리나 읽는 쪽이 반쯤 쓴 파일을 보지 않게 한다.
+async fn import_attachment(core: &Core, ws: &str, source: &Path) -> Result<PathBuf, CoreError> {
+    if !source.is_absolute() {
+        return Err(CoreError::invalid(format!(
+            "절대 경로가 아니다: {}",
+            source.display()
+        )));
+    }
+    let folder = workspace_folder(core, ws)?;
+    let name = source
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let target = attachment_path_for(&core.paths().attachments_dir(), &folder, &name);
+    let src = source.to_path_buf();
+    let out = target.clone();
+    tokio::task::spawn_blocking(move || -> Result<(), CoreError> {
+        if !std::fs::metadata(&src)?.is_file() {
+            return Err(CoreError::invalid(format!(
+                "파일이 아니다: {}",
+                src.display()
+            )));
+        }
+        let _g = ATTACHMENT_FILES.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(dir) = out.parent() {
+            std::fs::create_dir_all(dir)?;
+        }
+        let tmp = out.with_file_name(format!(
+            ".import-{}",
+            out.file_name().unwrap_or_default().to_string_lossy()
+        ));
+        std::fs::copy(&src, &tmp)?;
+        std::fs::rename(&tmp, &out)?;
+        Ok(())
+    })
+    .await
+    .map_err(|e| CoreError::failed(e.to_string()))??;
+    Ok(target)
+}
+
 async fn save_attachment(
     core: &Core,
     ws: &str,
@@ -159,17 +220,7 @@ async fn save_attachment(
             u.id
         )));
     }
-    if !is_safe_segment(ws) {
-        return Err(CoreError::invalid(format!(
-            "워크스페이스 id가 틀렸다: {ws:?}"
-        )));
-    }
-    let doc = crate::workspace_store::read_workspace(core.paths(), ws, &crate::fsutil::now_iso())?;
-    let folder = doc
-        .workspace_path()
-        .filter(|p| !p.is_empty())
-        .ok_or_else(|| CoreError::not_found("워크스페이스 폴더 경로가 기록돼 있지 않다"))?
-        .to_owned();
+    let folder = workspace_folder(core, ws)?;
     let target = attachment_path_for(&core.paths().attachments_dir(), &folder, name);
     let bytes = decode_base64_lenient(data_base64);
     let out = target.clone();

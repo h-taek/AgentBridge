@@ -6,7 +6,8 @@
 //! - 응답의 `root`는 저장소 맨 위 절대 경로(`rev-parse --show-toplevel`)다.
 //! - 서브모듈(gitlink)은 `git diff`처럼 `Subproject commit <해시>` 한 줄이고, 작업 트리 쪽이 더러우면 `-dirty`가 붙는다.
 //! - 작업 파일은 실제 경로(중간 링크 포함)가 저장소 안일 때만 읽는다. 파일 자체가 링크면 가리키는 글이 내용이다.
-//! - 이진(앞 8000바이트에 NUL)이면 `binary: true`, 10MiB를 넘으면 `tooLarge: true`이고 둘 다 `old`·`new`는 `null`이다.
+//! - 이진(앞 8000바이트에 NUL)이면 `binary: true`, 한쪽이 큰 파일 확인 기준(500MiB)을 넘으면 `tooLarge: true`(`force`면 크기를
+//!   보지 않는다)이고 둘 다 `old`·`new`는 `null`이다.
 
 use std::path::{Component, Path};
 
@@ -18,7 +19,8 @@ use super::history;
 use super::repo::Repo;
 use super::run;
 
-pub const MAX_BYTES: u64 = 10 * 1024 * 1024;
+/// 큰 파일 확인 기준(spec/02 6.3절). 넘으면 사용자가 확인할 때까지 내용을 싣지 않는다.
+pub const MAX_BYTES: u64 = 500 * 1024 * 1024;
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -106,7 +108,7 @@ async fn entry(repo: &Repo, rev: Option<&str>, path: &str) -> AppResult<Option<E
 }
 
 /// git 객체 한쪽을 읽는다: 인덱스(`rev` 없음)나 `rev` 트리의 `path`. 없으면 `Missing`, 서브모듈이면 `Subproject commit` 줄.
-async fn blob(repo: &Repo, rev: Option<&str>, path: &str) -> AppResult<Side> {
+async fn blob(repo: &Repo, rev: Option<&str>, path: &str, limit: u64) -> AppResult<Side> {
     let Some(e) = entry(repo, rev, path).await? else {
         return Ok(Side::Missing);
     };
@@ -119,7 +121,7 @@ async fn blob(repo: &Repo, rev: Option<&str>, path: &str) -> AppResult<Side> {
     if !size.success() {
         return Ok(Side::Missing);
     }
-    if size.text().trim().parse::<u64>().unwrap_or(0) > MAX_BYTES {
+    if size.text().trim().parse::<u64>().unwrap_or(0) > limit {
         return Ok(Side::Big);
     }
     let out = run::run(&repo.top, &["cat-file", "blob", &e.sha]).await?;
@@ -132,7 +134,7 @@ async fn blob(repo: &Repo, rev: Option<&str>, path: &str) -> AppResult<Side> {
 
 /// 작업 트리의 파일 하나를 읽는다. 링크는 가리키는 글을 내용으로 본다(git이 그렇게 저장한다). 경로의 중간 폴더가 링크라
 /// 실제 위치가 저장소 밖이면 `outside-root`다. 서브모듈 폴더는 `Subproject commit` 줄(고친 것이 있으면 `-dirty`)이다.
-async fn work_file(repo: &Repo, path: &str) -> AppResult<Side> {
+async fn work_file(repo: &Repo, path: &str, limit: u64) -> AppResult<Side> {
     let full = repo.top.join(path);
     let (Some(parent), Some(name)) = (full.parent(), full.file_name()) else {
         return Ok(Side::Missing);
@@ -177,7 +179,7 @@ async fn work_file(repo: &Repo, path: &str) -> AppResult<Side> {
     if !meta.is_file() {
         return Ok(Side::Missing);
     }
-    if meta.len() > MAX_BYTES {
+    if meta.len() > limit {
         return Ok(Side::Big);
     }
     Ok(Side::Data(std::fs::read(&real)?))
@@ -200,10 +202,15 @@ pub async fn file_versions(
     path: &str,
     source: &str,
     sha: Option<&str>,
+    force: bool,
 ) -> AppResult<Versions> {
     check_path(path)?;
+    let limit = if force { u64::MAX } else { MAX_BYTES };
     let (old, new) = match source {
-        "worktree" => (blob(repo, None, path).await?, work_file(repo, path).await?),
+        "worktree" => (
+            blob(repo, None, path, limit).await?,
+            work_file(repo, path, limit).await?,
+        ),
         "staged" => {
             let old_path = renamed_from(
                 repo,
@@ -214,8 +221,8 @@ pub async fn file_versions(
             .unwrap_or_else(|| path.to_string());
             check_path(&old_path)?;
             (
-                blob(repo, Some("HEAD"), &old_path).await?,
-                blob(repo, None, path).await?,
+                blob(repo, Some("HEAD"), &old_path, limit).await?,
+                blob(repo, None, path, limit).await?,
             )
         }
         "commit" => {
@@ -242,10 +249,10 @@ pub async fn file_versions(
                     .await?
                     .unwrap_or_else(|| path.to_string());
                     check_path(&old_path)?;
-                    blob(repo, Some(&p), &old_path).await?
+                    blob(repo, Some(&p), &old_path, limit).await?
                 }
             };
-            (old, blob(repo, Some(sha), path).await?)
+            (old, blob(repo, Some(sha), path, limit).await?)
         }
         _ => {
             return Err(AppError::invalid(

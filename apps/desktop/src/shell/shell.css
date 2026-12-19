@@ -860,6 +860,9 @@
 /* 놓일 자리(VS Code editorGroup.dropBackground #53595D80). 자리가 바뀌면 미끄러지듯 옮긴다. */
 .drop-zone {
   position: absolute;
+  display: flex;
+  align-items: center;
+  justify-content: center;
   background: rgba(83, 89, 93, 0.5);
   pointer-events: none;
   z-index: 4;
@@ -1015,6 +1018,32 @@
 }
 .wtabs.dragging .wtab {
   cursor: grabbing;
+}
+/* 파일을 끌 때 칸 가운데의 Shift 안내(VS Code editorGroup.dropIntoPrompt: 편집기 위젯 바탕·글자). */
+.drop-prompt {
+  padding: 4px 10px;
+  border-radius: 4px;
+  background: #202020;
+  color: var(--fg);
+  font-size: 13px;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.36);
+}
+/* Shift를 누른 채 세션 · 터미널 탭에 끌 때 그 터미널 자리(익스텐션 #terminal-container.drop-active와 같은 모양, 색은 흰 명도). */
+.file-insert-zone {
+  position: fixed;
+  z-index: 1000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 2px dashed rgba(255, 255, 255, 0.45);
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--fg);
+  font-size: 13px;
+  pointer-events: none;
+  box-sizing: border-box;
+}
+.file-insert-zone.report {
+  border-style: solid;
 }
 /* 워크스페이스 탭을 화면에 끌 때 놓일 쪽(세션 탭 .drop-zone과 같은 색). */
 .ws-drop-zone {

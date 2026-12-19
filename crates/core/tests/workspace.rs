@@ -526,6 +526,52 @@ async fn rename_and_attachment_save() {
     assert_eq!(kind(&e), "not-found");
 }
 
+// 잡는 결함: Finder에서 끌어 놓은 파일을 첨부로 복사할 때 내용이 어긋나거나 첨부 이름 규칙(다이제스트-이름)을 따르지 않거나,
+// 폴더 · 상대 경로를 받거나, 복사하던 임시 파일을 남긴다. 기대값 출처: spec/03 4절 첨부(attachment.import).
+#[tokio::test]
+async fn attachment_import_copies_a_file() {
+    let t = TestCore::start().await;
+    let folder = mkfolder("att-import");
+    let mut c = t.host().await;
+    let r = set(&mut c, &[&folder.to_string_lossy()]).await.unwrap();
+    let id = s(&r["workspaces"][0]["workspaceId"]).to_owned();
+    let outside = mkfolder("att-import-src");
+    let src = outside.join("화면 캡처.png");
+    std::fs::write(&src, b"\x89PNG data").unwrap();
+    let r = c
+        .request(
+            "attachment.import",
+            json!({"workspaceId": id, "path": src.to_string_lossy()}),
+        )
+        .await
+        .unwrap();
+    let p = PathBuf::from(s(&r["path"]));
+    let dir = t.core.paths().attachments_dir();
+    assert_eq!(
+        p,
+        dir.join(format!("{}-화면 캡처.png", workspace_path_digest(&folder)))
+    );
+    assert_eq!(std::fs::read(&p).unwrap(), b"\x89PNG data");
+    assert!(
+        std::fs::read_dir(&dir).unwrap().all(|e| !e
+            .unwrap()
+            .file_name()
+            .to_string_lossy()
+            .starts_with(".import-")),
+        "임시 파일을 남기지 않는다"
+    );
+    for bad in [
+        outside.to_string_lossy().into_owned(),
+        "rel/a.png".to_owned(),
+    ] {
+        let e = c
+            .request("attachment.import", json!({"workspaceId": id, "path": bad}))
+            .await
+            .unwrap_err();
+        assert_eq!(kind(&e), "invalid", "{bad}");
+    }
+}
+
 // 잡는 결함: 한 줄 상한을 넘는 파일을 조각으로 보낼 때 조각을 이어 붙이지 않거나(마지막 조각만 남음), 마지막 조각 전에
 // 제자리에 반쪽 파일을 두거나, 끝난 뒤 이어 붙이던 임시 파일을 남기거나, 폴더를 벗어나는 조각 id를 받는다.
 // 기대값 출처: spec/03 5.4절 첨부(조각 전송), 바이트는 손으로 쓴 base64.

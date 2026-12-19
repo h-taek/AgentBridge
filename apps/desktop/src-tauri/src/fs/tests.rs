@@ -48,71 +48,20 @@ fn fixture(settings: Option<&str>) -> Fixture {
     }
 }
 
-// 잡는 결함: 화면이 뿌리 밖 경로를 읽거나 목록으로 본다 — 적힌 경로가 밖이거나, `..`로 밖을 가리키거나, 뿌리 안 링크가 밖을 가리킨다.
+// 잡는 결함: 작업 공간 밖 파일(끌어 놓은 파일)을 편집기 탭으로 열고 고치지 못한다(spec/02 6.3절). 반대로 `..` 마디가 든 경로를
+// 받는다.
 #[test]
-fn paths_outside_the_workspace_roots_are_refused() {
+fn files_outside_the_workspace_are_read_and_written_but_dot_dot_is_refused() {
     let f = fixture(None);
-    write(&f.ws.join("a.txt"), "in");
-    write(&f.out.join("secret.txt"), "out");
-    std::os::unix::fs::symlink(f.out.join("secret.txt"), f.ws.join("link.txt")).unwrap();
-    std::os::unix::fs::symlink(&f.out, f.ws.join("linkdir")).unwrap();
-
-    assert_eq!(
-        f.fs.read(f.ws.join("a.txt")).unwrap().content.as_deref(),
-        Some("in")
-    );
-    assert_eq!(kind(f.fs.read(f.out.join("secret.txt"))), OUTSIDE_ROOT);
-    assert_eq!(kind(f.fs.read(f.ws.join("link.txt"))), OUTSIDE_ROOT);
-    assert_eq!(kind(f.fs.list(f.ws.join("linkdir"))), OUTSIDE_ROOT);
-    assert_eq!(
-        kind(f.fs.write(f.ws.join("link.txt"), "x", None)),
-        OUTSIDE_ROOT
-    );
-    let dotdot = PathBuf::from(format!("{}/../out/secret.txt", f.ws.display()));
-    assert_eq!(kind(f.fs.read(dotdot)), INVALID);
-    assert_eq!(
-        std::fs::read_to_string(f.out.join("secret.txt")).unwrap(),
-        "out"
-    );
-
-    // 워크스페이스를 닫으면(빈 목록) 그 뿌리도 밖이다.
-    reg(&f.fs, &f.ws, vec![]);
-    assert_eq!(kind(f.fs.read(f.ws.join("a.txt"))), OUTSIDE_ROOT);
-}
-
-// 잡는 결함: 새 세션 화면의 미리 보기 폴더(열린 워크스페이스 밖)에 읽기·쓰기·만들기·찾기가 열린다. 설정 파일을 허용하면서 그 옆
-// 파일(core 저장 루트의 다른 파일)까지 열린다.
-#[test]
-fn preview_root_lists_only_and_only_the_settings_file_is_allowed_outside() {
-    let f = fixture(Some("core/settings.json"));
-    let core = f.ws.parent().unwrap().join("core");
-    write(&core.join("settings.json"), "{}");
-    write(&core.join("state.json"), "{}");
-    write(&f.out.join("x.txt"), "x");
-
-    f.fs.preview_root(f.fs.generation(), Some(f.out.clone()))
+    write(&f.out.join("x.txt"), "out");
+    let read = f.fs.read(f.out.join("x.txt")).unwrap();
+    assert_eq!(read.content.as_deref(), Some("out"));
+    f.fs.write(f.out.join("x.txt"), "y", Some(&read.version))
         .unwrap();
+    assert_eq!(std::fs::read_to_string(f.out.join("x.txt")).unwrap(), "y");
     assert_eq!(f.fs.list(f.out.clone()).unwrap().len(), 1);
-    assert_eq!(kind(f.fs.read(f.out.join("x.txt"))), OUTSIDE_ROOT);
-    assert_eq!(
-        kind(f.fs.write(f.out.join("x.txt"), "y", None)),
-        OUTSIDE_ROOT
-    );
-    assert_eq!(kind(f.fs.create(f.out.join("new"), true)), OUTSIDE_ROOT);
-    assert_eq!(kind(f.fs.trash(f.out.join("x.txt"))), OUTSIDE_ROOT);
-    assert_eq!(
-        kind(f.fs.find(f.out.to_str().unwrap(), "x", 10)),
-        OUTSIDE_ROOT
-    );
-    assert_eq!(std::fs::read_to_string(f.out.join("x.txt")).unwrap(), "x");
-    f.fs.preview_root(f.fs.generation(), None).unwrap();
-    assert_eq!(kind(f.fs.list(f.out.clone())), OUTSIDE_ROOT);
-
-    let read = f.fs.read(core.join("settings.json")).unwrap();
-    f.fs.write(core.join("settings.json"), "{\"a\":1}", Some(&read.version))
-        .unwrap();
-    assert_eq!(kind(f.fs.read(core.join("state.json"))), OUTSIDE_ROOT);
-    assert_eq!(kind(f.fs.list(core.clone())), OUTSIDE_ROOT);
+    let dotdot = PathBuf::from(format!("{}/../out/x.txt", f.ws.display()));
+    assert_eq!(kind(f.fs.read(dotdot)), INVALID);
 }
 
 // 잡는 결함: 마지막으로 읽은 뒤 바깥에서 바뀐 파일을 저장이 덮어쓴다. 저장이 돌려준 버전이 다시 읽은 버전과 달라 편집기가
@@ -251,18 +200,11 @@ use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
 
 use crate::error::UNAVAILABLE;
 
-// 잡는 결함: 뿌리 안의 끊어진 링크에 저장하면 링크를 따라 뿌리 밖에 파일이 생긴다. 대상이 뿌리 안이면 그 대상을 만든다.
+// 잡는 결함: 끊어진 링크에 저장하면 링크를 파일로 덮어써 링크가 사라진다. 대상을 만들어야 한다.
 #[test]
-fn a_dangling_link_is_written_only_when_its_target_is_inside() {
+fn writing_through_a_dangling_link_creates_its_target() {
     let f = fixture(None);
-    symlink(f.out.join("made.txt"), f.ws.join("out-link.txt")).unwrap();
     symlink(f.ws.join("made.txt"), f.ws.join("in-link.txt")).unwrap();
-
-    assert_eq!(
-        kind(f.fs.write(f.ws.join("out-link.txt"), "x", None)),
-        OUTSIDE_ROOT
-    );
-    assert!(!f.out.join("made.txt").exists());
     f.fs.write(f.ws.join("in-link.txt"), "y", None).unwrap();
     assert_eq!(std::fs::read_to_string(f.ws.join("made.txt")).unwrap(), "y");
     assert!(
@@ -270,26 +212,6 @@ fn a_dangling_link_is_written_only_when_its_target_is_inside() {
             .unwrap()
             .file_type()
             .is_symlink()
-    );
-}
-
-// 잡는 결함: 설정 파일 자리에 놓인 링크를 따라가 허용 범위 밖 파일을 읽고 쓴다.
-#[test]
-fn a_settings_file_that_is_a_link_is_refused() {
-    let f = fixture(Some("core/settings.json"));
-    let core = f.ws.parent().unwrap().join("core");
-    std::fs::create_dir_all(&core).unwrap();
-    write(&f.out.join("secret.txt"), "out");
-    symlink(f.out.join("secret.txt"), core.join("settings.json")).unwrap();
-
-    assert_eq!(kind(f.fs.read(core.join("settings.json"))), OUTSIDE_ROOT);
-    assert_eq!(
-        kind(f.fs.write(core.join("settings.json"), "x", None)),
-        OUTSIDE_ROOT
-    );
-    assert_eq!(
-        std::fs::read_to_string(f.out.join("secret.txt")).unwrap(),
-        "out"
     );
 }
 
@@ -392,7 +314,7 @@ fn rename_onto_a_hard_link_is_refused_but_a_case_change_works() {
     assert!(names.contains(&"A.txt".to_string()), "{names:?}");
 }
 
-// 잡는 결함: 다시 불러온 문서 앞의 문서가 늦게 보낸 뿌리 알리기가 새 문서의 허용 경로를 되살린다.
+// 잡는 결함: 다시 불러온 문서 앞의 문서가 늦게 보낸 뿌리 알리기가 새 문서의 워크스페이스(감시 · 찾기)를 되살린다.
 #[test]
 fn registrations_from_an_earlier_document_are_dropped() {
     let f = fixture(None);
@@ -404,12 +326,10 @@ fn registrations_from_an_earlier_document_are_dropped() {
         f.fs.watch_set(old, f.ws.to_str().unwrap(), vec![f.ws.clone()])
             .unwrap_err();
     assert_eq!(err.kind, UNAVAILABLE);
-    assert_eq!(kind(f.fs.read(f.ws.join("a.txt"))), OUTSIDE_ROOT);
     assert_eq!(
-        kind(f.fs.preview_root(old, Some(f.out.clone()))),
-        UNAVAILABLE
+        kind(f.fs.find(f.ws.to_str().unwrap(), "a", 10)),
+        OUTSIDE_ROOT
     );
-    assert_eq!(kind(f.fs.list(f.out.clone())), OUTSIDE_ROOT);
 }
 
 // 잡는 결함: Git 밖 폴더의 찾기가 그 위 폴더의 `.gitignore`로 파일을 뺀다. Git 저장소 안 하위 폴더 뿌리가 저장소의
@@ -905,57 +825,16 @@ fn a_missing_memory_folder_reveals_the_nearest_existing_parent_inside_the_core_h
     );
 }
 
-// 잡는 결함: 홈 허용이 Reveal을 넘어 읽기·목록·만들기까지 열린다.
+// 잡는 결함: 큰 파일 확인 기준이 500MB가 아니어서(예전 10MB) 보통 크기의 큰 글 파일이 편집기에 안 열리거나, 기준을 넘는 파일을
+// 확인 없이 메모리에 다 올린다(spec/02 6.3절).
 #[test]
-fn only_reveal_is_allowed_under_the_core_home() {
-    let f = fixture(Some("core/settings.json"));
-    let core = f.ws.parent().unwrap().join("core");
-    write(&core.join("settings.json"), "{}");
-    let docs = core.join("global/profiles/default/docs");
-    write(&docs.join("x.md"), "x");
-
-    assert_eq!(kind(f.fs.check(&docs.join("x.md"), Op::File)), OUTSIDE_ROOT);
-    assert_eq!(kind(f.fs.check(&docs, Op::List)), OUTSIDE_ROOT);
-    assert_eq!(kind(f.fs.check(&docs.join("new"), Op::Entry)), OUTSIDE_ROOT);
-}
-
-// 잡는 결함: 홈 허용이 홈 밖 폴더 열기까지 넓어진다.
-#[test]
-fn reveal_outside_the_core_home_and_workspace_is_refused() {
-    let f = fixture(Some("core/settings.json"));
-    let core = f.ws.parent().unwrap().join("core");
-    write(&core.join("settings.json"), "{}");
-
-    assert_eq!(kind(f.fs.check(&f.out, Op::Reveal)), OUTSIDE_ROOT);
-}
-
-// 잡는 결함: 홈 안의 폴더 링크가 밖을 가리키는데 홈 안 경로로 보여 밖이 열린다.
-#[test]
-fn a_link_in_the_core_home_to_outside_is_not_revealed() {
-    let f = fixture(Some("core/settings.json"));
-    let core = f.ws.parent().unwrap().join("core");
-    write(&core.join("settings.json"), "{}");
-    write(&f.out.join("x.md"), "x");
-    std::os::unix::fs::symlink(&f.out, core.join("escape")).unwrap();
-
-    assert_eq!(
-        kind(f.fs.check(&core.join("escape/x.md"), Op::Reveal)),
-        OUTSIDE_ROOT
-    );
-}
-
-// 잡는 결함: md 미리보기의 그림 읽기가 뿌리 밖 파일이나 그림이 아닌 파일(비밀 글)을 내준다, 또는 그림을 data 주소로 못 만든다.
-#[test]
-fn images_are_read_as_data_urls_only_inside_the_roots_and_only_by_image_extension() {
+fn text_up_to_500mb_opens_and_beyond_it_waits_for_confirmation() {
     let f = fixture(None);
-    std::fs::write(f.ws.join("a.png"), [0x89, b'P', b'N', b'G']).unwrap();
-    write(&f.ws.join("notes.txt"), "secret");
-    std::fs::write(f.out.join("b.png"), [1, 2, 3]).unwrap();
-
-    assert_eq!(
-        f.fs.read_image(f.ws.join("a.png")).unwrap(),
-        "data:image/png;base64,iVBORw=="
-    );
-    assert_eq!(kind(f.fs.read_image(f.ws.join("notes.txt"))), INVALID);
-    assert_eq!(kind(f.fs.read_image(f.out.join("b.png"))), OUTSIDE_ROOT);
+    std::fs::write(f.ws.join("mid.txt"), vec![b'a'; 10 * 1024 * 1024 + 1]).unwrap();
+    let mid = f.fs.read(f.ws.join("mid.txt")).unwrap();
+    assert!(!mid.too_large && mid.content.is_some());
+    let big = std::fs::File::create(f.ws.join("big.txt")).unwrap();
+    big.set_len(ops::MAX_READ_BYTES + 1).unwrap();
+    let r = f.fs.read(f.ws.join("big.txt")).unwrap();
+    assert!(r.too_large && r.content.is_none());
 }

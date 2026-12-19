@@ -68,6 +68,7 @@ const T_SITES: { file: string; prefix: string; values: readonly string[] | 'open
   { file: 'screens/settings/pages/Context.tsx', prefix: 'settings.policy.', values: POLICIES },
   { file: 'screens/settings/pages/Context.tsx', prefix: 'settings.detail.', values: DETAILS },
   { file: 'screens/memory/MemoryScreen.tsx', prefix: 'memory.group.', values: ['pinned', ...TYPE_ORDER] }, // 고정 묶음 + memory/model.ts TYPE_ORDER
+  { file: 'tabs/editor/notebook/Notebook.tsx', prefix: 'notebook.status.', values: ['off', 'starting', 'idle', 'busy', 'dead'] }, // notebook/kernel.ts KernelStatus
   { file: 'tabs/browser/WebPage.tsx', prefix: 'browser.fail.', values: ['1001', '1003', '1004', '1005', '1009', '1200', '1202'] }, // WebPage.tsx KNOWN_FAILURES(부호를 뗀 값)
 ];
 
@@ -197,6 +198,7 @@ const ENGLISH_KEPT_IN_KO = [
   'pr.btn.checkout',
   'pr.btn.review',
   'pr.btn.merge',
+  'notebook.markdown', // VS Code 한국어 화면도 셀 종류를 'Markdown'으로 쓴다
   'pr.method.merge',
   'pr.method.squash',
   'pr.method.rebase',

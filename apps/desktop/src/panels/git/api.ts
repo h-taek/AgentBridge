@@ -88,7 +88,7 @@ export interface Branches {
 
 export type DiffSide = 'worktree' | 'staged' | 'commit';
 
-/** diff 탭이 받는 두 쪽. 이진이면 `binary`, 10MiB를 넘으면 `tooLarge`이고 `old`·`new`는 null이다. */
+/** diff 탭이 받는 두 쪽. 이진이면 `binary`, 큰 파일 확인 기준(500MiB)을 넘으면 `tooLarge`이고 `old`·`new`는 null이다. */
 export interface FileVersions {
   /** 저장소 맨 위 절대 경로. */
   root: string;
@@ -106,8 +106,9 @@ export const gitCommitDetail = (cwd: string, sha: string) => call<CommitDetail>(
 /** 커밋 작성자의 GitHub 프로필 사진 주소(없으면 null). */
 export const githubCommitAvatar = (cwd: string, sha: string) => call<string | null>('github_commit_avatar', { cwd, sha });
 export const gitCommitFiles = (cwd: string, sha: string) => call<Change[]>('git_commit_files', { cwd, sha });
-export const gitFileVersions = (cwd: string, path: string, source: DiffSide, sha?: string) =>
-  call<FileVersions>('git_file_versions', { cwd, path, source, sha: sha ?? null });
+/** `force`면 큰 파일 확인 기준(500MiB)을 넘어도 내용을 싣는다. */
+export const gitFileVersions = (cwd: string, path: string, source: DiffSide, sha?: string, force = false) =>
+  call<FileVersions>('git_file_versions', { cwd, path, source, sha: sha ?? null, force });
 /** `paths`가 null이면 전부. */
 export const gitStage = (cwd: string, paths: string[] | null) => call<void>('git_stage', { cwd, paths });
 export const gitUnstage = (cwd: string, paths: string[] | null) => call<void>('git_unstage', { cwd, paths });

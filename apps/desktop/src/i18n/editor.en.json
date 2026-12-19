@@ -6,9 +6,12 @@
   "keepDisk": "Use Disk Version",
   "keepMine": "Keep Mine",
   "binary": "The file is not displayed in the text editor because it is either binary or uses an unsupported text encoding.",
-  "tooLarge": "The file is not displayed in the text editor because it is very large.",
+  "tooLarge": "The file is larger than 500 MB. Opening it may be slow or use a lot of memory.",
   "openFailed": "Unable to open the file: {0}",
   "saveFailed": "Failed to save '{0}': {1}",
   "showSource": "Show Source",
-  "showPreview": "Show Live Preview"
+  "showPreview": "Show Live Preview",
+  "openAnyway": "Open Anyway",
+  "zoomWhole": "Whole Image",
+  "zoomPick": "Select zoom level"
 }

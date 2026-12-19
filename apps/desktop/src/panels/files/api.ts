@@ -1,8 +1,8 @@
 // 백엔드 fs 모듈(src-tauri/src/fs)의 형 있는 감싸기. 편집기 탭(D4.2)·검색 창(D4.3)도 이 파일을 쓴다.
 //
-// 허용 경로는 열린 워크스페이스의 작업 공간 뿌리 전부와 core 설정 파일 하나다(그 밖은 `outside-root`). 뿌리는 roots.ts가
-// 워크스페이스 목록이 바뀔 때마다 `fs_watch_set`으로 알린다. 그래서 여기 명령은 앞서 건 알리기가 끝난 뒤에 나간다 — 창을
-// 되살린 직후 편집기 탭의 첫 읽기가 알리기보다 먼저 닿아 거절되지 않게. 알리기에는 이 문서의 세대(`fs_generation`)를 싣는다 —
+// 경로 제한은 없다(spec/03 14절). 워크스페이스의 뿌리(감시 대상, 이름 찾기 범위)는 roots.ts가 워크스페이스 목록이 바뀔 때마다
+// `fs_watch_set`으로 알린다. 그래서 여기 명령은 앞서 건 알리기가 끝난 뒤에 나간다 — 창을 되살린 직후 검색 창의 첫 찾기가
+// 알리기보다 먼저 닿아 '모르는 워크스페이스'로 거절되지 않게. 알리기에는 이 문서의 세대(`fs_generation`)를 싣는다 —
 // 다시 불러온 문서 앞의 문서가 늦게 보낸 알리기를 백엔드가 버린다.
 import { Channel } from '@tauri-apps/api/core';
 import { AppError, call } from '../../invoke';
@@ -16,7 +16,7 @@ export interface FsEntry {
 }
 
 export interface FsReadResult {
-  /** 바이너리이거나 10MiB를 넘으면 null. */
+  /** 바이너리이거나 큰 파일 확인 기준(500MiB)을 넘으면(force 없이) null. */
   content: string | null;
   /** 내용이 같으면 같은 버전이다(자기 저장의 감시 메아리를 이것으로 거른다). */
   version: string;
@@ -95,13 +95,10 @@ function docGeneration(): Promise<number> {
 
 export const fsWatchSet = async (workspacePath: string, roots: string[]) =>
   call<void>('fs_watch_set', { generation: await docGeneration(), workspacePath, roots });
-export const fsPreviewRoot = async (path: string | null) =>
-  call<void>('fs_preview_root', { generation: await docGeneration(), path });
 
 export const fsList = (dir: string) => fsCall<FsEntry[]>('fs_list', { dir });
-export const fsRead = (path: string) => fsCall<FsReadResult>('fs_read', { path });
-/** 그림을 `data:` 주소로 읽는다(md 미리보기). 뿌리 밖·그림이 아닌 파일은 거절한다. */
-export const fsReadImage = (path: string) => fsCall<string>('fs_read_image', { path });
+/** `force`면 큰 파일 확인 기준을 넘어도 내용을 읽는다(사용자가 확인했다). */
+export const fsRead = (path: string, force = false) => fsCall<FsReadResult>('fs_read', { path, force });
 /**
  * `expectedVersion`이 디스크 버전과 다르면 `conflict`(`data.diskVersion`)로 거절하고 쓰지 않는다. null이면 파일이 없을 때만
  * 만든다(있으면 `conflict`). 같은 폴더의 임시 파일에 써서 바꿔 넣는다(링크는 대상에 쓰고, 하드 링크는 끊어진다).

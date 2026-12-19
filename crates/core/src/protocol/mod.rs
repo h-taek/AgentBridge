@@ -376,6 +376,15 @@ pub struct AttachmentSaveParams {
     pub upload: Option<AttachmentUpload>,
 }
 
+/// 디스크의 파일 하나를 첨부 저장소로 복사한다(데스크톱 앱의 Finder 끌어 놓기, spec/03 4절 첨부).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct AttachmentImportParams {
+    pub workspace_id: String,
+    /// 복사할 파일의 절대 경로.
+    pub path: String,
+}
+
 /// 조각 전송: 같은 `id`의 조각을 받은 차례로 이어 붙이고 `last`에서 제자리로 옮긴다.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]

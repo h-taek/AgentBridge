@@ -422,7 +422,7 @@ async fn pr_file_versions_follow_renames_and_missing_sides() {
     );
     assert_eq!(files[0].previous_path.as_deref(), Some("src/old.txt"));
 
-    let v = pr::file_versions(&gh, &c, None, 7, "src/new name.txt")
+    let v = pr::file_versions(&gh, &c, None, 7, "src/new name.txt", false)
         .await
         .unwrap();
     assert_eq!(
@@ -431,7 +431,7 @@ async fn pr_file_versions_follow_renames_and_missing_sides() {
     );
     assert!(std::path::Path::new(&v.root).is_absolute());
 
-    let v = pr::file_versions(&gh, &c, None, 7, "added.txt")
+    let v = pr::file_versions(&gh, &c, None, 7, "added.txt", false)
         .await
         .unwrap();
     assert_eq!((v.old, v.new.as_deref()), (None, Some("added\n")));
@@ -440,24 +440,24 @@ async fn pr_file_versions_follow_renames_and_missing_sides() {
         "새 파일의 옛 쪽을 읽었다"
     );
 
-    let v = pr::file_versions(&gh, &c, None, 7, "removed.txt")
+    let v = pr::file_versions(&gh, &c, None, 7, "removed.txt", false)
         .await
         .unwrap();
     assert_eq!((v.old.as_deref(), v.new), (Some("was here\n"), None));
     assert!(!fake.called("contents/removed.txt?ref=head222"));
 
-    let v = pr::file_versions(&gh, &c, None, 7, "bin.dat")
+    let v = pr::file_versions(&gh, &c, None, 7, "bin.dat", false)
         .await
         .unwrap();
     assert!(v.binary && v.old.is_none() && v.new.is_none());
 
     // 고친 파일의 옛 쪽이 404면 '없는 쪽'이 아니라 오류다(빈 쪽으로 보이면 파일 전체가 새로 더한 것처럼 보인다).
-    let e = pr::file_versions(&gh, &c, None, 7, "gone.txt")
+    let e = pr::file_versions(&gh, &c, None, 7, "gone.txt", false)
         .await
         .unwrap_err();
     assert!(e.message.contains("404"), "{}", e.message);
 
-    let e = pr::file_versions(&gh, &c, None, 7, "nope.txt")
+    let e = pr::file_versions(&gh, &c, None, 7, "nope.txt", false)
         .await
         .unwrap_err();
     assert_eq!(e.kind, "not-found");
@@ -482,7 +482,7 @@ async fn pr_old_side_comes_from_the_merge_base_and_fails_without_it() {
         )
     };
     let with = Fake::new(&arms("*\"compare/\"*) echo merge000; exit 0;;"));
-    let v = pr::file_versions(&with.gh(), &c, None, 7, "a.txt")
+    let v = pr::file_versions(&with.gh(), &c, None, 7, "a.txt", false)
         .await
         .unwrap();
     assert_eq!(v.old.as_deref(), Some("from merge base\n"));
@@ -492,7 +492,7 @@ async fn pr_old_side_comes_from_the_merge_base_and_fails_without_it() {
         "*\"compare/\"*) exit 0;;",
     ] {
         let without = Fake::new(&arms(failing));
-        let e = pr::file_versions(&without.gh(), &c, None, 7, "a.txt")
+        let e = pr::file_versions(&without.gh(), &c, None, 7, "a.txt", false)
             .await
             .unwrap_err();
         assert_eq!(
@@ -767,7 +767,7 @@ async fn every_command_refuses_a_repo_that_differs_from_the_pinned_one_before_ca
     let errors = [
         pr::files(&gh, &c, other, 7).await.unwrap_err(),
         pr::detail(&gh, &c, other, 7).await.unwrap_err(),
-        pr::file_versions(&gh, &c, other, 7, "a.txt")
+        pr::file_versions(&gh, &c, other, 7, "a.txt", false)
             .await
             .unwrap_err(),
         pr::checkout(&gh, &c, other, 7).await.unwrap_err(),

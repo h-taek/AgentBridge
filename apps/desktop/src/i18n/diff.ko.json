@@ -10,7 +10,7 @@
   "send": "전송",
   "sessionClosed": "세션이 실행 중이 아니다",
   "binary": "이진 파일이라 내용을 보이지 않는다",
-  "tooLarge": "파일이 커서 보이지 않는다",
+  "tooLarge": "파일이 500MB를 넘는다. 열면 느려지거나 메모리를 많이 쓸 수 있다",
   "loadFailed": "diff를 불러오지 못했다: {0}",
   "noChange": "바뀐 곳이 없다",
   "selectionLost": "고른 줄이 바뀐 파일에서 사라졌다. 메모 글은 남겨 둔다",

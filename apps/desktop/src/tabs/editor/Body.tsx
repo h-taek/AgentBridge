@@ -3,7 +3,6 @@
 // - 탭 경로가 바뀌면(파일 패널의 이름 바꾸기 → renameFileTabs) 새 경로로 다시 붙는다.
 // - 닫힐 때(onCleanup)와 앱이 끝나기 전(beforeQuit) 걸린 저장을 바로 한다. 끝나기 전에는 입력을 잠근다.
 import { createEffect, createSignal, on, onCleanup, onMount, Show, untrack } from 'solid-js';
-import { createStore } from 'solid-js/store';
 import { history } from '@codemirror/commands';
 import type { LanguageSupport } from '@codemirror/language';
 import { MergeView } from '@codemirror/merge';
@@ -25,6 +24,9 @@ import { MdPreview, isMarkdownFile } from './mdPreview';
 import { FileDoc } from './doc';
 import { displayPath } from './paths';
 import { ViewerSwitch } from '../browser/ViewerSwitch';
+import { docs, setDocs } from './docs';
+import { createZoomControl, MediaView, mediaKind, ZoomStatus } from './media';
+import { NotebookBody } from './notebook/Notebook';
 import './editor.css';
 
 export interface EditorTabData {
@@ -32,8 +34,6 @@ export interface EditorTabData {
   line?: number;
 }
 
-/** 열린 편집기 탭의 파일 상태(탭 id → FileDoc). 탭 제목의 '(삭제됨)'과 닫기 확인(discardItem)이 읽는다. */
-const [docs, setDocs] = createStore<Record<string, FileDoc | undefined>>({});
 export { docs };
 
 const [home, setHome] = createSignal<string | null>(null);
@@ -42,7 +42,50 @@ let homeAsked = false;
 /** 바뀐 경로가 이 파일이거나 그 위 폴더다. */
 const affects = (changed: string, path: string) => changed === path || path.startsWith(`${changed}/`);
 
-export function EditorBody(props: { tab: Tab & { data: EditorTabData }; visible: boolean; focused: boolean }) {
+export type BodyProps = { tab: Tab & { data: EditorTabData }; visible: boolean; focused: boolean };
+
+/** 편집기 탭 몸체: 그림 · 영상 · 소리 · PDF는 웹 엔진 보기(media.tsx), 그 밖은 글 편집기. 이름 바꾸기로 종류가 바뀌면 다시 만든다. */
+export function FileTabBody(props: BodyProps) {
+  const kind = () => mediaKind(props.tab.data.path);
+  const notebook = () => /\.ipynb$/i.test(props.tab.data.path);
+  return (
+    <Show when={kind()} keyed fallback={<Show when={notebook()} fallback={<EditorBody {...props} />}><NotebookBody {...props} /></Show>}>
+      {(k) => <MediaBody {...props} kind={k} />}
+    </Show>
+  );
+}
+
+export function shownPathOf(tabId: string, path: string): string {
+  const ws = findTab(state, tabId)?.path ?? null;
+  return displayPath(path, ws ? rootsOf(ws) : [], home());
+}
+
+function MediaBody(props: BodyProps & { kind: NonNullable<ReturnType<typeof mediaKind>> }) {
+  askHome();
+  const zoom = createZoomControl();
+  return (
+    <div class="ed" data-visible={props.visible}>
+      <div class="ui-head" data-probe="tab.editor.head">
+        <span class="dp" data-probe="tab.editor.path">
+          {shownPathOf(props.tab.id, props.tab.data.path)}
+        </span>
+        <span class="sp" />
+        <Show when={props.kind === 'image'}>
+          <ZoomStatus zoom={zoom} />
+        </Show>
+      </div>
+      <MediaView path={props.tab.data.path} kind={props.kind} zoom={zoom} focused={props.focused} />
+    </div>
+  );
+}
+
+export function askHome(): void {
+  if (homeAsked) return;
+  homeAsked = true;
+  homeDir().then(setHome, () => undefined);
+}
+
+export function EditorBody(props: BodyProps) {
   const doc = new FileDoc({ read: fsRead, write: fsWrite }, untrack(() => props.tab.data.path), (message) => {
     void toast({ kind: 'error', message: t('editor.saveFailed', [basename(doc.path), message]) });
   });
@@ -78,14 +121,8 @@ export function EditorBody(props: { tab: Tab & { data: EditorTabData }; visible:
   );
 
   const workspacePath = () => findTab(state, props.tab.id)?.path ?? null;
-  const shownPath = () => {
-    const ws = workspacePath();
-    return displayPath(props.tab.data.path, ws ? rootsOf(ws) : [], home());
-  };
-  if (!homeAsked) {
-    homeAsked = true;
-    homeDir().then(setHome, () => undefined);
-  }
+  const shownPath = () => shownPathOf(props.tab.id, props.tab.data.path);
+  askHome();
 
   const applyLanguage = (path: string) => {
     void loadLanguage(path).then((loaded) => {
@@ -335,7 +372,14 @@ export function EditorBody(props: { tab: Tab & { data: EditorTabData }; visible:
       </Show>
       <div class="eb merge" ref={mergeHost} hidden={!comparing()} />
       <Show when={statusText()}>
-        <div class="emsg">{statusText()}</div>
+        <div class="emsg">
+          {statusText()}
+          <Show when={doc.status().kind === 'tooLarge'}>
+            <button type="button" class="btn2" data-probe="tab.editor.openAnyway" onClick={() => void doc.openAnyway()}>
+              {t('editor.openAnyway')}
+            </button>
+          </Show>
+        </div>
       </Show>
     </div>
   );

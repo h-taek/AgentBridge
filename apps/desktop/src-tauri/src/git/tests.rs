@@ -103,7 +103,7 @@ fn status_parse_splits_staged_from_unstaged_and_reads_branch_header() {
 1 MM N... 100644 100644 100644 h1 h2 both.rs\0\
 2 R. N... 100644 100644 100644 h1 h2 R100 new name.rs\0old name.rs\0\
 u UU N... 100644 100644 100644 100644 h1 h2 h3 clash.rs\0\
-? new file.txt\0";
+? new file.txt\0! target/\0! .env\0";
     let (b, staged, changes, conflicts) = parse_status(raw);
     // 무시 줄(`--ignored=matching`)은 변경 묶음에 섞이지 않고 따로 읽힌다. 폴더는 `/`를 지닌다.
     assert_eq!(parse_ignored(raw), ["target/", ".env"]);
@@ -616,7 +616,7 @@ async fn versions_worktree_compares_index_with_working_file() {
     git(d.path(), &["add", "a.txt"]);
     write(d.path(), "a.txt", "working\n");
     let r = open(d.path()).await;
-    let v = versions::file_versions(&r, "a.txt", "worktree", None)
+    let v = versions::file_versions(&r, "a.txt", "worktree", None, false)
         .await
         .unwrap();
     assert_eq!(
@@ -626,12 +626,12 @@ async fn versions_worktree_compares_index_with_working_file() {
     assert_eq!(v.root, r.top.to_string_lossy());
     // 추적하지 않는 새 파일은 옛 쪽이 없다. 지운 파일은 새 쪽이 없다.
     write(d.path(), "n.txt", "n\n");
-    let v = versions::file_versions(&r, "n.txt", "worktree", None)
+    let v = versions::file_versions(&r, "n.txt", "worktree", None, false)
         .await
         .unwrap();
     assert_eq!((v.old, v.new.as_deref()), (None, Some("n\n")));
     std::fs::remove_file(d.path().join("a.txt")).unwrap();
-    let v = versions::file_versions(&r, "a.txt", "worktree", None)
+    let v = versions::file_versions(&r, "a.txt", "worktree", None, false)
         .await
         .unwrap();
     assert_eq!((v.old.as_deref(), v.new), (Some("staged\n"), None));
@@ -649,14 +649,14 @@ async fn versions_staged_compares_head_with_index_including_rename_and_new_file(
     write(d.path(), "c.txt", "c\n");
     git(d.path(), &["add", "c.txt"]);
     let r = open(d.path()).await;
-    let v = versions::file_versions(&r, "b.txt", "staged", None)
+    let v = versions::file_versions(&r, "b.txt", "staged", None, false)
         .await
         .unwrap();
     assert_eq!(
         (v.old.as_deref(), v.new.as_deref()),
         (Some(body), Some(format!("{body}more\n").as_str()))
     );
-    let v = versions::file_versions(&r, "c.txt", "staged", None)
+    let v = versions::file_versions(&r, "c.txt", "staged", None, false)
         .await
         .unwrap();
     assert_eq!((v.old, v.new.as_deref()), (None, Some("c\n")));
@@ -673,21 +673,21 @@ async fn versions_commit_compares_parent_with_commit_and_root_commit_has_no_old(
     let r = open(d.path()).await;
     let second = git(d.path(), &["rev-parse", "HEAD~1"]);
     let third = git(d.path(), &["rev-parse", "HEAD"]);
-    let v = versions::file_versions(&r, "a.txt", "commit", Some(&second))
+    let v = versions::file_versions(&r, "a.txt", "commit", Some(&second), false)
         .await
         .unwrap();
     assert_eq!(
         (v.old.as_deref(), v.new.as_deref()),
         (Some("one\n"), Some("two\n"))
     );
-    let v = versions::file_versions(&r, "z.txt", "commit", Some(&third))
+    let v = versions::file_versions(&r, "z.txt", "commit", Some(&third), false)
         .await
         .unwrap();
     assert_eq!(
         (v.old.as_deref(), v.new.as_deref()),
         (Some("two\n"), Some("two\n"))
     );
-    let v = versions::file_versions(&r, "a.txt", "commit", Some(&first))
+    let v = versions::file_versions(&r, "a.txt", "commit", Some(&first), false)
         .await
         .unwrap();
     assert_eq!((v.old, v.new.as_deref()), (None, Some("one\n")));
@@ -700,17 +700,17 @@ async fn versions_flag_binary_and_too_large_files_with_null_sides() {
     let big = std::fs::File::create(d.path().join("big.txt")).unwrap();
     big.set_len(versions::MAX_BYTES + 1).unwrap();
     let r = open(d.path()).await;
-    let v = versions::file_versions(&r, "bin.dat", "worktree", None)
+    let v = versions::file_versions(&r, "bin.dat", "worktree", None, false)
         .await
         .unwrap();
     assert!(v.binary && !v.too_large && v.old.is_none() && v.new.is_none());
-    let v = versions::file_versions(&r, "big.txt", "worktree", None)
+    let v = versions::file_versions(&r, "big.txt", "worktree", None, false)
         .await
         .unwrap();
     assert!(v.too_large && !v.binary && v.old.is_none() && v.new.is_none());
     // 이진이 커밋돼 있어도 같다.
     git(d.path(), &["add", "bin.dat"]);
-    let v = versions::file_versions(&r, "bin.dat", "staged", None)
+    let v = versions::file_versions(&r, "bin.dat", "staged", None, false)
         .await
         .unwrap();
     assert!(v.binary);
@@ -721,27 +721,27 @@ async fn versions_refuse_escaping_paths_and_unknown_source() {
     let d = fresh();
     let r = open(d.path()).await;
     for bad in ["../etc/passwd", "/etc/passwd", "a/../../x", ""] {
-        let e = versions::file_versions(&r, bad, "worktree", None)
+        let e = versions::file_versions(&r, bad, "worktree", None, false)
             .await
             .unwrap_err();
         assert_eq!(e.kind, "outside-root", "{bad}");
     }
     assert_eq!(
-        versions::file_versions(&r, "a.txt", "nope", None)
+        versions::file_versions(&r, "a.txt", "nope", None, false)
             .await
             .unwrap_err()
             .kind,
         "invalid"
     );
     assert_eq!(
-        versions::file_versions(&r, "a.txt", "commit", None)
+        versions::file_versions(&r, "a.txt", "commit", None, false)
             .await
             .unwrap_err()
             .kind,
         "invalid"
     );
     assert_eq!(
-        versions::file_versions(&r, "a.txt", "commit", Some("-x"))
+        versions::file_versions(&r, "a.txt", "commit", Some("-x"), false)
             .await
             .unwrap_err()
             .kind,
@@ -1017,12 +1017,12 @@ async fn versions_refuse_to_read_through_a_symlinked_directory_that_leaves_the_r
     std::os::unix::fs::symlink(outside.path(), d.path().join("link")).unwrap();
     std::os::unix::fs::symlink("a.txt", d.path().join("inner_link")).unwrap();
     let r = open(d.path()).await;
-    let e = versions::file_versions(&r, "link/secret.txt", "worktree", None)
+    let e = versions::file_versions(&r, "link/secret.txt", "worktree", None, false)
         .await
         .unwrap_err();
     assert_eq!(e.kind, "outside-root");
     // 파일 자체가 링크면 가리키는 글이 내용이다(git이 저장하는 것).
-    let v = versions::file_versions(&r, "inner_link", "worktree", None)
+    let v = versions::file_versions(&r, "inner_link", "worktree", None, false)
         .await
         .unwrap();
     assert_eq!(v.new.as_deref(), Some("a.txt"));
@@ -1033,9 +1033,15 @@ async fn versions_follow_a_symlinked_directory_that_stays_inside_the_repo() {
     let d = fresh();
     write(d.path(), "real/f.txt", "inside\n");
     std::os::unix::fs::symlink("real", d.path().join("alias")).unwrap();
-    let v = versions::file_versions(&open(d.path()).await, "alias/f.txt", "worktree", None)
-        .await
-        .unwrap();
+    let v = versions::file_versions(
+        &open(d.path()).await,
+        "alias/f.txt",
+        "worktree",
+        None,
+        false,
+    )
+    .await
+    .unwrap();
     assert_eq!(v.new.as_deref(), Some("inside\n"));
 }
 
@@ -1108,20 +1114,20 @@ async fn versions_of_a_submodule_are_subproject_commit_lines_with_dirty_mark() {
     git(&inner, &["commit", "-q", "-am", "s2"]);
     let new = git(&inner, &["rev-parse", "HEAD"]);
     let r = open(d.path()).await;
-    let v = versions::file_versions(&r, "sub", "worktree", None)
+    let v = versions::file_versions(&r, "sub", "worktree", None, false)
         .await
         .unwrap();
     assert_eq!(v.old, Some(format!("Subproject commit {old}\n")));
     assert_eq!(v.new, Some(format!("Subproject commit {new}\n")));
     // 서브모듈 안에 고친 파일이 있으면 -dirty.
     write(&inner, "s.txt", "s3\n");
-    let v = versions::file_versions(&r, "sub", "worktree", None)
+    let v = versions::file_versions(&r, "sub", "worktree", None, false)
         .await
         .unwrap();
     assert_eq!(v.new, Some(format!("Subproject commit {new}-dirty\n")));
     // 스테이징 뒤 staged: HEAD ↔ 인덱스.
     git(d.path(), &["add", "sub"]);
-    let v = versions::file_versions(&r, "sub", "staged", None)
+    let v = versions::file_versions(&r, "sub", "staged", None, false)
         .await
         .unwrap();
     assert_eq!(v.old, Some(format!("Subproject commit {old}\n")));
@@ -1130,7 +1136,7 @@ async fn versions_of_a_submodule_are_subproject_commit_lines_with_dirty_mark() {
     git(&inner, &["checkout", "-q", "--", "."]);
     git(d.path(), &["commit", "-q", "-m", "bump sub"]);
     let head = git(d.path(), &["rev-parse", "HEAD"]);
-    let v = versions::file_versions(&r, "sub", "commit", Some(&head))
+    let v = versions::file_versions(&r, "sub", "commit", Some(&head), false)
         .await
         .unwrap();
     assert_eq!(
@@ -1245,11 +1251,11 @@ async fn versions_of_a_submodule_stay_subproject_lines_even_when_its_commit_exis
     assert_eq!(git(d.path(), &["cat-file", "-t", &sha]), "commit");
     let head = git(d.path(), &["rev-parse", "HEAD"]);
     let r = open(d.path()).await;
-    let v = versions::file_versions(&r, "sub", "commit", Some(&head))
+    let v = versions::file_versions(&r, "sub", "commit", Some(&head), false)
         .await
         .unwrap();
     assert_eq!(v.new, Some(format!("Subproject commit {sha}\n")));
-    let v = versions::file_versions(&r, "sub", "worktree", None)
+    let v = versions::file_versions(&r, "sub", "worktree", None, false)
         .await
         .unwrap();
     assert_eq!(v.old, Some(format!("Subproject commit {sha}\n")));

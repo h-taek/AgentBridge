@@ -1,27 +1,19 @@
 // 작업 공간 구성(spec/02 6.1절 •7.1). 워크스페이스마다 레포 폴더가 기본 뿌리이고, 사용자가 더한 폴더(`extraRoots`)는 앱 저장소
 // `workspaces.json`에 둔다(깨진 파일이면 기본값, `extraRoots`가 빠진 항목은 빈 목록). 쓰지 못하면 알리고 화면의 구성을
-// 되돌린다. 열린 워크스페이스 전부의 뿌리를 백엔드에 알린다(`fs_watch_set` — 허용 경로와 감시 대상). 새 세션 화면이 열린
-// 워크스페이스 밖 폴더를 고르면 그 폴더를 미리 보기 뿌리로 알린다(목록 읽기만 된다).
+// 되돌린다. 열린 워크스페이스 전부의 뿌리를 백엔드에 알린다(`fs_watch_set` — 감시 대상과 이름 찾기 범위).
 import { createEffect, createRoot } from 'solid-js';
 import { createStore, produce, reconcile, unwrap } from 'solid-js/store';
 import { readWorkspaces, writeWorkspaces } from '../../app_store/api';
 import { t } from '../../i18n';
 import { toast } from '../../overlays';
 import { state } from '../../state/store';
-import { fsPreviewRoot, fsWatchSet, generationChanged, isGenerationError, queueRegistration, resetGeneration } from './api';
+import { fsWatchSet, generationChanged, isGenerationError, queueRegistration, resetGeneration } from './api';
 
 const [extra, setExtra] = createStore<Record<string, string[]>>({});
 
 /** 워크스페이스의 뿌리. 레포 폴더가 늘 첫 뿌리다. */
 export function rootsOf(workspacePath: string): string[] {
   return [workspacePath, ...(extra[workspacePath] ?? [])];
-}
-
-/** 미리 보기 뿌리: 새 세션 화면이 고른 폴더가 열린 워크스페이스가 아니면 그 폴더. */
-export function previewRoot(): string | null {
-  const folder = state.center === 'new-session' ? state.newSessionFolder : null;
-  if (!folder || state.workspaces.some((w) => w.path === folder)) return null;
-  return folder;
 }
 
 let loading: Promise<void> | null = null;
@@ -102,7 +94,6 @@ export function startFileRoots(): () => void {
   const loaded = load();
   return createRoot((dispose) => {
     const sent = new Map<string, string>();
-    let preview: string | null | undefined;
     let resyncing = false;
 
     const resync = () => {
@@ -110,10 +101,6 @@ export function startFileRoots(): () => void {
       resyncing = true;
       resetGeneration();
       for (const path of sent.keys()) void queueRegistration(() => send(() => fsWatchSet(path, rootsOf(path))));
-      if (preview !== undefined) {
-        const p = preview;
-        void queueRegistration(() => send(() => fsPreviewRoot(p)));
-      }
       void queueRegistration(async () => {
         resyncing = false;
       });
@@ -143,12 +130,6 @@ export function startFileRoots(): () => void {
         sent.delete(path);
         void queueRegistration(() => send(() => fsWatchSet(path, [])));
       }
-    });
-    createEffect(() => {
-      const next = previewRoot();
-      if (next === preview) return;
-      preview = next;
-      void queueRegistration(() => send(() => fsPreviewRoot(next)));
     });
     return dispose;
   });

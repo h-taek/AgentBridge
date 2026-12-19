@@ -1,11 +1,8 @@
-//! 허용 경로. 열린 워크스페이스의 작업 공간 뿌리 전부(`fs_watch_set`으로 알린 것)와 core 설정 파일 하나만 다룬다.
-//! Finder에 여는 동작(Reveal)은 core 홈(설정 파일이 든 폴더) 아래도 허용한다(기억 폴더).
-//! 새 세션 화면이 고른 폴더(미리 보기 뿌리, `fs_preview_root`) 아래는 목록 읽기만 된다. 그 밖은 `outside-root`다.
-//!
-//! 경로는 두 번 본다: 적힌 그대로(앞쪽이 뿌리인지)와 심볼릭 링크를 따라간 결과(실제 자리가 뿌리 안인지). 링크로 뿌리 밖을
-//! 가리키는 것은 거절한다. 끊어진 링크는 가리키는 대상 경로로 판정한다. 항목 자체를 다루는 동작(만들기·이름 바꾸기·휴지통·
-//! Finder에 표시)은 마지막 이름의 링크를 따라가지 않는다 — 링크 자신을 옮기거나 지운다. 설정 파일은 부모 폴더만 풀고 마지막
-//! 이름이 링크면 거절한다. 동작은 판정이 돌려준 실제 자리에서 한다.
+//! 경로 판정. 경로 제한은 없다 — 앱 화면은 로컬 앱의 일부다(spec/03 14절). 여기서는 경로 모양(절대 경로, `.`·`..` 없음)을 보고
+//! 동작할 실제 자리를 정한다. 파일 읽기·쓰기와 목록은 링크를 따라간 자리에서, 항목 자체를 다루는 동작(만들기·이름 바꾸기·
+//! 휴지통·Finder에 표시)은 마지막 이름의 링크를 따라가지 않은 자리에서 한다 — 링크 자신을 옮기거나 지운다. 끊어진 링크는
+//! 가리키는 대상 경로를 따라간다. 워크스페이스 뿌리(`fs_watch_set`)는 감시 대상과 이름 찾기 범위이고, 뿌리 자체와 뿌리를 품은
+//! 폴더는 옮기거나 휴지통에 넣지 못한다.
 
 use std::collections::HashMap;
 use std::os::unix::fs::MetadataExt;
@@ -40,23 +37,22 @@ impl Root {
     }
 }
 
-/// 동작마다 허용 범위가 다르다.
+/// 동작마다 실제 자리를 정하는 방식이 다르다.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Op {
-    /// 폴더 목록. 작업 공간 뿌리와 미리 보기 뿌리.
+    /// 폴더 목록.
     List,
-    /// 파일 읽기·쓰기. 작업 공간 뿌리와 설정 파일.
+    /// 파일 읽기·쓰기.
     File,
-    /// 항목 만들기·이름 바꾸기·휴지통. 작업 공간 뿌리.
+    /// 항목 만들기·이름 바꾸기·휴지통.
     Entry,
-    /// Finder에 표시. 작업 공간 뿌리, 설정 파일, core 홈(설정 파일이 든 폴더) 아래 — 기억 폴더를 여는 자리다.
+    /// Finder에 표시.
     Reveal,
 }
 
 #[derive(Default)]
 pub struct Access {
     workspaces: HashMap<String, Vec<Root>>,
-    preview: Option<Root>,
     /// core 설정 파일(`<core 루트>/settings.json`).
     settings: Option<PathBuf>,
     /// 메인 문서 세대. 새 문서를 불러올 때마다 는다.
@@ -76,14 +72,15 @@ pub fn has_excluded(path: &Path) -> bool {
         .any(|c| matches!(c, Component::Normal(n) if is_excluded_name(n)))
 }
 
+/// 알리지 않은 워크스페이스(이름 찾기).
 pub fn outside(path: &Path) -> AppError {
     AppError::new(
         OUTSIDE_ROOT,
-        format!("작업 공간 밖의 경로다: {}", path.display()),
+        format!("알리지 않은 워크스페이스다: {}", path.display()),
     )
 }
 
-/// 절대 경로이고 `.`·`..` 마디가 없어야 한다(적힌 경로로 뿌리 안을 판정하므로).
+/// 절대 경로이고 `.`·`..` 마디가 없어야 한다.
 pub fn check_shape(path: &Path) -> AppResult<()> {
     let ok = path.is_absolute()
         && path
@@ -138,16 +135,6 @@ pub fn resolve_entry(path: &Path) -> std::io::Result<PathBuf> {
     }
 }
 
-fn lexically_in(path: &Path, roots: &[&Root]) -> bool {
-    roots
-        .iter()
-        .any(|r| path.starts_with(&r.given) || path.starts_with(&r.real))
-}
-
-fn really_in(real: &Path, roots: &[&Root]) -> bool {
-    roots.iter().any(|r| real.starts_with(&r.real))
-}
-
 impl Access {
     pub fn set_settings(&mut self, path: Option<PathBuf>) {
         self.settings = path;
@@ -173,18 +160,9 @@ impl Access {
         Ok(())
     }
 
-    pub fn set_preview(&mut self, path: Option<PathBuf>) -> AppResult<()> {
-        if let Some(p) = &path {
-            check_shape(p)?;
-        }
-        self.preview = path.and_then(Root::new);
-        Ok(())
-    }
-
     /// 메인 문서가 새로 불러와지면 앞 문서가 알린 것을 모두 지우고 세대를 올린다(새 문서가 다시 알린다).
     pub fn clear(&mut self) {
         self.workspaces.clear();
-        self.preview = None;
         self.generation += 1;
     }
 
@@ -222,17 +200,18 @@ impl Access {
         self.workspaces.values().flatten().collect()
     }
 
-    /// core 홈: 설정 파일이 든 폴더(`~/agentbridge`). 여기서는 Reveal만 허용한다.
+    /// core 홈: 설정 파일이 든 폴더(`~/agentbridge`).
     fn core_home(&self) -> Option<Root> {
         let home = self.settings.as_deref()?.parent()?;
         Root::new(home.to_path_buf())
     }
 
     /// 기억 폴더처럼 core 홈 아래의 폴더가 아직 만들어지지 않았으면 있는 가장 가까운 위 폴더를 돌려준다(Finder로 여는 대상).
-    /// 이미 있거나 core 홈 밖이면 `None` — 그대로 `check`가 판정한다.
+    /// 이미 있거나 core 홈 밖이면 `None`이다.
     pub fn nearest_existing_in_core_home(&self, path: &Path) -> Option<PathBuf> {
         let home = self.core_home()?;
-        if !lexically_in(path, &[&home]) || std::fs::symlink_metadata(path).is_ok() {
+        let inside = path.starts_with(&home.given) || path.starts_with(&home.real);
+        if !inside || std::fs::symlink_metadata(path).is_ok() {
             return None;
         }
         path.ancestors()
@@ -242,57 +221,14 @@ impl Access {
             .map(Path::to_path_buf)
     }
 
-    fn is_settings(&self, path: &Path) -> bool {
-        let Some(settings) = &self.settings else {
-            return false;
-        };
-        path == settings
-            || matches!(
-                (resolve_entry(path), resolve_entry(settings)),
-                (Ok(a), Ok(b)) if a == b
-            )
-    }
-
-    /// `path`를 `op`로 다뤄도 되는지 본다. 되면 링크를 푼 실제 자리를 돌려준다.
+    /// `path`를 `op`로 다룰 실제 자리를 돌려준다.
     pub fn check(&self, path: &Path, op: Op) -> AppResult<PathBuf> {
         check_shape(path)?;
-        if matches!(op, Op::File | Op::Reveal) && self.is_settings(path) {
-            let real = resolve_entry(path)?;
-            let is_link =
-                std::fs::symlink_metadata(&real).is_ok_and(|m| m.file_type().is_symlink());
-            if op == Op::File && is_link {
-                return Err(outside(path));
-            }
-            return Ok(real);
-        }
-        if op == Op::Reveal {
-            if let Some(home) = self.core_home() {
-                if lexically_in(path, &[&home]) {
-                    let real = resolve_entry(path)?;
-                    return if really_in(&real, &[&home]) {
-                        Ok(real)
-                    } else {
-                        Err(outside(path))
-                    };
-                }
-            }
-        }
-        let mut roots = self.work_roots();
-        if op == Op::List {
-            roots.extend(self.preview.iter());
-        }
-        if !lexically_in(path, &roots) {
-            return Err(outside(path));
-        }
-        let real = match op {
+        Ok(match op {
             Op::List => std::fs::canonicalize(path)?,
             Op::File => follow(path, 0)?,
             Op::Entry | Op::Reveal => resolve_entry(path)?,
-        };
-        if !really_in(&real, &roots) {
-            return Err(outside(path));
-        }
-        Ok(real)
+        })
     }
 
     /// 뿌리 자체이거나 등록한 뿌리를 품은 폴더인지(옮기거나 휴지통에 넣으면 뿌리가 사라진다). 경로 글자가 아니라 디스크의

@@ -51,6 +51,7 @@ methods! {
     SessionList => "session.list": WorkspaceRef => Vec<SessionListItem>;
 
     AttachmentSave => "attachment.save": AttachmentSaveParams => PathResult;
+    AttachmentImport => "attachment.import": AttachmentImportParams => PathResult;
 
     BoardGet => "board.get": Empty => Board;
     BoardOpen => "board.open": SessionRef => BoardOpenResult;
@@ -179,6 +180,7 @@ pub(super) fn export_types(cfg: &ts_rs::Config) -> Result<(), ts_rs::ExportError
         SessionListItem,
         SessionMeta,
         AttachmentSaveParams,
+        AttachmentImportParams,
         PathResult,
         Board,
         BoardOpenResult,

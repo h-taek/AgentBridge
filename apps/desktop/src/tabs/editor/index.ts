@@ -3,7 +3,7 @@ import { t } from '../../i18n';
 import { basename, findTab } from '../../state/actions';
 import { state } from '../../state/store';
 import { defineTabKind } from '../registry';
-import { docs, EditorBody, type EditorTabData } from './Body';
+import { docs, FileTabBody, type EditorTabData } from './Body';
 
 /** 탭 id → 마지막 discardItem이 저장을 마친 수정 세대. */
 const settledAt = new Map<string, number>();
@@ -17,7 +17,7 @@ export default defineTabKind<EditorTabData>({
     const name = basename(tab.data.path);
     return `${name}${doc?.deleted() ? ` ${t('editor.deleted')}` : ''}${doc?.saveFailed() ? ' ●' : ''}`;
   },
-  Body: EditorBody,
+  Body: FileTabBody,
   serialize: (data) => ({ path: data.path }),
   restore: (json) => {
     const path = (json as { path?: unknown } | null)?.path;

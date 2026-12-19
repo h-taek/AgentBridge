@@ -773,6 +773,19 @@ export function openFileTab(s: AppState, filePath: string, opts: { line?: number
 }
 
 /**
+ * 끌어 놓은 파일을 그 칸(`groupId`)에 편집기 탭으로 연다. `zone`이 가장자리면 탭 끌기처럼 그쪽으로 칸을 나눠 연다(spec/02 6.3절
+ * 파일 끌어 놓기). VS Code처럼 다른 칸에 같은 파일이 열려 있어도 놓은 칸에 연다.
+ */
+export function openFileTabIn(s: AppState, filePath: string, groupId: string, zone: 'center' | 'right' | 'down'): AppState {
+  const w = s.workspaces.find((x) => groupId in x.groups);
+  if (!w) return s;
+  const same = w.groups[groupId].tabs.find((t) => t.kind === 'editor' && (t.data as { path?: string }).path === filePath);
+  const tab: Tab = same ?? { id: newId('t'), kind: 'editor', title: basename(filePath), data: { path: filePath } };
+  const n = same ? focusTab(s, same.id) : openTab(s, w.path, tab, { groupId });
+  return zone === 'center' ? n : dropTab(n, tab.id, groupId, zone);
+}
+
+/**
  * 파일·폴더 이름이 바뀌었다(파일 패널). 그 경로나 그 아래 파일을 연 편집기 탭의 경로와 제목을 따라 바꾼다(VS Code와 같음).
  */
 export function renameFileTabs(s: AppState, from: string, to: string): AppState {

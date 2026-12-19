@@ -135,8 +135,8 @@ export const githubPrFiles = (cwd: string, number: number, repo?: string) =>
 export const githubPrDetail = (cwd: string, number: number, repo?: string) =>
   call<PrDetail>('github_pr_detail', { cwd, repo: repo ?? null, number });
 /** diff 탭이 받는 두 쪽(`git_file_versions`와 같은 모양). 옛 쪽은 합치는 브랜치와의 공통 조상 시점이다. */
-export const githubPrFileVersions = (cwd: string, number: number, path: string, repo?: string) =>
-  call<FileVersions>('github_pr_file_versions', { cwd, repo: repo ?? null, number, path });
+export const githubPrFileVersions = (cwd: string, number: number, path: string, repo?: string, force = false) =>
+  call<FileVersions>('github_pr_file_versions', { cwd, repo: repo ?? null, number, path, force });
 export const githubPrCheckout = (cwd: string, number: number, repo?: string) =>
   call<void>('github_pr_checkout', { cwd, repo: repo ?? null, number });
 export const githubPrReview = (cwd: string, number: number, kind: ReviewKind, body: string, repo?: string) =>

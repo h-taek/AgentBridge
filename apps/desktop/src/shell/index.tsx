@@ -16,6 +16,7 @@ import type { Center } from '../state/model';
 import { connectStore, restoreWindow, setLeft, state } from '../state/store';
 import { Icon } from '../ui/icons';
 import { startConnectionScreens } from './connection';
+import { listenFileDrops } from './fileDrop';
 import { LeftPanel } from './LeftPanel';
 import { startNotices } from './notices';
 import { startQuitGuard } from './quit';
@@ -32,6 +33,7 @@ export function Shell() {
   onMount(() => {
     // core 연결은 client 모듈을 불러오는 순간 채널을 건다. 상태를 한 번 읽어 그 모듈을 확실히 띄운다.
     void conn();
+    listenFileDrops();
     const offs = [
       connectStore(),
       startNotices(),

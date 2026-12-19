@@ -91,8 +91,10 @@ async fn git_file_versions(
     path: String,
     source: String,
     sha: Option<String>,
+    force: Option<bool>,
 ) -> AppResult<Versions> {
-    versions::file_versions(&repo::open(&cwd).await?, &path, &source, sha.as_deref()).await
+    let repo = repo::open(&cwd).await?;
+    versions::file_versions(&repo, &path, &source, sha.as_deref(), force.unwrap_or(false)).await
 }
 
 #[tauri::command]

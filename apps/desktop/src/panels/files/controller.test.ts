@@ -24,7 +24,6 @@ vi.mock('./api', () => ({
 }));
 vi.mock('./roots', () => ({
   rootsOf: (p: string) => [p],
-  previewRoot: () => null,
   addRoots: async () => undefined,
   removeRoot: async () => undefined,
 }));

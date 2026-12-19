@@ -13,10 +13,13 @@ function fakeFs(initial: string) {
   let hold: Promise<void> | null = null;
   /** 다음 쓰기 직전에 한 번 부른다(그 사이 바깥 변경). */
   let beforeWrite: (() => void) | null = null;
+  /** 이 길이를 넘는 내용은 force 없이 읽으면 큰 파일이다(백엔드의 큰 파일 확인 기준을 줄인 것). */
+  let largeAt = Infinity;
   const fs: DocFs = {
-    async read(path) {
+    async read(path, force) {
       const text = files.get(path);
       if (text === undefined) throw { kind: 'not-found', message: 'gone' };
+      if (text.length > largeAt && !force) return { content: null, version: `size:${text.length}`, binary: false, tooLarge: true };
       return { content: text, version: versionOf(text), binary: false, tooLarge: false };
     },
     async write(path, content, expected) {
@@ -48,6 +51,9 @@ function fakeFs(initial: string) {
     onNextWrite(fn: () => void) {
       beforeWrite = fn;
     },
+    setLargeAt(n: number) {
+      largeAt = n;
+    },
   };
 }
 
@@ -78,6 +84,22 @@ afterEach(() => {
 
 describe('saving', () => {
   // 잡는 결함: 입력마다 저장하거나, 연속 입력 중에도 첫 입력 1초 뒤에 저장한다(멈춘 뒤 1초가 아니다).
+  // 잡는 결함: 큰 파일 안내에서 '그래도 열기'를 눌러도 다시 force 없이 읽어 계속 안내만 보이거나, 연 뒤 바깥 변경을 다시 읽을
+  // 때 force를 잊어 편집 중인 탭이 큰 파일 안내로 바뀐다(spec/02 6.3절 500MB 확인).
+  it('opens a large file once confirmed and keeps reading it in full', async () => {
+    const disk = fakeFs('0123456789');
+    disk.setLargeAt(5);
+    const doc = new FileDoc(disk.fs, PATH);
+    await doc.open();
+    expect(doc.status().kind).toBe('tooLarge');
+    await doc.openAnyway();
+    expect(doc.status().kind).toBe('ready');
+    disk.files.set(PATH, 'abcdefghij');
+    await doc.externalChange();
+    expect(doc.status().kind).toBe('ready');
+    expect(doc.band()).toBe(false);
+  });
+
   it('saves once, one second after the typing stops', async () => {
     const { disk, type } = await openDoc('a');
     type('ab');

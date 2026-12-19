@@ -6,16 +6,15 @@ import { isSfMono, loadSfMono, monoFamily } from '../../ui/monoFont';
 import { createEffect, on as track, onCleanup, onMount, untrack } from 'solid-js';
 import { onAppSettings, readAppSettings } from '../../app_store/api';
 import { DEFAULT_APP_SETTINGS } from '../../app_store/files';
-import { sendInParts } from '@agentbridge/ui/terminal';
 import { attachSession, conn, on, onReady, request } from '../../core/client';
 import { t } from '../../i18n';
 import { toast } from '../../overlays';
 import { beforeQuit } from '../../shell/quit';
 import { findTab } from '../../state/actions';
 import type { PendingSession, SessionTabData, Tab } from '../../state/model';
-import { closeTab, openNewSession, setTabData, state } from '../../state/store';
+import { closeTab, focusTab, openNewSession, setTabData, state } from '../../state/store';
 import { errorText, SessionController, type SessionSource } from './controller';
-import { acceptDrop, droppedParts, finishDrop, listenDrops, mentionPath, readDropped, relativeTo, shellQuote } from './drop';
+import { mentionPath, relativeTo, shellQuote } from './drop';
 import { attachNow, live } from './live';
 import type { TermView } from './term';
 import './session.css';
@@ -75,49 +74,58 @@ export function SessionBody(props: {
     if (visible) ctl.start();
   };
 
-  /** 끌어 놓은 경로를 입력에 넣는다. 받는 즉시 입력 대기열에 자리를 잡아, 놓은 뒤 바로 친 키가 경로보다 먼저 들어가지 않게 한다. */
-  async function dropPaths(batch: number, dropped: string[]): Promise<void> {
-    if (!ctl) return;
-    const paths = [...new Set(dropped)];
+  /**
+   * Finder에서 Shift로 놓은 파일을 입력에 넣는다. 세션 탭은 파일마다 core가 첨부 저장소로 복사한 경로를(`attachment.import`), 폴더는
+   * 그 경로를 `@경로`로 넣는다. 받는 즉시 입력 대기열에 자리를 잡아, 놓은 뒤 바로 친 키가 경로보다 먼저 들어가지 않게 한다.
+   * 넣지 못한 파일이 있으면 그 안내를 돌려준다(끌어 놓기가 그 자리에 잠깐 띄운다).
+   */
+  async function dropFiles(dropped: string[], dirs: boolean[]): Promise<string | null> {
+    if (!ctl) return null;
+    const unique = [...new Set(dropped)];
     if (kind === 'terminal') {
-      ctl.input(paths.map(shellQuote).join(' ') + ' ');
-      return;
+      insertPaths(unique);
+      return null;
     }
     const fill = ctl.reserve();
     const parts: string[] = [];
+    let failed: string | null = null;
     try {
-      await acceptDrop(batch);
-      const path = workspacePath();
-      const workspaceId = state.workspaces.find((w) => w.path === path)?.workspaceId;
-      if (!workspaceId) return;
+      const workspaceId = state.workspaces.find((w) => w.path === workspacePath())?.workspaceId;
       const cwd = sessionItem()?.cwd;
-      for (const p of paths) {
-        const name = p.split('/').pop() || p;
+      for (const p of unique) {
+        if (dirs[dropped.indexOf(p)]) {
+          parts.push(mentionPath(relativeTo(cwd, p)));
+          continue;
+        }
         try {
-          const got = await readDropped(batch, p);
-          if (got.kind === 'dir') {
-            parts.push(mentionPath(relativeTo(cwd, p)));
-            continue;
-          }
-          const saved = await sendInParts(
-            droppedParts(batch, p, got),
-            async (part) => (await request('attachment.save', { workspaceId, name, ...part })).path,
-          );
+          if (!workspaceId) throw new Error(t('session.drop.noWorkspace'));
+          const saved = (await request('attachment.import', { workspaceId, path: p })).path;
           parts.push(mentionPath(relativeTo(cwd, saved)));
         } catch (e) {
-          void toast({ kind: 'warn', message: t('session.drop.failed', [name, errorText(e)]) });
+          failed ??= t('session.drop.failed', [p.split('/').pop() || p, errorText(e)]);
         }
       }
-    } catch (e) {
-      void toast({ kind: 'warn', message: t('session.drop.failed', [paths.join(', '), errorText(e)]) });
     } finally {
       fill(parts.length > 0 ? parts.map((x) => '@' + x).join(' ') + ' ' : '');
-      void finishDrop(batch).catch(() => undefined);
     }
+    focusTab(tabId);
+    view?.focus();
+    return failed;
+  }
+
+  function insertPaths(paths: string[]): void {
+    if (!ctl || !view) return;
+    const unique = [...new Set(paths)];
+    if (kind === 'terminal') ctl.input(unique.map(shellQuote).join(' ') + ' ');
+    else {
+      const cwd = sessionItem()?.cwd;
+      ctl.input(unique.map((p) => '@' + mentionPath(relativeTo(cwd, p))).join(' ') + ' ');
+    }
+    focusTab(tabId);
+    view.focus();
   }
 
   onMount(() => {
-    listenDrops();
     void (async () => {
       const settings = await readAppSettings().catch(() => DEFAULT_APP_SETTINGS);
       if (disposed) return;
@@ -191,7 +199,7 @@ export function SessionBody(props: {
         },
       );
       const c = ctl;
-      live.set(tabId, { tabId, kind, ctl: c, dropPaths });
+      live.set(tabId, { tabId, kind, ctl: c, dropFiles, insertPaths });
       offs.push(
         on('session.size', (p) => {
           if (p.sessionId === c.sessionId) c.onSize(p.cols, p.rows);

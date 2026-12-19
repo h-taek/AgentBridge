@@ -106,8 +106,9 @@ async fn github_pr_file_versions(
     repo: Option<String>,
     number: u64,
     path: String,
+    force: Option<bool>,
 ) -> AppResult<Versions> {
-    pr::file_versions(&Gh::system(), &cwd, repo.as_deref(), number, &path).await
+    pr::file_versions(&Gh::system(), &cwd, repo.as_deref(), number, &path, force.unwrap_or(false)).await
 }
 
 #[tauri::command]

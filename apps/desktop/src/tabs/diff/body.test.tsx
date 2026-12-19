@@ -124,7 +124,7 @@ describe('diff 탭 몸체', () => {
     m.invoke.mockResolvedValueOnce({ root: WS, old: 'a\nb\n', new: 'a\nB\n' });
     const { host } = mount(WORKTREE);
     await settle();
-    expect(m.invoke).toHaveBeenCalledWith('git_file_versions', { cwd: WS, path: 'a.ts', source: 'worktree', sha: null });
+    expect(m.invoke).toHaveBeenCalledWith('git_file_versions', { cwd: WS, path: 'a.ts', source: 'worktree', sha: null, force: false });
     expect(host.querySelectorAll('.dt-line.dt-del')).toHaveLength(1);
     expect(host.querySelectorAll('.dt-line.dt-add')).toHaveLength(1);
     expect(host.querySelector('.dt-hunk')?.textContent).toBe('@@ -1,2 +1,2 @@');
@@ -137,7 +137,7 @@ describe('diff 탭 몸체', () => {
     m.invoke.mockResolvedValueOnce({ root: WS, old: 'x\n', new: 'y\n' });
     mount({ source: 'commit', cwd: WS, path: 'a.ts', sha: 'abc123' });
     await settle();
-    expect(m.invoke).toHaveBeenCalledWith('git_file_versions', { cwd: WS, path: 'a.ts', source: 'commit', sha: 'abc123' });
+    expect(m.invoke).toHaveBeenCalledWith('git_file_versions', { cwd: WS, path: 'a.ts', source: 'commit', sha: 'abc123', force: false });
   });
 
   it('PR 출처는 PR 번호로 내용을 받아 같은 diff로 그린다', async () => {
@@ -145,7 +145,7 @@ describe('diff 탭 몸체', () => {
     const { host } = mount({ source: 'pr', cwd: WS, path: 'a.ts', number: 7, repo: 'octo/demo' } as DiffSource);
     await settle();
     // 탭을 연 저장소를 함께 보내 origin이 바뀐 폴더에서 다른 저장소의 같은 번호 PR을 읽지 않게 한다.
-    expect(m.invoke).toHaveBeenCalledWith('github_pr_file_versions', { cwd: WS, repo: 'octo/demo', number: 7, path: 'a.ts' });
+    expect(m.invoke).toHaveBeenCalledWith('github_pr_file_versions', { cwd: WS, repo: 'octo/demo', number: 7, path: 'a.ts', force: false });
     expect(m.invoke).not.toHaveBeenCalledWith('git_file_versions', expect.anything());
     expect(host.querySelectorAll('.dt-line.dt-add')).toHaveLength(1);
   });
@@ -162,6 +162,12 @@ describe('diff 탭 몸체', () => {
     await settle();
     expect(large.querySelector('.dt-line')).toBeNull();
     expect(large.querySelector('.dt-msg')).not.toBeNull();
+    // '그래도 열기'는 크기와 상관없이 다시 받아 그린다(spec/02 6.3절 500MB 확인).
+    m.invoke.mockResolvedValueOnce({ root: WS, old: 'a\n', new: 'b\n' });
+    large.querySelector<HTMLElement>('[data-probe="diff.openAnyway"]')!.click();
+    await settle();
+    expect(m.invoke).toHaveBeenLastCalledWith('git_file_versions', expect.objectContaining({ force: true }));
+    expect(large.querySelectorAll('.dt-line.dt-add')).toHaveLength(1);
   });
 
   it('새 쪽 줄 번호를 누르고 메모를 보내면 블록과 메모가 실행 중인 세션에 간다', async () => {

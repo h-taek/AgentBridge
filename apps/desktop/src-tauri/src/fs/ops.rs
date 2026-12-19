@@ -15,8 +15,8 @@ use crate::error::{AppError, AppResult, CONFLICT, INVALID, IO};
 
 use super::access::is_excluded_name;
 
-/// 이보다 큰 파일은 내용을 싣지 않는다(편집기의 큰 파일 안내).
-pub const MAX_READ_BYTES: u64 = 10 * 1024 * 1024;
+/// 이보다 큰 파일은 확인 없이는 내용을 싣지 않는다(편집기의 큰 파일 확인, spec/02 6.3절).
+pub const MAX_READ_BYTES: u64 = 500 * 1024 * 1024;
 
 #[derive(Debug, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -82,60 +82,12 @@ pub fn list(dir: &Path) -> AppResult<Vec<Entry>> {
     Ok(out)
 }
 
-/// md 미리보기 그림 한 장의 상한.
-pub const MAX_IMAGE_BYTES: u64 = 20 * 1024 * 1024;
-
-/// 그림 파일을 `data:` 주소로 읽는다(md 미리보기가 문서 옆 그림을 그린다). 확장자로 아는 그림만 읽는다.
-pub fn read_image(path: &Path) -> AppResult<String> {
-    use base64::Engine;
-    let ext = path
-        .extension()
-        .and_then(|e| e.to_str())
-        .unwrap_or("")
-        .to_ascii_lowercase();
-    let mime = match ext.as_str() {
-        "png" => "image/png",
-        "jpg" | "jpeg" => "image/jpeg",
-        "gif" => "image/gif",
-        "webp" => "image/webp",
-        "avif" => "image/avif",
-        "bmp" => "image/bmp",
-        "ico" => "image/x-icon",
-        "svg" => "image/svg+xml",
-        _ => {
-            return Err(AppError::invalid(format!(
-                "그림 파일이 아니다: {}",
-                path.display()
-            )));
-        }
-    };
-    let file = std::fs::OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW)
-        .open(path)?;
-    let meta = file.metadata()?;
-    if !meta.is_file() {
-        return Err(not_a_file(path));
-    }
-    let mut bytes = Vec::new();
-    file.take(MAX_IMAGE_BYTES + 1).read_to_end(&mut bytes)?;
-    if bytes.len() as u64 > MAX_IMAGE_BYTES {
-        return Err(AppError::invalid(format!(
-            "그림이 너무 크다: {}",
-            path.display()
-        )));
-    }
-    Ok(format!(
-        "data:{mime};base64,{}",
-        base64::engine::general_purpose::STANDARD.encode(bytes)
-    ))
-}
-
 fn not_a_file(path: &Path) -> AppError {
     AppError::invalid(format!("파일이 아니다: {}", path.display()))
 }
 
-pub fn read(path: &Path) -> AppResult<ReadResult> {
+/// `force`면 크기와 상관없이 내용을 싣는다(사용자가 큰 파일 열기를 확인했다).
+pub fn read(path: &Path, force: bool) -> AppResult<ReadResult> {
     // FIFO를 열어도 기다리지 않게 막지 않고 연다(종류는 연 핸들에서 본다). `path`는 판정이 푼 실제 자리라 마지막 이름의
     // 링크는 따라가지 않는다(설정 파일 자리의 링크).
     let file = std::fs::OpenOptions::new()
@@ -146,7 +98,8 @@ pub fn read(path: &Path) -> AppResult<ReadResult> {
     if !meta.is_file() {
         return Err(not_a_file(path));
     }
-    if meta.len() > MAX_READ_BYTES {
+    let limit = if force { u64::MAX - 1 } else { MAX_READ_BYTES };
+    if meta.len() > limit {
         return Ok(ReadResult {
             content: None,
             version: large_version(&meta),
@@ -155,8 +108,8 @@ pub fn read(path: &Path) -> AppResult<ReadResult> {
         });
     }
     let mut bytes = Vec::with_capacity(meta.len() as usize);
-    file.take(MAX_READ_BYTES + 1).read_to_end(&mut bytes)?;
-    if bytes.len() as u64 > MAX_READ_BYTES {
+    file.take(limit + 1).read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > limit {
         // 연 뒤에 커졌다.
         return Ok(ReadResult {
             content: None,
@@ -181,7 +134,8 @@ pub fn read(path: &Path) -> AppResult<ReadResult> {
 
 /// 디스크에 있는 지금 버전. 파일이 없으면 `None`.
 fn disk_version(path: &Path) -> AppResult<Option<String>> {
-    match read(path) {
+    // 크기와 상관없이 내용으로 버전을 낸다 — 확인하고 연 큰 파일의 버전(내용 기준)과 맞아야 저장이 충돌로 보지 않는다.
+    match read(path, true) {
         Ok(r) => Ok(Some(r.version)),
         Err(e) if e.kind == crate::error::NOT_FOUND => Ok(None),
         Err(e) => Err(e),

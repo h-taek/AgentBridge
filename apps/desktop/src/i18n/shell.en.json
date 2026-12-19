@@ -123,5 +123,7 @@
   "left.deleteProjectFailed": "Could not delete the project: {0}",
   "left.openFolder": "Open Folder",
   "cmd.reloadWindow": "Reload Window",
-  "cmd.reloadWindow.desc": "Reload the window. Sessions keep running and reattach"
+  "cmd.reloadWindow.desc": "Reload the window. Sessions keep running and reattach",
+  "drop.prompt": "Hold {0} to insert into the input",
+  "drop.insert": "Drop with Shift to insert paths"
 }

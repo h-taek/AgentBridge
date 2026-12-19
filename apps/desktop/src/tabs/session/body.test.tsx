@@ -15,6 +15,8 @@ const calls: string[] = [];
 /** 참이 아니면 앱 설정 읽기를 이 약속이 풀릴 때까지 붙잡는다(초기화 중 상태를 만든다). */
 const gate = { p: null as Promise<void> | null };
 let failCreate = false;
+/** session.list가 답하는 세션 목록. */
+let sessionList: unknown[] = [];
 
 vi.mock('../../core/client', () => ({
   attachSession: async (t: AttachTarget): Promise<SessionAttach> => {
@@ -37,9 +39,14 @@ vi.mock('../../core/client', () => ({
       release: () => undefined,
     };
   },
-  request: async (method: string, params: { dataBase64?: string }) => {
+  request: async (method: string, params: { dataBase64?: string; path?: string }) => {
     if (method === 'session.input') calls.push(`input ${atob(params.dataBase64 ?? '')}`);
-    if (method === 'session.list') return [];
+    if (method === 'attachment.import') {
+      calls.push(`import ${params.path}`);
+      if (params.path?.includes('bad')) throw new Error('읽을 수 없음');
+      return { path: `/att/${params.path!.split('/').pop()}` };
+    }
+    if (method === 'session.list') return sessionList;
     if (method === 'session.focus') calls.push(`focus ${(params as { cols?: number }).cols}`);
     return method === 'attachment.save' ? { path: '/att/a.png' } : {};
   },
@@ -217,19 +224,41 @@ describe('세션 탭이 붙는 때', () => {
     expect(store.state.newSessionDraft).toEqual({ workspacePath: '/ws/a', ...pending });
     dispose();
   });
-  // 잡는 결함: 세션 탭이 끌어 놓기의 묶음 id를 접수·읽기에 넘기지 않아 백엔드가 거절하거나, 한 묶음에 같은 경로가 두 번이면
-  // 두 번 읽어 같은 첨부가 두 번 들어가거나, 끝난 묶음을 닫지 않아 권한이 남는다.
-  it('끌어 놓기는 그 묶음을 접수하고 경로마다 한 번 읽은 뒤 닫는다', async () => {
+  // 잡는 결함: Finder에서 Shift로 놓은 파일을 첨부로 복사하지 않고 원래 경로를 넣거나, 폴더까지 복사하려 하거나, 복사하지 못한
+  // 파일을 조용히 빼먹는다(spec/02 6.3절 파일 끌어 놓기, spec/03 4절 attachment.import).
+  it('Finder 파일은 core 첨부로 복사한 @경로, 폴더는 그 경로를 넣고 실패는 안내로 돌려준다', async () => {
     store.openWorkspace('/ws/a');
+    sessionList = [{ sessionId: 's3', model: 'claude', running: true, activity: 'idle', title: 'x', cwd: '/ws/a' }];
     const { dispose, setVisible } = mount('s3');
     setVisible(true);
     await settle();
+    await store.refreshSessions('/ws/a');
     calls.length = 0;
-    await live.get('t-s3')!.dropPaths(7, ['/x/a.png', '/x/a.png']);
+    const failed = await live.get('t-s3')!.dropFiles(['/x/a.png', '/ws/a/sub', '/x/bad.bin'], [false, true, false]);
     await settle();
-    expect(calls.filter((c) => c.startsWith('drop_'))).toEqual(['drop_accept 7', 'drop_read 7 /x/a.png', 'drop_done 7']);
+    expect(calls.filter((c) => !c.startsWith('focus'))).toEqual(['import /x/a.png', 'import /x/bad.bin', 'input @/att/a.png @sub ']);
+    expect(failed).toContain('bad.bin');
+    sessionList = [];
     dispose();
   });
+
+  // 잡는 결함: 파일 트리에서 끌어 온 경로가 `@` 없이, 세션 폴더 안인데 절대 경로로, 빈칸 든 경로가 인용 없이 들어가거나,
+  // 워크스페이스 파일을 첨부로 복사한다(spec/02 6.1절).
+  it('파일 트리에서 끌어 온 경로는 첨부 없이 세션 폴더 기준 @경로로 넣는다', async () => {
+    store.openWorkspace('/ws/a');
+    sessionList = [{ sessionId: 's9', model: 'claude', running: true, activity: 'idle', title: 'x', cwd: '/ws/a' }];
+    const { dispose, setVisible } = mount('s9');
+    setVisible(true);
+    await settle();
+    await store.refreshSessions('/ws/a');
+    calls.length = 0;
+    live.get('t-s9')!.insertPaths(['/ws/a/src/x.ts', '/ws/a/my file.md', '/other/y.ts']);
+    await settle();
+    expect(calls).toEqual(['input @src/x.ts @"my file.md" @/other/y.ts ']);
+    sessionList = [];
+    dispose();
+  });
+
   // 잡는 결함: 앱 설정에서 글꼴 크기를 바꿔도 열린 터미널에 전해지지 않아 옛 글자 크기로 남는다.
   it('a changed app font size reaches an open terminal', async () => {
     store.openWorkspace('/ws/a');

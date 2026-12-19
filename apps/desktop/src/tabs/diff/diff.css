@@ -37,6 +37,7 @@
 .diff-tab .dt-half b { font-weight: 400; color: #6e7681; text-align: right; padding-right: 8px; cursor: pointer; }
 .diff-tab .dt-half i { font-style: normal; color: #6e7681; text-align: center; }
 .diff-tab .dt-msg { padding: 14px; color: #9d9d9d; font: 12.5px/1.5 -apple-system, sans-serif; }
+.diff-tab .dt-msg .btn2 { display: block; margin-top: 10px; }
 /* 메모 덩어리: 줄과 메모 칸을 한 덩어리로 묶는다(목업 05 .cmt · .frow · .note). 글꼴은 칸이 따로 정한다. */
 .diff-tab .dt-cmt { position: relative; }
 /* 메모 칸: 통합 보기는 코드 열(줄 번호 40 + 40, 부호 18) 아래에서, 나란히 보기는 왼쪽 반의 코드 열(40 + 18) 아래에서 시작한다. */
