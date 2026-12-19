@@ -45,5 +45,13 @@
   "cmd.zoomOut.desc": "Zoom out the web page, remembered per site",
   "cmd.zoomReset": "Reset Page Zoom",
   "cmd.zoomReset.desc": "Reset the web page to 100%",
-  "zoomReset": "Reset to 100%"
+  "zoomReset": "Reset to 100%",
+  "loadFailed": "Can't open the page",
+  "fail.1001": "The request timed out.",
+  "fail.1003": "A server with the specified hostname could not be found.",
+  "fail.1004": "Could not connect to the server.",
+  "fail.1005": "The network connection was lost.",
+  "fail.1009": "The Internet connection appears to be offline.",
+  "fail.1200": "A secure connection could not be made.",
+  "fail.1202": "The certificate for this server is invalid."
 }

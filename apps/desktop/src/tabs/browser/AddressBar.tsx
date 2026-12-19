@@ -12,6 +12,8 @@ export function AddressBar(props: {
   error?: string;
   /** 처음부터 입력 칸에 초점을 둔다(빈 탭). */
   autofocus?: boolean;
+  /** 불러오는 중이면 0~1, 아니면 null. 바 아래 모서리에 진행 막대를 그린다(spec/02 6.3절). */
+  progress?: number | null;
 }) {
   const [draft, setDraft] = createSignal<string | null>(null);
   let input!: HTMLInputElement;
@@ -61,6 +63,9 @@ export function AddressBar(props: {
         </span>
         {props.right}
       </div>
+      <Show when={props.progress != null}>
+        <div class="bbar-progress" data-probe="browser.top.progress" style={{ width: `${Math.round(props.progress! * 1000) / 10}%` }} />
+      </Show>
       <Show when={props.error}>
         <div class="bbar-err" role="alert" data-probe="browser.top.error">
           {props.error}

@@ -1,5 +1,6 @@
 //! 탭 웹뷰(WKWebView)에 직접 닿는 일: 둥근 모서리, 지금 상태 읽기, 이동 기록 이동, 사진. 모두 `with_webview`가 넘겨 준
 //! WKWebView 포인터로 메인 스레드에서 한다. 이 파일의 `unsafe`는 전부 "포인터가 그 클로저 안에서 살아 있는 WKWebView다"에 기댄다.
+//! 이동 시작·실패 알림(`hook_navigation`)은 wry가 받지 않는 WKNavigationDelegate 메서드를 wry의 위임 클래스에 덧붙여 받는다.
 
 use serde::Serialize;
 
@@ -12,7 +13,26 @@ pub struct PageState {
     pub can_go_back: bool,
     pub can_go_forward: bool,
     pub loading: bool,
+    /// 불러온 정도 0~1(WKWebView `estimatedProgress`). 주소 칸 아래 진행 막대가 따른다.
+    pub progress: f64,
 }
+
+/// 탭 웹뷰의 메인 프레임 이동 알림(WKNavigationDelegate는 메인 프레임 이동만 알린다).
+#[derive(Debug, Clone, PartialEq)]
+pub enum NavSignal {
+    /// 이동을 시작했다(`didStartProvisionalNavigation`).
+    Started,
+    /// 이동이 실패했다(`didFailProvisionalNavigation`·`didFailNavigation`). 실패로 볼지는 `policy::is_load_failure`가 가른다.
+    Failed {
+        domain: String,
+        code: i64,
+        message: String,
+        url: Option<String>,
+    },
+}
+
+/// 알림을 받는 곳: (WKWebView 포인터 값, 알림). 어느 탭 웹뷰인지는 받는 쪽이 포인터로 찾는다(메인 웹뷰도 같은 위임 클래스를 쓴다).
+pub type NavSink = Box<dyn Fn(usize, NavSignal) + Send + Sync>;
 
 #[cfg(target_os = "macos")]
 mod imp {
@@ -31,6 +51,11 @@ mod imp {
     /// 안전한 곳에서 부르는 짧은 틀: `ptr`을 WKWebView 참조로 본다.
     pub(super) unsafe fn view<'a>(ptr: *mut c_void) -> &'a AnyObject {
         unsafe { &*(ptr as *mut AnyObject) }
+    }
+
+    /// C 문자열 → NSString(자동 해제).
+    pub(super) unsafe fn nsstring(s: &CStr) -> *mut AnyObject {
+        unsafe { msg_send![class!(NSString), stringWithUTF8String: s.as_ptr()] }
     }
 
     /// NSString 포인터 → Rust 문자열. 널이면 빈 문자열이다.
@@ -89,6 +114,7 @@ mod imp {
                 can_go_back: msg_send![wv, canGoBack],
                 can_go_forward: msg_send![wv, canGoForward],
                 loading: msg_send![wv, isLoading],
+                progress: msg_send![wv, estimatedProgress],
             }
         }
     }
@@ -213,6 +239,121 @@ mod ua {
 #[cfg(target_os = "macos")]
 pub use ua::{default_user_agent, safari_version};
 
+#[cfg(target_os = "macos")]
+mod nav {
+    //! wry의 위임 클래스(`WryNavigationDelegate`)에 이동 시작·실패 메서드를 덧붙인다. wry가 이 셋을 구현하지 않아 덧붙이기가
+    //! 성공하고, 이미 있으면(`class_addMethod`가 NO) 아무것도 바꾸지 않는다. WebKit은 위임을 걸 때 어느 메서드가 있는지 읽어
+    //! 두므로 덧붙이기는 탭 웹뷰를 만들기 전에 한다(메인 웹뷰는 그 전에 걸려 이 알림을 받지 않는다).
+    use std::ffi::{CStr, c_char, c_void};
+    use std::sync::OnceLock;
+
+    use objc2::ffi::class_addMethod;
+    use objc2::runtime::{AnyClass, AnyObject, Imp, Sel};
+    use objc2::{msg_send, sel};
+
+    use super::{NavSignal, NavSink};
+
+    static SINK: OnceLock<NavSink> = OnceLock::new();
+
+    fn send(webview: *mut AnyObject, signal: NavSignal) {
+        if let Some(sink) = SINK.get() {
+            sink(webview as usize, signal);
+        }
+    }
+
+    extern "C-unwind" fn did_start(
+        _this: *mut AnyObject,
+        _sel: Sel,
+        webview: *mut AnyObject,
+        _nav: *mut AnyObject,
+    ) {
+        send(webview, NavSignal::Started);
+    }
+
+    extern "C-unwind" fn did_fail(
+        _this: *mut AnyObject,
+        _sel: Sel,
+        webview: *mut AnyObject,
+        _nav: *mut AnyObject,
+        error: *mut AnyObject,
+    ) {
+        if error.is_null() {
+            return;
+        }
+        // WebKit이 넘긴 error가 살아 있는 NSError다.
+        let signal = unsafe {
+            let error = &*error;
+            let code: isize = msg_send![error, code];
+            let domain: *mut AnyObject = msg_send![error, domain];
+            let message: *mut AnyObject = msg_send![error, localizedDescription];
+            let info: *mut AnyObject = msg_send![error, userInfo];
+            let url = if info.is_null() {
+                None
+            } else {
+                let key = super::imp::nsstring(c"NSErrorFailingURLStringKey");
+                let v: *mut AnyObject = msg_send![&*info, objectForKey: key];
+                let text = super::imp::string(v);
+                (!text.is_empty()).then_some(text)
+            };
+            NavSignal::Failed {
+                domain: super::imp::string(domain),
+                code: code as i64,
+                message: super::imp::string(message),
+                url,
+            }
+        };
+        send(webview, signal);
+    }
+
+    /// 한 번만 건다. 위임 클래스는 이미 떠 있는 웹뷰 `ptr`(메인 웹뷰)의 위임 객체에서 얻는다 — wry가 같은 클래스를 모든 웹뷰에
+    /// 쓰고, 등록 이름은 wry가 정하므로 이름으로 찾지 않는다. 위임이 없으면 걸지 않고 false다.
+    pub fn hook_navigation(ptr: *mut c_void, sink: impl FnOnce() -> NavSink) -> bool {
+        if SINK.get().is_some() {
+            return true;
+        }
+        // `ptr`은 살아 있는 WKWebView다(이 파일 머리말).
+        let delegate: *mut AnyObject =
+            unsafe { msg_send![super::imp::view(ptr), navigationDelegate] };
+        if delegate.is_null() {
+            return false;
+        }
+        let cls: &AnyClass = unsafe { &*delegate }.class();
+        if SINK.set(sink()).is_err() {
+            return true;
+        }
+        let cls = cls as *const AnyClass as *mut AnyClass;
+        let add = |sel: Sel, imp: Imp, types: &CStr| unsafe {
+            class_addMethod(cls, sel, imp, types.as_ptr() as *const c_char);
+        };
+        // 형식 문자열: 돌려주는 값 void(v), self(@), _cmd(:), 객체 인자들(@).
+        type Start = extern "C-unwind" fn(*mut AnyObject, Sel, *mut AnyObject, *mut AnyObject);
+        type Fail = extern "C-unwind" fn(
+            *mut AnyObject,
+            Sel,
+            *mut AnyObject,
+            *mut AnyObject,
+            *mut AnyObject,
+        );
+        let start: Imp = unsafe { std::mem::transmute::<Start, Imp>(did_start) };
+        let fail: Imp = unsafe { std::mem::transmute::<Fail, Imp>(did_fail) };
+        add(
+            sel!(webView:didStartProvisionalNavigation:),
+            start,
+            c"v@:@@",
+        );
+        add(
+            sel!(webView:didFailProvisionalNavigation:withError:),
+            fail,
+            c"v@:@@@",
+        );
+        add(sel!(webView:didFailNavigation:withError:), fail, c"v@:@@@");
+        true
+    }
+}
+
+#[cfg(target_os = "macos")]
+pub use nav::hook_navigation;
+
 #[cfg(not(target_os = "macos"))]
 mod imp {
     use std::ffi::c_void;
@@ -235,6 +376,13 @@ mod imp {
     pub fn snapshot(_ptr: *mut c_void, tx: oneshot::Sender<AppResult<String>>) {
         let _ = tx.send(Err(AppError::new(UNAVAILABLE, "macOS에서만 된다")));
     }
+
+    pub fn hook_navigation(_ptr: *mut c_void, _sink: impl FnOnce() -> super::NavSink) -> bool {
+        false
+    }
 }
+
+#[cfg(not(target_os = "macos"))]
+pub use imp::hook_navigation;
 
 pub use imp::{allow_magnification, go, read_state, round_bottom_corners, snapshot};

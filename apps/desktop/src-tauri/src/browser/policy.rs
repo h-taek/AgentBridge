@@ -170,6 +170,16 @@ pub fn with_safari_tail(default: &str, safari_version: &str) -> Option<String> {
     ))
 }
 
+/// 이동 실패 알림 중 '페이지를 열 수 없음' 화면으로 보일 것(spec/02 6.3절). 사용자가 멈추거나 다른 이동에 밀려 취소된 것
+/// (`NSURLErrorCancelled` −999), 탐색 정책이 막은 것(`WebKitErrorFrameLoadInterruptedByPolicyChange` 102 — 짚기 가로채기·`file:`
+/// 막기·내려받기), 플러그인이 맡은 것(203·204)은 실패가 아니다.
+pub fn is_load_failure(domain: &str, code: i64) -> bool {
+    !matches!(
+        (domain, code),
+        ("NSURLErrorDomain", -999) | ("WebKitErrorDomain", 102 | 203 | 204)
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -177,6 +187,15 @@ mod tests {
 
     fn url(text: &str) -> Url {
         Url::parse(text).unwrap()
+    }
+
+    // 잡는 결함: 사용자가 멈추거나 다른 링크를 눌러 취소된 이동, 짚기 가로채기·`file:` 막기 같은 정책 차단이 '페이지를 열 수 없음'
+    // 화면을 띄우거나, 진짜 연결 실패가 화면 없이 버려진다(spec/02 6.3절). 코드 값은 Apple NSURLError·WebKitErrorDomain 문서.
+    #[test]
+    fn cancelled_and_policy_blocked_loads_are_not_failures() {
+        assert!(!is_load_failure("NSURLErrorDomain", -999));
+        assert!(!is_load_failure("WebKitErrorDomain", 102));
+        assert!(is_load_failure("NSURLErrorDomain", -1009));
     }
 
     // 잡는 결함: 원격 페이지가 `file:`·앱 문서(`tauri:`·`http://localhost`가 아닌 앱 스킴)·`javascript:`로 이동해 로컬 자원에 닿는다.

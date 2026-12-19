@@ -18,6 +18,9 @@ const m = vi.hoisted(() => ({
   gate: null as null | Promise<void>,
   seqs: [] as Array<[string, number]>,
   toast: vi.fn(),
+  history: vi.fn(),
+  /** browser_state가 답하는 웹뷰 상태. */
+  page: null as unknown,
 }));
 
 vi.mock('./api', () => ({
@@ -46,8 +49,8 @@ vi.mock('./api', () => ({
   navigate: m.navigate,
   setPick: m.setPick,
   reload: async () => undefined,
-  history: async () => undefined,
-  state: async () => ({ url: 'https://example.com/a', title: '예', canGoBack: false, canGoForward: false, loading: false }),
+  history: m.history,
+  state: async () => m.page,
   close: m.closeView,
 }));
 vi.mock('./pickerScript', () => ({ loadPickerScript: async () => 'SCRIPT' }));
@@ -106,6 +109,8 @@ beforeEach(() => {
   m.open.mockReset().mockResolvedValue(undefined);
   m.closeView.mockReset().mockResolvedValue(undefined);
   m.toast.mockReset();
+  m.history.mockReset().mockResolvedValue(undefined);
+  m.page = { url: 'https://example.com/a', title: '예', canGoBack: true, canGoForward: false, loading: false, progress: 1 };
   m.state.sessions = { [WS]: [session] };
   m.setOverlay!(false);
   setVisible(true);
@@ -222,6 +227,62 @@ describe('WebPage', () => {
     expect(m.navigate).toHaveBeenCalledWith('t-1', 'https://example.com/a');
     await flush();
     expect(host.querySelector('[data-probe="browser.state"]')).toBeNull();
+  });
+
+  // 잡는 결함: 이동이 실패해도 앞 페이지가 그대로 보여 끊긴 줄 모르거나, 다시 불러오기가 열려던 주소가 아니라 앞 페이지를 다시 연다
+  // (spec/02 6.3절).
+  it('covers a failed load with the error and its address, and retries that address', async () => {
+    await mount();
+    m.calls.length = 0;
+    m.handler!({ type: 'failed', id: 't-1', domain: 'NSURLErrorDomain', code: -1009, message: 'system text', url: 'https://down.example/x' });
+    await flush();
+    const box = host.querySelector('[data-probe="browser.state"]')!;
+    expect(box.getAttribute('data-state')).toBe('loadFailed');
+    // 자주 나는 연결 오류는 웹 엔진의 시스템 언어 문구가 아니라 앱 언어(시험은 영어)의 문구다.
+    expect(box.textContent).toContain('The Internet connection appears to be offline.');
+    expect(box.textContent).not.toContain('system text');
+    expect(m.calls).toContain('hide');
+    expect(host.querySelector<HTMLInputElement>('[data-probe="browser.top.url"] input')!.value).toBe('https://down.example/x');
+    host.querySelector<HTMLElement>('[data-probe="browser.state.retry"]')!.click();
+    expect(m.navigate).toHaveBeenCalledWith('t-1', 'https://down.example/x');
+    await flush();
+    expect(host.querySelector('[data-probe="browser.state"]')).toBeNull();
+  });
+
+  // 잡는 결함: 실패 화면에서 뒤로를 누르면 웹뷰 기록이 한 번 더 뒤로 가 실패 전 페이지를 건너뛰거나, 다음 이동이 시작돼도 실패 화면이
+  // 남는다(Safari: 뒤로는 실패 전 페이지).
+  it('leaves the failure for the page before it on back, and on the next navigation', async () => {
+    await mount();
+    m.handler!({ type: 'failed', id: 't-1', message: '오류', url: 'https://down.example/x' });
+    await flush();
+    host.querySelector<HTMLElement>('[data-probe="browser.top.back"]')!.click();
+    await flush();
+    expect(host.querySelector('[data-probe="browser.state"]')).toBeNull();
+    expect(m.history).not.toHaveBeenCalled();
+
+    m.handler!({ type: 'failed', id: 't-1', message: '오류', url: 'https://down.example/x' });
+    await flush();
+    m.handler!({ type: 'navStart', id: 't-1' });
+    await flush();
+    expect(host.querySelector('[data-probe="browser.state"]')).toBeNull();
+  });
+
+  // 잡는 결함: 불러오는 동안 진행 막대가 없어 되는지 모르거나, 다 불러온 뒤에도 막대가 남는다(spec/02 6.3절).
+  it('shows the load progress under the address bar until the page has loaded', async () => {
+    await mount();
+    const bar = () => host.querySelector<HTMLElement>('[data-probe="browser.top.progress"]');
+    // 첫 페이지를 다 불러온 막대가 걷힐 때까지 기다린다.
+    await new Promise((r) => setTimeout(r, 300));
+    expect(bar()).toBeNull();
+    m.page = { url: 'https://example.com/b', title: '', canGoBack: true, canGoForward: false, loading: true, progress: 0.5 };
+    m.handler!({ type: 'navStart', id: 't-1' });
+    await new Promise((r) => setTimeout(r, 150));
+    expect(bar()?.style.width).toBe('50%');
+    m.page = { url: 'https://example.com/b', title: '', canGoBack: true, canGoForward: false, loading: false, progress: 1 };
+    await new Promise((r) => setTimeout(r, 150));
+    expect(bar()?.style.width).toBe('100%');
+    await new Promise((r) => setTimeout(r, 300));
+    expect(bar()).toBeNull();
   });
 
   // 잡는 결함: 탭을 닫아도 자식 웹뷰가 남아 화면 위에 떠 있다.

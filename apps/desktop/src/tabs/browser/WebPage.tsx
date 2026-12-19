@@ -3,6 +3,7 @@
 // - 오버레이(메뉴·확인 창·검색 창)나 짚기 패널·세션 선택 창이 웹뷰와 겹치면 웹뷰의 사진을 같은 자리에 깔고 웹뷰를 숨긴다. 닫히면 되돌린다.
 // - 짚은 요소는 백엔드가 `abpick:` 탐색 가로채기로 받아 이벤트로 준다. 짚기 모드일 때만 받는다.
 // - 웹 프로세스가 죽으면 웹뷰를 숨기고 '다시 불러오기'를 안내한다.
+// - 불러오는 동안 주소 칸 아래에 진행 막대를 그리고, 이동이 실패하면 웹뷰를 숨기고 '페이지를 열 수 없음'을 띄운다(spec/02 6.3절).
 import { createEffect, createMemo, createSignal, on, onCleanup, onMount, Show, untrack } from 'solid-js';
 import { buildPagePrompt } from '@agentbridge/ui/payload';
 import { t } from '../../i18n';
@@ -28,6 +29,15 @@ function cornerRadius(el: HTMLElement): number {
 }
 
 const STATE_POLL_MS = 1000;
+/** 자주 나는 연결 오류(NSURLErrorDomain)는 앱 언어의 문구로 보인다. 나머지는 웹 엔진의 문구(시스템 언어)다. */
+const KNOWN_FAILURES = new Set([-1001, -1003, -1004, -1005, -1009, -1200, -1202]);
+function failureText(domain: string, code: number, message: string): string {
+  return domain === 'NSURLErrorDomain' && KNOWN_FAILURES.has(code) ? t(`browser.fail.${-code}`) : message;
+}
+/** 불러오는 동안은 진행 막대가 따라가게 더 자주 읽는다. */
+const LOADING_POLL_MS = 100;
+/** 다 불러온 뒤 끝까지 찬 막대를 보이는 시간. */
+const BAR_DONE_MS = 250;
 
 export function WebPage(props: {
   tabId: string;
@@ -47,10 +57,14 @@ export function WebPage(props: {
   const firstUrl = untrack(() => props.url);
   let stage!: HTMLDivElement;
 
-  const [web, setWeb] = createSignal<api.WebState>({ url: firstUrl, title: '', canGoBack: false, canGoForward: false, loading: true });
+  const [web, setWeb] = createSignal<api.WebState>({ url: firstUrl, title: '', canGoBack: false, canGoForward: false, loading: true, progress: 0 });
   const [opened, setOpened] = createSignal(false);
   const [dead, setDead] = createSignal(false);
   const [failed, setFailed] = createSignal('');
+  /** 마지막 이동이 실패했다(웹 엔진의 오류 문구와 열려던 주소). 다음 이동이 시작되면 걷는다. */
+  const [loadFail, setLoadFail] = createSignal<{ message: string; url: string | null } | null>(null);
+  /** 진행 막대(0~1). 불러오지 않을 때는 null. */
+  const [bar, setBar] = createSignal<number | null>(null);
   const [shot, setShot] = createSignal<string | null>(null);
   // 오버레이가 웹뷰와 실제로 겹치는가(메뉴·팝오버·알림은 자기 사각형, 확인 창·검색 창은 창 전체). 겹칠 때만 사진으로 바꾼다.
   const [overlaps, setOverlaps] = createSignal(false);
@@ -82,7 +96,7 @@ export function WebPage(props: {
 
   /** 웹뷰와 겹쳐 가리는 것이 있다. 가려진 동안은 사진을 깐다. */
   const covered = () => overlaps() || picker.panelOpen() || picker.picker() !== '';
-  const shown = () => props.visible && opened() && !dead() && !failed();
+  const shown = () => props.visible && opened() && !dead() && !failed() && !loadFail();
 
   async function refresh(): Promise<void> {
     if (!opened() || disposed) return;
@@ -120,6 +134,20 @@ export function WebPage(props: {
     }
   }
 
+  // 진행 막대: 불러오는 동안 진행률을 따르고(처음부터 조금 차 있게), 끝나면 끝까지 채운 뒤 걷는다. 실패면 바로 걷는다.
+  let barTimer: ReturnType<typeof setTimeout> | undefined;
+  createEffect(() => {
+    const { loading, progress } = web();
+    clearTimeout(barTimer);
+    if (loadFail() || failed()) setBar(null);
+    else if (loading) setBar(Math.max(0.1, progress));
+    else if (untrack(bar) !== null) {
+      setBar(1);
+      barTimer = setTimeout(() => setBar(null), BAR_DONE_MS);
+    }
+  });
+  onCleanup(() => clearTimeout(barTimer));
+
   createEffect(() => {
     const z = zoom();
     if (!opened() || dead() || z === appliedZoom) return;
@@ -132,13 +160,29 @@ export function WebPage(props: {
     if (props.visible && !opened() && !failed()) void startOpen();
   });
 
+  let poll: ReturnType<typeof setTimeout> | undefined;
+  let schedulePoll = (): void => undefined;
+
   onMount(() => {
     void loadSiteZoom();
     // eslint-disable-next-line solid/reactivity -- 백엔드 이벤트 처리기라 신호는 그 순간 값을 읽는다(추적할 일이 아니다).
     const off = api.onEvents(id, (e) => {
       switch (e.type) {
         case 'load':
-          if (e.phase === 'started') picker.pageChanged();
+          if (e.phase === 'started') {
+            picker.pageChanged();
+            setLoadFail(null);
+          }
+          void refresh();
+          break;
+        case 'navStart':
+          setLoadFail(null);
+          setWeb((w) => ({ ...w, loading: true, progress: 0 }));
+          schedulePoll();
+          break;
+        case 'failed':
+          setLoadFail({ message: failureText(e.domain, e.code, e.message), url: e.url ?? web().url ?? reportedUrl });
+          picker.setAgent(false);
           void refresh();
           break;
         case 'title':
@@ -185,9 +229,20 @@ export function WebPage(props: {
       }
     };
     raf = requestAnimationFrame(tick);
-    const poll = setInterval(() => {
-      if (shown()) void refresh();
-    }, STATE_POLL_MS);
+    // 상태 읽기: 보이는 동안 1초마다, 불러오는 동안은 0.1초마다.
+    // eslint-disable-next-line solid/reactivity -- 타이머 처리기라 신호는 그 순간 값을 읽는다(추적할 일이 아니다).
+    schedulePoll = () => {
+      clearTimeout(poll);
+      poll = setTimeout(
+        () => {
+          void (shown() || web().loading ? refresh() : Promise.resolve()).finally(() => {
+            if (!disposed) schedulePoll();
+          });
+        },
+        web().loading ? LOADING_POLL_MS : STATE_POLL_MS,
+      );
+    };
+    schedulePoll();
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape' && props.visible && props.focused) picker.escape();
     };
@@ -195,7 +250,8 @@ export function WebPage(props: {
     onCleanup(() => {
       off();
       cancelAnimationFrame(raf);
-      clearInterval(poll);
+      clearTimeout(poll);
+      schedulePoll = () => undefined;
       document.removeEventListener('keydown', onKey);
     });
   });
@@ -271,6 +327,17 @@ export function WebPage(props: {
     setDead(false);
     void api.navigate(id, web().url ?? reportedUrl).catch(() => undefined);
   };
+  /** 실패 화면의 다시 불러오기: 웹뷰는 앞 페이지에 있으므로 열려던 주소로 다시 간다. */
+  const retryFailed = () => {
+    const url = loadFail()?.url ?? web().url ?? reportedUrl;
+    setLoadFail(null);
+    void api.navigate(id, url).catch(() => undefined);
+  };
+  /** 실패 화면에서 뒤로: 웹뷰는 아직 앞 페이지에 있으므로 화면만 걷는다(Safari). */
+  const back = () => {
+    if (loadFail()) setLoadFail(null);
+    else void api.history(id, -1).catch(() => undefined);
+  };
 
   const placement = () => {
     const s = stage.getBoundingClientRect();
@@ -280,18 +347,19 @@ export function WebPage(props: {
   return (
     <>
       <AddressBar
-        value={web().url ?? props.url}
+        value={loadFail()?.url ?? web().url ?? props.url}
+        progress={bar()}
         onSubmit={props.onSubmit}
         error={props.addressError}
         left={
           <>
-            <span class="br-ib" classList={{ dis: lock() || !web().canGoBack }} role="button" title={t('browser.back')} data-probe="browser.top.back" onClick={nav(() => api.history(id, -1))}>
+            <span class="br-ib" classList={{ dis: lock() || (!web().canGoBack && !loadFail()) }} role="button" title={t('browser.back')} data-probe="browser.top.back" onClick={() => !lock() && opened() && !dead() && back()}>
               <BrowserIcon name="back" />
             </span>
             <span class="br-ib" classList={{ dis: lock() || !web().canGoForward }} role="button" title={t('browser.forward')} data-probe="browser.top.fwd" onClick={nav(() => api.history(id, 1))}>
               <BrowserIcon name="fwd" />
             </span>
-            <span class="br-ib" classList={{ dis: lock() }} role="button" title={t('browser.reload')} data-probe="browser.top.reload" onClick={nav(() => api.reload(id))}>
+            <span class="br-ib" classList={{ dis: lock() }} role="button" title={t('browser.reload')} data-probe="browser.top.reload" onClick={() => (loadFail() ? retryFailed() : nav(() => api.reload(id))())}>
               <Icon name="reload" size={15} />
             </span>
           </>
@@ -321,6 +389,20 @@ export function WebPage(props: {
       <div class="br-stage" ref={stage} data-probe="browser.stage">
         <Show when={shot()}>
           <img class="br-shot" src={shot()!} alt="" data-probe="browser.shot" />
+        </Show>
+        <Show when={!dead() && !failed() && loadFail()}>
+          {(f) => (
+            <div class="br-state" data-probe="browser.state" data-state="loadFailed">
+              <div class="br-title">{t('browser.loadFailed')}</div>
+              <div class="br-msg">{f().message}</div>
+              <Show when={f().url}>
+                <div class="br-msg br-url">{f().url}</div>
+              </Show>
+              <button type="button" class="br-btn" data-probe="browser.state.retry" onClick={retryFailed}>
+                {t('browser.reloadPage')}
+              </button>
+            </div>
+          )}
         </Show>
         <Show when={dead() || failed()}>
           <div class="br-state" data-probe="browser.state" data-state={dead() ? 'dead' : 'failed'}>

@@ -68,6 +68,7 @@ const T_SITES: { file: string; prefix: string; values: readonly string[] | 'open
   { file: 'screens/settings/pages/Context.tsx', prefix: 'settings.policy.', values: POLICIES },
   { file: 'screens/settings/pages/Context.tsx', prefix: 'settings.detail.', values: DETAILS },
   { file: 'screens/memory/MemoryScreen.tsx', prefix: 'memory.group.', values: ['pinned', ...TYPE_ORDER] }, // 고정 묶음 + memory/model.ts TYPE_ORDER
+  { file: 'tabs/browser/WebPage.tsx', prefix: 'browser.fail.', values: ['1001', '1003', '1004', '1005', '1009', '1200', '1202'] }, // WebPage.tsx KNOWN_FAILURES(부호를 뗀 값)
 ];
 
 /** 번역 키를 다른 모양으로 만드는 명시한 자리. 템플릿 글(`text`)이 그 파일에 있어야 한다(없으면 표가 낡았다). */

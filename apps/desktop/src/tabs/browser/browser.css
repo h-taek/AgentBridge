@@ -11,6 +11,16 @@
   position: relative;
   flex-shrink: 0;
 }
+/* 불러오는 동안 바 아래 모서리의 진행 막대(Safari). 웹뷰가 바로 아래를 덮으므로 바 안쪽 맨 아래에 그린다. */
+.bbar-progress {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  height: 2px;
+  background: rgba(255, 255, 255, 0.55);
+  transition: width 0.2s ease-out;
+  pointer-events: none;
+}
 .bbar {
   display: flex;
   align-items: center;
@@ -141,12 +151,21 @@
   background: var(--edit);
   color: var(--dim);
 }
+.br-title {
+  font-size: 13px;
+  color: var(--fg);
+}
 .br-msg {
   max-width: 280px;
   margin-top: 2px;
   font-size: 11.5px;
   color: var(--dim);
   text-align: center;
+}
+.br-url {
+  max-width: 360px;
+  word-break: break-all;
+  opacity: 0.7;
 }
 .br-load {
   font-size: 11px;

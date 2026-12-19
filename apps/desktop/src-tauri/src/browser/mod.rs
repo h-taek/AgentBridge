@@ -11,8 +11,11 @@
 //!   안내한다.
 //! - 메인 문서가 새로 뜨면(`browser_subscribe`) 앞 문서가 만든 웹뷰는 모두 닫는다.
 //!
+//! - 메인 프레임 이동의 시작과 실패는 wry가 알리지 않아 `native::hook_navigation`으로 받는다(spec/02 6.3절 진행 막대·'페이지를 열 수
+//!   없음' 화면). 위임 알림은 WKWebView 포인터로 오므로 탭 웹뷰를 만들 때 포인터 → 라벨을 적어 둔다.
+//!
 //! 프런트로 가는 채널 메시지: `{ type: 'load', id, phase: 'started' | 'finished', url }`, `{ type: 'title', id, title }`,
-//! `{ type: 'pick', id, msg }`, `{ type: 'dead', id }`.
+//! `{ type: 'pick', id, msg }`, `{ type: 'dead', id }`, `{ type: 'navStart', id }`, `{ type: 'failed', id, domain, code, message, url }`.
 
 mod native;
 mod policy;
@@ -33,8 +36,8 @@ use tokio::sync::oneshot;
 use crate::error::{AppError, AppResult, NOT_FOUND, UNAVAILABLE};
 use native::PageState;
 use policy::{
-    Bounds, MAX_PICK_BYTES, MAX_SCRIPT_BYTES, Navigation, PickRequest, id_of, is_picked_element,
-    is_rect, judge, label_of, parse_web_url, with_safari_tail,
+    Bounds, MAX_PICK_BYTES, MAX_SCRIPT_BYTES, Navigation, PickRequest, id_of, is_load_failure,
+    is_picked_element, is_rect, judge, label_of, parse_web_url, with_safari_tail,
 };
 
 /// 브라우저 탭 웹뷰(라벨 `browser-*`)가 부를 수 있는 앱 명령. 메인 웹뷰가 아닌 웹뷰는 이 함수가 허락한 명령만 쓴다.
@@ -56,6 +59,8 @@ struct Inner {
     layout_seq: Mutex<HashMap<String, u64>>,
     /// 탭 웹뷰에 쓸 User-Agent(엔진 기본 + Safari 꼬리, `learn_user_agent`). 아직 모르거나 붙일 것이 없으면 엔진 기본값을 쓴다.
     user_agent: Mutex<Option<String>>,
+    /// 탭 웹뷰의 WKWebView 포인터 값 → 라벨. 이동 시작·실패 알림이 어느 탭의 것인지 찾는다.
+    natives: Mutex<HashMap<usize, String>>,
 }
 
 /// 짚기 메시지 하나에 대한 판정.
@@ -90,6 +95,30 @@ fn new_nonce() -> String {
 }
 
 impl Browser {
+    /// 위임이 알린 이동 시작·실패를 그 탭의 메시지로 보낸다. 탭 웹뷰가 아닌 웹뷰의 알림과 실패가 아닌 취소는 버린다.
+    fn nav_signal(&self, ptr: usize, signal: native::NavSignal) {
+        let Some(label) = self.0.natives.lock().unwrap().get(&ptr).cloned() else {
+            return;
+        };
+        let Some(id) = id_of(&label) else { return };
+        match signal {
+            native::NavSignal::Started => self.emit(json!({ "type": "navStart", "id": id })),
+            native::NavSignal::Failed {
+                domain,
+                code,
+                message,
+                url,
+            } => {
+                if is_load_failure(&domain, code) {
+                    self.emit(json!({
+                        "type": "failed", "id": id, "domain": domain, "code": code,
+                        "message": message, "url": url,
+                    }));
+                }
+            }
+        }
+    }
+
     fn emit(&self, message: Value) {
         if let Some(channel) = self.0.sink.lock().unwrap().as_ref() {
             let _ = channel.send(message);
@@ -222,6 +251,7 @@ fn close_all<R: Runtime>(app: &AppHandle<R>, browser: &Browser) {
     browser.0.armed.lock().unwrap().clear();
     browser.0.visible.lock().unwrap().clear();
     browser.0.layout_seq.lock().unwrap().clear();
+    browser.0.natives.lock().unwrap().clear();
     for (label, webview) in app.webviews() {
         if id_of(&label).is_some() {
             let _ = webview.close();
@@ -274,6 +304,21 @@ async fn browser_open<R: Runtime>(
     let window = app
         .get_window("main")
         .ok_or_else(|| AppError::new(NOT_FOUND, "메인 창이 없다"))?;
+    // 위임 메서드 덧붙이기는 탭 웹뷰를 만들기 전이어야 그 웹뷰가 알림을 받는다. 위임 클래스는 메인 웹뷰의 위임에서 얻는다.
+    if let Some(main) = app.get_webview("main") {
+        let hook_browser = browser.inner().clone();
+        let (tx, rx) = oneshot::channel();
+        main.with_webview(move |platform| {
+            native::hook_navigation(platform.inner(), move || {
+                Box::new(move |ptr: usize, signal: native::NavSignal| {
+                    hook_browser.nav_signal(ptr, signal)
+                })
+            });
+            let _ = tx.send(());
+        })
+        .map_err(tauri_error)?;
+        let _ = rx.await;
+    }
 
     let nav_browser = browser.inner().clone();
     let nav_label = label.clone();
@@ -355,9 +400,19 @@ async fn browser_open<R: Runtime>(
             .with_webview(move |platform| native::round_bottom_corners(platform.inner(), radius))
             .map_err(tauri_error)?;
     }
-    // 트랙패드 핀치 확대(spec/02 6.3절). 기억하지 않는다.
+    // 트랙패드 핀치 확대(spec/02 6.3절). 기억하지 않는다. 이동 알림을 찾을 포인터도 여기서 적는다.
+    let native_browser = browser.inner().clone();
+    let native_label = label.clone();
     webview
-        .with_webview(move |platform| native::allow_magnification(platform.inner()))
+        .with_webview(move |platform| {
+            native::allow_magnification(platform.inner());
+            native_browser
+                .0
+                .natives
+                .lock()
+                .unwrap()
+                .insert(platform.inner() as usize, native_label);
+        })
         .map_err(tauri_error)?;
     if !visible {
         webview.hide().map_err(tauri_error)?;
@@ -497,6 +552,7 @@ fn browser_close<R: Runtime>(
     browser.disarm(&label);
     browser.set_visible(&label, false);
     browser.0.layout_seq.lock().unwrap().remove(&label);
+    browser.0.natives.lock().unwrap().retain(|_, l| *l != label);
     match app.get_webview(&label) {
         Some(webview) => webview.close().map_err(tauri_error),
         None => Ok(()),

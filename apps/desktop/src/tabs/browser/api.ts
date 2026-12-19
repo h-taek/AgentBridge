@@ -17,6 +17,8 @@ export interface WebState {
   canGoBack: boolean;
   canGoForward: boolean;
   loading: boolean;
+  /** 불러온 정도 0~1. */
+  progress: number;
 }
 
 export type BrowserEvent =
@@ -25,7 +27,11 @@ export type BrowserEvent =
   | { type: 'pick'; id: string; msg: unknown }
   | { type: 'pickTooLarge'; id: string }
   | { type: 'dead'; id: string }
-  | { type: 'focus'; id: string };
+  | { type: 'focus'; id: string }
+  /** 메인 프레임 이동을 시작했다(진행 막대를 켠다). */
+  | { type: 'navStart'; id: string }
+  /** 메인 프레임 이동이 실패했다(취소는 오지 않는다). `message`는 웹 엔진의 오류 문구다. */
+  | { type: 'failed'; id: string; domain: string; code: number; message: string; url: string | null };
 
 const listeners = new Set<(e: BrowserEvent) => void>();
 let subscribed: Promise<void> | null = null;
