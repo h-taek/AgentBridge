@@ -11,5 +11,6 @@
   "addRoots": "Add Folder to Project",
   "exists": "A file or folder '{0}' already exists at this location",
   "failed": "{0}",
-  "saveRootsFailed": "Could not save the project folders: {0}"
+  "saveRootsFailed": "Could not save the project folders: {0}",
+  "dragCount": "{0} items"
 }

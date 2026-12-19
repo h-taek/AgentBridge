@@ -1,10 +1,12 @@
-// 파일 패널 몸이 고른 줄·입력 줄을 스크롤 영역 안으로 데려오는 일. fs·core 연결·Tauri는 가짜다(jsdom에는 배치가 없어 스크롤
-// 영역의 높이·위치를 손으로 준다).
+// 파일 패널 몸이 고른 줄·입력 줄을 스크롤 영역 안으로 데려오는 일과 여러 줄 고르기. fs·core 연결·Tauri는 가짜다(jsdom에는
+// 배치가 없어 스크롤 영역의 높이·위치를 손으로 준다).
 import { render } from 'solid-js/web';
 import { describe, expect, it, vi } from 'vitest';
 import type { FsEntry } from './api';
 
 const disk = new Map<string, FsEntry[]>();
+/** 휴지통으로 옮긴 경로(순서대로). */
+const trashed: string[] = [];
 
 vi.mock('./api', () => ({
   fsList: async (dir: string) => {
@@ -15,7 +17,9 @@ vi.mock('./api', () => ({
   fsCreate: async () => undefined,
   fsRename: async () => undefined,
   fsReveal: async () => undefined,
-  fsTrash: async () => undefined,
+  fsTrash: async (path: string) => {
+    trashed.push(path);
+  },
   onFsChanges: () => () => undefined,
 }));
 vi.mock('./roots', () => ({
@@ -147,6 +151,63 @@ describe('files panel scrolling', () => {
     // 줄: d1…d50(0…49), 새 이름 칸(50)
     expect(shows(50)).toBe(true);
     tree.setEditing(null);
+    dispose();
+  });
+});
+
+describe('files panel multi-select', () => {
+  const row = (sc: HTMLElement, path: string) => sc.querySelector<HTMLElement>(`[data-path="${path}"]`)!;
+  const press = (el: HTMLElement, mods: { metaKey?: boolean; shiftKey?: boolean } = {}) =>
+    el.dispatchEvent(new MouseEvent('click', { bubbles: true, ...mods }));
+  const picked = (sc: HTMLElement) => [...sc.querySelectorAll('.sel')].map((e) => e.getAttribute('data-path'));
+  const openTabs = (ws: string) =>
+    Object.values(store.state.workspaces.find((w) => w.path === ws)?.groups ?? {}).flatMap((g) =>
+      g.tabs.map((t) => (t.data as { path?: string }).path),
+    );
+  const deleteKey = (sc: HTMLElement) =>
+    sc.querySelector('.ftree')!.dispatchEvent(new KeyboardEvent('keydown', { code: 'Backspace', metaKey: true, bubbles: true }));
+
+  // 잡는 결함: ⌘클릭·⇧클릭이 선택을 한 줄로 덮거나 파일을 열고, ⇧클릭 범위가 기준 줄(마지막 ⌘클릭)이 아닌 곳에서 시작하며,
+  // ⌘⌫가 고른 줄 중 하나만 지운다(spec/02 6.1절).
+  // 패널을 먼저 띄워 트리가 패널 안에서 처음 만들어지게 한다(그때 만든 선택 계산이 패널의 다시 계산에 버려져 표시가 안 붙던 결함).
+  it('adds with ⌘-click, ranges with ⇧-click from the last ⌘-clicked row, and deletes every picked row', async () => {
+    seed('/k');
+    const { dispose, sc } = mount('/k');
+    await settle();
+    const tree = treeFor('/k');
+    await tree.load('/k');
+    await settle();
+    press(row(sc, '/k/f1'));
+    press(row(sc, '/k/f3'), { metaKey: true });
+    await settle();
+    expect(picked(sc)).toEqual(['/k/f1', '/k/f3']);
+    press(row(sc, '/k/f5'), { shiftKey: true });
+    await settle();
+    expect(picked(sc)).toEqual(['/k/f3', '/k/f4', '/k/f5']);
+    expect(openTabs('/k')).toEqual(['/k/f1']);
+    trashed.length = 0;
+    deleteKey(sc);
+    await settle();
+    expect(trashed).toEqual(['/k/f3', '/k/f4', '/k/f5']);
+    dispose();
+  });
+
+  // 잡는 결함: 폴더와 그 안의 파일을 함께 골라 지우면 폴더가 먼저 휴지통으로 간 뒤 안의 파일을 또 옮기려다 실패를 띄운다.
+  it('moves a picked folder to the trash once, without the picked rows inside it', async () => {
+    seed('/q');
+    const tree = treeFor('/q');
+    await tree.load('/q');
+    await tree.expand('/q/d');
+    const { dispose, sc } = mount('/q');
+    await settle();
+    // 그냥 누르면 폴더가 접힌다. ⌘클릭으로 고른다.
+    press(row(sc, '/q/d'), { metaKey: true });
+    press(row(sc, '/q/d/in.ts'), { shiftKey: true });
+    await settle();
+    trashed.length = 0;
+    deleteKey(sc);
+    await settle();
+    expect(trashed).toEqual(['/q/d']);
     dispose();
   });
 });

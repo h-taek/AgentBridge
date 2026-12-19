@@ -148,3 +148,23 @@
   background: none;
   color: var(--dim);
 }
+/* 줄 끌기 중 커서 옆에 뜨는 이름표(탭 끌기 .tab-ghost와 같은 겉모양). */
+.files-ghost {
+  position: fixed;
+  left: 0;
+  top: 0;
+  z-index: 1000;
+  pointer-events: none;
+  max-width: 260px;
+  padding: 3px 8px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: 12px;
+  background: #252526;
+  color: var(--ink);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.45);
+  opacity: 0.92;
+}

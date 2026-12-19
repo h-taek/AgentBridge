@@ -2,7 +2,7 @@
 // 워크스페이스를 오가도 펼친 폴더가 남도록 경로마다 하나를 쥐고 있다. 워크스페이스를 닫으면 감시 구독과 읽어 둔 목록을 버리고
 // (펼친 상태는 남긴다) 다시 열면 펼친 폴더를 다시 읽는다. 새 세션 화면의 트리는 열린 워크스페이스여도 따로 둔 미리 보기
 // 트리다(목록 읽기만, 감시하지 않으므로 보일 때마다 다시 읽는다).
-import { batch, createEffect, createRoot, createSignal, type Accessor } from 'solid-js';
+import { batch, createEffect, createMemo, createRoot, createSignal, type Accessor } from 'solid-js';
 import { createStore, produce } from 'solid-js/store';
 import { open as openDialog } from '@tauri-apps/plugin-dialog';
 import { t } from '../../i18n';
@@ -23,9 +23,20 @@ export interface FileTree {
   roots: Accessor<string[]>;
   data: TreeData;
   errors: Record<string, string | undefined>;
+  /** 커서 줄(마지막으로 누르거나 키로 옮긴 줄). 키 이동·새 파일 위치·스크롤이 이 줄을 기준으로 한다. */
   selected: Accessor<string | null>;
-  /** 고른 줄. 폴더인지는 새 파일을 어디에 만들지 정하는 데 쓴다. */
+  /** 그 줄 하나만 고른다(커서·범위 기준도 그 줄). 폴더인지는 새 파일을 어디에 만들지 정하는 데 쓴다. */
   select(path: string | null, isDir?: boolean): void;
+  /** 고른 줄인가(여러 줄 선택). */
+  isPicked(path: string): boolean;
+  /** 고른 줄 전부(고른 순서). */
+  picked: Accessor<readonly string[]>;
+  /** ⌘클릭: 그 줄을 선택에 넣거나 뺀다. 커서·범위 기준은 그 줄이 된다. */
+  togglePick(path: string, isDir: boolean): void;
+  /** ⇧클릭·⇧↑↓: 범위 기준 줄은 그대로 두고 `paths`(화면 순서의 범위)를 고른다. 커서는 `path`로 간다. */
+  pickRange(paths: readonly string[], path: string, isDir: boolean): void;
+  /** 범위 기준 줄(⇧클릭의 시작). */
+  anchor(): string | null;
   editing: Accessor<Editing | null>;
   /** 이름 칸을 연다. 칸의 글은 `draft`에 따로 둔다(목록이 바뀌어 줄이 다시 그려져도 남는다). */
   setEditing(e: Editing | null): void;
@@ -49,9 +60,12 @@ export interface FileTree {
   /** 이름 칸의 글(`draft`)로 바꾼다. */
   commitRename(from: string, isDir: boolean): Promise<void>;
   trash(path: string): Promise<void>;
+  /** 여러 항목을 휴지통으로 옮긴다. 뿌리와, 함께 고른 폴더 안의 항목은 건너뛴다. */
+  trashMany(paths: readonly string[]): Promise<void>;
   revealInFinder(path: string): Promise<void>;
-  copyPath(path: string): Promise<void>;
-  copyRelativePath(path: string): Promise<void>;
+  /** 경로 여럿은 줄바꿈으로 잇는다(VS Code). */
+  copyPath(paths: string | readonly string[]): Promise<void>;
+  copyRelativePath(paths: string | readonly string[]): Promise<void>;
   addRootsFromDialog(): Promise<void>;
   removeRoot(root: string): Promise<void>;
 }
@@ -88,7 +102,24 @@ function create(key: string, isPreview: boolean): Owned {
   const [errors, setErrors] = createStore<Record<string, string | undefined>>({});
   const [selection, setSelection] = createSignal<{ path: string; isDir: boolean } | null>(null);
   const selected = () => selection()?.path ?? null;
-  const select = (path: string | null, isDir = false) => setSelection(path === null ? null : { path, isDir });
+  const [picked, setPicked] = createSignal<readonly string[]>([]);
+  // 트리는 패널의 반응 계산 안에서 처음 만들어질 수 있다. 그 계산이 다시 돌 때 함께 버려지지 않게 자기 뿌리에 둔다.
+  const pickedSet = createRoot(() => createMemo(() => new Set(picked())));
+  let anchor: string | null = null;
+  const select = (path: string | null, isDir = false) =>
+    batch(() => {
+      setSelection(path === null ? null : { path, isDir });
+      setPicked(path === null ? [] : [path]);
+      anchor = path;
+    });
+  /** 사라진 경로(와 그 아래)를 선택에서 뺀다. */
+  const unpick = (gone: readonly string[]) => {
+    const keep = picked().filter((p) => !gone.some((g) => isUnder(p, g)));
+    if (keep.length !== picked().length) setPicked(keep);
+    if (anchor !== null && gone.some((g) => isUnder(anchor!, g))) anchor = null;
+    const sel = selected();
+    if (sel && gone.some((g) => isUnder(sel, g))) setSelection(null);
+  };
   const [editing, setEditingSignal] = createSignal<Editing | null>(null);
   const [draft, setDraft] = createSignal('');
   const setEditing = (e: Editing | null) =>
@@ -190,6 +221,24 @@ function create(key: string, isPreview: boolean): Owned {
     errors,
     selected,
     select,
+    isPicked: (path) => pickedSet().has(path),
+    picked,
+    togglePick(path, isDir) {
+      batch(() => {
+        const cur = picked();
+        setPicked(cur.includes(path) ? cur.filter((p) => p !== path) : [...cur, path]);
+        setSelection({ path, isDir });
+        anchor = path;
+      });
+    },
+    pickRange(paths, path, isDir) {
+      batch(() => {
+        setPicked([...paths]);
+        setSelection({ path, isDir });
+      });
+      anchor ??= path;
+    },
+    anchor: () => anchor,
     editing,
     setEditing,
     draft,
@@ -226,8 +275,7 @@ function create(key: string, isPreview: boolean): Owned {
       if (removed.length) {
         invalidate(removed);
         setData(produce((d) => forget(d, removed)));
-        const sel = selected();
-        if (sel && removed.some((r) => isUnder(sel, r))) select(null);
+        unpick(removed);
       }
       if (rescan.length) refresh(rescan);
       for (const dir of reload) void load(dir, true);
@@ -289,8 +337,29 @@ function create(key: string, isPreview: boolean): Owned {
       }
       invalidate([path]);
       setData(produce((d) => forget(d, [path])));
-      if (selected() && isUnder(selected()!, path)) select(null);
+      unpick([path]);
       await load(parentOf(path), true);
+    },
+    async trashMany(paths) {
+      if (preview()) return;
+      const rs = roots();
+      const list = paths.filter((p) => !rs.includes(p));
+      // 함께 고른 폴더 안의 항목은 그 폴더와 함께 옮겨지므로 따로 옮기지 않는다.
+      const tops = list.filter((p) => !list.some((q) => q !== p && isUnder(p, q)));
+      const done: string[] = [];
+      for (const p of tops) {
+        try {
+          await fsTrash(p);
+          done.push(p);
+        } catch (err) {
+          fail(err);
+        }
+      }
+      if (!done.length) return;
+      invalidate(done);
+      setData(produce((d) => forget(d, done)));
+      unpick(done);
+      await Promise.all([...new Set(done.map(parentOf))].map((dir) => load(dir, true)));
     },
     async revealInFinder(path) {
       try {
@@ -299,10 +368,13 @@ function create(key: string, isPreview: boolean): Owned {
         fail(err);
       }
     },
-    copyPath: (path) => copyText(path),
-    async copyRelativePath(path) {
-      const root = rootOf(path);
-      await copyText(root ? relativePath(path, root, roots().length) : path);
+    copyPath: (paths) => copyText(typeof paths === 'string' ? paths : paths.join('\n')),
+    async copyRelativePath(paths) {
+      const rel = (path: string) => {
+        const root = rootOf(path);
+        return root ? relativePath(path, root, roots().length) : path;
+      };
+      await copyText(typeof paths === 'string' ? rel(paths) : paths.map(rel).join('\n'));
     },
     async addRootsFromDialog() {
       if (preview()) return;

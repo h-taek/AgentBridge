@@ -1,6 +1,7 @@
 // 오른쪽 파일 패널의 몸(spec/02 6.1절 •7, 목업 01 .right .scroll). 작업 공간 뿌리마다 머리 줄(.rsec)과 그 아래 트리(모든 파일,
 // 기본 제외 목록만 뺀다). 폴더 줄을 누르면 접고 펴고, 파일 줄을 누르면 편집기 탭으로 연다. 우클릭 메뉴는 목업 11 rc-file,
 // 뿌리 머리 줄은 rc-root다. 이름 바꾸기·새 파일 이름은 줄 안 입력 칸에서 받는다. 활성 편집기 파일을 따라 그 줄을 고른다.
+// ⌘클릭·⇧클릭·⇧↑↓로 여러 줄을 고르고, 줄을 끌어 세션·터미널 탭에 놓으면 경로를 넣는다(spec/02 6.1절).
 // 큰 폴더를 위해 스크롤 영역에 걸친 줄만 그리고(위아래는 빈 칸으로 높이만 채운다), 고른 줄이 화면 밖이면 스크롤해 보인다.
 // 줄의 git 표시(이름 색·M/U 글자)는 git/marks.ts가 주고, 뿌리 머리의 브랜치 이름도 거기서 온다.
 import { For, Match, Show, Switch, createEffect, createMemo, createSignal, on, onCleanup, onMount, untrack } from 'solid-js';
@@ -11,6 +12,7 @@ import { state } from '../../state/store';
 import { Chevron } from '../../ui/chevron';
 import { fileIconUrl } from './fileIcon';
 import { branchOf, gitIgnored, gitMark, trackRoots } from '../git/marks';
+import { beginFileDrag, cancelFileDrag, endFileDrag, moveFileDrag } from '../../shell/fileDrop';
 import { treeFor, type FileTree } from './controller';
 import { INDENT, flatten, parentOf, tildeParent, visibleRange, type EntryRow, type RootRow } from './tree';
 import './files.css';
@@ -184,12 +186,111 @@ function Tree(props: { tree: FileTree }) {
   const entries = () => all().filter((v): v is Extract<View, { type: 'entry' | 'root' }> => v.type === 'entry' || v.type === 'root');
   const current = () => entries().find((v) => v.row.path === tree.selected());
 
-  const selectView = (v: Extract<View, { type: 'entry' | 'root' }>) =>
-    tree.select(v.row.path, v.type === 'root' || v.row.isDir);
+  type Line = Extract<View, { type: 'entry' | 'root' }>;
+  const isDirLine = (v: Line) => v.type === 'root' || v.row.isDir;
+  const selectView = (v: Line) => tree.select(v.row.path, isDirLine(v));
+
+  /** 고른 줄을 화면 순서로(접힌 폴더 안에 남은 것은 뒤에). */
+  const pickedInOrder = () => {
+    const set = new Set(tree.picked());
+    const shown = entries()
+      .filter((v) => set.has(v.row.path))
+      .map((v) => v.row.path);
+    return [...shown, ...tree.picked().filter((p) => !shown.includes(p))];
+  };
+  /** 메뉴·단축키가 걸 경로: 그 줄이 고른 줄 안이면 고른 줄 전부, 아니면 그 줄 하나(spec/02 6.1절). */
+  const targets = (path: string) => (tree.isPicked(path) ? pickedInOrder() : [path]);
+  /** 범위 기준 줄부터 `v`까지 고른다(⇧클릭·⇧↑↓). 기준 줄이 화면에 없으면 `v`만 고른다. */
+  const rangeTo = (v: Line) => {
+    const list = entries();
+    const from = list.findIndex((x) => x.row.path === (tree.anchor() ?? tree.selected()));
+    const to = list.indexOf(v);
+    if (from < 0 || to < 0) return selectView(v);
+    const [a, b] = from < to ? [from, to] : [to, from];
+    tree.pickRange(
+      list.slice(a, b + 1).map((x) => x.row.path),
+      v.row.path,
+      isDirLine(v),
+    );
+  };
+  /** 줄 누르기: ⌘는 넣고 빼기, ⇧는 범위, 그냥 누르면 고르고 연다. 끌기로 끝난 누르기는 무시한다. */
+  const click = (v: Line, e: MouseEvent) => {
+    el.focus();
+    if (dragged) return;
+    if (e.metaKey) return tree.togglePick(v.row.path, isDirLine(v));
+    if (e.shiftKey) return rangeTo(v);
+    activate(v);
+  };
+
+  // 줄 끌기(spec/02 6.1 · 6.3절 파일 끌어 놓기): 판정과 놓기는 Finder 끌기와 같은 shell/fileDrop.ts다. 탭 끌기(Stage.tsx)와 같은
+  // 포인터 방식이다. Shift는 누르기 시작할 때가 아니라 끄는 도중에 보이면 된다(⇧클릭 범위 선택과 겹치지 않게 시작은 막지 않는다).
+  let dragged = false;
+  const startDrag = (v: Line, e: PointerEvent) => {
+    dragged = false;
+    if (e.button !== 0 || e.metaKey || tree.editing()) return;
+    const x0 = e.clientX;
+    const y0 = e.clientY;
+    let ghost: HTMLElement | null = null;
+    let paths: string[] = [];
+    let last = { x: x0, y: y0 };
+    const move = (ev: PointerEvent) => {
+      if (ev.buttons === 0) return finish(null);
+      if (!ghost) {
+        if (Math.hypot(ev.clientX - x0, ev.clientY - y0) < 5) return;
+        paths = targets(v.row.path);
+        beginFileDrag(
+          'tree',
+          paths,
+          paths.map((p) => {
+            const line = entries().find((x) => x.row.path === p);
+            return line ? isDirLine(line) : false;
+          }),
+          ev.shiftKey,
+        );
+        ghost = document.createElement('div');
+        ghost.className = 'files-ghost';
+        ghost.textContent = paths.length > 1 ? t('files.dragCount', [paths.length]) : paths[0].slice(paths[0].lastIndexOf('/') + 1);
+        document.body.append(ghost);
+        dragged = true;
+      }
+      ghost.style.transform = `translate(${ev.clientX + 10}px, ${ev.clientY + 8}px)`;
+      last = { x: ev.clientX, y: ev.clientY };
+      moveFileDrag(ev.clientX, ev.clientY, ev.shiftKey);
+    };
+    const finish = (at: { x: number; y: number; shift: boolean } | null) => {
+      window.removeEventListener('pointermove', move, true);
+      window.removeEventListener('pointerup', up, true);
+      window.removeEventListener('pointercancel', cancel, true);
+      window.removeEventListener('keydown', key, true);
+      window.removeEventListener('blur', cancel);
+      if (!ghost) return;
+      ghost.remove();
+      ghost = null;
+      // 끌기를 끝낸 바로 그 클릭(같은 줄 위에서 놓았을 때)만 무시한다.
+      setTimeout(() => (dragged = false));
+      if (at) void endFileDrag(at.x, at.y, at.shift);
+      else cancelFileDrag();
+    };
+    const up = (ev: PointerEvent) => finish({ x: ev.clientX, y: ev.clientY, shift: ev.shiftKey });
+    const cancel = () => finish(null);
+    const key = (ev: KeyboardEvent) => {
+      // 움직이지 않고 Shift만 눌러도 놓을 방식이 바로 바뀐다.
+      if (ev.key === 'Shift' && ghost) return moveFileDrag(last.x, last.y, true);
+      if (ev.key !== 'Escape' || !ghost) return;
+      ev.preventDefault();
+      ev.stopPropagation();
+      cancel();
+    };
+    window.addEventListener('pointermove', move, true);
+    window.addEventListener('pointerup', up, true);
+    window.addEventListener('pointercancel', cancel, true);
+    window.addEventListener('keydown', key, true);
+    window.addEventListener('blur', cancel);
+  };
 
   const fileMenu = async (row: EntryRow, e: MouseEvent) => {
     e.preventDefault();
-    tree.select(row.path, row.isDir);
+    if (!tree.isPicked(row.path)) tree.select(row.path, row.isDir);
     const ro = tree.preview();
     const items: MenuItem[] = [
       { id: 'newFile', label: t('files.newFile'), disabled: ro },
@@ -208,7 +309,7 @@ function Tree(props: { tree: FileTree }) {
 
   const rootMenu = async (row: RootRow, e: MouseEvent) => {
     e.preventDefault();
-    tree.select(row.path, true);
+    if (!tree.isPicked(row.path)) tree.select(row.path, true);
     const ro = tree.preview();
     const picked = await openMenu(new DOMRect(e.clientX, e.clientY, 0, 0), [
       { id: 'reveal', label: t('files.reveal'), keybinding: '⌥⌘R', disabled: ro },
@@ -228,14 +329,17 @@ function Tree(props: { tree: FileTree }) {
       case 'reveal':
         return tree.revealInFinder(path);
       case 'copyPath':
-        return tree.copyPath(path);
+        return tree.copyPath(targets(path));
       case 'copyRelativePath':
-        return tree.copyRelativePath(path);
+        return tree.copyRelativePath(targets(path));
       case 'rename':
         if (!tree.roots().includes(path)) tree.setEditing({ mode: 'rename', path });
         return;
-      case 'delete':
+      case 'delete': {
+        const all = targets(path);
+        if (all.length > 1) return tree.trashMany(all);
         if (!tree.roots().includes(path)) return tree.trash(path);
+      }
     }
   };
 
@@ -260,7 +364,8 @@ function Tree(props: { tree: FileTree }) {
     if (!e.metaKey && !e.altKey && !e.ctrlKey) {
       if (e.code === 'ArrowDown' || e.code === 'ArrowUp') {
         const next = list[Math.min(list.length - 1, Math.max(0, i + (e.code === 'ArrowDown' ? 1 : -1)))];
-        if (next) selectView(next);
+        if (next && e.shiftKey && cur) rangeTo(next);
+        else if (next) selectView(next);
         return handled();
       }
       if (!cur) return;
@@ -287,8 +392,8 @@ function Tree(props: { tree: FileTree }) {
       return;
     }
     if (!cur) return;
-    if (meta && !e.altKey && !e.shiftKey && e.code === 'Backspace' && cur.type === 'entry') {
-      void run('delete', cur.row.path, cur.row.isDir);
+    if (meta && !e.altKey && !e.shiftKey && e.code === 'Backspace' && (cur.type === 'entry' || targets(cur.row.path).length > 1)) {
+      void run('delete', cur.row.path, isDirLine(cur));
       return handled();
     }
     if (meta && !e.altKey && !e.shiftKey && e.code === 'ArrowDown') {
@@ -300,7 +405,7 @@ function Tree(props: { tree: FileTree }) {
       return handled();
     }
     if (meta && e.altKey && e.code === 'KeyC') {
-      void (e.shiftKey ? tree.copyRelativePath(cur.row.path) : tree.copyPath(cur.row.path));
+      void (e.shiftKey ? tree.copyRelativePath(targets(cur.row.path)) : tree.copyPath(targets(cur.row.path)));
       return handled();
     }
   };
@@ -315,10 +420,8 @@ function Tree(props: { tree: FileTree }) {
             <RootHeader
               tree={tree}
               row={rv().row}
-              onClick={() => {
-                el.focus();
-                activate(rv());
-              }}
+              onClick={(e) => click(rv(), e)}
+              onPointerDown={(e) => startDrag(rv(), e)}
               onMenu={(e) => void rootMenu(rv().row, e)}
             />
           )}
@@ -328,10 +431,8 @@ function Tree(props: { tree: FileTree }) {
             <FileRow
               tree={tree}
               row={ev().row}
-              onClick={() => {
-                el.focus();
-                activate(ev());
-              }}
+              onClick={(e) => click(ev(), e)}
+              onPointerDown={(e) => startDrag(ev(), e)}
               onMenu={(e) => void fileMenu(ev().row, e)}
               onDone={() => el.focus()}
             />
@@ -383,17 +484,24 @@ function Tree(props: { tree: FileTree }) {
   );
 }
 
-function RootHeader(props: { tree: FileTree; row: RootRow; onClick: () => void; onMenu: (e: MouseEvent) => void }) {
+function RootHeader(props: {
+  tree: FileTree;
+  row: RootRow;
+  onClick: (e: MouseEvent) => void;
+  onPointerDown: (e: PointerEvent) => void;
+  onMenu: (e: MouseEvent) => void;
+}) {
   const name = () => props.row.path.slice(props.row.path.lastIndexOf('/') + 1) || props.row.path;
   const extra = () => props.row.path !== props.tree.key;
   return (
     <div
       class="rsec"
-      classList={{ sel: props.tree.selected() === props.row.path }}
+      classList={{ sel: props.tree.isPicked(props.row.path) }}
       data-probe="files.root"
       data-path={props.row.path}
       title={props.row.path}
-      onClick={() => props.onClick()}
+      onClick={(e) => props.onClick(e)}
+      onPointerDown={(e) => props.onPointerDown(e)}
       onContextMenu={(e) => props.onMenu(e)}
     >
       <Chevron dir={props.row.open ? 'down' : 'right'} kind="toggle" />
@@ -409,11 +517,12 @@ function RootHeader(props: { tree: FileTree; row: RootRow; onClick: () => void; 
 function FileRow(props: {
   tree: FileTree;
   row: EntryRow;
-  onClick: () => void;
+  onClick: (e: MouseEvent) => void;
+  onPointerDown: (e: PointerEvent) => void;
   onMenu: (e: MouseEvent) => void;
   onDone: () => void;
 }) {
-  const sel = () => props.tree.selected() === props.row.path;
+  const sel = () => props.tree.isPicked(props.row.path);
   const git = () => (props.tree.preview() ? null : gitMark(props.row.path));
   // 변경 표시가 없는 줄만 무시 색으로 칠한다(VS Code와 같이 변경 색이 앞선다).
   const ignored = () => !props.tree.preview() && git() === null && gitIgnored(props.row.path);
@@ -429,7 +538,8 @@ function FileRow(props: {
       data-probe={sel() ? 'files.row.sel' : 'files.row'}
       data-path={props.row.path}
       data-git={git()?.cls}
-      onClick={() => props.onClick()}
+      onClick={(e) => props.onClick(e)}
+      onPointerDown={(e) => props.onPointerDown(e)}
       onContextMenu={(e) => props.onMenu(e)}
     >
       <span class="tw" data-probe="files.row.twist">
