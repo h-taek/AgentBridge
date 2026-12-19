@@ -1697,10 +1697,6 @@ export class ChatPanel implements TabView {
       }
       return t.startsWith('/') ? t : '';
     }
-    // @ 멘션 표기 — 공백이 있는 경로만 큰따옴표로 감싸고, 없으면 그대로 쓴다.
-    function quoteMentionPath(p) {
-      return /\\s/.test(p) ? '"' + p.replace(/"/g, '\\\\"') + '"' : p;
-    }
     function hasFileLikeType(types) {
       if (!types) return false;
       for (let i = 0; i < types.length; i++) {
@@ -1889,7 +1885,7 @@ export class ChatPanel implements TabView {
           vscode.postMessage({ type: 'log', data: 'DnD: ' + failed + ' file(s) failed, ' + paths.size + ' inserted' });
         }
         // @<path> mention 형식 — claude/codex/agy 모두 지원.
-        const insertion = Array.from(paths).map(p => '@' + quoteMentionPath(p)).join(' ') + ' ';
+        const insertion = Array.from(paths).map(p => '@' + AgentBridgeTerminal.mentionPath(p)).join(' ') + ' ';
         vscode.postMessage({ type: 'input', data: insertion });
       });
     }, true);

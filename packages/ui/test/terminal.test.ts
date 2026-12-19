@@ -1,6 +1,6 @@
 import { describe, it } from 'node:test';
 import { strict as assert } from 'node:assert';
-import { createInputRules, createTermQueue, layoutToPty, partsOf, sendInParts, SHIFT_ENTER, type InputClock } from '../src/terminal/index.ts';
+import { createInputRules, createTermQueue, layoutToPty, mentionPath, partsOf, sendInParts, SHIFT_ENTER, type InputClock } from '../src/terminal/index.ts';
 
 function clock() {
   let t = 1000;
@@ -299,5 +299,15 @@ describe('첨부 조각 전송', () => {
     assert.deepEqual(await run(8), { path: '/saved', sent: ['0+4@u', '4+4!@u'] });
     assert.deepEqual((await run(9)).sent, ['0+4@u', '4+4@u', '8+1!@u']);
     assert.deepEqual((await run(0)).sent, ['0+0!@u']);
+  });
+});
+
+describe('mentionPath', () => {
+  // 잡는 결함: 공백 없는 경로까지 감싸거나(`\s` 대신 `s`를 보면 'session'이 든 경로가 감싸진다), 공백 든 경로를 감싸지 않거나,
+  // 안의 큰따옴표를 그대로 두어 하니스가 경로를 중간에서 끊는다. 익스텐션 · 데스크톱 세션 탭이 이 함수 하나를 쓴다.
+  it('quotes only paths with whitespace and escapes the quotes inside', () => {
+    assert.equal(mentionPath('/ws/my docs/a.md'), '"/ws/my docs/a.md"');
+    assert.equal(mentionPath('/ws/a"b c.md'), '"/ws/a\\"b c.md"');
+    assert.equal(mentionPath('/ws/session/a.md'), '/ws/session/a.md');
   });
 });

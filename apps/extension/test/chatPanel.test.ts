@@ -935,17 +935,6 @@ describe('chatPanel', () => {
       assert.equal(/\$\{/.test(doc), false);
     });
 
-    it('@ 멘션 표기는 렌더된 스크립트에서도 공백 든 경로만 따옴표로 감싸고 안의 따옴표는 이스케이프한다', () => {
-      // 템플릿 리터럴이 `\s`를 `s`로, `\\"`를 `"`로 바꿔 내보낸 적이 있다 — 소스가 아니라 렌더 결과를 본다.
-      const script = /<script nonce="[^"]+">([\s\S]*?)<\/script>/.exec(html('Claude'))![1];
-      const fn = /function quoteMentionPath\(p\) \{[^}]*\}/.exec(script);
-      assert.ok(fn, 'quoteMentionPath를 찾지 못했다');
-      const quote = new Function(`${fn[0]}\nreturn quoteMentionPath;`)() as (p: string) => string;
-      assert.equal(quote('/ws/my docs/a.md'), '"/ws/my docs/a.md"');
-      assert.equal(quote('/ws/a"b c.md'), '"/ws/a\\"b c.md"');
-      assert.equal(quote('/ws/session/a.md'), '/ws/session/a.md'); // 's'가 든 경로는 감싸지 않는다
-    });
-
     it('CSP가 style 속성을 막으므로 렌더된 HTML에 인라인 style 속성이 없다', () => {
       assert.equal(/\sstyle\s*=/.test(html('Claude')), false);
     });
