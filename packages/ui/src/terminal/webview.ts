@@ -2,12 +2,10 @@
 import { attachInputRules } from './input.ts';
 import { layoutToPty, ownsPty } from './layout.ts';
 import { partsOf, sendInParts } from './attach.ts';
-import { mentionPath } from './mention.ts';
 
 (globalThis as unknown as { AgentBridgeTerminal: unknown }).AgentBridgeTerminal = {
   attachInputRules,
   layoutToPty,
-  mentionPath,
   ownsPty,
   partsOf,
   sendInParts,

@@ -7,7 +7,6 @@
 //   - registerSessionTabs: 세션 탭 명령·serializer·core 이벤트 배선.
 import * as vscode from 'vscode';
 import { randomBytes } from 'crypto';
-import * as path from 'path';
 import type {
   AttachmentUpload,
   Harness,
@@ -18,6 +17,7 @@ import type {
   Snapshot,
 } from '@agentbridge/ui/protocol';
 import modelColors from '@agentbridge/assets/colors.json';
+import { mention } from '@agentbridge/ui/mention';
 import * as output from '../log/output';
 import type { CoreApi } from '../core/coreApi';
 import { CoreRequestError, type Disposable } from '../core/coreClient';
@@ -490,15 +490,13 @@ export class SessionTab {
   }
 
   /**
-   * 끌어 놓은 파일(조각 하나)을 core에 저장하고 입력에 넣을 경로를 돌려준다(spec/03 13.1절). 작업 폴더 안이면 상대 경로로
-   * 줄인다. 웹뷰가 파일을 조각으로 나눠 같은 `upload.id`로 차례로 보낸다(5.4절 첨부).
+   * 끌어 놓은 파일(조각 하나)을 core에 저장하고 저장한 절대 경로를 돌려준다(spec/03 13.1절). 웹뷰가 파일을 조각으로 나눠 같은
+   * `upload.id`로 차례로 보낸다(5.4절 첨부).
    */
   async saveAttachment(name: string, dataBase64: string, upload?: AttachmentUpload): Promise<string> {
     const workspaceId = this.hub.api.workspace()?.workspaceId;
     if (!workspaceId) throw new Error('워크스페이스가 없다');
-    const { path: absPath } = await this.hub.api.attachment.save({ workspaceId, name, dataBase64, ...(upload ? { upload } : {}) });
-    const rel = this.cwd ? path.relative(this.cwd, absPath) : '';
-    return rel && !rel.startsWith('..') && !path.isAbsolute(rel) ? rel : absPath;
+    return (await this.hub.api.attachment.save({ workspaceId, name, dataBase64, ...(upload ? { upload } : {}) })).path;
   }
 
   /** 이 탭에 초점이 왔다. 이 화면이 크기 주인이 되고 core가 열람 시각을 남긴다(spec/03 7.3·7.5절). */
@@ -981,6 +979,10 @@ export class ChatPanel implements TabView {
         case 'input':
           this.tab.input(msg.data);
           break;
+        case 'dropPaths':
+          // 끌어 놓은 경로(절대)를 `@경로`로 넣는다. 작업 폴더 안이면 상대 경로(데스크톱과 같은 mention).
+          this.tab.input((msg.paths as string[]).map((p) => mention(p, this.tab.cwd)).join(' ') + ' ');
+          break;
         case 'getSessions':
           void this.handleGetSessions();
           break;
@@ -1121,7 +1123,7 @@ export class ChatPanel implements TabView {
 
   // ─── 웹뷰 요청 ───
 
-  // 끌어 놓은 파일을 core에 저장하고 돌려받은 경로를 입력에 넣게 한다(spec/03 13.1절).
+  // 끌어 놓은 파일을 core에 저장하고 돌려받은 경로를 웹뷰에 알린다. 웹뷰가 모아 dropPaths로 넣는다(spec/03 13.1절).
   private async handleAttachSave(reqId: string, name: string, base64: string, upload?: AttachmentUpload): Promise<void> {
     try {
       const insertPath = await this.tab.saveAttachment(name, base64, upload);
@@ -1884,9 +1886,8 @@ export class ChatPanel implements TabView {
           reportDrop('Skipped ' + failed + ' file' + (failed > 1 ? 's' : '') + ' that could not be read');
           vscode.postMessage({ type: 'log', data: 'DnD: ' + failed + ' file(s) failed, ' + paths.size + ' inserted' });
         }
-        // @<path> mention 형식 — claude/codex/agy 모두 지원.
-        const insertion = Array.from(paths).map(p => '@' + AgentBridgeTerminal.mentionPath(p)).join(' ') + ' ';
-        vscode.postMessage({ type: 'input', data: insertion });
+        // @<path> mention 형식(claude/codex/agy 모두 지원) — 작업 폴더를 아는 익스텐션 쪽이 mention으로 만든다.
+        vscode.postMessage({ type: 'dropPaths', paths: Array.from(paths) });
       });
     }, true);
 

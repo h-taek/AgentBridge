@@ -9,6 +9,10 @@
     "./payload": "./src/payload/index.ts",
     "./terminal": "./src/terminal/index.ts",
     "./board": "./src/board/index.ts",
+    "./mention": {
+      "require": "./dist/mention.cjs",
+      "default": "./src/mention/index.ts"
+    },
     "./viewerNav": {
       "require": "./dist/viewerNav.cjs",
       "default": "./src/viewerNav/index.ts"

@@ -6,7 +6,7 @@ import { isSfMono, loadSfMono, monoFamily } from '../../ui/monoFont';
 import { createEffect, on as track, onCleanup, onMount, untrack } from 'solid-js';
 import { onAppSettings, readAppSettings } from '../../app_store/api';
 import { DEFAULT_APP_SETTINGS } from '../../app_store/files';
-import { mentionPath } from '@agentbridge/ui/terminal';
+import { mention } from '@agentbridge/ui/mention';
 import { attachSession, conn, on, onReady, request } from '../../core/client';
 import { t } from '../../i18n';
 import { toast } from '../../overlays';
@@ -15,7 +15,7 @@ import { findTab } from '../../state/actions';
 import type { PendingSession, SessionTabData, Tab } from '../../state/model';
 import { closeTab, focusTab, openNewSession, setTabData, state } from '../../state/store';
 import { errorText, SessionController, type SessionSource } from './controller';
-import { relativeTo, shellQuote } from './drop';
+import { shellQuote } from './drop';
 import { attachNow, live } from './live';
 import type { TermView } from './term';
 import './session.css';
@@ -95,19 +95,19 @@ export function SessionBody(props: {
       const cwd = sessionItem()?.cwd;
       for (const p of unique) {
         if (dirs[dropped.indexOf(p)]) {
-          parts.push(mentionPath(relativeTo(cwd, p)));
+          parts.push(mention(p, cwd));
           continue;
         }
         try {
           if (!workspaceId) throw new Error(t('session.drop.noWorkspace'));
           const saved = (await request('attachment.import', { workspaceId, path: p })).path;
-          parts.push(mentionPath(relativeTo(cwd, saved)));
+          parts.push(mention(saved, cwd));
         } catch (e) {
           failed ??= t('session.drop.failed', [p.split('/').pop() || p, errorText(e)]);
         }
       }
     } finally {
-      fill(parts.length > 0 ? parts.map((x) => '@' + x).join(' ') + ' ' : '');
+      fill(parts.length > 0 ? parts.join(' ') + ' ' : '');
     }
     focusTab(tabId);
     view?.focus();
@@ -120,7 +120,7 @@ export function SessionBody(props: {
     if (kind === 'terminal') ctl.input(unique.map(shellQuote).join(' ') + ' ');
     else {
       const cwd = sessionItem()?.cwd;
-      ctl.input(unique.map((p) => '@' + mentionPath(relativeTo(cwd, p))).join(' ') + ' ');
+      ctl.input(unique.map((p) => mention(p, cwd)).join(' ') + ' ');
     }
     focusTab(tabId);
     view.focus();

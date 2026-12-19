@@ -1,0 +1,17 @@
+import { describe, it } from 'node:test';
+import { strict as assert } from 'node:assert';
+import { mention } from '../src/mention/index.ts';
+
+describe('mention', () => {
+  // 잡는 결함: 공백 없는 경로까지 감싸거나(`\s` 대신 `s`를 보면 'session'이 든 경로가 감싸진다), 공백 든 경로를 감싸지 않거나,
+  // 안의 큰따옴표를 그대로 두어 하니스가 경로를 중간에서 끊는다. 작업 폴더 안 경로를 줄이지 않거나, 이름 앞부분만 같은 형제 폴더
+  // (`/ws/app2`)나 폴더 자신까지 줄인다. 익스텐션 · 데스크톱 세션 탭이 이 함수 하나를 쓴다.
+  it('makes the path relative inside the working folder and quotes only paths with whitespace', () => {
+    assert.equal(mention('/ws/app/src/a.md', '/ws/app/'), '@src/a.md');
+    assert.equal(mention('/ws/app2/a.md', '/ws/app'), '@/ws/app2/a.md');
+    assert.equal(mention('/ws/app', '/ws/app'), '@/ws/app');
+    assert.equal(mention('/ws/app/my docs/a.md', '/ws/app'), '@"my docs/a.md"');
+    assert.equal(mention('/tmp/a"b c.md', undefined), '@"/tmp/a\\"b c.md"');
+    assert.equal(mention('/tmp/session/a.md', undefined), '@/tmp/session/a.md');
+  });
+});
