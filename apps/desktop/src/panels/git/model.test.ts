@@ -70,6 +70,19 @@ describe('refresh', () => {
     expect(h.count()).toBe(1);
   });
 
+  // 잡는 결함: Graph 머리 줄의 새로 고침이 평소 다시 읽기처럼 브랜치가 그대로면 Graph를 건너뛰어, 바깥에서 바뀐 기록(태그·다른
+  // 브랜치)이 눌러도 보이지 않는다(spec/02 6.6절).
+  it('re-reads the graph on the graph refresh even when the branch did not move', async () => {
+    const m = await load();
+    api.gitStatus.mockResolvedValue(status('a'));
+    const h = m.handleFor('/r', '/r');
+    h.wantGraph(true);
+    await h.refresh();
+    expect(api.gitGraph).toHaveBeenCalledTimes(1);
+    await h.reloadGraph();
+    expect(api.gitGraph).toHaveBeenCalledTimes(2);
+  });
+
   // 잡는 결함: 파일 패널의 git 표시나 머리 수만 쓰는데 매번 git log를 돌리면 파일 변경이 잦은 폴더가 느려진다.
   it('does not read the graph until a graph view wants it, then reads what it missed', async () => {
     const m = await load();

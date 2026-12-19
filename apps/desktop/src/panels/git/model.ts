@@ -41,6 +41,8 @@ export interface GitHandle {
   /** 바뀐 파일 수(스테이징된 것 + 변경). 패널 머리 아이콘의 작은 수. */
   count(): number;
   refresh(): Promise<void>;
+  /** 상태와 Graph를 다시 읽는다(Graph 머리 줄의 새로 고침). 브랜치가 그대로여도 Graph를 새로 읽는다. */
+  reloadGraph(): Promise<void>;
   /** Graph를 읽을지. 보이는 동안만 켠다 — 파일 패널의 git 표시나 머리 수만 쓸 때는 git log를 돌리지 않는다. */
   wantGraph(on: boolean): void;
   loadMore(): Promise<void>;
@@ -150,6 +152,10 @@ function create(cwd: string, workspacePath: string): GitHandle {
       view,
       count: () => (view.status ? view.status.staged.length + view.status.changes.length : 0),
       refresh,
+      reloadGraph() {
+        graphStale = true;
+        return refresh();
+      },
       wantGraph(on) {
         graphWanted = on;
         if (on && graphStale && view.status) {

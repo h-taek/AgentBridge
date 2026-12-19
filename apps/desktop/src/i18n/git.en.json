@@ -51,5 +51,6 @@
   "hover.insertions": "{0} insertions(+)",
   "hover.deletions": "{0} deletions(-)",
   "hover.copy": "Copy Commit Hash",
-  "hover.github": "Open on GitHub"
+  "hover.github": "Open on GitHub",
+  "graph.refresh": "Refresh"
 }

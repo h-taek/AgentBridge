@@ -1,7 +1,7 @@
 // Graph 줄 배치: 목업 05(VS Code scmHistory 규칙)의 도형과 같은지, 곁가지 색 돌리기.
 import { describe, expect, it } from 'vitest';
 import type { Commit } from './api';
-import { BRANCH_COLORS, WHITE, drawRow, lanesBelow, layoutGraph } from './graph';
+import { BRANCH_COLORS, REMOTE, WHITE, drawRow, lanesBelow, layoutGraph } from './graph';
 
 const commit = (sha: string, parents: string[], refs: Commit['refs'] = []): Commit => ({
   sha,
@@ -75,14 +75,16 @@ describe('graph layout', () => {
     expect(r[3].output.map((l) => l.color)).toEqual([WHITE, AMBER, GREEN, ROSE, AMBER]);
   });
 
-  // 잡는 결함: 상류만 앞서 나오는 기록(원격이 앞섬)에서 줄기 색이 HEAD 줄기로 이어지지 않으면 같은 브랜치가 두 색으로 갈린다.
-  it('lets the HEAD commit turn a lane started by the upstream tip into the trunk color', () => {
-    const r = layoutGraph(
-      [commit('U', ['H'], [{ name: 'origin/develop', kind: 'upstream' }]), commit('H', ['P'], HEAD), commit('P', [])],
-      'H',
-    );
-    expect(r[0].output[0].color).toBe(AMBER);
-    expect(r[1].output[0].color).toBe(WHITE);
+  // 잡는 결함: 원격 추적 브랜치 줄기가 VS Code와 달리 보라로 칠해지지 않아 원격에만 있는 커밋(원격이 앞섬)과 push하지 않은
+  // 커밋(로컬이 앞섬)이 구별되지 않거나, HEAD 표지가 있는 커밋 아래 줄기가 흰색으로 돌아오지 않는다(spec/02 6.6절).
+  it('paints the lane below an upstream ref purple and below the HEAD ref white', () => {
+    const up = [{ name: 'origin/develop', kind: 'upstream' as const }];
+    const remoteAhead = layoutGraph([commit('U', ['H'], up), commit('H', ['P'], HEAD), commit('P', [])], 'H');
+    expect(remoteAhead[0].output[0].color).toBe(REMOTE);
+    expect(remoteAhead[1].output[0].color).toBe(WHITE);
+    const localAhead = layoutGraph([commit('H', ['U'], HEAD), commit('U', ['P'], up), commit('P', [])], 'H');
+    expect(localAhead[0].output[0].color).toBe(WHITE);
+    expect(localAhead[1].output[0].color).toBe(REMOTE);
   });
 
   it('draws one vertical line per output lane under an expanded commit', () => {

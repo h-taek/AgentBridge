@@ -51,5 +51,6 @@
   "hover.insertions": "{0}개 삽입(+)",
   "hover.deletions": "{0}개 삭제(-)",
   "hover.copy": "커밋 해시 복사",
-  "hover.github": "GitHub에서 열기"
+  "hover.github": "GitHub에서 열기",
+  "graph.refresh": "새로 고침"
 }

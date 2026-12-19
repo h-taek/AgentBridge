@@ -5,6 +5,7 @@ import { For, Show, createEffect, createMemo, createSignal, onCleanup } from 'so
 import { t } from '../../i18n';
 import { openDiffTab, state } from '../../state/store';
 import { Chevron } from '../../ui/chevron';
+import { Icon } from '../../ui/icons';
 import { LoadMore } from '../../ui/loadMore';
 import type { Change } from './api';
 import { drawRow, lanesBelow, layoutGraph, type GraphDraw, type GraphRow } from './graph';
@@ -105,6 +106,19 @@ export function GraphView(props: { handle: GitHandle }) {
       <div class="sec gsec" data-probe="git.graph.head" onClick={() => setOpen(!open())}>
         <Chevron dir={open() ? 'down' : 'right'} kind="toggle" class="cv" />
         {t('git.section.graph')}
+        <span class="sp" />
+        <button
+          type="button"
+          class="sa"
+          title={t('git.graph.refresh')}
+          data-probe="git.graph.refresh"
+          onClick={(e) => {
+            e.stopPropagation();
+            void h().reloadGraph();
+          }}
+        >
+          <Icon name="reload" size={14} />
+        </button>
       </div>
       <Show when={open()}>
         <div class="graph" data-probe="git.graph">
@@ -127,7 +141,7 @@ export function GraphView(props: { handle: GitHandle }) {
                     {(r, i) => (
                       <span
                         class="ref"
-                        classList={{ on: r.kind === 'head', ic: i() > 0 }}
+                        classList={{ on: r.kind === 'head', remote: r.kind === 'upstream', ic: i() > 0 }}
                         title={r.name}
                         data-probe="git.graph.ref"
                       >

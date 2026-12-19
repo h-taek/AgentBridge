@@ -388,9 +388,16 @@
   padding: 0;
   justify-content: center;
 }
+/* 로컬 브랜치(지금 브랜치 줄기와 같은 흰색, 옅은 바탕)와 원격 추적 브랜치(VS Code scmGraph.historyItemRemoteRefColor = charts.purple)를
+   색으로 가른다. 로컬 쪽 VS Code 색(charts.blue)은 하니스 색(codex · agy)과 겹쳐 쓰지 않는다. */
 .gitv .ref.on {
   border-color: #e6e6e6;
+  background: rgba(255, 255, 255, 0.1);
   color: var(--ink);
+}
+.gitv .ref.remote {
+  border-color: #b180d7;
+  color: #b180d7;
 }
 .gitv .gf.in {
   height: 22px;
