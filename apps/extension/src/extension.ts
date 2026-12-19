@@ -43,8 +43,9 @@ export function activate(context: vscode.ExtensionContext): void {
     },
     log: (line) => output.log(line),
   });
+  // 폴더 없는 창은 '폴더 없음' 워크스페이스를 연 창이다(spec/02 2.9절).
   const folder = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
-  if (folder) client.setWorkspaces([folder]);
+  client.setWorkspaces(folder ? [folder] : 'scratchpad');
   void readVersion(loc.bundledExe, env).then(
     (version) => client.start(version),
     (e: Error) => {

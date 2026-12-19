@@ -4,4 +4,8 @@ export type HelloResult = { coreVersion: string, protocol: number,
 /**
  * `host` 연결에만 있다.
  */
-hostId?: string, runningSessions: number, };
+hostId?: string,
+/**
+ * '폴더 없음' 워크스페이스의 폴더(spec/02 2.9절). `host` 연결에만 있다.
+ */
+scratchpadPath?: string, runningSessions: number, };

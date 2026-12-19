@@ -30,6 +30,7 @@ export function fakeCore(impl: Impl = {}, workspace: HostWorkspace | undefined =
   };
   const api = {
     workspace: () => workspace,
+    scratchpadPath: () => undefined,
     onConnected: (h: (i: ConnectedInfo) => void) => {
       connected.push(h);
       return { dispose: () => connected.splice(connected.indexOf(h), 1) };

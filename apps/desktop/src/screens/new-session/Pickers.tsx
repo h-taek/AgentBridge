@@ -3,6 +3,7 @@ import { For, Show, createMemo, createSignal, onMount } from 'solid-js';
 import { open as openDialog } from '@tauri-apps/plugin-dialog';
 import { t } from '../../i18n';
 import { openPopover, toast } from '../../overlays';
+import { isNoFolder, scratchpadPath } from '../../shell/scratchpad';
 import { state } from '../../state/store';
 import { Chevron } from '../../ui/chevron';
 import { StatusDot } from '../../ui/dot';
@@ -36,9 +37,16 @@ function FolderList(props: { close: () => void; onPick: (path: string) => void }
   let input!: HTMLInputElement;
   const [query, setQuery] = createSignal('');
   const [hi, setHi] = createSignal(0);
+  // 맨 위는 '폴더 없음'(spec/02 2.9절), 구분선 아래 '폴더 열기', 그 아래 열린 워크스페이스다. '폴더 없음' 워크스페이스는
+  // 아래 목록에 다시 넣지 않는다. 키보드 줄 번호는 이 순서다('폴더 없음'을 모르면 '폴더 열기'가 0).
+  const noFolder = () => scratchpadPath();
+  const openAt = () => (noFolder() ? 1 : 0);
+  const fixed = () => openAt() + 1;
   const list = createMemo(() => {
     const q = query().trim().toLowerCase();
-    return state.workspaces.filter((w) => !q || w.title.toLowerCase().includes(q) || w.path.toLowerCase().includes(q));
+    return state.workspaces.filter(
+      (w) => !isNoFolder(w.path) && (!q || w.title.toLowerCase().includes(q) || w.path.toLowerCase().includes(q)),
+    );
   });
   onMount(() => input.focus());
 
@@ -56,9 +64,11 @@ function FolderList(props: { close: () => void; onPick: (path: string) => void }
     props.onPick(path);
   };
   const activate = (i: number) => {
-    if (i === 0) void chooseDirectory();
+    const sp = noFolder();
+    if (sp && i === 0) pick(sp);
+    else if (i === openAt()) void chooseDirectory();
     else {
-      const w = list()[i - 1];
+      const w = list()[i - fixed()];
       if (w) pick(w.path);
     }
   };
@@ -66,7 +76,7 @@ function FolderList(props: { close: () => void; onPick: (path: string) => void }
     if (e.isComposing) return;
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       e.preventDefault();
-      setHi((i) => Math.max(0, Math.min(list().length, i + (e.key === 'ArrowDown' ? 1 : -1))));
+      setHi((i) => Math.max(0, Math.min(list().length + fixed() - 1, i + (e.key === 'ArrowDown' ? 1 : -1))));
     } else if (e.key === 'Enter') {
       e.preventDefault();
       activate(hi());
@@ -90,7 +100,20 @@ function FolderList(props: { close: () => void; onPick: (path: string) => void }
           onKeyDown={onKey}
         />
       </div>
-      <div class="it" classList={{ hi: hi() === 0 }} onMouseEnter={() => setHi(0)} onClick={() => void chooseDirectory()}>
+      <Show when={noFolder()}>
+        {(sp) => (
+          <>
+            <div class="it" classList={{ hi: hi() === 0 }} title={sp()} onMouseEnter={() => setHi(0)} onClick={() => pick(sp())}>
+              <span class="ic">
+                <FolderOff />
+              </span>
+              <span class="lb">{t('shell.noFolder')}</span>
+            </div>
+            <div class="sep" />
+          </>
+        )}
+      </Show>
+      <div class="it" classList={{ hi: hi() === openAt() }} onMouseEnter={() => setHi(openAt())} onClick={() => void chooseDirectory()}>
         <span class="ic">
           <FolderPlus />
         </span>
@@ -98,7 +121,13 @@ function FolderList(props: { close: () => void; onPick: (path: string) => void }
       </div>
       <For each={list()}>
         {(w, i) => (
-          <div class="it" classList={{ hi: hi() === i() + 1 }} title={w.path} onMouseEnter={() => setHi(i() + 1)} onClick={() => pick(w.path)}>
+          <div
+            class="it"
+            classList={{ hi: hi() === i() + fixed() }}
+            title={w.path}
+            onMouseEnter={() => setHi(i() + fixed())}
+            onClick={() => pick(w.path)}
+          >
             <span class="ic">
               <Icon name="folder" />
             </span>
@@ -110,6 +139,15 @@ function FolderList(props: { close: () => void; onPick: (path: string) => void }
         <div class="empty">{t('newSession.folder.noMatch')}</div>
       </Show>
     </div>
+  );
+}
+
+function FolderOff() {
+  return (
+    <svg class="i" width="16" height="16" viewBox="0 0 24 24" aria-hidden="true">
+      <path d="M3.5 7.5a2 2 0 0 1 2-2h4l2 2h7a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z" />
+      <path d="M4 4l16 16" />
+    </svg>
   );
 }
 

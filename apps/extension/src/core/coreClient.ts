@@ -335,8 +335,9 @@ export class CoreClient {
   /** 이 화면이 띄운 serve(기동 한도를 넘겨도 살아 있으면 다시 띄우지 않는다). */
   private serve: ServeHandle | null = null;
   private serveExitedAt: number | null = null;
-  private workspacePaths: string[] = [];
+  private workspacePaths: string[] | 'scratchpad' = [];
   private workspaceResults: HostWorkspace[] = [];
+  private scratchpad: string | undefined;
   private waiters: Waiter[] = [];
   private readonly sleeps = new Set<{ timer: NodeJS.Timeout; wake(): void }>();
   private readonly listeners = new Map<string, Set<(params: unknown) => void>>();
@@ -362,9 +363,17 @@ export class CoreClient {
     this.kick();
   }
 
-  /** 이 화면이 연 워크스페이스 폴더. 붙을 때마다 host.workspaces.set으로 알린다. */
-  setWorkspaces(paths: string[]): void {
+  /**
+   * 이 화면이 연 워크스페이스 폴더. 붙을 때마다 host.workspaces.set으로 알린다. 'scratchpad'면 폴더 없는 창이라
+   * core가 hello로 알려 준 '폴더 없음' 워크스페이스 폴더를 알린다(spec/02 2.9절).
+   */
+  setWorkspaces(paths: string[] | 'scratchpad'): void {
     this.workspacePaths = paths;
+  }
+
+  /** core가 마지막 hello로 알려 준 '폴더 없음' 워크스페이스 폴더. 아직 붙지 않았으면 undefined. */
+  scratchpadPath(): string | undefined {
+    return this.scratchpad;
   }
 
   /** 마지막 host.workspaces.set 답. */
@@ -681,12 +690,14 @@ export class CoreClient {
       return 'stop';
     }
 
+    this.scratchpad = hello.scratchpadPath;
+    const paths = this.workspacePaths === 'scratchpad' ? (hello.scratchpadPath ? [hello.scratchpadPath] : []) : this.workspacePaths;
     let workspaces: HostWorkspace[] = [];
-    if (this.workspacePaths.length > 0) {
+    if (paths.length > 0) {
       try {
         const r = (await conn.request(
           'host.workspaces.set',
-          { workspaces: this.workspacePaths },
+          { workspaces: paths },
           { deadline: this.deadline() },
         )) as HostWorkspacesSetResult;
         workspaces = r.workspaces;

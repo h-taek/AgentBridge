@@ -251,6 +251,8 @@ struct State {
     waiter_count: u64,
     waiting_bytes: usize,
     core_version: Option<String>,
+    /// hello가 준 '폴더 없음' 워크스페이스 폴더(spec/02 2.9절).
+    scratchpad_path: Option<String>,
     running_sessions: Option<u64>,
     question: Option<(String, oneshot::Sender<bool>)>,
     question_count: u64,
@@ -317,6 +319,11 @@ impl State {
             && let Some(v) = &self.core_version
         {
             msg["coreVersion"] = json!(v);
+        }
+        if matches!(self.phase, Phase::Ready)
+            && let Some(p) = &self.scratchpad_path
+        {
+            msg["scratchpadPath"] = json!(p);
         }
         if let (Phase::ConfirmReplace, Some((q, _))) = (self.phase, &self.question) {
             msg["questionId"] = json!(q);
@@ -452,6 +459,7 @@ impl Link {
                 waiter_count: 0,
                 waiting_bytes: 0,
                 core_version: None,
+                scratchpad_path: None,
                 running_sessions: None,
                 question: None,
                 question_count: 0,
@@ -1718,6 +1726,10 @@ impl Link {
         st.passive_until = None;
         st.core_version = hello
             .get("coreVersion")
+            .and_then(Value::as_str)
+            .map(str::to_owned);
+        st.scratchpad_path = hello
+            .get("scratchpadPath")
             .and_then(Value::as_str)
             .map(str::to_owned);
         tracing::info!("core {}에 붙었다", st.core_version.as_deref().unwrap_or(""));

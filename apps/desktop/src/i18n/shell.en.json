@@ -125,5 +125,6 @@
   "cmd.reloadWindow": "Reload Window",
   "cmd.reloadWindow.desc": "Reload the window. Sessions keep running and reattach",
   "drop.prompt": "Hold {0} to insert into the input",
-  "drop.insert": "Drop with Shift to insert paths"
+  "drop.insert": "Drop with Shift to insert paths",
+  "noFolder": "No folder"
 }

@@ -31,6 +31,8 @@ interface SnapshotOptions<R> {
 export interface CoreApi {
   /** 이 창의 첫 폴더(host.workspaces.set 답). 폴더가 없거나 아직 붙지 않았으면 undefined. */
   workspace(): HostWorkspace | undefined;
+  /** '폴더 없음' 워크스페이스 폴더(core가 hello로 알려 준 값, spec/02 2.9절). 아직 붙지 않았으면 undefined. */
+  scratchpadPath(): string | undefined;
   /** 붙을 때마다. 다시 붙었으면(reconnect) 화면은 목록·보드·맥락을 새로 받고 열린 세션 탭을 session.open으로 다시 연다(spec/03 2.3절). */
   onConnected(handler: (info: ConnectedInfo) => void): Disposable;
   /**
@@ -96,6 +98,7 @@ export function createCoreApi(client: CoreClient): CoreApi {
 
   return {
     workspace: () => client.workspaces()[0],
+    scratchpadPath: () => client.scratchpadPath(),
     onConnected: (handler) => client.onConnected(handler),
     onDisconnected: (handler) => client.onDisconnected(handler),
     currentConnection: () => client.currentConnection(),

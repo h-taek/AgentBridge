@@ -100,7 +100,7 @@ class FakeCore {
         return err({ kind: 'version-mismatch', coreVersion: this.version, runningSessions: this.running });
       }
       this.hosts.add(c);
-      return ok({ coreVersion: this.version, protocol: 1, hostId: `h${this.hosts.size}`, runningSessions: this.running });
+      return ok({ coreVersion: this.version, protocol: 1, hostId: `h${this.hosts.size}`, scratchpadPath: '/ab/scratchpad', runningSessions: this.running });
     }
     if (msg.method === 'core.replace') {
       if (msg.params.expectedSessions !== this.running) return err({ kind: 'sessions-changed', runningSessions: this.running });
@@ -247,6 +247,19 @@ describe('coreClient', () => {
     assert.strictEqual(machine.spawns, 2);
     assert.deepStrictEqual(c.workspaces(), [{ path: '/w/project', workspaceId: 'ws-1' }]);
     assert.deepStrictEqual(machine.core!.received, ['hello', 'host.workspaces.set', 'core.ping']);
+  });
+
+  // 잡는 결함: 폴더 없는 창이 core가 알려 준 '폴더 없음' 폴더를 등록하지 않아, 그 창에서 세션을 열지 못한다(spec/02 2.9절).
+  it('폴더 없는 창은 hello가 준 scratchpad를 워크스페이스로 알린다', async () => {
+    machine = new Machine(sock, NEW);
+    await machine.startCore(NEW);
+    const { c } = client(NEW);
+    c.setWorkspaces('scratchpad');
+    const pinged = c.request('core.ping', {});
+    c.start(NEW);
+    await pinged;
+    assert.deepStrictEqual(c.workspaces(), [{ path: '/ab/scratchpad', workspaceId: 'ws-1' }]);
+    assert.strictEqual(c.scratchpadPath(), '/ab/scratchpad');
   });
 
   it('옛 core에 도는 세션이 없으면 묻지 않고 바꾼다', async () => {

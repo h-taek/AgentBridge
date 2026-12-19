@@ -10,6 +10,7 @@ import { timeAgo } from '../../shell/sessionRows';
 import { errorText, openWorkspace, state } from '../../state/store';
 import { handleBoardPost, type HomeDeps } from './actions';
 import { homeLayout, toBoardWindows } from './model';
+import { workspaceName } from '../../shell/scratchpad';
 import './home.css';
 
 /**
@@ -55,7 +56,7 @@ export function HomeBoard(props: { topInset?: number }) {
     const draw = (): void => {
       if (!board || !mount) return;
       mount.update({
-        windows: toBoardWindows(board, now, ago),
+        windows: toBoardWindows(board, now, ago, workspaceName),
         cardSize: 'medium',
         hideHint: t('home.hideHint'),
       });

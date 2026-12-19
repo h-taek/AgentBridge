@@ -245,11 +245,12 @@ fn samples() -> Vec<Sample> {
                 core_version: "0.12.2".into(),
                 protocol: 1,
                 host_id: None,
+                scratchpad_path: None,
                 running_sessions: 0,
             },
         )
         .ints(&[&["protocol"], &["runningSessions"]])
-        .absent(&[&["hostId"]]),
+        .absent(&[&["hostId"], &["scratchpadPath"]]),
         error("rpc_error_version_mismatch", &mismatch)
             .ints(&[&["code"], &["data", "runningSessions"]]),
         error("rpc_error_closing_idle", &closing).ints(&[&["code"]]),

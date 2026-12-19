@@ -5,6 +5,7 @@
 import { For, Show, createMemo, createSignal, onCleanup } from 'solid-js';
 import type { Harness, SessionListItem } from '@agentbridge/ui/protocol';
 import { conn, request } from '../core/client';
+import { isNoFolder, workspaceName } from './scratchpad';
 import { runCommand } from '../commands/registry';
 import { t } from '../i18n';
 import { confirm, dockToasts, openMenu, toast } from '../overlays';
@@ -55,9 +56,12 @@ export function LeftPanel() {
   const focused = () => state.workspaces.find((w) => w.path === state.focusPath);
   const loading = () => conn().state === 'connecting' || conn().state === 'waiting-replace';
   // 왼쪽 목록은 윗단 탭과 따로다: 탭만 닫은 워크스페이스도 남는다(state.listed). 최근에 쓴 것(연 때·세션 대화)부터 놓는다.
-  const paths = createMemo(() => byRecentUse(state.listed, state.opened, (p) => toEntries(state.sessions[p] ?? [])), undefined, {
-    equals: samePaths,
-  });
+  // '폴더 없음' 워크스페이스는 '최근' 묶음에만 보인다(spec/02 2.9절). core 등록 목록(state.listed)에는 남는다.
+  const paths = createMemo(
+    () => byRecentUse(state.listed.filter((p) => !isNoFolder(p)), state.opened, (p) => toEntries(state.sessions[p] ?? [])),
+    undefined,
+    { equals: samePaths },
+  );
   // '프로젝트' 묶음은 처음 PROJECTS_FIRST개만 보이고 '더 보기'마다 PROJECTS_MORE개씩 더 연다(앱을 다시 열면 처음 수).
   const [projectLimit, setProjectLimit] = createSignal(PROJECTS_FIRST);
   // 오른쪽 가장자리를 끌어 폭을 바꾼다(VS Code 사이드바처럼, 264~480).
@@ -226,7 +230,7 @@ function Recent() {
               data-nav
               data-probe="shell.left.recent"
               data-session={r.entry.sessionId}
-              title={listedEntry(state, r.path)?.title ?? ''}
+              title={workspaceName(listedEntry(state, r.path)?.title ?? '', r.path)}
               onClick={() => void openSessionTab(r.entry.sessionId, { focus: true })}
               onKeyDown={(ev) => {
                 if (ev.key === 'Enter' || ev.key === ' ') {

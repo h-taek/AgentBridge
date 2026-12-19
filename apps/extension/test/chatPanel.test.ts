@@ -51,6 +51,7 @@ function fakeCore() {
 
   const api: CoreApi = {
     workspace: () => workspace,
+    scratchpadPath: () => undefined,
     onConnected: (h) => {
       connected.add(h);
       return { dispose: () => connected.delete(h) };

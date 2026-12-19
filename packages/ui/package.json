@@ -16,6 +16,10 @@
     "./viewerNav": {
       "require": "./dist/viewerNav.cjs",
       "default": "./src/viewerNav/index.ts"
+    },
+    "./scratchpad": {
+      "require": "./dist/scratchpad.cjs",
+      "default": "./src/scratchpad/index.ts"
     }
   },
   "scripts": {

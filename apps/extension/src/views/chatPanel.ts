@@ -2129,10 +2129,23 @@ export function registerSessionTabs(context: vscode.ExtensionContext, api: CoreA
     return run;
   };
 
+  // 새 세션을 띄울 폴더: 이 창의 폴더, 폴더 없는 창이면 '폴더 없음' 워크스페이스(spec/02 2.9절). 그 폴더는 core가 붙을 때
+  // 알려 주므로 아직 붙지 않았으면 붙기를 기다린다.
+  const sessionFolder = async (): Promise<string | undefined> => {
+    const folder = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath ?? api.workspace()?.path;
+    if (folder) return folder;
+    return new Promise((resolve) => {
+      const sub = api.onConnected((info) => {
+        sub.dispose();
+        resolve(info.workspaces[0]?.path);
+      });
+    });
+  };
+
   const startNew = async (harness: Harness): Promise<void> => {
-    const folder = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
+    const folder = await sessionFolder();
     if (!folder) {
-      void vscode.window.showWarningMessage(vscode.l10n.t('AgentBridge: Open a workspace folder first.'));
+      void vscode.window.showWarningMessage(vscode.l10n.t('AgentBridge: No workspace open.'));
       return;
     }
     output.log(`New session [${harness}]: cwd=${folder}`);
@@ -2181,10 +2194,6 @@ export function registerSessionTabs(context: vscode.ExtensionContext, api: CoreA
     }),
 
     vscode.commands.registerCommand('agentbridge.selectSession', async () => {
-      if (!vscode.workspace.workspaceFolders?.[0]) {
-        void vscode.window.showWarningMessage(vscode.l10n.t('AgentBridge: Open a workspace folder first.'));
-        return;
-      }
       let sessions: SessionListItem[];
       try {
         sessions = await listSessions();
@@ -2213,7 +2222,7 @@ export function registerSessionTabs(context: vscode.ExtensionContext, api: CoreA
     vscode.window.registerWebviewPanelSerializer('agentbridge.chat', {
       async deserializeWebviewPanel(panel: vscode.WebviewPanel, raw: unknown): Promise<void> {
         const state = parseRestoreState(raw);
-        if (!state || !vscode.workspace.workspaceFolders?.[0] || getActivePanel(state.sessionId)) {
+        if (!state || getActivePanel(state.sessionId)) {
           panel.dispose();
           return;
         }

@@ -4,7 +4,7 @@ import type { SessionListItem } from '@agentbridge/ui/protocol';
 
 let list: SessionListItem[] = [];
 vi.mock('../core/client', () => ({
-  conn: () => ({ epoch: 1, state: 'ready' }),
+  conn: () => ({ epoch: 1, state: 'ready', scratchpadPath: '/sp' }),
   setWorkspaces: async (paths: string[]) => ({ workspaces: paths.map((path) => ({ path, workspaceId: `id:${path}` })) }),
   request: vi.fn(async (m: string) => (m === 'session.list' ? list : m === 'usage.get' ? { snapshots: [] } : null)),
   on: () => () => {},
@@ -237,6 +237,32 @@ describe('project list', () => {
     await flush();
     expect(heads()).toBe(5);
     expect(root.querySelector('[data-probe="shell.left.ws-head"]')!.getAttribute('aria-expanded')).toBe('false');
+    dispose();
+  });
+});
+
+describe('no-folder workspace', () => {
+  // 잡는 결함: '폴더 없음' 워크스페이스(scratchpad)가 '프로젝트' 목록에 뜨거나, 목록에서 거르면서 '최근' 묶음에서도 사라진다
+  // (spec/02 2.9절). '최근' 줄의 워크스페이스 이름은 폴더 이름(sp)이 아니라 '폴더 없음'이다.
+  it('keeps it out of the project list but in the recent group under the no-folder name', async () => {
+    vi.resetModules();
+    list = [item(1)];
+    const store = await import('../state/store');
+    const { t } = await import('../i18n');
+    const { render } = await import('solid-js/web');
+    const { LeftPanel } = await import('./LeftPanel');
+    const root = document.createElement('div');
+    document.body.appendChild(root);
+    const dispose = render(() => <LeftPanel />, root);
+    store.openWorkspace('/ws');
+    store.openWorkspace('/sp');
+    await flush();
+    await flush();
+    expect(root.querySelectorAll('[data-probe="shell.left.ws-head"]')).toHaveLength(1);
+    root.querySelector<HTMLElement>('[data-probe="shell.left.recent-toggle"]')!.click();
+    await flush();
+    const titles = [...root.querySelectorAll('[data-probe="shell.left.recent"]')].map((r) => r.getAttribute('title'));
+    expect(titles).toContain(t('shell.noFolder'));
     dispose();
   });
 });

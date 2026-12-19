@@ -5,6 +5,7 @@
 
 import type { Board, SessionActivity } from '@agentbridge/ui/protocol';
 import type { CliKind } from '../shared/types';
+import { workspaceTitle } from '@agentbridge/ui/scratchpad';
 import { timeAgo } from './sessionsViewModel';
 
 interface BoardCardView {
@@ -29,10 +30,16 @@ export interface BoardWindowView {
   cards: BoardCardView[];
 }
 
-export function toBoardWindows(board: Board, thisWorkspaceId: string | undefined, now: number): BoardWindowView[] {
+/** `noFolder`: '폴더 없음' 워크스페이스(scratchpad)의 이름표(spec/02 2.9절). */
+export function toBoardWindows(
+  board: Board,
+  thisWorkspaceId: string | undefined,
+  now: number,
+  noFolder?: { scratchpadPath: string | undefined; label: string },
+): BoardWindowView[] {
   return board.groups.map((g) => ({
     workspaceId: g.workspaceId,
-    title: g.title,
+    title: noFolder ? workspaceTitle(g.title, g.workspacePath, noFolder.scratchpadPath, noFolder.label) : g.title,
     workspacePath: g.workspacePath,
     isThisWindow: g.workspaceId === thisWorkspaceId,
     cards: g.cards.map((c) => ({

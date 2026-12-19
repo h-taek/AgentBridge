@@ -375,10 +375,11 @@ impl Conn {
             return Err(CoreError::closing().with_close_reason(reason));
         }
         let running = core.session_count();
-        let result = |host_id: Option<String>| HelloResult {
+        let result = |host_id: Option<String>, scratchpad_path: Option<String>| HelloResult {
             core_version: core.version().to_owned(),
             protocol: PROTOCOL,
             host_id,
+            scratchpad_path,
             running_sessions: running,
         };
         match p.client {
@@ -403,7 +404,25 @@ impl Conn {
                 }));
                 let host_id = core.attach_host(p.app, self.shared.clone())?;
                 self.state = State::Host(host_id.clone());
-                Ok(serde_json::to_value(result(Some(host_id)))?)
+                // '폴더 없음' 워크스페이스의 폴더(spec/02 2.9절). 만들지 못하면 알리지 않는다(화면은 그 기능을 끈다).
+                // 읽기 전용 core는 디스크를 바꾸지 않으므로 만들지 않고 경로만 알린다(세션도 만들지 않는다).
+                let scratchpad = core.paths().scratchpad_dir();
+                let made = if core.readonly_reason().is_some() {
+                    Ok(())
+                } else {
+                    std::fs::create_dir_all(&scratchpad)
+                };
+                let scratchpad_path = match made {
+                    Ok(()) => Some(scratchpad.to_string_lossy().into_owned()),
+                    Err(e) => {
+                        tracing::warn!("scratchpad 폴더를 만들지 못했다: {e}");
+                        None
+                    }
+                };
+                Ok(serde_json::to_value(result(
+                    Some(host_id),
+                    scratchpad_path,
+                ))?)
             }
             ClientKind::Cli | ClientKind::Hook => {
                 if p.protocol != PROTOCOL {
@@ -442,7 +461,7 @@ impl Conn {
                 } else {
                     State::Hook(ident)
                 };
-                Ok(serde_json::to_value(result(None))?)
+                Ok(serde_json::to_value(result(None, None))?)
             }
         }
     }

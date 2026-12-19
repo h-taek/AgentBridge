@@ -175,6 +175,10 @@ impl Paths {
     pub fn model_scores_json(&self) -> PathBuf {
         self.root.join("model-scores.json")
     }
+    /// '폴더 없음' 워크스페이스의 폴더(spec/02 2.9절).
+    pub fn scratchpad_dir(&self) -> PathBuf {
+        self.root.join("scratchpad")
+    }
 
     // ─── 장기 기억 ───
     pub fn global_dir(&self) -> PathBuf {

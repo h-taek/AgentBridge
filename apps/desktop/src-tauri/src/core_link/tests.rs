@@ -246,7 +246,7 @@ impl FakeCore {
             ),
             "hello" => {
                 st.hosts.push(tx.clone());
-                let r = json!({ "coreVersion": self.version, "protocol": 1, "hostId": format!("h{}", st.hosts.len()), "runningSessions": st.running });
+                let r = json!({ "coreVersion": self.version, "protocol": 1, "hostId": format!("h{}", st.hosts.len()), "scratchpadPath": "/ab/scratchpad", "runningSessions": st.running });
                 send(tx, &[ok(id, r)]);
             }
             "core.replace" if params["expectedSessions"] != json!(st.running) => send(
@@ -702,6 +702,11 @@ async fn without_a_core_it_installs_then_spawns_and_respawns_a_serve_that_exits_
     assert_eq!(
         m.core().received(),
         ["hello", "host.workspaces.set", "core.ping"]
+    );
+    // 화면은 ready 상태에서 '폴더 없음' 워크스페이스 폴더를 받는다(spec/02 2.9절).
+    assert_eq!(
+        c.states().last().unwrap()["scratchpadPath"],
+        "/ab/scratchpad"
     );
 }
 

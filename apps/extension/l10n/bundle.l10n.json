@@ -4,7 +4,6 @@
   "Click for details": "Click for details",
   "Select a model to start": "Select a model to start",
   "Open Board": "Open Board",
-  "AgentBridge: Open a workspace folder first.": "AgentBridge: Open a workspace folder first.",
   "No sessions yet. Create one first.": "No sessions yet. Create one first.",
   "Select a session": "Select a session",
   "Session name": "Session name",
@@ -86,5 +85,6 @@
   "The page is still being checked. Try again in a moment.": "The page is still being checked. Try again in a moment.",
   "Delete sub-session \"{0}\"? Its record and conversation log are removed, including the harness's own copy.": "Delete sub-session \"{0}\"? Its record and conversation log are removed, including the harness's own copy.",
   "Delete session \"{0}\"? Its sub-session \"{1}\" will also be removed.": "Delete session \"{0}\"? Its sub-session \"{1}\" will also be removed.",
-  "Delete session \"{0}\"? Its {1} sub-sessions ({2}) will also be removed.": "Delete session \"{0}\"? Its {1} sub-sessions ({2}) will also be removed."
+  "Delete session \"{0}\"? Its {1} sub-sessions ({2}) will also be removed.": "Delete session \"{0}\"? Its {1} sub-sessions ({2}) will also be removed.",
+  "No folder": "No folder"
 }

@@ -34,6 +34,8 @@ export interface Conn {
   runningSessions?: number;
   /** ready·update-needed: core 버전. */
   coreVersion?: string;
+  /** ready: '폴더 없음' 워크스페이스 폴더(core가 hello로 준 값, spec/02 2.9절). */
+  scratchpadPath?: string;
   /** confirm-replace: answerReplace에 줄 질문 id. */
   questionId?: string;
   /** failed: 사유. */

@@ -10,6 +10,7 @@ import { dropWorkspace as dropWorkspaceAction, findWorkspace } from '../state/ac
 import { focusWorkspace, setCenter, setLeft, setRightPanel, state, closeSplit, moveWorkspace, dropWorkspace } from '../state/store';
 import { Icon } from '../ui/icons';
 import { copyText, pickWorkspaceFolder, requestCloseWorkspaces, revealInFinder } from './actions';
+import { workspaceName } from './scratchpad';
 
 const SEP = '\u0000';
 
@@ -324,7 +325,7 @@ function WorkspaceTab(props: { path: string; inPair?: boolean }) {
       }}
     >
       <span class="nm" title={w()?.title}>
-        {w()?.title}
+        {workspaceName(w()?.title ?? '', props.path)}
       </span>
       <span class="sp" />
       <button

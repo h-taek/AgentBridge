@@ -23,11 +23,19 @@ export function homeLayout(leftOpen: boolean, rightOpen: boolean, closedWidth: (
   };
 }
 
-/** @param ago 마지막 활동 시각 → '3분' 같은 표시. */
-export function toBoardWindows(board: Board, now: number, ago: (iso: string, now: number) => string): BoardWindowData[] {
+/**
+ * @param ago 마지막 활동 시각 → '3분' 같은 표시.
+ * @param name 워크스페이스 이름표('폴더 없음' 워크스페이스는 그 이름, spec/02 2.9절). 없으면 core의 제목 그대로.
+ */
+export function toBoardWindows(
+  board: Board,
+  now: number,
+  ago: (iso: string, now: number) => string,
+  name: (title: string, path: string) => string = (title) => title,
+): BoardWindowData[] {
   return board.groups.map((g) => ({
     workspaceId: g.workspaceId,
-    title: g.title,
+    title: name(g.title, g.workspacePath),
     cards: g.cards.map((c) => ({
       sessionId: c.sessionId,
       name: c.title,

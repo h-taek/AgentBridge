@@ -6,6 +6,7 @@ import * as vscode from 'vscode';
 import { randomBytes } from 'crypto';
 import type { Board } from '@agentbridge/ui/protocol';
 import type { CoreApi } from '../core/coreApi';
+import { isScratchpad } from '@agentbridge/ui/scratchpad';
 import { toBoardWindows, type BoardWindowView } from './boardModel';
 import * as output from '../log/output';
 
@@ -107,7 +108,10 @@ export class BoardViewProvider implements vscode.WebviewViewProvider {
 
   private rebuild(): void {
     if (!this.raw) return;
-    this.board = toBoardWindows(this.raw, this.api.workspace()?.workspaceId ?? undefined, Date.now());
+    this.board = toBoardWindows(this.raw, this.api.workspace()?.workspaceId ?? undefined, Date.now(), {
+      scratchpadPath: this.api.scratchpadPath(),
+      label: vscode.l10n.t('No folder'),
+    });
     this.post();
   }
 
@@ -149,7 +153,12 @@ export class BoardViewProvider implements vscode.WebviewViewProvider {
     try {
       const r = await this.api.board.open({ sessionId });
       if (r.needsWindow) {
-        await vscode.commands.executeCommand('vscode.openFolder', vscode.Uri.file(r.needsWindow), { forceNewWindow: true });
+        // '폴더 없음' 워크스페이스는 폴더 없는 새 창이 연다(그 창이 scratchpad를 알리면 core가 그 창에 세션을 연다, spec/02 2.9절).
+        if (isScratchpad(r.needsWindow, this.api.scratchpadPath())) {
+          await vscode.commands.executeCommand('workbench.action.newWindow');
+        } else {
+          await vscode.commands.executeCommand('vscode.openFolder', vscode.Uri.file(r.needsWindow), { forceNewWindow: true });
+        }
       }
     } catch (err) {
       output.log(`board: open failed — ${String(err)}`);

@@ -174,6 +174,10 @@ pub struct HelloResult {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub host_id: Option<String>,
+    /// '폴더 없음' 워크스페이스의 폴더(spec/02 2.9절). `host` 연결에만 있다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub scratchpad_path: Option<String>,
     pub running_sessions: u32,
 }
 

@@ -4,6 +4,7 @@ import { For, Show, createComputed, createEffect, createRoot, createSignal, onCl
 import { unwrap } from 'solid-js/store';
 import { readAppSettings } from '../../app_store/api';
 import { on, request } from '../../core/client';
+import { isNoFolder, scratchpadPath } from '../../shell/scratchpad';
 import { t } from '../../i18n';
 import { toast } from '../../overlays';
 import { basename } from '../../state/actions';
@@ -81,10 +82,12 @@ function toBase64(file: Blob): Promise<string> {
 const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 /**
- * 쓰는 폴더: 고른 폴더(store가 쥐고 있어 오른쪽 파일 패널도 따른다), 없으면 초점 워크스페이스, 그것도 없으면 첫 워크스페이스.
- * 새 작성(openNewSession)이 고른 폴더를 비우므로 앞서 쓴 폴더가 따라오지 않는다.
+ * 쓰는 폴더: 고른 폴더(store가 쥐고 있다), 고르지 않았으면 '폴더 없음'(spec/02 2.9·6.2절). 새 작성(openNewSession)이 고른 폴더를
+ * 비우므로 앞서 쓴 폴더가 따라오지 않는다.
  */
-const folder = () => state.newSessionFolder ?? state.focusPath ?? state.workspaces[0]?.path ?? null;
+const folder = () => state.newSessionFolder ?? scratchpadPath();
+/** 폴더 칸·제목에 쓸 이름. '폴더 없음'은 제목에 넣지 않는다. */
+const folderName = (path: string) => (isNoFolder(path) ? t('shell.noFolder') : basename(path));
 
 /**
  * 작성 중인 폴더. 받아 둔 초안이 없을 때의 `state.newSessionFolder`를 늘 따라 둔다. 늦게 온 생성 실패의 되돌림이
@@ -256,7 +259,7 @@ export function NewSession() {
         </button>
       </Show>
       <main class="ns">
-        <h2>{folder() ? t('newSession.title', [basename(folder()!)]) : t('newSession.titleNone')}</h2>
+        <h2>{folder() && !isNoFolder(folder()!) ? t('newSession.title', [basename(folder()!)]) : t('newSession.titleNone')}</h2>
         <div class="box-wrap" style={{ height: `${58 + filesH()}px` }}>
           <div ref={box} class="box" classList={{ 'has-files': files().length > 0 }} data-probe="new-session.input">
             <div class="row1">
@@ -311,7 +314,7 @@ export function NewSession() {
             onClick={(e) => openFolderPicker(e.currentTarget.getBoundingClientRect(), setNewSessionFolder)}
           >
             <Icon name="folder" />
-            <span>{folder() ? basename(folder()!) : t('newSession.folder.none')}</span>
+            <span>{folder() ? folderName(folder()!) : t('newSession.folder.none')}</span>
             <Chevron dir="down" kind="dropdown" />
           </button>
           <span class="sp" />
