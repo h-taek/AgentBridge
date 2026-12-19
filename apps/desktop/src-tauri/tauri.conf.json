@@ -40,6 +40,9 @@
     "resources": {
       "bin/agentbridge": "bin/agentbridge",
       "resources/NOTICE": "NOTICE"
+    },
+    "macOS": {
+      "signingIdentity": "-"
     }
   }
 }
