@@ -4,6 +4,7 @@
   min-height: 0;
   overflow: auto;
   height: 100%;
+  container-type: inline-size;
 }
 .prtab button,
 .prtab textarea {
@@ -73,6 +74,12 @@
 }
 .prtab .prmain {
   min-width: 0;
+}
+/* 탭이 좁으면 오른쪽 열(검토자 · 라벨 · 바뀐 파일 · 단추)을 본문 아래로 내린다(spec/02 6.7절). */
+@container (max-width: 720px) {
+  .prtab .prc {
+    grid-template-columns: 1fr;
+  }
 }
 .prtab .box {
   border: 1px solid var(--line2);
