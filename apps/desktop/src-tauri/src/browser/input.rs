@@ -287,7 +287,13 @@ mod mac {
                     }
                 }
                 Input::Move { x, y } => {
-                    let _: () = msg_send![view, mouseMoved:mouse(5,x,y,0,0)];
+                    let process: *mut AnyObject = msg_send![class!(NSProcessInfo), processInfo];
+                    let timestamp: f64 = msg_send![process, systemUptime];
+                    let event: *mut AnyObject = msg_send![class!(NSEvent), mouseEventWithType:6usize, location:window_point(x,y), modifierFlags:0usize, timestamp:timestamp, windowNumber:number, context:null_mut::<AnyObject>(), eventNumber:0isize, clickCount:0isize, pressure:0.0f32];
+                    if event.is_null() {
+                        return Err(AppError::invalid("마우스 이동 이벤트를 만들지 못했다"));
+                    }
+                    let _: () = msg_send![view, mouseDragged:event];
                 }
                 Input::Drag { x0, y0, x1, y1 } => {
                     let _: () = msg_send![view, mouseDown:mouse(1,x0,y0,0,1)];
