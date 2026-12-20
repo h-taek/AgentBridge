@@ -120,6 +120,11 @@
 .bbar .url input::placeholder {
   color: var(--dim2);
 }
+/* 면은 공통 .ovf. 모서리와 글 색만 이 띠의 것(.ovf보다 앞서게 두 클래스로). */
+.bbar-err.ovf {
+  border-radius: 6px;
+  color: var(--wait);
+}
 .bbar-err {
   position: absolute;
   z-index: 6;
@@ -127,11 +132,7 @@
   left: 14px;
   right: 14px;
   padding: 4px 10px;
-  border-radius: 6px;
-  background: rgba(22, 22, 22, 0.97);
-  border: 1px solid rgba(255, 255, 255, 0.09);
   font-size: 11.5px;
-  color: var(--wait);
 }
 
 /* ─── 무대: iframe 또는 자식 웹뷰 자리 ─── */

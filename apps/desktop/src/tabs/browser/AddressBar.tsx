@@ -68,7 +68,7 @@ export function AddressBar(props: {
         <div class="bbar-progress" data-probe="browser.top.progress" style={{ width: `${Math.round(props.progress! * 1000) / 10}%` }} />
       </Show>
       <Show when={props.error}>
-        <div class="bbar-err" role="alert" data-probe="browser.top.error">
+        <div class="bbar-err ovf" role="alert" data-probe="browser.top.error">
           {props.error}
         </div>
       </Show>
