@@ -97,7 +97,7 @@ async fn command(ctx: CliCtx, args: Vec<String>, table: Table) -> CliRunResult {
         for (name, desc) in COMMANDS {
             out.push_str(&format!("  {name} — {desc}\n"));
         }
-        out.push_str("\nclick · hover · drag · type · key · scroll · scroll-to · fill · js · upload · drop · go · open은 --summary \"<글>\"을 받는다(에이전트 탭 아래 띠에 보인다).\n");
+        out.push_str("\nclick · hover · drag · type · key · scroll · scroll-to · fill · js · upload · drop · go · open은 --summary \"<글>\"을 받는다(에이전트 탭 주소 줄 아래 띠에 보인다).\n");
         return CliRunResult::err(out, 2);
     }
     let note = match desktop_only(&ctx.core, &ctx.session, "브라우저 조작은") {

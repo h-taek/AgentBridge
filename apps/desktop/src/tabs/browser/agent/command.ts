@@ -160,6 +160,36 @@ async function screenshot(ctx: Context, id: string, region: [number, number, num
   const path = await save(ctx, attachmentName(id, 'png'), image.base64);
   return `화면 사진: ${path} (${image.width}x${image.height})`;
 }
+/** 이동을 시작하고, 새 페이지가 다 열리거나(로드 끝) 주소가 바뀐 채 로드가 멈출 때까지 기다려 도착 주소를 준다.
+ *  10초 안에 끝나지 않으면 그때의 주소를 준다. 페이지가 죽거나 열기에 실패하면 거절한다. */
+async function arrive(id: string, from: string | null, start: () => Promise<void>): Promise<string> {
+  let cancel = () => {};
+  const arrival = new Promise<string>((resolve, reject) => {
+    let done = false;
+    let pollTimer: ReturnType<typeof setTimeout>;
+    const finish = (url?: string | null) => {
+      if (done) return;
+      done = true; clearTimeout(timer); clearTimeout(pollTimer); off();
+      if (url) resolve(url); else reject(new Error('이동한 페이지를 확인하지 못했다.'));
+    };
+    const off = api.onEvents(id, (event) => {
+      if (event.type === 'load' && event.phase === 'finished') finish(event.url);
+      else if (event.type === 'failed' || event.type === 'dead') finish();
+    });
+    const timer = setTimeout(() => { void api.state(id).then((current) => finish(current.url ?? from), () => finish()); }, 10_000);
+    const poll = async () => {
+      try {
+        const current = await api.state(id);
+        if (current.url && current.url !== from && !current.loading) { finish(current.url); return; }
+      } catch { finish(); return; }
+      if (!done) pollTimer = setTimeout(() => void poll(), 100);
+    };
+    pollTimer = setTimeout(() => void poll(), 100);
+    cancel = () => finish();
+  });
+  const [, arrived] = await Promise.all([start().catch((error: unknown) => { cancel(); throw error; }), arrival]);
+  return arrived;
+}
 async function frame(id: string, point: [number, number] | null = null): Promise<void> {
   if (recording.has(id)) await api.gif(id, 'frame', point);
 }
@@ -307,7 +337,8 @@ async function executeInner(p: Context & { argv: string[] }, nested: boolean, de
         await frame(id);
         return ok(`${a[1]}로 이동했다.`);
       }
-      await api.navigate(id, destination);
+      const before = await api.state(id);
+      await arrive(id, before.url, () => api.navigate(id, destination));
       await frame(id);
       return ok(`${a[1]}로 이동했다.`);
     }
@@ -319,33 +350,7 @@ async function executeInner(p: Context & { argv: string[] }, nested: boolean, de
       ensureActive();
       const canMove = a[1] === 'back' ? before.canGoBack : before.canGoForward;
       if (canMove) {
-        let cancel = () => {};
-        const arrival = new Promise<string>((resolve, reject) => {
-          let done = false;
-          let pollTimer: ReturnType<typeof setTimeout>;
-          const finish = (url?: string) => {
-            if (done) return;
-            done = true; clearTimeout(timer); clearTimeout(pollTimer); off();
-            if (url) resolve(url); else reject(new Error('이동한 페이지를 확인하지 못했다.'));
-          };
-          const off = api.onEvents(id, (event) => {
-            if (event.type === 'load' && event.phase === 'finished') finish(event.url);
-            else if (event.type === 'failed' || event.type === 'dead') finish();
-          });
-          const timer = setTimeout(() => {
-            void api.state(id).then((current) => finish(!current.loading ? current.url ?? before.url ?? address : undefined), () => finish());
-          }, 10_000);
-          const poll = async () => {
-            try {
-              const current = await api.state(id);
-              if (current.url && current.url !== before.url && !current.loading) { finish(current.url); return; }
-            } catch { finish(); return; }
-            if (!done) pollTimer = setTimeout(() => void poll(), 100);
-          };
-          pollTimer = setTimeout(() => void poll(), 100);
-          cancel = () => finish();
-        });
-        const [, arrived] = await Promise.all([api.history(id, a[1] === 'back' ? -1 : 1).catch((error: unknown) => { cancel(); throw error; }), arrival]);
+        const arrived = await arrive(id, before.url, () => api.history(id, a[1] === 'back' ? -1 : 1));
         await approveCurrent(id, p.sessionId, arrived, nested, deadline);
       } else {
         await approveCurrent(id, p.sessionId, before.url ?? address, nested, deadline);

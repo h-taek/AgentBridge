@@ -45,6 +45,18 @@ beforeEach(() => {
   f.request.mockResolvedValue({ path: '/a.png' });
 });
 describe('브라우저 명령', () => {
+  it('주소로 go는 새 페이지 로드가 끝난 뒤에 돌아온다', async () => {
+    // 잡는 결함: navigate만 보내고 바로 '이동했다'를 내서, 다음 명령(또는 back의 승인 검사)이 옛 페이지를 본다.
+    let emit: (event: unknown) => void = () => {};
+    f.onEvents.mockImplementation((_id: string, cb: (event: unknown) => void) => { emit = cb; return () => {}; });
+    let settled = false;
+    const pending = run('go', id, 'https://example.com/next').then((r) => { settled = true; return r; });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(f.navigate).toHaveBeenCalledWith('screen-tab', 'https://example.com/next');
+    expect(settled).toBe(false);
+    emit({ type: 'load', phase: 'finished', url: 'https://example.com/next' });
+    expect((await pending).stdout).toBe('https://example.com/next로 이동했다.');
+  });
   it('경고창이 떠 있으면 다른 명령을 막고 dialog로 값을 전달한다', async () => {
     f.dialog = { id: 'd1', tab: 'screen-tab', kind: 'prompt', message: '이름' };
     expect((await run('click', id, '1,2')).stderr).toBe(`agentbridge: ${id}에 경고창이 떠 있다(prompt): "이름". browser dialog로 답한다.`);
