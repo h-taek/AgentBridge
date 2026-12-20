@@ -9,6 +9,8 @@ export type { BoardCard } from "./BoardCard";
 export type { BoardGroup } from "./BoardGroup";
 export type { BoardOpenResult } from "./BoardOpenResult";
 export type { BoardSetHiddenParams } from "./BoardSetHiddenParams";
+export type { BrowserCommandParams } from "./BrowserCommandParams";
+export type { BrowserResultParams } from "./BrowserResultParams";
 export type { CliRunParams } from "./CliRunParams";
 export type { CliRunResult } from "./CliRunResult";
 export type { ClientKind } from "./ClientKind";

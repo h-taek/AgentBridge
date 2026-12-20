@@ -4,6 +4,7 @@ import type { AttachmentSaveParams } from "./AttachmentSaveParams";
 import type { Board } from "./Board";
 import type { BoardOpenResult } from "./BoardOpenResult";
 import type { BoardSetHiddenParams } from "./BoardSetHiddenParams";
+import type { BrowserResultParams } from "./BrowserResultParams";
 import type { CliRunParams } from "./CliRunParams";
 import type { CliRunResult } from "./CliRunResult";
 import type { ContextGetResult } from "./ContextGetResult";
@@ -111,6 +112,7 @@ export type RequestMap = {
   "viewer.close": { params: ViewerRef; result: Empty };
   "viewer.resolve": { params: ViewerResolveParams; result: ViewerResolveResult };
   "search.query": { params: SearchQueryParams; result: SearchQueryResult };
+  "browser.result": { params: BrowserResultParams; result: Empty };
   "monitor.list": { params: WorkspaceRef; result: MonitorListResult };
   "monitor.open": { params: WorkspaceRef; result: Empty };
   "monitor.close": { params: WorkspaceRef; result: Empty };
@@ -172,6 +174,7 @@ export const METHOD_NAMES: readonly MethodName[] = [
   "viewer.close",
   "viewer.resolve",
   "search.query",
+  "browser.result",
   "monitor.list",
   "monitor.open",
   "monitor.close",

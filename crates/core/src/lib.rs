@@ -55,6 +55,7 @@ pub mod usage;
 pub mod install;
 pub mod templates;
 // ─── 뷰어·검색·모니터·CLI ───
+pub mod browser;
 pub mod cli;
 pub mod monitor;
 pub mod search;
@@ -150,6 +151,7 @@ pub fn register_all(r: &mut Registry) {
     whats_new::register(r);
     search::register(r);
     monitor::register(r);
+    browser::register(r);
     cli::register(r);
 }
 

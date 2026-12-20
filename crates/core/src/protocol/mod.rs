@@ -1088,6 +1088,24 @@ pub struct CoreInfo {
     pub started_at: String,
 }
 
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct BrowserCommandParams {
+    pub request_id: String,
+    pub session_id: String,
+    pub workspace_id: String,
+    pub argv: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct BrowserResultParams {
+    pub request_id: String,
+    pub exit_code: i32,
+    pub stdout: String,
+    pub stderr: String,
+}
+
 // ─── CLI·훅 ───
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
@@ -1259,6 +1277,8 @@ pub enum Event {
     SettingsChanged,
     #[serde(rename = "viewer.fileChanged")]
     ViewerFileChanged(ViewerRef),
+    #[serde(rename = "browser.command")]
+    BrowserCommand(BrowserCommandParams),
     #[serde(rename = "monitor.changed")]
     MonitorChanged(WorkspaceRef),
     #[serde(rename = "notice")]

@@ -77,6 +77,7 @@ const COMMANDS: &[(&str, &str)] = &[
     ),
     ("monitor remove <키>", "모니터 항목을 뺀다"),
     ("monitor list", "이 워크스페이스의 모니터 항목"),
+    ("browser <동작>", "데스크톱 브라우저 탭 열기·읽기·조작"),
 ];
 
 /// 사용법(끝 개행 없음). `uninstall`은 싣지 않는다.

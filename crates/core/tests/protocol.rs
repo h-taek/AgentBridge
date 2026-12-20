@@ -218,6 +218,26 @@ fn samples() -> Vec<Sample> {
     let closing = CoreError::closing().with_close_reason(CloseReason::Idle);
     vec![
         event(
+            "event_browser_command",
+            Event::BrowserCommand(BrowserCommandParams {
+                request_id: "r1".into(),
+                session_id: "s1".into(),
+                workspace_id: "w1".into(),
+                argv: vec!["tabs".into()],
+            }),
+        ),
+        request(
+            "request_browser_result",
+            "browser.result",
+            &BrowserResultParams {
+                request_id: "r1".into(),
+                exit_code: 2,
+                stdout: "out".into(),
+                stderr: "err".into(),
+            },
+        )
+        .ints(&[&["exitCode"]]),
+        event(
             "event_session_output",
             Event::SessionOutput(SessionOutputParams {
                 session_id: "s1".into(),

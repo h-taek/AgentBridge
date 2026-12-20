@@ -91,6 +91,8 @@ methods! {
 
     SearchQuery => "search.query": SearchQueryParams => SearchQueryResult;
 
+    BrowserResult => "browser.result": BrowserResultParams => Empty;
+
     MonitorList => "monitor.list": WorkspaceRef => MonitorListResult;
     MonitorOpen => "monitor.open": WorkspaceRef => Empty;
     MonitorClose => "monitor.close": WorkspaceRef => Empty;
@@ -216,6 +218,7 @@ pub(super) fn export_types(cfg: &ts_rs::Config) -> Result<(), ts_rs::ExportError
         ViewerResolveResult,
         SearchQueryParams,
         SearchQueryResult,
+        BrowserResultParams,
         MonitorListResult,
         NoticeActionParams,
         WhatsNewTakeParams,

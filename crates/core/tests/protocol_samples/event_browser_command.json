@@ -1,0 +1,19 @@
+{
+  "kind": "event",
+  "type": "P.Event",
+  "line": {
+    "method": "browser.command",
+    "params": {
+      "requestId": "r1",
+      "sessionId": "s1",
+      "workspaceId": "w1",
+      "argv": [
+        "tabs"
+      ]
+    },
+    "jsonrpc": "2.0"
+  },
+  "integers": [],
+  "absent": [],
+  "nulls": []
+}
