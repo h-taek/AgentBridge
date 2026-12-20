@@ -6,6 +6,7 @@
 pub mod args;
 pub mod memory_cmd;
 pub mod read;
+pub mod screens;
 pub mod status;
 
 #[cfg(test)]

@@ -3,7 +3,8 @@
 use serde_json::{Value, json};
 
 use super::*;
-use crate::cli::tests::{core_in, run};
+use crate::cli::tests::{attach_screen, core_with_viewers, run};
+use crate::protocol::App;
 
 const NOW: &str = "2026-01-02T03:04:05.000Z";
 
@@ -182,12 +183,21 @@ struct Fx {
     _tmp: tempfile::TempDir,
     core: Core,
     ws_dir: std::path::PathBuf,
+    viewers: std::sync::Arc<crate::contracts::fake::FakeViewerLookup>,
 }
 
 impl Fx {
+    /// 세션 `main`을 데스크톱 화면 하나가 보고 있다(모니터 명령은 그때만 받는다, spec/02 4.1절).
     fn new() -> Fx {
+        let fx = Fx::bare();
+        attach_screen(&fx.core, &fx.viewers, Some(App::Desktop), "main");
+        fx
+    }
+
+    /// 세션에 붙은 화면이 없다.
+    fn bare() -> Fx {
         let tmp = tempfile::tempdir().unwrap();
-        let core = core_in(tmp.path());
+        let (core, viewers) = core_with_viewers(tmp.path());
         let ws_dir = core.paths().workspace_dir("w1");
         std::fs::create_dir_all(&ws_dir).unwrap();
         std::fs::write(
@@ -199,12 +209,71 @@ impl Fx {
             _tmp: tmp,
             core,
             ws_dir,
+            viewers,
         }
     }
 
     async fn run(&self, argv: &[&str]) -> crate::protocol::CliRunResult {
         run(&self.core, &self.ws_dir, "w1", Some("main"), argv).await
     }
+}
+
+// 잡는 결함: 데스크톱이 붙지 않은 세션의 모니터 명령을 받아 항목을 쓰거나 갱신 명령을 돌리고, 데스크톱과 익스텐션이 함께
+// 붙은 세션은 거절하거나 '여기선 안 보인다' 안내를 빠뜨린다(spec/02 4.1절).
+#[tokio::test]
+async fn desktop_only_gate() {
+    let text = r#"{"kind":"text","title":"t","text":"x"}"#;
+    let refused = |r: crate::protocol::CliRunResult, want: &str| {
+        assert_eq!(
+            (r.exit_code, r.stdout.as_str(), r.stderr.as_str()),
+            (2, "", want)
+        );
+    };
+
+    let fx = Fx::bare();
+    attach_screen(&fx.core, &fx.viewers, Some(App::Antigravity), "main");
+    refused(
+        fx.run(&["monitor", "set", "a", "--json", text]).await,
+        "agentbridge: 이 세션은 Antigravity의 AgentBridge 익스텐션에서 돌고 있다. 모니터는 AgentBridge 데스크톱 앱에서만 된다.\n",
+    );
+    let (fx_w, folder) = (Fx::bare(), tempfile::tempdir().unwrap());
+    std::fs::write(
+        fx_w.ws_dir.join("workspace.json"),
+        json!({ "workspaceId": "w1", "workspacePath": folder.path() }).to_string(),
+    )
+    .unwrap();
+    attach_screen(&fx_w.core, &fx_w.viewers, Some(App::Vscode), "main");
+    let r = fx_w
+        .run(&["monitor", "watch", "c", "--every", "1", "--cmd", COUNTER])
+        .await;
+    assert_eq!(r.exit_code, 2, "{}", r.stderr);
+    assert_eq!(
+        count(folder.path()),
+        0,
+        "거절된 watch는 명령을 돌리지 않는다"
+    );
+
+    let fx = Fx::bare();
+    refused(
+        fx.run(&["monitor", "list"]).await,
+        "agentbridge: 이 세션을 보고 있는 화면이 없다. 모니터는 AgentBridge 데스크톱 앱에서만 된다.\n",
+    );
+    refused(
+        run(&fx.core, &fx.ws_dir, "w1", None, &["monitor", "list"]).await,
+        "agentbridge: 이 세션의 신원을 알 수 없다\n",
+    );
+    assert!(!fx.core.paths().monitors_json("w1").exists());
+
+    let fx = Fx::new();
+    attach_screen(&fx.core, &fx.viewers, Some(App::Vscode), "main");
+    let r = fx.run(&["monitor", "set", "a", "--json", text]).await;
+    assert_eq!(
+        (r.exit_code, r.stdout.as_str()),
+        (
+            0,
+            "모니터 항목을 넣었다 (a, text).\n이 세션은 VS Code의 AgentBridge 익스텐션에서도 열려 있다. 모니터는 AgentBridge 데스크톱 앱에서만 보인다.\n"
+        )
+    );
 }
 
 // 잡는 결함: 같은 키를 다시 넣으면 항목이 둘이 되거나 맨 뒤로 가 카드 순서가 흔들린다. 뺀 뒤에도 남는다.

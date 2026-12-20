@@ -12,20 +12,56 @@ use crate::protocol::{CliRunResult, ClientKind};
 use crate::registry::{ConnInfo, Ctx, Registry, SessionIdentity};
 
 pub(crate) fn core_in(home: &Path) -> Core {
+    core_with_viewers(home).0
+}
+
+/// `core_in`과 같고, 세션에 붙은 화면(`ViewerLookup`)을 시험이 정할 수 있다.
+pub(crate) fn core_with_viewers(
+    home: &Path,
+) -> (
+    Core,
+    std::sync::Arc<crate::contracts::fake::FakeViewerLookup>,
+) {
     let env = HomeEnv::isolated(home);
     let paths = Paths::new(&env, false);
+    let viewers = std::sync::Arc::new(crate::contracts::fake::FakeViewerLookup::default());
     let mut r = Registry::new();
+    r.provide_viewer_lookup(viewers.clone());
     crate::cli::register(&mut r);
     crate::monitor::register(&mut r);
     crate::search::register(&mut r);
-    Core::new(
+    let core = Core::new(
         env,
         paths,
         "0.0.0-test".into(),
         BTreeMap::new(),
         Duration::from_secs(5),
         r,
-    )
+    );
+    (core, viewers)
+}
+
+/// 그 종류의 화면을 붙이고 `session`을 보고 있게 한다.
+pub(crate) fn attach_screen(
+    core: &Core,
+    viewers: &crate::contracts::fake::FakeViewerLookup,
+    app: Option<crate::protocol::App>,
+    session: &str,
+) -> String {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT: AtomicU64 = AtomicU64::new(9000);
+    let conn = std::sync::Arc::new(crate::server::conn::ConnShared::new(
+        NEXT.fetch_add(1, Ordering::Relaxed),
+    ));
+    let host = core.attach_host(app, conn).unwrap();
+    viewers
+        .viewers
+        .lock()
+        .unwrap()
+        .entry(session.to_owned())
+        .or_default()
+        .push(host.clone());
+    host
 }
 
 /// 서버가 하는 것처럼 명령을 찾아 분배기로 돌린다.

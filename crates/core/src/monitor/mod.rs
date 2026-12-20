@@ -9,6 +9,7 @@ use std::path::Path;
 use serde_json::{Map, Value, json};
 
 use crate::cli::args::{fail, reject};
+use crate::cli::screens::desktop_only;
 use crate::core::Core;
 use crate::error::CoreError;
 use crate::fsutil::{atomic_write, now_iso};
@@ -364,6 +365,9 @@ pub async fn list_items(core: &Core, ws: &str) -> Result<Vec<MonitorItem>, CoreE
         .await
 }
 
+/// 판정 문구의 기능 이름(spec/02 4.1절).
+const FEATURE: &str = "모니터는";
+
 fn first_positional<'a>(args: &'a [String], cmd: &str) -> Result<&'a str, CliRunResult> {
     match args.first() {
         Some(v) if !v.starts_with("--") => Ok(v),
@@ -372,6 +376,10 @@ fn first_positional<'a>(args: &'a [String], cmd: &str) -> Result<&'a str, CliRun
 }
 
 pub(crate) async fn cmd_set(ctx: CliCtx, args: Vec<String>) -> CliRunResult {
+    let note = match desktop_only(&ctx.core, &ctx.session, FEATURE) {
+        Ok(n) => n,
+        Err(r) => return r,
+    };
     let key = match first_positional(&args, "monitor set") {
         Ok(k) => k.to_owned(),
         Err(r) => return r,
@@ -387,12 +395,16 @@ pub(crate) async fn cmd_set(ctx: CliCtx, args: Vec<String>) -> CliRunResult {
     };
     let kind = kind_of(&item);
     match set_item(&ctx.core, &ctx.session.workspace_id, item).await {
-        Ok(()) => CliRunResult::ok(format!("모니터 항목을 넣었다 ({key}, {kind}).\n")),
+        Ok(()) => CliRunResult::ok(format!("모니터 항목을 넣었다 ({key}, {kind}).\n{note}")),
         Err(e) => fail(&e),
     }
 }
 
 pub(crate) async fn cmd_watch(ctx: CliCtx, args: Vec<String>) -> CliRunResult {
+    let note = match desktop_only(&ctx.core, &ctx.session, FEATURE) {
+        Ok(n) => n,
+        Err(r) => return r,
+    };
     let key = match first_positional(&args, "monitor watch") {
         Ok(k) => k.to_owned(),
         Err(r) => return r,
@@ -430,13 +442,17 @@ pub(crate) async fn cmd_watch(ctx: CliCtx, args: Vec<String>) -> CliRunResult {
     item.watch = Some(MonitorWatch { cmd, every });
     match set_item(&ctx.core, &ws, item).await {
         Ok(()) => CliRunResult::ok(format!(
-            "모니터 항목을 넣었다 ({key}, {kind}, {every}초마다 갱신).\n"
+            "모니터 항목을 넣었다 ({key}, {kind}, {every}초마다 갱신).\n{note}"
         )),
         Err(e) => fail(&e),
     }
 }
 
 pub(crate) async fn cmd_remove(ctx: CliCtx, args: Vec<String>) -> CliRunResult {
+    let note = match desktop_only(&ctx.core, &ctx.session, FEATURE) {
+        Ok(n) => n,
+        Err(r) => return r,
+    };
     let key = match first_positional(&args, "monitor remove") {
         Ok(k) => k.to_owned(),
         Err(r) => return r,
@@ -446,8 +462,8 @@ pub(crate) async fn cmd_remove(ctx: CliCtx, args: Vec<String>) -> CliRunResult {
         return reject(m);
     }
     match remove_item(&ctx.core, &ctx.session.workspace_id, &key).await {
-        Ok(true) => CliRunResult::ok(format!("모니터 항목을 뺐다 ({key}).\n")),
-        Ok(false) => CliRunResult::ok(format!("\"{key}\" 모니터 항목이 없다.\n")),
+        Ok(true) => CliRunResult::ok(format!("모니터 항목을 뺐다 ({key}).\n{note}")),
+        Ok(false) => CliRunResult::ok(format!("\"{key}\" 모니터 항목이 없다.\n{note}")),
         Err(e) => fail(&e),
     }
 }
@@ -465,8 +481,12 @@ pub fn render_list(items: &[MonitorItem]) -> String {
 }
 
 pub(crate) async fn cmd_list(ctx: CliCtx, _args: Vec<String>) -> CliRunResult {
+    let note = match desktop_only(&ctx.core, &ctx.session, FEATURE) {
+        Ok(n) => n,
+        Err(r) => return r,
+    };
     match list_items(&ctx.core, &ctx.session.workspace_id).await {
-        Ok(items) => CliRunResult::ok(render_list(&items)),
+        Ok(items) => CliRunResult::ok(render_list(&items) + &note),
         Err(e) => fail(&e),
     }
 }
