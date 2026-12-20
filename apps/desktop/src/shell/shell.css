@@ -783,6 +783,9 @@
 .group.focus .tab.on {
   box-shadow: inset 0 1px 0 var(--acc);
 }
+.group.focus .tab.on.agent {
+  box-shadow: inset 0 1px 0 var(--acc), inset 0 -2px var(--agent-harness);
+}
 .tab > :not(.nm) {
   flex-shrink: 0;
 }

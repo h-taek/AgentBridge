@@ -19,6 +19,9 @@ export function MoreMenu(props: { tabId: string }) {
       label: t(`browser.viewport.${id}`),
       checked: same(v, viewport),
     }));
+    if (v.kind === 'size' && !VIEWPORT_PRESETS.some(({ viewport }) => same(v, viewport))) {
+      choices.push({ id: 'custom', label: `${v.width} × ${v.height}`, checked: true });
+    }
     const picked = await openMenu(anchor.getBoundingClientRect(), [{ header: t('browser.viewport') }, ...choices], { align: 'right', minWidth: 224, probe: 'browser.viewport' });
     const item = VIEWPORT_PRESETS.find((x) => x.id === picked);
     if (item) void setViewport(props.tabId, item.viewport).catch(() => undefined);
