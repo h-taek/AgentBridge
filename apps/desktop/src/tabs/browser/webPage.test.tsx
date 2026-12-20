@@ -364,5 +364,8 @@ describe('WebPage', () => {
     m.handler!({ type: 'title', id: 't-1' });
     await flush();
     expect(m.resetRecords).toHaveBeenCalledWith('t-1');
+    m.resetRecords.mockClear();
+    dispose?.();
+    expect(m.resetRecords).toHaveBeenCalledWith('t-1');
   });
 });

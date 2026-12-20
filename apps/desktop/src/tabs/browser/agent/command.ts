@@ -11,6 +11,7 @@ import { classifyAddress, isFileAddress } from '../address';
 import { markReplacing, whenOpened } from '../live';
 import type { BrowserTabData } from '../Body';
 import { openAgentTab } from '../open';
+import { fileTitle } from '../viewerModel';
 import { formatConsole, formatNetwork } from '../page/format';
 import { presetViewport, setViewport, viewportOf, type ColorScheme } from '../viewport';
 import { agentTabId, grant, ownerOf, tabFromAgentId } from './owners';
@@ -203,7 +204,8 @@ export async function execute(p: Context & { argv: string[] }, nested = false): 
       for (const w of state.workspaces) for (const g of Object.values(w.groups)) for (const t of g.tabs) {
         if (t.kind !== 'browser' || ownerOf(t.id)?.sessionId !== p.sessionId) continue;
         const data = t.data as BrowserTabData, v = viewportOf(t.id);
-        lines.push(`${agentTabId(t.id)} ${data.title || t.title} — ${data.address}${v.kind === 'size' ? ` (${v.width}x${v.height})` : ''}`);
+        const title = isFileAddress(data.address) ? fileTitle(data.address) : data.title || t.title;
+        lines.push(`${agentTabId(t.id)} ${title} — ${data.address}${v.kind === 'size' ? ` (${v.width}x${v.height})` : ''}`);
       }
       return ok(lines.join('\n'));
     }

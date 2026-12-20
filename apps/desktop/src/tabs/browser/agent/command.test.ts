@@ -154,8 +154,8 @@ describe('브라우저 명령', () => {
     expect(f.setTabData).toHaveBeenCalledWith('screen-tab', { address: 'https://example.com/next' });
   });
   it('소유한 파일 탭의 주소를 파일 경로 그대로 표시한다', async () => {
-    f.workspaces.push({ path: '/ws', workspaceId: 'w', groups: { g: { tabs: [{ id: 'screen-tab', kind: 'browser', title: 'index.html', data: { address: '/ws/index.html' } }] } } } as typeof f.workspaces[number]);
-    expect((await run('tabs')).stdout).toContain(`${id} index.html — /ws/index.html`);
+    f.workspaces.push({ path: '/ws', workspaceId: 'w', groups: { g: { tabs: [{ id: 'screen-tab', kind: 'browser', title: '', data: { address: '/ws/report.html' } }] } } } as typeof f.workspaces[number]);
+    expect((await run('tabs')).stdout).toContain(`${id} report.html — /ws/report.html`);
   });
   it('워크스페이스 밖의 HTML을 열거나 이동하지 않는다', async () => {
     f.workspaces.push({ path: '/ws', workspaceId: 'w' });

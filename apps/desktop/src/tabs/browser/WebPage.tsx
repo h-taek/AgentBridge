@@ -295,6 +295,7 @@ export function WebPage(props: {
   onCleanup(() => {
     disposed = true;
     markGone(id);
+    resetRecords(id);
     void api.close(id).catch(() => undefined);
   });
 
