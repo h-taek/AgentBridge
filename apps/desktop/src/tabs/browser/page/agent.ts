@@ -85,7 +85,8 @@ export function installAgent(): void {
     return `${role(el)}${n ? ` ${quote(n)}` : ''} [${ref}]${attrs(el)}`;
   };
   const viewport = () => ({ w: window.innerWidth, h: window.innerHeight });
-  const read = (options: { filter?: 'all' | 'interactive'; depth?: number; ref?: string; maxChars?: number } = {}): string => {
+  const read = (input?: { filter?: 'all' | 'interactive'; depth?: number | null; ref?: string; maxChars?: number | null } | null): string => {
+    const options = input ?? {};
     const root = options.ref ? element(options.ref) : document.body;
     const rows: Array<{ el?: Element; indent: number; literal?: string }> = [];
     const predicted = new Map<Element, string>();
@@ -125,15 +126,15 @@ export function installAgent(): void {
     }
     return [...kept, notice, end].join('\n');
   };
-  const text = (maxChars = 50000): string => {
+  const text = (maxChars?: number | null): string => {
     const root = document.querySelector('article') ?? document.querySelector('main') ?? document.body;
     if (!root) return '';
     if (root instanceof HTMLElement && typeof root.innerText === 'string') {
-      return root.innerText.trim().slice(0, Math.max(0, maxChars));
+      return root.innerText.trim().slice(0, Math.max(0, maxChars ?? 50000));
     }
     const copy = root.cloneNode(true) as Element;
     copy.querySelectorAll('script, style, noscript, template').forEach((el) => el.remove());
-    return (copy.textContent ?? '').trim().slice(0, Math.max(0, maxChars));
+    return (copy.textContent ?? '').trim().slice(0, Math.max(0, maxChars ?? 50000));
   };
   const find = (query: string): string => {
     const words = clean(query).toLocaleLowerCase().split(/\s+/).filter(Boolean);

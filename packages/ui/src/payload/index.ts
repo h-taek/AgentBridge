@@ -24,7 +24,7 @@ function foldValue(s: string): string {
 }
 
 // 짚은 요소 정보를 다섯 줄 형식의 블록으로 직렬화하고 사용자 메모를 뒤에 붙인다.
-export function buildViewerPrompt(docPath: string, el: PickedElement, note: string): string {
+export function buildViewerPrompt(docPath: string, el: PickedElement, note: string, reference?: { tab: string; ref: string }): string {
   const lineText = el.lineIsAncestor ? `${el.line} (상위 요소)` : String(el.line);
 
   let foldedText = foldValue(el.text);
@@ -39,6 +39,7 @@ export function buildViewerPrompt(docPath: string, el: PickedElement, note: stri
     `선택자: ${foldValue(el.selector)}`,
     `태그: ${foldValue(el.tag)}`,
     `텍스트: ${foldedText}`,
+    ...(reference ? [`참조: ${foldValue(reference.tab)} ${foldValue(reference.ref)}`] : []),
     '</agentbridge-element>',
   ];
 

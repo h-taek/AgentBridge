@@ -5,6 +5,7 @@ import { Icon } from '../../ui/icons';
 
 export function AddressBar(props: {
   value: string;
+  icon?: 'globe' | 'file';
   onSubmit: (text: string) => void;
   left?: JSX.Element;
   right?: JSX.Element;
@@ -33,7 +34,7 @@ export function AddressBar(props: {
       <div class="bbar" data-probe="browser.top">
         {props.left}
         <span class="url" data-probe="browser.top.url">
-          <Icon name="globe" size={13} />
+          <Icon name={props.icon ?? 'globe'} size={13} />
           <input
             ref={input}
             type="text"

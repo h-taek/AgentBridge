@@ -1,17 +1,18 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const f = vi.hoisted(() => ({ input: vi.fn(), shot: vi.fn(), request: vi.fn(), findTab: vi.fn(), apiCall: vi.fn(), readFiles: vi.fn(), gif: vi.fn(), homeDir: vi.fn(), sessions: {} as Record<string, Array<{ sessionId: string; cwd: string }>>, whenOpened: vi.fn(), setTabData: vi.fn(), navigate: vi.fn(), history: vi.fn(), openAgentTab: vi.fn(), findSessionTab: vi.fn(), workspaces: [] as Array<{ path: string; workspaceId: string }> }));
+const f = vi.hoisted(() => ({ input: vi.fn(), shot: vi.fn(), request: vi.fn(), findTab: vi.fn(), apiCall: vi.fn(), readFiles: vi.fn(), gif: vi.fn(), homeDir: vi.fn(), sessions: {} as Record<string, Array<{ sessionId: string; cwd: string }>>, whenOpened: vi.fn(), markReplacing: vi.fn(), setTabData: vi.fn(), navigate: vi.fn(), history: vi.fn(), openAgentTab: vi.fn(), findSessionTab: vi.fn(), workspaces: [] as Array<{ path: string; workspaceId: string }> }));
 vi.mock('../api', () => ({ input: f.input, shot: f.shot, call: f.apiCall, readFiles: f.readFiles, gif: f.gif, navigate: f.navigate, history: f.history }));
 vi.mock('@tauri-apps/api/path', () => ({ homeDir: f.homeDir }));
 vi.mock('../../../core/client', () => ({ request: f.request }));
 vi.mock('../../../state/actions', () => ({ findTab: f.findTab, newId: () => 'new' }));
 vi.mock('../../../state/store', () => ({ state: { workspaces: f.workspaces, sessions: f.sessions }, closeTab: vi.fn(), findSessionTab: f.findSessionTab, setTabData: f.setTabData, openTab: vi.fn(), focusTab: vi.fn() }));
 vi.mock('../../../panels/files/roots', () => ({ rootsOf: (path: string) => [path] }));
-vi.mock('../live', () => ({ whenOpened: f.whenOpened }));
+vi.mock('../live', () => ({ whenOpened: f.whenOpened, markReplacing: f.markReplacing }));
 vi.mock('../open', () => ({ openAgentTab: f.openAgentTab }));
 vi.mock('../viewport', () => ({ viewportOf: () => ({ kind: 'responsive' }), presetViewport: vi.fn(), setViewport: vi.fn() }));
 import { execute, particle, scriptBody } from './command';
 import { agentTabId, grant } from './owners';
+import { t } from '../../../i18n';
 
 const ctx = { sessionId: 's', workspaceId: 'w' };
 const id = agentTabId('screen-tab');
@@ -127,25 +128,41 @@ describe('브라우저 명령', () => {
     expect(f.whenOpened).toHaveBeenCalledWith('screen-tab', 10_000);
     expect(f.navigate).not.toHaveBeenCalled();
   });
-  // 잡는 결함: 워크스페이스 HTML로 이동하며 기존 웹페이지를 바꾼다.
-  it('워크스페이스 HTML 이동을 기존 탭을 바꾸기 전에 거절한다', async () => {
+  it('워크스페이스 HTML로 이동하고 새 웹뷰를 기다린다', async () => {
     const result = await run('go', id, 'index.html');
-    expect(result.stderr).toBe(`agentbridge: ${id}은 워크스페이스 HTML이라 아직 조작할 수 없다.`);
-    expect(f.navigate).not.toHaveBeenCalled(); expect(f.whenOpened).not.toHaveBeenCalled();
+    expect(result.exitCode).toBe(0);
+    expect(f.setTabData).toHaveBeenCalledWith('screen-tab', { address: '/ws/index.html' });
+    expect(f.markReplacing).toHaveBeenCalledWith('screen-tab');
+    expect(f.whenOpened).toHaveBeenCalledTimes(2);
+    expect(f.navigate).not.toHaveBeenCalled();
   });
-  // 잡는 결함: 워크스페이스 HTML을 새 탭으로 열고 실패를 보고한다.
-  it('워크스페이스 HTML open을 탭 생성 전에 거절한다', async () => {
+  it('워크스페이스 HTML을 새 탭으로 연다', async () => {
     f.workspaces.push({ path: '/ws', workspaceId: 'w' });
     const result = await run('open', '/ws/index.html');
-    expect(result.exitCode).toBe(1);
-    expect(result.stderr).toContain('워크스페이스 HTML이라 아직 조작할 수 없다.');
-    expect(f.openAgentTab).not.toHaveBeenCalled();
+    expect(result.exitCode).toBe(0);
+    expect(f.openAgentTab).toHaveBeenCalledWith('/ws', 'g', '/ws/index.html');
   });
-  // 잡는 결함: 이미 열린 워크스페이스 HTML에서 페이지 명령을 웹뷰로 보낸다.
-  it('워크스페이스 HTML 탭의 페이지 조작을 거절한다', async () => {
+  it('워크스페이스 HTML 탭도 웹뷰를 기다려 조작하고 기록으로 이동한다', async () => {
     f.findTab.mockReturnValue({ path: '/ws', tab: { id: 'screen-tab', kind: 'browser', data: { address: '/ws/index.html' } } });
-    expect((await run('read', id)).stderr).toBe(`agentbridge: ${id}은 워크스페이스 HTML이라 아직 조작할 수 없다.`);
-    expect(f.whenOpened).not.toHaveBeenCalled();
+    expect((await run('read', id)).exitCode).toBe(0);
+    expect(f.whenOpened).toHaveBeenCalledWith('screen-tab', 10_000);
+    expect(f.apiCall).toHaveBeenCalled();
+    expect((await run('go', id, 'back')).stdout).toBe('뒤로 갔다.');
+    expect((await run('go', id, 'forward')).stdout).toBe('앞으로 갔다.');
+    expect(f.history).toHaveBeenCalledWith('screen-tab', -1);
+    expect((await run('go', id, 'https://example.com/next')).exitCode).toBe(0);
+    expect(f.setTabData).toHaveBeenCalledWith('screen-tab', { address: 'https://example.com/next' });
+  });
+  it('소유한 파일 탭의 주소를 파일 경로 그대로 표시한다', async () => {
+    f.workspaces.push({ path: '/ws', workspaceId: 'w', groups: { g: { tabs: [{ id: 'screen-tab', kind: 'browser', title: 'index.html', data: { address: '/ws/index.html' } }] } } } as typeof f.workspaces[number]);
+    expect((await run('tabs')).stdout).toContain(`${id} index.html — /ws/index.html`);
+  });
+  it('워크스페이스 밖의 HTML을 열거나 이동하지 않는다', async () => {
+    f.workspaces.push({ path: '/ws', workspaceId: 'w' });
+    expect((await run('open', '/outside/a.html')).stderr).toBe(`agentbridge: ${t('browser.err.outside')}`);
+    expect((await run('go', id, '/outside/a.html')).stderr).toBe(`agentbridge: ${t('browser.err.outside')}`);
+    expect(f.openAgentTab).not.toHaveBeenCalled();
+    expect(f.setTabData).not.toHaveBeenCalled();
   });
   // 잡는 결함: 범위 밖 값과 모르는 선택지를 동작으로 보낸다.
   it('틀린 인자를 사용법과 종료 코드 2로 거절한다', async () => {
@@ -186,6 +203,11 @@ describe('브라우저 명령', () => {
     f.apiCall.mockResolvedValueOnce({ isUndefined: true, value: null }).mockResolvedValueOnce({ isUndefined: false, value: null });
     expect((await run('js', id, 'void 0')).stdout).toBe('undefined');
     expect((await run('js', id, 'null')).stdout).toBe('null');
+  });
+  it('본문 길이 제한을 주지 않으면 인자 없이 본문을 읽는다', async () => {
+    f.apiCall.mockResolvedValueOnce('본문');
+    expect((await run('text', id)).stdout).toBe('본문');
+    expect(f.apiCall).toHaveBeenCalledWith('screen-tab', 'agent', 'return __ab.text()', {});
   });
   // 잡는 결함: 받침이 있는 말과 없는 말에 같은 목적격 조사를 붙인다.
   it('목적격 조사를 받침에 맞춘다', () => {

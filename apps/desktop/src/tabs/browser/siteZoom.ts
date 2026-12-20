@@ -6,6 +6,8 @@ import { createStore, produce, reconcile } from 'solid-js/store';
 import { readStore, writeStore } from '../../app_store/api';
 
 const STORE = 'site-zoom';
+/** 뷰어 서버는 열 때마다 포트가 달라도 하나의 사이트로 배율을 공유한다. */
+export const VIEWER_SITE = '127.0.0.1';
 const [sites, setSites] = createStore<Record<string, number>>({});
 let loaded: Promise<void> | null = null;
 

@@ -5,9 +5,10 @@ import { request } from '../../../core/client';
 import { findTab } from '../../../state/actions';
 import { closeTab, findSessionTab, setTabData, state } from '../../../state/store';
 import { rootsOf } from '../../../panels/files/roots';
+import { t } from '../../../i18n';
 import * as api from '../api';
 import { classifyAddress, isFileAddress } from '../address';
-import { whenOpened } from '../live';
+import { markReplacing, whenOpened } from '../live';
 import type { BrowserTabData } from '../Body';
 import { openAgentTab } from '../open';
 import { formatConsole, formatNetwork } from '../page/format';
@@ -101,12 +102,11 @@ function tab(id: string, ctx: Context): string {
   if (ownerOf(actual)?.sessionId !== ctx.sessionId) throw new Error(`${id}은 이 세션이 다룰 수 있는 탭이 아니다.`);
   return actual;
 }
-async function webAddress(address: string, workspacePath: string, label: string): Promise<string> {
+async function resolveAddress(address: string, workspacePath: string): Promise<string> {
   const home = address.trim().startsWith('~') ? await homeDir() : null;
   const target = classifyAddress(address, rootsOf(workspacePath), home);
-  if (target.kind === 'file') throw new Error(`${label}은 워크스페이스 HTML이라 아직 조작할 수 없다.`);
-  if (target.kind === 'error') throw new Error(`주소를 열 수 없다: ${address}`);
-  return target.url;
+  if (target.kind === 'error') throw new Error(t(`browser.err.${target.reason}`));
+  return target.kind === 'file' ? target.path : target.url;
 }
 async function ready(id: string, label: string): Promise<void> {
   try { await whenOpened(id, 10_000); }
@@ -149,7 +149,7 @@ async function screenshot(ctx: Context, id: string, region: [number, number, num
 async function frame(id: string, point: [number, number] | null = null): Promise<void> {
   if (recording.has(id)) await api.gif(id, 'frame', point);
 }
-async function world(id: string, body: string, o: unknown): Promise<unknown> { return api.call(id, 'agent', body, { o }); }
+async function world(id: string, body: string, o: unknown): Promise<unknown> { return api.call(id, 'agent', body, o === undefined ? {} : { o }); }
 async function point(id: string, value: string): Promise<[number, number]> {
   const xy = position(value); if (xy) return xy;
   const p = await world(id, 'return __ab.point(o)', value) as { x: number; y: number };
@@ -211,7 +211,7 @@ export async function execute(p: Context & { argv: string[] }, nested = false): 
       const w = state.workspaces.find((w) => w.workspaceId === p.workspaceId);
       const place = findSessionTab(p.sessionId);
       if (!w || !place || place.path !== w.path) throw new Error('세션의 워크스페이스 또는 세션 탭이 없다.');
-      const address = a[0] ? await webAddress(a[0], w.path, 'open') : '';
+      const address = a[0] ? await resolveAddress(a[0], w.path) : '';
       const id = openAgentTab(w.path, place.groupId, address); grant(id, { sessionId: p.sessionId }); return ok(agentTabId(id));
     }
     if (name === 'wait') { await new Promise((resolve) => setTimeout(resolve, Number(a[0]) * 1000)); return ok(`${a[0]}초 기다렸다.`); }
@@ -225,7 +225,7 @@ export async function execute(p: Context & { argv: string[] }, nested = false): 
         if (result.stdout) output.push(result.stdout);
         if (result.exitCode) {
           if (result.stderr) output.push(result.stderr);
-          try { if (item[1]) { const target = tab(item[1], p); const place = findTab(state, target)!; const address = (place.tab.data as BrowserTabData).address; if (address && !isFileAddress(address)) { await ready(target, item[1]); output.push(await screenshot(p, target)); } } } catch { /* 화면을 찍을 수 없는 실패도 그대로 보고한다. */ }
+          try { if (item[1]) { const target = tab(item[1], p); const place = findTab(state, target)!; const address = (place.tab.data as BrowserTabData).address; if (address) { await ready(target, item[1]); output.push(await screenshot(p, target)); } } } catch { /* 화면을 찍을 수 없는 실패도 그대로 보고한다. */ }
           output.push('앞의 동작은 이미 돌았다. 되풀이하지 않는다.');
           return { exitCode: result.exitCode, stdout: output.join('\n'), stderr: '' };
         }
@@ -237,26 +237,32 @@ export async function execute(p: Context & { argv: string[] }, nested = false): 
     const place = findTab(state, id)!;
     const address = (place.tab.data as BrowserTabData).address;
     if (name === 'go' && a[1] !== 'back' && a[1] !== 'forward') {
-      const destination = await webAddress(a[1], place.path, a[0]);
+      const destination = await resolveAddress(a[1], place.path);
       if (!address) {
         setTabData(id, { address: destination } satisfies BrowserTabData);
         await ready(id, a[0]);
         await frame(id);
         return ok(`${a[1]}로 이동했다.`);
       }
-      if (isFileAddress(address)) throw new Error(`${a[0]}은 워크스페이스 HTML이라 아직 조작할 수 없다.`);
       await ready(id, a[0]);
+      if (destination === address) return ok(`${a[1]}로 이동했다.`);
+      if (isFileAddress(destination) || isFileAddress(address)) {
+        markReplacing(id);
+        setTabData(id, { address: destination } satisfies BrowserTabData);
+        await ready(id, a[0]);
+        await frame(id);
+        return ok(`${a[1]}로 이동했다.`);
+      }
       await api.navigate(id, destination);
       await frame(id);
       return ok(`${a[1]}로 이동했다.`);
     }
     if (!address) throw new Error(`${a[0]} 탭에 열린 페이지가 없다. browser go로 주소를 연다.`);
-    if (isFileAddress(address)) throw new Error(`${a[0]}은 워크스페이스 HTML이라 아직 조작할 수 없다.`);
     await ready(id, a[0]);
-    if (name === 'go') { await api.history(id, a[1] === 'back' ? -1 : 1); await frame(id); return ok(`${a[1]}로 이동했다.`); }
+    if (name === 'go') { await api.history(id, a[1] === 'back' ? -1 : 1); await frame(id); return ok(a[1] === 'back' ? '뒤로 갔다.' : '앞으로 갔다.'); }
     if (name === 'shot') return ok(await screenshot(p, id, region, scale));
     if (name === 'read') return ok(String(await world(id, 'return __ab.read(o)', { ...(o['--interactive'] ? { filter: 'interactive' } : {}), ...(value('--depth') ? { depth: Number(value('--depth')) } : {}), ...(value('--ref') ? { ref: value('--ref') } : {}), ...(value('--max-chars') ? { maxChars: Number(value('--max-chars')) } : {}) })));
-    if (name === 'text') return ok(String(await world(id, 'return __ab.text(o)', value('--max-chars') ? Number(value('--max-chars')) : undefined)));
+    if (name === 'text') return ok(String(await world(id, value('--max-chars') ? 'return __ab.text(o)' : 'return __ab.text()', value('--max-chars') ? Number(value('--max-chars')) : undefined)));
     if (name === 'find') return ok(String(await world(id, 'return __ab.find(o)', a[1])));
     if (name === 'scroll-to') { await world(id, 'return __ab.scrollTo(o)', a[1]); return ok(`${a[1]}로 스크롤했다.`); }
     if (name === 'fill') { const result = await world(id, 'return __ab.fill(o.ref, o.value)', { ref: a[1], value: a[2] === 'true' ? true : a[2] === 'false' ? false : a[2] }); await frame(id); return ok(String(result)); }

@@ -7,7 +7,7 @@ type Agent = {
   refOf: (el: Element) => string;
   fill: (ref: string, value: string | boolean) => string;
   point: (ref: string) => { x: number; y: number };
-  text: (maxChars?: number) => string;
+  text: (maxChars?: number | null) => string;
 };
 const agent = () => (window as unknown as { __ab: Agent }).__ab;
 
@@ -29,6 +29,7 @@ describe('agent world', () => {
     const main = document.querySelector('main')!;
     Object.defineProperty(main, 'innerText', { configurable: true, value: '첫 문단\n\n둘째 문단' });
     expect(agent().text()).toBe('첫 문단\n\n둘째 문단');
+    expect(agent().text(null)).toBe('첫 문단\n\n둘째 문단');
     expect(agent().text(4)).toBe('첫 문단');
   });
   // 잡는 결함: innerText가 없는 환경에서 본문을 읽지 못한다.

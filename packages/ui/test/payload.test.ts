@@ -12,7 +12,8 @@ const el = {
 
 describe('viewerPayload.buildViewerPrompt', () => {
   it('요소가 앞, 사용자 글이 뒤에 온다', () => {
-    const out = buildViewerPrompt('docs/mockups/a.html', el, '이 여백을 줄여라');
+    const out = buildViewerPrompt('docs/mockups/a.html', el, '이 여백을 줄여라', { tab: 't1', ref: 'ref_2' });
+    assert.ok(out.includes('텍스트: ' + el.text + '\n참조: t1 ref_2\n</agentbridge-element>'));
     const open = out.indexOf('<agentbridge-element>');
     const close = out.indexOf('</agentbridge-element>');
     assert.ok(open === 0);

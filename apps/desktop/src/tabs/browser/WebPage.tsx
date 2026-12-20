@@ -4,7 +4,7 @@
 // - 격리 공간에서 짚은 요소와 초점·기록 이벤트를 받는다.
 // - 웹 프로세스가 죽으면 웹뷰를 숨기고 '다시 불러오기'를 안내한다.
 // - 불러오는 동안 주소 칸 아래에 진행 막대를 그리고, 이동이 실패하면 웹뷰를 숨기고 '페이지를 열 수 없음'을 띄운다(spec/02 6.3절).
-import { createEffect, createMemo, createSignal, on, onCleanup, onMount, Show, untrack } from 'solid-js';
+import { createEffect, createMemo, createSignal, on, onCleanup, onMount, Show, untrack, type JSX } from 'solid-js';
 import { buildPagePrompt } from '@agentbridge/ui/payload';
 import { t } from '../../i18n';
 import { overlayCovers } from '../../overlays';
@@ -13,7 +13,7 @@ import { AddressBar } from './AddressBar';
 import * as api from './api';
 import { BrowserIcon } from './icons';
 import { Icon } from '../../ui/icons';
-import { createPicker } from './picker';
+import { createPicker, type PickerOptions } from './picker';
 import { PickLayer } from './PickLayer';
 import { worldScript, pageScript } from './pickerScript';
 import { agentTabId, grant, ownerOf } from './agent/owners';
@@ -48,6 +48,21 @@ export function WebPage(props: {
   tabId: string;
   workspacePath: string;
   url: string;
+  /** 주소 표시와 실제 로드 주소를 분리한다. 생략하면 url을 쓴다. */
+  loadUrl?: string;
+  display?: { value: string; icon: 'globe' | 'file' };
+  extraRight?: JSX.Element;
+  buildPrompt?: PickerOptions['build'];
+  acceptPick?: PickerOptions['check'];
+  pickNavigation?: () => number;
+  hideStage?: boolean;
+  candidates?: PickerOptions['candidates'];
+  pickReady?: PickerOptions['ready'];
+  onModeChange?: (agent: boolean) => void;
+  onNavigationStart?: (url: string) => void;
+  onNavigationFinished?: (url: string) => void;
+  onPageChanged?: (url: string) => void;
+  siteKey?: string;
   visible: boolean;
   focused: boolean;
   onSubmit: (text: string) => void;
@@ -59,7 +74,7 @@ export function WebPage(props: {
 }) {
   // 탭 id와 처음 주소는 탭이 사는 동안 바뀌지 않는다(주소가 바뀌면 아래 effect가 따른다).
   const id = untrack(() => props.tabId);
-  const firstUrl = untrack(() => props.url);
+  const firstUrl = untrack(() => props.loadUrl ?? props.url);
   let stage!: HTMLDivElement;
 
   const [web, setWeb] = createSignal<api.WebState>({ url: firstUrl, title: '', canGoBack: false, canGoForward: false, loading: true, progress: 0 });
@@ -80,18 +95,23 @@ export function WebPage(props: {
   let starting = false;
   let reportedUrl = firstUrl;
   let reportedTitle = '';
+  let notifiedUrl: string | null = null;
   let lastBounds: api.Bounds | null = null;
 
-  const candidates = createMemo(() => webCandidates(state.sessions[props.workspacePath] ?? []));
+  const candidates = createMemo(() => props.candidates?.() ?? webCandidates(state.sessions[props.workspacePath] ?? []));
   // 사이트별 배율(spec/02 6.3절). 웹뷰 배율은 이동해도 남으므로 사이트가 바뀌거나 값이 바뀔 때만 다시 건다.
-  const site = () => siteOf(web().url ?? reportedUrl);
+  const site = () => props.siteKey ?? siteOf(web().url ?? reportedUrl);
   const zoom = () => zoomOf(site());
   let appliedZoom = 100;
   const picker = createPicker({
     candidates,
-    ready: () => opened() && !dead(),
-    onMode: (agent) => void api.call(id, 'agent', 'window.__abHost(msg)', { msg: { ab: 'mode', mode: agent ? 'agent' : 'read' } }).catch(() => undefined),
-    build: (_session, el, note, picked) => buildPagePrompt(web().url ?? reportedUrl, el, note, picked.ref ? { tab: agentTabId(id), ref: picked.ref } : undefined),
+    ready: () => opened() && !dead() && (props.pickReady?.() ?? true),
+    onMode: (agent) => {
+      props.onModeChange?.(agent);
+      void api.call(id, 'agent', 'window.__abHost(msg)', { msg: { ab: 'mode', mode: agent ? 'agent' : 'read' } }).catch(() => undefined);
+    },
+    build: (session, el, note, picked) => props.buildPrompt ? props.buildPrompt(session, el, note, picked) : buildPagePrompt(web().url ?? reportedUrl, el, note, picked.ref ? { tab: agentTabId(id), ref: picked.ref } : undefined),
+    check: (picked) => props.acceptPick?.(picked) ?? null,
     onSent: (session) => grant(id, { sessionId: session.sessionId }),
   });
 
@@ -113,6 +133,10 @@ export function WebPage(props: {
       const newHost = siteOf(next.url ?? reportedUrl);
       if (oldHost && newHost && oldHost !== newHost) resetRecords(id);
       setWeb(next);
+      if (next.url && next.url !== notifiedUrl) {
+        notifiedUrl = next.url;
+        props.onPageChanged?.(next.url);
+      }
       if (next.url && /^https?:/i.test(next.url) && (next.url !== reportedUrl || next.title !== reportedTitle)) {
         reportedUrl = next.url;
         reportedTitle = next.title;
@@ -184,8 +208,9 @@ export function WebPage(props: {
         case 'load':
           if (e.phase === 'started') {
             picker.pageChanged();
+            props.onNavigationStart?.(e.url);
             setLoadFail(null);
-          }
+          } else props.onNavigationFinished?.(e.url);
           void refresh();
           break;
         case 'navStart':
@@ -214,7 +239,7 @@ export function WebPage(props: {
             const gate = { agent: picker.agent(), ready: opened() && !dead() };
             if (m?.ab === 'pick') {
               const got = acceptPick(gate, m);
-              if (got) picker.pick({ ...got, nav: 0, ref: typeof m.ref === 'string' ? m.ref : undefined });
+              if (got) picker.pick({ ...got, nav: props.pickNavigation?.() ?? 0, ref: typeof m.ref === 'string' ? m.ref : undefined });
               picker.disarm();
             } else if (m?.ab === 'rect') {
               const rect = acceptRect(gate, m);
@@ -321,7 +346,7 @@ export function WebPage(props: {
   // 주소 칸에서 다른 주소를 열었다(탭 data가 우리가 알린 값이 아니게 바뀌었다).
   createEffect(
     on(
-      () => props.url,
+      () => props.loadUrl ?? props.url,
       (url) => {
         if (url === reportedUrl) return;
         reportedUrl = url;
@@ -359,7 +384,8 @@ export function WebPage(props: {
   return (
     <>
       <AddressBar
-        value={loadFail()?.url ?? web().url ?? props.url}
+        value={props.display?.value ?? loadFail()?.url ?? web().url ?? props.url}
+        icon={props.display?.icon}
         progress={bar()}
         onSubmit={props.onSubmit}
         error={props.addressError}
@@ -378,6 +404,7 @@ export function WebPage(props: {
         }
         right={
           <>
+            {props.extraRight}
             <Show when={zoom() !== 100}>
               <span class="br-zoom" role="button" title={t('browser.zoomReset')} data-probe="browser.top.zoom" onClick={() => void stepSiteZoom(site()!, 0)}>
                 {zoom()}%
@@ -399,7 +426,7 @@ export function WebPage(props: {
           </>
         }
       />
-      <div class="br-stage" ref={stage} data-probe="browser.stage">
+      <div class="br-stage" ref={stage} data-probe="browser.stage" style={{ display: props.hideStage ? 'none' : undefined }}>
         <Show when={shot()}>
           <img class="br-shot" src={shot()!} alt="" data-probe="browser.shot" />
         </Show>

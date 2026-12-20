@@ -1,7 +1,16 @@
 import { describe, expect, it } from 'vitest';
-import { markGone, markOpened, whenOpened } from './live';
+import { markGone, markOpened, markReplacing, whenOpened } from './live';
 
 describe('웹뷰 준비 대기', () => {
+  it('waits for the replacement webview after the old one closes', async () => {
+    markOpened('replace');
+    markReplacing('replace');
+    const pending = whenOpened('replace', 1000);
+    markGone('replace');
+    markOpened('replace');
+    await expect(pending).resolves.toBeUndefined();
+    markGone('replace');
+  });
   // 잡는 결함: 이미 열린 웹뷰에 대한 명령이 불필요하게 기다린다.
   it('returns immediately for an open webview', async () => {
     markOpened('ready');

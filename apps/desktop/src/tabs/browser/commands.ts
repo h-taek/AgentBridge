@@ -4,14 +4,17 @@ import { registerCommand } from '../../commands/registry';
 import { findWorkspace } from '../../state/actions';
 import { state } from '../../state/store';
 import { openBrowserTab } from './open';
-import { siteOf, stepSiteZoom } from './siteZoom';
+import { siteOf, stepSiteZoom, VIEWER_SITE } from './siteZoom';
+import { isFileAddress } from './address';
 
 /** 초점 칸에서 보고 있는 브라우저 탭 페이지의 사이트. 웹 페이지를 누르면 그 탭으로 초점이 온다. */
 function focusedSite(): string | null {
   const w = findWorkspace(state, state.focusPath);
   const g = w?.groups[w.focusGroupId];
   const tab = g?.tabs.find((x) => x.id === g.activeTabId);
-  return tab?.kind === 'browser' ? siteOf((tab.data as { address?: string }).address) : null;
+  if (tab?.kind !== 'browser') return null;
+  const address = (tab.data as { address?: string }).address;
+  return address && isFileAddress(address) ? VIEWER_SITE : siteOf(address);
 }
 
 registerCommand({

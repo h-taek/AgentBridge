@@ -11,6 +11,7 @@
   position: relative;
   flex-shrink: 0;
 }
+.bbar .bfresh { height: 28px; padding: 0 6px; display: inline-flex; align-items: center; gap: 4px; font-size: 12px; color: var(--done); flex-shrink: 0; }
 /* 불러오는 동안 바 아래 모서리의 진행 막대(Safari). 웹뷰가 바로 아래를 덮으므로 바 안쪽 맨 아래에 그린다. */
 .bbar-progress {
   position: absolute;

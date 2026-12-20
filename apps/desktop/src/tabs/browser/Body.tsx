@@ -1,5 +1,4 @@
-// 브라우저 탭 몸체(목업 10 브라우저 .br-v, spec/02 6.3절). 주소가 워크스페이스 HTML이면 core 뷰어 서버로 연 iframe(FileViewer), 웹 주소면
-// 자식 웹뷰(WebPage)다. 주소 칸에서 다른 쪽 주소를 열면 몸체가 바뀐다.
+// 브라우저 탭 몸체. 파일에서 외부로 이동한 탭은 뷰어와 웹뷰를 유지해 뒤로 이동할 수 있다.
 import { createMemo, createSignal, Match, Switch } from 'solid-js';
 import { homeDir } from '@tauri-apps/api/path';
 import { t } from '../../i18n';
@@ -11,6 +10,7 @@ import { AddressBar } from './AddressBar';
 import { classifyAddress, type Target } from './address';
 import { FileViewer } from './FileViewer';
 import { WebPage } from './WebPage';
+import { navigate } from './api';
 import './browser.css';
 
 export interface BrowserTabData {
@@ -32,6 +32,8 @@ export function BrowserBody(props: { tab: Tab & { data: BrowserTabData }; visibl
   const roots = () => (workspacePath() ? rootsOf(workspacePath()) : []);
   const target = createMemo(() => classifyAddress(props.tab.data.address, roots(), home()));
   const [error, setError] = createSignal('');
+  const [retainViewer, setRetainViewer] = createSignal(false);
+  const [lastFile, setLastFile] = createSignal<{ path: string; root: string } | null>(null);
 
   const submit = (text: string) => {
     const r = classifyAddress(text, roots(), home());
@@ -40,23 +42,33 @@ export function BrowserBody(props: { tab: Tab & { data: BrowserTabData }; visibl
       return;
     }
     setError('');
+    if (retainViewer() && r.kind === 'web') {
+      void navigate(props.tab.id, r.url).catch(() => undefined);
+      return;
+    }
     const address = r.kind === 'file' ? r.path : r.url;
     if (address !== props.tab.data.address) setTabData(props.tab.id, { address });
   };
 
-  const fileTarget = () => target() as Extract<Target, { kind: 'file' }>;
+  const fileTarget = () => {
+    const current = target();
+    if (current.kind === 'file') { setLastFile({ path: current.path, root: current.root }); return current; }
+    return lastFile()!;
+  };
   const webTarget = () => target() as Extract<Target, { kind: 'web' }>;
 
   return (
     <div class="br-v" data-visible={props.visible} data-probe="browser.root">
       <Switch>
-        <Match when={target().kind === 'file'}>
+        <Match when={target().kind === 'file' || retainViewer()}>
           <FileViewer
+            tabId={props.tab.id}
             workspacePath={workspacePath()}
             file={fileTarget().path}
             root={fileTarget().root}
             visible={props.visible}
             focused={props.focused}
+            onFocus={() => focusTab(props.tab.id)}
             onSubmit={submit}
             addressError={error()}
             onPage={(file) => {
@@ -64,10 +76,11 @@ export function BrowserBody(props: { tab: Tab & { data: BrowserTabData }; visibl
               setTabData(props.tab.id, { address: file });
             }}
             onLeave={(url) => {
-              // 브라우저 탭은 브라우저다(spec/02 6.3절): 서버 밖으로 가면 그 주소를 일반 웹 페이지로 연다. 뷰어는 몸체가 바뀌며 닫힌다.
+              setRetainViewer(true);
               setError('');
               setTabData(props.tab.id, { address: url });
             }}
+            onWebReport={(url, title) => { setError(''); setTabData(props.tab.id, { address: url, title }); }}
             onSource={(page) => {
               openFileTab(page);
               closeTab(props.tab.id);

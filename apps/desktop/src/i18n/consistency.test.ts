@@ -57,6 +57,7 @@ const T_SITES: { file: string; prefix: string; values: readonly string[] | 'open
   { file: 'tabs/pr/Body.tsx', prefix: 'pr.checks.', values: ['passed', 'pending', 'failed', 'unreadable'] }, // panels/github/api.ts Checks (none은 줄을 그리지 않아 키를 쓰지 않는다)
   { file: 'tabs/pr/Body.tsx', prefix: 'pr.', values: ['merge.merged', 'merge.closed', 'merge.draft', 'merge.checksFailed', 'merge.checksUnreadable', 'merge.conflict'] }, // tabs/pr/merge.ts mergeBlock 반환
   { file: 'tabs/browser/Body.tsx', prefix: 'browser.err.', values: ['empty', 'notAddress', 'notHtml', 'outside'] }, // tabs/browser/address.ts reason
+  { file: 'tabs/browser/agent/command.ts', prefix: 'browser.err.', values: ['empty', 'notAddress', 'notHtml', 'outside'] }, // tabs/browser/address.ts reason
   { file: 'shell/LeftPanel.tsx', prefix: 'shell.time.', values: TIME_KEYS },
   { file: 'overlays/search/Search.tsx', prefix: 'shell.time.', values: TIME_KEYS },
   { file: 'screens/home/HomeBoard.tsx', prefix: 'shell.time.', values: TIME_KEYS },
