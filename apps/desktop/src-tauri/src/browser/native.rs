@@ -386,3 +386,8 @@ mod imp {
 pub use imp::hook_navigation;
 
 pub use imp::{allow_magnification, go, read_state, round_bottom_corners, snapshot};
+
+#[cfg(target_os = "macos")]
+pub(super) unsafe fn string_for_world(value: *mut objc2::runtime::AnyObject) -> String {
+    unsafe { imp::string(value) }
+}

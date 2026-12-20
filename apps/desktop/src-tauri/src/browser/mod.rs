@@ -21,8 +21,10 @@ mod native;
 mod gif;
 mod policy;
 mod sign;
+mod world;
 
 use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use serde_json::{Value, json};
@@ -255,6 +257,7 @@ fn close_all<R: Runtime>(app: &AppHandle<R>, browser: &Browser) {
     browser.0.natives.lock().unwrap().clear();
     for (label, webview) in app.webviews() {
         if id_of(&label).is_some() {
+            let _ = webview.with_webview(move |platform| world::remove(platform.inner()));
             let _ = webview.close();
         }
     }
@@ -291,6 +294,8 @@ async fn browser_open<R: Runtime>(
     visible: bool,
     radius: f64,
     pick_script: String,
+    world_script: Option<String>,
+    page_script: Option<String>,
 ) -> AppResult<()> {
     crate::quit::ensure_current_document(&app, generation)?;
     let label = label_of(&id)?;
@@ -328,8 +333,10 @@ async fn browser_open<R: Runtime>(
     let title_browser = browser.inner().clone();
     let window_app = app.clone();
     let window_label = label.clone();
+    let initial_blank = AtomicBool::new(url.as_str() != "about:blank");
 
-    let mut builder = WebviewBuilder::new(&label, WebviewUrl::External(url));
+    let mut builder =
+        WebviewBuilder::new(&label, WebviewUrl::External("about:blank".parse().unwrap()));
     if let Some(user_agent) = browser.0.user_agent.lock().unwrap().clone() {
         builder = builder.user_agent(&user_agent);
     }
@@ -367,6 +374,12 @@ async fn browser_open<R: Runtime>(
             NewWindowResponse::Deny
         })
         .on_page_load(move |webview, payload| {
+            if initial_blank.load(Ordering::Relaxed) {
+                if payload.url().as_str() == "about:blank" {
+                    return;
+                }
+                initial_blank.store(false, Ordering::Relaxed);
+            }
             let label = webview.label().to_string();
             let Some(id) = id_of(&label) else { return };
             let phase = match payload.event() {
@@ -404,6 +417,9 @@ async fn browser_open<R: Runtime>(
     // 트랙패드 핀치 확대(spec/02 6.3절). 기억하지 않는다. 이동 알림을 찾을 포인터도 여기서 적는다.
     let native_browser = browser.inner().clone();
     let native_label = label.clone();
+    let world_browser = browser.inner().clone();
+    let world_id = id.clone();
+    let (tx, rx) = oneshot::channel();
     webview
         .with_webview(move |platform| {
             native::allow_magnification(platform.inner());
@@ -413,13 +429,44 @@ async fn browser_open<R: Runtime>(
                 .lock()
                 .unwrap()
                 .insert(platform.inner() as usize, native_label);
+            world::install(
+                platform.inner(),
+                page_script,
+                world_script,
+                Box::new(move |msg| {
+                    world_browser.emit(json!({ "type": "world", "id": world_id, "msg": msg }));
+                }),
+            );
+            let _ = tx.send(());
         })
         .map_err(tauri_error)?;
+    rx.await
+        .map_err(|_| AppError::new(UNAVAILABLE, "웹뷰 스크립트를 설치하지 못했다"))?;
     if !visible {
         webview.hide().map_err(tauri_error)?;
     }
     browser.set_visible(&label, visible);
+    webview.navigate(url).map_err(tauri_error)?;
     Ok(())
+}
+
+#[tauri::command]
+async fn browser_call<R: Runtime>(
+    app: AppHandle<R>,
+    id: String,
+    world: String,
+    body: String,
+    args: Value,
+) -> AppResult<Value> {
+    let world = world::parse_world(&world)?;
+    world::object_args(&args)?;
+    let webview = webview_of(&app, &id)?;
+    let (tx, rx) = oneshot::channel();
+    webview
+        .with_webview(move |platform| world::call(platform.inner(), world, body, args, tx))
+        .map_err(tauri_error)?;
+    rx.await
+        .map_err(|_| AppError::new(UNAVAILABLE, "웹뷰가 스크립트 결과를 주지 못했다"))?
 }
 
 #[tauri::command]
@@ -555,7 +602,12 @@ fn browser_close<R: Runtime>(
     browser.0.layout_seq.lock().unwrap().remove(&label);
     browser.0.natives.lock().unwrap().retain(|_, l| *l != label);
     match app.get_webview(&label) {
-        Some(webview) => webview.close().map_err(tauri_error),
+        Some(webview) => {
+            webview
+                .with_webview(move |platform| world::remove(platform.inner()))
+                .map_err(tauri_error)?;
+            webview.close().map_err(tauri_error)
+        }
         None => Ok(()),
     }
 }
@@ -599,6 +651,7 @@ pub fn handler<R: Runtime>() -> impl Fn(Invoke<R>) -> bool + Send + Sync + 'stat
     tauri::generate_handler![
         browser_subscribe,
         browser_open,
+        browser_call,
         browser_set_bounds,
         browser_set_visible,
         browser_navigate,
@@ -653,9 +706,10 @@ mod tests {
         ipc::{CallbackFn, InvokeBody},
     };
 
-    const COMMANDS: [&str; 11] = [
+    const COMMANDS: [&str; 12] = [
         "browser_subscribe",
         "browser_open",
+        "browser_call",
         "browser_set_bounds",
         "browser_set_visible",
         "browser_navigate",
