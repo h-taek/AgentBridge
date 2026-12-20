@@ -1,13 +1,21 @@
 import { on, request } from '../../../core/client';
 import { execute } from './command';
 
+/** CLI 결과에는 빈 출력이 아니면 마지막 줄바꿈이 하나 이상 있어야 한다. */
+function endLine(s: string): string { return s && !s.endsWith('\n') ? `${s}\n` : s; }
+
 let started = false;
 export function startBrowserAgentEvents(): void {
   if (started) return;
   started = true;
   on('browser.command', (p) => {
-    void execute(p).then((result) => request('browser.result', { requestId: p.requestId, ...result })).catch((error: unknown) => {
-      void request('browser.result', { requestId: p.requestId, exitCode: 1, stdout: '', stderr: `agentbridge: ${error instanceof Error ? error.message : String(error)}` });
-    });
+    void (async () => {
+      let result: Awaited<ReturnType<typeof execute>>;
+      try { result = await execute(p); }
+      catch (error: unknown) {
+        result = { exitCode: 1, stdout: '', stderr: `agentbridge: ${error instanceof Error ? error.message : String(error)}` };
+      }
+      await request('browser.result', { requestId: p.requestId, ...result, stdout: endLine(result.stdout), stderr: endLine(result.stderr) });
+    })().catch(() => undefined);
   });
 }

@@ -495,6 +495,24 @@ async fn browser_snapshot<R: Runtime>(app: AppHandle<R>, id: String) -> AppResul
         .map_err(|_| AppError::new(UNAVAILABLE, "웹뷰가 사진을 주지 못했다"))?
 }
 
+async fn snapshot_with_zoom<R: Runtime>(webview: Webview<R>) -> AppResult<(String, f64)> {
+    let (image_tx, image_rx) = oneshot::channel();
+    let (zoom_tx, zoom_rx) = oneshot::channel();
+    webview
+        .with_webview(move |platform| {
+            let _ = zoom_tx.send(native::page_zoom(platform.inner()));
+            native::snapshot(platform.inner(), image_tx);
+        })
+        .map_err(tauri_error)?;
+    let zoom = zoom_rx
+        .await
+        .map_err(|_| AppError::new(UNAVAILABLE, "웹뷰 배율을 읽지 못했다"))?;
+    let image = image_rx
+        .await
+        .map_err(|_| AppError::new(UNAVAILABLE, "웹뷰가 사진을 주지 못했다"))??;
+    Ok((image, zoom))
+}
+
 #[tauri::command]
 async fn browser_shot<R: Runtime>(
     app: AppHandle<R>,
@@ -502,8 +520,8 @@ async fn browser_shot<R: Runtime>(
     region: Option<[f64; 4]>,
     scale: Option<f64>,
 ) -> AppResult<shot::Shot> {
-    let image = browser_snapshot(app, id).await?;
-    shot::process(&image, region, scale)
+    let (image, zoom) = snapshot_with_zoom(webview_of(&app, &id)?).await?;
+    shot::process(&image, region, scale, zoom)
 }
 
 #[tauri::command]
@@ -551,22 +569,20 @@ async fn browser_gif<R: Runtime>(
             if click.is_some_and(|point| !point.iter().all(|v| v.is_finite())) {
                 return Err(AppError::invalid("클릭 좌표가 올바르지 않다"));
             }
-            let (tx, rx) = oneshot::channel();
-            webview
-                .with_webview(move |platform| {
-                    let _ = tx.send(native::page_zoom(platform.inner()));
-                })
-                .map_err(tauri_error)?;
-            let zoom = rx
-                .await
-                .map_err(|_| AppError::new(UNAVAILABLE, "웹뷰 배율을 읽지 못했다"))?;
-            let image = browser_snapshot(app, id).await?;
-            let image = shot::process(&image, None, Some(0.5))?;
+            let (image, zoom) = snapshot_with_zoom(webview).await?;
+            let image = shot::process(&image, None, Some(0.5), zoom)?;
             let png = STANDARD
                 .decode(image.base64)
                 .map_err(|_| AppError::invalid("사진의 base64가 올바르지 않다"))?;
             if let Some(recording) = browser.0.recordings.lock().unwrap().get_mut(&label) {
-                recording.push(token, recording::Frame { png, click, zoom });
+                recording.push(
+                    token,
+                    recording::Frame {
+                        png,
+                        click,
+                        click_scale: 0.5,
+                    },
+                );
             }
             Ok(None)
         }

@@ -15,7 +15,7 @@ static NEXT_EPOCH: AtomicU64 = AtomicU64::new(1);
 pub struct Frame {
     pub png: Vec<u8>,
     pub click: Option<[f64; 2]>,
-    pub zoom: f64,
+    pub click_scale: f64,
 }
 #[derive(Clone, Default)]
 pub struct Recording {
@@ -55,7 +55,7 @@ impl Recording {
         let mut frames = Vec::with_capacity(self.frames.len());
         for frame in &self.frames {
             frames.push(if let Some([x, y]) = frame.click {
-                mark_png(&frame.png, x * frame.zoom, y * frame.zoom)?
+                mark_png(&frame.png, x * frame.click_scale, y * frame.click_scale)?
             } else {
                 frame.png.clone()
             });
@@ -129,7 +129,7 @@ mod tests {
         Frame {
             png: vec![n],
             click: None,
-            zoom: 1.0,
+            click_scale: 0.5,
         }
     }
     // 잡는 결함: 녹화하지 않을 때 프레임을 모으거나 50장을 넘겨 오래된 프레임이 남는다.
@@ -181,5 +181,36 @@ mod tests {
             &pixels[(12 * 25 + 12) * 4..(12 * 25 + 12) * 4 + 4],
             &[255, 255, 255, 255]
         );
+    }
+    // 잡는 결함: 첫 클릭 사진을 내보낸 GIF에서 CSS 좌표와 축소 배율이 어긋나 빨간 원이 사라진다.
+    #[test]
+    fn exported_first_frame_contains_click_circle() {
+        let mut input = Vec::new();
+        {
+            let mut enc = png::Encoder::new(&mut input, 120, 120);
+            enc.set_color(png::ColorType::Rgba);
+            enc.set_depth(png::BitDepth::Eight);
+            enc.write_header()
+                .unwrap()
+                .write_image_data(&vec![255; 120 * 120 * 4])
+                .unwrap();
+        }
+        let png =
+            super::super::shot::process(&STANDARD.encode(input), None, Some(0.5), 1.0).unwrap();
+        assert_eq!((png.width, png.height), (30, 30));
+        let mut r = Recording::default();
+        r.start();
+        r.push(
+            r.token().unwrap(),
+            Frame {
+                png: STANDARD.decode(png.base64).unwrap(),
+                click: Some([30.0, 30.0]),
+                click_scale: 0.5,
+            },
+        );
+        let gif = STANDARD.decode(r.export().unwrap()).unwrap();
+        let frames = super::super::gif::tests::frames(&gif);
+        assert_eq!(frames.len(), 1);
+        assert_eq!(frames[0].1[15 * 30 + 25], 210);
     }
 }

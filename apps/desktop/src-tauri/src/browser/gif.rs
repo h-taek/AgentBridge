@@ -159,7 +159,7 @@ fn lzw(data: &[u8]) -> Vec<u8> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
 
     fn png(w: u32, h: u32, rgb: [u8; 3]) -> Vec<u8> {
@@ -175,7 +175,7 @@ mod tests {
         out
     }
 
-    fn frames(gif: &[u8]) -> Vec<(u16, Vec<u8>)> {
+    pub(in crate::browser) fn frames(gif: &[u8]) -> Vec<(u16, Vec<u8>)> {
         let mut p = 13 + 256 * 3;
         let mut delay = 0;
         let mut found = Vec::new();

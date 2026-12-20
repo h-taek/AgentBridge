@@ -62,6 +62,11 @@ export function installAgent(): void {
   };
   const interactive = (el: Element): boolean => ['button', 'link', 'textbox', 'checkbox', 'radio', 'combobox', 'slider', 'spinbutton', 'switch'].includes(role(el));
   const quote = (s: string): string => JSON.stringify(s);
+  const particle = (s: string): string => {
+    const last = Array.from(s).at(-1) ?? '';
+    const c = last.charCodeAt(0);
+    return (c >= 0xac00 && c <= 0xd7a3 ? (c - 0xac00) % 28 !== 0 : /[013678]/.test(last)) ? '을' : '를';
+  };
   const attrs = (el: Element): string => {
     const out: string[] = [];
     if (el instanceof HTMLInputElement) {
@@ -180,12 +185,13 @@ export function installAgent(): void {
       if (!option) throw new Error(`${ref} 선택 항목이 없다.`);
       el.value = option.value;
       events(el);
-      return `${ref}에서 ${quote(clean(option.textContent))}을 선택했다.`;
+      const label = clean(option.textContent);
+      return `${ref}에서 ${quote(label)}${particle(label)} 선택했다.`;
     }
     if (el instanceof HTMLTextAreaElement || (el instanceof HTMLInputElement && !['file', 'button', 'submit', 'reset', 'image', 'hidden'].includes(el.type))) {
       el.value = String(value);
       events(el);
-      return `${ref}에 ${quote(String(value))}을 넣었다.`;
+      return `${ref}에 ${quote(String(value))}${particle(String(value))} 넣었다.`;
     }
     throw new Error(`${ref}는 값을 넣을 수 있는 칸이 아니다.`);
   };

@@ -108,9 +108,19 @@ describe('agent world', () => {
     const events: string[] = [];
     el.addEventListener('input', () => events.push('input'));
     el.addEventListener('change', () => events.push('change'));
-    expect(agent().fill(agent().refOf(el), '나')).toBe('ref_1에서 "나"을 선택했다.');
+    expect(agent().fill(agent().refOf(el), '나')).toBe('ref_1에서 "나"를 선택했다.');
     expect(el.value).toBe('b');
     expect(events).toEqual(['input', 'change']);
+  });
+  // 잡는 결함: fill 결과에서 받침이 없는 값에도 을을 붙인다.
+  it('uses the correct particle for filled and selected values', () => {
+    document.body.innerHTML = '<input><select><option>바나나</option><option>사과즙</option></select>';
+    const input = agent().refOf(document.querySelector('input')!);
+    const select = agent().refOf(document.querySelector('select')!);
+    expect(agent().fill(input, '사과')).toBe('ref_1에 "사과"를 넣었다.');
+    expect(agent().fill(input, '사과즙')).toBe('ref_1에 "사과즙"을 넣었다.');
+    expect(agent().fill(select, '바나나')).toBe('ref_2에서 "바나나"를 선택했다.');
+    expect(agent().fill(select, '사과즙')).toBe('ref_2에서 "사과즙"을 선택했다.');
   });
   // 잡는 결함: 페이지 기록이 JSON 문자열 그대로 앱에 전달된다.
   it('forwards a parsed record', () => {

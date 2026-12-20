@@ -128,12 +128,22 @@ async function filePaths(paths: string[], ctx: Context): Promise<string[]> {
   }
   return resolved;
 }
+let attachmentSerial = 0;
+/** 같은 밀리초에 여러 명령이 겹쳐도 앞의 첨부를 덮지 않는다. */
+function attachmentName(id: string, extension: 'png' | 'gif'): string {
+  const d = new Date();
+  const two = (n: number) => String(n).padStart(2, '0');
+  const date = `${d.getFullYear()}${two(d.getMonth() + 1)}${two(d.getDate())}`;
+  const time = `${two(d.getHours())}${two(d.getMinutes())}${two(d.getSeconds())}`;
+  const ms = String(d.getMilliseconds()).padStart(3, '0');
+  return `browser-${agentTabId(id)}-${date}-${time}-${ms}-${++attachmentSerial}.${extension}`;
+}
 async function save(ctx: Context, name: string, dataBase64: string): Promise<string> {
   return (await request('attachment.save', { workspaceId: ctx.workspaceId, name, dataBase64 })).path;
 }
 async function screenshot(ctx: Context, id: string, region: [number, number, number, number] | null = null, scale: number | null = null): Promise<string> {
   const image = await api.shot(id, region, scale);
-  const path = await save(ctx, 'browser.png', image.base64);
+  const path = await save(ctx, attachmentName(id, 'png'), image.base64);
   return `화면 사진: ${path} (${image.width}x${image.height})`;
 }
 async function frame(id: string, point: [number, number] | null = null): Promise<void> {
@@ -258,8 +268,8 @@ export async function execute(p: Context & { argv: string[] }, nested = false): 
     if (name === 'scroll') { const [x, y] = position(a[1])!, n = Number(value('--amount') ?? 3); await api.input(id, { kind: 'scroll', x, y, dx: a[2] === 'left' ? -n : a[2] === 'right' ? n : 0, dy: a[2] === 'up' ? -n : a[2] === 'down' ? n : 0 }); await frame(id); return ok(`${a[2]} 방향으로 스크롤했다.`); }
     if (name === 'js') { const result = await api.call(id, 'page', `const result = await (async () => {\n${scriptBody(a[1])}\n})(); return { isUndefined: result === undefined, value: result === undefined ? null : result };`, {}) as { isUndefined: boolean; value: unknown }; return ok(result.isUndefined ? 'undefined' : typeof result.value === 'string' ? result.value : JSON.stringify(result.value, null, 2)); }
     if (name === 'console' || name === 'network') { const records = recordsOf(id); const result = name === 'console' ? formatConsole(records.filter((r) => r.kind === 'console'), { pattern: value('--pattern'), errors: !!o['--errors'], limit: Number(value('--limit') ?? 100) }) : formatNetwork(records.filter((r) => r.kind === 'net'), { url: value('--url'), limit: Number(value('--limit') ?? 100) }); if (o['--clear']) resetRecords(id); return ok(result); }
-    if (name === 'gif') { const action = a[1] as 'start' | 'stop' | 'export' | 'clear'; const data = await api.gif(id, action, null); if (action === 'start') recording.add(id); if (action === 'stop' || action === 'clear') recording.delete(id); if (action === 'export') { if (data === null) throw new Error('GIF 데이터가 없다.'); return ok(`GIF: ${await save(p, 'browser.gif', data)}`); } return ok(action === 'start' ? '녹화를 시작했다.' : action === 'stop' ? '녹화를 멈췄다.' : '녹화를 비웠다.'); }
+    if (name === 'gif') { const action = a[1] as 'start' | 'stop' | 'export' | 'clear'; const data = await api.gif(id, action, null); if (action === 'start') recording.add(id); if (action === 'stop' || action === 'clear') recording.delete(id); if (action === 'export') { if (data === null) throw new Error('GIF 데이터가 없다.'); return ok(`GIF: ${await save(p, attachmentName(id, 'gif'), data)}`); } return ok(action === 'start' ? '녹화를 시작했다.' : action === 'stop' ? '녹화를 멈췄다.' : '녹화를 비웠다.'); }
     if (name === 'viewport') { const sizes: Record<string, string> = { mobile: '375x812', tablet: '768x1024' }; const size = (sizes[a[1]] ?? a[1]).split('x').map(Number); if (a[1] !== 'responsive' && (!size[0] || !size[1] || !Number.isSafeInteger(size[0]) || !Number.isSafeInteger(size[1]))) return usage(name); await setViewport(id, a[1] === 'responsive' ? { kind: 'responsive' } : presetViewport(size[0], size[1]), value('--color-scheme') as ColorScheme | undefined); return ok(`뷰포트를 ${a[1]}로 바꿨다.`); }
     return usage(name);
-  } catch (error) { const message = error instanceof Error ? error.message : String(error); return { exitCode: 1, stdout: '', stderr: `agentbridge: ${message.replace(/^스크립트 오류: /, '')}` }; }
+  } catch (error) { const message = error instanceof Error ? error.message : String(error); return { exitCode: 1, stdout: '', stderr: `agentbridge: ${message.replace(/^스크립트 오류: (?:Error: )?/, '')}` }; }
 }

@@ -167,8 +167,11 @@ fn chord(input: &str) -> AppResult<Key> {
 }
 
 /// 원점은 나중에 흉내 뷰의 자리 보정에 쓰고, 현재는 (0, 0)이다.
-fn point(x: f64, y: f64, zoom: f64, height: f64, origin: (f64, f64)) -> (f64, f64) {
-    (origin.0 + x * zoom, origin.1 + height - y * zoom)
+fn point(x: f64, y: f64, zoom: f64, height: f64, origin: (f64, f64), flipped: bool) -> (f64, f64) {
+    (
+        origin.0 + x * zoom,
+        origin.1 + if flipped { y * zoom } else { height - y * zoom },
+    )
 }
 
 impl Input {
@@ -245,8 +248,9 @@ mod mac {
             let number: isize = msg_send![window, windowNumber];
             let bounds: NSRect = msg_send![view, bounds];
             let zoom: f64 = msg_send![view, pageZoom];
+            let flipped: bool = msg_send![view, isFlipped];
             let window_point = |x: f64, y: f64| -> NSPoint {
-                let (x, y) = point(x, y, zoom, bounds.size.height, (0.0, 0.0));
+                let (x, y) = point(x, y, zoom, bounds.size.height, (0.0, 0.0), flipped);
                 msg_send![view, convertPoint:NSPoint::new(x,y), toView:null_mut::<AnyObject>()]
             };
             let mouse = |kind: usize,
@@ -365,9 +369,16 @@ mod tests {
         assert!(chord("F13").is_err());
         assert_eq!(chord("ArrowUp").unwrap().code, 126);
     }
-    // 잡는 결함: 페이지 배율과 아래에서 위로 향하는 네이티브 좌표를 빠뜨려 다른 곳을 누른다.
+    // 잡는 결함: 페이지 배율이나 뷰의 isFlipped 방향을 무시해 다른 곳을 누른다.
     #[test]
     fn converts_css_to_view_coordinates() {
-        assert_eq!(point(10.0, 20.0, 2.0, 200.0, (3.0, 4.0)), (23.0, 164.0));
+        assert_eq!(
+            point(10.0, 20.0, 2.0, 200.0, (3.0, 4.0), false),
+            (23.0, 164.0)
+        );
+        assert_eq!(
+            point(10.0, 20.0, 2.0, 200.0, (3.0, 4.0), true),
+            (23.0, 44.0)
+        );
     }
 }

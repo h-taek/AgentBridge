@@ -35,6 +35,32 @@ beforeEach(() => {
   f.request.mockResolvedValue({ path: '/a.png' });
 });
 describe('브라우저 명령', () => {
+  // 잡는 결함: 같은 탭에서 같은 밀리초에 찍은 사진과 배치 실패 사진이 같은 첨부를 덮어쓴다.
+  it('화면 사진과 GIF에 탭과 시각을 넣고 같은 밀리초에도 이름을 구별한다', async () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date(2026, 11, 20, 17, 8, 12, 345));
+      await run('shot', id);
+      await run('shot', id);
+      f.gif.mockResolvedValueOnce('AA==');
+      await run('gif', id, 'export');
+      f.input.mockRejectedValueOnce(new Error('실패'));
+      await run('batch', '--json', JSON.stringify([['type', id, 'bad']]));
+      const names = f.request.mock.calls.map((call) => call[1].name as string);
+      expect(names).toHaveLength(4);
+      expect(new Set(names).size).toBe(4);
+      for (const name of names) expect(name).toMatch(new RegExp(`^browser-${id}-20261220-170812-345-\\d+\\.(png|gif)$`));
+      expect(names[2]).toMatch(/\.gif$/);
+      expect(names[3]).toMatch(/\.png$/);
+    } finally { vi.useRealTimers(); }
+  });
+  // 잡는 결함: WebKit의 일반 Error 접두사가 격리 공간 오류의 사용자 문구에 남는다.
+  it('스크립트의 Error 접두사만 없애고 TypeError는 보존한다', async () => {
+    f.apiCall.mockRejectedValueOnce(new Error('스크립트 오류: Error: ref_99 요소가 없다.'))
+      .mockRejectedValueOnce(new Error('스크립트 오류: TypeError: 잘못된 값'));
+    expect((await run('read', id)).stderr).toBe('agentbridge: ref_99 요소가 없다.');
+    expect((await run('read', id)).stderr).toBe('agentbridge: TypeError: 잘못된 값');
+  });
   // 잡는 결함: 상대 파일을 앱의 작업 폴더 기준으로 열거나 홈·절대 경로를 세션 폴더에 붙인다.
   it('upload와 drop의 파일 경로를 세션 작업 폴더와 홈 기준으로 푼다', async () => {
     f.sessions['/ws'] = [{ sessionId: 'other', cwd: '/wrong' }, { sessionId: 's', cwd: '/work/tree' }];
