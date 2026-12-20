@@ -464,12 +464,7 @@
   position: absolute;
   z-index: 3;
   width: 296px;
-  background: rgba(22, 22, 22, 0.97);
-  border: 1px solid rgba(255, 255, 255, 0.09);
-  border-radius: 8px;
-  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45);
   font: 12.5px/1.45 -apple-system, sans-serif;
-  color: var(--fg);
 }
 .pk-panel[hidden] {
   display: none;
@@ -551,13 +546,10 @@
   min-height: 54px;
   resize: none;
   box-sizing: border-box;
-  background: rgba(0, 0, 0, 0.25);
-  border: 1px solid rgba(255, 255, 255, 0.1);
-  border-radius: 3px;
   padding: 6px 7px;
   font: inherit;
   font-size: 12px;
-  color: var(--fg);
+  color: var(--ink);
   outline: none;
 }
 .pk-note:focus {
@@ -599,14 +591,6 @@
 }
 .pk-send {
   flex-shrink: 0;
-  font-size: 11.5px;
-  line-height: 1.45;
-  padding: 0.5px 9px;
-  border: 1px solid #e6e6e6;
-  border-radius: 3px;
-  background: transparent;
-  color: #e6e6e6;
-  cursor: pointer;
 }
 .pk-send:disabled {
   opacity: 0.4;

@@ -326,9 +326,9 @@ export function DiffBody(props: { tab: Tab & { data: DiffSource }; visible: bool
     return (
       <div class="dt-cmt" data-probe="diff.note">
         <div class={`dt-frow${props.tint === 'add' || props.tint === 'del' ? ` dt-${props.tint}` : ''}`} classList={{ 'dt-frow-split': props.split }}>
-          <div class="dt-note">
+          <div class="dt-note ovf">
             <textarea
-              class="dt-nt"
+              class="dt-nt ovfield"
               data-probe="diff.note.textarea"
               placeholder={t('diff.notePlaceholder')}
               value={note()}
@@ -363,12 +363,12 @@ export function DiffBody(props: { tab: Tab & { data: DiffSource }; visible: bool
                 <Chevron dir="down" kind="dropdown" />
               </button>
               <span class="dt-sp" />
-              <button type="button" class="dt-cancel" data-probe="diff.note.cancel" onClick={cancel}>
+              <button type="button" class="dt-cancel btn2" data-probe="diff.note.cancel" onClick={cancel}>
                 {t('diff.cancel')}
               </button>
               <button
                 type="button"
-                class="dt-send"
+                class="dt-send btn2 pri"
                 data-probe="diff.note.send"
                 disabled={!current() || !note().trim() || sending()}
                 onClick={() => void send()}

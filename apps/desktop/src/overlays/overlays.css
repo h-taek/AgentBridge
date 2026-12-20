@@ -1,4 +1,4 @@
-/* 오버레이(목업 11). 면은 검색 창과 같은 유리: rgba(30,30,30,.6)에 흐림 12px(spec/02 6.1절). */
+/* 오버레이(목업 11). */
 .overlays {
   position: fixed;
   inset: 0;
@@ -11,20 +11,29 @@
 .overlays .tsts {
   pointer-events: none;
 }
-.ov {
-  position: fixed;
-  z-index: 1000;
-  background: rgba(30, 30, 30, 0.6);
+.ov,
+.ovf {
+  background: rgba(24, 24, 24, 0.86);
   -webkit-backdrop-filter: blur(12px);
   backdrop-filter: blur(12px);
   border: 1px solid rgba(255, 255, 255, 0.09);
   box-shadow: 0 4px 12px rgba(0, 0, 0, 0.08);
   border-radius: 12px;
   color: var(--fg);
+}
+.ov {
+  position: fixed;
+  z-index: 1000;
   font:
     13px -apple-system,
     BlinkMacSystemFont,
     sans-serif;
+}
+.ovfield {
+  background: #141414;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 6px;
+  color: var(--ink);
 }
 .ov button {
   font: inherit;

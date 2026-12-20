@@ -123,7 +123,7 @@ export function PickLayer(props: { picker: Picker; placement: () => Placement | 
         </div>
       </Show>
 
-      <div class="pk-panel" ref={panel} hidden={!p().panelOpen()} data-probe="browser.panel">
+      <div class="pk-panel ovf" ref={panel} hidden={!p().panelOpen()} data-probe="browser.panel">
         <div class="pk-nub" />
         <div class="pk-who" data-pk="who">
           <span class="pk-pickbtn" data-probe="browser.panel.session" onClick={() => p().openDrop()}>
@@ -142,7 +142,7 @@ export function PickLayer(props: { picker: Picker; placement: () => Placement | 
           </Show>
         </div>
         <textarea
-          class="pk-note"
+          class="pk-note ovfield"
           ref={note}
           placeholder={t('browser.note')}
           data-probe="browser.panel.note"
@@ -163,7 +163,7 @@ export function PickLayer(props: { picker: Picker; placement: () => Placement | 
             </Show>
           </span>
           <span class="sp" />
-          <button type="button" class="pk-send" disabled={p().sending()} data-probe="browser.panel.send" onClick={() => void p().send(note.value)}>
+          <button type="button" class="pk-send btn2 pri" disabled={p().sending()} data-probe="browser.panel.send" onClick={() => void p().send(note.value)}>
             {t('browser.send')}
           </button>
         </div>

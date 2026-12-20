@@ -187,7 +187,7 @@ function Panel() {
         if (e.target === e.currentTarget) close();
       }}
     >
-      <div class="spot" role="dialog" aria-label={t('search.label')} data-probe="search.window">
+      <div class="spot ovf" role="dialog" aria-label={t('search.label')} data-probe="search.window">
         <div class="q" classList={{ has: flat().length > 0 }} data-probe="search.input">
           <Icon name="search" size={20} />
           <input
