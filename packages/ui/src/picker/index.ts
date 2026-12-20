@@ -14,7 +14,8 @@ const setT = window.setTimeout;
   // 1로 둔 뒤 이 번들을 이어 붙이고, 페이지는 최상위 창이라 부모가 없다. 이때는 `abpick://p?d=<JSON>` 이동을 시도해 앱에 알리고
   // (앱이 이동을 취소한다), 앱이 `window.__abHost(메시지)`로 말한다(계획 4.4절).
   const origin = document.currentScript?.getAttribute('data-ab-origin') ?? '';
-  const topLevel = (window as { __AB_TOP__?: unknown }).__AB_TOP__ === 1 && window === window.top;
+  const world = (window as { __AB_WORLD__?: unknown }).__AB_WORLD__ === 1 && window === window.top;
+  const topLevel = world || ((window as { __AB_TOP__?: unknown }).__AB_TOP__ === 1 && window === window.top);
   if (!origin && !topLevel) return;
 
   // 문서 시작에는 documentElement가 없을 수 있어(초기화 스크립트) 오버레이는 처음 쓸 때 만든다. iframe 쪽은 지금처럼 바로 만든다.
@@ -84,7 +85,8 @@ const setT = window.setTimeout;
     if (!outTimer && !loading) drain();
   };
   const send = (msg: Out & Record<string, unknown>) => {
-    if (!topLevel) parent.postMessage(msg, origin);
+    if (world) (window as unknown as { webkit: { messageHandlers: { agentbridge: { postMessage: (message: unknown) => void } } } }).webkit.messageHandlers.agentbridge.postMessage(msg);
+    else if (!topLevel) parent.postMessage(msg, origin);
     else if (msg.ab === 'pick' || msg.ab === 'rect' || msg.ab === 'escape') sendTop(msg as unknown as TopMsg);
   };
 
@@ -240,7 +242,8 @@ const setT = window.setTimeout;
       e.preventDefault();
       e.stopPropagation();
       picked = e.target as Element;
-      send({ ab: 'pick', el: describe(picked), rect: rectOf(picked) });
+      const ref = world ? (globalThis as typeof globalThis & { __ab?: { refOf: (el: Element) => unknown } }).__ab?.refOf(picked) : undefined;
+      send({ ab: 'pick', el: describe(picked), rect: rectOf(picked), ...(world ? { ref } : {}) });
     },
     true,
   );
@@ -324,7 +327,8 @@ const setT = window.setTimeout;
     const tell = () => {
       if (told || document.readyState !== 'complete') return;
       told = true;
-      location.href = 'abfocus://f';
+      if (world) send({ ab: 'focus' });
+      else location.href = 'abfocus://f';
     };
     addEventListener('pointerdown', tell, true);
     addEventListener('focus', tell);

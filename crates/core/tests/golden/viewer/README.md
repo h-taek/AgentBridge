@@ -15,4 +15,4 @@ TS 뷰어 기준 정답이다. 생성기(scripts/golden)는 지웠다(이력 ed5
 
 ## 예외 (TS와 다른 곳)
 
-- `picker-js`의 `bodyBytes`: 짚기 스크립트(`packages/ui/src/picker`)가 부모 창·출처·mode·scroll 형태를 검사하도록 바뀌어 TS 산출물과 길이가 다르다. 정답 TS 산출물 4961바이트, 현재 Rust 빌드 16386바이트(일반 웹 페이지용 최상위 창 모드·외부 이동 막기에 더해 따라가기 모드·초점 알림을 더한 뒤). 배치 5 검토 지적.
+- `picker-js`의 `bodyBytes`: 짚기 스크립트(`packages/ui/src/picker`)가 부모 창·출처·mode·scroll 형태를 검사하도록 바뀌어 TS 산출물과 길이가 다르다. 정답 TS 산출물 4961바이트, 현재 Rust 빌드 16688바이트(격리 공간 방식의 메시지 통로·요소 ref·초점 메시지를 더한 뒤). 배치 5 검토 지적.
