@@ -18,6 +18,7 @@
 //! `{ type: 'pick', id, msg }`, `{ type: 'dead', id }`, `{ type: 'navStart', id }`, `{ type: 'failed', id, domain, code, message, url }`.
 
 mod native;
+mod gif;
 mod policy;
 mod sign;
 
