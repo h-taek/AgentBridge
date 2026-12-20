@@ -22,6 +22,7 @@ import { approvalFor, noteNavigation, pickedOrigin } from './agent/approval';
 import { dialogOf } from './agent/dialog';
 import type { ConsoleRecord, NetworkRecord } from './page/format';
 import { MoreMenu } from './MoreMenu';
+import { Summary } from './agent/SummaryLine';
 import { markOpened, markGone } from './live';
 import { acceptPick, acceptRect, webCandidates } from './viewerModel';
 import { loadSiteZoom, siteOf, stepSiteZoom, zoomOf } from './siteZoom';
@@ -433,6 +434,7 @@ export function WebPage(props: {
           </>
         }
       />
+      <Summary tabId={id} />
       <div class="br-stage" ref={stage} data-probe="browser.stage" style={{ display: props.hideStage ? 'none' : undefined }}>
         <Show when={shot()}>
           <img class="br-shot" src={shot()!} alt="" data-probe="browser.shot" />

@@ -14,7 +14,6 @@ import { navigate } from './api';
 import './browser.css';
 import { ApprovalBox } from './agent/ApprovalBox';
 import { DialogBox } from './agent/DialogBox';
-import { Summary } from './agent/SummaryLine';
 import { noteNavigation } from './agent/approval';
 import { createEffect } from 'solid-js';
 
@@ -120,7 +119,6 @@ export function BrowserBody(props: { tab: Tab & { data: BrowserTabData }; visibl
       </Switch>
       <ApprovalBox tabId={props.tab.id} />
       <DialogBox tabId={props.tab.id} visible={props.visible} />
-      <Summary tabId={props.tab.id} />
     </div>
   );
 }

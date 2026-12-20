@@ -68,5 +68,6 @@
   "dialog.title": "Dialog",
   "dialog.input": "Input",
   "dialog.cancel": "Cancel",
+  "summary.idle": "Agent in control · {session}",
   "dialog.confirm": "OK"
 }

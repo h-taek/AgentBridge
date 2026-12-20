@@ -68,5 +68,6 @@
   "dialog.title": "경고창",
   "dialog.input": "입력",
   "dialog.cancel": "취소",
+  "summary.idle": "에이전트 조작 중 · {session}",
   "dialog.confirm": "확인"
 }
