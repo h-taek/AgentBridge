@@ -13,8 +13,11 @@ description: >-
   another agent session ("서브에이전트 띄워", "run this in codex", "get a
   second opinion from another model", "run these in parallel") or asks about
   subagents already started ("서브 끝났어?", "보고 읽어줘"), when another
-  skill tells you to start a subagent or to run claude, codex or agy, or when
-  a context or memory command fails and the wiring may be broken.
+  skill tells you to start a subagent or to run claude, codex or agy, when the
+  user asks you to open, check or operate a web page in the AgentBridge
+  desktop app's browser ("브라우저 탭에서 확인해", "open it in the browser and
+  click through"), or when a context or memory command fails and the wiring
+  may be broken.
 ---
 
 # AgentBridge
@@ -97,6 +100,8 @@ Each line is the part after the run command.
                                   <seconds> while the monitor tab is open
     monitor remove <key>          take an item off
     monitor list                  the items now on it
+    browser <action> ...          open, read and operate a browser tab in the
+                                  desktop app — see Browser below
 
 Types: user, feedback, project, reference.
 
@@ -119,6 +124,54 @@ with a command that prints the item JSON — never start your own loop or
 background process for it: AgentBridge stops a watch when the tab or the app
 closes, and nothing stops a loop you start. Remove an item when it is no longer
 useful.
+
+### Browser
+
+In the AgentBridge desktop app you can open browser tabs and read and operate
+them yourself — check a page you are building, reproduce a bug, fill a form.
+It works only while this session is open in the desktop app; elsewhere the
+command says where you are running and refuses. You can use the tabs you
+opened and a tab the user handed you by picking an element on it (the prompt
+then carries `참조: <tab> <ref>`). The user sees these tabs and may use them
+too. Sign-ins there are the user's: do not sign out or change an account
+beyond what the task needs.
+
+    browser open [<url>]          new tab; prints its id, such as t3
+    browser tabs                  the tabs you can use
+    browser close <tab>
+    browser go <tab> <url|back|forward> [--force]
+    browser read <tab> [--interactive] [--ref ref_N] [--depth N]
+                                  accessibility tree; elements get ref_N
+    browser text <tab>            the page as plain text
+    browser find <tab> "<words>"  elements whose name or role share the words
+    browser shot <tab> [--region x0,y0,x1,y1] [--scale s]
+                                  saves a PNG and prints its path; read it
+                                  with your file tool
+    browser click <tab> <x,y|ref_N> [--right] [--count 2|3] [--mods cmd+shift]
+    browser hover <tab> <x,y|ref_N>
+    browser drag <tab> <x,y> <x,y>
+    browser type <tab> "<text>"
+    browser key <tab> "<keys>" [--repeat N]
+    browser scroll <tab> <x,y> <up|down|left|right> [--amount N]
+    browser scroll-to <tab> ref_N
+    browser wait <seconds>
+    browser fill <tab> ref_N <value>
+    browser js <tab> "<code>"     runs in the page; prints the last value
+    browser console <tab> [--pattern <regex>] [--errors] [--clear]
+    browser network <tab> [--url <part>] [--clear]
+    browser upload <tab> ref_N <path>...
+    browser drop <tab> <x,y> <path>...
+    browser gif <tab> start|stop|export|clear
+    browser viewport <tab> responsive|mobile|tablet|<W>x<H> [--color-scheme light|dark|system]
+    browser batch --json '[["click","t3","ref_2"],["type","t3","hi"]]'
+
+Read with `read`, `text` and `find` rather than screenshots unless the layout
+itself is the point. A ref stays with its element until the page changes; after
+a navigation or reload, read again. Coordinates are the page's CSS pixels from
+the top-left of the viewport, the same frame as `shot`. When you can predict
+several steps, put them in one `batch`: it is one round trip and stops at the
+first failure with a screenshot. A viewport you set stays until someone sets it
+back, so set it back to `responsive` when you are done.
 
 ### What `turns` and `context` hold
 
