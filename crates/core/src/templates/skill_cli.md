@@ -164,6 +164,8 @@ beyond what the task needs.
     browser gif <tab> start|stop|export|clear
     browser viewport <tab> responsive|mobile|tablet|<W>x<H> [--color-scheme light|dark|system]
     browser batch --json '[["click","t3","ref_2"],["type","t3","hi"]]'
+    browser dialog <tab> accept [<text>]|dismiss
+                                  answer an alert, confirm or prompt
 
 Read with `read`, `text` and `find` rather than screenshots unless the layout
 itself is the point. A ref stays with its element until the page changes; after
@@ -172,6 +174,15 @@ the top-left of the viewport, the same frame as `shot`. When you can predict
 several steps, put them in one `batch`: it is one round trip and stops at the
 first failure with a screenshot. A viewport you set stays until someone sets it
 back, so set it back to `responsive` when you are done.
+
+Give every action that operates the page (`click`, `hover`, `drag`, `type`,
+`key`, `scroll`, `scroll-to`, `fill`, `js`, `upload`, `drop`, `go`, `open`)
+`--summary "<a few words on what it does>"`; the user sees it on the tab. State
+the effect only. When a site has not been allowed yet, the command waits while
+the user is asked; if the user refuses, tell them and do not try another way
+in. When the page shows an alert, confirm or prompt, the command says so: read
+it and answer with `dialog`. A confirm can guard an action that cannot be
+undone; accept it only when the task already calls for that action.
 
 ### What `turns` and `context` hold
 

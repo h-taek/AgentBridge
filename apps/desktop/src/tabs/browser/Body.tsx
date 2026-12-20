@@ -12,6 +12,11 @@ import { FileViewer } from './FileViewer';
 import { WebPage } from './WebPage';
 import { navigate } from './api';
 import './browser.css';
+import { ApprovalBox } from './agent/ApprovalBox';
+import { DialogBox } from './agent/DialogBox';
+import { Summary } from './agent/SummaryLine';
+import { noteNavigation } from './agent/approval';
+import { createEffect } from 'solid-js';
 
 export interface BrowserTabData {
   /** 주소: 워크스페이스 HTML이면 절대 경로, 웹 페이지면 `http(s)://` 주소. 빈 글이면 새 탭이다. */
@@ -28,6 +33,7 @@ export function BrowserBody(props: { tab: Tab & { data: BrowserTabData }; visibl
     homeAsked = true;
     homeDir().then(setHome, () => undefined);
   }
+  createEffect(() => noteNavigation(props.tab.id, props.tab.data.address));
   const workspacePath = () => findTab(state, props.tab.id)?.path ?? '';
   const roots = () => (workspacePath() ? rootsOf(workspacePath()) : []);
   const target = createMemo(() => classifyAddress(props.tab.data.address, roots(), home()));
@@ -112,6 +118,9 @@ export function BrowserBody(props: { tab: Tab & { data: BrowserTabData }; visibl
           </div>
         </Match>
       </Switch>
+      <ApprovalBox tabId={props.tab.id} />
+      <DialogBox tabId={props.tab.id} visible={props.visible} />
+      <Summary tabId={props.tab.id} />
     </div>
   );
 }

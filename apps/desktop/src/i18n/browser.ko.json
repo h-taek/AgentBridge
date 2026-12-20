@@ -59,5 +59,14 @@
   "fail.1005": "네트워크 연결이 끊어졌습니다.",
   "fail.1009": "인터넷에 연결되어 있지 않습니다.",
   "fail.1200": "보안 연결을 만들 수 없습니다.",
-  "fail.1202": "이 서버의 인증서가 유효하지 않습니다."
+  "fail.1202": "이 서버의 인증서가 유효하지 않습니다.",
+  "approval.title": "사이트 사용 허용",
+  "approval.deny": "거부",
+  "approval.always": "항상",
+  "approval.once": "이번만",
+  "approval.waiting": "사이트 승인 대기",
+  "dialog.title": "경고창",
+  "dialog.input": "입력",
+  "dialog.cancel": "취소",
+  "dialog.confirm": "확인"
 }

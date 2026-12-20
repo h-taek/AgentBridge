@@ -3,6 +3,7 @@ import { Channel } from '@tauri-apps/api/core';
 import { withGeneration } from '../../documentGeneration';
 import { call as invoke } from '../../invoke';
 import { zoom } from '../../ui/zoomLevel';
+import { startDialogEvents } from './agent/dialog';
 
 export interface Bounds {
   x: number;
@@ -62,7 +63,7 @@ const toWindow = (b: Bounds): Bounds => {
 };
 
 export const open = (o: { id: string; url: string; bounds: Bounds; visible: boolean; radius: number; worldScript?: string; pageScript?: string }) =>
-  withGeneration((generation) => invoke<void>('browser_open', { generation, ...o, bounds: toWindow(o.bounds), radius: o.radius * zoom() }));
+  startDialogEvents().then(() => withGeneration((generation) => invoke<void>('browser_open', { generation, ...o, bounds: toWindow(o.bounds), radius: o.radius * zoom() })));
 /** 자리·보임 요청은 번호를 싣는다. 번호가 이미 받은 것보다 작은 늦은 요청은 백엔드가 버린다(빠른 탭 전환에서 숨긴 웹뷰가 다시 보이지 않게). */
 export const setBounds = (id: string, bounds: Bounds, seq: number) => invoke<void>('browser_set_bounds', { id, bounds: toWindow(bounds), seq });
 export const setVisible = (id: string, visible: boolean, seq: number) => invoke<void>('browser_set_visible', { id, visible, seq });

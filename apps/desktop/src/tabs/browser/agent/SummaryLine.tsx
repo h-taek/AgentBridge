@@ -1,0 +1,17 @@
+import { Show } from 'solid-js';
+import { state } from '../../../state/store';
+import { harnessColor } from '../../../ui/dot';
+import { ownerOf } from './owners';
+import { summaryOf } from './summary';
+
+export function Summary(props: { tabId: string }) {
+  const owner = () => ownerOf(props.tabId);
+  const summary = () => summaryOf(props.tabId);
+  const session = () => Object.values(state.sessions).flat().find((s) => s.sessionId === owner()?.sessionId);
+  return <Show when={owner()}><div class="agent-summary-band" data-probe="browser.agent.summary">
+    <Show when={summary()}>{(item) => <>
+      <span class="agent-summary-dot" style={{ background: session()?.model ? harnessColor(session()!.model!) : 'transparent' }} />
+      <span class="agent-summary-text">{item().text}</span>
+    </>}</Show>
+  </div></Show>;
+}

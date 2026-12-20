@@ -18,6 +18,8 @@ import { PickLayer } from './PickLayer';
 import { worldScript, pageScript } from './pickerScript';
 import { agentTabId, grant, ownerOf } from './agent/owners';
 import { pushRecord, resetRecords } from './agent/records';
+import { approvalFor, noteNavigation, pickedOrigin } from './agent/approval';
+import { dialogOf } from './agent/dialog';
 import type { ConsoleRecord, NetworkRecord } from './page/format';
 import { MoreMenu } from './MoreMenu';
 import { markOpened, markGone } from './live';
@@ -86,6 +88,7 @@ export function WebPage(props: {
   /** 진행 막대(0~1). 불러오지 않을 때는 null. */
   const [bar, setBar] = createSignal<number | null>(null);
   const [shot, setShot] = createSignal<string | null>(null);
+  let lastShot: string | null = null;
   // 오버레이가 웹뷰와 실제로 겹치는가(메뉴·팝오버·알림은 자기 사각형, 확인 창·검색 창은 창 전체). 겹칠 때만 사진으로 바꾼다.
   const [overlaps, setOverlaps] = createSignal(false);
 
@@ -112,7 +115,7 @@ export function WebPage(props: {
     },
     build: (session, el, note, picked) => props.buildPrompt ? props.buildPrompt(session, el, note, picked) : buildPagePrompt(web().url ?? reportedUrl, el, note, picked.ref ? { tab: agentTabId(id), ref: picked.ref } : undefined),
     check: (picked) => props.acceptPick?.(picked) ?? null,
-    onSent: (session) => grant(id, { sessionId: session.sessionId }),
+    onSent: (session) => { grant(id, { sessionId: session.sessionId }); pickedOrigin(id, web().url ?? reportedUrl); },
   });
 
   const measure = (): api.Bounds => {
@@ -121,7 +124,7 @@ export function WebPage(props: {
   };
 
   /** 웹뷰와 겹쳐 가리는 것이 있다. 가려진 동안은 사진을 깐다. */
-  const covered = () => overlaps() || picker.panelOpen() || picker.picker() !== '';
+  const covered = () => overlaps() || !!dialogOf(id) || !!approvalFor(id) || picker.panelOpen() || picker.picker() !== '';
   const shown = () => props.visible && opened() && !dead() && !failed() && !loadFail();
 
   async function refresh(): Promise<void> {
@@ -132,6 +135,7 @@ export function WebPage(props: {
       const oldHost = siteOf(web().url ?? reportedUrl);
       const newHost = siteOf(next.url ?? reportedUrl);
       if (oldHost && newHost && oldHost !== newHost) resetRecords(id);
+      if (next.url) noteNavigation(id, next.url);
       setWeb(next);
       if (next.url && next.url !== notifiedUrl) {
         notifiedUrl = next.url;
@@ -207,6 +211,7 @@ export function WebPage(props: {
       switch (e.type) {
         case 'load':
           if (e.phase === 'started') {
+            noteNavigation(id, e.url);
             picker.pageChanged();
             props.onNavigationStart?.(e.url);
             setLoadFail(null);
@@ -322,14 +327,15 @@ export function WebPage(props: {
     }
     if (cover) {
       void (async () => {
-        let url: string | null = null;
-        try {
-          url = `data:image/png;base64,${await api.snapshot(id)}`;
-        } catch {
-          // 사진을 못 찍으면 빈 자리로 가린다.
-        }
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        const url = await Promise.race([
+          api.snapshot(id).then((data) => `data:image/png;base64,${data}`, () => null),
+          new Promise<null>((resolve) => { timer = setTimeout(() => resolve(null), 300); }),
+        ]);
+        clearTimeout(timer);
         if (mine !== seq) return;
-        setShot(url);
+        if (url !== null) lastShot = url;
+        setShot(url ?? lastShot);
         await api.setVisible(id, false, mine).catch(() => undefined);
       })();
       return;

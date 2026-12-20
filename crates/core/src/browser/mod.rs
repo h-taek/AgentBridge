@@ -55,6 +55,7 @@ const COMMANDS: &[(&str, &str)] = &[
         "viewport <탭> <크기> [--color-scheme light | dark | system]",
         "뷰포트와 화면 모드",
     ),
+    ("dialog <탭> accept [<글>] | dismiss", "경고창에 답하기"),
     ("batch --json <동작 목록>", "여러 동작을 차례로"),
 ];
 
@@ -96,6 +97,7 @@ async fn command(ctx: CliCtx, args: Vec<String>, table: Table) -> CliRunResult {
         for (name, desc) in COMMANDS {
             out.push_str(&format!("  {name} — {desc}\n"));
         }
+        out.push_str("\nclick · hover · drag · type · key · scroll · scroll-to · fill · js · upload · drop · go · open은 --summary \"<글>\"을 받는다(에이전트 탭 아래 띠에 보인다).\n");
         return CliRunResult::err(out, 2);
     }
     let note = match desktop_only(&ctx.core, &ctx.session, "브라우저 조작은") {
@@ -304,6 +306,42 @@ mod tests {
         .await;
         assert_eq!(a.await.unwrap().stdout, "first");
         assert_eq!(b.await.unwrap().stdout, "second");
+        let dialog = start(&core, tmp.path(), "dialog");
+        let ev = event(&conn).await;
+        assert_eq!(ev["params"]["argv"], json!(["dialog"]));
+        result(
+            &core,
+            &host,
+            ev["params"]["requestId"].as_str().unwrap(),
+            "done",
+        )
+        .await;
+        assert_eq!(dialog.await.unwrap().stdout, "done");
+        let c = core.clone();
+        let dir = tmp.path().to_owned();
+        let action = tokio::spawn(async move {
+            run(
+                &c,
+                &dir,
+                "w",
+                Some("s"),
+                &["browser", "type", "t1", "글", "--summary", "입력 중"],
+            )
+            .await
+        });
+        let ev = event(&conn).await;
+        assert_eq!(
+            ev["params"]["argv"],
+            json!(["type", "t1", "글", "--summary", "입력 중"])
+        );
+        result(
+            &core,
+            &host,
+            ev["params"]["requestId"].as_str().unwrap(),
+            "ok",
+        )
+        .await;
+        assert_eq!(action.await.unwrap().stdout, "ok");
     }
     // 잡는 결함: 화면이 끊어져도 명령이 기다림 한도까지 매달린다.
     #[tokio::test]
@@ -404,6 +442,8 @@ mod tests {
             assert_eq!(r.exit_code, 2);
             assert!(r.stderr.contains("tabs"));
             assert!(r.stderr.contains("batch"));
+            assert!(r.stderr.contains("dialog <탭> accept [<글>] | dismiss"));
+            assert!(r.stderr.contains("--summary \"<글>\""));
         }
     }
 }

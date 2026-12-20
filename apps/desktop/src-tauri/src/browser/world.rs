@@ -182,6 +182,9 @@ mod imp {
             msg_send![config, userContentController]
         }
     }
+    pub fn remove_dialog_script(ptr: *mut c_void) {
+        unsafe { super::super::dialog_scripts::remove_from_controller(controller(ptr)) }
+    }
     pub fn install(ptr: *mut c_void, page: Option<String>, agent: Option<String>, sink: Sink) {
         unsafe {
             let ctrl = controller(ptr);
@@ -255,6 +258,21 @@ mod imp {
         use super::*;
         use serde_json::json;
 
+        #[test]
+        fn recognizes_the_actual_dialog_plugin_script() {
+            use tauri::plugin::Plugin;
+            let plugin = tauri_plugin_dialog::init::<tauri::test::MockRuntime>();
+            let script = plugin
+                .initialization_script()
+                .expect("dialog 플러그인 스크립트");
+            assert!(super::super::super::dialog_scripts::is_dialog_script(
+                &script
+            ));
+            assert!(!super::super::super::dialog_scripts::is_dialog_script(
+                "window.alert=1;window.confirm=2"
+            ));
+        }
+
         // 잡는 결함: Foundation의 불리언, 중첩 값, 널과 유니코드가 JSON 왕복 중 바뀐다.
         #[test]
         fn foundation_json_round_trip() {
@@ -292,7 +310,7 @@ mod imp {
 }
 
 #[cfg(target_os = "macos")]
-pub use imp::{call, install, remove};
+pub use imp::{call, install, remove, remove_dialog_script};
 
 #[cfg(not(target_os = "macos"))]
 mod imp_other {
@@ -309,6 +327,7 @@ mod imp_other {
     ) {
     }
     pub fn remove(_: *mut c_void) {}
+    pub fn remove_dialog_script(_: *mut c_void) {}
     pub fn call(
         _: *mut c_void,
         _: World,
@@ -320,7 +339,7 @@ mod imp_other {
     }
 }
 #[cfg(not(target_os = "macos"))]
-pub use imp_other::{call, install, remove};
+pub use imp_other::{call, install, remove, remove_dialog_script};
 
 #[cfg(test)]
 mod tests {

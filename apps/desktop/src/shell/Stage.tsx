@@ -23,6 +23,7 @@ import { HARNESSES, HARNESS_NAME } from '../screens/new-session/model';
 import { pickWorkspaceFolder, requestCloseTabs } from './actions';
 import { dragWithPointer } from './drag';
 import { ownerOf } from '../tabs/browser/agent/owners';
+import { approvalFor } from '../tabs/browser/agent/approval';
 
 type Zone = 'center' | 'right' | 'down';
 
@@ -684,6 +685,7 @@ function TabHead(props: { path: string; gid: string; id: string; dropBefore: boo
           <span class="nm" title={title()}>
             {title()}
           </span>
+          <Show when={(!active() || state.center !== 'tabs' || !visibleWorkspaces(state).includes(props.path)) && approvalFor(props.id)}><span class="agent-approval-dot" title={t('browser.approval.waiting')} /></Show>
           <button
             type="button"
             class="x"

@@ -15,6 +15,9 @@
 //! 프런트로 가는 채널 메시지: `{ type: 'load', id, phase: 'started' | 'finished', url }`, `{ type: 'title', id, title }`,
 //! `{ type: 'world', id, msg }`, `{ type: 'dead', id }`, `{ type: 'navStart', id }`, `{ type: 'failed', id, domain, code, message, url }`.
 
+mod dialog;
+#[cfg(target_os = "macos")]
+mod dialog_scripts;
 mod emulation;
 mod files;
 mod gif;
@@ -32,8 +35,8 @@ use std::sync::{Arc, Mutex};
 use serde_json::{Value, json};
 use tauri::webview::{NewWindowResponse, PageLoadEvent};
 use tauri::{
-    AppHandle, LogicalPosition, LogicalSize, Manager, Runtime, State, Webview, WebviewBuilder,
-    WebviewUrl,
+    AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, Runtime, State, Webview,
+    WebviewBuilder, WebviewUrl,
     ipc::{Channel, Invoke},
 };
 use tokio::sync::oneshot;
@@ -154,7 +157,10 @@ fn close_all<R: Runtime>(app: &AppHandle<R>, browser: &Browser) {
     browser.0.natives.lock().unwrap().clear();
     for (label, webview) in app.webviews() {
         if id_of(&label).is_some() {
-            let _ = webview.with_webview(move |platform| world::remove(platform.inner()));
+            let _ = webview.with_webview(move |platform| {
+                dialog::close(platform.inner());
+                world::remove(platform.inner());
+            });
             let _ = webview.close();
         }
     }
@@ -213,10 +219,15 @@ async fn browser_open<R: Runtime>(
                     hook_browser.nav_signal(ptr, signal)
                 })
             });
-            let _ = tx.send(());
+            let _ = tx.send(dialog::hook(platform.inner()));
         })
         .map_err(tauri_error)?;
-        let _ = rx.await;
+        if !rx.await.unwrap_or(false) {
+            return Err(AppError::new(
+                UNAVAILABLE,
+                "웹뷰 대화상자 위임을 설치하지 못했다",
+            ));
+        }
     }
 
     let load_browser = browser.inner().clone();
@@ -290,9 +301,19 @@ async fn browser_open<R: Runtime>(
     let native_label = label.clone();
     let world_browser = browser.inner().clone();
     let world_id = id.clone();
+    let dialog_app = app.clone();
+    let dialog_tab = id.clone();
     let (tx, rx) = oneshot::channel();
     webview
         .with_webview(move |platform| {
+            world::remove_dialog_script(platform.inner());
+            dialog::register(
+                platform.inner(),
+                dialog_tab,
+                Box::new(move |name, payload| {
+                    let _ = dialog_app.emit_to("main", name, payload);
+                }),
+            );
             native::allow_magnification(platform.inner());
             native_browser
                 .0
@@ -626,11 +647,36 @@ fn browser_close<R: Runtime>(
     match app.get_webview(&label) {
         Some(webview) => {
             webview
-                .with_webview(move |platform| world::remove(platform.inner()))
+                .with_webview(move |platform| {
+                    dialog::close(platform.inner());
+                    world::remove(platform.inner());
+                })
                 .map_err(tauri_error)?;
             webview.close().map_err(tauri_error)
         }
         None => Ok(()),
+    }
+}
+
+#[tauri::command]
+async fn browser_dialog_answer<R: Runtime>(
+    app: AppHandle<R>,
+    id: String,
+    accept: bool,
+    text: Option<String>,
+) -> AppResult<()> {
+    let (tx, rx) = oneshot::channel();
+    app.run_on_main_thread(move || {
+        let _ = tx.send(dialog::answer(&id, accept, text));
+    })
+    .map_err(tauri_error)?;
+    if rx
+        .await
+        .map_err(|_| AppError::new(UNAVAILABLE, "대화상자 답변을 처리하지 못했다"))?
+    {
+        Ok(())
+    } else {
+        Err(AppError::new(NOT_FOUND, "그 대화상자가 없다"))
     }
 }
 
@@ -688,6 +734,7 @@ pub fn handler<R: Runtime>() -> impl Fn(Invoke<R>) -> bool + Send + Sync + 'stat
         browser_state,
         browser_snapshot,
         browser_close,
+        browser_dialog_answer,
         browser_open_external,
         browser_real_path
     ]
@@ -734,7 +781,7 @@ mod tests {
         ipc::{CallbackFn, InvokeBody},
     };
 
-    const COMMANDS: [&str; 19] = [
+    const COMMANDS: [&str; 20] = [
         "browser_subscribe",
         "browser_open",
         "browser_call",
@@ -752,6 +799,7 @@ mod tests {
         "browser_state",
         "browser_snapshot",
         "browser_close",
+        "browser_dialog_answer",
         "browser_open_external",
         "browser_real_path",
     ];

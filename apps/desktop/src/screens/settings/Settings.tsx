@@ -7,6 +7,7 @@ import { Chevron } from '../../ui/chevron';
 import { Icon } from '../../ui/icons';
 import { goBack } from './back';
 import { startSettingsData } from './data';
+import { Browser } from './pages/Browser';
 import { Agents } from './pages/Agents';
 import { Appearance } from './pages/Appearance';
 import { Context } from './pages/Context';
@@ -18,6 +19,7 @@ import { Usage } from './pages/Usage';
 import { matchPages, PAGE_GROUPS, type PageId } from './model';
 
 const BODY: Record<PageId, Component> = {
+  browser: Browser,
   general: General,
   shortcuts: Shortcuts,
   agents: Agents,

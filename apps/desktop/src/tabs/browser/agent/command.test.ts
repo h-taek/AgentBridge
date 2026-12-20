@@ -1,7 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const f = vi.hoisted(() => ({ input: vi.fn(), shot: vi.fn(), request: vi.fn(), findTab: vi.fn(), apiCall: vi.fn(), readFiles: vi.fn(), gif: vi.fn(), homeDir: vi.fn(), sessions: {} as Record<string, Array<{ sessionId: string; cwd: string }>>, whenOpened: vi.fn(), markReplacing: vi.fn(), setTabData: vi.fn(), navigate: vi.fn(), history: vi.fn(), openAgentTab: vi.fn(), findSessionTab: vi.fn(), workspaces: [] as Array<{ path: string; workspaceId: string }> }));
-vi.mock('../api', () => ({ input: f.input, shot: f.shot, call: f.apiCall, readFiles: f.readFiles, gif: f.gif, navigate: f.navigate, history: f.history }));
+const f = vi.hoisted(() => ({ dialog: undefined as undefined | { id: string; tab: string; kind: string; message: string }, dialogListeners: new Set<(value: any) => void>(), answerDialog: vi.fn(), input: vi.fn(), shot: vi.fn(), request: vi.fn(), findTab: vi.fn(), apiCall: vi.fn(), readFiles: vi.fn(), gif: vi.fn(), homeDir: vi.fn(), sessions: {} as Record<string, Array<{ sessionId: string; cwd: string }>>, whenOpened: vi.fn(), markReplacing: vi.fn(), setTabData: vi.fn(), navigate: vi.fn(), history: vi.fn(), onEvents: vi.fn(), openAgentTab: vi.fn(), findSessionTab: vi.fn(), workspaces: [] as Array<{ path: string; workspaceId: string }> }));
+vi.mock('./dialog', () => ({ dialogOf: () => f.dialog, answerDialog: f.answerDialog, onDialog: (fn: (value: any) => void) => { f.dialogListeners.add(fn); return () => f.dialogListeners.delete(fn); } }));
+vi.mock('./approval', () => ({ checkApproval: vi.fn().mockResolvedValue(undefined), originOf: (value: string) => { try { return new URL(value).origin; } catch { return null; } } }));
+vi.mock('../api', () => ({ state: vi.fn().mockResolvedValue({ canGoBack: true, canGoForward: true }), onEvents: f.onEvents, input: f.input, shot: f.shot, call: f.apiCall, readFiles: f.readFiles, gif: f.gif, navigate: f.navigate, history: f.history }));
 vi.mock('@tauri-apps/api/path', () => ({ homeDir: f.homeDir }));
 vi.mock('../../../core/client', () => ({ request: f.request }));
 vi.mock('../../../state/actions', () => ({ findTab: f.findTab, newId: () => 'new' }));
@@ -13,22 +15,29 @@ vi.mock('../viewport', () => ({ viewportOf: () => ({ kind: 'responsive' }), pres
 import { execute, particle, scriptBody } from './command';
 import { agentTabId, grant } from './owners';
 import { t } from '../../../i18n';
+import { checkApproval } from './approval';
+import * as api from '../api';
+import { summaryOf } from './summary';
 
 const ctx = { sessionId: 's', workspaceId: 'w' };
 const id = agentTabId('screen-tab');
 const run = (...argv: string[]) => execute({ ...ctx, argv });
 beforeEach(() => {
   vi.clearAllMocks();
+  f.dialog = undefined; f.dialogListeners.clear(); f.answerDialog.mockResolvedValue(undefined);
   grant('screen-tab', { sessionId: 's' });
   f.findTab.mockReturnValue({ path: '/ws', tab: { id: 'screen-tab', kind: 'browser', data: { address: 'https://example.com' } } });
   f.input.mockResolvedValue(undefined);
   f.whenOpened.mockResolvedValue(undefined);
   f.navigate.mockResolvedValue(undefined);
+  f.history.mockResolvedValue(undefined);
+  vi.mocked(api.state).mockReset().mockResolvedValue({ url: null, title: '', canGoBack: true, canGoForward: true, loading: false, progress: 1 });
+  f.onEvents.mockImplementation((_id: string, cb: (event: unknown) => void) => { queueMicrotask(() => cb({ type: 'load', phase: 'finished', url: '/ws/index.html' })); return () => {}; });
   f.workspaces.splice(0);
   for (const key of Object.keys(f.sessions)) delete f.sessions[key];
   f.homeDir.mockResolvedValue('/home/agent');
   f.readFiles.mockResolvedValue([{ name: 'x', type: '', base64: 'eA==' }]);
-  f.apiCall.mockResolvedValue('파일을 넣었다.');
+  f.apiCall.mockReset().mockResolvedValue('파일을 넣었다.');
   f.gif.mockResolvedValue(null);
   f.openAgentTab.mockReturnValue('new-tab');
   f.findSessionTab.mockReturnValue({ path: '/ws', groupId: 'g' });
@@ -36,6 +45,92 @@ beforeEach(() => {
   f.request.mockResolvedValue({ path: '/a.png' });
 });
 describe('브라우저 명령', () => {
+  it('경고창이 떠 있으면 다른 명령을 막고 dialog로 값을 전달한다', async () => {
+    f.dialog = { id: 'd1', tab: 'screen-tab', kind: 'prompt', message: '이름' };
+    expect((await run('click', id, '1,2')).stderr).toBe(`agentbridge: ${id}에 경고창이 떠 있다(prompt): "이름". browser dialog로 답한다.`);
+    expect(f.input).not.toHaveBeenCalled();
+    const blockedBatch = await run('batch', '--json', JSON.stringify([['click', id, '1,2']]));
+    expect(blockedBatch.exitCode).toBe(1);
+    expect(blockedBatch.stdout).toContain(`agentbridge: ${id}에 경고창이 떠 있다(prompt): "이름". browser dialog로 답한다.`);
+    expect(f.shot).not.toHaveBeenCalled();
+    const accepted = await run('dialog', id, 'accept', '내용');
+    expect(accepted.exitCode).toBe(0);
+    expect(accepted.stdout).toBe('경고창에 "내용"로 답했다.');
+    expect((await run('dialog', id, 'accept')).stdout).toBe('경고창에 확인으로 답했다.');
+    expect(f.answerDialog).toHaveBeenCalledWith('d1', true, '내용');
+    const dismissed = await run('dialog', id, 'dismiss');
+    expect(dismissed.exitCode).toBe(0);
+    expect(dismissed.stdout).toBe('경고창을 취소했다.');
+    expect(f.answerDialog).toHaveBeenCalledWith('d1', false, null);
+    expect((await run('tabs')).exitCode).toBe(0);
+    expect((await run('close', id)).exitCode).toBe(0);
+  });
+  it('백엔드 동작 도중 뜬 경고창을 기다리지 않고 알린다', async () => {
+    f.apiCall.mockImplementation(() => new Promise(() => {}));
+    const result = run('js', id, 'alert(1)');
+    await vi.waitFor(() => expect(f.apiCall).toHaveBeenCalled());
+    const dialog = { id: 'd2', tab: 'screen-tab', kind: 'alert', message: '알림' };
+    f.dialog = dialog;
+    for (const listener of f.dialogListeners) listener(dialog);
+    expect((await result).stdout).toBe('경고창이 떴다(alert): "알림". browser dialog로 답한다.');
+  });
+  it('경고창이 없는 탭에 답하면 경고창이 없다고 알린다', async () => {
+    expect((await run('dialog', id, 'accept')).stderr).toBe(`agentbridge: ${id}에 떠 있는 경고창이 없다.`);
+  });
+  it('단일 명령과 배치에서 설명을 동작 인자와 분리한다', async () => {
+    const single = await run('type', id, 'actual text', '--summary', '사용자에게 보일 설명');
+    expect(single.exitCode).toBe(0);
+    expect(f.input).toHaveBeenCalledWith('screen-tab', { kind: 'text', text: 'actual text' });
+    expect(summaryOf('screen-tab')?.text).toBe('사용자에게 보일 설명');
+    await run('read', id);
+    expect(summaryOf('screen-tab')?.text).toBe('사용자에게 보일 설명');
+    const batch = await run('batch', '--json', JSON.stringify([['type', id, 'batch text', '--summary', '배치 설명'], ['click', id, '4,5', '--summary', '누르는 중']]));
+    expect(batch.exitCode).toBe(0);
+    expect(summaryOf('screen-tab')?.text).toBe('누르는 중');
+    await run('type', id, 'clear');
+    expect(summaryOf('screen-tab')).toBeUndefined();
+    expect(f.input).toHaveBeenCalledWith('screen-tab', { kind: 'text', text: 'batch text' });
+    expect(f.input).toHaveBeenCalledWith('screen-tab', expect.objectContaining({ kind: 'click', x: 4, y: 5 }));
+    expect((await run('read', id, '--summary', '지원하지 않는 설명')).exitCode).toBe(2);
+  });
+  it('승인을 기다리는 동안 출처가 바뀌면 바뀐 출처도 확인한다', async () => {
+    const status = (url: string) => ({ url, title: '', canGoBack: false, canGoForward: false, loading: false, progress: 1 });
+    vi.mocked(api.state).mockResolvedValueOnce(status('https://example.com')).mockResolvedValueOnce(status('https://other.example')).mockResolvedValueOnce(status('https://other.example'));
+    await run('read', id);
+    expect(vi.mocked(checkApproval).mock.calls.map((call) => call[2])).toEqual(['https://example.com', 'https://other.example']);
+  });
+  it('go와 open은 승인 전 이동하지 않고 거부 결과를 돌린다', async () => {
+    f.workspaces.push({ path: '/ws', workspaceId: 'w' });
+    let reject!: (error: Error) => void;
+    vi.mocked(checkApproval).mockImplementationOnce(() => new Promise((_, fail) => { reject = fail; }));
+    const go = run('go', id, 'https://other.example/path');
+    await vi.waitFor(() => expect(checkApproval).toHaveBeenCalled());
+    expect(f.navigate).not.toHaveBeenCalled();
+    reject(new Error('https://other.example는 사용자가 허용하지 않았다.'));
+    expect((await go).stderr).toContain('https://other.example는 사용자가 허용하지 않았다.');
+    vi.mocked(checkApproval).mockRejectedValueOnce(new Error('https://other.example는 사용자가 허용하지 않았다.'));
+    const opened = await run('open', 'https://other.example/path');
+    expect(opened.stderr).toContain('https://other.example는 사용자가 허용하지 않았다.');
+    expect(f.openAgentTab).toHaveBeenCalledWith('/ws', 'g', '');
+    expect(f.setTabData).not.toHaveBeenCalled();
+  });
+  it('같은 문서의 기록 이동도 바뀐 주소에서 승인을 확인한다', async () => {
+    vi.useFakeTimers();
+    try {
+      const status = (url: string) => ({ url, title: '', canGoBack: true, canGoForward: true, loading: false, progress: 1 });
+      vi.mocked(api.state).mockResolvedValueOnce(status('https://example.com/a')).mockResolvedValue(status('https://example.com/b'));
+      f.onEvents.mockImplementation(() => () => {});
+      const result = run('go', id, 'back');
+      await vi.advanceTimersByTimeAsync(10_001);
+      expect((await result).exitCode).toBe(0);
+      expect(vi.mocked(checkApproval).mock.calls[0][2]).toBe('https://example.com/b');
+    } finally { vi.useRealTimers(); }
+  });
+  it('뒤로 갈 기록이 없어도 현재 출처를 확인한다', async () => {
+    vi.mocked(api.state).mockResolvedValueOnce({ url: 'https://example.com', title: '', canGoBack: false, canGoForward: false, loading: false, progress: 1 });
+    await run('go', id, 'back');
+    expect(checkApproval).toHaveBeenCalledWith('screen-tab', 's', 'https://example.com', false, expect.any(Number));
+  });
   // 잡는 결함: 같은 탭에서 같은 밀리초에 찍은 사진과 배치 실패 사진이 같은 첨부를 덮어쓴다.
   it('화면 사진과 GIF에 탭과 시각을 넣고 같은 밀리초에도 이름을 구별한다', async () => {
     vi.useFakeTimers();
@@ -140,7 +235,8 @@ describe('브라우저 명령', () => {
     f.workspaces.push({ path: '/ws', workspaceId: 'w' });
     const result = await run('open', '/ws/index.html');
     expect(result.exitCode).toBe(0);
-    expect(f.openAgentTab).toHaveBeenCalledWith('/ws', 'g', '/ws/index.html');
+    expect(f.openAgentTab).toHaveBeenCalledWith('/ws', 'g', '');
+    expect(f.setTabData).toHaveBeenCalledWith('new-tab', { address: '/ws/index.html' });
   });
   it('워크스페이스 HTML 탭도 웹뷰를 기다려 조작하고 기록으로 이동한다', async () => {
     f.findTab.mockReturnValue({ path: '/ws', tab: { id: 'screen-tab', kind: 'browser', data: { address: '/ws/index.html' } } });

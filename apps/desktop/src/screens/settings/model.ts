@@ -64,18 +64,19 @@ export function skillSummary(items: readonly InstallItem[], harness: Harness): {
   return { installed: own.filter((i) => i.installed).length, total: own.length };
 }
 
-export type PageId = 'general' | 'shortcuts' | 'agents' | 'models' | 'context' | 'usage' | 'appearance' | 'license';
+export type PageId = 'general' | 'shortcuts' | 'browser' | 'agents' | 'models' | 'context' | 'usage' | 'appearance' | 'license';
 export type GroupId = 'app' | 'agentbridge' | 'ui';
 
 export const PAGE_GROUPS: readonly { id: GroupId; pages: readonly PageId[] }[] = [
   { id: 'app', pages: ['general', 'shortcuts'] },
-  { id: 'agentbridge', pages: ['agents', 'models', 'context', 'usage'] },
+  { id: 'agentbridge', pages: ['agents', 'models', 'context', 'usage', 'browser'] },
   { id: 'ui', pages: ['appearance', 'license'] },
 ];
 
 /** 페이지마다 검색에 걸리는 문구 키(페이지 이름과 줄 이름). 키는 i18n 전체 키다. */
 const K = (rest: string) => `settings.${rest}`;
 export const PAGE_KEYS: Record<PageId, readonly string[]> = {
+  browser: [K('nav.browser'), K('browser.sites')],
   general: [K('nav.general'), K('row.language'), K('row.restoreWindow'), K('row.confirmClose'), K('row.font'), K('row.shell'), K('row.fontSize'), K('row.lineHeight'), K('row.gpu'), K('section.editor'), K('section.preview')],
   shortcuts: [K('nav.shortcuts')],
   agents: [K('nav.agents'), K('row.binary'), K('row.login'), K('row.hooks'), K('row.skills'), K('row.launchArgs')],

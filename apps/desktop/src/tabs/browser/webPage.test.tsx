@@ -17,6 +17,7 @@ const m = vi.hoisted(() => ({
   closeView: vi.fn(),
   state: { sessions: {} as Record<string, unknown[]> },
   setOverlay: null as null | ((v: boolean) => void),
+  setDialog: null as null | ((v: object | undefined) => void),
   setRects: null as null | ((r: Array<{ x: number; y: number; width: number; height: number }>) => void),
   /** 켜 두면 자리 잡기(setBounds)가 풀어 줄 때까지 끝나지 않는다(빠른 탭 전환을 흉내 낸다). */
   gate: null as null | Promise<void>,
@@ -59,6 +60,11 @@ vi.mock('./api', () => ({
 }));
 vi.mock('./pickerScript', () => ({ worldScript: async () => 'WORLD', pageScript: () => 'PAGE' }));
 vi.mock('./agent/owners', () => ({ agentTabId: () => 't1', grant: m.grant, ownerOf: () => m.owner }));
+vi.mock('./agent/dialog', () => {
+  const [dialog, setDialog] = createSignal<object | undefined>();
+  m.setDialog = setDialog;
+  return { dialogOf: () => dialog(), startDialogEvents: async () => {}, onDialog: () => () => {}, answerDialog: async () => {} };
+});
 vi.mock('./agent/records', () => ({ pushRecord: m.pushRecord, resetRecords: m.resetRecords }));
 vi.mock('./MoreMenu', () => ({ MoreMenu: () => null }));
 vi.mock('../../overlays', () => {
@@ -121,6 +127,7 @@ beforeEach(() => {
   m.page = { url: 'https://example.com/a', title: '예', canGoBack: true, canGoForward: false, loading: false, progress: 1 };
   m.state.sessions = { [WS]: [session] };
   m.setOverlay!(false);
+  m.setDialog!(undefined);
   setVisible(true);
 });
 afterEach(() => {
@@ -166,6 +173,23 @@ describe('WebPage', () => {
     await flush();
     expect(m.calls).toEqual(['bounds', 'show']);
     expect(host.querySelector('[data-probe="browser.shot"]')).toBeNull();
+  });
+
+  it('경고창에서 사진이 멈춰도 마지막 사진을 깔고 웹뷰를 숨긴다', async () => {
+    await mount();
+    m.setOverlay!(true);
+    await flush();
+    m.setOverlay!(false);
+    await flush();
+    m.calls.length = 0;
+    let finish!: (value: string) => void;
+    m.snapshot.mockImplementationOnce(() => new Promise<string>((resolve) => { finish = resolve; }));
+    m.setDialog!({ id: 'd', tab: 't-1', kind: 'alert', message: '메시지' });
+    await vi.waitFor(() => expect(m.calls).toContain('hide'), { timeout: 1200, interval: 30 });
+    expect(host.querySelector<HTMLImageElement>('[data-probe="browser.shot"]')?.src).toBe('data:image/png;base64,UE5H');
+    finish('TEFURQ==');
+    await flush();
+    expect(host.querySelector<HTMLImageElement>('[data-probe="browser.shot"]')?.src).toBe('data:image/png;base64,UE5H');
   });
 
   // 잡는 결함: 사용량 툴팁 같은 오버레이가 화면 어디에 뜨든 웹뷰를 사진으로 바꿔 입력 초점을 잃게 한다(실제로 겹칠 때만 바꿔야 한다).

@@ -13,7 +13,7 @@ use crate::registry::Registry;
 use crate::shell;
 
 /// `agentbridge-cli` 스킬의 버전 표지 상수.
-pub const SKILL_VERSION: &str = "0.10.0";
+pub const SKILL_VERSION: &str = "0.11.0";
 
 /// 세 전역 스킬 폴더 이름(spec/04 1절).
 pub const SKILL_DIR_NAME: &str = "agentbridge-cli";
