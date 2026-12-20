@@ -47,6 +47,9 @@ importers:
       '@lezer/highlight':
         specifier: ^1.2.5
         version: 1.2.5
+      '@lezer/javascript':
+        specifier: 1.5.8
+        version: 1.5.8
       '@tauri-apps/api':
         specifier: ~2.13.0
         version: 2.13.0

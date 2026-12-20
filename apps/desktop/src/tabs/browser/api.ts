@@ -1,7 +1,7 @@
 // 백엔드 `browser_*` 명령의 형 있는 감싸기(계획 3.1절)와 그 이벤트 채널. 일반 웹 페이지를 띄우는 자식 웹뷰가 대상이다.
 import { Channel } from '@tauri-apps/api/core';
 import { withGeneration } from '../../documentGeneration';
-import { call } from '../../invoke';
+import { call as invoke } from '../../invoke';
 import { zoom } from '../../ui/zoomLevel';
 
 export interface Bounds {
@@ -24,10 +24,8 @@ export interface WebState {
 export type BrowserEvent =
   | { type: 'load'; id: string; phase: 'started' | 'finished'; url: string }
   | { type: 'title'; id: string; title: string }
-  | { type: 'pick'; id: string; msg: unknown }
-  | { type: 'pickTooLarge'; id: string }
+  | { type: 'world'; id: string; msg: unknown }
   | { type: 'dead'; id: string }
-  | { type: 'focus'; id: string }
   /** 메인 프레임 이동을 시작했다(진행 막대를 켠다). */
   | { type: 'navStart'; id: string }
   /** 메인 프레임 이동이 실패했다(취소는 오지 않는다). `message`는 웹 엔진의 오류 문구다. */
@@ -43,7 +41,7 @@ export function subscribe(): Promise<void> {
     channel.onmessage = (e) => {
       for (const fn of [...listeners]) fn(e);
     };
-    return call<void>('browser_subscribe', { channel });
+    return invoke<void>('browser_subscribe', { channel });
   })();
   return subscribed;
 }
@@ -63,20 +61,34 @@ const toWindow = (b: Bounds): Bounds => {
   return z === 1 ? b : { x: b.x * z, y: b.y * z, width: b.width * z, height: b.height * z };
 };
 
-export const open = (o: { id: string; url: string; bounds: Bounds; visible: boolean; radius: number; pickScript: string }) =>
-  withGeneration((generation) => call<void>('browser_open', { generation, ...o, bounds: toWindow(o.bounds), radius: o.radius * zoom() }));
+export const open = (o: { id: string; url: string; bounds: Bounds; visible: boolean; radius: number; worldScript?: string; pageScript?: string }) =>
+  withGeneration((generation) => invoke<void>('browser_open', { generation, ...o, bounds: toWindow(o.bounds), radius: o.radius * zoom() }));
 /** 자리·보임 요청은 번호를 싣는다. 번호가 이미 받은 것보다 작은 늦은 요청은 백엔드가 버린다(빠른 탭 전환에서 숨긴 웹뷰가 다시 보이지 않게). */
-export const setBounds = (id: string, bounds: Bounds, seq: number) => call<void>('browser_set_bounds', { id, bounds: toWindow(bounds), seq });
-export const setVisible = (id: string, visible: boolean, seq: number) => call<void>('browser_set_visible', { id, visible, seq });
-export const navigate = (id: string, url: string) => call<void>('browser_navigate', { id, url });
+export const setBounds = (id: string, bounds: Bounds, seq: number) => invoke<void>('browser_set_bounds', { id, bounds: toWindow(bounds), seq });
+export const setVisible = (id: string, visible: boolean, seq: number) => invoke<void>('browser_set_visible', { id, visible, seq });
+export const navigate = (id: string, url: string) => invoke<void>('browser_navigate', { id, url });
 /** 페이지 배율. `scale`은 1이 100%(0.25~2). */
-export const setZoom = (id: string, scale: number) => call<void>('browser_set_zoom', { id, scale });
-export const reload = (id: string) => call<void>('browser_reload', { id });
-export const history = (id: string, dir: -1 | 1) => call<void>('browser_history', { id, dir });
-export const setPick = (id: string, on: boolean) => call<void>('browser_set_pick', { id, on });
-export const state = (id: string) => call<WebState>('browser_state', { id });
+export const setZoom = (id: string, scale: number) => invoke<void>('browser_set_zoom', { id, scale });
+export const reload = (id: string) => invoke<void>('browser_reload', { id });
+export const history = (id: string, dir: -1 | 1) => invoke<void>('browser_history', { id, dir });
+export const state = (id: string) => invoke<WebState>('browser_state', { id });
 /** 지금 보이는 모습의 PNG(base64). */
-export const snapshot = (id: string) => call<string>('browser_snapshot', { id });
-export const close = (id: string) => call<void>('browser_close', { id });
+export const snapshot = (id: string) => invoke<string>('browser_snapshot', { id });
+export const close = (id: string) => invoke<void>('browser_close', { id });
 /** 폴더의 실제 경로(심볼릭 링크를 푼 것). */
-export const realPath = (path: string) => call<string>('browser_real_path', { path });
+export const realPath = (path: string) => invoke<string>('browser_real_path', { path });
+
+export type BrowserInput =
+  | { kind: 'click'; x: number; y: number; button: 'left' | 'right'; count: 1 | 2 | 3; mods: string[] }
+  | { kind: 'move'; x: number; y: number }
+  | { kind: 'drag'; x0: number; y0: number; x1: number; y1: number }
+  | { kind: 'scroll'; x: number; y: number; dx: number; dy: number }
+  | { kind: 'text'; text: string }
+  | { kind: 'key'; chord: string };
+export const callScript = (id: string, world: 'page' | 'agent', body: string, args: Record<string, unknown>) => invoke<unknown>('browser_call', { id, world, body, args });
+export { callScript as call };
+export const input = (id: string, input: BrowserInput) => invoke<void>('browser_input', { id, input });
+export const setEmulation = (id: string, o: { width: number | null; height: number | null; mobile: boolean; colorScheme: 'light' | 'dark' | 'system' }) => invoke<void>('browser_set_emulation', { id, ...o });
+export const shot = (id: string, region: [number, number, number, number] | null, scale: number | null) => invoke<{ base64: string; width: number; height: number }>('browser_shot', { id, region, scale });
+export const gif = (id: string, action: 'start' | 'stop' | 'frame' | 'export' | 'clear', click: [number, number] | null) => invoke<string | null>('browser_gif', { id, action, click });
+export const readFiles = (paths: string[]) => invoke<Array<{ name: string; type: string; base64: string }>>('browser_read_files', { paths });

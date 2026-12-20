@@ -1,3 +1,4 @@
+import { startBrowserAgentEvents } from './agent/events';
 // 브라우저 탭(계획 6절 D8, spec/02 6.3절). 주소창과 웹 페이지, 워크스페이스 HTML 뷰어. 탭은 주소만 되살린다(계획 4.2절).
 import { t } from '../../i18n';
 import { defineTabKind } from '../registry';
@@ -11,6 +12,8 @@ function hostOf(address: string): string {
     return '';
   }
 }
+
+startBrowserAgentEvents();
 
 export default defineTabKind<BrowserTabData>({
   id: 'browser',

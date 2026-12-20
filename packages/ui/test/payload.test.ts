@@ -56,12 +56,12 @@ describe('buildPagePrompt (일반 웹 페이지 요소 블록)', () => {
   const page = { selector: '#root > div:nth-of-type(2)', tag: 'div class="strip"', text: '남은 사용량' };
 
   it('문서 자리에 주소를 쓰고 줄은 뺀다', () => {
-    const out = buildPagePrompt('https://example.com/a?x=1#top', page, '여백을 줄여라');
+    const out = buildPagePrompt('https://example.com/a?x=1#top', page, '여백을 줄여라', { tab: 't1', ref: 'ref_2' });
     assert.match(out, /^문서: https:\/\/example\.com\/a\?x=1#top$/m);
     assert.doesNotMatch(out, /^줄:/m);
     assert.match(out, /^선택자: #root > div:nth-of-type\(2\)$/m);
     assert.match(out, /^태그: div class="strip"$/m);
-    assert.match(out, /^텍스트: 남은 사용량$/m);
+    assert.match(out, /^텍스트: 남은 사용량\n참조: t1 ref_2\n<\/agentbridge-element>$/m);
     assert.ok(out.indexOf('여백을 줄여라') > out.indexOf('</agentbridge-element>'));
   });
 

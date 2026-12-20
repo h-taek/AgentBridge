@@ -15,13 +15,14 @@ import type { Harness } from '@agentbridge/ui/protocol';
 import type { Layout, Tab } from '../state/model';
 import { dropTab, focusGroup, focusTab, moveTab, startSession, resizeLayout, removeFromSplit, setSplitSize, splitGroup, state, closeSplit, focusWorkspace } from '../state/store';
 import { getTabKind } from '../tabs/registry';
-import { StatusDot } from '../ui/dot';
+import { harnessColor, StatusDot } from '../ui/dot';
 import { Icon } from '../ui/icons';
 import { runCommand } from '../commands/registry';
 import { catalog, isMissing, refreshInstall } from '../screens/new-session/catalog';
 import { HARNESSES, HARNESS_NAME } from '../screens/new-session/model';
 import { pickWorkspaceFolder, requestCloseTabs } from './actions';
 import { dragWithPointer } from './drag';
+import { ownerOf } from '../tabs/browser/agent/owners';
 
 type Zone = 'center' | 'right' | 'down';
 
@@ -632,6 +633,11 @@ async function tabMenu(path: string, gid: string, tabId: string, anchor: DOMRect
 function TabHead(props: { path: string; gid: string; id: string; dropBefore: boolean; dropAfter: boolean }) {
   const tab = () => findWorkspace(state, props.path)?.groups[props.gid]?.tabs.find((x) => x.id === props.id);
   const active = () => findWorkspace(state, props.path)?.groups[props.gid]?.activeTabId === props.id;
+  const agentColor = createMemo(() => {
+    const owner = ownerOf(props.id);
+    const session = owner && Object.values(state.sessions).flat().find((s) => s.sessionId === owner.sessionId);
+    return session?.model ? harnessColor(session.model) : 'transparent';
+  });
   const title = () => {
     const x = tab();
     return x ? (getTabKind(x.kind)?.title(x as never) ?? x.title) : '';
@@ -659,7 +665,8 @@ function TabHead(props: { path: string; gid: string; id: string; dropBefore: boo
       {
         <div
           class="tab"
-          classList={{ on: active(), 'drop-before': props.dropBefore, 'drop-after': props.dropAfter }}
+          classList={{ on: active(), agent: !!ownerOf(props.id), 'drop-before': props.dropBefore, 'drop-after': props.dropAfter }}
+          style={{ '--agent-harness': agentColor() }}
           role="tab"
           tabindex={active() ? 0 : -1}
           aria-selected={active()}

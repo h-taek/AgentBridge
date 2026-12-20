@@ -24,3 +24,10 @@ export function openFileInBrowser(workspacePath: string, file: string): void {
   if (open) focusTab(open);
   else openBrowserTab(workspacePath, file);
 }
+
+/** 세션이 있는 칸에 초점을 옮기지 않고 새 탭을 연다. */
+export function openAgentTab(workspacePath: string, groupHint: string, address: string): string {
+  const id = newId('t');
+  openTab(workspacePath, { id, kind: 'browser', title: '', data: { address } satisfies BrowserTabData }, { groupId: groupHint, focus: false });
+  return id;
+}

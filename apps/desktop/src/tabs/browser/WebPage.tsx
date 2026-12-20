@@ -1,13 +1,13 @@
 // 일반 웹 페이지(spec/02 6.3절 브라우저): 탭 자리에 붙인 자식 웹뷰(라벨 `browser-<탭 id>`)다. 계획 4.4절.
 // - 탭 자리의 DOM 사각형을 따라가며 백엔드가 웹뷰의 위치·크기를 맞춘다. 탭이 가려지면 숨긴다. 처음 보일 때 만든다.
 // - 오버레이(메뉴·확인 창·검색 창)나 짚기 패널·세션 선택 창이 웹뷰와 겹치면 웹뷰의 사진을 같은 자리에 깔고 웹뷰를 숨긴다. 닫히면 되돌린다.
-// - 짚은 요소는 백엔드가 `abpick:` 탐색 가로채기로 받아 이벤트로 준다. 짚기 모드일 때만 받는다.
+// - 격리 공간에서 짚은 요소와 초점·기록 이벤트를 받는다.
 // - 웹 프로세스가 죽으면 웹뷰를 숨기고 '다시 불러오기'를 안내한다.
 // - 불러오는 동안 주소 칸 아래에 진행 막대를 그리고, 이동이 실패하면 웹뷰를 숨기고 '페이지를 열 수 없음'을 띄운다(spec/02 6.3절).
 import { createEffect, createMemo, createSignal, on, onCleanup, onMount, Show, untrack } from 'solid-js';
 import { buildPagePrompt } from '@agentbridge/ui/payload';
 import { t } from '../../i18n';
-import { overlayCovers, toast } from '../../overlays';
+import { overlayCovers } from '../../overlays';
 import { state } from '../../state/store';
 import { AddressBar } from './AddressBar';
 import * as api from './api';
@@ -15,7 +15,12 @@ import { BrowserIcon } from './icons';
 import { Icon } from '../../ui/icons';
 import { createPicker } from './picker';
 import { PickLayer } from './PickLayer';
-import { loadPickerScript } from './pickerScript';
+import { worldScript, pageScript } from './pickerScript';
+import { agentTabId, grant, ownerOf } from './agent/owners';
+import { pushRecord, resetRecords } from './agent/records';
+import type { ConsoleRecord, NetworkRecord } from './page/format';
+import { MoreMenu } from './MoreMenu';
+import { markOpened, markGone } from './live';
 import { acceptPick, acceptRect, webCandidates } from './viewerModel';
 import { loadSiteZoom, siteOf, stepSiteZoom, zoomOf } from './siteZoom';
 
@@ -85,8 +90,9 @@ export function WebPage(props: {
   const picker = createPicker({
     candidates,
     ready: () => opened() && !dead(),
-    onMode: (agent) => void api.setPick(id, agent).catch(() => undefined),
-    build: (_session, el, note) => buildPagePrompt(web().url ?? reportedUrl, el, note),
+    onMode: (agent) => void api.call(id, 'agent', 'window.__abHost(msg)', { msg: { ab: 'mode', mode: agent ? 'agent' : 'read' } }).catch(() => undefined),
+    build: (_session, el, note, picked) => buildPagePrompt(web().url ?? reportedUrl, el, note, picked.ref ? { tab: agentTabId(id), ref: picked.ref } : undefined),
+    onSent: (session) => grant(id, { sessionId: session.sessionId }),
   });
 
   const measure = (): api.Bounds => {
@@ -103,6 +109,9 @@ export function WebPage(props: {
     try {
       const next = await api.state(id);
       if (disposed) return;
+      const oldHost = siteOf(web().url ?? reportedUrl);
+      const newHost = siteOf(next.url ?? reportedUrl);
+      if (oldHost && newHost && oldHost !== newHost) resetRecords(id);
       setWeb(next);
       if (next.url && /^https?:/i.test(next.url) && (next.url !== reportedUrl || next.title !== reportedTitle)) {
         reportedUrl = next.url;
@@ -118,18 +127,22 @@ export function WebPage(props: {
     if (starting || disposed) return;
     starting = true;
     try {
-      const [script] = await Promise.all([loadPickerScript(), api.subscribe()]);
+      const [script] = await Promise.all([worldScript(), api.subscribe()]);
       if (disposed) return;
-      const bounds = measure();
+      const measured = measure();
+      const bounds = measured.width > 0 && measured.height > 0 ? measured : (lastBounds ?? { x: 0, y: 0, width: 1280, height: 800 });
       lastBounds = bounds;
-      await api.open({ id, url: reportedUrl, bounds, visible: true, radius: cornerRadius(stage), pickScript: script });
+      await api.open({ id, url: reportedUrl, bounds, visible: props.visible, radius: cornerRadius(stage), worldScript: script, pageScript: pageScript() });
       if (disposed) {
         void api.close(id).catch(() => undefined);
         return;
       }
+      if (dead()) return;
       setOpened(true);
+      markOpened(id);
       void refresh();
     } catch (e) {
+      markGone(id);
       setFailed(e instanceof Error ? e.message : String(e));
     }
   }
@@ -157,7 +170,7 @@ export function WebPage(props: {
 
   // 처음 보일 때 만든다(앱을 다시 띄워 되살린 탭은 보이기 전에는 웹뷰를 만들지 않는다).
   createEffect(() => {
-    if (props.visible && !opened() && !failed()) void startOpen();
+    if ((props.visible || ownerOf(id) !== undefined) && !opened() && !failed()) void startOpen();
   });
 
   let poll: ReturnType<typeof setTimeout> | undefined;
@@ -189,29 +202,27 @@ export function WebPage(props: {
           void refresh();
           break;
         case 'dead':
+          markGone(id);
           setDead(true);
           picker.setAgent(false);
           break;
-        case 'focus':
-          props.onFocus?.();
-          break;
-        case 'pick': {
-          const m = e.msg as { ab?: string } | null;
-          const gate = { agent: picker.agent(), ready: opened() && !dead() };
-          if (m?.ab === 'pick') {
-            const got = acceptPick(gate, m);
-            if (got) picker.pick({ ...got, nav: 0 });
-            // 백엔드는 요소를 하나 받으면 짚기 모드를 끈다. 화면이 그 요소를 받았든 거절했든 과녁은 같이 끈다(패널은 남는다).
-            picker.disarm();
-          } else if (m?.ab === 'rect') {
-            const rect = acceptRect(gate, m);
-            if (rect) picker.moveRect(rect);
-          } else if (m?.ab === 'escape') picker.escape();
+        case 'world': {
+          const m = e.msg as { ab?: string; ref?: unknown; type?: string; rec?: ConsoleRecord | NetworkRecord } | null;
+          if (m?.type === 'rec' && m.rec) pushRecord(id, m.rec);
+          else if (m?.ab === 'focus') props.onFocus?.();
+          else {
+            const gate = { agent: picker.agent(), ready: opened() && !dead() };
+            if (m?.ab === 'pick') {
+              const got = acceptPick(gate, m);
+              if (got) picker.pick({ ...got, nav: 0, ref: typeof m.ref === 'string' ? m.ref : undefined });
+              picker.disarm();
+            } else if (m?.ab === 'rect') {
+              const rect = acceptRect(gate, m);
+              if (rect) picker.moveRect(rect);
+            } else if (m?.ab === 'escape') picker.escape();
+          }
           break;
         }
-        case 'pickTooLarge':
-          void toast({ kind: 'warn', message: t('browser.pickTooLarge') });
-          break;
       }
     });
     // 보이는 동안 탭 자리의 사각형을 따라가고(분할·패널 폭 변화), 주소 칸을 맞춘다(페이지 안 이동은 로드 이벤트가 없다).
@@ -258,6 +269,7 @@ export function WebPage(props: {
 
   onCleanup(() => {
     disposed = true;
+    markGone(id);
     void api.close(id).catch(() => undefined);
   });
 
@@ -325,7 +337,7 @@ export function WebPage(props: {
   };
   const reloadDead = () => {
     setDead(false);
-    void api.navigate(id, web().url ?? reportedUrl).catch(() => undefined);
+    void api.navigate(id, web().url ?? reportedUrl).then(() => { if (!disposed && !dead()) markOpened(id); }).catch(() => markGone(id));
   };
   /** 실패 화면의 다시 불러오기: 웹뷰는 앞 페이지에 있으므로 열려던 주소로 다시 간다. */
   const retryFailed = () => {
@@ -383,6 +395,7 @@ export function WebPage(props: {
             >
               <BrowserIcon name="target" />
             </span>
+            <MoreMenu tabId={id} />
           </>
         }
       />

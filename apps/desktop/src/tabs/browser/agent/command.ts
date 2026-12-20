@@ -1,0 +1,265 @@
+import { parser } from '@lezer/javascript';
+import { homeDir } from '@tauri-apps/api/path';
+import type { BrowserCommandParams } from '@agentbridge/ui/protocol';
+import { request } from '../../../core/client';
+import { findTab } from '../../../state/actions';
+import { closeTab, findSessionTab, setTabData, state } from '../../../state/store';
+import { rootsOf } from '../../../panels/files/roots';
+import * as api from '../api';
+import { classifyAddress, isFileAddress } from '../address';
+import { whenOpened } from '../live';
+import type { BrowserTabData } from '../Body';
+import { openAgentTab } from '../open';
+import { formatConsole, formatNetwork } from '../page/format';
+import { presetViewport, setViewport, viewportOf, type ColorScheme } from '../viewport';
+import { agentTabId, grant, ownerOf, tabFromAgentId } from './owners';
+import { recordsOf, resetRecords } from './records';
+
+type Result = { exitCode: number; stdout: string; stderr: string };
+type Context = Pick<BrowserCommandParams, 'sessionId' | 'workspaceId'>;
+const ok = (stdout = ''): Result => ({ exitCode: 0, stdout, stderr: '' });
+const commands: Array<[string, string, string]> = [
+  ['tabs', 'tabs', '다룰 수 있는 탭'],
+  ['open', 'open [<주소>]', '새 탭 열기'],
+  ['close', 'close <탭>', '탭 닫기'],
+  ['go', 'go <탭> <주소 | back | forward> [--force]', '이동'],
+  ['shot', 'shot <탭> [--region x0,y0,x1,y1] [--scale s]', '화면 사진'],
+  ['read', 'read <탭> [--interactive] [--depth N] [--ref ref_N] [--max-chars N]', '접근성 트리'],
+  ['text', 'text <탭> [--max-chars N]', '본문 평문'],
+  ['find', 'find <탭> "<질문>"', '요소 찾기'],
+  ['click', 'click <탭> <x,y | ref_N> [--right] [--count 2 | 3] [--mods <키>]', '클릭'],
+  ['hover', 'hover <탭> <x,y | ref_N>', '마우스 올리기'],
+  ['drag', 'drag <탭> <x,y> <x,y>', '끌기'],
+  ['type', 'type <탭> "<글>"', '글자 입력'],
+  ['key', 'key <탭> "<키 …>" [--repeat N]', '키 입력'],
+  ['scroll', 'scroll <탭> <x,y> <up | down | left | right> [--amount N]', '휠 스크롤'],
+  ['scroll-to', 'scroll-to <탭> ref_N', '요소로 스크롤'],
+  ['wait', 'wait <초>', '기다림'],
+  ['fill', 'fill <탭> ref_N <값>', '입력 값 넣기'],
+  ['js', 'js <탭> "<코드>"', '페이지 안에서 실행'],
+  ['console', 'console <탭> [--pattern <정규식>] [--errors] [--clear] [--limit N]', '콘솔 기록'],
+  ['network', 'network <탭> [--url <조각>] [--clear] [--limit N]', '네트워크 기록'],
+  ['upload', 'upload <탭> ref_N <경로> …', '파일 넣기'],
+  ['drop', 'drop <탭> <x,y> <경로> …', '파일 끌어 놓기'],
+  ['gif', 'gif <탭> start | stop | export | clear', '동작 녹화'],
+  ['viewport', 'viewport <탭> <responsive | mobile | tablet | 1024x768 | 1280x800 | <W>x<H>> [--color-scheme light | dark | system]', '뷰포트와 화면 모드'],
+  ['batch', "batch --json '<동작 목록>'", '여러 동작을 차례로'],
+];
+// 동작 목록은 core의 COMMANDS와 같다. 개별 사용법은 spec/02 6.10절의 표기다.
+const coreForms: Record<string, string> = {
+  find: 'find <탭> <질문>', type: 'type <탭> <글>', key: 'key <탭> <키 …> [--repeat N]',
+  js: 'js <탭> <코드>', viewport: 'viewport <탭> <크기> [--color-scheme light | dark | system]',
+  batch: 'batch --json <동작 목록>',
+};
+const usage = (name: string): Result => {
+  const command = commands.find(([key]) => key === name);
+  const stderr = command ? `사용법: agentbridge browser ${command[1]}` :
+    `사용법: agentbridge browser <동작>\n\n${commands.map(([key, form, desc]) => `  ${coreForms[key] ?? form} — ${desc}\n`).join('')}`;
+  return { exitCode: 2, stdout: '', stderr };
+};
+const recording = new Set<string>();
+const refPattern = /^ref_[1-9]\d*$/;
+const posPattern = /^(-?\d+(?:\.\d+)?),(-?\d+(?:\.\d+)?)$/;
+function position(s: string): [number, number] | null {
+  const m = posPattern.exec(s); return m ? [Number(m[1]), Number(m[2])] : null;
+}
+function integer(s: string | undefined, min: number, max: number): number | undefined {
+  if (s === undefined || !/^\d+$/.test(s)) return undefined;
+  const n = Number(s); return Number.isSafeInteger(n) && n >= min && n <= max ? n : undefined;
+}
+/** 마지막 최상위 식의 값만 돌린다. */
+export function scriptBody(code: string): string {
+  const tree = parser.parse(code);
+  let last = tree.topNode.lastChild;
+  while (last && last.type.isError) last = last.prevSibling;
+  if (last?.name !== 'ExpressionStatement') return code;
+  const expr = last.firstChild;
+  return expr ? `${code.slice(0, last.from)}return (${code.slice(expr.from, expr.to)});${code.slice(last.to)}` : code;
+}
+export function particle(s: string): string {
+  const last = Array.from(s).at(-1) ?? '';
+  const c = last.charCodeAt(0);
+  const hasFinal = c >= 0xac00 && c <= 0xd7a3 ? (c - 0xac00) % 28 !== 0 : /[013678]/.test(last);
+  return hasFinal ? '을' : '를';
+}
+function parse(args: string[], flags: Record<string, 'value' | 'boolean'>): { positional: string[]; options: Record<string, string | boolean> } | null {
+  const positional: string[] = [], options: Record<string, string | boolean> = {};
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i];
+    if (!a.startsWith('--')) { positional.push(a); continue; }
+    if (!(a in flags) || a in options) return null;
+    if (flags[a] === 'boolean') options[a] = true;
+    else { if (i + 1 === args.length || args[i + 1].startsWith('--')) return null; options[a] = args[++i]; }
+  }
+  return { positional, options };
+}
+const stringOption = (o: Record<string, string | boolean>, key: string): string | undefined => typeof o[key] === 'string' ? o[key] as string : undefined;
+function tab(id: string, ctx: Context): string {
+  const actual = tabFromAgentId(id);
+  const found = actual && findTab(state, actual);
+  if (!actual || !found || found.tab.kind !== 'browser') throw new Error(`${id} 탭이 없다.`);
+  if (ownerOf(actual)?.sessionId !== ctx.sessionId) throw new Error(`${id}은 이 세션이 다룰 수 있는 탭이 아니다.`);
+  return actual;
+}
+async function webAddress(address: string, workspacePath: string, label: string): Promise<string> {
+  const home = address.trim().startsWith('~') ? await homeDir() : null;
+  const target = classifyAddress(address, rootsOf(workspacePath), home);
+  if (target.kind === 'file') throw new Error(`${label}은 워크스페이스 HTML이라 아직 조작할 수 없다.`);
+  if (target.kind === 'error') throw new Error(`주소를 열 수 없다: ${address}`);
+  return target.url;
+}
+async function ready(id: string, label: string): Promise<void> {
+  try { await whenOpened(id, 10_000); }
+  catch { throw new Error(`${label} 탭의 페이지를 열지 못했다.`); }
+}
+async function filePaths(paths: string[], ctx: Context): Promise<string[]> {
+  const session = Object.values(state.sessions).flat().find((item) => item.sessionId === ctx.sessionId);
+  let home: string | undefined;
+  const resolved: string[] = [];
+  for (const path of paths) {
+    if (path.startsWith('/')) resolved.push(path);
+    else if (path.startsWith('~')) {
+      home ??= await homeDir();
+      resolved.push(`${home.replace(/\/+$/, '')}${path.slice(1)}` || '/');
+    } else {
+      if (!session?.cwd) throw new Error(`${path}: 세션 작업 폴더를 알 수 없어 상대 경로를 풀지 못했다.`);
+      resolved.push(`${session.cwd.replace(/\/+$/, '')}/${path}`);
+    }
+  }
+  return resolved;
+}
+async function save(ctx: Context, name: string, dataBase64: string): Promise<string> {
+  return (await request('attachment.save', { workspaceId: ctx.workspaceId, name, dataBase64 })).path;
+}
+async function screenshot(ctx: Context, id: string, region: [number, number, number, number] | null = null, scale: number | null = null): Promise<string> {
+  const image = await api.shot(id, region, scale);
+  const path = await save(ctx, 'browser.png', image.base64);
+  return `화면 사진: ${path} (${image.width}x${image.height})`;
+}
+async function frame(id: string, point: [number, number] | null = null): Promise<void> {
+  if (recording.has(id)) await api.gif(id, 'frame', point);
+}
+async function world(id: string, body: string, o: unknown): Promise<unknown> { return api.call(id, 'agent', body, { o }); }
+async function point(id: string, value: string): Promise<[number, number]> {
+  const xy = position(value); if (xy) return xy;
+  const p = await world(id, 'return __ab.point(o)', value) as { x: number; y: number };
+  return [p.x, p.y];
+}
+const forms: Record<string, { min: number; max: number; flags?: Record<string, 'value' | 'boolean'> }> = {
+  tabs: { min: 0, max: 0 }, open: { min: 0, max: 1 }, close: { min: 1, max: 1 },
+  go: { min: 2, max: 2, flags: { '--force': 'boolean' } },
+  shot: { min: 1, max: 1, flags: { '--region': 'value', '--scale': 'value' } },
+  read: { min: 1, max: 1, flags: { '--interactive': 'boolean', '--depth': 'value', '--ref': 'value', '--max-chars': 'value' } },
+  text: { min: 1, max: 1, flags: { '--max-chars': 'value' } }, find: { min: 2, max: 2 },
+  click: { min: 2, max: 2, flags: { '--right': 'boolean', '--count': 'value', '--mods': 'value' } },
+  hover: { min: 2, max: 2 }, drag: { min: 3, max: 3 }, type: { min: 2, max: 2 },
+  key: { min: 2, max: 2, flags: { '--repeat': 'value' } }, scroll: { min: 3, max: 3, flags: { '--amount': 'value' } },
+  'scroll-to': { min: 2, max: 2 }, wait: { min: 1, max: 1 }, fill: { min: 3, max: 3 }, js: { min: 2, max: 2 },
+  console: { min: 1, max: 1, flags: { '--pattern': 'value', '--errors': 'boolean', '--clear': 'boolean', '--limit': 'value' } },
+  network: { min: 1, max: 1, flags: { '--url': 'value', '--clear': 'boolean', '--limit': 'value' } },
+  upload: { min: 3, max: Infinity }, drop: { min: 3, max: Infinity }, gif: { min: 2, max: 2 },
+  viewport: { min: 2, max: 2, flags: { '--color-scheme': 'value' } }, batch: { min: 0, max: 0, flags: { '--json': 'value' } },
+};
+export async function execute(p: Context & { argv: string[] }, nested = false): Promise<Result> {
+  const [name = '', ...args] = p.argv;
+  const form = forms[name];
+  if (!form || (nested && name === 'batch')) return usage(name || '<동작>');
+  const parsed = parse(args, form.flags ?? {});
+  if (!parsed || parsed.positional.length < form.min || parsed.positional.length > form.max) return usage(name);
+  const a = parsed.positional, o = parsed.options;
+  const value = (key: string) => stringOption(o, key);
+  const validInt = (key: string, min: number, max: number) => !(key in o) || integer(value(key), min, max) !== undefined;
+  const validRef = (s: string) => refPattern.test(s);
+  if (!validInt('--depth', 0, 10000) || !validInt('--max-chars', 1, Number.MAX_SAFE_INTEGER) || !validInt('--limit', 1, Number.MAX_SAFE_INTEGER) || !validInt('--repeat', 1, 100) || !validInt('--amount', 1, 10)) return usage(name);
+  if (value('--count') && !['2', '3'].includes(value('--count')!)) return usage(name);
+  if (value('--mods') && !value('--mods')!.split('+').every((v) => ['cmd', 'shift', 'alt', 'ctrl'].includes(v))) return usage(name);
+  if (value('--ref') && !validRef(value('--ref')!)) return usage(name);
+  if (['click', 'hover'].includes(name) && !position(a[1]) && !validRef(a[1])) return usage(name);
+  if (name === 'drag' && (!position(a[1]) || !position(a[2]))) return usage(name);
+  if (name === 'scroll' && (!position(a[1]) || !['up', 'down', 'left', 'right'].includes(a[2]))) return usage(name);
+  if (['scroll-to', 'fill', 'upload'].includes(name) && !validRef(a[1])) return usage(name);
+  if (name === 'drop' && !position(a[1])) return usage(name);
+  if (name === 'gif' && !['start', 'stop', 'clear', 'export'].includes(a[1])) return usage(name);
+  if (name === 'viewport' && (!['responsive', 'mobile', 'tablet'].includes(a[1]) && !/^\d+x\d+$/.test(a[1]) || value('--color-scheme') !== undefined && !['light', 'dark', 'system'].includes(value('--color-scheme')!))) return usage(name);
+  if (name === 'wait' && (!/^\d+(?:\.\d+)?$/.test(a[0]) || Number(a[0]) > 10)) return usage(name);
+  let region: [number, number, number, number] | null = null;
+  if (value('--region')) { const parts = value('--region')!.split(',').map(Number); if (parts.length !== 4 || parts.some((v) => !Number.isFinite(v)) || parts[2] <= parts[0] || parts[3] <= parts[1]) return usage(name); region = parts as [number, number, number, number]; }
+  const scale = value('--scale') === undefined ? null : Number(value('--scale'));
+  if (scale !== null && (!Number.isFinite(scale) || scale < 0.1 || scale > 1)) return usage(name);
+  if (name === 'console' && value('--pattern') !== undefined) { try { new RegExp(value('--pattern')!); } catch { return usage(name); } }
+  try {
+    if (name === 'tabs') {
+      const lines: string[] = [];
+      for (const w of state.workspaces) for (const g of Object.values(w.groups)) for (const t of g.tabs) {
+        if (t.kind !== 'browser' || ownerOf(t.id)?.sessionId !== p.sessionId) continue;
+        const data = t.data as BrowserTabData, v = viewportOf(t.id);
+        lines.push(`${agentTabId(t.id)} ${data.title || t.title} — ${data.address}${v.kind === 'size' ? ` (${v.width}x${v.height})` : ''}`);
+      }
+      return ok(lines.join('\n'));
+    }
+    if (name === 'open') {
+      const w = state.workspaces.find((w) => w.workspaceId === p.workspaceId);
+      const place = findSessionTab(p.sessionId);
+      if (!w || !place || place.path !== w.path) throw new Error('세션의 워크스페이스 또는 세션 탭이 없다.');
+      const address = a[0] ? await webAddress(a[0], w.path, 'open') : '';
+      const id = openAgentTab(w.path, place.groupId, address); grant(id, { sessionId: p.sessionId }); return ok(agentTabId(id));
+    }
+    if (name === 'wait') { await new Promise((resolve) => setTimeout(resolve, Number(a[0]) * 1000)); return ok(`${a[0]}초 기다렸다.`); }
+    if (name === 'batch') {
+      let list: unknown;
+      try { list = JSON.parse(value('--json') ?? ''); } catch { return usage(name); }
+      if (!Array.isArray(list) || !list.every((x) => Array.isArray(x) && x.every((v) => typeof v === 'string') && x[0] !== 'batch')) return usage(name);
+      const output: string[] = [];
+      for (const item of list as string[][]) {
+        const result = await execute({ ...p, argv: item }, true);
+        if (result.stdout) output.push(result.stdout);
+        if (result.exitCode) {
+          if (result.stderr) output.push(result.stderr);
+          try { if (item[1]) { const target = tab(item[1], p); const place = findTab(state, target)!; const address = (place.tab.data as BrowserTabData).address; if (address && !isFileAddress(address)) { await ready(target, item[1]); output.push(await screenshot(p, target)); } } } catch { /* 화면을 찍을 수 없는 실패도 그대로 보고한다. */ }
+          output.push('앞의 동작은 이미 돌았다. 되풀이하지 않는다.');
+          return { exitCode: result.exitCode, stdout: output.join('\n'), stderr: '' };
+        }
+      }
+      return ok(output.join('\n'));
+    }
+    const id = tab(a[0], p);
+    if (name === 'close') { closeTab(id); recording.delete(id); return ok(`${a[0]} 탭을 닫았다.`); }
+    const place = findTab(state, id)!;
+    const address = (place.tab.data as BrowserTabData).address;
+    if (name === 'go' && a[1] !== 'back' && a[1] !== 'forward') {
+      const destination = await webAddress(a[1], place.path, a[0]);
+      if (!address) {
+        setTabData(id, { address: destination } satisfies BrowserTabData);
+        await ready(id, a[0]);
+        await frame(id);
+        return ok(`${a[1]}로 이동했다.`);
+      }
+      if (isFileAddress(address)) throw new Error(`${a[0]}은 워크스페이스 HTML이라 아직 조작할 수 없다.`);
+      await ready(id, a[0]);
+      await api.navigate(id, destination);
+      await frame(id);
+      return ok(`${a[1]}로 이동했다.`);
+    }
+    if (!address) throw new Error(`${a[0]} 탭에 열린 페이지가 없다. browser go로 주소를 연다.`);
+    if (isFileAddress(address)) throw new Error(`${a[0]}은 워크스페이스 HTML이라 아직 조작할 수 없다.`);
+    await ready(id, a[0]);
+    if (name === 'go') { await api.history(id, a[1] === 'back' ? -1 : 1); await frame(id); return ok(`${a[1]}로 이동했다.`); }
+    if (name === 'shot') return ok(await screenshot(p, id, region, scale));
+    if (name === 'read') return ok(String(await world(id, 'return __ab.read(o)', { ...(o['--interactive'] ? { filter: 'interactive' } : {}), ...(value('--depth') ? { depth: Number(value('--depth')) } : {}), ...(value('--ref') ? { ref: value('--ref') } : {}), ...(value('--max-chars') ? { maxChars: Number(value('--max-chars')) } : {}) })));
+    if (name === 'text') return ok(String(await world(id, 'return __ab.text(o)', value('--max-chars') ? Number(value('--max-chars')) : undefined)));
+    if (name === 'find') return ok(String(await world(id, 'return __ab.find(o)', a[1])));
+    if (name === 'scroll-to') { await world(id, 'return __ab.scrollTo(o)', a[1]); return ok(`${a[1]}로 스크롤했다.`); }
+    if (name === 'fill') { const result = await world(id, 'return __ab.fill(o.ref, o.value)', { ref: a[1], value: a[2] === 'true' ? true : a[2] === 'false' ? false : a[2] }); await frame(id); return ok(String(result)); }
+    if (name === 'upload' || name === 'drop') { const files = await api.readFiles(await filePaths(a.slice(2), p)); const result = name === 'upload' ? await world(id, 'return __ab.setFiles(o.ref, o.files)', { ref: a[1], files }) : await world(id, 'return __ab.dropFiles(o.x, o.y, o.files)', { x: position(a[1])![0], y: position(a[1])![1], files }); return ok(String(result)); }
+    if (name === 'click' || name === 'hover') { const [x, y] = await point(id, a[1]); if (name === 'click') await api.input(id, { kind: 'click', x, y, button: o['--right'] ? 'right' : 'left', count: Number(value('--count') ?? 1) as 1 | 2 | 3, mods: value('--mods')?.split('+') ?? [] }); else await api.input(id, { kind: 'move', x, y }); await frame(id, name === 'click' ? [x, y] : null); return ok(name === 'click' ? `${a[1]}${particle(a[1])} 눌렀다.` : `${a[1]}에 마우스를 올렸다.`); }
+    if (name === 'drag') { const [x0, y0] = position(a[1])!, [x1, y1] = position(a[2])!; await api.input(id, { kind: 'drag', x0, y0, x1, y1 }); await frame(id); return ok(`${a[1]}에서 ${a[2]}로 끌었다.`); }
+    if (name === 'type') { await api.input(id, { kind: 'text', text: a[1] }); await frame(id); return ok(`${JSON.stringify(a[1])}${particle(a[1])} 입력했다.`); }
+    if (name === 'key') { const chords = a[1].trim().split(/\s+/); if (!a[1].trim()) return usage(name); for (let i = 0; i < Number(value('--repeat') ?? 1); i++) for (const chord of chords) await api.input(id, { kind: 'key', chord }); await frame(id); return ok(`${JSON.stringify(a[1])} 키를 눌렀다.`); }
+    if (name === 'scroll') { const [x, y] = position(a[1])!, n = Number(value('--amount') ?? 3); await api.input(id, { kind: 'scroll', x, y, dx: a[2] === 'left' ? -n : a[2] === 'right' ? n : 0, dy: a[2] === 'up' ? -n : a[2] === 'down' ? n : 0 }); await frame(id); return ok(`${a[2]} 방향으로 스크롤했다.`); }
+    if (name === 'js') { const result = await api.call(id, 'page', `const result = await (async () => {\n${scriptBody(a[1])}\n})(); return { isUndefined: result === undefined, value: result === undefined ? null : result };`, {}) as { isUndefined: boolean; value: unknown }; return ok(result.isUndefined ? 'undefined' : typeof result.value === 'string' ? result.value : JSON.stringify(result.value, null, 2)); }
+    if (name === 'console' || name === 'network') { const records = recordsOf(id); const result = name === 'console' ? formatConsole(records.filter((r) => r.kind === 'console'), { pattern: value('--pattern'), errors: !!o['--errors'], limit: Number(value('--limit') ?? 100) }) : formatNetwork(records.filter((r) => r.kind === 'net'), { url: value('--url'), limit: Number(value('--limit') ?? 100) }); if (o['--clear']) resetRecords(id); return ok(result); }
+    if (name === 'gif') { const action = a[1] as 'start' | 'stop' | 'export' | 'clear'; const data = await api.gif(id, action, null); if (action === 'start') recording.add(id); if (action === 'stop' || action === 'clear') recording.delete(id); if (action === 'export') { if (data === null) throw new Error('GIF 데이터가 없다.'); return ok(`GIF: ${await save(p, 'browser.gif', data)}`); } return ok(action === 'start' ? '녹화를 시작했다.' : action === 'stop' ? '녹화를 멈췄다.' : '녹화를 비웠다.'); }
+    if (name === 'viewport') { const sizes: Record<string, string> = { mobile: '375x812', tablet: '768x1024' }; const size = (sizes[a[1]] ?? a[1]).split('x').map(Number); if (a[1] !== 'responsive' && (!size[0] || !size[1] || !Number.isSafeInteger(size[0]) || !Number.isSafeInteger(size[1]))) return usage(name); await setViewport(id, a[1] === 'responsive' ? { kind: 'responsive' } : presetViewport(size[0], size[1]), value('--color-scheme') as ColorScheme | undefined); return ok(`뷰포트를 ${a[1]}로 바꿨다.`); }
+    return usage(name);
+  } catch (error) { const message = error instanceof Error ? error.message : String(error); return { exitCode: 1, stdout: '', stderr: `agentbridge: ${message.replace(/^스크립트 오류: /, '')}` }; }
+}

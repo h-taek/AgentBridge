@@ -119,6 +119,10 @@ mod imp {
         }
     }
 
+    pub fn page_zoom(ptr: *mut c_void) -> f64 {
+        unsafe { msg_send![view(ptr), pageZoom] }
+    }
+
     /// `dir` < 0이면 뒤로, > 0이면 앞으로.
     pub fn go(ptr: *mut c_void, dir: i32) {
         unsafe {
@@ -371,6 +375,10 @@ mod imp {
         PageState::default()
     }
 
+    pub fn page_zoom(_ptr: *mut c_void) -> f64 {
+        1.0
+    }
+
     pub fn go(_ptr: *mut c_void, _dir: i32) {}
 
     pub fn snapshot(_ptr: *mut c_void, tx: oneshot::Sender<AppResult<String>>) {
@@ -385,7 +393,7 @@ mod imp {
 #[cfg(not(target_os = "macos"))]
 pub use imp::hook_navigation;
 
-pub use imp::{allow_magnification, go, read_state, round_bottom_corners, snapshot};
+pub use imp::{allow_magnification, go, page_zoom, read_state, round_bottom_corners, snapshot};
 
 #[cfg(target_os = "macos")]
 pub(super) unsafe fn string_for_world(value: *mut objc2::runtime::AnyObject) -> String {

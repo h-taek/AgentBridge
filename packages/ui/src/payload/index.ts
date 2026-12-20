@@ -50,7 +50,7 @@ export function buildViewerPrompt(docPath: string, el: PickedElement, note: stri
 // 페이지라서다. 값 접기·텍스트 상한은 워크스페이스 HTML의 요소 블록과 같다(buildViewerPrompt).
 export type PickedPageElement = Pick<PickedElement, 'selector' | 'tag' | 'text'>;
 
-export function buildPagePrompt(pageUrl: string, el: PickedPageElement, note: string): string {
+export function buildPagePrompt(pageUrl: string, el: PickedPageElement, note: string, reference?: { tab: string; ref: string }): string {
   let foldedText = foldValue(el.text);
   if (foldedText.length > VIEWER_TEXT_MAX) {
     foldedText = foldedText.slice(0, VIEWER_TEXT_MAX) + '…';
@@ -62,6 +62,7 @@ export function buildPagePrompt(pageUrl: string, el: PickedPageElement, note: st
     `선택자: ${foldValue(el.selector)}`,
     `태그: ${foldValue(el.tag)}`,
     `텍스트: ${foldedText}`,
+    ...(reference ? [`참조: ${foldValue(reference.tab)} ${foldValue(reference.ref)}`] : []),
     '</agentbridge-element>',
   ];
 

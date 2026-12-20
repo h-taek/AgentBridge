@@ -71,6 +71,21 @@
   background: var(--hover);
   color: var(--ink);
 }
+.bbar .vpz {
+  height: 28px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--dim);
+  font: inherit;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+.bbar .vpz:hover { background: var(--hover); color: var(--ink); }
+.bbar .vp-more { border: 0; background: transparent; }
 .bbar .url {
   flex: 1;
   min-width: 0;

@@ -18,7 +18,8 @@ export interface PickerOptions {
   /** 모드가 바뀌었다. 페이지 쪽 짚기 스크립트에 알린다. */
   onMode: (agent: boolean) => void;
   /** 세션마다 달라지는 보낼 글(문서 경로가 세션 작업 디렉터리 기준). */
-  build: (session: SessionListItem, el: PickedElement, note: string) => string;
+  build: (session: SessionListItem, el: PickedElement, note: string, picked: Picked) => string;
+  onSent?: (session: SessionListItem) => void;
   /** 보내기 직전 검사. 오류 문구를 돌려주면 보내지 않고 패널에 보인다(확인되지 않은 이동의 요소 등). */
   check?: (picked: Picked) => string | null;
 }
@@ -28,6 +29,7 @@ export interface Picked {
   rect: Rect;
   /** 짚은 때의 페이지 이동 번호(워크스페이스 HTML이 확인한 이동과 맞는지 보는 데 쓴다). 일반 페이지는 0. */
   nav: number;
+  ref?: string;
 }
 
 export type PickerKind = '' | 'modal' | 'drop';
@@ -135,7 +137,8 @@ export function createPicker(o: PickerOptions) {
     setSending(true);
     setWarn('');
     try {
-      await request('session.sendPrompt', { sessionId: session.sessionId, text: o.build(session, p.el, note) });
+      await request('session.sendPrompt', { sessionId: session.sessionId, text: o.build(session, p.el, note, p) });
+      o.onSent?.(session);
       if (seq === pickSeq) closePanel();
     } catch {
       if (seq === pickSeq) {

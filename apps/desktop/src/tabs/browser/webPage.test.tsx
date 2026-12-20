@@ -9,6 +9,10 @@ const m = vi.hoisted(() => ({
   snapshot: vi.fn(),
   navigate: vi.fn(),
   setPick: vi.fn(),
+  pushRecord: vi.fn(),
+  resetRecords: vi.fn(),
+  grant: vi.fn(),
+  owner: undefined as { sessionId: string } | undefined,
   open: vi.fn(),
   closeView: vi.fn(),
   state: { sessions: {} as Record<string, unknown[]> },
@@ -47,13 +51,16 @@ vi.mock('./api', () => ({
     return m.snapshot(...a);
   },
   navigate: m.navigate,
-  setPick: m.setPick,
+  call: m.setPick,
   reload: async () => undefined,
   history: m.history,
   state: async () => m.page,
   close: m.closeView,
 }));
-vi.mock('./pickerScript', () => ({ loadPickerScript: async () => 'SCRIPT' }));
+vi.mock('./pickerScript', () => ({ worldScript: async () => 'WORLD', pageScript: () => 'PAGE' }));
+vi.mock('./agent/owners', () => ({ agentTabId: () => 't1', grant: m.grant, ownerOf: () => m.owner }));
+vi.mock('./agent/records', () => ({ pushRecord: m.pushRecord, resetRecords: m.resetRecords }));
+vi.mock('./MoreMenu', () => ({ MoreMenu: () => null }));
 vi.mock('../../overlays', () => {
   const FULL = { x: 0, y: 0, width: 5000, height: 5000 };
   const [rects, setRects] = createSignal<Array<{ x: number; y: number; width: number; height: number }>>([]);
@@ -100,6 +107,7 @@ const STAGE = { left: 100, top: 100, right: 500, bottom: 400, width: 400, height
 beforeEach(() => {
   vi.spyOn(Element.prototype, 'getBoundingClientRect').mockReturnValue(STAGE);
   m.calls.length = 0;
+  m.owner = undefined;
   m.seqs.length = 0;
   m.gate = null;
   m.handler = null;
@@ -130,7 +138,18 @@ describe('WebPage', () => {
     expect(m.open).not.toHaveBeenCalled();
     setVisible(true);
     await flush();
-    expect(m.open).toHaveBeenCalledWith(expect.objectContaining({ id: 't-1', url: 'https://example.com/a', pickScript: 'SCRIPT' }));
+    expect(m.open).toHaveBeenCalledWith(expect.objectContaining({ id: 't-1', url: 'https://example.com/a', worldScript: 'WORLD', pageScript: 'PAGE' }));
+  });
+
+  // 잡는 결함: 에이전트가 백그라운드에 연 탭의 웹뷰가 없어 곧바로 read·click을 할 수 없다.
+  it('opens an owned hidden tab with usable fallback bounds', async () => {
+    setVisible(false);
+    m.owner = { sessionId: 's1' };
+    vi.mocked(Element.prototype.getBoundingClientRect).mockReturnValue({ ...STAGE, width: 0, height: 0 });
+    await mount();
+    expect(m.open).toHaveBeenCalledWith(expect.objectContaining({
+      visible: false, bounds: { x: 0, y: 0, width: 1280, height: 800 },
+    }));
   });
 
   // 잡는 결함: 메뉴·확인 창 같은 오버레이가 웹뷰에 가려진다(8.1절 4). 사진 없이 숨기면 빈 칸이 되고, 닫힌 뒤 사진이 남으면 페이지가 멈춰 보인다.
@@ -189,7 +208,7 @@ describe('WebPage', () => {
   it('asks the app to focus its tab when the page reports being pressed', async () => {
     const onFocus = vi.fn();
     await mount(vi.fn(), onFocus);
-    m.handler!({ type: 'focus', id: 't-1' });
+    m.handler!({ type: 'world', id: 't-1', msg: { ab: 'focus' } });
     expect(onFocus).toHaveBeenCalledTimes(1);
   });
 
@@ -197,22 +216,23 @@ describe('WebPage', () => {
   it('takes picked elements only in agent mode and sends the page address as the document', async () => {
     const { request } = await import('../../core/client');
     await mount();
-    m.handler!({ type: 'pick', id: 't-1', msg: { ab: 'pick', el, rect } });
+    m.handler!({ type: 'world', id: 't-1', msg: { ab: 'pick', el, rect, ref: 'ref_2' } });
     const panel = host.querySelector<HTMLElement>('[data-probe="browser.panel"]')!;
     expect(panel.hidden).toBe(true);
 
     host.querySelector<HTMLElement>('[data-probe="browser.top.target"]')!.click();
     host.querySelector<HTMLElement>('.pk-opt')!.click();
-    expect(m.setPick).toHaveBeenLastCalledWith('t-1', true);
-    m.handler!({ type: 'pick', id: 't-1', msg: { ab: 'pick', el, rect } });
+    expect(m.setPick).toHaveBeenLastCalledWith('t-1', 'agent', 'window.__abHost(msg)', { msg: { ab: 'mode', mode: 'agent' } });
+    m.handler!({ type: 'world', id: 't-1', msg: { ab: 'pick', el, rect, ref: 'ref_2' } });
     expect(panel.hidden).toBe(false);
 
     host.querySelector<HTMLElement>('[data-probe="browser.panel.send"]')!.click();
     await flush();
     expect(request).toHaveBeenCalledWith('session.sendPrompt', {
       sessionId: 's1',
-      text: '<agentbridge-element>\n문서: https://example.com/a\n선택자: h1\n태그: h1\n텍스트: 제목\n</agentbridge-element>',
+      text: '<agentbridge-element>\n문서: https://example.com/a\n선택자: h1\n태그: h1\n텍스트: 제목\n참조: t1 ref_2\n</agentbridge-element>',
     });
+    expect(m.grant).toHaveBeenCalledWith('t-1', { sessionId: 's1' });
   });
 
   // 잡는 결함: 웹 프로세스가 죽었는데 안내 없이 빈 화면이 남거나, '다시 불러오기'가 마지막 주소로 가지 않는다(8.1절 6).
@@ -298,14 +318,14 @@ describe('WebPage', () => {
     await mount();
     host.querySelector<HTMLElement>('[data-probe="browser.top.target"]')!.click();
     host.querySelector<HTMLElement>('.pk-opt')!.click();
-    m.handler!({ type: 'pick', id: 't-1', msg: { ab: 'pick', el, rect } });
-    expect(m.setPick).toHaveBeenLastCalledWith('t-1', false);
+    m.handler!({ type: 'world', id: 't-1', msg: { ab: 'pick', el, rect, ref: 'ref_2' } });
+    expect(m.setPick).toHaveBeenLastCalledWith('t-1', 'agent', 'window.__abHost(msg)', { msg: { ab: 'mode', mode: 'read' } });
     expect(host.querySelector<HTMLElement>('[data-probe="browser.panel"]')!.hidden).toBe(false);
     expect(host.querySelector('[data-probe="browser.top.target"]')!.getAttribute('aria-pressed')).toBe('false');
 
     // 다시 짚으려면 다시 켠다. 켜는 순간 앞 요소의 패널은 닫혀 웹뷰를 가리던 것이 풀린다.
     host.querySelector<HTMLElement>('[data-probe="browser.top.target"]')!.click();
-    expect(m.setPick).toHaveBeenLastCalledWith('t-1', true);
+    expect(m.setPick).toHaveBeenLastCalledWith('t-1', 'agent', 'window.__abHost(msg)', { msg: { ab: 'mode', mode: 'agent' } });
     expect(host.querySelector<HTMLElement>('[data-probe="browser.panel"]')!.hidden).toBe(true);
   });
 
@@ -314,7 +334,7 @@ describe('WebPage', () => {
     await mount();
     host.querySelector<HTMLElement>('[data-probe="browser.top.target"]')!.click();
     host.querySelector<HTMLElement>('.pk-opt')!.click();
-    m.handler!({ type: 'pick', id: 't-1', msg: { ab: 'pick', el, rect } });
+    m.handler!({ type: 'world', id: 't-1', msg: { ab: 'pick', el, rect, ref: 'ref_2' } });
     await flush();
     expect(host.querySelector('[data-probe="browser.shot"]')).not.toBeNull(); // 패널이 떠 있는 동안은 가린다
     host.querySelector<HTMLElement>('[data-probe="browser.top.target"]')!.click();
@@ -328,16 +348,21 @@ describe('WebPage', () => {
     await mount();
     host.querySelector<HTMLElement>('[data-probe="browser.top.target"]')!.click();
     host.querySelector<HTMLElement>('.pk-opt')!.click();
-    m.handler!({ type: 'pick', id: 't-1', msg: { ab: 'pick', el: { line: 'x' }, rect } });
+    m.handler!({ type: 'world', id: 't-1', msg: { ab: 'pick', el: { line: 'x' }, rect } });
     expect(host.querySelector<HTMLElement>('[data-probe="browser.panel"]')!.hidden).toBe(true);
     expect(host.querySelector('[data-probe="browser.top.target"]')!.getAttribute('aria-pressed')).toBe('false');
-    expect(m.setPick).toHaveBeenLastCalledWith('t-1', false);
+    expect(m.setPick).toHaveBeenLastCalledWith('t-1', 'agent', 'window.__abHost(msg)', { msg: { ab: 'mode', mode: 'read' } });
   });
 
-  // 잡는 결함: 너무 큰 요소를 짚었는데 말없이 아무 일도 안 일어난다.
-  it('tells the user when the picked element was too large', async () => {
+  // 잡는 결함: 기록이 격리 공간에서 전달되지 않거나 다른 호스트의 기록이 남는다.
+  it('records world messages and clears them after a host change', async () => {
     await mount();
-    m.handler!({ type: 'pickTooLarge', id: 't-1' });
-    expect(m.toast).toHaveBeenCalledWith(expect.objectContaining({ kind: 'warn' }));
+    const rec = { type: 'console', text: 'message' };
+    m.handler!({ type: 'world', id: 't-1', msg: { type: 'rec', rec } });
+    expect(m.pushRecord).toHaveBeenCalledWith('t-1', rec);
+    m.page = { url: 'https://other.example/', title: '', canGoBack: true, canGoForward: false, loading: false, progress: 1 };
+    m.handler!({ type: 'title', id: 't-1' });
+    await flush();
+    expect(m.resetRecords).toHaveBeenCalledWith('t-1');
   });
 });

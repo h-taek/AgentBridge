@@ -6,6 +6,7 @@ import { Match, Switch } from 'solid-js';
 
 const COLORS = colors as Record<Harness, string>;
 const R = 6;
+export const harnessColor = (h: Harness) => COLORS[h];
 
 export function StatusDot(props: { harness: Harness; activity: SessionActivity; closed?: boolean; size?: number }) {
   const color = () => COLORS[props.harness];
