@@ -66,8 +66,8 @@ pub struct ViewerServer {
 
 struct State {
     root: PathBuf,
-    /// 짚기 스크립트가 메시지를 보낼 출처. 화면이 준 `webviewOrigin`, 없으면 서버 자신의 출처.
-    picker_origin: String,
+    /// 화면이 준 경우에만 짚기 스크립트를 넣는다.
+    picker_origin: Option<String>,
     host: String,
     served: Arc<Mutex<Served>>,
 }
@@ -210,14 +210,18 @@ async fn handle(st: Arc<State>, req: Request<Body>) -> Response<Body> {
         };
         let content = String::from_utf8_lossy(&raw).into_owned();
         let stamped = stamp_lines(&content);
-        let tag = format!(
-            "<script src=\"{PICKER_PATH}\" data-ab-origin=\"{}\"></script>",
-            escape_attr(&st.picker_origin)
-        );
-        let body = if stamped.ends_with('\n') {
-            format!("{stamped}{tag}\n")
+        let body = if let Some(picker_origin) = &st.picker_origin {
+            let tag = format!(
+                "<script src=\"{PICKER_PATH}\" data-ab-origin=\"{}\"></script>",
+                escape_attr(picker_origin)
+            );
+            if stamped.ends_with('\n') {
+                format!("{stamped}{tag}\n")
+            } else {
+                format!("{stamped}\n{tag}")
+            }
         } else {
-            format!("{stamped}\n{tag}")
+            stamped
         };
         st.served.lock().expect("served").record(file_path, !head);
         return bytes_response(StatusCode::OK, ct, body.into_bytes(), head);
@@ -248,7 +252,7 @@ pub async fn start(root: PathBuf, webview_origin: Option<String>) -> std::io::Re
     let served = Arc::new(Mutex::new(Served::default()));
     let state = Arc::new(State {
         root,
-        picker_origin: webview_origin.unwrap_or_else(|| origin.clone()),
+        picker_origin: webview_origin,
         host: format!("127.0.0.1:{port}"),
         served: served.clone(),
     });

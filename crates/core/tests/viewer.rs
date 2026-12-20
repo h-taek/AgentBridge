@@ -130,7 +130,10 @@ fn golden_serve_http() {
         let tc = TestCore::start().await;
         let mut host = tc.host().await;
         let opened = host
-            .request("viewer.open", json!({ "root": root, "file": "index.html" }))
+            .request(
+                "viewer.open",
+                json!({ "root": root, "file": "index.html", "webviewOrigin": "http://127.0.0.1:0" }),
+            )
             .await
             .expect("open");
         let origin = opened["url"]
@@ -164,6 +167,7 @@ fn golden_serve_http() {
             if let Some(want_body) = c["body"].as_str() {
                 let body = String::from_utf8(r.body.clone())
                     .unwrap()
+                    .replace("http://127.0.0.1:0", "<origin>")
                     .replace(&origin, "<origin>");
                 assert_eq!(body, want_body, "본문 {name}");
             } else if c["method"] != "HEAD" {
@@ -440,6 +444,44 @@ async fn webview_origin_is_used_and_escaped_in_picker_tag() {
         "{body}"
     );
     assert!(!body.contains("\"><script>x"));
+}
+
+// 잡는 결함: webviewOrigin 없이 연 HTML에도 짚기 태그가 들어가 iframe 전용 동작이 실행된다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn html_without_webview_origin_has_no_picker_tag() {
+    let tc = TestCore::start().await;
+    let base = tempfile::tempdir().unwrap();
+    let root = base.path().join("ws");
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::write(root.join("page.html"), "<p>x</p>").unwrap();
+    let mut host = tc.host().await;
+    let opened = host
+        .request("viewer.open", json!({ "root": root, "file": "page.html" }))
+        .await
+        .expect("open");
+    let port: u16 = opened["url"]
+        .as_str()
+        .unwrap()
+        .split('/')
+        .nth(2)
+        .unwrap()
+        .rsplit(':')
+        .next()
+        .unwrap()
+        .parse()
+        .unwrap();
+    let body = String::from_utf8(
+        raw(
+            port,
+            "GET",
+            "/page.html",
+            Some(&format!("127.0.0.1:{port}")),
+        )
+        .body,
+    )
+    .unwrap();
+    assert!(body.contains("data-ab-line=\"1\""), "{body}");
+    assert!(!body.contains("/__agentbridge/picker.js"), "{body}");
 }
 
 // 잡는 결함(2차 검토): open이 등록 전에 화면이 끊기면 서버와 감시가 남는다. 장벽으로 "서버를 띄운 뒤, 등록 전"에
