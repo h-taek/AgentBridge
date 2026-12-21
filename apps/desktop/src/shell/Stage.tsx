@@ -9,7 +9,7 @@
 import { For, Index, Show, createEffect, createMemo, createSignal, onCleanup, onMount } from 'solid-js';
 import { Dynamic } from 'solid-js/web';
 import { t } from '../i18n';
-import { openMenu } from '../overlays';
+import { openMenu, trackElement, trackOverlay } from '../overlays';
 import { equalSizes, findTab, findWorkspace, sessionIdOf, visibleWorkspaces, pendingSplitShown } from '../state/actions';
 import type { Harness } from '@agentbridge/ui/protocol';
 import type { Layout, Tab } from '../state/model';
@@ -104,6 +104,7 @@ function startTabDrag(e: PointerEvent, path: string, id: string): void {
   const x0 = e.clientX;
   const y0 = e.clientY;
   let ghost: HTMLElement | null = null;
+  let untrack = () => {};
   let target: DropTarget | null = null;
   const show = (t: DropTarget | null) => {
     target = t;
@@ -116,6 +117,8 @@ function startTabDrag(e: PointerEvent, path: string, id: string): void {
       ghost = src.cloneNode(true) as HTMLElement;
       ghost.className = 'tab tab-ghost';
       document.body.append(ghost);
+      // 브라우저 탭(앱 화면 위의 별도 웹뷰) 위에서도 보이게 오버레이로 센다.
+      untrack = trackElement(ghost);
       src.classList.add('dragging');
       setDragging(true);
       try {
@@ -134,6 +137,7 @@ function startTabDrag(e: PointerEvent, path: string, id: string): void {
     window.removeEventListener('keydown', key, true);
     window.removeEventListener('blur', cancel);
     if (!ghost) return;
+    untrack();
     ghost.remove();
     src.classList.remove('dragging');
     setDragging(false);
@@ -314,7 +318,7 @@ function Bodies(props: { visible: string[] }) {
       <For each={ids()}>{(id) => <BodyFrame id={id} visible={props.visible} />}</For>
       <Show when={hint()}>
         {(style) => (
-          <div class="drop-zone" style={style()}>
+          <div class="drop-zone" ref={(z) => trackOverlay(z)} style={style()}>
             <Show when={dropHint()?.prompt}>
               <DropPrompt />
             </Show>

@@ -116,17 +116,25 @@ const bump = () => setRevision((n) => n + 1);
 
 /** 오버레이 요소를 겹침 판정에 넣는다. 올려 둔 오버레이 컴포넌트 안에서 자리를 잡은 뒤 부른다. 컴포넌트가 사라지면 저절로 뺀다. */
 export function trackOverlay(el: HTMLElement): void {
+  onCleanup(trackElement(el));
+}
+
+/**
+ * 컴포넌트 밖에서 만든 요소(끌기 이름표 · 놓을 자리 표시)를 겹침 판정에 넣는다. 돌려받은 함수로 뺀다. 움직이는 요소도 된다 — 브라우저
+ * 탭이 보이는 동안 화면마다 다시 판정한다.
+ */
+export function trackElement(el: HTMLElement): () => void {
   setTracked((list) => [...list, el]);
   // 자리는 올린 직후 정해지므로(메뉴·팝오버의 place) 한 번 다시 읽게 한다.
   queueMicrotask(bump);
   const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(bump);
   observer?.observe(el);
   window.addEventListener('resize', bump);
-  onCleanup(() => {
+  return () => {
     observer?.disconnect();
     window.removeEventListener('resize', bump);
     setTracked((list) => list.filter((x) => x !== el));
-  });
+  };
 }
 
 export interface Rect {

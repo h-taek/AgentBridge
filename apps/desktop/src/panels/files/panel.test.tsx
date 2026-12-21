@@ -211,3 +211,18 @@ describe('files panel multi-select', () => {
     dispose();
   });
 });
+
+describe('files panel drag', () => {
+  // 잡는 결함: 줄 아이콘(<img>)을 WebKit이 기본으로 끌어 가 줄 끌기(포인터)가 멈춘다 — 이름표가 그 자리에 굳고 놓을 자리가 뜨지
+  // 않으며 놓아도 아무 일이 없다(research 13 8절). jsdom은 WebKit 끌기를 돌리지 않아 그 막음 속성으로 본다.
+  it('keeps row icons out of the web engine drag', async () => {
+    seed('/g');
+    await treeFor('/g').load('/g');
+    const { dispose, sc } = mount('/g');
+    await settle();
+    const icons = [...sc.querySelectorAll<HTMLImageElement>('.fr img')];
+    expect(icons.length).toBeGreaterThan(0);
+    expect(icons.every((i) => i.getAttribute('draggable') === 'false')).toBe(true);
+    dispose();
+  });
+});

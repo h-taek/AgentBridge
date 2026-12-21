@@ -161,6 +161,32 @@ describe('dragging', () => {
       el.remove();
     }
   });
+
+  // 잡는 결함: 탭을 끄는 이름표가 오버레이로 세어지지 않아 브라우저 탭(앱 화면 위의 별도 웹뷰) 위에서 그 밑에 깔린다. 놓은 뒤에도
+  // 세어지면 브라우저 탭이 사진으로 남는다. jsdom의 요소 사각형은 (0, 0) 크기 0이라 그 점을 덮는 사각형으로 잰다.
+  it('counts the dragged tab label as an overlay until the drop', async () => {
+    vi.resetModules();
+    const store = await import('../state/store');
+    const { overlayCovers } = await import('../overlays');
+    const { render } = await import('solid-js/web');
+    const { Stage } = await import('./Stage');
+    const root = document.createElement('div');
+    document.body.appendChild(root);
+    const dispose = render(() => <Stage />, root);
+    store.openWorkspace('/ws/d');
+    store.openTab('/ws/d', { id: 'd1', kind: 'none', title: 'd1', data: {} });
+    store.openTab('/ws/d', { id: 'd2', kind: 'none', title: 'd2', data: {} });
+    await flush();
+    const web = { x: -1, y: -1, width: 2, height: 2 };
+    const head = root.querySelector<HTMLElement>('.tab[data-tab="d1"]')!;
+    head.dispatchEvent(new MouseEvent('pointerdown', { button: 0, clientX: 40, clientY: 40, bubbles: true }));
+    expect(overlayCovers(web)).toBe(false);
+    window.dispatchEvent(new MouseEvent('pointermove', { clientX: 80, clientY: 80 }));
+    expect(overlayCovers(web)).toBe(true);
+    window.dispatchEvent(new MouseEvent('pointerup', { clientX: 80, clientY: 80 }));
+    expect(overlayCovers(web)).toBe(false);
+    dispose();
+  });
 });
 
 describe('workspace tabs', () => {

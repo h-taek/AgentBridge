@@ -9,10 +9,12 @@ const m = vi.hoisted(() => ({
   inserted: [] as string[][],
   dropped: [] as string[][],
   groups: {} as Record<string, string | null>,
+  at: null as null | [number, number],
+  handler: null as null | ((e: { payload: unknown }) => void),
 }));
 
 vi.mock('./Stage', () => ({
-  fileDropTarget: () => m.target,
+  fileDropTarget: (x: number, y: number) => ((m.at = [x, y]), m.target),
   showFileDrop: (h: unknown) => m.hints.push(h),
 }));
 vi.mock('../state/store', () => ({
@@ -25,10 +27,13 @@ vi.mock('../state/store', () => ({
   openFileTab: (p: string) => m.opened.push(`${p}@focus`),
   openWorkspace: (p: string) => m.workspaces.push(p),
 }));
-vi.mock('@tauri-apps/api/event', () => ({ listen: async () => () => undefined }));
+vi.mock('@tauri-apps/api/event', () => ({
+  listen: async (_name: string, handler: (e: { payload: unknown }) => void) => ((m.handler = handler), () => undefined),
+}));
 
 const { live } = await import('../tabs/session/live');
-const { beginFileDrag, moveFileDrag, endFileDrag } = await import('./fileDrop');
+const { beginFileDrag, moveFileDrag, endFileDrag, listenFileDrops } = await import('./fileDrop');
+const { setZoomLevel } = await import('../ui/zoomLevel');
 
 beforeEach(() => {
   Object.assign(m, { target: null, hints: [], opened: [], workspaces: [], inserted: [], dropped: [] });
@@ -74,7 +79,7 @@ describe('file drag and drop', () => {
   });
 
   // 잡는 결함: Shift로 놓아도 세션 · 터미널이 아닌 칸(편집기)이면 넣을 곳이 없는데 아무 일도 안 하거나, 폴더를 탭으로 열려 한다.
-  // Finder 폴더는 프로젝트로 열고 트리 폴더는 열 것이 없다(VS Code).
+  // Finder 폴더는 프로젝트로 열고 트리 폴더는 열 것이 없다(VS Code). 트리 줄을 칸 밖(트리)에 도로 놓았는데 초점 칸에 연다.
   it('opens files in a non-terminal pane even with Shift, Finder folders as projects and ignores tree folders', async () => {
     m.target = { gid: 'ge', zone: 'center' };
     beginFileDrag('finder', ['/x/dir', '/x/c.md'], [true, false], true);
@@ -84,5 +89,21 @@ describe('file drag and drop', () => {
     beginFileDrag('tree', ['/w/sub'], [true], false);
     await endFileDrag(10, 10, false);
     expect(m.workspaces).toEqual(['/x/dir']);
+    m.target = null;
+    beginFileDrag('tree', ['/w/d.ts'], [false], false);
+    await endFileDrag(10, 10, false);
+    expect(m.opened).toEqual(['/x/c.md@ge:center']);
+  });
+
+  // 잡는 결함: Finder 끌기 위치(창 안 포인트)를 devicePixelRatio로 나눠 판정 지점이 실제의 절반 거리로 가고, 커서 아래가 아닌
+  // 칸에 놓을 자리가 뜬다. devicePixelRatio에는 레티나 배율까지 들어 있어(1.8 = 2 × 0.9) 앱 배율로만 나눠야 한다.
+  it('turns a Finder drag position from window points into page pixels by the app zoom', () => {
+    Object.defineProperty(window, 'devicePixelRatio', { value: 1.8, configurable: true });
+    setZoomLevel(0.9);
+    listenFileDrops();
+    m.handler!({ payload: { phase: 'enter', paths: ['/x/a.png'], dirs: [false], position: { x: 900, y: 450 }, shift: false } });
+    expect(m.at).toEqual([1000, 500]);
+    m.handler!({ payload: { phase: 'leave', shift: false } });
+    setZoomLevel(1);
   });
 });

@@ -1,13 +1,15 @@
 // 파일 끌어 놓기(spec/02 6.3절 '파일 끌어 놓기'). Finder에서 끈 파일(백엔드 `drop:drag` 알림)과 파일 트리 줄 끌기(Panel.tsx)가 같은
 // 판정 · 표시 · 놓기를 쓴다. VS Code · 익스텐션과 같은 규칙이다.
 //   - 그냥 놓기: 놓은 칸에 탭으로 연다. 칸 가장자리면 그쪽으로 나눠 연다(탭 끌기와 같은 판정 · 같은 면). 칸 가운데이고 그 칸의
-//     보이는 탭이 세션 · 터미널이면 면 가운데에 Shift 안내를 띄운다. Finder 폴더는 새 프로젝트로 연다.
+//     보이는 탭이 세션 · 터미널이면 면 가운데에 Shift 안내를 띄운다. Finder 폴더는 새 프로젝트로 연다. 트리 줄을 칸 밖에 놓으면
+//     아무 일도 없다.
 //   - Shift 놓기: 세션 · 터미널 탭이면 경로를 입력에 넣는다. 끄는 도중 Shift가 한 번 보이면 놓을 때까지 유지한다(익스텐션의
 //     래치). 그동안 그 터미널 자리 안쪽 8px에 점선 테두리를 띄우고, 넣지 못하면 결과를 2.6초 띄운다.
 import { listen } from '@tauri-apps/api/event';
 import { t } from '../i18n';
 import { openFileTab, openFileTabIn, openWorkspace, state } from '../state/store';
 import { live, type LiveTab } from '../tabs/session/live';
+import { zoom } from '../ui/zoomLevel';
 import { fileDropTarget, showFileDrop } from './Stage';
 
 export type DragSource = 'finder' | 'tree';
@@ -124,8 +126,9 @@ export async function endFileDrag(x: number, y: number, shift: boolean, paths?: 
   open(source, all, kinds, d);
 }
 
-/** 그냥 놓기: 파일은 탭으로, Finder 폴더는 새 프로젝트로. 트리 폴더는 열 것이 없다(VS Code와 같다). */
+/** 그냥 놓기: 파일은 탭으로, Finder 폴더는 새 프로젝트로. 트리 줄은 칸 밖에 놓으면 아무 일도 없고, 트리 폴더는 열 것이 없다(VS Code와 같다). */
 function open(source: DragSource, paths: string[], dirs: boolean[], d: Decision): void {
+  if (source === 'tree' && d?.kind !== 'open') return;
   let first = true;
   paths.forEach((p, i) => {
     if (dirs[i]) {
@@ -142,9 +145,15 @@ interface DragPayload {
   phase: 'enter' | 'over' | 'drop' | 'leave';
   paths?: string[];
   dirs?: boolean[];
-  /** 창 안 물리 픽셀. */
+  /** 창 안 포인트(백엔드 drop 모듈). */
   position?: { x: number; y: number };
   shift: boolean;
+}
+
+/** 알림 위치(창 안 포인트)를 화면 좌표(CSS 픽셀)로. 화면 배율로만 나눈다 — devicePixelRatio에는 레티나 배율까지 들어 있다. */
+export function dropPoint(position: { x: number; y: number } | undefined): { x: number; y: number } {
+  const z = zoom();
+  return { x: (position?.x ?? 0) / z, y: (position?.y ?? 0) / z };
 }
 
 let started = false;
@@ -155,9 +164,7 @@ export function listenFileDrops(): void {
   started = true;
   listen<DragPayload>('drop:drag', (e) => {
     const p = e.payload;
-    const ratio = window.devicePixelRatio || 1;
-    const x = (p.position?.x ?? 0) / ratio;
-    const y = (p.position?.y ?? 0) / ratio;
+    const { x, y } = dropPoint(p.position);
     switch (p.phase) {
       case 'enter':
         beginFileDrag('finder', p.paths ?? [], p.dirs ?? [], p.shift);

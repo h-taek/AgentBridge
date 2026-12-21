@@ -4,7 +4,8 @@
 //! `drop:drag { phase, paths?, dirs?, position?, shift }`로 화면에 넘기기만 한다 — 들어옴(`enter`, 경로 포함) · 움직임(`over`) ·
 //! 놓음(`drop`, 경로 포함) · 나감(`leave`). 놓은 뒤의 일(탭으로 열기, 세션 입력에 넣기, core 첨부로 복사)은 화면이 정한다.
 //! `shift`는 그 순간 Shift가 눌려 있는지다. 끄는 동안에는 Finder가 앞에 있어 키 입력이 창에 오지 않으므로 macOS에
-//! 지금 눌린 키를 묻는다(`NSEvent.modifierFlags`). 위치는 창 안 물리 픽셀이다.
+//! 지금 눌린 키를 묻는다(`NSEvent.modifierFlags`). 위치는 창 안 포인트다 — 런타임은 `PhysicalPosition`에 담지만 macOS wry가
+//! `draggingLocation`을 그대로 넘긴 값이다(research 13 8절). 화면이 앱 배율로 나눠 CSS 픽셀로 바꾼다.
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
