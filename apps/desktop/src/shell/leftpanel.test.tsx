@@ -243,10 +243,13 @@ describe('project list', () => {
 
 describe('no-folder workspace', () => {
   // 잡는 결함: '폴더 없음' 워크스페이스(scratchpad)가 '프로젝트' 목록에 뜨거나, 목록에서 거르면서 '최근' 묶음에서도 사라진다
-  // (spec/02 2.9절). '최근' 줄의 워크스페이스 이름은 폴더 이름(sp)이 아니라 '폴더 없음'이다.
-  it('keeps it out of the project list but in the recent group under the no-folder name', async () => {
+  // (spec/02 2.9절). '최근' 줄의 워크스페이스 이름은 폴더 이름(sp)이 아니라 '폴더 없음'이다. '최근'에만 보이는 그 세션을
+  // 지울 길이 없다(우클릭 메뉴가 '프로젝트' 목록 줄에만 있다).
+  it('keeps it out of the project list but in the recent group under the no-folder name, where its session can be deleted', async () => {
     vi.resetModules();
     list = [item(1)];
+    const overlays = await import('../overlays');
+    const client = await import('../core/client');
     const store = await import('../state/store');
     const { t } = await import('../i18n');
     const { render } = await import('solid-js/web');
@@ -263,6 +266,16 @@ describe('no-folder workspace', () => {
     await flush();
     const titles = [...root.querySelectorAll('[data-probe="shell.left.recent"]')].map((r) => r.getAttribute('title'));
     expect(titles).toContain(t('shell.noFolder'));
+
+    vi.mocked(overlays.openMenu).mockResolvedValueOnce('delete');
+    vi.mocked(overlays.confirm).mockResolvedValueOnce('delete');
+    const noFolderRow = [...root.querySelectorAll<HTMLElement>('[data-probe="shell.left.recent"]')].find(
+      (r) => r.getAttribute('title') === t('shell.noFolder'),
+    )!;
+    noFolderRow.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+    await flush();
+    await flush();
+    expect(vi.mocked(client.request).mock.calls.filter(([m]) => m === 'session.delete')).toEqual([['session.delete', { sessionId: 's1' }]]);
     dispose();
   });
 });

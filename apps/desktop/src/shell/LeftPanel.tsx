@@ -209,6 +209,10 @@ function GroupHead(props: {
 function Recent() {
   const now = useNow();
   const list = createMemo(() => recentSessions(state.listed.map((path) => ({ path, entries: toEntries(state.sessions[path] ?? []) }))));
+  const [renaming, setRenaming] = createSignal<{ id: string; text: string } | null>(null);
+  // '폴더 없음' 세션은 이 묶음에만 보이므로 여기서도 이름 바꾸기 · 삭제를 한다.
+  const showMenu = (anchor: DOMRect, r: { path: string; entry: SessionEntry }) =>
+    sessionMenu(anchor, r.entry, toEntries(state.sessions[r.path] ?? []), r.path, setRenaming);
   return (
     <>
       <GroupHead
@@ -232,18 +236,36 @@ function Recent() {
               data-session={r.entry.sessionId}
               title={workspaceName(listedEntry(state, r.path)?.title ?? '', r.path)}
               onClick={() => void openSessionTab(r.entry.sessionId, { focus: true })}
+              onContextMenu={(ev) => {
+                ev.preventDefault();
+                void showMenu(new DOMRect(ev.clientX, ev.clientY, 0, 0), r);
+              }}
               onKeyDown={(ev) => {
+                if (ev.target !== ev.currentTarget) return;
                 if (ev.key === 'Enter' || ev.key === ' ') {
                   ev.preventDefault();
                   void openSessionTab(r.entry.sessionId, { focus: true });
                 } else if (ev.key === 'ArrowDown' || ev.key === 'ArrowUp') {
                   ev.preventDefault();
                   moveFocus(ev.currentTarget, ev.key === 'ArrowDown' ? 1 : -1);
+                } else if (isMenuKey(ev)) {
+                  ev.preventDefault();
+                  void showMenu(ev.currentTarget.getBoundingClientRect(), r);
                 }
               }}
             >
               <StatusDot harness={r.entry.harness} activity={r.entry.open ? r.entry.activity : 'idle'} closed={!r.entry.open} />
-              <span class="nm">{r.entry.name}</span>
+              <Show when={renaming()?.id === r.entry.sessionId ? renaming() : null} fallback={<span class="nm">{r.entry.name}</span>}>
+                {(edit) => (
+                  <RenameInput
+                    entry={r.entry}
+                    text={edit().text}
+                    onText={(text) => setRenaming({ id: r.entry.sessionId, text })}
+                    done={() => setRenaming(null)}
+                    workspacePath={r.path}
+                  />
+                )}
+              </Show>
               <span class="r">{agoText(r.entry.lastActiveAt, now())}</span>
             </div>
           )}
@@ -453,20 +475,7 @@ function EntryRow(props: RowProps & { row: Exclude<Row, { type: 'more' }> }) {
     return w.focusGroupId === place.groupId && w.groups[place.groupId].activeTabId === place.tab.id;
   };
   const ago = () => agoText(e().lastActiveAt, props.now);
-  const showMenu = async (anchor: DOMRect) => {
-    const entry = e();
-    const picked = await openMenu(
-      anchor,
-      [
-        { id: 'rename', label: t('shell.session.rename') },
-        { separator: true },
-        { id: 'delete', label: t('shell.session.delete') },
-      ],
-      { probe: 'overlay.rc-row' },
-    );
-    if (picked === 'rename') props.setRenaming({ id: entry.sessionId, text: entry.name });
-    if (picked === 'delete') await deleteSession(entry, props.entries, props.workspacePath);
-  };
+  const showMenu = (anchor: DOMRect) => sessionMenu(anchor, e(), props.entries, props.workspacePath, props.setRenaming);
   const editing = () => (props.renaming?.id === e().sessionId ? props.renaming : null);
   return (
     <div
@@ -598,6 +607,27 @@ async function deleteProject(path: string, closed: boolean, sessions: number): P
     }
   }
   forgetWorkspace(path);
+}
+
+/** 세션 줄 우클릭 메뉴(spec/02 6.1절): 이름 바꾸기 · 세션 삭제. '프로젝트' 목록과 '최근' 묶음이 같이 쓴다. */
+async function sessionMenu(
+  anchor: DOMRect,
+  entry: SessionEntry,
+  all: SessionEntry[],
+  workspacePath: string,
+  setRenaming: (r: { id: string; text: string }) => void,
+): Promise<void> {
+  const picked = await openMenu(
+    anchor,
+    [
+      { id: 'rename', label: t('shell.session.rename') },
+      { separator: true },
+      { id: 'delete', label: t('shell.session.delete') },
+    ],
+    { probe: 'overlay.rc-row' },
+  );
+  if (picked === 'rename') setRenaming({ id: entry.sessionId, text: entry.name });
+  if (picked === 'delete') await deleteSession(entry, all, workspacePath);
 }
 
 /** 세션 삭제: 확인 창(spec/02 2.1절) 뒤 session.delete. 실패하면 세션은 그대로 두고 사유를 알린다. */
