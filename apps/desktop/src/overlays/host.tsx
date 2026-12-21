@@ -375,11 +375,19 @@ function ToastView(props: { state: ToastState }) {
 
 function PopoverView(props: { state: PopoverState }) {
   let el!: HTMLDivElement;
-  onMount(() => {
+  const reposition = () => {
     const a = props.state.anchor;
     const left = props.state.align === 'right' ? a.right - el.offsetWidth : a.left;
     place(el, left, a.bottom + 4, a.top - 4);
+  };
+  onMount(() => {
+    reposition();
     trackOverlay(el);
+    // 내용이 늦게 와 커지면(브랜치 목록 등) 창 밖으로 밀려나지 않게 자리를 다시 잡는다.
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(reposition);
+    observer.observe(el);
+    onCleanup(() => observer.disconnect());
   });
   const onDown = (e: MouseEvent) => {
     if (!el.contains(e.target as Node)) closePopover(props.state.key);
