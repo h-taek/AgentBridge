@@ -80,7 +80,7 @@ const INVERSE = 0x4000000; // xterm FgFlags.INVERSE
 const BG_COLOR_MODE = 0x3000000; // xterm Attributes.CM_MASK (0 = 기본 바탕)
 const PATCHED = Symbol('agentbridge.webglDefaultBg');
 
-/** 한글 자모·음절이 든 입력(웹뷰가 조합 이벤트 없이 내는 한글 입력을 가린다). */
+/** 한글 자모·음절이 든 입력(xterm에 맡기지 않고 직접 보낼 한글 입력을 가린다). */
 const HANGUL = /\p{Script=Hangul}/u;
 
 /** insertReplacementText가 지운 글자 수: 바꾸기 앞 값 + 새 글자 - 바꾼 뒤 값(입력칸 끝에서 바꾼다). */
@@ -174,11 +174,10 @@ export function createTerm(el: HTMLElement, o: TermOptions): TermView {
   ];
   for (const [target, type] of userEvents) target?.addEventListener(type, markUser, true);
 
-  // macOS 웹뷰(WKWebView)는 한글 조합에 composition 이벤트를 내지 않는다. 키를 누르기 전에 첫 자모를 insertText로 넣고, 조합이
-  // 바뀔 때마다 그 글자를 insertReplacementText로 바꾼다(ㄱ → 가 → 간). xterm은 바꾸기를 버리고, insertText도 앞 키를 아직 떼지
-  // 않았으면(빨리 칠 때) 키 처리에서 보냈다고 여겨 버린다. 그래서 한글 입력은 xterm보다 먼저(감싼 요소의 capture) 받아 직접
-  // 보낸다: 넣기는 그 글자를, 바꾸기는 바뀐 글자 수만큼 지우기(DEL) 뒤 새 글자를. 조합 이벤트를 내는 엔진(Chromium)의 조합 중
-  // 입력은 xterm의 조합 처리에 맡긴다.
+  // macOS 웹뷰(WKWebView)는 한글 조합에 composition 이벤트를 내지 않을 때가 있다. 그때는 키를 누르기 전에 첫 자모를 insertText로
+  // 넣고, 조합이 바뀔 때마다 그 글자를 insertReplacementText로 바꾼다(ㄱ → 가 → 간). xterm은 바꾸기를 버리고, insertText도 앞 키를
+  // 아직 떼지 않았으면(빨리 칠 때) 키 처리에서 보냈다고 여겨 버린다. 그래서 한글 입력은 xterm보다 먼저(감싼 요소의 capture) 받아
+  // 직접 보낸다: 넣기는 그 글자를, 바꾸기는 바뀐 글자 수만큼 지우기(DEL) 뒤 새 글자를. 조합 이벤트가 오는 경우는 아래에서 받는다.
   let beforeReplace = '';
   const onBeforeInput = (e: Event) => {
     if ((e as InputEvent).inputType === 'insertReplacementText') beforeReplace = textarea?.value ?? '';
@@ -196,6 +195,43 @@ export function createTerm(el: HTMLElement, o: TermOptions): TermView {
   };
   el.addEventListener('beforeinput', onBeforeInput, true);
   el.addEventListener('input', onHangul, true);
+
+  // 같은 macOS 웹뷰가 한글에 조합 이벤트를 낼 때도 있다. 그때도 위와 같은 길로 보낸다: 조합이 바뀔 때마다 앞서 보낸 조합 글자와 다른
+  // 끝부분만 지우고(DEL) 새로 쓴다. xterm의 조합 상자(검은 바탕, 커서 칸을 다 덮지 못한다)는 쓰지 않는다 — compositionupdate를
+  // 막아 상자를 비워 두고, 조합이 끝날 때 숨은 입력칸을 비워 xterm이 확정 글자를 다시 보내지 않게 한다. compositionstart는 xterm에
+  // 넘긴다: xterm이 조합 중으로 알아야 그 사이의 키(229)를 입력칸 변화로 보내지 않는다. 한글이 아닌 조합(일본어 등)은 xterm에 맡긴다.
+  let composed: string | null = null; // 이 조합에서 보낸 글자. null이면 이 조합은 xterm 몫이다
+  const syncComposition = (next: string) => {
+    const prev = [...composed!];
+    const cur = [...next];
+    let same = 0;
+    while (same < prev.length && same < cur.length && prev[same] === cur[same]) same++;
+    const data = '\x7f'.repeat(prev.length - same) + cur.slice(same).join('');
+    composed = next;
+    if (!data) return;
+    markUser();
+    term.input(data, true);
+  };
+  const onCompositionStart = (e: Event) => {
+    if (e.target === textarea) composed = null;
+  };
+  const onCompositionUpdate = (e: Event) => {
+    const ev = e as CompositionEvent;
+    if (ev.target !== textarea || (composed === null && !HANGUL.test(ev.data ?? ''))) return;
+    composed ??= '';
+    ev.stopPropagation();
+    syncComposition(ev.data ?? '');
+  };
+  const onCompositionEnd = (e: Event) => {
+    const ev = e as CompositionEvent;
+    if (ev.target !== textarea || composed === null) return;
+    if (ev.data) syncComposition(ev.data);
+    composed = null;
+    textarea.value = '';
+  };
+  el.addEventListener('compositionstart', onCompositionStart, true);
+  el.addEventListener('compositionupdate', onCompositionUpdate, true);
+  el.addEventListener('compositionend', onCompositionEnd, true);
 
   let webgl: WebglAddon | null = null;
   // 이 표시 구간에서 WebGL을 붙이지 못했거나 장치를 잃었다. 가려졌다 다시 보일 때까지 다시 붙이지 않는다.
@@ -288,6 +324,9 @@ export function createTerm(el: HTMLElement, o: TermOptions): TermView {
       for (const [target, type] of userEvents) target?.removeEventListener(type, markUser, true);
       el.removeEventListener('beforeinput', onBeforeInput, true);
       el.removeEventListener('input', onHangul, true);
+      el.removeEventListener('compositionstart', onCompositionStart, true);
+      el.removeEventListener('compositionupdate', onCompositionUpdate, true);
+      el.removeEventListener('compositionend', onCompositionEnd, true);
       detachInput();
       userSignal?.dispose();
       userDone?.dispose();

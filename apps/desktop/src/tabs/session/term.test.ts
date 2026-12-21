@@ -209,6 +209,44 @@ describe('세션 탭 xterm', () => {
     view.dispose();
   });
 
+  // 잡는 결함: 같은 웹뷰가 한글에 조합 이벤트를 낼 때 xterm의 검은 조합 상자에 그려져 커서 칸이 삐져나오거나, 조합 끝에 xterm이
+  // 숨은 입력칸의 확정 글자를 한 번 더 보내거나, 바뀐 조합 글자를 지우지 않고 덧붙인다. 한글이 아닌 조합은 xterm에 맡겨야 한다.
+  it('sends Hangul composition itself as it changes, and leaves other compositions to xterm', () => {
+    const el = document.createElement('div');
+    const sent: string[] = [];
+    const view = createTerm(el, {
+      fontFamily: 'Menlo',
+      fontSize: 13,
+      lineHeight: 1.1,
+      onInput: (d) => void sent.push(d),
+      onReply: (d) => void sent.push(`reply ${d}`),
+      onKey: () => undefined,
+      onBlur: () => undefined,
+      onRedraw: () => undefined,
+    });
+    const ta = (h.term as unknown as { textarea: HTMLTextAreaElement }).textarea;
+    el.appendChild(ta);
+    const reachedXterm: string[] = [];
+    for (const t of ['compositionstart', 'compositionupdate', 'compositionend']) ta.addEventListener(t, () => reachedXterm.push(t));
+    const fire = (type: string, data: string) => ta.dispatchEvent(new CompositionEvent(type, { data, bubbles: true }));
+
+    fire('compositionstart', '');
+    for (const d of ['ㄱ', '가', '간', '가']) fire('compositionupdate', d);
+    ta.value = '가';
+    fire('compositionend', '가');
+    expect(sent).toEqual(['ㄱ', '\x7f가', '\x7f간', '\x7f가']);
+    expect(ta.value).toBe('');
+    expect(reachedXterm).toEqual(['compositionstart', 'compositionend']);
+
+    reachedXterm.length = 0;
+    fire('compositionstart', '');
+    fire('compositionupdate', 'か');
+    fire('compositionend', 'か');
+    expect(sent).toHaveLength(4);
+    expect(reachedXterm).toEqual(['compositionstart', 'compositionupdate', 'compositionend']);
+    view.dispose();
+  });
+
   it('moves an open terminal to a new base font size', () => {
     const { view } = make();
     view.setFontSize(18);
