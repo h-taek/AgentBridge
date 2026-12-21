@@ -487,4 +487,18 @@ describe('adoptWorkspaces', () => {
     expect(A.listedEntry(s, '/ws/b')).toEqual({ title: 'b', workspaceId: 'id-b' });
     expect(A.adoptWorkspaces(s, [{ path: '/ws/b', title: 'b', workspaceId: 'id-b' }])).toBe(s);
   });
+
+  // 잡는 결함: 보드 등에서 워크스페이스 제목을 고쳐도 왼쪽 목록 · 윗단 탭이 처음 받은 제목에 머문다(제목은 core가 가진다,
+  // spec/02 2.7절 보드 이름표). 탭이 열린 것과 닫힌 것(parked)은 제목을 담는 자리가 달라 둘 다 본다.
+  it('takes the stored title for a workspace already listed, open or closed', () => {
+    let s = A.openWorkspace(initialState(), '/ws/a');
+    s = A.applyWorkspaceIds(s, { workspaces: [{ path: '/ws/a', workspaceId: 'id-a' }] } as never).state;
+    s = A.adoptWorkspaces(s, [{ path: '/ws/b', title: 'b', workspaceId: 'id-b' }]);
+    s = A.adoptWorkspaces(s, [
+      { path: '/ws/a', title: '새 이름', workspaceId: 'id-a' },
+      { path: '/ws/b', title: '바뀐 b', workspaceId: 'id-b' },
+    ]);
+    expect(A.listedEntry(s, '/ws/a')?.title).toBe('새 이름');
+    expect(A.listedEntry(s, '/ws/b')?.title).toBe('바뀐 b');
+  });
 });

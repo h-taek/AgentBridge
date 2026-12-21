@@ -301,6 +301,9 @@ function fitToWindow(): void {
   });
 }
 
+const ADOPT_QUIET = 300;
+let adoptTimer: ReturnType<typeof setTimeout> | undefined;
+
 /** core 이벤트 구독. 공통 틀이 한 번 부른다. */
 export function connectStore(): () => void {
   return createRoot((dispose) => {
@@ -309,6 +312,9 @@ export function connectStore(): () => void {
       on('sessions.changed', (p) => {
         const path = state.listed.find((x) => A.listedEntry(unwrap(state), x)?.workspaceId === p.workspaceId);
         if (path) void refreshSessions(path);
+        // 워크스페이스 제목을 고쳐도 이 알림이 온다(어느 화면에서 고쳤든). 몰려 오는 알림은 한 번으로 묶어 목록을 다시 받는다.
+        clearTimeout(adoptTimer);
+        adoptTimer = setTimeout(() => void adoptKnownWorkspaces(), ADOPT_QUIET);
       }),
       // 다시 붙으면 목록을 새로 받는다(백엔드가 마지막 워크스페이스 목록을 다시 보내고 그 답이 onWorkspaces로 온다).
       onWorkspaces((r) => onChannelAnswer(r)),
@@ -321,6 +327,7 @@ export function connectStore(): () => void {
     ];
     return () => {
       window.removeEventListener('resize', fitToWindow);
+      clearTimeout(adoptTimer);
       offs.forEach((off) => off());
       dispose();
     };

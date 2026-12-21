@@ -216,12 +216,22 @@ export function closeWorkspace(s: AppState, path: string): AppState {
 
 /**
  * AgentBridge 저장소의 워크스페이스를 왼쪽 목록에 더한다(앱이 연 적 없는 것도 — 다른 화면이 만든 것까지 지울 수 있게).
- * 이미 목록에 있거나 탭이 열린 경로는 그대로 두고, 없던 것만 탭이 닫힌 채(parked)로 뒤에 붙인다.
+ * 없던 것만 탭이 닫힌 채(parked)로 뒤에 붙인다. 이미 있는 항목은 같은 워크스페이스(id가 같음)일 때 제목만 저장소 것으로 맞춘다
+ * — 제목은 core가 가진다(보드 등에서 고친 제목).
  */
 export function adoptWorkspaces(s: AppState, found: readonly { path: string; title: string; workspaceId: string }[]): AppState {
   const fresh = found.filter((w) => w.path !== '' && !s.listed.includes(w.path) && !findWorkspace(s, w.path));
-  if (fresh.length === 0) return s;
+  const retitled = found.filter((w) => {
+    const e = w.path === '' ? null : listedEntry(s, w.path);
+    return e !== null && e.workspaceId === w.workspaceId && e.title !== w.title;
+  });
+  if (fresh.length === 0 && retitled.length === 0) return s;
   const n = draft(s);
+  for (const w of retitled) {
+    const open = findWorkspace(n, w.path);
+    if (open) open.title = w.title;
+    else if (n.parked[w.path]) n.parked[w.path].title = w.title;
+  }
   for (const w of fresh) {
     if (n.listed.includes(w.path)) continue;
     n.parked[w.path] = { title: w.title, workspaceId: w.workspaceId };
