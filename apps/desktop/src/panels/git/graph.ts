@@ -70,11 +70,14 @@ export function layoutGraph(commits: Commit[], headSha: string | null): GraphRow
   return rows;
 }
 
+/** 점은 바탕색으로 덧칠하지 않는다(패널 바탕이 반투명이라 어떤 색도 어긋난다). VS Code의 '바탕색 테두리 · 구멍'은
+ * 칠하지 않은 자리로 남기고, 점 둘레의 줄기는 `cut` 반지름만큼 도려낸다. */
 export interface GraphDraw {
   width: number;
   height: number;
   paths: { d: string; color: string }[];
-  circles: { cx: number; r: number; strokeWidth: number; fill?: string; hole?: boolean }[];
+  circles: { cx: number; r: number; fill?: string; stroke?: string; strokeWidth?: number }[];
+  cut?: { cx: number; r: number };
 }
 
 const vline = (x: number, y1: number, y2: number, color: string) => ({ d: `M ${x} ${y1} V ${y2}`, color });
@@ -127,16 +130,22 @@ export function drawRow(row: GraphRow): GraphDraw {
   if (n !== -1) paths.push(vline(LANE_W * (r + 1), 0, ROW_H / 2, t[n].color));
   if (e.parents.length > 0) paths.push(vline(LANE_W * (r + 1), ROW_H / 2, ROW_H, a));
   const cx = LANE_W * (r + 1);
+  // VS Code 도형에서 바탕색 부분을 뺀 것: HEAD는 r 4~6 고리, 병합은 r 2 점과 r 4~5 고리, 나머지는 r 4 점.
+  // 바깥 바탕색 테두리(굵기 STROKE)까지가 줄기를 도려내는 자리다.
+  let outer: number;
   if (row.kind === 'HEAD') {
-    circles.push({ cx, r: R + 3, strokeWidth: STROKE, fill: a });
-    circles.push({ cx, r: STROKE, strokeWidth: R, hole: true });
+    outer = R + 3;
+    circles.push({ cx, r: R + 1, stroke: a, strokeWidth: STROKE });
   } else if (e.parents.length > 1) {
-    circles.push({ cx, r: R + 2, strokeWidth: STROKE, fill: a });
-    circles.push({ cx, r: R - 1, strokeWidth: STROKE, fill: a });
+    outer = R + 2;
+    circles.push({ cx, r: R - 2, fill: a });
+    circles.push({ cx, r: R + 0.5, stroke: a, strokeWidth: 1 });
   } else {
-    circles.push({ cx, r: R + 1, strokeWidth: STROKE, fill: a });
+    outer = R + 1;
+    circles.push({ cx, r: R, fill: a });
   }
-  return { width: LANE_W * (Math.max(t.length, o.length, 1) + 1), height: ROW_H, paths, circles };
+  const cut = { cx, r: outer + STROKE / 2 };
+  return { width: LANE_W * (Math.max(t.length, o.length, 1) + 1), height: ROW_H, paths, circles, cut };
 }
 
 /** 커밋 점의 색(그 커밋이 잇는 줄기 색). 다른 지역 · 원격 브랜치 표지도 이 색이다. */

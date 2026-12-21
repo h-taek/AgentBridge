@@ -24,10 +24,9 @@ describe('graph layout', () => {
   it('draws the HEAD commit as a hollow big dot with only a line going down', () => {
     const d = drawRow(rows[0]);
     expect(d.paths).toEqual([{ d: 'M 11 11 V 22', color: WHITE }]);
-    expect(d.circles).toEqual([
-      { cx: 11, r: 7, strokeWidth: 2, fill: WHITE },
-      { cx: 11, r: 2, strokeWidth: 4, hole: true },
-    ]);
+    // 목업의 r 7 점(바탕색 테두리 2) 안에 r 2 · 굵기 4 바탕색 구멍: 칠하지 않으면 r 4~6 고리가 남고 줄기는 r 8까지 비운다.
+    expect(d.circles).toEqual([{ cx: 11, r: 5, stroke: WHITE, strokeWidth: 2 }]);
+    expect(d.cut).toEqual({ cx: 11, r: 8 });
     expect(d.width).toBe(22);
   });
 
@@ -38,7 +37,12 @@ describe('graph layout', () => {
       { d: 'M 11 0 V 11', color: WHITE },
       { d: 'M 11 11 V 22', color: WHITE },
     ]);
-    expect(d.circles.map((c) => c.r)).toEqual([6, 3]);
+    // 목업의 r 6 · r 3 겹점(둘 다 바탕색 테두리 2): r 2 점과 r 4~5 고리가 남는다.
+    expect(d.circles).toEqual([
+      { cx: 11, r: 2, fill: WHITE },
+      { cx: 11, r: 4.5, stroke: WHITE, strokeWidth: 1 },
+    ]);
+    expect(d.cut).toEqual({ cx: 11, r: 7 });
     expect(d.width).toBe(33);
   });
 
@@ -49,7 +53,9 @@ describe('graph layout', () => {
       { d: 'M 22 0 V 11', color: AMBER },
       { d: 'M 22 11 V 22', color: AMBER },
     ]);
-    expect(d.circles).toEqual([{ cx: 22, r: 5, strokeWidth: 2, fill: AMBER }]);
+    // 목업의 r 5 점(바탕색 테두리 2): r 4 점이 남는다.
+    expect(d.circles).toEqual([{ cx: 22, r: 4, fill: AMBER }]);
+    expect(d.cut).toEqual({ cx: 22, r: 6 });
   });
 
   it('folds the side lane back into the commit where the branches meet', () => {

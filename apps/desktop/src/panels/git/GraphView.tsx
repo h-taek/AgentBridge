@@ -2,7 +2,7 @@
 // 기준 브랜치 비교는 두지 않는다(spec/02 6.6절).
 import { PushIcon, RefIcon } from './icons';
 import { canPush, push } from './actions';
-import { For, Show, createEffect, createMemo, createSignal, onCleanup } from 'solid-js';
+import { For, Show, createEffect, createMemo, createSignal, createUniqueId, onCleanup } from 'solid-js';
 import { t } from '../../i18n';
 import { openDiffTab, state } from '../../state/store';
 import { Chevron } from '../../ui/chevron';
@@ -18,20 +18,22 @@ import { commitHover } from './CommitHover';
 export const SHOWN_FILES = 8;
 
 function Lanes(props: { draw: GraphDraw }) {
+  const mask = createUniqueId();
   return (
-    <svg width={props.draw.width} height={props.draw.height}>
-      <For each={props.draw.paths}>{(p) => <path d={p.d} stroke={p.color} />}</For>
-      <For each={props.draw.circles}>
-        {(c) => (
-          <circle
-            cx={c.cx}
-            cy="11"
-            r={c.r}
-            stroke-width={c.strokeWidth}
-            fill={c.fill}
-            classList={{ hole: c.hole }}
-          />
+    <svg class="ln" width={props.draw.width} height={props.draw.height}>
+      <Show when={props.draw.cut}>
+        {(cut) => (
+          <mask id={mask} maskUnits="userSpaceOnUse">
+            <rect width={props.draw.width} height={props.draw.height} fill="white" />
+            <circle cx={cut().cx} cy="11" r={cut().r} fill="black" />
+          </mask>
         )}
+      </Show>
+      <g mask={props.draw.cut ? `url(#${mask})` : undefined}>
+        <For each={props.draw.paths}>{(p) => <path d={p.d} stroke={p.color} />}</For>
+      </g>
+      <For each={props.draw.circles}>
+        {(c) => <circle cx={c.cx} cy="11" r={c.r} fill={c.fill ?? 'none'} stroke={c.stroke} stroke-width={c.strokeWidth} />}
       </For>
     </svg>
   );
