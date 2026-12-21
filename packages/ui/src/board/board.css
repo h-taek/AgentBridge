@@ -5,9 +5,10 @@
   --board-done: var(--vscode-charts-green, #5fd38d);
   --board-quiet: var(--vscode-charts-yellow, #f2b544);
   --board-idle: var(--vscode-descriptionForeground, #8c92a6);
+  --board-fail: var(--vscode-charts-red, #ff5f57);
   --board-bg: var(--vscode-sideBar-background, var(--vscode-editor-background));
   --board-edge: var(--vscode-panel-border, var(--vscode-descriptionForeground));
-  /* 워크스페이스 박스 색. 빨강은 캐릭터의 승인 대기 색으로 남겨 두어 뺀다. */
+  /* 워크스페이스 박스 색. 빨강은 캐릭터의 승인 대기 · 실패 색으로 남겨 두어 뺀다. */
   --board-ws-0: var(--vscode-charts-blue, #5cc8ff);
   --board-ws-1: var(--vscode-charts-green, #5fd38d);
   --board-ws-2: var(--vscode-charts-yellow, #f2b544);

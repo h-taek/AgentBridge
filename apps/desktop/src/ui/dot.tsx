@@ -1,5 +1,5 @@
 // 세션 상태 점. 익스텐션 esbuild가 굽는 media/dots/*.svg와 같은 도형·색(@agentbridge/assets/colors.json)이다.
-// 노는 상태는 채운 원, 진행 중은 도는 3/4 호, 완료는 링 안 체크, 모름은 링 안 물음표, 닫힌 세션은 흐린 원.
+// 노는 상태는 채운 원, 진행 중은 도는 3/4 호, 완료는 링 안 체크, 실패는 링 안 X, 모름은 링 안 물음표, 닫힌 세션은 흐린 원.
 import colors from '@agentbridge/assets/colors.json';
 import type { Harness, SessionActivity } from '@agentbridge/ui/protocol';
 import { Match, Switch } from 'solid-js';
@@ -43,6 +43,10 @@ export function StatusDot(props: { harness: Harness; activity: SessionActivity; 
               stroke-linecap="round"
               stroke-linejoin="round"
             />
+          </Match>
+          <Match when={!props.closed && props.activity === 'failed'}>
+            {ring()}
+            <path d="M5.7 5.7 L10.3 10.3 M10.3 5.7 L5.7 10.3" fill="none" stroke={color()} stroke-width="2.1" stroke-linecap="round" />
           </Match>
           <Match when={!props.closed && props.activity === 'unknown'}>
             {ring()}

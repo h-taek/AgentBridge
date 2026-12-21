@@ -203,6 +203,7 @@ fn state_text(s: &SubRow) -> &'static str {
             "모름 — 출력이 멈춘 지 오래다. 끊겼을 수 있으니 열어 보거나 지침을 다시 보낸다"
         }
         SessionActivity::Done => "턴 끝남",
+        SessionActivity::Failed => "턴 실패",
         SessionActivity::Idle => "노는 중",
     }
 }

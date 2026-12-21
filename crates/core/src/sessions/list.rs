@@ -17,18 +17,27 @@ pub struct ActivityInput {
     pub start_at: Option<u64>,
     /// 마지막 턴 종료 표시(`turn-signal.json`의 `at`).
     pub end_at: Option<u64>,
+    /// 그 종료가 실패 종료인가(`turn-signal.json`의 `failed`).
+    pub end_failed: bool,
     /// 마지막 PTY 출력. 없으면 시작 시각을 쓴다.
     pub last_output_at: Option<u64>,
     /// 사용자가 마지막으로 연 시각(`lastOpenedAt`). 없으면 연 적이 없다.
     pub viewed_at: Option<u64>,
 }
 
-/// 진행 중(시작이 종료보다 늦음) → 60초 넘게 출력이 없으면 모름. 아니면 종료가 열람보다 늦으면 완료, 그 밖은 표시 없음.
+/// 진행 중(시작이 종료보다 늦음) → 60초 넘게 출력이 없으면 모름. 아니면 종료가 열람보다 늦으면 완료(실패 종료면 실패),
+/// 그 밖은 표시 없음.
 pub fn compute_activity(i: ActivityInput, now: u64) -> SessionActivity {
     let running = i.start_at.is_some_and(|s| i.end_at.is_none_or(|e| s > e));
     if !running {
         return match i.end_at {
-            Some(e) if i.viewed_at.is_none_or(|v| e > v) => SessionActivity::Done,
+            Some(e) if i.viewed_at.is_none_or(|v| e > v) => {
+                if i.end_failed {
+                    SessionActivity::Failed
+                } else {
+                    SessionActivity::Done
+                }
+            }
             _ => SessionActivity::Idle,
         };
     }
@@ -57,7 +66,22 @@ pub fn iso_ms(s: &str) -> Option<u64> {
 
 /// 표시 파일의 `at`(밀리초 수). 없거나 깨졌으면 `None`.
 pub fn read_at(path: &Path) -> Option<u64> {
-    let v: Value = serde_json::from_slice(&std::fs::read(path).ok()?).ok()?;
+    read_json(path).and_then(|v| at_of(&v))
+}
+
+/// 턴 종료 표시의 시각과 실패 종료 여부.
+pub fn read_signal(path: &Path) -> (Option<u64>, bool) {
+    let Some(v) = read_json(path) else {
+        return (None, false);
+    };
+    (at_of(&v), v.get("failed") == Some(&Value::Bool(true)))
+}
+
+fn read_json(path: &Path) -> Option<Value> {
+    serde_json::from_slice(&std::fs::read(path).ok()?).ok()
+}
+
+fn at_of(v: &Value) -> Option<u64> {
     v.get("at")?
         .as_f64()
         .filter(|f| f.is_finite() && *f >= 0.0)
@@ -135,21 +159,23 @@ mod tests {
         }
     }
 
-    // 잡는 결함: 활동 네 값의 경계(시작=종료, 60초 정확히, 열람 뒤 종료)가 어긋나 화면이 '진행 중'에 멈추거나 '완료'가
-    // 꺼지지 않는다.
+    // 잡는 결함: 활동 값의 경계(시작=종료, 60초 정확히, 열람 뒤 종료)가 어긋나 화면이 '진행 중'에 멈추거나 '완료' · '실패'가
+    // 꺼지지 않는다. 실패 종료가 '완료'로 보이거나, 본 뒤에도 '실패'가 남는다.
     #[test]
     fn activity_boundaries() {
-        let a = |start, end, out, viewed, now| {
+        let at = |start, end, failed, out, viewed, now| {
             compute_activity(
                 ActivityInput {
                     start_at: start,
                     end_at: end,
+                    end_failed: failed,
                     last_output_at: out,
                     viewed_at: viewed,
                 },
                 now,
             )
         };
+        let a = |start, end, out, viewed, now| at(start, end, false, out, viewed, now);
         use SessionActivity::*;
         assert_eq!(a(None, None, None, None, 0), Idle);
         assert_eq!(
@@ -159,6 +185,17 @@ mod tests {
         );
         assert_eq!(a(Some(10), Some(20), None, Some(20), 30), Idle, "본 뒤");
         assert_eq!(a(Some(10), Some(20), None, Some(19), 30), Done);
+        assert_eq!(at(Some(10), Some(20), true, None, Some(19), 30), Failed);
+        assert_eq!(
+            at(Some(10), Some(20), true, None, Some(20), 30),
+            Idle,
+            "실패도 본 뒤에는 표시 없음"
+        );
+        assert_eq!(
+            at(Some(30), Some(20), true, Some(40), None, 41),
+            Running,
+            "실패 뒤 새 턴은 진행 중"
+        );
         assert_eq!(
             a(Some(30), Some(20), Some(40), None, 40 + SILENCE_MS - 1),
             Running

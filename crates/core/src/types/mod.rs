@@ -70,13 +70,15 @@ pub enum SessionKind {
     Shell,
 }
 
-/// 세션 활동(spec/03 7.5절): 표시 없음·진행 중·완료·모름.
+/// 세션 활동(spec/03 7.5절): 표시 없음·진행 중·완료·실패·모름.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, TS)]
 #[serde(rename_all = "lowercase")]
 pub enum SessionActivity {
     Idle,
     Running,
     Done,
+    /// 턴이 실패로 끝난 뒤 아직 보지 않음.
+    Failed,
     Unknown,
 }
 

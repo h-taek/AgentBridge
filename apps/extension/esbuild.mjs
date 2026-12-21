@@ -113,6 +113,14 @@ function vendorAssets() {
         ` stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"/>`,
       opacity,
     );
+  // failed — 옅은 링 안에 X(체크와 같은 굵기).
+  const cross = (color, opacity) =>
+    svg(
+      ring(color) +
+        `<path d="M5.7 5.7 L10.3 10.3 M10.3 5.7 L5.7 10.3" fill="none" stroke="${color}"` +
+        ` stroke-width="2.1" stroke-linecap="round"/>`,
+      opacity,
+    );
   // unknown — 옅은 링 안에 물음표(글리프가 아니라 선으로 그린다. 폰트에 안 기댄다).
   const unknown = (color, opacity) =>
     svg(
@@ -127,6 +135,7 @@ function vendorAssets() {
     ['', dot],
     ['-running', spinner],
     ['-done', check],
+    ['-failed', cross],
     ['-unknown', unknown],
   ];
   // 닫힌 세션은 상태를 안 그린다(sessionTreeModel.visibleActivity) — 기본 원 하나면 된다.

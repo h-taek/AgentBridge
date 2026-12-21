@@ -38,7 +38,7 @@ use crate::protocol::{
 use crate::registry::{BoxFuture, Ctx, Registry};
 use crate::types::{SessionActivity, SessionKind, SessionMeta};
 use crate::workspace_store::{self, SessionInit, SessionPatch};
-use list::{ActivityInput, compute_activity, iso_ms, ms, now_ms, read_at};
+use list::{ActivityInput, compute_activity, iso_ms, ms, now_ms, read_at, read_signal};
 use live::{B64, Live, LiveInit};
 
 /// 붙여넣기 뒤 `\r`까지(agy는 감싸지 않은 입력을 버린다).
@@ -121,10 +121,12 @@ impl Hub {
         let viewed = workspace_store::get_session(p, &live.ws, &live.sid)
             .ok()
             .and_then(|m| m.last_opened_at.as_deref().and_then(iso_ms));
+        let (end_at, end_failed) = read_signal(&p.turn_signal_json(&live.ws, &live.sid));
         compute_activity(
             ActivityInput {
                 start_at: read_at(&p.turn_start_json(&live.ws, &live.sid)),
-                end_at: read_at(&p.turn_signal_json(&live.ws, &live.sid)),
+                end_at,
+                end_failed,
                 last_output_at: live.handle.last_output_at().map(ms),
                 viewed_at: viewed,
             },

@@ -197,8 +197,12 @@ describe('sessionTreeModel — session.list 줄 옮기기', () => {
 });
 
 describe('sessionTreeModel — aggregateActivity', () => {
-  it('자기와 자식 중 우선순위가 높은 것(unknown > running > done > idle)을 고른다', () => {
+  // 잡는 결함: 실패한 서브가 도는 서브에 가려 부모 줄에 안 보이거나, 새 core가 더한 모르는 값이 맨 앞으로 올라 다른 상태를 가린다.
+  it('자기와 자식 중 우선순위가 높은 것(unknown > failed > running > done > idle, 모르는 값은 가장 낮다)을 고른다', () => {
     assert.equal(aggregateActivity('idle', ['done', 'running']), 'running');
+    assert.equal(aggregateActivity('running', ['failed']), 'failed');
+    assert.equal(aggregateActivity('failed', ['unknown']), 'unknown');
+    assert.equal(aggregateActivity('done', ['later' as never]), 'done');
     assert.equal(aggregateActivity('done', ['idle']), 'done');
     assert.equal(aggregateActivity('running', ['unknown']), 'unknown');
     assert.equal(aggregateActivity('idle', []), 'idle');

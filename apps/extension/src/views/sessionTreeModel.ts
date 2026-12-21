@@ -45,13 +45,15 @@ export function toSessionEntries(items: readonly SessionListItem[]): SessionEntr
     });
 }
 
-const PRIORITY: SessionActivity[] = ['unknown', 'running', 'done', 'idle'];
+const PRIORITY: SessionActivity[] = ['unknown', 'failed', 'running', 'done', 'idle'];
+/** 표에 없는 값(새 core가 더한 값)은 가장 낮다. */
+const rank = (a: SessionActivity) => (PRIORITY.includes(a) ? PRIORITY.indexOf(a) : PRIORITY.length);
 
 // 부모 행의 값 = 자기 활동과 접힌 자식들 값 중 우선순위가 가장 높은 것.
 export function aggregateActivity(self: SessionActivity, children: SessionActivity[]): SessionActivity {
   let best = self;
   for (const child of children) {
-    if (PRIORITY.indexOf(child) < PRIORITY.indexOf(best)) best = child;
+    if (rank(child) < rank(best)) best = child;
   }
   return best;
 }

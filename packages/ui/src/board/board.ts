@@ -24,7 +24,7 @@ export interface BoardCardData {
   sessionId: string;
   name: string;
   model: SpriteHarness;
-  activity: 'idle' | 'running' | 'done' | 'unknown';
+  activity: 'idle' | 'running' | 'done' | 'failed' | 'unknown';
   /** 하니스 프로세스가 돌지 않는 세션이다. */
   closed: boolean;
   /** 보드에서 숨긴 카드다. 숨김 묶음으로 옮겨 그린다. */
@@ -174,7 +174,7 @@ export function mountBoard(
   function palette(): StatePalette {
     const cs = getComputedStyle(el);
     const v = (name: string): string => cs.getPropertyValue(name).trim();
-    return { run: v('--board-run'), wait: v('--board-wait'), done: v('--board-done'), quiet: v('--board-quiet'), idle: v('--board-idle') };
+    return { run: v('--board-run'), wait: v('--board-wait'), done: v('--board-done'), quiet: v('--board-quiet'), idle: v('--board-idle'), fail: v('--board-fail') };
   }
 
   // 색은 읽어 두고 테마가 바뀔 때만 다시 읽는다. 매 프레임 getComputedStyle을 부르지 않는다.

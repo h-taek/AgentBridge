@@ -3,7 +3,7 @@ import { strict as assert } from 'node:assert';
 import { drawSprite, type SpriteHarness, type SpriteState } from '../src/board/boardSprites.ts';
 import { hatFor } from '../src/board/boardHats.ts';
 
-const PAL = { run: '#00f', wait: '#f00', done: '#0f0', quiet: '#ff0', idle: '#888' };
+const PAL = { run: '#00f', wait: '#f00', done: '#0f0', quiet: '#ff0', idle: '#888', fail: '#f0f' };
 
 // 칠한 색만 모으는 가짜 캔버스.
 function colorsOf(harness: SpriteHarness, state: SpriteState, hat = hatFor('s')): Set<string> {
@@ -21,6 +21,17 @@ function colorsOf(harness: SpriteHarness, state: SpriteState, hat = hatFor('s'))
 }
 
 const isGrey = (c: string): boolean => /^#([0-9a-f]{2})\1\1$/.test(c);
+
+describe('boardSprites — 실패', () => {
+  // 잡는 결함: 실패한 세션이 보드에서 아무 표시 없이(또는 끝남의 ok로) 그려져 실패를 알아볼 수 없다. 닫힌 카드에 실패가 남는다.
+  it('그 하니스와 상관없이 실패 색 말풍선을 달고, 끝남 · 닫힘에는 달지 않는다', () => {
+    for (const h of ['claude', 'codex', 'agy'] as const) {
+      assert.ok(colorsOf(h, 'failed').has('#f0f'), h);
+      assert.ok(!colorsOf(h, 'done').has('#f0f'), h);
+      assert.ok(!colorsOf(h, 'closed').has('#f0f'), h);
+    }
+  });
+});
 
 describe('boardSprites — 닫힌 카드 색', () => {
   it('claude: 몸은 회색, 눈은 그대로', () => {

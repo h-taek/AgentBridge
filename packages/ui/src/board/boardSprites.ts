@@ -8,7 +8,7 @@ import { HAT_ROWS, HAT_POM, type Hat } from './boardHats.ts';
 
 export type SpriteHarness = 'claude' | 'codex' | 'agy';
 /** 화면 상태. 'quiet'는 코드의 'unknown'이다. 'closed'는 탭이 닫힌 세션이다. */
-export type SpriteState = 'running' | 'waiting' | 'done' | 'quiet' | 'idle' | 'closed';
+export type SpriteState = 'running' | 'waiting' | 'done' | 'failed' | 'quiet' | 'idle' | 'closed';
 
 export interface StatePalette {
   run: string;
@@ -16,6 +16,7 @@ export interface StatePalette {
   done: string;
   quiet: string;
   idle: string;
+  fail: string;
 }
 
 const W = SPRITE_W;
@@ -101,6 +102,7 @@ const GLYPH: Record<string, string[]> = {
   '?': ['###', '..#', '.##', '...', '.#.'],
   z: ['###', '..#', '.#.', '#..', '###'],
   ok: ['....#', '...#.', '#.#..', '.#...'],
+  x: ['#...#', '.#.#.', '..#..', '.#.#.', '#...#'],
 };
 
 function glyph(ctx: Ctx, g: string, ox: number, oy: number, c: string): void {
@@ -113,6 +115,8 @@ function bubble(ctx: Ctx, state: SpriteState, f: number, p: StatePalette): void 
   if (state === 'waiting' && f % 8 < 6) glyph(ctx, '!', W - 4, 2, p.wait);
   if (state === 'quiet') glyph(ctx, '?', W - 5, 2, p.quiet);
   if (state === 'done') glyph(ctx, 'ok', W - 6, 3, p.done);
+  // 실패는 자세를 바꾸지 않고 움직이지 않는다. 말풍선 X만 단다.
+  if (state === 'failed') glyph(ctx, 'x', W - 6, 2, p.fail);
   if (state === 'idle') {
     const t = f % 16;
     glyph(ctx, 'z', W - 5, 8 - Math.floor(t / 4), p.idle);

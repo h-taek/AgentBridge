@@ -32,16 +32,18 @@ export function toEntries(items: readonly SessionListItem[]): SessionEntry[] {
     .sort((a, b) => (a.open !== b.open ? (a.open ? -1 : 1) : b.lastActiveAt.localeCompare(a.lastActiveAt)));
 }
 
-const PRIORITY: SessionActivity[] = ['unknown', 'running', 'done', 'idle'];
+const PRIORITY: SessionActivity[] = ['unknown', 'failed', 'running', 'done', 'idle'];
+/** 표에 없는 값(새 core가 더한 값)은 가장 낮다. */
+const rank = (a: SessionActivity) => (PRIORITY.includes(a) ? PRIORITY.indexOf(a) : PRIORITY.length);
 
 /** 닫힌 세션에는 상태가 없다(남은 신호는 과거의 흔적이다). */
 export function visibleActivity(e: SessionEntry): SessionActivity {
   return e.open ? e.activity : 'idle';
 }
 
-/** 메인 줄의 값: 자기와 서브들 중 우선순위(모름 > 진행 > 완료 > 없음)가 가장 높은 것. */
+/** 메인 줄의 값: 자기와 서브들 중 우선순위(모름 > 실패 > 진행 > 완료 > 없음)가 가장 높은 것. */
 export function aggregate(self: SessionActivity, children: SessionActivity[]): SessionActivity {
-  return children.reduce((best, c) => (PRIORITY.indexOf(c) < PRIORITY.indexOf(best) ? c : best), self);
+  return children.reduce((best, c) => (rank(c) < rank(best) ? c : best), self);
 }
 
 export type Row =

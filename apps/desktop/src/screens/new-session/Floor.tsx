@@ -22,7 +22,7 @@ const GANGS: Figure[][] = [
   [fig('codex', 'done', 'beanie', '#9b5de5'), fig('claude', 'running', 'bow', '#06d6a0')],
 ];
 
-const PALETTE: StatePalette = { run: '#5cc8ff', wait: '#ff5f57', done: 'transparent', quiet: '#f2b544', idle: '#8c92a6' };
+const PALETTE: StatePalette = { run: '#5cc8ff', wait: '#ff5f57', done: 'transparent', quiet: '#f2b544', idle: '#8c92a6', fail: '#ff5f57' };
 const FRAME_MS = 125;
 
 export function Floor() {
