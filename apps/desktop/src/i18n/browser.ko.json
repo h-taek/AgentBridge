@@ -69,5 +69,6 @@
   "dialog.input": "입력",
   "dialog.cancel": "취소",
   "summary.idle": "에이전트 조작 중 · {session}",
+  "summary.cut": "조작 끊기",
   "dialog.confirm": "확인"
 }

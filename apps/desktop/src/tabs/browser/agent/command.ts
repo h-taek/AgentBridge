@@ -14,7 +14,7 @@ import { openAgentTab } from '../open';
 import { fileTitle } from '../viewerModel';
 import { formatConsole, formatNetwork } from '../page/format';
 import { presetViewport, setViewport, viewportOf, type ColorScheme } from '../viewport';
-import { agentTabId, grant, ownerOf, tabFromAgentId } from './owners';
+import { agentTabId, grant, onCut, ownerOf, tabFromAgentId } from './owners';
 import { recordsOf, resetRecords } from './records';
 import { checkApproval, originOf } from './approval';
 import { setSummary } from './summary';
@@ -228,10 +228,18 @@ export async function execute(p: Context & { argv: string[] }, nested = false, d
     interrupted = true;
     report(ok(dialogMessage(dialog)));
   });
+  // 사용자가 그 탭의 조작을 끊으면 명령은 그 자리에서 실패로 끝난다(spec/02 6.10절). 남은 일의 결과는 버린다.
+  let refuse!: (result: Result) => void;
+  const cutOff = new Promise<Result>((resolve) => { refuse = resolve; });
+  const offCut = onCut((tabId) => {
+    if (tabId !== target) return;
+    interrupted = true;
+    refuse({ exitCode: 1, stdout: '', stderr: `agentbridge: 사용자가 ${agentTabId(tabId)} 조작을 끊었다.` });
+  });
   const activate = (id: string) => { target = id; };
   const ensureActive = () => { if (interrupted) throw new Error('경고창이 떠서 명령을 멈췄다.'); };
-  try { return await Promise.race([executeInner(p, nested, deadline, activate, ensureActive), dialogAppeared]); }
-  finally { off(); }
+  try { return await Promise.race([executeInner(p, nested, deadline, activate, ensureActive), dialogAppeared, cutOff]); }
+  finally { off(); offCut(); }
 }
 async function executeInner(p: Context & { argv: string[] }, nested: boolean, deadline: number, activate: (id: string) => void, ensureActive: () => void): Promise<Result> {
   const [name = '', ...args] = p.argv;

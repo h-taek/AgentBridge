@@ -13,7 +13,7 @@ vi.mock('../live', () => ({ whenOpened: f.whenOpened, markReplacing: f.markRepla
 vi.mock('../open', () => ({ openAgentTab: f.openAgentTab }));
 vi.mock('../viewport', () => ({ viewportOf: () => ({ kind: 'responsive' }), presetViewport: vi.fn(), setViewport: vi.fn() }));
 import { execute, particle, scriptBody } from './command';
-import { agentTabId, grant } from './owners';
+import { agentTabId, cut, grant } from './owners';
 import { t } from '../../../i18n';
 import { checkApproval } from './approval';
 import * as api from '../api';
@@ -85,6 +85,16 @@ describe('브라우저 명령', () => {
     f.dialog = dialog;
     for (const listener of f.dialogListeners) listener(dialog);
     expect((await result).stdout).toBe('경고창이 떴다(alert): "알림". browser dialog로 답한다.');
+  });
+  it('사용자가 조작을 끊으면 돌던 명령이 그 자리에서 끝나고 그 탭을 더는 다루지 못한다', async () => {
+    // 잡는 결함: 띠의 '조작 끊기'를 눌러도 돌던 명령이 끝까지 돌거나, 끊은 뒤에도 같은 세션이 그 탭을 계속 조작한다(spec/02 6.10절).
+    f.apiCall.mockImplementation(() => new Promise(() => {}));
+    const result = run('js', id, 'document.title');
+    await vi.waitFor(() => expect(f.apiCall).toHaveBeenCalled());
+    cut('screen-tab');
+    expect(await result).toEqual({ exitCode: 1, stdout: '', stderr: `agentbridge: 사용자가 ${id} 조작을 끊었다.` });
+    expect((await run('click', id, '1,2')).stderr).toBe(`agentbridge: ${id}은 이 세션이 다룰 수 있는 탭이 아니다.`);
+    expect(f.input).not.toHaveBeenCalled();
   });
   it('경고창이 없는 탭에 답하면 경고창이 없다고 알린다', async () => {
     expect((await run('dialog', id, 'accept')).stderr).toBe(`agentbridge: ${id}에 떠 있는 경고창이 없다.`);
