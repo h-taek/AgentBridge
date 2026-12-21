@@ -11,6 +11,9 @@ const m = vi.hoisted(() => ({
   groups: {} as Record<string, string | null>,
   at: null as null | [number, number],
   handler: null as null | ((e: { payload: unknown }) => void),
+  copies: [] as Array<[string[], string, boolean]>,
+  copy: vi.fn(),
+  confirm: vi.fn(),
 }));
 
 vi.mock('./Stage', () => ({
@@ -27,16 +30,27 @@ vi.mock('../state/store', () => ({
   openFileTab: (p: string) => m.opened.push(`${p}@focus`),
   openWorkspace: (p: string) => m.workspaces.push(p),
 }));
+vi.mock('../panels/files/api', () => ({
+  fsCopy: (sources: string[], dir: string, replace: boolean) => (m.copies.push([sources, dir, replace]), m.copy(replace)),
+}));
+vi.mock('../overlays', () => ({ confirm: m.confirm, toast: vi.fn() }));
 vi.mock('@tauri-apps/api/event', () => ({
   listen: async (_name: string, handler: (e: { payload: unknown }) => void) => ((m.handler = handler), () => undefined),
 }));
 
+// jsdom에는 점 아래 요소 찾기가 없다. 기본은 아무 요소도 없다(트리 밖)이고, 트리 시험이 바꾼다.
+const under = vi.fn((_x: number, _y: number): Element | null => null);
+document.elementFromPoint = under;
+
 const { live } = await import('../tabs/session/live');
+const { AppError } = await import('../invoke');
 const { beginFileDrag, moveFileDrag, endFileDrag, listenFileDrops } = await import('./fileDrop');
 const { setZoomLevel } = await import('../ui/zoomLevel');
 
 beforeEach(() => {
-  Object.assign(m, { target: null, hints: [], opened: [], workspaces: [], inserted: [], dropped: [] });
+  Object.assign(m, { target: null, hints: [], opened: [], workspaces: [], inserted: [], dropped: [], copies: [] });
+  m.copy.mockReset().mockResolvedValue([]);
+  m.confirm.mockReset();
   m.groups = { gs: 'tab-s', ge: 'tab-e' };
   live.clear();
   live.set('tab-s', {
@@ -105,5 +119,42 @@ describe('file drag and drop', () => {
     expect(m.at).toEqual([1000, 500]);
     m.handler!({ payload: { phase: 'leave', shift: false } });
     setZoomLevel(1);
+  });
+
+  // 잡는 결함: 파일 트리에 놓은 Finder 파일이 탭으로 열리거나, 파일 줄 위에 놓았는데 그 파일 자리(폴더가 아닌 곳)로 복사하거나,
+  // 같은 이름이 있는데 묻지 않고 바꾼다. 기대값 출처: spec/02 6.3절(폴더 줄은 그 폴더, 파일 줄은 든 폴더, 같은 이름은 확인 뒤 바꾸기).
+  it('copies Finder items into the folder under the pointer in the file tree, asking before replacing', async () => {
+    const tree = document.createElement('div');
+    tree.dataset.probe = 'files.tree';
+    tree.innerHTML = '<div class="rsec" data-path="/w"></div><div class="fr" data-path="/w/src" data-dir=""></div><div class="fr" data-path="/w/src/a.ts"></div>';
+    document.body.append(tree);
+    const rows = tree.querySelectorAll<HTMLElement>('[data-path]');
+    m.target = { gid: 'gs', zone: 'center' };
+
+    under.mockReturnValue(rows[2]);
+    beginFileDrag('finder', ['/x/a.png'], [false], false);
+    moveFileDrag(10, 10, false);
+    expect(rows[1].classList.contains('drop-into')).toBe(true);
+    await endFileDrag(10, 10, false);
+    expect(m.copies).toEqual([[['/x/a.png'], '/w/src', false]]);
+    expect(m.opened).toEqual([]);
+    expect(rows[1].classList.contains('drop-into')).toBe(false);
+
+    m.copies.length = 0;
+    m.copy.mockImplementation(async (replace: boolean) => {
+      if (!replace) throw new AppError('invalid', '이미 있다', { reason: 'exists', names: ['a.png'] });
+      return [];
+    });
+    m.confirm.mockResolvedValue('replace');
+    under.mockReturnValue(rows[0]);
+    beginFileDrag('finder', ['/x/a.png'], [false], false);
+    await endFileDrag(10, 10, false);
+    expect(m.confirm).toHaveBeenCalledTimes(1);
+    expect(m.copies).toEqual([
+      [['/x/a.png'], '/w', false],
+      [['/x/a.png'], '/w', true],
+    ]);
+    under.mockReset().mockReturnValue(null);
+    tree.remove();
   });
 });

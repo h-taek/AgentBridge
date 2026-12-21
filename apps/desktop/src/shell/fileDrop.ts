@@ -3,10 +3,14 @@
 //   - 그냥 놓기: 놓은 칸에 탭으로 연다. 칸 가장자리면 그쪽으로 나눠 연다(탭 끌기와 같은 판정 · 같은 면). 칸 가운데이고 그 칸의
 //     보이는 탭이 세션 · 터미널이면 면 가운데에 Shift 안내를 띄운다. Finder 폴더는 새 프로젝트로 연다. 트리 줄을 칸 밖에 놓으면
 //     아무 일도 없다.
+//   - Finder 항목을 오른쪽 파일 트리에 놓으면 놓은 폴더로 복사한다(VS Code 탐색기). 같은 이름이 있으면 바꿀지 묻는다.
 //   - Shift 놓기: 세션 · 터미널 탭이면 경로를 입력에 넣는다. 끄는 도중 Shift가 한 번 보이면 놓을 때까지 유지한다(익스텐션의
 //     래치). 그동안 그 터미널 자리 안쪽 8px에 점선 테두리를 띄우고, 넣지 못하면 결과를 2.6초 띄운다.
 import { listen } from '@tauri-apps/api/event';
 import { t } from '../i18n';
+import { AppError } from '../invoke';
+import { confirm, toast } from '../overlays';
+import { fsCopy } from '../panels/files/api';
 import { openFileTab, openFileTabIn, openWorkspace, state } from '../state/store';
 import { live, type LiveTab } from '../tabs/session/live';
 import { zoom } from '../ui/zoomLevel';
@@ -22,7 +26,11 @@ interface Drag {
   shift: boolean;
 }
 
-type Decision = { kind: 'insert'; tab: LiveTab } | { kind: 'open'; gid: string; zone: 'center' | 'right' | 'down' } | null;
+type Decision =
+  | { kind: 'insert'; tab: LiveTab }
+  | { kind: 'open'; gid: string; zone: 'center' | 'right' | 'down' }
+  | { kind: 'copy'; dir: string }
+  | null;
 
 const INSET = 8;
 const REPORT_MS = 2600;
@@ -40,8 +48,40 @@ function liveIn(gid: string): LiveTab | undefined {
   return undefined;
 }
 
+/**
+ * 그 점(창 안 CSS 픽셀)이 파일 트리 위면 Finder 항목을 받을 폴더: 폴더 줄 · 뿌리 머리면 그 폴더, 파일 줄이면 그 파일이 든 폴더,
+ * 빈 곳이면 그 위 뿌리(위에 뿌리가 없으면 첫 뿌리). 트리 밖이면 null.
+ */
+export function treeDropDir(x: number, y: number): string | null {
+  const at = document.elementFromPoint(x, y);
+  const tree = at?.closest('[data-probe="files.tree"]');
+  if (!at || !tree) return null;
+  const row = at.closest<HTMLElement>('.fr[data-path], .rsec[data-path]');
+  if (row?.dataset.path) {
+    const p = row.dataset.path;
+    return row.classList.contains('rsec') || row.dataset.dir !== undefined ? p : p.slice(0, p.lastIndexOf('/')) || '/';
+  }
+  let root: string | null = null;
+  for (const r of tree.querySelectorAll<HTMLElement>('.rsec[data-path]')) {
+    if (root === null || r.getBoundingClientRect().top <= y) root = r.dataset.path ?? root;
+  }
+  return root;
+}
+
+let marked: HTMLElement | null = null;
+/** 놓을 폴더 줄을 칠한다(보이는 줄일 때). */
+function markInto(dir: string | null): void {
+  marked?.classList.remove('drop-into');
+  marked = dir ? document.querySelector<HTMLElement>(`[data-probe="files.tree"] [data-path="${CSS.escape(dir)}"]`) : null;
+  marked?.classList.add('drop-into');
+}
+
 function decide(x: number, y: number): Decision {
   if (!drag) return null;
+  if (drag.source === 'finder') {
+    const dir = treeDropDir(x, y);
+    if (dir) return { kind: 'copy', dir };
+  }
   const target = fileDropTarget(x, y);
   if (!target) return null;
   const tab = liveIn(target.gid);
@@ -77,6 +117,12 @@ function report(tab: LiveTab, message: string): void {
 }
 
 function render(d: Decision): void {
+  markInto(d?.kind === 'copy' ? d.dir : null);
+  if (d?.kind === 'copy') {
+    showFileDrop(null);
+    hideZone();
+    return;
+  }
   if (d?.kind === 'insert') {
     showFileDrop(null);
     placeZone(d.tab, t('shell.drop.insert'), false);
@@ -87,6 +133,7 @@ function render(d: Decision): void {
 }
 
 function clear(): void {
+  markInto(null);
   showFileDrop(null);
   hideZone();
   drag = null;
@@ -123,7 +170,40 @@ export async function endFileDrag(x: number, y: number, shift: boolean, paths?: 
     if (failed) report(d.tab, failed);
     return;
   }
+  if (d?.kind === 'copy') {
+    await copyInto(all, d.dir);
+    return;
+  }
   open(source, all, kinds, d);
+}
+
+/** 같은 이름이 있어 거절됐으면 그 이름들. */
+function takenNames(e: unknown): string[] | null {
+  const data = e instanceof AppError ? (e.data as { reason?: string; names?: string[] } | undefined) : undefined;
+  return data?.reason === 'exists' && Array.isArray(data.names) ? data.names : null;
+}
+
+const failed = (e: unknown) => void toast({ kind: 'error', message: t('files.failed', [e instanceof Error ? e.message : String(e)]) });
+
+/** Finder 항목을 폴더로 복사한다. 같은 이름이 있으면 바꿀지 묻고, 바꾸면 있던 것은 휴지통으로 간다(spec/02 6.3절). */
+async function copyInto(paths: string[], dir: string): Promise<void> {
+  try {
+    await fsCopy(paths, dir, false);
+    return;
+  } catch (e) {
+    const names = takenNames(e);
+    if (!names) return failed(e);
+    const pick = await confirm({
+      title: t('files.dropExists', [names.join(', ')]),
+      actions: [
+        { id: 'cancel', label: t('shell.common.cancel') },
+        { id: 'replace', label: t('files.replace'), primary: true },
+      ],
+      probe: 'files.drop.exists',
+    });
+    if (pick !== 'replace') return;
+  }
+  await fsCopy(paths, dir, true).catch(failed);
 }
 
 /** 그냥 놓기: 파일은 탭으로, Finder 폴더는 새 프로젝트로. 트리 줄은 칸 밖에 놓으면 아무 일도 없고, 트리 폴더는 열 것이 없다(VS Code와 같다). */

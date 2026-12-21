@@ -109,6 +109,11 @@ export const fsWrite = (path: string, content: string, expectedVersion: string |
 export const fsCreate = (path: string, isDir: boolean) => fsCall<void>('fs_create', { path, isDir });
 /** 받을 이름이 이미 있으면 `invalid`(`data.reason: 'exists'`). 뿌리 자체는 `data.reason: 'root'`. */
 export const fsRename = (from: string, to: string) => fsCall<void>('fs_rename', { from, to });
+/**
+ * 항목들을 폴더 `dir`로 복사한다(파일 트리에 놓기). 같은 이름이 있으면 `replace`가 아닐 때 복사하지 않고 `invalid`
+ * (`data.reason: 'exists'`, `data.names`). `replace`면 있던 것을 휴지통에 넣고 복사한다. 복사한 경로를 돌려준다.
+ */
+export const fsCopy = (sources: string[], dir: string, replace: boolean) => fsCall<string[]>('fs_copy', { sources, dir, replace });
 export const fsTrash = (path: string) => fsCall<void>('fs_trash', { path });
 export const fsReveal = (path: string) => fsCall<void>('fs_reveal', { path });
 /** 초점 워크스페이스의 작업 공간 뿌리 전부에서 파일 이름을 찾는다(`.gitignore`·기본 제외 목록은 빼고). */

@@ -429,6 +429,78 @@ pub fn rename(from: &Path, to: &Path) -> AppResult<()> {
     })
 }
 
+/// 항목 하나를 `to`로 복사한다. 폴더는 안까지, 링크는 링크 그대로 복사한다.
+fn copy_entry(from: &Path, to: &Path) -> std::io::Result<()> {
+    let meta = std::fs::symlink_metadata(from)?;
+    if meta.file_type().is_symlink() {
+        std::os::unix::fs::symlink(std::fs::read_link(from)?, to)
+    } else if meta.is_dir() {
+        std::fs::create_dir(to)?;
+        std::fs::set_permissions(to, meta.permissions())?;
+        for item in std::fs::read_dir(from)? {
+            let item = item?;
+            copy_entry(&item.path(), &to.join(item.file_name()))?;
+        }
+        Ok(())
+    } else {
+        std::fs::copy(from, to).map(|_| ())
+    }
+}
+
+/// 항목들을 폴더 `dir`로 복사한다(파일 트리에 놓기, spec/02 6.3절). 원래 자리(`dir`)에 다시 놓은 항목은 건너뛰고, 폴더를 자기 안으로는
+/// 복사하지 않는다(`invalid`). 같은 이름이 있으면 `replace`가 아닐 때 아무것도 복사하지 않고 `invalid`(`data.reason: 'exists'`,
+/// `data.names`)로 거절한다. `replace`면 있던 것을 휴지통으로 옮긴 뒤 복사한다. 복사한 경로를 돌려준다.
+pub fn copy_into(sources: &[PathBuf], dir: &Path, replace: bool) -> AppResult<Vec<PathBuf>> {
+    if !std::fs::metadata(dir)?.is_dir() {
+        return Err(AppError::new(
+            INVALID,
+            format!("폴더가 아니다: {}", dir.display()),
+        ));
+    }
+    let mut plan = Vec::new();
+    let mut taken = Vec::new();
+    for from in sources {
+        std::fs::symlink_metadata(from)?;
+        let Some(name) = from.file_name() else {
+            return Err(AppError::new(
+                INVALID,
+                format!("이름이 없다: {}", from.display()),
+            ));
+        };
+        if from.parent() == Some(dir) {
+            continue;
+        }
+        if dir.starts_with(from) {
+            return Err(AppError::new(
+                INVALID,
+                format!("폴더를 자기 안으로 복사할 수 없다: {}", from.display()),
+            )
+            .with_data(json!({ "reason": "inside" })));
+        }
+        let to = dir.join(name);
+        if std::fs::symlink_metadata(&to).is_ok() {
+            taken.push(name.to_string_lossy().into_owned());
+        }
+        plan.push((from.clone(), to));
+    }
+    if !taken.is_empty() && !replace {
+        return Err(AppError::new(
+            INVALID,
+            format!("이미 같은 이름이 있다: {}", taken.join(", ")),
+        )
+        .with_data(json!({ "reason": "exists", "names": taken })));
+    }
+    let mut done = Vec::new();
+    for (from, to) in plan {
+        if std::fs::symlink_metadata(&to).is_ok() {
+            trash(&to)?;
+        }
+        copy_entry(&from, &to)?;
+        done.push(to);
+    }
+    Ok(done)
+}
+
 /// 휴지통으로 옮긴다. Finder 자동화(승인 창)가 아니라 NSFileManager로 옮기고, 실패하면 지우지 않고 오류로 돌려준다.
 pub fn trash(path: &Path) -> AppResult<()> {
     std::fs::symlink_metadata(path)?;

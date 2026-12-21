@@ -166,6 +166,30 @@ impl Fs {
         ops::rename(&real_from, &real_to)
     }
 
+    /// 항목들을 폴더로 복사한다(파일 트리에 놓기). 받을 폴더와 받을 이름은 항목 만들기와 같은 허용을 본다.
+    pub fn copy_into(
+        &self,
+        sources: Vec<PathBuf>,
+        dir: PathBuf,
+        replace: bool,
+    ) -> AppResult<Vec<PathBuf>> {
+        let real_dir = self.check(&dir, Op::Entry)?;
+        let mut real = Vec::with_capacity(sources.len());
+        for source in &sources {
+            real.push(self.check(source, Op::Entry)?);
+            if let Some(name) = source.file_name() {
+                self.check(&real_dir.join(name), Op::Entry)?;
+            }
+        }
+        // 화면이 넘긴 폴더 기준 경로로 돌려준다(실제 경로로 풀면 `/private/var`처럼 화면의 트리 경로와 어긋난다).
+        let done = ops::copy_into(&real, &real_dir, replace)?;
+        Ok(done
+            .iter()
+            .filter_map(|p| p.file_name())
+            .map(|name| dir.join(name))
+            .collect())
+    }
+
     pub fn trash(&self, path: PathBuf) -> AppResult<()> {
         let real = self.check(&path, Op::Entry)?;
         self.access().reject_root(&real)?;
@@ -261,6 +285,17 @@ async fn fs_rename(fs: State<'_, Fs>, from: PathBuf, to: PathBuf) -> AppResult<(
 }
 
 #[tauri::command]
+async fn fs_copy(
+    fs: State<'_, Fs>,
+    sources: Vec<PathBuf>,
+    dir: PathBuf,
+    replace: bool,
+) -> AppResult<Vec<PathBuf>> {
+    let fs = fs.inner().clone();
+    blocking(move || fs.copy_into(sources, dir, replace)).await
+}
+
+#[tauri::command]
 async fn fs_trash(fs: State<'_, Fs>, path: PathBuf) -> AppResult<()> {
     let fs = fs.inner().clone();
     blocking(move || fs.trash(path)).await
@@ -317,6 +352,7 @@ pub fn handler<R: Runtime>() -> impl Fn(Invoke<R>) -> bool + Send + Sync + 'stat
         fs_write,
         fs_create,
         fs_rename,
+        fs_copy,
         fs_trash,
         fs_reveal,
         fs_find,

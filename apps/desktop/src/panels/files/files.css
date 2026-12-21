@@ -55,6 +55,11 @@
   background: var(--pick);
   color: var(--ink);
 }
+/* Finder 파일을 놓을 폴더 줄(spec/02 6.3절). */
+.ftree .fr.drop-into,
+.ftree .rsec.drop-into {
+  background: var(--sel);
+}
 /* 꺾쇠 칸은 폴더 아이콘 쪽으로 4px 붙인다(아이콘 자리는 그대로). 안내선(tree.ts GUIDE_BASE)도 같이 옮긴다. */
 .ftree .fr .tw {
   width: 18px;

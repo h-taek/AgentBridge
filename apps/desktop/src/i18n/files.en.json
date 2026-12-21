@@ -12,5 +12,7 @@
   "exists": "A file or folder '{0}' already exists at this location",
   "failed": "{0}",
   "saveRootsFailed": "Could not save the project folders: {0}",
-  "dragCount": "{0} items"
+  "dragCount": "{0} items",
+  "dropExists": "Something with the same name is already there: {0}",
+  "replace": "Replace"
 }

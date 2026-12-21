@@ -537,6 +537,7 @@ function FileRow(props: {
       style={{ 'padding-left': `${10 + props.row.depth * INDENT}px` }}
       data-probe={sel() ? 'files.row.sel' : 'files.row'}
       data-path={props.row.path}
+      data-dir={props.row.isDir ? '' : undefined}
       data-git={git()?.cls}
       onClick={(e) => props.onClick(e)}
       onPointerDown={(e) => props.onPointerDown(e)}

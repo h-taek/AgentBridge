@@ -105,6 +105,51 @@ fn rename_does_not_overwrite_and_roots_are_not_moved() {
     assert!(f.ws.join("a.txt").exists());
 }
 
+// 잡는 결함: 파일 트리에 놓은 항목이 같은 이름의 파일을 묻지 않고 덮어 그 내용을 잃거나, 거절하면서 일부는 이미 복사해 둔다.
+// 폴더를 안 내용 없이 복사하거나, 폴더를 자기 안으로 복사해 끝없이 내려간다. 원래 폴더에 다시 놓은 파일을 같은 이름으로 보고
+// 거절한다(바꾸기를 고르면 원본을 휴지통에 넣게 된다). 기대값 출처: spec/02 6.3절 '파일 끌어 놓기'.
+#[test]
+fn copying_into_a_folder_asks_before_replacing_and_copies_folders_whole() {
+    let f = fixture(None);
+    write(&f.out.join("a.txt"), "new");
+    write(&f.out.join("pics/deep/p.txt"), "p");
+    write(&f.ws.join("a.txt"), "old");
+
+    let err =
+        f.fs.copy_into(
+            vec![f.out.join("pics"), f.out.join("a.txt")],
+            f.ws.clone(),
+            false,
+        )
+        .unwrap_err();
+    assert_eq!(err.kind, INVALID);
+    assert_eq!(
+        err.data,
+        Some(json!({ "reason": "exists", "names": ["a.txt"] }))
+    );
+    assert_eq!(std::fs::read_to_string(f.ws.join("a.txt")).unwrap(), "old");
+    assert!(!f.ws.join("pics").exists());
+
+    let done =
+        f.fs.copy_into(vec![f.out.join("pics")], f.ws.clone(), false)
+            .unwrap();
+    assert_eq!(done, vec![f.ws.join("pics")]);
+    assert_eq!(
+        std::fs::read_to_string(f.ws.join("pics/deep/p.txt")).unwrap(),
+        "p"
+    );
+
+    assert_eq!(
+        f.fs.copy_into(vec![f.ws.join("a.txt")], f.ws.clone(), false)
+            .unwrap(),
+        Vec::<PathBuf>::new()
+    );
+    let inside =
+        f.fs.copy_into(vec![f.ws.join("pics")], f.ws.join("pics/deep"), false)
+            .unwrap_err();
+    assert_eq!(inside.data, Some(json!({ "reason": "inside" })));
+}
+
 // 잡는 결함: 파일 찾기가 `.gitignore`로 뺀 파일이나 `.git` 안 파일을 내놓거나, 더한 뿌리를 찾지 않거나, 경로를 뿌리 폴더
 // 이름부터 적지 않는다(spec/02 6.4절 •2.3).
 #[test]
@@ -778,7 +823,9 @@ fn find_matches_a_nested_root_file_by_the_outer_roots_path_too() {
     let f = fixture(None);
     write(&f.ws.join("sub/only.rs"), "");
     reg(&f.fs, &f.ws, vec![f.ws.clone(), f.ws.join("sub")]);
-    let found = f.fs.find(f.ws.to_str().unwrap(), "ws/sub/only", 10).unwrap();
+    let found =
+        f.fs.find(f.ws.to_str().unwrap(), "ws/sub/only", 10)
+            .unwrap();
     assert_eq!(found.len(), 1, "{found:?}");
     assert_eq!(found[0].path, f.ws.join("sub/only.rs"));
     // 안쪽 뿌리 기준 경로로도 여전히 찾고, 같은 파일이 두 번 나오지 않는다.
