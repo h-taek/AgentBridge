@@ -19,6 +19,10 @@
     'Apple SD Gothic Neo',
     sans-serif;
 }
+/* 검색 창 면은 다른 오버레이(.ovf)보다 옅다(spec/02 6.1절). 입력 줄도 같은 면이다. */
+.search-scrim .spot.ovf {
+  background: rgba(30, 30, 30, 0.6);
+}
 .spot .q {
   height: 56px;
   display: flex;
@@ -28,7 +32,6 @@
   font-size: 20px;
   color: var(--ink);
   letter-spacing: -0.01em;
-  background: #141414;
 }
 .spot .q.has {
   border-bottom: 1px solid rgba(255, 255, 255, 0.08);
