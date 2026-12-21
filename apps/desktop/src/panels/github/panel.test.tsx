@@ -442,3 +442,32 @@ describe('GitHub panel body', () => {
     m.dispose();
   });
 });
+
+describe('GitHub badge', () => {
+  // 잡는 결함: 배지가 열린 PR 수가 아닌 다른 묶음을 세거나, 끝까지 읽지 못한 목록을 전부인 것처럼 보이거나, 0인데 배지를 띄운다
+  // (spec/02 6.1절).
+  it('counts open pull requests, marks a partial list with + and hides zero', async () => {
+    vi.resetModules();
+    const { openBadge } = await import('./model');
+    expect(openBadge(overview())).toBe('4');
+    const all = Array.from({ length: 100 }, (_, i) => pr(i + 1));
+    expect(openBadge(overview({ open: all, more: { ...overview().more, open: true } }))).toBe('100+');
+    expect(openBadge(overview({ open: [] }))).toBe(null);
+  });
+
+  // 잡는 결함: GitHub 쪽을 한 번도 열지 않으면 목록을 읽지 않아 배지가 늘 비어 있다. 반대로 배지가 그려질 때마다 gh를 다시 부른다.
+  it('reads the list once when the badge first shows, without the panel open', async () => {
+    vi.resetModules();
+    api.githubOverview.mockResolvedValue(overview());
+    const { handleFor, openBadge } = await import('./model');
+    const h = handleFor('/ws', '/ws');
+    h.ensureRead();
+    expect(openBadge(h.view.data)).toBe(null);
+    h.ensureRead();
+    await flush();
+    expect(openBadge(h.view.data)).toBe('4');
+    h.ensureRead();
+    await flush();
+    expect(api.githubOverview).toHaveBeenCalledTimes(1);
+  });
+});

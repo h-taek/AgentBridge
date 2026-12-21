@@ -6,6 +6,7 @@ import { batch } from 'solid-js';
 import { createStore, produce } from 'solid-js/store';
 import { MAX, PAGE, githubGroup, githubOverview, githubPrFiles, repoKey, type GroupKey, type Overview, type PrFile } from './api';
 import { guideOf, type Guide } from './guide';
+import { badgeCount } from '../badge';
 
 export type GroupId = GroupKey;
 
@@ -48,6 +49,8 @@ export interface GithubHandle {
   loadMore(id: GroupId): Promise<void>;
   /** 이 목록이 읽힌 저장소(`소유자/레포`). 이 목록에서 나가는 요청이 이 저장소에만 가게 고정하는 값이다. */
   repo(): string | undefined;
+  /** 머리 배지가 처음 보일 때 부른다. 아직 한 번도 읽지 않았으면 읽는다(패널을 열지 않아도 배지가 차게). */
+  ensureRead(): void;
 }
 
 /** 탭 그룹 순서. 문구 시험(github.group.*)이 이 목록을 그대로 가져다 쓴다. */
@@ -73,6 +76,7 @@ function create(cwd: string, workspacePath: string): GithubHandle {
     let running: Promise<void> | null = null;
     let again = false;
     let readAt = 0;
+    let requested = false;
 
     async function loadFiles(number: number): Promise<void> {
       setView('files', number, { state: 'loading' });
@@ -161,6 +165,12 @@ function create(cwd: string, workspacePath: string): GithubHandle {
       onFocus() {
         if (Date.now() - readAt >= FOCUS_MIN_MS) void handle.refresh();
       },
+      ensureRead() {
+        if (requested || readAt > 0 || running) return;
+        requested = true;
+        // 배지는 그리는 도중에 불러, 상태 바꾸기는 그리기가 끝난 뒤로 미룬다.
+        queueMicrotask(() => void handle.refresh());
+      },
       toggleGroup(id) {
         setView('groups', id, !view.groups[id]);
       },
@@ -216,6 +226,13 @@ export function handleFor(cwd: string, workspacePath: string): GithubHandle {
     handles.set(cwd, h);
   }
   return h;
+}
+
+/** 머리 배지: 열린 PR 수. 끝까지 읽지 못했으면 뒤에 '+'. 0이거나 아직 읽지 못했으면 없다(spec/02 6.1절). */
+export function openBadge(data: Overview | null): string | null {
+  const n = data?.open.length ?? 0;
+  if (n === 0) return null;
+  return data!.more.open ? `${badgeCount(n)}+` : badgeCount(n);
 }
 
 /** 시험이 폴더별 상태를 비운다. */

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { badgeCount } from './index';
+import { badgeCount } from '../badge';
 
 describe('Git 배지 수', () => {
   it('999까지는 그대로, 1000부터는 천 단위를 버려 K로 쓴다', () => {
