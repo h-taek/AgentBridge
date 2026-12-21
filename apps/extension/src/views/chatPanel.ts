@@ -23,7 +23,7 @@ import type { CoreApi } from '../core/coreApi';
 import { CoreRequestError, type Disposable } from '../core/coreClient';
 import { assetRootUri } from '../core/assetRoot';
 import { syncIsolatedTrees } from '../core/scmView';
-import { CLI_DISPLAY_NAME } from '../shared/types';
+import { cliDisplayName } from '../shared/types';
 import { createGroupLocker, type GroupLocker } from './groupLock';
 import { closeNeedsPlan, decideClose } from './closeConfirm';
 import {
@@ -46,7 +46,7 @@ function tabTitle(title: string): string {
 
 /** 탭과 목록에 보일 이름: 세션 이름, 없으면 하니스 이름(spec/02 2.5절). */
 function sessionLabel(item: Pick<SessionListItem, 'title' | 'model'>): string {
-  return item.title || (item.model ? CLI_DISPLAY_NAME[item.model] : 'Terminal');
+  return item.title || (item.model ? cliDisplayName(item.model) : 'Terminal');
 }
 
 const noop = (): void => undefined;
@@ -94,7 +94,7 @@ export function parseRestoreState(raw: unknown): RestoreState | null {
   const harness = HARNESSES.includes(h as Harness) ? (h as Harness) : null;
   const title =
     typeof s.title === 'string' ? s.title : typeof s.terminalName === 'string' ? s.terminalName : '';
-  return { sessionId: s.sessionId, harness, title: title || (harness ? CLI_DISPLAY_NAME[harness] : 'Terminal') };
+  return { sessionId: s.sessionId, harness, title: title || (harness ? cliDisplayName(harness) : 'Terminal') };
 }
 
 /**
@@ -1186,7 +1186,7 @@ export class ChatPanel implements TabView {
     const terminalJs = webview.asWebviewUri(vscode.Uri.joinPath(assets, 'out', 'terminal', 'terminalWebview.js'));
     const nonce = getNonce();
     const harness = this.tab.harness ?? 'claude';
-    const modelLabel = this.tab.harness ? CLI_DISPLAY_NAME[this.tab.harness] : 'CLI';
+    const modelLabel = this.tab.harness ? cliDisplayName(this.tab.harness) : 'CLI';
     // TUI 부팅 대기 화면용 에셋 — 하니스 로고 + AgentBridge 마크(데스크톱과 공통 디자인).
     const loadingLogo = webview.asWebviewUri(vscode.Uri.joinPath(assets, 'media', 'logos', `${harness}.svg`));
     // 브랜드 마크는 테마에 맞춰 변형 선택 — 컬러(주황/보라/파랑)는 유지, 계단 회색만 명/암 적응.
@@ -2149,7 +2149,7 @@ export function registerSessionTabs(context: vscode.ExtensionContext, api: CoreA
       return;
     }
     output.log(`New session [${harness}]: cwd=${folder}`);
-    await ChatPanel.open({ harness, title: CLI_DISPLAY_NAME[harness], preserveFocus: false, createIn: folder });
+    await ChatPanel.open({ harness, title: cliDisplayName(harness), preserveFocus: false, createIn: folder });
   };
 
   context.subscriptions.push(
@@ -2210,7 +2210,7 @@ export function registerSessionTabs(context: vscode.ExtensionContext, api: CoreA
       }
       const items: SessionChoice[] = sessions.map((s) => ({
         label: sessionLabel(s),
-        description: `${s.model ? CLI_DISPLAY_NAME[s.model] : 'Terminal'} · ${s.running ? 'active' : timeAgo(s.lastChattedAt ?? s.createdAt)}`,
+        description: `${s.model ? cliDisplayName(s.model) : 'Terminal'} · ${s.running ? 'active' : timeAgo(s.lastChattedAt ?? s.createdAt)}`,
         session: s,
       }));
       const picked = await vscode.window.showQuickPick(items, { placeHolder: vscode.l10n.t('Select a session') });

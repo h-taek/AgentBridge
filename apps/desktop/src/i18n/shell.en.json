@@ -63,6 +63,8 @@
   "conn.replaceTitle": "Switching to the new version will end {0} running session(s).",
   "conn.replace": "Switch to New Core",
   "conn.updateNeeded": "A newer AgentBridge core is in use. Update this app.",
+  "updater.ready": "Installed version {0}. Restart to apply it.",
+  "updater.restart": "Restart",
   "conn.failed": "Could not connect to the core: {0}",
   "conn.retry": "Retry",
   "workspace.blocked": "{0} — {1}",

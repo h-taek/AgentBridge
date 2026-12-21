@@ -75,6 +75,8 @@ struct Inner {
     /// `quit_continue`로 끝내기로 한 뒤에는 더 막지 않는다.
     confirmed: bool,
     next_id: u64,
+    /// 이 종료는 재시작이다(`request_restart`). 대기가 앱을 끄지 않고 끝나면(취소·ack 시한 초과·늦은 ack·문서 재로드) 내린다.
+    restart: bool,
     /// 지금 대기가 시스템 종료 요청(재시동·로그아웃·Dock 종료, AppKit `applicationShouldTerminate:`)에 '나중에 답함'으로
     /// 답해 둔 것이라 AppKit에 답을 한 번 보내야 한다. 대기와 같이 생기고 같이 지워진다.
     system_reply_owed: bool,
@@ -175,6 +177,7 @@ impl Quit {
         {
             s.pending = None;
             s.guard = false;
+            s.restart = false;
             let owed = std::mem::take(&mut s.system_reply_owed);
             drop(s);
             self.answer(owed, false);
@@ -192,6 +195,7 @@ impl Quit {
         if !pending.acked && now >= pending.deadline {
             s.pending = None;
             s.guard = false;
+            s.restart = false;
             let owed = std::mem::take(&mut s.system_reply_owed);
             drop(s);
             self.answer(owed, false);
@@ -209,6 +213,7 @@ impl Quit {
         let mut s = self.state.lock().unwrap();
         if s.pending.is_some_and(|p| p.id == id) {
             s.pending = None;
+            s.restart = false;
             let owed = std::mem::take(&mut s.system_reply_owed);
             drop(s);
             self.answer(owed, false);
@@ -254,6 +259,7 @@ impl Quit {
         s.generation += 1;
         s.guard = false;
         s.pending = None;
+        s.restart = false;
         let owed = std::mem::take(&mut s.system_reply_owed);
         drop(s);
         self.answer(owed, false);
@@ -609,11 +615,33 @@ pub fn app_menu<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
     Ok(menu)
 }
 
-/// `lib.rs`의 메뉴 이벤트가 부른다. 가드가 켜져 있으면 확인 흐름으로, 꺼져 있으면 바로 끝낸다.
-pub fn on_menu_event<R: Runtime>(app: &AppHandle<R>, event: MenuEvent) {
-    if event.id() == QUIT_MENU_ID && !hold_and_notify(app, Source::Quit, false, false, ACK_LIMIT) {
+/// 앱 종료를 요청한다. 가드가 켜져 있으면 확인 흐름으로, 꺼져 있으면 바로 끝낸다.
+fn request_quit<R: Runtime>(app: &AppHandle<R>) {
+    if !hold_and_notify(app, Source::Quit, false, false, ACK_LIMIT) {
         app.exit(0);
     }
+}
+
+/// `lib.rs`의 메뉴 이벤트가 부른다.
+pub fn on_menu_event<R: Runtime>(app: &AppHandle<R>, event: MenuEvent) {
+    if event.id() == QUIT_MENU_ID {
+        request_quit(app);
+    }
+}
+
+/// 재시작을 요청한다(spec/02 6.11절). 앱을 끌 때와 같은 확인을 거치고, 끝나면 `lib.rs`가 `RunEvent::Exit`에서
+/// [`restart_requested`]를 보고 다시 띄운다.
+pub fn request_restart<R: Runtime>(app: &AppHandle<R>) {
+    if let Some(quit) = app.try_state::<Quit>() {
+        quit.state.lock().unwrap().restart = true;
+    }
+    request_quit(app);
+}
+
+/// 이 종료가 재시작인가.
+pub fn restart_requested<R: Runtime>(app: &AppHandle<R>) -> bool {
+    app.try_state::<Quit>()
+        .is_some_and(|quit| quit.state.lock().unwrap().restart)
 }
 
 #[cfg(test)]
@@ -976,6 +1004,31 @@ mod tests {
             // 늦은 타이머가 다시 돌아도 두 번 답하지 않는다.
             assert!(!quit.expire(1, t0 + LIMIT * 2));
             assert_eq!(sent.lock().unwrap().len(), 1, "{name}: 한 번만");
+        }
+    }
+
+    // 잡는 결함: 재시작을 취소했는데(또는 확인 창이 답 없이 풀렸는데) 다음 ⌘Q가 재시작이 되거나, 확인한 재시작이 그냥 종료가 된다.
+    #[test]
+    fn a_restart_is_kept_when_confirmed_and_dropped_when_its_pending_ends_without_quitting() {
+        let t0 = Instant::now();
+        type End = fn(&Quit, Instant);
+        let endings: [(&str, End); 5] = [
+            ("확인", |q, _| assert_eq!(q.confirm(1), Some(false))),
+            ("취소", |q, _| assert!(q.cancel(1))),
+            ("ack 없이 시한", |q, t| assert!(q.expire(1, t + LIMIT))),
+            ("늦은 ack", |q, t| assert!(!q.ack(1, t + LIMIT))),
+            ("문서 다시 로드", |q, _| q.page_loading()),
+        ];
+        for (name, end) in endings {
+            let quit = Quit::default();
+            quit.set_guard(true, 0);
+            quit.state.lock().unwrap().restart = true;
+            assert_eq!(
+                quit.request(false, t0, LIMIT),
+                Decision::Hold { id: 1, fresh: true }
+            );
+            end(&quit, t0);
+            assert_eq!(quit.state.lock().unwrap().restart, name == "확인", "{name}");
         }
     }
 

@@ -19,6 +19,7 @@ pub mod mobile;
 pub mod probe;
 pub mod procs;
 pub mod quit;
+pub mod updater;
 
 use tauri::{AppHandle, Manager, RunEvent, Runtime, Url, WebviewWindowBuilder, ipc::Invoke};
 
@@ -39,9 +40,10 @@ pub enum Module {
     Quit,
     Keys,
     Kernel,
+    Updater,
 }
 
-const PREFIXES: [(&str, Module); 12] = [
+const PREFIXES: [(&str, Module); 13] = [
     ("core_link_", Module::CoreLink),
     ("app_store_", Module::AppStore),
     ("env_", Module::Env),
@@ -54,6 +56,7 @@ const PREFIXES: [(&str, Module); 12] = [
     ("quit_", Module::Quit),
     ("keys_", Module::Keys),
     ("kernel_", Module::Kernel),
+    ("updater_", Module::Updater),
 ];
 
 /// 명령 이름의 접두사로 모듈을 고른다. 어느 모듈의 것도 아니면 `None`이다.
@@ -87,6 +90,7 @@ pub fn dispatcher<R: Runtime>() -> impl Fn(Invoke<R>) -> bool + Send + Sync + 's
     let quit = quit::handler::<R>();
     let keys = keys::handler::<R>();
     let kernel = kernel::handler::<R>();
+    let updater = updater::handler::<R>();
     move |invoke| {
         let command = invoke.message.command().to_string();
         let label = invoke.message.webview().label().to_string();
@@ -106,6 +110,7 @@ pub fn dispatcher<R: Runtime>() -> impl Fn(Invoke<R>) -> bool + Send + Sync + 's
             Some(Module::Quit) => quit(invoke),
             Some(Module::Keys) => keys(invoke),
             Some(Module::Kernel) => kernel(invoke),
+            Some(Module::Updater) => updater(invoke),
             None => false,
         }
     }
@@ -123,6 +128,7 @@ fn init_modules<R: Runtime>(app: &AppHandle<R>) -> AppResult<()> {
     mobile::init(app)?;
     quit::init(app)?;
     kernel::init(app)?;
+    updater::init(app)?;
     probe::init(app)
 }
 
@@ -139,6 +145,7 @@ fn setup_app<R: Runtime>(
 }
 
 fn exit_modules<R: Runtime>(app: &AppHandle<R>) {
+    updater::on_exit(app);
     probe::on_exit(app);
     quit::on_exit(app);
     drop::on_exit(app);
@@ -227,6 +234,7 @@ pub fn run() {
         .try_init();
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .invoke_handler(dispatcher())
         .on_window_event(quit::on_window_event)
         .on_page_load(|webview, payload| {
@@ -252,7 +260,13 @@ pub fn run() {
         .expect("AgentBridge 앱을 만들지 못했다")
         .run(|app, event| match event {
             RunEvent::ExitRequested { api, code, .. } => quit::on_exit_requested(app, &api, code),
-            RunEvent::Exit => exit_modules(app),
+            RunEvent::Exit => {
+                exit_modules(app);
+                // 업데이트 뒤 재시작(spec/02 6.11절). 모듈 정리를 마친 뒤 새로 설치된 앱을 띄우고 끝난다.
+                if quit::restart_requested(app) {
+                    tauri::process::restart(&app.env());
+                }
+            }
             _ => {}
         });
 }

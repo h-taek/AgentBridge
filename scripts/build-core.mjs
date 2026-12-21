@@ -7,7 +7,8 @@
 //
 // 대상: `--extension`(기본), `--desktop`. 둘을 함께 줄 수 있다. 대상을 주지 않으면 익스텐션이라 익스텐션 패키징 흐름은 그대로다.
 //
-// 버전: 개발 빌드는 '<package.json version>+dev.<빌드 시각 UTC YYYYMMDDHHmmssSSS>.<무작위 4자>'(입력이 바뀔 때만 새로 짓는다),
+// 버전: core 버전은 Cargo.toml [workspace.package] version이다(spec/03 2.2절, 익스텐션 · 데스크톱 버전과 따로).
+// 개발 빌드는 '<core 버전>+dev.<빌드 시각 UTC YYYYMMDDHHmmssSSS>.<무작위 4자>'(입력이 바뀔 때만 새로 짓는다),
 // `--dist`면 배포 빌드라 semver만. cargo만으로 만든 빌드는 '<version>+dev.local'이다(crates/core/build.rs).
 import { execFileSync } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
@@ -20,7 +21,16 @@ const dist = process.argv.includes('--dist');
 const wantDesktop = process.argv.includes('--desktop');
 const wantExtension = process.argv.includes('--extension') || !wantDesktop;
 
-const semver = JSON.parse(readFileSync(join(repo, 'package.json'), 'utf8')).version;
+/** Cargo.toml의 [workspace.package] version. */
+function coreVersion() {
+  const toml = readFileSync(join(repo, 'Cargo.toml'), 'utf8');
+  const section = toml.split(/^\[/m).find((s) => s.startsWith('workspace.package]'));
+  const v = section?.match(/^version\s*=\s*"([^"]+)"/m)?.[1];
+  if (!v) throw new Error('Cargo.toml [workspace.package]에 version이 없다');
+  return v;
+}
+
+const semver = coreVersion();
 
 function run(cmd, args, opts = {}) {
   execFileSync(cmd, args, { cwd: repo, stdio: 'inherit', ...opts });

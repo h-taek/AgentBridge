@@ -7,3 +7,5 @@ export const CLI_DISPLAY_NAME: Record<Harness, string> = {
   codex: 'Codex',
   agy: 'Antigravity',
 };
+/** 하니스 표시 이름. 모르는 하니스(새 core가 더한 값)는 받은 값 그대로(spec/03 2.2절). */
+export const cliDisplayName = (h: string): string => CLI_DISPLAY_NAME[h as Harness] ?? h;

@@ -9,6 +9,10 @@
 // 3. 봉투 검사: jsonrpc가 "2.0"이고, 이벤트는 id 없이 method, 답은 id와 result, 오류는 id와 정수 error.code가 있다.
 // 4. 값 검사: 견본이 적은 경로마다 정수 칸은 정수, 생략 칸은 부모 객체가 있고 키가 없음, null 칸은 null.
 // 5. 타입 검사: 견본마다 `const s: <타입> = <값>;`을 tsc(strict)로 돌린다.
+// 6. 호환 검사: 발행 때 남긴 같은 세대의 타입(packages/ui/protocol-released/<core 버전>/)마다 지금 타입이 옛 화면을
+//    깨지 않는지 본다(spec/03 2.2절, packages/ui/scripts/protocolCompat.mjs).
+//
+// `--release`를 주면 검사를 모두 통과한 뒤 지금 타입을 protocol-released/<Cargo.toml의 core 버전>/에 남긴다. 발행 때 한 번 쓴다.
 //
 // tsc는 저장소 루트의 개발 의존을 쓴다.
 import { execFileSync } from 'node:child_process';
@@ -16,12 +20,23 @@ import { cpSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, wri
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { checkCompat, readProtocol, release, releasedDirs } from '../packages/ui/scripts/protocolCompat.mjs';
 
 const repo = resolve(fileURLToPath(new URL('..', import.meta.url)));
 const repoSamplesDir = join(repo, 'crates/core/tests/protocol_samples');
 const protocolDir = join(repo, 'packages/ui/src/protocol');
 const tsc = join(repo, 'node_modules/.bin/tsc');
+const releasedRoot = join(repo, 'packages/ui/protocol-released');
 const update = process.argv.includes('--update');
+const releasing = process.argv.includes('--release');
+
+function coreVersion() {
+  const toml = readFileSync(join(repo, 'Cargo.toml'), 'utf8');
+  const section = toml.split(/^\[/m).find((s) => s.startsWith('workspace.package]'));
+  const v = section?.match(/^version\s*=\s*"([^"]+)"/m)?.[1];
+  if (!v) throw new Error('Cargo.toml [workspace.package]에 version이 없다');
+  return v;
+}
 
 if (!existsSync(tsc)) {
   console.error(`tsc가 없다: ${tsc} (저장소 루트에서 pnpm install을 먼저 한다)`);
@@ -142,12 +157,19 @@ try {
     problems.push(`tsc 실패:\n${e.stdout || ''}${e.stderr || ''}`);
   }
 
+  // ─── 6. 호환 ───
+  const released = releasedDirs(releasedRoot, readProtocol(protocolDir).generation);
+  for (const dir of released) {
+    for (const p of checkCompat(dir, protocolDir, tsc)) problems.push(`${dir.slice(releasedRoot.length + 1)} 대비: ${p}`);
+  }
+
   if (problems.length > 0) {
     console.error(problems.join('\n'));
     console.error(`check-protocol: 견본 ${samples.length}개 중 문제 ${problems.length}건`);
     process.exit(1);
   }
-  console.log(`check-protocol: 견본 ${samples.length}개 통과`);
+  console.log(`check-protocol: 견본 ${samples.length}개 · 남긴 버전 ${released.length}개 대비 통과`);
+  if (releasing) console.log(`check-protocol: 지금 타입을 남겼다: ${release(protocolDir, releasedRoot, coreVersion())}`);
 } finally {
   rmSync(work, { recursive: true, force: true });
 }

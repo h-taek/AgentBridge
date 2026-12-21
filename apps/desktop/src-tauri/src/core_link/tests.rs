@@ -15,7 +15,7 @@ use tokio::runtime::Handle;
 use tokio::sync::{mpsc, oneshot, watch};
 use tokio::task::AbortHandle;
 
-use super::install::{InstallOutcome, ServeHandle};
+use super::install::{InstallOutcome, ServeHandle, compare_versions};
 use super::link::{BoxFuture, Link, LinkHost, MAX_LINE_BYTES, Sink, Timing};
 
 const OLD: &str = "0.12.2";
@@ -87,6 +87,10 @@ struct CoreState {
     hosts: Vec<Tx>,
     tasks: Vec<AbortHandle>,
     stopped: bool,
+    /// 메시지 규약 세대(spec/03 2.2절). 없으면 1.
+    protocol: Option<u64>,
+    /// 마지막으로 받은 hello 인자.
+    hello: Option<Value>,
 }
 
 /// 가짜 core. hello 버전 판정, host.workspaces.set, core.replace(도는 세션 수 비교 뒤 내려가기)를 흉내 낸다.
@@ -236,14 +240,24 @@ impl FakeCore {
             }
             return;
         }
+        if method == "hello" {
+            st.hello = Some(params.clone());
+        }
         match method.as_str() {
-            "hello" if params["version"] != json!(self.version) => send(
-                tx,
-                &[err(
-                    id,
-                    json!({ "kind": "version-mismatch", "coreVersion": self.version, "runningSessions": st.running }),
-                )],
-            ),
+            // 화면이 더 새것이거나 세대가 다르면 거절, 같거나 옛것이고 세대가 같으면 붙인다(spec/03 5.2절).
+            "hello"
+                if compare_versions(params["version"].as_str().unwrap_or(""), &self.version)
+                    .is_gt()
+                    || params["protocol"] != json!(st.protocol.unwrap_or(1)) =>
+            {
+                send(
+                    tx,
+                    &[err(
+                        id,
+                        json!({ "kind": "version-mismatch", "coreVersion": self.version, "runningSessions": st.running }),
+                    )],
+                )
+            }
             "hello" => {
                 st.hosts.push(tx.clone());
                 let r = json!({ "coreVersion": self.version, "protocol": 1, "hostId": format!("h{}", st.hosts.len()), "scratchpadPath": "/ab/scratchpad", "runningSessions": st.running });
@@ -393,6 +407,10 @@ impl LinkHost for TestHost {
     fn version(&self) -> BoxFuture<Result<String, String>> {
         let v = self.version.clone();
         Box::pin(async move { Ok(v) })
+    }
+
+    fn app_version(&self) -> String {
+        "1.2.3".into()
     }
 
     fn install(&self) -> BoxFuture<Result<InstallOutcome, String>> {
@@ -780,8 +798,10 @@ async fn a_deferred_replace_waits_unattached_and_retries_when_the_old_core_goes_
     assert_eq!(c.confirm(), [2]);
 }
 
+// 잡는 결함: 세대가 다른 새 core를 옛 화면이 내리거나 그대로 쓴다.
 #[tokio::test]
-async fn an_older_app_does_not_take_down_a_newer_core_and_asks_for_an_update() {
+async fn an_older_app_does_not_take_down_a_newer_core_of_another_generation_and_asks_for_an_update()
+{
     for (mine, theirs) in [
         (OLD, NEW),
         // 같은 semver의 개발 빌드 시각
@@ -793,6 +813,7 @@ async fn an_older_app_does_not_take_down_a_newer_core_and_asks_for_an_update() {
         let (_d, sock) = setup();
         let m = M::new(&sock, theirs);
         let core = m.start_core(theirs);
+        core.lock().protocol = Some(2);
         let c = client(&m, mine, Opts::default());
         c.start();
         wait_for(|| c.count_state("update-needed") == 1, "업데이트 안내").await;
@@ -805,6 +826,38 @@ async fn an_older_app_does_not_take_down_a_newer_core_and_asks_for_an_update() {
         assert!(!core.received().contains(&"core.replace".into()));
         assert_eq!(kind(c.request("core.ping", json!({})).await), "unavailable");
     }
+}
+
+// 잡는 결함: 같은 세대의 더 새 core를 옛 화면이 쓰지 못하거나 내린다(spec/03 2.2절), 제품 버전을 hello에 싣지 않는다.
+#[tokio::test]
+async fn an_older_app_joins_a_newer_core_of_the_same_generation_and_sends_its_app_version() {
+    let (_d, sock) = setup();
+    let m = M::new(&sock, NEW);
+    let core = m.start_core(NEW);
+    let c = client(&m, OLD, Opts::default());
+    c.start();
+    c.request("core.ping", json!({})).await.unwrap();
+    assert!(c.ready());
+    assert_eq!(c.count_state("update-needed"), 0);
+    assert!(!core.received().contains(&"core.replace".into()));
+    assert_eq!(
+        core.lock().hello.as_ref().unwrap()["appVersion"],
+        json!("1.2.3")
+    );
+}
+
+// 잡는 결함: core가 내려가 있고 설치본이 더 새것일 때 옛 화면이 업데이트 안내에서 멈춘다(spec/03 12.1절).
+#[tokio::test]
+async fn a_newer_installed_core_is_started_and_joined_instead_of_asking_for_an_update() {
+    let (_d, sock) = setup();
+    let m = M::new(&sock, NEW);
+    let c = client(&m, OLD, Opts::default());
+    c.start();
+    c.request("core.ping", json!({})).await.unwrap();
+    assert!(c.ready());
+    assert_eq!(c.count_state("update-needed"), 0);
+    assert_eq!(m.lock().installs, 0);
+    assert_eq!(m.core().version, NEW);
 }
 
 #[tokio::test]
@@ -925,7 +978,8 @@ async fn two_apps_replacing_an_old_core_at_once_install_once_and_share_one_new_c
 }
 
 #[tokio::test]
-async fn an_old_app_that_sees_a_replace_reconnects_without_installing_and_asks_for_an_update() {
+async fn an_old_app_that_sees_a_replace_reconnects_without_installing_and_joins_the_new_core_of_the_same_generation()
+ {
     let (_d, sock) = setup();
     let m = M::new(&sock, OLD);
     m.old_core(0);
@@ -934,12 +988,13 @@ async fn an_old_app_that_sees_a_replace_reconnects_without_installing_and_asks_f
     wait_for(|| old_win.ready(), "옛 창 ready").await;
     let new_win = client(&m, NEW, Opts::default());
     new_win.start();
+    wait_for(|| new_win.ready() && m.lock().cores_started == 2, "교체").await;
     wait_for(
-        || new_win.ready() && old_win.count_state("update-needed") == 1,
-        "교체와 안내",
+        || old_win.ready() && m.core().count("hello") == 2,
+        "옛 창이 새 core에 붙음",
     )
     .await;
-    assert_eq!(old_win.states().last().unwrap()["coreVersion"], NEW);
+    assert_eq!(old_win.count_state("update-needed"), 0);
     assert_eq!(old_win.install(), 0);
     assert_eq!(old_win.spawn(), 0);
     assert_eq!(m.lock().cores_started, 2);

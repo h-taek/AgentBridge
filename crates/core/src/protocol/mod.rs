@@ -160,6 +160,10 @@ pub struct HelloParams {
     pub app: Option<App>,
     pub version: String,
     pub protocol: u32,
+    /// 화면의 제품 버전(익스텐션 · 데스크톱 버전, spec/03 5.2절). `host` 연결만 싣는다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub app_version: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub session: Option<HelloSession>,

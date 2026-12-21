@@ -270,6 +270,7 @@ mod tests {
                 kind: ClientKind::Host,
                 host_id: Some(host.into()),
                 app: Some(App::Desktop),
+                app_version: None,
                 session: None,
             },
             None,

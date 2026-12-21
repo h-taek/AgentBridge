@@ -113,6 +113,8 @@ pub struct ConnInfo {
     pub kind: ClientKind,
     pub host_id: Option<HostId>,
     pub app: Option<App>,
+    /// `host` 연결의 제품 버전(hello `appVersion`, spec/03 5.2절). 옛 화면은 싣지 않는다.
+    pub app_version: Option<String>,
     pub session: Option<SessionIdentity>,
 }
 

@@ -21,6 +21,7 @@ import { LeftPanel } from './LeftPanel';
 import { startNotices } from './notices';
 import { startWhatsNew } from '../overlays/whatsNew/WhatsNew';
 import { startQuitGuard } from './quit';
+import { startUpdater } from './updater';
 import { RightPanel } from './RightPanel';
 import { Stage } from './Stage';
 import { TabBar } from './TabBar';
@@ -41,6 +42,7 @@ export function Shell() {
       startWhatsNew(),
       startConnectionScreens(),
       startQuitGuard(),
+      startUpdater(),
       listenKeybindings(),
       startWebPageKeys(),
       startMonitorWatching(),

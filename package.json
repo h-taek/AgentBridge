@@ -248,7 +248,7 @@
     "typecheck": "pnpm -r typecheck",
     "lint": "pnpm -r lint",
     "compile": "pnpm --filter agentbridge-ext compile",
-    "test": "pnpm --filter agentbridge-ext test && pnpm --filter @agentbridge/desktop test",
+    "test": "pnpm --filter agentbridge-ext test && pnpm --filter @agentbridge/desktop test && node --test 'scripts/*.test.mjs'",
     "vscode:prepublish": "pnpm --filter agentbridge-ext run vscode:prepublish",
     "package": "npx vsce package --no-dependencies --target darwin-arm64",
     "package:desktop": "node scripts/package-desktop.mjs"

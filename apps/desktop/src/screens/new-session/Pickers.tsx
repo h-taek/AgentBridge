@@ -10,7 +10,7 @@ import { StatusDot } from '../../ui/dot';
 import { Icon } from '../../ui/icons';
 import { catalog, failure, isMissing, loading, refreshInstall } from './catalog';
 import { effortPick, harness, modelPick, pickHarness, setEffortPick, setModelPick } from './draft';
-import { HARNESSES, HARNESS_NAME, resolvePick, splitModels } from './model';
+import { HARNESSES, harnessName, resolvePick, splitModels } from './model';
 
 export function effortLabel(effort: string): string {
   const key = `newSession.effort.${effort}`;
@@ -214,7 +214,7 @@ function ModelMenu(props: { close: () => void }) {
         <span>{t('newSession.model.harness')}</span>
         <span class="rt v">
           <StatusDot harness={harness()} activity="idle" size={16} />
-          {HARNESS_NAME[harness()]}
+          {harnessName(harness())}
           <Chevron dir="right" kind="dropdown" />
         </span>
       </div>
@@ -280,7 +280,7 @@ function ModelMenu(props: { close: () => void }) {
                     }}
                   >
                     <StatusDot harness={h} activity="idle" size={16} />
-                    <span class="lb">{HARNESS_NAME[h]}</span>
+                    <span class="lb">{harnessName(h)}</span>
                     <span class="rt n">
                       <Show when={isMissing(h)} fallback={harness() === h ? <Icon name="check" /> : null}>
                         {t('newSession.harness.missing')}

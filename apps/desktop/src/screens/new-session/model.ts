@@ -4,6 +4,8 @@ import type { PendingSession } from '../../state/model';
 
 export const HARNESSES: readonly Harness[] = ['claude', 'codex', 'agy'];
 export const HARNESS_NAME: Record<Harness, string> = { claude: 'Claude', codex: 'Codex', agy: 'Antigravity' };
+/** 하니스 표시 이름. 모르는 하니스(새 core가 더한 값)는 받은 값 그대로(spec/03 2.2절). */
+export const harnessName = (h: string): string => HARNESS_NAME[h as Harness] ?? h;
 
 /** 모델표에서 `off`로 한 모델은 '더 많은 모델'에만 나온다(spec/02 6.2절). 표에 없는 모델은 앞 목록이다. */
 export function splitModels(rows: readonly ModelRow[]): { main: ModelRow[]; more: ModelRow[] } {

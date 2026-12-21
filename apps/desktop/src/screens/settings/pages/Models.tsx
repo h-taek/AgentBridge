@@ -5,7 +5,7 @@ import type { Harness, ModelRow, ModelTier } from '@agentbridge/ui/protocol';
 import { t } from '../../../i18n';
 import { toast } from '../../../overlays';
 import { Select } from '../../../ui/controls';
-import { HARNESS_NAME } from '../model';
+import { harnessName } from '../model';
 import { messageOf, models, setTier } from '../data';
 import { Section } from '../parts';
 
@@ -36,7 +36,7 @@ export function Models() {
       fallback={
         <tr>
           <td colSpan={6} class="warn">
-            {HARNESS_NAME[r.harness]} · {t('settings.models.harnessError', { error: r.error ?? '' })}
+            {harnessName(r.harness)} · {t('settings.models.harnessError', { error: r.error ?? '' })}
           </td>
         </tr>
       }
@@ -51,7 +51,7 @@ export function Models() {
                 <em class="dim">{t('settings.models.noScore')}</em>
               </Show>
             </td>
-            <td>{HARNESS_NAME[r.harness]}</td>
+            <td>{harnessName(r.harness)}</td>
             <td>
               <Select<ModelTier>
                 options={TIERS.map((v) => ({ value: v, label: v }))}

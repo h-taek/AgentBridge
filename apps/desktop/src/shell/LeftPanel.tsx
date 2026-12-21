@@ -12,7 +12,7 @@ import { confirm, dockToasts, openMenu, toast } from '../overlays';
 import { findSessionTab, listedEntry } from '../state/actions';
 import { forgetWorkspace, openContext, openNewSession, openSessionTab, openWorkspace, refreshSessions, resizeLeft, setCenter, setLeft, startSession, state, errorText } from '../state/store';
 import { catalog, isMissing, refreshInstall } from '../screens/new-session/catalog';
-import { HARNESSES, HARNESS_NAME } from '../screens/new-session/model';
+import { HARNESSES, harnessName } from '../screens/new-session/model';
 import { pickWorkspaceFolder, requestCloseWorkspaces } from './actions';
 import { Chevron } from '../ui/chevron';
 import { StatusDot } from '../ui/dot';
@@ -267,7 +267,7 @@ function WorkspaceSessions(props: { path: string }) {
       button.getBoundingClientRect(),
       HARNESSES.map((h) => ({
         id: h,
-        label: isMissing(h) ? `${HARNESS_NAME[h]} · ${t('newSession.harness.missing')}` : HARNESS_NAME[h],
+        label: isMissing(h) ? `${harnessName(h)} · ${t('newSession.harness.missing')}` : harnessName(h),
         dot: { harness: h, activity: 'idle' as const },
         disabled: isMissing(h),
       })),

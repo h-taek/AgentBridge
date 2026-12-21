@@ -6,7 +6,7 @@ import { t } from '../../../i18n';
 import { toast } from '../../../overlays';
 import { Select } from '../../../ui/controls';
 import { coreErrors, coreFailure, coreValues, messageOf, saveCore } from '../data';
-import { DETAILS, HARNESSES, HARNESS_NAME, isWholeFileBroken, moveItem, POLICIES, SNAPSHOT_RANGE } from '../model';
+import { DETAILS, HARNESSES, harnessName, isWholeFileBroken, moveItem, POLICIES, SNAPSHOT_RANGE } from '../model';
 import { Row, Section } from '../parts';
 import { RangeInput } from './RangeInput';
 
@@ -48,7 +48,7 @@ function PriorityChips(props: { order: Harness[]; disabled: boolean }) {
             }}
           >
             <em>{i() + 1}</em>
-            {HARNESS_NAME[h]}
+            {harnessName(h)}
           </span>
         )}
       </For>
@@ -62,7 +62,7 @@ export function Context() {
   const values = () => coreValues();
   const policy = () => values()?.['refine.policy'] ?? 'active';
   const policyOptions = () => POLICIES.map((p) => ({ value: p, label: t(`settings.policy.${p}`) }));
-  const harnessOptions = () => HARNESSES.map((h) => ({ value: h, label: HARNESS_NAME[h] }));
+  const harnessOptions = () => HARNESSES.map((h) => ({ value: h, label: harnessName(h) }));
   const detailOptions = () => DETAILS.map((d) => ({ value: d, label: t(`settings.detail.${d}`) }));
   return (
     <Show

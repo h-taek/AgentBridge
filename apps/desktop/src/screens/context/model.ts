@@ -61,7 +61,7 @@ export function irToMarkdown(ir: Ir, l: SummaryLabels): string {
   );
   section(
     l.files,
-    ir.files.map((f) => `- ${code(f.path)} — ${l.fileStatus[f.status]}${f.summary ? ` — ${escapeMd(f.summary)}` : ''}`),
+    ir.files.map((f) => `- ${code(f.path)} — ${l.fileStatus[f.status] ?? f.status}${f.summary ? ` — ${escapeMd(f.summary)}` : ''}`),
   );
   section(
     l.commands,
@@ -73,7 +73,7 @@ export function irToMarkdown(ir: Ir, l: SummaryLabels): string {
   section(
     l.tests,
     ir.tests.map((t) => {
-      const head = `- ${escapeMd(t.name)} — ${l.testStatus[t.status]}`;
+      const head = `- ${escapeMd(t.name)} — ${l.testStatus[t.status] ?? t.status}`;
       return t.failureSummary ? `${head}${BREAK}${escapeMd(t.failureSummary)}` : head;
     }),
   );

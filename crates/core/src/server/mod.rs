@@ -94,6 +94,8 @@ struct Conn {
     shared: Arc<ConnShared>,
     state: State,
     app: Option<crate::protocol::App>,
+    /// hello의 `appVersion`(화면 제품 버전).
+    app_version: Option<String>,
 }
 
 async fn serve_conn(core: Core, stream: UnixStream, conn_id: u64) {
@@ -130,6 +132,7 @@ async fn serve_conn(core: Core, stream: UnixStream, conn_id: u64) {
         shared: shared.clone(),
         state: State::AwaitHello,
         app: None,
+        app_version: None,
     };
     let mut splitter = LineSplitter::new();
     let mut chunk = vec![0u8; READ_CHUNK];
@@ -182,6 +185,7 @@ impl Conn {
             kind,
             host_id,
             app: self.app,
+            app_version: self.app_version.clone(),
             session,
         }
     }
@@ -384,7 +388,10 @@ impl Conn {
         };
         match p.client {
             ClientKind::Host => {
-                if p.version != core.version() {
+                // 화면이 실은 core가 더 새것이면 화면이 바꾸고, 세대(`protocol`)가 다르면 옛 화면이 업데이트를 안내한다.
+                // 같거나 옛것이고 세대가 같으면 붙인다(spec/03 2.2 · 5.2절).
+                let newer = crate::install::compare_versions(&p.version, core.version()).is_gt();
+                if newer || p.protocol != PROTOCOL {
                     self.state = State::Mismatched;
                     return Err(CoreError::new(
                         ErrorKind::VersionMismatch,
@@ -394,6 +401,7 @@ impl Conn {
                     .with_running_sessions(running));
                 }
                 self.app = p.app;
+                self.app_version = p.app_version.clone();
                 // 넘침 처리는 붙기 전에 건다(붙은 직후의 넘침도 처리기로 가게).
                 let weak = core.downgrade();
                 let cid = self.shared.id;

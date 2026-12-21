@@ -80,6 +80,8 @@ pub trait LinkHost: Send + Sync + 'static {
     fn sock_path(&self) -> PathBuf;
     /// 싣고 온 실행 파일의 버전(hello에 싣는다).
     fn version(&self) -> BoxFuture<Result<String, String>>;
+    /// 데스크톱 앱 버전(hello `appVersion`, spec/03 5.2절).
+    fn app_version(&self) -> String;
     /// 싣고 온 실행 파일을 정식 위치에 둔다. 개발 빌드는 설치하지 않고 `Unchanged`다.
     fn install(&self) -> BoxFuture<Result<InstallOutcome, String>>;
     fn spawn_serve(&self) -> ServeHandle;
@@ -1587,15 +1589,11 @@ impl Link {
                 self.fail(&mut st, e);
                 return Err(Outcome::Stop);
             }
-            Ok(InstallOutcome::NewerInstalled) => {
-                let mut st = self.lock();
-                self.need_update(&mut st, None);
-                return Err(Outcome::Stop);
-            }
             Ok(InstallOutcome::CoreRunning) => {
                 self.sleep(self.timing.core_running_retry).await;
                 return Err(Outcome::Retry);
             }
+            // 설치본이 더 새것이면(`NewerInstalled`) 그것을 띄워 붙어 본다. 붙을지는 hello가 정한다(spec/03 12.1절).
             Ok(_) => {}
         }
         let deadline = Instant::now() + self.timing.connect_limit;
@@ -1669,7 +1667,7 @@ impl Link {
             .call(
                 serial,
                 "hello",
-                json!({ "client": "host", "app": "desktop", "version": version, "protocol": PROTOCOL }),
+                json!({ "client": "host", "app": "desktop", "version": version, "protocol": PROTOCOL, "appVersion": self.host.app_version() }),
             )
             .await;
         let hello = match hello {
@@ -1872,6 +1870,9 @@ mod tests {
         }
         fn version(&self) -> BoxFuture<Result<String, String>> {
             Box::pin(async { Err("없음".into()) })
+        }
+        fn app_version(&self) -> String {
+            String::new()
         }
         fn install(&self) -> BoxFuture<Result<InstallOutcome, String>> {
             Box::pin(async { Err("없음".into()) })

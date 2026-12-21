@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "AgentBridge",
-  "version": "0.13.0",
+  "version": "../package.json",
   "identifier": "com.h-taek.agentbridge",
   "build": {
     "devUrl": "http://localhost:1420",
@@ -43,6 +43,12 @@
     },
     "macOS": {
       "signingIdentity": "-"
+    }
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDgzQTQzOTk2OTAzNEIxQkYKUldTL3NUU1Fsam1rZzJEQzFPaWo3WnlSVjhNVlpXS2k1bHJaUkplMm80ZGN5OWR0VDZFckhMd3gK",
+      "endpoints": ["https://github.com/h-taek/AgentBridge/releases/download/desktop-latest/latest.json"]
     }
   }
 }

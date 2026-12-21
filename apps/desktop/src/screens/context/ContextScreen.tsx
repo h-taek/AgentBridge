@@ -260,7 +260,7 @@ export function ContextScreen() {
                     <div class="ctx-line" onClick={() => toggleRow(turn.id)} data-probe="context.list.row">
                       <Chevron dir={openRow() === turn.id ? 'down' : 'right'} kind="toggle" />
                       <span class="ctx-title">{firstLine(turn.user)}</span>
-                      <i class="ctx-dot" style={{ background: HARNESS_COLOR[turn.model] }} />
+                      <i class="ctx-dot" style={{ background: HARNESS_COLOR[turn.model] ?? 'var(--fg)' }} />
                       <span class="ctx-when">{formatWhen(turn.completedAt)}</span>
                     </div>
                     <Show when={openRow() === turn.id}>

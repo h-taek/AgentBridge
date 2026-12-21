@@ -413,6 +413,7 @@ where
             kind: ClientKind::Host,
             host_id: None,
             app: None,
+            app_version: None,
             session: None,
         },
         None,

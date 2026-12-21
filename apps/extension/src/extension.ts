@@ -21,6 +21,7 @@ export function activate(context: vscode.ExtensionContext): void {
   const client = new CoreClient({
     sockPath: loc.sock,
     app: detectApp(),
+    appVersion: (context.extension.packageJSON as { version: string }).version,
     // 개발 core는 싣고 온 실행 파일로 바로 띄운다. self-install은 설치본 루트의 잠금과 실행 파일을 다루므로 부르지 않는다.
     install: () => (dev ? Promise.resolve('unchanged') : selfInstall(loc.bundledExe, env)),
     spawnServe: () => spawnServe(dev ? loc.bundledExe : loc.installedExe, dev, env),

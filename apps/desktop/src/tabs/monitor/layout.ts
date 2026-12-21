@@ -42,11 +42,12 @@ const MIN: Record<Kind, Size> = {
 /** 종류의 기본 크기. 긴 글(200자 넘음)은 한 단계 크다. */
 export function defaultSize(item: MonitorItem): Size {
   if (item.kind === 'text' && item.text.length > 200) return { w: 4, h: 3 };
-  return DEFAULT[item.kind];
+  // 모르는 종류(새 core가 더한 값)는 글 카드 크기(spec/03 2.2절).
+  return DEFAULT[item.kind] ?? DEFAULT.text;
 }
 
 export function minSize(kind: Kind): Size {
-  return MIN[kind];
+  return MIN[kind] ?? MIN.text;
 }
 
 /** 판 폭(px)에 들어가는 열 수. 적어도 하나. */
@@ -60,7 +61,7 @@ export const offset = (n: number) => n * (CELL + GAP);
 
 /** 크기를 그 종류의 최소와 판 열 수 · 세로 상한 사이로 맞춘다. */
 export function clampSize(kind: Kind, size: Size, cols: number): Size {
-  const min = MIN[kind];
+  const min = minSize(kind);
   return {
     w: Math.max(Math.min(min.w, cols), Math.min(size.w, cols)),
     h: Math.max(min.h, Math.min(size.h, MAX_H)),

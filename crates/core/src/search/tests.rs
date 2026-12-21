@@ -317,6 +317,7 @@ async fn request(
             },
             host_id: host.map(str::to_owned),
             app: None,
+            app_version: None,
             session: None,
         },
         None,

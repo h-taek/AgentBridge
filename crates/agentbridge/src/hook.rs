@@ -94,6 +94,7 @@ fn ask_core(agent: Harness, event: &str, ws_dir: PathBuf) -> Option<Value> {
         app: None,
         version: VERSION.to_owned(),
         protocol: PROTOCOL,
+        app_version: None,
         session: Some(HelloSession {
             workspace_dir: ws_dir.to_string_lossy().into_owned(),
             session_id: env_nonempty("AGENTBRIDGE_WS_SESSION"),

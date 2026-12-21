@@ -72,6 +72,8 @@ const DEFAULT_TIMING: Timing = {
 export interface CoreClientOptions {
   sockPath: string;
   app: App;
+  /** 익스텐션 버전(hello `appVersion`, spec/03 5.2절). 업데이트 안내 문서를 고르는 데 쓴다. */
+  appVersion: string;
   /** 싣고 온 실행 파일을 정식 위치에 둔다(self-install). 개발 창은 설치하지 않고 'unchanged'를 돌려준다. */
   install(): Promise<SelfInstallOutcome>;
   /** core 서버를 띄운다. */
@@ -631,10 +633,7 @@ export class CoreClient {
       return 'stop';
     }
     if (this.disposed) return 'stop';
-    if (outcome === 'newer-installed') {
-      this.needUpdate(null);
-      return 'stop';
-    }
+    // 설치본이 더 새것이면 그것을 띄워 붙어 본다. 붙을지는 hello가 정한다(spec/03 12.1절).
     if (outcome === 'core-running') {
       await this.sleep(this.timing.coreRunningRetryMs);
       return 'retry';
@@ -677,7 +676,7 @@ export class CoreClient {
     try {
       hello = (await conn.request(
         'hello',
-        { client: 'host', app: this.opts.app, version: this.version!, protocol: PROTOCOL_VERSION },
+        { client: 'host', app: this.opts.app, version: this.version!, protocol: PROTOCOL_VERSION, appVersion: this.opts.appVersion },
         { deadline: this.deadline() },
       )) as HelloResult;
     } catch (e) {

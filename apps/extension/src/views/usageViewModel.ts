@@ -5,7 +5,7 @@
 
 import modelColors from '@agentbridge/assets/colors.json';
 import type { UsageSnapshot } from '@agentbridge/ui/protocol';
-import { CLI_DISPLAY_NAME, type CliKind } from '../shared/types';
+import { cliDisplayName, type CliKind } from '../shared/types';
 
 const CLI_KINDS: readonly CliKind[] = ['claude', 'codex', 'agy'];
 /** usage.get의 snapshots를 하니스별로 찾기 쉽게 묶은 것. 자격증명이 없는 하니스는 없다. */
@@ -74,7 +74,7 @@ function meter(cli: CliKind, snapshot: UsageSnapshot, now: number): UsageMeterVi
     warn: shownRemaining !== null && shownRemaining < WARN_BELOW_PERCENT,
     dim: shownRemaining === null,
     tooltip: {
-      cliLabel: CLI_DISPLAY_NAME[cli],
+      cliLabel: cliDisplayName(cli),
       sessionRemaining: session ? remainingOf(session.usedPercent) : null,
       weeklyRemaining: weekly ? remainingOf(weekly.usedPercent) : null,
       resetsInMs: resetsAt === null ? null : Math.max(0, resetsAt - now),

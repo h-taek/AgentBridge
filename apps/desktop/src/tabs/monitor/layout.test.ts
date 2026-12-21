@@ -13,6 +13,12 @@ const noOverlap = (tiles: Record<string, Tile>) => {
 };
 
 describe('monitor tile layout', () => {
+  // 잡는 결함: 새 core가 더한 카드 종류의 크기를 찾지 못해 판 배치가 통째로 깨진다(spec/03 2.2절 — 모르는 값은 기본 모양).
+  it('places a card of an unknown kind like a text card', () => {
+    const unknown = { key: 'u', title: 'u', updatedAt: '', kind: 'table' } as unknown as MonitorItem;
+    expect(arrange([unknown], {}, 6).u).toEqual(arrange([text('u')], {}, 6).u);
+  });
+
   // 잡는 결함: 끌어 놓은 카드가 다른 카드 위에 겹쳐 놓이거나, 놓은 자리로 가지 않거나, 비켜난 카드가 판 밖으로 나간다.
   it('puts a dropped card where it was dropped and moves the covered card to a free cell', () => {
     const items = [text('a'), text('b')];

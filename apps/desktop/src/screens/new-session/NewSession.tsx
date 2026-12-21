@@ -32,7 +32,7 @@ import {
 } from './draft';
 import { partsOf, sendInParts } from '@agentbridge/ui/terminal';
 import { Floor } from './Floor';
-import { formatSize, HARNESS_NAME, runSubmit, type SubmitDeps } from './model';
+import { formatSize, harnessName, runSubmit, type SubmitDeps } from './model';
 import { currentPick, effortLabel, openFolderPicker, openModelPicker } from './Pickers';
 import { Snow } from './Snow';
 import './new-session.css';
@@ -209,7 +209,7 @@ export function NewSession() {
     const sentIds = sent.map((f) => f.id).join();
     try {
       if (await stillMissing(chosen)) {
-        void toast({ kind: 'error', message: t('newSession.err.missingHarness', [HARNESS_NAME[chosen]]) });
+        void toast({ kind: 'error', message: t('newSession.err.missingHarness', [harnessName(chosen)]) });
         return;
       }
       const result = await runSubmit(deps, {
@@ -332,7 +332,7 @@ export function NewSession() {
           >
             <StatusDot harness={harness()} activity="idle" size={14} />
             <span>
-              {HARNESS_NAME[harness()]}
+              {harnessName(harness())}
               <Show when={currentPick().model}>{(m) => ` ${m().id}`}</Show>
             </span>
             <Show when={currentPick().model} fallback={<em>{t('newSession.model.default')}</em>}>

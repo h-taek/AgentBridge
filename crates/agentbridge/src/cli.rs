@@ -61,6 +61,7 @@ pub fn run(args: &[String]) -> i32 {
         app: None,
         version: VERSION.to_owned(),
         protocol: PROTOCOL,
+        app_version: None,
         session: Some(HelloSession {
             workspace_dir: ws_dir.to_string_lossy().into_owned(),
             session_id,

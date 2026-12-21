@@ -40,6 +40,12 @@ describe('summary document', () => {
     expect(md).not.toContain('명령');
     expect(md).not.toContain('시험');
   });
+
+  // 잡는 결함: 새 core가 더한 파일 상태를 옛 화면이 'undefined'로 적는다(spec/03 2.2절 — 모르는 값은 받은 그대로).
+  it('writes a file status it does not know as it came', () => {
+    const md = irToMarkdown(ir({ files: [{ path: 'a.ts', status: 'renamed' as never }] }), LABELS);
+    expect(md).toContain('`a.ts` — renamed');
+  });
 });
 
 describe('snapshot list', () => {

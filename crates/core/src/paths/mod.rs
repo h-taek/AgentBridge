@@ -184,8 +184,9 @@ impl Paths {
         self.root.join("whats-new.json")
     }
     /// 그 버전 안내 문서를 푼 폴더.
-    pub fn whats_new_version_dir(&self, version: &str) -> PathBuf {
-        self.root.join("whats-new").join(version)
+    /// `whats-new/<제품>/<버전>/`(제품은 `extension` · `desktop`).
+    pub fn whats_new_version_dir(&self, product: &str, version: &str) -> PathBuf {
+        self.root.join("whats-new").join(product).join(version)
     }
 
     // ─── 장기 기억 ───

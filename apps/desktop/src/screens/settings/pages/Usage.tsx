@@ -3,7 +3,7 @@ import { For, Show, createSignal, onCleanup, onMount, type Accessor } from 'soli
 import type { UsageSnapshot, UsageWindow } from '@agentbridge/ui/protocol';
 import { t } from '../../../i18n';
 import { usage } from '../data';
-import { HARNESSES, HARNESS_NAME } from '../model';
+import { HARNESSES, harnessName } from '../model';
 import { Row, Section } from '../parts';
 
 const MINUTE = 60_000;
@@ -27,7 +27,7 @@ function windowValue(w: UsageWindow, now: number): string {
 
 function Block(props: { snap: UsageSnapshot; now: Accessor<number> }) {
   return (
-    <Section title={HARNESS_NAME[props.snap.cli]}>
+    <Section title={harnessName(props.snap.cli)}>
       <Show when={props.snap.planName}>
         <Row id={`plan.${props.snap.cli}`} name={props.snap.planName!} />
       </Show>

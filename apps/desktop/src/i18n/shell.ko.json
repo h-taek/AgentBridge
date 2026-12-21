@@ -63,6 +63,8 @@
   "conn.replaceTitle": "새 버전으로 전환하면 실행 중인 세션 {0}개가 종료됩니다.",
   "conn.replace": "새 core로 전환",
   "conn.updateNeeded": "더 새 버전의 core가 실행 중입니다. 이 앱을 업데이트해 주세요.",
+  "updater.ready": "새 버전 {0}을 설치했습니다. 재시작하면 적용됩니다.",
+  "updater.restart": "재시작",
   "conn.failed": "core에 연결하지 못했습니다: {0}",
   "conn.retry": "다시 시도",
   "workspace.blocked": "{0} — {1}",

@@ -60,7 +60,7 @@ export function MemoryScreen() {
       setLists({ global: list.global, project: list.project });
       setPaths(folders);
       const cur = selected();
-      if (cur && !list[cur.scope].some((e) => e.name === cur.name)) setSelected(null);
+      if (cur && !list[cur.scope]?.some((e) => e.name === cur.name)) setSelected(null);
       setRev((n) => n + 1);
     } catch (e) {
       if (seq === listSeq) void toast({ kind: 'error', message: t('memory.error.load', [errorText(e)]) });

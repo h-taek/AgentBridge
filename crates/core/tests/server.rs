@@ -15,7 +15,7 @@ use agentbridge_core::{VERSION, protocol::methods};
 use common::{Client, TestCore, kind};
 use serde_json::{Value, json};
 
-// 잡는 결함: 연결 종류별 허용 요청·버전 판정이 틀려, 옛 화면이 새 core를 쓰거나 CLI가 화면 요청을 부른다.
+// 잡는 결함: 연결 종류별 허용 요청·버전 판정이 틀려, 같은 세대 옛 화면을 거절하거나 다른 세대 화면이 core를 쓰거나 CLI가 화면 요청을 부른다.
 #[tokio::test]
 async fn hello_and_connection_kinds() {
     let t = TestCore::start_with(|r| {
@@ -52,10 +52,20 @@ async fn hello_and_connection_kinds() {
     let e = cli.request("core.ping", json!({})).await.unwrap_err();
     assert_eq!(kind(&e), "not-allowed");
 
-    // 버전이 다른 host: version-mismatch + 도는 세션 수, 그 뒤 core.replace 말고는 not-allowed.
+    // 옛 host라도 세대(protocol)가 같으면 붙는다(spec/03 2.2절, 새 core는 옛 화면을 받는다).
+    let mut older = Client::connect(&t.sock()).await;
+    let r = older
+        .hello(
+            json!({ "client": "host", "app": "vscode", "version": "0.0.1", "protocol": PROTOCOL }),
+        )
+        .await
+        .unwrap();
+    assert!(r["hostId"].is_string());
+
+    // 세대가 다른 옛 host: version-mismatch + 도는 세션 수, 그 뒤 core.replace 말고는 not-allowed.
     let mut old = Client::connect(&t.sock()).await;
     let e = old
-        .hello(json!({ "client": "host", "version": "0.0.1", "protocol": PROTOCOL }))
+        .hello(json!({ "client": "host", "version": "0.0.1", "protocol": PROTOCOL + 1 }))
         .await
         .unwrap_err();
     assert_eq!(kind(&e), "version-mismatch");

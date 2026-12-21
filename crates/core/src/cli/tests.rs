@@ -81,6 +81,7 @@ pub(crate) async fn run(
             kind: ClientKind::Cli,
             host_id: None,
             app: None,
+            app_version: None,
             session: Some(SessionIdentity {
                 workspace_dir: ws_dir.to_path_buf(),
                 workspace_id: ws_id.to_owned(),

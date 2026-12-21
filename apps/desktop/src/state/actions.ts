@@ -49,11 +49,13 @@ export function basename(path: string): string {
 }
 
 const HARNESS_NAME = { claude: 'Claude', codex: 'Codex', agy: 'Antigravity' } as const;
+/** 모르는 하니스(새 core가 더한 값)는 받은 값 그대로(spec/03 2.2절). */
+const harnessName = (h: string): string => HARNESS_NAME[h as keyof typeof HARNESS_NAME] ?? h;
 
 /** 목록·탭에 보일 세션 이름. 이름이 없으면 하니스 이름이다(spec/02 2.5절). */
 export function sessionTitle(item: Pick<SessionListItem, 'title' | 'model' | 'shell'>): string {
   if (item.title) return item.title;
-  if (item.model) return HARNESS_NAME[item.model];
+  if (item.model) return harnessName(item.model);
   return item.shell ? basename(item.shell) : 'Terminal';
 }
 
@@ -725,7 +727,7 @@ export function startSession(s: AppState, workspacePath: string, pending: Pendin
   const tab: Tab = {
     id: tabId,
     kind: shell ? 'terminal' : 'session',
-    title: shell ? 'Terminal' : HARNESS_NAME[pending.harness],
+    title: shell ? 'Terminal' : harnessName(pending.harness),
     data: { pending },
   };
   return openTab(s, workspacePath, tab, { focus: true });

@@ -3,7 +3,7 @@
 // 문구 조립을 담는다. TreeItem 생성과 vscode.l10n.t 호출은 sessionTreeView.ts·extension.ts 몫이다.
 
 import type { SessionActivity, SessionListItem } from '@agentbridge/ui/protocol';
-import { CLI_DISPLAY_NAME, type CliKind } from '../shared/types';
+import { cliDisplayName, type CliKind } from '../shared/types';
 
 // 목록이 그리는 세션 한 건. core의 session.list 줄(SessionListItem)에서 화면용 이름·시각·열림 여부만 뽑는다.
 export interface SessionEntry {
@@ -29,7 +29,7 @@ export function toSessionEntries(items: readonly SessionListItem[]): SessionEntr
     .map((s): SessionEntry => ({
       sessionId: s.sessionId,
       model: s.model as CliKind,
-      name: s.title ?? CLI_DISPLAY_NAME[s.model as CliKind],
+      name: s.title ?? cliDisplayName(s.model as CliKind),
       lastActiveAt: s.lastChattedAt ?? s.createdAt,
       active: s.closedAt === null,
       parentSessionId: s.parentSessionId,

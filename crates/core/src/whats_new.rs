@@ -1,6 +1,7 @@
-//! 업데이트 안내(spec/02 2.10절). 버전마다 실린 안내 문서를 화면 종류별로 한 번 내준다.
+//! 업데이트 안내(spec/02 2.10절). 제품 · 버전마다 실린 안내 문서를 화면 종류별로 한 번 내준다.
 //!
-//! 문서는 `crates/core/whats-new/<버전>/`(`ko.md`·`en.md`와 그 문서가 쓰는 그림)이고 빌드 때 실린다(build.rs).
+//! 문서는 `crates/core/whats-new/<제품>/<버전>/`(`ko.md`·`en.md`와 그 문서가 쓰는 그림)이고 빌드 때 실린다(build.rs).
+//! 제품은 `extension`(VS Code · Antigravity · Cursor) · `desktop`, 버전은 연결의 제품 버전(hello `appVersion`)이다.
 //! 판정과 기록을 한 잠금 안에서 해서, 같은 종류의 창이 여럿 붙어도 먼저 부른 창 하나만 문서를 받는다.
 
 use std::collections::BTreeMap;
@@ -20,24 +21,34 @@ mod embedded {
 
 /// 한 버전 폴더의 (파일 이름, 내용).
 pub type Files = &'static [(&'static str, &'static [u8])];
-/// 버전 → 그 버전 폴더의 파일.
+/// `<제품>/<버전>` → 그 버전 폴더의 파일.
 pub type Docs = [(&'static str, Files)];
 
 static LOCK: Mutex<()> = Mutex::new(());
 
 pub fn register(r: &mut Registry) {
     r.handle::<methods::WhatsNewTake, _, _>(|ctx, p| async move {
-        let Some(app) = ctx.conn.app else {
+        // 제품 버전을 싣지 않은 옛 화면은 판정하지 않는다(spec/03 5.3절).
+        let (Some(app), Some(app_version)) = (ctx.conn.app, ctx.conn.app_version.as_deref()) else {
             return Ok(WhatsNewTakeResult::default());
         };
         take(
             ctx.core.paths(),
             app_key(app),
-            ctx.core.version(),
+            product(app),
+            app_version,
             &p.locale,
             embedded::DOCS,
         )
     });
+}
+
+/// 안내 문서의 제품 폴더 이름.
+fn product(app: App) -> &'static str {
+    match app {
+        App::Vscode | App::Antigravity | App::Cursor => "extension",
+        App::Desktop => "desktop",
+    }
 }
 
 fn app_key(app: App) -> &'static str {
@@ -49,17 +60,18 @@ fn app_key(app: App) -> &'static str {
     }
 }
 
-/// 이 `app`에 보일 안내가 있으면 문서를 풀어 경로를 주고, 이번 버전을 본 것으로 적는다.
+/// 이 `app`에 보일 안내가 있으면 그 제품 · 버전 문서를 풀어 경로를 주고, 이번 버전을 본 것으로 적는다.
 pub fn take(
     paths: &Paths,
     app: &str,
-    core_version: &str,
+    product: &str,
+    app_version: &str,
     locale: &str,
     docs: &Docs,
 ) -> Result<WhatsNewTakeResult, CoreError> {
     let _guard = LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    // 개발 빌드의 `+dev.…`는 떼고 배포 버전으로 문서를 찾는다.
-    let version = core_version.split('+').next().unwrap_or(core_version);
+    // 개발 빌드의 `+…`는 떼고 배포 버전으로 문서를 찾는다.
+    let version = app_version.split('+').next().unwrap_or(app_version);
     let record_path = paths.whats_new_json();
     let mut record: BTreeMap<String, String> = std::fs::read(&record_path)
         .ok()
@@ -72,13 +84,13 @@ pub fn take(
     // 기록이 없는 화면은 처음 설치로 본다. 세션이 있는 워크스페이스가 있으면 기존 사용자의 업데이트다.
     let show = seen.is_some() || has_sessions(paths);
     let doc = if show {
-        pick(docs, version, locale)
+        pick(docs, &format!("{product}/{version}"), locale)
     } else {
         None
     };
     let mut result = WhatsNewTakeResult::default();
     if let Some((files, name)) = doc {
-        let dir = paths.whats_new_version_dir(version);
+        let dir = paths.whats_new_version_dir(product, version);
         std::fs::create_dir_all(&dir)?;
         for (file, body) in files {
             atomic_write(&dir.join(file), body)?;
@@ -97,8 +109,8 @@ pub fn take(
 }
 
 /// 표시 언어의 문서, 없으면 영문 문서. 비어 있는 문서는 없는 것으로 본다.
-fn pick(docs: &Docs, version: &str, locale: &str) -> Option<(Files, &'static str)> {
-    let files = docs.iter().find(|(v, _)| *v == version)?.1;
+fn pick(docs: &Docs, key: &str, locale: &str) -> Option<(Files, &'static str)> {
+    let files = docs.iter().find(|(k, _)| *k == key)?.1;
     let lang = locale.get(..2).unwrap_or(locale).to_ascii_lowercase();
     let usable = |name: String| {
         files
@@ -143,14 +155,17 @@ mod tests {
         write_workspace(p, "app-1a2b", &doc).unwrap();
     }
 
-    static DOCS: &Docs = &[(
-        "0.13.0",
-        &[
-            ("en.md", b"# New"),
-            ("ko.md", b"# \xec\x83\x88"),
-            ("shot.png", b"png"),
-        ],
-    )];
+    static DOCS: &Docs = &[
+        ("desktop/0.14.0", &[("en.md", b"# Desktop")]),
+        (
+            "extension/0.13.0",
+            &[
+                ("en.md", b"# New"),
+                ("ko.md", b"# \xec\x83\x88"),
+                ("shot.png", b"png"),
+            ],
+        ),
+    ];
 
     // 잡는 결함: 기록을 남기지 않아 같은 화면에 매번 뜨거나, 화면 종류를 가리지 않아 한쪽이 본 뒤 다른 쪽에 안 뜬다.
     #[test]
@@ -158,17 +173,17 @@ mod tests {
         let home = tempfile::tempdir().unwrap();
         let p = paths(&home);
         with_session(&p);
-        let first = take(&p, "vscode", "0.13.0", "ko", DOCS).unwrap();
+        let first = take(&p, "vscode", "extension", "0.13.0", "ko", DOCS).unwrap();
         let path = first.path.expect("첫 호출은 문서를 준다");
-        assert!(path.ends_with("whats-new/0.13.0/ko.md"));
+        assert!(path.ends_with("whats-new/extension/0.13.0/ko.md"));
         // 문서가 쓰는 그림도 함께 풀린다.
         assert!(Path::new(&path).with_file_name("shot.png").is_file());
         assert_eq!(
-            take(&p, "vscode", "0.13.0", "ko", DOCS).unwrap(),
+            take(&p, "vscode", "extension", "0.13.0", "ko", DOCS).unwrap(),
             WhatsNewTakeResult::default()
         );
         assert!(
-            take(&p, "desktop", "0.13.0", "ko", DOCS)
+            take(&p, "antigravity", "extension", "0.13.0", "ko", DOCS)
                 .unwrap()
                 .path
                 .is_some()
@@ -181,7 +196,7 @@ mod tests {
         let home = tempfile::tempdir().unwrap();
         let p = paths(&home);
         assert_eq!(
-            take(&p, "vscode", "0.13.0", "en", DOCS).unwrap(),
+            take(&p, "vscode", "extension", "0.13.0", "en", DOCS).unwrap(),
             WhatsNewTakeResult::default()
         );
 
@@ -189,7 +204,7 @@ mod tests {
         let p = paths(&home);
         with_session(&p);
         assert!(
-            take(&p, "vscode", "0.13.0", "en", DOCS)
+            take(&p, "vscode", "extension", "0.13.0", "en", DOCS)
                 .unwrap()
                 .path
                 .is_some()
@@ -199,16 +214,30 @@ mod tests {
     // 잡는 결함: 비워 둔 문서가 빈 창으로 뜨거나, 표시 언어 문서가 없을 때 영문으로 넘어가지 않는다.
     #[test]
     fn empty_doc_is_absent_and_english_is_fallback() {
-        static EMPTY_KO: &Docs = &[("0.13.0", &[("ko.md", b" \n")])];
-        static ONLY_EN: &Docs = &[("0.13.0", &[("en.md", b"# New")])];
+        static EMPTY_KO: &Docs = &[("extension/0.13.0", &[("ko.md", b" \n")])];
+        static ONLY_EN: &Docs = &[("desktop/0.13.0", &[("en.md", b"# New")])];
         let home = tempfile::tempdir().unwrap();
         let p = paths(&home);
         with_session(&p);
         assert_eq!(
-            take(&p, "vscode", "0.13.0", "ko", EMPTY_KO).unwrap(),
+            take(&p, "vscode", "extension", "0.13.0", "ko", EMPTY_KO).unwrap(),
             WhatsNewTakeResult::default()
         );
-        let r = take(&p, "desktop", "0.13.0", "ko", ONLY_EN).unwrap();
+        let r = take(&p, "desktop", "desktop", "0.13.0", "ko", ONLY_EN).unwrap();
         assert!(r.path.unwrap().ends_with("en.md"));
+    }
+
+    // 잡는 결함: 다른 제품의 같은 번호 문서가 뜨거나, 제품 버전이 아니라 다른 번호로 문서를 고른다.
+    #[test]
+    fn product_and_its_version_pick_the_doc() {
+        let home = tempfile::tempdir().unwrap();
+        let p = paths(&home);
+        with_session(&p);
+        assert_eq!(
+            take(&p, "desktop", "desktop", "0.13.0", "en", DOCS).unwrap(),
+            WhatsNewTakeResult::default()
+        );
+        let r = take(&p, "desktop", "desktop", "0.14.0", "en", DOCS).unwrap();
+        assert!(r.path.unwrap().ends_with("whats-new/desktop/0.14.0/en.md"));
     }
 }

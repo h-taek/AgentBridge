@@ -4,6 +4,9 @@
 //   3. tauri build --bundles dmg → apps/desktop/src-tauri/target/release/bundle/dmg/AgentBridge_<ver>_aarch64.dmg
 //      (CI=true: dmg 창 배치를 Finder에 AppleScript로 시키는 단계를 건너뛴다. 화면 없는 셸에서도 만들어진다)
 //   4. 그 dmg를 저장소 루트의 agentbridge-desktop-darwin-arm64-<ver>.dmg로 옮겨 둔다
+//   5. 업데이트 서명 키가 키체인에 있으면(spec/03 14절) 앱도 남겨(--bundles app,dmg) 공증 표를 붙인 앱을 .app.tar.gz로 묶고
+//      `tauri signer sign`으로 .sig를 만든 뒤 latest.json을 쓴다. 셋 다 저장소 루트에 놓인다. 키가 없으면 dmg만 만든다.
+//      키: 키체인 일반 암호 TAURI_SIGNING_PRIVATE_KEY(비밀키 파일 내용) · TAURI_SIGNING_PRIVATE_KEY_PASSWORD
 //
 // 서명(spec/03 14절): 키체인에 'Developer ID Application' 인증서가 있으면 그것으로 서명하고 공증한다. 없으면 ad-hoc 서명이다
 // (tauri.conf.json의 signingIdentity "-"). 인증서와 공증 자격 증명은 키체인에만 있고 저장소에 두지 않는다.
@@ -11,14 +14,16 @@
 //   - 공증은 notarytool 키체인 프로필 `apple-notary`(앱이 아니라 개발자 계정 단위라 프로젝트 공용)로 dmg를 내고 표를 dmg에 붙인다(stapler)
 //     프로필 만들기: xcrun notarytool store-credentials apple-notary --apple-id <Apple ID> --team-id <팀 ID>
 import { execFileSync } from 'node:child_process';
-import { copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { assetName, latestJson } from './desktopUpdate.mjs';
 
 const repo = resolve(fileURLToPath(new URL('..', import.meta.url)));
 const run = (cmd, args, env = {}) => execFileSync(cmd, args, { cwd: repo, stdio: 'inherit', env: { ...process.env, ...env } });
-const version = JSON.parse(readFileSync(join(repo, 'package.json'), 'utf8')).version;
+// 데스크톱 버전(spec/03 2.2절). tauri.conf.json의 version이 이 파일을 가리킨다.
+const version = JSON.parse(readFileSync(join(repo, 'apps/desktop/package.json'), 'utf8')).version;
 const NOTARY_PROFILE = 'apple-notary';
 
 /** 키체인의 Developer ID Application 서명 주체 이름. 없으면 null(둘 이상이면 첫 것). */
@@ -27,8 +32,21 @@ function developerId() {
   return out.match(/"(Developer ID Application: [^"]+)"/)?.[1] ?? null;
 }
 
+/** 키체인 일반 암호. 없으면 null. */
+function keychain(service) {
+  try {
+    return execFileSync('security', ['find-generic-password', '-s', service, '-w'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+  } catch {
+    return null;
+  }
+}
+
 const identity = developerId();
 console.log(`package-desktop: 서명 ${identity ?? 'ad-hoc (Developer ID Application 인증서 없음)'}`);
+const updateKey = keychain('TAURI_SIGNING_PRIVATE_KEY');
+const updateKeyPassword = keychain('TAURI_SIGNING_PRIVATE_KEY_PASSWORD');
+const updates = updateKey !== null && updateKeyPassword !== null;
+console.log(`package-desktop: 자동 업데이트 묶음 ${updates ? '만듦' : '안 만듦 (키체인에 업데이트 서명 키 없음)'}`);
 
 run('node', ['scripts/build-core.mjs', '--desktop', '--dist']);
 if (identity) {
@@ -36,7 +54,7 @@ if (identity) {
   run('codesign', ['--force', '--options', 'runtime', '--timestamp', '--sign', identity, core]);
 }
 run('node', ['scripts/build-notice.mjs', '--desktop']);
-const tauriArgs = ['--filter', '@agentbridge/desktop', 'tauri', 'build', '--bundles', 'dmg'];
+const tauriArgs = ['--filter', '@agentbridge/desktop', 'tauri', 'build', '--bundles', updates ? 'app,dmg' : 'dmg'];
 if (identity) tauriArgs.push('--config', JSON.stringify({ bundle: { macOS: { signingIdentity: identity } } }));
 run('pnpm', tauriArgs, { CI: 'true' });
 
@@ -57,7 +75,26 @@ if (identity) {
   run('xcrun', ['stapler', 'staple', built]);
   run('spctl', ['--assess', '--type', 'open', '--context', 'context:primary-signature', '--verbose=2', built]);
 }
-const out = join(repo, `agentbridge-desktop-darwin-arm64-${version}.dmg`);
+const out = join(repo, assetName(version, 'dmg'));
 rmSync(out, { force: true });
 copyFileSync(built, out);
 console.log(`package-desktop: ${out}`);
+
+if (updates) {
+  // 공증은 dmg로 냈다. 표는 dmg 안의 앱(같은 서명)에도 나오므로 묶기 전에 앱에 붙인다 — 업데이트로 받은 앱도 처음 열 때 막히지 않게.
+  const app = join(repo, 'apps/desktop/src-tauri/target/release/bundle/macos/AgentBridge.app');
+  if (!existsSync(app)) throw new Error(`앱이 없다: ${app}`);
+  if (identity) run('xcrun', ['stapler', 'staple', app]);
+  // 업데이터는 묶음의 첫 경로 칸(AgentBridge.app)을 떼고 푼다. macOS 확장 속성 파일(._*)은 넣지 않는다.
+  const archive = join(repo, assetName(version, 'app.tar.gz'));
+  rmSync(archive, { force: true });
+  run('tar', ['-czf', archive, '-C', join(app, '..'), 'AgentBridge.app'], { COPYFILE_DISABLE: '1' });
+  run('pnpm', ['--filter', '@agentbridge/desktop', 'tauri', 'signer', 'sign', archive], {
+    TAURI_SIGNING_PRIVATE_KEY: updateKey,
+    TAURI_SIGNING_PRIVATE_KEY_PASSWORD: updateKeyPassword,
+  });
+  const signature = readFileSync(`${archive}.sig`, 'utf8').trim();
+  const latest = join(repo, 'latest.json');
+  writeFileSync(latest, JSON.stringify(latestJson({ version, signature, pubDate: new Date().toISOString() }), null, 2) + '\n');
+  console.log(`package-desktop: ${archive}(.sig), ${latest}`);
+}

@@ -6,10 +6,11 @@ import { Match, Switch } from 'solid-js';
 
 const COLORS = colors as Record<Harness, string>;
 const R = 6;
-export const harnessColor = (h: Harness) => COLORS[h];
+/** 하니스 색. 모르는 하니스(새 core가 더한 값)는 기본 글자색(spec/03 2.2절). */
+export const harnessColor = (h: Harness) => COLORS[h] ?? 'var(--fg)';
 
 export function StatusDot(props: { harness: Harness; activity: SessionActivity; closed?: boolean; size?: number }) {
-  const color = () => COLORS[props.harness];
+  const color = () => harnessColor(props.harness);
   const ring = () => <circle cx="8" cy="8" r={R} fill="none" stroke={color()} stroke-width="1.3" />;
   return (
     <svg

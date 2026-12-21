@@ -39,6 +39,7 @@ impl CoreLink {
 
 struct RealHost {
     loc: Location,
+    app_version: String,
 }
 
 impl RealHost {
@@ -57,6 +58,10 @@ impl LinkHost for RealHost {
     fn version(&self) -> BoxFuture<Result<String, String>> {
         let (exe, env) = (self.loc.bundled_exe.clone(), self.env());
         Box::pin(async move { install::read_version(&exe, &env.await).await })
+    }
+
+    fn app_version(&self) -> String {
+        self.app_version.clone()
     }
 
     fn install(&self) -> BoxFuture<Result<InstallOutcome, String>> {
@@ -202,7 +207,12 @@ pub fn init<R: Runtime>(app: &AppHandle<R>) -> AppResult<()> {
     let rt = tauri::async_runtime::handle().inner().clone();
     let loc = locate(app)?;
     let root = loc.root.clone();
-    let link = Link::new(Box::new(RealHost { loc }), Timing::default(), rt);
+    let app_version = app.package_info().version.to_string();
+    let link = Link::new(
+        Box::new(RealHost { loc, app_version }),
+        Timing::default(),
+        rt,
+    );
     // 메인 웹뷰가 문서를 불러오기 시작하면 문서 세대를 올린다. lib.rs의 페이지 로드 훅은 quit이 쓰므로 플러그인 훅으로 받는다.
     // 등록에 실패해도 앱은 띄운다(세대가 오르지 않아 다시 불러온 문서가 앞 문서와 같은 세대로 남는다).
     let on_load = Arc::clone(&link);

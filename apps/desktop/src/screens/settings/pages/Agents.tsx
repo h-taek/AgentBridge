@@ -4,7 +4,7 @@ import { For, Show } from 'solid-js';
 import type { Harness } from '@agentbridge/ui/protocol';
 import { t } from '../../../i18n';
 import { toast } from '../../../overlays';
-import { addToken, HARNESSES, HARNESS_NAME, isWholeFileBroken, removeAt, skillSummary } from '../model';
+import { addToken, HARNESSES, harnessName, isWholeFileBroken, removeAt, skillSummary } from '../model';
 import { Row, Section } from '../parts';
 import { coreErrors, coreFailure, coreReady, coreValues, editLaunchArgs, harnessInfo, install, messageOf, repairHook } from '../data';
 
@@ -75,7 +75,7 @@ function HarnessBlock(props: { harness: Harness }) {
     return t('settings.skills.partial', { n: s.installed, total: s.total });
   };
   return (
-    <Section title={HARNESS_NAME[props.harness]}>
+    <Section title={harnessName(props.harness)}>
       <Row id={`binary.${props.harness}`} name={t('settings.row.binary')} desc={t('settings.row.binary.desc')}>
         <span class="v">{version() ? `${path()} · ${version()}` : path()}</span>
       </Row>

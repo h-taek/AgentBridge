@@ -46,7 +46,7 @@ function Tooltip(props: { m: Meter }) {
   };
   return (
     <div class="usage-tip">
-      <div class="h">{NAMES[props.m.harness]}</div>
+      <div class="h">{NAMES[props.m.harness] ?? props.m.harness}</div>
       <div>{line()}</div>
       <Show when={tip().resetsInMs !== null}>
         <div>{t('shell.usage.resetsIn', [humanize(tip().resetsInMs!)])}</div>
@@ -93,7 +93,7 @@ export function UsageStrip() {
                       cx="10"
                       cy="10"
                       r={R}
-                      style={{ stroke: COLORS[m.harness] }}
+                      style={{ stroke: COLORS[m.harness] ?? 'var(--fg)' }}
                       stroke-dasharray={`${(m.fill * CIRC).toFixed(2)} ${CIRC.toFixed(2)}`}
                       transform="rotate(-90 10 10)"
                     />

@@ -16,6 +16,10 @@ dist_electron/
 webview/dist/
 *.vsix
 *.dmg
+# 데스크톱 자동 업데이트 발행물(scripts/package-desktop.mjs)
+*.app.tar.gz
+*.app.tar.gz.sig
+/latest.json
 *.zip
 *.exe
 *.AppImage

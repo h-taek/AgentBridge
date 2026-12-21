@@ -19,7 +19,7 @@ import { harnessColor, StatusDot } from '../ui/dot';
 import { Icon } from '../ui/icons';
 import { runCommand } from '../commands/registry';
 import { catalog, isMissing, refreshInstall } from '../screens/new-session/catalog';
-import { HARNESSES, HARNESS_NAME } from '../screens/new-session/model';
+import { HARNESSES, harnessName } from '../screens/new-session/model';
 import { pickWorkspaceFolder, requestCloseTabs } from './actions';
 import { dragWithPointer } from './drag';
 import { ownerOf } from '../tabs/browser/agent/owners';
@@ -587,7 +587,7 @@ async function addTab(path: string, gid: string, button: HTMLElement): Promise<v
         label: t('shell.addTab.session'),
         children: HARNESSES.map((h) => ({
           id: `session:${h}`,
-          label: isMissing(h) ? `${HARNESS_NAME[h]} · ${t('newSession.harness.missing')}` : HARNESS_NAME[h],
+          label: isMissing(h) ? `${harnessName(h)} · ${t('newSession.harness.missing')}` : harnessName(h),
           dot: { harness: h, activity: 'idle' as const },
           disabled: isMissing(h),
         })),
