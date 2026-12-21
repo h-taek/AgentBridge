@@ -947,7 +947,9 @@ pub fn register(r: &mut Registry) {
                     if core.is_closing() {
                         return;
                     }
-                    hub2.refresh_activity(&core, &hub2.all());
+                    let lives = hub2.all();
+                    crate::capture::watch_codex_failures(&core, &lives).await;
+                    hub2.refresh_activity(&core, &lives);
                 }
             });
             Ok(())

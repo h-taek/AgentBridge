@@ -237,7 +237,7 @@ fn claude_matcher_value(home: &HomeEnv, event: &str) -> Value {
 }
 
 fn merge_claude_settings(home: &HomeEnv, existing: &Map<String, Value>) -> Map<String, Value> {
-    const OUR_EVENTS: &[&str] = &["UserPromptSubmit", "Stop", "StopFailure"];
+    const OUR_EVENTS: &[&str] = &["UserPromptSubmit", "Stop", "StopFailure", "Interrupt"];
 
     let mut merged = existing.clone();
     let prev_hooks = existing
@@ -346,7 +346,7 @@ fn codex_entry_value(home: &HomeEnv, event: &str) -> Value {
 }
 
 fn merge_codex_hooks(home: &HomeEnv, existing: &Map<String, Value>) -> Map<String, Value> {
-    const OUR_EVENTS: &[&str] = &["UserPromptSubmit", "Stop"];
+    const OUR_EVENTS: &[&str] = &["UserPromptSubmit", "Stop", "Interrupt"];
 
     let mut merged = existing.clone();
     let prev_hooks = existing
@@ -875,7 +875,7 @@ fn trusted_hooks_state_keys(config_toml: &str) -> Vec<String> {
     trusted
 }
 
-/// codex가 현재 설치된 우리 `UserPromptSubmit`·`Stop` 훅 두 개를 모두 신뢰했는가(research/02 5절, spec/03 5.5절).
+/// codex가 현재 설치된 우리 `UserPromptSubmit`·`Stop`·`Interrupt` 훅 셋을 모두 신뢰했는가(research/02 5절, spec/03 5.5절).
 pub fn is_codex_hooks_trusted(home: &HomeEnv) -> bool {
     let hooks_file = hook_file_path(home, Harness::Codex);
     let Some(root) = read_json_object_quiet(&hooks_file) else {
@@ -883,9 +883,11 @@ pub fn is_codex_hooks_trusted(home: &HomeEnv) -> bool {
     };
     let ups_cmd = hook_command(home, Harness::Codex, "UserPromptSubmit");
     let stop_cmd = hook_command(home, Harness::Codex, "Stop");
-    let (Some(ups_idx), Some(stop_idx)) = (
+    let interrupt_cmd = hook_command(home, Harness::Codex, "Interrupt");
+    let (Some(ups_idx), Some(stop_idx), Some(interrupt_idx)) = (
         find_codex_managed_hook_index(&root, "UserPromptSubmit", &ups_cmd),
         find_codex_managed_hook_index(&root, "Stop", &stop_cmd),
+        find_codex_managed_hook_index(&root, "Interrupt", &interrupt_cmd),
     ) else {
         return false;
     };
@@ -905,7 +907,10 @@ pub fn is_codex_hooks_trusted(home: &HomeEnv) -> bool {
     candidate_paths.iter().any(|p| {
         let ups_key = format!("{p}:user_prompt_submit:{ups_idx}:0");
         let stop_key = format!("{p}:stop:{stop_idx}:0");
-        trusted_keys.contains(&ups_key) && trusted_keys.contains(&stop_key)
+        let interrupt_key = format!("{p}:interrupt:{interrupt_idx}:0");
+        trusted_keys.contains(&ups_key)
+            && trusted_keys.contains(&stop_key)
+            && trusted_keys.contains(&interrupt_key)
     })
 }
 
@@ -1147,15 +1152,17 @@ pub fn is_hook_installed(home: &HomeEnv, harness: Harness) -> bool {
             let Some(hooks) = root.get("hooks").and_then(Value::as_object) else {
                 return false;
             };
-            ["UserPromptSubmit", "Stop", "StopFailure"]
+            ["UserPromptSubmit", "Stop", "StopFailure", "Interrupt"]
                 .into_iter()
                 .all(|ev| claude_event_installed(home, hooks, ev))
         }
         Harness::Codex => {
             let ups = hook_command(home, Harness::Codex, "UserPromptSubmit");
             let stop = hook_command(home, Harness::Codex, "Stop");
+            let interrupt = hook_command(home, Harness::Codex, "Interrupt");
             let json_ok = find_codex_managed_hook_index(&root, "UserPromptSubmit", &ups).is_some()
-                && find_codex_managed_hook_index(&root, "Stop", &stop).is_some();
+                && find_codex_managed_hook_index(&root, "Stop", &stop).is_some()
+                && find_codex_managed_hook_index(&root, "Interrupt", &interrupt).is_some();
             if !json_ok {
                 return false;
             }

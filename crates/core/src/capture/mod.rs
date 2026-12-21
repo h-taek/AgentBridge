@@ -22,7 +22,7 @@
 //!   남긴다(spec/03 8.1·10.3절).
 
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock, Mutex};
 
 use serde_json::{Value, json};
@@ -34,14 +34,16 @@ use crate::fsutil::atomic_write;
 use crate::harness::Harness;
 use crate::protocol::{HookEventParams, HookOutput, methods};
 use crate::registry::{Registry, SessionIdentity};
-use crate::sessions::list::now_ms;
+use crate::sessions::list::{now_ms, read_at};
+use crate::sessions::live::Live;
 use crate::sessions::{Hub, send_command_live, session_cwd};
 use crate::transcript::ClaudeRecord;
 use crate::types::{HookIssueKind, SessionKind};
 use crate::workspace_store::{self, SessionPatch};
 
 const START_EVENTS: [&str; 2] = ["UserPromptSubmit", "PreInvocation"];
-const STOP_EVENTS: [&str; 2] = ["Stop", "StopFailure"];
+/// 턴을 닫는 이벤트. `Interrupt`(claude·codex 사용자 중단)는 정상 종료로 친다(spec/03 10.3절).
+const STOP_EVENTS: [&str; 3] = ["Stop", "StopFailure", "Interrupt"];
 
 fn text(v: &Value, k: &str) -> Option<String> {
     v.get(k)
@@ -61,19 +63,50 @@ pub fn stdin_session_id(agent: Harness, payload: &Value) -> Option<String> {
     }
 }
 
-/// `turn-signal.json` 내용(하니스 차이를 없앤 한 모양). claude·codex는 `complete = event ≠ StopFailure`, agy는 `fullyIdle`.
+/// 하니스가 준 오류 항목을 고치지 않고 담는다(spec/03 10.3절 '실패 종료'). 온 칸만 싣는다.
+fn pick(p: &Value, keys: &[&str]) -> Value {
+    Value::Object(
+        keys.iter()
+            .filter_map(|k| {
+                p.get(*k)
+                    .filter(|v| !v.is_null())
+                    .map(|v| ((*k).to_owned(), v.clone()))
+            })
+            .collect(),
+    )
+}
+
+/// `turn-signal.json` 내용(하니스 차이를 없앤 한 모양, spec/03 10.3절).
+/// - claude·codex: `complete = event ≠ StopFailure`. `StopFailure`는 실패 종료다. `Interrupt`(사용자 중단)는 정상 종료다.
+/// - agy: `fullyIdle`이면 완료, 그중 `terminationReason`이 `ERROR`면 실패 종료다. `USER_CANCELED`(사용자 중단)는 정상 종료다.
 pub fn turn_signal_json(agent: Harness, event: &str, p: &Value, at: u64) -> Value {
     let s = |k: &str| text(p, k).unwrap_or_default();
-    match agent {
+    let (complete, failure) = match agent {
+        Harness::Agy => {
+            let reason = s("terminationReason");
+            let idle = p.get("fullyIdle") == Some(&Value::Bool(true));
+            let failed = idle && reason == "ERROR";
+            (
+                (idle && !failed) || reason == "USER_CANCELED",
+                failed.then(|| pick(p, &["terminationReason", "error"])),
+            )
+        }
+        _ => {
+            let failed = event == "StopFailure";
+            (
+                !failed,
+                failed.then(|| pick(p, &["error", "error_details", "last_assistant_message"])),
+            )
+        }
+    };
+    let mut v = match agent {
         Harness::Agy => json!({
             "agent": agent,
             "event": event,
             "sessionId": text(p, "conversationId").or_else(|| text(p, "conversation_id")).unwrap_or_default(),
             "transcriptPath": text(p, "transcriptPath").or_else(|| text(p, "transcript_path")).unwrap_or_default(),
-            "complete": p.get("fullyIdle") == Some(&Value::Bool(true)),
             "terminationReason": s("terminationReason"),
             "error": s("error"),
-            "at": at,
         }),
         _ => json!({
             "agent": agent,
@@ -81,10 +114,156 @@ pub fn turn_signal_json(agent: Harness, event: &str, p: &Value, at: u64) -> Valu
             "sessionId": s("session_id"),
             "transcriptPath": s("transcript_path"),
             "agentId": s("agent_id"),
-            "complete": event != "StopFailure",
             "error": s("error"),
-            "at": at,
         }),
+    };
+    v["complete"] = json!(complete);
+    v["failed"] = json!(failure.is_some());
+    if let Some(f) = failure {
+        v["failure"] = f;
+    }
+    v["at"] = json!(at);
+    v
+}
+
+/// codex 턴 시작 표시에 rollout 감시 재료를 더한다: `turnId`·`transcriptPath`와 그때의 rollout 크기(`transcriptOffset`).
+fn codex_turn_start(mut body: Value, p: &Value) -> Value {
+    let path = text(p, "transcript_path");
+    let offset = path
+        .as_deref()
+        .and_then(|f| std::fs::metadata(f).ok())
+        .map_or(0, |m| m.len());
+    body["turnId"] = json!(text(p, "turn_id").unwrap_or_default());
+    body["transcriptPath"] = json!(path.unwrap_or_default());
+    body["transcriptOffset"] = json!(offset);
+    body
+}
+
+/// rollout을 `offset`부터 끝의 완성된 줄까지 읽어, `turn_id` 턴의 `task_complete`에 실린 `error`(null이 아닌 것)를 찾는다.
+/// 돌려주는 위치는 읽은 마지막 줄바꿈 뒤다(쓰는 중인 꼬리 줄은 다음에 다시 읽는다). 파일이 `offset`보다 짧으면 처음부터 읽는다.
+pub(crate) fn scan_codex_rollout(
+    path: &Path,
+    offset: u64,
+    turn_id: &str,
+) -> std::io::Result<(u64, Option<Value>)> {
+    use std::io::{Read, Seek, SeekFrom};
+    let mut f = std::fs::File::open(path)?;
+    let offset = if offset > f.metadata()?.len() {
+        0
+    } else {
+        offset
+    };
+    f.seek(SeekFrom::Start(offset))?;
+    let mut buf = Vec::new();
+    f.read_to_end(&mut buf)?;
+    let Some(end) = buf.iter().rposition(|b| *b == b'\n') else {
+        return Ok((offset, None));
+    };
+    let mut found = None;
+    for line in buf[..end].split(|b| *b == b'\n') {
+        if !line.windows(13).any(|w| w == b"task_complete") {
+            continue;
+        }
+        let Ok(v) = serde_json::from_slice::<Value>(line) else {
+            continue;
+        };
+        let pl = &v["payload"];
+        if v["type"] == "event_msg"
+            && pl["type"] == "task_complete"
+            && pl["turn_id"] == turn_id
+            && !pl["error"].is_null()
+        {
+            found = Some(pl["error"].clone());
+        }
+    }
+    Ok((offset + end as u64 + 1, found))
+}
+
+/// codex 실패 종료 감시(spec/03 10.3절). 오류로 끝난 codex 턴에는 Stop 훅이 오지 않으므로, 도는 codex 세션의 rollout에서 그
+/// 턴의 `task_complete`에 `error`가 실렸는지 보고 훅 대신 종료 신호를 쓰고 턴 기록을 돌린다. 활동 판정 주기마다 부른다.
+pub(crate) async fn watch_codex_failures(core: &Core, lives: &[Arc<Live>]) {
+    if core.readonly_reason().is_some() {
+        return;
+    }
+    let p = core.paths();
+    for l in lives {
+        if l.harness != Some(Harness::Codex) || l.is_ended() {
+            continue;
+        }
+        let Some(start) = std::fs::read(p.turn_start_json(&l.ws, &l.sid))
+            .ok()
+            .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
+        else {
+            continue;
+        };
+        let end_at = read_at(&p.turn_signal_json(&l.ws, &l.sid));
+        let running = start["at"]
+            .as_u64()
+            .is_some_and(|s| end_at.is_none_or(|e| s > e));
+        let (Some(turn_id), Some(path)) = (text(&start, "turnId"), text(&start, "transcriptPath"))
+        else {
+            continue;
+        };
+        if !running {
+            continue;
+        }
+        let from = match &*l.codex_rollout_read.lock().expect("rollout read") {
+            Some((t, o)) if *t == turn_id => *o,
+            _ => start["transcriptOffset"].as_u64().unwrap_or(0),
+        };
+        let Ok((next, failure)) = scan_codex_rollout(Path::new(&path), from, &turn_id) else {
+            continue;
+        };
+        *l.codex_rollout_read.lock().expect("rollout read") = Some((turn_id, next));
+        let Some(error) = failure else {
+            continue;
+        };
+        let Some(_inflight) = enter(core, &l.sid) else {
+            continue;
+        };
+        let Ok(meta) = workspace_store::get_session(p, &l.ws, &l.sid) else {
+            continue;
+        };
+        let generation = core.turn_events().current_generation(&l.sid);
+        let event = "task_complete";
+        let body = json!({
+            "agent": Harness::Codex,
+            "event": event,
+            "sessionId": meta.model_session_id.clone().unwrap_or_default(),
+            "transcriptPath": path,
+            "agentId": "",
+            "error": error["message"].as_str().unwrap_or_default(),
+            "complete": false,
+            "failed": true,
+            "failure": error,
+            "at": now_ms(),
+        });
+        if let Err(e) = write_json(p.turn_signal_json(&l.ws, &l.sid), &body) {
+            let msg = format!("턴 종료 신호 쓰기 실패 — {}", e.message);
+            fail(core, &l.ws, &l.sid, Harness::Codex, event, &msg);
+            continue;
+        }
+        let target = TurnTarget {
+            workspace_id: l.ws.clone(),
+            session_id: l.sid.clone(),
+            harness: Harness::Codex,
+            model_session_id: meta.model_session_id.clone(),
+            parent_session_id: meta.parent_session_id.clone(),
+            cwd: l.cwd.clone(),
+        };
+        let signal = TurnSignal {
+            event: event.to_owned(),
+            transcript_path: Some(PathBuf::from(&path)),
+            complete: false,
+            start_generation: generation,
+        };
+        if let Err(e) = core
+            .turn_events()
+            .turn_ended(core.clone(), target, signal)
+            .await
+        {
+            fail(core, &l.ws, &l.sid, Harness::Codex, event, &e.message);
+        }
     }
 }
 
@@ -393,6 +572,11 @@ pub(crate) async fn process(
             .unwrap_or_default(),
             "at": now_ms(),
         });
+        let body = if agent == Harness::Codex {
+            codex_turn_start(body, &payload)
+        } else {
+            body
+        };
         Some((paths.turn_start_json(&ws, &sid), body))
     } else if is_stop && !sub_stop {
         Some((
@@ -546,7 +730,10 @@ mod tests {
     use super::*;
 
     // 잡는 결함: 하니스마다 다른 종료 입력을 한 모양으로 바꾸다 agy의 완료 판정(`fullyIdle`)이나 claude의 `StopFailure`
-    // 미완 판정이 뒤바뀌어, 끊긴 턴을 완료로 닫거나 끝난 턴을 열어 둔다.
+    // 미완 판정이 뒤바뀌어, 끊긴 턴을 완료로 닫거나 끝난 턴을 열어 둔다. 실패 종료(claude `StopFailure`, agy 유휴 `ERROR`)를
+    // 실패로 표시하지 않거나 하니스가 준 오류 항목을 고쳐 싣는다. 사용자 중단(`Interrupt`, agy `USER_CANCELED`)을 정상 종료로
+    // 치지 않는다. 자식을 기다리는 중의 agy `ERROR`를 실패로 본다.
+    // 기대값 출처: spec/03 10.3절, claude 훅 문서의 StopFailure 예시, Orca 이슈 #46992의 agy 할당량 Stop 입력.
     #[test]
     fn turn_signal_complete_per_harness() {
         let p = json!({"session_id":"c1","transcript_path":"/t.jsonl"});
@@ -570,5 +757,92 @@ mod tests {
             ),
             (json!("g2"), json!("/x"), json!(true))
         );
+
+        let claude_fail = json!({
+            "session_id": "c1", "transcript_path": "/t.jsonl", "error": "rate_limit",
+            "error_details": "429 Too Many Requests", "last_assistant_message": "API Error: Rate limit reached",
+        });
+        let f = turn_signal_json(Harness::Claude, "StopFailure", &claude_fail, 7);
+        assert_eq!(
+            (
+                f["complete"].clone(),
+                f["failed"].clone(),
+                f["failure"].clone()
+            ),
+            (
+                json!(false),
+                json!(true),
+                json!({"error": "rate_limit", "error_details": "429 Too Many Requests",
+                       "last_assistant_message": "API Error: Rate limit reached"})
+            )
+        );
+        let i = turn_signal_json(Harness::Codex, "Interrupt", &p, 7);
+        assert_eq!(
+            (i["complete"].clone(), i["failed"].clone()),
+            (json!(true), json!(false))
+        );
+        let quota =
+            "generating and executing: RESOURCE_EXHAUSTED (code 429): Individual quota reached.";
+        let agy_stop = |reason: &str, idle: bool| {
+            let p = json!({"conversationId": "g", "transcriptPath": "/g", "fullyIdle": idle,
+                           "terminationReason": reason, "error": quota});
+            turn_signal_json(Harness::Agy, "Stop", &p, 7)
+        };
+        let q = agy_stop("ERROR", true);
+        assert_eq!(
+            (
+                q["complete"].clone(),
+                q["failed"].clone(),
+                q["failure"].clone()
+            ),
+            (
+                json!(false),
+                json!(true),
+                json!({"terminationReason": "ERROR", "error": quota})
+            )
+        );
+        let busy = agy_stop("ERROR", false);
+        assert_eq!(
+            (busy["complete"].clone(), busy["failed"].clone()),
+            (json!(false), json!(false)),
+            "자식을 기다리는 중의 ERROR는 미완이다"
+        );
+        assert_eq!(agy_stop("USER_CANCELED", false)["complete"], json!(true));
+    }
+
+    // 잡는 결함: 오류로 끝난 codex 턴(Stop 훅 없음)을 rollout에서 놓치거나, 다른 턴의 오류·정상 완료를 실패로 보거나, 쓰는
+    //   중인 꼬리 줄을 읽고 넘어가 그 턴의 실패를 끝내 놓친다.
+    // 기대값 출처: research/02(2026-12-20 rollout의 `task_complete` 모양), spec/03 10.3절.
+    #[test]
+    fn codex_rollout_finds_only_this_turns_error() {
+        let d = tempfile::tempdir().unwrap();
+        let f = d.path().join("rollout.jsonl");
+        let line = |turn: &str, error: Value| {
+            json!({"type": "event_msg", "payload": {"type": "task_complete", "turn_id": turn,
+                   "last_agent_message": null, "error": error}})
+            .to_string()
+                + "\n"
+        };
+        let err = json!({"message": "You've hit your usage limit.", "codex_error_info": "usage_limit_exceeded"});
+        std::fs::write(&f, line("old", err.clone()) + &line("t1", Value::Null)).unwrap();
+        let (at, found) = scan_codex_rollout(&f, 0, "t1").unwrap();
+        assert_eq!(found, None, "다른 턴의 오류와 정상 완료는 실패가 아니다");
+
+        let failed = line("t1", err.clone());
+        let (head, tail) = failed.split_at(20);
+        let append = |s: &str| {
+            use std::io::Write;
+            let mut h = std::fs::OpenOptions::new().append(true).open(&f).unwrap();
+            h.write_all(s.as_bytes()).unwrap();
+        };
+        append(head);
+        let (at2, found) = scan_codex_rollout(&f, at, "t1").unwrap();
+        assert_eq!(
+            (at2, found),
+            (at, None),
+            "쓰는 중인 줄은 다음에 다시 읽는다"
+        );
+        append(tail);
+        assert_eq!(scan_codex_rollout(&f, at2, "t1").unwrap().1, Some(err));
     }
 }

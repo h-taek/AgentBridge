@@ -399,7 +399,8 @@ fn now_ms() -> u64 {
 // 읽다 실패했는데 읽음 표시를 써 보고를 놓치거나, `check`가 읽음을 끄거나, 출력이 멈춘 서브를 '모름'으로 깨우지 않는다.
 // `agent read`가 지금 화면을 붙이는 조건(마지막 턴 답이 비었거나 도는 중·모름)이 틀린다. 그리고 stop·send의 끝난 서브
 // 문구, 서브 세션의 `agent start`·`session new` 거절, 모르는 이름 거절, 저장소가 아닌 곳의 격리 거절이 spec과 다르다.
-// 저장소 폴더가 사라진 곳의 비격리 서브 정리가 git 조회 실패로 멈춘다. stop이 서브 탭을 닫게 하지 않거나 PTY를 끝낸 뒤에야
+// 실패로 끝난 서브(실패 종료 신호)를 깨우지 않거나, 종료 코드 3을 내지 않거나, 하니스가 준 오류를 고쳐 싣거나, 목록에 `턴 실패`로
+// 보이지 않는다. // 저장소 폴더가 사라진 곳의 비격리 서브 정리가 git 조회 실패로 멈춘다. stop이 서브 탭을 닫게 하지 않거나 PTY를 끝낸 뒤에야
 // 닫게 해 끝난 화면이 남는다.
 // 기대값 출처: spec/02 4.7·4.9·4.10·4.11·4.13절 문구, spec/03 7.4절.
 #[tokio::test(flavor = "multi_thread")]
@@ -654,6 +655,38 @@ async fn report_check_read_stop_send() {
         unknown.ends_with("\n\nhello\n"),
         "모름이면 지금 화면을 붙인다: {unknown}"
     );
+
+    // 실패로 끝난 서브는 하니스가 준 오류를 그대로 실어 깨우고 종료 코드 3으로 끝난다(spec/02 4.10절).
+    tokio::time::sleep(Duration::from_millis(5)).await;
+    write_at(
+        &p.turn_start_json(&ws, &sid),
+        json!({ "at": now_ms() - 2_000 }),
+    );
+    write_at(
+        &p.turn_signal_json(&ws, &sid),
+        json!({ "complete": false, "failed": true, "at": now_ms(),
+                "failure": { "error": "rate_limit", "last_assistant_message": "API Error: Rate limit reached" } }),
+    );
+    let (failed, _, code) = cli(
+        &rig,
+        &ws,
+        &main,
+        &["agent", "check", "--wait", "--for", "5"],
+    )
+    .await;
+    assert_eq!(code, 3, "{failed}");
+    assert!(
+        failed.starts_with(
+            "## 실패로 끝난 서브 1개\n\n  golden-gate  (claude)  일\n    오류: {\"error\":\"rate_limit\",\"last_assistant_message\":\"API Error: Rate limit reached\"}\n"
+        ),
+        "{failed}"
+    );
+    assert!(
+        ok(&rig, &ws, &main, &["agent", "list"])
+            .await
+            .contains("  golden-gate  (claude, 턴 실패)  일"),
+    );
+    ok(&rig, &ws, &main, &["agent", "read", "golden-gate"]).await;
 
     // 끝내기. 끝난 서브의 마지막 턴에 완료 신호가 없으면 지금 화면을 붙인다. 보던 탭은 끝내기 전에 닫힌다.
     open(&mut host, &sub_id(&rig, &ws, "golden-gate")).await;

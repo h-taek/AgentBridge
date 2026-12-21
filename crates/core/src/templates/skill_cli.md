@@ -322,9 +322,11 @@ write the change yourself — send the sub what to fix (`agent send`) and merge
 once its whole diff is right.
 
 `agent check` reports the subs that finished with a report you have not read,
-and the subs that went quiet without finishing. `--wait` holds until there is
-one to report: it wakes when any one sub finishes, or stalls for 60 seconds
-without a done signal. It holds for up to a minute; `--for` raises that.
+the subs whose harness ended the turn on an error, and the subs that went
+quiet without finishing. `--wait` holds until there is one to report: it wakes
+when any one sub finishes or fails, or stalls for 60 seconds without a done
+signal. It holds for up to a minute; `--for` raises that. When it reports a
+failed sub, it exits with code 3.
 
 A sub does not tell you when it is done, and once your turn ends nobody reads
 its report until the user writes again. So right after `agent start`, put
@@ -339,12 +341,17 @@ when the user said not to wait or handed off a long run, and then tell them
 the result is read on their next message. Reading a report with `agent read`
 is what marks it read.
 
-A sub can also go quiet without finishing: the user interrupted its turn, it
-hit a usage limit, or it is stuck waiting on something. `check` reports
-those separately from finished ones. That state is
-what we observed, not a verdict — read the sub to see how far it got
-(`agent read <name> --screen` shows why it stopped), then send it more
-instructions or close it.
+A sub can end its turn on an error: a usage limit, a rate limit, an API or
+login error. `check` lists it as failed and prints the error exactly as its
+harness gave it, without interpreting it. Read the error with its screen
+(`agent read <name> --screen`) and decide: send it more instructions once the
+cause is gone, or close it.
+
+A sub can also go quiet without finishing: the user interrupted its turn, or
+it is stuck waiting on something. `check` reports those separately from
+finished ones. That state is what we observed, not a verdict — read the sub
+to see how far it got (`agent read <name> --screen` shows why it stopped),
+then send it more instructions or close it.
 
 "Finished" means the sub's harness ended its turn, not that the work you gave
 it is done. When a finished sub's reply is empty, `agent read` shows its

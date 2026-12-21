@@ -132,6 +132,8 @@ struct SubRow {
     running: bool,
     activity: SessionActivity,
     unread: bool,
+    /// 마지막 턴이 실패 종료로 끝났으면 하니스가 준 오류 항목(한 줄 JSON).
+    failure: Option<String>,
 }
 
 fn list_subs(core: &Core, ws: &str, caller: &str) -> Result<Vec<SubRow>, CoreError> {
@@ -166,6 +168,7 @@ fn list_subs(core: &Core, ws: &str, caller: &str) -> Result<Vec<SubRow>, CoreErr
                 sub_effort: s.sub_effort.clone(),
                 running: live.is_some(),
                 activity,
+                failure: last_turn_failure(core, ws, &s.session_id),
                 sid: s.session_id,
             }
         })
@@ -190,6 +193,9 @@ fn find<'a>(subs: &'a [SubRow], name: &str) -> Result<&'a SubRow, CoreError> {
 fn state_text(s: &SubRow) -> &'static str {
     if !s.running {
         return "끝남";
+    }
+    if s.failure.is_some() {
+        return "턴 실패";
     }
     match s.activity {
         SessionActivity::Running => "도는 중",
@@ -261,7 +267,7 @@ async fn agent_list(c: CliCtx, args: Vec<String>) -> Result<String, CoreError> {
     Ok(out.join("\n"))
 }
 
-fn woke(done: &[&SubRow], stuck: &[&SubRow]) -> String {
+fn woke(done: &[&SubRow], failed: &[&SubRow], stuck: &[&SubRow]) -> String {
     let mut out: Vec<String> = vec![];
     if !done.is_empty() {
         out.push(format!("## 끝난 서브 {}개", done.len()));
@@ -272,6 +278,27 @@ fn woke(done: &[&SubRow], stuck: &[&SubRow]) -> String {
         );
         out.push(String::new());
         out.push("`agent read <이름>`으로 보고를 읽는다.".to_owned());
+    }
+    if !failed.is_empty() {
+        if !out.is_empty() {
+            out.push(String::new());
+        }
+        out.push(format!("## 실패로 끝난 서브 {}개", failed.len()));
+        out.push(String::new());
+        for s in failed {
+            out.push(format!("  {}  {}  {}", s.name, row_label(s, None), s.title));
+            out.push(format!(
+                "    오류: {}",
+                s.failure.as_deref().unwrap_or("{}")
+            ));
+        }
+        out.push(String::new());
+        out.push("하니스가 턴을 오류로 끝냈다. 오류는 하니스가 준 그대로다.".to_owned());
+        out.push(
+            "`agent read <이름> --screen`으로 화면을 보고, 이어서 시킬 것이 있으면 `agent send`,"
+                .to_owned(),
+        );
+        out.push("아니면 `agent close`로 정리한다.".to_owned());
     }
     if !stuck.is_empty() {
         if !out.is_empty() {
@@ -298,14 +325,21 @@ fn woke(done: &[&SubRow], stuck: &[&SubRow]) -> String {
     out.join("\n")
 }
 
-/// 마지막 턴이 완료 신호로 닫혔는가(시작 표시 뒤에 완료 신호가 있다).
-fn last_turn_completed(core: &Core, ws: &str, sid: &str) -> bool {
+/// 마지막 턴을 닫은 종료 신호(시작 표시 뒤에 온 것).
+fn last_turn_signal(core: &Core, ws: &str, sid: &str) -> Option<report::Signal> {
     let p = core.paths();
     let start = read_at(&p.turn_start_json(ws, sid));
-    match report::read_signal(&p.turn_signal_json(ws, sid)) {
-        Some((true, at)) => start.is_none_or(|s| at >= s),
-        _ => false,
-    }
+    report::read_signal(&p.turn_signal_json(ws, sid)).filter(|s| start.is_none_or(|t| s.at >= t))
+}
+
+/// 마지막 턴이 완료 신호로 닫혔는가.
+fn last_turn_completed(core: &Core, ws: &str, sid: &str) -> bool {
+    last_turn_signal(core, ws, sid).is_some_and(|s| s.complete)
+}
+
+/// 마지막 턴이 실패 종료로 닫혔으면 그 오류 항목.
+fn last_turn_failure(core: &Core, ws: &str, sid: &str) -> Option<String> {
+    last_turn_signal(core, ws, sid).and_then(|s| s.failure)
 }
 
 fn empty_check(core: &Core, ws: &str, subs: &[SubRow], waited: bool) -> Result<String, CoreError> {
@@ -337,7 +371,10 @@ fn empty_check(core: &Core, ws: &str, subs: &[SubRow], waited: bool) -> Result<S
     Ok(out.join("\n").trim_end().to_owned())
 }
 
-async fn agent_check(c: CliCtx, args: Vec<String>) -> Result<String, CoreError> {
+/// 깨운 결과에 실패로 끝난 서브가 있을 때의 종료 코드(spec/02 4.10절).
+const FAILED_EXIT: i32 = 3;
+
+async fn agent_check(c: CliCtx, args: Vec<String>) -> Result<(String, i32), CoreError> {
     let me = caller(&c)?;
     let a = args::parse(
         &args,
@@ -356,16 +393,24 @@ async fn agent_check(c: CliCtx, args: Vec<String>) -> Result<String, CoreError> 
             tokio::time::sleep(WAIT_POLL).await;
         }
         let subs = list_subs(&me.core, &me.ws, &me.sid)?;
-        let done: Vec<&SubRow> = subs.iter().filter(|s| s.unread).collect();
+        let done: Vec<&SubRow> = subs
+            .iter()
+            .filter(|s| s.unread && s.failure.is_none())
+            .collect();
+        let failed: Vec<&SubRow> = subs
+            .iter()
+            .filter(|s| s.unread && s.failure.is_some())
+            .collect();
         let stuck: Vec<&SubRow> = subs
             .iter()
             .filter(|s| !s.unread && s.activity == SessionActivity::Unknown)
             .collect();
-        if !done.is_empty() || !stuck.is_empty() {
-            return Ok(woke(&done, &stuck));
+        if !done.is_empty() || !failed.is_empty() || !stuck.is_empty() {
+            let code = if failed.is_empty() { 0 } else { FAILED_EXIT };
+            return Ok((woke(&done, &failed, &stuck), code));
         }
         if !wait || tokio::time::Instant::now() >= deadline {
-            return empty_check(&me.core, &me.ws, &subs, wait);
+            return Ok((empty_check(&me.core, &me.ws, &subs, wait)?, 0));
         }
         first = false;
     }
@@ -1316,7 +1361,13 @@ pub fn register(r: &mut Registry) {
         |c, a| async move { done(agent_list(c, a).await) },
     );
     r.cli_read("agent check", |c, a| async move {
-        done(agent_check(c, a).await)
+        match agent_check(c, a).await {
+            Ok((s, code)) => CliRunResult {
+                exit_code: code,
+                ..CliRunResult::ok(format!("{s}\n"))
+            },
+            Err(e) => done(Err(e)),
+        }
     });
     r.cli(
         "agent read",

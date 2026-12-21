@@ -200,11 +200,11 @@ hand-off goes out without that run in front of it.
   three or four in parallel, and fix what only shows up on merging after the
   merge.
 - Right after starting subs, put the wait in the background:
-  `agent check --wait`. It wakes when any one sub finishes, or stalls for 60
-  seconds without a done signal. When it wakes, deal with that sub and put
-  the wait back. Do not wrap it in a loop that runs until every sub is done —
-  a sub that finishes or stalls early stays buried while the loop waits for
-  the rest. Do other work in the meantime.
+  `agent check --wait`. It wakes when any one sub finishes or fails, or
+  stalls for 60 seconds without a done signal. When it wakes, deal with that
+  sub and put the wait back. Do not wrap it in a loop that runs until every
+  sub is done — a sub that finishes or stalls early stays buried while the
+  loop waits for the rest. Do other work in the meantime.
 - An isolated task that depends on an earlier one starts only after you have
   merged the earlier result and committed it. An isolated worktree branches
   from a commit, so changes that are merged but not committed are not in it.

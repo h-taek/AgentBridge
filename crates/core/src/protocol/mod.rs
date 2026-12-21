@@ -1193,6 +1193,10 @@ pub struct HookOutput {
 impl HookOutput {
     /// 맥락을 넣지 않는 기본 응답. core가 실패해도 헬퍼는 이것을 낸다.
     pub fn empty_for(agent: Harness, event: &str) -> HookOutput {
+        // `Interrupt`는 빈 객체다. codex는 이 이벤트의 출력에서 모르는 칸을 거절한다(spec/03 10.3절).
+        if event == "Interrupt" {
+            return HookOutput::default();
+        }
         let stop = event == "Stop" || event == "StopFailure";
         match (agent, stop) {
             (Harness::Agy, true) => HookOutput {
@@ -1384,5 +1388,7 @@ mod tests {
         );
         assert_eq!(s(Harness::Agy, "PreInvocation"), "{}");
         assert_eq!(s(Harness::Agy, "Stop"), r#"{"decision":"stop"}"#);
+        // codex는 `Interrupt` 출력에서 모르는 칸을 거절한다(spec/03 10.3절).
+        assert_eq!(s(Harness::Codex, "Interrupt"), "{}");
     }
 }

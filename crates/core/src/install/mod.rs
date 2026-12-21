@@ -480,6 +480,15 @@ mod tests {
             hooks_path.display(),
             hooks_path.display()
         ));
+        std::fs::write(&toml_path, &toml).unwrap();
+        assert!(
+            !is_codex_hooks_trusted(&home),
+            "새로 더한 Interrupt 훅을 신뢰하지 않았으면 안내가 떠야 한다"
+        );
+        toml.push_str(&format!(
+            "\n[hooks.state.\"{}:interrupt:0:0\"]\ntrusted_hash = \"sha256:ccc\"\n",
+            hooks_path.display()
+        ));
         std::fs::write(&toml_path, toml).unwrap();
         assert!(is_codex_hooks_trusted(&home));
     }

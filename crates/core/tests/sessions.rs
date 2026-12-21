@@ -359,6 +359,57 @@ impl TurnEvents for GateTurns {
     }
 }
 
+// 잡는 결함: 오류로 끝난 codex 턴(Stop 훅이 오지 않음)을 rollout 감시가 잡지 못한다 — 턴 시작 훅이 적은 감시 재료(턴 id·
+//   rollout 경로·그때 크기)와 감시가 읽는 칸이 어긋나거나, 감시가 활동 판정 주기에 붙지 않거나, 실패 신호에 오류를 고쳐 싣는다.
+// 기존 시험이 못 잡는 이유: capture 단위 시험은 rollout 읽기 함수만 본다. 시작 훅 → 주기 감시 → 종료 신호 쓰기의 이음은 여기서만 본다.
+// 기대값 출처: spec/03 10.3절 '실패 종료'의 codex, research/02(2026-12-20 rollout의 `task_complete` 모양).
+// 경우: 시작 훅 뒤 그 턴의 오류 `task_complete` 한 줄.
+#[tokio::test(flavor = "multi_thread")]
+async fn codex_failed_turn_is_caught_from_rollout() {
+    let rig = Rig::start().await;
+    let (mut a, ws) = rig.host(true).await;
+    let (sid, _) = rig.create(&mut a, "codex", json!({})).await;
+    let d = tempfile::tempdir().unwrap();
+    let rollout = d.path().join("rollout.jsonl");
+    std::fs::write(&rollout, "{\"type\":\"session_meta\"}\n").unwrap();
+    rig.hook(
+        &ws,
+        &sid,
+        "codex",
+        "UserPromptSubmit",
+        json!({ "session_id": "01a292e9-35c0-7f83-9958-c95ae9276492", "turn_id": "t1",
+                "transcript_path": rollout }),
+    )
+    .await;
+    let error = json!({ "message": "You've hit your usage limit.", "codex_error_info": "usage_limit_exceeded" });
+    let line = json!({ "type": "event_msg",
+                       "payload": { "type": "task_complete", "turn_id": "t1", "last_agent_message": null, "error": error } });
+    let mut body = std::fs::read_to_string(&rollout).unwrap();
+    body.push_str(&format!("{line}\n"));
+    std::fs::write(&rollout, body).unwrap();
+
+    let signal_path = rig.core.paths().turn_signal_json(&ws, &sid);
+    let read =
+        || -> Option<Value> { serde_json::from_slice(&std::fs::read(&signal_path).ok()?).ok() };
+    let mut signal = None;
+    for _ in 0..150 {
+        signal = read().filter(|s| s["failed"] == true);
+        if signal.is_some() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    let signal = signal.expect("15초 안에 실패 종료 신호가 오지 않았다");
+    assert_eq!(
+        (
+            signal["event"].clone(),
+            signal["complete"].clone(),
+            signal["failure"].clone()
+        ),
+        (json!("task_complete"), json!(false), error)
+    );
+}
+
 // 잡는 결함: transcript 경로 없는 종료 신호를 조용히 버려 훅 상태·`hook-error.json`에 사유가 남지 않는다. 종료 신호에 받은
 // 순간의 턴 세대를 싣지 않아 늦게 처리된 앞 턴 신호가 다음 턴을 닫는다. 훅 처리가 세션 줄을 잡아 같은 세션의 `detach`가
 // 턴 기록이 끝날 때까지 막힌다.

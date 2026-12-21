@@ -43,6 +43,8 @@ pub(crate) struct Live {
     pub agy_csrf_token: Option<String>,
     pub model_session_id: Mutex<Option<String>>,
     pub last_activity: Mutex<Option<SessionActivity>>,
+    /// codex rollout 실패 감시가 읽은 자리: (턴 id, 다음 읽을 위치)(capture `watch_codex_failures`).
+    pub codex_rollout_read: Mutex<Option<(String, u64)>>,
     /// 출력 흘리기(`pump`)가 끝났다(구독이 닫혀 남은 출력을 다 보냈다).
     pumped: tokio::sync::watch::Sender<bool>,
 }
@@ -77,6 +79,7 @@ impl Live {
             agy_csrf_token: i.agy_csrf_token,
             model_session_id: Mutex::new(i.model_session_id),
             last_activity: Mutex::new(None),
+            codex_rollout_read: Mutex::new(None),
             pumped: tokio::sync::watch::Sender::new(false),
         }
     }
