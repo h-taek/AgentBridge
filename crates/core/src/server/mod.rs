@@ -412,8 +412,10 @@ impl Conn {
                 } else {
                     std::fs::create_dir_all(&scratchpad)
                 };
+                // 워크스페이스가 저장되는 경로와 같은 모양으로 알린다(실경로 · NFC). 글자 그대로 주면 디스크의 대소문자가 다르거나
+                // 심링크가 낀 홈에서 화면이 같은 폴더를 두 경로로 등록해 중복으로 거절된다.
                 let scratchpad_path = match made {
-                    Ok(()) => Some(scratchpad.to_string_lossy().into_owned()),
+                    Ok(()) => Some(crate::workspace_id::canonical_workspace_path(&scratchpad)),
                     Err(e) => {
                         tracing::warn!("scratchpad 폴더를 만들지 못했다: {e}");
                         None

@@ -28,11 +28,19 @@ async fn hello_and_connection_kinds() {
     let a = t.host().await;
     let b = t.host().await;
     assert_ne!(a.host_id, b.host_id);
-    // host는 '폴더 없음' 워크스페이스의 폴더를 받고, core가 그 폴더를 만들어 둔다(spec/03 5.2절).
+    // host는 '폴더 없음' 워크스페이스의 폴더를 실경로로 받고(시험 HOME은 /tmp → /private/tmp), core가 그 폴더를 만들어 둔다
+    // (spec/03 5.2절). 잡는 결함: 글자 그대로 알려, 워크스페이스로 저장된 실경로와 갈라져 같은 폴더가 중복으로 거절된다.
     let mut c = Client::connect(&t.sock()).await;
     let r = c.hello_host().await.unwrap();
     let scratchpad = t.core.paths().scratchpad_dir();
-    assert_eq!(r["scratchpadPath"], json!(scratchpad.to_string_lossy()));
+    assert_eq!(
+        r["scratchpadPath"],
+        json!(
+            std::fs::canonicalize(&scratchpad)
+                .unwrap()
+                .to_string_lossy()
+        )
+    );
     assert!(scratchpad.is_dir());
     let mut cli = Client::connect(&t.sock()).await;
     let r = cli.hello_cli(&t.ws_dir("app-1a2b"), "s1").await.unwrap();
