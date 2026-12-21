@@ -56,13 +56,14 @@
   background: #2c2c2c;
 }
 
-/* 입력 칸: 아래 끝을 고정해 여러 줄이면 위로 늘어난다. 파일 이름표 줄이 생기면 .box-wrap 높이가 그만큼 늘어 아래로 늘어난다. */
+/* 입력 칸: 위 끝을 고정해 여러 줄이면 아래로 늘어난다. .box-wrap 높이는 한 줄일 때 그대로라 제목 자리가 움직이지 않고,
+   늘어난 만큼(--ns-grow) 아래 고르기 줄을 내린다. 파일 이름표 줄이 생기면 .box-wrap 높이가 그만큼 늘어난다. */
 .ns .box-wrap {
   position: relative;
   width: 100%;
   display: flex;
   flex-direction: column;
-  justify-content: flex-end;
+  justify-content: flex-start;
 }
 .ns .box {
   position: relative;
@@ -235,6 +236,7 @@
   height: 30px;
   margin-top: 10px;
   padding: 0 6px;
+  transform: translateY(var(--ns-grow, 0px));
 }
 .ns .opts .sp {
   flex: 1;

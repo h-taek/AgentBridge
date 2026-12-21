@@ -102,6 +102,8 @@ createRoot(() => {
 });
 
 const MAX_INPUT_HEIGHT = 240;
+/** 한 줄일 때 입력 칸 높이(new-session.css `.ns .box textarea`의 height). */
+const ONE_LINE_HEIGHT = 38;
 
 export function NewSession() {
   let col!: HTMLDivElement;
@@ -111,6 +113,7 @@ export function NewSession() {
   let picker!: HTMLInputElement;
   const [snow, setSnow] = createSignal(false);
   const [filesH, setFilesH] = createSignal(0);
+  const [grow, setGrow] = createSignal(0);
 
   const canSend = () => !busy() && !watching() && folder() !== null && (prompt().trim() !== '' || files().length > 0);
 
@@ -185,11 +188,13 @@ export function NewSession() {
     });
   });
 
-  // 여러 줄이면 입력 칸이 위로 늘어난다(.box-wrap은 아래 끝을 고정).
+  // 여러 줄이면 입력 칸이 아래로 늘어나고, 늘어난 만큼 고르기 줄을 내린다(.box-wrap은 위 끝을 고정).
   createEffect(() => {
     prompt();
     text.style.height = 'auto';
-    text.style.height = `${Math.min(text.scrollHeight, MAX_INPUT_HEIGHT)}px`;
+    const h = Math.min(text.scrollHeight, MAX_INPUT_HEIGHT);
+    text.style.height = `${h}px`;
+    setGrow(Math.max(0, h - ONE_LINE_HEIGHT));
   });
 
   const submit = async () => {
@@ -258,7 +263,7 @@ export function NewSession() {
           {t('newSession.board')}
         </button>
       </Show>
-      <main class="ns">
+      <main class="ns" style={{ '--ns-grow': `${grow()}px` }}>
         <h2>{folder() && !isNoFolder(folder()!) ? t('newSession.title', [basename(folder()!)]) : t('newSession.titleNone')}</h2>
         <div class="box-wrap" style={{ height: `${58 + filesH()}px` }}>
           <div ref={box} class="box" classList={{ 'has-files': files().length > 0 }} data-probe="new-session.input">
