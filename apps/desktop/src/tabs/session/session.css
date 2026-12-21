@@ -24,6 +24,14 @@
 .sterm-xterm .xterm-viewport {
   background-color: transparent;
 }
+/* 스크롤 막대는 xterm이 따로 그린다(.xterm-scrollable-element). xterm.css가 viewport에 overflow-y: scroll을 걸어 두어,
+   macOS가 스크롤 막대를 늘 보이는 방식(마우스 연결 등)이면 웹 기본 막대가 오른쪽에 밝은 바탕으로 자리를 차지한다. */
+.sterm-xterm .xterm-viewport {
+  scrollbar-width: none;
+}
+.sterm-xterm .xterm-viewport::-webkit-scrollbar {
+  display: none;
+}
 /* 글자 영역을 가운데에 둔다. xterm은 오른쪽에 스크롤 막대 자리(약 14px)와 칸으로 나누고 남은 폭을 두어 오른쪽 여백만
    넓어진다. 남는 폭을 양쪽에 나눠 좌우 여백을 같게 한다. */
 .sterm-xterm .xterm-screen {
