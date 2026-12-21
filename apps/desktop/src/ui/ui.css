@@ -12,8 +12,9 @@ svg.dot {
   flex-shrink: 0;
   display: block;
 }
-svg.dot .spin {
-  transform-origin: 8px 8px;
+/* 진행 중 점은 바깥 <svg> 째로 돌린다. SVG 안쪽 요소(<g>)에 건 회전은 WebKit이 다시 그리기로 처리하는데, 탭 줄 · 왼쪽 목록에서
+   마우스를 올린 뒤 그리기가 멈추는 일이 있었다(research 13 9절). */
+svg.dot.spin {
   animation: dot-spin 0.9s linear infinite;
 }
 @keyframes dot-spin {

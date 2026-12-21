@@ -14,6 +14,7 @@ export function StatusDot(props: { harness: Harness; activity: SessionActivity; 
   return (
     <svg
       class="dot"
+      classList={{ spin: !props.closed && props.activity === 'running' }}
       width={props.size ?? 16}
       height={props.size ?? 16}
       viewBox="0 0 16 16"
@@ -23,15 +24,13 @@ export function StatusDot(props: { harness: Harness; activity: SessionActivity; 
       <g transform="translate(8,8) scale(0.75) translate(-8,-8)" opacity={props.closed ? 0.4 : 1}>
         <Switch fallback={<circle cx="8" cy="8" r={R} fill={color()} />}>
           <Match when={!props.closed && props.activity === 'running'}>
-            <g class="spin">
-              <path
-                d={`M8 ${8 - R} A${R} ${R} 0 1 1 ${8 - R} 8`}
-                fill="none"
-                stroke={color()}
-                stroke-width="2"
-                stroke-linecap="round"
-              />
-            </g>
+            <path
+              d={`M8 ${8 - R} A${R} ${R} 0 1 1 ${8 - R} 8`}
+              fill="none"
+              stroke={color()}
+              stroke-width="2"
+              stroke-linecap="round"
+            />
           </Match>
           <Match when={!props.closed && props.activity === 'done'}>
             {ring()}
