@@ -83,12 +83,6 @@
   flex-direction: column;
   min-height: 0;
 }
-/* 알림 자리(overlays .tsts.docked가 이 위로 쌓인다) */
-.tdock {
-  position: relative;
-  height: 0;
-  flex-shrink: 0;
-}
 .stop {
   height: 36px;
   flex-shrink: 0;
@@ -557,8 +551,10 @@
 }
 
 /* ─── 가운데: 워크스페이스 카드 ─── */
+/* 면은 ::before에 칠한다. 브라우저 탭 웹뷰 자리만 구멍을 낸다(tabs/browser/layer.ts). 자식(짚기 패널 등)은 자르지 않는다. */
 .stage {
-  background: var(--stagebg);
+  position: relative;
+  isolation: isolate;
   padding: 6px 8px 8px;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -566,6 +562,15 @@
   height: 100%;
   min-width: 0;
   min-height: 0;
+}
+.stage::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background: var(--stagebg);
+  clip-path: var(--layer-hole, none);
 }
 /* 분할 보기가 아니면 틈을 두지 않는다. 탭 줄이 워크스페이스 탭 바로 밑에 붙는다. */
 .stage:not(.multi) {

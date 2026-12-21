@@ -126,7 +126,7 @@ describe('createPicker', () => {
     checked.dispose();
   });
 
-  // 잡는 결함: Esc가 한 번에 여러 겹을 닫는다(선택 창 → 패널 → 모드 순으로 하나씩).
+  // 잡는 결함: Esc가 한 번에 여러 겹을 닫는다(선택 창 → 패널 → 모드 순으로 하나씩). 패널을 닫으면 과녁도 함께 꺼진다(spec/02 6.3절).
   it('closes one layer per escape', () => {
     const { p, dispose } = setup();
     p.choose('a', true);
@@ -135,7 +135,8 @@ describe('createPicker', () => {
     p.escape();
     expect([p.picker(), p.panelOpen(), p.agent()]).toEqual(['', true, true]);
     p.escape();
-    expect([p.panelOpen(), p.agent()]).toEqual([false, true]);
+    expect([p.panelOpen(), p.agent()]).toEqual([false, false]);
+    p.setAgent(true);
     p.escape();
     expect(p.agent()).toBe(false);
     dispose();

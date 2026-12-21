@@ -7,7 +7,7 @@
 import { For, Match, Show, Switch, createEffect, createMemo, createSignal, on, onCleanup, onMount, untrack } from 'solid-js';
 import { homeDir } from '@tauri-apps/api/path';
 import { t } from '../../i18n';
-import { openMenu, trackElement, type MenuItem } from '../../overlays';
+import { openMenu, type MenuItem } from '../../overlays';
 import { state } from '../../state/store';
 import { Chevron } from '../../ui/chevron';
 import { fileIconUrl } from './fileIcon';
@@ -231,7 +231,6 @@ function Tree(props: { tree: FileTree }) {
     const x0 = e.clientX;
     const y0 = e.clientY;
     let ghost: HTMLElement | null = null;
-    let untrack = () => {};
     let paths: string[] = [];
     let last = { x: x0, y: y0 };
     const move = (ev: PointerEvent) => {
@@ -252,7 +251,6 @@ function Tree(props: { tree: FileTree }) {
         ghost.className = 'files-ghost';
         ghost.textContent = paths.length > 1 ? t('files.dragCount', [paths.length]) : paths[0].slice(paths[0].lastIndexOf('/') + 1);
         document.body.append(ghost);
-        untrack = trackElement(ghost);
         dragged = true;
       }
       ghost.style.transform = `translate(${ev.clientX + 10}px, ${ev.clientY + 8}px)`;
@@ -266,7 +264,6 @@ function Tree(props: { tree: FileTree }) {
       window.removeEventListener('keydown', key, true);
       window.removeEventListener('blur', cancel);
       if (!ghost) return;
-      untrack();
       ghost.remove();
       ghost = null;
       // 끌기를 끝낸 바로 그 클릭(같은 줄 위에서 놓았을 때)만 무시한다.

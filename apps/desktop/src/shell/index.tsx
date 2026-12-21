@@ -9,7 +9,6 @@ import { listenKeybindings } from '../commands/registry';
 import { startWebPageKeys } from '../commands/webPageKeys';
 import { conn } from '../core/client';
 import { setLanguage, t } from '../i18n';
-import { onStayingToast } from '../overlays';
 import { OverlayHost } from '../overlays/host';
 import { getScreen } from '../screens/registry';
 import type { Center } from '../state/model';
@@ -46,10 +45,6 @@ export function Shell() {
       listenKeybindings(),
       startWebPageKeys(),
       startMonitorWatching(),
-      // 닫을 때까지 남는 알림은 왼쪽 패널 안에 쌓으므로 접혀 있으면 편다(spec/02 6.1절).
-      onStayingToast(() => {
-        if (!full() && !state.left.open) setLeft({ open: true });
-      }),
     ];
     void readAppSettings()
       .then((s) => setLanguage(s.language))

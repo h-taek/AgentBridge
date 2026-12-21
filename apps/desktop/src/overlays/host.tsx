@@ -1,6 +1,5 @@
 // 오버레이를 그린다(목업 11의 .mn·.dlg·.tst). 공통 틀이 한 번 단다. 면은 rgba(30,30,30,.6)에 흐림 12px(spec/02 6.1절).
 import { For, Show, createSignal, onCleanup, onMount, untrack, type JSX } from 'solid-js';
-import { Portal } from 'solid-js/web';
 import { Chevron } from '../ui/chevron';
 import { StatusDot } from '../ui/dot';
 import { Icon } from '../ui/icons';
@@ -9,7 +8,6 @@ import {
   closePopover,
   overlayState,
   toastStays,
-  trackOverlay,
   type ConfirmState,
   type MenuItem,
   type MenuState,
@@ -70,7 +68,6 @@ function MenuList(props: {
       const left = props.opts.align === 'right' ? a.right - el.offsetWidth : a.left;
       place(el, left, top, a.height > 0 ? a.top - 4 : a.top);
     }
-    trackOverlay(el);
   });
 
   const openSub = (item: Entry, target: HTMLElement) => {
@@ -320,7 +317,6 @@ function ToastView(props: { state: ToastState }) {
   const [open, setOpen] = createSignal(false);
   const [long, setLong] = createSignal(false);
   onMount(() => {
-    trackOverlay(el);
     const measure = () => setLong(open() || msg.scrollHeight > msg.clientHeight + 1);
     measure();
     if (typeof ResizeObserver !== 'undefined') {
@@ -382,7 +378,6 @@ function PopoverView(props: { state: PopoverState }) {
   };
   onMount(() => {
     reposition();
-    trackOverlay(el);
     // 내용이 늦게 와 커지면(브랜치 목록 등) 창 밖으로 밀려나지 않게 자리를 다시 잡는다.
     if (typeof ResizeObserver === 'undefined') return;
     const observer = new ResizeObserver(reposition);
@@ -414,7 +409,7 @@ function PopoverView(props: { state: PopoverState }) {
 }
 
 export function OverlayHost(): JSX.Element {
-  const { menu, dialog, toasts, popovers, toastDock } = overlayState;
+  const { menu, dialog, toasts, popovers } = overlayState;
   return (
     <div class="overlays">
       <For each={popovers()}>{(p) => <PopoverView state={p} />}</For>
@@ -424,23 +419,9 @@ export function OverlayHost(): JSX.Element {
       <Show when={dialog()} keyed>
         {(d) => <ConfirmLayer state={d} />}
       </Show>
-      <Show
-        when={toastDock()}
-        keyed
-        fallback={
-          <div class="tsts" data-probe="overlay.toasts">
-            <For each={toasts()}>{(x) => <ToastView state={x} />}</For>
-          </div>
-        }
-      >
-        {(dock) => (
-          <Portal mount={dock}>
-            <div class="tsts docked" data-probe="overlay.toasts">
-              <For each={toasts()}>{(x) => <ToastView state={x} />}</For>
-            </div>
-          </Portal>
-        )}
-      </Show>
+      <div class="tsts" data-probe="overlay.toasts">
+        <For each={toasts()}>{(x) => <ToastView state={x} />}</For>
+      </div>
     </div>
   );
 }

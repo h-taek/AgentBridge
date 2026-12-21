@@ -148,14 +148,6 @@
   background: #fff;
   transform-origin: 0 0;
 }
-.br-shot {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  z-index: 1;
-  pointer-events: auto;
-}
 .br-state {
   position: absolute;
   inset: 0;

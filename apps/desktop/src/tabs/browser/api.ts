@@ -73,8 +73,6 @@ export const setZoom = (id: string, scale: number) => invoke<void>('browser_set_
 export const reload = (id: string) => invoke<void>('browser_reload', { id });
 export const history = (id: string, dir: -1 | 1) => invoke<void>('browser_history', { id, dir });
 export const state = (id: string) => invoke<WebState>('browser_state', { id });
-/** 지금 보이는 모습의 PNG(base64). */
-export const snapshot = (id: string) => invoke<string>('browser_snapshot', { id });
 export const close = (id: string) => invoke<void>('browser_close', { id });
 /** 폴더의 실제 경로(심볼릭 링크를 푼 것). */
 export const realPath = (path: string) => invoke<string>('browser_real_path', { path });

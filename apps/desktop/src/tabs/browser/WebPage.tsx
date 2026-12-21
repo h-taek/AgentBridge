@@ -1,25 +1,24 @@
 // 일반 웹 페이지(spec/02 6.3절 브라우저): 탭 자리에 붙인 자식 웹뷰(라벨 `browser-<탭 id>`)다. 계획 4.4절.
 // - 탭 자리의 DOM 사각형을 따라가며 백엔드가 웹뷰의 위치·크기를 맞춘다. 탭이 가려지면 숨긴다. 처음 보일 때 만든다.
-// - 오버레이(메뉴·확인 창·검색 창)나 짚기 패널·세션 선택 창이 웹뷰와 겹치면 웹뷰의 사진을 같은 자리에 깔고 웹뷰를 숨긴다. 닫히면 되돌린다.
+// - 웹뷰는 앱 화면 아래에 있다. 보이는 동안 그 자리를 구멍으로 알리고(layer.ts), 위에 뜬 면은 앱 화면이 웹뷰 위에 그린다.
 // - 격리 공간에서 짚은 요소와 초점·기록 이벤트를 받는다.
 // - 웹 프로세스가 죽으면 웹뷰를 숨기고 '다시 불러오기'를 안내한다.
 // - 불러오는 동안 주소 칸 아래에 진행 막대를 그리고, 이동이 실패하면 웹뷰를 숨기고 '페이지를 열 수 없음'을 띄운다(spec/02 6.3절).
 import { createEffect, createMemo, createSignal, on, onCleanup, onMount, Show, untrack, type JSX } from 'solid-js';
 import { buildPagePrompt } from '@agentbridge/ui/payload';
 import { t } from '../../i18n';
-import { overlayCovers } from '../../overlays';
 import { state } from '../../state/store';
 import { AddressBar } from './AddressBar';
 import * as api from './api';
 import { BrowserIcon } from './icons';
 import { Icon } from '../../ui/icons';
+import { clearHole, setHole } from './layer';
 import { createPicker, type PickerOptions } from './picker';
 import { PickLayer } from './PickLayer';
 import { worldScript, pageScript } from './pickerScript';
 import { agentTabId, grant, ownerOf } from './agent/owners';
 import { pushRecord, resetRecords } from './agent/records';
-import { approvalFor, noteNavigation, pickedOrigin } from './agent/approval';
-import { dialogOf } from './agent/dialog';
+import { noteNavigation, pickedOrigin } from './agent/approval';
 import type { ConsoleRecord, NetworkRecord } from './page/format';
 import { MoreMenu } from './MoreMenu';
 import { Summary } from './agent/SummaryLine';
@@ -88,10 +87,8 @@ export function WebPage(props: {
   const [loadFail, setLoadFail] = createSignal<{ message: string; url: string | null } | null>(null);
   /** 진행 막대(0~1). 불러오지 않을 때는 null. */
   const [bar, setBar] = createSignal<number | null>(null);
-  const [shot, setShot] = createSignal<string | null>(null);
-  let lastShot: string | null = null;
-  // 오버레이가 웹뷰와 실제로 겹치는가(메뉴·팝오버·알림은 자기 사각형, 확인 창·검색 창은 창 전체). 겹칠 때만 사진으로 바꾼다.
-  const [overlaps, setOverlaps] = createSignal(false);
+  /** 웹뷰 아래 모서리 반경(만들 때 잰다). 구멍도 같은 모서리로 낸다. */
+  let radius = 0;
 
   /** 자리·보임 요청의 번호. 보임 effect가 돌 때마다 오르고 그 실행의 요청은 모두 같은 번호를 싣는다(백엔드는 작은 번호의 늦은 요청을 버린다). */
   let seq = 0;
@@ -124,8 +121,6 @@ export function WebPage(props: {
     return { x: r.left, y: r.top, width: r.width, height: r.height };
   };
 
-  /** 웹뷰와 겹쳐 가리는 것이 있다. 가려진 동안은 사진을 깐다. */
-  const covered = () => overlaps() || !!dialogOf(id) || !!approvalFor(id) || picker.panelOpen() || picker.picker() !== '';
   const shown = () => props.visible && opened() && !dead() && !failed() && !loadFail();
 
   async function refresh(): Promise<void> {
@@ -161,7 +156,8 @@ export function WebPage(props: {
       const measured = measure();
       const bounds = measured.width > 0 && measured.height > 0 ? measured : (lastBounds ?? { x: 0, y: 0, width: 1280, height: 800 });
       lastBounds = bounds;
-      await api.open({ id, url: reportedUrl, bounds, visible: props.visible, radius: cornerRadius(stage), worldScript: script, pageScript: pageScript() });
+      radius = cornerRadius(stage);
+      await api.open({ id, url: reportedUrl, bounds, visible: props.visible, radius, worldScript: script, pageScript: pageScript() });
       if (disposed) {
         void api.close(id).catch(() => undefined);
         return;
@@ -246,7 +242,6 @@ export function WebPage(props: {
             if (m?.ab === 'pick') {
               const got = acceptPick(gate, m);
               if (got) picker.pick({ ...got, nav: props.pickNavigation?.() ?? 0, ref: typeof m.ref === 'string' ? m.ref : undefined });
-              picker.disarm();
             } else if (m?.ab === 'rect') {
               const rect = acceptRect(gate, m);
               if (rect) picker.moveRect(rect);
@@ -256,15 +251,13 @@ export function WebPage(props: {
         }
       }
     });
-    // 보이는 동안 탭 자리의 사각형을 따라가고(분할·패널 폭 변화), 주소 칸을 맞춘다(페이지 안 이동은 로드 이벤트가 없다).
+    // 보이는 동안 탭 자리의 사각형을 따라가고(분할·패널 폭 변화) 그 자리를 구멍으로 알린다.
     let raf = 0;
     const tick = () => {
       raf = requestAnimationFrame(tick);
       if (!shown()) return;
       const b = measure();
-      // 알림·메뉴가 뜬 채 웹뷰나 오버레이가 움직여 겹침이 달라지는 경우를 따라간다.
-      setOverlaps(overlayCovers(b));
-      if (covered()) return;
+      setHole(id, { ...b, radius });
       if (!lastBounds || b.x !== lastBounds.x || b.y !== lastBounds.y || b.width !== lastBounds.width || b.height !== lastBounds.height) {
         lastBounds = b;
         void api.setBounds(id, b, seq).catch(() => undefined);
@@ -300,45 +293,21 @@ export function WebPage(props: {
 
   onCleanup(() => {
     disposed = true;
+    clearHole(id);
     markGone(id);
     resetRecords(id);
     void api.close(id).catch(() => undefined);
   });
 
-  // 오버레이가 웹뷰 자리와 겹치는지는 오버레이가 바뀔 때마다 다시 본다.
-  createEffect(() => {
-    if (!shown()) {
-      setOverlaps(false);
-      return;
-    }
-    setOverlaps(overlayCovers(measure()));
-  });
-
-  // 보임·가림. 가려지면 사진을 먼저 깔고 웹뷰를 숨기고, 다시 보이면 웹뷰를 보이고 사진을 걷는다. 이 실행 뒤에 다른 실행이 시작되면(빠른 탭 전환)
-  // 이 실행의 남은 일은 그만둔다 — 이미 숨긴 웹뷰를 뒤늦게 다시 보이지 않게(백엔드도 번호가 작은 요청은 버린다).
+  // 보임·가림. 이 실행 뒤에 다른 실행이 시작되면(빠른 탭 전환) 이 실행의 남은 일은 그만둔다 — 이미 숨긴 웹뷰를 뒤늦게 다시 보이지
+  // 않게(백엔드도 번호가 작은 요청은 버린다). 숨기면 구멍도 걷는다.
   createEffect(() => {
     const visible = shown();
-    const cover = covered();
     const mine = ++seq;
     if (!opened()) return;
     if (!visible) {
+      clearHole(id);
       void api.setVisible(id, false, mine).catch(() => undefined);
-      setShot(null);
-      return;
-    }
-    if (cover) {
-      void (async () => {
-        let timer: ReturnType<typeof setTimeout> | undefined;
-        const url = await Promise.race([
-          api.snapshot(id).then((data) => `data:image/png;base64,${data}`, () => null),
-          new Promise<null>((resolve) => { timer = setTimeout(() => resolve(null), 300); }),
-        ]);
-        clearTimeout(timer);
-        if (mine !== seq) return;
-        if (url !== null) lastShot = url;
-        setShot(url ?? lastShot);
-        await api.setVisible(id, false, mine).catch(() => undefined);
-      })();
       return;
     }
     void (async () => {
@@ -347,7 +316,7 @@ export function WebPage(props: {
       await api.setBounds(id, b, mine).catch(() => undefined);
       if (mine !== seq) return;
       await api.setVisible(id, true, mine).catch(() => undefined);
-      if (mine === seq) setShot(null);
+      if (mine === seq) setHole(id, { ...b, radius });
     })();
   });
 
@@ -436,9 +405,6 @@ export function WebPage(props: {
       />
       <Summary tabId={id} />
       <div class="br-stage" ref={stage} data-probe="browser.stage" style={{ display: props.hideStage ? 'none' : undefined }}>
-        <Show when={shot()}>
-          <img class="br-shot" src={shot()!} alt="" data-probe="browser.shot" />
-        </Show>
         <Show when={!dead() && !failed() && loadFail()}>
           {(f) => (
             <div class="br-state" data-probe="browser.state" data-state="loadFailed">

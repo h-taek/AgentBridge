@@ -106,6 +106,7 @@ export function PickLayer(props: { picker: Picker; placement: () => Placement | 
       <Show when={p().picker() === 'modal'}>
         <div
           class="pk-scrim"
+          data-layer-hit
           data-probe="browser.modal"
           onClick={(e) => {
             if (e.target === e.currentTarget) p().setPicker('');

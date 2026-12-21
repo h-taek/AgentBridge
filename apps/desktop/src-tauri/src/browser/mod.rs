@@ -1,6 +1,7 @@
 //! `browser_*` 명령: 브라우저 탭의 일반 웹 페이지를 띄우는 자식 웹뷰(라벨 `browser-<탭 id>`, 계획 4.4·4.5절).
 //!
 //! - 메인 창에 `Window::add_child`로 붙이고, 위치·크기는 프런트가 탭 자리의 DOM 사각형을 따라가며 알려 준다. 탭이 가려지면 숨긴다.
+//! - 붙인 뒤 앱 화면(메인 웹뷰) 아래로 옮긴다. 위에 뜬 면 자리 밖의 클릭·끌기는 이 웹뷰가 받는다(`layer`).
 //! - 쿠키·localStorage는 앱의 기본 저장소에 남아 앱을 다시 띄워도 로그인이 유지된다(research 13 2절).
 //! - 이 웹뷰는 앱 명령도 플러그인 명령도 쓰지 못한다: `allows`는 늘 `false`이고 원격 출처에 권한 파일이 없다(4.5절).
 //! - 웹 페이지(`http`·`https`)와 빈 문서만 이동한다. `file:`·앱 스킴 등으로 넘어가는 이동은 취소한다. `target=_blank` 링크는 새 창을
@@ -22,6 +23,7 @@ mod emulation;
 mod files;
 mod gif;
 mod input;
+mod layer;
 mod native;
 mod policy;
 mod recording;
@@ -214,6 +216,7 @@ async fn browser_open<R: Runtime>(
         let hook_browser = browser.inner().clone();
         let (tx, rx) = oneshot::channel();
         main.with_webview(move |platform| {
+            layer::install(platform.inner());
             native::hook_navigation(platform.inner(), move || {
                 Box::new(move |ptr: usize, signal: native::NavSignal| {
                     hook_browser.nav_signal(ptr, signal)
@@ -242,7 +245,9 @@ async fn browser_open<R: Runtime>(
     if let Some(user_agent) = &original_user_agent {
         builder = builder.user_agent(user_agent);
     }
+    // 파일 끌기는 Tauri가 가로채지 않고 페이지가 받는다(앱 화면이 넘겨 준다, layer.rs).
     let builder = builder
+        .disable_drag_drop_handler()
         .on_navigation(|target| matches!(judge(target), Navigation::Allow))
         .on_new_window(move |target, _features| {
             // 새 창을 만들지 않고 이 웹뷰에서 연다(주소 칸이 그 페이지를 가리키게).
@@ -291,6 +296,10 @@ async fn browser_open<R: Runtime>(
             original_user_agent,
         },
     );
+    // 앱 화면 아래로 옮긴다(layer.rs). 앱 화면이 그 자리 바탕에 구멍을 내고 위에 뜬 면을 그 위에 그린다.
+    webview
+        .with_webview(|platform| layer::sink(platform.inner()))
+        .map_err(tauri_error)?;
     if radius > 0.0 {
         webview
             .with_webview(move |platform| native::round_bottom_corners(platform.inner(), radius))
@@ -504,18 +513,6 @@ async fn browser_state<R: Runtime>(app: AppHandle<R>, id: String) -> AppResult<P
         .map_err(|_| AppError::new(UNAVAILABLE, "웹뷰가 상태를 답하지 못했다"))
 }
 
-/// 지금 보이는 모습의 PNG(base64). 오버레이가 웹뷰를 가릴 때 사진을 대신 깐다(계획 4.4절).
-#[tauri::command]
-async fn browser_snapshot<R: Runtime>(app: AppHandle<R>, id: String) -> AppResult<String> {
-    let webview = webview_of(&app, &id)?;
-    let (tx, rx) = oneshot::channel();
-    webview
-        .with_webview(move |platform| native::snapshot(platform.inner(), tx))
-        .map_err(tauri_error)?;
-    rx.await
-        .map_err(|_| AppError::new(UNAVAILABLE, "웹뷰가 사진을 주지 못했다"))?
-}
-
 async fn snapshot_with_zoom<R: Runtime>(webview: Webview<R>) -> AppResult<(String, f64)> {
     let (image_tx, image_rx) = oneshot::channel();
     let (zoom_tx, zoom_rx) = oneshot::channel();
@@ -715,6 +712,30 @@ async fn browser_real_path(path: String) -> AppResult<String> {
     Ok(real.to_string_lossy().into_owned())
 }
 
+/// 위에 뜬 면의 사각형(이 안의 클릭·끌기는 앱 화면이 받는다)과 흐림 판 자리를 알린다. 모두 메인 CSS px(layer.rs).
+#[tauri::command]
+fn browser_layer_set<R: Runtime>(
+    app: AppHandle<R>,
+    hits: Vec<[f64; 4]>,
+    glass: Vec<layer::Glass>,
+) -> AppResult<()> {
+    let main = app
+        .get_webview("main")
+        .ok_or_else(|| AppError::new(NOT_FOUND, "메인 웹뷰가 없다"))?;
+    main.with_webview(move |platform| layer::set_overlays(platform.inner(), hits, &glass))
+        .map_err(tauri_error)
+}
+
+/// 앱 화면(메인 웹뷰)을 키보드 초점으로 삼는다. 앱 화면의 입력 칸에 초점이 갔는데 키가 탭 웹뷰로 가고 있을 때 화면이 부른다.
+#[tauri::command]
+fn browser_layer_focus<R: Runtime>(app: AppHandle<R>) -> AppResult<()> {
+    let main = app
+        .get_webview("main")
+        .ok_or_else(|| AppError::new(NOT_FOUND, "메인 웹뷰가 없다"))?;
+    main.with_webview(|platform| layer::focus_main(platform.inner()))
+        .map_err(tauri_error)
+}
+
 pub fn handler<R: Runtime>() -> impl Fn(Invoke<R>) -> bool + Send + Sync + 'static {
     tauri::generate_handler![
         browser_subscribe,
@@ -732,11 +753,12 @@ pub fn handler<R: Runtime>() -> impl Fn(Invoke<R>) -> bool + Send + Sync + 'stat
         browser_history,
         browser_shot,
         browser_state,
-        browser_snapshot,
         browser_close,
         browser_dialog_answer,
         browser_open_external,
-        browser_real_path
+        browser_real_path,
+        browser_layer_set,
+        browser_layer_focus
     ]
 }
 
@@ -781,7 +803,7 @@ mod tests {
         ipc::{CallbackFn, InvokeBody},
     };
 
-    const COMMANDS: [&str; 20] = [
+    const COMMANDS: [&str; 21] = [
         "browser_subscribe",
         "browser_open",
         "browser_call",
@@ -797,11 +819,12 @@ mod tests {
         "browser_history",
         "browser_shot",
         "browser_state",
-        "browser_snapshot",
         "browser_close",
         "browser_dialog_answer",
         "browser_open_external",
         "browser_real_path",
+        "browser_layer_set",
+        "browser_layer_focus",
     ];
 
     fn invoke(

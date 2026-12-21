@@ -1,0 +1,173 @@
+// 브라우저 탭 웹뷰를 앱 화면 아래에 두는 일의 화면 쪽(spec/03 데스크톱 절, 계획 01 4.4절). 백엔드는 src-tauri/src/browser/layer.rs.
+// - 보이는 탭 웹뷰 자리(구멍)를 모아 창 바탕(body::before)과 가운데 면(.stage::before)에 clip-path 구멍을 낸다. 그 자리는 아래
+//   웹뷰가 보인다.
+// - 위에 뜬 면(.ov · .ovf · [data-layer-hit])의 사각형을 백엔드에 알린다. 그 자리의 클릭은 앱 화면이, 나머지 구멍 자리는 웹뷰가 받는다.
+//   메뉴 · 팝오버 · 확인 창 · 검색 창처럼 바깥을 누르면 닫히는 것이 떠 있는 동안은 창 전체를 앱 화면이 받는다.
+// - 흐림이 있는 면은 구멍과 겹치는 조각마다 흐림 판 자리를 알린다(CSS 흐림은 아래 웹뷰를 흐리지 못한다).
+// - 앱 화면의 입력 칸에 초점이 가면 키보드 초점을 앱 화면으로 돌린다(웹뷰를 누른 뒤에는 키가 웹뷰로 간다).
+import { invoke } from '@tauri-apps/api/core';
+import { overlayOpen } from '../../overlays';
+
+export interface Box {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+/** 탭 웹뷰 자리. 웹뷰는 아래 두 모서리만 둥글다(`radius`). */
+export interface Hole extends Box {
+  radius: number;
+}
+
+/** 흐림 판 자리. corners: 둥글릴 모서리 — 1 왼쪽 위, 2 오른쪽 위, 4 왼쪽 아래, 8 오른쪽 아래. */
+export interface Glass extends Box {
+  radius: number;
+  corners: number;
+}
+
+const n = (v: number) => Math.round(v * 100) / 100;
+
+/** 상자 `box`(창 좌표) 안 기준으로 구멍들을 뚫은 clip-path. 구멍이 없으면 'none'. */
+export function holePath(box: Box, holes: Hole[]): string {
+  const inside = holes.filter((h) => h.x < box.x + box.width && h.x + h.width > box.x && h.y < box.y + box.height && h.y + h.height > box.y);
+  if (inside.length === 0) return 'none';
+  const parts = [`M0 0H${n(box.width)}V${n(box.height)}H0Z`];
+  for (const h of inside) {
+    const x = n(h.x - box.x);
+    const y = n(h.y - box.y);
+    const r = n(Math.min(h.radius, h.width / 2, h.height / 2));
+    const right = n(x + h.width);
+    const bottom = n(y + h.height);
+    parts.push(
+      r > 0
+        ? `M${x} ${y}H${right}V${n(bottom - r)}A${r} ${r} 0 0 1 ${n(right - r)} ${bottom}H${n(x + r)}A${r} ${r} 0 0 1 ${x} ${n(bottom - r)}Z`
+        : `M${x} ${y}H${right}V${bottom}H${x}Z`,
+    );
+  }
+  return `path(evenodd, '${parts.join(' ')}')`;
+}
+
+/** 둥근 면 `face`가 구멍들과 겹치는 조각. 조각의 모서리가 면의 모서리와 같을 때만 둥글린다. */
+export function glassPieces(face: Box, radius: number, holes: Hole[]): Glass[] {
+  const out: Glass[] = [];
+  for (const h of holes) {
+    const x = Math.max(face.x, h.x);
+    const y = Math.max(face.y, h.y);
+    const right = Math.min(face.x + face.width, h.x + h.width);
+    const bottom = Math.min(face.y + face.height, h.y + h.height);
+    if (right <= x || bottom <= y) continue;
+    const left = x === face.x;
+    const top = y === face.y;
+    const r = right === face.x + face.width;
+    const b = bottom === face.y + face.height;
+    const corners = (left && top ? 1 : 0) | (r && top ? 2 : 0) | (left && b ? 4 : 0) | (r && b ? 8 : 0);
+    out.push({ x, y, width: right - x, height: bottom - y, radius: corners ? radius : 0, corners });
+  }
+  return out;
+}
+
+const holes = new Map<string, Hole>();
+let raf = 0;
+let sent = '';
+let winPath = '';
+let wasModal = false;
+
+const visible = (el: Element): DOMRect | null => {
+  const r = el.getBoundingClientRect();
+  if (r.width <= 0 || r.height <= 0) return null;
+  const cs = getComputedStyle(el);
+  return cs.visibility === 'hidden' ? null : r;
+};
+
+const editable = (el: Element | null): boolean =>
+  !!el && (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement || (el as HTMLElement).isContentEditable);
+
+/** 앱 화면의 입력 칸에 초점이 있는데 키가 앱 화면으로 오지 않고 있다(웹뷰가 키보드를 쥐고 있다). */
+function takeKeyboard(): void {
+  if (editable(document.activeElement) && !document.hasFocus()) void invoke('browser_layer_focus').catch(() => undefined);
+}
+
+let listening = false;
+function listen(): void {
+  if (listening) return;
+  listening = true;
+  // 위에 뜬 면 안의 입력 칸에 초점이 갈 때만 가져온다. 가운데 화면의 칸(터미널 등)이 저절로 초점을 받을 때 웹뷰에서 치던 키를
+  // 빼앗지 않게.
+  document.addEventListener(
+    'focusin',
+    (e) => {
+      const target = e.target as Element | null;
+      if (target?.closest?.('.ov, .ovf') || overlayOpen()) takeKeyboard();
+    },
+    true,
+  );
+}
+
+/** 창 바탕은 html의 `--layer-win`, 가운데 면은 그 .stage의 `--layer-hole`을 clip-path로 쓴다(theme.css · shell.css). */
+function setVar(el: HTMLElement, name: string, value: string): void {
+  if (value === 'none') el.style.removeProperty(name);
+  else if (el.style.getPropertyValue(name) !== value) el.style.setProperty(name, value);
+}
+
+function frame(): void {
+  raf = 0;
+  const list = [...holes.values()];
+  const W = window.innerWidth;
+  const H = window.innerHeight;
+
+  const win = holePath({ x: 0, y: 0, width: W, height: H }, list);
+  if (win !== winPath) {
+    winPath = win;
+    setVar(document.documentElement, '--layer-win', win);
+  }
+  for (const stage of document.querySelectorAll<HTMLElement>('.stage')) {
+    const r = stage.getBoundingClientRect();
+    setVar(stage, '--layer-hole', holePath({ x: r.left, y: r.top, width: r.width, height: r.height }, list));
+  }
+
+  const modal = overlayOpen();
+  if (modal && !wasModal) queueMicrotask(takeKeyboard);
+  wasModal = modal;
+  const hits: [number, number, number, number][] = [];
+  const glass: Glass[] = [];
+  if (list.length > 0) {
+    if (modal) hits.push([0, 0, W, H]);
+    for (const el of document.querySelectorAll('.ov, .ovf, [data-layer-hit]')) {
+      const r = visible(el);
+      if (!r) continue;
+      const cs = getComputedStyle(el);
+      if (!modal && cs.pointerEvents !== 'none') hits.push([n(r.left), n(r.top), n(r.width), n(r.height)]);
+      if (cs.backdropFilter && cs.backdropFilter !== 'none') {
+        const face = { x: n(r.left), y: n(r.top), width: n(r.width), height: n(r.height) };
+        glass.push(...glassPieces(face, parseFloat(cs.borderTopLeftRadius) || 0, list));
+      }
+    }
+  }
+  const key = JSON.stringify([hits, glass]);
+  if (key !== sent) {
+    sent = key;
+    void invoke('browser_layer_set', { hits, glass }).catch(() => undefined);
+  }
+  if (list.length > 0) raf = requestAnimationFrame(frame);
+}
+
+function schedule(): void {
+  if (!raf) raf = requestAnimationFrame(frame);
+}
+
+/** 탭 웹뷰가 이 자리(창 좌표)에 보인다. 보이는 동안 화면마다 부른다. */
+export function setHole(id: string, hole: Hole): void {
+  listen();
+  const cur = holes.get(id);
+  if (!cur || cur.x !== hole.x || cur.y !== hole.y || cur.width !== hole.width || cur.height !== hole.height || cur.radius !== hole.radius) {
+    holes.set(id, hole);
+  }
+  schedule();
+}
+
+/** 탭 웹뷰가 숨었거나 닫혔다. */
+export function clearHole(id: string): void {
+  if (!holes.delete(id)) return;
+  schedule();
+}

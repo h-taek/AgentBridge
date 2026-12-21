@@ -61,10 +61,19 @@ body,
   margin: 0;
 }
 
+/* 창 바탕은 body::before에 칠한다. 브라우저 탭 웹뷰가 앱 화면 아래에 있어 그 자리만 구멍을 낸다(tabs/browser/layer.ts). */
 body {
-  background: var(--glass);
   color: var(--ink);
   font: 13px/1.5 var(--font);
   -webkit-font-smoothing: antialiased;
   overflow: hidden;
+}
+body::before {
+  content: '';
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background: var(--glass);
+  clip-path: var(--layer-win, none);
 }

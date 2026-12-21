@@ -2,7 +2,9 @@
 // 스크립트의 에이전트 모드·세션 선택·인라인 패널·보내기 흐름을 그대로 옮겼다.
 //
 // - 에이전트 모드에 들어갈 때 보낼 세션을 고른다(없으면 선택 창). 고른 세션이 후보에서 빠지면 읽기 모드로 돌아간다.
-// - 패널이 열린 채 다시 짚으면 앞 요소의 보내기 답을 기다리지 않는다 — 늦게 온 그 답이 새 패널을 닫지 못하게 짚은 차례로 거른다.
+// - 과녁(에이전트 모드)은 패널이 열린 동안 켜져 있고, 패널이 닫히면 함께 꺼진다. 켜진 과녁을 누르면 꺼지고 패널도 닫힌다(spec/02 6.3절).
+// - 패널이 열린 채 다른 요소를 짚으면 패널이 그 요소로 옮겨 간다(쓰던 글은 남는다). 앞 요소의 보내기 답은 기다리지 않는다 — 늦게 온
+//   그 답이 새 패널을 닫지 못하게 짚은 차례로 거른다.
 import { createEffect, createSignal, on, type Accessor } from 'solid-js';
 import type { PickedElement } from '@agentbridge/ui/payload';
 import type { SessionListItem } from '@agentbridge/ui/protocol';
@@ -50,29 +52,26 @@ export function createPicker(o: PickerOptions) {
   /** 에이전트 모드 단추를 누를 수 없다: 후보가 없거나 페이지가 아직 확인되지 않았다. */
   const locked = () => o.candidates().length === 0 || !o.ready();
 
+  /** 패널을 닫는다. 열려 있던 패널이면 과녁도 끈다. */
   function closePanel(): void {
+    const wasOpen = picked() !== null;
     pickSeq += 1;
     setPicked(null);
     setWarn('');
     setSending(false);
     setDetail(false);
     setPicker('');
+    if (wasOpen && agent()) {
+      setAgentSignal(false);
+      o.onMode(false);
+    }
   }
 
   function setAgent(on: boolean): void {
     if (agent() === on) return;
-    // 다시 켤 때는 앞에서 짚은 요소의 패널을 닫는다. 남겨 두면 웹뷰가 계속 가려져(사진이 덮는다) 새로 짚을 페이지를 못 본다.
-    if (on) closePanel();
     setAgentSignal(on);
     o.onMode(on);
     if (!on) closePanel();
-  }
-
-  /** 짚기 모드만 끈다. 열려 있는 패널은 그대로 둔다(요소를 하나 받으면 과녁은 꺼지고, 다시 짚으려면 다시 켠다). */
-  function disarm(): void {
-    if (!agent()) return;
-    setAgentSignal(false);
-    o.onMode(false);
   }
 
   function choose(id: string, enter: boolean): void {
@@ -176,7 +175,6 @@ export function createPicker(o: PickerOptions) {
     locked,
     candidates: o.candidates,
     setAgent,
-    disarm,
     choose,
     toggle,
     openDrop,

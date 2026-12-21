@@ -1,4 +1,4 @@
-// 일반 웹 페이지(자식 웹뷰): 보일 때 만들기, 오버레이가 덮을 때 사진으로 바꾸기, 짚은 요소 받기, 웹 프로세스 죽음. 백엔드 명령은 가짜다.
+// 일반 웹 페이지(자식 웹뷰): 보일 때 만들기, 보이는 동안 앱 화면에 구멍 내기, 짚은 요소 받기, 웹 프로세스 죽음. 백엔드 명령은 가짜다.
 import { render } from 'solid-js/web';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createSignal } from 'solid-js';
@@ -6,7 +6,8 @@ import { createSignal } from 'solid-js';
 const m = vi.hoisted(() => ({
   calls: [] as string[],
   handler: null as null | ((e: unknown) => void),
-  snapshot: vi.fn(),
+  setHole: vi.fn(),
+  clearHole: vi.fn(),
   navigate: vi.fn(),
   setPick: vi.fn(),
   pushRecord: vi.fn(),
@@ -16,9 +17,7 @@ const m = vi.hoisted(() => ({
   open: vi.fn(),
   closeView: vi.fn(),
   state: { sessions: {} as Record<string, unknown[]> },
-  setOverlay: null as null | ((v: boolean) => void),
   setDialog: null as null | ((v: object | undefined) => void),
-  setRects: null as null | ((r: Array<{ x: number; y: number; width: number; height: number }>) => void),
   /** 켜 두면 자리 잡기(setBounds)가 풀어 줄 때까지 끝나지 않는다(빠른 탭 전환을 흉내 낸다). */
   gate: null as null | Promise<void>,
   seqs: [] as Array<[string, number]>,
@@ -47,10 +46,6 @@ vi.mock('./api', () => ({
     m.calls.push(v ? 'show' : 'hide');
     m.seqs.push([v ? 'show' : 'hide', seq]);
   },
-  snapshot: (...a: unknown[]) => {
-    m.calls.push('snapshot');
-    return m.snapshot(...a);
-  },
   navigate: m.navigate,
   call: m.setPick,
   reload: async () => undefined,
@@ -67,16 +62,8 @@ vi.mock('./agent/dialog', () => {
 });
 vi.mock('./agent/records', () => ({ pushRecord: m.pushRecord, resetRecords: m.resetRecords }));
 vi.mock('./MoreMenu', () => ({ MoreMenu: () => null }));
-vi.mock('../../overlays', () => {
-  const FULL = { x: 0, y: 0, width: 5000, height: 5000 };
-  const [rects, setRects] = createSignal<Array<{ x: number; y: number; width: number; height: number }>>([]);
-  m.setRects = setRects;
-  m.setOverlay = (on) => setRects(on ? [FULL] : []);
-  // 실제 구현처럼 오버레이 사각형이 웹뷰 자리와 겹칠 때만 참이다.
-  const overlayCovers = (r: { x: number; y: number; width: number; height: number }) =>
-    rects().some((o) => o.x < r.x + r.width && o.x + o.width > r.x && o.y < r.y + r.height && o.y + o.height > r.y);
-  return { overlayCovers, toast: m.toast };
-});
+vi.mock('../../overlays', () => ({ toast: m.toast }));
+vi.mock('./layer', () => ({ setHole: m.setHole, clearHole: m.clearHole }));
 vi.mock('../../core/client', () => ({ request: vi.fn(async () => ({})), on: () => () => undefined, onReady: () => () => undefined }));
 vi.mock('../../state/store', () => ({ state: m.state }));
 
@@ -117,7 +104,8 @@ beforeEach(() => {
   m.seqs.length = 0;
   m.gate = null;
   m.handler = null;
-  m.snapshot.mockReset().mockResolvedValue('UE5H');
+  m.setHole.mockReset();
+  m.clearHole.mockReset();
   m.navigate.mockReset().mockResolvedValue(undefined);
   m.setPick.mockReset().mockResolvedValue(undefined);
   m.open.mockReset().mockResolvedValue(undefined);
@@ -126,7 +114,6 @@ beforeEach(() => {
   m.history.mockReset().mockResolvedValue(undefined);
   m.page = { url: 'https://example.com/a', title: '예', canGoBack: true, canGoForward: false, loading: false, progress: 1 };
   m.state.sessions = { [WS]: [session] };
-  m.setOverlay!(false);
   m.setDialog!(undefined);
   setVisible(true);
 });
@@ -159,52 +146,20 @@ describe('WebPage', () => {
     }));
   });
 
-  // 잡는 결함: 메뉴·확인 창 같은 오버레이가 웹뷰에 가려진다(8.1절 4). 사진 없이 숨기면 빈 칸이 되고, 닫힌 뒤 사진이 남으면 페이지가 멈춰 보인다.
-  it('swaps in a snapshot while an overlay is open and restores the live webview after', async () => {
+  // 잡는 결함: 웹뷰가 보이는데 앱 화면 바탕에 그 자리 구멍을 내지 않아 페이지가 앱 바탕 밑에 가려 어둡게 보이거나, 숨긴 뒤에도 구멍이
+  // 남아 창 뒤가 비친다. 위에 뜬 면(경고창 등)이 생겨도 웹뷰를 숨기지 않는다 — 면은 앱 화면이 웹뷰 위에 그린다.
+  // 기대값 출처: spec/03 데스크톱 절(브라우저 탭 웹뷰는 앱 화면 아래, 패널이 떠도 숨기지 않는다).
+  it('cuts its place out of the app while shown and keeps the live webview under overlays', async () => {
     await mount();
+    expect(m.setHole).toHaveBeenLastCalledWith('t-1', expect.objectContaining({ x: 100, y: 100, width: 400, height: 300 }));
     m.calls.length = 0;
-    m.setOverlay!(true);
-    await flush();
-    expect(m.calls).toEqual(['snapshot', 'hide']);
-    expect(host.querySelector<HTMLImageElement>('[data-probe="browser.shot"]')?.src).toBe('data:image/png;base64,UE5H');
-
-    m.calls.length = 0;
-    m.setOverlay!(false);
-    await flush();
-    expect(m.calls).toEqual(['bounds', 'show']);
-    expect(host.querySelector('[data-probe="browser.shot"]')).toBeNull();
-  });
-
-  it('경고창에서 사진이 멈춰도 마지막 사진을 깔고 웹뷰를 숨긴다', async () => {
-    await mount();
-    m.setOverlay!(true);
-    await flush();
-    m.setOverlay!(false);
-    await flush();
-    m.calls.length = 0;
-    let finish!: (value: string) => void;
-    m.snapshot.mockImplementationOnce(() => new Promise<string>((resolve) => { finish = resolve; }));
     m.setDialog!({ id: 'd', tab: 't-1', kind: 'alert', message: '메시지' });
-    await vi.waitFor(() => expect(m.calls).toContain('hide'), { timeout: 1200, interval: 30 });
-    expect(host.querySelector<HTMLImageElement>('[data-probe="browser.shot"]')?.src).toBe('data:image/png;base64,UE5H');
-    finish('TEFURQ==');
     await flush();
-    expect(host.querySelector<HTMLImageElement>('[data-probe="browser.shot"]')?.src).toBe('data:image/png;base64,UE5H');
-  });
-
-  // 잡는 결함: 사용량 툴팁 같은 오버레이가 화면 어디에 뜨든 웹뷰를 사진으로 바꿔 입력 초점을 잃게 한다(실제로 겹칠 때만 바꿔야 한다).
-  // 알림이 웹뷰 밑에 깔려 안 보인다(알림 자리와 겹치면 바꿔야 한다).
-  it('swaps in a snapshot only for an overlay that actually overlaps the webview', async () => {
-    await mount();
-    m.calls.length = 0;
-    m.setRects!([{ x: 5, y: 700, width: 120, height: 30 }]); // 창 아래쪽 구석의 툴팁
+    expect(m.calls).not.toContain('hide');
+    setVisible(false);
     await flush();
-    expect(m.calls).toEqual([]);
-    expect(host.querySelector('[data-probe="browser.shot"]')).toBeNull();
-
-    m.setRects!([{ x: 400, y: 300, width: 340, height: 60 }]); // 웹뷰 오른쪽 아래와 겹치는 알림
-    await flush();
-    expect(m.calls).toEqual(['snapshot', 'hide']);
+    expect(m.clearHole).toHaveBeenCalledWith('t-1');
+    expect(m.calls).toContain('hide');
   });
 
   // 잡는 결함: 탭을 빠르게 바꿀 때 자리 잡기를 기다리던 앞 요청이 뒤늦게 이미 숨긴 웹뷰를 다시 보이게 한다. 뒤 요청의 번호가 더 커서
@@ -337,45 +292,36 @@ describe('WebPage', () => {
     expect(m.closeView).toHaveBeenCalledWith('t-1');
   });
 
-  // 잡는 결함: 요소를 하나 받은 뒤에도 과녁이 켜진 채라 같은 모드에서 위조 선택이 계속 들어온다. 한 번 켠 동안 선택은 하나다.
-  it('turns the picking mode off after one element, keeping the panel open', async () => {
+  // 잡는 결함: 패널이 열린 채 과녁이 꺼져 다른 요소를 다시 짚지 못하거나, 패널을 닫아도 과녁이 켜진 채 남는다. 켜진 과녁을 누르면
+  // 패널도 닫혀야 한다. 패널이 열린 채 다른 요소를 짚으면 패널이 그 요소로 옮겨 간다.
+  // 기대값 출처: spec/02 6.3절(과녁은 패널이 열린 동안 켜져 있고 패널이 닫히면 함께 꺼진다).
+  it('keeps the target on while the panel is open and turns both off together', async () => {
     await mount();
-    host.querySelector<HTMLElement>('[data-probe="browser.top.target"]')!.click();
-    host.querySelector<HTMLElement>('.pk-opt')!.click();
-    m.handler!({ type: 'world', id: 't-1', msg: { ab: 'pick', el, rect, ref: 'ref_2' } });
-    expect(m.setPick).toHaveBeenLastCalledWith('t-1', 'agent', 'window.__abHost(msg)', { msg: { ab: 'mode', mode: 'read' } });
-    expect(host.querySelector<HTMLElement>('[data-probe="browser.panel"]')!.hidden).toBe(false);
-    expect(host.querySelector('[data-probe="browser.top.target"]')!.getAttribute('aria-pressed')).toBe('false');
-
-    // 다시 짚으려면 다시 켠다. 켜는 순간 앞 요소의 패널은 닫혀 웹뷰를 가리던 것이 풀린다.
-    host.querySelector<HTMLElement>('[data-probe="browser.top.target"]')!.click();
-    expect(m.setPick).toHaveBeenLastCalledWith('t-1', 'agent', 'window.__abHost(msg)', { msg: { ab: 'mode', mode: 'agent' } });
-    expect(host.querySelector<HTMLElement>('[data-probe="browser.panel"]')!.hidden).toBe(true);
-  });
-
-  // 잡는 결함: 패널이 남은 채 과녁을 다시 켜면 웹뷰가 계속 사진으로 덮여 새로 짚을 페이지를 볼 수 없다.
-  it('uncovers the page when the target is switched on again after a pick', async () => {
-    await mount();
+    const target = () => host.querySelector('[data-probe="browser.top.target"]')!.getAttribute('aria-pressed');
+    const panel = () => host.querySelector<HTMLElement>('[data-probe="browser.panel"]')!;
     host.querySelector<HTMLElement>('[data-probe="browser.top.target"]')!.click();
     host.querySelector<HTMLElement>('.pk-opt')!.click();
     m.handler!({ type: 'world', id: 't-1', msg: { ab: 'pick', el, rect, ref: 'ref_2' } });
     await flush();
-    expect(host.querySelector('[data-probe="browser.shot"]')).not.toBeNull(); // 패널이 떠 있는 동안은 가린다
-    host.querySelector<HTMLElement>('[data-probe="browser.top.target"]')!.click();
-    await flush();
-    expect(host.querySelector('[data-probe="browser.shot"]')).toBeNull();
-    expect(m.calls.at(-1)).not.toBe('hide');
-  });
+    expect(panel().hidden).toBe(false);
+    expect(target()).toBe('true');
 
-  // 잡는 결함: 백엔드는 요소를 받아 모드를 껐는데 화면이 그 요소를 거절(모양·확인 전)하면 화면의 과녁만 켜진 채 남는다.
-  it('turns the target off even when the screen rejects the element the backend consumed', async () => {
-    await mount();
-    host.querySelector<HTMLElement>('[data-probe="browser.top.target"]')!.click();
-    host.querySelector<HTMLElement>('.pk-opt')!.click();
-    m.handler!({ type: 'world', id: 't-1', msg: { ab: 'pick', el: { line: 'x' }, rect } });
-    expect(host.querySelector<HTMLElement>('[data-probe="browser.panel"]')!.hidden).toBe(true);
-    expect(host.querySelector('[data-probe="browser.top.target"]')!.getAttribute('aria-pressed')).toBe('false');
+    m.handler!({ type: 'world', id: 't-1', msg: { ab: 'pick', el: { ...el, selector: 'h2', tag: 'h2' }, rect, ref: 'ref_3' } });
+    await flush();
+    expect(panel().hidden).toBe(false);
+    expect(panel().textContent).toContain('h2');
+
+    panel().querySelector<HTMLElement>('.pk-x')!.click();
+    expect(panel().hidden).toBe(true);
+    expect(target()).toBe('false');
     expect(m.setPick).toHaveBeenLastCalledWith('t-1', 'agent', 'window.__abHost(msg)', { msg: { ab: 'mode', mode: 'read' } });
+
+    host.querySelector<HTMLElement>('[data-probe="browser.top.target"]')!.click();
+    m.handler!({ type: 'world', id: 't-1', msg: { ab: 'pick', el, rect, ref: 'ref_2' } });
+    await flush();
+    host.querySelector<HTMLElement>('[data-probe="browser.top.target"]')!.click();
+    expect(panel().hidden).toBe(true);
+    expect(target()).toBe('false');
   });
 
   // 잡는 결함: 기록이 격리 공간에서 전달되지 않거나 다른 호스트의 기록이 남는다.
