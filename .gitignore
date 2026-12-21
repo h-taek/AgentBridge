@@ -87,7 +87,7 @@ tmp_asar/
 
 # ─── 내부 개발 문서 (외부 공개 X, 로컬 보존) ──────────────────────────
 # 원본 두 레포 정책 계승: 외부 clone-and-build 흐름 미제공 (배포는 dmg/vsix 산출물로만).
-# 외부 공개: README.md / LICENSE / CHANGELOG.md 만.
+# 외부 공개: README.md / LICENSE / CHANGELOG.md(apps/extension · apps/desktop) 만.
 docs/
 CLAUDE.md
 HANDOFF.md
