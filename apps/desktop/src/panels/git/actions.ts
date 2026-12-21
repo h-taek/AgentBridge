@@ -1,4 +1,4 @@
-// Git 패널에서 사용자가 하는 일: 스테이징 · 커밋 다섯 방식 · 브랜치 옮기기 · 에이전트에게 커밋 메시지 맡기기.
+// Git 패널에서 사용자가 하는 일: 스테이징 · 커밋 다섯 방식 · 푸시 · 브랜치 옮기기 · 에이전트에게 커밋 메시지 맡기기.
 // 실패는 알림으로 보이고, 끝나면 늘 상태를 다시 읽는다.
 import { request } from '../../core/client';
 import { t } from '../../i18n';
@@ -6,7 +6,7 @@ import { AppError } from '../../invoke';
 import { toast } from '../../overlays';
 import { sessionIdOf } from '../../state/actions';
 import { openWorkspace, state } from '../../state/store';
-import { gitCommit, gitSwitch, gitStage, gitUnstage, type Change, type CommitMode } from './api';
+import { gitCommit, gitPush, gitSwitch, gitStage, gitUnstage, type Change, type CommitMode } from './api';
 import { canSwitchBranch } from './guard';
 import type { GitHandle } from './model';
 
@@ -63,6 +63,26 @@ export async function commit(h: GitHandle, mode: CommitMode): Promise<void> {
   } finally {
     h.setBusy(false);
     await h.refresh();
+  }
+}
+
+/** 푸시할 수 있는가: 브랜치 위이고(분리된 HEAD가 아님) 커밋이 있으며, 원격 짝이 없거나 원격보다 앞선 커밋이 있다(spec/02 6.6절). */
+export function canPush(h: GitHandle): boolean {
+  const b = h.view.status?.branch;
+  return !h.view.busy && !!b?.head && !!b.oid && (b.upstream === null || b.ahead > 0);
+}
+
+/** 지금 브랜치를 푸시한다(Graph 머리 줄). 끝나면 상태와 Graph를 다시 읽는다(원격 표지가 옮겨 간다). */
+export async function push(h: GitHandle): Promise<void> {
+  if (!canPush(h)) return;
+  h.setBusy(true);
+  try {
+    await gitPush(h.cwd);
+  } catch (e) {
+    void toast({ kind: 'error', message: t('git.err.push', [text(e)]) });
+  } finally {
+    h.setBusy(false);
+    await h.reloadGraph();
   }
 }
 

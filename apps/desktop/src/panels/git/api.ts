@@ -42,7 +42,8 @@ export interface GitStatus {
 
 export interface CommitRef {
   name: string;
-  kind: 'head' | 'upstream';
+  /** 지금 브랜치(분리된 HEAD면 이름 `HEAD`) · 그 원격 짝 · 다른 지역 브랜치 · 다른 원격 브랜치. */
+  kind: 'head' | 'upstream' | 'local' | 'remote';
 }
 
 export interface Commit {
@@ -114,6 +115,8 @@ export const gitStage = (cwd: string, paths: string[] | null) => call<void>('git
 export const gitUnstage = (cwd: string, paths: string[] | null) => call<void>('git_unstage', { cwd, paths });
 export const gitCommit = (cwd: string, message: string, mode: CommitMode) =>
   call<{ sha: string }>('git_commit', { cwd, message, mode });
+/** 지금 브랜치를 푸시한다. 상류가 없으면 `origin`(없으면 첫 원격)에 같은 이름으로 올리고 상류로 삼는다. */
+export const gitPush = (cwd: string) => call<void>('git_push', { cwd });
 export const gitBranches = (cwd: string) => call<Branches>('git_branches', { cwd });
 export const gitSwitch = (cwd: string, kind: 'local' | 'remote' | 'new', name: string) =>
   call<void>('git_switch', { cwd, kind, name });

@@ -1,6 +1,7 @@
 // Graph(목업 05 .gbot): 이 브랜치와 그 상류의 커밋 기록. 커밋을 누르면 그 커밋이 첫 부모 대비 바꾼 파일이 아래로 펼쳐진다.
 // 기준 브랜치 비교는 두지 않는다(spec/02 6.6절).
-import { RefIcon } from './icons';
+import { PushIcon, RefIcon } from './icons';
+import { canPush, push } from './actions';
 import { For, Show, createEffect, createMemo, createSignal, onCleanup } from 'solid-js';
 import { t } from '../../i18n';
 import { openDiffTab, state } from '../../state/store';
@@ -8,7 +9,7 @@ import { Chevron } from '../../ui/chevron';
 import { Icon } from '../../ui/icons';
 import { LoadMore } from '../../ui/loadMore';
 import type { Change } from './api';
-import { drawRow, lanesBelow, layoutGraph, type GraphDraw, type GraphRow } from './graph';
+import { drawRow, lanesBelow, layoutGraph, nodeColor, type GraphDraw, type GraphRow } from './graph';
 import type { GitHandle } from './model';
 import { FileRow } from './FileRow';
 import { commitHover } from './CommitHover';
@@ -110,6 +111,19 @@ export function GraphView(props: { handle: GitHandle }) {
         <button
           type="button"
           class="sa"
+          title={t('git.graph.push')}
+          data-probe="git.graph.push"
+          disabled={!canPush(h())}
+          onClick={(e) => {
+            e.stopPropagation();
+            void push(h());
+          }}
+        >
+          <PushIcon />
+        </button>
+        <button
+          type="button"
+          class="sa"
           title={t('git.graph.refresh')}
           data-probe="git.graph.refresh"
           onClick={(e) => {
@@ -141,7 +155,8 @@ export function GraphView(props: { handle: GitHandle }) {
                     {(r, i) => (
                       <span
                         class="ref"
-                        classList={{ on: r.kind === 'head', remote: r.kind === 'upstream', ic: i() > 0 }}
+                        classList={{ on: r.kind === 'head', remote: r.kind === 'upstream', other: r.kind === 'local' || r.kind === 'remote', ic: i() > 0 }}
+                        style={r.kind === 'local' || r.kind === 'remote' ? { '--ref': nodeColor(row) } : undefined}
                         title={r.name}
                         data-probe="git.graph.ref"
                       >

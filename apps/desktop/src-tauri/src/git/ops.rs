@@ -143,7 +143,7 @@ async fn has_upstream(repo: &Repo) -> AppResult<bool> {
 }
 
 /// 푸시. 상류가 없으면 `origin`(없으면 첫 원격)에 같은 이름으로 올리고 상류로 삼는다.
-async fn push(repo: &Repo) -> AppResult<()> {
+pub async fn push(repo: &Repo) -> AppResult<()> {
     if has_upstream(repo).await? {
         run::run_with(&repo.top, &["push"], None, run::NETWORK)
             .await?

@@ -26,7 +26,7 @@
   flex-shrink: 0;
 }
 .gitv .gbot .sec {
-  margin-top: 10px;
+  margin-top: 4px;
 }
 /* Graph를 접으면 머리 줄만 패널 바닥에 깔리고 위(브랜치 · 커밋 · 바뀐 파일)가 남은 높이를 다 쓴다. */
 .gitv .gbot.folded {
@@ -43,6 +43,8 @@
   color: var(--dim);
 }
 .gitv .sec.gsec {
+  height: 22px;
+  padding-bottom: 0;
   font-size: 13px;
   font-weight: 500;
   letter-spacing: 0;
@@ -205,9 +207,13 @@
   cursor: pointer;
   flex-shrink: 0;
 }
-.gitv .sa:hover {
+.gitv .sa:hover:not(:disabled) {
   background: var(--hover);
   color: var(--ink);
+}
+.gitv .sa:disabled {
+  opacity: 0.4;
+  cursor: default;
 }
 .gitv .sa svg.i {
   width: 14px;
@@ -388,7 +394,7 @@
   padding: 0;
   justify-content: center;
 }
-/* 로컬 브랜치(지금 브랜치 줄기와 같은 흰색, 옅은 바탕)와 원격 추적 브랜치(VS Code scmGraph.historyItemRemoteRefColor = charts.purple)를
+/* 지금 브랜치(줄기와 같은 흰색, 옅은 바탕)와 그 원격 짝(VS Code charts.purple의 채도를 35%로 낮춘 보라)을
    색으로 가른다. 로컬 쪽 VS Code 색(charts.blue)은 하니스 색(codex · agy)과 겹쳐 쓰지 않는다. */
 .gitv .ref.on {
   border-color: #e6e6e6;
@@ -396,8 +402,13 @@
   color: var(--ink);
 }
 .gitv .ref.remote {
-  border-color: #b180d7;
-  color: #b180d7;
+  border-color: #af8ec9;
+  color: #af8ec9;
+}
+/* 다른 지역 · 원격 브랜치: 그 줄기 색(GraphView가 --ref로 준다). */
+.gitv .ref.other {
+  border-color: var(--ref);
+  color: var(--ref);
 }
 .gitv .gf.in {
   height: 22px;

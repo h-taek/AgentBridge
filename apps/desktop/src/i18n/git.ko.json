@@ -39,6 +39,7 @@
   "err.unstage": "스테이징을 취소하지 못했다: {0}",
   "err.switch": "브랜치를 옮기지 못했다: {0}",
   "err.generate": "세션에 보내지 못했다: {0}",
+  "err.push": "푸시하지 못했다: {0}",
   "step.commit": "커밋",
   "step.pull": "끌어오기",
   "step.push": "푸시",
@@ -52,5 +53,6 @@
   "hover.deletions": "{0}개 삭제(-)",
   "hover.copy": "커밋 해시 복사",
   "hover.github": "GitHub에서 열기",
+  "graph.push": "푸시",
   "graph.refresh": "새로 고침"
 }

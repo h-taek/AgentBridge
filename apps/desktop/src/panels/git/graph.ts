@@ -1,12 +1,12 @@
 // Graph 줄 배치와 그리기 도형(spec/02 6.6절). VS Code 소스 제어 그래프(scmHistory)와 같은 규칙이다 — 칸 11 · 줄 22 · 곡선 5 ·
 // 점 4. 표지가 있는 커밋에서 그 아래 줄기를 표지 색으로 칠하는 것도 같다. 다른 점은 색뿐이다: 지금 브랜치(VS Code 파랑) 줄기는
-// 흰색, 원격 추적 브랜치는 VS Code와 같은 보라, 곁가지는 하니스 색과 겹치지 않는 호박 · 초록 · 장미를 돌려 쓴다.
+// 흰색, 그 원격 짝은 VS Code와 같은 보라, 다른 지역 · 원격 브랜치와 곁가지는 하니스 색과 겹치지 않는 호박 · 초록 · 장미를 돌려 쓴다.
 // DOM을 만들지 않고 도형(경로·원)만 돌려줘 시험할 수 있게 한다.
 import type { Commit } from './api';
 
 export const WHITE = '#e6e6e6';
-/** 원격 추적 브랜치(VS Code scmGraph.historyItemRemoteRefColor = charts.purple). 표지 색(git.css .ref.remote)과 같다. */
-export const REMOTE = '#b180d7';
+/** 지금 브랜치의 원격 짝. VS Code 원격 색(charts.purple #b180d7)의 채도를 35%로 낮췄다. 표지 색(git.css .ref.remote)과 같다. */
+export const REMOTE = '#af8ec9';
 export const BRANCH_COLORS = ['#d6a557', '#78b073', '#d07a92'];
 
 export const LANE_W = 11;
@@ -27,7 +27,8 @@ export interface GraphRow {
   output: Lane[];
 }
 
-/** 이 커밋이 가진 표지의 줄기 색: 지금 브랜치(HEAD)가 먼저, 없고 원격 추적 브랜치가 있으면 보라. 표지가 없으면 정하지 않는다. */
+/** 이 커밋이 가진 표지의 줄기 색: 지금 브랜치가 먼저, 없고 그 원격 짝이 있으면 보라. 다른 브랜치만 있거나 표지가 없으면
+ * 정하지 않는다(들어온 줄기 색을 잇거나 곁가지 색을 받는다). */
 function refColor(c: Commit): string | undefined {
   if (c.refs.some((r) => r.kind === 'head')) return WHITE;
   return c.refs.some((r) => r.kind === 'upstream') ? REMOTE : undefined;
@@ -85,7 +86,7 @@ export function drawRow(row: GraphRow): GraphDraw {
   const circles: GraphDraw['circles'] = [];
   const n = t.findIndex((l) => l.id === e.sha);
   const r = n !== -1 ? n : t.length;
-  const a = r < o.length ? o[r].color : r < t.length ? t[r].color : WHITE;
+  const a = nodeColor(row);
   let c = 0;
   for (let l = 0; l < t.length; l++) {
     const color = t[l].color;
@@ -136,6 +137,14 @@ export function drawRow(row: GraphRow): GraphDraw {
     circles.push({ cx, r: R + 1, strokeWidth: STROKE, fill: a });
   }
   return { width: LANE_W * (Math.max(t.length, o.length, 1) + 1), height: ROW_H, paths, circles };
+}
+
+/** 커밋 점의 색(그 커밋이 잇는 줄기 색). 다른 지역 · 원격 브랜치 표지도 이 색이다. */
+export function nodeColor(row: GraphRow): string {
+  const { commit: e, input: t, output: o } = row;
+  const n = t.findIndex((l) => l.id === e.sha);
+  const r = n !== -1 ? n : t.length;
+  return r < o.length ? o[r].color : r < t.length ? t[r].color : WHITE;
 }
 
 /** 펼친 커밋의 파일 줄 앞에 그리는 줄기: 그 커밋이 낸 줄마다 세로선 하나. */

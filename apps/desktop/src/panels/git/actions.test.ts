@@ -1,4 +1,4 @@
-// 패널의 조작: 브랜치 옮기기 갈래, 커밋 방식의 입력 검사와 실패 처리, 에이전트에게 커밋 메시지 맡기기.
+// 패널의 조작: 브랜치 옮기기 갈래, 커밋 방식의 입력 검사와 실패 처리, 푸시를 켜는 조건, 에이전트에게 커밋 메시지 맡기기.
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { SessionListItem } from '@agentbridge/ui/protocol';
 import type { GitStatus } from './api';
@@ -10,6 +10,7 @@ const api = vi.hoisted(() => ({
   gitCommit: vi.fn(async () => ({ sha: 'abc' })),
   gitStage: vi.fn(async () => undefined),
   gitUnstage: vi.fn(async () => undefined),
+  gitPush: vi.fn(async () => undefined),
 }));
 const toast = vi.hoisted(() => vi.fn(async () => null));
 const request = vi.hoisted(() => vi.fn(async (method: string): Promise<unknown> => (method === 'session.list' ? [] : null)));
@@ -209,5 +210,22 @@ describe('askAgentForMessage', () => {
     await none.askAgentForMessage('/ws');
     expect(request.mock.calls.filter((c) => c[0] === 'session.sendPrompt')).toHaveLength(0);
     expect(toast).toHaveBeenCalledTimes(3);
+  });
+});
+
+describe('push', () => {
+  // 잡는 결함: 올릴 커밋이 없는데 푸시를 켜 두거나(아무 일 없이 원격만 부른다), 분리된 HEAD에서 켜거나, 원격 짝이 없는 새 브랜치에서
+  // 꺼 버려 처음 올릴 길이 없다(spec/02 6.6절).
+  it('is on only for a branch with commits to send or no remote pair yet', async () => {
+    const { actions } = await load();
+    const on = (branch: Partial<GitStatus['branch']>) =>
+      actions.canPush(fakeHandle(clean({ branch: { ...clean().branch, ...branch } })));
+    expect(on({ upstream: 'origin/main', ahead: 2 })).toBe(true);
+    expect(on({ upstream: 'origin/main', ahead: 0 })).toBe(false);
+    expect(on({ upstream: null })).toBe(true);
+    expect(on({ head: null, upstream: null })).toBe(false);
+    const busy = fakeHandle(clean());
+    busy.setBusy(true);
+    expect(actions.canPush(busy)).toBe(false);
   });
 });

@@ -1,7 +1,7 @@
 // Graph 줄 배치: 목업 05(VS Code scmHistory 규칙)의 도형과 같은지, 곁가지 색 돌리기.
 import { describe, expect, it } from 'vitest';
 import type { Commit } from './api';
-import { BRANCH_COLORS, REMOTE, WHITE, drawRow, lanesBelow, layoutGraph } from './graph';
+import { BRANCH_COLORS, REMOTE, WHITE, drawRow, lanesBelow, layoutGraph, nodeColor } from './graph';
 
 const commit = (sha: string, parents: string[], refs: Commit['refs'] = []): Commit => ({
   sha,
@@ -75,9 +75,9 @@ describe('graph layout', () => {
     expect(r[3].output.map((l) => l.color)).toEqual([WHITE, AMBER, GREEN, ROSE, AMBER]);
   });
 
-  // 잡는 결함: 원격 추적 브랜치 줄기가 VS Code와 달리 보라로 칠해지지 않아 원격에만 있는 커밋(원격이 앞섬)과 push하지 않은
+  // 잡는 결함: 지금 브랜치의 원격 짝 줄기가 VS Code와 달리 보라로 칠해지지 않아 원격에만 있는 커밋(원격이 앞섬)과 push하지 않은
   // 커밋(로컬이 앞섬)이 구별되지 않거나, HEAD 표지가 있는 커밋 아래 줄기가 흰색으로 돌아오지 않는다(spec/02 6.6절).
-  it('paints the lane below an upstream ref purple and below the HEAD ref white', () => {
+  it('paints the lane below the upstream ref purple and below the HEAD ref white', () => {
     const up = [{ name: 'origin/develop', kind: 'upstream' as const }];
     const remoteAhead = layoutGraph([commit('U', ['H'], up), commit('H', ['P'], HEAD), commit('P', [])], 'H');
     expect(remoteAhead[0].output[0].color).toBe(REMOTE);
@@ -85,6 +85,21 @@ describe('graph layout', () => {
     const localAhead = layoutGraph([commit('H', ['U'], HEAD), commit('U', ['P'], up), commit('P', [])], 'H');
     expect(localAhead[0].output[0].color).toBe(WHITE);
     expect(localAhead[1].output[0].color).toBe(REMOTE);
+  });
+
+  // 잡는 결함: 다른 지역 · 원격 브랜치 줄기를 지금 브랜치(흰색)나 그 원격 짝(보라)과 같은 색으로 칠해 본줄기와 구별되지 않거나,
+  // 그 표지 색이 줄기 색과 다르다(spec/02 6.6절: 다른 브랜치는 곁가지 색을 돌려 쓰고 표지는 그 줄기 색).
+  it('gives other local and remote branches side-lane colours and their refs the same colours', () => {
+    const local = [{ name: 'feature/x', kind: 'local' as const }];
+    const remote = [{ name: 'origin/feature/y', kind: 'remote' as const }];
+    const r = layoutGraph(
+      [commit('L', ['P'], local), commit('R', ['P'], remote), commit('H', ['P'], HEAD), commit('P', [])],
+      'H',
+    );
+    expect(r[0].output[0].color).toBe(AMBER);
+    expect(nodeColor(r[0])).toBe(AMBER);
+    expect(nodeColor(r[1])).toBe(GREEN);
+    expect(nodeColor(r[2])).toBe(WHITE);
   });
 
   it('draws one vertical line per output lane under an expanded commit', () => {

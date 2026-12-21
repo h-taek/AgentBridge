@@ -1,4 +1,4 @@
-//! 그래프(커밋 기록)와 커밋이 바꾼 파일. 그래프는 HEAD와 그 상류를 읽는다(`--topo-order`). 줄 배치는 화면이 한다.
+//! 그래프(커밋 기록)와 커밋이 바꾼 파일. 그래프는 HEAD와 지역 · 원격 브랜치 전부를 읽는다(`--topo-order`). 줄 배치는 화면이 한다.
 
 use serde::Serialize;
 
@@ -11,7 +11,7 @@ use super::status::{Change, parse_numstat};
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct CommitRef {
     pub name: String,
-    /// `head`(지금 브랜치) · `upstream`(그 상류).
+    /// `head`(지금 브랜치, 분리된 HEAD면 이름 `HEAD`) · `upstream`(그 원격 짝) · `local`(다른 지역 브랜치) · `remote`(다른 원격 브랜치).
     pub kind: String,
 }
 
@@ -34,7 +34,9 @@ pub struct Graph {
 
 const FIELD: char = '\x1f';
 
-/// `log -z --format=%H\x1f%P\x1f%h\x1f%D\x1f%s` 출력. `head`·`upstream`은 칩으로 보일 두 이름이다.
+/// `log -z --decorate=full --format=%H\x1f%P\x1f%h\x1f%D\x1f%s` 출력. `head`는 지금 브랜치 이름(분리된 HEAD면 없음),
+/// `upstream`은 그 원격 짝(`origin/main`)이다. 표지는 지역 · 원격 브랜치만 단다 — 태그와 `원격/HEAD`는 뺀다. 한 커밋의 표지는
+/// 지금 브랜치 · 원격 짝 · 다른 지역 · 다른 원격 순이다.
 pub fn parse_log(raw: &[u8], head: Option<&str>, upstream: Option<&str>) -> Vec<Commit> {
     let text = String::from_utf8_lossy(raw);
     text.split('\0')
@@ -48,20 +50,41 @@ pub fn parse_log(raw: &[u8], head: Option<&str>, upstream: Option<&str>) -> Vec<
             let subject = f.next().unwrap_or("").to_string();
             let mut refs = Vec::new();
             for part in decor.split(", ") {
-                // "HEAD -> develop", "origin/develop", "tag: v1"
-                let name = part.strip_prefix("HEAD -> ").unwrap_or(part);
-                if head.is_some_and(|h| h == name) || (head.is_none() && part == "HEAD") {
-                    refs.push(CommitRef {
-                        name: name.to_string(),
-                        kind: "head".into(),
-                    });
-                } else if upstream.is_some_and(|u| u == name) {
-                    refs.push(CommitRef {
-                        name: name.to_string(),
-                        kind: "upstream".into(),
-                    });
-                }
+                // "HEAD -> refs/heads/develop", "HEAD", "refs/remotes/origin/develop", "tag: refs/tags/v1"
+                let part = part.strip_prefix("HEAD -> ").unwrap_or(part);
+                let (name, kind) = if part == "HEAD" {
+                    if head.is_some() {
+                        continue;
+                    }
+                    ("HEAD", "head")
+                } else if let Some(name) = part.strip_prefix("refs/heads/") {
+                    (name, if head == Some(name) { "head" } else { "local" })
+                } else if let Some(name) = part.strip_prefix("refs/remotes/") {
+                    if name.ends_with("/HEAD") {
+                        continue;
+                    }
+                    (
+                        name,
+                        if upstream == Some(name) {
+                            "upstream"
+                        } else {
+                            "remote"
+                        },
+                    )
+                } else {
+                    continue;
+                };
+                refs.push(CommitRef {
+                    name: name.to_string(),
+                    kind: kind.into(),
+                });
             }
+            refs.sort_by_key(|r| match r.kind.as_str() {
+                "head" => 0,
+                "upstream" => 1,
+                "local" => 2,
+                _ => 3,
+            });
             Some(Commit {
                 sha,
                 short_sha,
@@ -93,18 +116,18 @@ pub async fn graph(repo: &Repo, skip: usize, limit: usize) -> AppResult<Graph> {
     let upstream = up.success().then(|| up.text().trim().to_string());
     let skip_arg = format!("--skip={skip}");
     let max_arg = format!("--max-count={}", limit + 1);
-    let mut args = vec![
+    let args = [
         "log",
         "--topo-order",
         "-z",
+        "--decorate=full",
         "--format=%H\x1f%P\x1f%h\x1f%D\x1f%s",
         &skip_arg,
         &max_arg,
+        "--branches",
+        "--remotes",
         "HEAD",
     ];
-    if upstream.is_some() {
-        args.push("@{u}");
-    }
     let out = run::run_ok(&repo.top, &args).await?;
     let mut commits = parse_log(&out.stdout, head.as_deref(), upstream.as_deref());
     let has_more = commits.len() > limit;

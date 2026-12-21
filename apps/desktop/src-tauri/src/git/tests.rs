@@ -477,40 +477,58 @@ async fn failing_pre_commit_hook_is_reported_with_its_message_and_no_commit_made
 
 // ─── 그래프와 커밋별 파일 ───
 
+// 잡는 결함: 표지를 지금 브랜치 · 그 원격 짝 · 다른 지역 · 다른 원격으로 가르지 못하거나(원격 브랜치를 모두 원격 짝의 보라로),
+// 태그 · `origin/HEAD`까지 표지로 달거나, 지금 브랜치가 다른 표지 뒤로 밀려 이름이 아이콘으로만 보인다(spec/02 6.6).
+// 분리된 HEAD는 `HEAD`를 지금 표지로 단다.
 #[test]
-fn log_parse_keeps_only_branch_and_upstream_chips() {
+fn log_parse_marks_current_other_local_and_remote_branches_only() {
     let rec = |sha: &str, parents: &str, decor: &str, subj: &str| {
         format!("{sha}\x1f{parents}\x1f{}\x1f{decor}\x1f{subj}\0", &sha[..3])
     };
+    let refs = |c: &history::Commit| {
+        c.refs
+            .iter()
+            .map(|r| (r.name.clone(), r.kind.clone()))
+            .collect::<Vec<_>>()
+    };
+    let pair = |n: &str, k: &str| (n.to_string(), k.to_string());
     let raw = format!(
         "{}{}{}",
         rec(
             "aaa111",
             "bbb222 ccc333",
-            "HEAD -> develop, tag: v1, feature/x",
+            "refs/heads/feature/x, HEAD -> refs/heads/develop, tag: refs/tags/v1",
             "merge"
         ),
-        rec("bbb222", "ddd444", "origin/develop, origin/other", "second"),
+        rec(
+            "bbb222",
+            "ddd444",
+            "refs/remotes/origin/other, refs/remotes/origin/HEAD, refs/heads/other, refs/remotes/origin/develop",
+            "second"
+        ),
         rec("ccc333", "", "", "root")
     );
     let c = history::parse_log(raw.as_bytes(), Some("develop"), Some("origin/develop"));
     assert_eq!(c.len(), 3);
     assert_eq!(c[0].parents, ["bbb222", "ccc333"]);
     assert_eq!(
-        c[0].refs
-            .iter()
-            .map(|r| (r.name.as_str(), r.kind.as_str()))
-            .collect::<Vec<_>>(),
-        [("develop", "head")]
+        refs(&c[0]),
+        [pair("develop", "head"), pair("feature/x", "local")]
     );
     assert_eq!(
-        c[1].refs
-            .iter()
-            .map(|r| (r.name.as_str(), r.kind.as_str()))
-            .collect::<Vec<_>>(),
-        [("origin/develop", "upstream")]
+        refs(&c[1]),
+        [
+            pair("origin/develop", "upstream"),
+            pair("other", "local"),
+            pair("origin/other", "remote")
+        ]
     );
-    assert_eq!(c[2].parents.len(), 0);
+    assert!(c[2].refs.is_empty());
+    let detached = rec("eee555", "", "HEAD, refs/heads/main", "x");
+    assert_eq!(
+        refs(&history::parse_log(detached.as_bytes(), None, None)[0]),
+        [pair("HEAD", "head"), pair("main", "local")]
+    );
 }
 
 #[tokio::test]
@@ -552,6 +570,32 @@ async fn graph_lists_merge_parents_pages_by_limit_and_marks_head_and_upstream() 
             .iter()
             .any(|r| r.name == "origin/main" && r.kind == "upstream")
     );
+}
+
+// 잡는 결함: 그래프가 지금 브랜치와 그 상류만 읽어, 합치지 않은 다른 지역 브랜치와 다른 원격 브랜치의 커밋이 안 보인다
+// (spec/02 6.6 '지역 · 원격 브랜치 전부').
+#[tokio::test]
+async fn graph_reads_branches_not_reachable_from_head() {
+    let (d, _remote) = with_remote();
+    for branch in ["lonely", "pushed"] {
+        git(d.path(), &["switch", "-q", "-c", branch, "main"]);
+        write(d.path(), &format!("{branch}.txt"), "x\n");
+        git(d.path(), &["add", "-A"]);
+        git(d.path(), &["commit", "-q", "-m", &format!("{branch} work")]);
+    }
+    git(d.path(), &["push", "-q", "origin", "pushed"]);
+    git(d.path(), &["switch", "-q", "main"]);
+    git(d.path(), &["branch", "-q", "-D", "pushed"]);
+    let g = history::graph(&open(d.path()).await, 0, 10).await.unwrap();
+    let marked = |subject: &str| {
+        let c = g.commits.iter().find(|c| c.subject == subject).unwrap();
+        c.refs
+            .iter()
+            .map(|r| (r.name.as_str(), r.kind.as_str()))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(marked("lonely work"), [("lonely", "local")]);
+    assert_eq!(marked("pushed work"), [("origin/pushed", "remote")]);
 }
 
 #[tokio::test]

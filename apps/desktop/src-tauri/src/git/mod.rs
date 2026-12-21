@@ -114,6 +114,12 @@ async fn git_commit(cwd: String, message: String, mode: String) -> AppResult<Val
     Ok(json!({ "sha": sha }))
 }
 
+/// 지금 브랜치를 푸시한다(Graph 머리 줄의 푸시 단추).
+#[tauri::command]
+async fn git_push(cwd: String) -> AppResult<()> {
+    ops::push(&repo::open(&cwd).await?).await
+}
+
 #[tauri::command]
 async fn git_branches(cwd: String) -> AppResult<Branches> {
     ops::branches(&repo::open(&cwd).await?).await
@@ -209,6 +215,7 @@ pub fn handler<R: Runtime>() -> impl Fn(Invoke<R>) -> bool + Send + Sync + 'stat
         git_stage,
         git_unstage,
         git_commit,
+        git_push,
         git_branches,
         git_switch,
         git_watch_set,

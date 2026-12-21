@@ -39,6 +39,7 @@
   "err.unstage": "Could not unstage: {0}",
   "err.switch": "Could not switch branch: {0}",
   "err.generate": "Could not send to the session: {0}",
+  "err.push": "Could not push: {0}",
   "step.commit": "commit",
   "step.pull": "pull",
   "step.push": "push",
@@ -52,5 +53,6 @@
   "hover.deletions": "{0} deletions(-)",
   "hover.copy": "Copy Commit Hash",
   "hover.github": "Open on GitHub",
+  "graph.push": "Push",
   "graph.refresh": "Refresh"
 }
