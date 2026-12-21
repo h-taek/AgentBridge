@@ -813,11 +813,27 @@
   color: var(--ink);
   background: var(--hover);
 }
-.tab.drop-before {
-  box-shadow: inset 2px 0 0 var(--acc);
-}
+/* 탭 사이에 놓을 자리. 탭 그림자(초점 칸 활성 탭의 윗줄 · 에이전트 탭의 밑줄)와 겹치지 않게 따로 그린다 — 그림자로 그리면 더
+   구체적인 .group.focus .tab.on 규칙에 덮여 활성 탭 옆 자리에서 막대가 사라진다. */
+.tab.drop-before,
 .tab.drop-after {
-  box-shadow: inset -2px 0 0 var(--acc);
+  position: relative;
+}
+.tab.drop-before::before,
+.tab.drop-after::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  background: var(--acc);
+  pointer-events: none;
+}
+.tab.drop-before::before {
+  left: 0;
+}
+.tab.drop-after::after {
+  right: 0;
 }
 .tab.dragging {
   opacity: 0.4;
