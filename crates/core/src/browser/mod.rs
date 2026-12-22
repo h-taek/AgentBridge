@@ -234,7 +234,9 @@ mod tests {
     }
     fn screen(core: &Core, viewers: &FakeViewerLookup) -> (String, Arc<ConnShared>) {
         let conn = Arc::new(ConnShared::new(91));
-        let host = core.attach_host(Some(App::Desktop), conn.clone()).unwrap();
+        let host = core
+            .attach_host(Some(App::Desktop), None, conn.clone())
+            .unwrap();
         viewers
             .viewers
             .lock()
@@ -385,7 +387,9 @@ mod tests {
     async fn extension_only_is_rejected() {
         let (tmp, core, viewers) = fixture();
         let conn = Arc::new(ConnShared::new(92));
-        let host = core.attach_host(Some(App::Vscode), conn.clone()).unwrap();
+        let host = core
+            .attach_host(Some(App::Vscode), None, conn.clone())
+            .unwrap();
         viewers
             .viewers
             .lock()

@@ -385,6 +385,7 @@ async fn detach_in_lane(
     }
     let empty = {
         let mut out = live.out.lock().expect("out");
+        let remote = out.is_remote(host);
         let r = if explicit || out.is_viewer(host) {
             out.detach(host)
         } else {
@@ -392,7 +393,8 @@ async fn detach_in_lane(
         };
         live.apply_resize(core, &mut out, r);
         out.expire_pending(Instant::now(), |h| core.host(h).is_some());
-        out.is_empty()
+        // 다른 기기의 화면이 떠나는 것으로는 끝내지 않는다(spec/03 7.4절).
+        !remote && out.is_empty()
     };
     if empty {
         return end_session(core, hub, live, None).await;
@@ -427,7 +429,7 @@ fn schedule_pending_check(core: &Core, hub: &Arc<Hub>, live: &Arc<Live>) {
     });
 }
 
-/// 그 화면들을 붙을 화면으로 잡고 `session.openTab`을 보낸다.
+/// 그 화면들을 붙을 화면으로 잡고 `session.openTab`을 보낸다. 다른 기기의 화면은 알리기만 하고 붙을 화면으로 치지 않는다.
 fn reserve_viewers(core: &Core, hub: &Arc<Hub>, live: &Arc<Live>, hosts: &[HostId]) {
     if hosts.is_empty() {
         return;
@@ -435,6 +437,9 @@ fn reserve_viewers(core: &Core, hub: &Arc<Hub>, live: &Arc<Live>, hosts: &[HostI
     {
         let mut out = live.out.lock().expect("out");
         for h in hosts {
+            if core.host(h).is_some_and(|i| i.remote) {
+                continue;
+            }
             out.reserve(h, Instant::now());
         }
     }
@@ -472,7 +477,8 @@ fn attach_and_reply<T: serde::Serialize + Clone>(
         live.handle.size(),
     );
     core.reply_snapshot_and_resume(ctx, epoch, &result)?;
-    let resize = out.attach(host, size, snap.seq);
+    let remote = core.host(host).is_some_and(|h| h.remote);
+    let resize = out.attach(host, remote, size, snap.seq);
     live.apply_resize(core, &mut out, resize);
     Ok(result)
 }
@@ -496,6 +502,16 @@ fn host_of(ctx: &Ctx) -> Result<HostId, CoreError> {
         .host_id
         .clone()
         .ok_or_else(|| CoreError::not_allowed("화면 연결만 부를 수 있다"))
+}
+
+/// 다른 기기의 화면이 세션을 띄우려 하면, 그 세션을 함께 열 이 기기의 데스크톱 화면(spec/03 7.4절). 이 기기의 화면이 띄우면 없다.
+fn desktop_for_remote(core: &Core, host: &str) -> Result<Vec<HostId>, CoreError> {
+    if !core.host(host).is_some_and(|h| h.remote) {
+        return Ok(vec![]);
+    }
+    core.local_desktop()
+        .map(|h| vec![h])
+        .ok_or_else(|| CoreError::failed("원격 기기의 데스크톱 앱이 꺼져 있다"))
 }
 
 fn live_of(hub: &Hub, sid: &str) -> Result<Arc<Live>, CoreError> {
@@ -994,7 +1010,9 @@ pub fn register(r: &mut Registry) {
             };
             let lane = core.queues().session(&sid);
             lane.run(|| async {
+                let desktop = desktop_for_remote(&core, &host)?;
                 let live = create_in_lane(&core, &hub, spec).await?;
+                reserve_viewers(&core, &hub, &live, &desktop);
                 let r = attach_and_reply(&ctx, &live, &host, (p.cols, p.rows), |snapshot, _| {
                     SessionCreateResult {
                         session_id: sid.clone(),
@@ -1033,7 +1051,9 @@ pub fn register(r: &mut Registry) {
                     Some(l) => (l, false),
                     None => {
                         let (ws, meta) = hub.locate(&core, &sid)?;
+                        let desktop = desktop_for_remote(&core, &host)?;
                         let l = resume_in_lane(&core, &hub, &ws, &meta, (p.cols, p.rows)).await?;
+                        reserve_viewers(&core, &hub, &l, &desktop);
                         (l, true)
                     }
                 };

@@ -123,6 +123,10 @@ export async function workspaceOfSession(sessionId: string): Promise<string | nu
   const known = A.workspaceOfSession(unwrap(state), sessionId);
   if (known !== null) return known;
   await refreshAllSessions();
+  const found = A.workspaceOfSession(unwrap(state), sessionId);
+  if (found !== null) return found;
+  // 이 앱이 모르는 워크스페이스의 세션(다른 기기가 새 폴더를 열어 띄운 것)이면 core의 목록에서 찾는다.
+  await adoptKnownWorkspaces();
   return A.workspaceOfSession(unwrap(state), sessionId);
 }
 

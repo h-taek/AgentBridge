@@ -164,6 +164,14 @@ pub struct HelloParams {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub app_version: Option<String>,
+    /// 다른 기기에서 SSH로 붙은 화면(spec/03 5.2 · 7.4절). `host` 연결만 싣는다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub remote: Option<bool>,
+    /// 그 앱의 고정 id. 같은 id로 다시 붙으면 옛 연결을 닫는다. `remote`인 연결만 싣는다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub client_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub session: Option<HelloSession>,

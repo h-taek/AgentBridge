@@ -481,8 +481,8 @@ async fn monitor_changed_goes_only_to_hosts_with_that_workspace_open() {
     use std::sync::Arc;
     let fx = Fx::new();
     let (open, other) = (Arc::new(ConnShared::new(1)), Arc::new(ConnShared::new(2)));
-    let h1 = fx.core.attach_host(None, open.clone()).unwrap();
-    let h2 = fx.core.attach_host(None, other.clone()).unwrap();
+    let h1 = fx.core.attach_host(None, None, open.clone()).unwrap();
+    let h2 = fx.core.attach_host(None, None, other.clone()).unwrap();
     fx.core.set_host_workspaces(&h1, vec!["w1".into()]).await;
     fx.core.set_host_workspaces(&h2, vec!["w9".into()]).await;
     let next = |c: Arc<ConnShared>| async move {
@@ -815,11 +815,11 @@ async fn watches_run_only_while_a_host_has_the_monitor_open() {
 
     let a = fx
         .core
-        .attach_host(None, Arc::new(ConnShared::new(1)))
+        .attach_host(None, None, Arc::new(ConnShared::new(1)))
         .unwrap();
     let b = fx
         .core
-        .attach_host(None, Arc::new(ConnShared::new(2)))
+        .attach_host(None, None, Arc::new(ConnShared::new(2)))
         .unwrap();
     assert!(
         monitor_request(&fx.core, None, "monitor.open")

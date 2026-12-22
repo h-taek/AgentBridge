@@ -327,7 +327,7 @@ async fn request(
 
 async fn open_host(core: &crate::core::Core, workspaces: &[&str]) -> String {
     let conn = std::sync::Arc::new(crate::server::conn::ConnShared::new(1));
-    let host = core.attach_host(None, conn).unwrap();
+    let host = core.attach_host(None, None, conn).unwrap();
     core.set_host_workspaces(&host, workspaces.iter().map(|s| (*s).to_owned()).collect())
         .await;
     host

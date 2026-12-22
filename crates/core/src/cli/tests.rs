@@ -53,7 +53,7 @@ pub(crate) fn attach_screen(
     let conn = std::sync::Arc::new(crate::server::conn::ConnShared::new(
         NEXT.fetch_add(1, Ordering::Relaxed),
     ));
-    let host = core.attach_host(app, conn).unwrap();
+    let host = core.attach_host(app, None, conn).unwrap();
     viewers
         .viewers
         .lock()

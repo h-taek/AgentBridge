@@ -297,7 +297,10 @@ async fn slow_host_overflow_resyncs_only_it() {
     for i in 1..=N {
         let started = std::time::Instant::now();
         while i > received.load(Ordering::SeqCst) + AHEAD {
-            assert!(started.elapsed() < Duration::from_secs(30), "B가 따라오지 않는다");
+            assert!(
+                started.elapsed() < Duration::from_secs(30),
+                "B가 따라오지 않는다"
+            );
             tokio::time::sleep(Duration::from_millis(1)).await;
         }
         h.fake().emit(&chunk);
@@ -466,4 +469,80 @@ async fn output_pump_retries_subscription() {
             break;
         }
     }
+}
+
+// 잡는 결함: 다른 기기의 화면이 탭을 닫거나 끊기면 이 기기의 세션이 끝난다. 거꾸로 이 기기가 마지막 탭을 닫아도 다른 기기가
+// 보고 있다는 이유로 세션이 남거나, 닫기 확인이 그 화면을 '다른 화면'으로 센다.
+#[tokio::test(flavor = "multi_thread")]
+async fn remote_viewer_neither_ends_nor_keeps_a_session() {
+    let rig = Rig::start().await;
+    let (mut main, _) = rig.host(true).await;
+    let mut laptop = rig.remote_host("laptop").await;
+    let (sid, _) = rig.create(&mut main, "claude", json!({})).await;
+    let h = rig.pty.last();
+    open(&mut laptop, &sid, 100, 30).await;
+    let r = laptop
+        .request("session.detach", json!({ "sessionId": sid }))
+        .await
+        .unwrap();
+    assert_eq!(r["ended"], false);
+    open(&mut laptop, &sid, 100, 30).await;
+    // 같은 앱이 다시 붙으면 옛 연결은 닫힌다(끊김).
+    let mut again = rig.remote_host("laptop").await;
+    until("옛 연결이 떠남", || {
+        rig.core.hosts().iter().filter(|h| h.remote).count() == 1
+    })
+    .await;
+    open(&mut again, &sid, 100, 30).await;
+    assert!(!h.fake().was_terminated());
+
+    let p = main
+        .request("session.closePlan", json!({ "sessionId": sid }))
+        .await
+        .unwrap();
+    assert_eq!(p["otherViewers"], 0);
+    let r = main
+        .request("session.detach", json!({ "sessionId": sid }))
+        .await
+        .unwrap();
+    assert_eq!(r["ended"], true);
+    let ev = again
+        .next_event_named("session.exit", Duration::from_secs(2))
+        .await
+        .unwrap();
+    assert_eq!(ev["params"]["sessionId"], sid);
+}
+
+// 잡는 결함: 다른 기기에서 띄운 세션이 이 기기에 탭 없이 돌아 끝낼 곳이 없다. 데스크톱 앱이 없는데도 띄워 바로 끝나거나 떠돈다.
+#[tokio::test(flavor = "multi_thread")]
+async fn session_started_remotely_opens_a_tab_on_this_desktop() {
+    let rig = Rig::start().await;
+    let (_vscode, ws) = rig.host(true).await;
+    let mut laptop = rig.remote_host("laptop").await;
+    let params = json!({ "workspacePath": rig.workspace_json(&ws)["workspacePath"], "kind": "cli", "harness": "claude", "cols": 80, "rows": 24 });
+    let e = laptop
+        .request("session.create", params.clone())
+        .await
+        .unwrap_err();
+    assert_eq!(common::kind(&e), "failed");
+    assert_eq!(rig.pty.plans().len(), 0, "띄우지 않는다");
+
+    let (mut desktop, _) = rig.host_app("desktop", false).await;
+    let sid = laptop.request("session.create", params).await.unwrap()["sessionId"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let ev = desktop
+        .next_event_named("session.openTab", Duration::from_secs(2))
+        .await
+        .unwrap();
+    assert_eq!(ev["params"]["sessionId"], sid);
+    // 데스크톱이 아직 붙기 전에 노트북이 떠나도 돈다. 데스크톱이 닫으면 끝난다.
+    drop(laptop);
+    open(&mut desktop, &sid, 80, 24).await;
+    let r = desktop
+        .request("session.detach", json!({ "sessionId": sid }))
+        .await
+        .unwrap();
+    assert_eq!(r["ended"], true);
 }

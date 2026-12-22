@@ -300,11 +300,23 @@ impl Rig {
     }
 
     pub async fn host_app(&self, app: &str, open: bool) -> (Client, String) {
+        self.host_with(json!({ "app": app }), open).await
+    }
+
+    /// 다른 기기에서 SSH로 붙은 데스크톱 화면.
+    pub async fn remote_host(&self, client_id: &str) -> Client {
+        let extra = json!({ "app": "desktop", "remote": true, "clientId": client_id });
+        self.host_with(extra, true).await.0
+    }
+
+    async fn host_with(&self, extra: Value, open: bool) -> (Client, String) {
+        let mut hello = json!({ "client": "host", "version": agentbridge_core::VERSION, "protocol": agentbridge_core::protocol::PROTOCOL });
+        hello
+            .as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
         let mut c = Client::connect(&self.sock()).await;
-        let r = c
-            .hello(json!({ "client": "host", "app": app, "version": agentbridge_core::VERSION, "protocol": agentbridge_core::protocol::PROTOCOL }))
-            .await
-            .unwrap();
+        let r = c.hello(hello).await.unwrap();
         c.host_id = r["hostId"].as_str().map(str::to_owned);
         let folders: Vec<String> = if open { vec![self.proj_str()] } else { vec![] };
         let r = c

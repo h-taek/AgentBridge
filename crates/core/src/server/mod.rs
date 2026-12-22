@@ -410,7 +410,10 @@ impl Conn {
                         c.conn_overflow_started(cid, epoch);
                     }
                 }));
-                let host_id = core.attach_host(p.app, self.shared.clone())?;
+                let remote = p.remote.unwrap_or(false).then(|| crate::core::Remote {
+                    client_id: p.client_id.clone(),
+                });
+                let host_id = core.attach_host(p.app, remote, self.shared.clone())?;
                 self.state = State::Host(host_id.clone());
                 // '폴더 없음' 워크스페이스의 폴더(spec/02 2.9절). 만들지 못하면 알리지 않는다(화면은 그 기능을 끈다).
                 // 읽기 전용 core는 디스크를 바꾸지 않으므로 만들지 않고 경로만 알린다(세션도 만들지 않는다).

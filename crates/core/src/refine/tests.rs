@@ -36,7 +36,7 @@ fn priority() -> SettingsValues {
 
 async fn watch_workspace(core: &Core) -> Arc<ConnShared> {
     let conn = Arc::new(ConnShared::new(1));
-    let host = core.attach_host(None, conn.clone()).unwrap();
+    let host = core.attach_host(None, None, conn.clone()).unwrap();
     core.set_host_workspaces(&host, vec!["w".into()]).await;
     conn
 }
