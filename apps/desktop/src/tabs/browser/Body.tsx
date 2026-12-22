@@ -1,9 +1,9 @@
 // 브라우저 탭 몸체. 파일에서 외부로 이동한 탭은 뷰어와 웹뷰를 유지해 뒤로 이동할 수 있다.
-import { createMemo, createSignal, Match, Switch } from 'solid-js';
+import { createMemo, createSignal, Match, onCleanup, Switch, untrack } from 'solid-js';
 import { online } from '../../core/devices';
 import { homeOf } from '../../core/home';
-import { missingPort, openPort, reach, toLocal, toRemote } from '../../core/ports';
-import { deviceOf, pathOf, refOf } from '../../core/ref';
+import { holdPorts, isLoopback, missingPort, openPort, reach, refreshPorts, toLocal, toRemote } from '../../core/ports';
+import { deviceOf, LOCAL, pathOf, refOf } from '../../core/ref';
 import { t } from '../../i18n';
 import { rootsOf } from '../../panels/files/roots';
 import { findTab } from '../../state/actions';
@@ -46,8 +46,20 @@ export function BrowserBody(props: { tab: Tab & { data: BrowserTabData }; visibl
     if (port === null || !online(device())) return;
     openPort(device(), port).catch((e: unknown) => setError(errorText(e)));
   });
+  // 한 번 쓴 탭은 닫힐 때까지 포트를 쥔다(다른 사이트에 갔다가 뒤로 올 수 있다). 워크스페이스 HTML의 뷰어도 원격의 localhost다.
+  const usesPorts = createMemo<boolean>((was) => {
+    const c = target();
+    return was || (device() !== LOCAL && (c.kind === 'file' || (c.kind === 'web' && isLoopback(c.url))));
+  }, false);
+  createEffect(() => {
+    if (usesPorts()) onCleanup(holdPorts(untrack(device)));
+  });
   /** 원격 페이지가 아직 잇지 않은 원격 포트로 가려다 실패했다: 잇고 다시 연다. */
-  const rescue = (url: string) => (missingPort(device(), url) === null ? null : reach(device(), url));
+  const rescue = (url: string) => {
+    // 이미 이은 포트에서 실패했으면 원격 서버가 꺼진 것이다. 다시 잇지 않는다.
+    const there = toRemote(device(), url);
+    return missingPort(device(), there) === null ? null : reach(device(), there);
+  };
   const report = (url: string, title: string) => {
     setError('');
     setTabData(props.tab.id, { address: toRemote(device(), url), title });
@@ -114,6 +126,7 @@ export function BrowserBody(props: { tab: Tab & { data: BrowserTabData }; visibl
             workspacePath={workspacePath()}
             url={pageUrl()!}
             rescue={rescue}
+            onNavigationStart={(url) => refreshPorts(device(), url)}
             visible={props.visible}
             focused={props.focused}
             onSubmit={submit}

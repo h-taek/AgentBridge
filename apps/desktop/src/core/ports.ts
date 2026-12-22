@@ -38,6 +38,29 @@ export async function openPort(device: Device, port: number, prefer?: number): P
   setPorts((all) => ({ ...all, [device]: { ...all[device], [port]: local } }));
 }
 
+/** 탭이 원격의 localhost로 갔다: 그 사이 원격에 새로 뜬 다른 포트도 이어 둔다. `url`은 이 기기의 탭이 연 주소다. */
+export function refreshPorts(device: Device, url: string): void {
+  const u = device === LOCAL ? null : parse(toRemote(device, url));
+  if (u && portOf(u) in (ports()[device] ?? {})) void openPort(device, portOf(u)).catch(() => undefined);
+}
+
+/** 기기마다 localhost를 쓰는 탭 수. */
+const holders = new Map<Device, number>();
+
+/** 탭이 그 기기의 localhost를 쓰기 시작했다. 돌려받은 함수를 탭이 닫힐 때 부르고, 마지막 탭이면 이은 포트를 모두 거둔다. */
+export function holdPorts(device: Device): () => void {
+  holders.set(device, (holders.get(device) ?? 0) + 1);
+  return () => {
+    const left = holders.get(device)! - 1;
+    holders.set(device, left);
+    if (left > 0) return;
+    setPorts((all) => ({ ...all, [device]: {} }));
+    void call('remote_ports_close', { host: device }).catch(() => undefined);
+  };
+}
+
+export const isLoopback = (url: string): boolean => parse(url) !== null;
+
 /** 원격에서 본 주소 → 이 기기의 탭이 여는 주소. 이은 포트만 바꾼다. */
 export function toLocal(device: Device, url: string): string {
   const u = device === LOCAL ? null : parse(url);
