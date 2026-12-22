@@ -25,11 +25,12 @@ mod types;
 use std::sync::Arc;
 use std::time::Duration;
 
-use tauri::ipc::{Channel, Invoke, InvokeResponseBody};
-use tauri::{AppHandle, Manager, Runtime, State};
+use serde_json::Value;
+use tauri::{AppHandle, Manager, Runtime};
 use tokio::sync::watch;
 
 use crate::error::{AppError, AppResult, IO, NOT_FOUND, TOOL_MISSING, UNAVAILABLE};
+use crate::service::{Args, Client, Event, Sink as EventSink, out, unknown};
 use registry::{Streams, Tasks};
 use stream::Sink;
 use types::{
@@ -241,30 +242,37 @@ where
     }
 }
 
-pub fn handler<R: Runtime>() -> impl Fn(Invoke<R>) -> bool + Send + Sync + 'static {
-    tauri::generate_handler![
-        mobile_devices,
-        mobile_boot,
-        mobile_restart,
-        mobile_home,
-        mobile_power,
-        mobile_stream_start,
-        mobile_stream_stop,
-    ]
+impl Mobile {
+    pub fn for_app<R: Runtime>(app: &AppHandle<R>) -> AppResult<Mobile> {
+        let data_dir = app
+            .path()
+            .data_dir()
+            .map_err(|e| AppError::new(IO, e.to_string()))?;
+        let mobile = Mobile::default();
+        let _ = mobile
+            .data_root
+            .set(crate::app_store::default_root(&data_dir));
+        Ok(mobile)
+    }
 }
 
-/// 앱을 만들 때 한 번 부른다. 스트림 관리 상태를 둔다.
-pub fn init<R: Runtime>(app: &AppHandle<R>) -> AppResult<()> {
-    let data_dir = app
-        .path()
-        .data_dir()
-        .map_err(|e| AppError::new(IO, e.to_string()))?;
-    let mobile = Mobile::default();
-    let _ = mobile
-        .data_root
-        .set(crate::app_store::default_root(&data_dir));
-    app.manage(mobile);
-    Ok(())
+/// 명령 하나를 돌린다(`service::run`이 부른다).
+pub async fn run(
+    streaming: &Streaming,
+    command: &str,
+    a: Args,
+    sink: impl Fn() -> AppResult<EventSink>,
+) -> AppResult<Value> {
+    match command {
+        "mobile_devices" => out(mobile_devices(&streaming.mobile).await),
+        "mobile_boot" => out(mobile_boot(&streaming.mobile, a.get("device")?).await),
+        "mobile_restart" => out(mobile_restart(a.get("device")?).await),
+        "mobile_home" => out(mobile_home(a.get("device")?).await),
+        "mobile_power" => out(mobile_power(a.get("device")?).await),
+        "mobile_stream_start" => out(streaming.start(a.get("tabId")?, a.get("device")?, sink()?)),
+        "mobile_stream_stop" => out(streaming.stop(a.get("tabId")?, a.get("id")?)),
+        _ => Err(unknown(command)),
+    }
 }
 
 /// 메인 웹뷰에 새 문서가 들어서기 시작했다(`lib.rs`의 페이지 로드 훅). 앞 문서가 시작한 스트림은 그 문서와 함께 쓸모가 없어졌으니 멈춘다.
@@ -275,15 +283,16 @@ pub fn on_page_load<R: Runtime>(
 ) {
     if webview.label() == "main"
         && payload.event() == tauri::webview::PageLoadEvent::Started
-        && let Some(mobile) = webview.try_state::<Mobile>()
+        && let Some(client) = webview.try_state::<Client>()
     {
-        mobile.streams.stop_all();
+        client.mobile.stop_all();
     }
 }
 
 /// 앱이 끝날 때 한 번 부른다. 도는 스트림을 모두 멈추고, 각 작업이 adb 포트 연결을 지우고 서버를 죽이는 것을 잠깐 기다린다.
 pub fn on_exit<R: Runtime>(app: &AppHandle<R>) {
-    if let Some(mobile) = app.try_state::<Mobile>() {
+    if let Some(client) = app.try_state::<Client>() {
+        let mobile = client.mobile.mobile.clone();
         mobile.streams.stop_all();
         if !tauri::async_runtime::block_on(mobile.tasks.wait_idle(EXIT_CLEANUP)) {
             tracing::warn!("모바일 스트림 정리가 제때 끝나지 않았다");
@@ -293,11 +302,11 @@ pub fn on_exit<R: Runtime>(app: &AppHandle<R>) {
     }
 }
 
-struct ChannelSink(Channel<InvokeResponseBody>);
+struct StreamSink(EventSink);
 
-impl Sink for ChannelSink {
+impl Sink for StreamSink {
     fn send(&self, bytes: Vec<u8>) -> bool {
-        self.0.send(InvokeResponseBody::Raw(bytes)).is_ok()
+        (self.0)(Event::Bytes(bytes.into()))
     }
 }
 
@@ -335,9 +344,8 @@ async fn android_status(mobile: &Mobile) -> PlatformStatus {
 }
 
 /// iOS · Android 기기 목록. 플랫폼마다 '쓸 수 있는지'와 못 쓸 때의 사유를 함께 준다.
-#[tauri::command]
-async fn mobile_devices(state: State<'_, Mobile>) -> AppResult<DeviceList> {
-    let (ios, android) = tokio::join!(ios_status(), android_status(&state));
+async fn mobile_devices(state: &Mobile) -> AppResult<DeviceList> {
+    let (ios, android) = tokio::join!(ios_status(), android_status(state));
     Ok(DeviceList { ios, android })
 }
 
@@ -354,8 +362,7 @@ async fn running_serial(sdk: &adb::Sdk, device: &DeviceRef) -> AppResult<String>
 }
 
 /// 꺼진 기기를 켠다. 켜는 데 시간이 걸리므로 켜기를 시작시킨 데서 돌아오고, 켜졌는지는 기기 목록의 상태로 본다.
-#[tauri::command]
-async fn mobile_boot(state: State<'_, Mobile>, device: DeviceRef) -> AppResult<()> {
+async fn mobile_boot(state: &Mobile, device: DeviceRef) -> AppResult<()> {
     match device.platform {
         Platform::Ios => {
             // 우리가 켠 것만 앱 종료 때 끈다. 이미 켜져 있던 시뮬레이터는 사용자의 것이다.
@@ -384,7 +391,6 @@ async fn mobile_boot(state: State<'_, Mobile>, device: DeviceRef) -> AppResult<(
     }
 }
 
-#[tauri::command]
 async fn mobile_restart(device: DeviceRef) -> AppResult<()> {
     match device.platform {
         Platform::Ios => ios_only(simctl::restart(&device.id)).await,
@@ -395,7 +401,6 @@ async fn mobile_restart(device: DeviceRef) -> AppResult<()> {
     }
 }
 
-#[tauri::command]
 async fn mobile_home(device: DeviceRef) -> AppResult<()> {
     match device.platform {
         Platform::Ios => ios_only(simctl::home(&device.id)).await,
@@ -406,7 +411,6 @@ async fn mobile_home(device: DeviceRef) -> AppResult<()> {
     }
 }
 
-#[tauri::command]
 async fn mobile_power(device: DeviceRef) -> AppResult<()> {
     match device.platform {
         Platform::Ios => power_ios(device.id).await,
@@ -448,52 +452,72 @@ async fn ios_only(work: impl std::future::Future<Output = AppResult<()>>) -> App
 // ---------------------------------------------------------------------------------------------------------------------
 // 스트림
 
-/// 스트림을 시작한다. 바로 스트림 번호를 돌려주고, 진행과 실패는 채널의 상태 메시지로 간다. 같은 탭의 앞 스트림은 먼저 멈추고 그 정리가
-/// 끝난 뒤에 시작한다(`registry`).
-#[tauri::command]
-async fn mobile_stream_start<R: Runtime>(
-    app: AppHandle<R>,
-    state: State<'_, Mobile>,
-    generation: u64,
-    tab_id: String,
-    device: DeviceRef,
-    channel: Channel<InvokeResponseBody>,
-) -> AppResult<u64> {
-    // 다시 로드되기 전 문서가 늦게 보낸 시작은 받지 않는다(그 문서의 스트림은 이미 멈췄고 채널도 죽어 있다).
-    crate::quit::ensure_current_document(&app, generation)?;
-    let registry::Admission {
-        id,
-        mut stop,
-        done,
-        wait_for,
-    } = state.streams.admit(&tab_id, &device.key());
-    let data_root = state.data_root.get().cloned().unwrap_or_default();
-    let sink: Arc<dyn Sink> = Arc::new(ChannelSink(channel));
-    let streams = state.streams.clone();
-    let guard = state.tasks.enter();
-    tauri::async_runtime::spawn(async move {
-        let (_guard, _done) = (guard, done);
-        // 같은 탭·같은 기기의 앞 스트림이 서버·포트 연결을 다 치운 뒤에 시작한다(시한을 두고, 멈추라고 하면 그만둔다).
-        let result = start_when_ready(wait_for, &mut stop, |stop| {
-            sink.send(stream::status("connecting", None, None));
-            connect(&device, &data_root, sink.clone(), stop)
-        })
-        .await;
-        let stopped = *stop.borrow();
-        match result {
-            Ok(()) if !stopped => {
-                sink.send(stream::status("ended", None, None));
-            }
-            // 멈추라고 해서 그만둔 것은 실패도 끝남도 아니라 알리지 않는다.
-            Ok(()) => {}
-            Err(e) if stopped || e.kind == stream::CANCELLED => {}
-            Err(e) => {
-                sink.send(stream::status("error", Some(&e.kind), Some(&e.message)));
-            }
+/// 붙은 쪽 하나의 스트림. 탭 이름 앞에 붙은 쪽의 이름을 붙여, 기기 · 정리 상태는 함께 보면서 서로의 탭은 건드리지 않는다.
+#[derive(Clone)]
+pub struct Streaming {
+    mobile: Arc<Mobile>,
+    prefix: String,
+}
+
+impl Streaming {
+    pub fn new(mobile: Arc<Mobile>, client: &str) -> Streaming {
+        Streaming {
+            mobile,
+            prefix: format!("{client}\0"),
         }
-        streams.forget(&tab_id, id);
-    });
-    Ok(id)
+    }
+
+    pub fn stop_all(&self) {
+        self.mobile.streams.stop_prefix(&self.prefix);
+    }
+
+    /// `id`는 `start`가 돌려준 번호다.
+    fn stop(&self, tab_id: String, id: u64) -> AppResult<()> {
+        self.mobile
+            .streams
+            .stop(&format!("{}{tab_id}", self.prefix), id);
+        Ok(())
+    }
+
+    /// 스트림을 시작한다. 바로 스트림 번호를 돌려주고, 진행과 실패는 `sink`의 상태 메시지로 간다. 같은 탭의 앞 스트림은 먼저 멈추고
+    /// 그 정리가 끝난 뒤에 시작한다(`registry`).
+    fn start(&self, tab_id: String, device: DeviceRef, sink: EventSink) -> AppResult<u64> {
+        let state = &self.mobile;
+        let tab_id = format!("{}{tab_id}", self.prefix);
+        let registry::Admission {
+            id,
+            mut stop,
+            done,
+            wait_for,
+        } = state.streams.admit(&tab_id, &device.key());
+        let data_root = state.data_root.get().cloned().unwrap_or_default();
+        let sink: Arc<dyn Sink> = Arc::new(StreamSink(sink));
+        let streams = state.streams.clone();
+        let guard = state.tasks.enter();
+        tauri::async_runtime::spawn(async move {
+            let (_guard, _done) = (guard, done);
+            // 같은 탭·같은 기기의 앞 스트림이 서버·포트 연결을 다 치운 뒤에 시작한다(시한을 두고, 멈추라고 하면 그만둔다).
+            let result = start_when_ready(wait_for, &mut stop, |stop| {
+                sink.send(stream::status("connecting", None, None));
+                connect(&device, &data_root, sink.clone(), stop)
+            })
+            .await;
+            let stopped = *stop.borrow();
+            match result {
+                Ok(()) if !stopped => {
+                    sink.send(stream::status("ended", None, None));
+                }
+                // 멈추라고 해서 그만둔 것은 실패도 끝남도 아니라 알리지 않는다.
+                Ok(()) => {}
+                Err(e) if stopped || e.kind == stream::CANCELLED => {}
+                Err(e) => {
+                    sink.send(stream::status("error", Some(&e.kind), Some(&e.message)));
+                }
+            }
+            streams.forget(&tab_id, id);
+        });
+        Ok(id)
+    }
 }
 
 /// 앞 스트림의 정리를 기다린 뒤 `connect`를 부른다. 기다리는 중에(또는 이미) 멈춤이 와 있으면 `connect`를 부르지 않고 취소로 끝낸다.
@@ -524,13 +548,6 @@ async fn wait_for_previous(previous: Vec<watch::Receiver<bool>>, stop: &mut watc
         _ = tokio::time::timeout(PREVIOUS_CLEANUP, all_done) => {}
         _ = stop.wait_for(|stopped| *stopped) => {}
     }
-}
-
-/// 웹뷰가 스트림을 멈춘다. `id`는 `mobile_stream_start`가 돌려준 번호다.
-#[tauri::command]
-async fn mobile_stream_stop(state: State<'_, Mobile>, tab_id: String, id: u64) -> AppResult<()> {
-    state.streams.stop(&tab_id, id);
-    Ok(())
 }
 
 async fn connect(

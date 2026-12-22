@@ -19,10 +19,10 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use serde_json::{Value, json};
-use tauri::ipc::{Channel, Invoke};
-use tauri::{AppHandle, Manager, Runtime, State};
+use tauri::{AppHandle, Manager, Runtime};
 
 use crate::error::AppResult;
+use crate::service::{Args, Client, Event, Sink, out, unknown};
 
 use history::Graph;
 use ops::{Branches, Mode};
@@ -58,34 +58,28 @@ struct WatchItem {
     work_tree: bool,
 }
 
-#[tauri::command]
 async fn git_status(cwd: String) -> AppResult<Status> {
     status::read(&repo::open(&cwd).await?).await
 }
 
 /// 작업 트리 맨 위 폴더(`rev-parse --show-toplevel`, 링크를 푼 실제 경로). 상태를 읽지 않는 가벼운 명령이다 —
 /// 어느 폴더가 같은 작업 트리에 속하는지만 가를 때 쓴다(브랜치 옮기기를 막는 판정).
-#[tauri::command]
 async fn git_toplevel(cwd: String) -> AppResult<String> {
     Ok(repo::open(&cwd).await?.top.to_string_lossy().into_owned())
 }
 
-#[tauri::command]
 async fn git_graph(cwd: String, skip: usize, limit: usize) -> AppResult<Graph> {
     history::graph(&repo::open(&cwd).await?, skip, limit.clamp(1, 500)).await
 }
 
-#[tauri::command]
 async fn git_commit_files(cwd: String, sha: String) -> AppResult<Vec<Change>> {
     history::commit_files(&repo::open(&cwd).await?, &sha).await
 }
 
-#[tauri::command]
 async fn git_commit_detail(cwd: String, sha: String) -> AppResult<history::CommitDetail> {
     history::commit_detail(&repo::open(&cwd).await?, &sha).await
 }
 
-#[tauri::command]
 async fn git_file_versions(
     cwd: String,
     path: String,
@@ -94,20 +88,24 @@ async fn git_file_versions(
     force: Option<bool>,
 ) -> AppResult<Versions> {
     let repo = repo::open(&cwd).await?;
-    versions::file_versions(&repo, &path, &source, sha.as_deref(), force.unwrap_or(false)).await
+    versions::file_versions(
+        &repo,
+        &path,
+        &source,
+        sha.as_deref(),
+        force.unwrap_or(false),
+    )
+    .await
 }
 
-#[tauri::command]
 async fn git_stage(cwd: String, paths: Option<Vec<String>>) -> AppResult<()> {
     ops::stage(&repo::open(&cwd).await?, paths.as_deref()).await
 }
 
-#[tauri::command]
 async fn git_unstage(cwd: String, paths: Option<Vec<String>>) -> AppResult<()> {
     ops::unstage(&repo::open(&cwd).await?, paths.as_deref()).await
 }
 
-#[tauri::command]
 async fn git_commit(cwd: String, message: String, mode: String) -> AppResult<Value> {
     let repo = repo::open(&cwd).await?;
     let sha = ops::commit(&repo, &message, Mode::parse(&mode)?).await?;
@@ -115,17 +113,14 @@ async fn git_commit(cwd: String, message: String, mode: String) -> AppResult<Val
 }
 
 /// 지금 브랜치를 푸시한다(Graph 머리 줄의 푸시 단추).
-#[tauri::command]
 async fn git_push(cwd: String) -> AppResult<()> {
     ops::push(&repo::open(&cwd).await?).await
 }
 
-#[tauri::command]
 async fn git_branches(cwd: String) -> AppResult<Branches> {
     ops::branches(&repo::open(&cwd).await?).await
 }
 
-#[tauri::command]
 async fn git_switch(cwd: String, kind: String, name: String) -> AppResult<()> {
     ops::switch(&repo::open(&cwd).await?, &kind, &name).await
 }
@@ -188,50 +183,58 @@ impl Git {
 }
 
 /// 감시할 저장소 전부를 정한다(화면이 구독자를 묶어 폴더마다 보낸다). `work_tree`가 참이면 작업 트리의 파일 변경도 본다.
-#[tauri::command]
-async fn git_watch_set(git: State<'_, Git>, items: Vec<WatchItem>) -> AppResult<()> {
-    git.inner().clone().set_watch(items).await;
+async fn git_watch_set(git: &Git, items: Vec<WatchItem>) -> AppResult<()> {
+    git.set_watch(items).await;
     Ok(())
 }
 
-/// 채널을 받는다. 새 문서(다시 불러오기)가 다시 구독하면 앞 채널과 감시는 버린다.
-#[tauri::command]
-async fn git_subscribe(git: State<'_, Git>, channel: Channel<Value>) -> AppResult<()> {
-    git.inner()
-        .clone()
-        .resubscribe(move |msg| channel.send(msg.clone()).is_ok())
-        .await;
-    Ok(())
-}
-
-pub fn handler<R: Runtime>() -> impl Fn(Invoke<R>) -> bool + Send + Sync + 'static {
-    tauri::generate_handler![
-        git_status,
-        git_toplevel,
-        git_graph,
-        git_commit_files,
-        git_commit_detail,
-        git_file_versions,
-        git_stage,
-        git_unstage,
-        git_commit,
-        git_push,
-        git_branches,
-        git_switch,
-        git_watch_set,
-        git_subscribe
-    ]
+/// 명령 하나를 돌린다(`service::run`이 부른다).
+pub async fn run(
+    git: &Git,
+    command: &str,
+    a: Args,
+    sink: impl Fn() -> AppResult<Sink>,
+) -> AppResult<Value> {
+    match command {
+        "git_status" => out(git_status(a.get("cwd")?).await),
+        "git_toplevel" => out(git_toplevel(a.get("cwd")?).await),
+        "git_graph" => out(git_graph(a.get("cwd")?, a.get("skip")?, a.get("limit")?).await),
+        "git_commit_files" => out(git_commit_files(a.get("cwd")?, a.get("sha")?).await),
+        "git_commit_detail" => out(git_commit_detail(a.get("cwd")?, a.get("sha")?).await),
+        "git_file_versions" => out(git_file_versions(
+            a.get("cwd")?,
+            a.get("path")?,
+            a.get("source")?,
+            a.get("sha")?,
+            a.get("force")?,
+        )
+        .await),
+        "git_stage" => out(git_stage(a.get("cwd")?, a.get("paths")?).await),
+        "git_unstage" => out(git_unstage(a.get("cwd")?, a.get("paths")?).await),
+        "git_commit" => out(git_commit(a.get("cwd")?, a.get("message")?, a.get("mode")?).await),
+        "git_push" => out(git_push(a.get("cwd")?).await),
+        "git_branches" => out(git_branches(a.get("cwd")?).await),
+        "git_switch" => out(git_switch(a.get("cwd")?, a.get("kind")?, a.get("name")?).await),
+        "git_watch_set" => out(git_watch_set(git, a.get("items")?).await),
+        "git_subscribe" => {
+            let sink = sink()?;
+            git.resubscribe(move |msg| sink(Event::Json(msg.clone())))
+                .await;
+            Ok(Value::Null)
+        }
+        _ => Err(unknown(command)),
+    }
 }
 
 /// 앱을 만들 때 한 번 부른다.
-pub fn init<R: Runtime>(app: &AppHandle<R>) -> AppResult<()> {
-    app.manage(Git::default());
+pub fn init<R: Runtime>(_app: &AppHandle<R>) -> AppResult<()> {
     Ok(())
 }
 
 /// 앱이 끝날 때 한 번 부른다.
 pub fn on_exit<R: Runtime>(app: &AppHandle<R>) {
-    if let Some(git) = app.try_state::<Git>() {
+    if let Some(client) = app.try_state::<Client>() {
+        let git = &client.git;
         git.clear_handles();
         git.0.sinks.clear();
     }

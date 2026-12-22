@@ -19,6 +19,7 @@ pub mod mobile;
 pub mod probe;
 pub mod procs;
 pub mod quit;
+pub mod service;
 pub mod updater;
 
 use tauri::{AppHandle, Manager, RunEvent, Runtime, Url, WebviewWindowBuilder, ipc::Invoke};
@@ -81,15 +82,11 @@ pub fn dispatcher<R: Runtime>() -> impl Fn(Invoke<R>) -> bool + Send + Sync + 's
     let core_link = core_link::handler::<R>();
     let app_store = app_store::handler::<R>();
     let env = env::handler::<R>();
+    let service = service::handler::<R>();
     let probe = probe::handler::<R>();
-    let fs = fs::handler::<R>();
-    let git = git::handler::<R>();
-    let github = github::handler::<R>();
     let browser = browser::handler::<R>();
-    let mobile = mobile::handler::<R>();
     let quit = quit::handler::<R>();
     let keys = keys::handler::<R>();
-    let kernel = kernel::handler::<R>();
     let updater = updater::handler::<R>();
     move |invoke| {
         let command = invoke.message.command().to_string();
@@ -101,15 +98,13 @@ pub fn dispatcher<R: Runtime>() -> impl Fn(Invoke<R>) -> bool + Send + Sync + 's
             Some(Module::CoreLink) => core_link(invoke),
             Some(Module::AppStore) => app_store(invoke),
             Some(Module::Env) => env(invoke),
+            Some(Module::Fs | Module::Git | Module::Github | Module::Kernel | Module::Mobile) => {
+                service(invoke)
+            }
             Some(Module::Probe) => probe(invoke),
-            Some(Module::Fs) => fs(invoke),
-            Some(Module::Git) => git(invoke),
-            Some(Module::Github) => github(invoke),
             Some(Module::Browser) => browser(invoke),
-            Some(Module::Mobile) => mobile(invoke),
             Some(Module::Quit) => quit(invoke),
             Some(Module::Keys) => keys(invoke),
-            Some(Module::Kernel) => kernel(invoke),
             Some(Module::Updater) => updater(invoke),
             None => false,
         }
@@ -120,12 +115,12 @@ fn init_modules<R: Runtime>(app: &AppHandle<R>) -> AppResult<()> {
     app_store::init(app)?;
     env::init(app)?;
     core_link::init(app)?;
+    service::init(app)?;
     fs::init(app)?;
     git::init(app)?;
     github::init(app)?;
     keys::init(app)?;
     browser::init(app)?;
-    mobile::init(app)?;
     quit::init(app)?;
     kernel::init(app)?;
     updater::init(app)?;
@@ -445,7 +440,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let app = mock_builder()
             .manage(app_store::Store::new(dir.path().to_path_buf()))
-            .manage(fs::Fs::new(None))
+            .manage(service::Client::new(None, Default::default(), "window"))
             .invoke_handler(dispatcher())
             .build(mock_context(noop_assets()))
             .unwrap();

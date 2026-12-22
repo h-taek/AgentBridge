@@ -121,6 +121,19 @@ impl Streams {
         }
     }
 
+    /// 이름이 `prefix`로 시작하는 탭의 스트림을 모두 멈춘다.
+    pub fn stop_prefix(&self, prefix: &str) {
+        let mut table = self.table.lock().unwrap();
+        let (mine, rest): (HashMap<_, _>, HashMap<_, _>) = table
+            .running
+            .drain()
+            .partition(|(tab, _)| tab.starts_with(prefix));
+        table.running = rest;
+        for (tab, running) in mine {
+            table.wind_down(&tab, running);
+        }
+    }
+
     pub fn stop_all(&self) {
         let mut table = self.table.lock().unwrap();
         let all: Vec<(String, Running)> = table.running.drain().collect();

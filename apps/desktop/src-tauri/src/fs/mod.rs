@@ -19,10 +19,10 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use serde_json::{Value, json};
-use tauri::ipc::{Channel, Invoke};
-use tauri::{AppHandle, Manager, Runtime, State, webview::PageLoadEvent};
+use tauri::{AppHandle, Manager, Runtime, webview::PageLoadEvent};
 
 use crate::error::{AppError, AppResult, IO};
+use crate::service::{Args, Client, Event, Sink, out, unknown};
 
 pub use access::{Access, EXCLUDED, Op};
 pub use find::Found;
@@ -235,15 +235,13 @@ async fn blocking<T: Send + 'static>(
         .map_err(|e| AppError::new(IO, e.to_string()))?
 }
 
-#[tauri::command]
-async fn fs_list(fs: State<'_, Fs>, dir: PathBuf) -> AppResult<Vec<Entry>> {
-    let fs = fs.inner().clone();
+async fn fs_list(fs: &Fs, dir: PathBuf) -> AppResult<Vec<Entry>> {
+    let fs = fs.clone();
     blocking(move || fs.list(dir)).await
 }
 
-#[tauri::command]
-async fn fs_read(fs: State<'_, Fs>, path: PathBuf, force: Option<bool>) -> AppResult<ReadResult> {
-    let fs = fs.inner().clone();
+async fn fs_read(fs: &Fs, path: PathBuf, force: Option<bool>) -> AppResult<ReadResult> {
+    let fs = fs.clone();
     blocking(move || fs.read_sized(path, force.unwrap_or(false))).await
 }
 
@@ -252,7 +250,6 @@ async fn fs_read(fs: State<'_, Fs>, path: PathBuf, force: Option<bool>) -> AppRe
 const SF_MONO: &str = "/System/Library/Fonts/SFNSMono.ttf";
 const SF_MONO_LIMIT: u64 = 8 * 1024 * 1024;
 
-#[tauri::command]
 async fn fs_system_mono_font() -> AppResult<String> {
     blocking(|| {
         use base64::Engine;
@@ -266,126 +263,134 @@ async fn fs_system_mono_font() -> AppResult<String> {
     .await
 }
 
-#[tauri::command]
 async fn fs_write(
-    fs: State<'_, Fs>,
+    fs: &Fs,
     path: PathBuf,
     content: String,
     expected_version: Option<String>,
 ) -> AppResult<Value> {
-    let fs = fs.inner().clone();
+    let fs = fs.clone();
     let version = blocking(move || fs.write(path, &content, expected_version.as_deref())).await?;
     Ok(json!({ "version": version }))
 }
 
-#[tauri::command]
-async fn fs_create(fs: State<'_, Fs>, path: PathBuf, is_dir: bool) -> AppResult<()> {
-    let fs = fs.inner().clone();
+async fn fs_create(fs: &Fs, path: PathBuf, is_dir: bool) -> AppResult<()> {
+    let fs = fs.clone();
     blocking(move || fs.create(path, is_dir)).await
 }
 
-#[tauri::command]
-async fn fs_rename(fs: State<'_, Fs>, from: PathBuf, to: PathBuf) -> AppResult<()> {
-    let fs = fs.inner().clone();
+async fn fs_rename(fs: &Fs, from: PathBuf, to: PathBuf) -> AppResult<()> {
+    let fs = fs.clone();
     blocking(move || fs.rename(from, to)).await
 }
 
-#[tauri::command]
 async fn fs_copy(
-    fs: State<'_, Fs>,
+    fs: &Fs,
     sources: Vec<PathBuf>,
     dir: PathBuf,
     replace: bool,
 ) -> AppResult<Vec<PathBuf>> {
-    let fs = fs.inner().clone();
+    let fs = fs.clone();
     blocking(move || fs.copy_into(sources, dir, replace)).await
 }
 
-#[tauri::command]
-async fn fs_trash(fs: State<'_, Fs>, path: PathBuf) -> AppResult<()> {
-    let fs = fs.inner().clone();
+async fn fs_trash(fs: &Fs, path: PathBuf) -> AppResult<()> {
+    let fs = fs.clone();
     blocking(move || fs.trash(path)).await
 }
 
-#[tauri::command]
-async fn fs_size(fs: State<'_, Fs>, path: PathBuf) -> AppResult<u64> {
-    let fs = fs.inner().clone();
+async fn fs_size(fs: &Fs, path: PathBuf) -> AppResult<u64> {
+    let fs = fs.clone();
     blocking(move || fs.size(path)).await
 }
 
-#[tauri::command]
-async fn fs_reveal(fs: State<'_, Fs>, path: PathBuf) -> AppResult<()> {
-    let fs = fs.inner().clone();
+async fn fs_reveal(fs: &Fs, path: PathBuf) -> AppResult<()> {
+    let fs = fs.clone();
     blocking(move || fs.reveal(path)).await
 }
 
-#[tauri::command]
 async fn fs_find(
-    fs: State<'_, Fs>,
+    fs: &Fs,
     workspace_path: String,
     query: String,
     limit: usize,
 ) -> AppResult<Vec<Found>> {
-    let fs = fs.inner().clone();
+    let fs = fs.clone();
     blocking(move || fs.find(&workspace_path, &query, limit)).await
 }
 
-#[tauri::command]
-fn fs_find_cancel(fs: State<'_, Fs>) {
-    fs.cancel_find();
-}
-
-#[tauri::command]
-fn fs_generation(fs: State<'_, Fs>) -> u64 {
+fn fs_generation(fs: &Fs) -> u64 {
     fs.generation()
 }
 
-#[tauri::command]
 async fn fs_watch_set(
-    fs: State<'_, Fs>,
+    fs: &Fs,
     generation: u64,
     workspace_path: String,
     roots: Vec<PathBuf>,
 ) -> AppResult<()> {
-    let fs = fs.inner().clone();
+    let fs = fs.clone();
     blocking(move || fs.watch_set(generation, &workspace_path, roots)).await
 }
 
-#[tauri::command]
-fn fs_subscribe(fs: State<'_, Fs>, channel: Channel<Value>) {
-    fs.subscribe(move |msg| channel.send(msg.clone()).is_ok());
+/// 명령 하나를 돌린다(`service::run`이 부른다).
+pub async fn run(
+    fs: &Fs,
+    command: &str,
+    a: Args,
+    sink: impl Fn() -> AppResult<Sink>,
+) -> AppResult<Value> {
+    match command {
+        "fs_list" => out(fs_list(fs, a.get("dir")?).await),
+        "fs_read" => out(fs_read(fs, a.get("path")?, a.get("force")?).await),
+        "fs_system_mono_font" => out(fs_system_mono_font().await),
+        "fs_write" => out(fs_write(
+            fs,
+            a.get("path")?,
+            a.get("content")?,
+            a.get("expectedVersion")?,
+        )
+        .await),
+        "fs_create" => out(fs_create(fs, a.get("path")?, a.get("isDir")?).await),
+        "fs_rename" => out(fs_rename(fs, a.get("from")?, a.get("to")?).await),
+        "fs_copy" => out(fs_copy(fs, a.get("sources")?, a.get("dir")?, a.get("replace")?).await),
+        "fs_trash" => out(fs_trash(fs, a.get("path")?).await),
+        "fs_size" => out(fs_size(fs, a.get("path")?).await),
+        "fs_reveal" => out(fs_reveal(fs, a.get("path")?).await),
+        "fs_find" => out(fs_find(
+            fs,
+            a.get("workspacePath")?,
+            a.get("query")?,
+            a.get("limit")?,
+        )
+        .await),
+        "fs_find_cancel" => {
+            fs.cancel_find();
+            Ok(Value::Null)
+        }
+        "fs_generation" => out(Ok(fs_generation(fs))),
+        "fs_watch_set" => out(fs_watch_set(
+            fs,
+            a.get("generation")?,
+            a.get("workspacePath")?,
+            a.get("roots")?,
+        )
+        .await),
+        "fs_subscribe" => {
+            let sink = sink()?;
+            fs.subscribe(move |msg| sink(Event::Json(msg.clone())));
+            Ok(Value::Null)
+        }
+        _ => Err(unknown(command)),
+    }
 }
 
-pub fn handler<R: Runtime>() -> impl Fn(Invoke<R>) -> bool + Send + Sync + 'static {
-    tauri::generate_handler![
-        fs_list,
-        fs_read,
-        fs_system_mono_font,
-        fs_write,
-        fs_create,
-        fs_rename,
-        fs_copy,
-        fs_trash,
-        fs_size,
-        fs_reveal,
-        fs_find,
-        fs_find_cancel,
-        fs_generation,
-        fs_watch_set,
-        fs_subscribe
-    ]
-}
-
-/// 관리 상태를 열고, 메인 웹뷰가 새 문서를 불러오면 앞 문서가 알린 것을 지운다.
+/// 메인 웹뷰가 새 문서를 불러오면 앞 문서가 알린 것을 지운다.
 pub fn init<R: Runtime>(app: &AppHandle<R>) -> AppResult<()> {
-    let settings = app
-        .try_state::<crate::core_link::CoreLink>()
-        .map(|link| link.root().join("settings.json"));
-    app.manage(Fs::new(settings));
     let plugin = tauri::plugin::Builder::<R>::new("agentbridge-fs")
         .on_page_load(|webview, payload| {
             if webview.label() == MAIN && payload.event() == PageLoadEvent::Started {
-                webview.state::<Fs>().page_loaded();
+                webview.state::<Client>().fs.page_loaded();
             }
         })
         .build();

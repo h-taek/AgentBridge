@@ -13,7 +13,7 @@
 mod spec;
 mod wire;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
@@ -21,8 +21,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use serde_json::{Value, json};
-use tauri::ipc::{Channel, Invoke};
-use tauri::{AppHandle, Manager, Runtime, State};
+use tauri::{AppHandle, Manager, Runtime};
 use tokio::io::AsyncReadExt;
 use tokio::sync::Mutex as AsyncMutex;
 use zeromq::{DealerSocket, Socket, SocketOptions, SocketRecv, SocketSend, SubSocket, ZmqMessage};
@@ -30,6 +29,7 @@ use zeromq::{DealerSocket, Socket, SocketOptions, SocketRecv, SocketSend, SubSoc
 pub use spec::KernelSpec;
 
 use crate::error::{AppError, AppResult, NOT_FOUND, UNAVAILABLE};
+use crate::service::{Args, Client, Event, Sink, out, unknown};
 
 /// 커널을 띄우거나 말하지 못했다.
 fn fail(message: impl Into<String>) -> AppError {
@@ -45,12 +45,45 @@ pub struct Kernels(Arc<Mutex<HashMap<String, Arc<Kernel>>>>);
 pub struct Kernel {
     spec: KernelSpec,
     cwd: PathBuf,
-    sink: Channel<Value>,
+    output: Arc<Output>,
     live: AsyncMutex<Option<Live>>,
     /// 띄울 때마다 는다. 지난 프로세스의 끝 알림을 버린다(다시 시작).
     generation: AtomicU64,
     /// 지금 프로세스(묶음 대표). 앱이 끝날 때 잠금 없이 죽이려고 따로 둔다.
     pid: AtomicU32,
+}
+
+/// 받는 쪽이 끊긴 동안 쌓아 둘 출력 수. 넘으면 오래된 것부터 버린다.
+const HELD_LIMIT: usize = 10_000;
+
+/// 커널 출력이 나가는 곳. 받는 쪽이 끊기면 쌓아 두고, 다시 붙으면 이어 보낸다.
+pub struct Output(Mutex<(Sink, VecDeque<Value>)>);
+
+impl Output {
+    fn new(sink: Sink) -> Output {
+        Output(Mutex::new((sink, VecDeque::new())))
+    }
+
+    fn send(&self, v: Value) {
+        let mut g = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        if !g.1.is_empty() || !(g.0)(Event::Json(v.clone())) {
+            if g.1.len() == HELD_LIMIT {
+                g.1.pop_front();
+            }
+            g.1.push_back(v);
+        }
+    }
+
+    fn attach(&self, sink: Sink) {
+        let mut g = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        g.0 = sink;
+        while let Some(v) = g.1.front() {
+            if !(g.0)(Event::Json(v.clone())) {
+                break;
+            }
+            g.1.pop_front();
+        }
+    }
 }
 
 struct Live {
@@ -221,7 +254,7 @@ async fn launch(k: &Arc<Kernel>) -> AppResult<Live> {
             let code = child.wait().await.ok().and_then(|s| s.code()).unwrap_or(-1);
             let _ = exited_tx.send(Some(code));
             if k.generation.load(Ordering::SeqCst) == generation {
-                let _ = k.sink.send(json!({ "kind": "exit", "code": code }));
+                k.output.send(json!({ "kind": "exit", "code": code }));
             }
         }));
     }
@@ -301,21 +334,21 @@ async fn launch(k: &Arc<Kernel>) -> AppResult<Live> {
     }
 
     {
-        let (sink, key) = (k.sink.clone(), key_bytes.clone());
+        let (output, key) = (k.output.clone(), key_bytes.clone());
         tasks.push(tokio::spawn(async move {
             while let Ok(m) = iopub.recv().await {
                 if let Some(m) = wire::decode(&key, &frames_of(&m)) {
-                    let _ = sink.send(event("iopub", &m));
+                    output.send(event("iopub", &m));
                 }
             }
         }));
     }
     {
-        let (sink, key) = (k.sink.clone(), key_bytes.clone());
+        let (output, key) = (k.output.clone(), key_bytes.clone());
         tasks.push(tokio::spawn(async move {
             while let Ok(m) = shell_rx.recv().await {
                 if let Some(m) = wire::decode(&key, &frames_of(&m)) {
-                    let _ = sink.send(event("reply", &m));
+                    output.send(event("reply", &m));
                 }
             }
         }));
@@ -377,7 +410,6 @@ impl Kernels {
     }
 }
 
-#[tauri::command]
 async fn kernel_specs(cwd: String) -> AppResult<Vec<KernelSpec>> {
     let env = crate::env::shell_env().await;
     let home = PathBuf::from(env.get("HOME").cloned().unwrap_or_default());
@@ -416,18 +448,17 @@ async fn kernel_specs(cwd: String) -> AppResult<Vec<KernelSpec>> {
     Ok(specs)
 }
 
-#[tauri::command]
 async fn kernel_start(
-    kernels: State<'_, Kernels>,
+    kernels: &Kernels,
     spec: KernelSpec,
     cwd: String,
-    on_event: Channel<Value>,
+    on_event: Sink,
 ) -> AppResult<String> {
     let id = random_hex(8);
     let k = Arc::new(Kernel {
         spec,
         cwd: PathBuf::from(cwd),
-        sink: on_event,
+        output: Arc::new(Output::new(on_event)),
         live: AsyncMutex::new(None),
         generation: AtomicU64::new(0),
         pid: AtomicU32::new(0),
@@ -438,12 +469,7 @@ async fn kernel_start(
     Ok(id)
 }
 
-#[tauri::command]
-async fn kernel_execute(
-    kernels: State<'_, Kernels>,
-    id: String,
-    code: String,
-) -> AppResult<String> {
+async fn kernel_execute(kernels: &Kernels, id: String, code: String) -> AppResult<String> {
     let k = kernels.get(&id)?;
     let mut live = k.live.lock().await;
     let live = live
@@ -469,8 +495,7 @@ async fn kernel_execute(
     Ok(msg_id)
 }
 
-#[tauri::command]
-async fn kernel_interrupt(kernels: State<'_, Kernels>, id: String) -> AppResult<()> {
+async fn kernel_interrupt(kernels: &Kernels, id: String) -> AppResult<()> {
     let k = kernels.get(&id)?;
     if let Some(live) = k.live.lock().await.as_ref()
         && live.pid > 0
@@ -480,8 +505,7 @@ async fn kernel_interrupt(kernels: State<'_, Kernels>, id: String) -> AppResult<
     Ok(())
 }
 
-#[tauri::command]
-async fn kernel_restart(kernels: State<'_, Kernels>, id: String) -> AppResult<()> {
+async fn kernel_restart(kernels: &Kernels, id: String) -> AppResult<()> {
     let k = kernels.get(&id)?;
     let mut slot = k.live.lock().await;
     // 지난 프로세스의 끝 알림이 '커널 끝남'으로 가지 않게 세대를 먼저 올린다.
@@ -493,8 +517,7 @@ async fn kernel_restart(kernels: State<'_, Kernels>, id: String) -> AppResult<()
     Ok(())
 }
 
-#[tauri::command]
-async fn kernel_shutdown(kernels: State<'_, Kernels>, id: String) -> AppResult<()> {
+async fn kernel_shutdown(kernels: &Kernels, id: String) -> AppResult<()> {
     let Some(k) = kernels.0.lock().unwrap().remove(&id) else {
         return Ok(());
     };
@@ -505,26 +528,39 @@ async fn kernel_shutdown(kernels: State<'_, Kernels>, id: String) -> AppResult<(
     Ok(())
 }
 
-pub fn handler<R: Runtime>() -> impl Fn(Invoke<R>) -> bool + Send + Sync + 'static {
-    tauri::generate_handler![
-        kernel_specs,
-        kernel_start,
-        kernel_execute,
-        kernel_interrupt,
-        kernel_restart,
-        kernel_shutdown
-    ]
+/// 다시 붙은 쪽이 그 커널의 출력을 이어 받는다. 끊긴 동안 쌓인 것부터 보낸다.
+fn kernel_attach(kernels: &Kernels, id: String, sink: Sink) -> AppResult<()> {
+    kernels.get(&id)?.output.attach(sink);
+    Ok(())
+}
+
+/// 명령 하나를 돌린다(`service::run`이 부른다).
+pub async fn run(
+    kernels: &Kernels,
+    command: &str,
+    a: Args,
+    sink: impl Fn() -> AppResult<Sink>,
+) -> AppResult<Value> {
+    match command {
+        "kernel_specs" => out(kernel_specs(a.get("cwd")?).await),
+        "kernel_execute" => out(kernel_execute(kernels, a.get("id")?, a.get("code")?).await),
+        "kernel_interrupt" => out(kernel_interrupt(kernels, a.get("id")?).await),
+        "kernel_restart" => out(kernel_restart(kernels, a.get("id")?).await),
+        "kernel_shutdown" => out(kernel_shutdown(kernels, a.get("id")?).await),
+        "kernel_start" => out(kernel_start(kernels, a.get("spec")?, a.get("cwd")?, sink()?).await),
+        "kernel_attach" => out(kernel_attach(kernels, a.get("id")?, sink()?)),
+        _ => Err(unknown(command)),
+    }
 }
 
 pub fn init<R: Runtime>(app: &AppHandle<R>) -> AppResult<()> {
-    app.manage(Kernels::default());
     // 메인 문서를 다시 불러오면 앞 문서의 노트북 탭은 정리 없이 사라진다 — 그 탭들이 띄운 커널을 끈다.
     let plugin = tauri::plugin::Builder::<R>::new("agentbridge-kernel")
         .on_page_load(|webview, payload| {
             if webview.label() == "main"
                 && payload.event() == tauri::webview::PageLoadEvent::Started
             {
-                webview.state::<Kernels>().kill_all();
+                webview.state::<Client>().kernels.kill_all();
             }
         })
         .build();
@@ -535,15 +571,32 @@ pub fn init<R: Runtime>(app: &AppHandle<R>) -> AppResult<()> {
 }
 
 pub fn on_exit<R: Runtime>(app: &AppHandle<R>) {
-    if let Some(k) = app.try_state::<Kernels>() {
-        k.kill_all();
+    if let Some(c) = app.try_state::<Client>() {
+        c.kernels.kill_all();
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use tauri::ipc::InvokeResponseBody;
+
+    // 잡는 결함: 다른 기기의 연결이 끊긴 동안 나온 셀 출력이 사라져, 다시 붙은 노트북의 셀이 끝난 줄 모르고 도는 채로 남는다.
+    #[test]
+    fn output_made_while_disconnected_arrives_in_order_after_reattaching() {
+        let out = Output::new(Arc::new(|_| false));
+        out.send(json!(1));
+        out.send(json!(2));
+        let seen: Arc<Mutex<Vec<Value>>> = Arc::default();
+        let log = seen.clone();
+        out.attach(Arc::new(move |e| {
+            if let Event::Json(v) = e {
+                log.lock().unwrap().push(v);
+            }
+            true
+        }));
+        out.send(json!(3));
+        assert_eq!(*seen.lock().unwrap(), [json!(1), json!(2), json!(3)]);
+    }
 
     // 잡는 결함: 연결 파일 · 서명 · 소켓 종류 · 준비 확인 중 하나가 틀려 실제 커널이 실행 요청을 버리거나 출력이 오지 않는다,
     // 또는 다시 시작한 뒤 붙지 못한다. 실제 ipykernel이 필요해 기본으로는 돌지 않는다:
@@ -555,17 +608,17 @@ mod tests {
             .expect("AGENTBRIDGE_TEST_KERNEL_PYTHON");
         let events: Arc<Mutex<Vec<Value>>> = Arc::default();
         let seen = events.clone();
-        let sink = Channel::new(move |body| {
-            if let InvokeResponseBody::Json(s) = body {
-                seen.lock().unwrap().push(serde_json::from_str(&s).unwrap());
+        let sink: Sink = Arc::new(move |e| {
+            if let Event::Json(v) = e {
+                seen.lock().unwrap().push(v);
             }
-            Ok(())
+            true
         });
         let dir = tempfile::tempdir().unwrap();
         let k = Arc::new(Kernel {
             spec: spec::from_python(Path::new(&python)),
             cwd: dir.path().to_path_buf(),
-            sink,
+            output: Arc::new(Output::new(sink)),
             live: AsyncMutex::new(None),
             generation: AtomicU64::new(0),
             pid: AtomicU32::new(0),
