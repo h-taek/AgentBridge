@@ -402,7 +402,8 @@ export class FileDoc {
       }
       this.lost = kindOf(e) === 'unavailable';
       this.setSaveFailed(true);
-      this.onError(messageOf(e));
+      // 끊김은 탭의 띠가 보이고, 다시 붙으면 저절로 저장한다.
+      if (!this.lost) this.onError(messageOf(e));
     }
   }
 }

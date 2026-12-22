@@ -4,7 +4,7 @@ import { dropLink, openLink } from '../core/client';
 import { connectHost, onHostReady, onHostState, savedHosts, startDevices, type HostState } from '../core/devices';
 import { deviceOf, LOCAL } from '../core/ref';
 import { t } from '../i18n';
-import { toast } from '../overlays';
+import { overlayState, toast } from '../overlays';
 import { forgetDevice, restored, state } from '../state/store';
 
 /** 연결 실패의 문구. 알릴 것이 아니면 null(탭의 띠와 아이콘이 보인다). */
@@ -34,14 +34,21 @@ export function failureText(s: HostState): string | null {
 export function startRemotes(): () => void {
   return createRoot((dispose) => {
     // 저절로 되풀이하는 같은 실패는 한 번만 알린다.
-    const told = new Map<string, string>();
+    const told = new Map<string, { reason?: string; message: string }>();
+    /** 다시 붙었거나 다시 해 보는 호스트의 실패 알림을 걷는다. */
+    const settle = (host: string) => {
+      const message = told.get(host)?.message;
+      told.delete(host);
+      if (message) for (const x of overlayState.toasts()) if (x.message === message) x.resolve(null);
+    };
     const offs = [
       onHostReady(openLink),
       onHostState((s) => {
-        if (s.state === 'ready' || (s.state === 'connecting' && s.byUser)) told.delete(s.host);
+        if (s.state === 'ready' || (s.state === 'connecting' && s.byUser)) settle(s.host);
         const message = s.state === 'offline' ? failureText(s) : null;
-        if (!message || told.get(s.host) === s.reason) return;
-        told.set(s.host, s.reason!);
+        if (!message || told.get(s.host)?.reason === s.reason) return;
+        settle(s.host);
+        told.set(s.host, { reason: s.reason, message });
         const actions = s.reason === 'login-needed' ? [{ id: 'connect', label: t('remote.reconnect') }] : [];
         void toast({ kind: 'warn', message, actions }).then((pick) => {
           if (pick === 'connect') void connectHost(s.host);

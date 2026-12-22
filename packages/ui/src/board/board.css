@@ -187,4 +187,5 @@
   text-overflow: ellipsis;
 }
 .board-view .card .time { position: absolute; line-height: 1; color: var(--vscode-descriptionForeground); }
-.board-view .card .host { position: absolute; line-height: 0; color: var(--vscode-descriptionForeground); }
+.board-view .card .host { margin-left: 4px; }
+.board-view .card .host svg { position: static; vertical-align: -2px; }

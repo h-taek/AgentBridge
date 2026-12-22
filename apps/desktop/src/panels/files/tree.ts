@@ -36,7 +36,7 @@ export interface EntryRow {
 
 export type Row = RootRow | EntryRow;
 
-const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
+export const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
 
 /** 폴더별 정렬 결과. 목록을 다시 읽으면 배열이 바뀌어 새로 정렬한다. */
 const sorted = new WeakMap<readonly FsEntry[], FsEntry[]>();

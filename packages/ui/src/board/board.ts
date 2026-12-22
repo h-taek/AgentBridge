@@ -30,7 +30,7 @@ export interface BoardCardData {
   /** 보드에서 숨긴 카드다. 숨김 묶음으로 옮겨 그린다. */
   hidden: boolean;
   timeAgo: string;
-  /** 다른 기기의 세션이면 그 호스트 이름. 카드 오른쪽 위에 모니터 아이콘을 둔다. */
+  /** 다른 기기의 세션이면 그 호스트 이름. 시간 옆에 모니터 아이콘을 둔다. */
   host?: string;
 }
 
@@ -109,14 +109,12 @@ function spriteState(c: BoardCardData): SpriteState {
 let maskSeq = 0;
 
 /** 원격 세션 표시: 모니터 아이콘. */
-function hostMark(host: string, k: typeof CARD_CONTENT): HTMLSpanElement {
+function hostMark(host: string): HTMLSpanElement {
   const mark = document.createElement('span');
   mark.className = 'host';
   mark.title = host;
   mark.innerHTML =
     '<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="3" y="4" width="18" height="12.5" rx="2"/><path d="M8.5 20.5h7M12 16.5v4"/></svg>';
-  mark.style.right = `${k.border + k.pad + 1}px`;
-  mark.style.top = `${k.border + k.pad + 1}px`;
   return mark;
 }
 
@@ -479,8 +477,8 @@ export function mountBoard(
     time.style.left = `${k.border + k.pad + 1}px`;
     time.style.top = `${k.border + k.pad + 1}px`;
 
+    if (c.host) time.append(hostMark(c.host));
     b.append(canvas, name, time);
-    if (c.host) b.append(hostMark(c.host, k));
     return b;
   }
 

@@ -1,5 +1,7 @@
 // 원격 연결 창의 순수 규칙: 경로 입력 칸 읽기, `ssh` 지문 물음 읽기.
 
+import { collator } from '../../panels/files/tree';
+
 /** 경로 입력 칸의 글을 보일 폴더와 그 안에서 거를 이름으로 나눈다. `/a/b/c` → `/a/b/`에서 `c`로 시작하는 것. */
 export function splitTyped(text: string, home: string): { dir: string; name: string } {
   let path = text.trim();
@@ -14,7 +16,8 @@ export function foldersShown(entries: readonly { name: string; isDir: boolean }[
   const q = name.toLowerCase();
   return entries
     .filter((e) => e.isDir && e.name.toLowerCase().startsWith(q) && (name.startsWith('.') || !e.name.startsWith('.')))
-    .map((e) => e.name);
+    .map((e) => e.name)
+    .sort(collator.compare);
 }
 
 /** 한 단계 위. `/a/b/` → `/a/`, `/` → `/`. */
