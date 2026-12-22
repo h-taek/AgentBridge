@@ -157,6 +157,8 @@ struct Host {
     /// 지금 도는 작업. 새로 붙이거나 놓을 때 끝낸다.
     task: Mutex<Option<tokio::task::JoinHandle<()>>>,
     ssh_pid: Mutex<Option<u32>>,
+    /// 연결을 놓을 때마다 는다. 그 전에 시작한 붙기는 버린다.
+    turn: AtomicU64,
 }
 
 pub struct Settings {
@@ -258,6 +260,7 @@ impl Hosts {
             state: Mutex::new(json!({ "type": "state", "host": name, "state": "offline" })),
             task: Mutex::default(),
             ssh_pid: Mutex::default(),
+            turn: AtomicU64::new(0),
         });
         all.insert(name.to_owned(), h.clone());
         Ok(h)
@@ -327,7 +330,10 @@ impl Hosts {
         if let Some(t) = host.task.lock().expect("task").take() {
             t.abort();
         }
-        *host.live.lock().expect("live") = None;
+        let mut live = host.live.lock().expect("live");
+        host.turn.fetch_add(1, Ordering::Relaxed);
+        *live = None;
+        drop(live);
         if let Some(pid) = host.ssh_pid.lock().expect("pid").take() {
             // SAFETY: 우리가 띄운 `ssh`에 끝내라는 신호를 보낸다.
             unsafe { libc::kill(pid as i32, libc::SIGTERM) };
@@ -366,11 +372,12 @@ impl Hosts {
                     launch = false;
                     let why = self.watch(&live).await;
                     *host.live.lock().expect("live") = None;
-                    host.ssh_pid.lock().expect("pid").take();
                     why
                 }
                 Err(why) => why,
             };
+            // 그 `ssh`는 끝났다. 같은 번호를 받은 다른 프로세스에 신호를 보내지 않게 잊는다.
+            host.ssh_pid.lock().expect("pid").take();
             // 사용자가 누른 첫 시도가 실패하면 되풀이하지 않는다. 한 번 붙었던 연결과 저절로 붙는 연결은 계속 해 본다.
             let retry = why.retry && !(by_user && failures == 0 && why.kind != "network");
             self.offline(name, host, &Reason { retry, ..why }, by_user);
@@ -419,6 +426,7 @@ impl Hosts {
         launch: bool,
     ) -> Result<Arc<Live>, Reason> {
         let fail = |e: AppError| unreachable(&e.message);
+        let turn = host.turn.load(Ordering::Relaxed);
         let stopped: Arc<Mutex<Option<&'static str>>> = Arc::default();
         let give_up = Arc::new(Notify::new());
         let asked: Arc<Mutex<HashSet<String>>> = Arc::default();
@@ -506,7 +514,14 @@ impl Hosts {
             master: tokio::sync::Mutex::new(master),
             ports: tokio::sync::Mutex::default(),
         });
-        *host.live.lock().expect("live") = Some(live.clone());
+        {
+            let mut slot = host.live.lock().expect("live");
+            // 붙는 사이 사용자가 연결을 끊었다.
+            if host.turn.load(Ordering::Relaxed) != turn {
+                return Err(reason("user"));
+            }
+            *slot = Some(live.clone());
+        }
         (self.set.on_ready)(name);
         self.set_state(
             name,

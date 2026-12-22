@@ -59,9 +59,11 @@ where
     let listener = UnixListener::bind(sock)?;
     let answer = Arc::new(answer);
     Ok(tokio::spawn(async move {
+        // 그만 받으면 답을 기다리던 물음도 함께 버린다.
+        let mut open = tokio::task::JoinSet::new();
         while let Ok((s, _)) = listener.accept().await {
             let answer = answer.clone();
-            tokio::spawn(async move {
+            open.spawn(async move {
                 let mut s = BufReader::new(s);
                 let Ok(Some(v)) = read_json(&mut s).await else {
                     return;

@@ -23,8 +23,9 @@ function fakeFs(initial: string) {
       return { content: text, version: versionOf(text), binary: false, tooLarge: false };
     },
     async write(path, content, expected) {
-      beforeWrite?.();
+      const before = beforeWrite;
       beforeWrite = null;
+      before?.();
       const disk = files.get(path);
       const diskVersion = disk === undefined ? null : versionOf(disk);
       if (expected === null ? diskVersion !== null : diskVersion !== expected) {
@@ -371,5 +372,19 @@ describe('line endings', () => {
     await doc.flush();
     // 새 줄 끝(CRLF)으로, 바깥 변경 뒤의 version을 기준으로 쓴다.
     expect(disk.writes.map((w) => [w.content, w.expected])).toEqual([['a\r\nB\r\n', 'v:a\r\nb\r\n']]);
+  });
+
+  // 잡는 결함: 원격 연결이 끊긴 사이의 저장이 실패한 채 남아, 다시 붙어도 더 칠 때까지 원격 파일에 반영되지 않는다.
+  it('saves what a lost connection kept from being saved once the file is seen again', async () => {
+    const { doc, disk, type } = await openDoc('a');
+    disk.onNextWrite(() => {
+      throw { kind: 'unavailable', message: 'offline' };
+    });
+    type('ab');
+    await vi.advanceTimersByTimeAsync(SAVE_DELAY_MS);
+    expect(doc.saveFailed()).toBe(true);
+    await doc.externalChange();
+    expect(disk.files.get(PATH)).toBe('ab');
+    expect(doc.saveFailed()).toBe(false);
   });
 });

@@ -201,6 +201,20 @@ async fn a_secret_is_asked_again_only_when_it_was_wrong() {
     );
 }
 
+// 잡는 결함: 비밀번호 창이 뜬 채 호스트를 목록에서 빼면 창이 남고, 거기 친 비밀번호를 뺀 호스트의 것으로 기억한다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn forgetting_a_host_drops_its_open_question() {
+    let rig = Rig::new();
+    let _hub = rig.remote_app().await;
+    std::fs::write(rig.path("ask"), "me@h's password: ").unwrap();
+    std::fs::write(rig.path("right"), "good").unwrap();
+    rig.hosts.connect("h", true).unwrap();
+    let q = rig.next("물음", |v| v["type"] == "question");
+    rig.hosts.forget("h");
+    let v = rig.next("창 닫힘", |v| v["type"] == "question-closed");
+    assert_eq!(v["id"], q["id"]);
+}
+
 // 잡는 결함: 한 기기에 두 이름으로 붙어 두 연결이 서로를 밀어내거나, 이 기기 자신에게 붙는다.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn the_same_machine_is_attached_once() {
@@ -216,7 +230,6 @@ async fn the_same_machine_is_attached_once() {
     );
 }
 
-// 진짜 `ssh`로 물음 · 원격 명령 · 소켓 포워딩이 도는지 본다. `sshd`가 필요해 기본으로는 돌지 않는다:
 // 잡는 결함: 포워딩이 이 기기에서 돌던 개발 서버를 가려, 이 기기 프로젝트의 브라우저 탭이 원격 페이지를 보인다.
 #[tokio::test]
 async fn a_port_someone_listens_on_is_left_alone() {
@@ -229,6 +242,7 @@ async fn a_port_someone_listens_on_is_left_alone() {
     }
 }
 
+// 진짜 `ssh`로 물음 · 원격 명령 · 소켓 포워딩이 도는지 본다. `sshd`가 필요해 기본으로는 돌지 않는다:
 // AGENTBRIDGE_TEST_SSH_CONFIG=<설정> AGENTBRIDGE_TEST_SSH_PASSPHRASE=<키 암호> cargo test --lib real_ssh -- --ignored
 // 설정에는 처음 보는 호스트 키이고 암호 걸린 키를 쓰는 `Host real`이 있어야 한다.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

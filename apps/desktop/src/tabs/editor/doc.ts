@@ -348,11 +348,11 @@ export class FileDoc {
       return;
     }
     this.setDeleted(false);
-    if (this.base && r.version === this.base.version) return;
+    if (this.base && r.version === this.base.version) return this.saveLost();
     if (this.base && r.content !== null && normalizeEol(r.content) === this.base.text) {
       // 줄 끝 표기만 바뀐 바깥 변경: 충돌이 아니다. 버전과 줄 끝만 새로 알고 내 수정은 그대로 이어 저장한다.
       this.adopt(r);
-      return;
+      return this.saveLost();
     }
     if (!this.dirty()) {
       this.applyRead(r);
@@ -369,11 +369,20 @@ export class FileDoc {
     this.setTheirs(normalizeEol(r.content ?? ''));
   }
 
+  /** 원격 연결이 끊겨 하지 못한 저장이 있다. */
+  private lost = false;
+
+  /** 다시 붙어 파일이 그대로임을 확인했다: 하지 못한 저장을 한다. */
+  private async saveLost(): Promise<void> {
+    if (this.lost) await this.save();
+  }
+
   /** `text`가 없으면 화면의 지금 글을 쓴다. */
   private async save(text = this.surface?.getText()): Promise<void> {
     if (this.band() || text === undefined || !this.base || this.status().kind !== 'ready') return;
     if (text === this.base.text && !this.deleted()) return;
     const recreate = this.deleted();
+    this.lost = false;
     try {
       const onDisk = this.eol === '\n' ? text : text.replace(/\n/g, this.eol);
       const { version } = await this.fs.write(this.currentPath, onDisk, recreate ? null : this.base.version);
@@ -391,6 +400,7 @@ export class FileDoc {
         await this.raiseBand();
         return;
       }
+      this.lost = kindOf(e) === 'unavailable';
       this.setSaveFailed(true);
       this.onError(messageOf(e));
     }

@@ -78,3 +78,9 @@ it('같은 경로와 id를 가진 두 기기의 요청과 이벤트가 섞이지
   await call('fs_write', { path: '/w/a', content: '' });
   expect(sent.at(-1)!.args).toEqual({ path: '/w/a', content: '' });
 });
+
+// 잡는 결함: 원격 저장소에서 다른 작업 폴더에 걸린 브랜치를 누르면 이 기기의 같은 경로가 프로젝트로 열린다.
+it('브랜치가 걸린 작업 폴더에도 기기를 붙인다', async () => {
+  const { wrapIn } = await import('./ref');
+  expect(wrapIn('mini', { local: [{ name: 'dev', worktree: '/w/dev' }] })).toEqual({ local: [{ name: 'dev', worktree: 'ssh://mini/w/dev' }] });
+});
