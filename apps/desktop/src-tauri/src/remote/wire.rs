@@ -11,11 +11,11 @@ use std::sync::{Arc, Mutex};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncWriteExt, BufReader};
+use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::UnixStream;
 use tokio::sync::{mpsc, oneshot, watch};
 
-use crate::error::{AppError, AppResult, UNAVAILABLE};
+use crate::error::{AppError, AppResult, IO, UNAVAILABLE};
 use crate::service::{Event, Sink};
 
 pub const VERSION_MISMATCH: &str = "version-mismatch";
@@ -211,9 +211,13 @@ pub async fn upload(
     params: Value,
     from: impl AsyncRead + Unpin,
 ) -> AppResult<Value> {
+    let size = params["size"].as_u64().unwrap_or_default();
     let (_, mut s) = open_bytes(sock, me, "file.write", params).await?;
-    let mut from = from;
-    tokio::io::copy(&mut from, &mut s).await?;
+    // 올리는 사이 파일이 짧아졌으면 받는 쪽이 나머지를 끝없이 기다린다. 연결을 닫아 버리게 한다.
+    let mut from = from.take(size);
+    if tokio::io::copy(&mut from, &mut s).await? < size {
+        return Err(AppError::new(IO, "올리는 사이 파일이 짧아졌다"));
+    }
     s.flush().await?;
     answer(&read_json(&mut s).await?.ok_or_else(gone)?)
 }
@@ -222,7 +226,6 @@ pub async fn upload(
 pub async fn mobile_stream(sock: &Path, me: &Hello, params: Value, sink: Sink) -> AppResult<Value> {
     let (id, mut s) = open_bytes(sock, me, "mobile.stream", params).await?;
     tokio::spawn(async move {
-        use tokio::io::AsyncReadExt;
         while let Ok(len) = s.read_u32().await {
             let mut b = vec![0u8; len as usize];
             if s.read_exact(&mut b).await.is_err() || !sink(Event::Bytes(b.into())) {

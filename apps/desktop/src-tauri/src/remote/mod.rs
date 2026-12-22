@@ -244,6 +244,15 @@ async fn remote_port(
     remotes.hosts.live(&host)?.port(port, prefer).await
 }
 
+/// 그 호스트에 이은 포트를 모두 거둔다(`localhost`를 보던 마지막 탭이 닫혔다).
+#[tauri::command]
+async fn remote_ports_close(remotes: State<'_, Arc<Remotes>>, host: String) -> AppResult<()> {
+    if let Ok(live) = remotes.hosts.live(&host) {
+        live.close_ports().await;
+    }
+    Ok(())
+}
+
 /// 붙인 호스트 목록 · 연결 상태 · `ssh`의 물음을 받는다. 지금 것부터 온다.
 #[tauri::command]
 async fn remote_subscribe(
@@ -268,6 +277,7 @@ pub fn handler<R: Runtime>() -> impl Fn(Invoke<R>) -> bool + Send + Sync + 'stat
         remote_answer,
         remote_copy,
         remote_port,
+        remote_ports_close,
         remote_subscribe
     ]
 }

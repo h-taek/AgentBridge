@@ -51,8 +51,8 @@ fn unreachable(detail: &str) -> Reason {
 pub struct Live {
     pub caller: Arc<Caller>,
     pub master: tokio::sync::Mutex<Master>,
-    /// 이은 포트: 원격 포트 → 이 기기의 포트.
-    ports: tokio::sync::Mutex<HashMap<u16, u16>>,
+    /// 이은 포트. 열쇠는 원격 포트다.
+    ports: tokio::sync::Mutex<HashMap<u16, Port>>,
 }
 
 /// 이 기기에서 누가 듣고 있는 포트인가. `ssh`는 겹쳐도 성공으로 답하며 있던 서버를 가리므로(research/17 2절) 직접 본다.
@@ -73,21 +73,78 @@ async fn open_port(want: u16) -> AppResult<u16> {
         .port())
 }
 
+/// 원격 포트 하나를 이은 것.
+struct Port {
+    local: u16,
+    /// 탭이 가려던 포트가 아니라 함께 연 포트다.
+    beside: bool,
+}
+
 impl Live {
     /// 원격 `port`를 이 기기의 포트로 잇고 그 포트를 돌려준다. 이미 이었으면 그것이다. `prefer`: 끊기기 전에 쓰던 포트.
+    /// 원격에서 듣는 다른 포트도 이때 함께 맞춘다(페이지가 다른 포트의 API를 부르는 경우).
     pub async fn port(&self, port: u16, prefer: Option<u16>) -> AppResult<u16> {
         let mut ports = self.ports.lock().await;
-        if let Some(p) = ports.get(&port) {
-            return Ok(*p);
+        let local = match ports.get_mut(&port) {
+            Some(p) => {
+                p.beside = false;
+                p.local
+            }
+            None => {
+                let local = open_port(prefer.unwrap_or(port)).await?;
+                self.forward(local, port).await?;
+                let beside = false;
+                ports.insert(port, Port { local, beside });
+                local
+            }
+        };
+        // 함께 여는 포트를 읽지 못해도 탭은 연다.
+        let r = self.caller.call("ports.listening", json!({}), None).await;
+        let Some(there) = r
+            .ok()
+            .and_then(|v| serde_json::from_value::<Vec<u16>>(v).ok())
+        else {
+            return Ok(local);
+        };
+        let gone: Vec<u16> = ports
+            .iter()
+            .filter(|(remote, p)| p.beside && !there.contains(remote))
+            .map(|(remote, _)| *remote)
+            .collect();
+        for remote in gone {
+            self.unforward(remote, remote).await;
+            ports.remove(&remote);
         }
-        let local = open_port(prefer.unwrap_or(port)).await?;
-        self.master
-            .lock()
-            .await
-            .forward(&local.to_string(), &format!("localhost:{port}"))
-            .await?;
-        ports.insert(port, local);
+        for remote in there {
+            if ports.contains_key(&remote) || taken(remote).await {
+                continue;
+            }
+            if self.forward(remote, remote).await.is_ok() {
+                let (local, beside) = (remote, true);
+                ports.insert(remote, Port { local, beside });
+            }
+        }
         Ok(local)
+    }
+
+    /// 이은 포트를 모두 거둔다.
+    pub async fn close_ports(&self) {
+        let mut ports = self.ports.lock().await;
+        for (remote, p) in ports.drain() {
+            self.unforward(p.local, remote).await;
+        }
+    }
+
+    async fn forward(&self, local: u16, remote: u16) -> AppResult<()> {
+        let to = format!("localhost:{remote}");
+        let master = self.master.lock().await;
+        master.forward(&local.to_string(), &to).await
+    }
+
+    async fn unforward(&self, local: u16, remote: u16) {
+        let to = format!("localhost:{remote}");
+        let master = self.master.lock().await;
+        let _ = master.unforward(&local.to_string(), &to).await;
     }
 }
 

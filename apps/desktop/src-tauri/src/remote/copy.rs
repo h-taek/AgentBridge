@@ -14,7 +14,7 @@ pub struct Dest<'a> {
     pub me: &'a Hello,
 }
 
-/// 올릴 것 하나: 이 기기의 경로와 놓을 자리(`dir` 아래의 상대 경로).
+/// 올릴 것 하나: 이 기기의 경로와 원격에 놓을 자리.
 struct Item {
     from: PathBuf,
     to: PathBuf,
@@ -92,30 +92,70 @@ pub async fn into_dir(
         return Err(AppError::invalid("이미 같은 이름이 있다")
             .with_data(json!({ "reason": "exists", "names": taken })));
     }
-    // 올릴 것을 모두 읽을 수 있는지 본 뒤에 있던 것을 치운다.
-    let items = tokio::task::spawn_blocking(move || -> AppResult<Vec<Item>> {
-        let mut out = vec![];
-        for s in sources {
-            let name = PathBuf::from(s.file_name().unwrap_or_default());
-            walk(s, name, &mut vec![], &mut out)?;
+    // 모두 임시 이름으로 올린 뒤에 자리를 바꾼다. 도중에 실패하면 있던 것은 그대로다.
+    let mut parts = vec![];
+    let mut put = Ok(());
+    for s in sources {
+        let name = s.file_name().unwrap_or_default().to_os_string();
+        let part = dir.join(format!(".agentbridge-{}.part", super::random_hex(8)));
+        parts.push((part.clone(), dir.join(name)));
+        put = send_tree(dest, s, part).await;
+        if put.is_err() {
+            break;
         }
-        Ok(out)
+    }
+    let mut left = parts.iter();
+    if put.is_ok() {
+        for (part, to) in left.by_ref() {
+            put = settle(
+                dest,
+                part,
+                to,
+                to.file_name().is_some_and(|n| has(&n.to_string_lossy())),
+            )
+            .await;
+            if put.is_err() {
+                discard(dest, part).await;
+                break;
+            }
+        }
+    }
+    for (part, _) in left {
+        discard(dest, part).await;
+    }
+    put
+}
+
+/// 다 올린 것을 제자리로 옮긴다. 있던 것은 휴지통으로 보낸다.
+async fn settle(dest: &Dest<'_>, part: &Path, to: &Path, taken: bool) -> AppResult<()> {
+    if taken {
+        let params = json!({ "path": to });
+        dest.caller.call("fs_trash", params, None).await?;
+    }
+    let params = json!({ "from": part, "to": to });
+    dest.caller.call("fs_rename", params, None).await?;
+    Ok(())
+}
+
+/// 올리다 만 것을 치운다. 파일은 받는 쪽이 스스로 지우므로 없을 수 있다.
+async fn discard(dest: &Dest<'_>, part: &Path) {
+    let params = json!({ "path": part });
+    let _ = dest.caller.call("part.remove", params, None).await;
+}
+
+async fn send_tree(dest: &Dest<'_>, from: PathBuf, to: PathBuf) -> AppResult<()> {
+    let items = tokio::task::spawn_blocking(move || {
+        let mut out = vec![];
+        walk(from, to, &mut vec![], &mut out).map(|()| out)
     })
     .await
     .map_err(|e| AppError::new(crate::error::IO, e.to_string()))??;
-    for n in taken {
-        let path = dir.join(n);
-        dest.caller
-            .call("fs_trash", json!({ "path": path }), None)
-            .await?;
-    }
     for i in items {
-        let to = dir.join(&i.to);
         if i.is_dir {
-            let params = json!({ "path": to, "isDir": true });
+            let params = json!({ "path": i.to, "isDir": true });
             dest.caller.call("fs_create", params, None).await?;
         } else {
-            send(dest, &i.from, json!({ "path": to })).await?;
+            send(dest, &i.from, json!({ "path": i.to })).await?;
         }
     }
     Ok(())

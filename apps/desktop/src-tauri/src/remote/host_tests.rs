@@ -300,6 +300,9 @@ async fn real_ssh_asks_forwards_and_reconnects() {
         .unwrap()
         .unwrap();
     assert_eq!(&got, b"hi");
+    live.close_ports().await;
+    let shut = tokio::net::TcpStream::connect(("127.0.0.1", local)).await;
+    assert!(shut.is_err());
     let pid = live.master.lock().await.pid().unwrap();
     drop(live);
     unsafe { libc::kill(pid as i32, libc::SIGKILL) };

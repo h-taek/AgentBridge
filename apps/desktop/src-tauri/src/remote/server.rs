@@ -235,6 +235,12 @@ async fn command(
         client.kernels.kill_all();
         return Ok(Value::Null);
     }
+    if method == "part.remove" {
+        return remove_part(&params).await;
+    }
+    if method == "ports.listening" {
+        return Ok(json!(listening().await?));
+    }
     if !service::exposed(method) {
         return Err(AppError::new(
             NOT_ALLOWED,
@@ -254,6 +260,40 @@ async fn command(
         sink
     });
     service::run(client, method, params, sink).await
+}
+
+/// 올리다 만 임시 항목(`copy.rs`가 지은 이름)만 지운다.
+async fn remove_part(params: &Value) -> AppResult<Value> {
+    let path = PathBuf::from(params["path"].as_str().unwrap_or_default());
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    if !path.is_absolute() || !name.starts_with(".agentbridge-") || !name.ends_with(".part") {
+        return Err(AppError::invalid("올리다 만 항목이 아니다"));
+    }
+    if tokio::fs::symlink_metadata(&path).await?.is_dir() {
+        tokio::fs::remove_dir_all(&path).await?;
+    } else {
+        tokio::fs::remove_file(&path).await?;
+    }
+    Ok(Value::Null)
+}
+
+/// 이 계정의 프로세스가 듣는 1024 이상의 TCP 포트.
+async fn listening() -> AppResult<Vec<u16>> {
+    let uid = unsafe { libc::getuid() }.to_string();
+    let out = tokio::process::Command::new("/usr/sbin/lsof")
+        .args(["-nP", "-a", "-u", &uid, "-iTCP", "-sTCP:LISTEN", "-Fn"])
+        .stdin(std::process::Stdio::null())
+        .output()
+        .await?;
+    // 줄은 `n127.0.0.1:3000` · `n*:3000` · `n[::1]:3000` 꼴이다.
+    let mut ports: Vec<u16> = String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .filter_map(|l| l.strip_prefix('n')?.rsplit_once(':')?.1.parse().ok())
+        .filter(|p| *p >= 1024)
+        .collect();
+    ports.sort_unstable();
+    ports.dedup();
+    Ok(ports)
 }
 
 fn io(e: &std::io::Error) -> AppError {
@@ -522,9 +562,17 @@ mod tests {
         assert_eq!(mode & 0o777, 0o755);
 
         std::fs::write(&there, "mine").unwrap();
-        let e = into_dir(&dest, vec![from], &to, false).await.unwrap_err();
+        let again = vec![from.clone()];
+        let e = into_dir(&dest, again, &to, false).await.unwrap_err();
         assert_eq!(e.data.unwrap()["names"], json!(["d"]));
         assert_eq!(std::fs::read_to_string(&there).unwrap(), "mine");
+
+        // 바꾸기가 도중에 실패하면 있던 것이 그대로다.
+        let locked = std::fs::Permissions::from_mode(0o000);
+        std::fs::set_permissions(from.join("sub/run.sh"), locked).unwrap();
+        into_dir(&dest, vec![from], &to, true).await.unwrap_err();
+        assert_eq!(std::fs::read_to_string(&there).unwrap(), "mine");
+        assert_eq!(std::fs::read_dir(&to).unwrap().count(), 1);
     }
 
     // 잡는 결함: 커밋 같은 쓰는 명령의 답을 못 받은 채 끊기면 화면이 끝없이 기다리거나, 다시 붙은 뒤 한 번 더 실행된다.
