@@ -43,9 +43,10 @@ pub enum Module {
     Keys,
     Kernel,
     Updater,
+    Remote,
 }
 
-const PREFIXES: [(&str, Module); 13] = [
+const PREFIXES: [(&str, Module); 14] = [
     ("core_link_", Module::CoreLink),
     ("app_store_", Module::AppStore),
     ("env_", Module::Env),
@@ -59,6 +60,7 @@ const PREFIXES: [(&str, Module); 13] = [
     ("keys_", Module::Keys),
     ("kernel_", Module::Kernel),
     ("updater_", Module::Updater),
+    ("remote_", Module::Remote),
 ];
 
 /// 명령 이름의 접두사로 모듈을 고른다. 어느 모듈의 것도 아니면 `None`이다.
@@ -89,6 +91,7 @@ pub fn dispatcher<R: Runtime>() -> impl Fn(Invoke<R>) -> bool + Send + Sync + 's
     let quit = quit::handler::<R>();
     let keys = keys::handler::<R>();
     let updater = updater::handler::<R>();
+    let remote = remote::handler::<R>();
     move |invoke| {
         let command = invoke.message.command().to_string();
         let label = invoke.message.webview().label().to_string();
@@ -107,6 +110,7 @@ pub fn dispatcher<R: Runtime>() -> impl Fn(Invoke<R>) -> bool + Send + Sync + 's
             Some(Module::Quit) => quit(invoke),
             Some(Module::Keys) => keys(invoke),
             Some(Module::Updater) => updater(invoke),
+            Some(Module::Remote) => remote(invoke),
             None => false,
         }
     }

@@ -3,16 +3,28 @@
 //! - `server`: 다른 기기의 앱이 이 기기의 명령을 부르는 문(`desktop.sock`).
 //! - `wire`: 그 규약과 부르는 쪽.
 //! - `identity`: 이 앱의 `clientId`.
+//! - `config` · `ssh` · `askpass` · `host`: 붙이는 쪽의 호스트 목록, `ssh` 연결, 물음, 연결 상태.
 
+pub mod askpass;
+pub mod config;
+pub mod host;
 pub mod identity;
 pub mod server;
+pub mod ssh;
 pub mod wire;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
-use tauri::{AppHandle, Manager, Runtime};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use tauri::ipc::{Channel, Invoke};
+use tauri::{AppHandle, Manager, Runtime, State};
 
+use crate::app_store::{ReadOutcome, Store};
 use crate::error::{AppError, AppResult};
+use host::Hosts;
 
 pub fn random_hex(n: usize) -> String {
     use std::io::Read;
@@ -23,15 +35,158 @@ pub fn random_hex(n: usize) -> String {
     buf.iter().map(|b| format!("{b:02x}")).collect()
 }
 
+/// 붙인 호스트 하나(앱 저장소 `remote-hosts`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Saved {
+    name: String,
+    /// '연결 끊기'로 놓았다. 다시 연결할 때까지 저절로 붙지 않는다.
+    #[serde(default)]
+    paused: bool,
+}
+
+const STORE_NAME: &str = "remote-hosts";
+
+/// 붙인 호스트의 목록과 연결.
+pub struct Remotes {
+    pub hosts: Arc<Hosts>,
+    config: PathBuf,
+    store: Store,
+    saved: Mutex<Vec<Saved>>,
+    channel: Mutex<Option<Channel<Value>>>,
+}
+
+impl Remotes {
+    fn tell(&self) {
+        let v = json!({ "type": "hosts", "hosts": *self.saved.lock().expect("saved") });
+        if let Some(c) = &*self.channel.lock().expect("channel") {
+            let _ = c.send(v);
+        }
+    }
+
+    /// 목록을 고치고 적고 알린다.
+    fn change(&self, f: impl FnOnce(&mut Vec<Saved>)) {
+        let list = {
+            let mut g = self.saved.lock().expect("saved");
+            let before = g.clone();
+            f(&mut g);
+            if *g == before {
+                return;
+            }
+            g.clone()
+        };
+        let body = json!({ "version": crate::app_store::FORMAT_VERSION, "hosts": list });
+        if let Err(e) = self.store.write(STORE_NAME, &body) {
+            tracing::warn!("붙인 호스트를 적지 못했다: {e}");
+        }
+        self.tell();
+    }
+
+    fn set_paused(&self, name: &str, paused: bool) {
+        self.change(|l| match l.iter_mut().find(|s| s.name == name) {
+            Some(s) => s.paused = paused,
+            None if !paused => l.push(Saved {
+                name: name.to_owned(),
+                paused,
+            }),
+            None => {}
+        });
+    }
+}
+
+/// `~/.ssh/config`의 호스트 이름.
+#[tauri::command]
+async fn remote_config_hosts(remotes: State<'_, Arc<Remotes>>) -> AppResult<Vec<String>> {
+    Ok(config::hosts(&remotes.config))
+}
+
+#[tauri::command]
+async fn remote_config_add(
+    remotes: State<'_, Arc<Remotes>>,
+    name: String,
+    address: String,
+    port: Option<u16>,
+    key: Option<String>,
+) -> AppResult<()> {
+    config::add(&remotes.config, &name, &address, port, key.as_deref())
+}
+
+#[tauri::command]
+async fn remote_connect(remotes: State<'_, Arc<Remotes>>, host: String) -> AppResult<()> {
+    if host.is_empty() || host.starts_with('-') {
+        return Err(AppError::invalid("호스트 이름이 올바르지 않다"));
+    }
+    remotes.hosts.connect(&host, true)
+}
+
+#[tauri::command]
+async fn remote_disconnect(remotes: State<'_, Arc<Remotes>>, host: String) -> AppResult<()> {
+    remotes.set_paused(&host, true);
+    remotes.hosts.release(&host);
+    Ok(())
+}
+
+#[tauri::command]
+async fn remote_forget(remotes: State<'_, Arc<Remotes>>, host: String) -> AppResult<()> {
+    remotes.hosts.forget(&host);
+    remotes.change(|l| l.retain(|s| s.name != host));
+    Ok(())
+}
+
+/// `answer`가 없으면 취소다.
+#[tauri::command]
+async fn remote_answer(
+    remotes: State<'_, Arc<Remotes>>,
+    id: u64,
+    answer: Option<String>,
+) -> AppResult<()> {
+    remotes.hosts.answer(id, answer);
+    Ok(())
+}
+
+/// 붙인 호스트 목록 · 연결 상태 · `ssh`의 물음을 받는다. 지금 것부터 온다.
+#[tauri::command]
+async fn remote_subscribe(
+    remotes: State<'_, Arc<Remotes>>,
+    channel: Channel<Value>,
+) -> AppResult<()> {
+    *remotes.channel.lock().expect("channel") = Some(channel.clone());
+    remotes.tell();
+    remotes
+        .hosts
+        .listen(Arc::new(move |v| channel.send(v).is_ok()));
+    Ok(())
+}
+
+pub fn handler<R: Runtime>() -> impl Fn(Invoke<R>) -> bool + Send + Sync + 'static {
+    tauri::generate_handler![
+        remote_config_hosts,
+        remote_config_add,
+        remote_connect,
+        remote_disconnect,
+        remote_forget,
+        remote_answer,
+        remote_subscribe
+    ]
+}
+
+/// 개발 빌드에서만 읽는 환경 변수(한 맥에서 두 앱을 붙여 볼 때).
+fn dev_env(name: &str) -> Option<String> {
+    cfg!(debug_assertions)
+        .then(|| std::env::var(name).ok())
+        .flatten()
+        .filter(|v| !v.is_empty())
+}
+
 /// 앱을 만들 때 한 번 부른다. `service::init` 뒤에 부른다.
 pub fn init<R: Runtime>(app: &AppHandle<R>) -> AppResult<()> {
     let data_dir = app
         .path()
         .data_dir()
         .map_err(|e| AppError::new(crate::error::IO, e.to_string()))?;
+    let data_root = crate::app_store::default_root(&data_dir);
     let me = wire::Hello {
         version: app.package_info().version.to_string(),
-        client_id: identity::load(&crate::app_store::default_root(&data_dir)),
+        client_id: identity::load(&data_root),
     };
     let (Some(link), Some(client)) = (
         app.try_state::<crate::core_link::CoreLink>(),
@@ -40,25 +195,89 @@ pub fn init<R: Runtime>(app: &AppHandle<R>) -> AppResult<()> {
         return Ok(());
     };
     let root = link.root().to_path_buf();
-    let home = root_home(&root);
-    let hub = server::Hub::new(me, Some(root.join("settings.json")), client.mobile.shared());
+    let home = std::env::var_os("HOME").map_or_else(|| root.clone(), PathBuf::from);
+    open_door(app, &me, &root, &home, client.mobile.shared());
+    connect_saved(app, me, data_root, &home)
+}
+
+/// 다른 기기의 앱이 들어오는 문을 연다.
+fn open_door<R: Runtime>(
+    app: &AppHandle<R>,
+    me: &wire::Hello,
+    root: &Path,
+    home: &Path,
+    mobile: Arc<crate::mobile::Mobile>,
+) {
+    let hub = server::Hub::new(me.clone(), Some(root.join("settings.json")), mobile);
     app.manage(hub.clone());
+    let (root, home) = (root.to_path_buf(), home.to_path_buf());
     tauri::async_runtime::spawn(async move {
         if let Err(e) = hub.open(&root, &home).await {
             tracing::warn!("desktop.sock을 열지 못했다: {e}");
         }
     });
-    Ok(())
 }
 
-/// 원격 폴더 고르기가 시작하는 홈. 저장 루트가 아니라 사용자의 홈이다.
-fn root_home(root: &std::path::Path) -> PathBuf {
-    std::env::var_os("HOME").map_or_else(|| root.to_path_buf(), PathBuf::from)
+/// 붙인 호스트들에 저절로 붙기 시작한다. 기다리지 않는다.
+fn connect_saved<R: Runtime>(
+    app: &AppHandle<R>,
+    me: wire::Hello,
+    data_root: PathBuf,
+    home: &Path,
+) -> AppResult<()> {
+    let store = Store::new(data_root);
+    let saved: Vec<Saved> = match store.read(STORE_NAME)? {
+        ReadOutcome::Value(v) => serde_json::from_value(v["hosts"].clone()).unwrap_or_default(),
+        _ => vec![],
+    };
+    let dev_config = dev_env("AGENTBRIDGE_REMOTE_DEV_SSH_CONFIG").map(PathBuf::from);
+    let handle = app.clone();
+    let hosts = Hosts::new(host::Settings {
+        me,
+        program: ssh::Program {
+            exe: "/usr/bin/ssh".into(),
+            config: dev_config.clone(),
+            env: None,
+            askpass: std::env::current_exe()?,
+        },
+        root: dev_env("AGENTBRIDGE_REMOTE_DEV_ROOT").unwrap_or_else(|| "agentbridge".into()),
+        bundle: "com.h-taek.agentbridge".into(),
+        second: Duration::from_secs(1),
+        on_ready: Box::new(move |name| {
+            if let Some(r) = handle.try_state::<Arc<Remotes>>() {
+                r.set_paused(name, false);
+            }
+        }),
+    });
+    let remotes = Arc::new(Remotes {
+        hosts: hosts.clone(),
+        config: dev_config.unwrap_or_else(|| ssh::user_config(home)),
+        store,
+        saved: Mutex::new(saved.clone()),
+        channel: Mutex::default(),
+    });
+    app.manage(remotes);
+    tauri::async_runtime::spawn(async move {
+        for s in saved {
+            let r = if s.paused {
+                hosts.add_paused(&s.name)
+            } else {
+                hosts.connect(&s.name, false)
+            };
+            if let Err(e) = r {
+                tracing::warn!("{}에 붙기 시작하지 못했다: {e}", s.name);
+            }
+        }
+    });
+    Ok(())
 }
 
 /// 앱이 끝날 때 한 번 부른다.
 pub fn on_exit<R: Runtime>(app: &AppHandle<R>) {
-    if let Some(hub) = app.try_state::<std::sync::Arc<server::Hub>>() {
+    if let Some(r) = app.try_state::<Arc<Remotes>>() {
+        r.hosts.close();
+    }
+    if let Some(hub) = app.try_state::<Arc<server::Hub>>() {
         hub.close();
     }
 }

@@ -2,5 +2,10 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 fn main() {
+    // `ssh`가 비밀번호를 물으려고 이 실행 파일을 불렀다(remote/askpass.rs).
+    use agentbridge_desktop_lib::remote::askpass;
+    if let Ok(sock) = std::env::var(askpass::ENV) {
+        std::process::exit(askpass::helper(&sock));
+    }
     agentbridge_desktop_lib::run();
 }
