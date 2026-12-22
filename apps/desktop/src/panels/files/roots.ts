@@ -1,13 +1,15 @@
 // 작업 공간 구성(spec/02 6.1절 •7.1). 워크스페이스마다 레포 폴더가 기본 뿌리이고, 사용자가 더한 폴더(`extraRoots`)는 앱 저장소
 // `workspaces.json`에 둔다(깨진 파일이면 기본값, `extraRoots`가 빠진 항목은 빈 목록). 쓰지 못하면 알리고 화면의 구성을
 // 되돌린다. 열린 워크스페이스 전부의 뿌리를 백엔드에 알린다(`fs_watch_set` — 감시 대상과 이름 찾기 범위).
-import { createEffect, createRoot } from 'solid-js';
+import { createEffect, createRoot, onCleanup } from 'solid-js';
 import { createStore, produce, reconcile, unwrap } from 'solid-js/store';
 import { readWorkspaces, writeWorkspaces } from '../../app_store/api';
 import { t } from '../../i18n';
 import { toast } from '../../overlays';
 import { state } from '../../state/store';
-import { fsWatchSet, generationChanged, isGenerationError, queueRegistration, resetGeneration } from './api';
+import { onHostReady } from '../../core/devices';
+import { deviceOf } from '../../core/ref';
+import { fsWatchSet, generationChanged, isGenerationError, queueRegistration, rescan, resetGeneration } from './api';
 
 const [extra, setExtra] = createStore<Record<string, string[]>>({});
 
@@ -100,7 +102,7 @@ export function startFileRoots(): () => void {
       if (resyncing) return;
       resyncing = true;
       resetGeneration();
-      for (const path of sent.keys()) void queueRegistration(() => send(() => fsWatchSet(path, rootsOf(path))));
+      for (const path of sent.keys()) tell(path);
       void queueRegistration(async () => {
         resyncing = false;
       });
@@ -109,6 +111,17 @@ export function startFileRoots(): () => void {
       loaded.then(job).catch((e: unknown) => {
         if (isGenerationError(e)) resync();
       });
+
+    /** 그 워크스페이스의 뿌리를 그 기기에 알린다. 닫혔으면 빈 목록이다. */
+    const tell = (path: string, roots?: string[]) =>
+      queueRegistration(() => send(() => fsWatchSet(path, roots ?? rootsOf(path))), deviceOf(path));
+    // 원격에 다시 붙었다: 그 기기의 감시를 다시 걸고, 끊긴 동안 바뀌었을 폴더를 다시 읽는다.
+    onCleanup(
+      onHostReady((device) => {
+        resetGeneration(device);
+        for (const path of sent.keys()) if (deviceOf(path) === device) void tell(path).then(() => rescan(path, rootsOf(path)));
+      }),
+    );
 
     const verify = () =>
       void queueRegistration(async () => {
@@ -123,12 +136,12 @@ export function startFileRoots(): () => void {
         const key = JSON.stringify(roots);
         if (sent.get(path) === key) continue;
         sent.set(path, key);
-        void queueRegistration(() => send(() => fsWatchSet(path, rootsOf(path))));
+        void tell(path);
       }
       for (const path of [...sent.keys()]) {
         if (want.has(path)) continue;
         sent.delete(path);
-        void queueRegistration(() => send(() => fsWatchSet(path, [])));
+        void tell(path, []);
       }
     });
     return dispose;

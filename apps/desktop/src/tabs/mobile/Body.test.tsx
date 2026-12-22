@@ -35,6 +35,7 @@ vi.mock('./render', () => ({
 vi.mock('../../state/store', () => ({
   errorText: (e: unknown) => (e instanceof Error ? e.message : String(e)),
   setTabData: m.setTabData,
+  state: { workspaces: [] },
 }));
 vi.mock('../../overlays', () => ({ openMenu: m.openMenu, toast: m.toast }));
 
@@ -96,10 +97,10 @@ describe('MobileBody', () => {
     mount({ path: '/ws', device: { platform: 'ios', id: 'U1', name: 'iPhone 18 Pro' } });
     await flush();
     expect(m.startStream).toHaveBeenCalledTimes(1);
-    expect(m.startStream.mock.calls[0][1]).toEqual({ platform: 'ios', id: 'U1', name: 'iPhone 18 Pro', physical: false });
+    expect(m.startStream.mock.calls[0][2]).toEqual({ platform: 'ios', id: 'U1', name: 'iPhone 18 Pro', physical: false });
     probe(host, 'mobile.home')!.click();
     await flush();
-    expect(m.home).toHaveBeenCalledWith({ platform: 'ios', id: 'U1', name: 'iPhone 18 Pro', physical: false });
+    expect(m.home).toHaveBeenCalledWith('', { platform: 'ios', id: 'U1', name: 'iPhone 18 Pro', physical: false });
     expect(m.toast).toHaveBeenCalledWith(expect.objectContaining({ kind: 'error' }));
   });
 
@@ -112,7 +113,7 @@ describe('MobileBody', () => {
     probe(host, 'mobile.device')!.click();
     await flush();
     expect(m.openMenu.mock.calls[0][2]).toMatchObject({ probe: 'mobile-device' });
-    expect(m.boot).toHaveBeenCalledWith({ platform: 'ios', id: 'U2', name: 'iPad', physical: false });
+    expect(m.boot).toHaveBeenCalledWith('', { platform: 'ios', id: 'U2', name: 'iPad', physical: false });
     expect(m.setTabData).toHaveBeenCalledWith('mobile:/ws', { path: '/ws', device: { platform: 'ios', id: 'U2', name: 'iPad', physical: false } });
   });
 
@@ -133,20 +134,20 @@ describe('MobileBody', () => {
       await vi.advanceTimersByTimeAsync(0);
       expect(m.startStream).toHaveBeenCalledTimes(1);
 
-      m.startStream.mock.calls[0][2](status('error', 'io'));
+      m.startStream.mock.calls[0][3](status('error', 'io'));
       await vi.advanceTimersByTimeAsync(1999);
       expect(m.startStream).toHaveBeenCalledTimes(1);
       await vi.advanceTimersByTimeAsync(1);
       expect(m.startStream).toHaveBeenCalledTimes(2);
 
       // 시작 명령 자체가 실패해도 다시 붙는다(두 번째는 4초 뒤).
-      m.startStream.mock.calls[1][3](new AppError('io', 'start failed'));
+      m.startStream.mock.calls[1][4](new AppError('io', 'start failed'));
       await vi.advanceTimersByTimeAsync(3999);
       expect(m.startStream).toHaveBeenCalledTimes(2);
       await vi.advanceTimersByTimeAsync(1);
       expect(m.startStream).toHaveBeenCalledTimes(3);
 
-      m.startStream.mock.calls[2][2](status('error', 'tool-missing'));
+      m.startStream.mock.calls[2][3](status('error', 'tool-missing'));
       await vi.advanceTimersByTimeAsync(120_000);
       expect(m.startStream).toHaveBeenCalledTimes(3);
     });
@@ -156,7 +157,7 @@ describe('MobileBody', () => {
       m.devices.mockResolvedValue(withDevices([{ id: 'U1', name: 'iPhone 18 Pro', state: 'booted' }]));
       mount({ path: '/ws', device: { platform: 'ios', id: 'U1', name: 'iPhone 18 Pro' } });
       await vi.advanceTimersByTimeAsync(0);
-      const onMessage = m.startStream.mock.calls[0][2];
+      const onMessage = m.startStream.mock.calls[0][3];
       onMessage(status('error', 'io'));
       await vi.advanceTimersByTimeAsync(900);
       onMessage(status('error', 'io'));

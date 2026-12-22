@@ -181,7 +181,7 @@ pub fn is_app_url(url: &Url, dev_url: Option<&Url>) -> bool {
     };
     let frame_content = match url.scheme() {
         "about" => true,
-        "asset" => url.host_str() == Some("localhost"),
+        "asset" | "abremote" => url.host_str() == Some("localhost"),
         "http" => matches!(url.host_str(), Some("127.0.0.1" | "asset.localhost")),
         _ => false,
     };
@@ -237,6 +237,7 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
+        .register_asynchronous_uri_scheme_protocol(remote::media::SCHEME, remote::media::handle)
         .invoke_handler(dispatcher())
         .on_window_event(quit::on_window_event)
         .on_page_load(|webview, payload| {

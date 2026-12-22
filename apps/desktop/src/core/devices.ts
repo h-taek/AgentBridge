@@ -59,6 +59,12 @@ export function onHostState(fn: (s: HostState, before: HostState | undefined) =>
   return () => void stateFns.delete(fn);
 }
 
+/** 원격 기기에 붙을 때마다(처음 · 다시) 부른다. 그 기기에 걸어 둔 감시 · 구독은 끊기며 사라졌으므로 여기서 다시 건다. */
+export const onHostReady = (fn: (device: Device) => void): (() => void) =>
+  onHostState((s, before) => {
+    if (s.state === 'ready' && before?.state !== 'ready') fn(s.host);
+  });
+
 function receive(m: Message): void {
   if (m.type === 'hosts') setSaved(m.hosts);
   else if (m.type === 'question') setQuestions((q) => [...q.filter((x) => x.id !== m.id), m]);

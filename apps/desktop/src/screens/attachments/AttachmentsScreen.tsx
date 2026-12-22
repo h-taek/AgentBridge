@@ -2,7 +2,7 @@
 // 배치로 보인다. 누르면 첨부 보기(목업 11), 우클릭은 세션 입력에 넣기 · Finder에 표시 · 삭제. 단축키는 마우스를 올린 카드에
 // 동작한다. attachments.changed가 오면 다시 받는다.
 import { For, Show, createEffect, createMemo, createSignal, onCleanup } from 'solid-js';
-import { convertFileSrc } from '@tauri-apps/api/core';
+import { mediaSrc } from '../../core/mediaSrc';
 import type { AttachmentFile } from '@agentbridge/ui/protocol';
 import { on, onReady, request } from '../../core/client';
 import { t } from '../../i18n';
@@ -34,7 +34,7 @@ function readThumb(path: string): Promise<Thumb> {
   const kind = cardKind(path);
   if (kind === 'tile') return Promise.resolve(null);
   return new Promise((resolve) => {
-    const src = convertFileSrc(path);
+    const src = mediaSrc(path);
     if (kind === 'image') {
       const img = new Image();
       img.onload = () => resolve(img.naturalWidth > 0 && img.naturalHeight > 0 ? { ratio: img.naturalWidth / img.naturalHeight, src } : null);

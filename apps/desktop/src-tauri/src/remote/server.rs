@@ -487,4 +487,34 @@ mod tests {
             .unwrap();
         assert_eq!(std::fs::read_to_string(&file).unwrap(), "0123456789");
     }
+
+    // 잡는 결함: 커밋 같은 쓰는 명령의 답을 못 받은 채 끊기면 화면이 끝없이 기다리거나, 다시 붙은 뒤 한 번 더 실행된다.
+    #[tokio::test]
+    async fn a_call_cut_off_fails_once_and_is_never_sent_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let sock = dir.path().join("s");
+        let listener = UnixListener::bind(&sock).unwrap();
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let log = seen.clone();
+        tokio::spawn(async move {
+            loop {
+                let (s, _) = listener.accept().await.unwrap();
+                let mut s = BufReader::new(s);
+                read_json(&mut s).await.unwrap();
+                s.write_all(&line(&reply(1, &Ok(json!({}))))).await.unwrap();
+                if let Ok(Some(v)) = read_json(&mut s).await {
+                    log.lock().unwrap().push(v["method"].clone());
+                }
+            }
+        });
+        let me = hello("laptop");
+        let c = Caller::connect(&sock, &me).await.unwrap();
+        let e = c.call("git_commit", json!({}), None).await.unwrap_err();
+        assert_eq!(e.kind, crate::error::UNAVAILABLE);
+        let e = c.call("git_push", json!({}), None).await.unwrap_err();
+        assert_eq!(e.kind, crate::error::UNAVAILABLE);
+        let again = Caller::connect(&sock, &me).await.unwrap();
+        let _ = again.call("git_status", json!({}), None).await;
+        assert_eq!(*seen.lock().unwrap(), ["git_commit", "git_status"]);
+    }
 }

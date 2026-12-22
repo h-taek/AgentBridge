@@ -6,7 +6,7 @@
 //   크기와 배율은 탭 머리 줄에 보이고(VS Code 상태 표시줄), 누르면 배율을 고른다.
 // - webm: WebKit의 webm 재생기는 디코딩은 하지만 이 앱의 투명 창에서 영상 화면을 붙이지 못한다(영상 칸이 비어 보인다). 영상
 //   요소 아래에 캔버스를 깔고 프레임마다 그려 비쳐 보이게 한다. 재생 컨트롤은 영상 요소의 것을 그대로 쓴다.
-import { convertFileSrc } from '@tauri-apps/api/core';
+import { mediaSrc } from '../../core/mediaSrc';
 import { createEffect, createSignal, Match, onCleanup, onMount, Show, Switch, untrack } from 'solid-js';
 import { t } from '../../i18n';
 import { openMenu } from '../../overlays';
@@ -278,7 +278,7 @@ export function MediaView(props: { path: string; kind: MediaKind; zoom?: ZoomCon
     if (c.changes.some((x) => affects(x.path, props.path))) setRound((n) => n + 1);
   });
   onCleanup(off);
-  const src = () => `${convertFileSrc(props.path)}${round() ? `?v=${round()}` : ''}`;
+  const src = () => `${mediaSrc(props.path)}${round() ? `?v=${round()}` : ''}`;
   const zoom = untrack(() => props.zoom) ?? createZoomControl();
   return (
     <div class="media" data-kind={props.kind} data-probe="tab.editor.media">

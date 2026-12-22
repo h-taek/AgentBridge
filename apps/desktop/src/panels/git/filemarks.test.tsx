@@ -103,9 +103,9 @@ describe('git marks in the file tree', () => {
     expect(row('/r/src/a.rs').classList.contains('git-ignored')).toBe(false);
     expect(sc.querySelector('[data-probe="files.root"] .meta')!.textContent).toBe('develop');
     // 파일 패널을 보는 동안(Git 패널이 닫혀 있어도) 그 저장소의 감시를 잡고, 패널이 사라지면 놓는다.
-    expect(gitWatchSet).toHaveBeenLastCalledWith([{ cwd: '/r', workTree: false }]);
+    expect(gitWatchSet).toHaveBeenLastCalledWith([{ cwd: '/r', workTree: false }], '');
     dispose();
     await settle();
-    expect(gitWatchSet).toHaveBeenLastCalledWith([]);
+    expect(gitWatchSet).toHaveBeenLastCalledWith([], '');
   });
 });

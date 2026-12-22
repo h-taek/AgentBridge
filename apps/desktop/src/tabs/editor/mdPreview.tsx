@@ -7,7 +7,7 @@
 import DOMPurify from 'dompurify';
 import MarkdownIt from 'markdown-it';
 import { createMemo, createRenderEffect } from 'solid-js';
-import { convertFileSrc } from '@tauri-apps/api/core';
+import { mediaSrc } from '../../core/mediaSrc';
 import { openLinkInSystemBrowser } from '../../ui/external';
 
 /** md 파일인가(미리보기를 기본으로 연다). */
@@ -50,7 +50,7 @@ export function MdPreview(props: { source: string; path: string; onScroll: (top:
         const file = localImagePath(img.getAttribute('src')!, props.path);
         if (!file) continue;
         img.addEventListener('error', () => img.setAttribute('data-missing', ''), { once: true });
-        img.setAttribute('src', convertFileSrc(file));
+        img.setAttribute('src', mediaSrc(file));
       }
     });
   return (

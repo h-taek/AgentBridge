@@ -6,7 +6,7 @@ import { Match, Show, Switch, createSignal, onCleanup, onMount } from 'solid-js'
 import { render } from 'solid-js/web';
 import { EditorState } from '@codemirror/state';
 import { EditorView } from '@codemirror/view';
-import { convertFileSrc } from '@tauri-apps/api/core';
+import { mediaSrc } from '../../core/mediaSrc';
 import { t } from '../../i18n';
 import { fsRead } from '../../panels/files/api';
 import { basename } from '../../state/actions';
@@ -41,7 +41,7 @@ function Sheet(props: { path: string; actions: AttachmentActions }) {
   const release = holdOverlay();
   const close = () => setShown(null);
   const kind = mediaKind(props.path);
-  const src = convertFileSrc(props.path);
+  const src = mediaSrc(props.path);
   const onKey = (e: KeyboardEvent) => {
     if (e.key === 'Escape') close();
     else if (e.metaKey && e.altKey && !e.shiftKey && e.code === 'KeyR') props.actions.reveal();

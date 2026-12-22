@@ -23,7 +23,7 @@ describe('startStream', () => {
     m.call.mockImplementation((command: string) =>
       command === 'mobile_stream_start' ? new Promise<number>((resolve) => (finishStart = resolve)) : Promise.resolve(),
     );
-    const handle = startStream('tab', ref, () => undefined, () => undefined);
+    const handle = startStream('', 'tab', ref, () => undefined, () => undefined);
     await tick();
     handle.stop();
     await tick();
@@ -37,10 +37,10 @@ describe('startStream', () => {
   it('stops each stream by the number the backend issued for its start', async () => {
     let issued = 100;
     m.call.mockImplementation((command: string) => Promise.resolve(command === 'mobile_stream_start' ? ++issued : undefined));
-    const first = startStream('tab', ref, () => undefined, () => undefined);
+    const first = startStream('', 'tab', ref, () => undefined, () => undefined);
     await tick();
     first.stop();
-    const second = startStream('tab', ref, () => undefined, () => undefined);
+    const second = startStream('', 'tab', ref, () => undefined, () => undefined);
     await tick();
     second.stop();
     await tick();
@@ -58,7 +58,7 @@ describe('startStream', () => {
   it('sends no stop for a start that failed', async () => {
     m.call.mockImplementation((command: string) => (command === 'mobile_stream_start' ? Promise.reject(new Error('x')) : Promise.resolve()));
     const onFail = vi.fn();
-    const handle = startStream('tab', ref, () => undefined, onFail);
+    const handle = startStream('', 'tab', ref, () => undefined, onFail);
     await tick();
     handle.stop();
     await tick();

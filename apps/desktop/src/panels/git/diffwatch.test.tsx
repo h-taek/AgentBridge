@@ -38,10 +38,10 @@ describe('diff tab watch', () => {
   it('holds the repository watch while a staged or worktree diff is open and lets go when it closes', async () => {
     const dispose = mount({ source: 'staged', cwd: '/ws', path: 'a.ts' });
     await settle();
-    expect(m.gitWatchSet).toHaveBeenLastCalledWith([{ cwd: '/ws', workTree: false }]);
+    expect(m.gitWatchSet).toHaveBeenLastCalledWith([{ cwd: '/ws', workTree: false }], '');
     dispose();
     await settle();
-    expect(m.gitWatchSet).toHaveBeenLastCalledWith([]);
+    expect(m.gitWatchSet).toHaveBeenLastCalledWith([], '');
   });
 
   it('holds no watch for a commit diff, which never changes', async () => {
@@ -55,7 +55,7 @@ describe('diff tab watch', () => {
   it('asks for the work tree too when the diff belongs to a folder outside the open workspaces', async () => {
     const dispose = mount({ source: 'worktree', cwd: '/trees/sub', path: 'a.ts' });
     await settle();
-    expect(m.gitWatchSet).toHaveBeenLastCalledWith([{ cwd: '/trees/sub', workTree: true }]);
+    expect(m.gitWatchSet).toHaveBeenLastCalledWith([{ cwd: '/trees/sub', workTree: true }], '');
     dispose();
   });
 });

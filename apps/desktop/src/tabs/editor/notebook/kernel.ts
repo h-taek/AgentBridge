@@ -3,6 +3,8 @@
 // 같은 이름 스트림은 앞 출력에 이어 붙이고(\r은 그 줄을 덮는다), clear_output(wait)은 다음 출력이 올 때 지운다,
 // update_display_data는 같은 display_id의 출력을 바꾼다.
 import { Channel } from '@tauri-apps/api/core';
+import { onHostReady } from '../../../core/devices';
+import { deviceOf, LOCAL } from '../../../core/ref';
 import { call } from '../../../invoke';
 import type { Json } from './model';
 
@@ -31,17 +33,48 @@ export interface KernelApi {
   shutdown(id: string): Promise<void>;
 }
 
+/** 원격 커널마다 다시 붙기를 그만두는 함수. */
+const reattach = new Map<string, () => void>();
+function forgetKernel(id: string): void {
+  reattach.get(id)?.();
+  reattach.delete(id);
+}
+
 export const tauriKernels: KernelApi = {
   specs: (cwd) => call<KernelSpec[]>('kernel_specs', { cwd }),
-  start: (spec, cwd, onEvent) => {
-    const ch = new Channel<KernelEvent>();
-    ch.onmessage = onEvent;
-    return call<string>('kernel_start', { spec, cwd, onEvent: ch });
+  start: async (spec, cwd, onEvent) => {
+    let seen = 0;
+    const channel = () => {
+      const ch = new Channel<KernelEvent & { seq?: number }>();
+      ch.onmessage = (e) => {
+        seen = e.seq ?? seen;
+        onEvent(e);
+      };
+      return ch;
+    };
+    const id = await call<string>('kernel_start', { spec, cwd, onEvent: channel() });
+    const device = deviceOf(id);
+    if (device !== LOCAL) {
+      // 끊긴 동안에도 원격에서 돈다. 다시 붙으면 받은 출력 뒤부터 이어 받는다. 그 사이 커널이 사라졌으면(원격 앱이 꺼짐) 끝난 것이다.
+      const off = onHostReady((d) => {
+        if (d !== device) return;
+        call<void>('kernel_attach', { id, after: seen, onEvent: channel() }).catch((e: unknown) => {
+          if ((e as { kind?: unknown }).kind !== 'not-found') return;
+          forgetKernel(id);
+          onEvent({ kind: 'exit' });
+        });
+      });
+      reattach.set(id, off);
+    }
+    return id;
   },
   execute: (id, code) => call<string>('kernel_execute', { id, code }),
   interrupt: (id) => call<void>('kernel_interrupt', { id }),
   restart: (id) => call<void>('kernel_restart', { id }),
-  shutdown: (id) => call<void>('kernel_shutdown', { id }),
+  shutdown: (id) => {
+    forgetKernel(id);
+    return call<void>('kernel_shutdown', { id });
+  },
 };
 
 /** 스트림 글의 \r(같은 줄 덮어쓰기, 진행 막대)와 \b(한 글자 지우기)를 푼다. */

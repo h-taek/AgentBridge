@@ -6,6 +6,8 @@
 // 다시 불러온 문서 앞의 문서가 늦게 보낸 알리기를 백엔드가 버린다.
 import { Channel } from '@tauri-apps/api/core';
 import { AppError, call } from '../../invoke';
+import { onHostReady, onlineHosts } from '../../core/devices';
+import { deviceOf, LOCAL, unwrapOut, wrapIn, type Device } from '../../core/ref';
 
 export interface FsEntry {
   name: string;
@@ -46,26 +48,28 @@ export interface FsChanges {
 
 // ─── 뿌리 알리기와 줄 세우기 ───
 
-let registering: Promise<void> = Promise.resolve();
+/** 기기마다 따로 센다. 느린 원격이 이 기기의 파일 명령을 붙들지 않게 한다. */
+const registering = new Map<Device, Promise<void>>();
 
 /** 뿌리 알리기를 줄 세운다(roots.ts). 다른 명령은 이 줄이 빈 뒤에 나간다. */
-export function queueRegistration(job: () => Promise<void>): Promise<void> {
-  registering = registering.then(job, job).catch(() => undefined);
-  return registering;
+export function queueRegistration(job: () => Promise<void>, device: Device = LOCAL): Promise<void> {
+  const next = (registering.get(device) ?? Promise.resolve()).then(job, job).catch(() => undefined);
+  registering.set(device, next);
+  return next;
 }
 
-async function settled(): Promise<void> {
+async function settled(device: Device): Promise<void> {
   // 같은 갱신에서 걸린 알리기(상태가 바뀐 직후의 효과)가 줄에 들어오도록 한 번 양보한다.
   await Promise.resolve();
-  await registering;
+  await registering.get(device);
 }
 
 async function fsCall<T>(command: string, args: Record<string, unknown>): Promise<T> {
-  await settled();
+  await settled(unwrapOut(args).device ?? LOCAL);
   return call<T>(command, args);
 }
 
-let generation: Promise<number> | null = null;
+const generations = new Map<Device, Promise<number>>();
 
 /** 뿌리 알리기가 지난 세대로 거절됐는지. 그러면 `resetGeneration` 뒤 알린 것을 모두 다시 보낸다(roots.ts). */
 export function isGenerationError(e: unknown): boolean {
@@ -73,28 +77,33 @@ export function isGenerationError(e: unknown): boolean {
 }
 
 /** 쥐고 있던 세대를 버린다. 다음 알리기가 세대를 다시 묻는다. */
-export function resetGeneration(): void {
-  generation = null;
+export function resetGeneration(device: Device = LOCAL): void {
+  generations.delete(device);
 }
 
 /** 쥐고 있는 세대가 백엔드의 지금 세대와 다른지(페이지 로드 훅이 그 뒤 세대를 올렸는지). 아직 쥔 것이 없으면 거짓. */
 export async function generationChanged(): Promise<boolean> {
+  const generation = generations.get(LOCAL);
   if (!generation) return false;
   const [mine, now] = await Promise.all([generation.catch(() => null), call<number>('fs_generation')]);
   return mine !== null && mine !== now;
 }
 
 /** 이 문서의 세대. 처음 한 번 묻는다(실패하면 다음에 다시). */
-function docGeneration(): Promise<number> {
-  generation ??= call<number>('fs_generation').catch((e: unknown) => {
-    generation = null;
-    throw e;
-  });
-  return generation;
+function docGeneration(device: Device): Promise<number> {
+  let g = generations.get(device);
+  if (!g) {
+    g = call<number>('fs_generation', {}, device).catch((e: unknown) => {
+      generations.delete(device);
+      throw e;
+    });
+    generations.set(device, g);
+  }
+  return g;
 }
 
 export const fsWatchSet = async (workspacePath: string, roots: string[]) =>
-  call<void>('fs_watch_set', { generation: await docGeneration(), workspacePath, roots });
+  call<void>('fs_watch_set', { generation: await docGeneration(deviceOf(workspacePath)), workspacePath, roots });
 
 export const fsList = (dir: string) => fsCall<FsEntry[]>('fs_list', { dir });
 /** `force`면 큰 파일 확인 기준을 넘어도 내용을 읽는다(사용자가 확인했다). */
@@ -128,18 +137,32 @@ export const fsFindCancel = () => fsCall<void>('fs_find_cancel', {});
 
 const listeners = new Set<(c: FsChanges) => void>();
 let subscribed: Promise<void> | null = null;
+const deliver = (msg: FsChanges) => {
+  for (const l of [...listeners]) l(msg);
+};
+
+function subscribe(device: Device): Promise<void> {
+  const channel = new Channel<FsChanges>();
+  channel.onmessage = (msg) => deliver(wrapIn(device, msg));
+  return call<void>('fs_subscribe', { channel }, device);
+}
+
+onHostReady((device) => {
+  if (subscribed) void subscribe(device).catch(() => undefined);
+});
+
+/** 끊긴 동안의 변경은 알 수 없다. 그 폴더들을 모두 다시 읽게 한다. */
+export const rescan = (workspacePath: string, roots: string[]): void =>
+  deliver({ workspacePath, changes: roots.map((path) => ({ path, kind: 'rescan' })) });
 
 /** 바뀐 경로를 받는다(100ms씩 묶여 온다). 처음 부를 때 채널을 건다. */
 export function onFsChanges(fn: (c: FsChanges) => void): () => void {
   listeners.add(fn);
-  subscribed ??= (() => {
-    const channel = new Channel<FsChanges>();
-    channel.onmessage = (msg) => {
-      for (const l of [...listeners]) l(msg);
-    };
-    return call<void>('fs_subscribe', { channel }).catch(() => {
+  if (!subscribed) {
+    subscribed = subscribe(LOCAL).catch(() => {
       subscribed = null;
     });
-  })();
+    for (const device of onlineHosts()) void subscribe(device).catch(() => undefined);
+  }
   return () => listeners.delete(fn);
 }

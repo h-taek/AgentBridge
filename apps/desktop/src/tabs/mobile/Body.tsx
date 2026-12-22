@@ -8,7 +8,10 @@ import { For, Show, createEffect, createMemo, createSignal, on, onCleanup, untra
 import { t } from '../../i18n';
 import { openMenu, toast } from '../../overlays';
 import type { Tab } from '../../state/model';
-import { errorText, setTabData } from '../../state/store';
+import { online } from '../../core/devices';
+import { deviceOf } from '../../core/ref';
+import { findTab } from '../../state/actions';
+import { errorText, setTabData, state } from '../../state/store';
 import { Chevron } from '../../ui/chevron';
 import { HeadRow } from '../../ui/controls';
 import { Icon } from '../../ui/icons';
@@ -49,6 +52,8 @@ export function MobileBody(props: { tab: Tab & { data: MobileData }; visible: bo
   let canvas!: HTMLCanvasElement;
   let nameButton!: HTMLButtonElement;
 
+  // 그 워크스페이스의 기기에 붙은 시뮬레이터 · 에뮬레이터를 본다. 탭은 다른 기기로 옮기지 않는다.
+  const host = untrack(() => deviceOf(findTab(state, props.tab.id)?.path));
   const chosen = () => props.tab.data.device;
   const current = createMemo(() => resolveDevice(list(), chosen()));
 
@@ -57,7 +62,7 @@ export function MobileBody(props: { tab: Tab & { data: MobileData }; visible: bo
   const refresh = async () => {
     const mine = ++readSeq;
     try {
-      const next = await api.devices();
+      const next = await api.devices(host);
       if (mine === readSeq) setList(next);
     } catch {
       // 다음 읽기에서 다시 본다.
@@ -81,7 +86,7 @@ export function MobileBody(props: { tab: Tab & { data: MobileData }; visible: bo
   // ─── 화면 스트림 ───
   const streamKey = createMemo(() => {
     const c = current();
-    return props.visible && c && c.info.state === 'booted' ? `${c.ref.platform}|${c.ref.id}` : null;
+    return props.visible && online(host) && c && c.info.state === 'booted' ? `${c.ref.platform}|${c.ref.id}` : null;
   });
   createEffect(
     on([streamKey, retry], ([key]) => {
@@ -116,6 +121,7 @@ export function MobileBody(props: { tab: Tab & { data: MobileData }; visible: bo
         onError: (message) => fail(t('mobile.err.decode', [message])),
       });
       const handle = api.startStream(
+          host,
         props.tab.id,
         ref,
         (data) => {
@@ -185,7 +191,7 @@ export function MobileBody(props: { tab: Tab & { data: MobileData }; visible: bo
     if (!target || !info) return;
     const ref: DeviceRef = { platform: target.platform, id: info.id, name: info.name, physical: info.physical === true };
     setTabData(props.tab.id, { ...props.tab.data, device: ref });
-    if (info.state === 'shutdown') await act(t('mobile.menu.state.booting'), () => api.boot(ref));
+    if (info.state === 'shutdown') await act(t('mobile.menu.state.booting'), () => api.boot(host, ref));
     else void refresh();
   };
 
@@ -258,7 +264,7 @@ export function MobileBody(props: { tab: Tab & { data: MobileData }; visible: bo
           aria-label={t('mobile.restart')}
           data-probe="mobile.restart"
           disabled={!ready()}
-          onClick={() => void act(t('mobile.restart'), () => api.restart(current()!.ref))}
+          onClick={() => void act(t('mobile.restart'), () => api.restart(host, current()!.ref))}
         >
           <Icon name="reload" size={15} />
         </button>
@@ -269,7 +275,7 @@ export function MobileBody(props: { tab: Tab & { data: MobileData }; visible: bo
           aria-label={t('mobile.home')}
           data-probe="mobile.home"
           disabled={!ready()}
-          onClick={() => void act(t('mobile.home'), () => api.home(current()!.ref))}
+          onClick={() => void act(t('mobile.home'), () => api.home(host, current()!.ref))}
         >
           <Icon name="home" size={15} />
         </button>
@@ -280,7 +286,7 @@ export function MobileBody(props: { tab: Tab & { data: MobileData }; visible: bo
           aria-label={t('mobile.power')}
           data-probe="mobile.power"
           disabled={!ready()}
-          onClick={() => void act(t('mobile.power'), () => api.power(current()!.ref))}
+          onClick={() => void act(t('mobile.power'), () => api.power(host, current()!.ref))}
         >
           <Icon name="power" size={15} />
         </button>

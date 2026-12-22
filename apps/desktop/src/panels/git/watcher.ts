@@ -3,38 +3,52 @@
 // 같은 틱 안의 잡기·놓기는 한 번의 목록 갱신으로 묶는다(트리가 다시 그려질 때 놓았다 바로 잡아도 백엔드는 모른다).
 import { state } from '../../state/store';
 import { rootsOf } from '../files/roots';
-import { gitWatchSet, type WatchItem } from './api';
+import { onHostReady, onlineHosts } from '../../core/devices';
+import { deviceOf, LOCAL, type Device } from '../../core/ref';
+import { forgetSubscription, gitChanged, gitWatchSet, type WatchItem } from './api';
 
 const holds = new Map<string, Map<symbol, boolean>>();
 /** 실패한 전송을 다시 보내기까지의 간격. */
 export const RETRY_MS = 1000;
 let flushing = false;
-/** 백엔드에 마지막으로 성공해서 적용된 목록(처음 문서는 빈 목록이다). 성공한 것만 적는다. */
-let applied = '[]';
+/** 기기마다 백엔드에 마지막으로 성공해서 적용된 목록(없으면 빈 목록이다). 성공한 것만 적는다. */
+const applied = new Map<Device, string>();
 let retry: ReturnType<typeof setTimeout> | undefined;
-let queue: Promise<void> = Promise.resolve();
+/** 기기마다 줄을 따로 세운다(느린 원격이 이 기기의 감시를 붙들지 않게). */
+const queues = new Map<Device, Promise<void>>();
 
-function snapshot(): WatchItem[] {
+function snapshot(device: Device): WatchItem[] {
   return [...holds.entries()]
+    .filter(([cwd]) => deviceOf(cwd) === device)
     .map(([cwd, who]) => ({ cwd, workTree: [...who.values()].some(Boolean) }))
     .sort((a, b) => (a.cwd < b.cwd ? -1 : a.cwd > b.cwd ? 1 : 0));
 }
 
 /** 그때의 최신 목록을 보낸다. 이미 적용된 목록이면 보내지 않고, 실패하면 곧 다시 보낸다. */
 function send(): void {
-  queue = queue.then(async () => {
-    const items = snapshot();
-    const key = JSON.stringify(items);
-    if (key === applied) return;
-    try {
-      await gitWatchSet(items);
-      applied = key;
-    } catch {
-      clearTimeout(retry);
-      retry = setTimeout(send, RETRY_MS);
-    }
-  });
+  // 끊긴 기기에는 보내지 않는다. 다시 붙으면 보낸다.
+  for (const device of [LOCAL, ...onlineHosts()]) queues.set(device, (queues.get(device) ?? Promise.resolve()).then(() => sendTo(device)));
 }
+
+async function sendTo(device: Device): Promise<void> {
+  const items = snapshot(device);
+  const key = JSON.stringify(items);
+  if (key === (applied.get(device) ?? '[]')) return;
+  try {
+    await gitWatchSet(items, device);
+    applied.set(device, key);
+  } catch {
+    clearTimeout(retry);
+    retry = setTimeout(send, RETRY_MS);
+  }
+}
+
+onHostReady((device) => {
+  applied.delete(device);
+  forgetSubscription(device);
+  send();
+  for (const { cwd } of snapshot(device)) gitChanged(cwd);
+});
 
 function schedule(): void {
   if (flushing) return;
@@ -77,7 +91,7 @@ export function needsWorkTree(cwd: string): boolean {
 export function resetWatchForTest(): void {
   holds.clear();
   flushing = false;
-  applied = '[]';
+  applied.clear();
   clearTimeout(retry);
-  queue = Promise.resolve();
+  queues.clear();
 }

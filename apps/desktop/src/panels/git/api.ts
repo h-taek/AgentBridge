@@ -2,6 +2,7 @@
 // 경로는 모두 저장소 맨 위 기준 '/' 구분이다. `cwd`는 패널이 보는 폴더(워크스페이스 폴더나 격리 서브의 worktree)다.
 import { Channel } from '@tauri-apps/api/core';
 import { AppError, call } from '../../invoke';
+import { LOCAL, wrapIn, type Device } from '../../core/ref';
 
 /** `M` 고침 · `A` 새로 더함 · `D` 지움 · `R` 이름 바꿈 · `C` 복사 · `T` 종류 바뀜 · `U` 추적하지 않는 새 파일 · `!` 충돌. */
 export type ChangeStatus = 'M' | 'A' | 'D' | 'R' | 'C' | 'T' | 'U' | '!';
@@ -122,29 +123,39 @@ export const gitSwitch = (cwd: string, kind: 'local' | 'remote' | 'new', name: s
   call<void>('git_switch', { cwd, kind, name });
 
 // ─── 저장소 감시 ───
-// 백엔드가 지켜보는 저장소는 하나다(마지막으로 건 폴더). 바뀌면 `{ cwd }`가 온다.
+// 기기마다 지켜볼 저장소 목록을 통째로 건다. 바뀌면 `{ cwd }`가 온다.
 
 const listeners = new Set<(cwd: string) => void>();
-let subscribed: Promise<void> | null = null;
+const subscribed = new Map<Device, Promise<void>>();
 
-function ensureSubscribed(): Promise<void> {
-  subscribed ??= (async () => {
-    const channel = new Channel<{ cwd: string }>();
-    channel.onmessage = (m) => {
-      for (const fn of listeners) fn(m.cwd);
-    };
-    await call<void>('git_subscribe', { channel });
-  })().catch((e) => {
-    subscribed = null;
-    throw e;
-  });
-  return subscribed;
+/** 감시 알림을 한 번 흘린다(원격에 다시 붙어 끊긴 동안의 변경을 모를 때도 부른다). */
+export function gitChanged(cwd: string): void {
+  for (const fn of [...listeners]) fn(cwd);
 }
+
+function ensureSubscribed(device: Device): Promise<void> {
+  let s = subscribed.get(device);
+  if (!s) {
+    s = (async () => {
+      const channel = new Channel<{ cwd: string }>();
+      channel.onmessage = (m) => gitChanged(wrapIn(device, m).cwd);
+      await call<void>('git_subscribe', { channel }, device);
+    })().catch((e) => {
+      subscribed.delete(device);
+      throw e;
+    });
+    subscribed.set(device, s);
+  }
+  return s;
+}
+
+/** 끊긴 기기의 구독은 사라졌다. 다음 감시가 새로 건다. */
+export const forgetSubscription = (device: Device): void => void subscribed.delete(device);
 
 /** 감시 알림을 듣는다. 돌려받은 함수로 그만 듣는다. */
 export function onGitChanged(fn: (cwd: string) => void): () => void {
   listeners.add(fn);
-  void ensureSubscribed().catch(() => undefined);
+  void ensureSubscribed(LOCAL).catch(() => undefined);
   return () => listeners.delete(fn);
 }
 
@@ -154,10 +165,10 @@ export interface WatchItem {
   workTree: boolean;
 }
 
-/** 감시할 저장소 전부를 정한다. 빠진 것은 풀린다. 직접 부르지 말고 `acquireWatch`(watcher.ts)를 쓴다. */
-export async function gitWatchSet(items: WatchItem[]): Promise<void> {
-  await ensureSubscribed();
-  await call<void>('git_watch_set', { items });
+/** 그 기기에서 감시할 저장소 전부를 정한다. 빠진 것은 풀린다. 직접 부르지 말고 `acquireWatch`(watcher.ts)를 쓴다. */
+export async function gitWatchSet(items: WatchItem[], device: Device = LOCAL): Promise<void> {
+  await ensureSubscribed(device);
+  await call<void>('git_watch_set', { items }, device);
 }
 
 /** 저장소가 아니라는 오류인지. */
