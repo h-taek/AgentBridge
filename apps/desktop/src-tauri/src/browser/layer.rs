@@ -1,7 +1,8 @@
 //! 브라우저 탭 웹뷰를 앱 화면(메인 웹뷰) 아래에 두는 일(spec/03 데스크톱 절, 계획 01 4.4절, research 13 11절).
 //!
 //! - 탭 웹뷰는 붙인 뒤 같은 부모(창의 contentView) 안에서 메인 아래로 옮긴다(`sink`). 앱 화면은 그 자리 바탕에 구멍을 낸다.
-//! - 메인의 `hitTest:`는 '보이는 탭 웹뷰 위이고 화면이 알린 사각형(위에 뜬 면) 밖'이면 nil을 돌려 클릭·스크롤을 아래로 넘긴다.
+//! - 메인의 `hitTest:`는 '화면이 알린 탭 자리(구멍) 안의 보이는 탭 웹뷰 위이고 위에 뜬 면 밖'이면 nil을 돌려 클릭·스크롤을
+//!   아래로 넘긴다. 구멍 밖은 앱 화면이 덮어 그리므로, 네이티브로 숨지 않은 탭 웹뷰가 남아 있어도 입력을 넘기지 않는다.
 //! - 창은 마우스 누름을 `hitTest:`를 묻지 않고 메인에 보낸다(research 13 11절). 그래서 메인의 누름·끌기·뗌과 스크롤·확대
 //!   메서드가 같은 판정으로 탭 웹뷰의 것을 대신 부른다. 끌기·뗌은 누름을 넘긴 탭으로 간다.
 //! - 파일 끌기는 `hitTest:`를 타지 않고 맨 위 뷰(메인)가 받으므로, 메인의 끌기 메서드가 같은 판정으로 탭 웹뷰의 것을 대신 부른다.
@@ -49,6 +50,8 @@ mod imp {
     static MAIN: AtomicUsize = AtomicUsize::new(0);
     /// 위에 뜬 면의 사각형(메인 CSS px). 이 안의 클릭·끌기는 메인이 받는다.
     static HITS: Mutex<Vec<[f64; 4]>> = Mutex::new(Vec::new());
+    /// 화면이 탭 웹뷰를 보여 주는 자리(구멍, 메인 CSS px). 이 밖의 클릭·끌기는 메인이 받는다.
+    static HOLES: Mutex<Vec<[f64; 4]>> = Mutex::new(Vec::new());
     /// 깔아 둔 흐림 판(뷰 포인터).
     static GLASS: Mutex<Vec<usize>> = Mutex::new(Vec::new());
     /// 끌기가 지금 넘어가 있는 탭 웹뷰(없으면 0 — 메인이 받는다).
@@ -81,22 +84,32 @@ mod imp {
         this as usize == MAIN.load(Ordering::Relaxed)
     }
 
-    /// 부모 좌표의 점 `p`가 메인이 받을 자리(위에 뜬 면)인가.
-    unsafe fn on_overlay(main: *mut AnyObject, parent: *mut AnyObject, p: NSPoint) -> bool {
+    /// 부모 좌표의 점 `p`를 메인 CSS px로.
+    unsafe fn css_point(main: *mut AnyObject, parent: *mut AnyObject, p: NSPoint) -> (f64, f64) {
         unsafe {
             let local: NSPoint = msg_send![main, convertPoint: p, fromView: parent];
             let zoom: f64 = msg_send![main, pageZoom];
-            contains(&HITS.lock().unwrap(), local.x / zoom, local.y / zoom)
+            (local.x / zoom, local.y / zoom)
         }
     }
 
-    /// 부모 좌표의 점 `p` 아래 보이는 탭 웹뷰(메인 말고 다른 WKWebView). 없으면 null.
+    /// 부모 좌표의 점 `p`가 메인이 받을 자리(위에 뜬 면)인가.
+    unsafe fn on_overlay(main: *mut AnyObject, parent: *mut AnyObject, p: NSPoint) -> bool {
+        let (x, y) = unsafe { css_point(main, parent, p) };
+        contains(&HITS.lock().unwrap(), x, y)
+    }
+
+    /// 부모 좌표의 점 `p` 아래 보이는 탭 웹뷰(메인 말고 다른 WKWebView). 화면이 알린 구멍 밖이면 null이다.
     unsafe fn tab_under(
         main: *mut AnyObject,
         parent: *mut AnyObject,
         p: NSPoint,
     ) -> *mut AnyObject {
         unsafe {
+            let (x, y) = css_point(main, parent, p);
+            if !contains(&HOLES.lock().unwrap(), x, y) {
+                return null_mut();
+            }
             let subviews: *mut AnyObject = msg_send![parent, subviews];
             let count: usize = msg_send![subviews, count];
             for i in 0..count {
@@ -457,8 +470,14 @@ mod imp {
     }
 
     /// 위에 뜬 면의 사각형과 흐림 판 자리를 바꾼다. `main`은 메인 웹뷰다.
-    pub fn set_overlays(main: *mut c_void, hits: Vec<[f64; 4]>, glass: &[Glass]) {
+    pub fn set_overlays(
+        main: *mut c_void,
+        hits: Vec<[f64; 4]>,
+        holes: Vec<[f64; 4]>,
+        glass: &[Glass],
+    ) {
         *HITS.lock().unwrap() = hits;
+        *HOLES.lock().unwrap() = holes;
         if main.is_null() {
             return;
         }
@@ -543,7 +562,13 @@ mod imp {
 
     pub fn install(_main: *mut c_void) {}
     pub fn sink(_tab: *mut c_void) {}
-    pub fn set_overlays(_main: *mut c_void, _hits: Vec<[f64; 4]>, _glass: &[Glass]) {}
+    pub fn set_overlays(
+        _main: *mut c_void,
+        _hits: Vec<[f64; 4]>,
+        _holes: Vec<[f64; 4]>,
+        _glass: &[Glass],
+    ) {
+    }
     pub fn focus_main(_main: *mut c_void) {}
 }
 

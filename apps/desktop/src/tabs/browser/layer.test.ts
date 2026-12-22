@@ -1,10 +1,11 @@
 // 탭 웹뷰 자리 구멍과 흐림 판 조각(spec/03 데스크톱 절). 기대값은 손으로 구한 좌표다.
 import { describe, expect, it, vi } from 'vitest';
 
-vi.mock('@tauri-apps/api/core', () => ({ invoke: async () => undefined }));
+const invoke = vi.fn(async (_cmd: string, _args?: unknown) => undefined);
+vi.mock('@tauri-apps/api/core', () => ({ invoke }));
 vi.mock('../../overlays', () => ({ overlayOpen: () => false }));
 
-const { glassPieces, holePath } = await import('./layer');
+const { clearHole, glassPieces, holePath, setHole } = await import('./layer');
 
 describe('holePath', () => {
   // 잡는 결함: 가운데 면(.stage)의 구멍을 창 좌표 그대로 그려 웹뷰와 어긋난 자리가 뚫리거나(웹뷰 일부가 앱 바탕에 덮인다), 상자 밖
@@ -26,5 +27,25 @@ describe('glassPieces', () => {
     const face = { x: 200, y: 150, width: 400, height: 300 };
     expect(glassPieces(face, 12, [hole])).toEqual([{ x: 300, y: 150, width: 300, height: 300, radius: 12, corners: 2 | 8 }]);
     expect(glassPieces({ x: 950, y: 150, width: 100, height: 50 }, 12, [hole])).toEqual([]);
+  });
+});
+
+describe('layer report', () => {
+  // 잡는 결함: 백엔드가 보이는 탭 자리(구멍)를 모르거나, 탭이 숨은 뒤에도 앞 자리를 들고 있다. 그러면 네이티브로 숨지 않고 남은 탭
+  // 웹뷰가 앱 화면 아래에서 그 자리의 파일 끌기 · 클릭을 가로챈다(놓을 자리 표시가 없고 놓아도 튕겨 나온다). 기대값 출처: layer.rs의
+  // 판정 — 구멍 안에서만 탭 웹뷰로 넘긴다.
+  it('reports the shown tab rects and then an empty list once the tab hides', async () => {
+    const frames: FrameRequestCallback[] = [];
+    vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => frames.push(cb));
+    const flush = () => frames.splice(0).forEach((cb) => cb(0));
+    const lastHoles = () => (invoke.mock.calls.filter((c) => c[0] === 'browser_layer_set').at(-1)?.[1] as { holes?: unknown } | undefined)?.holes;
+
+    setHole('t1', { x: 10, y: 40, width: 300, height: 200, radius: 8 });
+    flush();
+    expect(lastHoles()).toEqual([[10, 40, 300, 200]]);
+    clearHole('t1');
+    flush();
+    expect(lastHoles()).toEqual([]);
+    vi.unstubAllGlobals();
   });
 });

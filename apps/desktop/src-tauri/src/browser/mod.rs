@@ -712,17 +712,19 @@ async fn browser_real_path(path: String) -> AppResult<String> {
     Ok(real.to_string_lossy().into_owned())
 }
 
-/// 위에 뜬 면의 사각형(이 안의 클릭·끌기는 앱 화면이 받는다)과 흐림 판 자리를 알린다. 모두 메인 CSS px(layer.rs).
+/// 위에 뜬 면의 사각형(이 안의 클릭·끌기는 앱 화면이 받는다), 탭 웹뷰를 보여 주는 자리(구멍, 이 밖의 클릭·끌기도 앱 화면이
+/// 받는다)와 흐림 판 자리를 알린다. 모두 메인 CSS px(layer.rs).
 #[tauri::command]
 fn browser_layer_set<R: Runtime>(
     app: AppHandle<R>,
     hits: Vec<[f64; 4]>,
+    holes: Vec<[f64; 4]>,
     glass: Vec<layer::Glass>,
 ) -> AppResult<()> {
     let main = app
         .get_webview("main")
         .ok_or_else(|| AppError::new(NOT_FOUND, "메인 웹뷰가 없다"))?;
-    main.with_webview(move |platform| layer::set_overlays(platform.inner(), hits, &glass))
+    main.with_webview(move |platform| layer::set_overlays(platform.inner(), hits, holes, &glass))
         .map_err(tauri_error)
 }
 

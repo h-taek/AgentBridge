@@ -1,7 +1,8 @@
 // 브라우저 탭 웹뷰를 앱 화면 아래에 두는 일의 화면 쪽(spec/03 데스크톱 절, 계획 01 4.4절). 백엔드는 src-tauri/src/browser/layer.rs.
 // - 보이는 탭 웹뷰 자리(구멍)를 모아 창 바탕(body::before)과 가운데 면(.stage::before)에 clip-path 구멍을 낸다. 그 자리는 아래
 //   웹뷰가 보인다.
-// - 위에 뜬 면(.ov · .ovf · [data-layer-hit])의 사각형을 백엔드에 알린다. 그 자리의 클릭은 앱 화면이, 나머지 구멍 자리는 웹뷰가 받는다.
+// - 위에 뜬 면(.ov · .ovf · [data-layer-hit])과 구멍의 사각형을 백엔드에 알린다. 위에 뜬 면과 구멍 밖의 클릭 · 끌기는 앱 화면이,
+//   나머지 구멍 자리는 웹뷰가 받는다.
 //   메뉴 · 팝오버 · 확인 창 · 검색 창처럼 바깥을 누르면 닫히는 것이 떠 있는 동안은 창 전체를 앱 화면이 받는다.
 // - 흐림이 있는 면은 구멍과 겹치는 조각마다 흐림 판 자리를 알린다(CSS 흐림은 아래 웹뷰를 흐리지 못한다).
 // - 앱 화면의 입력 칸에 초점이 가면 키보드 초점을 앱 화면으로 돌린다(웹뷰를 누른 뒤에는 키가 웹뷰로 간다).
@@ -144,10 +145,11 @@ function frame(): void {
       }
     }
   }
-  const key = JSON.stringify([hits, glass]);
+  const shown = list.map((h): [number, number, number, number] => [n(h.x), n(h.y), n(h.width), n(h.height)]);
+  const key = JSON.stringify([hits, shown, glass]);
   if (key !== sent) {
     sent = key;
-    void invoke('browser_layer_set', { hits, glass }).catch(() => undefined);
+    void invoke('browser_layer_set', { hits, holes: shown, glass }).catch(() => undefined);
   }
   if (list.length > 0) raf = requestAnimationFrame(frame);
 }
