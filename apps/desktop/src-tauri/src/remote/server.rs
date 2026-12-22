@@ -296,6 +296,8 @@ struct Write {
     size: u64,
     #[serde(default)]
     replace: bool,
+    /// 실행 권한 등(하위 9비트).
+    mode: Option<u32>,
 }
 
 /// 받다가 그만두면 임시 파일을 지운다.
@@ -338,6 +340,10 @@ async fn write_file(s: &mut BufReader<UnixStream>, p: Write) -> AppResult<()> {
     let got = tokio::io::copy(&mut (&mut *s).take(p.size), &mut f)
         .await
         .map_err(|e| io(&e))?;
+    if let Some(mode) = p.mode {
+        f.set_permissions(std::fs::Permissions::from_mode(mode & 0o777))
+            .await?;
+    }
     f.sync_all().await?;
     drop(f);
     if got != p.size {
@@ -486,6 +492,39 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(std::fs::read_to_string(&file).unwrap(), "0123456789");
+    }
+
+    // 잡는 결함: Finder에서 놓은 폴더의 안이 빠지거나 실행 권한이 사라지고, 같은 이름이 있는데 묻지 않고 덮는다.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn copying_in_brings_folders_whole_and_asks_before_replacing() {
+        use crate::remote::copy::{Dest, into_dir};
+        let dir = tempfile::tempdir().unwrap();
+        let sock = hub(dir.path()).await;
+        let (from, to) = (dir.path().join("from/d"), dir.path().join("to"));
+        std::fs::create_dir_all(from.join("sub")).unwrap();
+        std::fs::create_dir_all(&to).unwrap();
+        std::fs::write(from.join("sub/run.sh"), "new").unwrap();
+        let x = std::fs::Permissions::from_mode(0o755);
+        std::fs::set_permissions(from.join("sub/run.sh"), x).unwrap();
+        let me = hello("laptop");
+        let caller = Caller::connect(&sock, &me).await.unwrap();
+        let dest = Dest {
+            caller: &caller,
+            sock: &sock,
+            me: &me,
+        };
+        into_dir(&dest, vec![from.clone()], &to, false)
+            .await
+            .unwrap();
+        let there = to.join("d/sub/run.sh");
+        assert_eq!(std::fs::read_to_string(&there).unwrap(), "new");
+        let mode = std::fs::metadata(&there).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o755);
+
+        std::fs::write(&there, "mine").unwrap();
+        let e = into_dir(&dest, vec![from], &to, false).await.unwrap_err();
+        assert_eq!(e.data.unwrap()["names"], json!(["d"]));
+        assert_eq!(std::fs::read_to_string(&there).unwrap(), "mine");
     }
 
     // 잡는 결함: 커밋 같은 쓰는 명령의 답을 못 받은 채 끊기면 화면이 끝없이 기다리거나, 다시 붙은 뒤 한 번 더 실행된다.

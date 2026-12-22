@@ -1,10 +1,13 @@
 // 새 세션 화면(spec/02 6.2절, 목업 03). 폴더를 고르고 하니스·모델·추론 강도를 골라 첫 지시를 보내 세션을 시작한다.
 // 열린 워크스페이스가 없을 때 가운데에 오는 시작 화면이기도 하다. 탭바가 없다.
-import { For, Show, createComputed, createEffect, createRoot, createSignal, onCleanup, onMount, untrack } from 'solid-js';
+import { For, Show, createComputed, createEffect, createMemo, createRoot, createSignal, onCleanup, onMount, untrack } from 'solid-js';
 import { unwrap } from 'solid-js/store';
 import { open as openDialog } from '@tauri-apps/plugin-dialog';
 import { readAppSettings } from '../../app_store/api';
 import { on } from '../../core/client';
+import { online } from '../../core/devices';
+import { deviceOf, LOCAL } from '../../core/ref';
+import { uploadTemp } from '../../core/upload';
 import { isNoFolder, scratchpadPath } from '../../shell/scratchpad';
 import { t } from '../../i18n';
 import { toast } from '../../overlays';
@@ -13,6 +16,7 @@ import { clearNewSessionDraft, openWorkspace, setCenter, setNewSessionFolder, st
 import { Chevron } from '../../ui/chevron';
 import { StatusDot } from '../../ui/dot';
 import type { NewSessionDraft } from '../../state/model';
+import { HostMark } from '../../ui/HostMark';
 import { Icon } from '../../ui/icons';
 import { loadCatalog, stillMissing } from './catalog';
 import { canRestoreInto, composerEmpty, noteSubmission, watchCreate, watching, whenFree } from './created';
@@ -33,7 +37,7 @@ import {
 } from './draft';
 import { Floor } from './Floor';
 import { formatSize, harnessName, runSubmit, type SubmitDeps } from './model';
-import { currentPick, effortLabel, openFolderPicker, openModelPicker } from './Pickers';
+import { currentPick, effortLabel, openFolderPicker, openModelPicker, pickedDevice } from './Pickers';
 import { Snow } from './Snow';
 import './new-session.css';
 
@@ -100,15 +104,23 @@ export function NewSession() {
   const [filesH, setFilesH] = createSignal(0);
   const [grow, setGrow] = createSignal(0);
 
-  const canSend = () => !busy() && !watching() && folder() !== null && (prompt().trim() !== '' || files().length > 0);
+  const canSend = () => !busy() && !watching() && folder() !== null && online(pickedDevice()) && (prompt().trim() !== '' || files().length > 0);
+
+  // 고른 폴더의 기기가 바뀌면 그 기기의 하니스와 모델을 받는다.
+  const ready = createMemo(() => (online(pickedDevice()) ? pickedDevice() : null));
+  createEffect(() => {
+    const device = ready();
+    if (device !== null) void loadCatalog(device);
+  });
 
   onMount(() => {
     text.focus();
-    void loadCatalog();
     void readAppSettings()
       .then((s) => setSnow(s.appearance.snow))
       .catch(() => undefined);
-    const off = on('settings.changed', () => void loadCatalog());
+    const off = on('settings.changed', (_p, _epoch, device = LOCAL) => {
+      if (device === pickedDevice()) void loadCatalog(device);
+    });
     const ro = new ResizeObserver(() => setFilesH(filesEl.offsetHeight));
     ro.observe(filesEl);
     onCleanup(() => {
@@ -188,19 +200,24 @@ export function NewSession() {
     // 첫 await 전에 잠그고 그때의 값을 잡는다: 설치 재조회 중 다시 눌러도 같은 첫 지시로 탭이 둘 열리지 않는다.
     setBusy(true);
     const chosen = harness();
+    const device = deviceOf(target);
     const pick = currentPick();
     const submitted = prompt();
     const sent = files();
     const sentIds = sent.map((f) => f.id).join();
     try {
-      if (await stillMissing(chosen)) {
+      if (await stillMissing(chosen, device)) {
         void toast({ kind: 'error', message: t('newSession.err.missingHarness', [harnessName(chosen)]) });
         return;
       }
+      // 이 기기의 파일은 그 기기의 임시 폴더로 올린 뒤 그 경로로 붙인다.
+      const paths = await Promise.all(
+        sent.map((f) => (deviceOf(f.path) === device ? f.path : uploadTemp(device, f.path))),
+      );
       const result = await runSubmit(deps, {
         folder: target,
         text: submitted,
-        files: sent.map((f) => f.path),
+        files: paths,
         harness: chosen,
         model: pick.model?.id,
         effort: pick.effort,
@@ -304,6 +321,7 @@ export function NewSession() {
           >
             <Icon name="folder" />
             <span>{folder() ? folderName(folder()!) : t('newSession.folder.none')}</span>
+            <HostMark at={folder() ?? ''} />
             <Chevron dir="down" kind="dropdown" />
           </button>
           <span class="sp" />

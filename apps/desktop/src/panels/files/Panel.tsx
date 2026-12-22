@@ -5,7 +5,8 @@
 // 큰 폴더를 위해 스크롤 영역에 걸친 줄만 그리고(위아래는 빈 칸으로 높이만 채운다), 고른 줄이 화면 밖이면 스크롤해 보인다.
 // 줄의 git 표시(이름 색·M/U 글자)는 git/marks.ts가 주고, 뿌리 머리의 브랜치 이름도 거기서 온다.
 import { For, Match, Show, Switch, createEffect, createMemo, createSignal, on, onCleanup, onMount, untrack } from 'solid-js';
-import { homeDir } from '@tauri-apps/api/path';
+import { homeOf } from '../../core/home';
+import { deviceOf, LOCAL, pathOf } from '../../core/ref';
 import { t } from '../../i18n';
 import { openMenu, type MenuItem } from '../../overlays';
 import { state } from '../../state/store';
@@ -31,8 +32,6 @@ const OVERSCAN = 240;
 
 const heightOf = (v: View) => (v.type === 'root' ? ROOT_ROW : ROW);
 
-const [home, setHome] = createSignal<string | null>(null);
-let homeAsked = false;
 
 export function FilesBody(props: { workspacePath: string; cwd: string }) {
   return (
@@ -161,9 +160,6 @@ function Tree(props: { tree: FileTree }) {
         ro.disconnect();
       });
     }
-    if (homeAsked) return;
-    homeAsked = true;
-    homeDir().then(setHome, () => undefined);
   });
   // 고른 줄이 화면 밖이면 스크롤해 보인다: 고를 때(키보드 이동·활성 편집기 따라가기), 고른 줄이 목록에 나타날 때(위 폴더를 다
   // 읽었을 때), 패널이 다시 붙을 때 — 보이지 않는 줄에 ⌘⌫ 같은 키가 걸리지 않게.
@@ -295,7 +291,7 @@ function Tree(props: { tree: FileTree }) {
     const items: MenuItem[] = [
       { id: 'newFile', label: t('files.newFile'), disabled: ro },
       { id: 'newFolder', label: t('files.newFolder'), disabled: ro },
-      { id: 'reveal', label: t('files.reveal'), keybinding: '⌥⌘R', disabled: ro },
+      ...(deviceOf(row.path) === LOCAL ? [{ id: 'reveal', label: t('files.reveal'), keybinding: '⌥⌘R', disabled: ro }] : []),
       { separator: true },
       { id: 'copyPath', label: t('files.copyPath'), keybinding: '⌥⌘C' },
       { id: 'copyRelativePath', label: t('files.copyRelativePath'), keybinding: '⇧⌥⌘C' },
@@ -312,7 +308,7 @@ function Tree(props: { tree: FileTree }) {
     if (!tree.isPicked(row.path)) tree.select(row.path, true);
     const ro = tree.preview();
     const picked = await openMenu(new DOMRect(e.clientX, e.clientY, 0, 0), [
-      { id: 'reveal', label: t('files.reveal'), keybinding: '⌥⌘R', disabled: ro },
+      ...(deviceOf(row.path) === LOCAL ? [{ id: 'reveal', label: t('files.reveal'), keybinding: '⌥⌘R', disabled: ro }] : []),
       { id: 'copyPath', label: t('files.copyPath'), keybinding: '⌥⌘C' },
       { separator: true },
       { id: 'removeRoot', label: t('files.removeRoot'), disabled: ro || row.path === tree.key },
@@ -499,7 +495,7 @@ function RootHeader(props: {
       classList={{ sel: props.tree.isPicked(props.row.path) }}
       data-probe="files.root"
       data-path={props.row.path}
-      title={props.row.path}
+      title={pathOf(props.row.path)}
       onClick={(e) => props.onClick(e)}
       onPointerDown={(e) => props.onPointerDown(e)}
       onContextMenu={(e) => props.onMenu(e)}
@@ -508,7 +504,7 @@ function RootHeader(props: {
       <span class="rn">{name()}</span>
       {/* 레포 뿌리는 브랜치 이름을, 더한 뿌리는 부모 폴더를 흐리게 적는다. */}
       <span class="meta" data-slot={extra() ? undefined : 'git-branch'}>
-        {extra() ? tildeParent(props.row.path, home()) : props.tree.preview() ? '' : (branchOf(props.row.path) ?? '')}
+        {extra() ? tildeParent(pathOf(props.row.path), homeOf(deviceOf(props.row.path))) : props.tree.preview() ? '' : (branchOf(props.row.path) ?? '')}
       </span>
     </div>
   );
@@ -553,7 +549,7 @@ function FileRow(props: {
       <Show
         when={renaming()}
         fallback={
-          <span class="nm" title={props.row.path}>
+          <span class="nm" title={pathOf(props.row.path)}>
             {props.row.label}
           </span>
         }

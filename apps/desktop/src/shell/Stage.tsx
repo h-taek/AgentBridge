@@ -7,6 +7,8 @@
 // 마운트되지 않는다(세션 탭 몸체는 onCleanup에서 detach한다, spec/02 2.1절). DOM을 옮기지 않으니 iframe도 다시 불러오지 않는다.
 // 모든 탭 몸체는 늘 마운트해 두고 가린다.
 import { For, Index, Show, createEffect, createMemo, createSignal, onCleanup, onMount } from 'solid-js';
+import { connectHost, hostState, online } from '../core/devices';
+import { deviceOf, pathOf, type Device } from '../core/ref';
 import { Dynamic } from 'solid-js/web';
 import { t } from '../i18n';
 import { openMenu } from '../overlays';
@@ -348,6 +350,7 @@ function BodyFrame(props: { id: string; visible: string[] }) {
   const focused = () => shown() && state.focusPath === place()!.path && workspace()!.focusGroupId === place()!.groupId;
   const rect = () => (place() ? rects().get(place()!.groupId) : undefined);
   const kind = () => (place() ? getTabKind(place()!.tab.kind) : undefined);
+  const host = () => deviceOf(place()?.path);
   // 몸체에 넘기는 탭·종류는 마지막 값을 쥔다. 탭이 닫히는 그 갱신에서 몸체 안 계산이 먼저 돌아 사라진 값을 읽으면(Show의
   // keyed 접근자) 오류가 나 갱신 전체가 멈춘다(탭이 닫히지 않는다).
   const lastTab = createMemo<Tab | undefined>((prev) => place()?.tab ?? prev);
@@ -370,12 +373,35 @@ function BodyFrame(props: { id: string; visible: string[] }) {
       }
       onPointerDown={() => focusTab(props.id)}
     >
+      <OfflineBand host={host()} />
       <Show when={place()}>
         <Show when={kind()} fallback={<div class="vbody">{lastTab()?.title}</div>}>
-          <Dynamic component={lastKind()!.Body} tab={lastTab() as never} visible={shown()} focused={focused()} />
+          {/* 끊긴 동안 입력을 막는다. 브라우저 탭은 이 기기에서 도는 페이지라 그대로 둔다. */}
+          <div class="bodyin" inert={!online(host()) && lastTab()?.kind !== 'browser'}>
+            <Dynamic component={lastKind()!.Body} tab={lastTab() as never} visible={shown()} focused={focused()} />
+          </div>
         </Show>
       </Show>
     </div>
+  );
+}
+
+/** 끊긴 원격 탭 위의 띠. 저절로 다시 붙는 중이 아니면 '다시 연결'을 둔다(spec/02 6.12절). */
+function OfflineBand(props: { host: Device }) {
+  const s = () => hostState(props.host);
+  const text = () => (s()?.state === 'connecting' ? 'connecting' : s()?.retrying ? 'retrying' : 'offline');
+  return (
+    <Show when={!online(props.host)}>
+      <div class="offband" data-probe="shell.offline">
+        <span>{t(`remote.band.${text()}`, [props.host])}</span>
+        <span class="sp" />
+        <Show when={text() === 'offline'}>
+          <button type="button" class="btn2" onClick={() => void connectHost(props.host)}>
+            {t('remote.reconnect')}
+          </button>
+        </Show>
+      </div>
+    </Show>
   );
 }
 
@@ -393,7 +419,7 @@ function EmptySplit() {
         <div class="es-list">
           <For each={others()}>
             {(w) => (
-              <button type="button" class="es-row" title={w.path} onClick={() => focusWorkspace(w.path)}>
+              <button type="button" class="es-row" title={pathOf(w.path)} onClick={() => focusWorkspace(w.path)}>
                 <Icon name="folder" size={14} />
                 <span>{w.path.split('/').pop()}</span>
               </button>
@@ -574,7 +600,8 @@ function TabIcon(props: { tab: Tab | undefined }) {
 
 /** 그룹 탭 줄 끝 '+': 이 그룹에 새 탭(세션 · 터미널 · 브라우저 · 모바일 · 모니터)을 연다. */
 async function addTab(path: string, gid: string, button: HTMLElement): Promise<void> {
-  if (Object.keys(catalog().install).length === 0) await refreshInstall();
+  const device = deviceOf(path);
+  if (Object.keys(catalog(device).install).length === 0) await refreshInstall(device);
   const picked = await openMenu(
     button.getBoundingClientRect(),
     [
@@ -583,9 +610,9 @@ async function addTab(path: string, gid: string, button: HTMLElement): Promise<v
         label: t('shell.addTab.session'),
         children: HARNESSES.map((h) => ({
           id: `session:${h}`,
-          label: isMissing(h) ? `${harnessName(h)} · ${t('newSession.harness.missing')}` : harnessName(h),
+          label: isMissing(h, device) ? `${harnessName(h)} · ${t('newSession.harness.missing')}` : harnessName(h),
           dot: { harness: h, activity: 'idle' as const },
-          disabled: isMissing(h),
+          disabled: isMissing(h, device),
         })),
       },
       { id: 'terminal', label: t('shell.addTab.terminal') },

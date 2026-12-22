@@ -1,7 +1,7 @@
 // 새 세션 화면이 쓰는 값. 화면이 사라졌다 다시 떠도(보드와 오가기) 쓰던 글·파일·고른 값이 남도록 모듈에 둔다.
 // 제출이 끝나야 글과 파일이 비워진다.
 import { createSignal } from 'solid-js';
-import { convertFileSrc } from '@tauri-apps/api/core';
+import { mediaSrc } from '../../core/mediaSrc';
 import type { Harness } from '@agentbridge/ui/protocol';
 import { fsSize } from '../../panels/files/api';
 import { basename } from '../../state/actions';
@@ -37,7 +37,7 @@ export async function attach(paths: readonly string[]): Promise<void> {
       path,
       name: basename(path),
       size: sizes[i],
-      preview: mediaKind(path) === 'image' ? convertFileSrc(path) : undefined,
+      preview: mediaKind(path) === 'image' ? mediaSrc(path) : undefined,
     })),
   ]);
 }

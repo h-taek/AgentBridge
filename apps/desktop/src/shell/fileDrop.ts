@@ -7,6 +7,8 @@
 //   - Shift 놓기: 세션 · 터미널 탭이면 경로를 입력에 넣는다. 끄는 도중 Shift가 한 번 보이면 놓을 때까지 유지한다(익스텐션의
 //     래치). 그동안 그 터미널 자리 안쪽 8px에 점선 테두리를 띄우고, 넣지 못하면 결과를 2.6초 띄운다.
 import { listen } from '@tauri-apps/api/event';
+import { deviceOf, LOCAL, type Device } from '../core/ref';
+import { uploadInto } from '../core/upload';
 import { t } from '../i18n';
 import { AppError } from '../invoke';
 import { confirm, toast } from '../overlays';
@@ -38,6 +40,13 @@ const REPORT_MS = 2600;
 let drag: Drag | null = null;
 let zone: HTMLElement | null = null;
 let reportTimer: ReturnType<typeof setTimeout> | undefined;
+
+/** 그 칸이 든 프로젝트의 기기. */
+const deviceIn = (gid: string): Device => deviceOf(state.workspaces.find((w) => gid in w.groups)?.path);
+
+/** Shift로 놓은 것을 그 탭이 받는가. 원격 세션에는 Finder의 파일만 첨부로 올린다(폴더와 터미널은 받지 않는다). */
+const accepts = (d: Drag, tab: LiveTab, device: Device): boolean =>
+  d.source === 'tree' || device === LOCAL || (tab.kind === 'session' && !d.dirs.includes(true));
 
 /** 그 칸에 보이는 탭이 세션 · 터미널이면 그 탭. */
 function liveIn(gid: string): LiveTab | undefined {
@@ -84,8 +93,11 @@ function decide(x: number, y: number): Decision {
   }
   const target = fileDropTarget(x, y);
   if (!target) return null;
+  const device = deviceIn(target.gid);
+  // 파일 트리의 줄은 기기가 다른 프로젝트의 칸에 놓을 수 없다.
+  if (drag.source === 'tree' && drag.paths.some((p) => deviceOf(p) !== device)) return null;
   const tab = liveIn(target.gid);
-  if (drag.shift && tab) return { kind: 'insert', tab };
+  if (drag.shift && tab && accepts(drag, tab, device)) return { kind: 'insert', tab };
   return { kind: 'open', gid: target.gid, zone: target.zone };
 }
 
@@ -116,6 +128,11 @@ function report(tab: LiveTab, message: string): void {
   reportTimer = setTimeout(hideZone, REPORT_MS);
 }
 
+function takesShift(gid: string): boolean {
+  const tab = liveIn(gid);
+  return !!drag && !!tab && accepts(drag, tab, deviceIn(gid));
+}
+
 function render(d: Decision): void {
   markInto(d?.kind === 'copy' ? d.dir : null);
   if (d?.kind === 'copy') {
@@ -129,7 +146,7 @@ function render(d: Decision): void {
     return;
   }
   hideZone();
-  showFileDrop(d ? { gid: d.gid, zone: d.zone, prompt: d.zone === 'center' && !!liveIn(d.gid) } : null);
+  showFileDrop(d ? { gid: d.gid, zone: d.zone, prompt: d.zone === 'center' && takesShift(d.gid) } : null);
 }
 
 function clear(): void {
@@ -187,8 +204,10 @@ const failed = (e: unknown) => void toast({ kind: 'error', message: t('files.fai
 
 /** Finder 항목을 폴더로 복사한다. 같은 이름이 있으면 바꿀지 묻고, 바꾸면 있던 것은 휴지통으로 간다(spec/02 6.3절). */
 async function copyInto(paths: string[], dir: string): Promise<void> {
+  // 원격 폴더면 올려 복사한다.
+  const copy = (replace: boolean) => (deviceOf(dir) === LOCAL ? fsCopy(paths, dir, replace) : uploadInto(paths, dir, replace));
   try {
-    await fsCopy(paths, dir, false);
+    await copy(false);
     return;
   } catch (e) {
     const names = takenNames(e);
@@ -203,18 +222,22 @@ async function copyInto(paths: string[], dir: string): Promise<void> {
     });
     if (pick !== 'replace') return;
   }
-  await fsCopy(paths, dir, true).catch(failed);
+  await copy(true).catch(failed);
 }
 
 /** 그냥 놓기: 파일은 탭으로, Finder 폴더는 새 프로젝트로. 트리 줄은 칸 밖에 놓으면 아무 일도 없고, 트리 폴더는 열 것이 없다(VS Code와 같다). */
 function open(source: DragSource, paths: string[], dirs: boolean[], d: Decision): void {
   if (source === 'tree' && d?.kind !== 'open') return;
+  // 칸 밖에 놓은 파일은 초점 프로젝트에 열린다.
+  const device = d?.kind === 'open' ? deviceIn(d.gid) : deviceOf(state.focusPath);
+  if (source === 'finder' && device !== LOCAL && dirs.includes(false)) void toast({ kind: 'info', message: t('remote.drop') });
   let first = true;
   paths.forEach((p, i) => {
     if (dirs[i]) {
       if (source === 'finder') openWorkspace(p);
       return;
     }
+    if (deviceOf(p) !== device) return;
     if (d?.kind === 'open' && first) openFileTabIn(p, d.gid, d.zone);
     else openFileTab(p);
     first = false;

@@ -109,6 +109,19 @@ const PATHS: Record<string, () => JSX.Element> = {
     </>
   ),
   x: () => <path d="M7 7l10 10M17 7L7 17" />,
+  // 원격 기기(모니터). 끊기면 사선을 긋는다.
+  host: () => (
+    <>
+      <rect x="3" y="4" width="18" height="12.5" rx="2" />
+      <path d="M8.5 20.5h7M12 16.5v4" />
+    </>
+  ),
+  'host-off': () => (
+    <>
+      <path d="M7.5 4H19a2 2 0 0 1 2 2v8.5a2 2 0 0 1-.9 1.7M16 16.5H5a2 2 0 0 1-2-2V6a2 2 0 0 1 1.2-1.8" />
+      <path d="M8.5 20.5h7M12 16.5v4M4 3.5l16 16" />
+    </>
+  ),
   phone: () => (
     <>
       <rect x="7" y="3" width="10" height="18" rx="2" />

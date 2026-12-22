@@ -2,12 +2,14 @@
 import { createEffect, createSignal, on, onCleanup, onMount, Show, untrack } from 'solid-js';
 import { buildPagePrompt, buildViewerPrompt } from '@agentbridge/ui/payload';
 import { on as onCore, onReady, request } from '../../core/client';
+import { reach } from '../../core/ports';
+import { deviceOf, LOCAL, pathOf } from '../../core/ref';
 import { t } from '../../i18n';
-import { fsList } from '../../panels/files/api';
+import { fsList, fsRealPath } from '../../panels/files/api';
 import { state } from '../../state/store';
 import { Icon } from '../../ui/icons';
 import { AddressBar } from './AddressBar';
-import { realPath, reload } from './api';
+import { reload } from './api';
 import { docRelativePath, fileCandidates, fileTitle, registeredPath, webCandidates, type PageState } from './viewerModel';
 import { WebPage } from './WebPage';
 import { agentTabId } from './agent/owners';
@@ -41,6 +43,7 @@ export function FileViewer(props: {
   const [detail, setDetail] = createSignal('');
   const [fresh, setFresh] = createSignal(false);
   const [viewingFile, setViewingFile] = createSignal(true);
+  const device = untrack(() => deviceOf(props.workspacePath));
   let agent = false;
   let pickedUrl = '';
   let viewerId: string | null = null;
@@ -55,7 +58,7 @@ export function FileViewer(props: {
   function closeViewer() {
     const id = viewerId;
     viewerId = null;
-    if (id) void request('viewer.close', { viewerId: id }).catch(() => undefined);
+    if (id) void request('viewer.close', { viewerId: id }, device).catch(() => undefined);
   }
   async function start(file: string, root: string) {
     const gen = ++generation;
@@ -70,15 +73,17 @@ export function FileViewer(props: {
     setPageState('loading');
     setDetail('');
     rootNow = root;
-    realRoot = realPath(root).catch(() => null);
+    realRoot = fsRealPath(root).catch(() => null);
     try {
       const opened = await request('viewer.open', { root, file });
       if (disposed || gen !== generation) {
-        void request('viewer.close', { viewerId: opened.viewerId }).catch(() => undefined);
+        void request('viewer.close', { viewerId: opened.viewerId }, device).catch(() => undefined);
         return;
       }
       viewerId = opened.viewerId;
-      setSrc(opened.url);
+      const url = await reach(device, opened.url);
+      if (disposed || gen !== generation) return;
+      setSrc(url);
       setPageState('');
     } catch {
       if (disposed || gen !== generation) return;
@@ -96,7 +101,7 @@ export function FileViewer(props: {
     try { parsed = new URL(url); } catch { return; }
     if (parsed.origin !== new URL(src()!).origin) return;
     try {
-      const result = await request('viewer.resolve', { viewerId: id, url: parsed.pathname });
+      const result = await request('viewer.resolve', { viewerId: id, url: parsed.pathname }, device);
       const mapped = registeredPath(result.file, await realRoot, rootNow);
       if (disposed || viewerId !== id || navigation !== nav) return;
       confirmed = nav;
@@ -138,8 +143,8 @@ export function FileViewer(props: {
     void reload(props.tabId).catch(() => undefined);
   }
   onMount(() => {
-    const offChanged = onCore('viewer.fileChanged', (p) => { if (p.viewerId === viewerId) void fileChanged(); });
-    const offReady = onReady((r) => { if (r.reconnected) void start(page(), props.root); });
+    const offChanged = onCore('viewer.fileChanged', (p, _epoch, from = LOCAL) => { if (from === device && p.viewerId === viewerId) void fileChanged(); });
+    const offReady = onReady((r) => { if (r.reconnected && (r.device ?? LOCAL) === device) void start(page(), props.root); });
     onCleanup(() => { offChanged(); offReady(); });
     void start(props.file, props.root);
   });
@@ -152,10 +157,10 @@ export function FileViewer(props: {
 
   const source = () => <><Show when={fresh()}><span class="bfresh" title={t('browser.freshHint')} data-probe="browser.top.fresh"><Icon name="check" size={12} />{t('browser.fresh')}</span></Show><span class="ib" role="button" title={t('browser.source')} data-probe="browser.top.source" onClick={() => props.onSource(page())}><Icon name="file" size={15} /></span></>;
   return <>
-    <Show when={src()} fallback={<AddressBar value={page()} icon="file" onSubmit={props.onSubmit} error={props.addressError} right={source()} />}>
+    <Show when={src()} fallback={<AddressBar value={pathOf(page())} icon="file" onSubmit={props.onSubmit} error={props.addressError} right={source()} />}>
       {(url) => <WebPage
         tabId={props.tabId} workspacePath={props.workspacePath} url={url()} loadUrl={url()}
-        display={viewingFile() ? { value: page(), icon: 'file' } : undefined} extraRight={viewingFile() ? source() : undefined}
+        display={viewingFile() ? { value: pathOf(page()), icon: 'file' } : undefined} extraRight={viewingFile() ? source() : undefined}
         visible={props.visible && pageState() !== 'missing'} hideStage={pageState() === 'missing'} focused={props.focused}
         onSubmit={props.onSubmit} addressError={props.addressError} onReport={(address, title) => { if (!viewingFile() && new URL(address).origin !== new URL(url()).origin) props.onWebReport?.(address, title); }} onFocus={props.onFocus}
         candidates={() => viewingFile() ? fileCandidates(state.sessions[props.workspacePath] ?? [], page()) : webCandidates(state.sessions[props.workspacePath] ?? [])}
@@ -168,7 +173,7 @@ export function FileViewer(props: {
         acceptPick={(picked) => !viewingFile() || picked.nav === confirmed ? null : t('browser.pageChecking')}
         buildPrompt={(session, el, note, picked) => {
           const ref = picked.ref ? { tab: agentTabId(props.tabId), ref: picked.ref } : undefined;
-          return viewingFile() ? buildViewerPrompt(docRelativePath(session.cwd, page()), el, note, ref) : buildPagePrompt(pickedUrl, el, note, ref);
+          return viewingFile() ? buildViewerPrompt(docRelativePath(pathOf(session.cwd), pathOf(page())), el, note, ref) : buildPagePrompt(pickedUrl, el, note, ref);
         }}
       />}
     </Show>

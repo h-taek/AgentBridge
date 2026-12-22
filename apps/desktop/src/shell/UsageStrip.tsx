@@ -2,9 +2,11 @@
 // 결과는 메모리에만 둔다. core가 5분마다 갱신하고 바뀌면 usage.changed를 보낸다.
 import colors from '@agentbridge/assets/colors.json';
 import type { Harness, UsageSnapshot } from '@agentbridge/ui/protocol';
-import { For, Show, createSignal, onCleanup } from 'solid-js';
+import { For, Show, createEffect, createMemo, createSignal, on as track, onCleanup } from 'solid-js';
 import { on, onReady, request } from '../core/client';
+import { deviceOf } from '../core/ref';
 import { t } from '../i18n';
+import { state } from '../state/store';
 import { openPopover } from '../overlays';
 import { meters, type Meter } from './usageModel';
 
@@ -15,9 +17,14 @@ const CIRC = 2 * Math.PI * R;
 
 const [snapshots, setSnapshots] = createSignal<UsageSnapshot[]>([]);
 
+/** 초점 프로젝트의 기기 것을 보인다. */
+const focusDevice = () => deviceOf(state.focusPath);
+
 async function load(method: 'usage.get' | 'usage.refresh'): Promise<void> {
   try {
-    setSnapshots((await request(method, {})).snapshots);
+    const device = focusDevice();
+    const { snapshots } = await request(method, {}, device);
+    if (device === focusDevice()) setSnapshots(snapshots);
   } catch {
     // 조회 실패는 core가 하니스마다 status로 알린다. 요청 자체가 실패하면 지난 값을 둔다.
   }
@@ -56,7 +63,13 @@ function Tooltip(props: { m: Meter }) {
 }
 
 export function UsageStrip() {
-  void load('usage.get');
+  createEffect(
+    track(createMemo(focusDevice), (_, before) => {
+      // 다른 기기의 숫자를 남기지 않는다.
+      if (before !== undefined) setSnapshots([]);
+      void load('usage.get');
+    }),
+  );
   const offs = [on('usage.changed', () => void load('usage.get')), onReady(() => void load('usage.get'))];
   onCleanup(() => offs.forEach((off) => off()));
   const list = () => meters(snapshots(), Date.now());

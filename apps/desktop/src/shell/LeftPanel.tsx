@@ -13,7 +13,10 @@ import { findSessionTab, listedEntry } from '../state/actions';
 import { forgetWorkspace, openContext, openNewSession, openSessionTab, openWorkspace, refreshSessions, resizeLeft, setCenter, setLeft, startSession, state, errorText } from '../state/store';
 import { catalog, isMissing, refreshInstall } from '../screens/new-session/catalog';
 import { HARNESSES, harnessName } from '../screens/new-session/model';
-import { pickWorkspaceFolder, requestCloseWorkspaces } from './actions';
+import { openWorkspaceMenu, requestCloseWorkspaces } from './actions';
+import { online } from '../core/devices';
+import { deviceOf } from '../core/ref';
+import { HostMark } from '../ui/HostMark';
 import { Chevron } from '../ui/chevron';
 import { StatusDot } from '../ui/dot';
 import { Icon } from '../ui/icons';
@@ -111,7 +114,7 @@ export function LeftPanel() {
               setProjectLimit(PROJECTS_FIRST);
               setLeft({ listOpen: !state.left.listOpen });
             }}
-            add={{ title: t('shell.left.openFolder'), probe: 'shell.left.open-folder', run: () => void pickWorkspaceFolder() }}
+            add={{ title: t('shell.left.openFolder'), probe: 'shell.left.open-folder', run: (button) => void openWorkspaceMenu(button) }}
           />
           <Show when={state.left.listOpen}>
             <For each={paths().slice(0, projectLimit())}>{(path) => <WorkspaceSessions path={path} />}</For>
@@ -163,7 +166,7 @@ function GroupHead(props: {
   toggle: () => void;
   class?: string;
   /** 머리 오른쪽 '+'(프로젝트: 폴더 열기, 최근: 새 세션). */
-  add?: { title: string; probe: string; run: () => void };
+  add?: { title: string; probe: string; run: (button: HTMLElement) => void };
 }) {
   return (
     <div
@@ -194,7 +197,7 @@ function GroupHead(props: {
         {(a) => (
           <>
             <span class="sp" />
-            <button type="button" class="add" title={a().title} data-probe={a().probe} onClick={() => a().run()}>
+            <button type="button" class="add" title={a().title} data-probe={a().probe} onClick={(e) => a().run(e.currentTarget)}>
               <Icon name="plus" size={13} />
             </button>
           </>
@@ -207,7 +210,7 @@ function GroupHead(props: {
 /** '최근' 묶음: 모든 워크스페이스의 메인 세션을 최근 활동 순으로. 처음엔 접혀 있다. 줄을 누르면 그 세션 탭을 연다. */
 function Recent() {
   const now = useNow();
-  const list = createMemo(() => recentSessions(state.listed.map((path) => ({ path, entries: toEntries(state.sessions[path] ?? []) }))));
+  const list = createMemo(() => recentSessions(state.listed.filter((p) => online(deviceOf(p))).map((path) => ({ path, entries: toEntries(state.sessions[path] ?? []) }))));
   const [renaming, setRenaming] = createSignal<{ id: string; text: string } | null>(null);
   // '폴더 없음' 세션은 이 묶음에만 보이므로 여기서도 이름 바꾸기 · 삭제를 한다.
   const showMenu = (anchor: DOMRect, r: { path: string; entry: SessionEntry }) =>
@@ -265,7 +268,10 @@ function Recent() {
                   />
                 )}
               </Show>
-              <span class="r">{agoText(r.entry.lastActiveAt, now())}</span>
+              <span class="r">
+                {agoText(r.entry.lastActiveAt, now())}
+                <HostMark at={r.path} size={13} />
+              </span>
             </div>
           )}
         </For>
@@ -279,18 +285,19 @@ const rowKey = (r: Row) => (r.type === 'more' ? 'more' : `${r.type}:${r.entry.se
 function WorkspaceSessions(props: { path: string }) {
   const now = useNow();
   const title = () => listedEntry(state, props.path)?.title ?? '';
+  const device = () => deviceOf(props.path);
   // 윗단 탭이 닫혀 있다(목록에만 남은 워크스페이스).
   const closed = () => !state.workspaces.some((w) => w.path === props.path);
   // '+': 새 세션 화면으로 가지 않고 하니스를 고르는 메뉴를 띄워, 고르면 이 워크스페이스에 세션 탭을 바로 연다(첫 글 없이).
   const addSession = async (button: HTMLElement) => {
-    if (Object.keys(catalog().install).length === 0) await refreshInstall();
+    if (Object.keys(catalog(device()).install).length === 0) await refreshInstall(device());
     const picked = await openMenu(
       button.getBoundingClientRect(),
       HARNESSES.map((h) => ({
         id: h,
-        label: isMissing(h) ? `${harnessName(h)} · ${t('newSession.harness.missing')}` : harnessName(h),
+        label: isMissing(h, device()) ? `${harnessName(h)} · ${t('newSession.harness.missing')}` : harnessName(h),
         dot: { harness: h, activity: 'idle' as const },
-        disabled: isMissing(h),
+        disabled: isMissing(h, device()),
       })),
       { probe: 'overlay.left-add-session', returnFocus: button },
     );
@@ -352,7 +359,7 @@ function WorkspaceSessions(props: { path: string }) {
     <>
       <div
         class="wh"
-        classList={{ shown: open(), closed: closed() }}
+        classList={{ shown: open(), closed: closed(), offline: !online(device()) }}
         role="button"
         tabindex={0}
         aria-expanded={open()}
@@ -402,6 +409,7 @@ function WorkspaceSessions(props: { path: string }) {
         <button type="button" class="add" title={t('shell.left.addSession')} onClick={(e) => void addSession(e.currentTarget)}>
           <Icon name="plus" size={13} />
         </button>
+        <HostMark at={props.path} />
       </div>
       <Show when={open()}>
         <For each={keys()}>
@@ -479,7 +487,7 @@ function EntryRow(props: RowProps & { row: Exclude<Row, { type: 'more' }> }) {
   return (
     <div
       class="row"
-      classList={{ child: props.row.type === 'sub', closed: !e().open, sel: selected() }}
+      classList={{ child: props.row.type === 'sub', closed: !e().open, sel: selected(), offline: !online(deviceOf(props.workspacePath)) }}
       role="button"
       tabindex={0}
       data-nav

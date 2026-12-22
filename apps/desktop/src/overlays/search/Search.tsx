@@ -3,10 +3,13 @@
 import { For, Show, createEffect, createMemo, createSignal, on, onCleanup, onMount, untrack } from 'solid-js';
 import { allCommands, runCommand } from '../../commands/registry';
 import { request } from '../../core/client';
+import { online } from '../../core/devices';
+import { byDevice, deviceOf, LOCAL } from '../../core/ref';
 import { t, tEnglish } from '../../i18n';
 import { fsFind, fsFindCancel } from '../../panels/files/api';
 import { timeAgo } from '../../shell/sessionRows';
 import { findSessionTab, openContext, openFileTab, openSessionTab, state, workspaceOfSession } from '../../state/store';
+import { HostMark } from '../../ui/HostMark';
 import { Icon } from '../../ui/icons';
 import { StatusDot } from '../../ui/dot';
 import { holdOverlay, toast } from '..';
@@ -77,22 +80,31 @@ function Panel() {
   const parsed = createMemo(() => parseInput(raw()));
   // 최근 실행한 명령(창이 뜰 때 한 번 읽는다). 명령만 찾을 때 맨 위 묶음이 되고 첫 줄이 골라져 있어 ↵로 바로 다시 실행한다.
   const recent = recentCommands();
-  const workspaces = () => state.workspaces;
+  // 끊긴 기기의 것은 다시 붙을 때까지 뺀다.
+  const workspaces = () => state.workspaces.filter((w) => online(deviceOf(w.path)));
 
   const searcher = createSearcher({
     debounceMs: DEBOUNCE_MS,
     onChange: setSlow,
     conversations: async (text) => {
-      const ids = workspaces().flatMap((w) => (w.workspaceId ? [w.workspaceId] : []));
-      if (ids.length === 0) return [];
-      const r = await request('search.query', { text, workspaceIds: ids });
-      return conversationRows(r.conversations, workspaces());
+      // 기기마다 그 기기의 워크스페이스만 물어 합친다. 원격 하나가 답하지 못하면 그 기기 것만 빠진다.
+      const found = await Promise.all(
+        byDevice(workspaces(), (w) => deviceOf(w.path)).map(async ([device, list]) => {
+          const ids = list.flatMap((w) => (w.workspaceId ? [w.workspaceId] : []));
+          if (ids.length === 0) return [];
+          const r = request('search.query', { text, workspaceIds: ids }).then((x) => x.conversations);
+          return device === LOCAL ? r : r.catch(() => []);
+        }),
+      );
+      const hits = found.flat();
+      if (found.length > 1) hits.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+      return conversationRows(hits, workspaces());
     },
     files: async (text) => {
       const path = state.focusPath;
       return path ? fileRows(await fsFind(path, text, FILE_LIMIT)) : [];
     },
-    cancelFiles: () => void fsFindCancel().catch(() => undefined),
+    cancelFiles: () => void fsFindCancel(deviceOf(state.focusPath)).catch(() => undefined),
   });
 
   createEffect(() => {
@@ -228,6 +240,7 @@ function Panel() {
                               <Hl text={row.sub} needle={parsed().text} />
                             </small>
                           </span>
+                          <HostMark at={row.at ?? ''} />
                           <Show when={row.when ?? row.keys}>
                             <span class="w2" data-probe="search.row.when">
                               {row.when ? ago(row.when) : <For each={row.keys}>{(k) => <kbd>{k}</kbd>}</For>}

@@ -217,6 +217,18 @@ async fn the_same_machine_is_attached_once() {
 }
 
 // 진짜 `ssh`로 물음 · 원격 명령 · 소켓 포워딩이 도는지 본다. `sshd`가 필요해 기본으로는 돌지 않는다:
+// 잡는 결함: 포워딩이 이 기기에서 돌던 개발 서버를 가려, 이 기기 프로젝트의 브라우저 탭이 원격 페이지를 보인다.
+#[tokio::test]
+async fn a_port_someone_listens_on_is_left_alone() {
+    for ip in ["0.0.0.0", "127.0.0.1", "::1"] {
+        let server = tokio::net::TcpListener::bind((ip, 0)).await.unwrap();
+        let port = server.local_addr().unwrap().port();
+        assert_ne!(open_port(port).await.unwrap(), port, "{ip}");
+        drop(server);
+        assert_eq!(open_port(port).await.unwrap(), port, "{ip}");
+    }
+}
+
 // AGENTBRIDGE_TEST_SSH_CONFIG=<설정> AGENTBRIDGE_TEST_SSH_PASSPHRASE=<키 암호> cargo test --lib real_ssh -- --ignored
 // 설정에는 처음 보는 호스트 키이고 암호 걸린 키를 쓰는 `Host real`이 있어야 한다.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -266,6 +278,28 @@ async fn real_ssh_asks_forwards_and_reconnects() {
         .call("fs_list", json!({ "dir": rig.dir.path() }), None)
         .await;
     assert!(r.is_ok(), "{r:?}");
+    // sshd가 이 기기에 있어 원격 포트는 이 기기도 쓰는 포트다: 빈 포트로 잇고, 그 포트로 원격 서버가 답한다.
+    let server = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = server.local_addr().unwrap().port();
+    let local = live.port(port, None).await.unwrap();
+    assert_ne!(local, port);
+    assert_eq!(live.port(port, None).await.unwrap(), local);
+    // 포트를 떠보는 연결도 서버에 닿으므로 오는 연결마다 답한다.
+    tokio::spawn(async move {
+        while let Ok((mut to, _)) = server.accept().await {
+            let _ = tokio::io::AsyncWriteExt::write_all(&mut to, b"hi").await;
+        }
+    });
+    let mut from = tokio::net::TcpStream::connect(("127.0.0.1", local))
+        .await
+        .unwrap();
+    let mut got = [0; 2];
+    let read = tokio::io::AsyncReadExt::read_exact(&mut from, &mut got);
+    tokio::time::timeout(Duration::from_secs(10), read)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(&got, b"hi");
     let pid = live.master.lock().await.pid().unwrap();
     drop(live);
     unsafe { libc::kill(pid as i32, libc::SIGKILL) };

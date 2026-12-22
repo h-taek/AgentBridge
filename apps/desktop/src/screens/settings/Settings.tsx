@@ -1,12 +1,17 @@
 // 설정 화면(명세 6.8절, 목업 09). 창 전체를 쓴다. 왼쪽은 '앱으로 돌아가기', 설정 검색, 목차(앱 · AgentBridge · UI), 가운데는 고른 페이지다.
-import { For, Show, createSignal, onCleanup, onMount } from 'solid-js';
+import { For, Show, createEffect, createSignal, on, onCleanup, untrack } from 'solid-js';
 import { Dynamic } from 'solid-js/web';
 import type { Component } from 'solid-js';
 import { t } from '../../i18n';
 import { Chevron } from '../../ui/chevron';
 import { Icon } from '../../ui/icons';
 import { goBack } from './back';
-import { startSettingsData } from './data';
+import { connectHost, online, savedHosts } from '../../core/devices';
+import { deviceOf, LOCAL, type Device } from '../../core/ref';
+import { state } from '../../state/store';
+import { device, setDevice, startSettingsData } from './data';
+import { Hosts } from './pages/Hosts';
+import { Row } from './parts';
 import { Browser } from './pages/Browser';
 import { Agents } from './pages/Agents';
 import { Appearance } from './pages/Appearance';
@@ -16,7 +21,7 @@ import { License } from './pages/License';
 import { Models } from './pages/Models';
 import { Shortcuts } from './pages/Shortcuts';
 import { Usage } from './pages/Usage';
-import { matchPages, PAGE_GROUPS, type PageId } from './model';
+import { HOST_PAGES, matchPages, PAGE_GROUPS, type PageId } from './model';
 
 const BODY: Record<PageId, Component> = {
   browser: Browser,
@@ -28,17 +33,29 @@ const BODY: Record<PageId, Component> = {
   usage: Usage,
   appearance: Appearance,
   license: License,
+  hosts: Hosts,
 };
 
 export function Settings() {
-  const [page, setPage] = createSignal<PageId>('general');
-  const [query, setQuery] = createSignal('');
-  onMount(() => {
-    const stop = startSettingsData();
-    onCleanup(stop);
+  // 초점 프로젝트의 기기 탭이 골라져 있다.
+  const first = untrack(() => deviceOf(state.focusPath));
+  setDevice(savedHosts().some((h) => h.name === first) ? first : LOCAL);
+  const [page, setPage] = createSignal<PageId>(untrack(device) === LOCAL ? 'general' : 'agents');
+  const pick = (to: Device) => {
+    if (to !== LOCAL && !HOST_PAGES.includes(page())) setPage('agents');
+    setDevice(to);
+  };
+  // 고른 호스트를 목록에서 뺐다.
+  createEffect(() => {
+    if (device() !== LOCAL && !savedHosts().some((h) => h.name === device())) pick(LOCAL);
   });
+  const [query, setQuery] = createSignal('');
+  createEffect(on(device, () => onCleanup(startSettingsData())));
   const groups = () =>
-    PAGE_GROUPS.map((g) => ({ id: g.id, pages: matchPages(g.pages, query(), t) })).filter((g) => g.pages.length > 0);
+    (online(device()) ? PAGE_GROUPS : [])
+      .map((g) => ({ id: g.id, pages: device() === LOCAL ? g.pages : g.pages.filter((p) => HOST_PAGES.includes(p)) }))
+      .map((g) => ({ id: g.id, pages: matchPages(g.pages, query(), t) }))
+      .filter((g) => g.pages.length > 0);
   return (
     <div class="settings" data-probe="settings.root">
       <aside class="snav" data-probe="settings.nav">
@@ -46,6 +63,17 @@ export function Settings() {
           <Chevron dir="left" kind="toggle" />
           {t('settings.back')}
         </button>
+        <Show when={savedHosts().length > 0}>
+          <div class="devtabs" role="tablist" data-probe="settings.devices">
+            <For each={[LOCAL, ...savedHosts().map((h) => h.name)]}>
+              {(d) => (
+                <button type="button" role="tab" aria-selected={device() === d} classList={{ on: device() === d }} onClick={() => pick(d)}>
+                  {d === LOCAL ? t('settings.device.user') : d}
+                </button>
+              )}
+            </For>
+          </div>
+        </Show>
         <label class="sfind">
           <Icon name="search" size={14} />
           <input
@@ -77,17 +105,35 @@ export function Settings() {
               </>
             )}
           </For>
-          <Show when={groups().length === 0}>
+          <Show when={groups().length === 0 && online(device())}>
             <p class="dim pad">{t('settings.search.empty')}</p>
           </Show>
         </div>
       </aside>
       <main class="sbody">
-        <div class="swrap" data-probe={`settings.page.${page()}`}>
-          <h1>{t(`settings.nav.${page()}`)}</h1>
-          <Dynamic component={BODY[page()]} />
-        </div>
+        <Show when={online(device())} fallback={<Offline host={device()} />}>
+          <div class="swrap" data-probe={`settings.page.${page()}`}>
+            <h1>{t(`settings.nav.${page()}`)}</h1>
+            <Dynamic component={BODY[page()]} />
+          </div>
+        </Show>
       </main>
+    </div>
+  );
+}
+
+/** 끊긴 호스트의 탭. */
+function Offline(props: { host: Device }) {
+  return (
+    <div class="swrap" data-probe="settings.page.offline">
+      <h1>{props.host}</h1>
+      <section class="ssec">
+        <Row id="offline" name={t('remote.offline')}>
+          <button type="button" class="btn" onClick={() => void connectHost(props.host)}>
+            {t('remote.reconnect')}
+          </button>
+        </Row>
+      </section>
     </div>
   );
 }

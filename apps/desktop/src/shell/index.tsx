@@ -8,6 +8,8 @@ import '../commands/all';
 import { listenKeybindings } from '../commands/registry';
 import { startWebPageKeys } from '../commands/webPageKeys';
 import { conn } from '../core/client';
+import { mountRemoteDialogs } from '../overlays/remote';
+import { startRemotes } from './remotes';
 import { setLanguage, t } from '../i18n';
 import { OverlayHost } from '../overlays/host';
 import { getScreen } from '../screens/registry';
@@ -35,8 +37,10 @@ export function Shell() {
     // core 연결은 client 모듈을 불러오는 순간 채널을 건다. 상태를 한 번 읽어 그 모듈을 확실히 띄운다.
     void conn();
     listenFileDrops();
+    mountRemoteDialogs();
     const offs = [
       connectStore(),
+      startRemotes(),
       startNotices(),
       startWhatsNew(),
       startConnectionScreens(),

@@ -9,12 +9,13 @@ import { DEFAULT_APP_SETTINGS } from '../../app_store/files';
 import { mention } from '@agentbridge/ui/mention';
 import { attachSession, connOf, on, onReady, request } from '../../core/client';
 import { deviceOf, LOCAL, pathOf } from '../../core/ref';
+import { uploadTemp } from '../../core/upload';
 import { t } from '../../i18n';
 import { toast } from '../../overlays';
 import { beforeQuit } from '../../shell/quit';
 import { findTab } from '../../state/actions';
 import type { PendingSession, SessionTabData, Tab } from '../../state/model';
-import { closeTab, focusTab, openNewSession, setTabData, state } from '../../state/store';
+import { closeTab, focusTab, openedByUser, openNewSession, setTabData, state } from '../../state/store';
 import { errorText, SessionController, type SessionSource } from './controller';
 import { shellQuote } from './drop';
 import { attachNow, live, takeWaitingPaths } from './live';
@@ -27,7 +28,7 @@ export type SessionKindId = 'session' | 'terminal';
 function createSource(workspacePath: string, pending: PendingSession, shell: string | null): SessionSource {
   if ('shell' in pending) return { create: { workspacePath, kind: 'shell', ...(shell ? { shell } : {}) } };
   const { harness, model, effort, files } = pending;
-  const prompt = composePrompt(pending.prompt, files ?? []);
+  const prompt = composePrompt(pending.prompt, (files ?? []).map(pathOf));
   return {
     create: {
       workspacePath,
@@ -87,6 +88,7 @@ export function SessionBody(props: {
    */
   async function dropFiles(dropped: string[], dirs: boolean[]): Promise<string | null> {
     if (!ctl) return null;
+    // 원격 세션이면 이 기기의 파일을 그 기기로 올린 뒤 첨부로 넣는다(폴더와 터미널은 끌어 놓기가 거른다).
     const unique = [...new Set(dropped)];
     if (kind === 'terminal') {
       insertPaths(unique);
@@ -105,8 +107,8 @@ export function SessionBody(props: {
         }
         try {
           if (!workspaceId) throw new Error(t('session.drop.noWorkspace'));
-          const saved = (await request('attachment.import', { workspaceId, sessionId: ctl.sessionId ?? '', path: p })).path;
-          parts.push(mention(saved, cwd));
+          const saved = (await request('attachment.import', { workspaceId, sessionId: ctl.sessionId ?? '', path: device === LOCAL ? p : await uploadTemp(device, p) })).path;
+          parts.push(mentionOf(saved));
         } catch (e) {
           failed ??= t('session.drop.failed', [p.split('/').pop() || p, errorText(e)]);
         }
@@ -206,6 +208,7 @@ export function SessionBody(props: {
         source,
         {
           remote: device !== LOCAL,
+          resume: 'sessionId' in data && openedByUser.delete(data.sessionId),
           assigned: (sessionId) => {
             // 탭 데이터를 바꾸면 pending이 사라지므로 붙인 파일을 먼저 잡는다.
             const picked = 'pending' in data && !('shell' in data.pending) ? data.pending.files : undefined;

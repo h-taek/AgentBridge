@@ -626,8 +626,24 @@ async fn browser_input<R: Runtime>(
 }
 
 #[tauri::command]
-async fn browser_read_files(paths: Vec<String>) -> AppResult<Vec<files::FileData>> {
-    files::read(paths).await
+async fn browser_read_files<R: Runtime>(
+    app: AppHandle<R>,
+    paths: Vec<String>,
+    device: Option<String>,
+) -> AppResult<Vec<files::FileData>> {
+    let Some(host) = device.filter(|d| !d.is_empty()) else {
+        return files::read(paths).await;
+    };
+    let remotes = app
+        .state::<std::sync::Arc<crate::remote::Remotes>>()
+        .inner()
+        .clone();
+    let mut out = Vec::with_capacity(paths.len());
+    for path in paths {
+        let bytes = remotes.read(&host, &path).await?;
+        out.push(files::data(&path, bytes));
+    }
+    Ok(out)
 }
 
 #[tauri::command]
@@ -705,13 +721,6 @@ async fn browser_open_external(url: String) -> AppResult<()> {
     }
 }
 
-/// 폴더의 실제 경로(심볼릭 링크를 푼 것). 워크스페이스 HTML 뷰어가 돌려주는 실제 경로를 등록한 뿌리 기준 경로로 되돌리는 데 쓴다.
-#[tauri::command]
-async fn browser_real_path(path: String) -> AppResult<String> {
-    let real = tokio::fs::canonicalize(&path).await?;
-    Ok(real.to_string_lossy().into_owned())
-}
-
 /// 위에 뜬 면의 사각형(이 안의 클릭·끌기는 앱 화면이 받는다), 탭 웹뷰를 보여 주는 자리(구멍, 이 밖의 클릭·끌기도 앱 화면이
 /// 받는다)와 흐림 판 자리를 알린다. 모두 메인 CSS px(layer.rs).
 #[tauri::command]
@@ -758,7 +767,6 @@ pub fn handler<R: Runtime>() -> impl Fn(Invoke<R>) -> bool + Send + Sync + 'stat
         browser_close,
         browser_dialog_answer,
         browser_open_external,
-        browser_real_path,
         browser_layer_set,
         browser_layer_focus
     ]
@@ -805,7 +813,7 @@ mod tests {
         ipc::{CallbackFn, InvokeBody},
     };
 
-    const COMMANDS: [&str; 21] = [
+    const COMMANDS: [&str; 20] = [
         "browser_subscribe",
         "browser_open",
         "browser_call",
@@ -824,7 +832,6 @@ mod tests {
         "browser_close",
         "browser_dialog_answer",
         "browser_open_external",
-        "browser_real_path",
         "browser_layer_set",
         "browser_layer_focus",
     ];

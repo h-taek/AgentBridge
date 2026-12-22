@@ -7,6 +7,7 @@
 
 pub mod askpass;
 pub mod config;
+pub mod copy;
 pub mod host;
 pub mod identity;
 pub mod media;
@@ -72,6 +73,48 @@ impl Remotes {
             return wire::mobile_stream(&sock, self.hosts.me(), params, sink).await;
         }
         live.caller.call(command, params, sink).await
+    }
+
+    /// 이 기기의 파일을 원격으로 올린다. `dir`이 없으면 임시 폴더다.
+    async fn copy(
+        &self,
+        host: &str,
+        sources: Vec<PathBuf>,
+        dir: Option<PathBuf>,
+        replace: bool,
+    ) -> AppResult<Vec<Value>> {
+        let live = self.hosts.live(host)?;
+        let sock = self.hosts.socket(host, "desktop")?;
+        let dest = copy::Dest {
+            caller: &live.caller,
+            sock: &sock,
+            me: self.hosts.me(),
+        };
+        if let Some(dir) = dir {
+            copy::into_dir(&dest, sources, &dir, replace).await?;
+            return Ok(vec![]);
+        }
+        let mut out = vec![];
+        for s in sources {
+            out.push(copy::to_temp(&dest, &s).await?);
+        }
+        Ok(out)
+    }
+
+    /// 원격 파일 하나를 읽는다.
+    pub async fn read(&self, host: &str, path: &str) -> AppResult<Vec<u8>> {
+        use tokio::io::AsyncReadExt;
+        self.hosts.live(host)?;
+        let sock = self.hosts.socket(host, "desktop")?;
+        let (head, s) =
+            wire::open_bytes(&sock, self.hosts.me(), "file.read", json!({ "path": path })).await?;
+        let size = head["size"].as_u64().unwrap_or_default();
+        let mut out = vec![];
+        s.take(size).read_to_end(&mut out).await?;
+        if out.len() as u64 != size {
+            return Err(wire::gone());
+        }
+        Ok(out)
     }
 
     /// 화면이 새 문서를 불러왔다. 붙어 있는 앱들이 앞 문서의 감시 · 구독 · 커널을 버리게 한다.
@@ -175,6 +218,32 @@ async fn remote_answer(
     Ok(())
 }
 
+/// 이 기기의 파일을 그 호스트로 올린다. `dir`이 없으면 그 기기의 임시 폴더에 두고 놓인 경로들을 돌려준다.
+#[tauri::command]
+async fn remote_copy(
+    remotes: State<'_, Arc<Remotes>>,
+    host: String,
+    sources: Vec<PathBuf>,
+    dir: Option<PathBuf>,
+    replace: Option<bool>,
+) -> AppResult<Vec<Value>> {
+    let remotes = remotes.inner().clone();
+    remotes
+        .copy(&host, sources, dir, replace.unwrap_or(false))
+        .await
+}
+
+/// 그 호스트의 `localhost:port`를 이 기기의 포트로 잇고 그 포트를 돌려준다.
+#[tauri::command]
+async fn remote_port(
+    remotes: State<'_, Arc<Remotes>>,
+    host: String,
+    port: u16,
+    prefer: Option<u16>,
+) -> AppResult<u16> {
+    remotes.hosts.live(&host)?.port(port, prefer).await
+}
+
 /// 붙인 호스트 목록 · 연결 상태 · `ssh`의 물음을 받는다. 지금 것부터 온다.
 #[tauri::command]
 async fn remote_subscribe(
@@ -197,6 +266,8 @@ pub fn handler<R: Runtime>() -> impl Fn(Invoke<R>) -> bool + Send + Sync + 'stat
         remote_disconnect,
         remote_forget,
         remote_answer,
+        remote_copy,
+        remote_port,
         remote_subscribe
     ]
 }

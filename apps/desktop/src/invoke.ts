@@ -27,7 +27,7 @@ export function toAppError(e: unknown): AppError {
 
 const ROUTED = /^(fs|git|github|kernel|mobile)_/;
 /** 답이 글자(또는 글자 목록)인 명령의 뜻. */
-const PATH_RESULT: ReadonlySet<string> = new Set(['fs_copy', 'git_toplevel']);
+const PATH_RESULT: ReadonlySet<string> = new Set(['fs_copy', 'fs_real_path', 'git_toplevel']);
 
 async function routed<T>(command: string, args: Record<string, unknown>, at: Device | undefined): Promise<T> {
   let { device = at, value } = unwrapOut(args);

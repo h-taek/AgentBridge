@@ -10,6 +10,8 @@ import { dropWorkspace as dropWorkspaceAction, findWorkspace } from '../state/ac
 import { focusWorkspace, setCenter, setLeft, setRightPanel, state, closeSplit, moveWorkspace, dropWorkspace } from '../state/store';
 import { Icon } from '../ui/icons';
 import { copyText, pickWorkspaceFolder, requestCloseWorkspaces, revealInFinder } from './actions';
+import { deviceOf, LOCAL, pathOf } from '../core/ref';
+import { HostMark } from '../ui/HostMark';
 import { workspaceName } from './scratchpad';
 
 const SEP = '\u0000';
@@ -124,7 +126,7 @@ async function workspaceMenu(path: string, anchor: DOMRect): Promise<void> {
     { id: 'right', label: t('shell.menu.closeRight'), disabled: i === paths.length - 1 },
     { separator: true },
     ...(inSplit ? [{ id: 'unsplit', label: t('shell.menu.closeSplit') }, { separator: true as const }] : []),
-    { id: 'reveal', label: t('shell.menu.reveal') },
+    ...(deviceOf(path) === LOCAL ? [{ id: 'reveal', label: t('shell.menu.reveal') }] : []),
     { id: 'copy', label: t('shell.menu.copyPath') },
   ], { probe: 'overlay.rc-wtab' });
   switch (picked) {
@@ -139,7 +141,7 @@ async function workspaceMenu(path: string, anchor: DOMRect): Promise<void> {
     case 'reveal':
       return void revealInFinder(path);
     case 'copy':
-      return void copyText(path);
+      return void copyText(pathOf(path));
   }
 }
 
@@ -310,7 +312,7 @@ function WorkspaceTab(props: { path: string; inPair?: boolean }) {
       role="tab"
       tabindex={tabbable() ? 0 : -1}
       aria-selected={focused()}
-      title={props.path}
+      title={pathOf(props.path)}
       data-probe="shell.tabbar.tab"
       data-path={props.path}
       onClick={() => {
@@ -328,6 +330,7 @@ function WorkspaceTab(props: { path: string; inPair?: boolean }) {
         {workspaceName(w()?.title ?? '', props.path)}
       </span>
       <span class="sp" />
+      <HostMark at={props.path} />
       <button
         type="button"
         class="x"

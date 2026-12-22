@@ -8,7 +8,8 @@ import type { LanguageSupport } from '@codemirror/language';
 import { MergeView } from '@codemirror/merge';
 import { Compartment, EditorState } from '@codemirror/state';
 import { EditorView } from '@codemirror/view';
-import { homeDir } from '@tauri-apps/api/path';
+import { homeOf } from '../../core/home';
+import { deviceOf, pathOf } from '../../core/ref';
 import { t } from '../../i18n';
 import { toast } from '../../overlays';
 import { fsRead, fsWrite, onFsChanges } from '../../panels/files/api';
@@ -36,8 +37,6 @@ export interface EditorTabData {
 
 export { docs };
 
-const [home, setHome] = createSignal<string | null>(null);
-let homeAsked = false;
 
 /** 바뀐 경로가 이 파일이거나 그 위 폴더다. */
 const affects = (changed: string, path: string) => changed === path || path.startsWith(`${changed}/`);
@@ -57,11 +56,10 @@ export function FileTabBody(props: BodyProps) {
 
 export function shownPathOf(tabId: string, path: string): string {
   const ws = findTab(state, tabId)?.path ?? null;
-  return displayPath(path, ws ? rootsOf(ws) : [], home());
+  return displayPath(pathOf(path), ws ? rootsOf(ws).map(pathOf) : [], homeOf(deviceOf(path)));
 }
 
 function MediaBody(props: BodyProps & { kind: NonNullable<ReturnType<typeof mediaKind>> }) {
-  askHome();
   const zoom = createZoomControl();
   return (
     <div class="ed" data-visible={props.visible}>
@@ -77,12 +75,6 @@ function MediaBody(props: BodyProps & { kind: NonNullable<ReturnType<typeof medi
       <MediaView path={props.tab.data.path} kind={props.kind} zoom={zoom} focused={props.focused} />
     </div>
   );
-}
-
-export function askHome(): void {
-  if (homeAsked) return;
-  homeAsked = true;
-  homeDir().then(setHome, () => undefined);
 }
 
 export function EditorBody(props: BodyProps) {
@@ -122,7 +114,6 @@ export function EditorBody(props: BodyProps) {
 
   const workspacePath = () => findTab(state, props.tab.id)?.path ?? null;
   const shownPath = () => shownPathOf(props.tab.id, props.tab.data.path);
-  askHome();
 
   const applyLanguage = (path: string) => {
     void loadLanguage(path).then((loaded) => {

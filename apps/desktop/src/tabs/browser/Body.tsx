@@ -1,13 +1,16 @@
 // 브라우저 탭 몸체. 파일에서 외부로 이동한 탭은 뷰어와 웹뷰를 유지해 뒤로 이동할 수 있다.
 import { createMemo, createSignal, Match, Switch } from 'solid-js';
-import { homeDir } from '@tauri-apps/api/path';
+import { online } from '../../core/devices';
+import { homeOf } from '../../core/home';
+import { missingPort, openPort, reach, toLocal, toRemote } from '../../core/ports';
+import { deviceOf, pathOf, refOf } from '../../core/ref';
 import { t } from '../../i18n';
 import { rootsOf } from '../../panels/files/roots';
 import { findTab } from '../../state/actions';
 import type { Tab } from '../../state/model';
-import { closeTab, focusTab, openFileTab, setTabData, state } from '../../state/store';
+import { closeTab, focusTab, openFileTab, setTabData, errorText, state } from '../../state/store';
 import { AddressBar } from './AddressBar';
-import { classifyAddress, type Target } from './address';
+import { classifyAddress } from './address';
 import { FileViewer } from './FileViewer';
 import { WebPage } from './WebPage';
 import { navigate } from './api';
@@ -24,18 +27,31 @@ export interface BrowserTabData {
   title?: string;
 }
 
-const [home, setHome] = createSignal<string | null>(null);
-let homeAsked = false;
-
 export function BrowserBody(props: { tab: Tab & { data: BrowserTabData }; visible: boolean; focused: boolean }) {
-  if (!homeAsked) {
-    homeAsked = true;
-    homeDir().then(setHome, () => undefined);
-  }
   createEffect(() => noteNavigation(props.tab.id, props.tab.data.address));
   const workspacePath = () => findTab(state, props.tab.id)?.path ?? '';
-  const roots = () => (workspacePath() ? rootsOf(workspacePath()) : []);
+  // 주소는 그 워크스페이스의 기기 안에서 읽는다(파일은 그 기기의 경로).
+  const device = () => deviceOf(workspacePath());
+  const roots = () => (workspacePath() ? rootsOf(workspacePath()).map(pathOf) : []);
+  const home = () => homeOf(device());
   const target = createMemo(() => classifyAddress(props.tab.data.address, roots(), home()));
+  // 원격의 localhost는 먼저 이어야 한다. 이을 때까지 페이지를 열지 않는다(이 기기의 같은 포트를 열지 않게).
+  const pageUrl = () => {
+    const c = target();
+    return c.kind === 'web' && missingPort(device(), c.url) === null ? toLocal(device(), c.url) : null;
+  };
+  createEffect(() => {
+    const c = target();
+    const port = c.kind === 'web' ? missingPort(device(), c.url) : null;
+    if (port === null || !online(device())) return;
+    openPort(device(), port).catch((e: unknown) => setError(errorText(e)));
+  });
+  /** 원격 페이지가 아직 잇지 않은 원격 포트로 가려다 실패했다: 잇고 다시 연다. */
+  const rescue = (url: string) => (missingPort(device(), url) === null ? null : reach(device(), url));
+  const report = (url: string, title: string) => {
+    setError('');
+    setTabData(props.tab.id, { address: toRemote(device(), url), title });
+  };
   const [error, setError] = createSignal('');
   const [retainViewer, setRetainViewer] = createSignal(false);
   const [lastFile, setLastFile] = createSignal<{ path: string; root: string } | null>(null);
@@ -48,10 +64,11 @@ export function BrowserBody(props: { tab: Tab & { data: BrowserTabData }; visibl
     }
     setError('');
     if (retainViewer() && r.kind === 'web') {
-      void navigate(props.tab.id, r.url).catch(() => undefined);
+      void reach(device(), toRemote(device(), r.url)).then((url) => navigate(props.tab.id, url)).catch(() => undefined);
       return;
     }
-    const address = r.kind === 'file' ? r.path : r.url;
+    // 주소 칸에는 이은 포트가 보인다. 적어 두는 주소는 원격의 포트다.
+    const address = r.kind === 'file' ? r.path : toRemote(device(), r.url);
     if (address !== props.tab.data.address) setTabData(props.tab.id, { address });
   };
 
@@ -60,7 +77,6 @@ export function BrowserBody(props: { tab: Tab & { data: BrowserTabData }; visibl
     if (current.kind === 'file') { setLastFile({ path: current.path, root: current.root }); return current; }
     return lastFile()!;
   };
-  const webTarget = () => target() as Extract<Target, { kind: 'web' }>;
 
   return (
     <div class="br-v" data-visible={props.visible} data-probe="browser.root">
@@ -69,8 +85,8 @@ export function BrowserBody(props: { tab: Tab & { data: BrowserTabData }; visibl
           <FileViewer
             tabId={props.tab.id}
             workspacePath={workspacePath()}
-            file={fileTarget().path}
-            root={fileTarget().root}
+            file={refOf(device(), fileTarget().path)}
+            root={refOf(device(), fileTarget().root)}
             visible={props.visible}
             focused={props.focused}
             onFocus={() => focusTab(props.tab.id)}
@@ -78,41 +94,39 @@ export function BrowserBody(props: { tab: Tab & { data: BrowserTabData }; visibl
             addressError={error()}
             onPage={(file) => {
               setError('');
-              setTabData(props.tab.id, { address: file });
+              setTabData(props.tab.id, { address: pathOf(file) });
             }}
             onLeave={(url) => {
               setRetainViewer(true);
               setError('');
-              setTabData(props.tab.id, { address: url });
+              setTabData(props.tab.id, { address: toRemote(device(), url) });
             }}
-            onWebReport={(url, title) => { setError(''); setTabData(props.tab.id, { address: url, title }); }}
+            onWebReport={report}
             onSource={(page) => {
               openFileTab(page);
               closeTab(props.tab.id);
             }}
           />
         </Match>
-        <Match when={target().kind === 'web'}>
+        <Match when={pageUrl()}>
           <WebPage
             tabId={props.tab.id}
             workspacePath={workspacePath()}
-            url={webTarget().url}
+            url={pageUrl()!}
+            rescue={rescue}
             visible={props.visible}
             focused={props.focused}
             onSubmit={submit}
             addressError={error()}
             onFocus={() => focusTab(props.tab.id)}
-            onReport={(url, title) => {
-              setError('');
-              setTabData(props.tab.id, { address: url, title });
-            }}
+            onReport={report}
           />
         </Match>
         <Match when={true}>
-          <AddressBar value="" onSubmit={submit} error={error() || (props.tab.data.address ? t(`browser.err.${(target() as { reason: string }).reason}`) : '')} autofocus />
+          <AddressBar value={target().kind === 'web' ? props.tab.data.address : ''} onSubmit={submit} error={error() || (target().kind === 'error' && props.tab.data.address ? t(`browser.err.${(target() as { reason: string }).reason}`) : '')} autofocus />
           <div class="br-stage" data-probe="browser.stage">
             <div class="br-state" data-probe="browser.state" data-state="empty">
-              <div class="br-msg">{t('browser.empty')}</div>
+              <div class="br-msg">{t(target().kind === 'web' ? 'browser.loading' : 'browser.empty')}</div>
             </div>
           </div>
         </Match>

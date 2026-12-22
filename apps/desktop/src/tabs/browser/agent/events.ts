@@ -8,14 +8,14 @@ let started = false;
 export function startBrowserAgentEvents(): void {
   if (started) return;
   started = true;
-  on('browser.command', (p) => {
+  on('browser.command', (p, _epoch, device) => {
     void (async () => {
       let result: Awaited<ReturnType<typeof execute>>;
       try { result = await execute(p); }
       catch (error: unknown) {
         result = { exitCode: 1, stdout: '', stderr: `agentbridge: ${error instanceof Error ? error.message : String(error)}` };
       }
-      await request('browser.result', { requestId: p.requestId, ...result, stdout: endLine(result.stdout), stderr: endLine(result.stderr) });
+      await request('browser.result', { requestId: p.requestId, ...result, stdout: endLine(result.stdout), stderr: endLine(result.stderr) }, device);
     })().catch(() => undefined);
   });
 }

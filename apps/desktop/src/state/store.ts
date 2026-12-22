@@ -145,9 +145,13 @@ export async function workspaceOfSession(sessionId: string): Promise<string | nu
   return A.workspaceOfSession(unwrap(state), sessionId);
 }
 
+/** 사용자가 골라 새 탭으로 연 세션. 원격에서 끝난 세션이라도 이어 띄운다(되살린 탭과 가른다). 탭 몸체가 뜰 때 꺼내 간다. */
+export const openedByUser = new Set<string>();
+
 /** 세션 탭을 연다(이미 열렸으면 focus일 때만 초점을 옮긴다). 그 세션의 워크스페이스를 모르면 목록을 다시 받아 찾고, 없으면 무시한다. */
 export async function openSessionTab(sessionId: string, opts: { focus: boolean; beside?: boolean }): Promise<void> {
   if (A.findSessionTab(unwrap(state), sessionId) === null && (await workspaceOfSession(sessionId)) === null) return;
+  if (opts.focus && A.findSessionTab(unwrap(state), sessionId) === null) openedByUser.add(sessionId);
   apply((s) => A.openSessionTab(s, sessionId, opts));
 }
 

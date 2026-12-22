@@ -6,6 +6,7 @@ import type { MemoryDoc, MemoryEntry, MemoryPathsResult, MemoryScope } from '@ag
 import { on as onEvent, onReady } from '../../core/client';
 import { t } from '../../i18n';
 import { confirm, toast } from '../../overlays';
+import { deviceOf, LOCAL } from '../../core/ref';
 import { fsReveal } from '../../panels/files/api';
 import { closeScreen, errorText, state } from '../../state/store';
 import { Segmented, type SegmentedOption } from '../../ui/controls';
@@ -181,17 +182,19 @@ export function MemoryScreen() {
         <div class="mem-head" data-probe="memory.head">
           <h2>{t('memory.title')}</h2>
           <span class="mem-sp" />
-          <button
-            type="button"
-            class="mem-ib"
-            title={t('memory.folder')}
-            aria-label={t('memory.folder')}
-            data-probe="memory.folder"
-            disabled={!paths()}
-            onClick={() => void openFolder()}
-          >
-            <Icon name="folder" size={16} />
-          </button>
+          <Show when={deviceOf(state.focusPath) === LOCAL}>
+            <button
+              type="button"
+              class="mem-ib"
+              title={t('memory.folder')}
+              aria-label={t('memory.folder')}
+              data-probe="memory.folder"
+              disabled={!paths()}
+              onClick={() => void openFolder()}
+            >
+              <Icon name="folder" size={16} />
+            </button>
+          </Show>
         </div>
         <div class="mem-cols">
           <div class="mem-list" data-probe="memory.list">

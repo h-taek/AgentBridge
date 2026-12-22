@@ -3,6 +3,7 @@
 import { For, Show, createEffect, createMemo, createSignal, onCleanup, untrack } from 'solid-js';
 import type { ContextGetResult, Harness } from '@agentbridge/ui/protocol';
 import { CoreError, on, onReady, request } from '../../core/client';
+import { unwrapOut } from '../../core/ref';
 import { t } from '../../i18n';
 import { confirm, openMenu, toast } from '../../overlays';
 import { closeScreen, errorText, state } from '../../state/store';
@@ -62,7 +63,8 @@ export function ContextScreen() {
     try {
       const ctx = await request('context.get', { workspaceId: id });
       if (mine !== seq || workspaceId() !== id) return;
-      setData(ctx);
+      // 요약 속 파일 경로는 그 기기 안의 경로로 보인다.
+      setData(unwrapOut(ctx).value);
       setError(null);
     } catch (e) {
       if (mine !== seq || workspaceId() !== id) return;

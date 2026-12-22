@@ -40,8 +40,20 @@ vi.mock('../../core/client', () => ({
   },
 }));
 
-import { coreFailure, coreReady, coreValues, editLaunchArgs, loadCore, startSettingsData, updateApp } from './data';
+import { coreFailure, coreReady, coreValues, editLaunchArgs, loadCore, setDevice, startSettingsData, updateApp } from './data';
 import { addToken } from './model';
+
+// 잡는 결함: 읽기를 기다리던 실행 인자 편집이, 그 사이 고른 다른 기기의 설정에 저장된다.
+it('does not save an edit into another device picked while it waited', async () => {
+  h.core['launchArgs.claude'] = [];
+  startSettingsData();
+  const edit = editLaunchArgs('claude', (cur) => addToken(cur, '--mine'));
+  setDevice('mini');
+  startSettingsData();
+  await expect(edit).rejects.toThrow();
+  expect(h.core['launchArgs.claude']).toEqual([]);
+  setDevice('');
+});
 
 describe('app settings writes', () => {
   beforeEach(() => {

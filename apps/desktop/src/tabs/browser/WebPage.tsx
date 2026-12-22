@@ -71,6 +71,8 @@ export function WebPage(props: {
   addressError?: string;
   /** 지금 주소·제목이 바뀌었다(탭 data에 남겨 앱을 다시 띄우면 그 주소로 되살린다). */
   onReport: (url: string, title: string) => void;
+  /** 이동이 실패했다. 다시 열 주소를 주면(이을 수 있는 원격 포트) 실패 화면 대신 그리로 간다. */
+  rescue?: (url: string) => Promise<string> | null;
   /** 웹 페이지가 눌려 초점을 얻었다(앱 화면은 웹뷰 위의 클릭을 받지 못한다). 이 탭·워크스페이스로 초점을 옮긴다. */
   onFocus?: () => void;
 }) {
@@ -220,11 +222,17 @@ export function WebPage(props: {
           setWeb((w) => ({ ...w, loading: true, progress: 0 }));
           schedulePoll();
           break;
-        case 'failed':
+        case 'failed': {
+          const again = e.url ? props.rescue?.(e.url) : null;
+          if (again) {
+            void again.then((url) => api.navigate(id, url)).catch(() => undefined);
+            break;
+          }
           setLoadFail({ message: failureText(e.domain, e.code, e.message), url: e.url ?? web().url ?? reportedUrl });
           picker.setAgent(false);
           void refresh();
           break;
+        }
         case 'title':
           void refresh();
           break;

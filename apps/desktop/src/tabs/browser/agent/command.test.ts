@@ -186,7 +186,7 @@ describe('브라우저 명령', () => {
     expect((await run('upload', id, 'ref_1', ...paths)).exitCode).toBe(0);
     expect((await run('drop', id, '1,2', ...paths)).exitCode).toBe(0);
     expect(f.readFiles).toHaveBeenCalledTimes(2);
-    expect(f.readFiles).toHaveBeenCalledWith(['/work/tree/dir/a.png', '/home/agent/b.txt', '/tmp/c.bin']);
+    expect(f.readFiles).toHaveBeenCalledWith(['/work/tree/dir/a.png', '/home/agent/b.txt', '/tmp/c.bin'], '');
     expect(f.apiCall).toHaveBeenCalledWith('screen-tab', 'agent', 'return __ab.setFiles(o.ref, o.files)', expect.anything());
     expect(f.apiCall).toHaveBeenCalledWith('screen-tab', 'agent', 'return __ab.dropFiles(o.x, o.y, o.files)', expect.anything());
   });

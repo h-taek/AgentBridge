@@ -7,6 +7,8 @@ import type {
   HarnessModels,
   InstallStatusResult,
   ModelTier,
+  RequestParams,
+  RequestResult,
   SettingsError,
   SettingsPatch,
   SettingsValues,
@@ -14,7 +16,8 @@ import type {
 } from '@agentbridge/ui/protocol';
 import { isStoreBlocked, readAppSettings, writeAppSettings } from '../../app_store/api';
 import { DEFAULT_APP_SETTINGS, type AppSettings } from '../../app_store/files';
-import { on, onReady, request } from '../../core/client';
+import { on, onReady, request, type PublicMethod } from '../../core/client';
+import { LOCAL, type Device } from '../../core/ref';
 
 export const [app, setApp] = createSignal<AppSettings>(DEFAULT_APP_SETTINGS);
 export const [coreValues, setCoreValues] = createSignal<SettingsValues | null>(null);
@@ -51,6 +54,16 @@ export async function loadApp(): Promise<void> {
   setApp(await readAppSettings());
 }
 
+/** 고른 기기 탭. core의 설정 · 설치 · 모델표 · 사용량은 이 기기 것이다. */
+export const [device, setDevice] = createSignal<Device>(LOCAL);
+
+/** 고른 기기의 core에 묻는다. 답이 오기 전에 탭을 바꿨으면 그 답으로 화면을 고치지 않게 `null`이다. */
+async function ask<M extends PublicMethod>(method: M, params: RequestParams<M>): Promise<RequestResult<M> | null> {
+  const from = device();
+  const r = await (from === LOCAL ? request(method, params) : request(method, params, from));
+  return from === device() ? r : null;
+}
+
 // ─── core 설정 ───
 
 /** 읽기마다 번호를 준다. 마지막 번호의 응답만 반영한다(화면을 닫고 다시 열면 앞 읽기의 늦은 응답은 버린다). */
@@ -75,8 +88,8 @@ function invalidateCoreReads(): void {
 export async function loadCore(): Promise<void> {
   const seq = ++coreSeq;
   try {
-    const r = await request('settings.get', {});
-    if (seq !== coreSeq) return;
+    const r = await ask('settings.get', {});
+    if (seq !== coreSeq || !r) return;
     setCoreValues(r.values);
     setCoreErrors(r.errors);
     setCoreFailure(null);
@@ -114,7 +127,7 @@ function untilCoreReady(): Promise<void> {
  * 다시 읽기가 실패하면 화면 값이 파일과 어긋나므로 실패로 알린다(다음 편집이 옛 값으로 시작하지 않게).
  */
 export async function saveCore(patch: SettingsPatch): Promise<void> {
-  await request('settings.set', { patch });
+  await ask('settings.set', { patch });
   await loadCore();
   const failure = coreFailure();
   if (failure) throw new Error(failure);
@@ -128,8 +141,11 @@ let argQueue: Promise<unknown> = Promise.resolve();
  */
 export function editLaunchArgs(harness: Harness, change: (current: string[]) => string[]): Promise<void> {
   const key = `launchArgs.${harness}` as const;
+  const from = device();
   const run = argQueue.then(async () => {
     await untilCoreReady();
+    // 기다리는 사이 다른 기기의 탭으로 옮겼다. 그 기기의 설정에 쓰지 않는다.
+    if (from !== device()) throw new Error(NOT_READ);
     const values = coreValues();
     const current = values?.[key];
     if (!values || !Array.isArray(current)) throw new Error(NOT_READ);
@@ -145,27 +161,29 @@ export function editLaunchArgs(harness: Harness, change: (current: string[]) => 
 // ─── 설치 · 모델표 · 사용량 ───
 
 export async function loadInstall(): Promise<void> {
-  const [status, info] = await Promise.all([request('install.status', {}), request('install.harnesses', {})]);
+  const [status, info] = await Promise.all([ask('install.status', {}), ask('install.harnesses', {})]);
+  if (!status || !info) return;
   setInstall(status);
   setHarnessInfo(info.harnesses);
 }
 
 export async function repairHook(harness: HarnessInstallInfo['harness']): Promise<void> {
-  await request('install.repair', { harness });
+  await ask('install.repair', { harness });
   await loadInstall();
 }
 
 export async function loadModels(): Promise<void> {
-  const r = await request('models.table', { harnesses: [] });
-  setModels({ harnesses: r.harnesses, scoresError: r.scoresError });
+  const r = await ask('models.table', { harnesses: [] });
+  if (r) setModels({ harnesses: r.harnesses, scoresError: r.scoresError });
 }
 
 /** 한 하니스의 모델 등급을 고친다. 모델표 다시 읽기(하니스마다 모델 목록을 묻는다)는 몇 초 걸리므로 기다리지 않고,
  *  고친 등급을 바로 화면에 넣는다. 다른 하니스의 같은 모델 등급은 그대로다. */
 export async function setTier(harness: Harness, id: string, tier: ModelTier): Promise<void> {
-  await request('models.set', { id, tier, harness });
+  const from = device();
+  await ask('models.set', { id, tier, harness });
   const cur = models();
-  if (cur) {
+  if (from === device() && cur) {
     setModels({
       ...cur,
       harnesses: cur.harnesses.map((h) =>
@@ -176,10 +194,11 @@ export async function setTier(harness: Harness, id: string, tier: ModelTier): Pr
 }
 
 export async function loadUsage(): Promise<void> {
-  setUsage((await request('usage.get', {})).snapshots);
+  const r = await ask('usage.get', {});
+  if (r) setUsage(r.snapshots);
 }
 
-/** 화면이 떠 있는 동안 core 이벤트와 연결 복구에 맞춰 자료를 다시 읽는다. 돌려받은 함수로 끈다. */
+/** 기기 탭을 고를 때마다 부른다. 화면이 떠 있는 동안 core 이벤트와 연결 복구에 맞춰 자료를 다시 읽는다. 돌려받은 함수로 끈다. */
 export function startSettingsData(): () => void {
   // 화면을 열 때마다 앞 화면의 core 값을 비우고, 다시 읽어 성공해야 편집을 연다.
   invalidateCoreReads();
@@ -187,6 +206,10 @@ export function startSettingsData(): () => void {
   setCoreValues(null);
   setCoreErrors([]);
   setCoreFailure(null);
+  setInstall(null);
+  setHarnessInfo([]);
+  setModels(null);
+  setUsage([]);
   const reload = () => {
     void loadApp();
     void loadCore();
@@ -196,10 +219,10 @@ export function startSettingsData(): () => void {
   };
   reload();
   const offs = [
-    on('settings.changed', () => void loadCore()),
-    on('hooks.changed', () => void loadInstall().catch(() => undefined)),
-    on('usage.changed', () => void loadUsage().catch(() => undefined)),
-    onReady(reload),
+    on('settings.changed', (_p, _epoch, from = LOCAL) => from === device() && void loadCore()),
+    on('hooks.changed', (_p, _epoch, from = LOCAL) => from === device() && void loadInstall().catch(() => undefined)),
+    on('usage.changed', (_p, _epoch, from = LOCAL) => from === device() && void loadUsage().catch(() => undefined)),
+    onReady((r) => (r?.device ?? LOCAL) === device() && reload()),
   ];
   return () => {
     offs.forEach((off) => off());

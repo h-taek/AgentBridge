@@ -119,9 +119,9 @@ function mountFocusable(sessionId: string, initially: { visible: boolean; focuse
   return { dispose, show: () => (setVisible(true), setFocused(true)), hide: () => (setVisible(false), setFocused(false)) };
 }
 
-function mount(sessionId: string) {
+function mount(sessionId: string, path = '/ws/a') {
   const tab = { id: `t-${sessionId}`, kind: 'session', title: 'x', data: { sessionId } };
-  store.openTab('/ws/a', tab, { focus: false });
+  store.openTab(path, tab, { focus: false });
   const el = document.createElement('div');
   document.body.append(el);
   const [visible, setVisible] = createSignal(false);
@@ -276,6 +276,20 @@ describe('세션 탭이 붙는 때', () => {
     await settle();
     expect(calls).toEqual(['input @src/x.ts @"my file.md" @/other/y.ts ']);
     sessionList = [];
+    dispose();
+  });
+
+  // 잡는 결함: 원격 경로가 `ssh://`째 에이전트나 셸에 들어가 그 기기에서 열리지 않는다.
+  it('원격 파일은 그 기기 안의 경로로 넣는다', async () => {
+    const ws = 'ssh://mini/ws/r';
+    store.openWorkspace(ws);
+    const { dispose, setVisible } = mount('s10', ws);
+    setVisible(true);
+    await settle();
+    calls.length = 0;
+    live.get('t-s10')!.insertPaths([`${ws}/src/x.ts`, 'ssh://mini/other/y.ts']);
+    await settle();
+    expect(calls).toEqual(['input @/ws/r/src/x.ts @/other/y.ts ']);
     dispose();
   });
 

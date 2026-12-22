@@ -1,5 +1,6 @@
 // 에이전트 페이지(목업 09 #p-har): 하니스마다 실행 파일, 로그인, 훅, 스킬, 실행 인자.
 // 훅 다시 설치는 core의 설치 요청이다. 실행 인자는 core 설정이라 깨진 파일이면 막는다.
+import { pathOf } from '../../../core/ref';
 import { For, Show } from 'solid-js';
 import type { Harness } from '@agentbridge/ui/protocol';
 import { t } from '../../../i18n';
@@ -66,7 +67,10 @@ function HarnessBlock(props: { harness: Harness }) {
   const skills = () => skillSummary(install()?.skills ?? [], props.harness);
   const broken = () => isWholeFileBroken(coreErrors());
   const version = () => info()?.version ?? '';
-  const path = () => info()?.path ?? t('settings.binary.missing');
+  const path = () => {
+    const p = info()?.path;
+    return p ? pathOf(p) : t('settings.binary.missing');
+  };
   const skillText = () => {
     const s = skills();
     if (s.total === 0) return t('settings.skills.missing');

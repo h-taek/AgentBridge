@@ -9,6 +9,7 @@ import { t } from '../../i18n';
 import { AppError } from '../../invoke';
 import { toast } from '../../overlays';
 import { copyText } from '../../shell/actions';
+import { deviceOf, LOCAL, pathOf } from '../../core/ref';
 import { openFileTab, renameFileTabs, state } from '../../state/store';
 import { fsCreate, fsList, fsRename, fsReveal, fsTrash, onFsChanges, type FsChanges } from './api';
 import { addRoots, removeRoot, rootsOf } from './roots';
@@ -362,17 +363,18 @@ function create(key: string, isPreview: boolean): Owned {
       await Promise.all([...new Set(done.map(parentOf))].map((dir) => load(dir, true)));
     },
     async revealInFinder(path) {
+      if (deviceOf(path) !== LOCAL) return;
       try {
         await fsReveal(path);
       } catch (err) {
         fail(err);
       }
     },
-    copyPath: (paths) => copyText(typeof paths === 'string' ? paths : paths.join('\n')),
+    copyPath: (paths) => copyText((typeof paths === 'string' ? [paths] : paths).map(pathOf).join('\n')),
     async copyRelativePath(paths) {
       const rel = (path: string) => {
         const root = rootOf(path);
-        return root ? relativePath(path, root, roots().length) : path;
+        return root ? relativePath(path, root, roots().length) : pathOf(path);
       };
       await copyText(typeof paths === 'string' ? rel(paths) : paths.map(rel).join('\n'));
     },

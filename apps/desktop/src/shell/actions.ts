@@ -3,7 +3,8 @@ import { open as openDialog } from '@tauri-apps/plugin-dialog';
 import { readAppSettings } from '../app_store/api';
 import { call } from '../invoke';
 import { t } from '../i18n';
-import { confirm, toast, type ConfirmLine } from '../overlays';
+import { confirm, openMenu, toast, type ConfirmLine } from '../overlays';
+import { pickRemoteFolder } from '../overlays/remote';
 import { findTab } from '../state/actions';
 import type { Tab } from '../state/model';
 import { closeTabs, closeWorkspace, errorText, flushSave, openWorkspace, state } from '../state/store';
@@ -147,6 +148,26 @@ export async function pickWorkspaceFolder(): Promise<void> {
   } catch (e) {
     void toast({ kind: 'error', message: t('shell.action.failed', [errorText(e)]) });
   }
+}
+
+/** SSH 호스트를 붙이고 그 기기의 폴더를 연다. */
+export async function pickRemoteWorkspace(): Promise<void> {
+  const picked = await pickRemoteFolder();
+  if (picked) openWorkspace(picked);
+}
+
+/** 프로젝트를 여는 메뉴: 이 기기의 폴더 · SSH 호스트. */
+export async function openWorkspaceMenu(button: HTMLElement): Promise<void> {
+  const picked = await openMenu(
+    button.getBoundingClientRect(),
+    [
+      { id: 'folder', label: t('shell.left.openFolder') },
+      { id: 'host', label: t('remote.openHost') },
+    ],
+    { probe: 'overlay.project-add', returnFocus: button },
+  );
+  if (picked === 'folder') await pickWorkspaceFolder();
+  else if (picked === 'host') await pickRemoteWorkspace();
 }
 
 export async function copyText(text: string): Promise<void> {

@@ -9,6 +9,7 @@ vi.mock('../core/client', () => ({
   onReady: () => () => {},
   onWorkspaces: () => () => {},
   conn: () => ({ epoch: 1, state: 'ready' }),
+  connOf: () => ({ epoch: 1, state: 'ready' }),
 }));
 vi.mock('../app_store/api', () => ({
   readAppSettings: async () => ({ confirmClose: false }),

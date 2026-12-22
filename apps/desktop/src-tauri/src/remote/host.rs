@@ -51,6 +51,44 @@ fn unreachable(detail: &str) -> Reason {
 pub struct Live {
     pub caller: Arc<Caller>,
     pub master: tokio::sync::Mutex<Master>,
+    /// 이은 포트: 원격 포트 → 이 기기의 포트.
+    ports: tokio::sync::Mutex<HashMap<u16, u16>>,
+}
+
+/// 이 기기에서 누가 듣고 있는 포트인가. `ssh`는 겹쳐도 성공으로 답하며 있던 서버를 가리므로(research/17 2절) 직접 본다.
+async fn taken(port: u16) -> bool {
+    let on = |ip: &'static str| tokio::net::TcpStream::connect((ip, port));
+    on("127.0.0.1").await.is_ok() || on("::1").await.is_ok()
+}
+
+/// `want`가 비어 있으면 그대로, 아니면 빈 포트.
+async fn open_port(want: u16) -> AppResult<u16> {
+    // 1024 아래는 관리자만 열 수 있다.
+    if want >= 1024 && !taken(want).await {
+        return Ok(want);
+    }
+    Ok(tokio::net::TcpListener::bind(("127.0.0.1", 0))
+        .await?
+        .local_addr()?
+        .port())
+}
+
+impl Live {
+    /// 원격 `port`를 이 기기의 포트로 잇고 그 포트를 돌려준다. 이미 이었으면 그것이다. `prefer`: 끊기기 전에 쓰던 포트.
+    pub async fn port(&self, port: u16, prefer: Option<u16>) -> AppResult<u16> {
+        let mut ports = self.ports.lock().await;
+        if let Some(p) = ports.get(&port) {
+            return Ok(*p);
+        }
+        let local = open_port(prefer.unwrap_or(port)).await?;
+        self.master
+            .lock()
+            .await
+            .forward(&local.to_string(), &format!("localhost:{port}"))
+            .await?;
+        ports.insert(port, local);
+        Ok(local)
+    }
 }
 
 struct Host {
@@ -183,7 +221,8 @@ impl Hosts {
         Ok(self.host(name)?.dir.path(which))
     }
 
-    /// 붙이기 시작한다. 이미 붙었거나 붙는 중이면, 사용자가 누른 것일 때만 처음부터 다시 한다.
+    /// 붙이기 시작한다. 이미 붙었거나 붙는 중이면, 사용자가 누른 것일 때만 처음부터 다시 한다. 꺼진 원격 앱은 여기서 시작한 첫 연결에서만
+    /// 띄운다(끊긴 뒤 저절로 다시 붙을 때는 띄우지 않는다).
     pub fn connect(self: &Arc<Self>, name: &str, by_user: bool) -> AppResult<()> {
         let host = self.host(name)?;
         let mut task = host.task.lock().expect("task");
@@ -254,6 +293,7 @@ impl Hosts {
     /// 붙이고, 지키고, 네트워크가 끊기면 다시 붙인다.
     async fn keep(self: &Arc<Self>, name: &str, host: &Arc<Host>, by_user: bool) {
         let mut by_user = by_user;
+        let mut launch = true;
         let mut failures = 0;
         loop {
             if failures == 0 {
@@ -263,9 +303,10 @@ impl Hosts {
                     json!({ "state": "connecting", "byUser": by_user }),
                 );
             }
-            let why = match self.attach(name, host, by_user).await {
+            let why = match self.attach(name, host, by_user, launch).await {
                 Ok(live) => {
                     failures = 0;
+                    launch = false;
                     let why = self.watch(&live).await;
                     *host.live.lock().expect("live") = None;
                     host.ssh_pid.lock().expect("pid").take();
@@ -318,6 +359,7 @@ impl Hosts {
         name: &str,
         host: &Arc<Host>,
         by_user: bool,
+        launch: bool,
     ) -> Result<Arc<Live>, Reason> {
         let fail = |e: AppError| unreachable(&e.message);
         let stopped: Arc<Mutex<Option<&'static str>>> = Arc::default();
@@ -365,7 +407,7 @@ impl Hosts {
         })?;
         *host.ssh_pid.lock().expect("pid") = master.pid();
 
-        let (home, info) = self.find_app(&master, by_user).await?;
+        let (home, info) = self.find_app(&master, launch).await?;
         let id = info["clientId"].as_str().unwrap_or_default().to_owned();
         self.check_device(name, &id)?;
         let version = info["version"].as_str().unwrap_or_default();
@@ -405,6 +447,7 @@ impl Hosts {
         let live = Arc::new(Live {
             caller,
             master: tokio::sync::Mutex::new(master),
+            ports: tokio::sync::Mutex::default(),
         });
         *host.live.lock().expect("live") = Some(live.clone());
         (self.set.on_ready)(name);
@@ -416,8 +459,8 @@ impl Hosts {
         Ok(live)
     }
 
-    /// 도는 원격 앱의 정보. 꺼져 있으면 사용자가 붙일 때만 띄우고 기다린다.
-    async fn find_app(&self, master: &Master, by_user: bool) -> Result<(String, Value), Reason> {
+    /// 도는 원격 앱의 정보. 꺼져 있으면 `launch`일 때만 띄우고 기다린다.
+    async fn find_app(&self, master: &Master, launch: bool) -> Result<(String, Value), Reason> {
         let fail = |e: AppError| unreachable(&e.message);
         let root = if self.set.root.starts_with('/') {
             self.set.root.clone()
@@ -442,7 +485,7 @@ impl Hosts {
         if let Some(info) = info {
             return Ok((home, info));
         }
-        if !by_user {
+        if !launch {
             return Err(reason("app-off"));
         }
         let (ok, _, err) = master

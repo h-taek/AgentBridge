@@ -13,7 +13,7 @@ import { beforeQuit } from '../../../shell/quit';
 import { basename } from '../../../state/actions';
 import { Chevron } from '../../../ui/chevron';
 import { Icon } from '../../../ui/icons';
-import { askHome, shownPathOf, type BodyProps } from '../Body';
+import { shownPathOf, type BodyProps } from '../Body';
 import { cellLook, editing, external, loadLanguage, replaceText } from '../cm';
 import { FileDoc } from '../doc';
 import { setDocs } from '../docs';
@@ -40,7 +40,6 @@ export function NotebookBody(props: BodyProps) {
     void toast({ kind: 'error', message: t('editor.saveFailed', [basename(doc.path), message]) });
   });
   setDocs(untrack(() => props.tab.id), doc);
-  askHome();
   const frames = new FrameHost(untrack(() => props.tab.id));
 
   const [nb, setNb] = createStore<{ cells: Cell[] }>({ cells: [] });

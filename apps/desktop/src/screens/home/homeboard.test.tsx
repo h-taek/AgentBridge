@@ -21,8 +21,9 @@ const board: Board = {
 const request = vi.fn(async (method: string, _params?: unknown): Promise<unknown> => (method === 'board.get' ? board : null));
 vi.mock('../../core/client', () => ({
   conn: () => ({ epoch: 1, state: 'ready' }),
+  connOf: () => ({ epoch: 1, state: 'ready' }),
   setWorkspaces: async (paths: string[]) => ({ workspaces: paths.map((path) => ({ path, workspaceId: path === '/link/repo' ? 'w1' : `id:${path}` })) }),
-  request: (method: string, params?: unknown) => request(method, params),
+  request: (method: string, params?: unknown, device?: string) => (device ? request(`${device}:${method}`, params) : request(method, params)),
   on: () => () => {},
   onReady: () => () => {},
   onWorkspaces: () => () => {},
@@ -39,7 +40,9 @@ vi.mock('../../overlays', () => ({
   toast: vi.fn(async () => null),
 }));
 
-import { HomeBoard } from './HomeBoard';
+import { handleBoardPost, type HomeDeps } from './actions';
+import { boardRequests, HomeBoard } from './HomeBoard';
+import { noteSession } from '../../core/sessionDevice';
 import { closeWorkspace, setCenter, openWorkspace, state } from '../../state/store';
 
 const flush = () => new Promise((r) => setTimeout(r, 0));
@@ -48,7 +51,7 @@ let host: HTMLDivElement;
 
 beforeEach(() => {
   request.mockReset();
-  request.mockImplementation(async (method: string) => (method === 'board.get' ? board : null));
+  request.mockImplementation(async (method: string) => (method === 'board.get' ? board : method === 'session.list' ? [] : null));
   class RO {
     observe() {}
     disconnect() {}
@@ -133,5 +136,19 @@ describe('홈 몸체 마운트', () => {
     expect(state.workspaces.map((w) => w.path)).toContain('/repo');
     expect(request).toHaveBeenCalledWith('board.open', { sessionId: 's1' });
     expect(state.center).toBe('home');
+  });
+
+  // 잡는 결함: 원격 카드를 숨기면 숨김이 이 기기에 저장돼 다시 받은 판에 그대로 나온다. 원격 카드를 누르면 그 기기의 앱에 탭이 열린다.
+  it('원격 카드의 숨김은 그 기기에 저장하고, 누르면 이 앱에 연다', async () => {
+    const path = 'ssh://mini/repo';
+    noteSession('r1', 'mini');
+    const remote = { ...board.groups[0], workspaceId: 'ssh://mini:w1', workspacePath: path, cards: [{ ...board.groups[0].cards[0], sessionId: 'r1' }] };
+    const deps = { board: () => ({ groups: [...board.groups, remote] }), request: boardRequests } as unknown as HomeDeps;
+    handleBoardPost(deps, { type: 'hide', hidden: true, cards: [{ workspaceId: 'w1', sessionId: 's1' }, { workspaceId: remote.workspaceId, sessionId: 'r1' }] });
+    expect(request).toHaveBeenCalledWith('board.setHidden', { sessionIds: ['s1'], hidden: true });
+    expect(request).toHaveBeenCalledWith('mini:board.setHidden', { sessionIds: ['r1'], hidden: true });
+    request.mockImplementation(async () => []);
+    await deps.request.open('r1');
+    expect(request.mock.calls.filter(([m]) => m.endsWith('board.open'))).toEqual([]);
   });
 });

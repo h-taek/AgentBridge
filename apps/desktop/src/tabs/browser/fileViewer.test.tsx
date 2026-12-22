@@ -4,9 +4,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const m = vi.hoisted(() => ({ request: vi.fn(), fsList: vi.fn(), realPath: vi.fn(), reload: vi.fn(), changed: null as null | ((p: { viewerId: string }) => void), props: null as any, picker: null as any, state: { sessions: {} as Record<string, unknown[]> } }));
 vi.mock('../../core/client', () => ({ request: m.request, on: (_name: string, fn: typeof m.changed) => { m.changed = fn; return () => undefined; }, onReady: () => () => undefined }));
-vi.mock('../../panels/files/api', () => ({ fsList: m.fsList }));
+vi.mock('../../panels/files/api', () => ({ fsRealPath: m.realPath, fsList: m.fsList }));
 vi.mock('../../state/store', () => ({ state: m.state }));
-vi.mock('./api', () => ({ realPath: m.realPath, reload: m.reload }));
+vi.mock('./api', () => ({ reload: m.reload }));
 vi.mock('./WebPage', async () => {
   const { createPicker } = await import('./picker');
   return { WebPage: (props: any) => {
@@ -46,7 +46,7 @@ describe('FileViewer', () => {
     expect(host.querySelector('iframe')).toBeNull();
     expect(host.querySelector('[data-probe="mock.webpage"]')).not.toBeNull();
     dispose!(); dispose = undefined;
-    expect(m.request).toHaveBeenCalledWith('viewer.close', { viewerId: 'v1' });
+    expect(m.request).toHaveBeenCalledWith('viewer.close', { viewerId: 'v1' }, '');
   });
   it('does not allow an unconfirmed page element to be sent', async () => {
     await mount();
@@ -111,7 +111,7 @@ describe('FileViewer', () => {
     m.props.onNavigationFinished(`${origin}/docs/a.html`);
     await flush();
     expect(onPage).toHaveBeenCalledWith('/repo/docs/a.html');
-    expect(m.request).not.toHaveBeenCalledWith('viewer.close', expect.anything());
+    expect(m.request).not.toHaveBeenCalledWith('viewer.close', expect.anything(), expect.anything());
     expect(host.querySelector('[data-probe="mock.webpage"]')).not.toBeNull();
   });
   it('allows retry after a viewer server error', async () => {

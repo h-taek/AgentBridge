@@ -56,6 +56,8 @@ export interface SessionHooks {
   createFailed(reason: string): void;
   /** 다른 기기의 세션이다. 그 기기에서 끝낸 세션을 저절로 이어 띄우지 않는다. */
   remote?: boolean;
+  /** 처음 붙을 때 끝난 세션이면 이어 띄운다(사용자가 골라 연 탭). */
+  resume?: boolean;
 }
 
 /** 보이지 않는 채 붙을 때(session.openTab) 쓰는 크기. 보이면 잰 크기를 알린다. */
@@ -114,7 +116,7 @@ export class SessionController {
   /** 다른 기기에서 이미 끝난 세션이라 붙지 않고 서 있다. 누르거나 치면 이어 띄운다(spec/03 14.1절). */
   private ended = false;
   /** 다음 붙기는 끝난 세션이면 이어 띄운다. */
-  private resume = false;
+  private resume: boolean;
   private attach: SessionAttach | null = null;
   /** 붙기·다시 그리기가 진행 중이다. 닫기는 이것이 끝난 뒤에 뗀다(종료 훅이 떼기를 기다리게). */
   private inflight: Promise<void> | null = null;
@@ -147,6 +149,7 @@ export class SessionController {
     private readonly hooks: SessionHooks,
     private readonly texts: SessionTexts,
   ) {
+    this.resume = hooks.resume ?? false;
     this.sessionId = 'sessionId' in source ? source.sessionId : null;
     this.create = 'create' in source ? source : null;
     if ('create' in source) this.harness = source.create.harness ?? null;

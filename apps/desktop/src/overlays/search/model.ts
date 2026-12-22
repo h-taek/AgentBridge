@@ -32,6 +32,8 @@ export interface Row {
   /** 세션 줄의 상태 점. */
   dot?: { harness: Harness; activity: SessionActivity; closed: boolean };
   target: Target;
+  /** 세션 · 대화가 든 워크스페이스. 원격 표시에 쓴다. */
+  at?: string;
 }
 
 export interface Parsed {
@@ -96,6 +98,7 @@ export function sessionRows(
         icon: 'chat',
         dot: { harness: e.harness, activity: e.activity, closed: !e.open },
         target: { kind: 'session', sessionId: e.sessionId },
+        at: w.path,
       });
     }
   }
@@ -107,10 +110,10 @@ export function conversationRows(hits: readonly SearchConversationHit[], workspa
   const rows: Row[] = [];
   hits.forEach((h, i) => {
     let target: Target | null = null;
+    const path = workspaces.find((w) => w.workspaceId === h.workspaceId)?.path;
     if (h.source === 'turn') {
       if (h.sessionId) target = { kind: 'session', sessionId: h.sessionId };
     } else {
-      const path = workspaces.find((w) => w.workspaceId === h.workspaceId)?.path;
       if (path) {
         const doc: ContextDoc | null =
           h.source === 'ir' ? { kind: 'summary' } : h.snapshotName ? { kind: 'snapshot', name: h.snapshotName } : null;
@@ -126,6 +129,7 @@ export function conversationRows(hits: readonly SearchConversationHit[], workspa
       when: h.updatedAt,
       icon: 'chat',
       target,
+      at: path,
     });
   });
   return rows;

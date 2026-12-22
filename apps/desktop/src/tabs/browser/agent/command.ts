@@ -1,5 +1,9 @@
 import { parser } from '@lezer/javascript';
 import { homeDir } from '@tauri-apps/api/path';
+import { homeOf } from '../../../core/home';
+import { reach, toRemote } from '../../../core/ports';
+import { deviceOf, LOCAL, pathOf, type Device } from '../../../core/ref';
+import { deviceOfSession } from '../../../core/sessionDevice';
 import type { BrowserCommandParams } from '@agentbridge/ui/protocol';
 import { request } from '../../../core/client';
 import { findTab } from '../../../state/actions';
@@ -107,11 +111,12 @@ function tab(id: string, ctx: Context): string {
   if (ownerOf(actual)?.sessionId !== ctx.sessionId) throw new Error(`${id}은 이 세션이 다룰 수 있는 탭이 아니다.`);
   return actual;
 }
+const homeFor = async (device: Device): Promise<string | null> => (device === LOCAL ? homeDir() : homeOf(device));
 async function resolveAddress(address: string, workspacePath: string): Promise<string> {
-  const home = address.trim().startsWith('~') ? await homeDir() : null;
-  const target = classifyAddress(address, rootsOf(workspacePath), home);
+  const device = deviceOf(workspacePath);
+  const target = classifyAddress(address, rootsOf(workspacePath).map(pathOf), await homeFor(device));
   if (target.kind === 'error') throw new Error(t(`browser.err.${target.reason}`));
-  return target.kind === 'file' ? target.path : target.url;
+  return target.kind === 'file' ? target.path : toRemote(device, target.url);
 }
 async function ready(id: string, label: string): Promise<void> {
   try { await whenOpened(id, 10_000); }
@@ -128,16 +133,15 @@ async function approveCurrent(id: string, sessionId: string, fallback: string, b
 }
 async function filePaths(paths: string[], ctx: Context): Promise<string[]> {
   const session = Object.values(state.sessions).flat().find((item) => item.sessionId === ctx.sessionId);
-  let home: string | undefined;
+  const device = deviceOfSession(ctx.sessionId);
   const resolved: string[] = [];
   for (const path of paths) {
     if (path.startsWith('/')) resolved.push(path);
     else if (path.startsWith('~')) {
-      home ??= await homeDir();
-      resolved.push(`${home.replace(/\/+$/, '')}${path.slice(1)}` || '/');
+      resolved.push(`${((await homeFor(device)) ?? '').replace(/\/+$/, '')}${path.slice(1)}` || '/');
     } else {
       if (!session?.cwd) throw new Error(`${path}: 세션 작업 폴더를 알 수 없어 상대 경로를 풀지 못했다.`);
-      resolved.push(`${session.cwd.replace(/\/+$/, '')}/${path}`);
+      resolved.push(`${pathOf(session.cwd).replace(/\/+$/, '')}/${path}`);
     }
   }
   return resolved;
@@ -153,7 +157,7 @@ function attachmentName(id: string, extension: 'png' | 'gif'): string {
   return `browser-${agentTabId(id)}-${date}-${time}-${ms}-${++attachmentSerial}.${extension}`;
 }
 async function save(ctx: Context, name: string, dataBase64: string): Promise<string> {
-  return (await request('attachment.save', { workspaceId: ctx.workspaceId, sessionId: ctx.sessionId, name, dataBase64 })).path;
+  return pathOf((await request('attachment.save', { workspaceId: ctx.workspaceId, sessionId: ctx.sessionId, name, dataBase64 })).path);
 }
 async function screenshot(ctx: Context, id: string, region: [number, number, number, number] | null = null, scale: number | null = null): Promise<string> {
   const image = await api.shot(id, region, scale);
@@ -346,7 +350,8 @@ async function executeInner(p: Context & { argv: string[] }, nested: boolean, de
         return ok(`${a[1]}로 이동했다.`);
       }
       const before = await api.state(id);
-      await arrive(id, before.url, () => api.navigate(id, destination));
+      const url = await reach(deviceOf(place.path), destination);
+      await arrive(id, before.url, () => api.navigate(id, url));
       await frame(id);
       return ok(`${a[1]}로 이동했다.`);
     }
@@ -373,7 +378,7 @@ async function executeInner(p: Context & { argv: string[] }, nested: boolean, de
     if (name === 'find') return ok(String(await world(id, 'return __ab.find(o)', a[1])));
     if (name === 'scroll-to') { await world(id, 'return __ab.scrollTo(o)', a[1]); return ok(`${a[1]}로 스크롤했다.`); }
     if (name === 'fill') { const result = await world(id, 'return __ab.fill(o.ref, o.value)', { ref: a[1], value: a[2] === 'true' ? true : a[2] === 'false' ? false : a[2] }); await frame(id); return ok(String(result)); }
-    if (name === 'upload' || name === 'drop') { const files = await api.readFiles(await filePaths(a.slice(2), p)); ensureActive(); const result = name === 'upload' ? await world(id, 'return __ab.setFiles(o.ref, o.files)', { ref: a[1], files }) : await world(id, 'return __ab.dropFiles(o.x, o.y, o.files)', { x: position(a[1])![0], y: position(a[1])![1], files }); return ok(String(result)); }
+    if (name === 'upload' || name === 'drop') { const files = await api.readFiles(await filePaths(a.slice(2), p), deviceOfSession(p.sessionId)); ensureActive(); const result = name === 'upload' ? await world(id, 'return __ab.setFiles(o.ref, o.files)', { ref: a[1], files }) : await world(id, 'return __ab.dropFiles(o.x, o.y, o.files)', { x: position(a[1])![0], y: position(a[1])![1], files }); return ok(String(result)); }
     if (name === 'click' || name === 'hover') { const [x, y] = await point(id, a[1]); ensureActive(); if (name === 'click') await api.input(id, { kind: 'click', x, y, button: o['--right'] ? 'right' : 'left', count: Number(value('--count') ?? 1) as 1 | 2 | 3, mods: value('--mods')?.split('+') ?? [] }); else await api.input(id, { kind: 'move', x, y }); await frame(id, name === 'click' ? [x, y] : null); return ok(name === 'click' ? `${a[1]}${particle(a[1])} 눌렀다.` : `${a[1]}에 마우스를 올렸다.`); }
     if (name === 'drag') { const [x0, y0] = position(a[1])!, [x1, y1] = position(a[2])!; await api.input(id, { kind: 'drag', x0, y0, x1, y1 }); await frame(id); return ok(`${a[1]}에서 ${a[2]}로 끌었다.`); }
     if (name === 'type') { await api.input(id, { kind: 'text', text: a[1] }); await frame(id); return ok(`${JSON.stringify(a[1])}${particle(a[1])} 입력했다.`); }

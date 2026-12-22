@@ -36,6 +36,22 @@ fn mime_for_extension(_ext: &str) -> String {
     String::new()
 }
 
+pub fn data(path: &str, bytes: Vec<u8>) -> FileData {
+    let p = std::path::Path::new(path);
+    FileData {
+        name: p
+            .file_name()
+            .map(|x| x.to_string_lossy().into_owned())
+            .unwrap_or_default(),
+        mime_type: p
+            .extension()
+            .and_then(|x| x.to_str())
+            .map(mime_for_extension)
+            .unwrap_or_default(),
+        base64: STANDARD.encode(bytes),
+    }
+}
+
 pub async fn read(paths: Vec<String>) -> AppResult<Vec<FileData>> {
     let mut files = Vec::with_capacity(paths.len());
     for path in paths {
@@ -46,21 +62,7 @@ pub async fn read(paths: Vec<String>) -> AppResult<Vec<FileData>> {
             }
             Err(e) => return Err(e.into()),
         };
-        let p = std::path::Path::new(&path);
-        let name = p
-            .file_name()
-            .map(|x| x.to_string_lossy().into_owned())
-            .unwrap_or_default();
-        let mime_type = p
-            .extension()
-            .and_then(|x| x.to_str())
-            .map(mime_for_extension)
-            .unwrap_or_default();
-        files.push(FileData {
-            name,
-            mime_type,
-            base64: STANDARD.encode(bytes),
-        });
+        files.push(data(&path, bytes));
     }
     Ok(files)
 }

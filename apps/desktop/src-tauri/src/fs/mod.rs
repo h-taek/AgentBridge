@@ -309,6 +309,11 @@ async fn fs_size(fs: &Fs, path: PathBuf) -> AppResult<u64> {
     blocking(move || fs.size(path)).await
 }
 
+/// 폴더의 실제 경로(심볼릭 링크를 푼 것). 워크스페이스 HTML 뷰어가 돌려주는 실제 경로를 등록한 뿌리 기준 경로로 되돌리는 데 쓴다.
+async fn fs_real_path(path: PathBuf) -> AppResult<PathBuf> {
+    Ok(tokio::fs::canonicalize(&path).await?)
+}
+
 async fn fs_reveal(fs: &Fs, path: PathBuf) -> AppResult<()> {
     let fs = fs.clone();
     blocking(move || fs.reveal(path)).await
@@ -361,6 +366,7 @@ pub async fn run(
         "fs_copy" => out(fs_copy(fs, a.get("sources")?, a.get("dir")?, a.get("replace")?).await),
         "fs_trash" => out(fs_trash(fs, a.get("path")?).await),
         "fs_size" => out(fs_size(fs, a.get("path")?).await),
+        "fs_real_path" => out(fs_real_path(a.get("path")?).await),
         "fs_reveal" => out(fs_reveal(fs, a.get("path")?).await),
         "fs_find" => out(fs_find(
             fs,

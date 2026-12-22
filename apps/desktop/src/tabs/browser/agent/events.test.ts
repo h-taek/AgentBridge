@@ -17,7 +17,7 @@ it('비어 있지 않은 결과만 줄바꿈으로 끝내어 core에 보낸다',
   handler({ requestId: 'b' });
   handler({ requestId: 'c' });
   await vi.waitFor(() => expect(f.request).toHaveBeenCalledTimes(3));
-  expect(f.request).toHaveBeenCalledWith('browser.result', { requestId: 'a', exitCode: 0, stdout: 't1\n', stderr: '' });
-  expect(f.request).toHaveBeenCalledWith('browser.result', { requestId: 'b', exitCode: 2, stdout: '', stderr: '사용법\n' });
-  expect(f.request).toHaveBeenCalledWith('browser.result', { requestId: 'c', exitCode: 1, stdout: '', stderr: 'agentbridge: 실패\n' });
+  expect(f.request).toHaveBeenCalledWith('browser.result', { requestId: 'a', exitCode: 0, stdout: 't1\n', stderr: '' }, undefined);
+  expect(f.request).toHaveBeenCalledWith('browser.result', { requestId: 'b', exitCode: 2, stdout: '', stderr: '사용법\n' }, undefined);
+  expect(f.request).toHaveBeenCalledWith('browser.result', { requestId: 'c', exitCode: 1, stdout: '', stderr: 'agentbridge: 실패\n' }, undefined);
 });

@@ -21,16 +21,23 @@ export function idOf(device: Device, id: string): string {
 /** 기기와, 기기를 뗀 경로(또는 id). */
 export function splitRef(ref: string): { device: Device; path: string } {
   const m = REF.exec(ref);
-  return m ? { device: decodeURIComponent(m[1]), path: m[3] } : { device: LOCAL, path: ref };
+  return m ? { device: decodeURIComponent(m[1]), path: m[3] || '/' } : { device: LOCAL, path: ref };
 }
 
 export const deviceOf = (ref: string | null | undefined): Device => (ref ? splitRef(ref).device : LOCAL);
 /** 그 기기 안의 경로. 화면에 보이거나 에이전트에 넘길 때 쓴다. */
 export const pathOf = (ref: string): string => splitRef(ref).path;
 
+/** 기기마다 묶는다. 처음 나온 순서다. */
+export function byDevice<T>(list: readonly T[], of: (x: T) => Device): [Device, T[]][] {
+  const out = new Map<Device, T[]>();
+  for (const x of list) out.set(of(x), [...(out.get(of(x)) ?? []), x]);
+  return [...out];
+}
+
 const ID_KEYS: ReadonlySet<string> = new Set(['workspaceId', 'workspaceIds']);
 const PATH_KEYS: ReadonlySet<string> = new Set([
-  ...['path', 'paths', 'workspacePath', 'workspaces', 'cwd', 'dir', 'from', 'to', 'root', 'roots', 'sources', 'scratchpadPath'],
+  ...['path', 'paths', 'workspacePath', 'workspaces', 'cwd', 'dir', 'from', 'to', 'root', 'roots', 'file', 'sources', 'scratchpadPath'],
 ]);
 
 type Json = unknown;

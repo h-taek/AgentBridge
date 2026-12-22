@@ -5,6 +5,10 @@ import { For, Show, createEffect, createMemo, createSignal, onCleanup } from 'so
 import { mediaSrc } from '../../core/mediaSrc';
 import type { AttachmentFile } from '@agentbridge/ui/protocol';
 import { on, onReady, request } from '../../core/client';
+import { requestAll } from '../../core/requestAll';
+import { onHostState } from '../../core/devices';
+import { deviceOf, LOCAL } from '../../core/ref';
+import { HostMark } from '../../ui/HostMark';
 import { t } from '../../i18n';
 import { openMenu, toast } from '../../overlays';
 import { openAttachment } from '../../overlays/attachment/Viewer';
@@ -65,7 +69,7 @@ function readThumb(path: string): Promise<Thumb> {
 }
 
 function reveal(f: AttachmentFile): void {
-  void revealInFinder(f.path);
+  if (deviceOf(f.path) === LOCAL) void revealInFinder(f.path);
 }
 
 async function remove(f: AttachmentFile): Promise<void> {
@@ -79,7 +83,7 @@ async function remove(f: AttachmentFile): Promise<void> {
 /** 그 첨부의 세션 탭을 열고 입력에 넣는다. 그 워크스페이스가 열려 있지 않으면 먼저 연다(홈 보드 카드와 같다). */
 async function insert(f: AttachmentFile): Promise<void> {
   if (!state.workspaces.some((w) => w.workspaceId === f.workspaceId)) {
-    const ws = (await request('workspace.list', {})).workspaces.find((w) => w.workspaceId === f.workspaceId);
+    const ws = (await request('workspace.list', {}, deviceOf(f.workspaceId))).workspaces.find((w) => w.workspaceId === f.workspaceId);
     if (!ws) return;
     openWorkspace(ws.workspacePath, { stay: true });
     if (!(await workspaceReady(ws.workspacePath))) return;
@@ -104,8 +108,10 @@ export function AttachmentsScreen() {
   async function load(): Promise<void> {
     const mine = ++seq;
     try {
-      const r = await request('attachment.list', {});
-      if (mine === seq) setFiles(r.files);
+      const all = (await requestAll('attachment.list', {})).map((r) => r.files);
+      // 기기마다 최근 순이다. 여럿이면 합쳐 다시 세운다.
+      const list = all.length > 1 ? all.flat().sort((a, b) => b.addedAt.localeCompare(a.addedAt)) : all[0];
+      if (mine === seq) setFiles(list);
     } catch (e) {
       if (mine === seq) void toast({ kind: 'error', message: errorText(e) });
     }
@@ -114,6 +120,7 @@ export function AttachmentsScreen() {
   void load();
   const offChanged = on('attachments.changed', () => void load());
   const offReady = onReady(() => void load());
+  const offHosts = onHostState((s) => s.state === 'offline' && void load());
 
   // 카드 높이를 정하려고 그림 · 영상의 비율을 읽는다. 다 읽은 뒤 한 번에 놓는다.
   const asked = new Set<string>();
@@ -151,6 +158,7 @@ export function AttachmentsScreen() {
     window.removeEventListener('keydown', onKey);
     offChanged();
     offReady();
+    offHosts();
   });
 
   const onMenu = async (e: MouseEvent, f: AttachmentFile) => {
@@ -161,8 +169,9 @@ export function AttachmentsScreen() {
       [
         { id: 'insert', label: t('attachments.insert') },
         { separator: true },
-        { id: 'reveal', label: t('attachments.reveal'), keybinding: '⌥⌘R' },
-        { separator: true },
+        ...(deviceOf(f.path) === LOCAL
+          ? [{ id: 'reveal', label: t('attachments.reveal'), keybinding: '⌥⌘R' }, { separator: true as const }]
+          : []),
         { id: 'delete', label: t('attachments.delete'), keybinding: '⌘⌫' },
       ],
       { probe: 'overlay.rc-att' },
@@ -198,6 +207,7 @@ export function AttachmentsScreen() {
         >
           {(th) => <img class="th" src={th().src} alt="" draggable={false} style={{ 'aspect-ratio': String(th().ratio) }} />}
         </Show>
+        <HostMark at={props.f.path} />
       </div>
     );
   };

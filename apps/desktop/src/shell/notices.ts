@@ -4,6 +4,8 @@
 import type { NoticeEvent, NoticeKind } from '@agentbridge/ui/protocol';
 import { onStoreBroken, readAppSettings, writeAppSettings } from '../app_store/api';
 import { noticeAction, on } from '../core/client';
+import { homeOf } from '../core/home';
+import { LOCAL, refOf, type Device } from '../core/ref';
 import { call } from '../invoke';
 import { t } from '../i18n';
 import { toast, type ToastOptions } from '../overlays';
@@ -55,14 +57,17 @@ async function mute(kind: NoticeKind): Promise<void> {
   await writeAppSettings({ ...settings, mutedNotices: [...settings.mutedNotices, kind] });
 }
 
-async function openCoreSettings(): Promise<void> {
-  const root = await call<string>('core_link_root');
-  openFileTab(`${root.replace(/\/$/, '')}/settings.json`);
+async function openCoreSettings(device: Device): Promise<void> {
+  const root = device === LOCAL ? await call<string>('core_link_root') : `${homeOf(device) ?? ''}/agentbridge`;
+  openFileTab(refOf(device, `${root.replace(/\/$/, '')}/settings.json`));
 }
 
 export function startNotices(): () => void {
-  const seen = new NoticeSeen();
-  const off = on('notice', (n, epoch) => {
+  // 알림 번호와 연결 번호는 기기마다 따로 센다.
+  const seenOn = new Map<Device, NoticeSeen>();
+  const off = on('notice', (n, epoch, device = LOCAL) => {
+    const seen = seenOn.get(device) ?? new NoticeSeen();
+    seenOn.set(device, seen);
     void (async () => {
       let muted: string[] = [];
       try {
@@ -72,11 +77,11 @@ export function startNotices(): () => void {
       }
       const plan = planNotice(n, epoch, seen, muted);
       if (!plan) return;
-      const choice = await toast(plan);
+      const choice = await toast(device === LOCAL ? plan : { ...plan, message: `${device}: ${plan.message}` });
       if (choice === null) return;
       if (choice === MUTE_ACTION) await mute(n.kind).catch(() => undefined);
-      noticeAction(epoch, n.noticeId, choice);
-      if (choice === OPEN_FILE_ACTION || n.kind === 'settings-invalid') await openCoreSettings().catch(() => undefined);
+      noticeAction(epoch, n.noticeId, choice, device);
+      if (choice === OPEN_FILE_ACTION || n.kind === 'settings-invalid') await openCoreSettings(device).catch(() => undefined);
     })();
   });
   const offBroken = onStoreBroken((b) => {

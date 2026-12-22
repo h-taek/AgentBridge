@@ -1,6 +1,7 @@
 // 업데이트 안내(spec/02 2.10절, 목업 11 '업데이트 안내'). core에 붙을 때마다 묻고, core가 이 앱에 아직 안 보인 안내 문서를 주면
 // 창 가운데 팝업으로 한 번 그린다. 판정과 본 기록은 core가 한다(whatsNew.take). 닫기는 X와 Esc.
 // 공통 틀(OverlayHost)은 건드리지 않고 검색 창처럼 body에 스스로 붙으며, 떠 있는 동안 holdOverlay로 웹뷰를 가린다.
+import { LOCAL } from '../../core/ref'
 import { Show, createSignal, onCleanup, onMount } from 'solid-js'
 import { render } from 'solid-js/web'
 import { readAppSettings } from '../../app_store/api'
@@ -33,7 +34,7 @@ async function check(): Promise<void> {
 
 /** 붙을 때마다 안내를 묻는다. 셸이 한 번 부르고, 돌려받은 함수로 그만둔다. */
 export function startWhatsNew(): () => void {
-  return onReady(() => void check().catch(() => undefined))
+  return onReady((r) => (r.device ?? LOCAL) === LOCAL && void check().catch(() => undefined))
 }
 
 function WhatsNew() {

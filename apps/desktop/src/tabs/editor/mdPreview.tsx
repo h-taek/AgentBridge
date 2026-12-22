@@ -8,6 +8,7 @@ import DOMPurify from 'dompurify';
 import MarkdownIt from 'markdown-it';
 import { createMemo, createRenderEffect } from 'solid-js';
 import { mediaSrc } from '../../core/mediaSrc';
+import { refOf, splitRef } from '../../core/ref';
 import { openLinkInSystemBrowser } from '../../ui/external';
 
 /** md 파일인가(미리보기를 기본으로 연다). */
@@ -31,13 +32,14 @@ export function localImagePath(src: string, docPath: string): string | null {
     // 잘못된 %는 그대로 둔다.
   }
   if (!rel) return null;
-  const base = rel.startsWith('/') ? [] : docPath.split('/').slice(0, -1);
+  const doc = splitRef(docPath);
+  const base = rel.startsWith('/') ? [] : doc.path.split('/').slice(0, -1);
   for (const part of rel.split('/')) {
     if (part === '' || part === '.') continue;
     if (part === '..') base.pop();
     else base.push(part);
   }
-  return `/${base.filter(Boolean).join('/')}`;
+  return refOf(doc.device, `/${base.filter(Boolean).join('/')}`);
 }
 
 export function MdPreview(props: { source: string; path: string; onScroll: (top: number) => void; ref?: (el: HTMLDivElement) => void }) {

@@ -74,8 +74,6 @@ export const reload = (id: string) => invoke<void>('browser_reload', { id });
 export const history = (id: string, dir: -1 | 1) => invoke<void>('browser_history', { id, dir });
 export const state = (id: string) => invoke<WebState>('browser_state', { id });
 export const close = (id: string) => invoke<void>('browser_close', { id });
-/** 폴더의 실제 경로(심볼릭 링크를 푼 것). */
-export const realPath = (path: string) => invoke<string>('browser_real_path', { path });
 
 export type BrowserInput =
   | { kind: 'click'; x: number; y: number; button: 'left' | 'right'; count: 1 | 2 | 3; mods: string[] }
@@ -90,4 +88,4 @@ export const input = (id: string, input: BrowserInput) => invoke<void>('browser_
 export const setEmulation = (id: string, o: { width: number | null; height: number | null; mobile: boolean; colorScheme: 'light' | 'dark' | 'system' }) => invoke<void>('browser_set_emulation', { id, ...o });
 export const shot = (id: string, region: [number, number, number, number] | null, scale: number | null) => invoke<{ base64: string; width: number; height: number }>('browser_shot', { id, region, scale });
 export const gif = (id: string, action: 'start' | 'stop' | 'frame' | 'export' | 'clear', click: [number, number] | null) => invoke<string | null>('browser_gif', { id, action, click });
-export const readFiles = (paths: string[]) => invoke<Array<{ name: string; type: string; base64: string }>>('browser_read_files', { paths });
+export const readFiles = (paths: string[], device: string) => invoke<Array<{ name: string; type: string; base64: string }>>('browser_read_files', { paths, device });

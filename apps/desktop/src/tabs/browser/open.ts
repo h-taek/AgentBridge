@@ -1,4 +1,5 @@
 // 브라우저 탭을 여는 길. 탭 종류 모듈 밖(편집기 머리 줄 단추·검색 창 명령)이 쓴다. 상태 동작은 store의 openTab이다.
+import { pathOf } from '../../core/ref';
 import { newId } from '../../state/actions';
 import { focusTab, openTab, state } from '../../state/store';
 import type { BrowserTabData } from './Body';
@@ -20,9 +21,10 @@ export function openBrowserTab(workspacePath: string, address = ''): void {
 
 /** 워크스페이스 HTML을 브라우저 탭으로 연다. 같은 파일을 연 탭이 있으면 그리로 간다(spec/02 5.2절). */
 export function openFileInBrowser(workspacePath: string, file: string): void {
-  const open = findOpen(workspacePath, file);
+  const address = pathOf(file);
+  const open = findOpen(workspacePath, address);
   if (open) focusTab(open);
-  else openBrowserTab(workspacePath, file);
+  else openBrowserTab(workspacePath, address);
 }
 
 /** 세션이 있는 칸에 초점을 옮기지 않고 새 탭을 연다. */

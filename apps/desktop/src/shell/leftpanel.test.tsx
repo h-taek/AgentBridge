@@ -5,6 +5,7 @@ import type { SessionListItem } from '@agentbridge/ui/protocol';
 let list: SessionListItem[] = [];
 vi.mock('../core/client', () => ({
   conn: () => ({ epoch: 1, state: 'ready', scratchpadPath: '/sp' }),
+  connOf: () => ({ epoch: 1, state: 'ready', scratchpadPath: '/sp' }),
   setWorkspaces: async (paths: string[]) => ({ workspaces: paths.map((path) => ({ path, workspaceId: `id:${path}` })) }),
   request: vi.fn(async (m: string) => (m === 'session.list' ? list : m === 'usage.get' ? { snapshots: [] } : null)),
   on: () => () => {},

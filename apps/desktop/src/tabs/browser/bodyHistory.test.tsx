@@ -13,7 +13,7 @@ vi.mock('./WebPage', () => ({ WebPage: () => <div data-probe="web" /> }));
 vi.mock('./api', () => ({ navigate: m.navigate }));
 const { BrowserBody } = await import('./Body');
 
-it('keeps the same viewer when its page leaves the server and returns', () => {
+it('keeps the same viewer when its page leaves the server and returns', async () => {
   const [tab, setTab] = createStore({ id: 't', kind: 'browser' as const, title: '', data: { address: '/repo/a.html' } });
   m.update.mockImplementation((_id: string, data: { address: string }) => setTab('data', 'address', data.address));
   const host = document.createElement('div');
@@ -24,7 +24,7 @@ it('keeps the same viewer when its page leaves the server and returns', () => {
   expect(host.querySelector('[data-probe="viewer"]')).toBe(viewer);
   expect(m.removed).not.toHaveBeenCalled();
   m.viewer.onSubmit('https://example.com/next');
-  expect(m.navigate).toHaveBeenCalledWith('t', 'https://example.com/next');
+  await vi.waitFor(() => expect(m.navigate).toHaveBeenCalledWith('t', 'https://example.com/next'));
   m.viewer.onPage('/repo/a.html');
   expect(tab.data.address).toBe('/repo/a.html');
   expect(host.querySelector('[data-probe="viewer"]')).toBe(viewer);
