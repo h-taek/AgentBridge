@@ -906,6 +906,12 @@ async fn finish(core: &Core, ws: Option<&str>, sid: &str) -> Result<Vec<SubRecei
                 }
                 _ => {}
             }
+            crate::attachments::remove_session_folder(&core.paths().attachments_dir(), sid)
+                .map_err(|e| {
+                    CoreError::failed(format!(
+                        "세션 첨부 폴더를 지우지 못했다. 다음에 뜰 때 이어서 한다 — {e}"
+                    ))
+                })?;
             settle_cleanup_progress(core, ws, sid).await?;
             workspace_store::delete_session(core, ws, sid).await?;
             crash(core, CrashPoint::AfterMetaDelete)?;
@@ -918,6 +924,7 @@ async fn finish(core: &Core, ws: Option<&str>, sid: &str) -> Result<Vec<SubRecei
     if let Some(ws) = ws {
         core.session_meta_changed(ws);
     }
+    crate::attachments::changed(core);
     Ok(receipts)
 }
 

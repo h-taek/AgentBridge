@@ -1,5 +1,7 @@
 // 생성 파일이다. crates/core의 protocol 시험이 만든다. 고치지 않는다.
+import type { AttachmentDeleteParams } from "./AttachmentDeleteParams";
 import type { AttachmentImportParams } from "./AttachmentImportParams";
+import type { AttachmentListResult } from "./AttachmentListResult";
 import type { AttachmentSaveParams } from "./AttachmentSaveParams";
 import type { Board } from "./Board";
 import type { BoardOpenResult } from "./BoardOpenResult";
@@ -83,6 +85,8 @@ export type RequestMap = {
   "session.list": { params: WorkspaceRef; result: Array<SessionListItem> };
   "attachment.save": { params: AttachmentSaveParams; result: PathResult };
   "attachment.import": { params: AttachmentImportParams; result: PathResult };
+  "attachment.list": { params: Empty; result: AttachmentListResult };
+  "attachment.delete": { params: AttachmentDeleteParams; result: Empty };
   "board.get": { params: Empty; result: Board };
   "board.open": { params: SessionRef; result: BoardOpenResult };
   "board.setHidden": { params: BoardSetHiddenParams; result: Empty };
@@ -145,6 +149,8 @@ export const METHOD_NAMES: readonly MethodName[] = [
   "session.list",
   "attachment.save",
   "attachment.import",
+  "attachment.list",
+  "attachment.delete",
   "board.get",
   "board.open",
   "board.setHidden",

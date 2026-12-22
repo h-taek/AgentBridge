@@ -31,6 +31,7 @@ axum = "0.8.9"
 sha2 = "0.11.3"
 unicode-normalization = "0.1.26"
 uuid = { version = "1.29.3", features = ["v4"] }
+trash = "5.4.2"
 base64 = "0.23.1"
 regex = "1.13.2"
 time = { version = "0.3.55", features = ["formatting", "parsing", "macros"] }

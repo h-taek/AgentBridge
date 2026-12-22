@@ -47,17 +47,11 @@ export function composePrompt(text: string, paths: readonly string[]): string {
   return body ? `${body}\n\n${mentions}` : mentions;
 }
 
-export interface SubmitFile {
-  name: string;
-  size: number;
-  /** 파일의 한 구간(base64). 저장은 조각으로 나눠 보낸다(spec/03 5.4절 첨부). */
-  read(offset: number, length: number): Promise<string>;
-}
-
 export interface SubmitInput {
   folder: string;
   text: string;
-  files: readonly SubmitFile[];
+  /** 붙인 파일의 원래 경로. */
+  files: readonly string[];
   harness: Harness;
   model?: string;
   effort?: string;
@@ -68,37 +62,27 @@ export interface SubmitDeps {
   openWorkspace(path: string): void;
   /** 그 워크스페이스의 id가 정해질 때까지 기다린다. 막혀서 닫혔거나 시한을 넘기면 null. */
   workspaceId(path: string): Promise<string | null>;
-  saveAttachment(workspaceId: string, file: SubmitFile): Promise<string>;
   /** 세션 탭을 열고 그 탭의 id를 돌려준다. */
   startSession(path: string, pending: PendingSession): string;
 }
 
-export type SubmitResult = { ok: true; tabId: string } | { ok: false; step: 'workspace' | 'attachment'; message: string };
+export type SubmitResult = { ok: true; tabId: string } | { ok: false; step: 'workspace'; message: string };
 
 /**
- * 제출 순서(계획 D3.2): 새 폴더면 워크스페이스를 연 뒤 id를 받고, 그 id로 파일을 저장하고, 경로를 넣은 첫 지시로 세션을 시작한다.
- * 어느 단계가 실패하면 세션을 시작하지 않는다.
+ * 제출 순서: 새 폴더면 워크스페이스를 연 뒤 id가 정해질 때까지 기다리고 세션을 시작한다. 붙인 파일은 원래 경로로 첫 지시에 붙고,
+ * 세션 id를 받은 뒤 세션 탭이 첨부로 복사한다(spec/02 6.2절). 폴더가 막히면 세션을 시작하지 않는다.
  */
 export async function runSubmit(deps: SubmitDeps, input: SubmitInput): Promise<SubmitResult> {
-  const open = deps.isOpen(input.folder);
-  if (!open) deps.openWorkspace(input.folder);
-  const paths: string[] = [];
-  if (!open || input.files.length > 0) {
-    const id = await deps.workspaceId(input.folder);
-    if (id === null) return { ok: false, step: 'workspace', message: input.folder };
-    for (const f of input.files) {
-      try {
-        paths.push(await deps.saveAttachment(id, f));
-      } catch (e) {
-        return { ok: false, step: 'attachment', message: `${f.name}: ${e instanceof Error ? e.message : String(e)}` };
-      }
-    }
+  if (!deps.isOpen(input.folder)) {
+    deps.openWorkspace(input.folder);
+    if ((await deps.workspaceId(input.folder)) === null) return { ok: false, step: 'workspace', message: input.folder };
   }
   const tabId = deps.startSession(input.folder, {
     harness: input.harness,
     model: input.model,
     effort: input.effort,
-    prompt: composePrompt(input.text, paths),
+    prompt: input.text,
+    ...(input.files.length > 0 ? { files: [...input.files] } : {}),
   });
   return { ok: true, tabId };
 }

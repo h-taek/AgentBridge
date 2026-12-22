@@ -1,0 +1,87 @@
+/* 첨부 보기(목업 11 .fv). 면은 공통 .ov를 창 전체로 늘린 것이고, 내용은 창 가로 · 세로 80% 상자 안 가운데다.
+   머리 줄(파일 이름 · X)은 신호등(네이티브 창 단추, 면 위에 그려진다) 옆, 신호등 가운데 높이에 둔다(theme.css --tl-*). */
+.fv {
+  inset: 0;
+  display: grid;
+  /* 행 · 열을 창 크기로 묶는다(내용의 원본 크기로 늘어나면 80% 기준이 창이 아니게 된다). */
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+  place-items: center;
+  box-sizing: border-box;
+  border-radius: 10px;
+}
+.fv .fvh {
+  position: absolute;
+  left: var(--tl-btn-left);
+  padding-left: 12px;
+  right: 14px;
+  top: var(--tl-btn-top);
+  display: flex;
+  align-items: center;
+  height: 26px;
+}
+.fv .fvn {
+  flex: 1;
+  min-width: 0;
+  font-size: 13px;
+  color: var(--dim);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.fv .x {
+  width: 32px;
+  height: 32px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--dim);
+  cursor: pointer;
+}
+.fv .x:hover {
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--ink);
+}
+.fv .x svg {
+  width: 20px;
+  height: 20px;
+}
+.fv .fvi {
+  display: block;
+  max-width: 80%;
+  max-height: 80%;
+  object-fit: contain;
+}
+.fv .fvp {
+  width: 80%;
+  height: 80%;
+  border: 0;
+}
+/* 글 파일: 편집기 탭과 같은 글꼴 · 줄 번호 · 문법 색, 읽기 전용. 상자 안쪽은 유리가 비치지 않는 불투명 바탕이다. */
+.fv .fvt {
+  display: flex;
+  width: 80%;
+  height: 80%;
+  overflow: hidden;
+  box-sizing: border-box;
+  padding-top: 6px;
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  border-radius: 8px;
+  background: rgb(24, 24, 24);
+}
+.fv .fvt .cm-editor {
+  flex: 1;
+  min-width: 0;
+}
+.fv .fvt .cm-gutters {
+  background: none;
+}
+.fv .fvb {
+  margin: auto;
+  padding: 0 24px;
+  font-size: 13px;
+  color: var(--dim);
+  text-align: center;
+}

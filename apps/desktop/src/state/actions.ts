@@ -625,7 +625,7 @@ export function resizeLayout(s: AppState, workspacePath: string, at: number[], s
 }
 
 /** 탭바 없이 가운데 전체를 쓰는 화면. 닫으면 직전 화면으로 돌아간다(closeScreen). */
-const FULL_SCREENS: ReadonlySet<Center> = new Set(['context', 'memory', 'settings']);
+const FULL_SCREENS: ReadonlySet<Center> = new Set(['context', 'memory', 'attachments', 'settings']);
 
 /** 가운데를 `center`로 바꾼다. 전체 화면으로 들어갈 때만 `from`(바꾸기 전 화면)을 돌아갈 곳으로 적는다. 전체 화면끼리 옮기면 처음 적은 곳을 유지한다. */
 function enterCenter(n: AppState, center: Center, from: Center): void {

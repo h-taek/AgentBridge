@@ -216,6 +216,7 @@ async fn recover_again(rig: &Rig) {
 // 남기거나, 도는 세션을 끝내지 않거나, 끝내기 전에 `session.closeTab`을 보내지 않거나(탭에 끝난 PTY 화면이 남는다), 화면에
 // `session.removed`를 보내지 않는다. 워크스페이스 공용 기록(turns·ir·archive)의
 // 그 세션 턴까지 지운다. `modelSessionId`가 null인 옛 claude 기록이면 하니스 파일을 남긴다.
+// 그 세션의 첨부 폴더도 지운다.
 // 기대값 출처: spec/03 7.6절 표·2·3·7단계·끝 문단, spec/02 2.1절.
 #[tokio::test(flavor = "multi_thread")]
 async fn claude_delete_removes_all_copies() {
@@ -238,6 +239,7 @@ async fn claude_delete_removes_all_copies() {
         .iter()
         .map(|f| std::fs::read_to_string(f).unwrap())
         .collect();
+    let attachment = put(&p.attachments_dir().join(&sid).join("a.png"), "x");
     let reply = delete(&mut host, &sid).await.unwrap();
     assert_eq!(reply, json!({ "receipts": [] }), "서브가 없으면 빈 목록");
     assert_deleted(&rig, &ws, &sid, &h);
@@ -265,6 +267,16 @@ async fn claude_delete_removes_all_copies() {
         .await
         .unwrap();
     assert_eq!(ev["params"]["sessionId"], sid.as_str());
+    assert!(
+        !attachment.parent().unwrap().exists(),
+        "그 세션의 첨부 폴더를 지운다"
+    );
+    assert!(
+        host.next_event_named("attachments.changed", Duration::from_secs(5))
+            .await
+            .is_some(),
+        "열린 첨부 화면이 지운 첨부를 빼게 알린다"
+    );
     assert_eq!(
         kind(&delete(&mut host, &sid).await.unwrap_err()),
         "not-found"

@@ -2,8 +2,9 @@
 // 열린 워크스페이스가 없을 때 가운데에 오는 시작 화면이기도 하다. 탭바가 없다.
 import { For, Show, createComputed, createEffect, createRoot, createSignal, onCleanup, onMount, untrack } from 'solid-js';
 import { unwrap } from 'solid-js/store';
+import { open as openDialog } from '@tauri-apps/plugin-dialog';
 import { readAppSettings } from '../../app_store/api';
-import { on, request } from '../../core/client';
+import { on } from '../../core/client';
 import { isNoFolder, scratchpadPath } from '../../shell/scratchpad';
 import { t } from '../../i18n';
 import { toast } from '../../overlays';
@@ -30,7 +31,6 @@ import {
   setModelPick,
   setPrompt,
 } from './draft';
-import { partsOf, sendInParts } from '@agentbridge/ui/terminal';
 import { Floor } from './Floor';
 import { formatSize, harnessName, runSubmit, type SubmitDeps } from './model';
 import { currentPick, effortLabel, openFolderPicker, openModelPicker } from './Pickers';
@@ -62,22 +62,8 @@ const deps: SubmitDeps = {
   // 새 폴더도 세션 탭이 생길 때까지 이 화면에 남는다(실패하면 글과 파일이 그대로 있다). 열어 둔 폴더는 실패해도 닫지 않는다.
   openWorkspace: (path) => openWorkspace(path, { stay: true }),
   workspaceId: waitWorkspaceId,
-  saveAttachment: (workspaceId, file) =>
-    sendInParts(partsOf(file.size, file.read), async (part) => (await request('attachment.save', { workspaceId, name: file.name, ...part })).path),
   startSession,
 };
-
-function toBase64(file: Blob): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => {
-      const url = String(reader.result);
-      resolve(url.slice(url.indexOf(',') + 1));
-    };
-    reader.onerror = () => reject(reader.error ?? new Error('read failed'));
-    reader.readAsDataURL(file);
-  });
-}
 
 const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
@@ -110,7 +96,6 @@ export function NewSession() {
   let box!: HTMLDivElement;
   let text!: HTMLTextAreaElement;
   let filesEl!: HTMLDivElement;
-  let picker!: HTMLInputElement;
   const [snow, setSnow] = createSignal(false);
   const [filesH, setFilesH] = createSignal(0);
   const [grow, setGrow] = createSignal(0);
@@ -137,7 +122,7 @@ export function NewSession() {
     if (d.harness !== undefined) setHarness(d.harness);
     setModelPick(d.model ?? null);
     setEffortPick(d.effort ?? null);
-    if (d.prompt !== undefined) replacePrompt(d.prompt);
+    if (d.prompt !== undefined) replacePrompt(d.prompt, d.files);
     if (d.workspacePath !== undefined) setNewSessionFolder(d.workspacePath);
   };
 
@@ -215,11 +200,7 @@ export function NewSession() {
       const result = await runSubmit(deps, {
         folder: target,
         text: submitted,
-        files: sent.map((f) => ({
-          name: f.file.name,
-          size: f.file.size,
-          read: (offset: number, length: number) => toBase64(f.file.slice(offset, offset + length)),
-        })),
+        files: sent.map((f) => f.path),
         harness: chosen,
         model: pick.model?.id,
         effort: pick.effort,
@@ -233,8 +214,7 @@ export function NewSession() {
           if (state.newSessionFolder === target) setNewSessionFolder(null);
         });
       } else {
-        const key = result.step === 'workspace' ? 'newSession.err.workspace' : 'newSession.err.attachment';
-        void toast({ kind: 'error', message: t(key, [result.message]) });
+        void toast({ kind: 'error', message: t('newSession.err.workspace', [result.message]) });
       }
     } catch (e) {
       void toast({ kind: 'error', message: errorText(e) });
@@ -249,10 +229,14 @@ export function NewSession() {
     void submit();
   };
 
-  const onPicked = () => {
-    const list = [...(picker.files ?? [])];
-    picker.value = '';
-    if (list.length) attach(list);
+  // '+': 시스템 파일 고르기 창. 원래 경로를 받는다(spec/02 6.2절).
+  const pickFiles = async () => {
+    try {
+      const picked = await openDialog({ multiple: true, directory: false });
+      if (picked && picked.length > 0) await attach(picked);
+    } catch (e) {
+      void toast({ kind: 'error', message: errorText(e) });
+    }
   };
 
   return (
@@ -268,10 +252,9 @@ export function NewSession() {
         <div class="box-wrap" style={{ height: `${58 + filesH()}px` }}>
           <div ref={box} class="box" classList={{ 'has-files': files().length > 0 }} data-probe="new-session.input">
             <div class="row1">
-              <button type="button" class="ib" title={t('newSession.attach')} onClick={() => picker.click()}>
+              <button type="button" class="ib" title={t('newSession.attach')} onClick={() => void pickFiles()}>
                 <Icon name="plus" />
               </button>
-              <input ref={picker} type="file" multiple hidden onChange={onPicked} />
               <textarea
                 ref={text}
                 rows={1}
@@ -296,9 +279,10 @@ export function NewSession() {
                       <img class="thumb" src={f.preview} alt="" />
                     </Show>
                     <span class="t">
-                      <b>{f.file.name}</b>
+                      <b>{f.name}</b>
                       <em>
-                        {f.preview ? t('newSession.attach.image') : t('newSession.attach.file')} · {formatSize(f.file.size)}
+                        {f.preview ? t('newSession.attach.image') : t('newSession.attach.file')}
+                        {f.size !== null ? ` · ${formatSize(f.size)}` : ''}
                       </em>
                     </span>
                     <button type="button" class="x" title={t('newSession.attach.remove')} onClick={() => detach(f.id)}>

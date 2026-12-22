@@ -16,7 +16,8 @@ import type { PendingSession, SessionTabData, Tab } from '../../state/model';
 import { closeTab, focusTab, openNewSession, setTabData, state } from '../../state/store';
 import { errorText, SessionController, type SessionSource } from './controller';
 import { shellQuote } from './drop';
-import { attachNow, live } from './live';
+import { attachNow, live, takeWaitingPaths } from './live';
+import { composePrompt } from '../../screens/new-session/model';
 import type { TermView } from './term';
 import './session.css';
 
@@ -24,7 +25,8 @@ export type SessionKindId = 'session' | 'terminal';
 
 function createSource(workspacePath: string, pending: PendingSession, shell: string | null): SessionSource {
   if ('shell' in pending) return { create: { workspacePath, kind: 'shell', ...(shell ? { shell } : {}) } };
-  const { harness, model, effort, prompt } = pending;
+  const { harness, model, effort, files } = pending;
+  const prompt = composePrompt(pending.prompt, files ?? []);
   return {
     create: {
       workspacePath,
@@ -100,7 +102,7 @@ export function SessionBody(props: {
         }
         try {
           if (!workspaceId) throw new Error(t('session.drop.noWorkspace'));
-          const saved = (await request('attachment.import', { workspaceId, path: p })).path;
+          const saved = (await request('attachment.import', { workspaceId, sessionId: ctl.sessionId ?? '', path: p })).path;
           parts.push(mention(saved, cwd));
         } catch (e) {
           failed ??= t('session.drop.failed', [p.split('/').pop() || p, errorText(e)]);
@@ -124,6 +126,19 @@ export function SessionBody(props: {
     }
     focusTab(tabId);
     view.focus();
+  }
+
+  /** 새 세션 화면에서 붙인 파일을 세션 id를 받은 뒤 그 세션의 첨부로 복사한다(spec/02 6.2절). 못 한 파일은 알리고 세션은 둔다. */
+  async function importPicked(sessionId: string, paths: readonly string[]): Promise<void> {
+    const workspaceId = state.workspaces.find((w) => w.path === workspacePath())?.workspaceId;
+    for (const p of paths) {
+      try {
+        if (!workspaceId) throw new Error(t('session.drop.noWorkspace'));
+        await request('attachment.import', { workspaceId, sessionId, path: p });
+      } catch (e) {
+        void toast({ kind: 'error', message: t('session.drop.failed', [p.split('/').pop() || p, errorText(e)]) });
+      }
+    }
   }
 
   onMount(() => {
@@ -182,14 +197,19 @@ export function SessionBody(props: {
         view,
         source,
         {
-          assigned: (sessionId) => setTabData(tabId, { sessionId }),
+          assigned: (sessionId) => {
+            // 탭 데이터를 바꾸면 pending이 사라지므로 붙인 파일을 먼저 잡는다.
+            const picked = 'pending' in data && !('shell' in data.pending) ? data.pending.files : undefined;
+            setTabData(tabId, { sessionId });
+            if (picked) void importPicked(sessionId, [...picked]);
+          },
           removed: () => closeTab(tabId),
           createFailed: (reason) => {
             // 첫 지시(첨부 경로 포함)를 잃지 않게 새 세션 화면에 그대로 돌려준다.
             closeTab(tabId);
             if ('pending' in data && !('shell' in data.pending)) {
-              const { harness, model, effort, prompt } = data.pending;
-              openNewSession({ workspacePath: path ?? undefined, prompt, harness, model, effort });
+              const { harness, model, effort, prompt, files } = data.pending;
+              openNewSession({ workspacePath: path ?? undefined, prompt, harness, model, effort, files });
             }
             void toast({ kind: 'error', message: t('session.createFailed', [reason]) });
           },
@@ -201,6 +221,8 @@ export function SessionBody(props: {
       );
       const c = ctl;
       live.set(tabId, { tabId, kind, ctl: c, dropFiles, insertPaths });
+      const waiting = c.sessionId ? takeWaitingPaths(c.sessionId) : undefined;
+      if (waiting) insertPaths(waiting);
       offs.push(
         on('session.size', (p) => {
           if (p.sessionId === c.sessionId) c.onSize(p.cols, p.rows);

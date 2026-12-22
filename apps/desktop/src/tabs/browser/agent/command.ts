@@ -153,7 +153,7 @@ function attachmentName(id: string, extension: 'png' | 'gif'): string {
   return `browser-${agentTabId(id)}-${date}-${time}-${ms}-${++attachmentSerial}.${extension}`;
 }
 async function save(ctx: Context, name: string, dataBase64: string): Promise<string> {
-  return (await request('attachment.save', { workspaceId: ctx.workspaceId, name, dataBase64 })).path;
+  return (await request('attachment.save', { workspaceId: ctx.workspaceId, sessionId: ctx.sessionId, name, dataBase64 })).path;
 }
 async function screenshot(ctx: Context, id: string, region: [number, number, number, number] | null = null, scale: number | null = null): Promise<string> {
   const image = await api.shot(id, region, scale);

@@ -196,6 +196,12 @@ impl Fs {
         ops::trash(&real)
     }
 
+    /// 파일 크기(바이트). 새 세션 화면의 파일 이름표가 쓴다.
+    pub fn size(&self, path: PathBuf) -> AppResult<u64> {
+        let real = self.check(&path, Op::File)?;
+        Ok(std::fs::metadata(real)?.len())
+    }
+
     pub fn reveal(&self, path: PathBuf) -> AppResult<()> {
         // 아직 만들어지지 않은 기억 폴더는 있는 가장 가까운 위 폴더를 연다.
         let path = self
@@ -302,6 +308,12 @@ async fn fs_trash(fs: State<'_, Fs>, path: PathBuf) -> AppResult<()> {
 }
 
 #[tauri::command]
+async fn fs_size(fs: State<'_, Fs>, path: PathBuf) -> AppResult<u64> {
+    let fs = fs.inner().clone();
+    blocking(move || fs.size(path)).await
+}
+
+#[tauri::command]
 async fn fs_reveal(fs: State<'_, Fs>, path: PathBuf) -> AppResult<()> {
     let fs = fs.inner().clone();
     blocking(move || fs.reveal(path)).await
@@ -354,6 +366,7 @@ pub fn handler<R: Runtime>() -> impl Fn(Invoke<R>) -> bool + Send + Sync + 'stat
         fs_rename,
         fs_copy,
         fs_trash,
+        fs_size,
         fs_reveal,
         fs_find,
         fs_find_cancel,

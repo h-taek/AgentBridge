@@ -17,7 +17,7 @@ import './home.css';
  * 워크스페이스가 core에서 id를 받을 때까지 기다린다. 목록에서 빠졌으면(막힌 폴더 — store가 이미 알렸다) 조용히 false,
  * 시한이 지나면 알리고 false다.
  */
-function workspaceReady(path: string, timeoutMs = 10_000): Promise<boolean> {
+export function workspaceReady(path: string, timeoutMs = 10_000): Promise<boolean> {
   return new Promise((resolve) => {
     createRoot((dispose) => {
       const finish = (ok: boolean): void => {

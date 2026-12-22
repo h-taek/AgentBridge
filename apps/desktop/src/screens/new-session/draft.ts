@@ -1,11 +1,19 @@
 // 새 세션 화면이 쓰는 값. 화면이 사라졌다 다시 떠도(보드와 오가기) 쓰던 글·파일·고른 값이 남도록 모듈에 둔다.
 // 제출이 끝나야 글과 파일이 비워진다.
 import { createSignal } from 'solid-js';
+import { convertFileSrc } from '@tauri-apps/api/core';
 import type { Harness } from '@agentbridge/ui/protocol';
+import { fsSize } from '../../panels/files/api';
+import { basename } from '../../state/actions';
+import { mediaKind } from '../../tabs/editor/media';
 
 export interface AttachedFile {
   id: number;
-  file: File;
+  /** 원래 경로. */
+  path: string;
+  name: string;
+  /** 바이트. 읽지 못했으면 null. */
+  size: number | null;
   /** 이미지면 이름표에 보일 작은 미리보기 주소. */
   preview?: string;
 }
@@ -20,37 +28,35 @@ export const [busy, setBusy] = createSignal(false);
 
 let nextId = 1;
 
-export function attach(list: File[]): void {
+export async function attach(paths: readonly string[]): Promise<void> {
+  const sizes = await Promise.all(paths.map((p) => fsSize(p).catch(() => null)));
   setFiles((cur) => [
     ...cur,
-    ...list.map((file) => ({
+    ...paths.map((path, i) => ({
       id: nextId++,
-      file,
-      preview: file.type.startsWith('image/') ? URL.createObjectURL(file) : undefined,
+      path,
+      name: basename(path),
+      size: sizes[i],
+      preview: mediaKind(path) === 'image' ? convertFileSrc(path) : undefined,
     })),
   ]);
 }
 
 export function detach(id: number): void {
-  setFiles((cur) => {
-    const gone = cur.find((f) => f.id === id);
-    if (gone?.preview) URL.revokeObjectURL(gone.preview);
-    return cur.filter((f) => f.id !== id);
-  });
+  setFiles((cur) => cur.filter((f) => f.id !== id));
 }
 
 /** 세션이 만들어졌다: 글과 파일을 비운다. 고른 하니스·모델은 남긴다. */
 export function clearDraft(): void {
-  for (const f of files()) if (f.preview) URL.revokeObjectURL(f.preview);
   setPrompt('');
   setFiles([]);
 }
 
-/** 파일은 다 지우고 글만 바꾼다(되돌려 받은 첫 지시에는 이미 저장한 파일의 @경로가 들어 있다). */
-export function replacePrompt(text: string): void {
-  for (const f of files()) if (f.preview) URL.revokeObjectURL(f.preview);
+/** 글과 파일을 되돌려 받은 것으로 바꾼다. */
+export function replacePrompt(text: string, paths: readonly string[] = []): void {
   setFiles([]);
   setPrompt(text);
+  if (paths.length > 0) void attach(paths);
 }
 
 export function pickHarness(next: Harness): void {

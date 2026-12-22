@@ -496,7 +496,9 @@ export class SessionTab {
   async saveAttachment(name: string, dataBase64: string, upload?: AttachmentUpload): Promise<string> {
     const workspaceId = this.hub.api.workspace()?.workspaceId;
     if (!workspaceId) throw new Error('워크스페이스가 없다');
-    return (await this.hub.api.attachment.save({ workspaceId, name, dataBase64, ...(upload ? { upload } : {}) })).path;
+    const sessionId = this.sessionId;
+    if (!sessionId) throw new Error('세션이 아직 시작되지 않았다');
+    return (await this.hub.api.attachment.save({ workspaceId, sessionId, name, dataBase64, ...(upload ? { upload } : {}) })).path;
   }
 
   /** 이 탭에 초점이 왔다. 이 화면이 크기 주인이 되고 core가 열람 시각을 남긴다(spec/03 7.3·7.5절). */

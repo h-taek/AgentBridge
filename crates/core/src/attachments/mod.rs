@@ -1,8 +1,11 @@
-//! 화면에 붙인 파일 저장(`attachment.save`), 디스크 파일 복사(`attachment.import`)와 1시간 지난 것 삭제(spec/03 3.3절).
+//! 세션의 첨부(spec/02 6.5절, spec/03 `attachments`): 화면에 붙인 파일 저장(`attachment.save`), 디스크 파일 복사
+//! (`attachment.import`), 목록(`attachment.list`) · 휴지통으로 삭제(`attachment.delete`)와 30일 지난 것 삭제.
 //!
-//! 자리는 `attachments/<경로 다이제스트 4자>-<이름>` 하나다. 같은 프로젝트에서 같은 이름을 다시 넣으면 같은 자리에 덮어쓴다.
+//! 자리는 `attachments/<세션 id>/<이름>`이다. 그 폴더에 같은 이름이 있으면 확장자 앞에 `-1`, `-2` …를 붙인 처음 비는 이름이다.
+//! 조각 전송 중인 파일만 `attachments/.upload-<id>`에 둔다.
 
-use std::path::{Path, PathBuf};
+use std::collections::BTreeSet;
+use std::path::{Component, Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
 use base64::Engine;
@@ -11,45 +14,56 @@ use base64::engine::{DecodePaddingMode, GeneralPurpose, GeneralPurposeConfig};
 
 use crate::core::Core;
 use crate::error::CoreError;
-use crate::fsutil::atomic_write;
-use crate::protocol::{AttachmentUpload, PathResult, methods};
-use crate::registry::Registry;
-use crate::workspace_id::{
-    canonical_workspace_path, digest_hex, is_js_space, is_safe_segment, utf16_prefix,
+use crate::fsutil::{atomic_write, iso_from, now_iso};
+use crate::protocol::{
+    AttachmentFile, AttachmentListResult, AttachmentUpload, Empty, Event, PathResult, methods,
 };
+use crate::registry::Registry;
+use crate::workspace_id::{is_js_space, is_safe_segment, utf16_prefix};
 
-/// 같은 첨부 폴더의 저장과 정리를 한 번에 하나씩 돌린다(정리가 방금 덮어쓴 새 파일을 지우지 않게).
+/// 첨부 폴더의 이름 정하기 · 옮기기 · 정리를 한 번에 하나씩 돌린다(같은 이름을 둘이 잡거나, 정리가 막 놓은 파일을 지우지 않게).
 static ATTACHMENT_FILES: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
-const TTL: Duration = Duration::from_secs(60 * 60);
+const TTL: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 /// 구버전이 사용자 프로젝트 안에 만들던 폴더 이름. 이제 만들지 않고 정리만 한다.
 const LEGACY_DIR_NAME: &str = ".agentbridge";
 
 pub fn register(r: &mut Registry) {
     r.handle::<methods::AttachmentSave, _, _>(|ctx, p| async move {
-        let path = save_attachment(
-            &ctx.core,
-            &p.workspace_id,
-            &p.name,
-            &p.data_base64,
-            p.upload.as_ref(),
-        )
-        .await?;
+        let dir = session_folder(&ctx.core, &p.workspace_id, &p.session_id)?;
+        let done = p.upload.as_ref().is_none_or(|u| u.last);
+        let path =
+            save_attachment(&ctx.core, &dir, &p.name, &p.data_base64, p.upload.as_ref()).await?;
+        if done {
+            changed(&ctx.core);
+        }
         Ok(PathResult {
             path: path.to_string_lossy().into_owned(),
         })
     });
 
     r.handle::<methods::AttachmentImport, _, _>(|ctx, p| async move {
-        let path = import_attachment(&ctx.core, &p.workspace_id, Path::new(&p.path)).await?;
+        let dir = session_folder(&ctx.core, &p.workspace_id, &p.session_id)?;
+        let path = import_attachment(&dir, Path::new(&p.path)).await?;
+        changed(&ctx.core);
         Ok(PathResult {
             path: path.to_string_lossy().into_owned(),
         })
     });
 
+    r.handle::<methods::AttachmentList, _, _>(|ctx, _p| async move {
+        list_attachments(&ctx.core).await
+    });
+
+    r.handle::<methods::AttachmentDelete, _, _>(|ctx, p| async move {
+        delete_attachment(&ctx.core, Path::new(&p.path)).await?;
+        changed(&ctx.core);
+        Ok(Empty {})
+    });
+
     r.on_startup(|core: Core| async move {
         if core.readonly_reason().is_none() {
-            cleanup_stale_logged(core.paths().attachments_dir()).await;
+            cleanup_stale_logged(&core).await;
         }
         Ok(())
     });
@@ -57,18 +71,41 @@ pub fn register(r: &mut Registry) {
 
 /// 워크스페이스 폴더를 화면이 열 때마다(`host.workspaces.set`): 오래된 첨부를 지우고 구버전 흔적을 걷는다.
 pub async fn on_workspace_opened(core: &Core, folder: &Path) {
-    cleanup_stale_logged(core.paths().attachments_dir()).await;
+    cleanup_stale_logged(core).await;
     let folder = folder.to_path_buf();
     let _ = tokio::task::spawn_blocking(move || cleanup_legacy_project_folder(&folder)).await;
 }
 
-async fn cleanup_stale_logged(dir: PathBuf) {
-    if let Ok(n) =
+/// 붙은 화면 모두에 `attachments.changed`를 보낸다(라이브러리 화면은 모든 워크스페이스의 첨부를 보인다).
+pub fn changed(core: &Core) {
+    core.emit_all(Event::AttachmentsChanged);
+}
+
+/// 세션을 지울 때(spec/03 7.6절 7단계) 그 세션의 첨부 폴더를 지운다. 없으면 그대로 끝.
+pub fn remove_session_folder(attachments_dir: &Path, sid: &str) -> std::io::Result<()> {
+    if !is_safe_segment(sid) {
+        return Ok(());
+    }
+    match std::fs::remove_dir_all(attachments_dir.join(sid)) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        r => r,
+    }
+}
+
+async fn cleanup_stale_logged(core: &Core) {
+    let dir = core.paths().attachments_dir();
+    let Ok(touched) =
         tokio::task::spawn_blocking(move || cleanup_stale_attachments(&dir, SystemTime::now()))
             .await
-        && n > 0
-    {
-        tracing::info!("attachment cleanup: removed {n} stale files (>60min)");
+    else {
+        return;
+    };
+    if !touched.is_empty() {
+        tracing::info!(
+            "attachment cleanup: removed stale files (>30d) in {} sessions",
+            touched.len()
+        );
+        changed(core);
     }
 }
 
@@ -116,14 +153,22 @@ pub fn sanitize_attachment_name(raw: &str) -> String {
     }
 }
 
-/// 첨부가 놓일 절대 경로.
-pub fn attachment_path_for(
-    attachments_dir: &Path,
-    workspace_path: &str,
-    filename: &str,
-) -> PathBuf {
-    let digest = digest_hex(&canonical_workspace_path(Path::new(workspace_path)), 4);
-    attachments_dir.join(format!("{digest}-{}", sanitize_attachment_name(filename)))
+/// `dir`에서 처음 비는 첨부 이름의 자리: 정제한 이름, 있으면 확장자 앞에 `-1`, `-2` …. 첨부 폴더 잠금 안에서 부른다.
+pub fn free_path(dir: &Path, filename: &str) -> PathBuf {
+    let name = sanitize_attachment_name(filename);
+    let taken = |p: &Path| std::fs::symlink_metadata(p).is_ok();
+    let first = dir.join(&name);
+    if !taken(&first) {
+        return first;
+    }
+    let (stem, ext) = match name.rfind('.') {
+        Some(d) if d > 0 => name.split_at(d),
+        _ => (name.as_str(), ""),
+    };
+    (1..)
+        .map(|n| dir.join(format!("{stem}-{n}{ext}")))
+        .find(|p| !taken(p))
+        .expect("끝없는 수 가운데 빈 이름이 있다")
 }
 
 /// Node `Buffer.from(s, 'base64')`처럼 느슨하게 푼다(표준·URL 안전 알파벳, 모르는 글자·공백 무시, 패딩 없어도 됨, 첫 `=`에서 끝).
@@ -151,63 +196,63 @@ pub fn decode_base64_lenient(s: &str) -> Vec<u8> {
     engine.decode(clean).unwrap_or_default()
 }
 
-/// 워크스페이스 id → 그 폴더 경로(첨부 이름의 다이제스트에 쓴다).
-fn workspace_folder(core: &Core, ws: &str) -> Result<String, CoreError> {
+/// 그 워크스페이스의 세션인지 보고 그 세션의 첨부 폴더를 돌려준다(아직 없을 수 있다).
+fn session_folder(core: &Core, ws: &str, sid: &str) -> Result<PathBuf, CoreError> {
     if !is_safe_segment(ws) {
         return Err(CoreError::invalid(format!(
             "워크스페이스 id가 틀렸다: {ws:?}"
         )));
     }
-    let doc = crate::workspace_store::read_workspace(core.paths(), ws, &crate::fsutil::now_iso())?;
-    doc.workspace_path()
-        .filter(|p| !p.is_empty())
-        .map(str::to_owned)
-        .ok_or_else(|| CoreError::not_found("워크스페이스 폴더 경로가 기록돼 있지 않다"))
+    let doc = crate::workspace_store::read_workspace(core.paths(), ws, &now_iso())?;
+    if !(is_safe_segment(sid) && doc.sessions().iter().any(|m| m.session_id == sid)) {
+        return Err(CoreError::invalid(format!(
+            "그 워크스페이스의 세션이 아니다: {sid:?}"
+        )));
+    }
+    Ok(core.paths().attachments_dir().join(sid))
 }
 
-/// 디스크의 파일을 첨부 자리로 복사한다. 같은 폴더의 임시 이름에 복사한 뒤 제자리로 옮겨, 정리나 읽는 쪽이 반쯤 쓴 파일을 보지 않게 한다.
-async fn import_attachment(core: &Core, ws: &str, source: &Path) -> Result<PathBuf, CoreError> {
+/// 디스크의 파일을 세션의 첨부 폴더로 복사한다. 같은 폴더의 임시 이름에 복사한 뒤 비는 이름으로 옮겨, 정리나 읽는 쪽이 반쯤 쓴
+/// 파일을 보지 않게 한다.
+async fn import_attachment(dir: &Path, source: &Path) -> Result<PathBuf, CoreError> {
     if !source.is_absolute() {
         return Err(CoreError::invalid(format!(
             "절대 경로가 아니다: {}",
             source.display()
         )));
     }
-    let folder = workspace_folder(core, ws)?;
     let name = source
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_default();
-    let target = attachment_path_for(&core.paths().attachments_dir(), &folder, &name);
-    let src = source.to_path_buf();
-    let out = target.clone();
-    tokio::task::spawn_blocking(move || -> Result<(), CoreError> {
+    let (src, dir) = (source.to_path_buf(), dir.to_path_buf());
+    tokio::task::spawn_blocking(move || -> Result<PathBuf, CoreError> {
         if !std::fs::metadata(&src)?.is_file() {
             return Err(CoreError::invalid(format!(
                 "파일이 아니다: {}",
                 src.display()
             )));
         }
-        let _g = ATTACHMENT_FILES.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(dir) = out.parent() {
-            std::fs::create_dir_all(dir)?;
-        }
-        let tmp = out.with_file_name(format!(
-            ".import-{}",
-            out.file_name().unwrap_or_default().to_string_lossy()
-        ));
+        std::fs::create_dir_all(&dir)?;
+        let tmp = dir.join(format!(".import-{}", uuid::Uuid::new_v4().simple()));
         std::fs::copy(&src, &tmp)?;
+        // 복사는 원본의 수정 시각을 옮긴다. 첨부의 수정 시각은 붙인 시각이다(목록 순서 · 30일 정리가 이 값을 쓴다).
+        std::fs::File::options()
+            .write(true)
+            .open(&tmp)?
+            .set_modified(SystemTime::now())?;
+        let _g = ATTACHMENT_FILES.lock().unwrap_or_else(|e| e.into_inner());
+        let out = free_path(&dir, &name);
         std::fs::rename(&tmp, &out)?;
-        Ok(())
+        Ok(out)
     })
     .await
-    .map_err(|e| CoreError::failed(e.to_string()))??;
-    Ok(target)
+    .map_err(|e| CoreError::failed(e.to_string()))?
 }
 
 async fn save_attachment(
     core: &Core,
-    ws: &str,
+    dir: &Path,
     name: &str,
     data_base64: &str,
     upload: Option<&AttachmentUpload>,
@@ -220,30 +265,42 @@ async fn save_attachment(
             u.id
         )));
     }
-    let folder = workspace_folder(core, ws)?;
-    let target = attachment_path_for(&core.paths().attachments_dir(), &folder, name);
     let bytes = decode_base64_lenient(data_base64);
-    let out = target.clone();
     let part = upload.map(|u| (upload_part(&core.paths().attachments_dir(), &u.id), u.last));
-    tokio::task::spawn_blocking(move || {
+    let (dir, name) = (dir.to_path_buf(), name.to_owned());
+    tokio::task::spawn_blocking(move || -> std::io::Result<PathBuf> {
         let _g = ATTACHMENT_FILES.lock().unwrap_or_else(|e| e.into_inner());
         match part {
-            None => atomic_write(&out, &bytes),
-            Some((part, last)) => append_part(&part, &bytes, last.then_some(out.as_path())),
+            None => {
+                std::fs::create_dir_all(&dir)?;
+                let out = free_path(&dir, &name);
+                atomic_write(&out, &bytes)?;
+                Ok(out)
+            }
+            Some((part, false)) => {
+                append_part(&part, &bytes)?;
+                Ok(part)
+            }
+            Some((part, true)) => {
+                append_part(&part, &bytes)?;
+                std::fs::create_dir_all(&dir)?;
+                let out = free_path(&dir, &name);
+                std::fs::rename(&part, &out)?;
+                Ok(out)
+            }
         }
     })
     .await
-    .map_err(|e| CoreError::failed(e.to_string()))??;
-    Ok(target)
+    .map_err(|e| CoreError::failed(e.to_string()))?
+    .map_err(CoreError::from)
 }
 
-/// 조각 전송 중인 파일의 자리. 끝나지 않은 채 남으면 1시간 정리가 지운다.
+/// 조각 전송 중인 파일의 자리. 끝나지 않은 채 남으면 30일 정리가 지운다.
 fn upload_part(dir: &Path, id: &str) -> PathBuf {
     dir.join(format!(".upload-{id}"))
 }
 
-/// 조각을 이어 붙이고, 마지막 조각이면(`finish`) 제자리로 옮긴다.
-fn append_part(part: &Path, bytes: &[u8], finish: Option<&Path>) -> std::io::Result<()> {
+fn append_part(part: &Path, bytes: &[u8]) -> std::io::Result<()> {
     use std::io::Write;
     if let Some(dir) = part.parent() {
         std::fs::create_dir_all(dir)?;
@@ -252,37 +309,152 @@ fn append_part(part: &Path, bytes: &[u8], finish: Option<&Path>) -> std::io::Res
         .create(true)
         .append(true)
         .open(part)?
-        .write_all(bytes)?;
-    match finish {
-        Some(target) => std::fs::rename(part, target),
-        None => Ok(()),
-    }
+        .write_all(bytes)
 }
 
-/// 수정 시각이 1시간 넘은 일반 파일을 지운다. 지운 수.
-pub fn cleanup_stale_attachments(dir: &Path, now: SystemTime) -> usize {
-    let _g = ATTACHMENT_FILES.lock().unwrap_or_else(|e| e.into_inner());
+/// 세션 첨부 폴더 안의 첨부 파일(쓰는 중인 임시 파일 · 심링크 · 폴더는 뺀다)과 그 메타데이터.
+fn session_files(dir: &Path) -> Vec<(PathBuf, std::fs::Metadata)> {
     let Ok(rd) = std::fs::read_dir(dir) else {
-        return 0;
+        return vec![];
     };
-    let mut deleted = 0;
-    for e in rd.flatten() {
-        let Ok(md) = std::fs::metadata(e.path()) else {
-            continue;
-        };
-        if !md.is_file() {
-            continue;
+    rd.flatten()
+        .filter(|e| {
+            let n = e.file_name();
+            !(n.to_string_lossy().starts_with('.') || crate::fsutil::is_tmp_name(&n))
+        })
+        .filter_map(|e| {
+            let md = std::fs::symlink_metadata(e.path()).ok()?;
+            md.is_file().then(|| (e.path(), md))
+        })
+        .collect()
+}
+
+async fn list_attachments(core: &Core) -> Result<AttachmentListResult, CoreError> {
+    let paths = core.paths().clone();
+    let mut rows = tokio::task::spawn_blocking(move || {
+        let now = now_iso();
+        let root = paths.attachments_dir();
+        let mut rows: Vec<(SystemTime, AttachmentFile)> = vec![];
+        for w in crate::workspace_store::list_workspaces(&paths) {
+            let Ok(doc) = crate::workspace_store::read_workspace(&paths, &w.dir_id, &now) else {
+                continue;
+            };
+            for m in doc.sessions() {
+                if !is_safe_segment(&m.session_id) {
+                    continue;
+                }
+                for (path, md) in session_files(&root.join(&m.session_id)) {
+                    let mtime = md.modified().unwrap_or(SystemTime::UNIX_EPOCH);
+                    rows.push((
+                        mtime,
+                        AttachmentFile {
+                            path: path.to_string_lossy().into_owned(),
+                            size: md.len(),
+                            added_at: iso_from(mtime),
+                            session_id: m.session_id.clone(),
+                            workspace_id: w.dir_id.clone(),
+                        },
+                    ));
+                }
+            }
         }
-        let stale = md
-            .modified()
-            .ok()
-            .and_then(|m| now.duration_since(m).ok())
-            .is_some_and(|age| age > TTL);
-        if stale && std::fs::remove_file(e.path()).is_ok() {
-            deleted += 1;
+        rows
+    })
+    .await
+    .map_err(|e| CoreError::failed(e.to_string()))?;
+    rows.sort_by_key(|r| std::cmp::Reverse(r.0));
+    Ok(AttachmentListResult {
+        files: rows.into_iter().map(|(_, f)| f).collect(),
+    })
+}
+
+/// 첨부 하나를 휴지통으로 옮긴다. `attachments/<세션 id>/<이름>` 꼴의 일반 파일만 받는다(심링크를 따라가지 않는다).
+async fn delete_attachment(core: &Core, path: &Path) -> Result<(), CoreError> {
+    let refuse = || CoreError::invalid(format!("첨부 파일이 아니다: {}", path.display()));
+    let root = core.paths().attachments_dir();
+    let rest = path.strip_prefix(&root).map_err(|_| refuse())?;
+    let parts: Vec<&str> = rest
+        .components()
+        .map(|c| match c {
+            Component::Normal(s) => s.to_str(),
+            _ => None,
+        })
+        .collect::<Option<_>>()
+        .ok_or_else(refuse)?;
+    let [sid, name] = parts[..] else {
+        return Err(refuse());
+    };
+    if !is_safe_segment(sid) || name.starts_with('.') {
+        return Err(refuse());
+    }
+    let dir_ok = std::fs::symlink_metadata(root.join(sid)).is_ok_and(|m| m.is_dir());
+    match std::fs::symlink_metadata(path) {
+        Ok(m) if dir_ok && m.is_file() => {}
+        Ok(_) => return Err(refuse()),
+        Err(_) => {
+            return Err(CoreError::not_found(format!(
+                "첨부가 없다: {}",
+                path.display()
+            )));
         }
     }
-    deleted
+    let target = path.to_path_buf();
+    tokio::task::spawn_blocking(move || {
+        let mut ctx = trash::TrashContext::default();
+        #[cfg(target_os = "macos")]
+        {
+            use trash::macos::{DeleteMethod, TrashContextExtMacos};
+            ctx.set_delete_method(DeleteMethod::NsFileManager);
+        }
+        ctx.delete(&target)
+    })
+    .await
+    .map_err(|e| CoreError::failed(e.to_string()))?
+    .map_err(|e| CoreError::failed(format!("휴지통으로 옮기지 못했다: {e}")))?;
+    Ok(())
+}
+
+/// 붙인 지 30일 넘은 첨부를 지운다: 맨 위의 파일(옛 자리 파일 · 끝나지 않은 조각)과 세션 폴더 안의 파일. 세션 폴더 안에서 지운
+/// 것이 있는 세션 id들을 돌려준다.
+pub fn cleanup_stale_attachments(dir: &Path, now: SystemTime) -> BTreeSet<String> {
+    let _g = ATTACHMENT_FILES.lock().unwrap_or_else(|e| e.into_inner());
+    let stale = |md: &std::fs::Metadata| {
+        md.modified()
+            .ok()
+            .and_then(|m| now.duration_since(m).ok())
+            .is_some_and(|age| age > TTL)
+    };
+    let mut touched = BTreeSet::new();
+    let Ok(rd) = std::fs::read_dir(dir) else {
+        return touched;
+    };
+    for e in rd.flatten() {
+        let p = e.path();
+        let Ok(md) = std::fs::symlink_metadata(&p) else {
+            continue;
+        };
+        if md.is_file() {
+            if stale(&md) {
+                let _ = std::fs::remove_file(&p);
+            }
+            continue;
+        }
+        if !md.is_dir() {
+            continue;
+        }
+        let Ok(inner) = std::fs::read_dir(&p) else {
+            continue;
+        };
+        for f in inner.flatten() {
+            let fp = f.path();
+            if std::fs::symlink_metadata(&fp).is_ok_and(|m| m.is_file() && stale(&m))
+                && std::fs::remove_file(&fp).is_ok()
+            {
+                touched.insert(e.file_name().to_string_lossy().into_owned());
+            }
+        }
+    }
+    touched
 }
 
 fn is_real_dir(p: &Path) -> bool {
@@ -365,20 +537,21 @@ mod tests {
         assert_eq!(decode_base64_lenient(""), b"");
     }
 
-    // 잡는 결함: 1시간 안의 첨부를 지우거나 하위 폴더를 건드린다.
+    // 잡는 결함: 30일 정리가 세션 폴더 안의 첨부를 못 지우거나(하위 폴더를 건너뜀), 30일이 안 된 첨부를 지운다.
+    // 기대값 출처: spec/02 6.5절(붙인 지 30일이 지나면 지운다).
     #[test]
-    fn cleanup_only_old_files() {
+    fn cleanup_removes_files_older_than_30_days() {
         let d = tempfile::tempdir().unwrap();
-        std::fs::write(d.path().join("old"), "x").unwrap();
-        std::fs::create_dir(d.path().join("sub")).unwrap();
+        std::fs::create_dir(d.path().join("s1")).unwrap();
+        std::fs::write(d.path().join("s1/a.png"), "x").unwrap();
+        std::fs::write(d.path().join("old-flat"), "x").unwrap();
         let now = SystemTime::now();
-        assert_eq!(cleanup_stale_attachments(d.path(), now), 0);
-        assert_eq!(
-            cleanup_stale_attachments(d.path(), now + Duration::from_secs(3601)),
-            1
-        );
-        assert!(d.path().join("sub").exists() && !d.path().join("old").exists());
-        assert_eq!(cleanup_stale_attachments(&d.path().join("none"), now), 0);
+        assert!(cleanup_stale_attachments(d.path(), now + TTL - Duration::from_secs(1)).is_empty());
+        assert!(d.path().join("s1/a.png").exists() && d.path().join("old-flat").exists());
+        let touched = cleanup_stale_attachments(d.path(), now + TTL + Duration::from_secs(1));
+        assert_eq!(touched, BTreeSet::from(["s1".to_owned()]));
+        assert!(!d.path().join("s1/a.png").exists() && !d.path().join("old-flat").exists());
+        assert!(cleanup_stale_attachments(&d.path().join("none"), now).is_empty());
     }
 
     // 잡는 결함: 구버전 폴더 정리가 모르는 내용이 든 폴더까지 지운다.

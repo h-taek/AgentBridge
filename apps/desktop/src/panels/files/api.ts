@@ -116,6 +116,7 @@ export const fsRename = (from: string, to: string) => fsCall<void>('fs_rename', 
 export const fsCopy = (sources: string[], dir: string, replace: boolean) => fsCall<string[]>('fs_copy', { sources, dir, replace });
 export const fsTrash = (path: string) => fsCall<void>('fs_trash', { path });
 export const fsReveal = (path: string) => fsCall<void>('fs_reveal', { path });
+export const fsSize = (path: string) => fsCall<number>('fs_size', { path });
 /** 초점 워크스페이스의 작업 공간 뿌리 전부에서 파일 이름을 찾는다(`.gitignore`·기본 제외 목록은 빼고). */
 export const fsFind = (workspacePath: string, query: string, limit: number) =>
   fsCall<FsFound[]>('fs_find', { workspacePath, query, limit });

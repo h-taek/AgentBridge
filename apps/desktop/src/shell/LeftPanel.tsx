@@ -89,6 +89,7 @@ export function LeftPanel() {
           run={() => (focused() ? openContext(focused()!.path) : setCenter('context'))}
         />
         <MenuItem icon="memory" label={t('shell.left.memory')} on={state.center === 'memory'} run={() => setCenter('memory')} />
+        <MenuItem icon="clip" label={t('shell.left.attachments')} on={state.center === 'attachments'} run={() => setCenter('attachments')} />
       </nav>
       <div class="list" data-probe="shell.left.list">
         <Show

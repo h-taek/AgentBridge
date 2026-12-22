@@ -28,7 +28,7 @@ import { startZoom } from './zoom';
 import { startMonitorWatching } from '../tabs/monitor/watching';
 import './shell.css';
 
-const SCREENS: Exclude<Center, 'tabs'>[] = ['home', 'new-session', 'context', 'memory', 'settings'];
+const SCREENS: Exclude<Center, 'tabs'>[] = ['home', 'new-session', 'context', 'memory', 'attachments', 'settings'];
 
 export function Shell() {
   onMount(() => {

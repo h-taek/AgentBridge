@@ -31,7 +31,6 @@
   "effort.max": "최대",
   "effort.ultra": "울트라",
   "err.workspace": "폴더를 열지 못했습니다: {0}",
-  "err.attachment": "파일을 저장하지 못했습니다: {0}",
   "err.missingHarness": "{0}이(가) 설치되어 있지 않습니다",
   "err.folder": "폴더를 고르지 못했습니다: {0}",
   "restore.message": "세션을 만들지 못해 첫 지시를 돌려받았습니다. 지금 쓰는 글은 그대로 두었습니다",

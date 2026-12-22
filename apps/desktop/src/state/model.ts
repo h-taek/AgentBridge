@@ -1,7 +1,7 @@
 // 앱 상태의 형(계획 3.4절). 규칙은 actions.ts의 순수 함수, Solid store 감싸기는 store.ts다.
 import type { Harness, SessionListItem } from '@agentbridge/ui/protocol';
 
-export type Center = 'home' | 'tabs' | 'new-session' | 'context' | 'memory' | 'settings';
+export type Center = 'home' | 'tabs' | 'new-session' | 'context' | 'memory' | 'attachments' | 'settings';
 /** 탭 종류 이름. 종류는 tabs/registry가 모은다. */
 export type TabKindId = string;
 
@@ -29,7 +29,8 @@ export interface WorkspaceView {
   focusGroupId: string;
 }
 
-export type PendingSession = { harness: Harness; model?: string; effort?: string; prompt: string } | { shell: true };
+/** `files`는 새 세션 화면에서 붙인 파일의 원래 경로다. 첫 지시 끝에 `@경로`로 붙고, 세션 id를 받으면 그 세션의 첨부로 복사한다. */
+export type PendingSession = { harness: Harness; model?: string; effort?: string; prompt: string; files?: string[] } | { shell: true };
 /** session·terminal 탭 공통. */
 export type SessionTabData = { sessionId: string } | { pending: PendingSession };
 /** editor 탭. */
@@ -47,6 +48,7 @@ export interface NewSessionDraft {
   harness?: Harness;
   model?: string;
   effort?: string;
+  files?: string[];
 }
 
 /** 윗단 탭은 닫았지만 왼쪽 목록에 남은 워크스페이스. */

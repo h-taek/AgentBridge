@@ -42,7 +42,7 @@ describe('resolvePick', () => {
 });
 
 describe('runSubmit', () => {
-  function fake(opts: { open?: boolean; id?: string | null; saveFails?: boolean } = {}) {
+  function fake(opts: { open?: boolean; id?: string | null } = {}) {
     const calls: string[] = [];
     const deps: SubmitDeps = {
       isOpen: () => opts.open ?? false,
@@ -50,11 +50,6 @@ describe('runSubmit', () => {
       workspaceId: async () => {
         calls.push('id');
         return opts.id === undefined ? 'ws-1' : opts.id;
-      },
-      saveAttachment: async (id, { name }) => {
-        calls.push(`save ${id} ${name}`);
-        if (opts.saveFails) throw new Error('boom');
-        return `/att/${name}`;
       },
       startSession: (p, pending) => {
         calls.push(`start ${p} ${JSON.stringify(pending)}`);
@@ -66,40 +61,36 @@ describe('runSubmit', () => {
   const input = (files: string[]) => ({
     folder: '/new',
     text: '시작',
-    files: files.map((name) => ({ name, size: 1, read: async () => 'QQ==' })),
+    files,
     harness: 'codex' as const,
     model: 'm',
     effort: 'high',
   });
 
-  // 잡는 결함: 워크스페이스 id를 받기 전에 파일을 저장해 core가 거절하거나, 저장한 경로가 첫 지시에 빠진다.
-  it('opens a new folder, waits for its id, saves files with it, then starts with their paths', async () => {
+  // 잡는 결함: 새 폴더의 워크스페이스 id가 정해지기 전에 세션을 시작해 core가 거절하거나, 붙인 파일의 원래 경로가 빠진다.
+  it('opens a new folder, waits for its id, then starts with the picked paths', async () => {
     const { deps, calls } = fake();
-    expect(await runSubmit(deps, input(['a.png']))).toEqual({ ok: true, tabId: 't1' });
+    expect(await runSubmit(deps, input(['/x/a.png']))).toEqual({ ok: true, tabId: 't1' });
     expect(calls).toEqual([
       'open /new',
       'id',
-      'save ws-1 a.png',
-      `start /new ${JSON.stringify({ harness: 'codex', model: 'm', effort: 'high', prompt: '시작\n\n@/att/a.png' })}`,
+      `start /new ${JSON.stringify({ harness: 'codex', model: 'm', effort: 'high', prompt: '시작', files: ['/x/a.png'] })}`,
     ]);
   });
 
-  // 잡는 결함: 이미 열린 워크스페이스를 다시 열거나 id를 기다리느라 세션 시작이 늦어진다.
-  it('starts at once in an open workspace when there are no files', async () => {
+  // 잡는 결함: 이미 열린 워크스페이스를 다시 열거나, 파일이 있다고 id를 기다리느라 세션 시작이 늦어진다.
+  it('starts at once in an open workspace even with files', async () => {
     const { deps, calls } = fake({ open: true });
-    await runSubmit(deps, input([]));
+    await runSubmit(deps, input(['/x/a.png']));
     expect(calls).toHaveLength(1);
     expect(calls[0]).toMatch(/^start \/new /);
   });
 
-  // 잡는 결함: 폴더가 막혀 닫혔거나 파일 저장이 실패했는데도 세션을 시작해 첨부 없는 지시가 나간다.
-  it('does not start a session when the workspace is refused or a file fails to save', async () => {
+  // 잡는 결함: 폴더가 막혀 닫혔는데도 세션을 시작한다.
+  it('does not start a session when the workspace is refused', async () => {
     const refused = fake({ id: null });
-    expect(await runSubmit(refused.deps, input(['a.png']))).toMatchObject({ ok: false, step: 'workspace' });
-    expect(refused.calls.some((c) => c.startsWith('start') || c.startsWith('save'))).toBe(false);
-    const failing = fake({ saveFails: true });
-    expect(await runSubmit(failing.deps, input(['a.png']))).toMatchObject({ ok: false, step: 'attachment' });
-    expect(failing.calls.some((c) => c.startsWith('start'))).toBe(false);
+    expect(await runSubmit(refused.deps, input(['/x/a.png']))).toMatchObject({ ok: false, step: 'workspace' });
+    expect(refused.calls.some((c) => c.startsWith('start'))).toBe(false);
   });
 });
 

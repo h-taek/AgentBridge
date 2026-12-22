@@ -39,10 +39,10 @@ vi.mock('../../core/client', () => ({
       release: () => undefined,
     };
   },
-  request: async (method: string, params: { dataBase64?: string; path?: string }) => {
+  request: async (method: string, params: { dataBase64?: string; path?: string; sessionId?: string }) => {
     if (method === 'session.input') calls.push(`input ${atob(params.dataBase64 ?? '')}`);
     if (method === 'attachment.import') {
-      calls.push(`import ${params.path}`);
+      calls.push(`import ${params.path} ${params.sessionId}`);
       if (params.path?.includes('bad')) throw new Error('읽을 수 없음');
       return { path: `/att/${params.path!.split('/').pop()}` };
     }
@@ -207,11 +207,12 @@ describe('세션 탭이 붙는 때', () => {
     expect(targets).toEqual([{ open: { sessionId: 's2', cols: 80, rows: 24 } }]);
     dispose();
   });
-  // 잡는 결함: 세션 만들기가 실패하면 첫 지시(첨부 경로 포함)와 고른 하니스·모델이 탭과 함께 사라져 다시 써야 한다.
+  // 잡는 결함: 붙인 파일의 원래 경로가 첫 지시에 빠지거나, 세션 만들기가 실패하면 첫 지시 · 붙인 파일 · 고른 하니스 · 모델이
+  // 탭과 함께 사라져 다시 써야 한다(spec/02 6.2절).
   it('만들기가 실패하면 탭을 닫고 pending 내용을 새 세션 화면 초안으로 돌려준다', async () => {
     store.openWorkspace('/ws/a');
     failCreate = true;
-    const pending = { harness: 'codex' as const, model: 'gpt-5', effort: 'high', prompt: '고쳐 줘 @a.png' };
+    const pending = { harness: 'codex' as const, model: 'gpt-5', effort: 'high', prompt: '고쳐 줘', files: ['/x/a b.png'] };
     const tab = { id: 't-new', kind: 'session', title: 'Codex', data: { pending } };
     store.openTab('/ws/a', tab, { focus: true });
     const el = document.createElement('div');
@@ -221,7 +222,25 @@ describe('세션 탭이 붙는 때', () => {
     failCreate = false;
     expect(JSON.stringify(store.state.workspaces)).not.toContain('t-new');
     expect(store.state.center).toBe('new-session');
+    expect(targets[0]).toMatchObject({ create: { prompt: '고쳐 줘\n\n@"/x/a b.png"' } });
     expect(store.state.newSessionDraft).toEqual({ workspacePath: '/ws/a', ...pending });
+    dispose();
+  });
+  // 잡는 결함: 새 세션 화면에서 붙인 파일을 세션 id를 받기 전에 복사해 거절되거나 아예 복사하지 않아 첨부 화면에 없고,
+  // 하나가 실패하면 세션 탭을 닫는다(spec/02 6.2절).
+  it('새 세션의 붙인 파일은 세션 id를 받은 뒤 그 세션의 첨부로 복사하고, 실패해도 탭을 둔다', async () => {
+    store.openWorkspace('/ws/a');
+    await settle();
+    const pending = { harness: 'claude' as const, prompt: '', files: ['/x/a.png', '/x/bad.bin'] };
+    const tab = { id: 't-new2', kind: 'session', title: 'Claude', data: { pending } };
+    store.openTab('/ws/a', tab, { focus: true });
+    const el = document.createElement('div');
+    document.body.append(el);
+    calls.length = 0;
+    const dispose = render(() => <SessionBody tab={tab} visible={true} focused={false} kind="session" />, el);
+    await settle();
+    expect(calls.filter((c) => c.startsWith('import'))).toEqual(['import /x/a.png new', 'import /x/bad.bin new']);
+    expect(JSON.stringify(store.state.workspaces)).toContain('t-new2');
     dispose();
   });
   // 잡는 결함: Finder에서 Shift로 놓은 파일을 첨부로 복사하지 않고 원래 경로를 넣거나, 폴더까지 복사하려 하거나, 복사하지 못한
@@ -236,7 +255,7 @@ describe('세션 탭이 붙는 때', () => {
     calls.length = 0;
     const failed = await live.get('t-s3')!.dropFiles(['/x/a.png', '/ws/a/sub', '/x/bad.bin'], [false, true, false]);
     await settle();
-    expect(calls.filter((c) => !c.startsWith('focus'))).toEqual(['import /x/a.png', 'import /x/bad.bin', 'input @/att/a.png @sub ']);
+    expect(calls.filter((c) => !c.startsWith('focus'))).toEqual(['import /x/a.png s3', 'import /x/bad.bin s3', 'input @/att/a.png @sub ']);
     expect(failed).toContain('bad.bin');
     sessionList = [];
     dispose();

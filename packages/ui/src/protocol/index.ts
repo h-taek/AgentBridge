@@ -1,7 +1,10 @@
 // 생성 파일이다. crates/core의 protocol 시험이 만든다. 고치지 않는다.
 export type { App } from "./App";
 export type { AssistantDetail } from "./AssistantDetail";
+export type { AttachmentDeleteParams } from "./AttachmentDeleteParams";
+export type { AttachmentFile } from "./AttachmentFile";
 export type { AttachmentImportParams } from "./AttachmentImportParams";
+export type { AttachmentListResult } from "./AttachmentListResult";
 export type { AttachmentSaveParams } from "./AttachmentSaveParams";
 export type { AttachmentUpload } from "./AttachmentUpload";
 export type { Board } from "./Board";

@@ -376,6 +376,8 @@ pub struct SessionListItem {
 #[serde(rename_all = "camelCase")]
 pub struct AttachmentSaveParams {
     pub workspace_id: String,
+    /// 첨부를 붙인 세션(그 워크스페이스의 세션).
+    pub session_id: String,
     pub name: String,
     pub data_base64: String,
     /// 조각으로 나눠 보내는 파일(spec/03 5.4절 첨부). 없으면 한 번에 저장한다.
@@ -384,12 +386,37 @@ pub struct AttachmentSaveParams {
     pub upload: Option<AttachmentUpload>,
 }
 
-/// 디스크의 파일 하나를 첨부 저장소로 복사한다(데스크톱 앱의 Finder 끌어 놓기, spec/03 4절 첨부).
+/// 디스크의 파일 하나를 그 세션의 첨부로 복사한다(데스크톱 앱의 Finder 끌어 놓기 · 새 세션 '+', spec/03 5.3절 첨부).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct AttachmentImportParams {
     pub workspace_id: String,
+    pub session_id: String,
     /// 복사할 파일의 절대 경로.
+    pub path: String,
+}
+
+/// 모든 워크스페이스 세션들의 첨부 전부, 붙인 시각이 최근인 순(라이브러리 화면, spec/02 6.5절).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct AttachmentListResult {
+    pub files: Vec<AttachmentFile>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct AttachmentFile {
+    pub path: String,
+    pub size: u64,
+    /// 붙인 시각(파일 수정 시각, ISO 8601).
+    pub added_at: String,
+    pub session_id: String,
+    pub workspace_id: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct AttachmentDeleteParams {
     pub path: String,
 }
 
@@ -1289,6 +1316,8 @@ pub enum Event {
     BrowserCommand(BrowserCommandParams),
     #[serde(rename = "monitor.changed")]
     MonitorChanged(WorkspaceRef),
+    #[serde(rename = "attachments.changed")]
+    AttachmentsChanged,
     #[serde(rename = "notice")]
     Notice(NoticeEvent),
     #[serde(rename = "core.closing")]

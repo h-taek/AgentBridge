@@ -31,7 +31,6 @@
   "effort.max": "Max",
   "effort.ultra": "Ultra",
   "err.workspace": "Failed to open the folder: {0}",
-  "err.attachment": "Failed to save the file: {0}",
   "err.missingHarness": "{0} is not installed",
   "err.folder": "Failed to choose the folder: {0}",
   "restore.message": "Starting the session failed and its first prompt came back. What you are writing now was left as is",

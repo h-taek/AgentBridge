@@ -143,6 +143,13 @@ registerCommand({
 });
 
 registerCommand({
+  id: 'shell.attachments',
+  titleKey: 'shell.cmd.attachments',
+  descKey: 'shell.cmd.attachments.desc',
+  run: () => setCenter('attachments'),
+});
+
+registerCommand({
   id: 'shell.openWorkspace',
   titleKey: 'shell.cmd.openWorkspace',
   descKey: 'shell.cmd.openWorkspace.desc',

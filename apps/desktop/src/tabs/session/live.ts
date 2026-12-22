@@ -18,5 +18,21 @@ export function liveBySession(sessionId: string): LiveTab | undefined {
   return undefined;
 }
 
+/** 몸체가 아직 뜨지 않은 세션 탭에 넣을 경로(첨부 화면의 '세션 입력에 넣기'). 몸체가 뜰 때 꺼내 넣는다. */
+const waitingPaths = new Map<string, string[]>();
+
+/** 그 세션 탭의 입력에 `@경로`를 넣는다. 탭 몸체가 아직 없으면 뜰 때 넣는다. */
+export function insertIntoSession(sessionId: string, paths: string[]): void {
+  const tab = liveBySession(sessionId);
+  if (tab) tab.insertPaths(paths);
+  else waitingPaths.set(sessionId, [...(waitingPaths.get(sessionId) ?? []), ...paths]);
+}
+
+export function takeWaitingPaths(sessionId: string): string[] | undefined {
+  const paths = waitingPaths.get(sessionId);
+  waitingPaths.delete(sessionId);
+  return paths;
+}
+
 /** session.openTab으로 생겨 보이지 않아도 바로 붙을 세션(몸체가 뜰 때 꺼내 간다, 계획 4.2절). */
 export const attachNow = new Set<string>();

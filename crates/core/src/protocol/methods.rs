@@ -52,6 +52,8 @@ methods! {
 
     AttachmentSave => "attachment.save": AttachmentSaveParams => PathResult;
     AttachmentImport => "attachment.import": AttachmentImportParams => PathResult;
+    AttachmentList => "attachment.list": Empty => AttachmentListResult;
+    AttachmentDelete => "attachment.delete": AttachmentDeleteParams => Empty;
 
     BoardGet => "board.get": Empty => Board;
     BoardOpen => "board.open": SessionRef => BoardOpenResult;
@@ -185,6 +187,8 @@ pub(super) fn export_types(cfg: &ts_rs::Config) -> Result<(), ts_rs::ExportError
         SessionMeta,
         AttachmentSaveParams,
         AttachmentImportParams,
+        AttachmentListResult,
+        AttachmentDeleteParams,
         PathResult,
         Board,
         BoardOpenResult,
