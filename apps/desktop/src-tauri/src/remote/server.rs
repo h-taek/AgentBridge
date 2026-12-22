@@ -171,6 +171,12 @@ impl Hub {
             let Ok(req) = serde_json::from_value::<Request>(v) else {
                 break;
             };
+            // 새 문서가 뒤이어 거는 구독보다 먼저 끝나야 한다.
+            if req.method == "page.loaded" {
+                let r = command(&client, &req.method, req.params, req.id, &out).await;
+                let _ = out.send(line(&reply(req.id, &r)));
+                continue;
+            }
             let (client, out) = (client.clone(), out.clone());
             tokio::spawn(async move {
                 let r = Box::pin(command(&client, &req.method, req.params, req.id, &out)).await;

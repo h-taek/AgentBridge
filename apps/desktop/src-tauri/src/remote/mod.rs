@@ -56,6 +56,32 @@ pub struct Remotes {
 }
 
 impl Remotes {
+    /// 화면의 명령을 그 호스트의 앱에서 돌린다. 끊겨 있으면 바로 `unavailable`이다.
+    pub async fn run(
+        &self,
+        host: &str,
+        command: &str,
+        params: Value,
+        sink: Option<crate::service::Sink>,
+    ) -> AppResult<Value> {
+        let live = self.hosts.live(host)?;
+        if command == "mobile_stream_start" {
+            let sink = sink.ok_or_else(|| AppError::invalid("채널이 없다"))?;
+            let sock = self.hosts.socket(host, "desktop")?;
+            return wire::mobile_stream(&sock, self.hosts.me(), params, sink).await;
+        }
+        live.caller.call(command, params, sink).await
+    }
+
+    /// 화면이 새 문서를 불러왔다. 붙어 있는 앱들이 앞 문서의 감시 · 구독 · 커널을 버리게 한다.
+    fn page_loaded(&self) {
+        for live in self.hosts.all_live() {
+            tauri::async_runtime::spawn(async move {
+                let _ = live.caller.call("page.loaded", json!({}), None).await;
+            });
+        }
+    }
+
     fn tell(&self) {
         let v = json!({ "type": "hosts", "hosts": *self.saved.lock().expect("saved") });
         if let Some(c) = &*self.channel.lock().expect("channel") {
@@ -126,7 +152,12 @@ async fn remote_disconnect(remotes: State<'_, Arc<Remotes>>, host: String) -> Ap
 }
 
 #[tauri::command]
-async fn remote_forget(remotes: State<'_, Arc<Remotes>>, host: String) -> AppResult<()> {
+async fn remote_forget(
+    remotes: State<'_, Arc<Remotes>>,
+    link: State<'_, crate::core_link::CoreLink>,
+    host: String,
+) -> AppResult<()> {
+    link.forget(&host);
     remotes.hosts.forget(&host);
     remotes.change(|l| l.retain(|s| s.name != host));
     Ok(())
@@ -257,6 +288,19 @@ fn connect_saved<R: Runtime>(
         channel: Mutex::default(),
     });
     app.manage(remotes);
+    let plugin = tauri::plugin::Builder::<R>::new("agentbridge-remote")
+        .on_page_load(|webview, payload| {
+            if webview.label() == "main"
+                && payload.event() == tauri::webview::PageLoadEvent::Started
+                && let Some(r) = webview.try_state::<Arc<Remotes>>()
+            {
+                r.page_loaded();
+            }
+        })
+        .build();
+    if let Err(e) = app.plugin(plugin) {
+        tracing::warn!("원격 모듈의 페이지 로드 훅을 걸지 못했다: {e}");
+    }
     tauri::async_runtime::spawn(async move {
         for s in saved {
             let r = if s.paused {

@@ -14,8 +14,10 @@ mod link;
 #[cfg(test)]
 mod tests;
 
+use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use serde_json::Value;
 use tauri::ipc::{Channel, Invoke};
@@ -24,17 +26,113 @@ use tauri::{AppHandle, Manager, Runtime, State, WindowEvent};
 
 use crate::env::{ShellEnv, shell_env};
 use crate::error::{AppError, AppResult};
+use crate::remote::Remotes;
 use install::{InstallOutcome, Location, ServeHandle};
 use link::{BoxFuture, Link, LinkHost, Timing};
 
-/// 연결과 core 저장 루트(설치본 `~/agentbridge`, 개발 `~/agentbridge/dev`).
-pub struct CoreLink(Arc<Link>, PathBuf);
+/// 기기마다 하나인 core 연결과 이 기기의 core 저장 루트(설치본 `~/agentbridge`, 개발 `~/agentbridge/dev`).
+pub struct CoreLink {
+    local: Arc<Link>,
+    root: PathBuf,
+    /// 다른 기기(SSH 호스트 이름)의 core 연결. 화면이 처음 부를 때 만든다.
+    remote: Mutex<HashMap<String, Arc<Link>>>,
+    loc: Location,
+    app_version: String,
+}
 
 impl CoreLink {
     /// core 저장 루트(fs 모듈이 그 아래 `settings.json` 하나를 허용 경로로 둔다).
     pub fn root(&self) -> &std::path::Path {
-        &self.1
+        &self.root
     }
+
+    fn all(&self) -> Vec<Arc<Link>> {
+        let remote = self.remote.lock().expect("links");
+        std::iter::once(&self.local)
+            .chain(remote.values())
+            .cloned()
+            .collect()
+    }
+
+    /// 그 기기의 연결. `device`가 없거나 비면 이 기기다.
+    fn get(&self, device: Option<&str>, remotes: Option<&Remotes>) -> AppResult<Arc<Link>> {
+        let Some(name) = device.filter(|d| !d.is_empty()) else {
+            return Ok(self.local.clone());
+        };
+        let mut all = self.remote.lock().expect("links");
+        if let Some(l) = all.get(name) {
+            return Ok(l.clone());
+        }
+        let hosts = &remotes
+            .ok_or_else(|| AppError::new(crate::error::UNAVAILABLE, "원격 연결이 없다"))?
+            .hosts;
+        let link = Link::new(
+            Box::new(RemoteHost {
+                sock: hosts.socket(name, "core")?,
+                client_id: hosts.me().client_id.clone(),
+                local: RealHost {
+                    loc: self.loc.clone(),
+                    app_version: self.app_version.clone(),
+                },
+            }),
+            Timing {
+                retry: Duration::from_secs(1),
+                ..Timing::default()
+            },
+            tauri::async_runtime::handle().inner().clone(),
+        );
+        link.set_focused(self.local.is_focused());
+        all.insert(name.to_owned(), link.clone());
+        Ok(link)
+    }
+
+    /// 호스트를 목록에서 뺐다.
+    pub fn forget(&self, name: &str) {
+        if let Some(l) = self.remote.lock().expect("links").remove(name) {
+            l.dispose();
+        }
+    }
+}
+
+/// 다른 기기의 core. SSH로 넘긴 소켓에 붙기만 한다.
+struct RemoteHost {
+    sock: PathBuf,
+    client_id: String,
+    /// 싣고 온 core의 버전을 읽는 데만 쓴다.
+    local: RealHost,
+}
+
+impl LinkHost for RemoteHost {
+    fn sock_path(&self) -> PathBuf {
+        self.sock.clone()
+    }
+
+    fn version(&self) -> BoxFuture<Result<String, String>> {
+        self.local.version()
+    }
+
+    fn app_version(&self) -> String {
+        self.local.app_version()
+    }
+
+    fn install(&self) -> BoxFuture<Result<InstallOutcome, String>> {
+        Box::pin(async { Err("원격 core는 설치하지 않는다".into()) })
+    }
+
+    fn spawn_serve(&self) -> ServeHandle {
+        unreachable!("원격 core는 띄우지 않는다")
+    }
+
+    fn remote(&self) -> Option<String> {
+        Some(self.client_id.clone())
+    }
+}
+
+/// 명령이 가리킨 기기의 연결.
+fn pick<R: Runtime>(app: &AppHandle<R>, device: Option<&str>) -> AppResult<Arc<Link>> {
+    let remotes = app.try_state::<Arc<Remotes>>();
+    app.state::<CoreLink>()
+        .get(device, remotes.as_ref().map(|r| r.inner().as_ref()))
 }
 
 struct RealHost {
@@ -106,85 +204,99 @@ fn locate<R: Runtime>(app: &AppHandle<R>) -> AppResult<Location> {
 const MAIN: &str = "main";
 
 #[tauri::command]
-fn core_link_generation(link: State<'_, CoreLink>) -> u64 {
-    link.0.generation()
+fn core_link_generation<R: Runtime>(app: AppHandle<R>, device: Option<String>) -> AppResult<u64> {
+    Ok(pick(&app, device.as_deref())?.generation())
 }
 
 /// core 저장 루트. 화면이 그 아래 `settings.json`을 연다(`settings-invalid` 알림의 '파일 열기').
 #[tauri::command]
 fn core_link_root(link: State<'_, CoreLink>) -> PathBuf {
-    link.1.clone()
+    link.root.clone()
 }
 
 #[tauri::command]
-fn core_link_subscribe(
-    link: State<'_, CoreLink>,
+fn core_link_subscribe<R: Runtime>(
+    app: AppHandle<R>,
+    device: Option<String>,
     generation: u64,
     channel: Channel<Value>,
 ) -> AppResult<()> {
-    link.0
+    pick(&app, device.as_deref())?
         .subscribe(generation, Arc::new(move |msg| channel.send(msg).is_ok()))
 }
 
 #[tauri::command]
-fn core_link_request(
-    link: State<'_, CoreLink>,
+fn core_link_request<R: Runtime>(
+    app: AppHandle<R>,
+    device: Option<String>,
     generation: u64,
     req_id: u64,
     method: String,
     params: Value,
 ) -> AppResult<()> {
-    link.0.request(generation, req_id, method, params)
+    pick(&app, device.as_deref())?.request(generation, req_id, method, params)
 }
 
 #[tauri::command]
-fn core_link_answer(link: State<'_, CoreLink>, generation: u64, question_id: String, accept: bool) {
-    link.0.answer(generation, &question_id, accept);
+fn core_link_answer<R: Runtime>(
+    app: AppHandle<R>,
+    device: Option<String>,
+    generation: u64,
+    question_id: String,
+    accept: bool,
+) -> AppResult<()> {
+    pick(&app, device.as_deref())?.answer(generation, &question_id, accept);
+    Ok(())
 }
 
 #[tauri::command]
-async fn core_link_set_workspaces(
-    link: State<'_, CoreLink>,
+async fn core_link_set_workspaces<R: Runtime>(
+    app: AppHandle<R>,
+    device: Option<String>,
     generation: u64,
     paths: Vec<String>,
 ) -> AppResult<Value> {
-    let answer = link.0.set_workspaces(generation, paths);
+    let answer = pick(&app, device.as_deref())?.set_workspaces(generation, paths);
     answer.await
 }
 
 #[tauri::command]
-fn core_link_ack(
-    link: State<'_, CoreLink>,
+fn core_link_ack<R: Runtime>(
+    app: AppHandle<R>,
+    device: Option<String>,
     generation: u64,
     session_id: String,
     seq: u64,
     open_gen: u64,
-) {
-    link.0.ack(generation, &session_id, seq, open_gen);
+) -> AppResult<()> {
+    pick(&app, device.as_deref())?.ack(generation, &session_id, seq, open_gen);
+    Ok(())
 }
 
 #[tauri::command]
-fn core_link_notice_action(
-    link: State<'_, CoreLink>,
+fn core_link_notice_action<R: Runtime>(
+    app: AppHandle<R>,
+    device: Option<String>,
     generation: u64,
     epoch: u64,
     notice_id: String,
     action_id: String,
-) {
-    link.0
-        .notice_action(generation, epoch, notice_id, action_id);
+) -> AppResult<()> {
+    pick(&app, device.as_deref())?.notice_action(generation, epoch, notice_id, action_id);
+    Ok(())
 }
 
 /// 시한으로 끝났다가 늦게 성공한 붙기(채널 `late`)를 뗀다. 그 연결·붙기 번호가 맞을 때만 떼고, core가 뗀 뒤에 끝난다.
 #[tauri::command]
-async fn core_link_detach_late(
-    link: State<'_, CoreLink>,
+async fn core_link_detach_late<R: Runtime>(
+    app: AppHandle<R>,
+    device: Option<String>,
     generation: u64,
     epoch: u64,
     session_id: String,
     open_gen: u64,
 ) -> AppResult<()> {
-    let done = link.0.detach_late(generation, epoch, session_id, open_gen);
+    let done = pick(&app, device.as_deref())?.detach_late(generation, epoch, session_id, open_gen);
     done.await
 }
 
@@ -209,17 +321,21 @@ pub fn init<R: Runtime>(app: &AppHandle<R>) -> AppResult<()> {
     let root = loc.root.clone();
     let app_version = app.package_info().version.to_string();
     let link = Link::new(
-        Box::new(RealHost { loc, app_version }),
+        Box::new(RealHost {
+            loc: loc.clone(),
+            app_version: app_version.clone(),
+        }),
         Timing::default(),
         rt,
     );
     // 메인 웹뷰가 문서를 불러오기 시작하면 문서 세대를 올린다. lib.rs의 페이지 로드 훅은 quit이 쓰므로 플러그인 훅으로 받는다.
     // 등록에 실패해도 앱은 띄운다(세대가 오르지 않아 다시 불러온 문서가 앞 문서와 같은 세대로 남는다).
-    let on_load = Arc::clone(&link);
     let plugin = tauri::plugin::Builder::<R>::new("core-link")
-        .on_page_load(move |webview, payload| {
+        .on_page_load(|webview, payload| {
             if webview.label() == MAIN && payload.event() == PageLoadEvent::Started {
-                on_load.page_loading();
+                for link in webview.state::<CoreLink>().all() {
+                    link.page_loading();
+                }
             }
         })
         .build();
@@ -229,20 +345,30 @@ pub fn init<R: Runtime>(app: &AppHandle<R>) -> AppResult<()> {
     // 자식 웹뷰가 붙은 창에서는 get_webview_window가 None이라 창으로 찾는다(계획 4.4절 끝).
     if let Some(window) = app.get_window(MAIN) {
         link.set_focused(window.is_focused().unwrap_or(false));
-        let on_focus = Arc::clone(&link);
+        let on_focus = app.clone();
         window.on_window_event(move |event| {
             if let WindowEvent::Focused(focused) = event {
-                on_focus.set_focused(*focused);
+                for link in on_focus.state::<CoreLink>().all() {
+                    link.set_focused(*focused);
+                }
             }
         });
     }
-    app.manage(CoreLink(link, root));
+    app.manage(CoreLink {
+        local: link,
+        root,
+        remote: Mutex::default(),
+        loc,
+        app_version,
+    });
     Ok(())
 }
 
 /// 앱이 끝날 때 연결을 닫는다. core는 붙은 화면이 모두 떠나면 스스로 내려간다.
 pub fn on_exit<R: Runtime>(app: &AppHandle<R>) {
     if let Some(link) = app.try_state::<CoreLink>() {
-        link.0.dispose();
+        for l in link.all() {
+            l.dispose();
+        }
     }
 }

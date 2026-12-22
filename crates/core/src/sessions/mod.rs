@@ -1049,6 +1049,17 @@ pub fn register(r: &mut Registry) {
                 }
                 let (live, spawned) = match hub.get(&sid).filter(|l| !l.is_ended()) {
                     Some(l) => (l, false),
+                    None if p.resume == Some(false) => {
+                        return Ok(SessionOpenResult {
+                            snapshot: Snapshot {
+                                seq: 0,
+                                data_base64: String::new(),
+                            },
+                            cols: p.cols,
+                            rows: p.rows,
+                            running: false,
+                        });
+                    }
                     None => {
                         let (ws, meta) = hub.locate(&core, &sid)?;
                         let desktop = desktop_for_remote(&core, &host)?;

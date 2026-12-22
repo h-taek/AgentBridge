@@ -217,3 +217,18 @@ pub async fn upload(
     s.flush().await?;
     answer(&read_json(&mut s).await?.ok_or_else(gone)?)
 }
+
+/// 원격 모바일 화면을 받는다. 스트림 번호를 돌려준다. 받는 화면이 사라지면 연결을 닫고, 그러면 원격이 멈춘다.
+pub async fn mobile_stream(sock: &Path, me: &Hello, params: Value, sink: Sink) -> AppResult<Value> {
+    let (id, mut s) = open_bytes(sock, me, "mobile.stream", params).await?;
+    tokio::spawn(async move {
+        use tokio::io::AsyncReadExt;
+        while let Ok(len) = s.read_u32().await {
+            let mut b = vec![0u8; len as usize];
+            if s.read_exact(&mut b).await.is_err() || !sink(Event::Bytes(b.into())) {
+                break;
+            }
+        }
+    });
+    Ok(id)
+}

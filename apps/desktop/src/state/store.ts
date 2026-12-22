@@ -8,6 +8,9 @@ import { createStore, reconcile, unwrap } from 'solid-js/store';
 import type { HostWorkspacesSetResult, SessionListItem } from '@agentbridge/ui/protocol';
 import { readAppSettings, readWindowState, writeWindowState } from '../app_store/api';
 import { on, onReady, onWorkspaces, request, setWorkspaces } from '../core/client';
+import { online } from '../core/devices';
+import { setSessionPlace } from '../core/sessionDevice';
+import { deviceOf, LOCAL, pathOf, type Device } from '../core/ref';
 import { t } from '../i18n';
 import { toast } from '../overlays';
 import * as A from './actions';
@@ -24,12 +27,24 @@ function apply(fn: (s: AppState) => AppState): void {
   const before = unwrap(state);
   const next = fn(before);
   if (next === before) return;
-  const paths = before.listed.join('\n');
+  // reconcile이 앞 상태를 제자리에서 바꾸므로 복사해 둔다.
+  const listed = [...before.listed];
   setState(reconcile(next, { key: 'id', merge: true }));
   // core에는 왼쪽 목록 전체를 등록한다(탭만 닫은 워크스페이스도 세션 목록이 보이게).
-  if (state.listed.join('\n') !== paths) void syncWorkspaces();
+  if (state.listed.join('\n') !== listed.join('\n')) {
+    if (listedOn(LOCAL).join('\n') !== listed.filter((p) => deviceOf(p) === LOCAL).join('\n')) void syncWorkspaces();
+    const changed = new Set([...listed, ...state.listed].filter((p) => !listed.includes(p) || !state.listed.includes(p)).map(deviceOf));
+    for (const d of changed) if (d !== LOCAL) void syncRemote(d);
+  }
   scheduleSave();
 }
+
+const listedOn = (device: Device): string[] => state.listed.filter((p) => deviceOf(p) === device);
+// 목록을 받기 전에 되살린 탭의 세션은 그 탭이 든 워크스페이스의 기기 것이다.
+setSessionPlace((id) => {
+  const at = A.findSessionTab(unwrap(state), id);
+  return at ? deviceOf(at.path) : undefined;
+});
 
 // ─── 감싼 동작 ───
 
@@ -126,7 +141,7 @@ export async function workspaceOfSession(sessionId: string): Promise<string | nu
   const found = A.workspaceOfSession(unwrap(state), sessionId);
   if (found !== null) return found;
   // 이 앱이 모르는 워크스페이스의 세션(다른 기기가 새 폴더를 열어 띄운 것)이면 core의 목록에서 찾는다.
-  await adoptKnownWorkspaces();
+  await adoptKnownWorkspaces(LOCAL);
   return A.workspaceOfSession(unwrap(state), sessionId);
 }
 
@@ -166,12 +181,24 @@ function settle(seq: number, outcome: { result: HostWorkspacesSetResult } | { er
 
 /** 지금 목록을 core에 알린다. 백엔드가 하나씩 보내고 마지막 목록만 남기므로 여기서는 부르기만 한다. */
 function syncWorkspaces(): Promise<void> {
-  const paths = [...state.listed];
+  const paths = listedOn(LOCAL);
   const seq = ++syncSeq;
   sentLists.set(seq, listKey(paths));
   return setWorkspaces(paths).then(
     (result) => settle(seq, { result }),
     (error: unknown) => settle(seq, { error }),
+  );
+}
+
+/**
+ * 원격 기기에 그 기기의 목록을 알린다. 끊겨 있으면 보내지 않는다(붙을 때 다시 보낸다). 실패해도 목록에서 빼지 않는다 — 네트워크 탓일 수 있고,
+ * 정말 열 수 없는 폴더는 답이 따로 알려 준다.
+ */
+function syncRemote(device: Device): Promise<void> {
+  if (!online(device)) return Promise.resolve();
+  return setWorkspaces(listedOn(device), device).then(
+    (result) => applyRemoteIds(device, result),
+    () => undefined,
   );
 }
 
@@ -189,7 +216,7 @@ function onChannelAnswer(result: HostWorkspacesSetResult): void {
  */
 function rollBack(reason: string): void {
   unsent = true;
-  const extra = state.listed.filter((p) => !confirmed.includes(p));
+  const extra = listedOn(LOCAL).filter((p) => !confirmed.includes(p));
   if (extra.length === 0) {
     toast({ kind: 'error', message: t('shell.workspace.syncFailed', [reason]) });
     return;
@@ -199,23 +226,30 @@ function rollBack(reason: string): void {
 }
 
 function applyIds(result: HostWorkspacesSetResult): void {
+  const gone = takeIds(LOCAL, result);
+  confirmed = result.workspaces.filter((r) => r.workspaceId !== null && !gone.has(r.path)).map((r) => r.path);
+}
+
+const applyRemoteIds = (device: Device, result: HostWorkspacesSetResult): void => void takeIds(device, result);
+
+/** 답의 id를 넣고, 막혔거나 겹친 폴더를 빼고 알린다. 뺀 경로를 돌려준다. */
+function takeIds(device: Device, result: HostWorkspacesSetResult): Set<string> {
   const before = unwrap(state);
   const { state: next, dropped } = A.applyWorkspaceIds(before, result);
   // id가 새로 생겼거나 바뀐 워크스페이스, 그리고 목록을 아직 받지 않은 워크스페이스(복원한 것)는 세션 목록을 받는다.
   const newIds = next.listed.filter(
-    (p) => A.listedEntry(next, p)?.workspaceId !== A.listedEntry(before, p)?.workspaceId || !(p in before.sessions),
+    (p) => deviceOf(p) === device && (A.listedEntry(next, p)?.workspaceId !== A.listedEntry(before, p)?.workspaceId || !(p in before.sessions)),
   );
   apply(() => next);
-  const gone = new Set(dropped.map((d) => d.path));
-  confirmed = result.workspaces.filter((r) => r.workspaceId !== null && !gone.has(r.path)).map((r) => r.path);
   for (const d of dropped) {
     const message =
       d.reason === 'blocked'
-        ? t('shell.workspace.blocked', [d.path, d.message ?? ''])
-        : t('shell.workspace.duplicate', [d.path, d.other ?? '']);
+        ? t('shell.workspace.blocked', [pathOf(d.path), d.message ?? ''])
+        : t('shell.workspace.duplicate', [pathOf(d.path), pathOf(d.other ?? '')]);
     toast({ kind: 'error', message });
   }
   for (const p of newIds) void refreshSessions(p);
+  return new Set(dropped.map((d) => d.path));
 }
 
 // ─── 세션 목록 ───
@@ -232,9 +266,9 @@ export async function refreshSessions(path: string): Promise<void> {
 }
 
 /** AgentBridge 저장소의 워크스페이스 전부(workspace.list)를 왼쪽 목록에 더하고 그 세션 목록을 받는다. */
-export async function adoptKnownWorkspaces(): Promise<void> {
+export async function adoptKnownWorkspaces(device: Device): Promise<void> {
   try {
-    const r = await request('workspace.list', {});
+    const r = await request('workspace.list', {}, device);
     const before = new Set(state.listed);
     apply((s) => A.adoptWorkspaces(s, r.workspaces.map((w) => ({ path: w.workspacePath, title: w.title, workspaceId: w.workspaceId }))));
     await Promise.all(state.listed.filter((p) => !before.has(p)).map((p) => refreshSessions(p)));
@@ -243,8 +277,9 @@ export async function adoptKnownWorkspaces(): Promise<void> {
   }
 }
 
-export async function refreshAllSessions(): Promise<void> {
-  await Promise.all(state.listed.map((p) => refreshSessions(p)));
+export async function refreshAllSessions(device?: Device): Promise<void> {
+  const paths = device === undefined ? state.listed : listedOn(device);
+  await Promise.all(paths.map((p) => refreshSessions(p)));
 }
 
 export function errorText(e: unknown): string {
@@ -289,7 +324,7 @@ export async function restoreWindow(): Promise<void> {
         setState(reconcile(fit(back), { key: 'id', merge: true }));
       }
     }
-    confirmed = [...state.listed];
+    confirmed = listedOn(LOCAL);
   } catch {
     // 저장소를 못 읽으면 빈 상태로 시작한다.
   }
@@ -306,34 +341,44 @@ function fitToWindow(): void {
 }
 
 const ADOPT_QUIET = 300;
-let adoptTimer: ReturnType<typeof setTimeout> | undefined;
+const adoptTimers = new Map<Device, ReturnType<typeof setTimeout>>();
 
 /** core 이벤트 구독. 공통 틀이 한 번 부른다. */
 export function connectStore(): () => void {
   return createRoot((dispose) => {
     window.addEventListener('resize', fitToWindow);
     const offs = [
-      on('sessions.changed', (p) => {
+      on('sessions.changed', (p, _epoch, device = LOCAL) => {
         const path = state.listed.find((x) => A.listedEntry(unwrap(state), x)?.workspaceId === p.workspaceId);
         if (path) void refreshSessions(path);
         // 워크스페이스 제목을 고쳐도 이 알림이 온다(어느 화면에서 고쳤든). 몰려 오는 알림은 한 번으로 묶어 목록을 다시 받는다.
-        clearTimeout(adoptTimer);
-        adoptTimer = setTimeout(() => void adoptKnownWorkspaces(), ADOPT_QUIET);
+        clearTimeout(adoptTimers.get(device));
+        adoptTimers.set(device, setTimeout(() => void adoptKnownWorkspaces(device), ADOPT_QUIET));
       }),
       // 다시 붙으면 목록을 새로 받는다(백엔드가 마지막 워크스페이스 목록을 다시 보내고 그 답이 onWorkspaces로 온다).
-      onWorkspaces((r) => onChannelAnswer(r)),
-      onReady(({ reconnected }) => {
-        void adoptKnownWorkspaces();
+      onWorkspaces((r, _epoch, device = LOCAL) => (device === LOCAL ? onChannelAnswer(r) : applyRemoteIds(device, r))),
+      onReady(({ reconnected, device = LOCAL }) => {
+        void adoptKnownWorkspaces(device);
+        if (device !== LOCAL) {
+          void syncRemote(device);
+          void refreshAllSessions(device);
+          return;
+        }
         if (!reconnected) return;
         if (unsent) void syncWorkspaces();
-        void refreshAllSessions();
+        void refreshAllSessions(LOCAL);
       }),
     ];
     return () => {
       window.removeEventListener('resize', fitToWindow);
-      clearTimeout(adoptTimer);
+      for (const timer of adoptTimers.values()) clearTimeout(timer);
       offs.forEach((off) => off());
       dispose();
     };
   });
+}
+
+/** 호스트를 목록에서 뺐다: 그 기기의 워크스페이스와 탭을 이 앱에서 없앤다. 원격의 프로젝트와 세션은 그대로다. */
+export function forgetDevice(device: Device): void {
+  apply((s) => s.listed.filter((p) => deviceOf(p) === device).reduce(A.forgetWorkspace, s));
 }

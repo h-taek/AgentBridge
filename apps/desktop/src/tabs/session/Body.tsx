@@ -7,7 +7,8 @@ import { createEffect, on as track, onCleanup, onMount, untrack } from 'solid-js
 import { onAppSettings, readAppSettings } from '../../app_store/api';
 import { DEFAULT_APP_SETTINGS } from '../../app_store/files';
 import { mention } from '@agentbridge/ui/mention';
-import { attachSession, conn, on, onReady, request } from '../../core/client';
+import { attachSession, connOf, on, onReady, request } from '../../core/client';
+import { deviceOf, LOCAL, pathOf } from '../../core/ref';
 import { t } from '../../i18n';
 import { toast } from '../../overlays';
 import { beforeQuit } from '../../shell/quit';
@@ -56,6 +57,8 @@ export function SessionBody(props: {
   const offs: (() => void)[] = [];
 
   const workspacePath = () => findTab(state, tabId)?.path ?? null;
+  // 탭은 다른 기기의 워크스페이스로 옮기지 않는다.
+  const device = untrack(() => deviceOf(workspacePath()));
   const sessionItem = () => {
     const path = workspacePath();
     const id = ctl?.sessionId;
@@ -116,13 +119,18 @@ export function SessionBody(props: {
     return failed;
   }
 
+  /** 세션 입력에 넣는 경로는 그 기기 안의 경로다. */
+  function mentionOf(path: string): string {
+    const cwd = sessionItem()?.cwd;
+    return mention(pathOf(path), cwd && pathOf(cwd));
+  }
+
   function insertPaths(paths: string[]): void {
     if (!ctl || !view) return;
     const unique = [...new Set(paths)];
-    if (kind === 'terminal') ctl.input(unique.map(shellQuote).join(' ') + ' ');
+    if (kind === 'terminal') ctl.input(unique.map((p) => shellQuote(pathOf(p))).join(' ') + ' ');
     else {
-      const cwd = sessionItem()?.cwd;
-      ctl.input(unique.map((p) => mention(p, cwd)).join(' ') + ' ');
+      ctl.input(unique.map((p) => mentionOf(p)).join(' ') + ' ');
     }
     focusTab(tabId);
     view.focus();
@@ -190,13 +198,14 @@ export function SessionBody(props: {
           attachSession,
           input: (sessionId, dataBase64) => request('session.input', { sessionId, dataBase64 }),
           focus: (sessionId, cols, rows) => request('session.focus', { sessionId, cols, rows }),
-          onReady: (fn) => onReady(() => fn()),
+          onReady: (fn) => onReady((r) => (r.device ?? LOCAL) === device && fn()),
           setTimeout: (fn, ms) => setTimeout(fn, ms),
           clearTimeout: (h) => clearTimeout(h as ReturnType<typeof setTimeout>),
         },
         view,
         source,
         {
+          remote: device !== LOCAL,
           assigned: (sessionId) => {
             // 탭 데이터를 바꾸면 pending이 사라지므로 붙인 파일을 먼저 잡는다.
             const picked = 'pending' in data && !('shell' in data.pending) ? data.pending.files : undefined;
@@ -217,6 +226,7 @@ export function SessionBody(props: {
         {
           openFailed: (reason) => t('session.openFailed', [reason]),
           exited: (code) => t('session.exited', [code]),
+          ended: t('session.ended'),
         },
       );
       const c = ctl;
@@ -248,7 +258,7 @@ export function SessionBody(props: {
   // core 연결이 끊기면 다시 붙어 새 snapshot을 그릴 때까지 입력을 보내지 않는다.
   createEffect(
     track(
-      () => conn().state,
+      () => connOf(device).state,
       (s) => {
         if (s !== 'ready') ctl?.connectionLost();
       },

@@ -85,6 +85,10 @@ pub trait LinkHost: Send + Sync + 'static {
     /// 싣고 온 실행 파일을 정식 위치에 둔다. 개발 빌드는 설치하지 않고 `Unchanged`다.
     fn install(&self) -> BoxFuture<Result<InstallOutcome, String>>;
     fn spawn_serve(&self) -> ServeHandle;
+    /// 다른 기기의 core면 이 앱의 `clientId`(spec/03 14.1절). 그 core를 설치하거나 띄우거나 바꾸지 않고, 붙을 때까지 다시 붙어 보기만 한다.
+    fn remote(&self) -> Option<String> {
+        None
+    }
 }
 
 /// 채널에 메시지 하나를 넣는다(계획 3.2절의 채널 메시지). 거짓이면 채널이 죽었다.
@@ -725,6 +729,10 @@ impl Link {
     }
 
     /// 창 초점. 초점을 얻으면 `host.focus`를 보낸다(보드에서 연 세션을 어느 화면에 보낼지 core가 고르는 근거).
+    pub fn is_focused(&self) -> bool {
+        self.lock().focused
+    }
+
     pub fn set_focused(self: &Arc<Self>, focused: bool) {
         let mut st = self.lock();
         st.focused = focused;
@@ -1524,6 +1532,10 @@ impl Link {
             if self.is_disposed() {
                 return;
             }
+            if stream.is_none() && self.host.remote().is_some() {
+                self.sleep(self.timing.retry).await;
+                continue;
+            }
             if stream.is_none() {
                 // 다른 화면이 core를 바꾸는 중: 새 core는 그 화면이 띄우므로 설치도 띄우기도 하지 않고 다시 붙어 보기만 한다
                 // (spec/03 2.2절 3단계). 한도 안에 못 붙으면 2.1절대로 띄운다.
@@ -1663,15 +1675,20 @@ impl Link {
 
     async fn handshake(self: &Arc<Self>, serial: u64) -> Outcome {
         let version = self.lock().version.clone().unwrap_or_default();
-        let hello = self
-            .call(
-                serial,
-                "hello",
-                json!({ "client": "host", "app": "desktop", "version": version, "protocol": PROTOCOL, "appVersion": self.host.app_version() }),
-            )
-            .await;
+        let mut params = json!({ "client": "host", "app": "desktop", "version": version, "protocol": PROTOCOL, "appVersion": self.host.app_version() });
+        let remote = self.host.remote();
+        if let Some(id) = &remote {
+            params["remote"] = json!(true);
+            params["clientId"] = json!(id);
+        }
+        let hello = self.call(serial, "hello", params).await;
         let hello = match hello {
             Ok(h) => h,
+            // 원격 core는 그 기기의 앱이 바꾼다. 바뀔 때까지 다시 붙어 본다.
+            Err(e) if e.kind == "version-mismatch" && remote.is_some() => {
+                self.close(serial);
+                return Outcome::Retry;
+            }
             Err(e) if e.kind == "version-mismatch" => return self.replace(serial, e.data).await,
             Err(e) => {
                 // 교체로 내려가는 core는 다른 화면이 새 core를 띄운다 — 연결이 그 이유를 알아(`replaced`) 새 core를 기다린다.

@@ -1,5 +1,8 @@
 // 백엔드 명령 호출. 백엔드 오류는 `{ kind, message, data? }` 하나다(계획 3.1절).
+// 원격 호스트의 파일 · git · GitHub · 커널 · 모바일은 같은 명령에 `device`를 달아 보낸다(spec/03 14.1절). 기기는 인자의 경로에서 읽고, 답의 경로에
+// 다시 붙인다(core/ref.ts).
 import { invoke } from '@tauri-apps/api/core';
+import { idOf, LOCAL, splitRef, unwrapOut, wrapIn, type Device } from './core/ref';
 
 export class AppError extends Error {
   constructor(
@@ -22,9 +25,28 @@ export function toAppError(e: unknown): AppError {
   return new AppError('unavailable', e instanceof Error ? e.message : String(e));
 }
 
-export async function call<T>(command: string, args?: Record<string, unknown>): Promise<T> {
+const ROUTED = /^(fs|git|github|kernel|mobile)_/;
+/** 답이 글자(또는 글자 목록)인 명령의 뜻. */
+const PATH_RESULT: ReadonlySet<string> = new Set(['fs_copy', 'git_toplevel']);
+
+async function routed<T>(command: string, args: Record<string, unknown>, at: Device | undefined): Promise<T> {
+  let { device = at, value } = unwrapOut(args);
+  // 커널은 id로 부른다. 어느 기기의 커널인지 id에 있다.
+  if (command.startsWith('kernel_') && typeof args.id === 'string') {
+    const k = splitRef(args.id);
+    device = k.device;
+    value = { ...value, id: k.path };
+  }
+  if (device === undefined || device === LOCAL) return invoke<T>(command, value);
+  const r = await invoke<T>(command, { ...value, device });
+  if (command === 'kernel_start') return idOf(device, r as string) as T;
+  return wrapIn(device, r, PATH_RESULT.has(command) ? 'path' : '');
+}
+
+/** `device`: 인자에 경로가 없는 명령(모바일 · 구독)을 보낼 기기. */
+export async function call<T>(command: string, args?: Record<string, unknown>, device?: Device): Promise<T> {
   try {
-    return await invoke<T>(command, args);
+    return ROUTED.test(command) ? await routed<T>(command, args ?? {}, device) : await invoke<T>(command, args);
   } catch (e) {
     throw toAppError(e);
   }

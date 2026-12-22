@@ -278,6 +278,10 @@ pub struct SessionOpenParams {
     pub session_id: String,
     pub cols: u16,
     pub rows: u16,
+    /// 거짓이면 끝난 세션을 이어 띄우지 않고 `running: false`로 답한다(붙지 않는다, spec/03 14.1절). 없으면 참이다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub resume: Option<bool>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]

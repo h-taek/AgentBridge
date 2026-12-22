@@ -135,7 +135,10 @@ export interface SessionAttach {
   release(): void;
 }
 
-export type AttachTarget = { create: SessionCreateParams } | { open: { sessionId: string; cols: number; rows: number } };
+/** `resume`이 거짓이면 끝난 세션을 이어 띄우지 않는다(답의 `running`이 거짓이고 붙지 않는다). */
+export type AttachTarget =
+  | { create: SessionCreateParams }
+  | { open: { sessionId: string; cols: number; rows: number; resume?: boolean } };
 
 /** ack를 백엔드에 알리는 최소 간격. 요청 시한(기본 30초, 느린 요청 120초)은 백엔드가 잰다. */
 const ACK_INTERVAL_MS = 100;
@@ -206,7 +209,8 @@ const disconnectedError = () => new CoreError('core 연결이 다시 붙어 답�
 /** 보낼 수 있는 터미널 크기(1 이상). */
 const validSize = (cols: number, rows: number) => cols >= 1 && rows >= 1;
 
-export function createLink(backend: Backend, clock: { now(): number } = Date) {
+/** `remote`: 다른 기기의 core. 다시 붙을 때 끊긴 사이 끝난 세션을 되살리지 않는다(spec/03 14.1절). */
+export function createLink(backend: Backend, clock: { now(): number } = Date, opts: { remote?: boolean } = {}) {
   const [conn, setConn] = createSignal<Conn>({ epoch: 0, state: 'connecting' });
   const pending = new Map<number, Pending>();
   const listeners = new Map<string, Set<(p: unknown, epoch: number) => void>>();
@@ -471,11 +475,11 @@ export function createLink(backend: Backend, clock: { now(): number } = Date) {
    * 그 세션에 session.open을 보낸다. 답을 받은 순간 resync 문을 열고 그 답의 붙기 번호를 둔다. 다시 열기이거나 문이 닫혀
    * 있었으면(resync 뒤) 이 답의 snapshot을 이미 붙은 화면 모두에 적용한다. snapshot 처리기가 던지거나 시한으로 실패하면 문을 닫아 둔다.
    */
-  function openInGroup(g: Group, onSnapshot: (r: RequestResult<'session.open'>) => void, reopen: boolean) {
+  function openInGroup(g: Group, onSnapshot: (r: RequestResult<'session.open'>) => void, reopen: boolean, resume?: boolean) {
     const sessionId = g.sessionId;
     return send(
       'session.open',
-      { sessionId, ...g.view },
+      { sessionId, ...g.view, ...(resume === false ? { resume } : {}) },
       {
         onReply: (v, openGen) => {
           const r = v as RequestResult<'session.open'>;
@@ -510,7 +514,7 @@ export function createLink(backend: Backend, clock: { now(): number } = Date) {
         return;
       }
       try {
-        await openInGroup(g, noop, true);
+        await openInGroup(g, noop, true, opts.remote ? false : undefined);
       } catch (e) {
         failed(g, toCoreError(e).kind, true);
       }
@@ -642,7 +646,7 @@ export function createLink(backend: Backend, clock: { now(): number } = Date) {
       });
       return attached!;
     }
-    const { sessionId, cols, rows } = o.open;
+    const { sessionId, cols, rows, resume } = o.open;
     const g = groupFor(sessionId, { cols, rows });
     return enqueue(g, async () => {
       g.view = { cols, rows };
@@ -654,6 +658,7 @@ export function createLink(backend: Backend, clock: { now(): number } = Date) {
             g.attaches.add(attached);
           },
           false,
+          resume,
         );
       } catch (e) {
         failed(g, toCoreError(e).kind, false);

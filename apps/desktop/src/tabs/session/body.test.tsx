@@ -50,6 +50,7 @@ vi.mock('../../core/client', () => ({
     if (method === 'session.focus') calls.push(`focus ${(params as { cols?: number }).cols}`);
     return method === 'attachment.save' ? { path: '/att/a.png' } : {};
   },
+  connOf: () => ({ epoch: 1, state: 'ready' }),
   conn: () => ({ epoch: 1, state: 'ready' }),
   on: () => () => undefined,
   onReady: () => () => undefined,

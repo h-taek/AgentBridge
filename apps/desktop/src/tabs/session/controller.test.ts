@@ -121,6 +121,25 @@ describe('세션 탭 컨트롤러', () => {
     expect(f.calls).toEqual(['ack 6@3']);
   });
 
+  // 잡는 결함: 메인에서 끝낸 세션을 노트북이 다시 붙으며 되살린다. 누르면 이어 열려야 하는데, 깨우는 키가 세션에 들어간다.
+  it('다른 기기에서 끝난 세션은 되살리지 않고 서 있다가 누르면 이어 연다', async () => {
+    const opened: unknown[] = [];
+    const t = setup();
+    t.deps.attachSession = async (o) => {
+      opened.push('open' in o ? o.open.resume : 'create');
+      return { ...fakeAttach().a, running: opened.length > 1 };
+    };
+    const c = new SessionController(t.deps, t.screen, { sessionId: 's1' }, { ...t.hooks, remote: true }, t.texts);
+    c.layout(true, { cols: 80, rows: 24 });
+    c.start();
+    await flush();
+    expect([c.attached, opened]).toEqual([false, [false]]);
+    c.input('x');
+    await flush();
+    expect([c.attached, opened]).toEqual([true, [false, undefined]]);
+    expect(t.log.filter((l) => l.startsWith('input'))).toEqual([]);
+  });
+
   // 잡는 결함: 첫 snapshot 전 입력이 그릴 바탕 없이 나가거나 순서가 섞이고, 다시 붙는 중 거절된 입력이 사라지거나,
   // 끝난 프로세스가 거절한 입력을 끝없이 다시 보낸다.
   it('입력은 snapshot 뒤 하나씩 차례로 보내고, 다시 그리기 전 거절은 다음 snapshot 뒤 다시, 그린 화면의 거절은 버린다', async () => {

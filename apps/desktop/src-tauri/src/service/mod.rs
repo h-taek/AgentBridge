@@ -13,6 +13,7 @@ use tauri::ipc::{Invoke, InvokeBody, InvokeResponseBody, JavaScriptChannelId};
 use tauri::{AppHandle, Manager, Runtime};
 
 use crate::error::{AppError, AppResult, NOT_FOUND};
+use crate::remote::Remotes;
 use crate::{fs, git, github, kernel, mobile};
 
 /// 명령이 답 말고 흘려보내는 것.
@@ -127,15 +128,28 @@ pub fn take_params<R: Runtime>(invoke: &Invoke<R>) -> (Value, Option<Sink>) {
     (params, sink)
 }
 
-/// 이 창의 명령을 이 기기에서 돌린다.
+/// 이 창의 명령을 돌린다. 인자에 `device`가 있으면 그 호스트의 앱에 보내고, 없으면 이 기기에서 돌린다. 명령 자체는 기기를 모른다.
 pub fn handler<R: Runtime>() -> impl Fn(Invoke<R>) -> bool + Send + Sync + 'static {
     |invoke| {
         let command = invoke.message.command().to_string();
         let app = invoke.message.webview_ref().app_handle().clone();
-        let (params, sink) = take_params(&invoke);
+        let (mut params, sink) = take_params(&invoke);
+        let device = params
+            .as_object_mut()
+            .and_then(|p| p.remove("device"))
+            .and_then(|d| d.as_str().map(str::to_owned))
+            .filter(|d| !d.is_empty());
         invoke.resolver.respond_async(async move {
             let work = async {
                 check_document(&app, &command, &params)?;
+                if let Some(device) = device {
+                    let remotes = app
+                        .try_state::<Arc<Remotes>>()
+                        .ok_or_else(|| unknown(&command))?
+                        .inner()
+                        .clone();
+                    return remotes.run(&device, &command, params, sink).await;
+                }
                 let client = app
                     .try_state::<Client>()
                     .ok_or_else(|| unknown(&command))?

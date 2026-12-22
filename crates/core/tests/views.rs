@@ -511,6 +511,11 @@ async fn remote_viewer_neither_ends_nor_keeps_a_session() {
         .await
         .unwrap();
     assert_eq!(ev["params"]["sessionId"], sid);
+    // 다시 붙는 화면이 이 기기에서 닫은 세션을 되살리지 않는다.
+    let p = json!({ "sessionId": sid, "cols": 80, "rows": 24, "resume": false });
+    let r = again.request("session.open", p).await.unwrap();
+    assert_eq!(r["running"], false);
+    assert_eq!(rig.pty.plans().len(), 1);
 }
 
 // 잡는 결함: 다른 기기에서 띄운 세션이 이 기기에 탭 없이 돌아 끝낼 곳이 없다. 데스크톱 앱이 없는데도 띄워 바로 끝나거나 떠돈다.

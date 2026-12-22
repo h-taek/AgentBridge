@@ -41,6 +41,8 @@ export interface SessionDeps {
 export interface SessionTexts {
   openFailed(reason: string): string;
   exited(code: number): string;
+  /** 다른 기기에서 끝난 세션. 누르면 이어 연다. */
+  ended?: string;
 }
 
 export type SessionSource = { sessionId: string } | { create: Omit<SessionCreateParams, 'cols' | 'rows'> };
@@ -52,6 +54,8 @@ export interface SessionHooks {
   removed(): void;
   /** session.create가 실패했다(pending 탭). 탭을 닫고 첫 지시를 새 세션 화면에 돌려준다. */
   createFailed(reason: string): void;
+  /** 다른 기기의 세션이다. 그 기기에서 끝낸 세션을 저절로 이어 띄우지 않는다. */
+  remote?: boolean;
 }
 
 /** 보이지 않는 채 붙을 때(session.openTab) 쓰는 크기. 보이면 잰 크기를 알린다. */
@@ -107,6 +111,10 @@ export class SessionController {
   harness: Harness | null = null;
 
   private readonly create: SessionSource | null;
+  /** 다른 기기에서 이미 끝난 세션이라 붙지 않고 서 있다. 누르거나 치면 이어 띄운다(spec/03 14.1절). */
+  private ended = false;
+  /** 다음 붙기는 끝난 세션이면 이어 띄운다. */
+  private resume = false;
   private attach: SessionAttach | null = null;
   /** 붙기·다시 그리기가 진행 중이다. 닫기는 이것이 끝난 뒤에 뗀다(종료 훅이 떼기를 기다리게). */
   private inflight: Promise<void> | null = null;
@@ -144,7 +152,7 @@ export class SessionController {
     if ('create' in source) this.harness = source.create.harness ?? null;
     // 끊겨서 붙지 못한 채 기다리던 탭은 다시 붙자마자 붙는다.
     this.offReady = deps.onReady(() => {
-      if (this.wanted && !this.attach && this.sessionId) this.connectNow();
+      if (this.wanted && !this.attach && this.sessionId && !this.ended) this.connectNow();
     });
   }
 
@@ -205,6 +213,7 @@ export class SessionController {
 
   /** 사용자가 이 터미널을 눌렀다. 이 화면이 크기 주인이 된다(spec/03 7.3절). */
   pointerFocus(): void {
+    if (this.revive()) return;
     this.queueFocus();
   }
 
@@ -246,6 +255,8 @@ export class SessionController {
   /** 사용자 입력(xterm onData). */
   input(data: string): void {
     if (this.disposed || !data) return;
+    // 깨우는 키는 세션에 넣지 않는다.
+    if (this.revive()) return;
     this.outbox.push({ input: data });
     this.wake();
     this.pump();
@@ -293,6 +304,10 @@ export class SessionController {
   /** session.exit. 탭은 남는다. */
   onExit(code: number): void {
     this.running = false;
+    if (this.hooks.remote && this.attach) {
+      this.park(this.attach);
+      return;
+    }
     this.screen.text(this.texts.exited(code));
   }
 
@@ -331,7 +346,7 @@ export class SessionController {
 
   /** 서 있는 탭(다시 붙기를 기다림)을 입력이 깨운다. 그 snapshot 뒤에 쌓인 입력이 나간다. */
   private wake(): void {
-    if (this.wanted && !this.attach && !this.inflight && this.sessionId) this.connectNow();
+    if (this.wanted && !this.attach && !this.inflight && this.sessionId && !this.ended) this.connectNow();
   }
 
   private connectNow(): void {
@@ -350,7 +365,7 @@ export class SessionController {
     try {
       const target: AttachTarget =
         this.sessionId !== null
-          ? { open: { sessionId: this.sessionId, ...size } }
+          ? { open: { sessionId: this.sessionId, ...size, ...(this.hooks.remote && !this.resume ? { resume: false } : {}) } }
           : { create: { ...(this.create as { create: Omit<SessionCreateParams, 'cols' | 'rows'> }).create, ...size } };
       const a = await this.deps.attachSession(target);
       if (this.sessionId === null) {
@@ -359,6 +374,11 @@ export class SessionController {
       }
       if (this.disposed) {
         await this.leave(a);
+        return;
+      }
+      this.resume = false;
+      if (!a.running) {
+        this.park(a);
         return;
       }
       this.told = size;
@@ -378,11 +398,33 @@ export class SessionController {
     }
   }
 
+  /** 끝난 세션이다: 떼고, 그려져 있던 화면을 둔 채 서 있는다. */
+  private park(a: SessionAttach): void {
+    this.attach = null;
+    this.drawn = false;
+    this.running = false;
+    this.ended = true;
+    this.outbox = [];
+    a.detach().catch(noop);
+    if (this.texts.ended) this.screen.text(this.texts.ended);
+  }
+
+  /** 서 있던 끝난 세션을 사용자가 눌렀다. 이어 띄운다. */
+  private revive(): boolean {
+    if (!this.ended || this.disposed) return false;
+    this.ended = false;
+    this.resume = true;
+    this.connectNow();
+    return true;
+  }
+
   /** 붙기를 지금 것으로 삼고 snapshot을 그린 뒤 출력을 잇는다. 처리기는 그 붙기가 지금 것일 때만 돈다. */
   private wire(a: SessionAttach): void {
     this.attach = a;
     a.onReset((r) => {
-      if (this.attach === a) this.draw(r);
+      if (this.attach !== a) return;
+      if (r.running) this.draw(r);
+      else this.park(a);
     });
     a.onGone((reason) => {
       if (this.attach === a) this.gone(reason);

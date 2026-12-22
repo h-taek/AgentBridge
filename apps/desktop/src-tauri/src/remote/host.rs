@@ -102,6 +102,19 @@ impl Hosts {
         })
     }
 
+    pub fn me(&self) -> &Hello {
+        &self.set.me
+    }
+
+    pub fn all_live(&self) -> Vec<Arc<Live>> {
+        self.all
+            .lock()
+            .expect("hosts")
+            .values()
+            .filter_map(|h| h.live.lock().expect("live").clone())
+            .collect()
+    }
+
     /// 상태와 물음을 받는다. 지금 상태와 답을 기다리는 물음부터 보낸다.
     pub fn listen(&self, f: Listener) {
         for h in self.all.lock().expect("hosts").values() {
