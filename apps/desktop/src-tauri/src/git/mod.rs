@@ -42,6 +42,12 @@ struct Inner {
 pub struct Git(Arc<Inner>);
 
 impl Git {
+    /// 감시와 구독을 모두 버린다.
+    pub fn clear(&self) {
+        self.clear_handles();
+        self.0.sinks.clear();
+    }
+
     fn clear_handles(&self) {
         self.0
             .handles
@@ -235,7 +241,6 @@ pub fn init<R: Runtime>(_app: &AppHandle<R>) -> AppResult<()> {
 pub fn on_exit<R: Runtime>(app: &AppHandle<R>) {
     if let Some(client) = app.try_state::<Client>() {
         let git = &client.git;
-        git.clear_handles();
-        git.0.sinks.clear();
+        git.clear();
     }
 }

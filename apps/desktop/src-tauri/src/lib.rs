@@ -19,6 +19,7 @@ pub mod mobile;
 pub mod probe;
 pub mod procs;
 pub mod quit;
+pub mod remote;
 pub mod service;
 pub mod updater;
 
@@ -124,6 +125,7 @@ fn init_modules<R: Runtime>(app: &AppHandle<R>) -> AppResult<()> {
     quit::init(app)?;
     kernel::init(app)?;
     updater::init(app)?;
+    remote::init(app)?;
     probe::init(app)
 }
 
@@ -141,6 +143,7 @@ fn setup_app<R: Runtime>(
 
 fn exit_modules<R: Runtime>(app: &AppHandle<R>) {
     updater::on_exit(app);
+    remote::on_exit(app);
     probe::on_exit(app);
     quit::on_exit(app);
     drop::on_exit(app);

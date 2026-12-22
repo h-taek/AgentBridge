@@ -123,7 +123,7 @@ impl Fs {
         self.0.watch.subscribe(sink);
     }
 
-    fn page_loaded(&self) {
+    pub fn page_loaded(&self) {
         self.access().clear();
         self.0.watch.clear_sinks();
         self.retarget();
@@ -224,6 +224,11 @@ impl Fs {
             self.0.finding.load(Ordering::SeqCst) != me
         })
     }
+}
+
+/// 바이트 연결(`remote::server`)이 파일을 열 자리. 화면의 파일 명령과 같은 판정이다.
+pub fn resolve(path: &std::path::Path, op: Op) -> AppResult<PathBuf> {
+    Access::default().check(path, op)
 }
 
 /// 작업 스레드에서 돌린다.

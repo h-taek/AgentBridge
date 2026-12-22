@@ -40,7 +40,11 @@ const READY_LIMIT: Duration = Duration::from_secs(60);
 const SHUTDOWN_GRACE: Duration = Duration::from_secs(2);
 
 #[derive(Default, Clone)]
-pub struct Kernels(Arc<Mutex<HashMap<String, Arc<Kernel>>>>);
+pub struct Kernels {
+    all: Arc<Mutex<HashMap<String, Arc<Kernel>>>>,
+    /// 다른 기기의 앱이 띄운 커널이다. 출력을 남겨 두었다가 다시 붙으면 이어 보낸다.
+    keep: bool,
+}
 
 pub struct Kernel {
     spec: KernelSpec,
@@ -53,35 +57,59 @@ pub struct Kernel {
     pid: AtomicU32,
 }
 
-/// 받는 쪽이 끊긴 동안 쌓아 둘 출력 수. 넘으면 오래된 것부터 버린다.
-const HELD_LIMIT: usize = 10_000;
+/// 다시 붙을 쪽을 위해 남겨 두는 출력의 크기. 넘으면 오래된 것부터 버린다.
+const KEEP_BYTES: usize = 32 * 1024 * 1024;
 
-/// 커널 출력이 나가는 곳. 받는 쪽이 끊기면 쌓아 두고, 다시 붙으면 이어 보낸다.
-pub struct Output(Mutex<(Sink, VecDeque<Value>)>);
+/// 커널 출력이 나가는 곳. 메시지마다 번호(`seq`)를 단다. 다른 기기가 띄운 커널이면 보낸 것도 남겨 두었다가, 다시 붙은 쪽이 받은 번호
+/// 뒤부터 다시 보낸다 — 네트워크가 끊긴 것은 한참 뒤에야 알 수 있어, 보내기에 성공했다고 닿은 것이 아니다.
+pub struct Output {
+    keep: bool,
+    inner: Mutex<OutputState>,
+}
+
+struct OutputState {
+    sink: Sink,
+    seq: u64,
+    kept: VecDeque<(u64, usize, Value)>,
+    bytes: usize,
+}
 
 impl Output {
-    fn new(sink: Sink) -> Output {
-        Output(Mutex::new((sink, VecDeque::new())))
-    }
-
-    fn send(&self, v: Value) {
-        let mut g = self.0.lock().unwrap_or_else(|e| e.into_inner());
-        if !g.1.is_empty() || !(g.0)(Event::Json(v.clone())) {
-            if g.1.len() == HELD_LIMIT {
-                g.1.pop_front();
-            }
-            g.1.push_back(v);
+    fn new(sink: Sink, keep: bool) -> Output {
+        Output {
+            keep,
+            inner: Mutex::new(OutputState {
+                sink,
+                seq: 0,
+                kept: VecDeque::new(),
+                bytes: 0,
+            }),
         }
     }
 
-    fn attach(&self, sink: Sink) {
-        let mut g = self.0.lock().unwrap_or_else(|e| e.into_inner());
-        g.0 = sink;
-        while let Some(v) = g.1.front() {
-            if !(g.0)(Event::Json(v.clone())) {
-                break;
+    fn send(&self, mut v: Value) {
+        let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        g.seq += 1;
+        v["seq"] = json!(g.seq);
+        if self.keep {
+            let (seq, size) = (g.seq, v.to_string().len());
+            g.bytes += size;
+            g.kept.push_back((seq, size, v.clone()));
+            while g.bytes > KEEP_BYTES {
+                let Some((_, size, _)) = g.kept.pop_front() else {
+                    break;
+                };
+                g.bytes -= size;
             }
-            g.1.pop_front();
+        }
+        (g.sink)(Event::Json(v));
+    }
+
+    fn attach(&self, sink: Sink, after: u64) {
+        let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        g.sink = sink;
+        for (_, _, v) in g.kept.iter().filter(|(seq, _, _)| *seq > after) {
+            (g.sink)(Event::Json(v.clone()));
         }
     }
 }
@@ -389,8 +417,19 @@ async fn stop(mut live: Live) {
 }
 
 impl Kernels {
+    pub fn kept() -> Kernels {
+        Kernels {
+            keep: true,
+            ..Kernels::default()
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.all.lock().unwrap().is_empty()
+    }
+
     fn get(&self, id: &str) -> AppResult<Arc<Kernel>> {
-        self.0
+        self.all
             .lock()
             .unwrap()
             .get(id)
@@ -399,8 +438,8 @@ impl Kernels {
     }
 
     /// 앱이 끝날 때: 모든 커널 프로세스 묶음을 죽인다(기다리지 않는다).
-    fn kill_all(&self) {
-        for k in self.0.lock().unwrap().drain().map(|(_, k)| k) {
+    pub fn kill_all(&self) {
+        for k in self.all.lock().unwrap().drain().map(|(_, k)| k) {
             k.generation.fetch_add(1, Ordering::SeqCst);
             let pid = k.pid.load(Ordering::SeqCst);
             if pid > 0 {
@@ -458,14 +497,14 @@ async fn kernel_start(
     let k = Arc::new(Kernel {
         spec,
         cwd: PathBuf::from(cwd),
-        output: Arc::new(Output::new(on_event)),
+        output: Arc::new(Output::new(on_event, kernels.keep)),
         live: AsyncMutex::new(None),
         generation: AtomicU64::new(0),
         pid: AtomicU32::new(0),
     });
     let live = launch(&k).await?;
     *k.live.lock().await = Some(live);
-    kernels.0.lock().unwrap().insert(id.clone(), k);
+    kernels.all.lock().unwrap().insert(id.clone(), k);
     Ok(id)
 }
 
@@ -518,7 +557,7 @@ async fn kernel_restart(kernels: &Kernels, id: String) -> AppResult<()> {
 }
 
 async fn kernel_shutdown(kernels: &Kernels, id: String) -> AppResult<()> {
-    let Some(k) = kernels.0.lock().unwrap().remove(&id) else {
+    let Some(k) = kernels.all.lock().unwrap().remove(&id) else {
         return Ok(());
     };
     k.generation.fetch_add(1, Ordering::SeqCst);
@@ -528,9 +567,9 @@ async fn kernel_shutdown(kernels: &Kernels, id: String) -> AppResult<()> {
     Ok(())
 }
 
-/// 다시 붙은 쪽이 그 커널의 출력을 이어 받는다. 끊긴 동안 쌓인 것부터 보낸다.
-fn kernel_attach(kernels: &Kernels, id: String, sink: Sink) -> AppResult<()> {
-    kernels.get(&id)?.output.attach(sink);
+/// 다시 붙은 쪽이 그 커널의 출력을 `after`번 뒤부터 이어 받는다.
+fn kernel_attach(kernels: &Kernels, id: String, after: u64, sink: Sink) -> AppResult<()> {
+    kernels.get(&id)?.output.attach(sink, after);
     Ok(())
 }
 
@@ -548,7 +587,12 @@ pub async fn run(
         "kernel_restart" => out(kernel_restart(kernels, a.get("id")?).await),
         "kernel_shutdown" => out(kernel_shutdown(kernels, a.get("id")?).await),
         "kernel_start" => out(kernel_start(kernels, a.get("spec")?, a.get("cwd")?, sink()?).await),
-        "kernel_attach" => out(kernel_attach(kernels, a.get("id")?, sink()?)),
+        "kernel_attach" => out(kernel_attach(
+            kernels,
+            a.get("id")?,
+            a.get("after")?,
+            sink()?,
+        )),
         _ => Err(unknown(command)),
     }
 }
@@ -580,22 +624,25 @@ pub fn on_exit<R: Runtime>(app: &AppHandle<R>) {
 mod tests {
     use super::*;
 
-    // 잡는 결함: 다른 기기의 연결이 끊긴 동안 나온 셀 출력이 사라져, 다시 붙은 노트북의 셀이 끝난 줄 모르고 도는 채로 남는다.
+    // 잡는 결함: 네트워크가 끊긴 줄 모르고 보낸 셀 출력이 사라져, 다시 붙은 노트북의 셀이 도는 채로 남는다. 이미 받은 출력이 두 번 붙는다.
     #[test]
-    fn output_made_while_disconnected_arrives_in_order_after_reattaching() {
-        let out = Output::new(Arc::new(|_| false));
-        out.send(json!(1));
-        out.send(json!(2));
+    fn a_reattached_screen_gets_exactly_what_it_missed() {
+        // 끊겼지만 아직 모르는 연결: 받는 척하고 버린다.
+        let out = Output::new(Arc::new(|_| true), true);
+        for n in 1..=3 {
+            out.send(json!({ "n": n }));
+        }
         let seen: Arc<Mutex<Vec<Value>>> = Arc::default();
         let log = seen.clone();
-        out.attach(Arc::new(move |e| {
+        let sink: Sink = Arc::new(move |e| {
             if let Event::Json(v) = e {
-                log.lock().unwrap().push(v);
+                log.lock().unwrap().push(v["n"].clone());
             }
             true
-        }));
-        out.send(json!(3));
-        assert_eq!(*seen.lock().unwrap(), [json!(1), json!(2), json!(3)]);
+        });
+        out.attach(sink, 1);
+        out.send(json!({ "n": 4 }));
+        assert_eq!(*seen.lock().unwrap(), [json!(2), json!(3), json!(4)]);
     }
 
     // 잡는 결함: 연결 파일 · 서명 · 소켓 종류 · 준비 확인 중 하나가 틀려 실제 커널이 실행 요청을 버리거나 출력이 오지 않는다,
@@ -618,7 +665,7 @@ mod tests {
         let k = Arc::new(Kernel {
             spec: spec::from_python(Path::new(&python)),
             cwd: dir.path().to_path_buf(),
-            output: Arc::new(Output::new(sink)),
+            output: Arc::new(Output::new(sink, false)),
             live: AsyncMutex::new(None),
             generation: AtomicU64::new(0),
             pid: AtomicU32::new(0),

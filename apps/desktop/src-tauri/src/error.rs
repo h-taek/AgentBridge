@@ -4,7 +4,7 @@
 //! 백엔드 오류 `io` · `conflict` · `not-found` · `invalid` · `tool-missing` · `outside-root`다.
 //! core 오류는 종류 문자열을 그대로 싣기 때문에 `kind`는 문자열이다.
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 pub const IO: &str = "io";
@@ -17,11 +17,11 @@ pub const TIMEOUT: &str = "timeout";
 pub const DISCONNECTED: &str = "disconnected";
 pub const UNAVAILABLE: &str = "unavailable";
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct AppError {
     pub kind: String,
     pub message: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub data: Option<Value>,
 }
 

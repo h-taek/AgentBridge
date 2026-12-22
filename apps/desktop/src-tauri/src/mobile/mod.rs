@@ -302,6 +302,25 @@ pub fn on_exit<R: Runtime>(app: &AppHandle<R>) {
     }
 }
 
+/// 스트림 메시지의 갈래. 밀렸을 때 무엇을 버려도 되는지 정하는 데 쓴다.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Frame {
+    /// 상태 · 메타 · 설정. 버리지 않는다.
+    Control,
+    /// 앞 화면 없이 그려지는 화면(JPEG · 키 프레임).
+    Whole,
+    /// 앞 화면이 있어야 그려지는 화면.
+    Delta,
+}
+
+pub fn frame_kind(message: &[u8]) -> Frame {
+    match message.first() {
+        Some(&stream::TAG_JPEG | &stream::TAG_KEY) => Frame::Whole,
+        Some(&stream::TAG_DELTA) => Frame::Delta,
+        _ => Frame::Control,
+    }
+}
+
 struct StreamSink(EventSink);
 
 impl Sink for StreamSink {
@@ -467,12 +486,17 @@ impl Streaming {
         }
     }
 
+    /// 붙은 쪽들이 함께 쓰는 기기 상태.
+    pub fn shared(&self) -> Arc<Mobile> {
+        self.mobile.clone()
+    }
+
     pub fn stop_all(&self) {
         self.mobile.streams.stop_prefix(&self.prefix);
     }
 
     /// `id`는 `start`가 돌려준 번호다.
-    fn stop(&self, tab_id: String, id: u64) -> AppResult<()> {
+    pub fn stop(&self, tab_id: String, id: u64) -> AppResult<()> {
         self.mobile
             .streams
             .stop(&format!("{}{tab_id}", self.prefix), id);
@@ -481,7 +505,7 @@ impl Streaming {
 
     /// 스트림을 시작한다. 바로 스트림 번호를 돌려주고, 진행과 실패는 `sink`의 상태 메시지로 간다. 같은 탭의 앞 스트림은 먼저 멈추고
     /// 그 정리가 끝난 뒤에 시작한다(`registry`).
-    fn start(&self, tab_id: String, device: DeviceRef, sink: EventSink) -> AppResult<u64> {
+    pub fn start(&self, tab_id: String, device: DeviceRef, sink: EventSink) -> AppResult<u64> {
         let state = &self.mobile;
         let tab_id = format!("{}{tab_id}", self.prefix);
         let registry::Admission {
