@@ -32,7 +32,7 @@ use crate::error::CoreError;
 use crate::fsutil::now_iso;
 use crate::harness::Harness;
 use crate::protocol::{
-    Empty, Event, SessionClosePlanResult, SessionCreateResult, SessionDetachResult,
+    App, Empty, Event, SessionClosePlanResult, SessionCreateResult, SessionDetachResult,
     SessionListItem, SessionOpenResult, SessionRef, Snapshot, methods,
 };
 use crate::registry::{BoxFuture, Ctx, Registry};
@@ -221,6 +221,7 @@ struct SpawnSpec {
     resume: bool,
     model_session_id: Option<String>,
     parent: Option<String>,
+    desktop: bool,
     model: Option<String>,
     effort: Option<String>,
     title: Option<String>,
@@ -240,6 +241,7 @@ async fn spawn_session(core: &Core, hub: &Arc<Hub>, s: SpawnSpec) -> Result<Arc<
         resume: s.resume,
         model_session_id: s.model_session_id.clone(),
         parent_session_id: s.parent.clone(),
+        desktop: s.desktop,
         model: s.model.clone(),
         effort: s.effort.clone(),
         title: s.title.clone(),
@@ -514,6 +516,13 @@ fn desktop_for_remote(core: &Core, host: &str) -> Result<Vec<HostId>, CoreError>
         .ok_or_else(|| CoreError::failed("원격 기기의 데스크톱 앱이 꺼져 있다"))
 }
 
+/// 세션을 여는 화면에 데스크톱 앱이 있는가. 지시문에 브라우저 절을 넣을지 정한다(spec/05 1.6절).
+fn has_desktop(core: &Core, hosts: &[HostId]) -> bool {
+    hosts
+        .iter()
+        .any(|h| core.host(h).and_then(|i| i.app) == Some(App::Desktop))
+}
+
 fn live_of(hub: &Hub, sid: &str) -> Result<Arc<Live>, CoreError> {
     hub.get(sid)
         .filter(|l| !l.is_ended())
@@ -580,6 +589,7 @@ fn session_init(
 
 struct CreateSpec {
     ws: String,
+    desktop: bool,
     init: SessionInit,
     cwd: PathBuf,
     prompt: Option<String>,
@@ -611,6 +621,7 @@ async fn create_in_lane(
         resume: false,
         model_session_id: None,
         parent: c.init.parent_session_id.clone(),
+        desktop: c.desktop,
         model: c.init.sub_model.clone(),
         effort: c.init.sub_effort.clone(),
         title: c.init.title.clone(),
@@ -642,6 +653,7 @@ async fn resume_in_lane(
     hub: &Arc<Hub>,
     ws: &str,
     meta: &SessionMeta,
+    desktop: bool,
     size: (u16, u16),
 ) -> Result<Arc<Live>, CoreError> {
     if meta.cleaned_at.is_some() {
@@ -657,6 +669,7 @@ async fn resume_in_lane(
         resume: !shell,
         model_session_id: meta.model_session_id.clone(),
         parent: meta.parent_session_id.clone(),
+        desktop,
         model: meta.sub_model.clone(),
         effort: meta.sub_effort.clone(),
         title: meta.title.clone(),
@@ -872,6 +885,7 @@ impl SessionLifecycle for Service {
             init.sub_effort = req.effort.clone();
             let spec = CreateSpec {
                 ws: req.workspace_id.clone(),
+                desktop: has_desktop(&core, &req.open_tab_hosts),
                 init,
                 cwd: req.cwd.clone(),
                 prompt: req.prompt.clone(),
@@ -1004,6 +1018,7 @@ pub fn register(r: &mut Registry) {
             let spec = CreateSpec {
                 cwd: workspace_path(&core, &ws),
                 ws,
+                desktop: has_desktop(&core, std::slice::from_ref(&host)),
                 init,
                 prompt: p.prompt.clone(),
                 size: (p.cols, p.rows),
@@ -1063,7 +1078,9 @@ pub fn register(r: &mut Registry) {
                     None => {
                         let (ws, meta) = hub.locate(&core, &sid)?;
                         let desktop = desktop_for_remote(&core, &host)?;
-                        let l = resume_in_lane(&core, &hub, &ws, &meta, (p.cols, p.rows)).await?;
+                        let on_desktop = has_desktop(&core, std::slice::from_ref(&host));
+                        let size = (p.cols, p.rows);
+                        let l = resume_in_lane(&core, &hub, &ws, &meta, on_desktop, size).await?;
                         reserve_viewers(&core, &hub, &l, &desktop);
                         (l, true)
                     }

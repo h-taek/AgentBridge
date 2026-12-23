@@ -112,6 +112,8 @@ pub fn extract_skill_version(markdown: &str) -> Option<String> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InstructionsInput<'a> {
     pub is_sub: bool,
+    /// 데스크톱 앱이 여는 세션이다. 브라우저 절(spec/05 1.6절)을 붙인다.
+    pub desktop: bool,
     /// 이 세션의 CLI 실행 줄(`render_run_command(&cli_path)`).
     pub run: &'a str,
     pub global_index_path: Option<&'a Path>,
@@ -176,6 +178,14 @@ built into this program, and do not run another agent program from the shell,
 even when a skill tells you to. If the work needs more hands, say so in your
 report; the main session decides whether to start more.";
 
+const BROWSER: &str = "
+## Browser
+
+To open, check or operate a web page, use `browser` from the `ergane-cli`
+skill, not Chrome or another browser tool, even when a skill names one. Use
+another only when the user asks for it or `browser` refuses to run here.
+";
+
 fn render_index_bullet(global_path: Option<&Path>, project_path: Option<&Path>) -> Option<String> {
     let mut files = Vec::with_capacity(2);
     if let Some(g) = global_path {
@@ -218,7 +228,7 @@ pub fn render_instructions(input: &InstructionsInput<'_>) -> String {
     memory_lines.push(READING.to_owned());
 
     format!(
-        "{HEAD}\n\n{}\n\nRun command (put a command from the skill after it):\n\n    {}\n\n{}\n\n{}\n",
+        "{HEAD}\n\n{}\n\nRun command (put a command from the skill after it):\n\n    {}\n\n{}\n\n{}\n{}",
         if input.is_sub { SKILL_SUB } else { SKILL_MAIN },
         input.run,
         memory_lines.join("\n"),
@@ -227,12 +237,14 @@ pub fn render_instructions(input: &InstructionsInput<'_>) -> String {
         } else {
             SUBAGENTS_MAIN
         },
+        if input.desktop { BROWSER } else { "" },
     )
 }
 
 /// CLI 실행 파일 경로를 `shell::quote`로 인용해 에이전트 지시문을 만든다.
 pub fn render_instructions_for_cli(
     is_sub: bool,
+    desktop: bool,
     cli_path: &Path,
     global_index_path: Option<&Path>,
     project_index_path: Option<&Path>,
@@ -240,6 +252,7 @@ pub fn render_instructions_for_cli(
     let run = render_run_command(cli_path);
     render_instructions(&InstructionsInput {
         is_sub,
+        desktop,
         run: &run,
         global_index_path,
         project_index_path,
@@ -330,18 +343,18 @@ mod tests {
         let g = Path::new("/Users/a/ergane/global/profiles/default/index.md");
         let p = Path::new("/Users/a/ergane/global/projects/repo-1234/index.md");
 
-        let main_both = render_instructions_for_cli(false, cli, Some(g), Some(p));
+        let main_both = render_instructions_for_cli(false, false, cli, Some(g), Some(p));
         assert!(main_both.contains("The memory index is in these files. Read them"));
         assert!(main_both.contains("  - Global: /Users/a/ergane/global/profiles/default/index.md\n  - This project: /Users/a/ergane/global/projects/repo-1234/index.md"));
         assert!(main_both.contains("Start a subagent with `agent start`"));
 
-        let main_global = render_instructions_for_cli(false, cli, Some(g), None);
+        let main_global = render_instructions_for_cli(false, false, cli, Some(g), None);
         assert!(main_global.contains("The memory index is in this file. Read it"));
         assert!(main_global.contains("read it again whenever its full text is"));
         assert!(main_global.contains("  - Global: "));
         assert!(!main_global.contains("This project:"));
 
-        let sub_project = render_instructions_for_cli(true, cli, None, Some(p));
+        let sub_project = render_instructions_for_cli(true, false, cli, None, Some(p));
         assert!(
             sub_project
                 .contains("This session is a subagent: do not save, change or delete memories")
@@ -351,7 +364,7 @@ mod tests {
         assert!(!sub_project.contains("  - Global: "));
         assert!(sub_project.contains("Do not start subagents or new sessions"));
 
-        let sub_none = render_instructions_for_cli(true, cli, None, None);
+        let sub_none = render_instructions_for_cli(true, false, cli, None, None);
         assert!(!sub_none.contains("The memory index is in"));
         assert!(sub_none.contains(
             "'To remember'; the main session decides.\n- Entries under `Pinned` are rules"
@@ -364,7 +377,7 @@ mod tests {
         let home = crate::paths::HomeEnv::isolated(tmp.path());
         let paths = Paths::new(&home, false);
         let cli = Path::new("/Users/a \"q\" \\b/ergane/bin/ergane");
-        let text = render_instructions_for_cli(false, cli, None, None);
+        let text = render_instructions_for_cli(false, false, cli, None, None);
 
         let claude_args =
             prepare_instruction_args(&paths, Harness::Claude, "ws-1", "s-1", &text).unwrap();

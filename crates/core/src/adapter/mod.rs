@@ -63,6 +63,8 @@ pub struct LaunchReq {
     pub resume: bool,
     pub model_session_id: Option<String>,
     pub parent_session_id: Option<String>,
+    /// 이 세션을 여는 화면에 데스크톱 앱이 있다.
+    pub desktop: bool,
     pub model: Option<String>,
     pub effort: Option<String>,
     /// 새 세션 이름(claude는 `--name`으로, codex·agy는 하니스 세션이 생긴 뒤 넣는다).
@@ -217,6 +219,7 @@ async fn instruction_args(
     let idx = crate::memory::sync_indexes_for_launch(core, ws_dir).await;
     let text = crate::templates::render_instructions_for_cli(
         req.parent_session_id.is_some(),
+        req.desktop,
         cli,
         idx.global.as_deref(),
         idx.project.as_deref(),

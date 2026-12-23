@@ -135,6 +135,7 @@ fn golden_pure_and_spec_blocks_match() {
         let p = case["projectIndexPath"].as_str().map(PathBuf::from);
         let md = render_instructions(&InstructionsInput {
             is_sub: case["isSub"].as_bool().unwrap(),
+            desktop: false,
             run: case["run"].as_str().unwrap(),
             global_index_path: g.as_deref(),
             project_index_path: p.as_deref(),
@@ -213,6 +214,7 @@ fn golden_pure_and_spec_blocks_match() {
         assert_eq!(
             render_instructions(&InstructionsInput {
                 is_sub,
+                desktop: false,
                 run: &run,
                 global_index_path: Some(g_idx),
                 project_index_path: Some(p_idx),
@@ -222,6 +224,7 @@ fn golden_pure_and_spec_blocks_match() {
         assert_eq!(
             render_instructions(&InstructionsInput {
                 is_sub,
+                desktop: false,
                 run: &run,
                 global_index_path: Some(g_idx),
                 project_index_path: None,
@@ -231,6 +234,7 @@ fn golden_pure_and_spec_blocks_match() {
         assert_eq!(
             render_instructions(&InstructionsInput {
                 is_sub,
+                desktop: false,
                 run: &run,
                 global_index_path: None,
                 project_index_path: Some(p_idx),
@@ -240,6 +244,7 @@ fn golden_pure_and_spec_blocks_match() {
         assert_eq!(
             render_instructions(&InstructionsInput {
                 is_sub,
+                desktop: false,
                 run: &run,
                 global_index_path: None,
                 project_index_path: None,

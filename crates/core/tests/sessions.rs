@@ -251,6 +251,7 @@ async fn sub_and_shell_sessions() {
     let (mut a, ws) = rig.host(true).await;
     let (parent, _) = rig.create(&mut a, "claude", json!({})).await;
     let proj = std::path::PathBuf::from(rig.workspace_json(&ws)["workspacePath"].as_str().unwrap());
+    let (desktop, _) = rig.host_app("desktop", false).await;
     let c = rig
         .core
         .session_lifecycle()
@@ -270,7 +271,7 @@ async fn sub_and_shell_sessions() {
                 parent_session_id: Some(parent.clone()),
                 agent_name: Some("bridge".into()),
                 size: None,
-                open_tab_hosts: vec![],
+                open_tab_hosts: vec![desktop.host_id.clone().unwrap()],
             },
         )
         .await
@@ -278,6 +279,7 @@ async fn sub_and_shell_sessions() {
     let file = rig.core.paths().claude_instructions_md(&ws, &c.session_id);
     let text = std::fs::read_to_string(file).unwrap();
     assert!(text.contains("This session is a subagent"), "서브 지시문");
+    assert!(text.contains("## Browser"), "탭이 데스크톱에 열리는 서브");
     let m = rig.session_json(&ws, &c.session_id);
     assert_eq!(
         (
@@ -1626,4 +1628,39 @@ async fn claude_socket_rename_without_confirmation_fails() {
         )
         .await;
     assert!(r.is_err(), "반영을 확인하지 못했는데 성공했다: {r:?}");
+}
+
+// 잡는 결함: 익스텐션에서 연 세션에 거기서 돌지 않는 브라우저를 쓰라고 시키거나, 데스크톱에서 연 세션에 그 글이 빠진다. 이어 열 때
+// 다시 정하지 않는다.
+#[tokio::test(flavor = "multi_thread")]
+async fn browser_section_follows_the_app_that_opens_the_session() {
+    let rig = Rig::start().await;
+    let (mut vscode, ws) = rig.host(true).await;
+    let (mut desktop, _) = rig.host_app("desktop", true).await;
+    let (sid, _) = rig.create(&mut vscode, "claude", json!({})).await;
+    let file = rig.core.paths().claude_instructions_md(&ws, &sid);
+    let told = || {
+        std::fs::read_to_string(&file)
+            .unwrap()
+            .contains("## Browser")
+    };
+    assert!(!told());
+    let detach = json!({ "sessionId": sid });
+    let open = json!({ "sessionId": sid, "cols": 80, "rows": 24 });
+    vscode
+        .request("session.detach", detach.clone())
+        .await
+        .unwrap();
+    desktop.request("session.open", open.clone()).await.unwrap();
+    assert!(told());
+    desktop.request("session.detach", detach).await.unwrap();
+    vscode.request("session.open", open).await.unwrap();
+    assert!(!told());
+    let (sid, _) = rig.create(&mut desktop, "claude", json!({})).await;
+    let file = rig.core.paths().claude_instructions_md(&ws, &sid);
+    assert!(
+        std::fs::read_to_string(file)
+            .unwrap()
+            .contains("## Browser")
+    );
 }
