@@ -10,7 +10,7 @@ import { mediaSrc } from '../../core/mediaSrc';
 import { createEffect, createMemo, createSignal, Match, onCleanup, onMount, Show, Switch, untrack } from 'solid-js';
 import { t } from '../../i18n';
 import { openMenu } from '../../overlays';
-import { onFsChanges } from '../../panels/files/api';
+import { fsRead, onFsChanges } from '../../panels/files/api';
 
 export type MediaKind = 'image' | 'video' | 'audio' | 'pdf';
 
@@ -108,13 +108,27 @@ export function ZoomStatus(props: { zoom: ZoomControl }) {
   );
 }
 
+/**
+ * 폭과 높이가 없는 SVG의 크기(viewBox). 폭이나 높이가 있으면 null — 웹 엔진이 아는 크기를 쓴다.
+ * 크기가 없는 그림은 웹 엔진이 자리에 맞춰 그려 `zoom`이 먹지 않고, 크기를 물으면 300x150에 맞춘 값을 준다(research/13).
+ */
+export function svgViewBoxSize(source: string): { width: number; height: number } | null {
+  const root = new DOMParser().parseFromString(source, 'image/svg+xml').documentElement;
+  const sized = (name: string) => /^\s*[\d.]+(?!.*%)/.test(root.getAttribute(name) ?? '');
+  if (root.localName !== 'svg' || sized('width') || sized('height')) return null;
+  const [, , width, height] = (root.getAttribute('viewBox') ?? '').trim().split(/[\s,]+/).map(Number);
+  return width > 0 && height > 0 ? { width, height } : null;
+}
+
 /** 그림 보기: VS Code 그림 미리보기의 확대 · 축소. */
-function ImageView(props: { src: string; zoom: ZoomControl; focused: boolean }) {
+function ImageView(props: { path: string; src: string; zoom: ZoomControl; focused: boolean }) {
   const zoom = untrack(() => props.zoom);
   let container!: HTMLDivElement;
   let image!: HTMLImageElement;
   let scale: Scale = untrack(zoom.scale);
   let loaded = false;
+  /** 100%의 크기. */
+  let base = { width: 0, height: 0 };
   let altPressed = false;
   let consumeClick = false;
   const [pixelated, setPixelated] = createSignal(false);
@@ -126,13 +140,14 @@ function ImageView(props: { src: string; zoom: ZoomControl; focused: boolean }) 
       scale = 'fit';
       setPixelated(false);
       image.classList.add('scale-to-fit');
-      image.style.removeProperty('zoom');
+      for (const name of ['zoom', 'width', 'height']) image.style.removeProperty(name);
     } else {
       scale = clamp(next, MIN_SCALE, MAX_SCALE);
       setPixelated(scale >= PIXELATION_THRESHOLD);
       const dx = (container.scrollLeft + container.clientWidth / 2) / container.scrollWidth;
       const dy = (container.scrollTop + container.clientHeight / 2) / container.scrollHeight;
       image.classList.remove('scale-to-fit');
+      Object.assign(image.style, { width: `${base.width}px`, height: `${base.height}px` });
       image.style.setProperty('zoom', String(scale));
       container.scrollLeft = container.scrollWidth * dx - container.clientWidth / 2;
       container.scrollTop = container.scrollHeight * dy - container.clientHeight / 2;
@@ -141,8 +156,19 @@ function ImageView(props: { src: string; zoom: ZoomControl; focused: boolean }) 
   };
   zoom.attach(updateScale);
 
+  const onLoad = async () => {
+    const src = image.src;
+    const svg = /\.svg$/i.test(props.path) ? await fsRead(props.path).catch(() => null) : null;
+    // 읽는 사이 파일이 또 바뀌었다. 새 그림의 onLoad가 잰다.
+    if (image.src !== src) return;
+    base = (svg?.content && svgViewBoxSize(svg.content)) || { width: image.naturalWidth, height: image.naturalHeight };
+    loaded = true;
+    zoom.reportSize(`${Math.round(base.width)}x${Math.round(base.height)}`);
+    updateScale(scale);
+  };
+
   const firstZoom = () => {
-    scale = image.clientWidth / image.naturalWidth;
+    scale = image.clientWidth / base.width;
     updateScale(scale);
   };
   const zoomIn = () => {
@@ -217,12 +243,7 @@ function ImageView(props: { src: string; zoom: ZoomControl; focused: boolean }) 
         src={props.src}
         alt=""
         draggable={false}
-        onLoad={() => {
-          if (loaded) return;
-          loaded = true;
-          zoom.reportSize(`${image.naturalWidth}x${image.naturalHeight}`);
-          updateScale(scale);
-        }}
+        onLoad={() => void onLoad()}
       />
     </div>
   );
@@ -287,7 +308,7 @@ export function MediaView(props: { path: string; kind: MediaKind; zoom?: ZoomCon
     <div class="media" data-kind={props.kind} data-probe="tab.editor.media">
       <Switch>
         <Match when={props.kind === 'image'}>
-          <ImageView src={src()} zoom={zoom} focused={!!props.focused} />
+          <ImageView path={props.path} src={src()} zoom={zoom} focused={!!props.focused} />
         </Match>
         <Match when={props.kind === 'video'}>
           <VideoView src={src()} webm={/\.webm$/i.test(props.path)} />
