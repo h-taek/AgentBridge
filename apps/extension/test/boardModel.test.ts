@@ -1,7 +1,7 @@
 // 보드 판 변환 — 어느 세션이 카드가 되고 어떤 순서인지는 core의 board.get이 정하고(Rust 시험), 화면은 받은 판을
 // 웹뷰 모양으로 옮긴다. 여기서는 그 옮김의 판정(닫힘·활동·이 창·경과 시간)만 본다.
 import { strict as assert } from 'assert';
-import type { Board } from '@agentbridge/ui/protocol';
+import type { Board } from '@ergane/ui/protocol';
 import { toBoardWindows } from '../src/views/boardModel';
 
 const NOW = Date.parse('2026-09-08T12:00:00Z');

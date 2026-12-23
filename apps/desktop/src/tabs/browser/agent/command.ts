@@ -4,7 +4,7 @@ import { homeOf } from '../../../core/home';
 import { reach, toRemote } from '../../../core/ports';
 import { deviceOf, LOCAL, pathOf, type Device } from '../../../core/ref';
 import { deviceOfSession } from '../../../core/sessionDevice';
-import type { BrowserCommandParams } from '@agentbridge/ui/protocol';
+import type { BrowserCommandParams } from '@ergane/ui/protocol';
 import { request } from '../../../core/client';
 import { findTab } from '../../../state/actions';
 import { closeTab, findSessionTab, setTabData, state } from '../../../state/store';
@@ -63,8 +63,8 @@ const coreForms: Record<string, string> = {
 };
 const usage = (name: string): Result => {
   const command = commands.find(([key]) => key === name);
-  const stderr = command ? `사용법: agentbridge browser ${command[1]}` :
-    `사용법: agentbridge browser <동작>\n\n${commands.map(([key, form, desc]) => `  ${coreForms[key] ?? form} — ${desc}\n`).join('')}`;
+  const stderr = command ? `사용법: ergane browser ${command[1]}` :
+    `사용법: ergane browser <동작>\n\n${commands.map(([key, form, desc]) => `  ${coreForms[key] ?? form} — ${desc}\n`).join('')}`;
   return { exitCode: 2, stdout: '', stderr };
 };
 const recording = new Set<string>();
@@ -238,7 +238,7 @@ export async function execute(p: Context & { argv: string[] }, nested = false, d
   const offCut = onCut((tabId) => {
     if (tabId !== target) return;
     interrupted = true;
-    refuse({ exitCode: 1, stdout: '', stderr: `agentbridge: 사용자가 ${agentTabId(tabId)} 조작을 끊었다.` });
+    refuse({ exitCode: 1, stdout: '', stderr: `ergane: 사용자가 ${agentTabId(tabId)} 조작을 끊었다.` });
   });
   const activate = (id: string) => { target = id; };
   const ensureActive = () => { if (interrupted) throw new Error('경고창이 떠서 명령을 멈췄다.'); };
@@ -389,5 +389,5 @@ async function executeInner(p: Context & { argv: string[] }, nested: boolean, de
     if (name === 'gif') { const action = a[1] as 'start' | 'stop' | 'export' | 'clear'; const data = await api.gif(id, action, null); if (action === 'start') recording.add(id); if (action === 'stop' || action === 'clear') recording.delete(id); if (action === 'export') { if (data === null) throw new Error('GIF 데이터가 없다.'); return ok(`GIF: ${await save(p, attachmentName(id, 'gif'), data)}`); } return ok(action === 'start' ? '녹화를 시작했다.' : action === 'stop' ? '녹화를 멈췄다.' : '녹화를 비웠다.'); }
     if (name === 'viewport') { const sizes: Record<string, string> = { mobile: '375x812', tablet: '768x1024' }; const size = (sizes[a[1]] ?? a[1]).split('x').map(Number); if (a[1] !== 'responsive' && (!size[0] || !size[1] || !Number.isSafeInteger(size[0]) || !Number.isSafeInteger(size[1]))) return usage(name); await setViewport(id, a[1] === 'responsive' ? { kind: 'responsive' } : presetViewport(size[0], size[1]), value('--color-scheme') as ColorScheme | undefined); return ok(`뷰포트를 ${a[1]}로 바꿨다.`); }
     return usage(name);
-  } catch (error) { const message = error instanceof Error ? error.message : String(error); return { exitCode: 1, stdout: '', stderr: `agentbridge: ${message.replace(/^스크립트 오류: (?:Error: )?/, '')}` }; }
+  } catch (error) { const message = error instanceof Error ? error.message : String(error); return { exitCode: 1, stdout: '', stderr: `ergane: ${message.replace(/^스크립트 오류: (?:Error: )?/, '')}` }; }
 }

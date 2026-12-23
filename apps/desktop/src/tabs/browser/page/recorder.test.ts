@@ -24,12 +24,12 @@ beforeAll(() => {
   vi.stubGlobal('XMLHttpRequest', MockXHR);
   vi.stubGlobal('PerformanceObserver', FakeObserver);
   console.log = originalLog;
-  document.addEventListener('agentbridge-rec', onRecord);
+  document.addEventListener('ergane-rec', onRecord);
   installRecorder();
 });
 beforeEach(() => { records.length = 0; fetchOriginal.mockReset(); originalLog.mockClear(); });
 afterAll(() => {
-  document.removeEventListener('agentbridge-rec', onRecord);
+  document.removeEventListener('ergane-rec', onRecord);
   console.log = originalConsoleLog;
   vi.unstubAllGlobals();
 });

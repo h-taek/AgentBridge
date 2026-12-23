@@ -3,7 +3,7 @@
 // 트리를 웹뷰로 옮기면서 2단 접기·부모 집계·순서를 우리가 쥐게 됐다. 판정은 전부 여기 두고
 // 웹뷰는 받은 행을 그리기만 한다 — 웹뷰 스크립트는 tsc가 안 보기 때문이다.
 
-import type { SessionActivity } from '@agentbridge/ui/protocol';
+import type { SessionActivity } from '@ergane/ui/protocol';
 import type { CliKind } from '../shared/types';
 import {
   rowKindOf,

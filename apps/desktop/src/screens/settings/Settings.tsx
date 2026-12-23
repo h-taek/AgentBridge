@@ -1,4 +1,4 @@
-// 설정 화면(명세 6.8절, 목업 09). 창 전체를 쓴다. 왼쪽은 '앱으로 돌아가기', 설정 검색, 목차(앱 · AgentBridge · UI), 가운데는 고른 페이지다.
+// 설정 화면(명세 6.8절, 목업 09). 창 전체를 쓴다. 왼쪽은 '앱으로 돌아가기', 설정 검색, 목차(앱 · Ergane · UI), 가운데는 고른 페이지다.
 import { For, Show, createEffect, createSignal, on, onCleanup, untrack } from 'solid-js';
 import { Dynamic } from 'solid-js/web';
 import type { Component } from 'solid-js';

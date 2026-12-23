@@ -10,16 +10,16 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Mutex;
 
-use agentbridge_core::git_remote::{self, ProjectProfileKey};
-use agentbridge_core::harness::Harness;
-use agentbridge_core::paths::{HomeEnv, Paths};
-use agentbridge_core::registry::BoxFuture;
-use agentbridge_core::takeover::{
+use ergane_core::git_remote::{self, ProjectProfileKey};
+use ergane_core::harness::Harness;
+use ergane_core::paths::{HomeEnv, Paths};
+use ergane_core::registry::BoxFuture;
+use ergane_core::takeover::{
     SystemDeps, TakeoverDeps, TakeoverResult, take_over_renamed_workspace,
 };
-use agentbridge_core::types::{FolderMark, SessionKind};
-use agentbridge_core::workspace_id::{canonical_workspace_path, workspace_id};
-use agentbridge_core::workspace_store::{
+use ergane_core::types::{FolderMark, SessionKind};
+use ergane_core::workspace_id::{canonical_workspace_path, workspace_id};
+use ergane_core::workspace_store::{
     SessionInit, new_doc, read_folder_mark, read_raw, write_raw, write_workspace,
 };
 use serde_json::{Value, json};
@@ -62,7 +62,7 @@ fn new_scene(root: &Path, name: &str) -> Scene {
     let base = root.join(name);
     let _ = std::fs::remove_dir_all(&base);
     std::fs::create_dir_all(base.join("projects")).unwrap();
-    // 저장 루트는 `<HOME>/agentbridge`다. 정답의 `store`에 해당한다.
+    // 저장 루트는 `<HOME>/ergane`다. 정답의 `store`에 해당한다.
     let paths = Paths::new(&HomeEnv::isolated(&base.join("h")), false);
     std::fs::create_dir_all(paths.workspaces_dir()).unwrap();
     Scene {
@@ -274,7 +274,7 @@ async fn golden_takeover_scenes() {
                     p.strip_prefix(&sc.base)
                         .unwrap()
                         .to_string_lossy()
-                        .replacen("h/agentbridge/", "store/", 1)
+                        .replacen("h/ergane/", "store/", 1)
                 };
                 json!({"repo": rel(repo), "trees": trees.iter().map(|t| rel(t)).collect::<Vec<_>>()})
             })
@@ -398,7 +398,7 @@ async fn takeover_repairs_real_git_worktree() {
             "add",
             "-q",
             "-b",
-            "agentbridge/sub-1",
+            "ergane/sub-1",
             tree.to_str().unwrap(),
         ],
     );
@@ -464,7 +464,7 @@ async fn registered_then_moved(
         .await
         .unwrap();
     let id = s(&r["workspaces"][0]["workspaceId"]).to_owned();
-    agentbridge_core::workspace_store::add_session(
+    ergane_core::workspace_store::add_session(
         &t.core,
         &id,
         SessionInit::new(U1, Harness::Claude, SessionKind::Cli),
@@ -496,10 +496,10 @@ async fn takeover_waits_for_old_id_writer_and_carries_its_write() {
                 tokio::time::sleep(std::time::Duration::from_millis(300)).await;
                 let now = "2026-03-03T00:00:00.000Z";
                 let mut d =
-                    agentbridge_core::workspace_store::read_workspace(&paths, &oid, now).unwrap();
+                    ergane_core::workspace_store::read_workspace(&paths, &oid, now).unwrap();
                 d.add_session(&SessionInit::new(u2, Harness::Codex, SessionKind::Cli), now)
                     .unwrap();
-                agentbridge_core::workspace_store::write_workspace(&paths, &oid, &d).unwrap();
+                ergane_core::workspace_store::write_workspace(&paths, &oid, &d).unwrap();
             })
             .await
             .unwrap();
@@ -518,12 +518,11 @@ async fn takeover_waits_for_old_id_writer_and_carries_its_write() {
         !t.core.paths().workspace_dir(&old_id).exists(),
         "옛 자리에 다시 만들어지지 않는다"
     );
-    let ids: Vec<String> =
-        agentbridge_core::workspace_store::list_sessions(t.core.paths(), &new_id)
-            .unwrap()
-            .into_iter()
-            .map(|m| m.session_id)
-            .collect();
+    let ids: Vec<String> = ergane_core::workspace_store::list_sessions(t.core.paths(), &new_id)
+        .unwrap()
+        .into_iter()
+        .map(|m| m.session_id)
+        .collect();
     assert_eq!(
         ids,
         vec![U1.to_owned(), u2.to_owned()],
@@ -602,12 +601,11 @@ async fn two_hosts_open_the_moved_folder_at_once() {
         vec![new_id.clone()],
         "워크스페이스는 하나(옛 {old_id}는 없다)"
     );
-    let ids: Vec<String> =
-        agentbridge_core::workspace_store::list_sessions(t.core.paths(), &new_id)
-            .unwrap()
-            .into_iter()
-            .map(|m| m.session_id)
-            .collect();
+    let ids: Vec<String> = ergane_core::workspace_store::list_sessions(t.core.paths(), &new_id)
+        .unwrap()
+        .into_iter()
+        .map(|m| m.session_id)
+        .collect();
     assert_eq!(ids, vec![U1.to_owned()]);
 }
 
@@ -641,8 +639,7 @@ async fn chained_moves_keep_one_record() {
         .map(|e| e.file_name().to_string_lossy().into_owned())
         .collect();
     assert_eq!(dirs, vec![id_c.clone()]);
-    let doc =
-        agentbridge_core::workspace_store::read_workspace(t.core.paths(), &id_c, "x").unwrap();
+    let doc = ergane_core::workspace_store::read_workspace(t.core.paths(), &id_c, "x").unwrap();
     assert_eq!(doc.workspace_path(), Some(cdir.to_string_lossy().as_ref()));
     assert_eq!(doc.sessions().len(), 1);
 }

@@ -18,7 +18,7 @@ import type {
   PROTOCOL,
   RequestParams,
   RequestResult,
-} from '@agentbridge/ui/protocol';
+} from '@ergane/ui/protocol';
 import { compareVersions, type SelfInstallOutcome, type ServeHandle } from './coreInstall';
 
 // protocol 값은 타입으로만 가져온다(packages/ui는 ESM 원본이라 시험 실행기가 값을 읽지 못한다). 생성된 PROTOCOL이 바뀌면

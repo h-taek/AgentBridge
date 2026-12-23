@@ -1,6 +1,6 @@
 // 모니터 탭의 계산(spec/02 6.9절, 목업 10 모니터). DOM·Solid 없이 두어 시험한다.
 // 탭 하나는 워크스페이스 하나의 모니터 항목 전부를 그린다. 탭 id를 경로로 정해 워크스페이스마다 한 탭만 생긴다.
-import type { LabelValue, MonitorSeries } from '@agentbridge/ui/protocol';
+import type { LabelValue, MonitorSeries } from '@ergane/ui/protocol';
 import type { Tab } from '../../state/model';
 
 export interface MonitorData {

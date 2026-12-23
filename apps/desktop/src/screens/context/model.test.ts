@@ -1,6 +1,6 @@
 // 컨텍스트 화면의 표시 계산(spec/02 6.5절 •2.1, •2.3). 기대값은 그 문장이다.
 import { describe, expect, it } from 'vitest';
-import type { Ir, IrSnapshotEntry } from '@agentbridge/ui/protocol';
+import type { Ir, IrSnapshotEntry } from '@ergane/ui/protocol';
 import { irToMarkdown, olderSnapshots, shownSnapshots, type SummaryLabels } from './model';
 
 const LABELS: SummaryLabels = {

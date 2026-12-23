@@ -18,7 +18,7 @@ import type {
   SessionCreateResult,
   SessionOpenParams,
   SessionOpenResult,
-} from '@agentbridge/ui/protocol';
+} from '@ergane/ui/protocol';
 import type { ConnectedInfo, ConnectionId, CoreClient, Disposable, EventMethod, EventParams } from './coreClient';
 
 type Call<M extends MethodName> = (params: RequestParams<M>) => Promise<RequestResult<M>>;

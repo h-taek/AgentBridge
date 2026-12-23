@@ -4,7 +4,7 @@
 // 종류 모듈은 store를 불러 쓰고 store는 이 파일을 부르므로 순환 import가 된다. 그래서 `defineTabKind`는 아무것도 하지 않는
 // 함수 선언이고(순환 중에도 부를 수 있다), 표는 처음 찾을 때 만든다.
 import type { Component } from 'solid-js';
-import type { Harness } from '@agentbridge/ui/protocol';
+import type { Harness } from '@ergane/ui/protocol';
 import type { Tab, TabKindId } from '../state/model';
 
 export interface TabKind<D = unknown> {

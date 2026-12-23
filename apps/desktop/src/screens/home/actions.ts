@@ -1,7 +1,7 @@
 // 보드가 보내는 것(카드 누르기·숨기기·이름 고치기)을 core 요청과 앱 상태로 옮긴다.
 // 쓰는 쪽(Body)이 실제 core 연결과 store를 넘기고, 시험은 가짜를 넘긴다.
-import type { Board } from '@agentbridge/ui/protocol';
-import type { BoardPost } from '@agentbridge/ui/board';
+import type { Board } from '@ergane/ui/protocol';
+import type { BoardPost } from '@ergane/ui/board';
 
 export interface HomeDeps {
   /** 지금 받아 둔 판. 보드가 가리키는 카드가 아직 판에 있는지 본다. */

@@ -3,9 +3,9 @@
 use std::collections::VecDeque;
 use std::path::Path;
 
-use agentbridge_core::CoreError;
-use agentbridge_core::protocol::codec::{LineSplitter, encode_request};
-use agentbridge_core::protocol::{HelloParams, RpcError};
+use ergane_core::CoreError;
+use ergane_core::protocol::codec::{LineSplitter, encode_request};
+use ergane_core::protocol::{HelloParams, RpcError};
 use serde_json::Value;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::UnixStream;

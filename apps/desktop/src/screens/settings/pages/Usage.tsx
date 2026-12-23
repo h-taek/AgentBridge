@@ -1,6 +1,6 @@
 // 사용량 페이지(목업 09 #p-acct): 하니스마다 요금제와 5시간 · 주간 잔량, 회복 시각. 읽기만 한다.
 import { For, Show, createSignal, onCleanup, onMount, type Accessor } from 'solid-js';
-import type { UsageSnapshot, UsageWindow } from '@agentbridge/ui/protocol';
+import type { UsageSnapshot, UsageWindow } from '@ergane/ui/protocol';
 import { t } from '../../../i18n';
 import { usage } from '../data';
 import { HARNESSES, harnessName } from '../model';

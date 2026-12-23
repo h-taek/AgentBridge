@@ -186,7 +186,7 @@ describe('diff 탭 몸체', () => {
     expect(method).toBe('session.sendPrompt');
     expect(params.sessionId).toBe('s1');
     expect(params.text).toBe(
-      '<agentbridge-diff-note>\n파일: a.ts\n줄: 2-2 (새 파일 쪽)\n코드: B\n</agentbridge-diff-note>\n이름을 바꿔 줘',
+      '<ergane-diff-note>\n파일: a.ts\n줄: 2-2 (새 파일 쪽)\n코드: B\n</ergane-diff-note>\n이름을 바꿔 줘',
     );
     expect(host.querySelector('[data-probe="diff.note"]')).toBeNull();
   });
@@ -261,7 +261,7 @@ describe('diff 탭 몸체', () => {
     click(host.querySelector('[data-probe="diff.note.send"]')!);
     await settle();
     expect(m.request.mock.calls[0][1].text).toBe(
-      '<agentbridge-diff-note>\n파일: a.ts\n줄: 2-2 (새 파일 쪽)\n코드: B\n</agentbridge-diff-note>\n메모',
+      '<ergane-diff-note>\n파일: a.ts\n줄: 2-2 (새 파일 쪽)\n코드: B\n</ergane-diff-note>\n메모',
     );
   });
 

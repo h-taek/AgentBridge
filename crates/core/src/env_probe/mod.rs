@@ -25,9 +25,9 @@ const ENV_TTL: Duration = Duration::from_secs(60);
 /// 탭이 아닌 실행(정제·모델 조회·토큰 갱신·이름 바꾸기)의 자식에서 뺄 세션 신원 변수. 하니스 훅이 이것을 물려받으면
 /// 헤드리스 실행의 턴 신호가 그 세션의 것으로 기록된다.
 const HEADLESS_DROP: [&str; 5] = [
-    "AGENTBRIDGE_WS_DIR",
-    "AGENTBRIDGE_WS_SESSION",
-    "AGENTBRIDGE_CLI",
+    "ERGANE_WS_DIR",
+    "ERGANE_WS_SESSION",
+    "ERGANE_CLI",
     "CODEX_THREAD_ID",
     "ANTIGRAVITY_CONVERSATION_ID",
 ];
@@ -189,11 +189,11 @@ mod tests {
     #[test]
     fn headless_environment_drops_session_identity() {
         let env = headless_env(child_env(parse_env(
-            "AGENTBRIDGE_WS_DIR=/x\nAGENTBRIDGE_WS_SESSION=s\nAGENTBRIDGE_CLI=/c\nCODEX_THREAD_ID=t\nANTIGRAVITY_CONVERSATION_ID=a\nAGENTBRIDGE_OTHER=keep\nPATH=/bin\n",
+            "ERGANE_WS_DIR=/x\nERGANE_WS_SESSION=s\nERGANE_CLI=/c\nCODEX_THREAD_ID=t\nANTIGRAVITY_CONVERSATION_ID=a\nERGANE_OTHER=keep\nPATH=/bin\n",
         )));
         assert_eq!(
             env.keys().map(String::as_str).collect::<Vec<_>>(),
-            ["AGENTBRIDGE_OTHER", "COLORTERM", "PATH", "TERM"]
+            ["COLORTERM", "ERGANE_OTHER", "PATH", "TERM"]
         );
     }
 

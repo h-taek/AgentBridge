@@ -21,7 +21,7 @@ use crate::error::CoreError;
 use crate::registry::Registry;
 
 /// 서브 브랜치 접두사. 폴더 이름(`trees/<이름>`)에는 붙이지 않는다.
-pub const AGENT_BRANCH_PREFIX: &str = "agentbridge/";
+pub const AGENT_BRANCH_PREFIX: &str = "ergane/";
 /// 패치 전문의 상한(spec/02 4.12절). 넘으면 파일 경계에서 자른다.
 pub const PATCH_LIMIT_BYTES: usize = 50_000;
 /// 격리 안내문에 나열하는 누락 경로 상한(spec/05 4.2절).
@@ -128,7 +128,7 @@ pub async fn is_git_repo(dir: &Path) -> bool {
     .is_ok_and(|o| o.trim() == "true")
 }
 
-/// `agentbridge/` 접두사 브랜치의 이름(접두사를 뗀 것). git 저장소가 아닌 폴더는 브랜치가 없다(빈 목록). 그 밖에 묻지
+/// `ergane/` 접두사 브랜치의 이름(접두사를 뗀 것). git 저장소가 아닌 폴더는 브랜치가 없다(빈 목록). 그 밖에 묻지
 /// 못하면(폴더가 없음, git 실패) 오류다 — '브랜치 없음'으로 여기면 남은 브랜치를 놓친다.
 pub async fn list_agent_branches(repo: &Path) -> Result<Vec<String>, CoreError> {
     let c_locale = [("LC_ALL", OsString::from("C"))];
@@ -157,7 +157,7 @@ pub async fn list_agent_branches(repo: &Path) -> Result<Vec<String>, CoreError> 
         .collect())
 }
 
-/// 지금 HEAD에서 갈라진 브랜치 `agentbridge/<이름>`로 worktree를 만든다.
+/// 지금 HEAD에서 갈라진 브랜치 `ergane/<이름>`로 worktree를 만든다.
 pub async fn add_worktree(repo: &Path, tree: &Path, name: &str) -> Result<(), CoreError> {
     let branch = format!("{AGENT_BRANCH_PREFIX}{name}");
     let tree = path_str(tree);
@@ -172,7 +172,7 @@ pub async fn add_worktree(repo: &Path, tree: &Path, name: &str) -> Result<(), Co
 }
 
 /// `tree`가 이 저장소가 만든 서브 worktree인가: 심링크가 아닌 실제 폴더이고, 저장소의 worktree 목록에 그 절대 경로로
-/// 올라 있으며, 그 브랜치가 `agentbridge/<이름>`이다. 강제로 지우기 전(고아 청소, 만들다 실패한 것 걷기)에 본다.
+/// 올라 있으며, 그 브랜치가 `ergane/<이름>`이다. 강제로 지우기 전(고아 청소, 만들다 실패한 것 걷기)에 본다.
 pub async fn owns_worktree(repo: &Path, tree: &Path, name: &str) -> Result<bool, CoreError> {
     match std::fs::symlink_metadata(tree) {
         Ok(m) if m.is_dir() => {}
@@ -317,7 +317,7 @@ pub async fn prune_worktrees(repo: &Path) -> Result<(), CoreError> {
         .map(drop)
 }
 
-/// 브랜치 `agentbridge/<이름>`의 끝 커밋 SHA.
+/// 브랜치 `ergane/<이름>`의 끝 커밋 SHA.
 pub async fn branch_head(repo: &Path, name: &str) -> Result<String, CoreError> {
     let r = format!("refs/heads/{AGENT_BRANCH_PREFIX}{name}");
     Ok(run(repo, &["rev-parse", "--verify", &r], &[], READ_LIMIT)
@@ -326,7 +326,7 @@ pub async fn branch_head(repo: &Path, name: &str) -> Result<String, CoreError> {
         .to_owned())
 }
 
-/// 브랜치 `agentbridge/<이름>`을 강제로 지운다(머지 여부가 삭제를 정하지 않는다). 다른 worktree에 체크아웃돼 있으면
+/// 브랜치 `ergane/<이름>`을 강제로 지운다(머지 여부가 삭제를 정하지 않는다). 다른 worktree에 체크아웃돼 있으면
 /// 우회하지 않고 그 자리를 알리는 오류를 낸다.
 pub async fn delete_branch(repo: &Path, name: &str) -> Result<(), CoreError> {
     let branch = format!("{AGENT_BRANCH_PREFIX}{name}");
@@ -440,7 +440,7 @@ impl Drop for ScratchDir {
 
 /// 인덱스를 HEAD로 씨 뿌린 뒤 `add -A`(빈 인덱스에서 시작하면 지운 파일이 안 잡힌다). `.gitignore` 대상은 빠진다.
 pub async fn snapshot_against(dir: &Path, base: &str) -> Result<Snapshot, CoreError> {
-    let scratch = ScratchDir::new("agentbridge-index")?;
+    let scratch = ScratchDir::new("ergane-index")?;
     let env = [("GIT_INDEX_FILE", scratch.0.join("index").into_os_string())];
     run(dir, &["read-tree", "HEAD"], &env, READ_LIMIT).await?;
     run(dir, &["add", "-A"], &env, WRITE_LIMIT).await?;
@@ -614,7 +614,7 @@ pub async fn merge(repo: &Path, tree: &Path) -> Result<MergeResult, CoreError> {
     if snap.files.is_empty() {
         return Ok(skip(MergeSkip::NoChanges));
     }
-    let scratch = ScratchDir::new("agentbridge-patch")?;
+    let scratch = ScratchDir::new("ergane-patch")?;
     let patch_file = scratch.0.join("merge.patch");
     std::fs::write(&patch_file, &snap.patch)?;
     let patch_arg = path_str(&patch_file);

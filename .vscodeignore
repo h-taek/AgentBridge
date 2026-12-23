@@ -20,7 +20,7 @@
 # l10n/      — 런타임 번역 (package.nls는 매니페스트용, 이쪽은 코드용)
 # schemas/   — 설정 파일 스키마 (매니페스트 jsonValidation이 가리킨다)
 !apps/extension/out/**
-!apps/extension/bin/agentbridge
+!apps/extension/bin/ergane
 !apps/extension/media/**
 !apps/extension/l10n/**
 !schemas/settings.schema.json

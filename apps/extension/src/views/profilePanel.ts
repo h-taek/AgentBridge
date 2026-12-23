@@ -1,6 +1,6 @@
 import * as vscode from 'vscode';
 import { dirname } from 'path';
-import type { MemoryEntry, MemoryScope } from '@agentbridge/ui/protocol';
+import type { MemoryEntry, MemoryScope } from '@ergane/ui/protocol';
 import type { CoreApi } from '../core/coreApi';
 import * as output from '../log/output';
 import { toMemoryRow, orderMemoryRows, isProfileDocPath } from './memoryPanelModel';
@@ -97,7 +97,7 @@ export class ProfileSection {
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
         output.warn(`profilePanel: pin failed — ${msg}`);
-        void vscode.window.showWarningMessage(vscode.l10n.t('AgentBridge: Failed to update the document pin — {0}.', msg));
+        void vscode.window.showWarningMessage(vscode.l10n.t('Ergane: Failed to update the document pin — {0}.', msg));
       }
     }
     await this.sendData();
@@ -113,7 +113,7 @@ export class ProfileSection {
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       output.warn(`profilePanel: open doc failed — ${msg}`);
-      void vscode.window.showWarningMessage(vscode.l10n.t('AgentBridge: Failed to open the document — {0}.', msg));
+      void vscode.window.showWarningMessage(vscode.l10n.t('Ergane: Failed to open the document — {0}.', msg));
     }
   }
 

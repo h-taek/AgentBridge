@@ -1,7 +1,7 @@
 // 모델 페이지(목업 09 #p-model): 모델표. 등급만 고친다(models.set). 점수는 읽기만 한다.
 import { For, Show } from 'solid-js';
 import { TIERS } from '../model';
-import type { Harness, ModelRow, ModelTier } from '@agentbridge/ui/protocol';
+import type { Harness, ModelRow, ModelTier } from '@ergane/ui/protocol';
 import { t } from '../../../i18n';
 import { toast } from '../../../overlays';
 import { Select } from '../../../ui/controls';

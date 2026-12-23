@@ -132,6 +132,6 @@ describe('needsWorkTree', () => {
     expect(needsWorkTree('/ws/sub')).toBe(false);
     expect(needsWorkTree('/extra')).toBe(false);
     expect(needsWorkTree('/ws-trees/sub')).toBe(true);
-    expect(needsWorkTree('/Users/me/agentbridge/trees/x')).toBe(true);
+    expect(needsWorkTree('/Users/me/ergane/trees/x')).toBe(true);
   });
 });

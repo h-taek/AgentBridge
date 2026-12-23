@@ -1,8 +1,8 @@
 {
-  "exited": "[AgentBridge] Process exited (code={0}). Close this tab when ready.",
-  "ended": "[AgentBridge] Session ended. Click or press a key to resume.",
+  "exited": "[Ergane] Process exited (code={0}). Close this tab when ready.",
+  "ended": "[Ergane] Session ended. Click or press a key to resume.",
   "createFailed": "Failed to start the session: {0}. Your first message is back in New Session.",
-  "openFailed": "[AgentBridge] Could not open the session: {0}. Retrying.",
+  "openFailed": "[Ergane] Could not open the session: {0}. Retrying.",
   "close.title": "\"{0}\" is still working. Close it anyway?",
   "close.body": "Closing ends the session and the turn in progress is lost.",
   "remoteClose.title": "End session \"{0}\"?",

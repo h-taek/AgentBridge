@@ -28,7 +28,7 @@ export async function renameSessionCommand(api: CoreApi, ref?: SessionRef): Prom
     await api.session.rename({ sessionId: session.sessionId, title: newName.trim() });
   } catch (err) {
     void vscode.window.showErrorMessage(
-      vscode.l10n.t('AgentBridge: Could not rename the session — {0}', err instanceof Error ? err.message : String(err)),
+      vscode.l10n.t('Ergane: Could not rename the session — {0}', err instanceof Error ? err.message : String(err)),
     );
   }
 }
@@ -81,6 +81,6 @@ export async function deleteSessionCommand(api: CoreApi, ref?: SessionRef): Prom
   } catch (err) {
     const reason = err instanceof Error ? err.message : String(err);
     output.warn(`session delete failed — ${reason}`);
-    void vscode.window.showErrorMessage(vscode.l10n.t('AgentBridge: Could not delete the session — {0}', reason));
+    void vscode.window.showErrorMessage(vscode.l10n.t('Ergane: Could not delete the session — {0}', reason));
   }
 }

@@ -1,4 +1,4 @@
-//! `agentbridge hook`: core 없음·TTY stdin·끝나지 않는 stdin(spec/03 10.3절).
+//! `ergane hook`: core 없음·TTY stdin·끝나지 않는 stdin(spec/03 10.3절).
 
 mod common;
 
@@ -8,9 +8,9 @@ use std::process::Stdio;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use agentbridge_core::Core;
-use agentbridge_core::contracts::fake::FakeSessionDirectory;
-use agentbridge_core::protocol::{HookOutput, methods};
+use ergane_core::Core;
+use ergane_core::contracts::fake::FakeSessionDirectory;
+use ergane_core::protocol::{HookOutput, methods};
 
 /// 받은 stdin을 적어 두고 `{"decision":"seen"}`으로 답하는 core.
 async fn recording_core(home: &std::path::Path) -> (Core, Arc<Mutex<Vec<String>>>) {
@@ -37,11 +37,8 @@ async fn recording_core(home: &std::path::Path) -> (Core, Arc<Mutex<Vec<String>>
 fn hook_cmd(home: &std::path::Path) -> std::process::Command {
     let mut c = common::command(home);
     c.args(["hook", "--agent", "claude", "--event", "Stop"])
-        .env(
-            "AGENTBRIDGE_WS_DIR",
-            home.join("agentbridge/workspaces/app-1a2b"),
-        )
-        .env("AGENTBRIDGE_WS_SESSION", "s1");
+        .env("ERGANE_WS_DIR", home.join("ergane/workspaces/app-1a2b"))
+        .env("ERGANE_WS_SESSION", "s1");
     c
 }
 
@@ -150,14 +147,14 @@ fn no_identity_skips_stdin() {
     assert_eq!(left, b"{}", "신원이 없으면 stdin을 읽지 않아야 한다");
 }
 
-// 잡는 결함(재검토 8): 저장소 루트 밖 AGENTBRIDGE_WS_DIR여도 stdin을 먼저 읽고 기다린다.
+// 잡는 결함(재검토 8): 저장소 루트 밖 ERGANE_WS_DIR여도 stdin을 먼저 읽고 기다린다.
 #[test]
 fn outside_root_skips_stdin() {
     let home = common::temp_home();
     let mut cmd = common::command(home.path());
     cmd.args(["hook", "--agent", "codex", "--event", "Stop"])
-        .env("AGENTBRIDGE_WS_DIR", "/tmp/elsewhere/workspaces/app-1a2b")
-        .env("AGENTBRIDGE_WS_SESSION", "s1");
+        .env("ERGANE_WS_DIR", "/tmp/elsewhere/workspaces/app-1a2b")
+        .env("ERGANE_WS_SESSION", "s1");
     let (out, left) = left_in_stdin(cmd, b"{}");
     assert_eq!(out.trim(), r#"{"suppressOutput":true}"#);
     assert_eq!(left, b"{}", "루트 밖이면 stdin을 읽지 않아야 한다");

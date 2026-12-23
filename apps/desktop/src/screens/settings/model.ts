@@ -1,6 +1,6 @@
 // 설정 화면의 순수 규칙. 입력 범위, 순서 바꾸기, 인자 더하기, 페이지 거르기, 깨진 파일 판정을 모은다.
 // 화면 구성요소와 core 호출은 여기 없다(시험이 바로 돈다).
-import type { AssistantDetail, Harness, InstallItem, ModelTier, RefinePolicy } from '@agentbridge/ui/protocol';
+import type { AssistantDetail, Harness, InstallItem, ModelTier, RefinePolicy } from '@ergane/ui/protocol';
 
 export const HARNESSES: readonly Harness[] = ['claude', 'codex', 'agy'];
 /** 하니스 이름은 제품 이름이라 번역하지 않는다(목업 09). */
@@ -67,11 +67,11 @@ export function skillSummary(items: readonly InstallItem[], harness: Harness): {
 }
 
 export type PageId = 'general' | 'shortcuts' | 'browser' | 'agents' | 'models' | 'context' | 'usage' | 'appearance' | 'license' | 'hosts';
-export type GroupId = 'app' | 'agentbridge' | 'ui';
+export type GroupId = 'app' | 'ergane' | 'ui';
 
 export const PAGE_GROUPS: readonly { id: GroupId; pages: readonly PageId[] }[] = [
   { id: 'app', pages: ['general', 'shortcuts', 'hosts'] },
-  { id: 'agentbridge', pages: ['agents', 'models', 'context', 'usage', 'browser'] },
+  { id: 'ergane', pages: ['agents', 'models', 'context', 'usage', 'browser'] },
   { id: 'ui', pages: ['appearance', 'license'] },
 ];
 /** 원격 호스트 탭에 보이는 페이지: 그 기기 core의 것만(spec/02 6.12절). */
@@ -89,7 +89,7 @@ export const PAGE_KEYS: Record<PageId, readonly string[]> = {
   context: [K('nav.context'), K('row.policy'), K('row.priority'), K('row.fixedHarness'), K('row.snapshots'), K('row.detail')],
   usage: [K('nav.usage'), K('row.session'), K('row.weekly')],
   appearance: [K('nav.appearance'), K('row.snow'), K('row.transparency'), K('row.glass')],
-  license: [K('nav.license'), K('row.agentbridgeLicense'), K('row.notice')],
+  license: [K('nav.license'), K('row.erganeLicense'), K('row.notice')],
 };
 
 /** 검색어가 빈 칸이면 모든 페이지, 아니면 페이지 이름이나 줄 이름 어디든 들어 있는 페이지만(대소문자 무시). */

@@ -213,7 +213,7 @@ fn options() -> SocketOptions {
 async fn launch(k: &Arc<Kernel>) -> AppResult<Live> {
     let ports = free_ports()?;
     let key = random_hex(16);
-    let conn_file = std::env::temp_dir().join(format!("agentbridge-kernel-{}.json", random_hex(6)));
+    let conn_file = std::env::temp_dir().join(format!("ergane-kernel-{}.json", random_hex(6)));
     let conn = json!({
         "shell_port": ports[0], "iopub_port": ports[1], "stdin_port": ports[2],
         "control_port": ports[3], "hb_port": ports[4], "ip": "127.0.0.1", "key": key,
@@ -599,7 +599,7 @@ pub async fn run(
 
 pub fn init<R: Runtime>(app: &AppHandle<R>) -> AppResult<()> {
     // 메인 문서를 다시 불러오면 앞 문서의 노트북 탭은 정리 없이 사라진다 — 그 탭들이 띄운 커널을 끈다.
-    let plugin = tauri::plugin::Builder::<R>::new("agentbridge-kernel")
+    let plugin = tauri::plugin::Builder::<R>::new("ergane-kernel")
         .on_page_load(|webview, payload| {
             if webview.label() == "main"
                 && payload.event() == tauri::webview::PageLoadEvent::Started
@@ -647,12 +647,12 @@ mod tests {
 
     // 잡는 결함: 연결 파일 · 서명 · 소켓 종류 · 준비 확인 중 하나가 틀려 실제 커널이 실행 요청을 버리거나 출력이 오지 않는다,
     // 또는 다시 시작한 뒤 붙지 못한다. 실제 ipykernel이 필요해 기본으로는 돌지 않는다:
-    // AGENTBRIDGE_TEST_KERNEL_PYTHON=<ipykernel이 든 python> cargo test --lib kernel -- --ignored
+    // ERGANE_TEST_KERNEL_PYTHON=<ipykernel이 든 python> cargo test --lib kernel -- --ignored
     #[tokio::test]
     #[ignore = "실제 ipykernel이 필요하다"]
     async fn runs_code_on_a_real_ipykernel_and_restarts() {
-        let python = std::env::var("AGENTBRIDGE_TEST_KERNEL_PYTHON")
-            .expect("AGENTBRIDGE_TEST_KERNEL_PYTHON");
+        let python = std::env::var("ERGANE_TEST_KERNEL_PYTHON")
+            .expect("ERGANE_TEST_KERNEL_PYTHON");
         let events: Arc<Mutex<Vec<Value>>> = Arc::default();
         let seen = events.clone();
         let sink: Sink = Arc::new(move |e| {

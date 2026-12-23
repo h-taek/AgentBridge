@@ -1,5 +1,5 @@
 // 기억 목록의 순수 규칙(spec/02 6.5절, 목업 08): 제목 변환과 묶음 나누기.
-import type { MemoryEntry, MemoryType } from '@agentbridge/ui/protocol';
+import type { MemoryEntry, MemoryType } from '@ergane/ui/protocol';
 
 export type GroupKey = 'pinned' | MemoryType;
 

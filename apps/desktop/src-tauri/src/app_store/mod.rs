@@ -22,7 +22,7 @@ use crate::error::{AppError, AppResult, IO};
 
 pub const FORMAT_VERSION: u64 = 1;
 pub const BROKEN_EVENT: &str = "app-store:broken";
-const BUNDLE_ID: &str = "com.h-taek.agentbridge";
+const BUNDLE_ID: &str = "com.h-taek.ergane";
 
 /// 읽은 결과. `Broken`은 깨진 파일이라는 뜻이다(호출자는 기본값을 쓴다). `moved_to`는 옮겨 둔 곳이고,
 /// 옮기지 못했으면 원본이 그대로 있고 사유가 `Err`에 있다.

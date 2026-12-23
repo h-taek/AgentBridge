@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// 개발 데스크톱 앱의 검사 통로(계획 2.2절)를 부른다. 개발 앱(`pnpm --filter @agentbridge/desktop dev`)이 떠 있어야 한다.
+// 개발 데스크톱 앱의 검사 통로(계획 2.2절)를 부른다. 개발 앱(`pnpm --filter @ergane/desktop dev`)이 떠 있어야 한다.
 //
 //   node scripts/probe-desktop.mjs <JS 파일>      파일 내용을 메인 웹뷰에서 돌린다
 //   node scripts/probe-desktop.mjs -e '<JS>'      인자로 준 JS를 돌린다
@@ -37,8 +37,8 @@ if (flag === '-e') {
   usage();
 }
 
-// 개발 앱과 같은 위치: 개발 core 루트(<개발 HOME>/agentbridge/dev). 개발 HOME 규칙은 scripts/dev-home.mjs다.
-const sock = join(devHome(), 'agentbridge/dev/desktop-probe.sock');
+// 개발 앱과 같은 위치: 개발 core 루트(<개발 HOME>/ergane/dev). 개발 HOME 규칙은 scripts/dev-home.mjs다.
+const sock = join(devHome(), 'ergane/dev/desktop-probe.sock');
 
 const conn = createConnection(sock);
 conn.setEncoding('utf8'); // 글자 하나가 두 조각에 걸쳐 와도 깨지지 않게 스트림 디코더로 읽는다

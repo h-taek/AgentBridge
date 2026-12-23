@@ -9,25 +9,25 @@ export interface CoreLocation {
   /** core를 띄울 때 줄 HOME. 개발 창은 격리 HOME일 수 있다. */
   home: string;
   dev: boolean;
-  /** 저장 루트 — 설치본 `~/agentbridge`, 개발 `~/agentbridge/dev`. */
+  /** 저장 루트 — 설치본 `~/ergane`, 개발 `~/ergane/dev`. */
   root: string;
   sock: string;
-  /** 설치본 실행 파일 `~/agentbridge/bin/agentbridge`. */
+  /** 설치본 실행 파일 `~/ergane/bin/ergane`. */
   installedExe: string;
   /** 익스텐션 패키지가 싣고 온 실행 파일. */
   bundledExe: string;
 }
 
 export function coreLocation(opts: { home: string; dev: boolean; extensionPath: string }): CoreLocation {
-  const installedRoot = join(opts.home, 'agentbridge');
+  const installedRoot = join(opts.home, 'ergane');
   const root = opts.dev ? join(installedRoot, 'dev') : installedRoot;
   return {
     home: opts.home,
     dev: opts.dev,
     root,
     sock: join(root, 'core.sock'),
-    installedExe: join(installedRoot, 'bin', 'agentbridge'),
-    bundledExe: join(opts.extensionPath, 'apps', 'extension', 'bin', 'agentbridge'),
+    installedExe: join(installedRoot, 'bin', 'ergane'),
+    bundledExe: join(opts.extensionPath, 'apps', 'extension', 'bin', 'ergane'),
   };
 }
 

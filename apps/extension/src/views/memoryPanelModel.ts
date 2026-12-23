@@ -4,7 +4,7 @@
 // 웹뷰는 받은 것을 그리기만 한다.
 
 import { isAbsolute, relative, resolve, sep } from 'path';
-import type { HookIssue, IrSnapshotEntry } from '@agentbridge/ui/protocol';
+import type { HookIssue, IrSnapshotEntry } from '@ergane/ui/protocol';
 
 export interface MemorySource {
   name: string;

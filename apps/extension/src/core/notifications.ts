@@ -1,5 +1,5 @@
 import * as vscode from 'vscode';
-import type { NoticeEvent, NoticeKind } from '@agentbridge/ui/protocol';
+import type { NoticeEvent, NoticeKind } from '@ergane/ui/protocol';
 import type { CoreApi } from './coreApi';
 import * as output from '../log/output';
 
@@ -39,7 +39,7 @@ export function planNotice(n: NoticeEvent, seen: ReadonlySet<string>, muted: (k:
   if (seen.has(n.noticeId) || muted(n.kind)) return undefined;
   return {
     level: LEVEL[n.kind] ?? 'info',
-    message: `AgentBridge: ${n.message}`,
+    message: `Ergane: ${n.message}`,
     actions: n.actions ?? [],
   };
 }
@@ -100,5 +100,5 @@ export async function showNotice(n: NoticeEvent, api: CoreApi, openSettings: () 
 export function openSidebarOnFirstRun(): void {
   if (!storage || storage.get<boolean>(FIRST_RUN_KEY, false)) return;
   void storage.update(FIRST_RUN_KEY, true);
-  void vscode.commands.executeCommand('agentbridge.sessions.focus');
+  void vscode.commands.executeCommand('ergane.sessions.focus');
 }

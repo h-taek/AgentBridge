@@ -212,10 +212,10 @@ const ENGLISH_KEPT_IN_KO = [
   'pr.review.comment',
   'pr.review.requestChanges',
   'pr.review.approve',
-  'settings.group.agentbridge',
+  'settings.group.ergane',
   'settings.language.en',
-  'settings.section.agentbridge',
-  'settings.row.agentbridgeLicense.desc',
+  'settings.section.ergane',
+  'settings.row.erganeLicense.desc',
   'shell.right.git',
   'shell.right.github',
 ];

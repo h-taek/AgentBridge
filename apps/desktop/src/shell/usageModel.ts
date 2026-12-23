@@ -1,5 +1,5 @@
 // 사용량 줄이 그릴 것(spec/02 5.1절). 순수 함수다. 판정 규칙은 익스텐션 usageViewModel과 같다.
-import type { Harness, UsageSnapshot } from '@agentbridge/ui/protocol';
+import type { Harness, UsageSnapshot } from '@ergane/ui/protocol';
 
 const ORDER: readonly Harness[] = ['claude', 'codex', 'agy'];
 /** 잔량이 이보다 적으면 숫자만 경고색. */

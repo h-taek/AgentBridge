@@ -4,16 +4,16 @@
 [workspace]
 
 [package]
-name = "agentbridge-desktop"
+name = "ergane-desktop"
 version = "0.13.0"
-description = "AgentBridge desktop app"
+description = "Ergane desktop app"
 edition = "2024"
 rust-version = "1.96"
 license = "MIT"
 publish = false
 
 [lib]
-name = "agentbridge_desktop_lib"
+name = "ergane_desktop_lib"
 
 [build-dependencies]
 tauri-build = { version = "2.8", features = [] }

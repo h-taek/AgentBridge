@@ -1,4 +1,4 @@
-// 연결 상태별 화면(spec/03 2.2·2.3절). 문구는 익스텐션 것(머리 'AgentBridge: '를 뗐다).
+// 연결 상태별 화면(spec/03 2.2·2.3절). 문구는 익스텐션 것(머리 'Ergane: '를 뗐다).
 // - confirm-replace: 확인 창(취소 · 새 core로 전환). 취소는 answerReplace(false)라 waiting-replace로 기다린다.
 // - update-needed: 알림.
 // - failed: 알림 + '다시 시도'(요청 하나를 보내면 백엔드가 다시 붙기를 시작한다).

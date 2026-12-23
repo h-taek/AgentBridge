@@ -1,5 +1,5 @@
 // 컨텍스트 화면의 표시 계산(spec/02 6.5절). 그리기는 ContextScreen.tsx가 하고, 여기서는 요약 문서의 마크다운과 스냅샷 목록만 만든다.
-import type { Ir, IrFileStatus, IrSnapshotEntry, IrTestStatus } from '@agentbridge/ui/protocol';
+import type { Ir, IrFileStatus, IrSnapshotEntry, IrTestStatus } from '@ergane/ui/protocol';
 
 /** 요약 문서의 소제목과 상태 글자. 화면이 i18n에서 받아 넘긴다. */
 export interface SummaryLabels {

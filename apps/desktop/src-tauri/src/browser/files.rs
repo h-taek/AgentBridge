@@ -90,6 +90,6 @@ mod tests {
     // 잡는 결함: 확장자에 맞는 MIME을 넣지 않거나 모르는 확장자에 MIME을 지어낸다.
     fn mime_is_taken_from_the_extension() {
         assert_eq!(mime_for_extension("png"), "image/png");
-        assert_eq!(mime_for_extension("agentbridge-unknown-extension-xyz"), "");
+        assert_eq!(mime_for_extension("ergane-unknown-extension-xyz"), "");
     }
 }

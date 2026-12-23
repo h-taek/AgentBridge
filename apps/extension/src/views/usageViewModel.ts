@@ -3,8 +3,8 @@
 // 웹뷰 스크립트는 템플릿 문자열 안이라 tsc가 안 본다. 판정은 전부 여기서 하고 웹뷰는 받은 것을
 // 그리기만 한다. 문구 조립(l10n)은 호출부 몫이라 여기서는 숫자만 준다.
 
-import modelColors from '@agentbridge/assets/colors.json';
-import type { UsageSnapshot } from '@agentbridge/ui/protocol';
+import modelColors from '@ergane/assets/colors.json';
+import type { UsageSnapshot } from '@ergane/ui/protocol';
 import { cliDisplayName, type CliKind } from '../shared/types';
 
 const CLI_KINDS: readonly CliKind[] = ['claude', 'codex', 'agy'];

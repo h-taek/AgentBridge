@@ -2,7 +2,7 @@
 // 훅 다시 설치는 core의 설치 요청이다. 실행 인자는 core 설정이라 깨진 파일이면 막는다.
 import { pathOf } from '../../../core/ref';
 import { For, Show } from 'solid-js';
-import type { Harness } from '@agentbridge/ui/protocol';
+import type { Harness } from '@ergane/ui/protocol';
 import { t } from '../../../i18n';
 import { toast } from '../../../overlays';
 import { addToken, HARNESSES, harnessName, isWholeFileBroken, removeAt, skillSummary } from '../model';

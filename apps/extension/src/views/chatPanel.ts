@@ -15,9 +15,9 @@ import type {
   SessionOutputParams,
   SessionSizeParams,
   Snapshot,
-} from '@agentbridge/ui/protocol';
-import modelColors from '@agentbridge/assets/colors.json';
-import { mention } from '@agentbridge/ui/mention';
+} from '@ergane/ui/protocol';
+import modelColors from '@ergane/assets/colors.json';
+import { mention } from '@ergane/ui/mention';
 import * as output from '../log/output';
 import type { CoreApi } from '../core/coreApi';
 import { CoreRequestError, type Disposable } from '../core/coreClient';
@@ -315,7 +315,7 @@ export class SessionTab {
     } catch (e) {
       // 시한으로 실패했으면 core에서는 늦게 세션이 생겼을 수 있지만 이 탭은 그 세션을 알아볼 길이 없다.
       this.text(
-        `\r\n[AgentBridge] Failed to start the session: ${errorText(e)}\r\nClose this tab and start a new session.\r\n`,
+        `\r\n[Ergane] Failed to start the session: ${errorText(e)}\r\nClose this tab and start a new session.\r\n`,
       );
     } finally {
       this.creating = false;
@@ -360,7 +360,7 @@ export class SessionTab {
         this.view?.close();
         return;
       }
-      if (this.openFailures === 0) this.text(`\r\n[AgentBridge] Could not open the session: ${errorText(e)}. Retrying.\r\n`);
+      if (this.openFailures === 0) this.text(`\r\n[Ergane] Could not open the session: ${errorText(e)}. Retrying.\r\n`);
       this.openFailures += 1;
       if (e instanceof CoreRequestError && e.kind === 'disconnected') {
         this.hub.connected = false;
@@ -402,7 +402,7 @@ export class SessionTab {
 
   onExit(p: SessionExitParams): void {
     this.running = false;
-    this.text(`\r\n[AgentBridge] Process exited (code=${p.code}). Close this tab when ready.\r\n`);
+    this.text(`\r\n[Ergane] Process exited (code=${p.code}). Close this tab when ready.\r\n`);
   }
 
   onRemoved(): void {
@@ -827,7 +827,7 @@ export class ChatPanel implements TabView {
     preserveFocus: boolean,
   ): vscode.WebviewPanel {
     return vscode.window.createWebviewPanel(
-      'agentbridge.chat',
+      'ergane.chat',
       tabTitle(title),
       { viewColumn, preserveFocus },
       { enableScripts: true, retainContextWhenHidden: true, localResourceRoots: ChatPanel.localRoots(assets) },
@@ -853,7 +853,7 @@ export class ChatPanel implements TabView {
     return { columns, empty };
   }
 
-  // 편집 영역 크기를 어림할 탭 하나. 크기를 알린, 열려 있는 AgentBridge 탭이면 아무것이나 된다.
+  // 편집 영역 크기를 어림할 탭 하나. 크기를 알린, 열려 있는 Ergane 탭이면 아무것이나 된다.
   private static measure(): PaneMeasure | undefined {
     for (const c of ChatPanel.tracked) {
       const fit = c.tab.fit;
@@ -917,7 +917,7 @@ export class ChatPanel implements TabView {
       column: g.viewColumn,
       tabs: g.tabs.map((t) => ({
         label: t.label,
-        chat: t.input instanceof vscode.TabInputWebview && t.input.viewType.includes('agentbridge.chat'),
+        chat: t.input instanceof vscode.TabInputWebview && t.input.viewType.includes('ergane.chat'),
       })),
     }));
   }
@@ -989,16 +989,16 @@ export class ChatPanel implements TabView {
           void this.handleGetSessions();
           break;
         case 'openSession':
-          void this.runSessionCommand('agentbridge.openSession', msg.workspaceId, msg.sessionId);
+          void this.runSessionCommand('ergane.openSession', msg.workspaceId, msg.sessionId);
           break;
         case 'renameSession':
-          void this.runSessionCommand('agentbridge.renameSession', msg.workspaceId, msg.sessionId);
+          void this.runSessionCommand('ergane.renameSession', msg.workspaceId, msg.sessionId);
           break;
         case 'deleteSession':
-          void this.runSessionCommand('agentbridge.deleteSession', msg.workspaceId, msg.sessionId);
+          void this.runSessionCommand('ergane.deleteSession', msg.workspaceId, msg.sessionId);
           break;
         case 'newSessionWithModel':
-          void vscode.commands.executeCommand('agentbridge.newSessionWithModel', msg.model);
+          void vscode.commands.executeCommand('ergane.newSessionWithModel', msg.model);
           break;
       }
     });
@@ -1062,7 +1062,7 @@ export class ChatPanel implements TabView {
     if (this.disposed) return;
     const result = await this.tab.requestClose({
       shuttingDown,
-      askDisabled: !vscode.workspace.getConfiguration('agentbridge').get<boolean>('session.confirmClose', true),
+      askDisabled: !vscode.workspace.getConfiguration('ergane').get<boolean>('session.confirmClose', true),
       ask: async (title) => {
         // '닫기'를 첫 단추로 둬 IDE의 기본 단추 색을 받는다. '취소'는 IDE가 붙이는 취소 자리를
         // 대신해 Esc와 창 닫기도 '취소'가 된다.
@@ -1173,7 +1173,7 @@ export class ChatPanel implements TabView {
       return;
     }
     await vscode.commands.executeCommand(command, item);
-    if (command !== 'agentbridge.openSession' && this.panelOpen) await this.handleGetSessions();
+    if (command !== 'ergane.openSession' && this.panelOpen) await this.handleGetSessions();
   }
 
   private buildHtml(): string {
@@ -1189,7 +1189,7 @@ export class ChatPanel implements TabView {
     const nonce = getNonce();
     const harness = this.tab.harness ?? 'claude';
     const modelLabel = this.tab.harness ? cliDisplayName(this.tab.harness) : 'CLI';
-    // TUI 부팅 대기 화면용 에셋 — 하니스 로고 + AgentBridge 마크(데스크톱과 공통 디자인).
+    // TUI 부팅 대기 화면용 에셋 — 하니스 로고 + Ergane 마크(데스크톱과 공통 디자인).
     const loadingLogo = webview.asWebviewUri(vscode.Uri.joinPath(assets, 'media', 'logos', `${harness}.svg`));
     // 브랜드 마크는 테마에 맞춰 변형 선택 — 컬러(주황/보라/파랑)는 유지, 계단 회색만 명/암 적응.
     const isLightTheme =
@@ -1508,7 +1508,7 @@ export class ChatPanel implements TabView {
 <body data-model="${harness}">
   <div class="sp-overlay" id="spOverlay"></div>
   <div class="header">
-    <span class="title">AgentBridge</span>
+    <span class="title">Ergane</span>
     <span class="badge">${escapeHtml(modelLabel)}</span>
     <span class="sp"></span>
     <button id="btnSelectSession" class="hbtn" title="History">
@@ -1548,7 +1548,7 @@ export class ChatPanel implements TabView {
     <div id="ab-loading">
       <div class="ab-loading-brand">
         <img src="${brandMark}" alt="" />
-        <span>AgentBridge</span>
+        <span>Ergane</span>
       </div>
       <div class="ab-loading-center">
         <div class="ab-loading-mark">
@@ -1556,7 +1556,7 @@ export class ChatPanel implements TabView {
           <img class="ab-loading-logo" src="${loadingLogo}" alt="" />
         </div>
         <div class="ab-loading-label">${escapeHtml(modelLabel)}</div>
-        <div class="ab-loading-sub">${escapeHtml(modelLabel)} running on AgentBridge</div>
+        <div class="ab-loading-sub">${escapeHtml(modelLabel)} running on Ergane</div>
       </div>
     </div>
   </div>
@@ -1646,7 +1646,7 @@ export class ChatPanel implements TabView {
 
     // 입력 규칙(Shift+Enter → ESC CR, 한글 조합 중 Shift+Enter는 조합 글자가 나간 직후)은 데스크톱 앱과 같은 코드다
     // (packages/ui/src/terminal/input.ts → out/terminal/terminalWebview.js).
-    AgentBridgeTerminal.attachInputRules(term, (data) => vscode.postMessage({ type: 'input', data }));
+    ErganeTerminal.attachInputRules(term, (data) => vscode.postMessage({ type: 'input', data }));
 
     // 키보드 포커스 위치를 확장에 알린다 — 서브 칸을 끼운 뒤 포커스를 돌려줄 탭을 고르는 데 쓴다.
     // 포커스를 받았는데 쥔 요소가 없으면 터미널에 넘긴다. IDE가 탭에 포커스를 줘도 웹뷰 안에서는
@@ -1667,11 +1667,11 @@ export class ChatPanel implements TabView {
     let pty = null;
     let owned = false;
     function layout() {
-      return AgentBridgeTerminal.layoutToPty(term, fitAddon, BASE_FONT_SIZE, pty, owned);
+      return ErganeTerminal.layoutToPty(term, fitAddon, BASE_FONT_SIZE, pty, owned);
     }
     function setPtySize(cols, rows) {
       pty = { cols, rows };
-      owned = AgentBridgeTerminal.ownsPty(pty, lastFit);
+      owned = ErganeTerminal.ownsPty(pty, lastFit);
       layout();
     }
 
@@ -1829,8 +1829,8 @@ export class ChatPanel implements TabView {
         for (let i = 0; i < dt.files.length; i++) {
           const f = dt.files[i];
           pending.push(
-            AgentBridgeTerminal.sendInParts(
-              AgentBridgeTerminal.partsOf(f.size, (offset, length) => readPart(f.slice(offset, offset + length))),
+            ErganeTerminal.sendInParts(
+              ErganeTerminal.partsOf(f.size, (offset, length) => readPart(f.slice(offset, offset + length))),
               (part) => sendPart(f.name, part),
             ).then((p) => { paths.add(p); }, () => { failed++; }),
           );
@@ -2147,7 +2147,7 @@ export function registerSessionTabs(context: vscode.ExtensionContext, api: CoreA
   const startNew = async (harness: Harness): Promise<void> => {
     const folder = await sessionFolder();
     if (!folder) {
-      void vscode.window.showWarningMessage(vscode.l10n.t('AgentBridge: No workspace open.'));
+      void vscode.window.showWarningMessage(vscode.l10n.t('Ergane: No workspace open.'));
       return;
     }
     output.log(`New session [${harness}]: cwd=${folder}`);
@@ -2161,7 +2161,7 @@ export function registerSessionTabs(context: vscode.ExtensionContext, api: CoreA
       listed: (items) => void syncIsolatedTrees(items),
     }),
 
-    vscode.commands.registerCommand('agentbridge.newSession', async () => {
+    vscode.commands.registerCommand('ergane.newSession', async () => {
       const picked = await vscode.window.showQuickPick<ModelChoice>(MODEL_CHOICES, {
         placeHolder: vscode.l10n.t('Select a model to start'),
       });
@@ -2169,8 +2169,8 @@ export function registerSessionTabs(context: vscode.ExtensionContext, api: CoreA
     }),
 
     // 탭 머리 아이콘의 고르기 창은 모델 셋 아래에 '보드 열기'를 둔다. 왼쪽 목록 머리에는 보드 열기
-    // 단추가 따로 있어 ＋의 창(agentbridge.newSession)에는 넣지 않는다.
-    vscode.commands.registerCommand('agentbridge.newSessionFromTab', async () => {
+    // 단추가 따로 있어 ＋의 창(ergane.newSession)에는 넣지 않는다.
+    vscode.commands.registerCommand('ergane.newSessionFromTab', async () => {
       const openBoard: vscode.QuickPickItem = { label: `$(robot) ${vscode.l10n.t('Open Board')}` };
       const picked = await vscode.window.showQuickPick<ModelChoice | vscode.QuickPickItem>(
         [...MODEL_CHOICES, { label: '', kind: vscode.QuickPickItemKind.Separator }, openBoard],
@@ -2178,24 +2178,24 @@ export function registerSessionTabs(context: vscode.ExtensionContext, api: CoreA
       );
       if (!picked) return;
       if (picked === openBoard) {
-        void vscode.commands.executeCommand('agentbridge.openBoard');
+        void vscode.commands.executeCommand('ergane.openBoard');
         return;
       }
       await startNew((picked as ModelChoice).model);
     }),
 
     // 탭 머리의 모델 고르기 창이 부르는 내부 명령(매니페스트에 없다).
-    vscode.commands.registerCommand('agentbridge.newSessionWithModel', async (model: Harness) => {
+    vscode.commands.registerCommand('ergane.newSessionWithModel', async (model: Harness) => {
       if (HARNESSES.includes(model)) await startNew(model);
     }),
 
     // 인자는 `{ sessionId }`면 된다. 세션 목록 줄(SessionListItem)을 그대로 넘겨도 된다.
-    vscode.commands.registerCommand('agentbridge.openSession', async (arg?: Partial<SessionListItem>) => {
+    vscode.commands.registerCommand('ergane.openSession', async (arg?: Partial<SessionListItem>) => {
       if (!arg?.sessionId) return;
       await showSession(arg.sessionId, false, arg);
     }),
 
-    vscode.commands.registerCommand('agentbridge.selectSession', async () => {
+    vscode.commands.registerCommand('ergane.selectSession', async () => {
       let sessions: SessionListItem[];
       try {
         sessions = await listSessions();
@@ -2221,7 +2221,7 @@ export function registerSessionTabs(context: vscode.ExtensionContext, api: CoreA
 
     // 창을 다시 열 때 열려 있던 탭을 되살린다. 웹뷰가 서면 session.open으로 붙는다 — 살아 있으면 다시 붙고,
     // 끝났으면 core가 이어 연다(spec/03 7.4절). 그 사이 지워진 세션은 not-found로 탭을 닫는다.
-    vscode.window.registerWebviewPanelSerializer('agentbridge.chat', {
+    vscode.window.registerWebviewPanelSerializer('ergane.chat', {
       async deserializeWebviewPanel(panel: vscode.WebviewPanel, raw: unknown): Promise<void> {
         const state = parseRestoreState(raw);
         if (!state || getActivePanel(state.sessionId)) {

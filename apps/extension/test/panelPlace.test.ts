@@ -96,7 +96,7 @@ describe('pickTile', () => {
     });
   });
 
-  it('2. 크기를 모르면(AgentBridge 탭 없음) 맨 오른쪽 세로줄 오른쪽에 붙인다', () => {
+  it('2. 크기를 모르면(Ergane 탭 없음) 맨 오른쪽 세로줄 오른쪽에 붙인다', () => {
     assert.deepEqual(pickTile({ columns: [[1]], empty: [] }), { kind: 'split', neighbor: 1, direction: 'right' });
     assert.deepEqual(pickTile({ columns: [[1], [2, 3]], empty: [] }), { kind: 'split', neighbor: 2, direction: 'right' });
   });

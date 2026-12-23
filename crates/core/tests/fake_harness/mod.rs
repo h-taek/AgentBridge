@@ -12,14 +12,14 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use agentbridge_core::adapter::HarnessLocator;
-use agentbridge_core::contracts::fake::{FakePtyHandle, FakePtyHost};
-use agentbridge_core::contracts::{
+use ergane_core::adapter::HarnessLocator;
+use ergane_core::contracts::fake::{FakePtyHandle, FakePtyHost};
+use ergane_core::contracts::{
     ExitInfo, OutputSubscription, PtyHandle, PtyHost, PtySnapshot, SpawnPlan,
 };
-use agentbridge_core::harness::Harness;
-use agentbridge_core::registry::{BoxFuture, Registry};
-use agentbridge_core::{Core, CoreError};
+use ergane_core::harness::Harness;
+use ergane_core::registry::{BoxFuture, Registry};
+use ergane_core::{Core, CoreError};
 use serde_json::{Value, json};
 
 use crate::common::Client;
@@ -142,7 +142,7 @@ impl PtyHost for RecPtyHost {
                     .into_owned(),
             );
             plan.env.insert("AB_FAKE_STAY".into(), "1".into());
-            let h = agentbridge_core::pty_host::PortablePtyHost.spawn(plan.clone())?;
+            let h = ergane_core::pty_host::PortablePtyHost.spawn(plan.clone())?;
             self.real_plans.lock().unwrap().push(plan);
             (h, None)
         } else {
@@ -162,7 +162,7 @@ impl PtyHost for RecPtyHost {
     }
     fn screen_text_from_replay(&self, dir: &Path) -> Result<String, CoreError> {
         if real_pty() {
-            return agentbridge_core::pty_host::PortablePtyHost.screen_text_from_replay(dir);
+            return ergane_core::pty_host::PortablePtyHost.screen_text_from_replay(dir);
         }
         self.fake.screen_text_from_replay(dir)
     }
@@ -255,7 +255,7 @@ impl Rig {
 
     /// 이미 있는 HOME(앞 core가 남긴 저장소)으로 띄운다.
     pub async fn start_in(home: tempfile::TempDir, o: RigOptions) -> Rig {
-        let root = home.path().join("agentbridge");
+        let root = home.path().join("ergane");
         std::fs::create_dir_all(&root).unwrap();
         if let Some(s) = &o.settings {
             std::fs::write(root.join("settings.json"), s.to_string()).unwrap();
@@ -272,7 +272,7 @@ impl Rig {
         })
         .await
         .unwrap();
-        agentbridge_core::sessions::set_locator(
+        ergane_core::sessions::set_locator(
             &core,
             Arc::new(FakeLocator {
                 home: home.path().to_path_buf(),
@@ -310,7 +310,7 @@ impl Rig {
     }
 
     async fn host_with(&self, extra: Value, open: bool) -> (Client, String) {
-        let mut hello = json!({ "client": "host", "version": agentbridge_core::VERSION, "protocol": agentbridge_core::protocol::PROTOCOL });
+        let mut hello = json!({ "client": "host", "version": ergane_core::VERSION, "protocol": ergane_core::protocol::PROTOCOL });
         hello
             .as_object_mut()
             .unwrap()
@@ -327,9 +327,7 @@ impl Rig {
             .as_str()
             .map(str::to_owned)
             .unwrap_or_else(|| {
-                agentbridge_core::workspace_id::workspace_id(
-                    &std::fs::canonicalize(&self.proj).unwrap(),
-                )
+                ergane_core::workspace_id::workspace_id(&std::fs::canonicalize(&self.proj).unwrap())
             });
         (c, ws)
     }

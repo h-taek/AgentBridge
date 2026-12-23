@@ -6,8 +6,8 @@ use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use agentbridge_core::protocol::PROTOCOL;
-use agentbridge_core::{Core, Registry, VERSION};
+use ergane_core::protocol::PROTOCOL;
+use ergane_core::{Core, Registry, VERSION};
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::UnixStream;

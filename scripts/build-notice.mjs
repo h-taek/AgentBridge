@@ -4,14 +4,14 @@
 // (vscode:prepublish)은 데스크톱 의존(cargo·vite)을 전혀 건드리지 않는다.
 //
 // 저장소 루트 NOTICE(익스텐션 패키지용, `--extension`):
-//   1. agentbridge 실행 파일에 링크되는 Rust 크레이트 전부(벤더 crates/vt100 포함)
-//      — `cargo metadata --offline`의 resolve 그래프에서 agentbridge의 normal 의존만(빌드 의존·dev 의존은 뺀다),
+//   1. ergane 실행 파일에 링크되는 Rust 크레이트 전부(벤더 crates/vt100 포함)
+//      — `cargo metadata --offline`의 resolve 그래프에서 ergane의 normal 의존만(빌드 의존·dev 의존은 뺀다),
 //        이 기기의 호스트 플랫폼에 걸리는 것만 센다. 이름·버전·license 식과 각 크레이트 폴더의 라이선스 파일 원문.
 //   2. VSIX에 실리는 npm 코드 — esbuild가 익스텐션 번들(src/extension.ts)·보드 웹뷰 번들(board.ts)에 실제로 넣은 패키지(metafile)와
 //      out/vendor로 복사되는 xterm 에셋(apps/extension/vendor.mjs). 각 패키지의 라이선스 파일 원문.
 //
 // apps/desktop/src-tauri/resources/NOTICE(데스크톱 앱 묶음용, `--desktop`). 먼저 데스크톱 Cargo 의존을 내려받아(`cargo fetch --locked`) 둔다:
-//   1. agentbridge 실행 파일의 Rust 크레이트(위 1)와 데스크톱 앱(apps/desktop/src-tauri)에 링크되는 Rust 크레이트. 같은 이름·버전은 한 번만 싣는다.
+//   1. ergane 실행 파일의 Rust 크레이트(위 1)와 데스크톱 앱(apps/desktop/src-tauri)에 링크되는 Rust 크레이트. 같은 이름·버전은 한 번만 싣는다.
 //   2. 데스크톱 프런트 번들(vite 빌드)에 실제로 들어간 npm 패키지. vite 빌드의 모듈 그래프에서 읽는다.
 //   3. 데스크톱 앱 소스에 옮겨 담은 코드(PORTED): serve-sim 0.1.47(Apache-2.0)의 iOS 시뮬레이터 화면 받기·전원 단추. 옮긴 소스 파일 머리에도
 //      같은 출처를 적는다. 라이선스 원문은 Rust 크레이트 절의 Apache-2.0 전문(같은 원문)을 가져다 싣는다.
@@ -49,7 +49,7 @@ const PORTED = [
     repository: 'https://github.com/EvanBacon/serve-sim',
     holder: 'Evan Bacon',
     note: [
-      'Modified: ported to Rust (objc2) and adapted for the AgentBridge desktop app (Mobile tab).',
+      'Modified: ported to Rust (objc2) and adapted for the Ergane desktop app (Mobile tab).',
       'Ported parts: Sources/SimNative/FrameCapture.swift, SimFrameworks.swift, Xcode.swift, VideoEncoder.swift and the lock button of',
       'HIDInjector.swift; Sources/SimNativeSupport/FramebufferSurfaceSelector.swift, DeviceDisplaySizes.swift.',
       'Located in apps/desktop/src-tauri/src/mobile/ios_capture.rs and ios_power.rs.',
@@ -65,7 +65,7 @@ const PORTED = [
     holder: 'Miguel Solorio',
     note: [
       'Unmodified: file and folder icons (src/icons) and the icon theme mapping (src/symbol-icon-theme.json) of the Symbols icon theme.',
-      'Located in apps/desktop/vendor/symbols; used by the file tree of the AgentBridge desktop app.',
+      'Located in apps/desktop/vendor/symbols; used by the file tree of the Ergane desktop app.',
     ],
     /** 함께 옮긴 라이선스 파일(저장소 루트 기준). */
     licenseFile: 'apps/desktop/vendor/symbols/LICENSE',
@@ -264,7 +264,7 @@ function compose({ title, product, rustTitle, npmTitle, rust, npm, portedTitle, 
   return [
     `${title} - Third-Party Notices`,
     '',
-    'AgentBridge is distributed under the MIT License (see LICENSE). This package also contains the third-party',
+    'Ergane is distributed under the MIT License (see LICENSE). This package also contains the third-party',
     'software listed below. Each component remains under its own license, reproduced in its entry.',
     '',
     `1. ${rustTitle} (${rust.length})`,
@@ -289,7 +289,7 @@ function compose({ title, product, rustTitle, npmTitle, rust, npm, portedTitle, 
 
 const sortByName = (a, b) => a.name.localeCompare(b.name) || a.version.localeCompare(b.version);
 
-const rust = rustEntries('agentbridge');
+const rust = rustEntries('ergane');
 const reported = new Set();
 let missingCount = 0;
 function reportMissing(entries, kind) {
@@ -307,8 +307,8 @@ if (wantExtension) {
   writeFileSync(
     out,
     compose({
-      title: 'AgentBridge',
-      rustTitle: 'Rust crates linked into the agentbridge executable',
+      title: 'Ergane',
+      rustTitle: 'Rust crates linked into the ergane executable',
       npmTitle: 'npm packages bundled into the extension',
       rust,
       npm,
@@ -321,7 +321,7 @@ if (wantExtension) {
 }
 
 if (wantDesktop) {
-  // apps/desktop/src-tauri/resources/NOTICE — 데스크톱 앱 묶음용(agentbridge 실행 파일을 함께 싣는다).
+  // apps/desktop/src-tauri/resources/NOTICE — 데스크톱 앱 묶음용(ergane 실행 파일을 함께 싣는다).
   // cargo metadata --offline이 읽을 크레이트 소스를 먼저 받아 둔다(이미 있으면 바로 끝난다).
   execFileSync('cargo', ['fetch', '--locked', '--target', DESKTOP_TARGET, '--manifest-path', 'apps/desktop/src-tauri/Cargo.toml'], {
     cwd: repo,
@@ -329,7 +329,7 @@ if (wantDesktop) {
   });
   const desktopRust = [
     ...new Map(
-      [...rust, ...rustEntries('agentbridge-desktop', 'apps/desktop/src-tauri/Cargo.toml', DESKTOP_TARGET)].map((e) => [`${e.name}@${e.version}`, e]),
+      [...rust, ...rustEntries('ergane-desktop', 'apps/desktop/src-tauri/Cargo.toml', DESKTOP_TARGET)].map((e) => [`${e.name}@${e.version}`, e]),
     ).values(),
   ].sort(sortByName);
   const desktopNpm = (await desktopPackageDirs()).map(npmEntry).sort((a, b) => a.name.localeCompare(b.name));
@@ -338,8 +338,8 @@ if (wantDesktop) {
   writeFileSync(
     desktopOut,
     compose({
-      title: 'AgentBridge Desktop',
-      rustTitle: 'Rust crates linked into the agentbridge executable and the desktop app',
+      title: 'Ergane Desktop',
+      rustTitle: 'Rust crates linked into the ergane executable and the desktop app',
       npmTitle: 'npm packages bundled into the desktop app front end',
       rust: desktopRust,
       npm: desktopNpm,

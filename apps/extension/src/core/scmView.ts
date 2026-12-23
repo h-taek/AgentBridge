@@ -13,7 +13,7 @@
 
 import * as vscode from 'vscode';
 import { basename, dirname } from 'path';
-import type { SessionListItem } from '@agentbridge/ui/protocol';
+import type { SessionListItem } from '@ergane/ui/protocol';
 import * as output from '../log/output';
 
 // 내장 git 확장 API 중 우리가 쓰는 것만. 타입 패키지를 의존성에 더하지 않는다 — 셋뿐이다.

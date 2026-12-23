@@ -1,6 +1,6 @@
 // 왼쪽 세션 목록이 그릴 줄을 계산한다(spec/02 2.1·6.1절). 순수 함수다.
 // 고르기·정렬·서브 묶기·상태 모으기는 익스텐션 sessionTreeModel과 같은 규칙이다.
-import type { Harness, SessionActivity, SessionListItem } from '@agentbridge/ui/protocol';
+import type { Harness, SessionActivity, SessionListItem } from '@ergane/ui/protocol';
 import { sessionTitle } from '../state/actions';
 
 /** 워크스페이스마다 처음 보이는 메인 세션 수. 넘는 것은 '더 보기'로 펼친다(다시 접지 않는다). */

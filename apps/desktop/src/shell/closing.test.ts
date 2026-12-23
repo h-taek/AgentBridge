@@ -1,6 +1,6 @@
 // store가 워크스페이스 목록을 core에 알리는 일과, 탭 닫기 확인(spec/02 2.2절). core 연결·앱 저장소는 가짜다.
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import type { HostWorkspacesSetResult } from '@agentbridge/ui/protocol';
+import type { HostWorkspacesSetResult } from '@ergane/ui/protocol';
 
 const setWorkspaces = vi.fn<(paths: string[]) => Promise<HostWorkspacesSetResult>>();
 const readyHandlers: ((e: { reconnected: boolean }) => void)[] = [];

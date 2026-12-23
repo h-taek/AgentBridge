@@ -2,7 +2,7 @@
 // 부모·자식 분류(고아 승격 포함), 행 종류 판정, 아이콘 키 조립, 부모 행 집계값, 삭제 확인
 // 문구 조립을 담는다. TreeItem 생성과 vscode.l10n.t 호출은 sessionTreeView.ts·extension.ts 몫이다.
 
-import type { SessionActivity, SessionListItem } from '@agentbridge/ui/protocol';
+import type { SessionActivity, SessionListItem } from '@ergane/ui/protocol';
 import { cliDisplayName, type CliKind } from '../shared/types';
 
 // 목록이 그리는 세션 한 건. core의 session.list 줄(SessionListItem)에서 화면용 이름·시각·열림 여부만 뽑는다.

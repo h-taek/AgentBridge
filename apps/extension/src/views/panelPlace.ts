@@ -79,7 +79,7 @@ export interface Grid {
   empty: number[];
 }
 
-/** 열린 AgentBridge 탭 하나가 알린 터미널 크기와 그 탭의 칸. 편집 영역 크기를 어림한다. */
+/** 열린 Ergane 탭 하나가 알린 터미널 크기와 그 탭의 칸. 편집 영역 크기를 어림한다. */
 export interface PaneMeasure {
   column: number;
   cols: number;
@@ -119,7 +119,7 @@ export function pickTile(grid: Grid, measure?: PaneMeasure): TilePick {
   if (panes >= MAX_PANES) return overlap;
   const rightTop = cols[cols.length - 1][0];
 
-  // 편집 영역 크기를 모르면(AgentBridge 탭이 없거나 그 칸을 못 찾으면) 오른쪽에 붙인다.
+  // 편집 영역 크기를 모르면(Ergane 탭이 없거나 그 칸을 못 찾으면) 오른쪽에 붙인다.
   const at = measure ? cols.findIndex((c) => c.includes(measure.column)) : -1;
   if (!measure || at < 0) return { kind: 'split', neighbor: rightTop, direction: 'right' };
 

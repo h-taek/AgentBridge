@@ -1,5 +1,5 @@
 // 짚기 스크립트 번들(`packages/ui/dist/picker.js`)을 jsdom에서 실제로 돌린다. core 뷰어가 워크스페이스 HTML에 넣는 것과 같은 파일이다.
-// 먼저 `pnpm --filter @agentbridge/ui build`가 있어야 한다(ui 시험도 같은 전제다).
+// 먼저 `pnpm --filter @ergane/ui build`가 있어야 한다(ui 시험도 같은 전제다).
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';

@@ -1,6 +1,6 @@
 // 앱 상태 규칙(계획 3.4절·8절 state 줄). 기대값은 계획 3.4절과 spec/02 6.1·6.2절의 문장이다.
 import { describe, expect, it } from 'vitest';
-import type { SessionListItem } from '@agentbridge/ui/protocol';
+import type { SessionListItem } from '@ergane/ui/protocol';
 import { registerTabKind } from '../tabs/registry';
 import * as A from './actions';
 import { initialState, type AppState, type Tab } from './model';

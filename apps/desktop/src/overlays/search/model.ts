@@ -1,5 +1,5 @@
 // 검색 창의 순수 규칙(spec/02 6.4절): 입력 해석, 묶음별 결과 줄 만들기, 찾은 글자 나누기. 화면(Search.tsx)과 core·파일 요청은 모른다.
-import type { Harness, SearchConversationHit, SessionActivity, SessionListItem } from '@agentbridge/ui/protocol';
+import type { Harness, SearchConversationHit, SessionActivity, SessionListItem } from '@ergane/ui/protocol';
 import type { ContextDoc } from '../../state/model';
 import { toEntries } from '../../shell/sessionRows';
 import { formatKeybinding, type Command } from '../../commands/registry';

@@ -1,7 +1,7 @@
 // core notice → 알림(spec/03 5.5절). 문구와 단추는 core가 정하고, 화면은 같은 알림을 연결마다 한 번만 보인다.
 // '다시 보지 않기'(mute) 단추는 core에 알리고 그 종류를 앱 설정 mutedNotices에 남긴다. settings-invalid의 '파일 열기'는
 // core 설정 파일을 편집기 탭으로 연다. 앱 저장소 파일이 깨져 옮긴 것도 여기서 알린다.
-import type { NoticeEvent, NoticeKind } from '@agentbridge/ui/protocol';
+import type { NoticeEvent, NoticeKind } from '@ergane/ui/protocol';
 import { onStoreBroken, readAppSettings, writeAppSettings } from '../app_store/api';
 import { noticeAction, on } from '../core/client';
 import { homeOf } from '../core/home';
@@ -58,7 +58,7 @@ async function mute(kind: NoticeKind): Promise<void> {
 }
 
 async function openCoreSettings(device: Device): Promise<void> {
-  const root = device === LOCAL ? await call<string>('core_link_root') : `${homeOf(device) ?? ''}/agentbridge`;
+  const root = device === LOCAL ? await call<string>('core_link_root') : `${homeOf(device) ?? ''}/ergane`;
   openFileTab(refOf(device, `${root.replace(/\/$/, '')}/settings.json`));
 }
 

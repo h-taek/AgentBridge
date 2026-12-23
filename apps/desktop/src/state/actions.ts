@@ -6,7 +6,7 @@
 // - 나란히 보기에서 한쪽을 닫으면 카드가 풀린다.
 // - restore(serialize(s))는 s와 같다(가운데는 언제나 홈, 세션 목록은 메모리라 싣지 않는다).
 // - 열린 워크스페이스가 없으면 홈·탭 화면 대신 새 세션 화면이다(spec/02 6.2절).
-import type { HostWorkspacesSetResult, SessionListItem } from '@agentbridge/ui/protocol';
+import type { HostWorkspacesSetResult, SessionListItem } from '@ergane/ui/protocol';
 import { getTabKind } from '../tabs/registry';
 import {
   CENTER_MIN_WIDTH,
@@ -217,7 +217,7 @@ export function closeWorkspace(s: AppState, path: string): AppState {
 }
 
 /**
- * AgentBridge 저장소의 워크스페이스를 왼쪽 목록에 더한다(앱이 연 적 없는 것도 — 다른 화면이 만든 것까지 지울 수 있게).
+ * Ergane 저장소의 워크스페이스를 왼쪽 목록에 더한다(앱이 연 적 없는 것도 — 다른 화면이 만든 것까지 지울 수 있게).
  * 없던 것만 탭이 닫힌 채(parked)로 뒤에 붙인다. 이미 있는 항목은 같은 워크스페이스(id가 같음)일 때 제목만 저장소 것으로 맞춘다
  * — 제목은 core가 가진다(보드 등에서 고친 제목).
  */

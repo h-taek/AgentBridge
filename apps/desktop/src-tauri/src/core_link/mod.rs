@@ -1,8 +1,8 @@
 //! `core_link_*` 명령: core 상주 프로세스에 붙는 연결(계획 3.2·4.1절). 흐름은 `link.rs`, 실행 파일 다루기는 `install.rs`다.
 //!
-//! 개발 빌드(`debug_assertions`)는 개발 HOME의 개발 core(`<개발 HOME>/agentbridge/dev`)에 붙고, 앱에 실린 실행 파일
-//! (`src-tauri/bin/agentbridge`)을 `serve --dev`로 띄운다. 그래서 F5 창과 개발 앱이 같은 개발 core에 붙는다.
-//! 배포 빌드는 실제 HOME과 리소스 폴더의 `bin/agentbridge`를 쓴다.
+//! 개발 빌드(`debug_assertions`)는 개발 HOME의 개발 core(`<개발 HOME>/ergane/dev`)에 붙고, 앱에 실린 실행 파일
+//! (`src-tauri/bin/ergane`)을 `serve --dev`로 띄운다. 그래서 F5 창과 개발 앱이 같은 개발 core에 붙는다.
+//! 배포 빌드는 실제 HOME과 리소스 폴더의 `bin/ergane`를 쓴다.
 //!
 //! 문서 세대: 메인 웹뷰가 문서를 불러오기 시작할 때마다(이 모듈이 더하는 플러그인의 페이지 로드 훅) 세대가 오른다. 화면은 로드된 뒤
 //! `core_link_generation`으로 자기 세대를 받아 모든 명령에 싣는다. 지난 세대의 명령은 버린다(subscribe·request·set_workspaces는
@@ -30,7 +30,7 @@ use crate::remote::Remotes;
 use install::{InstallOutcome, Location, ServeHandle};
 use link::{BoxFuture, Link, LinkHost, Timing};
 
-/// 기기마다 하나인 core 연결과 이 기기의 core 저장 루트(설치본 `~/agentbridge`, 개발 `~/agentbridge/dev`).
+/// 기기마다 하나인 core 연결과 이 기기의 core 저장 루트(설치본 `~/ergane`, 개발 `~/ergane/dev`).
 pub struct CoreLink {
     local: Arc<Link>,
     root: PathBuf,
@@ -185,11 +185,11 @@ fn locate<R: Runtime>(app: &AppHandle<R>) -> AppResult<Location> {
     let no_home = || AppError::new(crate::error::IO, "HOME 폴더를 알 수 없다");
     if cfg!(debug_assertions) {
         let home = install::dev_home_from(
-            std::env::var_os("AGENTBRIDGE_DEV_HOME"),
+            std::env::var_os("ERGANE_DEV_HOME"),
             std::env::var_os("HOME"),
         )
         .ok_or_else(no_home)?;
-        let bundled = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("bin/agentbridge");
+        let bundled = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("bin/ergane");
         return Ok(install::location(home, true, bundled));
     }
     let home = app.path().home_dir().map_err(|_| no_home())?;
@@ -197,7 +197,7 @@ fn locate<R: Runtime>(app: &AppHandle<R>) -> AppResult<Location> {
         .path()
         .resource_dir()
         .map_err(|e| AppError::new(crate::error::IO, e.to_string()))?
-        .join("bin/agentbridge");
+        .join("bin/ergane");
     Ok(install::location(home, false, bundled))
 }
 

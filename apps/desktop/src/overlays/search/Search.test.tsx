@@ -1,6 +1,6 @@
 // 검색 창 연결(대조 장부 207~220): 키 처리와 열기가 실제 store·명령 등록부에 닿는다. core 연결·앱 저장소·파일 백엔드는 가짜다.
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { SessionListItem } from '@agentbridge/ui/protocol';
+import type { SessionListItem } from '@ergane/ui/protocol';
 
 const ran = vi.fn();
 let listGate: Promise<void> | null = null;

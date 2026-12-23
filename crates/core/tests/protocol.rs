@@ -1,21 +1,21 @@
 //! 메시지 타입의 TS 생성물과 직렬화 견본.
 //!
 //! - `generated_ts_is_current`: `packages/ui/src/protocol/`이 Rust 정의에서 만든 것과 같은가. 다르면
-//!   `AGENTBRIDGE_UPDATE_PROTOCOL=1 cargo test -p agentbridge-core --test protocol`로 다시 만든다.
+//!   `ERGANE_UPDATE_PROTOCOL=1 cargo test -p ergane-core --test protocol`로 다시 만든다.
 //! - `serialization_samples`: 실제 송신 경로(`codec::encode_event`·`encode_reply`·`encode_request`)로 만든 줄을
-//!   견본으로 만든다. `AGENTBRIDGE_SAMPLES_OUT=<폴더>`면 그 폴더에 쓰고(`scripts/check-protocol.mjs`가 실행마다 이것으로
-//!   새 견본을 받아 TS 타입·봉투·값을 검사한다), `AGENTBRIDGE_UPDATE_PROTOCOL=1`이면 `tests/protocol_samples/`를 다시 쓰고,
+//!   견본으로 만든다. `ERGANE_SAMPLES_OUT=<폴더>`면 그 폴더에 쓰고(`scripts/check-protocol.mjs`가 실행마다 이것으로
+//!   새 견본을 받아 TS 타입·봉투·값을 검사한다), `ERGANE_UPDATE_PROTOCOL=1`이면 `tests/protocol_samples/`를 다시 쓰고,
 //!   둘 다 없으면 저장소 견본과 같은지만 본다(덮어쓰지 않는다).
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use agentbridge_core::error::{CoreError, ErrorKind};
-use agentbridge_core::harness::Harness;
-use agentbridge_core::protocol::codec::{encode_event, encode_reply, encode_request};
-use agentbridge_core::protocol::*;
-use agentbridge_core::settings::{SettingsError, SettingsValues};
-use agentbridge_core::types::*;
+use ergane_core::error::{CoreError, ErrorKind};
+use ergane_core::harness::Harness;
+use ergane_core::protocol::codec::{encode_event, encode_reply, encode_request};
+use ergane_core::protocol::*;
+use ergane_core::settings::{SettingsError, SettingsValues};
+use ergane_core::types::*;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
@@ -44,7 +44,7 @@ fn generated_ts_is_current() {
     export_ts(tmp.path()).unwrap();
     let fresh = read_dir_ts(tmp.path());
     let target = repo().join("packages/ui/src/protocol");
-    if std::env::var_os("AGENTBRIDGE_UPDATE_PROTOCOL").is_some() {
+    if std::env::var_os("ERGANE_UPDATE_PROTOCOL").is_some() {
         std::fs::create_dir_all(&target).unwrap();
         for old in read_dir_ts(&target).keys() {
             std::fs::remove_file(target.join(old)).unwrap();
@@ -70,7 +70,7 @@ fn generated_ts_is_current() {
     );
     assert!(
         differ.is_empty(),
-        "packages/ui/src/protocol이 Rust 정의와 다르다: {differ:?}. AGENTBRIDGE_UPDATE_PROTOCOL=1 cargo test -p agentbridge-core --test protocol 로 다시 만든다"
+        "packages/ui/src/protocol이 Rust 정의와 다르다: {differ:?}. ERGANE_UPDATE_PROTOCOL=1 cargo test -p ergane-core --test protocol 로 다시 만든다"
     );
 }
 
@@ -542,12 +542,12 @@ fn serialization_samples() {
             std::fs::write(dir.join(name), body).unwrap();
         }
     };
-    if let Some(out) = std::env::var_os("AGENTBRIDGE_SAMPLES_OUT") {
+    if let Some(out) = std::env::var_os("ERGANE_SAMPLES_OUT") {
         write_to(Path::new(&out));
         return;
     }
     let repo_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/protocol_samples");
-    if std::env::var_os("AGENTBRIDGE_UPDATE_PROTOCOL").is_some() {
+    if std::env::var_os("ERGANE_UPDATE_PROTOCOL").is_some() {
         write_to(&repo_dir);
         return;
     }
@@ -561,6 +561,6 @@ fn serialization_samples() {
         .collect();
     assert!(
         differ.is_empty(),
-        "tests/protocol_samples가 송신 결과와 다르다: {differ:?}. AGENTBRIDGE_UPDATE_PROTOCOL=1 cargo test -p agentbridge-core --test protocol 로 다시 만든다"
+        "tests/protocol_samples가 송신 결과와 다르다: {differ:?}. ERGANE_UPDATE_PROTOCOL=1 cargo test -p ergane-core --test protocol 로 다시 만든다"
     );
 }

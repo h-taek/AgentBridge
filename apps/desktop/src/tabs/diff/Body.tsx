@@ -6,8 +6,8 @@
 //   고른 줄을 쪽·줄 번호·내용으로 찾아 따라간다. 못 찾으면 선택은 풀고 메모 글은 남긴다.
 // - 메모 칸의 세션 목록은 그 워크스페이스의 하니스 세션 전부다. 보낼 때 끝났으면 `session.sendPrompt` 대신 거절한다.
 import { createEffect, createSignal, For, on, onCleanup, onMount, Show, untrack, type JSX } from 'solid-js';
-import { buildDiffNotePrompt } from '@agentbridge/ui/payload';
-import type { SessionListItem } from '@agentbridge/ui/protocol';
+import { buildDiffNotePrompt } from '@ergane/ui/payload';
+import type { SessionListItem } from '@ergane/ui/protocol';
 import { request } from '../../core/client';
 import { t } from '../../i18n';
 import { openMenu, toast } from '../../overlays';

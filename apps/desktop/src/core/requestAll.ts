@@ -1,4 +1,4 @@
-import type { RequestParams, RequestResult } from '@agentbridge/ui/protocol';
+import type { RequestParams, RequestResult } from '@ergane/ui/protocol';
 import { request, type PublicMethod } from './client';
 import { onlineHosts } from './devices';
 

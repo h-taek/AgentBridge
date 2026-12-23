@@ -20,7 +20,7 @@ fn initialize(version: &str) -> Value {
         "id": 1,
         "method": "initialize",
         "params": {
-            "clientInfo": {"name": "agentbridge", "title": null, "version": version},
+            "clientInfo": {"name": "ergane", "title": null, "version": version},
             "capabilities": null
         }
     })

@@ -1,6 +1,6 @@
 // 패널의 조작: 브랜치 옮기기 갈래, 커밋 방식의 입력 검사와 실패 처리, 푸시를 켜는 조건, 에이전트에게 커밋 메시지 맡기기.
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import type { SessionListItem } from '@agentbridge/ui/protocol';
+import type { SessionListItem } from '@ergane/ui/protocol';
 import type { GitStatus } from './api';
 import type { GitHandle } from './model';
 

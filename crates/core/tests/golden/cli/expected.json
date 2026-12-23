@@ -60,7 +60,7 @@
             "0"
           ],
           "stdout": "",
-          "stderr": "agentbridge: --last에는 1 이상의 정수가 온다\n",
+          "stderr": "ergane: --last에는 1 이상의 정수가 온다\n",
           "exitCode": 2
         },
         {
@@ -70,7 +70,7 @@
             "abc"
           ],
           "stdout": "",
-          "stderr": "agentbridge: --last에는 1 이상의 정수가 온다\n",
+          "stderr": "ergane: --last에는 1 이상의 정수가 온다\n",
           "exitCode": 2
         },
         {
@@ -79,7 +79,7 @@
             "--last"
           ],
           "stdout": "",
-          "stderr": "agentbridge: --last에는 1 이상의 정수가 온다\n",
+          "stderr": "ergane: --last에는 1 이상의 정수가 온다\n",
           "exitCode": 2
         },
         {
@@ -166,7 +166,7 @@
             "read"
           ],
           "stdout": "",
-          "stderr": "agentbridge: memory read에는 기억 이름이 온다\n",
+          "stderr": "ergane: memory read에는 기억 이름이 온다\n",
           "exitCode": 2
         },
         {
@@ -176,7 +176,7 @@
             "--full"
           ],
           "stdout": "",
-          "stderr": "agentbridge: memory read에는 기억 이름이 온다\n",
+          "stderr": "ergane: memory read에는 기억 이름이 온다\n",
           "exitCode": 2
         }
       ],
@@ -238,7 +238,7 @@
             "0"
           ],
           "stdout": "",
-          "stderr": "agentbridge: --last에는 1 이상의 정수가 온다\n",
+          "stderr": "ergane: --last에는 1 이상의 정수가 온다\n",
           "exitCode": 2
         },
         {
@@ -248,7 +248,7 @@
             "abc"
           ],
           "stdout": "",
-          "stderr": "agentbridge: --last에는 1 이상의 정수가 온다\n",
+          "stderr": "ergane: --last에는 1 이상의 정수가 온다\n",
           "exitCode": 2
         },
         {
@@ -257,7 +257,7 @@
             "--last"
           ],
           "stdout": "",
-          "stderr": "agentbridge: --last에는 1 이상의 정수가 온다\n",
+          "stderr": "ergane: --last에는 1 이상의 정수가 온다\n",
           "exitCode": 2
         },
         {
@@ -344,7 +344,7 @@
             "read"
           ],
           "stdout": "",
-          "stderr": "agentbridge: memory read에는 기억 이름이 온다\n",
+          "stderr": "ergane: memory read에는 기억 이름이 온다\n",
           "exitCode": 2
         },
         {
@@ -354,7 +354,7 @@
             "--full"
           ],
           "stdout": "",
-          "stderr": "agentbridge: memory read에는 기억 이름이 온다\n",
+          "stderr": "ergane: memory read에는 기억 이름이 온다\n",
           "exitCode": 2
         }
       ],
@@ -416,7 +416,7 @@
             "0"
           ],
           "stdout": "",
-          "stderr": "agentbridge: --last에는 1 이상의 정수가 온다\n",
+          "stderr": "ergane: --last에는 1 이상의 정수가 온다\n",
           "exitCode": 2
         },
         {
@@ -426,7 +426,7 @@
             "abc"
           ],
           "stdout": "",
-          "stderr": "agentbridge: --last에는 1 이상의 정수가 온다\n",
+          "stderr": "ergane: --last에는 1 이상의 정수가 온다\n",
           "exitCode": 2
         },
         {
@@ -435,7 +435,7 @@
             "--last"
           ],
           "stdout": "",
-          "stderr": "agentbridge: --last에는 1 이상의 정수가 온다\n",
+          "stderr": "ergane: --last에는 1 이상의 정수가 온다\n",
           "exitCode": 2
         },
         {
@@ -522,7 +522,7 @@
             "read"
           ],
           "stdout": "",
-          "stderr": "agentbridge: memory read에는 기억 이름이 온다\n",
+          "stderr": "ergane: memory read에는 기억 이름이 온다\n",
           "exitCode": 2
         },
         {
@@ -532,7 +532,7 @@
             "--full"
           ],
           "stdout": "",
-          "stderr": "agentbridge: memory read에는 기억 이름이 온다\n",
+          "stderr": "ergane: memory read에는 기억 이름이 온다\n",
           "exitCode": 2
         }
       ],
@@ -594,7 +594,7 @@
             "0"
           ],
           "stdout": "",
-          "stderr": "agentbridge: --last에는 1 이상의 정수가 온다\n",
+          "stderr": "ergane: --last에는 1 이상의 정수가 온다\n",
           "exitCode": 2
         },
         {
@@ -604,7 +604,7 @@
             "abc"
           ],
           "stdout": "",
-          "stderr": "agentbridge: --last에는 1 이상의 정수가 온다\n",
+          "stderr": "ergane: --last에는 1 이상의 정수가 온다\n",
           "exitCode": 2
         },
         {
@@ -613,7 +613,7 @@
             "--last"
           ],
           "stdout": "",
-          "stderr": "agentbridge: --last에는 1 이상의 정수가 온다\n",
+          "stderr": "ergane: --last에는 1 이상의 정수가 온다\n",
           "exitCode": 2
         },
         {
@@ -700,7 +700,7 @@
             "read"
           ],
           "stdout": "",
-          "stderr": "agentbridge: memory read에는 기억 이름이 온다\n",
+          "stderr": "ergane: memory read에는 기억 이름이 온다\n",
           "exitCode": 2
         },
         {
@@ -710,7 +710,7 @@
             "--full"
           ],
           "stdout": "",
-          "stderr": "agentbridge: memory read에는 기억 이름이 온다\n",
+          "stderr": "ergane: memory read에는 기억 이름이 온다\n",
           "exitCode": 2
         }
       ],
@@ -772,7 +772,7 @@
             "0"
           ],
           "stdout": "",
-          "stderr": "agentbridge: --last에는 1 이상의 정수가 온다\n",
+          "stderr": "ergane: --last에는 1 이상의 정수가 온다\n",
           "exitCode": 2
         },
         {
@@ -782,7 +782,7 @@
             "abc"
           ],
           "stdout": "",
-          "stderr": "agentbridge: --last에는 1 이상의 정수가 온다\n",
+          "stderr": "ergane: --last에는 1 이상의 정수가 온다\n",
           "exitCode": 2
         },
         {
@@ -791,7 +791,7 @@
             "--last"
           ],
           "stdout": "",
-          "stderr": "agentbridge: --last에는 1 이상의 정수가 온다\n",
+          "stderr": "ergane: --last에는 1 이상의 정수가 온다\n",
           "exitCode": 2
         },
         {
@@ -878,7 +878,7 @@
             "read"
           ],
           "stdout": "",
-          "stderr": "agentbridge: memory read에는 기억 이름이 온다\n",
+          "stderr": "ergane: memory read에는 기억 이름이 온다\n",
           "exitCode": 2
         },
         {
@@ -888,7 +888,7 @@
             "--full"
           ],
           "stdout": "",
-          "stderr": "agentbridge: memory read에는 기억 이름이 온다\n",
+          "stderr": "ergane: memory read에는 기억 이름이 온다\n",
           "exitCode": 2
         }
       ],

@@ -221,11 +221,11 @@ export function installAgent(): void {
     return `(${x}, ${y})에 파일 ${files.length}개를 놓았다.`;
   };
   (window as unknown as { __ab: unknown }).__ab = { read, text, find, point, scrollTo, fill, setFiles, dropFiles, viewport, refOf };
-  document.addEventListener('agentbridge-rec', (event) => {
+  document.addEventListener('ergane-rec', (event) => {
     try {
       const rec: unknown = JSON.parse((event as CustomEvent<string>).detail);
-      const webkit = (window as unknown as { webkit?: { messageHandlers?: { agentbridge?: { postMessage: (msg: unknown) => void } } } }).webkit;
-      webkit?.messageHandlers?.agentbridge?.postMessage({ type: 'rec', rec });
+      const webkit = (window as unknown as { webkit?: { messageHandlers?: { ergane?: { postMessage: (msg: unknown) => void } } } }).webkit;
+      webkit?.messageHandlers?.ergane?.postMessage({ type: 'rec', rec });
     } catch { /* 페이지가 보낸 잘못된 JSON은 무시한다. */ }
   });
 }

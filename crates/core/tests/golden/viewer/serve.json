@@ -37,7 +37,7 @@
       "status": 200,
       "contentType": "text/html; charset=utf-8",
       "bodyBytes": 178,
-      "body": "<html data-ab-line=\"1\">\n<body data-ab-line=\"2\">\n<p data-ab-line=\"3\">home</p>\n</body>\n</html>\n<script src=\"/__agentbridge/picker.js\" data-ab-origin=\"<origin>\"></script>\n"
+      "body": "<html data-ab-line=\"1\">\n<body data-ab-line=\"2\">\n<p data-ab-line=\"3\">home</p>\n</body>\n</html>\n<script src=\"/__ergane/picker.js\" data-ab-origin=\"<origin>\"></script>\n"
     },
     {
       "name": "html-query-hash",
@@ -47,7 +47,7 @@
       "status": 200,
       "contentType": "text/html; charset=utf-8",
       "bodyBytes": 178,
-      "body": "<html data-ab-line=\"1\">\n<body data-ab-line=\"2\">\n<p data-ab-line=\"3\">home</p>\n</body>\n</html>\n<script src=\"/__agentbridge/picker.js\" data-ab-origin=\"<origin>\"></script>\n"
+      "body": "<html data-ab-line=\"1\">\n<body data-ab-line=\"2\">\n<p data-ab-line=\"3\">home</p>\n</body>\n</html>\n<script src=\"/__ergane/picker.js\" data-ab-origin=\"<origin>\"></script>\n"
     },
     {
       "name": "nested-html",
@@ -57,7 +57,7 @@
       "status": 200,
       "contentType": "text/html; charset=utf-8",
       "bodyBytes": 290,
-      "body": "<!DOCTYPE html>\n<html data-ab-line=\"2\">\n<head data-ab-line=\"3\">\n<link data-ab-line=\"4\" rel=\"stylesheet\" href=\"style.css\">\n</head>\n<body data-ab-line=\"6\"><img data-ab-line=\"6\" src=\"logo.png\"></body>\n</html>\n<script src=\"/__agentbridge/picker.js\" data-ab-origin=\"<origin>\"></script>"
+      "body": "<!DOCTYPE html>\n<html data-ab-line=\"2\">\n<head data-ab-line=\"3\">\n<link data-ab-line=\"4\" rel=\"stylesheet\" href=\"style.css\">\n</head>\n<body data-ab-line=\"6\"><img data-ab-line=\"6\" src=\"logo.png\"></body>\n</html>\n<script src=\"/__ergane/picker.js\" data-ab-origin=\"<origin>\"></script>"
     },
     {
       "name": "css",
@@ -97,7 +97,7 @@
       "status": 200,
       "contentType": "text/html; charset=utf-8",
       "bodyBytes": 116,
-      "body": "<p data-ab-line=\"1\">\n한글</p>\n<script src=\"/__agentbridge/picker.js\" data-ab-origin=\"<origin>\"></script>"
+      "body": "<p data-ab-line=\"1\">\n한글</p>\n<script src=\"/__ergane/picker.js\" data-ab-origin=\"<origin>\"></script>"
     },
     {
       "name": "head-html",
@@ -232,11 +232,11 @@
     {
       "name": "picker-js",
       "method": "GET",
-      "path": "/__agentbridge/picker.js",
+      "path": "/__ergane/picker.js",
       "host": "ok",
       "status": 200,
       "contentType": "text/javascript; charset=utf-8",
-      "bodyBytes": 16688,
+      "bodyBytes": 16683,
       "body": null
     }
   ]

@@ -35,7 +35,7 @@
   "fail.host-key-changed": "The host key of {0} changed. Check that it is the right device and remove the old key from ~/.ssh/known_hosts",
   "fail.same-device": "{0} is the same device as {1}",
   "fail.this-device": "{0} is this device",
-  "fail.app-missing": "No AgentBridge desktop app on {0}",
+  "fail.app-missing": "No Ergane desktop app on {0}",
   "fail.app-launch": "Can't launch the app on {0}. That device needs a logged-in desktop session",
   "fail.version": "Versions differ: this device {0}, {1} {2}. Update {3}"
 }

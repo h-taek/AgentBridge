@@ -1,6 +1,6 @@
 import { createRoot, createSignal } from 'solid-js';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import type { SessionListItem } from '@agentbridge/ui/protocol';
+import type { SessionListItem } from '@ergane/ui/protocol';
 
 const request = vi.fn();
 vi.mock('../../core/client', () => ({ request: (...a: unknown[]) => request(...a) }));

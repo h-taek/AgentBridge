@@ -6,20 +6,18 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use agentbridge_core::attachments::sanitize_attachment_name;
-use agentbridge_core::error::ErrorKind;
-use agentbridge_core::git_remote;
-use agentbridge_core::guard_dirs::find_blocked_global_cli_config_dir;
-use agentbridge_core::harness::Harness;
-use agentbridge_core::paths::{HomeEnv, Paths};
-use agentbridge_core::types::{FolderMark, SessionKind};
-use agentbridge_core::workspace_id::{
-    canonical_workspace_path, workspace_id, workspace_path_digest,
-};
-use agentbridge_core::workspace_store::{
+use common::{TestCore, kind};
+use ergane_core::attachments::sanitize_attachment_name;
+use ergane_core::error::ErrorKind;
+use ergane_core::git_remote;
+use ergane_core::guard_dirs::find_blocked_global_cli_config_dir;
+use ergane_core::harness::Harness;
+use ergane_core::paths::{HomeEnv, Paths};
+use ergane_core::types::{FolderMark, SessionKind};
+use ergane_core::workspace_id::{canonical_workspace_path, workspace_id, workspace_path_digest};
+use ergane_core::workspace_store::{
     self, SessionInit, SessionPatch, WorkspaceDoc, new_doc, read_workspace, write_workspace,
 };
-use common::{TestCore, kind};
 use serde_json::{Value, json};
 
 fn golden(name: &str) -> Value {
@@ -401,7 +399,7 @@ async fn digest_collision_is_refused_per_entry() {
 #[tokio::test]
 async fn readonly_core_returns_ids_but_leaves_disk_unchanged() {
     let t = TestCore::start_with(|r| {
-        r.on_startup(|_c| async { Err(agentbridge_core::CoreError::failed("복구 실패")) });
+        r.on_startup(|_c| async { Err(ergane_core::CoreError::failed("복구 실패")) });
     })
     .await;
     assert!(t.core.readonly_reason().is_some());
@@ -820,20 +818,20 @@ async fn startup_copies_legacy_global_once() {
         .join("global/profiles/default");
     std::fs::create_dir_all(&legacy).unwrap();
     std::fs::write(legacy.join("index.md"), "옛").unwrap();
-    let core = agentbridge_core::Core::start_in_process(home.path(), false)
+    let core = ergane_core::Core::start_in_process(home.path(), false)
         .await
         .unwrap();
     let target = core.paths().profile_index();
     assert_eq!(std::fs::read_to_string(&target).unwrap(), "옛");
-    core.shutdown(agentbridge_core::protocol::CloseReason::Idle)
+    core.shutdown(ergane_core::protocol::CloseReason::Idle)
         .await;
     core.wait_stopped().await;
     std::fs::write(&target, "새").unwrap();
-    let core = agentbridge_core::Core::start_in_process(home.path(), false)
+    let core = ergane_core::Core::start_in_process(home.path(), false)
         .await
         .unwrap();
     assert_eq!(std::fs::read_to_string(&target).unwrap(), "새");
-    core.shutdown(agentbridge_core::protocol::CloseReason::Idle)
+    core.shutdown(ergane_core::protocol::CloseReason::Idle)
         .await;
     core.wait_stopped().await;
 }
@@ -867,7 +865,7 @@ async fn startup_backfills_missing_folder_marks_only() {
     std::fs::create_dir_all(paths.workspace_dir(gone)).unwrap();
     write_workspace(&paths, gone, &new_doc(gone, "/nonexistent-zz/gone", now)).unwrap();
 
-    let core = agentbridge_core::Core::start_in_process(home.path(), false)
+    let core = ergane_core::Core::start_in_process(home.path(), false)
         .await
         .unwrap();
     let filled = read_workspace(core.paths(), &id, "x").unwrap();
@@ -888,7 +886,7 @@ async fn startup_backfills_missing_folder_marks_only() {
             .folder_mark()
             .is_none()
     );
-    core.shutdown(agentbridge_core::protocol::CloseReason::Idle)
+    core.shutdown(ergane_core::protocol::CloseReason::Idle)
         .await;
     core.wait_stopped().await;
 }

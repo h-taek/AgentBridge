@@ -234,7 +234,7 @@ async fn desktop_only_gate() {
     attach_screen(&fx.core, &fx.viewers, Some(App::Antigravity), "main");
     refused(
         fx.run(&["monitor", "set", "a", "--json", text]).await,
-        "agentbridge: 이 세션은 Antigravity의 AgentBridge 익스텐션에서 돌고 있다. 모니터는 AgentBridge 데스크톱 앱에서만 된다.\n",
+        "ergane: 이 세션은 Antigravity의 Ergane 익스텐션에서 돌고 있다. 모니터는 Ergane 데스크톱 앱에서만 된다.\n",
     );
     let (fx_w, folder) = (Fx::bare(), tempfile::tempdir().unwrap());
     std::fs::write(
@@ -256,11 +256,11 @@ async fn desktop_only_gate() {
     let fx = Fx::bare();
     refused(
         fx.run(&["monitor", "list"]).await,
-        "agentbridge: 이 세션을 보고 있는 화면이 없다. 모니터는 AgentBridge 데스크톱 앱에서만 된다.\n",
+        "ergane: 이 세션을 보고 있는 화면이 없다. 모니터는 Ergane 데스크톱 앱에서만 된다.\n",
     );
     refused(
         run(&fx.core, &fx.ws_dir, "w1", None, &["monitor", "list"]).await,
-        "agentbridge: 이 세션의 신원을 알 수 없다\n",
+        "ergane: 이 세션의 신원을 알 수 없다\n",
     );
     assert!(!fx.core.paths().monitors_json("w1").exists());
 
@@ -271,7 +271,7 @@ async fn desktop_only_gate() {
         (r.exit_code, r.stdout.as_str()),
         (
             0,
-            "모니터 항목을 넣었다 (a, text).\n이 세션은 VS Code의 AgentBridge 익스텐션에서도 열려 있다. 모니터는 AgentBridge 데스크톱 앱에서만 보인다.\n"
+            "모니터 항목을 넣었다 (a, text).\n이 세션은 VS Code의 Ergane 익스텐션에서도 열려 있다. 모니터는 Ergane 데스크톱 앱에서만 보인다.\n"
         )
     );
 }
@@ -307,7 +307,7 @@ async fn set_overwrites_in_place_and_remove_drops() {
     assert_eq!(list_items(&fx.core, "w1").await.unwrap().len(), 1);
 }
 
-// 잡는 결함: 성공 문구가 spec과 다르거나, 거절이 종료 코드 2·`agentbridge: ` 머리로 나가지 않고 파일을 남긴다.
+// 잡는 결함: 성공 문구가 spec과 다르거나, 거절이 종료 코드 2·`ergane: ` 머리로 나가지 않고 파일을 남긴다.
 #[tokio::test]
 async fn cli_messages_and_refusals() {
     let fx = Fx::new();
@@ -339,23 +339,23 @@ async fn cli_messages_and_refusals() {
     let cases: Vec<(Vec<&str>, &str)> = vec![
         (
             vec!["monitor", "set"],
-            "agentbridge: monitor set에는 모니터 키가 온다\n",
+            "ergane: monitor set에는 모니터 키가 온다\n",
         ),
         (
             vec!["monitor", "set", "--json", "{}"],
-            "agentbridge: monitor set에는 모니터 키가 온다\n",
+            "ergane: monitor set에는 모니터 키가 온다\n",
         ),
         (
             vec!["monitor", "set", "k"],
-            "agentbridge: monitor set에는 --json이 온다\n",
+            "ergane: monitor set에는 --json이 온다\n",
         ),
         (
             vec!["monitor", "set", "k", "--json"],
-            "agentbridge: --json에 값이 없다\n",
+            "ergane: --json에 값이 없다\n",
         ),
         (
             vec!["monitor", "remove"],
-            "agentbridge: monitor remove에는 모니터 키가 온다\n",
+            "ergane: monitor remove에는 모니터 키가 온다\n",
         ),
     ];
     for (argv, want) in cases {
@@ -372,7 +372,7 @@ async fn cli_messages_and_refusals() {
         ])
         .await;
     assert_eq!(r.exit_code, 2);
-    assert!(r.stderr.starts_with("agentbridge: 모니터 키는"));
+    assert!(r.stderr.starts_with("ergane: 모니터 키는"));
     let r = fx
         .run(&[
             "monitor",
@@ -390,7 +390,7 @@ async fn cli_messages_and_refusals() {
     for bad in ["BAD", "a_b", &"k".repeat(41)] {
         let r = fx.run(&["monitor", "remove", bad]).await;
         assert_eq!(r.exit_code, 2, "{bad}");
-        assert!(r.stderr.starts_with("agentbridge: 모니터 키는"), "{bad}");
+        assert!(r.stderr.starts_with("ergane: 모니터 키는"), "{bad}");
     }
     assert_eq!(std::fs::read(&file).unwrap(), before);
 }
@@ -466,7 +466,7 @@ async fn set_for_unregistered_workspace_is_refused_without_files() {
     .await;
     assert_eq!(
         (r.exit_code, r.stderr.as_str()),
-        (2, "agentbridge: 워크스페이스를 찾을 수 없다\n")
+        (2, "ergane: 워크스페이스를 찾을 수 없다\n")
     );
     assert!(!ghost.exists());
     assert_eq!(list_items(&fx.core, "ghost").await.unwrap(), vec![]);

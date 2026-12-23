@@ -40,7 +40,7 @@ export class FrameHost {
   private folder(): Promise<string> {
     this.root ??= (async () => {
       const tmp = (await tempDir()).replace(/\/+$/, '');
-      const base = `${tmp}/agentbridge-notebook`;
+      const base = `${tmp}/ergane-notebook`;
       await fsCreate(base, true).catch(ignore);
       const dir = `${base}/${this.tabId}`;
       await fsCreate(dir, true).catch(ignore);

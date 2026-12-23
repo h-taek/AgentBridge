@@ -9,7 +9,7 @@ it('sends picks and one focus per focus period through the world handler', () =>
   const host = window as unknown as { __AB_WORLD__: number; __ab: { refOf: (el: Element) => string }; webkit: unknown; __abHost: (msg: object) => void };
   host.__AB_WORLD__ = 1;
   host.__ab = { refOf: () => 'ref_9' };
-  host.webkit = { messageHandlers: { agentbridge: { postMessage } } };
+  host.webkit = { messageHandlers: { ergane: { postMessage } } };
   Object.defineProperty(document, 'readyState', { configurable: true, value: 'loading' });
   const add = window.addEventListener.bind(window);
   window.addEventListener = ((type: string, listener: EventListener, options?: boolean | AddEventListenerOptions) =>

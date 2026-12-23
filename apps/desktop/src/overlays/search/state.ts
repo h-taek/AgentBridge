@@ -20,7 +20,7 @@ export const openSearch = (seed: string) => {
 };
 
 // 명령 팔레트에서 최근 실행한 명령 id(최근 것이 앞). 앱을 다시 열어도 남도록 웹뷰 저장소에 둔다.
-const RECENT_KEY = 'agentbridge.recentCommands';
+const RECENT_KEY = 'ergane.recentCommands';
 const RECENT_KEEP = 10;
 
 export function recentCommands(): string[] {

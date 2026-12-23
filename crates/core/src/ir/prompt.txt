@@ -1,7 +1,7 @@
 # Task: compact a coding-agent turn log into an IR JSON
 
 You are the <fromModel> model summarizing the working context of an active workspace.
-The compacted IR is read by agents through the AgentBridge CLI to preserve work continuity.
+The compacted IR is read by agents through the Ergane CLI to preserve work continuity.
 Workspace: <workspacePath>
 
 ## Input 1 — turns to process (<턴 수>, oldest first)

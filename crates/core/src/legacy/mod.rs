@@ -3,6 +3,8 @@
 //! 새 루트의 `global/`이 비어 있을 때만 복사하고 옛 루트는 지우지 않는다. 옛 형식 기억 이전(`memoryMigrate`)은
 //! `memory`(2-3)의 몫이다.
 
+pub mod names;
+
 use std::path::Path;
 
 use crate::core::Core;

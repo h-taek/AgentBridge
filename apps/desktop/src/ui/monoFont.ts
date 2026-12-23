@@ -4,7 +4,7 @@
 import { call } from '../invoke';
 
 export const SF_MONO = 'SF Mono';
-const FACE = 'AgentBridge SF Mono';
+const FACE = 'Ergane SF Mono';
 const FALLBACK = 'Menlo, Monaco, "Courier New", monospace';
 
 let sfMono: Promise<boolean> | null = null;
@@ -44,5 +44,5 @@ export async function applyMonoFont(name: string): Promise<void> {
   if (isSfMono(name)) await loadSfMono();
   const f = monoFamily(name);
   document.documentElement.style.setProperty('--mono-font', f);
-  window.dispatchEvent(new Event('agentbridge:typography'));
+  window.dispatchEvent(new Event('ergane:typography'));
 }

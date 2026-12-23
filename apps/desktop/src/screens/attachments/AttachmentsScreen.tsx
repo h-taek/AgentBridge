@@ -3,7 +3,7 @@
 // 동작한다. attachments.changed가 오면 다시 받는다.
 import { For, Show, createEffect, createMemo, createSignal, onCleanup } from 'solid-js';
 import { mediaSrc } from '../../core/mediaSrc';
-import type { AttachmentFile } from '@agentbridge/ui/protocol';
+import type { AttachmentFile } from '@ergane/ui/protocol';
 import { on, onReady, request } from '../../core/client';
 import { requestAll } from '../../core/requestAll';
 import { onHostState } from '../../core/devices';

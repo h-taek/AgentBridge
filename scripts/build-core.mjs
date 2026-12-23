@@ -1,9 +1,9 @@
 #!/usr/bin/env node
 // core 실행 파일 빌드.
 //   1. packages/ui 빌드(짚기 스크립트 번들 → packages/ui/dist/picker.js, core가 실행 파일에 넣는다)
-//   2. cargo build --release -p agentbridge (버전 문자열을 AGENTBRIDGE_BUILD_VERSION으로 넘겨 컴파일 시점에 박는다)
-//   3. target/release/agentbridge → 대상 자리에 둔다: 익스텐션 apps/extension/bin/agentbridge, 데스크톱 apps/desktop/src-tauri/bin/agentbridge
-//   4. (익스텐션 대상만) agentbridge settings-schema > schemas/settings.schema.json (저장소 루트 — 매니페스트 기준 경로)
+//   2. cargo build --release -p ergane (버전 문자열을 ERGANE_BUILD_VERSION으로 넘겨 컴파일 시점에 박는다)
+//   3. target/release/ergane → 대상 자리에 둔다: 익스텐션 apps/extension/bin/ergane, 데스크톱 apps/desktop/src-tauri/bin/ergane
+//   4. (익스텐션 대상만) ergane settings-schema > schemas/settings.schema.json (저장소 루트 — 매니페스트 기준 경로)
 //
 // 대상: `--extension`(기본), `--desktop`. 둘을 함께 줄 수 있다. 대상을 주지 않으면 익스텐션이라 익스텐션 패키징 흐름은 그대로다.
 //
@@ -62,7 +62,7 @@ function fingerprint() {
 }
 
 function devVersion() {
-  const record = join(repo, 'target/agentbridge-dev-version.json');
+  const record = join(repo, 'target/ergane-dev-version.json');
   const fp = fingerprint();
   try {
     const last = JSON.parse(readFileSync(record, 'utf8'));
@@ -77,17 +77,17 @@ function devVersion() {
 
 const version = dist ? semver : devVersion();
 
-run('cargo', ['build', '--release', '-p', 'agentbridge'], {
-  env: { ...process.env, AGENTBRIDGE_BUILD_VERSION: version },
+run('cargo', ['build', '--release', '-p', 'ergane'], {
+  env: { ...process.env, ERGANE_BUILD_VERSION: version },
 });
 
 // 제자리에서 덮어쓰지 않고 새 파일로 바꿔 넣는다. 도는 개발 core가 같은 파일을 쓰고 있을 때 제자리에 쓰면
 // macOS가 서명 캐시가 어긋난 새 실행을 SIGKILL로 죽인다(다른 창의 F5·개발 앱이 띄운 core가 돌 때).
 function place(binDir) {
-  const target = join(binDir, 'agentbridge');
+  const target = join(binDir, 'ergane');
   mkdirSync(binDir, { recursive: true });
   const tmp = `${target}.${process.pid}.tmp`;
-  copyFileSync(join(repo, 'target/release/agentbridge'), tmp);
+  copyFileSync(join(repo, 'target/release/ergane'), tmp);
   chmodSync(tmp, 0o755);
   renameSync(tmp, target);
   return target;
@@ -99,11 +99,11 @@ if (wantExtension) {
   const schema = execFileSync(exe, ['settings-schema'], { encoding: 'utf8' });
   mkdirSync(join(repo, 'schemas'), { recursive: true });
   writeFileSync(join(repo, 'schemas/settings.schema.json'), schema);
-  placed.push('apps/extension/bin/agentbridge', 'schemas/settings.schema.json');
+  placed.push('apps/extension/bin/ergane', 'schemas/settings.schema.json');
 }
 if (wantDesktop) {
   place(join(repo, 'apps/desktop/src-tauri/bin'));
-  placed.push('apps/desktop/src-tauri/bin/agentbridge');
+  placed.push('apps/desktop/src-tauri/bin/ergane');
 }
 
 console.log(`build-core: ${version} → ${placed.join(', ')}`);

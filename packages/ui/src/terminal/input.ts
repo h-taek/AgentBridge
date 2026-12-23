@@ -2,7 +2,7 @@
 //   - Shift+Enter는 줄바꿈 입력(Option+Enter와 같은 `ESC CR`)이다.
 //   - 한글 조합 중 Shift+Enter는 바로 보내지 않고 조합한 글자가 PTY로 나간 직후에 보낸다(조합 글자가 다음 줄로 밀리지 않게).
 //     조합 확정이 오지 않으면 200ms 뒤에 보낸다. IME가 한 번 누른 키에 keydown을 두 번 내므로 50ms 안의 두 번째는 버린다.
-// 원본 AgentBridge(02_AgentBridge_App XtermView.tsx)에서 익스텐션으로 옮긴 상태 머신을 그대로 옮겼다.
+// 원본 Ergane(02_Ergane_App XtermView.tsx)에서 익스텐션으로 옮긴 상태 머신을 그대로 옮겼다.
 
 export const SHIFT_ENTER = '\x1b\r';
 export const SHIFT_ENTER_LOCK_MS = 50;

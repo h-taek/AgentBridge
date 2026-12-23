@@ -1,7 +1,7 @@
 // 브라우저 탭 일반 웹 페이지의 사이트별 배율(spec/02 6.3절). 사이트는 주소의 호스트(포트 포함)이고, 값은 퍼센트(뷰어 배율 단계,
-// @agentbridge/ui/viewerNav zoomStep)다. 100%는 적지 않는다. 앱 저장소 `site-zoom`에 둬 앱을 다시 열어도 남는다.
+// @ergane/ui/viewerNav zoomStep)다. 100%는 적지 않는다. 앱 저장소 `site-zoom`에 둬 앱을 다시 열어도 남는다.
 // 같은 사이트를 연 탭(WebPage)은 모두 이 값을 따른다.
-import { zoomStep } from '@agentbridge/ui/viewerNav';
+import { zoomStep } from '@ergane/ui/viewerNav';
 import { createStore, produce, reconcile } from 'solid-js/store';
 import { readStore, writeStore } from '../../app_store/api';
 

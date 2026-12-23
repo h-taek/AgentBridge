@@ -1,6 +1,6 @@
 // 브랜치 옮기기 막기: 도는 세션 · 충돌 처리 중 · 커밋하지 않은 변경. core 연결·git 백엔드는 가짜다.
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import type { SessionListItem } from '@agentbridge/ui/protocol';
+import type { SessionListItem } from '@ergane/ui/protocol';
 import { AppError } from '../../invoke';
 import type { GitStatus } from './api';
 

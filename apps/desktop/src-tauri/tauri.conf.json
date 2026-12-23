@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "AgentBridge",
+  "productName": "Ergane",
   "version": "../package.json",
-  "identifier": "com.h-taek.agentbridge",
+  "identifier": "com.h-taek.ergane",
   "build": {
     "devUrl": "http://localhost:1420",
     "frontendDist": "../dist",
@@ -15,7 +15,7 @@
       {
         "label": "main",
         "create": false,
-        "title": "AgentBridge",
+        "title": "Ergane",
         "width": 1440,
         "height": 900,
         "minWidth": 960,
@@ -38,7 +38,7 @@
     "copyright": "Copyright (c) 2026 h-taek",
     "icon": ["icons/icon.icns", "icons/icon.png"],
     "resources": {
-      "bin/agentbridge": "bin/agentbridge",
+      "bin/ergane": "bin/ergane",
       "resources/NOTICE": "NOTICE"
     },
     "macOS": {
@@ -48,7 +48,7 @@
   "plugins": {
     "updater": {
       "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDgzQTQzOTk2OTAzNEIxQkYKUldTL3NUU1Fsam1rZzJEQzFPaWo3WnlSVjhNVlpXS2k1bHJaUkplMm80ZGN5OWR0VDZFckhMd3gK",
-      "endpoints": ["https://github.com/h-taek/AgentBridge/releases/download/desktop-latest/latest.json"]
+      "endpoints": ["https://github.com/h-taek/Ergane/releases/download/desktop-latest/latest.json"]
     }
   }
 }

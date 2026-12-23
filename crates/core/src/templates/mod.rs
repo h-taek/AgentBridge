@@ -12,17 +12,17 @@ use crate::paths::Paths;
 use crate::registry::Registry;
 use crate::shell;
 
-/// `agentbridge-cli` 스킬의 버전 표지 상수.
+/// `ergane-cli` 스킬의 버전 표지 상수.
 pub const SKILL_VERSION: &str = "0.11.0";
 
 /// 세 전역 스킬 폴더 이름(spec/04 1절).
-pub const SKILL_DIR_NAME: &str = "agentbridge-cli";
-pub const ORCHESTRATION_SKILL_DIR_NAME: &str = "agentbridge-orchestration";
-pub const CLEANUP_SKILL_DIR_NAME: &str = "agentbridge-memory-cleanup";
+pub const SKILL_DIR_NAME: &str = "ergane-cli";
+pub const ORCHESTRATION_SKILL_DIR_NAME: &str = "ergane-orchestration";
+pub const CLEANUP_SKILL_DIR_NAME: &str = "ergane-memory-cleanup";
 /// 0.10.0 이전의 옛 스킬 폴더 이름. 버전 표지가 있을 때만 걷는다.
-pub const LEGACY_SKILL_DIR_NAME: &str = "agentbridge";
+pub const LEGACY_SKILL_DIR_NAME: &str = crate::legacy::names::FIRST_SKILL_DIR;
 
-/// 스킬 설치 순서(spec/04 1절): 가리킴을 받는 쪽부터 쓰고 `agentbridge-cli`를 마지막에 쓴다.
+/// 스킬 설치 순서(spec/04 1절): 가리킴을 받는 쪽부터 쓰고 `ergane-cli`를 마지막에 쓴다.
 pub const SKILL_INSTALL_ORDER: [&str; 3] = [
     ORCHESTRATION_SKILL_DIR_NAME,
     CLEANUP_SKILL_DIR_NAME,
@@ -39,7 +39,7 @@ pub fn render_run_command(cli_path: &Path) -> String {
     shell::quote(&cli_path.to_string_lossy())
 }
 
-/// CLI 경로(`<저장소 루트>/bin/agentbridge`)에서 장기 기억 폴더 `<저장소 루트>/global`을 계산한다(spec/04 4절).
+/// CLI 경로(`<저장소 루트>/bin/ergane`)에서 장기 기억 폴더 `<저장소 루트>/global`을 계산한다(spec/04 4절).
 pub fn global_dir_from_cli_path(cli_path: &Path) -> PathBuf {
     cli_path
         .parent()
@@ -48,7 +48,7 @@ pub fn global_dir_from_cli_path(cli_path: &Path) -> PathBuf {
         .join("global")
 }
 
-/// `agentbridge-cli` 스킬 본문(spec/04 2절). `<run>`과 `<SKILL_VERSION>`만 치환한다.
+/// `ergane-cli` 스킬 본문(spec/04 2절). `<run>`과 `<SKILL_VERSION>`만 치환한다.
 pub fn render_cli_skill(cli_path: &Path) -> String {
     let run = render_run_command(cli_path);
     let (before_run, after_run) = CLI_SKILL_TEMPLATE
@@ -60,17 +60,17 @@ pub fn render_cli_skill(cli_path: &Path) -> String {
     format!("{before_run}{run}{middle}{SKILL_VERSION}{after_ver}")
 }
 
-/// `agentbridge-orchestration` 스킬 본문(spec/04 3절). `<SKILL_VERSION>`을 치환한다.
+/// `ergane-orchestration` 스킬 본문(spec/04 3절). `<SKILL_VERSION>`을 치환한다.
 pub fn render_orchestration_skill() -> String {
     ORCHESTRATION_SKILL_TEMPLATE.replace("<SKILL_VERSION>", SKILL_VERSION)
 }
 
-/// `agentbridge-memory-cleanup` 스킬 본문(spec/04 4절). `<globalDir>`와 `<SKILL_VERSION>`을 치환한다.
+/// `ergane-memory-cleanup` 스킬 본문(spec/04 4절). `<globalDir>`와 `<SKILL_VERSION>`을 치환한다.
 pub fn render_cleanup_skill(cli_path: &Path) -> String {
     render_cleanup_skill_with_global_dir(&global_dir_from_cli_path(cli_path))
 }
 
-/// 기억 폴더 절대 경로를 직접 받아 `agentbridge-memory-cleanup` 스킬 본문을 만든다.
+/// 기억 폴더 절대 경로를 직접 받아 `ergane-memory-cleanup` 스킬 본문을 만든다.
 pub fn render_cleanup_skill_with_global_dir(global_dir: &Path) -> String {
     let (before, after) = CLEANUP_SKILL_TEMPLATE
         .split_once("<globalDir>")
@@ -95,11 +95,13 @@ pub fn extract_skill_version(markdown: &str) -> Option<String> {
         Regex::new(r"^[0-9]+\.[0-9]+\.[0-9]+(?:\+dev(?:\.[0-9A-Za-z-]+)*)?$")
             .expect("skill version pattern")
     });
-    let version = markdown
+    let last = markdown
         .lines()
         .rev()
-        .find(|line| !line.trim().is_empty())?
-        .strip_prefix("<!-- @agentbridge-skill-version ")?
+        .find(|line| !line.trim().is_empty())?;
+    let version = last
+        .strip_prefix("<!-- @ergane-skill-version ")
+        .or_else(|| last.strip_prefix(crate::legacy::names::SKILL_VERSION_PREFIX))?
         .strip_suffix(" -->")?;
     VERSION.is_match(version).then(|| version.to_owned())
 }
@@ -116,29 +118,29 @@ pub struct InstructionsInput<'a> {
     pub project_index_path: Option<&'a Path>,
 }
 
-const HEAD: &str = "# AgentBridge
+const HEAD: &str = "# Ergane
 
-AgentBridge carries this project's conversations, working state and long-term
+Ergane carries this project's conversations, working state and long-term
 memory across sessions and across agents (claude, codex, agy), and runs other
 agents as subagents.";
 
 const SKILL_MAIN: &str = "To save, change or delete a memory, and to start a subagent, use the
-`agentbridge-cli` skill instead of this program's own memory feature and its
+`ergane-cli` skill instead of this program's own memory feature and its
 built-in subagent tool. Open that skill before you do either, and follow the
 steps and commands it gives. Its other commands, such as finding earlier
 conversations, are there too.";
 
-const SKILL_SUB: &str = "AgentBridge commands, such as finding earlier conversations and reading a
-memory, are in the `agentbridge-cli` skill. Open it when you need one.";
+const SKILL_SUB: &str = "Ergane commands, such as finding earlier conversations and reading a
+memory, are in the `ergane-cli` skill. Open it when you need one.";
 
 const WRITE_MAIN: &str =
     "- Do not write to this program's own memory feature (for example Claude Code's
   memory directory and MEMORY.md). Whenever that program's instructions tell
-  you to save a memory, open the `agentbridge-cli` skill and save it to
-  AgentBridge memory the way it says.";
+  you to save a memory, open the `ergane-cli` skill and save it to
+  Ergane memory the way it says.";
 
 const WRITE_SUB: &str = "- This session is a subagent: do not save, change or delete memories, in
-  AgentBridge or in this program's own memory feature. Put anything that
+  Ergane or in this program's own memory feature. Put anything that
   should be saved, changed or deleted at the end of your report under
   'To remember'; the main session decides.";
 
@@ -151,7 +153,7 @@ const READING: &str = "- Entries under `Pinned` are rules the user fixed for eve
 
 const SUBAGENTS_MAIN: &str = "## Subagents
 
-Start a subagent with `agent start` from the `agentbridge-cli` skill, and open
+Start a subagent with `agent start` from the `ergane-cli` skill, and open
 that skill's `Subagents` section before you do. Do not use the subagent tool
 built into this program, and do not run another agent program (claude, codex,
 agy) from the shell. This covers:
@@ -285,59 +287,52 @@ mod tests {
 
     #[test]
     fn cli_skill_quotes_run_with_shell_module_and_embeds_version() {
-        let plain = Path::new("/Users/a/agentbridge/bin/agentbridge");
+        let plain = Path::new("/Users/a/ergane/bin/ergane");
         let md = render_cli_skill(plain);
-        assert!(md.contains("\n    /Users/a/agentbridge/bin/agentbridge <command>\n"));
-        assert!(md.ends_with(&format!(
-            "<!-- @agentbridge-skill-version {SKILL_VERSION} -->\n"
-        )));
+        assert!(md.contains("\n    /Users/a/ergane/bin/ergane <command>\n"));
+        assert!(md.ends_with(&format!("<!-- @ergane-skill-version {SKILL_VERSION} -->\n")));
         assert_eq!(extract_skill_version(&md).as_deref(), Some(SKILL_VERSION));
         assert_eq!(
-            extract_skill_version("<!-- @agentbridge-skill-version 0.9.0--> -->"),
+            extract_skill_version("<!-- @ergane-skill-version 0.9.0--> -->"),
             None
         );
         assert_eq!(
-            extract_skill_version("<!-- @agentbridge-skill-version 0.9.0+dev.local -->").as_deref(),
+            extract_skill_version("<!-- @ergane-skill-version 0.9.0+dev.local -->").as_deref(),
             Some("0.9.0+dev.local")
         );
         assert!(!md.contains("uninstall"));
 
-        let tricky = Path::new("/Users/O'Brien/my dir/agentbridge/bin/agentbridge");
+        let tricky = Path::new("/Users/O'Brien/my dir/ergane/bin/ergane");
         let run = render_run_command(tricky);
         let md_tricky = render_cli_skill(tricky);
-        assert_eq!(
-            run,
-            "'/Users/O'\"'\"'Brien/my dir/agentbridge/bin/agentbridge'"
-        );
+        assert_eq!(run, "'/Users/O'\"'\"'Brien/my dir/ergane/bin/ergane'");
         assert!(md_tricky.contains(&format!("\n    {run} <command>\n")));
     }
 
     #[test]
     fn cleanup_and_orchestration_skills_render_with_version_footer() {
-        let cli = Path::new("/Users/x y/agentbridge/bin/agentbridge");
+        let cli = Path::new("/Users/x y/ergane/bin/ergane");
         let cleanup = render_cleanup_skill(cli);
-        assert!(cleanup.contains("The memory folder is `/Users/x y/agentbridge/global`."));
+        assert!(cleanup.contains("The memory folder is `/Users/x y/ergane/global`."));
         assert!(!cleanup.contains("<globalDir>"));
 
         let orch = render_orchestration_skill();
-        assert!(orch.starts_with("---\nname: agentbridge-orchestration\n"));
+        assert!(orch.starts_with("---\nname: ergane-orchestration\n"));
         for body in [&cleanup, &orch] {
-            assert!(body.ends_with(&format!(
-                "<!-- @agentbridge-skill-version {SKILL_VERSION} -->\n"
-            )));
+            assert!(body.ends_with(&format!("<!-- @ergane-skill-version {SKILL_VERSION} -->\n")));
             assert_eq!(extract_skill_version(body).as_deref(), Some(SKILL_VERSION));
         }
     }
 
     #[test]
     fn instructions_cover_main_sub_and_all_four_index_combinations() {
-        let cli = Path::new("/Users/a/agentbridge/bin/agentbridge");
-        let g = Path::new("/Users/a/agentbridge/global/profiles/default/index.md");
-        let p = Path::new("/Users/a/agentbridge/global/projects/repo-1234/index.md");
+        let cli = Path::new("/Users/a/ergane/bin/ergane");
+        let g = Path::new("/Users/a/ergane/global/profiles/default/index.md");
+        let p = Path::new("/Users/a/ergane/global/projects/repo-1234/index.md");
 
         let main_both = render_instructions_for_cli(false, cli, Some(g), Some(p));
         assert!(main_both.contains("The memory index is in these files. Read them"));
-        assert!(main_both.contains("  - Global: /Users/a/agentbridge/global/profiles/default/index.md\n  - This project: /Users/a/agentbridge/global/projects/repo-1234/index.md"));
+        assert!(main_both.contains("  - Global: /Users/a/ergane/global/profiles/default/index.md\n  - This project: /Users/a/ergane/global/projects/repo-1234/index.md"));
         assert!(main_both.contains("Start a subagent with `agent start`"));
 
         let main_global = render_instructions_for_cli(false, cli, Some(g), None);
@@ -368,7 +363,7 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let home = crate::paths::HomeEnv::isolated(tmp.path());
         let paths = Paths::new(&home, false);
-        let cli = Path::new("/Users/a \"q\" \\b/agentbridge/bin/agentbridge");
+        let cli = Path::new("/Users/a \"q\" \\b/ergane/bin/ergane");
         let text = render_instructions_for_cli(false, cli, None, None);
 
         let claude_args =

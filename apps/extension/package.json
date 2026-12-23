@@ -1,8 +1,8 @@
 {
-  "name": "agentbridge-ext",
+  "name": "ergane-ext",
   "private": true,
   "version": "0.6.0",
-  "description": "AgentBridge IDE extension — build unit. The published manifest lives at the repo root.",
+  "description": "Ergane IDE extension — build unit. The published manifest lives at the repo root.",
   "engines": {
     "node": ">=20"
   },
@@ -10,7 +10,7 @@
     "compile": "node ../../scripts/build-core.mjs && node esbuild.mjs",
     "watch": "node ../../scripts/build-core.mjs && node esbuild.mjs --watch",
     "typecheck": "tsc -p . --noEmit",
-    "test": "pnpm --filter @agentbridge/ui build && mocha",
+    "test": "pnpm --filter @ergane/ui build && mocha",
     "vscode:prepublish": "npm run typecheck && node ../../scripts/build-core.mjs --dist && node ../../scripts/build-notice.mjs && node esbuild.mjs --production",
     "lint": "eslint src",
     "lint:fix": "eslint src --fix",
@@ -19,8 +19,8 @@
     "depcheck": "depcheck"
   },
   "dependencies": {
-    "@agentbridge/assets": "workspace:*",
-    "@agentbridge/ui": "workspace:*",
+    "@ergane/assets": "workspace:*",
+    "@ergane/ui": "workspace:*",
     "@xterm/addon-fit": "0.12.0-beta.220",
     "@xterm/addon-unicode11": "0.10.0-beta.220",
     "@xterm/addon-webgl": "0.20.0-beta.219",

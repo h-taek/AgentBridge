@@ -594,7 +594,7 @@ impl Core {
     pub fn process_env(&self) -> &BTreeMap<String, String> {
         &self.0.env
     }
-    /// 이 core의 실행 파일 경로(지시문의 `AGENTBRIDGE_CLI`). 개발 core는 개발 빌드 실행 파일이다.
+    /// 이 core의 실행 파일 경로(지시문의 `ERGANE_CLI`). 개발 core는 개발 빌드 실행 파일이다.
     pub fn exe_path(&self) -> PathBuf {
         std::env::current_exe().unwrap_or_else(|_| self.0.home.installed_exe())
     }

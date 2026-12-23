@@ -1,7 +1,7 @@
 // 사용량 줄(spec/02 5.1절, 목업 01 .sfoot .unit). 하니스마다 고리 하나와 잔량 숫자, 툴팁은 따로 그린다.
 // 결과는 메모리에만 둔다. core가 5분마다 갱신하고 바뀌면 usage.changed를 보낸다.
-import colors from '@agentbridge/assets/colors.json';
-import type { Harness, UsageSnapshot } from '@agentbridge/ui/protocol';
+import colors from '@ergane/assets/colors.json';
+import type { Harness, UsageSnapshot } from '@ergane/ui/protocol';
 import { For, Show, createEffect, createMemo, createSignal, on as track, onCleanup } from 'solid-js';
 import { on, onReady, request } from '../core/client';
 import { deviceOf } from '../core/ref';

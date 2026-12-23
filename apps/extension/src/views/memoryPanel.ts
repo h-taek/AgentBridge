@@ -1,6 +1,6 @@
 import * as vscode from 'vscode';
 import { randomBytes } from 'crypto';
-import type { Ir } from '@agentbridge/ui/protocol';
+import type { Ir } from '@ergane/ui/protocol';
 import type { CoreApi } from '../core/coreApi';
 import { CoreRequestError } from '../core/coreClient';
 import * as output from '../log/output';
@@ -12,7 +12,7 @@ import type { ProfileSection } from './profilePanel';
 const UI_STATE_KEY = 'memoryPanel.ui';
 
 export class MemoryPanelProvider implements vscode.WebviewViewProvider {
-  static readonly viewType = 'agentbridge.memoryPanel';
+  static readonly viewType = 'ergane.memoryPanel';
 
   private view: vscode.WebviewView | undefined;
 
@@ -131,7 +131,7 @@ export class MemoryPanelProvider implements vscode.WebviewViewProvider {
   private async handleRefine(): Promise<void> {
     const workspaceId = this.api.workspace()?.workspaceId;
     if (!workspaceId) {
-      vscode.window.showWarningMessage(vscode.l10n.t('AgentBridge: No workspace open.'));
+      vscode.window.showWarningMessage(vscode.l10n.t('Ergane: No workspace open.'));
       return;
     }
 
@@ -143,10 +143,10 @@ export class MemoryPanelProvider implements vscode.WebviewViewProvider {
       const result = await this.api.context.refine({ workspaceId });
       if (result.outcome === 'success') {
         vscode.window.showInformationMessage(
-          vscode.l10n.t('AgentBridge: Refined ({0}ms)', Date.now() - startedAt),
+          vscode.l10n.t('Ergane: Refined ({0}ms)', Date.now() - startedAt),
         );
       } else if (result.outcome === 'off') {
-        vscode.window.showInformationMessage(vscode.l10n.t('AgentBridge: Memory refinement is turned off.'));
+        vscode.window.showInformationMessage(vscode.l10n.t('Ergane: Memory refinement is turned off.'));
       }
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
@@ -157,7 +157,7 @@ export class MemoryPanelProvider implements vscode.WebviewViewProvider {
         timedOut = true;
       } else {
         output.warn(`memoryPanel: refine failed — ${msg}`);
-        vscode.window.showErrorMessage(vscode.l10n.t('AgentBridge: Refine failed — {0}', msg));
+        vscode.window.showErrorMessage(vscode.l10n.t('Ergane: Refine failed — {0}', msg));
       }
     } finally {
       this.postMessage({ type: 'ir:refining', active: false });
@@ -188,7 +188,7 @@ export class MemoryPanelProvider implements vscode.WebviewViewProvider {
     if (!workspaceId) return;
 
     const answer = await vscode.window.showWarningMessage(
-      vscode.l10n.t('AgentBridge: Reset all memory (IR + turns) for this workspace?'),
+      vscode.l10n.t('Ergane: Reset all memory (IR + turns) for this workspace?'),
       { modal: true },
       vscode.l10n.t('Reset'),
     );
@@ -199,17 +199,17 @@ export class MemoryPanelProvider implements vscode.WebviewViewProvider {
     } catch (err) {
       if (err instanceof CoreRequestError && err.kind === 'busy') {
         vscode.window.showWarningMessage(
-          vscode.l10n.t('AgentBridge: Memory compaction is in progress. Please try again in a moment.'),
+          vscode.l10n.t('Ergane: Memory compaction is in progress. Please try again in a moment.'),
         );
       } else {
         const msg = err instanceof Error ? err.message : String(err);
-        vscode.window.showErrorMessage(vscode.l10n.t('AgentBridge: Memory reset failed — {0}', msg));
+        vscode.window.showErrorMessage(vscode.l10n.t('Ergane: Memory reset failed — {0}', msg));
       }
       return;
     }
 
     output.log('memoryPanel: memory reset');
-    vscode.window.showInformationMessage(vscode.l10n.t('AgentBridge: Memory reset.'));
+    vscode.window.showInformationMessage(vscode.l10n.t('Ergane: Memory reset.'));
     await this.sendIR();
   }
 

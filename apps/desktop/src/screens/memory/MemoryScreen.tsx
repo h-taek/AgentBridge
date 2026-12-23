@@ -2,7 +2,7 @@
 // 목록과 문서는 core 명령으로 받고, memory.changed가 오거나 다시 붙으면 목록을 다시 받는다.
 // 틀(가운데 전체 화면과 X 닫기)은 이 화면 안에 둔다. 직전 화면 복귀는 close() 한 곳에 모은다.
 import { For, Show, createEffect, createMemo, createSignal, on, onCleanup, onMount } from 'solid-js';
-import type { MemoryDoc, MemoryEntry, MemoryPathsResult, MemoryScope } from '@agentbridge/ui/protocol';
+import type { MemoryDoc, MemoryEntry, MemoryPathsResult, MemoryScope } from '@ergane/ui/protocol';
 import { on as onEvent, onReady } from '../../core/client';
 import { t } from '../../i18n';
 import { confirm, toast } from '../../overlays';

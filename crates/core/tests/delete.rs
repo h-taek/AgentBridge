@@ -13,19 +13,19 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use agentbridge_core::adapter::HarnessLocator;
-use agentbridge_core::capture;
-use agentbridge_core::contracts::fake::FakePtyHost;
-use agentbridge_core::contracts::{
+use common::{Client, kind};
+use ergane_core::adapter::HarnessLocator;
+use ergane_core::capture;
+use ergane_core::contracts::fake::FakePtyHost;
+use ergane_core::contracts::{
     ExitInfo, OutputSubscription, PtyHandle, PtyHost, PtySnapshot, SpawnPlan,
 };
-use agentbridge_core::error::CoreError;
-use agentbridge_core::harness::Harness;
-use agentbridge_core::harness_delete::{self, CrashPoint};
-use agentbridge_core::protocol::CloseReason;
-use agentbridge_core::registry::BoxFuture;
-use agentbridge_core::workspace_store::{self, SessionPatch};
-use common::{Client, kind};
+use ergane_core::error::CoreError;
+use ergane_core::harness::Harness;
+use ergane_core::harness_delete::{self, CrashPoint};
+use ergane_core::protocol::CloseReason;
+use ergane_core::registry::BoxFuture;
+use ergane_core::workspace_store::{self, SessionPatch};
 use fake_harness::{Rig, RigOptions, until};
 use serde_json::{Value, json};
 
@@ -457,13 +457,13 @@ async fn main_delete_cleans_subs() {
     assert_eq!(receipts[0]["ok"], true);
     let text = receipts[0]["text"].as_str().unwrap();
     assert!(
-        text.contains("golden-gate을 정리했다") && text.contains("agentbridge/golden-gate"),
+        text.contains("golden-gate을 정리했다") && text.contains("ergane/golden-gate"),
         "{text}"
     );
     assert!(sub_pty.fake().was_terminated(), "서브 PTY를 끝낸다");
     assert!(!tree.exists(), "서브 worktree를 지운다");
     let out = std::process::Command::new("git")
-        .args(["branch", "--list", "agentbridge/*"])
+        .args(["branch", "--list", "ergane/*"])
         .current_dir(&rig.proj)
         .output()
         .unwrap();
@@ -480,7 +480,7 @@ async fn crash_then_restart(rig: Rig, host: &mut Client, sid: &str, at: CrashPoi
     restart(rig).await
 }
 
-// 잡는 결함: core가 삭제 4~7단계 사이에서 죽은 뒤 다시 뜰 때, 하니스 쪽과 AgentBridge 쪽 중 한쪽만 지워진 상태로 남거나
+// 잡는 결함: core가 삭제 4~7단계 사이에서 죽은 뒤 다시 뜰 때, 하니스 쪽과 Ergane 쪽 중 한쪽만 지워진 상태로 남거나
 // (옮긴 파일을 되돌리지 않음, committed인데 기록을 안 지움, 기록을 쓰다 죽은 빈 trash를 남김), 같은 복구를 다시 돌리면
 // 결과가 달라진다. `modelSessionId`가 null인 옛 claude 기록이면 하니스 파일을 남긴다.
 // 기대값 출처: spec/03 7.6절 2단계·'뜰 때' 규칙.
@@ -677,7 +677,7 @@ async fn recovery_refuses_moves_outside() {
     }
 }
 
-// 잡는 결함: 하니스 쪽 폴더를 읽지 못한 것(권한·입출력 오류)을 '없음'으로 여겨, claude 기록을 못 찾은 채 AgentBridge 쪽만
+// 잡는 결함: 하니스 쪽 폴더를 읽지 못한 것(권한·입출력 오류)을 '없음'으로 여겨, claude 기록을 못 찾은 채 Ergane 쪽만
 // 지우거나, codex rollout이 남았는데 지워졌다고 판정하거나, `trash/`를 못 읽었는데 복구를 성공으로 끝낸다.
 // 기대값 출처: 배치 4 검토 I1 판정 — NotFound만 없음, 나머지 오류는 삭제 실패(아무것도 안 바뀜)·복구 실패.
 #[tokio::test(flavor = "multi_thread")]
@@ -802,8 +802,7 @@ async fn sub_cleanup_failure_stops_delete() {
     let sub = start_isolated_sub(&rig, &ws, &main).await;
     // 브랜치 ref를 잠가 브랜치 삭제 단계가 실패하게 한다.
     let lock = put(
-        &rig.proj
-            .join(".git/refs/heads/agentbridge/golden-gate.lock"),
+        &rig.proj.join(".git/refs/heads/ergane/golden-gate.lock"),
         "",
     );
     assert!(delete(&mut host, &main).await.is_err());
@@ -814,7 +813,7 @@ async fn sub_cleanup_failure_stops_delete() {
     assert!(!has_session(&rig, &ws, &main) && !has_session(&rig, &ws, &sub));
     assert!(!trash(&rig, &main).exists());
     let out = std::process::Command::new("git")
-        .args(["branch", "--list", "agentbridge/*"])
+        .args(["branch", "--list", "ergane/*"])
         .current_dir(&rig.proj)
         .output()
         .unwrap();

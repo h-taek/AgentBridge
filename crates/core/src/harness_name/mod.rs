@@ -2,7 +2,7 @@
 //!
 //! 주인: B3-2. 처리기·구현은 `sessions::register`가 공유 상태와 함께 건다.
 //!
-//! - 표시 이름은 `workspace.json`의 `title`이다. AgentBridge에서 바꾼 이름은 `title`과 '하니스에 넣지 않은 이름'
+//! - 표시 이름은 `workspace.json`의 `title`이다. Ergane에서 바꾼 이름은 `title`과 '하니스에 넣지 않은 이름'
 //!   (`pendingHarnessTitle`)에 먼저 적고 하니스에 넣는다. 넣을 곳(하니스 세션 id)이 아직 없으면 남겨 두고 생기면 넣는다.
 //!   넣기 전에는 하니스 이름으로 덮지 않는다. 넣지 못하면 하니스 이름으로 되돌리고 실패를 알린다.
 //! - 턴을 기록한 뒤(`SessionNames::refresh`) 넣지 않은 이름이 있으면 먼저 넣고, 없으면 하니스 이름을 읽어 맞춘다.
@@ -608,7 +608,7 @@ pub(crate) async fn flush(core: &Core, hub: &Hub, ws: &str, sid: &str) {
     }
 }
 
-/// AgentBridge에서 이름을 바꾼다: 먼저 적고 하니스에 넣는다. 넣지 못하면 되돌리고 `failed`.
+/// Ergane에서 이름을 바꾼다: 먼저 적고 하니스에 넣는다. 넣지 못하면 되돌리고 `failed`.
 pub(crate) async fn rename(
     core: &Core,
     hub: &Hub,

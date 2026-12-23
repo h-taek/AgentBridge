@@ -1,4 +1,4 @@
-//! 전역 스킬 3종 설치·조회·제거와 옛 `agentbridge` 스킬 정리(spec/04 1절, spec/02 4.5·4.6절).
+//! 전역 스킬 3종 설치·조회·제거와 옛 `ergane` 스킬 정리(spec/04 1절, spec/02 4.5·4.6절).
 
 use std::path::{Path, PathBuf};
 
@@ -6,6 +6,7 @@ use super::hooks::{is_real_dir, is_real_file};
 use crate::error::CoreError;
 use crate::fsutil::atomic_write_preserving;
 use crate::harness::Harness;
+use crate::legacy::names;
 use crate::paths::HomeEnv;
 use crate::protocol::InstallItem;
 use crate::templates::{
@@ -19,13 +20,14 @@ fn is_our_skill_content(home: &HomeEnv, dir_name: &str, content: &str) -> bool {
         || render_skill_by_name(dir_name, &home.installed_exe()).as_deref() == Some(content)
 }
 
-/// 표지 줄이 없던 옛 판의 `agentbridge-orchestration`·`agentbridge-memory-cleanup`도 앞머리 `name:`이 그 폴더 이름과 같으면
-/// 우리 것으로 본다(spec/03 12.2절). `agentbridge-cli`는 처음부터 표지가 있어 해당이 없다.
+/// 표지 줄이 없던 옛 판의 `ergane-orchestration`·`ergane-memory-cleanup`도 앞머리 `name:`이 그 폴더 이름과 같으면
+/// 우리 것으로 본다(spec/03 12.2절). `ergane-cli`는 처음부터 표지가 있어 해당이 없다.
 fn is_unmarked_old_skill(dir_name: &str, content: &str) -> bool {
-    matches!(
+    (matches!(
         dir_name,
         ORCHESTRATION_SKILL_DIR_NAME | CLEANUP_SKILL_DIR_NAME
-    ) && frontmatter_name(content) == Some(dir_name)
+    ) || names::UNMARKED_SKILL_DIRS.contains(&dir_name))
+        && frontmatter_name(content) == Some(dir_name)
 }
 
 /// 맨 앞 `---` 앞머리 안의 `name:` 값.
@@ -76,8 +78,8 @@ fn write_if_changed(path: &Path, content: &str) -> Result<bool, CoreError> {
     Ok(true)
 }
 
-/// 옛 `<skills_root>/agentbridge/SKILL.md`를 걷는다(spec/04 1절).
-/// 심볼릭 링크는 따라가지 않는다: `agentbridge`가 실제 폴더이고 `SKILL.md`가 일반 파일이며
+/// 옛 `<skills_root>/ergane/SKILL.md`를 걷는다(spec/04 1절).
+/// 심볼릭 링크는 따라가지 않는다: `ergane`가 실제 폴더이고 `SKILL.md`가 일반 파일이며
 /// 본문 끝에 버전 주석이 있을 때만 지운다. 폴더는 비었을 때만 지운다.
 pub fn remove_legacy_skill(skills_root: &Path) -> Option<PathBuf> {
     let dir = skills_root.join(LEGACY_SKILL_DIR_NAME);
@@ -102,8 +104,8 @@ pub fn remove_legacy_skill(skills_root: &Path) -> Option<PathBuf> {
 }
 
 /// 해당 하니스에 세 전역 스킬을 순서대로(`orchestration` → `cleanup` → `cli`) 설치하고
-/// 옛 `agentbridge` 스킬을 정리한다. 전역 스킬에 박히는 CLI 경로는 늘 설치본 경로다(spec/04 1절).
-/// 돌려주는 경로는 `agentbridge-cli/SKILL.md`다.
+/// 옛 `ergane` 스킬을 정리한다. 전역 스킬에 박히는 CLI 경로는 늘 설치본 경로다(spec/04 1절).
+/// 돌려주는 경로는 `ergane-cli/SKILL.md`다.
 pub fn install_skills(home: &HomeEnv, harness: Harness) -> Result<PathBuf, CoreError> {
     let cli_path = home.installed_exe();
     let mut cli_skill_path = skill_file_path(home, harness, SKILL_DIR_NAME);
@@ -122,7 +124,7 @@ pub fn install_skills(home: &HomeEnv, harness: Harness) -> Result<PathBuf, CoreE
     Ok(cli_skill_path)
 }
 
-/// 세 하니스의 `agentbridge-cli` 스킬 설치 상태를 읽는다(`install.status`·`status`용).
+/// 세 하니스의 `ergane-cli` 스킬 설치 상태를 읽는다(`install.status`·`status`용).
 pub fn inspect_skills(home: &HomeEnv) -> Vec<InstallItem> {
     Harness::ALL
         .into_iter()
@@ -142,7 +144,7 @@ pub fn inspect_skills(home: &HomeEnv) -> Vec<InstallItem> {
         .collect()
 }
 
-/// 세 하니스에서 우리 스킬 3종과 표지 있는 옛 `agentbridge` 스킬을 모두 걷는다.
+/// 세 하니스에서 우리 스킬 3종과 표지 있는 옛 `ergane` 스킬을 모두 걷는다.
 /// 비게 된 스킬 폴더만 지우고, 남의 파일이 든 폴더는 보존한다.
 pub fn uninstall_skills(home: &HomeEnv) -> Vec<PathBuf> {
     let mut removed = Vec::new();
@@ -150,6 +152,9 @@ pub fn uninstall_skills(home: &HomeEnv) -> Vec<PathBuf> {
         SKILL_DIR_NAME,
         ORCHESTRATION_SKILL_DIR_NAME,
         CLEANUP_SKILL_DIR_NAME,
+        names::CLI_SKILL_DIR,
+        names::UNMARKED_SKILL_DIRS[0],
+        names::UNMARKED_SKILL_DIRS[1],
     ];
 
     for harness in Harness::ALL {
@@ -194,19 +199,16 @@ mod tests {
         for (path, content) in [
             (
                 &old,
-                "# Old orchestration\n\n<!-- @agentbridge-skill-version 0.9.0 -->\n",
+                "# Old orchestration\n\n<!-- @ergane-skill-version 0.9.0 -->\n",
             ),
-            (
-                &cli,
-                "The installer uses `@agentbridge-skill-version 0.9.0`.\n",
-            ),
+            (&cli, "The installer uses `@ergane-skill-version 0.9.0`.\n"),
             (
                 &cleanup,
-                "<!-- @agentbridge-skill-version 0.9.0 -->\n\n# My skill\n",
+                "<!-- @ergane-skill-version 0.9.0 -->\n\n# My skill\n",
             ),
             (
                 &legacy,
-                "A marker looks like `<!-- @agentbridge-skill-version 0.9.0 -->`.\n",
+                "A marker looks like `<!-- @ergane-skill-version 0.9.0 -->`.\n",
             ),
         ] {
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -218,7 +220,7 @@ mod tests {
     }
 
     // 잡는 결함: 표지 줄이 없는 옛 오케스트레이션·정리 스킬이 uninstall 뒤에도 남는다. 같은 이름 폴더의 남의 스킬은 지키고,
-    // 이름이 맞아도 `agentbridge-cli`는 표지 없이 우리 것으로 보지 않는다.
+    // 이름이 맞아도 `ergane-cli`는 표지 없이 우리 것으로 보지 않는다.
     #[test]
     fn uninstall_removes_unmarked_old_skills_by_frontmatter_name() {
         let tmp = tempfile::tempdir().unwrap();
@@ -230,7 +232,7 @@ mod tests {
         for (path, content) in [
             (
                 &orchestration,
-                "---\nname: agentbridge-orchestration\ndescription: old\n---\n\n# Old\n",
+                "---\nname: ergane-orchestration\ndescription: old\n---\n\n# Old\n",
             ),
             (
                 &cleanup,
@@ -238,7 +240,7 @@ mod tests {
             ),
             (
                 &cli,
-                "---\nname: agentbridge-cli\ndescription: x\n---\n\n# No marker\n",
+                "---\nname: ergane-cli\ndescription: x\n---\n\n# No marker\n",
             ),
         ] {
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();

@@ -1,4 +1,4 @@
-//! `~/agentbridge/settings.json` 읽기·검증·쓰기·감시(spec/03 9절, spec/02 7절).
+//! `~/ergane/settings.json` 읽기·검증·쓰기·감시(spec/03 9절, spec/02 7절).
 //!
 //! - 파일은 점 구분 키의 평평한 JSON 객체다. 모르는 키는 무시하고, 쓸 때도 그대로 둔다.
 //! - JSON으로 읽히지 않으면 모든 키를 기본값으로 쓰고 `settings-invalid` 알림을 낸다. 이때 `set`은 거절한다.
@@ -211,7 +211,7 @@ const KEYS: &[KeyDef] = &[
     },
 ];
 
-/// 설정 파일 JSON Schema(`agentbridge settings-schema`, `settings.schema`).
+/// 설정 파일 JSON Schema(`ergane settings-schema`, `settings.schema`).
 pub fn schema_json() -> Value {
     let mut props = Map::new();
     for k in KEYS {
@@ -223,8 +223,8 @@ pub fn schema_json() -> Value {
     }
     serde_json::json!({
         "$schema": "http://json-schema.org/draft-07/schema#",
-        "title": "AgentBridge settings",
-        "description": "AgentBridge core settings (~/agentbridge/settings.json). Flat object with dotted keys.",
+        "title": "Ergane settings",
+        "description": "Ergane core settings (~/ergane/settings.json). Flat object with dotted keys.",
         "type": "object",
         "properties": Value::Object(props),
     })

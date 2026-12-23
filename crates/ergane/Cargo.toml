@@ -1,5 +1,5 @@
 [package]
-name = "agentbridge"
+name = "ergane"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -7,11 +7,11 @@ license.workspace = true
 publish.workspace = true
 
 [[bin]]
-name = "agentbridge"
+name = "ergane"
 path = "src/main.rs"
 
 [dependencies]
-agentbridge-core.workspace = true
+ergane-core.workspace = true
 tokio.workspace = true
 serde.workspace = true
 serde_json.workspace = true

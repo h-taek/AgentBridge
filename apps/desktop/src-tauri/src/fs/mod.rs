@@ -398,7 +398,7 @@ pub async fn run(
 
 /// 메인 웹뷰가 새 문서를 불러오면 앞 문서가 알린 것을 지운다.
 pub fn init<R: Runtime>(app: &AppHandle<R>) -> AppResult<()> {
-    let plugin = tauri::plugin::Builder::<R>::new("agentbridge-fs")
+    let plugin = tauri::plugin::Builder::<R>::new("ergane-fs")
         .on_page_load(|webview, payload| {
             if webview.label() == MAIN && payload.event() == PageLoadEvent::Started {
                 webview.state::<Client>().fs.page_loaded();

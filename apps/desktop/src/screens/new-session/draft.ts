@@ -2,7 +2,7 @@
 // 제출이 끝나야 글과 파일이 비워진다.
 import { createSignal } from 'solid-js';
 import { mediaSrc } from '../../core/mediaSrc';
-import type { Harness } from '@agentbridge/ui/protocol';
+import type { Harness } from '@ergane/ui/protocol';
 import { fsSize } from '../../panels/files/api';
 import { basename } from '../../state/actions';
 import { mediaKind } from '../../tabs/editor/media';

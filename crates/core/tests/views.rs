@@ -7,9 +7,9 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
-use agentbridge_core::contracts::{NewSession, PtyHandle};
-use agentbridge_core::types::SessionKind;
 use base64::Engine;
+use ergane_core::contracts::{NewSession, PtyHandle};
+use ergane_core::types::SessionKind;
 use fake_harness::{Rig, until};
 use serde_json::{Value, json};
 
@@ -115,7 +115,7 @@ async fn close_plan_late_attach_and_reserved_viewer_keep_session() {
             NewSession {
                 workspace_id: ws.clone(),
                 kind: SessionKind::Cli,
-                harness: Some(agentbridge_core::harness::Harness::Codex),
+                harness: Some(ergane_core::harness::Harness::Codex),
                 model: None,
                 effort: None,
                 title: Some("서브".into()),
@@ -232,7 +232,7 @@ async fn sub_session(rig: &Rig, ws: &str, open_tab_hosts: Vec<String>) -> String
             NewSession {
                 workspace_id: ws.to_owned(),
                 kind: SessionKind::Cli,
-                harness: Some(agentbridge_core::harness::Harness::Claude),
+                harness: Some(ergane_core::harness::Harness::Claude),
                 model: None,
                 effort: None,
                 title: None,

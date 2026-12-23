@@ -1,4 +1,4 @@
-//! `agentbridge serve`: 한 기기 하나(spec/03 2.1절).
+//! `ergane serve`: 한 기기 하나(spec/03 2.1절).
 
 mod common;
 
@@ -21,7 +21,7 @@ fn second_serve_exits_and_socket_is_private() {
     };
     let mut a = spawn();
     let mut b = spawn();
-    let sock = home.path().join("agentbridge/core.sock");
+    let sock = home.path().join("ergane/core.sock");
 
     let deadline = Instant::now() + Duration::from_secs(5);
     let (mut exited, mut running) = (vec![], vec![]);
@@ -82,8 +82,8 @@ fn signal_takes_core_down_cleanly() {
             .stderr(Stdio::null())
             .spawn()
             .unwrap();
-        let sock = home.path().join("agentbridge/core.sock");
-        let info = home.path().join("agentbridge/core.json");
+        let sock = home.path().join("ergane/core.sock");
+        let info = home.path().join("ergane/core.json");
         let deadline = Instant::now() + Duration::from_secs(5);
         while !(sock.exists() && info.exists()) {
             assert!(Instant::now() < deadline, "core가 5초 안에 떠야 한다");

@@ -1,4 +1,4 @@
-//! AgentBridge core 라이브러리. 에이전트 연결 로직 전부(spec/03 3절).
+//! Ergane core 라이브러리. 에이전트 연결 로직 전부(spec/03 3절).
 //!
 //! 모듈마다 `register(r: &mut Registry)`로 요청·명령·알림 단추·연결 이벤트와 다른 모듈이 쓸 구현을 건다.
 //! `register_all`이 모두 부르고, `start`가 기동 순서대로 core를 띄운다.
@@ -87,7 +87,7 @@ pub use crate::queues::{Lane, LockCtx, Queues};
 pub use crate::registry::Registry;
 
 /// 이 빌드의 버전. 배포본은 `<semver>`, 개발 빌드는 `<semver>+dev.<빌드 시각>`(spec/03 2.2절).
-pub const VERSION: &str = env!("AGENTBRIDGE_VERSION");
+pub const VERSION: &str = env!("ERGANE_VERSION");
 
 /// 마지막 화면이 떠난 뒤 내려가기까지 기다리는 시간(spec/03 2.1절).
 pub const IDLE_GRACE: Duration = Duration::from_secs(5);
@@ -159,7 +159,7 @@ pub fn register_all(r: &mut Registry) {
 #[derive(Debug, Clone)]
 pub struct StartOptions {
     pub home: HomeEnv,
-    /// 참이면 `~/agentbridge/dev`를 루트로 쓴다.
+    /// 참이면 `~/ergane/dev`를 루트로 쓴다.
     pub dev: bool,
     pub idle_grace: Duration,
     /// 참이면 `logs/core.log`를 프로세스 전역 로그로 건다(`serve`).

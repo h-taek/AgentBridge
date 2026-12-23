@@ -2,6 +2,6 @@
 import type { WorkspaceInfo } from "./WorkspaceInfo";
 
 /**
- * `workspace.list`: AgentBridge 저장소(`workspaces/`)에 있는 워크스페이스 전부(화면이 열었든 안 열었든). 최근에 바뀐 것부터.
+ * `workspace.list`: Ergane 저장소(`workspaces/`)에 있는 워크스페이스 전부(화면이 열었든 안 열었든). 최근에 바뀐 것부터.
  */
 export type WorkspaceListResult = { workspaces: Array<WorkspaceInfo>, };

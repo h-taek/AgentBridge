@@ -200,7 +200,7 @@ impl Access {
         self.workspaces.values().flatten().collect()
     }
 
-    /// core 홈: 설정 파일이 든 폴더(`~/agentbridge`).
+    /// core 홈: 설정 파일이 든 폴더(`~/ergane`).
     fn core_home(&self) -> Option<Root> {
         let home = self.settings.as_deref()?.parent()?;
         Root::new(home.to_path_buf())

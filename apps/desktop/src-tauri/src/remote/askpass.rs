@@ -13,7 +13,7 @@ use tokio::net::UnixListener;
 
 use super::wire::{line, read_json};
 
-pub const ENV: &str = "AGENTBRIDGE_ASKPASS_SOCK";
+pub const ENV: &str = "ERGANE_ASKPASS_SOCK";
 
 /// `ssh`가 부른 프로그램 노릇. 답을 표준 출력에 쓴다. 답이 없으면 실패로 끝나고 `ssh`는 그 방법을 포기한다.
 pub fn helper(sock: &str) -> i32 {

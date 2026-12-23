@@ -1,6 +1,6 @@
 // 고르기 칸이 쓰는 core 조회: 하니스별 모델표(models.table, `agent models`와 같은 조회)와 설치 상태(install.harnesses). 기기마다 한 벌이다.
 import { createSignal } from 'solid-js';
-import type { Harness, HarnessInstallInfo, HarnessModels } from '@agentbridge/ui/protocol';
+import type { Harness, HarnessInstallInfo, HarnessModels } from '@ergane/ui/protocol';
 import { request } from '../../core/client';
 import { LOCAL, type Device } from '../../core/ref';
 

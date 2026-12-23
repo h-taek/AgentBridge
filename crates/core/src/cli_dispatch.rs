@@ -83,9 +83,9 @@ const COMMANDS: &[(&str, &str)] = &[
 /// 사용법(끝 개행 없음). `uninstall`은 싣지 않는다.
 pub fn usage() -> String {
     let mut lines = vec![
-        "agentbridge — AgentBridge 맥락 읽기".to_owned(),
+        "ergane — Ergane 맥락 읽기".to_owned(),
         String::new(),
-        "사용법: agentbridge <명령>".to_owned(),
+        "사용법: ergane <명령>".to_owned(),
         String::new(),
     ];
     for (name, desc) in COMMANDS {
@@ -100,7 +100,7 @@ pub fn usage_result() -> CliRunResult {
     CliRunResult::err(format!("{}\n", usage()), 2)
 }
 
-/// 세션 신원(`AGENTBRIDGE_WS_SESSION`)이 있어야 하는 명령인가: `agent …`, `session new`.
+/// 세션 신원(`ERGANE_WS_SESSION`)이 있어야 하는 명령인가: `agent …`, `session new`.
 pub fn needs_identity(argv: &[String]) -> bool {
     let w = |i: usize| argv.get(i).map(String::as_str);
     w(0) == Some("agent") || (w(0) == Some("session") && w(1) == Some("new"))
@@ -178,7 +178,7 @@ pub(crate) async fn run(
     };
     if needs_identity(&argv) && session.session_id.is_none() {
         return Ok(CliRunResult::err(
-            "agentbridge: 이 세션의 신원을 알 수 없다\n",
+            "ergane: 이 세션의 신원을 알 수 없다\n",
             2,
         ));
     }

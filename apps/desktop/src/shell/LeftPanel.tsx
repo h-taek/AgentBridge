@@ -3,7 +3,7 @@
 // 묶음은 워크스페이스 경로로, 줄은 세션 id로 유지한다(목록이 새로 와도 접힘·펼침·이름 고치기가 남는다).
 // 키보드: 묶음 머리·세션 줄·서브 수는 Tab으로 닿고 Enter/Space로 연다. ↑↓로 줄 사이를 옮기고 Shift+F10·메뉴 키로 우클릭 메뉴.
 import { For, Show, createMemo, createSignal, onCleanup } from 'solid-js';
-import type { Harness, SessionListItem } from '@agentbridge/ui/protocol';
+import type { Harness, SessionListItem } from '@ergane/ui/protocol';
 import { conn, request } from '../core/client';
 import { isNoFolder, workspaceName } from './scratchpad';
 import { runCommand } from '../commands/registry';
@@ -601,7 +601,7 @@ function RenameInput(props: { entry: SessionEntry; text: string; onText: (t: str
 }
 
 /**
- * 프로젝트 삭제(spec/02 6.1절): 확인 창 뒤 이 프로젝트의 AgentBridge 데이터를 모두 지운다(workspace.delete — 세션마다
+ * 프로젝트 삭제(spec/02 6.1절): 확인 창 뒤 이 프로젝트의 Ergane 데이터를 모두 지운다(workspace.delete — 세션마다
  * session.delete와 같은 삭제, 그다음 워크스페이스 폴더). 사용자의 프로젝트 폴더는 그대로다. 탭이 열려 있으면 탭 닫기 확인
  * (돌던 세션·저장 안 한 파일)을 먼저 거친다. 다 지운 뒤에야 목록에서 뺀다(실패하면 목록에 남기고 사유를 알린다).
  */

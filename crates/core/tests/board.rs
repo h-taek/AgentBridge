@@ -5,9 +5,9 @@ mod fake_harness;
 
 use std::time::{Duration, SystemTime};
 
-use agentbridge_core::contracts::NewSession;
-use agentbridge_core::fsutil::iso_from;
-use agentbridge_core::types::SessionKind;
+use ergane_core::contracts::NewSession;
+use ergane_core::fsutil::iso_from;
+use ergane_core::types::SessionKind;
 use fake_harness::{Rig, until};
 use serde_json::{Value, json};
 
@@ -82,7 +82,7 @@ async fn board_selects_orders_and_hides_cards() {
             NewSession {
                 workspace_id: ws.clone(),
                 kind: SessionKind::Cli,
-                harness: Some(agentbridge_core::harness::Harness::Codex),
+                harness: Some(ergane_core::harness::Harness::Codex),
                 model: None,
                 effort: None,
                 title: None,

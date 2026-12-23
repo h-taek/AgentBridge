@@ -121,10 +121,10 @@ pub struct ConnInfo {
 /// CLI·훅 연결의 세션 신원(환경 변수에서 온 것).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SessionIdentity {
-    /// `AGENTBRIDGE_WS_DIR`.
+    /// `ERGANE_WS_DIR`.
     pub workspace_dir: PathBuf,
     pub workspace_id: String,
-    /// `AGENTBRIDGE_WS_SESSION`. 비었으면 없다. 있으면 경로 구분자가 없다(서버가 확인했다).
+    /// `ERGANE_WS_SESSION`. 비었으면 없다. 있으면 경로 구분자가 없다(서버가 확인했다).
     pub session_id: Option<String>,
 }
 

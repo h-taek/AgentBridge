@@ -8,8 +8,8 @@ const bundles = import.meta.glob('../../../../../packages/ui/dist/picker.js', { 
   () => Promise<string>
 >;
 
-export const AGENT_WORLD = 'agentbridge';
-export const AGENT_HANDLER = 'agentbridge';
+export const AGENT_WORLD = 'ergane';
+export const AGENT_HANDLER = 'ergane';
 
 export async function worldScript(): Promise<string> {
   const load = Object.values(bundles)[0];

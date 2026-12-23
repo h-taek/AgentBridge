@@ -1,4 +1,4 @@
-// 라이선스 페이지(목업 09 #p-lic): AgentBridge 라이선스(저장소 LICENSE)와 오픈소스 고지(리소스 NOTICE).
+// 라이선스 페이지(목업 09 #p-lic): Ergane 라이선스(저장소 LICENSE)와 오픈소스 고지(리소스 NOTICE).
 // 두 본문은 빌드 때 읽는다. 파일이 없으면 펼칠 때 안내가 보인다. NOTICE는 build-notice.mjs --desktop이 만든다.
 import { t } from '../../../i18n';
 import { Row, Expand, Section } from '../parts';
@@ -10,8 +10,8 @@ const notice = import.meta.glob('../../../../src-tauri/resources/NOTICE*', { que
 export function License() {
   return (
     <>
-      <Section title={t('settings.section.agentbridge')}>
-        <Row id="agentbridgeLicense" name={t('settings.row.agentbridgeLicense')} desc={t('settings.row.agentbridgeLicense.desc')}>
+      <Section title={t('settings.section.ergane')}>
+        <Row id="erganeLicense" name={t('settings.row.erganeLicense')} desc={t('settings.row.erganeLicense.desc')}>
           <Expand id="license" body={Object.values(license)[0]} missing="settings.license.missing" />
         </Row>
       </Section>

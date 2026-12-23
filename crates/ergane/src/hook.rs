@@ -1,14 +1,14 @@
 //! 훅 헬퍼(spec/03 10.3절): stdin(TTY면 빈 값, 아니면 최대 200ms·1MiB)을 읽어 `hook.event`로 core에 보내고,
 //! core가 준 응답 JSON을 stdout에 낸다. 붙지 못하거나 실패하면 spec/05 3.2절의 빈 응답을 낸다. 종료 코드는 늘 0.
-//! `AGENTBRIDGE_WS_DIR`가 없거나 저장소 루트 밖이면 stdin을 읽지 않고 바로 빈 응답을 낸다.
+//! `ERGANE_WS_DIR`가 없거나 저장소 루트 밖이면 stdin을 읽지 않고 바로 빈 응답을 낸다.
 
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use agentbridge_core::VERSION;
-use agentbridge_core::harness::Harness;
-use agentbridge_core::paths::{HomeEnv, Paths};
-use agentbridge_core::protocol::{
+use ergane_core::VERSION;
+use ergane_core::harness::Harness;
+use ergane_core::paths::{HomeEnv, Paths};
+use ergane_core::protocol::{
     ClientKind, HelloParams, HelloSession, HookEnv, HookEventParams, HookOutput, PROTOCOL,
 };
 use serde_json::Value;
@@ -99,7 +99,7 @@ fn ask_core(agent: Harness, event: &str, ws_dir: PathBuf) -> Option<Value> {
         client_id: None,
         session: Some(HelloSession {
             workspace_dir: ws_dir.to_string_lossy().into_owned(),
-            session_id: env_nonempty("AGENTBRIDGE_WS_SESSION"),
+            session_id: env_nonempty("ERGANE_WS_SESSION"),
         }),
     };
     let params = HookEventParams {
@@ -130,7 +130,7 @@ fn ask_core(agent: Harness, event: &str, ws_dir: PathBuf) -> Option<Value> {
 pub fn run(args: &[String]) -> i32 {
     let agent = arg(args, "--agent").as_deref().and_then(Harness::parse);
     let event = arg(args, "--event").unwrap_or_default();
-    let ws_dir = env_nonempty("AGENTBRIDGE_WS_DIR").map(PathBuf::from);
+    let ws_dir = env_nonempty("ERGANE_WS_DIR").map(PathBuf::from);
     let out = match agent {
         None => serde_json::to_value(HookOutput::default()).ok(),
         Some(a) => ws_dir

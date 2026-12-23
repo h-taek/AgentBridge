@@ -1,5 +1,5 @@
 // 화면 시험용 가짜 CoreApi. 요청은 이름으로 넘긴 함수가 답하고(없으면 시험이 실패하게 던진다), 이벤트는 emit으로 직접 쏜다.
-import type { MethodName, RequestParams, RequestResult, HostWorkspace } from '@agentbridge/ui/protocol';
+import type { MethodName, RequestParams, RequestResult, HostWorkspace } from '@ergane/ui/protocol';
 import type { CoreApi } from '../src/core/coreApi';
 import { CoreRequestError, type ConnectedInfo, type EventMethod, type EventParams } from '../src/core/coreClient';
 

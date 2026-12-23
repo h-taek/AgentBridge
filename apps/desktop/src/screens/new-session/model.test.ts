@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { ModelRow } from '@agentbridge/ui/protocol';
+import type { ModelRow } from '@ergane/ui/protocol';
 import ko from '../../i18n/newSession.ko.json';
 import en from '../../i18n/newSession.en.json';
 import { composePrompt, resolvePick, runSubmit, splitModels, type SubmitDeps } from './model';

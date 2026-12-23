@@ -1,7 +1,7 @@
 // 0.6.0 — 세션 목록을 웹뷰로 옮기면서, 트리가 공짜로 해주던 것(2단 접기, 부모 집계, 순서)을
 // 우리가 쥐게 됐다. 그 판정을 전부 여기 순수 함수에 두고 웹뷰는 받은 행을 그리기만 한다.
 import { strict as assert } from 'assert';
-import type { SessionActivity } from '@agentbridge/ui/protocol';
+import type { SessionActivity } from '@ergane/ui/protocol';
 import type { SessionEntry } from '../src/views/sessionTreeModel';
 import { buildSessionRows, needsTwistColumn, timeAgo } from '../src/views/sessionsViewModel';
 

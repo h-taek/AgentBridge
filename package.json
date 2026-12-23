@@ -1,17 +1,17 @@
 {
-  "name": "agentbridge",
-  "displayName": "AgentBridge",
+  "name": "ergane",
+  "displayName": "Ergane",
   "description": "%extension.description%",
   "version": "0.13.0",
   "publisher": "h-taek",
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "https://github.com/h-taek/AgentBridge.git"
+    "url": "https://github.com/h-taek/Ergane.git"
   },
-  "homepage": "https://github.com/h-taek/AgentBridge#readme",
+  "homepage": "https://github.com/h-taek/Ergane#readme",
   "bugs": {
-    "url": "https://github.com/h-taek/AgentBridge/issues"
+    "url": "https://github.com/h-taek/Ergane/issues"
   },
   "keywords": [
     "ai",
@@ -40,163 +40,163 @@
   "l10n": "./apps/extension/l10n",
   "main": "./apps/extension/out/extension.js",
   "activationEvents": [
-    "onWebviewPanel:agentbridge.chat"
+    "onWebviewPanel:ergane.chat"
   ],
   "contributes": {
     "viewsContainers": {
       "activitybar": [
         {
-          "id": "agentbridge",
-          "title": "AgentBridge",
+          "id": "ergane",
+          "title": "Ergane",
           "icon": "apps/extension/media/icon.svg"
         }
       ],
       "secondarySidebar": [
         {
-          "id": "agentbridge-board",
-          "title": "AgentBridge",
+          "id": "ergane-board",
+          "title": "Ergane",
           "icon": "apps/extension/media/icon.svg"
         }
       ]
     },
     "views": {
-      "agentbridge": [
+      "ergane": [
         {
-          "id": "agentbridge.sessions",
+          "id": "ergane.sessions",
           "name": "Sessions",
           "type": "webview"
         },
         {
           "type": "webview",
-          "id": "agentbridge.memoryPanel",
+          "id": "ergane.memoryPanel",
           "name": "Context"
         }
       ],
-      "agentbridge-board": [
+      "ergane-board": [
         {
           "type": "webview",
-          "id": "agentbridge.board",
+          "id": "ergane.board",
           "name": "Board"
         }
       ]
     },
     "commands": [
       {
-        "command": "agentbridge.newSession",
-        "title": "%agentbridge.newSession.title%",
+        "command": "ergane.newSession",
+        "title": "%ergane.newSession.title%",
         "icon": "$(add)"
       },
       {
-        "command": "agentbridge.newSessionFromTab",
-        "title": "%agentbridge.newSessionFromTab.title%",
+        "command": "ergane.newSessionFromTab",
+        "title": "%ergane.newSessionFromTab.title%",
         "icon": {
           "light": "apps/extension/media/icon-light.svg",
           "dark": "apps/extension/media/icon-dark.svg"
         }
       },
       {
-        "command": "agentbridge.refineMemory",
-        "title": "%agentbridge.refineMemory.title%",
+        "command": "ergane.refineMemory",
+        "title": "%ergane.refineMemory.title%",
         "icon": "$(sparkle)"
       },
       {
-        "command": "agentbridge.resetMemory",
-        "title": "%agentbridge.resetMemory.title%",
+        "command": "ergane.resetMemory",
+        "title": "%ergane.resetMemory.title%",
         "icon": "$(trash)"
       },
       {
-        "command": "agentbridge.renameSession",
-        "title": "%agentbridge.renameSession.title%",
+        "command": "ergane.renameSession",
+        "title": "%ergane.renameSession.title%",
         "icon": "$(edit)"
       },
       {
-        "command": "agentbridge.deleteSession",
-        "title": "%agentbridge.deleteSession.title%",
+        "command": "ergane.deleteSession",
+        "title": "%ergane.deleteSession.title%",
         "icon": "$(trash)"
       },
       {
-        "command": "agentbridge.openSession",
-        "title": "%agentbridge.openSession.title%"
+        "command": "ergane.openSession",
+        "title": "%ergane.openSession.title%"
       },
       {
-        "command": "agentbridge.selectSession",
-        "title": "%agentbridge.selectSession.title%",
+        "command": "ergane.selectSession",
+        "title": "%ergane.selectSession.title%",
         "icon": "$(history)"
       },
       {
-        "command": "agentbridge.refresh",
-        "title": "%agentbridge.refresh.title%",
+        "command": "ergane.refresh",
+        "title": "%ergane.refresh.title%",
         "icon": "$(refresh)"
       },
       {
-        "command": "agentbridge.openBoard",
-        "title": "%agentbridge.openBoard.title%",
+        "command": "ergane.openBoard",
+        "title": "%ergane.openBoard.title%",
         "icon": "$(robot)"
       },
       {
-        "command": "agentbridge.openHtmlViewer",
-        "title": "%agentbridge.openHtmlViewer.title%",
+        "command": "ergane.openHtmlViewer",
+        "title": "%ergane.openHtmlViewer.title%",
         "icon": "$(open-preview)"
       },
       {
-        "command": "agentbridge.closeHtmlViewer",
-        "title": "%agentbridge.closeHtmlViewer.title%",
+        "command": "ergane.closeHtmlViewer",
+        "title": "%ergane.closeHtmlViewer.title%",
         "icon": "$(go-to-file)"
       },
       {
-        "command": "agentbridge.openSettings",
-        "title": "%agentbridge.openSettings.title%"
+        "command": "ergane.openSettings",
+        "title": "%ergane.openSettings.title%"
       }
     ],
     "menus": {
       "editor/title": [
         {
-          "command": "agentbridge.newSessionFromTab",
+          "command": "ergane.newSessionFromTab",
           "group": "navigation@1"
         },
         {
-          "command": "agentbridge.openHtmlViewer",
+          "command": "ergane.openHtmlViewer",
           "when": "resourceExtname == .html && !activeCustomEditorId",
           "group": "navigation@2"
         },
         {
-          "command": "agentbridge.closeHtmlViewer",
-          "when": "activeCustomEditorId == agentbridge.htmlViewer",
+          "command": "ergane.closeHtmlViewer",
+          "when": "activeCustomEditorId == ergane.htmlViewer",
           "group": "navigation@2"
         }
       ],
       "view/title": [
         {
-          "command": "agentbridge.openBoard",
-          "when": "view == agentbridge.sessions",
+          "command": "ergane.openBoard",
+          "when": "view == ergane.sessions",
           "group": "navigation@0"
         },
         {
-          "command": "agentbridge.refresh",
-          "when": "view == agentbridge.sessions",
+          "command": "ergane.refresh",
+          "when": "view == ergane.sessions",
           "group": "navigation@1"
         },
         {
-          "command": "agentbridge.newSession",
-          "when": "view == agentbridge.sessions",
+          "command": "ergane.newSession",
+          "when": "view == ergane.sessions",
           "group": "navigation@2"
         },
         {
-          "command": "agentbridge.refineMemory",
-          "when": "view == agentbridge.memoryPanel",
+          "command": "ergane.refineMemory",
+          "when": "view == ergane.memoryPanel",
           "group": "navigation@1"
         },
         {
-          "command": "agentbridge.resetMemory",
-          "when": "view == agentbridge.memoryPanel",
+          "command": "ergane.resetMemory",
+          "when": "view == ergane.memoryPanel",
           "group": "navigation@2"
         }
       ]
     },
     "configuration": {
-      "title": "AgentBridge",
+      "title": "Ergane",
       "properties": {
-        "agentbridge.board.cardSize": {
+        "ergane.board.cardSize": {
           "type": "string",
           "enum": [
             "small",
@@ -205,24 +205,24 @@
           ],
           "default": "medium",
           "enumDescriptions": [
-            "%agentbridge.board.cardSize.enumDescription.small%",
-            "%agentbridge.board.cardSize.enumDescription.medium%",
-            "%agentbridge.board.cardSize.enumDescription.large%"
+            "%ergane.board.cardSize.enumDescription.small%",
+            "%ergane.board.cardSize.enumDescription.medium%",
+            "%ergane.board.cardSize.enumDescription.large%"
           ],
-          "description": "%agentbridge.board.cardSize.description%"
+          "description": "%ergane.board.cardSize.description%"
         },
-        "agentbridge.session.confirmClose": {
+        "ergane.session.confirmClose": {
           "type": "boolean",
           "default": true,
-          "description": "%agentbridge.session.confirmClose.description%"
+          "description": "%ergane.session.confirmClose.description%"
         }
       }
     },
     "keybindings": [],
     "customEditors": [
       {
-        "viewType": "agentbridge.htmlViewer",
-        "displayName": "%agentbridge.htmlViewer.displayName%",
+        "viewType": "ergane.htmlViewer",
+        "displayName": "%ergane.htmlViewer.displayName%",
         "selector": [
           {
             "filenamePattern": "*.html"
@@ -234,8 +234,8 @@
     "jsonValidation": [
       {
         "fileMatch": [
-          "**/agentbridge/settings.json",
-          "**/agentbridge/dev/settings.json"
+          "**/ergane/settings.json",
+          "**/ergane/dev/settings.json"
         ],
         "url": "./schemas/settings.schema.json"
       }
@@ -247,9 +247,9 @@
     "build": "pnpm -r build",
     "typecheck": "pnpm -r typecheck",
     "lint": "pnpm -r lint",
-    "compile": "pnpm --filter agentbridge-ext compile",
-    "test": "pnpm --filter agentbridge-ext test && pnpm --filter @agentbridge/desktop test && node --test 'scripts/*.test.mjs'",
-    "vscode:prepublish": "pnpm --filter agentbridge-ext run vscode:prepublish",
+    "compile": "pnpm --filter ergane-ext compile",
+    "test": "pnpm --filter ergane-ext test && pnpm --filter @ergane/desktop test && node --test 'scripts/*.test.mjs'",
+    "vscode:prepublish": "pnpm --filter ergane-ext run vscode:prepublish",
     "package": "vsce package --no-dependencies --target darwin-arm64 --changelog-path apps/extension/CHANGELOG.md",
     "package:desktop": "node scripts/package-desktop.mjs"
   },

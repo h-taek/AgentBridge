@@ -10,7 +10,7 @@
       "args": ["--extensionDevelopmentPath=${workspaceFolder}"],
       "outFiles": ["${workspaceFolder}/apps/extension/out/**/*.js"],
       // 개발 창의 익스텐션은 개발 core를 이 HOME에서 띄우고 붙는다(실제 하니스 설정과 떨어진 격리 HOME).
-      "env": { "AGENTBRIDGE_DEV_HOME": "${env:HOME}/agentbridge-devhome" },
+      "env": { "ERGANE_DEV_HOME": "${env:HOME}/ergane-devhome" },
       "preLaunchTask": "compile extension"
     }
   ]

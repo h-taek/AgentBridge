@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { MemoryEntry } from '@agentbridge/ui/protocol';
+import type { MemoryEntry } from '@ergane/ui/protocol';
 import { groupEntries, titleOf } from './model';
 
 const entry = (name: string, type: MemoryEntry['type'], pinned = false): MemoryEntry => ({

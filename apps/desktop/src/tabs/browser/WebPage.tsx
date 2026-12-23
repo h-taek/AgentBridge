@@ -5,7 +5,7 @@
 // - 웹 프로세스가 죽으면 웹뷰를 숨기고 '다시 불러오기'를 안내한다.
 // - 불러오는 동안 주소 칸 아래에 진행 막대를 그리고, 이동이 실패하면 웹뷰를 숨기고 '페이지를 열 수 없음'을 띄운다(spec/02 6.3절).
 import { createEffect, createMemo, createSignal, on, onCleanup, onMount, Show, untrack, type JSX } from 'solid-js';
-import { buildPagePrompt } from '@agentbridge/ui/payload';
+import { buildPagePrompt } from '@ergane/ui/payload';
 import { t } from '../../i18n';
 import { state } from '../../state/store';
 import { AddressBar } from './AddressBar';

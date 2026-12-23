@@ -28,7 +28,7 @@ pub struct Found {
     pub path: PathBuf,
     /// 찾은 뿌리(화면이 알린 경로).
     pub root: PathBuf,
-    /// 뿌리 폴더 이름부터 적은 경로(`01_AgentBridge/apps/x.ts`).
+    /// 뿌리 폴더 이름부터 적은 경로(`01_Ergane/apps/x.ts`).
     pub relative: String,
 }
 

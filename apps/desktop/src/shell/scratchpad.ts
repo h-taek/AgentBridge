@@ -1,5 +1,5 @@
 // '폴더 없음' 워크스페이스(spec/02 2.9절)의 화면 이름. 판정은 packages/ui의 함수 하나를 익스텐션과 같이 쓴다. 기기마다 하나씩 있다.
-import { isScratchpad, workspaceTitle } from '@agentbridge/ui/scratchpad'
+import { isScratchpad, workspaceTitle } from '@ergane/ui/scratchpad'
 import { connOf } from '../core/client'
 import { deviceOf, LOCAL, refOf, type Device } from '../core/ref'
 import { t } from '../i18n'

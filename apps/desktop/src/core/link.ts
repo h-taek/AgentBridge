@@ -20,7 +20,7 @@ import type {
   RequestResult,
   SessionCreateParams,
   Snapshot,
-} from '@agentbridge/ui/protocol';
+} from '@ergane/ui/protocol';
 
 export type ConnState = 'connecting' | 'ready' | 'confirm-replace' | 'waiting-replace' | 'update-needed' | 'failed';
 

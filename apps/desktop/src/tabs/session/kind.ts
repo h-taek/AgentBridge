@@ -1,6 +1,6 @@
 // 세션·터미널 탭 종류의 공통 정의: 제목, 되살리기, 닫기 확인(spec/02 2.2절), 창 닫기 확인에 모을 줄.
 import type { Component } from 'solid-js';
-import type { SessionListItem } from '@agentbridge/ui/protocol';
+import type { SessionListItem } from '@ergane/ui/protocol';
 import { request } from '../../core/client';
 import { LOCAL } from '../../core/ref';
 import { deviceOfSession } from '../../core/sessionDevice';

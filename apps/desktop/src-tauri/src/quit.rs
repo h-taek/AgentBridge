@@ -683,11 +683,11 @@ mod tests {
             };
             b.register()
         };
-        let base = with_answer(c"AgentBridgeQuitTestBase");
-        let inherits = ClassBuilder::new(c"AgentBridgeQuitTestInherits", base)
+        let base = with_answer(c"ErganeQuitTestBase");
+        let inherits = ClassBuilder::new(c"ErganeQuitTestInherits", base)
             .unwrap()
             .register();
-        let own = with_answer(c"AgentBridgeQuitTestOwn");
+        let own = with_answer(c"ErganeQuitTestOwn");
         for class in [inherits, own] {
             unsafe { should_terminate::hook_class(class as *const AnyClass as *mut AnyClass) }
                 .unwrap();

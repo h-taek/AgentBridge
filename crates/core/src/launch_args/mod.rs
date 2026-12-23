@@ -82,7 +82,7 @@ fn extract_config_key(raw_value: &str) -> &str {
     }
 }
 
-/// 사용자 실행 인자에서 AgentBridge가 정하는 옵션·설정 키·위치 인자를 걸러낸다(spec/02 2.3절).
+/// 사용자 실행 인자에서 Ergane가 정하는 옵션·설정 키·위치 인자를 걸러낸다(spec/02 2.3절).
 pub fn filter_launch_args<S: AsRef<str>>(harness: Harness, args: &[S]) -> FilteredLaunchArgs {
     let mut kept = Vec::new();
     let mut dropped = Vec::new();
@@ -190,7 +190,7 @@ pub fn notify_dropped(core: &Core, harness: Harness, dropped: &[String]) {
             kind: NoticeKind::LaunchArgsDropped,
             harness: Some(harness),
             message: format!(
-                "{harness} 실행 인자 중 {joined}는 AgentBridge가 정하는 값이라 빼고 띄웠다."
+                "{harness} 실행 인자 중 {joined}는 Ergane가 정하는 값이라 빼고 띄웠다."
             ),
             actions: vec![],
         }),

@@ -83,7 +83,7 @@ impl Drop for Pending {
     }
 }
 fn disconnected() -> CliRunResult {
-    CliRunResult::err("agentbridge: 데스크톱 앱 연결이 끊겼다.\n", 2)
+    CliRunResult::err("ergane: 데스크톱 앱 연결이 끊겼다.\n", 2)
 }
 
 async fn command(ctx: CliCtx, args: Vec<String>, table: Table) -> CliRunResult {
@@ -93,7 +93,7 @@ async fn command(ctx: CliCtx, args: Vec<String>, table: Table) -> CliRunResult {
             .any(|(s, _)| s.split_whitespace().next() == Some(a.as_str()))
     });
     if !valid {
-        let mut out = String::from("사용법: agentbridge browser <동작>\n\n");
+        let mut out = String::from("사용법: ergane browser <동작>\n\n");
         for (name, desc) in COMMANDS {
             out.push_str(&format!("  {name} — {desc}\n"));
         }
@@ -157,7 +157,7 @@ async fn command(ctx: CliCtx, args: Vec<String>, table: Table) -> CliRunResult {
             exit_code: r.exit_code,
         },
         Ok(Err(_)) => disconnected(),
-        Err(_) => CliRunResult::err("agentbridge: 브라우저 조작의 기다림 한도를 넘었다.\n", 2),
+        Err(_) => CliRunResult::err("ergane: 브라우저 조작의 기다림 한도를 넘었다.\n", 2),
     }
 }
 
@@ -360,7 +360,7 @@ mod tests {
             .unwrap();
         assert_eq!(
             (r.exit_code, r.stderr.as_str()),
-            (2, "agentbridge: 데스크톱 앱 연결이 끊겼다.\n")
+            (2, "ergane: 데스크톱 앱 연결이 끊겼다.\n")
         );
     }
     // 잡는 결함: 다른 화면이나 모르는 요청의 결과가 기다리던 명령을 끝낸다.

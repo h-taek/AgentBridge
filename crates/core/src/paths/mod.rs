@@ -1,4 +1,4 @@
-//! 저장 루트 `~/agentbridge`(개발 빌드는 `~/agentbridge/dev`)와 그 아래 경로(spec/03 6.2절),
+//! 저장 루트 `~/ergane`(개발 빌드는 `~/ergane/dev`)와 그 아래 경로(spec/03 6.2절),
 //! 옛 루트 `~/.agentbridge`, 하니스 폴더 위치.
 //!
 //! 모든 경로는 `HOME`(과 codex의 `CODEX_HOME`, claude의 `CLAUDE_CONFIG_DIR`)에서 계산한다.
@@ -66,24 +66,24 @@ impl HomeEnv {
         self.home.join(".agents")
     }
 
-    /// 설치본 저장 루트 `~/agentbridge`.
+    /// 설치본 저장 루트 `~/ergane`.
     pub fn installed_root(&self) -> PathBuf {
-        self.home.join("agentbridge")
+        self.home.join("ergane")
     }
 
-    /// 개발 빌드 저장 루트 `~/agentbridge/dev`.
+    /// 개발 빌드 저장 루트 `~/ergane/dev`.
     pub fn dev_root(&self) -> PathBuf {
         self.installed_root().join("dev")
     }
 
     /// 옛 루트 `~/.agentbridge`.
     pub fn legacy_root(&self) -> PathBuf {
-        self.home.join(".agentbridge")
+        self.home.join(crate::legacy::names::DOT_ROOT)
     }
 
-    /// 설치본 실행 파일 `~/agentbridge/bin/agentbridge`. 전역 훅·스킬·허용 규칙이 가리킨다(개발 core도 같다).
+    /// 설치본 실행 파일 `~/ergane/bin/ergane`. 전역 훅·스킬·허용 규칙이 가리킨다(개발 core도 같다).
     pub fn installed_exe(&self) -> PathBuf {
-        self.installed_root().join("bin").join("agentbridge")
+        self.installed_root().join("bin").join("ergane")
     }
 }
 
@@ -104,7 +104,7 @@ impl Paths {
         Paths { root, dev }
     }
 
-    /// `AGENTBRIDGE_WS_DIR`에서 루트와 워크스페이스 id를 얻는다. 모양이 `<루트>/workspaces/<id>`이고
+    /// `ERGANE_WS_DIR`에서 루트와 워크스페이스 id를 얻는다. 모양이 `<루트>/workspaces/<id>`이고
     /// 루트가 설치본·개발 루트 중 하나일 때만 받는다.
     pub fn from_ws_dir(home: &HomeEnv, ws_dir: &Path) -> Option<(Paths, String)> {
         let id = single_component(ws_dir.file_name().map(Path::new)?)?;
@@ -316,7 +316,7 @@ impl Paths {
     /// claude 지시문 파일.
     pub fn claude_instructions_md(&self, workspace_id: &str, session_id: &str) -> PathBuf {
         self.session_dir(workspace_id, session_id)
-            .join("agentbridge-instructions.md")
+            .join("ergane-instructions.md")
     }
     /// agy 지시문 폴더(`--add-dir`로 넘긴다).
     pub fn agy_instructions_dir(&self, workspace_id: &str, session_id: &str) -> PathBuf {
@@ -348,18 +348,14 @@ mod tests {
     fn ws_dir_must_be_workspace_under_a_root() {
         let home = HomeEnv::isolated(Path::new("/h"));
         let (p, id) =
-            Paths::from_ws_dir(&home, Path::new("/h/agentbridge/workspaces/app-1a2b")).unwrap();
+            Paths::from_ws_dir(&home, Path::new("/h/ergane/workspaces/app-1a2b")).unwrap();
         assert_eq!((p.is_dev(), id.as_str()), (false, "app-1a2b"));
-        assert_eq!(p.core_sock(), Path::new("/h/agentbridge/core.sock"));
+        assert_eq!(p.core_sock(), Path::new("/h/ergane/core.sock"));
         let (p, _) =
-            Paths::from_ws_dir(&home, Path::new("/h/agentbridge/dev/workspaces/app-1a2b")).unwrap();
-        assert_eq!(p.core_sock(), Path::new("/h/agentbridge/dev/core.sock"));
-        assert!(
-            Paths::from_ws_dir(&home, Path::new("/elsewhere/agentbridge/workspaces/x")).is_none()
-        );
-        assert!(
-            Paths::from_ws_dir(&home, Path::new("/h/agentbridge/workspaces/x/sessions")).is_none()
-        );
-        assert!(Paths::from_ws_dir(&home, Path::new("/h/agentbridge/workspaces/..")).is_none());
+            Paths::from_ws_dir(&home, Path::new("/h/ergane/dev/workspaces/app-1a2b")).unwrap();
+        assert_eq!(p.core_sock(), Path::new("/h/ergane/dev/core.sock"));
+        assert!(Paths::from_ws_dir(&home, Path::new("/elsewhere/ergane/workspaces/x")).is_none());
+        assert!(Paths::from_ws_dir(&home, Path::new("/h/ergane/workspaces/x/sessions")).is_none());
+        assert!(Paths::from_ws_dir(&home, Path::new("/h/ergane/workspaces/..")).is_none());
     }
 }

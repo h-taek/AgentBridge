@@ -1,7 +1,7 @@
 // 컨텍스트 페이지(목업 09 #p-ctx): core 설정. 깨진 파일이면 모든 입력을 막는다(명세 7절 •2).
 // 우선순위는 칩을 끌어 순서를 바꾸고, 고정이면 하니스 하나만 고르는 줄이 보인다.
 import { For, Show, createSignal } from 'solid-js';
-import type { Harness, RefinePolicy, AssistantDetail, SettingsPatch } from '@agentbridge/ui/protocol';
+import type { Harness, RefinePolicy, AssistantDetail, SettingsPatch } from '@ergane/ui/protocol';
 import { t } from '../../../i18n';
 import { toast } from '../../../overlays';
 import { Select } from '../../../ui/controls';

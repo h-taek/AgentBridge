@@ -31,24 +31,24 @@ struct Request {
     shot: Option<String>,
 }
 
-/// 개발 HOME. `AGENTBRIDGE_DEV_HOME`이 있으면 그것이고, 없으면 `$HOME/agentbridge-devhome`이다
+/// 개발 HOME. `ERGANE_DEV_HOME`이 있으면 그것이고, 없으면 `$HOME/ergane-devhome`이다
 /// (`apps/desktop/scripts/dev.mjs`·`scripts/probe-desktop.mjs`와 같은 규칙, `scripts/dev-home.mjs`).
 fn dev_home_from(dev_home: Option<OsString>, home: Option<OsString>) -> Option<PathBuf> {
     match dev_home.filter(|v| !v.is_empty()) {
         Some(dev_home) => Some(PathBuf::from(dev_home)),
         None => home
             .filter(|v| !v.is_empty())
-            .map(|home| PathBuf::from(home).join("agentbridge-devhome")),
+            .map(|home| PathBuf::from(home).join("ergane-devhome")),
     }
 }
 
-/// 개발 core 루트(`<개발 HOME>/agentbridge/dev`).
+/// 개발 core 루트(`<개발 HOME>/ergane/dev`).
 fn dev_root() -> Option<PathBuf> {
     dev_home_from(
-        std::env::var_os("AGENTBRIDGE_DEV_HOME"),
+        std::env::var_os("ERGANE_DEV_HOME"),
         std::env::var_os("HOME"),
     )
-    .map(|home| home.join("agentbridge/dev"))
+    .map(|home| home.join("ergane/dev"))
 }
 
 fn my_uid() -> u32 {
@@ -459,11 +459,11 @@ mod tests {
         );
         assert_eq!(
             dev_home_from(None, os("/Users/x")),
-            Some("/Users/x/agentbridge-devhome".into())
+            Some("/Users/x/ergane-devhome".into())
         );
         assert_eq!(
             dev_home_from(os(""), os("/Users/x")),
-            Some("/Users/x/agentbridge-devhome".into())
+            Some("/Users/x/ergane-devhome".into())
         );
         assert_eq!(dev_home_from(None, None), None);
     }

@@ -1,5 +1,5 @@
 // 새 세션 화면의 순수 로직: 모델 목록 나누기·고른 값 풀기·첫 지시 만들기·제출 순서. 화면과 core·store는 deps로 받는다.
-import type { Harness, ModelRow } from '@agentbridge/ui/protocol';
+import type { Harness, ModelRow } from '@ergane/ui/protocol';
 import type { PendingSession } from '../../state/model';
 
 export const HARNESSES: readonly Harness[] = ['claude', 'codex', 'agy'];

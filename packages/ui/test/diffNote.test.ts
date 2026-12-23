@@ -7,10 +7,10 @@ const base = { file: 'src/a.ts', startLine: 3, endLine: 5, side: 'new' as const,
 describe('diffNote.buildDiffNotePrompt', () => {
   it('블록이 앞, 메모가 뒤에 온다', () => {
     const out = buildDiffNotePrompt(base);
-    assert.ok(out.startsWith('<agentbridge-diff-note>\n'));
-    const close = out.indexOf('</agentbridge-diff-note>');
+    assert.ok(out.startsWith('<ergane-diff-note>\n'));
+    const close = out.indexOf('</ergane-diff-note>');
     assert.ok(close > 0);
-    assert.equal(out.slice(close + '</agentbridge-diff-note>'.length), '\n이름을 바꿔 줘');
+    assert.equal(out.slice(close + '</ergane-diff-note>'.length), '\n이름을 바꿔 줘');
   });
 
   it('파일, 줄, 코드 세 줄을 채운다', () => {
@@ -27,7 +27,7 @@ describe('diffNote.buildDiffNotePrompt', () => {
 
   it('메모가 비어 있으면 블록만 보낸다', () => {
     const out = buildDiffNotePrompt({ ...base, note: '' });
-    assert.ok(out.endsWith('</agentbridge-diff-note>'));
+    assert.ok(out.endsWith('</ergane-diff-note>'));
   });
 
   it('코드가 200자이면 말줄임표가 없고 201자이면 200자에서 자르고 …을 붙인다', () => {

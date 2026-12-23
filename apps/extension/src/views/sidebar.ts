@@ -3,7 +3,7 @@ import type { CoreApi } from '../core/coreApi';
 import { assetRootUri } from '../core/assetRoot';
 import * as notifications from '../core/notifications';
 import { migrateLegacySettings, openSettingsFile } from '../settings/config';
-import { buildViewerPrompt } from '@agentbridge/ui/payload';
+import { buildViewerPrompt } from '@ergane/ui/payload';
 import * as output from '../log/output';
 import { SessionsViewProvider } from './sessionsView';
 import { MemoryPanelProvider } from './memoryPanel';
@@ -15,7 +15,7 @@ import { deleteSessionCommand, renameSessionCommand } from './sessionCommands';
 
 /**
  * 사이드바(세션 목록·사용량 줄·Context·보드)·뷰어·설정·알림 등록(spec/03 13.1절).
- * @param settingsFile core 동작 설정 파일(개발 창은 개발 core의 것) — 'AgentBridge: Open Settings'가 연다.
+ * @param settingsFile core 동작 설정 파일(개발 창은 개발 core의 것) — 'Ergane: Open Settings'가 연다.
  */
 export function registerSidebar(context: vscode.ExtensionContext, api: CoreApi, settingsFile: string): void {
   const assets = assetRootUri(context.extensionUri);
@@ -27,7 +27,7 @@ export function registerSidebar(context: vscode.ExtensionContext, api: CoreApi, 
   const openSettings = (): Thenable<unknown> => openSettingsFile(settingsFile);
   sub(
     api.on('notice', (n) => void notifications.showNotice(n, api, openSettings)),
-    vscode.commands.registerCommand('agentbridge.openSettings', openSettings),
+    vscode.commands.registerCommand('ergane.openSettings', openSettings),
   );
 
   // ── 옛 VS Code 설정 → settings.json (파일이 없을 때만 core가 받는다) ──
@@ -39,9 +39,9 @@ export function registerSidebar(context: vscode.ExtensionContext, api: CoreApi, 
 
   // ── 세션 목록 ──
   const sessionsView = new SessionsViewProvider(assets, api, context.workspaceState, {
-    open: (s) => void vscode.commands.executeCommand('agentbridge.openSession', { sessionId: s.sessionId }),
-    rename: (s) => void vscode.commands.executeCommand('agentbridge.renameSession', { sessionId: s.sessionId }),
-    delete: (s) => void vscode.commands.executeCommand('agentbridge.deleteSession', { sessionId: s.sessionId }),
+    open: (s) => void vscode.commands.executeCommand('ergane.openSession', { sessionId: s.sessionId }),
+    rename: (s) => void vscode.commands.executeCommand('ergane.renameSession', { sessionId: s.sessionId }),
+    delete: (s) => void vscode.commands.executeCommand('ergane.deleteSession', { sessionId: s.sessionId }),
   });
   sub(
     vscode.window.registerWebviewViewProvider(SessionsViewProvider.viewType, sessionsView, {
@@ -77,20 +77,20 @@ export function registerSidebar(context: vscode.ExtensionContext, api: CoreApi, 
       supportsMultipleEditorsPerDocument: false,
     }),
     htmlViewer,
-    vscode.commands.registerCommand('agentbridge.openHtmlViewer', async () => {
+    vscode.commands.registerCommand('ergane.openHtmlViewer', async () => {
       const uri = vscode.window.activeTextEditor?.document.uri;
       if (!uri) return;
       // 원격은 범위 밖이다 — 웹뷰와 core가 다른 기계에서 돌아 127.0.0.1이 서로 다른 곳을 가리킨다.
       if (vscode.env.remoteName) {
         void vscode.window.showWarningMessage(
-          vscode.l10n.t('AgentBridge: the HTML viewer runs on local workspaces only.'),
+          vscode.l10n.t('Ergane: the HTML viewer runs on local workspaces only.'),
         );
         return;
       }
       await vscode.commands.executeCommand('vscode.openWith', uri, HtmlViewerProvider.viewType);
       await closeTabsFor(uri, 'text');
     }),
-    vscode.commands.registerCommand('agentbridge.closeHtmlViewer', async () => {
+    vscode.commands.registerCommand('ergane.closeHtmlViewer', async () => {
       // activeCustomEditorId는 어느 뷰 타입인지만 알려준다. 무엇을 열고 있는지는 뷰어가 안다.
       const target = htmlViewer.activeTarget();
       if (!target) return;
@@ -101,12 +101,12 @@ export function registerSidebar(context: vscode.ExtensionContext, api: CoreApi, 
 
   // ── 명령 ──
   sub(
-    vscode.commands.registerCommand('agentbridge.refresh', () => sessionsView.refreshAll()),
-    vscode.commands.registerCommand('agentbridge.openBoard', () => vscode.commands.executeCommand('agentbridge.board.focus')),
-    vscode.commands.registerCommand('agentbridge.refineMemory', () => memoryView.runRefine()),
-    vscode.commands.registerCommand('agentbridge.resetMemory', () => memoryView.runReset()),
-    vscode.commands.registerCommand('agentbridge.renameSession', (ref?: { sessionId: string }) => renameSessionCommand(api, ref)),
-    vscode.commands.registerCommand('agentbridge.deleteSession', (ref?: { sessionId: string }) => deleteSessionCommand(api, ref)),
+    vscode.commands.registerCommand('ergane.refresh', () => sessionsView.refreshAll()),
+    vscode.commands.registerCommand('ergane.openBoard', () => vscode.commands.executeCommand('ergane.board.focus')),
+    vscode.commands.registerCommand('ergane.refineMemory', () => memoryView.runRefine()),
+    vscode.commands.registerCommand('ergane.resetMemory', () => memoryView.runReset()),
+    vscode.commands.registerCommand('ergane.renameSession', (ref?: { sessionId: string }) => renameSessionCommand(api, ref)),
+    vscode.commands.registerCommand('ergane.deleteSession', (ref?: { sessionId: string }) => deleteSessionCommand(api, ref)),
   );
 }
 

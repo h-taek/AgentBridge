@@ -1,9 +1,9 @@
 // 데스크톱 앱 설치 파일(dmg)을 만든다(배포용, 발행은 하지 않는다). 익스텐션 vsix처럼 결과는 저장소 루트에 놓인다.
 //   1. core 실행 파일을 배포 버전으로 만들어 데스크톱 자리에 둔다(build-core.mjs --desktop --dist)
 //   2. 데스크톱 앱 묶음용 오픈소스 고지를 만든다(build-notice.mjs --desktop)
-//   3. tauri build --bundles dmg → apps/desktop/src-tauri/target/release/bundle/dmg/AgentBridge_<ver>_aarch64.dmg
+//   3. tauri build --bundles dmg → apps/desktop/src-tauri/target/release/bundle/dmg/Ergane_<ver>_aarch64.dmg
 //      (CI=true: dmg 창 배치를 Finder에 AppleScript로 시키는 단계를 건너뛴다. 화면 없는 셸에서도 만들어진다)
-//   4. 그 dmg를 저장소 루트의 agentbridge-desktop-darwin-arm64-<ver>.dmg로 옮겨 둔다
+//   4. 그 dmg를 저장소 루트의 ergane-desktop-darwin-arm64-<ver>.dmg로 옮겨 둔다
 //   5. 업데이트 서명 키가 키체인에 있으면(spec/03 14절) 앱도 남겨(--bundles app,dmg) 공증 표를 붙인 앱을 .app.tar.gz로 묶고
 //      `tauri signer sign`으로 .sig를 만든 뒤 latest.json을 쓴다. 셋 다 저장소 루트에 놓인다. 키가 없으면 dmg만 만든다.
 //      키: 키체인 일반 암호 TAURI_SIGNING_PRIVATE_KEY(비밀키 파일 내용) · TAURI_SIGNING_PRIVATE_KEY_PASSWORD
@@ -50,22 +50,22 @@ console.log(`package-desktop: 자동 업데이트 묶음 ${updates ? '만듦' : 
 
 run('node', ['scripts/build-core.mjs', '--desktop', '--dist']);
 if (identity) {
-  const core = join(repo, 'apps/desktop/src-tauri/bin/agentbridge');
+  const core = join(repo, 'apps/desktop/src-tauri/bin/ergane');
   run('codesign', ['--force', '--options', 'runtime', '--timestamp', '--sign', identity, core]);
 }
 run('node', ['scripts/build-notice.mjs', '--desktop']);
-const tauriArgs = ['--filter', '@agentbridge/desktop', 'tauri', 'build', '--bundles', updates ? 'app,dmg' : 'dmg'];
+const tauriArgs = ['--filter', '@ergane/desktop', 'tauri', 'build', '--bundles', updates ? 'app,dmg' : 'dmg'];
 if (identity) tauriArgs.push('--config', JSON.stringify({ bundle: { macOS: { signingIdentity: identity } } }));
 run('pnpm', tauriArgs, { CI: 'true' });
 
-const built = join(repo, `apps/desktop/src-tauri/target/release/bundle/dmg/AgentBridge_${version}_aarch64.dmg`);
+const built = join(repo, `apps/desktop/src-tauri/target/release/bundle/dmg/Ergane_${version}_aarch64.dmg`);
 if (!existsSync(built)) throw new Error(`dmg가 없다: ${built}`);
 // 묶음 전체(Info.plist·리소스 포함)가 서명됐는지 dmg 안의 앱으로 본다(dmg만 만들면 tauri가 bundle/macos의 앱을 지운다).
 // 실행 파일만 서명된 묶음은 여기서 실패한다.
-const mount = mkdtempSync(join(tmpdir(), 'agentbridge-dmg-'));
+const mount = mkdtempSync(join(tmpdir(), 'ergane-dmg-'));
 run('diskutil', ['image', 'attach', '--readOnly', '--mountOptions', 'nobrowse', '--mountPoint', mount, built]);
 try {
-  run('codesign', ['--verify', '--deep', '--strict', '--verbose=2', join(mount, 'AgentBridge.app')]);
+  run('codesign', ['--verify', '--deep', '--strict', '--verbose=2', join(mount, 'Ergane.app')]);
 } finally {
   run('diskutil', ['eject', mount]);
   rmSync(mount, { recursive: true, force: true });
@@ -82,14 +82,14 @@ console.log(`package-desktop: ${out}`);
 
 if (updates) {
   // 공증은 dmg로 냈다. 표는 dmg 안의 앱(같은 서명)에도 나오므로 묶기 전에 앱에 붙인다 — 업데이트로 받은 앱도 처음 열 때 막히지 않게.
-  const app = join(repo, 'apps/desktop/src-tauri/target/release/bundle/macos/AgentBridge.app');
+  const app = join(repo, 'apps/desktop/src-tauri/target/release/bundle/macos/Ergane.app');
   if (!existsSync(app)) throw new Error(`앱이 없다: ${app}`);
   if (identity) run('xcrun', ['stapler', 'staple', app]);
-  // 업데이터는 묶음의 첫 경로 칸(AgentBridge.app)을 떼고 푼다. macOS 확장 속성 파일(._*)은 넣지 않는다.
+  // 업데이터는 묶음의 첫 경로 칸(Ergane.app)을 떼고 푼다. macOS 확장 속성 파일(._*)은 넣지 않는다.
   const archive = join(repo, assetName(version, 'app.tar.gz'));
   rmSync(archive, { force: true });
-  run('tar', ['-czf', archive, '-C', join(app, '..'), 'AgentBridge.app'], { COPYFILE_DISABLE: '1' });
-  run('pnpm', ['--filter', '@agentbridge/desktop', 'tauri', 'signer', 'sign', archive], {
+  run('tar', ['-czf', archive, '-C', join(app, '..'), 'Ergane.app'], { COPYFILE_DISABLE: '1' });
+  run('pnpm', ['--filter', '@ergane/desktop', 'tauri', 'signer', 'sign', archive], {
     TAURI_SIGNING_PRIVATE_KEY: updateKey,
     TAURI_SIGNING_PRIVATE_KEY_PASSWORD: updateKeyPassword,
   });

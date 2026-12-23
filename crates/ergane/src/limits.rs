@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use agentbridge_core::cli_dispatch::wait_for_secs;
+use ergane_core::cli_dispatch::wait_for_secs;
 
 const DEFAULT: Duration = Duration::from_secs(10);
 const LONG: Duration = Duration::from_secs(30);
@@ -19,7 +19,7 @@ pub fn limit_for(argv: &[String]) -> Result<Duration, String> {
             let secs = wait_for_secs(argv)?.unwrap_or(CHECK_DEFAULT_FOR);
             Duration::from_secs(secs + 10)
         }
-        (Some("browser"), _) => agentbridge_core::browser::limit(&argv[1..]),
+        (Some("browser"), _) => ergane_core::browser::limit(&argv[1..]),
         _ => DEFAULT,
     })
 }

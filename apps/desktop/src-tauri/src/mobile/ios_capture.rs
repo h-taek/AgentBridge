@@ -755,7 +755,7 @@ fn capture_thread(
 ) {
     load_frameworks();
     let queue =
-        Queue(unsafe { dispatch_queue_create(c"agentbridge.mobile.frame".as_ptr(), null()) });
+        Queue(unsafe { dispatch_queue_create(c"ergane.mobile.frame".as_ptr(), null()) });
     let setup = autoreleasepool(
         |_| -> Result<(Id, Vec<SurfaceSize>, Vec<Registration>), String> {
             let device =

@@ -1,8 +1,8 @@
 ---
-name: agentbridge-memory-cleanup
+name: ergane-memory-cleanup
 description: >-
   Use only when the user asks to clean up, refresh, prune, deduplicate or merge
-  AgentBridge long-term memory — "기억 정리해", "메모리 중복 합쳐", "오래된 기억
+  Ergane long-term memory — "기억 정리해", "메모리 중복 합쳐", "오래된 기억
   지워", "기억 최신화해", "clean up memory". Works on the memory files directly:
   reads the global memory and every project's memory, checks facts against the
   current code, rewrites descriptions and bodies into the memory format, shows a
@@ -11,9 +11,9 @@ description: >-
   end.
 ---
 
-# Cleaning up AgentBridge memory
+# Cleaning up Ergane memory
 
-Open the `agentbridge-cli` skill before this one — command usage lives there,
+Open the `ergane-cli` skill before this one — command usage lives there,
 and this skill does not repeat it.
 
 ## What this does
@@ -30,7 +30,7 @@ exactly these gaps. This skill reads the whole memory at once and fixes them.
 - The target is the global memory and the memory of every project. It is the
   same no matter which project this session was opened in. The IR (the
   compacted working state) is not a target.
-- Work on the files directly. Do not use AgentBridge CLI commands for any part
+- Work on the files directly. Do not use Ergane CLI commands for any part
   of this — `memory project`, `memory update` and `memory delete` reach only
   the global memory and the project this session was opened in, and cleanup
   covers all of them.
@@ -106,7 +106,7 @@ The memory folder is `<globalDir>`.
 ### 1. Prepare
 
 1. Look for backups an earlier cleanup left behind: folders named
-   `agentbridge-memory-backup-*` (and `agentbridge-memory-staging-*`) under
+   `ergane-memory-backup-*` (and `ergane-memory-staging-*`) under
    `$TMPDIR` and `/tmp`. If there are any,
    say they are left from a cleanup that did not finish and ask whether to
    delete them. A run whose restore could not be confirmed keeps its backup on
@@ -118,7 +118,7 @@ The memory folder is `<globalDir>`.
    inside the memory folder and write to a temporary folder. If any of these is
    blocked, change nothing and report what is blocked.
 4. Back up. Copy `profiles/` and `projects/` of the memory folder into a new
-   folder of this run, `$TMPDIR/agentbridge-memory-backup-<date-time>/` (use
+   folder of this run, `$TMPDIR/ergane-memory-backup-<date-time>/` (use
    `/tmp` if `TMPDIR` is unset or not writable). Confirm the copy has the same
    files with the same contents. Keep it outside the memory folder, where the
    panel's recursive file watch does not reach. Tell the user the path. This
@@ -220,7 +220,7 @@ Change no file in the memory folder before the user approves.
 
 Write the final content of every file you would change into a staging folder
 of this run outside the memory folder, next to the backup
-(`agentbridge-memory-staging-<date-time>/`, same relative paths). The staging
+(`ergane-memory-staging-<date-time>/`, same relative paths). The staging
 folder is the plan's full text; the plan in chat lists dispositions and the
 points that need a decision, and tells the user where the staging folder is.
 
@@ -332,4 +332,4 @@ outside the plan is a change the user never approved.
   gone, and say so. If step
   5 has already written something, restore its run log first as above.
 
-<!-- @agentbridge-skill-version <SKILL_VERSION> -->
+<!-- @ergane-skill-version <SKILL_VERSION> -->

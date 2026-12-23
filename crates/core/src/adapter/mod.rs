@@ -154,12 +154,12 @@ pub async fn plan(
     let ws_dir = core.paths().workspace_dir(&req.workspace_id);
     let cli = core.exe_path();
     let mut env = env;
-    env.insert("AGENTBRIDGE_WS_SESSION".into(), req.session_id.clone());
+    env.insert("ERGANE_WS_SESSION".into(), req.session_id.clone());
     env.insert(
-        "AGENTBRIDGE_WS_DIR".into(),
+        "ERGANE_WS_DIR".into(),
         ws_dir.to_string_lossy().into_owned(),
     );
-    env.insert("AGENTBRIDGE_CLI".into(), cli.to_string_lossy().into_owned());
+    env.insert("ERGANE_CLI".into(), cli.to_string_lossy().into_owned());
 
     crate::install::prepare_for_session(core, harness, Some(&req.cwd)).await;
     let user = crate::launch_args::filter_for_session(core, harness);

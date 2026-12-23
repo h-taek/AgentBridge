@@ -2,7 +2,7 @@
 //!
 //! 주인: B3-2. 처리기는 `sessions::register`가 공유 상태와 함께 건다.
 //!
-//! - 세션은 훅 연결의 `hello.session`(그 세션 환경의 `AGENTBRIDGE_WS_DIR`·`AGENTBRIDGE_WS_SESSION`)으로 정한다. 이어받기로
+//! - 세션은 훅 연결의 `hello.session`(그 세션 환경의 `ERGANE_WS_DIR`·`ERGANE_WS_SESSION`)으로 정한다. 이어받기로
 //!   옮겨진 워크스페이스 id로 온 신호는 서버가 `not-found`로 거른다.
 //! - 세션 줄을 잡지 않는다. 그래서 훅 처리 중 같은 세션의 `detach`가 와도 막히지 않는다. 턴 기록(`TurnEvents`)은 어떤
 //!   줄도 쥐지 않은 채 부른다.

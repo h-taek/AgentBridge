@@ -3,7 +3,7 @@
 // 시각(갱신 명령이 있으면 주기도)과 갱신 실패 문구. 카드는 칸 크기를 채우고 그림은 남는 높이에 맞춘다.
 // 항목의 `color`는 그림의 칠과 범례 표시에만 쓴다(글자 색은 바꾸지 않는다). 값이 바뀌면 그림과 숫자가 이어서 움직인다(tween).
 import { For, Index, Show, createMemo } from 'solid-js';
-import type { LabelValue, MonitorItem, MonitorSeries } from '@agentbridge/ui/protocol';
+import type { LabelValue, MonitorItem, MonitorSeries } from '@ergane/ui/protocol';
 import { language, t } from '../../i18n';
 import {
   BAR_BASE,

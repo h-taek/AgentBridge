@@ -397,9 +397,9 @@ enum Ran {
 
 /// 하니스 삭제 명령에 넘기지 않는 세션 신원 변수.
 const SESSION_IDENTITY_VARS: [&str; 5] = [
-    "AGENTBRIDGE_WS_DIR",
-    "AGENTBRIDGE_WS_SESSION",
-    "AGENTBRIDGE_CLI",
+    "ERGANE_WS_DIR",
+    "ERGANE_WS_SESSION",
+    "ERGANE_CLI",
     "CODEX_THREAD_ID",
     "ANTIGRAVITY_CONVERSATION_ID",
 ];

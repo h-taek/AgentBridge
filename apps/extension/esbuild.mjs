@@ -9,7 +9,7 @@
 // vendoring하고 `vsce package --no-dependencies`로 싼다.
 //   - xterm → out/vendor/@xterm/<pkg>/...  (webview가 asWebviewUri로 로드)
 //
-// core 실행 파일(apps/extension/bin/agentbridge)과 schemas/settings.schema.json은 scripts/build-core.mjs가 만든다.
+// core 실행 파일(apps/extension/bin/ergane)과 schemas/settings.schema.json은 scripts/build-core.mjs가 만든다.
 //
 // 타입 체크는 esbuild가 안 함 — `npm run typecheck`(tsc --noEmit)로 분리.
 
@@ -63,7 +63,7 @@ function vendorXterm() {
   }
 }
 
-// 브랜드 에셋 — @agentbridge/assets(단일 원본)를 media/로 vendoring. xterm과 같은 패턴.
+// 브랜드 에셋 — @ergane/assets(단일 원본)를 media/로 vendoring. xterm과 같은 패턴.
 //   - logos → media/logos/*.svg              (chatPanel 탭 아이콘·로딩 화면이 로드)
 //   - brand → media/icon{,-light,-dark}.svg  (package.json 아이콘·로딩 화면 마크)
 //   - dots → media/dots/*.svg                (colors.json 색을 박아 생성 — 트리뷰 상태 점)
@@ -71,9 +71,9 @@ function vendorXterm() {
 function vendorAssets() {
   const A = join('..', '..', 'packages', 'assets');
   cpSync(join(A, 'logos'), 'media/logos', { recursive: true, dereference: true });
-  cpSync(join(A, 'brand', 'agentbridge.svg'), 'media/icon.svg', { dereference: true });
-  cpSync(join(A, 'brand', 'agentbridge-light.svg'), 'media/icon-light.svg', { dereference: true });
-  cpSync(join(A, 'brand', 'agentbridge-dark.svg'), 'media/icon-dark.svg', { dereference: true });
+  cpSync(join(A, 'brand', 'ergane.svg'), 'media/icon.svg', { dereference: true });
+  cpSync(join(A, 'brand', 'ergane-light.svg'), 'media/icon-light.svg', { dereference: true });
+  cpSync(join(A, 'brand', 'ergane-dark.svg'), 'media/icon-dark.svg', { dereference: true });
 
   // dot — colors.json 색을 박아 모델 3종 × 닫힘 2종 × 상태 4종 생성. 단일 출처=colors.json.
   // VS Code TreeItem.iconPath가 파일 Uri만 받아 인라인 색을 못 줘서 파일로 굽는다.
@@ -148,7 +148,7 @@ function vendorAssets() {
 }
 
 // 세션 탭 웹뷰의 터미널 입력 규칙(packages/ui/src/terminal) — 데스크톱 앱과 같은 코드. chatPanel이 asWebviewUri와 nonce로
-// 싣고, 웹뷰 인라인 스크립트가 전역 AgentBridgeTerminal로 쓴다.
+// 싣고, 웹뷰 인라인 스크립트가 전역 ErganeTerminal로 쓴다.
 const terminalOptions = {
   entryPoints: ['../../packages/ui/src/terminal/webview.ts'],
   bundle: true,

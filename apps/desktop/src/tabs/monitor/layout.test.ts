@@ -1,6 +1,6 @@
 // 모니터 카드 칸 배치(layout.ts). 기대 자리는 손으로 구했다.
 import { describe, expect, it } from 'vitest';
-import type { MonitorItem } from '@agentbridge/ui/protocol';
+import type { MonitorItem } from '@ergane/ui/protocol';
 import { arrange, type Tile } from './layout';
 
 const text = (key: string): MonitorItem => ({ key, title: key, updatedAt: '', kind: 'text', text: 'x' });

@@ -37,8 +37,8 @@ mod tests {
     fn quotes_like_posix_single_quote() {
         assert_eq!(quote(""), "''");
         assert_eq!(
-            quote("/Users/a/agentbridge/bin/agentbridge"),
-            "/Users/a/agentbridge/bin/agentbridge"
+            quote("/Users/a/ergane/bin/ergane"),
+            "/Users/a/ergane/bin/ergane"
         );
         assert_eq!(quote("a b"), "'a b'");
         assert_eq!(quote("it's"), "'it'\"'\"'s'");

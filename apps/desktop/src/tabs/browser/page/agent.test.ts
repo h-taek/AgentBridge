@@ -126,8 +126,8 @@ describe('agent world', () => {
   // 잡는 결함: 페이지 기록이 JSON 문자열 그대로 앱에 전달된다.
   it('forwards a parsed record', () => {
     const postMessage = vi.fn();
-    Object.defineProperty(window, 'webkit', { configurable: true, value: { messageHandlers: { agentbridge: { postMessage } } } });
-    document.dispatchEvent(new CustomEvent('agentbridge-rec', { detail: '{"kind":"console","text":"안녕"}' }));
+    Object.defineProperty(window, 'webkit', { configurable: true, value: { messageHandlers: { ergane: { postMessage } } } });
+    document.dispatchEvent(new CustomEvent('ergane-rec', { detail: '{"kind":"console","text":"안녕"}' }));
     expect(postMessage).toHaveBeenCalledWith({ type: 'rec', rec: { kind: 'console', text: '안녕' } });
     delete (window as unknown as { webkit?: unknown }).webkit;
   });

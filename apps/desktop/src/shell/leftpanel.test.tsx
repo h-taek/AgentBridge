@@ -1,6 +1,6 @@
 // 왼쪽 패널 세션 목록. core 연결·오버레이·앱 저장소는 가짜다.
 import { describe, expect, it, vi } from 'vitest';
-import type { SessionListItem } from '@agentbridge/ui/protocol';
+import type { SessionListItem } from '@ergane/ui/protocol';
 
 let list: SessionListItem[] = [];
 vi.mock('../core/client', () => ({

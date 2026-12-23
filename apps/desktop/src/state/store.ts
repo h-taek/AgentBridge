@@ -5,7 +5,7 @@
 // - 상태가 바뀌면 window-state.json에 쓴다(복원을 마친 뒤부터).
 import { createRoot, createSignal } from 'solid-js';
 import { createStore, reconcile, unwrap } from 'solid-js/store';
-import type { HostWorkspacesSetResult, SessionListItem } from '@agentbridge/ui/protocol';
+import type { HostWorkspacesSetResult, SessionListItem } from '@ergane/ui/protocol';
 import { readAppSettings, readWindowState, writeWindowState } from '../app_store/api';
 import { on, onReady, onWorkspaces, request, setWorkspaces } from '../core/client';
 import { online } from '../core/devices';
@@ -269,7 +269,7 @@ export async function refreshSessions(path: string): Promise<void> {
   }
 }
 
-/** AgentBridge 저장소의 워크스페이스 전부(workspace.list)를 왼쪽 목록에 더하고 그 세션 목록을 받는다. */
+/** Ergane 저장소의 워크스페이스 전부(workspace.list)를 왼쪽 목록에 더하고 그 세션 목록을 받는다. */
 export async function adoptKnownWorkspaces(device: Device): Promise<void> {
   try {
     const r = await request('workspace.list', {}, device);

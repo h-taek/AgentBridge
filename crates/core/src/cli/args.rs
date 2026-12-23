@@ -3,14 +3,14 @@
 use crate::error::CoreError;
 use crate::protocol::CliRunResult;
 
-/// 인자가 틀린 거절: `agentbridge: <문구>`를 표준 오류에 내고 종료 코드 2.
+/// 인자가 틀린 거절: `ergane: <문구>`를 표준 오류에 내고 종료 코드 2.
 pub fn reject(msg: impl AsRef<str>) -> CliRunResult {
-    CliRunResult::err(format!("agentbridge: {}\n", msg.as_ref()), 2)
+    CliRunResult::err(format!("ergane: {}\n", msg.as_ref()), 2)
 }
 
 /// core 쪽 실패: 종류와 상관없이 종료 코드 2(4-1·TS와 같다). 1은 core에 붙지 못한 실행 파일의 몫이다(spec/02 4.1절).
 pub fn fail(e: &CoreError) -> CliRunResult {
-    CliRunResult::err(format!("agentbridge: {}\n", e.message), 2)
+    CliRunResult::err(format!("ergane: {}\n", e.message), 2)
 }
 
 /// `--last 5` 꼴만 받는다. 없으면 `None`, 값이 없거나 다음이 `--`로 시작하면 `<옵션>에 값이 없다`, 값이 1 이상의

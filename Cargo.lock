@@ -3,47 +3,6 @@
 version = 4
 
 [[package]]
-name = "agentbridge"
-version = "0.13.0"
-dependencies = [
- "agentbridge-core",
- "libc",
- "serde",
- "serde_json",
- "tempfile",
- "tokio",
-]
-
-[[package]]
-name = "agentbridge-core"
-version = "0.13.0"
-dependencies = [
- "anyhow",
- "axum",
- "base64",
- "libc",
- "notify",
- "portable-pty",
- "regex",
- "reqwest",
- "rustix",
- "serde",
- "serde_json",
- "sha2",
- "tempfile",
- "thiserror 2.0.21",
- "time",
- "tokio",
- "tracing",
- "tracing-subscriber",
- "trash",
- "ts-rs",
- "unicode-normalization",
- "uuid",
- "vt100",
-]
-
-[[package]]
 name = "aho-corasick"
 version = "1.1.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -327,6 +286,47 @@ name = "equivalent"
 version = "1.0.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "00d174d5400e5e8fd687ad1049e2f578285fa914201b1af7e8b112a4546bd826"
+
+[[package]]
+name = "ergane"
+version = "0.13.0"
+dependencies = [
+ "ergane-core",
+ "libc",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+]
+
+[[package]]
+name = "ergane-core"
+version = "0.13.0"
+dependencies = [
+ "anyhow",
+ "axum",
+ "base64",
+ "libc",
+ "notify",
+ "portable-pty",
+ "regex",
+ "reqwest",
+ "rustix",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "thiserror 2.0.21",
+ "time",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+ "trash",
+ "ts-rs",
+ "unicode-normalization",
+ "uuid",
+ "vt100",
+]
 
 [[package]]
 name = "errno"

@@ -597,12 +597,12 @@ fn saving_refuses_a_read_only_file_and_keeps_extended_attributes() {
 
     let tagged = f.ws.join("tagged.txt");
     write(&tagged, "one");
-    set_xattr(&tagged, "com.agentbridge.test", b"tag");
+    set_xattr(&tagged, "com.ergane.test", b"tag");
     let v = f.fs.read(tagged.clone()).unwrap().version;
     let ino = std::fs::metadata(&tagged).unwrap().ino();
     f.fs.write(tagged.clone(), "two", Some(&v)).unwrap();
     assert_eq!(
-        get_xattr(&tagged, "com.agentbridge.test").as_deref(),
+        get_xattr(&tagged, "com.ergane.test").as_deref(),
         Some(&b"tag"[..])
     );
     // 내 파일이고 옮기기가 되면 바꿔 넣는다(새 inode).
@@ -616,7 +616,7 @@ fn saving_writes_in_place_when_the_metadata_cannot_be_copied() {
     let f = fixture(None);
     let p = f.ws.join("guarded.txt");
     write(&p, "one");
-    set_xattr(&p, "com.agentbridge.test", b"tag");
+    set_xattr(&p, "com.ergane.test", b"tag");
     let ok = std::process::Command::new("/bin/chmod")
         .args(["+a", "everyone deny readextattr"])
         .arg(&p)
@@ -833,7 +833,7 @@ fn find_matches_a_nested_root_file_by_the_outer_roots_path_too() {
     assert_eq!(inner.len(), 1, "{inner:?}");
 }
 
-// 잡는 결함: 기억 폴더(`~/agentbridge/global/...`)를 Finder로 열 때 워크스페이스 밖이라 `outside-root`로 거절된다.
+// 잡는 결함: 기억 폴더(`~/ergane/global/...`)를 Finder로 열 때 워크스페이스 밖이라 `outside-root`로 거절된다.
 #[test]
 fn reveal_opens_a_folder_under_the_core_home() {
     let f = fixture(Some("core/settings.json"));

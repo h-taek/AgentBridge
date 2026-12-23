@@ -1,8 +1,8 @@
 {
-  "name": "@agentbridge/desktop",
+  "name": "@ergane/desktop",
   "private": true,
   "version": "0.13.0",
-  "description": "AgentBridge desktop app (Tauri) — build unit.",
+  "description": "Ergane desktop app (Tauri) — build unit.",
   "type": "module",
   "scripts": {
     "dev": "node scripts/dev.mjs",
@@ -13,8 +13,8 @@
     "tauri": "tauri"
   },
   "dependencies": {
-    "@agentbridge/assets": "workspace:*",
-    "@agentbridge/ui": "workspace:*",
+    "@ergane/assets": "workspace:*",
+    "@ergane/ui": "workspace:*",
     "@codemirror/commands": "^6.11.2",
     "@codemirror/language": "^6.13.1",
     "@codemirror/language-data": "^6.5.2",

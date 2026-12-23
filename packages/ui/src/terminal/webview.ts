@@ -3,7 +3,7 @@ import { attachInputRules } from './input.ts';
 import { layoutToPty, ownsPty } from './layout.ts';
 import { partsOf, sendInParts } from './attach.ts';
 
-(globalThis as unknown as { AgentBridgeTerminal: unknown }).AgentBridgeTerminal = {
+(globalThis as unknown as { ErganeTerminal: unknown }).ErganeTerminal = {
   attachInputRules,
   layoutToPty,
   ownsPty,

@@ -72,7 +72,7 @@ impl Grid {
             self.scroll_bottom = size.rows - 1;
         }
 
-        // AgentBridge 수정(원본 0.16.2에 없음): 높이가 줄면 아래 줄을 버리지 않는다. xterm처럼 커서 줄이 남도록 위쪽 줄을 스크롤로 올린다.
+        // Ergane 수정(원본 0.16.2에 없음): 높이가 줄면 아래 줄을 버리지 않는다. xterm처럼 커서 줄이 남도록 위쪽 줄을 스크롤로 올린다.
         let over = (self.pos.row + 1).saturating_sub(size.rows);
         for row in self.rows.drain(..usize::from(over).min(self.rows.len())) {
             if self.scrollback_len > 0 {
@@ -91,7 +91,7 @@ impl Grid {
         self.size = size;
         for row in &mut self.rows {
             row.resize(size.cols, crate::Cell::new());
-            // AgentBridge 수정(원본 0.16.2에 없음): 폭을 줄여 끝 칸에 전각 글자의 앞 절반만 남으면 그 칸에 다시 그리거나
+            // Ergane 수정(원본 0.16.2에 없음): 폭을 줄여 끝 칸에 전각 글자의 앞 절반만 남으면 그 칸에 다시 그리거나
             // 지울 때 잘린 뒤 칸을 찾다 패닉한다. `Row::truncate`처럼 그 칸을 비운다.
             row.clear_cut_wide();
         }
@@ -717,7 +717,7 @@ pub struct Pos {
     pub col: u16,
 }
 
-// AgentBridge 추가(원본 0.16.2에 없음): 스냅숏(`crate::snapshot`)이 읽는 상태. 원본 동작은 바꾸지 않는다.
+// Ergane 추가(원본 0.16.2에 없음): 스냅숏(`crate::snapshot`)이 읽는 상태. 원본 동작은 바꾸지 않는다.
 impl Grid {
     pub(crate) fn scrollback_rows(&self) -> impl Iterator<Item = &crate::row::Row> {
         self.scrollback.iter()

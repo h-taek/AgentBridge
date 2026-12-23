@@ -2,7 +2,7 @@
 // 브라우저 탭 웹뷰는 앱 화면 아래에 있어 오버레이는 그 위에 그대로 그린다. 바깥을 누르면 닫히는 것(overlayOpen)이 떠 있는 동안은
 // 앱 화면이 창 전체의 클릭을 받는다(tabs/browser/layer.ts).
 import { createSignal, type Accessor, type JSX } from 'solid-js';
-import type { Harness, SessionActivity } from '@agentbridge/ui/protocol';
+import type { Harness, SessionActivity } from '@ergane/ui/protocol';
 
 /** 줄 앞의 하니스 상태 점(세션 고르기). closed면 끝난 세션이다. */
 export interface MenuDot {

@@ -69,7 +69,7 @@ mod imp {
         unsafe {
             match which {
                 World::Page => msg_send![class!(WKContentWorld), pageWorld],
-                World::Agent => msg_send![class!(WKContentWorld), worldWithName:ns("agentbridge")],
+                World::Agent => msg_send![class!(WKContentWorld), worldWithName:ns("ergane")],
             }
         }
     }
@@ -163,7 +163,7 @@ mod imp {
     fn handler_class() -> &'static AnyClass {
         static CLASS: OnceLock<&'static AnyClass> = OnceLock::new();
         CLASS.get_or_init(|| {
-            let mut b = ClassBuilder::new(c"AgentBridgeWorldHandler", class!(NSObject)).unwrap();
+            let mut b = ClassBuilder::new(c"ErganeWorldHandler", class!(NSObject)).unwrap();
             if let Some(protocol) = AnyProtocol::get(c"WKScriptMessageHandler") {
                 b.add_protocol(protocol);
             }
@@ -189,7 +189,7 @@ mod imp {
         unsafe {
             let ctrl = controller(ptr);
             let handler: *mut AnyObject = msg_send![handler_class(), new];
-            let _: () = msg_send![ctrl, addScriptMessageHandler:handler, contentWorld:world(World::Agent), name:ns("agentbridge")];
+            let _: () = msg_send![ctrl, addScriptMessageHandler:handler, contentWorld:world(World::Agent), name:ns("ergane")];
             let _: () = msg_send![handler, release];
             sinks().lock().unwrap().insert(ptr as usize, sink);
             for (script, w) in [(page, World::Page), (agent, World::Agent)] {
@@ -205,7 +205,7 @@ mod imp {
     pub fn remove(ptr: *mut c_void) {
         sinks().lock().unwrap().remove(&(ptr as usize));
         unsafe {
-            let _: () = msg_send![controller(ptr), removeScriptMessageHandlerForName:ns("agentbridge"), contentWorld:world(World::Agent)];
+            let _: () = msg_send![controller(ptr), removeScriptMessageHandlerForName:ns("ergane"), contentWorld:world(World::Agent)];
         }
     }
     pub fn call(

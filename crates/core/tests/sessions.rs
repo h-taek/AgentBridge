@@ -6,11 +6,11 @@ mod fake_harness;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use agentbridge_core::contracts::{NewSession, PtyHandle, TurnEvents, TurnSignal, TurnTarget};
-use agentbridge_core::registry::BoxFuture;
-use agentbridge_core::types::SessionKind;
-use agentbridge_core::workspace_store::{self, SessionPatch};
-use agentbridge_core::{Core, CoreError};
+use ergane_core::contracts::{NewSession, PtyHandle, TurnEvents, TurnSignal, TurnTarget};
+use ergane_core::registry::BoxFuture;
+use ergane_core::types::SessionKind;
+use ergane_core::workspace_store::{self, SessionPatch};
+use ergane_core::{Core, CoreError};
 use fake_harness::{Rig, RigOptions, after, run_script, until};
 use serde_json::{Value, json};
 
@@ -39,14 +39,14 @@ async fn new_and_resumed_args_follow_harness_table() {
         let plan = rig.pty.last_plan();
         let sdir = rig.core.paths().session_dir(&ws, &sid);
         let s = |x: &str| x.to_owned();
-        assert_eq!(plan.env["AGENTBRIDGE_WS_SESSION"], sid);
-        assert_eq!(plan.env["AGENTBRIDGE_WS_DIR"], ws_dir.to_string_lossy());
-        assert!(plan.env.contains_key("AGENTBRIDGE_CLI"));
+        assert_eq!(plan.env["ERGANE_WS_SESSION"], sid);
+        assert_eq!(plan.env["ERGANE_WS_DIR"], ws_dir.to_string_lossy());
+        assert!(plan.env.contains_key("ERGANE_CLI"));
         assert_eq!((plan.cols, plan.rows), (100, 30));
         let args = plan.args.clone();
         match harness {
             "claude" => {
-                let file = sdir.join("agentbridge-instructions.md");
+                let file = sdir.join("ergane-instructions.md");
                 assert_eq!(
                     args,
                     [
@@ -66,11 +66,7 @@ async fn new_and_resumed_args_follow_harness_table() {
                         s("첫 말"),
                     ]
                 );
-                assert!(
-                    std::fs::read_to_string(file)
-                        .unwrap()
-                        .contains("# AgentBridge")
-                );
+                assert!(std::fs::read_to_string(file).unwrap().contains("# Ergane"));
                 assert_eq!(
                     rig.session_json(&ws, &sid)["modelSessionId"],
                     sid,
@@ -86,7 +82,7 @@ async fn new_and_resumed_args_follow_harness_table() {
                     ]
                 );
                 assert_eq!(args[2], "-c");
-                assert!(args[3].starts_with("developer_instructions=\"# AgentBridge"));
+                assert!(args[3].starts_with("developer_instructions=\"# Ergane"));
                 assert_eq!(
                     args[4..],
                     [
@@ -263,7 +259,7 @@ async fn sub_and_shell_sessions() {
             NewSession {
                 workspace_id: ws.clone(),
                 kind: SessionKind::Cli,
-                harness: Some(agentbridge_core::harness::Harness::Claude),
+                harness: Some(ergane_core::harness::Harness::Claude),
                 model: Some("opus".into()),
                 effort: None,
                 title: Some("일꾼".into()),
@@ -310,7 +306,7 @@ async fn sub_and_shell_sessions() {
         ),
         ("/bin/sh".into(), 0, SessionKind::Shell)
     );
-    assert!(!plan.env.contains_key("AGENTBRIDGE_WS_SESSION"));
+    assert!(!plan.env.contains_key("ERGANE_WS_SESSION"));
     let m = rig.session_json(&ws, r["sessionId"].as_str().unwrap());
     assert_eq!(
         (m["model"].clone(), m["kind"].clone(), m["shell"].clone()),
@@ -570,7 +566,7 @@ async fn launch_rebuilds_both_memory_indexes_each_time() {
     let rig = Rig::start().await;
     let (mut a, _ws) = rig.host(true).await;
     let paths = rig.core.paths().clone();
-    let key = agentbridge_core::git_remote::profile_id_for_path(&rig.proj);
+    let key = ergane_core::git_remote::profile_id_for_path(&rig.proj);
     let memory = |name: &str, desc: &str| {
         format!("---\nname: {name}\ndescription: {desc}\nmetadata:\n  type: user\n---\n\n본문\n")
     };
@@ -644,7 +640,7 @@ async fn startup_sweeps_old_replay_logs_only() {
         .prefix("ab")
         .tempdir_in("/tmp")
         .unwrap();
-    let sessions = home.path().join("agentbridge/workspaces/w1/sessions");
+    let sessions = home.path().join("ergane/workspaces/w1/sessions");
     let day = Duration::from_secs(86_400);
     let mk = |sid: &str, age: Duration| {
         let dir = sessions.join(sid);
@@ -751,7 +747,7 @@ async fn restart_fills_closed_at_and_catches_up() {
     let (sid, _) = rig.create(&mut a, "claude", json!({})).await;
     let Rig { home, core, .. } = rig;
     drop(a);
-    core.shutdown(agentbridge_core::protocol::CloseReason::Idle)
+    core.shutdown(ergane_core::protocol::CloseReason::Idle)
         .await;
     // 죽은 core가 남긴 모양: closedAt 없음, 완료된 턴이 transcript에 있고 종료 신호가 그것을 가리킨다.
     let paths = core.paths().clone();
@@ -988,7 +984,7 @@ async fn unreadable_workspace_json_makes_core_readonly() {
         .unwrap();
     let wj = home
         .path()
-        .join("agentbridge/workspaces/w-broken/workspace.json");
+        .join("ergane/workspaces/w-broken/workspace.json");
     std::fs::create_dir_all(wj.parent().unwrap()).unwrap();
     std::fs::write(&wj, b"{ broken").unwrap();
     let rig = Rig::start_in(home, RigOptions::default()).await;
@@ -1160,7 +1156,7 @@ async fn claude_clear_switches_record() {
     );
     let Rig { home, core, .. } = rig;
     drop(a);
-    core.shutdown(agentbridge_core::protocol::CloseReason::Idle)
+    core.shutdown(ergane_core::protocol::CloseReason::Idle)
         .await;
     drop(core);
     let rig = Rig::start_in(home, RigOptions::default()).await;
@@ -1313,7 +1309,7 @@ async fn claude_clear_without_stop_reads_record_in_other_folder() {
 
     let Rig { home, core, .. } = rig;
     drop(a);
-    core.shutdown(agentbridge_core::protocol::CloseReason::Idle)
+    core.shutdown(ergane_core::protocol::CloseReason::Idle)
         .await;
     drop(core);
     append(
@@ -1497,15 +1493,15 @@ async fn paused_old_stop_does_not_overwrite_new_signal() {
         .await;
 
     // 옛 기록의 종료 신호가 지금 id(옛 id)를 읽은 뒤 멈춘다.
-    let pause = Arc::new(agentbridge_core::capture::HookPause::default());
-    agentbridge_core::capture::set_pause(&rig.core, Some(pause.clone()));
+    let pause = Arc::new(ergane_core::capture::HookPause::default());
+    ergane_core::capture::set_pause(&rig.core, Some(pause.clone()));
     let (r2, ws2, sid2, old2) = (rig.clone(), ws.clone(), sid.clone(), old_p.clone());
     let late = tokio::spawn(async move {
         r2.hook(&ws2, &sid2, "claude", "Stop", ev(&sid2, &old2))
             .await
     });
     pause.reached.notified().await;
-    agentbridge_core::capture::set_pause(&rig.core, None);
+    ergane_core::capture::set_pause(&rig.core, None);
     rig.hook(&ws, &sid, "claude", "UserPromptSubmit", ev(new, &new_p))
         .await;
     rig.hook(&ws, &sid, "claude", "Stop", ev(new, &new_p)).await;

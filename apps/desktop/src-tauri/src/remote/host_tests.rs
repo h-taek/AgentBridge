@@ -23,7 +23,7 @@ PATH="$D/bin:$PATH" exec /bin/sh -s
 
 const ASKPASS: &str = r#"
 import json, os, socket, sys
-s = socket.socket(socket.AF_UNIX); s.connect(os.environ["AGENTBRIDGE_ASKPASS_SOCK"])
+s = socket.socket(socket.AF_UNIX); s.connect(os.environ["ERGANE_ASKPASS_SOCK"])
 s.sendall((json.dumps({"prompt": sys.argv[1]}) + "\n").encode())
 l = s.makefile().readline()
 if not l: sys.exit(1)
@@ -243,17 +243,17 @@ async fn a_port_someone_listens_on_is_left_alone() {
 }
 
 // 진짜 `ssh`로 물음 · 원격 명령 · 소켓 포워딩이 도는지 본다. `sshd`가 필요해 기본으로는 돌지 않는다:
-// AGENTBRIDGE_TEST_SSH_CONFIG=<설정> AGENTBRIDGE_TEST_SSH_PASSPHRASE=<키 암호> cargo test --lib real_ssh -- --ignored
+// ERGANE_TEST_SSH_CONFIG=<설정> ERGANE_TEST_SSH_PASSPHRASE=<키 암호> cargo test --lib real_ssh -- --ignored
 // 설정에는 처음 보는 호스트 키이고 암호 걸린 키를 쓰는 `Host real`이 있어야 한다.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore = "접속할 sshd가 필요하다"]
 async fn real_ssh_asks_forwards_and_reconnects() {
-    let config = PathBuf::from(std::env::var("AGENTBRIDGE_TEST_SSH_CONFIG").unwrap());
-    let passphrase = std::env::var("AGENTBRIDGE_TEST_SSH_PASSPHRASE").unwrap();
+    let config = PathBuf::from(std::env::var("ERGANE_TEST_SSH_CONFIG").unwrap());
+    let passphrase = std::env::var("ERGANE_TEST_SSH_PASSPHRASE").unwrap();
     let mut rig = Rig::new();
     let _hub = rig.remote_app().await;
     let app = std::env::current_exe().unwrap();
-    let app = app.ancestors().nth(2).unwrap().join("agentbridge-desktop");
+    let app = app.ancestors().nth(2).unwrap().join("ergane-desktop");
     rig.hosts = Hosts::new(Settings {
         me: hello("laptop"),
         program: Program {

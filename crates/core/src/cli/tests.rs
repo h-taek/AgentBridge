@@ -197,7 +197,7 @@ async fn unknown_subcommand_prints_usage_with_exit_2() {
     for argv in [&["memory", "foo"][..], &["memory"], &["nope"]] {
         let r = fx.run(Some("main"), argv).await;
         assert_eq!(r.exit_code, 2, "{argv:?}");
-        assert!(r.stderr.starts_with("agentbridge — AgentBridge 맥락 읽기"));
+        assert!(r.stderr.starts_with("ergane — Ergane 맥락 읽기"));
         assert!(r.stdout.is_empty());
     }
 }
@@ -246,7 +246,7 @@ async fn memory_write_commands_round_trip() {
     assert!(fx.global_docs().is_empty());
 }
 
-// 잡는 결함: 거절된 쓰기가 파일을 남기거나, 거절이 종료 코드 2·`agentbridge: ` 머리와 다르게 나간다.
+// 잡는 결함: 거절된 쓰기가 파일을 남기거나, 거절이 종료 코드 2·`ergane: ` 머리와 다르게 나간다.
 #[tokio::test]
 async fn refused_memory_writes_exit_2_and_write_nothing() {
     let fx = Fx::new();
@@ -256,12 +256,12 @@ async fn refused_memory_writes_exit_2_and_write_nothing() {
         (
             Some("sub"),
             ADD.to_vec(),
-            "agentbridge: 서브 세션은 기억을 쓰지 않는다. 보고 끝 'To remember'에 적는다\n",
+            "ergane: 서브 세션은 기억을 쓰지 않는다. 보고 끝 'To remember'에 적는다\n",
         ),
         (
             None,
             ADD.to_vec(),
-            "agentbridge: 이 세션의 자리를 알 수 없어 쓰기를 넘기지 못했다. 앱 안에서 부른다.\n",
+            "ergane: 이 세션의 자리를 알 수 없어 쓰기를 넘기지 못했다. 앱 안에서 부른다.\n",
         ),
         (
             Some("main"),
@@ -277,32 +277,32 @@ async fn refused_memory_writes_exit_2_and_write_nothing() {
                 "--body",
                 "b",
             ],
-            "agentbridge: --scope가 없다. global(모든 프로젝트) 또는 project(이 저장소)다\n",
+            "ergane: --scope가 없다. global(모든 프로젝트) 또는 project(이 저장소)다\n",
         ),
         (
             Some("main"),
             with_value_missing,
-            "agentbridge: --body에 값이 없다\n",
+            "ergane: --body에 값이 없다\n",
         ),
         (
             Some("main"),
             vec!["memory", "update"],
-            "agentbridge: memory update에는 기억 이름이 온다\n",
+            "ergane: memory update에는 기억 이름이 온다\n",
         ),
         (
             Some("main"),
             vec!["memory", "delete", "--name", "x"],
-            "agentbridge: memory delete에는 기억 이름이 온다\n",
+            "ergane: memory delete에는 기억 이름이 온다\n",
         ),
         (
             Some("main"),
             vec!["memory", "update", "ghost"],
-            "agentbridge: memory update에 바꿀 칸이 없다 (--name, --description, --type, --body)\n",
+            "ergane: memory update에 바꿀 칸이 없다 (--name, --description, --type, --body)\n",
         ),
         (
             Some("main"),
             vec!["memory", "delete", "ghost"],
-            "agentbridge: \"ghost\"에 해당하는 기억이 없다\n",
+            "ergane: \"ghost\"에 해당하는 기억이 없다\n",
         ),
     ];
     for (session, argv, want) in cases {
@@ -353,7 +353,7 @@ async fn context_for_unregistered_workspace_is_refused() {
     let r = run(&fx.core, &other, "nope", Some("main"), &["context"]).await;
     assert_eq!(
         (r.exit_code, r.stderr.as_str()),
-        (2, "agentbridge: 워크스페이스를 찾을 수 없다\n")
+        (2, "ergane: 워크스페이스를 찾을 수 없다\n")
     );
 }
 
@@ -364,10 +364,7 @@ async fn status_lists_every_section_for_all_three_harnesses() {
     let r = fx.run(Some("main"), &["status"]).await;
     assert_eq!(r.exit_code, 0);
     let out = r.stdout;
-    assert!(
-        out.starts_with("## AgentBridge 배선\n\n워크스페이스  "),
-        "{out}"
-    );
+    assert!(out.starts_with("## Ergane 배선\n\n워크스페이스  "), "{out}");
     assert!(out.contains(&format!(
         "CLI           {}  없음",
         fx.core.home().installed_exe().display()
@@ -413,31 +410,31 @@ async fn memory_writes_with_unknown_arguments_are_refused_and_change_nothing() {
     let cases: Vec<(Vec<&str>, &str)> = vec![
         (
             vec!["memory", "delete", "my-rule", "--bogus"],
-            "agentbridge: 알 수 없는 옵션이다: --bogus\n",
+            "ergane: 알 수 없는 옵션이다: --bogus\n",
         ),
         (
             vec!["memory", "delete", "my-rule", "--name", "x"],
-            "agentbridge: 알 수 없는 옵션이다: --name\n",
+            "ergane: 알 수 없는 옵션이다: --name\n",
         ),
         (
             vec!["memory", "delete", "my-rule", "extra"],
-            "agentbridge: 알 수 없는 인자다: extra\n",
+            "ergane: 알 수 없는 인자다: extra\n",
         ),
         (
             vec!["memory", "update", "my-rule", "--bogus", "v"],
-            "agentbridge: 알 수 없는 옵션이다: --bogus\n",
+            "ergane: 알 수 없는 옵션이다: --bogus\n",
         ),
         (
             vec![
                 "memory", "update", "my-rule", "--body", "새", "--scope", "global",
             ],
-            "agentbridge: 알 수 없는 옵션이다: --scope\n",
+            "ergane: 알 수 없는 옵션이다: --scope\n",
         ),
-        (add_bogus, "agentbridge: 알 수 없는 옵션이다: --bogus\n"),
-        (add_dup, "agentbridge: --name이 두 번 왔다\n"),
+        (add_bogus, "ergane: 알 수 없는 옵션이다: --bogus\n"),
+        (add_dup, "ergane: --name이 두 번 왔다\n"),
         (
             vec!["memory", "add", "stray", "--scope", "global"],
-            "agentbridge: 알 수 없는 인자다: stray\n",
+            "ergane: 알 수 없는 인자다: stray\n",
         ),
     ];
     for (argv, want) in cases {
@@ -565,10 +562,10 @@ async fn turns_last_without_value_says_value_missing() {
         let r = fx.run(Some("main"), argv).await;
         assert_eq!(
             (r.exit_code, r.stderr.as_str()),
-            (2, "agentbridge: --last에 값이 없다\n"),
+            (2, "ergane: --last에 값이 없다\n"),
             "{argv:?}"
         );
     }
     let r = fx.run(Some("main"), &["turns", "--last", "0"]).await;
-    assert_eq!(r.stderr, "agentbridge: --last에는 1 이상의 정수가 온다\n");
+    assert_eq!(r.stderr, "ergane: --last에는 1 이상의 정수가 온다\n");
 }

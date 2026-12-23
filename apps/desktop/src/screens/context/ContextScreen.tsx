@@ -1,7 +1,7 @@
 // 컨텍스트 화면(spec/02 6.5절, 목업 07). 탭바 없이 가운데 전체를 쓰고, 초점 워크스페이스의 요약·대화·스냅샷을 보여 준다.
 // 요약 · 대화 · 스냅샷 전환, '지금 요약', 더 보기의 초기화. context.changed가 오면 다시 받는다.
 import { For, Show, createEffect, createMemo, createSignal, onCleanup, untrack } from 'solid-js';
-import type { ContextGetResult, Harness } from '@agentbridge/ui/protocol';
+import type { ContextGetResult, Harness } from '@ergane/ui/protocol';
 import { CoreError, on, onReady, request } from '../../core/client';
 import { unwrapOut } from '../../core/ref';
 import { t } from '../../i18n';

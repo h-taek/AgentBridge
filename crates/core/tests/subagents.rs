@@ -117,7 +117,7 @@ async fn assert_tab_closed_first(host: &mut Client) {
 }
 
 fn branches(repo: &Path) -> String {
-    git(repo, &["branch", "--list", "agentbridge/*"])
+    git(repo, &["branch", "--list", "ergane/*"])
 }
 
 // 잡는 결함: 격리 서브의 시작 → 변경 → diff → merge(깨끗함·충돌) → close → 라운드 정리 흐름에서 worktree·브랜치·기록·
@@ -157,7 +157,7 @@ async fn isolated_start_diff_merge_close_round() {
     let gg = p.tree_dir(&ws, "golden-gate");
     let lb = p.tree_dir(&ws, "london-bridge");
     assert!(gg.join("a.txt").is_file() && lb.join("a.txt").is_file());
-    assert!(branches(&rig.proj).contains("agentbridge/golden-gate"));
+    assert!(branches(&rig.proj).contains("ergane/golden-gate"));
     let rec = subs(&rig, &ws);
     assert_eq!(rec.len(), 2);
     assert!(
@@ -243,7 +243,7 @@ async fn isolated_start_diff_merge_close_round() {
     assert_eq!(lines[0], "london-bridge을 정리했다 — 파일 1개 변경(+1/-1).");
     assert_eq!(
         lines[1],
-        "  폴더 trees/london-bridge와 브랜치 agentbridge/london-bridge를 지웠다."
+        "  폴더 trees/london-bridge와 브랜치 ergane/london-bridge를 지웠다."
     );
     let sha = lines[2]
         .strip_prefix("  되살리려면: git checkout -b london-bridge-복구 ")
@@ -327,7 +327,7 @@ async fn orphan_trees_are_swept_on_open() {
     let orphan = rig.core.paths().tree_dir(&ws, "pont-royal");
     drop(host);
     rig.core
-        .shutdown(agentbridge_core::protocol::CloseReason::Idle)
+        .shutdown(ergane_core::protocol::CloseReason::Idle)
         .await;
     let Rig { home, .. } = rig;
 
@@ -340,7 +340,7 @@ async fn orphan_trees_are_swept_on_open() {
             "add",
             "-q",
             "-b",
-            "agentbridge/pont-royal",
+            "ergane/pont-royal",
             orphan.to_str().unwrap(),
         ],
     );
@@ -429,7 +429,7 @@ async fn report_check_read_stop_send() {
     assert_eq!(
         not_git,
         format!(
-            "agentbridge: 이 프로젝트는 git 저장소가 아니라 격리할 수 없다 ({}). --isolate 없이 띄우거나 먼저 git init 한다.\n",
+            "ergane: 이 프로젝트는 git 저장소가 아니라 격리할 수 없다 ({}). --isolate 없이 띄우거나 먼저 git init 한다.\n",
             proj.display()
         )
     );
@@ -452,9 +452,9 @@ async fn report_check_read_stop_send() {
     );
     assert_eq!(
         refused(&rig, &ws, &main, &["agent", "read", "nope"]).await,
-        "agentbridge: 그런 서브가 없다: nope. 지금 있는 것: golden-gate\n"
+        "ergane: 그런 서브가 없다: nope. 지금 있는 것: golden-gate\n"
     );
-    let nested = "agentbridge: 서브 세션에서는 새 세션을 띄우지 않는다. 다른 에이전트가 필요한 일은 보고에 적어 메인에게 넘긴다.\n";
+    let nested = "ergane: 서브 세션에서는 새 세션을 띄우지 않는다. 다른 에이전트가 필요한 일은 보고에 적어 메인에게 넘긴다.\n";
     assert_eq!(
         refused(
             &rig,
@@ -506,7 +506,7 @@ async fn report_check_read_stop_send() {
     ] {
         assert_eq!(
             refused(&rig, &ws, &main, &argv).await,
-            format!("agentbridge: {msg}\n"),
+            format!("ergane: {msg}\n"),
             "{argv:?}"
         );
     }
@@ -613,7 +613,7 @@ async fn report_check_read_stop_send() {
             &["agent", "read", "golden-gate", "--screen", "--last", "1"]
         )
         .await,
-        "agentbridge: --screen은 --last와 함께 쓰지 않는다\n"
+        "ergane: --screen은 --last와 함께 쓰지 않는다\n"
     );
 
     // 지금 화면은 턴 기록 뒤에 붙는다: 도는 중.
@@ -707,7 +707,7 @@ async fn report_check_read_stop_send() {
             &["agent", "send", "golden-gate", "--prompt", "x"]
         )
         .await,
-        "agentbridge: golden-gate은 지금 도는 세션이 아니다. 탭이 닫혔으면 끝난 것이다.\n"
+        "ergane: golden-gate은 지금 도는 세션이 아니다. 탭이 닫혔으면 끝난 것이다.\n"
     );
     std::fs::write(dir.join("replay-size.json"), r#"{"cols":20,"rows":5}"#).unwrap();
     assert_eq!(
@@ -755,7 +755,7 @@ async fn session_new_opens_main_tab() {
             &["session", "new", "--harness", "claude,codex"]
         )
         .await,
-        "agentbridge: session new는 하니스를 하나만 받는다\n"
+        "ergane: session new는 하니스를 하나만 받는다\n"
     );
     assert_eq!(
         ok(&rig, &ws, &main, &["session", "new"]).await,
@@ -789,7 +789,7 @@ async fn session_new_opens_main_tab() {
 // 잡는 결함: 고아 청소가 `trees/` 아래 기록 없는 이름이면 소유를 확인하지 않고 강제로 정리해, 그 자리에 놓인 사용자
 // worktree(다른 브랜치)를 지우거나 심링크를 따라가 다른 저장소에 마감 커밋을 만든다.
 // 기대값 출처: 배치 4 검토 C3 판정 — 심링크 아닌 실제 폴더 + 그 저장소 worktree 목록에 그 절대 경로로 등록 + 브랜치가
-// `agentbridge/<이름>`일 때만 지운다.
+// `ergane/<이름>`일 때만 지운다.
 #[tokio::test(flavor = "multi_thread")]
 async fn orphan_sweep_leaves_foreign_trees() {
     let rig = Rig::start().await;
@@ -797,7 +797,7 @@ async fn orphan_sweep_leaves_foreign_trees() {
     let (_host, ws) = rig.host(true).await;
     let trees = rig.core.paths().trees_dir(&ws);
     std::fs::create_dir_all(&trees).unwrap();
-    // 같은 저장소의 사용자 worktree. 브랜치가 agentbridge/<이름>이 아니다.
+    // 같은 저장소의 사용자 worktree. 브랜치가 ergane/<이름>이 아니다.
     let user_tree = trees.join("tower-bridge");
     git(
         &rig.proj,
@@ -819,7 +819,7 @@ async fn orphan_sweep_leaves_foreign_trees() {
     let other_head = git(&other, &["rev-parse", "HEAD"]);
     std::os::unix::fs::symlink(&other, trees.join("pont-royal")).unwrap();
 
-    let swept = agentbridge_core::subagents::sweep_orphans(&rig.core, &ws, &rig.proj).await;
+    let swept = ergane_core::subagents::sweep_orphans(&rig.core, &ws, &rig.proj).await;
     assert!(swept.is_empty(), "{swept:?}");
     assert!(user_tree.join("wip.txt").is_file());
     assert!(git(&rig.proj, &["branch", "--list", "feature"]).contains("feature"));
@@ -838,9 +838,7 @@ async fn isolated_start_skips_failed_sub() {
     let (mut host, ws) = rig.host(true).await;
     let (main, _) = rig.create(&mut host, "claude", json!({})).await;
     // 둘째로 발급되는 이름의 브랜치 ref를 잠가 그 worktree만 만들지 못하게 한다.
-    let lock = rig
-        .proj
-        .join(".git/refs/heads/agentbridge/london-bridge.lock");
+    let lock = rig.proj.join(".git/refs/heads/ergane/london-bridge.lock");
     std::fs::create_dir_all(lock.parent().unwrap()).unwrap();
     std::fs::write(&lock, "").unwrap();
     let start = [
@@ -867,7 +865,7 @@ async fn isolated_start_skips_failed_sub() {
     rig.pty.fail(true);
     assert_eq!(
         refused(&rig, &ws, &main, &start).await,
-        "agentbridge: 서브를 하나도 띄우지 못했다\n"
+        "ergane: 서브를 하나도 띄우지 못했다\n"
     );
     assert_eq!(subs(&rig, &ws).len(), 1);
     let b = branches(&rig.proj);
@@ -886,7 +884,7 @@ async fn isolated_start_skips_failed_sub() {
     chmod(&ws_dir, 0o755);
     assert_eq!(code, 2);
     assert!(
-        err.starts_with("agentbridge: golden-gate의 변경 1개 파일을 원본에 얹었다.\n")
+        err.starts_with("ergane: golden-gate의 변경 1개 파일을 원본에 얹었다.\n")
             && err.contains("\n\n머지 표시를 남기지 못했다 — "),
         "{err}"
     );
@@ -1044,7 +1042,7 @@ async fn leftover_cleanup_progress_is_recovered_only_for_cleaned_subs() {
     let leftover = r#"{"changedFiles":1,"insertions":2,"deletions":0,"untracked":0,"recoverySha":"abc123","sealed":true}"#;
     std::fs::write(&cleaned_file, "{broken").unwrap();
     std::fs::write(&live_file, leftover).unwrap();
-    agentbridge_core::subagents::recover_cleanup_progress(&rig.core, &ws).await;
+    ergane_core::subagents::recover_cleanup_progress(&rig.core, &ws).await;
     assert!(cleaned_file.exists(), "읽지 못한 기록은 남긴다");
     assert!(
         live_file.exists(),
@@ -1054,7 +1052,7 @@ async fn leftover_cleanup_progress_is_recovered_only_for_cleaned_subs() {
     std::fs::write(&cleaned_file, leftover).unwrap();
     drop(host);
     rig.core
-        .shutdown(agentbridge_core::protocol::CloseReason::Idle)
+        .shutdown(ergane_core::protocol::CloseReason::Idle)
         .await;
     let Rig { home, .. } = rig;
     let rig = Rig::start_in(home, Default::default()).await;

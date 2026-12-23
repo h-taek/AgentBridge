@@ -3,7 +3,7 @@
 // 웹뷰 스크립트는 템플릿 문자열 안이라 tsc도 mocha도 안 본다. 그래서 판정할 값은 여기서 만들고
 // 웹뷰는 받은 것을 그리기만 한다(memoryPanelModel과 같은 방식).
 import { strict as assert } from 'assert';
-import type { UsageSnapshot, UsageWindow } from '@agentbridge/ui/protocol';
+import type { UsageSnapshot, UsageWindow } from '@ergane/ui/protocol';
 import type { CliKind } from '../src/shared/types';
 import {
   buildUsageStrip,

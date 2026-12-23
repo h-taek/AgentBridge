@@ -1,8 +1,8 @@
 // 홈 화면 = 캐릭터 보드(spec/02 2.7·6.2절). 그리기는 packages/ui의 공용 보드가 하고, 이 부품은 core의 판을 받아 넘기고
 // 보드가 보내는 동작을 core 요청과 앱 상태로 옮긴다. 판을 다시 받는 때는 board.changed·다시 붙을 때뿐이다(폴링 없음).
 import { createEffect, createRoot, on as track, onCleanup, onMount } from 'solid-js';
-import { mountBoard, type BoardMount } from '@agentbridge/ui/board';
-import type { Board } from '@agentbridge/ui/protocol';
+import { mountBoard, type BoardMount } from '@ergane/ui/board';
+import type { Board } from '@ergane/ui/protocol';
 import { on, onReady, request } from '../../core/client';
 import { requestAll } from '../../core/requestAll';
 import { onHostState } from '../../core/devices';

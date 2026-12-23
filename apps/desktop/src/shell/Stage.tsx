@@ -13,7 +13,7 @@ import { Dynamic } from 'solid-js/web';
 import { t } from '../i18n';
 import { openMenu } from '../overlays';
 import { equalSizes, findTab, findWorkspace, sessionIdOf, visibleWorkspaces, pendingSplitShown } from '../state/actions';
-import type { Harness } from '@agentbridge/ui/protocol';
+import type { Harness } from '@ergane/ui/protocol';
 import type { Layout, Tab } from '../state/model';
 import { dropTab, focusGroup, focusTab, moveTab, startSession, resizeLayout, removeFromSplit, setSplitSize, splitGroup, state, closeSplit, focusWorkspace } from '../state/store';
 import { getTabKind } from '../tabs/registry';

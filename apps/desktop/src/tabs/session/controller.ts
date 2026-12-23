@@ -8,8 +8,8 @@
 //     core가 거절한 입력은 다음 snapshot 뒤에 다시 보내고, 지금 그린 화면에서 거절된 입력(프로세스가 끝남 등)은 버린다.
 //   - 크기(4.3절): 창 크기(기본 글자 크기로 들어가는 열·행)는 화면에 보이는 동안 바뀔 때만 200ms 묶어 session.resize로 알린다.
 //     session.focus는 사용자가 이 터미널을 누르거나 탭을 골라 초점을 주거나 초점이 온 뒤 처음 키를 칠 때만 지금 크기와 함께 보낸다.
-import type { Harness, SessionClosePlanResult, SessionCreateParams, Snapshot } from '@agentbridge/ui/protocol';
-import { ownsPty, type Size } from '@agentbridge/ui/terminal';
+import type { Harness, SessionClosePlanResult, SessionCreateParams, Snapshot } from '@ergane/ui/protocol';
+import { ownsPty, type Size } from '@ergane/ui/terminal';
 import type { AttachTarget, SessionAttach } from '../../core/link';
 
 /** xterm 쪽. 그리기 차례(쓰기 줄)는 이 뒤에 있다. */

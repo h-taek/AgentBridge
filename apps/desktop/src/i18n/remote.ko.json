@@ -35,7 +35,7 @@
   "fail.host-key-changed": "{0}의 호스트 키가 바뀜. 맞는 기기인지 확인하고 ~/.ssh/known_hosts에서 옛 키를 삭제",
   "fail.same-device": "{0}는 {1}와 같은 기기",
   "fail.this-device": "{0}는 이 기기",
-  "fail.app-missing": "{0}에 AgentBridge 데스크톱 앱이 없음",
+  "fail.app-missing": "{0}에 Ergane 데스크톱 앱이 없음",
   "fail.app-launch": "{0}에서 앱을 띄울 수 없음. 그 기기에 로그인된 화면 세션이 필요",
   "fail.version": "버전이 다름: 이 기기 {0}, {1} {2}. {3}을(를) 업데이트"
 }

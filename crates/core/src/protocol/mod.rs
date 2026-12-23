@@ -140,12 +140,12 @@ pub enum App {
     Desktop,
 }
 
-/// CLI·훅이 싣는 세션 신원(환경 변수 `AGENTBRIDGE_WS_DIR`·`AGENTBRIDGE_WS_SESSION`).
+/// CLI·훅이 싣는 세션 신원(환경 변수 `ERGANE_WS_DIR`·`ERGANE_WS_SESSION`).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct HelloSession {
     pub workspace_dir: String,
-    /// `AGENTBRIDGE_WS_SESSION`이 비었으면 없다.
+    /// `ERGANE_WS_SESSION`이 비었으면 없다.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub session_id: Option<String>,
@@ -514,7 +514,7 @@ pub struct WorkspaceRenameParams {
     pub title: String,
 }
 
-/// `workspace.list`: AgentBridge 저장소(`workspaces/`)에 있는 워크스페이스 전부(화면이 열었든 안 열었든). 최근에 바뀐 것부터.
+/// `workspace.list`: Ergane 저장소(`workspaces/`)에 있는 워크스페이스 전부(화면이 열었든 안 열었든). 최근에 바뀐 것부터.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct WorkspaceListResult {
@@ -760,7 +760,7 @@ pub struct SettingsMigrateResult {
     pub written: bool,
 }
 
-/// 설정 JSON Schema(`agentbridge settings-schema`와 같은 값).
+/// 설정 JSON Schema(`ergane settings-schema`와 같은 값).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(transparent)]
 pub struct JsonSchema(#[ts(type = "Record<string, unknown>")] pub serde_json::Value);
@@ -773,7 +773,7 @@ pub struct InstallItem {
     pub harness: Harness,
     pub path: String,
     pub installed: bool,
-    /// 스킬의 AgentBridge 버전 표지.
+    /// 스킬의 Ergane 버전 표지.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub version: Option<String>,

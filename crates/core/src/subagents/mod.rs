@@ -55,11 +55,11 @@ pub const NESTED_REFUSAL: &str = "서브 세션에서는 새 세션을 띄우지
 
 // ─── 공용 ───
 
-/// CLI 결과: 성공은 글 + 개행, 실패는 `agentbridge: <문구>`와 종료 코드 2.
+/// CLI 결과: 성공은 글 + 개행, 실패는 `ergane: <문구>`와 종료 코드 2.
 fn done(r: Result<String, CoreError>) -> CliRunResult {
     match r {
         Ok(s) => CliRunResult::ok(format!("{s}\n")),
-        Err(e) => CliRunResult::err(format!("agentbridge: {}\n", e.message), 2),
+        Err(e) => CliRunResult::err(format!("ergane: {}\n", e.message), 2),
     }
 }
 
@@ -624,7 +624,7 @@ async fn issue_names(
 }
 
 /// 이 호출이 만든 격리 서브의 worktree와 브랜치를 걷는다(띄우지 못한 그 서브는 없던 것이 된다). worktree를 만든 뒤에만
-/// 부르고, 지우기 전에 그것이 이 저장소의 `agentbridge/<이름>` worktree인지 다시 확인한다.
+/// 부르고, 지우기 전에 그것이 이 저장소의 `ergane/<이름>` worktree인지 다시 확인한다.
 async fn discard_tree(repo: &Path, tree: &Path, name: &str) {
     match git::owns_worktree(repo, tree, name).await {
         Ok(true) => {}
@@ -1244,7 +1244,7 @@ pub async fn sweep_orphans(core: &Core, ws: &str, repo: &Path) -> Vec<String> {
             continue;
         }
         let tree = core.paths().tree_dir(ws, &name);
-        // 이 저장소의 `agentbridge/<이름>` worktree로 등록된 실제 폴더만 지운다(사용자 worktree·심링크는 남긴다).
+        // 이 저장소의 `ergane/<이름>` worktree로 등록된 실제 폴더만 지운다(사용자 worktree·심링크는 남긴다).
         match git::owns_worktree(repo, &tree, &name).await {
             Ok(true) => {}
             Ok(false) => {

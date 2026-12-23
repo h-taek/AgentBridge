@@ -26,7 +26,7 @@ static ATTACHMENT_FILES: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 const TTL: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 /// 구버전이 사용자 프로젝트 안에 만들던 폴더 이름. 이제 만들지 않고 정리만 한다.
-const LEGACY_DIR_NAME: &str = ".agentbridge";
+const LEGACY_DIR_NAME: &str = crate::legacy::names::DOT_ROOT;
 
 pub fn register(r: &mut Registry) {
     r.handle::<methods::AttachmentSave, _, _>(|ctx, p| async move {

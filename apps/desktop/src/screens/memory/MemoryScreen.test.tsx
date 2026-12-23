@@ -1,7 +1,7 @@
 // 메모리 화면을 실제 DOM에 마운트한다. core 연결·알림·확인 창·파일 열기·앱 상태만 가짜다.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { render } from 'solid-js/web';
-import type { MemoryEntry } from '@agentbridge/ui/protocol';
+import type { MemoryEntry } from '@ergane/ui/protocol';
 import { request } from '../../core/client';
 import { confirm, toast } from '../../overlays';
 import { MemoryScreen } from './MemoryScreen';

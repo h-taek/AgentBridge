@@ -19,7 +19,7 @@ import { promises as fs } from 'fs';
 import { homedir } from 'os';
 import { join } from 'path';
 
-const ROOT = join(homedir(), 'agentbridge', 'workspaces');
+const ROOT = join(homedir(), 'ergane', 'workspaces');
 const POLL_MS = 200;
 const RESCAN_MS = 2000;
 

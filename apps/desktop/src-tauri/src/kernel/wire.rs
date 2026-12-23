@@ -61,7 +61,7 @@ pub fn encode(
     let header = json!({
         "msg_id": msg_id,
         "session": session,
-        "username": "agentbridge",
+        "username": "ergane",
         "date": date,
         "msg_type": msg_type,
         "version": "5.3",

@@ -1,7 +1,7 @@
 // 공용 보드(packages/ui)의 격자 배치와 동작. 보드 그리기는 DOM이 필요해 packages/ui의 node 시험이 못 본다.
 // jsdom에 없는 것(ResizeObserver·matchMedia·캔버스·elementFromPoint)은 가짜로 채운다. 칸 크기는 jsdom이 못 재므로 직접 준다.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { mountBoard, type BoardCardData, type BoardData, type BoardMount, type BoardPost } from '@agentbridge/ui/board';
+import { mountBoard, type BoardCardData, type BoardData, type BoardMount, type BoardPost } from '@ergane/ui/board';
 import { HOME_LAYOUT } from './model';
 
 // 캐릭터 배율 4: 카드 160, 간격 16, 바깥 여백 10 → 가로 2·10+5·160+4·16 = 884, 세로 16+4·176−16+12 = 716.

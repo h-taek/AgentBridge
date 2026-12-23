@@ -1,7 +1,7 @@
 // core의 notice를 VS Code 알림으로 — 같은 알림은 한 번, 끈 종류는 보이지 않고, 단추는 notice.action으로 간다.
 import { strict as assert } from 'assert';
 import * as vscode from 'vscode';
-import type { NoticeEvent } from '@agentbridge/ui/protocol';
+import type { NoticeEvent } from '@ergane/ui/protocol';
 import { init, planNotice, showNotice, openSidebarOnFirstRun } from '../src/core/notifications';
 import { fakeCore } from './fakeCoreApi';
 
@@ -10,7 +10,7 @@ const notice = (over: Partial<NoticeEvent> = {}): NoticeEvent => ({ noticeId: 'n
 describe('notifications.planNotice', () => {
   const none = new Set<string>();
   it('core 문구에 접두를 붙이고 종류별 수준을 정한다', () => {
-    assert.equal(planNotice(notice(), none, () => false)?.message, 'AgentBridge: 훅 설치 실패');
+    assert.equal(planNotice(notice(), none, () => false)?.message, 'Ergane: 훅 설치 실패');
     assert.equal(planNotice(notice({ kind: 'recovery-failed' }), none, () => false)?.level, 'error');
     assert.equal(planNotice(notice({ kind: 'orphan-trees-cleaned' }), none, () => false)?.level, 'info');
   });
@@ -20,7 +20,7 @@ describe('notifications.planNotice', () => {
   });
   it('화면이 모르는 종류의 알림도 core 문구를 그대로 보인다', () => {
     const plan = planNotice(notice({ kind: 'kind-from-newer-core' as never, message: '새 종류' }), none, () => false);
-    assert.deepEqual(plan, { level: 'info', message: 'AgentBridge: 새 종류', actions: [] });
+    assert.deepEqual(plan, { level: 'info', message: 'Ergane: 새 종류', actions: [] });
   });
   it('이미 본 알림과 끈 종류는 보이지 않는다', () => {
     assert.equal(planNotice(notice(), new Set(['n1']), () => false), undefined);
@@ -157,7 +157,7 @@ describe('notifications.openSidebarOnFirstRun', () => {
     try {
       openSidebarOnFirstRun();
       openSidebarOnFirstRun();
-      assert.deepEqual(opened, [['agentbridge.sessions.focus']]);
+      assert.deepEqual(opened, [['ergane.sessions.focus']]);
     } finally {
       cmds.executeCommand = real;
     }

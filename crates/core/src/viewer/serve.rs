@@ -72,7 +72,7 @@ struct State {
     served: Arc<Mutex<Served>>,
 }
 
-const PICKER_PATH: &str = "/__agentbridge/picker.js";
+const PICKER_PATH: &str = "/__ergane/picker.js";
 
 fn mime_for(ext: &str) -> &'static str {
     match ext {

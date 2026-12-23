@@ -5,7 +5,7 @@
 //!   전원은 SimulatorKit HID(`ios_power`)다.
 //! - Android: `adb`로 기기를 찾고 scrcpy 서버(v2.4)를 올려 H.264를 받는다. 웹뷰가 `VideoDecoder`로 푼다. 서버 파일은 처음 쓸 때 받는다.
 //! - SDK·런타임이 없으면 기기 목록이 '설치 필요' 사유(`PlatformStatus.reason`)를 돌려준다. 대신 설치하지 않는다.
-//! - AgentBridge는 화면 탭·입력 명령을 두지 않는다(spec/02 6.3). 에이전트가 `xcrun simctl`·`adb`로 조작한다.
+//! - Ergane는 화면 탭·입력 명령을 두지 않는다(spec/02 6.3). 에이전트가 `xcrun simctl`·`adb`로 조작한다.
 //!
 //! 스트림은 탭 하나에 하나다. `mobile_stream_start`가 바이너리 채널을 받아 `stream.rs`의 메시지 규격으로 흘리고, `mobile_stream_stop`이나
 //! 같은 탭의 새 시작, 앱 종료가 멈춘다.

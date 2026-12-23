@@ -6,8 +6,8 @@
 // - 패널이 열린 채 다른 요소를 짚으면 패널이 그 요소로 옮겨 간다(쓰던 글은 남는다). 앞 요소의 보내기 답은 기다리지 않는다 — 늦게 온
 //   그 답이 새 패널을 닫지 못하게 짚은 차례로 거른다.
 import { createEffect, createSignal, on, type Accessor } from 'solid-js';
-import type { PickedElement } from '@agentbridge/ui/payload';
-import type { SessionListItem } from '@agentbridge/ui/protocol';
+import type { PickedElement } from '@ergane/ui/payload';
+import type { SessionListItem } from '@ergane/ui/protocol';
 import { request } from '../../core/client';
 import { t } from '../../i18n';
 import { escapeTarget, type Rect } from './viewerModel';

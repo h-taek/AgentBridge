@@ -4,9 +4,9 @@
 
 import * as vscode from 'vscode';
 import { randomBytes } from 'crypto';
-import type { Board } from '@agentbridge/ui/protocol';
+import type { Board } from '@ergane/ui/protocol';
 import type { CoreApi } from '../core/coreApi';
-import { isScratchpad } from '@agentbridge/ui/scratchpad';
+import { isScratchpad } from '@ergane/ui/scratchpad';
 import { toBoardWindows, type BoardWindowView } from './boardModel';
 import * as output from '../log/output';
 
@@ -24,7 +24,7 @@ interface BoardMessage {
 }
 
 export class BoardViewProvider implements vscode.WebviewViewProvider {
-  static readonly viewType = 'agentbridge.board';
+  static readonly viewType = 'ergane.board';
 
   private view?: vscode.WebviewView;
   private board: BoardWindowView[] = [];
@@ -84,7 +84,7 @@ export class BoardViewProvider implements vscode.WebviewViewProvider {
       if (webviewView.visible) void this.load();
     });
     const config = vscode.workspace.onDidChangeConfiguration((e) => {
-      if (e.affectsConfiguration('agentbridge.board.cardSize')) this.post();
+      if (e.affectsConfiguration('ergane.board.cardSize')) this.post();
     });
     this.timer = setInterval(() => this.rebuild(), this.relativeTimeMs);
     this.timer.unref?.();
@@ -118,7 +118,7 @@ export class BoardViewProvider implements vscode.WebviewViewProvider {
   // 판이 바뀌었을 때만 보낸다. 같은 판을 다시 그리면 키보드 초점이 흔들린다.
   private post(): void {
     if (!this.view) return;
-    const cardSize = vscode.workspace.getConfiguration('agentbridge').get<CardSize>('board.cardSize', 'medium');
+    const cardSize = vscode.workspace.getConfiguration('ergane').get<CardSize>('board.cardSize', 'medium');
     const json = JSON.stringify([this.board, cardSize]);
     if (json === this.lastSent) return;
     this.lastSent = json;

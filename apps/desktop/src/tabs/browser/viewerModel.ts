@@ -1,8 +1,8 @@
 // 브라우저 탭의 뷰어 쪽 순수 판정(spec/02 5.2~5.3절). 익스텐션 `viewerPanel.ts`·`viewerSessions.ts`의 같은 이름 함수와 같은 규칙이다.
 // 보는 페이지는 에이전트가 만든 임의 HTML이거나 바깥 웹 페이지라 보내 온 메시지는 모양을 검사한 것만 받는다.
-import type { PickedElement } from '@agentbridge/ui/payload';
-import type { SessionListItem } from '@agentbridge/ui/protocol';
-import { navCan, type NavState } from '@agentbridge/ui/viewerNav';
+import type { PickedElement } from '@ergane/ui/payload';
+import type { SessionListItem } from '@ergane/ui/protocol';
+import { navCan, type NavState } from '@ergane/ui/viewerNav';
 
 export interface Rect {
   x: number;

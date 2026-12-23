@@ -1,6 +1,6 @@
 export function installRecorder(): void {
   const emit = (rec: object) => {
-    try { document.dispatchEvent(new CustomEvent('agentbridge-rec', { detail: JSON.stringify(rec) })); } catch { /* 기록 실패는 페이지에 영향을 주지 않는다. */ }
+    try { document.dispatchEvent(new CustomEvent('ergane-rec', { detail: JSON.stringify(rec) })); } catch { /* 기록 실패는 페이지에 영향을 주지 않는다. */ }
   };
   const safeUrl = (raw: string) => {
     try {

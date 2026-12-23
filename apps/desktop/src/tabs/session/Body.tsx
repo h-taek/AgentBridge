@@ -6,7 +6,7 @@ import { isSfMono, loadSfMono, monoFamily } from '../../ui/monoFont';
 import { createEffect, on as track, onCleanup, onMount, untrack } from 'solid-js';
 import { onAppSettings, readAppSettings } from '../../app_store/api';
 import { DEFAULT_APP_SETTINGS } from '../../app_store/files';
-import { mention } from '@agentbridge/ui/mention';
+import { mention } from '@ergane/ui/mention';
 import { attachSession, connOf, on, onReady, request } from '../../core/client';
 import { deviceOf, LOCAL, pathOf } from '../../core/ref';
 import { uploadTemp } from '../../core/upload';

@@ -1,7 +1,7 @@
 // 모니터 카드의 칸(타일) 배치(spec/02 6.9절). DOM 없이 두어 시험한다.
 // 판은 정사각 칸의 격자다. 카드는 (x, y)에서 가로 w · 세로 h 칸을 차지한다. 사용자가 옮기거나 크기를 바꾼 배치는
 // 워크스페이스마다 기억하고(localStorage), 칸이 모자라는 좁은 폭에서는 기억한 배치를 두고 그 폭에 맞춰 다시 채운다.
-import type { MonitorItem } from '@agentbridge/ui/protocol';
+import type { MonitorItem } from '@ergane/ui/protocol';
 
 export interface Tile {
   x: number;
@@ -136,7 +136,7 @@ export function rowsOf(tiles: Record<string, Tile>): number {
   return Object.values(tiles).reduce((m, t) => Math.max(m, t.y + t.h), 0);
 }
 
-const STORE_KEY = 'agentbridge.monitorLayout';
+const STORE_KEY = 'ergane.monitorLayout';
 
 type Saved = Record<string, Record<string, Tile>>;
 

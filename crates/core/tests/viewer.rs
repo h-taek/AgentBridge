@@ -9,11 +9,11 @@ use std::net::TcpStream;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use agentbridge_core::assets::PICKER_JS;
-use agentbridge_core::viewer::path::{resolve_serve_path, resolve_served_page};
-use agentbridge_core::viewer::stamp::stamp_lines;
-use agentbridge_core::viewer::{self, OpenGate};
 use common::{Client, TestCore};
+use ergane_core::assets::PICKER_JS;
+use ergane_core::viewer::path::{resolve_serve_path, resolve_served_page};
+use ergane_core::viewer::stamp::stamp_lines;
+use ergane_core::viewer::{self, OpenGate};
 use serde_json::{Value, json};
 
 const GOLDEN: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/golden/viewer");
@@ -481,7 +481,7 @@ async fn html_without_webview_origin_has_no_picker_tag() {
     )
     .unwrap();
     assert!(body.contains("data-ab-line=\"1\""), "{body}");
-    assert!(!body.contains("/__agentbridge/picker.js"), "{body}");
+    assert!(!body.contains("/__ergane/picker.js"), "{body}");
 }
 
 // 잡는 결함(2차 검토): open이 등록 전에 화면이 끊기면 서버와 감시가 남는다. 장벽으로 "서버를 띄운 뒤, 등록 전"에

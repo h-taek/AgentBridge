@@ -1,6 +1,6 @@
 // HTML 뷰어 — 짚은 요소를 프롬프트 문자열로 직렬화한다 (0.7.0 spec 3.3).
 //
-// 요소 정보를 <agentbridge-element> 블록으로 감싸 프롬프트 앞부분에 두고,
+// 요소 정보를 <ergane-element> 블록으로 감싸 프롬프트 앞부분에 두고,
 // 사용자가 입력한 지시문을 뒤에 둔다.
 //
 // 불변식:
@@ -33,14 +33,14 @@ export function buildViewerPrompt(docPath: string, el: PickedElement, note: stri
   }
 
   const lines = [
-    '<agentbridge-element>',
+    '<ergane-element>',
     `문서: ${foldValue(docPath)}`,
     `줄: ${lineText}`,
     `선택자: ${foldValue(el.selector)}`,
     `태그: ${foldValue(el.tag)}`,
     `텍스트: ${foldedText}`,
     ...(reference ? [`참조: ${foldValue(reference.tab)} ${foldValue(reference.ref)}`] : []),
-    '</agentbridge-element>',
+    '</ergane-element>',
   ];
 
   const header = lines.join('\n');
@@ -58,20 +58,20 @@ export function buildPagePrompt(pageUrl: string, el: PickedPageElement, note: st
   }
 
   const lines = [
-    '<agentbridge-element>',
+    '<ergane-element>',
     `문서: ${foldValue(pageUrl)}`,
     `선택자: ${foldValue(el.selector)}`,
     `태그: ${foldValue(el.tag)}`,
     `텍스트: ${foldedText}`,
     ...(reference ? [`참조: ${foldValue(reference.tab)} ${foldValue(reference.ref)}`] : []),
-    '</agentbridge-element>',
+    '</ergane-element>',
   ];
 
   const header = lines.join('\n');
   return note ? `${header}\n${note}` : header;
 }
 
-// diff 탭 줄 메모 → 세션에 보낼 글(spec/02 6.6절). 파일·줄·코드를 <agentbridge-diff-note> 블록으로 싣고 메모를 뒤에 붙인다.
+// diff 탭 줄 메모 → 세션에 보낼 글(spec/02 6.6절). 파일·줄·코드를 <ergane-diff-note> 블록으로 싣고 메모를 뒤에 붙인다.
 //
 // 불변식:
 //   - 값은 한 줄로 접고 개행과 `<`를 이스케이프한다(viewer 요소 블록과 같다). 구분자가 깨지는 것을 막는다.
@@ -95,11 +95,11 @@ export function buildDiffNotePrompt(n: DiffNote): string {
   let code = foldValue(n.code);
   if (code.length > DIFF_CODE_MAX) code = code.slice(0, DIFF_CODE_MAX) + '…';
   const block = [
-    '<agentbridge-diff-note>',
+    '<ergane-diff-note>',
     `파일: ${foldValue(n.file)}`,
     `줄: ${n.startLine}-${n.endLine} (${sideText})`,
     `코드: ${code}`,
-    '</agentbridge-diff-note>',
+    '</ergane-diff-note>',
   ].join('\n');
   return n.note ? `${block}\n${n.note}` : block;
 }

@@ -266,7 +266,7 @@ async fn command(
 async fn remove_part(params: &Value) -> AppResult<Value> {
     let path = PathBuf::from(params["path"].as_str().unwrap_or_default());
     let name = path.file_name().unwrap_or_default().to_string_lossy();
-    if !path.is_absolute() || !name.starts_with(".agentbridge-") || !name.ends_with(".part") {
+    if !path.is_absolute() || !name.starts_with(".ergane-") || !name.ends_with(".part") {
         return Err(AppError::invalid("올리다 만 항목이 아니다"));
     }
     if tokio::fs::symlink_metadata(&path).await?.is_dir() {
@@ -358,7 +358,7 @@ async fn write_file(s: &mut BufReader<UnixStream>, p: Write) -> AppResult<()> {
                 .is_some_and(|n| n == name.as_str()) =>
         {
             let dir =
-                std::env::temp_dir().join(format!("agentbridge-upload-{}", super::random_hex(8)));
+                std::env::temp_dir().join(format!("ergane-upload-{}", super::random_hex(8)));
             std::fs::create_dir_all(&dir)?;
             dir.join(name)
         }
@@ -374,7 +374,7 @@ async fn write_file(s: &mut BufReader<UnixStream>, p: Write) -> AppResult<()> {
     let dir = to
         .parent()
         .ok_or_else(|| AppError::invalid("놓을 폴더가 없다"))?;
-    let part = Partial(dir.join(format!(".agentbridge-{}.part", super::random_hex(8))));
+    let part = Partial(dir.join(format!(".ergane-{}.part", super::random_hex(8))));
     let mut f = tokio::fs::File::create_new(&part.0).await?;
     s.write_all(&line(&reply(0, &Ok(json!({}))))).await?;
     let got = tokio::io::copy(&mut (&mut *s).take(p.size), &mut f)

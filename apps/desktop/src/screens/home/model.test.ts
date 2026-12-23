@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { Board } from '@agentbridge/ui/protocol';
+import type { Board } from '@ergane/ui/protocol';
 import { toBoardWindows } from './model';
 
 describe('toBoardWindows', () => {

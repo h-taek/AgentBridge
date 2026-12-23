@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import type { SessionListItem } from '@agentbridge/ui/protocol';
-import { navStep, type NavState } from '@agentbridge/ui/viewerNav';
+import type { SessionListItem } from '@ergane/ui/protocol';
+import { navStep, type NavState } from '@ergane/ui/viewerNav';
 import {
   acceptPick,
   acceptRect,

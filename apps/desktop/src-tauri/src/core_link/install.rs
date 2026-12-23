@@ -20,23 +20,23 @@ pub enum InstallOutcome {
     NewerInstalled,
 }
 
-/// core 자리. 개발 빌드는 개발 HOME의 `agentbridge/dev`를 쓰고 core를 `serve --dev`로 띄운다(익스텐션 F5 창과 같은 core).
+/// core 자리. 개발 빌드는 개발 HOME의 `ergane/dev`를 쓰고 core를 `serve --dev`로 띄운다(익스텐션 F5 창과 같은 core).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Location {
     /// core를 띄울 때 줄 HOME.
     pub home: PathBuf,
     pub dev: bool,
-    /// 저장 루트 — 설치본 `~/agentbridge`, 개발 `~/agentbridge/dev`.
+    /// 저장 루트 — 설치본 `~/ergane`, 개발 `~/ergane/dev`.
     pub root: PathBuf,
     pub sock: PathBuf,
-    /// 설치본 실행 파일 `~/agentbridge/bin/agentbridge`.
+    /// 설치본 실행 파일 `~/ergane/bin/ergane`.
     pub installed_exe: PathBuf,
     /// 앱이 싣고 온 실행 파일.
     pub bundled_exe: PathBuf,
 }
 
 pub fn location(home: PathBuf, dev: bool, bundled_exe: PathBuf) -> Location {
-    let installed_root = home.join("agentbridge");
+    let installed_root = home.join("ergane");
     let root = if dev {
         installed_root.join("dev")
     } else {
@@ -44,7 +44,7 @@ pub fn location(home: PathBuf, dev: bool, bundled_exe: PathBuf) -> Location {
     };
     Location {
         sock: root.join("core.sock"),
-        installed_exe: installed_root.join("bin").join("agentbridge"),
+        installed_exe: installed_root.join("bin").join("ergane"),
         home,
         dev,
         root,
@@ -52,14 +52,14 @@ pub fn location(home: PathBuf, dev: bool, bundled_exe: PathBuf) -> Location {
     }
 }
 
-/// 개발 HOME. `AGENTBRIDGE_DEV_HOME`이 있으면 그것이고, 없으면 `$HOME/agentbridge-devhome`이다
+/// 개발 HOME. `ERGANE_DEV_HOME`이 있으면 그것이고, 없으면 `$HOME/ergane-devhome`이다
 /// (`scripts/dev-home.mjs`, `probe_server.rs`의 `dev_home_from`과 같은 규칙).
 pub fn dev_home_from(dev_home: Option<OsString>, home: Option<OsString>) -> Option<PathBuf> {
     match dev_home.filter(|v| !v.is_empty()) {
         Some(dev_home) => Some(PathBuf::from(dev_home)),
         None => home
             .filter(|v| !v.is_empty())
-            .map(|home| PathBuf::from(home).join("agentbridge-devhome")),
+            .map(|home| PathBuf::from(home).join("ergane-devhome")),
     }
 }
 
@@ -252,21 +252,21 @@ mod tests {
         }
     }
 
-    // 잡는 결함: 개발 앱이 F5 창과 다른 core 루트(설치본 ~/agentbridge 등)에 붙거나, 개발 core가 설치본 실행 파일 자리를 쓴다.
+    // 잡는 결함: 개발 앱이 F5 창과 다른 core 루트(설치본 ~/ergane 등)에 붙거나, 개발 core가 설치본 실행 파일 자리를 쓴다.
     #[test]
     fn dev_location_shares_the_extension_dev_core() {
         let home = dev_home_from(None, Some("/Users/x".into())).unwrap();
-        let loc = location(home, true, "/app/bin/agentbridge".into());
+        let loc = location(home, true, "/app/bin/ergane".into());
         assert_eq!(
             loc.sock,
-            Path::new("/Users/x/agentbridge-devhome/agentbridge/dev/core.sock")
+            Path::new("/Users/x/ergane-devhome/ergane/dev/core.sock")
         );
         assert_eq!(
             loc.installed_exe,
-            Path::new("/Users/x/agentbridge-devhome/agentbridge/bin/agentbridge")
+            Path::new("/Users/x/ergane-devhome/ergane/bin/ergane")
         );
-        let release = location("/Users/x".into(), false, "/app/bin/agentbridge".into());
-        assert_eq!(release.sock, Path::new("/Users/x/agentbridge/core.sock"));
+        let release = location("/Users/x".into(), false, "/app/bin/ergane".into());
+        assert_eq!(release.sock, Path::new("/Users/x/ergane/core.sock"));
     }
 
     // 잡는 결함: 로그인 셸이 HOME을 바꾸면(셸 설정의 export HOME) self-install·serve가 앱이 붙는 소켓과 다른 HOME에 core를

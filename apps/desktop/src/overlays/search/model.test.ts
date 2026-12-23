@@ -1,6 +1,6 @@
 // 검색 창 규칙(spec/02 6.4절, 대조 장부 210~220). 기대값은 spec 문장과 손으로 구한 값이다.
 import { describe, expect, it } from 'vitest';
-import type { SearchConversationHit, SessionListItem } from '@agentbridge/ui/protocol';
+import type { SearchConversationHit, SessionListItem } from '@ergane/ui/protocol';
 import type { Command } from '../../commands/registry';
 import {
   commandRows,
@@ -17,7 +17,7 @@ import {
 } from './model';
 
 const ws: WorkspaceInfo[] = [
-  { path: '/w/a', workspaceId: 'wa', title: '01_AgentBridge' },
+  { path: '/w/a', workspaceId: 'wa', title: '01_Ergane' },
   { path: '/w/b', workspaceId: 'wb', title: 'Treluma' },
 ];
 
@@ -75,7 +75,7 @@ describe('sessionRows', () => {
     );
     expect(rows.map((r) => [r.target, r.title, r.sub, r.when])).toEqual([
       [{ kind: 'session', sessionId: 's2' }, 'PTY 크기 바뀜 재현', 'Treluma', '2026-12-15T00:00:00Z'],
-      [{ kind: 'session', sessionId: 's1' }, 'refactor pty', '01_AgentBridge', '2026-12-10T00:00:00Z'],
+      [{ kind: 'session', sessionId: 's1' }, 'refactor pty', '01_Ergane', '2026-12-10T00:00:00Z'],
     ]);
   });
 });
@@ -84,7 +84,7 @@ describe('conversationRows', () => {
   const hit = (extra: Partial<SearchConversationHit>): SearchConversationHit => ({
     source: 'turn',
     workspaceId: 'wa',
-    title: '01_AgentBridge',
+    title: '01_Ergane',
     excerpt: '… pty …',
     updatedAt: '2026-12-10T00:00:00Z',
     ...extra,
@@ -119,10 +119,10 @@ describe('conversationRows', () => {
 describe('fileRows', () => {
   // 잡는 결함: 경로가 뿌리 폴더 이름이 아니라 절대 경로로 보이거나, 제목이 경로 전체가 된다(장부 214·217).
   it('shows the file name over the root-relative path and opens the absolute path', () => {
-    const [row] = fileRows([{ path: '/w/a/crates/core/src/pty/host.rs', root: '/w/a', relative: '01_AgentBridge/crates/core/src/pty/host.rs' }]);
+    const [row] = fileRows([{ path: '/w/a/crates/core/src/pty/host.rs', root: '/w/a', relative: '01_Ergane/crates/core/src/pty/host.rs' }]);
     expect(row).toMatchObject({
       title: 'host.rs',
-      sub: '01_AgentBridge/crates/core/src/pty/host.rs',
+      sub: '01_Ergane/crates/core/src/pty/host.rs',
       target: { kind: 'file', path: '/w/a/crates/core/src/pty/host.rs' },
     });
   });

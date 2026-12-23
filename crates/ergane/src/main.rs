@@ -1,4 +1,4 @@
-//! 실행 파일 `agentbridge`(spec/03 4절). core 서버·에이전트용 CLI·훅 헬퍼를 하위 명령으로 둔다.
+//! 실행 파일 `ergane`(spec/03 4절). core 서버·에이전트용 CLI·훅 헬퍼를 하위 명령으로 둔다.
 //!
 //! - `serve [--dev]`: core 서버. 잠금을 못 잡으면(다른 core가 뜨는 중이거나 설치 중) 바로 0으로 끝난다.
 //!   `--dev`가 아니면 잠금을 잡은 뒤 자기가 설치본이고 설치본 버전이 자기와 같은지 보고, 아니면 0으로 끝난다.
@@ -14,9 +14,9 @@ mod limits;
 
 use std::process::ExitCode;
 
-use agentbridge_core::paths::HomeEnv;
-use agentbridge_core::protocol::CloseReason;
-use agentbridge_core::{StartError, StartOptions, VERSION};
+use ergane_core::paths::HomeEnv;
+use ergane_core::protocol::CloseReason;
+use ergane_core::{StartError, StartOptions, VERSION};
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -30,7 +30,7 @@ fn main() -> ExitCode {
         Some("uninstall") => uninstall(),
         Some("self-install") => self_install(),
         Some("settings-schema") => {
-            let schema = agentbridge_core::settings::schema_json();
+            let schema = ergane_core::settings::schema_json();
             println!(
                 "{}",
                 serde_json::to_string_pretty(&schema).expect("schema serializes")
@@ -44,7 +44,7 @@ fn main() -> ExitCode {
 
 fn home_or_exit() -> Result<HomeEnv, i32> {
     HomeEnv::from_env().map_err(|e| {
-        eprintln!("agentbridge: {e}");
+        eprintln!("ergane: {e}");
         1
     })
 }
@@ -55,7 +55,7 @@ fn serve(args: &[String]) -> i32 {
         match a.as_str() {
             "--dev" => dev = true,
             other => {
-                eprintln!("agentbridge: serve가 모르는 인자다: {other}");
+                eprintln!("ergane: serve가 모르는 인자다: {other}");
                 return 2;
             }
         }
@@ -77,7 +77,7 @@ fn serve(args: &[String]) -> i32 {
         ) {
             (Ok(t), Ok(i)) => (t, i),
             (Err(e), _) | (_, Err(e)) => {
-                eprintln!("agentbridge: 신호 처리기를 등록하지 못했다: {e}");
+                eprintln!("ergane: 신호 처리기를 등록하지 못했다: {e}");
                 return 1;
             }
         };
@@ -87,12 +87,12 @@ fn serve(args: &[String]) -> i32 {
             match std::env::current_exe() {
                 Ok(p) => opts.require_installed = Some(p),
                 Err(e) => {
-                    eprintln!("agentbridge: 실행 파일 위치를 알 수 없다: {e}");
+                    eprintln!("ergane: 실행 파일 위치를 알 수 없다: {e}");
                     return 1;
                 }
             }
         }
-        match agentbridge_core::start(opts).await {
+        match ergane_core::start(opts).await {
             Ok(core) => {
                 tokio::select! {
                     () = core.wait_stopped() => {}
@@ -104,11 +104,11 @@ fn serve(args: &[String]) -> i32 {
             }
             Err(StartError::AlreadyRunning) => 0,
             Err(StartError::NotInstalled(why)) => {
-                eprintln!("agentbridge: 설치본이 아니어서 core로 뜨지 않는다: {why}");
+                eprintln!("ergane: 설치본이 아니어서 core로 뜨지 않는다: {why}");
                 0
             }
             Err(e) => {
-                eprintln!("agentbridge: {e}");
+                eprintln!("ergane: {e}");
                 1
             }
         }
@@ -122,7 +122,7 @@ fn uninstall() -> i32 {
         Ok(h) => h,
         Err(c) => return c,
     };
-    match agentbridge_core::install::uninstall(&home) {
+    match ergane_core::install::uninstall(&home) {
         Ok(report) => {
             for line in report.lines {
                 println!("{line}");
@@ -130,7 +130,7 @@ fn uninstall() -> i32 {
             0
         }
         Err(e) => {
-            eprintln!("agentbridge: {e}");
+            eprintln!("ergane: {e}");
             1
         }
     }
@@ -144,17 +144,17 @@ fn self_install() -> i32 {
     let exe = match std::env::current_exe() {
         Ok(p) => p,
         Err(e) => {
-            eprintln!("agentbridge: 실행 파일 위치를 알 수 없다: {e}");
+            eprintln!("ergane: 실행 파일 위치를 알 수 없다: {e}");
             return 1;
         }
     };
-    match agentbridge_core::install::self_install(&home, &exe) {
+    match ergane_core::install::self_install(&home, &exe) {
         Ok(outcome) => {
             println!("{}", outcome.as_str());
             outcome.exit_code()
         }
         Err(e) => {
-            eprintln!("agentbridge: {e}");
+            eprintln!("ergane: {e}");
             1
         }
     }

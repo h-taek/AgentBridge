@@ -209,7 +209,7 @@ describe('WebPage', () => {
     await flush();
     expect(request).toHaveBeenCalledWith('session.sendPrompt', {
       sessionId: 's1',
-      text: '<agentbridge-element>\n문서: https://example.com/a\n선택자: h1\n태그: h1\n텍스트: 제목\n참조: t1 ref_2\n</agentbridge-element>',
+      text: '<ergane-element>\n문서: https://example.com/a\n선택자: h1\n태그: h1\n텍스트: 제목\n참조: t1 ref_2\n</ergane-element>',
     });
     expect(m.grant).toHaveBeenCalledWith('t-1', { sessionId: 's1' });
   });

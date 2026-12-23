@@ -6,7 +6,7 @@
 // 다른 카드가 비켜나는 모습을 보이고, 놓으면 배치를 기억한다.
 import { For, Match, Show, Switch, createEffect, createMemo, createSignal, on, onCleanup, onMount, untrack } from 'solid-js';
 import { createStore, reconcile } from 'solid-js/store';
-import type { MonitorItem } from '@agentbridge/ui/protocol';
+import type { MonitorItem } from '@ergane/ui/protocol';
 import { on as onEvent, onReady, request } from '../../core/client';
 import { t } from '../../i18n';
 import { findWorkspace } from '../../state/actions';

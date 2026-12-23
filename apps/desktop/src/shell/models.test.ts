@@ -1,6 +1,6 @@
 // 왼쪽 패널의 계산(spec/02 2.1·5.1·6.1절)과 알림 중복 막기(spec/03 5.5절).
 import { describe, expect, it } from 'vitest';
-import type { NoticeEvent, SessionListItem, UsageSnapshot } from '@agentbridge/ui/protocol';
+import type { NoticeEvent, SessionListItem, UsageSnapshot } from '@ergane/ui/protocol';
 import { NoticeSeen, planNotice } from './notices';
 import { MAIN_LIMIT, buildRows, toEntries } from './sessionRows';
 import { meter } from './usageModel';

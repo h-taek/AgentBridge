@@ -1,5 +1,5 @@
 ---
-name: agentbridge-orchestration
+name: ergane-orchestration
 description: >-
   Use when the user asks to run one plan or body of work across several
   subagents — splitting it into roles, choosing each sub's model from the model
@@ -7,17 +7,17 @@ description: >-
   서브들로 나눠서 돌려", "오케스트레이션해", "orchestrate this plan"). Covers
   the model table, choosing a model for each sub, splitting work, writing the
   instruction, reviewing, and recording how a model did. Not for starting a
-  single sub for one piece of work — that is in the agentbridge-cli skill. Not
+  single sub for one piece of work — that is in the ergane-cli skill. Not
   for a session that is itself a subagent.
 ---
 
 # Orchestrating subagents
 
-Open the `agentbridge-cli` skill before this one. Command usage lives there:
+Open the `ergane-cli` skill before this one. Command usage lives there:
 the run command and every command's arguments. Commands here are written as
 the part after the run command, the way that skill writes them.
 
-If your AgentBridge instructions say you are a subagent, do not use this
+If your Ergane instructions say you are a subagent, do not use this
 skill — a subagent does not start subagents.
 
 This skill is the judgment and the procedure for running other agent sessions
@@ -95,7 +95,7 @@ evidence there is, so read them as an order between models.
 ### Writing it down
 
 Write through `agent models set` — its flags and value rules are in the
-`agentbridge-cli` skill. Never edit the file.
+`ergane-cli` skill. Never edit the file.
 
 - For the model id, use the name exactly as `agent models` shows it, even
   where llm-stats spells its `model_id` differently.
@@ -230,7 +230,7 @@ And state the rules the sub works under:
   folder. A sub without `--isolate` runs no git commands.
 - Environment: A failure caused by the environment is reported, not worked
   around.
-- Subagents: The sub starts no subagents of its own — neither AgentBridge
+- Subagents: The sub starts no subagents of its own — neither Ergane
   subs nor its harness's built-in subagent tool.
 - Questions and stopping: Before starting, the sub looks for the spots that
   will be a problem and asks them all at once. During the work, if a
@@ -398,8 +398,8 @@ and markers:
     - A sub whose result is not merged, such as a mockup or research: once you
       decide to use or drop its result.
 13. Ledger: one file per plan at
-    `<AGENTBRIDGE_WS_DIR>/orchestration/<plan file name>.md` (under
-    `~/agentbridge/workspaces/<workspace>/`). The first line holds the plan
+    `<ERGANE_WS_DIR>/orchestration/<plan file name>.md` (under
+    `~/ergane/workspaces/<workspace>/`). The first line holds the plan
     file path and the base commit. Write each event as it happens: starting a
     sub (name, harness, model, effort, task), receiving a report (state,
     commit), merging (commit and full-suite test result), verdicts (what, why,
@@ -464,4 +464,4 @@ far, in one line: which work each model and effort suit, and which they do not.
   for a harness whose list that lookup actually returned. Leave the sections
   of a harness whose lookup failed, and of one left out with `--harness`.
 
-<!-- @agentbridge-skill-version <SKILL_VERSION> -->
+<!-- @ergane-skill-version <SKILL_VERSION> -->

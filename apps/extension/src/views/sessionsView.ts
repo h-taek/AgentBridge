@@ -24,7 +24,7 @@ export interface SessionsViewActions {
 }
 
 export class SessionsViewProvider implements vscode.WebviewViewProvider {
-  static readonly viewType = 'agentbridge.sessions';
+  static readonly viewType = 'ergane.sessions';
 
   private view: vscode.WebviewView | undefined;
   private sessions: SessionEntry[] = [];

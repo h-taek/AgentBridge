@@ -286,8 +286,8 @@ export function EditorBody(props: BodyProps) {
     merge?.a.requestMeasure();
     merge?.b.requestMeasure();
   };
-  window.addEventListener('agentbridge:typography', remeasure);
-  onCleanup(() => window.removeEventListener('agentbridge:typography', remeasure));
+  window.addEventListener('ergane:typography', remeasure);
+  onCleanup(() => window.removeEventListener('ergane:typography', remeasure));
 
   onCleanup(() => {
     offFs();

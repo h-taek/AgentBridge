@@ -343,7 +343,7 @@ fn connect_saved<R: Runtime>(
         ReadOutcome::Value(v) => serde_json::from_value(v["hosts"].clone()).unwrap_or_default(),
         _ => vec![],
     };
-    let dev_config = dev_env("AGENTBRIDGE_REMOTE_DEV_SSH_CONFIG").map(PathBuf::from);
+    let dev_config = dev_env("ERGANE_REMOTE_DEV_SSH_CONFIG").map(PathBuf::from);
     let handle = app.clone();
     let hosts = Hosts::new(host::Settings {
         me,
@@ -353,8 +353,8 @@ fn connect_saved<R: Runtime>(
             env: None,
             askpass: std::env::current_exe()?,
         },
-        root: dev_env("AGENTBRIDGE_REMOTE_DEV_ROOT").unwrap_or_else(|| "agentbridge".into()),
-        bundle: "com.h-taek.agentbridge".into(),
+        root: dev_env("ERGANE_REMOTE_DEV_ROOT").unwrap_or_else(|| "ergane".into()),
+        bundle: "com.h-taek.ergane".into(),
         second: Duration::from_secs(1),
         on_ready: Box::new(move |name| {
             if let Some(r) = handle.try_state::<Arc<Remotes>>() {
@@ -370,7 +370,7 @@ fn connect_saved<R: Runtime>(
         channel: Mutex::default(),
     });
     app.manage(remotes);
-    let plugin = tauri::plugin::Builder::<R>::new("agentbridge-remote")
+    let plugin = tauri::plugin::Builder::<R>::new("ergane-remote")
         .on_page_load(|webview, payload| {
             if webview.label() == "main"
                 && payload.event() == tauri::webview::PageLoadEvent::Started

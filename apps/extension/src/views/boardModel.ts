@@ -3,9 +3,9 @@
 // 어느 세션이 카드가 되는지, 카드가 어느 순서로 놓이는지는 core의 board.get이 정한다(spec/03 5.3절).
 // 여기서는 받은 판을 웹뷰가 그릴 모양으로 옮기기만 한다.
 
-import type { Board, SessionActivity } from '@agentbridge/ui/protocol';
+import type { Board, SessionActivity } from '@ergane/ui/protocol';
 import type { CliKind } from '../shared/types';
-import { workspaceTitle } from '@agentbridge/ui/scratchpad';
+import { workspaceTitle } from '@ergane/ui/scratchpad';
 import { timeAgo } from './sessionsViewModel';
 
 interface BoardCardView {

@@ -8,7 +8,7 @@ import { Unicode11Addon } from '@xterm/addon-unicode11';
 import { WebglAddon } from '@xterm/addon-webgl';
 import { Terminal } from '@xterm/xterm';
 import '@xterm/xterm/css/xterm.css';
-import { attachInputRules, createTermQueue, layoutToPty, SHIFT_ENTER, type Size } from '@agentbridge/ui/terminal';
+import { attachInputRules, createTermQueue, layoutToPty, SHIFT_ENTER, type Size } from '@ergane/ui/terminal';
 import type { Screen } from './controller';
 
 /** 사용자 이벤트 뒤 이 시간 안의 onData는 사용자 입력이다. */
@@ -78,7 +78,7 @@ export interface TermOptions {
 
 const INVERSE = 0x4000000; // xterm FgFlags.INVERSE
 const BG_COLOR_MODE = 0x3000000; // xterm Attributes.CM_MASK (0 = 기본 바탕)
-const PATCHED = Symbol('agentbridge.webglDefaultBg');
+const PATCHED = Symbol('ergane.webglDefaultBg');
 
 /** 한글 자모·음절이 든 입력(xterm에 맡기지 않고 직접 보낼 한글 입력을 가린다). */
 const HANGUL = /\p{Script=Hangul}/u;

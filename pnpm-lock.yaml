@@ -20,10 +20,10 @@ importers:
 
   apps/desktop:
     dependencies:
-      '@agentbridge/assets':
+      '@ergane/assets':
         specifier: workspace:*
         version: link:../../packages/assets
-      '@agentbridge/ui':
+      '@ergane/ui':
         specifier: workspace:*
         version: link:../../packages/ui
       '@codemirror/commands':
@@ -114,10 +114,10 @@ importers:
 
   apps/extension:
     dependencies:
-      '@agentbridge/assets':
+      '@ergane/assets':
         specifier: workspace:*
         version: link:../../packages/assets
-      '@agentbridge/ui':
+      '@ergane/ui':
         specifier: workspace:*
         version: link:../../packages/ui
       '@xterm/addon-fit':

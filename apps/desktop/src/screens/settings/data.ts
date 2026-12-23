@@ -13,7 +13,7 @@ import type {
   SettingsPatch,
   SettingsValues,
   UsageSnapshot,
-} from '@agentbridge/ui/protocol';
+} from '@ergane/ui/protocol';
 import { isStoreBlocked, readAppSettings, writeAppSettings } from '../../app_store/api';
 import { DEFAULT_APP_SETTINGS, type AppSettings } from '../../app_store/files';
 import { on, onReady, request, type PublicMethod } from '../../core/client';

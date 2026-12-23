@@ -454,7 +454,7 @@ impl Conn {
                     Some((paths, id)) if paths.root() == core.paths().root() => id,
                     _ => {
                         return Err(CoreError::invalid(
-                            "AGENTBRIDGE_WS_DIR가 이 core의 저장소 루트 밖을 가리킨다",
+                            "ERGANE_WS_DIR가 이 core의 저장소 루트 밖을 가리킨다",
                         ));
                     }
                 };

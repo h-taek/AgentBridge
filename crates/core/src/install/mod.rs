@@ -43,13 +43,13 @@ pub use state::{
 };
 pub use version::{compare_versions, read_binary_version};
 
-/// `agentbridge uninstall`의 결과. 실행 파일이 `lines`를 한 줄씩 표준 출력에 낸다.
+/// `ergane uninstall`의 결과. 실행 파일이 `lines`를 한 줄씩 표준 출력에 낸다.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct UninstallReport {
     pub lines: Vec<String>,
 }
 
-/// `agentbridge self-install`의 결과(spec/03 12.1절). 실행 파일이 `as_str()`을 표준 출력에 낸다.
+/// `ergane self-install`의 결과(spec/03 12.1절). 실행 파일이 `as_str()`을 표준 출력에 낸다.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SelfInstallOutcome {
     /// 설치본이 없거나 옛 버전이라 덮었다.
@@ -156,7 +156,7 @@ fn remove_legacy_binaries(home: &HomeEnv) {
     }
 }
 
-/// `exe`(화면이 싣고 온 실행 파일)를 `~/agentbridge/bin/agentbridge`에 둔다(spec/03 12.1절).
+/// `exe`(화면이 싣고 온 실행 파일)를 `~/ergane/bin/ergane`에 둔다(spec/03 12.1절).
 pub fn self_install(home: &HomeEnv, exe: &Path) -> Result<SelfInstallOutcome, CoreError> {
     let self_ver = read_binary_version(exe)?;
 
@@ -407,23 +407,23 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let home = HomeEnv::isolated(tmp.path());
 
-        // 1. agentbridge 폴더가 agentbridge-cli를 가리키는 심링크일 때: 방금 설치한 스킬이 살아남는다.
+        // 1. ergane 폴더가 ergane-cli를 가리키는 심링크일 때: 방금 설치한 스킬이 살아남는다.
         let claude_root = skill_root_dir(&home, Harness::Claude);
         std::fs::create_dir_all(&claude_root).unwrap();
-        std::os::unix::fs::symlink("agentbridge-cli", claude_root.join("agentbridge")).unwrap();
+        std::os::unix::fs::symlink("ergane-cli", claude_root.join("ergane")).unwrap();
         let cli_skill = install_skills(&home, Harness::Claude).unwrap();
         assert!(cli_skill.is_file());
         assert!(
-            std::fs::symlink_metadata(claude_root.join("agentbridge"))
+            std::fs::symlink_metadata(claude_root.join("ergane"))
                 .unwrap()
                 .file_type()
                 .is_symlink()
         );
 
-        // 2. agentbridge/SKILL.md가 외부 파일을 가리키는 심링크일 때: 외부 파일과 심링크 모두 그대로 둔다.
+        // 2. ergane/SKILL.md가 외부 파일을 가리키는 심링크일 때: 외부 파일과 심링크 모두 그대로 둔다.
         let outside = tmp.path().join("outside.md");
-        std::fs::write(&outside, "<!-- @agentbridge-skill-version 0.6.4 -->\n").unwrap();
-        let agy_legacy_dir = skill_root_dir(&home, Harness::Agy).join("agentbridge");
+        std::fs::write(&outside, "<!-- @ergane-skill-version 0.6.4 -->\n").unwrap();
+        let agy_legacy_dir = skill_root_dir(&home, Harness::Agy).join("ergane");
         std::fs::create_dir_all(&agy_legacy_dir).unwrap();
         std::os::unix::fs::symlink(&outside, agy_legacy_dir.join("SKILL.md")).unwrap();
         install_skills(&home, Harness::Agy).unwrap();
@@ -441,16 +441,16 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let home = HomeEnv::isolated(tmp.path());
         let root = skill_root_dir(&home, Harness::Claude);
-        let legacy_dir = root.join("agentbridge");
+        let legacy_dir = root.join("ergane");
         std::fs::create_dir_all(&legacy_dir).unwrap();
-        let legacy_body = "<!-- @agentbridge-skill-version 0.6.4 -->\n";
+        let legacy_body = "<!-- @ergane-skill-version 0.6.4 -->\n";
         std::fs::write(legacy_dir.join("SKILL.md"), legacy_body).unwrap();
 
-        // 2단계(agentbridge-memory-cleanup) 자리에 일반 파일을 둬 폴더 생성이 실패하게 만든다.
-        std::fs::write(root.join("agentbridge-memory-cleanup"), "blocker").unwrap();
+        // 2단계(ergane-memory-cleanup) 자리에 일반 파일을 둬 폴더 생성이 실패하게 만든다.
+        std::fs::write(root.join("ergane-memory-cleanup"), "blocker").unwrap();
 
         assert!(install_skills(&home, Harness::Claude).is_err());
-        assert!(!skill_file_path(&home, Harness::Claude, "agentbridge-cli").exists());
+        assert!(!skill_file_path(&home, Harness::Claude, "ergane-cli").exists());
         assert_eq!(
             std::fs::read_to_string(legacy_dir.join("SKILL.md")).unwrap(),
             legacy_body

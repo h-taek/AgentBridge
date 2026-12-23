@@ -2,7 +2,7 @@
 import { strict as assert } from 'assert';
 import { resolve } from 'path';
 import * as vscode from 'vscode';
-import type { Board } from '@agentbridge/ui/protocol';
+import type { Board } from '@ergane/ui/protocol';
 import { BoardViewProvider } from '../src/views/boardView';
 import { fakeCore } from './fakeCoreApi';
 

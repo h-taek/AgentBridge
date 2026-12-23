@@ -2,7 +2,7 @@
 
 TS 구현(`packages/core/dist/agentCli`)으로 만든 정답이다. 생성기(scripts/golden)는 지웠다(이력 ed5627d). 이 정답은 동결본이다.
 
-- `scenes.json` — 입력. 장면마다 임시 저장소(`agentbridge/` 아래 상대 경로 → 파일 내용). `workspaces/ws-golden/` 의 `workspace.json`·`ir.json`·`turns.jsonl`·`archive/` 스냅샷과 기억 폴더(`global/…`)다. 프로젝트 기억 폴더 이름(`projectKey`)은 TS가 정한 값이고 Rust 시험이 같은 키를 내는지 따로 본다.
+- `scenes.json` — 입력. 장면마다 임시 저장소(`ergane/` 아래 상대 경로 → 파일 내용). `workspaces/ws-golden/` 의 `workspace.json`·`ir.json`·`turns.jsonl`·`archive/` 스냅샷과 기억 폴더(`global/…`)다. 프로젝트 기억 폴더 이름(`projectKey`)은 TS가 정한 값이고 Rust 시험이 같은 키를 내는지 따로 본다.
 - `expected.json` — 출력. 장면 × 명령(`argv`)마다 표준 출력(끝 개행 포함)·표준 오류·종료 코드, 장면 끝의 `memory-reads.jsonl`.
 - 시각: `globalThis.Date`를 고정 시각(`2026-01-02T03:04:05.000Z`, `fixedAt`)을 돌려주는 하위 클래스로 바꿔 `Date.now()`와 `new Date()`를 함께 고정한다. 읽기 기록의 `at`이 이 값이다. Rust의 `memory read`는 실제 시각을 쓰므로 시험이 `at`만 빼고 줄을 대조하고(`read_commands_match_ts_golden`), 시각을 고정해 쓰는 함수(`store::append_read_log`)의 바이트를 따로 대조한다(`read_log_line_bytes_match_ts_with_fixed_time`).
 - 가린 칸 없음. UUID·pid는 출력에 나오지 않는다.
@@ -15,7 +15,7 @@ TS 구현(`packages/core/dist/agentCli`)으로 만든 정답이다. 생성기(sc
 |---|---|---|---|
 | `snapshot-only` · `context` | `저장된 작업 상태가 없다. 아직 압축된 맥락이 쌓이지 않았다.` | 최신 스냅샷의 요약을 같은 형식으로 낸다 | 작업 지시 '`context`의 IR은 `compaction::get_context`(irSource 포함)로', spec/03 5.3절 `context.get`('IR이 없으면 최신 스냅샷의 IR') |
 
-| 모든 장면 · `turns --last`(값 없음) | `agentbridge: --last에는 1 이상의 정수가 온다` | `agentbridge: --last에 값이 없다` | spec/02 4.1절 '값이 필요한 옵션에 값이 없거나 다음이 `--`로 시작하면 `<옵션>에 값이 없다`' |
+| 모든 장면 · `turns --last`(값 없음) | `ergane: --last에는 1 이상의 정수가 온다` | `ergane: --last에 값이 없다` | spec/02 4.1절 '값이 필요한 옵션에 값이 없거나 다음이 `--`로 시작하면 `<옵션>에 값이 없다`' |
 
 이 표의 명령은 `expected.json`에 TS 값이 그대로 있고, 시험(`golden_tests::exception`)이 Rust의 출력이 표의 Rust 칸을 만족하는지 따로 본다.
 

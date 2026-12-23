@@ -97,7 +97,7 @@ pub async fn into_dir(
     let mut put = Ok(());
     for s in sources {
         let name = s.file_name().unwrap_or_default().to_os_string();
-        let part = dir.join(format!(".agentbridge-{}.part", super::random_hex(8)));
+        let part = dir.join(format!(".ergane-{}.part", super::random_hex(8)));
         parts.push((part.clone(), dir.join(name)));
         put = send_tree(dest, s, part).await;
         if put.is_err() {

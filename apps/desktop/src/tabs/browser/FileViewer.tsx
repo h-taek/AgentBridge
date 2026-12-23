@@ -1,6 +1,6 @@
 // 워크스페이스 HTML을 core 뷰어 서버와 공통 자식 웹뷰로 연다.
 import { createEffect, createSignal, on, onCleanup, onMount, Show, untrack } from 'solid-js';
-import { buildPagePrompt, buildViewerPrompt } from '@agentbridge/ui/payload';
+import { buildPagePrompt, buildViewerPrompt } from '@ergane/ui/payload';
 import { on as onCore, onReady, request } from '../../core/client';
 import { reach } from '../../core/ports';
 import { deviceOf, LOCAL, pathOf } from '../../core/ref';

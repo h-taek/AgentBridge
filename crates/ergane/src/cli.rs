@@ -2,27 +2,27 @@
 
 use std::path::PathBuf;
 
-use agentbridge_core::cli_dispatch::{needs_identity, usage, valid_session_id};
-use agentbridge_core::paths::{HomeEnv, Paths};
-use agentbridge_core::protocol::{
+use ergane_core::cli_dispatch::{needs_identity, usage, valid_session_id};
+use ergane_core::paths::{HomeEnv, Paths};
+use ergane_core::protocol::{
     CliRunParams, CliRunResult, ClientKind, HelloParams, HelloSession, PROTOCOL,
 };
-use agentbridge_core::{ErrorKind, VERSION};
+use ergane_core::{ErrorKind, VERSION};
 
 use crate::client::{self, CallError};
 use crate::limits::limit_for;
 
-const OUTSIDE: &str = "AgentBridge: 이 세션은 AgentBridge 밖에서 열렸다. 낼 맥락이 없다.";
-const NO_CORE: &str = "AgentBridge core가 떠 있지 않다. AgentBridge 화면(VS Code·데스크톱)을 연다.";
-const PROTOCOL_MISMATCH: &str = "CLI와 core의 버전이 맞지 않는다. AgentBridge 화면을 다시 연다.";
+const OUTSIDE: &str = "Ergane: 이 세션은 Ergane 밖에서 열렸다. 낼 맥락이 없다.";
+const NO_CORE: &str = "Ergane core가 떠 있지 않다. Ergane 화면(VS Code·데스크톱)을 연다.";
+const PROTOCOL_MISMATCH: &str = "CLI와 core의 버전이 맞지 않는다. Ergane 화면을 다시 연다.";
 
 fn fail(msg: &str, code: i32) -> i32 {
-    eprintln!("agentbridge: {msg}");
+    eprintln!("ergane: {msg}");
     code
 }
 
 pub fn run(args: &[String]) -> i32 {
-    let Some(ws_dir) = std::env::var_os("AGENTBRIDGE_WS_DIR")
+    let Some(ws_dir) = std::env::var_os("ERGANE_WS_DIR")
         .filter(|v| !v.is_empty())
         .map(PathBuf::from)
     else {
@@ -34,13 +34,13 @@ pub fn run(args: &[String]) -> i32 {
         Err(e) => return fail(&e.to_string(), 1),
     };
     let Some((paths, _id)) = Paths::from_ws_dir(&home, &ws_dir) else {
-        return fail("AGENTBRIDGE_WS_DIR가 저장소 루트 밖을 가리킨다", 2);
+        return fail("ERGANE_WS_DIR가 저장소 루트 밖을 가리킨다", 2);
     };
     if args.is_empty() {
         eprintln!("{}", usage());
         return 2;
     }
-    let session_id = std::env::var("AGENTBRIDGE_WS_SESSION")
+    let session_id = std::env::var("ERGANE_WS_SESSION")
         .ok()
         .filter(|s| !s.is_empty());
     // 경로 구분자 등 세션 id로 쓸 수 없는 값은 신원을 모르는 것으로 거절한다(spec/02 4.1절 문구).

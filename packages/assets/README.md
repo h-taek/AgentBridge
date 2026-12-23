@@ -1,10 +1,10 @@
-# @agentbridge/assets
+# @ergane/assets
 
-브랜드 에셋 **단일 원본**. agent 로고·AgentBridge 마크·모델 색을 여기 한 곳에서만 관리한다.
+브랜드 에셋 **단일 원본**. agent 로고·Ergane 마크·모델 색을 여기 한 곳에서만 관리한다.
 
 - `logos/{claude,codex,agy}.svg` — agent 공식 로고 (멀티컬러 브랜드 아트).
-- `brand/agentbridge.svg` — AgentBridge 마크 (currentColor 단색).
-- `brand/agentbridge-{light,dark}.svg` — 컬러 마크 (밝은/어두운 배경용).
+- `brand/ergane.svg` — Ergane 마크 (currentColor 단색).
+- `brand/ergane-{light,dark}.svg` — 컬러 마크 (밝은/어두운 배경용).
 - `brand/icon-light.png` — 미사용 래스터(파킹). 연결된 소비처 없음.
 - `colors.json` — 모델 색 단일 정의 `{ claude, codex, agy }`.
 

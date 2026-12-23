@@ -5,7 +5,7 @@ use std::sync::{
     atomic::{AtomicUsize, Ordering},
 };
 
-use agentbridge_core::{
+use ergane_core::{
     harness::Harness,
     types::UsageStatus,
     usage::{RefreshOutcome, Ticket, fetch_one, http_client},

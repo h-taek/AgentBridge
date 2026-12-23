@@ -1,5 +1,5 @@
 ---
-name: agentbridge-cli
+name: ergane-cli
 description: >-
   Use when the user refers to earlier work or an earlier session ("아까 그거",
   "what we decided", "continue where we left off"), when looking for what was
@@ -14,15 +14,15 @@ description: >-
   second opinion from another model", "run these in parallel") or asks about
   subagents already started ("서브 끝났어?", "보고 읽어줘"), when another
   skill tells you to start a subagent or to run claude, codex or agy, when the
-  user asks you to open, check or operate a web page in the AgentBridge
+  user asks you to open, check or operate a web page in the Ergane
   desktop app's browser ("브라우저 탭에서 확인해", "open it in the browser and
   click through"), or when a context or memory command fails and the wiring
   may be broken.
 ---
 
-# AgentBridge
+# Ergane
 
-AgentBridge keeps working context across sessions and across coding agents.
+Ergane keeps working context across sessions and across coding agents.
 None of it is in your prompt. If you do not run a command, you do not have it.
 
 Every command is:
@@ -62,7 +62,7 @@ Run these when the condition holds, not "if it seems useful":
 - **A question about this repository's own rules or history** —
   `memory project`
 
-The memory index files are named in the `AgentBridge` section of your
+The memory index files are named in the `Ergane` section of your
 instructions; read them with your file tool. Pick entries by name and
 description, then `memory read` them. For a word that appears only inside
 bodies, search the memory folder with your own file search. A memory is what
@@ -96,7 +96,7 @@ Each line is the part after the run command.
                                   monitor tab (desktop app)
     monitor watch <key> --every <seconds> --cmd '<command>'
                                   keep an item updated: the command prints the
-                                  item JSON, and AgentBridge runs it again every
+                                  item JSON, and Ergane runs it again every
                                   <seconds> while the monitor tab is open
     monitor remove <key>          take an item off
     monitor list                  the items now on it
@@ -121,13 +121,13 @@ your answer clearer. `<key>` is lowercase letters, digits and hyphens, up to
 A color is `#rgb` or `#rrggbb`. Change an item once by running `monitor set`
 again with the same key. For a value that keeps changing, use `monitor watch`
 with a command that prints the item JSON — never start your own loop or
-background process for it: AgentBridge stops a watch when the tab or the app
+background process for it: Ergane stops a watch when the tab or the app
 closes, and nothing stops a loop you start. Remove an item when it is no longer
 useful.
 
 ### Browser
 
-In the AgentBridge desktop app you can open browser tabs and read and operate
+In the Ergane desktop app you can open browser tabs and read and operate
 them yourself — check a page you are building, reproduce a bug, fill a form.
 It works only while this session is open in the desktop app; elsewhere the
 command says where you are running and refuses. You can use the tabs you
@@ -201,7 +201,7 @@ says to check the session conversation, that is `turns`.
 
 ## Subagents
 
-If your AgentBridge instructions say you are a subagent, skip this section — a
+If your Ergane instructions say you are a subagent, skip this section — a
 subagent does not start sessions.
 
 You can run other coding agents as subagents. Each gets its own session and
@@ -218,7 +218,7 @@ with neither the user nor a skill asking, may you use the built-in tool.
 This section is how to start a sub, read it back and close it. Running one
 plan across several subs — splitting it into roles, picking each sub's model
 from the model table, review rounds and merging — is orchestration, and its
-procedure is in the `agentbridge-orchestration` skill. Starting a sub for a
+procedure is in the `ergane-orchestration` skill. Starting a sub for a
 single piece of work is not orchestration.
 
     agent models [--harness claude,codex,agy]
@@ -372,10 +372,10 @@ you hand off and review, use `agent start`.
 
 ## Recording something
 
-If your AgentBridge instructions say you are a subagent, skip this section —
+If your Ergane instructions say you are a subagent, skip this section —
 a subagent does not save memories.
 
-Save to AgentBridge memory with `memory add`, `memory update` and
+Save to Ergane memory with `memory add`, `memory update` and
 `memory delete`, never to your agent program's own memory feature. They take
 effect at once; there is no approval step.
 
@@ -420,9 +420,9 @@ A memory holds one fact. It has:
   save that decision, with only as much of the rest as it needs to make sense.
   A request to save it is not by itself such a decision.
 
-## Outside AgentBridge
+## Outside Ergane
 
-In a session AgentBridge did not open they print nothing and exit 0. Expected,
+In a session Ergane did not open they print nothing and exit 0. Expected,
 not an error.
 
-<!-- @agentbridge-skill-version <SKILL_VERSION> -->
+<!-- @ergane-skill-version <SKILL_VERSION> -->

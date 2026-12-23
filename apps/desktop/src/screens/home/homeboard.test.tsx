@@ -2,7 +2,7 @@
 // mountBoard는 마운트 중에 동기로 post({ type: 'ready' })를 부른다 — 그 길이 아직 만들어지지 않은 것을 읽으면 onMount가 멈춘다.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { render } from 'solid-js/web';
-import type { Board } from '@agentbridge/ui/protocol';
+import type { Board } from '@ergane/ui/protocol';
 
 const board: Board = {
   groups: [

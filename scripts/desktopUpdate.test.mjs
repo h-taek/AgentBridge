@@ -12,7 +12,7 @@ describe('desktop latest.json', () => {
       platforms: {
         'darwin-aarch64': {
           signature: 'c2ln',
-          url: 'https://github.com/h-taek/AgentBridge/releases/download/desktop-v0.14.0/agentbridge-desktop-darwin-arm64-0.14.0.app.tar.gz',
+          url: 'https://github.com/h-taek/Ergane/releases/download/desktop-v0.14.0/ergane-desktop-darwin-arm64-0.14.0.app.tar.gz',
         },
       },
     });

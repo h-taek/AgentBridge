@@ -19,7 +19,7 @@ export function applyAppearance(a: Pick<AppSettings['appearance'], 'transparency
 
 /**
  * 편집기·diff와 md 미리보기의 글자 크기·줄 높이를 CSS 변수로 건다(--editor-*, --preview-*). 터미널은 xterm 옵션이라 세션
- * 탭이 따로 맞춘다. 바뀌면 'agentbridge:typography'를 알려 편집기가 줄 높이를 다시 재게 한다.
+ * 탭이 따로 맞춘다. 바뀌면 'ergane:typography'를 알려 편집기가 줄 높이를 다시 재게 한다.
  */
 export function applyTypography(s: Pick<AppSettings, 'editor' | 'preview' | 'font'>): void {
   void applyMonoFont(s.font);
@@ -28,7 +28,7 @@ export function applyTypography(s: Pick<AppSettings, 'editor' | 'preview' | 'fon
   st.setProperty('--editor-line-height', String(s.editor.lineHeight));
   st.setProperty('--preview-font-size', `${s.preview.fontSize}px`);
   st.setProperty('--preview-line-height', String(s.preview.lineHeight));
-  window.dispatchEvent(new Event('agentbridge:typography'));
+  window.dispatchEvent(new Event('ergane:typography'));
 }
 
 export function bootAppearance(): void {

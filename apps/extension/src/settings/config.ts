@@ -1,12 +1,12 @@
 import * as vscode from 'vscode';
 import { existsSync } from 'fs';
-import type { SettingsPatch } from '@agentbridge/ui/protocol';
+import type { SettingsPatch } from '@ergane/ui/protocol';
 import type { CoreApi } from '../core/coreApi';
 
 // 익스텐션에 남은 VS Code 설정은 화면 동작 둘뿐이다(spec/03 13.2절). core 동작 설정은 core의
-// ~/agentbridge/settings.json이 정본이다. 여기는 옛 VS Code 설정 값을 그쪽으로 한 번 옮기는 길만 둔다.
+// ~/ergane/settings.json이 정본이다. 여기는 옛 VS Code 설정 값을 그쪽으로 한 번 옮기는 길만 둔다.
 
-const SECTION = 'agentbridge';
+const SECTION = 'ergane';
 
 /** 옛 키 → settings.json 키. 매니페스트에서는 빠졌지만 사용자 settings.json에 값이 남아 있을 수 있다. */
 const LEGACY_KEYS = [

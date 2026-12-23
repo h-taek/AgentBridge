@@ -85,7 +85,7 @@ const setT = window.setTimeout;
     if (!outTimer && !loading) drain();
   };
   const send = (msg: Out & Record<string, unknown>) => {
-    if (world) (window as unknown as { webkit: { messageHandlers: { agentbridge: { postMessage: (message: unknown) => void } } } }).webkit.messageHandlers.agentbridge.postMessage(msg);
+    if (world) (window as unknown as { webkit: { messageHandlers: { ergane: { postMessage: (message: unknown) => void } } } }).webkit.messageHandlers.ergane.postMessage(msg);
     else if (!topLevel) parent.postMessage(msg, origin);
     else if (msg.ab === 'pick' || msg.ab === 'rect' || msg.ab === 'escape') sendTop(msg as unknown as TopMsg);
   };

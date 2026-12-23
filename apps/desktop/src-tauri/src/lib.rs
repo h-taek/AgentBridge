@@ -1,4 +1,4 @@
-//! AgentBridge 데스크톱 앱 백엔드.
+//! Ergane 데스크톱 앱 백엔드.
 //!
 //! 명령은 `<모듈>_<동사>` 이름이고, 아래 디스패처가 접두사(`<모듈>_`)로 모듈의 handler를 고른다. 모듈마다
 //! `handler`(명령), `init`(앱을 만들 때 한 번: 관리 상태·백그라운드 작업), `on_exit`(앱이 끝날 때 한 번)를 내보내므로
@@ -260,7 +260,7 @@ pub fn run() {
             Ok(())
         })
         .build(tauri::generate_context!())
-        .expect("AgentBridge 앱을 만들지 못했다")
+        .expect("Ergane 앱을 만들지 못했다")
         .run(|app, event| match event {
             RunEvent::ExitRequested { api, code, .. } => quit::on_exit_requested(app, &api, code),
             RunEvent::Exit => {

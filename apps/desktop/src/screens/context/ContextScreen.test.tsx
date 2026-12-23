@@ -1,7 +1,7 @@
 // 컨텍스트 몸체를 실제 Solid 렌더로 마운트한다. core 연결·앱 저장소·오버레이만 가짜다.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { render } from 'solid-js/web';
-import type { ContextGetResult } from '@agentbridge/ui/protocol';
+import type { ContextGetResult } from '@ergane/ui/protocol';
 
 const ctx: ContextGetResult = {
   irSource: 'none',

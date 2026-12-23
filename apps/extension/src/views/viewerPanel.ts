@@ -2,12 +2,12 @@ import * as vscode from 'vscode';
 import { randomBytes } from 'crypto';
 import * as path from 'path';
 import * as fs from 'fs';
-import type { PickedElement } from '@agentbridge/ui/payload';
+import type { PickedElement } from '@ergane/ui/payload';
 import type { CoreApi } from '../core/coreApi';
 import { assetRootUri } from '../core/assetRoot';
 import * as output from '../log/output';
 import { candidateSessions, docRelativePath, toViewerSessions, type ViewerSession } from './viewerSessions';
-import { navStep, navCan, zoomStep, parseZoom } from '@agentbridge/ui/viewerNav';
+import { navStep, navCan, zoomStep, parseZoom } from '@ergane/ui/viewerNav';
 
 // HTML 뷰어 (0.7.0 spec 3.1·3.4). 에이전트가 만든 로컬 HTML을 앱 안에서 보고, 요소를 짚어
 // 고른 세션에 되돌려준다.
@@ -105,7 +105,7 @@ export interface ViewerAssets {
 }
 
 export class HtmlViewerProvider implements vscode.CustomReadonlyEditorProvider, vscode.Disposable {
-  static readonly viewType = 'agentbridge.htmlViewer';
+  static readonly viewType = 'ergane.htmlViewer';
 
   // 패널 하나에 뷰어 하나. VS Code가 같은 패널로 resolve를 다시 부르면(탭 이동·복원) 뷰어가
   // 둘이 되고, 메시지 수신기도 둘이 되어 보낸 것이 두 번 간다.
@@ -711,7 +711,7 @@ export function buildViewerHtml(
 
   <div id="state">
     <img src="${assets.brand}" alt=""/>
-    <div class="bname">AgentBridge</div>
+    <div class="bname">Ergane</div>
     <div id="load">${escapeHtml(text.loading)}<i>.</i><i>.</i><i>.</i></div>
     <div id="msg" hidden></div>
     <button id="again" class="btn sec" hidden>${escapeHtml(text.retry)}</button>

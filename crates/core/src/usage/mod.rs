@@ -556,7 +556,7 @@ mod tests {
     fn lookup_with_credential_renewal_fits_in_half_a_default_worker_stack() {
         const NAME: &str =
             "usage::tests::lookup_with_credential_renewal_fits_in_half_a_default_worker_stack";
-        const CHILD: &str = "AGENTBRIDGE_USAGE_STACK_CHILD";
+        const CHILD: &str = "ERGANE_USAGE_STACK_CHILD";
         if std::env::var_os(CHILD).is_none() {
             let out = std::process::Command::new(std::env::current_exe().unwrap())
                 .args(["--exact", NAME, "--test-threads=1"])

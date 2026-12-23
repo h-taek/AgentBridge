@@ -39,13 +39,13 @@ pub(crate) fn desktop_only(
     match (desktop, extensions.is_empty()) {
         (true, true) => Ok(String::new()),
         (true, false) => Ok(format!(
-            "이 세션은 {apps}의 AgentBridge 익스텐션에서도 열려 있다. {feature} AgentBridge 데스크톱 앱에서만 보인다.\n"
+            "이 세션은 {apps}의 Ergane 익스텐션에서도 열려 있다. {feature} Ergane 데스크톱 앱에서만 보인다.\n"
         )),
         (false, false) => Err(reject(format!(
-            "이 세션은 {apps}의 AgentBridge 익스텐션에서 돌고 있다. {feature} AgentBridge 데스크톱 앱에서만 된다."
+            "이 세션은 {apps}의 Ergane 익스텐션에서 돌고 있다. {feature} Ergane 데스크톱 앱에서만 된다."
         ))),
         (false, true) => Err(reject(format!(
-            "이 세션을 보고 있는 화면이 없다. {feature} AgentBridge 데스크톱 앱에서만 된다."
+            "이 세션을 보고 있는 화면이 없다. {feature} Ergane 데스크톱 앱에서만 된다."
         ))),
     }
 }

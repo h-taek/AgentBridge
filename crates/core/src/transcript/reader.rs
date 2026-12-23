@@ -368,9 +368,10 @@ fn touch(open: &mut OpenTurn, raw: &Value) {
 // ─── codex ───
 
 /// 사용자 입력이 아닌 user 메시지: 주입 문맥, 인터럽트 표시.
-const CODEX_NON_USER_PREFIXES: [&str; 3] = [
+const CODEX_NON_USER_PREFIXES: [&str; 4] = [
     "<environment_context>",
-    "<agentbridge-context",
+    "<ergane-context",
+    crate::legacy::names::CONTEXT_TAG,
     "<turn_aborted>",
 ];
 

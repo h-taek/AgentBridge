@@ -462,7 +462,7 @@ mod imp {
             null_mut()
         }
         CLASS.get_or_init(|| {
-            let mut b = ClassBuilder::new(c"AgentBridgeLayerGlass", class!(NSVisualEffectView))
+            let mut b = ClassBuilder::new(c"ErganeLayerGlass", class!(NSVisualEffectView))
                 .expect("한 번만 등록한다");
             unsafe { b.add_method(sel!(hitTest:), no_hit as HitFn) };
             b.register()

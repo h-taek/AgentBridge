@@ -4,9 +4,9 @@ mod common;
 
 use std::sync::Arc;
 
-use agentbridge_core::Core;
-use agentbridge_core::contracts::fake::FakeSessionDirectory;
-use agentbridge_core::protocol::CliRunResult;
+use ergane_core::Core;
+use ergane_core::contracts::fake::FakeSessionDirectory;
+use ergane_core::protocol::CliRunResult;
 
 // 잡는 결함: 우리 앱 밖 세션·루트 밖 신원·core 없음에서 문구나 종료 코드가 spec과 달라 에이전트가 잘못 판단한다.
 #[test]
@@ -18,24 +18,23 @@ fn identity_and_connection_failures() {
     assert_eq!(out.status.code(), Some(0));
     assert_eq!(
         String::from_utf8_lossy(&out.stdout).trim(),
-        "AgentBridge: 이 세션은 AgentBridge 밖에서 열렸다. 낼 맥락이 없다."
+        "Ergane: 이 세션은 Ergane 밖에서 열렸다. 낼 맥락이 없다."
     );
 
     let out = common::command(h)
         .arg("context")
-        .env("AGENTBRIDGE_WS_DIR", "/elsewhere/workspaces/x")
+        .env("ERGANE_WS_DIR", "/elsewhere/workspaces/x")
         .output()
         .unwrap();
     assert_eq!(out.status.code(), Some(2));
     assert!(
-        String::from_utf8_lossy(&out.stderr)
-            .contains("AGENTBRIDGE_WS_DIR가 저장소 루트 밖을 가리킨다")
+        String::from_utf8_lossy(&out.stderr).contains("ERGANE_WS_DIR가 저장소 루트 밖을 가리킨다")
     );
 
-    let ws = h.join("agentbridge/workspaces/app-1a2b");
+    let ws = h.join("ergane/workspaces/app-1a2b");
     let out = common::command(h)
         .args(["agent", "list"])
-        .env("AGENTBRIDGE_WS_DIR", &ws)
+        .env("ERGANE_WS_DIR", &ws)
         .output()
         .unwrap();
     assert_eq!(out.status.code(), Some(2));
@@ -44,26 +43,26 @@ fn identity_and_connection_failures() {
     // 경로 구분자를 품은 세션 id도 같은 문구로 거절한다.
     let out = common::command(h)
         .args(["agent", "list"])
-        .env("AGENTBRIDGE_WS_DIR", &ws)
-        .env("AGENTBRIDGE_WS_SESSION", "a/b")
+        .env("ERGANE_WS_DIR", &ws)
+        .env("ERGANE_WS_SESSION", "a/b")
         .output()
         .unwrap();
     assert_eq!(out.status.code(), Some(2));
     assert_eq!(
         String::from_utf8_lossy(&out.stderr),
-        "agentbridge: 이 세션의 신원을 알 수 없다\n"
+        "ergane: 이 세션의 신원을 알 수 없다\n"
     );
 
     let out = common::command(h)
         .args(["agent", "check", "--wait", "--for", "0"])
-        .env("AGENTBRIDGE_WS_DIR", &ws)
-        .env("AGENTBRIDGE_WS_SESSION", "s1")
+        .env("ERGANE_WS_DIR", &ws)
+        .env("ERGANE_WS_SESSION", "s1")
         .output()
         .unwrap();
     assert_eq!(out.status.code(), Some(2));
     assert_eq!(
         String::from_utf8_lossy(&out.stderr),
-        "agentbridge: --for에는 1 이상의 정수가 온다\n"
+        "ergane: --for에는 1 이상의 정수가 온다\n"
     );
     // 값이 없거나 다음이 `--`로 시작하면 값 없음 문구다(spec/02 4.1절).
     for argv in [
@@ -72,25 +71,25 @@ fn identity_and_connection_failures() {
     ] {
         let out = common::command(h)
             .args(argv)
-            .env("AGENTBRIDGE_WS_DIR", &ws)
-            .env("AGENTBRIDGE_WS_SESSION", "s1")
+            .env("ERGANE_WS_DIR", &ws)
+            .env("ERGANE_WS_SESSION", "s1")
             .output()
             .unwrap();
         assert_eq!(out.status.code(), Some(2), "{argv:?}");
         assert_eq!(
             String::from_utf8_lossy(&out.stderr),
-            "agentbridge: --for에 값이 없다\n",
+            "ergane: --for에 값이 없다\n",
             "{argv:?}"
         );
     }
 
     let out = common::command(h)
         .arg("context")
-        .env("AGENTBRIDGE_WS_DIR", &ws)
+        .env("ERGANE_WS_DIR", &ws)
         .output()
         .unwrap();
     assert_eq!(out.status.code(), Some(1));
-    assert!(String::from_utf8_lossy(&out.stderr).contains("AgentBridge core가 떠 있지 않다."));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("Ergane core가 떠 있지 않다."));
 }
 
 // 잡는 결함: core가 준 stdout·stderr·종료 코드가 실행 파일에서 바뀌거나 사라진다.
@@ -112,10 +111,10 @@ async fn passes_core_result_through() {
     let mut cmd = common::command(home.path());
     cmd.arg("context")
         .env(
-            "AGENTBRIDGE_WS_DIR",
-            home.path().join("agentbridge/workspaces/app-1a2b"),
+            "ERGANE_WS_DIR",
+            home.path().join("ergane/workspaces/app-1a2b"),
         )
-        .env("AGENTBRIDGE_WS_SESSION", "s1");
+        .env("ERGANE_WS_SESSION", "s1");
     let out = tokio::task::spawn_blocking(move || cmd.output().unwrap())
         .await
         .unwrap();
@@ -128,11 +127,11 @@ async fn passes_core_result_through() {
 #[test]
 fn unrepresentable_for_is_argument_error() {
     let home = common::temp_home();
-    let ws = home.path().join("agentbridge/workspaces/app-1a2b");
+    let ws = home.path().join("ergane/workspaces/app-1a2b");
     let out = common::command(home.path())
         .args(["agent", "check", "--wait", "--for", "18446744073709551615"])
-        .env("AGENTBRIDGE_WS_DIR", &ws)
-        .env("AGENTBRIDGE_WS_SESSION", "s1")
+        .env("ERGANE_WS_DIR", &ws)
+        .env("ERGANE_WS_SESSION", "s1")
         .output()
         .unwrap();
     assert_eq!(
@@ -168,25 +167,25 @@ fn fake_core_rejecting_hello(
 #[test]
 fn core_errors_before_the_handler_map_to_exit_codes() {
     let home = common::temp_home();
-    let ws = home.path().join("agentbridge/workspaces/app-1a2b");
-    std::fs::create_dir_all(home.path().join("agentbridge")).unwrap();
-    let sock = home.path().join("agentbridge/core.sock");
+    let ws = home.path().join("ergane/workspaces/app-1a2b");
+    std::fs::create_dir_all(home.path().join("ergane")).unwrap();
+    let sock = home.path().join("ergane/core.sock");
     for (kind, want_code, want_err) in [
-        ("invalid", 2, "agentbridge: 거절 invalid\n"),
-        ("not-found", 1, "agentbridge: 거절 not-found\n"),
-        ("closing", 1, "agentbridge: 거절 closing\n"),
+        ("invalid", 2, "ergane: 거절 invalid\n"),
+        ("not-found", 1, "ergane: 거절 not-found\n"),
+        ("closing", 1, "ergane: 거절 closing\n"),
         (
             "protocol-mismatch",
             1,
-            "CLI와 core의 버전이 맞지 않는다. AgentBridge 화면을 다시 연다.\n",
+            "CLI와 core의 버전이 맞지 않는다. Ergane 화면을 다시 연다.\n",
         ),
     ] {
         let _ = std::fs::remove_file(&sock);
         let server = fake_core_rejecting_hello(&sock, kind);
         let out = common::command(home.path())
             .arg("context")
-            .env("AGENTBRIDGE_WS_DIR", &ws)
-            .env("AGENTBRIDGE_WS_SESSION", "s1")
+            .env("ERGANE_WS_DIR", &ws)
+            .env("ERGANE_WS_SESSION", "s1")
             .output()
             .unwrap();
         server.join().unwrap();

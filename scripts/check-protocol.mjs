@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 // Rust가 실제로 보내는 줄과 생성된 TS 타입(packages/ui/src/protocol)이 맞는지 검사한다.
 //
-// 1. 새 견본: 실행마다 `cargo test -p agentbridge-core --test protocol serialization_samples`를
-//    AGENTBRIDGE_SAMPLES_OUT=<임시 폴더>로 돌려, 실제 송신 경로(codec::encode_event·encode_reply·encode_request)로
+// 1. 새 견본: 실행마다 `cargo test -p ergane-core --test protocol serialization_samples`를
+//    ERGANE_SAMPLES_OUT=<임시 폴더>로 돌려, 실제 송신 경로(codec::encode_event·encode_reply·encode_request)로
 //    만든 줄을 받는다.
 // 2. 저장소 견본(crates/core/tests/protocol_samples)과 대조한다. 다르면 실패. `--update`를 주면 저장소 견본을 새 견본으로
 //    바꾼다(이때만 저장소를 쓴다).
@@ -49,9 +49,9 @@ try {
   // ─── 1. 새 견본 ───
   const freshDir = join(work, 'samples');
   try {
-    execFileSync('cargo', ['test', '-q', '-p', 'agentbridge-core', '--test', 'protocol', 'serialization_samples'], {
+    execFileSync('cargo', ['test', '-q', '-p', 'ergane-core', '--test', 'protocol', 'serialization_samples'], {
       cwd: repo,
-      env: { ...process.env, AGENTBRIDGE_SAMPLES_OUT: freshDir },
+      env: { ...process.env, ERGANE_SAMPLES_OUT: freshDir },
       stdio: 'pipe',
       encoding: 'utf8',
     });

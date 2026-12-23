@@ -1,5 +1,5 @@
 //! B2-4 설치·문안·훅 상태 통합·정답(golden) 시험.
-//! 모든 시험은 임시 HOME에서만 돌며 실제 사용자 홈(`~/.claude`, `~/.codex`, `~/.gemini`, `~/agentbridge`)을 건드리지 않는다.
+//! 모든 시험은 임시 HOME에서만 돌며 실제 사용자 홈(`~/.claude`, `~/.codex`, `~/.gemini`, `~/ergane`)을 건드리지 않는다.
 
 mod common;
 
@@ -9,20 +9,20 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Barrier};
 use std::time::{Duration, SystemTime};
 
-use agentbridge_core::harness::Harness;
-use agentbridge_core::install::{
+use ergane_core::harness::Harness;
+use ergane_core::install::{
     SelfInstallOutcome, cleanup_legacy_hooks, codex_config_toml_path, codex_rules_path,
     hook_command, hook_file_path, install_harness, install_hooks_with_clock, prepare_for_session,
     self_install, skill_file_path, skill_root_dir, uninstall,
 };
-use agentbridge_core::launch_args::filter_launch_args;
-use agentbridge_core::paths::HomeEnv;
-use agentbridge_core::templates::{
+use ergane_core::launch_args::filter_launch_args;
+use ergane_core::paths::HomeEnv;
+use ergane_core::templates::{
     CLEANUP_SKILL_DIR_NAME, InstructionsInput, LEGACY_SKILL_DIR_NAME, ORCHESTRATION_SKILL_DIR_NAME,
     SKILL_DIR_NAME, SKILL_VERSION, render_cleanup_skill, render_cli_skill, render_instructions,
     render_orchestration_skill, render_run_command,
 };
-use agentbridge_core::trust::{trust_agy_workspace, trust_claude_folder};
+use ergane_core::trust::{trust_agy_workspace, trust_claude_folder};
 use serde_json::{Value, json};
 
 use common::TestCore;
@@ -153,7 +153,7 @@ fn golden_pure_and_spec_blocks_match() {
     );
     let ts_skill_with_footer = |key: &str| {
         format!(
-            "{}\n<!-- @agentbridge-skill-version {SKILL_VERSION} -->\n",
+            "{}\n<!-- @ergane-skill-version {SKILL_VERSION} -->\n",
             pure["skills"][key].as_str().unwrap()
         )
     };
@@ -162,17 +162,17 @@ fn golden_pure_and_spec_blocks_match() {
         ts_skill_with_footer("orchestration")
     );
     assert_eq!(
-        render_cleanup_skill(Path::new("/fixed/home/agentbridge/bin/agentbridge")),
+        render_cleanup_skill(Path::new("/fixed/home/ergane/bin/ergane")),
         ts_skill_with_footer("cleanupPlain")
     );
     assert_eq!(
-        render_cleanup_skill(Path::new("/fixed/my home/agentbridge/bin/agentbridge")),
+        render_cleanup_skill(Path::new("/fixed/my home/ergane/bin/ergane")),
         ts_skill_with_footer("cleanupSpaced")
     );
 
     // spec/04·05에서 뽑은 원문 코드 블록과 바이트 단위로 대조한다.
     let spec = golden_json("spec_blocks.json");
-    let cli_path = Path::new("/Users/a/agentbridge/bin/agentbridge");
+    let cli_path = Path::new("/Users/a/ergane/bin/ergane");
     let run = render_run_command(cli_path);
     let expected_cli_skill = spec["skills"]["cli"]
         .as_str()
@@ -190,12 +190,12 @@ fn golden_pure_and_spec_blocks_match() {
     let expected_cleanup_skill = spec["skills"]["cleanup"]
         .as_str()
         .unwrap()
-        .replace("<globalDir>", "/Users/a/agentbridge/global")
+        .replace("<globalDir>", "/Users/a/ergane/global")
         .replace("<SKILL_VERSION>", SKILL_VERSION);
     assert_eq!(render_cleanup_skill(cli_path), expected_cleanup_skill);
 
-    let g_idx = Path::new("/Users/a/agentbridge/global/profiles/default/index.md");
-    let p_idx = Path::new("/Users/a/agentbridge/global/projects/proj/index.md");
+    let g_idx = Path::new("/Users/a/ergane/global/profiles/default/index.md");
+    let p_idx = Path::new("/Users/a/ergane/global/projects/proj/index.md");
     let replace_spec05_vars = |raw: &str| {
         raw.replace("<run>", &run)
             .replace("<전역 index.md 절대 경로>", &g_idx.to_string_lossy())
@@ -304,7 +304,7 @@ fn golden_fs_effects_trust_toml_backup_and_legacy_cleanup() {
         (
             "userAlreadyHasFeaturesWithStaleBlock",
             Some(
-                "[features]\nhooks = true\nweb_search = true\n\n# AgentBridge BEGIN\n[features]\nhooks = true\n# AgentBridge END\n",
+                "[features]\nhooks = true\nweb_search = true\n\n# Ergane BEGIN\n[features]\nhooks = true\n# Ergane END\n",
             ),
         ),
         (
@@ -324,10 +324,10 @@ fn golden_fs_effects_trust_toml_backup_and_legacy_cleanup() {
         let expected = match *name {
             // These two TS cases appended the managed table after the user tables.
             "preserveUserSection" => Some(
-                "# AgentBridge BEGIN\n[features]\nhooks = true\n# AgentBridge END\n# user comment\n[user_section]\nmy_setting = \"preserved\"\n",
+                "# Ergane BEGIN\n[features]\nhooks = true\n# Ergane END\n# user comment\n[user_section]\nmy_setting = \"preserved\"\n",
             ),
             "migrateLegacyMarker" => Some(
-                "# AgentBridge BEGIN\n[features]\nhooks = true\n# AgentBridge END\n[model]\nname = \"o3\"\n\n",
+                "# Ergane BEGIN\n[features]\nhooks = true\n# Ergane END\n[model]\nname = \"o3\"\n\n",
             ),
             _ => fx["codexConfigToml"][name].as_str(),
         };
@@ -362,24 +362,24 @@ fn golden_fs_effects_trust_toml_backup_and_legacy_cleanup() {
         std::fs::create_dir_all(cwd.join(".codex")).unwrap();
         std::fs::write(
             cwd.join(".codex/hooks.json"),
-            r#"{"hooks":{"UserPromptSubmit":[{"hooks":[{"type":"command","command":"mine"}],"_agentbridge_managed":true},{"hooks":[{"type":"command","command":"theirs"}]}],"SessionStart":[{"hooks":[{"type":"command","command":"mine2"}],"_agentbridge_managed":true}]}}"#,
+            r#"{"hooks":{"UserPromptSubmit":[{"hooks":[{"type":"command","command":"mine"}],"_ergane_managed":true},{"hooks":[{"type":"command","command":"theirs"}]}],"SessionStart":[{"hooks":[{"type":"command","command":"mine2"}],"_ergane_managed":true}]}}"#,
         )
         .unwrap();
         std::fs::write(
             cwd.join(".codex/config.toml"),
-            "[user]\nkeep = 1\n\n# AgentBridge BEGIN\n[features]\nhooks = true\n# AgentBridge END\n",
+            "[user]\nkeep = 1\n\n# Ergane BEGIN\n[features]\nhooks = true\n# Ergane END\n",
         )
         .unwrap();
         std::fs::create_dir_all(cwd.join(".agents")).unwrap();
         std::fs::write(
             cwd.join(".agents/hooks.json"),
-            r#"{"agentbridge-memory":{"enabled":true},"someone-else":{"enabled":true}}"#,
+            r#"{"ergane-memory":{"enabled":true},"someone-else":{"enabled":true}}"#,
         )
         .unwrap();
         std::fs::create_dir_all(home_dir.join(".agents")).unwrap();
         std::fs::write(
             home_dir.join(".agents/hooks.json"),
-            r#"{"agentbridge-memory":{"enabled":true},"orca-status":{"enabled":true}}"#,
+            r#"{"ergane-memory":{"enabled":true},"orca-status":{"enabled":true}}"#,
         )
         .unwrap();
 
@@ -402,18 +402,18 @@ fn golden_fs_effects_trust_toml_backup_and_legacy_cleanup() {
         std::fs::create_dir_all(cwd.join(".codex")).unwrap();
         std::fs::write(
             cwd.join(".codex/hooks.json"),
-            r#"{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"mine"}],"_agentbridge_managed":true}]}}"#,
+            r#"{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"mine"}],"_ergane_managed":true}]}}"#,
         )
         .unwrap();
         std::fs::write(
             cwd.join(".codex/config.toml"),
-            "# AgentBridge BEGIN\n[features]\nhooks = true\n# AgentBridge END\n",
+            "# Ergane BEGIN\n[features]\nhooks = true\n# Ergane END\n",
         )
         .unwrap();
         std::fs::create_dir_all(cwd.join(".agents")).unwrap();
         std::fs::write(
             cwd.join(".agents/hooks.json"),
-            r#"{"agentbridge-memory":{"enabled":true}}"#,
+            r#"{"ergane-memory":{"enabled":true}}"#,
         )
         .unwrap();
 
@@ -495,7 +495,7 @@ fn full_lifecycle_idempotence_foreign_preservation_legacy_cleanup_and_uninstall(
         hook_file_path(&home, Harness::Agy),
         serde_json::to_string_pretty(&json!({
             "foreign-group": { "enabled": true },
-            "agentbridge-memory": {
+            "ergane-memory": {
                 "enabled": true,
                 "SessionStart": [{ "type": "command", "command": "old-agy" }]
             }
@@ -507,22 +507,22 @@ fn full_lifecycle_idempotence_foreign_preservation_legacy_cleanup_and_uninstall(
     std::fs::create_dir_all(home.agents_dir()).unwrap();
     std::fs::write(
         home.agents_dir().join("hooks.json"),
-        r#"{"agentbridge-memory":{"enabled":true},"orca":{"enabled":true}}"#,
+        r#"{"ergane-memory":{"enabled":true},"orca":{"enabled":true}}"#,
     )
     .unwrap();
 
-    // claude에는 우리 옛 스킬(표지 있음, 지워져야 함), codex에는 남이 만든 동명 agentbridge 스킬(표지 없음, 보존돼야 함)
+    // claude에는 우리 옛 스킬(표지 있음, 지워져야 함), codex에는 남이 만든 동명 ergane 스킬(표지 없음, 보존돼야 함)
     let claude_legacy_skill = skill_file_path(&home, Harness::Claude, LEGACY_SKILL_DIR_NAME);
     std::fs::create_dir_all(claude_legacy_skill.parent().unwrap()).unwrap();
     std::fs::write(
         &claude_legacy_skill,
-        "---\nname: agentbridge\n---\n<!-- @agentbridge-skill-version 0.6.4 -->\n",
+        "---\nname: ergane\n---\n<!-- @ergane-skill-version 0.6.4 -->\n",
     )
     .unwrap();
 
     let codex_foreign_skill = skill_file_path(&home, Harness::Codex, LEGACY_SKILL_DIR_NAME);
     std::fs::create_dir_all(codex_foreign_skill.parent().unwrap()).unwrap();
-    let foreign_skill_body = "---\nname: agentbridge\n---\n남이 만든 같은 이름의 스킬\n";
+    let foreign_skill_body = "---\nname: ergane\n---\n남이 만든 같은 이름의 스킬\n";
     std::fs::write(&codex_foreign_skill, foreign_skill_body).unwrap();
 
     // 세 하니스 설치
@@ -587,9 +587,9 @@ fn full_lifecycle_idempotence_foreign_preservation_legacy_cleanup_and_uninstall(
     )
     .unwrap();
     assert_eq!(agy_json["foreign-group"]["enabled"], true);
-    assert!(agy_json["agentbridge-memory"].get("SessionStart").is_none());
-    assert!(agy_json["agentbridge-memory"]["PreInvocation"].is_array());
-    assert!(agy_json["agentbridge-memory"]["Stop"].is_array());
+    assert!(agy_json["ergane-memory"].get("SessionStart").is_none());
+    assert!(agy_json["ergane-memory"]["PreInvocation"].is_array());
+    assert!(agy_json["ergane-memory"]["Stop"].is_array());
 
     // 스킬 폴더 안에 사용자가 넣어 둔 파일(uninstall 뒤에도 남아야 함)
     let extra_user_file = skill_root_dir(&home, Harness::Claude)
@@ -676,7 +676,7 @@ fn full_lifecycle_idempotence_foreign_preservation_legacy_cleanup_and_uninstall(
         })
     );
     let toml_after = std::fs::read_to_string(codex_config_toml_path(&home)).unwrap();
-    assert!(!toml_after.contains("AgentBridge"));
+    assert!(!toml_after.contains("Ergane"));
     assert!(toml_after.contains("name = \"o3\""));
 
     let agy_after: Value = serde_json::from_str(
@@ -709,8 +709,8 @@ fn self_install_concurrency_version_guards_and_legacy_bin_cleanup() {
     std::fs::write(dev_bin.join("agentbridge.js"), "// old dev").unwrap();
 
     let bundle_dir = tmp.path().join("bundle");
-    let exe_a = bundle_dir.join("agentbridge-a");
-    let exe_b = bundle_dir.join("agentbridge-b");
+    let exe_a = bundle_dir.join("ergane-a");
+    let exe_b = bundle_dir.join("ergane-b");
     // 같은 버전(0.12.2)이되 스크립트 태그를 다르게 두어 어느 쪽이 실제로 복사했는지 확인하고,
     // --version 실행에 짧은 지연을 두어 두 스레드가 동시에 잠금 경합에 들어가게 한다.
     write_fake_exe(&exe_a, "0.12.2", 80, "copy-from-A");
@@ -765,7 +765,7 @@ fn self_install_concurrency_version_guards_and_legacy_bin_cleanup() {
     );
 
     // 더 새 버전(0.13.0)이면 덮어쓴다.
-    let exe_newer = bundle_dir.join("agentbridge-0.13.0");
+    let exe_newer = bundle_dir.join("ergane-0.13.0");
     write_fake_exe(&exe_newer, "0.13.0", 0, "v0.13.0");
     assert_eq!(
         self_install(&home, &exe_newer).unwrap(),
@@ -783,7 +783,7 @@ fn self_install_concurrency_version_guards_and_legacy_bin_cleanup() {
         self_install(&home, &exe_a).unwrap(),
         SelfInstallOutcome::NewerInstalled
     );
-    let exe_old_dev = bundle_dir.join("agentbridge-0.12.9-dev");
+    let exe_old_dev = bundle_dir.join("ergane-0.12.9-dev");
     write_fake_exe(
         &exe_old_dev,
         "0.12.9+dev.20261216090000000.ffff",
@@ -925,9 +925,9 @@ fn is_symlink(path: &Path) -> bool {
 // 다른 위치의 설정을 고치거나 지운다(링크 자체를 지우거나 바꾸는 것도 결함).
 #[test]
 fn legacy_cleanup_skips_symlinked_project_dirs_and_files() {
-    let managed_hooks = r#"{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"mine"}],"_agentbridge_managed":true}]}}"#;
-    let managed_toml = "# AgentBridge BEGIN\n[features]\nhooks = true\n# AgentBridge END\n";
-    let agents_json = r#"{"agentbridge-memory":{"enabled":true}}"#;
+    let managed_hooks = r#"{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"mine"}],"_ergane_managed":true}]}}"#;
+    let managed_toml = "# Ergane BEGIN\n[features]\nhooks = true\n# Ergane END\n";
+    let agents_json = r#"{"ergane-memory":{"enabled":true}}"#;
 
     // 폴더 심링크: `.codex`와 `.agents` 모두 바깥 폴더를 가리킨다.
     {
@@ -1039,7 +1039,7 @@ fn skill_uninstall_skips_symlinked_skill_dirs_and_files() {
     std::fs::create_dir_all(&orch).unwrap();
     std::os::unix::fs::symlink(&outside_file, orch.join("SKILL.md")).unwrap();
 
-    let removed = agentbridge_core::install::uninstall_skills(&home);
+    let removed = ergane_core::install::uninstall_skills(&home);
     assert!(removed.is_empty(), "심링크는 건너뛴다: {removed:?}");
     assert_eq!(
         std::fs::read_to_string(outside_dir.join("SKILL.md")).unwrap(),
@@ -1082,7 +1082,7 @@ fn claude_install_keeps_user_hooks_in_mixed_matchers() {
     .unwrap();
 
     // 섞인 매처는 우리 훅만 걷고 속성·사용자 훅을 보존, 우리 훅만 있던 매처는 사라진다.
-    agentbridge_core::install::install_hooks(&home, Harness::Claude).unwrap();
+    ergane_core::install::install_hooks(&home, Harness::Claude).unwrap();
     let after_install: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
     assert_eq!(
         after_install["hooks"]["Stop"],
@@ -1115,7 +1115,7 @@ fn claude_uninstall_keeps_user_hooks_in_mixed_matchers() {
         .unwrap(),
     )
     .unwrap();
-    agentbridge_core::install::uninstall_hooks_and_rules(&home).unwrap();
+    ergane_core::install::uninstall_hooks_and_rules(&home).unwrap();
     let after: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
     assert_eq!(
         after["hooks"],
@@ -1189,7 +1189,7 @@ fn codex_toml_recognizes_features_header_variants_and_never_adds_a_second_sectio
         let home = HomeEnv::isolated(tmp.path());
         std::fs::create_dir_all(home.codex_dir()).unwrap();
         std::fs::write(codex_config_toml_path(&home), original).unwrap();
-        agentbridge_core::install::install_hooks(&home, Harness::Codex).unwrap();
+        ergane_core::install::install_hooks(&home, Harness::Codex).unwrap();
         assert_eq!(
             std::fs::read_to_string(codex_config_toml_path(&home)).unwrap(),
             original,
@@ -1201,7 +1201,7 @@ fn codex_toml_recognizes_features_header_variants_and_never_adds_a_second_sectio
 // 잡는 결함: 멀티라인 문자열 안의 `[features]` 글자를 절 헤더로 오인하고, 제거 때 사용자 문자열의 빈 줄을 합친다.
 #[test]
 fn codex_toml_ignores_headers_inside_multiline_strings_and_keeps_user_bytes_on_removal() {
-    let user = "note = \"\"\"\nline1\n\n\n\nline2\n[features]\n\"\"\"\nother = '''\n\n\n\n# AgentBridge END\n'''\n";
+    let user = "note = \"\"\"\nline1\n\n\n\nline2\n[features]\n\"\"\"\nother = '''\n\n\n\n# Ergane END\n'''\n";
     let tmp = tempfile::tempdir().unwrap();
     let home = HomeEnv::isolated(tmp.path());
     std::fs::create_dir_all(home.codex_dir()).unwrap();
@@ -1209,28 +1209,26 @@ fn codex_toml_ignores_headers_inside_multiline_strings_and_keeps_user_bytes_on_r
     std::fs::write(&toml, user).unwrap();
 
     // 문자열 안의 글자는 절이 아니므로 우리 블록이 실제로 붙는다.
-    agentbridge_core::install::install_hooks(&home, Harness::Codex).unwrap();
+    ergane_core::install::install_hooks(&home, Harness::Codex).unwrap();
     let installed = std::fs::read_to_string(&toml).unwrap();
     assert!(
         installed.starts_with(user),
         "사용자 본문은 그대로: {installed:?}"
     );
-    assert!(
-        installed.contains("# AgentBridge BEGIN\n[features]\nhooks = true\n# AgentBridge END\n")
-    );
-    assert!(agentbridge_core::install::is_hook_installed(
+    assert!(installed.contains("# Ergane BEGIN\n[features]\nhooks = true\n# Ergane END\n"));
+    assert!(ergane_core::install::is_hook_installed(
         &home,
         Harness::Codex
     ));
 
     // 제거는 우리 블록 줄만 걷고 사용자 문자열의 빈 줄 세 개를 그대로 둔다.
-    agentbridge_core::install::uninstall_hooks_and_rules(&home).unwrap();
+    ergane_core::install::uninstall_hooks_and_rules(&home).unwrap();
     let removed = std::fs::read_to_string(&toml).unwrap();
     assert!(
         removed.starts_with(user),
         "사용자 본문은 그대로: {removed:?}"
     );
-    assert!(!removed.contains("# AgentBridge BEGIN"));
+    assert!(!removed.contains("# Ergane BEGIN"));
 }
 
 // 잡는 결함: 훅이 처음 정상 설치되거나 오류 기록 없이 수리돼도 화면이 상태 변화를 알 방법이 없다(hooks.changed 누락).
@@ -1285,7 +1283,7 @@ async fn prepare_and_repair_do_not_wait_for_a_hanging_installed_exe_version() {
 
     tokio::time::timeout(
         Duration::from_secs(3),
-        agentbridge_core::install::repair_harness(&t.core, Harness::Codex),
+        ergane_core::install::repair_harness(&t.core, Harness::Codex),
     )
     .await
     .expect("멈추는 --version 때문에 repair_harness가 막히면 안 된다")
@@ -1311,7 +1309,7 @@ fn skill_uninstall_keeps_same_name_user_skills_without_our_marker() {
     std::fs::create_dir_all(&edited).unwrap();
     std::fs::write(edited.join("SKILL.md"), "# edited by user\n").unwrap();
 
-    let removed = agentbridge_core::install::uninstall_skills(&home);
+    let removed = ergane_core::install::uninstall_skills(&home);
     assert_eq!(removed, vec![ours.join("SKILL.md")]);
     assert!(edited.join("SKILL.md").is_file());
     assert_eq!(
@@ -1353,7 +1351,7 @@ async fn prepare_for_session_never_writes_into_the_project_folder() {
 fn skills_are_rewritten_when_the_cli_path_changes() {
     let tmp = tempfile::tempdir().unwrap();
     let home = HomeEnv::isolated(tmp.path());
-    let old = Path::new("/old/place/agentbridge/bin/agentbridge");
+    let old = Path::new("/old/place/ergane/bin/ergane");
     let stale = [
         (SKILL_DIR_NAME, render_cli_skill(old)),
         (CLEANUP_SKILL_DIR_NAME, render_cleanup_skill(old)),
@@ -1364,7 +1362,7 @@ fn skills_are_rewritten_when_the_cli_path_changes() {
         std::fs::write(path, body).unwrap();
     }
 
-    agentbridge_core::install::install_skills(&home, Harness::Claude).unwrap();
+    ergane_core::install::install_skills(&home, Harness::Claude).unwrap();
 
     let now = home.installed_exe();
     let read = |dir| std::fs::read_to_string(skill_file_path(&home, Harness::Claude, dir)).unwrap();
