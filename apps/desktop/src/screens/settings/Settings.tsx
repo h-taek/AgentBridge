@@ -12,7 +12,6 @@ import { state } from '../../state/store';
 import { device, setDevice, startSettingsData } from './data';
 import { Hosts } from './pages/Hosts';
 import { Row } from './parts';
-import { Browser } from './pages/Browser';
 import { Agents } from './pages/Agents';
 import { Appearance } from './pages/Appearance';
 import { Context } from './pages/Context';
@@ -24,7 +23,6 @@ import { Usage } from './pages/Usage';
 import { HOST_PAGES, matchPages, PAGE_GROUPS, type PageId } from './model';
 
 const BODY: Record<PageId, Component> = {
-  browser: Browser,
   general: General,
   shortcuts: Shortcuts,
   agents: Agents,

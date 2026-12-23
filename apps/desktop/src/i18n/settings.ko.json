@@ -136,10 +136,5 @@
   "notice.missing": "고지 파일이 없다. scripts/build-notice.mjs --desktop으로 만든 뒤 다시 연다.",
   "license.missing": "Ergane 라이선스 파일을 찾지 못했다.",
   "range.hint": "{min}~{max} 사이의 정수만 받는다",
-  "appStore.blocked": "앱 설정 파일을 옮기지 못해 여기서는 바꿀 수 없다. 파일을 고친 뒤 이 화면을 다시 연다.",
-  "nav.browser": "브라우저",
-  "browser.sites": "항상 허용한 사이트",
-  "browser.description": "에이전트가 묻지 않고 다루는 사이트",
-  "browser.empty": "항상 허용한 사이트가 없습니다.",
-  "browser.remove": "지우기"
+  "appStore.blocked": "앱 설정 파일을 옮기지 못해 여기서는 바꿀 수 없다. 파일을 고친 뒤 이 화면을 다시 연다."
 }

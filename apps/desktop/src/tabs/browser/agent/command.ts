@@ -20,7 +20,6 @@ import { formatConsole, formatNetwork } from '../page/format';
 import { presetViewport, setViewport, viewportOf, type ColorScheme } from '../viewport';
 import { agentTabId, grant, onCut, ownerOf, tabFromAgentId } from './owners';
 import { recordsOf, resetRecords } from './records';
-import { checkApproval, originOf } from './approval';
 import { setSummary } from './summary';
 import { answerDialog, dialogOf, onDialog, type BrowserDialog } from './dialog';
 
@@ -122,15 +121,6 @@ async function ready(id: string, label: string): Promise<void> {
   try { await whenOpened(id, 10_000); }
   catch { throw new Error(`${label} 탭의 페이지를 열지 못했다.`); }
 }
-async function approveCurrent(id: string, sessionId: string, fallback: string, batch: boolean, deadline: number): Promise<void> {
-  let address = (await api.state(id)).url ?? fallback;
-  for (;;) {
-    await checkApproval(id, sessionId, address, batch, deadline);
-    const next = (await api.state(id)).url ?? fallback;
-    if (originOf(next) === originOf(address)) return;
-    address = next;
-  }
-}
 async function filePaths(paths: string[], ctx: Context): Promise<string[]> {
   const session = Object.values(state.sessions).flat().find((item) => item.sessionId === ctx.sessionId);
   const device = deviceOfSession(ctx.sessionId);
@@ -222,7 +212,7 @@ const manipulations = new Set(['click', 'hover', 'drag', 'type', 'key', 'scroll'
 function dialogMessage(dialog: BrowserDialog): string {
   return `경고창이 떴다(${dialog.kind}): "${dialog.message}". browser dialog로 답한다.`;
 }
-export async function execute(p: Context & { argv: string[] }, nested = false, deadline = Date.now() + 27_000): Promise<Result> {
+export async function execute(p: Context & { argv: string[] }, nested = false): Promise<Result> {
   let target: string | undefined;
   let interrupted = false;
   let report!: (result: Result) => void;
@@ -242,10 +232,10 @@ export async function execute(p: Context & { argv: string[] }, nested = false, d
   });
   const activate = (id: string) => { target = id; };
   const ensureActive = () => { if (interrupted) throw new Error('경고창이 떠서 명령을 멈췄다.'); };
-  try { return await Promise.race([executeInner(p, nested, deadline, activate, ensureActive), dialogAppeared, cutOff]); }
+  try { return await Promise.race([executeInner(p, nested, activate, ensureActive), dialogAppeared, cutOff]); }
   finally { off(); offCut(); }
 }
-async function executeInner(p: Context & { argv: string[] }, nested: boolean, deadline: number, activate: (id: string) => void, ensureActive: () => void): Promise<Result> {
+async function executeInner(p: Context & { argv: string[] }, nested: boolean, activate: (id: string) => void, ensureActive: () => void): Promise<Result> {
   const [name = '', ...args] = p.argv;
   const form = forms[name];
   if (!form || (nested && name === 'batch')) return usage(name || '<동작>');
@@ -292,7 +282,7 @@ async function executeInner(p: Context & { argv: string[] }, nested: boolean, de
       const id = openAgentTab(w.path, place.groupId, ''); grant(id, { sessionId: p.sessionId });
       setSummary(id, p.sessionId, value('--summary'));
       activate(id);
-      if (address) { await checkApproval(id, p.sessionId, address, nested, deadline); ensureActive(); setTabData(id, { address } satisfies BrowserTabData); }
+      if (address) { ensureActive(); setTabData(id, { address } satisfies BrowserTabData); }
       return ok(agentTabId(id));
     }
     if (name === 'wait') { await new Promise((resolve) => setTimeout(resolve, Number(a[0]) * 1000)); return ok(`${a[0]}초 기다렸다.`); }
@@ -301,13 +291,12 @@ async function executeInner(p: Context & { argv: string[] }, nested: boolean, de
       try { list = JSON.parse(value('--json') ?? ''); } catch { return usage(name); }
       if (!Array.isArray(list) || !list.every((x) => Array.isArray(x) && x.every((v) => typeof v === 'string') && x[0] !== 'batch')) return usage(name);
       const output: string[] = [];
-      const batchDeadline = Date.now() + 117_000;
       for (const item of list as string[][]) {
-        const result = await execute({ ...p, argv: item }, true, batchDeadline);
+        const result = await execute({ ...p, argv: item }, true);
         if (result.stdout) output.push(result.stdout);
         if (result.exitCode) {
           if (result.stderr) output.push(result.stderr);
-          try { if (item[1] && !result.stderr.includes('사용자가 허용하지 않았다.') && !result.stderr.includes('허용을 기다리다 시간이 다 됐다.') && !result.stderr.includes('에 경고창이 떠 있다(')) { const target = tab(item[1], p); const place = findTab(state, target)!; const address = (place.tab.data as BrowserTabData).address; if (address) { await ready(target, item[1]); output.push(await screenshot(p, target)); } } } catch { /* 화면을 찍을 수 없는 실패도 그대로 보고한다. */ }
+          try { if (item[1] && !result.stderr.includes('에 경고창이 떠 있다(')) { const target = tab(item[1], p); const place = findTab(state, target)!; const address = (place.tab.data as BrowserTabData).address; if (address) { await ready(target, item[1]); output.push(await screenshot(p, target)); } } } catch { /* 화면을 찍을 수 없는 실패도 그대로 보고한다. */ }
           output.push('앞의 동작은 이미 돌았다. 되풀이하지 않는다.');
           return { exitCode: result.exitCode, stdout: output.join('\n'), stderr: '' };
         }
@@ -331,7 +320,6 @@ async function executeInner(p: Context & { argv: string[] }, nested: boolean, de
     const address = (place.tab.data as BrowserTabData).address;
     if (name === 'go' && a[1] !== 'back' && a[1] !== 'forward') {
       const destination = await resolveAddress(a[1], place.path);
-      await checkApproval(id, p.sessionId, destination, nested, deadline);
       ensureActive();
       if (!address) {
         setTabData(id, { address: destination } satisfies BrowserTabData);
@@ -362,15 +350,9 @@ async function executeInner(p: Context & { argv: string[] }, nested: boolean, de
       const before = await api.state(id);
       ensureActive();
       const canMove = a[1] === 'back' ? before.canGoBack : before.canGoForward;
-      if (canMove) {
-        const arrived = await arrive(id, before.url, () => api.history(id, a[1] === 'back' ? -1 : 1));
-        await approveCurrent(id, p.sessionId, arrived, nested, deadline);
-      } else {
-        await approveCurrent(id, p.sessionId, before.url ?? address, nested, deadline);
-      }
+      if (canMove) await arrive(id, before.url, () => api.history(id, a[1] === 'back' ? -1 : 1));
       await frame(id); return ok(a[1] === 'back' ? '뒤로 갔다.' : '앞으로 갔다.');
     }
-    await approveCurrent(id, p.sessionId, address, nested, deadline);
     ensureActive();
     if (name === 'shot') return ok(await screenshot(p, id, region, scale));
     if (name === 'read') return ok(String(await world(id, 'return __ab.read(o)', { ...(o['--interactive'] ? { filter: 'interactive' } : {}), ...(value('--depth') ? { depth: Number(value('--depth')) } : {}), ...(value('--ref') ? { ref: value('--ref') } : {}), ...(value('--max-chars') ? { maxChars: Number(value('--max-chars')) } : {}) })));

@@ -2,7 +2,6 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const f = vi.hoisted(() => ({ dialog: undefined as undefined | { id: string; tab: string; kind: string; message: string }, dialogListeners: new Set<(value: any) => void>(), answerDialog: vi.fn(), input: vi.fn(), shot: vi.fn(), request: vi.fn(), findTab: vi.fn(), apiCall: vi.fn(), readFiles: vi.fn(), gif: vi.fn(), homeDir: vi.fn(), sessions: {} as Record<string, Array<{ sessionId: string; cwd: string }>>, whenOpened: vi.fn(), markReplacing: vi.fn(), setTabData: vi.fn(), navigate: vi.fn(), history: vi.fn(), onEvents: vi.fn(), openAgentTab: vi.fn(), findSessionTab: vi.fn(), workspaces: [] as Array<{ path: string; workspaceId: string }> }));
 vi.mock('./dialog', () => ({ dialogOf: () => f.dialog, answerDialog: f.answerDialog, onDialog: (fn: (value: any) => void) => { f.dialogListeners.add(fn); return () => f.dialogListeners.delete(fn); } }));
-vi.mock('./approval', () => ({ checkApproval: vi.fn().mockResolvedValue(undefined), originOf: (value: string) => { try { return new URL(value).origin; } catch { return null; } } }));
 vi.mock('../api', () => ({ state: vi.fn().mockResolvedValue({ canGoBack: true, canGoForward: true }), onEvents: f.onEvents, input: f.input, shot: f.shot, call: f.apiCall, readFiles: f.readFiles, gif: f.gif, navigate: f.navigate, history: f.history }));
 vi.mock('@tauri-apps/api/path', () => ({ homeDir: f.homeDir }));
 vi.mock('../../../core/client', () => ({ request: f.request }));
@@ -15,7 +14,6 @@ vi.mock('../viewport', () => ({ viewportOf: () => ({ kind: 'responsive' }), pres
 import { execute, particle, scriptBody } from './command';
 import { agentTabId, cut, grant } from './owners';
 import { t } from '../../../i18n';
-import { checkApproval } from './approval';
 import * as api from '../api';
 import { summaryOf } from './summary';
 
@@ -46,7 +44,7 @@ beforeEach(() => {
 });
 describe('브라우저 명령', () => {
   it('주소로 go는 새 페이지 로드가 끝난 뒤에 돌아온다', async () => {
-    // 잡는 결함: navigate만 보내고 바로 '이동했다'를 내서, 다음 명령(또는 back의 승인 검사)이 옛 페이지를 본다.
+    // 잡는 결함: navigate만 보내고 바로 '이동했다'를 내서, 다음 명령이 옛 페이지를 본다.
     let emit: (event: unknown) => void = () => {};
     f.onEvents.mockImplementation((_id: string, cb: (event: unknown) => void) => { emit = cb; return () => {}; });
     let settled = false;
@@ -115,28 +113,8 @@ describe('브라우저 명령', () => {
     expect(f.input).toHaveBeenCalledWith('screen-tab', expect.objectContaining({ kind: 'click', x: 4, y: 5 }));
     expect((await run('read', id, '--summary', '지원하지 않는 설명')).exitCode).toBe(2);
   });
-  it('승인을 기다리는 동안 출처가 바뀌면 바뀐 출처도 확인한다', async () => {
-    const status = (url: string) => ({ url, title: '', canGoBack: false, canGoForward: false, loading: false, progress: 1 });
-    vi.mocked(api.state).mockResolvedValueOnce(status('https://example.com')).mockResolvedValueOnce(status('https://other.example')).mockResolvedValueOnce(status('https://other.example'));
-    await run('read', id);
-    expect(vi.mocked(checkApproval).mock.calls.map((call) => call[2])).toEqual(['https://example.com', 'https://other.example']);
-  });
-  it('go와 open은 승인 전 이동하지 않고 거부 결과를 돌린다', async () => {
-    f.workspaces.push({ path: '/ws', workspaceId: 'w' });
-    let reject!: (error: Error) => void;
-    vi.mocked(checkApproval).mockImplementationOnce(() => new Promise((_, fail) => { reject = fail; }));
-    const go = run('go', id, 'https://other.example/path');
-    await vi.waitFor(() => expect(checkApproval).toHaveBeenCalled());
-    expect(f.navigate).not.toHaveBeenCalled();
-    reject(new Error('https://other.example는 사용자가 허용하지 않았다.'));
-    expect((await go).stderr).toContain('https://other.example는 사용자가 허용하지 않았다.');
-    vi.mocked(checkApproval).mockRejectedValueOnce(new Error('https://other.example는 사용자가 허용하지 않았다.'));
-    const opened = await run('open', 'https://other.example/path');
-    expect(opened.stderr).toContain('https://other.example는 사용자가 허용하지 않았다.');
-    expect(f.openAgentTab).toHaveBeenCalledWith('/ws', 'g', '');
-    expect(f.setTabData).not.toHaveBeenCalled();
-  });
-  it('같은 문서의 기록 이동도 바뀐 주소에서 승인을 확인한다', async () => {
+  // 잡는 결함: 불러오기 알림이 없는 같은 문서의 기록 이동에서 뒤로 가기가 실패로 끝난다.
+  it('불러오기 알림이 없어도 주소가 바뀌면 뒤로 가기를 마친다', async () => {
     vi.useFakeTimers();
     try {
       const status = (url: string) => ({ url, title: '', canGoBack: true, canGoForward: true, loading: false, progress: 1 });
@@ -145,13 +123,7 @@ describe('브라우저 명령', () => {
       const result = run('go', id, 'back');
       await vi.advanceTimersByTimeAsync(10_001);
       expect((await result).exitCode).toBe(0);
-      expect(vi.mocked(checkApproval).mock.calls[0][2]).toBe('https://example.com/b');
     } finally { vi.useRealTimers(); }
-  });
-  it('뒤로 갈 기록이 없어도 현재 출처를 확인한다', async () => {
-    vi.mocked(api.state).mockResolvedValueOnce({ url: 'https://example.com', title: '', canGoBack: false, canGoForward: false, loading: false, progress: 1 });
-    await run('go', id, 'back');
-    expect(checkApproval).toHaveBeenCalledWith('screen-tab', 's', 'https://example.com', false, expect.any(Number));
   });
   // 잡는 결함: 같은 탭에서 같은 밀리초에 찍은 사진과 배치 실패 사진이 같은 첨부를 덮어쓴다.
   it('화면 사진과 GIF에 탭과 시각을 넣고 같은 밀리초에도 이름을 구별한다', async () => {

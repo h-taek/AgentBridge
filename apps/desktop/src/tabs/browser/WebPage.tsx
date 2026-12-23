@@ -18,7 +18,6 @@ import { PickLayer } from './PickLayer';
 import { worldScript, pageScript } from './pickerScript';
 import { agentTabId, grant, ownerOf } from './agent/owners';
 import { pushRecord, resetRecords } from './agent/records';
-import { noteNavigation, pickedOrigin } from './agent/approval';
 import type { ConsoleRecord, NetworkRecord } from './page/format';
 import { MoreMenu } from './MoreMenu';
 import { Summary } from './agent/SummaryLine';
@@ -118,7 +117,7 @@ export function WebPage(props: {
     },
     build: (session, el, note, picked) => props.buildPrompt ? props.buildPrompt(session, el, note, picked) : buildPagePrompt(web().url ?? reportedUrl, el, note, picked.ref ? { tab: agentTabId(id), ref: picked.ref } : undefined),
     check: (picked) => props.acceptPick?.(picked) ?? null,
-    onSent: (session) => { grant(id, { sessionId: session.sessionId }); pickedOrigin(id, web().url ?? reportedUrl); },
+    onSent: (session) => { grant(id, { sessionId: session.sessionId }); },
   });
 
   const measure = (): api.Bounds => {
@@ -136,7 +135,6 @@ export function WebPage(props: {
       const oldHost = siteOf(web().url ?? reportedUrl);
       const newHost = siteOf(next.url ?? reportedUrl);
       if (oldHost && newHost && oldHost !== newHost) resetRecords(id);
-      if (next.url) noteNavigation(id, next.url);
       setWeb(next);
       if (next.url && next.url !== notifiedUrl) {
         notifiedUrl = next.url;
@@ -213,7 +211,6 @@ export function WebPage(props: {
       switch (e.type) {
         case 'load':
           if (e.phase === 'started') {
-            noteNavigation(id, e.url);
             picker.pageChanged();
             props.onNavigationStart?.(e.url);
             setLoadFail(null);

@@ -15,9 +15,7 @@ import { FileViewer } from './FileViewer';
 import { WebPage } from './WebPage';
 import { navigate } from './api';
 import './browser.css';
-import { ApprovalBox } from './agent/ApprovalBox';
 import { DialogBox } from './agent/DialogBox';
-import { noteNavigation } from './agent/approval';
 import { createEffect } from 'solid-js';
 
 export interface BrowserTabData {
@@ -28,7 +26,6 @@ export interface BrowserTabData {
 }
 
 export function BrowserBody(props: { tab: Tab & { data: BrowserTabData }; visible: boolean; focused: boolean }) {
-  createEffect(() => noteNavigation(props.tab.id, props.tab.data.address));
   const workspacePath = () => findTab(state, props.tab.id)?.path ?? '';
   // 주소는 그 워크스페이스의 기기 안에서 읽는다(파일은 그 기기의 경로).
   const device = () => deviceOf(workspacePath());
@@ -144,7 +141,6 @@ export function BrowserBody(props: { tab: Tab & { data: BrowserTabData }; visibl
           </div>
         </Match>
       </Switch>
-      <ApprovalBox tabId={props.tab.id} />
       <DialogBox tabId={props.tab.id} visible={props.visible} />
     </div>
   );

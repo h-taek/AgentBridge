@@ -2,18 +2,16 @@ import { Show } from 'solid-js';
 import { t } from '../../../i18n';
 import { state } from '../../../state/store';
 import { harnessColor } from '../../../ui/dot';
-import { answerApproval, approvalFor } from './approval';
 import { cut, ownerOf } from './owners';
 import { setSummary } from './summary';
 import { summaryOf } from './summary';
 import { sessionLabel } from './session';
 
-/** 조작 끊기: 그 탭을 세션에서 떼고, 띠 글과 승인 대기를 걷는다. */
+/** 조작 끊기: 그 탭을 세션에서 떼고, 띠 글을 걷는다. */
 function stop(tabId: string): void {
   const sessionId = ownerOf(tabId)?.sessionId ?? '';
   cut(tabId);
   setSummary(tabId, sessionId, undefined);
-  if (approvalFor(tabId)) answerApproval(tabId, 'deny');
 }
 
 export function Summary(props: { tabId: string }) {

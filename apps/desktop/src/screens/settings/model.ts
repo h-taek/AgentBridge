@@ -66,12 +66,12 @@ export function skillSummary(items: readonly InstallItem[], harness: Harness): {
   return { installed: own.filter((i) => i.installed).length, total: own.length };
 }
 
-export type PageId = 'general' | 'shortcuts' | 'browser' | 'agents' | 'models' | 'context' | 'usage' | 'appearance' | 'license' | 'hosts';
+export type PageId = 'general' | 'shortcuts' | 'agents' | 'models' | 'context' | 'usage' | 'appearance' | 'license' | 'hosts';
 export type GroupId = 'app' | 'ergane' | 'ui';
 
 export const PAGE_GROUPS: readonly { id: GroupId; pages: readonly PageId[] }[] = [
   { id: 'app', pages: ['general', 'shortcuts', 'hosts'] },
-  { id: 'ergane', pages: ['agents', 'models', 'context', 'usage', 'browser'] },
+  { id: 'ergane', pages: ['agents', 'models', 'context', 'usage'] },
   { id: 'ui', pages: ['appearance', 'license'] },
 ];
 /** 원격 호스트 탭에 보이는 페이지: 그 기기 core의 것만(spec/02 6.12절). */
@@ -80,7 +80,6 @@ export const HOST_PAGES: readonly PageId[] = ['agents', 'models', 'context', 'us
 /** 페이지마다 검색에 걸리는 문구 키(페이지 이름과 줄 이름). 키는 i18n 전체 키다. */
 const K = (rest: string) => `settings.${rest}`;
 export const PAGE_KEYS: Record<PageId, readonly string[]> = {
-  browser: [K('nav.browser'), K('browser.sites')],
   general: [K('nav.general'), K('row.language'), K('row.restoreWindow'), K('row.confirmClose'), K('row.font'), K('row.shell'), K('row.fontSize'), K('row.lineHeight'), K('row.gpu'), K('section.editor'), K('section.preview')],
   shortcuts: [K('nav.shortcuts')],
   hosts: [K('nav.hosts')],

@@ -178,11 +178,9 @@ back, so set it back to `responsive` when you are done.
 Give every action that operates the page (`click`, `hover`, `drag`, `type`,
 `key`, `scroll`, `scroll-to`, `fill`, `js`, `upload`, `drop`, `go`, `open`)
 `--summary "<a few words on what it does>"`; the user sees it on the tab. State
-the effect only. When a site has not been allowed yet, the command waits while
-the user is asked; if the user refuses, tell them and do not try another way
-in. When the page shows an alert, confirm or prompt, the command says so: read
-it and answer with `dialog`. A confirm can guard an action that cannot be
-undone; accept it only when the task already calls for that action.
+the effect only. When the page shows an alert, confirm or prompt, the command
+says so: read it and answer with `dialog`. A confirm can guard an action that
+cannot be undone; accept it only when the task already calls for that action.
 
 ### What `turns` and `context` hold
 
