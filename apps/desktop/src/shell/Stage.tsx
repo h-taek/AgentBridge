@@ -410,7 +410,7 @@ function EmptySplit() {
   const others = () => state.workspaces.filter((w) => w.path !== state.splitPending);
   return (
     <section class="card framed empty-split" style={{ order: 3 }} data-probe="shell.card.empty">
-      <button type="button" class="ctag" title={t('shell.menu.closeSplit')} onClick={() => closeSplit()}>
+      <button type="button" class="ctag" data-layer-hit title={t('shell.menu.closeSplit')} onClick={() => closeSplit()}>
         <Icon name="x" size={13} />
       </button>
       <div class="es">
@@ -449,7 +449,7 @@ function Card(props: { path: string; shown: boolean; framed: boolean; order: num
         data-workspace={props.path}
       >
         <Show when={props.framed}>
-          <button type="button" class="ctag" title={t('shell.tabbar.removeFromSplit')} onClick={() => removeFromSplit(props.path)}>
+          <button type="button" class="ctag" data-layer-hit title={t('shell.tabbar.removeFromSplit')} onClick={() => removeFromSplit(props.path)}>
             <Icon name="x" size={13} />
           </button>
         </Show>

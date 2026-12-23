@@ -550,9 +550,11 @@
   min-width: 0;
   min-height: 0;
 }
+/* 쌓임은 여기서 가둔다. .stage에서 가두면 카드의 닫기 꼬리 · 가름선이 뒤에 오는 탭 몸체 층(.bodies) 아래로 내려가 눌리지 않는다. */
 .center > .layer {
   position: absolute;
   inset: 0;
+  isolation: isolate;
   display: flex;
   flex-direction: column;
   min-width: 0;
@@ -566,7 +568,6 @@
 /* 면은 ::before에 칠한다. 브라우저 탭 웹뷰 자리만 구멍을 낸다(tabs/browser/layer.ts). 자식(짚기 패널 등)은 자르지 않는다. */
 .stage {
   position: relative;
-  isolation: isolate;
   padding: 6px 8px 8px;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -884,6 +885,7 @@
 }
 .bodies .body {
   position: absolute;
+  isolation: isolate;
   display: flex;
   flex-direction: column;
   min-height: 0;
