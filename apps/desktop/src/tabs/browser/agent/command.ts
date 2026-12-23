@@ -117,9 +117,16 @@ async function resolveAddress(address: string, workspacePath: string): Promise<s
   if (target.kind === 'error') throw new Error(t(`browser.err.${target.reason}`));
   return target.kind === 'file' ? target.path : toRemote(device, target.url);
 }
+/** `open`이 연 탭의 첫 페이지. `open`은 탭 id를 바로 내고, 그 탭의 다음 명령이 이것을 기다린다. */
+const opening = new Map<string, Promise<void>>();
+function awaitFirstPage(id: string): void {
+  const page = whenOpened(id, 10_000).then(() => arrive(id, 'about:blank', async () => {})).then(() => undefined, () => undefined).finally(() => opening.delete(id));
+  opening.set(id, page);
+}
 async function ready(id: string, label: string): Promise<void> {
   try { await whenOpened(id, 10_000); }
   catch { throw new Error(`${label} 탭의 페이지를 열지 못했다.`); }
+  await opening.get(id);
 }
 async function filePaths(paths: string[], ctx: Context): Promise<string[]> {
   const session = Object.values(state.sessions).flat().find((item) => item.sessionId === ctx.sessionId);
@@ -282,7 +289,7 @@ async function executeInner(p: Context & { argv: string[] }, nested: boolean, ac
       const id = openAgentTab(w.path, place.groupId, ''); grant(id, { sessionId: p.sessionId });
       setSummary(id, p.sessionId, value('--summary'));
       activate(id);
-      if (address) { ensureActive(); setTabData(id, { address } satisfies BrowserTabData); }
+      if (address) { ensureActive(); setTabData(id, { address } satisfies BrowserTabData); awaitFirstPage(id); }
       return ok(agentTabId(id));
     }
     if (name === 'wait') { await new Promise((resolve) => setTimeout(resolve, Number(a[0]) * 1000)); return ok(`${a[0]}초 기다렸다.`); }

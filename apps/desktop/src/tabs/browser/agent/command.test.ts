@@ -113,6 +113,20 @@ describe('브라우저 명령', () => {
     expect(f.input).toHaveBeenCalledWith('screen-tab', expect.objectContaining({ kind: 'click', x: 4, y: 5 }));
     expect((await run('read', id, '--summary', '지원하지 않는 설명')).exitCode).toBe(2);
   });
+  // 잡는 결함: open 바로 뒤의 명령이 페이지가 열리기 전의 빈 문서에서 돌아 늘 실패한다.
+  it('open 뒤의 첫 명령은 첫 페이지가 다 열린 뒤에 돈다', async () => {
+    f.workspaces.push({ path: '/ws', workspaceId: 'w' });
+    const loaded: Array<(event: any) => void> = [];
+    f.onEvents.mockImplementation((_id: string, fn: (event: any) => void) => { loaded.push(fn); return () => {}; });
+    vi.mocked(api.state).mockResolvedValue({ url: 'https://example.com', title: '', canGoBack: false, canGoForward: false, loading: true, progress: 0.5 });
+    const tab = (await run('open', 'https://example.com')).stdout;
+    const read = run('read', tab);
+    await vi.waitFor(() => expect(loaded).toHaveLength(1));
+    expect(f.apiCall).not.toHaveBeenCalled();
+    loaded[0]({ type: 'load', phase: 'finished', url: 'https://example.com' });
+    expect((await read).exitCode).toBe(0);
+    expect(f.apiCall).toHaveBeenCalled();
+  });
   // 잡는 결함: 불러오기 알림이 없는 같은 문서의 기록 이동에서 뒤로 가기가 실패로 끝난다.
   it('불러오기 알림이 없어도 주소가 바뀌면 뒤로 가기를 마친다', async () => {
     vi.useFakeTimers();
