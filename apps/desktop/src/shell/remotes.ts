@@ -35,7 +35,7 @@ export function startRemotes(): () => void {
   return createRoot((dispose) => {
     // 저절로 되풀이하는 같은 실패는 한 번만 알린다.
     const told = new Map<string, { reason?: string; message: string }>();
-    /** 다시 붙었거나 다시 해 보는 호스트의 실패 알림을 걷는다. */
+    /** 다시 붙었거나 다시 해 보거나 목록에서 뺀 호스트의 실패 알림을 걷는다. */
     const settle = (host: string) => {
       const message = told.get(host)?.message;
       told.delete(host);
@@ -62,7 +62,11 @@ export function startRemotes(): () => void {
       .catch(() => undefined);
     createEffect(
       on(savedHosts, (hosts, before) => {
-        for (const h of before ?? []) if (!hosts.some((x) => x.name === h.name)) dropLink(h.name);
+        for (const h of before ?? []) {
+          if (hosts.some((x) => x.name === h.name)) continue;
+          dropLink(h.name);
+          settle(h.name);
+        }
       }),
     );
     createEffect(() => {
