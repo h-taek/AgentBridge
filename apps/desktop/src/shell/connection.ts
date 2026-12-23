@@ -1,8 +1,8 @@
 // 연결 상태별 화면(spec/03 2.2·2.3절). 문구는 익스텐션 것(머리 'Ergane: '를 뗐다).
 // - confirm-replace: 확인 창(취소 · 새 core로 전환). 취소는 answerReplace(false)라 waiting-replace로 기다린다.
-// - update-needed: 알림.
+// - update-needed · old-windows: 알림.
 // - failed: 알림 + '다시 시도'(요청 하나를 보내면 백엔드가 다시 붙기를 시작한다).
-// - connecting · waiting-replace: 왼쪽 세션 목록 자리에 불러오는 중 표시(LeftPanel).
+// - connecting · waiting-replace · old-windows: 왼쪽 세션 목록 자리에 불러오는 중 표시(LeftPanel).
 // - 읽기 전용: core가 보내는 recovery-failed 알림으로 보인다(따로 표시하지 않는다).
 import { createEffect, createRoot, on as track } from 'solid-js';
 import { answerReplace, conn, request } from '../core/client';
@@ -31,6 +31,9 @@ export function startConnectionScreens(): () => void {
         } else if (c.state === 'update-needed' && !told.has(`update:${c.epoch}`)) {
           told.add(`update:${c.epoch}`);
           void toast({ kind: 'warn', message: t('shell.conn.updateNeeded') });
+        } else if (c.state === 'old-windows' && !told.has('old-windows')) {
+          told.add('old-windows');
+          void toast({ kind: 'warn', message: t('shell.conn.oldWindows') });
         } else if (c.state === 'failed' && (last !== 'failed' || retried)) {
           retried = false;
           void toast({

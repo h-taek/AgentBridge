@@ -162,7 +162,9 @@ impl Store {
         if self.is_blocked(name) {
             return Err(AppError::new(
                 IO,
-                format!("{name}: 깨진 파일을 옮기지 못해 덮어쓰지 않는다. 파일을 고친 뒤 다시 연다"),
+                format!(
+                    "{name}: 깨진 파일을 옮기지 못해 덮어쓰지 않는다. 파일을 고친 뒤 다시 연다"
+                ),
             )
             .with_data(json!({ "reason": "quarantine-failed" })));
         }
@@ -649,7 +651,10 @@ mod tests {
         let _ = store.read("app-settings");
         fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o700)).unwrap();
         fs::write(&path, br#"{"version":1,"restoreWindow":false}"#).unwrap();
-        assert!(matches!(store.read("app-settings"), Ok(ReadOutcome::Value(_))));
+        assert!(matches!(
+            store.read("app-settings"),
+            Ok(ReadOutcome::Value(_))
+        ));
 
         let result = store.write(
             "app-settings",

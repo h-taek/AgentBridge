@@ -39,6 +39,11 @@ export function activate(context: vscode.ExtensionContext): void {
         vscode.l10n.t('Ergane: A newer Ergane core is in use. Update this extension.'),
       );
     },
+    oldWindows: () => {
+      void vscode.window.showWarningMessage(
+        vscode.l10n.t('Ergane: AgentBridge is still running. Update or uninstall the AgentBridge extension, then reload every window. Ergane will move your data and start.'),
+      );
+    },
     failed: (e) => {
       void vscode.window.showErrorMessage(vscode.l10n.t('Ergane: Could not connect to the core: {0}', e.message));
     },

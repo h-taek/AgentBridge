@@ -3,7 +3,7 @@
 import { execFile, spawn } from 'child_process';
 import { join } from 'path';
 
-export type SelfInstallOutcome = 'installed' | 'unchanged' | 'core-running' | 'newer-installed';
+export type SelfInstallOutcome = 'installed' | 'unchanged' | 'core-running' | 'newer-installed' | 'old-windows';
 
 export interface CoreLocation {
   /** core를 띄울 때 줄 HOME. 개발 창은 격리 HOME일 수 있다. */
@@ -97,7 +97,7 @@ export async function readVersion(exe: string, env: NodeJS.ProcessEnv = process.
 export async function selfInstall(exe: string, env: NodeJS.ProcessEnv = process.env): Promise<SelfInstallOutcome> {
   const r = await run(exe, ['self-install'], env, 60_000);
   const word = r.stdout.trim().split('\n').pop()?.trim();
-  if (word === 'installed' || word === 'unchanged' || word === 'core-running' || word === 'newer-installed') return word;
+  if (word === 'installed' || word === 'unchanged' || word === 'core-running' || word === 'newer-installed' || word === 'old-windows') return word;
   throw new Error(`self-install 실패(종료 코드 ${r.code}): ${r.stderr.trim() || r.stdout.trim()}`);
 }
 

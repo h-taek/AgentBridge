@@ -60,7 +60,7 @@ const isMenuKey = (e: KeyboardEvent) => e.key === 'ContextMenu' || (e.key === 'F
 
 export function LeftPanel() {
   const focused = () => state.workspaces.find((w) => w.path === state.focusPath);
-  const loading = () => conn().state === 'connecting' || conn().state === 'waiting-replace';
+  const loading = () => ['connecting', 'waiting-replace', 'old-windows'].includes(conn().state);
   // 왼쪽 목록은 윗단 탭과 따로다: 탭만 닫은 워크스페이스도 남는다(state.listed). 최근에 쓴 것(연 때·세션 대화)부터 놓는다.
   // '폴더 없음' 워크스페이스는 '최근' 묶음에만 보인다(spec/02 2.9절). core 등록 목록(state.listed)에는 남는다.
   const paths = createMemo(

@@ -696,7 +696,9 @@ async fn merge_uses_the_repo_default_and_falls_back_when_the_field_is_missing() 
     );
     assert!(ok.called("-f name=2048"), "{:?}", ok.calls());
     assert!(!ok.called("-F "), "{:?}", ok.calls());
-    pr::merge(&ok.gh(), &c, None, 7, "squash", SHA).await.unwrap();
+    pr::merge(&ok.gh(), &c, None, 7, "squash", SHA)
+        .await
+        .unwrap();
     // 확인 창에서 본 커밋에만 묶는다(그 사이 새 커밋이 올라오면 gh가 거절한다).
     assert!(
         ok.called(&format!(
@@ -776,7 +778,9 @@ async fn every_command_refuses_a_repo_that_differs_from_the_pinned_one_before_ca
             .unwrap_err(),
         pr::comment(&gh, &c, other, 7, "x").await.unwrap_err(),
         pr::merge_method(&gh, &c, other).await.unwrap_err(),
-        pr::merge(&gh, &c, other, 7, "merge", SHA).await.unwrap_err(),
+        pr::merge(&gh, &c, other, 7, "merge", SHA)
+            .await
+            .unwrap_err(),
         lists::issue(&gh, &c, other, 7).await.unwrap_err(),
         lists::overview(&gh, &c, other, &Default::default())
             .await

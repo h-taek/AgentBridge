@@ -1084,6 +1084,41 @@ async fn an_unanswered_hello_closes_the_socket_after_the_limit_and_reconnects() 
     assert!(core.count("hello") >= 2);
 }
 
+// 잡는 결함: 옛 이름의 창이 남은 동안 core를 띄워 빈 저장소로 시작하거나, 화면에 알리지 않거나, 창이 없어져도 붙지 않는다.
+#[tokio::test]
+async fn old_windows_are_reported_and_connecting_resumes_when_they_are_gone() {
+    let (_d, sock) = setup();
+    let m = M::new(&sock, NEW);
+    m.lock().installed = NEW.into();
+    let left = Arc::new(AtomicU64::new(3));
+    let l = Arc::clone(&left);
+    let c = client(
+        &m,
+        NEW,
+        Opts {
+            install: Some(Arc::new(move || {
+                if l.load(Ordering::SeqCst) == 0 {
+                    return InstallOutcome::Unchanged;
+                }
+                l.fetch_sub(1, Ordering::SeqCst);
+                InstallOutcome::OldWindows
+            })),
+            ..Opts::default()
+        },
+    );
+    c.start();
+    wait_for(|| left.load(Ordering::SeqCst) == 0, "세 번 시도").await;
+    let states = || -> Vec<String> {
+        let msgs = c.msgs.lock().unwrap();
+        msgs.iter()
+            .filter(|m| m["type"] == "state")
+            .map(|m| m["state"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    wait_for(|| states().last().is_some_and(|s| s == "ready"), "ready").await;
+    assert_eq!(states(), ["connecting", "old-windows", "ready"]);
+}
+
 #[tokio::test]
 async fn dispose_while_connecting_leaves_no_retry_behind() {
     let (_d, sock) = setup();

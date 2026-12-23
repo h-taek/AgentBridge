@@ -18,6 +18,7 @@ export const EventEmitter = EventEmitterStub;
 export const configValues: Record<string, unknown> = {};
 /** 사용자 전역 settings.json 값(inspect().globalValue). 시험이 채운다. */
 export const globalConfigValues: Record<string, unknown> = {};
+export const ConfigurationTarget = { Global: 1, Workspace: 2, WorkspaceFolder: 3 };
 
 export const workspace = {
   workspaceFolders: undefined as undefined | Array<{ uri: { fsPath: string } }>,
@@ -30,6 +31,9 @@ export const workspace = {
       key,
       globalValue: globalConfigValues[section ? `${section}.${key}` : key],
     }),
+    update: async (key: string, value: unknown) => {
+      globalConfigValues[section ? `${section}.${key}` : key] = value;
+    },
   }),
   getWorkspaceFolder: (uri: { fsPath: string }) =>
     (workspace as unknown as { workspaceFolders?: Array<{ uri: { fsPath: string } }> }).workspaceFolders?.find((f) =>

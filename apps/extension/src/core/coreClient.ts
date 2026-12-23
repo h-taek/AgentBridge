@@ -53,7 +53,7 @@ export interface Timing {
   connectLimitMs: number;
   /** 띄운 serve가 바로 끝났을 때 다시 띄우기까지. */
   respawnDelayMs: number;
-  /** self-install이 core-running이면 붙기부터 다시 하기까지. */
+  /** self-install이 core-running이나 old-windows면 붙기부터 다시 하기까지. */
   coreRunningRetryMs: number;
   requestTimeoutMs: number;
   /** 하니스를 띄우거나 실행하는 요청(SLOW_METHODS)의 시한. */
@@ -82,6 +82,8 @@ export interface CoreClientOptions {
   confirmReplace(runningSessions: number): Promise<boolean>;
   /** 이 화면이 core보다 옛 버전이다(화면 업데이트 안내). core 버전을 모르면 null. */
   updateNeeded(coreVersion: string | null): void;
+  /** 옛 이름(AgentBridge)의 창이 남아 데이터를 옮기지 못했다. 한 번만 부르고, 창이 없어질 때까지 계속 다시 해 본다(spec/03 12.3절). */
+  oldWindows(): void;
   /** 띄우기·붙기가 실패했다. 다음 요청이 다시 붙기를 시작한다. */
   failed(error: Error): void;
   log?(line: string): void;
@@ -623,6 +625,8 @@ export class CoreClient {
     }
   }
 
+  private toldOldWindows = false;
+
   // core가 없을 때: self-install → serve 띄우기 → 붙을 때까지(spec/03 2.1·12.1절).
   private async bringUp(): Promise<Step> {
     let outcome: SelfInstallOutcome;
@@ -634,7 +638,11 @@ export class CoreClient {
     }
     if (this.disposed) return 'stop';
     // 설치본이 더 새것이면 그것을 띄워 붙어 본다. 붙을지는 hello가 정한다(spec/03 12.1절).
-    if (outcome === 'core-running') {
+    if (outcome === 'old-windows' && !this.toldOldWindows) {
+      this.toldOldWindows = true;
+      this.opts.oldWindows();
+    }
+    if (outcome === 'core-running' || outcome === 'old-windows') {
       await this.sleep(this.timing.coreRunningRetryMs);
       return 'retry';
     }

@@ -101,6 +101,8 @@ enum Phase {
     Connecting,
     ConfirmReplace,
     WaitingReplace,
+    /// 옛 이름(AgentBridge)의 창이 남아 데이터를 옮기지 못했다. 없어질 때까지 다시 해 본다(spec/03 12.3절).
+    OldWindows,
     Ready,
     UpdateNeeded,
     Failed,
@@ -113,6 +115,7 @@ impl Phase {
             Phase::Idle | Phase::Connecting | Phase::Disposed => "connecting",
             Phase::ConfirmReplace => "confirm-replace",
             Phase::WaitingReplace => "waiting-replace",
+            Phase::OldWindows => "old-windows",
             Phase::Ready => "ready",
             Phase::UpdateNeeded => "update-needed",
             Phase::Failed => "failed",
@@ -1526,7 +1529,10 @@ impl Link {
         while !self.is_disposed() {
             {
                 let mut st = self.lock();
-                self.set_phase(&mut st, Phase::Connecting);
+                // 옛 창을 기다리는 동안에는 다시 해 볼 때마다 상태를 바꾸지 않는다.
+                if st.phase != Phase::OldWindows {
+                    self.set_phase(&mut st, Phase::Connecting);
+                }
             }
             let mut stream = self.open().await;
             if self.is_disposed() {
@@ -1602,6 +1608,11 @@ impl Link {
                 return Err(Outcome::Stop);
             }
             Ok(InstallOutcome::CoreRunning) => {
+                self.sleep(self.timing.core_running_retry).await;
+                return Err(Outcome::Retry);
+            }
+            Ok(InstallOutcome::OldWindows) => {
+                self.set_phase(&mut self.lock(), Phase::OldWindows);
                 self.sleep(self.timing.core_running_retry).await;
                 return Err(Outcome::Retry);
             }

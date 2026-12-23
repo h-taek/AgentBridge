@@ -86,5 +86,6 @@
   "Delete sub-session \"{0}\"? Its record and conversation log are removed, including the harness's own copy.": "Delete sub-session \"{0}\"? Its record and conversation log are removed, including the harness's own copy.",
   "Delete session \"{0}\"? Its sub-session \"{1}\" will also be removed.": "Delete session \"{0}\"? Its sub-session \"{1}\" will also be removed.",
   "Delete session \"{0}\"? Its {1} sub-sessions ({2}) will also be removed.": "Delete session \"{0}\"? Its {1} sub-sessions ({2}) will also be removed.",
-  "No folder": "No folder"
+  "No folder": "No folder",
+  "Ergane: AgentBridge is still running. Update or uninstall the AgentBridge extension, then reload every window. Ergane will move your data and start.": "Ergane: AgentBridge is still running. Update or uninstall the AgentBridge extension, then reload every window. Ergane will move your data and start."
 }

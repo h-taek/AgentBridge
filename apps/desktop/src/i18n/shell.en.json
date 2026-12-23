@@ -63,6 +63,7 @@
   "close.stillEditing": "Not closed because edits continued while saving.",
   "conn.replaceTitle": "Switching to the new version will end {0} running session(s).",
   "conn.replace": "Switch to New Core",
+  "conn.oldWindows": "AgentBridge is still running. Update or uninstall the AgentBridge extension, then reload every window. Ergane will move your data and start.",
   "conn.updateNeeded": "A newer Ergane core is in use. Update this app.",
   "updater.ready": "Installed version {0}. Restart to apply it.",
   "updater.restart": "Restart",

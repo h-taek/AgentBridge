@@ -4,16 +4,16 @@ import { readFileSync } from 'fs';
 import { join } from 'path';
 import { globalConfigValues } from './stubs/vscode';
 import * as vscode from 'vscode';
-import { migrateLegacySettings, readLegacySettings, openSettingsFile } from '../src/settings/config';
+import { migrateLegacySettings, moveViewSettings, readLegacySettings, openSettingsFile } from '../src/settings/config';
 import { fakeCore } from './fakeCoreApi';
 
 describe('settings/config — 옛 설정 옮기기', () => {
   afterEach(() => { for (const k of Object.keys(globalConfigValues)) delete globalConfigValues[k]; });
 
   it('사용자 전역에 값이 있는 옛 키만 settings.json 키로 모은다', () => {
-    globalConfigValues['ergane.refine.policy'] = 'fixed';
-    globalConfigValues['ergane.launchArgs.claude'] = ['--remote-control'];
-    globalConfigValues['ergane.board.cardSize'] = 'large'; // 화면 동작 설정은 옮기지 않는다
+    globalConfigValues['agentbridge.refine.policy'] = 'fixed';
+    globalConfigValues['agentbridge.launchArgs.claude'] = ['--remote-control'];
+    globalConfigValues['agentbridge.board.cardSize'] = 'large'; // 화면 동작 설정은 옮기지 않는다
     assert.deepEqual(readLegacySettings(), { 'refine.policy': 'fixed', 'launchArgs.claude': ['--remote-control'] });
   });
 
@@ -21,9 +21,29 @@ describe('settings/config — 옛 설정 옮기기', () => {
     const core = fakeCore({ 'settings.migrate': () => ({ written: true }) });
     assert.equal(await migrateLegacySettings(core.api), false);
     assert.equal(core.calls.length, 0);
-    globalConfigValues['ergane.memory.maxArchiveSnapshots'] = 20;
+    globalConfigValues['agentbridge.memory.maxArchiveSnapshots'] = 20;
     assert.equal(await migrateLegacySettings(core.api), true);
     assert.deepEqual(core.calls[0], { method: 'settings.migrate', params: { values: { 'memory.maxArchiveSnapshots': 20 } } });
+  });
+
+  // 잡는 결함: 이름이 바뀐 뒤 사용자가 바꿔 둔 화면 설정이 기본값으로 돌아가거나, 새로 정한 값을 옛 값으로 덮는다.
+  it('옛 이름의 화면 설정을 한 번만 새 키로 옮기고, 새 키에 있는 값은 덮지 않는다', async () => {
+    globalConfigValues['agentbridge.board.cardSize'] = 'large';
+    globalConfigValues['agentbridge.session.confirmClose'] = false;
+    globalConfigValues['ergane.session.confirmClose'] = true;
+    const kept = new Map<string, unknown>();
+    const state = {
+      keys: () => [...kept.keys()],
+      get: (k: string) => kept.get(k),
+      update: async (k: string, v: unknown) => void kept.set(k, v),
+    } as vscode.Memento;
+    await moveViewSettings(state);
+    assert.equal(globalConfigValues['ergane.board.cardSize'], 'large');
+    assert.equal(globalConfigValues['ergane.session.confirmClose'], true);
+
+    delete globalConfigValues['ergane.board.cardSize']; // 사용자가 기본값으로 되돌렸다
+    await moveViewSettings(state);
+    assert.equal(globalConfigValues['ergane.board.cardSize'], undefined);
   });
 });
 

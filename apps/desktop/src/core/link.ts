@@ -22,7 +22,7 @@ import type {
   Snapshot,
 } from '@ergane/ui/protocol';
 
-export type ConnState = 'connecting' | 'ready' | 'confirm-replace' | 'waiting-replace' | 'update-needed' | 'failed';
+export type ConnState = 'connecting' | 'ready' | 'confirm-replace' | 'waiting-replace' | 'old-windows' | 'update-needed' | 'failed';
 
 export interface Conn {
   /** 연결마다 1씩 는다. 알림 단추는 그 알림을 낸 연결의 epoch로 보낸다(on 처리기의 두 번째 인자). */

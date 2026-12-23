@@ -357,8 +357,7 @@ async fn write_file(s: &mut BufReader<UnixStream>, p: Write) -> AppResult<()> {
                 .file_name()
                 .is_some_and(|n| n == name.as_str()) =>
         {
-            let dir =
-                std::env::temp_dir().join(format!("ergane-upload-{}", super::random_hex(8)));
+            let dir = std::env::temp_dir().join(format!("ergane-upload-{}", super::random_hex(8)));
             std::fs::create_dir_all(&dir)?;
             dir.join(name)
         }

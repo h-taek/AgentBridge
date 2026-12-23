@@ -18,6 +18,7 @@ pub enum InstallOutcome {
     Unchanged,
     CoreRunning,
     NewerInstalled,
+    OldWindows,
 }
 
 /// core 자리. 개발 빌드는 개발 HOME의 `ergane/dev`를 쓰고 core를 `serve --dev`로 띄운다(익스텐션 F5 창과 같은 core).
@@ -166,6 +167,7 @@ pub async fn self_install(exe: &Path, env: &ShellEnv) -> Result<InstallOutcome, 
         Some("unchanged") => Ok(InstallOutcome::Unchanged),
         Some("core-running") => Ok(InstallOutcome::CoreRunning),
         Some("newer-installed") => Ok(InstallOutcome::NewerInstalled),
+        Some("old-windows") => Ok(InstallOutcome::OldWindows),
         _ => Err(format!(
             "self-install 실패(종료 코드 {code}): {}",
             if stderr.trim().is_empty() {

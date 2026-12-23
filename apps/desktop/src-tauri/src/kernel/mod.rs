@@ -651,8 +651,7 @@ mod tests {
     #[tokio::test]
     #[ignore = "실제 ipykernel이 필요하다"]
     async fn runs_code_on_a_real_ipykernel_and_restarts() {
-        let python = std::env::var("ERGANE_TEST_KERNEL_PYTHON")
-            .expect("ERGANE_TEST_KERNEL_PYTHON");
+        let python = std::env::var("ERGANE_TEST_KERNEL_PYTHON").expect("ERGANE_TEST_KERNEL_PYTHON");
         let events: Arc<Mutex<Vec<Value>>> = Arc::default();
         let seen = events.clone();
         let sink: Sink = Arc::new(move |e| {

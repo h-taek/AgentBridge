@@ -2,7 +2,7 @@ import * as vscode from 'vscode';
 import type { CoreApi } from '../core/coreApi';
 import { assetRootUri } from '../core/assetRoot';
 import * as notifications from '../core/notifications';
-import { migrateLegacySettings, openSettingsFile } from '../settings/config';
+import { migrateLegacySettings, moveViewSettings, openSettingsFile } from '../settings/config';
 import { buildViewerPrompt } from '@ergane/ui/payload';
 import * as output from '../log/output';
 import { SessionsViewProvider } from './sessionsView';
@@ -30,7 +30,8 @@ export function registerSidebar(context: vscode.ExtensionContext, api: CoreApi, 
     vscode.commands.registerCommand('ergane.openSettings', openSettings),
   );
 
-  // ── 옛 VS Code 설정 → settings.json (파일이 없을 때만 core가 받는다) ──
+  // ── 옛 VS Code 설정: 화면 설정은 새 키로, core 동작 설정은 settings.json으로(파일이 없을 때만 core가 받는다) ──
+  moveViewSettings(context.globalState).catch((e: Error) => output.warn(`옛 화면 설정을 옮기지 못했다 — ${e.message}`));
   sub(
     api.onConnected(() => {
       migrateLegacySettings(api).catch((e: Error) => output.warn(`settings.migrate failed — ${e.message}`));
