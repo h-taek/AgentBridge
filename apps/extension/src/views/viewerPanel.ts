@@ -324,7 +324,7 @@ class Viewer {
       claude: uri('media', 'logos', 'claude.svg'),
       codex: uri('media', 'logos', 'codex.svg'),
       agy: uri('media', 'logos', 'agy.svg'),
-      brand: uri('media', light ? 'icon-light.svg' : 'icon-dark.svg'),
+      brand: uri('media', light ? 'mark-light.svg' : 'mark-dark.svg'),
     };
   }
 

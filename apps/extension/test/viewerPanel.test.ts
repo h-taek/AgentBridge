@@ -13,7 +13,7 @@ const ASSETS = {
   claude: 'https://webview/media/logos/claude.svg',
   codex: 'https://webview/media/logos/codex.svg',
   agy: 'https://webview/media/logos/agy.svg',
-  brand: 'https://webview/media/icon-dark.svg',
+  brand: 'https://webview/media/mark-dark.svg',
 };
 const CSP = "'self' https://*.cdn";
 

@@ -48,14 +48,14 @@
         {
           "id": "ergane",
           "title": "Ergane",
-          "icon": "apps/extension/media/icon.svg"
+          "icon": "apps/extension/media/mark-mono.svg"
         }
       ],
       "secondarySidebar": [
         {
           "id": "ergane-board",
           "title": "Ergane",
-          "icon": "apps/extension/media/icon.svg"
+          "icon": "apps/extension/media/mark-mono.svg"
         }
       ]
     },
@@ -90,8 +90,8 @@
         "command": "ergane.newSessionFromTab",
         "title": "%ergane.newSessionFromTab.title%",
         "icon": {
-          "light": "apps/extension/media/icon-light.svg",
-          "dark": "apps/extension/media/icon-dark.svg"
+          "light": "apps/extension/media/mark-light.svg",
+          "dark": "apps/extension/media/mark-dark.svg"
         }
       },
       {

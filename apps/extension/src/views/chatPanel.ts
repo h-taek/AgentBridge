@@ -1196,7 +1196,7 @@ export class ChatPanel implements TabView {
       vscode.window.activeColorTheme.kind === vscode.ColorThemeKind.Light ||
       vscode.window.activeColorTheme.kind === vscode.ColorThemeKind.HighContrastLight;
     const brandMark = webview.asWebviewUri(
-      vscode.Uri.joinPath(assets, 'media', isLightTheme ? 'icon-light.svg' : 'icon-dark.svg'),
+      vscode.Uri.joinPath(assets, 'media', isLightTheme ? 'mark-light.svg' : 'mark-dark.svg'),
     );
 
     // 창을 다시 열 때 탭을 되살리는 상태. 세션 id는 새 세션이면 create 답 뒤에 'state' 메시지로 온다.

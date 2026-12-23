@@ -36,7 +36,7 @@
     "targets": ["app"],
     "category": "DeveloperTool",
     "copyright": "Copyright (c) 2026 h-taek",
-    "icon": ["icons/icon.icns", "icons/icon.png"],
+    "icon": ["icons/icon.icns", "icons/icon.png", "../../../packages/assets/brand/Ergane.icon"],
     "resources": {
       "bin/ergane": "bin/ergane",
       "resources/NOTICE": "NOTICE"

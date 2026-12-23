@@ -65,15 +65,15 @@ function vendorXterm() {
 
 // 브랜드 에셋 — @ergane/assets(단일 원본)를 media/로 vendoring. xterm과 같은 패턴.
 //   - logos → media/logos/*.svg              (chatPanel 탭 아이콘·로딩 화면이 로드)
-//   - brand → media/icon{,-light,-dark}.svg  (package.json 아이콘·로딩 화면 마크)
+//   - brand → media/mark-{mono,light,dark}.svg  (package.json 아이콘·로딩 화면 마크)
 //   - dots → media/dots/*.svg                (colors.json 색을 박아 생성 — 트리뷰 상태 점)
 // media/icon.png(마켓 래스터)만 커밋된 정적 파일이라 여기서 안 만진다.
 function vendorAssets() {
   const A = join('..', '..', 'packages', 'assets');
   cpSync(join(A, 'logos'), 'media/logos', { recursive: true, dereference: true });
-  cpSync(join(A, 'brand', 'ergane.svg'), 'media/icon.svg', { dereference: true });
-  cpSync(join(A, 'brand', 'ergane-light.svg'), 'media/icon-light.svg', { dereference: true });
-  cpSync(join(A, 'brand', 'ergane-dark.svg'), 'media/icon-dark.svg', { dereference: true });
+  cpSync(join(A, 'brand', 'mark-mono.svg'), 'media/mark-mono.svg', { dereference: true });
+  cpSync(join(A, 'brand', 'mark-light.svg'), 'media/mark-light.svg', { dereference: true });
+  cpSync(join(A, 'brand', 'mark-dark.svg'), 'media/mark-dark.svg', { dereference: true });
 
   // dot — colors.json 색을 박아 모델 3종 × 닫힘 2종 × 상태 4종 생성. 단일 출처=colors.json.
   // VS Code TreeItem.iconPath가 파일 Uri만 받아 인라인 색을 못 줘서 파일로 굽는다.
