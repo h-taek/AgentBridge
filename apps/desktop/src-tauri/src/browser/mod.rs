@@ -74,19 +74,49 @@ struct Inner {
 struct Layout {
     bounds: Bounds,
     emulation: emulation::Emulation,
+    /// 사이트별 배율(1이 100%).
+    zoom: f64,
     original_user_agent: Option<String>,
-}
-
-impl Layout {
-    fn frame(&self) -> Bounds {
-        self.emulation.frame(self.bounds)
-    }
 }
 
 #[derive(Clone, Default)]
 pub struct Browser(Arc<Inner>);
 
 impl Browser {
+    /// 탭 자리 · 뷰포트 · 사이트별 배율 가운데 하나를 바꾸고 웹뷰의 자리와 배율을 다시 건다. 페이지가 탭 자리 안 어디에 얼마로
+    /// 보이는지(`layout`, 창 좌표)를 화면에 알린다.
+    fn place<R: Runtime>(
+        &self,
+        webview: &Webview<R>,
+        id: &str,
+        change: impl FnOnce(&mut Layout),
+    ) -> AppResult<Layout> {
+        let layout = {
+            let mut layouts = self.0.layouts.lock().unwrap();
+            let layout = layouts
+                .get_mut(webview.label())
+                .ok_or_else(|| AppError::new(NOT_FOUND, "탭 자리가 없다"))?;
+            change(layout);
+            layout.clone()
+        };
+        let (frame, zoom) = layout.emulation.place(layout.bounds, layout.zoom);
+        webview
+            .set_position(LogicalPosition::new(frame.x, frame.y))
+            .map_err(tauri_error)?;
+        webview
+            .set_size(LogicalSize::new(frame.width, frame.height))
+            .map_err(tauri_error)?;
+        webview.set_zoom(zoom).map_err(tauri_error)?;
+        self.emit(json!({
+            "type": "layout",
+            "id": id,
+            "x": frame.x - layout.bounds.x,
+            "y": frame.y - layout.bounds.y,
+            "zoom": zoom,
+        }));
+        Ok(layout)
+    }
+
     /// 위임이 알린 이동 시작·실패를 그 탭의 메시지로 보낸다. 탭 웹뷰가 아닌 웹뷰의 알림과 실패가 아닌 취소는 버린다.
     fn nav_signal(&self, ptr: usize, signal: native::NavSignal) {
         let Some(label) = self.0.natives.lock().unwrap().get(&ptr).cloned() else {
@@ -293,6 +323,7 @@ async fn browser_open<R: Runtime>(
         Layout {
             bounds,
             emulation: emulation::Emulation::new(None, None, false, "system")?,
+            zoom: 1.0,
             original_user_agent,
         },
     );
@@ -382,20 +413,8 @@ fn browser_set_bounds<R: Runtime>(
     if !browser.accept_layout(webview.label(), seq) {
         return Ok(());
     }
-    let frame = {
-        let mut layouts = browser.0.layouts.lock().unwrap();
-        let layout = layouts
-            .get_mut(webview.label())
-            .ok_or_else(|| AppError::new(NOT_FOUND, "탭 자리가 없다"))?;
-        layout.bounds = bounds;
-        layout.frame()
-    };
-    webview
-        .set_position(LogicalPosition::new(frame.x, frame.y))
-        .map_err(tauri_error)?;
-    webview
-        .set_size(LogicalSize::new(frame.width, frame.height))
-        .map_err(tauri_error)
+    browser.place(&webview, &id, |layout| layout.bounds = bounds)?;
+    Ok(())
 }
 
 #[tauri::command]
@@ -423,23 +442,8 @@ async fn browser_set_emulation<R: Runtime>(
     } else {
         None
     };
-    let (frame, user_agent) = {
-        let mut layouts = browser.0.layouts.lock().unwrap();
-        let layout = layouts
-            .get_mut(webview.label())
-            .ok_or_else(|| AppError::new(NOT_FOUND, "탭 자리가 없다"))?;
-        layout.emulation = emulation;
-        (
-            layout.frame(),
-            mobile_user_agent.or_else(|| layout.original_user_agent.clone()),
-        )
-    };
-    webview
-        .set_position(LogicalPosition::new(frame.x, frame.y))
-        .map_err(tauri_error)?;
-    webview
-        .set_size(LogicalSize::new(frame.width, frame.height))
-        .map_err(tauri_error)?;
+    let layout = browser.place(&webview, &id, |layout| layout.emulation = emulation)?;
+    let user_agent = mobile_user_agent.or(layout.original_user_agent);
     let (tx, rx) = oneshot::channel();
     webview
         .with_webview(move |platform| {
@@ -485,11 +489,17 @@ fn browser_reload<R: Runtime>(app: AppHandle<R>, id: String) -> AppResult<()> {
 
 /// 페이지 배율(spec/02 6.3절의 사이트별 배율). `scale`은 1이 100%이고 뷰어 배율 범위(0.25~2)만 받는다.
 #[tauri::command]
-fn browser_set_zoom<R: Runtime>(app: AppHandle<R>, id: String, scale: f64) -> AppResult<()> {
+fn browser_set_zoom<R: Runtime>(
+    app: AppHandle<R>,
+    browser: State<'_, Browser>,
+    id: String,
+    scale: f64,
+) -> AppResult<()> {
     if !(0.25..=2.0).contains(&scale) {
         return Err(AppError::invalid("배율이 범위 밖이다"));
     }
-    webview_of(&app, &id)?.set_zoom(scale).map_err(tauri_error)
+    browser.place(&webview_of(&app, &id)?, &id, |layout| layout.zoom = scale)?;
+    Ok(())
 }
 
 /// `dir` < 0이면 뒤로, 그 밖은 앞으로.
@@ -895,6 +905,7 @@ mod tests {
                 },
                 emulation: emulation::Emulation::new(Some(300), Some(400), false, "system")
                     .unwrap(),
+                zoom: 1.0,
                 original_user_agent: None,
             },
         );
@@ -914,7 +925,7 @@ mod tests {
         let browser = app.state::<Browser>();
         let layout = browser.0.layouts.lock().unwrap()["browser-t1"].clone();
         assert_eq!(
-            layout.frame(),
+            layout.emulation.place(layout.bounds, layout.zoom).0,
             Bounds {
                 x: 370.0,
                 y: 180.0,

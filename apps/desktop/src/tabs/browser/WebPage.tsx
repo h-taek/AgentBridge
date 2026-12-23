@@ -24,6 +24,7 @@ import { MoreMenu } from './MoreMenu';
 import { Summary } from './agent/SummaryLine';
 import { markOpened, markGone } from './live';
 import { acceptPick, acceptRect, webCandidates } from './viewerModel';
+import { zoom as appZoom } from '../../ui/zoomLevel';
 import { loadSiteZoom, siteOf, stepSiteZoom, zoomOf } from './siteZoom';
 
 /** 웹뷰의 아래쪽 모서리를 카드에 맞춘다: 무대의 조상 중 처음 모서리가 둥근 것의 반경. */
@@ -106,6 +107,8 @@ export function WebPage(props: {
   const site = () => props.siteKey ?? siteOf(web().url ?? reportedUrl);
   const zoom = () => zoomOf(site());
   let appliedZoom = 100;
+  /** 페이지가 탭 자리 안에 놓인 곳과 배율(백엔드가 알린다). */
+  const [layout, setLayout] = createSignal({ x: 0, y: 0, zoom: 1 });
   const picker = createPicker({
     candidates,
     ready: () => opened() && !dead() && (props.pickReady?.() ?? true),
@@ -236,6 +239,9 @@ export function WebPage(props: {
         case 'title':
           void refresh();
           break;
+        case 'layout':
+          setLayout({ x: e.x, y: e.y, zoom: e.zoom });
+          break;
         case 'dead':
           markGone(id);
           setDead(true);
@@ -363,7 +369,9 @@ export function WebPage(props: {
 
   const placement = () => {
     const s = stage.getBoundingClientRect();
-    return { frame: { left: 0, top: 0 }, stage: { width: s.width, height: s.height }, zoom: 100 };
+    const at = layout();
+    const app = appZoom();
+    return { frame: { left: at.x / app, top: at.y / app }, stage: { width: s.width, height: s.height }, zoom: (at.zoom / app) * 100 };
   };
 
   return (

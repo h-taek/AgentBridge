@@ -42,18 +42,28 @@ impl Emulation {
             scheme: Scheme::parse(scheme)?,
         })
     }
-    pub fn frame(self, bounds: Bounds) -> Bounds {
-        let Some((width, height)) = self.size else {
-            return bounds;
+    /// 웹뷰 자리와 페이지 배율. `site`는 사이트별 배율이다. 크기를 정했으면 페이지가 보는 크기(CSS 픽셀)는 늘 그 크기이고, 탭보다
+    /// 크면 비율을 지켜 줄여 보인다. 사이트별 배율도 보이는 크기만 바꾼다. 폭은 픽셀에 맞춰 페이지 폭이 1px도 어긋나지 않게 하고
+    /// (반응형 기준이 폭을 본다), 높이는 레티나 픽셀로 올려 모자라지 않게 한다.
+    pub fn place(self, bounds: Bounds, site: f64) -> (Bounds, f64) {
+        let Some((w, h)) = self.size.map(|(w, h)| (w as f64, h as f64)) else {
+            return (bounds, site);
         };
-        let width = (width as f64).min(bounds.width);
-        let height = (height as f64).min(bounds.height);
-        Bounds {
+        if bounds.width <= 0.0 || bounds.height <= 0.0 {
+            return (bounds, site);
+        }
+        let fit = site.min(bounds.width / w).min(bounds.height / h);
+        let width = (w * fit + 1e-6).floor().max(1.0);
+        // 소수 오차로 페이지 폭이 1px 모자라게 내려가지 않게 배율을 아주 조금 낮춘다.
+        let zoom = if width == w { 1.0 } else { width / (w + 0.01) };
+        let height = (h * zoom * 2.0).ceil() / 2.0;
+        let frame = Bounds {
             x: bounds.x + (bounds.width - width) / 2.0,
             y: bounds.y + (bounds.height - height) / 2.0,
             width,
             height,
-        }
+        };
+        (frame, zoom)
     }
 }
 
@@ -122,29 +132,39 @@ mod tests {
         assert_eq!(
             Emulation::new(Some(300), Some(400), false, "system")
                 .unwrap()
-                .frame(bounds()),
-            Bounds {
-                x: 260.0,
-                y: 120.0,
-                width: 300.0,
-                height: 400.0
-            }
+                .place(bounds(), 1.0),
+            (
+                Bounds {
+                    x: 260.0,
+                    y: 120.0,
+                    width: 300.0,
+                    height: 400.0
+                },
+                1.0
+            )
         );
     }
-    // 잡는 결함: 탭보다 큰 화면이 탭 밖을 가리거나 반응형에서 탭 크기가 복구되지 않는다.
+    // 잡는 결함: 탭보다 큰 화면이 탭 밖을 가리거나, 페이지가 정한 폭 대신 탭 폭으로 배치된다. 사이트별 배율이 정한 폭을 바꾼다.
+    // 반응형에서 탭 크기와 사이트별 배율이 복구되지 않는다.
     #[test]
-    fn clips_large_viewport_and_restores_responsive() {
-        assert_eq!(
-            Emulation::new(Some(900), Some(900), false, "system")
-                .unwrap()
-                .frame(bounds()),
-            bounds()
-        );
+    fn shrinks_large_viewport_and_restores_responsive() {
+        let large = Emulation::new(Some(1600), Some(900), false, "system").unwrap();
+        let shrunk = Bounds {
+            x: 10.0,
+            y: 95.0,
+            width: 800.0,
+            height: 450.0,
+        };
+        for site in [1.0, 1.25] {
+            let (frame, zoom) = large.place(bounds(), site);
+            assert_eq!(frame, shrunk);
+            assert_eq!((frame.width / zoom).floor(), 1600.0);
+        }
         assert_eq!(
             Emulation::new(None, None, false, "system")
                 .unwrap()
-                .frame(bounds()),
-            bounds()
+                .place(bounds(), 1.25),
+            (bounds(), 1.25)
         );
     }
     // 잡는 결함: iPhone UA가 현재 WebKit이나 Safari 버전 대신 고정된 값을 보낸다.
