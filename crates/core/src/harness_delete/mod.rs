@@ -328,7 +328,7 @@ fn busy_agy() -> CoreError {
 // ─── 프로세스 ───
 
 /// 커널이 기록한 그 프로세스의 시작 시각(epoch ms). 없거나 좀비면 `None`.
-fn process_start_ms(pid: u32) -> Option<u64> {
+pub(crate) fn process_start_ms(pid: u32) -> Option<u64> {
     let pid = i32::try_from(pid).ok()?;
     // SAFETY: zeroed는 이 C 구조체의 유효한 값이고, 크기를 넘겨 커널이 그 안에만 쓴다.
     let mut info: libc::proc_bsdinfo = unsafe { std::mem::zeroed() };

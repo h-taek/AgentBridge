@@ -4,6 +4,7 @@
 //! `memory`(2-3)의 몫이다.
 
 pub mod names;
+pub mod rename;
 
 use std::path::Path;
 

@@ -18,6 +18,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use crate::core::Core;
 use crate::error::CoreError;
 use crate::harness::Harness;
+use crate::legacy::rename;
 use crate::paths::{HomeEnv, Paths};
 use crate::protocol::methods;
 use crate::protocol::{Empty, InstallStatusResult, NoticeKind, notice_action_id};
@@ -60,6 +61,8 @@ pub enum SelfInstallOutcome {
     CoreRunning,
     /// 설치본이 더 새 버전이다.
     NewerInstalled,
+    /// 옛 익스텐션 창이 남아 있어 데이터를 옮기지 못했다(spec/03 12.3절).
+    OldWindows,
 }
 
 impl SelfInstallOutcome {
@@ -69,6 +72,7 @@ impl SelfInstallOutcome {
             SelfInstallOutcome::Unchanged => "unchanged",
             SelfInstallOutcome::CoreRunning => "core-running",
             SelfInstallOutcome::NewerInstalled => "newer-installed",
+            SelfInstallOutcome::OldWindows => "old-windows",
         }
     }
 
@@ -76,7 +80,9 @@ impl SelfInstallOutcome {
     pub fn exit_code(self) -> i32 {
         match self {
             SelfInstallOutcome::Installed | SelfInstallOutcome::Unchanged => 0,
-            SelfInstallOutcome::CoreRunning | SelfInstallOutcome::NewerInstalled => 1,
+            SelfInstallOutcome::CoreRunning
+            | SelfInstallOutcome::NewerInstalled
+            | SelfInstallOutcome::OldWindows => 1,
         }
     }
 }
@@ -161,10 +167,14 @@ pub fn self_install(home: &HomeEnv, exe: &Path) -> Result<SelfInstallOutcome, Co
     let self_ver = read_binary_version(exe)?;
 
     let paths = Paths::new(home, false);
+    if rename::move_root(home)? == rename::MoveOutcome::OldWindows {
+        return Ok(SelfInstallOutcome::OldWindows);
+    }
     std::fs::create_dir_all(paths.root())?;
     let Some(lock) = InstanceLock::try_acquire(&paths.core_lock())? else {
         return Ok(SelfInstallOutcome::CoreRunning);
     };
+    rename::finish_move(home)?;
 
     let installed = home.installed_exe();
     if std::fs::symlink_metadata(&installed).is_ok()

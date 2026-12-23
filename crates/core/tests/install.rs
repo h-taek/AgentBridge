@@ -1371,3 +1371,200 @@ fn skills_are_rewritten_when_the_cli_path_changes() {
     assert!(!read(SKILL_DIR_NAME).contains("/old/place"));
     assert!(!read(CLEANUP_SKILL_DIR_NAME).contains("/old/place"));
 }
+
+/// 발행된 AgentBridge 0.12.2가 남긴 모양의 저장 루트와 전역 설정을 만든다(태그 `v0.12.2`의 windowMarker·sessionOwner·hookInstaller).
+fn agentbridge_fixture(home: &HomeEnv, repo: &Path) -> PathBuf {
+    let old = home.installed_root().with_file_name("agentbridge");
+    let ws = old.join("workspaces/app-1a2b");
+    std::fs::create_dir_all(ws.join("sessions/s1")).unwrap();
+    std::fs::create_dir_all(old.join("global/profiles/default")).unwrap();
+    std::fs::write(old.join("global/profiles/default/index.md"), "목차").unwrap();
+    std::fs::write(
+        ws.join("workspace.json"),
+        json!({ "workspaceId": "app-1a2b", "workspacePath": repo, "sessions": [] }).to_string(),
+    )
+    .unwrap();
+    let base = old.parent().unwrap().display();
+    std::fs::write(
+        ws.join("ir.json"),
+        format!(
+            r#"{{"a":"{base}/agentbridge/attachments/s1/a.png","b":"{base}/agentbridge-other/x"}}"#
+        ),
+    )
+    .unwrap();
+    old
+}
+
+fn sh_git(dir: &Path, args: &[&str]) -> String {
+    let out = std::process::Command::new("git")
+        .args(["-c", "user.name=t", "-c", "user.email=t@t"])
+        .args(args)
+        .current_dir(dir)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    String::from_utf8_lossy(&out.stdout).trim().to_owned()
+}
+
+// 잡는 결함: 옛 이름에서 넘어온 뒤 요약이 없어진 첨부 경로를 가리키거나, 격리 서브의 worktree·브랜치가 끊기거나, 옛 훅·규칙·스킬이
+// 새것과 함께 남거나 남의 훅까지 지워진다. 옮긴 직후 끊기면(표시만 남은 상태) 남은 단계를 건너뛴다.
+#[test]
+fn self_install_moves_agentbridge_data_and_resumes_after_interruption() {
+    for interrupted in [false, true] {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = HomeEnv::isolated(tmp.path());
+        let repo = tmp.path().join("app");
+        std::fs::create_dir_all(&repo).unwrap();
+        sh_git(&repo, &["init", "-q"]);
+        sh_git(&repo, &["commit", "-q", "--allow-empty", "-m", "a"]);
+        let old = agentbridge_fixture(&home, &repo);
+        let tree = old.join("workspaces/app-1a2b/trees/oak");
+        let tree_arg = tree.to_string_lossy().into_owned();
+        sh_git(
+            &repo,
+            &["worktree", "add", "-q", "-b", "agentbridge/oak", &tree_arg],
+        );
+
+        let claude = hook_file_path(&home, Harness::Claude);
+        std::fs::create_dir_all(claude.parent().unwrap()).unwrap();
+        std::fs::write(
+            &claude,
+            json!({ "hooks": { "Stop": [
+                { "hooks": [{ "type": "command", "command": "echo mine" }] },
+                { "hooks": [{ "type": "command", "command": "node /h/agentbridge/bin/agentbridge-memory.js inject --event Stop" }] }
+            ] } })
+            .to_string(),
+        )
+        .unwrap();
+        let codex = hook_file_path(&home, Harness::Codex);
+        std::fs::create_dir_all(home.codex_dir().join("rules")).unwrap();
+        std::fs::write(
+            &codex,
+            r#"{"hooks":{"Stop":[{"hooks":[],"_agentbridge_managed":true}]}}"#,
+        )
+        .unwrap();
+        let old_rules = home.codex_dir().join("rules/agentbridge.rules");
+        std::fs::write(&old_rules, "x").unwrap();
+        std::fs::write(
+            codex_config_toml_path(&home),
+            "a = 1\n# AgentBridge BEGIN\n[features]\nhooks = true\n# AgentBridge END\n",
+        )
+        .unwrap();
+        let agy = hook_file_path(&home, Harness::Agy);
+        std::fs::create_dir_all(agy.parent().unwrap()).unwrap();
+        std::fs::write(&agy, r#"{"agentbridge-memory":{},"other":{}}"#).unwrap();
+        let old_skill = skill_file_path(&home, Harness::Claude, "agentbridge-cli");
+        std::fs::create_dir_all(old_skill.parent().unwrap()).unwrap();
+        std::fs::write(
+            &old_skill,
+            "# x\n\n<!-- @agentbridge-skill-version 0.12.2 -->\n",
+        )
+        .unwrap();
+
+        if interrupted {
+            std::fs::write(old.join("migrate.json"), "{}").unwrap();
+            std::fs::rename(&old, home.installed_root()).unwrap();
+        }
+        let exe = tmp.path().join("bundle/ergane");
+        write_fake_exe(&exe, "0.13.0", 0, "new");
+        assert_eq!(
+            self_install(&home, &exe).unwrap(),
+            SelfInstallOutcome::Installed
+        );
+
+        let root = home.installed_root();
+        assert!(!old.exists() && !root.join("migrate.json").exists());
+        assert_eq!(
+            std::fs::read_to_string(root.join("global/profiles/default/index.md")).unwrap(),
+            "목차"
+        );
+        let base = tmp.path().display();
+        assert_eq!(
+            std::fs::read_to_string(root.join("workspaces/app-1a2b/ir.json")).unwrap(),
+            format!(
+                r#"{{"a":"{base}/ergane/attachments/s1/a.png","b":"{base}/agentbridge-other/x"}}"#
+            )
+        );
+        let tree = root.join("workspaces/app-1a2b/trees/oak");
+        assert_eq!(sh_git(&tree, &["branch", "--show-current"]), "ergane/oak");
+        assert!(!sh_git(&repo, &["worktree", "list", "--porcelain"]).contains("prunable"));
+
+        let hooks: Value = serde_json::from_slice(&std::fs::read(&claude).unwrap()).unwrap();
+        assert_eq!(
+            hooks,
+            json!({ "hooks": { "Stop": [{ "hooks": [{ "type": "command", "command": "echo mine" }] }] } })
+        );
+        assert!(!std::fs::read_to_string(&codex).unwrap().contains("managed"));
+        assert!(!old_rules.exists() && !old_skill.exists());
+        assert_eq!(
+            std::fs::read_to_string(codex_config_toml_path(&home)).unwrap(),
+            "a = 1\n"
+        );
+        let agy: Value = serde_json::from_slice(&std::fs::read(&agy).unwrap()).unwrap();
+        assert_eq!(agy, json!({ "other": {} }));
+    }
+}
+
+// 잡는 결함: 아직 다시 불러오지 않은 창이 옛 폴더에 쓰는 중에 옮겨 대화가 둘로 갈라진다. 반대로 끝난 창의 pid를 남이 다시 쓰면
+// 영영 옮기지 못한다. 새 루트가 이미 있는데 덮거나 막는다.
+#[test]
+fn self_install_waits_for_live_agentbridge_windows_and_keeps_existing_root() {
+    let me = std::process::id();
+    let now = u64::try_from(
+        SystemTime::now()
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .unwrap()
+            .as_millis(),
+    )
+    .unwrap();
+    for (file, key, at, expected) in [
+        (
+            "windows/1.json",
+            "openedAt",
+            now,
+            SelfInstallOutcome::OldWindows,
+        ),
+        (
+            "sessions/s1/owner.json",
+            "acquiredAt",
+            now,
+            SelfInstallOutcome::OldWindows,
+        ),
+        (
+            "windows/1.json",
+            "openedAt",
+            1000,
+            SelfInstallOutcome::Installed,
+        ),
+    ] {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = HomeEnv::isolated(tmp.path());
+        let old = agentbridge_fixture(&home, tmp.path());
+        let marker = old.join("workspaces/app-1a2b").join(file);
+        std::fs::create_dir_all(marker.parent().unwrap()).unwrap();
+        std::fs::write(&marker, json!({ "pid": me, key: at }).to_string()).unwrap();
+        let exe = tmp.path().join("bundle/ergane");
+        write_fake_exe(&exe, "0.13.0", 0, "new");
+        assert_eq!(self_install(&home, &exe).unwrap(), expected, "{file} {at}");
+        let waiting = expected == SelfInstallOutcome::OldWindows;
+        assert_eq!(old.exists(), waiting);
+        assert_eq!(home.installed_root().exists(), !waiting);
+    }
+
+    let tmp = tempfile::tempdir().unwrap();
+    let home = HomeEnv::isolated(tmp.path());
+    let old = agentbridge_fixture(&home, tmp.path());
+    std::fs::create_dir_all(home.installed_root().join("global")).unwrap();
+    let exe = tmp.path().join("bundle/ergane");
+    write_fake_exe(&exe, "0.13.0", 0, "new");
+    assert_eq!(
+        self_install(&home, &exe).unwrap(),
+        SelfInstallOutcome::Installed
+    );
+    assert!(old.join("global/profiles/default/index.md").exists());
+    assert!(!home.installed_root().join("workspaces").exists());
+}
