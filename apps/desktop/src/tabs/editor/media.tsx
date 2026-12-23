@@ -1,13 +1,13 @@
 // 편집기 탭의 미디어 보기(spec/02 6.3절): 그림 · 영상 · 소리 · PDF는 웹 엔진이 그대로 보인다(고치지 않는다). VS Code가 확장 없이
 // 기본으로 보이는 형식과 같다(research/15). 내용은 Tauri asset 프로토콜로 읽는다 — 웹 엔진이 디스크에서 바로 받고, 영상 · 소리는
-// 범위 요청으로 필요한 부분만 받는다(spec/03 14절 '파일 내용이 가는 길'). 파일이 바뀌면(감시) 주소에 세대를 붙여 다시 받는다.
+// 범위 요청으로 필요한 부분만 받는다(spec/03 14절 '파일 내용이 가는 길'). 파일이 바뀌면(감시) 새 주소로 다시 받는다(mediaSrc).
 // - 그림 확대 · 축소는 VS Code 그림 미리보기(media-preview imagePreview.js)를 그대로 옮겼다: 처음엔 맞춤, 클릭 확대 · Option+클릭 축소
 //   (단계 zoomLevels), 핀치 · Option+스크롤은 한 번에 7.5%, 10%~2000%, 300% 이상은 픽셀 그대로, 확대 · 축소 때 화면 중심 유지.
 //   크기와 배율은 탭 머리 줄에 보이고(VS Code 상태 표시줄), 누르면 배율을 고른다.
 // - webm: WebKit의 webm 재생기는 디코딩은 하지만 이 앱의 투명 창에서 영상 화면을 붙이지 못한다(영상 칸이 비어 보인다). 영상
 //   요소 아래에 캔버스를 깔고 프레임마다 그려 비쳐 보이게 한다. 재생 컨트롤은 영상 요소의 것을 그대로 쓴다.
 import { mediaSrc } from '../../core/mediaSrc';
-import { createEffect, createSignal, Match, onCleanup, onMount, Show, Switch, untrack } from 'solid-js';
+import { createEffect, createMemo, createSignal, Match, onCleanup, onMount, Show, Switch, untrack } from 'solid-js';
 import { t } from '../../i18n';
 import { openMenu } from '../../overlays';
 import { onFsChanges } from '../../panels/files/api';
@@ -278,7 +278,10 @@ export function MediaView(props: { path: string; kind: MediaKind; zoom?: ZoomCon
     if (c.changes.some((x) => affects(x.path, props.path))) setRound((n) => n + 1);
   });
   onCleanup(off);
-  const src = () => `${mediaSrc(props.path)}${round() ? `?v=${round()}` : ''}`;
+  const src = createMemo(() => {
+    round();
+    return mediaSrc(props.path);
+  });
   const zoom = untrack(() => props.zoom) ?? createZoomControl();
   return (
     <div class="media" data-kind={props.kind} data-probe="tab.editor.media">

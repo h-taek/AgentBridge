@@ -6,9 +6,10 @@
 // 바로 읽는다(spec/03 14절).
 import DOMPurify from 'dompurify';
 import MarkdownIt from 'markdown-it';
-import { createMemo, createRenderEffect } from 'solid-js';
+import { createMemo, createRenderEffect, onCleanup } from 'solid-js';
 import { mediaSrc } from '../../core/mediaSrc';
 import { refOf, splitRef } from '../../core/ref';
+import { onFsChanges } from '../../panels/files/api';
 import { openLinkInSystemBrowser } from '../../ui/external';
 
 /** md 파일인가(미리보기를 기본으로 연다). */
@@ -44,14 +45,27 @@ export function localImagePath(src: string, docPath: string): string | null {
 
 export function MdPreview(props: { source: string; path: string; onScroll: (top: number) => void; ref?: (el: HTMLDivElement) => void }) {
   const html = createMemo(() => renderPreview(props.source));
+  /** 디스크에서 읽는 그림과 그 경로. 그림 파일이 바뀌면 그 그림만 다시 받는다. */
+  let images: [HTMLImageElement, string][] = [];
+  onCleanup(
+    onFsChanges((c) => {
+      for (const [img, file] of images) {
+        if (!c.changes.some((x) => file === x.path || file.startsWith(`${x.path}/`))) continue;
+        img.removeAttribute('data-missing');
+        img.setAttribute('src', mediaSrc(file));
+      }
+    }),
+  );
   // 글을 넣는 일과 그림 주소를 바꾸는 일을 한 걸음에 한다(넣은 뒤 따로 도는 효과는 처음 그릴 때 순서가 어긋날 수 있다).
   const fill = (el: HTMLDivElement) =>
     createRenderEffect(() => {
       el.innerHTML = html(); // DOMPurify로 거른 HTML이다.
-      for (const img of el.querySelectorAll('img[src]')) {
+      images = [];
+      for (const img of el.querySelectorAll<HTMLImageElement>('img[src]')) {
         const file = localImagePath(img.getAttribute('src')!, props.path);
         if (!file) continue;
-        img.addEventListener('error', () => img.setAttribute('data-missing', ''), { once: true });
+        img.addEventListener('error', () => img.setAttribute('data-missing', ''));
+        images.push([img, file]);
         img.setAttribute('src', mediaSrc(file));
       }
     });
