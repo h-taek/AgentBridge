@@ -345,8 +345,8 @@ describe('project order', () => {
 
 describe('recent sessions', () => {
   // 잡는 결함: '최근' 묶음이 워크스페이스마다 따로 정렬되거나 서브가 끼어, 가장 최근에 쓴 세션이 맨 위에 오지 않는다.
-  it('lists main sessions of every workspace by latest activity, without subs, up to the limit', async () => {
-    const { recentSessions, RECENT_LIMIT } = await import('./sessionRows');
+  it('lists main sessions of every workspace by latest activity, without subs', async () => {
+    const { recentSessions } = await import('./sessionRows');
     const e = (id: string, at: string, parent?: string) =>
       ({ sessionId: id, harness: 'claude', name: id, lastActiveAt: at, open: true, activity: 'idle', parentSessionId: parent }) as const;
     const r = recentSessions([
@@ -358,7 +358,41 @@ describe('recent sessions', () => {
       ['/b', 'b2'],
       ['/a', 'a1'],
     ]);
-    const many = Array.from({ length: RECENT_LIMIT + 3 }, (_, i) => e(`m${i}`, `2026-12-18T0${i % 10}:00:00Z`));
-    expect(recentSessions([{ path: '/m', entries: many }])).toHaveLength(RECENT_LIMIT);
+  });
+
+  // 잡는 결함: '최근' 묶음이 처음 수에서 잘려 그 뒤 세션을 볼 길이 없거나, '더 보기'가 남은 것을 한꺼번에 다 열거나 아무것도 열지 않거나,
+  // 접었다 펴도 펼친 수가 그대로 남는다.
+  it('shows the first eight and ten more per press, and starts over after reopening', async () => {
+    vi.resetModules();
+    list = Array.from({ length: 19 }, (_, i) => item(i + 1));
+    const store = await import('../state/store');
+    const { render } = await import('solid-js/web');
+    const { LeftPanel } = await import('./LeftPanel');
+    const root = document.createElement('div');
+    document.body.appendChild(root);
+    const dispose = render(() => <LeftPanel />, root);
+    store.openWorkspace('/ws');
+    await flush();
+    await flush();
+    const group = root.querySelector<HTMLElement>('[data-probe="shell.left.recent-toggle"]')!;
+    group.click();
+    await flush();
+    const rows = () => root.querySelectorAll('[data-probe="shell.left.recent"]').length;
+    const more = () => root.querySelector<HTMLElement>('[data-probe="shell.left.more-recent"]');
+    expect(rows()).toBe(8);
+    expect(more()).not.toBeNull();
+    more()!.click();
+    await flush();
+    expect(rows()).toBe(18);
+    more()!.click();
+    await flush();
+    expect(rows()).toBe(19);
+    expect(more()).toBeNull();
+    group.click();
+    await flush();
+    group.click();
+    await flush();
+    expect(rows()).toBe(8);
+    dispose();
   });
 });

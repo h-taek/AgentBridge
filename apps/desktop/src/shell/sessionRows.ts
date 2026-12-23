@@ -89,11 +89,8 @@ export function timeAgo(iso: string, now: number): { key: 'now' | 'minutes' | 'h
   return { key: 'days', n: Math.floor(hours / 24) };
 }
 
-/** '최근' 묶음에 보이는 세션 수. */
-export const RECENT_LIMIT = 8;
-
 /**
- * 모든 워크스페이스의 메인 세션을 마지막 활동이 늦은 것부터 RECENT_LIMIT개. 서브(부모가 같은 워크스페이스 목록에 있는 세션)는 뺀다.
+ * 모든 워크스페이스의 메인 세션을 마지막 활동이 늦은 것부터. 서브(부모가 같은 워크스페이스 목록에 있는 세션)는 뺀다.
  */
 export function recentSessions(lists: readonly { path: string; entries: readonly SessionEntry[] }[]): { path: string; entry: SessionEntry }[] {
   return lists
@@ -102,8 +99,7 @@ export function recentSessions(lists: readonly { path: string; entries: readonly
       const isSub = (e: SessionEntry) => e.parentSessionId !== undefined && e.parentSessionId !== e.sessionId && ids.has(e.parentSessionId);
       return entries.filter((e) => !isSub(e)).map((entry) => ({ path, entry }));
     })
-    .sort((a, b) => b.entry.lastActiveAt.localeCompare(a.entry.lastActiveAt))
-    .slice(0, RECENT_LIMIT);
+    .sort((a, b) => b.entry.lastActiveAt.localeCompare(a.entry.lastActiveAt));
 }
 
 /**

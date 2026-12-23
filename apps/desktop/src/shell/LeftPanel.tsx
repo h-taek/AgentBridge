@@ -41,6 +41,9 @@ function agoText(iso: string, now: number): string {
 /** '프로젝트' 묶음에 처음 보이는 프로젝트 수와 '더 보기'로 더 여는 수. */
 export const PROJECTS_FIRST = 5;
 export const PROJECTS_MORE = 10;
+/** '최근' 묶음에 처음 보이는 세션 수와 '더 보기'로 더 여는 수. */
+export const RECENT_FIRST = 8;
+export const RECENT_MORE = 10;
 
 const samePaths = (a: string[], b: string[]) => a.length === b.length && a.every((p, i) => p === b[i]);
 
@@ -212,6 +215,8 @@ function Recent() {
   const now = useNow();
   const list = createMemo(() => recentSessions(state.listed.filter((p) => online(deviceOf(p))).map((path) => ({ path, entries: toEntries(state.sessions[path] ?? []) }))));
   const [renaming, setRenaming] = createSignal<{ id: string; text: string } | null>(null);
+  // 처음 RECENT_FIRST개만 보이고 '더 보기'마다 RECENT_MORE개씩 더 연다. 접었다 펴면 처음 수로 돌아간다('프로젝트' 묶음과 같다).
+  const [limit, setLimit] = createSignal(RECENT_FIRST);
   // '폴더 없음' 세션은 이 묶음에만 보이므로 여기서도 이름 바꾸기 · 삭제를 한다.
   const showMenu = (anchor: DOMRect, r: { path: string; entry: SessionEntry }) =>
     sessionMenu(anchor, r.entry, toEntries(state.sessions[r.path] ?? []), r.path, setRenaming);
@@ -221,12 +226,15 @@ function Recent() {
         label={t('shell.left.recent')}
         open={state.left.recentOpen}
         probe="shell.left.recent-toggle"
-        toggle={() => setLeft({ recentOpen: !state.left.recentOpen })}
+        toggle={() => {
+          setLimit(RECENT_FIRST);
+          setLeft({ recentOpen: !state.left.recentOpen });
+        }}
         class="recent"
         add={{ title: t('shell.left.newSession'), probe: 'shell.left.recent-new', run: () => openNewSession() }}
       />
       <Show when={state.left.recentOpen}>
-        <For each={list()}>
+        <For each={list().slice(0, limit())}>
           {(r) => (
             <div
               class="row"
@@ -275,6 +283,11 @@ function Recent() {
             </div>
           )}
         </For>
+        <Show when={list().length > limit()}>
+          <button type="button" class="row morer" data-probe="shell.left.more-recent" onClick={() => setLimit(limit() + RECENT_MORE)}>
+            {t('shell.left.more')}
+          </button>
+        </Show>
       </Show>
     </>
   );
