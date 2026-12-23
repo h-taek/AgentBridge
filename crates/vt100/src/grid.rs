@@ -72,6 +72,22 @@ impl Grid {
             self.scroll_bottom = size.rows - 1;
         }
 
+        // AgentBridge 수정(원본 0.16.2에 없음): 높이가 줄면 아래 줄을 버리지 않는다. xterm처럼 커서 줄이 남도록 위쪽 줄을 스크롤로 올린다.
+        let over = (self.pos.row + 1).saturating_sub(size.rows);
+        for row in self.rows.drain(..usize::from(over).min(self.rows.len())) {
+            if self.scrollback_len > 0 {
+                self.scrollback.push_back(row);
+                if self.scrollback.len() > self.scrollback_len {
+                    self.scrollback.pop_front();
+                }
+                if self.scrollback_offset > 0 {
+                    self.scrollback_offset = self.scrollback.len().min(self.scrollback_offset + 1);
+                }
+            }
+        }
+        self.pos.row -= over;
+        self.saved_pos.row = self.saved_pos.row.saturating_sub(over);
+
         self.size = size;
         for row in &mut self.rows {
             row.resize(size.cols, crate::Cell::new());
