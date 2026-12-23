@@ -13,7 +13,7 @@ use crate::registry::{CliCtx, Registry};
 use tokio::sync::oneshot;
 
 const COMMANDS: &[(&str, &str)] = &[
-    ("tabs", "다룰 수 있는 탭"),
+    ("tabs", "이 워크스페이스의 탭"),
     ("open [<주소>]", "새 탭 열기"),
     ("close <탭>", "탭 닫기"),
     ("go <탭> <주소 | back | forward> [--force]", "이동"),

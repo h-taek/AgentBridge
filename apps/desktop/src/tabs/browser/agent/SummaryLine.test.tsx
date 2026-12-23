@@ -1,7 +1,7 @@
 import { render } from 'solid-js/web';
 import { expect, it, vi } from 'vitest';
 
-vi.mock('../../../state/store', () => ({ state: { sessions: { '/ws': [{ sessionId: 's', model: 'claude', title: '리팩터' }] } } }));
+vi.mock('../../../state/store', () => ({ state: { sessions: { '/ws': [{ sessionId: 's', model: 'claude', title: '리팩터', running: true }] } } }));
 import { grant, ownerOf } from './owners';
 import { setSummary } from './summary';
 import { Summary } from './SummaryLine';

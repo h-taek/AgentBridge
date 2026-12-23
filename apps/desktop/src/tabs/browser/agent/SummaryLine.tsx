@@ -15,9 +15,10 @@ function stop(tabId: string): void {
 }
 
 export function Summary(props: { tabId: string }) {
-  const owner = () => ownerOf(props.tabId);
   const summary = () => summaryOf(props.tabId);
-  const session = () => Object.values(state.sessions).flat().find((s) => s.sessionId === owner()?.sessionId);
+  const session = () => Object.values(state.sessions).flat().find((s) => s.sessionId === ownerOf(props.tabId)?.sessionId);
+  // 끝난 세션의 탭에는 띠를 두지 않는다(앱을 다시 연 뒤 '조작 중'으로 보이지 않게).
+  const owner = () => (session()?.running ? ownerOf(props.tabId) : undefined);
   return <Show when={owner()}><div class="agent-summary-band" data-probe="browser.agent.summary">
     <span class="agent-summary-dot" style={{ background: session()?.model ? harnessColor(session()!.model!) : 'transparent' }} />
     <Show when={summary()} fallback={<span class="agent-summary-text idle">{t('browser.summary.idle', { session: sessionLabel(owner()!.sessionId) })}</span>}>

@@ -27,6 +27,7 @@ import { RightPanel } from './RightPanel';
 import { Stage } from './Stage';
 import { TabBar } from './TabBar';
 import { startZoom } from './zoom';
+import { loadOwners } from '../tabs/browser/agent/ownersStore';
 import { startMonitorWatching } from '../tabs/monitor/watching';
 import './shell.css';
 
@@ -54,6 +55,7 @@ export function Shell() {
       .then((s) => setLanguage(s.language))
       .catch(() => undefined);
     void restoreWindow();
+    void loadOwners();
     void startZoom().catch(() => undefined);
     onCleanup(() => offs.forEach((off) => off()));
   });

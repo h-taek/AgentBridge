@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const f = vi.hoisted(() => ({ dialog: undefined as undefined | { id: string; tab: string; kind: string; message: string }, dialogListeners: new Set<(value: any) => void>(), answerDialog: vi.fn(), input: vi.fn(), shot: vi.fn(), request: vi.fn(), findTab: vi.fn(), apiCall: vi.fn(), readFiles: vi.fn(), gif: vi.fn(), homeDir: vi.fn(), sessions: {} as Record<string, Array<{ sessionId: string; cwd: string }>>, whenOpened: vi.fn(), markReplacing: vi.fn(), setTabData: vi.fn(), navigate: vi.fn(), history: vi.fn(), onEvents: vi.fn(), openAgentTab: vi.fn(), findSessionTab: vi.fn(), workspaces: [] as Array<{ path: string; workspaceId: string }> }));
+const f = vi.hoisted(() => ({ dialog: undefined as undefined | { id: string; tab: string; kind: string; message: string }, dialogListeners: new Set<(value: any) => void>(), answerDialog: vi.fn(), input: vi.fn(), shot: vi.fn(), request: vi.fn(), findTab: vi.fn(), apiCall: vi.fn(), readFiles: vi.fn(), gif: vi.fn(), homeDir: vi.fn(), sessions: {} as Record<string, Array<{ sessionId: string; cwd?: string; running?: boolean }>>, whenOpened: vi.fn(), markReplacing: vi.fn(), setTabData: vi.fn(), navigate: vi.fn(), history: vi.fn(), onEvents: vi.fn(), openAgentTab: vi.fn(), findSessionTab: vi.fn(), workspaces: [] as Array<{ path: string; workspaceId: string }> }));
 vi.mock('./dialog', () => ({ dialogOf: () => f.dialog, answerDialog: f.answerDialog, onDialog: (fn: (value: any) => void) => { f.dialogListeners.add(fn); return () => f.dialogListeners.delete(fn); } }));
 vi.mock('../api', () => ({ state: vi.fn().mockResolvedValue({ canGoBack: true, canGoForward: true }), onEvents: f.onEvents, input: f.input, shot: f.shot, call: f.apiCall, readFiles: f.readFiles, gif: f.gif, navigate: f.navigate, history: f.history }));
 vi.mock('@tauri-apps/api/path', () => ({ homeDir: f.homeDir }));
@@ -8,11 +8,11 @@ vi.mock('../../../core/client', () => ({ request: f.request }));
 vi.mock('../../../state/actions', () => ({ findTab: f.findTab, newId: () => 'new' }));
 vi.mock('../../../state/store', () => ({ state: { workspaces: f.workspaces, sessions: f.sessions }, closeTab: vi.fn(), findSessionTab: f.findSessionTab, setTabData: f.setTabData, openTab: vi.fn(), focusTab: vi.fn() }));
 vi.mock('../../../panels/files/roots', () => ({ rootsOf: (path: string) => [path] }));
-vi.mock('../live', () => ({ whenOpened: f.whenOpened, markReplacing: f.markReplacing }));
+vi.mock('../live', () => ({ isOpened: () => true, whenOpened: f.whenOpened, markReplacing: f.markReplacing }));
 vi.mock('../open', () => ({ openAgentTab: f.openAgentTab }));
 vi.mock('../viewport', () => ({ viewportOf: () => ({ kind: 'responsive' }), presetViewport: vi.fn(), setViewport: vi.fn() }));
 import { execute, particle, scriptBody } from './command';
-import { agentTabId, cut, grant } from './owners';
+import { agentTabId, cut, grant, ownerOf } from './owners';
 import { t } from '../../../i18n';
 import * as api from '../api';
 import { summaryOf } from './summary';
@@ -91,7 +91,8 @@ describe('브라우저 명령', () => {
     await vi.waitFor(() => expect(f.apiCall).toHaveBeenCalled());
     cut('screen-tab');
     expect(await result).toEqual({ exitCode: 1, stdout: '', stderr: `ergane: 사용자가 ${id} 조작을 끊었다.` });
-    expect((await run('click', id, '1,2')).stderr).toBe(`ergane: ${id}은 이 세션이 다룰 수 있는 탭이 아니다.`);
+    f.workspaces.push({ path: '/ws', workspaceId: 'w' });
+    expect((await run('click', id, '1,2')).stderr).toBe(`ergane: ${id}은 사용자가 조작을 끊은 탭이다. 이 세션은 다룰 수 없다.`);
     expect(f.input).not.toHaveBeenCalled();
   });
   it('경고창이 없는 탭에 답하면 경고창이 없다고 알린다', async () => {
@@ -189,7 +190,7 @@ describe('브라우저 명령', () => {
     expect((await run('click', id)).stderr).toBe('사용법: ergane browser click <탭> <x,y | ref_N> [--right] [--count 2 | 3] [--mods <키>]');
     const unknown = await run('unknown');
     expect(unknown.exitCode).toBe(2);
-    expect(unknown.stderr).toContain('사용법: ergane browser <동작>\n\n  tabs — 다룰 수 있는 탭\n');
+    expect(unknown.stderr).toContain('사용법: ergane browser <동작>\n\n  tabs — 이 워크스페이스의 탭\n');
     expect(unknown.stderr).toContain('  viewport <탭> <크기> [--color-scheme light | dark | system] — 뷰포트와 화면 모드\n');
     expect(unknown.stderr).toContain('  batch --json <동작 목록> — 여러 동작을 차례로\n');
   });
@@ -276,10 +277,19 @@ describe('브라우저 명령', () => {
     }
     expect(f.input).not.toHaveBeenCalled();
   });
-  // 잡는 결함: 닫힌 탭과 남의 탭을 같은 오류로 처리한다.
-  it('소유하지 않은 탭과 닫힌 탭을 구별한다', async () => {
+  // 잡는 결함: 도는 두 세션이 한 탭을 함께 조작한다. 끝난 세션이 남긴 탭이나 사용자가 연 탭을 이어 쓰지 못한다. 다른 워크스페이스의
+  // 탭까지 가져온다. 닫힌 탭과 남의 탭을 같은 오류로 처리한다.
+  it('도는 다른 세션의 탭 · 다른 워크스페이스의 탭 · 닫힌 탭을 거절하고, 쥔 세션이 없는 탭은 이어 쓴다', async () => {
+    f.workspaces.push({ path: '/ws', workspaceId: 'w' });
     grant('screen-tab', { sessionId: 'other' });
-    expect((await run('close', id)).stderr).toContain(`${id}은 이 세션이 다룰 수 있는 탭이 아니다.`);
+    f.sessions['/ws'] = [{ sessionId: 'other', running: true }];
+    expect((await run('type', id, 'a')).stderr).toBe(`ergane: ${id}은 다른 세션이 쓰는 중이다.`);
+    f.sessions['/ws'] = [{ sessionId: 'other', running: false }];
+    f.findTab.mockReturnValue({ path: '/else', tab: { id: 'screen-tab', kind: 'browser', data: { address: 'https://example.com' } } });
+    expect((await run('type', id, 'a')).stderr).toBe(`ergane: ${id}은 이 세션이 다룰 수 있는 탭이 아니다.`);
+    f.findTab.mockReturnValue({ path: '/ws', tab: { id: 'screen-tab', kind: 'browser', data: { address: 'https://example.com' } } });
+    expect((await run('type', id, 'a')).exitCode).toBe(0);
+    expect(ownerOf('screen-tab')?.sessionId).toBe('s');
     f.findTab.mockReturnValue(null);
     expect((await run('close', id)).stderr).toContain(`${id} 탭이 없다.`);
   });

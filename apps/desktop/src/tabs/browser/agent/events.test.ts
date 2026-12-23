@@ -3,6 +3,7 @@ import { expect, it, vi } from 'vitest';
 const f = vi.hoisted(() => ({ on: vi.fn(), request: vi.fn(), execute: vi.fn() }));
 vi.mock('../../../core/client', () => ({ on: f.on, request: f.request }));
 vi.mock('./command', () => ({ execute: f.execute }));
+vi.mock('./ownersStore', () => ({ loadOwners: () => Promise.resolve() }));
 import { startBrowserAgentEvents } from './events';
 
 // 잡는 결함: 성공·사용법·예외 출력 뒤에 셸 프롬프트가 붙거나 이미 있는 줄바꿈을 하나 더 붙인다.

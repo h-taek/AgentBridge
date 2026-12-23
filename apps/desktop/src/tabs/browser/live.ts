@@ -28,6 +28,8 @@ export function markReplacing(tabId: string): void {
   states.set(tabId, 'replacing');
 }
 
+export const isOpened = (tabId: string): boolean => states.get(tabId) === 'open';
+
 export function whenOpened(tabId: string, timeoutMs: number): Promise<void> {
   if (states.get(tabId) === 'open') return Promise.resolve();
   if (states.get(tabId) === 'gone') return Promise.reject(new Error(NOT_READY));

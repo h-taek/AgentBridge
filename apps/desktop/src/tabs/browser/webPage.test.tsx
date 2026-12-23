@@ -13,6 +13,7 @@ const m = vi.hoisted(() => ({
   pushRecord: vi.fn(),
   resetRecords: vi.fn(),
   grant: vi.fn(),
+  awake: false,
   owner: undefined as { sessionId: string } | undefined,
   open: vi.fn(),
   closeView: vi.fn(),
@@ -54,7 +55,8 @@ vi.mock('./api', () => ({
   close: m.closeView,
 }));
 vi.mock('./pickerScript', () => ({ worldScript: async () => 'WORLD', pageScript: () => 'PAGE' }));
-vi.mock('./agent/owners', () => ({ onCut: () => () => undefined, agentTabId: () => 't1', grant: m.grant, ownerOf: () => m.owner }));
+vi.mock('./agent/owners', () => ({ onCut: () => () => undefined, agentTabId: () => 't1', grant: m.grant, ownerOf: () => m.owner, isAwake: () => m.awake }));
+vi.mock('./agent/ownersStore', () => ({ loadOwners: () => Promise.resolve() }));
 vi.mock('./agent/dialog', () => {
   const [dialog, setDialog] = createSignal<object | undefined>();
   m.setDialog = setDialog;
@@ -101,6 +103,7 @@ beforeEach(() => {
   vi.spyOn(Element.prototype, 'getBoundingClientRect').mockReturnValue(STAGE);
   m.calls.length = 0;
   m.owner = undefined;
+  m.awake = false;
   m.seqs.length = 0;
   m.gate = null;
   m.handler = null;
@@ -136,9 +139,9 @@ describe('WebPage', () => {
   });
 
   // 잡는 결함: 에이전트가 백그라운드에 연 탭의 웹뷰가 없어 곧바로 read·click을 할 수 없다.
-  it('opens an owned hidden tab with usable fallback bounds', async () => {
+  it('opens a hidden tab the agent uses with usable fallback bounds', async () => {
     setVisible(false);
-    m.owner = { sessionId: 's1' };
+    m.awake = true;
     vi.mocked(Element.prototype.getBoundingClientRect).mockReturnValue({ ...STAGE, width: 0, height: 0 });
     await mount();
     expect(m.open).toHaveBeenCalledWith(expect.objectContaining({

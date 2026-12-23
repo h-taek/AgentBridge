@@ -16,7 +16,7 @@ import { clearHole, setHole } from './layer';
 import { createPicker, type PickerOptions } from './picker';
 import { PickLayer } from './PickLayer';
 import { worldScript, pageScript } from './pickerScript';
-import { agentTabId, grant, ownerOf } from './agent/owners';
+import { agentTabId, grant, isAwake } from './agent/owners';
 import { pushRecord, resetRecords } from './agent/records';
 import type { ConsoleRecord, NetworkRecord } from './page/format';
 import { MoreMenu } from './MoreMenu';
@@ -118,7 +118,7 @@ export function WebPage(props: {
     },
     build: (session, el, note, picked) => props.buildPrompt ? props.buildPrompt(session, el, note, picked) : buildPagePrompt(web().url ?? reportedUrl, el, note, picked.ref ? { tab: agentTabId(id), ref: picked.ref } : undefined),
     check: (picked) => props.acceptPick?.(picked) ?? null,
-    onSent: (session) => { grant(id, { sessionId: session.sessionId }); },
+    onSent: (session) => grant(id, { sessionId: session.sessionId }),
   });
 
   const measure = (): api.Bounds => {
@@ -199,7 +199,7 @@ export function WebPage(props: {
 
   // 처음 보일 때 만든다(앱을 다시 띄워 되살린 탭은 보이기 전에는 웹뷰를 만들지 않는다).
   createEffect(() => {
-    if ((props.visible || ownerOf(id) !== undefined) && !opened() && !failed()) void startOpen();
+    if ((props.visible || isAwake(id)) && !opened() && !failed()) void startOpen();
   });
 
   let poll: ReturnType<typeof setTimeout> | undefined;

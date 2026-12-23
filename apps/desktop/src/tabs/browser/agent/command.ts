@@ -13,13 +13,13 @@ import { t } from '../../../i18n';
 import { moveCursor, pressCursor } from './cursor';
 import * as api from '../api';
 import { classifyAddress, isFileAddress } from '../address';
-import { markReplacing, whenOpened } from '../live';
+import { isOpened, markReplacing, whenOpened } from '../live';
 import type { BrowserTabData } from '../Body';
 import { openAgentTab } from '../open';
 import { fileTitle } from '../viewerModel';
 import { formatConsole, formatNetwork } from '../page/format';
 import { presetViewport, setViewport, viewportOf, type ColorScheme } from '../viewport';
-import { agentTabId, grant, onCut, ownerOf, tabFromAgentId } from './owners';
+import { agentTabId, grant, grantOpened, isCut, onCut, openerOf, ownerOf, tabFromAgentId, wake } from './owners';
 import { recordsOf, resetRecords } from './records';
 import { setSummary } from './summary';
 import { answerDialog, dialogOf, onDialog, type BrowserDialog } from './dialog';
@@ -28,7 +28,7 @@ type Result = { exitCode: number; stdout: string; stderr: string };
 type Context = Pick<BrowserCommandParams, 'sessionId' | 'workspaceId'>;
 const ok = (stdout = ''): Result => ({ exitCode: 0, stdout, stderr: '' });
 const commands: Array<[string, string, string]> = [
-  ['tabs', 'tabs', '다룰 수 있는 탭'],
+  ['tabs', 'tabs', '이 워크스페이스의 탭'],
   ['open', 'open [<주소>]', '새 탭 열기'],
   ['close', 'close <탭>', '탭 닫기'],
   ['dialog', 'dialog <탭> <accept [<글>] | dismiss>', '경고창에 답하기'],
@@ -108,8 +108,28 @@ function tab(id: string, ctx: Context): string {
   const actual = tabFromAgentId(id);
   const found = actual && findTab(state, actual);
   if (!actual || !found || found.tab.kind !== 'browser') throw new Error(`${id} 탭이 없다.`);
-  if (ownerOf(actual)?.sessionId !== ctx.sessionId) throw new Error(`${id}은 이 세션이 다룰 수 있는 탭이 아니다.`);
+  if (ownerOf(actual)?.sessionId === ctx.sessionId) return actual;
+  if (isCut(actual, ctx.sessionId)) throw new Error(`${id}은 사용자가 조작을 끊은 탭이다. 이 세션은 다룰 수 없다.`);
+  if (inUse(actual)) throw new Error(`${id}은 다른 세션이 쓰는 중이다.`);
+  if (found.path !== workspaceOf(ctx)?.path) throw new Error(`${id}은 이 세션이 다룰 수 있는 탭이 아니다.`);
+  grant(actual, { sessionId: ctx.sessionId });
   return actual;
+}
+const workspaceOf = (ctx: Context) => state.workspaces.find((w) => w.workspaceId === ctx.workspaceId);
+/** 도는 세션이 쥔 탭. 끝난 세션의 탭은 쥔 세션이 없는 것으로 본다. */
+function inUse(tabId: string): boolean {
+  const owner = ownerOf(tabId)?.sessionId;
+  return owner !== undefined && Object.values(state.sessions).flat().some((s) => s.sessionId === owner && s.running);
+}
+/** `browser tabs`의 줄 끝에 붙는 탭의 처지. */
+function standing(tabId: string, sessionId: string): string {
+  if (ownerOf(tabId)?.sessionId !== sessionId) {
+    if (isCut(tabId, sessionId)) return '사용자가 조작을 끊은 탭';
+    if (inUse(tabId)) return '다른 세션이 쓰는 중';
+  }
+  const opener = openerOf(tabId);
+  if (!opener) return '사용자가 연 탭';
+  return opener === sessionId ? '이 세션이 연 탭' : '다른 세션이 연 탭';
 }
 const homeFor = async (device: Device): Promise<string | null> => (device === LOCAL ? homeDir() : homeOf(device));
 async function resolveAddress(address: string, workspacePath: string): Promise<string> {
@@ -275,10 +295,10 @@ async function executeInner(p: Context & { argv: string[] }, nested: boolean, ac
     if (name === 'tabs') {
       const lines: string[] = [];
       for (const w of state.workspaces) for (const g of Object.values(w.groups)) for (const t of g.tabs) {
-        if (t.kind !== 'browser' || ownerOf(t.id)?.sessionId !== p.sessionId) continue;
+        if (t.kind !== 'browser' || (w.workspaceId !== p.workspaceId && ownerOf(t.id)?.sessionId !== p.sessionId)) continue;
         const data = t.data as BrowserTabData, v = viewportOf(t.id);
         const title = isFileAddress(data.address) ? fileTitle(data.address) : data.title || t.title;
-        lines.push(`${agentTabId(t.id)} ${title} — ${data.address}${v.kind === 'size' ? ` (${v.width}x${v.height})` : ''}`);
+        lines.push(`${agentTabId(t.id)} ${title} — ${data.address}${v.kind === 'size' ? ` (${v.width}x${v.height})` : ''} [${standing(t.id, p.sessionId)}]`);
       }
       return ok(lines.join('\n'));
     }
@@ -287,7 +307,7 @@ async function executeInner(p: Context & { argv: string[] }, nested: boolean, ac
       const place = findSessionTab(p.sessionId);
       if (!w || !place || place.path !== w.path) throw new Error('세션의 워크스페이스 또는 세션 탭이 없다.');
       const address = a[0] ? await resolveAddress(a[0], w.path) : '';
-      const id = openAgentTab(w.path, place.groupId, ''); grant(id, { sessionId: p.sessionId });
+      const id = openAgentTab(w.path, place.groupId, ''); grantOpened(id, p.sessionId); wake(id);
       setSummary(id, p.sessionId, value('--summary'));
       activate(id);
       if (address) { ensureActive(); setTabData(id, { address } satisfies BrowserTabData); awaitFirstPage(id); }
@@ -326,6 +346,9 @@ async function executeInner(p: Context & { argv: string[] }, nested: boolean, ac
     if (manipulations.has(name)) setSummary(id, p.sessionId, value('--summary'));
     const place = findTab(state, id)!;
     const address = (place.tab.data as BrowserTabData).address;
+    wake(id);
+    // 되살린 뒤 아직 보지 않은 탭은 지금 처음 열린다.
+    if (address && !isOpened(id) && !opening.has(id)) awaitFirstPage(id);
     if (name === 'go' && a[1] !== 'back' && a[1] !== 'forward') {
       const destination = await resolveAddress(a[1], place.path);
       ensureActive();
