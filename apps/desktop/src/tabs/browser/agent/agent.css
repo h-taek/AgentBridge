@@ -7,3 +7,9 @@
 /* 오른쪽 끝 '조작 끊기'(목업 10 동작 설명). 띠 글은 가운데 그대로다. */
 .agent-summary-cut { position: absolute; right: 10px; top: 50%; transform: translateY(-50%); height: 24px; padding: 0 10px; border-radius: 6px; border: 1px solid rgba(255, 255, 255, 0.25); background: transparent; font: 12px var(--font); color: var(--ink); cursor: pointer; }
 .agent-summary-cut:hover { background: var(--hover); }
+/* 에이전트 마우스(목업 10). 화살표 끝이 누르는 자리다. 클릭은 그대로 페이지로 간다. */
+.agent-cursor { position: absolute; left: 0; top: 0; width: 0; height: 0; z-index: 3; pointer-events: none; transition: transform ease-out; }
+.agent-cursor svg { position: absolute; left: -2px; top: -2px; width: 22px; height: 22px; overflow: visible; filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.35)); }
+.agent-cursor path { fill: var(--h); stroke: #fff; stroke-width: 1.5; stroke-linejoin: round; }
+.agent-cursor-ripple { position: absolute; left: -18px; top: -18px; width: 36px; height: 36px; box-sizing: border-box; border-radius: 50%; border: 2px solid var(--h); background: color-mix(in srgb, var(--h) 22%, transparent); opacity: 0; animation: agent-cursor-ripple 0.45s ease-out; }
+@keyframes agent-cursor-ripple { from { transform: scale(0.2); opacity: 1; } to { transform: scale(1); opacity: 0; } }

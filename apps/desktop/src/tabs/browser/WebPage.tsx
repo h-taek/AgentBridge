@@ -20,6 +20,7 @@ import { agentTabId, grant, ownerOf } from './agent/owners';
 import { pushRecord, resetRecords } from './agent/records';
 import type { ConsoleRecord, NetworkRecord } from './page/format';
 import { MoreMenu } from './MoreMenu';
+import { AgentCursor } from './agent/AgentCursor';
 import { Summary } from './agent/SummaryLine';
 import { markOpened, markGone } from './live';
 import { acceptPick, acceptRect, webCandidates } from './viewerModel';
@@ -442,6 +443,7 @@ export function WebPage(props: {
             </Show>
           </div>
         </Show>
+        <AgentCursor tabId={id} visible={shown()} at={placement} />
         <PickLayer picker={picker} placement={placement} />
       </div>
     </>

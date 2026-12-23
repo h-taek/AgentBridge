@@ -54,7 +54,7 @@ vi.mock('./api', () => ({
   close: m.closeView,
 }));
 vi.mock('./pickerScript', () => ({ worldScript: async () => 'WORLD', pageScript: () => 'PAGE' }));
-vi.mock('./agent/owners', () => ({ agentTabId: () => 't1', grant: m.grant, ownerOf: () => m.owner }));
+vi.mock('./agent/owners', () => ({ onCut: () => () => undefined, agentTabId: () => 't1', grant: m.grant, ownerOf: () => m.owner }));
 vi.mock('./agent/dialog', () => {
   const [dialog, setDialog] = createSignal<object | undefined>();
   m.setDialog = setDialog;
