@@ -518,6 +518,27 @@ async fn remote_viewer_neither_ends_nor_keeps_a_session() {
     assert_eq!(rig.pty.plans().len(), 1);
 }
 
+// 잡는 결함: 다른 기기의 화면이 끝내라고 해도 이 기기의 탭이 보고 있다는 이유로 세션이 남거나, 끝난 화면이 이 기기에 탭으로 남는다.
+#[tokio::test(flavor = "multi_thread")]
+async fn remote_viewer_can_end_a_session_and_its_tab_here() {
+    let rig = Rig::start().await;
+    let (mut main, _) = rig.host(true).await;
+    let mut laptop = rig.remote_host("laptop").await;
+    let (sid, _) = rig.create(&mut main, "claude", json!({})).await;
+    let h = rig.pty.last();
+    open(&mut laptop, &sid, 100, 30).await;
+    laptop
+        .request("session.end", json!({ "sessionId": sid }))
+        .await
+        .unwrap();
+    assert!(h.fake().was_terminated());
+    let ev = main
+        .next_event_named("session.closeTab", Duration::from_secs(2))
+        .await
+        .unwrap();
+    assert_eq!(ev["params"]["sessionId"], sid);
+}
+
 // 잡는 결함: 다른 기기에서 띄운 세션이 이 기기에 탭 없이 돌아 끝낼 곳이 없다. 데스크톱 앱이 없는데도 띄워 바로 끝나거나 떠돈다.
 #[tokio::test(flavor = "multi_thread")]
 async fn session_started_remotely_opens_a_tab_on_this_desktop() {

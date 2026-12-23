@@ -40,7 +40,7 @@ function restore(json: unknown): SessionTabData | null {
 
 /** 이 탭을 닫으면 작업 중인 세션이 끝나는가(core의 closePlan으로 판정, 판정할 수 없으면 아니다). */
 async function endsWork(ctl: SessionController): Promise<boolean> {
-  // 원격 세션은 그 기기의 탭이 주인이라 이 앱에서 탭을 닫거나 앱을 꺼도 끝나지 않는다(spec/02 6.12절).
+  // 원격 세션은 화면이 떠나도 끝나지 않는다. 탭을 닫을 때 끝낼지는 remoteClose.ts가 따로 묻는다(spec/02 6.12절).
   if (ctl.sessionId && deviceOfSession(ctl.sessionId) !== LOCAL) return false;
   const state = { shuttingDown: false, removed: ctl.removed, running: ctl.running };
   if (!closeNeedsPlan(state) || !ctl.attached || !ctl.sessionId) return false;

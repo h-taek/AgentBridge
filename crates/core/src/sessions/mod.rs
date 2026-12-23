@@ -1216,6 +1216,33 @@ pub fn register(r: &mut Registry) {
     });
 
     let h = hub.clone();
+    r.handle::<methods::SessionEnd, _, _>(move |ctx, p| {
+        let hub = h.clone();
+        async move {
+            host_of(&ctx)?;
+            check_sid(&p.session_id)?;
+            let core = ctx.core.clone();
+            let lane = core.queues().session(&p.session_id);
+            lane.run(|| async {
+                if let Some(l) = hub.get(&p.session_id).filter(|l| !l.is_ended()) {
+                    // 끝난 화면이 남지 않게 이 기기의 탭을 먼저 닫는다. 다른 기기의 탭은 그 기기의 화면이 정한다.
+                    for h in core.hosts().iter().filter(|h| !h.remote) {
+                        core.emit_to(
+                            &h.host_id,
+                            Event::SessionCloseTab(SessionRef {
+                                session_id: p.session_id.clone(),
+                            }),
+                        );
+                    }
+                    end_session(&core, &hub, &l, None).await;
+                }
+            })
+            .await?;
+            Ok(Empty {})
+        }
+    });
+
+    let h = hub.clone();
     r.handle::<methods::SessionRename, _, _>(move |ctx, p| {
         let hub = h.clone();
         async move {

@@ -80,6 +80,7 @@ export type RequestMap = {
   "session.focus": { params: SessionSizeParams; result: Empty };
   "session.sendPrompt": { params: SessionSendPromptParams; result: Empty };
   "session.closePlan": { params: SessionRef; result: SessionClosePlanResult };
+  "session.end": { params: SessionRef; result: Empty };
   "session.rename": { params: SessionRenameParams; result: Empty };
   "session.delete": { params: SessionRef; result: SessionDeleteResult };
   "session.list": { params: WorkspaceRef; result: Array<SessionListItem> };
@@ -144,6 +145,7 @@ export const METHOD_NAMES: readonly MethodName[] = [
   "session.focus",
   "session.sendPrompt",
   "session.closePlan",
+  "session.end",
   "session.rename",
   "session.delete",
   "session.list",

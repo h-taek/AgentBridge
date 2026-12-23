@@ -9,6 +9,7 @@ import { findTab } from '../state/actions';
 import type { Tab } from '../state/model';
 import { closeTabs, closeWorkspace, errorText, flushSave, openWorkspace, state } from '../state/store';
 import { getTabKind } from '../tabs/registry';
+import { askRemoteEnd, endRemote } from '../tabs/session/remoteClose';
 
 /** 탭들의 quitItem을 모은다(창 닫기·탭 여럿 닫기 확인의 줄). */
 export async function collectQuitLines(tabs: readonly Tab[]): Promise<ConfirmLine[]> {
@@ -121,8 +122,10 @@ export async function requestCloseTabs(tabIds: readonly string[]): Promise<boole
   } else if (!(await confirmClosing(enabled && tabs.length > 1 ? await collectQuitLines(tabs) : [], discards))) {
     return false;
   }
-  if (!(await settleBeforeClose(tabs, discards))) return false;
+  const ending = await askRemoteEnd(tabs, enabled);
+  if (!ending || !(await settleBeforeClose(tabs, discards))) return false;
   closeTabs(tabs.map((x) => x.id));
+  endRemote(ending);
   return true;
 }
 
@@ -131,12 +134,16 @@ export async function requestCloseWorkspaces(paths: readonly string[]): Promise<
   const targets = state.workspaces.filter((w) => paths.includes(w.path));
   if (targets.length === 0) return false;
   const tabs = targets.flatMap((w) => Object.values(w.groups).flatMap((g) => g.tabs));
-  const sessions = (await confirmEnabled()) ? await collectQuitLines(tabs) : [];
+  const enabled = await confirmEnabled();
+  const sessions = enabled ? await collectQuitLines(tabs) : [];
   const discards = await collectDiscardLines(tabs);
   if (!(await confirmClosing(sessions, discards))) return false;
+  const ending = await askRemoteEnd(tabs, enabled);
+  if (!ending) return false;
   // 뿌리가 풀리기(closeWorkspace) 전에 그 뒤 수정까지 저장을 마친다.
   if (!(await settleBeforeClose(tabs, discards))) return false;
   for (const w of targets) closeWorkspace(w.path);
+  endRemote(ending);
   return true;
 }
 

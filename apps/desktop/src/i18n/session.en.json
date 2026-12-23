@@ -5,6 +5,12 @@
   "openFailed": "[AgentBridge] Could not open the session: {0}. Retrying.",
   "close.title": "\"{0}\" is still working. Close it anyway?",
   "close.body": "Closing ends the session and the turn in progress is lost.",
+  "remoteClose.title": "End session \"{0}\"?",
+  "remoteClose.titleMany": "End {0} remote sessions?",
+  "remoteClose.body": "If you only close the view, the session keeps running on {0}.",
+  "remoteClose.end": "End Session",
+  "remoteClose.keep": "Close View Only",
+  "remoteClose.failed": "Could not end the session: {0}",
   "drop.failed": "Could not attach \"{0}\": {1}",
   "drop.noWorkspace": "The project of this tab was not found"
 }

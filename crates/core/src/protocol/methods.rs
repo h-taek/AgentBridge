@@ -46,6 +46,7 @@ methods! {
     SessionFocus => "session.focus": SessionSizeParams => Empty;
     SessionSendPrompt => "session.sendPrompt": SessionSendPromptParams => Empty;
     SessionClosePlan => "session.closePlan": SessionRef => SessionClosePlanResult;
+    SessionEnd => "session.end": SessionRef => Empty;
     SessionRename => "session.rename": SessionRenameParams => Empty;
     SessionDelete => "session.delete": SessionRef => SessionDeleteResult;
     SessionList => "session.list": WorkspaceRef => Vec<SessionListItem>;

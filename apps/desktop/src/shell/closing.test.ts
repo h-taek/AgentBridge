@@ -12,6 +12,7 @@ let answer: string | null = 'close';
 vi.mock('../core/client', () => ({
   setWorkspaces: (paths: string[]) => setWorkspaces(paths),
   request: vi.fn(async () => []),
+  connOf: () => ({ state: 'ready' }),
   on: () => () => {},
   onReady: (fn: (e: { reconnected: boolean }) => void) => {
     readyHandlers.push(fn);
@@ -222,6 +223,45 @@ describe('closing several tabs', () => {
     expect(await actions.requestCloseTabs(['s2', 's3'])).toBe(true);
     expect(confirmCalls).toHaveLength(0);
     expect(openTabIds(store)).toEqual([]);
+  });
+});
+
+describe('closing remote tabs', () => {
+  // 잡는 결함: 원격 터미널을 닫으면 다시 찾을 길 없이 원격 기기에 남는다. 에이전트 세션은 '화면만 닫기'를 골랐는데 끝나거나, '세션 종료'를
+  // 골라도 남거나, 취소했는데 터미널이 끝난다.
+  it('ends terminals at once and agent sessions only when chosen', async () => {
+    const { store, actions } = await fresh();
+    const { request } = await import('../core/client');
+    const { noteSession } = await import('../core/sessionDevice');
+    const ended = () => vi.mocked(request).mock.calls.flatMap(([m, p]) => (m === 'session.end' ? [(p as { sessionId: string }).sessionId] : []));
+    vi.mocked(request).mockClear();
+    const ws = 'ssh://mini/ws/a';
+    store.openWorkspace(ws);
+    const open = (id: string, kind: 'session' | 'terminal') => {
+      noteSession(id, 'mini');
+      store.openTab(ws, { id, kind, title: id, data: { sessionId: id } });
+    };
+    open('term', 'terminal');
+    open('agent', 'session');
+
+    answer = 'cancel';
+    expect(await actions.requestCloseWorkspaces([ws])).toBe(false);
+    expect(ended()).toEqual([]);
+    expect(confirmCalls).toHaveLength(1);
+
+    expect(await actions.requestCloseTabs(['term'])).toBe(true);
+    expect(confirmCalls).toHaveLength(1);
+    expect(ended()).toEqual(['term']);
+
+    answer = 'keep';
+    expect(await actions.requestCloseWorkspaces([ws])).toBe(true);
+    expect(ended()).toEqual(['term']);
+
+    store.openWorkspace(ws);
+    open('agent2', 'session');
+    answer = 'end';
+    expect(await actions.requestCloseWorkspaces([ws])).toBe(true);
+    expect(ended()).toEqual(['term', 'agent2']);
   });
 });
 
