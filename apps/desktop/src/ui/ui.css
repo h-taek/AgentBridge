@@ -12,12 +12,15 @@ svg.dot {
   flex-shrink: 0;
   display: block;
 }
-/* 진행 중 점은 바깥 <svg> 째로 돌린다. SVG 안쪽 요소(<g>)에 건 회전은 WebKit이 다시 그리기로 처리하는데, 탭 줄 · 왼쪽 목록에서
-   마우스를 올린 뒤 그리기가 멈추는 일이 있었다(research 13 9절). */
 svg.dot.spin {
   animation: dot-spin 0.9s linear infinite;
 }
+/* 시작 각도를 꼭 적는다. 없으면 WebKit이 스타일을 다시 계산할 때마다(탭에 마우스를 올릴 때 등) 그 순간의 각도를 시작으로 잡아 도는
+   범위가 줄다가 멈춘다(research 13 9절). */
 @keyframes dot-spin {
+  from {
+    transform: rotate(0deg);
+  }
   to {
     transform: rotate(360deg);
   }
