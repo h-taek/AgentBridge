@@ -944,7 +944,7 @@ describe('coreClient', () => {
     await waitFor(() => c.state === 'ready', 'ready');
     const big = 'A'.repeat(16 * 1024 * 1024);
     await assert.rejects(
-      c.request('attachment.save', { workspaceId: 'ws-1', name: 'big.bin', dataBase64: big }),
+      c.request('attachment.save', { workspaceId: 'ws-1', sessionId: 's1', name: 'big.bin', dataBase64: big }),
       (e: CoreRequestError) => e.kind === 'invalid',
     );
     await c.request('core.ping', {});
