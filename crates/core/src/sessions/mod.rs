@@ -23,6 +23,7 @@ use std::time::{Duration, Instant};
 
 use base64::Engine;
 
+use crate::adapter::opencode;
 use crate::adapter::{HarnessLocator, LaunchReq};
 use crate::contracts::{
     CreatedSession, NewSession, RunningSession, RunningSessions, SessionLifecycle, ViewerLookup,
@@ -311,6 +312,25 @@ async fn spawn_session(core: &Core, hub: &Arc<Hub>, s: SpawnSpec) -> Result<Arc<
     // 세션 맵에 넣은 뒤 수락 작업을 놓는다(맵 잠금 밖).
     drop(op);
     tokio::spawn(live::pump(core.downgrade(), live.clone()));
+    if let (Some(text), Some(id)) = (launch.api_prompt, launch.model_session_id) {
+        let (core, live) = (core.clone(), live.clone());
+        tokio::spawn(async move {
+            let instructions = core.paths().claude_instructions_md(&live.ws, &live.sid);
+            let ended = || live.is_ended();
+            let Err(e) = opencode::send_first_prompt(&core, &id, &text, &instructions, ended).await
+            else {
+                return;
+            };
+            tracing::warn!(session = live.sid, "첫 지시를 API로 보내지 못했다: {e}");
+            // 답만 못 받았을 수 있다. 닿지 않은 것이 확실할 때만 화면에 붙여넣는다(같은 지시가 두 번 돌지 않게).
+            if !live.is_ended()
+                && opencode::is_blank(&core, &id).await
+                && let Err(e) = send_prompt_live(&live, &text).await
+            {
+                tracing::warn!(session = live.sid, "첫 지시를 넣지 못했다: {e}");
+            }
+        });
+    }
     let (weak, hub2, l2) = (core.downgrade(), hub.clone(), live.clone());
     tokio::spawn(async move {
         let info = l2.handle.wait().await;
@@ -337,6 +357,12 @@ pub(crate) async fn end_session(
         return false;
     }
     let viewers = live.viewers();
+    let conversation = (live.harness == Some(Harness::Opencode))
+        .then(|| live.model_session_id.lock().expect("msid").clone())
+        .flatten();
+    if let Some(id) = &conversation {
+        opencode::interrupt(core, id).await;
+    }
     if let Some(h) = live.harness
         && let Err(e) = core
             .turn_events()
@@ -354,6 +380,9 @@ pub(crate) async fn end_session(
         tracing::warn!(session = live.sid, "replay.log를 온전히 닫지 못했다: {e}");
     }
     let info = live.handle.terminate().await;
+    if conversation.is_some() {
+        unlink_opencode(core, &live.ws, &live.sid);
+    }
     {
         let mut map = hub.live.lock().expect("live");
         if map.get(&live.sid).is_some_and(|l| Arc::ptr_eq(l, live)) {
@@ -371,6 +400,14 @@ pub(crate) async fn end_session(
     live.emit_exit(core, &viewers, exit_code.unwrap_or(info.code));
     core.session_meta_changed(&live.ws);
     true
+}
+
+/// 이 세션이 연 opencode 대화들의 지시문 연결을 지운다.
+fn unlink_opencode(core: &Core, ws: &str, sid: &str) {
+    if let Ok(meta) = workspace_store::get_session(core.paths(), ws, sid) {
+        let prior = meta.prior_model_session_ids.unwrap_or_default();
+        opencode::unlink(core, ws, sid, prior.iter().chain(&meta.model_session_id));
+    }
 }
 
 /// 화면 하나를 뗀다. 붙은 화면·붙을 화면이 하나도 남지 않으면 끝낸다. `explicit`(`session.detach`)이면 붙을 화면 예약도
@@ -547,18 +584,24 @@ fn workspace_path(core: &Core, ws: &str) -> PathBuf {
         .unwrap_or_default()
 }
 
-/// 새 세션 칸: claude는 미리 발급한 id가 곧 하니스 세션 id다. codex·agy의 이름은 하니스 세션이 생긴 뒤 넣는다.
+/// 새 세션 칸: claude는 미리 발급한 id가 곧 하니스 세션 id다. opencode의 대화 id도 미리 발급한다
+/// (`conversation`). codex·agy의 이름은 하니스 세션이 생긴 뒤 넣는다.
 fn add_new_session(
     doc: &mut workspace_store::WorkspaceDoc,
     init: &SessionInit,
+    conversation: Option<String>,
     now: &str,
 ) -> Result<SessionMeta, CoreError> {
     let (meta, _) = doc.add_session(init, now)?;
-    if init.model == Some(Harness::Claude) {
+    let issued = match init.model {
+        Some(Harness::Claude) => Some(init.session_id.clone()),
+        _ => conversation,
+    };
+    if issued.is_some() {
         doc.update_session(
             &init.session_id,
             &SessionPatch {
-                model_session_id: Some(Some(init.session_id.clone())),
+                model_session_id: Some(issued),
                 ..Default::default()
             },
             now,
@@ -604,8 +647,11 @@ async fn create_in_lane(
 ) -> Result<Arc<Live>, CoreError> {
     let sid = c.init.session_id.clone();
     let init = c.init.clone();
+    let conversation = (init.model == Some(Harness::Opencode) && init.kind == SessionKind::Cli)
+        .then(opencode::new_conversation_id);
+    let issued = conversation.clone();
     workspace_store::mutate(core, &c.ws, move |doc, now| {
-        add_new_session(doc, &init, now)
+        add_new_session(doc, &init, issued, now)
     })
     .await?;
     if let Err(e) = std::fs::create_dir_all(core.paths().session_dir(&c.ws, &sid)) {
@@ -619,7 +665,7 @@ async fn create_in_lane(
         shell: c.init.shell.clone(),
         cwd: c.cwd,
         resume: false,
-        model_session_id: None,
+        model_session_id: conversation.clone(),
         parent: c.init.parent_session_id.clone(),
         desktop: c.desktop,
         model: c.init.sub_model.clone(),
@@ -634,6 +680,9 @@ async fn create_in_lane(
             Ok(l)
         }
         Err(e) => {
+            if let Some(id) = &conversation {
+                opencode::discard(core, id).await;
+            }
             rollback_registration(core, &c.ws, &sid, "띄우기 실패 뒤").await;
             Err(e)
         }
@@ -782,12 +831,8 @@ pub async fn recover(core: &Core) -> Result<(), CoreError> {
         if ws.starts_with('.') || !workspace_store::exists(core.paths(), &ws) {
             continue;
         }
-        let open: Vec<String> = match workspace_store::list_sessions(core.paths(), &ws) {
-            Ok(l) => l
-                .into_iter()
-                .filter(|m| m.closed_at.is_none())
-                .map(|m| m.session_id)
-                .collect(),
+        let open: Vec<SessionMeta> = match workspace_store::list_sessions(core.paths(), &ws) {
+            Ok(l) => l.into_iter().filter(|m| m.closed_at.is_none()).collect(),
             Err(err) => {
                 tracing::error!(ws, "세션 명부를 읽지 못했다: {err}");
                 first_err.get_or_insert(CoreError::new(
@@ -803,11 +848,18 @@ pub async fn recover(core: &Core) -> Result<(), CoreError> {
         if open.is_empty() {
             continue;
         }
+        // 앞 core가 죽어 화면만 사라진 opencode 대화는 서버에서 아직 돌 수 있다.
+        for m in open.iter().filter(|m| m.model == Some(Harness::Opencode)) {
+            if let Some(id) = &m.model_session_id {
+                opencode::interrupt(core, id).await;
+            }
+            unlink_opencode(core, &ws, &m.session_id);
+        }
         let at = started.clone();
         let r = workspace_store::mutate(core, &ws, move |doc, now| {
-            for sid in &open {
+            for m in &open {
                 doc.update_session(
-                    sid,
+                    &m.session_id,
                     &SessionPatch {
                         closed_at: Some(Some(at.clone())),
                         ..Default::default()

@@ -24,6 +24,7 @@
 
 pub mod increment;
 pub mod js;
+mod opencode;
 pub mod reader;
 
 use std::collections::HashMap;
@@ -43,6 +44,7 @@ use crate::protocol::{Event, WorkspaceRef};
 use crate::registry::{BoxFuture, Registry};
 use crate::types::{SessionKind, SessionMeta, TurnRecord};
 use crate::workspace_store::{self, SessionPatch};
+pub use opencode::switch_opencode_record;
 use reader::{Carry, ReaderCtx};
 
 /// 종료 신호 하나에 대한 다시 읽기 간격(spec/03 8.1절).
@@ -280,7 +282,7 @@ fn current_record(core: &Core, target: &TurnTarget, given: Option<&Path>) -> Opt
         .or_else(|| crate::harness_name::find_claude_transcript(core.home(), &now))
 }
 
-/// claude 종료·시작 신호의 하니스 세션 id를 세션의 지금 id와 견준 결과(`switch_claude_record`).
+/// 종료·시작 신호의 하니스 세션 id를 세션의 지금 id와 견준 결과(`switch_claude_record`·`switch_opencode_record`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ClaudeRecord {
     /// 지금 기록의 신호다.
@@ -468,6 +470,10 @@ async fn tick(
     if core.readonly_reason().is_some() {
         return;
     }
+    if target.harness == Harness::Opencode {
+        opencode::tick(core, target, false, finalize, last_chatted).await;
+        return;
+    }
     let sub = target.parent_session_id.is_some();
     let place = Place::of(core, &target.workspace_id, &target.session_id, sub);
     let detail = core.settings().turns_assistant_detail;
@@ -620,6 +626,35 @@ impl Recorder {
     }
 }
 
+impl Recorder {
+    /// opencode는 읽을 자리가 파일이 아니라 지금 대화다. 종료 신호가 오면 대개 `idle` 줄이 이미 있어 한 번에 끝난다.
+    fn opencode_ended(
+        &self,
+        core: Core,
+        target: TurnTarget,
+    ) -> BoxFuture<'static, Result<(), CoreError>> {
+        let entry = self.entry(&target);
+        let weak = core.downgrade();
+        let delays = self.delays.clone();
+        let last_chatted = self.last_chatted.clone();
+        tokio::spawn(async move {
+            let start = tokio::time::Instant::now();
+            for d in delays {
+                tokio::time::sleep_until(start + d).await;
+                if entry.ended.load(Ordering::SeqCst) {
+                    return;
+                }
+                let Some(core) = weak.upgrade() else { return };
+                let target = entry.target.lock().expect("target").clone();
+                if opencode::tick(&core, &target, true, false, &last_chatted).await {
+                    return;
+                }
+            }
+        });
+        Box::pin(async { Ok(()) })
+    }
+}
+
 impl TurnEvents for Recorder {
     fn turn_started(
         &self,
@@ -649,6 +684,9 @@ impl TurnEvents for Recorder {
     ) -> BoxFuture<'static, Result<(), CoreError>> {
         if core.readonly_reason().is_some() {
             return Box::pin(async { Ok(()) });
+        }
+        if target.harness == Harness::Opencode {
+            return self.opencode_ended(core, target);
         }
         let Some(path) = signal
             .transcript_path
@@ -755,8 +793,14 @@ pub async fn catch_up_with(core: Core, last_chatted: LastChattedFn) {
         .filter_map(|e| e.ok()?.file_name().into_string().ok())
         .collect();
     ws_ids.sort();
+    let opencode_up = crate::opencode_server::connected(core.home())
+        .await
+        .is_some();
     for ws in ws_ids {
         for (target, path, closed) in catch_up_targets(&core, &ws) {
+            if target.harness == Harness::Opencode && !opencode_up {
+                continue;
+            }
             tick(
                 &core,
                 &target,
@@ -766,6 +810,23 @@ pub async fn catch_up_with(core: Core, last_chatted: LastChattedFn) {
                 &last_chatted,
             )
             .await;
+        }
+    }
+}
+
+/// 꺼져 있던 opencode 서버를 켠 뒤, 그동안 읽지 못한 턴을 따라잡는다(spec/03 8.1절).
+pub async fn catch_up_opencode(core: Core) {
+    let Ok(rd) = std::fs::read_dir(core.paths().workspaces_dir()) else {
+        return;
+    };
+    for ws in rd
+        .flatten()
+        .filter_map(|e| e.file_name().into_string().ok())
+    {
+        for (target, ..) in catch_up_targets(&core, &ws) {
+            if target.harness == Harness::Opencode {
+                opencode::tick(&core, &target, false, false, &default_last_chatted()).await;
+            }
         }
     }
 }
@@ -820,7 +881,9 @@ fn catch_up_targets(core: &Core, ws: &str) -> Vec<(TurnTarget, Option<PathBuf>, 
             && m.prior_model_session_ids
                 .as_ref()
                 .is_some_and(|p| !p.is_empty());
-        if path.is_none() && !cleared {
+        // opencode는 읽을 자리가 지금 대화다. 서버가 떠 있지 않으면 읽기가 바로 끝난다.
+        let by_api = harness == Harness::Opencode && m.model_session_id.is_some();
+        if path.is_none() && !cleared && !by_api {
             continue;
         }
         let complete = signal.get("complete").and_then(Value::as_bool) == Some(true);

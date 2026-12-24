@@ -8,8 +8,10 @@ use regex::Regex;
 use serde::Serialize;
 use serde_json::{Map, Value};
 use std::sync::LazyLock;
+use std::time::{Duration, UNIX_EPOCH};
 
 use super::js;
+use crate::fsutil::iso_from;
 use crate::harness::Harness;
 use crate::types::{AssistantDetail, TurnRecord, TurnToolCall, turn_cap};
 
@@ -66,7 +68,7 @@ pub fn consume(
         Harness::Claude => claude(records, carry, ctx),
         Harness::Codex => codex(records, carry, ctx),
         Harness::Agy => agy(records, carry, ctx),
-        Harness::Opencode => unreachable!("opencode 기록은 파일이 아니라 API로 읽는다"),
+        Harness::Opencode => opencode(records, carry, ctx),
     }
 }
 
@@ -475,6 +477,73 @@ fn agy_user_request(content: &str) -> String {
     js::trim(inner).to_owned()
 }
 
+// ─── opencode ───
+
+/// 서버 API가 준 줄. 사용자 글은 `user`, 답변과 도구는 `assistant`의 `content`, 턴 끝은 `idle`이다. 하니스가 넣은 줄
+/// (`synthetic`·`system`·`skill`·`shell`·`compaction`)과 `reasoning`은 쓰지 않는다.
+fn opencode(records: &[Value], carry: Carry, ctx: &ReaderCtx) -> ConsumeResult {
+    let time = |raw: &Value| {
+        raw["time"]["completed"]
+            .as_u64()
+            .or_else(|| raw["time"]["created"].as_u64())
+            .map(|ms| iso_from(UNIX_EPOCH + Duration::from_millis(ms)))
+            .unwrap_or_default()
+    };
+    let mut w = Walk::new(Harness::Opencode, records, carry, ctx);
+    for (i, raw) in records.iter().enumerate() {
+        match js::get_str(raw, "type") {
+            Some("user") => {
+                let at = time(raw);
+                w.start(
+                    i,
+                    OpenTurn {
+                        source_key: js::get_str(raw, "id").unwrap_or_default().to_owned(),
+                        user: js::get_str(raw, "text").unwrap_or_default().to_owned(),
+                        started_at: at.clone(),
+                        last_at: at,
+                        assistant_parts: vec![],
+                        tool_calls: vec![],
+                        tool_call_by_id: None,
+                    },
+                );
+            }
+            Some("assistant") => {
+                let Some(open) = w.open.as_mut() else {
+                    continue;
+                };
+                open.last_at = time(raw);
+                for part in raw["content"].as_array().into_iter().flatten() {
+                    match js::get_str(part, "type") {
+                        Some("text") => {
+                            if let Some(text) = has_text(js::get(part, "text")) {
+                                open.assistant_parts.push(text.to_owned());
+                            }
+                        }
+                        Some("tool") => {
+                            let state = &part["state"];
+                            let result = state["content"]
+                                .as_array()
+                                .into_iter()
+                                .flatten()
+                                .find_map(|c| has_text(js::get(c, "text")))
+                                .or_else(|| has_text(js::get(&state["error"], "message")));
+                            open.tool_calls.push(TurnToolCall {
+                                tool: tool_name(js::get(part, "name")),
+                                arg: tool_arg(js::get(state, "input")),
+                                summary: result.map(summary),
+                            });
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            Some("idle") => w.close(true),
+            _ => {}
+        }
+    }
+    w.done(records.len())
+}
+
 fn has_text(v: Option<&Value>) -> Option<&str> {
     v.and_then(Value::as_str)
         .filter(|s| !js::trim(s).is_empty())
@@ -548,6 +617,7 @@ fn agy(records: &[Value], carry: Carry, ctx: &ReaderCtx) -> ConsumeResult {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
     fn ctx(detail: AssistantDetail) -> ReaderCtx {
         ReaderCtx {
@@ -556,6 +626,51 @@ mod tests {
             detail,
             turn_closed: false,
         }
+    }
+
+    // 잡는 결함: 하니스가 넣은 글(뒤에서 돈 내장 서브의 결과 등)을 사용자 턴으로 적거나, 생각 과정을 답변에 섞거나, 아직 도는
+    //   턴을 끝난 것으로 적거나, 도구 결과를 잃는다.
+    // 기대값 출처: opencode 2.5.1의 실제 응답 모양(research/19 10-4), spec/03 8.1절.
+    #[test]
+    fn opencode_rows_become_turns_only_from_user_text_to_idle() {
+        let rows = [
+            json!({"id":"m1","type":"user","text":"파일 봐","time":{"created":1798102906384u64}}),
+            json!({"id":"m2","type":"assistant","time":{"created":1798102906388u64,"completed":1798102906701u64},"content":[
+                {"type":"reasoning","text":"생각"},
+                {"type":"tool","name":"shell","state":{"status":"completed","input":{"command":"echo hi"},"content":[{"type":"text","text":"hi\n"}]}}]}),
+            json!({"id":"m3","type":"assistant","time":{"created":1798102906707u64,"completed":1798102906744u64},"content":[{"type":"text","text":"봤다"}]}),
+            json!({"id":"m4","type":"idle","outcome":"succeeded"}),
+            json!({"id":"m5","type":"synthetic","text":"서브 결과"}),
+            json!({"id":"m6","type":"assistant","content":[{"type":"text","text":"이어서"}]}),
+            json!({"id":"m7","type":"idle","outcome":"succeeded"}),
+            json!({"id":"m8","type":"user","text":"도는 중"}),
+            json!({"id":"m9","type":"assistant","content":[{"type":"text","text":"반쯤"}]}),
+        ];
+        let r = consume(
+            Harness::Opencode,
+            &rows,
+            Carry::default(),
+            &ctx(AssistantDetail::Full),
+        );
+        assert_eq!(r.turns.len(), 1);
+        let t = &r.turns[0];
+        assert_eq!(
+            (t.id.as_str(), t.user.as_str(), t.assistant_body.as_str()),
+            ("opencode:m1", "파일 봐", "봤다")
+        );
+        assert_eq!(
+            (t.started_at.as_str(), t.completed_at.as_str()),
+            ("2026-12-24T09:01:46.384Z", "2026-12-24T09:01:46.744Z")
+        );
+        assert_eq!(t.tool_calls.len(), 1);
+        assert_eq!(
+            (
+                t.tool_calls[0].arg.as_str(),
+                t.tool_calls[0].summary.as_deref()
+            ),
+            (r#"{"command":"echo hi"}"#, Some("hi\n"))
+        );
+        assert_eq!(r.consumed, 7, "도는 턴의 첫 줄에서 다시 읽는다");
     }
 
     // 잡는 결함: 상한 경계(정확히 상한이면 그대로, 하나 넘으면 앞뒤 나눔)가 어긋나거나 바이트 상한을 UTF-16으로 센다.

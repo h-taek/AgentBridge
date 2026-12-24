@@ -625,31 +625,40 @@ pub(crate) async fn process(
     };
     let mut mark_written = false;
 
-    // claude 기록 전환(`/clear`). 하니스 내장 서브에이전트의 신호는 보지 않는다. 지금 id와의 비교와 턴 표시 쓰기는 같은
-    // 쓰기 줄 안에서 한다(줄 밖에서 읽은 메타로 견주면, 그 사이 다른 기록으로 넘어간 뒤의 늦은 옛 신호가 표시를 덮는다).
-    if agent == Harness::Claude
-        && text(&payload, "agent_id").is_none()
-        && let Some(id) = text(&payload, "session_id").filter(|id| workspace_store::is_uuid(id))
+    // claude 기록 전환(`/clear`)과 opencode 대화 전환(`/new`·`/sessions`). 하니스 내장 서브에이전트의 신호는
+    // 보지 않는다. 지금 id와의 비교와 턴 표시 쓰기는 같은 쓰기 줄 안에서 한다(줄 밖에서 읽은 메타로 견주면, 그 사이 다른 기록으로 넘어간 뒤의 늦은 옛 신호가 표시를 덮는다).
+    let is_record_id = |id: &String| match agent {
+        Harness::Claude => workspace_store::is_uuid(id),
+        Harness::Opencode => id.starts_with("ses_") && crate::cli_dispatch::valid_session_id(id),
+        Harness::Codex | Harness::Agy => false,
+    };
+    if text(&payload, "agent_id").is_none()
+        && let Some(id) = text(&payload, "session_id").filter(is_record_id)
         && (mark.is_some()
             || Some(id.as_str()) != Some(meta.model_session_id.as_deref().unwrap_or(&sid)))
     {
         let new_transcript = text(&payload, "transcript_path").map(PathBuf::from);
         let mark_bytes = mark.as_ref().map(|(p, b)| (p.as_path(), b.to_string()));
-        match crate::transcript::switch_claude_record(
-            core,
-            &target,
-            &id,
-            new_transcript.as_deref(),
-            is_start,
-            mark_bytes.as_ref().map(|(p, b)| (*p, b.as_bytes())),
-        )
-        .await
-        {
+        let mark_ref = mark_bytes.as_ref().map(|(p, b)| (*p, b.as_bytes()));
+        let switched = if agent == Harness::Opencode {
+            crate::transcript::switch_opencode_record(core, &target, &id, is_start, mark_ref).await
+        } else {
+            crate::transcript::switch_claude_record(
+                core,
+                &target,
+                &id,
+                new_transcript.as_deref(),
+                is_start,
+                mark_ref,
+            )
+            .await
+        };
+        match switched {
             // 넘어가기 전 기록의 턴 시작이 아닌 늦은 신호: 지금 id·턴 표시·턴 기록을 그대로 둔다.
             Ok(r) if r.state == ClaudeRecord::Stale => {
                 tracing::info!(
                     session = sid,
-                    "넘어가기 전 claude 기록({id})의 늦은 신호라 버린다"
+                    "넘어가기 전 {agent} 기록({id})의 늦은 신호라 버린다"
                 );
                 return out;
             }
@@ -674,7 +683,7 @@ pub(crate) async fn process(
                     &sid,
                     agent,
                     event,
-                    &format!("claude 기록 전환 실패 — {}", e.message),
+                    &format!("{agent} 기록 전환 실패 — {}", e.message),
                 );
                 return out;
             }
@@ -830,6 +839,19 @@ mod tests {
             "자식을 기다리는 중의 ERROR는 미완이다"
         );
         assert_eq!(agy_stop("USER_CANCELED", false)["complete"], json!(true));
+        let oc = |event: &str| {
+            let p = json!({"session_id": "ses_1", "error": {"type": "provider.auth"}});
+            let v = turn_signal_json(Harness::Opencode, event, &p, 7);
+            (v["complete"].clone(), v["failure"].clone())
+        };
+        assert_eq!(
+            oc("session.execution.failed"),
+            (json!(false), json!({"error": {"type": "provider.auth"}}))
+        );
+        assert_eq!(
+            oc("session.execution.interrupted"),
+            (json!(true), Value::Null)
+        );
     }
 
     // 잡는 결함: 오류로 끝난 codex 턴(Stop 훅 없음)을 rollout에서 놓치거나, 다른 턴의 오류·정상 완료를 실패로 보거나, 쓰는

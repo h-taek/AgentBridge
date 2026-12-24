@@ -90,7 +90,8 @@ fn child_env(mut env: ShellEnv) -> ShellEnv {
     env
 }
 
-fn headless_env(mut env: ShellEnv) -> ShellEnv {
+/// 세션 신원 변수를 뺀다.
+pub(crate) fn headless_env(mut env: ShellEnv) -> ShellEnv {
     for key in HEADLESS_DROP {
         env.remove(key);
     }

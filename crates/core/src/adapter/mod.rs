@@ -4,6 +4,8 @@
 //! 주인: B3-2. 실행 파일과 로그인 셸 환경은 `HarnessLocator`로 얻는다(기본은 `env_probe`). 시험은 가짜 하니스를 가리키는
 //! 것으로 바꾼다(`sessions::set_locator`).
 
+pub(crate) mod opencode;
+
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -84,6 +86,8 @@ pub struct Launch {
     pub command_after_turn_start: Option<String>,
     /// agy 언어 서버 토큰(`AGY_CSRF_TOKEN_ENV`).
     pub agy_csrf_token: Option<String>,
+    /// 화면이 대화를 연 뒤 서버 API로 보낼 첫 지시(opencode).
+    pub api_prompt: Option<String>,
 }
 
 /// 셸 세션의 셸: 요청의 셸, 없으면 `$SHELL`, 그것도 없으면 `/bin/zsh`(spec/03 7.1절).
@@ -138,6 +142,7 @@ pub async fn plan(
             model_session_id: None,
             command_after_turn_start: None,
             agy_csrf_token: None,
+            api_prompt: None,
         });
     };
     let Some(program) = locator.resolve(harness).await else {
@@ -155,6 +160,7 @@ pub async fn plan(
     };
     let ws_dir = core.paths().workspace_dir(&req.workspace_id);
     let cli = core.exe_path();
+    let outer_env = env.clone();
     let mut env = env;
     env.insert("ERGANE_WS_SESSION".into(), req.session_id.clone());
     env.insert(
@@ -185,6 +191,10 @@ pub async fn plan(
     {
         tracing::warn!(path = %ws_dir.display(), "claude 워크스페이스 폴더 신뢰 선점 실패: {e}");
     }
+    if harness == Harness::Opencode {
+        opencode::prepare(core, &program, &outer_env, req).await?;
+        opencode::disable_own_tabs(&mut env);
+    }
     let mut agy_csrf_token = None;
     if harness == Harness::Agy {
         let token = uuid::Uuid::new_v4().to_string();
@@ -205,6 +215,10 @@ pub async fn plan(
         model_session_id: built.model_session_id,
         command_after_turn_start: built.command_after_turn_start,
         agy_csrf_token,
+        api_prompt: req
+            .prompt
+            .clone()
+            .filter(|p| harness == Harness::Opencode && !req.resume && !p.is_empty()),
     })
 }
 
