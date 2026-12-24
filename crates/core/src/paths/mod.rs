@@ -61,6 +61,17 @@ impl HomeEnv {
         self.home.join(".gemini")
     }
 
+    /// opencode의 전역 설정 폴더 `~/.config/opencode`.
+    pub fn opencode_dir(&self) -> PathBuf {
+        self.home.join(".config/opencode")
+    }
+
+    /// opencode 대화가 어느 세션의 지시문을 쓰는지 적은 파일들(`~/ergane/opencode-tabs/<대화 id>`). 전역 플러그인이 읽어
+    /// 개발 core도 같은 자리를 쓴다.
+    pub fn opencode_tabs_dir(&self) -> PathBuf {
+        self.installed_root().join("opencode-tabs")
+    }
+
     /// opencode의 서버 등록 파일이 있는 `~/.local/state/opencode`.
     pub fn opencode_state_dir(&self) -> PathBuf {
         self.home.join(".local/state/opencode")

@@ -359,7 +359,7 @@ async fn context_for_unregistered_workspace_is_refused() {
 
 // 잡는 결함: `status`가 절·경로·깔림 여부를 빠뜨리거나 core 줄(버전·pid·화면 수)이 없다.
 #[tokio::test]
-async fn status_lists_every_section_for_all_three_harnesses() {
+async fn status_lists_every_section_for_every_harness() {
     let fx = Fx::new();
     let r = fx.run(Some("main"), &["status"]).await;
     assert_eq!(r.exit_code, 0);
@@ -376,10 +376,10 @@ async fn status_lists_every_section_for_all_three_harnesses() {
     for head in ["### 훅", "### 스킬", "### 허용 규칙"] {
         assert!(out.contains(head), "{head}");
     }
-    // 훅 3 + 스킬 3 + 허용 규칙 2(claude, codex)가 모두 '안 깔림'이다.
-    assert_eq!(out.matches("안 깔림").count(), 8, "{out}");
-    for h in ["claude", "codex", "agy"] {
-        assert!(out.contains(&format!("- {h:<7}")), "{h}");
+    // 훅 4 + 스킬 4 + 허용 규칙 2(claude, codex)가 모두 '안 깔림'이다.
+    assert_eq!(out.matches("안 깔림").count(), 10, "{out}");
+    for h in ["claude", "codex", "agy", "opencode"] {
+        assert!(out.contains(&format!("- {h:<9}")), "{h}");
     }
 }
 

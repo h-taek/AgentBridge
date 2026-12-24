@@ -62,6 +62,11 @@ fn deny_rule(harness: Harness, opt: &str) -> Option<ValueKind> {
             "-c" | "--continue" | "--remote-agent" => Some(ValueKind::None),
             _ => None,
         },
+        Harness::Opencode => match opt {
+            "-s" | "--session" | "-p" | "--prompt" | "--server" => Some(ValueKind::Value),
+            "-c" | "--continue" | "--standalone" => Some(ValueKind::None),
+            _ => None,
+        },
     }
 }
 

@@ -48,7 +48,7 @@ export function basename(path: string): string {
   return parts[parts.length - 1] || path;
 }
 
-const HARNESS_NAME = { claude: 'Claude', codex: 'Codex', agy: 'Antigravity' } as const;
+const HARNESS_NAME = { claude: 'Claude', codex: 'Codex', agy: 'Antigravity', opencode: 'OpenCode' } as const;
 /** 모르는 하니스(새 core가 더한 값)는 받은 값 그대로(spec/03 2.2절). */
 const harnessName = (h: string): string => HARNESS_NAME[h as keyof typeof HARNESS_NAME] ?? h;
 

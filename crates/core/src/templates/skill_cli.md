@@ -13,7 +13,7 @@ description: >-
   another agent session ("서브에이전트 띄워", "run this in codex", "get a
   second opinion from another model", "run these in parallel") or asks about
   subagents already started ("서브 끝났어?", "보고 읽어줘"), when another
-  skill tells you to start a subagent or to run claude, codex or agy, when the
+  skill tells you to start a subagent or to run claude, codex, agy or opencode, when the
   user asks you to open, check or operate a web page in the Ergane
   desktop app's browser ("브라우저 탭에서 확인해", "open it in the browser and
   click through"), or when a context or memory command fails and the wiring
@@ -86,7 +86,7 @@ Each line is the part after the run command.
         --name "..." --description "..." --body "..."
     memory update <name> [--type] [--name] [--description] [--body]
     memory delete <name>
-    session new [--harness claude|codex|agy]
+    session new [--harness claude|codex|agy|opencode]
                                   open a new main session tab — only when the
                                   user asks for a new main session
     status                        whether the wiring is alive, when a command
@@ -191,7 +191,7 @@ cannot be undone; accept it only when the task already calls for that action.
 ### What `turns` and `context` hold
 
 Every conversation in this project lands in one place — not just the window
-you are in, but other tabs, other CLIs (claude, codex, agy) and earlier
+you are in, but other tabs, other CLIs (claude, codex, agy, opencode) and earlier
 sessions, in time order. `turns` is that raw record, each turn labeled with
 the CLI it came from; it holds conversations you have never seen, so it is not
 you re-reading your own context. `context` is the compacted working state (the
@@ -215,7 +215,7 @@ Every subagent goes through `agent start`: when the user asks for one, and
 when another skill tells you to start a subagent or to run another agent
 program (parallel research in a research skill, an outside review by codex in
 a review skill, for example). Do not stand in for it with the subagent tool
-built into your agent program or by running claude, codex or agy from the
+built into your agent program or by running claude, codex, agy or opencode from the
 shell, even when that skill says to. Only when you split up work on your own,
 with neither the user nor a skill asking, may you use the built-in tool.
 
@@ -225,17 +225,17 @@ from the model table, review rounds and merging — is orchestration, and its
 procedure is in the `ergane-orchestration` skill. Starting a sub for a
 single piece of work is not orchestration.
 
-    agent models [--harness claude,codex,agy]
+    agent models [--harness claude,codex,agy,opencode]
                                   each harness's plan and remaining usage, and
                                   its models with their tier, model-table scores
                                   and the efforts each takes
     agent models set <model id> [--coding N] [--reasoning N] [--agent N]
                 [--price <in>/<out>] [--note "..."]
                 [--tier frontier|smart|standard|light|off
-                 [--harness claude|codex|agy]]
+                 [--harness claude|codex|agy|opencode]]
                                   write one model's scores, note or tier into
                                   the model table
-    agent start --title "..." --prompt "..." [--harness claude,codex,agy]
+    agent start --title "..." --prompt "..." [--harness claude,codex,agy,opencode]
                 [--isolate] [--model <name> [--effort <level>]]
     agent list                    the subs you started, and their state
     agent check [--wait] [--for <seconds>]

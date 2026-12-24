@@ -41,7 +41,7 @@ pub(super) fn prepare(
     harness: Harness,
     executable: &Path,
 ) -> io::Result<Option<(&'static str, PathBuf)>> {
-    if harness == Harness::Claude {
+    if matches!(harness, Harness::Claude | Harness::Opencode) {
         return Ok(None);
     }
 
@@ -95,7 +95,7 @@ pub(super) fn prepare(
             )?;
             "CODEX_HOME"
         }
-        Harness::Claude => unreachable!("Claude keeps its own configuration"),
+        Harness::Claude | Harness::Opencode => unreachable!("격리 HOME을 쓰지 않는다"),
     };
     if stale {
         atomic_write(&version, token.as_bytes())?;

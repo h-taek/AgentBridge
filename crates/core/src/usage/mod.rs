@@ -162,16 +162,21 @@ struct Store {
     poll: std::sync::Mutex<Option<tokio::task::AbortHandle>>,
 }
 
+/// 사용량을 조회하는 하니스. opencode는 조회하지 않는다(spec/02 5절).
+pub const HARNESSES: [Harness; 3] = [Harness::Claude, Harness::Codex, Harness::Agy];
+
 fn index(cli: Harness) -> usize {
-    match cli {
-        Harness::Claude => 0,
-        Harness::Codex => 1,
-        Harness::Agy => 2,
-    }
+    HARNESSES
+        .iter()
+        .position(|h| *h == cli)
+        .expect("사용량을 조회하는 하니스")
 }
 
 impl UsageView for Store {
     fn is_exhausted(&self, harness: Harness, now: SystemTime) -> bool {
+        if !HARNESSES.contains(&harness) {
+            return false;
+        }
         let slot = self.slots[index(harness)].read().expect("usage");
         slot.snapshot.as_ref().is_some_and(|snap| {
             snap.status == UsageStatus::Ok
@@ -214,6 +219,7 @@ async fn launch_renewal(
                 proc::run_quiet_classified(&mut command, None, limit, TimeoutSignal::Kill).await
             }
             Harness::Codex => codex_app_server::refresh_command(&mut command, version, limit).await,
+            Harness::Opencode => unreachable!("opencode는 사용량을 조회하지 않는다"),
         };
         result.map_err(|err| match err {
             QuietError::Spawn(err) if err.kind() == std::io::ErrorKind::NotFound => {
@@ -335,7 +341,7 @@ impl Store {
     }
 
     async fn refresh(self: &Arc<Self>, core: &Core, force: bool) -> UsageResult {
-        let waiters: Vec<_> = Harness::ALL
+        let waiters: Vec<_> = HARNESSES
             .into_iter()
             .filter_map(|cli| self.schedule(core, cli, force))
             .collect();

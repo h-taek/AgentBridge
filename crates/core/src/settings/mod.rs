@@ -50,19 +50,27 @@ pub struct SettingsValues {
     pub launch_args_codex: Vec<String>,
     #[serde(rename = "launchArgs.agy")]
     pub launch_args_agy: Vec<String>,
+    #[serde(rename = "launchArgs.opencode")]
+    pub launch_args_opencode: Vec<String>,
 }
 
 impl Default for SettingsValues {
     fn default() -> Self {
         SettingsValues {
             refine_policy: RefinePolicy::Active,
-            refine_priority_order: vec![Harness::Agy, Harness::Codex, Harness::Claude],
+            refine_priority_order: vec![
+                Harness::Agy,
+                Harness::Codex,
+                Harness::Claude,
+                Harness::Opencode,
+            ],
             refine_fixed_cli: Harness::Agy,
             turns_assistant_detail: AssistantDetail::Compact,
             memory_max_archive_snapshots: 15,
             launch_args_claude: vec![],
             launch_args_codex: vec![],
             launch_args_agy: vec![],
+            launch_args_opencode: vec![],
         }
     }
 }
@@ -73,6 +81,7 @@ impl SettingsValues {
             Harness::Claude => &self.launch_args_claude,
             Harness::Codex => &self.launch_args_codex,
             Harness::Agy => &self.launch_args_agy,
+            Harness::Opencode => &self.launch_args_opencode,
         }
     }
 }
@@ -137,6 +146,13 @@ pub struct SettingsPatch {
     )]
     #[ts(optional)]
     pub launch_args_agy: Option<Vec<String>>,
+    #[serde(
+        rename = "launchArgs.opencode",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[ts(optional)]
+    pub launch_args_opencode: Option<Vec<String>>,
 }
 
 /// 틀린 키와 사유. 파일이 통째로 깨졌으면 `key`가 없다.
@@ -176,13 +192,13 @@ const KEYS: &[KeyDef] = &[
     },
     KeyDef {
         key: "refine.priorityOrder",
-        description: "Harness order for the priority policy. Empty means agy, codex, claude.",
-        schema: || serde_json::json!({ "type": "array", "items": { "type": "string", "enum": ["claude", "codex", "agy"] }, "uniqueItems": true, "maxItems": 3, "default": ["agy", "codex", "claude"] }),
+        description: "Harness order for the priority policy. Empty means agy, codex, claude, opencode.",
+        schema: || serde_json::json!({ "type": "array", "items": { "type": "string", "enum": ["claude", "codex", "agy", "opencode"] }, "uniqueItems": true, "maxItems": 4, "default": ["agy", "codex", "claude", "opencode"] }),
     },
     KeyDef {
         key: "refine.fixedCli",
         description: "Harness for the fixed policy.",
-        schema: || serde_json::json!({ "type": "string", "enum": ["claude", "codex", "agy"], "default": "agy" }),
+        schema: || serde_json::json!({ "type": "string", "enum": ["claude", "codex", "agy", "opencode"], "default": "agy" }),
     },
     KeyDef {
         key: "turns.assistantDetail",
@@ -207,6 +223,11 @@ const KEYS: &[KeyDef] = &[
     KeyDef {
         key: "launchArgs.agy",
         description: "Extra arguments for agy session tabs, one argument per element. Forbidden arguments are dropped.",
+        schema: || serde_json::json!({ "type": "array", "items": { "type": "string" }, "default": [] }),
+    },
+    KeyDef {
+        key: "launchArgs.opencode",
+        description: "Extra arguments for opencode session tabs, one argument per element. Forbidden arguments are dropped.",
         schema: || serde_json::json!({ "type": "array", "items": { "type": "string" }, "default": [] }),
     },
 ];
@@ -239,7 +260,7 @@ fn harness_list(v: &Value) -> Result<Vec<Harness>, String> {
         let h = x
             .as_str()
             .and_then(Harness::parse)
-            .ok_or("claude·codex·agy만 쓴다")?;
+            .ok_or("claude·codex·agy·opencode만 쓴다")?;
         if out.contains(&h) {
             return Err(format!("{h}가 두 번 있다"));
         }
@@ -268,7 +289,7 @@ fn apply_key(values: &mut SettingsValues, key: &str, v: &Value) -> Result<(), St
     match key {
         "refine.policy" => values.refine_policy = enum_value(v, "active·priority·fixed·off")?,
         "refine.priorityOrder" => values.refine_priority_order = harness_list(v)?,
-        "refine.fixedCli" => values.refine_fixed_cli = enum_value(v, "claude·codex·agy")?,
+        "refine.fixedCli" => values.refine_fixed_cli = enum_value(v, "claude·codex·agy·opencode")?,
         "turns.assistantDetail" => {
             values.turns_assistant_detail = enum_value(v, "full·compact·minimal")?
         }
@@ -282,6 +303,7 @@ fn apply_key(values: &mut SettingsValues, key: &str, v: &Value) -> Result<(), St
         "launchArgs.claude" => values.launch_args_claude = string_list(v)?,
         "launchArgs.codex" => values.launch_args_codex = string_list(v)?,
         "launchArgs.agy" => values.launch_args_agy = string_list(v)?,
+        "launchArgs.opencode" => values.launch_args_opencode = string_list(v)?,
         _ => {}
     }
     Ok(())

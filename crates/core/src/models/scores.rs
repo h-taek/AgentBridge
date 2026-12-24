@@ -21,7 +21,7 @@ const DATE_FORMAT: &[time::format_description::BorrowedFormatItem<'_>] =
 #[derive(Default)]
 pub struct ModelScores {
     models: Map<String, Value>,
-    tiers: [Map<String, Value>; 3],
+    tiers: [Map<String, Value>; Harness::ALL.len()],
     legacy_tiers: Map<String, Value>,
 }
 

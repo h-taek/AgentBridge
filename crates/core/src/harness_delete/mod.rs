@@ -216,7 +216,7 @@ fn harness_files(home: &HomeEnv, harness: Harness, id: &str) -> Result<Vec<PathB
             out.push((agy.join("annotations").join(format!("{id}.pbtxt")), false));
             out.push((agy.join("implicit").join(format!("{id}.pb")), false));
         }
-        Harness::Codex => {}
+        Harness::Codex | Harness::Opencode => {}
     }
     let mut found = vec![];
     for (p, want_dir) in out {
@@ -289,6 +289,7 @@ fn conversation_remains(home: &HomeEnv, harness: Harness, id: &str) -> Result<bo
             Ok(present(&dir.join(format!("{id}.db")))? || present(&dir.join(format!("{id}.pb")))?)
         }
         Harness::Claude => Ok(false),
+        Harness::Opencode => Err(CoreError::failed("opencode 대화는 아직 지우지 못한다")),
     }
 }
 
@@ -578,7 +579,7 @@ fn allowed_from(home: &HomeEnv, harness: Harness, id: &str, from: &Path) -> bool
             .iter()
             .any(|p| p == from)
         }
-        Harness::Codex => false,
+        Harness::Codex | Harness::Opencode => false,
     }
 }
 

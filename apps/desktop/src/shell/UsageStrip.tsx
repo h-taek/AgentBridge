@@ -11,7 +11,7 @@ import { openPopover } from '../overlays';
 import { meters, type Meter } from './usageModel';
 
 const COLORS = colors as Record<Harness, string>;
-const NAMES: Record<Harness, string> = { claude: 'Claude', codex: 'Codex', agy: 'Antigravity' };
+const NAMES: Record<Harness, string> = { claude: 'Claude', codex: 'Codex', agy: 'Antigravity', opencode: 'OpenCode' };
 const R = 7;
 const CIRC = 2 * Math.PI * R;
 

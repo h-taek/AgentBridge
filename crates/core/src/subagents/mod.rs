@@ -1463,6 +1463,7 @@ mod tests {
                 Claude => vec![row("claude-opus-5-5", &["low", "high", "max"])],
                 Codex => vec![row("gpt-6-luna", &["low", "medium"])],
                 Agy => vec![row("gemini-4-carbon", &[])],
+                Harness::Opencode => vec![],
             };
             Box::pin(async move { Ok(rows) })
         }

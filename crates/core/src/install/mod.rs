@@ -3,6 +3,7 @@
 
 mod harnesses;
 mod hooks;
+mod opencode;
 mod skills;
 mod state;
 mod version;
@@ -34,6 +35,7 @@ pub use hooks::{
     is_codex_hooks_trusted, is_hook_installed, is_our_claude_hook_command,
     uninstall_hooks_and_rules,
 };
+pub use opencode::{server_plugin_path, tui_plugin_path};
 pub use skills::{
     inspect_skills, install_skills, remove_legacy_skill, skill_file_path, skill_root_dir,
     uninstall_skills,

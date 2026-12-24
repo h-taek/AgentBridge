@@ -66,6 +66,7 @@ pub fn consume(
         Harness::Claude => claude(records, carry, ctx),
         Harness::Codex => codex(records, carry, ctx),
         Harness::Agy => agy(records, carry, ctx),
+        Harness::Opencode => unreachable!("opencode 기록은 파일이 아니라 API로 읽는다"),
     }
 }
 

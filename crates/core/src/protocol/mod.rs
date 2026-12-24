@@ -1246,7 +1246,7 @@ impl HookOutput {
                 decision: Some("stop".into()),
                 ..Default::default()
             },
-            (Harness::Agy, false) => HookOutput::default(),
+            (Harness::Agy, false) | (Harness::Opencode, _) => HookOutput::default(),
             (_, true) => HookOutput {
                 suppress_output: Some(true),
                 ..Default::default()

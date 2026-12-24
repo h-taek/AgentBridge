@@ -190,7 +190,7 @@ describe('sessionTreeModel — session.list 줄 옮기기', () => {
     const [s] = toSessionEntries([item('a', { cwd: '/repo/.worktrees/sub', parentSessionId: 'p' })]);
     assert.equal(s.name, 'Claude');
     // 새 core가 더한 하니스는 받은 이름 그대로(spec/03 2.2절).
-    assert.equal(toSessionEntries([item('o', { model: 'opencode' as never })])[0].name, 'opencode');
+    assert.equal(toSessionEntries([item('o', { model: 'newcli' as never })])[0].name, 'newcli');
     assert.equal(s.cwd, '/repo/.worktrees/sub');
     assert.equal(s.parentSessionId, 'p');
   });

@@ -112,11 +112,7 @@ async fn exhausted_candidates_never_execute() {
     let home = HomeEnv::isolated(dir.path());
     let mut registry = Registry::new();
     let usage = Arc::new(FakeUsageView::default());
-    usage
-        .exhausted
-        .lock()
-        .unwrap()
-        .extend([Harness::Agy, Harness::Codex, Harness::Claude]);
+    usage.exhausted.lock().unwrap().extend(Harness::ALL);
     registry.provide_usage_view(usage);
     let core = Core::new(
         home.clone(),

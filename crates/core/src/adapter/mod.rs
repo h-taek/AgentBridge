@@ -270,7 +270,8 @@ pub fn model_args(harness: Harness, model: Option<&str>, effort: Option<&str>) -
         ]
     };
     match (harness, model, effort) {
-        (_, None, None) => vec![],
+        // opencode의 모델은 세션을 만드는 API로 준다(spec/03 7.7절).
+        (_, None, None) | (Harness::Opencode, _, _) => vec![],
         (Harness::Claude | Harness::Agy, None, Some(e)) => vec!["--effort".into(), e.into()],
         (Harness::Codex, None, Some(e)) => codex_effort(e).into(),
         (Harness::Claude, Some(m), e) => {
@@ -405,6 +406,12 @@ pub fn build_args(home: &HomeEnv, harness: Harness, i: &ArgsInput<'_>) -> BuiltA
             }
             if late_rc {
                 out.command_after_turn_start = Some(REMOTE_CONTROL_COMMAND.into());
+            }
+        }
+        Harness::Opencode => {
+            a.extend(i.user.iter().cloned());
+            if let Some(id) = &req.model_session_id {
+                a.extend(["--session".into(), id.clone()]);
             }
         }
     }

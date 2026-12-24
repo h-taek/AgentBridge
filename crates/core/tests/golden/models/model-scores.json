@@ -23,6 +23,10 @@
     "agy": {
       "한글": "frontier",
       "latin": "off"
+    },
+    "opencode": {
+      "한글": "frontier",
+      "latin": "light"
     }
   }
 }

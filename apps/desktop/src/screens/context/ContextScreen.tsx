@@ -16,7 +16,7 @@ import './context.css';
 type Pane = 'summary' | 'turns' | 'snapshots';
 
 /** 하니스 점 색. 목업 07의 변수와 같다. */
-const HARNESS_COLOR: Record<Harness, string> = { claude: '#d97757', codex: '#5a7bff', agy: '#7d8fd9' };
+const HARNESS_COLOR: Record<Harness, string> = { claude: '#d97757', codex: '#5a7bff', agy: '#7d8fd9', opencode: '#ffffff' };
 
 function summaryLabels(): SummaryLabels {
   return {

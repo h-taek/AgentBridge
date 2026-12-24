@@ -434,6 +434,7 @@ fn read_name_checked(home: &HomeEnv, m: &SessionMeta) -> std::io::Result<Option<
         Some(Harness::Codex) => {
             read_codex_thread_name_checked(home, m.model_session_id.as_deref().ok_or_else(unknown)?)
         }
+        Some(Harness::Opencode) => Err(std::io::Error::other("opencode 이름은 아직 읽지 못한다")),
         Some(Harness::Agy) => read_agy_conversation_title_checked(
             home,
             m.model_session_id.as_deref().ok_or_else(unknown)?,
@@ -473,6 +474,7 @@ async fn write_name(
             .await?;
             Ok(true)
         }
+        Some(Harness::Opencode) => Err(CoreError::failed("opencode 이름은 아직 바꾸지 못한다")),
         Some(Harness::Agy) => {
             let Some(id) = &m.model_session_id else {
                 return Ok(false);

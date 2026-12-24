@@ -6,6 +6,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde_json::{Map, Value, json};
 
+use super::opencode;
 use crate::error::CoreError;
 use crate::fsutil::{atomic_write_preserving, exclusive_write};
 use crate::harness::Harness;
@@ -37,6 +38,7 @@ pub fn hook_file_path(home: &HomeEnv, harness: Harness) -> PathBuf {
         Harness::Claude => home.claude_dir().join("settings.json"),
         Harness::Codex => home.codex_dir().join("hooks.json"),
         Harness::Agy => home.gemini_dir().join("config").join("hooks.json"),
+        Harness::Opencode => opencode::server_plugin_path(home),
     }
 }
 
@@ -88,7 +90,7 @@ fn current_epoch_ms() -> u128 {
         .unwrap_or(0)
 }
 
-fn write_if_changed(path: &Path, content: &str) -> Result<bool, CoreError> {
+pub(super) fn write_if_changed(path: &Path, content: &str) -> Result<bool, CoreError> {
     match std::fs::read(path) {
         Ok(existing) if existing == content.as_bytes() => return Ok(false),
         Ok(_) => {}
@@ -768,6 +770,10 @@ pub fn install_hooks_with_clock(
         Harness::Claude => install_claude_with_clock(home, now_ms),
         Harness::Codex => install_codex_with_clock(home, now_ms),
         Harness::Agy => install_agy_with_clock(home, now_ms),
+        Harness::Opencode => Ok(HookInstallReport {
+            hook_file: hook_file_path(home, harness),
+            hooks_changed: opencode::install(home)?,
+        }),
     }
 }
 
@@ -1141,6 +1147,9 @@ fn claude_event_installed(home: &HomeEnv, hooks: &Map<String, Value>, event: &st
 }
 
 pub fn is_hook_installed(home: &HomeEnv, harness: Harness) -> bool {
+    if harness == Harness::Opencode {
+        return opencode::is_installed(home);
+    }
     let path = hook_file_path(home, harness);
     let Some(root) = read_json_object_quiet(&path) else {
         return false;
@@ -1191,6 +1200,7 @@ pub fn is_hook_installed(home: &HomeEnv, harness: Harness) -> bool {
             };
             has_cmd("PreInvocation") && has_cmd("Stop")
         }
+        Harness::Opencode => unreachable!("위에서 답했다"),
     }
 }
 
@@ -1380,6 +1390,8 @@ pub fn uninstall_hooks_and_rules(home: &HomeEnv) -> Result<Vec<PathBuf>, CoreErr
     if modify_json_if_changed(&agy_hooks, remove_agy_groups)? {
         touched.push(agy_hooks);
     }
+
+    touched.extend(opencode::uninstall(home)?);
 
     if let Some(legacy_global) = cleanup_global_legacy_hooks(home)? {
         touched.push(legacy_global);

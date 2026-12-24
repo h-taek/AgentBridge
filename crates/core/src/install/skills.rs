@@ -52,11 +52,13 @@ fn frontmatter_name(content: &str) -> Option<&str> {
 /// - claude: `<claude_dir>/skills` (`~/.claude/skills`)
 /// - codex: `~/.agents/skills`
 /// - agy: `~/.gemini/config/skills`
+/// - opencode: `~/.config/opencode/skills`
 pub fn skill_root_dir(home: &HomeEnv, harness: Harness) -> PathBuf {
     match harness {
         Harness::Claude => home.claude_dir().join("skills"),
         Harness::Codex => home.agents_dir().join("skills"),
         Harness::Agy => home.gemini_dir().join("config").join("skills"),
+        Harness::Opencode => home.opencode_dir().join("skills"),
     }
 }
 
@@ -124,7 +126,7 @@ pub fn install_skills(home: &HomeEnv, harness: Harness) -> Result<PathBuf, CoreE
     Ok(cli_skill_path)
 }
 
-/// 세 하니스의 `ergane-cli` 스킬 설치 상태를 읽는다(`install.status`·`status`용).
+/// 하니스마다 `ergane-cli` 스킬 설치 상태를 읽는다(`install.status`·`status`용).
 pub fn inspect_skills(home: &HomeEnv) -> Vec<InstallItem> {
     Harness::ALL
         .into_iter()
@@ -144,7 +146,7 @@ pub fn inspect_skills(home: &HomeEnv) -> Vec<InstallItem> {
         .collect()
 }
 
-/// 세 하니스에서 우리 스킬 3종과 표지 있는 옛 `ergane` 스킬을 모두 걷는다.
+/// 모든 하니스에서 우리 스킬 3종과 표지 있는 옛 `ergane` 스킬을 모두 걷는다.
 /// 비게 된 스킬 폴더만 지우고, 남의 파일이 든 폴더는 보존한다.
 pub fn uninstall_skills(home: &HomeEnv) -> Vec<PathBuf> {
     let mut removed = Vec::new();

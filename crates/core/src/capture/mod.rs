@@ -41,9 +41,20 @@ use crate::transcript::ClaudeRecord;
 use crate::types::{HookIssueKind, SessionKind};
 use crate::workspace_store::{self, SessionPatch};
 
-const START_EVENTS: [&str; 2] = ["UserPromptSubmit", "PreInvocation"];
+const START_EVENTS: [&str; 3] = [
+    "UserPromptSubmit",
+    "PreInvocation",
+    "session.execution.started",
+];
 /// 턴을 닫는 이벤트. `Interrupt`(claude·codex 사용자 중단)는 정상 종료로 친다(spec/03 10.3절).
-const STOP_EVENTS: [&str; 3] = ["Stop", "StopFailure", "Interrupt"];
+const STOP_EVENTS: [&str; 6] = [
+    "Stop",
+    "StopFailure",
+    "Interrupt",
+    "session.execution.succeeded",
+    "session.execution.failed",
+    "session.execution.interrupted",
+];
 
 fn text(v: &Value, k: &str) -> Option<String> {
     v.get(k)
@@ -52,14 +63,15 @@ fn text(v: &Value, k: &str) -> Option<String> {
         .map(str::to_owned)
 }
 
-/// 훅 입력의 하니스 세션 id: codex `session_id`, agy `conversationId`·`conversation_id`. claude는 대상이 아니다.
+/// 훅 입력의 하니스 세션 id: codex `session_id`, agy `conversationId`·`conversation_id`. Ergane가 id를 발급하는
+/// claude와 opencode는 대상이 아니다.
 pub fn stdin_session_id(agent: Harness, payload: &Value) -> Option<String> {
     match agent {
         Harness::Codex => text(payload, "session_id"),
         Harness::Agy => {
             text(payload, "conversationId").or_else(|| text(payload, "conversation_id"))
         }
-        Harness::Claude => None,
+        Harness::Claude | Harness::Opencode => None,
     }
 }
 
@@ -78,6 +90,7 @@ fn pick(p: &Value, keys: &[&str]) -> Value {
 
 /// `turn-signal.json` 내용(하니스 차이를 없앤 한 모양, spec/03 10.3절).
 /// - claude·codex: `complete = event ≠ StopFailure`. `StopFailure`는 실패 종료다. `Interrupt`(사용자 중단)는 정상 종료다.
+/// - opencode: `complete = event ≠ session.execution.failed`. 중단은 정상 종료다.
 /// - agy: `fullyIdle`이면 완료, 그중 `terminationReason`이 `ERROR`면 실패 종료다. `USER_CANCELED`(사용자 중단)는 정상 종료다.
 pub fn turn_signal_json(agent: Harness, event: &str, p: &Value, at: u64) -> Value {
     let s = |k: &str| text(p, k).unwrap_or_default();
@@ -91,7 +104,11 @@ pub fn turn_signal_json(agent: Harness, event: &str, p: &Value, at: u64) -> Valu
                 failed.then(|| pick(p, &["terminationReason", "error"])),
             )
         }
-        _ => {
+        Harness::Opencode => {
+            let failed = event == "session.execution.failed";
+            (!failed, failed.then(|| pick(p, &["error"])))
+        }
+        Harness::Claude | Harness::Codex => {
             let failed = event == "StopFailure";
             (
                 !failed,
@@ -108,7 +125,12 @@ pub fn turn_signal_json(agent: Harness, event: &str, p: &Value, at: u64) -> Valu
             "terminationReason": s("terminationReason"),
             "error": s("error"),
         }),
-        _ => json!({
+        Harness::Opencode => json!({
+            "agent": agent,
+            "event": event,
+            "sessionId": s("session_id"),
+        }),
+        Harness::Claude | Harness::Codex => json!({
             "agent": agent,
             "event": event,
             "sessionId": s("session_id"),
@@ -494,11 +516,11 @@ pub(crate) async fn process(
 
     // 세션 id 확정(codex·agy, SessionStart 말고 모든 이벤트).
     let mut model_session_id = meta.model_session_id.clone();
-    if agent != Harness::Claude {
+    if matches!(agent, Harness::Codex | Harness::Agy) {
         let id = stdin_session_id(agent, &payload).or_else(|| match agent {
             Harness::Codex => p.env.codex_thread_id.clone(),
             Harness::Agy => p.env.antigravity_conversation_id.clone(),
-            Harness::Claude => None,
+            Harness::Claude | Harness::Opencode => None,
         });
         let id = id.filter(|id| {
             let ok = crate::cli_dispatch::valid_session_id(id);
@@ -566,8 +588,8 @@ pub(crate) async fn process(
             "agent": agent,
             "event": event,
             "sessionId": match agent {
-                Harness::Claude => text(&payload, "session_id"),
-                _ => stdin_session_id(agent, &payload),
+                Harness::Claude | Harness::Opencode => text(&payload, "session_id"),
+                Harness::Codex | Harness::Agy => stdin_session_id(agent, &payload),
             }
             .unwrap_or_default(),
             "at": now_ms(),

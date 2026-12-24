@@ -30,6 +30,9 @@ const START_LIMIT: Duration = Duration::from_secs(20);
 const PAGE: usize = 200;
 const MIN_MAJOR: u64 = 2;
 
+/// 요약용 대화의 id 앞부분. 서버 플러그인이 이 대화의 시스템 프롬프트와 도구를 비운다(spec/03 8.3절).
+pub const REFINE_ID_PREFIX: &str = "ses_ergrefine";
+
 pub const TOO_OLD: &str = "OpenCode 2 이상이 필요하다";
 
 /// 서버 등록 파일 `~/.local/state/opencode/service.json`. 암호가 들어 있어 `Debug`를 두지 않는다.

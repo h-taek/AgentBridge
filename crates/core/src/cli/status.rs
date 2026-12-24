@@ -14,7 +14,7 @@ fn items(out: &mut Vec<String>, list: &[InstallItem], with_version: bool) {
             (true, true) => format!("깔림 {}", i.version.as_deref().unwrap_or("알 수 없음")),
             (true, false) => "깔림".to_owned(),
         };
-        out.push(format!("- {:<7}{}  {state}", i.harness.as_str(), i.path));
+        out.push(format!("- {:<9}{}  {state}", i.harness.as_str(), i.path));
     }
 }
 

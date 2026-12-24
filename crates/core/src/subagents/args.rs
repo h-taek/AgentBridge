@@ -284,7 +284,9 @@ pub fn model_score(args: &[String]) -> Result<ModelsSetParams, CoreError> {
             }
             "--harness" => {
                 p.harness = Some(Harness::parse(v).ok_or_else(|| {
-                    CoreError::invalid(format!("--harness는 claude·codex·agy 중 하나다: {v}"))
+                    CoreError::invalid(format!(
+                        "--harness는 claude·codex·agy·opencode 중 하나다: {v}"
+                    ))
                 })?);
             }
             _ => {
@@ -449,7 +451,7 @@ mod tests {
                 "--harness",
                 "gemini"
             ]))),
-            "--harness는 claude·codex·agy 중 하나다: gemini"
+            "--harness는 claude·codex·agy·opencode 중 하나다: gemini"
         );
         assert_eq!(
             err(model_score(&v(&["m", "--coding", "1", "--harness", "agy"]))),

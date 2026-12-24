@@ -128,6 +128,7 @@ async fn keychain(service: &str, account: Option<&str>) -> Option<Vec<u8>> {
 
 pub(super) async fn read(harness: Harness, home: &HomeEnv) -> Option<Ticket> {
     match harness {
+        Harness::Opencode => None,
         Harness::Claude => {
             if let Some(ticket) = keychain("Claude Code-credentials", None)
                 .await

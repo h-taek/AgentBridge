@@ -110,6 +110,7 @@ pub fn normalize(cli: Harness, raw: &Value, fetched_at: u64) -> UsageSnapshot {
         status: UsageStatus::Unsupported,
     };
     match cli {
+        Harness::Opencode => unreachable!("opencode는 사용량을 조회하지 않는다"),
         Harness::Claude => snap.windows = claude(raw),
         Harness::Codex => {
             snap.windows = codex(raw);

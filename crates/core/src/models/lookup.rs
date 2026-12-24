@@ -234,6 +234,9 @@ pub async fn lookup(harness: Harness, version: &str) -> Result<Vec<ListedModel>,
                 }
                 parse_agy(&String::from_utf8_lossy(&out.stdout))?
             }
+            Harness::Opencode => {
+                return Err(CoreError::failed("opencode 모델 목록은 아직 받지 못한다"));
+            }
             Harness::Codex => unreachable!(),
         }
     };

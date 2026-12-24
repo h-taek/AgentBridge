@@ -59,12 +59,15 @@ impl Runner for Headless {
         Box::pin(async move {
             // Keep the shared box intact until the child using it exits.
             let _box_user = match harness {
-                Harness::Claude => None,
+                Harness::Claude | Harness::Opencode => None,
                 Harness::Codex => Some(self.codex.lock().await),
                 Harness::Agy => Some(self.agy.lock().await),
             };
             if core.readonly_reason().is_some() || core.is_closing() {
                 return Err(RefineOutcome::SpawnError);
+            }
+            if harness == Harness::Opencode {
+                return Err(RefineOutcome::Unavailable);
             }
             run_headless(core, harness, cwd, prompt).await
         })
@@ -82,7 +85,7 @@ pub(crate) fn candidates(
         RefinePolicy::Active => vec![trigger],
         RefinePolicy::Fixed => vec![settings.refine_fixed_cli],
         RefinePolicy::Priority if settings.refine_priority_order.is_empty() => {
-            vec![Harness::Agy, Harness::Codex, Harness::Claude]
+            SettingsValues::default().refine_priority_order
         }
         RefinePolicy::Priority => settings.refine_priority_order.clone(),
     };
@@ -209,7 +212,7 @@ pub(crate) fn notify(
 }
 
 /// 요약할 때 하니스의 코딩용 시스템 프롬프트를 대신한다. 할 일과 출력 형식은 요약 프롬프트에 있다.
-const SYSTEM_PROMPT: &str = "You compress coding agent conversation logs. Follow the instructions in the message and output only what it asks for.";
+pub(crate) const SYSTEM_PROMPT: &str = "You compress coding agent conversation logs. Follow the instructions in the message and output only what it asks for.";
 
 fn args(harness: Harness, prompt: &str) -> Vec<&str> {
     match harness {
@@ -245,6 +248,7 @@ fn args(harness: Harness, prompt: &str) -> Vec<&str> {
             "-",
         ],
         Harness::Agy => vec!["-p", prompt, "--dangerously-skip-permissions"],
+        Harness::Opencode => unreachable!("opencode 요약은 서버 API로 한다"),
     }
 }
 

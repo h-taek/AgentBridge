@@ -1,4 +1,4 @@
-//! `Harness`(claude·codex·agy), 표시 이름, 하니스 전역 폴더 위치(spec/03 3.1절).
+//! `Harness`(claude·codex·agy·opencode), 표시 이름, 하니스 전역 폴더 위치(spec/03 3.1절).
 
 use std::path::PathBuf;
 
@@ -14,17 +14,24 @@ pub enum Harness {
     Claude,
     Codex,
     Agy,
+    Opencode,
 }
 
 impl Harness {
     /// 화면과 폴링이 도는 순서.
-    pub const ALL: [Harness; 3] = [Harness::Claude, Harness::Codex, Harness::Agy];
+    pub const ALL: [Harness; 4] = [
+        Harness::Claude,
+        Harness::Codex,
+        Harness::Agy,
+        Harness::Opencode,
+    ];
 
     pub fn as_str(self) -> &'static str {
         match self {
             Harness::Claude => "claude",
             Harness::Codex => "codex",
             Harness::Agy => "agy",
+            Harness::Opencode => "opencode",
         }
     }
 
@@ -33,6 +40,7 @@ impl Harness {
             Harness::Claude => "Claude",
             Harness::Codex => "Codex",
             Harness::Agy => "Antigravity",
+            Harness::Opencode => "OpenCode",
         }
     }
 
@@ -41,17 +49,19 @@ impl Harness {
             "claude" => Some(Harness::Claude),
             "codex" => Some(Harness::Codex),
             "agy" => Some(Harness::Agy),
+            "opencode" => Some(Harness::Opencode),
             _ => None,
         }
     }
 
     /// 하니스의 사용자 전역 폴더: claude `$CLAUDE_CONFIG_DIR` 또는 `~/.claude`,
-    /// codex `$CODEX_HOME` 또는 `~/.codex`, agy `~/.gemini`.
+    /// codex `$CODEX_HOME` 또는 `~/.codex`, agy `~/.gemini`, opencode `~/.config/opencode`.
     pub fn global_dir(self, home: &HomeEnv) -> PathBuf {
         match self {
             Harness::Claude => home.claude_dir(),
             Harness::Codex => home.codex_dir(),
             Harness::Agy => home.gemini_dir(),
+            Harness::Opencode => home.opencode_dir(),
         }
     }
 }

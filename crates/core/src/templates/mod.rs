@@ -123,7 +123,7 @@ pub struct InstructionsInput<'a> {
 const HEAD: &str = "# Ergane
 
 Ergane carries this project's conversations, working state and long-term
-memory across sessions and across agents (claude, codex, agy), and runs other
+memory across sessions and across agents (claude, codex, agy, opencode), and runs other
 agents as subagents.";
 
 const SKILL_MAIN: &str = "To save, change or delete a memory, and to start a subagent, use the
@@ -158,7 +158,7 @@ const SUBAGENTS_MAIN: &str = "## Subagents
 Start a subagent with `agent start` from the `ergane-cli` skill, and open
 that skill's `Subagents` section before you do. Do not use the subagent tool
 built into this program, and do not run another agent program (claude, codex,
-agy) from the shell. This covers:
+agy, opencode) from the shell. This covers:
 
 - the user asking you to start one. Handing work to another agent or model,
   getting a second opinion, and running several in parallel count too.
@@ -259,7 +259,8 @@ pub fn render_instructions_for_cli(
     })
 }
 
-/// 하니스별 지시문 전달 파일을 쓰고(claude·agy) 기동 인자를 돌려준다(spec/05 1.1절).
+/// 하니스별 지시문 전달 파일을 쓰고(claude·agy·opencode) 기동 인자를 돌려준다(spec/05 1.1절). opencode는 인자가 없고
+/// 플러그인이 파일을 읽어 붙인다(spec/03 10.4절).
 pub fn prepare_instruction_args(
     paths: &Paths,
     harness: Harness,
@@ -288,6 +289,11 @@ pub fn prepare_instruction_args(
             atomic_write(&file, instructions_text.as_bytes())?;
             let dir = paths.agy_instructions_dir(workspace_id, session_id);
             Ok(vec!["--add-dir".into(), dir.to_string_lossy().into_owned()])
+        }
+        Harness::Opencode => {
+            let file = paths.claude_instructions_md(workspace_id, session_id);
+            atomic_write(&file, instructions_text.as_bytes())?;
+            Ok(vec![])
         }
     }
 }

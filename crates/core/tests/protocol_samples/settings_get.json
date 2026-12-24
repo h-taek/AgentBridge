@@ -10,14 +10,16 @@
         "refine.priorityOrder": [
           "agy",
           "codex",
-          "claude"
+          "claude",
+          "opencode"
         ],
         "refine.fixedCli": "agy",
         "turns.assistantDetail": "compact",
         "memory.maxArchiveSnapshots": 15,
         "launchArgs.claude": [],
         "launchArgs.codex": [],
-        "launchArgs.agy": []
+        "launchArgs.agy": [],
+        "launchArgs.opencode": []
       },
       "errors": [
         {

@@ -34,7 +34,7 @@ const COMMANDS: &[(&str, &str)] = &[
     ),
     (
         "agent start",
-        "서브에이전트를 띄운다 (--title \"...\" --prompt \"...\" [--harness claude,codex,agy] [--model] [--effort] [--isolate])",
+        "서브에이전트를 띄운다 (--title \"...\" --prompt \"...\" [--harness claude,codex,agy,opencode] [--model] [--effort] [--isolate])",
     ),
     ("agent list", "띄운 서브의 목록과 상태"),
     (

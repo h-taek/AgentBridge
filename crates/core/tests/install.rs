@@ -13,7 +13,7 @@ use ergane_core::harness::Harness;
 use ergane_core::install::{
     SelfInstallOutcome, cleanup_legacy_hooks, codex_config_toml_path, codex_rules_path,
     hook_command, hook_file_path, install_harness, install_hooks_with_clock, prepare_for_session,
-    self_install, skill_file_path, skill_root_dir, uninstall,
+    self_install, server_plugin_path, skill_file_path, skill_root_dir, tui_plugin_path, uninstall,
 };
 use ergane_core::launch_args::filter_launch_args;
 use ergane_core::paths::HomeEnv;
@@ -602,6 +602,15 @@ fn full_lifecycle_idempotence_foreign_preservation_legacy_cleanup_and_uninstall(
         .join("notes.txt");
     std::fs::write(&extra_user_file, "keep me").unwrap();
 
+    // opencode 플러그인: 채울 자리가 남지 않고, 같은 폴더의 남의 플러그인은 제거 뒤에도 남는다.
+    let plugins = [server_plugin_path(&home), tui_plugin_path(&home)];
+    for p in &plugins {
+        let body = std::fs::read_to_string(p).unwrap();
+        assert!(!body.contains("__"), "{}", p.display());
+    }
+    let foreign_plugin = home.opencode_dir().join("plugins/mine.js");
+    std::fs::write(&foreign_plugin, "export default {}\n").unwrap();
+
     // 다시 설치해도 바이트·mtime 변화가 전혀 없어야 한다.
     let before_reinstall = collect_tree_snapshots(tmp.path());
     std::thread::sleep(Duration::from_millis(30));
@@ -624,6 +633,11 @@ fn full_lifecycle_idempotence_foreign_preservation_legacy_cleanup_and_uninstall(
 
     assert!(!codex_rules_path(&home).exists());
     assert!(!codex_rules_path(&home).parent().unwrap().exists());
+    for p in &plugins {
+        assert!(!p.exists(), "{}", p.display());
+    }
+    assert!(!plugins[1].parent().unwrap().exists());
+    assert!(foreign_plugin.is_file());
     for h in Harness::ALL {
         for dir in [
             SKILL_DIR_NAME,
