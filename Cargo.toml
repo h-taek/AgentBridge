@@ -40,6 +40,8 @@ anyhow = "1.0.105"
 tracing = "0.1.45"
 tracing-subscriber = { version = "0.3.24", default-features = false, features = ["fmt", "std"] }
 libc = "0.2.191"
+ignore = "0.4.35"
+rusqlite = { version = "0.44.0", features = ["bundled"] }
 # 코드 그래프의 구문 분석(spec/03 3.11절). 문법이 바뀌면 graph/lang/queries의 규칙이 깨질 수 있어 버전을 고정한다.
 tree-sitter = "=0.27.3"
 tree-sitter-typescript = "=0.23.2"

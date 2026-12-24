@@ -1,3 +1,5 @@
+(method_signature name: (_) @name) @def.function
+(abstract_method_signature name: (_) @name) @def.function
 (abstract_class_declaration name: (_) @name) @def.class
 (interface_declaration name: (_) @name) @def.interface
 (enum_declaration name: (_) @name) @def.enum
@@ -5,3 +7,16 @@
 (class_heritage (extends_clause value: (_) @extends))
 (class_heritage (implements_clause (_) @extends))
 (extends_type_clause (_) @extends)
+
+; 값의 흐름
+(variable_declarator name: (identifier) @var type: (_) @type)
+(required_parameter pattern: (_) @param type: (_)? @type value: (_)? @value)
+(optional_parameter pattern: (_) @param type: (_)? @type)
+(required_parameter (accessibility_modifier) pattern: (identifier) @field type: (_) @type)
+(arrow_function parameter: (identifier) @param)
+(public_field_definition name: (_) @field type: (_)? @type value: (_)? @value)
+(property_signature name: (_) @field type: (_) @type)
+(function_declaration return_type: (_) @returns)
+(method_definition return_type: (_) @returns)
+(method_signature return_type: (_) @returns)
+(arrow_function return_type: (_) @returns)

@@ -10,3 +10,13 @@
 (body_statement (identifier) @call)
 ((call receiver: (constant) @call method: (identifier) @_m) (#eq? @_m "new"))
 ((call !receiver method: (identifier) @_m arguments: (argument_list . (string))) @import (#match? @_m "^(require|require_relative)$"))
+
+; 값의 흐름
+(assignment left: (identifier) @assign right: (_) @value)
+(assignment left: (instance_variable) @field right: (_) @value)
+(method_parameters (identifier) @param)
+(method_parameters (optional_parameter name: (identifier) @param value: (_) @value))
+(method_parameters (keyword_parameter name: (identifier) @param))
+(block_parameters (identifier) @param)
+(return (argument_list . (_) @ret))
+(method body: (body_statement (_) @ret .))

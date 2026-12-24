@@ -5,6 +5,7 @@
 //!   `process::exit`는 core가 수락한 요청을 끝내고(최대 10초) 잠금을 놓은 뒤에만 부른다.
 //! - `hook --agent <하니스> --event <이벤트>`: 훅 헬퍼. 종료 코드는 늘 0.
 //! - `--version`, `uninstall`, `self-install`, `settings-schema`: core에 붙지 않고 직접 처리한다.
+//! - `graph-index`: 코드 색인 프로세스. core가 띄운다(spec/03 3.11절).
 //! - 나머지: `cli.run`으로 core에 넘긴다.
 
 mod cli;
@@ -37,6 +38,7 @@ fn main() -> ExitCode {
             );
             0
         }
+        Some("graph-index") => ergane_core::graph::index::main(&args[1..]),
         _ => cli::run(&args),
     };
     ExitCode::from(code.clamp(0, 255) as u8)

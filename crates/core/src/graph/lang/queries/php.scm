@@ -19,3 +19,14 @@
 (require_once_expression [(string) (binary_expression (string))] @import)
 (include_expression [(string) (binary_expression (string))] @import)
 (include_once_expression [(string) (binary_expression (string))] @import)
+
+; 값의 흐름
+(assignment_expression left: (variable_name) @assign right: (_) @value)
+((assignment_expression left: (member_access_expression object: (variable_name) @_t name: (name) @field) right: (_) @value) (#eq? @_t "$this"))
+(property_declaration type: (_)? @type (property_element name: (variable_name (name) @field)))
+(property_promotion_parameter type: (_)? @type name: (variable_name (name) @field))
+(property_promotion_parameter type: (_)? @type name: (variable_name) @param)
+(simple_parameter type: (_)? @type name: (variable_name) @param)
+(function_definition return_type: (_) @returns)
+(method_declaration return_type: (_) @returns)
+(return_statement (_) @ret)

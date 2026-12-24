@@ -12,3 +12,10 @@
 (call_expression function: (expression (new_expression name: (type_name (user_defined_type (identifier) @call)))))
 (emit_statement name: (expression (identifier) @call))
 (import_directive) @import
+
+; 값의 흐름
+(state_variable_declaration type: (_) @type name: (identifier) @field)
+(variable_declaration_statement (variable_declaration type: (_) @type name: (identifier) @var) value: (_)? @value)
+(function_definition (parameter type: (_) @type name: (identifier) @param))
+(return_type_definition . (parameter type: (_) @returns))
+(return_statement (_) @ret)

@@ -10,3 +10,16 @@
 (call_expression function: (identifier) @call)
 (call_expression function: (field_expression argument: (_) @recv field: (field_identifier) @call))
 (preproc_include path: (string_literal) @import)
+
+; 값의 흐름
+(declaration type: (_) @type declarator: (identifier) @var)
+(declaration type: (_) @type declarator: (pointer_declarator declarator: (identifier) @var))
+(declaration type: (_) @type declarator: (init_declarator declarator: (identifier) @var value: (_) @value))
+(declaration type: (_) @type declarator: (init_declarator declarator: (pointer_declarator declarator: (identifier) @var) value: (_) @value))
+(assignment_expression left: (identifier) @assign right: (_) @value)
+(parameter_declaration type: (_) @type declarator: (identifier) @param)
+(parameter_declaration type: (_) @type declarator: (pointer_declarator declarator: (identifier) @param))
+(field_declaration type: (_) @type declarator: (field_identifier) @field)
+(field_declaration type: (_) @type declarator: (pointer_declarator declarator: (field_identifier) @field))
+(function_definition type: (_) @returns)
+(return_statement (_) @ret)

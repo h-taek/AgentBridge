@@ -20,7 +20,11 @@ fn show(path: &str, src: &str) -> (Vec<String>, Vec<String>, Vec<String>) {
         } else {
             "->"
         };
-        let recv = r.recv.as_ref().map(|s| format!("{s}|")).unwrap_or_default();
+        let recv = match &r.recv {
+            None => String::new(),
+            Some(_) if r.kind == RefKind::Extends => String::new(),
+            Some(e) => format!("{}|", show_expr(&x, e)),
+        };
         format!("{from} {arrow} {recv}{}", r.name)
     });
     let imports = x
@@ -28,6 +32,19 @@ fn show(path: &str, src: &str) -> (Vec<String>, Vec<String>, Vec<String>) {
         .iter()
         .map(|i| format!("{} > {} > {}", i.path, opt(&i.local), opt(&i.item)));
     (defs.collect(), refs.collect(), imports.collect())
+}
+
+/// 변수는 이름으로, 호출의 결과는 `()`를 붙여, 이름이 아닌 식은 빈 글자로.
+fn show_expr(x: &Extracted, e: &Expr) -> String {
+    match e {
+        Expr::Unknown => String::new(),
+        Expr::Builtin => "(기본)".into(),
+        Expr::Type(t) => format!("{t}{{}}"),
+        Expr::Path(p) => p.trim_end_matches(':').to_owned(),
+        Expr::Slot(i, rest) if rest.is_empty() => x.slots[*i].name.clone(),
+        Expr::Slot(i, rest) => format!("{}.{rest}", x.slots[*i].name),
+        Expr::Call(i) => format!("{}()", x.refs[*i].name),
+    }
 }
 
 #[track_caller]
@@ -55,6 +72,7 @@ function view() { return <Panel><div/></Panel>; }
 "#,
         &[
             "interface Shape",
+            "method Shape.area",
             "class Box",
             "method Box.area",
             "function run",
@@ -133,10 +151,10 @@ mod tests { use super::*; }
             "sig -> self|go",
             "sig -> make",
             "sig -> x|y",
-            "sig -> |z",
+            "sig -> y()|z",
             "sig -> assert",
             "sig -> a::b|check",
-            "sig -> |get",
+            "sig -> k|get",
             "S => T",
         ],
         &[

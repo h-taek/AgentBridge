@@ -2,7 +2,7 @@
 (class_declaration declaration_kind: "actor" name: (type_identifier) @name) @def.class
 (class_declaration declaration_kind: "struct" name: (type_identifier) @name) @def.struct
 (class_declaration declaration_kind: "enum" name: (type_identifier) @name) @def.enum
-(class_declaration declaration_kind: "extension" name: (user_type) @name) @scope
+(class_declaration declaration_kind: "extension" @ext name: (user_type) @name) @scope
 (protocol_declaration name: (type_identifier) @name) @def.interface
 (function_declaration name: (simple_identifier) @name) @def.function
 (protocol_function_declaration name: (simple_identifier) @name) @def.function
@@ -11,3 +11,11 @@
 (call_expression . (simple_identifier) @call)
 (call_expression . (navigation_expression target: (_) @recv suffix: (navigation_suffix suffix: (simple_identifier) @call)))
 (import_declaration) @import
+
+; 값의 흐름
+(property_declaration name: (pattern bound_identifier: (simple_identifier) @var) (type_annotation)? @type value: (_)? @value)
+(parameter name: (simple_identifier) @param . (_) @type)
+(function_declaration name: [(user_type) (optional_type)] @returns)
+(assignment target: (directly_assignable_expression (simple_identifier) @assign) result: (_) @value)
+(assignment target: (directly_assignable_expression (navigation_expression target: (self_expression) suffix: (navigation_suffix suffix: (simple_identifier) @field))) result: (_) @value)
+(control_transfer_statement result: (_) @ret)

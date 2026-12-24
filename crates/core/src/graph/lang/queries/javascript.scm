@@ -3,8 +3,11 @@
 (generator_function_declaration name: (_) @name) @def.function
 (method_definition name: (_) @name) @def.function
 (variable_declarator name: (identifier) @name value: [(arrow_function) (function_expression)]) @def.function
-(assignment_expression left: (member_expression property: (property_identifier) @name) right: [(arrow_function) (function_expression)]) @def.function
-(pair key: (property_identifier) @name value: [(arrow_function) (function_expression)]) @def.function
+((assignment_expression left: (member_expression object: (_) @_e property: (property_identifier) @name) right: [(arrow_function) (function_expression)]) @def.function (#match? @_e "^(module\\.)?exports$"))
+(assignment_expression left: (member_expression object: (identifier) @parent property: (property_identifier) @name) right: [(arrow_function) (function_expression)]) @def.function
+((assignment_expression left: (member_expression object: (member_expression object: (identifier) @parent property: (property_identifier) @_p) property: (property_identifier) @name) right: [(arrow_function) (function_expression)]) @def.function (#eq? @_p "prototype"))
+(assignment_expression left: (member_expression property: (property_identifier) @name) right: [(arrow_function) (function_expression)]) @def.method
+(pair key: (property_identifier) @name value: [(arrow_function) (function_expression)]) @def.method
 (class_declaration name: (_) @name) @def.class
 
 (call_expression function: (identifier) @call)
@@ -16,3 +19,14 @@
 (export_statement source: (_)) @import
 (call_expression function: (import) arguments: (arguments . (string) @import))
 ((call_expression function: (identifier) @_f arguments: (arguments . (string) @import)) (#eq? @_f "require"))
+
+; 값의 흐름
+(variable_declarator name: (identifier) @var value: (_)? @value)
+(variable_declarator name: (array_pattern (identifier) @var))
+(variable_declarator name: (object_pattern (shorthand_property_identifier_pattern) @var))
+(variable_declarator name: (object_pattern (pair_pattern value: (identifier) @var)))
+(formal_parameters (_ (object_pattern (shorthand_property_identifier_pattern) @var)))
+(assignment_expression left: (identifier) @assign right: (_) @value)
+(assignment_expression left: (member_expression object: (this) property: (property_identifier) @field) right: (_) @value)
+(return_statement (_) @ret)
+(arrow_function body: (_) @ret)

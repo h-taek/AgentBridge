@@ -24,6 +24,10 @@ pub struct Layout {
     go: Vec<(String, String)>,
     /// Dart 패키지 이름 → 폴더.
     dart: HashMap<String, String>,
+    /// `Package.swift`에 적힌 모듈 이름 → 폴더.
+    swift: Vec<(String, String)>,
+    /// `DESCRIPTION`이 있는 R 패키지의 폴더.
+    r: Vec<String>,
 }
 
 struct TsPaths {
@@ -44,7 +48,7 @@ pub fn is_manifest(path: &str) -> bool {
     let name = file_name(path);
     matches!(
         name,
-        "Cargo.toml" | "package.json" | "go.mod" | "pubspec.yaml"
+        "Cargo.toml" | "package.json" | "go.mod" | "pubspec.yaml" | "DESCRIPTION" | "Package.swift"
     ) || (name.starts_with("tsconfig") && name.ends_with(".json"))
 }
 
@@ -114,6 +118,20 @@ impl Layout {
                 if let Some(n) = text.lines().find_map(|l| l.strip_prefix("name:")) {
                     self.dart
                         .insert(n.trim().trim_matches(['"', '\'']).to_owned(), dir);
+                }
+            }
+            "DESCRIPTION" => self.r.push(dir),
+            "Package.swift" => {
+                for one in text.split("arget(").skip(1) {
+                    let value = |key: &str| {
+                        let v = one[one.find(key)? + key.len()..]
+                            .trim_start()
+                            .strip_prefix('"')?;
+                        v.split('"').next()
+                    };
+                    if let (Some(name), Some(path)) = (value("name:"), value("path:")) {
+                        self.swift.push((name.to_owned(), join(&dir, path)));
+                    }
                 }
             }
             "package.json" => {
@@ -187,6 +205,9 @@ impl Layout {
                 })
             }
             Imports::Swift => {
+                if let Some((_, dir)) = self.swift.iter().find(|(n, _)| n == path) {
+                    return files(self.under(dir, "swift"));
+                }
                 let dir = format!("Sources/{path}/");
                 let in_module = |f: &&String| {
                     f.ends_with(".swift") && (f.starts_with(&dir) || f.contains(&format!("/{dir}")))
@@ -253,11 +274,38 @@ impl Layout {
     pub fn implicit(&self, lang: &Lang, from: &str, package: Option<&str>) -> Vec<String> {
         match lang.imports {
             Imports::Go => self.siblings(dir_of(from), "go").cloned().collect(),
-            Imports::Package => package
-                .and_then(|p| self.packages.get(&(lang.family, p.to_owned())))
-                .cloned()
-                .unwrap_or_default(),
+            Imports::Package => {
+                let Some(p) = package else { return Vec::new() };
+                let mut v = self.package(lang, p).to_vec();
+                // C#은 바깥 이름공간의 것도 보인다.
+                let mut outer = p;
+                while let Some((o, _)) = outer.rsplit_once('.').filter(|_| lang.name == "csharp") {
+                    v.extend_from_slice(self.package(lang, o));
+                    outer = o;
+                }
+                v
+            }
+            Imports::Path => {
+                // R 패키지의 파일은 서로와, 시험에서도 보인다.
+                let root = self
+                    .r
+                    .iter()
+                    .filter(|d| d.is_empty() || from.starts_with(&format!("{d}/")))
+                    .max_by_key(|d| d.len());
+                root.filter(|_| lang.name == "r")
+                    .map(|d| self.siblings(&join(d, "R"), "R").cloned().collect())
+                    .unwrap_or_default()
+            }
             Imports::Swift => {
+                let inside = |d: &str| from.starts_with(&format!("{d}/"));
+                if let Some((_, dir)) = self
+                    .swift
+                    .iter()
+                    .filter(|(_, d)| inside(d))
+                    .max_by_key(|(_, d)| d.len())
+                {
+                    return self.under(dir, "swift");
+                }
                 // `Sources/<모듈>/`이 있으면 그 모듈, 없으면(Xcode 프로젝트) 맨 위 폴더를 모듈로 본다.
                 let end = match from.find("Sources/").map(|i| i + "Sources/".len()) {
                     Some(s) => from[s..].find('/').map(|i| s + i),
@@ -275,6 +323,26 @@ impl Layout {
             }
             _ => Vec::new(),
         }
+    }
+
+    fn under(&self, dir: &str, ext: &str) -> Vec<String> {
+        let (dir, ext) = (format!("{dir}/"), format!(".{ext}"));
+        let mut v: Vec<String> = self
+            .files
+            .iter()
+            .filter(|f| f.starts_with(&dir) && f.ends_with(&ext))
+            .cloned()
+            .collect();
+        v.sort();
+        v
+    }
+
+    /// 패키지(이름공간)의 파일들.
+    pub fn package(&self, lang: &Lang, name: &str) -> &[String] {
+        self.packages
+            .get(&(lang.family, name.to_owned()))
+            .map(Vec::as_slice)
+            .unwrap_or_default()
     }
 
     fn siblings<'a>(&'a self, dir: &str, ext: &'a str) -> impl Iterator<Item = &'a String> {

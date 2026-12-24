@@ -6,3 +6,9 @@
 (method_definition . (method_type) . (identifier) @name) @def.function
 (class_interface superclass: (identifier) @extends)
 (message_expression receiver: (_) @recv . method: (identifier) @call)
+
+(protocol_declaration (method_declaration . (method_type) . (identifier) @name) @def.function)
+; 값의 흐름
+(struct_declaration . (type_identifier) @type (struct_declarator (pointer_declarator declarator: (identifier) @field)))
+(method_parameter (method_type (type_name . (_) @type)) (identifier) @param)
+(method_definition . (method_type (type_name . (_) @returns)))

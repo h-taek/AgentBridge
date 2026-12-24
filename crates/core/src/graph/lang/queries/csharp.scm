@@ -1,3 +1,4 @@
+((method_declaration name: (identifier) @name parameters: (parameter_list . (parameter (modifier) @ext))) @def.function (#eq? @ext "this"))
 (class_declaration name: (identifier) @name) @def.class
 (record_declaration name: (identifier) @name) @def.class
 (struct_declaration name: (identifier) @name) @def.struct
@@ -17,3 +18,12 @@
 (using_directive) @import
 (namespace_declaration name: (_) @package)
 (file_scoped_namespace_declaration name: (_) @package)
+
+; 값의 흐름
+(variable_declaration type: (_) @type (variable_declarator name: (identifier) @var (_)? @value))
+(property_declaration type: (_) @type name: (identifier) @field)
+(assignment_expression left: (identifier) @assign right: (_) @value)
+(assignment_expression left: (member_access_expression expression: "this" name: (identifier) @field) right: (_) @value)
+(parameter type: (_)? @type name: (identifier) @param)
+(method_declaration returns: (_) @returns)
+(return_statement (_) @ret)

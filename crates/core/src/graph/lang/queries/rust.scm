@@ -3,7 +3,7 @@
 (struct_item name: (type_identifier) @name) @def.struct
 (union_item name: (type_identifier) @name) @def.struct
 (enum_item name: (type_identifier) @name) @def.enum
-(trait_item name: (type_identifier) @name) @def.interface
+(trait_item name: (type_identifier) @name body: (_) @ext) @def.interface
 (type_item name: (type_identifier) @name) @def.type
 (macro_definition name: (identifier) @name) @def.macro
 (impl_item type: (type_identifier) @name) @scope
@@ -22,3 +22,23 @@
 
 (use_declaration) @import
 (mod_item name: (identifier) !body) @import
+
+; 값의 흐름
+(let_declaration pattern: (identifier) @var type: (_)? @type value: (_)? @value)
+; `Some`·`Ok`를 벗긴 이름은 벗기기 전과 같은 타입으로 본다(타입 쪽에서도 `Option`·`Result`를 벗긴다).
+((let_declaration pattern: (tuple_struct_pattern type: (_) @_w . (identifier) @var .) value: (_) @value) (#match? @_w "^(Some|Ok)$"))
+((let_condition pattern: (tuple_struct_pattern type: (_) @_w . (identifier) @var .) value: (_) @value) (#match? @_w "^(Some|Ok)$"))
+(assignment_expression left: (identifier) @assign right: (_) @value)
+(static_item name: (identifier) @var type: (_) @type)
+(const_item name: (identifier) @var type: (_) @type)
+(for_expression pattern: (identifier) @var)
+(parameter pattern: (_) @param type: (_) @type)
+(closure_parameters (identifier) @param)
+(field_declaration name: (field_identifier) @field type: (_) @type)
+(function_item return_type: (_) @returns)
+(function_signature_item return_type: (_) @returns)
+(return_expression (_) @ret)
+; 튜플 구조체의 첫 칸은 `x.0`이다.
+(struct_item body: (ordered_field_declaration_list . type: (_) @field.first))
+(struct_item body: (ordered_field_declaration_list . (visibility_modifier) . type: (_) @field.first))
+(let_declaration pattern: (tuple_pattern (identifier) @var))
