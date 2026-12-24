@@ -225,3 +225,386 @@ function t14(...item) { item.run(); }
 const t15 = ({ a: [item] }) => { item.run(); };
 == 기대
 a.js:t11 a.js:t12 a.js:t13 a.js:t14 a.js:t15 !> a.js:2
+
+#### 껍질의 메서드
+== a.ts
+import { BehaviorSubject } from 'rxjs';
+class Item { subscribe() {} complete() {} }
+export function t2(s: BehaviorSubject<Item>) { s.subscribe(); s.complete(); }
+== 기대
+a.ts:t2 !> a.ts:2
+
+#### function 안의 this
+== a.js
+class Server {
+  stop() {}
+  listen(sock) { sock.on('close', function () { this.stop(); }); }
+  keep(sock) { sock.on('close', () => { this.stop(); }); }
+}
+== 기대
+a.js:listen !> a.js:2
+a.js:keep => a.js:2
+
+#### 클래스 식 안의 this
+== a.ts
+export class Outer {
+  stop() {}
+  make() {
+    return class { stop() {} go() { this.stop(); } };
+  }
+}
+== 기대
+a.ts:go !> a.ts:2
+
+#### 펼친 인자
+== m.js
+class A { f() {} }
+function u2(x, y) { y.f(); }
+function c2(rest) { u2(...rest, new A()); }
+== 기대
+m.js:u2 !> m.js:1
+
+#### 배열을 풀어 받기
+== m.js
+class A {
+  f() {}
+}
+class B {
+  f() {}
+}
+function p5() { const [a, b] = [new A(), new B()]; a.f(); }
+== 기대
+m.js:p5 +> m.js:2
+m.js:p5 !> m.js:5
+
+#### 클래스 식 내보내기
+== lib/foo.js
+module.exports = class Foo {
+  stop() {}
+  go() { this.stop(); }
+  static make() { return new Foo(); }
+};
+== main.js
+const Foo = require('./lib/foo');
+function main() { const f = new Foo(); f.go(); Foo.make().stop(); }
+== 기대
+lib/foo.js:go +> lib/foo.js:2
+main.js:main +> lib/foo.js:2, lib/foo.js:3, lib/foo.js:4
+
+#### 내보내지 않은 함수
+== a.js
+function notExported() {}
+export function exported() { notExported(); }
+== b.js
+export function b() { notExported(); }
+== 기대
+b.js:b ->
+
+#### 생성식의 형 인자
+== m.ts
+class B { h() {} }
+class N { h() {} }
+function p8() { const m = new Map<string, B>(); m.get('k')!.h(); }
+== m.cpp
+#include <memory>
+struct Item { void run() {} };
+struct Noise { void run() {} };
+void s14() { auto p = std::make_unique<Item>(); p->run(); }
+== 기대
+m.ts:p8 +> m.ts:1
+m.cpp:s14 => m.cpp:2
+
+#### 선언 없는 for of
+== a.js
+class A {
+  run() {}
+}
+class B {
+  run() {}
+}
+function f(cond) {
+  let x = new A();
+  const bs = [new B()];
+  if (cond) { for (x of bs) {} }
+  x.run();
+}
+== 기대
+a.js:f +> a.js:2, a.js:5
+
+#### 들여온 함수를 바로 부른 것은 모듈이 아니다
+== m.js
+function make() { return { go() {} }; }
+make.go = function () {};
+module.exports = make;
+== a.js
+function wrap(x) { return 1; }
+const app = require('./m')({ a: 1 });
+const box = wrap(require('./m'));
+function f() { app.go(); }
+function g() { box.go(); }
+== 기대
+a.js:f => m.js:1
+a.js:g =>
+
+#### 폴더를 가리킨 require와 선언 파일
+== package.json
+{"name":"fa","main":"fa.js"}
+== fa.js
+function fa(o) {
+  const fa = { get: function _get(u) { return 1; }, close() {} };
+  return fa;
+}
+module.exports = fa;
+module.exports.errorCodes = 1;
+== fa.d.ts
+declare function fa(o: any): Inst;
+interface Inst { get(u: string): void; }
+export = fa;
+== test/a.js
+const Fa = require('..')
+function a() { const f = Fa(); f.get('/'); }
+== test/b.js
+function b() { const f = require('../fa')({ x: 1 }); f.get('/'); }
+== 기대
+test/a.js:a => fa.js:1, fa.js:2
+test/b.js:b => fa.js:1, fa.js:2
+
+#### 문법마다 하나씩
+== a.ts
+export class A {
+  static inst = new A();
+  static make(): A { return new A(); }
+  run() {}
+  next(): this { return this; }
+  get got(): A { return this; }
+  async later(): Promise<A> { return this; }
+  arrow = () => { this.run(); };
+  constructor(private dep?: A, readonly pub?: A) {}
+  usedep() { this.dep?.run(); this.pub!.run(); }
+}
+export class B extends A { constructor() { super(); this.run(); } run() { super.run(); } }
+export interface I { go(): void; cb: (a: A) => void; opt?: A }
+export abstract class Abs { abstract ab(): void; tmpl() { this.ab(); } }
+enum E { X }
+type Al = A;
+type Fn = (a: A) => void;
+type Obj = { a: A; xs: A[]; m: Record<string, A> };
+function own(a: A) {}
+function helper() {}
+export function as1(x: unknown) { (x as A).run(); (<A>x).run(); }
+export function sat(x: A) { (x satisfies A).run(); }
+export function nn(a?: A) { a!.run(); a?.run(); }
+export function isi(x: unknown) { if (x instanceof A) x.run(); }
+export function isn(x: unknown) { if (!(x instanceof A)) return; x.run(); }
+export function tern(c: boolean, a: A, b: A) { (c ? a : b).run(); }
+export function coal(a: A | undefined, b: A) { (a ?? b).run(); (a || b).run(); }
+export function un(a: A | null) { a.run(); }
+export function gett(a: A) { a.got.run(); }
+export function stf() { A.inst.run(); }
+export function chain() { A.make().next().run(); }
+export function arr(xs: A[]) { xs[0].run(); xs.forEach(x => x.run()); }
+export function arr2(xs: Array<A>) { xs.map(x => x.next()).forEach(x => x.run()); }
+export function arr3(xs: readonly A[]) { xs.find(x => true)?.run(); }
+export function of1(xs: A[]) { for (const x of xs) x.run(); }
+export function ent(m: Map<string, A>) { for (const [k, v] of m) v.run(); m.get('a')?.run(); }
+export function vals(m: Map<string, A>) { for (const v of m.values()) v.run(); }
+export function obj(o: Obj) { o.a.run(); o.xs[0].run(); o.m['k'].run(); }
+export function des(o: Obj) { const { a } = o; a.run(); }
+export function des2({ a, xs }: Obj) { a.run(); xs[0].run(); }
+export function des3(o: Obj) { const { a: q } = o; q.run(); }
+export async function aw(a: A) { (await a.later()).run(); }
+export function thn(a: A) { a.later().then(x => x.run()); }
+export function ref(xs: A[]) { xs.forEach(own); }
+export function al(a: Al) { a.run(); }
+export function gen<T extends A>(t: T) { t.run(); }
+export function id<T>(t: T): T { return t; }
+export function useid(a: A) { id(a).run(); }
+export function ifc(i: I) { i.go(); i.opt?.run(); }
+export function lit() { const o = { a: new A(), go() { this.a.run(); } }; o.a.run(); }
+export function nst() { const f = () => helper(); f(); }
+export function iife() { (() => { helper(); })(); }
+export function bnd(a: A) { const f = a.run.bind(a); f(); }
+export function cll(a: A) { a.run.call(a); }
+export function apl(a: A) { own.apply(null, [a]); }
+export function newx() { new A().run(); }
+export function deft(a = new A()) { a.run(); }
+export function rest(...xs: A[]) { xs[0].run(); }
+export function spr(xs: A[]) { [...xs][0].run(); }
+export function tpl(a: A) { return `${a.run()}`; }
+export function sw(x: A | string) { switch (typeof x) { case 'object': x.run(); } }
+export function pick(o: Obj['a']) { o.run(); }
+export function rt(f: ReturnType<typeof mk>) { f.run(); }
+function mk() { return new A(); }
+export function tq(f: typeof own) { f(new A()); }
+export const cexp = class { m() { helper(); } };
+export default class { dm() { helper(); } }
+namespace N { export function inn() {} }
+export function ns() { N.inn(); }
+export const objf = { meth() { helper(); }, arrow: () => helper() };
+export function useobj() { objf.meth(); }
+export function* genr() { yield new A(); }
+export function usegen() { for (const a of genr()) a.run(); }
+export function cbp(cb: (a: A) => void) { cb(new A()); }
+export function usecb() { cbp(a => a.run()); cbp(function (a) { a.run(); }); }
+function dec(t: any) { return t; }
+@dec
+class Decd {}
+export function jsn(a: A) { const { run } = a; run(); }
+export async function all(a: A) { const [x, y] = await Promise.all([a.later(), a.later()]); x.run(); }
+export function red(xs: A[]) { xs.reduce((acc, x) => { x.run(); return acc; }, 0); }
+== 기대
+a.ts:arrow +> a.ts:4
+a.ts:usedep +> a.ts:4
+a.ts:tmpl +> a.ts:14
+a.ts:as1 +> a.ts:4
+a.ts:sat +> a.ts:4
+a.ts:nn +> a.ts:4
+a.ts:isi +> a.ts:4
+a.ts:isn +> a.ts:4
+a.ts:tern +> a.ts:4
+a.ts:coal +> a.ts:4
+a.ts:un +> a.ts:4
+a.ts:gett +> a.ts:4
+a.ts:stf +> a.ts:4
+a.ts:chain +> a.ts:3, a.ts:4
+a.ts:arr +> a.ts:4
+a.ts:arr2 +> a.ts:4
+a.ts:arr3 +> a.ts:4
+a.ts:of1 +> a.ts:4
+a.ts:ent +> a.ts:4
+a.ts:vals +> a.ts:4
+a.ts:obj +> a.ts:4
+a.ts:des +> a.ts:4
+a.ts:des2 +> a.ts:4
+a.ts:des3 +> a.ts:4
+a.ts:aw +> a.ts:4
+a.ts:thn +> a.ts:4
+a.ts:ref +> a.ts:19
+a.ts:al +> a.ts:4
+a.ts:gen +> a.ts:4
+a.ts:useid +> a.ts:4
+a.ts:ifc +> a.ts:13, a.ts:4
+a.ts:lit +> a.ts:4
+a.ts:iife +> a.ts:20
+a.ts:bnd +> a.ts:4
+a.ts:cll +> a.ts:4
+a.ts:apl +> a.ts:19
+a.ts:newx +> a.ts:4
+a.ts:deft +> a.ts:4
+a.ts:rest +> a.ts:4
+a.ts:spr +> a.ts:4
+a.ts:tpl +> a.ts:4
+a.ts:sw +> a.ts:4
+a.ts:pick +> a.ts:4
+a.ts:rt +> a.ts:4
+a.ts:tq +> a.ts:19
+a.ts:m +> a.ts:20
+a.ts:dm +> a.ts:20
+a.ts:ns +> a.ts:68
+a.ts:meth +> a.ts:20
+a.ts:usegen +> a.ts:4
+a.ts:usecb +> a.ts:4
+a.ts:Decd +> a.ts:76
+a.ts:jsn +> a.ts:4
+a.ts:all +> a.ts:4
+a.ts:red +> a.ts:4
+
+#### 문법마다 하나씩 (2)
+== lib.js
+class Base { b() {} }
+exports.Foo = class Foo extends Base { f() { this.b(); } };
+exports.fn = function () {};
+exports.ar = () => {};
+function local() {}
+module.exports.local = local;
+module.exports.made = { inner() {} };
+Object.assign(module.exports, { asg() {} });
+== lib2.js
+function one() {}
+const two = () => {};
+class Three { t() {} }
+module.exports = { one, two, Three, four: function () {}, five() {} };
+== esm.mjs
+export { x as y } from './esm2.mjs';
+export * from './esm2.mjs';
+export * as nsx from './esm2.mjs';
+export default function named() {}
+== esm2.mjs
+export function x() {}
+export const z = () => {};
+export const q = class { qq() {} };
+== main.js
+const lib = require('./lib');
+const { one, two: tw, Three } = require('./lib2');
+const { Foo } = lib;
+function m1() { new lib.Foo().f(); }
+function m2() { lib.fn(); lib.ar(); lib.local(); }
+function m3() { one(); tw(); new Three().t(); }
+function m4() { const l = require('./lib2'); l.five(); l.four(); }
+function m5() { new Foo().f(); }
+function m6() { lib.made.inner(); }
+function m7() { lib.asg(); }
+function Old() { this.v = new Foo(); }
+Old.prototype.go = function () { this.v.f(); };
+Old.prototype = { pm() {} };
+Old.stat = function () {};
+function m8() { new Old().go(); Old.stat(); }
+const mixin = (B) => class extends B { mx() {} };
+class Mixed extends mixin(Foo) { me() { this.mx(); this.f(); } }
+const o = { a: { deep() {} } };
+function m9() { o.a.deep(); }
+function m10() { [new Foo()].forEach(function (x) { x.f(); }); }
+var self = this;
+function m11() { var that = new Foo(); setTimeout(function () { that.f(); }); }
+const inst = new (class { ic() {} })();
+function m12() { inst.ic(); }
+class Priv { #p() {} go() { this.#p(); } static #s() {} static t() { Priv.#s(); } }
+const { deep } = o.a;
+function m13() { deep(); }
+label: for (;;) { local2(); break label; }
+function local2() {}
+== main2.mjs
+import dflt, { y, z, q } from './esm.mjs';
+import * as ns from './esm.mjs';
+import { nsx } from './esm.mjs';
+export function n1() { dflt(); y(); z(); }
+export function n2() { ns.y(); ns.nsx.x(); }
+export function n3() { nsx.x(); new q().qq(); }
+export async function n4() { const m = await import('./esm2.mjs'); m.x(); }
+== 기대
+lib.js:f +> lib.js:1
+main.js:m1 +> lib.js:2
+main.js:m2 +> lib.js:3, lib.js:4, lib.js:5
+main.js:m3 +> lib2.js:1, lib2.js:2, lib2.js:3
+main.js:m4 +> lib2.js:4
+main.js:m5 +> lib.js:2
+main.js:m6 +> lib.js:7
+main.js:go +> lib.js:2
+main.js:m8 +> main.js:12, main.js:14
+main.js:m9 +> main.js:18
+main.js:m10 +> lib.js:2
+main.js:m11 +> lib.js:2
+main.js:m12 +> main.js:23
+main.js:m13 +> main.js:18
+main.js: +> main.js:29
+main2.mjs:n1 +> esm.mjs:4, esm2.mjs:1, esm2.mjs:2
+main2.mjs:n2 +> esm2.mjs:1
+main2.mjs:n3 +> esm2.mjs:1, esm2.mjs:3
+main2.mjs:n4 +> esm2.mjs:1
+
+#### 변수 이름이 self인 객체
+== a.js
+jq.Cb = function (o) {
+  var list = [], self = {
+    add: function () {
+      (function add(args) {
+        jq.each(args, function (_, arg) { if (!self.has(arg)) { list.push(arg); } });
+      })(arguments);
+      return this;
+    },
+    has: function (fn) { return fn; }
+  };
+  return self;
+};
+== 기대
+a.js:add => a.js:9

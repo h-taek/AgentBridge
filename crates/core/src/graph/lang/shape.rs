@@ -31,6 +31,7 @@ const FUNCTIONS: &[&str] = &[
     "lambda",
     "lambda_expression",
     "lambda_literal",
+    "block_literal",
     "func_literal",
     "do_block",
     "block_argument",
@@ -45,6 +46,10 @@ const FUNCTIONS: &[&str] = &[
     "method_elem",
     "constructor_signature",
     "constant_constructor_signature",
+    "factory_constructor_signature",
+    "subscript_declaration",
+    "indexer_declaration",
+    "operator_declaration",
 ];
 
 /// 이보다 깊이 겹친 구문은 사람이 쓴 것이 아니다.
@@ -144,6 +149,7 @@ fn traits(kind: &str, ruby: bool) -> u8 {
             | "code_block"
             | "match_arm"
             | "catch_clause"
+            | "extension_declaration"
             | "catch_block"
             | "using_statement"
             | "switch_section"
@@ -200,7 +206,8 @@ pub(super) struct Shape<'t> {
 }
 
 impl<'t> Shape<'t> {
-    pub fn new(root: Node<'t>, ruby: bool) -> Shape<'t> {
+    /// `local`은 갈래로는 알 수 없는 함수 같은 범위다.
+    pub fn new(root: Node<'t>, ruby: bool, local: impl Fn(Node) -> bool) -> Shape<'t> {
         let mut kinds: HashMap<u16, u8> = HashMap::new();
         let mut s = Shape {
             all: Vec::new(),
@@ -214,6 +221,7 @@ impl<'t> Shape<'t> {
             let own = *kinds
                 .entry(node.kind_id())
                 .or_insert_with(|| traits(node.kind(), ruby));
+            let own = if local(node) { FUNC | SCOPE } else { own };
             let info = if parent == NONE {
                 Info {
                     node,
@@ -228,8 +236,14 @@ impl<'t> Shape<'t> {
             } else {
                 let up = &s.all[parent];
                 // Dart는 서명 구문이 함수 구문 안에 따로 있다. 바깥 것을 범위로 본다.
-                let twice = matches!(node.kind(), "function_signature" | "method_signature")
-                    && (up.traits & FUNC != 0 || up.node.kind() == "method_signature");
+                let twice = matches!(
+                    node.kind(),
+                    "function_signature"
+                        | "method_signature"
+                        | "constructor_signature"
+                        | "constant_constructor_signature"
+                        | "factory_constructor_signature"
+                ) && (up.traits & FUNC != 0 || up.node.kind() == "method_signature");
                 let own = if twice { 0 } else { own };
                 let is = |t: u8, or: usize| if up.traits & t != 0 { parent } else { or };
                 let arm = up.traits & (EITHER | LOOP | TRY) != 0

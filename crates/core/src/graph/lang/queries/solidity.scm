@@ -27,3 +27,8 @@
 (user_defined_type_definition name: (identifier) @name) @def.struct
 (struct_member type: (_) @type name: (identifier) @field)
 (modifier_invocation . (identifier) @call)
+(error_declaration name: (identifier) @name) @def.type
+(revert_statement error: (expression (identifier) @call))
+(revert_statement error: (expression (member_expression object: (_) @recv property: (identifier) @call)))
+(call_expression function: (expression (struct_expression type: (expression (member_expression object: (_) @recv property: (identifier) @call)))))
+(call_expression function: (expression (struct_expression type: (expression (new_expression name: (type_name (user_defined_type (identifier) @call)))))))

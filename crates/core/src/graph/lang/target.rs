@@ -16,6 +16,9 @@ const UNIX: &[&str] = &[
     "solaris",
     "illumos",
     "aix",
+    "tvos",
+    "watchos",
+    "visionos",
 ];
 const OTHER: &[&str] = &["windows", "js", "wasip1", "plan9"];
 const ARCH: &[&str] = &[
@@ -218,7 +221,9 @@ pub(super) fn of_file(lang: &Lang, path: &str, src: &str) -> Option<String> {
                 .lines()
                 .take_while(|l| !l.starts_with("package "))
                 .find_map(|l| l.strip_prefix("//go:build "))
-                .map(str::trim);
+                .map(|l| l.trim().to_owned())
+                .or_else(|| old_go(src));
+            let build = build.as_deref();
             let name = path.rsplit('/').next()?.strip_suffix(".go")?;
             let name = name.strip_suffix("_test").unwrap_or(name);
             let mut tail: Vec<&str> = name.split('_').skip(1).collect();
@@ -235,8 +240,94 @@ pub(super) fn of_file(lang: &Lang, path: &str, src: &str) -> Option<String> {
             .find_map(|l| l.trim().strip_prefix("#![cfg("))
             .and_then(|l| l.strip_suffix(")]"))
             .map(str::to_owned),
+        _ if lang.family == "c" || lang.name == "scala" => {
+            // 대상마다 폴더를 나눠 같은 이름의 것을 적는다(`src/unix`, `src/win`, `src/main/scala-2.13`).
+            let mut dirs = path.rsplit('/').skip(1);
+            dirs.find_map(|d| match (lang.name, d.to_lowercase().as_str()) {
+                ("scala", d) => d
+                    .strip_prefix("scala-")
+                    .and_then(|v| v.split('.').next())
+                    .filter(|v| matches!(*v, "2" | "3"))
+                    .map(|v| if v == "2" { "scala2" } else { "!scala2" }),
+                (_, "unix" | "posix") => Some("unix"),
+                (_, "win" | "win32" | "windows" | "win64") => Some("windows"),
+                (_, "linux") => Some("linux"),
+                (_, "darwin" | "macos" | "osx" | "mac") => Some("darwin"),
+                (_, "ios") => Some("ios"),
+                (_, "android") => Some("android"),
+                _ => None,
+            })
+            .map(str::to_owned)
+        }
         _ => None,
     }
+}
+
+/// `//go:build` 전의 방식. 줄끼리는 모두, 빈칸은 하나라도, 쉼표는 모두 참이어야 한다.
+fn old_go(src: &str) -> Option<String> {
+    let head = src.lines().take_while(|l| !l.starts_with("package "));
+    let all: Vec<String> = head
+        .filter_map(|l| {
+            l.trim()
+                .strip_prefix("//")?
+                .trim_start()
+                .strip_prefix("+build ")
+        })
+        .map(|l| {
+            let any: Vec<String> = l
+                .split_whitespace()
+                .map(|w| format!("({})", w.replace(',', "&&")))
+                .collect();
+            format!("({})", any.join("||"))
+        })
+        .collect();
+    (!all.is_empty()).then(|| all.join("&&"))
+}
+
+/// Swift의 `#if … #elseif … #else … #endif`가 감싼 자리들과 그 조건.
+pub(super) fn swift_areas(shape: &Shape, src: &[u8]) -> Vec<(usize, usize, String)> {
+    // `os(iOS)`는 `ios`로, 나머지 물음(`canImport(UIKit)`)은 이름 하나로 적는다.
+    static ASK: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(r"(\w+)\(([^()]*)\)").expect("정규식이 맞다")
+    });
+    let plain = |s: &str| {
+        ASK.replace_all(s, |c: &regex::Captures| match (&c[1], &c[2]) {
+            ("os", "macOS" | "OSX") => "darwin".to_owned(),
+            ("os" | "arch", x) => x.trim().to_lowercase(),
+            (f, x) => {
+                let x = x.replace(|c: char| !c.is_ascii_alphanumeric(), "_");
+                format!("{f}_{x}")
+            }
+        })
+        .into_owned()
+    };
+    let mut out = Vec::new();
+    // 열려 있는 것마다 (시작, 이 갈래에 적은 조건, 앞 갈래들이 아니라는 조건).
+    let mut open: Vec<(usize, String, Vec<String>)> = Vec::new();
+    for i in shape.all.iter().filter(|i| i.node.kind() == "directive") {
+        let (from, to) = (i.node.start_byte(), i.node.end_byte());
+        let text = i.node.utf8_text(src).unwrap_or_default().trim();
+        if let Some(c) = text.strip_prefix("#if") {
+            open.push((to, plain(c.trim()), Vec::new()));
+            continue;
+        }
+        let next = text.strip_prefix("#elseif").map(|c| plain(c.trim()));
+        let last = text.starts_with("#else") && next.is_none();
+        if !(next.is_some() || last || text.starts_with("#endif")) {
+            continue;
+        }
+        let Some((start, now, mut before)) = open.pop() else {
+            continue;
+        };
+        let own = (!now.is_empty()).then(|| format!("({now})"));
+        let all: Vec<String> = before.iter().cloned().chain(own).collect();
+        out.push((start, from, all.join("&&")));
+        if next.is_some() || last {
+            before.push(format!("!({now})"));
+            open.push((to, next.unwrap_or_default(), before));
+        }
+    }
+    out
 }
 
 /// 정의와 그것을 감싼 것에 붙은 `#[cfg(…)]`.
@@ -245,28 +336,46 @@ pub(super) fn of_item(shape: &Shape, n: Node, src: &[u8]) -> Option<String> {
     let mut at = Some(n);
     while let Some(x) = at {
         if x.kind().ends_with("_item") || x.kind() == "macro_definition" {
-            let mut before = x.prev_named_sibling();
-            while let Some(a) = before.filter(|b| {
-                matches!(
-                    b.kind(),
-                    "attribute_item" | "line_comment" | "block_comment"
-                )
-            }) {
-                let text: String = a
-                    .utf8_text(src)
-                    .unwrap_or_default()
-                    .split_whitespace()
-                    .collect();
-                if let Some(c) = text
-                    .strip_prefix("#[cfg(")
-                    .and_then(|c| c.strip_suffix(")]"))
-                {
-                    out = both(out.as_deref(), Some(c));
-                }
-                before = a.prev_named_sibling();
-            }
+            out = both(out.as_deref(), attributes(x, src).as_deref());
         }
         at = shape.parent(x);
+    }
+    out
+}
+
+/// `mod m;`과 그것을 감싼 것에 붙은 `#[cfg(…)]`.
+pub(super) fn of_mod(n: Node, src: &[u8]) -> Option<String> {
+    let mut out: Option<String> = None;
+    let mut at = Some(n);
+    while let Some(x) = at {
+        out = both(out.as_deref(), attributes(x, src).as_deref());
+        at = x.parent();
+    }
+    out
+}
+
+/// 바로 앞에 붙은 `#[cfg(…)]`들.
+fn attributes(x: Node, src: &[u8]) -> Option<String> {
+    let mut out: Option<String> = None;
+    let mut before = x.prev_named_sibling();
+    while let Some(a) = before.filter(|b| {
+        matches!(
+            b.kind(),
+            "attribute_item" | "line_comment" | "block_comment"
+        )
+    }) {
+        let text: String = a
+            .utf8_text(src)
+            .unwrap_or_default()
+            .split_whitespace()
+            .collect();
+        if let Some(c) = text
+            .strip_prefix("#[cfg(")
+            .and_then(|c| c.strip_suffix(")]"))
+        {
+            out = both(out.as_deref(), Some(c));
+        }
+        before = a.prev_named_sibling();
     }
     out
 }

@@ -108,3 +108,169 @@ local function t03(xs) for item = 1, 2 do item:run() end end
 local function t10(xs) for a, b, item in xs do item:run() end end
 == 기대
 a.lua:t01 a.lua:t03 a.lua:t10 !> a.lua:8
+
+#### 다른 파일의 지역 함수
+== lib/animal.lua
+local function hidden() end
+return {}
+== main.lua
+local function main() hidden() end
+main()
+== 기대
+main.lua:main ->
+
+#### 이어받은 표와 물려준 표에 같은 이름
+== a.lua
+local Base = {}
+Base.__index = Base
+function Base:f() end
+local A = setmetatable({}, { __index = Base })
+A.__index = A
+function A:f() end
+function A.new() return setmetatable({}, A) end
+local function call() local a = A.new() a:f() end
+== 기대
+a.lua:call => a.lua:6, a.lua:7
+
+#### 부모를 모르는 자기 물건
+== lua/lu/component.lua
+local M = require('lu.class'):extend()
+function M:create_hl(a) end
+return M
+== lua/lu/class.lua
+local C = {}
+C.__index = C
+function C:extend() local s = setmetatable({}, self) s.__index = s return s end
+return C
+== lua/lu/tabs.lua
+local M = require('lu.component'):extend()
+function M:init() self:create_hl(1) end
+return M
+== 기대
+lua/lu/tabs.lua:init +> lua/lu/component.lua:2
+
+#### 돌려받은 함수를 바로 부른 것
+== a.lua
+local function inner(x) return x end
+local function make() return inner end
+local function f() return make()(1) end
+== 기대
+a.lua:f => a.lua:1, a.lua:2
+
+#### 문법마다 하나씩
+== m.lua
+local M = {}
+function M.f() end
+function M:g() end
+M.h = function() end
+local function priv() end
+M.priv = priv
+M.sub = { deep = function() end }
+setmetatable(M, { __call = function(self, x) end })
+return M
+== cls.lua
+local Dog = {}
+Dog.__index = Dog
+function Dog.new(n) local self = setmetatable({}, Dog); self.n = n; return self end
+function Dog:bark() end
+function Dog:twice() self:bark() end
+local Pup = setmetatable({}, { __index = Dog })
+Pup.__index = Pup
+function Pup.new() return setmetatable({}, Pup) end
+function Pup:yip() self:bark() end
+return { Dog = Dog, Pup = Pup }
+== main.lua
+local M = require("m")
+local cls = require "cls"
+local Dog, Pup = cls.Dog, cls.Pup
+local function a1() M.f(); M:g(); M.h(); M.priv() end
+local function a2() M.sub.deep() end
+local function a3() M(1) end
+local function a4() local d = Dog.new("x"); d:bark() end
+local function a5() local p = Pup.new(); p:yip(); p:bark() end
+local function a6() local f = M.f; f() end
+local function a7() local x = { k = M.f }; x.k() end
+local function a8() M.f "str"; M.f { 1 } end
+local function a9(cb) cb() end
+local function a10() a9(M.f) end
+local function a11() local d = cls.Dog.new(); d:twice() end
+function glob() end
+local function a12() glob() end
+local function a13() if x then M.f() elseif y then M.h() else M:g() end end
+local function a14() for _, d in ipairs({ Dog.new() }) do d:bark() end end
+local function a15() local d = x and Dog.new() or Dog.new(); d:bark() end
+local function a16() pcall(M.f) end
+local function a17() return M.f() end
+local t = { m = function(self) M.f() end, n = 1 }
+local function a18() repeat M.f() until M.h() end
+local function a19() M["f"]() end
+== 기대
+cls.lua:twice +> cls.lua:4
+cls.lua:yip +> cls.lua:4
+main.lua:a1 +> m.lua:2, m.lua:3, m.lua:4, m.lua:5
+main.lua:a2 +> m.lua:7
+main.lua:a3 +> m.lua:8
+main.lua:a4 +> cls.lua:3, cls.lua:4
+main.lua:a5 +> cls.lua:4, cls.lua:9
+main.lua:a6 +> m.lua:2
+main.lua:a7 +> m.lua:2
+main.lua:a8 +> m.lua:2
+main.lua:a9 +> m.lua:2
+main.lua:a11 +> cls.lua:5
+main.lua:a12 +> main.lua:15
+main.lua:a13 +> m.lua:2, m.lua:3, m.lua:4
+main.lua:a14 +> cls.lua:4
+main.lua:a15 +> cls.lua:4
+main.lua:a17 +> m.lua:2
+main.lua:m +> m.lua:2
+main.lua:a18 +> m.lua:2, m.lua:4
+main.lua:a19 +> m.lua:2
+
+#### 나중에 넣은 지역 함수
+== ctx.lua
+local make
+make = function(name)
+  local add
+  add = function(cb) end
+  return { add = add }
+end
+local inc = function(k) end
+return { after = make("x").add, inc = inc }
+== m.lua
+local inc2
+inc2 = require("ctx").inc
+local go = function()
+  local after
+  after = require("ctx").after
+  after(1)
+  inc2("k")
+end
+== 기대
+m.lua:go +> ctx.lua:4, ctx.lua:7
+
+#### 여럿을 돌려준 함수들
+== ctx.lua
+local mk
+mk = function(n)
+  local add
+  add = function(cb) end
+  local run
+  run = function() end
+  return add, run
+end
+local ad, rd = mk("k")
+return { ad = ad, rd = rd, mk = mk }
+== m.lua
+local a1, b1
+do
+  local _obj_0 = require("ctx")
+  a1, b1 = _obj_0.ad, _obj_0.rd
+end
+local function go() a1(1) end
+local function g2() b1(1) end
+local x, y = require("ctx").mk("z")
+local function g4() y(1) end
+== 기대
+m.lua:go => ctx.lua:4
+m.lua:g2 => ctx.lua:6
+m.lua:g4 => ctx.lua:6

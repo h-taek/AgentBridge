@@ -72,3 +72,214 @@ function u() {
 }
 == 기대
 a.php:u -> a.php:2, a.php:4, a.php:5
+
+#### instanceof로 확인한 필드
+== t.php
+<?php
+class A { function add() {} }
+class B { function add() {} }
+class Q {
+    private $x;
+    function __construct() { $this->x = new A(); }
+    function useB() {
+        if ($this->x instanceof B) { $this->x->add(); }
+        else { $this->x = new B(); }
+    }
+}
+== 기대
+t.php:useB => t.php:3
+
+#### trait이 부모보다 먼저
+== a.php
+<?php
+class P { function run() {} }
+trait T { function run() {} }
+class A extends P { use T; }
+function test(A $a) { $a->run(); }
+== 기대
+a.php:test => a.php:3
+
+#### 콜백 매개변수
+== t.php
+<?php
+class A { function run() {} }
+class B { function run() {} }
+function give($cb) { $cb(new B); }
+function take() { give(function($x) { $x->run(); }); }
+function arrow() { give(fn($x) => $x->run()); }
+== 기대
+t.php:take +> t.php:3
+t.php:arrow +> t.php:3
+
+#### 갈래 안의 foreach
+== a.php
+<?php
+class A {
+  public function run() {}
+}
+class B {
+  public function run() {}
+}
+function f($cond, array $bs) {
+    $a = new A();
+    if ($cond) { foreach ($bs as $a) {} }
+    $a->run();
+}
+== 기대
+a.php:f +> a.php:3
+
+#### 트레이트의 자기 메서드는 그것을 쓰는 클래스의 것
+== a.php
+<?php
+trait T1 { function go() { $this->part(); static::st(); } }
+class A { use T1;
+  function part() {}
+  static function st() {}
+}
+class B { use T1;
+  function part() {}
+  static function st() {}
+}
+class C { function part() {} }
+== 기대
+a.php:go => a.php:4, a.php:5, a.php:8, a.php:9
+
+#### 대소문자만 다른 클래스와 함수를 함께 들여온 것
+== h.php
+<?php
+namespace L\P;
+function callout(string $m): void { }
+== Callout.php
+<?php
+namespace L\P;
+class Callout {
+  function show() {}
+}
+== t.php
+<?php
+use L\P\Callout;
+use function L\P\callout;
+function t() { callout("a"); }
+function u() { new Callout(); }
+== 기대
+t.php:t => h.php:3
+t.php:u => Callout.php:3
+
+#### 문법마다 하나씩
+== t.php
+<?php
+namespace N;
+class A {
+  public function __construct() {}
+  public function run() {}
+  public function next(): static { return $this; }
+  public function nextself(): self { return $this; }
+  public static function make(): A { return new A(); }
+  public static function sm(): static { return new static(); }
+  public function __invoke() {}
+}
+class B extends A {
+  private A $typed;
+  /** @var A */
+  private $doc;
+  public function __construct(private A $prom) { parent::__construct(); $this->typed = new A(); }
+  public function run() { parent::run(); }
+  public function usep() { $this->prom->run(); }
+  public function uset() { $this->typed->run(); }
+  public function used() { $this->doc->run(); }
+  public function selfs() { self::make()->run(); static::make()->run(); }
+}
+enum E: string { case One = '1'; public function lab() {} }
+interface I { public function go(); }
+trait Tr { public function tr() {} }
+class C { use Tr; }
+function helper() {}
+function own(A $a) {}
+function inst($x) { if ($x instanceof A) { $x->run(); } }
+function neg($x) { if (!$x instanceof A) { return; } $x->run(); }
+function tern($c, A $a, A $b) { ($c ? $a : $b)->run(); }
+function coal(?A $a, A $b) { ($a ?? $b)->run(); }
+function nullsafe(?A $a) { $a?->run(); }
+function chain() { A::make()->next()->nextself()->run(); }
+function sm() { A::sm()->run(); }
+function cl(A $a) { $f = function () use ($a) { $a->run(); }; $f(); }
+function arrow(A $a) { $f = fn() => $a->run(); }
+function strcall() { array_map('N\helper', []); }
+function fcc(A $a) { $f = $a->run(...); $f(); }
+function fcc2() { $f = helper(...); $f(); }
+function varf() { $f = 'N\helper'; $f(); }
+function inv(A $a) { $a(); }
+function arrcb(A $a) { array_map([$a, 'run'], []); }
+function mt(int $k) { $a = match ($k) { 1 => new A(), default => new A() }; $a->run(); }
+function lst() { [$a, $b] = [new A(), 1]; $a->run(); }
+function enm() { E::One->lab(); }
+function trt(C $c) { $c->tr(); }
+function ifc(I $i) { $i->go(); }
+function anon() { $o = new class extends A { public function run() { helper(); } }; $o->next(); }
+function cln(A $a) { $b = clone $a; $b->run(); }
+function nw() { (new A())->run(); }
+function dyn() { $c = A::class; $o = new $c(); $o->run(); }
+/** @param A[] $xs */
+function docp(array $xs) { foreach ($xs as $x) { $x->run(); } }
+function gener() { yield new A(); }
+function usegen() { foreach (gener() as $a) { $a->run(); } }
+function un(A|B $x) { $x->next(); }
+function st() { static $a = null; $a ??= new A(); $a->run(); }
+function thr() { throw new Ex(); }
+class Ex extends \Exception {}
+== 기대
+t.php:usep +> t.php:5
+t.php:uset +> t.php:5
+t.php:selfs +> t.php:5, t.php:8
+t.php:inst +> t.php:5
+t.php:neg +> t.php:5
+t.php:tern +> t.php:5
+t.php:coal +> t.php:5
+t.php:nullsafe +> t.php:5
+t.php:chain +> t.php:5
+t.php:sm +> t.php:5
+t.php:cl +> t.php:5
+t.php:arrow +> t.php:5
+t.php:fcc +> t.php:5
+t.php:fcc2 +> t.php:27
+t.php:inv +> t.php:10
+t.php:mt +> t.php:5
+t.php:lst +> t.php:5
+t.php:enm +> t.php:23
+t.php:trt +> t.php:25
+t.php:ifc +> t.php:24
+t.php:cln +> t.php:5
+t.php:nw +> t.php:5
+t.php:dyn +> t.php:5
+t.php:usegen +> t.php:5
+t.php:un +> t.php:6
+t.php:st +> t.php:5
+t.php:thr +> t.php:60
+
+#### 넣은 것을 모르면 적힌 타입
+== a.php
+<?php
+class FH { public function setF($x) {}
+}
+class T { private FH $h;
+  private function mk() { $this->h = $this->getMockBuilder('FH')->getMock(); $this->h->setF(1); }
+}
+== 기대
+a.php:mk => a.php:2
+
+#### new는 이름이 같은 함수가 아니다
+== helpers.php
+<?php
+namespace Lib;
+function note(string $m): void { (new Note($m))->display(); }
+function info(string $m): void { (new Note($m))->display(); note($m); }
+== Note.php
+<?php
+namespace Lib;
+class Note extends P {
+  public function __construct(public string $m) {}
+  public function display(): void {}
+}
+== 기대
+helpers.php:note => Note.php:3, Note.php:5
+helpers.php:info => Note.php:3, Note.php:5, helpers.php:3

@@ -32,6 +32,16 @@ struct Live<'r, 's, 't> {
     at: BTreeMap<usize, Vec<usize>>,
 }
 
+/// 구문 `x`를 돌면 함수에서 빠져나가거나 고리의 다음으로 가는가.
+pub(super) fn leaves(r: &Resolver, x: usize) -> bool {
+    let walk = Live {
+        r,
+        tree: BTreeMap::new(),
+        at: BTreeMap::new(),
+    };
+    walk.exit(x).is_some()
+}
+
 /// 살아 있는 대입들(적은 순서)과, 매개변수로 받은 값이 살아 있는가.
 pub(super) fn reaching(r: &Resolver, v: usize, at: Option<usize>) -> (Vec<usize>, bool) {
     let (shape, var) = (r.shape, &r.vars[v]);

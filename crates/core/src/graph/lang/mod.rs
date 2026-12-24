@@ -5,7 +5,7 @@
 //! - `@scope`와 `@name`: 정의는 아니지만 안의 함수를 담는 곳(Rust `impl`, Swift `extension`). `@space`와 `@name`: 이름공간
 //! - `@ext`: 이 정의(타입이면 그 안의 메서드)가 덧붙은 남의 타입(확장 함수). Rust 트레이트는 트레이트 자신이다
 //! - `@static`: 타입 자체에 붙은 메서드. `@private`: 이 파일에서만 보이는 정의. `@split`: 여러 곳에 나눠 적는 타입
-//! - `@call`과 `@recv`: 부른 이름과 그 앞(`x.f()`의 `x`). `@call.self`는 앞이 자기 자신, `@call.token`은 Rust 매크로 인자 안
+//! - `@call`과 `@recv`: 부른 이름과 그 앞(`x.f()`의 `x`). `@call.self`는 앞이 자기 자신, `@call.token`은 Rust 매크로 인자 안, `@call.result`는 돌려받은 함수를 부른 것(`f()()`의 뒤 인자들)
 //! - `@extends`: 상속·구현한 이름. `@import`, `@package`, `@using`(이름공간을 통째로 연 것), `@lib`·`@lib.type`(Solidity `using … for`)
 //! - 값의 흐름: `@var`(선언)·`@assign`(대입)·`@param`·`@field`와 그 `@type`·`@value`, `@returns`(적힌 반환 타입), `@ret`(돌려준 값)
 //!   `@value.inner`는 감싼 것을 푼 값(`Some(x)`), `@value.item`은 목록의 원소, `@value.each`는 고리가 하나씩 꺼낸 것이다. 이름 뒤의 `.part`는 튜플에서 꺼낸 것, `@value.case`는 람다처럼 넘긴 `case`가 받은 것이다. `@vars`·`@assigns`와 `@values`는 여럿을 한 번에 적은 것이다
@@ -241,8 +241,9 @@ pub enum Lit {
 }
 
 /// 값 하나. 무엇인지 모르면 `Unknown`이다.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Expr {
+    #[default]
     Unknown,
     /// 언어에 원래 있는 타입의 값.
     Lit(Lit),
@@ -282,6 +283,44 @@ pub enum Expr {
     Either(Vec<Expr>),
     /// 튜플의 몇째 것.
     Part(Box<Expr>, usize),
+    /// 이 값의 타입 자체. 앞을 생략한 `.make()`, `new()`의 앞에 온다.
+    TypeOf(Box<Expr>),
+    /// 이 호출(`Extracted::refs`의 순번)의 몇째 인자 자리에 와야 하는 값.
+    Wanted(usize, usize),
+    /// 이 함수 타입의 값이 몇째로 받는 것(`Consumer<A> c = a -> …`의 a).
+    Taken(String, usize),
+}
+
+/// 타입에 이어 붙인 것이 이름을 찾는 차례에서 어디에 오는가.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum How {
+    /// 상속하거나 구현했다.
+    #[default]
+    Parent,
+    /// 섞었다. 자기 것 다음, 부모 것 앞이다(PHP의 `use T;`, Dart의 `with M`, Ruby의 `include M`).
+    Mixed,
+    /// 자기 것보다 앞이다(Ruby의 `prepend M`).
+    Before,
+    /// 타입 자체에 붙는다(Ruby의 `extend M`).
+    OnType,
+    /// 이 타입에만 섞을 수 있다고 적은 것이다. 상속한 것은 아니지만 그 이름을 쓴다(Dart의 `mixin M on A`, Scala의 `self: A =>`).
+    Needs,
+    /// 이 모듈을 섞은 타입 자체에 붙는다(Ruby의 `included`).
+    Hook,
+}
+
+/// 기호로 부른 것. 우리가 정한 연산자일 때만 호출이다.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Op {
+    /// 적은 정의.
+    pub from: Option<usize>,
+    pub place: usize,
+    pub line: usize,
+    /// 부를 수 있는 이름들. 앞의 것이 먼저다(`+=`는 `plusAssign`, 없으면 `plus`).
+    pub names: Vec<String>,
+    /// 연산자를 가진 쪽.
+    pub on: Expr,
+    pub with: Vec<Arg>,
 }
 
 /// 메서드나 필드를 담은 것.
@@ -366,13 +405,14 @@ pub struct Def {
     pub target: Option<String>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum RefKind {
+    #[default]
     Call,
     Extends,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Arg {
     /// 이름을 붙여 넘긴 인자의 이름.
     pub name: Option<String>,
@@ -381,11 +421,15 @@ pub struct Arg {
     pub arity: Option<usize>,
     /// 그 자리에 적은 함수(람다)가 돌려주는 값.
     pub gives: Vec<Expr>,
-    /// 주소를 넘겼으면 1, 가리키는 것을 넘겼으면 -1.
+    /// 주소를 넘겼으면 1, 가리키는 것을 넘겼으면 -1. C#에서는 `ref`나 `out`을 붙였으면 1.
     pub points: i8,
+    /// 목록을 풀어 넘겼다(`f(...xs)`). 뒤의 인자가 몇째인지 알 수 없다.
+    pub spread: bool,
+    /// 이름을 적은 것이 그 이름의 함수를 뜻할 수 있다. Java에서는 `this::run`만 그렇다.
+    pub refers: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Ref {
     pub kind: RefKind,
     pub name: String,
@@ -396,18 +440,32 @@ pub struct Ref {
     /// 적지 않아도 앞에 붙은 것으로 치는 값(Kotlin `with(x) { f() }`의 `x`).
     pub implicit: Option<Expr>,
     pub args: Vec<Arg>,
+    /// 괄호 뒤에 붙인 블록이 돌려주는 값(Ruby).
+    pub gives: Vec<Expr>,
+    /// 람다나 블록 안에 적었다.
+    pub boxed: bool,
     /// 자기 자신을 첫 인자로 직접 넘기는 문법으로 불렀다(Lua의 `A.f(self)`).
     pub explicit_self: bool,
-    /// 적어 넘긴 형 인자의 수(`f<int>()`).
+    /// 적어 넘긴 형 인자의 수(`f<int>()`). C#에서만 센다.
     pub types: usize,
+    /// 적어 넘긴 형 인자(`make_unique<A>()`의 A).
+    pub given: Vec<String>,
     /// 매크로로 불렀다(Rust의 `f!()`).
     pub bang: bool,
-    /// `new`로 만들었다(Scala는 `new T()`와 `T()`가 다른 것을 부른다).
+    /// `new`로 만들었다. 이 언어들에서 `new T()`와 `T()`는 다른 것을 부른다.
     pub made: bool,
+    /// Objective-C의 `<P>`에 적은 규약이다. 이름이 같은 클래스가 아니다.
+    pub protocol: bool,
     /// 매크로에 넘긴 코드 안에 적은 것이면 그 매크로를 부른 것(`Extracted::refs`의 순번).
     pub via: Option<usize>,
-    /// 함수나 타입이 아닌 블록 안에서 섞은 것이면(Ruby의 `describe "x" do include M`) 그 블록의 줄들.
+    /// 함수나 타입이 아닌 블록 안에서 섞은 것이면(Ruby의 `describe "x" do include M`) 그 블록의 처음과 끝.
     pub block: Option<(usize, usize)>,
+    /// 상속이면 어떻게 이어 붙였는가.
+    pub how: How,
+    /// 가리키는 것에 불렀다(C++의 `p->f()`).
+    pub arrow: bool,
+    /// 파일에서 몇째 글자인가.
+    pub at: usize,
     /// 이 이름을 쓴 정의(`Extracted::defs`의 순번). 파일 맨 바깥이면 `None`.
     pub from: Option<usize>,
     pub place: usize,
@@ -415,7 +473,7 @@ pub struct Ref {
 }
 
 /// 변수나 매개변수 하나. 자리에 따라 살아 있는 값이 다르면 그 자리의 값만 담은 것을 따로 둔다.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Slot {
     pub name: String,
     pub ty: Option<String>,
@@ -429,6 +487,14 @@ pub struct Slot {
     pub pointer: bool,
     /// C++에서 `const`를 붙여 선언했다.
     pub fixed: bool,
+    /// 남은 인자를 모두 받는다. `ty`는 하나하나의 타입이고 변수에 든 것은 그 목록이다.
+    pub rest: bool,
+    /// Ruby의 `&block`.
+    pub block: bool,
+    /// 함수 안에서 `this.x`에 넣은 것.
+    pub field: bool,
+    /// 무엇이든 담는 타입(`object`)이라고 적었다. 오버로드를 고를 때는 담은 것이 아니라 이 타입이다.
+    pub any: bool,
 }
 
 /// 타입의 필드 하나. 파일 맨 바깥의 변수면 `place`에 `own`이 없다.
@@ -455,10 +521,16 @@ pub struct Import {
     pub public: bool,
     /// 전부 들여올 때 뺀 이름.
     pub hidden: Vec<String>,
+    /// 앞이름을 붙여 들여올 때 이것들만 보인다(Dart의 `as p show f`).
+    pub only: Vec<String>,
     /// 함수 안에 적었다.
     pub nested: bool,
-    /// 이름으로 찾지 않고 바로 가리킨 파일(Rust의 `#[path = "x.rs"]`).
-    pub file: Option<String>,
+    /// 이름으로 찾지 않고 바로 가리킨 파일과 그 조건(Rust의 `#[path = "x.rs"]`, `#[cfg_attr(unix, path = "u.rs")]`).
+    pub file: Vec<(String, Option<String>)>,
+    /// 다른 파일을 이 파일의 안으로 넣은 것이다(Rust의 `mod m;`).
+    pub module: bool,
+    /// 이 조건에서만 넣는다(`#[cfg(unix)] mod m;`).
+    pub cond: Option<String>,
     /// 프로젝트의 모든 파일에 적은 것과 같다(C#의 `global using`).
     pub global: bool,
     /// 파일 안에 적은 이름공간(Rust의 `mod tests { … }`) 안이면 그 이름공간. 그 안에서만 보인다.
@@ -491,6 +563,16 @@ pub struct Extracted {
     pub declares: Vec<String>,
     /// 파일 전체의 패키지·이름공간. 구분은 `.`으로 맞춘다.
     pub package: Option<String>,
+    /// 내보낸 것만 밖에서 보이는 파일(JavaScript의 모듈).
+    pub module: bool,
+    /// 호출의 인자가 아닌 자리에서 값으로 넘긴 함수(`onClick={go}`, C#의 `x.Click += Go`): (적은 정의, 놓인 곳, 값, 줄).
+    pub hands: Vec<(Option<usize>, usize, Expr, usize)>,
+    /// 기호로 부른 것(`a + b`, `a[1]`).
+    pub ops: Vec<Op>,
+    /// 필드에 넣은 함수(`ops.read = go`): (놓인 곳, 담은 것, 필드, 넣은 것).
+    pub stores: Vec<(usize, Expr, String, Expr)>,
+    /// 이름만 바꾼 메서드(Ruby의 `alias new old`): (놓인 곳, 새 이름, 원래 이름).
+    pub renames: Vec<(usize, String, String)>,
 }
 
 impl Extracted {
@@ -578,6 +660,11 @@ struct Region<'t> {
 #[derive(Clone, Copy)]
 enum Recv<'t> {
     SelfRef,
+    Super,
+    /// C++의 `::f()`.
+    Global,
+    /// 앞을 생략했다(Swift의 `.make()`, C#의 `new()`). 그 자리에 와야 하는 타입에 부른 것이다.
+    Shorthand(Node<'t>),
     Node(Node<'t>),
     Token(Node<'t>),
 }
@@ -613,6 +700,17 @@ pub fn extract(lang: &Lang, path: &str, src: &str) -> Extracted {
     let Some(mut tree) = parse(lang, src) else {
         return Extracted::default();
     };
+    // `cfg_os! { mod sys; … }`처럼 항목을 감싼 매크로는 안을 그대로 읽는다.
+    let opened;
+    let mut wrappers = Vec::new();
+    let mut src = src;
+    if lang.name == "rust"
+        && let Some((plain, names)) = macros::open(tree.root_node(), src, &|s| parse(lang, s))
+        && let Some(again) = parse(lang, &plain)
+    {
+        (opened, tree, wrappers) = (plain, again, names);
+        src = &opened;
+    }
     // `.h`는 C, C++, Objective-C가 함께 쓴다. 낱말로 후보를 고르고 가장 덜 깨지게 읽히는 것으로 정한다.
     if path.ends_with(".h") && lang.name == "c" {
         let has = |code: &str, words: &[&str]| {
@@ -636,7 +734,6 @@ pub fn extract(lang: &Lang, path: &str, src: &str) -> Extracted {
         }
     }
     let fixed;
-    let mut src = src;
     if lang.name == "kotlin" && tree.root_node().has_error() {
         let ends = with_ends(src);
         if let Some(again) = parse(lang, &ends)
@@ -650,7 +747,17 @@ pub fn extract(lang: &Lang, path: &str, src: &str) -> Extracted {
     let names = query.capture_names();
     let bytes = src.as_bytes();
     let text = |n: Node| n.utf8_text(bytes).unwrap_or_default();
-    let mut shape = Shape::new(tree.root_node(), lang.name == "ruby");
+    // R의 `local({ … })`은 안에서 정한 이름이 밖에서 보이지 않는다.
+    let local = |n: Node| {
+        lang.name == "r"
+            && n.kind() == "braced_expression"
+            && n.parent()
+                .and_then(|a| a.parent())
+                .and_then(|l| l.parent())
+                .and_then(|c| c.child_by_field_name("function"))
+                .is_some_and(|f| text(f) == "local")
+    };
+    let mut shape = Shape::new(tree.root_node(), lang.name == "ruby", local);
 
     // 같은 자리에 규칙이 여럿 맞으면 앞에 적은 규칙이 이긴다(정의), 앞이 적힌 쪽이 이긴다(호출).
     let mut regions: BTreeMap<usize, Found> = BTreeMap::new();
@@ -659,10 +766,14 @@ pub fn extract(lang: &Lang, path: &str, src: &str) -> Extracted {
     let mut import_nodes: BTreeMap<usize, Node> = BTreeMap::new();
     let mut libs: Vec<(Node, Node)> = Vec::new();
     let mut setters: std::collections::HashSet<usize> = Default::default();
+    // 이름 없이 부른 것(`f()()`).
+    let mut nameless: std::collections::HashSet<usize> = Default::default();
     let mut flags: HashMap<usize, Flags> = HashMap::new();
+    let mut renames: Vec<(Node, Node)> = Vec::new();
     let mut flow = flow::Captured::default();
     let mut out = Extracted {
         lang: lang.name.to_owned(),
+        module: lang.family == "js" && is_module(tree.root_node(), &text),
         target: target::of_file(lang, path, src),
         places: vec![Place::default()],
         ..Extracted::default()
@@ -741,6 +852,7 @@ pub fn extract(lang: &Lang, path: &str, src: &str) -> Extracted {
                     }
                 }
             }
+            let mut renamed: (Option<Node>,) = (None,);
             flow.take(
                 m.captures()
                     .iter()
@@ -749,7 +861,11 @@ pub fn extract(lang: &Lang, path: &str, src: &str) -> Extracted {
             for c in m.captures() {
                 let n = c.node;
                 match names[c.index as usize] {
-                    cap @ ("call" | "call.self" | "call.token" | "call.set") => {
+                    cap @ ("call" | "call.self" | "call.token" | "call.set" | "call.super"
+                    | "call.global" | "call.short" | "call.result") => {
+                        if cap == "call.result" {
+                            nameless.insert(n.start_byte());
+                        }
                         // Ruby의 `x.name = v`는 `name=`을 부른다.
                         if cap == "call.set" {
                             setters.insert(n.start_byte());
@@ -758,12 +874,27 @@ pub fn extract(lang: &Lang, path: &str, src: &str) -> Extracted {
                         if up.is_some_and(swift_index) {
                             continue;
                         }
+                        // `__attribute__((format(printf, 1, 2)))`는 부르는 것이 아니다.
+                        if lang.family == "c" {
+                            let mut up = shape.parent(n);
+                            while up.is_some_and(|p| {
+                                matches!(p.kind(), "call_expression" | "argument_list")
+                            }) {
+                                up = up.and_then(|p| shape.parent(p));
+                            }
+                            if up.is_some_and(|p| p.kind().starts_with("attribute")) {
+                                continue;
+                            }
+                        }
                         // `#[cfg(all(…))]`의 `all`은 부르는 것이 아니다.
                         if cap == "call.token" && in_attribute(&shape, n) {
                             continue;
                         }
                         let recv = match cap {
                             "call.self" => Some(Recv::SelfRef),
+                            "call.super" => Some(Recv::Super),
+                            "call.global" => Some(Recv::Global),
+                            "call.short" => Some(Recv::Shorthand(n)),
                             "call.token" => n
                                 .prev_sibling()
                                 .filter(|s| matches!(s.kind(), "." | "::"))
@@ -791,6 +922,12 @@ pub fn extract(lang: &Lang, path: &str, src: &str) -> Extracted {
                     "using" => out
                         .using
                         .push(text(n).trim_start_matches(':').replace("::", ".")),
+                    "alias.new" => renamed.0 = Some(n),
+                    "alias.old" => {
+                        if let Some(new) = renamed.0.take() {
+                            renames.push((new, n));
+                        }
+                    }
                     "package" => {
                         let p = text(n).trim().trim_start_matches("package").trim();
                         let p = p.trim_end_matches(';').replace('\\', ".");
@@ -811,13 +948,44 @@ pub fn extract(lang: &Lang, path: &str, src: &str) -> Extracted {
         }
     }
     flow.patterns(lang, &shape, bytes);
+    // Ruby에서 변수가 아닌 이름은 어디에 적었든 부르는 것이다.
+    if lang.name == "ruby" {
+        let local = flow.locals(lang, &shape, bytes);
+        for i in shape.all.iter().filter(|i| i.node.kind() == "identifier") {
+            let n = i.node;
+            if calls.contains_key(&n.start_byte()) || !ruby_value(&shape, n) {
+                continue;
+            }
+            let mut func = i.func;
+            let known = loop {
+                if local.contains(&(func, text(n).to_owned())) {
+                    break true;
+                }
+                match shape.all.get(func) {
+                    // `def` 안에서는 바깥의 변수가 보이지 않는다.
+                    Some(f) if !f.node.kind().ends_with("method") => func = f.func,
+                    _ => break false,
+                }
+            };
+            if !known {
+                calls.insert(n.start_byte(), (n, None));
+            }
+        }
+    }
     let mut found: Vec<Found> = regions.into_values().collect();
+    // `companion object`는 이름을 적기도 하고 빼기도 한다. 적었으면 그것이다.
+    let named: std::collections::HashSet<usize> = found
+        .iter()
+        .filter(|f| f.node.kind() == "companion_object" && f.node != f.name)
+        .map(|f| f.node.id())
+        .collect();
+    found.retain(|f| f.node != f.name || !named.contains(&f.node.id()));
     for f in &mut found {
         f.flags = flags.get(&f.name.start_byte()).copied().unwrap_or_default();
     }
     // 함수 안의 변수에 붙인 것은 그 함수의 것이다.
     if matches!(lang.family, "js" | "lua") {
-        let local = flow.locals(&shape, bytes);
+        let local = flow.locals(lang, &shape, bytes);
         for f in &mut found {
             let Some(p) = f.parent.clone().filter(|p| {
                 p.chars()
@@ -856,21 +1024,34 @@ pub fn extract(lang: &Lang, path: &str, src: &str) -> Extracted {
         }
         if nested {
             flow.imported.push((n, before..out.imports.len()));
+        } else if matches!(lang.family, "js" | "lua") && out.imports.len() == before + 1 {
+            flow.brought.push((n, before));
         }
     }
     for (n, _) in calls.values() {
         let (from, place) = inside(&areas, &shape, *n);
         out.refs.push(Ref {
+            protocol: false,
             kind: RefKind::Call,
             name: match setters.contains(&n.start_byte()) {
                 true => format!("{}=", text(*n)),
+                false if nameless.contains(&n.start_byte()) => String::new(),
+                // Ruby의 `f.(x)`
+                false if n.kind() == "argument_list" => "call".to_owned(),
                 false => segment(lang, text(*n)),
             },
             recv: None,
             local: None,
             implicit: None,
             args: Vec::new(),
+            boxed: shape.info(*n).func != NONE
+                && !shape.all[shape.info(*n).func]
+                    .node
+                    .kind()
+                    .ends_with("method"),
+            gives: Vec::new(),
             explicit_self: false,
+            given: Vec::new(),
             types: shape
                 .parent(*n)
                 .filter(|p| p.kind() == "generic_name")
@@ -891,16 +1072,27 @@ pub fn extract(lang: &Lang, path: &str, src: &str) -> Extracted {
                                         .parent(*n)
                                         .is_some_and(|q| q.kind() == "scoped_identifier")
                             })),
-            made: lang.name == "scala" && {
+            made: matches!(lang.name, "scala" | "java" | "csharp" | "php") && {
                 let up = shape.parent(*n);
                 let up = up
                     .filter(|p| p.kind() == "generic_type")
                     .and_then(|p| shape.parent(p))
                     .or(up);
-                up.is_some_and(|p| p.kind() == "instance_expression")
+                up.is_some_and(|p| {
+                    matches!(
+                        p.kind(),
+                        "instance_expression" | "object_creation_expression"
+                    )
+                })
             },
             via: None,
             block: None,
+            how: How::Parent,
+            arrow: shape
+                .parent(*n)
+                .and_then(|p| p.child_by_field_name("operator"))
+                .is_some_and(|o| o.kind() == "->"),
+            at: n.start_byte(),
             from,
             place,
             line: n.start_position().row + 1,
@@ -939,6 +1131,15 @@ pub fn extract(lang: &Lang, path: &str, src: &str) -> Extracted {
     let recvs: Vec<_> = calls.into_values().collect();
     flow.resolve(lang, bytes, &shape, &areas, &by_name, &recvs, &mut out);
 
+    // 안을 펼쳐 읽은 매크로도 부른 것이다.
+    for (name, line) in wrappers {
+        out.refs.push(Ref {
+            name,
+            line,
+            bang: true,
+            ..Ref::default()
+        });
+    }
     for n in extends.into_values() {
         let (from, place) = inside(&areas, &shape, n);
         // `impl T for S`: 이 파일에 있는 S의 정의에 건다.
@@ -962,6 +1163,11 @@ pub fn extract(lang: &Lang, path: &str, src: &str) -> Extracted {
         let from = from.filter(|d| own.is_none() || !out.defs[*d].kind.holds_methods());
         let whole = text(n).trim().trim_start_matches("::");
         out.refs.push(Ref {
+            protocol: lang.name == "objc"
+                && shape.parent(n).is_none_or(|p| {
+                    p.child_by_field_name("superclass")
+                        .is_none_or(|x| x.id() != n.id())
+                }),
             kind: RefKind::Extends,
             name: last_segment(whole),
             // `ext.Base`의 `ext`
@@ -975,7 +1181,10 @@ pub fn extract(lang: &Lang, path: &str, src: &str) -> Extracted {
             }),
             implicit: None,
             args: Vec::new(),
+            boxed: false,
+            gives: Vec::new(),
             explicit_self: false,
+            given: Vec::new(),
             types: shape.parent(n).map_or(0, |p| {
                 let generic = if n.kind() == "generic_name" { n } else { p };
                 let list = generic
@@ -987,10 +1196,18 @@ pub fn extract(lang: &Lang, path: &str, src: &str) -> Extracted {
             made: false,
             via: None,
             block: mixed_in(lang, &shape, &areas, n),
+            how: joined_how(&shape, n, &text),
+            arrow: false,
+            at: n.start_byte(),
             from,
             place,
             line: n.start_position().row + 1,
         });
+    }
+    for (new, old) in renames {
+        let (_, place) = inside(&areas, &shape, new);
+        let plain = |n: Node| text(n).trim_start_matches(':').to_owned();
+        out.renames.push((place, plain(new), plain(old)));
     }
     for (l, t) in libs {
         let (_, place) = inside(&areas, &shape, l);
@@ -1008,6 +1225,54 @@ pub fn extract(lang: &Lang, path: &str, src: &str) -> Extracted {
         out.libs.push((place, text(l).to_owned(), ty, global));
     }
     out
+}
+
+/// Ruby의 이름이 값을 적는 자리에 있는가. 이름을 정하는 자리와 메서드 이름은 아니다.
+fn ruby_value(shape: &Shape, n: Node) -> bool {
+    let Some(p) = shape.parent(n) else {
+        return false;
+    };
+    let is = |f: &str| p.child_by_field_name(f).is_some_and(|c| c.id() == n.id());
+    match p.kind() {
+        "call" => is("receiver"),
+        "assignment" | "operator_assignment" => is("right"),
+        "optional_parameter" | "keyword_parameter" | "pair" => is("value"),
+        "for" => !is("pattern"),
+        "method" | "singleton_method" => is("body"),
+        k => {
+            !k.contains("parameter")
+                && !k.contains("pattern")
+                && !matches!(
+                    k,
+                    "left_assignment_list"
+                        | "rest_assignment"
+                        | "destructured_left_assignment"
+                        | "alias"
+                        | "undef"
+                        | "exception_variable"
+                        | "setter"
+                        | "program"
+                )
+        }
+    }
+}
+
+/// 내보내거나 들여오는 문장이 있는 JavaScript 파일인가. 그런 파일의 이름은 내보내지 않으면 밖에서 보이지 않는다.
+fn is_module<'a>(root: Node, text: &impl Fn(Node) -> &'a str) -> bool {
+    let mut walk = root.walk();
+    root.named_children(&mut walk).any(|c| {
+        matches!(c.kind(), "import_statement" | "export_statement")
+            || matches!(
+                c.kind(),
+                "expression_statement" | "lexical_declaration" | "variable_declaration"
+            ) && {
+                let t = text(c);
+                t.starts_with("module.exports")
+                    || t.starts_with("exports.")
+                    || t.contains("= require(")
+                    || t.contains("= module.exports")
+            }
+    })
 }
 
 /// 정의와 구역을 바깥 것부터 세우고, 저마다 어디에 놓였는지 적는다. 둘째 값은 이름 자리 → 정의.
@@ -1035,6 +1300,11 @@ fn place_regions<'t>(
         flags: Flags::default(),
     }));
     let keys: HashMap<usize, &String> = objects.iter().map(|(n, k)| (n.id(), k)).collect();
+    let chosen = if lang.name == "swift" {
+        target::swift_areas(shape, src)
+    } else {
+        Vec::new()
+    };
     // 바깥 것이 앞에 오게 세운다. 안쪽 정의가 담은 정의를 찾을 때 이미 있어야 한다.
     found.sort_by_key(|f| (f.node.start_byte(), std::cmp::Reverse(f.node.end_byte())));
     let mut stack: Vec<usize> = Vec::new();
@@ -1064,9 +1334,30 @@ fn place_regions<'t>(
         let up = outer.map_or(0, |r| areas[r].inside);
         let up_place = out.places[up].clone();
         let object = keys.get(&f.node.id()).filter(|_| f.node == f.name);
-        let whole = text(f.name).trim();
+        // R의 `tryCatch(x, error = function(e) …)`는 객체에 담은 것이 아니다.
+        if lang.name == "r"
+            && f.node.kind() == "argument"
+            && !outer.is_some_and(|r| {
+                areas[r].def.is_none() && areas[r].holds && {
+                    let list = f.node.parent().and_then(|l| l.parent());
+                    list.is_some_and(|l| l.id() == areas[r].node.id())
+                }
+            })
+        {
+            continue;
+        }
+        let mut whole = text(f.name).trim();
+        if whole == "operator" {
+            // C#과 Dart의 `operator +(…)`는 기호에 이름이 없다.
+            let rest = src
+                .get(f.name.start_byte()..f.node.end_byte())
+                .unwrap_or_default();
+            let rest = std::str::from_utf8(rest).unwrap_or(whole);
+            whole = rest.split('(').next().unwrap_or(rest).trim();
+        }
         let name = match f.kind {
             _ if object.is_some() => String::new(),
+            _ if f.node.kind() == "companion_object" && f.node == f.name => "Companion".to_owned(),
             _ if f.node == f.name => "default".to_owned(),
             What::Def(k) if k.holds_methods() && whole.contains("::") => last_segment(whole),
             What::Def(_) => segment(lang, whole),
@@ -1077,6 +1368,15 @@ fn place_regions<'t>(
         }
         // Dart는 이름이 `_`로 시작하면 그 라이브러리에서만 보인다.
         let private = f.flags.private
+            || matches!(f.kind, What::Def(_))
+                && is_private(
+                    lang,
+                    f.node,
+                    outer
+                        .map(|r| areas[r].node)
+                        .filter(|_| outer.is_some_and(|r| areas[r].holds)),
+                    &text,
+                )
             || lang.name == "dart" && name.starts_with('_')
             || outer.is_some_and(|r| areas[r].private);
         let area = match (f.kind, object) {
@@ -1155,6 +1455,15 @@ fn place_regions<'t>(
                     shape.info(f.node).func != NONE && !outer.is_some_and(|r| areas[r].holds);
                 let nested = nested
                     || outer.is_some_and(|r| areas[r].def.is_some_and(|d| out.defs[d].nested));
+                // R의 `f <<- g <- function`은 바깥에 둔다.
+                let outward = lang.name == "r"
+                    && std::iter::successors(Some(f.node), |n| n.parent())
+                        .take_while(|n| n.kind() == "binary_operator")
+                        .any(|n| {
+                            n.child_by_field_name("operator")
+                                .is_some_and(|o| o.kind() == "<<-")
+                        });
+                let nested = nested && !outward;
                 let holder = outer.filter(|r| areas[*r].holds);
                 if kind == DefKind::Function && (f.parent.is_some() || holder.is_some()) {
                     kind = DefKind::Method;
@@ -1238,9 +1547,13 @@ fn place_regions<'t>(
                     labels: Vec::new(),
                     optional: 0,
                     variadic: false,
-                    takes_self: false,
+                    // C# 14의 `extension(T x) { … }`는 앞에 붙은 것을 매개변수로 적지 않는다.
+                    takes_self: lang.name == "csharp"
+                        && f.ext
+                            .and_then(|e| shape.parent(e))
+                            .is_some_and(|p| p.kind() == "receiver_parameter"),
                     returns: f.alias,
-                    ret: Vec::new(),
+                    ret: under(lang, f.node, &text),
                     yields: Vec::new(),
                     types: f
                         .node
@@ -1250,7 +1563,10 @@ fn place_regions<'t>(
                     getter: f.flags.getter
                         || lang.name == "scala"
                             && f.node.kind().starts_with("function_")
-                            && f.node.child_by_field_name("parameters").is_none()
+                            // 형 매개변수 목록도 같은 이름의 칸에 든다.
+                            && !(0..f.node.named_child_count())
+                                .filter_map(|i| f.node.named_child(i as u32))
+                                .any(|c| c.kind() == "parameters")
                         || lang.name == "dart" && {
                             let sign = f.node.child_by_field_name("signature");
                             sign.and_then(|s| s.named_child(0))
@@ -1258,14 +1574,23 @@ fn place_regions<'t>(
                         },
                     bounds: bounds(f.node, &text).into_iter().map(|(_, b)| b).collect(),
                     only: only(lang, outer.map(|r| areas[r].node), &text),
-                    keeps: (f.node.kind() == "macro_definition")
-                        .then(|| macros::keeps(f.node, src))
-                        .flatten(),
+                    keeps: match f.node.kind() {
+                        "macro_definition" => macros::keeps(f.node, src),
+                        "preproc_function_def" => macros::uses(f.node, src),
+                        _ => None,
+                    },
                     branch: in_branch(shape, f.node),
                     sign: constraints(f.node, &text),
-                    target: (lang.name == "rust")
-                        .then(|| target::of_item(shape, f.node, src))
-                        .flatten(),
+                    target: match lang.name {
+                        "rust" => target::of_item(shape, f.node, src),
+                        "swift" => chosen
+                            .iter()
+                            .filter(|(a, b, _)| (*a..*b).contains(&f.node.start_byte()))
+                            .fold(None, |t: Option<String>, (_, _, c)| {
+                                target::both(t.as_deref(), Some(c))
+                            }),
+                        _ => None,
+                    },
                 });
                 Region {
                     node: f.node,
@@ -1283,6 +1608,23 @@ fn place_regions<'t>(
     }
     shape.place(areas.iter().enumerate().map(|(i, a)| (a.node, i)));
     (areas, by_name)
+}
+
+/// Go의 `type List []*A`에서 `[]*A`.
+fn under<'a>(lang: &Lang, def: Node, text: &impl Fn(Node) -> &'a str) -> Vec<Expr> {
+    if lang.name != "go" || def.kind() != "type_spec" {
+        return Vec::new();
+    }
+    let ty = def.child_by_field_name("type").filter(|t| {
+        matches!(
+            t.kind(),
+            "slice_type" | "map_type" | "array_type" | "channel_type"
+        )
+    });
+    ty.and_then(|t| flow::type_name(text(t)))
+        .map(Expr::Type)
+        .into_iter()
+        .collect()
 }
 
 /// Swift의 `xs[0]`인가.
@@ -1319,6 +1661,18 @@ fn template<'a>(def: Node, text: &impl Fn(Node) -> &'a str) -> Option<Vec<String
 fn generics<'a>(def: Node, text: &impl Fn(Node) -> &'a str) -> Vec<String> {
     if let Some(all) = template(def, text) {
         return all;
+    }
+    // Python의 `class Box(Generic[T])`
+    if let Some(all) = def.child_by_field_name("superclasses") {
+        let mut walk = all.walk();
+        let of = all.named_children(&mut walk).find_map(|c| {
+            let (name, rest) = text(c).split_once('[')?;
+            let last = name.trim().rsplit('.').next()?;
+            matches!(last, "Generic" | "Protocol").then(|| rest.trim_end().trim_end_matches(']'))
+        });
+        if let Some(of) = of {
+            return of.split(',').map(|t| t.trim().to_owned()).collect();
+        }
     }
     let mut walk = def.walk();
     let Some(list) = def
@@ -1454,6 +1808,25 @@ fn bounds<'a>(def: Node, text: &impl Fn(Node) -> &'a str) -> Vec<(String, String
 
 /// C#의 `where T : struct`.
 fn constraints<'a>(def: Node, text: &impl Fn(Node) -> &'a str) -> Vec<String> {
+    // C++의 `template <typename T, enable_if_t<…> = 0>`
+    if let Some(up) = def.parent().filter(|p| p.kind() == "template_declaration") {
+        let all: String = up
+            .child_by_field_name("parameters")
+            .map_or("", text)
+            .split_whitespace()
+            .collect();
+        let mut walk = up.walk();
+        let needs: String = up
+            .named_children(&mut walk)
+            .filter(|c| c.kind() == "requires_clause")
+            .map(text)
+            .collect();
+        return if needs.is_empty() && !all.contains("enable_if") {
+            Vec::new()
+        } else {
+            vec![all + &needs]
+        };
+    }
     let mut walk = def.walk();
     def.named_children(&mut walk)
         .filter(|c| c.kind() == "type_parameter_constraints_clause")
@@ -1538,8 +1911,92 @@ fn mixed_in(lang: &Lang, shape: &Shape, areas: &[Region], n: Node) -> Option<(us
     let own = areas
         .get(shape.info(n).region)
         .is_some_and(|a| shape.of(a.node) >= shape.of(f));
-    (matches!(f.kind(), "do_block" | "block") && !own)
-        .then(|| (f.start_position().row + 1, f.end_position().row + 1))
+    (matches!(f.kind(), "do_block" | "block") && !own).then(|| (f.start_byte(), f.end_byte()))
+}
+
+/// 상속한 타입 `n`을 어떻게 이어 붙였는가.
+fn joined_how<'a>(shape: &Shape, n: Node, text: &impl Fn(Node) -> &'a str) -> How {
+    let mut at = shape.parent(n);
+    for _ in 0..3 {
+        let Some(p) = at else { break };
+        match p.kind() {
+            "use_declaration" | "mixins" => return How::Mixed,
+            "mixin_declaration" | "self_type" => return How::Needs,
+            "call" => {
+                return match p.child_by_field_name("method").map(text) {
+                    Some("include") => How::Mixed,
+                    Some("prepend") => How::Before,
+                    // `def self.included(base) base.extend(X) end`는 이 모듈을 섞은 클래스에 붙인다.
+                    Some("extend")
+                        if p.child_by_field_name("receiver")
+                            .is_some_and(|r| r.kind() == "identifier") =>
+                    {
+                        How::Hook
+                    }
+                    Some("extend") => How::OnType,
+                    _ => How::Parent,
+                };
+            }
+            _ => at = shape.parent(p),
+        }
+    }
+    How::Parent
+}
+
+/// 다른 파일에서 부를 수 없게 적은 정의인가.
+fn is_private<'a>(
+    lang: &Lang,
+    def: Node,
+    holder: Option<Node>,
+    text: &impl Fn(Node) -> &'a str,
+) -> bool {
+    let mut walk = def.walk();
+    let words: Vec<&str> = def
+        .children(&mut walk)
+        .filter(|c| {
+            matches!(
+                c.kind(),
+                "modifiers"
+                    | "modifier"
+                    | "visibility_modifier"
+                    | "access_modifier"
+                    | "accessibility_modifier"
+                    | "local"
+            )
+        })
+        .flat_map(|c| text(c).split_whitespace())
+        .collect();
+    let has = |w: &str| words.contains(&w);
+    match lang.name {
+        "java" | "php" | "typescript" | "tsx" => has("private"),
+        // `private[effect] class A`는 그 패키지에서 보인다. 맨 바깥에 적은 `private`도 패키지 안에서는 보인다.
+        "scala" => holder.is_some() && has("private"),
+        // 아무것도 적지 않은 클래스 안의 것은 비공개다. 인터페이스와 이름을 짚어 구현한 것은 아니다.
+        "csharp" => {
+            let named = |k: &str| {
+                let mut walk = def.walk();
+                def.named_children(&mut walk).any(|c| c.kind() == k)
+            };
+            let class = holder.is_some_and(|h| {
+                matches!(
+                    h.kind(),
+                    "class_declaration" | "struct_declaration" | "record_declaration"
+                )
+            });
+            class
+                && !["public", "internal", "protected", "partial"]
+                    .iter()
+                    .any(|w| has(w))
+                && !named("explicit_interface_specifier")
+        }
+        "lua" => {
+            has("local")
+                || def
+                    .parent()
+                    .is_some_and(|p| p.kind() == "variable_declaration")
+        }
+        _ => false,
+    }
 }
 
 /// 이 자리를 품은 정의와 놓인 곳.
@@ -1559,7 +2016,7 @@ fn inside(areas: &[Region], shape: &Shape, n: Node) -> (Option<usize>, usize) {
 /// C 계열에서 선언을 꾸미기만 하는 매크로를 같은 길이의 빈칸으로 지운다. 전처리를 하지 않으므로 남겨 두면
 /// `class FOO_EXPORT Bar { … }`가 클래스로 읽히지 않는다. 매크로 이름은 대문자로만 쓰는 관례를 따른다.
 fn without_macros(src: &str) -> std::borrow::Cow<'_, str> {
-    static MACROS: LazyLock<[Regex; 6]> = LazyLock::new(|| {
+    static MACROS: LazyLock<[Regex; 10]> = LazyLock::new(|| {
         [
             // `class FOO_EXPORT Bar`
             r"\b(?:class|struct|union|enum)\s+([A-Z][A-Z0-9_]*_[A-Z0-9_]*(?:\([^()\n]*\))?)\s+[A-Za-z_]\w*\s*(?:final\s*)?[:{]",
@@ -1572,7 +2029,15 @@ fn without_macros(src: &str) -> std::borrow::Cow<'_, str> {
             // `void f() const LOCKS_EXCLUDED(mu) {`
             r"\)\s*(?:const\s*)?(?:override\s*)?([A-Z][A-Z0-9]*_[A-Z0-9_]+(?:\([^()\n]*\))?)\s*(?:override\s*)?[{;]",
             // `int x GUARDED_BY(mu);`
-            r"\w[ \t]+([A-Z][A-Z0-9]*_[A-Z0-9_]+\([^()\n]*\))\s*(?:=[^=\n]*)?;",
+            r"\w[ \t]+([A-Z][A-Z0-9]*_[A-Z0-9_]+\((?:[^()\n]|\([^()\n]*\))*\))\s*(?:=[^=\n]*)?;",
+            // `MY_NODISCARD std::size_t count() const`. 뒤에 타입과 이름이 따로 있어야 한다.
+            r"(?m)^[ \t]*(?:(?:static|inline|virtual|constexpr|explicit|friend)[ \t]+)*([A-Z][A-Z0-9]*_[A-Z0-9_]+)[ \t]+(?:[a-z_:][\w:]*(?:<[^;{}()\n]*>)?[ \t*&]+)+~?[A-Za-z_][\w:]*[ \t]*\(",
+            // `MY_CONSTEXPR Name() : a(1) {`, `MY_CONSTEXPR ~Name()`
+            r"(?m)^[ \t]*([A-Z][A-Z0-9]*_[A-Z0-9_]+)[ \t]+(?:explicit[ \t]+)?(?:~[A-Za-z_]\w*[ \t]*\(|[A-Za-z_]\w*\([^;{}]*\)\s*(?:noexcept\s*)?:\s*\w)",
+            // `MY_TRY {`
+            r"(?m)^[ \t]*([A-Z][A-Z0-9]*_[A-Z0-9_]+)[ \t]*\{",
+            // `MY_CATCH(...) {`
+            r"([A-Z][A-Z0-9]*_[A-Z0-9_]+[ \t]*\(\.\.\.\))\s*\{",
         ]
         .map(|r| Regex::new(r).expect("정규식이 맞다"))
     });
@@ -1583,10 +2048,13 @@ fn without_macros(src: &str) -> std::borrow::Cow<'_, str> {
             // 여러 줄에 나눠 적은 인자(`f(\n  MAX_SIZE\n)`)는 매크로 선언이 아니다.
             let whole = c.get_match();
             // 주석과 지시문은 코드가 아니다.
-            let before = (i == 1)
+            let before = matches!(i, 1 | 8)
                 .then(|| code[..whole.start()].trim_end().chars().last())
                 .flatten();
             let after = src[whole.end()..].trim_start().chars().next();
+            if i == 8 && before.is_some_and(|c| !matches!(c, ';' | '{' | '}' | ':' | ')')) {
+                continue;
+            }
             if i == 1
                 && (before.is_some_and(|c| !matches!(c, ';' | '{' | '}' | ':' | '/' | '>' | '"'))
                     || after.is_some_and(|c| matches!(c, ')' | ',')))
@@ -1956,6 +2424,31 @@ fn qualifier(s: &str) -> Option<String> {
 fn segment(lang: &Lang, s: &str) -> String {
     if lang.name == "r" {
         s.trim().trim_matches('`').to_owned()
+    } else if lang.name == "kotlin" && s.trim_end().ends_with('`') {
+        // `fun `이름에 빈칸이 있기도 하다`()`
+        let s = s.trim_end().trim_end_matches('`');
+        s.rsplit('`').next().unwrap_or(s).to_owned()
+    } else if matches!(lang.name, "ruby" | "swift")
+        && !s.trim().is_empty()
+        && !s.contains(char::is_alphanumeric)
+        && !s.contains(['_', '('])
+    {
+        // `[]=`, `<=>`
+        s.trim().to_owned()
+    } else if lang.name == "scala"
+        && !s
+            .trim()
+            .starts_with(|c: char| c.is_alphanumeric() || matches!(c, '_' | '`' | '$'))
+    {
+        // `&>`, `*>`
+        s.split_whitespace().next().unwrap_or("").to_owned()
+    } else if let Some(op) = s
+        .trim()
+        .strip_prefix("operator")
+        .filter(|o| !o.starts_with(|c: char| c.is_alphanumeric() || c == '_'))
+    {
+        // `operator []`, `operator==`
+        format!("operator{}", op.split_whitespace().collect::<String>())
     } else {
         last_segment(s)
     }

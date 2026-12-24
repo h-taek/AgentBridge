@@ -16,3 +16,183 @@ t01 <- function(xs) { for (item in xs) { item(1) } }
 t04 <- function(xs) { xs$f -> item; item(1) }
 == 기대
 R/a.R:t01 R/a.R:t04 !> R/a.R:1
+
+#### local 안의 함수
+== t.R
+f <- function() 1
+local({ f <- function() 2; f() })
+outside <- function() f()
+== 기대
+t.R:outside => t.R:1
+
+#### 값으로 전한 함수
+== t.R
+other <- function() 2
+give <- function(cb) cb(other)
+take <- function() give(function(run) run())
+eachOne <- function() lapply(list(other), function(run) run())
+obj <- list(run = other)
+member <- function() obj$run()
+== 기대
+t.R:take +> t.R:1
+t.R:eachOne +> t.R:1
+t.R:member +> t.R:1
+
+#### 함수가 아닌 지역 값
+== t.R
+f <- function() 1
+call <- function() { f <- 42; f() }
+== 기대
+t.R:call => t.R:1
+
+#### 오른쪽 대입
+== a.R
+(function() 7) -> right
+go <- function() right()
+== 기대
+a.R:go => a.R:1
+
+#### 같은 이름의 변수에 담은 것
+== DESCRIPTION
+Package: a
+== R/a.R
+url <- function() 1
+pick <- function(x) x
+== R/b.R
+f <- function() {
+  url <- url()
+  url
+}
+g <- function(pick) {
+  pick(1)
+}
+h <- function() {
+  pick <- pick(2)
+  pick
+}
+== 기대
+R/b.R:f => R/a.R:1
+R/b.R:h => R/a.R:2
+
+#### 다른 시험 묶음에 적은 함수
+== DESCRIPTION
+Package: a
+== tests/testthat/test-a.R
+test_that("a", {
+  h <- function() foo(1)
+})
+test_that("b", {
+  foo <- function(x) x
+  g <- function() foo(2)
+})
+== 기대
+tests/testthat/test-a.R:h =>
+tests/testthat/test-a.R:g => tests/testthat/test-a.R:5
+
+#### 문법마다 하나씩
+== a.R
+f <- function(x) x
+g = function(x) f(x)
+h <<- function() 1
+assign("asg", function() 1)
+`my fun` <- function() 1
+`%+%` <- function(a, b) a
+k <- \(x) f(x)
+u1 <- function(x) x |> f()
+u2 <- function(x) x %>% f()
+u3 <- function(x) x %>% f
+u4 <- function(xs) lapply(xs, f)
+u5 <- function(xs) sapply(xs, function(i) f(i))
+u6 <- function() `my fun`()
+u7 <- function(a, b) a %+% b
+u8 <- function(x) if (x) f(1) else g(2)
+u9 <- function(xs) for (i in xs) f(i)
+u10 <- function() { inner <- function() 1; inner() }
+u11 <- function() do.call(f, list(1))
+u12 <- function() do.call("f", list(1))
+u13 <- function(x) switch(x, a = f(1), b = g(2))
+u14 <- function(xs) purrr::map(xs, f)
+u15 <- function(xs) Map(f, xs)
+u16 <- function(x) f(g(x))
+u17 <- function(cb = f) cb(1)
+u18 <- function() (function(x) f(x))(1)
+u19 <- function(x) { x$val <- f(1); x }
+u20 <- function(x) while (f(x)) g(x)
+u21 <- function(x) tryCatch(f(x), error = function(e) g(e))
+print.myclass <- function(x, ...) f(x)
+Cls <- R6::R6Class("Cls", public = list(m = function() { f(1) }, n = function() self$m()))
+u22 <- function() Cls$new()$m()
+== 기대
+a.R:g +> a.R:1
+a.R:k +> a.R:1
+a.R:u1 +> a.R:1
+a.R:u2 +> a.R:1
+a.R:u3 +> a.R:1
+a.R:u4 +> a.R:1
+a.R:u5 +> a.R:1
+a.R:u6 +> a.R:5
+a.R:u7 +> a.R:6
+a.R:u8 +> a.R:1, a.R:2
+a.R:u9 +> a.R:1
+a.R:u10 +> a.R:17
+a.R:u11 +> a.R:1
+a.R:u12 +> a.R:1
+a.R:u13 +> a.R:1, a.R:2
+a.R:u14 +> a.R:1
+a.R:u15 +> a.R:1
+a.R:u16 +> a.R:1, a.R:2
+a.R:u18 +> a.R:1
+a.R:u19 +> a.R:1
+a.R:u20 +> a.R:1, a.R:2
+a.R:u21 +> a.R:1, a.R:2
+a.R:print.myclass +> a.R:1
+a.R:m +> a.R:1
+a.R:n +> a.R:30
+
+#### 목록에 담기만 한 함수
+== a.R
+h <- list(
+  output = function(bar) { 1 }
+)
+other <- function() 2
+k <- list(run = other)
+== 기대
+a.R: =>
+
+#### 시험 안에 적은 함수와 꾸러미 이름
+== a.R
+glue <- function(x) x
+library(glue)
+test_that("a", {
+  p2 <- function(x) x
+  f <- function() g(p2)
+  p2(1)
+})
+test_that("b", {
+  p2 <- function(x, y) x
+})
+== 기대
+a.R:f => a.R:4
+a.R: => a.R:4
+
+#### 한 자리에서 다시 적은 함수
+== a.R
+test_that("a", {
+  f <- function(x) x
+  expect_true(f(1))
+  f <- function(...) 1
+  expect_true(f(1))
+  g <- function() f(2)
+})
+defer <- function(e) { }
+local({
+defer <<- defer <- function(e) {
+  1
+}
+})
+== b.R
+k <- function() defer(3)
+== 기대
+a.R:g => a.R:4
+a.R: => a.R:2, a.R:4
+b.R:k !> a.R:8

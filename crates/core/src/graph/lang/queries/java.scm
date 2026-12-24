@@ -37,3 +37,6 @@
 (instanceof_expression right: (_) @type name: (identifier) @var)
 (type_pattern (_) @type (identifier) @var)
 (record_declaration parameters: (formal_parameters (formal_parameter type: (_) @type name: (identifier) @field)))
+(object_creation_expression type: (generic_type (scoped_type_identifier (_) @recv (type_identifier) @call .)))
+(enum_constant name: (identifier) @field.case)
+(method_reference) @hand

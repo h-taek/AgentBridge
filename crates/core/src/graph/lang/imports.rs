@@ -78,9 +78,17 @@ impl<'s> Reader<'s> {
     }
 
     /// `const u = require('x')`에서 `u`.
+    /// `require("m")`을 담은 이름. `require("m")(x)`나 `f(require("m"))`에서 받은 것은 모듈이 아니다.
     fn assigned_name(&self, n: Node, statement: &str) -> Option<String> {
         let mut at = n;
+        let mut calls = 0;
         while let Some(p) = at.parent() {
+            if matches!(p.kind(), "call_expression" | "function_call") {
+                calls += 1;
+                if calls > 1 {
+                    return None;
+                }
+            }
             if p.kind() == statement {
                 let first = p.named_child(0)?;
                 let t = self.text(first);
@@ -96,10 +104,6 @@ impl<'s> Reader<'s> {
         let Some(path) = quoted(t) else { return };
         // 나눠 적은 파일(`part`)은 서로의 것이 다 보인다.
         let public = !t.starts_with("import");
-        if let Some(local) = self.field(n, "alias") {
-            out.push(self.import(path, Some(local.to_owned()), None));
-            return;
-        }
         let after = |word: &str| -> Vec<String> {
             let names = t.split_once(&format!(" {word} ")).map_or("", |(_, r)| r);
             let names = names.split([';']).next().unwrap_or("");
@@ -115,6 +119,14 @@ impl<'s> Reader<'s> {
                 .collect()
         };
         let shown = after("show");
+        if let Some(local) = self.field(n, "alias") {
+            out.push(Import {
+                only: shown,
+                hidden: after("hide"),
+                ..self.import(path, Some(local.to_owned()), None)
+            });
+            return;
+        }
         if shown.is_empty() {
             out.push(Import {
                 public,
@@ -256,16 +268,22 @@ impl<'s> Reader<'s> {
             if let Some(name) = self.field(n, "name") {
                 // `#[path = "x.rs"] mod m;`
                 let mut before = n.prev_named_sibling();
-                let mut file = None;
+                let mut file = Vec::new();
                 while let Some(a) = before.filter(|a| a.kind() == "attribute_item") {
                     let t: String = self.text(a).split_whitespace().collect();
-                    file = file.or(t
-                        .strip_prefix("#[path=\"")
-                        .and_then(|t| Some(t.split_once('"')?.0.to_owned())));
+                    // `#[cfg_attr(unix, path = "u.rs")]`는 조건이 맞을 때 그 파일이다.
+                    let at = t.strip_prefix("#[path=\"").map(|p| (p, None)).or_else(|| {
+                        let t = t.strip_prefix("#[cfg_attr(")?;
+                        let (cond, p) = t.rsplit_once(",path=\"")?;
+                        Some((p, Some(cond.to_owned())))
+                    });
+                    file.extend(at.and_then(|(p, c)| Some((p.split_once('"')?.0.to_owned(), c))));
                     before = a.prev_named_sibling();
                 }
                 out.push(Import {
                     file,
+                    module: true,
+                    cond: super::target::of_mod(n, self.src),
                     public,
                     ..self.import(format!("self::{name}"), Some(name.into()), None)
                 });
@@ -378,6 +396,8 @@ impl<'s> Reader<'s> {
             return;
         }
         let t = t.trim().trim_end_matches(';').replace('\\', ".");
+        // Kotlin의 `import p.A.`when``
+        let t = t.replace('`', "");
         let mut body = t.as_str();
         while let Some((word, rest)) = body.split_once(char::is_whitespace) {
             if !matches!(
@@ -398,7 +418,13 @@ impl<'s> Reader<'s> {
             ),
             None => ("", body),
         };
+        // Scala의 `import p.{A => _, _}`는 A만 뺀다.
+        let mut hidden = Vec::new();
         for one in list.split(',').map(str::trim).filter(|s| !s.is_empty()) {
+            if let Some((name, "_")) = split_alias(one) {
+                hidden.push(name.to_owned());
+                continue;
+            }
             let (path, alias) = match (one.split_once('='), split_alias(one)) {
                 // C#: `using X = A.B`
                 (Some((a, p)), _) if csharp => (p.trim(), Some(a.trim())),
@@ -420,7 +446,12 @@ impl<'s> Reader<'s> {
                 out.push(self.import(full.to_owned(), local, None));
             }
         }
-        out[first..].iter_mut().for_each(|i| i.global = global);
+        for i in &mut out[first..] {
+            i.global = global;
+            if i.open {
+                i.hidden.clone_from(&hidden);
+            }
+        }
     }
 
     fn path(&self, n: Node, out: &mut Vec<Import>) {

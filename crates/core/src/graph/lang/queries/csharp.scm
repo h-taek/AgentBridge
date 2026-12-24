@@ -1,3 +1,4 @@
+(extension_declaration (receiver_parameter type: (_) @ext) (extension_body (method_declaration name: (identifier) @name) @def.function))
 (class_declaration (modifier) @split name: (identifier) @name (#eq? @split "partial")) @def.class
 (struct_declaration (modifier) @split name: (identifier) @name (#eq? @split "partial")) @def.struct
 (interface_declaration (modifier) @split name: (identifier) @name (#eq? @split "partial")) @def.interface
@@ -43,3 +44,13 @@
 (implicit_parameter) @param
 (foreach_statement left: (declaration_expression (parenthesized_variable_designation name: (identifier) @var.part)) right: (_) @value.each)
 (record_declaration (parameter_list (parameter type: (_) @type name: (identifier) @field)))
+(implicit_object_creation_expression "new" @call.short)
+(indexer_declaration type: (_) @returns "this" @name) @def.function
+(operator_declaration type: (_) @returns "operator" @name) @def.function
+(assignment_expression left: (_) "+=" right: [(identifier) (member_access_expression)] @hand)
+(method_declaration body: (arrow_expression_clause (_) @ret))
+(local_function_statement type: (_) @returns)
+(invocation_expression function: (member_access_expression expression: ["this" "base"] @recv name: (identifier) @call))
+(invocation_expression function: (member_access_expression expression: ["this" "base"] @recv name: (generic_name (identifier) @call)))
+(receiver_parameter type: (_) @type name: (identifier) @var)
+(invocation_expression function: (invocation_expression) arguments: (argument_list) @call.result)

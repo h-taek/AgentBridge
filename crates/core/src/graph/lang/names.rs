@@ -12,6 +12,8 @@ pub(super) enum Root<'t> {
     Value(Node<'t>),
     /// 고리가 여기서 하나씩 꺼낸다.
     Each(Node<'t>),
+    /// Go의 고리가 하나만 받았다. 통로면 꺼낸 것이고 목록이면 순번이다.
+    Drawn(Node<'t>),
     /// 이 타입의 값이다.
     Type(Node<'t>),
     /// 이 타입의 값이다. 경로의 앞부분만 타입이다(`Shape::Circle`의 `Shape`).
@@ -68,6 +70,7 @@ pub(super) fn collect<'t>(lang: &Lang, shape: &Shape<'t>, src: &[u8]) -> Vec<Nam
             "r" => "r",
             "solidity" => "solidity",
             "php" => "php",
+            "ruby" => "ruby",
             _ => return Vec::new(),
         },
         src,
@@ -159,6 +162,34 @@ impl<'t> Walk<'_, 't> {
                     self.js(p, Root::Unknown, &[]);
                 }
             }
+            ("ruby", "assignment") => {
+                if let Some(p) = f("left").filter(|p| p.kind() == "left_assignment_list") {
+                    self.assign = true;
+                    self.ruby(p, f("right").map_or(Root::Unknown, Root::Value), &[]);
+                }
+            }
+            ("ruby", "for") => {
+                if let Some(p) = f("pattern") {
+                    self.assign = true;
+                    let of = f("value").and_then(|v| v.named_child(0));
+                    self.ruby(p, of.map_or(Root::Unknown, Root::Each), &[]);
+                }
+            }
+            ("ruby", "in_clause" | "match_pattern" | "test_pattern") => {
+                if let Some(p) = f("pattern") {
+                    self.assign = true;
+                    self.ruby(p, Root::Unknown, &[]);
+                }
+            }
+            // `|a; b|`의 b
+            ("ruby", "block_parameters" | "lambda_parameters") => {
+                let list = all(n);
+                for (c, _) in list.iter().filter(|(_, x)| *x == Some("locals")) {
+                    if c.kind() == "identifier" {
+                        self.bind(*c, None, Root::Unknown, &[]);
+                    }
+                }
+            }
             ("php", "assignment_expression") => {
                 if let Some(p) = f("left").filter(|p| p.kind() == "list_literal") {
                     self.assign = true;
@@ -188,7 +219,9 @@ impl<'t> Walk<'_, 't> {
             }
             ("js", "required_parameter" | "optional_parameter") => {
                 if let Some(p) = f("pattern").filter(|p| p.kind().ends_with("_pattern")) {
-                    self.js(p, Root::Unknown, &[]);
+                    let ty = f("type").and_then(|t| t.named_child(0));
+                    let root = ty.filter(|_| p.kind() != "rest_pattern");
+                    self.js(p, root.map_or(Root::Unknown, Root::Type), &[]);
                 }
             }
             ("js", "formal_parameters") => {
@@ -464,12 +497,20 @@ impl<'t> Walk<'_, 't> {
             }
             ("go", "receive_statement" | "range_clause") => {
                 self.assign = !all(n).iter().any(|(c, _)| c.kind() == ":=");
-                for x in f("left")
-                    .into_iter()
-                    .flat_map(kids)
-                    .filter(|x| x.kind() == "identifier")
+                let list = f("left").map(kids).unwrap_or_default();
+                let from = f("right");
+                for (i, x) in list
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, x)| x.kind() == "identifier")
                 {
-                    self.bind(x, None, Root::Unknown, &[]);
+                    // `for v := range ch`, `case v := <-ch`
+                    let root = match (kind, from) {
+                        ("range_clause", Some(r)) if list.len() == 1 => Root::Drawn(r),
+                        ("receive_statement", Some(r)) if i == 0 => Root::Value(r),
+                        _ => Root::Unknown,
+                    };
+                    self.bind(*x, None, root, &[]);
                 }
             }
             ("go", "const_spec") => {
@@ -656,6 +697,49 @@ impl<'t> Walk<'_, 't> {
             "object_pattern" => {
                 for c in kids(p) {
                     self.js(c, root, steps);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn ruby(&mut self, p: Node<'t>, root: Root<'t>, steps: &[Step]) {
+        match p.kind() {
+            "identifier" => self.bind(p, None, root, steps),
+            // `a, (b, c) = xs`
+            "left_assignment_list" | "destructured_left_assignment" => {
+                for c in kids(p) {
+                    self.ruby(c, root, &with(steps, Step::Part(nth(p, c))));
+                }
+            }
+            "as_pattern" => {
+                let (value, name) = (
+                    p.child_by_field_name("value"),
+                    p.child_by_field_name("name"),
+                );
+                if let Some(v) = value {
+                    self.ruby(v, Root::Unknown, &[]);
+                }
+                if let Some(x) = name {
+                    let class =
+                        value.filter(|v| matches!(v.kind(), "constant" | "scope_resolution"));
+                    self.bind(x, None, class.map_or(Root::Unknown, Root::Type), &[]);
+                }
+            }
+            // 받을 이름을 따로 적었다(`{k: c}`).
+            "keyword_pattern" => {
+                if let Some(v) = p.child_by_field_name("value") {
+                    self.ruby(v, Root::Unknown, &[]);
+                }
+            }
+            "rest_assignment" | "splat_parameter" | "hash_splat_parameter" => {
+                for c in kids(p) {
+                    self.ruby(c, Root::Unknown, &[]);
+                }
+            }
+            k if k.ends_with("_pattern") || k == "parenthesized_pattern" => {
+                for c in kids(p) {
+                    self.ruby(c, Root::Unknown, &[]);
                 }
             }
             _ => {}

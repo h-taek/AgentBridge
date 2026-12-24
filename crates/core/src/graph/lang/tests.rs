@@ -57,7 +57,9 @@ fn show_expr(x: &Extracted, e: &Expr) -> String {
             .iter()
             .map(|i| format!("{}{{}}", x.refs[*i].name))
             .collect(),
-        Expr::Handed(c, ..) => format!("{}{{}}", x.refs[*c].name),
+        Expr::Handed(c, ..) | Expr::Wanted(c, _) => format!("{}{{}}", x.refs[*c].name),
+        Expr::TypeOf(e) => show_expr(x, e),
+        Expr::Taken(t, _) => format!("{t}{{}}"),
         Expr::Call(i) => format!("{}()", x.refs[*i].name),
     }
 }
@@ -365,7 +367,8 @@ fn ruby() {
             "- -> require",
             "A -> include",
             "go -> helper",
-            "go -> x|run",
+            "go -> x",
+            "go -> x()|run",
             "go -> Util",
             "go -> Util|new",
             "A => B",

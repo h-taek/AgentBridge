@@ -66,3 +66,224 @@ class S {
 == 기대
 p/S.java:t07 p/S.java:t08 p/S.java:t09 p/S.java:t12 !> p/S.java:3
 p/S.java:t07 p/S.java:t08 +> p/S.java:2
+
+#### 부모의 더 구체적인 것
+== T.java
+class P { void pick(String x) {} }
+class A extends P { void pick(Object x) {} }
+class T {
+  void call(A a) { a.pick("s"); }
+  void call2(A a) { a.pick(1); }
+}
+== 기대
+T.java:call => T.java:1
+T.java:call2 => T.java:2
+
+#### 껍질의 메서드
+== T.java
+import java.util.*;
+import java.util.concurrent.*;
+class Item { boolean complete(Item i) { return true; } boolean offer(Item i) { return true; } }
+class T {
+  void j1(CompletableFuture<Item> f) { f.complete(null); }
+  void j5(Queue<Item> q) { q.offer(null); }
+}
+== 기대
+T.java:j1 !> T.java:3
+T.java:j5 !> T.java:3
+
+#### 다른 메서드 안의 지역 클래스
+== JSpec.java
+package p;
+class JSpec {
+  void m1() { new Config(); }
+  void m2() { class Config {} }
+  static class Config {}
+}
+== 기대
+JSpec.java:m1 => JSpec.java:5
+
+#### 배열을 넘긴 가변 인자
+== T.java
+package p;
+interface I {
+    int varargs(Object... objs);
+    int varargs(String... strs);
+}
+class Test { void go(I mock) { mock.varargs((String[]) null); } }
+== 기대
+T.java:go => T.java:4
+
+#### 백틱 import
+== p/Helper.java
+package p;
+public class Helper {
+    public static Foo when(int x) { return new Foo(); }
+}
+== p/Foo.java
+package p;
+public class Foo { public void done() {} }
+== q/Use.kt
+package q
+import p.Helper.`when`
+fun tick() { `when`(1).done() }
+== 기대
+q/Use.kt:tick => p/Foo.java:2, p/Helper.java:3
+
+#### 제네릭 메서드가 돌려준 것
+== T.java
+class A { void only() {} }
+class B { void only() {} }
+class T {
+  <X> X identity(X x) { return x; }
+  void go(A a) { identity(a).only(); }
+}
+== 기대
+T.java:go +> T.java:1
+
+#### record·switch·메서드 참조
+== T.java
+import java.util.*;
+class A {
+  void run() {}
+}
+class B {
+  void run() {}
+}
+record Box(A item) {}
+class T {
+  void rec(Box b) { b.item().run(); }
+  void sw(int k) { var x = switch (k) { case 1 -> new A(); default -> new B(); }; x.run(); }
+  void mref(List<A> xs) { xs.forEach(this::handle); }
+  void handle(A a) {}
+}
+== 기대
+T.java:rec +> T.java:3
+T.java:sw +> T.java:3, T.java:6
+T.java:mref +> T.java:13
+
+#### 다른 파일의 private에 추정하지 않는다
+== p/A.java
+package p;
+public class A { private void secret() {} }
+== other/Use.java
+package other;
+public class Use { void f(Object x) { x.secret(); } }
+== 기대
+other/Use.java:f ->
+
+#### 문법마다 하나씩
+== p/T.java
+package p;
+import java.util.*;
+import java.util.function.*;
+class A {
+  A() {}
+  A(int n) { this(); }
+  void run() {}
+  A next() { return this; }
+  static A make() { return new A(); }
+  static void eat(A a) {}
+}
+class B extends A {
+  B() { super(1); helper(); }
+  void run() { super.run(); }
+  static void helper() {}
+  static { helper(); }
+}
+enum Color { RED { void paint() {} }, BLUE; void paint() {} }
+interface I { default void def() {} }
+class C implements I {}
+class T {
+  A field = new A();
+  void cast(Object x) { ((A) x).run(); }
+  void pat(Object x) { if (x instanceof A a) a.run(); }
+  void pat2(Object x) { if (x instanceof A) ((A) x).next().run(); }
+  void sw(Object x) { switch (x) { case A a -> a.run(); default -> {} } }
+  void tern(boolean c, A a, A b) { (c ? a : b).run(); }
+  void arr(A[] xs) { xs[0].run(); }
+  void lst(List<A> xs) { xs.get(0).run(); }
+  void mp(Map<String, A> xs) { xs.get("a").run(); }
+  void opt(Optional<A> x) { x.get().run(); }
+  void optm(Optional<A> x) { x.ifPresent(a -> a.run()); }
+  void mref(List<A> xs) { xs.forEach(A::run); }
+  void sref(List<A> xs) { xs.forEach(A::eat); }
+  void tref(List<A> xs) { xs.forEach(this::own); }
+  void own(A a) {}
+  void nref() { Supplier<A> s = A::new; }
+  void sup() { Supplier<A> s = () -> new A(); s.get().run(); }
+  void chain() { A.make().next().run(); }
+  void fld() { field.run(); this.field.run(); }
+  void enm() { Color.RED.paint(); }
+  void dflt(C c) { c.def(); }
+  void tw() throws Exception { try (Res r = new Res()) { r.go(); } }
+  void vr() { var a = new A(); a.run(); }
+  void vrl(List<A> xs) { for (var a : xs) a.run(); }
+  void anon() { new A() { void run() { B.helper(); } }.next(); }
+  <X extends A> void gen(X x) { x.run(); }
+  void wild(List<? extends A> xs) { xs.get(0).run(); }
+  void inner() { class L { void go() {} } new L().go(); }
+  void str(List<A> xs) { xs.stream().map(a -> a.next()).forEach(a -> a.run()); }
+  void lam() { Consumer<A> c = a -> a.run(); }
+  void block(A a) { synchronized (a) { a.run(); } }
+  void swx(int k) { A a = switch (k) { case 1: yield new A(); default: yield new B(); }; a.run(); }
+}
+class Res implements AutoCloseable { void go() {} public void close() {} }
+== 기대
+p/T.java:B +> p/T.java:15
+p/T.java:cast +> p/T.java:7
+p/T.java:pat +> p/T.java:7
+p/T.java:pat2 +> p/T.java:7
+p/T.java:sw +> p/T.java:7
+p/T.java:tern +> p/T.java:7
+p/T.java:arr +> p/T.java:7
+p/T.java:lst +> p/T.java:7
+p/T.java:mp +> p/T.java:7
+p/T.java:opt +> p/T.java:7
+p/T.java:optm +> p/T.java:7
+p/T.java:mref +> p/T.java:7
+p/T.java:sref +> p/T.java:10
+p/T.java:tref +> p/T.java:36
+p/T.java:nref +> p/T.java:4
+p/T.java:sup +> p/T.java:7
+p/T.java:chain +> p/T.java:7
+p/T.java:fld +> p/T.java:7
+p/T.java:enm +> p/T.java:18
+p/T.java:dflt +> p/T.java:19
+p/T.java:tw +> p/T.java:55
+p/T.java:vr +> p/T.java:7
+p/T.java:vrl +> p/T.java:7
+p/T.java:gen +> p/T.java:7
+p/T.java:wild +> p/T.java:7
+p/T.java:inner +> p/T.java:49
+p/T.java:str +> p/T.java:7
+p/T.java:lam +> p/T.java:7
+p/T.java:block +> p/T.java:7
+p/T.java:swx +> p/T.java:7
+
+#### 자바의 long과 코틀린의 Long
+== F.java
+package p;
+public class F implements Src {
+  public long read(Buf b, long n) { return 1; }
+}
+== S.kt
+package p
+interface Src { fun read(b: Buf, n: Long): Long }
+class Buf
+class T { fun go(b: Buf) { val f = F(); f.read(b, 44) } }
+== 기대
+S.kt:go +> F.java:3
+S.kt:go !> S.kt:2
+
+#### new는 이름이 같은 메서드가 아니다
+== a.java
+class Foo { Foo(int a) {} }
+class T {
+  Foo Foo() { return null; }
+  Foo f() { return new Foo(1); }
+  Foo g() { return Foo(); }
+}
+== 기대
+a.java:f => a.java:1
+a.java:g => a.java:3

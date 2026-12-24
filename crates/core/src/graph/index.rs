@@ -15,7 +15,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use super::lang::resolve::{is_manifest, lang_of};
+use super::lang::resolve::{file_name, is_manifest, lang_of};
 use super::lang::{Extracted, Source, extract, lang_named, source_of};
 use super::link::{FileFacts, link};
 
@@ -400,7 +400,9 @@ fn read(
     }
     let Some(Source::Parsed(lang)) = source_of(&f.path).filter(|_| {
         bytes.len() as u64 <= MAX_BYTES
-            && ![".min.", "-min."].iter().any(|m| f.path.contains(m))
+            && ![".min.", "-min."]
+                .iter()
+                .any(|m| file_name(&f.path).contains(m))
             && !is_minified(&bytes)
     }) else {
         return done(h, "plain", Some(None));
@@ -444,7 +446,7 @@ fn store(c: &mut Connection, batch: Vec<Read>) -> anyhow::Result<bool> {
         let facts = facts.map(|x| serde_json::to_string(&x)).transpose()?;
         tx.prepare_cached(
             "INSERT INTO files (path, lang, size, mtime, ctime, hash, state, facts) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
-             ON CONFLICT (path) DO UPDATE SET size = ?3, mtime = ?4, ctime = ?5, hash = ?6, state = ?7, facts = ?8",
+             ON CONFLICT (path) DO UPDATE SET lang = ?2, size = ?3, mtime = ?4, ctime = ?5, hash = ?6, state = ?7, facts = ?8",
         )?
         .execute(params![f.path, lang, f.stamp.size, f.stamp.mtime, f.stamp.ctime, r.hash, r.state, facts])?;
     }

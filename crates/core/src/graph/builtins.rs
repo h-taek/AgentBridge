@@ -255,11 +255,51 @@ pub fn derefs(family: &str, name: &str) -> bool {
             name,
             "Annotated" | "Final" | "ClassVar" | "Optional" | "Type" | "type"
         ),
-        "c" => matches!(name, "unique_ptr" | "shared_ptr" | "optional" | "atomic"),
         "csharp" => name == "Nullable",
         "dart" => name == "FutureOr",
         _ => false,
     }
+}
+
+/// 안의 것을 바로 쓰는 껍질에도 있는 메서드.
+pub fn own_clone(name: &str) -> bool {
+    matches!(name, "clone" | "clone_from")
+}
+
+/// 안의 것의 메서드를 바로 부를 수 없는 Rust의 타입.
+pub fn closed(name: &str) -> bool {
+    matches!(
+        name,
+        "[]" | "()"
+            | "Option"
+            | "Result"
+            | "Vec"
+            | "VecDeque"
+            | "HashMap"
+            | "BTreeMap"
+            | "HashSet"
+            | "BTreeSet"
+            | "BinaryHeap"
+            | "LinkedList"
+            | "IndexMap"
+            | "Cell"
+            | "RefCell"
+            | "UnsafeCell"
+            | "OnceCell"
+            | "OnceLock"
+            | "Mutex"
+            | "RwLock"
+            | "Weak"
+            | "PhantomData"
+            | "NonNull"
+            | "MaybeUninit"
+            | "Poll"
+            | "Sender"
+            | "Receiver"
+            | "JoinHandle"
+            | "Iter"
+            | "Range"
+    )
 }
 
 /// 껍질을 벗겨 안의 것을 돌려주는 메서드와 필드.
@@ -431,6 +471,8 @@ pub fn is_map(name: &str) -> bool {
             | "ConcurrentMap"
             | "ConcurrentDictionary"
             | "WeakMap"
+            | "NSDictionary"
+            | "NSMutableDictionary"
     )
 }
 

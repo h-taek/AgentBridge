@@ -126,7 +126,10 @@ impl Layout {
             "go.mod" => {
                 let module = text.lines().find_map(|l| l.trim().strip_prefix("module "));
                 if let Some(m) = module {
-                    self.go.push((m.trim().to_owned(), dir));
+                    // `module "example.com/app" // 설명`
+                    let m = m.split("//").next().unwrap_or(m);
+                    let m = m.trim().trim_matches(['"', '`']).to_owned();
+                    self.go.push((m, dir));
                 }
             }
             "pubspec.yaml" => {
@@ -263,8 +266,12 @@ impl Layout {
             (!files.is_empty()).then_some(Target { files, rest })
         };
         let near = join(dir_of(from), path);
-        if let Some(f) = &import.file {
-            return files(self.first([join(dir_of(from), f)]));
+        if !import.file.is_empty() {
+            let each = import.file.iter();
+            return files(
+                each.flat_map(|(f, _)| self.first([join(dir_of(from), f)]))
+                    .collect(),
+            );
         }
         match lang.imports {
             Imports::Js => files(self.js(from, path).into_iter().collect()),
@@ -361,8 +368,15 @@ impl Layout {
             }
             Imports::Lua => {
                 let p = path.replace('.', "/");
+                // Neovim은 `lua` 폴더에서 찾는다. `plugin/x.lua`는 `require "x"`가 아니다.
+                let tails = [
+                    format!("lua/{p}.lua"),
+                    format!("lua/{p}/init.lua"),
+                    format!("{p}.lua"),
+                    format!("{p}/init.lua"),
+                ];
                 files(
-                    [format!("{p}.lua"), format!("{p}/init.lua")]
+                    tails
                         .iter()
                         .find_map(|f| self.by_suffix(from, f))
                         .into_iter()
@@ -513,8 +527,17 @@ impl Layout {
     }
 
     fn js(&self, from: &str, path: &str) -> Option<String> {
+        // 타입을 적는 언어에서는 선언(`x.d.ts`)이, 아니면 실제로 도는 `x.js`가 먼저다.
+        let ext = from.rsplit_once('.').map_or("", |(_, e)| e);
+        let typed = matches!(ext, "ts" | "tsx" | "mts" | "cts");
         if path.starts_with('.') {
-            return self.js_file(&join(dir_of(from), path));
+            let at = join(dir_of(from), path);
+            // 폴더를 가리키면 그 폴더의 package.json에 적은 입구다.
+            let entry = || {
+                let (dir, manifest) = self.npm.values().find(|(d, _)| *d == at)?;
+                self.js_entry(typed, dir, manifest)
+            };
+            return self.js_file(typed, &at).or_else(entry);
         }
         // 가장 가까운 tsconfig의 `paths`.
         let mut dir = Some(dir_of(from));
@@ -532,10 +555,13 @@ impl Layout {
                         None => return None,
                     };
                     to.iter()
-                        .find_map(|t| self.js_file(&join(base, &t.replace('*', star))))
+                        .find_map(|t| self.js_file(typed, &join(base, &t.replace('*', star))))
                 });
-                let hit =
-                    hit.or_else(|| from_base.then(|| self.js_file(&join(base, path))).flatten());
+                let hit = hit.or_else(|| {
+                    from_base
+                        .then(|| self.js_file(typed, &join(base, path)))
+                        .flatten()
+                });
                 if hit.is_some() {
                     return hit;
                 }
@@ -557,7 +583,7 @@ impl Layout {
             format!("./{sub}")
         };
         // 적힌 것 그대로가 먼저고, 무늬는 `*` 앞이 긴 것이 먼저다. 빌드해야 생기는 파일은 건너뛴다.
-        let exact = || self.exported(dir, &exports[&key], "");
+        let exact = || self.exported(typed, dir, &exports[&key], "");
         let wild = || {
             let mut all: Vec<_> = exports
                 .as_object()?
@@ -569,27 +595,31 @@ impl Layout {
                 .collect();
             all.sort_by_key(|(n, ..)| std::cmp::Reverse(*n));
             all.iter()
-                .find_map(|(_, star, v)| self.exported(dir, v, star))
+                .find_map(|(_, star, v)| self.exported(typed, dir, v, star))
         };
         let root = sub.is_empty();
-        let entry = || {
-            let entry = ["source", "module", "main", "types"];
-            entry
-                .iter()
-                .find_map(|k| self.js_file(&join(dir, manifest[*k].as_str()?)))
-        };
+        let entry = || self.js_entry(typed, dir, manifest);
         exact()
             .or_else(wild)
-            .or_else(|| root.then(|| self.exported(dir, exports, "")).flatten())
+            .or_else(|| {
+                root.then(|| self.exported(typed, dir, exports, ""))
+                    .flatten()
+            })
             .or_else(|| root.then(entry).flatten())
-            .or_else(|| self.js_file(&join(dir, sub)))
-            .or_else(|| self.js_file(&join(&join(dir, "src"), sub)))
+            .or_else(|| self.js_file(typed, &join(dir, sub)))
+            .or_else(|| self.js_file(typed, &join(&join(dir, "src"), sub)))
+    }
+
+    fn js_entry(&self, typed: bool, dir: &str, manifest: &Value) -> Option<String> {
+        ["source", "module", "main", "types"]
+            .iter()
+            .find_map(|k| self.js_file(typed, &join(dir, manifest[*k].as_str()?)))
     }
 
     /// `exports` 값이 가리키는 파일. 조건이 나뉘어 있으면 소스에 가까운 것부터 보고, 모르는 조건은 뒤에 본다.
-    fn exported(&self, dir: &str, v: &Value, star: &str) -> Option<String> {
+    fn exported(&self, typed: bool, dir: &str, v: &Value, star: &str) -> Option<String> {
         if let Some(s) = v.as_str() {
-            return self.js_file(&join(dir, &s.replace('*', star)));
+            return self.js_file(typed, &join(dir, &s.replace('*', star)));
         }
         let all = v.as_object()?;
         let known = ["source", "import", "default", "types", "require"];
@@ -598,11 +628,17 @@ impl Layout {
             .iter()
             .filter(|(k, _)| !known.contains(&k.as_str()) && !k.starts_with('.'))
             .map(|(_, v)| v);
-        first.chain(rest).find_map(|v| self.exported(dir, v, star))
+        first
+            .chain(rest)
+            .find_map(|v| self.exported(typed, dir, v, star))
     }
 
-    fn js_file(&self, base: &str) -> Option<String> {
-        const EXTS: [&str; 9] = ["ts", "tsx", "d.ts", "js", "jsx", "mjs", "cjs", "mts", "cts"];
+    fn js_file(&self, typed: bool, base: &str) -> Option<String> {
+        let exts = if typed {
+            ["ts", "tsx", "d.ts", "js", "jsx", "mjs", "cjs", "mts", "cts"]
+        } else {
+            ["ts", "tsx", "js", "jsx", "mjs", "cjs", "mts", "cts", "d.ts"]
+        };
         if self.files.contains(base) {
             return Some(base.to_owned());
         }
@@ -613,8 +649,8 @@ impl Layout {
         [Some(base), stem.map(|(s, _)| s)]
             .into_iter()
             .flatten()
-            .flat_map(|b| EXTS.iter().map(move |e| format!("{b}.{e}")))
-            .chain(EXTS.iter().map(|e| join(base, &format!("index.{e}"))))
+            .flat_map(|b| exts.iter().map(move |e| format!("{b}.{e}")))
+            .chain(exts.iter().map(|e| join(base, &format!("index.{e}"))))
             .find(|f| self.files.contains(f))
     }
 

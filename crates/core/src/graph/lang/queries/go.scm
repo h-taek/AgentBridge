@@ -35,3 +35,12 @@
 (function_declaration parameters: (parameter_list (variadic_parameter_declaration name: (identifier) @param)))
 (method_declaration parameters: (parameter_list (variadic_parameter_declaration name: (identifier) @param)))
 (func_literal parameters: (parameter_list (variadic_parameter_declaration name: (identifier) @param)))
+(type_alias name: (type_identifier) @name type: (_) @alias) @def.type
+(interface_type (type_elem . (_) @extends .))
+(var_spec name: (identifier) . name: (identifier) value: (expression_list) @values) @vars
+(var_spec name: (identifier) @var type: (_) @type)
+(function_declaration parameters: (parameter_list (variadic_parameter_declaration name: (identifier) @param type: (_) @type)))
+(method_declaration parameters: (parameter_list (variadic_parameter_declaration name: (identifier) @param type: (_) @type)))
+(func_literal parameters: (parameter_list (variadic_parameter_declaration name: (identifier) @param type: (_) @type)))
+(field_declaration !name type: (_) @field @type)
+(call_expression function: (call_expression) arguments: (argument_list) @call.result)

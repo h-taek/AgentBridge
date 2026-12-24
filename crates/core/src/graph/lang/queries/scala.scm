@@ -27,7 +27,6 @@
 (function_definition body: (block (_) @ret .))
 (function_definition body: [(call_expression) (instance_expression)] @ret)
 (function_declaration return_type: (_) @returns)
-(for_expression enumerators: (enumerators (enumerator . (identifier) @var . (_) @value.each)))
 (parameter name: (identifier) @label)
 (parameter default_value: (_)) @optional
 (instance_expression . (type_identifier) @extends (template_body))
@@ -38,6 +37,15 @@
 (repeated_parameter_type) @variadic
 (lambda_expression parameters: (identifier) @param)
 (binding name: (identifier) @param type: (_)? @type)
-(enumerator (tuple_pattern (identifier) @var.part) . (_) @value.each)
 (case_block (case_clause pattern: (tuple_pattern (identifier) @var.part))) @value.case
 (case_block (case_clause pattern: (identifier) @var)) @value.case
+(val_declaration name: (identifier) @field type: (_) @type)
+(var_declaration name: (identifier) @field type: (_) @type)
+(self_type (identifier) (_) @extends)
+(infix_expression left: (_) @recv operator: (identifier) @call)
+(infix_expression left: (_) @recv operator: (operator_identifier) @call)
+(function_definition body: (_) @ret)
+(return_expression (_) @ret)
+(instance_expression (stable_type_identifier (_) @recv (type_identifier) @call .))
+(instance_expression (generic_type type: (stable_type_identifier (_) @recv (type_identifier) @call .)))
+(instance_expression (generic_type type: (_) @extends) (template_body))

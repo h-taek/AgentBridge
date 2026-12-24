@@ -8,3 +8,12 @@
 (binary_operator lhs: (identifier) @assign operator: ["<-" "=" "<<-"] rhs: (_) @value)
 (parameter name: (identifier) @param)
 ((call function: (identifier) @_r arguments: (arguments . argument: (argument value: (_) @ret))) (#eq? @_r "return"))
+(argument name: (identifier) @name value: (function_definition)) @def.method
+(argument name: (identifier) @field value: (_) @value)
+(binary_operator lhs: (parenthesized_expression (function_definition)) operator: ["->" "->>"] rhs: (identifier) @name) @def.function
+(parameter name: (identifier) @param default: (_) @value) @optional
+((binary_operator lhs: (_) operator: "special" @_p rhs: (identifier) @call) (#eq? @_p "%>%"))
+(binary_operator operator: "special" @call)
+((call function: (identifier) @_d arguments: (arguments . argument: (argument value: (string content: (string_content) @call)))) (#eq? @_d "do.call"))
+(argument name: (identifier) @field value: (_) @value)
+(call function: (call) arguments: (arguments) @call.result)

@@ -50,3 +50,4 @@
 (closure_parameters (reference_pattern (tuple_pattern (identifier) @param.part)))
 (macro_invocation macro: (scoped_identifier path: (_) @recv name: (identifier) @call))
 (parameter pattern: "_" @param type: (_) @type)
+(call_expression function: (call_expression) arguments: (arguments) @call.result)

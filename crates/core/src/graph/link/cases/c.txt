@@ -43,3 +43,115 @@ void helper(void) {}
 void t06(int x) { void (*helper[2])(void); helper(); }
 == 기대
 a.c:t06 !> a.c:3
+
+#### 버리는 매크로 인자
+== t.c
+#define IGNORE(x) 0
+#define USE(x) (x)
+int leaf(void) { return 2; }
+int drop_it(void) { return IGNORE(leaf()); }
+int keep_it(void) { return USE(leaf()); }
+== 기대
+t.c:drop_it !> t.c:3
+t.c:keep_it +> t.c:3
+
+#### 구조체와 같은 이름의 함수·괄호 캐스트
+== s.h
+struct stat_it { int a; };
+typedef unsigned long big_t;
+typedef struct stat_it *ref_t;
+int stat_it(int fd, struct stat_it *out);
+== s.c
+#include "s.h"
+int stat_it(int fd, struct stat_it *out) { return 0; }
+== m.c
+#include "s.h"
+void m1(void) { struct stat_it b; stat_it(1, &b); }
+void m2(int x) { big_t y = (big_t)(x); (void)y; }
+void m3(void) { ref_t (*getter)(int); (void)getter; }
+== 기대
+m.c:m1 => s.c:2
+m.c:m2 ->
+m.c:m3 ->
+
+#### __attribute__ 안
+== a.c
+char *format(char *fmt, ...) { return fmt; }
+void fatal(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
+void other(void) {}
+== 기대
+a.c: ->
+
+#### 플랫폼 폴더
+== include/api.h
+void api_close(int h);
+== src/unix/core.c
+#include "../../include/api.h"
+void api_close(int h) {}
+== src/win/core.c
+#include "../../include/api.h"
+void api_close(int h) {}
+== test/t.c
+#include "../include/api.h"
+void t(void) { api_close(1); }
+== 기대
+test/t.c:t => src/unix/core.c:2, src/win/core.c:2
+
+#### 문법마다 하나씩
+== a.c
+#include <stdlib.h>
+typedef struct item { int n; struct item *next; void (*cb)(int); } item_t;
+typedef void (*handler)(int);
+static void own(int x) {}
+static void other(int x) {}
+item_t *mk(void) { return malloc(1); }
+int (*getf(void))(int) { return 0; }
+void direct(void) { own(1); }
+void fp(void) { void (*f)(int) = own; f(1); }
+void fpt(void) { handler f = own; f(1); }
+void fpa(void) { handler f = &own; (*f)(1); }
+void fld(void) { item_t it; it.cb = own; it.cb(1); }
+void desig(void) { item_t it = { .cb = own }; it.cb(1); }
+void arrf(void) { handler hs[] = { own, other }; hs[0](1); }
+void pass(handler h) { h(1); }
+void usepass(void) { pass(own); }
+void tern(int c) { (c ? own : other)(1); }
+void sz(void) { int x = sizeof(item_t); own(sizeof x); }
+void mac(void) { if (1) own(2); else other(2); }
+void cast(void) { ((item_t *)mk())->n = 1; }
+void comma(void) { own(1), other(2); }
+void sw(int k) { switch (k) { case 1: own(1); break; default: other(1); } }
+void lbl(void) { goto x; x: own(1); }
+int knr(a) int a; { own(a); return 1; }
+== 기대
+a.c:direct +> a.c:4
+a.c:fp +> a.c:4
+a.c:fpt +> a.c:4
+a.c:fpa +> a.c:4
+a.c:fld +> a.c:4
+a.c:desig +> a.c:4
+a.c:pass +> a.c:4
+a.c:tern +> a.c:4, a.c:5
+a.c:sz +> a.c:4
+a.c:mac +> a.c:4, a.c:5
+a.c:cast +> a.c:6
+a.c:comma +> a.c:4, a.c:5
+a.c:sw +> a.c:4, a.c:5
+a.c:lbl +> a.c:4
+a.c:knr +> a.c:4
+
+#### 매크로를 앞에 붙인 생성자
+== a.h
+struct V { int data() const { return 1; } };
+struct B {
+  int* data;
+  FMT_CONSTEXPR20 B()
+      : data(alloc(3)) {}
+  FMT_CONSTEXPR20 ~B() { drop(data); }
+  int n() { return 1; }
+};
+int go(B& b) { return b.n(); }
+== 기대
+a.h: !> a.h:1
+a.h:B !> a.h:1
+a.h:go => a.h:7

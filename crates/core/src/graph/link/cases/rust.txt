@@ -273,3 +273,349 @@ fn t28(o: Vec<A>) { for P { item, .. } in o { item.run(); } }
 == 기대
 src/lib.rs:t04 src/lib.rs:t05 src/lib.rs:t06 src/lib.rs:t07 src/lib.rs:t08 src/lib.rs:t09 src/lib.rs:t11 src/lib.rs:t13 src/lib.rs:t15 src/lib.rs:t16 src/lib.rs:t19 src/lib.rs:t20 src/lib.rs:t21 src/lib.rs:t22 src/lib.rs:t25 src/lib.rs:t26 src/lib.rs:t27 src/lib.rs:t28 !> src/lib.rs:3
 src/lib.rs:t04 src/lib.rs:t05 src/lib.rs:t06 src/lib.rs:t08 src/lib.rs:t09 src/lib.rs:t13 src/lib.rs:t15 src/lib.rs:t19 src/lib.rs:t20 src/lib.rs:t21 src/lib.rs:t26 +> src/lib.rs:2
+
+#### 연관 타입 Ok·Err
+== src/lib.rs
+use std::str::FromStr;
+pub struct Num(i32);
+impl FromStr for Num {
+    type Err = String;
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        if s.is_empty() { return Err("empty".into()); }
+        Ok(Num(1))
+    }
+}
+pub trait Ser { type Ok; fn put(&self) -> Result<Self::Ok, String>; }
+impl Ser for Num {
+    type Ok = ();
+    fn put(&self) -> Result<(), String> { Ok(()) }
+}
+pub fn other(x: i32) -> Result<i32, String> { if x > 0 { Ok(x) } else { Err("neg".into()) } }
+== 기대
+src/lib.rs:from_str => src/lib.rs:2
+src/lib.rs:put ->
+src/lib.rs:other ->
+
+#### 껍질의 메서드
+== src/main.rs
+use std::cell::Cell;
+use std::sync::Arc;
+struct Item;
+impl Item {
+    fn new() -> Item { Item }
+    fn set(&self, i: Item) {}
+    fn clone(&self) -> Item { Item }
+    fn run(&self) {}
+}
+fn w1(c: Cell<Item>) { c.set(Item::new()); }
+fn w2(a: Arc<Item>) { let b = a.clone(); b.run(); }
+== 기대
+src/main.rs:w1 !> src/main.rs:6
+src/main.rs:w2 !> src/main.rs:7
+src/main.rs:w2 +> src/main.rs:8
+
+#### 매크로 안의 mod·use
+== src/lib.rs
+macro_rules! cfg_os { ($($item:item)*) => { $( #[cfg(any(unix, windows))] $item )* } }
+cfg_os! {
+    mod sys;
+    pub use sys::open_all;
+}
+pub fn run() { open_all(); }
+== src/sys.rs
+pub fn open_all() {}
+== 기대
+src/lib.rs:run +> src/sys.rs:1
+
+#### 모두에게 붙인 트레이트의 메서드
+== Cargo.toml
+[package]
+name = "ray"
+== src/lib.rs
+pub mod iter;
+pub mod prelude { pub use crate::iter::ParRef; }
+== src/iter.rs
+pub trait ParRef<'d> { type It;
+  fn par_it(&'d self) -> Self::It;
+}
+impl<'d, I: 'd + ?Sized> ParRef<'d> for I { type It = u8;
+  fn par_it(&'d self) -> u8 { 1 }
+}
+== tests/t.rs
+use ray::prelude::*;
+fn t() { let v: Vec<u8> = Vec::new(); v.par_it(); }
+== 기대
+tests/t.rs:t +> src/iter.rs:2
+
+#### 문법마다 하나씩
+== src/lib.rs
+use std::collections::HashMap;
+use std::rc::Rc;
+use std::ops::Add;
+#[derive(Clone)]
+pub struct A { pub n: i32 }
+impl A {
+    pub fn new() -> Self { Self { n: 1 } }
+    pub fn run(&self) {}
+    pub fn next(&self) -> A { A::new() }
+    pub fn me(&self) -> &Self { self }
+    pub fn opt(&self) -> Option<A> { None }
+    pub fn res(&self) -> Result<A, String> { Ok(A::new()) }
+    pub fn boxed(self) -> Box<Self> { Box::new(self) }
+    const K: A = A { n: 1 };
+}
+impl Default for A { fn default() -> Self { A::new() } }
+impl Add for A { type Output = A; fn add(self, o: A) -> A { o } }
+pub trait Tr { fn go(&self) {} fn req(&self); }
+impl Tr for A { fn req(&self) {} }
+pub struct W { a: A, xs: Vec<A>, m: HashMap<String, A>, rc: Rc<A>, o: Option<Box<A>> }
+pub struct Tup(A, i32);
+pub enum E { One(A), Two { a: A } }
+fn own(a: &A) {}
+fn q(a: A) -> Option<()> { a.opt()?.run(); None }
+fn unw(a: A) { a.opt().unwrap().run(); }
+fn exp(a: A) { a.res().expect("x").run(); }
+fn ifl(a: A) { if let Some(x) = a.opt() { x.run(); } }
+fn whl(a: A) { while let Some(x) = a.opt() { x.run(); } }
+fn le(a: A) { let Some(x) = a.opt() else { return }; x.run(); }
+fn mat(e: E) { match e { E::One(a) => a.run(), E::Two { a } => a.run() } }
+fn mat2(a: A) { let x = match 1 { 1 => A::new(), _ => A::new() }; x.run(); }
+fn ifx(c: bool) { let x = if c { A::new() } else { A::new() }; x.run(); }
+fn blk() { let x = { let y = A::new(); y }; x.run(); }
+fn refx(a: &A) { (&a).run(); (*a).run(); }
+fn idx(w: &W) { w.xs[0].run(); }
+fn it(w: &W) { for x in &w.xs { x.run(); } }
+fn it2(w: &W) { for x in w.xs.iter() { x.run(); } }
+fn it3(w: &W) { w.xs.iter().for_each(|x| x.run()); }
+fn it4(w: &W) { w.xs.iter().map(|x| x.next()).for_each(|x| x.run()); }
+fn it5(w: &W) { w.xs.first().unwrap().run(); }
+fn mp(w: &W) { w.m["a"].run(); w.m.get("a").unwrap().run(); }
+fn mp2(w: &W) { for (_, v) in &w.m { v.run(); } }
+fn rc(w: &W) { w.rc.run(); }
+fn ob(w: &W) { w.o.as_ref().unwrap().run(); }
+fn tup(t: Tup) { t.0.run(); let Tup(a, _) = t; a.run(); }
+fn dst(w: W) { let W { a, .. } = w; a.run(); }
+fn plus(a: A, b: A) { (a + b).run(); }
+fn def() { let a: A = Default::default(); a.run(); }
+fn def2() { A::default().run(); }
+fn strct() { let a = A { n: 1 }; a.run(); }
+fn dynt(t: &dyn Tr) { t.go(); }
+fn impt(t: impl Tr) { t.go(); }
+fn gen<T: Tr>(t: T) { t.go(); }
+fn wh<T>(t: T) where T: Tr { t.go(); }
+fn ufcs(a: A) { A::run(&a); Tr::go(&a); <A as Tr>::req(&a); }
+fn fnref(xs: Vec<A>) { xs.iter().for_each(own); }
+fn fnref2(xs: Vec<A>) { xs.iter().for_each(A::run); }
+fn cl() { let f = |a: A| a.run(); f(A::new()); }
+fn k() { A::K.run(); }
+fn turbo() { let v = Vec::<A>::new(); v[0].run(); }
+fn arr() { let v = vec![A::new()]; v[0].run(); }
+fn col(xs: Vec<A>) { let ys: Vec<A> = xs.into_iter().collect(); ys[0].run(); }
+fn cln(a: &A) { a.clone().run(); }
+fn blkun(a: A) { unsafe { a.run(); } }
+fn nested() { fn inner() {} inner(); }
+fn bx(a: A) { a.boxed().run(); }
+fn mem(a: &mut A) { std::mem::replace(a, A::new()).run(); }
+fn asy(a: A) { let f = async move { a.run(); }; }
+static G: A = A { n: 1 };
+fn glob() { G.run(); }
+== 기대
+src/lib.rs:q +> src/lib.rs:8
+src/lib.rs:unw +> src/lib.rs:8
+src/lib.rs:exp +> src/lib.rs:8
+src/lib.rs:ifl +> src/lib.rs:8
+src/lib.rs:whl +> src/lib.rs:8
+src/lib.rs:le +> src/lib.rs:8
+src/lib.rs:mat +> src/lib.rs:8
+src/lib.rs:mat2 +> src/lib.rs:8
+src/lib.rs:ifx +> src/lib.rs:8
+src/lib.rs:blk +> src/lib.rs:8
+src/lib.rs:refx +> src/lib.rs:8
+src/lib.rs:idx +> src/lib.rs:8
+src/lib.rs:it +> src/lib.rs:8
+src/lib.rs:it2 +> src/lib.rs:8
+src/lib.rs:it3 +> src/lib.rs:8
+src/lib.rs:it4 +> src/lib.rs:8
+src/lib.rs:it5 +> src/lib.rs:8
+src/lib.rs:mp +> src/lib.rs:8
+src/lib.rs:mp2 +> src/lib.rs:8
+src/lib.rs:rc +> src/lib.rs:8
+src/lib.rs:ob +> src/lib.rs:8
+src/lib.rs:tup +> src/lib.rs:8
+src/lib.rs:dst +> src/lib.rs:8
+src/lib.rs:plus +> src/lib.rs:8
+src/lib.rs:def +> src/lib.rs:8
+src/lib.rs:def2 +> src/lib.rs:8
+src/lib.rs:strct +> src/lib.rs:8
+src/lib.rs:dynt +> src/lib.rs:18
+src/lib.rs:impt +> src/lib.rs:18
+src/lib.rs:gen +> src/lib.rs:18
+src/lib.rs:wh +> src/lib.rs:18
+src/lib.rs:ufcs +> src/lib.rs:18, src/lib.rs:19, src/lib.rs:8
+src/lib.rs:fnref +> src/lib.rs:23
+src/lib.rs:fnref2 +> src/lib.rs:8
+src/lib.rs:cl +> src/lib.rs:8
+src/lib.rs:k +> src/lib.rs:8
+src/lib.rs:turbo +> src/lib.rs:8
+src/lib.rs:arr +> src/lib.rs:8
+src/lib.rs:col +> src/lib.rs:8
+src/lib.rs:cln +> src/lib.rs:8
+src/lib.rs:blkun +> src/lib.rs:8
+src/lib.rs:nested +> src/lib.rs:65
+src/lib.rs:bx +> src/lib.rs:8
+src/lib.rs:mem +> src/lib.rs:8
+src/lib.rs:asy +> src/lib.rs:8
+src/lib.rs:glob +> src/lib.rs:8
+
+#### 펼친 매크로
+== src/lib.rs
+macro_rules! cfg_net { ($($i:item)*) => { $($i)* } }
+cfg_net! {
+  mod sys;
+}
+fn run() { sys::go(); }
+== src/sys.rs
+pub fn go() {}
+== 기대
+src/lib.rs:run +> src/sys.rs:1
+src/lib.rs: +> src/lib.rs:1
+
+#### 필드 읽기는 함수를 넘긴 것이 아니다
+== a.rs
+struct S { printer: u8, m: u8 }
+impl S { fn printer(&self) -> u8 { 1 }
+  fn go(&mut self) { let (a, printer) = (&mut self.m, &mut self.printer); sp(a, printer); } }
+fn sp(a: &mut u8, b: &mut u8) {}
+== b.swift
+class P { let data: Int = 1
+  func data(h: (Int) -> Void) { h(data) }
+  func run() { use(data) }
+  func use(_ x: Int) {}
+}
+== c.cpp
+struct F { int out; void nan() { cp("n", out); } void cp(const char* a, int b) {} };
+struct G : F { int out() const { return 1; }
+  void n2() { cp("x", out_); } int out_; };
+== D.h
+@interface AF : NSObject
+@property NSURL *url2;
+@end
+== D.m
+#import "D.h"
+@implementation AF
+- (NSURL *)url2 { return nil; }
+- (void)t { [self go:self.url2]; }
+- (void)go:(NSURL *)u { [NSReq make:u]; }
+@end
+== 기대
+a.rs:go !> a.rs:2
+b.swift:run !> b.swift:2
+c.cpp:nan !> c.cpp:2
+D.m:go !> D.m:3
+
+#### 조건마다 다른 파일
+== src/lib.rs
+mod sys;
+mod io;
+pub struct Reg { sel: sys::Sel }
+impl Reg { pub fn sel(&self) -> &sys::Sel { &self.sel } }
+== src/sys/mod.rs
+#[cfg(unix)]
+mod unix;
+#[cfg(unix)]
+pub use self::unix::*;
+#[cfg(windows)]
+mod windows;
+#[cfg(windows)]
+pub use self::windows::*;
+== src/sys/unix/mod.rs
+#[cfg_attr(target_os = "linux", path = "sel/epoll.rs")]
+#[cfg_attr(target_os = "macos", path = "sel/kq.rs")]
+mod selector;
+pub use self::selector::*;
+== src/sys/unix/sel/epoll.rs
+pub struct Sel;
+impl Sel { pub fn reg(&self) {} }
+== src/sys/unix/sel/kq.rs
+pub struct Sel;
+impl Sel { pub fn reg(&self) {} }
+== src/sys/windows.rs
+pub struct Sel;
+impl Sel { pub fn reg(&self) {} }
+== src/io.rs
+use crate::Reg;
+#[cfg(unix)]
+fn go(r: &Reg) { r.sel().reg(); }
+#[cfg(windows)]
+fn gw(r: &Reg) { r.sel().reg(); }
+== 기대
+src/io.rs:go !> src/sys/windows.rs:2
+src/io.rs:go +> src/sys/unix/sel/epoll.rs:2, src/sys/unix/sel/kq.rs:2
+src/io.rs:gw +> src/sys/windows.rs:2
+src/io.rs:gw !> src/sys/unix/sel/epoll.rs:2, src/sys/unix/sel/kq.rs:2
+
+#### 조건마다 다르게 들여온 이름
+== src/lib.rs
+#[cfg(unix)]
+mod u;
+#[cfg(windows)]
+mod w;
+#[path = "v1.rs"]
+mod v;
+use self::v::shut;
+pub fn gs() { shut() }
+#[cfg(unix)]
+use u::open;
+#[cfg(windows)]
+use w::open;
+pub fn go() { open() }
+#[cfg(unix)]
+pub fn gu() { open() }
+== src/u.rs
+pub fn open() {}
+== src/w.rs
+pub fn open() {}
+== src/v1.rs
+pub fn shut() {}
+== 기대
+src/lib.rs:gs => src/v1.rs:1
+src/lib.rs:go => src/u.rs:1, src/w.rs:1
+src/lib.rs:gu => src/u.rs:1
+
+#### 조건마다 다르게 모두 내놓은 이름
+== src/lib.rs
+mod a;
+mod b;
+mod s;
+fn t1(x: &s::Sel) { x.reg(); }
+fn t3() { s::f(); }
+== src/s.rs
+#[cfg(unix)]
+pub use crate::a::*;
+#[cfg(windows)]
+pub use crate::b::*;
+== src/a.rs
+pub struct Sel;
+impl Sel { pub fn reg(&self) {} }
+pub fn f() {}
+== src/b.rs
+pub struct Sel;
+impl Sel { pub fn reg(&self) {} }
+pub fn f() {}
+== 기대
+src/lib.rs:t1 => src/a.rs:2, src/b.rs:2
+src/lib.rs:t3 => src/a.rs:3, src/b.rs:3
+
+#### 연산자
+== a.rs
+use std::ops::{Add, Index};
+struct A;
+impl Add for A { type Output = A; fn add(self, b: A) -> A { b } }
+impl Index<usize> for A { type Output = u8; fn index(&self, i: usize) -> &u8 { &0 } }
+fn plus(a: A, b: A) { a + b; }
+fn idx(a: &A) { a[1]; }
+fn non(a: u8, v: Vec<A>) { a + 1; v[0]; }
+== 기대
+a.rs:plus => a.rs:3
+a.rs:idx => a.rs:4
+a.rs:non ->

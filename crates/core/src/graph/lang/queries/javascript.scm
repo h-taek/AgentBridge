@@ -34,9 +34,10 @@
 (assignment_expression left: (member_expression object: (this) property: [(property_identifier) (private_property_identifier)] @field) right: (_) @value)
 (return_statement (_) @ret)
 (arrow_function body: (_) @ret)
-(for_in_statement left: (identifier) @var)
-(for_in_statement left: (identifier) @var operator: "of" right: (_) @value.each)
-(for_in_statement left: (array_pattern (identifier) @var.part) operator: "of" right: (_) @value.each)
+(for_in_statement kind: _ left: (identifier) @var)
+(for_in_statement kind: _ left: (identifier) @var operator: "of" right: (_) @value.each)
+(for_in_statement !kind left: (identifier) @assign operator: "of" right: (_) @value.each)
+(for_in_statement kind: _ left: (array_pattern (identifier) @var.part) operator: "of" right: (_) @value.each)
 (pair key: (property_identifier) @field value: (_) @value)
 (object (shorthand_property_identifier) @field @value)
 (export_statement value: (_) @export)
@@ -48,3 +49,10 @@
 ((assignment_expression left: (member_expression object: (identifier) @field.of property: [(property_identifier) (private_property_identifier)] @field) right: (_) @value) (#not-any-of? @field.of "exports" "module" "window" "globalThis" "self"))
 (method_definition "get" @getter name: (_) @name) @def.function
 (return_statement (function_expression name: (_) @name) @def.function)
+(class name: (_) @name) @def.class
+(augmented_assignment_expression left: (identifier) @assign) @value
+(yield_expression (_) @gen)
+(decorator (identifier) @call)
+(call_expression function: (parenthesized_expression (ternary_expression consequence: (identifier) @call)))
+(call_expression function: (parenthesized_expression (ternary_expression alternative: (identifier) @call)))
+(call_expression function: (call_expression) arguments: (arguments) @call.result)

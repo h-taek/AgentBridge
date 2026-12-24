@@ -33,8 +33,8 @@
 (try_statement (type) @type . (catch_clause exception: (identifier) @var))
 (cascade . (_) @recv (cascade_section (cascade_call_expression property: (identifier) @call)))
 (function_body "=>" (_) @ret)
-(constructor_signature (identifier) @alias "." (identifier) @name) @def.function
-(factory_constructor_signature (identifier) @alias "." (identifier) @name) @def.function
+(declaration [(constructor_signature (identifier) @alias "." (identifier) @name) (constant_constructor_signature (identifier) @alias "." (identifier) @name)]) @def.function
+(method_declaration signature: (method_signature [(constructor_signature (identifier) @alias "." (identifier) @name) (factory_constructor_signature (identifier) @alias "." (identifier) @name)])) @def.function
 (call_expression function: (instantiation_expression function: (identifier) @call))
 (call_expression function: (instantiation_expression function: (member_expression object: (_) @recv property: (identifier) @call)))
 (assignment_expression left: (assignable_expression . (identifier) @assign .) right: (_) @value)
@@ -46,3 +46,18 @@
 (formal_parameter_list (formal_parameter . (identifier) @param .))
 (formal_parameter_list (optional_formal_parameters (formal_parameter . (identifier) @param .)))
 (call_expression function: (member_expression . "super" @recv property: (identifier) @call))
+(getter_signature return_type: (_) @returns)
+(method_declaration signature: (method_signature (operator_signature "operator" @name))) @def.function
+(operator_signature return_type: (_) @returns)
+(type_alias . (type_identifier) @name (type) @alias) @def.type
+(mixin_declaration (type) @extends)
+(call_expression function: (static_member_shorthand (identifier) @call.short))
+(constructor_invocation type: (type_identifier) @recv constructor: (identifier) @call)
+(constructor_invocation type: (type_identifier) @call !constructor)
+(initializers (initializer_list_entry "super" . "." . (identifier) @call.super))
+(for_element name: (identifier) @var value: (_) @value.each)
+(static_final_declaration name: (identifier) @var value: (_) @value)
+(top_level_variable_declaration type: (_) @type (_ (static_final_declaration name: (identifier) @var)))
+(top_level_variable_declaration type: (_) @type (_ (initialized_identifier name: (identifier) @var value: (_)? @value)))
+(enum_entry name: (identifier) @field.case)
+(call_expression function: (call_expression) arguments: (arguments) @call.result)

@@ -36,7 +36,7 @@ impl Types {
         self.given.len() > 1 && self.names.iter().any(|n| is_pair(n))
     }
 
-    fn list(of: Types) -> Types {
+    pub(super) fn list(of: Types) -> Types {
         Types {
             inner: of.wrapped(),
             ..Types::named("[]")
@@ -122,6 +122,13 @@ impl<'a> Linker<'a> {
             };
         }
         if o.targets.is_empty() {
+            // Ruby의 `x.tap { |y| … }`은 x를 그대로 넘긴다.
+            if self.family(f) == "ruby"
+                && at == 0
+                && matches!(r.name.as_str(), "tap" | "then" | "yield_self")
+            {
+                return o.recv.clone();
+            }
             return self.std_hands(f, r, &o, arg, at, depth);
         }
         let mut t = Types::default();
@@ -161,7 +168,8 @@ impl<'a> Linker<'a> {
                 }
             }
             // `&block`은 마지막 매개변수다.
-            def.params.last().copied()
+            let last = def.params.last().copied();
+            last.filter(|p| facts.slots[*p].block)
         } else {
             let on_type = o.on_type && def.kind == DefKind::Method;
             self.param_for(def, tf, r, arg, on_type)
@@ -198,7 +206,7 @@ impl<'a> Linker<'a> {
     }
 
     /// 함수 타입 `ty`의 `at`째 매개변수의 타입과 그것을 적은 곳.
-    fn function_param(
+    pub(super) fn function_param(
         &self,
         f: usize,
         place: usize,
@@ -243,7 +251,7 @@ impl<'a> Linker<'a> {
     }
 
     /// 부른 함수에 적힌 타입 `ty`가 이 호출에서 뜻하는 것. 형 매개변수면 앞에 붙은 것과 인자에서 알아낸다.
-    fn in_call(
+    pub(super) fn in_call(
         &self,
         (tf, td): DefId,
         f: usize,
@@ -268,19 +276,34 @@ impl<'a> Linker<'a> {
         if ty.trim_start_matches('\'') != name {
             // `List<T>`처럼 감싼 것 안의 T.
             let mut t = self.type_named(g, place, ty);
-            let v = self.inferred((tf, td), f, r, o, name, depth);
+            let args = ty.split_once('<').and_then(|(_, a)| a.strip_suffix('>'));
+            let Some(args) = args.filter(|a| depth < MAX_DEPTH && !a.contains('|')) else {
+                if t.ours.is_empty() {
+                    t.inner = self.inferred((tf, td), f, r, o, name, depth).wrapped();
+                }
+                return t;
+            };
+            // 타입은 그대로고 형 인자만 이 호출에서 정해진다.
+            let given: Vec<Types> = split_top(args, ',')
+                .into_iter()
+                .map(
+                    |a| match def.generics.iter().any(|n| !n.is_empty() && mentions(a, n)) {
+                        true => self.in_call((tf, td), f, r, o, (g, place, a), depth + 1),
+                        false => self.type_named(g, place, a),
+                    },
+                )
+                .collect();
             if t.ours.is_empty() {
-                t.inner = v.wrapped();
-            } else {
-                t.guessed = true;
+                t.inner = given.last().cloned().and_then(Types::wrapped);
             }
+            t.given = given;
             return t;
         }
         self.inferred((tf, td), f, r, o, name, depth)
     }
 
     /// 형 매개변수 `name`이 이 호출에서 무엇인가.
-    fn inferred(
+    pub(super) fn inferred(
         &self,
         (tf, td): DefId,
         f: usize,
@@ -290,6 +313,11 @@ impl<'a> Linker<'a> {
         depth: usize,
     ) -> Types {
         let def = self.def((tf, td));
+        // 적어 준 형 인자.
+        let nth = def.generics.iter().position(|g| g == name);
+        if let Some(g) = nth.and_then(|i| r.given.get(i)).filter(|g| !g.is_empty()) {
+            return self.type_named(f, r.place, g);
+        }
         if let Some(t) = def
             .ext
             .as_deref()
@@ -298,8 +326,9 @@ impl<'a> Linker<'a> {
             return t;
         }
         let slots = &self.files[tf].facts.slots;
+        let mut best: Option<Types> = None;
         for (i, a) in r.args.iter().enumerate() {
-            let p = self.param_for(def, tf, r, i, false);
+            let p = self.param_for(def, tf, r, i, o.on_type && def.kind == DefKind::Method);
             let Some(ty) = p.and_then(|p| slots[p].ty.as_deref()) else {
                 continue;
             };
@@ -308,10 +337,14 @@ impl<'a> Linker<'a> {
             }
             let have = self.eval(f, r.place, &a.value, depth + 1);
             if let Some(t) = find_in(ty, &have, name, 0) {
-                return t;
+                // 이름이 같은 것을 여러 인자에서 정하면 아는 것으로 정한다.
+                if !t.unknown {
+                    return t;
+                }
+                best = best.or(Some(t));
             }
         }
-        Types::unknown()
+        best.unwrap_or_else(Types::unknown)
     }
 
     /// 기본 함수가 넘겨받은 함수에 넘기는 값.
@@ -486,7 +519,21 @@ impl<'a> Linker<'a> {
             Gives::Values if family == "js" => t.clone(),
             Gives::Mapped | Gives::Flat => {
                 let mut v = Types::default();
+                for e in &r.gives {
+                    v.merge(self.eval(f, r.place, e, depth + 1));
+                }
                 for a in &r.args {
+                    if let Expr::Path(p) = &a.value
+                        && let Some(n) = p.strip_prefix("&:")
+                    {
+                        // `xs.map(&:name)`
+                        let of = self.each(f, t.clone());
+                        v.merge(
+                            self.operator(&of, n, depth + 1)
+                                .unwrap_or_else(Types::unknown),
+                        );
+                        continue;
+                    }
                     if a.gives.is_empty() {
                         let of = self.function_value(f, r.place, &a.value)?;
                         for d in &of {
@@ -525,6 +572,94 @@ impl<'a> Linker<'a> {
         out.guessed |= t.guessed;
         out.passed |= t.passed;
         Some(out)
+    }
+
+    /// 기본 함수가 만들어 준 것(`List.of(a)`, `Some(a)`, `std::move(a)`). 표에 없으면 `None`.
+    pub(super) fn std_made(&self, f: usize, r: &Ref, o: &Outcome, depth: usize) -> Option<Types> {
+        if depth > MAX_DEPTH || o.recv.has_ours() {
+            return None;
+        }
+        let nth = |i: usize| {
+            r.args.get(i).map_or_else(Types::unknown, |a| {
+                self.eval(f, r.place, &a.value, depth + 1)
+            })
+        };
+        let all = || {
+            let mut t = Types::default();
+            for i in 0..r.args.len() {
+                t.merge(nth(i));
+            }
+            t
+        };
+        let (family, name) = (self.family(f), r.name.as_str());
+        let of = match &r.recv {
+            Some(Expr::Path(p)) => {
+                let p = p.trim_end_matches(':');
+                Some(p.rsplit(['.', ':']).next().unwrap_or(p))
+            }
+            Some(_) => return None,
+            None => None,
+        };
+        if of.is_none()
+            && !o.foreign
+            && !is_builtin(family, name)
+            && !name.starts_with(char::is_uppercase)
+            && self.files[f].lang.name != "kotlin"
+        {
+            return None;
+        }
+        Some(match (family, of, name) {
+            _ if r.args.is_empty() => return None,
+            ("c", Some("std"), "move" | "forward" | "ref" | "cref" | "as_const" | "exchange") => {
+                nth(0)
+            }
+            ("rust", Some("mem"), "replace" | "take") => nth(0),
+            ("js", Some("Promise"), "all" | "allSettled") => {
+                // 저마다의 약속을 푼 것들의 목록을 약속한다.
+                let each = self.each(f, self.each(f, nth(0)));
+                Types {
+                    inner: Types::list(each).wrapped(),
+                    ..Types::named("Promise")
+                }
+            }
+            ("js", Some("Promise"), "resolve") | ("python", _, "create_task" | "ensure_future") => {
+                Types {
+                    inner: nth(0).wrapped(),
+                    ..Types::named("Promise")
+                }
+            }
+            ("js", Some("Array"), "from" | "of") => Types::list(self.each(f, nth(0))),
+            (
+                "jvm",
+                Some("List" | "Set" | "Stream" | "Arrays" | "ImmutableList" | "ImmutableSet"),
+                "of" | "asList",
+            ) => Types::list(all()),
+            (
+                "jvm",
+                Some("Optional" | "Mono" | "Flux" | "Single" | "Observable"),
+                "of" | "ofNullable" | "just",
+            ) => Types {
+                inner: nth(0).wrapped(),
+                ..Types::named("Option")
+            },
+            ("jvm", Some("Collections"), "singletonList" | "singleton") => Types::list(nth(0)),
+            (
+                "jvm",
+                None,
+                "listOf" | "mutableListOf" | "setOf" | "mutableSetOf" | "arrayOf" | "arrayListOf"
+                | "sequenceOf" | "listOfNotNull" | "hashSetOf" | "linkedSetOf" | "List" | "Seq"
+                | "Set" | "Vector" | "Array" | "IndexedSeq" | "Iterator",
+            ) => Types::list(all()),
+            (
+                "jvm",
+                None,
+                "Some" | "Option" | "Try" | "Future" | "Success" | "Right" | "flowOf",
+            ) => Types {
+                inner: nth(0).wrapped(),
+                ..Types::named("Option")
+            },
+            _ => return None,
+        })
     }
 
     /// 앞에 아무것도 없이 부른 기본 함수(`enumerate(xs)`, `array_values($xs)`)가 돌려주는 것. 표에 없으면 `None`.
@@ -584,6 +719,7 @@ impl<'a> Linker<'a> {
         let r = &self.files[f].facts.refs[call];
         for (i, a) in r.args.iter().enumerate() {
             if !a.gives.is_empty()
+                || !a.refers
                 || !matches!(
                     a.value,
                     Expr::Def(..) | Expr::Path(_) | Expr::Field(..) | Expr::Slot(..)

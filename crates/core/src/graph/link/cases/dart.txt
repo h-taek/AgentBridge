@@ -149,3 +149,204 @@ class S {
 == 기대
 a.dart:t01 a.dart:t03 a.dart:t04 a.dart:t05 a.dart:t06 a.dart:t07 a.dart:t08 a.dart:t09 a.dart:t10 a.dart:t11 a.dart:t12 a.dart:t13 a.dart:t14 a.dart:t15 a.dart:t16 a.dart:t17 a.dart:t19 a.dart:t20 a.dart:t21 a.dart:t22 a.dart:t23 a.dart:t24 a.dart:t25 a.dart:t26 a.dart:t30 !> a.dart:2
 a.dart:t01 a.dart:t03 a.dart:t04 a.dart:t06 a.dart:t07 a.dart:t08 a.dart:t12 a.dart:t24 a.dart:t26 +> a.dart:1
+
+#### 마지막 mixin이 먼저
+== a.dart
+class P { void run() {} }
+mixin T { void run() {} }
+mixin U { void run() {} }
+class A extends P with T {}
+class B with T, U {}
+void test(A a) { a.run(); }
+void test2(B b) { b.run(); }
+== 기대
+a.dart:test => a.dart:2
+a.dart:test2 => a.dart:3
+
+#### 접두사와 show hide
+== t.dart
+import 'a.dart' as api hide pick;
+import 'b.dart' as api show pick;
+void use() { api.pick(); }
+== a.dart
+void pick() {}
+void other() {}
+== b.dart
+void pick() {}
+== 기대
+t.dart:use => b.dart:1
+
+#### 호출 가능 객체와 제네릭 생성자
+== t.dart
+class Runner { void call() {} }
+void invoke(Runner r) { r(); }
+class Box<T> {
+  Box.of();
+  void run() {}
+}
+class Other { void run() {} }
+void use() { final box = Box<int>.of(); box.run(); }
+== 기대
+t.dart:invoke => t.dart:1
+t.dart:use +> t.dart:4, t.dart:5
+
+#### super._()와 mixin on
+== t.dart
+class A { A._(); }
+class B extends A { B._() : super._(); }
+class Base { void hit() {} }
+mixin Extra on Base { void test() { super.hit(); } }
+== 기대
+t.dart:_ +> t.dart:1
+t.dart:test => t.dart:3
+
+#### 다른 파일의 최상위 값
+== lib.dart
+class A { void run() {} }
+class B { void run() {} }
+final A a = A();
+final c = A();
+== caller.dart
+import 'lib.dart';
+void call() { a.run(); }
+void call2() { c.run(); }
+== 기대
+caller.dart:call => lib.dart:1
+caller.dart:call2 => lib.dart:1
+
+#### 문법마다 하나씩
+== t.dart
+class A {
+  A();
+  A.named();
+  factory A.fac() => A();
+  void run() {}
+  A next() => this;
+  A get got => this;
+  static A make() => A();
+  A operator [](int i) => this;
+  Future<A> later() async => this;
+}
+class B extends A {
+  B() : super.named();
+  B.two() : this();
+  final A f = A();
+  late final A l;
+  @override
+  void run() { super.run(); }
+}
+mixin M on A { void mix() { run(); } }
+extension X on A { void ext() {} }
+enum Color { red, blue; void paint() {} }
+typedef Al = A;
+abstract class Abs { void ab(); }
+void helper() {}
+void cast(Object x) { (x as A).run(); }
+void isa(Object x) { if (x is A) x.run(); }
+void isn(Object x) { if (x is! A) return; x.run(); }
+void nn(A? a) { a!.run(); }
+void safe(A? a) { a?.run(); }
+void coal(A? a, A b) { (a ?? b).run(); }
+void tern(bool c, A a, A b) { (c ? a : b).run(); }
+void casc(A a) { a..run()..next(); }
+void getr(A a) { a.got.run(); }
+void idx(A a) { a[0].run(); }
+void lst(List<A> xs) { xs[0].run(); xs.first.run(); }
+void mp(Map<String, A> m) { m['a']!.run(); }
+void fe(List<A> xs) { xs.forEach((x) { x.run(); }); }
+void tear(List<A> xs) { xs.forEach(own); }
+void own(A a) {}
+void ctear() { final f = A.new; f().run(); }
+void sttear() { final f = A.make; f().run(); }
+void nmd() { A.named().run(); }
+void fac() { A.fac().run(); }
+void ext(A a) { a.ext(); }
+void enm() { Color.red.paint(); }
+void al(Al a) { a.run(); }
+void fld(B b) { b.f.run(); b.l.run(); }
+void aw(A a) async { (await a.later()).run(); }
+void rec() { final (a, b) = (A(), 1); a.run(); }
+void pat(Object x) { switch (x) { case A a: a.run(); } }
+void swx(int i) { final a = switch (i) { 1 => A(), _ => A() }; a.run(); }
+void ifc(Object x) { if (x case A a) a.run(); }
+void gen<T extends A>(T t) { t.run(); }
+void vr() { var a = A(); a.run(); }
+void loc() { void inner() {} inner(); }
+void opt({required A a}) { a.run(); }
+void deft([A? a]) { a?.run(); }
+void nw() { new A().run(); }
+void abs(Abs a) { a.ab(); }
+void str(A a) { print('${a.next()}'); }
+void coll(List<A> xs) { [for (final x in xs) x.run()]; }
+A short() => .make();
+== 기대
+t.dart:cast +> t.dart:5
+t.dart:isa +> t.dart:5
+t.dart:isn +> t.dart:5
+t.dart:nn +> t.dart:5
+t.dart:safe +> t.dart:5
+t.dart:coal +> t.dart:5
+t.dart:tern +> t.dart:5
+t.dart:casc +> t.dart:5
+t.dart:getr +> t.dart:5
+t.dart:idx +> t.dart:5
+t.dart:lst +> t.dart:5
+t.dart:mp +> t.dart:5
+t.dart:fe +> t.dart:5
+t.dart:tear +> t.dart:40
+t.dart:ctear +> t.dart:5
+t.dart:sttear +> t.dart:5
+t.dart:nmd +> t.dart:3, t.dart:5
+t.dart:fac +> t.dart:4, t.dart:5
+t.dart:ext +> t.dart:21
+t.dart:enm +> t.dart:22
+t.dart:al +> t.dart:5
+t.dart:fld +> t.dart:5
+t.dart:aw +> t.dart:5
+t.dart:rec +> t.dart:5
+t.dart:pat +> t.dart:5
+t.dart:swx +> t.dart:5
+t.dart:ifc +> t.dart:5
+t.dart:gen +> t.dart:5
+t.dart:vr +> t.dart:5
+t.dart:loc +> t.dart:56
+t.dart:opt +> t.dart:5
+t.dart:deft +> t.dart:5
+t.dart:nw +> t.dart:5
+t.dart:abs +> t.dart:24
+t.dart:str +> t.dart:6
+t.dart:coll +> t.dart:5
+t.dart:mix +> t.dart:5
+t.dart:B +> t.dart:3
+t.dart:short +> t.dart:8
+
+#### 받은 함수를 그대로 돌려준 것
+== a.dart
+typedef Handler = int Function(int r);
+class Pipe { const Pipe();
+  Handler addHandler(Handler handler) => handler; }
+int one(int r) => 1;
+int two(int r) => 2;
+final Handler h1 = const Pipe().addHandler(one);
+final Handler h2 = const Pipe().addHandler(two);
+void t1() { h1(1); }
+void t2() { h2(1); }
+== 기대
+a.dart:t1 => a.dart:4
+a.dart:t2 => a.dart:5
+
+#### 연산자
+== a.dart
+class A { A operator +(A b) => b;
+  int operator [](int i) => 1;
+  void operator []=(int i, int v) {}
+}
+void plus(A a, A b) { a + b; }
+void idx(A a) { print(a[1]); }
+void put(A a) { a[1] = 2; }
+void non(int a) { a + 1; }
+== 기대
+a.dart:plus => a.dart:1
+a.dart:idx => a.dart:2
+a.dart:put => a.dart:3
+a.dart:non ->

@@ -155,4 +155,294 @@ main.m:k6 -> Types.m:3
 @end
 == 기대
 a.m:t01 a.m:t02 a.m:t09 a.m:t17 a.m:t18 !> a.m:11
-a.m:t01 a.m:t17 a.m:t18 +> a.m:8
+a.m:t01 a.m:t17 +> a.m:8
+
+#### put과 put:은 다르다
+== a.m
+#import <Foundation/Foundation.h>
+@interface P : NSObject
+- (void)put:(int)i;
+@end
+@implementation P
+- (void)put:(int)i {}
+@end
+@interface A : P
+- (void)put;
+@end
+@implementation A
+- (void)put {}
+@end
+void test(A *a) { [a put:1]; }
+void test2(A *a) { [a put]; }
+== 기대
+a.m:test => a.m:6
+a.m:test2 => a.m:12
+
+#### 버리는 매크로 인자
+== t.m
+#import <Foundation/Foundation.h>
+#define LOG(x) do {} while (0)
+@interface A : NSObject
+- (void)run;
+@end
+@implementation A
+- (void)run {}
+@end
+void test(A *a) { LOG([a run]); }
+== 기대
+t.m:test !> t.m:7
+
+#### NSObject에 덧붙인 것을 자기에게 부른 것
+== N.h
+@interface NSObject (YY)
+- (id)yyCopy;
+@end
+== N.m
+#import "N.h"
+@implementation NSObject (YY)
+- (id)yyCopy { return self; }
+@end
+== T.m
+#import "N.h"
+@interface M : NSObject
+@end
+@implementation M
+- (id)copyWithZone:(NSZone *)z { return [self yyCopy]; }
+@end
+== 기대
+T.m:copyWithZone +> N.m:3
+
+#### 몸통의 형 변환에 적은 매개변수
+== N.m
+@implementation NSObject (YY)
+- (id)yyCopy {
+  id v = ((id (*)(id, SEL))(void *)objc_msgSend)((id)self, sel);
+  return v;
+}
+@end
+@interface M : NSObject
+@end
+@implementation M
+- (id)go { return [self yyCopy]; }
+@end
+== 기대
+N.m:go => N.m:2
+
+#### 문법마다 하나씩
+== a.m
+#import <Foundation/Foundation.h>
+@class A;
+@protocol P <NSObject>
+- (void)pgo;
+@end
+@interface A : NSObject <P> {
+  A *_ivar;
+}
+@property (nonatomic, strong) A *prop;
+@property (nonatomic, copy) void (^block)(A *a);
+@property (nonatomic, strong) NSArray<A *> *list;
++ (instancetype)make;
++ (instancetype)shared;
+- (void)run;
+- (void)runWith:(int)a and:(int)b;
+- (A *)next;
+@end
+@implementation A
++ (instancetype)make { return [[self alloc] init]; }
++ (instancetype)shared { static A *s; static dispatch_once_t t; dispatch_once(&t, ^{ s = [[self alloc] init]; [s run]; }); return s; }
+- (instancetype)init { if (self = [super init]) { [self run]; } return self; }
+- (void)run {}
+- (void)runWith:(int)a and:(int)b {}
+- (A *)next { return self; }
+- (void)pgo {}
+- (void)uprop { [self.prop run]; }
+- (void)uivar { [_ivar run]; }
+- (void)uunder { [_prop run]; }
+- (void)ulist { for (A *x in self.list) { [x run]; } }
+- (void)uenum { [self.list enumerateObjectsUsingBlock:^(A *x, NSUInteger i, BOOL *stop) { [x run]; }]; }
+- (void)ublock { self.block = ^(A *a) { [a run]; }; }
+- (void)usel { [self performSelector:@selector(run)]; }
+@end
+void alloc(void) { A *a = [[A alloc] init]; [a run]; }
+void nw(void) { A *a = [A new]; [a run]; }
+void mk(void) { [[A make] run]; }
+void shr(void) { [[A shared] run]; }
+void dot(void) { [A.shared run]; }
+void multi(A *a) { [a runWith:1 and:2]; }
+void chain(A *a) { [[[a next] next] run]; }
+void prt(id<P> p) { [p pgo]; }
+void cast(id x) { [(A *)x run]; }
+void idx(NSArray<A *> *xs) { [xs[0] run]; }
+void first(NSArray<A *> *xs) { [xs.firstObject run]; }
+void fast(NSArray<A *> *xs) { for (A *x in xs) [x run]; }
+void helper(void) {}
+void cfun(void) { helper(); }
+void auto1(void) { __auto_type a = [A make]; [a run]; }
+void tern(int c, A *a, A *b) { [(c ? a : b) run]; }
+void weak(A *a) { __weak A *w = a; [w run]; }
+void weakt(A *a) { __weak typeof(a) w = a; [w run]; }
+void dict(NSDictionary<NSString *, A *> *d) { [d[@"a"] run]; }
+== 기대
+a.m:make +> a.m:21
+a.m:init +> a.m:22
+a.m:shared +> a.m:22
+a.m:uprop +> a.m:22
+a.m:uivar +> a.m:22
+a.m:uunder +> a.m:22
+a.m:ulist +> a.m:22
+a.m:uenum +> a.m:22
+a.m:ublock +> a.m:22
+a.m:alloc +> a.m:21, a.m:22
+a.m:nw +> a.m:22
+a.m:mk +> a.m:19, a.m:22
+a.m:shr +> a.m:20, a.m:22
+a.m:dot +> a.m:22
+a.m:multi +> a.m:23
+a.m:chain +> a.m:22
+a.m:cast +> a.m:22
+a.m:idx +> a.m:22
+a.m:first +> a.m:22
+a.m:fast +> a.m:22
+a.m:cfun +> a.m:46
+a.m:auto1 +> a.m:22
+a.m:tern +> a.m:22
+a.m:weak +> a.m:22
+a.m:weakt +> a.m:22
+a.m:dict +> a.m:22
+
+#### 클래스 속성과 자기 메서드
+== M.h
+@class SDFrame;
+typedef NSDictionary<NSString *, id> SDOpts;
+@interface Mgr : NSObject
+@property (nonatomic, class, readonly, nonnull) Mgr *sharedManager;
+- (void)query:(NSString *)k options:(int)o;
+- (nullable NSString *)keyFor:(nonnull NSURL *)url;
+@end
+@protocol Filt <NSObject>
+- (nullable NSString *)cacheKey:(nonnull NSURL *)url;
+@end
+@interface Filt : NSObject <Filt>
+@end
+@protocol Coder <NSObject>
+- (NSData *)enc:(NSArray<SDFrame *> *)f loop:(int)n options:(SDOpts *)o;
+@end
+@interface Cod : NSObject <Coder>
+@end
+== M.m
+#import "M.h"
+@implementation Mgr
++ (Mgr *)sharedManager { return nil; }
+- (void)query:(NSString *)k options:(int)o {}
+@end
+@implementation Filt
+- (NSString *)cacheKey:(NSURL *)url { return nil; }
+@end
+@implementation Cod
+- (void)go:(SDOpts *)options {
+  NSArray<SDFrame *> *frames = nil;
+  frames = @[frames];
+  [self enc:frames loop:3 options:options];
+}
+- (NSData *)enc:(NSArray<SDFrame *> *)f loop:(int)n options:(SDOpts *)o { return nil; }
+@end
+void a(void) { [[Mgr sharedManager] query:@"a" options:0]; }
+void b(id<Filt> f) { [f cacheKey:nil]; }
+void c(void) { Mgr *m = [[Mgr alloc] init]; [m query:@"a" options:0]; }
+void d(NSDictionary *ctx) { id<Filt> f = nil; if (ctx) { f = ctx[@"a"]; } [f cacheKey:nil]; }
+== 기대
+M.m:a +> M.m:4
+M.m:b => M.h:9
+M.m:c +> M.m:4
+M.m:d => M.h:9
+M.m:go +> M.m:15
+
+#### 점으로 읽은 클래스 속성
+== M.h
+@interface Mgr : NSObject
+@property (nonatomic, class, readonly, nonnull) Mgr *shared;
+@property (nonatomic) Mgr *next;
+- (void)enc:(int)n;
+@end
+== M.m
+#import "M.h"
+@implementation Mgr
+- (void)enc:(int)n {}
+@end
+@implementation Oth
+- (void)enc:(int)n {}
+@end
+void a(void) { [Mgr.shared enc:1]; }
+void b(Mgr *m) { [m.next enc:1]; }
+void c(void) { Mgr *m = Mgr.shared; [m enc:1]; }
+== 기대
+M.m:a => M.m:3
+M.m:b => M.m:3
+M.m:c => M.m:3
+
+#### 프로토콜과 구현의 이름표
+== M.h
+@protocol Sub <NSObject>
+- (void)sendNext:(nullable id)v;
+- (void)q:(NSString *)k options:(int)o;
+- (void)q:(NSString *)k options:(int)o type:(long)t;
+@end
+@interface Subj : NSObject <Sub>
+@end
+== M.m
+#import "M.h"
+@implementation Subj
+- (void)sendNext:(id)v {}
+- (void)q:(id)k options:(int)o { [self q:k options:o type:1]; }
+- (void)q:(id)k options:(int)o type:(int)t {}
+@end
+void a(Subj *x) { [x sendNext:nil]; }
+== 기대
+M.m:a => M.m:3
+M.m:q => M.m:5
+
+#### 블록의 매개변수는 메서드의 것이 아니다
+== S.h
+@protocol Subs <NSObject>
+- (void)done;
+@end
+@interface Subj : NSObject <Subs>
+@end
+== S.m
+#import "S.h"
+@implementation Subj
+- (void)done { [self each:^(id<Subs> s) { [s done]; }]; }
+@end
+void b(Subj *s) { [s done]; }
+== 기대
+S.m:b => S.m:3
+
+#### 이름이 같은 클래스와 규약
+== D.h
+@protocol Cache <NSObject>
+- (void)clear:(int)t
+   completion:(B)cb API_DEPRECATED("No longer use (x)", macos(10.1, 10.2));
+@end
+@interface Cache : NSObject <Cache>
+@end
+@interface TC : NSObject <Cache>
+@property (nonatomic) id<Cache> inner;
+@property (nonatomic) Cache *own;
+@end
+== D.m
+#import "D.h"
+@implementation Cache
+- (void)clear:(int)t completion:(B)cb {}
+@end
+@implementation TC
+- (void)clear:(int)t completion:(B)cb {}
+@end
+void a(TC *t) { [t clear:1 completion:nil]; }
+void b(id<Cache> t) { [t clear:1 completion:nil]; }
+void c(TC *t) { [t.inner clear:1 completion:nil]; }
+void d(TC *t) { [t.own clear:1 completion:nil]; }
+== 기대
+D.m:c => D.h:2
+D.m:d => D.m:3
+D.m:a => D.m:6
+D.m:b => D.h:2

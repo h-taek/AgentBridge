@@ -83,3 +83,410 @@ def t33(o):
 == 기대
 a.py:t06 a.py:t09 a.py:t14 a.py:t15 a.py:t25 a.py:t26 a.py:t33 !> a.py:4
 a.py:t09 +> a.py:2
+
+#### 적힌 타입과 다시 대입
+== a.py
+class A:
+    def f(self): pass
+class B:
+    def f(self): pass
+def p3(x: A):
+    x = B()
+    x.f()
+== 기대
+a.py:p3 !> a.py:2
+a.py:p3 +> a.py:4
+
+#### with가 돌려주는 것
+== a.py
+class Res:
+    def run(self): pass
+class Ctx:
+    def __enter__(self) -> Res:
+        return Res()
+    def run(self): pass
+class Own:
+    def __enter__(self):
+        return self
+    def run(self): pass
+def make() -> Ctx:
+    return Ctx()
+def f():
+    with make() as c:
+        c.run()
+def g():
+    with Own() as c:
+        c.run()
+== 기대
+a.py:f !> a.py:6
+a.py:f +> a.py:2
+a.py:g +> a.py:10
+
+#### 갈래 안의 다시 대입
+== a.py
+class A:
+    def run(self): pass
+class B:
+    def run(self): pass
+class C:
+    def run(self): pass
+def f(cond):
+    a = A()
+    if cond:
+        (a, b) = (B(), C())
+    a.run()
+def g(cond, bs: list[B]):
+    a = A()
+    if cond:
+        for a in bs:
+            pass
+    a.run()
+== 기대
+a.py:f +> a.py:2, a.py:4
+a.py:g +> a.py:2, a.py:4
+
+#### Union과 함수 안 import
+== pkg/__init__.py
+
+== pkg/sub.py
+class Foo:
+    def go(self): pass
+== a.py
+from typing import Union
+class A:
+    def go(self): pass
+class B:
+    def go(self): pass
+def u(x: Union[A, B]): x.go()
+def l():
+    from pkg.sub import Foo
+    x: Foo
+    x.go()
+def l2():
+    from pkg.sub import Foo
+    x = Foo()
+    x.go()
+== 기대
+a.py:u => a.py:3, a.py:5
+a.py:l => pkg/sub.py:2
+a.py:l2 +> pkg/sub.py:2
+
+#### 데코레이터와 yield
+== a.py
+class A:
+    def only(self): pass
+class N:
+    def only(self): pass
+def dec(fn): return fn
+def deco():
+    @dec
+    def inner(): pass
+def gen():
+    yield A()
+def use():
+    for x in gen():
+        x.only()
+== 기대
+a.py:deco +> a.py:5
+a.py:use +> a.py:2
+
+#### 꾸러미의 하위 모듈을 이름으로 짚은 것
+== attr/__init__.py
+from ._make import attrib
+== attr/_make.py
+def attrib(): pass
+== attr/validators.py
+def instance_of(t): pass
+== t.py
+import attr
+def f():
+    return attr.validators.instance_of(int)
+== 기대
+t.py:f => attr/validators.py:1
+
+#### 돌려받은 함수를 바로 부른 것
+== a.py
+def make():
+    def inner(x): return x
+    return inner
+def f(): return make()(1)
+== 기대
+a.py:f => a.py:1, a.py:2
+
+#### 문법마다 하나씩
+== a.py
+import functools, contextlib, asyncio
+from typing import Optional, Generic, TypeVar, Protocol
+from dataclasses import dataclass, field
+T = TypeVar("T")
+class A:
+    def run(self): pass
+    def next(self) -> "A": return self
+    @property
+    def got(self) -> "A": return self
+    @functools.cached_property
+    def cgot(self): return A()
+    @classmethod
+    def make(cls): return cls()
+    @staticmethod
+    def stat(): return A()
+    def __call__(self): return self
+    def __getitem__(self, i) -> "A": return self
+    def __enter__(self): return self
+    def __exit__(self, *a): pass
+    async def later(self) -> "A": return self
+    def __add__(self, o) -> "A": return self
+class B(A):
+    attr: A
+    cls_attr = A()
+    def __init__(self, a: A):
+        super().__init__()
+        self.a = a
+        self.opt: Optional[A] = None
+    def use(self): self.a.run()
+    def useo(self): self.opt.run()
+    def usec(self): self.cls_attr.run()
+    def usea(self): self.attr.run()
+    def run(self): super().run()
+@dataclass
+class D:
+    a: A
+    xs: list[A] = field(default_factory=list)
+def helper(): pass
+def own(a: A): pass
+def dec(f): return f
+def decarg(n): return dec
+def ternary(c, a: A, b: A): (a if c else b).run()
+def orr(a: A, b: A): (a or b).run()
+def orv(a: A = None): a = a or A(); a.run()
+def sub(xs: list[A]): xs[0].run()
+def sub2(a: A): a[0].run()
+def dic(d: dict[str, A]): d["a"].run()
+def getd(d: dict[str, A]): d.get("a").run()
+def vals(d: dict[str, A]):
+    for k, v in d.items(): v.run()
+def comp(xs: list[A]): return [x.run() for x in xs]
+def gexp(xs: list[A]): return any(x.next().run() for x in xs)
+def lam(xs: list[A]): return sorted(xs, key=lambda x: x.run())
+def refp(xs): return list(map(own, xs))
+def part(): f = functools.partial(own, 1); f()
+def walrus(a: A):
+    if (b := a.next()): b.run()
+def isin(x):
+    if isinstance(x, A): x.run()
+def isn(x):
+    if not isinstance(x, A): return
+    x.run()
+def mt(x):
+    match x:
+        case A(): x.run()
+def mt2(x):
+    match x:
+        case A() as a: a.run()
+def wth():
+    with A() as a: a.run()
+@contextlib.contextmanager
+def ctx():
+    yield A()
+def usectx():
+    with ctx() as a: a.run()
+async def aw(a: A): (await a.later()).run()
+async def awith(a: A):
+    async with A() as b: b.run()
+def prop(a: A): a.got.run()
+def cprop(a: A): a.cgot.run()
+def cm(): A.make().run()
+def st(): A.stat().run()
+def callobj(a: A): a()
+def dc(d: D): d.a.run()
+def dcx(d: D):
+    for x in d.xs: x.run()
+def dcn(): D(A()).a.run()
+def tup():
+    a, b = A(), 1
+    a.run()
+def star(*xs: A):
+    for x in xs: x.run()
+def gen():
+    yield A()
+def useg():
+    for x in gen(): x.run()
+def nested():
+    def inner(): pass
+    inner()
+@dec
+def d1(): pass
+@decarg(1)
+def d2(): pass
+def fstr(a: A): return f"{a.run()}"
+def glob(): G.run()
+G = A()
+def bind(a: A):
+    f = a.run
+    f()
+def plus(a: A): (a + a).run()
+def tryx():
+    try: a = A()
+    except Exception: a = A()
+    a.run()
+def listlit():
+    for x in [A(), A()]: x.run()
+def enumr(xs: list[A]):
+    for i, x in enumerate(xs): x.run()
+def zipr(xs: list[A]):
+    for i, x in zip(range(3), xs): x.run()
+def generic(t: "A"): t.run()
+class Box(Generic[T]):
+    def __init__(self, v: T): self.v = v
+    def get(self) -> T: return self.v
+def box(b: Box[A]): b.get().run()
+def box2(): Box(A()).get().run()
+== 기대
+a.py:use +> a.py:6
+a.py:useo +> a.py:6
+a.py:usec +> a.py:6
+a.py:usea +> a.py:6
+a.py:ternary +> a.py:6
+a.py:orr +> a.py:6
+a.py:orv +> a.py:6
+a.py:sub +> a.py:6
+a.py:sub2 +> a.py:6
+a.py:dic +> a.py:6
+a.py:getd +> a.py:6
+a.py:vals +> a.py:6
+a.py:comp +> a.py:6
+a.py:gexp +> a.py:6
+a.py:lam +> a.py:6
+a.py:walrus +> a.py:6
+a.py:isin +> a.py:6
+a.py:isn +> a.py:6
+a.py:mt +> a.py:6
+a.py:mt2 +> a.py:6
+a.py:wth +> a.py:6
+a.py:usectx +> a.py:6
+a.py:aw +> a.py:6
+a.py:awith +> a.py:6
+a.py:prop +> a.py:6
+a.py:cprop +> a.py:6
+a.py:cm +> a.py:6
+a.py:st +> a.py:6
+a.py:callobj +> a.py:16
+a.py:dc +> a.py:6
+a.py:dcx +> a.py:6
+a.py:dcn +> a.py:6
+a.py:tup +> a.py:6
+a.py:star +> a.py:6
+a.py:useg +> a.py:6
+a.py:nested +> a.py:98
+a.py: +> a.py:40, a.py:41
+a.py:fstr +> a.py:6
+a.py:glob +> a.py:6
+a.py:bind +> a.py:6
+a.py:plus +> a.py:6
+a.py:tryx +> a.py:6
+a.py:listlit +> a.py:6
+a.py:enumr +> a.py:6
+a.py:zipr +> a.py:6
+a.py:box +> a.py:6
+a.py:box2 +> a.py:6
+
+#### 형 변수로 적은 자기 자신
+== a.py
+import typing
+T = typing.TypeVar("T", bound="Client")
+U = typing.TypeVar("U", bound="AClient")
+class Resp:
+    def json(self): pass
+class Client:
+    def __enter__(self: T) -> T:
+        return self
+    def get(self, u) -> Resp: pass
+class AClient:
+    async def __aenter__(self: U) -> U:
+        return self
+    async def get(self, u) -> Resp: pass
+def a():
+    with Client() as c:
+        c.get(1).json()
+async def b():
+    async with AClient() as c:
+        r = await c.get(1)
+        r.json()
+== 기대
+a.py:a +> a.py:5, a.py:9
+a.py:b +> a.py:13, a.py:5
+
+#### 따옴표로 적은 Optional
+== a.py
+from typing import Optional
+class Base:
+    parent: Optional["Node"] = None
+    def up(self):
+        return 1 + self.parent.depth()
+class Node(Base):
+    def depth(self): return 1
+class Oth:
+    def depth(self): return 2
+== 기대
+a.py:up => a.py:7
+
+#### 속성을 읽어 넘긴 것
+== a.py
+class L:
+    @property
+    def prefix(self): return self._p
+    @prefix.setter
+    def prefix(self, v): self._p = v
+def lc(p): return p
+def go(x: L):
+    lc(x.prefix)
+== 기대
+a.py:go => a.py:6
+
+#### with로 받은 값
+== a.py
+import typing as t
+from contextlib import contextmanager
+class Resp:
+    def it(self): return 1
+class PB(t.Generic[V]):
+    def __enter__(self) -> t.Self:
+        return self
+    def upd(self, n): pass
+@contextmanager
+def stream(m: str) -> t.Iterator[Resp]:
+    yield Resp()
+def a():
+    with PB() as bar:
+        bar.upd(1)
+def b():
+    with stream("GET") as r:
+        r.it()
+== 기대
+a.py:a +> a.py:8
+a.py:b +> a.py:4
+
+#### 연산자
+== a.py
+class A:
+    def __add__(self, b): return b
+    def __getitem__(self, i): return 1
+    def __eq__(self, o): return True
+    def __contains__(self, o): return True
+    def __neg__(self): return self
+class B: pass
+def plus(a: A, b: A): return a + b
+def idx(a: A): return a[1]
+def same(a: A, b: A): return a == b
+def has(a: A): return 3 in a
+def neg(a: A): return -a
+def none(a: B, b: B, c): return a + b, c + 1, c[2], 1 + 2
+def aug(a: A, b: A): a += b
+== 기대
+a.py:plus => a.py:2
+a.py:idx => a.py:3
+a.py:same => a.py:4
+a.py:has => a.py:5
+a.py:neg => a.py:6
+a.py:none ->
+a.py:aug => a.py:2

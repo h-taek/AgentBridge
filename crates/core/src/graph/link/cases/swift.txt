@@ -117,3 +117,250 @@ class S {
 == 기대
 a.swift:t01 a.swift:t02 a.swift:t03 a.swift:t04 a.swift:t06 a.swift:t07 a.swift:t08 a.swift:t09 a.swift:t10 a.swift:t11 a.swift:t12 a.swift:t13 a.swift:t14 a.swift:t15 a.swift:t16 a.swift:t17 a.swift:t18 a.swift:t19 a.swift:t20 a.swift:t21 a.swift:t22 a.swift:t23 a.swift:t24 a.swift:t26 a.swift:t27 a.swift:t32 a.swift:t33 a.swift:t34 a.swift:t36 a.swift:t40 !> a.swift:2
 a.swift:t01 a.swift:t02 a.swift:t03 a.swift:t04 a.swift:t06 a.swift:t07 a.swift:t08 a.swift:t09 a.swift:t10 a.swift:t11 a.swift:t12 a.swift:t13 a.swift:t14 a.swift:t15 a.swift:t16 a.swift:t17 a.swift:t18 a.swift:t19 a.swift:t20 a.swift:t21 a.swift:t22 a.swift:t26 a.swift:t34 +> a.swift:1
+
+#### super.init은 프로토콜이 아니다
+== t.swift
+protocol RequiredInit { init() }
+class Base { }
+final class Child: Base, RequiredInit {
+    required override init() { super.init() }
+}
+== 기대
+t.swift:init !> t.swift:1
+
+#### 부모의 레이블이 맞는 것
+== a.swift
+class P { func pick(s: String) {} }
+class A: P { func pick(n: Int) {} }
+func test(_ a: A) { a.pick(s: "a") }
+== 기대
+a.swift:test => a.swift:1
+
+#### 형 매개변수에 부른 정적 메서드
+== t.swift
+struct A { static func run() {} }
+protocol I { static func run() }
+func f<A: I>(_ a: A.Type) { A.run() }
+== 기대
+t.swift:f !> t.swift:1
+
+#### 대상마다 나눈 함수
+== a.swift
+#if os(iOS)
+func device() {}
+func mobile() { device() }
+#else
+func device() {}
+func desktop() { device() }
+#endif
+func common() { device() }
+== 기대
+a.swift:mobile => a.swift:2
+a.swift:desktop => a.swift:5
+a.swift:common => a.swift:2, a.swift:5
+
+#### 앞을 생략한 호출
+== t.swift
+struct Recorded {
+    static func completed(_ i: Int) -> Recorded { Recorded() }
+}
+func test() -> [Recorded] { [.completed(2)] }
+func one() -> Recorded { .completed(2) }
+func take(_ r: Recorded) {}
+func pass() { take(.completed(1)) }
+== 기대
+t.swift:test +> t.swift:2
+t.swift:one +> t.swift:2
+t.swift:pass +> t.swift:2
+
+#### 물려받은 오버로드
+== a.swift
+class Base { func f(_ s: String) {} }
+class A: Base { func f(_ i: Int) {} }
+func c(a: A) { a.f("x") }
+func d(a: A) { a.f(1) }
+== 기대
+a.swift:c => a.swift:1
+a.swift:d => a.swift:2
+
+#### 타입 자체와 값
+== a.swift
+struct A {
+  static func f() {}
+  func f() {}
+  func t() { self.f() }
+  static func s() { self.f() }
+}
+func c() { A.f() }
+func d(a: A) { a.f() }
+== 기대
+a.swift:t => a.swift:3
+a.swift:s => a.swift:2
+a.swift:c => a.swift:2
+a.swift:d => a.swift:3
+
+#### 문법마다 하나씩
+== t.swift
+class A {
+  init() {}
+  func run() {}
+  func next() -> A { self }
+  static func make() -> A { A() }
+  subscript(i: Int) -> A { self }
+}
+protocol P { }
+extension P { func ext() {} }
+class B: A, P {
+  var made: A { A() }
+  var gets: A { get { A() } }
+  lazy var lz: A = A()
+  let direct = A()
+  override init() { super.init() }
+  convenience init(n: Int) { self.init() }
+  override func run() { super.run() }
+}
+func cast(x: Any) { (x as? A)?.run() }
+func cast2(x: Any) { if let a = x as? A { a.run() } }
+func cast3(x: Any) { let a = x as! A; a.run() }
+func short(a: A?) { if let a { a.run() } }
+func gshort(a: A?) { guard let a else { return }; a.run() }
+func force(a: A?) { a!.run() }
+func tern(c: Bool, a: A, b: A) { (c ? a : b).run() }
+func coal(a: A?, b: A) { (a ?? b).run() }
+func comp(b: B) { b.made.run() }
+func comp2(b: B) { b.gets.run() }
+func lz(b: B) { b.lz.run() }
+func dir(b: B) { b.direct.run() }
+func ext(b: B) { b.ext() }
+func sub(a: A) { a[0].run() }
+func arr(xs: [A]) { xs[0].run() }
+func arr2(xs: [A]) { xs.first?.run() }
+func dict(xs: [String: A]) { xs["a"]?.run() }
+func aw(a: A) async throws { try await a.next().run() }
+func trail(f: () -> Void) {}
+func usetrail() { trail { } }
+func opt(a: A?) { a?.next().run() }
+func tup() { let (x, _) = (A(), 1); x.run() }
+func sw(x: Any) { switch x { case let a as A: a.run(); default: break } }
+func isr(xs: [Any]) { for case let a as A in xs { a.run() } }
+func whil(xs: [A]) { var it = xs; while let a = it.popLast() { a.run() } }
+func meta() { A.make().run() }
+func inout1(a: inout A) { a.run() }
+func gen<T: A>(t: T) { t.run() }
+func some1(p: some P) { p.ext() }
+func any1(p: any P) { p.ext() }
+func wh<T>(t: T) where T: A { t.run() }
+func implicit() -> A { .make() }
+func implicit2() { let a: A = .make(); a.run() }
+func initcall() { let a: A = .init(); a.run() }
+func nested() { func inner() {}; inner() }
+== 기대
+t.swift:cast +> t.swift:3
+t.swift:cast2 +> t.swift:3
+t.swift:cast3 +> t.swift:3
+t.swift:short +> t.swift:3
+t.swift:gshort +> t.swift:3
+t.swift:force +> t.swift:3
+t.swift:tern +> t.swift:3
+t.swift:coal +> t.swift:3
+t.swift:comp +> t.swift:3
+t.swift:comp2 +> t.swift:3
+t.swift:lz +> t.swift:3
+t.swift:dir +> t.swift:3
+t.swift:ext +> t.swift:9
+t.swift:sub +> t.swift:3
+t.swift:arr +> t.swift:3
+t.swift:arr2 +> t.swift:3
+t.swift:dict +> t.swift:3
+t.swift:aw +> t.swift:3
+t.swift:usetrail +> t.swift:37
+t.swift:opt +> t.swift:3
+t.swift:tup +> t.swift:3
+t.swift:sw +> t.swift:3
+t.swift:isr +> t.swift:3
+t.swift:whil +> t.swift:3
+t.swift:meta +> t.swift:3, t.swift:5
+t.swift:inout1 +> t.swift:3
+t.swift:gen +> t.swift:3
+t.swift:some1 +> t.swift:9
+t.swift:any1 +> t.swift:9
+t.swift:wh +> t.swift:3
+t.swift:implicit +> t.swift:5
+t.swift:implicit2 +> t.swift:3, t.swift:5
+t.swift:initcall +> t.swift:3
+t.swift:nested +> t.swift:53
+
+#### 함수 안의 타입 속 타입
+== a.swift
+class T {
+  func one() {
+    struct Child {
+      struct State { var n = 0 }
+    }
+    struct Parent { struct State { var p = 1 } }
+    let x = Child.State()
+    run(Child.State())
+  }
+  func two() {
+    struct Child { struct State { var n = 0 } }
+    let x = Child.State()
+  }
+}
+== 기대
+a.swift:one => a.swift:4
+a.swift:two => a.swift:11
+
+#### 이름표로 가린다
+== a.swift
+class V { func start() {} }
+class TS: V {
+  func start<E, O: Conv>(created: Int, subscribed: Int, disposed: Int, create: @escaping () -> O) -> Obs<E> where O.E == E {}
+  func start<E, O: Conv>(disposed: Int, create: @escaping () -> O) -> Obs<E> where O.E == E {
+    start(created: D.created, subscribed: D.subscribed, disposed: disposed, create: create)
+  }
+}
+== 기대
+a.swift:start => a.swift:3
+
+#### 형 인자 뒤의 안쪽 타입
+== a.swift
+struct TR<O> { init(b: Int) {}
+  struct Conf { init(x: Int = 1) {}
+  } }
+struct BB<O> { init(config: TR<O>.Conf = .init()) {} }
+== 기대
+a.swift:init => a.swift:2
+
+#### 점으로 시작한 값으로 가리는 오버로드
+== a.swift
+struct W {
+    func resize(to size: CGSize, for contentMode: UIView.ContentMode) -> Int {
+        return resize(to: size, for: .aspectFit)
+    }
+    func resize(to targetSize: CGSize, for contentMode: CM) -> Int { 2 }
+    func go(s: CGSize) { resize(to: s, for: .scaleFill) }
+}
+enum CM { case none, aspectFit }
+== 기대
+a.swift:resize => a.swift:5
+a.swift:go => a.swift:2
+
+#### 연산자
+== a.swift
+struct A { static func + (a: A, b: A) -> A { a }
+  static func == (a: A, b: A) -> Bool { true }
+}
+func * (a: A, b: Int) -> A { a }
+infix operator <>
+func <> (a: A, b: A) -> A { a }
+func plus(a: A, b: A) { a + b }
+func same(a: A, b: A) { a == b }
+func mul(a: A) { a * 3 }
+func cus(a: A, b: A) { a <> b }
+func non(a: Int, b: Int) { a + b }
+== 기대
+a.swift:plus => a.swift:1
+a.swift:same => a.swift:2
+a.swift:mul => a.swift:4
+a.swift:cus => a.swift:6
+a.swift:non ->

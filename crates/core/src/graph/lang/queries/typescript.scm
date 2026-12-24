@@ -28,3 +28,7 @@
 (property_signature name: (_) @name type: (type_annotation (function_type))) @def.function
 (rest_pattern) @variadic
 (required_parameter pattern: (array_pattern (identifier) @param.part))
+(optional_parameter (accessibility_modifier) pattern: (identifier) @field type: (_) @type)
+(required_parameter "readonly" pattern: (identifier) @field type: (_) @type)
+(optional_parameter "readonly" pattern: (identifier) @field type: (_) @type)
+(function_expression return_type: (_) @returns)

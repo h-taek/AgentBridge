@@ -16,7 +16,8 @@
 (new_expression type: (type_identifier) @call)
 (new_expression type: (qualified_identifier scope: (_) @recv name: (type_identifier) @call))
 (call_expression function: (qualified_identifier scope: (_) @recv name: (template_function name: (identifier) @call)))
-(call_expression function: (qualified_identifier !scope name: (identifier) @call))
+(call_expression function: (qualified_identifier !scope name: (identifier) @call.global))
+(call_expression function: (qualified_identifier !scope name: (qualified_identifier scope: (_) @recv name: (identifier) @call)))
 (namespace_definition name: (_) @name body: (_)) @space
 (namespace_definition !name) @space
 (using_declaration "namespace" [(identifier) (qualified_identifier) (nested_namespace_specifier)] @using)
@@ -41,3 +42,7 @@
 (for_range_loop declarator: (_ (structured_binding_declarator (identifier) @var.part)) right: (_) @value.each)
 (for_range_loop declarator: (structured_binding_declarator (identifier) @var.part) right: (_) @value.each)
 (field_declaration type: (_) @type declarator: (reference_declarator (field_identifier) @field))
+(function_definition declarator: (function_declarator declarator: [(operator_name) (destructor_name)] @name)) @def.function
+(function_definition declarator: (_ (function_declarator declarator: (operator_name) @name))) @def.function
+(function_definition declarator: (function_declarator declarator: (qualified_identifier scope: (_) @parent name: (operator_name) @name))) @def.function
+(function_definition declarator: (_ (function_declarator declarator: (qualified_identifier scope: (_) @parent name: (operator_name) @name)))) @def.function

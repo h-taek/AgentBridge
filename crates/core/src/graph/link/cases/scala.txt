@@ -98,3 +98,331 @@ class S(val item: B) {
 == 기대
 a.scala:t01 a.scala:t02 a.scala:t03 a.scala:t04 a.scala:t05 a.scala:t06 a.scala:t07 a.scala:t08 a.scala:t09 a.scala:t10 a.scala:t11 a.scala:t12 a.scala:t13 a.scala:t15 a.scala:t17 a.scala:t19 a.scala:t20 a.scala:t23 !> a.scala:3
 a.scala:t01 a.scala:t02 a.scala:t03 a.scala:t04 a.scala:t05 a.scala:t06 a.scala:t12 a.scala:t13 a.scala:t15 +> a.scala:2
+
+#### 함수 타입 매개변수
+== a.scala
+object S {
+  def helper(): Unit = {}
+  def s1(helper: () => Unit): Unit = { helper() }
+}
+== 기대
+a.scala:s1 !> a.scala:2
+
+#### 다른 메서드 안의 지역 클래스
+== Spec.scala
+package p
+class Spec {
+  def m1(): Unit = { val c = Config() }
+  def m2(): Unit = {
+    case class Config(x: Int = 1)
+  }
+  case class Config(y: Int = 2)
+}
+== 기대
+Spec.scala:m1 => Spec.scala:7
+
+#### return
+== a.scala
+package p
+class A { def run(): Unit = {} }
+class B { def run(): Unit = {} }
+object Main {
+  def early(c: Boolean) = {
+    if (c) return new A
+    new B
+  }
+  def t(c: Boolean): Unit = { early(c).run() }
+}
+== 기대
+a.scala:t +> a.scala:2, a.scala:3
+
+#### 경로 붙은 익명 클래스와 형 인자
+== p/Lib.scala
+package p
+trait Builder[C] { def cmd(s: String): Unit = {} }
+object OParser { def builder[C]: Builder[C] = new Builder[C] {} }
+abstract class OptionParser[C](name: String) {
+  def opt(s: String): Unit = {}
+  def parse(): Unit = {}
+}
+trait Noise { def cmd(s: String): Unit = {}; def parse(): Unit = {} }
+== app/Use.scala
+package app
+object Use {
+  def t1(): Unit = { val b = p.OParser.builder[Int]; b.cmd("x") }
+  val parser = new p.OptionParser[Int]("x") { opt("a") }
+  def t2(): Unit = { parser.parse() }
+}
+== 기대
+app/Use.scala:t1 +> p/Lib.scala:2
+app/Use.scala:t2 +> p/Lib.scala:6
+
+#### 중위·추상 val·foldLeft·숨김 import
+== p1/P1.scala
+package p1
+class Dup { def run(): Unit = {} }
+== p2/P2.scala
+package p2
+class Dup { def run(): Unit = {} }
+== app/App.scala
+package app
+import p1.{Dup => _, _}
+import p2._
+trait HasVal {
+  val item: p2.Dup
+  def useItem() = item.run()
+}
+class Holder { def take(d: p2.Dup): Unit = {} }
+object App {
+  def hide() = { val d = new Dup(); d.run() }
+  def infix(h: Holder, d: p2.Dup) = h take d
+  def fold(xs: List[p2.Dup]) = xs.foldLeft(0)((acc, x) => { x.run(); acc })
+}
+== 기대
+app/App.scala:useItem +> p2/P2.scala:2
+app/App.scala:hide +> p2/P2.scala:2
+app/App.scala:infix +> app/App.scala:8
+app/App.scala:fold +> p2/P2.scala:2
+
+#### 바깥 객체에 붙인 이름
+== a.scala
+package p
+trait Dec[A] { self =>
+  def run(c: Int): Int
+  def again(): Int = self.run(1)
+  def map(): Dec[A] = new Dec[A] {
+    def run(c: Int): Int = self.run(c)
+  }
+}
+== 기대
+a.scala:again => a.scala:3
+a.scala:run => a.scala:3
+
+#### 문법마다 하나씩
+== a.scala
+package p
+import scala.util.Try
+class A {
+  def run(): Unit = ()
+  def next: A = this
+  def +(o: A): A = o
+  def take(o: A): A = o
+  def apply(i: Int): A = this
+}
+object A { def make(): A = new A }
+trait Tr { self: A => def go(): Unit = run() }
+trait V { val item: A; def use(): Unit = item.run() }
+case class CC(a: A)
+class Lz { lazy val z = new A; def z2 = new A; val t: A = new A }
+object M {
+  def cast(x: Any) = x.asInstanceOf[A].run()
+  def mat(x: Any) = x match { case a: A => a.run(); case _ => }
+  def extr(c: CC) = c match { case CC(a) => a.run() }
+  def opt(x: Option[A]) = x.foreach(_.run())
+  def opt2(x: Option[A]) = x match { case Some(a) => a.run(); case None => }
+  def optg(x: Option[A]) = x.get.run()
+  def fr(xs: List[A]) = for (x <- xs) x.run()
+  def fr2(xs: List[A]) = for { x <- xs; y = x.next } yield y.run()
+  def lst(xs: List[A]) = xs(0).run()
+  def hd(xs: List[A]) = xs.head.run()
+  def mp(xs: Map[String, A]) = xs("a").run()
+  def fld(xs: List[A]) = xs.foldLeft(0)((n, a) => { a.run(); n })
+  def inf(a: A, b: A) = a take b
+  def infr(a: A, b: A) = (a take b).run()
+  def op(a: A, b: A) = (a + b).run()
+  def ap(a: A) = a(1).run()
+  def noparen(a: A) = a.next.run()
+  def lz(l: Lz) = l.z.run()
+  def lz2(l: Lz) = l.z2.run()
+  def tup = { val (a, b) = (new A, 1); a.run() }
+  def cur(a: A)(b: A) = b.run()
+  def usecur(a: A) = cur(a)(a)
+  def handle(a: A): Unit = ()
+  def eta(xs: List[A]) = xs.foreach(handle)
+  def eta2(xs: List[A]) = { val f = handle _; xs.foreach(f) }
+  def imp(implicit a: A) = a.run()
+  def bynm(a: => A) = a.run()
+  def id(a: A) = a
+  def useid(a: A) = id(a).run()
+  def ifx(c: Boolean) = { val a = if (c) new A else new A; a.run() }
+  def early(c: Boolean): Unit = { if (c) return; helper() }
+  def helper(): Unit = ()
+  def nopar(): Unit = helper
+  def interp(a: A) = s"${a.run()}"
+  def loc() = { def inner(): Unit = (); inner() }
+  def importv(a: A) = { import a._; run() }
+  def bound[T <: A](t: T) = t.run()
+  def anon() = { val x = new A { override def run() = helper() }; x.next }
+  def tr() = Try(new A).foreach(a => a.run())
+  def ccm(c: CC) = c.a.run()
+}
+== 기대
+a.scala:go +> a.scala:4
+a.scala:use +> a.scala:4
+a.scala:cast +> a.scala:4
+a.scala:mat +> a.scala:4
+a.scala:extr +> a.scala:4
+a.scala:opt +> a.scala:4
+a.scala:opt2 +> a.scala:4
+a.scala:optg +> a.scala:4
+a.scala:fr +> a.scala:4
+a.scala:fr2 +> a.scala:4
+a.scala:lst +> a.scala:4
+a.scala:hd +> a.scala:4
+a.scala:mp +> a.scala:4
+a.scala:fld +> a.scala:4
+a.scala:inf +> a.scala:7
+a.scala:infr +> a.scala:4, a.scala:7
+a.scala:op +> a.scala:4, a.scala:6
+a.scala:ap +> a.scala:4, a.scala:8
+a.scala:noparen +> a.scala:4
+a.scala:lz +> a.scala:4
+a.scala:lz2 +> a.scala:4
+a.scala:tup +> a.scala:4
+a.scala:cur +> a.scala:4
+a.scala:usecur +> a.scala:36
+a.scala:eta +> a.scala:38
+a.scala:eta2 +> a.scala:38
+a.scala:imp +> a.scala:4
+a.scala:bynm +> a.scala:4
+a.scala:useid +> a.scala:4
+a.scala:ifx +> a.scala:4
+a.scala:early +> a.scala:47
+a.scala:interp +> a.scala:4
+a.scala:loc +> a.scala:50
+a.scala:importv +> a.scala:4
+a.scala:bound +> a.scala:4
+a.scala:tr +> a.scala:4
+a.scala:ccm +> a.scala:4
+
+#### 함수 안의 타입과 형 인자
+== a.scala
+package p
+trait Rnd[F[_]] { def nextB(n: Int): F[Int] }
+class Def[F[_], A] { def get: F[A] = ??? }
+class IO[A] { def flatMap[B](f: A => IO[B]): IO[B] = this
+  def map[B](f: A => B): IO[B] = null
+  def rep(n: Int): IO[Unit] = null }
+object IO { def apply[A](x: => A): IO[A] = null }
+class Cell[F[_], A] { def upd(f: A => F[A]): F[Unit] = ??? }
+object Sec { def make[F[_]]: F[Rnd[F]] = ??? }
+object Trace {
+  def apply(events: Int): Trace = new Trace(events)
+}
+class Trace(n: Int)
+class S {
+  def seq() = {
+    sealed trait St
+    object St {
+      case class Ready(x: Int) extends St
+      case class Canc(x: Int) extends St
+    }
+    val s: St = ???
+    s match { case St.Canc(l) => (St.Canc(l), l) }
+  }
+  def hi(cell: IO[Cell[IO, Int]]): Unit = {
+    cell
+      .flatMap { c => c.upd(i => IO(i + 1)).rep(3) }
+      .rep(5)
+  }
+  def rnd() = { for { r <- Sec.make[IO]; b <- r.nextB(3) } yield b }
+  def tr() = { val t = Trace(3) }
+}
+== 기대
+a.scala:seq +> a.scala:19
+a.scala:hi +> a.scala:4, a.scala:6, a.scala:8
+a.scala:rnd +> a.scala:2
+a.scala:tr +> a.scala:11
+
+#### 괄호 없이 만든 것과 생성자 매개변수
+== a.scala
+package p
+final class Heap extends Base { def pack(): Unit = {}
+  def ins(a: Long): Int = 1 }
+final class Smp private (c: Int) { def count(): Long = 1 }
+final class Cpu(smp: Smp) extends MB { def get(): Long = smp.count() }
+trait MB { def count(): Long }
+class St { 
+  test("a") {
+    val m = new Heap
+    val out = new Array[Right[Nothing, Unit] => Unit](1)
+    val r0 = m.ins(0L)
+    assert(out(0) eq null)
+    m.pack()
+  }
+}
+== 기대
+a.scala:St +> a.scala:2
+a.scala:get => a.scala:4
+
+#### 패키지 비공개
+== a/A.scala
+package p.std
+private[p] final class UU[A] { def take(): A = ??? }
+== b/B.scala
+package p.std
+object Queue { private abstract class Bq[F[_], A](c: Int) extends X[F, A] {
+  protected[this] val t = new UU[Either[Throwable, Unit] => Unit]()
+  def go() = { t.take() } } }
+== 기대
+b/B.scala:Bq +> a/A.scala:2
+b/B.scala:go +> a/A.scala:2
+
+#### 기호와 백틱이 든 이름
+== a.scala
+package p
+class IO[A] { def &>[B](t: IO[B]): IO[B] = null
+  def >[B](t: IO[B]): IO[B] = null
+}
+class U { def a(x: IO[Int], y: IO[Int]) = { x *> y }
+  def b(x: IO[Int], y: IO[Int]) = { x &> y } }
+== a.kt
+package p
+class T1 { fun `get definition from it`() { get() }
+  fun `when`() {}
+  fun t() { `when`() } }
+== 기대
+a.scala:a !> a.scala:2, a.scala:3
+a.scala:b => a.scala:2
+a.kt: =>
+a.kt:t => a.kt:3
+
+#### using으로 넘긴 것은 인자가 아니다
+== a.scala
+package p
+object RP {
+  def apply[T: PC](f0: T): Int = 1
+  def apply(s: IndexedSeq[String], ups: Int): Int = 2
+}
+class K { def go(x: Foo) = RP(x)(using PC.Nio) }
+== 기대
+a.scala:go +> a.scala:3
+
+#### 이름 없는 클래스의 필드
+== a.scala
+package p
+trait Vis { def map(f: Int): Int = 1 }
+trait OV extends Vis { }
+object Obj { def apply(x: Any): Int = 1 }
+class M { def vo(n: Int) = new OV {
+    val map = LinkedHashMap[Int, Int]()
+    def ve(i: Int) = Obj(map)
+  } }
+== 기대
+a.scala:ve => a.scala:4
+
+#### 함수 안에 적은 객체 속의 타입
+== a.scala
+package p
+trait Def[F, A] { def complete(a: A): F }
+class D {
+  def g(t: Any) = {
+    sealed trait TS
+    object TS {
+      final case class Can(latch: Def[Int, Unit]) extends TS
+    }
+    t match { case TS.Can(latch) => latch.complete(()).void }
+  }
+}
+== 기대
+a.scala:g => a.scala:2

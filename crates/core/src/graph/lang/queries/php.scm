@@ -40,3 +40,12 @@
 (catch_clause type: (_) @type name: (variable_name) @var)
 (object_creation_expression (qualified_name . "\\" @recv . (name) @call .))
 (function_call_expression function: (qualified_name . "\\" @recv . (name) @call .))
+(function_call_expression function: (variable_name) @call)
+(object_creation_expression (variable_name) @call)
+(augmented_assignment_expression left: (variable_name) @assign) @value
+(static_variable_declaration name: (variable_name) @var value: (_)? @value)
+(yield_expression (array_element_initializer (_) @gen .))
+(variadic_parameter type: (_)? @type name: (variable_name) @param)
+(arrow_function body: (_) @ret)
+(enum_case name: (name) @field.case)
+(function_call_expression function: (function_call_expression) arguments: (arguments) @call.result)

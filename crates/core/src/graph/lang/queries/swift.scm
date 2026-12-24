@@ -35,4 +35,12 @@
 (class_declaration (modifiers (visibility_modifier) @private) name: (type_identifier) @name (#any-of? @private "private" "fileprivate")) @def.class
 (lambda_parameter name: (simple_identifier) @param)
 (lambda_parameter . name: (simple_identifier) @param . name: (_) @type)
-(for_statement item: (pattern (pattern (simple_identifier) @var.part)) collection: (_) @value.each)
+(parameter name: (simple_identifier) @param (parameter_modifiers) . (_) @type)
+(call_expression . (prefix_expression target: (simple_identifier) @call.short))
+(subscript_declaration "subscript" @name) @def.function
+(subscript_declaration name: (_) @returns)
+(property_declaration name: (pattern bound_identifier: (simple_identifier) @var) !value computed_value: (computed_property (statements . (_) @value .)))
+(function_declaration ["+" "-" "*" "/" "%" "<" ">" "<=" ">=" "==" "!=" "===" "!==" "+=" "-=" "*=" "/=" "%=" "|" "&" "^" "~" "<<" ">>" "++" "--"] @name) @def.function
+(function_declaration name: (custom_operator) @name) @def.function
+((function_declaration (modifiers) @static name: (simple_identifier) @name) @def.function (#match? @static "(^|\\s)(static|class)(\\s|$)"))
+((protocol_function_declaration (modifiers) @static name: (simple_identifier) @name) @def.function (#match? @static "(^|\\s)static(\\s|$)"))

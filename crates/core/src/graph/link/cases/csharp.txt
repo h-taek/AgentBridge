@@ -216,3 +216,304 @@ public class S {
 == 기대
 a.cs:T01 a.cs:T05 a.cs:T06 a.cs:T07 a.cs:T08 a.cs:T09 a.cs:T10 a.cs:T12 a.cs:T13 a.cs:T15 a.cs:T16 a.cs:T17 a.cs:T18 a.cs:T21 a.cs:T23 a.cs:T24 a.cs:T27 a.cs:T28 a.cs:T29 a.cs:T30 a.cs:T31 a.cs:T32 a.cs:T42 a.cs:T43 !> a.cs:3
 a.cs:T01 a.cs:T06 a.cs:T07 a.cs:T08 a.cs:T09 a.cs:T12 a.cs:T15 a.cs:T16 a.cs:T17 a.cs:T18 a.cs:T21 a.cs:T28 a.cs:T29 a.cs:T30 a.cs:T31 +> a.cs:2
+
+#### 같은 함수에서 방금 넣은 필드 값
+== X.cs
+class A { public void Go() {} }
+class B { public void Go() {} }
+class X {
+ dynamic v;
+ void One() { this.v = new A(); this.v.Go(); }
+ void Two() { this.v = new B(); this.v.Go(); }
+}
+== 기대
+X.cs:One !> X.cs:2
+X.cs:Two !> X.cs:1
+
+#### 형 매개변수에 부른 정적 메서드
+== t.cs
+class A { public static void Run() {} }
+class C { void F<A>() where A : I { A.Run(); } }
+interface I { static abstract void Run(); }
+== 기대
+t.cs:F !> t.cs:1
+
+#### 만들자마자 부른 ForEach
+== t.cs
+using System.Collections.Generic;
+class A { public void Run() {} }
+class B {
+  public void Run() {}
+}
+class C { void Test() { new List<B>{new B()}.ForEach(x => x.Run()); } }
+== 기대
+t.cs:Test +> t.cs:4
+
+#### ref 오버로드
+== t.cs
+class C {
+  void Pick(int x) {}
+  void Pick(ref int x) {}
+  void ByRef() { int x = 1; Pick(ref x); }
+}
+== 기대
+t.cs:ByRef => t.cs:3
+
+#### 제네릭이 object보다 구체적이다
+== T.cs
+class C {
+  void Pick(object x, object y) {}
+  void Pick<T>(T x, T y) {}
+  void Call() { Pick(1, 2); }
+}
+== 기대
+T.cs:Call => T.cs:3
+
+#### this와 base로 부른 것
+== a.cs
+class Root { public void f() { } }
+class Base : Root { public void f() { } }
+class A : Base {
+  public void f() { }
+  void own() { this.f(); }
+  void up() { base.f(); }
+}
+== 기대
+a.cs:own => a.cs:4
+a.cs:up => a.cs:2
+
+#### extension 묶음
+== a.cs
+namespace A;
+static class SE {
+  extension(string input) {
+    internal string Camel(CultureInfo c) { return input; }
+    public string Snake() => input.Camel(null);
+  }
+  extension(Req r) {
+    public Req Head(string n) { return r; }
+  }
+}
+class Req { }
+class T {
+  void M(string s) { s.Camel(null); }
+  void N() { var q = new Req(); q.Head("a").Head("b"); }
+}
+== 기대
+a.cs:M => a.cs:4
+a.cs:Snake => a.cs:4
+a.cs:N +> a.cs:8
+
+#### 문법마다 하나씩
+== T.cs
+using System;
+using System.Collections.Generic;
+using System.Linq;
+namespace N;
+class A {
+  public A() {} 
+  public A(int n) : this() {}
+  public void Run() {}
+  public A Next() => this;
+  public static A Make() => new A();
+  public A this[int i] => this;
+  public static void Eat(A a) {}
+  public System.Threading.Tasks.Task<A> Async() => null;
+}
+class B : A { public B() : base(1) { Helper(); } public static void Helper() {} }
+interface I { void Go(); }
+class E : I { void I.Go() {} }
+record R(A Item);
+delegate void D(A a);
+class T {
+  A prop { get; set; } = new();
+  A field = new();
+  A arrow => new A();
+  A full { get { return new A(); } }
+  event Action<A> Ev;
+  void Cast(object x) { ((A)x).Run(); }
+  void As(object x) { (x as A).Run(); }
+  void Is(object x) { if (x is A a) a.Run(); }
+  void Not(object x) { if (x is not A a) return; a.Run(); }
+  void Sw(object x) { switch (x) { case A a: a.Run(); break; } }
+  void Swx(object x) { var a = x switch { A q => q, _ => new A() }; a.Run(); }
+  void Tern(bool c, A a, A b) { (c ? a : b).Run(); }
+  void Coal(A a, A b) { (a ?? b).Run(); }
+  void Cond(A a) { a?.Run(); a?.Next().Run(); }
+  void Bang(A a) { a!.Run(); }
+  void Arr(A[] xs) { xs[0].Run(); }
+  void Lst(List<A> xs) { xs[0].Run(); }
+  void Idx(A a) { a[0].Run(); }
+  void Dic(Dictionary<string, A> d) { d["a"].Run(); }
+  void Out(Dictionary<string, A> d) { if (d.TryGetValue("a", out var a)) a.Run(); }
+  void Linq(List<A> xs) { xs.First().Run(); xs.Where(x => true).First().Run(); }
+  void Qry(List<A> xs) { foreach (var x in from q in xs select q) x.Run(); }
+  void New() { A a = new(); a.Run(); }
+  void Prop() { prop.Run(); }
+  void Field() { field.Run(); }
+  void Arrow() { arrow.Run(); }
+  void Full() { full.Run(); }
+  void Mg(List<A> xs) { xs.ForEach(A.Eat); }
+  void Mg2(List<A> xs) { xs.ForEach(Own); }
+  void Own(A a) {}
+  async void Aw(A a) { (await a.Async()).Run(); }
+  void Rec(R r) { r.Item.Run(); }
+  void Using() { using var r = new Res(); r.Go(); }
+  void Using2() { using (var r = new Res()) { r.Go(); } }
+  void Obj() { var a = new A { }; a.Run(); }
+  void Tup() { var (a, b) = (new A(), 1); a.Run(); }
+  void Loc() { void Inner() {} Inner(); }
+  void Gen<X>(X x) where X : A { x.Run(); }
+  void Del() { Action<A> f = a => a.Run(); }
+  void Stat() { A.Make().Run(); }
+  void Glob() { global::N.A.Make(); }
+  void Iface(I i) { i.Go(); }
+  void Evt() { Ev += Own; }
+  IEnumerable<A> Yield() { yield return new A(); }
+  void UseY() { foreach (var a in Yield()) a.Run(); }
+  void Interp(A a) { var s = $"{a.Next()}"; }
+}
+class Res : IDisposable { public void Go() {} public void Dispose() {} }
+== 기대
+T.cs:B +> T.cs:15
+T.cs:Cast +> T.cs:8
+T.cs:As +> T.cs:8
+T.cs:Is +> T.cs:8
+T.cs:Not +> T.cs:8
+T.cs:Sw +> T.cs:8
+T.cs:Swx +> T.cs:8
+T.cs:Tern +> T.cs:8
+T.cs:Coal +> T.cs:8
+T.cs:Cond +> T.cs:8
+T.cs:Bang +> T.cs:8
+T.cs:Arr +> T.cs:8
+T.cs:Lst +> T.cs:8
+T.cs:Idx +> T.cs:8
+T.cs:Dic +> T.cs:8
+T.cs:Out +> T.cs:8
+T.cs:Linq +> T.cs:8
+T.cs:New +> T.cs:5, T.cs:8
+T.cs:Prop +> T.cs:8
+T.cs:Field +> T.cs:8
+T.cs:Arrow +> T.cs:8
+T.cs:Full +> T.cs:8
+T.cs:Mg +> T.cs:12
+T.cs:Mg2 +> T.cs:50
+T.cs:Aw +> T.cs:8
+T.cs:Rec +> T.cs:8
+T.cs:Using +> T.cs:68
+T.cs:Using2 +> T.cs:68
+T.cs:Obj +> T.cs:8
+T.cs:Tup +> T.cs:8
+T.cs:Loc +> T.cs:57
+T.cs:Gen +> T.cs:8
+T.cs:Del +> T.cs:8
+T.cs:Stat +> T.cs:10, T.cs:8
+T.cs:Glob +> T.cs:10
+T.cs:Iface +> T.cs:16
+T.cs:Evt +> T.cs:50
+T.cs:UseY +> T.cs:8
+T.cs:Interp +> T.cs:9
+
+#### 별칭으로 부른 정적 메서드
+== a.cs
+#if DNX
+using Xunit;
+using Assert = N.T.XAssert2;
+#else
+using NUnit.Framework;
+#endif
+namespace N.T {
+  public class XAssert2 {
+    public static void AreEqual(double e, double a, double r) {}
+    public static void AreEqual(object e, object a, string message = null) {}
+  }
+  class K { void T1(double? ev, double d, string s) { Assert.AreEqual(ev.Value, d, "Input: " + s); } }
+}
+== 기대
+a.cs:T1 => a.cs:10
+
+#### 물음표만 다른 확장 메서드
+== a.cs
+interface IRB<T, P> {}
+interface IRO<T, P> : IRB<T, P> {}
+static class Ext {
+  public static IRO<T, P> Gt<T, P>(this IRB<T, P> rb, P v) where P : IComparable<P> { return null; }
+  public static IRO<T, P?> Gt<T, P>(this IRB<T, P?> rb, P v) where P : struct { return null; }
+}
+class V { IRB<int, decimal> R() { return null; }
+  void M() { R().Gt(6); } }
+== 기대
+a.cs:M !> a.cs:5
+
+#### 형 제약에 맞지 않는 것
+== a.cs
+interface IReq {}
+interface IS {
+  System.Threading.Tasks.Task Send<T>(T r, int c = 0) where T : IReq;
+  System.Threading.Tasks.Task Send(object r, int c = 0);
+}
+class Ping : IReq {}
+class V { IS s;
+  void M() { object r = new Ping(); s.Send(r); }
+  void N() { var r = new Ping(); s.Send(r); } }
+== 기대
+a.cs:M +> a.cs:4
+a.cs:M !> a.cs:3
+a.cs:N +> a.cs:3
+a.cs:N !> a.cs:4
+
+#### object로 적은 인자
+== a.cs
+static class JC {
+  public static string ToStr(DateTime v) { return ""; }
+  public static string ToStr(double v) { return ""; }
+  public static string ToStr(object? v) { return ""; }
+}
+class T {
+  void M() { object value = 1; value = 1.1; JC.ToStr(value); }
+}
+== 기대
+a.cs:M => a.cs:4
+
+#### 연산자
+== a.cs
+class A { public static A operator +(A a, A b) { return a; }
+  public int this[int i] { get { return 1; } }
+}
+class T { void Plus(A a, A b) { var x = a + b; }
+  void Idx(A a) { var x = a[1]; }
+  void Non(int a) { var x = a + 1; } }
+== 기대
+a.cs:Plus => a.cs:1
+a.cs:Idx => a.cs:2
+a.cs:Non ->
+
+#### new는 이름이 같은 메서드가 아니다
+== a.cs
+class Foo { public Foo(int a) {} }
+class T {
+  Foo Foo() { return null; }
+  Foo f() { return new Foo(1); }
+  Foo g() { return Foo(); }
+}
+== 기대
+a.cs:f => a.cs:1
+a.cs:g => a.cs:3
+
+#### 람다를 받을 수 있는 것은 함수 타입뿐이다
+== a.cs
+interface IRes<T> { T Get(); }
+interface IProj<T> { void From<R>(Expression<Func<T, R>> e); }
+interface IMem<T> : IProj<T> {
+  void From(IRes<T> r);
+  void From<R>(Func<T, T, R> f);
+}
+class S { public int N; }
+class C {
+  void a(IMem<S> m) { m.From(x => x.N); }
+  void b(IMem<S> m) { m.From((x, y) => x.N); }
+}
+== 기대
+a.cs:a => a.cs:2
+a.cs:b => a.cs:5

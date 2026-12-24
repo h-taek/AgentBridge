@@ -23,3 +23,4 @@
 (property_declaration (struct_declaration (typedefed_specifier (protocol_reference_list . (identifier) @type)) (struct_declarator (identifier) @field)))
 (method_declaration (method_parameter) (identifier) @label)
 ((protocol_declaration (method_declaration . "+" @static . (method_type) . (identifier) @name) @def.function))
+

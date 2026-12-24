@@ -1,5 +1,6 @@
 (method name: (_) @name) @def.function
-(singleton_method name: (_) @name) @def.function @static
+(singleton_method object: (self) name: (_) @name) @def.function @static
+(singleton_method object: (constant) @parent name: (_) @name) @def.function @static
 (singleton_class (body_statement (method name: (_) @name) @def.function @static))
 (class name: (_) @name) @def.class
 (module name: (_) @name) @def.class
@@ -7,11 +8,6 @@
 ((call method: (identifier) @_m arguments: (argument_list [(constant) (scope_resolution)] @extends)) (#match? @_m "^(include|extend|prepend)$"))
 (call !receiver method: (identifier) @call)
 (call receiver: (_) @recv method: (identifier) @call)
-; 괄호 없이 이름만 쓴 문장은 호출이다.
-(body_statement (identifier) @call)
-(assignment right: (identifier) @call)
-(argument_list (identifier) @call)
-(return (argument_list (identifier) @call))
 ((call receiver: (constant) @call method: (identifier) @_m) (#eq? @_m "new"))
 ((call receiver: (scope_resolution scope: (_) @recv name: (constant) @call) method: (identifier) @_m) (#eq? @_m "new"))
 ((call !receiver method: (identifier) @_m arguments: (argument_list . (string))) @import (#match? @_m "^(require|require_relative)$"))
@@ -24,8 +20,13 @@
 (method_parameters (optional_parameter name: (identifier) @param value: (_) @value) @optional)
 (method_parameters (keyword_parameter name: (identifier) @param) @optional)
 (block_parameters (identifier) @param)
+(block_parameters (optional_parameter name: (identifier) @param value: (_) @value) @optional)
+(block_parameters (keyword_parameter name: (identifier) @param) @optional)
+(lambda_parameters (optional_parameter name: (identifier) @param value: (_) @value) @optional)
+(lambda_parameters (keyword_parameter name: (identifier) @param) @optional)
 (return (argument_list . (_) @ret))
 (method body: (body_statement (_) @ret .))
+(singleton_method body: (body_statement (_) @ret .))
 (method_parameters (splat_parameter) @optional)
 (method_parameters (hash_splat_parameter) @optional)
 (method_parameters (block_parameter) @optional)
@@ -34,11 +35,17 @@
 (block_parameter name: (identifier) @param)
 (exception_variable (identifier) @var)
 (destructured_parameter (identifier) @param.part)
-(for pattern: (identifier) @var)
-(operator_assignment left: (identifier) @assign right: (_) @value)
+(operator_assignment left: (identifier) @assign) @value
 (operator_assignment left: (instance_variable) @field right: (_) @value)
 (lambda_parameters (identifier) @param)
 (keyword_pattern key: (hash_key_symbol) @var !value)
 (assignment left: (call receiver: (_) @recv method: (identifier) @call.set))
 (yield (argument_list)? @yield.args) @yield
-(block_body (identifier) @call)
+
+((call receiver: (scope_resolution !scope name: (constant) @call) method: (identifier) @_m) (#eq? @_m "new"))
+((assignment left: (constant) @name right: (call receiver: (constant) @_s method: (identifier) @_n block: (_)) @_c) @def.class (#any-of? @_s "Struct" "Class" "Module" "Data") (#any-of? @_n "new" "define"))
+((call !receiver method: (identifier) @_m arguments: (argument_list . (simple_symbol) @alias.new . (simple_symbol) @alias.old)) (#eq? @_m "alias_method"))
+(alias name: (_) @alias.new alias: (_) @alias.old)
+(block_parameter) @block
+(call receiver: (_) @recv !method arguments: (argument_list) @call)
+((call !receiver method: (identifier) @_a arguments: (argument_list (simple_symbol) @field)) (#any-of? @_a "attr_reader" "attr_accessor" "attr_writer"))

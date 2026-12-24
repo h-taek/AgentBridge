@@ -94,3 +94,229 @@ func t17(o any) { const item = 1; item.Run() }
 == 기대
 a.go:t06 a.go:t07 a.go:t08 a.go:t12 a.go:t13 a.go:t17 !> a.go:7
 a.go:t12 +> a.go:6
+
+#### var a, b = f(), g()
+== main.go
+package main
+type A struct{}
+func (a *A) Run() {}
+type B struct{}
+func (b *B) Run() {}
+func newA() *A { return &A{} }
+func newB() *B { return &B{} }
+func pair() (*A, *B) { return newA(), newB() }
+func multi() { var a, b = newA(), newB(); _ = a; b.Run() }
+func two() { var a, b = pair(); _ = a; b.Run() }
+== 기대
+main.go:multi !> main.go:3
+main.go:multi +> main.go:5
+main.go:two +> main.go:5
+
+#### 옛 빌드 태그
+== go.mod
+module example.com/app
+== l.go
+// +build linux
+
+package main
+func targetFn() {}
+== w.go
+// +build windows
+
+package main
+func targetFn() {}
+== c.go
+// +build linux
+
+package main
+func call() { targetFn() }
+== 기대
+c.go:call => l.go:4
+
+#### new(T)
+== a.go
+package main
+type Route struct{}
+func (r *Route) Headers() *Route { return r }
+func main() { new(Route).Headers() }
+== 기대
+a.go:main => a.go:3
+
+#### go.mod 주석
+== go.mod
+module example.com/app // trailing comment
+== dir/real.go
+package custompkg
+func Hello() {}
+== use.go
+package main
+import "example.com/app/dir"
+func use() { custompkg.Hello() }
+== 기대
+use.go:use => dir/real.go:2
+
+#### 인터페이스 품기·별칭·채널·range 대입
+== a.go
+package main
+type V struct{}
+func (v *V) ValOp() {}
+type Other struct{}
+func (o *Other) ValOp() {}
+type Reader interface { Read() }
+type ReadCloser interface { Reader; Close() }
+type Alias = Reader
+type Noise struct{}
+func (n *Noise) Read() {}
+func iface(rc ReadCloser) { rc.Read() }
+func alias(a Alias) { a.Read() }
+func maparr(m map[[4]byte]*V) { for _, v := range m { v.ValOp() } }
+func channel(ch chan *V) { for v := range ch { v.ValOp() } }
+== 기대
+a.go:iface +> a.go:6
+a.go:alias +> a.go:6
+a.go:maparr => a.go:3
+a.go:channel => a.go:3
+
+#### 다른 패키지의 소문자 함수에 추정하지 않는다
+== go.mod
+module m
+== sub/sub.go
+package sub
+func helper() {}
+== main.go
+package main
+func t() { helper() }
+== 기대
+main.go:t ->
+
+#### 돌려받은 함수를 바로 부른 것
+== a.go
+package a
+func inner(x int) int { return x }
+func make2() func(int) int { return inner }
+func f() int { return make2()(1) }
+== 기대
+a.go:f => a.go:2, a.go:3
+
+#### 문법마다 하나씩
+== a.go
+package main
+type A struct{ n int }
+func (a *A) Run() {}
+func (a *A) Next() *A { return a }
+func (a *A) Two() (*A, error) { return a, nil }
+func (a *A) Named() (res *A, err error) { return a, nil }
+func NewA() *A { return &A{} }
+type I interface { Go() }
+type Emb struct { *A; name string }
+type Emb2 struct { A }
+type W struct { a *A; xs []*A; m map[string]*A; f func(); g func() *A; ch chan *A }
+type Fn func(a *A)
+type List []*A
+func (l List) Each() {}
+var G = NewA()
+var H *A
+func own(a *A) {}
+func lit() { a := &A{}; a.Run() }
+func lit2() { a := A{n: 1}; a.Run() }
+func lit3() { (&A{}).Run() }
+func nw() { a := new(A); a.Run() }
+func two(a *A) { b, err := a.Two(); _ = err; b.Run() }
+func nmd(a *A) { b, _ := a.Named(); b.Run() }
+func emb(e *Emb) { e.Run() }
+func emb2(e Emb2) { e.A.Run() }
+func fld(w W) { w.a.Run() }
+func sl(w W) { w.xs[0].Run() }
+func rng(w W) { for _, x := range w.xs { x.Run() } }
+func rngi(w W) { for i := range w.xs { w.xs[i].Run() } }
+func mp(w W) { w.m["a"].Run() }
+func mpr(w W) { for _, v := range w.m { v.Run() } }
+func ch(w W) { (<-w.ch).Run() }
+func chv(w W) { v := <-w.ch; v.Run() }
+func chr(w W) { for v := range w.ch { v.Run() } }
+func ta(x interface{}) { x.(*A).Run() }
+func ta2(x interface{}) { if a, ok := x.(*A); ok { a.Run() } }
+func ts(x interface{}) { switch v := x.(type) { case *A: v.Run() } }
+func glob() { G.Run(); H.Run() }
+func dfr(a *A) { defer a.Run() }
+func gor(a *A) { go a.Run() }
+func ftf(w W) { w.g().Run() }
+func mv(a *A) { f := a.Run; f() }
+func me(a *A) { (*A).Run(a) }
+func fl(xs []*A) { each(xs, func(a *A) { a.Run() }) }
+func each(xs []*A, f func(*A)) { for _, x := range xs { f(x) } }
+func pass(xs []*A) { each(xs, own) }
+func iface(i I) { i.Go() }
+func lst(l List) { l.Each(); l[0].Run() }
+func conv(xs []*A) { List(xs).Each() }
+func strct() { t := struct{ a *A }{a: NewA()}; t.a.Run() }
+func cls() { f := func() *A { return NewA() }; f().Run() }
+func app(xs []*A) { xs = append(xs, NewA()); xs[0].Run() }
+func gen[T I](t T) { t.Go() }
+func sll() { xs := []*A{NewA()}; xs[0].Run() }
+func mpl() { m := map[string]*A{"a": {}}; m["a"].Run() }
+func mk() { m := make(map[string]*A); m["a"].Run() }
+func mks() { m := make([]*A, 1); m[0].Run() }
+func ptr(a A) { p := &a; p.Run(); (*p).Run() }
+func ifs() { if a := NewA(); a != nil { a.Run() } }
+func vard() { var a A; a.Run() }
+func vars2() { var a, b *A; b.Run(); _ = a }
+func variad(xs ...*A) { xs[0].Run() }
+func slc(xs []*A) { xs[1:][0].Run() }
+== 기대
+a.go:lit +> a.go:3
+a.go:lit2 +> a.go:3
+a.go:lit3 +> a.go:3
+a.go:nw +> a.go:3
+a.go:two +> a.go:3
+a.go:nmd +> a.go:3
+a.go:emb +> a.go:3
+a.go:emb2 +> a.go:3
+a.go:fld +> a.go:3
+a.go:sl +> a.go:3
+a.go:rng +> a.go:3
+a.go:rngi +> a.go:3
+a.go:mp +> a.go:3
+a.go:mpr +> a.go:3
+a.go:ch +> a.go:3
+a.go:chv +> a.go:3
+a.go:chr +> a.go:3
+a.go:ta +> a.go:3
+a.go:ta2 +> a.go:3
+a.go:ts +> a.go:3
+a.go:glob +> a.go:3
+a.go:dfr +> a.go:3
+a.go:gor +> a.go:3
+a.go:ftf +> a.go:3
+a.go:mv +> a.go:3
+a.go:me +> a.go:3
+a.go:fl +> a.go:3
+a.go:iface +> a.go:8
+a.go:lst +> a.go:14, a.go:3
+a.go:conv +> a.go:14
+a.go:strct +> a.go:3
+a.go:cls +> a.go:3
+a.go:app +> a.go:3
+a.go:gen +> a.go:8
+a.go:sll +> a.go:3
+a.go:mpl +> a.go:3
+a.go:mk +> a.go:3
+a.go:mks +> a.go:3
+a.go:ptr +> a.go:3
+a.go:ifs +> a.go:3
+a.go:vard +> a.go:3
+a.go:vars2 +> a.go:3
+a.go:variad +> a.go:3
+a.go:slc +> a.go:3
+a.go:each +> a.go:17
+
+#### 받은 것을 그대로 넘긴 것
+== a.go
+package a
+import "reflect"
+func cmp(a, b any) { reflect.ValueOf(a) }
+func g() {}
+func t() { cmp(g, g) }
+== 기대
+a.go:cmp !> a.go:4
+a.go:t +> a.go:4

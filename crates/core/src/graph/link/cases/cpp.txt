@@ -139,3 +139,268 @@ void t26(A&... item) { item.run(); }
 void t29(V& m) { A **item = 0; item.run(); }
 == 기대
 a.cpp:t01 a.cpp:t02 a.cpp:t12 a.cpp:t13 a.cpp:t18 a.cpp:t25 a.cpp:t26 a.cpp:t29 !> a.cpp:2
+
+#### 껍질의 메서드
+== m.cpp
+#include <memory>
+#include <optional>
+struct Item {
+  void reset() {}
+  void get() {}
+  void run() {}
+};
+void s1(std::unique_ptr<Item> p) { p.reset(); }
+void s2(std::shared_ptr<Item> p) { p.get(); }
+void s3(std::unique_ptr<Item> p) { p->reset(); }
+void s4(std::unique_ptr<Item> p) { p.get()->run(); }
+void s5(std::optional<Item> o) { o.reset(); o->run(); }
+== 기대
+m.cpp:s1 !> m.cpp:4
+m.cpp:s2 !> m.cpp:5
+m.cpp:s3 => m.cpp:4
+m.cpp:s4 => m.cpp:6
+m.cpp:s5 => m.cpp:6
+
+#### 전역을 가리키는 ::
+== sock.cpp
+namespace util { int shutdown_all(int fd) { return fd; } }
+int shutdown_all(int fd) { return fd; }
+class Socket {
+ public:
+  void close();
+  int shutdown_all(int how);
+  int fd_;
+};
+void Socket::close() { ::close(fd_); }
+int Socket::shutdown_all(int how) { return ::shutdown_all(fd_); }
+namespace util { int wrap(int fd) { return ::shutdown_all(fd); } }
+== 기대
+sock.cpp:close ->
+sock.cpp:shutdown_all => sock.cpp:2
+sock.cpp:wrap => sock.cpp:2
+
+#### enable_if 오버로드
+== a.cpp
+#include <type_traits>
+template <typename T, std::enable_if_t<std::is_integral<T>::value, int> = 0>
+bool cast(T &x) { return true; }
+template <typename T, std::enable_if_t<std::is_floating_point<T>::value, int> = 0>
+bool cast(T &x) { return false; }
+void use() { int x = 1; cast(x); }
+== 기대
+a.cpp:use !> a.cpp:5
+
+#### 함수 안의 using
+== m.cpp
+namespace one { struct Tool { void go() {} }; }
+namespace two { struct Tool { void go() {} }; void helper() {} }
+void n2() { using namespace two; helper(); Tool t; t.go(); }
+void n3() { using one::Tool; Tool t; t.go(); }
+== 기대
+m.cpp:n3 => m.cpp:1
+
+#### 선언 앞의 매크로
+== app.hpp
+#include <vector>
+#define MY_NODISCARD [[nodiscard]]
+class App {
+ public:
+  void first() {}
+  MY_NODISCARD std::size_t count() const { return 0; }
+  MY_NODISCARD std::vector<int> items() const { return {}; }
+  void later() {}
+  void use() { later(); first(); }
+};
+inline void f(App &a) { a.later(); a.count(); a.first(); }
+== 기대
+app.hpp:use => app.hpp:5, app.hpp:8
+app.hpp:f => app.hpp:5, app.hpp:6, app.hpp:8
+
+#### 문법마다 하나씩
+== a.cpp
+#include <memory>
+#include <vector>
+#include <map>
+#include <functional>
+namespace n {
+class A {
+ public:
+  A() {}
+  explicit A(int x) : x_(x) {}
+  ~A() { clean(); }
+  void run() const {}
+  A& next() { return *this; }
+  A* ptr() { return this; }
+  static A make() { return A(); }
+  static void sown(A& a) {}
+  A operator+(const A& o) { return o; }
+  A& operator[](int i) { return *this; }
+  void operator()() { run(); }
+  void clean() {}
+  int x_;
+};
+class B : public A {
+ public:
+  B() : A(1), a_(2) {}
+  void run2() { A::run(); this->run(); run(); }
+  A a_;
+  std::vector<A> xs_;
+  std::unique_ptr<A> p_;
+  std::map<int, A> m_;
+};
+void own(A& a) {}
+template <class T> T id(T x) { return x; }
+template <class T> struct Box { T v; T& get() { return v; } };
+}
+using n::A;
+using n::B;
+using Al = n::A;
+void stk() { A a; a.run(); }
+void stk2() { A a(1); a.run(); }
+void stk3() { A a{1}; a.run(); }
+void tmp() { A().run(); A(1).run(); A{1}.run(); }
+void nw() { A* a = new A(); a->run(); }
+void nw2() { auto a = new A(); a->run(); }
+void au() { auto a = A(); a.run(); }
+void auf() { auto a = A::make(); a.run(); }
+void rf(A& a) { a.run(); }
+void crf(const A& a) { a.run(); }
+void rrf(A&& a) { a.run(); }
+void deref(A* a) { (*a).run(); }
+void fld(B& b) { b.a_.run(); }
+void vec(B& b) { b.xs_[0].run(); b.xs_.front().run(); b.xs_.at(0).run(); }
+void rng(B& b) { for (auto& x : b.xs_) x.run(); }
+void rng2(B& b) { for (const auto& [k, v] : b.m_) v.run(); }
+void itr(B& b) { for (auto it = b.xs_.begin(); it != b.xs_.end(); ++it) it->run(); }
+void up(B& b) { b.p_->run(); }
+void mu() { auto p = std::make_unique<A>(1); p->run(); }
+void ms() { auto p = std::make_shared<A>(); p->run(); }
+void plus(A a, A b) { (a + b).run(); }
+void idx(A a) { a[0].run(); }
+void call(A a) { a(); }
+void lam() { auto f = [](A& a) { a.run(); }; A x; f(x); }
+void lamc(A& a) { auto f = [&] { a.run(); }; f(); }
+void fnp() { void (*f)(A&) = n::own; A a; f(a); }
+void stf() { std::function<void(A&)> f = n::own; A a; f(a); }
+void stat() { A a; A::sown(a); }
+void scast(void* p) { static_cast<A*>(p)->run(); }
+void dcast(A* p) { if (auto* b = dynamic_cast<B*>(p)) b->run2(); }
+void ccast(void* p) { ((A*)p)->run(); }
+void tid(A a) { n::id(a).run(); }
+void tid2(A a) { n::id<A>(a).run(); }
+void bx(n::Box<A>& b) { b.get().run(); b.v.run(); }
+void al(Al a) { a.run(); }
+void chain(A a) { a.next().ptr()->run(); }
+void tern(bool c, A& a, A& b) { (c ? a : b).run(); }
+void strc() { struct L { void go() {} }; L l; l.go(); }
+void mv(A a) { std::move(a).run(); }
+void arr() { A xs[2]; xs[0].run(); }
+void ini(int c) { if (A a; c) a.run(); }
+A glob;
+void useglob() { glob.run(); }
+auto trail() -> A { return A(); }
+void usetrail() { trail().run(); }
+== 기대
+a.cpp:~A +> a.cpp:19
+a.cpp:run2 +> a.cpp:11
+a.cpp:stk +> a.cpp:11
+a.cpp:stk2 +> a.cpp:11
+a.cpp:stk3 +> a.cpp:11
+a.cpp:tmp +> a.cpp:11
+a.cpp:nw +> a.cpp:11
+a.cpp:nw2 +> a.cpp:11
+a.cpp:au +> a.cpp:11
+a.cpp:auf +> a.cpp:11, a.cpp:14
+a.cpp:rf +> a.cpp:11
+a.cpp:crf +> a.cpp:11
+a.cpp:rrf +> a.cpp:11
+a.cpp:deref +> a.cpp:11
+a.cpp:fld +> a.cpp:11
+a.cpp:vec +> a.cpp:11
+a.cpp:rng +> a.cpp:11
+a.cpp:rng2 +> a.cpp:11
+a.cpp:itr +> a.cpp:11
+a.cpp:up +> a.cpp:11
+a.cpp:mu +> a.cpp:11
+a.cpp:ms +> a.cpp:11
+a.cpp:plus +> a.cpp:11, a.cpp:16
+a.cpp:idx +> a.cpp:11
+a.cpp:call +> a.cpp:18
+a.cpp:lam +> a.cpp:11
+a.cpp:lamc +> a.cpp:11
+a.cpp:fnp +> a.cpp:31
+a.cpp:stf +> a.cpp:31
+a.cpp:stat +> a.cpp:15
+a.cpp:scast +> a.cpp:11
+a.cpp:dcast +> a.cpp:25
+a.cpp:ccast +> a.cpp:11
+a.cpp:tid +> a.cpp:11
+a.cpp:tid2 +> a.cpp:11
+a.cpp:bx +> a.cpp:11
+a.cpp:al +> a.cpp:11
+a.cpp:chain +> a.cpp:11
+a.cpp:tern +> a.cpp:11
+a.cpp:strc +> a.cpp:75
+a.cpp:mv +> a.cpp:11
+a.cpp:arr +> a.cpp:11
+a.cpp:ini +> a.cpp:11
+a.cpp:useglob +> a.cpp:11
+a.cpp:usetrail +> a.cpp:11
+
+#### 함수 안의 using 별칭
+== a.cpp
+namespace fmt2 { template <typename C> class bsv { public: bsv(const C* s); int compare(bsv o) { return 0; } };
+using sv = bsv<char>; }
+void t() { using fmt2::sv; sv("a").compare(sv("b")); }
+void u() { fmt2::sv("a").compare(fmt2::sv("b")); }
+== 기대
+a.cpp:t +> a.cpp:2
+a.cpp:u +> a.cpp:2
+
+#### 클래스 안의 열거형 값
+== a.cpp
+struct Col { enum Code { Red, Blue };
+  Col(Code c);
+  Col(Col&& o) noexcept {}
+};
+void f() { Col(Col::Red); }
+== 기대
+a.cpp:f !> a.cpp:3
+
+#### 잡아내는 매크로 뒤의 매개변수
+== a.cpp
+struct F { int out() const { return 1; } };
+void fec(int& o, int e) {}
+void fse(int& out, int e) noexcept {
+  FMT_TRY {
+    auto ec = g(e);
+    return;
+  }
+  FMT_CATCH(...) {}
+  fec(out, e);
+}
+== 기대
+a.cpp:fse => a.cpp:2
+a.cpp: =>
+
+#### 연산자
+== a.cpp
+struct A { A operator+(const A& b) const { return b; }
+  int operator[](int i) { return 1; }
+  A operator-() { return *this; }
+};
+A operator*(const A& a, int k) { return a; }
+struct N {};
+void plus(A a, A b) { a + b; }
+void idx(A& a) { a[1]; }
+void neg(A a) { -a; }
+void mul(A a) { a * 3; }
+void ptr(A* a, A* b) { a[1]; a + 1; }
+void non(N a, N b, int c) { a + b; c + 1; }
+== 기대
+a.cpp:plus => a.cpp:1
+a.cpp:idx => a.cpp:2
+a.cpp:neg => a.cpp:3
+a.cpp:mul => a.cpp:5
+a.cpp:ptr ->
+a.cpp:non ->

@@ -83,7 +83,339 @@ class Y
 class KO {
     fun send(a: String, urgent: Boolean = false) {}
     fun send(a: String, to: Y, urgent: Boolean = false) {} // L5
-    fun n(f: () -> Y) { send("a", f()) }
+    fun <Q> n(f: Q) { send("a", f) }
 }
 == 기대
 main.kt:n => 
+
+#### 부모의 더 구체적인 것
+== T.kt
+open class P { fun pick(x: String) {} }
+class A : P() { fun pick(x: Any) {} }
+fun call(a: A) { a.pick("s") }
+== 기대
+T.kt:call => T.kt:1
+
+#### 함수 타입 매개변수
+== a.kt
+fun helper() {}
+fun k1(helper: () -> Unit) { helper() }
+== 기대
+a.kt:k1 !> a.kt:1
+
+#### 인자가 안 맞는 멤버와 부모의 확장 함수
+== p/Api.kt
+package p
+class Strategy
+class Json {
+    fun decode(s: Strategy, raw: String) {}
+}
+open class TestBase {
+    fun Json.decode(raw: String, mode: Int) {}
+}
+== p/Test.kt
+package p
+class MyTest : TestBase() {
+    fun run(j: Json) { j.decode("hello", 1) }
+}
+== 기대
+p/Test.kt:run !> p/Api.kt:4
+p/Test.kt:run +> p/Api.kt:7
+
+#### companion object
+== a.kt
+package p
+class WithComp {
+    fun inst() {}
+    companion object Factory {
+        fun create(): WithComp = WithComp()
+        fun inst() {}
+    }
+}
+fun comp() { WithComp.inst() }
+fun inst2(w: WithComp) { w.inst() }
+fun named() { WithComp.Factory.create() }
+== 기대
+a.kt:comp => a.kt:6
+a.kt:inst2 => a.kt:3
+a.kt:named => a.kt:5
+
+#### 별칭·열거형·식 함수·dynamic
+== a.kt
+package p
+class A { fun only() {} }
+class N { fun only() {}; fun paint() {} }
+typealias AliasA = A
+enum class Color { RED; fun paint() {} }
+fun alias(x: AliasA) { x.only() }
+fun enumv() { Color.RED.paint() }
+fun same(a: A) = a
+fun retsame(a: A) { same(a).only() }
+fun either(c: Boolean) = if (c) A() else A()
+fun retif(c: Boolean) { either(c).only() }
+class Json
+fun Json.dyn(a: Int, dynamic: dynamic) {}
+fun usedyn(j: Json) { j.dyn(1, 2) }
+== 기대
+a.kt:alias +> a.kt:2
+a.kt:enumv +> a.kt:5
+a.kt:retsame +> a.kt:2
+a.kt:retif +> a.kt:2
+a.kt:usedyn +> a.kt:13
+
+#### 동반 객체와 값
+== a.kt
+class A { fun f() {}
+  companion object { fun f() {} }
+  fun t() { this.f() }
+}
+fun c() { A.f() }
+fun d(a: A) { a.f() }
+== 기대
+a.kt:t => a.kt:1
+a.kt:c => a.kt:2
+a.kt:d => a.kt:1
+
+#### apply로 자기를 돌려주는 함수
+== a.kt
+class B {
+  fun one(x: Int) = apply { n = x }
+  fun two() = also { n = 1 }
+  fun three(): Int = 1
+  var n = 0
+}
+fun f() { B().one(1).two().three() }
+== 기대
+a.kt:f +> a.kt:4
+
+#### 문법마다 하나씩
+== a.kt
+package p
+open class A {
+  open fun run() {}
+  fun next(): A = this
+  operator fun invoke() {}
+  infix fun with2(o: A): A = o
+  operator fun get(i: Int): A = this
+  companion object { fun make(): A = A()
+  }
+}
+class B : A() {
+  val made: A get() = A()
+  val gets get() = A()
+  val lz by lazy { A() }
+  lateinit var late: A
+  override fun run() { super.run() }
+  constructor(n: Int) : this()
+  init { helper() }
+}
+fun helper() {}
+object Single { fun go() {} }
+fun interface F { fun call(a: A) }
+fun cast(x: Any) { (x as A).run() }
+fun cast2(x: Any) { (x as? A)?.run() }
+fun smart(x: Any) { if (x is A) x.run() }
+fun smart2(x: Any) { if (x !is A) return; x.run() }
+fun nn(a: A?) { a!!.run() }
+fun safe(a: A?) { a?.run() }
+fun elv(a: A?, b: A) { (a ?: b).run() }
+fun comp(b: B) { b.made.run() }
+fun comp2(b: B) { b.gets.run() }
+fun lz(b: B) { b.lz.run() }
+fun late(b: B) { b.late.run() }
+fun arr(xs: List<A>) { xs[0].run() }
+fun arr2(xs: List<A>) { xs.first().run() }
+fun mp(xs: Map<String, A>) { xs["a"]?.run() }
+fun trail(f: () -> Unit) {}
+fun usetrail() { trail { } }
+fun inv(a: A) { a() }
+fun inf(a: A) { a with2 a }
+fun infr(a: A) { (a with2 a).run() }
+fun mref(xs: List<A>) { xs.forEach(A::run) }
+fun handle(a: A) {}
+fun fref(xs: List<A>) { xs.forEach(::handle) }
+fun single() { Single.go() }
+fun stat() { A.make().run() }
+fun ifx(c: Boolean) { val a = if (c) A() else A(); a.run() }
+fun whenx(c: Int) { val a = when (c) { 1 -> A(); else -> A() }; a.run() }
+fun tryx() { val a = try { A() } catch (e: Exception) { A() }; a.run() }
+fun apl() { A().apply { run() } }
+fun lett(a: A?) { a?.let { it.run() } }
+fun rn(a: A) { a.run { next().run() } }
+fun wit(a: A) { with(a) { run() } }
+fun als(a: A) { a.also { x -> x.run() } }
+fun gen(xs: List<A>) { for ((i, x) in xs.withIndex()) { x.run() } }
+fun <T : A> bound(t: T) { t.run() }
+fun <T> wh(t: T) where T : A { t.run() }
+fun def(a: A = A()) { a.run() }
+fun varg(vararg xs: A) { xs.forEach { it.run() } }
+fun nested() { fun inner() {}; inner() }
+fun anon() { val o = object : A() { override fun run() { helper() } }; o.next() }
+fun str(a: A) = "${a.run()}"
+fun lab(a: A) { listOf(1).forEach lit@{ a.run() } }
+fun spread(xs: Array<A>) { varg(*xs) }
+fun <reified T> tp() {}
+fun usetp() { tp<A>() }
+== 기대
+a.kt:cast +> a.kt:3
+a.kt:cast2 +> a.kt:3
+a.kt:smart +> a.kt:3
+a.kt:smart2 +> a.kt:3
+a.kt:nn +> a.kt:3
+a.kt:safe +> a.kt:3
+a.kt:elv +> a.kt:3
+a.kt:comp +> a.kt:3
+a.kt:comp2 +> a.kt:3
+a.kt:lz +> a.kt:3
+a.kt:late +> a.kt:3
+a.kt:arr +> a.kt:3
+a.kt:arr2 +> a.kt:3
+a.kt:mp +> a.kt:3
+a.kt:usetrail +> a.kt:37
+a.kt:inv +> a.kt:5
+a.kt:inf +> a.kt:6
+a.kt:infr +> a.kt:3, a.kt:6
+a.kt:mref +> a.kt:3
+a.kt:fref +> a.kt:43
+a.kt:single +> a.kt:21
+a.kt:stat +> a.kt:3, a.kt:8
+a.kt:ifx +> a.kt:3
+a.kt:whenx +> a.kt:3
+a.kt:tryx +> a.kt:3
+a.kt:apl +> a.kt:3
+a.kt:lett +> a.kt:3
+a.kt:rn +> a.kt:3
+a.kt:wit +> a.kt:3
+a.kt:als +> a.kt:3
+a.kt:gen +> a.kt:3
+a.kt:bound +> a.kt:3
+a.kt:wh +> a.kt:3
+a.kt:def +> a.kt:3
+a.kt:varg +> a.kt:3
+a.kt:nested +> a.kt:60
+a.kt:str +> a.kt:3
+a.kt:lab +> a.kt:3
+a.kt:usetp +> a.kt:65
+a.kt:B +> a.kt:20
+
+#### 별칭과 expect
+== okio/src/commonMain/kotlin/okio/C.kt
+package okio
+expect open class IOException(message: String?, cause: Throwable?) : Exception {
+  constructor(message: String?)
+  constructor()
+}
+== okio/src/jvmMain/kotlin/okio/J.kt
+package okio
+actual typealias IOException = java.io.IOException
+== okio/src/nonJvmMain/kotlin/okio/N.kt
+package okio
+actual open class IOException actual constructor(message: String?, cause: Throwable?) : Exception(message, cause) {
+  actual constructor(message: String?) : this(message, null)
+}
+== node/src/commonMain/kotlin/okio/F.kt
+package okio
+fun e() { throw IOException("x") }
+== 기대
+node/src/commonMain/kotlin/okio/F.kt:e +> okio/src/commonMain/kotlin/okio/C.kt:2, okio/src/nonJvmMain/kotlin/okio/N.kt:2
+
+#### 부모의 기본값
+== a.kt
+package p
+abstract class B { 
+  abstract fun ensure(n: Int = 1)
+}
+class C : B() {
+  override fun ensure(n: Int) {}
+  fun append() { ensure() }
+}
+== 기대
+a.kt:append +> a.kt:6
+
+#### 동반 객체의 필드와 확장 함수
+== a.kt
+package okio
+class Path {
+  companion object {
+    val SEP: String = "/"
+    private fun Path.inner(n: Int) {}
+  }
+  fun go(p: Path) { p.inner(1) }
+}
+class Unit2 { class MonthBased(val n: Int)
+  companion object { val MONTH: MonthBased = MonthBased(1) } }
+private fun String.toSlash() {}
+private fun Byte.toSlash() {}
+fun use() { Path.SEP.toSlash() }
+class YM
+fun YM.minus(v: Int, u: Unit2.MonthBased) {}
+fun YM.minus(v: Long, u: Unit2.MonthBased) {}
+fun mm(y: YM) { y.minus(6, Unit2.MONTH) }
+class Prog { fun isEmpty() = true }
+infix fun YM.downTo(o: YM): Prog = Prog()
+val A = YM()
+val B = YM()
+fun inf() { (A downTo B).isEmpty() }
+== 기대
+a.kt:go +> a.kt:5
+a.kt:use => a.kt:11
+a.kt:mm => a.kt:15
+a.kt:inf +> a.kt:18
+
+#### 짚어 들여온 밖의 확장 함수
+== a/P.kt
+package okio
+import java.util.concurrent.locks.ReentrantLock
+import kotlin.concurrent.withLock
+class Pipe { val lock: ReentrantLock = ReentrantLock()
+  fun go() { lock.withLock { } } }
+== a/J.kt
+package okio
+typealias Lock = java.util.concurrent.locks.ReentrantLock
+inline fun <T> Lock.withLock(action: () -> T): T = action()
+== 기대
+a/P.kt:go !> a/J.kt:3
+
+#### 같은 이름을 밖에서도 들여온 확장 함수
+== a.kt
+package a
+import com.out.ksp.writeTo
+data class PC(val x: Int) { fun writeTo(out: Appendable): Unit = out.run { } }
+class P { fun go(p: PC, c: CodeG) { p.writeTo(c, 1) } }
+private fun PC.writeTo(c: CodeG, o: KSFile) { }
+== 기대
+a.kt:go => a.kt:5
+
+#### 목록은 가변 인자가 아니다
+== a.kt
+package a
+class B {
+  fun add(p: String, vararg names: String): B = apply { add(p, names.toList()) }
+  fun add(p: String, names: Iterable<String>): B = apply { }
+}
+== 기대
+a.kt:add +> a.kt:4
+a.kt:add !> a.kt:3
+
+#### 연산자
+== a.kt
+class A { operator fun plus(b: A): A = b
+  operator fun get(i: Int): Int = 1
+  operator fun contains(x: Int) = true
+  override fun equals(o: Any?) = true
+}
+fun nul(a: A?) = a == null
+operator fun A.times(k: Int): A = this
+fun plus2(a: A, b: A) { a + b }
+fun idx(a: A) { a[1] }
+fun mul(a: A) { a * 3 }
+fun has(a: A) = 3 in a
+fun non(a: Int, b: List<Int>) { a + 1
+ b[1] }
+== 기대
+a.kt:plus2 => a.kt:1
+a.kt:idx => a.kt:2
+a.kt:mul => a.kt:7
+a.kt:has => a.kt:3
+a.kt:non ->
+a.kt:nul ->

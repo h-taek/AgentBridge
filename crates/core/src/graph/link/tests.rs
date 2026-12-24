@@ -11,6 +11,16 @@ fn facts_of(path: &str, src: &str) -> FileFacts {
     }
 }
 
+/// 소스와 꾸러미 설정 파일을 나눠 읽는다.
+fn read(sources: &[(&str, &str)]) -> (Vec<FileFacts>, Vec<(String, String)>) {
+    let (manifests, code): (Vec<_>, Vec<_>) = sources.iter().partition(|(p, _)| is_manifest(p));
+    let own = |(p, s): &(&str, &str)| ((*p).to_owned(), (*s).to_owned());
+    (
+        code.iter().map(|(p, s)| facts_of(p, s)).collect(),
+        manifests.iter().map(own).collect(),
+    )
+}
+
 /// 관계를 `파일:이름 -> 파일:이름`으로. 추정이면 `?`를 붙인다. import는 뺀다.
 fn edges(sources: &[(&str, &str)]) -> Vec<String> {
     edges_with(sources, false)
@@ -18,12 +28,7 @@ fn edges(sources: &[(&str, &str)]) -> Vec<String> {
 
 /// `lines`면 부른 정의의 줄까지 붙인다. 이름이 같은 것이 여럿일 때 쓴다.
 fn edges_with(sources: &[(&str, &str)], lines: bool) -> Vec<String> {
-    let (manifests, code): (Vec<_>, Vec<_>) = sources.iter().partition(|(p, _)| is_manifest(p));
-    let files: Vec<FileFacts> = code.iter().map(|(p, s)| facts_of(p, s)).collect();
-    let manifests: Vec<_> = manifests
-        .iter()
-        .map(|(p, s)| ((*p).to_owned(), (*s).to_owned()))
-        .collect();
+    let (files, manifests) = read(sources);
     let name = |(f, d): (usize, Option<usize>)| {
         let def = d.map(|d| &files[f].facts.defs[d]);
         let parent = def
@@ -145,8 +150,8 @@ fn reviewed_cases() {
 
 /// 호출마다 (`파일:부르는 함수`, `파일@부르는 줄`, `파일:정의의 줄`). 추정이면 `?`를 붙인다.
 fn calls_by_line(sources: &[(&str, &str)]) -> Vec<(String, String, String)> {
-    let files: Vec<FileFacts> = sources.iter().map(|(p, s)| facts_of(p, s)).collect();
-    link(&files, &[])
+    let (files, manifests) = read(sources);
+    link(&files, &manifests)
         .into_iter()
         .filter(|e| e.kind == EdgeKind::Call)
         .map(|e| {
@@ -629,7 +634,7 @@ fn extension_functions() {
             ),
         ],
         "b/Run.kt:go",
-        &["a/Bs.kt:Bs.encode_it"],
+        &["a/Bs.kt:Companion.encode_it"],
     );
     // 확장 함수 안의 `this`는 덧붙인 타입이고, 클래스 안에 적은 확장 함수는 밖에서 보이지 않는다.
     let src = [
@@ -1188,6 +1193,20 @@ fn code_that_points_at_itself_ends() {
     ];
     check(&src, "a.ts:go", &["a.ts:hit"]);
     check(&src, "b.rs:S.go", &["b.rs:S.own_it"]);
+    // 되풀이마다 형 인자가 두 배로 늘어난다.
+    let src = [(
+        "c.ts",
+        "class P<A, B> { constructor(public a: A, public b: B) {} }\nfunction hit() {}\nfunction grow(x) { hit(); return grow(new P(x, x)); }\ngrow(1);\n",
+    )];
+    check(&src, "c.ts:grow", &["c.ts:P", "c.ts:grow", "c.ts:hit"]);
+    // 갈래마다 앞의 조건이 모두 아니라는 조건이 붙는다.
+    let arms: String = (0..45)
+        .map(|i| format!("#elseif compiler(>=5.{i})\nlet v = {i}\n"))
+        .collect();
+    let swift = format!(
+        "func hit() {{}}\nfunc go() {{\n#if compiler(>=6.0)\nlet v = 60\n{arms}#endif\nhit()\n}}\n"
+    );
+    check(&[("d.swift", &swift)], "d.swift:go", &["d.swift:hit"]);
 }
 
 /// 갈래마다 다른 값(`a ?? b`, 조건식, `try`)과 갈래마다 다시 정한 함수는 모두 본다. 꼭 거치는 대입은 앞의 값을 덮는다.
@@ -1387,7 +1406,7 @@ fn names_bound_inside_a_function_hide_outer_ones() {
         &src,
         "src/main/kotlin/p/Use.kt:elvis",
         &[
-            "src/main/kotlin/p/Types.kt:Car.make:12",
+            "src/main/kotlin/p/Types.kt:Companion.make:12",
             "src/main/kotlin/p/Types.kt:Car.drive:9",
         ],
     );
@@ -1395,7 +1414,7 @@ fn names_bound_inside_a_function_hide_outer_ones() {
         &src,
         "src/main/kotlin/p/Use.kt:ifExpr",
         &[
-            "src/main/kotlin/p/Types.kt:Car.make:12",
+            "src/main/kotlin/p/Types.kt:Companion.make:12",
             "src/main/kotlin/p/Types.kt:Engine:3",
             "src/main/kotlin/p/Types.kt:Car:6",
             "src/main/kotlin/p/Types.kt:Car.drive:9",
@@ -1405,7 +1424,7 @@ fn names_bound_inside_a_function_hide_outer_ones() {
         &src,
         "src/main/kotlin/p/Use.kt:tryExpr",
         &[
-            "src/main/kotlin/p/Types.kt:Car.make:12",
+            "src/main/kotlin/p/Types.kt:Companion.make:12",
             "src/main/kotlin/p/Types.kt:Car.drive:9",
         ],
     );
@@ -1484,7 +1503,7 @@ fn a_call_goes_to_the_definition_for_its_own_target() {
         &src,
         "core/jvm/test/T.kt:jvmTest",
         &[
-            "core/jvm/src/Clock.kt:Stamp.orNull:5",
+            "core/jvm/src/Clock.kt:Companion.orNull:5",
             "core/jvm/src/Clock.kt:Stamp.show:8",
             "core/jvm/src/Clock.kt:now:11",
         ],
@@ -1971,7 +1990,8 @@ fn functions_travel_as_values() {
         "void work(void) {}\nvoid run(void (*work)(void)) { work(); }\nvoid real(void) {}\nint main(void) { run(real); }\n",
     )];
     check_lines(&src, "a.c:run", &["a.c:real:3"]);
-    check_lines(&src, "a.c:main", &["a.c:run:2"]);
+    // 이름만 적어 넘긴 것도 람다로 감싸 넘긴 것과 같이 넘긴 쪽에서도 잇는다.
+    check_lines(&src, "a.c:main", &["a.c:real:3", "a.c:run:2"]);
     let src = [
         ("a.lua", "local M = {}\nfunction M.go() end\nreturn M\n"),
         (
