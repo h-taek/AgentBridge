@@ -8,7 +8,31 @@ use crate::fsutil::atomic_write;
 use crate::harness::Harness;
 use crate::paths::{HomeEnv, Paths};
 
-const CODEX_CONFIG: &str = "[features]\nsuppress_unstable_features_warning = true\n";
+/// 요약은 글만 정리한다. 코딩용 시스템 프롬프트·도구·프로젝트 지시를 빼 입력을 줄인다.
+const CODEX_CONFIG: &str = r#"model_instructions_file = "instructions.md"
+project_doc_max_bytes = 0
+web_search = "disabled"
+include_permissions_instructions = false
+include_apps_instructions = false
+include_environment_context = false
+
+[agents]
+enabled = false
+
+[features]
+apps = false
+browser_use = false
+computer_use = false
+goals = false
+image_generation = false
+plugins = false
+shell_tool = false
+tool_suggest = false
+unified_exec = false
+
+[skills]
+include_instructions = false
+"#;
 const AGY_ONBOARDING: &str = r#"{"consumerOnboardingComplete":true,"enterpriseOnboardingComplete":false,"onboardingComplete":true}"#;
 
 pub(super) fn prepare(
@@ -63,7 +87,12 @@ pub(super) fn prepare(
                     link_once(&target, &dir.join(rel))?;
                 }
             }
-            seed(&dir.join("config.toml"), CODEX_CONFIG)?;
+            // 이미 있는 박스에도 지금 설정이 들어가게 매번 쓴다.
+            atomic_write(&dir.join("config.toml"), CODEX_CONFIG.as_bytes())?;
+            atomic_write(
+                &dir.join("instructions.md"),
+                super::SYSTEM_PROMPT.as_bytes(),
+            )?;
             "CODEX_HOME"
         }
         Harness::Claude => unreachable!("Claude keeps its own configuration"),

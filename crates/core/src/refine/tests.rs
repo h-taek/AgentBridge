@@ -166,18 +166,27 @@ fn version_change_rebuilds_readonly_box_without_touching_symlink_target() {
         .unwrap();
     assert_eq!(key, "CODEX_HOME");
     assert_eq!(fs::read_link(box_dir.join("auth.json")).unwrap(), auth);
-    assert_eq!(
-        fs::read_to_string(box_dir.join("config.toml")).unwrap(),
-        "[features]\nsuppress_unstable_features_warning = true\n"
+    assert!(
+        fs::read_to_string(box_dir.join("config.toml"))
+            .unwrap()
+            .contains("model_instructions_file = \"instructions.md\"\n")
     );
+    assert!(box_dir.join("instructions.md").is_file());
     assert!(!box_dir.join(".tmp/plugins").exists());
 
     let readonly = box_dir.join("readonly");
     fs::create_dir(&readonly).unwrap();
     fs::write(readonly.join("old"), b"old").unwrap();
     fs::set_permissions(&readonly, fs::Permissions::from_mode(0o500)).unwrap();
+    fs::write(box_dir.join("config.toml"), "stale = true").unwrap();
     home::prepare(&home_env, &paths, Harness::Codex, &executable).unwrap();
     assert!(readonly.join("old").is_file());
+    assert!(
+        !fs::read_to_string(box_dir.join("config.toml"))
+            .unwrap()
+            .contains("stale"),
+        "같은 버전의 박스에도 지금 설정이 들어간다"
+    );
 
     fs::write(&executable, b"second").unwrap();
     home::prepare(&home_env, &paths, Harness::Codex, &executable).unwrap();
@@ -476,8 +485,14 @@ fn arguments_follow_the_spec_per_harness() {
             "--output-format",
             "stream-json",
             "--verbose",
-            "--permission-mode",
-            "acceptEdits",
+            "--no-session-persistence",
+            "--safe-mode",
+            "--system-prompt",
+            "You compress coding agent conversation logs. Follow the instructions in the message and output only what it asks for.",
+            "--tools",
+            "",
+            "--settings",
+            r#"{"alwaysThinkingEnabled":false}"#,
             "--model",
             "claude-haiku-4-5"
         ]
@@ -489,6 +504,7 @@ fn arguments_follow_the_spec_per_harness() {
             r#"model="gpt-6-luna""#,
             "exec",
             "--json",
+            "--ephemeral",
             "--skip-git-repo-check",
             "-s",
             "read-only",

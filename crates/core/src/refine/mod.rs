@@ -208,6 +208,9 @@ pub(crate) fn notify(
     );
 }
 
+/// 요약할 때 하니스의 코딩용 시스템 프롬프트를 대신한다. 할 일과 출력 형식은 요약 프롬프트에 있다.
+const SYSTEM_PROMPT: &str = "You compress coding agent conversation logs. Follow the instructions in the message and output only what it asks for.";
+
 fn args(harness: Harness, prompt: &str) -> Vec<&str> {
     match harness {
         Harness::Claude => vec![
@@ -216,8 +219,17 @@ fn args(harness: Harness, prompt: &str) -> Vec<&str> {
             "--output-format",
             "stream-json",
             "--verbose",
-            "--permission-mode",
-            "acceptEdits",
+            // claude는 격리 HOME이 없다. 요약 대화가 사용자의 `~/.claude/projects`에 쌓이지 않게 하고,
+            // 사용자의 CLAUDE.md·훅·스킬·MCP가 요약에 섞이지 않게 한다.
+            "--no-session-persistence",
+            "--safe-mode",
+            "--system-prompt",
+            SYSTEM_PROMPT,
+            "--tools",
+            "",
+            // 생각을 켜 두면 답을 쓰기 전에 시한 60초를 다 쓴다.
+            "--settings",
+            r#"{"alwaysThinkingEnabled":false}"#,
             "--model",
             "claude-haiku-4-5",
         ],
@@ -226,6 +238,7 @@ fn args(harness: Harness, prompt: &str) -> Vec<&str> {
             r#"model="gpt-6-luna""#,
             "exec",
             "--json",
+            "--ephemeral",
             "--skip-git-repo-check",
             "-s",
             "read-only",
