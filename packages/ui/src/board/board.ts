@@ -192,7 +192,9 @@ export function mountBoard(
   // 색은 읽어 두고 테마가 바뀔 때만 다시 읽는다. 매 프레임 getComputedStyle을 부르지 않는다.
   function drawAll(): void {
     colors ??= palette();
-    for (const s of sprites) drawSprite(s.ctx, s.harness, s.state, frame, colors, s.hat);
+    const body = document.body.classList;
+    const light = body.contains('vscode-light') || body.contains('vscode-high-contrast-light');
+    for (const s of sprites) drawSprite(s.ctx, s.harness, s.state, frame, colors, s.hat, light);
   }
 
   function finishBusy(): void {

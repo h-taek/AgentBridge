@@ -72,6 +72,8 @@ pub struct LaunchReq {
     /// 새 세션 이름(claude는 `--name`으로, codex·agy는 하니스 세션이 생긴 뒤 넣는다).
     pub title: Option<String>,
     pub prompt: Option<String>,
+    /// 첫 지시와 함께 보낼 파일(opencode).
+    pub files: Vec<String>,
     pub cols: u16,
     pub rows: u16,
 }
@@ -87,7 +89,14 @@ pub struct Launch {
     /// agy 언어 서버 토큰(`AGY_CSRF_TOKEN_ENV`).
     pub agy_csrf_token: Option<String>,
     /// 화면이 대화를 연 뒤 서버 API로 보낼 첫 지시(opencode).
-    pub api_prompt: Option<String>,
+    pub api_prompt: Option<ApiPrompt>,
+}
+
+/// 서버 API로 보낼 첫 지시와, 내용까지 실을 파일의 `file://` 주소.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ApiPrompt {
+    pub text: String,
+    pub files: Vec<String>,
 }
 
 /// 셸 세션의 셸: 요청의 셸, 없으면 `$SHELL`, 그것도 없으면 `/bin/zsh`(spec/03 7.1절).
@@ -218,7 +227,16 @@ pub async fn plan(
         api_prompt: req
             .prompt
             .clone()
-            .filter(|p| harness == Harness::Opencode && !req.resume && !p.is_empty()),
+            .filter(|p| harness == Harness::Opencode && !req.resume && !p.is_empty())
+            .map(|text| ApiPrompt {
+                text,
+                files: req
+                    .files
+                    .iter()
+                    .filter_map(|p| reqwest::Url::from_file_path(p).ok())
+                    .map(String::from)
+                    .collect(),
+            }),
     })
 }
 

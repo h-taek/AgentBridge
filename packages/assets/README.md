@@ -2,7 +2,7 @@
 
 브랜드 에셋 **단일 원본**. agent 로고·Ergane 마크·모델 색을 여기 한 곳에서만 관리한다.
 
-- `logos/{claude,codex,agy}.svg` — agent 공식 로고 (멀티컬러 브랜드 아트).
+- `logos/{claude,codex,agy,opencode}.svg` — agent 공식 로고 (멀티컬러 브랜드 아트).
 - `brand/icon-source.svg` — 아이콘 원화 전체. 흰색·검은색·남색(`#263a6e`) 세 단색이다.
 - `brand/icon-light.svg` — 밝은 바탕 메인 아이콘. 배경은 옅은 흰색 그라데이션이다. 1024 캔버스에 824 타일(사방 여백 100), 모서리는 macOS 27 시스템 아이콘에 맞춘 연속 곡률 214.
 - `brand/icon-dark.svg` — 어두운 바탕 메인 아이콘. 인물 바깥 배경이 어두운 그라데이션이다. 여백과 모서리는 `icon-light.svg`와 같다.
@@ -10,7 +10,8 @@
 - `brand/icon-{light,dark}.png` — 위 두 SVG의 512px 래스터. README 로고가 쓴다(README는 마켓에도 실리고 마켓은 SVG를 받지 않는다).
 - `brand/mark-mono.svg` — 활동 막대 마크 (currentColor 단색). 테마 색 하나로 칠해진다. 머리를 채우고 얼굴과 잎 관을 비운 그림이다.
 - `brand/mark-{light,dark}.svg` — 같은 그림에 밝은 · 어두운 테마용 색을 넣은 것.
-- `colors.json` — 모델 색 단일 정의 `{ claude, codex, agy }`.
+- `colors.json` — 모델 색 단일 정의 `{ claude, codex, agy, opencode }`.
+- `colors.light.json` — 밝은 테마에서 다른 색을 쓰는 모델만 적는다.
 
 ## 소비 방식
 

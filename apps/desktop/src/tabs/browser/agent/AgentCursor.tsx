@@ -8,10 +8,13 @@ import { ownerOf } from './owners';
 /** `at`은 페이지가 무대 안에 놓인 곳과 배율(퍼센트)이다. */
 export function AgentCursor(props: { tabId: string; visible: boolean; at: () => { frame: { left: number; top: number }; zoom: number } }) {
   const cursor = () => cursorOf(props.tabId);
+  const model = () => Object.values(state.sessions).flat().find((s) => s.sessionId === ownerOf(props.tabId)?.sessionId)?.model;
   const color = () => {
-    const session = Object.values(state.sessions).flat().find((s) => s.sessionId === ownerOf(props.tabId)?.sessionId);
-    return session?.model ? harnessColor(session.model) : 'var(--dim)';
+    const h = model();
+    return h ? harnessColor(h) : 'var(--dim)';
   };
+  // 흰 화살표는 흰 테두리로 보이지 않는다.
+  const edge = () => (model() === 'opencode' ? '#17181c' : undefined);
   createEffect(() => setCursorShown(props.tabId, props.visible));
   onCleanup(() => {
     setCursorShown(props.tabId, false);
@@ -24,7 +27,7 @@ export function AgentCursor(props: { tabId: string; visible: boolean; at: () => 
       <div
         class="agent-cursor"
         data-probe="browser.agent.cursor"
-        style={{ '--h': color(), transform: `translate(${left()}px, ${top()}px)`, 'transition-duration': `${MOVE_MS}ms` }}
+        style={{ '--h': color(), '--edge': edge(), transform: `translate(${left()}px, ${top()}px)`, 'transition-duration': `${MOVE_MS}ms` }}
       >
         <Ripple presses={cursor()?.presses ?? 0} />
         <svg viewBox="0 0 22 22" aria-hidden="true">

@@ -8,6 +8,10 @@ export type SessionCreateParams = { workspacePath: string, kind: SessionKind,
  */
 harness?: Harness, model?: string, effort?: string, title?: string, prompt?: string,
 /**
+ * 첫 지시와 함께 내용까지 보낼 파일의 절대 경로. opencode만 쓴다(spec/03 7.7절).
+ */
+files?: Array<string>,
+/**
  * 셸 세션의 셸. 없으면 `$SHELL`, 그것도 없으면 `/bin/zsh`.
  */
 shell?: string, cols: number, rows: number, };

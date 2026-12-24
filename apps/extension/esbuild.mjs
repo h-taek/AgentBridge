@@ -75,13 +75,12 @@ function vendorAssets() {
   cpSync(join(A, 'brand', 'mark-light.svg'), 'media/mark-light.svg', { dereference: true });
   cpSync(join(A, 'brand', 'mark-dark.svg'), 'media/mark-dark.svg', { dereference: true });
 
-  // dot — colors.json 색을 박아 모델 3종 × 닫힘 2종 × 상태 4종 생성. 단일 출처=colors.json.
+  // dot — colors.json 색을 박아 모델마다 상태별로 생성. 단일 출처=colors.json.
   // VS Code TreeItem.iconPath가 파일 Uri만 받아 인라인 색을 못 줘서 파일로 굽는다.
   // 파일명 규칙(sessionTreeModel.ts의 iconKey와 맞춘다): <model>[-closed][-<activity>].svg
   // idle은 접미사 없음(기존 파일명 유지, 상태 표시 자체가 없는 것이 노는 상태라는 스펙과 일치).
   const colors = JSON.parse(readFileSync(join(A, 'colors.json'), 'utf8'));
   rmSync('media/dots', { recursive: true, force: true });
-  mkdirSync('media/dots', { recursive: true });
 
   // 도형은 16×16 캔버스 가운데를 기준으로 75%로 줄여 그린다(선 굵기도 같은 비율로 얇아진다).
   // 네 상태의 바깥 원 반지름이 6으로 같아서 행이 바뀌어도 아이콘 크기가 흔들리지 않는다.
@@ -139,11 +138,16 @@ function vendorAssets() {
     ['-unknown', unknown],
   ];
   // 닫힌 세션은 상태를 안 그린다(sessionTreeModel.visibleActivity) — 기본 원 하나면 된다.
-  for (const [model, color] of Object.entries(colors)) {
-    for (const [stateSuffix, draw] of STATES) {
-      writeFileSync(join('media', 'dots', `${model}${stateSuffix}.svg`), draw(color, 1));
+  // 밝은 테마 것은 dots/light/에 같은 이름으로 굽는다(sessionsView가 테마로 폴더를 고른다).
+  const light = { ...colors, ...JSON.parse(readFileSync(join(A, 'colors.light.json'), 'utf8')) };
+  for (const [dir, set] of [['media/dots', colors], ['media/dots/light', light]]) {
+    mkdirSync(dir, { recursive: true });
+    for (const [model, color] of Object.entries(set)) {
+      for (const [stateSuffix, draw] of STATES) {
+        writeFileSync(join(dir, `${model}${stateSuffix}.svg`), draw(color, 1));
+      }
+      writeFileSync(join(dir, `${model}-closed.svg`), dot(color, 0.4));
     }
-    writeFileSync(join('media', 'dots', `${model}-closed.svg`), dot(color, 0.4));
   }
 }
 

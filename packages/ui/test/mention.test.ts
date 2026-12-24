@@ -1,6 +1,6 @@
 import { describe, it } from 'node:test';
 import { strict as assert } from 'node:assert';
-import { mention } from '../src/mention/index.ts';
+import { insertion, mention } from '../src/mention/index.ts';
 
 describe('mention', () => {
   // 잡는 결함: 공백 없는 경로까지 감싸거나(`\s` 대신 `s`를 보면 'session'이 든 경로가 감싸진다), 공백 든 경로를 감싸지 않거나,
@@ -13,5 +13,14 @@ describe('mention', () => {
     assert.equal(mention('/ws/app/my docs/a.md', '/ws/app'), '@"my docs/a.md"');
     assert.equal(mention('/tmp/a"b c.md', undefined), '@"/tmp/a\\"b c.md"');
     assert.equal(mention('/tmp/session/a.md', undefined), '@/tmp/session/a.md');
+  });
+
+  // 잡는 결함: opencode에 그림을 `@경로`로 넣어 첨부되지 않거나(그림의 절대 경로만 붙여넣어야 받는다), 글 파일이나 다른
+  // 하니스의 그림까지 붙여넣기로 바꾼다.
+  it('pastes only images for opencode, by absolute path', () => {
+    const img = '/ws/app/my shot.PNG';
+    assert.equal(insertion(img, '/ws/app', 'opencode'), '\x1b[200~/ws/app/my shot.PNG\x1b[201~');
+    assert.equal(insertion('/ws/app/a.md', '/ws/app', 'opencode'), '@a.md ');
+    assert.equal(insertion(img, '/ws/app', 'claude'), '@"my shot.PNG" ');
   });
 });

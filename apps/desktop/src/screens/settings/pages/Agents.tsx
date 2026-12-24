@@ -83,9 +83,12 @@ function HarnessBlock(props: { harness: Harness }) {
       <Row id={`binary.${props.harness}`} name={t('settings.row.binary')} desc={t('settings.row.binary.desc')}>
         <span class="v">{version() ? `${path()} · ${version()}` : path()}</span>
       </Row>
-      <Row id={`login.${props.harness}`} name={t('settings.row.login')} desc={t('settings.row.login.desc')}>
-        <span class="v">{info()?.loggedIn ? t('settings.login.yes') : t('settings.login.no')}</span>
-      </Row>
+      {/* opencode는 모델 프로바이더마다 로그인이 따로라 상태 하나로 말할 수 없다. */}
+      <Show when={props.harness !== 'opencode'}>
+        <Row id={`login.${props.harness}`} name={t('settings.row.login')} desc={t('settings.row.login.desc')}>
+          <span class="v">{info()?.loggedIn ? t('settings.login.yes') : t('settings.login.no')}</span>
+        </Row>
+      </Show>
       <Row
         id={`hooks.${props.harness}`}
         name={t('settings.row.hooks')}

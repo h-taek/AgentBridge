@@ -299,6 +299,7 @@ fn samples() -> Vec<Sample> {
                 effort: None,
                 title: None,
                 prompt: None,
+                files: None,
                 shell: Some("/bin/zsh".into()),
                 cols: 120,
                 rows: 40,

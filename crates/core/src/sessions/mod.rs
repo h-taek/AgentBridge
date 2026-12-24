@@ -227,6 +227,7 @@ struct SpawnSpec {
     effort: Option<String>,
     title: Option<String>,
     prompt: Option<String>,
+    files: Vec<String>,
     size: (u16, u16),
 }
 
@@ -247,6 +248,7 @@ async fn spawn_session(core: &Core, hub: &Arc<Hub>, s: SpawnSpec) -> Result<Arc<
         effort: s.effort.clone(),
         title: s.title.clone(),
         prompt: s.prompt.clone(),
+        files: s.files.clone(),
         cols: s.size.0,
         rows: s.size.1,
     };
@@ -312,12 +314,13 @@ async fn spawn_session(core: &Core, hub: &Arc<Hub>, s: SpawnSpec) -> Result<Arc<
     // 세션 맵에 넣은 뒤 수락 작업을 놓는다(맵 잠금 밖).
     drop(op);
     tokio::spawn(live::pump(core.downgrade(), live.clone()));
-    if let (Some(text), Some(id)) = (launch.api_prompt, launch.model_session_id) {
+    if let (Some(prompt), Some(id)) = (launch.api_prompt, launch.model_session_id) {
         let (core, live) = (core.clone(), live.clone());
         tokio::spawn(async move {
             let instructions = core.paths().claude_instructions_md(&live.ws, &live.sid);
             let ended = || live.is_ended();
-            let Err(e) = opencode::send_first_prompt(&core, &id, &text, &instructions, ended).await
+            let Err(e) =
+                opencode::send_first_prompt(&core, &id, &prompt, &instructions, ended).await
             else {
                 return;
             };
@@ -325,7 +328,7 @@ async fn spawn_session(core: &Core, hub: &Arc<Hub>, s: SpawnSpec) -> Result<Arc<
             // 답만 못 받았을 수 있다. 닿지 않은 것이 확실할 때만 화면에 붙여넣는다(같은 지시가 두 번 돌지 않게).
             if !live.is_ended()
                 && opencode::is_blank(&core, &id).await
-                && let Err(e) = send_prompt_live(&live, &text).await
+                && let Err(e) = send_prompt_live(&live, &prompt.text).await
             {
                 tracing::warn!(session = live.sid, "첫 지시를 넣지 못했다: {e}");
             }
@@ -639,6 +642,7 @@ struct CreateSpec {
     init: SessionInit,
     cwd: PathBuf,
     prompt: Option<String>,
+    files: Vec<String>,
     size: (u16, u16),
 }
 
@@ -675,6 +679,7 @@ async fn create_in_lane(
         effort: c.init.sub_effort.clone(),
         title: c.init.title.clone(),
         prompt: c.prompt,
+        files: c.files,
         size: c.size,
     };
     match spawn_session(core, hub, spec).await {
@@ -726,6 +731,7 @@ async fn resume_in_lane(
         effort: meta.sub_effort.clone(),
         title: meta.title.clone(),
         prompt: None,
+        files: vec![],
         size,
     };
     let live = spawn_session(core, hub, spec).await?;
@@ -944,6 +950,7 @@ impl SessionLifecycle for Service {
                 init,
                 cwd: req.cwd.clone(),
                 prompt: req.prompt.clone(),
+                files: vec![],
                 size,
             };
             let hub2 = hub.clone();
@@ -1076,6 +1083,7 @@ pub fn register(r: &mut Registry) {
                 desktop: has_desktop(&core, std::slice::from_ref(&host)),
                 init,
                 prompt: p.prompt.clone(),
+                files: p.files.clone().unwrap_or_default(),
                 size: (p.cols, p.rows),
             };
             let lane = core.queues().session(&sid);

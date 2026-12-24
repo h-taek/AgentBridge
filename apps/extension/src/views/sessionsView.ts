@@ -334,7 +334,15 @@ export class SessionsViewProvider implements vscode.WebviewViewProvider {
 <script nonce="${nonce}">
 (function () {
   const api = acquireVsCodeApi();
-  const DOTS = ${JSON.stringify(dots.toString())};
+  // 밝은 테마 점은 dots/light/에 같은 이름으로 있다.
+  const dotSrc = (key) => {
+    const c = document.body.classList;
+    const light = c.contains('vscode-light') || c.contains('vscode-high-contrast-light');
+    return ${JSON.stringify(dots.toString())} + (light ? '/light/' : '/') + key;
+  };
+  new MutationObserver(() => {
+    for (const img of document.querySelectorAll('img.dot')) img.src = dotSrc(img.dataset.key);
+  }).observe(document.body, { attributes: true, attributeFilter: ['class'] });
   const usageEl = document.getElementById('usage');
   const listEl = document.getElementById('list');
   const menuEl = document.getElementById('menu');
@@ -416,7 +424,8 @@ export class SessionsViewProvider implements vscode.WebviewViewProvider {
 
       const dot = document.createElement('img');
       dot.className = 'dot';
-      dot.src = DOTS + '/' + r.iconKey;
+      dot.dataset.key = r.iconKey;
+      dot.src = dotSrc(r.iconKey);
 
       const name = document.createElement('span');
       name.className = 'name';

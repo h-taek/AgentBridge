@@ -7,6 +7,7 @@
   "files": [
     "logos",
     "brand",
-    "colors.json"
+    "colors.json",
+    "colors.light.json"
   ]
 }

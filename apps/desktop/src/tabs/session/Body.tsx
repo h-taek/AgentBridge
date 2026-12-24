@@ -6,7 +6,7 @@ import { isSfMono, loadSfMono, monoFamily } from '../../ui/monoFont';
 import { createEffect, on as track, onCleanup, onMount, untrack } from 'solid-js';
 import { onAppSettings, readAppSettings } from '../../app_store/api';
 import { DEFAULT_APP_SETTINGS } from '../../app_store/files';
-import { mention } from '@ergane/ui/mention';
+import { insertion } from '@ergane/ui/mention';
 import { attachSession, connOf, on, onReady, request } from '../../core/client';
 import { deviceOf, LOCAL, pathOf } from '../../core/ref';
 import { uploadTemp } from '../../core/upload';
@@ -28,7 +28,8 @@ export type SessionKindId = 'session' | 'terminal';
 function createSource(workspacePath: string, pending: PendingSession, shell: string | null): SessionSource {
   if ('shell' in pending) return { create: { workspacePath, kind: 'shell', ...(shell ? { shell } : {}) } };
   const { harness, model, effort, files } = pending;
-  const prompt = composePrompt(pending.prompt, (files ?? []).map(pathOf));
+  const paths = (files ?? []).map(pathOf);
+  const prompt = composePrompt(pending.prompt, paths);
   return {
     create: {
       workspacePath,
@@ -37,6 +38,8 @@ function createSource(workspacePath: string, pending: PendingSession, shell: str
       ...(model ? { model } : {}),
       ...(effort ? { effort } : {}),
       ...(prompt ? { prompt } : {}),
+      // opencode는 글 속 `@경로`를 파일로 읽지 않는다. 내용을 따로 싣는다.
+      ...(harness === 'opencode' && paths.length > 0 ? { files: paths } : {}),
     },
   };
 }
@@ -102,19 +105,19 @@ export function SessionBody(props: {
       const cwd = sessionItem()?.cwd;
       for (const p of unique) {
         if (dirs[dropped.indexOf(p)]) {
-          parts.push(mention(p, cwd));
+          parts.push(insertion(p, cwd, sessionItem()?.model, true));
           continue;
         }
         try {
           if (!workspaceId) throw new Error(t('session.drop.noWorkspace'));
           const saved = (await request('attachment.import', { workspaceId, sessionId: ctl.sessionId ?? '', path: device === LOCAL ? p : await uploadTemp(device, p) })).path;
-          parts.push(mentionOf(saved));
+          parts.push(insertionOf(saved));
         } catch (e) {
           failed ??= t('session.drop.failed', [p.split('/').pop() || p, errorText(e)]);
         }
       }
     } finally {
-      fill(parts.length > 0 ? parts.join(' ') + ' ' : '');
+      fill(parts.join(''));
     }
     focusTab(tabId);
     view?.focus();
@@ -122,9 +125,9 @@ export function SessionBody(props: {
   }
 
   /** 세션 입력에 넣는 경로는 그 기기 안의 경로다. */
-  function mentionOf(path: string): string {
-    const cwd = sessionItem()?.cwd;
-    return mention(pathOf(path), cwd && pathOf(cwd));
+  function insertionOf(path: string): string {
+    const item = sessionItem();
+    return insertion(pathOf(path), item?.cwd && pathOf(item.cwd), item?.model);
   }
 
   function insertPaths(paths: string[]): void {
@@ -132,7 +135,7 @@ export function SessionBody(props: {
     const unique = [...new Set(paths)];
     if (kind === 'terminal') ctl.input(unique.map((p) => shellQuote(pathOf(p))).join(' ') + ' ');
     else {
-      ctl.input(unique.map((p) => mentionOf(p)).join(' ') + ' ');
+      ctl.input(unique.map((p) => insertionOf(p)).join(''));
     }
     focusTab(tabId);
     view.focus();

@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 
-use super::{HarnessLocator, LaunchReq};
+use super::{ApiPrompt, HarnessLocator, LaunchReq};
 use crate::core::{Core, NewNotice, NoticeTarget};
 use crate::env_probe;
 use crate::error::{CoreError, ErrorKind};
@@ -154,7 +154,7 @@ pub(crate) async fn discard(core: &Core, id: &str) {
 pub(crate) async fn send_first_prompt(
     core: &Core,
     id: &str,
-    text: &str,
+    prompt: &ApiPrompt,
     instructions: &Path,
     ended: impl Fn() -> bool,
 ) -> Result<(), CoreError> {
@@ -174,7 +174,7 @@ pub(crate) async fn send_first_prompt(
     opencode_server::connected(core.home())
         .await
         .ok_or_else(|| CoreError::failed("opencode 서버에 붙지 못했다"))?
-        .prompt(id, text, &[])
+        .prompt(id, &prompt.text, &prompt.files)
         .await
 }
 

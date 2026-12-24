@@ -17,7 +17,8 @@ import type {
   Snapshot,
 } from '@ergane/ui/protocol';
 import modelColors from '@ergane/assets/colors.json';
-import { mention } from '@ergane/ui/mention';
+import lightColors from '@ergane/assets/colors.light.json';
+import { insertion } from '@ergane/ui/mention';
 import * as output from '../log/output';
 import type { CoreApi } from '../core/coreApi';
 import { CoreRequestError, type Disposable } from '../core/coreClient';
@@ -80,7 +81,7 @@ export type ToWebview =
   | { type: 'size'; cols: number; rows: number }
   | { type: 'state'; state: RestoreState };
 
-const HARNESSES: readonly Harness[] = ['claude', 'codex', 'agy'];
+const HARNESSES: readonly Harness[] = ['claude', 'codex', 'agy', 'opencode'];
 
 /**
  * serializer가 받은 웹뷰 상태를 읽는다. 세션 id가 없으면 null. 0.12.0 전 상태(`model`·`terminalName`)도 읽는다 —
@@ -983,7 +984,7 @@ export class ChatPanel implements TabView {
           break;
         case 'dropPaths':
           // 끌어 놓은 경로(절대)를 `@경로`로 넣는다. 작업 폴더 안이면 상대 경로(데스크톱과 같은 mention).
-          this.tab.input((msg.paths as string[]).map((p) => mention(p, this.tab.cwd)).join(' ') + ' ');
+          this.tab.input((msg.paths as string[]).map((p) => insertion(p, this.tab.cwd, this.tab.harness)).join(''));
           break;
         case 'getSessions':
           void this.handleGetSessions();
@@ -1223,6 +1224,8 @@ export class ChatPanel implements TabView {
     :root { --accent: ${modelColors.claude}; }
     body[data-model="codex"] { --accent: ${modelColors.codex}; }
     body[data-model="agy"] { --accent: ${modelColors.agy}; }
+    body[data-model="opencode"] { --accent: ${modelColors.opencode}; }
+    body[data-model="opencode"]:is(.vscode-light, .vscode-high-contrast-light) { --accent: ${lightColors.opencode}; }
     .title { font-weight: 500; font-size: 12px; color: #fff; }
     .header {
       display: flex;
@@ -1401,6 +1404,8 @@ export class ChatPanel implements TabView {
     .mp-item[data-model="claude"] .mp-item-dot { background: ${modelColors.claude}; }
     .mp-item[data-model="codex"] .mp-item-dot { background: ${modelColors.codex}; }
     .mp-item[data-model="agy"] .mp-item-dot { background: ${modelColors.agy}; }
+    .mp-item[data-model="opencode"] .mp-item-dot { background: ${modelColors.opencode}; }
+    body:is(.vscode-light, .vscode-high-contrast-light) .mp-item[data-model="opencode"] .mp-item-dot { background: ${lightColors.opencode}; }
     .mp-item-name { flex: 1; }
     .mp-item-desc {
       font-size: 11px;
@@ -1541,6 +1546,11 @@ export class ChatPanel implements TabView {
         <span class="mp-item-dot"></span>
         <span class="mp-item-name">Antigravity</span>
         <span class="mp-item-desc">Google</span>
+      </div>
+      <div class="mp-item" data-model="opencode">
+        <span class="mp-item-dot"></span>
+        <span class="mp-item-name">OpenCode</span>
+        <span class="mp-item-desc"></span>
       </div>
     </div>
   </div>
@@ -2073,6 +2083,7 @@ const MODEL_CHOICES: ModelChoice[] = [
   { label: 'Claude', description: 'Anthropic Claude Code', model: 'claude' },
   { label: 'Codex', description: 'OpenAI Codex CLI', model: 'codex' },
   { label: 'Antigravity', description: 'Antigravity CLI', model: 'agy' },
+  { label: 'OpenCode', description: 'OpenCode CLI', model: 'opencode' },
 ];
 
 function timeAgo(iso: string): string {
@@ -2168,7 +2179,7 @@ export function registerSessionTabs(context: vscode.ExtensionContext, api: CoreA
       if (picked) await startNew(picked.model);
     }),
 
-    // 탭 머리 아이콘의 고르기 창은 모델 셋 아래에 '보드 열기'를 둔다. 왼쪽 목록 머리에는 보드 열기
+    // 탭 머리 아이콘의 고르기 창은 모델 목록 아래에 '보드 열기'를 둔다. 왼쪽 목록 머리에는 보드 열기
     // 단추가 따로 있어 ＋의 창(ergane.newSession)에는 넣지 않는다.
     vscode.commands.registerCommand('ergane.newSessionFromTab', async () => {
       const openBoard: vscode.QuickPickItem = { label: `$(robot) ${vscode.l10n.t('Open Board')}` };
