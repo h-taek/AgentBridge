@@ -1147,6 +1147,32 @@ fn python_looks_up_methods_in_mro_order() {
     check(&src, "a.py:D.go", &["a.py:R.hit"]);
 }
 
+/// 여러 함수가 서로를 부른 값을 돌려주면 갈래마다 다시 펼치다 끝나지 않는다. 변수도 같다.
+#[test]
+fn functions_that_return_each_other_end() {
+    let source = |n: usize| {
+        let mut s = String::from("function go() {}\n");
+        for i in 0..n {
+            let (a, b) = (i + 1, i + 2);
+            s += &format!("function a{i}(c) {{ if (c) return a{a}(c); return a{b}(c); }}\n");
+        }
+        s += &format!("function a{n}(c) {{ return go; }}\n");
+        s += &format!("function a{}(c) {{ return a0(c); }}\n", n + 1);
+        s += "function use(c) { const f = a0(c); f(); }\nfunction pick(c) {\n  const s0 = c ? go : go;\n  const s1 = c ? s0 : go;\n";
+        for i in 2..n {
+            s += &format!("  const s{i} = c ? s{} : s{};\n", i - 1, i - 2);
+        }
+        s + &format!("  s{}();\n}}\n", n - 1)
+    };
+    // 짧으면 끝까지 따라가 찾는다.
+    let short = source(4);
+    check(&[("a.js", &short)], "a.js:use", &["a.js:a0", "a.js:go"]);
+    check(&[("a.js", &short)], "a.js:pick", &["a.js:go"]);
+    let long = source(60);
+    let all = edges(&[("a.js", &long)]);
+    assert!(all.contains(&"a.js:use -> a.js:a0".to_owned()));
+}
+
 /// 서로를 가리키는 타입과 값에서도 끝난다.
 #[test]
 fn code_that_points_at_itself_ends() {

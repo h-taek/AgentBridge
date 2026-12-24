@@ -159,6 +159,17 @@ struct Outcome {
     recv: Types,
 }
 
+impl Outcome {
+    /// 이미 펼쳐 본 것을 또 만났다. 나온 것은 앞에서 셌으므로 답을 바꾸지 않는다.
+    fn again() -> Outcome {
+        Outcome {
+            certain: true,
+            foreign: true,
+            ..Outcome::default()
+        }
+    }
+}
+
 /// 값의 타입으로 알아낸 것.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Hash)]
 struct Types {
@@ -439,6 +450,17 @@ fn sum(all: impl Iterator<Item = impl std::hash::Hash>) -> u64 {
     use std::hash::BuildHasher;
     let how = std::hash::BuildHasherDefault::<std::hash::DefaultHasher>::default();
     all.fold(0, |n: u64, x| n.wrapping_add(how.hash_one(x)))
+}
+
+/// 한 호출이 무엇을 부르는지 푸는 동안 펼쳐 본 것. 서로를 돌려주는 함수를 갈래마다 다시 펼치면 끝나지 않는다.
+type Seen = RefCell<HashSet<(usize, Opened)>>;
+
+#[derive(PartialEq, Eq, Hash)]
+enum Opened {
+    /// 변수의 순번.
+    Slot(usize),
+    /// 함수의 순번.
+    Def(usize),
 }
 
 /// 다른 파일의 값을 거쳐 부른 것. 인자에 적은 순번은 부른 파일의 것이라 그 파일에서는 뜻이 없다.
@@ -2603,7 +2625,15 @@ impl<'a> Linker<'a> {
     }
 
     /// 값으로 든 함수를 부른 것(`const f = g; f()`, `{ run: go }`).
-    fn through(&self, f: usize, place: usize, e: &Expr, r: &Ref, depth: usize) -> Outcome {
+    fn through(
+        &self,
+        f: usize,
+        place: usize,
+        e: &Expr,
+        r: &Ref,
+        depth: usize,
+        seen: &Seen,
+    ) -> Outcome {
         if depth > MAX_DEPTH {
             return Outcome::default();
         }
@@ -2623,9 +2653,13 @@ impl<'a> Linker<'a> {
                 self.defs(f, all.map(|(i, _)| (f, i)).collect(), true, r)
             }
             Expr::Import(i, rest) if rest.is_empty() => match self.bound_inside[f].get(i) {
-                Some(Some(b)) => {
-                    self.call_found(f, self.binding(f, b, &mut HashSet::new()), r, depth + 1)
-                }
+                Some(Some(b)) => self.call_found(
+                    f,
+                    self.binding(f, b, &mut HashSet::new()),
+                    r,
+                    depth + 1,
+                    seen,
+                ),
                 _ => Outcome {
                     foreign: true,
                     ..Outcome::default()
@@ -2636,12 +2670,15 @@ impl<'a> Linker<'a> {
             {
                 match self.named(f, place, p) {
                     Found::Var(..) | Found::Nothing => Outcome::default(),
-                    found => self.call_found(f, found, r, depth + 1),
+                    found => self.call_found(f, found, r, depth + 1, seen),
                 }
             }
             Expr::Slot(i, rest) if rest.is_empty() => {
+                if !seen.borrow_mut().insert((f, Opened::Slot(*i))) {
+                    return Outcome::again();
+                }
                 let (all, passed) = self.held(f, *i);
-                let mut o = self.through_all(f, &all, passed, r, depth);
+                let mut o = self.through_all(f, &all, passed, r, depth, seen);
                 // 넘겨받은 함수.
                 let param = self.files[f].facts.slots[*i].param;
                 if let Some((d, vague)) =
@@ -2658,7 +2695,7 @@ impl<'a> Linker<'a> {
             }
             Expr::Either(all) => {
                 let all: Vec<_> = all.iter().map(|e| (place, e)).collect();
-                self.through_all(f, &all, false, r, depth)
+                self.through_all(f, &all, false, r, depth, seen)
             }
             // 함수가 돌려준 함수.
             Expr::Call(i) => {
@@ -2669,8 +2706,12 @@ impl<'a> Linker<'a> {
                     if def.kind.holds_methods() {
                         return Outcome::default();
                     }
-                    let all: Vec<_> = def.ret.iter().map(|e| (def.inside, e)).collect();
-                    let one = self.through_all(d.0, &all, false, &abroad(r, f == d.0), depth + 1);
+                    let one = if seen.borrow_mut().insert((d.0, Opened::Def(d.1))) {
+                        let all: Vec<_> = def.ret.iter().map(|e| (def.inside, e)).collect();
+                        self.through_all(d.0, &all, false, &abroad(r, f == d.0), depth + 1, seen)
+                    } else {
+                        Outcome::again()
+                    };
                     match &mut out {
                         Some(o) => {
                             o.targets.extend(one.targets);
@@ -2812,13 +2853,14 @@ impl<'a> Linker<'a> {
         passed: bool,
         r: &Ref,
         depth: usize,
+        seen: &Seen,
     ) -> Outcome {
         if all.is_empty() {
             return Outcome::default();
         }
         let each: Vec<Outcome> = all
             .iter()
-            .map(|(p, v)| self.through(f, *p, v, r, depth + 1))
+            .map(|(p, v)| self.through(f, *p, v, r, depth + 1, seen))
             .collect();
         let mut targets: Vec<DefId> = each
             .iter()
@@ -2857,23 +2899,23 @@ impl<'a> Linker<'a> {
     }
 
     /// 이름이 뜻하는 것을 부른다.
-    fn call_found(&self, f: usize, found: Found, r: &Ref, depth: usize) -> Outcome {
+    fn call_found(&self, f: usize, found: Found, r: &Ref, depth: usize, seen: &Seen) -> Outcome {
         match found {
             Found::Defs(d, sure) => self.defs(f, d, sure, r),
             Found::Foreign => Outcome {
                 foreign: true,
                 ..Outcome::default()
             },
-            Found::Value(g, e) => self.through(g, 0, &e, &abroad(r, f == g), depth + 1),
+            Found::Value(g, e) => self.through(g, 0, &e, &abroad(r, f == g), depth + 1, seen),
             Found::Var(g, i) => {
                 let x = &self.files[g].facts.fields[i];
-                self.through(g, x.place, &x.value, &abroad(r, f == g), depth + 1)
+                self.through(g, x.place, &x.value, &abroad(r, f == g), depth + 1, seen)
             }
             // `const f = require('./f')`는 그 파일이 내놓은 값이다.
             Found::Module(m) => {
                 let all = m.iter().find_map(|m| Some((*m, self.export_all(*m)?)));
                 all.map_or(Outcome::default(), |(m, e)| {
-                    self.through(m, 0, e, &abroad(r, f == m), depth + 1)
+                    self.through(m, 0, e, &abroad(r, f == m), depth + 1, seen)
                 })
             }
             Found::Space(_) | Found::Nothing | Found::Vague => Outcome::default(),
@@ -2893,7 +2935,7 @@ impl<'a> Linker<'a> {
     /// 앞에 아무것도 없는 호출.
     fn bare(&self, f: usize, r: &Ref, depth: usize) -> Outcome {
         if let Some(e) = &r.local {
-            let o = self.through(f, r.place, e, r, depth);
+            let o = self.through(f, r.place, e, r, depth, &Seen::default());
             if !o.targets.is_empty() || depth > MAX_DEPTH {
                 return o;
             }
@@ -2928,7 +2970,7 @@ impl<'a> Linker<'a> {
                 let t = self.myself(g, p);
                 for (g, k) in &t.objects {
                     if let Some(found) = self.in_object(*g, k, &r.name) {
-                        return self.call_found(f, found, r, depth + 1);
+                        return self.call_found(f, found, r, depth + 1, &Seen::default());
                     }
                 }
                 for d in &t.ours {
@@ -3002,11 +3044,17 @@ impl<'a> Linker<'a> {
             Found::Vague => return Outcome::default(),
             Found::Defs(all, sure) => {
                 let (all, one) = self.added_to_self(f, r, all, depth);
-                return self.call_found(f, Found::Defs(all, sure && one), r, depth);
+                return self.call_found(
+                    f,
+                    Found::Defs(all, sure && one),
+                    r,
+                    depth,
+                    &Seen::default(),
+                );
             }
             found => {
                 let var = matches!(found, Found::Var(..) | Found::Value(..));
-                let o = self.call_found(f, found.clone(), r, depth);
+                let o = self.call_found(f, found.clone(), r, depth, &Seen::default());
                 if var && o.targets.is_empty() && depth <= MAX_DEPTH {
                     let t = self.known(f, found, depth + 1);
                     return self.call_value(f, &t, r).unwrap_or(o);
@@ -3172,7 +3220,7 @@ impl<'a> Linker<'a> {
                     }
                 }
                 found => {
-                    let o = self.call_found(f, found, r, depth + 1);
+                    let o = self.call_found(f, found, r, depth + 1, &Seen::default());
                     add(o.targets, o.certain, &mut targets);
                 }
             }
@@ -3219,7 +3267,8 @@ impl<'a> Linker<'a> {
                     } else if let Some((g, i, s)) =
                         self.field_at(&Owner::Type(self.main(x)), &r.name)
                     {
-                        let o = self.call_found(f, Found::Var(g, i), r, depth + 1);
+                        let o =
+                            self.call_found(f, Found::Var(g, i), r, depth + 1, &Seen::default());
                         add(o.targets, o.certain && s, &mut targets);
                     }
                 }
@@ -3229,7 +3278,7 @@ impl<'a> Linker<'a> {
             match self.in_object(*g, k, &r.name) {
                 Some(Found::Defs(d, s)) => add(d, s, &mut targets),
                 Some(found) => {
-                    let o = self.call_found(f, found, r, depth + 1);
+                    let o = self.call_found(f, found, r, depth + 1, &Seen::default());
                     add(o.targets, o.certain, &mut targets);
                 }
                 // Lua의 `setmetatable({}, { __index = Base })`처럼 다른 객체에서 이어받은 것.
