@@ -235,6 +235,10 @@ async fn launch_renewal(
     }
 }
 
+/// 이 환경 변수가 `off`인 core는 사용량을 조회하지 않는다. 시험이 쓴다: 임시 HOME의 core도 키체인은 사용자의 것을 읽어 실제
+/// 계정으로 조회하고, 토큰이 만료됐으면 실제 하니스를 띄운다.
+pub const LOOKUP_ENV: &str = "ERGANE_USAGE_LOOKUP";
+
 /// Whether the credential that usage lookups read exists. Local read only, no network request.
 pub async fn has_credentials(harness: Harness, home: &HomeEnv) -> bool {
     credentials::read(harness, home).await.is_some()
@@ -341,6 +345,13 @@ impl Store {
     }
 
     async fn refresh(self: &Arc<Self>, core: &Core, force: bool) -> UsageResult {
+        if core
+            .process_env()
+            .get(LOOKUP_ENV)
+            .is_some_and(|v| v == "off")
+        {
+            return self.get();
+        }
         let waiters: Vec<_> = HARNESSES
             .into_iter()
             .filter_map(|cli| self.schedule(core, cli, force))

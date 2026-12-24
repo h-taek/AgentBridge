@@ -34,6 +34,8 @@ pub fn command_at(exe: &Path, home: &Path) -> Command {
         c.env_remove(k);
     }
     c.env("HOME", home);
+    // 임시 HOME이어도 키체인은 사용자의 것이라, 사용량 조회를 켜 두면 실제 계정과 실제 하니스를 쓴다.
+    c.env("ERGANE_USAGE_LOOKUP", "off");
     c
 }
 
