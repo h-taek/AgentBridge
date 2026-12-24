@@ -2,11 +2,12 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use serde_json::{Value, json};
 
-use super::LaunchReq;
+use super::{HarnessLocator, LaunchReq};
 use crate::core::{Core, NewNotice, NoticeTarget};
 use crate::env_probe;
 use crate::error::{CoreError, ErrorKind};
@@ -53,12 +54,42 @@ async fn server(
     env: &BTreeMap<String, String>,
 ) -> Result<Server, CoreError> {
     if let Some(server) = opencode_server::connected(core.home()).await {
+        sweep_once(&server);
         return Ok(server);
     }
     let env = env_probe::headless_env(env.clone());
     let server = opencode_server::ensure(core.home(), program, &env).await?;
+    sweep_once(&server);
     tokio::spawn(crate::transcript::catch_up_opencode(core.clone()));
     Ok(server)
+}
+
+/// 세션을 띄우는 것 말고 서버가 필요한 일(이름·삭제·모델 목록·요약)이 붙는 자리. 떠 있지 않으면 켠다.
+pub(crate) async fn attach(core: &Core, locator: &dyn HarnessLocator) -> Result<Server, CoreError> {
+    if let Some(server) = opencode_server::connected(core.home()).await {
+        sweep_once(&server);
+        return Ok(server);
+    }
+    let program = locator
+        .resolve(Harness::Opencode)
+        .await
+        .ok_or_else(|| CoreError::not_found("opencode 실행 파일을 찾지 못했다"))?;
+    server(core, &program, &locator.env().await).await
+}
+
+/// 앞 core가 남긴 요약용 대화를 이 프로세스에서 처음 붙을 때 한 번 지운다. 기다리지 않는다.
+fn sweep_once(server: &Server) {
+    static DONE: AtomicBool = AtomicBool::new(false);
+    if DONE.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    let server = server.clone();
+    tokio::spawn(async move {
+        if let Err(e) = crate::refine::sweep_opencode(&server).await {
+            DONE.store(false, Ordering::SeqCst);
+            tracing::warn!("남은 요약용 opencode 대화를 정리하지 못했다: {e}");
+        }
+    });
 }
 
 /// 화면을 띄우기 전에 서버와 대화를 준비한다.

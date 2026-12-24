@@ -139,6 +139,11 @@ pub async fn ensure(home: &HomeEnv, exe: &Path, env: &ShellEnv) -> Result<Server
 }
 
 impl Server {
+    #[cfg(test)]
+    pub(crate) fn at(url: &str) -> Server {
+        Server::new(url, String::new()).unwrap()
+    }
+
     fn new(url: &str, password: String) -> Result<Server, CoreError> {
         let client = Client::builder()
             // 같은 기기의 서버다. 사용자의 프록시 설정을 타지 않는다.
@@ -273,6 +278,44 @@ impl Server {
         self.send(Method::DELETE, &Self::session(id, ""), &[], None)
             .await
             .map(drop)
+    }
+
+    /// 이 대화가 마지막으로 쓴 모델. 답변이 없으면 `None`이다. 대화 정보의 `model`은 만들 때 고른 것만 있다.
+    pub async fn last_model(&self, id: &str) -> Result<Option<ModelRef>, CoreError> {
+        let query = [("limit", "50"), ("order", "desc")];
+        let v = self
+            .send(Method::GET, &Self::session(id, "/message"), &query, None)
+            .await?;
+        Ok(rows(v)?.iter().find_map(|row| {
+            let model = row.get("model").filter(|_| row["type"] == "assistant")?;
+            Some(ModelRef {
+                provider: model["providerID"].as_str()?.to_owned(),
+                id: model["id"].as_str()?.to_owned(),
+                variant: model["variant"].as_str().map(str::to_owned),
+            })
+        }))
+    }
+
+    /// 서버에 있는 대화 전부의 id.
+    pub async fn session_ids(&self) -> Result<Vec<String>, CoreError> {
+        let limit = PAGE.to_string();
+        let mut out = vec![];
+        let mut from: Option<String> = None;
+        loop {
+            let mut query = vec![("limit", limit.as_str())];
+            query.extend(from.as_deref().map(|c| ("cursor", c)));
+            let v = self.send(Method::GET, "/api/session", &query, None).await?;
+            let next = v["cursor"]["next"].as_str().map(str::to_owned);
+            let page = rows(v)?;
+            out.extend(
+                page.iter()
+                    .filter_map(|s| Some(s["id"].as_str()?.to_owned())),
+            );
+            if page.len() < PAGE || next.is_none() {
+                return Ok(out);
+            }
+            from = next;
+        }
     }
 
     /// 모델 목록. 서버가 막 떴으면 비어 있을 수 있다.

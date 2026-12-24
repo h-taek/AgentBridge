@@ -1,6 +1,7 @@
 //! 요약 후보 정책, 격리 HOME과 헤드리스 정제 실행.
 
 mod home;
+mod opencode;
 
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -21,6 +22,8 @@ use crate::protocol::{ContextRefineResult, NoticeKind, RefineOutcome};
 use crate::registry::{BoxFuture, Registry};
 use crate::settings::{RefinePolicy, SettingsValues};
 
+pub(crate) use opencode::sweep as sweep_opencode;
+
 pub fn register(_r: &mut Registry) {}
 
 const LIMIT: Duration = Duration::from_secs(60);
@@ -39,6 +42,7 @@ pub(crate) trait Runner: Send + Sync {
         harness: Harness,
         cwd: &'a Path,
         prompt: &'a str,
+        opencode_session: Option<&'a str>,
     ) -> BoxFuture<'a, Result<String, RefineOutcome>>;
 }
 
@@ -55,6 +59,7 @@ impl Runner for Headless {
         harness: Harness,
         cwd: &'a Path,
         prompt: &'a str,
+        opencode_session: Option<&'a str>,
     ) -> BoxFuture<'a, Result<String, RefineOutcome>> {
         Box::pin(async move {
             // Keep the shared box intact until the child using it exits.
@@ -67,7 +72,7 @@ impl Runner for Headless {
                 return Err(RefineOutcome::SpawnError);
             }
             if harness == Harness::Opencode {
-                return Err(RefineOutcome::Unavailable);
+                return opencode::run(core, cwd, prompt, opencode_session).await;
             }
             run_headless(core, harness, cwd, prompt).await
         })
@@ -100,6 +105,8 @@ pub(crate) struct Dispatch<'a> {
     pub prompt: &'a str,
     pub settings: &'a SettingsValues,
     pub trigger: Harness,
+    /// 요약을 일으킨 세션이 opencode면 그 대화 id(그 대화의 모델로 요약한다, spec/02 3.4절).
+    pub opencode_session: Option<&'a str>,
 }
 
 pub(crate) async fn dispatch(
@@ -145,7 +152,9 @@ pub(crate) async fn dispatch(
                 ),
             );
         }
-        let output = runner.run(req.core, harness, req.cwd, req.prompt).await;
+        let output = runner
+            .run(req.core, harness, req.cwd, req.prompt, req.opencode_session)
+            .await;
         let body = output
             .and_then(|text| {
                 if text.trim().is_empty() {

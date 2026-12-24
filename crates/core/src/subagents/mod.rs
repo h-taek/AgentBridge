@@ -709,6 +709,8 @@ where
                 .and_then(|rows| rows.iter().find(|r| &r.id == m))
                 .filter(|row| row.efforts.iter().any(|e| e == DEFAULT_EFFORT))
                 .map(|_| DEFAULT_EFFORT.to_owned()),
+            // opencode의 추론 강도는 모델에 딸려 있어 모델 없이는 정할 수 없다.
+            (None, None) if *h == Harness::Opencode => None,
             (None, None) => Some(DEFAULT_EFFORT.to_owned()),
         };
         if let Some(e) = effort {
@@ -722,10 +724,10 @@ where
 fn lookup_models(
     core: &Core,
 ) -> impl Fn(Harness) -> BoxFuture<'static, Result<Vec<crate::models::ListedModel>, CoreError>> {
-    let version = core.version().to_owned();
+    let core = core.clone();
     move |h| {
-        let version = version.clone();
-        Box::pin(async move { crate::models::lookup(h, &version).await })
+        let core = core.clone();
+        Box::pin(async move { crate::models::lookup(h, &core).await })
     }
 }
 

@@ -18,7 +18,7 @@ use serde_json::{Value, json};
 use crate::cli_dispatch::valid_session_id;
 use crate::contracts::SessionNames;
 use crate::core::{Core, NewNotice, NoticeTarget};
-use crate::error::CoreError;
+use crate::error::{CoreError, ErrorKind};
 use crate::harness::Harness;
 use crate::paths::HomeEnv;
 use crate::protocol::NoticeKind;
@@ -434,11 +434,35 @@ fn read_name_checked(home: &HomeEnv, m: &SessionMeta) -> std::io::Result<Option<
         Some(Harness::Codex) => {
             read_codex_thread_name_checked(home, m.model_session_id.as_deref().ok_or_else(unknown)?)
         }
-        Some(Harness::Opencode) => Err(std::io::Error::other("opencode 이름은 아직 읽지 못한다")),
+        Some(Harness::Opencode) => Err(std::io::Error::other("opencode 이름은 서버에 묻는다")),
         Some(Harness::Agy) => read_agy_conversation_title_checked(
             home,
             m.model_session_id.as_deref().ok_or_else(unknown)?,
         ),
+    }
+}
+
+/// 하니스가 저장한 이름. opencode는 떠 있는 서버에 묻고, 나머지는 파일에서 읽는다.
+async fn harness_title(core: &Core, m: &SessionMeta) -> std::io::Result<Option<String>> {
+    if m.model != Some(Harness::Opencode) {
+        return read_name_checked(core.home(), m);
+    }
+    let other = |text: &str| std::io::Error::other(text.to_owned());
+    let id = m
+        .model_session_id
+        .as_deref()
+        .ok_or_else(|| other("하니스 세션 id를 모른다"))?;
+    let server = crate::opencode_server::connected(core.home())
+        .await
+        .ok_or_else(|| other("opencode 서버가 떠 있지 않다"))?;
+    match server.info(id).await {
+        Ok(info) => Ok(info["title"]
+            .as_str()
+            .filter(|t| !t.trim().is_empty())
+            .map(str::to_owned)),
+        // 첫 입력 전이라 아직 만들어지지 않았다.
+        Err(e) if e.kind == ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(other(&e.message)),
     }
 }
 
@@ -474,7 +498,18 @@ async fn write_name(
             .await?;
             Ok(true)
         }
-        Some(Harness::Opencode) => Err(CoreError::failed("opencode 이름은 아직 바꾸지 못한다")),
+        Some(Harness::Opencode) => {
+            let Some(id) = &m.model_session_id else {
+                return Ok(false);
+            };
+            let server = crate::adapter::opencode::attach(core, hub.locator().as_ref()).await?;
+            match server.rename(id, name).await {
+                Ok(()) => Ok(true),
+                // 첫 입력 전이라 아직 만들어지지 않았다. 첫 턴을 기록할 때 넣는다.
+                Err(e) if e.kind == ErrorKind::NotFound => Ok(false),
+                Err(e) => Err(e),
+            }
+        }
         Some(Harness::Agy) => {
             let Some(id) = &m.model_session_id else {
                 return Ok(false);
@@ -537,7 +572,7 @@ async fn flush_locked(core: &Core, hub: &Hub, ws: &str, sid: &str) -> Result<(),
         Err(e) => {
             // 하니스 이름을 확인했을 때만 되돌린다. 읽지 못했으면 기록(표시 이름·넣지 않은 이름)을 그대로 둔다 — 다음
             // 턴 기록 때 다시 넣는다.
-            let harness = match read_name_checked(core.home(), &m) {
+            let harness = match harness_title(core, &m).await {
                 Ok(name) => name,
                 Err(r) => {
                     return Err(FlushError::NotPut(CoreError::failed(format!(
@@ -649,7 +684,11 @@ impl SessionNames for Service {
                 }
                 return;
             }
-            let Some(name) = read_name(core.home(), &m).filter(|n| Some(n) != m.title.as_ref())
+            let Some(name) = harness_title(&core, &m)
+                .await
+                .ok()
+                .flatten()
+                .filter(|n| Some(n) != m.title.as_ref())
             else {
                 return;
             };

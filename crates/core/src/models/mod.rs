@@ -32,8 +32,8 @@ pub fn register(r: &mut Registry) {
 /// Runs model lookups in parallel and combines their ordered results with the
 /// shared usage cache and the local score table.
 pub async fn table(core: &Core, harnesses: &[Harness]) -> ModelsTableResult {
-    table_with(core, harnesses, |harness, version| async move {
-        lookup(harness, &version).await
+    table_with(core, harnesses, |harness, core| async move {
+        lookup(harness, &core).await
     })
     .await
 }
@@ -41,7 +41,7 @@ pub async fn table(core: &Core, harnesses: &[Harness]) -> ModelsTableResult {
 /// `table`의 본체. 하니스별 조회를 `find`로 받는다(시험이 가짜 조회를 건다).
 async fn table_with<F, Fut>(core: &Core, harnesses: &[Harness], find: F) -> ModelsTableResult
 where
-    F: Fn(Harness, String) -> Fut,
+    F: Fn(Harness, Core) -> Fut,
     Fut: Future<Output = Result<Vec<ListedModel>, CoreError>> + Send + 'static,
 {
     let harnesses = if harnesses.is_empty() {
@@ -52,8 +52,7 @@ where
     let mut tasks = tokio::task::JoinSet::new();
     let mut order = Vec::new();
     for &harness in harnesses {
-        let version = core.version().to_owned();
-        order.push(tasks.spawn(find(harness, version)).id());
+        order.push(tasks.spawn(find(harness, core.clone())).id());
     }
     let file = core.paths().model_scores_json();
     let (usage, scores, mut listed) =

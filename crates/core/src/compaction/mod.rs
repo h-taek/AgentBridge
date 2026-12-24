@@ -294,6 +294,7 @@ struct Input {
     previous: Option<Ir>,
     path: String,
     trigger: Harness,
+    opencode_session: Option<String>,
 }
 
 impl Scheduler {
@@ -359,6 +360,7 @@ impl Scheduler {
                     prompt: &input.prompt,
                     settings: &settings,
                     trigger: input.trigger,
+                    opencode_session: input.opencode_session.as_deref(),
                 },
             )
             .await;
@@ -490,6 +492,17 @@ fn prepare(paths: &Paths, ws: &str, files: &Files, mode: Mode) -> Result<Option<
             .as_ref()
             .map_or(Harness::Claude, |ir| ir.meta.last_model),
     };
+    let opencode_session = records
+        .iter()
+        .rev()
+        .find(|t| trigger == Harness::Opencode && t.model == trigger)
+        .and_then(|t| {
+            workspace
+                .sessions()
+                .into_iter()
+                .find(|m| m.session_id == t.session_id)
+        })
+        .and_then(|m| m.model_session_id);
     let processed = ir::batch(&records[..records.len().saturating_sub(KEEP_RECENT)]);
     let for_prompt = if processed.is_empty() {
         ir::batch(&records)
@@ -503,6 +516,7 @@ fn prepare(paths: &Paths, ws: &str, files: &Files, mode: Mode) -> Result<Option<
         previous,
         path: path.into(),
         trigger,
+        opencode_session,
     }))
 }
 

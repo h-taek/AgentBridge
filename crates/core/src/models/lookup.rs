@@ -5,7 +5,9 @@ use std::{
 
 use serde_json::{Value, json};
 
-use crate::{codex_app_server, env_probe, error::CoreError, harness::Harness, proc};
+use crate::{
+    adapter, codex_app_server, core::Core, env_probe, error::CoreError, harness::Harness, proc,
+};
 
 const LIMIT: Duration = Duration::from_secs(15);
 const AGY_EFFORTS: &[&str] = &["minimal", "low", "medium", "high", "xhigh", "max", "ultra"];
@@ -188,10 +190,47 @@ async fn codex(version: &str) -> Result<Vec<ListedModel>, CoreError> {
     .await
 }
 
+fn parse_opencode(data: &[Value]) -> Vec<ListedModel> {
+    data.iter()
+        .filter(|item| item["enabled"] != false)
+        .filter_map(|item| {
+            Some(ListedModel {
+                id: format!("{}/{}", item["providerID"].as_str()?, item["id"].as_str()?),
+                efforts: item["variants"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|v| Some(v["id"].as_str()?.to_owned()))
+                    .collect(),
+                aliases: Vec::new(),
+            })
+        })
+        .collect()
+}
+
+/// 서버가 막 떴으면 목록이 잠깐 비어 있어 시한 안에서 다시 받는다(spec/02 4.9절).
+async fn opencode(core: &Core) -> Result<Vec<ListedModel>, CoreError> {
+    let work = async {
+        let server = adapter::opencode::attach(core, adapter::default_locator().as_ref()).await?;
+        loop {
+            let rows = parse_opencode(&server.models().await?);
+            if !rows.is_empty() {
+                return Ok(rows);
+            }
+            tokio::time::sleep(Duration::from_millis(300)).await;
+        }
+    };
+    tokio::time::timeout(LIMIT, work)
+        .await
+        .map_err(|_| proc::timeout_error(LIMIT))?
+}
+
 /// Performs a fresh lookup. Claude aliases are retained for selection diagnostics.
-pub async fn lookup(harness: Harness, version: &str) -> Result<Vec<ListedModel>, CoreError> {
+pub async fn lookup(harness: Harness, core: &Core) -> Result<Vec<ListedModel>, CoreError> {
     let rows = if harness == Harness::Codex {
-        codex(version).await?
+        codex(core.version()).await?
+    } else if harness == Harness::Opencode {
+        opencode(core).await?
     } else {
         let start = Instant::now();
         let mut command = tokio::time::timeout(LIMIT, env_probe::command(harness))
@@ -234,10 +273,7 @@ pub async fn lookup(harness: Harness, version: &str) -> Result<Vec<ListedModel>,
                 }
                 parse_agy(&String::from_utf8_lossy(&out.stdout))?
             }
-            Harness::Opencode => {
-                return Err(CoreError::failed("opencode 모델 목록은 아직 받지 못한다"));
-            }
-            Harness::Codex => unreachable!(),
+            Harness::Codex | Harness::Opencode => unreachable!(),
         }
     };
     if rows.is_empty() {

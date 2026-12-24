@@ -109,7 +109,7 @@ impl Hub {
         self.live.lock().expect("live").values().cloned().collect()
     }
 
-    fn locator(&self) -> Arc<dyn HarnessLocator> {
+    pub(crate) fn locator(&self) -> Arc<dyn HarnessLocator> {
         self.locator.lock().expect("locator").clone()
     }
 
@@ -622,7 +622,10 @@ fn session_init(
         _ => SessionInit::shell(sid, shell),
     };
     if let Some(t) = title.filter(|t| !t.trim().is_empty()) {
-        if matches!(harness, Some(Harness::Codex | Harness::Agy)) {
+        if matches!(
+            harness,
+            Some(Harness::Codex | Harness::Agy | Harness::Opencode)
+        ) {
             init.pending_harness_title = Some(t.clone());
         }
         init.title = Some(t);

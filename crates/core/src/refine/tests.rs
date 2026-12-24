@@ -15,6 +15,7 @@ impl Runner for FakeRunner<'_> {
         harness: Harness,
         _cwd: &'a Path,
         _prompt: &'a str,
+        _opencode_session: Option<&'a str>,
     ) -> BoxFuture<'a, Result<String, RefineOutcome>> {
         Box::pin(async move {
             self.0
@@ -79,6 +80,7 @@ async fn falls_back_after_quota_and_invalid_ir() {
             prompt: "summarize",
             settings: &priority(),
             trigger: Harness::Codex,
+            opencode_session: None,
         },
     )
     .await;
@@ -132,6 +134,7 @@ async fn exhausted_candidates_never_execute() {
             prompt: "summarize",
             settings: &priority(),
             trigger: Harness::Codex,
+            opencode_session: None,
         },
     )
     .await;
@@ -440,6 +443,7 @@ async fn failure_of_the_only_candidate_raises_refine_failed() {
             prompt: "summarize",
             settings: &settings,
             trigger: Harness::Claude,
+            opencode_session: None,
         },
     )
     .await;
@@ -541,6 +545,7 @@ async fn unusable_responses_are_logged_per_candidate() {
             prompt: "summarize",
             settings: &priority(),
             trigger: Harness::Codex,
+            opencode_session: None,
         },
     )
     .await;

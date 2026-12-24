@@ -1279,3 +1279,120 @@ async fn hook_wait_is_released_on_cancel_and_timeout() {
     pause.release.notify_one();
     hook.abort();
 }
+
+// ─── opencode ───
+
+const OC_MAIN: &str = "ses_main";
+const OC_PRIOR: &str = "ses_prior";
+const OC_SHARED: &str = "ses_shared";
+
+/// 대화 id만 아는 가짜 opencode 서버. 등록 파일의 자리와 대화 목록을 돌려준다.
+async fn opencode_server(home: &Path) -> (PathBuf, String, Arc<Mutex<Vec<String>>>) {
+    use axum::extract::{Path as UrlPath, State};
+    use axum::http::StatusCode;
+    use axum::{Json, Router, routing::get};
+    type Ids = Arc<Mutex<Vec<String>>>;
+
+    let ids: Ids = Arc::new(Mutex::new(
+        [OC_MAIN, OC_PRIOR, OC_SHARED].map(str::to_owned).to_vec(),
+    ));
+    let app = Router::new()
+        .route(
+            "/api/session",
+            get(|| async { Json(json!({ "data": [], "cursor": {} })) }),
+        )
+        .route(
+            "/api/session/{id}",
+            get(
+                |State(ids): State<Ids>, UrlPath(id): UrlPath<String>| async move {
+                    if ids.lock().unwrap().contains(&id) {
+                        (StatusCode::OK, Json(json!({ "data": { "id": id } })))
+                    } else {
+                        (
+                            StatusCode::NOT_FOUND,
+                            Json(json!({ "message": "not found" })),
+                        )
+                    }
+                },
+            )
+            .delete(
+                |State(ids): State<Ids>, UrlPath(id): UrlPath<String>| async move {
+                    ids.lock().unwrap().retain(|x| *x != id);
+                    StatusCode::NO_CONTENT
+                },
+            ),
+        )
+        .with_state(ids.clone());
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let file = home.join(".local/state/opencode/service.json");
+    let text = json!({ "url": url, "password": "p", "version": "2.5.1" }).to_string();
+    put(&file, &text);
+    (file, text, ids)
+}
+
+/// 닫힌 opencode 세션을 기록에 더한다.
+async fn opencode_session(rig: &Rig, ws: &str, msid: &str, prior: &[&str]) -> String {
+    use ergane_core::types::SessionKind;
+    use ergane_core::workspace_store::SessionInit;
+
+    let sid = uuid::Uuid::new_v4().to_string();
+    let init = SessionInit::new(&sid, Harness::Opencode, SessionKind::Cli);
+    let patch = SessionPatch {
+        model_session_id: Some(Some(msid.to_owned())),
+        prior_model_session_ids: Some(prior.iter().map(|p| (*p).to_owned()).collect()),
+        ..Default::default()
+    };
+    let id = sid.clone();
+    workspace_store::mutate(&rig.core, ws, move |doc, now| {
+        doc.add_session(&init, now)?;
+        doc.update_session(&id, &patch, now)
+    })
+    .await
+    .unwrap();
+    sid
+}
+
+// 잡는 결함: 대화를 지운 직후 core가 죽으면 지워진 대화의 세션이 되살아나거나, 서버에 묻지 못했는데 지워졌다고(또는 남았다고)
+// 판정한다. 넘어가기 전 대화가 남거나, 다른 세션이 쓰는 대화까지 지운다.
+// 기대값 출처: spec/03 7.6절 5단계 opencode·'뜰 때' 규칙.
+#[tokio::test(flavor = "multi_thread")]
+async fn opencode_delete_is_judged_by_the_server_after_a_crash() {
+    let rig = rig_in(None).await;
+    let (mut host, ws) = rig.host(true).await;
+    let (file, text, ids) = opencode_server(rig.home.path()).await;
+    let other = opencode_session(&rig, &ws, OC_SHARED, &[]).await;
+    let sid = opencode_session(&rig, &ws, OC_MAIN, &[OC_PRIOR, OC_SHARED]).await;
+    let listed = |rig: &Rig, sid: &str| {
+        workspace_store::list_sessions(rig.core.paths(), &ws)
+            .unwrap()
+            .iter()
+            .any(|m| m.session_id == sid)
+    };
+
+    // 지우기 전에 죽었다: 대화가 남아 있으니 세션도 그대로다.
+    let rig = crash_then_restart(rig, &mut host, &sid, CrashPoint::CommandSpawned).await;
+    assert!(listed(&rig, &sid));
+    assert!(!rig.core.paths().trash_session_dir(&sid).exists());
+    assert_eq!(ids.lock().unwrap().len(), 3);
+
+    // 지운 뒤에 죽었고 다시 뜰 때 서버가 꺼져 있다: 판정을 미룬다.
+    let (mut host, _) = rig.host(true).await;
+    let at = CrashPoint::AfterCommand;
+    let rig = crash_then_restart_with(rig, &mut host, &sid, at, |_| {
+        std::fs::remove_file(&file).unwrap();
+    })
+    .await;
+    assert!(rig.core.readonly_reason().is_none());
+    assert!(listed(&rig, &sid));
+    assert!(rig.core.paths().trash_session_dir(&sid).exists());
+
+    // 서버가 있을 때 다시 뜨면 마저 지운다.
+    std::fs::write(&file, &text).unwrap();
+    let rig = restart(rig).await;
+    assert!(!listed(&rig, &sid));
+    assert!(!rig.core.paths().trash_session_dir(&sid).exists());
+    assert!(listed(&rig, &other));
+    assert_eq!(*ids.lock().unwrap(), [OC_SHARED]);
+}
