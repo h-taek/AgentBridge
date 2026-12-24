@@ -28,3 +28,7 @@
 (lambda_literal (lambda_parameters (variable_declaration . (identifier) @param)))
 (catch_block (identifier) @var . (_) @type)
 ((parameter_modifier) @variadic (#eq? @variadic "vararg"))
+(function_declaration (modifiers (visibility_modifier) @private) name: (identifier) @name (#eq? @private "private")) @def.function
+(class_declaration (modifiers (visibility_modifier) @private) name: (identifier) @name (#eq? @private "private")) @def.class
+(multi_variable_declaration (variable_declaration . (identifier) @var))
+(when_subject (variable_declaration . (identifier) @var) . (_) @value)

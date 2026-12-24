@@ -163,7 +163,14 @@ impl<'s> Reader<'s> {
                 out.push(self.import(unquote(self.text(n)), Some(local), Some(name)));
             }
             let local = self.assigned_name(n, "variable_declarator");
-            out.push(self.import(unquote(self.text(n)), local, None));
+            // `require('x').y`에서 받은 것은 모듈이 아니라 y다.
+            let call = n.parent().and_then(|a| a.parent());
+            let item = call
+                .and_then(|c| c.parent())
+                .filter(|p| p.kind() == "member_expression")
+                .and_then(|p| self.field(p, "property"))
+                .filter(|_| local.is_some());
+            out.push(self.import(unquote(self.text(n)), local, item.map(str::to_owned)));
             return;
         }
         let Some(path) = self.field(n, "source").map(unquote) else {
@@ -240,7 +247,20 @@ impl<'s> Reader<'s> {
         let public = children(n).any(|c| c.kind() == "visibility_modifier");
         if n.kind() == "mod_item" {
             if let Some(name) = self.field(n, "name") {
-                out.push(self.import(format!("self::{name}"), Some(name.into()), None));
+                // `#[path = "x.rs"] mod m;`
+                let mut before = n.prev_named_sibling();
+                let mut file = None;
+                while let Some(a) = before.filter(|a| a.kind() == "attribute_item") {
+                    let t: String = self.text(a).split_whitespace().collect();
+                    file = file.or(t
+                        .strip_prefix("#[path=\"")
+                        .and_then(|t| Some(t.split_once('"')?.0.to_owned())));
+                    before = a.prev_named_sibling();
+                }
+                out.push(Import {
+                    file,
+                    ..self.import(format!("self::{name}"), Some(name.into()), None)
+                });
             }
             return;
         }
@@ -361,6 +381,8 @@ impl<'s> Reader<'s> {
             body = rest.trim_start();
         }
         let csharp = n.kind() == "using_directive";
+        let global = csharp && t.starts_with("global ");
+        let first = out.len();
         let (prefix, list) = match body.split_once('{') {
             Some((p, l)) => (
                 p.trim().trim_end_matches('.'),
@@ -390,6 +412,7 @@ impl<'s> Reader<'s> {
                 out.push(self.import(full.to_owned(), local, None));
             }
         }
+        out[first..].iter_mut().for_each(|i| i.global = global);
     }
 
     fn path(&self, n: Node, out: &mut Vec<Import>) {

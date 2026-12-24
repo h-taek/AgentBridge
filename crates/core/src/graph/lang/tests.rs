@@ -47,7 +47,16 @@ fn show_expr(x: &Extracted, e: &Expr) -> String {
         Expr::Import(i, _) => x.imports[*i].path.clone(),
         Expr::Object(k) => k.clone(),
         Expr::Field(e, n) => format!("{}.{n}", show_expr(x, e)),
-        Expr::Inner(e) | Expr::Item(e) => show_expr(x, e),
+        Expr::Inner(e) | Expr::Item(e) | Expr::Part(e, _) => show_expr(x, e),
+        Expr::Either(all) | Expr::List(all) => all
+            .iter()
+            .map(|e| show_expr(x, e))
+            .collect::<Vec<_>>()
+            .join("|"),
+        Expr::Receiver(all) => all
+            .iter()
+            .map(|i| format!("{}{{}}", x.refs[*i].name))
+            .collect(),
         Expr::Call(i) => format!("{}()", x.refs[*i].name),
     }
 }
@@ -288,6 +297,7 @@ fn objc() {
             "go -> Util|run",
             "go -> helper",
             "A => B",
+            "A => P",
         ],
         &["Util.h > - > -"],
     );

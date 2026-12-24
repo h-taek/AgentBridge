@@ -33,3 +33,13 @@
 (try_statement (type) @type . (catch_clause exception: (identifier) @var))
 (cascade . (_) @recv (cascade_section (cascade_call_expression property: (identifier) @call)))
 (function_body "=>" (_) @ret)
+(constructor_signature (identifier) @alias "." (identifier) @name) @def.function
+(factory_constructor_signature (identifier) @alias "." (identifier) @name) @def.function
+(call_expression function: (instantiation_expression function: (identifier) @call))
+(call_expression function: (instantiation_expression function: (member_expression object: (_) @recv property: (identifier) @call)))
+(assignment_expression left: (assignable_expression . (identifier) @assign .) right: (_) @value)
+(const_object_expression type: (type . (type_identifier) @call .))
+(const_object_expression type: (type . (type_identifier) @recv . (type_identifier) @call .))
+(new_expression type: (type . (type_identifier) @call .))
+(new_expression type: (type . (type_identifier) @recv . (type_identifier) @call .))
+(extension_declaration !name class: (_) @name @ext) @scope

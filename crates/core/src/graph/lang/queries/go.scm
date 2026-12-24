@@ -28,3 +28,4 @@
 (function_declaration result: (_) @returns)
 (method_declaration result: (_) @returns)
 (return_statement (expression_list . (_) @ret))
+(type_switch_statement alias: (expression_list . (identifier) @var) value: (_) @value)

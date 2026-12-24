@@ -3,7 +3,7 @@
 (function_definition name: (_) @name) @def.function
 (function_declaration name: (_) @name) @def.function
 (class_definition name: (_) @name) @def.class
-(object_definition name: (_) @name) @def.class
+(object_definition name: (_) @name) @def.class @static
 (trait_definition name: (_) @name) @def.interface
 (enum_definition name: (_) @name) @def.enum
 (extends_clause [(type_identifier) (generic_type) (stable_type_identifier)] @extends)

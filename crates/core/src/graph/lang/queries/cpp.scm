@@ -37,3 +37,4 @@
 (field_declaration type: (_) @returns declarator: (pointer_declarator declarator: (function_declarator)))
 (using_declaration . (qualified_identifier) @using.name)
 (variadic_parameter_declaration) @variadic
+(parameter_declaration type: (_) @type declarator: (abstract_reference_declarator)) @param.unnamed

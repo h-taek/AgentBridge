@@ -34,3 +34,5 @@
 (object_creation_expression type: (_) @extends (class_body))
 (spread_parameter) @variadic
 (spread_parameter (_) @type (variable_declarator name: (identifier) @param))
+(instanceof_expression right: (_) @type name: (identifier) @var)
+(type_pattern (_) @type (identifier) @var)

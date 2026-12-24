@@ -43,3 +43,4 @@
 (struct_item body: (ordered_field_declaration_list . type: (_) @field.first))
 (struct_item body: (ordered_field_declaration_list . (visibility_modifier) . type: (_) @field.first))
 (let_declaration pattern: (tuple_pattern) @vars value: (_) @values)
+(let_declaration pattern: (tuple_struct_pattern type: (identifier) (tuple_pattern) @vars) value: (_) @values)

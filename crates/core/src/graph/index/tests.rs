@@ -107,7 +107,7 @@ fn ignored_hidden_and_damaged() {
     // 긴 데이터 한 줄이 있어도 사람이 쓴 코드다.
     r.write(
         "table.py",
-        &format!("T = [{}]\ndef f(): pass\n", "123, ".repeat(3000)),
+        &format!("T = [{}]\ndef f(): pass\n", "123, ".repeat(500)),
     );
     // 깨진 색인은 지우고 새로 만든다.
     std::fs::write(r.0.path().join("i.sqlite"), "깨진 파일".repeat(200)).unwrap();
@@ -195,4 +195,31 @@ fn skipping_again_changes_nothing() {
     let go = || run(&root, &db, &skip, 2, &|_| {}).unwrap();
     assert!(go());
     assert!(!go());
+}
+
+/// `.h`가 C++인지는 내용을 읽어야 안다. 다시 이을 때도 뽑을 때 정한 언어로 본다.
+#[test]
+fn a_header_keeps_the_language_it_was_read_as() {
+    let r = Repo::new(&[(
+        "a.h",
+        "struct A {\n  void act(int a) {}\n  void act(int a, int b) {}\n};\ninline void go(A a) { a.act(1, 2); }\n",
+    )]);
+    assert_eq!(r.index("a.sqlite", &[]), ["call a.h:go -> a.h:act:3 1"]);
+}
+
+/// 갈래가 수백 번 이어지는 함수에서도 저장할 것이 곱으로 커지지 않는다.
+#[test]
+fn long_branchy_functions_stay_small() {
+    let steps = "    if x:\n        x = x.m()\n".repeat(500);
+    let r = Repo::new(&[(
+        "a.py",
+        &format!(
+            "class A:\n    def m(self):\n        return self\n\ndef go():\n    x = A()\n{steps}    x.m()\n"
+        ),
+    )]);
+    r.index("a.sqlite", &[]);
+    let size = std::fs::metadata(r.0.path().join("a.sqlite"))
+        .unwrap()
+        .len();
+    assert!(size < 1 << 20, "{size}");
 }

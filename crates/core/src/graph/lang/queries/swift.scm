@@ -28,3 +28,8 @@
 (control_transfer_statement result: (_) @ret)
 (catch_block error: (pattern (pattern bound_identifier: (simple_identifier) @var) name: (_) @type))
 (function_declaration "..." @variadic)
+(typealias_declaration name: (type_identifier) @name name: (_) @alias) @def.type
+(constructor_expression constructed_type: (user_type . (type_identifier) @call .))
+(constructor_expression constructed_type: (user_type . (type_identifier) @call . (type_arguments)))
+(function_declaration (modifiers (visibility_modifier) @private) name: (simple_identifier) @name (#any-of? @private "private" "fileprivate")) @def.function
+(class_declaration (modifiers (visibility_modifier) @private) name: (type_identifier) @name (#any-of? @private "private" "fileprivate")) @def.class

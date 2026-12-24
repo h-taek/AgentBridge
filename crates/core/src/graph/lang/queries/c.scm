@@ -26,3 +26,9 @@
 (return_statement (_) @ret)
 (function_definition (storage_class_specifier) @private declarator: (function_declarator declarator: (identifier) @name) (#eq? @private "static")) @def.function
 (function_definition (storage_class_specifier) @private declarator: (_ (function_declarator declarator: (identifier) @name)) (#eq? @private "static")) @def.function
+(call_expression function: (parenthesized_expression (identifier) @call))
+(parameter_declaration declarator: (function_declarator declarator: (parenthesized_declarator (pointer_declarator declarator: (identifier) @param))))
+(declaration declarator: (init_declarator declarator: (function_declarator declarator: (parenthesized_declarator (pointer_declarator declarator: (identifier) @var))) value: (_) @value))
+(declaration declarator: (function_declarator declarator: (parenthesized_declarator (pointer_declarator declarator: (identifier) @var))))
+((parameter_declaration type: (_) @type !declarator) @param.unnamed (#not-eq? @type "void"))
+(parameter_declaration type: (_) @type declarator: [(abstract_pointer_declarator) (abstract_function_declarator) (abstract_array_declarator)]) @param.unnamed

@@ -43,6 +43,8 @@ const FUNCTIONS: &[&str] = &[
     "modifier_definition",
     "constructor_definition",
     "method_elem",
+    "constructor_signature",
+    "constant_constructor_signature",
 ];
 
 const FUNC: u8 = 1;
@@ -55,6 +57,10 @@ const LOOP: u8 = 8;
 const TRY: u8 = 16;
 
 fn traits(kind: &str, ruby: bool) -> u8 {
+    // Java의 `case Base x ->`에서 정한 이름은 뒤의 몸통에서 쓴다.
+    if kind == "switch_label" {
+        return 0;
+    }
     if FUNCTIONS.contains(&kind) || ruby && kind == "block" {
         return FUNC | SCOPE;
     }
@@ -247,6 +253,17 @@ impl<'t> Shape<'t> {
                     region: NONE,
                 }
             };
+            // C·PHP의 `case`와 Python의 `case`는 차례로 도는 블록 안에 놓인다. 그 블록이 갈래를 가른다.
+            let info = if parent != NONE
+                && matches!(
+                    node.kind(),
+                    "case_statement" | "default_statement" | "case_clause"
+                ) {
+                s.all[parent].traits |= EITHER;
+                Info { arm: i, ..info }
+            } else {
+                info
+            };
             s.at.insert(node.id(), i);
             s.all.push(info);
             if cursor.goto_first_child() {
@@ -278,17 +295,28 @@ impl<'t> Shape<'t> {
         self.all[i].traits & FUNC != 0
     }
 
+    /// 갈래 하나인가.
+    pub fn is_arm(&self, i: usize) -> bool {
+        self.all[i].arm == i
+    }
+
+    pub fn is_either(&self, i: usize) -> bool {
+        self.all[i].traits & EITHER != 0
+    }
+
+    pub fn is_loop(&self, i: usize) -> bool {
+        self.all[i].traits & LOOP != 0
+    }
+
+    pub fn is_try(&self, i: usize) -> bool {
+        self.all[i].traits & TRY != 0
+    }
+
     pub fn holds(&self, outer: usize, at: usize) -> bool {
         outer == NONE || {
             let (o, n) = (self.all[outer].node, at);
             o.start_byte() <= n && n < o.end_byte().max(o.start_byte() + 1)
         }
-    }
-
-    /// 갈래를 가른 구문이 하나만 도는 것(`if`, `switch`)인가.
-    pub fn either(&self, arm: usize) -> Option<usize> {
-        let p = self.all.get(arm)?.parent;
-        (self.all.get(p)?.traits & EITHER != 0).then_some(p)
     }
 
     /// 정의와 구역을 자리마다 이어 준다. `regions`는 (구문, 순번).

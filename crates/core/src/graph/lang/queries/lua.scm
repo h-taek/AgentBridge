@@ -19,3 +19,4 @@
 (chunk (return_statement (expression_list . (_) @export.all)))
 (variable_declaration (variable_list name: (identifier) @var))
 ((assignment_statement (variable_list . name: (dot_index_expression table: (identifier) @field.of field: (identifier) @field)) (expression_list . value: (_) @value)) (#not-eq? @field.of "self"))
+((assignment_statement (variable_list . name: (dot_index_expression table: (identifier) @field.of field: (identifier) @field)) (expression_list . value: (dot_index_expression) @value)) (#not-eq? @field.of "self"))

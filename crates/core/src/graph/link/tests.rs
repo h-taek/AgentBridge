@@ -1,6 +1,6 @@
 use super::*;
-use crate::graph::lang::extract;
 use crate::graph::lang::resolve::{is_manifest, lang_of};
+use crate::graph::lang::{extract, lang_named};
 
 /// 관계를 `파일:이름 -> 파일:이름`으로. 추정이면 `?`를 붙인다. import는 뺀다.
 fn edges(sources: &[(&str, &str)]) -> Vec<String> {
@@ -13,11 +13,11 @@ fn edges_with(sources: &[(&str, &str)], lines: bool) -> Vec<String> {
     let files: Vec<FileFacts> = code
         .iter()
         .map(|(p, s)| {
-            let lang = lang_of(p).unwrap();
+            let facts = extract(lang_of(p).unwrap(), p, s);
             FileFacts {
                 path: (*p).into(),
-                lang,
-                facts: extract(lang, p, s),
+                lang: lang_named(&facts.lang).unwrap(),
+                facts,
             }
         })
         .collect();
@@ -61,6 +61,16 @@ fn check(sources: &[(&str, &str)], caller: &str, want: &[&str]) {
 #[track_caller]
 fn check_lines(sources: &[(&str, &str)], caller: &str, want: &[&str]) {
     same(&edges_with(sources, true), caller, want);
+}
+
+/// 확인된 관계만 본다. 추정은 있어도 된다.
+#[track_caller]
+fn check_certain(sources: &[(&str, &str)], caller: &str, want: &[&str]) {
+    let all: Vec<String> = edges_with(sources, true)
+        .into_iter()
+        .filter(|e| !e.ends_with('?'))
+        .collect();
+    same(&all, caller, want);
 }
 
 #[track_caller]
@@ -1074,4 +1084,837 @@ fn code_that_points_at_itself_ends() {
     ];
     check(&src, "a.ts:go", &["a.ts:hit"]);
     check(&src, "b.rs:S.go", &["b.rs:S.own_it"]);
+}
+
+/// 갈래마다 다른 값(`a ?? b`, 조건식, `try`)과 갈래마다 다시 정한 함수는 모두 본다. 꼭 거치는 대입은 앞의 값을 덮는다.
+#[test]
+fn a_value_may_come_from_any_branch() {
+    let src = [(
+        "a.js",
+        "class A {\n ping(){} }\nclass B {\n ping(){} }\nclass C {\n ping(){} }\nfunction run(p) {\n let x = new A()\n if(p) x = new B()\n else x = new C()\n x.ping()\n}\n",
+    )];
+    check_lines(
+        &src,
+        "a.js:run",
+        &[
+            "a.js:A:1",
+            "a.js:B:3",
+            "a.js:C:5",
+            "a.js:B.ping:4",
+            "a.js:C.ping:6",
+        ],
+    );
+    let src = [(
+        "a.js",
+        "class A {\n ping(){} }\nclass B {\n ping(){} }\nfunction run(p) {\n let x = new A()\n if (p) { x = new B(); return }\n x.ping()\n}\n",
+    )];
+    check_lines(&src, "a.js:run", &["a.js:A:1", "a.js:B:3", "a.js:A.ping:2"]);
+    let src = [(
+        "a.ts",
+        "function real() {}\nfunction run(){\n let f = () => {}\n f = real\n f()\n}\n",
+    )];
+    check_lines(&src, "a.ts:run", &["a.ts:real:1"]);
+    let src = [
+        (
+            "a.cs",
+            "namespace P {\nclass Client {\npublic void Send() {}\n}\nclass U {\n    void F(Client x) {\n        var c = x ?? new Client();\n        c.Send();\n    }\n}\n}\n",
+        ),
+        (
+            "a.dart",
+            "class Client {\nvoid send() {}\n}\nvoid f(Client? x) {\n  final c = x ?? Client();\n  c.send();\n}\n",
+        ),
+        (
+            "a.kt",
+            "package p\nclass Client {\nfun send() {}\n}\nfun f(x: Client?) {\n    val c = x ?: Client()\n    c.send()\n}\n",
+        ),
+        (
+            "a.php",
+            "<?php\nclass Client {\nfunction send() {}\n}\nfunction f($x) {\n    $c = $x ?? new Client();\n    $c->send();\n}\n",
+        ),
+        (
+            "a.py",
+            "class Client:\n    def transmit(self):\n        pass\ndef f(x=None):\n    c = x or Client()\n    c.transmit()\n",
+        ),
+        (
+            "a.rb",
+            "class Client\n  def transmit; end\nend\ndef f(x)\n  c = x || Client.new\n  c.transmit\nend\ndef g\n  @c ||= Client.new\n  @c.transmit\nend\n",
+        ),
+        (
+            "a.swift",
+            "class Client {\nfunc send() {}\n}\nfunc f(x: Client?) {\n    let c = x ?? Client()\n    c.send()\n}\n",
+        ),
+        (
+            "a.ts",
+            "export class Client {\nsend(): void {}\n}\nexport function f(opts: { client?: Client }) {\n  const c = opts.client || new Client();\n  c.send();\n}\nexport function g(x: Client | null) {\n  const c = x ?? new Client();\n  c.send();\n}\nexport function h(b: boolean) {\n  const c = b ? new Client() : new Client();\n  c.send();\n}\n",
+        ),
+    ];
+    check_lines(&src, "a.cs:U.F", &["a.cs:Client:2", "a.cs:Client.Send:3"]);
+    check_lines(&src, "a.kt:f", &["a.kt:Client:2", "a.kt:Client.send:3"]);
+    check_lines(&src, "a.ts:f", &["a.ts:Client:1", "a.ts:Client.send:2"]);
+    check_lines(&src, "a.ts:g", &["a.ts:Client:1", "a.ts:Client.send:2"]);
+    check_lines(&src, "a.ts:h", &["a.ts:Client:1", "a.ts:Client.send:2"]);
+    check_lines(
+        &src,
+        "a.swift:f",
+        &["a.swift:Client:1", "a.swift:Client.send:2"],
+    );
+    check_lines(
+        &src,
+        "a.dart:f",
+        &["a.dart:Client:1", "a.dart:Client.send:2"],
+    );
+    let src = [(
+        "a.py",
+        "import sys\n\nif sys.platform == \"win32\":\n    def opener():\n        return 1\nelse:\n    def opener():\n        return 2\n\ntry:\n    from fast import loads\nexcept ImportError:\n    def loads(s):\n        return s\n\n\ndef use():\n    opener()\n    loads(\"x\")\n\n\nclass C:\n    if sys.version_info >= (3, 12):\n        def m(self):\n            pass\n    else:\n        def m(self):\n            pass\n\n    def go(self):\n        self.m()\n",
+    )];
+    check_lines(
+        &src,
+        "a.py:use",
+        &["a.py:opener:4", "a.py:opener:7", "a.py:loads:13"],
+    );
+    check_lines(&src, "a.py:C.go", &["a.py:C.m:24", "a.py:C.m:27"]);
+}
+
+/// 구조 분해, 컴프리헨션, 패턴, `rescue => e`로 묶은 이름은 그 함수의 것이다. 바깥에 있는 같은 이름의 함수나 필드로 잇지 않는다.
+#[test]
+fn names_bound_inside_a_function_hide_outer_ones() {
+    let src = [(
+        "a.lua",
+        "local function f() end\nlocal function run()\n f()\n local function f() end\nend\n",
+    )];
+    check_lines(&src, "a.lua:run", &["a.lua:f:1"]);
+    let src = [(
+        "a.rb",
+        "class Worker\n  def options; end\n  def callback; end\n  def error; end\n  def key; end\n  def item; end\n  def result; end\n  def process(x); end\n\n  def splat(*options, &callback)\n    process(options)\n    process(callback)\n  end\n\n  def kwsplat(**options)\n    process(options)\n  end\n\n  def rescued\n    process(1)\n  rescue StandardError => error\n    process(error)\n  end\n\n  def destructured(pairs)\n    pairs.each do |(key, item)|\n      process(key)\n      process(item)\n    end\n  end\n\n  def for_loop(xs)\n    for item in xs\n      process(item)\n    end\n  end\n\n  def block_plain(xs)\n    xs.each { |item| process(item) }\n  end\n\n  def opasgn\n    result ||= 1\n    process(result)\n  end\n\n  def multi(pair)\n    key, item = pair\n    process(key)\n  end\n\n  def nested_destructure(h)\n    h.each_with_index do |(key, item), i|\n      process(item)\n    end\n  end\n\n  def lambda_param\n    f = ->(item) { process(item) }\n    g = lambda { |key| process(key) }\n  end\n\n  def kwarg(key:, item: 1)\n    process(key)\n    process(item)\n  end\n\n  def case_in(v)\n    case v\n    in {key:}\n      process(key)\n    end\n  end\nend\n",
+    )];
+    check_lines(&src, "a.rb:Worker.splat", &["a.rb:Worker.process:8"]);
+    check_lines(&src, "a.rb:Worker.kwsplat", &["a.rb:Worker.process:8"]);
+    check_lines(&src, "a.rb:Worker.rescued", &["a.rb:Worker.process:8"]);
+    check_lines(&src, "a.rb:Worker.destructured", &["a.rb:Worker.process:8"]);
+    check_lines(&src, "a.rb:Worker.for_loop", &["a.rb:Worker.process:8"]);
+    check_lines(&src, "a.rb:Worker.block_plain", &["a.rb:Worker.process:8"]);
+    check_lines(&src, "a.rb:Worker.opasgn", &["a.rb:Worker.process:8"]);
+    check_lines(&src, "a.rb:Worker.multi", &["a.rb:Worker.process:8"]);
+    check_lines(
+        &src,
+        "a.rb:Worker.nested_destructure",
+        &["a.rb:Worker.process:8"],
+    );
+    check_lines(&src, "a.rb:Worker.lambda_param", &["a.rb:Worker.process:8"]);
+    check_lines(&src, "a.rb:Worker.kwarg", &["a.rb:Worker.process:8"]);
+    check_lines(&src, "a.rb:Worker.case_in", &["a.rb:Worker.process:8"]);
+    let src = [(
+        "a.py",
+        "class A:\n    def run(self):\n        pass\n\n\nclass B:\n    def run(self):\n        pass\n\n\ndef handler():\n    pass\n\n\napp = A()\n\n\ndef comp(pairs):\n    return [handler(x) for handler, x in pairs]\n\n\ndef comp2(apps):\n    return [app.run() for name, app in apps.items()]\n\n\ndef paren_for(pairs):\n    for (handler, x) in pairs:\n        handler(x)\n\n\ndef with_tuple(cm):\n    with cm as (handler, app):\n        handler()\n        app.run()\n\n\ndef walrus(get):\n    if (app := get()):\n        app.run()\n\n\ndef match_case(v):\n    match v:\n        case (handler, 1):\n            handler()\n        case app:\n            app.run()\n\n\ndef star(*handler):\n    handler[0]()\n\n\ndef kwonly(*, handler):\n    handler()\n\n\ndef nested_for(rows):\n    for i, (handler, app) in enumerate(rows):\n        handler()\n        app.run()\n\n\ndef lam():\n    return lambda handler, app: (handler(), app.run())\n\n\ndef glob():\n    global app\n    app = B()\n    app.run()\n\n\ndef exc():\n    try:\n        pass\n    except Exception as handler:\n        handler()\n\n\ndef chain_assign(x):\n    handler = app = x\n    handler()\n    app.run()\n\n\ndef del_then(x):\n    import os as handler\n    handler()\n",
+    )];
+    check_lines(&src, "a.py:comp", &[]);
+    check_lines(&src, "a.py:comp2", &[]);
+    check_lines(&src, "a.py:paren_for", &[]);
+    check_lines(&src, "a.py:with_tuple", &[]);
+    check_lines(&src, "a.py:walrus", &[]);
+    check_lines(&src, "a.py:match_case", &[]);
+    check_lines(&src, "a.py:kwonly", &[]);
+    check_lines(&src, "a.py:nested_for", &[]);
+    check_lines(&src, "a.py:lam", &[]);
+    check_lines(&src, "a.py:exc", &[]);
+    check_lines(&src, "a.py:chain_assign", &[]);
+    check_lines(&src, "a.py:del_then", &[]);
+    check_lines(&src, "a.py:glob", &["a.py:B:6", "a.py:B.run:7"]);
+    let src = [
+        (
+            "p/Types.java",
+            "package p;\n\nimport java.util.List;\nimport java.util.Map;\nimport java.util.function.Supplier;\n\ninterface Module { void configure(); }\n\nclass Base implements Module {\n    public void configure() {}\n    void only() {}\n}\n\nclass Other {\n    void configure() {}\n    void only() {}\n}\n\nenum Stage { DEV, PROD }\n\nclass Api {\n    static void create(Module... modules) {}\n    static void create(Iterable<? extends Module> modules) {}\n    static void create(Stage stage, Module... modules) {}\n\n    void take(String s) {}\n    void take(Module m) {}\n    void take(int n) {}\n\n    void obj(Object o) {}\n    void obj(String s) {}\n}\n",
+        ),
+        (
+            "p/Use.java",
+            "package p;\n\nimport java.util.ArrayList;\nimport java.util.List;\nimport java.util.Map;\nimport java.util.Optional;\nimport java.util.function.Supplier;\n\nclass Use {\n    Other field = new Other();\n\n    void overloadSub() {\n        Api.create(new Base());\n    }\n\n    void overloadExact(Module m) {\n        Api.create(m);\n    }\n\n    void overloadStage() {\n        Api.create(Stage.DEV, new Base());\n    }\n\n    void takeStr(Api a) {\n        a.take(\"x\");\n    }\n\n    void takeSub(Api a) {\n        a.take(new Base());\n    }\n\n    void takeNull(Api a) {\n        a.take(null);\n    }\n\n    void objStr(Api a) {\n        a.obj(\"s\");\n        a.obj(new Base());\n    }\n\n    void localShadowsField() {\n        Base field = new Base();\n        field.only();\n    }\n\n    void paramShadowsField(Base field) {\n        field.only();\n    }\n\n    void lambdaParam(List<Base> xs) {\n        xs.forEach(field -> field.only());\n    }\n\n    void forVar(List<Base> xs) {\n        for (Base field : xs) {\n            field.only();\n        }\n    }\n\n    void tryVar() {\n        try {\n        } catch (RuntimeException field) {\n            field.only();\n        }\n    }\n\n    void patternVar(Object o) {\n        if (o instanceof Base field) {\n            field.only();\n        }\n    }\n\n    void switchPattern(Object o) {\n        switch (o) {\n            case Base field -> field.only();\n            default -> {}\n        }\n    }\n\n    void varInfer() {\n        var field = new Base();\n        field.only();\n    }\n\n    void ternary(boolean b) {\n        Module m = b ? new Base() : null;\n        m.configure();\n    }\n\n    void generic(Map<String, Base> m, Optional<Base> o, Supplier<Base> s, List<List<Base>> ll) {\n        m.get(\"k\").only();\n        o.get().only();\n        s.get().only();\n        ll.get(0).get(0).only();\n        m.values().iterator().next().only();\n    }\n\n    void stream(List<Base> xs) {\n        xs.stream().filter(x -> true).findFirst().get().only();\n        xs.stream().map(x -> new Other()).findFirst().get().only();\n    }\n\n    void cast(Object o) {\n        ((Base) o).only();\n    }\n\n    void anon() {\n        Module m = new Module() {\n            public void configure() { helper(); }\n            void helper() {}\n        };\n        m.configure();\n    }\n\n    void array(Base[] arr) {\n        arr[0].only();\n    }\n\n    void inner() {\n        class Local { void only() {} }\n        new Local().only();\n    }\n\n    void fieldUse() {\n        field.only();\n        this.field.only();\n    }\n\n    void methodRef(List<Base> xs) {\n        xs.forEach(Base::only);\n    }\n}\n",
+        ),
+    ];
+    check_lines(
+        &src,
+        "p/Use.java:Use.overloadSub",
+        &["p/Types.java:Api.create:22", "p/Types.java:Base:9"],
+    );
+    check_lines(
+        &src,
+        "p/Use.java:Use.patternVar",
+        &["p/Types.java:Base.only:11"],
+    );
+    check_lines(
+        &src,
+        "p/Use.java:Use.switchPattern",
+        &["p/Types.java:Base.only:11"],
+    );
+    let src = [
+        (
+            "src/main/kotlin/p/Types.kt",
+            "package p\n\nclass Engine { fun ignite() {} }\nclass Wheel { fun ignite() {} }\n\nclass Car(val engine: Engine) {\n    val lazyEngine by lazy { Engine() }\n    var spare: Engine? = null\n    fun drive() {}\n    fun self(): Car = this\n    companion object {\n        fun make(): Car = Car(Engine())\n    }\n}\n\nclass Builder {\n    fun scope(name: String, block: Builder.() -> Unit) {}\n    fun single(f: () -> Car) {}\n    fun single(f: (Engine) -> Car) {}\n    fun single(f: (Engine, Engine) -> Car) {}\n    fun year(p: Int = 0) {}\n}\n\nclass Sample { fun year() {} }\n\nfun module(block: Builder.() -> Unit): Builder = Builder().apply(block)\n\nfun build(block: Builder.() -> Unit) {}\n\nclass Box<T>(val value: T) { fun get(): T = value }\n\nsealed class Shape { abstract fun area(): Int }\nclass Sq : Shape() { override fun area() = 1; fun side() {} }\nclass Ci : Shape() { override fun area() = 2; fun radius() {} }\n",
+        ),
+        (
+            "src/main/kotlin/p/Use.kt",
+            "package p\n\nval field = Wheel()\n\nfun dslReceiver() {\n    module {\n        scope(\"a\") {\n            year()\n        }\n    }\n}\n\nfun dslArity() {\n    Builder().single { Car(Engine()) }\n    Builder().single { e -> Car(e) }\n    Builder().single { a, b -> Car(a) }\n}\n\nfun letIt(c: Car?) {\n    c?.let { it.drive() }\n    c?.let { x -> x.drive() }\n    c?.engine?.ignite()\n}\n\nfun smartCast(s: Shape) {\n    if (s is Sq) s.side()\n    when (s) {\n        is Ci -> s.radius()\n        else -> {}\n    }\n}\n\nfun whenSubject(o: Any) {\n    when (val field = o) {\n        is Engine -> field.ignite()\n    }\n}\n\nfun destructure(p: Pair<Car, Engine>) {\n    val (field, e) = p\n    field.ignite()\n}\n\nfun forDestructure(m: Map<String, Car>) {\n    for ((field, v) in m) {\n        field.ignite()\n        v.drive()\n    }\n}\n\nfun lambdaDestructure(m: Map<Engine, Car>) {\n    m.forEach { (field, v) -> field.ignite() }\n}\n\nfun elvis(c: Car?) {\n    val x = c ?: Car.make()\n    x.drive()\n}\n\nfun ifExpr(b: Boolean) {\n    val x = if (b) Car.make() else Car(Engine())\n    x.drive()\n}\n\nfun boxed(b: Box<Car>) {\n    b.get().drive()\n    b.value.drive()\n}\n\nfun lazyProp(c: Car) {\n    c.lazyEngine.ignite()\n    c.spare?.ignite()\n    c.spare!!.ignite()\n}\n\nfun listOfCars() {\n    val cars = listOf(Car.make())\n    cars.first().drive()\n    cars.forEach { it.drive() }\n    for (c in cars) c.drive()\n}\n\nfun tryExpr() {\n    val x = try { Car.make() } catch (e: Exception) { null }\n    x?.drive()\n}\n\nfun runBlock(c: Car) {\n    c.run { drive() }\n    with(c) { drive() }\n    c.apply { drive() }.self()\n    c.also { it.drive() }\n}\n\nclass Holder {\n    private val field = Engine()\n    fun shadowLambda(xs: List<Wheel>) {\n        xs.forEach { field -> field.ignite() }\n    }\n    fun useField() { field.ignite() }\n}\n",
+        ),
+    ];
+    check_lines(
+        &src,
+        "src/main/kotlin/p/Use.kt:smartCast",
+        &[
+            "src/main/kotlin/p/Types.kt:Sq.side:33",
+            "src/main/kotlin/p/Types.kt:Ci.radius:34",
+        ],
+    );
+    check_lines(
+        &src,
+        "src/main/kotlin/p/Use.kt:whenSubject",
+        &["src/main/kotlin/p/Types.kt:Engine.ignite:3"],
+    );
+    check_lines(&src, "src/main/kotlin/p/Use.kt:destructure", &[]);
+    check_lines(
+        &src,
+        "src/main/kotlin/p/Use.kt:forDestructure",
+        &["src/main/kotlin/p/Types.kt:Car.drive:9?"],
+    );
+    check_lines(&src, "src/main/kotlin/p/Use.kt:lambdaDestructure", &[]);
+    check_lines(
+        &src,
+        "src/main/kotlin/p/Use.kt:elvis",
+        &[
+            "src/main/kotlin/p/Types.kt:Car.make:12",
+            "src/main/kotlin/p/Types.kt:Car.drive:9",
+        ],
+    );
+    check_lines(
+        &src,
+        "src/main/kotlin/p/Use.kt:ifExpr",
+        &[
+            "src/main/kotlin/p/Types.kt:Car.make:12",
+            "src/main/kotlin/p/Types.kt:Engine:3",
+            "src/main/kotlin/p/Types.kt:Car:6",
+            "src/main/kotlin/p/Types.kt:Car.drive:9",
+        ],
+    );
+    check_lines(
+        &src,
+        "src/main/kotlin/p/Use.kt:tryExpr",
+        &[
+            "src/main/kotlin/p/Types.kt:Car.make:12",
+            "src/main/kotlin/p/Types.kt:Car.drive:9",
+        ],
+    );
+    check_lines(
+        &src,
+        "src/main/kotlin/p/Use.kt:boxed",
+        &[
+            "src/main/kotlin/p/Types.kt:Box.get:30",
+            "src/main/kotlin/p/Types.kt:Car.drive:9",
+        ],
+    );
+    check_lines(
+        &src,
+        "src/main/kotlin/p/Use.kt:dslReceiver",
+        &[
+            "src/main/kotlin/p/Types.kt:module:26",
+            "src/main/kotlin/p/Types.kt:Builder.scope:17",
+            "src/main/kotlin/p/Types.kt:Builder.year:21",
+        ],
+    );
+}
+
+/// 운영체제나 플랫폼마다 나눠 적은 함수는 부르는 쪽과 같은 대상의 것이다. 공통 코드에서 부르면 모두다.
+#[test]
+fn a_call_goes_to_the_definition_for_its_own_target() {
+    let src = [(
+        "lib.rs",
+        "#[cfg(unix)] fn go() {}\n#[cfg(windows)] fn go() {}\n#[cfg(windows)] fn caller(){ go(); }\nfn common(){ go(); }\n",
+    )];
+    check_lines(&src, "lib.rs:caller", &["lib.rs:go:2"]);
+    check_lines(&src, "lib.rs:common", &["lib.rs:go:1", "lib.rs:go:2"]);
+    let src = [
+        ("a_linux.go", "package p\nfunc ping() {}\n"),
+        ("a_windows.go", "package p\nfunc ping() {}\n"),
+        ("call_linux.go", "package p\nfunc run(){ping()}\n"),
+        ("shared.go", "package p\nfunc common(){ping()}\n"),
+    ];
+    check_lines(&src, "call_linux.go:run", &["a_linux.go:ping:2"]);
+    check_lines(
+        &src,
+        "shared.go:common",
+        &["a_linux.go:ping:2", "a_windows.go:ping:2"],
+    );
+    let src = [
+        (
+            "main.rs",
+            "#[path=\"other.rs\"] mod util;\nfn main(){ util::fire(); }\n",
+        ),
+        ("other.rs", "pub fn fire() {}\n"),
+        ("util.rs", "pub fn fire() {}\n"),
+    ];
+    check_lines(&src, "main.rs:main", &["other.rs:fire:1"]);
+    let src = [
+        (
+            "core/common/src/Clock.kt",
+            "package d\n\npublic expect class Stamp {\n    public companion object {\n        public fun orNull(year: Int, month: Int): Stamp?\n        public fun orNull(year: Int, month: Month): Stamp?\n    }\n    public fun show(): String\n}\n\nenum class Month { JAN }\n\npublic expect fun now(): Stamp\n",
+        ),
+        (
+            "core/common/test/T.kt",
+            "package d\n\nfun commonTest() {\n    Stamp.orNull(2020, 1)\n    now().show()\n}\n",
+        ),
+        (
+            "core/jvm/src/Clock.kt",
+            "package d\n\npublic actual class Stamp {\n    public actual companion object {\n        public actual fun orNull(year: Int, month: Int): Stamp? = null\n        public actual fun orNull(year: Int, month: Month): Stamp? = null\n    }\n    public actual fun show(): String = \"\"\n}\n\npublic actual fun now(): Stamp = Stamp()\n",
+        ),
+        (
+            "core/jvm/test/T.kt",
+            "package d\n\nfun jvmTest() {\n    Stamp.orNull(2020, 1)\n    now().show()\n}\n",
+        ),
+        (
+            "core/native/src/Clock.kt",
+            "package d\n\npublic actual class Stamp {\n    public actual companion object {\n        public actual fun orNull(year: Int, month: Int): Stamp? = null\n        public actual fun orNull(year: Int, month: Month): Stamp? = null\n    }\n    public actual fun show(): String = \"\"\n}\n\npublic actual fun now(): Stamp = Stamp()\n",
+        ),
+    ];
+    check_lines(
+        &src,
+        "core/jvm/test/T.kt:jvmTest",
+        &[
+            "core/jvm/src/Clock.kt:Stamp.orNull:5",
+            "core/jvm/src/Clock.kt:Stamp.show:8",
+            "core/jvm/src/Clock.kt:now:11",
+        ],
+    );
+    let src = [
+        (
+            "src/commonMain/kotlin/Def.kt",
+            "package p\nexpect fun plat_it()\nfun sameFileCall() { plat_it() }\n",
+        ),
+        (
+            "src/jsMain/kotlin/Def.kt",
+            "package p\nactual fun plat_it() {}\n",
+        ),
+        (
+            "src/jvmMain/kotlin/Def.kt",
+            "package p\nactual fun plat_it() {}\n",
+        ),
+    ];
+    check_lines(
+        &src,
+        "src/commonMain/kotlin/Def.kt:sameFileCall",
+        &[
+            "src/commonMain/kotlin/Def.kt:plat_it:2",
+            "src/jsMain/kotlin/Def.kt:plat_it:2",
+            "src/jvmMain/kotlin/Def.kt:plat_it:2",
+        ],
+    );
+}
+
+/// 타입에 부른 것과 값에 부른 것은 이름이 같아도 다르다. `super`는 찾는 차례에서 처음 나오는 하나다.
+#[test]
+fn type_level_and_instance_methods_are_apart() {
+    let src = [(
+        "x.js",
+        "class A {\n static ping() {}\n ping() {}\n}\nA.ping()\n",
+    )];
+    check_lines(&src, "x.js:", &["x.js:A.ping:2"]);
+    let src = [(
+        "x.ts",
+        "class A {\n static ping() {}\n ping() {}\n}\nA.ping()\n",
+    )];
+    check_lines(&src, "x.ts:", &["x.ts:A.ping:2"]);
+    let src = [(
+        "a.m",
+        "@interface A : NSObject\n+ (void)ping;\n- (void)ping;\n@end\n@implementation A\n+ (void)ping {}\n- (void)ping {}\n+ (void)test { [A ping]; }\n@end\n",
+    )];
+    check_lines(&src, "a.m:A.test", &["a.m:A.ping:6"]);
+    let src = [(
+        "a.sol",
+        "contract A { function fire() public virtual {} }\ncontract B is A { function fire() public virtual override {} }\ncontract C is A { function fire() public virtual override {} }\ncontract D is B,C {\n function fire() public override(B,C) { super.fire(); }\n}\n",
+    )];
+    check_lines(&src, "a.sol:D.fire", &["a.sol:C.fire:3"]);
+    let src = [(
+        "a.py",
+        "class A:\n def ping(self): pass\nclass B:\n def ping(self): pass\nclass C(A,B):\n def call(self): super().ping()\n",
+    )];
+    check_lines(&src, "a.py:C.call", &["a.py:A.ping:2"]);
+    let src = [(
+        "A.scala",
+        "package p\n\nclass IO {\n  def race(that: IO): IO = this\n  def only(): Unit = {}\n}\n\nobject IO {\n  def race(left: IO, right: IO): IO = left\n  def make(): IO = new IO\n}\n\nobject Use {\n  def onCompanion(a: IO, b: IO): Unit = {\n    IO.race(a, b)\n  }\n  def onInstance(a: IO, b: IO): Unit = {\n    a.race(b)\n  }\n}\n\nclass Suite {\n  def test(name: String)(body: => Unit): Unit = {}\n\n  test(\"one\") {\n    def helper(): Int = 1\n    helper()\n  }\n\n  test(\"two\") {\n    def helper(): Int = 2\n    val x = 0\n  }\n}\n",
+    )];
+    check_lines(&src, "A.scala:Use.onCompanion", &["A.scala:IO.race:9"]);
+    check_lines(&src, "A.scala:Use.onInstance", &["A.scala:IO.race:4"]);
+}
+
+/// 람다가 받는 인자 수, 포인터, 형 매개변수의 조건, 숫자 리터럴의 타입으로도 오버로드를 가린다.
+#[test]
+fn overloads_differ_in_more_than_type_names() {
+    let src = [(
+        "A.kt",
+        "package p\n\nclass Car\nclass Engine\n\nclass Builder {\n    fun single(f: () -> Car) {}\n    fun single(f: (Engine) -> Car) {}\n    fun single(f: (Engine, Engine) -> Car) {}\n}\n\nfun zero(b: Builder) {\n    b.single { Car() }\n}\n\nfun two(b: Builder) {\n    b.single { x, y -> Car() }\n}\n",
+    )];
+    check_certain(&src, "A.kt:zero", &["A.kt:Car:3", "A.kt:Builder.single:7"]);
+    check_lines(&src, "A.kt:two", &["A.kt:Car:3", "A.kt:Builder.single:9"]);
+    let src = [(
+        "A.scala",
+        "package p\n\nclass Car\nclass Engine\n\nclass Builder {\n  def single(f: () => Car): Unit = {}\n  def single(f: Engine => Car): Unit = {}\n  def single(f: (Engine, Engine) => Car): Unit = {}\n}\n\nobject Use {\n  def zero(b: Builder): Unit = {\n    b.single(() => new Car)\n  }\n  def two(b: Builder): Unit = {\n    b.single((x, y) => new Car)\n  }\n}\n",
+    )];
+    check_lines(
+        &src,
+        "A.scala:Use.zero",
+        &["A.scala:Car:3", "A.scala:Builder.single:7"],
+    );
+    check_lines(
+        &src,
+        "A.scala:Use.two",
+        &["A.scala:Car:3", "A.scala:Builder.single:9"],
+    );
+    let src = [(
+        "a.swift",
+        "class Car {}\nclass Builder {\n    func single(_ f: () -> Car) {}\n    func single(_ f: (String) -> Car) {}\n    func single(_ f: (String, String) -> Car) {}\n}\nfunc zero(b: Builder) {\n    b.single { Car() }\n}\nfunc two(b: Builder) {\n    b.single { x, y in Car() }\n}\n",
+    )];
+    check_lines(
+        &src,
+        "a.swift:zero",
+        &["a.swift:Car:1", "a.swift:Builder.single:3"],
+    );
+    check_lines(
+        &src,
+        "a.swift:two",
+        &["a.swift:Car:1", "a.swift:Builder.single:5"],
+    );
+    let src = [(
+        "Ext.cs",
+        "namespace App;\npublic interface IBox<T> {}\npublic static class Ext {\n    public static void Check<T>(this IBox<T> b, T x) where T : class {}\n    public static void Check<T>(this IBox<T?> b, T x) where T : struct {}\n}\npublic class Demo {\n    public void Run(IBox<string> box) { box.Check(\"hello\"); }\n    public void Two(IBox<int?> box) { box.Check(1); }\n}\n",
+    )];
+    check_lines(&src, "Ext.cs:Demo.Run", &["Ext.cs:Ext.Check:4"]);
+    check_lines(&src, "Ext.cs:Demo.Two", &["Ext.cs:Ext.Check:5"]);
+    let src = [
+        (
+            "Other/Prop.cs",
+            "namespace App.Validators;\npublic interface IPropVal {}\n",
+        ),
+        (
+            "Val.cs",
+            "namespace App;\nusing Validators;\npublic interface IVal {}\npublic class MyVal : IVal {}\npublic interface IBuilder {\n    void Set(IPropVal v);\n    void Set(IVal v, params string[] sets);\n}\npublic class Demo {\n    public void Run(IBuilder b, MyVal v) { b.Set(v); }\n}\n",
+        ),
+    ];
+    check_lines(&src, "Val.cs:Demo.Run", &["Val.cs:IBuilder.Set:7"]);
+    let src = [(
+        "a.cpp",
+        "struct A {\n void act(int* i) {}\n void act(int i) {}\n};\nvoid test(A a, int* p) { a.act(p); }\n",
+    )];
+    check_lines(&src, "a.cpp:test", &["a.cpp:A.act:2"]);
+    let src = [(
+        "a.cpp",
+        "struct A {\n void f(int) {}\n void f(int,int) {}\n void test(){f(1);}\n};\n",
+    )];
+    check_lines(&src, "a.cpp:A.test", &["a.cpp:A.f:2"]);
+    let src = [(
+        "A.java",
+        "class A {\n void go(int a) {}\n void go(long a) {}\n void test(){ go(1L); }\n}\n",
+    )];
+    check_lines(&src, "A.java:A.test", &["A.java:A.go:3"]);
+    let src = [(
+        "A.cs",
+        "class A {\n void Go(int a) {}\n void Go(long a) {}\n void Test(){ Go(1L); }\n}\n",
+    )];
+    check_lines(&src, "A.cs:A.Test", &["A.cs:A.Go:3"]);
+    let src = [(
+        "A.scala",
+        "class A {\n def go(a: Int): Unit = {}\n def go(a: Long): Unit = {}\n def test(): Unit = { go(1L) }\n}\n",
+    )];
+    check_lines(&src, "A.scala:A.test", &["A.scala:A.go:3"]);
+    let src = [(
+        "a.sol",
+        "contract A {\n function go(uint256 x) internal {}\n function go(int256 x) internal {}\n function test() public { go(uint256(0)); }\n}\n",
+    )];
+    check_lines(&src, "a.sol:A.test", &["a.sol:A.go:2"]);
+}
+
+/// `Box<Car>`의 T, 필드처럼 읽는 메서드, 튜플, `cls()`, 수신자 람다의 타입을 따라간다. 밖의 타입에서 물려받은 메서드가 자기 타입을 돌려준다고 보지 않는다.
+#[test]
+fn type_arguments_and_accessors_carry_the_type() {
+    let src = [(
+        "p/G.java",
+        "package p;\n\nimport java.util.*;\nimport java.util.function.Supplier;\n\nclass Base { void only() {} Base self() { return this; } }\nclass Other { void only() {} }\nclass Box<T> { T value; T get() { return value; } }\nclass Repo { Base find(String id) { return null; } Optional<Base> maybe() { return null; } List<Base> all() { return null; } }\n\nclass G {\n    void optional(Optional<Base> o) { o.get().only(); }\n    void supplier(Supplier<Base> s) { s.get().only(); }\n    void nested(List<List<Base>> ll) { ll.get(0).get(0).only(); }\n    void iter(Map<String, Base> m) { m.values().iterator().next().only(); }\n    void box(Box<Base> b) { b.get().only(); }\n    void boxField(Box<Base> b) { b.value.only(); }\n    void repoOpt(Repo r) { r.maybe().orElseThrow().only(); }\n    void repoList(Repo r) { for (Base b : r.all()) b.only(); }\n    void repoListVar(Repo r) { for (var b : r.all()) b.only(); }\n    void streamFirst(List<Base> xs) { xs.stream().findFirst().get().only(); }\n    void streamMap(List<Base> xs) { xs.stream().map(x -> new Other()).findFirst().get().only(); }\n    void lambdaForEach(List<Base> xs) { xs.forEach(x -> x.only()); }\n    void entry(Map<String, Base> m) { for (Map.Entry<String, Base> e : m.entrySet()) e.getValue().only(); }\n    void ifElse(boolean c) { Object o; if (c) { o = new Base(); } else { o = new Other(); } }\n    void chain(Base b) { b.self().self().only(); }\n    void instanceofOld(Object o) { if (o instanceof Base) { ((Base) o).only(); } }\n    void patternNoShadow(Object o) { if (o instanceof Base bb) { bb.only(); } }\n}\n",
+    )];
+    check_lines(
+        &src,
+        "p/G.java:G.box",
+        &["p/G.java:Base.only:6", "p/G.java:Box.get:8"],
+    );
+    check_lines(&src, "p/G.java:G.boxField", &["p/G.java:Base.only:6"]);
+    let src = [(
+        "a.py",
+        "from dataclasses import dataclass\nfrom typing import Optional\n\n\nclass Engine:\n    def ignite(self):\n        pass\n\n\nclass Car:\n    wheels: \"list[Engine]\"\n\n    def __init__(self, engine: Engine = None):\n        self._engine = Engine()\n        self.spare: Optional[Engine] = None\n\n    @property\n    def engine(self):\n        return self._engine\n\n    @property\n    def typed(self) -> Engine:\n        return self._engine\n\n    @classmethod\n    def make(cls):\n        return cls()\n\n    @classmethod\n    def make2(cls) -> \"Car\":\n        return cls()\n\n    @staticmethod\n    def build():\n        return Car()\n\n    def clone(self):\n        return self\n\n    def drive(self):\n        pass\n\n\ndef t_prop():\n    Car().engine.ignite()\n\n\ndef t_prop_typed():\n    Car().typed.ignite()\n\n\ndef t_cls():\n    Car.make().drive()\n\n\ndef t_cls2():\n    Car.make2().drive()\n\n\ndef t_static():\n    Car.build().drive()\n\n\ndef t_self():\n    Car().clone().drive()\n\n\ndef t_dict():\n    d = {\"a\": Car()}\n    d[\"a\"].drive()\n\n\ndef t_list_loop():\n    cars = [Car(), Car()]\n    for one in cars:\n        one.drive()\n\n\ndef t_list_idx():\n    cars = [Car()]\n    cars[0].drive()\n\n\ndef t_cond():\n    c = Car()\n    e = c if c else None\n    e.drive()\n\n\ndef t_bound():\n    c = Car()\n    m = c.drive\n    m()\n\n\ndef t_or():\n    c = None or Car()\n    c.drive()\n\n\ndef t_field_opt(c: Car):\n    c.spare.ignite()\n\n\ndef t_tuple():\n    a, b = Car(), Engine()\n    a.drive()\n    b.ignite()\n\n\ndef t_isinstance(x):\n    if isinstance(x, Car):\n        x.drive()\n\n\ndef t_typed_list(xs: list[Car]):\n    xs[0].drive()\n    for x in xs:\n        x.drive()\n\n\ndef t_dict_values(m: dict[str, Car]):\n    for v in m.values():\n        v.drive()\n    for k, v2 in m.items():\n        v2.drive()\n\n\n@dataclass\nclass Garage:\n    car: Car\n    cars: list[Car]\n\n    def go(self):\n        self.car.drive()\n        self.cars[0].drive()\n\n\ndef t_dc():\n    g = Garage(Car(), [])\n    g.car.drive()\n\n\ndef t_str_annot(c: \"Car\"):\n    c.drive()\n\n\ndef t_opt(c: Optional[Car]):\n    c.drive()\n\n\ndef t_union(c: \"Car | None\"):\n    c.drive()\n\n\ndef t_new():\n    c = Car.__new__(Car)\n    c.drive()\n\n\ndef t_lambda():\n    f = lambda: Car()\n    f().drive()\n",
+    )];
+    check_lines(
+        &src,
+        "a.py:t_prop",
+        &["a.py:Engine.ignite:6", "a.py:Car:10"],
+    );
+    check_lines(
+        &src,
+        "a.py:t_prop_typed",
+        &["a.py:Engine.ignite:6", "a.py:Car:10"],
+    );
+    check_lines(
+        &src,
+        "a.py:t_cls",
+        &["a.py:Car.make:26", "a.py:Car.drive:40"],
+    );
+    check_lines(
+        &src,
+        "a.py:t_list_idx",
+        &["a.py:Car:10", "a.py:Car.drive:40"],
+    );
+    check_lines(&src, "a.py:t_cond", &["a.py:Car:10", "a.py:Car.drive:40"]);
+    let src = [(
+        "a.py",
+        "class Stage:\n    def run(self):\n        pass\n\n\nclass Pipeline(list):\n    def run(self):\n        for i in range(len(self)):\n            self.pop().run()\n\n    def first_stage(self):\n        return self.copy()\n\n\ndef go():\n    p = Pipeline()\n    p.pop().run()\n    p.get(0).run()\n",
+    )];
+    check_lines(&src, "a.py:go", &["a.py:Pipeline:6"]);
+    check_lines(&src, "a.py:Stage.run", &[]);
+    let src = [(
+        "Pipeline.java",
+        "package p;\n\nimport java.util.ArrayList;\n\nclass Stage {\n    void run() {}\n}\n\npublic class Pipeline extends ArrayList<Stage> {\n    void run() {\n        this.get(0).run();\n        get(1).run();\n    }\n\n    static void go(Pipeline p) {\n        p.get(0).run();\n        p.iterator().next().run();\n    }\n}\n",
+    )];
+    check_lines(&src, "Pipeline.java:Pipeline.go", &[]);
+    let src = [(
+        "lib.rs",
+        "struct A;\nimpl A {fn ping(&self) {}}\nstruct B;\nimpl B {fn ping(&self) {}}\nfn make()->(A,usize){(A,0)}\nfn run(){let (a,n) = make(); a.ping();}\n",
+    )];
+    check_lines(&src, "lib.rs:run", &["lib.rs:make:5", "lib.rs:A.ping:2"]);
+    let src = [(
+        "lib.rs",
+        "struct A;\nimpl A { fn make()->Self { A } fn check(&self)->bool {true} }\nstruct B;\nimpl B { fn check(&self)->bool {true} }\nfn test(){assert!(A::make().check());}\n",
+    )];
+    check_lines(
+        &src,
+        "lib.rs:test",
+        &["lib.rs:A.check:2", "lib.rs:A.make:2"],
+    );
+}
+
+/// 다시 내보낸 이름, 상대 이름공간, `global using`, 비공개 이름처럼 언어마다 다른 찾는 차례를 따른다.
+#[test]
+fn names_are_found_where_the_language_looks() {
+    let src = [
+        ("a.js", "function log(){}\nexport {log} from \"./b.js\"\n"),
+        ("b.js", "export function log(){}\n"),
+        ("main.js", "import {log} from \"./a.js\"\nlog()\n"),
+    ];
+    check_lines(&src, "main.js:", &["b.js:log:1"]);
+    let src = [
+        ("pkg/api.js", "export function ping() {}\n"),
+        ("pkg/main.js", "import { ping } from 'pkg/api'; ping()\n"),
+        (
+            "pkg/package.json",
+            "{\"name\":\"pkg\",\"type\":\"module\",\"exports\":{\"./*\":\"./*.js\",\"./api\":\"./special.js\"}}\n",
+        ),
+        ("pkg/special.js", "export function ping() {}\n"),
+    ];
+    check_lines(&src, "pkg/main.js:", &["pkg/special.js:ping:1"]);
+    let src = [
+        (
+            "lib.js",
+            "module.exports = () => 1\nmodule.exports.request = () => 2\n",
+        ),
+        (
+            "main.js",
+            "const request = require(\"./lib\").request\nrequest()\n",
+        ),
+    ];
+    check_lines(&src, "main.js:", &["lib.js:request:2"]);
+    let src = [(
+        "lib.rs",
+        "fn pick() {}\nmacro_rules! pick { () => {} }\nfn caller(){ pick!(); }\n",
+    )];
+    check_lines(&src, "lib.rs:caller", &["lib.rs:pick:2"]);
+    let src = [
+        (
+            "Core/Util.cs",
+            "namespace App.Core { public class Helper { public static void Work() {} } }\n",
+        ),
+        ("GlobalUsings.cs", "global using App.Core;\n"),
+        (
+            "Internal/Secret.cs",
+            "namespace App.Internal;\npublic class Secret { public void Run() {} }\n",
+        ),
+        (
+            "Main.cs",
+            "namespace App;\nusing Internal;\npublic class Main {\n  public void Go() { new Secret().Run(); Helper.Work(); }\n}\n",
+        ),
+        ("x.csproj", "<Project/>\n"),
+    ];
+    check_lines(
+        &src,
+        "Main.cs:Main.Go",
+        &[
+            "Core/Util.cs:Helper.Work:1",
+            "Internal/Secret.cs:Secret:2",
+            "Internal/Secret.cs:Secret.Run:2",
+        ],
+    );
+    let src = [
+        (
+            "Core/Util.cs",
+            "namespace App.Core { public class Helper {\n public static void Work() {} } }\n",
+        ),
+        (
+            "Main.cs",
+            "using H = App.Core.Helper;\nusing static App.Core.Helper;\npublic class Main { public void Go() { H.Work(); }\n public void Go2() { Work(); } }\n",
+        ),
+    ];
+    check_lines(&src, "Main.cs:Main.Go", &["Core/Util.cs:Helper.Work:2"]);
+    check_lines(&src, "Main.cs:Main.Go2", &["Core/Util.cs:Helper.Work:2"]);
+    let src = [
+        (
+            "src/GlobalHelper.php",
+            "<?php class GlobalHelper {\n public static function ping() {} }\nfunction global_fn() {}\n",
+        ),
+        (
+            "src/Main.php",
+            "<?php namespace App;\nfunction run() { $g = new \\GlobalHelper(); \\GlobalHelper::ping(); \\global_fn(); }\n",
+        ),
+    ];
+    check_lines(
+        &src,
+        "src/Main.php:run",
+        &[
+            "src/GlobalHelper.php:GlobalHelper:1",
+            "src/GlobalHelper.php:GlobalHelper.ping:2",
+            "src/GlobalHelper.php:global_fn:3",
+        ],
+    );
+    let src = [
+        (
+            "src/Braced.php",
+            "<?php namespace BracedNs { class Box { public function\n open() {} } }\n",
+        ),
+        (
+            "src/Main.php",
+            "<?php namespace App; use BracedNs\\Box; function run() { $b = new Box(); $b->open(); }\n",
+        ),
+    ];
+    check_lines(
+        &src,
+        "src/Main.php:run",
+        &["src/Braced.php:Box:1", "src/Braced.php:Box.open:2"],
+    );
+    let src = [
+        (
+            "src/Impl.php",
+            "<?php namespace App; class Impl implements MyInterface { use MyTrait; }\n",
+        ),
+        (
+            "src/Main.php",
+            "<?php namespace App; function run() { $x = new Impl(); $x->doWork(); }\n",
+        ),
+        (
+            "src/MyInterface.php",
+            "<?php namespace App; interface MyInterface { public function doWork(): void; }\n",
+        ),
+        (
+            "src/MyTrait.php",
+            "<?php namespace App; trait MyTrait { public function doWork(): void {} }\n",
+        ),
+    ];
+    check_lines(
+        &src,
+        "src/Main.php:run",
+        &["src/Impl.php:Impl:1", "src/MyTrait.php:MyTrait.doWork:1"],
+    );
+    let src = [
+        ("DESCRIPTION", "Package: mypkg\n"),
+        (
+            "R/a.R",
+            "foo.data.frame <- function(x) { 1 }\nbar.character <- function(x) { 2 }\nuse_it <- function(v) {\n  d <- data.frame(a = 1)\n  s <- as.character(v)\n  mypkg::foo.data.frame(d)\n}\nplain_it <- function(v) data.frame(v)\nhid_it <- function(x) mypkg:::bar.character(x)\n",
+        ),
+    ];
+    check_lines(&src, "R/a.R:use_it", &["R/a.R:foo.data.frame:1"]);
+    check_lines(&src, "R/a.R:plain_it", &[]);
+    check_lines(&src, "R/a.R:hid_it", &["R/a.R:bar.character:2"]);
+    let src = [
+        ("DESCRIPTION", "Package: mypkg\n"),
+        ("R/a.R", "a_it <- function() 1\n"),
+        ("tests/testthat/helper-x.R", "help_it <- function() 1\n"),
+        (
+            "tests/testthat/test-a.R",
+            "go_it <- function() { help_it(); a_it() }\n",
+        ),
+    ];
+    check_lines(
+        &src,
+        "tests/testthat/test-a.R:go_it",
+        &["R/a.R:a_it:1", "tests/testthat/helper-x.R:help_it:1"],
+    );
+    let src = [
+        (
+            "lib/main.dart",
+            "import 'other.dart';\npart 'main_part.dart';\nvoid run() { _helper(); pubFunc(); }\n",
+        ),
+        (
+            "lib/main_part.dart",
+            "part of 'main.dart';\nvoid _helper() {}\n",
+        ),
+        ("lib/other.dart", "void _helper() {}\nvoid pubFunc() {}\n"),
+        ("pubspec.yaml", "name: app\n"),
+    ];
+    check_lines(
+        &src,
+        "lib/main.dart:run",
+        &["lib/main_part.dart:_helper:2", "lib/other.dart:pubFunc:2"],
+    );
+    let src = [
+        (
+            "Package.swift",
+            "// swift-tools-version:5.9\nimport PackageDescription\nlet package = Package(\n  name: \"Demo\",\n  targets: [ .target(name: \"Core\", dependencies: []), .target(name: \"App\", dependencies: [\"Core\"]) ],\n  dependencies: [ .package(path: \"Vendor/Other\") ]\n)\n",
+        ),
+        (
+            "Sources/App/App.swift",
+            "import Core\nfunc main_it() { coreFn() }\n",
+        ),
+        ("Sources/Core/Core.swift", "public func coreFn() {}\n"),
+        ("Vendor/Other/Other.swift", "public func coreFn() {}\n"),
+    ];
+    check_lines(
+        &src,
+        "Sources/App/App.swift:main_it",
+        &["Sources/Core/Core.swift:coreFn:1"],
+    );
+    let src = [
+        (
+            "Tests/A.swift",
+            "struct Helper { func go() {} }\nfunc testA() { Helper().go() }\n",
+        ),
+        ("Tests/B.swift", "struct Helper { func go() {} }\n"),
+        ("Tests/C.swift", "func testC() { Helper().go() }\n"),
+    ];
+    check_certain(&src, "Tests/C.swift:testC", &[]);
+    check_lines(
+        &src,
+        "Tests/A.swift:testA",
+        &["Tests/A.swift:Helper:1", "Tests/A.swift:Helper.go:1"],
+    );
+    let src = [
+        (
+            "SDK/Core/Img.h",
+            "@interface Img : NSObject\n+ (void)load_it;\n@end\n",
+        ),
+        (
+            "SDK/Core/Img.m",
+            "#import \"Img.h\"\n@implementation Img\n+ (void)load_it {}\n@end\n",
+        ),
+        (
+            "Tests/t.m",
+            "#import <SDK/SDK.h>\nvoid test(void) { [Img load_it]; }\n",
+        ),
+        ("WebImage/SDK.h", "#import <SDK/Img.h>\n"),
+    ];
+    check_lines(&src, "Tests/t.m:test", &["SDK/Core/Img.m:Img.load_it:3"]);
+    let src = [(
+        "a.rb",
+        "class Resp\n  def etag\n    @etag\n  end\n\n  def etag=(value)\n    @etag = value\n  end\nend\n\ndef only_set\n  r = Resp.new\n  r.etag = \"x\"\nend\n",
+    )];
+    check_lines(&src, "a.rb:only_set", &["a.rb:Resp:1", "a.rb:Resp.etag=:6"]);
+    let src = [
+        (
+            "lib/m.rb",
+            "module M\n  module Utils\n    extend self\n    def titleize(s); s; end\n  end\n\n  class Filter\n    def smartify(s); s; end\n  end\nend\n",
+        ),
+        (
+            "test/helper.rb",
+            "require_relative \"../lib/m\"\ninclude M\n\nmodule Helpers\n  def make_app; M::Filter.new; end\nend\n",
+        ),
+        (
+            "test/t.rb",
+            "require_relative \"helper\"\n\nclass T\n  def make\n    M::Filter.new.tap { |f| f }\n  end\n\n  def a\n    Utils.titleize(\"x\")\n  end\n\n  def b\n    make.smartify(\"y\")\n  end\n\n  def c\n    f = M::Filter.new\n    f.freeze.smartify(\"z\")\n  end\nend\n\ndescribe \"x\" do\n  include Helpers\n  it \"y\" do\n    make_app.smartify(\"q\")\n  end\nend\n",
+        ),
+    ];
+    check_lines(&src, "test/t.rb:T.a", &["lib/m.rb:Utils.titleize:4"]);
+    let src = [
+        (
+            "a/b/Base.scala",
+            "package a.b\n\ntrait Base {\n  def helper(): Unit = {}\n}\n\nobject Outcome {\n  final case class Errored(e: String)\n  def build(): Unit = {}\n}\n\ntrait Low {\n  import Outcome.{Errored}\n  import Outcome._\n  def raise(): Unit = {\n    Errored(\"x\")\n    build()\n  }\n}\n",
+        ),
+        (
+            "a/b/c/Suite.scala",
+            "package a\npackage b\npackage c\n\nclass Suite extends Base {\n  def run(): Unit = {\n    helper()\n  }\n}\n",
+        ),
+    ];
+    check_lines(
+        &src,
+        "a/b/c/Suite.scala:Suite.run",
+        &["a/b/Base.scala:Base.helper:4"],
+    );
+    check_lines(
+        &src,
+        "a/b/Base.scala:Low.raise",
+        &[
+            "a/b/Base.scala:Outcome.Errored:8",
+            "a/b/Base.scala:Outcome.build:9",
+        ],
+    );
+}
+
+/// 매개변수로 넘기거나 다른 이름에 옮겨 담은 함수, 함수처럼 부르는 객체를 부르면 그 함수다.
+#[test]
+fn functions_travel_as_values() {
+    let src = [(
+        "a.c",
+        "void work(void) {}\nvoid run(void (*work)(void)) { work(); }\nvoid real(void) {}\nint main(void) { run(real); }\n",
+    )];
+    check_lines(&src, "a.c:run", &["a.c:real:3"]);
+    check_lines(&src, "a.c:main", &["a.c:run:2"]);
+    let src = [
+        ("a.lua", "local M = {}\nfunction M.go() end\nreturn M\n"),
+        (
+            "b.lua",
+            "local A = require(\"a\")\nlocal B = {}\nB.fire = A.go\nreturn B\n",
+        ),
+        ("main.lua", "local B = require(\"b\")\nB.fire()\n"),
+    ];
+    check_lines(&src, "main.lua:", &["a.lua:M.go:2"]);
+    let src = [(
+        "a.lua",
+        "local M = {}\nfunction M.go() end\nlocal fn = M.go\nfn()\n",
+    )];
+    check_lines(&src, "a.lua:", &["a.lua:M.go:2"]);
+    let src = [(
+        "a.swift",
+        "struct S {\n func callAsFunction() {} }\nfunc run(s: S) { s() }\n",
+    )];
+    check_lines(&src, "a.swift:run", &["a.swift:S.callAsFunction:2"]);
+    let src = [
+        (
+            "a.sol",
+            "type T is uint256;\nusing L for T global;\nlibrary L { function fire(T x) internal pure {} }\n",
+        ),
+        (
+            "b.sol",
+            "import {T} from \"./a.sol\";\ncontract A { function test(T x) external pure { x.fire(); } }\n",
+        ),
+    ];
+    check_lines(&src, "b.sol:A.test", &["a.sol:L.fire:3"]);
+}
+
+/// 앞에 붙은 것을 모르면 무엇에나 맞는 확장 함수도 확인된 관계가 아니다.
+#[test]
+fn an_unknown_receiver_is_never_certain() {
+    let src = [(
+        "Ext.cs",
+        "namespace App;\npublic interface ISpecial {}\npublic static class Ext {\n    public static void DoWork<T>(this T x) where T : ISpecial {}\n}\npublic class Other { public void DoWork() {} }\npublic class Demo {\n    public void Run(dynamic x) { x.DoWork(); }\n}\n",
+    )];
+    check_certain(&src, "Ext.cs:Demo.Run", &[]);
+    let src = [
+        ("Cargo.toml", "[package]\nname = \"a\"\n"),
+        (
+            "src/lib.rs",
+            "pub trait MyTrait { fn do_it(&self) {} }\nimpl<T: Clone> MyTrait for T {}\npub struct Plain;\nimpl Plain { pub fn do_it(&self) {} }\npub fn run<U>(x: U) { x.do_it(); }\n",
+        ),
+    ];
+    check_certain(&src, "src/lib.rs:run", &[]);
+    let src = [(
+        "A.sol",
+        "library Math { function plus_it(uint256 a, uint256 b) internal pure returns (uint256) { return a + b; } }\ncontract C {\n  using Math for uint256;\n  function run() public { unknownVar.plus_it(1); }\n}\n",
+    )];
+    check_certain(&src, "A.sol:C.run", &[]);
 }

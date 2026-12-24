@@ -26,8 +26,10 @@ pub struct Layout {
     dart: HashMap<String, String>,
     /// `Package.swift`에 적힌 모듈 이름 → 폴더.
     swift: Vec<(String, String)>,
-    /// `DESCRIPTION`이 있는 R 패키지의 폴더.
-    r: Vec<String>,
+    /// `DESCRIPTION`이 있는 R 패키지의 (폴더, 이름).
+    r: Vec<(String, String)>,
+    /// `.csproj`가 있는 폴더.
+    projects: Vec<String>,
     /// Rust 파일 → 거기서 `mod x;`로 선언한 모듈.
     pub mods: HashMap<String, HashSet<String>>,
     /// C 계열 구현 파일 → 넣은 헤더의 파일 이름.
@@ -61,7 +63,8 @@ pub fn is_manifest(path: &str) -> bool {
             | "pubspec.yaml"
             | "DESCRIPTION"
             | "Package.swift"
-    ) || (name.starts_with("tsconfig") && name.ends_with(".json"))
+    ) || name.ends_with(".csproj")
+        || (name.starts_with("tsconfig") && name.ends_with(".json"))
 }
 
 impl Layout {
@@ -132,9 +135,13 @@ impl Layout {
                         .insert(n.trim().trim_matches(['"', '\'']).to_owned(), dir);
                 }
             }
-            "DESCRIPTION" => self.r.push(dir),
+            name if name.ends_with(".csproj") => self.projects.push(dir),
+            "DESCRIPTION" => {
+                let name = text.lines().find_map(|l| l.strip_prefix("Package:"));
+                self.r.push((dir, name.unwrap_or("").trim().to_owned()));
+            }
             "Package.swift" => {
-                for one in text.split("arget(").skip(1) {
+                for one in text.split("arget(").skip(1).map(enclosed) {
                     let value = |key: &str| {
                         let v = one[one.find(key)? + key.len()..]
                             .trim_start()
@@ -222,6 +229,32 @@ impl Layout {
         }
     }
 
+    /// 이름이 `name`인 R 패키지의 파일들. `from`이 든 패키지가 먼저다.
+    pub fn r_package(&self, name: &str) -> Vec<String> {
+        let dir = self
+            .r
+            .iter()
+            .find(|(_, n)| n == name)
+            .map(|(d, _)| join(d, "R"));
+        dir.map(|d| {
+            self.siblings(&d, "R")
+                .chain(self.siblings(&d, "r"))
+                .cloned()
+                .collect()
+        })
+        .unwrap_or_default()
+    }
+
+    /// 파일이 든 C# 프로젝트의 폴더. 프로젝트 파일이 없으면 저장소 전체다.
+    pub fn project(&self, from: &str) -> &str {
+        let inside = |d: &&String| d.is_empty() || from.starts_with(&format!("{d}/"));
+        self.projects
+            .iter()
+            .filter(inside)
+            .max_by_key(|d| d.len())
+            .map_or("", String::as_str)
+    }
+
     /// `from` 파일의 import를 파일로 푼다. 워크스페이스 밖이면 `None`.
     pub fn resolve(&self, lang: &Lang, from: &str, import: &Import) -> Option<Target> {
         let path = import.path.as_str();
@@ -230,6 +263,9 @@ impl Layout {
             (!files.is_empty()).then_some(Target { files, rest })
         };
         let near = join(dir_of(from), path);
+        if let Some(f) = &import.file {
+            return files(self.first([join(dir_of(from), f)]));
+        }
         match lang.imports {
             Imports::Js => files(self.js(from, path).into_iter().collect()),
             Imports::Python => self.python(from, path),
@@ -266,7 +302,9 @@ impl Layout {
                 }
                 let dir = format!("Sources/{path}/");
                 let in_module = |f: &&String| {
-                    f.ends_with(".swift") && (f.starts_with(&dir) || f.contains(&format!("/{dir}")))
+                    f.ends_with(".swift")
+                        && !f.contains(".docc/")
+                        && (f.starts_with(&dir) || f.contains(&format!("/{dir}")))
                 };
                 let mut v: Vec<String> = self.files.iter().filter(in_module).cloned().collect();
                 v.sort();
@@ -276,6 +314,14 @@ impl Layout {
                 let header = self.first([near]).pop().or_else(|| {
                     self.by_suffix(from, path)
                         .filter(|_| !STANDARD.contains(&path))
+                        // Xcode의 프레임워크는 헤더를 어느 폴더에 두든 `<이름/헤더.h>`로 넣는다.
+                        .or_else(|| {
+                            let (_, name) = path
+                                .rsplit_once('/')
+                                .filter(|(f, _)| !f.contains(['/', '.']))?;
+                            let apple = [".m", ".mm", ".h"].iter().any(|e| from.ends_with(e));
+                            nearest(from, self.by_name.get(name).filter(|_| apple)?.iter()).cloned()
+                        })
                 })?;
                 // 선언은 헤더에, 정의는 이름이 같은 구현 파일에 있다. 옆에 없으면 그 헤더를 넣은 것 가운데 가까운 것이다.
                 let stem = header.rsplit_once('.').map_or(header.as_str(), |(s, _)| s);
@@ -361,18 +407,32 @@ impl Layout {
                 let root = self
                     .r
                     .iter()
-                    .filter(|d| d.is_empty() || from.starts_with(&format!("{d}/")))
-                    .max_by_key(|d| d.len());
+                    .filter(|(d, _)| d.is_empty() || from.starts_with(&format!("{d}/")))
+                    .max_by_key(|(d, _)| d.len());
                 root.filter(|_| lang.name == "r")
-                    .map(|d| {
+                    .map(|(d, _)| {
                         let dir = join(d, "R");
-                        self.siblings(&dir, "R")
+                        let mut all: Vec<String> = self
+                            .siblings(&dir, "R")
                             .chain(self.siblings(&dir, "r"))
                             .cloned()
-                            .collect()
+                            .collect();
+                        // testthat은 시험을 돌리기 전에 도우미 파일을 먼저 읽는다.
+                        let tests = join(d, "tests/testthat");
+                        if from.starts_with(&format!("{tests}/")) {
+                            let ready = |f: &&String| {
+                                ["helper", "setup"]
+                                    .iter()
+                                    .any(|w| file_name(f).starts_with(w))
+                            };
+                            all.extend(self.siblings(&tests, "R").filter(ready).cloned());
+                        }
+                        all
                     })
                     .unwrap_or_default()
             }
+            // 문서에 넣은 보기 코드는 저마다 따로다.
+            Imports::Swift if from.contains(".docc/") => Vec::new(),
             Imports::Swift => {
                 let inside = |d: &str| from.starts_with(&format!("{d}/"));
                 if let Some((_, dir)) = self
@@ -384,15 +444,18 @@ impl Layout {
                     return self.under(dir, "swift");
                 }
                 // `Sources/<모듈>/`이 있으면 그 모듈, 없으면(Xcode 프로젝트) 맨 위 폴더를 모듈로 본다.
-                let end = match from.find("Sources/").map(|i| i + "Sources/".len()) {
-                    Some(s) => from[s..].find('/').map(|i| s + i),
-                    None => from.find('/'),
-                };
+                let end = ["Sources/", "Tests/"]
+                    .iter()
+                    .find_map(|w| from.find(w).map(|i| i + w.len()))
+                    .and_then(|s| from[s..].find('/').map(|i| s + i))
+                    .or_else(|| from.find('/'));
                 let module = &from[..end.map_or(0, |i| i + 1)];
                 let mut v: Vec<String> = self
                     .files
                     .iter()
-                    .filter(|f| f.starts_with(module) && f.ends_with(".swift"))
+                    .filter(|f| {
+                        f.starts_with(module) && f.ends_with(".swift") && !f.contains(".docc/")
+                    })
                     .cloned()
                     .collect();
                 v.sort();
@@ -407,7 +470,7 @@ impl Layout {
         let mut v: Vec<String> = self
             .files
             .iter()
-            .filter(|f| f.starts_with(&dir) && f.ends_with(&ext))
+            .filter(|f| f.starts_with(&dir) && f.ends_with(&ext) && !f.contains(".docc/"))
             .cloned()
             .collect();
         v.sort();
@@ -493,29 +556,49 @@ impl Layout {
         } else {
             format!("./{sub}")
         };
+        // 적힌 것 그대로가 먼저고, 무늬는 `*` 앞이 긴 것이 먼저다. 빌드해야 생기는 파일은 건너뛴다.
+        let exact = || self.exported(dir, &exports[&key], "");
         let wild = || {
-            let all = exports.as_object()?;
-            all.iter().find_map(|(k, v)| {
-                let (a, b) = k.split_once('*')?;
-                let star = key.strip_prefix(a)?.strip_suffix(b)?;
-                Some(exported(v)?.replace('*', star))
-            })
+            let mut all: Vec<_> = exports
+                .as_object()?
+                .iter()
+                .filter_map(|(k, v)| {
+                    let (a, b) = k.split_once('*')?;
+                    Some((a.len(), key.strip_prefix(a)?.strip_suffix(b)?, v))
+                })
+                .collect();
+            all.sort_by_key(|(n, ..)| std::cmp::Reverse(*n));
+            all.iter()
+                .find_map(|(_, star, v)| self.exported(dir, v, star))
         };
-        if let Some(f) = wild().and_then(|m| self.js_file(&join(dir, &m))) {
-            return Some(f);
-        }
-        let mapped = exported(&exports[&key])
-            .or_else(|| sub.is_empty().then(|| exported(exports)).flatten())
-            .or_else(|| {
-                let entry = ["source", "module", "main", "types"];
-                sub.is_empty()
-                    .then(|| entry.iter().find_map(|k| manifest[*k].as_str()))
-                    .flatten()
-            });
-        mapped
-            .and_then(|m| self.js_file(&join(dir, m)))
+        let root = sub.is_empty();
+        let entry = || {
+            let entry = ["source", "module", "main", "types"];
+            entry
+                .iter()
+                .find_map(|k| self.js_file(&join(dir, manifest[*k].as_str()?)))
+        };
+        exact()
+            .or_else(wild)
+            .or_else(|| root.then(|| self.exported(dir, exports, "")).flatten())
+            .or_else(|| root.then(entry).flatten())
             .or_else(|| self.js_file(&join(dir, sub)))
             .or_else(|| self.js_file(&join(&join(dir, "src"), sub)))
+    }
+
+    /// `exports` 값이 가리키는 파일. 조건이 나뉘어 있으면 소스에 가까운 것부터 보고, 모르는 조건은 뒤에 본다.
+    fn exported(&self, dir: &str, v: &Value, star: &str) -> Option<String> {
+        if let Some(s) = v.as_str() {
+            return self.js_file(&join(dir, &s.replace('*', star)));
+        }
+        let all = v.as_object()?;
+        let known = ["source", "import", "default", "types", "require"];
+        let first = known.iter().filter_map(|k| all.get(*k));
+        let rest = all
+            .iter()
+            .filter(|(k, _)| !known.contains(&k.as_str()) && !k.starts_with('.'))
+            .map(|(_, v)| v);
+        first.chain(rest).find_map(|v| self.exported(dir, v, star))
     }
 
     fn js_file(&self, base: &str) -> Option<String> {
@@ -779,12 +862,21 @@ fn join(dir: &str, path: &str) -> String {
     out.join("/")
 }
 
-/// `exports` 값 하나. 조건이 나뉘어 있으면 소스에 가까운 것부터 본다.
-fn exported(v: &Value) -> Option<&str> {
-    v.as_str().or_else(|| {
-        let keys = ["source", "import", "default", "types", "require"];
-        keys.iter().find_map(|k| exported(v.get(*k)?))
-    })
+/// 괄호가 닫힐 때까지.
+fn enclosed(s: &str) -> &str {
+    let (mut depth, mut quoted) = (1, false);
+    for (i, c) in s.char_indices() {
+        match c {
+            '"' => quoted = !quoted,
+            '(' | '[' if !quoted => depth += 1,
+            ')' | ']' if !quoted => depth -= 1,
+            _ => {}
+        }
+        if depth == 0 {
+            return &s[..i];
+        }
+    }
+    s
 }
 
 fn toml_str<'a>(line: &'a str, key: &str) -> Option<&'a str> {

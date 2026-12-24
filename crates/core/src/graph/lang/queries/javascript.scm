@@ -44,3 +44,4 @@
 ((assignment_expression left: (member_expression object: (identifier) @_m property: (property_identifier) @_e) right: (_) @export.all) (#eq? @_m "module") (#eq? @_e "exports"))
 ((assignment_expression left: (member_expression object: (_) @_e property: (property_identifier) @export.name) right: (_) @value) (#match? @_e "^(module\\.)?exports$"))
 ((assignment_expression left: (member_expression object: (identifier) @field.of property: (property_identifier) @field) right: (_) @value) (#not-any-of? @field.of "exports" "module" "window" "globalThis" "self"))
+(method_definition "get" @getter name: (_) @name) @def.function

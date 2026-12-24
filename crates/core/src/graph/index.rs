@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use super::lang::resolve::{is_manifest, lang_of};
-use super::lang::{Extracted, Source, extract, source_of};
+use super::lang::{Extracted, Source, extract, lang_named, source_of};
 use super::link::{FileFacts, link};
 
 /// 저장 형식이나 뽑기·잇기 규칙이 바뀌면 올린다. 다르면 지우고 새로 만든다.
@@ -323,7 +323,7 @@ fn is_whole(c: &Connection) -> rusqlite::Result<bool> {
     let new = Connection::open_in_memory()?;
     new.execute_batch(SCHEMA)?;
     // 쪽 하나만 깨져도 그 표를 읽을 때까지 모른다. 8MB에 10ms쯤 걸린다.
-    let sound: String = c.query_row("PRAGMA quick_check(1)", [], |r| r.get(0))?;
+    let sound: String = c.query_row("PRAGMA integrity_check(1)", [], |r| r.get(0))?;
     Ok(sound == "ok" && shape(c)? == shape(&new)?)
 }
 
@@ -398,9 +398,9 @@ fn read(
     if skip {
         return done(h, "skipped", Some(None));
     }
-    let Some(Source::Parsed(lang)) =
-        source_of(&f.path).filter(|_| bytes.len() as u64 <= MAX_BYTES && !is_minified(&bytes))
-    else {
+    let Some(Source::Parsed(lang)) = source_of(&f.path).filter(|_| {
+        bytes.len() as u64 <= MAX_BYTES && !f.path.contains(".min.") && !is_minified(&bytes)
+    }) else {
         return done(h, "plain", Some(None));
     };
     report(Progress::Begin(f.path.clone()));
@@ -470,8 +470,11 @@ fn relink(
         let mut rows = q.query([])?;
         while let Some(r) = rows.next()? {
             let path: String = r.get(1)?;
-            let Some(lang) = lang_of(&path) else { continue };
-            let facts = serde_json::from_str(r.get_ref(2)?.as_str()?)?;
+            let facts: Extracted = serde_json::from_str(r.get_ref(2)?.as_str()?)?;
+            // `.h`가 어느 언어인지는 뽑을 때 정했다.
+            let Some(lang) = lang_named(&facts.lang).or_else(|| lang_of(&path)) else {
+                continue;
+            };
             ids.push(r.get::<_, i64>(0)?);
             files.push(FileFacts { path, lang, facts });
         }

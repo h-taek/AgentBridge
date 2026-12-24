@@ -38,3 +38,5 @@
 (foreach_statement . (_) @value.item . (variable_name) @var)
 (foreach_statement . (_) @value.item . (pair (_) (variable_name) @var))
 (catch_clause type: (_) @type name: (variable_name) @var)
+(object_creation_expression (qualified_name . "\\" @recv . (name) @call .))
+(function_call_expression function: (qualified_name . "\\" @recv . (name) @call .))
