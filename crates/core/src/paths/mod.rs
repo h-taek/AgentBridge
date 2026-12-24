@@ -61,6 +61,11 @@ impl HomeEnv {
         self.home.join(".gemini")
     }
 
+    /// opencode의 서버 등록 파일이 있는 `~/.local/state/opencode`.
+    pub fn opencode_state_dir(&self) -> PathBuf {
+        self.home.join(".local/state/opencode")
+    }
+
     /// codex 스킬 폴더의 부모 `~/.agents`.
     pub fn agents_dir(&self) -> PathBuf {
         self.home.join(".agents")
