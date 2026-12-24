@@ -6,15 +6,18 @@
 (enum_declaration name: (name) @name) @def.enum
 (base_clause (_) @extends)
 (class_interface_clause (_) @extends)
+(use_declaration (_) @extends)
+((method_declaration (static_modifier) @static name: (name) @name) @def.function)
 (function_call_expression function: (name) @call)
-(function_call_expression function: (qualified_name (name) @call))
+(function_call_expression function: (qualified_name prefix: (_) @recv (name) @call))
 (member_call_expression object: (_) @recv name: (name) @call)
 (nullsafe_member_call_expression object: (_) @recv name: (name) @call)
 (scoped_call_expression scope: (_) @recv name: (name) @call)
 (object_creation_expression (name) @call)
-(object_creation_expression (qualified_name (name) @call))
+(object_creation_expression (qualified_name prefix: (_) @recv (name) @call))
 (namespace_use_declaration) @import
-(namespace_definition name: (_) @package)
+(namespace_definition name: (_) @package !body)
+(namespace_definition name: (_) @name body: (_)) @space
 (require_expression [(string) (binary_expression (string))] @import)
 (require_once_expression [(string) (binary_expression (string))] @import)
 (include_expression [(string) (binary_expression (string))] @import)
@@ -30,3 +33,8 @@
 (function_definition return_type: (_) @returns)
 (method_declaration return_type: (_) @returns)
 (return_statement (_) @ret)
+(simple_parameter default_value: (_)) @optional
+(variadic_parameter) @optional
+(foreach_statement . (_) @value.item . (variable_name) @var)
+(foreach_statement . (_) @value.item . (pair (_) (variable_name) @var))
+(catch_clause type: (_) @type name: (variable_name) @var)

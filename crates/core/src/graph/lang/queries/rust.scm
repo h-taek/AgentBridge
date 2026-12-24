@@ -4,10 +4,10 @@
 (union_item name: (type_identifier) @name) @def.struct
 (enum_item name: (type_identifier) @name) @def.enum
 (trait_item name: (type_identifier) @name body: (_) @ext) @def.interface
-(type_item name: (type_identifier) @name) @def.type
+(type_item name: (type_identifier) @name type: (_) @alias) @def.type
 (macro_definition name: (identifier) @name) @def.macro
-(impl_item type: (type_identifier) @name) @scope
-(impl_item type: (generic_type type: (type_identifier) @name)) @scope
+(impl_item type: (_) @name) @scope
+(mod_item name: (identifier) @name body: (_)) @space
 (impl_item trait: (_) @extends)
 
 (call_expression function: (identifier) @call)
@@ -25,13 +25,14 @@
 
 ; 값의 흐름
 (let_declaration pattern: (identifier) @var type: (_)? @type value: (_)? @value)
-; `Some`·`Ok`를 벗긴 이름은 벗기기 전과 같은 타입으로 본다(타입 쪽에서도 `Option`·`Result`를 벗긴다).
-((let_declaration pattern: (tuple_struct_pattern type: (_) @_w . (identifier) @var .) value: (_) @value) (#match? @_w "^(Some|Ok)$"))
-((let_condition pattern: (tuple_struct_pattern type: (_) @_w . (identifier) @var .) value: (_) @value) (#match? @_w "^(Some|Ok)$"))
+; `Some`·`Ok`를 벗긴 이름은 안에 든 것이다.
+((let_declaration pattern: (tuple_struct_pattern type: (_) @_w . [(identifier) @var (ref_pattern [(identifier) @var (mut_pattern (identifier) @var)]) (mut_pattern (identifier) @var)] .) value: (_) @value.inner) (#match? @_w "^(Some|Ok)$"))
+((match_expression value: (_) @value.inner body: (match_block (match_arm pattern: (match_pattern (tuple_struct_pattern type: (_) @_w . [(identifier) @var (ref_pattern [(identifier) @var (mut_pattern (identifier) @var)]) (mut_pattern (identifier) @var)] .))))) (#match? @_w "^(Some|Ok)$"))
+((let_condition pattern: (tuple_struct_pattern type: (_) @_w . [(identifier) @var (ref_pattern [(identifier) @var (mut_pattern (identifier) @var)]) (mut_pattern (identifier) @var)] .) value: (_) @value.inner) (#match? @_w "^(Some|Ok)$"))
 (assignment_expression left: (identifier) @assign right: (_) @value)
 (static_item name: (identifier) @var type: (_) @type)
 (const_item name: (identifier) @var type: (_) @type)
-(for_expression pattern: (identifier) @var)
+(for_expression pattern: (identifier) @var value: (_) @value.item)
 (parameter pattern: (_) @param type: (_) @type)
 (closure_parameters (identifier) @param)
 (field_declaration name: (field_identifier) @field type: (_) @type)
@@ -41,4 +42,4 @@
 ; 튜플 구조체의 첫 칸은 `x.0`이다.
 (struct_item body: (ordered_field_declaration_list . type: (_) @field.first))
 (struct_item body: (ordered_field_declaration_list . (visibility_modifier) . type: (_) @field.first))
-(let_declaration pattern: (tuple_pattern (identifier) @var))
+(let_declaration pattern: (tuple_pattern) @vars value: (_) @values)

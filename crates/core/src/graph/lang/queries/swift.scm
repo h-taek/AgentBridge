@@ -2,7 +2,7 @@
 (class_declaration declaration_kind: "actor" name: (type_identifier) @name) @def.class
 (class_declaration declaration_kind: "struct" name: (type_identifier) @name) @def.struct
 (class_declaration declaration_kind: "enum" name: (type_identifier) @name) @def.enum
-(class_declaration declaration_kind: "extension" @ext name: (user_type) @name) @scope
+(class_declaration declaration_kind: "extension" @ext name: (_) @name) @scope
 (protocol_declaration name: (type_identifier) @name) @def.interface
 (function_declaration name: (simple_identifier) @name) @def.function
 (protocol_function_declaration name: (simple_identifier) @name) @def.function
@@ -15,7 +15,16 @@
 ; 값의 흐름
 (property_declaration name: (pattern bound_identifier: (simple_identifier) @var) (type_annotation)? @type value: (_)? @value)
 (parameter name: (simple_identifier) @param . (_) @type)
-(function_declaration name: [(user_type) (optional_type)] @returns)
+(parameter external_name: (simple_identifier) @label name: (simple_identifier))
+(parameter !external_name name: (simple_identifier) @label)
+(function_declaration (parameter) @optional . default_value: (_))
+(protocol_function_declaration name: (simple_identifier) . name: (_) @returns)
+(if_statement bound_identifier: (simple_identifier) @var . condition: (_) @value.inner)
+(guard_statement bound_identifier: (simple_identifier) @var . condition: (_) @value.inner)
+(for_statement item: (pattern bound_identifier: (simple_identifier) @var) collection: (_) @value.item)
+(function_declaration name: [(user_type) (optional_type) (array_type)] @returns)
 (assignment target: (directly_assignable_expression (simple_identifier) @assign) result: (_) @value)
 (assignment target: (directly_assignable_expression (navigation_expression target: (self_expression) suffix: (navigation_suffix suffix: (simple_identifier) @field))) result: (_) @value)
 (control_transfer_statement result: (_) @ret)
+(catch_block error: (pattern (pattern bound_identifier: (simple_identifier) @var) name: (_) @type))
+(function_declaration "..." @variadic)

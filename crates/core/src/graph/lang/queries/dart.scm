@@ -3,7 +3,9 @@
 (method_declaration signature: (method_signature (getter_signature name: (identifier) @name))) @def.function
 (class_declaration name: (identifier) @name) @def.class
 (mixin_declaration (identifier) @name) @def.class
-(extension_declaration name: (identifier) @name body: (_) @ext) @def.class
+(extension_type_declaration name: (extension_type_name . (identifier) @name)) @def.class
+(local_function_declaration (function_signature name: (identifier) @name)) @def.function
+(extension_declaration name: (identifier) @name class: (_) @ext) @def.class
 (enum_declaration name: (identifier) @name) @def.enum
 (superclass type: (_) @extends)
 (mixins (_) @extends)
@@ -14,6 +16,8 @@
 (import_specification) @import
 (library_export) @import
 (part_directive) @import
+(part_of_directive) @import
+(call_expression function: (null_aware_member_expression object: (_) @recv property: (identifier) @call))
 
 (declaration (function_signature name: (identifier) @name)) @def.function
 ; 값의 흐름
@@ -23,3 +27,9 @@
 (formal_parameter (type)? @type name: (identifier) @param)
 (function_signature return_type: (_) @returns)
 (return_statement (_) @ret)
+(optional_formal_parameters (formal_parameter) @optional)
+(for_statement (type)? @type name: (identifier) @var value: (_) @value.item)
+(extension_type_representation type: (_) @type name: (identifier) @field)
+(try_statement (type) @type . (catch_clause exception: (identifier) @var))
+(cascade . (_) @recv (cascade_section (cascade_call_expression property: (identifier) @call)))
+(function_body "=>" (_) @ret)

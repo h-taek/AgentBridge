@@ -38,11 +38,16 @@ fn show(path: &str, src: &str) -> (Vec<String>, Vec<String>, Vec<String>) {
 fn show_expr(x: &Extracted, e: &Expr) -> String {
     match e {
         Expr::Unknown => String::new(),
-        Expr::Builtin => "(기본)".into(),
+        Expr::Lit(_) => "(기본)".into(),
         Expr::Type(t) => format!("{t}{{}}"),
         Expr::Path(p) => p.trim_end_matches(':').to_owned(),
         Expr::Slot(i, rest) if rest.is_empty() => x.slots[*i].name.clone(),
         Expr::Slot(i, rest) => format!("{}.{rest}", x.slots[*i].name),
+        Expr::Def(i, _) => x.defs[*i].name.clone(),
+        Expr::Import(i, _) => x.imports[*i].path.clone(),
+        Expr::Object(k) => k.clone(),
+        Expr::Field(e, n) => format!("{}.{n}", show_expr(x, e)),
+        Expr::Inner(e) | Expr::Item(e) => show_expr(x, e),
         Expr::Call(i) => format!("{}()", x.refs[*i].name),
     }
 }
@@ -88,7 +93,7 @@ function view() { return <Panel><div/></Panel>; }
             "Box => Shape",
         ],
         &[
-            "./util > Def > Def",
+            "./util > Def > default",
             "./util > h > helper",
             "./ns > ns > -",
             "./zed > y > z",
@@ -252,7 +257,7 @@ fn c_counts_only_definitions_with_a_body() {
         "#include \"util.h\"\n#include <stdio.h>\nint proto(int a);\nstruct S { int a; };\ntypedef struct { int b; } T;\nstatic int *go(int a) { helper(a); s->work(); return 0; }\n#define M(x) x\n",
         &["struct S", "type T", "function go", "macro M"],
         &["go -> helper", "go -> s|work"],
-        &["util.h > - > -"],
+        &["util.h > - > -", "stdio.h > - > -"],
     );
 }
 
@@ -452,9 +457,7 @@ fn solidity() {
 fn resolve(l: &Layout, from: &str, path: &str) -> String {
     let import = Import {
         path: path.into(),
-        local: None,
-        item: None,
-        line: 1,
+        ..Import::default()
     };
     match l.resolve(lang_of(from).unwrap(), from, &import) {
         None => "-".into(),
@@ -603,8 +606,10 @@ fn resolves_by_folder_package_or_module() {
     );
     // import가 없어도 같은 패키지·모듈은 보인다.
     let implicit = |f: &str, p| l.implicit(lang_of(f).unwrap(), f, p);
+    // Go의 시험 파일은 시험에서만 보인다.
+    assert_eq!(implicit("m/util/a.go", None), ["m/util/a.go"]);
     assert_eq!(
-        implicit("m/util/a.go", None),
+        implicit("m/util/a_test.go", None),
         ["m/util/a.go", "m/util/a_test.go"]
     );
     assert_eq!(
@@ -619,7 +624,7 @@ fn resolves_by_folder_package_or_module() {
 
 #[test]
 fn resolves_file_paths() {
-    let l = layout(
+    let mut l = layout(
         &[
             "inc/util.h",
             "src/util.c",
@@ -633,7 +638,9 @@ fn resolves_file_paths() {
         ],
         &[("app/pubspec.yaml", "name: app\n")],
     );
-    // 헤더를 넣으면 정의가 있는 구현 파일도 함께 본다.
+    // 헤더를 넣으면 그 헤더의 구현 파일도 함께 본다.
+    l.headers
+        .insert("src/util.c".into(), ["util.h".to_owned()].into());
     assert_eq!(resolve(&l, "src/main.c", "util.h"), "inc/util.h,src/util.c");
     assert_eq!(resolve(&l, "src/main.c", "x.h"), "-");
     assert_eq!(resolve(&l, "main.rb", "foo/bar"), "lib/foo/bar.rb");

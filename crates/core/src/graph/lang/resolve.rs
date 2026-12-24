@@ -28,9 +28,15 @@ pub struct Layout {
     swift: Vec<(String, String)>,
     /// `DESCRIPTION`이 있는 R 패키지의 폴더.
     r: Vec<String>,
+    /// Rust 파일 → 거기서 `mod x;`로 선언한 모듈.
+    pub mods: HashMap<String, HashSet<String>>,
+    /// C 계열 구현 파일 → 넣은 헤더의 파일 이름.
+    pub headers: HashMap<String, HashSet<String>>,
 }
 
 struct TsPaths {
+    /// `baseUrl`을 적었으면 별칭이 아닌 경로도 거기서 찾는다.
+    from_base: bool,
     base: String,
     /// (별칭 무늬, 가리키는 경로들).
     aliases: Vec<(String, Vec<String>)>,
@@ -48,7 +54,13 @@ pub fn is_manifest(path: &str) -> bool {
     let name = file_name(path);
     matches!(
         name,
-        "Cargo.toml" | "package.json" | "go.mod" | "pubspec.yaml" | "DESCRIPTION" | "Package.swift"
+        "Cargo.toml"
+            | "package.json"
+            | "jsconfig.json"
+            | "go.mod"
+            | "pubspec.yaml"
+            | "DESCRIPTION"
+            | "Package.swift"
     ) || (name.starts_with("tsconfig") && name.ends_with(".json"))
 }
 
@@ -81,13 +93,13 @@ impl Layout {
         }
         l.packages.values_mut().for_each(|v| v.sort());
         for (path, text) in manifests {
-            l.manifest(path, text);
+            l.manifest(path, text, manifests);
         }
         l.go.sort_by_key(|(m, _)| std::cmp::Reverse(m.len()));
         l
     }
 
-    fn manifest(&mut self, path: &str, text: &str) {
+    fn manifest(&mut self, path: &str, text: &str, all: &[(String, String)]) {
         let dir = dir_of(path).to_owned();
         match file_name(path) {
             "Cargo.toml" => {
@@ -142,25 +154,69 @@ impl Layout {
                 }
             }
             _ => {
-                let Ok(v) = serde_json::from_str::<Value>(&strip_jsonc(text)) else {
-                    return;
-                };
-                let options = &v["compilerOptions"];
-                let base = join(&dir, options["baseUrl"].as_str().unwrap_or("."));
-                let aliases: Vec<_> = options["paths"]
-                    .as_object()
-                    .into_iter()
-                    .flatten()
-                    .map(|(k, to)| {
-                        let to = to.as_array().into_iter().flatten();
-                        (
-                            k.clone(),
-                            to.filter_map(|t| t.as_str().map(str::to_owned)).collect(),
-                        )
-                    })
-                    .collect();
-                if !aliases.is_empty() {
-                    self.ts_paths.insert(dir, TsPaths { base, aliases });
+                // `extends`로 이어받은 설정까지 본다. 가까운 것이 이긴다.
+                let (mut base, mut from_base, mut aliases) = (dir.clone(), false, Vec::new());
+                let (mut at, mut text) = (path.to_owned(), text);
+                for _ in 0..5 {
+                    let Ok(v) = serde_json::from_str::<Value>(&strip_jsonc(text)) else {
+                        break;
+                    };
+                    let options = &v["compilerOptions"];
+                    let here = dir_of(&at).to_owned();
+                    if let Some(b) = options["baseUrl"].as_str().filter(|_| !from_base) {
+                        (base, from_base) = (join(&here, b), true);
+                    }
+                    if let Some(paths) = options["paths"].as_object().filter(|_| aliases.is_empty())
+                    {
+                        if !from_base {
+                            base = here.clone();
+                        }
+                        aliases = paths
+                            .iter()
+                            .map(|(k, to)| {
+                                let to = to.as_array().into_iter().flatten();
+                                (
+                                    k.clone(),
+                                    to.filter_map(|t| t.as_str().map(str::to_owned)).collect(),
+                                )
+                            })
+                            .collect::<Vec<(String, Vec<String>)>>();
+                    }
+                    let Some(up) = v["extends"].as_str().filter(|e| e.starts_with('.')) else {
+                        break;
+                    };
+                    let up = join(&here, up);
+                    let up = if up.ends_with(".json") {
+                        up
+                    } else {
+                        format!("{up}.json")
+                    };
+                    let Some((p, t)) = all.iter().find(|(p, _)| *p == up) else {
+                        break;
+                    };
+                    (at, text) = (p.clone(), t);
+                }
+                // 별칭이 그대로 맞는 것, `*` 앞이 긴 것 순으로 본다.
+                aliases.sort_by_key(|(k, _)| {
+                    let star = k.find('*');
+                    (star.is_some(), std::cmp::Reverse(star.unwrap_or(0)))
+                });
+                if !aliases.is_empty() || from_base {
+                    // `tsconfig.app.json`처럼 나눠 적은 설정이 여럿이면 별칭을 적은 것이 이긴다.
+                    let old = self
+                        .ts_paths
+                        .get(&dir)
+                        .is_some_and(|o| !o.aliases.is_empty());
+                    if !old || file_name(path) == "tsconfig.json" && !aliases.is_empty() {
+                        self.ts_paths.insert(
+                            dir,
+                            TsPaths {
+                                from_base,
+                                base,
+                                aliases,
+                            },
+                        );
+                    }
                 }
             }
         }
@@ -217,25 +273,33 @@ impl Layout {
                 files(v)
             }
             Imports::Include => {
-                let header = self
-                    .first([near])
-                    .pop()
-                    .or_else(|| self.by_suffix(from, path))?;
-                // 선언은 헤더에, 정의는 이름이 같은 구현 파일에 있다.
+                let header = self.first([near]).pop().or_else(|| {
+                    self.by_suffix(from, path)
+                        .filter(|_| !STANDARD.contains(&path))
+                })?;
+                // 선언은 헤더에, 정의는 이름이 같은 구현 파일에 있다. 옆에 없으면 그 헤더를 넣은 것 가운데 가까운 것이다.
                 let stem = header.rsplit_once('.').map_or(header.as_str(), |(s, _)| s);
                 let name = file_name(stem);
-                let mut all: Vec<String> = ["c", "cc", "cpp", "cxx", "m", "mm"]
+                const EXTS: [&str; 6] = ["c", "cc", "cpp", "cxx", "m", "mm"];
+                let mut all = vec![header.clone()];
+                let beside = EXTS
                     .iter()
-                    .filter_map(|e| {
-                        let own = format!("{stem}.{e}");
-                        if self.files.contains(&own) {
-                            Some(own)
-                        } else {
-                            self.by_suffix(&header, &format!("{name}.{e}"))
-                        }
-                    })
-                    .collect();
-                all.insert(0, header);
+                    .map(|e| format!("{stem}.{e}"))
+                    .filter(|f| self.files.contains(f));
+                all.extend(beside);
+                if all.len() == 1 && !EXTS.iter().any(|e| header.ends_with(&format!(".{e}"))) {
+                    let includes = |f: &&String| {
+                        self.headers
+                            .get(*f)
+                            .is_some_and(|h| h.contains(file_name(&header)))
+                    };
+                    let far = EXTS
+                        .iter()
+                        .filter_map(|e| self.by_name.get(&format!("{name}.{e}")))
+                        .flatten()
+                        .filter(includes);
+                    all.extend(nearest(&header, far).cloned());
+                }
                 files(all)
             }
             Imports::Ruby => {
@@ -273,7 +337,14 @@ impl Layout {
     /// import 없이도 보이는 다른 파일. 같은 패키지(폴더·모듈)의 파일들이다.
     pub fn implicit(&self, lang: &Lang, from: &str, package: Option<&str>) -> Vec<String> {
         match lang.imports {
-            Imports::Go => self.siblings(dir_of(from), "go").cloned().collect(),
+            Imports::Go => {
+                // 시험 파일의 것은 시험에서만 보인다.
+                let test = from.ends_with("_test.go");
+                self.siblings(dir_of(from), "go")
+                    .filter(|f| test || !f.ends_with("_test.go"))
+                    .cloned()
+                    .collect()
+            }
             Imports::Package => {
                 let Some(p) = package else { return Vec::new() };
                 let mut v = self.package(lang, p).to_vec();
@@ -293,7 +364,13 @@ impl Layout {
                     .filter(|d| d.is_empty() || from.starts_with(&format!("{d}/")))
                     .max_by_key(|d| d.len());
                 root.filter(|_| lang.name == "r")
-                    .map(|d| self.siblings(&join(d, "R"), "R").cloned().collect())
+                    .map(|d| {
+                        let dir = join(d, "R");
+                        self.siblings(&dir, "R")
+                            .chain(self.siblings(&dir, "r"))
+                            .cloned()
+                            .collect()
+                    })
                     .unwrap_or_default()
             }
             Imports::Swift => {
@@ -379,7 +456,12 @@ impl Layout {
         // 가장 가까운 tsconfig의 `paths`.
         let mut dir = Some(dir_of(from));
         while let Some(d) = dir {
-            if let Some(TsPaths { base, aliases }) = self.ts_paths.get(d) {
+            if let Some(TsPaths {
+                base,
+                aliases,
+                from_base,
+            }) = self.ts_paths.get(d)
+            {
                 let hit = aliases.iter().find_map(|(key, to)| {
                     let star = match key.split_once('*') {
                         Some((a, b)) => path.strip_prefix(a)?.strip_suffix(b)?,
@@ -389,6 +471,8 @@ impl Layout {
                     to.iter()
                         .find_map(|t| self.js_file(&join(base, &t.replace('*', star))))
                 });
+                let hit =
+                    hit.or_else(|| from_base.then(|| self.js_file(&join(base, path))).flatten());
                 if hit.is_some() {
                     return hit;
                 }
@@ -409,6 +493,17 @@ impl Layout {
         } else {
             format!("./{sub}")
         };
+        let wild = || {
+            let all = exports.as_object()?;
+            all.iter().find_map(|(k, v)| {
+                let (a, b) = k.split_once('*')?;
+                let star = key.strip_prefix(a)?.strip_suffix(b)?;
+                Some(exported(v)?.replace('*', star))
+            })
+        };
+        if let Some(f) = wild().and_then(|m| self.js_file(&join(dir, &m))) {
+            return Some(f);
+        }
         let mapped = exported(&exports[&key])
             .or_else(|| sub.is_empty().then(|| exported(exports)).flatten())
             .or_else(|| {
@@ -424,7 +519,7 @@ impl Layout {
     }
 
     fn js_file(&self, base: &str) -> Option<String> {
-        const EXTS: [&str; 8] = ["ts", "tsx", "d.ts", "js", "jsx", "mjs", "cjs", "mts"];
+        const EXTS: [&str; 9] = ["ts", "tsx", "d.ts", "js", "jsx", "mjs", "cjs", "mts", "cts"];
         if self.files.contains(base) {
             return Some(base.to_owned());
         }
@@ -468,7 +563,11 @@ impl Layout {
         // 절대 경로는 이 파일을 담은 폴더들과 그 `src`를 뿌리로 본다. 가까운 것부터다.
         let mut dir = Some(dir_of(from));
         while let Some(d) = dir {
-            if let Some(t) = at(d, 1).or_else(|| at(&join(d, "src"), 1)) {
+            // 패키지 안의 폴더는 뿌리가 아니다. 안의 `logging.py`는 `import logging`이 아니다.
+            let package = !self
+                .first([join(d, "__init__.py"), join(d, "__init__.pyi")])
+                .is_empty();
+            if !package && let Some(t) = at(d, 1).or_else(|| at(&join(d, "src"), 1)) {
                 return Some(t);
             }
             dir = (!d.is_empty()).then(|| dir_of(d));
@@ -495,52 +594,77 @@ impl Layout {
                 if self.rust_file(&root, &child).is_some() {
                     return self.rust_path(&root, &child, &segs[1..], from);
                 }
-                self.rust_path(self.crates.get(first)?, &[], &segs[1..], from)
+                let dir = self.crates.get(first)?;
+                let lib = Root {
+                    dir: dir.clone(),
+                    file: join(dir, "lib.rs"),
+                };
+                self.rust_path(&lib, &[], &segs[1..], from)
             }
         }
     }
 
-    /// 파일이 든 크레이트의 뿌리 폴더와 그 안에서의 모듈 경로.
-    fn rust_module<'a>(&self, from: &'a str) -> (String, Vec<&'a str>) {
-        let mut dir = dir_of(from);
-        let root = loop {
-            if self.files.contains(&join(dir, "lib.rs"))
-                || self.files.contains(&join(dir, "main.rs"))
-            {
-                break dir;
+    /// 파일이 든 크레이트의 뿌리와 그 안에서의 모듈 경로.
+    fn rust_module<'a>(&self, from: &'a str) -> (Root, Vec<&'a str>) {
+        let root = |dir: &str, file: String| Root {
+            dir: dir.to_owned(),
+            file,
+        };
+        // `src/bin/x.rs`와 `tests/x.rs`는 저마다 크레이트다.
+        let own = dir_of(from);
+        if matches!(file_name(own), "bin" | "tests" | "benches" | "examples")
+            && !self.files.contains(&join(own, "mod.rs"))
+        {
+            return (root(own, from.to_owned()), Vec::new());
+        }
+        let mut dir = own;
+        let found = loop {
+            let (lib, main) = (join(dir, "lib.rs"), join(dir, "main.rs"));
+            match (self.files.contains(&lib), self.files.contains(&main)) {
+                (true, true) => {
+                    // 한 패키지에 둘 다 있으면 이 모듈을 선언한 쪽이다.
+                    let first = from[dir.len()..]
+                        .trim_start_matches('/')
+                        .split(['/', '.'])
+                        .next()
+                        .unwrap_or("");
+                    let has = |f: &str| self.mods.get(f).is_some_and(|m| m.contains(first));
+                    let main_only = from == main || from != lib && has(&main) && !has(&lib);
+                    break root(dir, if main_only { main } else { lib });
+                }
+                (true, false) => break root(dir, lib),
+                (false, true) => break root(dir, main),
+                _ => {}
             }
             if dir.is_empty() {
-                break dir_of(from);
+                return (root(own, from.to_owned()), Vec::new());
             }
             dir = dir_of(dir);
         };
-        let inner = from[root.len()..]
+        let inner = from[found.dir.len()..]
             .trim_start_matches('/')
             .trim_end_matches(".rs");
         let mut module: Vec<&str> = inner.split('/').collect();
-        if matches!(module.last(), Some(&("mod" | "lib" | "main"))) {
+        if from == found.file || matches!(module.last(), Some(&"mod")) {
             module.pop();
         }
-        (root.to_owned(), module)
+        (found, module)
     }
 
-    fn rust_file(&self, root: &str, module: &[&str]) -> Option<String> {
-        let candidates = if module.is_empty() {
-            [join(root, "lib.rs"), join(root, "main.rs")]
-        } else {
-            let base = join(root, &module.join("/"));
-            [format!("{base}.rs"), join(&base, "mod.rs")]
-        };
-        self.first(candidates).pop()
+    fn rust_file(&self, root: &Root, module: &[&str]) -> Option<String> {
+        if module.is_empty() {
+            return self.first([root.file.clone()]).pop();
+        }
+        let base = join(&root.dir, &module.join("/"));
+        self.first([format!("{base}.rs"), join(&base, "mod.rs")])
+            .pop()
     }
 
-    fn rust_path(&self, root: &str, base: &[&str], segs: &[&str], from: &str) -> Option<Target> {
+    fn rust_path(&self, root: &Root, base: &[&str], segs: &[&str], from: &str) -> Option<Target> {
         (0..=segs.len()).rev().find_map(|n| {
             let module = [base, &segs[..n]].concat();
             let file = self.rust_file(root, &module).or_else(|| {
-                // 뿌리가 `lib.rs`가 아닌 파일(`tests/x.rs`)의 자기 자신.
-                (n == 0 && self.rust_module(from) == (root.to_owned(), base.to_vec()))
-                    .then(|| from.to_owned())
+                (n == 0 && self.rust_module(from).1 == base).then(|| from.to_owned())
             })?;
             Some(Target {
                 files: vec![file],
@@ -548,7 +672,52 @@ impl Layout {
             })
         })
     }
+
+    /// `child`가 `file` 모듈의 안쪽 모듈인가. 안쪽에서는 비공개로 들여온 것도 보인다.
+    pub fn rust_within(&self, child: &str, file: &str) -> bool {
+        let ((a, inner), (b, outer)) = (self.rust_module(child), self.rust_module(file));
+        a == b && inner.starts_with(&outer)
+    }
 }
+
+#[derive(PartialEq)]
+struct Root {
+    dir: String,
+    file: String,
+}
+
+/// 저장소에 이름이 같은 파일이 있어도 `#include <…>`가 뜻하는 것은 C의 표준 헤더다.
+const STANDARD: &[&str] = &[
+    "assert.h",
+    "complex.h",
+    "ctype.h",
+    "errno.h",
+    "fenv.h",
+    "float.h",
+    "inttypes.h",
+    "iso646.h",
+    "limits.h",
+    "locale.h",
+    "math.h",
+    "setjmp.h",
+    "signal.h",
+    "stdalign.h",
+    "stdarg.h",
+    "stdatomic.h",
+    "stdbool.h",
+    "stddef.h",
+    "stdint.h",
+    "stdio.h",
+    "stdlib.h",
+    "stdnoreturn.h",
+    "string.h",
+    "tgmath.h",
+    "threads.h",
+    "time.h",
+    "uchar.h",
+    "wchar.h",
+    "wctype.h",
+];
 
 /// 폴더가 가장 가까운 것 하나. 거리가 같은 것이 여럿이면 `None`(spec/02 4.16절).
 pub fn nearest<'a>(from: &str, all: impl Iterator<Item = &'a String>) -> Option<&'a String> {
@@ -569,7 +738,7 @@ pub fn nearest<'a>(from: &str, all: impl Iterator<Item = &'a String>) -> Option<
 }
 
 /// 두 파일의 폴더 사이를 오가는 데 드는 걸음 수.
-fn distance(a: &str, b: &str) -> usize {
+pub(in crate::graph) fn distance(a: &str, b: &str) -> usize {
     let split = |p| -> Vec<&str> { dir_of(p).split('/').filter(|s| !s.is_empty()).collect() };
     let (a, b) = (split(a), split(b));
     let shared = a.iter().zip(&b).take_while(|(x, y)| x == y).count();
@@ -587,7 +756,7 @@ fn owned(s: &[&str]) -> Vec<String> {
     s.iter().map(|s| (*s).to_owned()).collect()
 }
 
-fn file_name(p: &str) -> &str {
+pub(in crate::graph) fn file_name(p: &str) -> &str {
     p.rsplit('/').next().unwrap_or(p)
 }
 

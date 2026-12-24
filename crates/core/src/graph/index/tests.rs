@@ -104,6 +104,11 @@ fn ignored_hidden_and_damaged() {
         ("e.txt", "x\n"),
     ]);
     r.write("min.js", &"function a(){b()};".repeat(400));
+    // 긴 데이터 한 줄이 있어도 사람이 쓴 코드다.
+    r.write(
+        "table.py",
+        &format!("T = [{}]\ndef f(): pass\n", "123, ".repeat(3000)),
+    );
     // 깨진 색인은 지우고 새로 만든다.
     std::fs::write(r.0.path().join("i.sqlite"), "깨진 파일".repeat(200)).unwrap();
     r.index("i.sqlite", &[]);
@@ -115,5 +120,79 @@ fn ignored_hidden_and_damaged() {
         .unwrap()
         .map(Result::unwrap)
         .collect();
-    assert_eq!(files, ["a.py parsed", "d.sh plain", "min.js plain"]);
+    assert_eq!(
+        files,
+        [
+            "a.py parsed",
+            "d.sh plain",
+            "min.js plain",
+            "table.py parsed"
+        ]
+    );
+}
+
+/// 저장된 것이 깨졌으면 어디가 깨졌든 지우고 새로 만든다.
+#[test]
+fn a_damaged_index_is_built_again() {
+    let r = Repo::new(&[("a.py", "def one_it():\n    pass\none_it()\n")]);
+    let want = r.index("fresh.sqlite", &[]);
+    assert_eq!(want.len(), 1);
+    let db = r.0.path().join("i.sqlite");
+    let sql = |text: &str| {
+        r.index("i.sqlite", &[]);
+        Connection::open(&db).unwrap().execute_batch(text).unwrap();
+    };
+    sql("DROP TABLE edges;");
+    assert_eq!(r.index("i.sqlite", &[]), want);
+    // 다시 이을 때에야 읽는 값이다.
+    sql("UPDATE files SET facts = '{깨짐'; UPDATE meta SET value = '0' WHERE key = 'linked';");
+    assert_eq!(r.index("i.sqlite", &[]), want);
+    // 머리는 멀쩡하고 안쪽 쪽이 깨졌다.
+    sql("PRAGMA wal_checkpoint(TRUNCATE);");
+    let mut bytes = std::fs::read(&db).unwrap();
+    bytes[4096..].iter_mut().for_each(|b| *b = 0xff);
+    std::fs::write(&db, bytes).unwrap();
+    assert_eq!(r.index("i.sqlite", &[]), want);
+}
+
+#[test]
+fn a_file_that_could_not_be_read_is_read_next_time() {
+    use std::os::unix::fs::PermissionsExt;
+    let r = Repo::new(&[("a.py", "def one_it():\n    pass\none_it()\n")]);
+    let allow = |mode| {
+        let p = r.0.path().join("src/a.py");
+        std::fs::set_permissions(p, std::fs::Permissions::from_mode(mode)).unwrap();
+    };
+    allow(0o000);
+    assert!(r.index("i.sqlite", &[]).is_empty());
+    allow(0o600);
+    assert_eq!(r.index("i.sqlite", &[]).len(), 1);
+}
+
+/// 크기와 수정 시각이 그대로여도 바뀐 내용을 읽는다.
+#[test]
+fn a_change_that_keeps_size_and_time_is_seen() {
+    let r = Repo::new(&[("a.py", "def one_it():\n    pass\none_it()\n")]);
+    r.index("i.sqlite", &[]);
+    let p = r.0.path().join("src/a.py");
+    let time = std::fs::metadata(&p).unwrap().modified().unwrap();
+    r.write("a.py", "def two_it():\n    pass\ntwo_it()\n");
+    std::fs::File::options()
+        .write(true)
+        .open(&p)
+        .unwrap()
+        .set_modified(time)
+        .unwrap();
+    assert_eq!(r.index("i.sqlite", &[]), ["call a.py: -> a.py:two_it:1 1"]);
+}
+
+/// 넘긴 파일을 또 넘기라고 해도 달라진 것이 없으면 다시 잇지 않는다.
+#[test]
+fn skipping_again_changes_nothing() {
+    let r = Repo::new(&[("a.py", "x = 1\n"), ("b.py", "y = 1\n")]);
+    let (root, db) = (r.0.path().join("src"), r.0.path().join("i.sqlite"));
+    let skip = HashSet::from(["a.py".to_owned()]);
+    let go = || run(&root, &db, &skip, 2, &|_| {}).unwrap();
+    assert!(go());
+    assert!(!go());
 }

@@ -1,3 +1,7 @@
+(class_declaration (modifier) @split name: (identifier) @name (#eq? @split "partial")) @def.class
+(struct_declaration (modifier) @split name: (identifier) @name (#eq? @split "partial")) @def.struct
+(interface_declaration (modifier) @split name: (identifier) @name (#eq? @split "partial")) @def.interface
+(object_creation_expression type: (qualified_name qualifier: (_) @recv name: (identifier) @call))
 ((method_declaration name: (identifier) @name parameters: (parameter_list . (parameter (modifier) @ext))) @def.function (#eq? @ext "this"))
 (class_declaration name: (identifier) @name) @def.class
 (record_declaration name: (identifier) @name) @def.class
@@ -16,7 +20,7 @@
 (object_creation_expression type: (identifier) @call)
 (object_creation_expression type: (generic_name (identifier) @call))
 (using_directive) @import
-(namespace_declaration name: (_) @package)
+(namespace_declaration name: (_) @name) @space
 (file_scoped_namespace_declaration name: (_) @package)
 
 ; 값의 흐름
@@ -27,3 +31,9 @@
 (parameter type: (_)? @type name: (identifier) @param)
 (method_declaration returns: (_) @returns)
 (return_statement (_) @ret)
+(parameter name: (identifier) @label)
+(parameter name: (identifier) "=" ) @optional
+(foreach_statement type: (_) @type left: (identifier) @var right: (_) @value.item)
+(catch_declaration type: (_) @type name: (identifier) @var)
+(parameter_list "params" @variadic)
+(parameter_list type: (_) @type name: (identifier) @param)

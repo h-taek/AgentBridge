@@ -10,6 +10,7 @@
 (call_expression function: (identifier) @call)
 (call_expression function: (field_expression value: (_) @recv field: (identifier) @call))
 (call_expression function: (generic_function function: (identifier) @call))
+(call_expression function: (generic_function function: (field_expression value: (_) @recv field: (identifier) @call)))
 (instance_expression (type_identifier) @call)
 (instance_expression (generic_type type: (type_identifier) @call))
 (import_declaration) @import
@@ -23,3 +24,13 @@
 (function_definition return_type: (_) @returns)
 (function_definition body: (block (_) @ret .))
 (function_definition body: [(call_expression) (instance_expression)] @ret)
+(function_declaration return_type: (_) @returns)
+(for_expression enumerators: (enumerators (enumerator . (identifier) @var . (_) @value.item)))
+(parameter name: (identifier) @label)
+(parameter default_value: (_)) @optional
+(instance_expression . (type_identifier) @extends (template_body))
+(instance_expression . (applied_constructor_type . (_) @extends) (template_body))
+(instance_expression (compound_type base: (type_identifier) @extends) (template_body))
+(instance_expression (compound_type base: (applied_constructor_type . (_) @extends)) (template_body))
+(instance_expression (compound_type extra: (type_identifier) @extends) (template_body))
+(repeated_parameter_type) @variadic

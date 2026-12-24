@@ -7,34 +7,63 @@ const TABLE: &[(&str, &str)] = &[
     (
         "js",
         "require fetch setTimeout setInterval clearTimeout clearInterval queueMicrotask structuredClone parseInt parseFloat isNaN isFinite \
-         encodeURIComponent decodeURIComponent encodeURI decodeURI alert confirm prompt requestAnimationFrame cancelAnimationFrame \
-         String Number Boolean Array Object Symbol BigInt Map Set WeakMap WeakSet Date Error TypeError RangeError RegExp Promise Proxy URL \
-         push pop shift unshift slice splice concat join reverse sort indexOf lastIndexOf includes find findIndex findLast findLastIndex filter \
-         map forEach reduce reduceRight some every flat flatMap fill keys values entries at with toSorted toReversed toSpliced copyWithin from of isArray \
-         charAt charCodeAt codePointAt split replace replaceAll trim trimStart trimEnd padStart padEnd startsWith endsWith substring substr match \
-         matchAll search repeat toLowerCase toUpperCase toString toFixed toLocaleString normalize localeCompare get set has delete add clear size \
-         then catch finally all race any allSettled resolve reject call apply bind test exec assign freeze fromEntries getPrototypeOf \
-         defineProperty hasOwnProperty hasOwn stringify parse log warn error info debug getTime toISOString now abs floor ceil round max min \
-         random sqrt pow next return throw write end on once off emit addEventListener removeEventListener dispatchEvent preventDefault \
-         stopPropagation querySelector querySelectorAll getElementById getAttribute setAttribute removeAttribute appendChild append remove \
-         createElement focus blur click closest contains getBoundingClientRect scrollTo scrollIntoView json text blob arrayBuffer abort \
-         describe it expect suite before after beforeEach afterEach beforeAll afterAll setup teardown Event CustomEvent MouseEvent \
-         KeyboardEvent PointerEvent WheelEvent InputEvent MessageEvent DragEvent ResizeObserver MutationObserver IntersectionObserver \
-         AbortController FormData Blob File FileReader Headers Request Response Image Audio Worker WebSocket TextEncoder TextDecoder \
-         URLSearchParams Uint8Array Uint16Array Uint32Array Int32Array Float32Array Float64Array ArrayBuffer DataView DOMRect DOMParser",
+         encodeURIComponent decodeURIComponent encodeURI decodeURI alert confirm prompt requestAnimationFrame cancelAnimationFrame String \
+         Number Boolean Array Object Symbol BigInt Map Set WeakMap WeakSet Date Error TypeError RangeError RegExp Promise Proxy URL push \
+         pop shift unshift slice splice concat join reverse sort indexOf lastIndexOf includes find findIndex findLast findLastIndex filter \
+         map forEach reduce reduceRight some every flat flatMap fill keys values entries at with toSorted toReversed toSpliced copyWithin \
+         from of isArray charAt charCodeAt codePointAt split replace replaceAll trim trimStart trimEnd padStart padEnd startsWith endsWith \
+         substring substr match matchAll search repeat toLowerCase toUpperCase toString toFixed toLocaleString normalize localeCompare get \
+         set has delete add clear size then catch finally all race any allSettled resolve reject call apply bind test exec assign freeze \
+         fromEntries getPrototypeOf defineProperty hasOwnProperty hasOwn stringify parse log warn error info debug getTime toISOString now \
+         abs floor ceil round max min random sqrt pow next return throw write end on once off emit addEventListener removeEventListener \
+         dispatchEvent preventDefault stopPropagation querySelector querySelectorAll getElementById getAttribute setAttribute \
+         removeAttribute appendChild append remove createElement focus blur click closest contains getBoundingClientRect scrollTo \
+         scrollIntoView json text blob arrayBuffer abort describe it expect suite before after beforeEach afterEach beforeAll afterAll \
+         setup teardown Event CustomEvent MouseEvent KeyboardEvent PointerEvent WheelEvent InputEvent MessageEvent DragEvent ResizeObserver \
+         MutationObserver IntersectionObserver AbortController FormData Blob File FileReader Headers Request Response Image Audio Worker \
+         WebSocket TextEncoder TextDecoder URLSearchParams Uint8Array Uint16Array Uint32Array Int32Array Float32Array Float64Array \
+         ArrayBuffer DataView DOMRect DOMParser Console UTC acos acosh anchor arguments asIntN asUintN asin asinh assert atan atan2 atanh \
+         big blink bold buffer byteLength byteOffset caller captureStackTrace cbrt clz32 compile construct context cos cosh count \
+         countReset create createTask defineProperties deleteProperty description difference dir dirxml drop escape exp expm1 f16round \
+         fixed fontcolor fontsize for fromAsync fromBase64 fromCharCode fromCodePoint fromHex fround getDate getDay getFullYear getHours \
+         getMilliseconds getMinutes getMonth getOrInsert getOrInsertComputed getOwnPropertyDescriptor getOwnPropertyDescriptors \
+         getOwnPropertyNames getOwnPropertySymbols getSeconds getTimezoneOffset getUTCDate getUTCDay getUTCFullYear getUTCHours \
+         getUTCMilliseconds getUTCMinutes getUTCMonth getUTCSeconds getYear group groupBy groupCollapsed groupEnd hypot imul intersection \
+         is isDisjointFrom isError isExtensible isFrozen isInteger isPrototypeOf isRawJSON isSafeInteger isSealed isSubsetOf isSupersetOf \
+         isWellFormed italics keyFor length link log10 log1p log2 ownKeys prepareStackTrace preventExtensions profile profileEnd \
+         propertyIsEnumerable prototype raw rawJSON seal setDate setFromBase64 setFromHex setFullYear setHours setMilliseconds setMinutes \
+         setMonth setPrototypeOf setSeconds setTime setUTCDate setUTCFullYear setUTCHours setUTCMilliseconds setUTCMinutes setUTCMonth \
+         setUTCSeconds setYear sign sin sinh small strike sub subarray sup symmetricDifference table take tan tanh time timeEnd timeLog \
+         timeStamp toArray toBase64 toDateString toExponential toGMTString toHex toJSON toLocaleDateString toLocaleLowerCase \
+         toLocaleTimeString toLocaleUpperCase toPrecision toTimeString toUTCString toWellFormed trace trimLeft trimRight trunc try union \
+         valueOf withResolvers",
     ),
     (
         "python",
-        "abs all any ascii bin bool breakpoint bytearray bytes callable chr classmethod compile complex delattr dict dir divmod enumerate eval \
-         exec filter float format frozenset getattr globals hasattr hash help hex id input int isinstance issubclass iter len list locals map \
-         max memoryview min next object oct open ord pow print property range repr reversed round set setattr slice sorted staticmethod str \
-         sum super tuple type vars zip append extend insert remove pop clear index count sort reverse copy get items keys values update \
-         setdefault popitem fromkeys add discard union intersection difference symmetric_difference issubset issuperset capitalize casefold \
-         center encode decode endswith startswith expandtabs find rfind isalnum isalpha isdigit islower isspace isupper join ljust lower lstrip \
-         partition replace rindex rjust rpartition rsplit rstrip split splitlines strip swapcase title translate upper zfill read readline \
-         readlines write writelines close flush seek tell truncate fileno exists is_file is_dir mkdir glob rglob iterdir unlink rename resolve \
-         read_text write_text read_bytes write_bytes group groups groupdict match search findall finditer sub fullmatch strftime isoformat \
-         timestamp send throw result done cancel acquire release start run wait put submit",
+        "abs all any ascii bin bool breakpoint bytearray bytes callable chr classmethod compile complex delattr dict dir divmod enumerate \
+         eval exec filter float format frozenset getattr globals hasattr hash help hex id input int isinstance issubclass iter len list \
+         locals map max memoryview min next object oct open ord pow print property range repr reversed round set setattr slice sorted \
+         staticmethod str sum super tuple type vars zip append extend insert remove pop clear index count sort reverse copy get items keys \
+         values update setdefault popitem fromkeys add discard union intersection difference symmetric_difference issubset issuperset \
+         capitalize casefold center encode decode endswith startswith expandtabs find rfind isalnum isalpha isdigit islower isspace isupper \
+         join ljust lower lstrip partition replace rindex rjust rpartition rsplit rstrip split splitlines strip swapcase title translate \
+         upper zfill read readline readlines write writelines close flush seek tell truncate fileno exists is_file is_dir mkdir glob rglob \
+         iterdir unlink rename resolve read_text write_text read_bytes write_bytes group groups groupdict match search findall finditer sub \
+         fullmatch strftime isoformat timestamp send throw result done cancel acquire release start run wait put submit ArithmeticError \
+         AssertionError AttributeError BaseException BaseExceptionGroup BlockingIOError BrokenPipeError BufferError BytesWarning \
+         ChildProcessError ConnectionAbortedError ConnectionError ConnectionRefusedError ConnectionResetError DeprecationWarning EOFError \
+         Ellipsis EncodingWarning EnvironmentError Exception ExceptionGroup FileExistsError FileNotFoundError FloatingPointError \
+         FutureWarning GeneratorExit IOError ImportError ImportWarning IndentationError IndexError InterruptedError IsADirectoryError \
+         KeyError KeyboardInterrupt LookupError MemoryError ModuleNotFoundError NameError NotADirectoryError NotImplemented \
+         NotImplementedError OSError OverflowError PendingDeprecationWarning PermissionError ProcessLookupError PythonFinalizationError \
+         RecursionError ReferenceError ResourceWarning RuntimeError RuntimeWarning StopAsyncIteration StopIteration SyntaxError \
+         SyntaxWarning SystemError SystemExit TabError TimeoutError TypeError UnboundLocalError UnicodeDecodeError UnicodeEncodeError \
+         UnicodeError UnicodeTranslateError UnicodeWarning UserWarning ValueError Warning ZeroDivisionError add_note aiter anext args \
+         as_integer_ratio bit_count bit_length c_contiguous cast conjugate contiguous denominator difference_update f_contiguous format_map \
+         from_bytes from_number fromhex gi_code gi_frame gi_running gi_suspended gi_yieldfrom imag intersection_update is_integer isascii \
+         isdecimal isdisjoint isidentifier isnumeric isprintable istitle itemsize maketrans nbytes ndim numerator obj readonly real \
+         removeprefix removesuffix resize shape step stop strides suboffsets symmetric_difference_update to_bytes tobytes tolist toreadonly \
+         with_traceback",
     ),
     (
         "rust",
@@ -119,13 +148,44 @@ const TABLE: &[(&str, &str)] = &[
     (
         "ruby",
         "puts print p pp require require_relative load raise include extend prepend attr_accessor attr_reader attr_writer private public \
-         protected module_function lambda proc loop catch throw format sprintf rand sleep gets new class is_a kind_of instance_of respond_to \
-         send public_send method tap then freeze dup clone nil to_s to_i to_f to_a to_h to_sym inspect each each_with_index each_with_object \
-         each_slice each_cons map flat_map collect select filter reject find detect find_index inject reduce sum count min max min_by max_by \
-         sort sort_by group_by partition zip uniq compact flatten reverse rotate first last push pop shift unshift insert delete delete_at \
-         delete_if keep_if clear concat include any all none one empty size length keys values key value fetch dig store merge update \
-         transform_values transform_keys has_key join split strip chomp chop sub gsub match scan start_with end_with upcase downcase \
-         capitalize index slice call open read write close puts nil?",
+         protected module_function lambda proc loop catch throw format sprintf rand sleep gets new class is_a kind_of instance_of \
+         respond_to send public_send method tap then freeze dup clone nil to_s to_i to_f to_a to_h to_sym inspect each each_with_index \
+         each_with_object each_slice each_cons map flat_map collect select filter reject find detect find_index inject reduce sum count min \
+         max min_by max_by sort sort_by group_by partition zip uniq compact flatten reverse rotate first last push pop shift unshift insert \
+         delete delete_at delete_if keep_if clear concat include any all none one empty size length keys values key value fetch dig store \
+         merge update transform_values transform_keys has_key join split strip chomp chop sub gsub match scan start_with end_with upcase \
+         downcase capitalize index slice call open read write close puts nil? abort abs abs2 alias_method all? allbits? allocate ancestors \
+         angle any? anybits? append append_features arg arity ascii_only? assoc at at_exit attr autoload autoload? b backtrace \
+         backtrace_locations begin between? binding bit_length block_given? bsearch bsearch_index bytes bytesize byteslice caller \
+         caller_locations capitalize! captures casecmp casecmp? casefold? cause ceil center chain chars chomp! chop! chr chunk chunk_while \
+         clamp class_eval class_exec class_variable_defined? class_variable_get class_variable_set class_variables codepoints coerce \
+         collect! collect_concat combination compact! compare_by_identity compare_by_identity? conj conjugate const_defined? const_get \
+         const_missing const_set constants cover? crypt curry cycle default default_proc define_method define_singleton_method delete! \
+         delete_prefix delete_prefix! delete_suffix delete_suffix! denominator deprecate_constant difference digits display div divmod \
+         downcase! downto drop drop_while dump each_byte each_char each_codepoint each_entry each_grapheme_cluster each_index each_key \
+         each_line each_pair each_value empty? encode encode! encoding end end_with? entries enum_for eql? equal? eval even? exception \
+         exclude_end? exec exit exit! extend_object extended fail fdiv feed fetch_values fill filter! find_all finite? fixed_encoding? \
+         flatten! floor force_encoding fork frozen? full_message gcd gcdlcm getbyte global_variables grapheme_clusters grep grep_v gsub! \
+         has_key? has_value? hash hex i id2name imag imaginary include? included included_modules infinite? initialize_clone \
+         initialize_copy initialize_dup instance_eval instance_exec instance_method instance_methods instance_of? \
+         instance_variable_defined? instance_variable_get instance_variable_set instance_variables integer? intern invert is_a? iterator? \
+         itself key? kind_of? lambda? lazy lcm lines ljust local_variables lstrip lstrip! magnitude map! match? member? members merge! \
+         message method_added method_defined? method_missing method_removed method_undefined methods minmax minmax_by module_eval \
+         module_exec modulo name named_captures names nan? negative? next next! next_float next_values nobits? none? nonzero? numerator \
+         object_id oct odd? offset one? options ord original_name owner pack parameters peek peek_values permutation phase polar positive? \
+         post_match pow pre_match pred prepend_features prepended prev_float printf private_class_method private_constant \
+         private_instance_methods private_method_defined? private_methods product protected_instance_methods protected_method_defined? \
+         protected_methods public_class_method public_constant public_instance_method public_instance_methods public_method \
+         public_method_defined? public_methods putc quo rassoc rationalize readline readlines real real? receiver rect rectangular refine \
+         regexp rehash reject! remainder remove_class_variable remove_const remove_instance_variable remove_method repeated_combination \
+         repeated_permutation replace respond_to? respond_to_missing? reverse! reverse_each rewind rindex rjust rotate! round rpartition \
+         rstrip rstrip! sample scrub scrub! select! set_backtrace set_trace_func setbyte shuffle shuffle! singleton_class singleton_class? \
+         singleton_method singleton_method_added singleton_method_removed singleton_method_undefined singleton_methods slice! slice_after \
+         slice_before slice_when sort! sort_by! source source_location spawn squeeze squeeze! srand start_with? step string strip! sub! \
+         succ succ! super_method superclass swapcase swapcase! syscall system taint tainted? take take_while test times to_ary to_c to_enum \
+         to_hash to_int to_proc to_r to_str tr tr! tr_s tr_s! trace_var transform_keys! transform_values! transpose trap truncate trust \
+         unbind undef_method undump unicode_normalize unicode_normalize! unicode_normalized? union uniq! unpack unpack1 untaint untrace_var \
+         untrust untrusted? upcase! upto using valid_encoding? value? values_at warn with_index with_object yield yield_self zero?",
     ),
     (
         "dart",
@@ -138,7 +198,10 @@ const TABLE: &[(&str, &str)] = &[
         "lua",
         "assert collectgarbage dofile error getmetatable ipairs load loadfile loadstring next pairs pcall print rawequal rawget rawset require \
          select setmetatable tonumber tostring type unpack xpcall byte char find format gmatch gsub len lower match rep reverse sub upper \
-         concat insert remove sort pack open close read write lines seek flush",
+         concat insert remove sort pack open close read write lines seek flush popen tmpfile input output setvbuf getenv clock date time \
+         difftime execute exit rename tmpname setlocale abs ceil floor sqrt sin cos tan asin acos atan exp log pow fmod modf max min random \
+         randomseed huge ult tointeger create resume yield wrap status running isyieldable traceback getinfo getlocal sethook gethook \
+         getupvalue setupvalue getregistry codepoint codes offset charpattern dump",
     ),
     (
         "r",
@@ -166,6 +229,109 @@ pub fn is_builtin(family: &str, name: &str) -> bool {
     BY_FAMILY.get(family).is_some_and(|s| s.contains(name))
 }
 
+/// 안의 것을 바로 쓸 수 있는 껍질. 이름이 같은 우리 타입이 있으면 그것이 먼저다.
+pub fn derefs(family: &str, name: &str) -> bool {
+    match family {
+        "rust" => matches!(
+            name,
+            "Arc"
+                | "Rc"
+                | "Box"
+                | "Cow"
+                | "Pin"
+                | "MutexGuard"
+                | "RwLockReadGuard"
+                | "RwLockWriteGuard"
+                | "Ref"
+                | "RefMut"
+                | "LazyLock"
+                | "LazyCell"
+        ),
+        "js" => matches!(
+            name,
+            "Readonly" | "Partial" | "Required" | "NonNullable" | "Awaited"
+        ),
+        "python" => matches!(
+            name,
+            "Annotated" | "Final" | "ClassVar" | "Optional" | "Type" | "type"
+        ),
+        "c" => matches!(name, "unique_ptr" | "shared_ptr" | "optional" | "atomic"),
+        "csharp" => name == "Nullable",
+        "dart" => name == "FutureOr",
+        _ => false,
+    }
+}
+
+/// 껍질을 벗겨 안의 것을 돌려주는 메서드와 필드.
+pub fn unwraps(name: &str) -> bool {
+    matches!(
+        name,
+        "unwrap"
+            | "expect"
+            | "unwrap_or_default"
+            | "unwrap_or_else"
+            | "unwrap_or"
+            | "borrow"
+            | "borrow_mut"
+            | "get"
+            | "orElse"
+            | "orElseThrow"
+            | "orElseGet"
+            | "getOrThrow"
+            | "getOrNull"
+            | "getOrElse"
+            | "result"
+            | "value"
+            | "Value"
+            | "Result"
+            | "current"
+            | "into_inner"
+            | "wrappedValue"
+            | "first"
+            | "last"
+            | "pop"
+            | "next"
+            | "join"
+            | "await"
+            | "read"
+            | "write"
+            | "blocking_lock"
+            | "get_or_init"
+            | "get_mut"
+    )
+}
+
+/// 더 나뉘지 않는 타입의 갈래.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Prim {
+    Str,
+    Num,
+    Bool,
+}
+
+/// 글자·수·참거짓을 뜻하는 타입 이름인가. `#`으로 시작하는 것은 리터럴이다.
+pub fn prim(name: &str) -> Option<Prim> {
+    Some(match name {
+        "#s" | "str" | "string" | "String" | "NSString" | "CharSequence" | "string_view"
+        | "std::string" | "StringProtocol" => Prim::Str,
+        "#b" | "bool" | "boolean" | "Boolean" | "Bool" | "BOOL" => Prim::Bool,
+        "#n" | "int" | "Int" | "Integer" | "long" | "Long" | "short" | "Short" | "byte"
+        | "Byte" | "float" | "Float" | "double" | "Double" | "decimal" | "Decimal" | "number"
+        | "Number" | "num" | "char" | "Char" | "NSInteger" | "NSUInteger" | "CGFloat"
+        | "size_t" | "usize" | "isize" | "u8" | "u16" | "u32" | "u64" | "u128" | "i8" | "i16"
+        | "i32" | "i64" | "i128" | "f32" | "f64" | "uint" | "ULong" | "UInt" | "UByte"
+        | "UShort" => Prim::Num,
+        n if n
+            .strip_prefix("uint")
+            .or_else(|| n.strip_prefix("int"))
+            .is_some_and(|r| r.trim_end_matches("_t").chars().all(|c| c.is_ascii_digit())) =>
+        {
+            Prim::Num
+        }
+        _ => return None,
+    })
+}
+
 /// 부른 대상과 같은 타입을 돌려주는 메서드. 우리 타입에 그런 메서드가 따로 없을 때만 쓴다.
 pub fn keeps_type(name: &str) -> bool {
     const NAMES: &[&str] = &[
@@ -185,7 +351,6 @@ pub fn keeps_type(name: &str) -> bool {
         "as_ref",
         "as_mut",
         "as_deref",
-        "as_deref_mut",
         "to_owned",
         "cloned",
         "copied",
@@ -208,6 +373,29 @@ pub fn keeps_type(name: &str) -> bool {
         "freeze",
         "context",
         "into_inner",
+        "try_lock",
+        "get_mut",
+        "with_context",
+        "blocking_lock",
+        "as_deref_mut",
+        "orElse",
+        "orElseThrow",
+        "orElseGet",
+        "getOrThrow",
+        "getOrNull",
+        "getOrElse",
+        "result",
+        "first",
+        "last",
+        "next",
+        "pop",
+        "join",
+        "get_or_init",
+        "filter",
+        "iter",
+        "iter_mut",
+        "into_iter",
+        "values",
     ];
     NAMES.contains(&name)
 }

@@ -1,4 +1,5 @@
 (function_definition name: (identifier) @name) @def.function
+(constructor_definition "constructor" @name) @def.function
 (modifier_definition name: (identifier) @name) @def.function
 (event_definition name: (identifier) @name) @def.type
 (contract_declaration name: (identifier) @name) @def.class
@@ -19,3 +20,6 @@
 (function_definition (parameter type: (_) @type name: (identifier) @param))
 (return_type_definition . (parameter type: (_) @returns))
 (return_statement (_) @ret)
+(constructor_definition (parameter type: (_) @type name: (identifier) @param))
+(using_directive (type_alias (identifier) @lib) source: (_) @lib.type)
+(using_directive (type_alias (identifier) @lib) (any_source_type) @lib.type)

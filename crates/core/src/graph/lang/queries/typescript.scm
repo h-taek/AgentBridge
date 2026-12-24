@@ -1,9 +1,11 @@
 (method_signature name: (_) @name) @def.function
 (abstract_method_signature name: (_) @name) @def.function
 (abstract_class_declaration name: (_) @name) @def.class
+(internal_module name: (_) @name) @space
+(public_field_definition name: (_) @name value: [(arrow_function) (function_expression)]) @def.function
 (interface_declaration name: (_) @name) @def.interface
 (enum_declaration name: (_) @name) @def.enum
-(type_alias_declaration name: (_) @name) @def.type
+(type_alias_declaration name: (_) @name value: (_) @alias) @def.type
 (class_heritage (extends_clause value: (_) @extends))
 (class_heritage (implements_clause (_) @extends))
 (extends_type_clause (_) @extends)
@@ -20,3 +22,8 @@
 (method_definition return_type: (_) @returns)
 (method_signature return_type: (_) @returns)
 (arrow_function return_type: (_) @returns)
+(optional_parameter) @optional
+(required_parameter value: (_)) @optional
+(required_parameter pattern: (rest_pattern)) @optional
+(property_signature name: (_) @name type: (type_annotation (function_type))) @def.function
+(rest_pattern) @variadic

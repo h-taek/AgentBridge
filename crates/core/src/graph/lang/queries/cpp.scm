@@ -1,4 +1,7 @@
+(alias_declaration name: (type_identifier) @name type: (_) @alias) @def.type
 (class_specifier name: (type_identifier) @name body: (_)) @def.class
+(class_specifier name: (qualified_identifier) @name body: (_)) @def.class
+(struct_specifier name: (qualified_identifier) @name body: (_)) @def.struct
 (function_definition declarator: (function_declarator declarator: (field_identifier) @name)) @def.function
 (function_definition declarator: (_ (function_declarator declarator: (field_identifier) @name))) @def.function
 (function_definition declarator: (function_declarator declarator: (qualified_identifier scope: (_) @parent name: [(identifier) (destructor_name)] @name))) @def.function
@@ -11,6 +14,12 @@
 (call_expression function: (field_expression argument: (_) @recv field: (template_method name: (field_identifier) @call)))
 (call_expression function: (template_function name: (identifier) @call))
 (new_expression type: (type_identifier) @call)
+(new_expression type: (qualified_identifier scope: (_) @recv name: (type_identifier) @call))
+(call_expression function: (qualified_identifier scope: (_) @recv name: (template_function name: (identifier) @call)))
+(call_expression function: (qualified_identifier !scope name: (identifier) @call))
+(namespace_definition name: (_) @name body: (_)) @space
+(namespace_definition !name) @space
+(using_declaration "namespace" [(identifier) (qualified_identifier) (nested_namespace_specifier)] @using)
 
 ; 구현이 없는 가상 함수
 (field_declaration declarator: (function_declarator declarator: (field_identifier) @name) default_value: (number_literal)) @def.function
@@ -18,3 +27,13 @@
 ; 값의 흐름
 (parameter_declaration type: (_) @type declarator: (reference_declarator (identifier) @param))
 (declaration type: (_) @type declarator: (init_declarator declarator: (reference_declarator (identifier) @var) value: (_) @value))
+(optional_parameter_declaration type: (_) @type declarator: (identifier) @param) @optional
+(variadic_parameter_declaration) @optional
+(for_range_loop type: (_) @type declarator: (reference_declarator (identifier) @var) right: (_) @value.item)
+(for_range_loop type: (_) @type declarator: (identifier) @var right: (_) @value.item)
+(condition_clause value: (declaration type: (_) @type declarator: (identifier) @var value: (_) @value))
+(condition_clause value: (declaration type: (_) @type declarator: (pointer_declarator declarator: (identifier) @var) value: (_) @value))
+(field_declaration type: (_) @returns declarator: (function_declarator))
+(field_declaration type: (_) @returns declarator: (pointer_declarator declarator: (function_declarator)))
+(using_declaration . (qualified_identifier) @using.name)
+(variadic_parameter_declaration) @variadic

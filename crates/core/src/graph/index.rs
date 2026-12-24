@@ -5,6 +5,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::io::Write;
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc;
@@ -29,7 +30,7 @@ const STACK: usize = 16 << 20;
 const SCHEMA: &str = "
 CREATE TABLE files (
   id INTEGER PRIMARY KEY, path TEXT NOT NULL UNIQUE, lang TEXT NOT NULL, size INTEGER NOT NULL, mtime INTEGER NOT NULL,
-  hash TEXT NOT NULL, state TEXT NOT NULL, facts TEXT
+  ctime INTEGER NOT NULL, hash TEXT NOT NULL, state TEXT NOT NULL, facts TEXT
 );
 CREATE TABLE symbols (
   id INTEGER PRIMARY KEY, file INTEGER NOT NULL, kind TEXT NOT NULL, name TEXT NOT NULL, parent TEXT,
@@ -109,14 +110,21 @@ pub fn main(args: &[String]) -> i32 {
 
 struct Found {
     path: String,
-    size: u64,
+    stamp: Stamp,
+}
+
+/// 내용이 바뀌었는지 읽지 않고 아는 값. 내용을 바꾼 뒤 수정 시각을 되돌려도 `ctime`은 바뀐다.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Stamp {
+    size: i64,
     mtime: i64,
+    ctime: i64,
 }
 
 struct Row {
-    size: u64,
-    mtime: i64,
+    stamp: Stamp,
     hash: String,
+    skipped: bool,
 }
 
 /// 한 파일을 읽은 결과.
@@ -136,15 +144,61 @@ pub fn run(
     threads: usize,
     report: &(dyn Fn(Progress) + Sync),
 ) -> anyhow::Result<bool> {
+    match update(root, db, skip, threads, report) {
+        // 다시 만들 수 있는 것이라 읽다가 깨진 것이 드러나면 지우고 처음부터 한다.
+        Err(e) if is_damaged(&e) => {
+            remove(db);
+            update(root, db, skip, threads, report)
+        }
+        done => done,
+    }
+}
+
+/// 저장된 것이 깨져서 난 오류인가. 디스크가 찼거나 다른 프로세스가 쓰는 중인 것은 아니다.
+fn is_damaged(e: &anyhow::Error) -> bool {
+    use rusqlite::{Error, ErrorCode};
+    match e.downcast_ref::<Error>() {
+        Some(Error::SqliteFailure(e, _)) => {
+            matches!(e.code, ErrorCode::NotADatabase | ErrorCode::DatabaseCorrupt)
+        }
+        Some(
+            Error::FromSqlConversionFailure(..)
+            | Error::InvalidColumnType(..)
+            | Error::IntegralValueOutOfRange(..),
+        ) => true,
+        Some(_) => false,
+        None => e.is::<serde_json::Error>() || e.is::<rusqlite::types::FromSqlError>(),
+    }
+}
+
+fn remove(db: &Path) {
+    for ext in ["", "-wal", "-shm"] {
+        let mut p = db.as_os_str().to_owned();
+        p.push(ext);
+        let _ = std::fs::remove_file(p);
+    }
+}
+
+fn update(
+    root: &Path,
+    db: &Path,
+    skip: &HashSet<String>,
+    threads: usize,
+    report: &(dyn Fn(Progress) + Sync),
+) -> anyhow::Result<bool> {
     let mut c = open(db)?;
     let (found, manifests) = scan(root);
     let old: HashMap<String, Row> = c
-        .prepare("SELECT path, size, mtime, hash FROM files")?
+        .prepare("SELECT path, size, mtime, ctime, hash, state = 'skipped' FROM files")?
         .query_map([], |r| {
             let row = Row {
-                size: r.get::<_, i64>(1)? as u64,
-                mtime: r.get(2)?,
-                hash: r.get(3)?,
+                stamp: Stamp {
+                    size: r.get(1)?,
+                    mtime: r.get(2)?,
+                    ctime: r.get(3)?,
+                },
+                hash: r.get(4)?,
+                skipped: r.get(5)?,
             };
             Ok((r.get(0)?, row))
         })?
@@ -172,8 +226,7 @@ pub fn run(
         .into_iter()
         .filter(|f| {
             old.get(&f.path)
-                .is_none_or(|r| (r.size, r.mtime) != (f.size, f.mtime))
-                || skip.contains(&f.path)
+                .is_none_or(|r| r.stamp != f.stamp || skip.contains(&f.path) && !r.skipped)
         })
         .collect();
     let mut done = total - work.len();
@@ -181,7 +234,7 @@ pub fn run(
 
     let next = AtomicUsize::new(0);
     std::thread::scope(|s| -> anyhow::Result<()> {
-        let (tx, rx) = mpsc::channel::<Read>();
+        let (tx, rx) = mpsc::channel::<Option<Read>>();
         for _ in 0..threads.min(work.len()) {
             let tx = tx.clone();
             let (next, work, old) = (&next, &work, &old);
@@ -202,16 +255,13 @@ pub fn run(
         loop {
             let one = rx.recv().ok();
             let last = one.is_none();
-            batch.extend(one);
+            done += usize::from(!last);
+            batch.extend(one.flatten());
             if batch.len() >= BATCH || last {
-                done += batch.len();
                 dirty |= store(&mut c, std::mem::take(&mut batch))?;
             }
             if last || told.elapsed().as_millis() >= 100 {
-                report(Progress::Count {
-                    done: done + batch.len(),
-                    total,
-                });
+                report(Progress::Count { done, total });
                 told = Instant::now();
             }
             if last {
@@ -237,7 +287,7 @@ fn open(db: &Path) -> anyhow::Result<Connection> {
         c.execute_batch("PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL;")?;
         let v: i64 = c.query_row("PRAGMA user_version", [], |r| r.get(0))?;
         if v == FORMAT {
-            return Ok(Some(c));
+            return Ok(is_whole(&c)?.then_some(c));
         }
         let empty: i64 = c.query_row("SELECT count(*) FROM sqlite_master", [], |r| r.get(0))?;
         if v == 0 && empty == 0 {
@@ -259,12 +309,22 @@ fn open(db: &Path) -> anyhow::Result<Connection> {
             ) => {}
         Err(e) => return Err(e.into()),
     }
-    for ext in ["", "-wal", "-shm"] {
-        let mut p = db.as_os_str().to_owned();
-        p.push(ext);
-        let _ = std::fs::remove_file(p);
-    }
+    remove(db);
     try_open()?.ok_or_else(|| anyhow::anyhow!("색인 파일을 새로 만들지 못했다"))
+}
+
+/// 깨진 곳이 없고 표와 찾아보기가 `SCHEMA`대로 다 있는가.
+fn is_whole(c: &Connection) -> rusqlite::Result<bool> {
+    let shape = |c: &Connection| -> rusqlite::Result<Vec<Option<String>>> {
+        c.prepare("SELECT sql FROM sqlite_master ORDER BY name")?
+            .query_map([], |r| r.get(0))?
+            .collect()
+    };
+    let new = Connection::open_in_memory()?;
+    new.execute_batch(SCHEMA)?;
+    // 쪽 하나만 깨져도 그 표를 읽을 때까지 모른다. 8MB에 10ms쯤 걸린다.
+    let sound: String = c.query_row("PRAGMA quick_check(1)", [], |r| r.get(0))?;
+    Ok(sound == "ok" && shape(c)? == shape(&new)?)
 }
 
 /// 색인할 파일들과 import를 풀 때 볼 파일들의 내용.
@@ -296,8 +356,11 @@ fn scan(root: &Path) -> (Vec<Found>, Vec<(String, String)>) {
                 .and_then(|t| t.duration_since(UNIX_EPOCH).ok());
             found.push(Found {
                 path: path.to_owned(),
-                size: m.len(),
-                mtime: mtime.map_or(0, |d| d.as_nanos() as i64),
+                stamp: Stamp {
+                    size: m.len() as i64,
+                    mtime: mtime.map_or(0, |d| d.as_nanos() as i64),
+                    ctime: m.ctime() * 1_000_000_000 + m.ctime_nsec(),
+                },
             });
         }
     }
@@ -306,31 +369,34 @@ fn scan(root: &Path) -> (Vec<Found>, Vec<(String, String)>) {
     (found, manifests)
 }
 
+/// 읽지 못하면 `None`이다. 저장하지 않으므로 다음 색인에서 다시 읽는다.
 fn read(
     root: &Path,
     f: &Found,
     old: Option<&Row>,
     skip: bool,
     report: &(dyn Fn(Progress) + Sync),
-) -> Read {
+) -> Option<Read> {
     let found = Found {
         path: f.path.clone(),
         ..*f
     };
-    let done = |hash, state, facts| Read {
-        found,
-        hash,
-        state,
-        facts,
+    let done = |hash, state, facts| {
+        Some(Read {
+            found,
+            hash,
+            state,
+            facts,
+        })
     };
-    // 그사이 지워졌거나 읽을 수 없으면 빈 파일로 둔다. 다음 색인에서 바로잡힌다.
-    let bytes = std::fs::read(root.join(&f.path)).unwrap_or_default();
+    let bytes = std::fs::read(root.join(&f.path)).ok()?;
     let h = hash(&bytes);
+    // 내용이 그대로다. 넘기라고 한 것은 이미 넘긴 것일 때만 그대로다.
+    if old.is_some_and(|o| o.hash == h && (o.skipped || !skip)) {
+        return done(h, "", None);
+    }
     if skip {
         return done(h, "skipped", Some(None));
-    }
-    if old.is_some_and(|o| o.hash == h) {
-        return done(h, "", None);
     }
     let Some(Source::Parsed(lang)) =
         source_of(&f.path).filter(|_| bytes.len() as u64 <= MAX_BYTES && !is_minified(&bytes))
@@ -343,10 +409,19 @@ fn read(
     done(h, "parsed", Some(Some(facts)))
 }
 
-/// 배포하려고 줄인 파일. 이름이 한두 글자로 바뀌어 있어 관계에 뜻이 없다.
+/// 배포하려고 줄인 파일. 이름이 한두 글자로 바뀌어 있어 관계에 뜻이 없다. 코드가 빽빽이 든 긴 줄이 파일의 절반을 넘는 것이다.
+/// 길기만 한 데이터 줄(글자, 숫자 목록)은 세지 않는다.
 fn is_minified(bytes: &[u8]) -> bool {
-    let lines = bytes.iter().filter(|b| **b == b'\n').count() + 1;
-    bytes.len() > 5000 && bytes.len() / lines > 500
+    let dense = |l: &&[u8]| {
+        l.len() > 500
+            && l.iter().filter(|b| matches!(b, b'(' | b';' | b'{')).count() > l.len() / 100
+    };
+    let long: usize = bytes
+        .split(|b| *b == b'\n')
+        .filter(dense)
+        .map(<[u8]>::len)
+        .sum();
+    bytes.len() > 5000 && long * 2 > bytes.len()
 }
 
 /// 읽은 묶음을 저장한다. 내용이 바뀐 것이 있으면 `true`.
@@ -359,8 +434,10 @@ fn store(c: &mut Connection, batch: Vec<Read>) -> anyhow::Result<bool> {
     for r in batch {
         let f = &r.found;
         let Some(facts) = r.facts else {
-            tx.prepare_cached("UPDATE files SET size = ?2, mtime = ?3 WHERE path = ?1")?
-                .execute(params![f.path, f.size as i64, f.mtime])?;
+            tx.prepare_cached(
+                "UPDATE files SET size = ?2, mtime = ?3, ctime = ?4 WHERE path = ?1",
+            )?
+            .execute(params![f.path, f.stamp.size, f.stamp.mtime, f.stamp.ctime])?;
             continue;
         };
         let lang = match source_of(&f.path) {
@@ -370,10 +447,10 @@ fn store(c: &mut Connection, batch: Vec<Read>) -> anyhow::Result<bool> {
         };
         let facts = facts.map(|x| serde_json::to_string(&x)).transpose()?;
         tx.prepare_cached(
-            "INSERT INTO files (path, lang, size, mtime, hash, state, facts) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
-             ON CONFLICT (path) DO UPDATE SET size = ?3, mtime = ?4, hash = ?5, state = ?6, facts = ?7",
+            "INSERT INTO files (path, lang, size, mtime, ctime, hash, state, facts) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+             ON CONFLICT (path) DO UPDATE SET size = ?3, mtime = ?4, ctime = ?5, hash = ?6, state = ?7, facts = ?8",
         )?
-        .execute(params![f.path, lang, f.size as i64, f.mtime, r.hash, r.state, facts])?;
+        .execute(params![f.path, lang, f.stamp.size, f.stamp.mtime, f.stamp.ctime, r.hash, r.state, facts])?;
     }
     tx.commit()?;
     Ok(changed)

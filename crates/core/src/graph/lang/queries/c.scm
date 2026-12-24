@@ -5,11 +5,12 @@
 (struct_specifier name: (type_identifier) @name body: (_)) @def.struct
 (union_specifier name: (type_identifier) @name body: (_)) @def.struct
 (enum_specifier name: (type_identifier) @name body: (_)) @def.enum
-(type_definition declarator: (type_identifier) @name) @def.type
+(type_definition type: (_) @alias declarator: (type_identifier) @name) @def.type
+(type_definition type: (_) @alias declarator: (pointer_declarator declarator: (type_identifier) @name)) @def.type
 (preproc_function_def name: (identifier) @name) @def.macro
 (call_expression function: (identifier) @call)
 (call_expression function: (field_expression argument: (_) @recv field: (field_identifier) @call))
-(preproc_include path: (string_literal) @import)
+(preproc_include path: [(string_literal) (system_lib_string)] @import)
 
 ; 값의 흐름
 (declaration type: (_) @type declarator: (identifier) @var)
@@ -23,3 +24,5 @@
 (field_declaration type: (_) @type declarator: (pointer_declarator declarator: (field_identifier) @field))
 (function_definition type: (_) @returns)
 (return_statement (_) @ret)
+(function_definition (storage_class_specifier) @private declarator: (function_declarator declarator: (identifier) @name) (#eq? @private "static")) @def.function
+(function_definition (storage_class_specifier) @private declarator: (_ (function_declarator declarator: (identifier) @name)) (#eq? @private "static")) @def.function

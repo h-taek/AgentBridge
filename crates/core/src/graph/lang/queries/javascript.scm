@@ -9,6 +9,10 @@
 (assignment_expression left: (member_expression property: (property_identifier) @name) right: [(arrow_function) (function_expression)]) @def.method
 (pair key: (property_identifier) @name value: [(arrow_function) (function_expression)]) @def.method
 (class_declaration name: (_) @name) @def.class
+(variable_declarator name: (identifier) @name value: (class !name)) @def.class
+(export_statement value: (class !name)) @def.class
+(method_definition "static" @static name: (_) @name) @def.function
+
 
 (call_expression function: (identifier) @call)
 (call_expression function: (member_expression object: (_) @recv property: (property_identifier) @call))
@@ -22,11 +26,21 @@
 
 ; 값의 흐름
 (variable_declarator name: (identifier) @var value: (_)? @value)
-(variable_declarator name: (array_pattern (identifier) @var))
-(variable_declarator name: (object_pattern (shorthand_property_identifier_pattern) @var))
-(variable_declarator name: (object_pattern (pair_pattern value: (identifier) @var)))
+(variable_declarator name: (array_pattern (identifier) @var) value: (_)? @value.unknown)
+(variable_declarator name: (object_pattern (shorthand_property_identifier_pattern) @var) value: (_)? @value.unknown)
+(variable_declarator name: (object_pattern (pair_pattern value: (identifier) @var)) value: (_)? @value.unknown)
 (formal_parameters (_ (object_pattern (shorthand_property_identifier_pattern) @var)))
 (assignment_expression left: (identifier) @assign right: (_) @value)
 (assignment_expression left: (member_expression object: (this) property: (property_identifier) @field) right: (_) @value)
 (return_statement (_) @ret)
 (arrow_function body: (_) @ret)
+(for_in_statement left: (identifier) @var right: (_) @value.item)
+(pair key: (property_identifier) @field value: (_) @value)
+(object (shorthand_property_identifier) @field @value)
+(export_statement value: (_) @export)
+(export_statement "default" declaration: (_) @export)
+(export_specifier name: (_) @value alias: (_)? @export.name)
+(export_specifier name: (_) @value @export.name !alias)
+((assignment_expression left: (member_expression object: (identifier) @_m property: (property_identifier) @_e) right: (_) @export.all) (#eq? @_m "module") (#eq? @_e "exports"))
+((assignment_expression left: (member_expression object: (_) @_e property: (property_identifier) @export.name) right: (_) @value) (#match? @_e "^(module\\.)?exports$"))
+((assignment_expression left: (member_expression object: (identifier) @field.of property: (property_identifier) @field) right: (_) @value) (#not-any-of? @field.of "exports" "module" "window" "globalThis" "self"))

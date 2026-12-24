@@ -4,6 +4,7 @@
 (class_implementation . (identifier) @name) @scope
 (protocol_declaration . (identifier) @name) @def.interface
 (method_definition . (method_type) . (identifier) @name) @def.function
+((method_definition . "+" @static . (method_type) . (identifier) @name) @def.function)
 (class_interface superclass: (identifier) @extends)
 (message_expression receiver: (_) @recv . method: (identifier) @call)
 
@@ -12,3 +13,5 @@
 (struct_declaration . (type_identifier) @type (struct_declarator (pointer_declarator declarator: (identifier) @field)))
 (method_parameter (method_type (type_name . (_) @type)) (identifier) @param)
 (method_definition . (method_type (type_name . (_) @returns)))
+(method_definition (method_parameter) (identifier) @label)
+(protocol_declaration (method_declaration . (method_type (type_name . (_) @returns))))

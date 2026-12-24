@@ -24,21 +24,16 @@ pub(super) fn read(how: Imports, n: Node, src: &[u8], out: &mut Vec<Import>) {
             // `import struct Mod.Name`도 모듈 이름은 첫 마디다.
             let last = t.split_whitespace().last().unwrap_or("");
             let module = last.split('.').next().unwrap_or("");
-            out.push(r.import(module.to_owned(), None, None));
+            out.push(r.open(module.to_owned()));
         }
         Imports::Ruby => {
             let relative = r.text(n).starts_with("require_relative");
             if let Some(p) = quoted(r.text(n)) {
                 let p = if relative { format!("./{p}") } else { p };
-                out.push(r.import(p, None, None));
+                out.push(r.open(p));
             }
         }
-        Imports::Dart => {
-            let local = r.field(n, "alias").map(str::to_owned);
-            if let Some(p) = quoted(r.text(n)) {
-                out.push(r.import(p, local, None));
-            }
-        }
+        Imports::Dart => r.dart(n, out),
         Imports::Include | Imports::Path => r.path(n, out),
     }
 }
@@ -63,6 +58,15 @@ impl<'s> Reader<'s> {
             local,
             item,
             line: self.line,
+            ..Import::default()
+        }
+    }
+
+    /// 이름을 적지 않고 전부 들여오는 것.
+    fn open(&self, path: String) -> Import {
+        Import {
+            open: true,
+            ..self.import(path, None, None)
         }
     }
 
@@ -80,8 +84,84 @@ impl<'s> Reader<'s> {
         None
     }
 
+    fn dart(&self, n: Node, out: &mut Vec<Import>) {
+        let t = self.text(n);
+        let Some(path) = quoted(t) else { return };
+        // 나눠 적은 파일(`part`)은 서로의 것이 다 보인다.
+        let public = !t.starts_with("import");
+        if let Some(local) = self.field(n, "alias") {
+            out.push(self.import(path, Some(local.to_owned()), None));
+            return;
+        }
+        let after = |word: &str| -> Vec<String> {
+            let names = t.split_once(&format!(" {word} ")).map_or("", |(_, r)| r);
+            let names = names.split([';']).next().unwrap_or("");
+            let end = [" show ", " hide "]
+                .iter()
+                .filter_map(|w| names.find(w))
+                .min()
+                .unwrap_or(names.len());
+            names[..end]
+                .split(',')
+                .map(|s| s.trim().to_owned())
+                .filter(|s| !s.is_empty())
+                .collect()
+        };
+        let shown = after("show");
+        if shown.is_empty() {
+            out.push(Import {
+                public,
+                hidden: after("hide"),
+                ..self.open(path.clone())
+            });
+        }
+        for name in shown {
+            out.push(Import {
+                public,
+                ..self.import(path.clone(), Some(name.clone()), Some(name))
+            });
+        }
+    }
+
+    /// `const { a, b: c } = require('x')`의 이름들.
+    fn js_pattern(&self, n: Node) -> Vec<(String, String)> {
+        let mut at = n;
+        while let Some(p) = at.parent() {
+            if p.kind() == "variable_declarator" {
+                let Some(pattern) = p
+                    .child_by_field_name("name")
+                    .filter(|p| p.kind() == "object_pattern")
+                else {
+                    return Vec::new();
+                };
+                // `require('x').y`를 풀어 받은 것은 모듈의 이름이 아니다.
+                let whole = p
+                    .child_by_field_name("value")
+                    .is_some_and(|v| matches!(v.kind(), "call_expression" | "await_expression"));
+                return children(pattern)
+                    .filter(|_| whole)
+                    .filter_map(|c| match c.kind() {
+                        "shorthand_property_identifier_pattern" => {
+                            Some((self.text(c).to_owned(), self.text(c).to_owned()))
+                        }
+                        "pair_pattern" => {
+                            let local = self.field(c, "value").filter(|v| is_name(v))?;
+                            Some((self.field(c, "key")?.to_owned(), local.to_owned()))
+                        }
+                        _ => None,
+                    })
+                    .collect();
+            }
+            at = p;
+        }
+        Vec::new()
+    }
+
     fn js(&self, n: Node, out: &mut Vec<Import>) {
         if n.kind() == "string" {
+            for (name, local) in self.js_pattern(n) {
+                out.push(self.import(unquote(self.text(n)), Some(local), Some(name)));
+            }
             let local = self.assigned_name(n, "variable_declarator");
             out.push(self.import(unquote(self.text(n)), local, None));
             return;
@@ -89,6 +169,7 @@ impl<'s> Reader<'s> {
         let Some(path) = self.field(n, "source").map(unquote) else {
             return;
         };
+        let public = n.kind() == "export_statement";
         let before = out.len();
         for c in descendants(n) {
             match c.kind() {
@@ -100,10 +181,9 @@ impl<'s> Reader<'s> {
                     out.push(self.import(path.clone(), Some(local.into()), Some(name.into())));
                 }
                 "import_clause" => {
-                    // 기본 내보내기는 가져온 쪽 이름을 알 수 없어 같은 이름으로 본다.
                     for d in children(c).filter(|d| d.kind() == "identifier") {
                         let t = self.text(d);
-                        out.push(self.import(path.clone(), Some(t.into()), Some(t.into())));
+                        out.push(self.import(path.clone(), Some(t.into()), Some("default".into())));
                     }
                 }
                 "namespace_import" | "namespace_export" => {
@@ -115,8 +195,13 @@ impl<'s> Reader<'s> {
             }
         }
         if out.len() == before {
-            out.push(self.import(path, None, None));
+            // `import './x'`는 돌리기만 하고 이름을 들여오지 않는다.
+            out.push(Import {
+                open: public,
+                ..self.import(path, None, None)
+            });
         }
+        out[before..].iter_mut().for_each(|i| i.public = public);
     }
 
     fn python(&self, n: Node, out: &mut Vec<Import>) {
@@ -135,18 +220,24 @@ impl<'s> Reader<'s> {
             out.push(self.import(join(name), Some(alias.unwrap_or(name).into()), None));
         }
         if children(n).any(|c| c.kind() == "wildcard_import") {
-            out.push(self.import(module.to_owned(), None, None));
+            out.push(Import {
+                public: true,
+                ..self.open(module.to_owned())
+            });
         }
     }
 
     fn rust(&self, n: Node, out: &mut Vec<Import>) {
-        // 파일 안에 적은 `mod m { … }`의 `super`는 이 파일을 가리킨다.
-        let mut inline = 0;
+        // 파일 안에 적은 `mod m { … }`의 `super`는 이 파일을 가리킨다. 담은 모듈 이름을 경로에 남긴다.
+        let mut inline: Vec<&str> = Vec::new();
         let mut at = n.parent();
         while let Some(p) = at {
-            inline += usize::from(p.kind() == "mod_item");
+            if p.kind() == "mod_item" {
+                inline.insert(0, self.field(p, "name").unwrap_or(""));
+            }
             at = p.parent();
         }
+        let public = children(n).any(|c| c.kind() == "visibility_modifier");
         if n.kind() == "mod_item" {
             if let Some(name) = self.field(n, "name") {
                 out.push(self.import(format!("self::{name}"), Some(name.into()), None));
@@ -158,18 +249,24 @@ impl<'s> Reader<'s> {
         };
         let mut push = |path: String, local: Option<String>| {
             let mut segs: Vec<&str> = path.split("::").collect();
-            let supers = segs
-                .iter()
-                .take_while(|s| **s == "super")
-                .count()
-                .min(inline);
-            if supers > 0 {
-                segs.drain(..supers);
-                if segs.first() != Some(&"super") {
-                    segs.insert(0, "self");
-                }
+            if !inline.is_empty() && matches!(segs.first(), Some(&("super" | "self"))) {
+                let supers = segs.iter().take_while(|s| **s == "super").count();
+                segs.drain(..supers.max(1));
+                let kept = inline.len().saturating_sub(supers);
+                let above = supers.saturating_sub(inline.len());
+                let start = if above > 0 {
+                    vec!["super"; above]
+                } else {
+                    vec!["self"]
+                };
+                segs = [&start[..], &inline[..kept], &segs[..]].concat();
             }
-            out.push(self.import(segs.join("::"), local, None));
+            let open = local.is_none();
+            out.push(Import {
+                open,
+                public,
+                ..self.import(segs.join("::"), local, None)
+            });
         };
         self.rust_tree(arg, "", &mut push);
     }
@@ -223,9 +320,23 @@ impl<'s> Reader<'s> {
         let local = match self.field(n, "name") {
             Some(".") => None,
             Some(a) => Some(a.to_owned()),
-            None => path.rsplit('/').next().map(str::to_owned),
+            // 부르는 이름은 그 폴더의 패키지 이름이다. 잇기에서 파일을 찾은 뒤에 바로잡는다.
+            None => {
+                out.push(Import {
+                    hidden: vec!["package".into()],
+                    ..self.import(
+                        path.clone(),
+                        path.rsplit('/').next().map(str::to_owned),
+                        None,
+                    )
+                });
+                return;
+            }
         };
-        out.push(self.import(path, local, None));
+        out.push(Import {
+            open: local.is_none(),
+            ..self.import(path, local, None)
+        });
     }
 
     /// Java·Kotlin·Scala·C#·PHP. 문장의 글자를 읽어 이름마다 하나로 편다.
@@ -234,7 +345,7 @@ impl<'s> Reader<'s> {
         // PHP의 `require 'x.php'`는 파일 경로다.
         if t.contains(['\'', '"']) {
             if let Some(p) = quoted(t) {
-                out.push(self.import(format!("./{}", p.trim_start_matches('/')), None, None));
+                out.push(self.open(format!("./{}", p.trim_start_matches('/'))));
             }
             return;
         }
@@ -273,7 +384,7 @@ impl<'s> Reader<'s> {
             let whole = [".*", "._"].iter().find_map(|w| full.strip_suffix(w));
             // C#의 `using A.B`는 이름공간 전체다.
             if let Some(p) = whole.or((csharp && alias.is_none()).then_some(full)) {
-                out.push(self.import(p.to_owned(), None, None));
+                out.push(self.open(p.to_owned()));
             } else {
                 let local = alias.or(full.rsplit('.').next()).map(str::to_owned);
                 out.push(self.import(full.to_owned(), local, None));
@@ -285,7 +396,10 @@ impl<'s> Reader<'s> {
         let t = self.text(n);
         let Some(path) = quoted(t) else { return };
         if n.kind() != "import_directive" {
-            out.push(self.import(path, None, None));
+            out.push(Import {
+                public: true,
+                ..self.open(path)
+            });
             return;
         }
         // Solidity: `import {A as B, C} from "x"`, `import * as z from "x"`
@@ -296,7 +410,11 @@ impl<'s> Reader<'s> {
             }
         } else {
             let local = self.field(n, "alias").map(str::to_owned);
-            out.push(self.import(path, local, None));
+            out.push(Import {
+                open: local.is_none(),
+                public: true,
+                ..self.import(path, local, None)
+            });
         }
     }
 }
@@ -328,8 +446,11 @@ fn is_name(s: &str) -> bool {
             .all(|c| c.is_alphanumeric() || matches!(c, '_' | '$'))
 }
 
-/// 글 안의 첫 따옴표 문자열.
+/// 글 안의 첫 따옴표 문자열. C의 `<x.h>`도 같다.
 fn quoted(s: &str) -> Option<String> {
+    if let Some(p) = s.strip_prefix('<') {
+        return Some(p.trim_end_matches('>').to_owned());
+    }
     let start = s.find(['"', '\''])?;
     let q = s[start..].chars().next()?;
     let rest = &s[start + 1..];

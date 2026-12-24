@@ -4,15 +4,22 @@
 (type_spec name: (type_identifier) @name type: (interface_type)) @def.interface
 (type_spec name: (type_identifier) @name) @def.type
 (field_declaration !name type: (_) @extends)
+(short_var_declaration left: (expression_list . (identifier) @name .) right: (expression_list . (func_literal) .)) @def.function
+(func_literal result: (_) @returns)
 (call_expression function: (identifier) @call)
 (call_expression function: (selector_expression operand: (_) @recv field: (field_identifier) @call))
 (import_spec) @import
+(package_clause (package_identifier) @package)
 
 (method_elem name: (field_identifier) @name) @def.function
 ; 값의 흐름
-(short_var_declaration left: (expression_list . (identifier) @var) right: (expression_list . (_) @value))
+(short_var_declaration left: (expression_list) @vars right: (expression_list) @values)
+(range_clause left: (expression_list . (_) . (identifier) @var) right: (_) @value.item)
+(function_declaration parameters: (parameter_list (variadic_parameter_declaration) @optional))
+(method_declaration parameters: (parameter_list (variadic_parameter_declaration) @optional))
+(method_elem result: (_) @returns)
 (var_spec name: (identifier) @var type: (_)? @type value: (expression_list . (_) @value)?)
-(assignment_statement left: (expression_list . (identifier) @assign) right: (expression_list . (_) @value))
+(assignment_statement left: (expression_list) @assigns right: (expression_list) @values)
 (method_declaration receiver: (parameter_list (parameter_declaration name: (identifier) @var type: (_) @type)))
 (function_declaration parameters: (parameter_list (parameter_declaration name: (identifier) @param type: (_) @type)))
 (method_declaration parameters: (parameter_list (parameter_declaration name: (identifier) @param type: (_) @type)))

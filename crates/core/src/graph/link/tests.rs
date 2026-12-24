@@ -4,6 +4,11 @@ use crate::graph::lang::resolve::{is_manifest, lang_of};
 
 /// 관계를 `파일:이름 -> 파일:이름`으로. 추정이면 `?`를 붙인다. import는 뺀다.
 fn edges(sources: &[(&str, &str)]) -> Vec<String> {
+    edges_with(sources, false)
+}
+
+/// `lines`면 부른 정의의 줄까지 붙인다. 이름이 같은 것이 여럿일 때 쓴다.
+fn edges_with(sources: &[(&str, &str)], lines: bool) -> Vec<String> {
     let (manifests, code): (Vec<_>, Vec<_>) = sources.iter().partition(|(p, _)| is_manifest(p));
     let files: Vec<FileFacts> = code
         .iter()
@@ -33,9 +38,13 @@ fn edges(sources: &[(&str, &str)]) -> Vec<String> {
         .filter(|e| e.kind != EdgeKind::Import)
         .map(|e| {
             format!(
-                "{} -> {}{}",
+                "{} -> {}{}{}",
                 name(e.from),
                 name(e.to),
+                e.to.1.filter(|_| lines).map_or(String::new(), |d| format!(
+                    ":{}",
+                    files[e.to.0].facts.defs[d].line
+                )),
                 if e.certain { "" } else { "?" }
             )
         })
@@ -45,11 +54,24 @@ fn edges(sources: &[(&str, &str)]) -> Vec<String> {
 /// `caller`가 부르는 것만.
 #[track_caller]
 fn check(sources: &[(&str, &str)], caller: &str, want: &[&str]) {
-    let all = edges(sources);
-    let got: Vec<&str> = all
+    same(&edges(sources), caller, want);
+}
+
+/// `check`와 같고 부른 정의의 줄까지 본다.
+#[track_caller]
+fn check_lines(sources: &[(&str, &str)], caller: &str, want: &[&str]) {
+    same(&edges_with(sources, true), caller, want);
+}
+
+#[track_caller]
+fn same(all: &[String], caller: &str, want: &[&str]) {
+    let mut got: Vec<&str> = all
         .iter()
         .filter_map(|e| e.strip_prefix(caller)?.strip_prefix(" -> "))
         .collect();
+    let mut want = want.to_vec();
+    got.sort_unstable();
+    want.sort_unstable();
     assert_eq!(got, want, "{caller}\n전체: {all:#?}");
 }
 
@@ -441,7 +463,7 @@ fn guesses_only_what_the_file_could_reach() {
         ),
         ("c.ts", "export const sig = () => 1;\n"),
     ];
-    check(&src, "b.ts:go", &["a.ts:outer.act_now?"]);
+    check(&src, "b.ts:go", &["a.ts:act_now?"]);
     let src = [
         ("src/lib.rs", "mod a;\nmod b;\n"),
         (
@@ -805,4 +827,251 @@ fn qualified_names_are_looked_up_where_they_say() {
         ),
     ];
     check(&src, "c/Run.java:Run.go", &["a/Outer.java:Inner.go_on"]);
+}
+
+/// 이름이 같은 메서드는 인자의 수와 타입으로 가린다. 가리지 못하면 추정이다.
+#[test]
+fn overloads_are_told_apart_by_arguments() {
+    let src = [(
+        "A.java",
+        "class A {\n  void put(int a) {}\n  void put(String a) {}\n  void put(Runnable a) {}\n  void put(String a, int b) {}\n  void one() { put(\"x\"); }\n  void two() { put(\"x\", 1); }\n  void three() { put(() -> {}); }\n  void four(Other o) { put(o.make()); }\n}\n",
+    )];
+    check_lines(&src, "A.java:A.one", &["A.java:A.put:3"]);
+    check_lines(&src, "A.java:A.two", &["A.java:A.put:5"]);
+    check_lines(&src, "A.java:A.three", &["A.java:A.put:4"]);
+    check_lines(&src, "A.java:A.four", &["A.java:A.put:2?"]);
+    let src = [(
+        "a.kt",
+        "class Buf {\n  fun line_it(): Int = 1\n}\nfun Buf.line_it(at: Long): Int = 2\nfun go(b: Buf) { b.line_it(1) }\n",
+    )];
+    check_lines(&src, "a.kt:go", &["a.kt:line_it:4"]);
+    let src = [
+        (
+            "x/ext.kt",
+            "package x\nimport p.*\nfun Buf.read_it(): Int = 1\n",
+        ),
+        (
+            "x/real.kt",
+            "package x\nimport p.*\nfun Real.read_it(): Int = 2\n",
+        ),
+        (
+            "p/a.kt",
+            "package p\nimport x.read_it\nclass Buf { fun one() = read_it() }\nclass Real { fun two() = read_it() }\nfun Real.three() = read_it()\n",
+        ),
+    ];
+    check(&src, "p/a.kt:Buf.one", &["x/ext.kt:read_it"]);
+    check(&src, "p/a.kt:Real.two", &["x/real.kt:read_it"]);
+    check(&src, "p/a.kt:three", &["x/real.kt:read_it"]);
+}
+
+/// 변수에는 그 자리에서 살아 있는 값만 든다. 다른 갈래의 값은 오지 않고 같은 갈래의 앞 줄은 온다.
+#[test]
+fn values_follow_the_order_of_assignment() {
+    let src = [(
+        "a.py",
+        "class A:\n    def hit(self): pass\nclass B:\n    def hit(self): pass\ndef one():\n    x = A()\n    x.hit()\n    x = B()\ndef two(c):\n    x = A()\n    if c:\n        x = B()\n    x.hit()\n",
+    )];
+    check(&src, "a.py:one", &["a.py:A", "a.py:A.hit", "a.py:B"]);
+    check(
+        &src,
+        "a.py:two",
+        &["a.py:A", "a.py:A.hit", "a.py:B", "a.py:B.hit"],
+    );
+    let src = [(
+        "a.rb",
+        "class A\n  def hit; end\nend\nclass B\n  def hit; end\nend\ndef go(c)\n  if c\n    x = A.new\n  else\n    x = B.new\n    x.hit\n  end\nend\n",
+    )];
+    check(&src, "a.rb:go", &["a.rb:A", "a.rb:B", "a.rb:B.hit"]);
+    let src = [(
+        "a.lua",
+        "local fill_it\nlocal function go() fill_it() end\nfunction fill_it() end\n",
+    )];
+    check(&src, "a.lua:go", &["a.lua:fill_it"]);
+}
+
+/// 이름 없는 클래스 안에서는 상속한 것, 감싼 클래스의 것 순으로 부른다. 감싼 클래스는 패키지가 아니다.
+#[test]
+fn a_nameless_class_belongs_to_what_it_extends() {
+    let src = [
+        (
+            "p/Base.java",
+            "package p;\npublic class Base { void up_it() {} }\n",
+        ),
+        (
+            "p/Out.java",
+            "package p;\npublic class Out {\n  void mine() {}\n  Base make() { return new Base() { void go_on() { up_it(); mine(); } }; }\n  void use_it() {}\n}\n",
+        ),
+        (
+            "q/Run.java",
+            "package q;\nimport p.Out;\nclass Run { void go(Out o) { o.use_it(); } }\n",
+        ),
+    ];
+    check(
+        &src,
+        "p/Out.java:go_on",
+        &["p/Base.java:Base.up_it", "p/Out.java:Out.mine"],
+    );
+    check(&src, "q/Run.java:Run.go", &["p/Out.java:Out.use_it"]);
+}
+
+/// 안쪽 이름공간에서 들여온 이름은 밖에 보이지 않고, 타입 안의 것을 통째로 들여와도 없는 이름까지 그 타입이 되지는 않는다.
+#[test]
+fn names_brought_in_stay_in_their_scope() {
+    let src = [
+        ("g/Cargo.toml", "[package]\nname = \"g\"\n"),
+        (
+            "g/src/lib.rs",
+            "mod glob;\npub use crate::glob::Glob;\nmod tests { use super::Glob; }\n",
+        ),
+        (
+            "g/src/glob.rs",
+            "pub struct Glob;\nimpl Glob { pub fn new_it() -> Glob { Glob } }\n",
+        ),
+        ("h/Cargo.toml", "[package]\nname = \"h\"\n"),
+        (
+            "h/src/lib.rs",
+            "use g::Glob;\nuse self::Kind::*;\nenum Kind { A, B }\nimpl Kind { fn new_it() {} }\nfn go() { Glob::new_it(); other::Thing::new_it(); }\n",
+        ),
+    ];
+    check(&src, "h/src/lib.rs:go", &["g/src/glob.rs:Glob.new_it"]);
+    let src = [
+        (
+            "m.lua",
+            "local M = {}\nlocal function hide_it() end\nfunction M.show_it() end\nM.hide_it = function() end\nreturn M\n",
+        ),
+        (
+            "r.lua",
+            "local m = require 'm'\nlocal function go() m.show_it() m.hide_it() end\n",
+        ),
+    ];
+    check(&src, "r.lua:go", &["m.lua:M.hide_it", "m.lua:M.show_it"]);
+    let src = [
+        (
+            "a.js",
+            "function run_it() {}\nfunction other() {}\nmodule.exports = { run_it: other };\n",
+        ),
+        (
+            "b.js",
+            "const { run_it } = require('./a');\nfunction go() { run_it(); }\n",
+        ),
+    ];
+    check(&src, "b.js:go", &["a.js:other"]);
+    let src = [
+        ("a.dart", "void one_it() {}\n"),
+        ("b.dart", "void two_it() {}\n"),
+        (
+            "c.dart",
+            "import 'a.dart' as p;\nimport 'b.dart' as p;\nvoid go() { p.one_it(); p.two_it(); }\n",
+        ),
+    ];
+    check(&src, "c.dart:go", &["a.dart:one_it", "b.dart:two_it"]);
+    let src = [
+        ("a.sol", "interface IT { function hit() external; }\n"),
+        ("b.sol", "import {IT} from \"./a.sol\";\n"),
+        (
+            "c.sol",
+            "import {IT} from \"./b.sol\";\ncontract C { function go(address x) public { IT(x).hit(); } }\n",
+        ),
+    ];
+    check(&src, "c.sol:C.go", &["a.sol:IT", "a.sol:IT.hit"]);
+}
+
+/// 선언만 보이는 타입, 상속한 타입 안의 타입, 문장 중간을 가른 `#if`.
+#[test]
+fn cpp_types_seen_only_by_name() {
+    let src = [
+        (
+            "env.h",
+            "namespace n {\nclass Env { public: void run_it(); };\n}\n",
+        ),
+        (
+            "use.h",
+            "namespace n {\nclass Env;\nclass Use { void go(); Env* env_; };\n}\n",
+        ),
+        (
+            "use.cc",
+            "#include \"use.h\"\nnamespace n {\nvoid Use::go() { env_->run_it(); }\n}\n",
+        ),
+        (
+            "env.cc",
+            "#include \"env.h\"\nnamespace n {\nvoid Env::run_it() {}\n}\n",
+        ),
+    ];
+    check(&src, "use.cc:Use.go", &["env.cc:Env.run_it"]);
+    let src = [(
+        "a.cc",
+        "struct Batch { struct Handler { void put_it() {} }; void each(Handler* h); };\nvoid Batch::each(Handler* h) { h->put_it(); }\nclass Lim {\n  Lim(int n) :\n#if A\n    a_(n),\n#endif\n    b_(n) { }\n};\nvoid after_it() {}\nvoid go() { after_it(); }\n",
+    )];
+    check(&src, "a.cc:Batch.each", &["a.cc:Handler.put_it"]);
+    check(&src, "a.cc:go", &["a.cc:after_it"]);
+    let src = [(
+        "a.c",
+        "/*\n * License (c\n */\n#ifndef W\n#define TWO(x) \\\n  one(x)\nvoid one_it(void) {}\n#else\nvoid two_it(void) { puts(\"{\"); }\n#endif\nvoid go(void) { one_it(); two_it(); }\n",
+    )];
+    check(&src, "a.c:go", &["a.c:one_it", "a.c:two_it"]);
+}
+
+/// 대상마다 나눠 적은 함수는 부른 쪽과 같은 대상의 것이다. 조건에 따라 골라 쓰는 함수는 모두다.
+#[test]
+fn one_function_written_for_many_targets() {
+    let src = [
+        (
+            "src/commonMain/kotlin/P.kt",
+            "package p\nexpect class P { fun hit() }\nfun all(x: P) { x.hit() }\n",
+        ),
+        (
+            "src/jvmMain/kotlin/P.kt",
+            "package p\nactual class P { actual fun hit() {} }\nfun mine(x: P) { x.hit() }\n",
+        ),
+        (
+            "src/jsMain/kotlin/P.kt",
+            "package p\nactual class P { actual fun hit() {} }\n",
+        ),
+    ];
+    check(
+        &src,
+        "src/jvmMain/kotlin/P.kt:mine",
+        &["src/jvmMain/kotlin/P.kt:P.hit"],
+    );
+    check(
+        &src,
+        "src/commonMain/kotlin/P.kt:all",
+        &[
+            "src/commonMain/kotlin/P.kt:P.hit",
+            "src/jsMain/kotlin/P.kt:P.hit",
+            "src/jvmMain/kotlin/P.kt:P.hit",
+        ],
+    );
+    let src = [(
+        "a.rs",
+        "fn go() {\n    #[cfg(unix)]\n    fn imp() {}\n    #[cfg(windows)]\n    fn imp() {}\n    imp()\n}\n",
+    )];
+    check_lines(&src, "a.rs:go", &["a.rs:go.imp:3", "a.rs:go.imp:5"]);
+}
+
+/// 여러 부모가 함께 가진 조상은 그 부모들 뒤에 온다.
+#[test]
+fn python_looks_up_methods_in_mro_order() {
+    let src = [(
+        "a.py",
+        "class Top:\n    def hit(self): pass\nclass L(Top): pass\nclass R(Top):\n    def hit(self): pass\nclass D(L, R):\n    def go(self): self.hit()\n",
+    )];
+    check(&src, "a.py:D.go", &["a.py:R.hit"]);
+}
+
+/// 서로를 가리키는 타입과 값에서도 끝난다.
+#[test]
+fn code_that_points_at_itself_ends() {
+    let src = [
+        (
+            "a.ts",
+            "const config: config.Config = make();\ntype A = B[];\ntype B = A[];\nexport function hit() {}\nexport function go(a: A) { a.x(); config.run(); hit(); }\n",
+        ),
+        (
+            "b.rs",
+            "type R<T> = R<T>;\nstruct S(R<S>);\nimpl S { fn go(&self) { self.0.hit(); self.own_it() } fn own_it(&self) {} }\n",
+        ),
+    ];
+    check(&src, "a.ts:go", &["a.ts:hit"]);
+    check(&src, "b.rs:S.go", &["b.rs:S.own_it"]);
 }

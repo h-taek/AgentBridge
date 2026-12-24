@@ -2,6 +2,9 @@
 (function_declaration name: (identifier) @name) @def.function
 (class_declaration name: (identifier) @name) @def.class
 (object_declaration name: (identifier) @name) @def.class
+((class_declaration (modifiers) @split name: (identifier) @name) @def.class (#match? @split "expect|actual"))
+((object_declaration (modifiers) @split name: (identifier) @name) @def.class (#match? @split "expect|actual"))
+((function_declaration (modifiers) @split name: (identifier) @name) @def.function (#match? @split "expect|actual"))
 (delegation_specifier (user_type) @extends)
 (delegation_specifier (constructor_invocation (user_type) @extends))
 (call_expression . (identifier) @call)
@@ -18,3 +21,10 @@
 (function_declaration (function_value_parameters) . [(user_type) (nullable_type)] @returns)
 (function_body . (call_expression) @ret)
 (return_expression (_) @ret)
+(function_value_parameters (parameter . (identifier) @label))
+(function_value_parameters (parameter) @optional . "=")
+(for_statement (variable_declaration . (identifier) @var) . (_) @value.item)
+(function_body . (navigation_expression) @ret)
+(lambda_literal (lambda_parameters (variable_declaration . (identifier) @param)))
+(catch_block (identifier) @var . (_) @type)
+((parameter_modifier) @variadic (#eq? @variadic "vararg"))
