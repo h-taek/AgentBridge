@@ -58,6 +58,7 @@ pub mod templates;
 // ─── 뷰어·검색·모니터·CLI ───
 pub mod browser;
 pub mod cli;
+pub mod graph;
 pub mod monitor;
 pub mod search;
 pub mod viewer;

@@ -1,0 +1,14 @@
+(function_definition name: (identifier) @name) @def.function
+(modifier_definition name: (identifier) @name) @def.function
+(event_definition name: (identifier) @name) @def.type
+(contract_declaration name: (identifier) @name) @def.class
+(library_declaration name: (identifier) @name) @def.class
+(interface_declaration name: (identifier) @name) @def.interface
+(struct_declaration name: (identifier) @name) @def.struct
+(enum_declaration name: (identifier) @name) @def.enum
+(inheritance_specifier ancestor: (_) @extends)
+(call_expression function: (expression (identifier) @call))
+(call_expression function: (expression (member_expression object: (_) @recv property: (identifier) @call)))
+(call_expression function: (expression (new_expression name: (type_name (user_defined_type (identifier) @call)))))
+(emit_statement name: (expression (identifier) @call))
+(import_directive) @import
