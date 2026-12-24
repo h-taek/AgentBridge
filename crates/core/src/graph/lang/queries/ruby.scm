@@ -33,10 +33,12 @@
 (hash_splat_parameter name: (identifier) @param)
 (block_parameter name: (identifier) @param)
 (exception_variable (identifier) @var)
-(destructured_parameter (identifier) @param)
+(destructured_parameter (identifier) @param.part)
 (for pattern: (identifier) @var)
 (operator_assignment left: (identifier) @assign right: (_) @value)
 (operator_assignment left: (instance_variable) @field right: (_) @value)
 (lambda_parameters (identifier) @param)
 (keyword_pattern key: (hash_key_symbol) @var !value)
 (assignment left: (call receiver: (_) @recv method: (identifier) @call.set))
+(yield (argument_list)? @yield.args) @yield
+(block_body (identifier) @call)

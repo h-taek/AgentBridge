@@ -1,7 +1,9 @@
 (function_declaration [(user_type) (nullable_type)] @ext . name: (identifier) @name) @def.function
 (function_declaration name: (identifier) @name) @def.function
+(class_declaration "interface" name: (identifier) @name) @def.interface
 (class_declaration name: (identifier) @name) @def.class
 (object_declaration name: (identifier) @name) @def.class
+((class_declaration (modifiers) @split "interface" name: (identifier) @name) @def.interface (#match? @split "expect|actual"))
 ((class_declaration (modifiers) @split name: (identifier) @name) @def.class (#match? @split "expect|actual"))
 ((object_declaration (modifiers) @split name: (identifier) @name) @def.class (#match? @split "expect|actual"))
 ((function_declaration (modifiers) @split name: (identifier) @name) @def.function (#match? @split "expect|actual"))
@@ -20,10 +22,12 @@
 (function_value_parameters (parameter . (identifier) @param . (_) @type))
 (function_declaration (function_value_parameters) . [(user_type) (nullable_type)] @returns)
 (function_body . (call_expression) @ret)
+(assignment left: (identifier) @assign right: (_) @value)
+(assignment left: (navigation_expression (this_expression) (identifier) @field) right: (_) @value)
 (return_expression (_) @ret)
 (function_value_parameters (parameter . (identifier) @label))
 (function_value_parameters (parameter) @optional . "=")
-(for_statement (variable_declaration . (identifier) @var) . (_) @value.item)
+(for_statement (variable_declaration . (identifier) @var) . (_) @value.each)
 (function_body . (navigation_expression) @ret)
 (lambda_literal (lambda_parameters (variable_declaration . (identifier) @param)))
 (catch_block (identifier) @var . (_) @type)
@@ -32,3 +36,7 @@
 (class_declaration (modifiers (visibility_modifier) @private) name: (identifier) @name (#eq? @private "private")) @def.class
 (multi_variable_declaration (variable_declaration . (identifier) @var))
 (when_subject (variable_declaration . (identifier) @var) . (_) @value)
+(for_statement (multi_variable_declaration (variable_declaration . (identifier) @var.part)) . (_) @value.each)
+(property_declaration (multi_variable_declaration (variable_declaration . (identifier) @var.part)) . (_) @value)
+(lambda_parameters (multi_variable_declaration (variable_declaration . (identifier) @param.part)))
+(lambda_parameters (variable_declaration . (identifier) @param . (_) @type))

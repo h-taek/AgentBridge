@@ -399,3 +399,210 @@ pub fn keeps_type(name: &str) -> bool {
     ];
     NAMES.contains(&name)
 }
+
+/// 열쇠와 값을 담는 타입.
+pub fn is_map(name: &str) -> bool {
+    matches!(
+        name,
+        "Map"
+            | "HashMap"
+            | "BTreeMap"
+            | "TreeMap"
+            | "SortedMap"
+            | "NavigableMap"
+            | "Dictionary"
+            | "SortedDictionary"
+            | "ReadonlyMap"
+            | "Record"
+            | "Dict"
+            | "dict"
+            | "defaultdict"
+            | "OrderedDict"
+            | "IDictionary"
+            | "IReadOnlyDictionary"
+            | "map"
+            | "unordered_map"
+            | "IndexMap"
+            | "Mapping"
+            | "MutableMapping"
+            | "MutableMap"
+            | "LinkedHashMap"
+            | "ConcurrentHashMap"
+            | "ConcurrentMap"
+            | "ConcurrentDictionary"
+            | "WeakMap"
+    )
+}
+
+/// 값 둘을 묶은 타입.
+pub fn is_pair(name: &str) -> bool {
+    matches!(
+        name,
+        "()" | "Pair"
+            | "pair"
+            | "tuple"
+            | "Tuple"
+            | "Entry"
+            | "MapEntry"
+            | "KeyValuePair"
+            | "ValueTuple"
+    )
+}
+
+/// 목록이나 감싼 것의 기본 함수가 넘겨받은 함수에 무엇을 넘기는가.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Hands {
+    /// 원소. 뒤의 것(순번 등)은 모른다.
+    Item,
+    /// 순번, 원소.
+    IndexItem,
+    /// 모으는 값, 원소.
+    FoldItem,
+    /// 원소, 모으는 값.
+    ItemFold,
+    /// 원소 둘.
+    Two,
+    Key,
+    Value,
+}
+
+pub fn hands(family: &str, name: &str) -> Option<Hands> {
+    use Hands::*;
+    Some(match name {
+        "forEachIndexed" | "mapIndexed" | "filterIndexed" | "onEachIndexed" => IndexItem,
+        "foldRight" | "reduceRight" if family == "jvm" => ItemFold,
+        "reduce" | "fold" | "foldLeft" | "inject" | "Aggregate" | "scan" | "reduceRight"
+        | "reduceLeft" | "foldl" | "try_fold" => FoldItem,
+        "each_with_object" => ItemFold,
+        "sort" | "Sort" | "sorted" | "sortWith" | "sortedWith" | "toSorted"
+        | "sort_unstable_by" | "sort_by" | "max_by" | "min_by" | "dedup_by" | "maxWith"
+        | "minWith" => Two,
+        "mapKeys" | "mapValues" | "filterKeys" | "filterValues" | "each_key" | "each_value"
+        | "transform_values" | "computeIfAbsent" | "computeIfPresent" => match name {
+            "filterKeys" | "each_key" | "computeIfAbsent" => Key,
+            "mapKeys" | "mapValues" if family == "jvm" => Item,
+            "computeIfPresent" => IndexItem,
+            _ => Value,
+        },
+        "forEach" | "ForEach" | "for_each" | "foreach" | "each" | "map" | "Select" | "collect"
+        | "flatMap" | "SelectMany" | "flat_map" | "mapNotNull" | "compactMap" | "filter_map"
+        | "find_map" | "map_while" | "filter" | "filterNot" | "Where" | "where" | "select"
+        | "reject" | "retain" | "removeIf" | "RemoveAll" | "removeAll" | "delete_if"
+        | "keep_if" | "find" | "Find" | "FindAll" | "FindIndex" | "findLast" | "findIndex"
+        | "find_index" | "detect" | "firstOrNull" | "lastOrNull" | "singleOrNull" | "first"
+        | "last" | "single" | "firstWhere" | "lastWhere" | "singleWhere" | "First"
+        | "FirstOrDefault" | "Last" | "LastOrDefault" | "Single" | "SingleOrDefault"
+        | "indexOfFirst" | "indexOfLast" | "firstIndex" | "position" | "any" | "Any" | "all"
+        | "All" | "none" | "every" | "some" | "exists" | "forall" | "contains" | "anyMatch"
+        | "allMatch" | "noneMatch" | "allSatisfy" | "count" | "Count" | "sum" | "Sum" | "sumOf"
+        | "Max" | "Min" | "Average" | "maxBy" | "minBy" | "maxByOrNull" | "minByOrNull"
+        | "maxOf" | "minOf" | "maxOfOrNull" | "max_by_key" | "min_by_key" | "sortBy"
+        | "sortedBy" | "sortByDescending" | "sortedByDescending" | "sort_by_key"
+        | "sort_by_cached_key" | "OrderBy" | "ThenBy" | "OrderByDescending"
+        | "ThenByDescending" | "groupBy" | "group_by" | "GroupBy" | "partition" | "associate"
+        | "associateBy" | "associateWith" | "ToDictionary" | "uniq" | "distinctBy"
+        | "DistinctBy" | "takeWhile" | "TakeWhile" | "take_while" | "dropWhile" | "SkipWhile"
+        | "skip_while" | "skipWhile" | "peek" | "inspect" | "onEach" | "doOnNext" | "subscribe"
+        | "and_then" | "is_some_and" | "is_ok_and" | "is_none_or" | "map_or" | "ifPresent"
+        | "ifPresentOrElse" | "then" | "thenApply" | "thenAccept" | "thenCompose" | "mapToInt"
+        | "mapToLong" | "mapToDouble" | "mapToObj" | "forEachOrdered" | "each_with_index"
+        | "flat_each" | "filterMap" | "tap" | "foreachEntry" | "joinToString" | "sum_by"
+        | "each_entry" | "reverse_each" | "expand" | "chunk_while" | "prefix" => Item,
+        _ => return None,
+    })
+}
+
+/// 목록이나 감싼 것의 기본 함수가 돌려주는 것.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Gives {
+    /// 같은 것을 담은 목록.
+    Same,
+    /// 원소 하나.
+    One,
+    /// 원소 하나를 담은 껍질(`Optional`).
+    Maybe,
+    /// 순번과 원소를 묶은 것의 목록.
+    Indexed,
+    /// 원소와 순번을 묶은 것의 목록.
+    IndexedAfter,
+    /// 원소와 인자의 원소를 묶은 것의 목록.
+    Zipped,
+    Keys,
+    Values,
+    /// 열쇠와 값을 묶은 것의 목록.
+    Entries,
+    /// 넘긴 함수가 돌려준 것의 목록.
+    Mapped,
+    /// 넘긴 함수가 돌려준 목록을 이은 것.
+    Flat,
+}
+
+pub fn gives(family: &str, name: &str) -> Option<Gives> {
+    use Gives::*;
+    // Rust에서 하나를 꺼내는 함수는 `Option`을 돌려준다.
+    let one = if family == "rust" { Maybe } else { One };
+    Some(match name {
+        "filter" | "filterNot" | "sorted" | "sortedBy" | "sortedWith" | "sortedByDescending"
+        | "sortedDescending" | "sortBy" | "sort_by" | "sort" | "toSorted" | "takeLast"
+        | "takeWhile" | "dropLast" | "drop" | "dropWhile" | "dropFirst" | "skip" | "limit"
+        | "distinct" | "distinctBy" | "uniq" | "reversed" | "reverse" | "toReversed" | "rev"
+        | "toList" | "toMutableList" | "toSet" | "toMutableSet" | "toArray" | "toTypedArray"
+        | "toSeq" | "toVector" | "asSequence" | "asIterable" | "asReversed" | "stream"
+        | "parallelStream" | "sequential" | "iter" | "into_iter" | "iter_mut" | "cloned"
+        | "copied" | "peekable" | "step_by" | "skip_while" | "take_while" | "chain" | "inspect"
+        | "by_ref" | "cycle" | "fuse" | "Where" | "OrderBy" | "OrderByDescending" | "ThenBy"
+        | "ThenByDescending" | "Skip" | "Take" | "SkipWhile" | "TakeWhile" | "Distinct"
+        | "Reverse" | "ToList" | "ToArray" | "ToHashSet" | "AsEnumerable" | "AsQueryable"
+        | "Concat" | "Union" | "Append" | "FindAll" | "concat" | "slice" | "plus" | "onEach"
+        | "shuffled" | "shuffle" | "compact" | "select" | "reject" | "to_a" | "freeze" | "lazy"
+        | "begin" | "end" | "cbegin" | "cend" | "where" | "followedBy" | "prefix" | "suffix"
+        | "unmodifiable" | "each" | "tail" | "init" | "chunkedBy" | "iterator" | "listIterator"
+        | "filterNotNull" | "requireNoNulls" | "orEmpty" | "subList" | "drain" | "as_slice"
+        | "to_vec" | "collectAsList" => Same,
+        "take" if family != "rust" => Same,
+        "find" | "first" | "last" | "headOption" | "lastOption" | "findFirst" | "findAny"
+        | "max" | "min" | "maxBy" | "minBy"
+            if family == "jvm"
+                && matches!(name, "headOption" | "lastOption" | "findFirst" | "findAny") =>
+        {
+            Maybe
+        }
+        "find" | "first" | "last" | "firstOrNull" | "lastOrNull" | "single" | "singleOrNull"
+        | "findLast" | "elementAt" | "elementAtOrNull" | "getOrNull" | "random" | "maxBy"
+        | "minBy" | "maxByOrNull" | "minByOrNull" | "maxWith" | "minWith" | "First"
+        | "FirstOrDefault" | "Last" | "LastOrDefault" | "Single" | "SingleOrDefault"
+        | "ElementAt" | "Find" | "FindLast" | "MaxBy" | "MinBy" | "detect" | "min_by"
+        | "max_by" | "min_by_key" | "max_by_key" | "sample" | "pop" | "shift" | "at" | "poll"
+        | "firstWhere" | "lastWhere" | "singleWhere" | "removeLast" | "removeFirst" | "popLast"
+        | "head" | "firstObject" | "lastObject" | "objectAtIndex" | "getFirst" | "getLast"
+        | "nth" | "next" | "Dequeue" | "Pop" | "Peek" | "front" | "back" | "firstElement" => one,
+        "enumerate" | "withIndex" | "enumerated" | "indexed" => Indexed,
+        "zipWithIndex" => IndexedAfter,
+        "zip" | "Zip" => Zipped,
+        "keys" | "keySet" | "Keys" | "into_keys" => Keys,
+        "values" | "Values" | "values_mut" | "into_values" | "valuesIterator" => Values,
+        "entries" | "items" | "entrySet" => Entries,
+        "map" | "Select" | "mapIndexed" | "mapNotNull" | "compactMap" | "filter_map"
+        | "find_map" | "filterMap" | "thenApply" | "then" | "mapToObj" => Mapped,
+        "flatMap" | "SelectMany" | "flat_map" | "and_then" | "thenCompose" | "expand" => Flat,
+        "collect" if family == "ruby" => Mapped,
+        "collect" if family == "rust" => Same,
+        _ => return None,
+    })
+}
+
+/// Rust의 기본 매크로가 넘겨받은 코드를 실행하는가. 모르는 매크로면 `None`이다.
+pub fn macro_keeps(name: &str) -> Option<bool> {
+    match name {
+        "format" | "format_args" | "print" | "println" | "eprint" | "eprintln" | "write"
+        | "writeln" | "panic" | "assert" | "assert_eq" | "assert_ne" | "debug_assert"
+        | "debug_assert_eq" | "debug_assert_ne" | "vec" | "matches" | "dbg" | "todo"
+        | "unimplemented" | "unreachable" | "try" | "thread_local" | "assert_matches" | "ready"
+        | "pin" => Some(true),
+        "stringify" | "concat" | "compile_error" | "env" | "option_env" | "include"
+        | "include_str" | "include_bytes" | "cfg" | "line" | "file" | "column" | "module_path" => {
+            Some(false)
+        }
+        _ => None,
+    }
+}

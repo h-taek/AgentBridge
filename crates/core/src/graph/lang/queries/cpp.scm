@@ -29,8 +29,8 @@
 (declaration type: (_) @type declarator: (init_declarator declarator: (reference_declarator (identifier) @var) value: (_) @value))
 (optional_parameter_declaration type: (_) @type declarator: (identifier) @param) @optional
 (variadic_parameter_declaration) @optional
-(for_range_loop type: (_) @type declarator: (reference_declarator (identifier) @var) right: (_) @value.item)
-(for_range_loop type: (_) @type declarator: (identifier) @var right: (_) @value.item)
+(for_range_loop type: (_) @type declarator: (reference_declarator (identifier) @var) right: (_) @value.each)
+(for_range_loop type: (_) @type declarator: (identifier) @var right: (_) @value.each)
 (condition_clause value: (declaration type: (_) @type declarator: (identifier) @var value: (_) @value))
 (condition_clause value: (declaration type: (_) @type declarator: (pointer_declarator declarator: (identifier) @var) value: (_) @value))
 (field_declaration type: (_) @returns declarator: (function_declarator))
@@ -38,3 +38,6 @@
 (using_declaration . (qualified_identifier) @using.name)
 (variadic_parameter_declaration) @variadic
 (parameter_declaration type: (_) @type declarator: (abstract_reference_declarator)) @param.unnamed
+(for_range_loop declarator: (_ (structured_binding_declarator (identifier) @var.part)) right: (_) @value.each)
+(for_range_loop declarator: (structured_binding_declarator (identifier) @var.part) right: (_) @value.each)
+(field_declaration type: (_) @type declarator: (reference_declarator (field_identifier) @field))

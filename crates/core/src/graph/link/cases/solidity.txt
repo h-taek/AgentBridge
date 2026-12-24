@@ -1,0 +1,38 @@
+#### `using L for T`로 붙인 함수는 앞에 붙은 것이 첫 인자다
+== a.sol
+library L {
+    function add(uint256 a) internal pure returns (uint256) { return a + 1; }
+    function add(uint256 a, uint256 b) internal pure returns (uint256) { return a + b; }
+}
+contract C {
+    using L for uint256;
+    function test(uint256 x) external pure returns (uint256) {
+        return x.add(2);
+    }
+}
+== 기대
+a.sol:test -> a.sol:3
+
+#### 함수에 붙인 modifier도 부르는 것이다
+== a.sol
+contract C {
+    modifier onlyOwner() { _; }
+    function test() external onlyOwner {}
+}
+== 기대
+a.sol:test -> a.sol:2
+
+#### 여러 문법으로 묶은 이름은 바깥의 같은 이름이 아니다
+== a.sol
+contract A { function run() public {} }
+contract B { function run() public {} }
+contract S {
+  B item;
+  function t02() public { (uint x, A item) = f(); item.run(); }
+  function t03() public returns (A item) { item.run(); }
+  function t05(A a) public { try a.x() returns (A item) { item.run(); } catch {} }
+  function t07() public { (, A item) = f(); item.run(); }
+}
+== 기대
+a.sol:t02 a.sol:t03 a.sol:t05 a.sol:t07 !> a.sol:2
+a.sol:t02 a.sol:t03 a.sol:t05 a.sol:t07 +> a.sol:1

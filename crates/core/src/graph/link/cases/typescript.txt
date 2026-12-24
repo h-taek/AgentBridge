@@ -1,0 +1,227 @@
+#### 넘긴 함수와 고리가 받는 값의 타입을 안다
+== a.ts
+class Car {
+drive() {}
+}
+class Bike {
+drive() {}
+}
+export function one(c: Car[]) { c.forEach((x) => x.drive()); }
+export function pair(c: Map<string, Car>) { c.forEach((x, n) => x.drive()); }
+export function each(c: Car[], f: (c: Car) => void) {}
+export function ours(c: Car[]) { each(c, (x) => x.drive()); }
+export function chain(c: Car[]) { c.filter((y) => y).forEach((x) => x.drive()); }
+export function mapped(c: Bike[]) { c.map(() => new Car()).forEach((x) => x.drive()); }
+export function found(c: Car[]) { c.find((y) => true)?.drive(); }
+export function entries(c: Map<string, Car>) { for (const [n, x] of c) { x.drive(); } }
+== 기대
+a.ts:one -> a.ts:2
+a.ts:pair -> a.ts:2
+a.ts:chain -> a.ts:2
+a.ts:found -> a.ts:2
+a.ts:entries -> a.ts:2
+a.ts:mapped -> a.ts:1, a.ts:2
+a.ts:ours -> a.ts:2, a.ts:9
+
+#### `require("m").f()`를 어디에 적었든 푼다
+== m.js
+exports.late = function () {};
+exports.other = function () {};
+== use.js
+require('./m').late();
+function one() {
+  let f;
+  f = require('./m').late;
+  f();
+}
+function two() { require('./m').other(); }
+== 기대
+use.js: -> m.js:1
+use.js:one -> m.js:1
+use.js:two -> m.js:2
+
+#### 지역 변수에 붙인 함수는 다른 함수의 같은 이름과 상관없다
+== a.lua
+local function f1()
+    local t = {}
+    t.ping = function() end
+end
+local function f2(t)
+    t.ping()
+end
+== a.ts
+class Real {
+    run() {}
+}
+function unrelated1(x: any) {
+    x.run = () => {};
+}
+function unrelated2() {
+    const x = new Real();
+    x.run();
+}
+function unrelated3(x: unknown) {
+    x.run();
+}
+== 기대
+a.ts:unrelated2 -> a.ts:1, a.ts:2
+a.ts:unrelated3 => 
+a.lua:f2 => 
+
+#### `export { a } from`은 이 파일의 a를 바꾸지 않는다
+== a.ts
+export function foo() {}
+== b.ts
+export function foo() {}
+== consumer.ts
+import { baz } from './reext';
+baz();
+== index.ts
+import { foo } from './a';
+export { foo } from './b';
+export function run() {
+    foo();
+}
+== local.ts
+export function bar() {}
+== reext.ts
+import { bar } from './local';
+export { bar as baz } from 'some-external-pkg';
+== 기대
+index.ts:run -> a.ts:1
+consumer.ts: -> 
+
+#### `break` 없이 이어지는 갈래의 값도 온다
+== a.ts
+class A {
+foo() {} }
+class B {
+foo() {} }
+class C {
+foo() {} }
+function f1(n: number) {
+    let x: A | B | C = new A();
+    switch (n) {
+        case 1:
+        case 2:
+            x = new B();
+            break;
+        default:
+            x = new C();
+            break;
+    }
+    x.foo();
+}
+function f2(n: number) {
+    let x: A | B | C = new A();
+    switch (n) {
+        case 1:
+            x = new B();
+        case 2:
+            x = new C();
+            break;
+        default:
+            x = new C();
+            break;
+    }
+    x.foo();
+}
+== 기대
+a.ts:f1 -> a.ts:1, a.ts:3, a.ts:4, a.ts:5, a.ts:6
+a.ts:f2 -> a.ts:1, a.ts:3, a.ts:5, a.ts:6
+
+#### 함수 안에서 들여온 모듈의 함수를 부른다
+== mod.js
+function greet() {}
+module.exports = { greet };
+== use.js
+function run() {
+    const m = require('./mod');
+    const g = m.greet;
+    g();
+    require('./mod').greet();
+}
+== 기대
+use.js:run -> mod.js:1
+
+#### 돌려받은 함수를 부르면 그 함수다
+== use.js
+function makeFn() {
+    return function inner() {};
+}
+function callReturned() {
+    const f = makeFn();
+    f();
+}
+== 기대
+use.js:callReturned -> use.js:1, use.js:2
+
+#### `#priv` 메서드를 읽는다
+== a.ts
+class A {
+    #priv() {}
+    pub() {}
+    run(other?: A) {
+        this.#priv();
+        other?.pub();
+    }
+}
+== 기대
+a.ts:run -> a.ts:2, a.ts:3
+
+#### 형 매개변수는 이름이 같은 타입이 아니다
+== props.ts
+export class Props { run() {} }
+export class Comp<Props> { each(e: Props) { e.run(); } }
+export function go<Props>(e: Props) { e.run(); }
+== 기대
+props.ts:each => 
+props.ts:go => 
+
+#### `catch (x)`와 풀어 받은 x는 바깥의 x가 아니다
+== main.ts
+class TA { run() {} }
+class TB { run() {} }
+const item = new TB();
+function m7() { try {} catch (item) { item.run(); } }
+function m8(xs: TA[]) { for (const [i, item] of xs.entries()) { item.run(); } }
+== 기대
+main.ts:m7 => 
+main.ts:m8 -> main.ts:1
+
+#### 여러 문법으로 묶은 이름은 바깥의 같은 이름이 아니다
+== a.ts
+class A { run() {} next(): A { return this; } }
+class B { run() {} }
+const item = new B();
+function t01(o: any) { try {} catch (item) { item.run(); } }
+function t02(xs: A[]) { for (const [i, item] of xs.entries()) { item.run(); } }
+function t04(o: any) { const { a: { item } } = o; item.run(); }
+function t06(o: any) { const { x: item = 1 } = o; item.run(); }
+function t08(o: any) { const [[item]] = o; item.run(); }
+function t09(o: any) { const { ...item } = o; item.run(); }
+function t11({ x: item }: any) { item.run(); }
+function t12([item]: A[]) { item.run(); }
+function t13({ item = 1 }: any) { item.run(); }
+function t14(...item: any[]) { item.run(); }
+const t15 = ({ a: [item] }) => { item.run(); };
+function t16(xs: any) { for (const { item } of xs) { item.run(); } }
+function t17(xs: any) { for (const { a: { item } } of xs) { item.run(); } }
+function t21(xs: any) { xs.forEach(([k, item]) => item.run()); }
+function t28(xs: any) { try {} catch ({ item }) { item.run(); } }
+== 기대
+a.ts:t01 a.ts:t02 a.ts:t04 a.ts:t06 a.ts:t08 a.ts:t09 a.ts:t11 a.ts:t12 a.ts:t13 a.ts:t14 a.ts:t15 a.ts:t16 a.ts:t17 a.ts:t21 a.ts:t28 !> a.ts:2
+a.ts:t02 +> a.ts:1
+
+#### 여러 문법으로 묶은 이름은 바깥의 같은 이름이 아니다 (JavaScript)
+== a.js
+class A { run() {} next() { return this; } }
+class B { run() {} }
+const item = new B();
+function t11({ x: item }) { item.run(); }
+function t12([item]) { item.run(); }
+function t13({ item = 1 }) { item.run(); }
+function t14(...item) { item.run(); }
+const t15 = ({ a: [item] }) => { item.run(); };
+== 기대
+a.js:t11 a.js:t12 a.js:t13 a.js:t14 a.js:t15 !> a.js:2

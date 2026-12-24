@@ -148,8 +148,25 @@ impl<'t> Live<'_, '_, 't> {
         let shape = self.r.shape;
         let earlier = self.children(p).filter(|x| *x < c);
         if shape.is_either(p) && shape.is_arm(c) {
-            // 다른 갈래의 값은 오지 않는다.
-            return self.sequence(earlier.filter(|x| !shape.is_arm(*x)), past);
+            // 다른 갈래의 값은 오지 않는다. `break` 없이 이어지는 바로 앞 갈래의 것은 온다.
+            let mut e = self.sequence(earlier.filter(|x| !shape.is_arm(*x)), past);
+            if self.falls(p) {
+                let arms = self.arms(p);
+                let me = arms.iter().position(|a| *a == c).unwrap_or(0);
+                for a in arms[..me]
+                    .iter()
+                    .rev()
+                    .take_while(|a| self.exit(**a).is_none())
+                {
+                    let one = self.all(*a, past);
+                    e.live.extend(one.live);
+                    e.kills = false;
+                    if one.kills {
+                        break;
+                    }
+                }
+            }
+            return e;
         }
         if shape.is_try(p) && self.handles(c) {
             // 어디까지 돌다 왔는지 모른다.
@@ -243,12 +260,28 @@ impl<'t> Live<'_, '_, 't> {
                 kills: self.covers_all(x),
                 ..Effect::default()
             };
-            for c in self.arms(x) {
+            let falls = self.falls(x);
+            let all = self.arms(x);
+            // `break` 없이 앞 갈래에서 이어져 온 값.
+            let mut carry: BTreeSet<usize> = BTreeSet::new();
+            for (i, c) in all.iter().copied().enumerate() {
                 let exit = self.exit(c);
                 if exit == Some(Exit::Leave) {
+                    carry.clear();
                     continue;
                 }
-                let e = self.all(c, past);
+                let mut e = self.all(c, past);
+                if falls {
+                    if !e.kills {
+                        e.live.append(&mut carry);
+                    }
+                    carry.clear();
+                    if exit.is_none() && i + 1 < all.len() {
+                        carry = e.live;
+                        out.live.extend(e.jumped);
+                        continue;
+                    }
+                }
                 if exit == Some(Exit::Jump) && !switch {
                     out.jumped.extend(e.live);
                     out.jumped.extend(e.jumped);
@@ -307,6 +340,24 @@ impl<'t> Live<'_, '_, 't> {
             && !k.starts_with("el")
             && !k.starts_with("unless")
             && !k.starts_with("guard")
+    }
+
+    /// `break`가 없으면 다음 갈래로 이어지는 `switch`인가.
+    fn falls(&self, x: usize) -> bool {
+        self.is_switch(x)
+            && (matches!(
+                self.r.lang.name,
+                "javascript" | "typescript" | "tsx" | "c" | "cpp" | "objc" | "php"
+            ) || matches!(self.r.lang.name, "java" | "csharp" | "dart")
+                && self.arms(x).iter().all(|a| {
+                    matches!(
+                        self.kind(*a),
+                        "switch_block_statement_group"
+                            | "switch_section"
+                            | "switch_statement_case"
+                            | "switch_statement_default"
+                    )
+                }))
     }
 
     /// 갈래 가운데 하나는 꼭 도는가.

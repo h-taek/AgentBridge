@@ -1,0 +1,141 @@
+#### `&x`와 `*p`가 포인터를 만들고 푸는 것을 오버로드에서 본다
+== t.cpp
+void pick(int x) {}
+void pick(int* x) {}
+void use() { int x = 0; pick(&x); }
+void read(int* p) { pick(*p); }
+void ok(int* p) { pick(p); }
+== 기대
+t.cpp:use -> t.cpp:2
+t.cpp:read -> t.cpp:1
+t.cpp:ok -> t.cpp:2
+
+#### 포인터를 받는 것과 값을 받는 것을 가른다
+== a.cpp
+void f(int x) {}
+void f(int* x) {}
+void call_addr(int a) { f(&a); }
+void call_deref(int* p) { f(*p); }
+void call_val(int a) { f(a); }
+void call_ptr(int* p) { f(p); }
+== 기대
+a.cpp:call_addr -> a.cpp:2
+a.cpp:call_deref -> a.cpp:1
+a.cpp:call_val -> a.cpp:1
+a.cpp:call_ptr -> a.cpp:2
+
+#### C로 읽힌 머리말의 오버로드를 C++에서 부르면 인자로 가른다
+== main.cpp
+#include "math.h"
+void one() {
+    calc(1);
+}
+void two() {
+    calc(1.5);
+}
+== math.h
+inline int calc(int a) { return a; }
+inline double calc(double a) { return a; }
+== 기대
+main.cpp:one -> math.h:1
+main.cpp:two -> math.h:2
+
+#### `const`만 다른 두 메서드는 앞에 붙은 것을 모르면 추정이다
+== a.cpp
+struct Svc {
+    void ping() {}
+    void ping() const {}
+};
+struct Runner {
+    Svc* ptr_svc = nullptr;
+    void run() {
+        ptr_svc->ping();
+    }
+};
+== 기대
+a.cpp:run => 
+a.cpp:run -> a.cpp:2?
+
+#### `begin()`과 `begin() const`는 앞에 붙은 것이 바꿀 수 있는 것인지로 고른다
+== a.cpp
+class Set {
+ public:
+  int* begin() { return p; }
+  const int* begin() const { return p; }
+  void grow() { begin(); }
+  void look() const { begin(); }
+  int* p;
+};
+void one(Set* q) { q->begin(); }
+void two(const Set& q) { q.begin(); }
+void three() { Set s; s.begin(); }
+== 기대
+a.cpp:grow -> a.cpp:3
+a.cpp:look -> a.cpp:4
+a.cpp:one -> a.cpp:3
+a.cpp:two -> a.cpp:4
+a.cpp:three -> a.cpp:3
+
+#### `typedef struct tag { … } Name`의 두 이름은 한 타입이다
+== a.cpp
+struct Inner {
+    void work() {}
+};
+typedef struct outer_s {
+    Inner *in;
+} Outer;
+void use_typedef(Outer *o) {
+    o->in->work();
+}
+void use_tag(struct outer_s *o) {
+    o->in->work();
+}
+== 기대
+a.cpp:use_typedef -> a.cpp:2
+a.cpp:use_tag -> a.cpp:2
+
+#### 참조로 둔 필드(`A& a;`)의 타입을 읽는다
+== a.cpp
+struct Svc { void ping() {} };
+struct Runner {
+    Svc& ref_svc;
+    void run() { ref_svc.ping(); }
+};
+== 기대
+a.cpp:run -> a.cpp:1
+
+#### 글자 하나(`'x'`)는 글자를 받는 오버로드다
+== a.cpp
+#include <string>
+bool endsWith(const std::string& s, const std::string& suffix) { return true; }
+bool endsWith(const std::string& s, char suffix) { return true; }
+void test(const std::string& s) {
+    endsWith(s, '*');
+}
+== 기대
+a.cpp:test -> a.cpp:3
+
+#### 템플릿 매개변수는 이름이 같은 타입이 아니다
+== msg.cpp
+struct Msg { void run() {} };
+template <typename Msg> struct Queue { void each(Msg e) { e.run(); } };
+template <class Msg> void go(Msg e) { e.run(); }
+== 기대
+msg.cpp:each => 
+msg.cpp:go => 
+
+#### 여러 문법으로 묶은 이름은 바깥의 같은 이름이 아니다
+== a.cpp
+struct A { void run() {} };
+struct B { void run() {} };
+B item;
+void t01(M& m) { for (auto& [k, item] : m) { item.run(); } }
+void t02(M& m) { auto [k, item] = m; item.run(); }
+void t12(V& m) { auto f = [item = m.x()]() { item.run(); }; }
+void t13(V& m) { auto f = [&item = m]() { item.run(); }; }
+void t18(V& m) { A item[3]; item.run(); }
+void t25(A item[]) { item.run(); }
+void t26(A&... item) { item.run(); }
+void t29(V& m) { A **item = 0; item.run(); }
+== 기대
+a.cpp:t01 a.cpp:t02 a.cpp:t12 a.cpp:t13 a.cpp:t18 a.cpp:t25 a.cpp:t26 a.cpp:t29 !> a.cpp:2

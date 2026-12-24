@@ -1,0 +1,96 @@
+#### 형 인자를 적은 호출(`id[int](1)`)도 부르는 것이다
+== m.go
+package p
+func id[T any](x T) T { return x }
+func use() int { return id[int](1) }
+== 기대
+m.go:use -> m.go:2
+
+#### 파일 이름의 CPU(`_amd64`)도 대상이다
+== all.go
+package p
+func both(){pick()}
+== x_amd64.go
+package p
+func pick() {}
+== x_arm64.go
+package p
+func pick() {}
+== y_amd64.go
+package p
+func use(){pick()}
+== 기대
+y_amd64.go:use -> x_amd64.go:2
+all.go:both -> x_amd64.go:2, x_arm64.go:2
+
+#### 대상이 같은 파일의 함수를 부른다
+== bar_amd64.go
+package main
+func run() { archFn() }
+== foo_amd64.go
+package main
+func archFn() {}
+== foo_arm64.go
+package main
+func archFn() {}
+== 기대
+bar_amd64.go:run -> foo_amd64.go:2
+
+#### `x, ok := m[k]`의 x는 사전의 값이다
+== m.go
+package p
+type A interface { Ping() }
+func use(m map[string]A) {
+    x, ok := m["key"]
+    if ok { x.Ping() }
+}
+== 기대
+m.go:use -> m.go:2
+
+#### 여럿을 돌려주는 함수의 둘째 값도 안다
+== m.go
+package p
+type A struct{}
+type B struct{}
+func (A) Ping() {}
+func (B) Ping() {}
+func pair() (A, B) { return A{}, B{} }
+func use() {
+    x, y := pair()
+    x.Ping()
+    y.Ping()
+}
+== 기대
+m.go:use -> m.go:4, m.go:5, m.go:6
+
+#### 형 매개변수에 붙은 조건의 메서드를 부른다
+== key.go
+package p
+type Key struct{}
+func (k Key) Run() {}
+type Runner interface{ Run() }
+func Go[Key Runner](e Key) { e.Run() }
+== 기대
+key.go:Go -> key.go:4
+
+#### 여러 문법으로 묶은 이름은 바깥의 같은 이름이 아니다
+== a.go
+package p
+
+type A struct{ n *A }
+type B struct{}
+
+func (a *A) Run() {}
+func (b *B) Run() {}
+
+var item = &B{}
+
+func t06(c chan *A) { select { case item := <-c: item.Run() } }
+func t07(c chan *A) { select { case item, ok := <-c: _ = ok; item.Run() } }
+func t08(c chan *A) { for item := range c { item.Run() } }
+func t12() (item *A) { item.Run(); return }
+func t13(item ...*A) { item.Run() }
+func t17(o any) { const item = 1; item.Run() }
+== 기대
+a.go:t06 a.go:t07 a.go:t08 a.go:t12 a.go:t13 a.go:t17 !> a.go:7
+a.go:t12 +> a.go:6

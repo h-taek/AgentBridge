@@ -28,7 +28,7 @@
 (function_signature return_type: (_) @returns)
 (return_statement (_) @ret)
 (optional_formal_parameters (formal_parameter) @optional)
-(for_statement (type)? @type name: (identifier) @var value: (_) @value.item)
+(for_statement (type)? @type name: (identifier) @var value: (_) @value.each)
 (extension_type_representation type: (_) @type name: (identifier) @field)
 (try_statement (type) @type . (catch_clause exception: (identifier) @var))
 (cascade . (_) @recv (cascade_section (cascade_call_expression property: (identifier) @call)))
@@ -43,3 +43,6 @@
 (new_expression type: (type . (type_identifier) @call .))
 (new_expression type: (type . (type_identifier) @recv . (type_identifier) @call .))
 (extension_declaration !name class: (_) @name @ext) @scope
+(formal_parameter_list (formal_parameter . (identifier) @param .))
+(formal_parameter_list (optional_formal_parameters (formal_parameter . (identifier) @param .)))
+(call_expression function: (member_expression . "super" @recv property: (identifier) @call))

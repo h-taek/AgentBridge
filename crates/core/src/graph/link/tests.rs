@@ -2,6 +2,15 @@ use super::*;
 use crate::graph::lang::resolve::{is_manifest, lang_of};
 use crate::graph::lang::{extract, lang_named};
 
+fn facts_of(path: &str, src: &str) -> FileFacts {
+    let facts = extract(lang_of(path).unwrap(), path, src);
+    FileFacts {
+        path: path.into(),
+        lang: lang_named(&facts.lang).unwrap(),
+        facts,
+    }
+}
+
 /// 관계를 `파일:이름 -> 파일:이름`으로. 추정이면 `?`를 붙인다. import는 뺀다.
 fn edges(sources: &[(&str, &str)]) -> Vec<String> {
     edges_with(sources, false)
@@ -10,17 +19,7 @@ fn edges(sources: &[(&str, &str)]) -> Vec<String> {
 /// `lines`면 부른 정의의 줄까지 붙인다. 이름이 같은 것이 여럿일 때 쓴다.
 fn edges_with(sources: &[(&str, &str)], lines: bool) -> Vec<String> {
     let (manifests, code): (Vec<_>, Vec<_>) = sources.iter().partition(|(p, _)| is_manifest(p));
-    let files: Vec<FileFacts> = code
-        .iter()
-        .map(|(p, s)| {
-            let facts = extract(lang_of(p).unwrap(), p, s);
-            FileFacts {
-                path: (*p).into(),
-                lang: lang_named(&facts.lang).unwrap(),
-                facts,
-            }
-        })
-        .collect();
+    let files: Vec<FileFacts> = code.iter().map(|(p, s)| facts_of(p, s)).collect();
     let manifests: Vec<_> = manifests
         .iter()
         .map(|(p, s)| ((*p).to_owned(), (*s).to_owned()))
@@ -83,6 +82,85 @@ fn same(all: &[String], caller: &str, want: &[&str]) {
     got.sort_unstable();
     want.sort_unstable();
     assert_eq!(got, want, "{caller}\n전체: {all:#?}");
+}
+
+/// `cases/`의 언어별 사례. `#### 지키는 것`, `== 파일`마다 소스, `== 기대`마다 `파일:함수 …`과 부르는 정의의 `파일:줄`이다.
+/// `->`는 전부(추정은 `?`), `=>`는 확실한 것 전부, `+>`는 확실한 것에 들어 있음, `!>`는 확실한 것에 없음.
+/// 함수 대신 `파일@줄`이면 그 줄에서 부른 것이다.
+#[test]
+fn reviewed_cases() {
+    let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/src/graph/link/cases");
+    let mut wrong = Vec::new();
+    for entry in std::fs::read_dir(dir).unwrap() {
+        let path = entry.unwrap().path();
+        let text = std::fs::read_to_string(&path).unwrap();
+        let lang = path.file_stem().unwrap().to_string_lossy().into_owned();
+        for case in text.split("\n#### ") {
+            let title = case.lines().next().unwrap().trim_start_matches("#### ");
+            let mut parts: Vec<(&str, &str)> = case
+                .split("\n== ")
+                .skip(1)
+                .map(|p| p.split_once('\n').unwrap())
+                .collect();
+            let (_, wants) = parts.pop().unwrap();
+            let calls = calls_by_line(&parts);
+            for want in wants.lines().filter(|l| !l.trim().is_empty()) {
+                let words: Vec<&str> = want.split_whitespace().collect();
+                let at = words
+                    .iter()
+                    .position(|w| w.ends_with("->") || w.ends_with('>'))
+                    .unwrap();
+                let targets: Vec<&str> = words[at + 1..]
+                    .iter()
+                    .map(|w| w.trim_end_matches(','))
+                    .collect();
+                for caller in &words[..at] {
+                    let got: Vec<&str> = calls
+                        .iter()
+                        .filter(|(name, line, _)| name == caller || line == caller)
+                        .map(|(_, _, to)| to.as_str())
+                        .collect::<BTreeSet<_>>()
+                        .into_iter()
+                        .collect();
+                    let sure: Vec<&str> =
+                        got.iter().copied().filter(|t| !t.ends_with('?')).collect();
+                    let ok = match words[at] {
+                        "->" => got == targets,
+                        "=>" => sure == targets,
+                        "+>" => targets.iter().all(|t| sure.contains(t)),
+                        _ => !targets.iter().any(|t| sure.contains(t)),
+                    };
+                    if !ok {
+                        wrong.push(format!(
+                            "{lang}: {title}\n  {caller} {} {targets:?}, 나온 것 {got:?}",
+                            words[at]
+                        ));
+                    }
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// 호출마다 (`파일:부르는 함수`, `파일@부르는 줄`, `파일:정의의 줄`). 추정이면 `?`를 붙인다.
+fn calls_by_line(sources: &[(&str, &str)]) -> Vec<(String, String, String)> {
+    let files: Vec<FileFacts> = sources.iter().map(|(p, s)| facts_of(p, s)).collect();
+    link(&files, &[])
+        .into_iter()
+        .filter(|e| e.kind == EdgeKind::Call)
+        .map(|e| {
+            let from = &files[e.from.0];
+            let caller = e.from.1.map_or("", |d| from.facts.defs[d].name.as_str());
+            let to = &files[e.to.0];
+            let line = e.to.1.map_or(0, |d| to.facts.defs[d].line);
+            (
+                format!("{}:{caller}", from.path),
+                format!("{}@{}", from.path, e.line),
+                format!("{}:{line}{}", to.path, if e.certain { "" } else { "?" }),
+            )
+        })
+        .collect()
 }
 
 /// 만드는 곳(main)과 쓰는 곳(clean)과 정의(log)가 서로 다른 파일이다. `append`는 언어의 기본 함수와 이름이 같다.
@@ -709,7 +787,7 @@ fn package_wide_visibility() {
             ),
         ],
         "test/T.scala:T.go",
-        &["src/Ops.scala:exists"],
+        &["src/Ops.scala:exists.apply"],
     );
     // 같은 이름공간의 것이 `using`으로 들여온 것보다 앞선다.
     check(
@@ -1272,9 +1350,13 @@ fn names_bound_inside_a_function_hide_outer_ones() {
     check_lines(
         &src,
         "src/main/kotlin/p/Use.kt:forDestructure",
-        &["src/main/kotlin/p/Types.kt:Car.drive:9?"],
+        &["src/main/kotlin/p/Types.kt:Car.drive:9"],
     );
-    check_lines(&src, "src/main/kotlin/p/Use.kt:lambdaDestructure", &[]);
+    check_lines(
+        &src,
+        "src/main/kotlin/p/Use.kt:lambdaDestructure",
+        &["src/main/kotlin/p/Types.kt:Engine.ignite:3"],
+    );
     check_lines(
         &src,
         "src/main/kotlin/p/Use.kt:elvis",

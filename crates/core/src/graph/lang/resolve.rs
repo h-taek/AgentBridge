@@ -625,9 +625,9 @@ impl Layout {
             (least..=segs.len()).rev().find_map(|n| {
                 let base = join(root, &segs[..n].join("/"));
                 let hit = [
+                    join(&base, "__init__.py"),
                     format!("{base}.py"),
                     format!("{base}.pyi"),
-                    join(&base, "__init__.py"),
                 ];
                 let files = self.first(hit);
                 (!files.is_empty()).then(|| Target {
@@ -754,6 +754,11 @@ impl Layout {
                 rest: owned(&segs[n..]),
             })
         })
+    }
+
+    /// 두 파일이 한 크레이트에 있는가.
+    pub fn rust_same(&self, a: &str, b: &str) -> bool {
+        self.rust_module(a).0 == self.rust_module(b).0
     }
 
     /// `child`가 `file` 모듈의 안쪽 모듈인가. 안쪽에서는 비공개로 들여온 것도 보인다.

@@ -1,0 +1,89 @@
+#### 넘긴 람다와 고리가 받는 값의 타입을 안다
+== a.kt
+class Car {
+fun drive() {}
+}
+class Bike {
+fun drive() {}
+}
+fun one(c: List<Car>) { c.forEach { x -> x.drive() } }
+fun itt(c: List<Car>) { c.forEach { it.drive() } }
+fun pair(c: Map<String, Car>) { c.forEach { (n, x) -> x.drive() } }
+fun loop(c: Map<String, Car>) { for ((n, x) in c) { x.drive() } }
+fun chain(c: List<Car>) { c.filter { y -> y != null }.forEach { x -> x.drive() } }
+fun mapped(c: List<Bike>) { c.map { Car() }.forEach { x -> x.drive() } }
+fun ours(f: (Car) -> Unit) {}
+fun decl() { ours { x -> x.drive() } }
+fun scope(c: Car) { c.also { it.drive() } }
+== 기대
+a.kt:one -> a.kt:2
+a.kt:itt -> a.kt:2
+a.kt:pair -> a.kt:2
+a.kt:loop -> a.kt:2
+a.kt:chain -> a.kt:2
+a.kt:scope -> a.kt:2
+a.kt:mapped -> a.kt:1, a.kt:2
+a.kt:decl -> a.kt:13, a.kt:2
+
+#### 이름이 같은 인터페이스와 함수 가운데 부를 수 있는 것은 함수다
+== M.kt
+interface Box<T>
+class Impl<T> : Box<T>
+fun <T> Box(n: Int = 0): Box<T> = Impl<T>()
+fun runIt() = Box<Int>()
+== 기대
+M.kt:runIt -> M.kt:3
+
+#### 다시 대입한 변수는 마지막 값의 타입이다
+== M.kt
+interface T {
+    fun ping()
+}
+class A : T {
+    override fun ping() {}
+}
+class B : T {
+    override fun ping() {}
+}
+fun runIt() {
+    var x: T = A()
+    x = B()
+    x.ping()
+}
+== 기대
+M.kt:runIt -> M.kt:4, M.kt:7, M.kt:8
+
+#### `suspend T.() -> Unit`인 람다 안에서는 T의 메서드가 먼저다
+== M.kt
+class Scope {
+    fun ping() {}
+}
+fun check(block: suspend Scope.() -> Unit) {}
+class Test {
+    fun ping() {}
+    fun runIt() { check { ping() } }
+}
+== 기대
+M.kt:runIt -> M.kt:2, M.kt:4
+
+#### 형 매개변수는 이름이 같은 타입이 아니다
+== Node.kt
+package p
+class Node { fun run() {} }
+class Tree<Node>(val root: Node) { fun each(e: Node) { e.run() } }
+fun <Node> go(e: Node) { e.run() }
+== 기대
+Node.kt:each => 
+Node.kt:go => 
+
+#### 모르는 인자가 있으면 기본값 있는 오버로드를 확실하다고 하지 않는다
+== main.kt
+package p
+class Y
+class KO {
+    fun send(a: String, urgent: Boolean = false) {}
+    fun send(a: String, to: Y, urgent: Boolean = false) {} // L5
+    fun n(f: () -> Y) { send("a", f()) }
+}
+== 기대
+main.kt:n => 

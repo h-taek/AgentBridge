@@ -17,7 +17,14 @@ pub(super) fn read(how: Imports, n: Node, src: &[u8], out: &mut Vec<Import>) {
         Imports::Package => r.package(n, out),
         Imports::Lua => {
             let local = r.assigned_name(n, "assignment_statement");
-            out.push(r.import(unquote(r.text(n)), local, None));
+            // `require("m").f`에서 받은 것은 모듈이 아니라 f다.
+            let call = n.parent().and_then(|a| a.parent());
+            let item = call
+                .and_then(|c| c.parent())
+                .filter(|p| p.kind() == "dot_index_expression")
+                .and_then(|p| r.field(p, "field"))
+                .filter(|_| local.is_some());
+            out.push(r.import(unquote(r.text(n)), local, item.map(str::to_owned)));
         }
         Imports::Swift => {
             let t = r.text(n);
@@ -259,6 +266,7 @@ impl<'s> Reader<'s> {
                 }
                 out.push(Import {
                     file,
+                    public,
                     ..self.import(format!("self::{name}"), Some(name.into()), None)
                 });
             }

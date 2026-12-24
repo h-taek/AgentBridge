@@ -103,18 +103,22 @@ fn ignored_hidden_and_damaged() {
         ("d.sh", "echo\n"),
         ("e.txt", "x\n"),
     ]);
-    r.write("min.js", &"function a(){b()};".repeat(400));
+    let min = "if(a){b(c);d=e(f)}";
+    r.write("min.js", &min.repeat(400));
+    // 줄을 나눠 적었어도 줄인 것이다.
+    r.write("wrapped.js", &format!("{}\n", min.repeat(6)).repeat(80));
     // 긴 데이터 한 줄이 있어도 사람이 쓴 코드다.
     r.write(
         "table.py",
         &format!("T = [{}]\ndef f(): pass\n", "123, ".repeat(500)),
     );
+    r.write("box.h", "class Box { int f(); };\n");
     // 깨진 색인은 지우고 새로 만든다.
     std::fs::write(r.0.path().join("i.sqlite"), "깨진 파일".repeat(200)).unwrap();
     r.index("i.sqlite", &[]);
     let c = Connection::open(r.0.path().join("i.sqlite")).unwrap();
     let files: Vec<String> = c
-        .prepare("SELECT path || ' ' || state FROM files ORDER BY path")
+        .prepare("SELECT path || ' ' || lang || ' ' || state FROM files ORDER BY path")
         .unwrap()
         .query_map([], |r| r.get(0))
         .unwrap()
@@ -123,10 +127,12 @@ fn ignored_hidden_and_damaged() {
     assert_eq!(
         files,
         [
-            "a.py parsed",
-            "d.sh plain",
-            "min.js plain",
-            "table.py parsed"
+            "a.py python parsed",
+            "box.h cpp parsed",
+            "d.sh shell plain",
+            "min.js javascript plain",
+            "table.py python parsed",
+            "wrapped.js javascript plain"
         ]
     );
 }

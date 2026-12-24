@@ -26,3 +26,4 @@
 (using_directive (using_alias (user_defined_type (identifier) @lib)) source: (_) @lib.type)
 (user_defined_type_definition name: (identifier) @name) @def.struct
 (struct_member type: (_) @type name: (identifier) @field)
+(modifier_invocation . (identifier) @call)

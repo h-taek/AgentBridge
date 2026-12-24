@@ -1,0 +1,85 @@
+#### 고리와 람다가 받는 값의 타입을 안다
+== a.py
+class Car:
+    def drive(self): pass
+class Bike:
+    def drive(self): pass
+def items(c: dict[str, Car]):
+    for n, x in c.items():
+        x.drive()
+def values(c: dict[str, Car]):
+    for x in c.values():
+        x.drive()
+def lam(c: list[Car]):
+    list(map(lambda x: x.drive(), c))
+def enum(c: list[Car]):
+    for i, x in enumerate(c):
+        x.drive()
+== 기대
+a.py:items -> a.py:2
+a.py:values -> a.py:2
+a.py:lam -> a.py:2
+a.py:enum -> a.py:2
+
+#### `Base[str]`을 상속해도 Base의 메서드를 쓴다
+== m.py
+from typing import Generic, TypeVar
+T = TypeVar("T")
+class Base(Generic[T]):
+    @classmethod
+    def ask(cls): pass
+class Child(Base[str]): pass
+def run(): Child.ask()
+== 기대
+m.py:run -> m.py:5
+
+#### `a.py`보다 `a/__init__.py`가 먼저다
+== a.py
+def work(): pass
+== a/__init__.py
+def work(): pass
+== m.py
+import a
+a.work()
+== 기대
+m.py: -> a/__init__.py:1
+
+#### `case A() as x`의 x는 바깥의 x가 아니다
+== main.py
+class PA:
+    def run(self): pass
+class PB:
+    def run(self): pass
+item = PB()
+def m7(o):
+    match o:
+        case PA() as item: item.run()
+== 기대
+main.py:m7 -> main.py:2
+
+#### 여러 문법으로 묶은 이름은 바깥의 같은 이름이 아니다
+== a.py
+class A:
+    def run(self): pass
+class B:
+    def run(self): pass
+item = B()
+def t06(xs):
+    a, *item = xs; item.run()
+def t09(o):
+    match o:
+        case A() as item: item.run()
+def t14(o):
+    match o:
+        case [a, *item]: item.run()
+def t15(o):
+    match o:
+        case {"k": 1, **item}: item.run()
+def t25(xs): return (lambda *item: item.run())(xs)
+def t26(xs): return (lambda a, item=1: item.run())(xs)
+def t33(o):
+    match o:
+        case A() | item: item.run()
+== 기대
+a.py:t06 a.py:t09 a.py:t14 a.py:t15 a.py:t25 a.py:t26 a.py:t33 !> a.py:4
+a.py:t09 +> a.py:2

@@ -17,10 +17,10 @@ const UNIX: &[&str] = &[
     "illumos",
     "aix",
 ];
-const OTHER: &[&str] = &["windows", "wasm", "js", "wasip1", "plan9"];
+const OTHER: &[&str] = &["windows", "js", "wasip1", "plan9"];
 const ARCH: &[&str] = &[
     "amd64", "386", "arm", "arm64", "wasm", "riscv64", "ppc64", "ppc64le", "s390x", "mips",
-    "mipsle", "mips64", "mips64le", "loong64",
+    "mipsle", "mips64", "mips64le", "loong64", "x86", "x86_64", "aarch64", "wasm32", "wasm64",
 ];
 
 #[derive(Debug, PartialEq)]
@@ -32,21 +32,24 @@ enum Cfg {
 }
 
 impl Cfg {
-    /// 이 운영체제에서 참인가. 운영체제로 정해지지 않으면 `None`.
+    /// 이 운영체제(또는 CPU)에서 참인가. 그것으로 정해지지 않으면 `None`.
     fn on(&self, os: &str) -> Option<bool> {
         match self {
             Cfg::Atom(a) => {
                 let a = match a
                     .strip_prefix("target_os=")
                     .or(a.strip_prefix("target_family="))
+                    .or(a.strip_prefix("target_arch="))
                 {
                     Some("macos") => "darwin",
                     Some(x) => x,
                     None => a.as_str(),
                 };
+                let cpu = ARCH.contains(&os);
                 match a {
-                    "unix" => Some(UNIX.contains(&os)),
-                    _ if UNIX.contains(&a) || OTHER.contains(&a) => Some(a == os),
+                    "unix" if !cpu => Some(UNIX.contains(&os)),
+                    _ if !cpu && (UNIX.contains(&a) || OTHER.contains(&a)) => Some(a == os),
+                    _ if cpu && ARCH.contains(&a) => Some(a == os),
                     _ => None,
                 }
             }
@@ -85,7 +88,7 @@ pub(in crate::graph) fn apart(a: &str, b: &str) -> bool {
         return false;
     };
     let possible = |os: &&&str| a.on(os) != Some(false) && b.on(os) != Some(false);
-    if !UNIX.iter().chain(OTHER).any(|os| possible(&os)) {
+    if !UNIX.iter().chain(OTHER).any(|os| possible(&os)) || !ARCH.iter().any(|a| possible(&a)) {
         return true;
     }
     let (mut x, mut y) = (Vec::new(), Vec::new());
@@ -220,10 +223,12 @@ pub(super) fn of_file(lang: &Lang, path: &str, src: &str) -> Option<String> {
             let name = name.strip_suffix("_test").unwrap_or(name);
             let mut tail: Vec<&str> = name.split('_').skip(1).collect();
             let known = |w: &str| UNIX.contains(&w) || OTHER.contains(&w);
-            if tail.last().is_some_and(|w| ARCH.contains(w) && !known(w)) {
+            let cpu = tail.last().copied().filter(|w| ARCH.contains(w));
+            if cpu.is_some() {
                 tail.pop();
             }
-            both(build, tail.last().copied().filter(|w| known(w)))
+            let os = tail.last().copied().filter(|w| known(w));
+            both(build, both(os, cpu).as_deref())
         }
         "rust" => src
             .lines()
@@ -239,7 +244,7 @@ pub(super) fn of_item(shape: &Shape, n: Node, src: &[u8]) -> Option<String> {
     let mut out: Option<String> = None;
     let mut at = Some(n);
     while let Some(x) = at {
-        if x.kind().ends_with("_item") {
+        if x.kind().ends_with("_item") || x.kind() == "macro_definition" {
             let mut before = x.prev_named_sibling();
             while let Some(a) = before.filter(|b| {
                 matches!(

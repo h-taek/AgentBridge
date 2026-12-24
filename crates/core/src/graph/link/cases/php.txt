@@ -1,0 +1,74 @@
+#### 넘긴 람다와 고리가 받는 값의 타입을 안다
+== a.php
+<?php
+class Car {
+function drive() {}
+}
+class Bike {
+function drive() {}
+}
+function one() { $c = [new Car()]; array_map(function ($x) { $x->drive(); }, $c); }
+function loop() { $c = ['a' => new Car()]; foreach ($c as $n => $x) { $x->drive(); } }
+== 기대
+a.php:one -> a.php:2, a.php:3
+a.php:loop -> a.php:2, a.php:3
+
+#### 들여온 이름공간 아래의 이름(`Expr\\BinaryOp\\Plus`)을 푼다
+== lib/Node/Expr/BinaryOp/Plus.php
+<?php
+namespace P\Node\Expr\BinaryOp;
+class Plus { static function make() {} function run() {} }
+== lib/Node/Expr/Call.php
+<?php
+namespace P\Node\Expr;
+class Call { static function make() {} }
+== lib/Parser.php
+<?php
+namespace P;
+use P\Node;
+use P\Node\Expr;
+class Parser {
+    function a() { return new Expr\Call(); }
+    function b() { return new Expr\BinaryOp\Plus(); }
+    function c() { Expr\BinaryOp\Plus::make(); }
+    function d() { return new Node\Expr\BinaryOp\Plus(); }
+    function e() { return new \P\Node\Expr\BinaryOp\Plus(); }
+    function f() { $x = new Node\Expr\Call(); }
+    function g(Expr\BinaryOp\Plus $p) { $p->run(); }
+}
+== 기대
+lib/Parser.php:b -> lib/Node/Expr/BinaryOp/Plus.php:3
+lib/Parser.php:c -> lib/Node/Expr/BinaryOp/Plus.php:3
+lib/Parser.php:g -> lib/Node/Expr/BinaryOp/Plus.php:3
+
+#### 타입 없이 선언한 프로퍼티는 넣은 값의 타입이다
+== main.php
+<?php
+namespace App;
+use Ext\Client;
+class Stub implements Client {
+    private $actual;
+    private Client $typed;
+    function __construct(Client $c) { $this->actual = $c; $this->typed = $c; }
+    function send($x) { return $this->actual->send($x); }
+    function post($x) { return $this->typed->post($x); }
+    function put(Client $k) { return $k->put(1); }
+}
+== 기대
+main.php:send -> 
+main.php:post -> 
+main.php:put -> 
+
+#### 풀어 받은 이름은 그 자리의 원소다
+== a.php
+<?php
+class A {
+  function run() {} }
+class B {
+  function run() {} }
+function u() {
+  [$p, $q] = [new A(), new B()];
+  $q->run();
+}
+== 기대
+a.php:u -> a.php:2, a.php:4, a.php:5

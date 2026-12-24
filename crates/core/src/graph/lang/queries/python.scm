@@ -1,6 +1,7 @@
 (function_definition name: (identifier) @name) @def.function
 (class_definition name: (identifier) @name) @def.class
 (class_definition superclasses: (argument_list [(identifier) (attribute)] @extends))
+(class_definition superclasses: (argument_list (subscript value: [(identifier) (attribute)] @extends)))
 (call function: (identifier) @call)
 (call function: (attribute object: (_) @recv attribute: (identifier) @call))
 (import_statement) @import
@@ -10,8 +11,8 @@
 (assignment left: (identifier) @assign type: (_)? @type right: (_)? @value)
 ((assignment left: (attribute object: (identifier) @_s attribute: (identifier) @field) type: (_)? @type right: (_)? @value) (#eq? @_s "self"))
 (as_pattern (_) @value alias: (as_pattern_target (identifier) @assign))
-(for_statement left: (identifier) @var right: (_) @value.item)
-(for_in_clause left: (identifier) @var right: (_) @value.item)
+(for_statement left: (identifier) @var right: (_) @value.each)
+(for_in_clause left: (identifier) @var right: (_) @value.each)
 ((decorated_definition (decorator) @static definition: (function_definition name: (identifier) @name) @def.function) (#match? @static "staticmethod|classmethod"))
 (parameters (identifier) @param)
 (parameters (typed_parameter . (identifier) @param type: (_) @type))
@@ -21,11 +22,11 @@
 (function_definition return_type: (_) @returns)
 (return_statement (_) @ret)
 (assignment left: (pattern_list) @assigns right: (_) @values)
-(for_statement left: (pattern_list (identifier) @var) right: (_) @value.unknown)
+(for_statement left: [(pattern_list (identifier) @var.part) (tuple_pattern (identifier) @var.part)] right: (_) @value.each)
 (parameters (list_splat_pattern (identifier) @param) @optional)
 (parameters (dictionary_splat_pattern (identifier) @param) @optional)
 (except_clause value: (as_pattern [(identifier) (attribute)] @type alias: (as_pattern_target (identifier) @var)))
-(for_in_clause left: (pattern_list (identifier) @var) right: (_) @value.unknown)
+(for_in_clause left: [(pattern_list (identifier) @var.part) (tuple_pattern (identifier) @var.part)] right: (_) @value.each)
 (tuple_pattern (identifier) @var)
 (list_pattern (identifier) @var)
 (as_pattern_target (tuple (identifier) @var))

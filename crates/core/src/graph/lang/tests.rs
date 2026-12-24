@@ -47,8 +47,8 @@ fn show_expr(x: &Extracted, e: &Expr) -> String {
         Expr::Import(i, _) => x.imports[*i].path.clone(),
         Expr::Object(k) => k.clone(),
         Expr::Field(e, n) => format!("{}.{n}", show_expr(x, e)),
-        Expr::Inner(e) | Expr::Item(e) | Expr::Part(e, _) => show_expr(x, e),
-        Expr::Either(all) | Expr::List(all) => all
+        Expr::Inner(e) | Expr::Item(e) | Expr::Each(e) | Expr::Part(e, _) => show_expr(x, e),
+        Expr::Either(all) | Expr::List(all) | Expr::Map(all) | Expr::Tuple(all) => all
             .iter()
             .map(|e| show_expr(x, e))
             .collect::<Vec<_>>()
@@ -57,6 +57,7 @@ fn show_expr(x: &Extracted, e: &Expr) -> String {
             .iter()
             .map(|i| format!("{}{{}}", x.refs[*i].name))
             .collect(),
+        Expr::Handed(c, ..) => format!("{}{{}}", x.refs[*c].name),
         Expr::Call(i) => format!("{}()", x.refs[*i].name),
     }
 }
@@ -662,4 +663,29 @@ fn resolves_file_paths() {
     );
     assert_eq!(resolve(&l, "s/t/b.sol", "../a.sol"), "s/a.sol");
     assert_eq!(resolve(&l, "s/b.sol", "../../a.sol"), "-");
+}
+
+/// 끝없이 이은 식 하나 때문에 파일 전체의 뽑기가 길이의 제곱으로 느려진다. 그 식만 건너뛴다.
+#[test]
+fn an_endless_expression_is_skipped() {
+    let src = format!(
+        "function f() {{ return a(){}; }}\nfunction g() {{ b(); }}\n",
+        "\n    .c()".repeat(4000)
+    );
+    let x = extract(lang_of("a.js").unwrap(), "a.js", &src);
+    let calls: Vec<&str> = x.refs.iter().map(|r| r.name.as_str()).collect();
+    assert_eq!(calls, ["b"]);
+    assert_eq!(x.defs.len(), 2);
+}
+
+/// C++ 헤더에 `#ifdef __OBJC__`로 Objective-C를 조금 적었다고 Objective-C로 읽으면 메서드 정의가 호출이 된다.
+#[test]
+fn a_header_is_read_as_the_language_that_fits() {
+    let lang = |src: &str| extract(lang_of("a.h").unwrap(), "a.h", src).lang;
+    let cpp = "#ifdef __OBJC__\n#import <objc/runtime.h>\n@protocol Fixture\n@end\n#endif\n\
+               namespace n {\nclass A {\npublic:\n  template <typename T> A& set(T v) { return *this; }\n};\n}\n";
+    assert_eq!(lang(cpp), "cpp");
+    assert_eq!(lang("#import \"b.h\"\nvoid f(void);\n"), "objc");
+    let c = "#ifdef __cplusplus\nextern \"C\" {\n#endif\nint f(int class);\n#ifdef __cplusplus\n}\n#endif\n";
+    assert_eq!(lang(c), "c");
 }

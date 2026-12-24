@@ -1,0 +1,119 @@
+#### 클로저와 고리가 받는 값의 타입을 안다
+== a.swift
+class Car {
+func drive() {}
+}
+class Bike {
+func drive() {}
+}
+func one(c: [Car]) { c.forEach { x in x.drive() } }
+func dollar(c: [Car]) { c.forEach { $0.drive() } }
+func pair(c: [String: Car]) { for (n, x) in c { x.drive() } }
+== 기대
+a.swift:one -> a.swift:2
+a.swift:dollar -> a.swift:2
+a.swift:pair -> a.swift:2
+
+#### 형 매개변수는 이름이 같은 타입이 아니다
+== Element.swift
+struct Element { func run() {} }
+struct Stack<Element> {
+    var items: [Element] = []
+    func each(e: Element) { e.run() }
+}
+func apply<Element>(_ e: Element) { e.run() }
+protocol Runner { func run() }
+func go<Element: Runner>(_ e: Element) { e.run() }
+== 기대
+Element.swift:each => 
+Element.swift:apply => 
+Element.swift:go -> Element.swift:7
+
+#### `if let`과 `case let`으로 묶은 이름은 같은 이름의 프로퍼티가 아니다
+== Cases.swift
+class S1 {
+    var item: B = B()
+    func g1(o: A?) {
+        guard let item = o else { return }
+        item.run()
+    }
+    func g2(o: A?) {
+        if let item = o {
+            item.run()
+        }
+    }
+    func m1(xs: [A]) { xs.forEach { item in item.run() } }
+    func m2(xs: [A]) { xs.forEach { (item: A) in item.run() } }
+    func m4(w: Wrap) { switch w { case .one(let item): item.run(); default: break } }
+    func m5(o: Any) { if case let item as A = o { item.run() } }
+    func m7() { let (item, n) = (A(), 1); item.run() }
+    func m8(d: [String: A]) { for (k, item) in d { item.run() } }
+    func m9(it: AnyIterator<A>) { while let item = it.next() { item.run() } }
+}
+== Types.swift
+class A { func run() {} ; func next() -> A { return self } }
+class B { func run() {} }
+enum Wrap { case one(A); case two(B) }
+== 기대
+Cases.swift:g1 -> Types.swift:1
+Cases.swift:g2 -> Types.swift:1
+Cases.swift:m1 -> Types.swift:1
+Cases.swift:m2 -> Types.swift:1
+Cases.swift:m4 -> Types.swift:1
+Cases.swift:m5 -> Types.swift:1
+Cases.swift:m7 -> Types.swift:1
+Cases.swift:m8 -> Types.swift:1
+Cases.swift:m9 => Types.swift:1
+
+#### 배열과 사전 리터럴의 원소를 안다
+== a.swift
+class A {
+    func run() {}
+}
+func l(a: A) { let arr = [a]; arr[0].run() }
+func d(a: A) { let m = ["k": a]; m["k"]?.run() }
+== 기대
+a.swift:l -> a.swift:2
+a.swift:d -> a.swift:2
+
+#### 여러 문법으로 묶은 이름은 바깥의 같은 이름이 아니다
+== a.swift
+class A { func run() {} ; func next() -> A? { return self } }
+class B { func run() {} }
+enum W { case one(A); case two(Int, A); case nm(v: A) }
+class S {
+    var item: B = B()
+    func t01(o: A?) { guard let item = o else { return }; item.run() }
+    func t02(o: A?) { if let item = o { item.run() } }
+    func t03(o: A?) { if let a = o, let item = a.next() { item.run() } }
+    func t04(o: Any) { if let item = o as? A { item.run() } }
+    func t06(xs: [A]) { xs.forEach { item in item.run() } }
+    func t07(xs: [A]) { xs.forEach { (item: A) in item.run() } }
+    func t08(xs: [A]) { xs.reduce(0) { a, item in item.run() } }
+    func t09(w: W) { switch w { case .one(let item): item.run(); default: break } }
+    func t10(w: W) { switch w { case let .one(item): item.run(); default: break } }
+    func t11(w: W) { switch w { case .two(_, let item): item.run(); default: break } }
+    func t12(w: W) { switch w { case let .two(a, item): item.run(); default: break } }
+    func t13(w: W) { switch w { case .nm(v: let item): item.run(); default: break } }
+    func t14(w: W) { if case .one(let item) = w { item.run() } }
+    func t15(w: W) { if case let .one(item) = w { item.run() } }
+    func t16(w: W) { guard case .one(let item) = w else { return }; item.run() }
+    func t17(o: Any) { if case let item as A = o { item.run() } }
+    func t18(o: Any) { switch o { case let item as A: item.run(); default: break } }
+    func t19() { let (item, n) = (A(), 1); item.run() }
+    func t20() { let (n, (m, item)) = (1, (2, A())); item.run() }
+    func t21(d: [String: A]) { for (k, item) in d { item.run() } }
+    func t22(d: [A]) { for (i, item) in d.enumerated() { item.run() } }
+    func t23(ws: [W]) { for case .one(let item) in ws { item.run() } }
+    func t24(ws: [W]) { for case let .one(item) in ws { item.run() } }
+    func t26(it: A) { while let item = it.next() { item.run() } }
+    func t27() { do { try x() } catch let item { item.run() } }
+    func t32(o: Any) { switch o { case let (a, item): item.run(); default: break } }
+    func t33(o: Any) { switch o { case let item where item.x: item.run(); default: break } }
+    func t34(o: A?) { if var item = o { item.run() } }
+    func t36(o: A) { xs.map { [weak o] item -> Int in item.run() } }
+    func t40(o: A) { xs.forEach { (k, item) in item.run() } }
+}
+== 기대
+a.swift:t01 a.swift:t02 a.swift:t03 a.swift:t04 a.swift:t06 a.swift:t07 a.swift:t08 a.swift:t09 a.swift:t10 a.swift:t11 a.swift:t12 a.swift:t13 a.swift:t14 a.swift:t15 a.swift:t16 a.swift:t17 a.swift:t18 a.swift:t19 a.swift:t20 a.swift:t21 a.swift:t22 a.swift:t23 a.swift:t24 a.swift:t26 a.swift:t27 a.swift:t32 a.swift:t33 a.swift:t34 a.swift:t36 a.swift:t40 !> a.swift:2
+a.swift:t01 a.swift:t02 a.swift:t03 a.swift:t04 a.swift:t06 a.swift:t07 a.swift:t08 a.swift:t09 a.swift:t10 a.swift:t11 a.swift:t12 a.swift:t13 a.swift:t14 a.swift:t15 a.swift:t16 a.swift:t17 a.swift:t18 a.swift:t19 a.swift:t20 a.swift:t21 a.swift:t22 a.swift:t26 a.swift:t34 +> a.swift:1

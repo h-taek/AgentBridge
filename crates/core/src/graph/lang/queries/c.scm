@@ -32,3 +32,6 @@
 (declaration declarator: (function_declarator declarator: (parenthesized_declarator (pointer_declarator declarator: (identifier) @var))))
 ((parameter_declaration type: (_) @type !declarator) @param.unnamed (#not-eq? @type "void"))
 (parameter_declaration type: (_) @type declarator: [(abstract_pointer_declarator) (abstract_function_declarator) (abstract_array_declarator)]) @param.unnamed
+(declaration declarator: (function_declarator declarator: (identifier) @declares))
+(declaration declarator: (pointer_declarator declarator: (function_declarator declarator: (identifier) @declares)))
+(declaration declarator: (pointer_declarator declarator: (pointer_declarator declarator: (function_declarator declarator: (identifier) @declares))))

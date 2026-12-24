@@ -1,0 +1,110 @@
+#### 블록 안의 `local x`는 바깥 x를 바꾸지 않는다
+== a.lua
+local A = {}
+function A:run() end
+local B = {}
+function B:run() end
+local function makeA() return setmetatable({}, { __index = A }) end
+local function makeB() return setmetatable({}, { __index = B }) end
+
+local function test_shadow_do()
+    local x = makeA()
+    do
+        local x = makeB()
+    end
+    x:run()
+end
+
+local function test_shadow_if(cond)
+    local x = makeA()
+    if cond then
+        local x = makeB()
+    end
+    x:run()
+end
+== 기대
+a.lua:test_shadow_do -> a.lua:2, a.lua:5, a.lua:6
+a.lua:test_shadow_if -> a.lua:2, a.lua:5, a.lua:6
+
+#### `require("m").sub`는 모듈이 아니라 그 안의 것이다
+== mod.lua
+local Sub = {}
+function Sub.baz() end
+local M = { sub = Sub }
+function M.baz() end
+return M
+== use_mod.lua
+local s = require("mod").sub
+local function go()
+    s.baz()
+end
+== 기대
+use_mod.lua:go -> mod.lua:2
+
+#### `require("m").f`를 받아 두거나 바로 부른다
+== m.lua
+local late
+late = function(a)
+  return a
+end
+local function plain() end
+return {
+  late = late,
+  plain = plain
+}
+== use.lua
+local function one()
+  local late
+  late = require("m").late
+  late(1)
+end
+local function two()
+  local plain = require("m").plain
+  plain()
+end
+local late = require("m").late
+local function three() late(2) end
+local function four() require("m").late(3) end
+== 기대
+use.lua:one -> m.lua:2
+use.lua:two -> m.lua:5
+use.lua:three -> m.lua:2
+use.lua:four -> m.lua:2
+
+#### `setmetatable`로 감싸 내놓은 모듈의 함수를 찾는다
+== config.lua
+local function get(x) return x end
+local config_module = setmetatable({
+  get = get
+}, {
+  __call = function(self, ...)
+    return 1
+  end
+})
+return config_module
+== use.lua
+local function one(e) return require("config").get(e) end
+local function two(e)
+  local c = require("config")
+  return c.get(e)
+end
+== 기대
+use.lua:one -> config.lua:1
+use.lua:two -> config.lua:1
+
+#### 여러 문법으로 묶은 이름은 바깥의 같은 이름이 아니다
+== a.lua
+local A = {}
+A.__index = A
+function A.new() return setmetatable({}, A) end
+function A:run() end
+local B = {}
+B.__index = B
+function B.new() return setmetatable({}, B) end
+function B:run() end
+local item = B.new()
+local function t01(xs) for item in xs do item:run() end end
+local function t03(xs) for item = 1, 2 do item:run() end end
+local function t10(xs) for a, b, item in xs do item:run() end end
+== 기대
+a.lua:t01 a.lua:t03 a.lua:t10 !> a.lua:8

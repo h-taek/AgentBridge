@@ -1,0 +1,45 @@
+#### `if (c) LOG(x);`의 대문자 이름은 꾸밈 매크로가 아니라 부르는 것이다
+== a.c
+#define MY_CHECK(x) ((x) > 0)
+void LOG_ERROR(int x) {}
+void run(int cond, int x) {
+    if (cond)
+        LOG_ERROR(x);
+    if (cond) MY_CHECK(x);
+}
+== b.cpp
+struct Foo { void work() {} };
+void run() {
+    Foo MY_OBJ(1);
+    MY_OBJ.work();
+}
+== 기대
+a.c:run -> a.c:1, a.c:2
+b.cpp:run -> b.cpp:1
+
+#### 넣은 머리말에 선언한 함수는 정의가 하나뿐이면 확실하다
+== app.h
+void style_apply(int a);
+char *grid_make(void);
+== far.c
+void hidden(void) {}
+== grid.c
+#include "app.h"
+char *grid_make(void) { return 0; }
+== main.c
+#include "app.h"
+void run(void) { style_apply(1); grid_make(); hidden(); }
+== style.c
+#include "app.h"
+void style_apply(int a) {}
+== 기대
+main.c:run -> far.c:1?, grid.c:2, style.c:2
+
+#### 여러 문법으로 묶은 이름은 바깥의 같은 이름이 아니다
+== a.c
+typedef struct A { void (*run)(void); } A;
+typedef struct B { void (*run)(void); } B;
+void helper(void) {}
+void t06(int x) { void (*helper[2])(void); helper(); }
+== 기대
+a.c:t06 !> a.c:3

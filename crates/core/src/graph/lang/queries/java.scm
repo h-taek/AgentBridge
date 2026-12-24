@@ -19,7 +19,7 @@
 ; 값의 흐름
 (local_variable_declaration type: (_) @type declarator: (variable_declarator name: (identifier) @var value: (_)? @value))
 (field_declaration type: (_) @type declarator: (variable_declarator name: (identifier) @field value: (_)? @value))
-(enhanced_for_statement type: (_) @type name: (identifier) @var value: (_) @value.item)
+(enhanced_for_statement type: (_) @type name: (identifier) @var value: (_) @value.each)
 (resource type: (_) @type name: (identifier) @var value: (_) @value)
 (formal_parameters (spread_parameter) @optional)
 (catch_formal_parameter (catch_type) @type name: (identifier) @var)
@@ -36,3 +36,4 @@
 (spread_parameter (_) @type (variable_declarator name: (identifier) @param))
 (instanceof_expression right: (_) @type name: (identifier) @var)
 (type_pattern (_) @type (identifier) @var)
+(record_declaration parameters: (formal_parameters (formal_parameter type: (_) @type name: (identifier) @field)))

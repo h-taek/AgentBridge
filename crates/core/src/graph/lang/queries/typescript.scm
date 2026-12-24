@@ -27,3 +27,4 @@
 (required_parameter pattern: (rest_pattern)) @optional
 (property_signature name: (_) @name type: (type_annotation (function_type))) @def.function
 (rest_pattern) @variadic
+(required_parameter pattern: (array_pattern (identifier) @param.part))

@@ -1,0 +1,637 @@
+//! 람다가 받는 값. 부른 함수가 우리 것이면 매개변수에 적힌 함수 타입이나 몸통에서 그 함수를 부르는 자리를 보고,
+//! 기본 함수면 표(`builtins::hands`, `builtins::gives`)를 본다.
+
+use super::super::builtins::{Gives, Hands, gives, hands, is_map, is_pair};
+use super::*;
+use crate::graph::lang::{BLOCK, OUT};
+
+/// 한 언어의 이름을 지은 함수 타입이 받는 것: 형 인자의 순번들.
+fn named_function(name: &str) -> Option<&'static [usize]> {
+    Some(match name {
+        "Consumer"
+        | "Predicate"
+        | "Function"
+        | "UnaryOperator"
+        | "Action"
+        | "Converter"
+        | "ValueChanged"
+        | "ValueSetter"
+        | "ToIntFunction"
+        | "ToLongFunction"
+        | "ToDoubleFunction"
+        | "IndexedWidgetBuilder" => &[0],
+        "BinaryOperator" | "Comparator" | "Comparison" => &[0, 0],
+        "BiConsumer" | "BiFunction" | "BiPredicate" => &[0, 1],
+        "Func" => &[0, 1, 2, 3, 4],
+        _ => return None,
+    })
+}
+
+impl Types {
+    pub(super) fn is_map(&self) -> bool {
+        self.names.iter().any(|n| is_map(n))
+    }
+
+    pub(super) fn is_pair(&self) -> bool {
+        self.given.len() > 1 && self.names.iter().any(|n| is_pair(n))
+    }
+
+    fn list(of: Types) -> Types {
+        Types {
+            inner: of.wrapped(),
+            ..Types::named("[]")
+        }
+    }
+
+    pub(super) fn pair(all: Vec<Types>) -> Types {
+        if all.iter().any(|t| t.depth() > 5) {
+            return Types::unknown();
+        }
+        Types {
+            given: all,
+            ..Types::named("()")
+        }
+    }
+
+    /// 묶은 것의 `i`째 것.
+    pub(super) fn nth(&self, i: usize) -> Types {
+        let mut t = self.given.get(i).cloned().unwrap_or_else(Types::unknown);
+        t.guessed |= self.guessed;
+        t.passed |= self.passed;
+        t
+    }
+
+    /// 이 안에 우리 것이 들었는가.
+    pub(super) fn holds_ours(&self) -> bool {
+        self.has_ours()
+            || self.inner.as_ref().is_some_and(|i| i.holds_ours())
+            || self.given.iter().any(Types::holds_ours)
+    }
+}
+
+impl<'a> Linker<'a> {
+    /// 하나씩 꺼낸 것. 사전에서는 언어에 따라 열쇠, 값, 둘을 묶은 것이다.
+    pub(super) fn each(&self, f: usize, t: Types) -> Types {
+        if t.is_map() && t.given.len() == 2 {
+            return match self.files[f].lang.name {
+                "python" => t.nth(0),
+                "go" | "php" => t.nth(1),
+                _ => {
+                    let mut pair = Types::pair(vec![t.nth(0), t.nth(1)]);
+                    pair.guessed |= t.guessed;
+                    pair
+                }
+            };
+        }
+        if t.inner.is_some() {
+            t.peeled()
+        } else {
+            Types::unknown()
+        }
+    }
+
+    /// 호출 `call`에 `arg`째로 넘긴 람다가 `at`째로 받는 값.
+    pub(super) fn handed_value(
+        &self,
+        f: usize,
+        call: usize,
+        arg: usize,
+        at: usize,
+        depth: usize,
+    ) -> Types {
+        // 람다를 여러 번 거친 값은 같은 것을 되풀이해 묻는다. 한 번 셈한 것을 적어 둔다.
+        if arg > BLOCK || at > 15 {
+            return Types::unknown();
+        }
+        self.hands
+            .get((f, (call << 14) | (arg << 4) | at), depth, || {
+                self.find_handed(f, call, arg, at, depth)
+            })
+    }
+
+    fn find_handed(&self, f: usize, call: usize, arg: usize, at: usize, depth: usize) -> Types {
+        let r = &self.files[f].facts.refs[call];
+        let o = self.outcome(f, call, depth + 1);
+        if o.targets.is_empty() && at == OUT {
+            // `d.TryGetValue(k, out var x)`
+            let takes = r.name.starts_with("Try") && (o.recv.is_map() || o.recv.inner.is_some());
+            return if takes {
+                o.recv.clone().peeled()
+            } else {
+                Types::unknown()
+            };
+        }
+        if o.targets.is_empty() {
+            return self.std_hands(f, r, &o, arg, at, depth);
+        }
+        let mut t = Types::default();
+        for d in &o.targets {
+            for (tf, td) in self.callee(*d, r, f) {
+                t.merge(self.own_hands((tf, td), f, r, &o, arg, at, depth));
+            }
+        }
+        t.unknown |= t == Types::default();
+        t.guessed |= !o.certain;
+        t
+    }
+
+    /// 우리 함수가 넘겨받은 함수에 넘기는 값.
+    #[allow(clippy::too_many_arguments)]
+    fn own_hands(
+        &self,
+        (tf, td): DefId,
+        f: usize,
+        r: &Ref,
+        o: &Outcome,
+        arg: usize,
+        at: usize,
+        depth: usize,
+    ) -> Types {
+        let def = self.def((tf, td));
+        let facts = &self.files[tf].facts;
+        let mut out = Types::default();
+        let mut any = false;
+        let param = if arg == BLOCK {
+            for y in &def.yields {
+                any = true;
+                // 목록 하나를 넘기고 여럿으로 받으면 풀어서 받는다.
+                match y.get(at) {
+                    Some(e) => out.merge(self.eval(tf, def.inside, e, depth + 1)),
+                    None => out.unknown = true,
+                }
+            }
+            // `&block`은 마지막 매개변수다.
+            def.params.last().copied()
+        } else {
+            let on_type = o.on_type && def.kind == DefKind::Method;
+            self.param_for(def, tf, r, arg, on_type)
+        };
+        let Some(p) = param else {
+            out.unknown |= !any;
+            return out;
+        };
+        if let Some(ty) = &facts.slots[p].ty {
+            if at == OUT {
+                return self.in_call((tf, td), f, r, o, (tf, def.inside, ty), depth);
+            }
+            return match self.function_param(tf, def.inside, ty, at, 0) {
+                Some((g, place, ty)) => self.in_call((tf, td), f, r, o, (g, place, &ty), depth),
+                None => Types::unknown(),
+            };
+        }
+        // 몸통에서 그 함수를 부르며 넘긴 값.
+        for i in self.param_calls.get(&(tf, p)).into_iter().flatten() {
+            let c = &facts.refs[*i];
+            any = true;
+            match c.args.get(at) {
+                Some(a) => out.merge(self.eval(tf, c.place, &a.value, depth + 1)),
+                None => out.unknown = true,
+            }
+        }
+        // 다른 함수에 그대로 건넸으면 그 함수가 넘기는 값이다.
+        for (i, a) in self.param_passed.get(&(tf, p)).into_iter().flatten() {
+            any = true;
+            out.merge(self.handed_value(tf, *i, *a, at, depth + 2));
+        }
+        out.unknown |= !any;
+        out
+    }
+
+    /// 함수 타입 `ty`의 `at`째 매개변수의 타입과 그것을 적은 곳.
+    fn function_param(
+        &self,
+        f: usize,
+        place: usize,
+        ty: &str,
+        at: usize,
+        depth: usize,
+    ) -> Option<(usize, usize, String)> {
+        if depth > 4 {
+            return None;
+        }
+        let (base, args) = match ty.split_once('<') {
+            Some((b, a)) => (b, split_top(a.strip_suffix('>')?, ',')),
+            None => (ty, Vec::new()),
+        };
+        let one = |s: &str| (!s.is_empty()).then(|| (f, place, s.to_owned()));
+        if base == "#f" {
+            return one(args.get(at + 1)?);
+        }
+        let t = self.type_named(f, place, base);
+        let mut ours = t.ours.iter();
+        if let (Some(d), None) = (ours.next(), ours.next()) {
+            let def = self.def(*d);
+            if let Some(to) = def.returns.as_ref().filter(|_| def.kind == DefKind::Type) {
+                return self.function_param(d.0, def.place, to, at, depth + 1);
+            }
+            // 메서드가 하나뿐인 인터페이스.
+            let facts = &self.files[d.0].facts;
+            let mut only = facts.defs.iter().filter(|x| {
+                x.bare
+                    && !x.on_type
+                    && x.kind == DefKind::Method
+                    && facts.places[x.place].own == Some(Own::Def(d.1))
+            });
+            let (m, None) = (only.next()?, only.next()) else {
+                return None;
+            };
+            let ty = facts.slots[*m.params.get(at)?].ty.clone()?;
+            return Some((d.0, m.inside, ty));
+        }
+        let last = base.rsplit(['.', ':']).next()?;
+        one(args.get(*named_function(last)?.get(at)?)?)
+    }
+
+    /// 부른 함수에 적힌 타입 `ty`가 이 호출에서 뜻하는 것. 형 매개변수면 앞에 붙은 것과 인자에서 알아낸다.
+    fn in_call(
+        &self,
+        (tf, td): DefId,
+        f: usize,
+        r: &Ref,
+        o: &Outcome,
+        (g, place, ty): (usize, usize, &str),
+        depth: usize,
+    ) -> Types {
+        let def = self.def((tf, td));
+        if let Some(w) = self.owner_of((tf, td))
+            && let Some(t) = self.given(g, place, w, ty, &o.recv)
+        {
+            return t;
+        }
+        let Some(name) = def
+            .generics
+            .iter()
+            .find(|n| !n.is_empty() && mentions(ty, n))
+        else {
+            return self.type_named(g, place, ty);
+        };
+        if ty.trim_start_matches('\'') != name {
+            // `List<T>`처럼 감싼 것 안의 T.
+            let mut t = self.type_named(g, place, ty);
+            let v = self.inferred((tf, td), f, r, o, name, depth);
+            if t.ours.is_empty() {
+                t.inner = v.wrapped();
+            } else {
+                t.guessed = true;
+            }
+            return t;
+        }
+        self.inferred((tf, td), f, r, o, name, depth)
+    }
+
+    /// 형 매개변수 `name`이 이 호출에서 무엇인가.
+    fn inferred(
+        &self,
+        (tf, td): DefId,
+        f: usize,
+        r: &Ref,
+        o: &Outcome,
+        name: &str,
+        depth: usize,
+    ) -> Types {
+        let def = self.def((tf, td));
+        if let Some(t) = def
+            .ext
+            .as_deref()
+            .and_then(|e| find_in(e, &o.recv, name, 0))
+        {
+            return t;
+        }
+        let slots = &self.files[tf].facts.slots;
+        for (i, a) in r.args.iter().enumerate() {
+            let p = self.param_for(def, tf, r, i, false);
+            let Some(ty) = p.and_then(|p| slots[p].ty.as_deref()) else {
+                continue;
+            };
+            if ty.starts_with("#f") || !mentions(ty, name) {
+                continue;
+            }
+            let have = self.eval(f, r.place, &a.value, depth + 1);
+            if let Some(t) = find_in(ty, &have, name, 0) {
+                return t;
+            }
+        }
+        Types::unknown()
+    }
+
+    /// 기본 함수가 넘겨받은 함수에 넘기는 값.
+    fn std_hands(
+        &self,
+        f: usize,
+        r: &Ref,
+        o: &Outcome,
+        arg: usize,
+        at: usize,
+        depth: usize,
+    ) -> Types {
+        let family = self.family(f);
+        let nth = |i: usize| {
+            r.args.get(i).map_or_else(Types::unknown, |a| {
+                self.eval(f, r.place, &a.value, depth + 1)
+            })
+        };
+        if r.recv.is_none() || family == "c" {
+            // `map(f, xs)`, `array_filter($xs, 'f')`, `std::for_each(xs.begin(), …)`
+            if !o.foreign && !is_builtin(family, &r.name) {
+                return Types::unknown();
+            }
+            let list = match (family, r.name.as_str()) {
+                ("python", "map") => Some(at + 1),
+                ("python", "filter") if at == 0 => Some(1),
+                ("python", "reduce") if at == 1 => Some(1),
+                ("python", "sorted" | "min" | "max") if at == 0 && arg > 0 => Some(0),
+                ("php", "array_map") => Some(at + 1),
+                ("php", "array_filter" | "array_walk") if at == 0 => Some(0),
+                ("php", "usort" | "uasort") => Some(0),
+                ("php", "array_reduce") if at == 1 => Some(0),
+                (
+                    "c",
+                    "for_each" | "find_if" | "any_of" | "all_of" | "none_of" | "count_if"
+                    | "transform" | "remove_if",
+                ) if at == 0 => Some(0),
+                ("c", "sort" | "stable_sort" | "max_element" | "min_element") => Some(0),
+                _ => None,
+            };
+            return list.map_or_else(Types::unknown, |i| self.each(f, nth(i)));
+        }
+        let t = &o.recv;
+        if t.unknown || t.has_ours() || t.inner.is_none() && !t.is_map() {
+            return Types::unknown();
+        }
+        // `Either<A, B>`처럼 무엇을 넘길지 모르는 것은 뺀다.
+        let single = t.given.len() < 2 || t.is_map() || t.names.contains("Result");
+        let Some(how) = hands(family, &r.name).filter(|_| single) else {
+            return Types::unknown();
+        };
+        let lang = self.files[f].lang.name;
+        let arity = r.args.get(arg).and_then(|a| a.arity);
+        if t.is_map() && t.given.len() == 2 {
+            let (k, v) = (t.nth(0), t.nth(1));
+            // 열쇠와 값을 따로 받는 언어.
+            let apart = matches!(lang, "java" | "dart")
+                || lang == "ruby"
+                || lang == "kotlin" && arity == Some(2) && how == Hands::Item;
+            return match (how, at) {
+                (Hands::Key, 0) => k,
+                (Hands::Value, 0) => v,
+                (Hands::IndexItem, 0) if r.name.starts_with("compute") => k,
+                (Hands::IndexItem, 1) if r.name.starts_with("compute") => v,
+                (Hands::Item, 0) if matches!(lang, "javascript" | "typescript" | "tsx") => v,
+                (Hands::Item, 1) if matches!(lang, "javascript" | "typescript" | "tsx") => k,
+                (Hands::Item, 0) if apart => k,
+                (Hands::Item, 1) if apart => v,
+                (Hands::Item, 0) | (Hands::IndexItem | Hands::FoldItem, 1) => {
+                    self.each(f, t.clone())
+                }
+                _ => Types::unknown(),
+            };
+        }
+        let item = || self.each(f, t.clone());
+        let start = || {
+            // 처음 값을 적었으면 그것이 모으는 값이다.
+            let first = r
+                .args
+                .iter()
+                .find(|a| a.arity.is_none() && a.gives.is_empty());
+            first.map_or_else(item, |a| self.eval(f, r.place, &a.value, depth + 1))
+        };
+        match (how, at) {
+            // Ruby는 여럿으로 받으면 원소를 풀어서 받는다.
+            (Hands::Item, i) if lang == "ruby" && item().is_pair() && arg == BLOCK => item().nth(i),
+            (Hands::Item, 0) | (Hands::IndexItem | Hands::FoldItem, 1) | (Hands::ItemFold, 0) => {
+                item()
+            }
+            (Hands::Two, 0) => item(),
+            (Hands::Two, 1) => item(),
+            (Hands::FoldItem, 0) | (Hands::ItemFold, 1) => start(),
+            (Hands::IndexItem, 0) => Types::named("#n"),
+            (Hands::Item, 1) if family == "js" => Types::named("#n"),
+            _ => Types::unknown(),
+        }
+    }
+
+    /// 기본 함수가 돌려주는 것. 표에 없으면 `None`.
+    pub(super) fn std_gives(
+        &self,
+        f: usize,
+        r: &Ref,
+        o: &Outcome,
+        name: &str,
+        depth: usize,
+    ) -> Option<Types> {
+        let t = &o.recv;
+        if t.unknown || t.has_ours() || depth > MAX_DEPTH {
+            return None;
+        }
+        if t.is_pair() {
+            return Some(match name {
+                "getKey" | "key" | "Key" | "first" | "component1" | "_1" | "0" | "Item1"
+                | "index" => t.nth(0),
+                "getValue" | "value" | "Value" | "second" | "component2" | "_2" | "1" | "Item2" => {
+                    t.nth(1)
+                }
+                _ => return None,
+            });
+        }
+        t.inner.as_ref()?;
+        let map = t.is_map() && t.given.len() == 2;
+        if !map && t.given.len() > 1 && !t.names.contains("Result") {
+            return None;
+        }
+        let family = self.family(f);
+        let how = gives(family, name).or_else(|| {
+            // Java의 `collect(Collectors.toList())`
+            let to = match r.args.first().map(|a| &a.value) {
+                Some(Expr::Call(i)) => self.files[f].facts.refs[*i].name.as_str(),
+                _ => "",
+            };
+            (name == "collect" && matches!(to, "toList" | "toSet" | "toUnmodifiableList"))
+                .then_some(Gives::Same)
+        })?;
+        let mut out = match how {
+            Gives::Same if map && name.starts_with(['t', 'T']) && !name.starts_with("take") => {
+                Types::list(self.each(f, t.clone()))
+            }
+            Gives::Same => t.clone(),
+            Gives::One if matches!(name, "get" | "pop") && map => t.nth(1),
+            Gives::One => self.each(f, t.clone()),
+            Gives::Maybe => Types {
+                inner: self.each(f, t.clone()).wrapped(),
+                ..Types::named("Option")
+            },
+            Gives::Indexed => Types::list(Types::pair(vec![
+                Types::named("#n"),
+                self.each(f, t.clone()),
+            ])),
+            Gives::IndexedAfter => Types::list(Types::pair(vec![
+                self.each(f, t.clone()),
+                Types::named("#n"),
+            ])),
+            Gives::Zipped => {
+                let other = r.args.first().map_or_else(Types::unknown, |a| {
+                    self.eval(f, r.place, &a.value, depth + 1)
+                });
+                Types::list(Types::pair(vec![
+                    self.each(f, t.clone()),
+                    self.each(f, other),
+                ]))
+            }
+            Gives::Keys if map => Types::list(t.nth(0)),
+            Gives::Values if map => Types::list(t.nth(1)),
+            Gives::Entries if map => Types::list(Types::pair(vec![t.nth(0), t.nth(1)])),
+            Gives::Entries if family == "js" => Types::list(Types::pair(vec![
+                Types::named("#n"),
+                self.each(f, t.clone()),
+            ])),
+            Gives::Values if family == "js" => t.clone(),
+            Gives::Mapped | Gives::Flat => {
+                let mut v = Types::default();
+                for a in &r.args {
+                    if a.gives.is_empty() {
+                        let of = self.function_value(f, r.place, &a.value)?;
+                        for d in &of {
+                            let def = self.def(*d);
+                            v.merge(match &def.returns {
+                                Some(ty) => self.type_named(d.0, def.inside, ty),
+                                None => Types::unknown(),
+                            });
+                        }
+                        v.unknown |= of.is_empty();
+                    }
+                    for e in &a.gives {
+                        v.merge(self.eval(f, r.place, e, depth + 1));
+                    }
+                }
+                v.unknown |= v == Types::default();
+                // 감싼 것을 돌려주면 벗기는 것들.
+                let peel = how == Gives::Flat
+                    || matches!(name, "filter_map" | "find_map" | "filterMap") && v.inner.is_some()
+                    || name == "then" && v.names.contains("Promise");
+                if peel {
+                    v = self.each(f, v);
+                }
+                if map || how == Gives::Flat && t.names.contains("[]") {
+                    Types::list(v)
+                } else {
+                    Types {
+                        given: Vec::new(),
+                        inner: v.wrapped(),
+                        ..t.clone()
+                    }
+                }
+            }
+            _ => return None,
+        };
+        out.guessed |= t.guessed;
+        out.passed |= t.passed;
+        Some(out)
+    }
+
+    /// 앞에 아무것도 없이 부른 기본 함수(`enumerate(xs)`, `array_values($xs)`)가 돌려주는 것. 표에 없으면 `None`.
+    pub(super) fn std_bare(&self, f: usize, r: &Ref, depth: usize) -> Option<Types> {
+        if depth > MAX_DEPTH {
+            return None;
+        }
+        let nth = |i: usize| {
+            r.args.get(i).map_or_else(Types::unknown, |a| {
+                self.eval(f, r.place, &a.value, depth + 1)
+            })
+        };
+        let list = |t: Types| t.inner.is_some() || t.is_map();
+        let t = match (self.family(f), r.name.as_str()) {
+            ("python", "enumerate") => {
+                Types::list(Types::pair(vec![Types::named("#n"), self.each(f, nth(0))]))
+            }
+            ("python", "zip") if r.args.len() > 1 => Types::list(Types::pair(
+                (0..r.args.len()).map(|i| self.each(f, nth(i))).collect(),
+            )),
+            ("python", "list" | "tuple" | "set" | "sorted" | "reversed" | "iter" | "frozenset") => {
+                Types::list(self.each(f, nth(0)))
+            }
+            ("python", "filter") => Types::list(self.each(f, nth(1))),
+            ("python", "next" | "min" | "max") if list(nth(0)) => self.each(f, nth(0)),
+            (
+                "php",
+                "array_values" | "array_filter" | "array_reverse" | "array_merge" | "array_slice"
+                | "array_unique",
+            ) => nth(0),
+            ("php", "current" | "end" | "reset" | "next" | "array_pop" | "array_shift") => {
+                self.each(f, nth(0))
+            }
+            ("python", "map") | ("php", "array_map") => {
+                let gives = &r.args.first()?.gives;
+                if gives.is_empty() {
+                    return None;
+                }
+                let mut v = Types::default();
+                for e in gives {
+                    v.merge(self.eval(f, r.place, e, depth + 1));
+                }
+                Types::list(v)
+            }
+            _ => return None,
+        };
+        Some(t)
+    }
+
+    /// 이름으로 넘긴 함수(`xs.forEach(run)`)의 매개변수에 기본 함수가 넘기는 값을 모은다.
+    pub(super) fn pass_to_named(
+        &self,
+        f: usize,
+        call: usize,
+        next: &mut HashMap<(usize, usize), Types>,
+    ) {
+        let r = &self.files[f].facts.refs[call];
+        for (i, a) in r.args.iter().enumerate() {
+            if !a.gives.is_empty()
+                || !matches!(
+                    a.value,
+                    Expr::Def(..) | Expr::Path(_) | Expr::Field(..) | Expr::Slot(..)
+                )
+            {
+                continue;
+            }
+            for (tf, td) in self
+                .function_value(f, r.place, &a.value)
+                .into_iter()
+                .flatten()
+            {
+                let def = self.def((tf, td));
+                for (at, p) in def.params.iter().enumerate() {
+                    if self.files[tf].facts.slots[*p].ty.is_none() {
+                        let mut v = self.handed_value(f, call, i, at, 0);
+                        v.passed = true;
+                        next.entry((tf, *p)).or_default().merge(v);
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// 타입 글자에 이 이름이 있는가.
+pub(super) fn mentions(ty: &str, name: &str) -> bool {
+    ty.split(|c: char| !(c.is_alphanumeric() || c == '_'))
+        .any(|w| w == name)
+}
+
+/// 타입 글자 `ty`와 값의 타입 `have`를 맞대어 `name` 자리에 온 것을 찾는다.
+fn find_in(ty: &str, have: &Types, name: &str, depth: usize) -> Option<Types> {
+    if ty.trim_start_matches('\'') == name {
+        return Some(have.clone());
+    }
+    if depth > 4 {
+        return None;
+    }
+    let (_, args) = ty.split_once('<')?;
+    let args = split_top(args.strip_suffix('>')?, ',');
+    let i = args.iter().position(|a| mentions(a, name))?;
+    let inside = if args.len() == have.given.len() {
+        have.given.get(i)?
+    } else if args.len() == 1 {
+        have.inner.as_deref()?
+    } else {
+        return None;
+    };
+    find_in(args[i], inside, name, depth + 1)
+}

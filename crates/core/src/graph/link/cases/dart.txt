@@ -1,0 +1,151 @@
+#### 넘긴 람다가 받는 값의 타입을 안다
+== a.dart
+class Car {
+void drive() {}
+}
+class Bike {
+void drive() {}
+}
+void one(List<Car> c) { c.forEach((x) => x.drive()); }
+void pair(Map<String, Car> c) { c.forEach((n, x) => x.drive()); }
+== 기대
+a.dart:one -> a.dart:2
+a.dart:pair -> a.dart:2
+
+#### `super.f()`는 자기 자신이 아니다
+== main.dart
+import 'package:flutter/widgets.dart';
+class Base { void dispose() {} void init() {} }
+class Child extends Base {
+  @override
+  void dispose() { super.dispose(); }
+  void other() { super.init(); }
+}
+class MyState extends State<Widget> {
+  @override
+  void initState() { super.initState(); }
+  @override
+  void dispose() { super.dispose(); }
+}
+mixin Logs { void log() {} }
+class WithMixin extends Base with Logs {
+  @override
+  void log() { super.log(); }
+}
+== 기대
+main.dart:dispose -> main.dart:2
+main.dart:other -> main.dart:2
+main.dart:initState -> 
+main.dart:log -> main.dart:14
+
+#### 형 매개변수는 이름이 같은 타입이 아니다
+== value.dart
+class Value { void run() {} }
+class Cell<Value> { void each(Value e) { e.run(); } }
+void go<Value>(Value e) { e.run(); }
+== 기대
+value.dart:each => 
+value.dart:go => 
+
+#### 패턴으로 묶은 이름은 같은 이름의 필드가 아니다
+== cases.dart
+import 'types.dart';
+sealed class W {}
+class MapE { final A value; final int key; MapE({required this.value, required this.key}); }
+class D1 {
+  B item = B();
+  void m1(List<A> xs) { xs.forEach((item) => item.run()); }
+  void m2(Object o) { if (o case A item) { item.run(); } }
+  void m3(Object o) {
+    switch (o) {
+      case A item:
+        item.run();
+    }
+  }
+  void m4() { var (item, n) = (A(), 1); item.run(); }
+  void m5(List<MapE> xs) { for (var MapE(key: k, value: item) in xs) { item.run(); } }
+  void m8() {
+    try {} catch (item) { item.run(); }
+  }
+}
+== types.dart
+class A { void run() {} A next() => this; }
+class B { void run() {} }
+== 기대
+cases.dart:m1 -> types.dart:1
+cases.dart:m2 -> types.dart:1
+cases.dart:m3 -> types.dart:1
+cases.dart:m4 -> types.dart:1
+cases.dart:m5 -> types.dart:1
+cases.dart:m8 => 
+
+#### 함수 안에서 이어 선언한 둘째 변수는 필드가 아니다
+== main.dart
+class A { void run() {} }
+class B { void run() {} }
+class D {
+  B item = B();
+  void m(List<A> xs) {
+    for (var i = 0, item = xs[0]; i < 1; i++) {}
+    int n = 0, count = 1;
+  }
+  void n() { item.run(); }
+}
+class E {
+  void m() { var a = 1, helper = A(); }
+  void n(List<B> xs) { xs.forEach((helper) => helper.run()); }
+}
+== 기대
+main.dart:n -> main.dart:2
+
+#### 클래스 밖에서 이름만으로 부른 것은 메서드가 아니다
+== lib/handler.dart
+class TestHandler {
+  void expect(String method, String path) {}
+}
+== test/a_test.dart
+import 'package:test/test.dart';
+
+void main() {
+  test('x', () {
+    expect(1 + 1, equals(2));
+  });
+}
+== 기대
+test/a_test.dart:main -> 
+
+#### 여러 문법으로 묶은 이름은 바깥의 같은 이름이 아니다
+== a.dart
+class A { void run() {} A next() => this; A? p; }
+class B { void run() {} }
+class S {
+  B item = B();
+  void t01(List<A> xs) { xs.forEach((item) => item.run()); }
+  void t03(List<A> xs) { xs.fold(0, (a, item) { item.run(); }); }
+  void t04(Object o) { if (o case A item) { item.run(); } }
+  void t05(Object o) { if (o case var item) { item.run(); } }
+  void t06(Object o) { if (o case final A item when item.x) { item.run(); } }
+  void t07(Object o) { switch (o) { case A item: item.run(); } }
+  void t08(Object o) { switch (o) { case A(p: var item): item.run(); } }
+  void t09(Object o) { switch (o) { case A(:var item): item.run(); } }
+  void t10(Object o) { switch (o) { case [var a, var item]: item.run(); } }
+  void t11(Object o) { switch (o) { case {'k': var item}: item.run(); } }
+  void t12(Object o) { var z = switch (o) { A item => item.run(), _ => 0 }; }
+  void t13() { var (item, n) = (A(), 1); item.run(); }
+  void t14() { final (n, item) = (1, A()); item.run(); }
+  void t15(o) { final (:item, :n) = o; item.run(); }
+  void t16(o) { var [a, item] = o; item.run(); }
+  void t17(o) { var {'k': item} = o; item.run(); }
+  void t19(o) { for (var MapEntry(key: k, value: item) in o) { item.run(); } }
+  void t20(o) { for (final (i, item) in o.indexed) { item.run(); } }
+  void t21(o) { for (var i = 0, item = o; i < 1; i++) { item.run(); } }
+  void t22() { try {} catch (item) { item.run(); } }
+  void t23() { try {} catch (e, item) { item.run(); } }
+  void t24() { try {} on A catch (item) { item.run(); } }
+  void t25(o) { var a = 1, item = o; item.run(); }
+  void t26(o) { A a = o, item = o; item.run(); }
+  void t30(item) { item.run(); }
+}
+== 기대
+a.dart:t01 a.dart:t03 a.dart:t04 a.dart:t05 a.dart:t06 a.dart:t07 a.dart:t08 a.dart:t09 a.dart:t10 a.dart:t11 a.dart:t12 a.dart:t13 a.dart:t14 a.dart:t15 a.dart:t16 a.dart:t17 a.dart:t19 a.dart:t20 a.dart:t21 a.dart:t22 a.dart:t23 a.dart:t24 a.dart:t25 a.dart:t26 a.dart:t30 !> a.dart:2
+a.dart:t01 a.dart:t03 a.dart:t04 a.dart:t06 a.dart:t07 a.dart:t08 a.dart:t12 a.dart:t24 a.dart:t26 +> a.dart:1

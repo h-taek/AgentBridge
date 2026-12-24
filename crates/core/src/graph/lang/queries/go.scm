@@ -8,6 +8,9 @@
 (func_literal result: (_) @returns)
 (call_expression function: (identifier) @call)
 (call_expression function: (selector_expression operand: (_) @recv field: (field_identifier) @call))
+(type_conversion_expression type: (generic_type type: (type_identifier) @call))
+(type_conversion_expression type: (generic_type type: (qualified_type package: (_) @recv name: (type_identifier) @call)))
+(call_expression function: (type_instantiation_expression type: (type_identifier) @call))
 (import_spec) @import
 (package_clause (package_identifier) @package)
 
@@ -29,3 +32,6 @@
 (method_declaration result: (_) @returns)
 (return_statement (expression_list . (_) @ret))
 (type_switch_statement alias: (expression_list . (identifier) @var) value: (_) @value)
+(function_declaration parameters: (parameter_list (variadic_parameter_declaration name: (identifier) @param)))
+(method_declaration parameters: (parameter_list (variadic_parameter_declaration name: (identifier) @param)))
+(func_literal parameters: (parameter_list (variadic_parameter_declaration name: (identifier) @param)))

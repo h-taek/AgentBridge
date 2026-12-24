@@ -1,0 +1,158 @@
+#### `for (T *x in xs)`의 x는 같은 이름의 필드가 아니다
+== Cases.m
+#import "Types.h"
+@interface CC : NSObject {
+    BB *item;
+}
+@end
+@implementation CC
+- (void)m2:(NSArray *)xs { for (AA *item in xs) { [item run]; } }
+@end
+== Types.h
+#import <Foundation/Foundation.h>
+@interface AA : NSObject
+- (void)run;
+@end
+@interface BB : NSObject
+- (void)run;
+@end
+== Types.m
+#import "Types.h"
+@implementation AA
+- (void)run {}
+@end
+@implementation BB
+- (void)run {}
+@end
+== 기대
+Cases.m:m2 -> Types.m:3
+
+#### 같은 이름의 프로토콜이 있어도 `[super f]`는 자기 자신이 아니다
+== T.h
+#import <XCTest/XCTest.h>
+@protocol Temp <NSObject>
+@optional
++ (void)populate;
+@end
+@interface Temp : XCTestCase <Temp>
+@end
+== T.m
+#import "T.h"
+@implementation Temp
+- (void)setUp { [super setUp]; }
+- (void)tearDown { [super tearDown]; }
+@end
+== 기대
+T.m:setUp -> 
+T.m:tearDown -> 
+
+#### 주석이나 지시문 다음 줄의 `NS_ASSUME_NONNULL_BEGIN`도 지우고 읽는다
+== A.h
+#import <Foundation/Foundation.h>
+@interface A3 : NSObject
+- (void)run;
+@end
+@interface A6 : NSObject
+- (void)run;
+@end
+== A3.m
+#import "A.h"
+#define KEY 1
+NS_ASSUME_NONNULL_BEGIN
+@implementation A3
+- (void)run {}
+- (void)go { [self run]; }
+@end
+NS_ASSUME_NONNULL_END
+== A5.h
+#import <Foundation/Foundation.h>
+#pragma mark - Types
+NS_ASSUME_NONNULL_BEGIN
+@interface A5 : NSObject
+- (void)run;
+@end
+NS_ASSUME_NONNULL_END
+== A6.m
+#import "A.h"
+static const int kMax = 3;
+// helpers below
+NS_ASSUME_NONNULL_BEGIN
+@implementation A6
+- (void)run {}
+- (void)go { [self run]; }
+@end
+NS_ASSUME_NONNULL_END
+== 기대
+A3.m:go -> A3.m:5
+A6.m:go -> A6.m:6
+
+#### `_이름`, `typeof(self)`, `for … in`의 타입을 안다
+== Types.h
+#import <Foundation/Foundation.h>
+@interface AA : NSObject
+- (void)run;
+@end
+@interface BB : NSObject
+- (void)run;
+@end
+== Types.m
+#import "Types.h"
+@implementation AA
+- (void)run {}
+@end
+@implementation BB
+- (void)run {}
+@end
+== main.m
+#import "Types.h"
+@interface DD : NSObject
+@property (nonatomic, strong) AA *a;
+@property (nonatomic, copy) NSArray<AA *> *list;
+@end
+@implementation DD {
+    AA *_extra;
+}
+- (void)k1:(NSArray *)xs { for (AA *it in xs) { [it run]; } }
+- (void)k2 { [_a run]; }
+- (void)k3 { __weak typeof(self) weakSelf = self; [weakSelf k2]; }
+- (void)k4 { __weak DD *weakSelf = self; [weakSelf k2]; }
+- (void)k5 { __weak __typeof__(self) wself = self; dispatch_async(q, ^{ __strong typeof(wself) sself = wself; [sself k2]; }); }
+- (void)k6 { [_extra run]; }
+- (void)k8 { for (AA *it in self.list) [it next]; }
+@end
+== 기대
+main.m:k1 -> Types.m:3
+main.m:k2 -> Types.m:3
+main.m:k3 -> main.m:10
+main.m:k4 -> main.m:10
+main.m:k5 -> main.m:10
+main.m:k6 -> Types.m:3
+
+#### 여러 문법으로 묶은 이름은 바깥의 같은 이름이 아니다
+== a.m
+@interface A : NSObject
+- (void)run;
+@end
+@interface B : NSObject
+- (void)run;
+@end
+@implementation A
+- (void)run {}
+@end
+@implementation B
+- (void)run {}
+@end
+@interface S : NSObject {
+    B *item;
+}
+@end
+@implementation S
+- (void)t01:(NSArray *)xs { for (A *item in xs) { [item run]; } }
+- (void)t02:(NSArray *)xs { for (id item in xs) { [item run]; } }
+- (void)t09:(id)o { @try { } @catch (NSException *item) { [item run]; } }
+- (void)t17:(id)o { for (__kindof A *item in o) { [item run]; } }
+- (void)t18:(id)o { for (NSArray<A *> *item in o) { [item run]; } }
+@end
+== 기대
+a.m:t01 a.m:t02 a.m:t09 a.m:t17 a.m:t18 !> a.m:11
+a.m:t01 a.m:t17 a.m:t18 +> a.m:8

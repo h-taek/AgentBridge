@@ -1,0 +1,275 @@
+#### 클로저가 받는 값의 타입을 안다
+== lib.rs
+struct Car; impl Car {
+fn drive(&self) {}
+}
+struct Bike; impl Bike {
+fn drive(&self) {}
+}
+fn one(c: Vec<Car>) { c.iter().for_each(|x| x.drive()); }
+fn opt(c: Option<Car>) { c.map(|x| x.drive()); }
+fn mapped(c: Vec<Bike>) { c.iter().map(|_| Car).for_each(|x| x.drive()); }
+== 기대
+lib.rs:one -> lib.rs:2
+lib.rs:opt -> lib.rs:2
+lib.rs:mapped -> lib.rs:2
+
+#### 매크로가 받은 코드를 버리면 잇지 않고, 그대로 쓰는지 모르면 추정이다
+== lib.rs
+mod other;
+macro_rules! ignore { ($($t:tt)*) => {}; }
+macro_rules! check { ($e:expr) => { $e }; }
+macro_rules! name { ($($t:tt)*) => { stringify!($($t)*) }; }
+fn go() {}
+fn dropped() { ignore!(go()); }
+fn kept() { check!(go()); }
+fn std_kept() { assert!(go() == ()); }
+fn text() { name!(go()); }
+fn far() { crate::skip!(go()); }
+fn unseen() { ext::select!(go()); }
+== other.rs
+#[macro_export]
+macro_rules! skip { ($($t:tt)*) => {}; }
+== 기대
+lib.rs:dropped -> lib.rs:2
+lib.rs:kept -> lib.rs:3, lib.rs:5
+lib.rs:std_kept -> lib.rs:5
+lib.rs:text -> lib.rs:4
+lib.rs:far -> other.rs:2
+lib.rs:unseen -> lib.rs:5?
+
+#### 형 매개변수에 붙은 조건의 메서드를 부른다
+== A.java
+interface Shape {
+    void draw();
+}
+interface Other {
+    void draw();
+}
+class Box<T extends Shape> {
+    T item;
+    void go() { item.draw(); }
+    <S extends Shape> void one(S s) { s.draw(); }
+}
+== lib.rs
+pub trait Buf {
+    fn chunk(&self);
+}
+pub trait Other {
+    fn chunk(&self);
+}
+pub struct Chain<T, U> {
+    a: T,
+    b: U,
+}
+impl<T, U: Buf> Chain<T, U> {
+    fn go(&self) { self.b.chunk(); }
+}
+fn free<B: Buf>(b: B) { b.chunk(); }
+fn wher<B>(b: B) where B: Buf { b.chunk(); }
+== 기대
+lib.rs:go -> lib.rs:2
+lib.rs:free -> lib.rs:2
+lib.rs:wher -> lib.rs:2
+A.java:go -> A.java:2
+A.java:one -> A.java:2
+
+#### 여러 번 구현한 트레이트를 인자의 타입으로 가른다
+== src/lib.rs
+pub struct B;
+impl From<&'static [u8]> for B {
+    fn from(_: &'static [u8]) -> B { B }
+}
+impl From<&'static str> for B {
+    fn from(_: &'static str) -> B { B }
+}
+impl From<Vec<u8>> for B {
+    fn from(_: Vec<u8>) -> B { B }
+}
+impl From<String> for B {
+    fn from(_: String) -> B { B }
+}
+fn a() { B::from(b"x".to_vec()); }
+fn b() { B::from("x"); }
+fn c() { B::from(b"x"); }
+fn d(n: i32) { B::from(n.to_string()); }
+fn e() { B::from(vec![1, 2]); }
+fn g(n: i32) { B::from(format!("{n}")); }
+== 기대
+src/lib.rs:a -> src/lib.rs:9
+src/lib.rs:b -> src/lib.rs:6
+src/lib.rs:c -> src/lib.rs:3
+src/lib.rs:d -> src/lib.rs:12
+src/lib.rs:e -> src/lib.rs:9
+src/lib.rs:g -> src/lib.rs:12
+
+#### 이름 없이 받거나 풀어 받은 매개변수도 자리를 차지한다
+== a.js
+class A { run() {} }
+class B { run() {} }
+function f({ a }, b) { b.run(); }
+function g([x], b) { b.run(); }
+function h({ a } = {}, b) { b.run(); }
+f(new A(), new B());
+g(new A(), new B());
+h(new A(), new B());
+== b.ts
+class C { run() {} }
+class D { run() {} }
+function k({ a }: any, b) { b.run(); }
+k(new C(), new D());
+== src/lib.rs
+pub struct P;
+impl P { pub fn run(&self) {} }
+pub struct Q;
+impl Q { pub fn run(&self) {} }
+fn call<F: Fn(i32)>(_: i32, (a, b): (P, Q)) { a.run(); b.run(); }
+== 기대
+a.js:f -> a.js:2
+a.js:g -> a.js:2
+a.js:h -> a.js:2
+b.ts:k -> b.ts:2
+src/lib.rs:call -> src/lib.rs:2, src/lib.rs:4
+
+#### 인자로 구현을 고르고, `**self`는 자기 자신이 아니다
+== src/lib.rs
+pub struct MyBuf;
+impl From<&str> for MyBuf {
+    fn from(_s: &str) -> Self { MyBuf }
+}
+impl From<Vec<u8>> for MyBuf {
+    fn from(_v: Vec<u8>) -> Self { MyBuf }
+}
+impl PartialOrd<Vec<u8>> for MyBuf {
+    fn partial_cmp(&self, other: &Vec<u8>) -> Option<std::cmp::Ordering> {
+        (**self).partial_cmp(&other[..])
+    }
+}
+impl PartialOrd<String> for MyBuf {
+    fn partial_cmp(&self, other: &String) -> Option<std::cmp::Ordering> {
+        (**self).partial_cmp(other.as_bytes())
+    }
+}
+pub fn use_from() {
+    let _ = MyBuf::from("hello");
+}
+== 기대
+src/lib.rs:use_from -> src/lib.rs:3
+src/lib.rs:partial_cmp -> 
+
+#### Rust, Python, Go의 `this`는 보통 이름이다
+== go_this.go
+package main
+type Other struct{}
+func (o *Other) Work() {}
+type Me struct{}
+func (m *Me) Work() {}
+func (m *Me) Run(this *Other) {
+    this.Work()
+}
+== py_this.py
+class Other:
+    def work(self): pass
+class Me:
+    def work(self): pass
+    def run(self, this: Other):
+        this.work()
+== src/lib.rs
+pub struct Holder;
+impl Holder {
+    pub fn work(&self) {}
+    pub fn only_holder(&self) {}
+}
+pub struct Inner;
+impl Inner {
+    pub fn work(&self) {}
+    pub fn run(this: Holder) {
+        this.work();
+        this.only_holder();
+    }
+}
+== 기대
+src/lib.rs:run -> src/lib.rs:3, src/lib.rs:4
+py_this.py:run -> py_this.py:2
+go_this.go:Run -> go_this.go:3
+
+#### 매크로 정의에도 `cfg` 조건이 붙는다
+== src/lib.rs
+#[cfg(feature = "std")]
+macro_rules! my_mac { () => { 1 }; }
+
+#[cfg(not(feature = "std"))]
+macro_rules! my_mac { () => { 2 }; }
+
+#[cfg(feature = "std")]
+pub fn std_only() -> i32 {
+    my_mac!()
+}
+== 기대
+src/lib.rs:std_only -> src/lib.rs:2
+
+#### `crate::m!()`도 매크로를 부르는 것이다
+== src/lib.rs
+#[macro_export]
+macro_rules! my_mac { () => {}; }
+pub fn call_mac() {
+    crate::my_mac!();
+}
+== 기대
+src/lib.rs:call_mac -> src/lib.rs:2
+
+#### `#[path]`로 다시 가리킨 모듈과 `ref x`를 푼다
+== src/custom.rs
+pub fn target() {}
+== src/lib.rs
+#[path = "custom.rs"]
+pub mod b;
+pub struct Foo;
+impl Foo { pub fn bar(&self) {} }
+pub fn with_ref(ref x: Foo) { x.bar(); }
+== src/user.rs
+use crate::b::target;
+pub fn go() { target(); }
+== 기대
+src/user.rs:go -> src/custom.rs:1
+src/lib.rs:with_ref -> src/lib.rs:4
+
+#### 형 매개변수는 이름이 같은 타입이 아니다
+== state.rs
+pub struct State;
+impl State { pub fn run(&self) {} }
+pub struct Machine<State> { s: State }
+impl<State> Machine<State> { pub fn each(&self, e: State) { e.run(); } }
+pub fn go<State>(e: State) { e.run(); }
+== 기대
+state.rs:each => 
+state.rs:go => 
+
+#### 여러 문법으로 묶은 이름은 바깥의 같은 이름이 아니다
+== src/lib.rs
+pub struct A { pub n: i32 } pub struct B;
+impl A { pub fn run(&self) {} }
+impl B { pub fn run(&self) {} }
+pub static item: B = B;
+pub enum W { One(A), Two { item: A, b: i32 }, Tri(i32, A) }
+fn t04(o: W) { match o { W::One(item) => item.run(), _ => {} } }
+fn t05(o: W) { match o { W::Two { item, .. } => item.run(), _ => {} } }
+fn t06(o: W) { match o { W::Two { item: ref item, .. } => item.run(), _ => {} } }
+fn t07(o: W) { match o { W::Tri(_, item) => item.run(), _ => {} } }
+fn t08(o: A) { match o { item @ A { .. } => item.run(), } }
+fn t09(o: A) { match o { item => item.run(), } }
+fn t11(o: W) { let A { n: item } = o; item.run(); }
+fn t13(o: Vec<A>) { for (i, item) in o.iter().enumerate() { item.run(); } }
+fn t15(o: Vec<A>) { o.iter().map(|&item| item.run()); }
+fn t16(o: Vec<A>) { o.iter().map(|(a, item)| item.run()); }
+fn t19((item, b): (A, i32)) { item.run(); }
+fn t20(o: [A; 2]) { let [item, _] = o; item.run(); }
+fn t21(o: &[A]) { if let [item, ..] = o { item.run(); } }
+fn t22(o: &[A]) { if let [first, item @ ..] = o { item.run(); } }
+fn t25(o: W) { match o { W::One(item) | W::Tri(_, item) => item.run(), _ => {} } }
+fn t26(o: A) { match o { mut item => item.run(), } }
+fn t27(o: Vec<A>) { o.iter().map(|P { item, .. }| item.run()); }
+fn t28(o: Vec<A>) { for P { item, .. } in o { item.run(); } }
+== 기대
+src/lib.rs:t04 src/lib.rs:t05 src/lib.rs:t06 src/lib.rs:t07 src/lib.rs:t08 src/lib.rs:t09 src/lib.rs:t11 src/lib.rs:t13 src/lib.rs:t15 src/lib.rs:t16 src/lib.rs:t19 src/lib.rs:t20 src/lib.rs:t21 src/lib.rs:t22 src/lib.rs:t25 src/lib.rs:t26 src/lib.rs:t27 src/lib.rs:t28 !> src/lib.rs:3
+src/lib.rs:t04 src/lib.rs:t05 src/lib.rs:t06 src/lib.rs:t08 src/lib.rs:t09 src/lib.rs:t13 src/lib.rs:t15 src/lib.rs:t19 src/lib.rs:t20 src/lib.rs:t21 src/lib.rs:t26 +> src/lib.rs:2

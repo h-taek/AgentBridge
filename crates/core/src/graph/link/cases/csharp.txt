@@ -1,0 +1,218 @@
+#### 넘긴 람다와 고리가 받는 값의 타입을 안다
+== A.cs
+using System.Linq;
+class Car {
+public void Drive() {}
+}
+class Bike {
+public void Drive() {}
+}
+class Use {
+  void One(List<Car> c) { c.ForEach(x => x.Drive()); }
+  void Linq(List<Car> c) { c.Where(y => true).ToList().ForEach(x => x.Drive()); }
+  void Pair(Dictionary<string, Car> c) { foreach (var kv in c) { kv.Value.Drive(); } }
+}
+== 기대
+A.cs:One -> A.cs:3
+A.cs:Linq -> A.cs:3
+A.cs:Pair -> A.cs:3
+
+#### `Foo`와 `Foo<T>`는 다른 타입이다
+== Policy.cs
+namespace Lib;
+public partial class Policy { public static Builder Handle<E>() { return new Builder(); } public void OnlyPlain() {} }
+public class Builder { public Policy Retry() { return null; } }
+public class Builder<T> { public Policy<T> Retry() { return null; } public void OnlyGeneric() {} }
+public class Result { public void Plain() {} }
+public class Result<T> { public void Typed() {} public void Plain() {} }
+== PolicyT.cs
+namespace Lib;
+public partial class Policy<T> { public static Builder<T> Handle<E>() { return new Builder<T>(); } public void OnlyGeneric() {} }
+== Use.cs
+namespace Lib;
+public class Use {
+    void A() { Policy.Handle<System.Exception>(); }
+    void B() { Policy<int>.Handle<System.Exception>(); }
+    void C(Policy p) { p.OnlyGeneric(); }
+    void D(Policy<int> p) { p.OnlyPlain(); }
+    void E(Result r) { r.Plain(); }
+    void F(Result<int> r) { r.Plain(); r.Typed(); }
+    void G() { var b = new Builder(); b.Retry(); }
+    void H() { var b = new Builder<int>(); b.Retry(); }
+}
+== 기대
+Use.cs:A -> Policy.cs:2
+Use.cs:B -> PolicyT.cs:2
+Use.cs:C -> 
+Use.cs:D -> 
+Use.cs:E -> Policy.cs:5
+Use.cs:F -> Policy.cs:6
+Use.cs:G -> Policy.cs:3
+Use.cs:H -> Policy.cs:4
+
+#### 패턴으로 묶은 이름은 같은 이름의 필드가 아니다
+== Cases.cs
+using System; using System.Collections.Generic; using System.Linq;
+namespace App;
+public class C3 { A x; void M3(List<B> items) { items.ForEach(x => x.Run()); } }
+public class C5 { B a; void Fill(out A a) { a = new A(); } void M5() { Fill(out var a); a.Run(); } }
+public class C7 { B v; void M7() { var (v, w) = (new A(), 1); v.Run(); } }
+public class D2 {
+    B conn;
+    void M8(Dictionary<string, A> d) { if (d.TryGetValue("k", out A conn)) conn.Run(); }
+    void N(object o) { if (o is A { } conn) conn.Run(); }
+    void S(List<A> xs) { foreach (var (conn, i) in xs.Select((x, i) => (x, i))) conn.Run(); }
+}
+== Types.cs
+namespace App;
+public class A { public void Run() {} public A Next() { return this; } }
+public class B { public void Run() {} }
+== 기대
+Cases.cs:M3 -> Types.cs:3
+Cases.cs:M5 -> Cases.cs:4, Types.cs:2
+Cases.cs:M7 -> Types.cs:2
+Cases.cs:M8 -> Types.cs:2
+Cases.cs:N -> Types.cs:2
+Cases.cs:S -> Types.cs:2
+
+#### 모르는 인자가 있으면 기본값 있는 오버로드를 확실하다고 하지 않는다
+== main.cs
+namespace App;
+public interface ITr { }
+public enum From { Left, Right }
+public static class Tr { public static ITr Fixed => null; public static ITr Make() { return null; } }
+public static class X {
+    public static string Trunc(this string s, int n) => s.Trunc(n, "…", Tr.Fixed);
+    public static string Trunc(this string s, int n, ITr tr, From f = From.Right) => s;
+    public static string Trunc(this string s, int n, string t, From f = From.Right) => s;
+    public static string Trunc(this string s, int n, string t, ITr tr, From f = From.Right) => s;
+}
+public class Y {
+    void Log(string a, int level = 0) {}
+    void Log(string a, object o, int level = 0) {}
+    void M(dynamic d, Y y) { Log("a", d.Thing); }
+    void Send(string a, bool urgent = false) {}
+    void Send(string a, Y to, bool urgent = false) {}
+    void N(System.Func<Y> f) { Send("a", f()); }
+}
+== 기대
+main.cs:M => 
+main.cs:N => 
+main.cs:Trunc -> main.cs:9
+
+#### 형 인자를 적지 않으면 형 매개변수 없는 것을 부른다
+== main.cs
+namespace App;
+public class G {
+    public static int Get() { return 0; }
+    public static T Get<T>() { return default; }
+    void M() { Get(); Get<int>(); }
+}
+== 기대
+main.cs:M -> main.cs:3, main.cs:4
+
+#### 질의 식과 배열 리터럴의 원소를 안다
+== a.cs
+using System.Collections.Generic; using System.Linq;
+namespace App;
+public class A {
+    public void Run() {}
+}
+public class U {
+    void Q(List<A> xs) { var r = from x in xs select x.Run(); }
+    void D(Dictionary<string, A> d) { d["k"].Run(); }
+    void L(A a) { var x = new[] { a }; x[0].Run(); }
+}
+== 기대
+a.cs:Q -> a.cs:4
+a.cs:D -> a.cs:4
+a.cs:L -> a.cs:4
+
+#### 조건 붙은 형 매개변수의 값에 확장 메서드를 부른다
+== A.cs
+namespace P;
+public abstract class BuilderBase { }
+public class Builder : BuilderBase { }
+public class Builder<T> : BuilderBase { }
+public class Options { }
+public static class Ext
+{
+    public static TB Add<TB>(this TB b, System.Func<int, Options> f, Options o) where TB : BuilderBase { return b; }
+    public static Builder Add(this Builder b, System.Func<int, string> f, Options o) { return b; }
+    public static Builder<T> Add<T>(this Builder<T> b, System.Func<int, T> f, Options o) { return b; }
+}
+== B.cs
+namespace P;
+public static class Use
+{
+    public static TBuilder Timing<TBuilder>(this TBuilder builder, Options o) where TBuilder : BuilderBase
+    {
+        return builder.Add(c => { return new Options(); }, o);
+    }
+}
+== 기대
+B.cs:Timing -> A.cs:5, A.cs:8
+
+#### 확장 메서드의 오버로드를 밖의 타입의 인자로도 가른다
+== a.cs
+using System; using System.Globalization;
+namespace App;
+public class Person { public string Name; }
+public interface IVal<T> { }
+public class Abs<T> : IVal<T> { }
+public class Inline<T> : Abs<T>, System.Collections.IEnumerable { }
+public class Ctx<T> { }
+public enum Form { A }
+public static class X {
+    public static int Test<T>(this IVal<T> v, T o, Action<int> options = null) { return 0; }
+    public static int Test<T>(this IVal<T> v, Ctx<T> c) { return 1; }
+    public static string Words(this int n, CultureInfo c = null) => "";
+    public static string Words(this int n, Form f, CultureInfo c = null) => "";
+    public static string Words(this int n, bool add, CultureInfo c = null) => "";
+    public static string Words(this long n, CultureInfo c = null, bool add = true) => "";
+}
+public class U {
+    void P() { var v = new Inline<Person> { }; var p = new Person() { Name = "c" }; var r = v.Test(p); }
+    void Q() { 42.Words(new System.Globalization.CultureInfo("fi")); }
+    void R(CultureInfo c) { 42.Words(c); }
+}
+== 기대
+a.cs:P -> a.cs:10, a.cs:3, a.cs:6
+a.cs:Q -> a.cs:12
+a.cs:R -> a.cs:12
+
+#### 여러 문법으로 묶은 이름은 바깥의 같은 이름이 아니다
+== a.cs
+using System; using System.Collections.Generic; using System.Linq;
+public class A { public void Run() {} public A Next() { return this; } public A P; }
+public class B { public void Run() {} }
+public class S {
+    B item;
+    void T01(List<A> xs) { xs.ForEach(item => item.Run()); }
+    void T05() { F(out var item); item.Run(); }
+    void T06() { F(out A item); item.Run(); }
+    void T07() { var (item, w) = (new A(), 1); item.Run(); }
+    void T08() { (A item, int w) = (new A(), 1); item.Run(); }
+    void T09() { (var item, var w) = (new A(), 1); item.Run(); }
+    void T10() { var (w, (v, item)) = X(); item.Run(); }
+    void T12(object o) { if (o is A { } item) item.Run(); }
+    void T13(object o) { if (o is { } item) item.Run(); }
+    void T15(object o) { if (o is A { P: var item }) item.Run(); }
+    void T16(object o) { if (o is A { P: A item }) item.Run(); }
+    void T17(object o) { if (o is A(var item, var y)) item.Run(); }
+    void T18(object o) { if (o is not A item) return; item.Run(); }
+    void T21(object o) { switch (o) { case A { } item: item.Run(); break; } }
+    void T23(object o) { var z = o switch { { } item => item.Run() }; }
+    void T24(object o) { var z = o switch { (var item, _) => item.Run() }; }
+    void T27(List<A> xs) { foreach (var (i, item) in xs.Q()) item.Run(); }
+    void T28(List<A> xs) { foreach ((int i, A item) in xs.Q()) item.Run(); }
+    void T29(List<A> xs) { var r = from item in xs select item.Run(); }
+    void T30(List<A> xs) { var r = from q in xs let item = q.P select item.Run(); }
+    void T31(List<A> xs) { var r = from q in xs join item in xs on q.X equals item.X select item.Run(); }
+    void T32(List<A> xs) { var r = from q in xs group q by q.X into item select item.Run(); }
+    void T42(object o) { if (o is [var item, ..]) item.Run(); }
+    void T43(object o) { if (o is [_, .. var item]) item.Run(); }
+}
+== 기대
+a.cs:T01 a.cs:T05 a.cs:T06 a.cs:T07 a.cs:T08 a.cs:T09 a.cs:T10 a.cs:T12 a.cs:T13 a.cs:T15 a.cs:T16 a.cs:T17 a.cs:T18 a.cs:T21 a.cs:T23 a.cs:T24 a.cs:T27 a.cs:T28 a.cs:T29 a.cs:T30 a.cs:T31 a.cs:T32 a.cs:T42 a.cs:T43 !> a.cs:3
+a.cs:T01 a.cs:T06 a.cs:T07 a.cs:T08 a.cs:T09 a.cs:T12 a.cs:T15 a.cs:T16 a.cs:T17 a.cs:T18 a.cs:T21 a.cs:T28 a.cs:T29 a.cs:T30 a.cs:T31 +> a.cs:2

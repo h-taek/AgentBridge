@@ -1,0 +1,68 @@
+#### 넘긴 람다와 고리가 받는 값의 타입을 안다
+== A.java
+import java.util.*;
+class Car {
+void drive() {}
+}
+class Bike {
+void drive() {}
+}
+class Use {
+  void one(List<Car> c) { c.forEach(x -> x.drive()); }
+  void pair(Map<String, Car> c) { c.forEach((n, x) -> x.drive()); }
+  void stream(List<Car> c) { c.stream().filter(y -> y != null).forEach(x -> x.drive()); }
+  void entry(Map<String, Car> c) { for (Map.Entry<String, Car> e : c.entrySet()) { e.getValue().drive(); } }
+}
+== 기대
+A.java:one -> A.java:3
+A.java:pair -> A.java:3
+A.java:stream -> A.java:3
+A.java:entry -> A.java:3
+
+#### 자기 타입의 것이 인자에 맞지 않으면 상속한 오버로드다
+== Test.java
+class A {
+    void pick(String s) {}
+}
+class B extends A {
+    void pick(int n) {}
+    void use() { pick("hi"); }
+}
+== 기대
+Test.java:use -> Test.java:2
+
+#### 인자 수가 꼭 맞는 것이 가변 인자를 이긴다
+== T.java
+class T {
+    void log(String s) {}
+    void log(String s, Object... args) {}
+    void use() { log("hi"); }
+}
+== 기대
+T.java:use -> T.java:2
+
+#### 형 매개변수는 이름이 같은 타입이 아니다
+== Item.java
+package p;
+class Item { void run() {} }
+class Holder<Item> { void each(Item e) { e.run(); } }
+class Util { static <Item> void go(Item e) { e.run(); } }
+== 기대
+Item.java:each => 
+Item.java:go => 
+
+#### 여러 문법으로 묶은 이름은 바깥의 같은 이름이 아니다
+== p/S.java
+package p;
+class A { void run() {} A next() { return this; } }
+class B { void run() {} }
+class S {
+    B item;
+    void t07(Object o) { if (!(o instanceof A item)) return; item.run(); }
+    void t08(Object o) { if (o instanceof P(A item, int y)) { item.run(); } }
+    void t09(Object o) { if (o instanceof P(var item, var y)) { item.run(); } }
+    void t12(Object o) { switch (o) { case P(var item, var y) -> item.run(); default -> {} } }
+}
+== 기대
+p/S.java:t07 p/S.java:t08 p/S.java:t09 p/S.java:t12 !> p/S.java:3
+p/S.java:t07 p/S.java:t08 +> p/S.java:2

@@ -1,0 +1,18 @@
+#### 함수 안에서 나중에 정한 이름은 그 앞의 호출과 상관없다
+== R/main.R
+main <- function(xs) {
+  helper(xs)
+  helper <- function(z) z
+}
+== R/util.R
+helper <- function(x) x
+== 기대
+R/main.R:main -> R/util.R:1?
+
+#### 여러 문법으로 묶은 이름은 바깥의 같은 이름이 아니다
+== R/a.R
+item <- function(x) x
+t01 <- function(xs) { for (item in xs) { item(1) } }
+t04 <- function(xs) { xs$f -> item; item(1) }
+== 기대
+R/a.R:t01 R/a.R:t04 !> R/a.R:1

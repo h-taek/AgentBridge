@@ -1,0 +1,66 @@
+#### 블록이 받는 값의 타입을 안다
+== a.rb
+class Car
+  def drive
+  end
+end
+class Bike
+  def drive
+  end
+end
+def one
+  c = [Car.new]
+  c.each { |x| x.drive }
+end
+== 기대
+a.rb:one -> a.rb:1, a.rb:2
+
+#### 클래스 메서드 안의 `new`는 자기 클래스를 만든다
+== m.rb
+class Box
+  def self.read
+    box = new
+    box.read
+  end
+  def read
+  end
+end
+== 기대
+m.rb:read -> m.rb:1, m.rb:6
+
+#### 클래스 메서드에서 앞에 아무것도 없이 부른 것은 클래스 메서드다
+== m.rb
+class Box
+  def self.pick
+  end
+  def pick
+  end
+  def self.run
+    pick()
+  end
+end
+== 기대
+m.rb:run -> m.rb:2
+
+#### `describe` 블록에 섞은 모듈은 그 블록에서만 보인다
+== spec/a_spec.rb
+require_relative "helpers"
+describe "x" do
+  include Helpers
+  it("y") { make_app }
+end
+describe "z" do
+  it("y") { make_app }
+end
+== spec/helpers.rb
+module Helpers
+  def make_app
+  end
+end
+== spec/other.rb
+module Other
+  def make_app
+  end
+end
+== 기대
+spec/a_spec.rb@4 +> spec/helpers.rb:2

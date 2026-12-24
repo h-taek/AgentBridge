@@ -33,10 +33,13 @@
 (return_statement (_) @ret)
 (parameter name: (identifier) @label)
 (parameter name: (identifier) "=" ) @optional
-(foreach_statement type: (_) @type left: (identifier) @var right: (_) @value.item)
+(foreach_statement type: (_) @type left: (identifier) @var right: (_) @value.each)
 (catch_declaration type: (_) @type name: (identifier) @var)
 (parameter_list "params" @variadic)
 (parameter_list type: (_) @type name: (identifier) @param)
 (is_pattern_expression pattern: (declaration_pattern type: (_) @type name: (identifier) @var))
 (switch_expression_arm (declaration_pattern type: (_) @type name: (identifier) @var))
 (switch_section (declaration_pattern type: (_) @type name: (identifier) @var))
+(implicit_parameter) @param
+(foreach_statement left: (declaration_expression (parenthesized_variable_designation name: (identifier) @var.part)) right: (_) @value.each)
+(record_declaration (parameter_list (parameter type: (_) @type name: (identifier) @field)))

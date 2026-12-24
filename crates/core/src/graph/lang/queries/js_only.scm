@@ -9,3 +9,4 @@
 (field_definition property: (_) @field value: (_)? @value)
 (assignment_pattern) @optional
 (rest_pattern) @optional
+(formal_parameters (array_pattern (identifier) @param.part))

@@ -1,0 +1,100 @@
+#### 넘긴 함수가 받는 값의 타입을 안다
+== A.scala
+class Car {
+def drive(): Unit = ()
+}
+class Bike {
+def drive(): Unit = ()
+}
+object Use {
+  def one(c: List[Car]): Unit = c.foreach(x => x.drive())
+  def under(c: List[Car]): Unit = c.foreach(_.drive())
+  def pair(c: Map[String, Car]): Unit = c.foreach { case (n, x) => x.drive() }
+}
+== 기대
+A.scala:one -> A.scala:2
+A.scala:under -> A.scala:2
+A.scala:pair -> A.scala:2
+
+#### 다시 대입한 변수는 마지막 값의 타입이다
+== M.scala
+trait T { def ping(): Unit }
+class A extends T {
+def ping(): Unit = ()
+}
+class B extends T {
+def ping(): Unit = ()
+}
+object Main {
+  def run(): Unit = {
+    var x: T = new A()
+    x = new B()
+    x.ping()
+  }
+}
+== 기대
+M.scala:run -> M.scala:2, M.scala:5, M.scala:6
+
+#### 밖의 타입에 있을 법한 이름을 덧붙인 함수로 확실하다고 하지 않는다
+== M.scala
+object Main {
+  implicit class Extra[T](v: T) {
+    def write(out: String): Unit = ()
+  }
+  def run(out: java.io.OutputStream): Unit = out.write(Array[Byte](),0,0)
+}
+== 기대
+M.scala:run -> 
+
+#### `Box()`는 동반 객체의 `apply`, `new Box`는 클래스다
+== M.scala
+class Box(val i: Int)
+object Box {
+  def apply(): Box = new Box(1)
+}
+object Main {
+  def run() = Box()
+}
+== 기대
+M.scala:apply -> M.scala:1
+M.scala:run -> M.scala:3
+
+#### 형 매개변수는 이름이 같은 타입이 아니다
+== event.scala
+package p
+class Event { def run(): Unit = {} }
+class Bus[Event] { def each(e: Event): Unit = { e.run() } }
+object U { def go[Event](e: Event): Unit = { e.run() } }
+== 기대
+event.scala:each => 
+event.scala:go => 
+
+#### 여러 문법으로 묶은 이름은 바깥의 같은 이름이 아니다
+== a.scala
+package p
+class A { def run(): Int = 1; def next: A = this }
+class B { def run(): Int = 2 }
+case class P(a: A, n: Int)
+class S(val item: B) {
+  def t01(xs: List[A]) = xs.map(item => item.run())
+  def t02(xs: List[A]) = xs.map((item: A) => item.run())
+  def t03(xs: List[A]) = xs.map { item => item.run() }
+  def t04(xs: List[A]) = xs.map { case item => item.run() }
+  def t05(xs: List[P]) = xs.map { case P(item, n) => item.run() }
+  def t06(o: Any) = o match { case item: A => item.run() }
+  def t07(o: Any) = o match { case item @ P(_, _) => item.run() }
+  def t08(o: Any) = o match { case Some(item) => item.run() }
+  def t09(o: Any) = o match { case (a, item) => item.run() }
+  def t10(o: Any) = o match { case item :: rest => item.run() }
+  def t11(o: Any) = o match { case item => item.run() }
+  def t12(o: P) = { val P(item, n) = o; item.run() }
+  def t13(o: (A, Int)) = { val (item, n) = o; item.run() }
+  def t15(xs: List[(Int, A)]) = for ((i, item) <- xs) yield item.run()
+  def t17(o: Any) = try { 1 } catch { case item: Exception => item.run() }
+  def t19(xs: List[A]) = xs.foldLeft(0)((a, item) => item.run())
+  def t20(o: Any) = o match { case Seq(a, item @ _*) => item.run() }
+  def t23(o: Any) = { val a :: item = o; item.run() }
+}
+== 기대
+a.scala:t01 a.scala:t02 a.scala:t03 a.scala:t04 a.scala:t05 a.scala:t06 a.scala:t07 a.scala:t08 a.scala:t09 a.scala:t10 a.scala:t11 a.scala:t12 a.scala:t13 a.scala:t15 a.scala:t17 a.scala:t19 a.scala:t20 a.scala:t23 !> a.scala:3
+a.scala:t01 a.scala:t02 a.scala:t03 a.scala:t04 a.scala:t05 a.scala:t06 a.scala:t12 a.scala:t13 a.scala:t15 +> a.scala:2

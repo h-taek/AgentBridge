@@ -47,6 +47,9 @@ const FUNCTIONS: &[&str] = &[
     "constant_constructor_signature",
 ];
 
+/// 이보다 깊이 겹친 구문은 사람이 쓴 것이 아니다.
+const ENDLESS: u32 = 3000;
+
 const FUNC: u8 = 1;
 /// 안에서 선언한 변수가 밖에서 보이지 않는 구문.
 const SCOPE: u8 = 2;
@@ -131,7 +134,11 @@ fn traits(kind: &str, ruby: bool) -> u8 {
     }
     let block = matches!(
         kind,
-        "block"
+        "list_comprehension"
+            | "set_comprehension"
+            | "dictionary_comprehension"
+            | "generator_expression"
+            | "block"
             | "statement_block"
             | "compound_statement"
             | "code_block"
@@ -277,6 +284,31 @@ impl<'t> Shape<'t> {
                 parent = s.all[parent].parent;
             }
         }
+    }
+
+    /// 끝없이 이어 적은 식(`a.b().c()…`, `"…" + "…" + …`)의 맨 바깥 구문들. 규칙을 맞대면 길이의 제곱으로 느려진다.
+    pub fn endless(&self) -> Vec<Node<'t>> {
+        let mut depth = vec![0_u32; self.all.len()];
+        let mut out: Vec<Node> = Vec::new();
+        for (i, x) in self.all.iter().enumerate().skip(1) {
+            depth[i] = depth[x.parent] + 1;
+            if depth[i] != ENDLESS || out.iter().any(|o| o.end_byte() >= x.node.end_byte()) {
+                continue;
+            }
+            // 가장 자주 되풀이된 구문이 식을 잇는 것이다.
+            let above = |p: &usize| Some(self.all[*p].parent).filter(|p| *p != NONE);
+            let up: Vec<usize> = std::iter::successors(Some(x.parent), above).collect();
+            let mut count: HashMap<&str, usize> = HashMap::new();
+            for p in &up {
+                *count.entry(self.all[*p].node.kind()).or_default() += 1;
+            }
+            // `a.b()`처럼 두 구문이 번갈아 겹치기도 한다.
+            let most = count.values().max().copied().unwrap_or(0);
+            let chain = |p: &&usize| count[self.all[**p].node.kind()] * 2 > most;
+            let top = up.iter().rev().find(chain);
+            out.extend(top.map(|p| self.all[*p].node));
+        }
+        out
     }
 
     pub fn of(&self, n: Node) -> usize {

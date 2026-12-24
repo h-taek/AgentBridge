@@ -15,7 +15,7 @@
 (parameters name: (identifier) @param)
 (return_statement (expression_list . (_) @ret))
 (field name: (identifier) @field value: (_) @value)
-(for_generic_clause (variable_list (identifier) . (identifier) @var) (expression_list . (function_call arguments: (arguments . (_) @value.item))))
+(for_generic_clause (variable_list (identifier) . (identifier) @var) (expression_list . (function_call arguments: (arguments . (_) @value.each))))
 (chunk (return_statement (expression_list . (_) @export.all)))
 (variable_declaration (variable_list name: (identifier) @var))
 ((assignment_statement (variable_list . name: (dot_index_expression table: (identifier) @field.of field: (identifier) @field)) (expression_list . value: (_) @value)) (#not-eq? @field.of "self"))

@@ -21,7 +21,7 @@
 (protocol_function_declaration name: (simple_identifier) . name: (_) @returns)
 (if_statement bound_identifier: (simple_identifier) @var . condition: (_) @value.inner)
 (guard_statement bound_identifier: (simple_identifier) @var . condition: (_) @value.inner)
-(for_statement item: (pattern bound_identifier: (simple_identifier) @var) collection: (_) @value.item)
+(for_statement item: (pattern bound_identifier: (simple_identifier) @var) collection: (_) @value.each)
 (function_declaration name: [(user_type) (optional_type) (array_type)] @returns)
 (assignment target: (directly_assignable_expression (simple_identifier) @assign) result: (_) @value)
 (assignment target: (directly_assignable_expression (navigation_expression target: (self_expression) suffix: (navigation_suffix suffix: (simple_identifier) @field))) result: (_) @value)
@@ -33,3 +33,6 @@
 (constructor_expression constructed_type: (user_type . (type_identifier) @call . (type_arguments)))
 (function_declaration (modifiers (visibility_modifier) @private) name: (simple_identifier) @name (#any-of? @private "private" "fileprivate")) @def.function
 (class_declaration (modifiers (visibility_modifier) @private) name: (type_identifier) @name (#any-of? @private "private" "fileprivate")) @def.class
+(lambda_parameter name: (simple_identifier) @param)
+(lambda_parameter . name: (simple_identifier) @param . name: (_) @type)
+(for_statement item: (pattern (pattern (simple_identifier) @var.part)) collection: (_) @value.each)
