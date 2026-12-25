@@ -1424,3 +1424,55 @@ template <class T> struct impl {
 };
 == 기대
 a.cpp:near => a.cpp:9
+
+#### 다른 파일의 매크로로 연 이름공간
+== common.h
+#define MY_BEGIN_NAMESPACE \
+  namespace my {           \
+  inline namespace v12 {
+#define MY_END_NAMESPACE }}
+== log.h
+#include "common.h"
+MY_BEGIN_NAMESPACE
+template <typename T> inline void info(const T& m) { }
+namespace detail { inline int digits(int n) { return n; } }
+class pipe { public: void open(); };
+MY_END_NAMESPACE
+== log.cc
+#include "log.h"
+MY_BEGIN_NAMESPACE
+void pipe::open() { detail::digits(1); }
+MY_END_NAMESPACE
+== main.cc
+#include "log.h"
+namespace other { template <typename T> void info(const T& m) { } }
+void f() { my::info("a"); }
+void g() { my::pipe p; p.open(); my::detail::digits(2); }
+== 기대
+main.cc:f => log.h:3
+main.cc:g => log.cc:3, log.h:4, log.h:5
+log.cc:open => log.h:4
+
+#### inline 이름공간
+== a.cpp
+namespace a { inline namespace v1 { void f() { } namespace d { void h() { } } } }
+void f() { }
+void g() { a::f(); a::d::h(); }
+== 기대
+a.cpp:g => a.cpp:1
+
+#### 이름공간 안에 적은 매크로
+== a.cpp
+#if A
+#define MY_CLZ(n) one(n)
+#endif
+namespace d {
+#if B
+#define MY_CLZ(n) two(n)
+#endif
+int f(int n) { return MY_CLZ(n); }
+}
+int g(int n) { return MY_CLZ(n); }
+== 기대
+a.cpp:f => a.cpp:2, a.cpp:6
+a.cpp:g => a.cpp:2, a.cpp:6

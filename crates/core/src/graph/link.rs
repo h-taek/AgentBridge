@@ -17,7 +17,7 @@ use super::lang::resolve::{Layout, distance, file_name, nearest};
 use super::lang::target;
 use super::lang::{
     Def, DefKind, Expr, Extracted, How, Import, Imports, Lang, Lit, Own, Ref, RefKind, TRAILING,
-    joined, split_top, written_arity,
+    joined, opens_space, split_top, written_arity,
 };
 
 /// C++에서 선언한 함수의 클래스와 이름.
@@ -69,8 +69,44 @@ pub struct Edge {
     pub line: usize,
 }
 
+/// 이름공간을 여는 매크로(`MY_BEGIN_NAMESPACE`)로 적힌 곳을 그 뜻을 정한 파일에서 찾아 이름공간으로 바꾼다.
+fn open_spaces(files: &mut [FileFacts]) {
+    let mut all: HashMap<String, String> = HashMap::new();
+    for (name, ns) in files.iter().flat_map(|f| &f.facts.opens) {
+        all.entry(name.clone()).or_insert_with(|| ns.clone());
+    }
+    let plain = |ns: &str| {
+        let mut ns = ns.to_owned();
+        // 매크로의 뜻에 또 매크로가 들 수 있다.
+        for _ in 0..4 {
+            let segs = ns.split('.').filter_map(|s| match all.get(s) {
+                Some(to) if to != s => Some(to.as_str()),
+                _ => (opens_space(s) != Some(true)).then_some(s),
+            });
+            let next = segs.filter(|s| !s.is_empty()).collect::<Vec<_>>().join(".");
+            if next == ns {
+                break;
+            }
+            ns = next;
+        }
+        ns
+    };
+    for f in files.iter_mut().filter(|f| f.lang.name == "cpp") {
+        let out = &mut f.facts;
+        let spaces = out.places.iter_mut().map(|p| &mut p.ns);
+        for ns in spaces
+            .chain(&mut out.using)
+            .filter(|s| s.contains(|c: char| c.is_uppercase()))
+        {
+            *ns = plain(ns);
+        }
+    }
+}
+
 /// `manifests`는 `resolve::is_manifest`인 파일의 (경로, 내용).
-pub fn link(files: &[FileFacts], manifests: &[(String, String)]) -> Vec<Edge> {
+pub fn link(files: &mut [FileFacts], manifests: &[(String, String)]) -> Vec<Edge> {
+    open_spaces(files);
+    let files = &*files;
     let linker = Linker::new(files, manifests);
     let outcomes = linker.settle();
     let mut edges: HashMap<(EdgeKind, _, _), Edge> = HashMap::new();

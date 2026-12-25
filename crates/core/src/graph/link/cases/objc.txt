@@ -464,3 +464,19 @@ D.m:b => D.h:2
 == 기대
 a.m:go =>
 a.m:ok => a.m:6, a.m:7
+
+#### 여닫는 매크로로 감싼 구현
+== a.m
+NS_ASSUME_NONNULL_BEGIN
+@interface Bar : NSObject
+- (void)setup;
+@end
+NS_ASSUME_NONNULL_END
+NS_ASSUME_NONNULL_BEGIN
+@implementation Bar
+- (void)start { [self setup]; }
+- (void)setup { }
+@end
+NS_ASSUME_NONNULL_END
+== 기대
+a.m:start => a.m:9

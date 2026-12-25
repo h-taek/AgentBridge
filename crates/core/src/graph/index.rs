@@ -505,7 +505,7 @@ fn relink(
     let edges = std::thread::scope(|s| {
         let t = std::thread::Builder::new()
             .stack_size(STACK * 4)
-            .spawn_scoped(s, || link(&files, manifests))?;
+            .spawn_scoped(s, || link(&mut files, manifests))?;
         t.join().map_err(|_| anyhow::anyhow!("잇기가 중단됐다"))
     })?;
     let tx = c.transaction()?;

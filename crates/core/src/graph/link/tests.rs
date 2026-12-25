@@ -28,7 +28,8 @@ fn edges(sources: &[(&str, &str)]) -> Vec<String> {
 
 /// `lines`면 부른 정의의 줄까지 붙인다. 이름이 같은 것이 여럿일 때 쓴다.
 fn edges_with(sources: &[(&str, &str)], lines: bool) -> Vec<String> {
-    let (files, manifests) = read(sources);
+    let (mut files, manifests) = read(sources);
+    let edges = link(&mut files, &manifests);
     let name = |(f, d): (usize, Option<usize>)| {
         let def = d.map(|d| &files[f].facts.defs[d]);
         let parent = def
@@ -37,7 +38,7 @@ fn edges_with(sources: &[(&str, &str)], lines: bool) -> Vec<String> {
             .unwrap_or_default();
         format!("{}:{parent}{}", files[f].path, def.map_or("", |d| &d.name))
     };
-    link(&files, &manifests)
+    edges
         .into_iter()
         .filter(|e| e.kind != EdgeKind::Import)
         .map(|e| {
@@ -150,8 +151,8 @@ fn reviewed_cases() {
 
 /// 호출마다 (`파일:부르는 함수`, `파일@부르는 줄`, `파일:정의의 줄`). 추정이면 `?`를 붙인다.
 fn calls_by_line(sources: &[(&str, &str)]) -> Vec<(String, String, String)> {
-    let (files, manifests) = read(sources);
-    link(&files, &manifests)
+    let (mut files, manifests) = read(sources);
+    link(&mut files, &manifests)
         .into_iter()
         .filter(|e| e.kind == EdgeKind::Call)
         .map(|e| {

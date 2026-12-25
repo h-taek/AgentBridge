@@ -632,6 +632,9 @@ pub struct Extracted {
     pub libs: Vec<(usize, String, String, bool)>,
     /// 몸통 없이 선언만 한 C 함수. 다른 파일에 그 정의가 있다.
     pub declares: Vec<String>,
+    /// C++에서 이름공간을 뜻하는 매크로와 그 이름공간(`#define NS_BEGIN namespace a {`의 `a`). 다른 파일에서 쓴다.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub opens: Vec<(String, String)>,
     /// C++에서 몸통 없이 선언만 한 함수의 기본값: (클래스, 이름, 받는 타입의 글자, 기본값의 수). 몸통에는 기본값을 다시 적지 않는다.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub defaults: Vec<(Option<String>, String, Vec<String>, usize)>,
@@ -769,8 +772,12 @@ pub fn extract(lang: &Lang, path: &str, src: &str) -> Extracted {
     let written = src;
     let mut blanked = Vec::new();
     let spaced = (lang.imports == Imports::Include)
-        .then(|| with_spaces(src))
+        .then(|| with_spaces(src, !path.ends_with(".c") && lang.name != "objc"))
         .flatten();
+    let opens = match lang.imports {
+        Imports::Include => space_macros(src),
+        _ => Vec::new(),
+    };
     let src = spaced.as_deref().unwrap_or(src);
     let src = &*if lang.imports == Imports::Include {
         let plain = without_macros(src);
@@ -905,6 +912,7 @@ pub fn extract(lang: &Lang, path: &str, src: &str) -> Extracted {
     let mut renames: Vec<(Node, Node)> = Vec::new();
     let mut flow = flow::Captured::default();
     let mut out = Extracted {
+        opens,
         lang: lang.name.to_owned(),
         module: lang.family == "js" && is_module(tree.root_node(), &text),
         target: target::of_file(lang, path, src),
@@ -1574,6 +1582,26 @@ pub fn extract(lang: &Lang, path: &str, src: &str) -> Extracted {
             d.ret = values.collect();
         }
     }
+    // C++의 매크로는 이름공간에 들지 않는다.
+    let end = out.places.len();
+    if lang.name == "cpp" && out.defs.iter().any(|d| d.kind == DefKind::Macro) {
+        out.places.push(Place::default());
+        for d in out.defs.iter_mut().filter(|d| d.kind == DefKind::Macro) {
+            (d.place, d.inside) = (end, end);
+        }
+    }
+    // 깨진 구문이 많으면 문법은 파일을 감싼 이름공간을 통째로 놓친다.
+    if lang.name == "cpp"
+        && let Some(ns) = spaced.as_deref().and_then(|s| lost_space(written, s))
+        && !(out.places.iter()).any(|p| p.ns == ns || p.ns.starts_with(&format!("{ns}.")))
+    {
+        for p in out.places[..end]
+            .iter_mut()
+            .filter(|p| p.ns.split('.').next() != Some("std"))
+        {
+            p.ns = joined(&ns, &p.ns);
+        }
+    }
     out
 }
 
@@ -1939,7 +1967,11 @@ fn place_regions<'t>(
             (What::Space, _) => {
                 // 이름 없는 이름공간은 이 파일에서만 보인다.
                 let anonymous = f.node == f.name;
-                let ns = if anonymous {
+                // C++의 `inline namespace v1`에 든 것은 바깥 이름공간의 것으로도 보인다.
+                let mut walk = f.node.walk();
+                let open =
+                    lang.name == "cpp" && f.node.children(&mut walk).any(|c| c.kind() == "inline");
+                let ns = if anonymous || open {
                     String::new()
                 } else {
                     name.replace("::", ".").replace('\\', ".")
@@ -3022,8 +3054,66 @@ fn before_spaces(src: &str) -> Option<(String, Vec<(usize, String)>)> {
     Some((String::from_utf8(out?).ok()?, names))
 }
 
+/// 이름공간을 여닫는 매크로의 이름인가(`MY_BEGIN_NAMESPACE`, `MY_NS_END`). 여는 것이면 참이다.
+pub fn opens_space(name: &str) -> Option<bool> {
+    let words: Vec<&str> = name.split('_').collect();
+    // Objective-C의 `NS_ASSUME_NONNULL_BEGIN`은 이름공간이 아니다. 두 낱말이 붙어 있어야 한다.
+    words.windows(2).find_map(|w| {
+        let how = match w {
+            ["NAMESPACE" | "NS", how] | [how, "NAMESPACE" | "NS"] => how,
+            _ => return None,
+        };
+        match *how {
+            "BEGIN" | "OPEN" | "START" | "ENTER" => Some(true),
+            "END" | "CLOSE" | "STOP" | "EXIT" | "LEAVE" => Some(false),
+            _ => None,
+        }
+    })
+}
+
+/// 매크로를 바꿔 적은 원문 `now`에서 처음 연 이름공간.
+fn lost_space(before: &str, now: &str) -> Option<String> {
+    let mut lines = before.lines().zip(now.lines());
+    let (_, line) = lines.find(|(a, b)| a != b && b.starts_with("namespace "))?;
+    let name = line["namespace ".len()..].split('{').next()?.trim();
+    (!name.is_empty()).then(|| name.replace("::", "."))
+}
+
+/// `#define MY_BEGIN_NAMESPACE namespace a { inline namespace v1 {`와 `#define MY_NAMESPACE a`의 이름과 `a`.
+fn space_macros(src: &str) -> Vec<(String, String)> {
+    static DEFINE: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?m)^[ \t]*#[ \t]*define[ \t]+([A-Z]\w*)[ \t]+((?:[^\\\n]|\\\r?\n)+)$")
+            .expect("정규식이 맞다")
+    });
+    static OPEN: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(inline )?\bnamespace ([\w:]+)[^{]*\{").expect("정규식이 맞다")
+    });
+    let mut out: Vec<(String, String)> = Vec::new();
+    for c in DEFINE.captures_iter(src) {
+        let (name, body) = (&c[1], c[2].replace('\\', " "));
+        if !name.split('_').any(|w| matches!(w, "NAMESPACE" | "NS"))
+            || out.iter().any(|o| o.0 == name)
+        {
+            continue;
+        }
+        let body = body.split_whitespace().collect::<Vec<_>>().join(" ");
+        let spaces = OPEN.captures_iter(&body).filter(|c| c.get(1).is_none());
+        let spaces: Vec<String> = spaces.map(|c| c[2].replace("::", ".")).collect();
+        let word = body
+            .chars()
+            .all(|c| c.is_alphanumeric() || matches!(c, '_' | ':'));
+        if !spaces.is_empty() {
+            out.push((name.to_owned(), spaces.join(".")));
+        } else if word && !body.starts_with(|c: char| c.is_ascii_digit()) {
+            out.push((name.to_owned(), body.trim_matches(':').replace("::", ".")));
+        }
+    }
+    out
+}
+
 /// 이름공간을 여닫는 매크로(`#define NS_BEGIN namespace a {`)를 쓴 줄을 그 내용으로 바꾼다. 줄 수는 그대로다.
-fn with_spaces(src: &str) -> Option<String> {
+/// 이 파일에 뜻이 없는 것(`far`면)은 다른 파일의 매크로다. 이름공간을 여닫는 짝으로 바꾸고 이름은 이을 때 푼다.
+fn with_spaces(src: &str, far: bool) -> Option<String> {
     static DEFINE: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(r"(?m)^[ \t]*#[ \t]*define[ \t]+(\w+)[ \t]+((?:[^\\\n]|\\\r?\n)+)$")
             .expect("정규식이 맞다")
@@ -3034,9 +3124,6 @@ fn with_spaces(src: &str) -> Option<String> {
     });
     static ALONE: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r"(?m)^[ \t]*(\w+)[ \t]*;?[ \t\r]*$").expect("정규식이 맞다"));
-    if !src.contains("namespace") {
-        return None;
-    }
     let mut all: HashMap<&str, String> = HashMap::new();
     for c in DEFINE.captures_iter(src) {
         let body = c[2].replace('\\', " ");
@@ -3047,7 +3134,30 @@ fn with_spaces(src: &str) -> Option<String> {
         }
     }
     let count = |c: char| all.values().map(|b| b.matches(c).count()).sum::<usize>();
-    if count('{') == 0 || count('{') != count('}') {
+    if count('{') != count('}') {
+        all.clear();
+    }
+    if far {
+        let names = ALONE
+            .captures_iter(src)
+            .filter_map(|c| Some(c.get(1)?.as_str()));
+        let mut found: Vec<(&str, bool)> = names
+            .filter(|n| !all.contains_key(n))
+            .filter_map(|n| Some((n, opens_space(n)?)))
+            .collect();
+        // 여는 것과 닫는 것의 수가 맞아야 짝이다.
+        if found.iter().filter(|x| x.1).count() * 2 == found.len() {
+            for (n, open) in found.drain(..) {
+                let text = if open {
+                    format!("namespace {n} {{")
+                } else {
+                    "}".to_owned()
+                };
+                all.insert(n, text);
+            }
+        }
+    }
+    if all.is_empty() {
         return None;
     }
     let out = ALONE.replace_all(src, |c: &regex::Captures| {
