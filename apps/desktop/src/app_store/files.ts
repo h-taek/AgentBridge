@@ -16,6 +16,8 @@ export interface AppSettings {
   /** glassLevel: 투명도 0~100. 투명 효과가 켜져 있을 때 창 바탕이 얼마나 비치는지다(appearance.ts glassAlpha). */
   appearance: { snow: boolean; transparency: boolean; glassLevel: number };
   mutedNotices: string[];
+  /** Safari 웹 인스펙터가 앱 화면에 붙는 것을 허용한다(진단 페이지). */
+  webInspector: boolean;
   /** 화면 배율(⌘= · ⌘− · ⌘0). 마지막 값을 다음에 열 때도 쓴다. */
   zoom: number;
 }
@@ -34,6 +36,7 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   preview: { fontSize: 13, lineHeight: 1.5 },
   appearance: { snow: true, transparency: true, glassLevel: 15 },
   mutedNotices: [],
+  webInspector: false,
   zoom: 0.9,
 };
 

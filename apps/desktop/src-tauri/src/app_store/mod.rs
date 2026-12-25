@@ -230,6 +230,8 @@ struct AppSettingsShape {
     appearance: Option<AppearanceShape>,
     #[serde(default, deserialize_with = "not_null")]
     muted_notices: Option<Vec<String>>,
+    #[serde(default, deserialize_with = "not_null")]
+    web_inspector: Option<bool>,
 }
 
 #[derive(Deserialize)]

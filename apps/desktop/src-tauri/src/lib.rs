@@ -7,6 +7,7 @@
 pub mod app_store;
 pub mod browser;
 pub mod core_link;
+pub mod diag;
 pub mod display;
 pub mod drop;
 pub mod env;
@@ -45,9 +46,10 @@ pub enum Module {
     Kernel,
     Updater,
     Remote,
+    Diag,
 }
 
-const PREFIXES: [(&str, Module); 14] = [
+const PREFIXES: [(&str, Module); 15] = [
     ("core_link_", Module::CoreLink),
     ("app_store_", Module::AppStore),
     ("env_", Module::Env),
@@ -62,6 +64,7 @@ const PREFIXES: [(&str, Module); 14] = [
     ("kernel_", Module::Kernel),
     ("updater_", Module::Updater),
     ("remote_", Module::Remote),
+    ("diag_", Module::Diag),
 ];
 
 /// 명령 이름의 접두사로 모듈을 고른다. 어느 모듈의 것도 아니면 `None`이다.
@@ -93,6 +96,7 @@ pub fn dispatcher<R: Runtime>() -> impl Fn(Invoke<R>) -> bool + Send + Sync + 's
     let keys = keys::handler::<R>();
     let updater = updater::handler::<R>();
     let remote = remote::handler::<R>();
+    let diag = diag::handler::<R>();
     move |invoke| {
         let command = invoke.message.command().to_string();
         let label = invoke.message.webview().label().to_string();
@@ -112,6 +116,7 @@ pub fn dispatcher<R: Runtime>() -> impl Fn(Invoke<R>) -> bool + Send + Sync + 's
             Some(Module::Keys) => keys(invoke),
             Some(Module::Updater) => updater(invoke),
             Some(Module::Remote) => remote(invoke),
+            Some(Module::Diag) => diag(invoke),
             None => false,
         }
     }
@@ -121,6 +126,7 @@ fn init_modules<R: Runtime>(app: &AppHandle<R>) -> AppResult<()> {
     app_store::init(app)?;
     env::init(app)?;
     core_link::init(app)?;
+    diag::init(app)?;
     service::init(app)?;
     fs::init(app)?;
     git::init(app)?;
@@ -232,9 +238,7 @@ fn apply_window_vibrancy<R: Runtime>(app: &AppHandle<R>) {
 }
 
 pub fn run() {
-    let _ = tracing_subscriber::fmt()
-        .with_writer(std::io::stderr)
-        .try_init();
+    diag::start();
     #[cfg(target_os = "macos")]
     display::use_overlay_scrollbars();
     tauri::Builder::default()

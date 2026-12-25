@@ -17,6 +17,7 @@ import { Appearance } from './pages/Appearance';
 import { Context } from './pages/Context';
 import { General } from './pages/General';
 import { License } from './pages/License';
+import { Diagnostics } from './pages/Diagnostics';
 import { Models } from './pages/Models';
 import { Shortcuts } from './pages/Shortcuts';
 import { Usage } from './pages/Usage';
@@ -32,6 +33,7 @@ const BODY: Record<PageId, Component> = {
   appearance: Appearance,
   license: License,
   hosts: Hosts,
+  diagnostics: Diagnostics,
 };
 
 export function Settings() {

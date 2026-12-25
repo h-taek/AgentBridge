@@ -66,11 +66,11 @@ export function skillSummary(items: readonly InstallItem[], harness: Harness): {
   return { installed: own.filter((i) => i.installed).length, total: own.length };
 }
 
-export type PageId = 'general' | 'shortcuts' | 'agents' | 'models' | 'context' | 'usage' | 'appearance' | 'license' | 'hosts';
+export type PageId = 'general' | 'shortcuts' | 'agents' | 'models' | 'context' | 'usage' | 'appearance' | 'license' | 'hosts' | 'diagnostics';
 export type GroupId = 'app' | 'ergane' | 'ui';
 
 export const PAGE_GROUPS: readonly { id: GroupId; pages: readonly PageId[] }[] = [
-  { id: 'app', pages: ['general', 'shortcuts', 'hosts'] },
+  { id: 'app', pages: ['general', 'shortcuts', 'hosts', 'diagnostics'] },
   { id: 'ergane', pages: ['agents', 'models', 'context', 'usage'] },
   { id: 'ui', pages: ['appearance', 'license'] },
 ];
@@ -83,6 +83,7 @@ export const PAGE_KEYS: Record<PageId, readonly string[]> = {
   general: [K('nav.general'), K('row.language'), K('row.restoreWindow'), K('row.confirmClose'), K('row.font'), K('row.shell'), K('row.fontSize'), K('row.lineHeight'), K('row.gpu'), K('section.editor'), K('section.preview')],
   shortcuts: [K('nav.shortcuts')],
   hosts: [K('nav.hosts')],
+  diagnostics: [K('nav.diagnostics'), K('row.version'), K('row.uptime'), K('row.logs'), K('row.webInspector')],
   agents: [K('nav.agents'), K('row.binary'), K('row.login'), K('row.hooks'), K('row.skills'), K('row.launchArgs')],
   models: [K('nav.models'), K('row.tier')],
   context: [K('nav.context'), K('row.policy'), K('row.priority'), K('row.fixedHarness'), K('row.snapshots'), K('row.detail')],
