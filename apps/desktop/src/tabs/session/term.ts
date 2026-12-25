@@ -121,6 +121,7 @@ export function createTerm(el: HTMLElement, o: TermOptions): TermView {
     cursorBlink: true,
     allowProposedApi: true,
     drawBoldTextInBrightColors: true,
+    scrollbar: { showScrollbar: false },
   });
   const unicode11 = new Unicode11Addon();
   term.loadAddon(unicode11);

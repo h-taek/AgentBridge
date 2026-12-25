@@ -189,8 +189,11 @@ export function NewSession() {
   createEffect(() => {
     prompt();
     text.style.height = 'auto';
-    const h = Math.min(text.scrollHeight, MAX_INPUT_HEIGHT);
+    const full = text.scrollHeight;
+    const h = Math.min(full, MAX_INPUT_HEIGHT);
     text.style.height = `${h}px`;
+    // 배율 때문에 생기는 소수점 차이로 막대가 뜨지 않게, 최대 높이를 넘을 때만 스크롤한다.
+    text.style.overflowY = full > MAX_INPUT_HEIGHT ? 'auto' : 'hidden';
     setGrow(Math.max(0, h - ONE_LINE_HEIGHT));
   });
 

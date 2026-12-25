@@ -7,6 +7,7 @@
 pub mod app_store;
 pub mod browser;
 pub mod core_link;
+pub mod display;
 pub mod drop;
 pub mod env;
 pub mod error;
@@ -234,6 +235,8 @@ pub fn run() {
     let _ = tracing_subscriber::fmt()
         .with_writer(std::io::stderr)
         .try_init();
+    #[cfg(target_os = "macos")]
+    display::use_overlay_scrollbars();
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
@@ -255,6 +258,7 @@ pub fn run() {
             {
                 apply_window_vibrancy(app.handle());
                 keys::watch(app.handle());
+                display::watch(app.handle());
                 browser::learn_user_agent(app.handle());
             }
             Ok(())

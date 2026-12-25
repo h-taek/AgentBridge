@@ -3,6 +3,7 @@
 //   처음 보일 때 만든다.
 // - 앱이 끝나기 전에 뗀다(beforeQuit, spec/03 7.4절). 몸체가 사라질 때(탭 닫기) 뗀다.
 import { isSfMono, loadSfMono, monoFamily } from '../../ui/monoFont';
+import { listen } from '@tauri-apps/api/event';
 import { createEffect, on as track, onCleanup, onMount, untrack } from 'solid-js';
 import { onAppSettings, readAppSettings } from '../../app_store/api';
 import { DEFAULT_APP_SETTINGS } from '../../app_store/files';
@@ -248,6 +249,12 @@ export function SessionBody(props: {
         }),
         beforeQuit(() => c.dispose()),
       );
+      // 모니터가 바뀌었다(src-tauri/src/display.rs): 그래픽 가속 그림을 버리고 새로 만든다.
+      const display = listen('display:changed', () => {
+        view?.setWebgl(false);
+        relayout();
+      });
+      offs.push(() => void display.then((f) => f()).catch(() => undefined));
       const ro = new ResizeObserver(() => relayout());
       ro.observe(el);
       offs.push(() => ro.disconnect());
