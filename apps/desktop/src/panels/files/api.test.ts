@@ -18,7 +18,7 @@ describe('fs calls wait for root registration', () => {
     });
 
     const read = fsFind('/ws', 'a', 10);
-    void queueRegistration(() => fsWatchSet('/ws', ['/ws']));
+    void queueRegistration(() => fsWatchSet('/ws', ['/ws'], [], null));
     await new Promise((r) => setTimeout(r, 0));
     expect(order).toEqual(['start fs_watch_set']);
     finish();
@@ -30,7 +30,7 @@ describe('fs calls wait for root registration', () => {
   it('sends root registrations with the document generation', async () => {
     const { fsWatchSet } = await import('./api');
     invoke.mockImplementation((cmd: string) => Promise.resolve(cmd === 'fs_generation' ? 7 : undefined));
-    await fsWatchSet('/ws', ['/ws']);
-    expect(invoke).toHaveBeenCalledWith('fs_watch_set', { generation: 7, workspacePath: '/ws', roots: ['/ws'] });
+    await fsWatchSet('/ws', ['/ws'], [], null);
+    expect(invoke).toHaveBeenCalledWith('fs_watch_set', { generation: 7, workspacePath: '/ws', roots: ['/ws'], itemPaths: [], layoutPath: null });
   });
 });

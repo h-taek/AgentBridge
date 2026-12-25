@@ -28,7 +28,7 @@ struct Fixture {
 
 /// 지금 세대로 워크스페이스 뿌리를 알린다.
 fn reg(fs: &Fs, ws: &Path, roots: Vec<PathBuf>) {
-    fs.watch_set(fs.generation(), ws.to_str().unwrap(), roots)
+    fs.watch_set(fs.generation(), ws.to_str().unwrap(), roots, vec![], None)
         .unwrap();
 }
 
@@ -148,6 +148,78 @@ fn copying_into_a_folder_asks_before_replacing_and_copies_folders_whole() {
         f.fs.copy_into(vec![f.ws.join("pics")], f.ws.join("pics/deep"), false)
             .unwrap_err();
     assert_eq!(inside.data, Some(json!({ "reason": "inside" })));
+}
+
+// 잡는 결함: 트리에서 옮긴 항목이 같은 이름의 파일을 말없이 덮거나, 폴더가 자기 안으로 들어가 사라지거나, 바꾸면서 놓을 것까지
+// 치운다. 이름이 같은 두 파일을 함께 옮겨 하나를 잃는다. 뿌리 폴더를 옮긴다. 기대값 출처: spec/02 6.3절 '파일 끌어 놓기'.
+#[test]
+fn moving_into_a_folder_never_loses_a_file() {
+    let f = fixture(None);
+    write(&f.ws.join("a.txt"), "new");
+    write(&f.ws.join("d/a.txt"), "old");
+    write(&f.ws.join("d/d/deep.txt"), "deep");
+    write(&f.ws.join("b/c.txt"), "c");
+    let go = |from: &[&str], to: &str, replace| {
+        let from = from.iter().map(|p| f.ws.join(p)).collect();
+        f.fs.move_into(from, f.ws.join(to), replace)
+    };
+    let text = |p: &str| std::fs::read_to_string(f.ws.join(p)).unwrap();
+
+    // 하나라도 거절되면 아무것도 옮기지 않는다.
+    let err = go(&["b/c.txt", "a.txt"], "d", false).unwrap_err();
+    assert_eq!(
+        err.data,
+        Some(json!({ "reason": "exists", "names": ["a.txt"] }))
+    );
+    assert_eq!((text("a.txt"), text("b/c.txt")), ("new".into(), "c".into()));
+    assert_eq!(kind(go(&["d"], "d/d", true)), INVALID);
+    assert_eq!(kind(go(&["d/d"], "", true)), INVALID);
+    assert_eq!(text("d/d/deep.txt"), "deep");
+    assert_eq!(kind(go(&["a.txt", "d/a.txt"], "b", true)), INVALID);
+    assert_eq!(
+        kind(f.fs.move_into(vec![f.ws.clone()], f.out.clone(), true)),
+        INVALID
+    );
+
+    let done = go(&["a.txt", "b"], "d", true).unwrap();
+    assert_eq!(done.failed, None);
+    let to: Vec<_> = done.moved.iter().map(|m| m.to.clone()).collect();
+    assert_eq!(to, [f.ws.join("d/a.txt"), f.ws.join("d/b")]);
+    assert_eq!(
+        (text("d/a.txt"), text("d/b/c.txt")),
+        ("new".into(), "c".into())
+    );
+    assert!(!f.ws.join("a.txt").exists() && !f.ws.join("b").exists());
+}
+
+// 잡는 결함: 섹션에 넣은 뿌리 밖 파일이 이름으로 찾아지지 않거나, 옆의 넣지 않은 파일까지 나온다. 구성 파일이 아직 없을 때
+// 걸면 나중에 만들어도 알리지 않아 화면이 그대로다. 기대값 출처: spec/02 6.1절 · 6.4절.
+#[test]
+fn section_items_outside_the_roots_are_found_and_a_late_layout_file_is_announced() {
+    let f = fixture(None);
+    write(&f.out.join("note.md"), "");
+    write(&f.out.join("note-other.md"), "");
+    let layout = f.out.join("state/layout.json");
+    let ws = f.ws.to_str().unwrap();
+    f.fs.watch_set(
+        f.fs.generation(),
+        ws,
+        vec![f.ws.clone()],
+        vec![f.out.join("note.md")],
+        Some(layout.clone()),
+    )
+    .unwrap();
+    let found = f.fs.find(ws, "note", 10).unwrap();
+    let names: Vec<_> = found.iter().map(|x| x.relative.as_str()).collect();
+    assert_eq!(names, ["out/note.md"]);
+
+    let seen = subscribe_all(&f.fs);
+    write(&layout, "{}");
+    wait_for(&seen, |msgs| {
+        changes_of(msgs, json!(ws))
+            .iter()
+            .any(|c| c["path"] == json!(layout))
+    });
 }
 
 // 잡는 결함: 파일 찾기가 `.gitignore`로 뺀 파일이나 `.git` 안 파일을 내놓거나, 더한 뿌리를 찾지 않거나, 경로를 뿌리 폴더
@@ -368,8 +440,14 @@ fn registrations_from_an_earlier_document_are_dropped() {
     f.fs.page_loaded();
 
     let err =
-        f.fs.watch_set(old, f.ws.to_str().unwrap(), vec![f.ws.clone()])
-            .unwrap_err();
+        f.fs.watch_set(
+            old,
+            f.ws.to_str().unwrap(),
+            vec![f.ws.clone()],
+            vec![],
+            None,
+        )
+        .unwrap_err();
     assert_eq!(err.kind, UNAVAILABLE);
     assert_eq!(
         kind(f.fs.find(f.ws.to_str().unwrap(), "a", 10)),
@@ -413,7 +491,7 @@ fn a_superseded_find_stops() {
     let f = fixture(None);
     write(&f.ws.join("a.rs"), "");
     let roots = vec![access::Root::new(f.ws.clone()).unwrap()];
-    let err = find::find(&roots, "a", 10, &|| true).unwrap_err();
+    let err = find::find(&roots, &[], "a", 10, &|| true).unwrap_err();
     assert_eq!(err.kind, UNAVAILABLE);
     assert_eq!(err.data, Some(json!({ "reason": "superseded" })));
 }
@@ -506,6 +584,7 @@ fn a_rescan_notice_maps_to_the_given_folder() {
     let targets = vec![watch::Target {
         workspace: Some("w".into()),
         root: root.clone(),
+        single: false,
     }];
     let msgs = watch::group(
         &targets,
@@ -674,6 +753,7 @@ fn a_rescan_above_the_roots_reaches_every_root_below_and_the_settings_file() {
         watch::Target {
             workspace: Some("w".into()),
             root: ws.clone(),
+            single: false,
         },
         watch::Target {
             workspace: None,
@@ -681,6 +761,7 @@ fn a_rescan_above_the_roots_reaches_every_root_below_and_the_settings_file() {
                 given: settings.clone(),
                 real: settings.clone(),
             },
+            single: true,
         },
     ];
     let msgs = watch::group(&targets, vec![watch::Raw::rescan(Some(base.join("a")))]);
@@ -747,10 +828,12 @@ fn an_overflowing_batch_rescans_every_root_holding_the_changes() {
         watch::Target {
             workspace: Some("a".into()),
             root: outer.clone(),
+            single: false,
         },
         watch::Target {
             workspace: Some("b".into()),
             root: inner.clone(),
+            single: false,
         },
     ];
     let mut batch = watch::Batch::new(&targets, 2);
@@ -781,6 +864,7 @@ fn an_overflowing_batch_collapses_per_folder_rescans_into_the_root_and_keeps_res
     let targets = vec![watch::Target {
         workspace: Some("a".into()),
         root: root.clone(),
+        single: false,
     }];
     let mut batch = watch::Batch::new(&targets, 2);
     for i in 0..100 {

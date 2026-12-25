@@ -253,21 +253,6 @@ struct AppearanceShape {
     transparency: Option<bool>,
 }
 
-#[derive(Deserialize)]
-#[allow(dead_code)]
-struct WorkspacesShape {
-    #[serde(default, deserialize_with = "not_null")]
-    workspaces: Option<HashMap<String, WorkspaceShape>>,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-#[allow(dead_code)]
-struct WorkspaceShape {
-    #[serde(default, deserialize_with = "not_null")]
-    extra_roots: Option<Vec<String>>,
-}
-
 /// `site-zoom`: 브라우저 탭의 사이트(호스트)별 배율(퍼센트, spec/02 6.3절).
 #[derive(Deserialize)]
 #[allow(dead_code)]
@@ -285,7 +270,6 @@ fn is_valid(name: &str, value: &Value) -> bool {
     has_known_version(value)
         && match name {
             "app-settings" => has_shape::<AppSettingsShape>(value),
-            "workspaces" => has_shape::<WorkspacesShape>(value),
             "site-zoom" => has_shape::<SiteZoomShape>(value),
             _ => true,
         }
@@ -413,7 +397,7 @@ mod tests {
     // 잡는 결함: version만 1이면 필드 타입이 틀린 파일(손으로 고친 설정 등)도 정상으로 받아 설정 화면이 엉뚱한 값을 읽는다.
     #[test]
     fn wrong_field_types_count_as_broken_even_with_version_one() {
-        let cases: [(&str, &str); 8] = [
+        let cases: [(&str, &str); 7] = [
             ("app-settings", r#"{"version":1,"language":"fr"}"#),
             ("app-settings", r#"{"version":1,"restoreWindow":"yes"}"#),
             (
@@ -423,11 +407,7 @@ mod tests {
             ("app-settings", r#"{"version":1,"terminal":{"shell":5}}"#),
             ("app-settings", r#"{"version":1,"appearance":{"snow":1}}"#),
             ("app-settings", r#"{"version":1,"mutedNotices":[1]}"#),
-            ("workspaces", r#"{"version":1,"workspaces":[]}"#),
-            (
-                "workspaces",
-                r#"{"version":1,"workspaces":{"/x":{"extraRoots":"a"}}}"#,
-            ),
+            ("site-zoom", r#"{"version":1,"sites":[]}"#),
         ];
         for (name, text) in cases {
             let (dir, store) = store();
@@ -476,15 +456,7 @@ mod tests {
                 "app-settings",
                 json!({ "version": 1, "mutedNotices": null }),
             ),
-            ("workspaces", json!({ "version": 1, "workspaces": null })),
-            (
-                "workspaces",
-                json!({ "version": 1, "workspaces": { "/x": null } }),
-            ),
-            (
-                "workspaces",
-                json!({ "version": 1, "workspaces": { "/x": { "extraRoots": null } } }),
-            ),
+            ("site-zoom", json!({ "version": 1, "sites": null })),
         ];
         for (name, value) in refused {
             let (dir, store) = store();
@@ -508,9 +480,9 @@ mod tests {
         );
         // 누락은 기본값 몫이라 허용한다.
         let missing = json!({ "version": 1 });
-        store.write("workspaces", &missing).unwrap();
+        store.write("site-zoom", &missing).unwrap();
         assert_eq!(
-            store.read("workspaces").unwrap(),
+            store.read("site-zoom").unwrap(),
             ReadOutcome::Value(missing)
         );
     }
@@ -535,13 +507,13 @@ mod tests {
     fn failed_write_keeps_the_previous_file_and_leaves_no_temp_file() {
         let (dir, store) = store();
         store
-            .write("workspaces", &json!({ "version": 1, "workspaces": {} }))
+            .write("site-zoom", &json!({ "version": 1, "sites": {} }))
             .unwrap();
 
         // version이 없는 값은 쓰지 않는다.
         assert_eq!(
             store
-                .write("workspaces", &json!({ "workspaces": { "/x": {} } }))
+                .write("site-zoom", &json!({ "sites": {} }))
                 .unwrap_err()
                 .kind,
             crate::error::INVALID
@@ -555,10 +527,10 @@ mod tests {
         );
 
         assert_eq!(
-            store.read("workspaces").unwrap(),
-            ReadOutcome::Value(json!({ "version": 1, "workspaces": {} }))
+            store.read("site-zoom").unwrap(),
+            ReadOutcome::Value(json!({ "version": 1, "sites": {} }))
         );
-        assert_eq!(files(dir.path()), ["window-state.json", "workspaces.json"]);
+        assert_eq!(files(dir.path()), ["site-zoom.json", "window-state.json"]);
     }
 
     // 잡는 결함: 이름에 경로를 실어 저장 폴더 밖 파일을 읽고 쓴다.
@@ -708,7 +680,7 @@ mod tests {
             let _ = s.write("app-settings", &json!({ "version": 1 }));
         }));
         let other = wait(Box::new(|s| {
-            let _ = s.read("workspaces");
+            let _ = s.read("site-zoom");
         }));
 
         let short = std::time::Duration::from_millis(200);

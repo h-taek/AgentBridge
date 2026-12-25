@@ -447,17 +447,17 @@ fn copy_entry(from: &Path, to: &Path) -> std::io::Result<()> {
     }
 }
 
-/// 항목들을 폴더 `dir`로 복사한다(파일 트리에 놓기, spec/02 6.3절). 원래 자리(`dir`)에 다시 놓은 항목은 건너뛰고, 폴더를 자기 안으로는
-/// 복사하지 않는다(`invalid`). 같은 이름이 있으면 `replace`가 아닐 때 아무것도 복사하지 않고 `invalid`(`data.reason: 'exists'`,
-/// `data.names`)로 거절한다. `replace`면 있던 것을 휴지통으로 옮긴 뒤 복사한다. 복사한 경로를 돌려준다.
-pub fn copy_into(sources: &[PathBuf], dir: &Path, replace: bool) -> AppResult<Vec<PathBuf>> {
+/// `dir`에 놓을 것과 받을 자리. 원래 자리(`dir`)에 다시 놓은 항목은 건너뛰고, 폴더를 자기 안으로는 놓지 않는다(`invalid`). 같은
+/// 이름이 있으면 `replace`가 아닐 때 `invalid`(`data.reason: 'exists'`, `data.names`)로 거절한다. 놓을 것끼리 이름이 같으면
+/// 하나가 다른 하나를 덮으므로 늘 거절한다.
+fn plan_into(sources: &[PathBuf], dir: &Path, replace: bool) -> AppResult<Vec<(PathBuf, PathBuf)>> {
     if !std::fs::metadata(dir)?.is_dir() {
         return Err(AppError::new(
             INVALID,
             format!("폴더가 아니다: {}", dir.display()),
         ));
     }
-    let mut plan = Vec::new();
+    let mut plan: Vec<(PathBuf, PathBuf)> = Vec::new();
     let mut taken = Vec::new();
     for from in sources {
         std::fs::symlink_metadata(from)?;
@@ -473,11 +473,29 @@ pub fn copy_into(sources: &[PathBuf], dir: &Path, replace: bool) -> AppResult<Ve
         if dir.starts_with(from) {
             return Err(AppError::new(
                 INVALID,
-                format!("폴더를 자기 안으로 복사할 수 없다: {}", from.display()),
+                format!("폴더를 자기 안에 넣을 수 없다: {}", from.display()),
             )
             .with_data(json!({ "reason": "inside" })));
         }
         let to = dir.join(name);
+        // 받을 자리의 폴더가 놓을 것을 품고 있으면(`a/x/x`를 `a`에) 바꾸면서 놓을 것까지 치운다.
+        if from.starts_with(&to) {
+            return Err(AppError::new(
+                INVALID,
+                format!("같은 이름의 폴더 안에 있는 항목이다: {}", from.display()),
+            )
+            .with_data(json!({ "reason": "inside" })));
+        }
+        // macOS의 기본 볼륨은 대소문자를 가리지 않는다.
+        let same =
+            |p: &Path| p.to_string_lossy().to_lowercase() == to.to_string_lossy().to_lowercase();
+        if plan.iter().any(|(_, p)| same(p)) {
+            return Err(AppError::new(
+                INVALID,
+                format!("이름이 같은 항목이 둘 이상이다: {}", name.to_string_lossy()),
+            )
+            .with_data(json!({ "reason": "duplicate" })));
+        }
         if std::fs::symlink_metadata(&to).is_ok() {
             taken.push(name.to_string_lossy().into_owned());
         }
@@ -490,8 +508,14 @@ pub fn copy_into(sources: &[PathBuf], dir: &Path, replace: bool) -> AppResult<Ve
         )
         .with_data(json!({ "reason": "exists", "names": taken })));
     }
+    Ok(plan)
+}
+
+/// 항목들을 폴더 `dir`로 복사한다(파일 트리에 놓기, spec/02 6.3절). `replace`면 있던 것을 휴지통으로 옮긴 뒤 복사한다. 거절할
+/// 것이 있으면 아무것도 복사하지 않는다(plan_into). 복사한 경로를 돌려준다.
+pub fn copy_into(sources: &[PathBuf], dir: &Path, replace: bool) -> AppResult<Vec<PathBuf>> {
     let mut done = Vec::new();
-    for (from, to) in plan {
+    for (from, to) in plan_into(sources, dir, replace)? {
         if std::fs::symlink_metadata(&to).is_ok() {
             trash(&to)?;
         }
@@ -499,6 +523,37 @@ pub fn copy_into(sources: &[PathBuf], dir: &Path, replace: bool) -> AppResult<Ve
         done.push(to);
     }
     Ok(done)
+}
+
+/// 항목 하나를 옮긴다. 받을 자리에 있던 것은 휴지통으로 간다. 볼륨이 다르면 복사를 마친 뒤 원본을 휴지통에 넣는다.
+fn move_entry(from: &Path, to: &Path) -> AppResult<()> {
+    if std::fs::symlink_metadata(to).is_ok() {
+        trash(to)?;
+    }
+    match rename_exclusive(from, to) {
+        Err(e) if e.raw_os_error() == Some(libc::EXDEV) => {
+            copy_entry(from, to)?;
+            trash(from)
+        }
+        r => Ok(r?),
+    }
+}
+
+/// 항목들을 폴더 `dir`로 옮긴다(spec/02 6.3절). 거절할 것이 있으면 아무것도 옮기지 않는다(plan_into). 옮긴 원래 경로들과, 도중에
+/// 멈췄으면 그 오류를 돌려준다.
+pub fn move_into(
+    sources: &[PathBuf],
+    dir: &Path,
+    replace: bool,
+) -> AppResult<(Vec<PathBuf>, Option<AppError>)> {
+    let mut done = Vec::new();
+    for (from, to) in plan_into(sources, dir, replace)? {
+        if let Err(e) = move_entry(&from, &to) {
+            return Ok((done, Some(e)));
+        }
+        done.push(from);
+    }
+    Ok((done, None))
 }
 
 /// 휴지통으로 옮긴다. Finder 자동화(승인 창)가 아니라 NSFileManager로 옮기고, 실패하면 지우지 않고 오류로 돌려준다.

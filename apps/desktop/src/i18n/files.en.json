@@ -14,5 +14,8 @@
   "saveRootsFailed": "Could not save the project folders: {0}",
   "dragCount": "{0} items",
   "dropExists": "Something with the same name is already there: {0}",
-  "replace": "Replace"
+  "replace": "Replace",
+  "layoutBroken": "The project layout file has an error: {0}",
+  "layoutNotReady": "Not connected yet, so the project layout cannot be changed",
+  "openLayout": "Open Project Layout File"
 }

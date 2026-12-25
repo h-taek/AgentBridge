@@ -26,6 +26,9 @@ vi.mock('./roots', () => ({
   rootsOf: (p: string) => [p],
   addRoots: async () => undefined,
   removeRoot: async () => undefined,
+  sectionsOf: () => [],
+  followMoves: async () => undefined,
+  ensureLayoutFile: async () => null,
 }));
 vi.mock('@tauri-apps/plugin-dialog', () => ({ open: async () => null }));
 vi.mock('@tauri-apps/api/path', () => ({ homeDir: async () => '/Users/me' }));
@@ -68,10 +71,10 @@ function mount(ws: string) {
   Object.defineProperty(sc, 'scrollTop', { get: () => top, set: (v: number) => (top = v) });
   document.body.append(sc);
   const dispose = render(() => <FilesBody workspacePath={ws} cwd={ws} />, sc);
-  /** 줄 `index`(뿌리 30px 다음 24px씩)가 화면 안인지. */
+  /** 줄 `index`(뿌리 다음부터 22px씩)가 화면 안인지. */
   const shows = (index: number) => {
-    const y = 30 + index * 24;
-    return y >= top && y + 24 <= top + 100;
+    const y = 22 + index * 22;
+    return y >= top && y + 22 <= top + 100;
   };
   const scrollTo = (y: number) => {
     top = y;

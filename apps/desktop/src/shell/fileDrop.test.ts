@@ -121,6 +121,44 @@ describe('file drag and drop', () => {
     setZoomLevel(1);
   });
 
+  // 잡는 결함: 트리 줄을 트리에 놓아도 옮기지 않거나 탭으로 연다. 옮길 수 없는 폴더(이미 그 안, 자기 안)를 놓을 자리로 칠한다.
+  // 섹션 머리에 놓았는데 위쪽 뿌리로 옮긴다. 같은 이름을 묻지 않고 바꾼다. 기대값 출처: spec/02 6.1절 · 6.3절.
+  it('moves tree rows into the folder under the pointer, asking before replacing', async () => {
+    const tree = document.createElement('div');
+    tree.dataset.probe = 'files.tree';
+    tree.innerHTML = '<div class="rsec" data-path="/w"></div><div class="fr" data-path="/w/src" data-dir=""></div><div class="rsec"></div>';
+    document.body.append(tree);
+    const [root, src, section] = [...tree.children] as HTMLElement[];
+    const moves: unknown[] = [];
+    const mover = {
+      movable: (paths: readonly string[], dir: string) => (dir === '/w/src' ? [...paths] : []),
+      moveInto: async (paths: readonly string[], dir: string, replace: boolean) => {
+        moves.push([paths, dir, replace]);
+        if (!replace) throw new AppError('invalid', 'exists', { reason: 'exists', names: ['a.ts'] });
+      },
+    };
+    const drop = async (at: HTMLElement) => {
+      under.mockReturnValue(at);
+      beginFileDrag('tree', ['/w/a.ts'], [false], false, mover);
+      moveFileDrag(10, 10, false);
+      const marked = at.classList.contains('drop-into');
+      await endFileDrag(10, 10, false);
+      return marked;
+    };
+    expect(await drop(root)).toBe(false);
+    expect(await drop(section)).toBe(false);
+    expect(moves).toEqual([]);
+    m.confirm.mockResolvedValue('replace');
+    expect(await drop(src)).toBe(true);
+    expect(moves).toEqual([
+      [['/w/a.ts'], '/w/src', false],
+      [['/w/a.ts'], '/w/src', true],
+    ]);
+    expect(m.opened).toEqual([]);
+    under.mockReturnValue(null);
+    tree.remove();
+  });
+
   // 잡는 결함: 파일 트리에 놓은 Finder 파일이 탭으로 열리거나, 파일 줄 위에 놓았는데 그 파일 자리(폴더가 아닌 곳)로 복사하거나,
   // 같은 이름이 있는데 묻지 않고 바꾼다. 기대값 출처: spec/02 6.3절(폴더 줄은 그 폴더, 파일 줄은 든 폴더, 같은 이름은 확인 뒤 바꾸기).
   it('copies Finder items into the folder under the pointer in the file tree, asking before replacing', async () => {

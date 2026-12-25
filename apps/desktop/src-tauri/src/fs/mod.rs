@@ -24,11 +24,25 @@ use tauri::{AppHandle, Manager, Runtime, webview::PageLoadEvent};
 use crate::error::{AppError, AppResult, IO};
 use crate::service::{Args, Client, Event, Sink, out, unknown};
 
+use access::Root;
 pub use access::{Access, EXCLUDED, Op};
 pub use find::Found;
 pub use ops::{Entry, MAX_READ_BYTES, ReadResult};
 
 const MAIN: &str = "main";
+
+#[derive(Debug, PartialEq, serde::Serialize)]
+pub struct MovedEntry {
+    pub from: PathBuf,
+    pub to: PathBuf,
+}
+
+/// 옮긴 것들. 도중에 멈췄으면 `failed`에 이유를 싣는다(앞서 옮긴 것은 그대로 옮겨져 있다).
+#[derive(Debug, PartialEq, serde::Serialize)]
+pub struct Moved {
+    pub moved: Vec<MovedEntry>,
+    pub failed: Option<String>,
+}
 
 struct Inner {
     access: Mutex<Access>,
@@ -76,23 +90,26 @@ impl Fs {
             let access = self.access();
             let mut t: Vec<watch::Target> = access
                 .all_workspaces()
-                .flat_map(|(ws, roots)| {
-                    roots.iter().map(|r| watch::Target {
+                .flat_map(|(ws, w)| {
+                    let whole = |root: Root| watch::Target {
                         workspace: Some(ws.clone()),
-                        root: r.clone(),
-                    })
+                        root,
+                        single: false,
+                    };
+                    let one = |p: &PathBuf| watch::Target::single(Some(ws.clone()), p);
+                    // 뿌리 밖 항목이 폴더면 안까지 본다. 항목 자신이 생기고 없어지는 것은 `one`이 본다.
+                    let dirs = w.items.iter().cloned().filter_map(Root::new);
+                    w.roots
+                        .iter()
+                        .cloned()
+                        .chain(dirs)
+                        .map(whole)
+                        .chain(w.items.iter().chain(&w.layout).map(one))
+                        .collect::<Vec<_>>()
                 })
                 .collect();
             if let Some(settings) = access.settings() {
-                let real =
-                    access::resolve_entry(settings).unwrap_or_else(|_| settings.to_path_buf());
-                t.push(watch::Target {
-                    workspace: None,
-                    root: access::Root {
-                        given: settings.to_path_buf(),
-                        real,
-                    },
-                });
+                t.push(watch::Target::single(None, settings));
             }
             t
         };
@@ -103,17 +120,19 @@ impl Fs {
         self.access().generation()
     }
 
-    /// 워크스페이스의 뿌리를 알린다. 지난 세대(앞 문서)의 알리기는 `unavailable`로 버린다.
+    /// 워크스페이스의 뿌리와 뿌리 밖 항목, 구성 파일을 알린다. 지난 세대(앞 문서)의 알리기는 `unavailable`로 버린다.
     pub fn watch_set(
         &self,
         generation: u64,
         workspace: &str,
         roots: Vec<PathBuf>,
+        items: Vec<PathBuf>,
+        layout: Option<PathBuf>,
     ) -> AppResult<()> {
         {
             let mut access = self.access();
             access.check_generation(generation)?;
-            access.set_workspace(workspace, roots)?;
+            access.set_workspace(workspace, roots, items, layout)?;
         }
         self.retarget();
         Ok(())
@@ -190,6 +209,42 @@ impl Fs {
             .collect())
     }
 
+    /// 항목들을 폴더로 옮긴다(파일 트리 줄을 트리에 놓기). 뿌리는 옮기지 않는다.
+    pub fn move_into(
+        &self,
+        sources: Vec<PathBuf>,
+        dir: PathBuf,
+        replace: bool,
+    ) -> AppResult<Moved> {
+        let real_dir = std::fs::canonicalize(self.check(&dir, Op::Entry)?)?;
+        let mut real = Vec::with_capacity(sources.len());
+        for source in &sources {
+            let from = self.check(source, Op::Entry)?;
+            self.access().reject_root(&from)?;
+            // 바꾸기로 치울 자리도 뿌리면 안 된다.
+            if let Some(name) = from.file_name() {
+                self.access().reject_root(&real_dir.join(name))?;
+            }
+            real.push(from);
+        }
+        let (done, failed) = ops::move_into(&real, &real_dir, replace)?;
+        // 화면이 넘긴 경로로 돌려준다(copy_into와 같다).
+        let moved = done
+            .iter()
+            .filter_map(|from| {
+                let i = real.iter().position(|r| r == from)?;
+                Some(MovedEntry {
+                    from: sources[i].clone(),
+                    to: dir.join(from.file_name()?),
+                })
+            })
+            .collect();
+        Ok(Moved {
+            moved,
+            failed: failed.map(|e| e.message),
+        })
+    }
+
     pub fn trash(&self, path: PathBuf) -> AppResult<()> {
         let real = self.check(&path, Op::Entry)?;
         self.access().reject_root(&real)?;
@@ -219,8 +274,11 @@ impl Fs {
 
     pub fn find(&self, workspace: &str, query: &str, limit: usize) -> AppResult<Vec<Found>> {
         let me = self.0.finding.fetch_add(1, Ordering::SeqCst) + 1;
-        let roots = self.access().workspace_roots(workspace)?;
-        find::find(&roots, query, limit, &|| {
+        let w = self.access().workspace(workspace)?;
+        let (dirs, files): (Vec<_>, Vec<_>) = w.items.into_iter().partition(|p| p.is_dir());
+        let mut roots = w.roots;
+        roots.extend(dirs.into_iter().filter_map(Root::new));
+        find::find(&roots, &files, query, limit, &|| {
             self.0.finding.load(Ordering::SeqCst) != me
         })
     }
@@ -299,6 +357,11 @@ async fn fs_copy(
     blocking(move || fs.copy_into(sources, dir, replace)).await
 }
 
+async fn fs_move(fs: &Fs, sources: Vec<PathBuf>, dir: PathBuf, replace: bool) -> AppResult<Moved> {
+    let fs = fs.clone();
+    blocking(move || fs.move_into(sources, dir, replace)).await
+}
+
 async fn fs_trash(fs: &Fs, path: PathBuf) -> AppResult<()> {
     let fs = fs.clone();
     blocking(move || fs.trash(path)).await
@@ -338,9 +401,11 @@ async fn fs_watch_set(
     generation: u64,
     workspace_path: String,
     roots: Vec<PathBuf>,
+    items: Vec<PathBuf>,
+    layout: Option<PathBuf>,
 ) -> AppResult<()> {
     let fs = fs.clone();
-    blocking(move || fs.watch_set(generation, &workspace_path, roots)).await
+    blocking(move || fs.watch_set(generation, &workspace_path, roots, items, layout)).await
 }
 
 /// 명령 하나를 돌린다(`service::run`이 부른다).
@@ -364,6 +429,7 @@ pub async fn run(
         "fs_create" => out(fs_create(fs, a.get("path")?, a.get("isDir")?).await),
         "fs_rename" => out(fs_rename(fs, a.get("from")?, a.get("to")?).await),
         "fs_copy" => out(fs_copy(fs, a.get("sources")?, a.get("dir")?, a.get("replace")?).await),
+        "fs_move" => out(fs_move(fs, a.get("sources")?, a.get("dir")?, a.get("replace")?).await),
         "fs_trash" => out(fs_trash(fs, a.get("path")?).await),
         "fs_size" => out(fs_size(fs, a.get("path")?).await),
         "fs_real_path" => out(fs_real_path(a.get("path")?).await),
@@ -385,6 +451,8 @@ pub async fn run(
             a.get("generation")?,
             a.get("workspacePath")?,
             a.get("roots")?,
+            a.get::<Option<_>>("itemPaths")?.unwrap_or_default(),
+            a.get("layoutPath")?,
         )
         .await),
         "fs_subscribe" => {

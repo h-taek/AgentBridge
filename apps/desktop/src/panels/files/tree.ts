@@ -2,6 +2,7 @@
 // 정렬과 합치기는 VS Code 탐색기 기본값(폴더 먼저·자연 정렬·`explorer.compactFolders`)이다. 이름을 고치는 중인 폴더는 합치지
 // 않고 제 줄로 둔다(VS Code도 합친 폴더 안에 새 파일을 만들 때 풀어 보인다).
 import type { FsChanges, FsEntry } from './api';
+import type { Section } from './layout';
 
 export interface TreeData {
   /** 읽은 폴더 → 항목. 없으면 아직 읽지 않았다. */
@@ -13,6 +14,14 @@ export interface TreeData {
 export interface RootRow {
   kind: 'root';
   path: string;
+  open: boolean;
+}
+
+/** 섹션의 머리 줄. `path`는 디스크의 경로가 아니라 줄을 가리키는 이름이다(`sectionKey`). */
+export interface SectionRow {
+  kind: 'section';
+  path: string;
+  name: string;
   open: boolean;
 }
 
@@ -30,11 +39,18 @@ export interface EntryRow {
   depth: number;
   open: boolean;
   root: string;
+  /** 섹션에 바로 넣은 항목인가(이름 옆에 있는 곳을 적는다). */
+  placed: boolean;
   /** 세로 안내선: 왼쪽 위치(px)와 맨 안쪽 열린 폴더의 선인지. */
   guides: { left: number; inner: boolean }[];
 }
 
-export type Row = RootRow | EntryRow;
+export type Row = RootRow | SectionRow | EntryRow;
+
+/** 섹션 줄의 이름. 같은 이름의 섹션이 여럿이면 순번으로 가른다. 디스크 경로는 `/`나 `ssh://`로 시작해 겹치지 않는다. */
+export const sectionKey = (sections: readonly { name: string }[], i: number): string =>
+  `section:${sections.slice(0, i).filter((s) => s.name === sections[i].name).length}:${sections[i].name}`;
+export const isSectionKey = (path: string): boolean => path.startsWith('section:');
 
 export const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
 
@@ -50,14 +66,15 @@ export function sortEntries(list: readonly FsEntry[]): FsEntry[] {
   return out;
 }
 
-/** 하위 항목이 폴더 하나뿐인 폴더를 이어 붙인다(읽은 폴더까지만). 링크와 `keep`(고치는 중인 폴더) 뒤로는 잇지 않는다. */
-export function compactChain(data: TreeData, entry: FsEntry, keep: string | null = null): FsEntry[] {
+/** 하위 항목이 폴더 하나뿐인 폴더를 이어 붙인다(읽은 폴더까지만). 링크와 `keep`(고치는 중인 폴더) 뒤로는 잇지 않고, 섹션으로 뺀
+ * 항목(`placed`)은 잇지 않는다. */
+export function compactChain(data: TreeData, entry: FsEntry, keep: string | null = null, placed?: ReadonlySet<string>): FsEntry[] {
   const chain = [entry];
   for (;;) {
     const last = chain[chain.length - 1];
     if (!last.isDir || last.isSymlink || last.path === keep) break;
     const kids = data.children[last.path];
-    if (!kids || kids.length !== 1 || !kids[0].isDir || kids[0].isSymlink) break;
+    if (!kids || kids.length !== 1 || !kids[0].isDir || kids[0].isSymlink || placed?.has(kids[0].path)) break;
     chain.push(kids[0]);
   }
   return chain;
@@ -70,44 +87,68 @@ const GUIDE_BASE = 23;
 /**
  * `keep`: 이름을 고치는 중인 항목이나 새 항목을 넣을 폴더 — 합친 줄에 묻히지 않고 제 줄이 되며, 위 폴더가 접혀 있어도 펼쳐
  * 보인다(입력 칸이 사라지지 않게). `keepOpen`이면 `keep` 자신도 펼친다(새 항목을 넣을 폴더).
+ *
+ * 차례는 프로젝트 폴더(첫 뿌리), 섹션, 더한 폴더다(spec/02 6.1절). 섹션에 넣은 항목은 원래 자리에서 빼고, 그것이 든 폴더의 목록에
+ * 없으면(디스크에 없거나 아직 읽지 않음) 줄을 내지 않는다.
  */
 export function flatten(
   data: TreeData,
   roots: readonly string[],
   keep: string | null = null,
   keepOpen = false,
+  sections: readonly Section[] = [],
 ): Row[] {
+  const placed = new Set(sections.flatMap((s) => s.items));
   const isOpen = (path: string) =>
     !!data.expanded[path] || (keep !== null && (keep === path ? keepOpen : isUnder(keep, path)));
+  const sectionOpen = (s: Section, key: string) =>
+    data.expanded[key] !== false || (keep !== null && s.items.some((i) => isUnder(keep, i)));
   const rows: Row[] = [];
   const entries: { row: EntryRow; ancestors: string[] }[] = [];
+  const push = (e: FsEntry, root: string, depth: number, ancestors: string[], direct: boolean) => {
+    const chain = compactChain(data, e, keep, placed);
+    const last = chain[chain.length - 1];
+    const open = last.isDir && isOpen(last.path);
+    const row: EntryRow = {
+      kind: 'entry',
+      path: last.path,
+      label: chain.map((c) => c.name).join('/'),
+      chain: chain.map((c) => c.path),
+      isDir: last.isDir,
+      isSymlink: last.isSymlink,
+      depth,
+      open,
+      root,
+      placed: direct,
+      guides: [],
+    };
+    rows.push(row);
+    entries.push({ row, ancestors });
+    if (open) walk(last.path, root, depth + 1, [...ancestors, last.path]);
+  };
   const walk = (dir: string, root: string, depth: number, ancestors: string[]) => {
     for (const e of sortEntries(data.children[dir] ?? [])) {
-      const chain = compactChain(data, e, keep);
-      const last = chain[chain.length - 1];
-      const open = last.isDir && isOpen(last.path);
-      const row: EntryRow = {
-        kind: 'entry',
-        path: last.path,
-        label: chain.map((c) => c.name).join('/'),
-        chain: chain.map((c) => c.path),
-        isDir: last.isDir,
-        isSymlink: last.isSymlink,
-        depth,
-        open,
-        root,
-        guides: [],
-      };
-      rows.push(row);
-      entries.push({ row, ancestors });
-      if (open) walk(last.path, root, depth + 1, [...ancestors, last.path]);
+      if (!placed.has(e.path)) push(e, root, depth, ancestors, false);
     }
   };
-  for (const root of roots) {
+  const pushSection = (s: Section, i: number) => {
+    const key = sectionKey(sections, i);
+    const open = sectionOpen(s, key);
+    rows.push({ kind: 'section', path: key, name: s.name, open });
+    if (!open) return;
+    for (const item of s.items) {
+      const e = data.children[parentOf(item)]?.find((x) => x.path === item);
+      if (e) push(e, item, 1, [], true);
+    }
+  };
+  for (const [i, root] of roots.entries()) {
+    if (i === 1) sections.forEach(pushSection);
+    if (placed.has(root)) continue;
     const open = isOpen(root);
     rows.push({ kind: 'root', path: root, open });
     if (open) walk(root, root, 1, []);
   }
+  if (roots.length < 2) sections.forEach(pushSection);
   // 안쪽에 열린 폴더가 보이는 폴더는 맨 안쪽이 아니다.
   const hasOpenInside = new Set<string>();
   for (const { row, ancestors } of entries) if (row.open) ancestors.forEach((a) => hasOpenInside.add(a));
@@ -198,6 +239,19 @@ export function tildeParent(path: string, home: string | null): string {
   const parent = parentOf(path);
   if (home && isUnder(parent, home)) return `~${parent.slice(home.replace(/\/$/, '').length)}`;
   return parent;
+}
+
+/**
+ * 섹션에 바로 넣은 항목 옆에 적는 있는 곳(spec/02 6.1절): 프로젝트 바로 아래면 없고, 프로젝트 안이면 부모의 상대 경로, 더한 폴더
+ * 안이면 그 폴더 이름, 그 밖이면 부모 폴더다. 경로는 기기를 뗀 것이다.
+ */
+export function placeOf(path: string, roots: readonly string[], home: string | null): string {
+  const [project, ...folders] = roots;
+  const parent = parentOf(path);
+  if (parent === project) return '';
+  if (isUnder(path, project)) return parent.slice(project.length + 1);
+  const folder = folders.filter((f) => isUnder(parent, f)).sort((a, b) => b.length - a.length)[0];
+  return folder ? nameOf(folder) : tildeParent(path, home);
 }
 
 /** 줄 높이들과 스크롤 위치에서 화면에 걸친 줄의 범위 [처음, 끝). */

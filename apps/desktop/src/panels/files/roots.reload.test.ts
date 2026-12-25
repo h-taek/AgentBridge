@@ -12,10 +12,7 @@ vi.mock('../../state/store', async () => {
   });
   return { state, setState };
 });
-vi.mock('../../app_store/api', () => ({
-  readWorkspaces: async () => ({ workspaces: {} }),
-  writeWorkspaces: async () => undefined,
-}));
+vi.mock('../../shell/scratchpad', () => ({ scratchpadPath: () => null }));
 vi.mock('../../overlays', () => ({ toast: async () => null }));
 
 const settle = async () => {

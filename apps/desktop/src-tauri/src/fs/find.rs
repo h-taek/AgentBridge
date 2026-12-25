@@ -97,6 +97,7 @@ fn superseded() -> AppError {
 
 pub fn find(
     roots: &[Root],
+    files: &[PathBuf],
     query: &str,
     limit: usize,
     cancelled: &dyn Fn() -> bool,
@@ -179,6 +180,36 @@ pub fn find(
                 found: Found {
                     path: root.given.join(rest),
                     root: root.given.clone(),
+                    relative,
+                },
+            });
+            if best.len() > limit {
+                best.pop();
+            }
+        }
+    }
+    // 뿌리 밖에서 섹션에 넣은 파일. 뿌리는 그것이 든 폴더로 적는다.
+    for path in files {
+        let (Some(dir), Some(name), Ok(real)) =
+            (path.parent(), path.file_name(), std::fs::canonicalize(path))
+        else {
+            continue;
+        };
+        if !real.is_file() || roots.iter().any(|r| real.starts_with(&r.real)) {
+            continue;
+        }
+        let relative = format!("{}/{}", root_name(dir), name.to_string_lossy());
+        let target = if by_path {
+            relative.to_lowercase()
+        } else {
+            name.to_string_lossy().to_lowercase()
+        };
+        if let Some(rank) = rank(&target, &query) {
+            best.push(Hit {
+                rank,
+                found: Found {
+                    path: path.clone(),
+                    root: dir.to_path_buf(),
                     relative,
                 },
             });

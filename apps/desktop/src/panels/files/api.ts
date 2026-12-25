@@ -102,8 +102,9 @@ function docGeneration(device: Device): Promise<number> {
   return g;
 }
 
-export const fsWatchSet = async (workspacePath: string, roots: string[]) =>
-  call<void>('fs_watch_set', { generation: await docGeneration(deviceOf(workspacePath)), workspacePath, roots });
+/** `itemPaths`: 뿌리 밖에서 섹션에 넣은 항목(감시와 이름 찾기). `layoutPath`: 구성 파일(감시만). 둘 다 아직 없어도 된다. */
+export const fsWatchSet = async (workspacePath: string, roots: string[], itemPaths: string[], layoutPath: string | null) =>
+  call<void>('fs_watch_set', { generation: await docGeneration(deviceOf(workspacePath)), workspacePath, roots, itemPaths, layoutPath });
 
 export const fsList = (dir: string) => fsCall<FsEntry[]>('fs_list', { dir });
 /** `force`면 큰 파일 확인 기준을 넘어도 내용을 읽는다(사용자가 확인했다). */
@@ -123,6 +124,12 @@ export const fsRename = (from: string, to: string) => fsCall<void>('fs_rename', 
  * (`data.reason: 'exists'`, `data.names`). `replace`면 있던 것을 휴지통에 넣고 복사한다. 복사한 경로를 돌려준다.
  */
 export const fsCopy = (sources: string[], dir: string, replace: boolean) => fsCall<string[]>('fs_copy', { sources, dir, replace });
+/**
+ * 항목들을 폴더 `dir`로 옮긴다(파일 트리 줄을 트리에 놓기). 거절은 `fsCopy`와 같다. 도중에 멈췄으면 `failed`에 이유가 있고, 앞서
+ * 옮긴 것은 `moved`에 있다.
+ */
+export const fsMove = (sources: string[], dir: string, replace: boolean) =>
+  fsCall<{ moved: { from: string; to: string }[]; failed: string | null }>('fs_move', { sources, dir, replace });
 export const fsTrash = (path: string) => fsCall<void>('fs_trash', { path });
 export const fsReveal = (path: string) => fsCall<void>('fs_reveal', { path });
 /** 폴더의 실제 경로(심볼릭 링크를 푼 것). */

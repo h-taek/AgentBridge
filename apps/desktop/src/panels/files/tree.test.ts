@@ -2,7 +2,7 @@
 // VS Code 탐색기(상대 경로 복사는 뿌리가 여럿이면 뿌리 폴더 이름부터).
 import { describe, expect, it } from 'vitest';
 import type { FsEntry } from './api';
-import { affected, flatten, forget, relativePath, rescanPlan, visibleRange, type EntryRow, type TreeData } from './tree';
+import { affected, flatten, forget, placeOf, relativePath, rescanPlan, visibleRange, type EntryRow, type TreeData } from './tree';
 
 const dir = (path: string): FsEntry => ({ name: path.slice(path.lastIndexOf('/') + 1), path, isDir: true, isSymlink: false });
 const file = (path: string): FsEntry => ({ ...dir(path), isDir: false });
@@ -35,6 +35,39 @@ describe('tree rows', () => {
       { left: 39, inner: true },
     ]);
     expect(rows[3].guides).toEqual([{ left: 31, inner: false }]);
+  });
+
+  // 잡는 결함: 섹션에 넣은 항목이 원래 자리에도 보이거나 어디에도 안 보인다. 디스크에 없는 항목이 줄로 보인다. 섹션이 프로젝트
+  // 폴더와 더한 폴더 사이에 오지 않는다. 기대값 출처: spec/02 6.1절.
+  it('shows section items once, in their section, between the project and added folders', () => {
+    const data: TreeData = {
+      children: {
+        '/r': [dir('/r/docs'), dir('/r/src'), file('/r/z.md')],
+        '/r/docs': [dir('/r/docs/plan')],
+        '/r/docs/plan': [file('/r/docs/plan/p.md')],
+        '/x': [file('/x/in.ts'), file('/x/other.ts')],
+      },
+      expanded: { '/r': true, '/x': true, '/r/docs': true, '/r/docs/plan': true },
+    };
+    const sections = [
+      { name: 'A', items: ['/r/docs', '/x/in.ts', '/r/gone.md'] },
+      { name: 'B', items: ['/r/docs/plan'] },
+      { name: 'C', items: [] },
+    ];
+    const rows = flatten(data, ['/r', '/x'], null, false, sections);
+    expect(rows.map((r) => (r.kind === 'entry' ? `${r.depth} ${r.label}` : r.kind === 'root' ? r.path : `# ${r.name}`))).toEqual([
+      ...['/r', '1 src', '1 z.md'],
+      ...['# A', '1 docs', '1 in.ts'],
+      ...['# B', '1 plan', '2 p.md'],
+      '# C',
+      ...['/x', '1 other.ts'],
+    ]);
+  });
+
+  // 잡는 결함: 섹션에 넣은 항목 옆에 적는 곳이 틀려 같은 이름의 파일을 가리지 못한다. 기대값 출처: spec/02 6.1절.
+  it('names where a section item lives', () => {
+    const at = (path: string) => placeOf(path, ['/me/p', '/me/x'], '/me');
+    expect([at('/me/p/a.md'), at('/me/p/docs/plan/a.md'), at('/me/x/src/a.ts'), at('/me/etc/a.md')]).toEqual(['', 'docs/plan', 'x', '~/etc']);
   });
 
   // 잡는 결함: 감시 알림 뒤 읽어 둔 폴더를 다시 읽지 않아 트리가 디스크와 어긋나거나, 지운 폴더의 목록·펼침이 남아 같은 이름으로

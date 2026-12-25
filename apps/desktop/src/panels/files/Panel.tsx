@@ -15,22 +15,20 @@ import { fileIconUrl } from './fileIcon';
 import { branchOf, gitIgnored, gitMark, trackRoots } from '../git/marks';
 import { beginFileDrag, cancelFileDrag, endFileDrag, moveFileDrag } from '../../shell/fileDrop';
 import { treeFor, type FileTree } from './controller';
-import { INDENT, flatten, parentOf, tildeParent, visibleRange, type EntryRow, type RootRow } from './tree';
+import { INDENT, flatten, isSectionKey, isUnder, parentOf, placeOf, tildeParent, visibleRange, type EntryRow, type RootRow, type SectionRow } from './tree';
 import './files.css';
 
 type View =
   | { key: string; type: 'root'; row: RootRow }
+  | { key: string; type: 'section'; row: SectionRow }
   | { key: string; type: 'entry'; row: EntryRow }
   | { key: string; type: 'new'; depth: number; isDir: boolean }
   | { key: string; type: 'error'; depth: number; text: string };
 
-/** 줄 높이(files.css): 뿌리 머리 줄 26px + 위 여백 4px, 나머지 24px. */
-const ROOT_ROW = 30;
-const ROW = 24;
+/** 줄 높이(files.css). 머리 줄과 파일 · 폴더 줄이 모두 같다. */
+const ROW = 22;
 /** 화면 위아래로 더 그려 두는 높이. */
 const OVERSCAN = 240;
-
-const heightOf = (v: View) => (v.type === 'root' ? ROOT_ROW : ROW);
 
 
 export function FilesBody(props: { workspacePath: string; cwd: string }) {
@@ -57,7 +55,11 @@ function views(tree: FileTree): View[] {
     if (editing?.mode === 'new') out.push({ key: 'new', type: 'new', depth, isDir: editing.isDir });
   };
   const keep = editing?.mode === 'rename' ? editing.path : editing?.mode === 'new' ? editing.dir : null;
-  for (const row of flatten(tree.data, tree.roots(), keep, editing?.mode === 'new')) {
+  for (const row of flatten(tree.data, tree.roots(), keep, editing?.mode === 'new', tree.sections())) {
+    if (row.kind === 'section') {
+      out.push({ key: `s:${row.path}`, type: 'section', row });
+      continue;
+    }
     if (row.kind === 'root') {
       out.push({ key: `r:${row.path}`, type: 'root', row });
       if (row.open && editing?.mode === 'new' && editing.dir === row.path) pushNew(1);
@@ -79,7 +81,7 @@ function Tree(props: { tree: FileTree }) {
   let el!: HTMLDivElement;
   const all = createMemo(() => views(tree));
   const byKey = createMemo(() => new Map(all().map((v) => [v.key, v])));
-  const heights = createMemo(() => all().map(heightOf));
+  const heights = createMemo(() => all().map(() => ROW));
   const [viewport, setViewport] = createSignal({ top: 0, height: 800 });
   const range = createMemo(() => {
     const { top, height } = viewport();
@@ -93,7 +95,7 @@ function Tree(props: { tree: FileTree }) {
   });
   const sum = (from: number, to: number) => offsets()[to] - offsets()[from];
   const indexOfPath = (path: string) =>
-    all().findIndex((v) => (v.type === 'entry' || v.type === 'root') && v.row.path === path);
+    all().findIndex((v) => 'row' in v && v.row.path === path);
   /** 이름 칸이 있는 줄의 key. 이 줄은 그릴 범위와 상관없이 늘 하나로 따로 그린다(스크롤해도 입력 요소·초점이 남게). */
   const editKey = createMemo(() => {
     const e = tree.editing();
@@ -129,7 +131,11 @@ function Tree(props: { tree: FileTree }) {
 
   // 뿌리들의 git 상태를 읽어 줄에 표시한다(미리 보기 트리는 열린 워크스페이스가 아니라 건너뛴다).
   createEffect(() => {
-    if (!tree.preview()) onCleanup(trackRoots(tree.key, tree.roots()));
+    if (tree.preview()) return;
+    // 뿌리 밖에서 섹션에 넣은 항목은 그것이 든 저장소의 표시를 읽는다.
+    const roots = tree.roots();
+    const outside = tree.sections().flatMap((s) => s.items.filter((i) => !roots.some((r) => isUnder(i, r))));
+    onCleanup(trackRoots(tree.key, [...new Set([...roots, ...outside.map(parentOf)])]));
   });
   // 펼친 뿌리를 아직 읽지 않았으면 읽는다(새로 더한 뿌리·처음 연 패널).
   createEffect(() => {
@@ -137,12 +143,18 @@ function Tree(props: { tree: FileTree }) {
       if (tree.data.expanded[r] && !tree.data.children[r] && !tree.errors[r]) void tree.load(r);
     }
   });
+  // 섹션에 넣은 항목이 있는지는 그것이 든 폴더의 목록으로 안다.
+  createEffect(() => {
+    for (const dir of new Set(tree.sections().flatMap((s) => s.items.map(parentOf)))) {
+      if (!tree.data.children[dir] && !tree.errors[dir]) void tree.load(dir);
+    }
+  });
   // 활성 편집기 파일을 따라 고른다(VS Code `explorer.autoReveal`).
   createEffect(
     on(
       () => activeEditorPath(tree.key),
       (p) => {
-        if (p && tree.rootOf(p)) void tree.reveal(p);
+        if (p) void tree.reveal(p);
       },
     ),
   );
@@ -179,11 +191,11 @@ function Tree(props: { tree: FileTree }) {
     }),
   );
 
-  const entries = () => all().filter((v): v is Extract<View, { type: 'entry' | 'root' }> => v.type === 'entry' || v.type === 'root');
+  type Line = Extract<View, { row: unknown }>;
+  const entries = () => all().filter((v): v is Line => 'row' in v);
   const current = () => entries().find((v) => v.row.path === tree.selected());
 
-  type Line = Extract<View, { type: 'entry' | 'root' }>;
-  const isDirLine = (v: Line) => v.type === 'root' || v.row.isDir;
+  const isDirLine = (v: Line) => v.type !== 'entry' || v.row.isDir;
   const selectView = (v: Line) => tree.select(v.row.path, isDirLine(v));
 
   /** 고른 줄을 화면 순서로(접힌 폴더 안에 남은 것은 뒤에). */
@@ -195,7 +207,7 @@ function Tree(props: { tree: FileTree }) {
     return [...shown, ...tree.picked().filter((p) => !shown.includes(p))];
   };
   /** 메뉴·단축키가 걸 경로: 그 줄이 고른 줄 안이면 고른 줄 전부, 아니면 그 줄 하나(spec/02 6.1절). */
-  const targets = (path: string) => (tree.isPicked(path) ? pickedInOrder() : [path]);
+  const targets = (path: string) => (tree.isPicked(path) ? pickedInOrder() : [path]).filter((p) => !isSectionKey(p));
   /** 범위 기준 줄부터 `v`까지 고른다(⇧클릭·⇧↑↓). 기준 줄이 화면에 없으면 `v`만 고른다. */
   const rangeTo = (v: Line) => {
     const list = entries();
@@ -221,9 +233,18 @@ function Tree(props: { tree: FileTree }) {
   // 줄 끌기(spec/02 6.1 · 6.3절 파일 끌어 놓기): 판정과 놓기는 Finder 끌기와 같은 shell/fileDrop.ts다. 탭 끌기(Stage.tsx)와 같은
   // 포인터 방식이다. Shift는 누르기 시작할 때가 아니라 끄는 도중에 보이면 된다(⇧클릭 범위 선택과 겹치지 않게 시작은 막지 않는다).
   let dragged = false;
+  /** 마우스를 올린 줄. 끄는 동안에는 없다(놓을 폴더만 칠한다, spec/02 6.1절). */
+  let over: Element | null = null;
+  const light = (at: Element | null) => {
+    const row = at && el.contains(at) ? at.closest('.fr, .rsec') : null;
+    if (row === over) return;
+    over?.classList.remove('over');
+    row?.classList.add('over');
+    over = row;
+  };
   const startDrag = (v: Line, e: PointerEvent) => {
     dragged = false;
-    if (e.button !== 0 || e.metaKey || tree.editing()) return;
+    if (e.button !== 0 || e.metaKey || tree.editing() || v.type === 'section') return;
     const x0 = e.clientX;
     const y0 = e.clientY;
     let ghost: HTMLElement | null = null;
@@ -242,11 +263,13 @@ function Tree(props: { tree: FileTree }) {
             return line ? isDirLine(line) : false;
           }),
           ev.shiftKey,
+          tree,
         );
         ghost = document.createElement('div');
         ghost.className = 'files-ghost';
         ghost.textContent = paths.length > 1 ? t('files.dragCount', [paths.length]) : paths[0].slice(paths[0].lastIndexOf('/') + 1);
         document.body.append(ghost);
+        light(null);
         dragged = true;
       }
       ghost.style.transform = `translate(${ev.clientX + 10}px, ${ev.clientY + 8}px)`;
@@ -264,6 +287,7 @@ function Tree(props: { tree: FileTree }) {
       ghost = null;
       // 끌기를 끝낸 바로 그 클릭(같은 줄 위에서 놓았을 때)만 무시한다.
       setTimeout(() => (dragged = false));
+      if (at) light(document.elementFromPoint(at.x, at.y));
       if (at) void endFileDrag(at.x, at.y, at.shift);
       else cancelFileDrag();
     };
@@ -339,9 +363,9 @@ function Tree(props: { tree: FileTree }) {
     }
   };
 
-  const activate = (v: Extract<View, { type: 'entry' | 'root' }>) => {
+  const activate = (v: Line) => {
     selectView(v);
-    if (v.type === 'root') return void tree.toggle(v.row.path);
+    if (v.type !== 'entry') return void tree.toggle(v.row.path);
     if (v.row.isDir) return void tree.toggle(v.row.path, v.row.chain);
     tree.open(v.row.path);
   };
@@ -366,17 +390,19 @@ function Tree(props: { tree: FileTree }) {
       }
       if (!cur) return;
       const open = cur.row.open;
-      const dir = cur.type === 'root' || cur.row.isDir;
+      const dir = isDirLine(cur);
       if (e.code === 'ArrowRight') {
         if (dir && !open) void tree.toggle(cur.row.path);
         else if (dir && list[i + 1]) selectView(list[i + 1]);
         return handled();
       }
       if (e.code === 'ArrowLeft') {
-        if (dir && open) tree.collapse(cur.type === 'entry' ? cur.row.chain : [cur.row.path]);
+        if (dir && open && cur.type === 'section') void tree.toggle(cur.row.path);
+        else if (dir && open) tree.collapse(cur.type === 'entry' ? cur.row.chain : [cur.row.path]);
         else if (cur.type === 'entry') {
           const parent = parentOf(cur.row.chain[0]);
-          const up = list.find((v) => v.row.path === parent);
+          // 섹션에 바로 넣은 항목의 위 줄은 그 섹션의 머리다.
+          const up = cur.row.placed ? list.slice(0, i).filter((v) => v.type === 'section').at(-1) : list.find((v) => v.row.path === parent);
           if (up) selectView(up);
         }
         return handled();
@@ -387,7 +413,7 @@ function Tree(props: { tree: FileTree }) {
       }
       return;
     }
-    if (!cur) return;
+    if (!cur || (cur.type === 'section' && !targets(cur.row.path).length)) return;
     if (meta && !e.altKey && !e.shiftKey && e.code === 'Backspace' && (cur.type === 'entry' || targets(cur.row.path).length > 1)) {
       void run('delete', cur.row.path, isDirLine(cur));
       return handled();
@@ -396,7 +422,7 @@ function Tree(props: { tree: FileTree }) {
       activate(cur);
       return handled();
     }
-    if (meta && e.altKey && !e.shiftKey && e.code === 'KeyR' && !tree.preview()) {
+    if (meta && e.altKey && !e.shiftKey && e.code === 'KeyR' && !tree.preview() && cur.type !== 'section') {
       void tree.revealInFinder(cur.row.path);
       return handled();
     }
@@ -420,6 +446,20 @@ function Tree(props: { tree: FileTree }) {
               onPointerDown={(e) => startDrag(rv(), e)}
               onMenu={(e) => void rootMenu(rv().row, e)}
             />
+          )}
+        </Match>
+        <Match when={v()?.type === 'section' && (v() as Extract<View, { type: 'section' }>)}>
+          {(sv) => (
+            <div
+              class="rsec"
+              classList={{ sel: tree.isPicked(sv().row.path) }}
+              data-probe="files.section"
+              onClick={(e) => click(sv(), e)}
+              onContextMenu={(e) => e.preventDefault()}
+            >
+              <Chevron dir={sv().row.open ? 'down' : 'right'} kind="toggle" />
+              <span class="rn">{sv().row.name}</span>
+            </div>
           )}
         </Match>
         <Match when={v()?.type === 'entry' && (v() as Extract<View, { type: 'entry' }>)}>
@@ -463,7 +503,15 @@ function Tree(props: { tree: FileTree }) {
   };
 
   return (
-    <div class="ftree" ref={el} tabindex={0} data-probe="files.tree" onKeyDown={onKey}>
+    <div
+      class="ftree"
+      ref={el}
+      tabindex={0}
+      data-probe="files.tree"
+      onKeyDown={onKey}
+      onPointerMove={(e) => e.buttons === 0 && light(e.target)}
+      onPointerLeave={() => light(null)}
+    >
       <div style={{ height: `${sum(0, range()[0])}px` }} />
       <For each={keys()}>
         {(key) => (key.startsWith('ph:') ? <div style={{ height: `${ROW}px` }} /> : renderRow(key))}
@@ -522,6 +570,8 @@ function FileRow(props: {
   const git = () => (props.tree.preview() ? null : gitMark(props.row.path));
   // 변경 표시가 없는 줄만 무시 색으로 칠한다(VS Code와 같이 변경 색이 앞선다).
   const ignored = () => !props.tree.preview() && git() === null && gitIgnored(props.row.path);
+  const place = () =>
+    props.row.placed ? placeOf(pathOf(props.row.chain[0]), props.tree.roots().map(pathOf), homeOf(deviceOf(props.row.path))) : '';
   const renaming = () => {
     const e = props.tree.editing();
     return e?.mode === 'rename' && e.path === props.row.path;
@@ -563,6 +613,9 @@ function FileRow(props: {
             props.onDone();
           }}
         />
+      </Show>
+      <Show when={place()}>
+        <span class="from">{place()}</span>
       </Show>
       <span class={`g ${git()?.letter ? git()!.cls : ''}`} data-slot="git">
         {git()?.letter ?? ''}

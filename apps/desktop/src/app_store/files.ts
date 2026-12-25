@@ -22,11 +22,6 @@ export interface AppSettings {
   zoom: number;
 }
 
-export interface WorkspacesFile {
-  /** 폴더 경로 → 그 워크스페이스의 추가 뿌리. 레포 폴더는 늘 첫 뿌리라 적지 않는다. */
-  workspaces: Record<string, { extraRoots: string[] }>;
-}
-
 export const DEFAULT_APP_SETTINGS: AppSettings = {
   restoreWindow: true,
   confirmClose: true,
@@ -43,8 +38,6 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
 /** 설정에서 고르는 줄 높이(글자 크기의 배수). 터미널은 촘촘한 쪽, 편집기·미리보기는 넉넉한 쪽이다. */
 export const TERMINAL_LINE_HEIGHTS = [1, 1.1, 1.2, 1.3, 1.4, 1.5] as const;
 export const TEXT_LINE_HEIGHTS = [1.2, 1.3, 1.4, 1.5, 1.6, 1.7, 1.8, 2] as const;
-
-export const DEFAULT_WORKSPACES: WorkspacesFile = { workspaces: {} };
 
 /** 읽은 값 위에 기본값을 깐다. 옛 파일에 없는 칸(새로 생긴 설정)이 기본값으로 채워진다. */
 export function withDefaults(stored: Partial<AppSettings> | null): AppSettings {

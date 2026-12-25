@@ -14,5 +14,8 @@
   "saveRootsFailed": "작업 공간 구성을 저장하지 못했습니다: {0}",
   "dragCount": "{0}개 항목",
   "dropExists": "이미 같은 이름이 있습니다: {0}",
-  "replace": "바꾸기"
+  "replace": "바꾸기",
+  "layoutBroken": "작업 공간 구성 파일의 형식이 틀렸습니다: {0}",
+  "layoutNotReady": "아직 연결되지 않아 작업 공간 구성을 바꿀 수 없습니다",
+  "openLayout": "작업 공간 구성 파일 열기"
 }

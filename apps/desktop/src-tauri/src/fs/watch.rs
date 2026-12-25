@@ -1,4 +1,4 @@
-//! 감시. 열린 워크스페이스의 작업 공간 뿌리 전부와 core 설정 파일을 지켜보고, 바뀐 경로를 100ms씩 묶어 구독한 채널에
+//! 감시. 열린 워크스페이스의 작업 공간 뿌리 전부와 뿌리 밖 항목 · 구성 파일, core 설정 파일을 지켜보고, 바뀐 경로를 100ms씩 묶어 구독한 채널에
 //! `{ workspacePath, changes: [{ path, kind, isDir? }] }`로 보낸다. 설정 파일의 변경은 `workspacePath: null`이다.
 //!
 //! 감시 알림은 링크를 푼 실제 경로로 오므로 화면이 알린 뿌리 경로로 옮겨 보낸다. 한 경로가 두 워크스페이스의 뿌리에
@@ -24,7 +24,7 @@ use notify::event::ModifyKind;
 use notify::{EventKind, RecommendedWatcher, RecursiveMode, Watcher};
 use serde_json::{Value, json};
 
-use super::access::{Root, has_excluded};
+use super::access::{Root, has_excluded, resolve_entry};
 
 /// 묶는 시간.
 const BATCH: Duration = Duration::from_millis(100);
@@ -33,11 +33,27 @@ pub const BATCH_LIMIT: usize = 10_000;
 /// 걸지 못한 감시를 다시 거는 간격.
 const RETRY: Duration = Duration::from_secs(2);
 
-/// 감시할 것 하나. `workspace`가 `None`이면 설정 파일(파일 하나)이다.
+/// 감시할 것 하나. `workspace`가 `None`이면 설정 파일이다.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Target {
     pub workspace: Option<String>,
     pub root: Root,
+    /// 그 경로 하나만 본다(설정 파일, 구성 파일, 섹션에 넣은 뿌리 밖 항목). 아직 없어도 된다.
+    pub single: bool,
+}
+
+impl Target {
+    /// 경로 하나만 보는 대상. 있든 없든 그 자리의 실제 경로로 건다.
+    pub fn single(workspace: Option<String>, path: &Path) -> Self {
+        Self {
+            workspace,
+            root: Root {
+                given: path.to_path_buf(),
+                real: resolve_entry(path).unwrap_or_else(|_| path.to_path_buf()),
+            },
+            single: true,
+        }
+    }
 }
 
 type Sink = Box<dyn Fn(&Value) -> bool + Send + Sync>;
@@ -245,11 +261,12 @@ fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-/// 뿌리는 그 폴더를 통째로, 설정 파일은 그 폴더 한 층만 지켜본다(파일이 바꿔 넣어져도 놓치지 않게).
+/// 뿌리는 그 폴더를 통째로, 경로 하나만 보는 대상은 그것이 든 폴더 한 층만 지켜본다(파일이 바꿔 넣어져도 놓치지 않게).
 fn watch_path(t: &Target) -> Option<(PathBuf, bool)> {
-    match t.workspace {
-        Some(_) => Some((t.root.real.clone(), true)),
-        None => t.root.real.parent().map(|p| (p.to_path_buf(), false)),
+    if t.single {
+        t.root.real.parent().map(|p| (p.to_path_buf(), false))
+    } else {
+        Some((t.root.real.clone(), true))
     }
 }
 
@@ -500,6 +517,15 @@ pub(super) fn group(targets: &[Target], batch: Vec<Raw>) -> Vec<Value> {
         }
         for t in targets {
             match (&t.workspace, &raw.path) {
+                // 경로 하나만 보는 대상: 그 자리나 그 위 폴더를 다시 훑어야 하면 그 경로를 알린다.
+                (Some(_), p) if t.single => {
+                    if p.as_ref().is_none_or(|p| t.root.real.starts_with(p)) {
+                        rescans
+                            .entry(t.workspace.clone())
+                            .or_default()
+                            .insert(t.root.given.clone());
+                    }
+                }
                 // 뿌리 안이면 그 폴더, 뿌리를 품은 위 폴더면 뿌리 전체를 다시 읽는다.
                 (Some(_), p) => {
                     let dir = match p {
@@ -554,8 +580,9 @@ pub(super) fn group(targets: &[Target], batch: Vec<Raw>) -> Vec<Value> {
 }
 
 fn route(t: &Target, real: &Path) -> Option<PathBuf> {
-    match t.workspace {
-        Some(_) => t.root.to_given(real),
-        None => (real == t.root.real).then(|| t.root.given.clone()),
+    if t.single {
+        (real == t.root.real).then(|| t.root.given.clone())
+    } else {
+        t.root.to_given(real)
     }
 }

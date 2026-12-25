@@ -7,7 +7,7 @@
 import { listen } from '@tauri-apps/api/event';
 import { createSignal } from 'solid-js';
 import { call } from '../invoke';
-import { DEFAULT_WORKSPACES, withDefaults, type AppSettings, type WorkspacesFile } from './files';
+import { withDefaults, type AppSettings } from './files';
 
 const FORMAT_VERSION = 1;
 
@@ -98,11 +98,6 @@ export async function writeAppSettings(settings: AppSettings): Promise<void> {
   const saved = withDefaults(settings);
   for (const fn of appListeners) fn(saved);
 }
-
-export async function readWorkspaces(): Promise<WorkspacesFile> {
-  return (await readStore<WorkspacesFile>('workspaces')) ?? structuredClone(DEFAULT_WORKSPACES);
-}
-export const writeWorkspaces = (file: WorkspacesFile) => writeStore('workspaces', file);
 
 /** `state/`의 `serialize()` 결과. 형식은 D2가 정하므로 여기서는 불투명한 JSON이다. */
 export const readWindowState = () => readStore<Record<string, unknown>>('window-state');

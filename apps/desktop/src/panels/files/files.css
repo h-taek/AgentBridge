@@ -15,15 +15,15 @@
   display: flex;
   align-items: center;
   gap: 4px;
-  height: 26px;
+  height: 22px;
   padding: 0 8px 0 10px;
-  margin-top: 4px;
   font-size: 13px;
   color: var(--dim);
   white-space: nowrap;
   cursor: pointer;
 }
 .ftree .rsec .rn {
+  color: var(--fg);
   overflow: hidden;
   text-overflow: ellipsis;
 }
@@ -39,15 +39,16 @@
   display: flex;
   align-items: center;
   gap: 6px;
-  height: 24px;
+  height: 22px;
   padding-right: 8px;
   font-size: 13px;
   white-space: nowrap;
   color: var(--fg);
   cursor: pointer;
 }
-.ftree .fr:hover,
-.ftree .rsec:hover {
+/* 마우스를 올린 줄. `:hover`는 줄을 끈 뒤 지나간 줄에 남아 Panel.tsx가 한 줄에만 켠다(research 13). */
+.ftree .fr.over,
+.ftree .rsec.over {
   background: var(--hover);
 }
 .ftree .fr.sel,
@@ -55,7 +56,7 @@
   background: var(--pick);
   color: var(--ink);
 }
-/* Finder 파일을 놓을 폴더 줄(spec/02 6.3절). */
+/* Finder 파일이나 끈 줄을 놓을 폴더 줄(spec/02 6.3절). */
 .ftree .fr.drop-into,
 .ftree .rsec.drop-into {
   background: var(--sel);
@@ -79,6 +80,15 @@
 .ftree .fr .nm {
   overflow: hidden;
   text-overflow: ellipsis;
+}
+/* 섹션에 넣은 항목이 있는 곳. 좁으면 이름보다 먼저 줄인다(목업 15). */
+.ftree .fr .from {
+  flex: 0 1000 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: 12px;
+  color: var(--dim2);
 }
 /* git 표시(git/marks.ts): 목업 01·04 .fr .g · .fr.git-* .nm. VS Code Dark Modern 색 — 고침 연노랑, 새 파일 초록, 지움 빨강. */
 .ftree .fr .g {
@@ -128,7 +138,7 @@
   color: var(--dim);
   cursor: default;
 }
-.ftree .fr.err:hover {
+.ftree .fr.err.over {
   background: none;
 }
 .ftree .fin {

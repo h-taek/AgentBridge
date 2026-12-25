@@ -37,7 +37,7 @@ export function byDevice<T>(list: readonly T[], of: (x: T) => Device): [Device, 
 
 const ID_KEYS: ReadonlySet<string> = new Set(['workspaceId', 'workspaceIds']);
 const PATH_KEYS: ReadonlySet<string> = new Set([
-  ...['path', 'paths', 'workspacePath', 'workspaces', 'cwd', 'dir', 'from', 'to', 'root', 'roots', 'file', 'sources', 'scratchpadPath', 'worktree'],
+  ...['path', 'paths', 'workspacePath', 'workspaces', 'cwd', 'dir', 'from', 'to', 'root', 'roots', 'file', 'sources', 'scratchpadPath', 'worktree', 'itemPaths', 'layoutPath'],
 ]);
 
 type Json = unknown;

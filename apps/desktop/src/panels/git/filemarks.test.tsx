@@ -19,6 +19,7 @@ vi.mock('../files/roots', () => ({
   rootsOf: (p: string) => [p],
   addRoots: async () => undefined,
   removeRoot: async () => undefined,
+  sectionsOf: () => [],
 }));
 vi.mock('./api', () => ({
   gitStatus,

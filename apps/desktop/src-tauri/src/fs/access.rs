@@ -37,6 +37,16 @@ impl Root {
     }
 }
 
+/// 워크스페이스 하나가 알린 것.
+#[derive(Clone, Default)]
+pub struct Workspace {
+    pub roots: Vec<Root>,
+    /// 뿌리 밖에서 섹션에 넣은 파일과 폴더. 아직 없는 것도 있다. 감시와 이름 찾기에 들지만 뿌리와 달리 옮기고 지울 수 있다.
+    pub items: Vec<PathBuf>,
+    /// 작업 공간 구성 파일(`layout.json`). 감시만 한다.
+    pub layout: Option<PathBuf>,
+}
+
 /// 동작마다 실제 자리를 정하는 방식이 다르다.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Op {
@@ -52,7 +62,7 @@ pub enum Op {
 
 #[derive(Default)]
 pub struct Access {
-    workspaces: HashMap<String, Vec<Root>>,
+    workspaces: HashMap<String, Workspace>,
     /// core 설정 파일(`<core 루트>/settings.json`).
     settings: Option<PathBuf>,
     /// 메인 문서 세대. 새 문서를 불러올 때마다 는다.
@@ -144,17 +154,27 @@ impl Access {
         self.settings.as_deref()
     }
 
-    /// 워크스페이스의 뿌리를 바꾼다. 빈 목록이면 그 워크스페이스를 뺀다.
-    pub fn set_workspace(&mut self, workspace: &str, roots: Vec<PathBuf>) -> AppResult<()> {
-        for r in &roots {
-            check_shape(r)?;
+    /// 워크스페이스의 뿌리와 뿌리 밖 항목, 구성 파일을 바꾼다. 뿌리가 빈 목록이면 그 워크스페이스를 뺀다.
+    pub fn set_workspace(
+        &mut self,
+        workspace: &str,
+        roots: Vec<PathBuf>,
+        items: Vec<PathBuf>,
+        layout: Option<PathBuf>,
+    ) -> AppResult<()> {
+        for p in roots.iter().chain(&items).chain(&layout) {
+            check_shape(p)?;
         }
         if roots.is_empty() {
             self.workspaces.remove(workspace);
         } else {
             self.workspaces.insert(
                 workspace.to_string(),
-                roots.into_iter().filter_map(Root::new).collect(),
+                Workspace {
+                    roots: roots.into_iter().filter_map(Root::new).collect(),
+                    items,
+                    layout,
+                },
             );
         }
         Ok(())
@@ -185,19 +205,19 @@ impl Access {
         .with_data(json!({ "reason": "generation" })))
     }
 
-    pub fn workspace_roots(&self, workspace: &str) -> AppResult<Vec<Root>> {
+    pub fn workspace(&self, workspace: &str) -> AppResult<Workspace> {
         self.workspaces
             .get(workspace)
             .cloned()
             .ok_or_else(|| outside(Path::new(workspace)))
     }
 
-    pub fn all_workspaces(&self) -> impl Iterator<Item = (&String, &Vec<Root>)> {
+    pub fn all_workspaces(&self) -> impl Iterator<Item = (&String, &Workspace)> {
         self.workspaces.iter()
     }
 
     fn work_roots(&self) -> Vec<&Root> {
-        self.workspaces.values().flatten().collect()
+        self.workspaces.values().flat_map(|w| &w.roots).collect()
     }
 
     /// core 홈: 설정 파일이 든 폴더(`~/ergane`).

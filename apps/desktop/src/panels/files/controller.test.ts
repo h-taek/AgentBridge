@@ -26,6 +26,8 @@ vi.mock('./roots', () => ({
   rootsOf: (p: string) => [p],
   addRoots: async () => undefined,
   removeRoot: async () => undefined,
+  sectionsOf: () => [],
+  followMoves: async () => undefined,
 }));
 vi.mock('@tauri-apps/plugin-dialog', () => ({ open: async () => null }));
 vi.mock('@tauri-apps/api/event', () => ({ listen: async () => () => undefined }));

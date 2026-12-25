@@ -11,9 +11,10 @@ import { toast } from '../../overlays';
 import { copyText } from '../../shell/actions';
 import { deviceOf, LOCAL, pathOf } from '../../core/ref';
 import { openFileTab, renameFileTabs, state } from '../../state/store';
-import { fsCreate, fsList, fsRename, fsReveal, fsTrash, onFsChanges, type FsChanges } from './api';
-import { addRoots, removeRoot, rootsOf } from './roots';
-import { affected, forget, isUnder, parentOf, relativePath, rescanPlan, type TreeData } from './tree';
+import { fsCreate, fsList, fsMove, fsRename, fsReveal, fsTrash, onFsChanges, type FsChanges } from './api';
+import type { Section } from './layout';
+import { addRoots, ensureLayoutFile, followMoves, removeRoot, rootsOf, sectionsOf } from './roots';
+import { affected, forget, isSectionKey, isUnder, parentOf, relativePath, rescanPlan, sectionKey, type TreeData } from './tree';
 
 export type Editing = { mode: 'rename'; path: string } | { mode: 'new'; dir: string; isDir: boolean };
 
@@ -22,6 +23,7 @@ export interface FileTree {
   /** 미리 보기면 목록 읽기만 된다(편집·새 파일·Finder·열기 없음). */
   preview: Accessor<boolean>;
   roots: Accessor<string[]>;
+  sections: Accessor<readonly Section[]>;
   data: TreeData;
   errors: Record<string, string | undefined>;
   /** 커서 줄(마지막으로 누르거나 키로 옮긴 줄). 키 이동·새 파일 위치·스크롤이 이 줄을 기준으로 한다. */
@@ -60,6 +62,10 @@ export interface FileTree {
   commitNew(): Promise<void>;
   /** 이름 칸의 글(`draft`)로 바꾼다. */
   commitRename(from: string, isDir: boolean): Promise<void>;
+  /** 그 폴더에 놓으면 실제로 옮길 항목들. 뿌리, 이미 그 폴더에 있는 것, 자기 안으로 가는 폴더, 다른 기기의 것은 뺀다. */
+  movable(paths: readonly string[], dir: string): string[];
+  /** 항목들을 폴더로 옮긴다. 이름이 겹쳐 거절되면 그 오류를 그대로 던진다(부른 쪽이 묻고 `replace`로 다시 부른다). */
+  moveInto(paths: readonly string[], dir: string, replace: boolean): Promise<void>;
   trash(path: string): Promise<void>;
   /** 여러 항목을 휴지통으로 옮긴다. 뿌리와, 함께 고른 폴더 안의 항목은 건너뛴다. */
   trashMany(paths: readonly string[]): Promise<void>;
@@ -69,6 +75,8 @@ export interface FileTree {
   copyRelativePath(paths: string | readonly string[]): Promise<void>;
   addRootsFromDialog(): Promise<void>;
   removeRoot(root: string): Promise<void>;
+  /** 작업 공간 구성 파일을 편집기 탭으로 연다. 없으면 만든다. */
+  openLayout(): Promise<void>;
 }
 
 function message(e: unknown, name: string): string {
@@ -99,6 +107,15 @@ interface Owned extends FileTree {
 function create(key: string, isPreview: boolean): Owned {
   const preview = () => isPreview;
   const roots = () => (isPreview ? [key] : rootsOf(key));
+  const sections = () => (isPreview ? [] : sectionsOf(key));
+  /** 그 경로 자신이나 그것을 품은 폴더를 넣은 섹션의 자리와 항목. 여럿이면 가장 안쪽 항목이다. */
+  const placeIn = (path: string) => {
+    let hit: { section: number; item: string } | null = null;
+    sections().forEach((s, section) => {
+      for (const item of s.items) if (isUnder(path, item) && (!hit || item.length > hit.item.length)) hit = { section, item };
+    });
+    return hit as { section: number; item: string } | null;
+  };
   const [data, setData] = createStore<TreeData>({ children: {}, expanded: { [key]: true } });
   const [errors, setErrors] = createStore<Record<string, string | undefined>>({});
   const [selection, setSelection] = createSignal<{ path: string; isDir: boolean } | null>(null);
@@ -195,6 +212,18 @@ function create(key: string, isPreview: boolean): Owned {
       .filter((r) => isUnder(path, r))
       .sort((a, b) => b.length - a.length)[0] ?? null;
 
+  /** 이름이나 자리가 바뀐 항목을 탭 · 읽어 둔 목록 · 구성 파일이 따라가게 한다. */
+  const followed = async (moves: readonly { from: string; to: string }[]) => {
+    for (const m of moves) renameFileTabs(m.from, m.to);
+    const from = moves.map((m) => m.from);
+    invalidate(from);
+    setData(produce((d) => forget(d, from)));
+    unpick(from);
+    await followMoves(moves);
+  };
+  /** 함께 고른 폴더 안의 항목은 그 폴더와 함께 옮겨지므로 뺀다. */
+  const tops = (paths: readonly string[]) => paths.filter((p) => !paths.some((q) => q !== p && isUnder(p, q)));
+
   const refresh = (dirs: readonly string[] = roots()) => {
     const { reload, drop } = rescanPlan(data, dirs);
     // 접힌 폴더는 목록을 버리고, 이미 나간 그 폴더의 목록 읽기도 무효로 한다(늦게 와서 옛 목록을 다시 채우지 않게).
@@ -218,6 +247,7 @@ function create(key: string, isPreview: boolean): Owned {
     key,
     preview,
     roots,
+    sections,
     data,
     errors,
     selected,
@@ -250,17 +280,26 @@ function create(key: string, isPreview: boolean): Owned {
     collapse,
     rootOf,
     async toggle(path, chain = [path]) {
+      if (isSectionKey(path)) return setData('expanded', path, data.expanded[path] === false);
       if (data.expanded[path]) collapse(chain);
       else await expand(path);
     },
     async reveal(path, isDir = false) {
       const mine = ++revealSeq;
-      const root = rootOf(path);
+      // 섹션에 넣은 것은 원래 자리에 보이지 않으므로 섹션 쪽을 편다.
+      const place = placeIn(path);
+      const root = place?.item ?? rootOf(path);
       if (!root) return;
       const dirs: string[] = [];
       for (let d = parentOf(path); d !== root && isUnder(d, root); d = parentOf(d)) dirs.unshift(d);
-      setData('expanded', root, true);
-      if (!data.children[root]) await load(root);
+      if (place) {
+        setData('expanded', sectionKey(sections(), place.section), true);
+        if (!data.children[parentOf(root)]) await load(parentOf(root));
+      }
+      if (!place || path !== root) {
+        setData('expanded', root, true);
+        if (!data.children[root]) await load(root);
+      }
       for (const d of dirs) {
         setData('expanded', d, true);
         if (!data.children[d]) await load(d);
@@ -280,6 +319,12 @@ function create(key: string, isPreview: boolean): Owned {
       }
       if (rescan.length) refresh(rescan);
       for (const dir of reload) void load(dir, true);
+      // 섹션에 넣은 항목은 든 폴더의 목록으로 있는지 안다. 그 폴더가 새로 생기거나, 뿌리 밖이라 항목만 감시할 때 여기서 읽는다.
+      for (const item of sections().flatMap((s) => s.items)) {
+        const dir = parentOf(item);
+        if (reload.has(dir)) continue;
+        if (msg.changes.some((c) => c.kind !== 'modify' && (c.path === item || isUnder(dir, c.path)))) void load(dir, true);
+      }
     },
     open(path) {
       if (preview()) return;
@@ -290,7 +335,7 @@ function create(key: string, isPreview: boolean): Owned {
       let dir = roots()[0];
       const pick = base ?? selection();
       if (pick) dir = pick.isDir ? pick.path : parentOf(pick.path);
-      if (!rootOf(dir)) dir = roots()[0];
+      if (isSectionKey(dir) || (!rootOf(dir) && !placeIn(dir))) dir = roots()[0];
       await expand(dir);
       setEditing({ mode: 'new', dir, isDir });
     },
@@ -323,11 +368,30 @@ function create(key: string, isPreview: boolean): Owned {
       } catch (err) {
         return fail(err, name);
       }
-      renameFileTabs(from, to);
-      invalidate([from]);
-      setData(produce((d) => forget(d, [from])));
+      await followed([{ from, to }]);
       await load(parent, true);
       await tree.reveal(to, isDir);
+    },
+    movable(paths, dir) {
+      if (preview()) return [];
+      const rs = roots();
+      return tops(paths.filter((p) => !isSectionKey(p) && !rs.includes(p))).filter(
+        (p) => parentOf(p) !== dir && !isUnder(dir, p) && deviceOf(p) === deviceOf(dir),
+      );
+    },
+    async moveInto(paths, dir, replace) {
+      const list = tree.movable(paths, dir);
+      if (!list.length) return;
+      const dirs = new Set(list.filter((p) => data.children[parentOf(p)]?.some((e) => e.path === p && e.isDir)));
+      const { moved, failed } = await fsMove(list, dir, replace);
+      await followed(moved);
+      await Promise.all([...new Set([dir, ...moved.map((m) => parentOf(m.from))])].map((d) => load(d, true)));
+      const last = moved.at(-1);
+      if (last) {
+        await tree.reveal(last.to, dirs.has(last.from));
+        if (moved.length > 1) tree.pickRange(moved.map((m) => m.to), last.to, dirs.has(last.from));
+      }
+      if (failed) fail(new Error(failed));
     },
     async trash(path) {
       if (preview()) return;
@@ -344,11 +408,8 @@ function create(key: string, isPreview: boolean): Owned {
     async trashMany(paths) {
       if (preview()) return;
       const rs = roots();
-      const list = paths.filter((p) => !rs.includes(p));
-      // 함께 고른 폴더 안의 항목은 그 폴더와 함께 옮겨지므로 따로 옮기지 않는다.
-      const tops = list.filter((p) => !list.some((q) => q !== p && isUnder(p, q)));
       const done: string[] = [];
-      for (const p of tops) {
+      for (const p of tops(paths.filter((p) => !isSectionKey(p) && !rs.includes(p)))) {
         try {
           await fsTrash(p);
           done.push(p);
@@ -392,6 +453,11 @@ function create(key: string, isPreview: boolean): Owned {
       if (root === key) return;
       await removeRoot(key, root);
       setData(produce((d) => forget(d, [root])));
+    },
+    async openLayout() {
+      if (preview()) return;
+      const path = await ensureLayoutFile(key);
+      if (path) openFileTab(path);
     },
     attach() {
       if (off) return;
