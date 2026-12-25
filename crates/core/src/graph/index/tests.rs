@@ -99,10 +99,22 @@ fn ignored_hidden_and_damaged() {
         (".gitignore", "out/\n"),
         ("a.py", "def f(): pass\n"),
         ("out/b.py", "def f(): pass\n"),
+        ("out/kept.py", "def f(): pass\n"),
         (".hid/c.py", "def f(): pass\n"),
         ("d.sh", "echo\n"),
         ("e.txt", "x\n"),
     ]);
+    // 이미 올린 파일은 `.gitignore`에 걸려도 저장소의 코드다.
+    for args in [
+        &["init", "-q"][..],
+        &["add", "-f", "out/kept.py", ".hid/c.py"],
+    ] {
+        let git = std::process::Command::new("git")
+            .args(args)
+            .current_dir(r.0.path().join("src"))
+            .status();
+        assert!(git.unwrap().success());
+    }
     let min = "if(a){b(c);d=e(f)}";
     r.write("min.js", &min.repeat(400));
     // 줄을 나눠 적었어도 줄인 것이다.
@@ -131,6 +143,7 @@ fn ignored_hidden_and_damaged() {
             "box.h cpp parsed",
             "d.sh shell plain",
             "min.js javascript plain",
+            "out/kept.py python parsed",
             "table.py python parsed",
             "wrapped.js javascript plain"
         ]

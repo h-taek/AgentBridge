@@ -3,7 +3,7 @@
 //! 진행은 표준 출력에 한 줄 JSON(`Progress`)으로 낸다. 문법 라이브러리가 프로세스를 중단시킬 수 있어 파일마다
 //! 읽기 시작과 끝을 알린다. core는 끝나지 않은 파일을 `--skip`으로 넘겨 다시 띄운다.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::io::Write;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
@@ -331,25 +331,23 @@ fn is_whole(c: &Connection) -> rusqlite::Result<bool> {
 fn scan(root: &Path) -> (Vec<Found>, Vec<(String, String)>) {
     let (mut found, mut manifests) = (Vec::new(), Vec::new());
     // 깃 저장소가 아니어도 `.gitignore`를 따른다.
-    for e in ignore::WalkBuilder::new(root)
+    let walked = ignore::WalkBuilder::new(root)
         .require_git(false)
         .build()
         .flatten()
-    {
-        if !e.file_type().is_some_and(|t| t.is_file()) {
-            continue;
-        }
-        let Some(path) = e.path().strip_prefix(root).ok().and_then(|p| p.to_str()) else {
+        .filter_map(|e| Some(e.path().strip_prefix(root).ok()?.to_str()?.to_owned()));
+    let paths: BTreeSet<String> = walked.chain(tracked(root)).collect();
+    for path in &paths {
+        let full = root.join(path);
+        let Some(m) = full.symlink_metadata().ok().filter(|m| m.is_file()) else {
             continue;
         };
         if is_manifest(path)
-            && let Ok(text) = std::fs::read_to_string(e.path())
+            && let Ok(text) = std::fs::read_to_string(&full)
         {
             manifests.push((path.to_owned(), text));
         }
-        if source_of(path).is_some()
-            && let Ok(m) = e.metadata()
-        {
+        if source_of(path).is_some() {
             let mtime = m
                 .modified()
                 .ok()
@@ -364,9 +362,25 @@ fn scan(root: &Path) -> (Vec<Found>, Vec<(String, String)>) {
             });
         }
     }
-    found.sort_by(|a, b| a.path.cmp(&b.path));
-    manifests.sort();
     (found, manifests)
+}
+
+/// git에 이미 올린 파일. `.gitignore`에 걸려도 git은 무시하지 않는다. git이 없거나 저장소가 아니면 비어 있다.
+fn tracked(root: &Path) -> Vec<String> {
+    let out = std::process::Command::new("git")
+        .args(["-c", "core.fsmonitor=false", "ls-files", "-z"])
+        .current_dir(root)
+        .stdin(std::process::Stdio::null())
+        .output();
+    let Some(out) = out.ok().filter(|o| o.status.success()) else {
+        return Vec::new();
+    };
+    let text = String::from_utf8_lossy(&out.stdout);
+    let hidden = |p: &str| p.split('/').any(|part| part.starts_with('.'));
+    text.split('\0')
+        .filter(|p| !p.is_empty() && !hidden(p))
+        .map(str::to_owned)
+        .collect()
 }
 
 /// 읽지 못하면 `None`이다. 저장하지 않으므로 다음 색인에서 다시 읽는다.
