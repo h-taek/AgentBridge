@@ -1,6 +1,7 @@
 // 문구 사전과 코드가 어긋나지 않는지 본다: 코드가 부르는 키가 사전에 있는지, 코드가 이어 붙여 만드는 키(템플릿)가
 // 표에 적힌 자리뿐인지와 그 값이 다 있는지, ko·en 짝이 맞는지, 아무도 안 쓰는 키가 남았는지, ko에 영문이 그대로 남은 값이
 // 의도한 목록과 같은지.
+import { GRAPH_STYLES } from '../screens/graph/style';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, dirname, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -72,6 +73,7 @@ const T_SITES: { file: string; prefix: string; values: readonly string[] | 'open
   { file: 'screens/settings/pages/Usage.tsx', prefix: 'settings.usage.status.', values: ['unauthenticated', 'unavailable', 'unsupported', 'unknown'] }, // packages/ui UsageStatus에서 'ok'를 뺀 값
   { file: 'screens/settings/pages/Context.tsx', prefix: 'settings.policy.', values: POLICIES },
   { file: 'screens/settings/pages/Context.tsx', prefix: 'settings.detail.', values: DETAILS },
+  { file: 'screens/settings/pages/Appearance.tsx', prefix: 'settings.graphStyle.', values: GRAPH_STYLES },
   { file: 'screens/memory/MemoryScreen.tsx', prefix: 'memory.group.', values: ['pinned', ...TYPE_ORDER] }, // 고정 묶음 + memory/model.ts TYPE_ORDER
   { file: 'tabs/editor/notebook/Notebook.tsx', prefix: 'notebook.status.', values: ['off', 'starting', 'idle', 'busy', 'dead'] }, // notebook/kernel.ts KernelStatus
   { file: 'tabs/browser/MoreMenu.tsx', prefix: 'browser.viewport.', values: VIEWPORT_GROUPS.map((g) => g.id).filter((id) => !id.includes(':')) },
@@ -218,4 +220,9 @@ const ENGLISH_KEPT_IN_KO = [
   'settings.row.erganeLicense.desc',
   'shell.right.git',
   'shell.right.github',
+  'settings.graphStyle.mono',
+  'settings.graphStyle.constellations',
+  'settings.graphStyle.deepSpace',
+  'settings.graphStyle.nord',
+  'settings.graphStyle.goldenLights',
 ];

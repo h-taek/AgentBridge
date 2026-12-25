@@ -1,4 +1,5 @@
 // 앱 저장소 파일 셋의 형식(계획 3.3절). 파일마다 `version: 1`은 읽고 쓰는 감싸기(api.ts)가 붙이고 뗀다.
+import type { GraphStyle } from '../screens/graph/style';
 
 export interface AppSettings {
   language?: 'ko' | 'en';
@@ -14,7 +15,7 @@ export interface AppSettings {
   /** md 미리보기의 글자 크기와 줄 높이. */
   preview: { fontSize: number; lineHeight: number };
   /** glassLevel: 투명도 0~100. 투명 효과가 켜져 있을 때 창 바탕이 얼마나 비치는지다(appearance.ts glassAlpha). */
-  appearance: { snow: boolean; transparency: boolean; glassLevel: number };
+  appearance: { snow: boolean; transparency: boolean; glassLevel: number; graphStyle: GraphStyle };
   mutedNotices: string[];
   /** Safari 웹 인스펙터가 앱 화면에 붙는 것을 허용한다(진단 페이지). */
   webInspector: boolean;
@@ -29,7 +30,7 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   font: 'SF Mono',
   editor: { fontSize: 12, lineHeight: 1.5 },
   preview: { fontSize: 13, lineHeight: 1.5 },
-  appearance: { snow: true, transparency: true, glassLevel: 15 },
+  appearance: { snow: true, transparency: true, glassLevel: 15, graphStyle: 'mono' },
   mutedNotices: [],
   webInspector: false,
   zoom: 0.9,

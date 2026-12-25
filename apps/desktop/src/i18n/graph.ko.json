@@ -1,0 +1,11 @@
+{
+  "title": "코드 그래프",
+  "close": "닫기 — 보던 화면으로 돌아간다",
+  "search": "검색",
+  "search.placeholder": "파일 · 함수 이름",
+  "search.count": "맞는 파일 {0}개",
+  "fit": "전체 맞춤",
+  "indexing": "코드 색인 중",
+  "empty": "파일 없음",
+  "error": "코드 그래프를 읽지 못했다: {0}"
+}

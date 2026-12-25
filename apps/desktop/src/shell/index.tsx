@@ -1,6 +1,6 @@
 // 공통 틀(spec/02 6.1절, 목업 01). 왼쪽 패널 · 가운데(탭바 + 탭 영역 또는 화면) · 오른쪽 패널과 오버레이를 깐다.
 // 뜰 때 core 연결을 시작하고(src/core/client — 백엔드는 첫 채널 등록 때 붙기 시작한다), 창 복원, 알림, 종료 확인, 단축키를 건다.
-// - 홈·탭 화면에만 탭바가 있다. 새 세션·컨텍스트·메모리는 탭바 없이 가운데 전체, 설정은 창 전체를 쓴다.
+// - 홈·탭 화면에만 탭바가 있다. 새 세션·컨텍스트·메모리·코드 그래프는 탭바 없이 가운데 전체, 설정은 창 전체를 쓴다.
 import { For, Show, onCleanup, onMount } from 'solid-js';
 import { Dynamic } from 'solid-js/web';
 import { readAppSettings } from '../app_store/api';
@@ -29,9 +29,10 @@ import { TabBar } from './TabBar';
 import { startZoom } from './zoom';
 import { loadOwners } from '../tabs/browser/agent/ownersStore';
 import { startMonitorWatching } from '../tabs/monitor/watching';
+import { startGraphSetting } from '../screens/graph/enabled';
 import './shell.css';
 
-const SCREENS: Exclude<Center, 'tabs'>[] = ['home', 'new-session', 'context', 'memory', 'attachments', 'settings'];
+const SCREENS: Exclude<Center, 'tabs'>[] = ['home', 'new-session', 'context', 'memory', 'graph', 'attachments', 'settings'];
 
 export function Shell() {
   onMount(() => {
@@ -50,6 +51,7 @@ export function Shell() {
       listenKeybindings(),
       startWebPageKeys(),
       startMonitorWatching(),
+      startGraphSetting(),
     ];
     void readAppSettings()
       .then((s) => setLanguage(s.language))

@@ -14,6 +14,7 @@ import { Hosts } from './pages/Hosts';
 import { Row } from './parts';
 import { Agents } from './pages/Agents';
 import { Appearance } from './pages/Appearance';
+import { CodeGraph } from './pages/CodeGraph';
 import { Context } from './pages/Context';
 import { General } from './pages/General';
 import { License } from './pages/License';
@@ -29,6 +30,7 @@ const BODY: Record<PageId, Component> = {
   agents: Agents,
   models: Models,
   context: Context,
+  codeGraph: CodeGraph,
   usage: Usage,
   appearance: Appearance,
   license: License,

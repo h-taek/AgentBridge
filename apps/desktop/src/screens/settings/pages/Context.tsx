@@ -10,7 +10,8 @@ import { DETAILS, HARNESSES, harnessName, isWholeFileBroken, moveItem, POLICIES,
 import { Row, Section } from '../parts';
 import { RangeInput } from './RangeInput';
 
-async function save(patch: SettingsPatch): Promise<void> {
+/** core 설정을 쓰고, 실패하면 알린다. */
+export async function save(patch: SettingsPatch): Promise<void> {
   try {
     await saveCore(patch);
   } catch (e) {

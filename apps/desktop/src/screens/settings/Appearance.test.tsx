@@ -31,7 +31,7 @@ describe('appearance transparency', () => {
   // 잡는 결함: 막대를 끌어도 창 바탕이 바로 바뀌지 않아 보며 고를 수 없거나, 끄는 내내 파일을 쓰거나, 놓은 값이 저장되지 않는다.
   // 투명 효과를 끄면 막대 값과 상관없이 불투명하고 막대는 닫힌다.
   it('previews the level while dragging, saves it on release, and is opaque and closed while transparency is off', async () => {
-    setApp({ ...DEFAULT_APP_SETTINGS, appearance: { snow: true, transparency: true, glassLevel: 15 } });
+    setApp({ ...DEFAULT_APP_SETTINGS, appearance: { snow: true, transparency: true, glassLevel: 15, graphStyle: 'mono' } });
     dispose = render(() => <Appearance />, document.body);
     const range = document.querySelector<HTMLInputElement>('[data-probe="settings.glass"]')!;
 

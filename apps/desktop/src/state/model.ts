@@ -1,7 +1,7 @@
 // 앱 상태의 형(계획 3.4절). 규칙은 actions.ts의 순수 함수, Solid store 감싸기는 store.ts다.
 import type { Harness, SessionListItem } from '@ergane/ui/protocol';
 
-export type Center = 'home' | 'tabs' | 'new-session' | 'context' | 'memory' | 'attachments' | 'settings';
+export type Center = 'home' | 'tabs' | 'new-session' | 'context' | 'memory' | 'graph' | 'attachments' | 'settings';
 /** 탭 종류 이름. 종류는 tabs/registry가 모은다. */
 export type TabKindId = string;
 

@@ -16,6 +16,7 @@ import { HARNESSES, harnessName } from '../screens/new-session/model';
 import { openWorkspaceMenu, requestCloseWorkspaces } from './actions';
 import { online } from '../core/devices';
 import { deviceOf } from '../core/ref';
+import { graphEnabled } from '../screens/graph/enabled';
 import { HostMark } from '../ui/HostMark';
 import { Chevron } from '../ui/chevron';
 import { StatusDot } from '../ui/dot';
@@ -95,6 +96,9 @@ export function LeftPanel() {
           run={() => (focused() ? openContext(focused()!.path) : setCenter('context'))}
         />
         <MenuItem icon="memory" label={t('shell.left.memory')} on={state.center === 'memory'} run={() => setCenter('memory')} />
+        <Show when={graphEnabled(deviceOf(state.focusPath))}>
+          <MenuItem icon="graph" label={t('shell.left.graph')} on={state.center === 'graph'} run={() => setCenter('graph')} />
+        </Show>
         <MenuItem icon="clip" label={t('shell.left.attachments')} on={state.center === 'attachments'} run={() => setCenter('attachments')} />
       </nav>
       <div class="list" data-probe="shell.left.list">

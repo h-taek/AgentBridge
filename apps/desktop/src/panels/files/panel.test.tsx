@@ -229,3 +229,30 @@ describe('files panel drag', () => {
     dispose();
   });
 });
+
+describe('files panel with the code graph open', () => {
+  // 잡는 결함: 그래프에서 고르려고 누른 파일이 편집기 탭으로 열려 그래프가 닫히거나, 두 번 눌러도 열리지 않는다. 색인에 없는 파일이
+  // 눌러도 아무 반응이 없다.
+  it('gives the graph a single click and opens a tab on a double click or for a file the graph does not know', async () => {
+    const { takeFileClicks } = await import('./pick');
+    seed('/g');
+    await treeFor('/g').load('/g');
+    const { dispose, sc } = mount('/g');
+    await settle();
+    const taken: string[] = [];
+    const release = takeFileClicks((path) => path === '/g/f1' && taken.push(path) > 0);
+    const press = (name: string, detail: number) => {
+      const row = [...sc.querySelectorAll<HTMLElement>('.fr')].find((r) => r.textContent === name)!;
+      row.dispatchEvent(new MouseEvent('click', { bubbles: true, detail }));
+    };
+    const opened = () => Object.values(store.state.workspaces.find((w) => w.path === '/g')!.groups).flatMap((g) => g.tabs.map((x) => x.title));
+    press('f1', 1);
+    expect([taken, opened()]).toEqual([['/g/f1'], []]);
+    press('f1', 2);
+    expect([taken, opened()]).toEqual([['/g/f1'], ['f1']]);
+    press('f2', 1);
+    expect(opened()).toEqual(['f1', 'f2']);
+    release();
+    dispose();
+  });
+});

@@ -15,6 +15,7 @@ import { fileIconUrl } from './fileIcon';
 import { branchOf, gitIgnored, gitMark, trackRoots } from '../git/marks';
 import { beginFileDrag, cancelFileDrag, endFileDrag, moveFileDrag } from '../../shell/fileDrop';
 import { treeFor, type FileTree } from './controller';
+import { pickFile } from './pick';
 import { INDENT, flatten, isSectionKey, isUnder, parentOf, placeOf, tildeParent, visibleRange, type EntryRow, type RootRow, type SectionRow } from './tree';
 import './files.css';
 
@@ -227,7 +228,7 @@ function Tree(props: { tree: FileTree }) {
     if (dragged) return;
     if (e.metaKey) return tree.togglePick(v.row.path, isDirLine(v));
     if (e.shiftKey) return rangeTo(v);
-    activate(v);
+    activate(v, e.detail < 2);
   };
 
   // 줄 끌기(spec/02 6.1 · 6.3절 파일 끌어 놓기): 판정과 놓기는 Finder 끌기와 같은 shell/fileDrop.ts다. 탭 끌기(Stage.tsx)와 같은
@@ -363,10 +364,12 @@ function Tree(props: { tree: FileTree }) {
     }
   };
 
-  const activate = (v: Line) => {
+  /** `once`: 한 번 누른 것. 코드 그래프가 열려 있으면 파일을 열지 않고 거기서 고른다. */
+  const activate = (v: Line, once = false) => {
     selectView(v);
     if (v.type !== 'entry') return void tree.toggle(v.row.path);
     if (v.row.isDir) return void tree.toggle(v.row.path, v.row.chain);
+    if (once && pickFile(v.row.path)) return;
     tree.open(v.row.path);
   };
 

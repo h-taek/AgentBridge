@@ -1,9 +1,10 @@
-// 모양 페이지(목업 09 #p-ui): 눈 내리기, 투명 효과와 투명도. 앱 저장소 값이고 바로 반영한다.
+// 모양 페이지(목업 09 #p-ui): 눈 내리기, 투명 효과와 투명도, 코드 그래프 스타일. 앱 저장소 값이고 바로 반영한다.
 // 투명도 막대는 끄는 동안 창에 바로 비추고, 손을 뗄 때 한 번 저장한다(macOS 손쉬운 사용·Liquid Glass 설정처럼 보며 고른다).
 import { Show } from 'solid-js';
 import { t } from '../../../i18n';
 import { toast } from '../../../overlays';
-import { Toggle } from '../../../ui/controls';
+import { Select, Toggle } from '../../../ui/controls';
+import { GRAPH_STYLES, type GraphStyle } from '../../graph/style';
 import { applyAppearance } from '../appearance';
 import { isStoreBlocked } from '../../../app_store/api';
 import type { AppSettings } from '../../../app_store/files';
@@ -61,6 +62,16 @@ export function Appearance() {
             />
             <span class="gr-end">{t('settings.row.glass.more')}</span>
           </div>
+        </Row>
+      </Section>
+      <Section title={t('settings.nav.codeGraph')}>
+        <Row id="graphStyle" name={t('settings.row.graphStyle')} desc={t('settings.row.graphStyle.desc')} disabled={locked()}>
+          <Select<GraphStyle>
+            options={GRAPH_STYLES.map((s) => ({ value: s, label: t(`settings.graphStyle.${s}`) }))}
+            value={app().appearance.graphStyle}
+            disabled={locked()}
+            onChange={(v) => void setAppearance({ graphStyle: v })}
+          />
         </Row>
       </Section>
     </>

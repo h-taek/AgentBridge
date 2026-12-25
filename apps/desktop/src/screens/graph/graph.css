@@ -1,0 +1,121 @@
+/* 코드 그래프 화면. 값은 목업 14(14_code_graph.html)의 CSS에서 옮겼다. 그래프의 색은 style.ts다. */
+.graph-page {
+  position: relative;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--stagebg);
+}
+.graph-page > canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+  touch-action: none;
+}
+.graph-x {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  z-index: 2;
+}
+.graph-x,
+.graph-ib {
+  width: 28px;
+  height: 28px;
+  flex-shrink: 0;
+  display: grid;
+  place-items: center;
+  border: 0;
+  border-radius: 7px;
+  background: none;
+  color: var(--dim);
+  cursor: pointer;
+}
+.graph-x:hover,
+.graph-ib:hover {
+  background: var(--hover);
+  color: var(--ink);
+}
+/* 제목 옆 빈 곳에서도 그래프를 끌고 확대할 수 있게 단추만 누름을 받는다. */
+.graph-head {
+  position: absolute;
+  left: 40px;
+  right: 40px;
+  top: 44px;
+  z-index: 1;
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  pointer-events: none;
+}
+.graph-head button,
+.graph-head label {
+  pointer-events: auto;
+}
+.graph-title {
+  flex: 1;
+  min-width: 0;
+}
+.graph-title h2 {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 600;
+  color: var(--ink);
+}
+.graph-path {
+  margin-top: 4px;
+  font-size: 12.5px;
+  color: var(--dim2);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.graph-find {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  width: 220px;
+  height: 28px;
+  padding: 0 8px;
+  box-sizing: border-box;
+  border: 1px solid rgba(255, 255, 255, 0.4);
+  border-radius: 5px;
+  background: var(--stagebg);
+  font-size: 12px;
+  color: var(--dim);
+}
+.graph-page .graph-find input,
+.graph-page .graph-find input:focus-visible {
+  flex: 1;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  outline: 0;
+  background: none;
+  color: var(--ink);
+}
+.graph-find em {
+  font-style: normal;
+  color: var(--dim2);
+  font-variant-numeric: tabular-nums;
+}
+.graph-note {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-content: center;
+  gap: 4px;
+  text-align: center;
+  font-size: 13px;
+  color: var(--fg);
+  pointer-events: none;
+}
+.graph-note em {
+  font-style: normal;
+  font-size: 11.5px;
+  color: var(--dim2);
+  font-variant-numeric: tabular-nums;
+}

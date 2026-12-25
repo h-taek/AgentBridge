@@ -1,4 +1,6 @@
 // 공통 틀의 명령과 단축키(spec/02 6.8절 표). ⌘K(검색)는 검색 창(D4)이 'search.open'으로 등록한다.
+import { deviceOf } from '../core/ref';
+import { graphEnabled } from '../screens/graph/enabled';
 import { registerCommand } from '../commands/registry';
 import { findWorkspace, pendingSplitShown, visibleWorkspaces } from '../state/actions';
 import {
@@ -140,6 +142,14 @@ registerCommand({
   titleKey: 'shell.cmd.memory',
   descKey: 'shell.cmd.memory.desc',
   run: () => setCenter('memory'),
+});
+
+registerCommand({
+  id: 'shell.graph',
+  titleKey: 'shell.cmd.graph',
+  descKey: 'shell.cmd.graph.desc',
+  when: () => graphEnabled(deviceOf(state.focusPath)),
+  run: () => setCenter('graph'),
 });
 
 registerCommand({
