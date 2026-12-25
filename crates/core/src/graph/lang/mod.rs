@@ -396,6 +396,12 @@ pub struct Def {
     pub waits: bool,
     /// 적힌 반환 타입. 타입 별칭이면 가리키는 타입이다.
     pub returns: Option<String>,
+    /// C++에서 돌려준다고 적은 그대로의 타입(`const A*`).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub written: String,
+    /// C 계열의 매크로가 받은 것을 그대로 내놓으면(`#define T(x) L ## x`) 몇째 것인지와 거치는 매크로.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub same: Option<(usize, String)>,
     /// 돌려준 값들.
     pub ret: Vec<Expr>,
     /// 형 매개변수의 수. C#의 오버로드를 가른다.
@@ -544,6 +550,9 @@ pub struct Slot {
     pub pointer: bool,
     /// C++에서 `const`를 붙여 선언했다.
     pub fixed: bool,
+    /// C 계열에서 원소가 포인터인 것(`A* xs[3]`, `A** xs`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub each: bool,
     /// 남은 인자를 모두 받는다. `ty`는 하나하나의 타입이고 변수에 든 것은 그 목록이다.
     pub rest: bool,
     /// Ruby의 `&block`.
@@ -561,6 +570,9 @@ pub struct Field {
     pub name: String,
     pub ty: Option<String>,
     pub value: Expr,
+    /// C++에서 적은 그대로의 타입(`const A*`). 열거형의 값이면 `enum`이다.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub written: String,
 }
 
 /// import 하나가 들여온 이름 하나.
@@ -620,6 +632,9 @@ pub struct Extracted {
     pub libs: Vec<(usize, String, String, bool)>,
     /// 몸통 없이 선언만 한 C 함수. 다른 파일에 그 정의가 있다.
     pub declares: Vec<String>,
+    /// C++에서 몸통 없이 선언만 한 함수의 기본값: (클래스, 이름, 받는 타입의 글자, 기본값의 수). 몸통에는 기본값을 다시 적지 않는다.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub defaults: Vec<(Option<String>, String, Vec<String>, usize)>,
     /// 파일 전체의 패키지·이름공간. 구분은 `.`으로 맞춘다.
     pub package: Option<String>,
     /// 내보낸 것만 밖에서 보이는 파일(JavaScript의 모듈).
@@ -1244,10 +1259,20 @@ pub fn extract(lang: &Lang, path: &str, src: &str) -> Extracted {
                     let up = shape.parent(*n);
                     let up = up
                         .filter(|p| {
-                            matches!(p.kind(), "generic_type" | "generic_name" | "qualified_name")
+                            matches!(
+                                p.kind(),
+                                "generic_type"
+                                    | "generic_name"
+                                    | "qualified_name"
+                                    | "qualified_identifier"
+                                    | "template_type"
+                            )
                         })
                         .and_then(|p| shape.parent(p))
                         .or(up);
+                    // C++의 `new a::b::T<int>()`
+                    let up = std::iter::successors(up, |p| shape.parent(*p))
+                        .find(|p| !matches!(p.kind(), "qualified_identifier" | "template_type"));
                     up.is_some_and(|p| {
                         matches!(
                             p.kind(),
@@ -2152,6 +2177,8 @@ fn place_regions<'t>(
                             .and_then(|e| shape.parent(e))
                             .is_some_and(|p| p.kind() == "receiver_parameter"),
                     returns: f.alias.or_else(|| delegate(f.node, &text)),
+                    written: String::new(),
+                    same: macros::same(f.node, src),
                     ret: under(lang, f.node, &text),
                     yields: Vec::new(),
                     types: f
@@ -2427,7 +2454,7 @@ fn guarded<'a>(n: Node, name: &str, text: &impl Fn(Node) -> &'a str) -> bool {
 }
 
 /// C++의 함수 안에서 `Lock l(m);`은 변수를 만드는 것이지만 함수를 선언한 것으로도 읽힌다. `Lock l{m};`으로 바꿔 읽는다.
-/// 괄호 안이 이름뿐이고 타입 이름처럼 큰 글자로 시작하지 않는 것이 있을 때만이다.
+/// 괄호 안이 이름과 `f(x)` · `xs[0]`뿐이고 타입 이름처럼 큰 글자로 시작하지 않는 것이 있을 때만이다.
 fn with_braces(root: Node, src: &str) -> Option<String> {
     let mut found = Vec::new();
     let mut cursor = root.walk();
@@ -2474,18 +2501,29 @@ fn made_with<'t>(n: Node<'t>, src: &str) -> Option<Node<'t>> {
     }
     let list = head.child_by_field_name("parameters")?;
     let mut walk = list.walk();
-    let all: Vec<Node> = list.named_children(&mut walk).collect();
+    let all = list.named_children(&mut walk);
+    let all: Vec<Node> = all.filter(|c| c.kind() != "comment").collect();
+    // 이름과, 그것이 값임이 드러나는가.
     let name = |p: &Node| {
         let ty = p.child_by_field_name("type")?;
-        let bare = p.kind() == "parameter_declaration"
-            && p.named_child_count() == 1
-            && ty.kind() == "type_identifier";
-        bare.then(|| &src[ty.byte_range()])
+        let plain = matches!(ty.kind(), "type_identifier" | "qualified_identifier");
+        let how = p.child_by_field_name("declarator").map(|d| d.kind());
+        // `A a(f(x));`, `A a(xs[0]);`
+        let used = matches!(
+            how,
+            Some("abstract_function_declarator" | "abstract_array_declarator")
+        );
+        let bare =
+            p.kind() == "parameter_declaration" && p.named_child_count() == 1 + usize::from(used);
+        let text = &src[ty.byte_range()];
+        let last = text.rsplit("::").next().unwrap_or(text);
+        let small = last.starts_with(|c: char| c.is_lowercase() || c == '_');
+        (plain && bare && (used || how.is_none()))
+            .then(|| used || small && !text.starts_with("std::"))
     };
-    let names: Vec<&str> = all.iter().map(name).collect::<Option<_>>()?;
-    let value = |w: &&str| w.starts_with(|c: char| c.is_lowercase() || c == '_');
+    let names: Vec<bool> = all.iter().map(name).collect::<Option<_>>()?;
     let whole = src[list.byte_range()].ends_with(')') && head.named_child_count() == 2;
-    (whole && names.iter().any(value)).then_some(list)
+    (whole && names.contains(&true)).then_some(list)
 }
 
 /// C#의 `[Key("a")]`에 적은 이름인가.
@@ -3079,10 +3117,43 @@ fn without_lone_macros(src: &str) -> Option<(String, Vec<(usize, String)>)> {
     Some((String::from_utf8(to).ok()?, names))
 }
 
+/// `if`를 대신하는 매크로(`#define MY_IF if constexpr`, `MY_IF (a) { … } else MY_IF (b) { … }`)를 `if`로 되돌린다.
+fn with_ifs(src: &str) -> Option<String> {
+    static NAMES: LazyLock<[Regex; 2]> = LazyLock::new(|| {
+        let nested = r"(?:[^()]|\((?:[^()]|\([^()]*\))*\))*";
+        [
+            r"(?m)^[ \t]*#[ \t]*define[ \t]+([A-Za-z_]\w+)[ \t]+if(?:[ \t]+constexpr)?[ \t\r]*$",
+            &format!(r"\belse[ \t]+([A-Z][A-Z0-9_]{{2,}})[ \t]*\({nested}\)\s*\{{"),
+        ]
+        .map(|r| Regex::new(r).expect("정규식이 맞다"))
+    });
+    let names: std::collections::HashSet<&str> = (NAMES.iter())
+        .flat_map(|r| r.captures_iter(src))
+        .filter_map(|c| Some(c.get(1)?.as_str()))
+        .collect();
+    let mut out = src.as_bytes().to_vec();
+    for name in &names {
+        for (i, _) in src.match_indices(name) {
+            let end = i + name.len();
+            let word = |c: char| c.is_alphanumeric() || c == '_';
+            if !src[..i].ends_with(word)
+                && src[end..].trim_start_matches([' ', '\t']).starts_with('(')
+            {
+                out[i..end].fill(b' ');
+                out[i..i + 2].copy_from_slice(b"if");
+            }
+        }
+    }
+    (out != src.as_bytes()).then(|| String::from_utf8(out).ok())?
+}
+
 /// C 계열에서 선언을 꾸미기만 하는 매크로를 같은 길이의 빈칸으로 지운다. 전처리를 하지 않으므로 남겨 두면
 /// `class FOO_EXPORT Bar { … }`가 클래스로 읽히지 않는다. 매크로 이름은 대문자로만 쓰는 관례를 따른다.
 fn without_macros(src: &str) -> std::borrow::Cow<'_, str> {
-    static MACROS: LazyLock<[Regex; 13]> = LazyLock::new(|| {
+    if let Some(s) = with_ifs(src) {
+        return without_macros(&s).into_owned().into();
+    }
+    static MACROS: LazyLock<[Regex; 15]> = LazyLock::new(|| {
         [
             // `class FOO_EXPORT Bar`
             r"\b(?:class|struct|union|enum)\s+([A-Z][A-Z0-9_]*_[A-Z0-9_]*(?:\([^()\n]*\))?)(?:\s+([A-Z][A-Z0-9_]*_[A-Z0-9_]*))?\s+(?:\[\[[^\]\n]*\]\]\s*)*[A-Za-z_]\w*\s*(?:final\s*)?[:{]",
@@ -3099,7 +3170,7 @@ fn without_macros(src: &str) -> std::borrow::Cow<'_, str> {
             // `MY_NODISCARD std::size_t count() const`. 뒤에 타입과 이름이 따로 있어야 한다.
             r"(?m)^[ \t]*(?:(?:static|inline|virtual|constexpr|explicit|friend)[ \t]+)*([A-Z][A-Z0-9]*_[A-Z0-9_]+)(?:[ \t]+([A-Z][A-Z0-9]*_[A-Z0-9_]+))?[ \t]+(?:[A-Za-z_:][\w:]*(?:<[^;{}()\n]*>)?[ \t*&]+)+~?[A-Za-z_][\w:]*[ \t]*\(",
             // `MY_CONSTEXPR Name() : a(1) {`, `MY_CONSTEXPR ~Name()`
-            r"(?m)^[ \t]*([A-Z][A-Z0-9]*_[A-Z0-9_]+)(?:[ \t]+([A-Z][A-Z0-9]*_[A-Z0-9_]+))?[ \t]+(?:explicit[ \t]+)?(?:~[A-Za-z_]\w*[ \t]*\(|(?:[A-Za-z_]\w*::)+operator\b|[A-Za-z_]\w*\([^;{}]*\)\s*(?:noexcept\s*)?:\s*\w)",
+            r"(?m)^[ \t]*([A-Z][A-Z0-9]*_[A-Z0-9_]+)(?:[ \t]+([A-Z][A-Z0-9]*_[A-Z0-9_]+))?[ \t]+(?:explicit[ \t]+)?(?:~[A-Za-z_]\w*[ \t]*\(|(?:[A-Za-z_]\w*::)+operator\b|(?:[A-Za-z_]\w*::)*[A-Za-z_]\w*\([^;{}]*\)\s*(?:noexcept\s*)?:\s*\w|(?:[A-Za-z_]\w*::)+[A-Za-z_]\w*\([^;{}]*\)\s*\{)",
             // `MY_TRY {`
             r"(?m)^[ \t]*([A-Z][A-Z0-9]*_[A-Z0-9_]+)[ \t]*\{",
             // `MY_CATCH(...) {`
@@ -3110,6 +3181,10 @@ fn without_macros(src: &str) -> std::borrow::Cow<'_, str> {
             r#"(?m)^[ \t]*([A-Z][A-Z0-9]*_[A-Z0-9_]+\("(?:[^"\\\n]|\\.)*"\))[ \t]*\n\s*[A-Za-z_]"#,
             // `void MY_CALL f(`, `jint JNICALL f(`
             r"(?m)^[ \t]*(?:[A-Za-z_][\w:]*(?:<[^;{}()\n]*>)?[ \t*&]+)+([A-Z][A-Z0-9_]{3,})[ \t]+[A-Za-z_][\w:]*[ \t]*\(",
+            // `MY_FN static …`
+            r"(?m)^[ \t]*([A-Z][A-Z0-9]*_[A-Z0-9_]+)[ \t]+(?:static|inline|constexpr|virtual)\b",
+            // `static MY_INLINE`와 줄을 바꿔 적은 타입과 이름
+            r"\b(?:static|inline|constexpr|virtual)[ \t]+([A-Z][A-Z0-9]*_[A-Z0-9_]+)[ \t]*\n\s*[A-Za-z_][\w:]*(?:<[^;{}()]*>)?[\s*&]+[A-Za-z_]\w*[ \t]*\(",
         ]
         .map(|r| Regex::new(r).expect("정규식이 맞다"))
     });
@@ -3166,6 +3241,16 @@ fn without_macros(src: &str) -> std::borrow::Cow<'_, str> {
                             )
                     });
                 if words.count() < 2 {
+                    continue;
+                }
+            }
+            // `MY_STATUS A::f() {`의 `MY_STATUS`는 타입일 수 있다. `A::A() {`는 생성자다.
+            if i == 7 && whole.as_str().ends_with('{') {
+                let name = whole.as_str().split('(').next().unwrap_or("");
+                let mut segs = name.rsplit("::").map(str::trim);
+                let (last, up) = (segs.next(), segs.next());
+                let up = up.map(|u| u.rsplit(char::is_whitespace).next().unwrap_or(u));
+                if last != up {
                     continue;
                 }
             }

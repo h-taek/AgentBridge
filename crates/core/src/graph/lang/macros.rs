@@ -504,3 +504,27 @@ fn last_value(all: &[Node], src: &str, out: &mut Vec<Made>, depth: usize) {
         _ => {}
     }
 }
+
+/// C의 매크로가 받은 것 하나를 그대로 내놓는가(`#define T(x) L ## x`, `#define S(x) T(x)`). 몇째 인자인지와 거치는 매크로의 이름.
+pub fn same(def: Node, src: &[u8]) -> Option<(usize, String)> {
+    if def.kind() != "preproc_function_def" {
+        return None;
+    }
+    let text = |f: &str| std::str::from_utf8(&src[def.child_by_field_name(f)?.byte_range()]).ok();
+    let params = text("parameters")?.trim_matches(['(', ')']);
+    let mut body = text("value")?.trim();
+    let mut by = "";
+    if let Some((name, rest)) = body.split_once('(')
+        && let Some(inside) = rest.strip_suffix(')')
+    {
+        (by, body) = (name.trim(), inside.trim());
+    }
+    let word = |s: &str| s.chars().all(|c| c.is_alphanumeric() || c == '_');
+    // `L ## x`, `u8 ## x`
+    let last = body.rsplit("##").next()?.trim();
+    let k = params.split(',').position(|p| p.trim() == last)?;
+    let before = body[..body.len() - last.len()]
+        .trim_end()
+        .trim_end_matches('#');
+    (word(by) && word(before.trim())).then(|| (k, by.to_owned()))
+}

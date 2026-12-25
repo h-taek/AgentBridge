@@ -505,7 +505,8 @@ pub fn prim(name: &str) -> Option<Prim> {
         | "Number" | "num" | "char" | "Char" | "wchar_t" | "NSInteger" | "NSUInteger"
         | "CGFloat" | "size_t" | "usize" | "isize" | "u8" | "u16" | "u32" | "u64" | "u128"
         | "i8" | "i16" | "i32" | "i64" | "i128" | "f32" | "f64" | "uint" | "ULong" | "UInt"
-        | "UByte" | "UShort" => Prim::Num,
+        | "UByte" | "UShort" | "longlong" | "longdouble" | "unsigned" | "unsignedchar"
+        | "unsignedshort" | "unsignedlong" | "unsignedlonglong" => Prim::Num,
         n if n
             .strip_prefix("uint")
             .or_else(|| n.strip_prefix("int"))

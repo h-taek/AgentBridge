@@ -42,6 +42,8 @@
 (assignment_expression left: (field_expression argument: (_) @store.of field: (field_identifier) @store) right: [(identifier) (pointer_expression argument: (identifier))] @store.value)
 (declaration type: (_) @store.of declarator: (init_declarator declarator: (identifier) value: (initializer_list (initializer_pair designator: (field_designator (field_identifier) @store) value: [(identifier) (pointer_expression argument: (identifier))] @store.value))))
 (declaration type: (_) @type declarator: (array_declarator declarator: (identifier) @var))
+(declaration type: (_) @type declarator: (init_declarator declarator: (pointer_declarator declarator: (array_declarator declarator: (identifier) @var)) value: (_) @value))
+(declaration type: (_) @type declarator: (pointer_declarator declarator: (array_declarator declarator: (identifier) @var)))
 (call_expression function: (parenthesized_expression (conditional_expression consequence: (identifier) @call)))
 (call_expression function: (parenthesized_expression (conditional_expression alternative: (identifier) @call)))
 (call_expression function: (call_expression) arguments: (argument_list) @call.result)

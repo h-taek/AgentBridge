@@ -71,6 +71,6 @@
 (new_expression type: (template_type name: (type_identifier) @call))
 (new_expression type: (qualified_identifier scope: (_) @recv name: (template_type name: (type_identifier) @call)))
 (new_expression type: (qualified_identifier name: (qualified_identifier scope: (_) @recv name: [(type_identifier) @call (template_type name: (type_identifier) @call)])))
-; `A a(f(x));`는 함수 선언으로 읽힌다. 함수 안이면 f를 부른 것이다.
-(compound_statement (declaration declarator: (function_declarator parameters: (parameter_list (parameter_declaration type: (type_identifier) @call declarator: (abstract_function_declarator))))))
-(compound_statement (declaration declarator: (function_declarator parameters: (parameter_list (parameter_declaration type: (qualified_identifier scope: (_) @recv name: (type_identifier) @call) declarator: (abstract_function_declarator))))))
+; 이름 없이 적으며 바로 만든 변수(`struct { … } one;`). 변수의 이름을 붙인다.
+(declaration type: (struct_specifier !name body: (_)) @def.struct declarator: (identifier) @name)
+(field_declaration type: (struct_specifier !name body: (_)) @def.struct declarator: (field_identifier) @name)

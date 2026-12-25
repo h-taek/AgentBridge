@@ -46,14 +46,11 @@ struct Svc {
     void ping() {}
     void ping() const {}
 };
-struct Runner {
-    Svc* ptr_svc = nullptr;
-    void run() {
-        ptr_svc->ping();
-    }
-};
+void run(bool c, Svc* a, const Svc* b) {
+    auto p = c ? a : b;
+    p->ping();
+}
 == 기대
-a.cpp:run => 
 a.cpp:run -> a.cpp:2?
 
 #### `begin()`과 `begin() const`는 앞에 붙은 것이 바꿀 수 있는 것인지로 고른다
@@ -1073,3 +1070,357 @@ struct A { A(int* p); };
 void go(int x) { A a(impl::make(x)); A b(one(x)); }
 == 기대
 a.cpp:go +> a.cpp:1, a.cpp:2
+
+#### 인자를 그대로 내놓는 매크로
+== a.cpp
+#ifdef WIDE
+#	define TEXT(t) L ## t
+#else
+#	define TEXT(t) t
+#endif
+#define STR(text) TEXT(text)
+enum kind { one, two };
+struct node {
+  node append(kind k = one) { return x; }
+  node append(const char* n) { return x; }
+  bool set(const char* v) { return x; }
+  bool set(int v) { return x; }
+  bool set(double v) { return x; }
+};
+void a(node doc) { doc.append(STR("a")); doc.append(two); }
+void b(node doc) { node n = doc.append(STR("n")); n.set(STR("x")); }
+void c(node doc) { doc.set(1); }
+== 기대
+a.cpp:a +> a.cpp:10, a.cpp:9
+a.cpp:b +> a.cpp:10, a.cpp:11
+a.cpp:c => a.cpp:12
+
+#### const만 다른 오버로드
+== a.cpp
+struct Text {};
+struct Node {
+  virtual Text* ToText() { return 0; }
+  virtual const Text* ToText() const { return 0; }
+  Node* First() { return first; }
+  const Node* First() const { return first; }
+  void go() { First()->ToText(); }
+  void see() const { First()->ToText(); }
+  Node* first;
+  const Node* fixed;
+  void mem() { first->ToText(); }
+  void memc() const { first->ToText(); }
+  void fix() { fixed->ToText(); }
+};
+void a(Node* n) { n->ToText(); }
+void b(const Node* n) { n->ToText(); }
+void c(const Node& n) { n.First()->ToText(); }
+void d() { Node n; n.First()->ToText(); }
+void e(Node* n) { const Node* k = n->First(); k->ToText(); }
+void f(Node* n) { auto* k = n->First(); k->ToText(); }
+== 기대
+a.cpp:go => a.cpp:3, a.cpp:5
+a.cpp:see => a.cpp:4, a.cpp:6
+a.cpp:mem => a.cpp:3
+a.cpp:memc => a.cpp:3
+a.cpp:fix => a.cpp:4
+a.cpp:a => a.cpp:3
+a.cpp:b => a.cpp:4
+a.cpp:c => a.cpp:4, a.cpp:6
+a.cpp:d => a.cpp:2, a.cpp:3, a.cpp:5
+a.cpp:e => a.cpp:4, a.cpp:5
+a.cpp:f => a.cpp:3, a.cpp:5
+
+#### 이름 있는 값과 임시 값을 받는 오버로드
+== a.cpp
+struct Value {
+  Value(int i);
+  Value(const char* s);
+  Value& append(const Value& v) { return x; }
+  Value& append(Value&& v) { return x; }
+  Value copy() const;
+};
+Value make() { return Value(1); }
+void a(Value& x) { x.append("b"); }
+void b(Value& x) { x.append(1); }
+void c(Value& x, Value& y) { x.append(y); }
+void d(Value& x, Value& y) { x.append(std::move(y)); }
+void e(Value& x) { x.append(make()); }
+void f(Value& x) { Value z(1); x.append(z); }
+== 기대
+a.cpp:a +> a.cpp:5
+a.cpp:a !> a.cpp:4
+a.cpp:b +> a.cpp:5
+a.cpp:c => a.cpp:4
+a.cpp:d => a.cpp:5
+a.cpp:e +> a.cpp:5
+a.cpp:e !> a.cpp:4
+a.cpp:f +> a.cpp:4
+a.cpp:f !> a.cpp:5
+
+#### 매크로 뒤의 클래스 밖 생성자
+== a.h
+namespace pugi {
+class attr {
+public:
+  attr();
+  explicit attr(struct_a* a);
+  attr next() const;
+  struct_a* _attr;
+};
+}
+== a.cpp
+#include "a.h"
+namespace pugi {
+	PUGI_IMPL_FN attr::attr(): _attr(0)
+	{
+	}
+	PUGI_IMPL_FN attr::attr(struct_a* a): _attr(a)
+	{
+	}
+	PUGI_IMPL_FN attr attr::next() const
+	{
+		return attr(_attr);
+	}
+}
+== 기대
+a.cpp:next => a.cpp:6
+
+#### 선언하며 바로 만든 구조체의 변수
+== a.cpp
+struct Visitor {};
+void f() {
+  struct Case : public Visitor { void Test(int k) { } } tester;
+  tester.Test(1);
+  struct { void Other(int k) { } } two;
+  two.Other(1);
+}
+struct Q { void Go() { } } q, *r;
+void g() { q.Go(); r->Go(); }
+== 기대
+a.cpp:f => a.cpp:3, a.cpp:5
+a.cpp:g => a.cpp:8
+
+#### 글자는 포인터를 받는 것이 먼저다
+== a.cpp
+typedef char char_t;
+typedef std::basic_string_view<char_t> view_t;
+enum kind { one };
+struct node {
+  node add(kind k) { return *this; }
+  node add(const char_t* n) { return *this; }
+  node add(view_t n) { return *this; }
+  bool set(const char_t* n, bool v) { return 1; }
+  bool set(const char_t* n, double v) { return 1; }
+  bool set(const char_t* n, const char_t* v) { return 1; }
+};
+void a(node n) { n.add("a"); }
+void b(node n) { n.set("a", true); }
+void c(node n) { n.set("a", "b"); }
+void d(node n) { n.set("a", 1.0); }
+void e(node n, view_t v) { n.add(v); }
+== 기대
+a.cpp:a => a.cpp:6
+a.cpp:b => a.cpp:8
+a.cpp:c => a.cpp:10
+a.cpp:d => a.cpp:9
+a.cpp:e => a.cpp:7
+
+#### 클래스 밖에 적은 기본 생성자
+== a.h
+struct Out { struct Is { Is(); int a; }; };
+class attr { public: attr(int* p); int* p; };
+== a.cpp
+#include "a.h"
+Out::Is::Is() = default;
+MY_IMPL_FN attr::attr(int* q): p(q) { }
+MY_IMPL_FN attr::attr(int a, int b) { go(); }
+void f(int* q) { attr x(q); attr y(make(q)); }
+void g() { attr y(one(1), 2); }
+== 기대
+a.cpp:f => a.cpp:3
+a.cpp:g => a.cpp:4
+
+#### 선언에만 적은 기본값
+== a.h
+namespace px {
+struct Set {};
+class Q {
+public:
+  explicit Q(const char* a, Set* b = 0);
+  Q(Q&& o);
+  void go(const Set& s = Set()) const;
+  void go(const char* a, const char* b);
+};
+void run(int a, int b = 2);
+}
+== a.cpp
+#include "a.h"
+namespace px {
+Q::Q(const char* a, px::Set* b) { }
+Q::Q(Q&& o) { }
+void Q::go(const Set& s) const { }
+void Q::go(const char* a, const char* b) { }
+void run(int a, int b) { }
+}
+void f() { px::Q q("a"); q.go(); px::run(1); }
+== 기대
+a.cpp:f => a.cpp:3, a.cpp:5, a.cpp:7
+
+#### 열거형의 값을 넘긴 오버로드
+== a.h
+namespace px {
+enum kind { one, two = 5 };
+struct node {
+  enum way { up, down };
+  node add(kind k);
+  node add(const char* n);
+  node add(way w, int n);
+  node add(const char* w, int n);
+};
+}
+== a.cpp
+#include "a.h"
+namespace px {
+node node::add(kind k) { return *this; }
+node node::add(const char* n) { return add(one); }
+node node::add(way w, int n) { return *this; }
+node node::add(const char* w, int n) { return add(down, n); }
+}
+== b.cpp
+#include "a.h"
+using namespace px;
+void f(node n) { n.add(two); }
+void g(node n) { n.add(node::up, 1); }
+void h(node n) { n.add(px::one); }
+== 기대
+b.cpp:f => a.cpp:3
+b.cpp:g => a.cpp:5
+b.cpp:h => a.cpp:3
+a.cpp:add => a.cpp:3, a.cpp:5
+
+#### 함수 선언으로 읽히는 변수
+== a.cpp
+namespace js {
+enum type { nil, list };
+class Value {
+public:
+  Value(type t) { }
+  Value(const char* s) { }
+  void go() { }
+};
+template <class T> struct Box { Box(T v) { } void open() { } };
+}
+void f() { js::Value a(js::list); a.go(); }
+void g(const char* k) { js::Value a(k); a.go(); js::Box<int> b(k); b.open(); }
+void h() { js::Value local(int); }
+== 기대
+a.cpp:f => a.cpp:5, a.cpp:7
+a.cpp:g => a.cpp:6, a.cpp:7, a.cpp:9
+a.cpp:h =>
+
+#### 수의 종류만 다른 오버로드
+== a.cpp
+struct text {
+  bool set(int v) { return 1; }
+  bool set(unsigned int v) { return 1; }
+  bool set(long v) { return 1; }
+  bool set(unsigned long long v) { return 1; }
+  bool set(double v) { return 1; }
+  bool set(const char* v) { return 1; }
+  bool set(const char* v, size_t n) { return 1; }
+  text& operator=(long rhs) { set(rhs); return *this; }
+};
+void a(text t, unsigned int v) { t.set(v); }
+void b(text t, unsigned long long v) { t.set(v); }
+void c(text t) { double k = 1; t.set(k); }
+void d(text t) { const char* files[] = { "a", "b" }; t.set(files[0]); }
+void e(text t) { t.set(1.5); t.set(1); }
+== 기대
+a.cpp:operator= => a.cpp:4
+a.cpp:a => a.cpp:3
+a.cpp:b => a.cpp:5
+a.cpp:c => a.cpp:6
+a.cpp:d => a.cpp:7
+a.cpp:e => a.cpp:2, a.cpp:6
+
+#### 포인터 배열의 원소
+== a.cpp
+struct N { void go() { } N* next() { return this; } };
+struct H {
+  H(N* n) { }
+  H(N& n) { }
+};
+void a() { N* ys[3]; ys[1]->go(); }
+void b(N** zs) { zs[0]->go(); }
+H c(N* n) { return H(n ? n->next() : 0); }
+void d(N* n) { N* ys[] = { n, n }; H x(ys[0]); H y(*n); }
+void take(N n) { }
+void take(N* n) { }
+void e() { N xs[2]; N* ys[2]; take(xs[0]); take(ys[0]); take(&xs[1]); }
+== 기대
+a.cpp:a => a.cpp:1
+a.cpp:b -> a.cpp:1?
+a.cpp:d => a.cpp:3, a.cpp:4
+a.cpp:e => a.cpp:10, a.cpp:11
+
+#### if를 대신하는 매크로
+== a.cpp
+#define MY_IF if constexpr
+namespace a { namespace b {
+namespace d {
+template <class U, int N> MY_INLINE U go(U n) noexcept {
+  MY_IF(is_same<U, x::small>::value && N == 1 &&
+        n <= C(1)) { }
+  else MY_IF(is_same<U, x::big>::value && N == 3 &&
+        n <= C(2)) { }
+  else { return n / two; }
+}
+int low(int n) { return n; }
+}
+struct C { static int get(int k) { return d::low(k); } };
+} }
+== 기대
+a.cpp:get => a.cpp:11
+
+#### 넘긴 것이 포인터이거나 문자열인 오버로드
+== a.cpp
+namespace in { struct RE { RE(const char* s) { } }; }
+using in::RE;
+struct Lk { explicit Lk(RE& m, bool w) { } };
+int match(const RE* r) { return 1; }
+template <typename T> int match(const T& s) { return match(new in::RE(s)); }
+void die(const std::string& m) { }
+void die(const char* m) { }
+void a(const std::string& f) { die("in " + f + "()."); }
+void b() { die("x"); }
+using App_p = std::shared_ptr<RE>;
+void put(std::string name) { }
+void put(App_p sub) { }
+void c(App_p sub) { put(std::move(sub)); }
+void take(vec<int>& v, void* p) { }
+void take(vec<int*>*& v, size_t n) { }
+void d(vec<int*>** v, size_t n) { take(v[0], n); }
+RE& make() { return *new RE("a"); }
+void e() { Lk lock(make(), /*write=*/ yes); }
+== 기대
+a.cpp:match => a.cpp:1, a.cpp:4
+a.cpp:a => a.cpp:6
+a.cpp:b => a.cpp:7
+a.cpp:c => a.cpp:12
+a.cpp:d => a.cpp:15
+a.cpp:e => a.cpp:17, a.cpp:3
+
+#### static 앞뒤에 흩어진 매크로
+== a.cpp
+template <class T> struct impl {
+  template <class A, class B>
+  MY_SAFE static MY_INLINE
+      result<A, B>
+      near(num<A> s, T b) noexcept {
+    if (is_right(b)) { return 1; }
+    return 2;
+  }
+  static bool is_right(T b) { return b; }
+};
+== 기대
+a.cpp:near => a.cpp:9

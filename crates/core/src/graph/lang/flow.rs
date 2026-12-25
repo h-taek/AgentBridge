@@ -622,6 +622,10 @@ impl<'t> Captured<'t> {
                 .map(|i| i.node.byte_range())
                 .collect(),
             nested_types: Vec::new(),
+            made_of: (areas.iter())
+                .filter(|a| lang.name == "cpp" && a.node.kind() == "struct_specifier")
+                .filter_map(|a| Some((a.node.start_byte(), a.def?)))
+                .collect(),
             vars: Vec::new(),
             sets: Vec::new(),
             versions: HashMap::new(),
@@ -1123,7 +1127,20 @@ impl<'t> Captured<'t> {
                                     .any(|c| c.kind() == "type_qualifier" && r.text(c) == "const")
                             })
                         },
+                        each: lang.family == "c" && {
+                            let up = shape.parent(b.node);
+                            let on = |p: &Node| {
+                                matches!(p.kind(), "pointer_declarator" | "array_declarator")
+                            };
+                            let next = up.filter(on).and_then(|p| shape.parent(p));
+                            next.is_some_and(|p| p.kind() == "pointer_declarator")
+                        },
                         pointer: shape.parent(b.node).is_some_and(|p| {
+                            // `A*& a`
+                            let p = match p.kind() {
+                                "reference_declarator" => shape.parent(p).unwrap_or(p),
+                                _ => p,
+                            };
                             matches!(p.kind(), "pointer_declarator" | "array_declarator")
                         }) || b.node.kind() == "parameter_declaration"
                             && r.text(b.node).contains(['*', '[']),
@@ -1297,6 +1314,7 @@ impl<'t> Captured<'t> {
                     key: None,
                     pointer: false,
                     fixed: false,
+                    each: false,
                     rest: false,
                     block: false,
                     field: true,
@@ -1504,11 +1522,25 @@ impl<'t> Captured<'t> {
                     .trim_start_matches('$')
                     .to_owned()
             };
+            let written = match (lang.name, shape.of(b.node)) {
+                ("cpp", i) if i != NONE => {
+                    let mut at = b.node;
+                    while let Some(p) = shape.parent(at)
+                        && p.kind().ends_with("_declarator")
+                    {
+                        at = p;
+                    }
+                    let whole = shape.parent(at).unwrap_or(at);
+                    written_type(whole, b.node, src)
+                }
+                _ => String::new(),
+            };
             out.fields.push(Field {
                 place,
                 name,
                 ty,
                 value,
+                written,
             });
         }
         if matches!(lang.name, "rust" | "swift") {
@@ -1526,6 +1558,7 @@ impl<'t> Captured<'t> {
                             name: r.text(c).to_owned(),
                             ty: Some("Self".into()),
                             value: Expr::Unknown,
+                            written: String::new(),
                         });
                     }
                 }
@@ -1535,8 +1568,38 @@ impl<'t> Captured<'t> {
                         name,
                         ty: r.ty(ty),
                         value: Expr::Unknown,
+                        written: String::new(),
                     });
                 }
+            }
+        }
+        // C++의 `enum kind { one };`에서 one은 kind를 감싼 곳에서 바로 보인다.
+        for i in shape.all.iter().filter(|_| lang.name == "cpp") {
+            if i.node.kind() != "enumerator" {
+                continue;
+            }
+            let decl = shape.parent(i.node).and_then(|l| shape.parent(l));
+            let Some(decl) = decl else {
+                continue;
+            };
+            // `enum class`의 값은 이름을 앞에 붙여야 보인다.
+            let mut walk = decl.walk();
+            let closed = decl
+                .children(&mut walk)
+                .any(|c| matches!(c.kind(), "class" | "struct"));
+            if let (false, Some(name), Some(ty)) = (
+                closed,
+                i.node.child_by_field_name("name"),
+                decl.child_by_field_name("name"),
+            ) {
+                let region = shape.info(decl).region;
+                out.fields.push(Field {
+                    place: areas.get(region).map_or(0, |a| a.inside),
+                    name: r.text(name).to_owned(),
+                    ty: r.ty(ty),
+                    value: Expr::Unknown,
+                    written: "enum".to_owned(),
+                });
             }
         }
         // 맨 바깥의 변수는 다른 파일에서도 보인다. 파일을 다 돈 뒤의 값이다.
@@ -1548,9 +1611,17 @@ impl<'t> Captured<'t> {
                 name: s.name.trim_start_matches('$').to_owned(),
                 ty: s.ty.clone(),
                 value: Expr::Slot(slot, String::new()),
+                written: String::new(),
             });
         }
         if lang.name == "cpp" {
+            for i in &shape.all {
+                if i.node.kind() == "function_declarator"
+                    && let Some(d) = r.defaults(i.node)
+                {
+                    out.defaults.push(d);
+                }
+            }
             for a in areas {
                 let Some(d) = a.def else { continue };
                 let sign = a.node.child_by_field_name("declarator").and_then(|d| {
@@ -1567,6 +1638,9 @@ impl<'t> Captured<'t> {
                 });
                 if fixed {
                     out.defs[d].sign.insert(0, "const".to_owned());
+                }
+                if let Some(s) = sign {
+                    out.defs[d].written = written_type(a.node, s, src);
                 }
             }
         }
@@ -2235,6 +2309,8 @@ struct Resolver<'s, 't> {
     /// R에서 인자로 넘긴 `{ … }`들.
     braces: Vec<Range<usize>>,
     nested_types: Vec<String>,
+    /// C++에서 구조체를 적은 자리마다 그 정의의 순번.
+    made_of: HashMap<usize, usize>,
     /// 인자로 넘긴 람다의 자리 → (호출 순번, 몇째 인자).
     lambdas: HashMap<usize, (usize, usize)>,
     /// 함수의 자리 → 그 안에서 돌려준 값.
@@ -2490,6 +2566,7 @@ impl<'s, 't> Resolver<'s, 't> {
                 key: old.key.clone(),
                 pointer: old.pointer,
                 fixed: old.fixed,
+                each: old.each,
                 rest: old.rest,
                 block: old.block,
                 field: old.field,
@@ -2524,6 +2601,16 @@ impl<'s, 't> Resolver<'s, 't> {
         if let Some(t) = self.nameless_type(n) {
             return Some(t);
         }
+        // C++의 `struct A { … } a;`, `struct { … } b;`
+        if self.lang.name == "cpp"
+            && matches!(n.kind(), "struct_specifier" | "class_specifier")
+            && n.child_by_field_name("body").is_some()
+        {
+            return match n.child_by_field_name("name") {
+                Some(name) => self.ty(name),
+                None => self.made_of.get(&n.start_byte()).map(|d| format!("#{d}")),
+            };
+        }
         // Objective-C의 `typeof(self) x = self`는 값이 말해 준다.
         if matches!(n.kind(), "typeof_specifier" | "decltype") {
             return None;
@@ -2539,6 +2626,20 @@ impl<'s, 't> Resolver<'s, 't> {
         }
         if self.lang.name == "solidity" && self.text(n).starts_with("function") {
             return Some("#f".to_owned());
+        }
+        // C++의 `unsigned int`와 `int`는 다른 오버로드를 고른다.
+        if self.lang.name == "cpp" && n.kind() == "sized_type_specifier" {
+            let text = self.text(n);
+            let count = |w: &str| text.split_whitespace().filter(|x| *x == w).count();
+            let mut t = match count("unsigned") {
+                0 => String::new(),
+                _ => "unsigned".to_owned(),
+            };
+            t.push_str(&"long".repeat(count("long")));
+            for w in ["short", "char", "double"] {
+                t.push_str(&w.repeat(count(w)));
+            }
+            return Some(if t.is_empty() { "int".to_owned() } else { t });
         }
         let t = type_name(self.text(n))?;
         // Objective-C의 `id<P> x`는 P만 잡힌다. 이름이 같은 클래스가 아니다.
@@ -3169,6 +3270,50 @@ impl<'s, 't> Resolver<'s, 't> {
         }
     }
 
+    /// C++에서 몸통 없이 선언만 한 함수에 적은 기본값.
+    fn defaults(&self, n: Node<'t>) -> Option<(Option<String>, String, Vec<String>, usize)> {
+        let list = n.child_by_field_name("parameters")?;
+        let mut walk = list.walk();
+        let params: Vec<_> = list
+            .named_children(&mut walk)
+            .filter(|c| c.kind().contains("parameter"))
+            .collect();
+        let given = |c: &&Node| c.kind() == "optional_parameter_declaration";
+        let count = params.iter().filter(given).count();
+        if count == 0 {
+            return None;
+        }
+        let mut at = self.shape.parent(n)?;
+        while at.kind().ends_with("_declarator") {
+            at = self.shape.parent(at)?;
+        }
+        if !matches!(at.kind(), "declaration" | "field_declaration") {
+            return None;
+        }
+        let class = self
+            .shape
+            .parent(at)
+            .filter(|p| p.kind() == "field_declaration_list")
+            .and_then(|p| self.shape.parent(p))
+            .and_then(|c| c.child_by_field_name("name"))
+            .map(|c| last_segment(self.text(c).split('<').next().unwrap_or("")));
+        let sign = params.iter().map(|p| {
+            let mut name = *p;
+            while let Some(d) = name
+                .child_by_field_name("declarator")
+                .or_else(|| (name.kind() == "reference_declarator").then(|| name.named_child(0))?)
+            {
+                name = d;
+            }
+            match name.kind() {
+                "identifier" => self.written(name),
+                _ => self.written(*p),
+            }
+        });
+        let name = last_segment(self.text(n.child_by_field_name("declarator")?));
+        Some((class, name, sign.collect(), count))
+    }
+
     /// 매개변수를 적은 글자에서 이름과 기본값을 뺀 것.
     fn written(&self, name: Node) -> String {
         let mut at = name;
@@ -3207,6 +3352,21 @@ impl<'s, 't> Resolver<'s, 't> {
                 "null" | "none" | "nil" | "null_literal" | "undefined" | "null_pointer"
             ) {
                 return None;
+            }
+            // C++의 `"a" + b`는 글자가 아니라 문자열이다.
+            if self.lang.name == "cpp" && kind == "binary_expression" {
+                let mut at = n;
+                while let Some(l) = at.child_by_field_name("left") {
+                    let right = at.child_by_field_name("right");
+                    let text = |n: Node| n.kind() == "string_literal";
+                    if text(l) || right.is_some_and(text) {
+                        let plus = at.child(1).is_some_and(|o| o.kind() == "+");
+                        if plus {
+                            return Some(Expr::Type("std::string".to_owned()));
+                        }
+                    }
+                    at = l;
+                }
             }
             if let Some(i) = self.required.get(&n.id()) {
                 break Expr::Import(*i, String::new());
@@ -5821,6 +5981,23 @@ fn normalize(s: &str, lang: &Lang) -> String {
 }
 
 /// Go의 `(s *T, err error)`는 튜플이다.
+/// C++의 선언 `whole`에서 이름 `name` 앞에 적힌 타입(`static const A* f()`의 `const A*`).
+fn written_type(whole: Node, name: Node, src: &[u8]) -> String {
+    let start = whole
+        .child_by_field_name("type")
+        .map_or(whole.start_byte(), |t| t.start_byte());
+    // `const`는 타입 앞에 따로 적힌다.
+    let mut walk = whole.walk();
+    let fixed = whole
+        .children(&mut walk)
+        .take_while(|c| c.start_byte() < start)
+        .any(|c| c.kind() == "type_qualifier" && &src[c.byte_range()] == b"const");
+    let text = src.get(start..name.start_byte()).unwrap_or_default();
+    let text = std::str::from_utf8(text).unwrap_or("");
+    let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    if fixed { format!("const {text}") } else { text }
+}
+
 fn go_result(s: &str) -> Option<String> {
     let s = s.trim();
     let Some(list) = s.strip_prefix('(').and_then(|s| s.strip_suffix(')')) else {
