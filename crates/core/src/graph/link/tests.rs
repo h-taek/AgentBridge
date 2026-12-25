@@ -1709,7 +1709,11 @@ fn type_arguments_and_accessors_carry_the_type() {
         "Pipeline.java",
         "package p;\n\nimport java.util.ArrayList;\n\nclass Stage {\n    void run() {}\n}\n\npublic class Pipeline extends ArrayList<Stage> {\n    void run() {\n        this.get(0).run();\n        get(1).run();\n    }\n\n    static void go(Pipeline p) {\n        p.get(0).run();\n        p.iterator().next().run();\n    }\n}\n",
     )];
-    check_lines(&src, "Pipeline.java:Pipeline.go", &[]);
+    check_lines(
+        &src,
+        "Pipeline.java:Pipeline.go",
+        &["Pipeline.java:Stage.run:6"],
+    );
     let src = [(
         "lib.rs",
         "struct A;\nimpl A {fn ping(&self) {}}\nstruct B;\nimpl B {fn ping(&self) {}}\nfn make()->(A,usize){(A,0)}\nfn run(){let (a,n) = make(); a.ping();}\n",

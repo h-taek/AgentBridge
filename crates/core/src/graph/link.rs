@@ -250,8 +250,8 @@ struct Types {
 /// 타입마다 이어 붙인 것들: (타입, 확실한가, 어떻게).
 type Parents = HashMap<DefId, Vec<(DefId, bool, How)>>;
 
-/// 타입마다 상속하며 형 인자를 채운 것들: (상속한 타입, 적은 파일, 그 파일의 몇째 참조).
-type Filled = HashMap<DefId, Vec<(DefId, usize, usize)>>;
+/// 타입마다 상속하며 형 인자를 채운 것들: (상속한 타입, 적은 파일, 그 파일의 몇째 참조). 밖의 타입이면 `None`이다.
+type Filled = HashMap<DefId, Vec<(Option<DefId>, usize, usize)>>;
 
 impl Types {
     fn foreign() -> Types {
@@ -783,6 +783,16 @@ impl<'a> Linker<'a> {
                         .filter_map(|i| i.path.strip_prefix("self::"))
                         .map(str::to_owned);
                     layout.mods.insert(f.path.clone(), mods.collect());
+                    let put = f.facts.imports.iter();
+                    // 조건을 단 것(`cfg_attr(unix, path = …)`)은 조건이 맞지 않으면 제 이름의 파일이다.
+                    for i in put.filter(|i| i.module && matches!(i.file[..], [(_, None)])) {
+                        let to = layout.resolve(f.lang, &f.path, i);
+                        if let (Some(name), Some(to)) = (&i.local, to)
+                            && let [file] = &to.files[..]
+                        {
+                            layout.place(&f.path, name, file.clone());
+                        }
+                    }
                 }
                 Imports::Include => {
                     let names = f
@@ -1698,8 +1708,11 @@ impl<'a> Linker<'a> {
                         .map(|u| (u, *sure && !t.guessed, r.how))
                         .collect();
                     if !r.given.is_empty() {
-                        let from = up.iter().map(|u| (u.0, i, n));
-                        filled.entry(*d).or_default().extend(from);
+                        let of = filled.entry(*d).or_default();
+                        of.extend(up.iter().map(|u| (Some(u.0), i, n)));
+                        if t.ours.is_empty() {
+                            of.push((None, i, n));
+                        }
                     }
                     parents.entry(*d).or_default().extend(up);
                     if t.ours.is_empty() && !matches!(r.how, How::Needs | How::Hook | How::Derived)
@@ -3248,6 +3261,17 @@ impl<'a> Linker<'a> {
         whole: &str,
     ) -> Types {
         if self.files[f].lang.imports == Imports::Rust {
+            // `Self::Iter`, `T::Iter`는 트레이트에 적은 연관 타입이다.
+            if let ["Self"] = segs {
+                return self.myself(f, place);
+            }
+            if let [one] = segs
+                && let Some(bound) = self
+                    .type_param(f, place, one)
+                    .filter(|b| !b.is_empty() && b != one)
+            {
+                return self.type_named(f, place, &bound);
+            }
             let n = whole.len() - whole.rsplit("::").next().map_or(0, str::len);
             return match self.rust_path(f, place, &whole[..n]) {
                 Some(found) => self.types_of(found, segs[segs.len() - 1]),
@@ -3843,7 +3867,46 @@ impl<'a> Linker<'a> {
         })
     }
 
+    /// `#[macro_export]`를 붙인 매크로는 크레이트의 뿌리에서 부른다. 우리 크레이트의 이름을 거쳐 부른 매크로가 저장소에 하나뿐이면 그것이다.
+    fn exported(&self, f: usize, r: &Ref) -> Option<DefId> {
+        let head = match &r.recv {
+            Some(Expr::Path(p)) => p.trim_start_matches("::").split("::").next()?,
+            None => {
+                let mut all = self.files[f].facts.imports.iter();
+                let from = all.find(|i| i.local.as_ref() == Some(&r.name))?;
+                from.path.trim_start_matches("::").split("::").next()?
+            }
+            _ => return None,
+        };
+        if !matches!(head, "crate" | "self" | "super") && !self.layout.is_crate(head) {
+            return None;
+        }
+        let all = self.by_name.get(&("rust", canon("rust", &r.name)))?;
+        let mut macros = all.iter().filter(|d| self.def(**d).kind == DefKind::Macro);
+        match (macros.next(), macros.next()) {
+            (Some(one), None) => Some(*one),
+            _ => None,
+        }
+    }
+
     fn reached(&self, f: usize, i: usize, depth: usize) -> Outcome {
+        let o = self.first_reached(f, i, depth);
+        let r = &self.files[f].facts.refs[i];
+        if r.bang
+            && (!o.certain || o.targets.is_empty())
+            && let Some(d) = self.exported(f, r)
+        {
+            return Outcome {
+                targets: vec![d],
+                certain: true,
+                foreign: false,
+                ..o
+            };
+        }
+        o
+    }
+
+    fn first_reached(&self, f: usize, i: usize, depth: usize) -> Outcome {
         {
             let r = &self.files[f].facts.refs[i];
             match (&r.recv, r.kind) {
@@ -5391,6 +5454,17 @@ impl<'a> Linker<'a> {
                 o.kin = false;
             }
         }
+        // Rust의 `Deref`를 구현한 타입에는 가리키는 것의 메서드도 부른다.
+        if o.targets.is_empty()
+            && family == "rust"
+            && depth < MAX_DEPTH
+            && let Some(to) = self.dereffed(&t)
+        {
+            o = self.on(f, r, to, depth + 1);
+            if !o.targets.is_empty() {
+                return o;
+            }
+        }
         if o.targets.is_empty() {
             let (d, sure) = self.added(f, r, &t);
             if !d.is_empty() {
@@ -5721,7 +5795,12 @@ impl<'a> Linker<'a> {
         })?;
         let to = self.implemented.get(&owner);
         if to.is_some_and(|x| x.contains("*")) {
-            return Some(true);
+            // 표준 타입이 제 것으로 가진 메서드(`Option::map`)가 먼저다.
+            let std = !t.has_ours() && is_builtin("rust", &self.def(d).name);
+            return match std {
+                true if t.unknown || t.names.is_empty() => None,
+                std => Some(!std),
+            };
         }
         if t.unknown || !t.has_ours() && t.names.is_empty() {
             return None;
@@ -7645,7 +7724,8 @@ impl<'a> Linker<'a> {
             ..Types::default()
         };
         self.filled.get(&d)?.iter().find_map(|(up, f, n)| {
-            if *up != to && !self.line(*up).iter().any(|(u, _)| *u == to) {
+            let up = (*up)?;
+            if up != to && !self.line(up).iter().any(|(u, _)| *u == to) {
                 return None;
             }
             let r = &self.files[*f].facts.refs[*n];
@@ -7655,7 +7735,22 @@ impl<'a> Linker<'a> {
                     known.unwrap_or_else(|| self.type_named(*f, r.place, ty))
                 })
                 .collect();
-            self.handed_up(*up, &all, to, depth + 1)
+            self.handed_up(up, &all, to, depth + 1)
+        })
+    }
+
+    /// Rust의 `impl Deref for Lock<T> { type Target = T; }`에 적은 `T`가 이 값에서 뜻하는 것.
+    fn dereffed(&self, t: &Types) -> Option<Types> {
+        t.ours.iter().find_map(|d| {
+            let all = self.inner(*d, "Target").into_iter();
+            let x = all
+                .into_iter()
+                .find(|x| self.def(*x).only.ends_with("Deref"))?;
+            let (place, ty) = (self.def(x).place, self.def(x).returns.as_ref()?);
+            let given = self.given(x.0, place, *d, ty, t);
+            let mut to = given.unwrap_or_else(|| self.type_named(x.0, place, ty));
+            to.guessed |= t.guessed;
+            (to.ours != t.ours).then_some(to)
         })
     }
 
@@ -7959,6 +8054,17 @@ impl<'a> Linker<'a> {
                 if !one.unknown {
                     one.objects.insert((d.0, def.name.clone()));
                 }
+            } else if def.kind == DefKind::Macro {
+                // 규칙마다 남기는 값이 다르기도 하다. 우리 타입을 남기는 규칙이 있으면 그것을 쓴 것으로 본다.
+                let all: Vec<Types> = (def.ret.iter())
+                    .map(|v| self.returned(f, r, o, *d, v, depth))
+                    .collect();
+                let ours = all.iter().any(|t| t.has_ours() && !t.unknown);
+                for t in all {
+                    if !ours || t.has_ours() && !t.unknown {
+                        one.merge(t);
+                    }
+                }
             } else {
                 for v in &def.ret {
                     one.merge(self.returned(f, r, o, *d, v, depth));
@@ -8055,7 +8161,7 @@ impl<'a> Linker<'a> {
         {
             return self.type_named(f, r.place, &format!("{}<{}>", r.name, r.given.join(",")));
         }
-        let made = matches!(&r.recv, Some(Expr::Path(p)) if self.family(f) == "rust" && prim(p.trim_end_matches(':')).is_none() && p.starts_with(char::is_uppercase))
+        let made = matches!(&r.recv, Some(Expr::Path(p)) if self.family(f) == "rust" && prim(p.trim_end_matches(':')).is_none() && p.trim_end_matches(':').rsplit(':').next().is_some_and(|n| n.starts_with(char::is_uppercase)))
             && matches!(r.name.as_str(), "new" | "from");
         let first = |depth| {
             r.args

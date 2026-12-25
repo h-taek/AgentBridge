@@ -349,3 +349,158 @@ fn written(
         written(c, text, inner, used, vague);
     }
 }
+
+/// 매크로가 펼쳐져 남기는 값.
+pub(super) enum Made {
+    /// 이 자리에 이름을 적은 호출이 돌려준 것.
+    Call(usize),
+    /// 이 타입의 값.
+    Type(String),
+}
+
+/// 파일에 적은 `macro_rules!` 모두.
+pub(super) fn definitions(root: Node) -> Vec<Node> {
+    let (mut out, mut queue) = (Vec::new(), vec![root]);
+    while let Some(n) = queue.pop() {
+        match n.kind() {
+            "macro_definition" => out.push(n),
+            "token_tree" => {}
+            _ => queue.extend((0..n.named_child_count()).filter_map(|i| n.named_child(i as u32))),
+        }
+    }
+    out
+}
+
+/// `macro_rules!`의 규칙마다 마지막에 남는 값. 받은 것을 그대로 돌려주는 규칙처럼 알 수 없는 것은 뺀다.
+pub(super) fn results(def: Node, src: &str) -> Vec<Made> {
+    let own = def
+        .child_by_field_name("name")
+        .map(|n| &src[n.byte_range()]);
+    let mut out = Vec::new();
+    let mut walk = def.walk();
+    for rule in def.named_children(&mut walk) {
+        if rule.kind() == "macro_rule"
+            && let Some(body) = rule.child_by_field_name("right")
+        {
+            last_value(&within(body), src, &mut out, 0);
+        }
+    }
+    // 자기를 다시 부른 것은 다른 규칙이 남기는 값이다.
+    let again = |m: &Made| match m {
+        Made::Call(at) => own.is_some_and(|n| {
+            src[*at..]
+                .strip_prefix(n)
+                .is_some_and(|r| r.trim_start().starts_with('!'))
+        }),
+        Made::Type(_) => false,
+    };
+    out.retain(|m| !again(m));
+    out
+}
+
+/// 괄호를 뺀 안의 낱말들.
+fn within(tree: Node) -> Vec<Node> {
+    let n = tree.child_count().max(2);
+    let all = (1..n - 1).filter_map(|i| tree.child(i));
+    all.filter(|c| !c.kind().ends_with("_comment")).collect()
+}
+
+fn last_value(all: &[Node], src: &str, out: &mut Vec<Made>, depth: usize) {
+    if depth > 8 {
+        return;
+    }
+    let text = |n: &Node| &src[n.byte_range()];
+    let opens = |n: &Node, c: char| n.kind() == "token_tree" && text(n).starts_with(c);
+    let from = all
+        .iter()
+        .rposition(|n| n.kind() == ";")
+        .map_or(0, |i| i + 1);
+    let (before, value) = all.split_at(from);
+    let [first, ..] = value else { return };
+    match value {
+        [one] if one.kind() == "token_tree" => {
+            return last_value(&within(*one), src, out, depth + 1);
+        }
+        // `let s = make(); s`
+        [one] if one.kind() == "identifier" => {
+            let mut end = before.len();
+            for i in (0..before.len()).rev() {
+                let named = before[i].kind() == "=" && i > 0 && text(&before[i - 1]) == text(one);
+                let mut head = before[..i.saturating_sub(1)].iter().rev();
+                let told = head.find(|n| n.kind() != "mutable_specifier" && text(n) != "mut");
+                if !named || told.is_none_or(|n| text(n) != "let") {
+                    continue;
+                }
+                let set: &[Node] = &before[i + 1..end];
+                let set = set.split(|n| n.kind() == ";").next().unwrap_or(set);
+                last_value(set, src, out, depth + 1);
+                // `let s = change!(s);`이면 앞에 담은 것도 본다.
+                let passed = set.last().is_some_and(|t| {
+                    t.kind() == "token_tree" && set.iter().any(|n| n.kind() == "!") && {
+                        let word = |c: char| !(c.is_alphanumeric() || c == '_');
+                        text(t).split(word).any(|w| w == text(one))
+                    }
+                });
+                if !passed {
+                    return;
+                }
+                end = i;
+            }
+            return;
+        }
+        _ => {}
+    }
+    match text(first) {
+        "if" => {
+            for t in value.iter().filter(|n| opens(n, '{')) {
+                last_value(&within(*t), src, out, depth + 1);
+            }
+            return;
+        }
+        "unsafe" => {
+            if let [_, block] = value {
+                last_value(&within(*block), src, out, depth + 1);
+            }
+            return;
+        }
+        _ => {}
+    }
+    // 연산이나 `match`가 섞이면 무엇이 남는지 말할 수 없다.
+    let plain = |n: &Node| {
+        matches!(
+            n.kind(),
+            "identifier"
+                | "default"
+                | "metavariable"
+                | "token_tree"
+                | "::"
+                | "."
+                | "!"
+                | "crate"
+                | "self"
+        ) && !matches!(
+            text(n),
+            "match" | "loop" | "while" | "for" | "return" | "move"
+        )
+    };
+    if !value.iter().all(plain) {
+        return;
+    }
+    let n = value.len();
+    match value {
+        [.., name, args] if opens(args, '(') && matches!(name.kind(), "identifier" | "default") => {
+            // `Name(…)`은 값을 만드는 것이기도 하다.
+            out.push(Made::Call(name.start_byte()));
+        }
+        [.., name, bang, args]
+            if args.kind() == "token_tree" && bang.kind() == "!" && name.kind() == "identifier" =>
+        {
+            out.push(Made::Call(name.start_byte()));
+        }
+        [.., name, args] if opens(args, '{') && name.kind() == "identifier" => {
+            let path: String = value[..n - 1].iter().map(text).collect();
+            out.push(Made::Type(path.replace('$', "")));
+        }
+        _ => {}
+    }
+}

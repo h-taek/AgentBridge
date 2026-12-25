@@ -990,12 +990,27 @@ pub fn extract(lang: &Lang, path: &str, src: &str) -> Extracted {
                                 continue;
                             }
                         }
+                        // `Args::default()`의 `default`는 매크로 안에서 이름이 아니라 예약어로 읽힌다.
+                        let n = if cap == "call.token"
+                            && let Some(k) = n.next_sibling().and_then(|s| s.next_sibling())
+                            && k.kind() == "default"
+                            && k.next_sibling().is_some_and(|a| a.kind() == "token_tree")
+                        {
+                            k
+                        } else {
+                            n
+                        };
                         // `parse::<i32>()`의 형 인자 뒤에 괄호가 있는가.
                         let typed = n.next_sibling().is_some_and(|s| s.kind() == "::");
                         if cap == "call.token" && typed && token_args(n).is_none() {
                             continue;
                         }
                         // `#[cfg(all(…))]`의 `all`은 부르는 것이 아니다.
+                        // 매크로에 넘기는 표시(`@arg (x)`)는 부르는 것이 아니다.
+                        if cap == "call.token" && n.prev_sibling().is_some_and(|p| p.kind() == "@")
+                        {
+                            continue;
+                        }
                         if cap == "call.token" && in_attribute(&shape, n) {
                             continue;
                         }
@@ -1490,6 +1505,28 @@ pub fn extract(lang: &Lang, path: &str, src: &str) -> Extracted {
         });
         out.libs
             .push((place, text(l).replace(char::is_whitespace, ""), ty, global));
+    }
+    if lang.name == "rust" {
+        with_own_types(&mut out);
+        // 매크로가 남기는 값.
+        let calls: HashMap<usize, usize> = (out.refs.iter().enumerate())
+            .filter(|(_, r)| r.kind == RefKind::Call)
+            .map(|(i, r)| (r.at, i))
+            .collect();
+        for node in macros::definitions(tree.root_node()) {
+            let name = node.child_by_field_name("name");
+            let line = name.map_or(0, |n| n.start_position().row + 1);
+            let mut own = out.defs.iter_mut();
+            let Some(d) = own.find(|d| d.kind == DefKind::Macro && d.line == line) else {
+                continue;
+            };
+            let all = macros::results(node, src);
+            let values = all.into_iter().filter_map(|x| match x {
+                macros::Made::Call(at) => calls.get(&at).map(|i| Expr::Call(*i)),
+                macros::Made::Type(t) => Some(Expr::Type(t)),
+            });
+            d.ret = values.collect();
+        }
     }
     out
 }
@@ -2416,6 +2453,35 @@ fn made_with<'t>(n: Node<'t>, src: &str) -> Option<Node<'t>> {
     let value = |w: &&str| w.starts_with(|c: char| c.is_lowercase() || c == '_');
     let whole = src[list.byte_range()].ends_with(')') && head.named_child_count() == 2;
     (whole && names.iter().any(value)).then_some(list)
+}
+
+/// Rust의 `impl` 안에 적은 `Self::Item`을 같은 `impl`에 적은 `type Item = …`의 타입으로 바꾼다.
+fn with_own_types(out: &mut Extracted) {
+    let own: Vec<(usize, String, String)> = (out.defs.iter())
+        .filter(|d| d.kind == DefKind::Type)
+        .filter_map(|d| Some((d.block?, format!("Self::{}", d.name), d.returns.clone()?)))
+        .collect();
+    let put = |block: usize, ty: &mut Option<String>| {
+        for (b, name, to) in &own {
+            if *b == block
+                && let Some(t) = ty.as_mut().filter(|t| t.contains(name.as_str()))
+            {
+                let parts: Vec<&str> = t.split(name.as_str()).collect();
+                let whole = |p: &&str| !p.starts_with(|c: char| c.is_alphanumeric() || c == '_');
+                if parts[1..].iter().all(whole) {
+                    *t = parts.join(to);
+                }
+            }
+        }
+    };
+    for d in &mut out.defs {
+        if let Some(block) = d.block {
+            put(block, &mut d.returns);
+            for p in &d.params {
+                put(block, &mut out.slots[*p].ty);
+            }
+        }
+    }
 }
 
 /// `A<T>::B`에서 형 인자를 뺀 `A::B`.

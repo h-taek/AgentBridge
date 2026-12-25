@@ -610,3 +610,19 @@ fun g(b: B) { b.one().x(); b.f.x() }
 a.kt:m => a.kt:2, a.kt:6
 a.kt:n => a.kt:6
 a.kt:g => a.kt:2, a.kt:6
+
+#### 하나씩 꺼낼 수 있게 만든 우리 타입
+== a.kt
+class Line {
+  fun go() {}
+}
+class Lines(val all: List<Line>) : Iterable<Line> {
+  override fun iterator(): Iterator<Line> = all.iterator()
+}
+fun a(x: Lines) { x.forEach { it.go() } }
+fun b(x: Lines) { for (l in x) l.go() }
+fun c(x: Lines) { x.first().go() }
+== 기대
+a.kt:a => a.kt:2
+a.kt:b => a.kt:2
+a.kt:c => a.kt:2

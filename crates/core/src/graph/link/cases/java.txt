@@ -579,3 +579,18 @@ class C {
 == 기대
 A.java:a => A.java:2
 A.java:b => A.java:2
+
+#### 하나씩 꺼낼 수 있게 만든 우리 타입
+== A.java
+import java.util.*;
+class Line {
+  void go() {}
+}
+class Lines<T extends Line> extends ArrayList<T> { }
+class U {
+  void a(Lines<Line> x) { x.forEach(l -> l.go()); }
+  void b(Lines<Line> x) { for (var l : x) l.go(); }
+}
+== 기대
+A.java:a => A.java:3
+A.java:b => A.java:3

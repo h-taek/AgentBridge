@@ -65,3 +65,5 @@
 (struct_expression name: (type_identifier) @call)
 (struct_expression name: (scoped_type_identifier path: (_) @recv name: (type_identifier) @call))
 (struct_expression name: (generic_type_with_turbofish type: (type_identifier) @call))
+(associated_type name: (type_identifier) @name bounds: (trait_bounds . (_) @alias)) @def.type
+(trait_item bounds: (trait_bounds [(type_identifier) (scoped_type_identifier) (generic_type)] @extends))

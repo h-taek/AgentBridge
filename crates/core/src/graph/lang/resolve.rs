@@ -34,6 +34,10 @@ pub struct Layout {
     usings: Vec<(String, String)>,
     /// Rust 파일 → 거기서 `mod x;`로 선언한 모듈.
     pub mods: HashMap<String, HashSet<String>>,
+    /// Rust의 `#[path = "x.rs"] mod m;`: 적은 파일 → 모듈의 이름 → 가리킨 파일.
+    placed: HashMap<String, HashMap<String, String>>,
+    /// 가리킨 파일 → 적은 파일과 모듈의 이름.
+    placed_by: HashMap<String, (String, String)>,
     /// C 계열 구현 파일 → 넣은 헤더의 파일 이름.
     pub headers: HashMap<String, HashSet<String>>,
 }
@@ -268,6 +272,11 @@ impl Layout {
                 .collect()
         })
         .unwrap_or_default()
+    }
+
+    /// 저장소에 있는 Rust 크레이트의 이름인가.
+    pub fn is_crate(&self, name: &str) -> bool {
+        self.crates.contains_key(name)
     }
 
     /// 이 파일에 걸리는, 프로젝트 파일에 적은 `using`.
@@ -758,7 +767,19 @@ impl Layout {
     }
 
     /// 파일이 든 크레이트의 뿌리와 그 안에서의 모듈 경로.
-    fn rust_module<'a>(&self, from: &'a str) -> (Root, Vec<&'a str>) {
+    fn rust_module<'a>(&'a self, from: &'a str) -> (Root, Vec<&'a str>) {
+        self.rust_module_at(from, 0)
+    }
+
+    /// `#[path]`로 넣은 파일을 적는다. `file`은 저장소에서의 경로다.
+    pub fn place(&mut self, from: &str, name: &str, file: String) {
+        let by = (from.to_owned(), name.to_owned());
+        self.placed_by.entry(file.clone()).or_insert(by);
+        let own = self.placed.entry(from.to_owned()).or_default();
+        own.entry(name.to_owned()).or_insert(file);
+    }
+
+    fn rust_module_at<'a>(&'a self, from: &'a str, depth: usize) -> (Root, Vec<&'a str>) {
         let root = |dir: &str, file: String| Root {
             dir: dir.to_owned(),
             file,
@@ -790,6 +811,12 @@ impl Layout {
                 _ => {}
             }
             if dir.is_empty() {
+                // 폴더로는 어느 크레이트인지 모른다. `#[path]`로 넣은 것이면 넣은 쪽의 모듈이다.
+                if let Some((up, name)) = self.placed_by.get(from).filter(|_| depth < 8) {
+                    let (root, mut module) = self.rust_module_at(up, depth + 1);
+                    module.push(name);
+                    return (root, module);
+                }
                 return (root(own, from.to_owned()), Vec::new());
             }
             dir = dir_of(dir);
@@ -808,9 +835,25 @@ impl Layout {
         if module.is_empty() {
             return self.first([root.file.clone()]).pop();
         }
-        let base = join(&root.dir, &module.join("/"));
-        self.first([format!("{base}.rs"), join(&base, "mod.rs")])
-            .pop()
+        let find = |base: &str| {
+            self.first([format!("{base}.rs"), join(base, "mod.rs")])
+                .pop()
+        };
+        if self.placed.is_empty() {
+            return find(&join(&root.dir, &module.join("/")));
+        }
+        let (mut file, mut dir) = (Some(root.file.clone()), root.dir.clone());
+        for name in module {
+            let put = file.and_then(|f| self.placed.get(&f)?.get(*name));
+            if let Some(to) = put {
+                // `#[path]`로 넣은 파일의 하위 모듈은 그 파일과 같은 폴더에 있다.
+                (file, dir) = (Some(to.clone()), dir_of(to).to_owned());
+            } else {
+                dir = join(&dir, name);
+                file = find(&dir);
+            }
+        }
+        file
     }
 
     fn rust_path(&self, root: &Root, base: &[&str], segs: &[&str], from: &str) -> Option<Target> {

@@ -86,8 +86,50 @@ impl<'a> Linker<'a> {
         if t.inner.is_some() {
             t.peeled()
         } else {
-            Types::unknown()
+            self.iterated(&t).map_or_else(Types::unknown, Types::peeled)
         }
+    }
+
+    /// 하나씩 꺼낼 수 있게 만든 우리 타입(`impl Iterator for Lines { type Item = Line; }`, `class Lines : Iterable<Line>`)이 담은 것의 목록.
+    pub(super) fn iterated(&self, t: &Types) -> Option<Types> {
+        t.ours.iter().find_map(|d| {
+            let item = if self.family(d.0) == "rust" {
+                let all = self.inner(*d, "Item").into_iter();
+                let x = all.into_iter().find(|x| {
+                    let by = &self.def(*x).only;
+                    by.ends_with("Iterator")
+                })?;
+                let (place, ty) = (self.def(x).place, self.def(x).returns.as_ref()?);
+                let given = self.given(x.0, place, *d, ty, t);
+                given.unwrap_or_else(|| self.type_named(x.0, place, ty))
+            } else {
+                self.line(*d).iter().find_map(|(u, _)| {
+                    let all = self.filled.get(u)?.iter();
+                    let (_, f, n) = all.filter(|x| x.0.is_none()).find(|(_, f, n)| {
+                        let name = self.files[*f].facts.refs[*n].name.as_str();
+                        matches!(name, "Iterable" | "Iterator" | "Sequence" | "IEnumerable")
+                            || !stands_for(self.family(*f), name).is_empty()
+                                && stands_for(self.family(*f), name).contains(&"Iterable")
+                    })?;
+                    let r = &self.files[*f].facts.refs[*n];
+                    let [ty] = &r.given[..] else {
+                        return None;
+                    };
+                    let me = Types {
+                        ours: [*u].into(),
+                        given: self
+                            .handed_up(self.main(d), &t.given, *u, 0)
+                            .unwrap_or_default(),
+                        ..Types::default()
+                    };
+                    let given = self.given(*f, r.place, *u, ty, &me);
+                    Some(given.unwrap_or_else(|| self.type_named(*f, r.place, ty)))
+                })?
+            };
+            let mut list = Types::list(item);
+            list.guessed |= t.guessed;
+            Some(list)
+        })
     }
 
     /// 호출 `call`에 `arg`째로 넘긴 람다가 `at`째로 받는 값.
@@ -425,7 +467,8 @@ impl<'a> Linker<'a> {
             };
             return list.map_or_else(Types::unknown, |i| self.each(f, nth(i)));
         }
-        let t = &o.recv;
+        let listed = self.iterated(&o.recv);
+        let t = listed.as_ref().unwrap_or(&o.recv);
         if t.unknown || t.has_ours() || t.inner.is_none() && !t.is_map() {
             return Types::unknown();
         }
@@ -490,7 +533,8 @@ impl<'a> Linker<'a> {
         name: &str,
         depth: usize,
     ) -> Option<Types> {
-        let t = &o.recv;
+        let listed = self.iterated(&o.recv);
+        let t = listed.as_ref().unwrap_or(&o.recv);
         if t.unknown || t.has_ours() || depth > MAX_DEPTH {
             return None;
         }
@@ -546,6 +590,16 @@ impl<'a> Linker<'a> {
                     self.each(f, t.clone()),
                     self.each(f, other),
                 ]))
+            }
+            Gives::Joined => {
+                let each = self.each(f, t.clone());
+                // `[a, [b, c]].flat()`처럼 목록이 아닌 것은 그대로 남는다.
+                each.inner.as_ref()?;
+                Types::list(self.each(f, each))
+            }
+            Gives::Halves => {
+                let half = Types::list(self.each(f, t.clone()));
+                Types::pair(vec![half.clone(), half])
             }
             Gives::Keys if map => Types::list(t.nth(0)),
             Gives::Values if map => Types::list(t.nth(1)),

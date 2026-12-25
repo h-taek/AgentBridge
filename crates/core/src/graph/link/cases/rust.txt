@@ -846,7 +846,7 @@ impl Error {
 == 기대
 src/lib.rs:key => src/error.rs:3
 
-#### a1 rs 매크로에 넘긴 클로저의 매개변수
+#### 매크로에 넘긴 클로저의 매개변수
 == util.rs
 pub struct Cmd;
 impl Cmd { pub fn arg(&mut self, a: &str) -> &mut Cmd { self } }
@@ -863,7 +863,7 @@ t!(one, |dir: Dir, mut cmd: Cmd| {
 == 기대
 main.rs: +> util.rs:2
 
-#### a2 rs derive로 붙은 우리 트레이트의 메서드
+#### derive로 붙은 우리 트레이트의 메서드
 == lib.rs
 pub trait Parser { fn try_parse(x: u8) -> u8 { x } }
 #[derive(Debug, Parser)]
@@ -875,7 +875,7 @@ fn no() { Not::try_parse(1); }
 lib.rs:go => lib.rs:1
 lib.rs:no =>
 
-#### a3 rs 같은 타입의 값과 참조에 따로 구현한 트레이트
+#### 같은 타입의 값과 참조에 따로 구현한 트레이트
 == lib.rs
 pub trait De { fn de_a(self); fn de_b(self); fn de_string(self); }
 pub struct Value;
@@ -891,7 +891,7 @@ impl<'a> De for &'a Value {
 lib.rs:de_a => lib.rs:5
 lib.rs:de_b => lib.rs:9
 
-#### c1 rs 변수에 담은 클로저가 돌려준 값
+#### 변수에 담은 클로저가 돌려준 값
 == lib.rs
 pub struct M;
 impl M { pub fn is_x(&self) -> bool { true } }
@@ -911,7 +911,7 @@ fn go() {
 == 기대
 lib.rs:go +> lib.rs:2
 
-#### c2 rs 저장소의 다른 크레이트를 이름을 바꿔 들여온 것
+#### 저장소의 다른 크레이트를 이름을 바꿔 들여온 것
 == Cargo.toml
 [workspace]
 members = ["cb-epoch", "cb-list"]
@@ -950,7 +950,7 @@ cb-list/src/lib.rs:a => cb-epoch/src/default.rs:2, cb-epoch/src/guard.rs:2
 cb-list/src/lib.rs:b => cb-epoch/src/guard.rs:3
 cb-list/benches/b.rs:c => cb-epoch/src/default.rs:2
 
-#### c3 rs 이름을 바꿔 내보낸 크레이트
+#### 이름을 바꿔 내보낸 크레이트
 == Cargo.toml
 [package]
 name = "top"
@@ -985,7 +985,7 @@ impl Det { pub fn none() -> Det { Det } }
 src/main.rs:a => crates/g-s/src/s/mod.rs:2
 src/main.rs:b => crates/g-s/src/s/mod.rs:2
 
-#### c4 rs 목록에서 꺼낸 것과 이름이 표준과 같은 우리 타입
+#### 목록에서 꺼낸 것과 이름이 표준과 같은 우리 타입
 == lib.rs
 mod m;
 use crate::{m::{Range, B}};
@@ -1010,7 +1010,7 @@ lib.rs:c => m.rs:2
 lib.rs:d => lib.rs:9
 lib.rs:e => lib.rs:9
 
-#### c6 rs 범위에 붙인 트레이트
+#### 범위에 붙인 트레이트
 == lib.rs
 use std::ops::Range;
 pub trait Into { fn into_p(self) -> P; }
@@ -1026,7 +1026,7 @@ lib.rs:a => lib.rs:4, lib.rs:5
 lib.rs:b => lib.rs:4, lib.rs:6
 lib.rs:c => lib.rs:6
 
-#### c7 rs 이름을 바꿔 모아 둔 트레이트
+#### 이름을 바꿔 모아 둔 트레이트
 == lib.rs
 pub mod layer;
 pub mod prelude;
@@ -1049,7 +1049,7 @@ fn g2() { En.init(); }
 a.rs:go => layer.rs:2
 a.rs:g2 => layer.rs:4
 
-#### c8 rs 실패했을 때의 값
+#### 실패했을 때의 값
 == lib.rs
 pub struct E1;
 impl E1 { pub fn kind(&self) {} }
@@ -1074,7 +1074,7 @@ lib.rs:d +> lib.rs:2
 lib.rs:e +> lib.rs:2, lib.rs:7
 lib.rs:g +> lib.rs:2
 
-#### c9 rs 매크로와 이름이 같은 트레이트
+#### 매크로와 이름이 같은 트레이트
 == Cargo.toml
 [package]
 name = "top"
@@ -1109,7 +1109,7 @@ pub fn parser(input: TokenStream) -> TokenStream { input }
 == 기대
 tests/x.rs:go => bd/src/d.rs:1
 
-#### e1 rs 루트 크레이트가 다시 내놓은 함수를 예제에서 부른다
+#### 루트 크레이트가 다시 내놓은 함수를 예제에서 부른다
 == Cargo.toml
 [package]
 name = "ray"
@@ -1160,7 +1160,7 @@ ray-demo/examples/c.rs:b => ray-core/src/scope/mod.rs:2
 ray-demo/src/main.rs:c => ray-core/src/join/mod.rs:1
 ray-demo/src/life/mod.rs:d => ray-core/src/join/mod.rs:1, ray-core/src/scope/mod.rs:2
 
-#### e2 rs 별칭의 기본 형 인자와 이름을 바꿔 들여온 Result
+#### 별칭의 기본 형 인자와 이름을 바꿔 들여온 Result
 == error.rs
 use std::result::Result as StdResult;
 pub struct E1;
@@ -1184,7 +1184,7 @@ lib.rs:a +> error.rs:3
 lib.rs:b +> lib.rs:5
 lib.rs:c +> error.rs:3
 
-#### e3 rs 튜플에 구현한 트레이트
+#### 튜플에 구현한 트레이트
 == lib.rs
 pub trait Layer<S> { fn layer(&self, s: S); }
 impl<S, A> Layer<S> for (A,) where A: Layer<S> { fn layer(&self, s: S) { let (a,) = self; a.layer(s) } }
@@ -1192,7 +1192,7 @@ impl<S, A, B> Layer<S> for (A, B) where A: Layer<S>, B: Layer<S> { fn go(&self, 
 == 기대
 lib.rs:go => lib.rs:1
 
-#### e4 rs 형 인자를 적어 부른 함수의 결과
+#### 형 인자를 적어 부른 함수의 결과
 == lib.rs
 use core::result;
 pub struct E1;
@@ -1211,7 +1211,7 @@ lib.rs:a +> lib.rs:3
 lib.rs:b +> lib.rs:8
 lib.rs:c +> lib.rs:3
 
-#### e7 rs 값과 참조와 배열에 따로 구현한 트레이트
+#### 값과 참조와 배열에 따로 구현한 트레이트
 == lib.rs
 pub trait I { fn go(self); }
 impl<T> I for Vec<T> { fn go(self) {} }
@@ -1225,3 +1225,325 @@ fn c(v: &[u8]) { v.go(); }
 lib.rs:a => lib.rs:2
 lib.rs:b => lib.rs:2
 lib.rs:c => lib.rs:1
+
+#### 연관 타입을 돌려주는 트레이트 메서드 뒤
+== src/lib.rs
+pub trait Par: Sized {
+    fn map<F>(self, f: F) -> Map<Self, F> { Map { b: self, f } }
+    fn done(self) -> u32 { 0 }
+}
+pub struct Map<I, F> { b: I, f: F }
+impl<I: Par, F> Par for Map<I, F> {}
+pub trait IntoPar { type Iter: Par; fn into_par(self) -> Self::Iter; }
+pub trait RefPar<'a> { type Iter: Par; fn par_iter(&'a self) -> Self::Iter; }
+impl<'a, I: 'a + ?Sized> RefPar<'a> for I where &'a I: IntoPar {
+    type Iter = <&'a I as IntoPar>::Iter;
+    fn par_iter(&'a self) -> Self::Iter { self.into_par() }
+}
+pub struct VecPar;
+impl Par for VecPar {}
+impl<T> IntoPar for Vec<T> {
+    type Iter = VecPar;
+    fn into_par(self) -> Self::Iter { VecPar }
+}
+fn a(v: Vec<u32>) { v.par_iter().map(|x| x).done(); }
+fn b(v: Vec<u32>) { v.into_par().map(|x| x).done(); }
+fn c<T: IntoPar>(v: T) { v.into_par().done(); }
+== 기대
+src/lib.rs:a +> src/lib.rs:2, src/lib.rs:3
+src/lib.rs:b +> src/lib.rs:2, src/lib.rs:3
+src/lib.rs:c +> src/lib.rs:3
+
+#### 매크로가 만든 값
+== src/lib.rs
+pub struct Span;
+impl Span {
+    pub fn new(n: u32) -> Span { Span }
+    pub fn none() -> Span { Span }
+    pub fn enter(&self) {}
+}
+#[macro_export]
+macro_rules! span {
+    ($n:expr) => { $crate::Span::new($n) };
+    ($n:expr, $($t:tt)*) => {
+        {
+            let x = 1;
+            if x > 0 { $crate::Span::new($n) } else { $crate::Span::none() }
+        }
+    };
+}
+#[macro_export]
+macro_rules! info_span {
+    ($($t:tt)*) => { $crate::span!($($t)*) };
+}
+fn a() { span!(1).enter(); }
+fn b() { let s = info_span!(1); s.enter(); }
+fn c() { let _g = span!(1, 2).enter(); }
+== 기대
+src/lib.rs:a +> src/lib.rs:5
+src/lib.rs:b +> src/lib.rs:5
+src/lib.rs:c +> src/lib.rs:5
+
+#### Deref의 대상이 형 매개변수
+== src/lib.rs
+use std::ops::Deref;
+pub struct Counter<C> { chan: C }
+pub struct Sender<C> { counter: *mut Counter<C> }
+impl<C> Deref for Sender<C> {
+    type Target = C;
+    fn deref(&self) -> &C { unsafe { &(*self.counter).chan } }
+}
+pub struct Pad<T> { value: T }
+impl<T> std::ops::Deref for Pad<T> { type Target = T; fn deref(&self) -> &T { &self.value } }
+pub struct Chan<T> { x: T, tail: Pad<Head> }
+pub struct Head;
+impl Head { pub fn load(&self) {} }
+impl<T> Chan<T> {
+    pub fn sender(&self) {}
+    pub fn t(&self) { self.tail.load(); }
+}
+enum Flavor<T> { Arr(Sender<Chan<T>>) }
+fn a<T>(f: Flavor<T>) { match f { Flavor::Arr(chan) => chan.sender() } }
+fn b(s: Sender<Chan<u32>>) { s.sender() }
+== 기대
+src/lib.rs:t => src/lib.rs:12
+src/lib.rs:a => src/lib.rs:14
+src/lib.rs:b => src/lib.rs:14
+
+#### 자기를 돌려주는 메서드로 되풀이해 바꾼 변수
+== src/lib.rs
+pub trait Folder<T>: Sized { type Result; fn consume(self, t: T) -> Self; fn complete(self) -> Self::Result; }
+pub trait Consumer<T>: Sized { type Folder: Folder<T>; fn into_folder(self) -> Self::Folder; }
+pub struct Cc;
+pub struct Cr;
+impl<T> Folder<T> for Cr { type Result = Self;
+    fn consume(mut self, t: T) -> Self { self }
+    fn complete(self) -> Self::Result { self }
+}
+impl Cr { fn len(&self) {} }
+impl<T> Consumer<T> for Cc { type Folder = Cr; fn into_folder(self) -> Cr { Cr } }
+fn a(c: Cc) { let mut f = c.into_folder(); f = f.consume(1); f = f.consume(2); f.complete().len(); }
+== 기대
+src/lib.rs:a => src/lib.rs:10, src/lib.rs:6, src/lib.rs:7, src/lib.rs:9
+
+#### 거른 목록을 돈다
+== src/lib.rs
+pub struct Arg;
+impl Arg { pub fn req(&self) -> bool { true }
+    pub fn id(&self) -> u32 { 1 } }
+pub struct Cmd { args: Vec<Arg> }
+impl Cmd { pub fn all(&self) -> impl Iterator<Item = &Arg> { self.args.iter() }
+}
+fn a(c: &Cmd) { let opts: Vec<&Arg> = c.all().collect(); for o in opts.iter().filter(|o| !o.req()) { o.id(); } }
+fn b(c: &Cmd) { let opts = c.all().filter(|a| a.req()).collect::<Vec<_>>(); for o in opts.iter().filter(|o| !o.req()) { o.id(); } }
+fn d(c: &Cmd) { c.all().find(|a| a.id() == 1).unwrap().req(); }
+fn e(c: &Cmd) { let (x, y): (Vec<_>, Vec<_>) = c.all().partition(|a| a.req()); for i in x { i.id(); } }
+fn g(opts: &[&Arg]) { for o in opts.iter().filter(|o| !o.req()) { o.id(); } }
+== 기대
+src/lib.rs:a => src/lib.rs:2, src/lib.rs:3, src/lib.rs:5
+src/lib.rs:b => src/lib.rs:2, src/lib.rs:3, src/lib.rs:5
+src/lib.rs:d => src/lib.rs:2, src/lib.rs:3, src/lib.rs:5
+src/lib.rs:e => src/lib.rs:2, src/lib.rs:3, src/lib.rs:5
+src/lib.rs:g => src/lib.rs:2, src/lib.rs:3
+
+#### #[path]로 넣은 시험 안의 crate
+== src/lex/mod.rs
+pub mod math;
+== src/lex/math.rs
+pub trait M { fn hi(&self) -> u32; }
+pub struct Big;
+impl Big { pub fn go(&self) {} }
+pub(crate) fn mask(x: u32) -> u32 { x }
+== src/lib.rs
+mod lex;
+== tests/lexical.rs
+#[path = "../src/lex/mod.rs"]
+mod lex;
+#[path = "lexical/math.rs"]
+mod math;
+== tests/lexical/math.rs
+use crate::lex::math::{mask, Big};
+#[test]
+fn a() { assert_eq!(mask(1), 1); let b = Big; b.go(); }
+== Cargo.toml
+[package]
+name = "krate"
+== 기대
+tests/lexical/math.rs:a => src/lex/math.rs:3, src/lex/math.rs:4
+
+#### impl에 적은 조건으로 형 매개변수 필드의 메서드를 찾는다
+== src/lib.rs
+pub trait Folder: Sized { fn complete(self) -> u32; }
+pub trait Consumer: Sized {
+    type Folder: Folder;
+    fn into_folder(self) -> Self::Folder;
+    fn full(&self) -> bool;
+}
+pub struct Flat<C> { base: C }
+impl<C> Flat<C> where C: Consumer {
+    fn a(self) -> u32 { self.base.into_folder().complete() }
+    fn b(&self) -> bool { self.base.full() }
+}
+pub struct Two<A, B> { a: A, b: B }
+impl<A: Folder, B: Consumer> Two<A, B> {
+    fn c(self) { self.a.complete(); self.b.full(); }
+}
+== 기대
+src/lib.rs:a => src/lib.rs:1, src/lib.rs:4
+src/lib.rs:b => src/lib.rs:5
+src/lib.rs:c => src/lib.rs:1, src/lib.rs:5
+
+#### 규칙이 자기를 다시 부르는 매크로가 만든 값
+== src/lib.rs
+pub struct Arg;
+impl Arg {
+    pub fn default() -> Arg { Arg }
+    pub fn long(self, s: &str) -> Arg { self }
+    pub fn act(self) -> Arg { self }
+}
+macro_rules! arg_impl {
+    (@char $v:ident) => {{ let x = stringify!($v); x.chars().next().unwrap() }};
+    (@arg ($arg:expr) --$long:ident $($tail:tt)*) => {{
+        let mut arg = $arg;
+        arg = arg.long(stringify!($long));
+        let arg = $crate::arg_impl! { @arg (arg) $($tail)* };
+        arg
+    }};
+    (@arg ($arg:expr)) => { $arg };
+}
+macro_rules! arg {
+    (-$($tail:tt)+) => {{
+        let arg = $crate::Arg::default();
+        let arg = $crate::arg_impl! { @arg (arg) -$($tail)+ };
+        debug_assert_ne!(1, 2, "x");
+        arg
+    }};
+}
+macro_rules! lv {
+    ($a:expr) => { $crate::lv!($a, 1) };
+    ($a:expr, $b:expr) => { $crate::Arg::default() };
+}
+fn a() { arg!(--foo).act(); }
+fn b() { lv!(1).act(); }
+== 기대
+src/lib.rs:a +> src/lib.rs:5
+src/lib.rs:b +> src/lib.rs:5
+
+#### 상위 트레이트의 메서드와 묶음으로 받은 값
+== src/lib.rs
+pub trait Consumer<I>: Sized {
+    type Reducer;
+    fn split_at(self, n: usize) -> (Self, Self, Self::Reducer);
+    fn full(&self) -> bool;
+}
+pub trait Unindexed<I>: Consumer<I> { fn left(&self) -> Self; }
+pub struct FlatC<C> { base: C }
+impl<T, C> Consumer<T> for FlatC<C>
+where
+    C: Unindexed<T::Item>,
+    T: IntoIterator,
+{
+    type Reducer = C::Reducer;
+    fn split_at(self, n: usize) -> (Self, Self, C::Reducer) {
+        let (left, right, r) = self.base.split_at(n);
+        left.full();
+        (FlatC { base: left }, FlatC { base: right }, r)
+    }
+    fn full(&self) -> bool { self.base.full() }
+}
+== 기대
+src/lib.rs:split_at +> src/lib.rs:3, src/lib.rs:4
+src/lib.rs:full +> src/lib.rs:4
+
+#### 돌려준 것을 되풀이해 쓰는 닫힌 함수
+== src/lib.rs
+pub struct Entry<K> { k: K }
+impl<K> Entry<K> { pub fn value(&self) -> &K { &self.k } }
+pub struct Map<K> { k: K }
+pub struct Iter<K> { k: K }
+impl<K> Iterator for Iter<K> { type Item = Entry<K>; fn next(&mut self) -> Option<Entry<K>> { None } }
+impl<K> Map<K> {
+    pub fn new() -> Map<K> { todo!() }
+    pub fn iter(&self) -> Iter<K> { todo!() }
+    pub fn get(&self, n: u32) -> Option<Entry<K>> { None }
+}
+fn a(s: &Map<u32>) { s.iter().map(|x| *x.value()).collect::<Vec<_>>(); }
+fn b(s: &Map<u32>) { for e in s.iter() { e.value(); } }
+fn c() { let set = std::sync::Arc::new(Map::<u32>::new()); let set = set.clone(); set.get(1).unwrap().value(); }
+fn d(s: &Map<u32>) { s.iter().next().unwrap().value(); }
+fn e(s: &Map<u32>) { if let Some(e) = s.iter().filter(|e| *e.value() > 1).last() { e.value(); } }
+== 기대
+src/lib.rs:a +> src/lib.rs:2, src/lib.rs:8
+src/lib.rs:b +> src/lib.rs:2, src/lib.rs:8
+src/lib.rs:c +> src/lib.rs:2, src/lib.rs:9
+src/lib.rs:d +> src/lib.rs:2, src/lib.rs:8
+src/lib.rs:e +> src/lib.rs:2, src/lib.rs:8
+
+#### 다른 크레이트의 매크로를 경로와 다시 내보낸 것으로 부른다
+== core/Cargo.toml
+[package]
+name = "my_core"
+== core/src/lib.rs
+#[macro_use]
+mod macros;
+pub struct Arg;
+impl Arg { pub fn new() -> Arg { Arg }
+    pub fn act(self) -> Arg { self } }
+== core/src/macros.rs
+#[macro_export]
+macro_rules! arg {
+    ($($t:tt)*) => { $crate::Arg::new() };
+}
+== top/Cargo.toml
+[package]
+name = "my_top"
+== top/src/lib.rs
+pub use my_core::*;
+== top/tests/t.rs
+use my_top::{arg, Arg};
+fn a(c: Cmd) { arg!(-f --flag "x").act(); }
+fn b() { my_top::arg!(1).act(); }
+fn d(c: Cmd) { c.arg(arg!(-f --flag "x").act()); }
+== top/tests/u.rs
+fn c() { my_core::arg!(1).act(); }
+== 기대
+top/tests/t.rs:a => core/src/lib.rs:5, core/src/macros.rs:2
+top/tests/t.rs:b => core/src/lib.rs:5, core/src/macros.rs:2
+top/tests/t.rs:d => core/src/lib.rs:5, core/src/macros.rs:2
+top/tests/u.rs:c => core/src/lib.rs:5, core/src/macros.rs:2
+
+#### 밖의 반복자에 부른 map은 우리 트레이트의 것이 아니다
+== src/lib.rs
+pub struct Pv;
+impl Pv { pub fn go(&self) {} }
+pub trait Tvp: Clone { fn parse(&self);
+    fn map<F>(self, f: F) -> M<Self, F> { todo!() } }
+pub struct M<P, F> { p: P, f: F }
+impl<F> Tvp for F where F: Fn(&str) + Clone { fn parse(&self) {} }
+pub struct S;
+impl S { pub fn all(&self) -> Option<Box<dyn Iterator<Item = Pv> + '_>> { None } }
+fn a(s: &S) { s.all().unwrap().map(|v| v.go()).collect::<Vec<_>>(); }
+fn b(s: &S) { s.all().map(|x| x.count()); }
+fn c(s: &S) { s.all().into_iter().flatten().map(|v| v.go()).count(); }
+== 기대
+src/lib.rs:a => src/lib.rs:2, src/lib.rs:8
+src/lib.rs:b => src/lib.rs:8
+src/lib.rs:c => src/lib.rs:2, src/lib.rs:8
+
+#### 조건을 단 #[path]는 제 이름의 파일도 뜻한다
+== src/lib.rs
+#[cfg_attr(target_pointer_width = "32", path = "lock_wide.rs")]
+mod lock;
+== src/lock.rs
+pub struct Lock;
+impl Lock { pub fn write(&self) {} }
+#[cfg(test)]
+mod tests {
+    use super::Lock;
+    fn t() { let l = Lock; l.write(); }
+}
+== src/lock_wide.rs
+pub struct Lock;
+impl Lock { pub fn write(&self) {} }
+== 기대
+src/lock.rs:t => src/lock.rs:2

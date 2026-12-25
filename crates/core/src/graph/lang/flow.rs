@@ -3716,6 +3716,15 @@ impl<'s, 't> Resolver<'s, 't> {
                 }
                 break Expr::Type(t.into());
             }
+            // 우리 매크로가 남기는 값.
+            if self.lang.name == "rust"
+                && kind == "macro_invocation"
+                && let Some(name) = n.child_by_field_name("macro")
+                && let name = name.child_by_field_name("name").unwrap_or(name)
+                && let Some(i) = self.by_name.get(&name.id())
+            {
+                break Expr::Call(*i);
+            }
             if self.lang.name == "rust" && kind == "range_expression" {
                 let name = if self.text(n).contains("..=") {
                     "RangeInclusive"
@@ -4686,8 +4695,11 @@ impl<'s, 't> Resolver<'s, 't> {
                         }
                     });
                 }
-                Some(p) if matches!(p.kind(), "identifier" | "self" | "crate" | "super") => {
-                    parts.push(self.text(p));
+                Some(p)
+                    if matches!(p.kind(), "identifier" | "self" | "crate" | "super")
+                        || self.text(p) == "$crate" =>
+                {
+                    parts.push(self.text(p).trim_start_matches('$'));
                     at = p.prev_sibling();
                 }
                 _ => return Expr::Unknown,
@@ -5792,6 +5804,14 @@ fn go_result(s: &str) -> Option<String> {
 /// 무엇이든 될 수 있으면 `None`.
 pub(in crate::graph) fn type_name(s: &str) -> Option<String> {
     let mut s = s.trim();
+    // Rust의 `<T as Trait>::Item`은 트레이트에 적은 것이다.
+    if let Some((head, name)) = s.strip_prefix('<').and_then(|r| r.rsplit_once(">::"))
+        && let Some((_, by)) = head.rsplit_once(" as ")
+        && name.chars().all(|c| c.is_alphanumeric() || c == '_')
+    {
+        let by = by.split('<').next().unwrap_or(by).trim();
+        return Some(format!("{by}::{name}"));
+    }
     loop {
         let before = s;
         s = s
@@ -6022,7 +6042,16 @@ pub(in crate::graph) fn type_name(s: &str) -> Option<String> {
             let args: Vec<String> = split_top(&i, ',')
                 .into_iter()
                 .filter(|p| !p.starts_with('\''))
-                .map(|p| type_name(p).unwrap_or_default())
+                .map(|p| {
+                    // Rust의 `Iterator<Item = &A>`
+                    let set = p.split_once('=').filter(|(n, t)| {
+                        let n = n.trim();
+                        !n.is_empty()
+                            && n.chars().all(|c| c.is_alphanumeric() || c == '_')
+                            && !t.starts_with(['>', '='])
+                    });
+                    type_name(set.map_or(p, |(_, t)| t)).unwrap_or_default()
+                })
                 .collect();
             Some(format!("{name}<{}>", args.join(",")))
         }

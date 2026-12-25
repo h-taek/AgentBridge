@@ -831,6 +831,10 @@ pub enum Gives {
     IndexedAfter,
     /// 원소와 인자의 원소를 묶은 것의 목록.
     Zipped,
+    /// 같은 것을 담은 두 목록을 묶은 것.
+    Halves,
+    /// 담은 목록들을 이은 것.
+    Joined,
     Keys,
     Values,
     /// 열쇠와 값을 묶은 것의 목록.
@@ -883,6 +887,8 @@ pub fn gives(family: &str, name: &str) -> Option<Gives> {
         "enumerate" | "withIndex" | "enumerated" | "indexed" => Indexed,
         "zipWithIndex" => IndexedAfter,
         "zip" | "Zip" => Zipped,
+        "flatten" | "flat" => Joined,
+        "partition" if matches!(family, "rust" | "jvm" | "ruby") => Halves,
         "keys" | "keySet" | "Keys" | "into_keys" => Keys,
         "values" | "Values" | "values_mut" | "into_values" | "valuesIterator" => Values,
         "entries" | "items" | "entrySet" => Entries,
