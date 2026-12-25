@@ -51,3 +51,7 @@
 (macro_invocation macro: (scoped_identifier path: (_) @recv name: (identifier) @call))
 (parameter pattern: "_" @param type: (_) @type)
 (call_expression function: (call_expression) arguments: (arguments) @call.result)
+(struct_expression name: (_) @store.of body: (field_initializer_list (field_initializer field: (field_identifier) @store value: (identifier) @store.value)))
+(call_expression function: (parenthesized_expression (field_expression value: (_) @recv field: (field_identifier) @call)))
+(function_item body: (block [(identifier) (closure_expression)] @ret .))
+(assignment_expression left: (field_expression value: (_) @store.of field: (field_identifier) @store) right: (_) @store.value)

@@ -490,3 +490,106 @@ a.py:has => a.py:5
 a.py:neg => a.py:6
 a.py:none ->
 a.py:aug => a.py:2
+
+#### 맞바꾸기
+== a.py
+def f(): pass
+def g(): pass
+def call():
+ a,b=f,g
+ a,b=b,a
+ b()
+== 기대
+a.py:call => a.py:1
+
+#### 별표 import의 순서
+== a.py
+__all__ = ["g"]
+def f(): pass
+def g(): pass
+def _u(): pass
+== b.py
+def f(): pass
+def _u(): pass
+== c.py
+def f(): pass
+def g(): pass
+== m1.py
+from a import *
+def m1():
+    f()
+    g()
+    _u()
+== m2.py
+from c import *
+from b import *
+def m2():
+    f()
+    g()
+== m3.py
+from b import *
+from c import *
+def m3():
+    f()
+== 기대
+m1.py:m1 => a.py:3
+m2.py:m2 => b.py:1, c.py:2
+m3.py:m3 => c.py:1
+
+#### 다시 적은 안쪽 함수
+== a.py
+def outer():
+    def h(): return 1
+    def a(): pass
+    h()
+    def h(): pass
+def later():
+    def h(): return 1
+    def h(): pass
+    h()
+def arms(p):
+    if p:
+        def h(): return 1
+        h()
+    else:
+        def h(): pass
+        h()
+== 기대
+a.py:outer => a.py:2
+a.py:later => a.py:8
+a.py:arms => a.py:12, a.py:15
+
+#### 갈래마다 다른 import
+== a.py
+def g(): pass
+== b.py
+def f(): pass
+== m.py
+import sys
+if sys.version_info >= (3, 11):
+    from a import g as pick
+else:
+    from b import f as pick
+try:
+    import b as impl
+except ImportError:
+    impl = None
+def one():
+    pick()
+def two():
+    impl.f()
+== 기대
+m.py:one => a.py:1, b.py:1
+m.py:two => b.py:1
+
+#### 기본 함수 이름인 자식의 메서드
+== a.py
+class Tmpl:
+    def run(self):
+        self.step()
+class Sub1(Tmpl):
+    def step(self): pass
+class Sub2(Tmpl):
+    def step(self): pass
+== 기대
+a.py:run => a.py:5, a.py:7

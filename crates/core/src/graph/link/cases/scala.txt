@@ -426,3 +426,51 @@ class D {
 }
 == 기대
 a.scala:g => a.scala:2
+
+#### 블록마다 적은 함수
+== a.scala
+object T {
+  def test(n: String)(body: => Any): Unit = {}
+  def parse(s: String, f: Int => Int): Int = 0
+  val tests = {
+    test("a") {
+      def p(x: Int) = 1
+      def viaA() = p(1)
+    }
+    test("b") {
+      def q() = 3
+      def p(x: Int) = 2
+      def viaB() = p(1)
+    }
+  }
+}
+== 기대
+a.scala:viaA => a.scala:6
+a.scala:viaB => a.scala:11
+
+#### 패키지 객체
+== lib/package.scala
+package object lib {
+  type P[+T] = Run[T]
+  def P[T](t: P[T]): P[T] = t
+  def Q[T](t: P[T]): P[T] = t
+  class Run[+T]
+}
+== app/A.scala
+package app
+import lib._
+object A {
+  def a: P[Int] = P( null )
+  def b: P[Int] = Q( null )
+}
+== app/B.scala
+package app
+object B {
+  def c = lib.Q( null )
+  def d = { import lib.Q; Q(null) }
+}
+== 기대
+app/A.scala:a => lib/package.scala:3
+app/A.scala:b => lib/package.scala:4
+app/B.scala:c => lib/package.scala:4
+app/B.scala:d => lib/package.scala:4

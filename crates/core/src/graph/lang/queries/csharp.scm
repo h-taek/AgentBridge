@@ -54,3 +54,9 @@
 (invocation_expression function: (member_access_expression expression: ["this" "base"] @recv name: (generic_name (identifier) @call)))
 (receiver_parameter type: (_) @type name: (identifier) @var)
 (invocation_expression function: (invocation_expression) arguments: (argument_list) @call.result)
+(class_declaration (parameter_list (parameter type: (_) @type name: (identifier) @field)))
+(struct_declaration (parameter_list (parameter type: (_) @type name: (identifier) @field)))
+(conditional_access_expression condition: (_) @recv (invocation_expression function: (member_binding_expression name: (generic_name (identifier) @call))))
+(delegate_declaration name: (identifier) @name) @def.type
+(assignment_expression left: (member_access_expression expression: (_) @store.of name: (identifier) @store) right: (_) @store.value)
+(object_creation_expression type: (_) @store.of initializer: (initializer_expression (assignment_expression left: (identifier) @store right: (_) @store.value)))

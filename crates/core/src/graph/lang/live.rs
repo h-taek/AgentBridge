@@ -58,13 +58,13 @@ pub(super) fn reaching(r: &Resolver, v: usize, at: Option<usize>) -> (Vec<usize>
             .filter(|i| shape.all[r.sets[*i].node].func == func)
             .collect();
         if !own.is_empty() {
-            let (kept, passed) = within(r, &own, func, true, at);
+            let (kept, passed) = within(r, &own, func, true, at, &var.name);
             if !passed {
                 return (kept, false);
             }
         }
     }
-    within(r, &var.sets, var.func, var.param, at)
+    within(r, &var.sets, var.func, var.param, at, &var.name)
 }
 
 /// 함수 `func`의 변수에 넣은 대입 `sets` 가운데 살아 있는 것.
@@ -74,6 +74,7 @@ fn within(
     func: usize,
     param: bool,
     at: Option<usize>,
+    name: &str,
 ) -> (Vec<usize>, bool) {
     let shape = r.shape;
     let mut walk = Live {
@@ -85,7 +86,9 @@ fn within(
     for i in sets {
         let node = r.sets[*i].node;
         if shape.all[node].func != func {
-            inside.push(*i);
+            if !r.copied(shape.all[node].func, func, name) {
+                inside.push(*i);
+            }
         } else if param && r.is_default(node) {
             // 매개변수의 기본값은 넘긴 값을 덮지 않는다.
             kept.insert(*i);
@@ -223,9 +226,19 @@ impl<'t> Live<'_, '_, 't> {
             let mut e = self.sequence(self.children(x), past);
             e.live.append(&mut e.jumped);
             // 한 번도 돌지 않을 수 있다. 머리에서 넣은 값은 늘 들어간다.
-            e.kills = self
-                .sequence(self.children(x).filter(|c| !shape.is_arm(*c)), past)
-                .kills;
+            // `do … while`은 한 번은 돈다.
+            let once = shape.runs_once(x) && {
+                let node = shape.all[x].node;
+                let body = &self.r.src[node.byte_range()];
+                !["break", "continue", "goto"]
+                    .iter()
+                    .any(|w| body.windows(w.len()).any(|b| b == w.as_bytes()))
+            };
+            if !once {
+                e.kills = self
+                    .sequence(self.children(x).filter(|c| !shape.is_arm(*c)), past)
+                    .kills;
+            }
             return e;
         }
         if shape.is_try(x) {

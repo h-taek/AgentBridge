@@ -419,3 +419,68 @@ a.kt:mul => a.kt:7
 a.kt:has => a.kt:3
 a.kt:non ->
 a.kt:nul ->
+
+#### it을 쓰지 않는 람다
+== a.kt
+class P
+fun P.check(message: String, validator: (Int) -> Boolean): Int = 1
+fun P.check(lazy: (Int) -> String, validator: (Int) -> Boolean): Int = 2
+fun P.o1(v: (Int) -> Boolean) = check({ "m" }, v)
+fun P.o2(v: (Int) -> Boolean) = check("m", v)
+fun o3(p: P, v: (Int) -> Boolean) = p.check({ "m" }, v)
+== 기대
+a.kt:o1 => a.kt:3
+a.kt:o2 => a.kt:2
+a.kt:o3 => a.kt:3
+
+#### 필드와 이름이 같은 바깥 함수
+== b.kt
+fun handler() {}
+class KBox(val handler: () -> Unit) {
+    fun fire() { handler() }
+}
+== 기대
+b.kt:fire =>
+
+#### 필드에 넣은 함수
+== a.kt
+class Ops { lateinit var read: () -> Unit }
+fun doRead() {}
+fun setup(o: Ops) { o.read = ::doRead }
+fun use(o: Ops) { o.read() }
+== 기대
+a.kt:use => a.kt:2
+
+#### 형 매개변수가 있는 별칭
+== a.kt
+package lib
+class OW<A> { fun member(): Int = 1 }
+class OW2<A, B> { fun member2(): Int = 1 }
+class Other { fun member(): Int = 1; fun member2(): Int = 1 }
+typealias G1<E> = OW<E>
+typealias G2<E> = OW<E?>
+typealias G3<E, V> = OW2<E, V>
+typealias Chain = G1<String>
+fun u1(a: G1<String>) { a.member() }
+fun u2(a: G2<String>) { a.member() }
+fun u3(a: G3<String, Int>) { a.member2() }
+fun u5(a: Chain) { a.member() }
+== 기대
+a.kt:u1 => a.kt:2
+a.kt:u2 => a.kt:2
+a.kt:u3 => a.kt:3
+a.kt:u5 => a.kt:2
+
+#### 자기 초기값 안의 이름은 바깥 함수다
+== a.kt
+interface S { fun <A> saga(a: () -> A, c: (A) -> Unit): A }
+typealias Saga<A> = S.() -> A
+fun <A> saga(block: S.() -> A): Saga<A> = block
+fun <A> Saga<A>.invoke(): A = TODO()
+fun t() {
+  val saga = saga {
+    val z = saga({ 1 }) { print(it) }
+  }
+}
+== 기대
+a.kt:t => a.kt:1, a.kt:3

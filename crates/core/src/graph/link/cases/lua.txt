@@ -274,3 +274,55 @@ local function g4() y(1) end
 m.lua:go => ctx.lua:4
 m.lua:g2 => ctx.lua:6
 m.lua:g4 => ctx.lua:6
+
+#### 맞바꾸기
+== a.lua
+local function f() end
+local function g() end
+local function call() local a,b=f,g; a,b=b,a; b() end
+== 기대
+a.lua:call => a.lua:1
+
+#### cls 매개변수
+== a.lua
+local cls={}
+function cls.hit() end
+local B={}
+function B.hit() end
+local function f(cls) cls.hit() end
+local function call() f(B) end
+== 기대
+a.lua:f => a.lua:4
+
+#### self 매개변수
+== a.lua
+local self={}
+function self.hit() end
+local B={}
+function B.hit() end
+local function f(self) self.hit() end
+local function call() f(B) end
+== 기대
+a.lua:f => a.lua:4
+
+#### 이름 없는 함수를 내놓는 모듈
+== a.lua
+local m=require("m")
+local function run() m() end
+== m.lua
+return function() end
+== 기대
+a.lua:run => m.lua:1
+
+#### 앞 함수의 매개변수와 이름이 같은 지역 함수
+== a.lua
+local function helper() end
+local function shadow(helper)
+  helper()
+end
+local function loc()
+  local helper = function() end
+  helper()
+end
+== 기대
+a.lua:loc => a.lua:6

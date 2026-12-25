@@ -155,3 +155,24 @@ int go(B& b) { return b.n(); }
 a.h: !> a.h:1
 a.h:B !> a.h:1
 a.h:go => a.h:7
+
+#### 매크로가 버린 인자와 글자 속 이름
+== a.c
+#define FIRST(a,b) a
+#define DROP(x) "x"
+void f(void){}
+void g(void){}
+void call(void){FIRST(f(),g());}
+void str(void){(void)DROP(f());}
+== 기대
+a.c:call => a.c:1, a.c:3
+a.c:str => a.c:2
+
+#### 차례로 채운 구조체
+== a.c
+void f(void){}
+struct S {void (*cb)(void);};
+struct S s={f};
+void call(void){s.cb();}
+== 기대
+a.c:call => a.c:1

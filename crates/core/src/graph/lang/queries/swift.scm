@@ -18,7 +18,7 @@
 (parameter external_name: (simple_identifier) @label name: (simple_identifier))
 (parameter !external_name name: (simple_identifier) @label)
 (function_declaration (parameter) @optional . default_value: (_))
-(protocol_function_declaration name: (simple_identifier) . name: (_) @returns)
+(protocol_function_declaration name: [(user_type) (optional_type) (array_type) (dictionary_type) (tuple_type) (opaque_type) (existential_type) (function_type) (protocol_composition_type)] @returns)
 (if_statement bound_identifier: (simple_identifier) @var . condition: (_) @value.inner)
 (guard_statement bound_identifier: (simple_identifier) @var . condition: (_) @value.inner)
 (for_statement item: (pattern bound_identifier: (simple_identifier) @var) collection: (_) @value.each)
@@ -44,3 +44,4 @@
 (function_declaration name: (custom_operator) @name) @def.function
 ((function_declaration (modifiers) @static name: (simple_identifier) @name) @def.function (#match? @static "(^|\\s)(static|class)(\\s|$)"))
 ((protocol_function_declaration (modifiers) @static name: (simple_identifier) @name) @def.function (#match? @static "(^|\\s)static(\\s|$)"))
+(assignment target: (directly_assignable_expression (navigation_expression target: (_) @store.of suffix: (navigation_suffix suffix: (simple_identifier) @store))) result: (_) @store.value)

@@ -4,6 +4,9 @@ use tree_sitter::Node;
 
 use super::{Import, Imports};
 
+/// 이름으로 적은 Dart의 `part of`.
+pub(in crate::graph) const PART_OF: &str = "part of";
+
 pub(super) fn read(how: Imports, n: Node, src: &[u8], out: &mut Vec<Import>) {
     let r = Reader {
         src,
@@ -100,8 +103,23 @@ impl<'s> Reader<'s> {
     }
 
     fn dart(&self, n: Node, out: &mut Vec<Import>) {
-        let t = self.text(n);
-        let Some(path) = quoted(t) else { return };
+        // 길면 `show` 앞뒤에서 줄을 나눈다.
+        let t = self
+            .text(n)
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ");
+        let t = t.as_str();
+        let Some(path) = quoted(t) else {
+            // `part of demo;`는 이 파일을 `part`로 적은 파일을 가리킨다. 이을 때 찾는다.
+            if t.starts_with("part of") {
+                out.push(Import {
+                    public: true,
+                    ..self.open(PART_OF.to_owned())
+                });
+            }
+            return;
+        };
         // 나눠 적은 파일(`part`)은 서로의 것이 다 보인다.
         let public = !t.starts_with("import");
         let after = |word: &str| -> Vec<String> {

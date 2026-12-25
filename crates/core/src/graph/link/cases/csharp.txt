@@ -517,3 +517,165 @@ class C {
 == 기대
 a.cs:a => a.cs:2
 a.cs:b => a.cs:5
+
+#### 몸통 없는 오버로드
+== a.cs
+abstract class Out {
+  public abstract void Emit(int b);
+  public void Emit(string s, int n) { }
+}
+class User { void A(Out o) { o.Emit(1); } }
+== 기대
+a.cs:A => a.cs:2
+
+#### 필드에 넣은 함수
+== a.cs
+class Ops { public System.Action Read; }
+class U {
+  static void DoRead() {}
+  void Setup(Ops o) { o.Read = DoRead; }
+  void Use(Ops o) { o.Read(); }
+}
+== 기대
+a.cs:Use => a.cs:3
+
+#### neonC2 csharp 확장 함수를 클래스 이름으로 부르기
+== App.cs
+namespace Demo;
+public class Item { }
+public static class ItemExt {
+    public static void Run(this Item a) { }
+    public static void Run(this Item a, int n) { }
+}
+public class Caller {
+    public void S(Item a) { ItemExt.Run(a); }
+    public void S2(Item a) { ItemExt.Run(a, 1); }
+    public void I(Item a) { a.Run(); }
+    public void I2(Item a) { a.Run(1); }
+}
+== 기대
+App.cs:S => App.cs:4
+App.cs:S2 => App.cs:5
+App.cs:I => App.cs:4
+App.cs:I2 => App.cs:5
+
+#### neonC3 csharp 연산자의 두 인자
+== App.cs
+namespace Demo;
+public class Vec {
+    public static Vec operator +(Vec a, int n) => a;
+    public static Vec operator +(int n, Vec b) => b;
+    public static Vec operator +(Vec a, Vec b) => b;
+    public static Vec operator -(Vec a) => a;
+    public static Vec operator -(Vec a, Vec b) => a;
+}
+public class Test {
+    public void Go(Vec v) { var r = v + 1; }
+    public void Two(Vec v, Vec w) { var r = v + w; }
+    public void Neg(Vec v) { var r = -v; }
+    public void Sub(Vec v, Vec w) { var r = v - w; }
+}
+== 기대
+App.cs:Go => App.cs:3
+App.cs:Two => App.cs:5
+App.cs:Neg => App.cs:6
+App.cs:Sub => App.cs:7
+
+#### neonC4 csharp object 인자는 부모의 것
+== App.cs
+namespace App;
+public class Base {
+    public virtual void Work(object x) { }
+}
+public class Derived : Base {
+    public void Work(string x) { }
+}
+public class Test {
+    public void Call(Derived d, object o) { d.Work(o); }
+}
+== 기대
+App.cs:Call => App.cs:3
+
+#### neonC5 csharp 인터페이스 이름을 적은 구현
+== App.cs
+namespace Demo;
+public interface IInit {
+    void Init(int x);
+}
+public class Target : IInit {
+    void IInit.Init(int x) {}
+    internal void Init(int x) {}
+}
+public class Use {
+    public void OnClass(Target t) { t.Init(1); }
+    public void OnFace(IInit t) { t.Init(1); }
+}
+== 기대
+App.cs:OnClass => App.cs:7
+App.cs:OnFace => App.cs:3
+
+#### neonC6 csharp nameof는 부르지 않는다
+== App.cs
+namespace Demo;
+public class A {
+    public void Target() {}
+    public string GetName() { return nameof(Target); }
+}
+== 기대
+App.cs:GetName ->
+
+#### neonI1 csharp 형 인자 수만 다른 타입
+== Box.cs
+namespace Demo;
+public class Box { public void Open() {} }
+== BoxT.cs
+namespace Demo;
+public class Box<T> : Box { public void OpenT() {} }
+== sub/Use.cs
+using Demo;
+namespace App;
+public class Use {
+    public void One() { var b = new Box(); b.Open(); }
+    public void Two() { var bt = new Box<int>(); bt.OpenT(); }
+    public void P(Box b) { b.Open(); }
+    public void Q(Box<int> b) { b.OpenT(); }
+}
+== 기대
+sub/Use.cs:One => Box.cs:2
+sub/Use.cs:Two => BoxT.cs:2
+sub/Use.cs:P => Box.cs:2
+sub/Use.cs:Q => BoxT.cs:2
+
+#### neonI2 csharp 부모의 private 안쪽 타입
+== Lib.cs
+namespace N;
+public class Logger { public void Log() {} }
+== Base.cs
+namespace N;
+public class Base { private class Logger { public void Log() {} } }
+== T.cs
+namespace N;
+public class T : Base {
+    private readonly Logger logger;
+    void Go() { logger.Log(); }
+}
+== 기대
+T.cs:Go => Lib.cs:2
+
+#### neonI8 csharp 클래스 머리의 매개변수
+== A.cs
+namespace D;
+public class Repo { public void Save() {} public T Load<T>() { return default; } }
+public class Other { public void Save() {} public T Load<T>() { return default; } }
+public class Service(Repo repo) {
+    public void Go() { repo.Save(); }
+    public void Maybe(Repo? m) { m?.Load<int>(); }
+}
+delegate void Handler(Repo r);
+public class Use {
+    void On(Handler h) {}
+    void Go() { On(r => r.Save()); }
+}
+== 기대
+A.cs:Go => A.cs:10, A.cs:2
+A.cs:Maybe => A.cs:2

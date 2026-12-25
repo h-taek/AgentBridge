@@ -229,6 +229,95 @@ pub fn is_builtin(family: &str, name: &str) -> bool {
     BY_FAMILY.get(family).is_some_and(|s| s.contains(name))
 }
 
+/// 어떤 객체에나 원래 있는 메서드.
+pub fn on_all(family: &str, name: &str) -> bool {
+    match family {
+        "python" => name.starts_with("__"),
+        "js" => matches!(
+            name,
+            "toString" | "valueOf" | "hasOwnProperty" | "isPrototypeOf" | "toLocaleString"
+        ),
+        "php" => false,
+        // Ruby의 Object와 Kernel
+        "ruby" => matches!(
+            name,
+            "abort"
+                | "at_exit"
+                | "binding"
+                | "caller"
+                | "catch"
+                | "class"
+                | "clone"
+                | "define_singleton_method"
+                | "display"
+                | "dup"
+                | "enum_for"
+                | "eval"
+                | "exec"
+                | "exit"
+                | "extend"
+                | "fail"
+                | "fork"
+                | "format"
+                | "freeze"
+                | "frozen?"
+                | "gets"
+                | "hash"
+                | "inspect"
+                | "instance_eval"
+                | "instance_exec"
+                | "instance_of?"
+                | "instance_variable_get"
+                | "instance_variable_set"
+                | "is_a?"
+                | "itself"
+                | "kind_of?"
+                | "lambda"
+                | "load"
+                | "loop"
+                | "method"
+                | "methods"
+                | "nil?"
+                | "object_id"
+                | "open"
+                | "p"
+                | "pp"
+                | "print"
+                | "printf"
+                | "proc"
+                | "public_send"
+                | "putc"
+                | "puts"
+                | "raise"
+                | "rand"
+                | "readline"
+                | "readlines"
+                | "require"
+                | "require_relative"
+                | "respond_to?"
+                | "select"
+                | "send"
+                | "singleton_class"
+                | "sleep"
+                | "spawn"
+                | "sprintf"
+                | "srand"
+                | "syscall"
+                | "system"
+                | "tap"
+                | "test"
+                | "then"
+                | "throw"
+                | "to_enum"
+                | "to_s"
+                | "trap"
+                | "warn"
+                | "yield_self"
+        ),
+        _ => is_builtin(family, name),
+    }
+}
+
 /// 안의 것을 바로 쓸 수 있는 껍질. 이름이 같은 우리 타입이 있으면 그것이 먼저다.
 pub fn derefs(family: &str, name: &str) -> bool {
     match family {
@@ -357,10 +446,10 @@ pub fn prim(name: &str) -> Option<Prim> {
         "#b" | "bool" | "boolean" | "Boolean" | "Bool" | "BOOL" => Prim::Bool,
         "#n" | "int" | "Int" | "Integer" | "long" | "Long" | "short" | "Short" | "byte"
         | "Byte" | "float" | "Float" | "double" | "Double" | "decimal" | "Decimal" | "number"
-        | "Number" | "num" | "char" | "Char" | "NSInteger" | "NSUInteger" | "CGFloat"
-        | "size_t" | "usize" | "isize" | "u8" | "u16" | "u32" | "u64" | "u128" | "i8" | "i16"
-        | "i32" | "i64" | "i128" | "f32" | "f64" | "uint" | "ULong" | "UInt" | "UByte"
-        | "UShort" => Prim::Num,
+        | "Number" | "num" | "char" | "Char" | "wchar_t" | "NSInteger" | "NSUInteger"
+        | "CGFloat" | "size_t" | "usize" | "isize" | "u8" | "u16" | "u32" | "u64" | "u128"
+        | "i8" | "i16" | "i32" | "i64" | "i128" | "f32" | "f64" | "uint" | "ULong" | "UInt"
+        | "UByte" | "UShort" => Prim::Num,
         n if n
             .strip_prefix("uint")
             .or_else(|| n.strip_prefix("int"))

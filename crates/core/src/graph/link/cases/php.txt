@@ -283,3 +283,53 @@ class Note extends P {
 == 기대
 helpers.php:note => Note.php:3, Note.php:5
 helpers.php:info => Note.php:3, Note.php:5, helpers.php:3
+
+#### neonC8 php 클로저의 변수는 따로다
+== app.php
+<?php
+class A { public function ping() {} }
+class B { public function ping() {} }
+class C { public function __construct() {} }
+function make(): B { return $b; }
+function run() { $x = new A(); $f = function () { $x = make(); }; $x->ping(); }
+function val() { $x = new A(); $f = function () use ($x) { $x->ping(); }; }
+function arrow() { $x = new A(); $f = fn() => $x->ping(); }
+function refs() { $x = new A(); $f = function () use (&$x) { $x = make(); }; $f(); $x->ping(); }
+== 기대
+app.php:run => app.php:2, app.php:5
+app.php:val => app.php:2
+app.php:arrow => app.php:2
+app.php:refs => app.php:2, app.php:3, app.php:5
+
+#### neonC9 php 이름공간을 붙인 new
+== Lib.php
+<?php
+namespace Foo;
+class Box {
+    public function open() {}
+}
+function Box() {}
+== App.php
+<?php
+namespace App;
+function go() {
+    $b = new \Foo\Box();
+    $b->open();
+}
+== 기대
+App.php:go => Lib.php:3, Lib.php:4
+
+#### neonI8 php 이름 없는 클래스
+== a.php
+<?php
+class Alpha { function up() {} }
+class Other { function up() {} function own() {} }
+function go() {
+    $c = new class extends Alpha {
+        function own() {}
+    };
+    $c->up();
+    $c->own();
+}
+== 기대
+a.php:go => a.php:2, a.php:6

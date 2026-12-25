@@ -350,3 +350,80 @@ a.dart:plus => a.dart:1
 a.dart:idx => a.dart:2
 a.dart:put => a.dart:3
 a.dart:non ->
+
+#### 필드와 이름이 같은 바깥 함수
+== a.dart
+void handler() {}
+class DBox {
+  void Function() handler = () {};
+  void fire() { handler(); }
+}
+== 기대
+a.dart:fire =>
+
+#### 필드에 넣은 함수
+== a.dart
+class Ops { late void Function() read; }
+void doRead() {}
+void setup(Ops o) { o.read = doRead; }
+void use(Ops o) { o.read(); }
+== 기대
+a.dart:use => a.dart:2
+
+#### neonI8 dart 형 인자를 붙인 const와 new
+== lib/a.dart
+class Box<T> {
+  const Box();
+  void a() {}
+  void b() {}
+}
+class Other { void a() {} void b() {} }
+void go() { final x = const Box<int>(); x..a()..b(); }
+void go2() { final x = new Box<int>(); x.a(); }
+== 기대
+lib/a.dart:go +> lib/a.dart:3, lib/a.dart:4
+lib/a.dart:go2 +> lib/a.dart:3
+
+#### neonI8 dart 목록에 덧붙인 함수
+== lib/a.dart
+class P {}
+extension Many on Iterable<P> { void choose() {} }
+class Other { void choose() {} }
+void go(P p) { [p, p].choose(); }
+== 기대
+lib/a.dart:go => lib/a.dart:2
+
+#### neonC10 dart 줄을 나눈 show
+== pubspec.yaml
+name: demo
+== lib/a.dart
+class Kept {}
+class Clash { void go() {} }
+== lib/b.dart
+class Clash { void go() {} }
+== lib/main.dart
+import 'a.dart'
+    show
+        Kept;
+import 'b.dart';
+void test() { final c = Clash(); c.go(); }
+== 기대
+lib/main.dart:test => lib/b.dart:1
+
+#### neonI7 dart 이름으로 적은 part of
+== pubspec.yaml
+name: demo
+== lib/lib.dart
+library demo;
+import 'dep.dart';
+part 'src/part_a.dart';
+class MainClass { void mainMethod() {} void _priv() {} }
+== lib/dep.dart
+class Dep { void depMethod() {} }
+== lib/src/part_a.dart
+part of demo;
+class PartClass {
+  void go(MainClass m, Dep d) { m.mainMethod(); m._priv(); d.depMethod(); }
+}
+== 기대
+lib/src/part_a.dart:go => lib/dep.dart:1, lib/lib.dart:4

@@ -61,3 +61,8 @@
 (top_level_variable_declaration type: (_) @type (_ (initialized_identifier name: (identifier) @var value: (_)? @value)))
 (enum_entry name: (identifier) @field.case)
 (call_expression function: (call_expression) arguments: (arguments) @call.result)
+(const_object_expression type: (type . (type_identifier) @call . (type_arguments) .))
+(const_object_expression type: (type . (type_identifier) @recv . (type_identifier) @call . (type_arguments) .))
+(new_expression type: (type . (type_identifier) @call . (type_arguments) .))
+(new_expression type: (type . (type_identifier) @recv . (type_identifier) @call . (type_arguments) .))
+(assignment_expression left: (assignable_expression object: (_) @store.of property: (identifier) @store) right: (_) @store.value)

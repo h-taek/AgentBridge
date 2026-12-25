@@ -4,12 +4,21 @@ use std::collections::HashSet;
 
 use tree_sitter::Node;
 
+use super::flow::split_top;
 use crate::graph::builtins::macro_keeps;
 
 /// 규칙마다 받은 코드를 모두 쓰면 참, 하나도 쓰지 않으면 거짓이다. 섞였거나 다른 매크로에 넘기면 모른다.
-pub(super) fn keeps(def: Node, src: &[u8]) -> Option<bool> {
+pub(super) fn keeps(def: Node, src: &[u8]) -> (Option<bool>, Arms) {
+    let mut arms = Vec::new();
+    let all = whole(def, src, &mut arms);
+    (all, arms)
+}
+
+/// 규칙 전체가 받은 코드를 쓰는가. `arms`에는 인자를 쉼표로만 나눈 규칙을 적는다. 다른 규칙이 있으면 비운다.
+fn whole(def: Node, src: &[u8], arms: &mut Arms) -> Option<bool> {
     let text = |n: Node| n.utf8_text(src).unwrap_or_default().to_owned();
     let mut out: Option<bool> = None;
+    let (mut plain, mut mixed) = (true, false);
     let mut walk = def.walk();
     for rule in def
         .named_children(&mut walk)
@@ -19,6 +28,7 @@ pub(super) fn keeps(def: Node, src: &[u8]) -> Option<bool> {
             rule.child_by_field_name("left"),
             rule.child_by_field_name("right"),
         ) else {
+            arms.clear();
             return None;
         };
         let mut taken = HashSet::new();
@@ -27,31 +37,68 @@ pub(super) fn keeps(def: Node, src: &[u8]) -> Option<bool> {
         if taken.is_empty() {
             continue;
         }
-        let (mut used, mut vague) = (HashSet::new(), false);
+        let (mut used, mut vague) = (HashSet::new(), HashSet::new());
         written(right, &text, Some(true), &mut used, &mut vague);
-        if vague {
-            return None;
+        let list = text(left);
+        let list = list.trim();
+        let list = list
+            .get(1..list.len().max(2) - 1)
+            .unwrap_or("")
+            .trim()
+            .trim_end_matches("$(,)?")
+            .trim();
+        let each: Option<Vec<Option<bool>>> = split_top(list, ',')
+            .into_iter()
+            .map(|p| {
+                let (name, kind) = p.split_once(':')?;
+                let word = |s: &str| s.chars().all(|c| c.is_alphanumeric() || c == '_');
+                let one = name.strip_prefix('$').is_some_and(word) && word(kind.trim());
+                one.then(|| match (used.contains(name), vague.contains(name)) {
+                    (true, _) => Some(true),
+                    (_, true) => None,
+                    _ => Some(false),
+                })
+            })
+            .collect();
+        match each {
+            Some(each) => arms.push((each.len(), each)),
+            None => plain = false,
+        }
+        if !vague.is_empty() {
+            mixed = true;
+            continue;
         }
         let kept = taken.iter().filter(|n| used.contains(*n)).count();
         let one = match kept {
             0 => false,
             n if n == taken.len() => true,
-            _ => return None,
+            _ => {
+                mixed = true;
+                continue;
+            }
         };
-        if out.is_some_and(|o| o != one) {
-            return None;
-        }
+        mixed |= out.is_some_and(|o| o != one);
         out = Some(one);
     }
-    out
+    if !plain {
+        arms.clear();
+    }
+    out.filter(|_| !mixed)
 }
 
-/// 항목 자리에 적은 매크로가 감싼 것이 그대로 Rust 항목이면, 감싼 글자만 같은 길이의 빈칸으로 지운다. 지울 것이 없으면 `None`이다. 둘째는 지운 매크로의 이름과 줄이다.
+/// 안을 펼쳐 읽은 매크로.
+pub(super) struct Opened {
+    pub name: String,
+    pub line: usize,
+    pub inside: std::ops::Range<usize>,
+}
+
+/// 항목 자리에 적은 매크로가 감싼 것이 그대로 Rust 항목이면, 감싼 글자만 같은 길이의 빈칸으로 지운다. 지울 것이 없으면 `None`이다.
 pub(super) fn open(
     root: Node,
     src: &str,
     parse: &dyn Fn(&str) -> Option<tree_sitter::Tree>,
-) -> Option<(String, Vec<(String, usize)>)> {
+) -> Option<(String, Vec<Opened>)> {
     let mut out = src.as_bytes().to_vec();
     let mut found = Vec::new();
     let mut queue = vec![root];
@@ -105,7 +152,11 @@ pub(super) fn open(
                             .and_then(|m| m.child_by_field_name("macro"))
                             .and_then(|n| n.utf8_text(src.as_bytes()).ok())
                             .map(|n| n.rsplit(':').next().unwrap_or(n).to_owned());
-                        found.push((name.unwrap_or_default(), c.start_position().row + 1));
+                        found.push(Opened {
+                            name: name.unwrap_or_default(),
+                            line: c.start_position().row + 1,
+                            inside,
+                        });
                     }
                 }
                 _ => {}
@@ -118,26 +169,69 @@ pub(super) fn open(
     Some((String::from_utf8(out).ok()?, found))
 }
 
+/// 받는 인자의 수와, 인자마다 그 코드를 쓰는가.
+pub(super) type Arms = Vec<(usize, Vec<Option<bool>>)>;
+
 /// C의 `#define F(x) …`가 받은 코드를 쓰는가. 하나도 쓰지 않으면 거짓이다.
-pub(super) fn uses(def: Node, src: &[u8]) -> Option<bool> {
+pub(super) fn uses(def: Node, src: &[u8]) -> (Option<bool>, Arms) {
     let text = |n: Node| n.utf8_text(src).unwrap_or_default();
-    let list = def.child_by_field_name("parameters")?;
+    let Some(list) = def.child_by_field_name("parameters") else {
+        return (None, Vec::new());
+    };
     let body = def.child_by_field_name("value").map_or("", text);
     let mut walk = list.walk();
     let mut names: Vec<&str> = list.named_children(&mut walk).map(text).collect();
-    if text(list).contains("...") {
+    let open = text(list).contains("...");
+    if open {
         names.push("__VA_ARGS__");
     }
-    let word = |c: char| c.is_alphanumeric() || c == '_';
-    // `#x`는 코드를 글자로 바꿀 뿐이다.
-    let used = body.match_indices(word).any(|(i, _)| {
-        let start = i == 0 || !body[..i].ends_with(word);
-        let w = body[i..].split(|c| !word(c)).next().unwrap_or("");
-        let before = body[..i].trim_end();
-        let sharp = before.ends_with('#') && !before.ends_with("##");
-        start && names.contains(&w) && !sharp
-    });
-    (!names.is_empty()).then_some(used)
+    let mut used: HashSet<&str> = HashSet::new();
+    let (mut at, mut sharp) = (0, false);
+    while let Some(c) = body[at..].chars().next() {
+        let rest = &body[at..];
+        let size = if c.is_alphanumeric() || c == '_' {
+            let end = rest.find(|c: char| !(c.is_alphanumeric() || c == '_'));
+            let word = &rest[..end.unwrap_or(rest.len())];
+            // `#x`는 코드를 글자로 바꿀 뿐이다.
+            if !sharp {
+                used.insert(word);
+            }
+            word.len()
+        } else if matches!(c, '"' | '\'') {
+            quoted(rest, c)
+        } else if rest.starts_with("##") {
+            2
+        } else {
+            c.len_utf8()
+        };
+        if !c.is_whitespace() {
+            sharp = c == '#' && size == 1;
+        }
+        at += size;
+    }
+    let each: Vec<Option<bool>> = names.iter().map(|n| Some(used.contains(n))).collect();
+    let any = (!names.is_empty()).then(|| each.contains(&Some(true)));
+    let arms = if open {
+        Vec::new()
+    } else {
+        vec![(each.len(), each)]
+    };
+    (any, arms)
+}
+
+/// 따옴표로 시작하는 글자의 길이.
+fn quoted(s: &str, mark: char) -> usize {
+    let mut skip = false;
+    for (i, c) in s.char_indices().skip(1) {
+        if skip {
+            skip = false;
+        } else if c == '\\' {
+            skip = true;
+        } else if c == mark {
+            return i + 1;
+        }
+    }
+    s.len()
 }
 
 /// 코드가 올 수 있는 이름들.
@@ -165,7 +259,7 @@ fn written(
     text: &impl Fn(Node) -> String,
     how: Option<bool>,
     used: &mut HashSet<String>,
-    vague: &mut bool,
+    vague: &mut HashSet<String>,
 ) {
     for i in 0..n.child_count() {
         let Some(c) = n.child(i) else { continue };
@@ -175,7 +269,9 @@ fn written(
                     used.insert(text(c));
                 }
                 Some(false) => {}
-                None => *vague = true,
+                None => {
+                    vague.insert(text(c));
+                }
             }
             continue;
         }

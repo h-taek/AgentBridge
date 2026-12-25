@@ -320,3 +320,41 @@ func t() { cmp(g, g) }
 == 기대
 a.go:cmp !> a.go:4
 a.go:t +> a.go:4
+
+#### 맞바꾸기
+== a.go
+package p
+func f(){}
+func g(){}
+func call(){a,b:=f,g; a,b=b,a;b()}
+== 기대
+a.go:call => a.go:2
+
+#### 필드에 넣은 함수
+== go.mod
+module a
+== a.go
+package a
+type Ops struct {
+	read  func()
+	write func()
+	multi func()
+}
+func doRead()  {}
+func doWrite() {}
+func m1()      {}
+func m2()      {}
+func setup() *Ops {
+	o := &Ops{read: doRead}
+	o.write = doWrite
+	o.multi = m1
+	o.multi = m2
+	return o
+}
+func use(o *Ops) {
+	o.read()
+	o.write()
+	o.multi()
+}
+== 기대
+a.go:use => a.go:7, a.go:8

@@ -16,6 +16,7 @@
 (instance_expression (generic_type type: (type_identifier) @call))
 (import_declaration) @import
 (package_clause name: (_) @package)
+(package_object name: (_) @package)
 
 ; 값의 흐름
 (val_definition pattern: (identifier) @var type: (_)? @type value: (_) @value)

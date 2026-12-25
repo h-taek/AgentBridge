@@ -32,3 +32,4 @@
 (revert_statement error: (expression (member_expression object: (_) @recv property: (identifier) @call)))
 (call_expression function: (expression (struct_expression type: (expression (member_expression object: (_) @recv property: (identifier) @call)))))
 (call_expression function: (expression (struct_expression type: (expression (new_expression name: (type_name (user_defined_type (identifier) @call)))))))
+(assignment_expression left: (expression (identifier) @assign) right: (_) @value)

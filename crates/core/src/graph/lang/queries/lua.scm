@@ -24,3 +24,4 @@
 (function_call name: (bracket_index_expression table: (_) @recv field: (string content: (string_content) @call)))
 ((function_call name: (identifier) @field arguments: (arguments . (identifier) @field.of . (_) @value)) (#eq? @field "setmetatable"))
 (function_call name: (function_call) arguments: (arguments) @call.result)
+(chunk (return_statement (expression_list . (function_definition) @def.function .)))

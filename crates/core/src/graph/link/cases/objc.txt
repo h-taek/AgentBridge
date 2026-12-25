@@ -446,3 +446,21 @@ D.m:c => D.h:2
 D.m:d => D.m:3
 D.m:a => D.m:6
 D.m:b => D.h:2
+
+#### neonC11 objc 인자 없는 셀렉터
+== a.m
+@interface Helper : NSObject
+- (void)run:(int)x;
+- (void)stop;
+@end
+@implementation Helper
+- (void)run:(int)x {}
+- (void)stop {}
+@end
+@implementation Client
+- (void)go:(Helper *)h { [h run]; }
+- (void)ok:(Helper *)h { [h run:1]; [h stop]; }
+@end
+== 기대
+a.m:go =>
+a.m:ok => a.m:6, a.m:7

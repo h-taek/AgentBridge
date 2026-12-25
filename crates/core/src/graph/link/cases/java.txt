@@ -287,3 +287,38 @@ class T {
 == 기대
 a.java:f => a.java:1
 a.java:g => a.java:3
+
+#### 몸통 없는 오버로드
+== Out.java
+abstract class Out {
+  abstract void write(int b);
+  void write(byte[] bs) { for (byte b : bs) write(b); }
+  void two(String s, int n) { write(n); }
+}
+interface Sink {
+  void put(String s);
+  default void put(String s, int n) { put(s); }
+}
+class User {
+  void a(Out o) { o.write(1); }
+  void b(Sink k) { k.put("a"); }
+  void c(Sink k) { k.put("a", 1); }
+}
+== 기대
+Out.java:two => Out.java:2
+Out.java:write => Out.java:2
+Out.java:put => Out.java:7
+Out.java:a => Out.java:2
+Out.java:b => Out.java:7
+Out.java:c => Out.java:8
+
+#### 더 좁은 오버로드
+== a.java
+class Animal {} class Dog extends Animal {} class Puppy extends Dog {}
+class Over {
+  void take(Animal a) {}
+  void take(Dog a) {}
+  void go(Puppy p) { take(p); }
+}
+== 기대
+a.java:go => a.java:4

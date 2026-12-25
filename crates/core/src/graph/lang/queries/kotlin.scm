@@ -40,7 +40,7 @@
 (property_declaration (multi_variable_declaration (variable_declaration . (identifier) @var.part)) . (_) @value)
 (lambda_parameters (multi_variable_declaration (variable_declaration . (identifier) @param.part)))
 (lambda_parameters (variable_declaration . (identifier) @param . (_) @type))
-(type_alias type: (identifier) @name (_) @alias) @def.type
+(type_alias type: (identifier) @name (_) @alias .) @def.type
 (companion_object (identifier) @name) @def.class @static
 (companion_object) @def.class @static
 (infix_expression . (_) @recv . (identifier) @call)
@@ -56,4 +56,5 @@
 ((class_declaration (modifiers (class_modifier) @_e) name: (identifier) @name) @def.enum (#eq? @_e "enum"))
 (function_value_parameters (parameter . (identifier) @param .))
 (enum_class_body (enum_entry (identifier) @field.case))
-((type_alias (modifiers) @split type: (identifier) @name (_) @alias) @def.type (#match? @split "expect|actual"))
+((type_alias (modifiers) @split type: (identifier) @name (_) @alias .) @def.type (#match? @split "expect|actual"))
+(assignment left: (navigation_expression (_) @store.of (identifier) @store .) right: (_) @store.value)

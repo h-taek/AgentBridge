@@ -56,3 +56,5 @@
 (call_expression function: (parenthesized_expression (ternary_expression consequence: (identifier) @call)))
 (call_expression function: (parenthesized_expression (ternary_expression alternative: (identifier) @call)))
 (call_expression function: (call_expression) arguments: (arguments) @call.result)
+(call_expression function: (subscript_expression object: (_) @recv index: (string (string_fragment) @call)))
+(assignment_expression left: (member_expression object: (_) @store.of property: (property_identifier) @store) right: (_) @store.value)

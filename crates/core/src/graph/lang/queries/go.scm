@@ -44,3 +44,5 @@
 (func_literal parameters: (parameter_list (variadic_parameter_declaration name: (identifier) @param type: (_) @type)))
 (field_declaration !name type: (_) @field @type)
 (call_expression function: (call_expression) arguments: (argument_list) @call.result)
+(assignment_statement left: (expression_list . (selector_expression operand: (_) @store.of field: (field_identifier) @store) .) right: (expression_list . (_) @store.value .))
+(composite_literal type: [(type_identifier) (qualified_type)] @store.of body: (literal_value (keyed_element key: (literal_element (identifier) @store) value: (literal_element (_) @store.value))))

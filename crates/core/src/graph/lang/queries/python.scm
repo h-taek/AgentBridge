@@ -40,3 +40,4 @@
 (decorator (attribute object: (_) @recv attribute: (identifier) @call))
 (typed_parameter (list_splat_pattern (identifier) @param) type: (_) @type)
 (call function: (call) arguments: (argument_list) @call.result)
+(assignment left: (attribute object: (_) @store.of attribute: (identifier) @store) right: (_) @store.value)

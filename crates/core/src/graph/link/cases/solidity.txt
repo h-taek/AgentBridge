@@ -148,3 +148,15 @@ contract C { error Inv(); using CR for bytes4;
   function f() public { Inv.selector.rev(); } }
 == 기대
 a.sol:f +> a.sol:2
+
+#### 지역 변수에 담은 함수
+== a.sol
+contract C {
+ function hit() internal {}
+ function b() internal {}
+ function one() public {function() internal f = hit; f();}
+ function two() public {function() internal f = hit; f = b; f();}
+}
+== 기대
+a.sol:one => a.sol:2
+a.sol:two => a.sol:3

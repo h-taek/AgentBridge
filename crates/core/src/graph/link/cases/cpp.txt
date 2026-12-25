@@ -404,3 +404,60 @@ a.cpp:neg => a.cpp:3
 a.cpp:mul => a.cpp:5
 a.cpp:ptr ->
 a.cpp:non ->
+
+#### 이름이 다른 파일에 구현한 오버로드
+== a.h
+void f();
+void f(int);
+== call.cpp
+#include "a.h"
+void call(){f(1);}
+== impl.cpp
+#include "a.h"
+void f(){}
+void f(int){}
+== 기대
+call.cpp:call => impl.cpp:3
+
+#### 헤더마다 나뉜 오버로드
+== a.hpp
+namespace N { inline void f(){} }
+== b.hpp
+namespace N { inline void f(int){} }
+== c.cpp
+#include "a.hpp"
+#include "b.hpp"
+using N::f;
+void call(){f(1);}
+== 기대
+c.cpp:call => b.hpp:1
+
+#### 구조 분해
+== a.cpp
+struct T {void hit(){}};
+struct P {T item;};
+void call(P p){auto [x]=p; x.hit();}
+== 기대
+a.cpp:call => a.cpp:1
+
+#### 선언만 있는 오버로드
+== a.cpp
+struct Out {
+  virtual void emit(int b) = 0;
+  void emit(const char* s, int n) { emit(n); }
+};
+void a(Out& o) { o.emit(1); }
+== 기대
+a.cpp:a => a.cpp:2
+a.cpp:emit => a.cpp:2
+
+#### 필드와 이름이 같은 바깥 함수
+== a.cpp
+#include <functional>
+void handler() {}
+struct CBox {
+  std::function<void()> handler;
+  void fire() { handler(); }
+};
+== 기대
+a.cpp:fire =>

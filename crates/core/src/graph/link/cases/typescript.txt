@@ -608,3 +608,43 @@ jq.Cb = function (o) {
 };
 == 기대
 a.js:add => a.js:9
+
+#### do while은 한 번은 돈다
+== a.js
+function f(){}
+function g(){}
+function call(p){let x=g; do {x=f} while(p()); x()}
+== 기대
+a.js:call => a.js:1
+
+#### 글자로 적은 이름
+== a.ts
+class A {hit(){}}
+function foo(x:A) {x["hit"]()}
+== 기대
+a.ts:foo => a.ts:1
+
+#### 부모가 부르는 자식의 메서드
+== a.js
+class Root {call(){this.hit()}}
+class X extends Root {hit(){}}
+class Y extends Root {hit(){}}
+== 기대
+a.js:call => a.js:2, a.js:3
+
+#### 여덟 겹
+== a.ts
+class A {hit(){}}
+function run(x:Array<Array<Array<Array<Array<A>>>>>){x[0][0][0][0][0].hit()}
+== 기대
+a.ts:run => a.ts:1
+
+#### 필드에 넣은 함수
+== a.ts
+class Ops { read?: () => void }
+function doRead() {}
+function setup(o: Ops) { o.read = doRead }
+function use(o: Ops) { o.read!() }
+function use2(o: Ops) { o.read() }
+== 기대
+a.ts:use2 => a.ts:2

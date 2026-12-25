@@ -17,3 +17,5 @@
 ((call function: (identifier) @_d arguments: (arguments . argument: (argument value: (string content: (string_content) @call)))) (#eq? @_d "do.call"))
 (argument name: (identifier) @field value: (_) @value)
 (call function: (call) arguments: (arguments) @call.result)
+(function_definition body: (braced_expression (_) @ret .))
+(function_definition body: [(call) (identifier) (extract_operator) (function_definition)] @ret)

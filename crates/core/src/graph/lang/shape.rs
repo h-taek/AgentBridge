@@ -354,6 +354,21 @@ impl<'t> Shape<'t> {
         self.all[i].traits & LOOP != 0
     }
 
+    /// 조건을 몸통 뒤에 보는 반복인가.
+    pub fn runs_once(&self, i: usize) -> bool {
+        matches!(
+            self.all[i].node.kind(),
+            "do_statement"
+                | "do_while_statement"
+                | "do_while_expression"
+                | "repeat_statement"
+                | "repeat_while_statement"
+        ) && self.all[i]
+            .node
+            .child(0)
+            .is_some_and(|c| c.kind() != "while")
+    }
+
     pub fn is_try(&self, i: usize) -> bool {
         self.all[i].traits & TRY != 0
     }

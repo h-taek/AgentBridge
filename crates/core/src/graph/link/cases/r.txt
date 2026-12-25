@@ -196,3 +196,18 @@ k <- function() defer(3)
 a.R:g => a.R:4
 a.R: => a.R:2, a.R:4
 b.R:k !> a.R:8
+
+#### neonI6 r 마지막 식이 돌려주는 값
+== R/a.R
+make_obj <- function() {
+  x <- 1
+  list(ping = function() 1)
+}
+test_all <- function() {
+  o1 <- make_obj()
+  o1$ping()
+}
+== R/b.R
+other <- function() list(ping = function() 2)
+== 기대
+R/a.R:test_all => R/a.R:1, R/a.R:3

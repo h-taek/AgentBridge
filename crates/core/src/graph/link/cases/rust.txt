@@ -619,3 +619,66 @@ fn non(a: u8, v: Vec<A>) { a + 1; v[0]; }
 a.rs:plus => a.rs:3
 a.rs:idx => a.rs:4
 a.rs:non ->
+
+#### 매크로가 버린 항목
+== lib.rs
+macro_rules! discard {($x:item)=>{}}
+fn f(){}
+discard!{fn ghost(){f()}}
+unknown!{fn maybe(){f()}}
+== 기대
+lib.rs:ghost =>
+lib.rs:maybe =>
+
+#### 트레이트를 적은 호출
+== lib.rs
+struct A;
+impl A {fn hit(&self){}}
+trait T {fn hit(&self){}}
+impl T for A {}
+trait U {fn hit(&self);}
+impl U for A {fn hit(&self){}}
+fn call(a:A){<A as T>::hit(&a)}
+fn other(a:A){<A as U>::hit(&a)}
+== 기대
+lib.rs:call => lib.rs:3
+lib.rs:other => lib.rs:6
+
+#### 매크로가 인자를 일부만 쓴다
+== lib.rs
+fn f(){}
+fn g(){}
+macro_rules! first {($a:expr,$b:expr)=>{$a}}
+macro_rules! pass {($a:expr)=>{$a}}
+macro_rules! both {($a:expr,$b:expr)=>{{pass!($a);$b}}}
+fn call(){first!(f(),g())}
+fn run(){both!(f(),g())}
+== 기대
+lib.rs:call -> lib.rs:1, lib.rs:3
+lib.rs:run +> lib.rs:2, lib.rs:5
+
+#### 필드에 담은 함수
+== lib.rs
+fn f(){}
+struct S {cb:fn()}
+fn call(){let s=S{cb:f}; (s.cb)()}
+== 기대
+lib.rs:call => lib.rs:1
+
+#### 꼬리 식으로 돌려준 함수
+== lib.rs
+fn f(){}
+fn maker()->fn(){f}
+fn call(){maker()()}
+== 기대
+lib.rs:call => lib.rs:1, lib.rs:2
+
+#### 블록마다 적은 함수
+== a.rs
+fn outer() {
+    { fn h() {} fn via_a() { h() } }
+    { fn h() {} fn via_b() { h() } }
+}
+== 기대
+a.rs:via_a => a.rs:2
+a.rs:via_b => a.rs:3

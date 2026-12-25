@@ -462,3 +462,14 @@ a.rb:idx +> a.rb:3
 a.rb:cmp +> a.rb:4
 a.rb:neg +> a.rb:5
 a.rb:non ->
+
+#### 맨 바깥의 이름만 적은 호출
+== a.rb
+def setup; end
+def main
+  setup
+end
+main
+== 기대
+a.rb:main => a.rb:1
+a.rb: => a.rb:2

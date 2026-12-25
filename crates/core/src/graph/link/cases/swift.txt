@@ -364,3 +364,125 @@ a.swift:same => a.swift:2
 a.swift:mul => a.swift:4
 a.swift:cus => a.swift:6
 a.swift:non ->
+
+#### 확장에만 있는 오버로드
+== a.swift
+protocol Sink { func put(_ s: String) }
+extension Sink { func put(_ s: String, _ n: Int) { put(s) } }
+func a(k: Sink) { k.put("a") }
+== 기대
+a.swift:a => a.swift:1
+a.swift:put => a.swift:1
+
+#### 필드와 이름이 같은 바깥 함수
+== a.swift
+func handler() {}
+class Box {
+    var handler: () -> Void = {}
+    func fire() { handler() }
+}
+== 기대
+a.swift:fire =>
+
+#### 필드에 넣은 함수
+== a.swift
+class Ops { var read: (() -> Void)?; var go: () -> Void = {} }
+func doRead() {}
+func setup(o: Ops) { o.read = doRead }
+func use(o: Ops) { o.read?() }
+== 기대
+a.swift:use => a.swift:2
+
+#### 프로토콜에 적은 돌려주는 타입
+== a.swift
+protocol C { func send(_ x: Int) -> R }
+struct R { func data() {} }
+struct Q { func data() {} }
+func t(c: C) { let r = c.send(1); r.data() }
+== 기대
+a.swift:t => a.swift:1, a.swift:2
+
+#### neonC1 swift 파일이 나뉜 오버로드의 돌려준 타입
+== Sources/Mod/Sync.swift
+public struct SyncBox {
+    public func check() {}
+}
+public func make(_ f: @autoclosure () -> Int) -> SyncBox { return SyncBox() }
+== Sources/Mod/Async.swift
+public struct AsyncBox {
+    public func check() {}
+}
+public func make(_ f: () async -> Int) -> AsyncBox { return AsyncBox() }
+== Sources/Mod/Use.swift
+public func run() {
+    make(1).check()
+}
+== 기대
+Sources/Mod/Use.swift:run => Sources/Mod/Sync.swift:2, Sources/Mod/Sync.swift:4
+
+#### neonC3 swift 연산자의 두 인자
+== App.swift
+struct Vec {
+    static func + (lhs: Vec, rhs: Int) -> Vec { return lhs }
+    static func + (lhs: Int, rhs: Vec) -> Vec { return rhs }
+}
+func test(v: Vec) {
+    let _ = v + 1
+}
+== 기대
+App.swift:test => App.swift:2
+
+#### neonC7 swift 덧붙인 타입 안에 덧붙인 타입
+== Base.swift
+public struct Dict {
+    public struct Iterator {}
+}
+== Keys.swift
+extension Dict {
+    public struct Keys {}
+}
+extension Dict.Keys {
+    public struct Iterator {}
+    public func makeIterator() -> Iterator {
+        return Iterator()
+    }
+}
+== 기대
+Keys.swift:makeIterator => Keys.swift:5
+
+#### neonI3 swift throws가 붙은 함수 타입
+== App.swift
+public class Tracker { public func track() {} }
+public class Other { public func track() {} }
+public func a(_ body: (Tracker) throws -> Void) rethrows {}
+public func b<E: Error>(_ body: (Tracker) throws(E) -> Void) throws(E) {}
+public func c(_ body: (Tracker) async throws -> Void) {}
+public func ta() throws { try a { t in t.track() } }
+public func tb() { b { t in t.track() } }
+public func tc() { c { t in t.track() } }
+== 기대
+App.swift:ta => App.swift:1, App.swift:3
+App.swift:tb => App.swift:1, App.swift:4
+App.swift:tc => App.swift:1, App.swift:5
+
+#### neonI4 swift 첨자
+== App.swift
+struct Vec {
+    subscript(index: Int) -> Vec { return self }
+}
+func test(a: Vec) {
+    let _ = a[0]
+}
+== 기대
+App.swift:test => App.swift:2
+
+#### neonI5 swift 덧붙일 때 적은 조건
+== a.swift
+public struct Box<Element> { public var value: Element }
+public protocol Printable { func show() }
+public struct Other { func show() {} }
+extension Box where Element: Printable {
+    public func dump() { value.show() }
+}
+== 기대
+a.swift:dump => a.swift:2
