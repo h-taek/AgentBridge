@@ -31,14 +31,15 @@ export async function setViewport(tabId: string, v: Viewport, scheme: ColorSchem
   state(schemes, tabId, 'system')[1](scheme);
 }
 
-export const VIEWPORT_PRESETS = [
-  { id: 'responsive', viewport: { kind: 'responsive' } as const },
-  { id: 'mobile', viewport: { kind: 'size', width: 375, height: 812, mobile: true } as const },
-  { id: 'tablet', viewport: { kind: 'size', width: 768, height: 1024, mobile: false } as const },
-  { id: 'wide4', viewport: { kind: 'size', width: 1024, height: 768, mobile: false } as const },
-  { id: 'wide16', viewport: { kind: 'size', width: 1280, height: 800, mobile: false } as const },
-];
-
 export function presetViewport(width: number, height: number): Viewport {
   return { kind: 'size', width, height, mobile: width < 768 };
 }
+
+/** 뷰포트 메뉴의 비율과 그 안의 px 크기(spec/02 6.3절). */
+export const VIEWPORT_GROUPS: { id: string; sizes: [number, number][] }[] = [
+  { id: 'mobile', sizes: [[375, 812], [390, 844], [430, 932]] },
+  { id: 'tablet', sizes: [[768, 1024], [820, 1180], [1024, 1366]] },
+  { id: '4:3', sizes: [[1024, 768], [1280, 960], [1600, 1200]] },
+  { id: '16:10', sizes: [[1280, 800], [1440, 900], [1920, 1200]] },
+  { id: '16:9', sizes: [[1280, 720], [1920, 1080], [2560, 1440]] },
+];

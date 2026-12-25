@@ -2,29 +2,35 @@ import { Show } from 'solid-js';
 import { openMenu, type MenuItem } from '../../overlays';
 import { t } from '../../i18n';
 import { Icon } from '../../ui/icons';
-import { setViewport, viewportOf, VIEWPORT_PRESETS, type Viewport } from './viewport';
+import { presetViewport, setViewport, viewportOf, VIEWPORT_GROUPS } from './viewport';
 
-const same = (a: Viewport, b: Viewport) => a.kind === b.kind && (a.kind === 'responsive' || (b.kind === 'size' && a.width === b.width && a.height === b.height && a.mobile === b.mobile));
+const px = (width: number, height: number) => `${width} × ${height}`;
 
 export function MoreMenu(props: { tabId: string }) {
   const current = () => viewportOf(props.tabId);
   const sizeLabel = () => {
     const v = current();
-    return v.kind === 'size' ? `${v.width} × ${v.height}` : '';
+    return v.kind === 'size' ? px(v.width, v.height) : '';
   };
   const open = async (anchor: HTMLElement) => {
     const v = current();
-    const choices: MenuItem[] = VIEWPORT_PRESETS.map(({ id, viewport }) => ({
-      id,
-      label: t(`browser.viewport.${id}`),
-      checked: same(v, viewport),
-    }));
-    if (v.kind === 'size' && !VIEWPORT_PRESETS.some(({ viewport }) => same(v, viewport))) {
-      choices.push({ id: 'custom', label: `${v.width} × ${v.height}`, checked: true });
+    const isCurrent = ([w, h]: [number, number]) => v.kind === 'size' && v.width === w && v.height === h;
+    const choices: MenuItem[] = [
+      { id: 'responsive', label: t('browser.viewport.responsive'), checked: v.kind === 'responsive' },
+      ...VIEWPORT_GROUPS.map(({ id, sizes }) => ({
+        id,
+        label: id.includes(':') ? id : t(`browser.viewport.${id}`),
+        checked: sizes.some(isCurrent),
+        children: sizes.map((size) => ({ id: size.join('x'), label: px(...size), checked: isCurrent(size) })),
+      })),
+    ];
+    if (v.kind === 'size' && !VIEWPORT_GROUPS.some(({ sizes }) => sizes.some(isCurrent))) {
+      choices.push({ id: 'custom', label: px(v.width, v.height), checked: true });
     }
     const picked = await openMenu(anchor.getBoundingClientRect(), [{ header: t('browser.viewport') }, ...choices], { align: 'right', minWidth: 224, probe: 'browser.viewport' });
-    const item = VIEWPORT_PRESETS.find((x) => x.id === picked);
-    if (item) void setViewport(props.tabId, item.viewport).catch(() => undefined);
+    if (!picked || picked === 'custom') return;
+    const next = picked === 'responsive' ? ({ kind: 'responsive' } as const) : presetViewport(...(picked.split('x').map(Number) as [number, number]));
+    void setViewport(props.tabId, next).catch(() => undefined);
   };
   return (
     <>
