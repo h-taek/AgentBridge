@@ -52,6 +52,8 @@ pub struct SettingsValues {
     pub launch_args_agy: Vec<String>,
     #[serde(rename = "launchArgs.opencode")]
     pub launch_args_opencode: Vec<String>,
+    #[serde(rename = "codeGraph.enabled")]
+    pub code_graph_enabled: bool,
 }
 
 impl Default for SettingsValues {
@@ -71,6 +73,7 @@ impl Default for SettingsValues {
             launch_args_codex: vec![],
             launch_args_agy: vec![],
             launch_args_opencode: vec![],
+            code_graph_enabled: true,
         }
     }
 }
@@ -153,6 +156,13 @@ pub struct SettingsPatch {
     )]
     #[ts(optional)]
     pub launch_args_opencode: Option<Vec<String>>,
+    #[serde(
+        rename = "codeGraph.enabled",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[ts(optional)]
+    pub code_graph_enabled: Option<bool>,
 }
 
 /// 틀린 키와 사유. 파일이 통째로 깨졌으면 `key`가 없다.
@@ -230,6 +240,11 @@ const KEYS: &[KeyDef] = &[
         description: "Extra arguments for opencode session tabs, one argument per element. Forbidden arguments are dropped.",
         schema: || serde_json::json!({ "type": "array", "items": { "type": "string" }, "default": [] }),
     },
+    KeyDef {
+        key: "codeGraph.enabled",
+        description: "Index the code of open workspaces so agents and the code graph view can follow files, functions and calls.",
+        schema: || serde_json::json!({ "type": "boolean", "default": true }),
+    },
 ];
 
 /// 설정 파일 JSON Schema(`ergane settings-schema`, `settings.schema`).
@@ -304,6 +319,7 @@ fn apply_key(values: &mut SettingsValues, key: &str, v: &Value) -> Result<(), St
         "launchArgs.codex" => values.launch_args_codex = string_list(v)?,
         "launchArgs.agy" => values.launch_args_agy = string_list(v)?,
         "launchArgs.opencode" => values.launch_args_opencode = string_list(v)?,
+        "codeGraph.enabled" => values.code_graph_enabled = v.as_bool().ok_or("true나 false다")?,
         _ => {}
     }
     Ok(())
@@ -439,11 +455,13 @@ pub async fn reload(core: &Core) {
 /// `reload`와 같고, 부른 쪽이 설정 줄을 쥐고 있다. 바뀌었으면 `settings.changed`를 보내고 알림을 맞춘다.
 fn reload_in_lane(core: &Core) {
     let loaded = load(&core.paths().settings_json());
+    let graph_was_on = core.settings().code_graph_enabled;
     let changed = core.replace_settings(loaded.clone());
     if changed {
         core.set_standing_notice(STANDING_KEY, invalid_notice(core, &loaded));
         crate::launch_args::sync_dropped_notices(core);
         core.emit_all(Event::SettingsChanged);
+        core.graph().settings_changed(core, graph_was_on);
     }
 }
 

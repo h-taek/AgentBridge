@@ -16,7 +16,8 @@ description: >-
   skill tells you to start a subagent or to run claude, codex, agy or opencode, when the
   user asks you to open, check or operate a web page in the Ergane
   desktop app's browser ("브라우저 탭에서 확인해", "open it in the browser and
-  click through"), when progress, a status or a chart
+  click through"), when you need what calls a function or what a change would
+  affect ("이거 고치면 어디가 영향받아"), when progress, a status or a chart
   should stay in view on the monitor tab while you work ("진행 상황 보여줘"), or
   when a context or memory command fails and the wiring may be broken.
 ---
@@ -40,6 +41,7 @@ commands' arguments or rules.
 | start, check, read or close a subagent (`agent ...`) | `references/subagents.md` |
 | save, change or delete a memory (`memory add`, `update`, `delete`) | `references/memory.md` |
 | open or operate a web page (`browser ...`) | `references/browser.md` |
+| ask what calls something or what a change reaches (`graph ...`) | `references/graph.md` |
 | put progress or a chart on the monitor tab (`monitor ...`) | `references/monitor.md` |
 
 ## When to run what

@@ -19,7 +19,8 @@
         "launchArgs.claude": [],
         "launchArgs.codex": [],
         "launchArgs.agy": [],
-        "launchArgs.opencode": []
+        "launchArgs.opencode": [],
+        "codeGraph.enabled": true
       },
       "errors": [
         {

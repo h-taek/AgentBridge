@@ -1110,6 +1110,7 @@ pub async fn cleanup_sub(
             // 되살리기 SHA는 영수증에만 남는다. 로그에 남긴 뒤 진행 기록을 지운다(부르는 쪽이 받기 전에 죽어도 로그에 남는다).
             if receipt.ok {
                 cleanup::finish_progress(&progress, &receipt);
+                forget_code_graph(core, ws, name).await;
             }
             receipt
         })
@@ -1219,6 +1220,12 @@ pub async fn recover_cleanup_progress(core: &Core, ws: &str) {
     }
 }
 
+/// 격리 서브의 코드 색인을 지운다.
+async fn forget_code_graph(core: &Core, ws: &str, name: &str) {
+    let db = core.paths().code_graph_db(ws, Some(name));
+    core.graph().forget(&db).await;
+}
+
 /// 세션 기록 없이 `trees/`에 남은 폴더(고아)를 정리한다. 정리한 이름들.
 pub async fn sweep_orphans(core: &Core, ws: &str, repo: &Path) -> Vec<String> {
     let lock = trees_lock(core, ws);
@@ -1273,6 +1280,7 @@ pub async fn sweep_orphans(core: &Core, ws: &str, repo: &Path) -> Vec<String> {
         )
         .await;
         if r.ok {
+            forget_code_graph(core, ws, &name).await;
             swept.push(name);
         } else {
             tracing::warn!(name, "고아 청소 실패: {}", r.error.unwrap_or_default());

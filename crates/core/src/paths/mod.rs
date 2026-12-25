@@ -285,6 +285,12 @@ impl Paths {
     pub fn tree_dir(&self, workspace_id: &str, name: &str) -> PathBuf {
         self.trees_dir(workspace_id).join(name)
     }
+    /// 코드 색인. 격리 서브의 것은 `name`이 있다.
+    pub fn code_graph_db(&self, workspace_id: &str, name: Option<&str>) -> PathBuf {
+        self.workspace_dir(workspace_id)
+            .join("code-graph")
+            .join(format!("{}.sqlite", name.unwrap_or("main")))
+    }
     pub fn orchestration_dir(&self, workspace_id: &str) -> PathBuf {
         self.workspace_dir(workspace_id).join("orchestration")
     }

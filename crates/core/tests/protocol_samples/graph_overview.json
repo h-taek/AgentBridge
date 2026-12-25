@@ -1,0 +1,42 @@
+{
+  "kind": "reply",
+  "type": "P.RequestResult<\"graph.overview\">",
+  "line": {
+    "jsonrpc": "2.0",
+    "id": 7,
+    "result": {
+      "state": "ready",
+      "done": 2,
+      "total": 2,
+      "files": [
+        {
+          "path": "a.ts",
+          "symbols": 1
+        }
+      ],
+      "links": [
+        [
+          0,
+          1
+        ]
+      ]
+    }
+  },
+  "integers": [
+    [
+      "done"
+    ],
+    [
+      "files",
+      "0",
+      "symbols"
+    ],
+    [
+      "links",
+      "0",
+      "0"
+    ]
+  ],
+  "absent": [],
+  "nulls": []
+}

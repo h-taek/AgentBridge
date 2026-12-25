@@ -338,6 +338,55 @@ fn samples() -> Vec<Sample> {
         .ints(&[&["turns", "0", "userBytes"]])
         .absent(&[&["ir"], &["turns", "0", "toolCalls", "0", "summary"]]),
         reply(
+            "graph_file",
+            "graph.file",
+            &GraphFileResult {
+                functions: vec![GraphFunction {
+                    name: "run".into(),
+                    line: 3,
+                }],
+                calls: vec![GraphCall {
+                    from: 0,
+                    to: 0,
+                    certain: true,
+                }],
+                links: vec![GraphLink {
+                    path: "a.ts".into(),
+                    function: None,
+                    name: None,
+                    direction: GraphDirection::Out,
+                    certain: false,
+                }],
+            },
+        )
+        .ints(&[&["functions", "0", "line"], &["calls", "0", "from"]])
+        .absent(&[&["links", "0", "function"], &["links", "0", "name"]]),
+        reply(
+            "graph_overview",
+            "graph.overview",
+            &GraphOverviewResult {
+                state: GraphState::Ready,
+                done: 2,
+                total: 2,
+                files: vec![GraphFileNode {
+                    path: "a.ts".into(),
+                    symbols: 1,
+                }],
+                links: vec![(0, 1)],
+            },
+        )
+        .ints(&[&["done"], &["files", "0", "symbols"], &["links", "0", "0"]]),
+        reply(
+            "graph_search",
+            "graph.search",
+            &vec![GraphHit {
+                path: "a.ts".into(),
+                function: None,
+                line: None,
+            }],
+        )
+        .absent(&[&["0", "function"], &["0", "line"]]),
+        reply(
             "monitor_list",
             "monitor.list",
             &MonitorListResult {

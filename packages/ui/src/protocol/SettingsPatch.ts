@@ -6,4 +6,4 @@ import type { RefinePolicy } from "./RefinePolicy";
 /**
  * 바꿀 키만 담은 설정. 모르는 키가 있으면 거절한다.
  */
-export type SettingsPatch = { "refine.policy"?: RefinePolicy, "refine.priorityOrder"?: Array<Harness>, "refine.fixedCli"?: Harness, "turns.assistantDetail"?: AssistantDetail, "memory.maxArchiveSnapshots"?: number, "launchArgs.claude"?: Array<string>, "launchArgs.codex"?: Array<string>, "launchArgs.agy"?: Array<string>, "launchArgs.opencode"?: Array<string>, };
+export type SettingsPatch = { "refine.policy"?: RefinePolicy, "refine.priorityOrder"?: Array<Harness>, "refine.fixedCli"?: Harness, "turns.assistantDetail"?: AssistantDetail, "memory.maxArchiveSnapshots"?: number, "launchArgs.claude"?: Array<string>, "launchArgs.codex"?: Array<string>, "launchArgs.agy"?: Array<string>, "launchArgs.opencode"?: Array<string>, "codeGraph.enabled"?: boolean, };

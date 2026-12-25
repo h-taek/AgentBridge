@@ -260,7 +260,7 @@ fn store(file: &Path, items: &[MonitorItem]) -> Result<(), CoreError> {
         .map_err(|e| CoreError::failed(format!("monitors.json을 쓰지 못했다: {e}")))
 }
 
-fn require_workspace(core: &Core, ws: &str) -> Result<(), CoreError> {
+pub(crate) fn require_workspace(core: &Core, ws: &str) -> Result<(), CoreError> {
     if !is_safe_segment(ws) {
         return Err(CoreError::invalid("워크스페이스 ID가 잘못됐다"));
     }

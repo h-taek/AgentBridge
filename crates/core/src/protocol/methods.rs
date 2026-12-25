@@ -100,6 +100,12 @@ methods! {
     MonitorOpen => "monitor.open": WorkspaceRef => Empty;
     MonitorClose => "monitor.close": WorkspaceRef => Empty;
 
+    GraphOpen => "graph.open": WorkspaceRef => Empty;
+    GraphClose => "graph.close": WorkspaceRef => Empty;
+    GraphOverview => "graph.overview": WorkspaceRef => GraphOverviewResult;
+    GraphFile => "graph.file": GraphFileParams => GraphFileResult;
+    GraphSearch => "graph.search": GraphSearchParams => Vec<GraphHit>;
+
     NoticeAction => "notice.action": NoticeActionParams => Empty;
 
     WhatsNewTake => "whatsNew.take": WhatsNewTakeParams => WhatsNewTakeResult;
@@ -140,6 +146,12 @@ pub const READ_ONLY: &[&str] = &[
     "viewer.resolve",
     "search.query",
     "monitor.list",
+    // 색인은 다시 만들 수 있는 것이라 복구가 실패한 core에서도 만든다.
+    "graph.open",
+    "graph.close",
+    "graph.overview",
+    "graph.file",
+    "graph.search",
     "core.replace",
     "core.ping",
     "cli.run",
@@ -225,6 +237,11 @@ pub(super) fn export_types(cfg: &ts_rs::Config) -> Result<(), ts_rs::ExportError
         SearchQueryResult,
         BrowserResultParams,
         MonitorListResult,
+        GraphOverviewResult,
+        GraphFileParams,
+        GraphFileResult,
+        GraphSearchParams,
+        GraphHit,
         NoticeActionParams,
         WhatsNewTakeParams,
         WhatsNewTakeResult,

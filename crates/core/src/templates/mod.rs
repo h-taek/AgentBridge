@@ -50,6 +50,7 @@ const CLI_FILES: &[(&str, &str)] = skill_files!("ergane-cli":
     "references/memory.md",
     "references/browser.md",
     "references/monitor.md",
+    "references/graph.md",
     "SKILL.md",
 );
 const ORCHESTRATION_FILES: &[(&str, &str)] = skill_files!("ergane-orchestration":

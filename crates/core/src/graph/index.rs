@@ -65,14 +65,15 @@ pub enum Progress {
     },
 }
 
-/// `ergane graph-index --root <폴더> --db <파일> [--skip <경로>]…`
+/// `ergane graph-index --root <폴더> --db <파일> [--from <파일>] [--skip <경로>]…`
 pub fn main(args: &[String]) -> i32 {
-    let (mut root, mut db, mut skip) = (None, None, HashSet::new());
+    let (mut root, mut db, mut from, mut skip) = (None, None, None, HashSet::new());
     let mut it = args.iter();
     while let Some(a) = it.next() {
         match (a.as_str(), it.next()) {
             ("--root", Some(v)) => root = Some(PathBuf::from(v)),
             ("--db", Some(v)) => db = Some(PathBuf::from(v)),
+            ("--from", Some(v)) => from = Some(PathBuf::from(v)),
             ("--skip", Some(v)) => {
                 skip.insert(v.clone());
             }
@@ -91,20 +92,41 @@ pub fn main(args: &[String]) -> i32 {
     let threads = std::thread::available_parallelism().map_or(1, |n| (n.get() / 4).max(1));
     let report = |p: Progress| {
         let mut out = std::io::stdout().lock();
-        // core가 먼저 내려갔으면 쓸 곳이 없다. 색인은 끝까지 한다.
-        let _ = writeln!(
-            out,
-            "{}",
-            serde_json::to_string(&p).expect("progress serializes")
-        );
-        let _ = out.flush();
+        let line = serde_json::to_string(&p).expect("progress serializes");
+        if writeln!(out, "{line}").and_then(|()| out.flush()).is_err() {
+            // core가 먼저 내려갔다. 새 core가 띄운 색인과 같은 파일에 쓰지 않게 바로 끝난다.
+            std::process::exit(1);
+        }
     };
+    if let Some(from) = from {
+        seed(&from, &db);
+    }
     match run(&root, &db, &skip, threads, &report) {
         Ok(_) => 0,
         Err(e) => {
             eprintln!("ergane: 코드 색인 실패: {e:#}");
             1
         }
+    }
+}
+
+/// 색인이 아직 없으면 `from`을 복사해 시작한다. 복사하지 못하면 처음부터 만들면 된다.
+fn seed(from: &Path, db: &Path) {
+    if db.exists() || !from.exists() {
+        return;
+    }
+    let copy = || -> anyhow::Result<()> {
+        if let Some(dir) = db.parent() {
+            std::fs::create_dir_all(dir)?;
+        }
+        let to = db
+            .to_str()
+            .ok_or_else(|| anyhow::anyhow!("경로가 UTF-8이 아니다"))?;
+        Connection::open(from)?.execute("VACUUM INTO ?1", [to])?;
+        Ok(())
+    };
+    if copy().is_err() {
+        remove(db);
     }
 }
 
@@ -171,7 +193,8 @@ fn is_damaged(e: &anyhow::Error) -> bool {
     }
 }
 
-fn remove(db: &Path) {
+/// 색인 파일과 딸린 파일을 지운다.
+pub(super) fn remove(db: &Path) {
     for ext in ["", "-wal", "-shm"] {
         let mut p = db.as_os_str().to_owned();
         p.push(ext);

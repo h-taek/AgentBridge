@@ -13,6 +13,11 @@ import type { ContextGetResult } from "./ContextGetResult";
 import type { ContextRefineResult } from "./ContextRefineResult";
 import type { CoreReplaceParams } from "./CoreReplaceParams";
 import type { Empty } from "./Empty";
+import type { GraphFileParams } from "./GraphFileParams";
+import type { GraphFileResult } from "./GraphFileResult";
+import type { GraphHit } from "./GraphHit";
+import type { GraphOverviewResult } from "./GraphOverviewResult";
+import type { GraphSearchParams } from "./GraphSearchParams";
 import type { HelloParams } from "./HelloParams";
 import type { HelloResult } from "./HelloResult";
 import type { HookEventParams } from "./HookEventParams";
@@ -121,6 +126,11 @@ export type RequestMap = {
   "monitor.list": { params: WorkspaceRef; result: MonitorListResult };
   "monitor.open": { params: WorkspaceRef; result: Empty };
   "monitor.close": { params: WorkspaceRef; result: Empty };
+  "graph.open": { params: WorkspaceRef; result: Empty };
+  "graph.close": { params: WorkspaceRef; result: Empty };
+  "graph.overview": { params: WorkspaceRef; result: GraphOverviewResult };
+  "graph.file": { params: GraphFileParams; result: GraphFileResult };
+  "graph.search": { params: GraphSearchParams; result: Array<GraphHit> };
   "notice.action": { params: NoticeActionParams; result: Empty };
   "whatsNew.take": { params: WhatsNewTakeParams; result: WhatsNewTakeResult };
   "core.replace": { params: CoreReplaceParams; result: Empty };
@@ -186,6 +196,11 @@ export const METHOD_NAMES: readonly MethodName[] = [
   "monitor.list",
   "monitor.open",
   "monitor.close",
+  "graph.open",
+  "graph.close",
+  "graph.overview",
+  "graph.file",
+  "graph.search",
   "notice.action",
   "whatsNew.take",
   "core.replace",

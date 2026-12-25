@@ -1029,6 +1029,124 @@ pub struct MonitorListResult {
     pub items: Vec<MonitorItem>,
 }
 
+// ─── 코드 그래프 ───
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "lowercase")]
+pub enum GraphState {
+    /// 첫 색인이 끝나지 않았다.
+    Indexing,
+    Ready,
+    /// 설정에서 껐다.
+    Off,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct GraphChanged {
+    pub workspace_id: String,
+    pub state: GraphState,
+    /// 읽은 파일 수와 전체 파일 수.
+    pub done: usize,
+    pub total: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct GraphOverviewResult {
+    pub state: GraphState,
+    pub done: usize,
+    pub total: usize,
+    pub files: Vec<GraphFileNode>,
+    /// 이어진 두 파일. 값은 `files`의 순번이다.
+    pub links: Vec<(u32, u32)>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct GraphFileNode {
+    pub path: String,
+    /// 담긴 심볼 수.
+    pub symbols: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct GraphFileParams {
+    pub workspace_id: String,
+    pub path: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct GraphFileResult {
+    pub functions: Vec<GraphFunction>,
+    pub calls: Vec<GraphCall>,
+    pub links: Vec<GraphLink>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct GraphFunction {
+    pub name: String,
+    pub line: u32,
+}
+
+/// 같은 파일 안의 호출. `from`과 `to`는 `functions`의 순번이다.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct GraphCall {
+    pub from: u32,
+    pub to: u32,
+    pub certain: bool,
+}
+
+/// 다른 파일과의 관계.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct GraphLink {
+    pub path: String,
+    /// 이 파일의 함수(`functions`의 순번). 함수 밖의 관계(import 등)면 없다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub function: Option<u32>,
+    /// 저쪽의 심볼 이름. 심볼이 아니라 파일과의 관계면 없다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub name: Option<String>,
+    pub direction: GraphDirection,
+    pub certain: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "lowercase")]
+pub enum GraphDirection {
+    /// 저쪽이 이 파일을 쓴다.
+    In,
+    /// 이 파일이 저쪽을 쓴다.
+    Out,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct GraphSearchParams {
+    pub workspace_id: String,
+    pub text: String,
+}
+
+/// 이름이 맞는 파일이나 심볼. 파일이면 `function`과 `line`이 없다.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct GraphHit {
+    pub path: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub function: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub line: Option<u32>,
+}
+
 // ─── 알림 ───
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, TS)]
@@ -1332,6 +1450,8 @@ pub enum Event {
     BrowserCommand(BrowserCommandParams),
     #[serde(rename = "monitor.changed")]
     MonitorChanged(WorkspaceRef),
+    #[serde(rename = "graph.changed")]
+    GraphChanged(GraphChanged),
     #[serde(rename = "attachments.changed")]
     AttachmentsChanged,
     #[serde(rename = "notice")]

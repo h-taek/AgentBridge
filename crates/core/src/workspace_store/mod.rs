@@ -727,6 +727,7 @@ pub async fn delete_workspace(
         };
         crate::harness_delete::delete_session(core, &top.session_id).await?;
     }
+    core.graph().leave(ws).await;
     let dir = core.paths().workspace_dir(ws);
     core.queues()
         .workspace(ws)

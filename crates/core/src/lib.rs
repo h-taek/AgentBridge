@@ -154,6 +154,7 @@ pub fn register_all(r: &mut Registry) {
     search::register(r);
     monitor::register(r);
     browser::register(r);
+    graph::register(r);
     cli::register(r);
 }
 
@@ -316,12 +317,19 @@ fn check_installed(home: &HomeEnv, exe: &Path) -> Result<(), String> {
 pub const RECOVERY_FAILED_KEY: &str = "recovery-failed";
 
 fn test_env() -> BTreeMap<String, String> {
-    BTreeMap::from([(usage::LOOKUP_ENV.to_owned(), "off".to_owned())])
+    BTreeMap::from([
+        (usage::LOOKUP_ENV.to_owned(), "off".to_owned()),
+        // 이 프로세스의 실행 파일은 시험이라 색인하지 못한다.
+        (
+            graph::jobs::INDEXER_ENV.to_owned(),
+            "/usr/bin/false".to_owned(),
+        ),
+    ])
 }
 
 impl Core {
     /// 시험용: 이 프로세스 안에서 `home`을 HOME으로 삼는 core를 띄운다(하니스 폴더 덮어쓰기 없음).
-    /// 환경 변수는 사용량 조회 끔(`usage::LOOKUP_ENV`)뿐이다(이 프로세스의 환경을 읽지 않는다).
+    /// 환경 변수는 사용량 조회와 코드 색인 끔(`test_env`)뿐이다(이 프로세스의 환경을 읽지 않는다).
     pub async fn start_in_process(home: &Path, dev: bool) -> Result<Core, StartError> {
         start(StartOptions::with_env(
             HomeEnv::isolated(home),
