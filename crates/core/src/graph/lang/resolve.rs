@@ -107,10 +107,12 @@ impl Layout {
         match file_name(path) {
             "Cargo.toml" => {
                 let mut section = "";
-                let (mut package, mut lib) = (None, None);
+                let (mut package, mut lib, mut root) = (None, None, None);
                 for line in text.lines().map(str::trim) {
                     if line.starts_with('[') {
                         section = line;
+                    } else if let Some(v) = toml_str(line, "path").filter(|_| section == "[lib]") {
+                        root = Some(v);
                     } else if let Some(v) = toml_str(line, "name") {
                         match section {
                             "[package]" => package = Some(v),
@@ -120,7 +122,11 @@ impl Layout {
                     }
                 }
                 if let Some(n) = lib.or(package) {
-                    self.crates.insert(n.replace('-', "_"), join(&dir, "src"));
+                    let file = root.unwrap_or("src/lib.rs");
+                    self.crates.insert(
+                        n.replace('-', "_"),
+                        join(&dir, file.trim_start_matches("./")),
+                    );
                 }
             }
             "go.mod" => {
@@ -713,10 +719,10 @@ impl Layout {
                 if self.rust_file(&root, &child).is_some() {
                     return self.rust_path(&root, &child, &segs[1..], from);
                 }
-                let dir = self.crates.get(first)?;
+                let file = self.crates.get(first)?;
                 let lib = Root {
-                    dir: dir.clone(),
-                    file: join(dir, "lib.rs"),
+                    dir: dir_of(file).to_owned(),
+                    file: file.clone(),
                 };
                 self.rust_path(&lib, &[], &segs[1..], from)
             }

@@ -484,3 +484,80 @@ fun t() {
 }
 == 기대
 a.kt:t => a.kt:1, a.kt:3
+
+#### 이름이 한 글자인 클래스의 확장
+== a.kt
+class A
+class B
+fun A.only() = 1
+fun B.only() = 2
+fun <T> T.any() = 3
+fun run(b: B) = b.only()
+fun call(a: A) = a.only()
+fun gen(a: A) = a.any()
+== b.kt
+import outside.Remote
+fun far(x: Remote) = x.only()
+== 기대
+a.kt:run => a.kt:4
+a.kt:call => a.kt:3
+a.kt:gen => a.kt:5
+b.kt:far =>
+
+#### 함수 참조로 시작하는 필드
+== a.kt
+fun handler() {}
+fun cb() {}
+class Box {
+ val handler: () -> Unit = ::cb
+ fun run() = handler()
+}
+== 기대
+a.kt:run => a.kt:2
+
+#### 멤버 확장 안의 멤버 확장
+== a.kt
+class Box
+class Helper {
+ private fun Box.tryMax() = 2
+ private fun plain() = 1
+ fun Box.run() = tryMax()
+ fun Box.two() = plain()
+}
+class Other { fun Box.tryMax() = 1; fun plain() = 1 }
+== 기대
+a.kt:run => a.kt:3
+a.kt:two => a.kt:4
+
+#### 돌려받은 함수를 바로 부름
+== a.kt
+fun hit() {}
+fun give(): () -> Unit = ::hit
+fun run() { give()() }
+== 기대
+a.kt:run => a.kt:1, a.kt:2
+
+#### 필드에 넣은 함수 (2)
+== a.kt
+fun target() {}
+class A {
+ var handler = ::target
+ fun run() { handler() }
+}
+== 기대
+a.kt:run => a.kt:1
+
+#### this 없이 나중에 넣은 함수와 객체
+== a.kt
+class B { fun x() {} }
+class C { fun x() {} }
+fun target() {}
+class A {
+ lateinit var h: () -> Unit
+ var o: Any? = null
+ fun init() { h = ::target; o = B() }
+ fun go() { h() }
+ fun two(h: C) { h.x() }
+}
+== 기대
+a.kt:go => a.kt:3

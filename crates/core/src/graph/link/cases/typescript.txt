@@ -648,3 +648,143 @@ function use(o: Ops) { o.read!() }
 function use2(o: Ops) { o.read() }
 == 기대
 a.ts:use2 => a.ts:2
+
+#### 같은 변수에 다시 담은 객체
+== a.js
+let obj = {
+  run() { this.go(); },
+  go() { return 1; }
+};
+obj = {
+  go() { return 2; }
+};
+obj.more = function() {};
+function use() { obj.go(); obj.more(); }
+== 기대
+a.js:run => a.js:3
+a.js:use => a.js:6, a.js:8
+
+#### require 뒤에 이어 꺼낸 것
+== a.js
+function b() {}
+function c() {}
+b.c = c;
+module.exports = { b };
+== main.js
+const fn = require('./a').b.c;
+function run() { fn(); }
+const two = require('./a').b;
+function direct() { two(); }
+== 기대
+main.js:run !> a.js:1
+main.js:direct => a.js:1
+
+#### 갈래마다 다른 require
+== a.js
+exports.foo = function() {}
+== b.js
+exports.foo = function() {}
+== main.js
+const m = cond ? require('./a') : require('./b');
+function run() { m.foo(); }
+== 기대
+main.js:run -> a.js:1, b.js:1
+
+#### 인터페이스와 이름이 같은 함수
+== a.ts
+export interface Widget { draw(): void; }
+export function Widget() {}
+== b.ts
+import { Widget } from './a';
+function run() { new Widget(); }
+function call() { Widget(); }
+== 기대
+b.ts:run => a.ts:2
+b.ts:call => a.ts:2
+
+#### 형 인자에 함수 타입이 든 타입
+== a.ts
+class Box<T> { open() {} }
+function make(): Box<() => void> { return null as any; }
+function run() { make().open(); }
+== 기대
+a.ts:run => a.ts:1, a.ts:2
+
+#### await와 형 인자
+== a.ts
+class Api { async fetch<T>(url: string): Promise<T> { return null as any; } }
+async function g<T>(x: string): Promise<Api> { return null as any; }
+async function run(api: Api) { await api.fetch<string>("/"); }
+async function two() { const p = await g<string>("/"); p.fetch<string>("/"); }
+== 기대
+a.ts:run => a.ts:1
+a.ts:two => a.ts:1, a.ts:2
+
+#### 콜백이 받아 풀어 쓴 것
+== a.ts
+interface Ctx { expectObs(): void;
+ hot(): void; }
+type Cb = (ctx: Ctx) => void;
+function runTest(cb: Cb) {}
+function main() {
+  runTest(({ expectObs, hot }) => { expectObs(); hot(); });
+}
+function named() { runTest(({ hot: x }) => { x(); }); }
+== 기대
+a.ts:main => a.ts:1, a.ts:2, a.ts:4
+a.ts:named => a.ts:2, a.ts:4
+
+#### as const와 이름 없이 내보낸 함수
+== a.d.ts
+export declare function greet(x: string): void;
+== b.ts
+export default function() { return 1; }
+== c.ts
+export default () => 1;
+== m.ts
+import { greet } from './a';
+import def from './b';
+import arrow from './c';
+class Foo { go() {} }
+function run() { const f = new Foo() as const; f.go(); }
+function g() { greet("x"); }
+function h() { def(); }
+function i() { arrow(); }
+== 기대
+m.ts:run +> m.ts:4
+m.ts:g => a.d.ts:1
+m.ts:h => b.ts:1
+m.ts:i => c.ts:1
+
+#### 부를 수 있는 객체 타입의 별칭
+== a.ts
+type Ky = {
+ (url: string): void;
+ post: (url: string) => void;
+ extend(x: number): Ky;
+};
+function create(): Ky { return null as any; }
+const ky = create();
+function run() { ky.post("/"); }
+function two() { ky.extend(1).extend(2); }
+== 기대
+a.ts:run => a.ts:3
+a.ts:two => a.ts:4
+
+#### 형 매개변수가 있는 콜백 별칭
+== a.ts
+class Box { hot() {} }
+type Cb<T> = (x: T) => void;
+function run(cb: Cb<Box>) {}
+function main() { run(b => b.hot()); }
+== 기대
+a.ts:main => a.ts:1, a.ts:3
+
+#### 몸통이 있는 오버로드 선언
+== a.ts
+export function ov(a: string): void;
+export function ov(a: number): void;
+export function ov(a: any): void {}
+function run() { ov(1); }
+== 기대
+a.ts:run => a.ts:3

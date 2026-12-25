@@ -32,3 +32,8 @@
 (required_parameter "readonly" pattern: (identifier) @field type: (_) @type)
 (optional_parameter "readonly" pattern: (identifier) @field type: (_) @type)
 (function_expression return_type: (_) @returns)
+(function_signature name: (_) @name) @def.function
+(function_signature return_type: (_) @returns)
+; `await f<T>(x)`는 문법이 `(await f)<T>(x)`로 읽는다.
+(call_expression function: (await_expression (identifier) @call) type_arguments: (_))
+(call_expression function: (await_expression (member_expression object: (_) @recv property: [(property_identifier) (private_property_identifier)] @call)) type_arguments: (_))

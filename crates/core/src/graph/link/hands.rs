@@ -225,13 +225,23 @@ impl<'a> Linker<'a> {
         if base == "#f" {
             return one(args.get(at + 1)?);
         }
+        // `type Cb<T> = (x: T) => void`
+        if let Found::Defs(all, _) = self.named(f, place, base)
+            && let [d] = all[..]
+            && self.def(d).kind == DefKind::Type
+            && let Some(to) = &self.def(d).returns
+        {
+            let def = self.def(d);
+            let found = self.function_param(d.0, def.place, to, at, depth + 1)?;
+            let given = def.generics.iter().position(|g| *g == found.2);
+            return match given {
+                Some(i) => one(args.get(i)?),
+                None => Some(found),
+            };
+        }
         let t = self.type_named(f, place, base);
         let mut ours = t.ours.iter();
         if let (Some(d), None) = (ours.next(), ours.next()) {
-            let def = self.def(*d);
-            if let Some(to) = def.returns.as_ref().filter(|_| def.kind == DefKind::Type) {
-                return self.function_param(d.0, def.place, to, at, depth + 1);
-            }
             // 메서드가 하나뿐인 인터페이스.
             let facts = &self.files[d.0].facts;
             let mut only = facts.defs.iter().filter(|x| {

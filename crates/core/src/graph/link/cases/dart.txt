@@ -427,3 +427,28 @@ class PartClass {
 }
 == 기대
 lib/src/part_a.dart:go => lib/dep.dart:1, lib/lib.dart:4
+
+#### 맨 바깥의 getter와 setter
+== a.dart
+class V { void go() {} }
+class W { void go() {} }
+V get tool => V();
+void hit() {}
+class A {
+ set x(int v) { hit(); }
+}
+void run() { tool.go(); }
+== 기대
+a.dart:run +> a.dart:1
+a.dart:x= => a.dart:4
+
+#### this 없이 넣은 함수
+== a.dart
+void target() {}
+class A {
+ late Function h;
+ A() { h = target; }
+ void go() { h(); }
+}
+== 기대
+a.dart:go => a.dart:1

@@ -160,3 +160,20 @@ contract C {
 == 기대
 a.sol:one => a.sol:2
 a.sol:two => a.sol:3
+
+#### sol 자유 함수를 붙인 것과 다른 계약의 이벤트
+== a.sol
+function freeAdd(uint256 a, uint256 b) pure returns (uint256) { return a + b; }
+interface IToken { event Transfer(address from, address to, uint256 val); }
+contract Item { function ping() public {} }
+contract Store { Item public current; }
+contract Vault {
+ using { freeAdd } for uint256;
+ function dep(uint256 a, uint256 b) public { a.freeAdd(b); }
+ function em(address t) public { emit IToken.Transfer(t, t, 1); }
+ function get(Store s) public { s.current().ping(); }
+}
+== 기대
+a.sol:dep => a.sol:1
+a.sol:em => a.sol:2
+a.sol:get => a.sol:3

@@ -58,3 +58,4 @@
 (call_expression function: (call_expression) arguments: (arguments) @call.result)
 (call_expression function: (subscript_expression object: (_) @recv index: (string (string_fragment) @call)))
 (assignment_expression left: (member_expression object: (_) @store.of property: (property_identifier) @store) right: (_) @store.value)
+(export_statement value: [(arrow_function) (function_expression !name)]) @def.function

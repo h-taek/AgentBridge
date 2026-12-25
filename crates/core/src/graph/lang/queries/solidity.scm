@@ -23,7 +23,9 @@
 (constructor_definition (parameter type: (_) @type name: (identifier) @param))
 (using_directive (type_alias (identifier) @lib) source: (_) @lib.type)
 (using_directive (type_alias (identifier) @lib) (any_source_type) @lib.type)
-(using_directive (using_alias (user_defined_type (identifier) @lib)) source: (_) @lib.type)
+(using_directive (using_alias (user_defined_type) @lib) source: (_) @lib.type)
+(using_directive (using_alias (user_defined_type) @lib) (any_source_type) @lib.type)
+(emit_statement name: (expression (member_expression object: (_) @recv property: (identifier) @call)))
 (user_defined_type_definition name: (identifier) @name) @def.struct
 (struct_member type: (_) @type name: (identifier) @field)
 (modifier_invocation . (identifier) @call)

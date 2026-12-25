@@ -473,3 +473,79 @@ main
 == 기대
 a.rb:main => a.rb:1
 a.rb: => a.rb:2
+
+#### 맨 바깥의 상수
+== a.rb
+class Logger; end
+module Outer
+ class Logger; end
+ module Only; end
+ def self.one; ::Logger.new; end
+ def self.two; ::Only.new; end
+end
+== 기대
+a.rb:one => a.rb:1
+a.rb:two =>
+
+#### 별칭은 그때의 메서드다
+== a.rb
+class D
+ def f; 1; end
+ alias old f
+ alias_method :older, :f
+ def f; 2; end
+ def go; f; end
+ def one; old; end
+ def two; older; end
+end
+== 기대
+a.rb:go => a.rb:5
+a.rb:one => a.rb:2
+a.rb:two => a.rb:2
+
+#### 섞은 모듈의 싱글턴 메서드
+== a.rb
+module Api
+ module CM
+  def get; end
+ end
+ def self.included(base)
+  base.extend(CM)
+ end
+ def self.get; end
+end
+class User
+ include Api
+end
+module Solo
+ def self.hit; end
+end
+class Other
+ include Solo
+end
+def go
+ User.get
+end
+def none
+ Other.hit
+end
+== 기대
+a.rb:go => a.rb:3
+a.rb:none =>
+
+#### send로 섞은 모듈
+== a.rb
+module Shell
+ def shell; end
+end
+module Base
+ def self.included(base)
+  base.send :include, Shell
+ end
+end
+class T; include Base; end
+class R < T
+ def go; shell; end
+end
+== 기대
+a.rb:go => a.rb:2

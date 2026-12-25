@@ -326,3 +326,53 @@ local function loc()
 end
 == 기대
 a.lua:loc => a.lua:6
+
+#### 같은 변수에 다시 담은 표
+== a.lua
+local obj = {
+  run = function(self) self:go() end,
+  go = function(self) return 1 end,
+}
+obj = {
+  go = function(self) return 2 end,
+}
+== 기대
+a.lua:run => a.lua:3
+
+#### require 뒤에 이어 꺼낸 것
+== a.lua
+local M = {}
+function M.b() end
+M.sub = { c = function() end }
+return M
+== main.lua
+local fn = require("a").sub.c
+local function run() fn() end
+local two = require("a").b
+local function direct() two() end
+== 기대
+main.lua:run => a.lua:3
+main.lua:direct => a.lua:2
+
+#### 만드는 함수에서 넣은 필드
+== win.lua
+local M = {}; M.__index = M
+function M.new() return setmetatable({}, M) end
+function M:valid() end
+return M
+== other.lua
+local M = {}
+function M:valid() end
+return M
+== view.lua
+local Window = require("win")
+local M = {}; M.__index = M
+function M.new()
+  local self = setmetatable({}, M)
+  self.win = Window.new()
+  return self
+end
+function M:open() self.win:valid() end
+return M
+== 기대
+view.lua:open => win.lua:3

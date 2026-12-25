@@ -82,10 +82,18 @@ impl<'s> Reader<'s> {
 
     /// `const u = require('x')`에서 `u`.
     /// `require("m")`을 담은 이름. `require("m")(x)`나 `f(require("m"))`에서 받은 것은 모듈이 아니다.
+    /// `require("m").a.b`와 `x ? require("a") : require("b")`도 아니다. 이런 것은 값의 흐름으로 따라간다.
     fn assigned_name(&self, n: Node, statement: &str) -> Option<String> {
         let mut at = n;
-        let mut calls = 0;
+        let (mut calls, mut fields) = (0, 0);
         while let Some(p) = at.parent() {
+            fields += usize::from(matches!(
+                p.kind(),
+                "member_expression" | "dot_index_expression"
+            ));
+            if fields > 1 || matches!(p.kind(), "ternary_expression" | "binary_expression") {
+                return None;
+            }
             if matches!(p.kind(), "call_expression" | "function_call") {
                 calls += 1;
                 if calls > 1 {

@@ -461,3 +461,156 @@ struct CBox {
 };
 == 기대
 a.cpp:fire =>
+
+#### using으로 들여온 부모의 오버로드
+== a.cpp
+#include <initializer_list>
+struct Base {
+ void insert(std::initializer_list<int> il) {}
+ void put(int a, int b) {}
+};
+struct D : Base {
+ using Base::insert;
+ using Base::put;
+ template <class P> void insert(P&& v) {}
+ void put(const char* s) {}
+ void t1(std::initializer_list<int> i) { insert(i); }
+ void t2() { put(1, 2); }
+ void t3() { put("s"); }
+};
+void t4(D d) { d.put(1, 2); }
+== 기대
+a.cpp:t1 !> a.cpp:9
+a.cpp:t2 => a.cpp:4
+a.cpp:t3 => a.cpp:10
+a.cpp:t4 => a.cpp:4
+
+#### 이름 하나만 들여온 using
+== lib.h
+namespace mylib { struct Logger { void log(); }; void open(const char* p); void helper(); }
+== lib.cpp
+#include "lib.h"
+namespace mylib { void Logger::log() {}
+void open(const char* p) {}
+void helper() {} }
+== main.cpp
+#include <fcntl.h>
+#include "lib.h"
+using mylib::Logger;
+void t1() { Logger l; l.log(); }
+void t2() { open("/tmp/x"); }
+== b.cpp
+#include "lib.h"
+using mylib::helper;
+void t3() { helper(); }
+== 기대
+main.cpp:t1 => lib.cpp:2
+main.cpp:t2 !> lib.cpp:3
+b.cpp:t3 => lib.cpp:4
+
+#### 이름 하나를 들여온 것과 연 이름공간
+== a.cpp
+namespace n1 { void go() {}
+void stop() {} }
+namespace n2 { void stop() {} }
+using n1::go; using namespace n2;
+void run() { go(); stop(); }
+== 기대
+a.cpp:run => a.cpp:1, a.cpp:3
+
+#### 매크로 뒤의 이름공간
+== h.h
+namespace sn { class ZL { public: int Comp(int a); }; int freefn(int a); }
+== h.cc
+#include "h.h"
+namespace sn { int ZL::Comp(int a) { return 0; }
+int freefn(int a) { return a; } }
+== tool.cc
+#include "h.h"
+FLAG(int32_t, start_len, -1, "Starting prefix size.");
+FLAG(bool, other, false, "x");
+namespace sn {
+int run() { ZL z; freefn(1); return z.Comp(1); }
+}
+== 기대
+tool.cc:run => h.cc:2, h.cc:3
+
+#### 문자열을 받는 오버로드
+== a.cpp
+void f(int x) {}
+void f(const char* s) {}
+void c5() { f("s"); }
+void c6() { f(1); }
+== 기대
+a.cpp:c5 => a.cpp:2
+a.cpp:c6 => a.cpp:1
+
+#### 이름공간의 별칭
+== a.cpp
+namespace n1 { namespace inner { void deep() {} struct S { void go() {} }; } }
+namespace al = n1::inner;
+void run() { al::deep(); }
+void two() { al::S s; s.go(); }
+== 기대
+a.cpp:run => a.cpp:1
+a.cpp:two => a.cpp:1
+
+#### 이름이 같은 함수가 있는 타입의 new
+== a.cpp
+struct T { void work() {} };
+void T() {}
+void call_new() { new T(); }
+void call_fn() { T(); }
+== 기대
+a.cpp:call_new => a.cpp:1
+a.cpp:call_fn => a.cpp:2
+
+#### this 없이 넣은 함수
+== a.cpp
+void target() {}
+class A {
+ void (*h)();
+ A() { h = target; }
+ void go() { h(); }
+};
+== 기대
+a.cpp:go => a.cpp:1
+
+#### 매개변수의 여러 꼴
+== a.cpp
+#include "a.h"
+int out(int argc, char* argv[]) { return 1; }
+void say(const char* fmt, ...) {}
+struct N { virtual void reg(bool (*cb)(void*, int), void* arg) {}
+ void none(void) {} };
+template <class... A> void fwd(N* n, A&&... a) { n->reg(a...); }
+void run(int c, char** v, N* n) { out(c, v); say("x", 1, 2); n->reg(nullptr, v); n->none(); }
+== a.h
+int out(int argc, char* argv[]);
+== 기대
+a.cpp:run => a.cpp:2, a.cpp:3, a.cpp:4, a.cpp:5
+a.cpp:fwd => a.cpp:4
+
+#### 이름공간 앞의 매크로를 부름
+== a.cpp
+#define PUSH_WARN(x) x
+#define FLAG_DEF(t, n, d) t n = d
+PUSH_WARN(4100)
+namespace a { void f() {} }
+FLAG_DEF(int, z, 1);
+namespace a { void run() { f(); } }
+== 기대
+a.cpp: => a.cpp:1, a.cpp:2
+a.cpp:run => a.cpp:4
+
+#### 인자의 이름공간에서 찾은 함수
+== a.cpp
+namespace m { struct half { half(float f) {} }; half floor(const half& a) { return a; }
+half other(int x) { return half(1); } }
+namespace n { struct Z {}; half floor(const Z& a); }
+using m::half;
+void run() { floor(half(3.5f)); }
+void no() { other(1); }
+== 기대
+a.cpp:run +> a.cpp:1
+a.cpp:no !> a.cpp:2

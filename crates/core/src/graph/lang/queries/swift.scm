@@ -45,3 +45,4 @@
 ((function_declaration (modifiers) @static name: (simple_identifier) @name) @def.function (#match? @static "(^|\\s)(static|class)(\\s|$)"))
 ((protocol_function_declaration (modifiers) @static name: (simple_identifier) @name) @def.function (#match? @static "(^|\\s)static(\\s|$)"))
 (assignment target: (directly_assignable_expression (navigation_expression target: (_) @store.of suffix: (navigation_suffix suffix: (simple_identifier) @store))) result: (_) @store.value)
+(call_expression (call_expression) (call_suffix (value_arguments) @call.result))

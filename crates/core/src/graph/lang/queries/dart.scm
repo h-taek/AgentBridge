@@ -66,3 +66,6 @@
 (new_expression type: (type . (type_identifier) @call . (type_arguments) .))
 (new_expression type: (type . (type_identifier) @recv . (type_identifier) @call . (type_arguments) .))
 (assignment_expression left: (assignable_expression object: (_) @store.of property: (identifier) @store) right: (_) @store.value)
+(getter_declaration signature: (getter_signature "get" @getter name: (identifier) @name)) @def.function
+(setter_declaration signature: (setter_signature name: (identifier) @name)) @def.function
+(method_declaration signature: (method_signature (setter_signature name: (identifier) @name))) @def.function

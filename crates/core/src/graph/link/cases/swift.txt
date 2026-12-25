@@ -486,3 +486,66 @@ extension Box where Element: Printable {
 }
 == 기대
 a.swift:dump => a.swift:2
+
+#### async 유무만 다른 두 함수
+== a.swift
+struct Fut { func wait() {} }
+struct B {
+ func create() -> Fut { Fut() }
+ func other() -> B { self }
+}
+extension B { func create() async throws {} }
+func t1(b: B) { b.create().wait() }
+func t2(b: B) async throws { try await b.create() }
+func t3(b: B) -> Fut { b.other().create() }
+== 기대
+a.swift:t1 => a.swift:1, a.swift:3
+a.swift:t2 => a.swift:6
+a.swift:t3 => a.swift:3, a.swift:4
+
+#### 조건이 붙은 확장에서 본체의 것을 부름
+== a.swift
+struct Box<T> {
+ func put(_ x: Int) {}
+ func size() -> Int { 0 }
+}
+extension Box where T == String {
+ func put(_ s: String) { put(s.count) }
+ func put(_ s: String, twice: Bool) { self.put(1) }
+ func other() { put(3) }
+ func own() { put("x") }
+}
+== 기대
+a.swift:put => a.swift:2
+a.swift:other => a.swift:2
+a.swift:own => a.swift:6
+
+#### 돌려받은 함수를 바로 부름
+== a.swift
+func hit() {}
+func give() -> () -> Void { return hit }
+func run() { give()() }
+== 기대
+a.swift:run => a.swift:1, a.swift:2
+
+#### Self를 형 인자로 돌려줌
+== a.swift
+class QB<M> { func first() -> M? { nil } }
+class Other { func hi() {} }
+protocol Model {}
+extension Model { static func query() -> QB<Self> { QB<Self>() } }
+class P: Model { func hi() {} }
+func run() { P.query().first()?.hi() }
+== 기대
+a.swift:run => a.swift:1, a.swift:4, a.swift:5
+
+#### this 없이 넣은 함수
+== a.swift
+func target() {}
+class A {
+ var h: () -> Void
+ init() { h = target }
+ func go() { h() }
+}
+== 기대
+a.swift:go => a.swift:1

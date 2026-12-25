@@ -42,6 +42,7 @@
 (for_range_loop declarator: (_ (structured_binding_declarator (identifier) @var.part)) right: (_) @value.each)
 (for_range_loop declarator: (structured_binding_declarator (identifier) @var.part) right: (_) @value.each)
 (field_declaration type: (_) @type declarator: (reference_declarator (field_identifier) @field))
+(field_declaration declarator: (function_declarator declarator: (parenthesized_declarator (pointer_declarator declarator: (field_identifier) @field))))
 (function_definition declarator: (function_declarator declarator: [(operator_name) (destructor_name)] @name)) @def.function
 (function_definition declarator: (_ (function_declarator declarator: (operator_name) @name))) @def.function
 (function_definition declarator: (function_declarator declarator: (qualified_identifier scope: (_) @parent name: (operator_name) @name))) @def.function

@@ -211,3 +211,42 @@ test_all <- function() {
 other <- function() list(ping = function() 2)
 == 기대
 R/a.R:test_all => R/a.R:1, R/a.R:3
+
+#### 블록마다 만든 같은 이름의 클래스
+== a.R
+test_that("a", {
+  AC <- R6Class("AC", public = list(
+    run = function() self$getx(),
+    getx = function() 1
+  ))
+  one <- function() AC$new()$getx()
+})
+test_that("b", {
+  AC <- R6Class("AC", public = list(
+    getx = function() 2
+  ))
+  two <- function() AC$new()$getx()
+})
+== 기대
+a.R:run => a.R:4
+a.R:one => a.R:4
+a.R:two => a.R:10
+
+#### 상속한 클래스와 따옴표로 적은 연산자
+== R/util.R
+"%op%" <- function(a, b) { b }
+Counter <- R6::R6Class("Counter", public = list(
+  inc = function() self$bump(),
+  bump = function() 1
+))
+SubCounter <- R6::R6Class("SubCounter", inherit = Counter, public = list(
+  go = function() self$bump()
+))
+use <- function() { s <- SubCounter$new(); s$inc() }
+three <- function() 1 %op% 2
+== DESCRIPTION
+Package: demo
+== 기대
+R/util.R:go => R/util.R:4
+R/util.R:use => R/util.R:3
+R/util.R:three => R/util.R:1

@@ -58,3 +58,5 @@
 (enum_class_body (enum_entry (identifier) @field.case))
 ((type_alias (modifiers) @split type: (identifier) @name (_) @alias .) @def.type (#match? @split "expect|actual"))
 (assignment left: (navigation_expression (_) @store.of (identifier) @store .) right: (_) @store.value)
+(call_expression (call_expression) (value_arguments) @call.result)
+(function_body . (callable_reference) @ret)

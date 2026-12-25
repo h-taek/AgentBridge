@@ -49,3 +49,5 @@
 (arrow_function body: (_) @ret)
 (enum_case name: (name) @field.case)
 (function_call_expression function: (function_call_expression) arguments: (arguments) @call.result)
+(assignment_expression left: (member_access_expression object: (_) @store.of name: (name) @store) right: (_) @store.value)
+(function_call_expression function: (parenthesized_expression (member_access_expression)) arguments: (arguments) @call.result)

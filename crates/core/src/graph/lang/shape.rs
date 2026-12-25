@@ -22,6 +22,8 @@ const FUNCTIONS: &[&str] = &[
     "arrow_function",
     "method_definition",
     "method_declaration",
+    "getter_declaration",
+    "setter_declaration",
     "method_signature",
     "abstract_method_signature",
     "method",

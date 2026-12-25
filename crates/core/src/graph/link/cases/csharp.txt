@@ -97,7 +97,7 @@ public class Y {
 }
 == 기대
 main.cs:M => 
-main.cs:N => 
+main.cs:N => main.cs:16
 main.cs:Trunc -> main.cs:9
 
 #### 형 인자를 적지 않으면 형 매개변수 없는 것을 부른다
@@ -679,3 +679,147 @@ public class Use {
 == 기대
 A.cs:Go => A.cs:10, A.cs:2
 A.cs:Maybe => A.cs:2
+
+#### base의 오버로드
+== a.cs
+class A { public void Hit(string s){} }
+class B:A { public void Hit(int x){} }
+class C:B { void Go(){ base.Hit("s"); } }
+== 기대
+a.cs:Go => a.cs:1
+
+#### 람다는 형 매개변수 자리에 넣지 못한다
+== a.cs
+using System;
+public static class A {
+ public static void That<T>(Func<T> code, int c) {}
+ public static void That(Action code, int c) {}
+ public static void That<T>(T actual, int c) {}
+}
+public class U {
+ void T1() { A.That(() => 1, 2); }
+ void T2() { A.That(3, 2); }
+ void T3() { A.That(() => { }, 2); }
+}
+== 기대
+a.cs:T1 => a.cs:3
+a.cs:T2 => a.cs:5
+a.cs:T3 => a.cs:4
+
+#### 멤버가 인자를 받지 못하면 확장 메서드
+== a.cs
+public class Item { public void Work() {} }
+public static class Ext {
+ public static void Work(this Item i, int n) {}
+ public static void Work(this Item i, string s) {}
+}
+public class U {
+ void T1(Item i) { i.Work(); }
+ void T2(Item i) { i.Work(1); }
+ void T3(Item i) { i.Work("s"); }
+ void T6(Item i) { i?.Work(3); }
+}
+== 기대
+a.cs:T1 => a.cs:1
+a.cs:T2 => a.cs:3
+a.cs:T3 => a.cs:4
+a.cs:T6 => a.cs:3
+
+#### 인자가 없는 Action
+== a.cs
+using System;
+class A {
+ static void K(Action a) {}
+ static void K(Func<int,int> a) {}
+ void Run() { K(x => x + 1); }
+}
+== 기대
+a.cs:Run => a.cs:4
+
+#### 튜플에서 꺼낸 값
+== a.cs
+class I { public void Work() {} }
+class J { public void Work() {} }
+class U {
+ (I a, J b) Get() => default;
+ void Run() { var (x, y) = Get(); x.Work(); }
+}
+== 기대
+a.cs:Run => a.cs:1, a.cs:4
+
+#### 생성자가 이어 부르는 것
+== a.cs
+class Base {
+ public Base(int x) {}
+ public Base(string s) {}
+}
+class D : Base {
+ public D() : this(1) {}
+ public D(int n) : base(n) {}
+}
+== 기대
+a.cs:D => a.cs:2, a.cs:7
+
+#### 대리자가 돌려준 것
+== a.cs
+using System;
+class Item { public void Work() {} }
+class Other { public void Work() {} }
+class U {
+ Func<Item> factory;
+ void Run() { factory().Work(); }
+ void Two(Func<int, Item> f) { f(1).Work(); }
+}
+== 기대
+a.cs:Run => a.cs:2
+a.cs:Two => a.cs:2
+
+#### this 없이 필드에 넣은 함수
+== a.cs
+class A {
+ System.Action handler;
+ void Hit() {}
+ A() { handler = Hit; }
+ void Run() { handler(); }
+}
+== 기대
+a.cs:Run -> a.cs:3
+
+#### 람다가 돌려주는 것에 따라 고름
+== a.cs
+using System;
+class X { public X(int a) {} }
+static class A {
+ public static void That(Action code, int c) {}
+ public static void That<T>(Func<T> code, int c) {}
+ public static void Ignore(string s) {}
+ public static int Num() => 1;
+}
+static class E {
+ public static void Load(this X x, Action<X> f) {}
+ public static void Load(this X x, string f) {}
+}
+class U {
+ X q;
+ void T1() { A.That(() => A.Ignore("m"), 1); }
+ void T2() { A.That(() => new X(1), 1); }
+ void T3() { A.That(() => A.Num(), 1); }
+ void T4(X x) { x.Load(b => q = b); }
+}
+== 기대
+a.cs:T1 +> a.cs:4
+a.cs:T2 +> a.cs:5
+a.cs:T3 +> a.cs:5
+a.cs:T4 => a.cs:10
+
+#### 대입하는 람다와 Task를 돌려주는 대리자
+== a.cs
+using System;
+using System.Threading.Tasks;
+class B {
+ public void On(Action<B> f) {}
+ public void On(Func<B, ValueTask> f) {}
+}
+class U { void T(B b) { bool ok = false; b.On(x => ok = true); } }
+== 기대
+a.cs:T => a.cs:4

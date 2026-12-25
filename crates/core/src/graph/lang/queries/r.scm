@@ -19,3 +19,5 @@
 (call function: (call) arguments: (arguments) @call.result)
 (function_definition body: (braced_expression (_) @ret .))
 (function_definition body: [(call) (identifier) (extract_operator) (function_definition)] @ret)
+(binary_operator lhs: (string content: (string_content) @name) operator: ["<-" "=" "<<-"] rhs: (function_definition)) @def.function
+((call function: (_) @_c arguments: (arguments argument: (argument name: (identifier) @field value: (_) @value))) (#match? @_c "R6Class$") (#eq? @field "inherit"))

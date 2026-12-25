@@ -322,3 +322,100 @@ class Over {
 }
 == 기대
 a.java:go => a.java:4
+
+#### super의 오버로드
+== a.java
+class A { void f(String s){} }
+class B extends A { void f(int n){} }
+class M extends B {
+ void c1(){super.f("s");}
+ void c2(){super.f(1);}
+}
+== 기대
+a.java:c1 => a.java:1
+a.java:c2 => a.java:2
+
+#### 다시 선언만 한 메서드
+== a.java
+interface Parent { default int hit(){return 1;} }
+interface I extends Parent { int hit(); }
+class C { int go(I i){ return i.hit(); } }
+== 기대
+a.java:go => a.java:2
+
+#### 가변 인자는 마지막이다
+== a.java
+class M {
+ void v(Object x){}
+ void v(String... x){}
+ void one(){ v("s"); }
+ void two(){ v("s", "t"); }
+}
+== 기대
+a.java:one => a.java:2
+a.java:two => a.java:3
+
+#### 람다와 함수형 인터페이스
+== a.java
+interface One {int go(int a);}
+interface Two {int go(int a, int b); default int other(){return 1;}}
+class M {
+ void apply(One f){}
+ void apply(Two f){}
+ void run(){ apply((x,y) -> x+y); }
+}
+== 기대
+a.java:run => a.java:5
+
+#### 수를 넓혀 넘긴 오버로드
+== a.java
+class M {
+ void w(long n){}
+ void w(Integer n){}
+ void run(){ w(1); }
+ void x(int n){}
+ void x(Integer n){}
+ void two(Integer c){ x(c); }
+}
+== 기대
+a.java:run => a.java:2
+a.java:two => a.java:6
+
+#### 이름이 같은 지역 변수에 넣은 것은 필드가 아니다
+== a.java
+class B { void x() {} }
+class C extends B { void x() {} }
+class A {
+ B o = new B();
+ void set() { B o = new C(); o = new C(); }
+ void go() { o.x(); }
+}
+== 기대
+a.java:go => a.java:1
+
+#### 가변 인자와 다른 타입의 고정 인자
+== a.java
+class A {
+ void m(boolean b, String s, Object... v) {}
+ void m(boolean b, java.util.function.Supplier<String> s) {}
+ void p(Object... v) {}
+ void p(Iterable<?> v) {}
+ void run() { m(true, "x"); }
+ void pass(Object... v) { p(v); }
+}
+== 기대
+a.java:run => a.java:2
+a.java:pass => a.java:4
+
+#### 우리 타입을 받는 가변 인자
+== a.java
+class Fact implements java.io.Serializable {}
+class S {
+ void fail(String key, Object v) {}
+ void fail(Fact first, Fact... rest) {}
+ void fail(Iterable<Fact> facts) {}
+ Fact simple() { return null; }
+ void run() { fail(simple()); }
+}
+== 기대
+a.java:run +> a.java:4

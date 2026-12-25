@@ -333,3 +333,64 @@ function go() {
 }
 == 기대
 a.php:go => a.php:2, a.php:6
+
+#### 트레이트의 충돌 풀기와 별칭
+== a.php
+<?php
+trait A { public function hit(){return 1;} }
+trait B { public function hit(){return 2;} }
+class C {
+ use A, B { B::hit insteadof A; A::hit as old; }
+ function go(){return $this->hit();}
+ function alias(){return $this->old();}
+}
+function out(C $c){ $c->hit(); }
+== 기대
+a.php:go => a.php:3
+a.php:alias => a.php:2
+a.php:out => a.php:3
+
+#### 부르지 않고 만든 함수 값
+== a.php
+<?php
+class Box { public $fn; }
+class T { function m() {} }
+function cb() {}
+function make(){return cb(...);}
+function handle(){make()();}
+function put(Box $b){$b->fn=cb(...);}
+function stored(Box $b){($b->fn)();}
+function meth(T $t){$f = $t->m(...); $f();}
+== 기대
+a.php:make =>
+a.php:handle => a.php:4, a.php:5
+a.php:put =>
+a.php:stored => a.php:4
+a.php:meth => a.php:3
+
+#### 속성에 든 함수와 이름이 같은 메서드
+== a.php
+<?php
+function hit($v) {}
+class P {
+ public $validate;
+ public $find;
+ function __construct() { $this->find = hit(...); }
+ private function validate($v) { ($this->validate)($v); }
+ function go() { ($this->find)(1); }
+}
+== 기대
+a.php:validate ->
+a.php:go => a.php:2
+
+#### 인터페이스가 있는 클래스의 트레이트 별칭
+== a.php
+<?php
+interface I { function __clone(); }
+trait D { function __clone() {} }
+class C implements I {
+ use D { __clone as dClone; }
+ function __clone() { $this->dClone(); }
+}
+== 기대
+a.php:__clone => a.php:3

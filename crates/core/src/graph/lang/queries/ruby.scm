@@ -42,10 +42,11 @@
 (assignment left: (call receiver: (_) @recv method: (identifier) @call.set))
 (yield (argument_list)? @yield.args) @yield
 
-((call receiver: (scope_resolution !scope name: (constant) @call) method: (identifier) @_m) (#eq? @_m "new"))
+((call receiver: (scope_resolution !scope name: (constant) @call.global) method: (identifier) @_m) (#eq? @_m "new"))
 ((assignment left: (constant) @name right: (call receiver: (constant) @_s method: (identifier) @_n block: (_)) @_c) @def.class (#any-of? @_s "Struct" "Class" "Module" "Data") (#any-of? @_n "new" "define"))
 ((call !receiver method: (identifier) @_m arguments: (argument_list . (simple_symbol) @alias.new . (simple_symbol) @alias.old)) (#eq? @_m "alias_method"))
 (alias name: (_) @alias.new alias: (_) @alias.old)
 (block_parameter) @block
 (call receiver: (_) @recv !method arguments: (argument_list) @call)
 ((call !receiver method: (identifier) @_a arguments: (argument_list (simple_symbol) @field)) (#any-of? @_a "attr_reader" "attr_accessor" "attr_writer"))
+((call receiver: (identifier) method: (identifier) @_m arguments: (argument_list . (simple_symbol) @_s [(constant) (scope_resolution)] @extends)) (#match? @_m "^(public_)?send$") (#match? @_s "^:(include|extend|prepend)$"))

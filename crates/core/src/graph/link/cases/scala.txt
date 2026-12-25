@@ -474,3 +474,60 @@ app/A.scala:a => lib/package.scala:3
 app/A.scala:b => lib/package.scala:4
 app/B.scala:c => lib/package.scala:4
 app/B.scala:d => lib/package.scala:4
+
+#### 보조 생성자
+== a.scala
+class Sample(val i: Int) {
+ def this(f: () => Int) = this(f())
+ def this(a: String, b: String) = this(() => 1)
+}
+== 기대
+a.scala:this => a.scala:1
+
+#### 상속한 동반 객체의 apply
+== a.scala
+class Base {
+ case class Sample(x: Long)
+ object Sample { def apply(x: Int): Sample = new Sample(x.toLong) }
+}
+class Sub extends Base {
+ def run() = Sample(0)
+}
+== 기대
+a.scala:run => a.scala:3
+
+#### 이어진 implicit 목록
+== a.scala
+object M {
+ def compare(x: Int, y: Int, z: Int) = z
+ def compare(x: Int, y: Int)(implicit s: String) = x
+ def curry(x: Int)(y: Int) = x
+ def use(implicit s: String) = compare(1,2)
+ def two() = curry(1)(2)
+}
+== 기대
+a.scala:use => a.scala:3
+a.scala:two => a.scala:4
+
+#### 멤버가 인자를 받지 못하면 붙인 것
+== a.scala
+class Thing { def go(): Int = 1 }
+object Ops {
+ implicit class ThingOps(t: Thing) { def go(n: Int): Int = n }
+ def run(t: Thing) = t.go(1)
+ def own(t: Thing) = t.go()
+}
+== 기대
+a.scala:run => a.scala:3
+a.scala:own => a.scala:1
+
+#### 이어진 목록에 모두 넘김
+== a.scala
+object D { def apply[A](x: Int, y: Int)(implicit f: A, g: A): Int = 1 }
+object U {
+ def full = D(1, 2)("a", "b")
+ def part = D(1, 2)
+}
+== 기대
+a.scala:full => a.scala:1
+a.scala:part => a.scala:1

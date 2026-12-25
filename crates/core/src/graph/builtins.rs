@@ -351,8 +351,21 @@ pub fn derefs(family: &str, name: &str) -> bool {
 }
 
 /// 안의 것을 바로 쓰는 껍질에도 있는 메서드.
-pub fn own_clone(name: &str) -> bool {
-    matches!(name, "clone" | "clone_from")
+pub fn of_shell(shell: &str, name: &str) -> bool {
+    let common = matches!(name, "clone" | "clone_from" | "as_ref");
+    match shell {
+        "Arc" | "Rc" => common,
+        "Box" => common || name == "as_mut",
+        "Cow" => common || matches!(name, "into_owned" | "to_mut" | "is_borrowed" | "is_owned"),
+        "Pin" => {
+            common
+                || matches!(
+                    name,
+                    "as_mut" | "as_deref_mut" | "get_ref" | "get_mut" | "into_ref" | "set"
+                )
+        }
+        _ => false,
+    }
 }
 
 /// 안의 것의 메서드를 바로 부를 수 없는 Rust의 타입.

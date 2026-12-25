@@ -40,3 +40,4 @@
 (object_creation_expression type: (generic_type (scoped_type_identifier (_) @recv (type_identifier) @call .)))
 (enum_constant name: (identifier) @field.case)
 (method_reference) @hand
+(explicit_constructor_invocation constructor: [(this) (super)] @call)

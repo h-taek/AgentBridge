@@ -176,3 +176,13 @@ struct S s={f};
 void call(void){s.cb();}
 == 기대
 a.c:call => a.c:1
+
+#### static 전방 선언
+== a.c
+static int parse(void);
+DEFINE_PARSER(parse)
+void a(void){ parse(); }
+== b.c
+int parse(void){ return 0; }
+== 기대
+a.c:a !> b.c:1

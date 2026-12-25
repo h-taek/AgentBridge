@@ -20,6 +20,8 @@ pub(super) enum Root<'t> {
     Owner(Node<'t>),
     /// 이 인자로 돌려준다(`F(out var x)`).
     Out(Node<'t>),
+    /// 이 매개변수로 받은 것이다.
+    Param(Node<'t>),
     Unknown,
 }
 
@@ -220,8 +222,12 @@ impl<'t> Walk<'_, 't> {
             ("js", "required_parameter" | "optional_parameter") => {
                 if let Some(p) = f("pattern").filter(|p| p.kind().ends_with("_pattern")) {
                     let ty = f("type").and_then(|t| t.named_child(0));
-                    let root = ty.filter(|_| p.kind() != "rest_pattern");
-                    self.js(p, root.map_or(Root::Unknown, Root::Type), &[]);
+                    let root = match ty {
+                        _ if p.kind() == "rest_pattern" => Root::Unknown,
+                        Some(t) => Root::Type(t),
+                        None => Root::Param(n),
+                    };
+                    self.js(p, root, &[]);
                 }
             }
             ("js", "formal_parameters") => {
@@ -229,7 +235,8 @@ impl<'t> Walk<'_, 't> {
                     .into_iter()
                     .filter(|p| p.kind().ends_with("_pattern"))
                 {
-                    self.js(p, Root::Unknown, &[]);
+                    let rest = matches!(p.kind(), "rest_pattern" | "assignment_pattern");
+                    self.js(p, if rest { Root::Unknown } else { Root::Param(p) }, &[]);
                 }
             }
             ("python", "assignment") => {

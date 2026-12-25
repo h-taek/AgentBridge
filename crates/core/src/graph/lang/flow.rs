@@ -37,6 +37,7 @@ enum Value<'t> {
 }
 
 /// 이름 하나를 정하는 자리와 거기 적힌 타입·값.
+#[derive(Clone)]
 struct Bind<'t> {
     node: Node<'t>,
     /// `x.f = v`의 x. 타입이 아닌 객체에 붙인 필드다.
@@ -120,6 +121,8 @@ const CALLS: &[&str] = &[
     "member_call_expression",
     "nullsafe_member_call_expression",
     "scoped_call_expression",
+    "constructor_initializer",
+    "explicit_constructor_invocation",
     "message_expression",
     "cascade_call_expression",
     "const_object_expression",
@@ -362,8 +365,53 @@ impl<'t> Captured<'t> {
         }
     }
 
+    /// C 계열의 매개변수는 선언하는 꼴(`char **p`, `int (*f)(int)`, `T (&a)[3]`)이 겹쳐 규칙으로 다 적을 수 없다.
+    /// 하나라도 빠지면 뒤의 것의 차례가 밀린다.
+    fn c_params(&mut self, shape: &Shape<'t>, src: &[u8]) {
+        let param = |n: &Node| n.kind().ends_with("parameter_declaration");
+        let all = shape.all.iter().map(|i| i.node);
+        for n in all.filter(|n| param(n) && !n.kind().starts_with("type_")) {
+            // 이름과, 거기까지 거친 것 가운데 함수가 있는가.
+            let (mut at, mut calls) = (n.child_by_field_name("declarator"), false);
+            while let Some(d) = at.filter(|d| d.kind() != "identifier") {
+                calls |= d.kind().ends_with("function_declarator");
+                let inner = d.child_by_field_name("declarator");
+                at = inner.or_else(|| {
+                    d.named_child(0)
+                        .filter(|c| c.kind() == "identifier" || c.kind().ends_with("_declarator"))
+                });
+            }
+            // 함수 타입의 매개변수(`int (*f)(int x)`의 x)는 이 함수의 것이 아니다.
+            let nested = std::iter::successors(shape.parent(n), |p| shape.parent(*p))
+                .take_while(|p| !matches!(p.kind(), "compound_statement" | "lambda_expression"))
+                .any(|p| param(&p));
+            if nested {
+                self.params.remove(&n.start_byte());
+                if let Some(d) = at {
+                    self.params.remove(&d.start_byte());
+                }
+                continue;
+            }
+            if n.kind().starts_with("optional") {
+                self.optional.insert(n.start_byte(), n);
+            }
+            if n.utf8_text(src).is_ok_and(|t| t.trim() == "void") {
+                continue;
+            }
+            let name = at.unwrap_or(n);
+            if self.params.contains_key(&name.start_byte()) {
+                continue;
+            }
+            let ty = n.child_by_field_name("type").filter(|_| !calls);
+            self.add("param", name, ty, None);
+        }
+    }
+
     /// 규칙이 잡지 못한 이름까지 패턴에서 읽는다.
     pub(super) fn patterns(&mut self, lang: &Lang, shape: &Shape<'t>, src: &[u8]) {
+        if lang.family == "c" {
+            self.c_params(shape, src);
+        }
         for n in names::collect(lang, shape, src) {
             let at = n.node.start_byte();
             if self.params.contains_key(&at) {
@@ -555,6 +603,7 @@ impl<'t> Captured<'t> {
             defs: HashMap::new(),
             required: HashMap::new(),
             blocks: Vec::new(),
+            brought_in: Vec::new(),
             braces: shape
                 .all
                 .iter()
@@ -739,6 +788,9 @@ impl<'t> Captured<'t> {
                 r.required.insert(whole.id(), *i);
             }
         }
+        r.brought_in = (self.imported.iter())
+            .map(|(n, range)| (range.clone(), shape.of(*n)))
+            .collect();
         for (n, range) in &self.imported {
             let scope = r.scope_for(*n, block_scoped(lang));
             // `require('m').f()`
@@ -786,6 +838,27 @@ impl<'t> Captured<'t> {
                 .any(|i| i.line == line && i.local.as_deref() == Some(name))
         };
 
+        // Python에서 `def go(self: P)`처럼 다른 클래스를 적은 `self`는 보통 매개변수다.
+        let known: HashSet<String> = (out.defs.iter())
+            .filter(|d| lang.name == "python" && d.kind.holds_methods())
+            .map(|d| d.name.clone())
+            .chain(
+                (out.imports.iter())
+                    .filter(|i| lang.name == "python" && !i.path.starts_with("typing"))
+                    .filter_map(|i| i.local.clone()),
+            )
+            .collect();
+        let told = |ty: Option<Node>| {
+            ty.is_some_and(|t| {
+                let t = t
+                    .utf8_text(src)
+                    .unwrap_or_default()
+                    .trim_matches(['"', '\'']);
+                let head = t.split(['[', '.', '|', ' ']).next().unwrap_or(t);
+                known.contains(head) && !matches!(head, "Self" | "Any")
+            })
+        };
+
         // 1. 변수 자리와 대입을 모두 적는다. 값은 다음에 채운다(값이 뒤에 나온 변수를 가리킬 수 있다).
         let mut fields: Vec<(usize, Bind)> = Vec::new();
         let mut tops: Vec<usize> = Vec::new();
@@ -826,6 +899,7 @@ impl<'t> Captured<'t> {
             }
         }
         binds.sort_by_key(|(_, b)| b.node.start_byte());
+        let mut bare_sets: Vec<Bind> = Vec::new();
         for (how, mut b) in binds {
             if let Some((i, at)) = b.case.and_then(|c| r.lambdas.get(&shape.of(c))) {
                 b.value = Some(Value::Handed((*i, *at, 0), b.part));
@@ -920,6 +994,7 @@ impl<'t> Captured<'t> {
             if how == 'p'
                 && matches!(lang.name, "python" | "lua")
                 && matches!(name.as_str(), "self" | "cls")
+                && !told(b.ty)
                 && owner.is_none_or(|d| out.places[out.defs[d].place].own.is_some())
             {
                 if let Some(d) = owner {
@@ -972,6 +1047,9 @@ impl<'t> Captured<'t> {
                 bound.or_else(|| r.ty(t))
             });
             let known = (how == 'a').then(|| r.lookup(b.node, &name)).flatten();
+            if how == 'a' && known.is_none() && func != NONE {
+                bare_sets.push(b.clone());
+            }
             // 함수 안에서 대입한 이름은 그 함수의 것인 언어가 있다.
             let known = known.filter(|s| match s {
                 Sym::Var(v) if r.vars[*v].func != func => match lang.name {
@@ -1139,6 +1217,22 @@ impl<'t> Captured<'t> {
                 out.defs[*d].optional += usize::from(!self.optional.contains_key(&at));
             }
         }
+        // Scala의 `def f(x: Int)(implicit s: S)`는 첫 목록만 넘겨 부른다.
+        for (f, d) in r.defs.iter().filter(|_| lang.name == "scala") {
+            let node = shape.all[*f].node;
+            let mut walk = node.walk();
+            let lists: Vec<usize> = node
+                .children_by_field_name("parameters", &mut walk)
+                .filter(|l| l.kind() == "parameters")
+                .map(|l| {
+                    let mut walk = l.walk();
+                    l.named_children(&mut walk)
+                        .filter(|c| c.kind() == "parameter")
+                        .count()
+                })
+                .collect();
+            out.defs[*d].later = lists.iter().skip(1).sum::<usize>();
+        }
         for n in self.optional.into_values() {
             if let Some(d) = r.defs.get(&shape.info(n).func) {
                 out.defs[*d].optional += 1;
@@ -1218,6 +1312,33 @@ impl<'t> Captured<'t> {
             })
             .collect();
 
+        // 필드에 `this` 없이 넣은 것(`handler = Hit;`).
+        let implied = matches!(lang.family, "jvm" | "csharp" | "dart")
+            || matches!(lang.name, "swift" | "cpp");
+        let inside = |n: Node| {
+            let area = areas.get(shape.info(n).region);
+            area.map_or(0, |a| a.inside)
+        };
+        let declared: HashSet<(usize, &str)> = (fields.iter())
+            .map(|(at, b)| (*at, r.text(b.node)))
+            .chain(
+                self.fields
+                    .values()
+                    .map(|b| (inside(b.node), r.text(b.node))),
+            )
+            .collect();
+        bare_sets.retain(|b| {
+            let at = inside(b.node);
+            implied && at != 0 && declared.contains(&(at, r.text(b.node)))
+        });
+        for b in bare_sets {
+            let value = b.value.and_then(|v| r.value(v, out));
+            if let Some(v) = value.filter(|v| !matches!(v, Expr::Lit(l) if *l != super::Lit::Fn)) {
+                let me = Expr::Path("self".into());
+                out.stores
+                    .push((inside(b.node), me, r.text(b.node).to_owned(), v));
+            }
+        }
         fields.extend(self.fields.into_values().filter_map(|b| {
             if let Some(of) = b.of {
                 let name = r.text(of);
@@ -1267,6 +1388,15 @@ impl<'t> Captured<'t> {
                 });
                 return Some((at, b));
             }
+            // `R6Class("B", inherit = A, public = list(…))`
+            if lang.name == "r" && r.text(b.node) == "inherit" {
+                let list = shape.parent(b.node).and_then(|p| shape.parent(p))?;
+                let within = |a: &&Region| {
+                    let up = shape.parent(a.node).and_then(|p| shape.parent(p));
+                    up.is_some_and(|p| p.id() == list.id())
+                };
+                return Some((areas.iter().find(within)?.inside, b));
+            }
             let region = shape.info(b.node).region;
             let a = areas.get(region)?;
             // R의 이름 붙인 인자는 객체에 바로 든 것만 필드다.
@@ -1283,6 +1413,10 @@ impl<'t> Captured<'t> {
             // 객체 리터럴의 칸은 그 객체에 바로 든 것만 센다. 이름 없는 타입은 칸이 목록에 싸여 있다.
             let object = matches!(out.places[a.inside].own, Some(Own::Object(_)))
                 && lang.name != "r"
+                && !matches!(
+                    a.node.kind(),
+                    "function_declaration" | "function_definition"
+                )
                 && !nameless_shape(shape, a.node);
             let direct = !object
                 || shape.info(b.node).parent == shape.of(a.node)
@@ -1589,9 +1723,17 @@ impl<'t> Captured<'t> {
             if name.is_empty() {
                 // `f()()`는 f가 돌려준 것을 부른다.
                 let call = shape.parent(*n);
+                let call = match call {
+                    Some(c) if c.kind() == "call_suffix" => shape.parent(c),
+                    c => c,
+                };
                 let f = call.and_then(|c| {
                     c.child_by_field_name("function")
                         .or_else(|| c.child_by_field_name("name"))
+                        .or_else(|| {
+                            let bare = matches!(lang.name, "swift" | "kotlin");
+                            c.named_child(0).filter(|_| bare)
+                        })
                 });
                 out.refs[i].local = Some(f.and_then(|f| r.expr(f, out)).unwrap_or(Expr::Unknown));
             } else if recv.is_none() {
@@ -2024,6 +2166,8 @@ struct Resolver<'s, 't> {
     scopes: HashMap<usize, HashMap<String, Vec<(usize, Sym)>>>,
     /// 호출 구문의 id → 호출 순번.
     by_node: HashMap<usize, usize>,
+    /// 함수 안에서 들여온 import의 순번들과 그 구문.
+    brought_in: Vec<(Range<usize>, usize)>,
     /// 갈래를 겹쳐 읽는 깊이.
     nest: usize,
     /// (함수, 이름): Python의 `global`, `nonlocal`로 바깥 것임을 적은 이름.
@@ -2326,6 +2470,15 @@ impl<'s, 't> Resolver<'s, 't> {
         if matches!(n.kind(), "typeof_specifier" | "decltype") {
             return None;
         }
+        // C#의 `(A x, B y)`
+        if self.lang.name == "csharp" && n.kind() == "tuple_type" {
+            let mut walk = n.walk();
+            let all = n.named_children(&mut walk).map(|c| {
+                let ty = c.child_by_field_name("type").and_then(|t| self.ty(t));
+                ty.unwrap_or_default()
+            });
+            return Some(format!("()<{}>", all.collect::<Vec<_>>().join(",")));
+        }
         if self.lang.name == "solidity" && self.text(n).starts_with("function") {
             return Some("#f".to_owned());
         }
@@ -2495,7 +2648,17 @@ impl<'s, 't> Resolver<'s, 't> {
                     ),
                 }
             }
-            Sym::Import(i) => Expr::Import(i, rest),
+            Sym::Import(i) => {
+                let all = self.arms_of_import(i, at);
+                match all.len() {
+                    0 | 1 => Expr::Import(i, rest),
+                    _ => Expr::Either(
+                        all.into_iter()
+                            .map(|i| Expr::Import(i, rest.clone()))
+                            .collect(),
+                    ),
+                }
+            }
         }
     }
 
@@ -2523,6 +2686,41 @@ impl<'s, 't> Resolver<'s, 't> {
             };
             out.push(*x);
             if arm(i).is_none() {
+                break;
+            }
+        }
+        out
+    }
+
+    /// Python의 함수 안에서 갈래마다 다르게 들여온 이름도 그 뒤에서는 어느 것이든 될 수 있다.
+    fn arms_of_import(&self, i: usize, at: Node) -> Vec<usize> {
+        let mut out = vec![i];
+        let of = |i: usize| {
+            let x = self.brought_in.iter().find(|(r, _)| r.contains(&i))?;
+            self.shape.all.get(x.1)
+        };
+        let Some(me) = of(i).filter(|_| self.lang.name == "python") else {
+            return out;
+        };
+        let arm = |i: &super::shape::Info| self.shape.all.get(i.arm).map(|a| a.node.byte_range());
+        if arm(me).is_none_or(|a| a.contains(&at.start_byte())) {
+            return out;
+        }
+        let same = self
+            .scopes
+            .get(&me.func)
+            .into_iter()
+            .flat_map(HashMap::values);
+        let same = same
+            .filter(|all| (all.iter()).any(|(_, s)| matches!(s, Sym::Import(x) if *x == i)))
+            .flat_map(|all| all.iter().rev());
+        for (_, s) in same {
+            let Sym::Import(x) = s else { continue };
+            let Some(info) = of(*x).filter(|_| *x < i) else {
+                continue;
+            };
+            out.push(*x);
+            if arm(info).is_none() {
                 break;
             }
         }
@@ -2873,6 +3071,13 @@ impl<'s, 't> Resolver<'s, 't> {
                             .position(|(_, n, _)| arg.byte_range().contains(&n.start_byte()))?;
                         Expr::Handed(*self.by_node.get(&call.id())?, at, OUT)
                     }
+                    names::Root::Param(p) => {
+                        let func = self.shape.info(p).func;
+                        match self.lambdas.get(&func) {
+                            Some((c, a)) => Expr::Handed(*c, *a, position(self.shape, func, p)),
+                            None => return Some(Expr::Unknown),
+                        }
+                    }
                     names::Root::Unknown => return Some(Expr::Unknown),
                 };
                 for s in steps {
@@ -2939,6 +3144,24 @@ impl<'s, 't> Resolver<'s, 't> {
             if let Some(i) = self.required.get(&n.id()) {
                 break Expr::Import(*i, String::new());
             }
+            // PHP의 `f(...)`는 부르지 않고 함수를 값으로 만든다.
+            if self.lang.name == "php" && super::first_class(n) {
+                let name = self
+                    .text(
+                        n.child_by_field_name("function")
+                            .or(n.child_by_field_name("name"))?,
+                    )
+                    .to_owned();
+                let on = n
+                    .child_by_field_name("object")
+                    .or(n.child_by_field_name("scope"));
+                break match on {
+                    Some(o) => {
+                        Expr::Field(Box::new(self.expr(o, out).unwrap_or(Expr::Unknown)), name)
+                    }
+                    None => Expr::Path(name),
+                };
+            }
             // C++의 `static_cast<A*>(p)`, `std::make_unique<A>()`
             if self.lang.name == "cpp"
                 && kind == "call_expression"
@@ -2986,12 +3209,21 @@ impl<'s, 't> Resolver<'s, 't> {
                 && let Some(Own::Object(k)) = self
                     .areas
                     .iter()
-                    .find(|a| a.node.id() == n.id())
+                    .find(|a| {
+                        // `R6Class("A", public = list(…))`는 그 목록의 객체다.
+                        let class = r6_class(self.shape, a.node, self.src);
+                        a.node.id() == n.id() || class.is_some_and(|c| c.id() == n.id())
+                    })
                     .and_then(|a| out.places[a.inside].own.as_ref())
             {
                 break Expr::Object(k.clone());
             }
             if let Some(i) = self.by_node.get(&n.id()) {
+                // TypeScript의 `await f<T>(x)`는 부른 것 안에 `await`가 든다.
+                let waits = n
+                    .child_by_field_name("function")
+                    .is_some_and(|f| f.kind() == "await_expression");
+                inner += usize::from(waits);
                 break Expr::Call(*i);
             }
             // `new (class { … })()`
@@ -5124,6 +5356,8 @@ pub(super) fn objects<'t>(lang: &Lang, shape: &Shape<'t>, src: &[u8]) -> Vec<(No
     }
     let text = |n: Node| n.utf8_text(src).unwrap_or_default();
     let mut out = Vec::new();
+    // 이름에 담은, 함수가 든 객체.
+    let mut held: Vec<usize> = Vec::new();
     for i in &shape.all {
         let n = i.node;
         if nameless_shape(shape, n) {
@@ -5184,7 +5418,10 @@ pub(super) fn objects<'t>(lang: &Lang, shape: &Shape<'t>, src: &[u8]) -> Vec<(No
                     && !matches!(*t, "exports")
             });
         match name {
-            Some(t) if i.func == NONE => out.push((n, t.to_owned())),
+            Some(t) if i.func == NONE => {
+                held.extend(named.then_some(out.len()));
+                out.push((n, t.to_owned()));
+            }
             _ if named => {
                 let p = n.start_position();
                 out.push((n, format!("{{{}:{}}}", p.row + 1, p.column)));
@@ -5192,7 +5429,33 @@ pub(super) fn objects<'t>(lang: &Lang, shape: &Shape<'t>, src: &[u8]) -> Vec<(No
             _ => {}
         }
     }
+    apart(&mut out, held.into_iter().map(|i| (i, i)).collect());
     out
+}
+
+/// 한 이름에 서로 다른 객체를 담았으면 이름 대신 적은 자리로 나눈다. `held`는 (`all`의 순번, 자리를 정하는 것의 순번).
+fn apart(all: &mut [(Node, String)], held: Vec<(usize, usize)>) {
+    let mut of: HashMap<String, HashSet<usize>> = HashMap::new();
+    for (i, at) in &held {
+        of.entry(all[*i].1.clone()).or_default().insert(*at);
+    }
+    for (i, at) in held {
+        if of.get(&all[i].1).is_some_and(|x| x.len() > 1) {
+            let p = all[at].0.start_position();
+            all[i].1 = format!("{{{}:{}}}", p.row + 1, p.column);
+        }
+    }
+}
+
+/// R의 `R6Class("A", public = list(…))`에서 그 목록 `list`를 받은 호출.
+fn r6_class<'t>(shape: &Shape<'t>, list: Node<'t>, src: &[u8]) -> Option<Node<'t>> {
+    let text = |n: Node| n.utf8_text(src).unwrap_or_default();
+    let arg = shape.parent(list).filter(|p| p.kind() == "argument")?;
+    let name = text(arg.child_by_field_name("name")?);
+    let call = shape.parent(shape.parent(arg)?)?;
+    let f = text(call.child_by_field_name("function")?);
+    let class = f.rsplit(':').next() == Some("R6Class");
+    (class && matches!(name, "public" | "private" | "active")).then_some(call)
 }
 
 /// R의 `list(run = f)`와 R6 클래스의 `public = list(…)`.
@@ -5203,6 +5466,8 @@ fn r_objects<'t>(shape: &Shape<'t>, src: &[u8]) -> Vec<(Node<'t>, String)> {
             .map(|f| text(f).rsplit(':').next().unwrap_or(""))
     };
     let mut out = Vec::new();
+    let mut held: Vec<(usize, usize)> = Vec::new();
+    let mut classes: HashMap<usize, usize> = HashMap::new();
     for i in &shape.all {
         let n = i.node;
         if n.kind() != "call" || called(n) != Some("list") {
@@ -5219,28 +5484,28 @@ fn r_objects<'t>(shape: &Shape<'t>, src: &[u8]) -> Vec<(Node<'t>, String)> {
             continue;
         }
         let up = shape.parent(n);
-        // `R6Class("A", public = list(…))`
-        let class = up
-            .filter(|p| {
-                p.kind() == "argument"
-                    && p.child_by_field_name("name")
-                        .is_some_and(|x| matches!(text(x), "public" | "private" | "active"))
-            })
-            .and_then(|p| shape.parent(p))
-            .and_then(|p| shape.parent(p))
-            .filter(|c| c.kind() == "call" && called(*c) == Some("R6Class"));
+        let class = r6_class(shape, n, src);
         let holder = class.map_or(up, |c| shape.parent(c));
         let name = holder
             .filter(|p| p.kind() == "binary_operator" && i.func == NONE)
             .and_then(|p| p.child_by_field_name("lhs"))
             .filter(|l| l.kind() == "identifier")
             .map(|l| text(l).to_owned());
-        let p = n.start_position();
+        // 한 클래스의 목록들(`public`, `private`)은 한 객체다.
+        let first = class.map_or(out.len(), |c| *classes.entry(c.id()).or_insert(out.len()));
+        if name.is_some() {
+            held.push((out.len(), first));
+        }
+        let p = out
+            .get(first)
+            .map_or(n, |x: &(Node, String)| x.0)
+            .start_position();
         out.push((
             n,
             name.unwrap_or_else(|| format!("{{{}:{}}}", p.row + 1, p.column)),
         ));
     }
+    apart(&mut out, held);
     out
 }
 
@@ -5516,12 +5781,12 @@ pub(in crate::graph) fn type_name(s: &str) -> Option<String> {
         };
         return Some(format!("[]<{}>", type_name(to).unwrap_or_default()));
     }
-    if let Some(f) = function_type(s) {
+    if let Some(f) = function_type(s).filter(|_| !s.starts_with('{')) {
         return Some(f);
     }
     let top = split_top(s, ',')[0];
     let arrow = !s.contains(['<', '[']) || top.starts_with('(');
-    if arrow && (s.contains("->") || s.contains("=>"))
+    if arrow && (s.contains("->") || s.contains("=>")) && !s.starts_with('{')
         || s.starts_with("func(")
         || s.starts_with("fn(")
     {
@@ -5538,7 +5803,19 @@ pub(in crate::graph) fn type_name(s: &str) -> Option<String> {
             .collect();
         return Some(format!("()<{}>", all.join(",")));
     }
-    if s.contains("->") || s.contains("=>") || s.starts_with(['(', '{']) {
+    // `Builder<fn(i32) -> bool>`의 화살표는 형 인자의 것이다.
+    let wraps = s.find('<').is_some_and(|i| {
+        let head = &s[..i];
+        let (mut depth, mut last) = (0, ' ');
+        let shut = s[i..].char_indices().find(|(_, c)| {
+            depth += i32::from(*c == '<');
+            depth -= i32::from(*c == '>' && !matches!(last, '-' | '='));
+            last = *c;
+            depth == 0
+        });
+        !head.contains(['-', '=', '(', '{', '[']) && shut.is_some_and(|(j, _)| i + j + 1 == s.len())
+    });
+    if !wraps && (s.contains("->") || s.contains("=>")) || s.starts_with(['(', '{']) {
         return Some(String::new());
     }
     let list = |t: &str| Some(format!("[]<{}>", type_name(t).unwrap_or_default()));

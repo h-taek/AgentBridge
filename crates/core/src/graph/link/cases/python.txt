@@ -593,3 +593,56 @@ class Sub2(Tmpl):
     def step(self): pass
 == 기대
 a.py:run => a.py:5, a.py:7
+
+#### 이름만 self인 매개변수
+== a.py
+class B:
+    def act(self): pass
+class A:
+    def act(self): pass
+    def run(self):
+        def inner(self: B): self.act()
+        inner(B())
+    @staticmethod
+    def static(self: B): self.act()
+== 기대
+a.py:inner => a.py:2
+a.py:static => a.py:2
+
+#### 프로토콜로 적은 self
+== a.py
+from typing import Protocol
+class P(Protocol):
+    def take(self): ...
+class Mix:
+    def go(self: P): self.take()
+class Child(Mix):
+    def take(self): pass
+== 기대
+a.py:go => a.py:3
+
+#### 함수 안에서 갈래마다 다른 import
+== m.py
+def branch(c):
+    if c:
+        from one import h as a
+    else:
+        from two import h as a
+    a()
+== one.py
+def h(): pass
+== two.py
+def h(): pass
+== 기대
+m.py:branch => one.py:1, two.py:1
+
+#### 필드에 넣은 함수 둘
+== a.py
+class Box: pass
+def f(): pass
+def g(): pass
+def s1(x: Box): x.fn=f
+def s2(x: Box): x.fn=g
+def call(x: Box): x.fn()
+== 기대
+a.py:call -> a.py:2?, a.py:3?
