@@ -1,0 +1,39 @@
+# 설치
+
+데스크톱 앱과 VS Code 익스텐션 설치 방법
+
+## 요구 사항
+
+- Apple Silicon Mac
+- 아래 CLI 중 하나 이상
+
+| 하니스 | 명령 | 로그인 |
+|---|---|---|
+| Claude Code | `claude` | 처음 실행할 때 로그인 |
+| Codex | `codex` | 처음 실행할 때 로그인 |
+| Antigravity | `agy` | `agy /auth` |
+
+> note: CLI는 Ergane에 포함되지 않습니다. 먼저 설치한 뒤 터미널에서 실행해 로그인하세요.
+
+## 데스크톱 앱
+
+1. [GitHub Releases](https://github.com/h-taek/Ergane/releases)에서 `ergane-desktop-darwin-arm64-<버전>.dmg` 다운로드
+2. 파일을 열어 Ergane 설치
+3. Ergane 실행
+
+앱을 실행할 때와 1시간마다 새 버전을 확인하고 백그라운드에서 설치합니다. 알림의 **재시작**을 누르거나 앱을 다시 실행하면 적용됩니다.
+
+## VS Code 익스텐션
+
+확장 보기에서 **Ergane**를 검색해 설치합니다. VS Code 1.106 이상, Antigravity, Cursor에서 사용할 수 있습니다.
+
+- [Visual Studio Marketplace](https://marketplace.visualstudio.com/items?itemName=h-taek.ergane)
+- [Open VSX](https://open-vsx.org/extension/h-taek/ergane)
+
+자세한 사용법은 [VS Code 익스텐션](https://ergane.work/docs/ko/vscode.md)을 참고하세요.
+
+## AgentBridge에서 전환
+
+Ergane는 AgentBridge의 새 이름입니다. 처음 실행하면 세션, 대화 기록, 메모리, 설정을 `~/agentbridge`에서 `~/ergane`으로 이전합니다.
+
+> note: AgentBridge가 실행 중이면 이전이 진행되지 않습니다. AgentBridge 익스텐션을 업데이트하거나 제거한 뒤 열려 있는 IDE 창을 모두 다시 불러오세요.

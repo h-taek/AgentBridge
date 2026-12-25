@@ -89,6 +89,8 @@ tmp_asar/
 # 원본 두 레포 정책 계승: 외부 clone-and-build 흐름 미제공 (배포는 dmg/vsix 산출물로만).
 # 외부 공개: README.md / LICENSE / CHANGELOG.md(apps/extension · apps/desktop) 만.
 docs/
+# 소개 사이트가 제공하는 에이전트용 마크다운(build-docs.mjs가 만든다)
+!apps/site/public/docs/
 CLAUDE.md
 HANDOFF.md
 PROGRESS.md

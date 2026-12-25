@@ -1,0 +1,61 @@
+# Ergane
+
+> A macOS app and VS Code extension that run Claude Code, Codex and other coding agents side by side with shared context and memory.
+
+## Docs (English)
+
+- [Overview](https://ergane.work/docs/en/overview.md): Ergane is a macOS app that runs Claude Code, Codex, and Antigravity in one place and gives them shared context and memory.
+- [Install](https://ergane.work/docs/en/install.md): Install the desktop app, the VS Code extension, or both.
+- [Quickstart](https://ergane.work/docs/en/quickstart.md): Open a session, switch agents, save a memory, and start a subagent.
+- [Sessions](https://ergane.work/docs/en/sessions.md): A session is one conversation with a harness. Each session has its own tab, and you can close it and resume later.
+- [Tabs and split view](https://ergane.work/docs/en/layout.md): Open sessions, terminals, files, and browsers in tabs, and use split view to see them side by side.
+- [Character board](https://ergane.work/docs/en/board.md): The board shows your sessions as pixel characters, so you can see at a glance which are working and which are done.
+- [Search and command palette](https://ergane.work/docs/en/search.md): Find sessions, past conversations, files, and commands in one place.
+- [Attachments](https://ergane.work/docs/en/attachments.md): Attach images and files to a session, and reuse them from the library.
+- [Working context](https://ergane.work/docs/en/context.md): Ergane collects the conversations of every main session in a project and summarizes them as they grow. Any agent can continue the work in a new session.
+- [Long-term memory](https://ergane.work/docs/en/memory.md): Save what is worth remembering, such as your working preferences and project rules. Every agent reads the same memory.
+- [Subagents](https://ergane.work/docs/en/subagents.md): A subagent is a helper started by the agent in a main session. Use subagents to get a review from another provider's model or to run tasks in parallel.
+- [Isolated worktrees](https://ergane.work/docs/en/worktrees.md): Give each subagent its own Git worktree so several agents can edit the same files independently.
+- [Orchestration](https://ergane.work/docs/en/orchestration.md): Split one plan across several subagents, review the results, and merge them. The main agent assigns and evaluates the work instead of implementing it.
+- [Files and editor](https://ergane.work/docs/en/files.md): View and edit the files in your project. Available in the desktop app.
+- [Git and diffs](https://ergane.work/docs/en/git.md): Review and commit changes. Leave a note on a diff and send it to a session to request changes.
+- [GitHub](https://ergane.work/docs/en/github.md): Read, review, and merge pull requests and browse issues without leaving the app.
+- [Browser](https://ergane.work/docs/en/browser.md): Open web pages in the app, show agents what to change, or let them check the page themselves.
+- [Mobile screens](https://ergane.work/docs/en/mobile.md): Show an iOS Simulator or Android emulator next to your session.
+- [Monitor](https://ergane.work/docs/en/monitor.md): Agents can chart the progress of long-running work.
+- [SSH remote](https://ergane.work/docs/en/ssh.md): Connect over SSH to Ergane on another Mac and work with its projects from your Mac.
+- [VS Code extension](https://ergane.work/docs/en/vscode.md): Use Ergane inside VS Code, Antigravity, or Cursor.
+- [Settings](https://ergane.work/docs/en/settings.md): Press [[⌘]][[,]] or select the gear icon at the bottom of the left panel.
+- [Keyboard shortcuts](https://ergane.work/docs/en/shortcuts.md): Shortcuts for the desktop app. They cannot be changed.
+- [ergane command](https://ergane.work/docs/en/cli.md): Agents run these commands to use Ergane. You normally do not need to run them yourself.
+- [Data and privacy](https://ergane.work/docs/en/privacy.md): Ergane needs no account and has no server of its own. Your work stays on your Mac.
+- [Troubleshooting](https://ergane.work/docs/en/troubleshooting.md): Common problems and how to fix them.
+
+## Docs (한국어)
+
+- [개요](https://ergane.work/docs/ko/overview.md): Claude Code, Codex, Antigravity를 한곳에서 실행하고 컨텍스트와 메모리를 공유하는 macOS 앱
+- [설치](https://ergane.work/docs/ko/install.md): 데스크톱 앱과 VS Code 익스텐션 설치 방법
+- [빠른 시작](https://ergane.work/docs/ko/quickstart.md): 세션 생성부터 에이전트 전환, 메모리 저장, 서브에이전트 실행까지
+- [세션](https://ergane.work/docs/ko/sessions.md): 하니스와의 대화 단위인 세션의 생성, 재개, 삭제 방법
+- [탭과 분할 보기](https://ergane.work/docs/ko/layout.md): 세션, 터미널, 파일, 브라우저를 한 화면에 배치하는 방법
+- [캐릭터 보드](https://ergane.work/docs/ko/board.md): 픽셀 캐릭터로 한눈에 보는 세션 진행 상태
+- [검색과 명령 팔레트](https://ergane.work/docs/ko/search.md): 세션, 지난 대화, 파일, 명령 통합 검색
+- [파일 첨부](https://ergane.work/docs/ko/attachments.md): 이미지와 파일 첨부, 라이브러리에서 첨부 파일 관리
+- [작업 컨텍스트](https://ergane.work/docs/ko/context.md): 에이전트를 바꿔도 이어지는 프로젝트의 대화 기록과 요약
+- [장기 메모리](https://ergane.work/docs/ko/memory.md): 모든 에이전트가 공유하는 작업 방식과 프로젝트 규칙
+- [서브에이전트](https://ergane.work/docs/ko/subagents.md): 다른 모델의 리뷰와 병렬 작업을 위한 보조 에이전트
+- [격리 워크트리](https://ergane.work/docs/ko/worktrees.md): 서로 영향 없이 같은 파일을 수정하는 서브에이전트별 Git 워크트리
+- [오케스트레이션](https://ergane.work/docs/ko/orchestration.md): 계획 하나를 여러 서브에이전트에 분배하고 검토, 병합하는 스킬
+- [파일과 편집기](https://ergane.work/docs/ko/files.md): 프로젝트 파일 탐색과 편집(데스크톱 앱 전용)
+- [Git과 diff](https://ergane.work/docs/ko/git.md): 변경 사항 확인과 커밋, diff 메모로 수정 요청
+- [GitHub](https://ergane.work/docs/ko/github.md): 풀 리퀘스트 리뷰와 병합, 이슈 확인
+- [브라우저](https://ergane.work/docs/ko/browser.md): 클릭으로 수정 요청, 에이전트의 직접 조작까지 가능한 앱 내 브라우저
+- [모바일 화면](https://ergane.work/docs/ko/mobile.md): 앱 안에서 보는 iOS 시뮬레이터와 Android 에뮬레이터
+- [모니터](https://ergane.work/docs/ko/monitor.md): 실시간 차트로 보는 작업 진행 상황
+- [SSH 원격](https://ergane.work/docs/ko/ssh.md): 다른 Mac의 프로젝트를 SSH로 연결해 사용하는 방법
+- [VS Code 익스텐션](https://ergane.work/docs/ko/vscode.md): VS Code, Antigravity, Cursor에서 사용하는 Ergane
+- [설정](https://ergane.work/docs/ko/settings.md): [[⌘]][[,]] 또는 왼쪽 패널 아래의 톱니바퀴 아이콘
+- [단축키](https://ergane.work/docs/ko/shortcuts.md): 데스크톱 앱 단축키 목록(변경 불가)
+- [ergane 명령](https://ergane.work/docs/ko/cli.md): 에이전트가 Ergane의 기능을 사용할 때 실행하는 명령
+- [데이터와 개인정보](https://ergane.work/docs/ko/privacy.md): 계정과 서버 없이 Mac에만 저장되는 작업 데이터
+- [문제 해결](https://ergane.work/docs/ko/troubleshooting.md): 자주 겪는 문제와 해결 방법
