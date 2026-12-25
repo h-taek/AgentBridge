@@ -154,15 +154,18 @@ agents as subagents.";
 
 const SKILL_MAIN: &str = "Open the matching skill before you do any of these:
 
-- `ergane-cli`: run an Ergane command
+- `ergane-cli`: run an Ergane command, or find out what calls a function and what
+  a change would affect
 - `ergane-orchestration`: run one plan or body of work across several
   subagents
 - `ergane-memory-cleanup`: clean up long-term memory, when the user asks for it
 - `ergane-guide`: answer how the Ergane app works, or add a section or a folder
   to its file panel";
 
-const SKILL_SUB: &str = "Ergane commands, such as finding earlier conversations and reading a
-memory, are in the `ergane-cli` skill. Open it when you need one.";
+const SKILL_SUB: &str =
+    "Ergane commands, such as finding earlier conversations, reading a memory and
+finding what calls a function or what a change would affect, are in the
+`ergane-cli` skill. Open it when you need one.";
 
 const WRITE_MAIN: &str =
     "- Do not write to this program's own memory feature (for example Claude Code's
