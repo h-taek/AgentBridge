@@ -20,6 +20,7 @@
 (macro_invocation macro: (identifier) @call)
 ; 매크로 인자 안은 구문으로 나뉘지 않는다. 이름 뒤에 괄호가 오는 것을 호출로 본다.
 (token_tree (identifier) @call.token . (token_tree "("))
+(token_tree ["." "::"] . (primitive_type) @call.token . (token_tree "("))
 (token_tree (identifier) @call.token . "::" . "<")
 
 (use_declaration) @import

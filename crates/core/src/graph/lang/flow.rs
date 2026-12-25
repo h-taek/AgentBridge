@@ -1783,11 +1783,28 @@ impl<'t> Captured<'t> {
                 {
                     Expr::Path(format!("{}::", scope_path(shape, v, src)))
                 }
+                // Rust의 `Default::default()`는 그 자리에 와야 하는 타입의 것을 부른다.
+                Recv::Node(v)
+                    if lang.name == "rust" && name == "default" && r.text(v) == "Default" =>
+                {
+                    match r.expected(*n, out) {
+                        Some(e) => Expr::TypeOf(Box::new(e)),
+                        None => Expr::Path("Default::".into()),
+                    }
+                }
                 // `!x.f()`를 `(!x).f()`로 읽는 문법이 있다. 부정은 식 전체의 것이다.
                 Recv::Node(v) => match r
                     .expr(negated(v).unwrap_or(v), out)
                     .unwrap_or(Expr::Unknown)
                 {
+                    Expr::Slot(..)
+                        if v.kind() == "identifier"
+                            && shape
+                                .parent(v)
+                                .is_some_and(|x| x.kind() == "scoped_identifier") =>
+                    {
+                        Expr::Path(format!("{}::", r.text(v)))
+                    }
                     // `tempfile::f()`의 앞은 변수가 아니라 모듈·크레이트·타입이다.
                     Expr::Path(p)
                         if !(p == "self" && r.text(v) == "Self")
@@ -4191,6 +4208,17 @@ impl<'s, 't> Resolver<'s, 't> {
                 let t = self.returns_of.get(&i).copied()?;
                 break Expr::Type(self.ty(t)?);
             }
+            // Rust의 `S { a: x, ..y }`
+            if p.kind() == "field_initializer" {
+                let name = self.text(p.child_by_field_name("field")?).to_owned();
+                let whole = shape.parent(shape.parent(p)?)?;
+                let ty = self.ty(whole.child_by_field_name("name")?)?;
+                break Expr::Field(Box::new(Expr::Type(ty)), name);
+            }
+            if p.kind() == "base_field_initializer" {
+                let whole = shape.parent(shape.parent(p)?)?;
+                break Expr::Type(self.ty(whole.child_by_field_name("name")?)?);
+            }
             match p.kind() {
                 "value_arguments" | "value_argument" | "arguments" | "argument"
                 | "argument_list" | "call_suffix" | "named_argument" => inside = true,
@@ -4244,6 +4272,9 @@ impl<'s, 't> Resolver<'s, 't> {
                 | "method_declaration"
                 | "member_declaration"
                 | "static_member_shorthand" => {}
+                "scoped_identifier" | "return_expression" | "if_expression" | "else_clause"
+                | "match_expression" | "match_block" | "match_arm"
+                    if self.lang.name == "rust" => {}
                 _ => return None,
             }
             at = p;
@@ -4729,6 +4760,7 @@ impl<'s, 't> Resolver<'s, 't> {
         let e = self.path(sep, &normalize(&whole, self.lang), out);
         match e {
             Expr::Path(p) if link == "::" && whole != "Self" => Expr::Path(format!("{p}::")),
+            Expr::Slot(..) if link == "::" => Expr::Path(format!("{whole}::")),
             e => e,
         }
     }

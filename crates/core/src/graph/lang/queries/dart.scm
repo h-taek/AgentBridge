@@ -69,3 +69,11 @@
 (getter_declaration signature: (getter_signature "get" @getter name: (identifier) @name)) @def.function
 (setter_declaration signature: (setter_signature name: (identifier) @name)) @def.function
 (method_declaration signature: (method_signature (setter_signature name: (identifier) @name))) @def.function
+(call_expression function: (null_assertion_expression value: (identifier) @call))
+(call_expression function: (null_assertion_expression value: (member_expression object: (_) @recv property: (identifier) @call)))
+(call_expression function: (null_assertion_expression value: (member_expression property: (identifier) @call.self)))
+(declaration (redirecting_factory_constructor_signature (identifier) @alias "." (identifier) @name)) @def.function
+; 클래스 이름을 빼고 적은 생성자(`factory build(…)`, `new named(…)`)
+((class_declaration name: (identifier) @alias body: (class_body (member_declaration (method_declaration signature: (method_signature [(factory_constructor_signature "factory" . (identifier) @name . (formal_parameter_list)) (constructor_signature "new" . (identifier) @name . (formal_parameter_list))])) @def.function))) (#not-eq? @alias @name))
+((class_declaration name: (identifier) @alias body: (class_body (member_declaration (declaration [(redirecting_factory_constructor_signature "factory" . (identifier) @name . (formal_parameter_list)) (constructor_signature "new" . (identifier) @name . (formal_parameter_list)) (constant_constructor_signature "new" . (identifier) @name . (formal_parameter_list))]) @def.function))) (#not-eq? @alias @name))
+(declaration (getter_signature "get" @getter name: (identifier) @name)) @def.function

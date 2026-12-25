@@ -38,3 +38,5 @@
 ; `await f<T>(x)`는 문법이 `(await f)<T>(x)`로 읽는다.
 (call_expression function: (await_expression (identifier) @call) type_arguments: (_))
 (call_expression function: (await_expression (member_expression object: (_) @recv property: [(property_identifier) (private_property_identifier)] @call)) type_arguments: (_))
+(call_expression function: (non_null_expression (identifier) @call))
+(call_expression function: (non_null_expression (member_expression object: (_) @recv property: [(property_identifier) (private_property_identifier)] @call)))

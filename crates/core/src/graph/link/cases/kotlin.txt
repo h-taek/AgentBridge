@@ -644,3 +644,20 @@ a.kt:a => a.kt:4
 a.kt:b => a.kt:3
 a.kt:c => a.kt:6
 a.kt:d => a.kt:5
+
+#### 원소가 다른 목록에 붙인 확장
+== a.kt
+class Node
+fun List<Node>.show(): Int = 1
+fun List<String>.show(): Int = 2
+fun <Elem> List<Elem>.any2(): Int = 3
+fun Iterable<Number>.sum2(): Int = 3
+fun a(x: List<Node>) { x.show() }
+fun b(x: List<String>) { x.show() }
+fun c(x: List<String>) { x.any2() }
+fun d(x: List<Int>) { x.sum2() }
+== 기대
+a.kt:a => a.kt:2
+a.kt:b => a.kt:3
+a.kt:c => a.kt:4
+a.kt:d => a.kt:5

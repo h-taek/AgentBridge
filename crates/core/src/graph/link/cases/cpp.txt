@@ -998,3 +998,78 @@ void f() { Te<float, 3> t; t.set(); t.rd(); }
 == 기대
 a.cc:f +> a.cc:4, a.cc:9
 a.cc:f !> a.cc:5
+
+#### 매크로가 여닫는 네임스페이스
+== a.cpp
+#ifndef IMPL_NS_BEGIN
+#	define NS_BEGIN namespace pugi { namespace impl {
+#	define NS_END } }
+#	define FN inline
+#else
+#	define NS_BEGIN namespace pugi { namespace impl { namespace {
+#	define NS_END } } }
+#	define FN
+#endif
+NS_BEGIN
+	struct alloc { bool reserve() { return true; } };
+	FN bool strequal(const char* a, const char* b) { return a == b; }
+	template <typename Object> inline alloc& get_alloc(const Object* o) { return *o->a; }
+NS_END
+namespace pugi
+{
+	struct node { impl::alloc* a; };
+	FN bool go(node* n) { return impl::strequal("a", "b"); }
+	FN bool all(node* n)
+	{
+		impl::alloc& al = impl::get_alloc(n);
+		return al.reserve();
+	}
+}
+== 기대
+a.cpp:go => a.cpp:12
+a.cpp:all => a.cpp:11, a.cpp:13
+
+#### 시험 매크로의 상위 구조체
+== a.cpp
+#define LOCAL(Fix, name) \
+  struct Test##Fix##name : public Fix { void run() override; }; \
+  void Test##Fix##name::run()
+struct ReaderTest {
+  template <typename I> void check(I&& input) { }
+  template <typename I>
+  void check(I&& input, bool b) { }
+};
+LOCAL(ReaderTest, one) {
+  check(R"({ "p" : 1 })");
+}
+LOCAL(ReaderTest, two) { check("x", true); }
+== 기대
+a.cpp:LOCAL +> a.cpp:5, a.cpp:7
+
+#### 호출 규약 매크로와 연산자, 밖의 변수
+== a.cpp
+namespace pugi {
+struct res { bool ok; operator bool() const; };
+IMPL_FN res::operator bool() const { return ok == 0; }
+IMPL_FN void PUGIXML_FUNCTION set_mem(int a) { }
+int* PCALL get_mem() { return 0; }
+int error;
+struct P {
+  int* error(const char* m) { return 0; }
+  void go() { error("x"); }
+  void out();
+};
+void P::out() { error("y"); set_mem(1); get_mem(); }
+}
+== 기대
+a.cpp:go => a.cpp:8
+a.cpp:out => a.cpp:4, a.cpp:5, a.cpp:8
+
+#### 함수 선언으로 읽히는 생성
+== a.cpp
+namespace impl { int* make(int a) { return 0; } }
+int* one(int a) { return 0; }
+struct A { A(int* p); };
+void go(int x) { A a(impl::make(x)); A b(one(x)); }
+== 기대
+a.cpp:go +> a.cpp:1, a.cpp:2

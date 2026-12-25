@@ -872,3 +872,47 @@ export function g(b: B) { b.one().x(); }
 a.ts:m => a.ts:3, a.ts:6
 a.ts:n => a.ts:6
 a.ts:g => a.ts:3, a.ts:6
+
+#### Pick과 Omit으로 고른 타입
+== a.ts
+export interface StoreApi<T> {
+  getState: () => T
+  subscribe(f: () => void): void
+}
+type ReadonlyStoreApi<T> = Pick<StoreApi<T>, 'getState' | 'subscribe'>
+export function use<T>(api: ReadonlyStoreApi<T>) {
+  api.subscribe(() => {})
+  const f = () => api.getState()
+  return f
+}
+type Rest<T> = Omit<StoreApi<T>, 'subscribe'>
+export function rest<T>(api: Rest<T>) { return api.getState() }
+export function part<T>(api: Partial<StoreApi<T>>) { return api.getState!() }
+== 기대
+a.ts:use +> a.ts:3
+a.ts:rest => a.ts:2
+a.ts:part => a.ts:2
+
+#### 별명을 거친 Pick
+== a.ts
+export interface StoreApi<T> {
+  getState: () => T
+  sub: (f: () => void) => void
+}
+type RO<T> = Pick<
+  StoreApi<T>,
+  'getState' | 'sub'
+>
+const identity = <T>(arg: T): T => arg
+export function use<S extends RO<unknown>>(api: S): S
+export function use<TState, Slice>(api: RO<TState>, sel: (s: TState) => Slice = identity as any) {
+  const slice = React.useSyncExternalStore(
+    api.sub,
+    React.useCallback(() => sel(api.getState()), [api, sel]),
+  )
+  return slice
+}
+export function two<S extends RO<unknown>>(api: S) { return api.getState() }
+== 기대
+a.ts:use +> a.ts:2
+a.ts:two => a.ts:2

@@ -372,7 +372,16 @@ pub fn derefs(family: &str, name: &str) -> bool {
         ),
         "js" => matches!(
             name,
-            "Readonly" | "Partial" | "Required" | "NonNullable" | "Awaited"
+            "Readonly"
+                | "Partial"
+                | "Required"
+                | "NonNullable"
+                | "Awaited"
+                | "Pick"
+                | "Omit"
+                | "Extract"
+                | "Exclude"
+                | "NoInfer"
         ),
         "python" => matches!(
             name,

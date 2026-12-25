@@ -569,3 +569,179 @@ void b(Set<int> x) { x.sl(1); }
 == 기대
 m.dart:a => li.dart:1
 m.dart:b => it.dart:1
+
+#### 칸에 담긴 값을 불러 얻은 것과 확장
+== lib/seq.dart
+class Item {}
+class Seq { Seq(this.x); final int x; }
+extension SeqAtom on Seq {
+  Iterable<int> atomize() => [];
+}
+abstract class Expr {
+  Seq call(int c);
+}
+class Lookup implements Expr {
+  final Expr? key;
+  Lookup(this.key);
+  @override
+  Seq call(int c) { return Seq(1); }
+  void go(int c) { final v = key!(c).atomize(); }
+}
+== 기대
+lib/seq.dart:go +> lib/seq.dart:4
+
+#### 이름을 골라 내보낸 확장
+== lib/xml.dart
+export 'src/nodes.dart' show XmlNode, XmlDocument;
+export 'src/find.dart' show XmlFind, Stm, Flat;
+== lib/src/nodes.dart
+class XmlNode {}
+class XmlDocument extends XmlNode {
+  factory XmlDocument.parse(String s) => XmlDocument._();
+  XmlDocument._();
+}
+== lib/src/find.dart
+import 'nodes.dart';
+extension XmlFind on XmlNode {
+  Iterable<XmlNode> findAll(String n) => [];
+}
+extension Stm on Stream<String> {
+  Stream<List<XmlNode>> toEvents() => x();
+}
+extension Flat<T> on Stream<Iterable<T>> {
+  Stream<T> flat() => expand((v) => v);
+}
+== test/a_test.dart
+import 'package:xml/xml.dart';
+void main() {
+  group('a', () {
+    final document = XmlDocument.parse('x');
+    test('b', () {
+      expectX(document, document.findAll('e'));
+    });
+  });
+}
+void q(Stream<String> s) { s.toEvents().flat(); }
+void w(Stream<List<XmlNode>> s) { s.flat(); }
+== pubspec.yaml
+name: xml
+== 기대
+test/a_test.dart:main +> lib/src/find.dart:3
+test/a_test.dart:q => lib/src/find.dart:6, lib/src/find.dart:9
+test/a_test.dart:w => lib/src/find.dart:9
+
+#### 넘긴 함수의 타입과 표의 항목
+== lib/a.dart
+class Ctx {}
+class Item { int atomize() => 1; }
+extension type const Seq(Iterable<Item> _it) implements Iterable<Item> {
+  Iterable<int> atomize() => [];
+}
+typedef Fn1 = Seq Function(
+  Ctx context,
+  Seq arg,
+);
+abstract class Fi {
+  const factory Fi.fn1(String name, Fn1 function, {int? n}) = _Fi1;
+  factory Fi.over(String n, Map<int, Fi> all) = _Fi2;
+}
+final fnA = Fi.over('x', {
+  1: Fi.fn1('y', (context, arg) => go(context, arg.atomize().first)),
+});
+abstract class Expr { Seq call(Ctx c); }
+class M {
+  final List<MapEntry<Expr, Expr>> entries;
+  void go(Ctx c) { for (final e in entries) { e.key(c).atomize(); } }
+}
+class Builder { void element(String n) {} }
+class Doc {
+  factory Doc.build(void Function(Builder builder) cb) => Doc._();
+  Doc._();
+}
+void b() { Doc.build((builder) { builder.element('x'); }); }
+== 기대
+lib/a.dart: +> lib/a.dart:4
+lib/a.dart:go => lib/a.dart:17, lib/a.dart:4
+lib/a.dart:b +> lib/a.dart:22
+
+#### 넘겨주는 생성자, 이름 있는 인자
+== lib/a.dart
+class Seq { int atomize() => 1; }
+typedef Fn1 = Seq Function(int c, Seq arg);
+abstract class Fi { const factory Fi.fn1(String name, Fn1 function, {int? n}) = _Fi1; }
+final a = Fi.fn1('y', (context, arg) => arg.atomize());
+== 기대
+lib/a.dart: +> lib/a.dart:1
+
+#### 넘겨주는 생성자, 구현까지
+== lib/a.dart
+class Seq { int atomize() => 1; }
+typedef Fn1 = Seq Function(int c, Seq arg);
+abstract class Fi { const factory Fi.fn1(String name, Fn1 function) = _Fi1; }
+class _Fi1 extends Fi { const _Fi1(this.name, this.function); final String name; final Fn1 function; }
+final a = Fi.fn1('y', (context, arg) => arg.atomize());
+== 기대
+lib/a.dart: +> lib/a.dart:1
+
+#### 이름만 적은 생성자
+== lib/a.dart
+class Seq { int atomize() => 1; }
+typedef Fn1 = Seq Function(int c, Seq arg);
+abstract class Fi { const factory fn1(String name, Fn1 function) = _Fi1; }
+class _Fi1 extends Fi { const new(this.name, this.function); final String name; final Fn1 function; }
+final a = Fi.fn1('y', (context, arg) => arg.atomize());
+== 기대
+lib/a.dart: +> lib/a.dart:1
+
+#### 항목을 부른 것
+== lib/a.dart
+class Seq { int atomize() => 1; }
+abstract class Expr { Seq call(int c); }
+void a(List<MapEntry<Expr, int>> all) { for (final e in all) { e.key(1).atomize(); } }
+void b(MapEntry<Expr, int> e) { e.key.call(1).atomize(); }
+class H { final Expr key; }
+void d(H e) { e.key(1).atomize(); }
+== 기대
+lib/a.dart:a => lib/a.dart:1, lib/a.dart:2
+lib/a.dart:b => lib/a.dart:1, lib/a.dart:2
+lib/a.dart:d => lib/a.dart:1, lib/a.dart:2
+
+#### 아닌 것을 가린 뒤
+== lib/a.dart
+abstract class Item { int atomize(); }
+class Arr extends Item { int atomize() => 2; }
+abstract class Seq { Item? get singleOrNull; }
+int? a(Seq arg) {
+  final single = arg.singleOrNull;
+  if (single != null && single is! Arr) {
+    return single.atomize();
+  }
+}
+int? b(Seq arg) { final single = arg.singleOrNull; return single!.atomize(); }
+int? c(Object x) { if (x is Item) return x.atomize(); }
+int? d(Object x) { if (x is! Item) { return 1; } return x.atomize(); }
+== 기대
+lib/a.dart:a => lib/a.dart:1
+lib/a.dart:b => lib/a.dart:1
+lib/a.dart:c => lib/a.dart:1
+lib/a.dart:d => lib/a.dart:1
+
+#### 이름이 같은 확장 둘
+== lib/a.dart
+class Node {}
+class Ev {}
+extension E on Stream<String> { Stream<List<Ev>> toEvents({bool x = false}) => 1; }
+extension N on Stream<List<Node>> { Stream<List<Ev>> toEvents() => 1; }
+extension I on Iterable<Node> { int toEvents() => 1; }
+void chunked<T>(String title, T Function() factory, FutureOr<void> Function(Stream<T> stream) callback) {}
+void a() { chunked<String>('x', () => s, (stream) async { stream.toEvents(x: true); }); }
+void b() { chunked<List<Node>>('x', () => s, (stream) async { stream.toEvents(); }); }
+void c(Stream<String> s) { s.toEvents(); }
+void d(Stream<List<Node>> s) { s.toEvents(); }
+void e(List<Node> s) { s.toEvents(); }
+== 기대
+lib/a.dart:a +> lib/a.dart:3
+lib/a.dart:b +> lib/a.dart:4
+lib/a.dart:c => lib/a.dart:3
+lib/a.dart:d => lib/a.dart:4
+lib/a.dart:e => lib/a.dart:5

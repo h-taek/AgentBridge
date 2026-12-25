@@ -49,6 +49,8 @@ const FUNCTIONS: &[&str] = &[
     "constructor_signature",
     "constant_constructor_signature",
     "factory_constructor_signature",
+    "redirecting_factory_constructor_signature",
+    "getter_signature",
     "subscript_declaration",
     "indexer_declaration",
     "operator_declaration",
@@ -245,6 +247,8 @@ impl<'t> Shape<'t> {
                         | "constructor_signature"
                         | "constant_constructor_signature"
                         | "factory_constructor_signature"
+                        | "redirecting_factory_constructor_signature"
+                        | "getter_signature"
                 ) && (up.traits & FUNC != 0 || up.node.kind() == "method_signature");
                 let own = if twice { 0 } else { own };
                 let is = |t: u8, or: usize| if up.traits & t != 0 { parent } else { or };

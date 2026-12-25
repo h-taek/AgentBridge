@@ -71,3 +71,6 @@
 (new_expression type: (template_type name: (type_identifier) @call))
 (new_expression type: (qualified_identifier scope: (_) @recv name: (template_type name: (type_identifier) @call)))
 (new_expression type: (qualified_identifier name: (qualified_identifier scope: (_) @recv name: [(type_identifier) @call (template_type name: (type_identifier) @call)])))
+; `A a(f(x));`는 함수 선언으로 읽힌다. 함수 안이면 f를 부른 것이다.
+(compound_statement (declaration declarator: (function_declarator parameters: (parameter_list (parameter_declaration type: (type_identifier) @call declarator: (abstract_function_declarator))))))
+(compound_statement (declaration declarator: (function_declarator parameters: (parameter_list (parameter_declaration type: (qualified_identifier scope: (_) @recv name: (type_identifier) @call) declarator: (abstract_function_declarator))))))

@@ -628,7 +628,7 @@ discard!{fn ghost(){f()}}
 unknown!{fn maybe(){f()}}
 == 기대
 lib.rs:ghost =>
-lib.rs:maybe =>
+lib.rs:maybe => lib.rs:2
 
 #### 트레이트를 적은 호출
 == lib.rs
@@ -1547,3 +1547,157 @@ pub struct Lock;
 impl Lock { pub fn write(&self) {} }
 == 기대
 src/lock.rs:t => src/lock.rs:2
+
+#### 형 매개변수의 연관 타입에 부른 함수
+== src/lib.rs
+pub trait Mode {
+    type Output<T>;
+    fn bind<T, F: FnOnce() -> T>(f: F) -> Self::Output<T>;
+}
+pub struct Emit;
+impl Mode for Emit {
+    type Output<T> = T;
+    fn bind<T, F: FnOnce() -> T>(f: F) -> T { f() }
+}
+pub trait Streams { fn is_streaming() -> bool; }
+pub trait OutputMode {
+    type Output: Mode;
+    type Incomplete: Streams;
+}
+pub fn run<OM: OutputMode>() {
+    OM::Output::bind(|| 1);
+}
+pub fn two<OM>() -> bool where OM: OutputMode {
+    OM::Incomplete::is_streaming()
+}
+== 기대
+src/lib.rs:run => src/lib.rs:3
+src/lib.rs:two +> src/lib.rs:10
+
+#### 크레이트에 붙인 별명과 매크로 안의 크레이트 이름
+== Cargo.toml
+[package]
+name = "itertools"
+version = "1.0.0"
+== src/lib.rs
+pub fn equal<I, J>(a: I, b: J) -> bool { true }
+pub fn assert_equal<I, J>(a: I, b: J) { }
+== tests/one.rs
+use itertools as it;
+fn a() { it::assert_equal(1, 1); }
+quickcheck! {
+    fn b(x: Vec<u8>) -> bool {
+        itertools::equal(x, 1)
+    }
+}
+== 기대
+tests/one.rs:a => src/lib.rs:2
+tests/one.rs:b +> src/lib.rs:1
+
+#### 형 인자를 채운 별명으로 만든 값
+== Cargo.toml
+[package]
+name = "indexmap"
+version = "1.0.0"
+== src/lib.rs
+pub struct IndexMap<K, V, S = RandomState> { k: K, v: V, s: S }
+impl<K, V> IndexMap<K, V> {
+    pub fn new() -> Self { todo!() }
+}
+impl<K, V, S> IndexMap<K, V, S> {
+    pub fn insert(&mut self, k: K, v: V) -> Option<V> { None }
+}
+impl<K, V, S: Default> Default for IndexMap<K, V, S> {
+    fn default() -> Self { todo!() }
+}
+== tests/one.rs
+use indexmap::IndexMap;
+type Map<K, V> = IndexMap<K, V, Hasher>;
+fn a() {
+    let mut map = Map::default();
+    map.insert(1, 1);
+}
+quickcheck_limit! {
+    fn drain_full(insert: Vec<u8>) -> bool {
+        let mut map = IndexMap::new();
+        for &key in &insert { map.insert(key, ()); }
+        true
+    }
+}
+fn c() {
+    let m: IndexMap<i32, i32, Hasher> = Default::default();
+}
+== 기대
+tests/one.rs:a => src/lib.rs:6, src/lib.rs:9
+tests/one.rs:drain_full => src/lib.rs:3, src/lib.rs:6
+tests/one.rs:c => src/lib.rs:9
+
+#### 기본 타입과 이름이 같은 함수
+== src/lib.rs
+pub struct Hir;
+impl Hir { pub fn char(c: u8) -> Hir { Hir }
+  pub fn u8(self) -> Hir { Hir }
+}
+fn a() { let v = vec![Hir::char(1), Hir::char(2)]; }
+fn b() { Hir::char(1).u8(); }
+fn c(h: Hir) { assert!(h.u8() == Hir); }
+== 기대
+src/lib.rs:a => src/lib.rs:2
+src/lib.rs:b => src/lib.rs:2, src/lib.rs:3
+src/lib.rs:c => src/lib.rs:3
+
+#### 이름이 같은 변수가 있는 경로
+== Cargo.toml
+[package]
+name = "itertools"
+version = "1.0.0"
+== src/lib.rs
+pub fn assert_equal<I, J>(a: I, b: J) { }
+pub mod util { pub fn go() {} }
+fn q(util: u8) { util::go(); let x = 1; }
+== tests/one.rs
+use itertools as it;
+fn a() { let mut it = (0..2).filter(|x| true); it.next(); it::assert_equal(it, vec![1]); }
+fn b(it: u8) { it::assert_equal(it, 1); }
+== 기대
+src/lib.rs:q => src/lib.rs:2
+tests/one.rs:a => src/lib.rs:1
+tests/one.rs:b => src/lib.rs:1
+
+#### 물음표로 푼 칸과 형 인자의 기본값
+== src/lib.rs
+#[derive(Clone, Copy)]
+pub struct Max(u32);
+impl Max { pub fn get(self) -> usize { 1 } }
+fn a(slots: &mut [Option<Max>]) -> Option<usize> { let start = slots[0]?.get(); let end = slots[1].unwrap().get(); Some(1) }
+pub struct Regex<A = Dfa> { forward: A, reverse: A }
+pub struct Dfa;
+impl Dfa { fn mem(&self) -> usize { 1 } }
+impl<A: Clone> Regex<A> { pub fn forward(&self) -> &A { &self.forward } }
+fn b(re: Regex) { re.forward().mem(); }
+fn c(re: &Regex<Dfa>) { re.forward().mem() + re.forward().mem(); }
+fn d(re: &Regex<Other<Vec<u8>>>) { re.forward().mem(); }
+== 기대
+src/lib.rs:a => src/lib.rs:3
+src/lib.rs:b => src/lib.rs:7, src/lib.rs:8
+src/lib.rs:c => src/lib.rs:7, src/lib.rs:8
+src/lib.rs:d => src/lib.rs:8
+
+#### 매크로 안의 이름이 같은 경로와 형 인자 모름
+== Cargo.toml
+[package]
+name = "itertools"
+version = "1.0.0"
+== src/lib.rs
+pub fn eq2<I, J>(a: I, b: J) -> bool { true }
+pub struct Regex<A = Dfa> { forward: A }
+pub struct Dfa;
+impl Dfa { fn mem(&self) -> usize { 1 } }
+impl<A: Clone> Regex<A> { fn go(&self) { self.forward.mem(); } }
+impl Regex { fn no(&self) { self.forward.mem(); } }
+== tests/one.rs
+use itertools as it;
+fn a() { let it = 1; assert!(it::eq2(it, 1)); }
+== 기대
+tests/one.rs:a => src/lib.rs:1
+src/lib.rs:go =>

@@ -753,6 +753,10 @@ pub fn extract(lang: &Lang, path: &str, src: &str) -> Extracted {
     let mut lang = lang;
     let written = src;
     let mut blanked = Vec::new();
+    let spaced = (lang.imports == Imports::Include)
+        .then(|| with_spaces(src))
+        .flatten();
+    let src = spaced.as_deref().unwrap_or(src);
     let src = &*if lang.imports == Imports::Include {
         let plain = without_macros(src);
         let plain = match before_spaces(&plain) {
@@ -2050,6 +2054,8 @@ fn place_regions<'t>(
                     within.own = flow::type_name(text(t)).map(Own::Name).or(within.own);
                     // 클래스 안에 적었으면 그 클래스의 것도 이름만으로 부른다.
                     within.up = holder.map(|r| areas[r].inside);
+                } else if lang.name == "cpp" && kind == DefKind::Function && within.own.is_none() {
+                    within.own = macro_owner(f.node, &text).map(|t| owner_named(lang, &t));
                 }
                 // 객체에 담은 화살표 함수(`{ run: () => this.f() }`)의 `this`는 객체 바깥의 것이다.
                 let value = ["value", "right"]
@@ -2764,6 +2770,31 @@ fn owner_named(lang: &Lang, p: &str) -> Own {
     }
 }
 
+/// C++에서 클래스와 이름을 받아 몸통을 붙이는 매크로(`TEST_F(Fixture, name) { … }`)의 클래스. 몸통은 그 클래스를 상속한 것의 메서드가 된다.
+fn macro_owner<'a>(def: Node, text: &impl Fn(Node) -> &'a str) -> Option<String> {
+    if def.kind() != "function_definition" || def.child_by_field_name("type").is_some() {
+        return None;
+    }
+    let mut call = def.child_by_field_name("declarator")?;
+    while let Some(d) = call.child_by_field_name("declarator") {
+        if d.kind() != "function_declarator" {
+            break;
+        }
+        call = d;
+    }
+    let all = call.child_by_field_name("parameters")?;
+    let mut walk = all.walk();
+    let all: Vec<Node> = all.named_children(&mut walk).collect();
+    let bare = |p: &Node| {
+        p.kind() == "parameter_declaration" && p.child_by_field_name("declarator").is_none()
+    };
+    if all.len() < 2 || !all.iter().all(bare) {
+        return None;
+    }
+    let t = all[0].child_by_field_name("type")?;
+    Some(text(t).to_owned())
+}
+
 /// Scala의 `implicit class O(s: T)`와 `extension (s: T)`에서 T.
 fn scala_target<'a>(def: Node, ext: Node, text: &impl Fn(Node) -> &'a str) -> String {
     let params = def.child_by_field_name("class_parameters").unwrap_or(ext);
@@ -2953,6 +2984,40 @@ fn before_spaces(src: &str) -> Option<(String, Vec<(usize, String)>)> {
     Some((String::from_utf8(out?).ok()?, names))
 }
 
+/// 이름공간을 여닫는 매크로(`#define NS_BEGIN namespace a {`)를 쓴 줄을 그 내용으로 바꾼다. 줄 수는 그대로다.
+fn with_spaces(src: &str) -> Option<String> {
+    static DEFINE: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?m)^[ \t]*#[ \t]*define[ \t]+(\w+)[ \t]+((?:[^\\\n]|\\\r?\n)+)$")
+            .expect("정규식이 맞다")
+    });
+    static BODY: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"^(?:(?:(?:inline )?namespace(?: [\w:]+)? ?\{ ?)+|(?:\} ?)+)$")
+            .expect("정규식이 맞다")
+    });
+    static ALONE: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"(?m)^[ \t]*(\w+)[ \t]*;?[ \t\r]*$").expect("정규식이 맞다"));
+    if !src.contains("namespace") {
+        return None;
+    }
+    let mut all: HashMap<&str, String> = HashMap::new();
+    for c in DEFINE.captures_iter(src) {
+        let body = c[2].replace('\\', " ");
+        let body = body.split_whitespace().collect::<Vec<_>>().join(" ");
+        if BODY.is_match(&body) {
+            // 조건마다 다르게 정한 것은 맨 앞의 짝을 쓴다.
+            all.entry(c.get(1)?.as_str()).or_insert(body);
+        }
+    }
+    let count = |c: char| all.values().map(|b| b.matches(c).count()).sum::<usize>();
+    if count('{') == 0 || count('{') != count('}') {
+        return None;
+    }
+    let out = ALONE.replace_all(src, |c: &regex::Captures| {
+        all.get(&c[1]).cloned().unwrap_or_else(|| c[0].to_owned())
+    });
+    Some(out.into_owned())
+}
+
 /// 함수 밖에서 `;` 없이 한 줄을 차지한 매크로(`DISABLE_WARNINGS(4251)`)를 같은 길이의 빈칸으로 지우고, 지운 것의 자리와 이름을 돌려준다.
 /// 문법은 뒤에 오는 선언을 그 매크로에 붙여 읽어 감싼 클래스나 이름공간까지 놓친다.
 fn without_lone_macros(src: &str) -> Option<(String, Vec<(usize, String)>)> {
@@ -3017,7 +3082,7 @@ fn without_lone_macros(src: &str) -> Option<(String, Vec<(usize, String)>)> {
 /// C 계열에서 선언을 꾸미기만 하는 매크로를 같은 길이의 빈칸으로 지운다. 전처리를 하지 않으므로 남겨 두면
 /// `class FOO_EXPORT Bar { … }`가 클래스로 읽히지 않는다. 매크로 이름은 대문자로만 쓰는 관례를 따른다.
 fn without_macros(src: &str) -> std::borrow::Cow<'_, str> {
-    static MACROS: LazyLock<[Regex; 12]> = LazyLock::new(|| {
+    static MACROS: LazyLock<[Regex; 13]> = LazyLock::new(|| {
         [
             // `class FOO_EXPORT Bar`
             r"\b(?:class|struct|union|enum)\s+([A-Z][A-Z0-9_]*_[A-Z0-9_]*(?:\([^()\n]*\))?)(?:\s+([A-Z][A-Z0-9_]*_[A-Z0-9_]*))?\s+(?:\[\[[^\]\n]*\]\]\s*)*[A-Za-z_]\w*\s*(?:final\s*)?[:{]",
@@ -3034,7 +3099,7 @@ fn without_macros(src: &str) -> std::borrow::Cow<'_, str> {
             // `MY_NODISCARD std::size_t count() const`. 뒤에 타입과 이름이 따로 있어야 한다.
             r"(?m)^[ \t]*(?:(?:static|inline|virtual|constexpr|explicit|friend)[ \t]+)*([A-Z][A-Z0-9]*_[A-Z0-9_]+)(?:[ \t]+([A-Z][A-Z0-9]*_[A-Z0-9_]+))?[ \t]+(?:[A-Za-z_:][\w:]*(?:<[^;{}()\n]*>)?[ \t*&]+)+~?[A-Za-z_][\w:]*[ \t]*\(",
             // `MY_CONSTEXPR Name() : a(1) {`, `MY_CONSTEXPR ~Name()`
-            r"(?m)^[ \t]*([A-Z][A-Z0-9]*_[A-Z0-9_]+)(?:[ \t]+([A-Z][A-Z0-9]*_[A-Z0-9_]+))?[ \t]+(?:explicit[ \t]+)?(?:~[A-Za-z_]\w*[ \t]*\(|[A-Za-z_]\w*\([^;{}]*\)\s*(?:noexcept\s*)?:\s*\w)",
+            r"(?m)^[ \t]*([A-Z][A-Z0-9]*_[A-Z0-9_]+)(?:[ \t]+([A-Z][A-Z0-9]*_[A-Z0-9_]+))?[ \t]+(?:explicit[ \t]+)?(?:~[A-Za-z_]\w*[ \t]*\(|(?:[A-Za-z_]\w*::)+operator\b|[A-Za-z_]\w*\([^;{}]*\)\s*(?:noexcept\s*)?:\s*\w)",
             // `MY_TRY {`
             r"(?m)^[ \t]*([A-Z][A-Z0-9]*_[A-Z0-9_]+)[ \t]*\{",
             // `MY_CATCH(...) {`
@@ -3043,6 +3108,8 @@ fn without_macros(src: &str) -> std::borrow::Cow<'_, str> {
             r"\b(?:class|struct)\s+([A-Z][A-Z0-9]+)\s+[A-Z]\w*[a-z]\w*\s*(?:final\s*)?[:{]",
             // 선언 앞의 한 줄을 차지한 `MY_DEPRECATED_MSG("…")`
             r#"(?m)^[ \t]*([A-Z][A-Z0-9]*_[A-Z0-9_]+\("(?:[^"\\\n]|\\.)*"\))[ \t]*\n\s*[A-Za-z_]"#,
+            // `void MY_CALL f(`, `jint JNICALL f(`
+            r"(?m)^[ \t]*(?:[A-Za-z_][\w:]*(?:<[^;{}()\n]*>)?[ \t*&]+)+([A-Z][A-Z0-9_]{3,})[ \t]+[A-Za-z_][\w:]*[ \t]*\(",
         ]
         .map(|r| Regex::new(r).expect("정규식이 맞다"))
     });
@@ -3101,6 +3168,48 @@ fn without_macros(src: &str) -> std::borrow::Cow<'_, str> {
                 if words.count() < 2 {
                     continue;
                 }
+            }
+            // `static HANDLE open(`의 `HANDLE`은 타입이다. 앞에 타입이 따로 있어야 한다.
+            if i == 12
+                && (word.is_empty()
+                    && !src[..c.get(1).map_or(0, |m| m.start())]
+                        .trim_end()
+                        .ends_with(['*', '&', '>'])
+                    || matches!(
+                        word,
+                        "static"
+                            | "inline"
+                            | "extern"
+                            | "const"
+                            | "virtual"
+                            | "constexpr"
+                            | "explicit"
+                            | "friend"
+                            | "typedef"
+                            | "struct"
+                            | "class"
+                            | "enum"
+                            | "union"
+                            | "unsigned"
+                            | "signed"
+                            | "volatile"
+                            | "return"
+                            | "else"
+                            | "new"
+                            | "case"
+                            | "goto"
+                            | "throw"
+                            | "register"
+                            | "define"
+                            | "co_return"
+                            | "co_await"
+                            | "typename"
+                            | "mutable"
+                            | "using"
+                    )
+                    || word.len() > 1 && !word.contains(char::is_lowercase))
+            {
+                continue;
             }
             if i == 5
                 && matches!(
