@@ -56,3 +56,7 @@
 (call_expression function: (parenthesized_expression (field_expression value: (_) @recv field: (field_identifier) @call)))
 (function_item body: (block [(identifier) (closure_expression)] @ret .))
 (assignment_expression left: (field_expression value: (_) @store.of field: (field_identifier) @store) right: (_) @store.value)
+; 값을 만드는 것
+(struct_expression name: (type_identifier) @call)
+(struct_expression name: (scoped_type_identifier path: (_) @recv name: (type_identifier) @call))
+(struct_expression name: (generic_type_with_turbofish type: (type_identifier) @call))

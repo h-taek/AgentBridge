@@ -788,3 +788,18 @@ export function ov(a: any): void {}
 function run() { ov(1); }
 == 기대
 a.ts:run => a.ts:3
+
+#### 객체에 담은 화살표 함수의 this
+== a.ts
+export class S {
+  #track(p: any): void {}
+  other() {}
+  go(result: any) {
+    this.q({ id: 1, run: () => { this.#track(result); }, stop() { this.other(); } });
+  }
+  q(x: any) {}
+}
+== 기대
+a.ts:run => a.ts:2
+a.ts:stop ->
+a.ts:go => a.ts:7

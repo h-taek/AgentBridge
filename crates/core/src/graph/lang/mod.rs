@@ -483,6 +483,8 @@ pub struct Ref {
     pub bang: bool,
     /// `new`로 만들었다. 이 언어들에서 `new T()`와 `T()`는 다른 것을 부른다.
     pub made: bool,
+    /// `new` 없이 타입의 값을 만든 것(`T { … }`, C++의 `T x(…)`).
+    pub lit: bool,
     /// Objective-C의 `<P>`에 적은 규약이다. 이름이 같은 클래스가 아니다.
     pub protocol: bool,
     /// 매크로에 넘긴 코드 안에 적은 것이면 그 매크로를 부른 것(`Extracted::refs`의 순번).
@@ -1156,21 +1158,23 @@ pub fn extract(lang: &Lang, path: &str, src: &str) -> Extracted {
                                         .parent(*n)
                                         .is_some_and(|q| q.kind() == "scoped_identifier")
                             })),
-            made: matches!(lang.name, "scala" | "java" | "csharp" | "php" | "cpp") && {
-                let up = shape.parent(*n);
-                let up = up
-                    .filter(|p| {
-                        matches!(p.kind(), "generic_type" | "generic_name" | "qualified_name")
+            lit: flow::maker(&shape, *n).is_some(),
+            made: flow::maker(&shape, *n).is_some()
+                || matches!(lang.name, "scala" | "java" | "csharp" | "php" | "cpp") && {
+                    let up = shape.parent(*n);
+                    let up = up
+                        .filter(|p| {
+                            matches!(p.kind(), "generic_type" | "generic_name" | "qualified_name")
+                        })
+                        .and_then(|p| shape.parent(p))
+                        .or(up);
+                    up.is_some_and(|p| {
+                        matches!(
+                            p.kind(),
+                            "instance_expression" | "object_creation_expression" | "new_expression"
+                        )
                     })
-                    .and_then(|p| shape.parent(p))
-                    .or(up);
-                up.is_some_and(|p| {
-                    matches!(
-                        p.kind(),
-                        "instance_expression" | "object_creation_expression" | "new_expression"
-                    )
-                })
-            },
+                },
             via: None,
             via_arg: None,
             by: None,
@@ -1299,6 +1303,7 @@ pub fn extract(lang: &Lang, path: &str, src: &str) -> Extracted {
             }),
             bang: false,
             made: false,
+            lit: false,
             via: None,
             via_arg: None,
             by: None,
@@ -1590,6 +1595,8 @@ fn place_regions<'t>(
     let mut seen: HashMap<Place, usize> = HashMap::from([(Place::default(), 0)]);
     let mut by_name = HashMap::new();
     let mut areas: Vec<Region> = Vec::new();
+    // `areas`마다 그것을 감싼 곳.
+    let mut around: Vec<usize> = Vec::new();
     // 함수를 담은 객체 리터럴도 구역이다.
     let objects = flow::objects(lang, shape, src);
     found.extend(objects.iter().map(|(n, _)| Found {
@@ -1845,6 +1852,15 @@ fn place_regions<'t>(
                     // 클래스 안에 적었으면 그 클래스의 것도 이름만으로 부른다.
                     within.up = holder.map(|r| areas[r].inside);
                 }
+                // 객체에 담은 화살표 함수(`{ run: () => this.f() }`)의 `this`는 객체 바깥의 것이다.
+                if lang.family == "js"
+                    && let Some(r) = outer.filter(|r| areas[*r].def.is_none())
+                    && (f.node.child_by_field_name("value"))
+                        .is_some_and(|v| v.kind() == "arrow_function")
+                {
+                    let own = out.places[around[r]].own.clone();
+                    within.own = own;
+                }
                 let inherited = holder
                     .and_then(|r| areas[r].ext.clone())
                     .filter(|_| kind == DefKind::Method);
@@ -1983,6 +1999,7 @@ fn place_regions<'t>(
         };
         stack.push(areas.len());
         areas.push(area);
+        around.push(up);
     }
     shape.place(areas.iter().enumerate().map(|(i, a)| (a.node, i)));
     for p in &mut out.places {

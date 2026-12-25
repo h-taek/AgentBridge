@@ -47,3 +47,14 @@
 (function_definition declarator: (_ (function_declarator declarator: (operator_name) @name))) @def.function
 (function_definition declarator: (function_declarator declarator: (qualified_identifier scope: (_) @parent name: (operator_name) @name))) @def.function
 (function_definition declarator: (_ (function_declarator declarator: (qualified_identifier scope: (_) @parent name: (operator_name) @name)))) @def.function
+; `new` 없이 만드는 것
+(declaration type: (type_identifier) @call declarator: [(identifier) (init_declarator declarator: (identifier) value: [(argument_list) (initializer_list)])])
+(compound_literal_expression type: (type_identifier) @call)
+(declaration type: (template_type name: (type_identifier) @call) declarator: [(identifier) (init_declarator declarator: (identifier) value: [(argument_list) (initializer_list)])])
+(compound_literal_expression type: (template_type name: (type_identifier) @call))
+(declaration type: (qualified_identifier scope: (_) @recv name: (type_identifier) @call) declarator: [(identifier) (init_declarator declarator: (identifier) value: [(argument_list) (initializer_list)])])
+(compound_literal_expression type: (qualified_identifier scope: (_) @recv name: (type_identifier) @call))
+(declaration type: (qualified_identifier scope: (_) @recv name: (template_type name: (type_identifier) @call)) declarator: [(identifier) (init_declarator declarator: (identifier) value: [(argument_list) (initializer_list)])])
+(compound_literal_expression type: (qualified_identifier scope: (_) @recv name: (template_type name: (type_identifier) @call)))
+(declaration type: (qualified_identifier name: (qualified_identifier scope: (_) @recv name: (type_identifier) @call)) declarator: [(identifier) (init_declarator declarator: (identifier) value: [(argument_list) (initializer_list)])])
+(compound_literal_expression type: (qualified_identifier name: (qualified_identifier scope: (_) @recv name: (type_identifier) @call)))

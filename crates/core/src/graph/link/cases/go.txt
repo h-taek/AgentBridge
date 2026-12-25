@@ -358,3 +358,22 @@ func use(o *Ops) {
 }
 == 기대
 a.go:use => a.go:7, a.go:8
+
+#### 값을 적어 만드는 것
+== go.mod
+module x
+== m/m.go
+package m
+type P struct { A int }
+== a.go
+package a
+import "x/m"
+type Q struct{ a int }
+type L []Q
+func one() { _ = &Q{a: 1} }
+func path() { _ = m.P{A: 1} }
+func list() { _ = map[string]int{"a": 1} }
+== 기대
+a.go:one => a.go:3
+a.go:path => m/m.go:2
+a.go:list ->

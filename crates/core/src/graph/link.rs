@@ -871,6 +871,13 @@ impl<'a> Linker<'a> {
                 if def.nested || def.kind == DefKind::Method {
                     continue;
                 }
+                // `impl` 안의 `type Error = Error;`는 `Self::Error`로만 부른다.
+                if family == "rust"
+                    && def.kind == DefKind::Type
+                    && f.facts.places[def.place].own.is_some()
+                {
+                    continue;
+                }
                 let ns = f.facts.places[def.place].ns.as_str();
                 tops.entry((ns, name.clone())).or_default().push(d);
                 // 매크로는 이름공간을 모른다.
@@ -3701,6 +3708,12 @@ impl<'a> Linker<'a> {
                         ..Outcome::default()
                     }
                 }
+                (None, _) if r.lit => self.makes(f, r, &r.name, depth),
+                (Some(Expr::Path(p)), _) if r.lit => {
+                    let sep = if self.family(f) == "go" { "." } else { "::" };
+                    let path = p.trim_end_matches("::");
+                    self.makes(f, r, &format!("{path}{sep}{}", r.name), depth)
+                }
                 (None, _) => self.bare(f, r, depth),
                 // C++의 `::f()`는 맨 바깥 이름공간의 것이다.
                 (Some(Expr::Path(p)), _) if p == "::" => {
@@ -4454,6 +4467,31 @@ impl<'a> Linker<'a> {
             .filter(sees)
             .copied()
             .collect()
+    }
+
+    /// `new` 없이 타입의 값을 만드는 것. 그 타입에 적은 생성자가 있으면 생성자다.
+    fn makes(&self, f: usize, r: &Ref, name: &str, depth: usize) -> Outcome {
+        let t = self.type_named(f, r.place, name);
+        let real = |d: &DefId| {
+            let kind = self.def(*d).kind;
+            kind.holds_methods() && !matches!(kind, DefKind::Type | DefKind::Interface)
+        };
+        let ours: Vec<DefId> = t.ours.iter().copied().filter(real).collect();
+        if ours.is_empty() || !t.shell.is_empty() {
+            return Outcome {
+                foreign: t.foreign,
+                ..Outcome::default()
+            };
+        }
+        let made: Vec<DefId> = (ours.iter())
+            .filter(|_| self.files[f].lang.name == "cpp")
+            .filter_map(|d| self.member(*d, &self.def(*d).name))
+            .flat_map(|(all, _)| all)
+            .collect();
+        let all = if made.is_empty() { ours } else { made };
+        let mut o = self.call_found(f, Found::Defs(all, !t.guessed), r, depth, &Seen::default());
+        o.recv = t;
+        o
     }
 
     /// 앞에 아무것도 없는 호출.
@@ -8329,6 +8367,7 @@ impl<'a> Linker<'a> {
                     at: 0,
                     bang: false,
                     made: false,
+                    lit: false,
                     protocol: false,
                     via: None,
                     via_arg: None,

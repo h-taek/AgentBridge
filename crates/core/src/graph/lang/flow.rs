@@ -1775,7 +1775,8 @@ impl<'t> Captured<'t> {
             out.refs[i].explicit_self = shape
                 .parent(*n)
                 .is_some_and(|p| p.kind() == "dot_index_expression");
-            if let Some(c) = call_node(shape, *n).filter(|c| r.by_node.get(&c.id()) == Some(&i)) {
+            let call = call_node(shape, *n).filter(|c| r.by_node.get(&c.id()) == Some(&i));
+            if let Some(c) = call.or_else(|| maker(shape, *n)) {
                 out.refs[i].args = r.args(c, out);
                 out.refs[i].given = r.given_types(c);
                 if lang.name == "ruby"
@@ -4818,6 +4819,21 @@ impl<'s, 't> Resolver<'s, 't> {
 
     /// 인자마다 붙인 이름, 값, 괄호 뒤에 붙인 클로저인가.
     fn arg_nodes(&self, call: Node<'t>) -> Vec<(Option<String>, Node<'t>, bool)> {
+        if matches!(call.kind(), "struct_expression" | "composite_literal") {
+            return Vec::new();
+        }
+        if matches!(call.kind(), "declaration" | "compound_literal_expression") {
+            let mut walk = call.walk();
+            let inner = call.children_by_field_name("declarator", &mut walk).next();
+            let list = inner.unwrap_or(call).child_by_field_name("value");
+            return list.map_or(Vec::new(), |l| {
+                (0..l.named_child_count())
+                    .filter_map(|i| l.named_child(i as u32))
+                    .filter(|c| !c.kind().contains("comment"))
+                    .map(|c| (None, c, false))
+                    .collect()
+            });
+        }
         let children = |n: Node<'_>| -> Vec<usize> { (0..n.named_child_count()).collect() };
         // Kotlin은 뒤에 붙인 람다가 바깥 호출이고 괄호 안의 인자는 안쪽 호출에 있다.
         let list = call.child_by_field_name("arguments").or_else(|| {
@@ -5543,7 +5559,34 @@ fn function_in<'t>(shape: &Shape<'t>, n: Node<'t>) -> Option<Node<'t>> {
 }
 
 /// 부른 이름에서 그 호출 구문으로 올라간다.
+/// `new` 없이 `name`의 값을 만드는 구문.
+pub(super) fn maker<'t>(shape: &Shape<'t>, name: Node<'t>) -> Option<Node<'t>> {
+    if !matches!(name.kind(), "type_identifier") {
+        return None;
+    }
+    let mut at = shape.parent(name)?;
+    while matches!(
+        at.kind(),
+        "qualified_identifier"
+            | "template_type"
+            | "qualified_type"
+            | "generic_type"
+            | "scoped_type_identifier"
+            | "generic_type_with_turbofish"
+    ) {
+        at = shape.parent(at)?;
+    }
+    let makes = matches!(
+        at.kind(),
+        "declaration" | "compound_literal_expression" | "struct_expression" | "composite_literal"
+    );
+    makes.then_some(at)
+}
+
 fn call_node<'t>(shape: &Shape<'t>, name: Node<'t>) -> Option<Node<'t>> {
+    if maker(shape, name).is_some() {
+        return None;
+    }
     let mut at = name;
     for _ in 0..5 {
         let from = at;

@@ -663,7 +663,7 @@ fn f(){}
 struct S {cb:fn()}
 fn call(){let s=S{cb:f}; (s.cb)()}
 == 기대
-lib.rs:call => lib.rs:1
+lib.rs:call => lib.rs:1, lib.rs:2
 
 #### 꼬리 식으로 돌려준 함수
 == lib.rs
@@ -804,3 +804,44 @@ use demo::hi;
 fn run() { hi(); }
 == 기대
 tests/it.rs:run => lib.rs:1
+
+#### 값을 적어 만드는 것
+== Cargo.toml
+[package]
+name = "x"
+== src/lib.rs
+pub mod m;
+use m::{P, E};
+fn one() { let p = P { a: 1 }; }
+fn path() { let p = m::P { a: 1 }; }
+fn variant() { let p = E::P { a: 1 }; }
+fn gone() { let p = Other { a: 1 }; }
+== src/m.rs
+pub struct P { pub a: i32 }
+pub enum E { P { a: i32 } }
+== 기대
+src/lib.rs:one => src/m.rs:1
+src/lib.rs:path => src/m.rs:1
+src/lib.rs:variant ->
+src/lib.rs:gone ->
+
+#### 연관 타입과 이름이 같은 타입
+== Cargo.toml
+[package]
+name = "x"
+== src/lib.rs
+pub mod error;
+use error::Error;
+fn key() -> Error { Error::syntax(1) }
+pub struct K;
+impl S for K {
+    type Error = Error;
+    fn go(self) -> Self::Error { key() }
+}
+== src/error.rs
+pub struct Error;
+impl Error {
+    pub fn syntax(c: i32) -> Self { Error }
+}
+== 기대
+src/lib.rs:key => src/error.rs:3

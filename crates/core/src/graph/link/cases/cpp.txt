@@ -74,7 +74,7 @@ a.cpp:grow -> a.cpp:3
 a.cpp:look -> a.cpp:4
 a.cpp:one -> a.cpp:3
 a.cpp:two -> a.cpp:4
-a.cpp:three -> a.cpp:3
+a.cpp:three -> a.cpp:1, a.cpp:3
 
 #### `typedef struct tag { … } Name`의 두 이름은 한 타입이다
 == a.cpp
@@ -504,7 +504,7 @@ void t2() { open("/tmp/x"); }
 using mylib::helper;
 void t3() { helper(); }
 == 기대
-main.cpp:t1 => lib.cpp:2
+main.cpp:t1 => lib.cpp:2, lib.h:1
 main.cpp:t2 !> lib.cpp:3
 b.cpp:t3 => lib.cpp:4
 
@@ -533,7 +533,7 @@ namespace sn {
 int run() { ZL z; freefn(1); return z.Comp(1); }
 }
 == 기대
-tool.cc:run => h.cc:2, h.cc:3
+tool.cc:run => h.cc:2, h.cc:3, h.h:1
 
 #### 문자열을 받는 오버로드
 == a.cpp
@@ -614,3 +614,39 @@ void no() { other(1); }
 == 기대
 a.cpp:run +> a.cpp:1
 a.cpp:no !> a.cpp:2
+
+#### new 없이 만드는 것
+== a.cpp
+struct A {
+ A(int x) {}
+ A(int x, int y) {}
+ void go() {}
+};
+struct B { int v; };
+template <class T> struct V {
+ V(int n) {}
+};
+typedef A AA;
+typedef int num;
+namespace n { class C { public: C() {} void go() {} }; }
+void one() { A a(1); } 
+void two() { A a(1, 2); }
+void agg() { B b; }
+void brace() { auto e = B{2}; }
+void gen() { V<int> v(3); }
+void alias() { AA x(1); }
+void plain() { num k(3); int j(2); }
+void space() { n::C c; c.go(); }
+void ptr() { A* p; A f(int); }
+template <class T> void param() { T t(1); }
+== 기대
+a.cpp:one => a.cpp:2
+a.cpp:two => a.cpp:3
+a.cpp:agg => a.cpp:6
+a.cpp:brace => a.cpp:6
+a.cpp:gen => a.cpp:8
+a.cpp:alias => a.cpp:2
+a.cpp:plain ->
+a.cpp:space => a.cpp:12
+a.cpp:ptr ->
+a.cpp:param ->

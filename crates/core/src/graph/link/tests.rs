@@ -439,7 +439,7 @@ fn typed_languages() {
             ),
         ],
         "run.cpp:go",
-        &["log.cpp:Log.push_back"],
+        &["log.cpp:Log.push_back", "log.h:Log"],
     );
     check(
         &[
@@ -731,7 +731,12 @@ fn macros_do_not_hide_c_classes() {
     check(
         &src,
         "run.cc:go",
-        &["st.h:Status.fine", "it.h:Iter.next_it"],
+        &[
+            "st.h:Status",
+            "st.h:Status.fine",
+            "it.h:Iter",
+            "it.h:Iter.next_it",
+        ],
     );
     let src = [
         (
