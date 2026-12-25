@@ -229,6 +229,40 @@ pub fn is_builtin(family: &str, name: &str) -> bool {
     BY_FAMILY.get(family).is_some_and(|s| s.contains(name))
 }
 
+/// C 표준과 POSIX가 정한 함수. 조건을 달아 매크로로 가리는 것은 이런 것이다(`#ifdef _WIN32`의 `#define close closesocket`).
+static LIBC: LazyLock<HashSet<&str>> = LazyLock::new(|| {
+    "abort abs accept access acos alarm aligned_alloc asctime asin assert atan atan2 atexit atof atoi atol atoll basename bind bsearch \
+     calloc cbrt ceil chdir chmod chown clearerr clock clock_gettime clock_nanosleep close closedir connect copysign cos cosh creat ctime \
+     dirname dlclose dlerror dlopen dlsym dup dup2 environ erf errno execl execlp execv execve execvp exit exp fabs fchmod fchown fclose \
+     fcntl fdatasync fdopen feof ferror fflush ffs fgetc fgetpos fgets fileno floor flockfile fmax fmin fmod fopen fork fprintf fputc \
+     fputs fread free freeaddrinfo freopen frexp fscanf fseek fseeko fsetpos fstat fsync ftell ftello ftruncate ftrylockfile \
+     funlockfile fwrite gai_strerror getaddrinfo getc getchar getcwd getegid getenv geteuid getgid gethostbyname gethostname getline \
+     getnameinfo getopt getpeername getpgrp getpid getppid getpwnam getpwuid getrlimit getrusage getsockname getsockopt gettimeofday \
+     getuid gmtime gmtime_r htonl htons hypot if_indextoname if_nametoindex index inet_addr inet_ntoa inet_ntop inet_pton ioctl isalnum \
+     isalpha isascii isatty isblank iscntrl isdigit isfinite isgraph isinf islower isnan isprint ispunct isspace isupper isxdigit kill \
+     labs ldexp link listen localtime localtime_r log log10 log2 longjmp lround lrint lseek lstat madvise malloc memccpy memchr memcmp \
+     memcpy memmove memset mkdir mkfifo mkstemp mktime mlock mmap modf mprotect msync munmap nanosleep ntohl ntohs offsetof open opendir \
+     pathconf pause pclose perror pipe poll popen posix_fadvise posix_memalign pow pread printf pthread_attr_init pthread_cond_broadcast \
+     pthread_cond_destroy pthread_cond_init pthread_cond_signal pthread_cond_timedwait pthread_cond_wait pthread_create pthread_detach \
+     pthread_equal pthread_exit pthread_getspecific pthread_join pthread_key_create pthread_kill pthread_mutex_destroy \
+     pthread_mutex_init pthread_mutex_lock pthread_mutex_trylock pthread_mutex_unlock pthread_once pthread_self pthread_setspecific \
+     putc putchar putenv puts pwrite qsort raise rand rand_r random read readdir readlink readv realloc realpath recv recvfrom recvmsg \
+     remove rename rewind rint rmdir round scanf sched_yield seekdir select sem_destroy sem_init sem_post sem_wait send sendmsg sendto \
+     setenv setgid setjmp setlocale setpgid setrlimit setsid setsockopt setuid setvbuf shutdown sigaction sigaddset sigdelset \
+     sigemptyset sigfillset signal sigprocmask sin sinh sleep snprintf socket socketpair sprintf sqrt srand srandom sscanf stat \
+     static_assert strcasecmp strcat strchr strcmp strcoll strcpy strcspn strdup strerror strerror_r strftime strlen strncasecmp \
+     strncat strncmp strncpy strndup strnlen strpbrk strrchr strsep strsignal strspn strstr strtod strtof strtok strtok_r strtol strtold \
+     strtoll strtoul strtoull symlink sync sysconf system tan tanh tcgetattr tcsetattr time timegm times tmpfile tmpnam tolower toupper \
+     trunc truncate ttyname umask uname ungetc unlink unsetenv usleep utime utimes va_copy vfprintf vprintf vscanf vsnprintf vsprintf \
+     wait waitpid write writev"
+        .split_whitespace()
+        .collect()
+});
+
+pub fn in_libc(name: &str) -> bool {
+    LIBC.contains(name)
+}
+
 /// 어떤 객체에나 원래 있는 메서드.
 pub fn on_all(family: &str, name: &str) -> bool {
     match family {
@@ -472,6 +506,132 @@ pub fn prim(name: &str) -> Option<Prim> {
         }
         _ => return None,
     })
+}
+
+/// Java의 수 타입: 넓은 정도와, 껍질(`Integer`)에 담은 것인지.
+fn java_number(name: &str) -> Option<(u8, bool)> {
+    Some(match name {
+        "byte" => (0, false),
+        "short" => (1, false),
+        "char" => (1, false),
+        "int" => (2, false),
+        "long" => (3, false),
+        "float" => (4, false),
+        "double" => (5, false),
+        "Byte" => (0, true),
+        "Short" | "Character" => (1, true),
+        "Integer" => (2, true),
+        "Long" => (3, true),
+        "Float" => (4, true),
+        "Double" => (5, true),
+        _ => return None,
+    })
+}
+
+/// Java에서 `from`인 수를 `to`를 받는 자리에 넣을 수 있는가. 수가 아니면 `None`.
+/// 껍질에 담은 뒤에는 넓히지 못한다(`int`를 `Long`에 넣지 못한다).
+pub fn java_widens(from: &str, to: &str) -> Option<bool> {
+    let ((a, _), (b, boxed)) = (java_number(from)?, java_number(to)?);
+    let letter = |n: &str| matches!(n, "char" | "Character");
+    Some(match boxed {
+        true => a == b && letter(from) == letter(to),
+        false => letter(from) == letter(to) && a == b || a < b && !letter(to),
+    })
+}
+
+/// 표준 타입 `name`이 겸하는 표준 타입들. `[]`는 목록을, `Dictionary`는 사전을 적은 것이다.
+pub fn stands_for(family: &str, name: &str) -> &'static [&'static str] {
+    match (family, name) {
+        ("jvm", "[]" | "List" | "MutableList" | "ArrayList" | "LinkedList") => &[
+            "Iterable",
+            "Collection",
+            "List",
+            "MutableList",
+            "MutableCollection",
+            "MutableIterable",
+            "Array",
+            "Seq",
+            "IterableOnce",
+        ],
+        ("jvm", "Set" | "MutableSet" | "HashSet" | "LinkedHashSet" | "TreeSet") => &[
+            "Iterable",
+            "Collection",
+            "Set",
+            "MutableSet",
+            "MutableCollection",
+        ],
+        ("jvm", "Collection" | "MutableCollection" | "Queue" | "Deque" | "Seq") => {
+            &["Iterable", "Collection", "IterableOnce"]
+        }
+        ("jvm", "Dictionary" | "MutableMap" | "HashMap" | "LinkedHashMap" | "TreeMap") => {
+            &["Map", "MutableMap"]
+        }
+        ("jvm", "String" | "#s") => &["CharSequence", "Comparable"],
+        (
+            "jvm",
+            "Integer" | "Long" | "Short" | "Byte" | "Double" | "Float" | "BigDecimal"
+            | "BigInteger",
+        ) => &["Number", "Comparable"],
+        // `ImmutableList`, `CopyOnWriteArrayList`, `EnumMap`처럼 이름 끝이 무엇인지 말해 준다.
+        ("jvm", n) if n.ends_with("List") => stands_for("jvm", "List"),
+        ("jvm", "BitSet" | "ResultSet" | "CharSet") => &[],
+        ("jvm", n) if n.ends_with("Multimap") && n != "Multimap" => &["Multimap"],
+        ("jvm", n) if n.ends_with("Multiset") => &["Multiset", "Iterable", "Collection"],
+        ("jvm", n) if n.ends_with("Set") => stands_for("jvm", "Set"),
+        ("jvm", n) if n.ends_with("Map") && n != "Map" => stands_for("jvm", "HashMap"),
+        ("jvm", n) if n.ends_with("Exception") => &["Throwable", "Exception"],
+        ("jvm", n) if n.ends_with("Error") => &["Throwable", "Error"],
+        ("csharp", n) if n.ends_with("Exception") => &["Exception"],
+        ("dart", "[]") => &["Iterable", "List", "Set"],
+        ("dart", "List" | "Set" | "Queue") => &["Iterable"],
+        ("dart", "Dictionary" | "HashMap" | "LinkedHashMap" | "SplayTreeMap") => &["Map"],
+        ("csharp", "[]" | "List" | "IList") => &[
+            "IEnumerable",
+            "ICollection",
+            "IList",
+            "IReadOnlyList",
+            "IReadOnlyCollection",
+        ],
+        ("csharp", "HashSet" | "SortedSet" | "ISet") => {
+            &["IEnumerable", "ICollection", "ISet", "IReadOnlyCollection"]
+        }
+        ("csharp", "Dictionary" | "SortedDictionary" | "ConcurrentDictionary" | "IDictionary") => {
+            &[
+                "IEnumerable",
+                "ICollection",
+                "IDictionary",
+                "IReadOnlyDictionary",
+                "IReadOnlyCollection",
+            ]
+        }
+        (
+            "csharp",
+            "ICollection"
+            | "IReadOnlyList"
+            | "IReadOnlyCollection"
+            | "IReadOnlyDictionary"
+            | "IQueryable"
+            | "IOrderedEnumerable"
+            | "IGrouping"
+            | "Queue"
+            | "Stack",
+        ) => &["IEnumerable", "IReadOnlyCollection"],
+        ("apple", "[]" | "Array") => &[
+            "Array",
+            "Sequence",
+            "Collection",
+            "MutableCollection",
+            "BidirectionalCollection",
+            "RandomAccessCollection",
+            "RangeReplaceableCollection",
+        ],
+        ("apple", "Set" | "Dictionary") => &["Sequence", "Collection"],
+        ("ruby", "[]") => &["Array", "Enumerable"],
+        ("ruby", "Dictionary") => &["Hash", "Enumerable"],
+        ("ruby", "#s") => &["String", "Comparable"],
+        ("ruby", "#n") => &["Integer", "Numeric", "Comparable", "Float", "Fixnum"],
+        _ => &[],
+    }
 }
 
 /// 부른 대상과 같은 타입을 돌려주는 메서드. 우리 타입에 그런 메서드가 따로 없을 때만 쓴다.

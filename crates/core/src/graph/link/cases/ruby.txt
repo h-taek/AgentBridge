@@ -549,3 +549,188 @@ class R < T
 end
 == 기대
 a.rb:go => a.rb:2
+
+#### 맨 앞이 ::인 클래스
+== a.rb
+class Box
+  class Jar
+    def initialize; end
+  end
+  class ::Http::Jar
+    def other; end
+  end
+  def go
+    Jar.new.other
+  end
+end
+def out
+  Box::Jar.new
+end
+== 기대
+a.rb:out => a.rb:2
+a.rb:go => a.rb:2
+
+#### 블록 안에 적은 메서드
+== helper.rb
+RSpec.configure do |config|
+  def capture(s)
+  end
+end
+== a_spec.rb
+describe "x" do
+  it "y" do
+    capture(:out)
+  end
+end
+== 기대
+a_spec.rb: -> helper.rb:2?
+
+#### 표준 클래스를 다시 열어 붙인 메서드
+== a.rb
+class Array
+  def foo_a; end
+end
+class Hash
+  def foo_b; end
+end
+class String
+  def foo_c; end
+end
+class Object
+  def foo_d; end
+end
+def a
+  [1].foo_a
+end
+def b
+  { x: 1 }.foo_b
+end
+def c
+  "x".foo_c
+end
+def d
+  "x".foo_d
+end
+== 기대
+a.rb:a => a.rb:2
+a.rb:b => a.rb:5
+a.rb:c => a.rb:8
+a.rb:d => a.rb:11
+
+#### 맨 바깥 클래스를 다시 열어 붙인 것을 물려받는다
+== a.rb
+class Mech
+  module Im
+    def add(a); end
+  end
+  class Jar < ::HTTP::Jar
+    def save; end
+  end
+  class ::HTTP::Jar
+    prepend Im
+    def two; end
+  end
+end
+def go
+  j = Mech::Jar.new
+  j.add(1)
+  j.two
+end
+== 기대
+a.rb:go => a.rb:10, a.rb:3, a.rb:5
+
+#### 클래스 이름 앞에 바깥을 붙여 적은 클래스
+== lib/m.rb
+class Mech
+  class Err < StandardError
+  end
+end
+require 'm/page'
+== lib/m/page.rb
+class Mech::Page < Mech::Err
+  def initialize(a); end
+  def go; end
+end
+== lib/m/agent.rb
+class Mech::Http::Agent
+  def a
+    raise Mech::Page.new(1)
+  end
+  def b
+    Mech::Page.new(1).go
+  end
+end
+== test/t.rb
+class T
+  def d
+    Mech::Page.new(3).go
+  end
+end
+== 기대
+lib/m/agent.rb:a => lib/m/page.rb:1
+lib/m/agent.rb:b => lib/m/page.rb:1, lib/m/page.rb:3
+test/t.rb:d => lib/m/page.rb:1, lib/m/page.rb:3
+
+#### 바깥 클래스의 이름이 다른 파일에도 있다
+== lib/m.rb
+class Mech
+  VERSION = 1
+  def self.start
+    Mech::Page.new
+  end
+end
+== lib/m/version.rb
+class Mech
+  V = 2
+end
+== lib/m/page.rb
+class Mech::Page
+  def go; end
+end
+== lib/m/http.rb
+module Mech::Http
+end
+== lib/m/http/agent.rb
+class Mech::Http::Agent
+  def b
+    Mech::Page.new.go
+  end
+end
+== 기대
+lib/m.rb:start => lib/m/page.rb:1
+lib/m/http/agent.rb:b => lib/m/page.rb:1, lib/m/page.rb:2
+
+#### 안쪽 모듈에서 바깥 모듈의 이름을 줄여 부른다
+== a.rb
+module Parser
+  module Source
+    class Map
+      class Variable < Map
+        def initialize(a); end
+      end
+      def initialize(e); end
+      def x; end
+    end
+  end
+end
+== b.rb
+module Rb
+  class Comp
+    include ::Parser
+    Map = ::Parser::Source::Map
+    Variable = Map::Variable
+    def a
+      Map.new(1).x
+    end
+    def b
+      Variable.new(1).x
+    end
+    def c
+      Source::Map.new(1).x
+    end
+  end
+end
+== 기대
+b.rb:a => a.rb:3, a.rb:8
+b.rb:b => a.rb:4, a.rb:8
+b.rb:c => a.rb:3, a.rb:8

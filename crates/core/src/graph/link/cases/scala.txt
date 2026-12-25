@@ -531,3 +531,33 @@ object U {
 == 기대
 a.scala:full => a.scala:1
 a.scala:part => a.scala:1
+
+#### 별칭으로 만든다
+== a.scala
+class A(n: Int) {
+  def x(): Unit = {}
+}
+object T {
+  type B = A
+  def f(): Unit = { new B(1).x() }
+}
+== 기대
+a.scala:f => a.scala:1, a.scala:2
+
+#### 상속하며 채운 형 인자
+== a.scala
+class Top[F](val f: F) {
+  def one(): F = f
+}
+class A {
+  def x(): Unit = {}
+}
+class B(a: A) extends Top[A](a) {
+  def m(): Unit = { one().x() }
+  def n(): Unit = { f.x() }
+}
+object G { def g(b: B): Unit = { b.one().x() } }
+== 기대
+a.scala:m => a.scala:2, a.scala:5
+a.scala:n => a.scala:5
+a.scala:g => a.scala:2, a.scala:5

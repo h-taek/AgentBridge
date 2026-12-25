@@ -354,8 +354,8 @@ using sv = bsv<char>; }
 void t() { using fmt2::sv; sv("a").compare(sv("b")); }
 void u() { fmt2::sv("a").compare(fmt2::sv("b")); }
 == 기대
-a.cpp:t +> a.cpp:2
-a.cpp:u +> a.cpp:2
+a.cpp:t +> a.cpp:1
+a.cpp:u +> a.cpp:1
 
 #### 클래스 안의 열거형 값
 == a.cpp
@@ -650,3 +650,130 @@ a.cpp:plain ->
 a.cpp:space => a.cpp:12
 a.cpp:ptr ->
 a.cpp:param ->
+
+#### 별칭으로 만든다
+== a.cpp
+class A { public: A(int n) {}
+  void x() {}
+};
+using B = A;
+void f() { B(1).x(); }
+void g() { B b(1); b.x(); }
+void h() { auto* b = new B(1); b->x(); }
+== 기대
+a.cpp:f => a.cpp:1, a.cpp:2
+a.cpp:g => a.cpp:1, a.cpp:2
+a.cpp:h => a.cpp:1, a.cpp:2
+
+#### 조건마다 다른 클래스의 별칭으로 변수를 만든다
+== a.h
+#if A
+class Lk { public: explicit Lk(int& m) {}
+};
+typedef Lk MutexLock;
+#else
+class Lk { public: explicit Lk(int* m) {}
+};
+typedef Lk MutexLock;
+#endif
+== a.cpp
+#include "a.h"
+void f(int& m) { MutexLock l(m); }
+== 기대
+a.cpp:f +> a.h:2
+
+#### 함수 선언으로도 읽히는 변수
+== a.cpp
+class M { public: void lock() {}
+};
+class Lk {
+ public:
+  explicit Lk(M& m) {}
+  Lk(M& m, int n) {}
+  void go() {}
+};
+void f(M& mu) { Lk l(mu); l.go(); }
+void g(M& mu, int n) { if (n) { Lk l(mu, n); } }
+Lk make(M mu);
+void h() { Lk made(M); }
+struct T { M m_; void r() { Lk l(m_); m_.lock(); } };
+== 기대
+a.cpp:f => a.cpp:5, a.cpp:7
+a.cpp:g => a.cpp:6
+a.cpp:h =>
+a.cpp:r => a.cpp:1, a.cpp:5
+
+#### 매크로를 여럿 붙이거나 밑줄 없는 매크로를 붙인 클래스
+== a.cpp
+#define FOO_EXPORT
+#define FOO_ALIGNED
+#define LOCKABLE
+class FOO_EXPORT FOO_ALIGNED State {
+ public:
+  void go() {}
+};
+class LOCKABLE Mutex {
+ public:
+  void Lock() {}
+};
+void f(State& s) { s.go(); }
+void h(Mutex* m) { m->Lock(); }
+== 기대
+a.cpp:f => a.cpp:6
+a.cpp:h => a.cpp:10
+
+#### 템플릿 안에 선언만 하고 밖에 적은 구조체
+== a.cpp
+template <typename K, class C>
+class Skip {
+ private:
+  struct Node;
+ public:
+  class Iterator {
+   public:
+    void Next();
+   private:
+    Node* node_;
+  };
+};
+template <typename K, class C>
+struct Skip<K, C>::Node {
+  Node* Go(int n) { return this; }
+};
+template <typename K, class C>
+inline void Skip<K, C>::Iterator::Next() { node_ = node_->Go(0); }
+== 기대
+a.cpp:Next => a.cpp:15
+
+#### 상속하며 채운 형 인자
+== a.cpp
+template <typename F>
+class Top {
+ public:
+  F f;
+  F one() { return f; }
+};
+class A {
+ public:
+  void x() {}
+};
+class B : public Top<A> {
+ public:
+  void m() { one().x(); }
+  void n() { f.x(); }
+};
+void g(B& b) { b.one().x(); }
+== 기대
+a.cpp:m => a.cpp:5, a.cpp:9
+a.cpp:n => a.cpp:9
+a.cpp:g => a.cpp:5, a.cpp:9
+
+#### 자기 자신에서 얻은 값을 다시 담는 필드
+== a.cpp
+struct N {
+  N* Go(int n) { return this; }
+};
+class C { void a(); N* n_; };
+void C::a() { n_ = n_->Go(0); }
+== 기대
+a.cpp:a => a.cpp:2

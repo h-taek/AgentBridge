@@ -1,7 +1,7 @@
 //! 람다가 받는 값. 부른 함수가 우리 것이면 매개변수에 적힌 함수 타입이나 몸통에서 그 함수를 부르는 자리를 보고,
 //! 기본 함수면 표(`builtins::hands`, `builtins::gives`)를 본다.
 
-use super::super::builtins::{Gives, Hands, gives, hands, is_map, is_pair};
+use super::super::builtins::{Gives, Hands, gives, hands, is_map, is_pair, stands_for};
 use super::*;
 use crate::graph::lang::{BLOCK, OUT};
 
@@ -646,7 +646,17 @@ impl<'a> Linker<'a> {
         {
             return None;
         }
+        // 밖의 타입의 이름을 앞에 붙여 부른 만드는 함수(`ImmutableMap.of()`)는 그 타입을 돌려준다.
+        let made = |t: &str| {
+            family == "jvm"
+                && t.starts_with(char::is_uppercase)
+                && matches!(name, "of" | "copyOf" | "create" | "valueOf")
+                && !stands_for(family, t).is_empty()
+        };
         Some(match (family, of, name) {
+            ("jvm", Some(t), _) if made(t) && (r.args.is_empty() || t.ends_with("ap")) => {
+                Types::named(t)
+            }
             _ if r.args.is_empty() => return None,
             ("c", Some("std"), "move" | "forward" | "ref" | "cref" | "as_const" | "exchange") => {
                 nth(0)
@@ -688,6 +698,11 @@ impl<'a> Linker<'a> {
                 | "sequenceOf" | "listOfNotNull" | "hashSetOf" | "linkedSetOf" | "List" | "Seq"
                 | "Set" | "Vector" | "Array" | "IndexedSeq" | "Iterator",
             ) => Types::list(all()),
+            (
+                "jvm",
+                None,
+                "mapOf" | "mutableMapOf" | "hashMapOf" | "linkedMapOf" | "sortedMapOf" | "Map",
+            ) => Types::named("Dictionary"),
             (
                 "jvm",
                 None,

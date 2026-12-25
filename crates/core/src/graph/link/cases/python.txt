@@ -646,3 +646,19 @@ def s2(x: Box): x.fn=g
 def call(x: Box): x.fn()
 == 기대
 a.py:call -> a.py:2?, a.py:3?
+
+#### 상속하며 채운 형 인자
+== a.py
+from typing import Generic, TypeVar
+F = TypeVar("F")
+class Top(Generic[F]):
+    f: F
+    def one(self) -> F: ...
+class A:
+    def x(self): ...
+class B(Top[A]):
+    def m(self): self.one().x()
+def g(b: B): b.one().x()
+== 기대
+a.py:m => a.py:5, a.py:7
+a.py:g => a.py:5, a.py:7

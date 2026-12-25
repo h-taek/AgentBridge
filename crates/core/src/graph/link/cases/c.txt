@@ -186,3 +186,82 @@ void a(void){ parse(); }
 int parse(void){ return 0; }
 == 기대
 a.c:a !> b.c:1
+
+#### 속성을 붙인 클래스
+== a.h
+#define MY_API_
+class MY_API_ [[nodiscard]] Res { public: bool Passed() const { return true; } };
+class MY_API_ [[nodiscard]] Info {
+ public:
+  const Res* result() const { return &r_; }
+ private:
+  Res r_;
+};
+bool ok(const Info* i) { return i->result()->Passed(); }
+== 기대
+a.h:ok => a.h:2, a.h:5
+
+#### 바탕 클래스의 생성자를 고른다
+== a.h
+namespace n {
+class Base { public:
+  Base(int a) {}
+  Base(const char* s, int b) {}
+};
+template <class T> class Box { public: Box(T t) {} };
+}
+class Own { public: Own(int a) {} };
+class Kid : public n::Base { public:
+  Kid() : n::Base("x", 1), own_(2) {}
+  Own own_;
+};
+class Two : public n::Box<int> { public: Two() : n::Box<int>(1) {} };
+== 기대
+a.h:Kid => a.h:4
+a.h:Two => a.h:6
+
+#### 다른 구현 파일의 매크로
+== b.h
+void f(void);
+== b.c
+#include "b.h"
+#ifdef NDEBUG
+#define chk(e) (void)(e)
+#endif
+void f(void) { chk(1); }
+== a.c
+#include <chk.h>
+#include "b.h"
+void g(void) { chk(1); }
+== 기대
+a.c:g =>
+b.c:f => b.c:3
+
+#### 조건 안에서만 정한 매크로는 표준 함수를 가린 것일 수 있다
+== b.h
+#ifndef B_H
+#define B_H
+#ifdef _WIN32
+#define connect(a) my_connect(a)
+#endif
+#ifndef likely
+#define likely(x) (x)
+#endif
+#ifdef DEBUG
+#define LOG(x) puts(x)
+#else
+#define LOG(x)
+#endif
+#define PLAIN(x) (x)
+#endif
+== a.c
+#include "b.h"
+void f(void) { connect(1); }
+void g(void) { likely(1); }
+void h(void) { LOG(1); }
+void i(void) { PLAIN(1); }
+== 기대
+a.c:f -> b.h:4?
+a.c:g => b.h:7
+a.c:h => b.h:10, b.h:12
+a.c:i => b.h:14

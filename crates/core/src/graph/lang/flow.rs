@@ -1083,6 +1083,11 @@ impl<'t> Captured<'t> {
                         sets: Vec::new(),
                         param: how == 'p',
                         whole: looped.is_some(),
+                        outer: how == 'a'
+                            && matches!(
+                                lang.family,
+                                "jvm" | "csharp" | "c" | "apple" | "dart" | "js" | "solidity"
+                            ),
                     });
                     out.slots.push(Slot {
                         name: name.clone(),
@@ -1280,6 +1285,7 @@ impl<'t> Captured<'t> {
                     sets: Vec::new(),
                     param: true,
                     whole: false,
+                    outer: false,
                 });
                 out.slots.push(Slot {
                     name,
@@ -2169,6 +2175,8 @@ struct Var {
     param: bool,
     /// 범위 안 어디서나 같은 값이다(Python의 `[x.f() for x in y]`).
     whole: bool,
+    /// 선언 없이 대입만 한 이름. 변수를 선언하는 언어에서는 필드나 바깥의 변수다.
+    outer: bool,
 }
 
 /// 대입 하나.
@@ -2426,8 +2434,8 @@ impl<'s, 't> Resolver<'s, 't> {
         false
     }
 
-    /// 변수를 쓰는 자리에서 살아 있는 값만 담은 변수. `at`이 없으면 파일을 다 돈 뒤다.
-    fn version(&mut self, v: usize, at: Option<Node>, out: &mut Extracted) -> usize {
+    /// 이 자리에서 살아 있는 대입들과, 받은 값도 살아 있는가.
+    fn alive(&self, v: usize, at: Option<Node>) -> (Vec<usize>, bool) {
         // 대입이 너무 많으면 자리마다 가리는 데 드는 일이 대입 수의 제곱이다. 무엇이 들었는지 모르는 것으로 둔다.
         let (sets, param) = if self.vars[v].whole {
             (self.vars[v].sets.clone(), false)
@@ -2437,11 +2445,16 @@ impl<'s, 't> Resolver<'s, 't> {
             live::reaching(self, v, at.map(|n| self.shape.of(n)))
         };
         // 살아 있는 값이 아주 많은 것도 같다. 자리 수와 값 수의 곱으로 커진다.
-        let (sets, param) = if sets.len() > MANY {
+        if sets.len() > MANY {
             (Vec::new(), false)
         } else {
             (sets, param)
-        };
+        }
+    }
+
+    /// 변수를 쓰는 자리에서 살아 있는 값만 담은 변수. `at`이 없으면 파일을 다 돈 뒤다.
+    fn version(&mut self, v: usize, at: Option<Node>, out: &mut Extracted) -> usize {
+        let (sets, param) = self.alive(v, at);
         let var = &self.vars[v];
         if sets.len() == var.sets.len() && param == var.param {
             return var.slot;
@@ -2662,6 +2675,14 @@ impl<'s, 't> Resolver<'s, 't> {
                     } else {
                         Expr::Field(Box::new(Expr::Type(t)), rest)
                     };
+                }
+                // `node = node.next()`의 뒤의 것은 아직 필드에 든 값이다.
+                if self.vars[v].outer && self.alive(v, Some(at)).0.is_empty() {
+                    let name = &self.vars[v].name;
+                    return Expr::Path(match rest.as_str() {
+                        "" => name.clone(),
+                        rest => format!("{name}.{rest}"),
+                    });
                 }
                 Expr::Slot(self.version(v, Some(at), out), rest)
             }
@@ -3742,6 +3763,36 @@ impl<'s, 't> Resolver<'s, 't> {
                 && let Some(e) = self.underscore(n)
             {
                 break e;
+            }
+            // `-2.0`은 `2.0`과 같은 수다.
+            if matches!(
+                kind,
+                "unary_expression" | "prefix_expression" | "unary_operator"
+            ) && self.text(n).starts_with(['-', '+'])
+                && let Some(c) = child()
+                && literal(c.kind()) == Some(Lit::Num)
+            {
+                n = c;
+                continue;
+            }
+            // `new float[0]`
+            if kind == "array_creation_expression"
+                && self.lang.name == "java"
+                && let Some(of) = n.child_by_field_name("type")
+            {
+                let mut walk = n.walk();
+                let deep: usize = n
+                    .named_children(&mut walk)
+                    .map(|c| match c.kind() {
+                        "dimensions_expr" => 1,
+                        "dimensions" => self.text(c).matches('[').count(),
+                        _ => 0,
+                    })
+                    .sum();
+                let ty = format!("{}{}", self.text(of), "[]".repeat(deep));
+                if let Some(t) = type_name(&ty) {
+                    break Expr::Type(t);
+                }
             }
             if let Some(l) = literal(kind) {
                 break number(self.lang, self.text(n))
@@ -5597,10 +5648,17 @@ fn function_in<'t>(shape: &Shape<'t>, n: Node<'t>) -> Option<Node<'t>> {
 /// 부른 이름에서 그 호출 구문으로 올라간다.
 /// `new` 없이 `name`의 값을 만드는 구문.
 pub(super) fn maker<'t>(shape: &Shape<'t>, name: Node<'t>) -> Option<Node<'t>> {
-    if !matches!(name.kind(), "type_identifier") {
+    let base = name.kind() == "field_identifier";
+    if !base && name.kind() != "type_identifier" {
         return None;
     }
     let mut at = shape.parent(name)?;
+    if base {
+        while matches!(at.kind(), "template_method" | "qualified_identifier") {
+            at = shape.parent(at)?;
+        }
+        return Some(at).filter(|a| a.kind() == "field_initializer");
+    }
     while matches!(
         at.kind(),
         "qualified_identifier"

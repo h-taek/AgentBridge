@@ -30,6 +30,8 @@ pub struct Layout {
     r: Vec<(String, String)>,
     /// `.csproj`가 있는 폴더.
     projects: Vec<String>,
+    /// 프로젝트 파일에 적은 C#의 전역 `using`: (폴더, 이름공간). 그 폴더 아래의 모든 파일에 적은 것과 같다.
+    usings: Vec<(String, String)>,
     /// Rust 파일 → 거기서 `mod x;`로 선언한 모듈.
     pub mods: HashMap<String, HashSet<String>>,
     /// C 계열 구현 파일 → 넣은 헤더의 파일 이름.
@@ -63,6 +65,7 @@ pub fn is_manifest(path: &str) -> bool {
             | "pubspec.yaml"
             | "DESCRIPTION"
             | "Package.swift"
+            | "Directory.Build.props"
     ) || name.ends_with(".csproj")
         || (name.starts_with("tsconfig") && name.ends_with(".json"))
 }
@@ -144,7 +147,20 @@ impl Layout {
                         .insert(n.trim().trim_matches(['"', '\'']).to_owned(), dir);
                 }
             }
-            name if name.ends_with(".csproj") => self.projects.push(dir),
+            name if name.ends_with(".csproj") || name == "Directory.Build.props" => {
+                // `Alias`나 `Static`을 적은 것은 이름공간을 여는 것이 아니다.
+                let all = text.split("<Using ").skip(1);
+                let all = all.filter_map(|u| u.split('>').next());
+                let all = all.filter(|u| !u.contains("Alias=") && !u.contains("Static="));
+                let named =
+                    all.filter_map(|u| u.split("Include=").nth(1)?.split(['"', '\'']).nth(1));
+                let spaces = named.flat_map(|n| n.split(';')).map(str::trim);
+                self.usings
+                    .extend(spaces.map(|s| (dir.clone(), s.to_owned())));
+                if name.ends_with(".csproj") {
+                    self.projects.push(dir);
+                }
+            }
             "DESCRIPTION" => {
                 let name = text.lines().find_map(|l| l.strip_prefix("Package:"));
                 self.r.push((dir, name.unwrap_or("").trim().to_owned()));
@@ -252,6 +268,18 @@ impl Layout {
                 .collect()
         })
         .unwrap_or_default()
+    }
+
+    /// 이 파일에 걸리는, 프로젝트 파일에 적은 `using`.
+    pub fn usings(&self, from: &str) -> impl Iterator<Item = Import> {
+        let inside = |d: &str| d.is_empty() || from.starts_with(&format!("{d}/"));
+        let all = self.usings.iter().filter(move |(d, _)| inside(d));
+        all.map(|(_, path)| Import {
+            path: path.clone(),
+            open: true,
+            global: true,
+            ..Import::default()
+        })
     }
 
     /// 파일이 든 C# 프로젝트의 폴더. 프로젝트 파일이 없으면 저장소 전체다.

@@ -419,3 +419,163 @@ class S {
 }
 == 기대
 a.java:run +> a.java:4
+
+#### 이름이 같은 정적 메서드를 두 클래스에서 들여온다
+== p/Truth.java
+package p;
+public class Truth {
+  public static A assertThat(Object o) { return null; }
+  public static A assertThat(String o) { return null; }
+}
+== p/A.java
+package p;
+public class A {}
+== q/Fail.java
+package q;
+public class Fail {
+  public static B assertThat(AssertionError e) { return null; }
+}
+== q/B.java
+package q;
+public class B { public void fact(String s) {} }
+== t/T.java
+package t;
+import static p.Truth.assertThat;
+import static q.Fail.assertThat;
+class T {
+  void a(AssertionError e) { assertThat(e).fact("x"); }
+  void b() { assertThat("s"); }
+}
+== u/U.java
+package u;
+import static q.Fail.assertThat;
+import static p.Truth.assertThat;
+class U {
+  void c(AssertionError e) { assertThat(e).fact("x"); }
+}
+== 기대
+t/T.java:a => q/B.java:2, q/Fail.java:3
+t/T.java:b => p/Truth.java:4
+u/U.java:c => q/B.java:2, q/Fail.java:3
+
+#### 표준 타입의 상위로 오버로드를 고른다
+== A.java
+import java.util.*;
+class T {
+  static Object that(Object o) { return null; }
+  static I that(Iterable<?> o) { return null; }
+  static M that(Map<?, ?> o) { return null; }
+  static S that(String o) { return null; }
+  static Object that(Throwable o) { return null; }
+  static <C extends Comparable<?>> C that(C o) { return null; }
+  void a(List<String> x) { that(x).it(); }
+  void b(Set<String> x) { that(x); }
+  void c(HashMap<String,String> x) { that(x).mp(); }
+  void d() { that(Arrays.asList(1, 2)); }
+  void f(Integer x) { that(x); }
+  void g(IllegalStateException x) { that(x); }
+  void h() { that("x"); }
+  static int col(Iterable<?> o) { return 1; }
+  static int col(Collection<?> o) { return 1; }
+  void k(List<String> x) { col(x); }
+}
+class I { void it() {} }
+class M { void mp() {} }
+class S { void st() {} }
+== 기대
+A.java:a => A.java:20, A.java:4
+A.java:b => A.java:4
+A.java:c => A.java:21, A.java:5
+A.java:d => A.java:4
+A.java:f => A.java:8
+A.java:g => A.java:7
+A.java:h => A.java:6
+A.java:k => A.java:17
+
+#### 수의 종류와 배열, 표준 생성 함수로 오버로드를 고른다
+== A.java
+import com.google.common.collect.*;
+class T {
+  static L that(Long o) { return null; }
+  static D that(Double o) { return null; }
+  static F that(Float o) { return null; }
+  static I that(Integer o) { return null; }
+  static A that(float[] o) { return null; }
+  static B that(double[] o) { return null; }
+  static M that(java.util.Map<?,?> o) { return null; }
+  static N that(Multimap<?,?> o) { return null; }
+  static Q that(Iterable<?> o) { return null; }
+  static O that(Object o) { return null; }
+  void a() { that(2.0f); }
+  void b() { that(2.0); }
+  void c() { that(2L); }
+  void d() { that(-2); }
+  void e() { that(new float[0]); }
+  void f() { that(ImmutableMap.of()); }
+  void g() { that(ImmutableListMultimap.of("a", 1)); }
+  void h() { that(ImmutableList.of()); }
+  void i() { that(new double[] {1.0}); }
+}
+class L {
+  void of(long v) {}
+  void of(double v) {}
+  void of(float v) {}
+  void j() { of(1.0f); }
+  void k() { of(1.0); }
+  void m() { of(1); }
+  void n(Integer x) { of(x); }
+}
+== 기대
+A.java:a => A.java:5
+A.java:b => A.java:4
+A.java:c => A.java:3
+A.java:d => A.java:6
+A.java:e => A.java:7
+A.java:f => A.java:9
+A.java:g => A.java:10
+A.java:h => A.java:11
+A.java:i => A.java:8
+A.java:j => A.java:26
+A.java:k => A.java:25
+A.java:m => A.java:24
+A.java:n => A.java:24
+
+#### 상속하며 채운 형 인자로 자기 타입을 돌려준다
+== A.java
+class Top<F, B extends Top<F, B>> {
+  F made;
+  B enable(int x) { return (B) this; }
+  F build() { return made; }
+}
+class Mid<F, B extends Mid<F, B>> extends Top<F, B> { }
+class JsonB extends Mid<Json, JsonB> {
+  void only() {}
+}
+class Json { void go() {} }
+class U {
+  void a(JsonB b) { b.enable(1).only(); }
+  void b(JsonB b) { b.enable(1).build().go(); }
+  void c(JsonB b) { b.made.go(); }
+}
+class V extends Mid<Json, V> {
+  void d() { made.go(); build().go(); }
+}
+== 기대
+A.java:a => A.java:3, A.java:8
+A.java:b => A.java:10, A.java:3, A.java:4
+A.java:c => A.java:10
+A.java:d => A.java:10, A.java:4
+
+#### 자기 자신에서 얻은 값을 다시 담는 필드
+== A.java
+class N {
+  N go() { return this; }
+}
+class C {
+  N n;
+  void a() { n = n.go(); }
+  void b(Object o) { n = (N) o; n.go(); }
+}
+== 기대
+A.java:a => A.java:2
+A.java:b => A.java:2

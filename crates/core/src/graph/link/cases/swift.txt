@@ -549,3 +549,43 @@ class A {
 }
 == 기대
 a.swift:go => a.swift:1
+
+#### 배열에 덧붙인 메서드
+== a.swift
+extension Array { func fooA() {} }
+extension Sequence { func fooB() {} }
+func a() { [1].fooA() }
+func b(x: [Int]) { x.fooA(); x.fooB() }
+== 기대
+a.swift:a => a.swift:1
+a.swift:b => a.swift:1, a.swift:2
+
+#### 별칭으로 만든다
+== a.swift
+class A {
+  init(_ n: Int) {}
+  func x() {}
+}
+typealias B = A
+func f() { B(1).x() }
+== 기대
+a.swift:f => a.swift:1, a.swift:3
+
+#### 상속하며 채운 형 인자
+== a.swift
+class Top<F> {
+  var f: F
+  func one() -> F { return f }
+}
+class A {
+  func x() {}
+}
+class B : Top<A> {
+  func m() { one().x() }
+  func n() { f.x() }
+}
+func g(b: B) { b.one().x() }
+== 기대
+a.swift:m => a.swift:3, a.swift:6
+a.swift:n => a.swift:6
+a.swift:g => a.swift:3, a.swift:6

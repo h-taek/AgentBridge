@@ -50,3 +50,4 @@
 (call receiver: (_) @recv !method arguments: (argument_list) @call)
 ((call !receiver method: (identifier) @_a arguments: (argument_list (simple_symbol) @field)) (#any-of? @_a "attr_reader" "attr_accessor" "attr_writer"))
 ((call receiver: (identifier) method: (identifier) @_m arguments: (argument_list . (simple_symbol) @_s [(constant) (scope_resolution)] @extends)) (#match? @_m "^(public_)?send$") (#match? @_s "^:(include|extend|prepend)$"))
+(assignment left: (constant) @name right: [(constant) (scope_resolution)] @alias) @def.type

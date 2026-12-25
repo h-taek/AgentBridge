@@ -824,7 +824,7 @@ class U { void T(B b) { bool ok = false; b.On(x => ok = true); } }
 == 기대
 a.cs:T => a.cs:4
 
-#### f1 cs 밖의 타입을 물려받은 것일 수도 있는 값의 확장 메서드
+#### 밖의 타입을 물려받은 것일 수도 있는 값의 확장 메서드
 == a.cs
 using System.Data;
 public static class Sql {
@@ -840,3 +840,116 @@ public class T {
 == 기대
 a.cs:A -> a.cs:3?
 a.cs:B -> a.cs:4?, a.cs:6
+
+#### 표준 인터페이스에 덧붙인 메서드를 그 구현에 부른다
+== a.cs
+using System.Collections.Generic;
+static class E {
+  public static void FooA(this IEnumerable<int> x) {}
+  public static void FooB(this IDictionary<int,int> x) {}
+  public static void FooC(this IList<int> x) {}
+}
+class T {
+  void A(List<int> x) { x.FooA(); }
+  void B(Dictionary<int,int> x) { x.FooB(); }
+  void C() { var y = new List<int>(); y.FooC(); }
+}
+== 기대
+a.cs:A => a.cs:3
+a.cs:B => a.cs:4
+a.cs:C => a.cs:5
+
+#### 바깥 클래스의 형 인자로 준 안쪽 타입의 상속한 메서드
+== a.cs
+namespace N;
+public interface IFix { }
+public abstract class Test<TFix> where TFix : IFix, new()
+{
+    protected TFix Fixture { get; } = new();
+}
+public abstract class Drop<TContext> : IFix where TContext : Ctx, new()
+{
+    public TContext CreateContext() { return new TContext(); }
+}
+public class Ctx { public void Go() { } }
+public class Bytes(int db) : Test<Bytes.Init>(db)
+{
+    public class Context : Ctx { }
+    public class Init : Drop<Context> { }
+    public void Can()
+    {
+        using (var context = Fixture.CreateContext()) { context.Go(); }
+    }
+}
+== 기대
+a.cs:Can => a.cs:11, a.cs:9
+
+#### 상위 인터페이스에 붙인 확장을 this에 부른다
+== a.cs
+namespace A.Internal
+{
+    public static class Api
+    {
+        public static IGlobal Internal(this IProvider c) => (IGlobal)c;
+        public static bool TryAdd<T>(this List<T> list, T value) { return true; }
+        public static IReadOnlyCollection<T> NullCheck<T>(this IReadOnlyCollection<T> source) => source;
+    }
+    public interface IGlobal : IProvider { void Go(); }
+}
+namespace A
+{
+    using A.Internal;
+    public interface IProvider { }
+    public sealed class Conf : IGlobal
+    {
+        private List<string> _all;
+        public List<string> Names { get; } = [];
+        void a() { this.Internal().Go(); }
+        void b() { Names.TryAdd("x"); }
+        object c() => _all.NullCheck();
+    }
+}
+== 기대
+a.cs:a +> a.cs:5, a.cs:9
+a.cs:b => a.cs:6
+a.cs:c => a.cs:7
+
+#### 프로젝트 파일에 적은 전역 using과 형 인자를 알 수 없는 오버로드
+== src/Directory.Build.props
+<Project>
+  <ItemGroup>
+    <Using Include="System.Linq"/>
+    <Using Include="A.Internal" />
+  </ItemGroup>
+</Project>
+== src/lib/lib.csproj
+<Project Sdk="Microsoft.NET.Sdk"></Project>
+== src/lib/Ext.cs
+namespace A.Internal;
+public static class Ext
+{
+    public static bool Put<T>(this List<T> list, T value) { return true; }
+}
+== src/lib/Use.cs
+namespace A.Other;
+public interface IUp<S>
+{
+    void Map<M>(Expression<Func<S, M>> e);
+}
+public interface IDown<S> : IUp<S>
+{
+    void Map<R, M>(Expression<Func<S, M>> e);
+    void Map(IRes r);
+}
+public interface IRes { }
+class Use
+{
+    List<string> names;
+    void a() { names.Put("x"); }
+    void b(IDown<string> d) { d.Map(s => s.Length); }
+    void c(IDown<string> d, IRes r) { d.Map(r); }
+}
+== 기대
+src/lib/Use.cs:a => src/lib/Ext.cs:4
+src/lib/Use.cs:b => src/lib/Use.cs:4
+src/lib/Use.cs:c => src/lib/Use.cs:9

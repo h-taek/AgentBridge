@@ -26,6 +26,7 @@
 (required_parameter value: (_)) @optional
 (required_parameter pattern: (rest_pattern)) @optional
 (property_signature name: (_) @name type: (type_annotation (function_type))) @def.function
+(property_signature type: (type_annotation (function_type return_type: (_) @returns)))
 (rest_pattern) @variadic
 (required_parameter pattern: (array_pattern (identifier) @param.part))
 (optional_parameter (accessibility_modifier) pattern: (identifier) @field type: (_) @type)

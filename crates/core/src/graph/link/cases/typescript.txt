@@ -820,3 +820,55 @@ export const lib = { a() { return 1; }, b() { return this.a(); } };
 a.ts:go +> a.ts:2
 a.ts:json => a.ts:3
 a.ts:b => a.ts:10
+
+#### declare global
+== lib.ts
+export {};
+declare global {
+  interface Obs<T> { subscribe(f: (x: T) => void): void; }
+  interface Bag { put(x: number): void; }
+}
+== a.ts
+export function go(o: Obs<number>, b: Bag) { o.subscribe((x) => x); b.put(1); }
+== 기대
+a.ts:go => lib.ts:3, lib.ts:4
+
+#### 전역으로 선언한 타입을 돌려받은 값
+== lib.ts
+export {};
+declare global {
+  interface Obs<T> { subscribe(f: (x: T) => void): void; }
+  interface Sub<T> { next(v: T): void; }
+}
+== a.ts
+type In<T> = Obs<T> | Promise<T>;
+export interface Cfg { notifier?: Obs<number>; make: () => Obs<string>; }
+export function a(c: Cfg) { const { notifier } = c; notifier?.subscribe(() => {}); }
+export function b(c: Cfg) { const n = c.make(); n.subscribe(() => {}); }
+export function d(xs: Obs<number>[]) { for (const x of xs) x.subscribe(() => {}); }
+export function e(f: (s: Sub<number>) => void) {}
+export function g() { e((s) => { s.next(1); }); }
+== 기대
+a.ts:a => lib.ts:3
+a.ts:b => a.ts:2, lib.ts:3
+a.ts:d => lib.ts:3
+a.ts:g +> lib.ts:4
+
+#### 상속하며 채운 형 인자
+== a.ts
+class Top<F> {
+  f!: F;
+  one(): F { return this.f; }
+}
+class A {
+  x() {}
+}
+class B extends Top<A> {
+  m() { this.one().x(); }
+  n() { this.f.x(); }
+}
+export function g(b: B) { b.one().x(); }
+== 기대
+a.ts:m => a.ts:3, a.ts:6
+a.ts:n => a.ts:6
+a.ts:g => a.ts:3, a.ts:6

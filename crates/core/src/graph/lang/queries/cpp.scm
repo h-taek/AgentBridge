@@ -58,3 +58,8 @@
 (compound_literal_expression type: (qualified_identifier scope: (_) @recv name: (template_type name: (type_identifier) @call)))
 (declaration type: (qualified_identifier name: (qualified_identifier scope: (_) @recv name: (type_identifier) @call)) declarator: [(identifier) (init_declarator declarator: (identifier) value: [(argument_list) (initializer_list)])])
 (compound_literal_expression type: (qualified_identifier name: (qualified_identifier scope: (_) @recv name: (type_identifier) @call)))
+; `Kid() : Base(1) {}`
+(field_initializer_list (field_initializer (field_identifier) @call))
+(field_initializer_list (field_initializer (template_method name: (field_identifier) @call)))
+(field_initializer_list (field_initializer (qualified_identifier scope: (_) @recv name: (field_identifier) @call)))
+(field_initializer_list (field_initializer (qualified_identifier scope: (_) @recv name: (template_method name: (field_identifier) @call))))
