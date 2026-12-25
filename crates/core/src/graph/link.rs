@@ -5827,7 +5827,12 @@ impl<'a> Linker<'a> {
             // Rust에서 모든 타입에 붙인 것보다 표준의 것이 먼저다.
             loose |= family == "rust" && !t.has_ours() && is_builtin(family, &r.name);
             // 목록에 원래 있는 메서드가 덧붙인 것보다 먼저다.
-            loose |= t.names.contains("[]") && is_builtin(family, &r.name);
+            // `List`에 딱 맞춰 붙인 것은 원래 있는 것과 받는 것이 다르다.
+            let over = || {
+                let to = self.type_named(d.0, def.place, ext);
+                family == "csharp" && !t.has_ours() && to.names.is_disjoint(&t.names)
+            };
+            loose |= is_builtin(family, &r.name) && (t.names.contains("[]") || over());
             match fits {
                 Some(true) => fit.push(d),
                 None => maybe.push(d),
@@ -5992,6 +5997,15 @@ impl<'a> Linker<'a> {
             return Some(false);
         }
         let class = |n: &String| prim(n);
+        // `List<A>`에 붙인 것을 `List<B>`에 부르지 못한다.
+        if let (Some(a), Some(b)) = (&to.inner, &t.inner)
+            && family == "csharp"
+            && a.has_ours()
+            && (b.has_ours() || !b.unknown && !b.names.is_empty())
+            && self.fits(family, a, b) == Some(false)
+        {
+            return Some(false);
+        }
         let same = to.names.iter().any(|a| {
             t.names
                 .iter()
@@ -6000,7 +6014,15 @@ impl<'a> Linker<'a> {
         let list = (t.names.iter())
             .flat_map(|n| stands_for(family, n))
             .any(|n| to.names.contains(*n));
-        if same || list {
+        // C#의 `DbConnection`은 이름대로 `IDbConnection`을 구현한 것이다.
+        let role = family == "csharp"
+            && to.names.iter().any(|a| {
+                let of = a
+                    .strip_prefix('I')
+                    .filter(|r| r.starts_with(char::is_uppercase));
+                of.is_some_and(|r| t.names.iter().any(|b| b.ends_with(r)))
+            });
+        if same || list || role {
             return Some(true);
         }
         // 글자나 수처럼 더 나뉘지 않는 타입이면 이름이 다르면 다른 것이다.
@@ -6692,6 +6714,12 @@ impl<'a> Linker<'a> {
                         let first = def.sign.len() - def.params.len();
                         let at = p.and_then(|p| def.params.iter().position(|x| *x == p));
                         let written = at.map_or("", |a| def.sign[first + a].as_str());
+                        if matches!(
+                            written.trim_end_matches('?'),
+                            "object" | "string" | "dynamic"
+                        ) {
+                            return false;
+                        }
                         // `x => ok = true`를 `Func<X, ValueTask>`에 넣을 수는 없다.
                         let last = written.trim_end_matches(['>', '?', ' ']);
                         let task = last.rsplit([',', ' ']).next().unwrap_or("");
@@ -6723,7 +6751,7 @@ impl<'a> Linker<'a> {
                         return ty.is_none_or(|t| t.starts_with('\''));
                     }
                     ty.is_none_or(|_| {
-                        let Some(to) = p.and_then(|p| self.takes_type(*d, p)) else {
+                        let Some(to) = p.and_then(|p| self.takes_for(*d, p, &args[i])) else {
                             return true;
                         };
                         // 남은 인자를 모두 받는 자리에는 배열을 통째로 넘기기도 한다.
@@ -6820,6 +6848,8 @@ impl<'a> Linker<'a> {
                         let ty = p.and_then(|p| slots[p].ty.as_ref());
                         ty.map_or(0, |t| {
                             let to = self.type_named(d.0, def.inside, t);
+                            let one = p.and_then(|p| self.takes_for(*d, p, &args[*i]));
+                            let to = one.filter(|_| lang.name == "csharp").unwrap_or(to);
                             let whole = args[*i].inner.as_deref().filter(|_| {
                                 matches!(lang.name, "java" | "csharp")
                                     && p.is_some_and(|p| slots[p].rest)
@@ -7163,6 +7193,20 @@ impl<'a> Linker<'a> {
     }
 
     /// 매개변수 `p`에 넣을 수 있는 것의 타입. Swift의 `@autoclosure () -> T`에는 T를 적는다.
+    /// 인자 `arg`를 받는 자리의 타입. C#의 `params A[] all`에 배열이 아닌 것을 넘기면 A다.
+    fn takes_for(&self, d: DefId, p: usize, arg: &Types) -> Option<Types> {
+        let to = self.takes_type(d, p)?;
+        let def = self.def(d);
+        let one = self.files[d.0].lang.name == "csharp"
+            && def.variadic
+            && def.params.last() == Some(&p)
+            && !arg.names.contains("[]");
+        match &to.inner {
+            Some(of) if one => Some(Types::clone(of)),
+            _ => Some(to),
+        }
+    }
+
     fn takes_type(&self, d: DefId, p: usize) -> Option<Types> {
         let def = self.def(d);
         let first = def.sign.len() - def.params.len();
@@ -7603,6 +7647,14 @@ impl<'a> Linker<'a> {
             } else {
                 ours
             };
+        }
+        // 글자나 수는 대리자가 아니다.
+        let delegate = ["Action", "Func", "Predicate", "Comparison", "EventHandler"];
+        if family == "csharp"
+            && (basic(arg) || is(arg, "Type"))
+            && delegate.iter().any(|n| is(to, n))
+        {
+            return false;
         }
         if is(to, "#f") {
             return arg.ours.is_empty() && !basic(arg) && !is(arg, "[]");

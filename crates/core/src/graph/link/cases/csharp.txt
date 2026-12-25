@@ -838,8 +838,8 @@ public class T {
   void B() { conn.RunIt(new Cmd()); }
 }
 == 기대
-a.cs:A -> a.cs:3?
-a.cs:B -> a.cs:4?, a.cs:6
+a.cs:A => a.cs:3
+a.cs:B => a.cs:4, a.cs:6
 
 #### 표준 인터페이스에 덧붙인 메서드를 그 구현에 부른다
 == a.cs
@@ -1002,3 +1002,87 @@ class S {
 == 기대
 a.cs:A => a.cs:3
 a.cs:B => a.cs:2
+
+#### 람다는 object에 넣지 못한다
+== a.cs
+public class CB { public void Go() { } }
+public interface IScope {
+    IScope Begin(object tag);
+    IScope Begin(Action<CB> configure);
+    IScope Begin(object tag, Action<CB> configure);
+}
+class S {
+    void A(IScope c) { c.Begin(b => b.Go()); }
+    void B(IScope c) { c.Begin("tag"); }
+    void C(IScope c) { c.Begin("tag", b => b.Go()); }
+    void D(IScope c) { c.Begin(b => { }); }
+}
+== 기대
+a.cs:A => a.cs:1, a.cs:4
+a.cs:B => a.cs:3
+a.cs:C => a.cs:1, a.cs:5
+a.cs:D => a.cs:4
+
+#### typeof를 받는 가변 인자
+== a.cs
+public abstract class Service { }
+public interface IRB<T> {
+    IRB<T> As<TS>();
+    IRB<T> As(params Type[] services);
+    IRB<T> As(params Service[] services);
+}
+class S {
+    void A(IRB<int> r) { r.As(typeof(IFoo<>)); }
+    void B(IRB<int> r) { r.As<IFoo>(); }
+    void C(IRB<int> r, Service s) { r.As(s); }
+    void D(IRB<int> r, Type s) { r.As(s).As(s); }
+}
+== 기대
+a.cs:A => a.cs:4
+a.cs:B => a.cs:3
+a.cs:C => a.cs:5
+a.cs:D => a.cs:4
+
+#### 이름이 말해 주는 인터페이스에 붙인 확장
+== a.cs
+public static class SqlMapper {
+    public static int Execute(this IDbConnection cnn, string sql, object param = null) => 1;
+    public static int Execute(this IDbConnection cnn, CommandDefinition d) => 1;
+    public static IEnumerable<T> Query<T>(this IDbConnection cnn, string sql, object param = null) => null;
+    public static IEnumerable<dynamic> Query(this IDbConnection cnn, string sql, object param = null) => null;
+}
+public struct CommandDefinition { }
+public class GR {
+    public IEnumerable<T> Read<T>(bool buffered = true) => null;
+    public IEnumerable<dynamic> Read(bool buffered = true) => null;
+    public IEnumerable<object> Read(Type type, bool buffered = true) => null;
+}
+class S {
+    protected DbConnection connection => null;
+    void A() { connection.Execute("x"); }
+    void B() { connection.Query<int>("x", new { a = 1 }); }
+    void C() { connection.Query("x"); }
+    void D(GR g) { g.Read<int>(); g.Read(); g.Read(typeof(int)); }
+}
+== 기대
+a.cs:A => a.cs:2
+a.cs:B => a.cs:4
+a.cs:C => a.cs:5
+a.cs:D => a.cs:10, a.cs:11, a.cs:9
+
+#### 목록에 원래 있는 메서드와 이름이 같은 확장
+== a.cs
+public class V { public V(object t) { } }
+public class Other { }
+public static class X {
+    public static void Add<T>(this List<V> all, Expression<Func<T, T>> f) => all.Add(new V(f));
+}
+class S {
+    List<Action<Other>> acts = [];
+    List<Other> others = [];
+    void A() { acts.Add(t => t.ToString()); }
+    void B() { others.Add(new Other()); }
+}
+== 기대
+a.cs:A !> a.cs:4
+a.cs:B !> a.cs:4
