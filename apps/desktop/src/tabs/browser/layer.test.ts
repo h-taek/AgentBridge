@@ -17,6 +17,15 @@ describe('holePath', () => {
     );
     expect(holePath({ x: 0, y: 0, width: 200, height: 100 }, [hole])).toBe('none');
   });
+
+  // 잡는 결함: 분할 카드에서 웹 페이지가 오른쪽 아래 닫기 꼬리(✕) 자리까지 덮는다. 기대값은 shell.css의 꼬리 치수(카드 끝에서 30 × 26,
+  // 이음 모서리 10 · 9)로 손으로 구했다.
+  it('leaves the split card close tail out of the hole', () => {
+    const hole = { x: 0, y: 0, width: 400, height: 200, radius: 9, tail: true };
+    expect(holePath({ x: 0, y: 0, width: 500, height: 300 }, [hole])).toBe(
+      "path(evenodd, 'M0 0H500V300H0Z M0 0H400V164A10 10 0 0 1 390 174H379A9 9 0 0 0 370 183V190A10 10 0 0 1 360 200H9A9 9 0 0 1 0 191Z')",
+    );
+  });
 });
 
 describe('glassPieces', () => {

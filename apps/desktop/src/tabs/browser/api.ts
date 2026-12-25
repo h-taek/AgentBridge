@@ -68,7 +68,8 @@ export const open = (o: { id: string; url: string; bounds: Bounds; visible: bool
   startDialogEvents().then(() => withGeneration((generation) => invoke<void>('browser_open', { generation, ...o, bounds: toWindow(o.bounds), radius: o.radius * zoom() })));
 /** 자리·보임 요청은 번호를 싣는다. 번호가 이미 받은 것보다 작은 늦은 요청은 백엔드가 버린다(빠른 탭 전환에서 숨긴 웹뷰가 다시 보이지 않게). */
 export const setBounds = (id: string, bounds: Bounds, seq: number) => invoke<void>('browser_set_bounds', { id, bounds: toWindow(bounds), seq });
-export const setVisible = (id: string, visible: boolean, seq: number) => invoke<void>('browser_set_visible', { id, visible, seq });
+/** `live`면 가려도 페이지를 숨기지 않고 창 밖 자리에 두어 계속 그리게 한다(에이전트가 다루는 탭). */
+export const setVisible = (id: string, visible: boolean, live: boolean, seq: number) => invoke<void>('browser_set_visible', { id, visible, live, seq });
 export const navigate = (id: string, url: string) => invoke<void>('browser_navigate', { id, url });
 /** 페이지 배율. `scale`은 1이 100%(0.25~2). */
 export const setZoom = (id: string, scale: number) => invoke<void>('browser_set_zoom', { id, scale });

@@ -16,7 +16,7 @@ import { clearHole, setHole } from './layer';
 import { createPicker, type PickerOptions } from './picker';
 import { PickLayer } from './PickLayer';
 import { worldScript, pageScript } from './pickerScript';
-import { agentTabId, grant, isAwake } from './agent/owners';
+import { agentTabId, grant, isAwake, isLive } from './agent/owners';
 import { pushRecord, resetRecords } from './agent/records';
 import type { ConsoleRecord, NetworkRecord } from './page/format';
 import { MoreMenu } from './MoreMenu';
@@ -27,13 +27,24 @@ import { acceptPick, acceptRect, webCandidates } from './viewerModel';
 import { zoom as appZoom } from '../../ui/zoomLevel';
 import { loadSiteZoom, siteOf, stepSiteZoom, zoomOf } from './siteZoom';
 
-/** 웹뷰의 아래쪽 모서리를 카드에 맞춘다: 무대의 조상 중 처음 모서리가 둥근 것의 반경. */
-function cornerRadius(el: HTMLElement): number {
+/** 웹뷰의 아래쪽 모서리를 몸체에 맞춘다: 무대의 조상 중 처음 모서리가 둥근 것. 오른쪽이 둥글면 분할 카드의 닫기 꼬리가 있는 자리다. */
+function cornersOf(el: HTMLElement): { radius: number; tail: boolean } {
   for (let n: HTMLElement | null = el; n; n = n.parentElement) {
-    const r = parseFloat(getComputedStyle(n).borderBottomLeftRadius);
-    if (r > 0) return r;
+    const cs = getComputedStyle(n);
+    const left = parseFloat(cs.borderBottomLeftRadius) || 0;
+    const right = parseFloat(cs.borderBottomRightRadius) || 0;
+    if (left > 0 || right > 0) return { radius: left, tail: right > 0 };
   }
-  return 0;
+  return { radius: 0, tail: false };
+}
+
+/** 자리를 화면 화소에 맞춘다. 어긋나면 구멍 가장자리가 반쯤 칠해져 가는 선으로 보인다. */
+function snap(r: DOMRect): api.Bounds {
+  const k = window.devicePixelRatio || 1;
+  const at = (v: number) => Math.round(v * k) / k;
+  const x = at(r.left);
+  const y = at(r.top);
+  return { x, y, width: at(r.left + r.width) - x, height: at(r.top + r.height) - y };
 }
 
 const STATE_POLL_MS = 1000;
@@ -90,8 +101,8 @@ export function WebPage(props: {
   const [loadFail, setLoadFail] = createSignal<{ message: string; url: string | null } | null>(null);
   /** 진행 막대(0~1). 불러오지 않을 때는 null. */
   const [bar, setBar] = createSignal<number | null>(null);
-  /** 웹뷰 아래 모서리 반경(만들 때 잰다). 구멍도 같은 모서리로 낸다. */
-  let radius = 0;
+  /** 아래 모서리 모양. 분할이 바뀌면 자리도 바뀌므로 자리가 바뀔 때 다시 잰다. */
+  let corners = { radius: 0, tail: false };
 
   /** 자리·보임 요청의 번호. 보임 effect가 돌 때마다 오르고 그 실행의 요청은 모두 같은 번호를 싣는다(백엔드는 작은 번호의 늦은 요청을 버린다). */
   let seq = 0;
@@ -121,10 +132,7 @@ export function WebPage(props: {
     onSent: (session) => grant(id, { sessionId: session.sessionId }),
   });
 
-  const measure = (): api.Bounds => {
-    const r = stage.getBoundingClientRect();
-    return { x: r.left, y: r.top, width: r.width, height: r.height };
-  };
+  const measure = (): api.Bounds => snap(stage.getBoundingClientRect());
 
   const shown = () => props.visible && opened() && !dead() && !failed() && !loadFail();
 
@@ -160,8 +168,8 @@ export function WebPage(props: {
       const measured = measure();
       const bounds = measured.width > 0 && measured.height > 0 ? measured : (lastBounds ?? { x: 0, y: 0, width: 1280, height: 800 });
       lastBounds = bounds;
-      radius = cornerRadius(stage);
-      await api.open({ id, url: reportedUrl, bounds, visible: props.visible, radius, worldScript: script, pageScript: pageScript() });
+      corners = cornersOf(stage);
+      await api.open({ id, url: reportedUrl, bounds, visible: props.visible, radius: corners.radius, worldScript: script, pageScript: pageScript() });
       if (disposed) {
         void api.close(id).catch(() => undefined);
         return;
@@ -269,11 +277,12 @@ export function WebPage(props: {
       raf = requestAnimationFrame(tick);
       if (!shown()) return;
       const b = measure();
-      setHole(id, { ...b, radius });
       if (!lastBounds || b.x !== lastBounds.x || b.y !== lastBounds.y || b.width !== lastBounds.width || b.height !== lastBounds.height) {
         lastBounds = b;
+        corners = cornersOf(stage);
         void api.setBounds(id, b, seq).catch(() => undefined);
       }
+      setHole(id, { ...b, ...corners });
     };
     raf = requestAnimationFrame(tick);
     // 상태 읽기: 보이는 동안 1초마다, 불러오는 동안은 0.1초마다.
@@ -305,6 +314,8 @@ export function WebPage(props: {
 
   onCleanup(() => {
     disposed = true;
+    // 자리 잡기를 기다리던 실행이 닫힌 뒤에 구멍을 내지 않게 한다. 닫힌 탭의 구멍은 지울 곳이 없어 화면에 계속 남는다.
+    ++seq;
     clearHole(id);
     markGone(id);
     resetRecords(id);
@@ -315,20 +326,22 @@ export function WebPage(props: {
   // 않게(백엔드도 번호가 작은 요청은 버린다). 숨기면 구멍도 걷는다.
   createEffect(() => {
     const visible = shown();
+    const live = !visible && isLive(id);
     const mine = ++seq;
     if (!opened()) return;
     if (!visible) {
       clearHole(id);
-      void api.setVisible(id, false, mine).catch(() => undefined);
+      void api.setVisible(id, false, live, mine).catch(() => undefined);
       return;
     }
     void (async () => {
       const b = measure();
       lastBounds = b;
+      corners = cornersOf(stage);
       await api.setBounds(id, b, mine).catch(() => undefined);
       if (mine !== seq) return;
-      await api.setVisible(id, true, mine).catch(() => undefined);
-      if (mine === seq) setHole(id, { ...b, radius });
+      await api.setVisible(id, true, false, mine).catch(() => undefined);
+      if (mine === seq) setHole(id, { ...b, ...corners });
     })();
   });
 

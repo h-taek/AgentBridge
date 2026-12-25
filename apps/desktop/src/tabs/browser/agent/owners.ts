@@ -62,9 +62,23 @@ function wakeSignal(tabId: string) {
   if (!signal) { signal = createSignal(false); wakes.set(tabId, signal); }
   return signal;
 }
-/** 에이전트가 이 탭을 다루기 시작했다. 가려져 있어도 페이지를 연다. */
-export function wake(tabId: string): void { wakeSignal(tabId)[1](true); }
+/** 에이전트가 이 탭을 다룬다. 가려져 있어도 페이지를 열고, 마지막 명령 뒤 LIVE_MS 동안 페이지를 계속 그린다. */
+export function wake(tabId: string): void {
+  wakeSignal(tabId)[1](true);
+  setLive((m) => (m.has(tabId) ? m : new Set(m).add(tabId)));
+  clearTimeout(liveTimers.get(tabId));
+  liveTimers.set(tabId, setTimeout(() => {
+    liveTimers.delete(tabId);
+    setLive((m) => new Set([...m].filter((id) => id !== tabId)));
+  }, LIVE_MS));
+}
 export function isAwake(tabId: string): boolean { return wakeSignal(tabId)[0](); }
+
+export const LIVE_MS = 5 * 60_000;
+const liveTimers = new Map<string, ReturnType<typeof setTimeout>>();
+const [live, setLive] = createSignal<ReadonlySet<string>>(new Set());
+/** 가려져 있어도 페이지를 그려야 하는 탭이다. */
+export function isLive(tabId: string): boolean { return live().has(tabId); }
 
 export interface OwnersFile { next: number; tabs: Record<string, { id: string; owner?: AgentOwner; openedBy?: string; cut?: string[] }> }
 /** 저장할 내용. `exists`가 거짓인 탭(닫힌 탭)은 뺀다. 번호는 다시 쓰지 않는다. */

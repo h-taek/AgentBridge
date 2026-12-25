@@ -42,7 +42,7 @@ mod imp {
 
     use block2::RcBlock;
     use objc2::runtime::AnyObject;
-    use objc2::{class, msg_send};
+    use objc2::{class, msg_send, sel};
     use tokio::sync::oneshot;
 
     use super::PageState;
@@ -94,6 +94,18 @@ mod imp {
     pub fn allow_magnification(ptr: *mut c_void) {
         unsafe {
             let _: () = msg_send![view(ptr), setAllowsMagnification: true];
+        }
+    }
+
+    /// 창이 다른 창에 덮여도 페이지를 계속 그리게 한다. WebKit의 비공개 설정이라 없으면 그대로 둔다.
+    pub fn draw_while_covered(ptr: *mut c_void, on: bool) {
+        unsafe {
+            let wv = view(ptr);
+            let set = sel!(_setWindowOcclusionDetectionEnabled:);
+            let known: bool = msg_send![wv, respondsToSelector: set];
+            if known {
+                let _: () = msg_send![wv, _setWindowOcclusionDetectionEnabled: !on];
+            }
         }
     }
 
@@ -370,6 +382,7 @@ mod imp {
     pub fn round_bottom_corners(_ptr: *mut c_void, _radius: f64) {}
 
     pub fn allow_magnification(_ptr: *mut c_void) {}
+    pub fn draw_while_covered(_ptr: *mut c_void, _on: bool) {}
 
     pub fn read_state(_ptr: *mut c_void) -> PageState {
         PageState::default()
@@ -393,7 +406,10 @@ mod imp {
 #[cfg(not(target_os = "macos"))]
 pub use imp::hook_navigation;
 
-pub use imp::{allow_magnification, go, page_zoom, read_state, round_bottom_corners, snapshot};
+pub use imp::{
+    allow_magnification, draw_while_covered, go, page_zoom, read_state, round_bottom_corners,
+    snapshot,
+};
 
 #[cfg(target_os = "macos")]
 pub(super) unsafe fn string_for_world(value: *mut objc2::runtime::AnyObject) -> String {

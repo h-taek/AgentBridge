@@ -76,8 +76,13 @@ struct Layout {
     emulation: emulation::Emulation,
     /// 사이트별 배율(1이 100%).
     zoom: f64,
+    /// 가려졌지만 에이전트가 다뤄 창 밖 자리에서 계속 그리는 중이다. 숨긴 웹뷰의 페이지는 화면을 그리지 않는다.
+    parked: bool,
     original_user_agent: Option<String>,
 }
+
+/// 창 밖 자리(왼쪽). 창 안 어디와도 겹치지 않는다.
+const PARKED_X: f64 = -100_000.0;
 
 #[derive(Clone, Default)]
 pub struct Browser(Arc<Inner>);
@@ -101,7 +106,10 @@ impl Browser {
         };
         let (frame, zoom) = layout.emulation.place(layout.bounds, layout.zoom);
         webview
-            .set_position(LogicalPosition::new(frame.x, frame.y))
+            .set_position(LogicalPosition::new(
+                if layout.parked { PARKED_X } else { frame.x },
+                frame.y,
+            ))
             .map_err(tauri_error)?;
         webview
             .set_size(LogicalSize::new(frame.width, frame.height))
@@ -275,8 +283,10 @@ async fn browser_open<R: Runtime>(
     if let Some(user_agent) = &original_user_agent {
         builder = builder.user_agent(user_agent);
     }
-    // 파일 끌기는 Tauri가 가로채지 않고 페이지가 받는다(앱 화면이 넘겨 준다, layer.rs).
+    // 다른 앱을 쓰는 동안 에이전트가 탭을 열어도 우리 앱을 앞으로 꺼내지 않는다(wry는 기본으로 앱을 활성화한다).
     let builder = builder
+        .focused(false)
+        // 파일 끌기는 Tauri가 가로채지 않고 페이지가 받는다(앱 화면이 넘겨 준다, layer.rs).
         .disable_drag_drop_handler()
         .on_navigation(|target| matches!(judge(target), Navigation::Allow))
         .on_new_window(move |target, _features| {
@@ -324,6 +334,7 @@ async fn browser_open<R: Runtime>(
             bounds,
             emulation: emulation::Emulation::new(None, None, false, "system")?,
             zoom: 1.0,
+            parked: false,
             original_user_agent,
         },
     );
@@ -461,13 +472,19 @@ fn browser_set_visible<R: Runtime>(
     browser: State<'_, Browser>,
     id: String,
     visible: bool,
+    live: bool,
     seq: u64,
 ) -> AppResult<()> {
     let webview = webview_of(&app, &id)?;
     if !browser.accept_layout(webview.label(), seq) {
         return Ok(());
     }
-    if visible {
+    let parked = !visible && live;
+    browser.place(&webview, &id, |layout| layout.parked = parked)?;
+    webview
+        .with_webview(move |platform| native::draw_while_covered(platform.inner(), parked))
+        .map_err(tauri_error)?;
+    if visible || live {
         webview.show()
     } else {
         webview.hide()
@@ -906,6 +923,7 @@ mod tests {
                 emulation: emulation::Emulation::new(Some(300), Some(400), false, "system")
                     .unwrap(),
                 zoom: 1.0,
+                parked: false,
                 original_user_agent: None,
             },
         );

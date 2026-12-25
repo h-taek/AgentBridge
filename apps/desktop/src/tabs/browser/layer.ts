@@ -16,9 +16,10 @@ export interface Box {
   height: number;
 }
 
-/** 탭 웹뷰 자리. 웹뷰는 아래 두 모서리만 둥글다(`radius`). */
+/** 탭 웹뷰 자리. 아래 두 모서리만 둥글다(`radius`). `tail`이면 오른쪽 아래를 둥글리는 대신 분할 카드의 닫기 꼬리 자리를 비운다. */
 export interface Hole extends Box {
   radius: number;
+  tail?: boolean;
 }
 
 /** 흐림 판 자리. corners: 둥글릴 모서리 — 1 왼쪽 위, 2 오른쪽 위, 4 왼쪽 아래, 8 오른쪽 아래. */
@@ -27,7 +28,7 @@ export interface Glass extends Box {
   corners: number;
 }
 
-const n = (v: number) => Math.round(v * 100) / 100;
+const n = (v: number) => Math.round(v * 1000) / 1000;
 
 /** 상자 `box`(창 좌표) 안 기준으로 구멍들을 뚫은 clip-path. 구멍이 없으면 'none'. */
 export function holePath(box: Box, holes: Hole[]): string {
@@ -40,8 +41,12 @@ export function holePath(box: Box, holes: Hole[]): string {
     const r = n(Math.min(h.radius, h.width / 2, h.height / 2));
     const right = n(x + h.width);
     const bottom = n(y + h.height);
+    // 닫기 꼬리의 바깥선. shell.css의 .ctag · .card.framed::before 마스크와 같은 모양이다.
+    const tail = `V${n(bottom - 36)}A10 10 0 0 1 ${n(right - 10)} ${n(bottom - 26)}H${n(right - 21)}A9 9 0 0 0 ${n(right - 30)} ${n(bottom - 17)}V${n(bottom - 10)}A10 10 0 0 1 ${n(right - 40)} ${bottom}`;
     parts.push(
-      r > 0
+      h.tail
+        ? `M${x} ${y}H${right}${tail}H${n(x + r)}${r > 0 ? `A${r} ${r} 0 0 1 ${x} ${n(bottom - r)}` : ''}Z`
+        : r > 0
         ? `M${x} ${y}H${right}V${n(bottom - r)}A${r} ${r} 0 0 1 ${n(right - r)} ${bottom}H${n(x + r)}A${r} ${r} 0 0 1 ${x} ${n(bottom - r)}Z`
         : `M${x} ${y}H${right}V${bottom}H${x}Z`,
     );
@@ -117,7 +122,8 @@ function frame(): void {
   const W = window.innerWidth;
   const H = window.innerHeight;
 
-  const win = holePath({ x: 0, y: 0, width: W, height: H }, list);
+  // innerWidth · innerHeight는 정수로 잘린 값이라, 그대로 두면 창 오른쪽 · 아래 끝에 바탕이 칠해지지 않은 줄이 남는다.
+  const win = holePath({ x: 0, y: 0, width: W + 1, height: H + 1 }, list);
   if (win !== winPath) {
     winPath = win;
     setVar(document.documentElement, '--layer-win', win);
@@ -162,7 +168,7 @@ function schedule(): void {
 export function setHole(id: string, hole: Hole): void {
   listen();
   const cur = holes.get(id);
-  if (!cur || cur.x !== hole.x || cur.y !== hole.y || cur.width !== hole.width || cur.height !== hole.height || cur.radius !== hole.radius) {
+  if (!cur || cur.x !== hole.x || cur.y !== hole.y || cur.width !== hole.width || cur.height !== hole.height || cur.radius !== hole.radius || cur.tail !== hole.tail) {
     holes.set(id, hole);
   }
   schedule();

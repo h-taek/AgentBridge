@@ -14,6 +14,7 @@ const m = vi.hoisted(() => ({
   resetRecords: vi.fn(),
   grant: vi.fn(),
   awake: false,
+  live: (() => false) as () => boolean,
   owner: undefined as { sessionId: string } | undefined,
   open: vi.fn(),
   closeView: vi.fn(),
@@ -43,9 +44,9 @@ vi.mock('./api', () => ({
     m.seqs.push(['bounds', seq]);
     await m.gate;
   },
-  setVisible: async (_id: string, v: boolean, seq: number) => {
-    m.calls.push(v ? 'show' : 'hide');
-    m.seqs.push([v ? 'show' : 'hide', seq]);
+  setVisible: async (_id: string, v: boolean, live: boolean, seq: number) => {
+    m.calls.push(v ? 'show' : live ? 'live' : 'hide');
+    m.seqs.push([v ? 'show' : live ? 'live' : 'hide', seq]);
   },
   navigate: m.navigate,
   call: m.setPick,
@@ -55,7 +56,7 @@ vi.mock('./api', () => ({
   close: m.closeView,
 }));
 vi.mock('./pickerScript', () => ({ worldScript: async () => 'WORLD', pageScript: () => 'PAGE' }));
-vi.mock('./agent/owners', () => ({ onCut: () => () => undefined, agentTabId: () => 't1', grant: m.grant, ownerOf: () => m.owner, isAwake: () => m.awake }));
+vi.mock('./agent/owners', () => ({ onCut: () => () => undefined, agentTabId: () => 't1', grant: m.grant, ownerOf: () => m.owner, isAwake: () => m.awake, isLive: () => m.live() }));
 vi.mock('./agent/ownersStore', () => ({ loadOwners: () => Promise.resolve() }));
 vi.mock('./agent/dialog', () => {
   const [dialog, setDialog] = createSignal<object | undefined>();
@@ -104,6 +105,7 @@ beforeEach(() => {
   m.calls.length = 0;
   m.owner = undefined;
   m.awake = false;
+  m.live = () => false;
   m.seqs.length = 0;
   m.gate = null;
   m.handler = null;
@@ -139,6 +141,15 @@ describe('WebPage', () => {
   });
 
   // 잡는 결함: 에이전트가 백그라운드에 연 탭의 웹뷰가 없어 곧바로 read·click을 할 수 없다.
+  // 잡는 결함: 탭 자리가 화면 화소에 어긋난 채 구멍을 내, 웹 페이지 가장자리에 반쯤 칠해진 가는 선이 보인다. 화소 비율 2라 0.5 단위다.
+  it('aligns the page to device pixels', async () => {
+    vi.stubGlobal('devicePixelRatio', 2);
+    vi.mocked(Element.prototype.getBoundingClientRect).mockReturnValue({ ...STAGE, left: 100.2, top: 60.3, width: 400.2, height: 339.8 });
+    await mount();
+    expect(m.open).toHaveBeenCalledWith(expect.objectContaining({ bounds: { x: 100, y: 60.5, width: 400.5, height: 339.5 } }));
+    vi.unstubAllGlobals();
+  });
+
   it('opens a hidden tab the agent uses with usable fallback bounds', async () => {
     setVisible(false);
     m.awake = true;
@@ -293,6 +304,39 @@ describe('WebPage', () => {
     dispose!();
     dispose = null;
     expect(m.closeView).toHaveBeenCalledWith('t-1');
+  });
+
+  // 잡는 결함: 에이전트가 다루는 탭이 가려지면 웹뷰를 숨겨 페이지가 화면을 그리지 않고, 에이전트의 화면 사진에 내용이 빠진다. 반대로
+  // 에이전트가 손을 뗀 뒤에도 가려진 페이지가 계속 돈다. 기대값 출처: spec/02 6.10절 '가려진 탭의 페이지'.
+  it('keeps a covered page drawing while an agent works in it and stops it afterwards', async () => {
+    const [live, setLive] = createSignal(true);
+    m.live = live;
+    await mount();
+    m.calls.length = 0;
+    setVisible(false);
+    await flush();
+    expect(m.calls).toEqual(['live']);
+    setLive(false);
+    await flush();
+    expect(m.calls).toEqual(['live', 'hide']);
+  });
+
+  // 잡는 결함: 탭이 보이기 시작해 자리 잡기를 기다리는 사이 탭을 닫으면, 닫힌 뒤에 구멍을 내 지울 곳 없는 구멍이 창에 남는다. 남은
+  // 구멍은 다른 탭의 구멍과 겹쳐 페이지 위에 검은 면과 선을 만든다.
+  it('does not cut a hole for a tab closed while it was being shown', async () => {
+    await mount();
+    setVisible(false);
+    await flush();
+    let release!: () => void;
+    m.gate = new Promise<void>((r) => (release = r));
+    setVisible(true); // 자리 잡기에서 멈춘다
+    await flush();
+    dispose!();
+    dispose = null;
+    m.setHole.mockClear();
+    release();
+    await flush();
+    expect(m.setHole).not.toHaveBeenCalled();
   });
 
   // 잡는 결함: 패널이 열린 채 과녁이 꺼져 다른 요소를 다시 짚지 못하거나, 패널을 닫아도 과녁이 켜진 채 남는다. 켜진 과녁을 누르면
