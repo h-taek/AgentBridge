@@ -777,3 +777,224 @@ class C { void a(); N* n_; };
 void C::a() { n_ = n_->Go(0); }
 == 기대
 a.cpp:a => a.cpp:2
+
+#### 형 인자로 템플릿의 특수화를 고른다
+== a.cc
+struct EB { void ck() { } };
+template <typename T> struct TE {
+  void go() {}
+  static int st(T t) { return 0; }
+};
+template <typename T> struct TE<T*> : EB {
+  void go() { ck(); }
+  static int st(T* t) { return 0; }
+};
+template <> struct TE<int> {
+  void go() { }
+  static int st(int t) { return 0; }
+};
+template <typename R, typename... A> struct TE<R(A...)> : EB {
+  void run() { ck(); }
+};
+void a(TE<char> x) { x.go(); }
+void b(TE<int> x) { x.go(); }
+void c(TE<char*> x) { x.go(); }
+void d() { TE<int>::st(1); }
+void e() { TE<long>::st(1); }
+template <class U> void g(U u) { TE<U>::st(u); }
+void h() { TE<int*>::st(0); }
+void i() { auto y = TE<int>(); y.go(); }
+void k(std::vector<TE<int>*> v) { v[0]->go(); }
+== 기대
+a.cc:run => a.cc:1
+a.cc:a => a.cc:3
+a.cc:b => a.cc:11
+a.cc:c => a.cc:7
+a.cc:d => a.cc:12
+a.cc:e => a.cc:4
+a.cc:g => a.cc:4
+a.cc:h => a.cc:8
+a.cc:i => a.cc:10, a.cc:11
+a.cc:k => a.cc:11
+
+#### 여러 단계 이름공간의 템플릿 함수와 줄을 차지한 매크로
+== a.h
+namespace d {
+namespace lg {
+template <class Int>
+int fl(Int e) { return e; }
+}
+class MY_EXPORT MY_ALIGNED State {
+ public:
+  struct It;
+  inline MY_ALWAYS_INLINE It begin();
+  bool sk() const { return true; }
+  MY_DEPRECATED_MSG("use other")
+  explicit State(int n) : n_(n) {
+  }
+  int n_;
+};
+}
+== a.cc
+#include "a.h"
+int g(int k) { return d::lg::fl<int>(k); }
+void f(d::State& st) { st.sk(); }
+== 기대
+a.cc:g => a.h:4
+a.cc:f => a.h:10
+
+#### 앞에서 이름만 선언한 클래스를 다른 파일에서 정의한다
+== a.h
+namespace t {
+namespace in { class UI; }
+class U {
+ public:
+  int sc() const;
+  in::UI* impl() { return i_; }
+  const in::UI* impl() const { return i_; }
+ private:
+  in::UI* i_;
+};
+}
+== in.h
+#include "a.h"
+namespace t {
+namespace in {
+class UI {
+ public:
+  int sc() const { return 1; }
+};
+}
+}
+== a.cc
+#include "a.h"
+#include "in.h"
+namespace t {
+int U::sc() const { return impl()->sc(); }
+}
+== 기대
+a.cc:sc => a.h:7, in.h:6
+
+#### 특수화만 있는 템플릿을 만든다
+== a.cc
+template <typename F> class TE;
+template <typename R, typename... A>
+class TE<R(A...)> {
+ public:
+  TE(int a) {}
+  void go() {}
+};
+template <typename F> class Q {
+  TE<F>& nw(int a) { TE<F>* const e = new TE<F>(a); e->go(); return *e; }
+};
+== 기대
+a.cc:nw => a.cc:3, a.cc:6
+
+#### 한 줄을 홀로 차지한 매크로 뒤의 선언
+== a.h
+#define MY_WARN_PUSH_(n) _Pragma("x")
+MY_WARN_PUSH_(4251 \
+/* class A needs it */)
+namespace t {
+template <typename T>
+class UP {
+ public:
+  // note
+  MY_WARN_PUSH_(4180)
+
+  // more
+  static void Print(const T& v) { put(v); }
+  MY_WARN_PUSH_()
+};
+template <typename T>
+class UP<const T> : public UP<T> {};
+class A {
+ public:
+  int go() const { return 1; }
+  MY_WARN_PUSH_()
+};
+MY_WARN_PUSH_()
+}
+== a.cc
+#include "a.h"
+int f(t::A a) { return a.go(); }
+== 기대
+a.cc:f => a.h:19
+
+#### 본문이 여러 줄인 매크로 정의
+== a.h
+#define MY_POP_()
+#define EXPECT_EQ2(a, b) \
+  EXPECT_PRED(cmp, a, b)
+#define EXPECT_PRED(f, a, b) f(a, b)
+class [[nodiscard]] A {
+ public:
+  int go() const { return 1; }
+  MY_POP_()
+};
+MY_EXPORT MY_OVER A *make(int n);
+== a.cc
+#include "a.h"
+MY_EXPORT MY_OVER A *make(int n) { return nullptr; }
+void f(A a) { EXPECT_EQ2(a.go(), 1); make(1); }
+== 기대
+a.cc:f +> a.cc:2, a.h:2, a.h:7
+
+#### 여러 파일에 적은 특수화
+== n.h
+template <typename T> struct G { static T inf() { return 1; }
+  static T eps() { return 1; } };
+template <typename T> struct NT : G<T> { };
+== a/half.h
+#include "../n.h"
+struct half {};
+template <> struct NT<half> { static half eps() { return half(); } };
+== b/big.h
+#include "../n.h"
+struct big {};
+template <> struct NT<big> { };
+== m.cc
+#include "n.h"
+#include "a/half.h"
+#include "b/big.h"
+template <typename S> struct K { static void run() { NT<S>::inf(); } };
+void x() { NT<half>::eps(); }
+void y() { NT<int>::eps(); }
+== 기대
+m.cc:run => n.h:1
+m.cc:x => a/half.h:3
+m.cc:y => n.h:2
+
+#### 저장소에 적은 std의 특수화
+== v.h
+struct A { void go() {} };
+struct Q {};
+namespace std {
+template <typename T> class vector<T, al<T>> { public: void odd() {} };
+template <> struct hash<Q> { int run() { return 1; } };
+}
+== m.cc
+#include "v.h"
+void f() { std::vector<A> v(10); for (auto& a : v) a.go(); }
+void h() { std::hash<Q> q; q.run(); std::hash<A> p; p.run(); }
+== 기대
+m.cc:f => v.h:1
+m.cc:h +> v.h:5
+
+#### 적지 않은 형 인자를 정해 둔 특수화
+== a.cc
+template <typename D, int L = 1> class TB;
+template <typename D> class TB<D, 0> {
+ public:
+  int rd() { return 1; }
+  void set() {}
+};
+template <typename D, int L> class TB : public TB<D, 0> {
+ public:
+  D& set() { return *this; }
+};
+template <typename S, int N> class Te : public TB<Te<S, N>> { };
+void f() { Te<float, 3> t; t.set(); t.rd(); }
+== 기대
+a.cc:f +> a.cc:4, a.cc:9
+a.cc:f !> a.cc:5

@@ -519,3 +519,53 @@ void g(B b) { b.one().x(); }
 a.dart:m => a.dart:3, a.dart:6
 a.dart:n => a.dart:6
 a.dart:g => a.dart:3, a.dart:6
+
+#### 형 인자를 적은 목록에 붙인 확장
+== a.dart
+extension Ex<E> on List<E> {
+  Iterable<List<E>> slices(int n) => [];
+  void each2(void Function(E) f) {}
+}
+extension Mx<K, V> on Map<K, V> {
+  void mm() {}
+}
+void a() { <int>[].slices(1); }
+void b() { [].each2(print); }
+void c() { <int, String>{}.mm(); }
+void d() { [1, 2].slices(1); }
+== 기대
+a.dart:a => a.dart:2
+a.dart:b => a.dart:3
+a.dart:c => a.dart:6
+a.dart:d => a.dart:2
+
+#### 밖의 함수가 돌려준 값에 붙인 확장
+== a.dart
+import 'package:checks/checks.dart';
+class Parser<R> { R parse(String s) => null; }
+class Result<R> { bool ok() => true; }
+extension PS<R> on Subject<Parser<R>> {
+  Subject<Result<R>> parse(String s) => null;
+}
+extension RS<R> on Subject<Result<R>> {
+  void isS() {}
+}
+void a(Parser p) { check(p).parse('').isS(); }
+void b(p) { p.parse(''); }
+== 기대
+a.dart:a -> a.dart:5?, a.dart:8?
+a.dart:b !> a.dart:5
+
+#### 더 좁은 타입에 붙인 확장이 먼저다
+== it.dart
+extension IX<E> on Iterable<E> { void sl(int n) {} }
+== li.dart
+extension LX<E> on List<E> { void sl(int n) {} }
+== m.dart
+import 'it.dart';
+import 'li.dart';
+void a() { <int>[].sl(1); }
+void b(Set<int> x) { x.sl(1); }
+== 기대
+m.dart:a => li.dart:1
+m.dart:b => it.dart:1

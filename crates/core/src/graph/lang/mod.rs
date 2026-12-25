@@ -499,6 +499,9 @@ pub struct Ref {
     pub bang: bool,
     /// `new`로 만들었다. 이 언어들에서 `new T()`와 `T()`는 다른 것을 부른다.
     pub made: bool,
+    /// C#의 `[Key("a")]`다. `KeyAttribute`를 줄여 적을 수 있다.
+    #[serde(default)]
+    pub mark: bool,
     /// `new` 없이 타입의 값을 만든 것(`T { … }`, C++의 `T x(…)`).
     pub lit: bool,
     /// Objective-C의 `<P>`에 적은 규약이다. 이름이 같은 클래스가 아니다.
@@ -823,6 +826,17 @@ pub fn extract(lang: &Lang, path: &str, src: &str) -> Extracted {
         {
             (lang, tree) = (l, t);
         }
+    }
+    let alone;
+    if lang.imports == Imports::Include
+        && tree.root_node().has_error()
+        && let Some((s, names)) = without_lone_macros(src)
+        && let Some(t) = parse(lang, &s)
+        && errors(&t) < errors(&tree)
+    {
+        (alone, tree) = (s, t);
+        src = &alone;
+        blanked.extend(names);
     }
     let braced;
     if lang.name == "cpp"
@@ -1219,7 +1233,9 @@ pub fn extract(lang: &Lang, path: &str, src: &str) -> Extracted {
                                         .is_some_and(|q| q.kind() == "scoped_identifier")
                             })),
             lit: flow::maker(&shape, *n).is_some(),
+            mark: lang.name == "csharp" && is_mark(&shape, *n),
             made: flow::maker(&shape, *n).is_some()
+                || lang.name == "csharp" && is_mark(&shape, *n)
                 || matches!(lang.name, "scala" | "java" | "csharp" | "php" | "cpp") && {
                     let up = shape.parent(*n);
                     let up = up
@@ -1422,6 +1438,7 @@ pub fn extract(lang: &Lang, path: &str, src: &str) -> Extracted {
             }),
             bang: false,
             made: false,
+            mark: false,
             lit: false,
             via: None,
             via_arg: None,
@@ -2167,7 +2184,17 @@ fn place_regions<'t>(
                                 .is_some_and(|s| s.kind() == "getter_signature")
                         },
                     bounds: bounds(f.node, &text).into_iter().map(|(_, b)| b).collect(),
-                    only: only(lang, outer.map(|r| areas[r].node), &text),
+                    only: match f.node.child_by_field_name("name") {
+                        // `template <> struct Traits<int>`의 `<int>`
+                        Some(n) if n.kind() == "template_type" && kind.holds_methods() => {
+                            let args = n.child_by_field_name("arguments");
+                            args.map_or("<>".into(), |a| {
+                                let t = flow::type_name(&format!("X{}", text(a)));
+                                t.unwrap_or_default().trim_start_matches('X').to_owned()
+                            })
+                        }
+                        _ => only(lang, outer.map(|r| areas[r].node), &text),
+                    },
                     block: (outer.map(|r| areas[r].node))
                         .filter(|n| n.kind() == "impl_item")
                         .map(|n| n.start_byte()),
@@ -2455,6 +2482,16 @@ fn made_with<'t>(n: Node<'t>, src: &str) -> Option<Node<'t>> {
     (whole && names.iter().any(value)).then_some(list)
 }
 
+/// C#의 `[Key("a")]`에 적은 이름인가.
+fn is_mark(shape: &Shape, n: Node) -> bool {
+    let up = shape.parent(n);
+    let up = up
+        .filter(|p| p.kind() == "qualified_name")
+        .and_then(|p| shape.parent(p))
+        .or(up);
+    up.is_some_and(|p| p.kind() == "attribute" && p.child_by_field_name("name").is_some())
+}
+
 /// Rust의 `impl` 안에 적은 `Self::Item`을 같은 `impl`에 적은 `type Item = …`의 타입으로 바꾼다.
 fn with_own_types(out: &mut Extracted) {
     let own: Vec<(usize, String, String)> = (out.defs.iter())
@@ -2522,7 +2559,7 @@ fn filled_with(name: Node, src: &str) -> Vec<String> {
     };
     split_top(&rest[1..end], ',')
         .into_iter()
-        .map(|a| flow::type_name(a.trim()).unwrap_or_default())
+        .map(|a| flow::type_arg(a.trim()))
         .collect()
 }
 
@@ -2916,10 +2953,71 @@ fn before_spaces(src: &str) -> Option<(String, Vec<(usize, String)>)> {
     Some((String::from_utf8(out?).ok()?, names))
 }
 
+/// 함수 밖에서 `;` 없이 한 줄을 차지한 매크로(`DISABLE_WARNINGS(4251)`)를 같은 길이의 빈칸으로 지우고, 지운 것의 자리와 이름을 돌려준다.
+/// 문법은 뒤에 오는 선언을 그 매크로에 붙여 읽어 감싼 클래스나 이름공간까지 놓친다.
+fn without_lone_macros(src: &str) -> Option<(String, Vec<(usize, String)>)> {
+    static LINE: LazyLock<Regex> = LazyLock::new(|| {
+        let nested = r"(?:[^()]|\((?:[^()]|\([^()]*\))*\))*";
+        Regex::new(&format!(
+            r"(?m)^[ \t]*([A-Z][A-Z0-9_]{{2,}})[ \t]*\({nested}\)[ \t\r]*$"
+        ))
+        .expect("정규식이 맞다")
+    });
+    static HOLDS: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"\b(?:namespace|class|struct|union|enum|extern)\b").expect("정규식이 맞다")
+    });
+    let bare = bare_code(src);
+    let all: Vec<_> = LINE.captures_iter(&bare).collect();
+    // 자리마다 감싼 중괄호가 모두 이름공간이나 타입의 것인가.
+    let mut marks = all.iter().filter_map(|c| c.get(0)).peekable();
+    let (mut inside, mut head, mut outer) = (Vec::new(), 0, Vec::new());
+    for (i, c) in bare.char_indices() {
+        while marks.next_if(|m| m.start() <= i).is_some() {
+            outer.push(!inside.contains(&false));
+        }
+        match c {
+            '{' => {
+                let h = bare[head..i].trim_end();
+                let body = [")", "const", "noexcept", "override", "final", "="];
+                inside.push(HOLDS.is_match(h) && !body.iter().any(|w| h.ends_with(w)));
+                head = i + 1;
+            }
+            '}' => {
+                inside.pop();
+                head = i + 1;
+            }
+            ';' => head = i + 1,
+            _ => {}
+        }
+    }
+    let mut to = src.as_bytes().to_vec();
+    let mut names = Vec::new();
+    for (c, outer) in all.iter().zip(outer) {
+        let (Some(whole), Some(name)) = (c.get(0), c.get(1)) else {
+            continue;
+        };
+        let next = bare[whole.end()..].trim_start();
+        // 뒤에 몸통이나 이어지는 식이 오면 매크로가 선언의 일부다.
+        // `#define`의 이어진 줄이다.
+        let defines = bare[..whole.start()].trim_end().ends_with('\\');
+        if !outer || defines || next.starts_with(['{', ':', '=', '.', ',', '(', '<', '-', '+']) {
+            continue;
+        }
+        names.push((name.start(), name.as_str().to_owned()));
+        (to[whole.range()].iter_mut())
+            .filter(|b| **b != b'\n')
+            .for_each(|b| *b = b' ');
+    }
+    if names.is_empty() {
+        return None;
+    }
+    Some((String::from_utf8(to).ok()?, names))
+}
+
 /// C 계열에서 선언을 꾸미기만 하는 매크로를 같은 길이의 빈칸으로 지운다. 전처리를 하지 않으므로 남겨 두면
 /// `class FOO_EXPORT Bar { … }`가 클래스로 읽히지 않는다. 매크로 이름은 대문자로만 쓰는 관례를 따른다.
 fn without_macros(src: &str) -> std::borrow::Cow<'_, str> {
-    static MACROS: LazyLock<[Regex; 11]> = LazyLock::new(|| {
+    static MACROS: LazyLock<[Regex; 12]> = LazyLock::new(|| {
         [
             // `class FOO_EXPORT Bar`
             r"\b(?:class|struct|union|enum)\s+([A-Z][A-Z0-9_]*_[A-Z0-9_]*(?:\([^()\n]*\))?)(?:\s+([A-Z][A-Z0-9_]*_[A-Z0-9_]*))?\s+(?:\[\[[^\]\n]*\]\]\s*)*[A-Za-z_]\w*\s*(?:final\s*)?[:{]",
@@ -2934,15 +3032,17 @@ fn without_macros(src: &str) -> std::borrow::Cow<'_, str> {
             // `int x GUARDED_BY(mu);`
             r"\w[ \t]+([A-Z][A-Z0-9]*_[A-Z0-9_]+\((?:[^()\n]|\([^()\n]*\))*\))\s*(?:=[^=\n]*)?;",
             // `MY_NODISCARD std::size_t count() const`. 뒤에 타입과 이름이 따로 있어야 한다.
-            r"(?m)^[ \t]*(?:(?:static|inline|virtual|constexpr|explicit|friend)[ \t]+)*([A-Z][A-Z0-9]*_[A-Z0-9_]+)[ \t]+(?:[a-z_:][\w:]*(?:<[^;{}()\n]*>)?[ \t*&]+)+~?[A-Za-z_][\w:]*[ \t]*\(",
+            r"(?m)^[ \t]*(?:(?:static|inline|virtual|constexpr|explicit|friend)[ \t]+)*([A-Z][A-Z0-9]*_[A-Z0-9_]+)(?:[ \t]+([A-Z][A-Z0-9]*_[A-Z0-9_]+))?[ \t]+(?:[A-Za-z_:][\w:]*(?:<[^;{}()\n]*>)?[ \t*&]+)+~?[A-Za-z_][\w:]*[ \t]*\(",
             // `MY_CONSTEXPR Name() : a(1) {`, `MY_CONSTEXPR ~Name()`
-            r"(?m)^[ \t]*([A-Z][A-Z0-9]*_[A-Z0-9_]+)[ \t]+(?:explicit[ \t]+)?(?:~[A-Za-z_]\w*[ \t]*\(|[A-Za-z_]\w*\([^;{}]*\)\s*(?:noexcept\s*)?:\s*\w)",
+            r"(?m)^[ \t]*([A-Z][A-Z0-9]*_[A-Z0-9_]+)(?:[ \t]+([A-Z][A-Z0-9]*_[A-Z0-9_]+))?[ \t]+(?:explicit[ \t]+)?(?:~[A-Za-z_]\w*[ \t]*\(|[A-Za-z_]\w*\([^;{}]*\)\s*(?:noexcept\s*)?:\s*\w)",
             // `MY_TRY {`
             r"(?m)^[ \t]*([A-Z][A-Z0-9]*_[A-Z0-9_]+)[ \t]*\{",
             // `MY_CATCH(...) {`
             r"([A-Z][A-Z0-9]*_[A-Z0-9_]+[ \t]*\(\.\.\.\))\s*\{",
             // `class LOCKABLE Mutex {`. 밑줄이 없으면 뒤의 이름이 작은 글자를 담아야 한다.
             r"\b(?:class|struct)\s+([A-Z][A-Z0-9]+)\s+[A-Z]\w*[a-z]\w*\s*(?:final\s*)?[:{]",
+            // 선언 앞의 한 줄을 차지한 `MY_DEPRECATED_MSG("…")`
+            r#"(?m)^[ \t]*([A-Z][A-Z0-9]*_[A-Z0-9_]+\("(?:[^"\\\n]|\\.)*"\))[ \t]*\n\s*[A-Za-z_]"#,
         ]
         .map(|r| Regex::new(r).expect("정규식이 맞다"))
     });

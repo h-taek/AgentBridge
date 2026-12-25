@@ -63,3 +63,11 @@
 (field_initializer_list (field_initializer (template_method name: (field_identifier) @call)))
 (field_initializer_list (field_initializer (qualified_identifier scope: (_) @recv name: (field_identifier) @call)))
 (field_initializer_list (field_initializer (qualified_identifier scope: (_) @recv name: (template_method name: (field_identifier) @call))))
+(call_expression function: (qualified_identifier name: (qualified_identifier scope: (_) @recv name: (template_function name: (identifier) @call))))
+(call_expression function: (qualified_identifier name: (qualified_identifier name: (qualified_identifier scope: (_) @recv name: [(identifier) @call (template_function name: (identifier) @call)]))))
+(call_expression function: (qualified_identifier !scope name: (qualified_identifier name: (qualified_identifier name: (qualified_identifier scope: (_) @recv name: [(identifier) @call (template_function name: (identifier) @call)])))))
+(class_specifier name: (template_type name: (type_identifier) @name) body: (_)) @def.class
+(struct_specifier name: (template_type name: (type_identifier) @name) body: (_)) @def.struct
+(new_expression type: (template_type name: (type_identifier) @call))
+(new_expression type: (qualified_identifier scope: (_) @recv name: (template_type name: (type_identifier) @call)))
+(new_expression type: (qualified_identifier name: (qualified_identifier scope: (_) @recv name: [(type_identifier) @call (template_type name: (type_identifier) @call)])))

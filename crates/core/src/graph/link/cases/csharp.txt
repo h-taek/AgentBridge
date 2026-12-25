@@ -953,3 +953,52 @@ class Use
 src/lib/Use.cs:a => src/lib/Ext.cs:4
 src/lib/Use.cs:b => src/lib/Use.cs:4
 src/lib/Use.cs:c => src/lib/Use.cs:9
+
+#### 애트리뷰트는 그 클래스의 생성자를 부른다
+== a.cs
+using System;
+public class KeyAttribute : Attribute { public KeyAttribute(object k) { } }
+public class Plain : Attribute { public Plain(int n) { } }
+public class S
+{
+    [Key("a")]
+    [Plain(1)]
+    public void M() { }
+    public void N([Key("b")] int x) { }
+    [Obsolete("x")]
+    public void O() { }
+}
+== 기대
+a.cs:M => a.cs:2, a.cs:3
+a.cs:N => a.cs:2
+
+#### 수 타입의 상수로 오버로드를 고른다
+== a.cs
+class B {
+    public static void N(float a) { }
+    public static void N(int a) { }
+    public static void N(string a) { }
+}
+class S {
+    void A() { B.N(float.NaN); }
+    void C() { B.N(int.MaxValue); }
+    void D() { B.N(string.Empty); }
+}
+== 기대
+a.cs:A => a.cs:2
+a.cs:C => a.cs:3
+a.cs:D => a.cs:4
+
+#### 더 좁은 타입에 붙인 확장이 먼저다
+== a.cs
+static class X {
+    public static void Sl<E>(this IEnumerable<E> x, int n) { }
+    public static void Sl<E>(this List<E> x, int n) { }
+}
+class S {
+    void A(List<int> x) { x.Sl(1); }
+    void B(HashSet<int> x) { x.Sl(1); }
+}
+== 기대
+a.cs:A => a.cs:3
+a.cs:B => a.cs:2

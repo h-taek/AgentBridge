@@ -61,3 +61,5 @@
 (assignment_expression left: (member_access_expression expression: (_) @store.of name: (identifier) @store) right: (_) @store.value)
 (object_creation_expression type: (_) @store.of initializer: (initializer_expression (assignment_expression left: (identifier) @store right: (_) @store.value)))
 (constructor_initializer ["this" "base"] @call)
+(attribute name: (identifier) @call)
+(attribute name: (qualified_name qualifier: (_) @recv name: (identifier) @call))

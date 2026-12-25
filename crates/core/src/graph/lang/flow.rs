@@ -3602,6 +3602,18 @@ impl<'s, 't> Resolver<'s, 't> {
             } {
                 break Expr::Type(class.into());
             }
+            // Dart의 `<A>[]`, `<K, V>{}`
+            if matches!(kind, "list_literal" | "set_or_map_literal")
+                && let Some(given) = n.named_child(0)
+                && given.kind() == "type_arguments"
+            {
+                let of = match (kind, given.named_child_count()) {
+                    ("list_literal", _) => "List",
+                    (_, 1) => "Set",
+                    _ => "Map",
+                };
+                break Expr::Type(format!("{of}{}", self.text(given)));
+            }
             if matches!(
                 kind,
                 "dictionary_literal" | "dictionary" | "hash" | "set_or_map_literal"
@@ -3689,6 +3701,9 @@ impl<'s, 't> Resolver<'s, 't> {
                 if !each.is_empty() {
                     break Expr::List(each);
                 }
+            }
+            if kind == "list_literal" && n.named_child_count() == 0 {
+                break Expr::List(Vec::new());
             }
             if self.lang.name == "rust"
                 && kind == "macro_invocation"
@@ -4552,7 +4567,11 @@ impl<'s, 't> Resolver<'s, 't> {
         let mut walk = l.walk();
         l.named_children(&mut walk)
             .filter(|c| !c.kind().contains("comment"))
-            .map(|c| self.ty(c).unwrap_or_default())
+            .map(|c| {
+                let points = self.lang.family == "c" && self.text(c).ends_with('*');
+                let t = self.ty(c).filter(|t| !t.is_empty());
+                t.map_or(String::new(), |t| if points { t + "*" } else { t })
+            })
             .collect()
     }
 
@@ -5800,10 +5819,37 @@ fn go_result(s: &str) -> Option<String> {
     }
 }
 
+/// 타입 글자에서 `@이름`과 `@이름(…)`을 걷어 낸 것.
+fn without_marks(s: &str) -> String {
+    let mut parts = s.split('@');
+    let mut out = parts.next().unwrap_or("").to_owned();
+    for part in parts {
+        let part = part.trim_start_matches(|c: char| c.is_alphanumeric() || matches!(c, '_' | '.'));
+        let after = part.strip_prefix('(').and_then(|r| {
+            let mut depth = 1;
+            let end = r.find(|c| {
+                depth += i32::from(c == '(') - i32::from(c == ')');
+                depth == 0
+            })?;
+            Some(&r[end + 1..])
+        });
+        let rest = after.unwrap_or(part).trim_start();
+        if rest.starts_with('[') {
+            out.truncate(out.trim_end().len());
+        }
+        out.push_str(rest);
+    }
+    out
+}
+
 /// 타입 글자를 `이름<인자,…>`와 `A|B`로 맞춘다. 목록은 `[]<원소>`, 함수처럼 언어의 타입이면 빈 글자,
 /// 무엇이든 될 수 있으면 `None`.
 pub(in crate::graph) fn type_name(s: &str) -> Option<String> {
     let mut s = s.trim();
+    // `float @Nullable []`, `java.util.@Nullable List`
+    if s.contains('@') {
+        return type_name(&without_marks(s));
+    }
     // Rust의 `<T as Trait>::Item`은 트레이트에 적은 것이다.
     if let Some((head, name)) = s.strip_prefix('<').and_then(|r| r.rsplit_once(">::"))
         && let Some((_, by)) = head.rsplit_once(" as ")
@@ -6050,13 +6096,23 @@ pub(in crate::graph) fn type_name(s: &str) -> Option<String> {
                             && n.chars().all(|c| c.is_alphanumeric() || c == '_')
                             && !t.starts_with(['>', '='])
                     });
-                    type_name(set.map_or(p, |(_, t)| t)).unwrap_or_default()
+                    type_arg(set.map_or(p, |(_, t)| t))
                 })
                 .collect();
             Some(format!("{name}<{}>", args.join(",")))
         }
         None => Some(name),
     }
+}
+
+/// 형 인자로 적은 타입. C++의 `Traits<A>`와 `Traits<A*>`는 다른 특수화이므로 뒤의 `*`를 남긴다.
+pub(in crate::graph) fn type_arg(s: &str) -> String {
+    let points = s.trim_end().ends_with('*');
+    let mut t = type_name(s).unwrap_or_default();
+    if points && !t.is_empty() {
+        t.push('*');
+    }
+    t
 }
 
 /// 함수 타입을 `#f<this의 타입,매개변수의 타입,…>`로. 이름을 알 수 있는 타입이 없으면 `#f`다.

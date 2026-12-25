@@ -594,3 +594,114 @@ class U {
 == 기대
 A.java:a => A.java:3
 A.java:b => A.java:3
+
+#### 애너테이션을 낀 배열 타입과 정적으로 들여온 표준 함수
+== A.java
+import static java.util.Arrays.asList;
+import static java.util.Collections.emptyMap;
+import java.util.*;
+class T {
+  static F that(float @Nullable [] o) { return null; }
+  static O that(@Nullable Object o) { return null; }
+  static L that(@Nullable Iterable<?> o) { return null; }
+  static M that(Map<?, ? extends @Nullable Object> o) { return null; }
+  void a() { that(new float[0]).ff(); }
+  void b() { that(asList(1, 2)).ll(); }
+  void c() { that(emptyMap()); }
+  void d() { that(Collections.emptyList()).ll(); }
+}
+class F { void ff() {} }
+class O { void oo() {} }
+class L { void ll() {} }
+class M { }
+== 기대
+A.java:a => A.java:14, A.java:5
+A.java:b => A.java:16, A.java:7
+A.java:c => A.java:8
+A.java:d => A.java:16, A.java:7
+
+#### 자식에 없는 오버로드는 물려받은 것을 부른다
+== A.java
+class Up<T> {
+  void least(T o) {}
+}
+class Lo extends Up<Long> {
+  void least(int o) {}
+}
+class U {
+  void a(Lo x) { x.least(4L); }
+  void b(Lo x) { x.least(4); }
+}
+== 기대
+A.java:a => A.java:2
+A.java:b => A.java:5
+
+#### 기본 타입의 배열과 수 상수로 오버로드를 고른다
+== A.java
+import static java.lang.Float.NaN;
+class B {
+  static P that(float[] a) { return null; }
+  static <T> Q that(T[] a) { return null; }
+  static Q that(byte[] a) { return null; }
+  static Q num(Float a) { return null; }
+  static P num(Double a) { return null; }
+  static Q num(Object a) { return null; }
+  static P num(Integer a) { return null; }
+}
+class P { void x() {} }
+class Q { void x() {} }
+class S {
+  void a(float[] y) { B.that(y).x(); }
+  void b() { B.that(new byte[0]).x(); }
+  void c(String[] y) { B.that(y).x(); }
+  void d() { B.num(NaN).x(); }
+  void e() { B.num(Double.MIN_VALUE).x(); }
+  void g() { B.num(Math.nextAfter(1.0, 2)).x(); }
+  void h() { B.num(Integer.MAX_VALUE).x(); }
+  void i() { B.num(Float.valueOf("1")).x(); }
+}
+== 기대
+A.java:a => A.java:11, A.java:3
+A.java:b => A.java:12, A.java:5
+A.java:c => A.java:12, A.java:4
+A.java:d => A.java:12, A.java:6
+A.java:e => A.java:11, A.java:7
+A.java:g => A.java:11, A.java:7
+A.java:h => A.java:11, A.java:9
+A.java:i => A.java:12, A.java:6
+
+#### 밖의 클래스를 만들어 넘긴다
+== A.java
+class T {
+  static A at(Throwable t) { return null; }
+  static B at(Object t) { return null; }
+}
+class A { void hm() {} }
+class B { void hm() {} }
+class S {
+  void a() { T.at(new NullPointerException()).hm(); }
+  void b() { var e = new IllegalStateException("m"); T.at(e).hm(); }
+  void c() { T.at(new java.util.Date()).hm(); }
+}
+== 기대
+A.java:a => A.java:2, A.java:5
+A.java:b => A.java:2, A.java:5
+
+#### 배열은 Iterable이 아니다
+== A.java
+import java.util.*;
+import java.util.stream.*;
+class U<A, E> {
+  U<A, E> in(Iterable<? extends E> x) { return this; }
+  U<A, E> in(E[] x) { return this; }
+}
+class T {
+  U<String, Integer> u;
+  void a() { Integer[] e = new Integer[] {1}; u.in(e); }
+  void b(List<Integer> e) { u.in(e); }
+  void c(List<Integer> e) { u.in(e.stream().map(x -> x).collect(Collectors.toList())); }
+}
+== 기대
+A.java:a => A.java:5
+A.java:b => A.java:4
+A.java:c => A.java:4

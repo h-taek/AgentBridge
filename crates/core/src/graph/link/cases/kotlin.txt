@@ -626,3 +626,21 @@ fun c(x: Lines) { x.first().go() }
 a.kt:a => a.kt:2
 a.kt:b => a.kt:2
 a.kt:c => a.kt:2
+
+#### 더 좁은 타입에 붙인 확장이 먼저다
+== a.kt
+open class A
+class B : A()
+fun <E> Iterable<E>.sl(n: Int) {}
+fun <E> List<E>.sl(n: Int) {}
+fun A.go() {}
+fun B.go() {}
+fun a(x: List<Int>) { x.sl(1) }
+fun b(x: Set<Int>) { x.sl(1) }
+fun c(x: B) { x.go() }
+fun d(x: A) { x.go() }
+== 기대
+a.kt:a => a.kt:4
+a.kt:b => a.kt:3
+a.kt:c => a.kt:6
+a.kt:d => a.kt:5

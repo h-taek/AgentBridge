@@ -661,6 +661,11 @@ impl<'a> Linker<'a> {
             }
             _ => return None,
         };
+        // Java와 Kotlin에서 배열이 아닌 목록이다.
+        let plain = |t: &Types| t.names.len() == 1 && t.names.contains("[]");
+        if family == "jvm" && plain(&out) && !plain(t) && name != "toArray" {
+            out.names = ["List".to_owned()].into();
+        }
         out.guessed |= t.guessed;
         out.passed |= t.passed;
         Some(out)
@@ -690,6 +695,12 @@ impl<'a> Linker<'a> {
                 Some(p.rsplit(['.', ':']).next().unwrap_or(p))
             }
             Some(_) => return None,
+            // `import static java.util.Arrays.asList;`
+            None if self.files[f].lang.name == "java" => {
+                let mut all = self.files[f].facts.imports.iter();
+                let from = all.find(|i| i.local.as_deref() == Some(name));
+                from.and_then(|i| i.path.rsplit('.').nth(1))
+            }
             None => None,
         };
         if of.is_none()
@@ -707,11 +718,58 @@ impl<'a> Linker<'a> {
                 && matches!(name, "of" | "copyOf" | "create" | "valueOf")
                 && !stands_for(family, t).is_empty()
         };
+        // 배열(`[]`)이 아니라 이 이름의 목록이다.
+        let listed = |name: &str, of: Types| Types {
+            names: [name.to_owned()].into(),
+            ..Types::list(of)
+        };
         Some(match (family, of, name) {
             ("jvm", Some(t), _) if made(t) && (r.args.is_empty() || t.ends_with("ap")) => {
                 Types::named(t)
             }
+            ("jvm", Some("Collections"), "emptyList") => listed("List", Types::unknown()),
+            ("jvm", Some("Collections"), "emptySet") => listed("Set", Types::unknown()),
+            ("jvm", Some("Collections"), "emptyMap") => Types::named("Dictionary"),
+            ("jvm", Some("Math" | "StrictMath"), _) => match name {
+                "abs" | "nextAfter" | "nextUp" | "nextDown" | "ulp" | "signum" => nth(0),
+                "max" | "min" => {
+                    let (a, b) = (nth(0), nth(1));
+                    let wider = match (a.names.first(), b.names.first()) {
+                        (Some(x), Some(y)) => java_widens(x, y) == Some(true),
+                        _ => false,
+                    };
+                    if wider { b } else { a }
+                }
+                "sqrt" | "pow" | "random" | "floor" | "ceil" | "sin" | "cos" | "tan" | "exp"
+                | "log" | "log10" | "rint" | "hypot" | "cbrt" | "atan2" => Types::named("double"),
+                _ => return None,
+            },
+            (
+                "jvm",
+                Some(
+                    t @ ("Integer" | "Long" | "Short" | "Byte" | "Float" | "Double" | "Boolean"
+                    | "Character" | "String"),
+                ),
+                "valueOf",
+            ) => Types::named(t),
+            ("jvm", Some("Integer"), "parseInt") => Types::named("int"),
+            ("jvm", Some("Long"), "parseLong") => Types::named("long"),
+            ("jvm", Some("Float"), "parseFloat") => Types::named("float"),
+            ("jvm", Some("Double"), "parseDouble") => Types::named("double"),
+            ("jvm", Some("Boolean"), "parseBoolean") => Types::named("boolean"),
+            ("jvm", Some("String"), "format" | "join") => Types::named("String"),
             _ if r.args.is_empty() => return None,
+            (
+                "jvm",
+                Some("Collections"),
+                "unmodifiableList"
+                | "unmodifiableSet"
+                | "unmodifiableCollection"
+                | "unmodifiableMap"
+                | "synchronizedList"
+                | "synchronizedSet"
+                | "synchronizedMap",
+            ) => nth(0),
             ("c", Some("std"), "move" | "forward" | "ref" | "cref" | "as_const" | "exchange") => {
                 nth(0)
             }
@@ -731,11 +789,11 @@ impl<'a> Linker<'a> {
                 }
             }
             ("js", Some("Array"), "from" | "of") => Types::list(self.each(f, nth(0))),
-            (
-                "jvm",
-                Some("List" | "Set" | "Stream" | "Arrays" | "ImmutableList" | "ImmutableSet"),
-                "of" | "asList",
-            ) => Types::list(all()),
+            ("jvm", Some("Set" | "ImmutableSet"), "of") => listed("Set", all()),
+            ("jvm", Some("Stream"), "of") => listed("Stream", all()),
+            ("jvm", Some("List" | "Arrays" | "ImmutableList"), "of" | "asList") => {
+                listed("List", all())
+            }
             (
                 "jvm",
                 Some("Optional" | "Mono" | "Flux" | "Single" | "Observable"),
@@ -744,13 +802,19 @@ impl<'a> Linker<'a> {
                 inner: nth(0).wrapped(),
                 ..Types::named("Option")
             },
-            ("jvm", Some("Collections"), "singletonList" | "singleton") => Types::list(nth(0)),
+            ("jvm", Some("Collections"), "singletonList") => listed("List", nth(0)),
+            ("jvm", Some("Collections"), "singleton") => listed("Set", nth(0)),
+            ("jvm", None, "listOf" | "mutableListOf" | "arrayListOf" | "listOfNotNull") => {
+                listed("List", all())
+            }
+            ("jvm", None, "setOf" | "mutableSetOf" | "hashSetOf" | "linkedSetOf") => {
+                listed("Set", all())
+            }
             (
                 "jvm",
                 None,
-                "listOf" | "mutableListOf" | "setOf" | "mutableSetOf" | "arrayOf" | "arrayListOf"
-                | "sequenceOf" | "listOfNotNull" | "hashSetOf" | "linkedSetOf" | "List" | "Seq"
-                | "Set" | "Vector" | "Array" | "IndexedSeq" | "Iterator",
+                "arrayOf" | "sequenceOf" | "List" | "Seq" | "Set" | "Vector" | "Array"
+                | "IndexedSeq" | "Iterator",
             ) => Types::list(all()),
             (
                 "jvm",

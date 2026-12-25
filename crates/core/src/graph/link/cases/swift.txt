@@ -589,3 +589,13 @@ func g(b: B) { b.one().x() }
 a.swift:m => a.swift:3, a.swift:6
 a.swift:n => a.swift:6
 a.swift:g => a.swift:3, a.swift:6
+
+#### 더 좁은 타입에 붙인 확장이 먼저다
+== a.swift
+extension Sequence { func sl(_ n: Int) {} }
+extension Array { func sl(_ n: Int) {} }
+func a(x: [Int]) { x.sl(1) }
+func b(x: Set<Int>) { x.sl(1) }
+== 기대
+a.swift:a => a.swift:2
+a.swift:b => a.swift:1

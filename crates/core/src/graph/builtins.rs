@@ -539,6 +539,32 @@ pub fn java_widens(from: &str, to: &str) -> Option<bool> {
     })
 }
 
+/// Java의 기본 타입(`int`)인가.
+pub fn java_basic(name: &str) -> bool {
+    name == "boolean" || java_number(name).is_some_and(|(_, boxed)| !boxed)
+}
+
+/// 수 타입에 붙어 있는 상수(`Float.NaN`, `int.MaxValue`)의 타입.
+pub fn constant_of<'a>(family: &str, owner: &'a str, name: &str) -> Option<&'a str> {
+    if !matches!(family, "jvm" | "csharp") || !name.starts_with(char::is_uppercase) {
+        return None;
+    }
+    if family == "jvm" && matches!(name, "SIZE" | "BYTES" | "SIZE_BITS" | "SIZE_BYTES") {
+        return prim(owner).map(|_| "int");
+    }
+    match (owner, name) {
+        (_, "TYPE") => None,
+        ("Integer", _) => Some("int"),
+        ("Long", _) => Some("long"),
+        ("Short", _) => Some("short"),
+        ("Byte", _) => Some("byte"),
+        ("Float", _) => Some("float"),
+        ("Double", _) => Some("double"),
+        ("string" | "String", "Empty") => Some(owner),
+        _ => (prim(owner) == Some(Prim::Num)).then_some(owner),
+    }
+}
+
 /// 표준 타입 `name`이 겸하는 표준 타입들. `[]`는 목록을, `Dictionary`는 사전을 적은 것이다.
 pub fn stands_for(family: &str, name: &str) -> &'static [&'static str] {
     match (family, name) {
@@ -577,6 +603,7 @@ pub fn stands_for(family: &str, name: &str) -> &'static [&'static str] {
         ("jvm", "BitSet" | "ResultSet" | "CharSet") => &[],
         ("jvm", n) if n.ends_with("Multimap") && n != "Multimap" => &["Multimap"],
         ("jvm", n) if n.ends_with("Multiset") => &["Multiset", "Iterable", "Collection"],
+        ("jvm", n) if n.ends_with("Table") && n != "Table" => &["Table"],
         ("jvm", n) if n.ends_with("Set") => stands_for("jvm", "Set"),
         ("jvm", n) if n.ends_with("Map") && n != "Map" => stands_for("jvm", "HashMap"),
         ("jvm", n) if n.ends_with("Exception") => &["Throwable", "Exception"],
