@@ -1,4 +1,4 @@
-//! 전역 스킬 3종 설치·조회·제거와 옛 `ergane` 스킬 정리(spec/04 1절, spec/02 4.5·4.6절).
+//! 전역 스킬 설치·조회·제거와 옛 `ergane` 스킬 정리(spec/04 1절, spec/02 4.5·4.6절).
 
 use std::path::{Path, PathBuf};
 
@@ -10,14 +10,15 @@ use crate::legacy::names;
 use crate::paths::HomeEnv;
 use crate::protocol::InstallItem;
 use crate::templates::{
-    CLEANUP_SKILL_DIR_NAME, LEGACY_SKILL_DIR_NAME, ORCHESTRATION_SKILL_DIR_NAME, SKILL_DIR_NAME,
-    SKILL_INSTALL_ORDER, extract_skill_version, render_skill_by_name,
+    CLEANUP_SKILL_DIR_NAME, GUIDE_SKILL_DIR_NAME, LEGACY_SKILL_DIR_NAME,
+    ORCHESTRATION_SKILL_DIR_NAME, SKILL_DIR_NAME, SKILL_INSTALL_ORDER, extract_skill_version,
+    render_skill_files, render_skill_md,
 };
 
 /// 본문 끝에 버전 주석이 있거나 현재 설치 본문과 글자 단위로 같으면 우리 스킬이다.
 fn is_our_skill_content(home: &HomeEnv, dir_name: &str, content: &str) -> bool {
     extract_skill_version(content).is_some()
-        || render_skill_by_name(dir_name, &home.installed_exe()).as_deref() == Some(content)
+        || render_skill_md(dir_name, &home.installed_exe()).as_deref() == Some(content)
 }
 
 /// 표지 줄이 없던 옛 판의 `ergane-orchestration`·`ergane-memory-cleanup`도 앞머리 `name:`이 그 폴더 이름과 같으면
@@ -105,25 +106,54 @@ pub fn remove_legacy_skill(skills_root: &Path) -> Option<PathBuf> {
     Some(file)
 }
 
-/// 해당 하니스에 세 전역 스킬을 순서대로(`orchestration` → `cleanup` → `cli`) 설치하고
-/// 옛 `ergane` 스킬을 정리한다. 전역 스킬에 박히는 CLI 경로는 늘 설치본 경로다(spec/04 1절).
+/// 스킬 폴더의 `references/` 바로 아래에서 버전 표지가 있고 `keep`(스킬 폴더 기준 상대 경로)에 없는 `.md`를 지운다.
+/// 표지 없는 파일과 심링크는 두고, 비게 된 `references/`는 지운다. 지운 경로를 돌려준다.
+fn remove_our_references(skill_dir: &Path, keep: &[&str]) -> Vec<PathBuf> {
+    let refs = skill_dir.join("references");
+    if !is_real_dir(skill_dir) || !is_real_dir(&refs) {
+        return Vec::new();
+    }
+    let Ok(entries) = std::fs::read_dir(&refs) else {
+        return Vec::new();
+    };
+    let mut removed = Vec::new();
+    for path in entries.flatten().map(|e| e.path()) {
+        let kept = path
+            .strip_prefix(skill_dir)
+            .is_ok_and(|rel| keep.iter().any(|k| Path::new(k) == rel));
+        if !kept
+            && path.extension().is_some_and(|x| x == "md")
+            && is_real_file(&path)
+            && std::fs::read_to_string(&path).is_ok_and(|c| extract_skill_version(&c).is_some())
+            && std::fs::remove_file(&path).is_ok()
+        {
+            removed.push(path);
+        }
+    }
+    let _ = std::fs::remove_dir(&refs);
+    removed.sort();
+    removed
+}
+
+/// 해당 하니스에 전역 스킬을 `SKILL_INSTALL_ORDER` 순서로 설치하고, 새 버전에 없는 우리 세부 파일과
+/// 옛 `ergane` 스킬을 정리한다. 정리 스킬에 박히는 기억 폴더는 늘 설치본의 것이다(spec/04 1절).
 /// 돌려주는 경로는 `ergane-cli/SKILL.md`다.
 pub fn install_skills(home: &HomeEnv, harness: Harness) -> Result<PathBuf, CoreError> {
     let cli_path = home.installed_exe();
-    let mut cli_skill_path = skill_file_path(home, harness, SKILL_DIR_NAME);
 
     for dir_name in SKILL_INSTALL_ORDER {
-        let target = skill_file_path(home, harness, dir_name);
-        let content = render_skill_by_name(dir_name, &cli_path)
+        let dir = skill_root_dir(home, harness).join(dir_name);
+        let files = render_skill_files(dir_name, &cli_path)
             .expect("SKILL_INSTALL_ORDER names known skills");
-        write_if_changed(&target, &content)?;
-        if dir_name == SKILL_DIR_NAME {
-            cli_skill_path = target;
+        for file in &files {
+            write_if_changed(&dir.join(file.path), &file.content)?;
         }
+        let keep: Vec<&str> = files.iter().map(|f| f.path).collect();
+        remove_our_references(&dir, &keep);
     }
 
     let _ = remove_legacy_skill(&skill_root_dir(home, harness));
-    Ok(cli_skill_path)
+    Ok(skill_file_path(home, harness, SKILL_DIR_NAME))
 }
 
 /// 하니스마다 `ergane-cli` 스킬 설치 상태를 읽는다(`install.status`·`status`용).
@@ -146,7 +176,7 @@ pub fn inspect_skills(home: &HomeEnv) -> Vec<InstallItem> {
         .collect()
 }
 
-/// 모든 하니스에서 우리 스킬 3종과 표지 있는 옛 `ergane` 스킬을 모두 걷는다.
+/// 모든 하니스에서 우리 스킬(세부 파일까지)과 표지 있는 옛 `ergane` 스킬을 모두 걷는다.
 /// 비게 된 스킬 폴더만 지우고, 남의 파일이 든 폴더는 보존한다.
 pub fn uninstall_skills(home: &HomeEnv) -> Vec<PathBuf> {
     let mut removed = Vec::new();
@@ -154,6 +184,7 @@ pub fn uninstall_skills(home: &HomeEnv) -> Vec<PathBuf> {
         SKILL_DIR_NAME,
         ORCHESTRATION_SKILL_DIR_NAME,
         CLEANUP_SKILL_DIR_NAME,
+        GUIDE_SKILL_DIR_NAME,
         names::CLI_SKILL_DIR,
         names::UNMARKED_SKILL_DIRS[0],
         names::UNMARKED_SKILL_DIRS[1],
@@ -165,6 +196,7 @@ pub fn uninstall_skills(home: &HomeEnv) -> Vec<PathBuf> {
             // 링크 자체도 지우지 않는다(바깥 위치의 스킬을 건드리지 않는다).
             let dir = skill_root_dir(home, harness).join(dir_name);
             let file = dir.join("SKILL.md");
+            removed.extend(remove_our_references(&dir, &[]));
             // 우리 소유로 확인된 파일만 지운다. 같은 이름의 사용자 스킬은 둔다.
             if is_real_dir(&dir)
                 && is_real_file(&file)

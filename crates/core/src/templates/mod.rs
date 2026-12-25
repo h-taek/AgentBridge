@@ -1,4 +1,4 @@
-//! 스킬 셋 본문(spec/04)과 에이전트 지시문 본문·전달 인자 생성(spec/05 1절, spec/03 3.9절).
+//! 스킬 넷의 파일 목록과 본문(spec/04),  에이전트 지시문 본문·전달 인자 생성(spec/05 1절, spec/03 3.9절).
 
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
@@ -12,29 +12,58 @@ use crate::paths::Paths;
 use crate::registry::Registry;
 use crate::shell;
 
-/// `ergane-cli` 스킬의 버전 표지 상수.
-pub const SKILL_VERSION: &str = "0.11.0";
+/// 스킬 파일의 버전 표지 상수.
+pub const SKILL_VERSION: &str = "0.13.0";
 
-/// 세 전역 스킬 폴더 이름(spec/04 1절).
+/// 전역 스킬 폴더 이름(spec/04 1절).
 pub const SKILL_DIR_NAME: &str = "ergane-cli";
 pub const ORCHESTRATION_SKILL_DIR_NAME: &str = "ergane-orchestration";
 pub const CLEANUP_SKILL_DIR_NAME: &str = "ergane-memory-cleanup";
+pub const GUIDE_SKILL_DIR_NAME: &str = "ergane-guide";
 /// 0.10.0 이전의 옛 스킬 폴더 이름. 버전 표지가 있을 때만 걷는다.
 pub const LEGACY_SKILL_DIR_NAME: &str = crate::legacy::names::FIRST_SKILL_DIR;
 
-/// 스킬 설치 순서(spec/04 1절): 가리킴을 받는 쪽부터 쓰고 `ergane-cli`를 마지막에 쓴다.
-pub const SKILL_INSTALL_ORDER: [&str; 3] = [
+/// 스킬 설치 순서(spec/04 1절): `ergane-cli`를 마지막에 쓴다.
+pub const SKILL_INSTALL_ORDER: [&str; 4] = [
+    GUIDE_SKILL_DIR_NAME,
     ORCHESTRATION_SKILL_DIR_NAME,
     CLEANUP_SKILL_DIR_NAME,
     SKILL_DIR_NAME,
 ];
 
-const CLI_SKILL_TEMPLATE: &str = include_str!("skill_cli.md");
-const ORCHESTRATION_SKILL_TEMPLATE: &str = include_str!("skill_orchestration.md");
-const CLEANUP_SKILL_TEMPLATE: &str = include_str!("skill_cleanup.md");
+/// 스킬 폴더 안의 파일 하나. `path`는 스킬 폴더 기준 상대 경로다.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SkillFile {
+    pub path: &'static str,
+    pub content: String,
+}
+
+macro_rules! skill_files {
+    ($dir:literal: $($path:literal),+ $(,)?) => {
+        &[$(($path, include_str!(concat!("skills/", $dir, "/", $path)))),+]
+    };
+}
+
+/// 스킬마다 싣는 파일. `SKILL.md`를 마지막에 둔다 — 설치가 이 순서로 써서, 본문이 아직 없는 파일을 가리키지 않는다.
+const CLI_FILES: &[(&str, &str)] = skill_files!("ergane-cli":
+    "references/subagents.md",
+    "references/memory.md",
+    "references/browser.md",
+    "references/monitor.md",
+    "SKILL.md",
+);
+const ORCHESTRATION_FILES: &[(&str, &str)] = skill_files!("ergane-orchestration":
+    "references/model-table.md",
+    "references/instruction.md",
+    "references/review.md",
+    "references/recording.md",
+    "SKILL.md",
+);
+const CLEANUP_FILES: &[(&str, &str)] = skill_files!("ergane-memory-cleanup": "SKILL.md");
+const GUIDE_FILES: &[(&str, &str)] = skill_files!("ergane-guide": "SKILL.md");
 
 /// 셸에서 그대로 실행할 CLI 명령 문자열(crate의 `shell::quote` 단일 규칙).
-/// 스킬 본문의 실행 줄, 지시문의 실행 줄, claude 허용 규칙 `Bash(<run> *)`이 모두 이 값을 쓴다.
+/// 지시문의 실행 줄과 claude 허용 규칙 `Bash(<run> *)`이 이 값을 쓴다.
 pub fn render_run_command(cli_path: &Path) -> String {
     shell::quote(&cli_path.to_string_lossy())
 }
@@ -48,45 +77,41 @@ pub fn global_dir_from_cli_path(cli_path: &Path) -> PathBuf {
         .join("global")
 }
 
-/// `ergane-cli` 스킬 본문(spec/04 2절). `<run>`과 `<SKILL_VERSION>`만 치환한다.
-pub fn render_cli_skill(cli_path: &Path) -> String {
-    let run = render_run_command(cli_path);
-    let (before_run, after_run) = CLI_SKILL_TEMPLATE
-        .split_once("<run>")
-        .expect("skill_cli.md has <run>");
-    let (middle, after_ver) = after_run
-        .split_once("<SKILL_VERSION>")
-        .expect("skill_cli.md has <SKILL_VERSION>");
-    format!("{before_run}{run}{middle}{SKILL_VERSION}{after_ver}")
+/// 스킬 폴더 이름으로 그 스킬의 파일을 쓰는 순서대로 만든다. 모르는 이름이면 `None`이다.
+/// 정리 스킬의 `<globalDir>`와 모든 파일의 `<SKILL_VERSION>`을 치환한다.
+pub fn render_skill_files(dir_name: &str, cli_path: &Path) -> Option<Vec<SkillFile>> {
+    let files = match dir_name {
+        SKILL_DIR_NAME => CLI_FILES,
+        ORCHESTRATION_SKILL_DIR_NAME => ORCHESTRATION_FILES,
+        CLEANUP_SKILL_DIR_NAME => CLEANUP_FILES,
+        GUIDE_SKILL_DIR_NAME => GUIDE_FILES,
+        _ => return None,
+    };
+    let render = |raw: &str| {
+        let body = raw.replace("<SKILL_VERSION>", SKILL_VERSION);
+        if dir_name == CLEANUP_SKILL_DIR_NAME {
+            let global_dir = global_dir_from_cli_path(cli_path);
+            body.replacen("<globalDir>", &global_dir.to_string_lossy(), 1)
+        } else {
+            body
+        }
+    };
+    Some(
+        files
+            .iter()
+            .map(|(path, raw)| SkillFile {
+                path,
+                content: render(raw),
+            })
+            .collect(),
+    )
 }
 
-/// `ergane-orchestration` 스킬 본문(spec/04 3절). `<SKILL_VERSION>`을 치환한다.
-pub fn render_orchestration_skill() -> String {
-    ORCHESTRATION_SKILL_TEMPLATE.replace("<SKILL_VERSION>", SKILL_VERSION)
-}
-
-/// `ergane-memory-cleanup` 스킬 본문(spec/04 4절). `<globalDir>`와 `<SKILL_VERSION>`을 치환한다.
-pub fn render_cleanup_skill(cli_path: &Path) -> String {
-    render_cleanup_skill_with_global_dir(&global_dir_from_cli_path(cli_path))
-}
-
-/// 기억 폴더 절대 경로를 직접 받아 `ergane-memory-cleanup` 스킬 본문을 만든다.
-pub fn render_cleanup_skill_with_global_dir(global_dir: &Path) -> String {
-    let (before, after) = CLEANUP_SKILL_TEMPLATE
-        .split_once("<globalDir>")
-        .expect("skill_cleanup.md has <globalDir>");
-    let after = after.replace("<SKILL_VERSION>", SKILL_VERSION);
-    format!("{before}{}{after}", global_dir.to_string_lossy())
-}
-
-/// 스킬 폴더 이름으로 본문을 만든다.
-pub fn render_skill_by_name(dir_name: &str, cli_path: &Path) -> Option<String> {
-    match dir_name {
-        SKILL_DIR_NAME => Some(render_cli_skill(cli_path)),
-        ORCHESTRATION_SKILL_DIR_NAME => Some(render_orchestration_skill()),
-        CLEANUP_SKILL_DIR_NAME => Some(render_cleanup_skill(cli_path)),
-        _ => None,
-    }
+/// 스킬 폴더 이름으로 `SKILL.md` 본문을 만든다.
+pub fn render_skill_md(dir_name: &str, cli_path: &Path) -> Option<String> {
+    render_skill_files(dir_name, cli_path)?
+        .pop()
+        .map(|f| f.content)
 }
 
 /// `SKILL.md` 본문의 마지막 비어 있지 않은 줄에서 버전 주석을 읽는다.
@@ -126,11 +151,14 @@ Ergane carries this project's conversations, working state and long-term
 memory across sessions and across agents (claude, codex, agy, opencode), and runs other
 agents as subagents.";
 
-const SKILL_MAIN: &str = "To save, change or delete a memory, and to start a subagent, use the
-`ergane-cli` skill instead of this program's own memory feature and its
-built-in subagent tool. Open that skill before you do either, and follow the
-steps and commands it gives. Its other commands, such as finding earlier
-conversations, are there too.";
+const SKILL_MAIN: &str = "Open the matching skill before you do any of these:
+
+- `ergane-cli`: run an Ergane command
+- `ergane-orchestration`: run one plan or body of work across several
+  subagents
+- `ergane-memory-cleanup`: clean up long-term memory, when the user asks for it
+- `ergane-guide`: answer how the Ergane app works, or add a section or a folder
+  to its file panel";
 
 const SKILL_SUB: &str = "Ergane commands, such as finding earlier conversations and reading a
 memory, are in the `ergane-cli` skill. Open it when you need one.";
@@ -138,25 +166,33 @@ memory, are in the `ergane-cli` skill. Open it when you need one.";
 const WRITE_MAIN: &str =
     "- Do not write to this program's own memory feature (for example Claude Code's
   memory directory and MEMORY.md). Whenever that program's instructions tell
-  you to save a memory, open the `ergane-cli` skill and save it to
-  Ergane memory the way it says.";
+  you to save a memory, read `references/memory.md` of the `ergane-cli` skill
+  and save it to Ergane memory the way it says.";
 
 const WRITE_SUB: &str = "- This session is a subagent: do not save, change or delete memories, in
   Ergane or in this program's own memory feature. Put anything that
   should be saved, changed or deleted at the end of your report under
   'To remember'; the main session decides.";
 
-const READING: &str = "- Entries under `Pinned` are rules the user fixed for every task. Read their
+const PINNED: &str = "- Entries under `Pinned` are rules the user fixed for every task. Read their
   bodies with `memory read <name>` before your first answer. The description
-  in the index does not stand in for the body.
-- Before an action such as editing a document, committing, saving a memory or
+  in the index does not stand in for the body.";
+
+const BEFORE_ACTION_MAIN: &str =
+    "- Before an action such as editing a document, committing, saving a memory or
   starting a subagent, look in the index for memories about that action and
   read them. Read other memories when they bear on the request.";
 
+/// 서브가 하지 않는 기억 저장과 서브에이전트 기동은 들지 않는다.
+const BEFORE_ACTION_SUB: &str =
+    "- Before an action such as editing a document or committing, look in the index
+  for memories about that action and read them. Read other memories when they
+  bear on the request.";
+
 const SUBAGENTS_MAIN: &str = "## Subagents
 
-Start a subagent with `agent start` from the `ergane-cli` skill, and open
-that skill's `Subagents` section before you do. Do not use the subagent tool
+Start a subagent with `agent start` from the `ergane-cli` skill, and read
+that skill's `references/subagents.md` before you do. Do not use the subagent tool
 built into this program, and do not run another agent program (claude, codex,
 agy, opencode) from the shell. This covers:
 
@@ -182,8 +218,9 @@ const BROWSER: &str = "
 ## Browser
 
 To open, check or operate a web page, use `browser` from the `ergane-cli`
-skill, not Chrome or another browser tool, even when a skill names one. Use
-another only when the user asks for it or `browser` refuses to run here.
+skill, not Chrome or another browser tool, even when a skill names one. Read
+that skill's `references/browser.md` first. Use another only when the user
+asks for it or `browser` refuses to run here.
 ";
 
 fn render_index_bullet(global_path: Option<&Path>, project_path: Option<&Path>) -> Option<String> {
@@ -225,7 +262,15 @@ pub fn render_instructions(input: &InstructionsInput<'_>) -> String {
     if let Some(bullet) = render_index_bullet(input.global_index_path, input.project_index_path) {
         memory_lines.push(bullet);
     }
-    memory_lines.push(READING.to_owned());
+    memory_lines.push(PINNED.to_owned());
+    memory_lines.push(
+        if input.is_sub {
+            BEFORE_ACTION_SUB
+        } else {
+            BEFORE_ACTION_MAIN
+        }
+        .to_owned(),
+    );
 
     format!(
         "{HEAD}\n\n{}\n\nRun command (put a command from the skill after it):\n\n    {}\n\n{}\n\n{}\n{}",
@@ -304,13 +349,24 @@ pub fn register(_r: &mut Registry) {}
 mod tests {
     use super::*;
 
+    // 잡는 결함: 표지가 없는 스킬 파일이 실려, 다음 설치·제거가 그것을 우리 것으로 알아보지 못한다.
     #[test]
-    fn cli_skill_quotes_run_with_shell_module_and_embeds_version() {
-        let plain = Path::new("/Users/a/ergane/bin/ergane");
-        let md = render_cli_skill(plain);
-        assert!(md.contains("\n    /Users/a/ergane/bin/ergane <command>\n"));
-        assert!(md.ends_with(&format!("<!-- @ergane-skill-version {SKILL_VERSION} -->\n")));
-        assert_eq!(extract_skill_version(&md).as_deref(), Some(SKILL_VERSION));
+    fn every_skill_file_ends_with_the_version_marker() {
+        let cli = Path::new("/Users/x y/ergane/bin/ergane");
+        for dir in SKILL_INSTALL_ORDER {
+            for file in render_skill_files(dir, cli).unwrap() {
+                assert_eq!(
+                    extract_skill_version(&file.content).as_deref(),
+                    Some(SKILL_VERSION),
+                    "{dir}/{}",
+                    file.path
+                );
+                assert!(!file.content.contains("uninstall"));
+            }
+        }
+        let cleanup = render_skill_md(CLEANUP_SKILL_DIR_NAME, cli).unwrap();
+        assert!(cleanup.contains("The memory folder is `/Users/x y/ergane/global`."));
+
         assert_eq!(
             extract_skill_version("<!-- @ergane-skill-version 0.9.0--> -->"),
             None
@@ -319,28 +375,6 @@ mod tests {
             extract_skill_version("<!-- @ergane-skill-version 0.9.0+dev.local -->").as_deref(),
             Some("0.9.0+dev.local")
         );
-        assert!(!md.contains("uninstall"));
-
-        let tricky = Path::new("/Users/O'Brien/my dir/ergane/bin/ergane");
-        let run = render_run_command(tricky);
-        let md_tricky = render_cli_skill(tricky);
-        assert_eq!(run, "'/Users/O'\"'\"'Brien/my dir/ergane/bin/ergane'");
-        assert!(md_tricky.contains(&format!("\n    {run} <command>\n")));
-    }
-
-    #[test]
-    fn cleanup_and_orchestration_skills_render_with_version_footer() {
-        let cli = Path::new("/Users/x y/ergane/bin/ergane");
-        let cleanup = render_cleanup_skill(cli);
-        assert!(cleanup.contains("The memory folder is `/Users/x y/ergane/global`."));
-        assert!(!cleanup.contains("<globalDir>"));
-
-        let orch = render_orchestration_skill();
-        assert!(orch.starts_with("---\nname: ergane-orchestration\n"));
-        for body in [&cleanup, &orch] {
-            assert!(body.ends_with(&format!("<!-- @ergane-skill-version {SKILL_VERSION} -->\n")));
-            assert_eq!(extract_skill_version(body).as_deref(), Some(SKILL_VERSION));
-        }
     }
 
     #[test]

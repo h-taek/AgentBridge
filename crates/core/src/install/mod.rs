@@ -398,7 +398,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn claude_allow_rule_matches_skill_run_line_character_for_character() {
+    fn claude_allow_rule_matches_instruction_run_line_character_for_character() {
         for path in ["/Users/a/Home", "/Users/O'Brien/My Home"] {
             let home = HomeEnv::isolated(Path::new(path));
             let rule = claude_allow_rule(&home);
@@ -406,10 +406,16 @@ mod tests {
                 .strip_prefix("Bash(")
                 .and_then(|s| s.strip_suffix(" *)"))
                 .unwrap();
-            let skill = crate::templates::render_cli_skill(&home.installed_exe());
+            let text = crate::templates::render_instructions_for_cli(
+                false,
+                false,
+                &home.installed_exe(),
+                None,
+                None,
+            );
             assert!(
-                skill.contains(&format!("\n    {inner} <command>\n")),
-                "규칙 실행 줄 {inner}이 스킬 본문에 그대로 들어 있어야 한다"
+                text.contains(&format!("\n    {inner}\n")),
+                "규칙 실행 줄 {inner}이 지시문에 그대로 들어 있어야 한다"
             );
         }
     }

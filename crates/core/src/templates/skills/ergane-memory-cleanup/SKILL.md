@@ -13,9 +13,6 @@ description: >-
 
 # Cleaning up Ergane memory
 
-Open the `ergane-cli` skill before this one — command usage lives there,
-and this skill does not repeat it.
-
 ## What this does
 
 Long-term memory grows one memory at a time, during conversations, with no

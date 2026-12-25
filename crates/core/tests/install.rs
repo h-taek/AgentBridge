@@ -18,9 +18,9 @@ use ergane_core::install::{
 use ergane_core::launch_args::filter_launch_args;
 use ergane_core::paths::HomeEnv;
 use ergane_core::templates::{
-    CLEANUP_SKILL_DIR_NAME, InstructionsInput, LEGACY_SKILL_DIR_NAME, ORCHESTRATION_SKILL_DIR_NAME,
-    SKILL_DIR_NAME, SKILL_VERSION, render_cleanup_skill, render_cli_skill, render_instructions,
-    render_orchestration_skill, render_run_command,
+    CLEANUP_SKILL_DIR_NAME, GUIDE_SKILL_DIR_NAME, InstructionsInput, LEGACY_SKILL_DIR_NAME,
+    ORCHESTRATION_SKILL_DIR_NAME, SKILL_DIR_NAME, SKILL_INSTALL_ORDER, SKILL_VERSION,
+    render_instructions, render_run_command, render_skill_files, render_skill_md,
 };
 use ergane_core::trust::{trust_agy_workspace, trust_claude_folder};
 use serde_json::{Value, json};
@@ -130,70 +130,34 @@ fn golden_pure_and_spec_blocks_match() {
         );
     }
 
-    for case in pure["instructions"].as_array().unwrap() {
-        let g = case["globalIndexPath"].as_str().map(PathBuf::from);
-        let p = case["projectIndexPath"].as_str().map(PathBuf::from);
-        let md = render_instructions(&InstructionsInput {
-            is_sub: case["isSub"].as_bool().unwrap(),
-            desktop: false,
-            run: case["run"].as_str().unwrap(),
-            global_index_path: g.as_deref(),
-            project_index_path: p.as_deref(),
-        });
-        assert_eq!(
-            md,
-            case["markdown"].as_str().unwrap(),
-            "instructions case {}",
-            case["name"]
-        );
-    }
-
-    assert_eq!(
-        SKILL_VERSION,
-        pure["skills"]["skillVersion"].as_str().unwrap()
-    );
-    let ts_skill_with_footer = |key: &str| {
-        format!(
-            "{}\n<!-- @ergane-skill-version {SKILL_VERSION} -->\n",
-            pure["skills"][key].as_str().unwrap()
-        )
-    };
-    assert_eq!(
-        render_orchestration_skill(),
-        ts_skill_with_footer("orchestration")
-    );
-    assert_eq!(
-        render_cleanup_skill(Path::new("/fixed/home/ergane/bin/ergane")),
-        ts_skill_with_footer("cleanupPlain")
-    );
-    assert_eq!(
-        render_cleanup_skill(Path::new("/fixed/my home/ergane/bin/ergane")),
-        ts_skill_with_footer("cleanupSpaced")
-    );
-
-    // spec/04·05에서 뽑은 원문 코드 블록과 바이트 단위로 대조한다.
+    // spec/04·05에서 뽑은 원문 코드 블록과 바이트 단위로 대조한다. 경로는 인용이 필요한 것으로 본다.
     let spec = golden_json("spec_blocks.json");
-    let cli_path = Path::new("/Users/a/ergane/bin/ergane");
+    let cli_path = Path::new("/Users/O'Brien/my home/ergane/bin/ergane");
     let run = render_run_command(cli_path);
-    let expected_cli_skill = spec["skills"]["cli"]
-        .as_str()
-        .unwrap()
-        .replace("<run>", &run)
-        .replace("<SKILL_VERSION>", SKILL_VERSION);
-    assert_eq!(render_cli_skill(cli_path), expected_cli_skill);
-    assert_eq!(
-        render_orchestration_skill(),
-        spec["skills"]["orchestration"]
-            .as_str()
+    assert_eq!(run, "'/Users/O'\"'\"'Brien/my home/ergane/bin/ergane'");
+    let skills = spec["skills"].as_object().unwrap();
+    assert_eq!(skills.len(), SKILL_INSTALL_ORDER.len());
+    for (dir, expected) in skills {
+        let actual: BTreeMap<String, String> = render_skill_files(dir, cli_path)
             .unwrap()
-            .replace("<SKILL_VERSION>", SKILL_VERSION)
-    );
-    let expected_cleanup_skill = spec["skills"]["cleanup"]
-        .as_str()
-        .unwrap()
-        .replace("<globalDir>", "/Users/a/ergane/global")
-        .replace("<SKILL_VERSION>", SKILL_VERSION);
-    assert_eq!(render_cleanup_skill(cli_path), expected_cleanup_skill);
+            .into_iter()
+            .map(|f| (f.path.to_owned(), f.content))
+            .collect();
+        let expected: BTreeMap<String, String> = expected
+            .as_object()
+            .unwrap()
+            .iter()
+            .map(|(path, body)| {
+                let body = body
+                    .as_str()
+                    .unwrap()
+                    .replace("<globalDir>", "/Users/O'Brien/my home/ergane/global")
+                    .replace("<SKILL_VERSION>", SKILL_VERSION);
+                (path.clone(), body)
+            })
+            .collect();
+        assert_eq!(actual, expected, "{dir}");
+    }
 
     let g_idx = Path::new("/Users/a/ergane/global/profiles/default/index.md");
     let p_idx = Path::new("/Users/a/ergane/global/projects/proj/index.md");
@@ -250,6 +214,19 @@ fn golden_pure_and_spec_blocks_match() {
                 project_index_path: None,
             }),
             base.replacen(&format!("{bullet_both}\n"), "", 1)
+        );
+        assert_eq!(
+            render_instructions(&InstructionsInput {
+                is_sub,
+                desktop: true,
+                run: &run,
+                global_index_path: Some(g_idx),
+                project_index_path: Some(p_idx),
+            }),
+            format!(
+                "{base}\n{}",
+                spec["instructions"]["browser"].as_str().unwrap()
+            )
         );
     }
 }
@@ -643,8 +620,11 @@ fn full_lifecycle_idempotence_foreign_preservation_legacy_cleanup_and_uninstall(
             SKILL_DIR_NAME,
             ORCHESTRATION_SKILL_DIR_NAME,
             CLEANUP_SKILL_DIR_NAME,
+            GUIDE_SKILL_DIR_NAME,
         ] {
             assert!(!skill_file_path(&home, h, dir).exists());
+            let refs = skill_root_dir(&home, h).join(dir).join("references");
+            assert!(!refs.exists(), "{}", refs.display());
         }
     }
     assert_eq!(
@@ -1321,7 +1301,16 @@ fn skill_uninstall_keeps_same_name_user_skills_without_our_marker() {
     // 우리 스킬은 지워진다.
     let ours = root.join(ORCHESTRATION_SKILL_DIR_NAME);
     std::fs::create_dir_all(&ours).unwrap();
-    std::fs::write(ours.join("SKILL.md"), render_orchestration_skill()).unwrap();
+    std::fs::write(
+        ours.join("SKILL.md"),
+        render_skill_md(ORCHESTRATION_SKILL_DIR_NAME, &home.installed_exe()).unwrap(),
+    )
+    .unwrap();
+
+    // 세부 파일 폴더에 사용자가 둔 파일도 남긴다.
+    let user_ref = user_cli.join("references/mine.md");
+    std::fs::create_dir_all(user_ref.parent().unwrap()).unwrap();
+    std::fs::write(&user_ref, "# mine\n").unwrap();
 
     // 현재 본문과 다르고 표식도 없는 사용자 파일은 남긴다.
     let edited = root.join(CLEANUP_SKILL_DIR_NAME);
@@ -1331,6 +1320,7 @@ fn skill_uninstall_keeps_same_name_user_skills_without_our_marker() {
     let removed = ergane_core::install::uninstall_skills(&home);
     assert_eq!(removed, vec![ours.join("SKILL.md")]);
     assert!(edited.join("SKILL.md").is_file());
+    assert!(user_ref.is_file());
     assert_eq!(
         std::fs::read_to_string(user_cli.join("SKILL.md")).unwrap(),
         "# my own skill\n"
@@ -1364,31 +1354,45 @@ async fn prepare_for_session_never_writes_into_the_project_folder() {
     }
 }
 
-// 잡는 결함(spec/02 4.6): CLI 경로가 바뀌었는데(옛 경로를 박은 스킬) 내용이 같은 버전이라며 스킬을 다시 쓰지 않아,
-// 에이전트가 없는 실행 파일을 부른다.
+// 잡는 결함: CLI 경로가 바뀌었는데(옛 기억 폴더를 박은 정리 스킬) 같은 버전이라며 다시 쓰지 않아, 에이전트가 없는 폴더를 정리한다.
 #[test]
-fn skills_are_rewritten_when_the_cli_path_changes() {
+fn cleanup_skill_is_rewritten_when_the_cli_path_changes() {
     let tmp = tempfile::tempdir().unwrap();
     let home = HomeEnv::isolated(tmp.path());
+    let path = skill_file_path(&home, Harness::Claude, CLEANUP_SKILL_DIR_NAME);
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
     let old = Path::new("/old/place/ergane/bin/ergane");
-    let stale = [
-        (SKILL_DIR_NAME, render_cli_skill(old)),
-        (CLEANUP_SKILL_DIR_NAME, render_cleanup_skill(old)),
-    ];
-    for (dir, body) in &stale {
-        let path = skill_file_path(&home, Harness::Claude, dir);
-        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        std::fs::write(path, body).unwrap();
-    }
+    std::fs::write(&path, render_skill_md(CLEANUP_SKILL_DIR_NAME, old).unwrap()).unwrap();
 
     ergane_core::install::install_skills(&home, Harness::Claude).unwrap();
 
-    let now = home.installed_exe();
-    let read = |dir| std::fs::read_to_string(skill_file_path(&home, Harness::Claude, dir)).unwrap();
-    assert_eq!(read(SKILL_DIR_NAME), render_cli_skill(&now));
-    assert_eq!(read(CLEANUP_SKILL_DIR_NAME), render_cleanup_skill(&now));
-    assert!(!read(SKILL_DIR_NAME).contains("/old/place"));
-    assert!(!read(CLEANUP_SKILL_DIR_NAME).contains("/old/place"));
+    let body = std::fs::read_to_string(&path).unwrap();
+    assert!(body.contains(&*home.installed_root().join("global").to_string_lossy()));
+    assert!(!body.contains("/old/place"));
+}
+
+// 잡는 결함(spec/04 1절): 새 버전에서 빠진 세부 파일이 남아 에이전트가 옛 규칙을 읽거나, 치우면서 사용자의 파일을 지운다.
+#[test]
+fn install_removes_only_our_references_that_are_no_longer_shipped() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = HomeEnv::isolated(tmp.path());
+    let refs = skill_root_dir(&home, Harness::Claude)
+        .join(SKILL_DIR_NAME)
+        .join("references");
+    std::fs::create_dir_all(&refs).unwrap();
+    let marked = "# Old\n\n<!-- @ergane-skill-version 0.9.0 -->\n";
+    let outside = tmp.path().join("outside.md");
+    std::fs::write(&outside, marked).unwrap();
+    std::fs::write(refs.join("dropped.md"), marked).unwrap();
+    std::fs::write(refs.join("mine.md"), "# mine\n").unwrap();
+    std::os::unix::fs::symlink(&outside, refs.join("linked.md")).unwrap();
+
+    ergane_core::install::install_skills(&home, Harness::Claude).unwrap();
+
+    assert!(!refs.join("dropped.md").exists());
+    assert!(refs.join("mine.md").is_file());
+    assert!(refs.join("linked.md").is_file() && outside.is_file());
+    assert!(refs.join("subagents.md").is_file());
 }
 
 /// 발행된 AgentBridge 0.12.2가 남긴 모양의 저장 루트와 전역 설정을 만든다(태그 `v0.12.2`의 windowMarker·sessionOwner·hookInstaller).
