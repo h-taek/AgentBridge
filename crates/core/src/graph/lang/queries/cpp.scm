@@ -4,20 +4,22 @@
 (struct_specifier name: (qualified_identifier) @name body: (_)) @def.struct
 (function_definition declarator: (function_declarator declarator: (field_identifier) @name)) @def.function
 (function_definition declarator: (_ (function_declarator declarator: (field_identifier) @name))) @def.function
-(function_definition declarator: (function_declarator declarator: (qualified_identifier scope: (_) @parent name: [(identifier) (destructor_name)] @name))) @def.function
-(function_definition declarator: (_ (function_declarator declarator: (qualified_identifier scope: (_) @parent name: (identifier) @name)))) @def.function
-(function_definition declarator: (function_declarator declarator: (qualified_identifier name: (qualified_identifier scope: (_) @parent name: (identifier) @name)))) @def.function
+; `T A::B::f() { … }`. 앞이름은 몇 겹이든 적는다.
+(function_definition declarator: (function_declarator declarator: (qualified_identifier) @name.path)) @def.function
+(function_definition declarator: (_ (function_declarator declarator: (qualified_identifier) @name.path))) @def.function
+(function_definition declarator: (_ (_ (function_declarator declarator: (qualified_identifier) @name.path)))) @def.function
 (function_definition declarator: (reference_declarator (function_declarator declarator: (identifier) @name))) @def.function
+; `template <> void f<int>(int x) { … }`
+(function_definition declarator: (function_declarator declarator: (template_function) @name.path)) @def.function
+(function_definition declarator: (_ (function_declarator declarator: (template_function) @name.path))) @def.function
 (base_class_clause [(type_identifier) (qualified_identifier) (template_type)] @extends)
-(call_expression function: (qualified_identifier scope: (_) @recv name: (identifier) @call))
-(call_expression function: (qualified_identifier name: (qualified_identifier scope: (_) @recv name: (identifier) @call)))
+(call_expression function: (qualified_identifier) @call.path)
 (call_expression function: (field_expression argument: (_) @recv field: (template_method name: (field_identifier) @call)))
 (call_expression function: (template_function name: (identifier) @call))
+; `p->Base::f()`
+(call_expression function: (field_expression field: (qualified_identifier) @call.path))
 (new_expression type: (type_identifier) @call)
-(new_expression type: (qualified_identifier scope: (_) @recv name: (type_identifier) @call))
-(call_expression function: (qualified_identifier scope: (_) @recv name: (template_function name: (identifier) @call)))
-(call_expression function: (qualified_identifier !scope name: (identifier) @call.global))
-(call_expression function: (qualified_identifier !scope name: (qualified_identifier scope: (_) @recv name: (identifier) @call)))
+(new_expression type: (qualified_identifier) @call.path)
 (namespace_definition name: (_) @name body: (_)) @space
 (namespace_definition !name) @space
 (using_declaration "namespace" [(identifier) (qualified_identifier) (nested_namespace_specifier)] @using)
@@ -28,6 +30,8 @@
 ; 값의 흐름
 (parameter_declaration type: (_) @type declarator: (reference_declarator (identifier) @param))
 (declaration type: (_) @type declarator: (init_declarator declarator: (reference_declarator (identifier) @var) value: (_) @value))
+; `extern T& x;`
+(declaration type: (_) @type declarator: (reference_declarator (identifier) @var))
 (optional_parameter_declaration type: (_) @type declarator: (identifier) @param) @optional
 (variadic_parameter_declaration) @optional
 (for_range_loop type: (_) @type declarator: (reference_declarator (identifier) @var) right: (_) @value.each)
@@ -42,35 +46,29 @@
 (for_range_loop declarator: (_ (structured_binding_declarator (identifier) @var.part)) right: (_) @value.each)
 (for_range_loop declarator: (structured_binding_declarator (identifier) @var.part) right: (_) @value.each)
 (field_declaration type: (_) @type declarator: (reference_declarator (field_identifier) @field))
+(field_declaration type: (_) @type declarator: (array_declarator declarator: (field_identifier) @field))
+(field_declaration type: (_) @type declarator: (pointer_declarator declarator: (array_declarator declarator: (field_identifier) @field)))
 (field_declaration declarator: (function_declarator declarator: (parenthesized_declarator (pointer_declarator declarator: (field_identifier) @field))))
 (function_definition declarator: (function_declarator declarator: [(operator_name) (destructor_name)] @name)) @def.function
 (function_definition declarator: (_ (function_declarator declarator: (operator_name) @name))) @def.function
-(function_definition declarator: (function_declarator declarator: (qualified_identifier scope: (_) @parent name: (operator_name) @name))) @def.function
-(function_definition declarator: (_ (function_declarator declarator: (qualified_identifier scope: (_) @parent name: (operator_name) @name)))) @def.function
+; `operator bool() const { … }`
+(function_definition declarator: (operator_cast) @name) @def.function
+(function_definition declarator: (qualified_identifier scope: (_) @parent name: (operator_cast) @name)) @def.function
+(function_definition declarator: (qualified_identifier name: (qualified_identifier scope: (_) @parent name: (operator_cast) @name))) @def.function
 ; `new` 없이 만드는 것
 (declaration type: (type_identifier) @call declarator: [(identifier) (init_declarator declarator: (identifier) value: [(argument_list) (initializer_list)])])
 (compound_literal_expression type: (type_identifier) @call)
 (declaration type: (template_type name: (type_identifier) @call) declarator: [(identifier) (init_declarator declarator: (identifier) value: [(argument_list) (initializer_list)])])
 (compound_literal_expression type: (template_type name: (type_identifier) @call))
-(declaration type: (qualified_identifier scope: (_) @recv name: (type_identifier) @call) declarator: [(identifier) (init_declarator declarator: (identifier) value: [(argument_list) (initializer_list)])])
-(compound_literal_expression type: (qualified_identifier scope: (_) @recv name: (type_identifier) @call))
-(declaration type: (qualified_identifier scope: (_) @recv name: (template_type name: (type_identifier) @call)) declarator: [(identifier) (init_declarator declarator: (identifier) value: [(argument_list) (initializer_list)])])
-(compound_literal_expression type: (qualified_identifier scope: (_) @recv name: (template_type name: (type_identifier) @call)))
-(declaration type: (qualified_identifier name: (qualified_identifier scope: (_) @recv name: (type_identifier) @call)) declarator: [(identifier) (init_declarator declarator: (identifier) value: [(argument_list) (initializer_list)])])
-(compound_literal_expression type: (qualified_identifier name: (qualified_identifier scope: (_) @recv name: (type_identifier) @call)))
+(declaration type: (qualified_identifier) @call.path declarator: [(identifier) (init_declarator declarator: (identifier) value: [(argument_list) (initializer_list)])])
+(compound_literal_expression type: (qualified_identifier) @call.path)
 ; `Kid() : Base(1) {}`
 (field_initializer_list (field_initializer (field_identifier) @call))
 (field_initializer_list (field_initializer (template_method name: (field_identifier) @call)))
-(field_initializer_list (field_initializer (qualified_identifier scope: (_) @recv name: (field_identifier) @call)))
-(field_initializer_list (field_initializer (qualified_identifier scope: (_) @recv name: (template_method name: (field_identifier) @call))))
-(call_expression function: (qualified_identifier name: (qualified_identifier scope: (_) @recv name: (template_function name: (identifier) @call))))
-(call_expression function: (qualified_identifier name: (qualified_identifier name: (qualified_identifier scope: (_) @recv name: [(identifier) @call (template_function name: (identifier) @call)]))))
-(call_expression function: (qualified_identifier !scope name: (qualified_identifier name: (qualified_identifier name: (qualified_identifier scope: (_) @recv name: [(identifier) @call (template_function name: (identifier) @call)])))))
+(field_initializer_list (field_initializer (qualified_identifier) @call.path))
 (class_specifier name: (template_type name: (type_identifier) @name) body: (_)) @def.class
 (struct_specifier name: (template_type name: (type_identifier) @name) body: (_)) @def.struct
 (new_expression type: (template_type name: (type_identifier) @call))
-(new_expression type: (qualified_identifier scope: (_) @recv name: (template_type name: (type_identifier) @call)))
-(new_expression type: (qualified_identifier name: (qualified_identifier scope: (_) @recv name: [(type_identifier) @call (template_type name: (type_identifier) @call)])))
 ; 이름 없이 적으며 바로 만든 변수(`struct { … } one;`). 변수의 이름을 붙인다.
 (declaration type: (struct_specifier !name body: (_)) @def.struct declarator: (identifier) @name)
 (field_declaration type: (struct_specifier !name body: (_)) @def.struct declarator: (field_identifier) @name)

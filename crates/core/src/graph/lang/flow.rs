@@ -392,6 +392,8 @@ impl<'t> Captured<'t> {
                 .any(|p| param(&p));
             if nested {
                 self.params.remove(&n.start_byte());
+                self.variadic.remove(&n.start_byte());
+                self.optional.remove(&n.start_byte());
                 if let Some(d) = at {
                     self.params.remove(&d.start_byte());
                 }
@@ -1541,10 +1543,15 @@ impl<'t> Captured<'t> {
                 }
                 _ => String::new(),
             };
+            // C++의 `A xs[4];`
+            let many = lang.name == "cpp"
+                && shape
+                    .parent(b.node)
+                    .is_some_and(|p| p.kind() == "array_declarator");
             out.fields.push(Field {
                 place,
                 name,
-                ty,
+                ty: ty.map(|t| if many { format!("[]<{t}>") } else { t }),
                 value,
                 written,
             });
@@ -1593,18 +1600,24 @@ impl<'t> Captured<'t> {
             let closed = decl
                 .children(&mut walk)
                 .any(|c| matches!(c.kind(), "class" | "struct"));
-            if let (false, Some(name), Some(ty)) = (
-                closed,
-                i.node.child_by_field_name("name"),
-                decl.child_by_field_name("name"),
-            ) {
+            // `typedef enum { one } kind;`
+            let named = decl.child_by_field_name("name").or_else(|| {
+                let up = shape
+                    .parent(decl)
+                    .filter(|p| p.kind() == "type_definition")?;
+                up.child_by_field_name("declarator")
+            });
+            if let (false, Some(name), Some(ty)) =
+                (closed, i.node.child_by_field_name("name"), named)
+            {
+                let base = decl.child_by_field_name("base");
                 let region = shape.info(decl).region;
                 out.fields.push(Field {
                     place: areas.get(region).map_or(0, |a| a.inside),
                     name: r.text(name).to_owned(),
                     ty: r.ty(ty),
                     value: Expr::Unknown,
-                    written: "enum".to_owned(),
+                    written: base.map_or("enum".to_owned(), |b| format!("enum {}", r.text(b))),
                 });
             }
         }
@@ -1633,7 +1646,10 @@ impl<'t> Captured<'t> {
                 let sign = a.node.child_by_field_name("declarator").and_then(|d| {
                     let mut d = d;
                     while d.kind() != "function_declarator" {
-                        d = d.child_by_field_name("declarator")?;
+                        // `A& f() const`의 `&`에는 안쪽 이름이 없다.
+                        d = d.child_by_field_name("declarator").or_else(|| {
+                            (d.kind() == "reference_declarator").then(|| d.named_child(0))?
+                        })?;
                     }
                     Some(d)
                 });
@@ -1642,8 +1658,15 @@ impl<'t> Captured<'t> {
                     s.named_children(&mut walk)
                         .any(|c| c.kind() == "type_qualifier" && r.text(c) == "const")
                 });
+                let mut walk = a.node.walk();
+                let explicit = a
+                    .node
+                    .named_children(&mut walk)
+                    .any(|c| c.kind() == "explicit_function_specifier" && r.text(c) == "explicit");
                 if fixed {
                     out.defs[d].sign.insert(0, "const".to_owned());
+                } else if explicit {
+                    out.defs[d].sign.insert(0, "explicit".to_owned());
                 }
                 if let Some(s) = sign {
                     out.defs[d].written = written_type(a.node, s, src);
@@ -2226,6 +2249,20 @@ fn tested<'a>(head: &'a str, name: &str) -> Option<&'a str> {
         })
 }
 
+/// C++의 `unsigned int`, `long long`처럼 여러 낱말로 적은 수 타입을 한 이름으로.
+pub(super) fn sized(text: &str) -> String {
+    let count = |w: &str| text.split_whitespace().filter(|x| *x == w).count();
+    let mut t = match count("unsigned") {
+        0 => String::new(),
+        _ => "unsigned".to_owned(),
+    };
+    t.push_str(&"long".repeat(count("long")));
+    for w in ["short", "char", "double"] {
+        t.push_str(&w.repeat(count(w)));
+    }
+    if t.is_empty() { "int".to_owned() } else { t }
+}
+
 /// 글자로 적은 수의 타입. 문맥에 따라 정해지는 언어면 `None`.
 fn number(lang: &Lang, s: &str) -> Option<&'static str> {
     let upper = matches!(lang.name, "kotlin" | "scala");
@@ -2234,6 +2271,19 @@ fn number(lang: &Lang, s: &str) -> Option<&'static str> {
     }
     let hex = s.starts_with("0x") || s.starts_with("0X");
     let low = s.to_ascii_lowercase();
+    let end = &low[low.trim_end_matches(['u', 'l', 'z']).len()..];
+    if lang.name == "cpp" && !end.is_empty() {
+        let real = !hex && low.contains(['.', 'e']);
+        return Some(match end {
+            _ if real => "longdouble",
+            "u" => "unsigned",
+            "l" => "long",
+            "ll" => "longlong",
+            "ul" | "lu" => "unsignedlong",
+            "ull" | "llu" => "unsignedlonglong",
+            _ => "size_t",
+        });
+    }
     let t = if low.ends_with('l') {
         ("long", "Long")
     } else if low.ends_with('m') && lang.name == "csharp" {
@@ -2644,18 +2694,12 @@ impl<'s, 't> Resolver<'s, 't> {
             return Some("#f".to_owned());
         }
         // C++의 `unsigned int`와 `int`는 다른 오버로드를 고른다.
-        if self.lang.name == "cpp" && n.kind() == "sized_type_specifier" {
-            let text = self.text(n);
-            let count = |w: &str| text.split_whitespace().filter(|x| *x == w).count();
-            let mut t = match count("unsigned") {
-                0 => String::new(),
-                _ => "unsigned".to_owned(),
-            };
-            t.push_str(&"long".repeat(count("long")));
-            for w in ["short", "char", "double"] {
-                t.push_str(&w.repeat(count(w)));
-            }
-            return Some(if t.is_empty() { "int".to_owned() } else { t });
+        let of = n
+            .child_by_field_name("type")
+            .filter(|_| n.kind() == "type_descriptor")
+            .unwrap_or(n);
+        if self.lang.name == "cpp" && of.kind() == "sized_type_specifier" {
+            return Some(sized(self.text(of)));
         }
         let t = type_name(self.text(n))?;
         // Objective-C의 `id<P> x`는 P만 잡힌다. 이름이 같은 클래스가 아니다.
@@ -3299,7 +3343,7 @@ impl<'s, 't> Resolver<'s, 't> {
         }
     }
 
-    /// C++에서 몸통 없이 선언만 한 함수에 적은 기본값.
+    /// C++에서 몸통 없이 선언만 한 함수와 거기에 적은 기본값의 수.
     fn defaults(&self, n: Node<'t>) -> Option<(Option<String>, String, Vec<String>, usize)> {
         let list = n.child_by_field_name("parameters")?;
         let mut walk = list.walk();
@@ -3309,9 +3353,6 @@ impl<'s, 't> Resolver<'s, 't> {
             .collect();
         let given = |c: &&Node| c.kind() == "optional_parameter_declaration";
         let count = params.iter().filter(given).count();
-        if count == 0 {
-            return None;
-        }
         let mut at = self.shape.parent(n)?;
         while at.kind().ends_with("_declarator") {
             at = self.shape.parent(at)?;
@@ -3319,19 +3360,32 @@ impl<'s, 't> Resolver<'s, 't> {
         if !matches!(at.kind(), "declaration" | "field_declaration") {
             return None;
         }
-        let class = self
-            .shape
-            .parent(at)
+        let up = self.shape.parent(at);
+        let up = match up.filter(|p| p.kind() == "template_declaration") {
+            Some(t) => self.shape.parent(t),
+            None => up,
+        };
+        let class = up
             .filter(|p| p.kind() == "field_declaration_list")
             .and_then(|p| self.shape.parent(p))
             .and_then(|c| c.child_by_field_name("name"))
             .map(|c| last_segment(self.text(c).split('<').next().unwrap_or("")));
-        let sign = params.iter().map(|p| {
+        // 기본값이 없으면 클래스 안의 것은 적어 둘 까닭이 없다. 함수 안의 `A a(b);`는 변수일 때가 많다.
+        let inside = class.is_some() || self.shape.info(at).func != NONE;
+        if count == 0 && inside {
+            return None;
+        }
+        let params = params.iter().filter(|p| self.text(**p).trim() != "void");
+        let sign = params.map(|p| {
             let mut name = *p;
-            while let Some(d) = name
-                .child_by_field_name("declarator")
-                .or_else(|| (name.kind() == "reference_declarator").then(|| name.named_child(0))?)
-            {
+            while let Some(d) = name.child_by_field_name("declarator").or_else(|| {
+                // `void (*done)(int)`
+                let held = matches!(
+                    name.kind(),
+                    "reference_declarator" | "parenthesized_declarator"
+                );
+                held.then(|| name.named_child(0))?
+            }) {
                 name = d;
             }
             match name.kind() {
@@ -3620,11 +3674,17 @@ impl<'s, 't> Resolver<'s, 't> {
                 && n.child(0).is_some_and(|c| c.kind() == "*")
                 && self.nest < MOST
                 && let Some(c) = n.child_by_field_name("argument")
-                && let Some(Sym::Var(v)) = self.lookup(n, self.text(c))
-                && out.slots[self.vars[v].slot]
-                    .ty
-                    .as_ref()
-                    .is_some_and(|t| t.contains('<'))
+                && match self.lookup(n, self.text(c)) {
+                    // 포인터가 아닌 클래스의 값이면 그 클래스의 `operator*`가 내놓은 것이다.
+                    Some(Sym::Var(v)) => {
+                        let s = &out.slots[self.vars[v].slot];
+                        (s.ty.as_ref()).is_some_and(|t| {
+                            t.contains('<')
+                                || !s.pointer && super::super::builtins::prim(t).is_none()
+                        })
+                    }
+                    _ => c.kind() == "call_expression",
+                }
             {
                 self.nest += 1;
                 let of = self.expr(c, out);
@@ -4024,6 +4084,43 @@ impl<'s, 't> Resolver<'s, 't> {
                 if let Some(t) = type_name(&ty) {
                     break Expr::Type(t);
                 }
+            }
+            // `a == b`, `!a`는 그렇게 정한 연산자가 없으면 참거짓이다. `int(a)`는 `int`다.
+            if self.lang.name == "cpp" {
+                let sign = n
+                    .child_by_field_name("operator")
+                    .map_or("", |o| self.text(o));
+                if matches!(sign, "&&" | "||" | "!" | "and" | "or" | "not") {
+                    break Expr::Lit(Lit::Bool);
+                }
+                if matches!(sign, "==" | "!=" | "<" | ">" | "<=" | ">=")
+                    && let Some(l) = n.child_by_field_name("left")
+                    && self.nest < MOST
+                {
+                    self.nest += 1;
+                    let of = self.expr(l, out);
+                    self.nest -= 1;
+                    break match of {
+                        Some(e) if e != Expr::Unknown && !deep(&e) => {
+                            Expr::Field(Box::new(e), format!("{sign}()"))
+                        }
+                        _ => Expr::Lit(Lit::Other),
+                    };
+                }
+                let to = n.child_by_field_name("function");
+                if let Some(to) = to.filter(|t| t.kind() == "primitive_type") {
+                    break Expr::Type(self.text(to).to_owned());
+                }
+            }
+            // C++의 `"a"sv`와 `"a"s`
+            if kind == "user_defined_literal" && self.lang.name == "cpp" {
+                let text = self.text(n);
+                let ty = match text.rsplit('"').next() {
+                    Some("sv") => "std::string_view",
+                    Some("s") => "std::string",
+                    _ => break Expr::Unknown,
+                };
+                break Expr::Type(ty.into());
             }
             if let Some(l) = literal(kind) {
                 break number(self.lang, self.text(n))
@@ -5013,7 +5110,7 @@ impl<'s, 't> Resolver<'s, 't> {
             })
     }
 
-    /// `&x`는 1, `*x`는 -1.
+    /// `&x`는 1, `*x`는 -1. 포인터로 바꾼 `(A*)x`, `static_cast<A*>(x)`도 1을 더한다.
     fn points(&self, n: Node) -> i8 {
         if self.lang.name == "csharp" {
             return i8::from(self.shape.parent(n).is_some_and(|p| {
@@ -5036,6 +5133,21 @@ impl<'s, 't> Resolver<'s, 't> {
                 _ => 0,
             };
             n = c;
+        }
+        if self.lang.name == "cpp" {
+            let to = match n.kind() {
+                "cast_expression" => n.child_by_field_name("type"),
+                "call_expression" => n
+                    .child_by_field_name("function")
+                    .filter(|f| {
+                        let name = f.child_by_field_name("name");
+                        f.kind() == "template_function"
+                            && name.is_some_and(|n| self.text(n).ends_with("_cast"))
+                    })
+                    .and_then(|f| f.child_by_field_name("arguments")?.named_child(0)),
+                _ => None,
+            };
+            out += i8::from(to.is_some_and(|t| self.text(t).ends_with('*')));
         }
         out
     }
@@ -6017,6 +6129,22 @@ fn normalize(s: &str, lang: &Lang) -> String {
     if ok { s } else { String::new() }
 }
 
+/// C 계열의 포인터에 붙인 다른 이름(`typedef const struct A* Ref;`, `using Ref = const A*;`)이 가리키는 타입의 글자.
+pub(super) fn pointer_alias(whole: Node, name: Node, src: &[u8]) -> String {
+    let text = match whole.kind() {
+        "type_definition" => written_type(whole, name, src),
+        "alias_declaration" => whole
+            .child_by_field_name("type")
+            .and_then(|t| t.utf8_text(src).ok())
+            .map_or(String::new(), |t| {
+                t.split_whitespace().collect::<Vec<_>>().join(" ")
+            }),
+        _ => String::new(),
+    };
+    let plain = text.ends_with('*') && !text.contains(['(', '{']);
+    if plain { text } else { String::new() }
+}
+
 /// Go의 `(s *T, err error)`는 튜플이다.
 /// C++의 선언 `whole`에서 이름 `name` 앞에 적힌 타입(`static const A* f()`의 `const A*`).
 fn written_type(whole: Node, name: Node, src: &[u8]) -> String {
@@ -6029,8 +6157,22 @@ fn written_type(whole: Node, name: Node, src: &[u8]) -> String {
         .children(&mut walk)
         .take_while(|c| c.start_byte() < start)
         .any(|c| c.kind() == "type_qualifier" && &src[c.byte_range()] == b"const");
-    let text = src.get(start..name.start_byte()).unwrap_or_default();
-    let text = std::str::from_utf8(text).unwrap_or("");
+    // `A *a, b;`의 b는 `A`다. 앞에 적은 다른 변수를 뺀다.
+    let all: Vec<Node> = whole
+        .children_by_field_name("declarator", &mut walk)
+        .collect();
+    let own = (all.iter()).find(|c| c.byte_range().contains(&name.start_byte()));
+    let part = |a: usize, b: usize| {
+        let text = src.get(a..b).unwrap_or_default();
+        std::str::from_utf8(text).unwrap_or("")
+    };
+    let text = match (all.first(), own) {
+        (Some(first), Some(own)) if first.id() != own.id() => {
+            let head = part(start, first.start_byte());
+            head.to_owned() + part(own.start_byte(), name.start_byte())
+        }
+        _ => part(start, name.start_byte()).to_owned(),
+    };
     let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
     if fixed { format!("const {text}") } else { text }
 }

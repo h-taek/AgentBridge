@@ -10,8 +10,8 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
 
 use super::builtins::{
-    Prim, closed, constant_of, derefs, in_libc, is_builtin, is_map, java_basic, java_widens,
-    keeps_type, macro_keeps, of_shell, on_all, prim, stands_for, unwraps,
+    Prim, closed, constant_of, derefs, in_libc, is_builtin, is_map, is_std_header, java_basic,
+    java_widens, keeps_type, macro_keeps, of_shell, on_all, prim, stands_for, unwraps,
 };
 use super::lang::resolve::{Layout, distance, file_name, nearest};
 use super::lang::target;
@@ -96,9 +96,83 @@ fn open_spaces(files: &mut [FileFacts]) {
         let spaces = out.places.iter_mut().map(|p| &mut p.ns);
         for ns in spaces
             .chain(&mut out.using)
+            .chain(out.picks.iter_mut().map(|p| &mut p.0))
             .filter(|s| s.contains(|c: char| c.is_uppercase()))
         {
             *ns = plain(ns);
+        }
+        for (a, b) in out.shared_using.iter_mut().chain(&mut out.shared_nicks) {
+            (*a, *b) = (plain(a), plain(b));
+        }
+        // `MY_NAMESPACE::f()`
+        let named = all.keys().filter(|n| opens_space(n).is_none());
+        out.nicks.extend(named.map(|n| (n.clone(), plain(n))));
+    }
+}
+
+/// C++에서 이름공간 밖에 앞이름을 붙여 적은 정의(`void ns::f() { … }`)를 그 이름공간의 것으로 바꾼다.
+/// 한 파일만 보아서는 `ns`가 이름공간인지 타입인지 모른다.
+fn qualified_spaces(files: &mut [FileFacts]) {
+    let (mut spaces, mut types) = (HashSet::new(), HashSet::new());
+    for f in files.iter().filter(|f| f.lang.name == "cpp") {
+        for s in f.facts.spaces() {
+            let all = prefixes(&s).filter(|p| !p.is_empty());
+            spaces.extend(all.map(str::to_owned));
+        }
+        let all = f.facts.defs.iter().filter(|d| d.kind.holds_methods());
+        types.extend(all.map(|d| joined(&f.facts.places[d.place].ns, &d.name)));
+    }
+    for f in files.iter_mut().filter(|f| f.lang.name == "cpp") {
+        let out = &mut f.facts;
+        // `using namespace a; using namespace b;`의 b는 `a::b`일 수 있다. 감싼 이름공간의 것일 수도 있다.
+        let full = |around: &str, seen: &[String], u: &str| {
+            let seen = seen.iter().map(String::as_str);
+            let mut all = prefixes(around).chain(seen).map(|r| joined(r, u));
+            all.find(|s| spaces.contains(s))
+        };
+        for i in 0..out.using.len() {
+            if let Some(s) = full("", &out.using[..i], &out.using[i]) {
+                out.using[i] = s;
+            }
+        }
+        for (around, u) in &mut out.shared_using {
+            if let Some(s) = full(around, &out.using, u) {
+                *u = s;
+            }
+        }
+        let mut moved = vec![false; out.places.len()];
+        for (p, moved) in out.places.iter_mut().zip(&mut moved) {
+            let Some(Own::Name(n)) = &p.own else { continue };
+            // 타입 안에는 앞이름을 붙여 정의하지 못한다. `static A::B (min)() { … }`를 잘못 읽은 것이다.
+            if types.contains(&p.ns) {
+                continue;
+            }
+            let path = n.trim_start_matches(':').replace("::", ".");
+            let (first, rest) = path.split_once('.').unwrap_or((&path, ""));
+            let path = match out.nicks.iter().find(|(a, _)| a == first) {
+                Some((_, of)) => joined(of, rest),
+                None => path,
+            };
+            let roots: Vec<&str> = if n.starts_with(':') {
+                vec![""]
+            } else {
+                let using = out.using.iter().map(String::as_str);
+                prefixes(&p.ns).chain(using).collect()
+            };
+            let mut all = roots.iter().map(|r| joined(r, &path));
+            if let Some(ns) = all.find(|s| spaces.contains(s) || types.contains(s))
+                && !types.contains(&ns)
+            {
+                p.ns = ns;
+                p.own = None;
+                *moved = true;
+            }
+        }
+        for d in out.defs.iter_mut().filter(|d| moved[d.place]) {
+            d.parent = None;
+            if d.kind == DefKind::Method {
+                d.kind = DefKind::Function;
+            }
         }
     }
 }
@@ -106,6 +180,7 @@ fn open_spaces(files: &mut [FileFacts]) {
 /// `manifests`는 `resolve::is_manifest`인 파일의 (경로, 내용).
 pub fn link(files: &mut [FileFacts], manifests: &[(String, String)]) -> Vec<Edge> {
     open_spaces(files);
+    qualified_spaces(files);
     let files = &*files;
     let linker = Linker::new(files, manifests);
     let outcomes = linker.settle();
@@ -786,6 +861,14 @@ struct Linker<'a> {
     targets: Vec<Option<String>>,
     /// 파일 → 몸통 없이 선언만 한 C 함수.
     declares: Vec<HashSet<&'a str>>,
+    /// C++ 파일 → 몸통 없이 선언만 한 함수와 그 받는 타입의 글자들.
+    told: Vec<HashMap<&'a str, Vec<&'a [String]>>>,
+    /// C 계열의 파일 → 그것을 바로 넣은 파일들.
+    included: Vec<Vec<usize>>,
+    /// C 계열의 파일이 저장소 밖의 헤더(표준은 빼고)를 넣었는가.
+    outsiders: Vec<bool>,
+    /// C++ 파일의 자리 → 매크로로 머리를 적은 함수(`MODULE(a, m) { … }`).
+    headed: HashMap<(usize, usize), usize>,
     /// C++에서 이름을 앞에 붙이지 않아도 보이는 열거형의 값.
     choices: HashMap<&'a str, Vec<(usize, usize)>>,
     /// C++에서 선언에만 적은 기본값: (클래스, 이름)마다 받는 타입의 글자와 기본값의 수.
@@ -821,7 +904,7 @@ struct Linker<'a> {
     parents: Parents,
     filled: Filled,
     /// Dart의 함수에 넘긴 람다의 매개변수에 적은 타입: (함수 이름, 인자의 이름이나 자리, 람다의 몇째) → (파일, 놓인 곳, 타입). 적은 것이 서로 다르면 `None`이다.
-    told: HashMap<(&'a str, String, usize), Option<Written<'a>>>,
+    handed_types: HashMap<(&'a str, String, usize), Option<Written<'a>>>,
     /// 대표 타입 → 그것을 상속하거나 섞은 타입들.
     children: HashMap<DefId, Vec<DefId>>,
     /// 앞이름을 붙여 들여온 Dart 파일과 거기서 보이는 이름, 가린 이름.
@@ -931,11 +1014,14 @@ impl<'a> Linker<'a> {
             global_libs: Vec::new(),
             handed: RefCell::default(),
             targets: Vec::new(),
+            included: Vec::new(),
+            outsiders: vec![false; files.len()],
+            headed: HashMap::new(),
             choices: {
                 let mut all: HashMap<_, Vec<_>> = HashMap::new();
                 for (f, file) in files.iter().enumerate() {
                     for (i, x) in file.facts.fields.iter().enumerate() {
-                        if x.written == "enum" {
+                        if x.written.starts_with("enum") {
                             all.entry(x.name.as_str()).or_default().push((f, i));
                         }
                     }
@@ -954,6 +1040,18 @@ impl<'a> Linker<'a> {
                 .iter()
                 .map(|f| f.facts.declares.iter().map(String::as_str).collect())
                 .collect(),
+            told: files
+                .iter()
+                .map(|f| {
+                    let mut all: HashMap<_, Vec<_>> = HashMap::new();
+                    for (class, name, sign, _) in &f.facts.defaults {
+                        if class.is_none() {
+                            all.entry(name.as_str()).or_default().push(sign.as_slice());
+                        }
+                    }
+                    all
+                })
+                .collect(),
             param_calls: HashMap::new(),
             param_passed: HashMap::new(),
             imports: Vec::new(),
@@ -970,7 +1068,7 @@ impl<'a> Linker<'a> {
             inner_types: HashMap::new(),
             parents: HashMap::new(),
             filled: HashMap::new(),
-            told: HashMap::new(),
+            handed_types: HashMap::new(),
             children: HashMap::new(),
             stored: RefCell::default(),
             overloads: RefCell::default(),
@@ -999,6 +1097,15 @@ impl<'a> Linker<'a> {
                     .entry((family, name.clone()))
                     .or_default()
                     .push((i, d));
+                let headed = |p: &usize| f.facts.slots[*p].name.is_empty();
+                if f.lang.name == "cpp"
+                    && def.kind == DefKind::Function
+                    && def.written.is_empty()
+                    && def.inside != def.place
+                    && def.params.iter().any(headed)
+                {
+                    l.headed.insert((i, def.inside), d);
+                }
                 if def.nested || def.kind == DefKind::Method {
                     continue;
                 }
@@ -1127,6 +1234,14 @@ impl<'a> Linker<'a> {
 
     fn read_imports(&mut self) {
         let files = self.files;
+        // 이름이 같은 것이 여럿이면 어느 것인지 모른다.
+        let mut headers: HashMap<&str, Vec<usize>> = HashMap::new();
+        for (i, f) in files.iter().enumerate() {
+            let name = f.path.rsplit('/').next().unwrap_or(&f.path);
+            if f.lang.imports == Imports::Include && name.contains(".h") {
+                headers.entry(name).or_default().push(i);
+            }
+        }
         let mut implicit: HashMap<(&str, &str, String, bool), Vec<usize>> = HashMap::new();
         for (i, f) in files.iter().enumerate() {
             let all = f.facts.libs.iter().enumerate().filter(|(_, l)| l.3);
@@ -1219,10 +1334,26 @@ impl<'a> Linker<'a> {
             }
             for (n, import) in f.facts.imports.iter().enumerate().chain(shared) {
                 let (path, found) = self.import_target(f, import);
+                // 설치하면서 옮긴 헤더(`src/api.h`를 `<lib/api.h>`로 넣는다).
+                let found = found.or_else(|| {
+                    let (_, name) = import.path.rsplit_once('/')?;
+                    let [h] = headers.get(name)?[..] else {
+                        return None;
+                    };
+                    let moved = Import {
+                        path: files[h].path.clone(),
+                        ..import.clone()
+                    };
+                    let uses = |r: &Ref| r.recv.is_none() && self.tells(h, &r.name);
+                    let same = h != i && f.facts.refs.iter().any(uses);
+                    self.import_target(f, &moved).1.filter(|_| same)
+                });
                 if import.open && f.lang.name == "csharp" {
                     usings.push(path);
                 }
                 let Some(t) = found else {
+                    self.outsiders[i] |=
+                        f.lang.imports == Imports::Include && !is_std_header(&import.path);
                     if import.nested {
                         inside.insert(n, None);
                     } else if let Some(local) =
@@ -1388,11 +1519,26 @@ impl<'a> Linker<'a> {
             .iter()
             .map(|o| o.iter().map(|o| (o.file, o.whole)).collect())
             .collect();
+        self.included = vec![Vec::new(); files.len()];
         for i in (0..files.len()).filter(|i| files[*i].lang.imports == Imports::Include) {
+            // 헤더와 짝이 되는 구현 파일은 넣은 것이 아니다.
+            for (x, _) in direct[i].iter().filter(|(x, whole)| *whole && *x != i) {
+                self.included[*x].push(i);
+            }
             let mut seen: HashSet<usize> = HashSet::from([i]);
             let mut queue: std::collections::VecDeque<(usize, bool)> =
                 direct[i].iter().copied().collect();
             let mut all = Vec::new();
+            // C++의 `a.inl`은 그것을 넣은 헤더의 한 조각이라 그 헤더에서 보이는 것이 모두 보인다.
+            let end = files[i].path.rsplit('.').next().unwrap_or("");
+            if matches!(end, "inl" | "ipp" | "tpp" | "tcc" | "txx" | "inc") {
+                let has = |g: &usize| direct[*g].iter().any(|(x, _)| *x == i);
+                // 여러 곳에 넣은 것은 넣는 곳마다 보이는 것이 다르다.
+                let mut by = (0..files.len()).filter(has);
+                if let (Some(g), None) = (by.next(), by.next()) {
+                    queue.push_back((g, true));
+                }
+            }
             while let Some((x, whole)) = queue.pop_front().filter(|_| all.len() < 400) {
                 if seen.insert(x) {
                     all.push(Open {
@@ -1410,6 +1556,13 @@ impl<'a> Linker<'a> {
             }
             self.open[i] = all;
         }
+    }
+
+    /// C 계열의 헤더 `h`가 이 이름의 함수나 매크로를 적었는가.
+    fn tells(&self, h: usize, name: &str) -> bool {
+        self.declares[h].contains(name)
+            || self.told[h].contains_key(name)
+            || self.tops[h].contains_key(&("", canon("c", name)))
     }
 
     /// import가 뜻하는 파일. Rust에서 `#[path = "x.rs"] mod m;`의 m은 그 파일이다.
@@ -1507,7 +1660,7 @@ impl<'a> Linker<'a> {
                 let r = &f.facts.refs[*c];
                 if r.recv.is_none() {
                     let one = Some((i, s.place, ty));
-                    self.told
+                    self.handed_types
                         .entry((&r.name, spot(r, *a), *at))
                         .and_modify(|old| *old = old.filter(|x| x.2 == ty))
                         .or_insert(one);
@@ -2331,7 +2484,18 @@ impl<'a> Linker<'a> {
             None => {}
         }
         self.names.borrow_mut().insert(key.clone(), None);
-        let found = self.name_at(f, place, name);
+        // C++의 `int a::B::f() {}`에서는 B를 적은 이름공간의 것도 보인다.
+        let found = match self.around(f, place, name) {
+            Some(ns) => self.name_at(f, ns, name),
+            None => self.name_at(f, self.ns(f, place), name),
+        };
+        let found = match found {
+            // 감싼 클래스 안의 이름은 바깥의 것보다 먼저다.
+            Found::Nothing if self.enclosed(f, place, name).is_none() => {
+                self.through_includers(f, self.ns(f, place), name)
+            }
+            found => found,
+        };
         // 메서드를 모으는 동안에는 타입 안의 것을 아직 모른다.
         if self.members.is_empty() {
             self.names.borrow_mut().remove(&key);
@@ -2341,11 +2505,150 @@ impl<'a> Linker<'a> {
         found
     }
 
-    fn name_at(&self, f: usize, place: usize, name: &str) -> Found {
-        let (ns, family) = (self.ns(f, place), self.family(f));
+    /// `all` 가운데 C 계열의 파일 `f`에서 보이는 것.
+    fn seen_from(&self, f: usize, all: Vec<DefId>) -> Vec<DefId> {
+        let sees = |d: &DefId| {
+            let mut open = self.open[f].iter().filter(|o| o.file == d.0);
+            d.0 == f || open.any(|o| o.whole || !self.def(*d).private)
+        };
+        let mut here: Vec<DefId> = all.iter().copied().filter(sees).collect();
+        here.extend(self.told(f, &all));
+        here
+    }
+
+    /// 여러 헤더에 나눠 적은 C++의 오버로드들. 고르는 일은 `select`가 한다. 오버로드가 아니면 `None`이다.
+    fn spread(&self, f: usize, all: &[DefId]) -> Option<Vec<DefId>> {
+        let apart = |d: &DefId| {
+            self.files[d.0].lang.name == "cpp"
+                && self.def(*d).kind == DefKind::Function
+                && self.def(*d).sign != self.def(all[0]).sign
+        };
+        if !all.iter().any(apart) {
+            return None;
+        }
+        let open = || self.open[f].iter().map(|o| o.file).chain([f]);
+        let far = all.iter().map(|d| d.0).filter(|g| !open().any(|o| o == *g));
+        let mut kept: Vec<DefId> = Vec::new();
+        for g in open().chain(far) {
+            for d in all.iter().filter(|d| d.0 == g) {
+                let again =
+                    |k: &DefId| k == d || k.0 != d.0 && self.def(*k).sign == self.def(*d).sign;
+                if !kept.iter().any(again) {
+                    kept.push(*d);
+                }
+            }
+        }
+        (kept.iter().all(|d| self.def(*d).kind == DefKind::Function)).then_some(kept)
+    }
+
+    /// C 계열의 헤더나 조각(`a.inc`)에서 쓰는 이름을 스스로 넣은 것에서 찾지 못하면, 그것을 넣은 파일에서 보이는 것이다.
+    /// 넣은 곳마다 다른 것이 보이면 어느 것인지 모른다.
+    fn through_includers(&self, f: usize, ns: &str, name: &str) -> Found {
+        // 이 파일이 저장소 밖의 헤더도 넣었으면 그 헤더의 이름일 수 있다.
+        let mut files = self.open[f].iter().map(|o| o.file).chain([f]);
+        // C의 헤더는 머리말에 선언한 것으로 찾는다. 조각(`#include "part.inc.c"`)만 넣은 쪽에서 찾는다.
+        let whole = self.files[f].lang.name == "cpp" || !self.files[f].path.ends_with(".h");
+        if !whole
+            || self.included[f].is_empty()
+            || in_libc(name)
+            || !self.by_name.contains_key(&("c", canon("c", name)))
+            || files.any(|g| self.outsiders[g])
+        {
+            return Found::Nothing;
+        }
+        let mut seen = HashSet::from([f]);
+        let mut queue: Vec<usize> = self.included[f].clone();
+        let mut hits: Vec<(Vec<DefId>, bool)> = Vec::new();
+        while let Some(g) = queue.pop() {
+            if !seen.insert(g) {
+                continue;
+            }
+            match self.name_at(g, ns, name) {
+                Found::Defs(all, sure) => {
+                    if !hits.iter().any(|h| h.0 == all) {
+                        hits.push((all, sure));
+                    }
+                }
+                Found::Nothing => queue.extend(&self.included[g]),
+                _ => return Found::Nothing,
+            }
+        }
+        match hits.len() {
+            0 => Found::Nothing,
+            1 => {
+                let (all, sure) = hits.remove(0);
+                Found::Defs(all, sure)
+            }
+            _ => {
+                let all: BTreeSet<DefId> = hits.into_iter().flat_map(|h| h.0).collect();
+                Found::Defs(all.into_iter().collect(), false)
+            }
+        }
+    }
+
+    /// `using namespace a;`로 이 파일에서 이름 없이 보이는 이름공간들. C++은 넣은 헤더에 적은 것도 보인다.
+    fn using(&self, f: usize, ns: &str) -> impl Iterator<Item = &'a str> {
+        let own = self.files[f].facts.using.iter();
+        let far = self.open[f].iter().map(|o| &self.files[o.file].facts);
+        // `namespace n { using namespace a; }`는 n의 안에서만 보인다.
+        let far = far.flat_map(|x| &x.shared_using);
+        let far = far.filter(move |(n, _)| prefixes(ns).any(|p| p == n));
+        own.chain(far.map(|(_, a)| a)).map(String::as_str)
+    }
+
+    /// C++에서 클래스 밖에 정의한 메서드의 클래스를 적은 이름공간. 그 자리의 이름공간보다 깊을 때만이다.
+    fn around(&self, f: usize, place: usize, name: &str) -> Option<&'a str> {
+        let Some(Own::Name(n)) = &self.files[f].facts.places[place].own else {
+            return None;
+        };
+        // 클래스의 이름 자체를 풀 때는 아직 모른다.
+        if self.files[f].lang.name != "cpp"
+            || self.members.is_empty()
+            || n.split(['.', ':', '<']).any(|s| s == name)
+        {
+            return None;
+        }
+        let ns = self.ns(f, place);
+        let (o, _) = self.owners(f, place).into_iter().next()?;
+        let Owner::Type(d) = o else { return None };
+        Some(self.ns(d.0, self.def(d).place)).filter(|x| x.len() > ns.len())
+    }
+
+    /// 포인터에 붙인 다른 이름이면 그것이 가리키는 타입의 글자(`const struct A*`).
+    fn pointer_alias(&self, f: usize, place: usize, ty: &str) -> Option<&'a str> {
+        if self.family(f) != "c" || ty.is_empty() {
+            return None;
+        }
+        let Found::Defs(all, _) = self.named(f, place, ty) else {
+            return None;
+        };
+        let text = self.def(*all.first()?).written.as_str();
+        let same = |d: &DefId| self.def(*d).kind == DefKind::Type && self.def(*d).written == text;
+        (text.ends_with('*') && all.iter().all(same)).then_some(text)
+    }
+
+    /// C 계열의 변수가 포인터인가. 포인터에 붙인 다른 이름으로 적은 것도 포인터다.
+    fn slot_points(&self, f: usize, i: usize) -> bool {
+        let s = &self.files[f].facts.slots[i];
+        let ty = s.ty.as_deref().unwrap_or("");
+        s.pointer
+            || self.files[f].lang.name == "cpp" && self.pointer_alias(f, s.place, ty).is_some()
+    }
+
+    fn name_at(&self, f: usize, ns: &str, name: &str) -> Found {
+        let family = self.family(f);
         for p in prefixes(ns) {
             let own = self.own(f, p, name);
             if !own.is_empty() {
+                // C++의 오버로드는 다른 헤더에 적은 같은 이름공간의 것까지 함께 보인다.
+                let free = |d: &DefId| self.def(*d).kind == DefKind::Function;
+                if self.files[f].lang.name == "cpp" && own.iter().all(free) {
+                    let key = (family, p.to_owned(), name.to_owned());
+                    let all = self.by_space.get(&key).cloned().unwrap_or_default();
+                    if let Some(all) = self.spread(f, &self.seen_from(f, all)) {
+                        return Found::Defs(all, true);
+                    }
+                }
                 return Found::Defs(own, true);
             }
             match self.bound_spaces[f].get(&(p, name)) {
@@ -2371,7 +2674,7 @@ impl<'a> Linker<'a> {
             "c" => {
                 let picks = facts.picks.iter().filter(|(_, n)| n == name);
                 let picks = picks.map(|(q, _)| q.as_str());
-                let using = facts.using.iter().map(String::as_str);
+                let using = self.using(f, ns);
                 let own = prefixes(ns).filter(|p| !p.is_empty());
                 let all = own.chain(picks).chain([""]).chain(using);
                 all.map(str::to_owned).collect()
@@ -2403,7 +2706,10 @@ impl<'a> Linker<'a> {
                 let key = (family, v.clone(), canon(family, name));
                 let mut all: Vec<DefId> = self.by_space.get(&key).cloned().unwrap_or_default();
                 // Ruby의 상수는 어디서나 같은 것이다. 나머지는 이 파일에서 보이는 것만이다.
-                let here: Vec<DefId> = all.iter().copied().filter(sees).collect();
+                let mut here: Vec<DefId> = all.iter().copied().filter(sees).collect();
+                if family == "c" {
+                    here.extend(self.told(f, &all));
+                }
                 if family != "ruby" || !here.is_empty() {
                     all = here;
                 }
@@ -2414,28 +2720,10 @@ impl<'a> Linker<'a> {
                 {
                     continue;
                 }
-                // C++의 오버로드는 여러 헤더에 나눠 적는다. 고르는 일은 `select`가 한다.
-                let apart = |d: &DefId| {
-                    self.files[d.0].lang.name == "cpp"
-                        && self.def(*d).kind == DefKind::Function
-                        && self.def(*d).sign != self.def(all[0]).sign
-                };
-                if family == "c" && all.iter().any(apart) {
-                    let mut kept: Vec<DefId> = Vec::new();
-                    let order = self.open[f].iter().map(|o| o.file).chain([f]);
-                    for g in order {
-                        for d in all.iter().filter(|d| d.0 == g) {
-                            let again = |k: &DefId| {
-                                k == d || k.0 != d.0 && self.def(*k).sign == self.def(*d).sign
-                            };
-                            if !kept.iter().any(again) {
-                                kept.push(*d);
-                            }
-                        }
-                    }
-                    if kept.iter().all(|d| self.def(*d).kind == DefKind::Function) {
-                        return Found::Defs(kept, true);
-                    }
+                if family == "c"
+                    && let Some(all) = self.spread(f, &all)
+                {
+                    return Found::Defs(all, true);
                 }
                 // C는 먼저 넣은 헤더의 것이다.
                 if family == "c"
@@ -2448,6 +2736,19 @@ impl<'a> Linker<'a> {
                 match self.pick(f, all) {
                     Found::Nothing => {}
                     found => return found,
+                }
+            }
+            // `using namespace a;`로 보이는 다른 헤더의 변수.
+            if self.files[f].lang.name == "cpp" {
+                let var = |v: &String| {
+                    self.open[f].iter().find_map(|o| {
+                        let i = *self.vars[o.file].get(name)?;
+                        let x = &self.files[o.file].facts;
+                        (x.places[x.var_place(i)].ns == *v).then_some(Found::Var(o.file, i))
+                    })
+                };
+                if let Some(found) = views.iter().filter(|v| !v.is_empty()).find_map(var) {
+                    return found;
                 }
             }
             // `class Env;`처럼 선언만 보이는 것. 이름공간까지 같은 정의는 프로그램에 하나뿐이다.
@@ -2790,6 +3091,28 @@ impl<'a> Linker<'a> {
 
     /// 이름공간 `space` 안의 이름.
     fn in_space(&self, f: usize, space: &str, name: &str) -> Found {
+        let found = self.in_space_only(f, space, name);
+        if !matches!(found, Found::Nothing) || self.files[f].lang.name != "cpp" {
+            return found;
+        }
+        // `namespace n { using namespace a; }`면 `n::f`가 a의 것이기도 하다.
+        let mut seen = vec![space.to_owned()];
+        let mut at = 0;
+        while at < seen.len() {
+            let files = self.open[f].iter().map(|o| o.file).chain([f]);
+            for (n, to) in files.flat_map(|g| &self.files[g].facts.shared_using) {
+                if *n == seen[at] && !seen.contains(to) {
+                    seen.push(to.clone());
+                }
+            }
+            at += 1;
+        }
+        let mut more = seen[1..].iter().map(|s| self.in_space_only(f, s, name));
+        more.find(|x| !matches!(x, Found::Nothing))
+            .unwrap_or(Found::Nothing)
+    }
+
+    fn in_space_only(&self, f: usize, space: &str, name: &str) -> Found {
         let family = self.family(f);
         // 파일 안에만 있는 이름공간(Rust의 `mod m { … }`, TypeScript의 `namespace`).
         if let Some((g, ns)) = space
@@ -2813,7 +3136,7 @@ impl<'a> Linker<'a> {
             .unwrap_or_default();
         all = self.spelled(name, all);
         if family == "c" {
-            let visible: Vec<DefId> = all
+            let mut visible: Vec<DefId> = all
                 .iter()
                 .copied()
                 .filter(|d| {
@@ -2823,6 +3146,11 @@ impl<'a> Linker<'a> {
                             .any(|o| o.file == d.0 && (o.whole || !self.def(*d).private))
                 })
                 .collect();
+            let told = self.told(f, &all);
+            if !told.is_empty() {
+                visible.extend(told);
+                return Found::Defs(visible, true);
+            }
             if visible.is_empty() {
                 // 이름공간 안의 변수.
                 let var = self.open[f]
@@ -2840,9 +3168,10 @@ impl<'a> Linker<'a> {
                     return v;
                 }
                 all.retain(|d| !self.def(*d).private);
-                // 선언만 보이고 정의는 다른 파일에 있다. 이름공간까지 같으니 하나뿐이면 그것이다.
+                // 선언만 보이고 정의는 다른 파일에 있다. 이름공간까지 적었으니 정의한 파일이 하나뿐이면 그것이다.
+                let one = !space.is_empty() && all.iter().all(|d| d.0 == all[0].0);
                 return match self.pick(f, all) {
-                    Found::Defs(d, _) => Found::Defs(d, false),
+                    Found::Defs(d, _) => Found::Defs(d, one),
                     found => found,
                 };
             }
@@ -2869,28 +3198,29 @@ impl<'a> Linker<'a> {
         }
     }
 
-    /// 앞부분이 이름공간인 경로인가. 남은 마디 수도 돌려준다.
-    fn space_of(
-        &self,
+    /// 앞부분이 이름공간인 경로인가. 남은 마디도 돌려준다. 다른 이름은 풀어서 본다.
+    fn space_of<'s>(
+        &'s self,
         f: usize,
         place: usize,
-        segs: &[&str],
+        segs: &[&'s str],
         absolute: bool,
-    ) -> Option<(String, usize)> {
+    ) -> Vec<(String, Vec<&'s str>)> {
         let family = self.family(f);
         if !matches!(family, "c" | "csharp" | "ruby" | "php" | "jvm") {
-            return None;
+            return Vec::new();
         }
         let facts = &self.files[f].facts;
-        // C++의 `namespace fs = a::b;`
-        let nick = segs
+        // C++의 `namespace fs = a::b;`. 조건(`#if`)마다 다르게 적기도 한다.
+        let nicks = segs
             .first()
-            .and_then(|s| facts.nicks.iter().find(|(a, _)| a == s));
-        let whole: Vec<&str> = match nick {
-            Some((_, of)) => of.split('.').chain(segs[1..].iter().copied()).collect(),
-            None => segs.to_vec(),
+            .map_or(Vec::new(), |s| self.nicks(f, self.ns(f, place), s));
+        let whole: Vec<Vec<&str>> = match nicks.is_empty() {
+            false => (nicks.iter())
+                .map(|of| of.split('.').chain(segs[1..].iter().copied()).collect())
+                .collect(),
+            true => vec![segs.to_vec()],
         };
-        let segs = whole.as_slice();
         let full = facts.full(self.ns(f, place));
         // Java 계열의 패키지 이름은 늘 전체를 적는다.
         let mut roots: Vec<&str> = if absolute || family == "jvm" {
@@ -2898,15 +3228,42 @@ impl<'a> Linker<'a> {
         } else {
             prefixes(&full).collect()
         };
-        roots.extend(facts.using.iter().map(String::as_str));
-        (1..=segs.len()).rev().find_map(|n| {
-            let path = segs[..n].join(".");
-            let hit = roots
-                .iter()
-                .map(|r| joined(r, &path))
-                .find(|s| self.spaces.contains(&(family, s.clone())))?;
-            Some((hit, segs.len() - n))
-        })
+        roots.extend(self.using(f, self.ns(f, place)));
+        let mut out = Vec::new();
+        for segs in whole {
+            out.extend((1..=segs.len()).rev().find_map(|n| {
+                let path = segs[..n].join(".");
+                let hit = roots
+                    .iter()
+                    .map(|r| joined(r, &path))
+                    .find(|s| self.spaces.contains(&(family, s.clone())))?;
+                Some((hit, segs[n..].to_vec()))
+            }));
+        }
+        out
+    }
+
+    /// C++에서 `namespace name = a::b;`로 붙인 이름이 뜻하는 이름공간. 넣은 헤더에 적은 것도 보인다.
+    fn nicks(&self, f: usize, ns: &str, name: &str) -> Vec<&'a str> {
+        let own = &self.files[f].facts.nicks;
+        let own = own.iter().filter(|(a, _)| a == name);
+        let own: Vec<&'a str> = own.map(|(_, of)| of.as_str()).take(1).collect();
+        if !own.is_empty() || self.files[f].lang.name != "cpp" {
+            return own;
+        }
+        prefixes(ns)
+            .map(|p| {
+                let full = joined(p, name);
+                let far = self.open[f].iter().map(|o| &self.files[o.file].facts);
+                let far = far.flat_map(|x| &x.shared_nicks);
+                let far: BTreeSet<&'a str> = far
+                    .filter(|(a, _)| *a == full)
+                    .map(|(_, of)| of.as_str())
+                    .collect();
+                far.into_iter().collect::<Vec<_>>()
+            })
+            .find(|all| !all.is_empty())
+            .unwrap_or_default()
     }
 
     // ─── 타입 이름 ───
@@ -3668,18 +4025,22 @@ impl<'a> Linker<'a> {
             }
         }
         match self.space_of(f, place, segs, absolute) {
-            Some((space, 0)) => Types {
-                spaces: [space].into(),
-                ..Types::default()
-            },
-            Some((space, left)) => {
-                let mut t = self.types_of(self.in_space(f, &space, segs[segs.len() - left]), "");
-                for s in &segs[segs.len() - left + 1..] {
-                    t.ours = t.ours.iter().flat_map(|d| self.inner(*d, s)).collect();
+            all if all.is_empty() => Types::foreign(),
+            all => {
+                let mut out = Types::default();
+                for (space, left) in all {
+                    let Some((first, rest)) = left.split_first() else {
+                        out.spaces.insert(space);
+                        continue;
+                    };
+                    let mut t = self.types_of(self.in_space(f, &space, first), "");
+                    for s in rest {
+                        t.ours = t.ours.iter().flat_map(|d| self.inner(*d, s)).collect();
+                    }
+                    out.merge(t);
                 }
-                t
+                out
             }
-            None => Types::foreign(),
         }
     }
 
@@ -4281,7 +4642,27 @@ impl<'a> Linker<'a> {
                         ..Outcome::default()
                     }
                 }
-                (None, _) if r.lit => self.makes(f, r, &r.name, depth),
+                (None, RefKind::Call) if self.is_generic(f, r) => Outcome::default(),
+                // `A() : name(1) {}`의 name은 필드다. 이름이 같은 바깥의 타입이 아니다.
+                (None, _)
+                    if r.lit
+                        && self.files[f].lang.name == "cpp"
+                        && self.field_made(f, r).is_none()
+                        && self.own_place(f, r.place, &r.name).is_some()
+                        && !self.is_base(f, r) =>
+                {
+                    Outcome {
+                        foreign: true,
+                        ..Outcome::default()
+                    }
+                }
+                (None, _) if r.lit => match self.field_made(f, r) {
+                    Some(t) => {
+                        let made = Found::Defs(t.ours.into_iter().collect(), !t.guessed);
+                        self.call_found(f, made, r, depth, &Seen::default())
+                    }
+                    None => self.makes(f, r, &r.name, depth),
+                },
                 (Some(Expr::Path(p)), _) if r.lit => {
                     let sep = if self.family(f) == "go" { "." } else { "::" };
                     let path = p.trim_end_matches("::");
@@ -5483,6 +5864,51 @@ impl<'a> Linker<'a> {
         })
     }
 
+    /// C++의 `A() : b(1) {}`에서 필드 b에 만드는 우리 타입. 포인터와 참조는 만들지 않는다.
+    fn field_made(&self, f: usize, r: &Ref) -> Option<Types> {
+        if self.files[f].lang.name != "cpp" {
+            return None;
+        }
+        let (g, i, sure) = self.own_place(f, r.place, &r.name)?;
+        let x = &self.files[g].facts.fields[i];
+        let plain = !x.written.is_empty() && !x.written.ends_with(['*', '&']);
+        let mut t =
+            Some(self.field_type(g, i, 1)).filter(|t| plain && !t.unknown && !t.ours.is_empty())?;
+        // 필드와 이름이 같은 타입을 만드는 것일 수도 있다.
+        let ty = |d: &DefId| self.def(*d).kind.holds_methods();
+        if matches!(self.named(f, r.place, &r.name), Found::Defs(all, _) if all.iter().any(ty)) {
+            return None;
+        }
+        t.guessed |= !sure;
+        Some(t)
+    }
+
+    /// C++의 `T(1)`에서 T가 감싼 템플릿의 형 매개변수인가. 무엇을 만드는지는 부르는 쪽이 정한다.
+    fn is_generic(&self, f: usize, r: &Ref) -> bool {
+        self.files[f].lang.name == "cpp"
+            && (r
+                .from
+                .is_some_and(|d| self.def((f, d)).generics.contains(&r.name))
+                || self.type_param(f, r.place, &r.name).is_some())
+    }
+
+    /// 부른 이름이 자기나 상속한 타입의 이름인가.
+    fn is_base(&self, f: usize, r: &Ref) -> bool {
+        let me = self.myself(f, r.place).ours;
+        me.iter().any(|d| {
+            let line = self.line(self.main(d));
+            self.def(*d).name == r.name || line.iter().any(|(u, _)| self.def(*u).name == r.name)
+        })
+    }
+
+    /// 앞에 아무것도 없이 적은 이름이 뜻하는 자기 필드.
+    fn own_place(&self, f: usize, place: usize, name: &str) -> Option<(usize, usize, bool)> {
+        let me = self.myself(f, place);
+        let mut all = me.ours.iter().map(|d| Owner::Type(self.main(d)));
+        let (g, i, sure) = all.find_map(|o| self.field_at(&o, name))?;
+        Some((g, i, sure && !me.guessed))
+    }
+
     /// 앞에 아무것도 없이 부른 확장 함수는 `this`에 부른 것이다. 이름이 같은 것 가운데 `this`의 타입에 덧붙인 것만 남긴다.
     fn added_to_self(
         &self,
@@ -5863,6 +6289,23 @@ impl<'a> Linker<'a> {
                 };
             }
         }
+        // C++의 `p->f()`와 `(*p).f()`는 p가 포인터가 아니면 그 클래스의 연산자가 내놓은 것에 부른다.
+        // 포인터인지 모르면 그 클래스에 없는 이름일 때만 그렇다.
+        let star = match &r.recv {
+            Some(Expr::Field(x, op)) if op == "*" => Some((&**x, "operator*")),
+            Some(x) if r.arrow => Some((x, "operator->")),
+            _ => None,
+        };
+        let through = star
+            .filter(|_| self.files[f].lang.name == "cpp" && depth < MAX_DEPTH)
+            .and_then(|(x, op)| Some((self.pointed(&t, op, depth + 1)?, self.points(f, x, 0))));
+        if let Some((to, Some(false))) = &through {
+            let mut o = self.on_ours(f, r, to, depth);
+            if !o.targets.is_empty() {
+                o.recv = to.clone();
+                return o;
+            }
+        }
         let mut o = self.on_ours(f, r, &t, depth);
         // 받은 것 가운데 하나만 이 이름을 가졌을 때만 그것이다. 모든 값에 있는 이름으로는 가리지 못한다.
         // 덧붙인 함수에도 있는 이름이면 받은 것을 감싼 밖의 타입에 부른 것일 수 있다.
@@ -5886,6 +6329,15 @@ impl<'a> Linker<'a> {
                 let all = std::mem::take(&mut o.targets);
                 let top = |a: &&DefId| all.iter().all(|b| *a == b || up(a, b));
                 o.targets.extend(all.iter().find(top));
+            }
+        }
+        if o.targets.is_empty()
+            && let Some((to, None)) = &through
+        {
+            o = self.on_ours(f, r, to, depth);
+            if !o.targets.is_empty() {
+                o.recv = to.clone();
+                return o;
             }
         }
         // 밖의 타입이 감싼 것(`Option<T>`)의 메서드는 안의 것이 아니다. 안의 것에 바로 닿는 것만 본다.
@@ -6515,6 +6967,18 @@ impl<'a> Linker<'a> {
                 ..Outcome::default()
             };
         }
+        // 이름이 같은 함수가 다른 프로그램에도 있으면, 같은 머리말을 넣고 정의한 것이다.
+        let all = match seen(&all) {
+            true => {
+                let same: Vec<DefId> = all
+                    .iter()
+                    .copied()
+                    .filter(|d| self.shares(f, &r.name, d.0))
+                    .collect();
+                if same.is_empty() { all } else { same }
+            }
+            false => all,
+        };
         let Some(near) = self.nearest(f, &all) else {
             return Outcome::default();
         };
@@ -6538,6 +7002,13 @@ impl<'a> Linker<'a> {
             targets,
             ..Outcome::default()
         }
+    }
+
+    /// C 계열의 `f`에서 보이는, `name`을 선언한 머리말을 `g`도 넣었는가.
+    fn shares(&self, f: usize, name: &str, g: usize) -> bool {
+        let tells = |x: usize| self.declares[x].contains(name) || self.told[x].contains_key(name);
+        let mut heads = self.open[f].iter().map(|o| o.file).filter(|x| tells(*x));
+        heads.any(|x| x == g || self.open[g].iter().any(|o| o.file == x))
     }
 
     /// 폴더가 가장 가까운 파일의 것. 거리가 같은 파일이 여럿이면 `None`.
@@ -6760,6 +7231,49 @@ impl<'a> Linker<'a> {
             let args: Vec<&str> = r.given.iter().map(String::as_str).collect();
             let some = self.specialized(f, r.place, all.into_iter().collect(), &args);
             all = some.into_iter().collect();
+        }
+        // C++의 `f<int>(x)`는 그 형 인자에 맞춘 특수화를, 없으면 원래 템플릿을 부른다.
+        if !types && lang.name == "cpp" && !r.given.is_empty() {
+            let given = format!("<{}", r.given.join(","));
+            let only = |d: &DefId| self.def(*d).only.as_str();
+            // 뒤의 형 인자는 넘긴 값에서 정해지므로 적지 않기도 한다.
+            let rest = |d: &DefId| only(d).strip_prefix(given.as_str()).map(str::to_owned);
+            if all.iter().any(|d| rest(d).as_deref() == Some(">")) {
+                all.retain(|d| rest(d).as_deref() == Some(">"));
+            } else if all
+                .iter()
+                .any(|d| rest(d).is_some_and(|r| r.starts_with(',')))
+            {
+                all.retain(|d| only(d).is_empty() || rest(d).is_some_and(|r| r.starts_with(',')));
+            } else if all.iter().any(|d| only(d).is_empty()) {
+                all.retain(|d| only(d).is_empty());
+            } else {
+                return (all, false);
+            }
+        }
+        // 형 인자를 적지 않으면 원래 템플릿 가운데서 고르고, 넘긴 타입이 꼭 맞는 특수화가 있으면 그것이 불린다.
+        if !types && lang.name == "cpp" && r.given.is_empty() {
+            let (special, plain): (Vec<DefId>, Vec<DefId>) =
+                all.iter().partition(|d| !self.def(**d).only.is_empty());
+            if !special.is_empty() && !plain.is_empty() {
+                let args: Vec<Types> = (r.args.iter())
+                    .map(|a| self.shallow(f, r.place, &a.value))
+                    .collect();
+                let fits = |d: &DefId| {
+                    args.iter().enumerate().all(|(i, a)| {
+                        let to = self.param_for(self.def(*d), d.0, r, i, on_type);
+                        let to = to.and_then(|p| self.takes_type(*d, p));
+                        !a.guessed && to.is_some_and(|to| self.exact(false, &to, a))
+                    })
+                };
+                let hit: Vec<DefId> = special.into_iter().filter(fits).collect();
+                let template = plain.iter().all(|d| !self.def(*d).generics.is_empty());
+                all = if template && hit.len() == 1 && !args.is_empty() {
+                    hit
+                } else {
+                    plain
+                };
+            }
         }
         if types && lang.name != "kotlin" {
             all = all
@@ -6986,14 +7500,45 @@ impl<'a> Linker<'a> {
             }
         }
         // C 계열의 포인터와 값.
-        if all.len() > 1 && lang.family == "c" {
+        // 꼭 맞는 것이 없으면 C++의 `template <class I> f(I first)`가 포인터도 받는다.
+        // C++의 함수 이름을 넘기면 `R (*)(A...)`가 `F&&`보다 더 좁게 받아 이긴다.
+        if all.len() > 1 && self.files[f].lang.name == "cpp" {
+            for i in 0..n {
+                let Expr::Path(name) = &r.args[i].value else {
+                    continue;
+                };
+                let free = |d: &DefId| self.def(*d).kind == DefKind::Function;
+                if !matches!(self.named(f, r.place, name), Found::Defs(x, _) if x.iter().all(free))
+                {
+                    continue;
+                }
+                let takes: Vec<DefId> = (all.iter().copied())
+                    .filter(|d| {
+                        let def = self.def(*d);
+                        let p = self.param_for(def, d.0, r, i, on_type);
+                        let at = p.and_then(|p| def.params.iter().position(|x| *x == p));
+                        at.is_some_and(|a| {
+                            def.sign[def.sign.len() - def.params.len() + a].contains("(*)")
+                        })
+                    })
+                    .collect();
+                if !takes.is_empty() {
+                    all = takes;
+                }
+            }
+        }
+        for free in [false, true] {
+            if all.len() < 2 || lang.family != "c" || free && self.files[f].lang.name != "cpp" {
+                break;
+            }
+            let before = all.len();
             all = keep(all, &|d| {
                 (0..n).all(|i| {
                     let slots = &self.files[f].facts.slots;
                     let points = r.args[i].points;
                     let have = match &r.args[i].value {
                         Expr::Slot(s, rest) if rest.is_empty() && slots[*s].ty.is_some() => {
-                            i8::from(slots[*s].pointer) + points > 0
+                            i8::from(self.slot_points(f, *s)) + points > 0
                         }
                         Expr::Type(_) => points > 0,
                         // `"…"`는 포인터이고, 문자열 클래스로도 바뀌지만 수는 되지 않는다.
@@ -7018,13 +7563,26 @@ impl<'a> Linker<'a> {
                         },
                     };
                     let p = self.param_for(self.def(*d), d.0, r, i, on_type);
-                    p.is_none_or(|p| self.files[d.0].facts.slots[p].pointer == have)
+                    p.is_none_or(|p| {
+                        let s = &self.files[d.0].facts.slots[p];
+                        let any = |t: &str| self.def(*d).generics.iter().any(|g| g == t);
+                        let ty = s.ty.as_deref().unwrap_or("").trim_start_matches('\'');
+                        let pointer = self.slot_points(d.0, p);
+                        let to = self.files[f].lang.name == "cpp" && have && pointer;
+                        pointer == have && (!to || self.points_to(f, r, i, *d, p))
+                            || free && have && any(ty)
+                    })
                 })
             });
+            if all.len() < before {
+                break;
+            }
         }
         if all.len() > 1 && self.files[f].lang.name == "cpp" {
             all = self.by_reference(f, all, r, on_type);
         }
+        // C++에서 조건(`enable_if`)이 참인지 모르는 것들. 받을 수 있는 다른 것을 제치고 남으면 확실하지 않다.
+        let mut doubtful: (usize, Vec<DefId>) = (0, Vec::new());
         let mut one = true;
         let mut args_known = true;
         let mut loose = false;
@@ -7043,9 +7601,20 @@ impl<'a> Linker<'a> {
                     v => self.shallow(f, r.place, v),
                 })
                 .collect();
-            args_known = args
-                .iter()
-                .all(|a| !a.unknown && !a.guessed && *a != Types::default());
+            // C++의 후보들이 똑같이 받는 자리에 넘긴 것은 몰라도 무엇을 고를지 바꾸지 않는다.
+            let alike = |i: usize| {
+                let sign = |d: &DefId| {
+                    let def = self.def(*d);
+                    let own = &def.sign[def.sign.len() - def.params.len()..];
+                    own.get(i).filter(|_| !def.variadic)
+                };
+                let first = sign(&all[0]);
+                self.files[f].lang.name == "cpp"
+                    && first.is_some()
+                    && all.iter().all(|d| sign(d) == first)
+            };
+            args_known = (args.iter().enumerate())
+                .all(|(i, a)| !a.unknown && !a.guessed && *a != Types::default() || alike(i));
             // C#의 람다가 값을 돌려주는가.
             hands = (r.args.iter())
                 .map(|a| match a.gives[..] {
@@ -7062,6 +7631,9 @@ impl<'a> Linker<'a> {
                 .collect();
             if lang.name == "csharp" {
                 all = keep(all, &|d| self.allows(*d, r, &args));
+            }
+            if lang.name == "cpp" {
+                all = keep(all, &|d| self.enabled(f, *d, r, &args) != Some(false));
             }
             all = keep(all, &|d| {
                 (0..n).all(|i| {
@@ -7163,6 +7735,18 @@ impl<'a> Linker<'a> {
                     })
                 })
             });
+            if lang.name == "cpp" && all.len() > 1 {
+                let unsure = |d: &&DefId| self.enabled(f, **d, r, &args).is_none();
+                doubtful = (all.len(), all.iter().filter(unsure).copied().collect());
+                // 생성자를 불러 바꾸지 않고 받는 것이 이긴다.
+                all = keep(all, &|d| {
+                    !(0..n).any(|i| {
+                        let p = self.param_for(self.def(*d), d.0, r, i, on_type);
+                        let to = p.and_then(|p| self.takes_type(*d, p));
+                        to.is_some_and(|t| self.turns(&t, &args[i]))
+                    })
+                });
+            }
             let before = all.len();
             let mut cut = false;
             // Java는 가변 인자가 아닌 것 가운데 받을 수 있는 것이 있으면 거기서 고른다.
@@ -7231,10 +7815,32 @@ impl<'a> Linker<'a> {
                                 && a != b
                                 && !text(&to)
                             {
-                                return 1;
+                                return 2;
                             }
                             if self.exact(lang.name == "rust", &to, whole.unwrap_or(&args[*i])) {
-                                return 3;
+                                return 6;
+                            }
+                            // C++의 `T`는 넘긴 타입 그대로가 된다. 똑같은 타입을 적은 것 다음이고 바꿔 받는 것보다 먼저다.
+                            // 조건(`enable_if`)이 붙었으면 그것이 참이어야 한다.
+                            let first = def.sign.len() - def.params.len();
+                            let at = p.and_then(|p| def.params.iter().position(|x| *x == p));
+                            if lang.name == "cpp"
+                                && !args[*i].unknown
+                                && self.enabled(f, *d, r, &args) == Some(true)
+                                && at.is_some_and(|a| {
+                                    let s = def.sign[first + a].trim_end_matches('&');
+                                    let s = s.strip_prefix("const").unwrap_or(s);
+                                    def.generics.iter().any(|g| g == s)
+                                })
+                            {
+                                return 5;
+                            }
+                            // C++의 열거형은 `int`로 바꾸는 것이 다른 수로 바꾸는 것보다 먼저다.
+                            if lang.family == "c"
+                                && to.ours.is_empty()
+                                && let Some(first) = self.promoted(&args[*i])
+                            {
+                                return 2 + 2 * usize::from(to.names.contains(first));
                             }
                             // `List`를 `Iterable`에 넘기는 것처럼 표준 타입의 상위다.
                             let over = |a: &Types, b: &Types| {
@@ -7242,17 +7848,15 @@ impl<'a> Linker<'a> {
                                     .any(|n| b.names.contains(*n))
                             };
                             if args[*i].ours.is_empty() && over(&args[*i], &to) {
-                                return 2;
+                                return 4;
                             }
                             // C#의 `T`는 넘긴 것과 똑같은 타입이 되어 `object`나 넓은 수보다 꼭 맞는다.
                             // `where T : I`가 있으면 칸의 타입에는 I가 적혀 있다.
-                            let first = def.sign.len() - def.params.len();
-                            let at = p.and_then(|p| def.params.iter().position(|x| *x == p));
                             let written = at.map(|a| def.sign[first + a].trim_end_matches('?'));
                             if lang.name == "csharp"
                                 && written.is_some_and(|w| def.generics.iter().any(|g| g == w))
                             {
-                                return 2;
+                                return 4;
                             }
                             // `int`를 `Number`에 넘기는 것처럼 갈래만 같다. 글자 하나는 수가 아니다.
                             let class = |t: &Types| t.names.iter().find_map(|n| prim(n));
@@ -7264,7 +7868,7 @@ impl<'a> Linker<'a> {
                             let alike = class(&to).is_some()
                                 && class(&to) == class(&args[*i])
                                 && letter(&to) == letter(&args[*i]);
-                            usize::from(alike) + usize::from(alike && lang.name == "java")
+                            2 * (usize::from(alike) + usize::from(alike && lang.name == "java"))
                         })
                     };
                     (0..n).map(|i| hit(&i)).sum::<usize>()
@@ -7272,10 +7876,7 @@ impl<'a> Linker<'a> {
                 let best = all.iter().map(exact).max().unwrap_or(0);
                 let before = all.len();
                 all.retain(|d| exact(d) == best);
-                one = all.len() == before
-                    || args
-                        .iter()
-                        .all(|a| !a.unknown && !a.guessed && *a != Types::default());
+                one = all.len() == before || args_known;
             }
             // 가변 인자를 빼고 골랐는데 남은 것에 넣을 수 있는지 모르면 확실하지 않다.
             let told = |d: &DefId| {
@@ -7413,6 +8014,7 @@ impl<'a> Linker<'a> {
             };
             one &= alike || r.args.iter().all(told);
         }
+        one &= all.len() >= doubtful.0 || !all.iter().any(|d| doubtful.1.contains(d));
         // 매개변수까지 같으면 조건에 따라 골라 쓰는 한 함수다.
         let shape = |d: &DefId| (self.def(*d).types, &self.def(*d).sign, only(d));
         if all.len() < 2 || all.iter().all(|d| shape(d) == shape(&all[0])) {
@@ -7445,7 +8047,17 @@ impl<'a> Linker<'a> {
         match e {
             Expr::Slot(i, rest) if rest.is_empty() => {
                 let s = &self.files[f].facts.slots[*i];
-                s.ty.is_some().then_some(s.pointer)
+                s.ty.is_some().then(|| self.slot_points(f, *i))
+            }
+            // `x.ps`, `this->ps`
+            Expr::Slot(i, rest) => {
+                let (head, last) = rest.rsplit_once('.').unwrap_or(("", rest));
+                let t = self.eval(f, 0, &Expr::Slot(*i, head.to_owned()), 1);
+                let of = t.ours.first().filter(|_| t.ours.len() == 1)?;
+                let (g, i, _) = self.field_at(&Owner::Type(self.main(of)), last)?;
+                let x = &self.files[g].facts.fields[i];
+                let array = x.ty.as_deref().is_some_and(|t| t.starts_with("[]"));
+                star(&x.written).filter(|_| !array)
             }
             Expr::Item(x) => match &**x {
                 Expr::Slot(i, rest) if rest.is_empty() => {
@@ -7476,8 +8088,79 @@ impl<'a> Linker<'a> {
                 all.all(|e| self.points(f, e, depth + 1) == Some(first))
                     .then_some(first)
             }
+            // 표준 C의 `FILE*`
+            Expr::Path(p) => {
+                let p = p.strip_prefix("std::").unwrap_or(p);
+                matches!(p, "stdin" | "stdout" | "stderr").then_some(true)
+            }
+            // `p + 1`
+            Expr::Field(x, op) if op == "+()" => self.points(f, x, depth + 1).filter(|p| *p),
+            // `a == b`
+            Expr::Field(_, op) if op.ends_with("=()") || matches!(&**op, "<()" | ">()") => {
+                Some(false)
+            }
             _ => None,
         }
+    }
+
+    /// 포인터로 넘긴 `i`째 인자를 포인터 매개변수 `p`에 넣을 수 있는가. 가리키는 타입이 다르면 넣지 못한다.
+    fn points_to(&self, f: usize, r: &Ref, i: usize, d: DefId, p: usize) -> bool {
+        // 배열은 첫 원소의 포인터가 된다.
+        let first = |t: Types| match &t.inner {
+            Some(x) if t.names.contains("[]") => Types::clone(x),
+            _ => t,
+        };
+        let of = first(self.shallow(f, r.place, &r.args[i].value));
+        let Some(to) = self.takes_type(d, p).map(first) else {
+            return true;
+        };
+        let vague = |t: &Types| t.unknown || t.guessed || *t == Types::default();
+        let number = |t: &Types| t.names.iter().any(|n| prim(n).is_some());
+        if vague(&of) || vague(&to) || to.names.contains("void") {
+            return true;
+        }
+        match (of.ours.is_empty(), to.ours.is_empty()) {
+            (false, false) => self.fits("c", &to, &of) != Some(false),
+            (false, true) => !number(&to),
+            (true, false) => !number(&of),
+            (true, true) => !number(&of) || !number(&to) || self.exact(false, &to, &of),
+        }
+    }
+
+    /// C++의 `enum`(`enum class`가 아닌 것)의 값이 먼저 바뀌는 수 타입.
+    fn promoted(&self, t: &Types) -> Option<&'a str> {
+        // 작은 정수는 `int`로, `float`는 `double`로 바꾸는 것이 먼저다.
+        if t.ours.is_empty() && t.names.len() == 1 {
+            return match t.names.first()?.as_str() {
+                "#b" | "bool" | "char" | "signedchar" | "unsignedchar" | "short"
+                | "unsignedshort" | "int8_t" | "uint8_t" | "int16_t" | "uint16_t" => Some("int"),
+                "float" => Some("double"),
+                _ => None,
+            };
+        }
+        let mut to = None;
+        for d in &t.ours {
+            let def = self.def(*d);
+            if !matches!(def.kind, DefKind::Enum | DefKind::Type) {
+                return None;
+            }
+            let mut all = self.files[d.0].facts.fields.iter();
+            let one = all.find(|x| {
+                x.place == def.place
+                    && x.ty.as_ref() == Some(&def.name)
+                    && x.written.starts_with("enum")
+            })?;
+            let base = match one.written.trim_start_matches("enum").trim() {
+                "" | "char" | "short" | "signed char" | "unsigned char" | "unsigned short" => "int",
+                b if b.contains("int8") || b.contains("int16") => "int",
+                b => b,
+            };
+            if to.is_some_and(|t| t != base) {
+                return None;
+            }
+            to = Some(base);
+        }
+        to
     }
 
     /// C의 매크로가 받은 것을 그대로 내놓으면 그 받은 것.
@@ -7519,7 +8202,11 @@ impl<'a> Linker<'a> {
             Expr::Path(p) if p == "self" => me(),
             Expr::Slot(i, rest) if rest.is_empty() => {
                 let s = &facts.slots[*i];
+                let ty = s.ty.as_deref().unwrap_or("");
+                let alias = self.pointer_alias(f, s.place, ty);
                 match &s.values[..] {
+                    // `Ref`가 `A*`면 `const Ref`로 가리키는 것은 바꿀 수 있다.
+                    _ if alias.is_some() => pointee_const(alias?)?,
                     _ if s.fixed => Some(true),
                     _ if s.ty.is_some() => Some(false),
                     [v] => self.frozen(f, r, v, depth + 1),
@@ -7577,6 +8264,9 @@ impl<'a> Linker<'a> {
                 }
                 // 서명은 빈칸을 빼고 적는다(`constA&`, `Aconst&`).
                 let ty = self.files[d.0].facts.slots[p].ty.as_deref().unwrap_or("");
+                if let Some(text) = self.pointer_alias(d.0, def.inside, ty) {
+                    return Some((text.to_owned(), self.takes_type(*d, p)?));
+                }
                 let head = sign
                     .strip_prefix("const")
                     .filter(|_| !ty.starts_with("const"));
@@ -7586,6 +8276,11 @@ impl<'a> Linker<'a> {
                     .replace("const*", " const*");
                 Some((sign, self.takes_type(*d, p)?))
             };
+            if let Some(keep) = self.by_category(f, &all, r, i) {
+                let mut keep = keep.into_iter();
+                all.retain(|_| keep.next() == Some(true));
+                continue;
+            }
             let to: Option<Vec<(String, Types)>> = all.iter().map(takes).collect();
             let Some(to) = to else { continue };
             let known = |t: &Types| t.has_ours() || t.names.len() == 1;
@@ -7646,6 +8341,160 @@ impl<'a> Linker<'a> {
             }
         }
         all
+    }
+
+    /// C++의 `Box<T>&`와 `Box<T>&&`처럼 형 매개변수를 담은 같은 타입을 받는 것 가운데, 이름을 적은 값은 앞의 것이 받는다.
+    /// `T&&`는 무엇이든 받으므로 보지 않는다.
+    fn by_category(&self, f: usize, all: &[DefId], r: &Ref, i: usize) -> Option<Vec<bool>> {
+        if self.files[f].lang.name != "cpp" || all.len() < 2 {
+            return None;
+        }
+        let Expr::Slot(slot, rest) = &r.args[i].value else {
+            return None;
+        };
+        let signs: Vec<&str> = all
+            .iter()
+            .map(|d| {
+                let def = self.def(*d);
+                let p = self.param_for(def, d.0, r, i, false)?;
+                let at = def.params.iter().position(|x| *x == p)?;
+                let sign = &def.sign[def.sign.len() - def.params.len() + at];
+                let free = def.generics.iter().any(|g| hands::mentions(sign, g));
+                (free && sign.contains('<')).then_some(sign.as_str())
+            })
+            .collect::<Option<_>>()?;
+        let base = |s: &str| {
+            let s = s.trim_end_matches('&');
+            s.strip_prefix("const").unwrap_or(s).to_owned()
+        };
+        let temp = |s: &str| s.ends_with("&&");
+        let plain = |s: &str| s.ends_with('&') && !temp(s);
+        if !signs.iter().all(|s| temp(s) || plain(s))
+            || signs.iter().all(|s| temp(s) == temp(signs[0]))
+            || signs.iter().any(|s| base(s) != base(signs[0]))
+        {
+            return None;
+        }
+        // 형 인자를 적어 부르면 타입이 달라 새로 만든 것을 넘길 수 있다(`forward<A>(b)`).
+        let given = r.given.first();
+        let ty = self.files[f].facts.slots[*slot].ty.as_deref();
+        let same = given.zip(ty).is_some_and(|(g, t)| {
+            rest.is_empty() && g.trim_end_matches('&') == t.trim_start_matches('\'')
+        });
+        (same || r.types == 0).then(|| signs.iter().map(|s| plain(s)).collect())
+    }
+
+    /// C++의 `enable_if`가 이 인자들에서 참인가. 조건이 없으면 참이고, 정할 수 없으면 `None`이다.
+    fn enabled(&self, f: usize, d: DefId, r: &Ref, args: &[Types]) -> Option<bool> {
+        let def = self.def(d);
+        let first = def.sign.len() - def.params.len();
+        let back: String = def.written.split_whitespace().collect();
+        let texts = || def.sign.iter().chain([&back, &def.wants]);
+        let all: Vec<&str> = texts().flat_map(|t| traits::needs(t)).collect();
+        if all.is_empty() {
+            let free = def.wants.is_empty()
+                && def.sign[..first]
+                    .iter()
+                    .all(|s| matches!(s.as_str(), "const" | "explicit"));
+            return free.then_some(true);
+        }
+        let ty = |t: &str| {
+            let (i, a) = args.iter().enumerate().find(|(i, _)| {
+                let p = self.param_for(def, d.0, r, *i, false);
+                let at = p.and_then(|p| def.params.iter().position(|x| *x == p));
+                at.is_some_and(|a| {
+                    let s = def.sign[first + a].trim_end_matches('&');
+                    s.strip_prefix("const").unwrap_or(s) == t
+                })
+            })?;
+            let value = &r.args[i];
+            // `"a"`는 배열이고, 값으로 받으면 포인터가 된다.
+            if let Expr::Lit(Lit::Str) = value.value {
+                let p = self.param_for(def, d.0, r, i, false)?;
+                let at = def.params.iter().position(|x| *x == p)?;
+                let kind = match def.sign[first + at].ends_with('&') {
+                    true => traits::Kind::Array,
+                    false => traits::Kind::Pointer,
+                };
+                return Some((kind, String::new()));
+            }
+            if value.points > 0
+                || value.points == 0 && self.points(f, &value.value, 0) == Some(true)
+            {
+                return Some((traits::Kind::Pointer, String::new()));
+            }
+            self.trait_kind(a)
+        };
+        let all: Vec<Option<bool>> = all
+            .iter()
+            .map(|c| traits::holds(c, &ty, &|name, kind| self.detects(d, name, kind)))
+            .collect();
+        if all.contains(&Some(false)) {
+            return Some(false);
+        }
+        all.iter().all(Option::is_some).then_some(true)
+    }
+
+    /// 우리 코드에 적은 조건이 이 갈래의 타입에서 참인가. `struct has_x : false_type`과
+    /// `struct has_x<T, void_t<decltype(T::x())>> : true_type`이면, 클래스가 아닌 T에는 `T::x`가 없어 거짓이다.
+    fn detects(&self, d: DefId, name: &str, kind: traits::Kind) -> Option<bool> {
+        use traits::Kind;
+        if matches!(kind, Kind::Class | Kind::Enum) {
+            return None;
+        }
+        let path: Vec<&str> = name.split("::").collect();
+        let first = self.type_place(d.0, self.def(d).inside, &path, false, name);
+        let one = *first.ours.first()?;
+        let of = self.def(one);
+        let (g, facts) = (one.0, &self.files[one.0].facts);
+        let same = |x: &Def| x.name == of.name && x.place == of.place && x.kind.holds_methods();
+        let all = (0..facts.defs.len()).filter(|i| same(&facts.defs[*i]));
+        let (main, special): (Vec<usize>, Vec<usize>) =
+            all.partition(|i| self.def((g, *i)).only.is_empty());
+        let inside = |i: usize| facts.refs.iter().filter(move |r| r.from == Some(i));
+        let no = main
+            .iter()
+            .any(|i| inside(*i).any(|r| r.kind == RefKind::Extends && r.name == "false_type"));
+        let asks = |i: &usize| {
+            let own = &self.def((g, *i)).generics;
+            inside(*i).any(|r| match &r.recv {
+                Some(Expr::Path(p)) => own.iter().any(|t| p.strip_suffix("::") == Some(t)),
+                _ => false,
+            })
+        };
+        (no && !special.is_empty() && special.iter().all(asks)).then_some(false)
+    }
+
+    /// `<type_traits>`가 가르는 갈래와 이름.
+    fn trait_kind(&self, t: &Types) -> Option<(traits::Kind, String)> {
+        use traits::Kind;
+        if t.unknown || t.guessed {
+            return None;
+        }
+        if !t.ours.is_empty() {
+            let is = |k: fn(DefKind) -> bool| t.ours.iter().all(|d| k(self.def(*d).kind));
+            return if is(|k| k == DefKind::Enum) {
+                Some((Kind::Enum, String::new()))
+            } else if is(|k| matches!(k, DefKind::Class | DefKind::Struct)) {
+                Some((Kind::Class, String::new()))
+            } else {
+                None
+            };
+        }
+        let name = t.names.first().filter(|_| t.names.len() == 1)?;
+        let long = ["ptrdiff_t", "intptr_t", "ssize_t", "intmax_t"];
+        if long.contains(&name.as_str()) {
+            return Some((Kind::Int, name.clone()));
+        }
+        let kind = match prim(name)? {
+            _ if name.starts_with('#') && name != "#b" => return None,
+            Prim::Bool => Kind::Bool,
+            Prim::Str => Kind::Class,
+            Prim::Num if matches!(name.as_str(), "float" | "double" | "longdouble") => Kind::Float,
+            Prim::Num => Kind::Int,
+        };
+        let name = if name == "#b" { "bool" } else { name };
+        Some((kind, name.to_owned()))
     }
 
     /// C#의 `where T : struct`, `where T : class`를 이 인자들이 지키는가. 모르면 지키는 것으로 본다.
@@ -7817,6 +8666,63 @@ impl<'a> Linker<'a> {
             && matches!(e, Expr::Slot(i, rest) if rest.is_empty() && self.files[f].facts.slots[*i].any)
     }
 
+    /// C++에서 받는 타입의 글자가 `told`인 선언이 이 정의의 것인가. 이름공간은 선언과 몸통에서 달리 적는다.
+    fn is_told(&self, d: DefId, told: &[String]) -> bool {
+        let def = self.def(d);
+        let sign = &def.sign[def.sign.len() - def.params.len()..];
+        let plain = |s: &str| {
+            let mut out = String::new();
+            for part in s.split_inclusive("::") {
+                match part.strip_suffix("::") {
+                    Some(p) => {
+                        let keep = p.trim_end_matches(|c: char| c.is_alphanumeric() || c == '_');
+                        out.push_str(keep);
+                        if p.starts_with("const") {
+                            out.push_str("const");
+                        }
+                    }
+                    None => out.push_str(part),
+                }
+            }
+            // 값에 붙인 `const`는 선언과 몸통에서 달라도 같은 함수다. 배열로 적은 것은 포인터다.
+            if let Some((head, _)) = out.split_once('[') {
+                out = format!("{head}*");
+            }
+            if !out.contains(['*', '&', '<']) {
+                out = out.replace("const", "");
+            }
+            out
+        };
+        told.len() == sign.len() && told.iter().zip(sign).all(|(a, b)| plain(a) == plain(b))
+    }
+
+    /// `all` 가운데 C++ 파일 `f`에서 선언만 보이는 함수. 정의를 적은 파일은 넣지 않아도 부른다.
+    fn told(&self, f: usize, all: &[DefId]) -> Vec<DefId> {
+        if self.files[f].lang.name != "cpp" {
+            return Vec::new();
+        }
+        let opened = |g: usize| g == f || self.open[f].iter().any(|o| o.file == g);
+        let sign = |d: &DefId| {
+            let def = self.def(*d);
+            &def.sign[def.sign.len() - def.params.len()..]
+        };
+        all.iter()
+            .copied()
+            .filter(|d| {
+                let def = self.def(*d);
+                if def.kind != DefKind::Function || def.private || opened(d.0) {
+                    return false;
+                }
+                // 다른 파일에도 같은 것이 있으면 어느 것을 넣어 빌드하는지 모른다.
+                let near = |x: &DefId| self.shares(f, &def.name, x.0);
+                let again = |x: &DefId| x.0 != d.0 && sign(x) == sign(d) && (near(x) || !near(d));
+                let views = self.open[f].iter().map(|o| o.file).chain([f]);
+                let mut told = views.filter_map(|g| self.told[g].get(def.name.as_str()));
+                !all.iter().any(again) && told.any(|t| t.iter().any(|s| self.is_told(*d, s)))
+            })
+            .collect()
+    }
+
     /// 인자 `n`개로 부를 수 있는가.
     fn takes(&self, d: &DefId, n: usize) -> bool {
         let def = self.def(*d);
@@ -7832,30 +8738,9 @@ impl<'a> Linker<'a> {
         // C++은 기본값을 선언에만 적는다. 이름공간은 선언과 몸통에서 달리 적는다.
         if self.files[d.0].lang.name == "cpp" && n <= most {
             let class = self.owner_of(*d).map(|t| self.def(t).name.as_str());
-            let sign = &def.sign[def.sign.len() - def.params.len()..];
-            let plain = |s: &str| {
-                let mut out = String::new();
-                for part in s.split_inclusive("::") {
-                    match part.strip_suffix("::") {
-                        Some(p) => {
-                            let keep =
-                                p.trim_end_matches(|c: char| c.is_alphanumeric() || c == '_');
-                            out.push_str(keep);
-                            if p.starts_with("const") {
-                                out.push_str("const");
-                            }
-                        }
-                        None => out.push_str(part),
-                    }
-                }
-                out
-            };
             let all = self.defaults.get(&(class, def.name.as_str()));
-            return all.into_iter().flatten().any(|(s, k)| {
-                n + k >= most
-                    && s.len() == sign.len()
-                    && s.iter().zip(sign).all(|(a, b)| plain(a) == plain(b))
-            });
+            let mut all = all.into_iter().flatten();
+            return all.any(|(s, k)| n + k >= most && self.is_told(*d, s));
         }
         // Kotlin에서 다시 정의한 함수는 기본값을 적지 못하고 부모의 것을 물려받는다.
         self.files[d.0].lang.name == "kotlin"
@@ -8252,6 +9137,9 @@ impl<'a> Linker<'a> {
                     _ => peek(|| self.eval(f, place, e, MAX_DEPTH - 4)),
                 }
             }
+            Expr::Item(_) | Expr::Either(_) if self.files[f].lang.name == "cpp" => {
+                peek(|| self.eval(f, place, e, MAX_DEPTH - 4))
+            }
             Expr::Slot(..) | Expr::Field(..) | Expr::Object(_) => {
                 peek(|| self.eval(f, place, e, MAX_DEPTH - 4))
             }
@@ -8312,6 +9200,13 @@ impl<'a> Linker<'a> {
         let want: BTreeSet<Prim> = to.names.iter().filter_map(|n| prim(n)).collect();
         let have: BTreeSet<Prim> = arg.names.iter().filter_map(|n| prim(n)).collect();
         if !arg.ours.is_empty() {
+            if family == "c"
+                && to.ours.is_empty()
+                && !arg.ours.is_empty()
+                && self.promoted(arg).is_some()
+            {
+                return !want.contains(&Prim::Str);
+            }
             return if to.ours.is_empty() {
                 // 밖의 타입을 상속하지 않은 우리 타입은 밖의 타입을 받는 자리에 넣지 못한다.
                 let closed = matches!(family, "jvm" | "csharp")
@@ -8331,11 +9226,11 @@ impl<'a> Linker<'a> {
                     });
                 want.is_empty() && !(closed && to.foreign && !to.names.is_empty())
             } else {
-                self.fits(family, to, arg) != Some(false)
+                self.fits(family, to, arg) != Some(false) || self.converts(to, arg)
             };
         }
         if !to.ours.is_empty() {
-            return have.is_empty() && !arg.foreign;
+            return have.is_empty() && !arg.foreign || self.converts(to, arg);
         }
         // 밖의 타입의 값은 수나 참거짓 자리에 넣지 못한다. 별칭은 이름만 다른 수일 수 있다.
         if family == "csharp" && have.is_empty() && arg.foreign && !arg.names.is_empty() {
@@ -8343,6 +9238,61 @@ impl<'a> Linker<'a> {
             return !want.iter().all(plain) || want.is_empty();
         }
         want.is_empty() || have.is_empty() || !want.is_disjoint(&have)
+    }
+
+    /// C++에서 우리 클래스를 받는 자리에 그 클래스가 아닌 것을 넘겼는가.
+    fn turns(&self, to: &Types, arg: &Types) -> bool {
+        let vague = |t: &Types| t.unknown || t.guessed || *t == Types::default();
+        !vague(to)
+            && !vague(arg)
+            && !to.ours.is_empty()
+            && match arg.ours.is_empty() {
+                true => arg.names.iter().any(|n| prim(n).is_some()),
+                false => self.fits("c", to, arg) == Some(false),
+            }
+    }
+
+    /// C++에서 우리 클래스를 받는 자리에 넘긴 값이 인자 하나를 받는 생성자로 바뀌어 들어가는가.
+    fn converts(&self, to: &Types, arg: &Types) -> bool {
+        to.ours.iter().map(|d| self.main(d)).any(|t| {
+            if self.files[t.0].lang.name != "cpp" {
+                return false;
+            }
+            let def = self.def(t);
+            // 무엇의 별칭인지 풀지 못했다.
+            if def.kind == DefKind::Type {
+                return true;
+            }
+            let all = (self.members.get(&Owner::Type(t))).and_then(|m| m.get(def.name.as_str()));
+            all.into_iter().flatten().any(|(c, _)| {
+                // `explicit`을 붙인 것은 저절로 불리지 않는다.
+                let free = !self.def(*c).sign.iter().any(|s| s == "explicit");
+                let one = self.def(*c).params.first();
+                let Some(p) = one.filter(|_| free && self.takes(c, 1)) else {
+                    return false;
+                };
+                let ty = self.files[c.0].facts.slots[*p].ty.as_deref();
+                if ty.is_none_or(|t| {
+                    self.def(*c)
+                        .generics
+                        .iter()
+                        .any(|g| g == t.trim_start_matches('\''))
+                }) {
+                    return true;
+                }
+                let own = self.takes_type(*c, *p).unwrap_or_default();
+                // `const char*`와 `const char (&)[N]`에는 글자가 들고 수는 들지 않는다.
+                let list = self.def(*c).sign.last().is_some_and(|s| s.ends_with(']'));
+                if (list || self.slot_points(c.0, *p)) && own.ours.is_empty() {
+                    let text = |n: &String| prim(n) == Some(Prim::Str);
+                    return own.names.contains("char") && arg.names.iter().any(text);
+                }
+                match own.ours.is_empty() && arg.ours.is_empty() {
+                    true => self.accepts("c", &own, arg),
+                    false => self.exact(false, &own, arg),
+                }
+            })
+        })
     }
 
     /// 매개변수의 타입이 인자의 타입과 같은가.
@@ -8361,9 +9311,20 @@ impl<'a> Linker<'a> {
                 _ => true,
             };
         }
+        // C의 `uint32_t`는 `unsigned int`다.
+        let plain = |n: &str| match n {
+            "int8_t" => "signedchar".to_owned(),
+            "uint8_t" => "unsignedchar".to_owned(),
+            "int16_t" => "short".to_owned(),
+            "uint16_t" => "unsignedshort".to_owned(),
+            "int32_t" => "int".to_owned(),
+            "uint32_t" => "unsigned".to_owned(),
+            n => n.to_owned(),
+        };
         let same = |a: &String, b: &String| {
             // Rust에서 `"…"`는 `str`이고 `String`이 아니다.
             a == b
+                || plain(a) == plain(b)
                 || b.starts_with('#')
                     && prim(a).is_some()
                     && prim(a) == prim(b)
@@ -8453,8 +9414,28 @@ impl<'a> Linker<'a> {
                 t.names.extend(whole.names);
                 t
             }
+            // C++의 포인터에 수를 더한 것은 같은 포인터다.
+            Expr::Field(x, op)
+                if op == "+()"
+                    && self.files[f].lang.name == "cpp"
+                    && self.points(f, x, 0) == Some(true) =>
+            {
+                self.eval(f, place, x, depth + 1)
+            }
             Expr::Field(x, name) => {
                 let t = self.eval(f, place, x, depth + 1);
+                // 포인터가 아닌 것의 `*x`는 그 클래스의 연산자가 내놓은 것이다.
+                if name == "*" && self.files[f].lang.name == "cpp" {
+                    match self.points(f, x, 0) {
+                        Some(true) => return t,
+                        Some(false) => {
+                            if let Some(to) = self.pointed(&t, "operator*", depth + 1) {
+                                return to;
+                            }
+                        }
+                        None => {}
+                    }
+                }
                 if t.itself
                     && self.family(f) == "rust"
                     && let Some(t) = self.associated(&t, name)
@@ -8529,6 +9510,28 @@ impl<'a> Linker<'a> {
             },
             Expr::Item(x) => {
                 let t = self.under(self.eval(f, place, x, depth + 1));
+                // C++의 `A* p`에서 `p[i]`는 `A`다. A에 `operator[]`가 있어도 포인터에는 쓰지 않는다.
+                let field = |p: &str| {
+                    let (g, i, _) = self.own_place(f, place, p)?;
+                    let x = &self.files[g].facts.fields[i];
+                    let array = x.ty.as_deref().is_some_and(|t| t.starts_with("[]"));
+                    (x.written.ends_with('*') && !array).then_some(())
+                };
+                if self.files[f].lang.name == "cpp"
+                    && !t.ours.is_empty()
+                    && (self.points(f, x, 0) == Some(true)
+                        || matches!(&**x, Expr::Path(p) if field(p).is_some()))
+                {
+                    return t;
+                }
+                // C++의 `int* p`에서 `p[i]`는 `int`다.
+                if self.files[f].lang.name == "cpp"
+                    && t.ours.is_empty()
+                    && t.names.iter().any(|n| prim(n).is_some())
+                    && self.points(f, x, 0) == Some(true)
+                {
+                    return t;
+                }
                 if !t.ours.is_empty() {
                     let name = match self.files[f].lang.name {
                         "python" => "__getitem__",
@@ -8582,6 +9585,55 @@ impl<'a> Linker<'a> {
         }
         out.guessed |= t.guessed;
         Some(out)
+    }
+
+    /// C++에서 `operator->`나 앞에 붙는 `operator*`가 내놓는 우리 것. const 짝은 같은 것을 내놓는다.
+    fn pointed(&self, t: &Types, name: &str, depth: usize) -> Option<Types> {
+        if t.itself || t.unknown || t.ours.is_empty() || depth > MAX_DEPTH {
+            return None;
+        }
+        let mut out: Option<Types> = None;
+        for d in &t.ours {
+            let (all, sure) = self.member(*d, name)?;
+            for m in all.iter().filter(|m| self.def(**m).params.is_empty()) {
+                let mut one = self.yielded(*m, t, depth + 1);
+                one.guessed |= t.guessed || !sure;
+                match &mut out {
+                    Some(o) if *o != one => {
+                        o.merge(one);
+                        o.guessed = true;
+                    }
+                    Some(_) => {}
+                    None => out = Some(one),
+                }
+            }
+        }
+        out.filter(|o| !o.ours.is_empty() && o.ours != t.ours)
+    }
+
+    /// C++의 클래스 밖에 적은 연산자(`A operator+(const A&, const B&)`)가 돌려주는 것. 타입이 갈리면 모른다.
+    fn free_operator(&self, t: &Types, op: &str) -> Types {
+        let all = self.by_name.get(&("c", format!("operator{op}")));
+        let mut out: Option<Types> = None;
+        for d in all.into_iter().flatten() {
+            let def = self.def(*d);
+            let first = def.params.first().and_then(|p| self.takes_type(*d, *p));
+            if def.kind != DefKind::Function
+                || first.is_none_or(|to| self.fits("c", &to, t) != Some(true))
+            {
+                continue;
+            }
+            let one = def.returns.as_ref();
+            let one = one.map_or_else(Types::unknown, |r| self.type_named(d.0, def.inside, r));
+            if out.as_ref().is_some_and(|o| *o != one) {
+                return Types::unknown();
+            }
+            out = Some(one);
+        }
+        out.map_or_else(Types::unknown, |o| Types {
+            guessed: t.guessed,
+            ..o
+        })
     }
 
     /// 호출 `call`의 `i`째 인자 자리에 와야 하는 것.
@@ -9016,9 +10068,17 @@ impl<'a> Linker<'a> {
                     def.name.as_str(),
                     "init" | "constructor" | "__construct" | "__init__" | "initialize"
                 );
+            // C++의 생성자. 어느 것을 골랐든 만들어지는 타입은 같다.
+            let built = (self.family(d.0) == "c" && def.kind == DefKind::Method)
+                .then(|| self.owner_of(*d))
+                .flatten()
+                .filter(|w| self.def(*w).name == def.name);
             if def.kind.holds_methods() {
                 one.ours.insert(*d);
                 one.given = self.built_with(f, r, o, *d, depth);
+            } else if let Some(w) = built {
+                one.ours.insert(w);
+                one.given = self.built_with(f, r, o, w, depth);
             } else if constructs && matches!(self.family(d.0), "apple" | "js" | "php") {
                 one = self.myself(d.0, def.place);
             } else if let Some(ty) = &def.returns {
@@ -9092,29 +10152,30 @@ impl<'a> Linker<'a> {
                 }
             }
             // 어느 것을 불렀든 돌려주는 타입이 같으면 그 타입은 확실하다.
-            let same = o.kin && !def.kind.holds_methods() && {
-                let family = self.family(d.0);
-                let owner = |x: &DefId| self.owner_of(*x).map(|o| self.main(&o));
-                let mine = owner(d);
-                let kin = self
-                    .by_name
-                    .get(&(family, canon(family, &def.name)))
-                    .into_iter()
-                    .flatten()
-                    .filter(|x| {
-                        x.0 == d.0 && self.def(**x).place == def.place
-                            || self.def(**x).kind == def.kind && owner(x) == mine
-                    })
-                    .filter(|x| *x == d || self.takes(x, r.args.len()));
-                def.returns.is_some()
-                    && kin.into_iter().all(|k| {
-                        let x = self.def(*k);
-                        x.returns.as_ref().is_some_and(|r| {
-                            let t = self.type_named(k.0, x.inside, r);
-                            t.ours == one.ours && t.names == one.names
+            let same = built.is_some()
+                || o.kin && !def.kind.holds_methods() && {
+                    let family = self.family(d.0);
+                    let owner = |x: &DefId| self.owner_of(*x).map(|o| self.main(&o));
+                    let mine = owner(d);
+                    let kin = self
+                        .by_name
+                        .get(&(family, canon(family, &def.name)))
+                        .into_iter()
+                        .flatten()
+                        .filter(|x| {
+                            x.0 == d.0 && self.def(**x).place == def.place
+                                || self.def(**x).kind == def.kind && owner(x) == mine
                         })
-                    })
-            };
+                        .filter(|x| *x == d || self.takes(x, r.args.len()));
+                    def.returns.is_some()
+                        && kin.into_iter().all(|k| {
+                            let x = self.def(*k);
+                            x.returns.as_ref().is_some_and(|r| {
+                                let t = self.type_named(k.0, x.inside, r);
+                                t.ours == one.ours && t.names == one.names
+                            })
+                        })
+                };
             one.guessed |= !o.certain && !same;
             t.merge(one);
         }
@@ -9584,7 +10645,9 @@ impl<'a> Linker<'a> {
             }
         }
         let t = self.plain_path(f, place, p, depth);
-        if self.files[f].lang.name == "cpp" && !t.has_ours() && t.names.is_empty() {
+        // 어디에도 없는 이름은 그 이름의 밖의 것으로 온다.
+        let bare = t.names.iter().all(|n| n == p);
+        if self.files[f].lang.name == "cpp" && !t.has_ours() && bare {
             let last = p.rsplit([':', '.']).next().unwrap_or(p);
             let mut all = self.choices.get(last).into_iter().flatten().map(|(g, i)| {
                 let x = &self.files[*g].facts.fields[*i];
@@ -9629,6 +10692,26 @@ impl<'a> Linker<'a> {
             guessed: t.guessed || real.guessed,
             ..real
         }
+    }
+
+    /// C++에서 매크로로 머리를 적은 함수(`MODULE(a, m) { … }`) 안의 m이 무엇인가. 받는 타입은 매크로의 정의에 있다.
+    fn headed_param(&self, f: usize, place: usize, name: &str) -> Option<Types> {
+        let def = self.def((f, *self.headed.get(&(f, place))?));
+        let first = def.sign.len() - def.params.len();
+        let mut k = def.sign[first..].iter().position(|s| s == name)?;
+        let mut by = def.name.clone();
+        for _ in 0..4 {
+            let all = self.by_name.get(&("c", canon("c", &by)))?;
+            let head = |d: &DefId| self.def(*d).heads.iter().find(|h| h.0 == k);
+            let seen = |d: &&DefId| d.0 == f || self.open[f].iter().any(|o| o.file == d.0);
+            let mut heads = all.iter().filter(seen).filter_map(|d| Some((*d, head(d)?)));
+            let (d, (_, ty)) = heads.next()?;
+            match ty.strip_prefix('@').and_then(|t| t.split_once(':')) {
+                Some((next, i)) => (by, k) = (next.to_owned(), i.parse().ok()?),
+                None => return Some(self.type_named(d.0, self.def(d).place, ty)),
+            }
+        }
+        None
     }
 
     fn plain_path(&self, f: usize, place: usize, p: &str, depth: usize) -> Types {
@@ -9709,6 +10792,9 @@ impl<'a> Linker<'a> {
                     None => {}
                 }
             }
+            if let Some(t) = self.headed_param(f, place, first) {
+                return self.walk(f, t, segs[1..].iter().copied(), depth);
+            }
             // 자기 필드를 `self` 없이 쓰는 언어에서는 그것이 바깥의 이름보다 먼저다.
             if calls_own_methods(self.family(f)) {
                 for (g, p) in self.outward(f, place) {
@@ -9744,12 +10830,14 @@ impl<'a> Linker<'a> {
             }
         }
         // `패키지.타입`을 import 없이 적기도 한다.
-        if let Some((space, left)) = self.space_of(f, place, &segs, absolute) {
+        let all = self.space_of(f, place, &segs, absolute);
+        if let Some((_, left)) = all.first().cloned() {
+            let same = all.into_iter().filter(|x| x.1 == left);
             let t = Types {
-                spaces: [space].into(),
+                spaces: same.map(|x| x.0).collect(),
                 ..Types::default()
             };
-            return self.walk(f, t, segs[segs.len() - left..].iter().copied(), depth);
+            return self.walk(f, t, left.into_iter(), depth);
         }
         if p.contains("::") || p.contains('\\') || absolute {
             // `std::`, `boost::`. 우리 이름공간이 아니다. 앞이 타입이면 그 타입의 것이다.
@@ -9957,7 +11045,8 @@ impl<'a> Linker<'a> {
                 continue;
             }
             if s == "*" {
-                t = if t.has_ours() { t } else { t.peeled() };
+                let bare = self.files[f].lang.name == "cpp" && t.inner.is_none();
+                t = if t.has_ours() || bare { t } else { t.peeled() };
                 continue;
             }
             if s == "<-()" {
@@ -9984,9 +11073,19 @@ impl<'a> Linker<'a> {
                     t = Types::named(n);
                     continue;
                 }
+                let same = matches!(op, "==" | "!=" | "<" | ">" | "<=" | ">=")
+                    && self.files[f].lang.name == "cpp"
+                    && !t.unknown
+                    && t.ours.iter().all(|d| self.def(*d).kind == DefKind::Enum);
                 t = self
                     .operator(&t, &operator_name(self.files[f].lang.name, op), depth + 1)
-                    .unwrap_or_else(Types::foreign);
+                    .unwrap_or_else(|| match same {
+                        true => Types::named("#b"),
+                        false if self.files[f].lang.name == "cpp" && !t.ours.is_empty() => {
+                            self.free_operator(&t, op)
+                        }
+                        false => Types::foreign(),
+                    });
                 continue;
             }
             let s = s.trim_matches(':');
@@ -10012,16 +11111,17 @@ impl<'a> Linker<'a> {
             }
             if !t.ours.is_empty() || !t.objects.is_empty() {
                 any = true;
+                // C++의 `struct { … } v;`는 필드 v의 이름을 붙인 타입이다.
                 let inner: BTreeSet<DefId> = t
                     .ours
                     .iter()
-                    .filter(|_| t.itself)
+                    .filter(|d| t.itself || self.files[d.0].lang.name == "cpp")
                     .flat_map(|d| self.inner(*d, s))
                     .collect();
                 if !inner.is_empty() {
                     next.merge(Types {
                         ours: inner,
-                        itself: true,
+                        itself: t.itself,
                         ..Types::default()
                     });
                 } else {
@@ -10224,6 +11324,14 @@ impl<'a> Linker<'a> {
                 add(&vec![((g, i), true)], true, None);
             }
         }
+        // C++의 `p->x`에서 p의 클래스에 x가 없으면 `operator->`가 내놓은 것의 x다.
+        let cpp = t.ours.iter().all(|d| self.files[d.0].lang.name == "cpp");
+        if out.is_none()
+            && cpp
+            && let Some(to) = self.pointed(t, "operator->", depth + 1)
+        {
+            out = self.field(&to, name, depth + 1);
+        }
         if let Some(o) = &mut out {
             o.guessed |= t.guessed;
         }
@@ -10233,8 +11341,15 @@ impl<'a> Linker<'a> {
     fn field_type(&self, f: usize, i: usize, depth: usize) -> Types {
         self.field_types.get((f, i), depth, || {
             let x = &self.files[f].facts.fields[i];
+            // 이름공간 안의 변수에 적은 타입은 그 이름공간에서 찾는다.
+            let at = match self.family(f) {
+                "c" if self.files[f].facts.places[x.place].own.is_none() => {
+                    self.files[f].facts.var_place(i)
+                }
+                _ => x.place,
+            };
             let mut t = match &x.ty {
-                Some(t) => self.type_named(f, x.place, t),
+                Some(t) => self.type_named(f, at, t),
                 None => self.eval(f, x.place, &x.value, depth + 1),
             };
             if self.files[f].facts.places[x.place].own.is_none() && self.is_object(f, &x.name) {
@@ -10247,6 +11362,7 @@ impl<'a> Linker<'a> {
 }
 
 mod hands;
+mod traits;
 
 #[cfg(test)]
 mod tests;

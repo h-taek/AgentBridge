@@ -197,7 +197,8 @@ impl<'a> Linker<'a> {
             }
             // 밖의 함수가 넘기는 것의 타입은 부르는 곳마다 같다. 다른 곳에서 적은 타입이 있으면 그것이다.
             if r.recv.is_none()
-                && let Some(Some((g, place, ty))) = self.told.get(&(&r.name, spot(r, arg), at))
+                && let Some(Some((g, place, ty))) =
+                    self.handed_types.get(&(&r.name, spot(r, arg), at))
                 && !ty.contains('<')
                 && let said = self.type_named(*g, *place, ty)
                 && said.foreign

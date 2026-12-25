@@ -16,13 +16,13 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use super::lang::resolve::{file_name, is_manifest, lang_of};
-use super::lang::{Extracted, Source, extract, lang_named, source_of};
+use super::lang::{Extracted, Source, extract, is_fragment, lang_named, needs_look, source_of};
 use super::link::{FileFacts, link};
 
 /// 저장 형식이나 뽑기·잇기 규칙이 바뀌면 올린다. 다르면 지우고 새로 만든다.
 const FORMAT: i64 = 1;
 /// 이보다 큰 파일은 점으로만 넣는다(spec/02 4.16절).
-const MAX_BYTES: u64 = 1 << 20;
+const MAX_BYTES: u64 = 16 << 20;
 const BATCH: usize = 200;
 /// 깊이 겹친 식에서도 넘치지 않게 넉넉히 잡는다.
 const STACK: usize = 16 << 20;
@@ -358,7 +358,14 @@ fn scan(root: &Path) -> (Vec<Found>, Vec<(String, String)>) {
         {
             manifests.push((path.to_owned(), text));
         }
-        if source_of(path).is_some() {
+        let fragment = || {
+            let mut head = Vec::new();
+            let read = std::fs::File::open(&full).and_then(|f| {
+                std::io::Read::read_to_end(&mut std::io::Read::take(f, 1 << 16), &mut head)
+            });
+            read.is_ok() && is_fragment(path, &String::from_utf8_lossy(&head))
+        };
+        if source_of(path).is_some() && (!needs_look(path) || fragment()) {
             let mtime = m
                 .modified()
                 .ok()

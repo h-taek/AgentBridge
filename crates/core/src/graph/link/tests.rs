@@ -21,6 +21,15 @@ fn read(sources: &[(&str, &str)]) -> (Vec<FileFacts>, Vec<(String, String)>) {
     )
 }
 
+/// 색인처럼 큰 스택에서 잇는다. 시험의 기본 스택(2MB)은 서로를 부르는 함수를 끝까지 따라가기에 모자란다.
+fn linked(files: &mut [FileFacts], manifests: &[(String, String)]) -> Vec<Edge> {
+    std::thread::scope(|s| {
+        let t = std::thread::Builder::new().stack_size(64 << 20);
+        let t = t.spawn_scoped(s, || link(files, manifests)).unwrap();
+        t.join().unwrap()
+    })
+}
+
 /// 관계를 `파일:이름 -> 파일:이름`으로. 추정이면 `?`를 붙인다. import는 뺀다.
 fn edges(sources: &[(&str, &str)]) -> Vec<String> {
     edges_with(sources, false)
@@ -29,7 +38,7 @@ fn edges(sources: &[(&str, &str)]) -> Vec<String> {
 /// `lines`면 부른 정의의 줄까지 붙인다. 이름이 같은 것이 여럿일 때 쓴다.
 fn edges_with(sources: &[(&str, &str)], lines: bool) -> Vec<String> {
     let (mut files, manifests) = read(sources);
-    let edges = link(&mut files, &manifests);
+    let edges = linked(&mut files, &manifests);
     let name = |(f, d): (usize, Option<usize>)| {
         let def = d.map(|d| &files[f].facts.defs[d]);
         let parent = def
@@ -152,7 +161,7 @@ fn reviewed_cases() {
 /// 호출마다 (`파일:부르는 함수`, `파일@부르는 줄`, `파일:정의의 줄`). 추정이면 `?`를 붙인다.
 fn calls_by_line(sources: &[(&str, &str)]) -> Vec<(String, String, String)> {
     let (mut files, manifests) = read(sources);
-    link(&mut files, &manifests)
+    linked(&mut files, &manifests)
         .into_iter()
         .filter(|e| e.kind == EdgeKind::Call)
         .map(|e| {

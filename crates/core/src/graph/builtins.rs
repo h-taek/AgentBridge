@@ -259,6 +259,58 @@ static LIBC: LazyLock<HashSet<&str>> = LazyLock::new(|| {
         .collect()
 });
 
+/// 표준 C·C++와 POSIX의 헤더인가. 그 이름들은 `in_libc`가 안다.
+pub fn is_std_header(path: &str) -> bool {
+    let c = [
+        "assert",
+        "complex",
+        "ctype",
+        "errno",
+        "fenv",
+        "float",
+        "inttypes",
+        "iso646",
+        "limits",
+        "locale",
+        "math",
+        "setjmp",
+        "signal",
+        "stdalign",
+        "stdarg",
+        "stdatomic",
+        "stdbool",
+        "stddef",
+        "stdint",
+        "stdio",
+        "stdlib",
+        "stdnoreturn",
+        "string",
+        "tgmath",
+        "threads",
+        "time",
+        "uchar",
+        "wchar",
+        "wctype",
+        "unistd",
+        "pthread",
+        "dirent",
+        "fcntl",
+        "netdb",
+        "dlfcn",
+        "poll",
+        "strings",
+        "malloc",
+        "alloca",
+        "memory",
+        "getopt",
+        "semaphore",
+    ];
+    let near = ["sys/", "netinet/", "arpa/", "net/"];
+    !path.contains(['.', '/'])
+        || path.strip_suffix(".h").is_some_and(|p| c.contains(&p))
+        || near.iter().any(|d| path.starts_with(d))
+}
+
 pub fn in_libc(name: &str) -> bool {
     LIBC.contains(name)
 }

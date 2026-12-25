@@ -528,3 +528,67 @@ pub fn same(def: Node, src: &[u8]) -> Option<(usize, String)> {
         .trim_end_matches('#');
     (word(by) && word(before.trim())).then(|| (k, by.to_owned()))
 }
+
+/// C++의 매크로가 만드는 함수가 매크로의 몇째 인자를 이름으로 삼아 받는 타입
+/// (`#define MODULE(name, m) … void init_##name(Module &m)`을 `MODULE(a, x) { … }`로 쓰면 x는 `Module`이다).
+/// 다른 매크로에 넘겨 만들면 `@그 매크로:몇째`다.
+pub(super) fn heads(def: Node, src: &[u8]) -> Vec<(usize, String)> {
+    if def.kind() != "preproc_function_def" {
+        return Vec::new();
+    }
+    let text = |f: &str| {
+        def.child_by_field_name(f)
+            .and_then(|n| std::str::from_utf8(&src[n.byte_range()]).ok())
+            .unwrap_or("")
+    };
+    let params: Vec<&str> = (text("parameters").trim_matches(['(', ')']).split(','))
+        .map(str::trim)
+        .collect();
+    let body = text("value").replace("\\\n", " ").replace("\\\r\n", " ");
+    let body = body.split("//").next().unwrap_or("").trim_end();
+    let Some(inner) = body.strip_suffix(')') else {
+        return Vec::new();
+    };
+    // 마지막 괄호의 짝.
+    let mut depth = 1;
+    let open = inner.char_indices().rev().find(|(_, c)| {
+        depth += match c {
+            ')' => 1,
+            '(' => -1,
+            _ => 0,
+        };
+        depth == 0
+    });
+    let Some((open, _)) = open else {
+        return Vec::new();
+    };
+    let word = |c: char| c.is_alphanumeric() || c == '_';
+    let before = inner[..open].trim_end();
+    let by = before.rsplit(|c| !word(c)).next().unwrap_or("");
+    let mut out = Vec::new();
+    for (i, one) in split_top(&inner[open + 1..], ',').iter().enumerate() {
+        let one = one.trim();
+        if let Some(k) = params.iter().position(|p| *p == one) {
+            if !by.is_empty() && !before.trim_end_matches(word).ends_with("##") {
+                out.push((k, format!("@{by}:{i}")));
+            }
+            continue;
+        }
+        // `Module &(m)`
+        let bare = one.trim_end_matches([')', ' ']);
+        let head = bare.trim_end_matches(word);
+        let Some(k) = params.iter().position(|p| *p == &bare[head.len()..]) else {
+            continue;
+        };
+        let ty = head.trim_end_matches(['(', ' ', '&']);
+        if !ty.is_empty()
+            && ty
+                .chars()
+                .all(|c| word(c) || matches!(c, ':' | ' ' | '<' | '>'))
+            && let Some(ty) = super::flow::type_name(ty)
+        {
+            out.push((k, ty));
+        }
+    }
+    out
+}

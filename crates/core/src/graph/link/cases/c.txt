@@ -217,7 +217,7 @@ class Kid : public n::Base { public:
 };
 class Two : public n::Box<int> { public: Two() : n::Box<int>(1) {} };
 == 기대
-a.h:Kid => a.h:4
+a.h:Kid => a.h:4, a.h:8
 a.h:Two => a.h:6
 
 #### 다른 구현 파일의 매크로
@@ -265,3 +265,43 @@ a.c:f -> b.h:4?
 a.c:g => b.h:7
 a.c:h => b.h:10, b.h:12
 a.c:i => b.h:14
+
+#### 이름이 같은 함수가 다른 프로그램에도 있다
+== lib/all.h
+int write_int(int n);
+== lib/gen.c
+#include "all.h"
+int write_int(int n) { return n; }
+== app/java.c
+#include "../lib/all.h"
+int f(void) { return write_int(1); }
+== app/demo.c
+int write_int(int n) { return n + 1; }
+int main(void) { return write_int(2); }
+== 기대
+app/java.c:f => lib/gen.c:2
+
+#### 형 변환 뒤에 적은 매크로
+== a.c
+struct chain { int n; };
+#define MY_SPACE(c) ((c)->n)
+long f(struct chain *c) {
+  long n = (long) MY_SPACE(c);
+  return n;
+}
+== 기대
+a.c:f => a.c:2
+
+#### 다른 파일에 넣는 조각에서 부른 것
+== util.h
+static inline int extract(int v, int s) { return v >> s; }
+== other/util.c
+int extract(int v, int s) { return v; }
+== decode.inc.c
+static int decode(int insn) { return extract(insn, 1) + own(insn); }
+== tr.c
+#include "util.h"
+static int own(int x) { return x; }
+#include "decode.inc.c"
+== 기대
+decode.inc.c:decode => tr.c:2, util.h:1

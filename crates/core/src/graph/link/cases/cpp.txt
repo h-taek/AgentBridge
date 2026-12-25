@@ -1359,7 +1359,7 @@ void take(N* n) { }
 void e() { N xs[2]; N* ys[2]; take(xs[0]); take(ys[0]); take(&xs[1]); }
 == 기대
 a.cpp:a => a.cpp:1
-a.cpp:b -> a.cpp:1?
+a.cpp:b -> a.cpp:1
 a.cpp:d => a.cpp:3, a.cpp:4
 a.cpp:e => a.cpp:10, a.cpp:11
 
@@ -1476,3 +1476,885 @@ int g(int n) { return MY_CLZ(n); }
 == 기대
 a.cpp:f => a.cpp:2, a.cpp:6
 a.cpp:g => a.cpp:2, a.cpp:6
+
+#### 이름공간을 앞에 붙여 밖에 적은 정의
+== a.h
+namespace my { void* take(int n); }
+== a.cpp
+#include "a.h"
+void* my::take(int n) { return 0; }
+== b.cpp
+#include "a.h"
+namespace my { void f() { take(1); } }
+void g() { my::take(2); }
+== 기대
+b.cpp:f => a.cpp:2
+b.cpp:g => a.cpp:2
+
+#### 선언만 보이는 함수의 정의
+== a.h
+namespace my { void start(int n, void (*done)(int) = 0); void start(const char names[]); }
+== a.cpp
+namespace my { void start(int n, void (*done)(int)) { }
+void start(const char* names) { } }
+== b.cpp
+#include "a.h"
+void f() { my::start(1); }
+void g() { my::start("a"); }
+== 기대
+b.cpp:f => a.cpp:1
+b.cpp:g => a.cpp:2
+
+#### 이어 적은 한 줄 매크로 뒤의 이름공간
+== a.h
+int x;
+MY_WARNINGS_PUSH
+MY_SUPPRESS_PUSH
+#ifndef B
+namespace my {
+struct A { void go() { } }; void run(int n) { } }
+#endif
+== b.cpp
+#include "a.h"
+void run(int n) { }
+void f(my::A& a) { a.go(); my::run(1); }
+== 기대
+b.cpp:f => a.h:6
+
+#### 주석을 단 한 줄 매크로 뒤의 이름공간
+== a.h
+MY_WARNINGS_PUSH // 끈다
+namespace my {
+struct A { void go() { } }; void run(int n) { } }
+== b.cpp
+#include "a.h"
+void run(int n) { }
+void f(my::A& a) { a.go(); my::run(1); }
+== 기대
+b.cpp:f => a.h:3
+
+#### 미리 만들어 둔 템플릿 선언 뒤의 이름공간
+== a.h
+namespace my {
+struct MY_API Box {
+    Box<F> operator!() const {
+    }
+};
+void run(int n) { }
+#ifndef NO_EXTERN
+extern template struct MY_API Box<double>;
+extern template struct MY_API Box<long double>;
+#endif
+MY_API String toString(Box<float> in);
+} // namespace my
+#endif // A
+#ifndef B
+namespace my {
+namespace detail {
+} // namespace detail
+struct Opt {
+};
+} // namespace my
+== b.cpp
+#include "a.h"
+void run(int n) { }
+void f() { my::run(1); }
+== 기대
+b.cpp:f => a.h:6
+
+#### 지정자 뒤에 매크로를 적은 생성자
+== a.h
+namespace my {
+struct A {
+  template <int N>
+  constexpr MY_ALWAYS_INLINE A(const Store<N>& s) : d(1) {}
+};
+void run(int n) { }
+}
+== b.cpp
+#include "a.h"
+void run(int n) { }
+void f() { my::run(1); }
+== 기대
+b.cpp:f => a.h:6
+
+#### 구조체에 붙인 이름
+== a.h
+using Session = struct Session { Mon* mon; };
+struct Mon { void stop() { } };
+== b.cpp
+#include "a.h"
+Session* get(int n) { return 0; }
+void f() { Session* s = get(1); s->mon->stop(); }
+== 기대
+b.cpp:f => a.h:2, b.cpp:2
+
+#### 이름공간 안에 적은 using
+== a.cpp
+namespace my { namespace detail { void go() { } } }
+namespace other { namespace detail { void go() { } } }
+namespace my { using namespace detail; void f() { go(); } }
+== 기대
+a.cpp:f => a.cpp:1
+
+#### 변환 연산자의 몸통
+== a.cpp
+struct A {
+  int size() const { return 1; }
+  operator bool() const { return size(); }
+  operator int();
+};
+A::operator int() { return size(); }
+== 기대
+a.cpp@3 => a.cpp:2
+a.cpp@6 => a.cpp:2
+
+#### 자기 클래스 안에서 만든 객체의 메서드
+== a.cpp
+struct D {
+  explicit D(double d) { }
+  explicit D(P p) { }
+  double value() const { return 1; }
+  double next() const { return D(v + 1).value(); }
+  long v;
+};
+== 기대
+a.cpp:next +> a.cpp:4
+
+#### 여러 낱말로 적은 타입의 변환
+== a.cpp
+namespace my {
+struct A {
+  int get(int i) const {
+    if (!ok()) { if (unsigned(i) < unsigned(size())) v = xs[i]; return v; }
+    if (unsigned(i) >= detail::max) return v;
+    if (v != detail::type::none) w = ys[i];
+    return v;
+  }
+  int size() const { return int(ok() ? big(max) : d & ~bit); }
+};
+struct B { void go() { } };
+}
+void f(my::B& b) { b.go(); }
+== 기대
+a.cpp:f => a.cpp:11
+
+#### 열거형의 값과 부호 없는 수로 고르는 오버로드
+== a.cpp
+typedef int Col;
+typedef unsigned int U32;
+enum Cols { Cols_A, Cols_B };
+U32 col(Col i, float m = 1.0f) { return 1; }
+U32 col(U32 c) { return c; }
+void f() { col(Cols_A); }
+void g(U32 c) { col(c); }
+void h() { col(3u); }
+== 기대
+a.cpp:f => a.cpp:4
+a.cpp:g => a.cpp:5
+a.cpp:h => a.cpp:5
+
+#### 비교한 값과 바꾼 값으로 고르는 오버로드
+== a.cpp
+bool sel(const char* l, bool on) { return on; }
+bool sel(const char* l, bool* on) { return *on; }
+void put(int n) { }
+void put(double n) { }
+void f(int a, int b) { sel("x", a == b); }
+void g(int a) { sel("x", !a); }
+void h(int a) { put(double(a)); }
+== 기대
+a.cpp:f => a.cpp:1
+a.cpp:g => a.cpp:1
+a.cpp:h => a.cpp:4
+
+#### 클래스 안의 값을 넘겨 만든 변수
+== a.cpp
+struct Color { enum Code { Red }; explicit Color(Code c) { } Color(int r, int g) { } };
+void f() { Color c(Color::Red); }
+== 기대
+a.cpp:f => a.cpp:1
+
+#### 부모의 것을 골라 부른 메서드
+== a.cpp
+struct A { virtual int sig(int n) { return n; } };
+struct B : A { int sig(int n) override { return n; } int go() { return this->A::sig(1); } };
+struct N { B* b; };
+void f(N* n) { n->b->A::sig(1); }
+== 기대
+a.cpp:go => a.cpp:1
+a.cpp:f => a.cpp:1
+
+#### 배열 필드의 원소
+== a.cpp
+struct Vec { float len() { return 1; } float& operator[](int i) { return x; } float x; };
+struct Mat { Vec rows[4]; };
+void f(Mat& m) { m.rows[0].len(); }
+== 기대
+a.cpp:f +> a.cpp:1
+
+#### 후보마다 똑같이 받는 자리의 모르는 인자
+== a.cpp
+void put(unsigned int* to, int n) { }
+void put(unsigned short* to, int n) { }
+void f(void* v) { put(static_cast<unsigned int*>(v), unknown(1)); }
+void g(unsigned short* v) { put(v + 1, unknown(1)); }
+== 기대
+a.cpp:f => a.cpp:1
+a.cpp:g => a.cpp:2
+
+#### 다른 헤더에 적은 같은 이름공간의 오버로드
+== a.h
+namespace my { template <typename O> O put(O out, int n) { return out; } }
+== b.h
+#include "a.h"
+namespace my {
+template <typename O> O put(O out, const Tm& t, char f) { return out; }
+void f(char* o) { put(o, 1); }
+void g(char* o, const Tm& t) { put(o, t, 'c'); }
+}
+== 기대
+b.h:f => a.h:1
+b.h:g => b.h:3
+
+#### 다른 것을 가리키는 포인터
+== a.cpp
+struct M { int x; };
+template <typename I> int go(int n, I it) { return 1; }
+int go(int n, M* it) { return 1; }
+void f(float* p) { go(0, p); }
+void g(M* p) { go(0, p); }
+== 기대
+a.cpp:f => a.cpp:2
+a.cpp:g => a.cpp:3
+
+#### 클래스 밖에 적은 연산자가 돌려준 값
+== a.cpp
+struct V { float x; };
+V operator+(const V& a, const V& b) { return a; }
+template <typename T> T low(T a, T b) { return a; }
+V low(const V& a, const V& b) { return a; }
+void f(V a, V b) { low(a + b, b); }
+== 기대
+a.cpp:f +> a.cpp:4
+
+#### 다른 파일에 적은 열거형의 값을 골라 넘긴 것
+== a.h
+typedef unsigned int U32;
+enum Col_ { Col_A, Col_B };
+namespace g { inline U32 get(int i) { return 1; }
+inline U32 get(U32 c) { return c; } }
+== b.cpp
+#include "a.h"
+void f() { g::get(Col_A); }
+void h(bool on) { g::get(on ? Col_A : Col_B); }
+== 기대
+b.cpp:f => a.h:3
+b.cpp:h => a.h:3
+
+#### 이름 없이 적은 구조체의 필드
+== a.cpp
+struct V { float len() { return 1; } };
+struct W { float len() { return 1; } };
+struct M { union { float all[4]; struct { V right, up; } v; }; };
+void f(M& m) { m.v.up.len(); }
+== 기대
+a.cpp:f => a.cpp:1
+
+#### 포인터와 함께 선언한 값 필드
+== a.cpp
+struct V { int* begin() { return 0; }
+const int* begin() const { return 0; } };
+struct H { V *p, q; void f() const { q.begin(); } void g() const { p->begin(); } };
+== 기대
+a.cpp:f => a.cpp:2
+a.cpp:g => a.cpp:1
+
+#### 다른 이름을 붙인 이름공간의 경로가 원래 경로보다 짧은 것
+== a.h
+namespace std { struct path { int go() { return 1; } }; }
+== b.cpp
+#include "a.h"
+namespace fs = std::experimental::filesystem;
+int f(fs::path p) { return p.go(); }
+int g() { return std::path().go(); }
+== 기대
+b.cpp:g => a.h:1
+
+#### 다른 이름을 붙인 이름공간에서 바로 부른 것
+== a.h
+namespace std { struct path { int go() { return 1; } }; }
+== b.cpp
+#include "a.h"
+namespace fs = std::experimental::filesystem;
+int f() { return fs::cwd().go(); }
+int g() { return std::path().go(); }
+== 기대
+b.cpp:g => a.h:1
+
+#### 앞이름을 여러 겹 적은 정의와 호출
+== a.h
+namespace a { namespace b { namespace c {
+struct S { struct In { In(int n); int go(); }; };
+namespace d { int five(int n); } } } }
+== b.cpp
+#include "a.h"
+int a::b::c::d::five(int n) { return n; }
+a::b::c::S::In::In(int n) {}
+int a::b::c::S::In::go() { return a::b::c::d::five(1); }
+int f() { a::b::c::S::In x(1); return x.go(); }
+== 기대
+b.cpp:go => b.cpp:2
+b.cpp:f => b.cpp:3, b.cpp:4
+
+#### 헤더의 조각에서 그 헤더로 보이는 것을 부른 것
+== a.h
+inline int one() { return 1; }
+== b.h
+#include "a.h"
+template <class T> struct Box { int go(); };
+#include "b.inl"
+== b.inl
+template <class T> int Box<T>::go() { return one(); }
+== 기대
+b.inl:go => a.h:1
+
+#### 이름공간 안에 선언한 다른 파일의 변수
+== a.h
+namespace n { struct Sig { bool on() { return true; } };
+namespace app { extern Sig a; extern Sig& b; } }
+== b.cpp
+#include "a.h"
+void f() { n::app::a.on(); }
+void g() { n::app::b.on(); }
+using namespace n::app;
+void h() { a.on(); }
+== 기대
+b.cpp:f => a.h:1
+b.cpp:g => a.h:1
+b.cpp:h => a.h:1
+
+#### 다른 매크로로 정한 이름공간 매크로
+== a.h
+#define MY_NAMESPACE_START namespace my
+#define MY_NAMESPACE_END static_assert(true)
+#define MY_IMPL_NAMESPACE_START MY_NAMESPACE_START { namespace impl
+#define MY_IMPL_NAMESPACE_END } MY_NAMESPACE_END
+#define MY_IMPL_NAMESPACE my::impl
+== b.h
+#include "a.h"
+MY_IMPL_NAMESPACE_START
+{
+inline int one() { return 1; }
+}
+MY_IMPL_NAMESPACE_END;
+== c.cpp
+#include "b.h"
+int f() { return my::impl::one(); }
+int g() { return MY_IMPL_NAMESPACE::one(); }
+== 기대
+c.cpp:f => b.h:4
+c.cpp:g => b.h:4
+
+#### 이름을 적은 값을 `Box<T>&&`가 아니라 `Box<T>&`로 받는 것
+== a.cpp
+template <class T> struct Rem { typedef T type; };
+template <class T> T&& fwd(typename Rem<T>::type& x) { return static_cast<T&&>(x); }
+template <class T> T&& fwd(typename Rem<T>::type&& x) { return static_cast<T&&>(x); }
+int go(int n) { return n; }
+template <class A> void f(A&& a) { go(fwd<A>(a)); }
+== 기대
+a.cpp:f => a.cpp:2, a.cpp:4
+
+#### 함수 템플릿의 특수화
+== a.cpp
+struct K {}; struct L {};
+template <class T> int one(T t) { return 0; }
+template <> int one<int>(int t) { return 1; }
+template <> int one(char t) { return 2; }
+template <class T> int two(void* p);
+template <> int two<K>(void* p) { return 1; }
+template <> int two<L>(void* p) { return 2; }
+void f(int i) { one(i); }
+void g(char c) { one(c); }
+void h(double d) { one(d); }
+void k(double d) { one<int>(d); }
+void m(void* p) { two<L>(p); }
+== 기대
+a.cpp:f => a.cpp:3
+a.cpp:g => a.cpp:4
+a.cpp:h => a.cpp:2
+a.cpp:k => a.cpp:3
+a.cpp:m => a.cpp:7
+
+#### 클래스 안에 `friend`로 정의한 함수
+== a.cpp
+namespace n { class A {
+  static int in(int x) { return x; }
+  friend int fr(const A& a) { return in(1); }
+}; }
+int f(n::A a) { return fr(a); }
+== 기대
+a.cpp:fr => a.cpp:2
+a.cpp:f => a.cpp:3
+
+#### 넘긴 타입 그대로 받는 `T`와 바꿔 받는 것
+== a.cpp
+int q(int t) { return 1; }
+template <class T> int q(T t) { return 2; }
+int r(int t) { return 1; }
+int r(double t) { return 2; }
+void f(double d) { q(d); }
+void g(int d) { q(d); }
+void h(float d) { r(d); }
+void k(short d) { r(d); }
+== 기대
+a.cpp:f => a.cpp:2
+a.cpp:g => a.cpp:1
+a.cpp:h => a.cpp:4
+a.cpp:k => a.cpp:3
+
+#### `enable_if`로 가른 오버로드
+== a.cpp
+#include <type_traits>
+struct K {}; enum E { A };
+template <class T> typename std::enable_if<std::is_scalar<T>::value, T>::type lo(T a) { return a; }
+template <class T> typename std::enable_if<!std::is_scalar<T>::value, const T&>::type lo(const T& a) { return a; }
+template <class T, std::enable_if_t<std::is_integral_v<T> && !std::is_same<T, bool>::value, int> = 0>
+int w(T v) { return 1; }
+template <class T, MY_ENABLE_IF(std::is_floating_point<T>::value || std::is_enum<T>::value)>
+int w(T v) { return 2; }
+void f(int a) { lo(a); }
+void g(K a) { lo(a); }
+void h(long a) { w(a); }
+void k(float a) { w(a); }
+void m(E a) { w(a); }
+== 기대
+a.cpp:f => a.cpp:3
+a.cpp:g => a.cpp:4
+a.cpp:h => a.cpp:6
+a.cpp:k => a.cpp:8
+a.cpp:m => a.cpp:8
+
+#### 접미사를 붙인 글자
+== a.cpp
+int p(char c) { return 1; }
+int p(std::string_view s) { return 2; }
+void f() { p("a"sv); }
+== 기대
+a.cpp:f => a.cpp:2
+
+#### 포인터의 원소와 `operator[]`
+== a.cpp
+struct N { void go() {} int operator[](int i) { return 0; } };
+struct V { N* all; N* operator[](int i) { return all; } };
+void f(N** zs) { zs[0]->go(); }
+void g(V zs) { zs[0]->go(); }
+struct H { N* ns; void h() { ns[0].go(); } };
+== 기대
+a.cpp:f => a.cpp:1
+a.cpp:g => a.cpp:1, a.cpp:2
+a.cpp:h => a.cpp:1
+
+#### 초기화 목록에서 만드는 필드
+== a.cpp
+struct A { A(int n) {} };
+struct B {
+  A a;
+  A* p;
+  B(int n) : a(n), p(0) {}
+};
+== 기대
+a.cpp:B => a.cpp:1
+
+#### 밑줄 없이 큰 글자로만 적은 변수로 만든 것
+== a.cpp
+struct Bits { Bits(int n) {} int test() { return 1; } };
+int f() {
+  int BIG = 100;
+  Bits bs(BIG);
+  return bs.test();
+}
+== 기대
+a.cpp:f => a.cpp:1
+
+#### 형 변환 뒤의 매크로
+== a.cpp
+#define AT(x) ((x)->at)
+struct S { void* at; };
+void f(S* s) { char* p = (char*) AT_OF(s); }
+#define AT_OF(x) ((x)->at)
+== 기대
+a.cpp:f => a.cpp:4
+
+#### 문법이 읽지 못하는 자리의 매크로
+== a.cpp
+struct T { int go() const { return 1; } };
+int one() { return 1; }
+MY_CONSTEXPR size_t limit = 1;
+int a(const T* MY_RESTRICT x) { return x->go(); }
+int b(MY_NOESCAPE const T* x) { return x->go(); }
+FORCEINLINE int c(__in const T* x) { return x->go(); }
+struct D { MY_CONSTEXPR D(const T* x) MY_NOEXCEPT : t(x) { t->go(); } const T* t; };
+void d() { auto g = [](int n) MY_ATTR -> int { return one(); }; }
+int e(const T* x) { if MY_UNLIKELY(x) { return x->go(); } return 1; }
+template <class U, MY_IF_FLOAT(U)> int h(U u) { return one(); }
+#if !defined(MY_MIN) and !defined(MY_MAX)
+int i() { return one(); }
+#endif
+LRESULT CALLBACK j(int n) { return one(); }
+== 기대
+a.cpp:a => a.cpp:1
+a.cpp:b => a.cpp:1
+a.cpp:c => a.cpp:1
+a.cpp:D => a.cpp:1
+a.cpp:d => a.cpp:2
+a.cpp:h => a.cpp:2
+a.cpp:i => a.cpp:2
+a.cpp:j => a.cpp:2
+
+#### 참조를 돌려주는 메서드의 const 짝
+== a.cpp
+struct Buf {
+  int& at(int i) { return x; }
+  const int& at(int i) const { return x; }
+  int x;
+};
+int f(const Buf& b) { return b.at(1); }
+int g(Buf& b) { return b.at(1); }
+== 기대
+a.cpp:f => a.cpp:3
+a.cpp:g => a.cpp:2
+
+#### 이름공간 밖에 정의한 메서드의 매개변수 타입
+== m.h
+namespace net {
+class Msg { public: int shut() { return 1; } };
+class Router { public: int send(Msg* m); };
+}
+== r.cpp
+#include "m.h"
+int net::Router::send(Msg* m) { return m->shut(); }
+== 기대
+r.cpp:send => m.h:2
+
+#### 포인터에 붙인 이름의 const
+== n.h
+struct Raw;
+typedef const struct Raw* ConstRef;
+typedef struct Raw* Ref;
+struct Node { int go() { return 1; } };
+inline const Node* find(const ConstRef r) { return 0; }
+inline Node* find(const Ref r) { return 0; }
+== a.cpp
+#include "n.h"
+void f(ConstRef r) { find(r); }
+void g(Ref r) { find(r); }
+== 기대
+a.cpp:f => n.h:5
+a.cpp:g => n.h:6
+
+#### 인자를 받아 이름공간을 여는 매크로
+== d.h
+#define LIB_NAMESPACE_BEGIN(name) namespace name {
+#define LIB_NAMESPACE_END(name) }
+== a.h
+#include "d.h"
+LIB_NAMESPACE_BEGIN(lib)
+LIB_NAMESPACE_BEGIN(detail)
+int two() { return 2; }
+LIB_NAMESPACE_END(detail)
+LIB_NAMESPACE_END(lib)
+== c.cpp
+#include "a.h"
+int f() { return lib::detail::two(); }
+== 기대
+c.cpp:f => a.h:4
+
+#### 매크로가 만든 함수의 매개변수
+== h.h
+struct Mod { int one() { return 1; } };
+#define MODULE(name, variable) \
+  void init_##name(Mod& variable)
+== a.cpp
+#include "h.h"
+MODULE(first, m) { m.one(); }
+== 기대
+a.cpp:MODULE => h.h:1
+
+#### 헤더의 이름공간 안에 적은 using과 별칭
+== a.h
+namespace lib { namespace arm { inline int deep() { return 1; } } }
+== b.h
+#include "a.h"
+namespace lib {
+namespace a64 { using namespace arm; struct Asm { int size() { return 1; } }; }
+namespace host = a64;
+}
+== c.cpp
+#include "b.h"
+namespace lib { namespace a64 { int f() { return deep(); } } }
+int g() { return lib::a64::deep(); }
+namespace lib { namespace jit { using Asm = host::Asm; int h(Asm& a) { return a.size(); } } }
+== 기대
+c.cpp:f => a.h:1
+c.cpp:g => a.h:1
+c.cpp:h => b.h:3
+
+#### 앞의 using을 거쳐 보이는 using
+== n.h
+namespace out { namespace in {
+class Printer {
+public:
+  int print(int n, bool pre = false);
+  int all(int n);
+};
+} }
+== a.cpp
+#include "n.h"
+using namespace out;
+using namespace in;
+int Printer::print(int n, bool pre) { return n; }
+int Printer::all(int n) { return print(n); }
+== 기대
+a.cpp:all => a.cpp:4
+
+#### 헤더를 넣은 파일에서만 보이는 이름
+== sup.h
+template <class X> int use(X x) { return local(x); }
+== out.h
+#include <vendor_simd.h>
+template <class X> int far(X x) { return local(x); }
+== impl.h
+template <class T> struct Impl { int init(int n) { return n; } };
+== other.h
+typedef struct Far Base;
+== lu.h
+template <class T> class Lu : public Impl<T> {
+  typedef Impl<T> Base;
+  int run(int n);
+};
+template <class T> int Lu<T>::run(int n) { return Base::init(n); }
+== x.cpp
+static int local(int x) { return x; }
+#include "impl.h"
+#include "other.h"
+#include "sup.h"
+#include "out.h"
+#include "lu.h"
+== 기대
+sup.h:use => x.cpp:1
+out.h:far =>
+lu.h:run => impl.h:1
+
+#### 설치하면서 옮긴 헤더
+== source/api/capi.h
+int init_all(int n);
+== source/api/capi.cpp
+#include "capi.h"
+int init_all(int n) { return n; }
+== other/capi.cpp
+int init_all(int n) { return n; }
+== ex/m.cpp
+#include <lib/capi.h>
+int f() { return init_all(1); }
+== 기대
+ex/m.cpp:f => source/api/capi.cpp:2
+
+#### 확장자가 없는 헤더
+== lib/Core
+#ifndef CORE
+#define CORE
+#include <vector>
+#include "src/Mat.h"
+#endif
+== lib/src/Mat.h
+struct Mat { int rows() { return 1; } };
+== other/Mat.h
+struct Mat { int rows() { return 1; } };
+== a.cpp
+#include "lib/Core"
+int f(Mat& m) { return m.rows(); }
+== 기대
+a.cpp:f => lib/src/Mat.h:1
+
+#### 선언에 붙인 매크로 때문에 읽지 못하던 클래스
+== a.cpp
+struct Base { int size() { return 1; } };
+class Win MY_FINAL : public Base { public: int help() { return size(); } };
+struct __aligned Ev {
+  Ev(int n) : n_(n) {
+  }
+  int on() { return n_; }
+  int wait();
+  int n_;
+};
+int Ev::wait() { return on(); }
+== 기대
+a.cpp:help => a.cpp:1
+a.cpp:wait => a.cpp:6
+
+#### 문법이 읽지 못하는 자리의 매크로 둘째
+== a.cpp
+int one() { return 1; }
+MY_API extern char slot;
+MY_NO_INLINE MY_COLD int
+a(int k) { return one(); }
+template <class T> __host__ __device__ int b(T t) { return one(); }
+struct It { int go() { return 1; } };
+struct St {
+  static It* my_nonnull prep(int k) { return 0; }
+  signed char bytes MY_VECTOR(16);
+  int c() { return prep(1)->go(); }
+};
+static const int xs[2] __attribute__((aligned(8))) = { 1, 2 };
+template <class T, class P = const T*> struct Zone { int d() { return one(); } };
+== 기대
+a.cpp:a => a.cpp:1
+a.cpp:b => a.cpp:1
+a.cpp:c => a.cpp:6, a.cpp:8
+a.cpp:d => a.cpp:1
+
+#### 결과를 꺼내 담는 매크로로 만든 변수
+== a.cpp
+struct File { int size() { return 1; } };
+template <class T> struct Res { T& operator*() { return t; } T t; };
+Res<File> open(int k) { return Res<File>(); }
+int f() {
+  MY_ASSIGN_OR_RETURN(auto file, open(1));
+  return file.size();
+}
+== 기대
+a.cpp:f +> a.cpp:1, a.cpp:3
+
+#### 초기화 목록의 필드와 템플릿 매개변수
+== alg.h
+template <class T> T make() { return T(1); }
+struct Box { Box(int n) : name(n) {} int name; };
+== t.cpp
+#include "alg.h"
+struct name { name(int) {} };
+struct T { T(int) {} };
+== 기대
+alg.h:make =>
+alg.h:Box =>
+
+#### 함수 포인터 매개변수의 가변 인자
+== a.cpp
+struct Guard {
+  template <class T, class R, class... P, class... A> static int make(T* obj, R (T::*impl)(P...), A&&... args) { return 1; }
+  template <class T, class R, class... P, class... A> static int make(const T* obj, R (T::*impl)(P...) const, A&&... args) { return 2; }
+  template <class F, class... A, class = typename std::enable_if<Valid<F>::Value>::type> static int make(F&& impl, A&&... args) { return 3; }
+};
+int f() { return Guard::make([&] { return 1; }); }
+== 기대
+a.cpp:f => a.cpp:4
+
+#### 앞이름을 붙여 불렀는데 선언은 매크로가 만들었다
+== list.h
+#define ALL(X) X(open_it) X(close_it)
+== s.h
+#include "list.h"
+namespace sys {
+#define DECLARE(n) int n(int a);
+ALL(DECLARE)
+}
+== sys.cpp
+namespace sys { int open_it(int a) { return a; } }
+== t.cpp
+#include "s.h"
+int f() { return sys::open_it(1); }
+== 기대
+t.cpp:f => sys.cpp:1
+
+#### 함수 이름을 넘기면 함수 포인터를 받는 것이 이긴다
+== a.cpp
+template <class R, class... A> int wrap(R (*f)(A...)) { return 1; }
+template <class F, class = std::enable_if_t<is_lambda<F>::value>> int wrap(F&& f) { return 2; }
+int mine(int x) { return x; }
+int f() { return wrap(mine); }
+== 기대
+a.cpp:f +> a.cpp:1
+a.cpp:f !> a.cpp:2
+
+#### 생성자로 바뀌어 들어가는 인자
+== a.cpp
+struct Text { Text(const char* s) {} };
+struct Num { Num(int n) {} };
+int put(Text t) { return 1; }
+int put(Num n) { return 2; }
+int log(int level, Text t) { return 1; }
+int log(Text t, int n) { return 2; }
+int log(Text t, Text u) { return 3; }
+int f() { return put("a"); }
+int g() { return put(3); }
+int h() { return log(1, "a"); }
+struct Out {
+  explicit Out(int level) {}
+  int write(const Out& o) { return 1; }
+  template <class T, class = std::enable_if_t<is_plain<T>::value>> int write(const T& o) { return 2; }
+};
+int i(Out o) { return o.write(3); }
+== 기대
+a.cpp:i => a.cpp:14
+a.cpp:f => a.cpp:3
+a.cpp:g => a.cpp:4
+a.cpp:h => a.cpp:5
+
+#### 우리 코드에 적은 조건
+== a.cpp
+template <class T, class E = void> struct is_loc : std::false_type {};
+template <class T> struct is_loc<T, void_t<decltype(T::classic())>> : std::true_type {};
+struct Fmt { template <int N> Fmt(const char (&s)[N]) {} };
+template <class L, class... T, MY_ENABLE_IF(is_loc<L>::value)> int put(const L& loc, Fmt fmt, T&&... args) { return 1; }
+template <class... T> int put(Fmt fmt, T&&... args) { return 2; }
+int f() { return put("x {}", "y"); }
+== 기대
+a.cpp:f => a.cpp:5
+
+#### 참인지 모르는 조건이 붙은 것이 남으면 확실하지 않다
+== a.cpp
+struct Fmt { Fmt(const char* s) {} };
+template <class L, MY_ENABLE_IF(ext::is_loc<L>::value)> int put(const L& loc, int n) { return 1; }
+int put(Fmt fmt, int n) { return 2; }
+int f() { return put("x", 1); }
+== 기대
+a.cpp:f =>
+
+#### 표준 스트림은 포인터다
+== a.cpp
+struct Fmt { Fmt(const char* s) {} };
+template <class... T> int print(Fmt fmt, T&&... args) { return 1; }
+template <class... T> int print(FILE* f, Fmt fmt, T&&... args) { return 2; }
+int f() { return print(stderr, "x"); }
+== 기대
+a.cpp:f => a.cpp:3
+
+#### 직접 만든 포인터 클래스를 거친 호출
+== a.cpp
+struct In { int go() { return 1; } };
+struct File { In in; int size() { return 1; } int reset() { return 1; } };
+template <class T> struct Ref {
+  T* operator->() const { return t; }
+  T* operator->() { return t; }
+  T& operator*() const { return *t; }
+  int reset() { return 2; }
+  T* t;
+};
+struct Own { File& operator*() { return *t; } File* t; };
+Ref<File> make();
+int a(Ref<File> r) { return r->size(); }
+int b(Ref<File> r) { return r->in.go(); }
+int c(Ref<File> r) { return r->reset(); }
+int d(Ref<File>* r) { return r->reset(); }
+int e(Ref<File> r) { auto& x = *r; return x.size(); }
+int f(Own o) { return (*o).size(); }
+struct Iter { Iter& operator*() { return *this; } int g() { return (*this).h(); } int h() { return 1; } };
+== 기대
+a.cpp:a => a.cpp:2
+a.cpp:b => a.cpp:1
+a.cpp:c => a.cpp:2
+a.cpp:d => a.cpp:7
+a.cpp:e +> a.cpp:2
+a.cpp:f +> a.cpp:2
+a.cpp:g => a.cpp:18
