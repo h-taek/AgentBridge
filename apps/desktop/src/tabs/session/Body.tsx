@@ -80,7 +80,8 @@ export function SessionBody(props: {
   const relayout = () => {
     if (!view || !ctl) return;
     const visible = props.visible;
-    view.setWebgl(visible && gpu);
+    if (visible || !gpu) view.setWebgl(gpu);
+    else view.parkWebgl();
     ctl.layout(visible, visible ? view.measure() : null);
     if (visible) ctl.start();
   };

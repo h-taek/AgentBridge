@@ -80,6 +80,7 @@ vi.mock('@xterm/addon-webgl', () => ({
 }));
 
 const { createTerm, patchWebglBackgrounds } = await import('./term');
+const { KEEP_HIDDEN } = await import('./webglPool');
 
 function make() {
   const keys: string[] = [];
@@ -139,6 +140,30 @@ describe('세션 탭 xterm', () => {
     view.setWebgl(true);
     expect(h.webgls).toHaveLength(3);
   });
+
+  // 잡는 결함: 탭을 옮길 때마다 WebGL을 버리고 새로 만들어 전환이 느리다. 반대로 모두 남기면 WebKit이 장치 한도를 넘겼다며 보이는
+  // 터미널의 장치를 빼앗는다. 가려진 동안 잃은 장치는 다시 볼 때 새로 붙어야 한다.
+  it('가려진 터미널은 최근 것만 WebGL을 남기고, 다시 보이면 남은 것을 그대로 쓴다', () => {
+    const views = Array.from({ length: KEEP_HIDDEN + 1 }, () => make().view);
+    for (const v of views) {
+      v.setWebgl(true);
+      v.parkWebgl();
+    }
+    expect(h.webgls.map((w) => w.disposed)).toEqual([1, ...Array<number>(KEEP_HIDDEN).fill(0)]);
+
+    const made = h.webgls.length;
+    views[1].setWebgl(true);
+    expect(h.webgls).toHaveLength(made);
+    views[0].setWebgl(true);
+    expect(h.webgls).toHaveLength(made + 1);
+
+    h.webgls[2].lose();
+    views[2].setWebgl(true);
+    expect(h.webgls).toHaveLength(made + 2);
+    for (const v of views) v.dispose();
+    expect(h.webgls.every((w) => w.disposed === 1)).toBe(true);
+  });
+
   // 잡는 결함: xterm onData로 오는 터미널 응답(커서 위치 응답 등)을 사용자 입력과 같이 다뤄, focus가 크기를 기다리는 동안 응답까지
   // 묶이거나, 반대로 사용자 입력이 응답으로 분류돼 focus보다 먼저 나간다.
   it('사용자 이벤트 직후의 onData는 입력, 그 밖은 터미널 응답으로 넘긴다', () => {

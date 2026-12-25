@@ -79,6 +79,7 @@ vi.mock('./term', () => ({
     setLineHeight: () => undefined,
     setFontFamily: () => undefined,
     setWebgl: (on: boolean) => app.webgl.push(on),
+    parkWebgl: () => undefined,
     focus: () => undefined,
     dispose: () => undefined,
     snapshot: (_b: unknown, _c: number, _r: number, done?: () => void) => done?.(),

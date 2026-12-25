@@ -10,6 +10,7 @@ import { Terminal } from '@xterm/xterm';
 import '@xterm/xterm/css/xterm.css';
 import { attachInputRules, createTermQueue, layoutToPty, SHIFT_ENTER, type Size } from '@ergane/ui/terminal';
 import type { Screen } from './controller';
+import { parkWebgl, unparkWebgl } from './webglPool';
 
 /** 사용자 이벤트 뒤 이 시간 안의 onData는 사용자 입력이다. */
 const USER_WINDOW_MS = 100;
@@ -53,8 +54,10 @@ export interface TermView extends Screen {
   setLineHeight(lineHeight: number): void;
   /** 기본 글자 크기로 들어가는 창 크기를 재고 PTY 크기로 다시 맞춘다. 가려져 잴 수 없으면 null. */
   measure(): Size | null;
-  /** 보이면 WebGL을 붙이고, 가려지면 뗀다. */
+  /** WebGL을 붙이거나 뗀다. */
   setWebgl(on: boolean): void;
+  /** 가려졌다. 다시 볼 때 빨리 그리게 WebGL을 남겨 두되, 가려진 터미널이 많으면 오래된 것부터 뗀다(webglPool.ts). */
+  parkWebgl(): void;
   focus(): void;
   dispose(): void;
 }
@@ -237,9 +240,11 @@ export function createTerm(el: HTMLElement, o: TermOptions): TermView {
   let webgl: WebglAddon | null = null;
   // 이 표시 구간에서 WebGL을 붙이지 못했거나 장치를 잃었다. 가려졌다 다시 보일 때까지 다시 붙이지 않는다.
   let webglBlocked = false;
+  let parked = false;
   const dropWebgl = () => {
     const a = webgl;
     webgl = null;
+    unparkWebgl(dropWebgl);
     a?.dispose();
   };
 
@@ -289,18 +294,21 @@ export function createTerm(el: HTMLElement, o: TermOptions): TermView {
       relayout();
     },
     setWebgl(on) {
+      parked = false;
       if (!on) {
         webglBlocked = false;
         dropWebgl();
         return;
       }
+      unparkWebgl(dropWebgl);
       if (webgl || webglBlocked) return;
       let a: WebglAddon | null = null;
       try {
         a = new WebglAddon();
         const addon = a;
         addon.onContextLoss(() => {
-          webglBlocked = true;
+          // 가려진 동안 잃었으면 다시 볼 때 새로 붙인다.
+          webglBlocked = !parked;
           if (webgl === addon) dropWebgl();
           else addon.dispose();
         });
@@ -319,6 +327,11 @@ export function createTerm(el: HTMLElement, o: TermOptions): TermView {
     },
     focus() {
       term.focus();
+    },
+    parkWebgl() {
+      parked = true;
+      webglBlocked = false;
+      if (webgl) parkWebgl(dropWebgl);
     },
     dispose() {
       textarea?.removeEventListener('blur', o.onBlur);
