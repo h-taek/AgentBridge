@@ -47,7 +47,9 @@ fn show_expr(x: &Extracted, e: &Expr) -> String {
         Expr::Import(i, _) => x.imports[*i].path.clone(),
         Expr::Object(k) => k.clone(),
         Expr::Field(e, n) => format!("{}.{n}", show_expr(x, e)),
-        Expr::Inner(e) | Expr::Item(e) | Expr::Each(e) | Expr::Part(e, _) => show_expr(x, e),
+        Expr::Inner(e) | Expr::Failed(e) | Expr::Item(e) | Expr::Each(e) | Expr::Part(e, _) => {
+            show_expr(x, e)
+        }
         Expr::Either(all) | Expr::List(all) | Expr::Map(all) | Expr::Tuple(all) => all
             .iter()
             .map(|e| show_expr(x, e))
@@ -169,9 +171,9 @@ mod tests { use super::*; }
             "sig -> make",
             "sig -> x|y",
             "sig -> y()|z",
-            "sig -> assert",
             "sig -> a::b|check",
             "sig -> k|get",
+            "sig -> assert",
             "S => T",
         ],
         &[

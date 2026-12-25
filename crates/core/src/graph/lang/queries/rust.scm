@@ -9,6 +9,7 @@
 (impl_item type: (_) @name) @scope
 (mod_item name: (identifier) @name body: (_)) @space
 (impl_item trait: (_) @extends)
+((attribute_item (attribute (identifier) @_derive arguments: (token_tree (identifier) @extends))) (#eq? @_derive "derive"))
 
 (call_expression function: (identifier) @call)
 (call_expression function: (scoped_identifier path: (_) @recv name: (identifier) @call))
@@ -22,14 +23,18 @@
 (token_tree (identifier) @call.token . "::" . "<")
 
 (use_declaration) @import
+(extern_crate_declaration) @import
 (mod_item name: (identifier) !body) @import
 
 ; 값의 흐름
 (let_declaration pattern: (identifier) @var type: (_)? @type value: (_)? @value)
 ; `Some`·`Ok`를 벗긴 이름은 안에 든 것이다.
 ((let_declaration pattern: (tuple_struct_pattern type: (_) @_w . [(identifier) @var (ref_pattern [(identifier) @var (mut_pattern (identifier) @var)]) (mut_pattern (identifier) @var)] .) value: (_) @value.inner) (#match? @_w "^(Some|Ok)$"))
+((let_declaration pattern: (tuple_struct_pattern type: (_) @_w . [(identifier) @var (ref_pattern [(identifier) @var (mut_pattern (identifier) @var)]) (mut_pattern (identifier) @var)] .) value: (_) @value.err) (#eq? @_w "Err"))
 ((match_expression value: (_) @value.inner body: (match_block (match_arm pattern: (match_pattern (tuple_struct_pattern type: (_) @_w . [(identifier) @var (ref_pattern [(identifier) @var (mut_pattern (identifier) @var)]) (mut_pattern (identifier) @var)] .))))) (#match? @_w "^(Some|Ok)$"))
+((match_expression value: (_) @value.err body: (match_block (match_arm pattern: (match_pattern (tuple_struct_pattern type: (_) @_w . [(identifier) @var (ref_pattern [(identifier) @var (mut_pattern (identifier) @var)]) (mut_pattern (identifier) @var)] .))))) (#eq? @_w "Err"))
 ((let_condition pattern: (tuple_struct_pattern type: (_) @_w . [(identifier) @var (ref_pattern [(identifier) @var (mut_pattern (identifier) @var)]) (mut_pattern (identifier) @var)] .) value: (_) @value.inner) (#match? @_w "^(Some|Ok)$"))
+((let_condition pattern: (tuple_struct_pattern type: (_) @_w . [(identifier) @var (ref_pattern [(identifier) @var (mut_pattern (identifier) @var)]) (mut_pattern (identifier) @var)] .) value: (_) @value.err) (#eq? @_w "Err"))
 (assignment_expression left: (identifier) @assign right: (_) @value)
 (static_item name: (identifier) @var type: (_) @type)
 (const_item name: (identifier) @var type: (_) @type)

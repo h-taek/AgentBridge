@@ -798,6 +798,13 @@ impl Layout {
         })
     }
 
+    /// 이 파일을 모듈로 담은 파일과 그 모듈의 이름.
+    pub fn rust_parent(&self, file: &str) -> Option<(String, String)> {
+        let (root, module) = self.rust_module(file);
+        let (name, up) = module.split_last()?;
+        Some((self.rust_file(&root, up)?, (*name).to_owned()))
+    }
+
     /// 두 파일이 한 크레이트에 있는가.
     pub fn rust_same(&self, a: &str, b: &str) -> bool {
         self.rust_module(a).0 == self.rust_module(b).0

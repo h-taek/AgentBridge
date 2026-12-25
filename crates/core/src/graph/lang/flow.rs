@@ -19,6 +19,8 @@ use super::{Arg, Expr, Extracted, Field, Lang, Lit, Own, Recv, Region, Slot, las
 enum Value<'t> {
     Is(Node<'t>),
     Inner(Node<'t>),
+    /// `Err(e)`를 벗긴 것.
+    Failed(Node<'t>),
     Item(Node<'t>),
     /// 고리가 하나씩 꺼낸 것. 둘째는 튜플을 풀어 받은 것이면 그 가운데 몇째인가.
     Each(Node<'t>, Option<usize>),
@@ -290,6 +292,7 @@ impl<'t> Captured<'t> {
                 }
                 "value" => value = Some(Value::Is(n)),
                 "value.inner" => value = Some(Value::Inner(n)),
+                "value.err" => value = Some(Value::Failed(n)),
                 "value.item" => value = Some(Value::Item(n)),
                 "value.each" => value = Some(Value::Each(n, None)),
                 "value.case" => case = Some(n),
@@ -528,6 +531,11 @@ impl<'t> Captured<'t> {
                 | "array"
                 | "list"
         );
+        // `(a,)`는 하나를 묶은 것이다.
+        let single = matches!(names.kind(), "tuple_pattern" | "pattern_list")
+            && (0..names.child_count())
+                .filter_map(|i| names.child(i))
+                .any(|c| c.kind() == ",");
         // Go의 `var a, b = f(), g()`
         let names = if names.kind() == "var_spec" {
             let mut walk = names.walk();
@@ -551,7 +559,9 @@ impl<'t> Captured<'t> {
                 continue;
             }
             let v = match values.get(i) {
-                _ if parts && values.len() == 1 && names.len() > 1 => Value::Part(values[0], i),
+                _ if parts && values.len() == 1 && (names.len() > 1 || single && !many) => {
+                    Value::Part(values[0], i)
+                }
                 // Go의 `x, ok := m[k]`, `x, ok := v.(T)`에서 첫 이름은 그 값이다.
                 Some(v)
                     if values.len() == names.len()
@@ -1078,6 +1088,7 @@ impl<'t> Captured<'t> {
                         name: name.clone(),
                         ty: None,
                         values: Vec::new(),
+                        gives: Vec::new(),
                         param: (how == 'p').then_some(out.slots.len()),
                         rest: how == 'p' && r.takes_rest(b.node),
                         field: false,
@@ -1132,11 +1143,9 @@ impl<'t> Captured<'t> {
                     // `let x = x.f()`의 뒤쪽 x는 앞서 선언한 것이다.
                     let from = match b.value {
                         _ if looped.is_some() => 0,
-                        Some(Value::Is(n) | Value::Inner(n) | Value::Part(n, _))
-                            if how == 'v' && block_scoped(lang) =>
-                        {
-                            n.end_byte()
-                        }
+                        Some(
+                            Value::Is(n) | Value::Inner(n) | Value::Failed(n) | Value::Part(n, _),
+                        ) if how == 'v' && block_scoped(lang) => n.end_byte(),
                         Some(Value::Steps(i)) if how == 'v' && block_scoped(lang) => r
                             .source(i)
                             .map_or(0, |n| n.end_byte())
@@ -1156,6 +1165,7 @@ impl<'t> Captured<'t> {
                 let end = b.value.map_or(b.node.end_byte(), |v| match v {
                     Value::Is(n)
                     | Value::Inner(n)
+                    | Value::Failed(n)
                     | Value::Item(n)
                     | Value::With(n)
                     | Value::Each(n, _)
@@ -1275,6 +1285,7 @@ impl<'t> Captured<'t> {
                     name,
                     ty: None,
                     values: Vec::new(),
+                    gives: Vec::new(),
                     param: None,
                     place: areas.get(shape.info(b.node).region).map_or(0, |a| a.inside),
                     key: None,
@@ -1311,6 +1322,17 @@ impl<'t> Captured<'t> {
                 }
             })
             .collect();
+
+        let gives: Vec<Vec<Expr>> = (values.iter().enumerate())
+            .map(|(i, v)| match (v, r.sets[i].value) {
+                (Some(Expr::Lit(super::Lit::Fn)), Some(Value::Is(n))) => r.gives(n, out),
+                _ => Vec::new(),
+            })
+            .collect();
+        let returned = |sets: &[usize]| match sets.iter().all(|i| !gives[*i].is_empty()) {
+            true => sets.iter().flat_map(|i| gives[*i].clone()).collect(),
+            false => Vec::new(),
+        };
 
         // 필드에 `this` 없이 넣은 것(`handler = Hit;`).
         let implied = matches!(lang.family, "jvm" | "csharp" | "dart")
@@ -1453,6 +1475,7 @@ impl<'t> Captured<'t> {
                 {
                     out.slots.push(Slot {
                         values: vec![Expr::Path(p)],
+                        gives: Vec::new(),
                         place: here,
                         ..Slot::default()
                     });
@@ -1795,9 +1818,11 @@ impl<'t> Captured<'t> {
         // 3. 자리마다 살아 있는 값을 적어 넣는다.
         for ((_, sets, _), slot) in &r.versions {
             out.slots[*slot].values = sets.iter().filter_map(|i| values[*i].clone()).collect();
+            out.slots[*slot].gives = returned(sets);
         }
         for v in &r.vars {
             out.slots[v.slot].values = v.sets.iter().filter_map(|i| values[*i].clone()).collect();
+            out.slots[v.slot].gives = returned(&v.sets);
         }
     }
 }
@@ -2040,6 +2065,7 @@ fn deep(e: &Expr) -> bool {
     let (mut e, mut n) = (e, 0);
     while let Expr::Field(x, _)
     | Expr::Inner(x)
+    | Expr::Failed(x)
     | Expr::Item(x)
     | Expr::Each(x)
     | Expr::Part(x, _) = e
@@ -2428,6 +2454,7 @@ impl<'s, 't> Resolver<'s, 't> {
                 name,
                 ty: old.ty.clone(),
                 values: Vec::new(),
+                gives: Vec::new(),
                 param: param.then_some(base),
                 place: old.place,
                 key: old.key.clone(),
@@ -3032,6 +3059,7 @@ impl<'s, 't> Resolver<'s, 't> {
         match v {
             Value::Is(n) => self.expr(n, out),
             Value::Inner(n) => self.expr(n, out).map(|e| Expr::Inner(Box::new(e))),
+            Value::Failed(n) => self.expr(n, out).map(|e| Expr::Failed(Box::new(e))),
             Value::Item(n) => self.expr(n, out).map(|e| Expr::Item(Box::new(e))),
             Value::With(n) => self
                 .expr(n, out)
@@ -3666,6 +3694,14 @@ impl<'s, 't> Resolver<'s, 't> {
                     }
                 }
                 break Expr::Type(t.into());
+            }
+            if self.lang.name == "rust" && kind == "range_expression" {
+                let name = if self.text(n).contains("..=") {
+                    "RangeInclusive"
+                } else {
+                    "Range"
+                };
+                break Expr::Type(format!("std::ops::{name}"));
             }
             // Rust의 `b"…"`는 글자가 아니라 바이트 목록이다.
             if self.lang.name == "rust" && kind == "string_literal" && self.text(n).starts_with('b')

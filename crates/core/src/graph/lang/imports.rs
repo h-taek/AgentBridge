@@ -290,6 +290,17 @@ impl<'s> Reader<'s> {
             at = p.parent();
         }
         let public = children(n).any(|c| c.kind() == "visibility_modifier");
+        // `pub extern crate a_b as c;`
+        if n.kind() == "extern_crate_declaration" {
+            if let Some(name) = self.field(n, "name").filter(|n| *n != "self") {
+                let local = self.field(n, "alias").unwrap_or(name);
+                out.push(Import {
+                    public,
+                    ..self.import(name.into(), Some(local.into()), None)
+                });
+            }
+            return;
+        }
         if n.kind() == "mod_item" {
             if let Some(name) = self.field(n, "name") {
                 // `#[path = "x.rs"] mod m;`
@@ -366,7 +377,18 @@ impl<'s> Reader<'s> {
             }
             "use_as_clause" => {
                 if let (Some(p), Some(a)) = (self.field(n, "path"), self.field(n, "alias")) {
-                    push(join(p), Some(a.to_owned()));
+                    // `use a::{self as b}`
+                    let p = match p {
+                        "self" if !prefix.is_empty() => prefix.to_owned(),
+                        p => join(p),
+                    };
+                    // `as _`로 들여온 것은 이름이 없다. 서로 덮지 않게 경로를 붙인다.
+                    let local = if a == "_" {
+                        format!("_ {p}")
+                    } else {
+                        a.to_owned()
+                    };
+                    push(p, Some(local));
                 }
             }
             // `use a::b::{self}`

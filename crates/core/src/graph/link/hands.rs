@@ -129,6 +129,22 @@ impl<'a> Linker<'a> {
             {
                 return o.recv.clone();
             }
+            // `x.map_err(|e| …)`
+            if self.family(f) == "rust"
+                && (arg, at) == (0, 0)
+                && matches!(
+                    r.name.as_str(),
+                    "map_err"
+                        | "or_else"
+                        | "unwrap_or_else"
+                        | "map_or_else"
+                        | "inspect_err"
+                        | "is_err_and"
+                )
+                && let Some(t) = o.recv.failed()
+            {
+                return t;
+            }
             return self.std_hands(f, r, &o, arg, at, depth);
         }
         let mut t = Types::default();
@@ -304,9 +320,19 @@ impl<'a> Linker<'a> {
                 )
                 .collect();
             if t.ours.is_empty() {
-                t.inner = given.last().cloned().and_then(Types::wrapped);
+                let one = if t.is_map() {
+                    given.last()
+                } else {
+                    given.first()
+                };
+                t.inner = one.cloned().and_then(Types::wrapped);
             }
-            t.given = given;
+            // `type Result<T> = result::Result<T, Error>`처럼 별칭이 채운 것은 남긴다.
+            if t.ours.is_empty() && t.given.len() > given.len() {
+                t.given.splice(..given.len(), given);
+            } else {
+                t.given = given;
+            }
             return t;
         }
         self.inferred((tf, td), f, r, o, name, depth)
@@ -324,7 +350,9 @@ impl<'a> Linker<'a> {
     ) -> Types {
         let def = self.def((tf, td));
         // 적어 준 형 인자.
-        let nth = def.generics.iter().position(|g| g == name);
+        // 수명(`'a`)은 이름을 비워 적어 두었고 부를 때는 적지 않는다.
+        let mut named = def.generics.iter().filter(|g| !g.is_empty());
+        let nth = named.position(|g| g == name);
         if let Some(g) = nth.and_then(|i| r.given.get(i)).filter(|g| !g.is_empty()) {
             return self.type_named(f, r.place, g);
         }

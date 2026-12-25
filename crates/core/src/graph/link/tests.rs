@@ -693,7 +693,8 @@ fn extension_functions() {
         ),
         ("src/other.rs", "fn go(s: &str) { s.shorten(); }\n"),
     ];
-    check(&src, "src/run.rs:go", &["src/ext.rs:Ext.shorten"]);
+    // 트레이트의 선언이 아니라 그 타입에 구현하며 적은 것이다.
+    check(&src, "src/run.rs:go", &["src/ext.rs:str.shorten"]);
     // 트레이트를 들여오지 않은 파일에서는 부를 수 없다.
     check(&src, "src/other.rs:go", &[]);
     check(

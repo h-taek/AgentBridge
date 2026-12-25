@@ -266,6 +266,8 @@ pub enum Expr {
     Object(String),
     /// 감싼 것을 푼 값(`await x`, `x?`, `Some(x)`를 벗긴 것).
     Inner(Box<Expr>),
+    /// 실패했을 때의 값(Rust의 `Err(e)`에서 e).
+    Failed(Box<Expr>),
     /// 목록의 원소.
     Item(Box<Expr>),
     /// 원소를 적은 목록.
@@ -308,6 +310,8 @@ pub enum How {
     Needs,
     /// 이 모듈을 섞은 타입 자체에 붙는다(Ruby의 `included`).
     Hook,
+    /// 매크로가 구현해 준다(Rust의 `#[derive(T)]`). 우리 것이 아니면 구현한 것이 아니라 매크로의 이름일 뿐이다.
+    Derived,
 }
 
 /// 기호로 부른 것. 우리가 정한 연산자일 때만 호출이다.
@@ -344,7 +348,7 @@ pub struct Place {
     pub own: Option<Own>,
     /// 이름 없는 클래스(`new T() { … }`)의 안이면 그것을 적은 곳.
     pub up: Option<usize>,
-    /// Swift의 `extension Box where T: Shape` 안이면 그 조건.
+    /// Swift의 `extension Box where T: Shape` 안이면 그 조건. Rust에서 튜플에 구현한 것이면 형 매개변수의 조건, `&A`에 구현한 것이면 `&`.
     pub only: String,
 }
 
@@ -402,6 +406,9 @@ pub struct Def {
     pub yields: Vec<Vec<Expr>>,
     /// 형 매개변수 이름.
     pub generics: Vec<String>,
+    /// Rust의 형 매개변수마다 적은 기본값(`E = Error`의 `Error`). 없으면 빈 글자다.
+    #[serde(default)]
+    pub defaults: Vec<String>,
     /// 괄호 없이 필드처럼 읽는 메서드.
     pub getter: bool,
     /// `if`나 `try`의 갈래 안에 적었다. 뒤에 다시 적은 것이 앞의 것을 덮는다고 말할 수 없다.
@@ -410,6 +417,9 @@ pub struct Def {
     pub bounds: Vec<String>,
     /// Swift의 `extension Box where T: Shape`에 적은 조건. Rust의 `impl T for A`에 적은 트레이트.
     pub only: String,
+    /// Rust에서 담은 `impl`이 시작하는 자리.
+    #[serde(default)]
+    pub block: Option<usize>,
     /// 매크로가 넘겨받은 코드를 그대로 쓰는가. 일부만 쓰거나 알 수 없으면 `None`이다.
     pub keeps: Option<bool>,
     /// 매크로가 받는 인자의 수와, 인자마다 그 코드를 쓰는가.
@@ -513,6 +523,9 @@ pub struct Slot {
     pub name: String,
     pub ty: Option<String>,
     pub values: Vec<Expr>,
+    /// 담은 것이 모두 람다면 그것들이 돌려주는 값.
+    #[serde(default)]
+    pub gives: Vec<Expr>,
     /// 매개변수로 받은 값이 살아 있으면 그 매개변수의 순번.
     pub param: Option<usize>,
     pub place: usize,
@@ -761,13 +774,28 @@ pub fn extract(lang: &Lang, path: &str, src: &str) -> Extracted {
     let opened;
     let mut wrappers = Vec::new();
     let mut src = src;
-    if lang.name == "rust"
-        && let Some((plain, names)) = macros::open(tree.root_node(), src, &|s| parse(lang, s))
-        && let Some(again) = parse(lang, &plain)
-    {
-        (opened, tree, wrappers) = (plain, again, names);
-        src = &opened;
+    if lang.name == "rust" {
+        // 펼친 안에 또 매크로가 있을 수 있다.
+        let mut plain: Option<String> = None;
+        for _ in 0..8 {
+            let code = plain.as_deref().unwrap_or(src);
+            let Some((next, names)) = macros::open(tree.root_node(), code, &|s| parse(lang, s))
+            else {
+                break;
+            };
+            let Some(again) = parse(lang, &next) else {
+                break;
+            };
+            tree = again;
+            wrappers.extend(names);
+            plain = Some(next);
+        }
+        if let Some(p) = plain {
+            opened = p;
+            src = &opened;
+        }
     }
+    wrappers.sort_by_key(|w: &macros::Opened| w.inside.len());
     // `.h`는 C, C++, Objective-C가 함께 쓴다. 낱말로 후보를 고르고 가장 덜 깨지게 읽히는 것으로 정한다.
     if path.ends_with(".h") && lang.name == "c" {
         let has = |code: &str, words: &[&str]| {
@@ -1233,20 +1261,49 @@ pub fn extract(lang: &Lang, path: &str, src: &str) -> Extracted {
     let recvs: Vec<_> = calls.into_values().collect();
     flow.resolve(lang, bytes, &shape, &areas, &by_name, &recvs, &mut out);
     let called = recvs.len();
+    let first = out.refs.len();
 
-    // 안을 펼쳐 읽은 매크로도 부른 것이다.
+    // 안을 펼쳐 읽은 매크로도 부른 것이다. 좁은 것부터 보아 가장 가까운 매크로에 건다.
     for w in wrappers {
         let i = out.refs.len();
-        for r in out.refs[..called]
-            .iter_mut()
-            .filter(|r| r.via.is_none() && w.inside.contains(&r.at))
-        {
-            r.via = Some(i);
+        let list = (tree.root_node())
+            .descendant_for_byte_range(w.inside.start.saturating_sub(1), w.inside.end + 1);
+        let list = list.filter(|l| l.kind().ends_with("_expression"));
+        let n = list.map_or(0, |l| l.named_child_count());
+        for (k, r) in out.refs.iter_mut().enumerate() {
+            let named = k < called || k >= first;
+            if named && r.via.is_none() && w.inside.contains(&r.at) {
+                r.via = Some(i);
+                r.via_arg = list.and_then(|l| {
+                    let at = |k: &usize| {
+                        let c = l.named_child(*k as u32);
+                        c.is_some_and(|c| c.byte_range().contains(&r.at))
+                    };
+                    (0..n).find(at).map(|k| (k, n))
+                });
+            }
         }
+        let at = w.inside.start.saturating_sub(1);
+        let (from, place) = list.map_or((None, 0), |l| inside(&areas, &shape, l));
+        // 함수 안에서 정한 매크로는 그 함수 안에서만 보인다.
+        let holder = |d: &Def| {
+            from.is_some_and(|x| (out.defs[x].line..=out.defs[x].end_line).contains(&d.line))
+        };
+        let local = (out.defs.iter())
+            .rposition(|d| d.kind == DefKind::Macro && d.nested && d.name == w.name && holder(d));
+        let (path, name) = match w.name.rsplit_once("::") {
+            Some((p, n)) => (Some(p.to_owned()), n.to_owned()),
+            None => (None, w.name),
+        };
         out.refs.push(Ref {
-            name: w.name,
+            name,
+            recv: path.map(Expr::Path),
+            local: local.map(|d| Expr::Def(d, String::new())),
             line: w.line,
             bang: true,
+            at,
+            from,
+            place,
             ..Ref::default()
         });
     }
@@ -1271,6 +1328,27 @@ pub fn extract(lang: &Lang, path: &str, src: &str) -> Extracted {
             flow::nameless(&shape, n).and_then(|b| areas.iter().find(|a| a.node.id() == b.id()));
         let own = body.and_then(|a| out.places[a.inside].own.clone());
         let from = from.filter(|d| own.is_none() || !out.defs[*d].kind.holds_methods());
+        // `#[derive(T)]`는 바로 뒤에 적은 타입에 건다.
+        let mut item = shape
+            .all
+            .get(shape.of(n))
+            .and_then(|_| {
+                std::iter::successors(Some(n), |x| x.parent())
+                    .take(4)
+                    .last()
+            })
+            .filter(|a| a.kind() == "attribute_item");
+        let derived = item.is_some();
+        while let Some(i) =
+            item.filter(|i| i.kind().ends_with("comment") || i.kind() == "attribute_item")
+        {
+            item = i.next_named_sibling();
+        }
+        let from = match item.and_then(|i| i.child_by_field_name("name")) {
+            Some(name) => by_name.get(&name.id()).copied(),
+            None if derived => continue,
+            None => from,
+        };
         let whole = text(n).trim().trim_start_matches("::");
         out.refs.push(Ref {
             protocol: lang.name == "objc"
@@ -1768,7 +1846,13 @@ fn place_regions<'t>(
             }
             (What::Scope, _) => {
                 let full = flow::type_name(&name).unwrap_or(name);
-                let full = full.split('<').next().unwrap_or("").to_owned();
+                // `impl T for (A, B)`는 무엇의 묶음인지까지 남긴다.
+                let tuple = lang.name == "rust" && full.starts_with("()<");
+                let full = if tuple {
+                    full.replace(",>", ">")
+                } else {
+                    full.split('<').next().unwrap_or("").to_owned()
+                };
                 let label = last_segment(&full);
                 let ext = f.ext.map(|_| full.clone());
                 Region {
@@ -1789,7 +1873,22 @@ fn place_regions<'t>(
                                 _ => full,
                             })),
                             up: None,
-                            only: only(lang, Some(f.node).filter(|_| lang.name == "swift"), &text),
+                            only: if lang.name == "rust" && tuple {
+                                let all = bounds(f.node, &text).into_iter();
+                                let all: Vec<String> = all
+                                    .filter(|(_, b)| !b.is_empty())
+                                    .map(|(n, b)| format!("{n}:{b}"))
+                                    .collect();
+                                format!("impl {}", all.join(";"))
+                            } else if lang.name == "rust"
+                                && f.node
+                                    .child_by_field_name("type")
+                                    .is_some_and(|t| t.kind() == "reference_type")
+                            {
+                                "&".into()
+                            } else {
+                                only(lang, Some(f.node).filter(|_| lang.name == "swift"), &text)
+                            },
                         },
                     ),
                     label,
@@ -1946,6 +2045,20 @@ fn place_regions<'t>(
                         .child_by_field_name("type_parameters")
                         .map_or(0, |l| l.named_child_count()),
                     generics: generics(f.node, &text),
+                    defaults: if lang.name == "rust" {
+                        let list = f.node.child_by_field_name("type_parameters");
+                        let list = list.map_or("", text);
+                        let list = list.trim().trim_start_matches('<');
+                        let list = list.strip_suffix('>').unwrap_or(list);
+                        let all: Vec<String> = flow::split_top(list, ',')
+                            .iter()
+                            .map(|g| g.split_once('=').map_or("", |g| g.1.trim()).to_owned())
+                            .collect();
+                        let some = all.iter().any(|a| !a.is_empty());
+                        all.into_iter().filter(|_| some).collect()
+                    } else {
+                        Vec::new()
+                    },
                     getter: f.flags.getter
                         || lang.name == "scala"
                             && f.node.kind().starts_with("function_")
@@ -1960,6 +2073,9 @@ fn place_regions<'t>(
                         },
                     bounds: bounds(f.node, &text).into_iter().map(|(_, b)| b).collect(),
                     only: only(lang, outer.map(|r| areas[r].node), &text),
+                    block: (outer.map(|r| areas[r].node))
+                        .filter(|n| n.kind() == "impl_item")
+                        .map(|n| n.start_byte()),
                     keeps,
                     arms,
                     members: if lang.name == "scala" && kind.holds_methods() {
@@ -2389,6 +2505,7 @@ fn joined_how<'a>(shape: &Shape, n: Node, text: &impl Fn(Node) -> &'a str) -> Ho
     for _ in 0..3 {
         let Some(p) = at else { break };
         match p.kind() {
+            "attribute" => return How::Derived,
             "use_declaration" | "mixins" => return How::Mixed,
             "mixin_declaration" | "self_type" => return How::Needs,
             "call" => {

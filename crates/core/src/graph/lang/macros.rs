@@ -101,6 +101,7 @@ pub(super) fn open(
 ) -> Option<(String, Vec<Opened>)> {
     let mut out = src.as_bytes().to_vec();
     let mut found = Vec::new();
+    statements(root, src, parse, &mut out, &mut found);
     let mut queue = vec![root];
     while let Some(n) = queue.pop() {
         for i in 0..n.named_child_count() {
@@ -167,6 +168,65 @@ pub(super) fn open(
         return None;
     }
     Some((String::from_utf8(out).ok()?, found))
+}
+
+/// 값을 쓰지 않는 자리에 적은 매크로(`check!(a.b(), |x: T| { … });`)가 받은 것이 그대로 식이면, 이름과 `!`만 지워 식으로 읽히게 한다.
+fn statements(
+    root: Node,
+    src: &str,
+    parse: &dyn Fn(&str) -> Option<tree_sitter::Tree>,
+    out: &mut [u8],
+    found: &mut Vec<Opened>,
+) {
+    let mut queue = vec![root];
+    while let Some(n) = queue.pop() {
+        if matches!(n.kind(), "token_tree" | "macro_definition") {
+            continue;
+        }
+        let m = (n.kind() == "expression_statement")
+            .then(|| n.named_child(0))
+            .flatten()
+            .filter(|m| m.kind() == "macro_invocation");
+        let Some(m) = m else {
+            queue.extend((0..n.named_child_count()).filter_map(|i| n.named_child(i as u32)));
+            continue;
+        };
+        let list = (m.named_child_count().checked_sub(1)).and_then(|i| m.named_child(i as u32));
+        let (Some(l), Some(name)) = (
+            list.filter(|l| l.kind() == "token_tree"),
+            m.child_by_field_name("macro"),
+        ) else {
+            continue;
+        };
+        let code = &src[l.byte_range()];
+        if !code.starts_with('(') {
+            continue;
+        }
+        let whole = |t: &tree_sitter::Tree| {
+            let body = t.root_node().named_child(0);
+            let body = body.and_then(|f| f.child_by_field_name("body"));
+            !t.root_node().has_error()
+                && body.is_some_and(|b| {
+                    b.named_child_count() == 1
+                        && b.named_child(0)
+                            .is_some_and(|s| s.kind() == "expression_statement")
+                })
+        };
+        if !parse(&format!("fn f() {{ {code}; }}")).is_some_and(|t| whole(&t)) {
+            continue;
+        }
+        for b in &mut out[m.start_byte()..l.start_byte()] {
+            if *b != b'\n' {
+                *b = b' ';
+            }
+        }
+        let name = name.utf8_text(src.as_bytes()).unwrap_or_default();
+        found.push(Opened {
+            name: name.to_owned(),
+            line: m.start_position().row + 1,
+            inside: l.start_byte() + 1..l.end_byte() - 1,
+        });
+    }
 }
 
 /// 받는 인자의 수와, 인자마다 그 코드를 쓰는가.

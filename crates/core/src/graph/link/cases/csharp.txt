@@ -823,3 +823,20 @@ class B {
 class U { void T(B b) { bool ok = false; b.On(x => ok = true); } }
 == 기대
 a.cs:T => a.cs:4
+
+#### f1 cs 밖의 타입을 물려받은 것일 수도 있는 값의 확장 메서드
+== a.cs
+using System.Data;
+public static class Sql {
+  public static int RunIt(this IDbConnection c, string s, object p = null) => 1;
+  public static int RunIt(this IDbConnection c, Cmd d) => 2;
+}
+public class Cmd {}
+public class T {
+  DbConnection conn;
+  void A() { conn.RunIt("x"); }
+  void B() { conn.RunIt(new Cmd()); }
+}
+== 기대
+a.cs:A -> a.cs:3?
+a.cs:B -> a.cs:4?, a.cs:6

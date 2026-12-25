@@ -345,7 +345,7 @@ impl<'d, I: 'd + ?Sized> ParRef<'d> for I { type It = u8;
 use ray::prelude::*;
 fn t() { let v: Vec<u8> = Vec::new(); v.par_it(); }
 == 기대
-tests/t.rs:t +> src/iter.rs:2
+tests/t.rs:t +> src/iter.rs:5
 
 #### 문법마다 하나씩
 == src/lib.rs
@@ -845,3 +845,383 @@ impl Error {
 }
 == 기대
 src/lib.rs:key => src/error.rs:3
+
+#### a1 rs 매크로에 넘긴 클로저의 매개변수
+== util.rs
+pub struct Cmd;
+impl Cmd { pub fn arg(&mut self, a: &str) -> &mut Cmd { self } }
+pub struct Dir;
+impl Dir { pub fn arg(&self) {} }
+== main.rs
+mod util;
+use util::{Cmd, Dir};
+macro_rules! t { ($n:ident, $f:expr) => { fn $n() { let (d, c) = go(); $f(d, c); } }; }
+fn go() -> (Dir, Cmd) { (Dir, Cmd) }
+t!(one, |dir: Dir, mut cmd: Cmd| {
+    cmd.arg("x");
+});
+== 기대
+main.rs: +> util.rs:2
+
+#### a2 rs derive로 붙은 우리 트레이트의 메서드
+== lib.rs
+pub trait Parser { fn try_parse(x: u8) -> u8 { x } }
+#[derive(Debug, Parser)]
+struct Opt { a: u8 }
+struct Not;
+fn go() { Opt::try_parse(1); }
+fn no() { Not::try_parse(1); }
+== 기대
+lib.rs:go => lib.rs:1
+lib.rs:no =>
+
+#### a3 rs 같은 타입의 값과 참조에 따로 구현한 트레이트
+== lib.rs
+pub trait De { fn de_a(self); fn de_b(self); fn de_string(self); }
+pub struct Value;
+impl De for Value {
+    fn de_a(self) { self.de_string() }
+    fn de_string(self) {}
+}
+impl<'a> De for &'a Value {
+    fn de_b(self) { self.de_string() }
+    fn de_string(self) {}
+}
+== 기대
+lib.rs:de_a => lib.rs:5
+lib.rs:de_b => lib.rs:9
+
+#### c1 rs 변수에 담은 클로저가 돌려준 값
+== lib.rs
+pub struct M;
+impl M { pub fn is_x(&self) -> bool { true } }
+pub struct G;
+impl G { pub fn hit(&self, p: &str) -> M { M } }
+pub struct N;
+impl N { pub fn is_x(&self) -> bool { true } }
+fn get() -> G { G }
+fn go() {
+    let g = get();
+    let m = |p: &str| {
+        g.hit(p)
+    };
+    assert!(m("a").is_x());
+    m("b").is_x();
+}
+== 기대
+lib.rs:go +> lib.rs:2
+
+#### c2 rs 저장소의 다른 크레이트를 이름을 바꿔 들여온 것
+== Cargo.toml
+[workspace]
+members = ["cb-epoch", "cb-list"]
+== cb-epoch/Cargo.toml
+[package]
+name = "cb-epoch"
+version = "0.1.0"
+== cb-epoch/src/lib.rs
+mod default;
+mod guard;
+pub use crate::default::{is_pinned, pin};
+pub use crate::{guard::{Guard, unprotected}};
+== cb-epoch/src/default.rs
+use crate::guard::Guard;
+pub fn pin() -> Guard { Guard }
+pub fn is_pinned() -> bool { true }
+== cb-epoch/src/guard.rs
+pub struct Guard;
+impl Guard { pub fn flush(&self) {} }
+pub fn unprotected() -> Guard { Guard }
+== cb-list/Cargo.toml
+[package]
+name = "cb-list"
+version = "0.1.0"
+[dependencies]
+cb-epoch = { path = "../cb-epoch" }
+== cb-list/src/lib.rs
+use cb_epoch::{self as epoch, Guard};
+fn a() { let g = &epoch::pin(); g.flush(); }
+fn b() { epoch::unprotected(); }
+== cb-list/benches/b.rs
+use cb_epoch::{self as epoch};
+fn c() { let g = &epoch::pin(); }
+== 기대
+cb-list/src/lib.rs:a => cb-epoch/src/default.rs:2, cb-epoch/src/guard.rs:2
+cb-list/src/lib.rs:b => cb-epoch/src/guard.rs:3
+cb-list/benches/b.rs:c => cb-epoch/src/default.rs:2
+
+#### c3 rs 이름을 바꿔 내보낸 크레이트
+== Cargo.toml
+[package]
+name = "top"
+version = "0.1.0"
+[workspace]
+members = ["crates/g", "crates/g-s"]
+[dependencies]
+g = { path = "crates/g" }
+== src/main.rs
+use g::searcher::Det as D2;
+fn a() { g::searcher::Det::none(); }
+fn b() { D2::none(); }
+== crates/g/Cargo.toml
+[package]
+name = "g"
+version = "0.1.0"
+[dependencies]
+g-s = { path = "../g-s" }
+== crates/g/src/lib.rs
+pub extern crate g_s as searcher;
+== crates/g-s/Cargo.toml
+[package]
+name = "g-s"
+version = "0.1.0"
+== crates/g-s/src/lib.rs
+mod s;
+pub use crate::s::Det;
+== crates/g-s/src/s/mod.rs
+pub struct Det;
+impl Det { pub fn none() -> Det { Det } }
+== 기대
+src/main.rs:a => crates/g-s/src/s/mod.rs:2
+src/main.rs:b => crates/g-s/src/s/mod.rs:2
+
+#### c4 rs 목록에서 꺼낸 것과 이름이 표준과 같은 우리 타입
+== lib.rs
+mod m;
+use crate::{m::{Range, B}};
+fn a() { let v = B.all(); v[0].hit(); }
+fn b() { let mut v = B.all(); assert!(!v[0].hit()); }
+fn c() { Range::new(0); }
+fn d(v: &[M2]) { for x in v.iter().filter(|o| !o.ok()) {} }
+fn e(v: Vec<M2>) { v.iter().any(|o| o.ok()); }
+pub struct M2;
+impl M2 { fn ok(&self) -> bool { true } }
+== m.rs
+pub struct Range;
+impl Range { pub fn new(a: u8) -> Range { Range } }
+pub struct One;
+impl One { pub fn hit(&self) -> bool { true } }
+pub struct B;
+impl B { pub fn all(&self) -> Vec<One> { vec![] } }
+== 기대
+lib.rs:a +> m.rs:4, m.rs:6
+lib.rs:b +> m.rs:4
+lib.rs:c => m.rs:2
+lib.rs:d => lib.rs:9
+lib.rs:e => lib.rs:9
+
+#### c6 rs 범위에 붙인 트레이트
+== lib.rs
+use std::ops::Range;
+pub trait Into { fn into_p(self) -> P; }
+pub struct P;
+impl P { pub fn map(self) {} }
+impl Into for Range<usize> { fn into_p(self) -> P { P } }
+impl<T> Into for Vec<T> { fn into_p(self) -> P { P } }
+fn a() { (0..9).into_p().map(); }
+fn b() { let v: Vec<u8> = (0..9).collect(); v.into_p().map(); }
+fn c() { vec![1, 2].into_p(); }
+== 기대
+lib.rs:a => lib.rs:4, lib.rs:5
+lib.rs:b => lib.rs:4, lib.rs:6
+lib.rs:c => lib.rs:6
+
+#### c7 rs 이름을 바꿔 모아 둔 트레이트
+== lib.rs
+pub mod layer;
+pub mod prelude;
+== layer.rs
+pub trait Sub { fn id(&self) {} }
+pub trait Ext: Sub { fn with(self, a: u8) -> u8 where Self: Sized { a } }
+impl<S: Sub> Ext for S {}
+pub trait Init { fn init(self) where Self: Sized {} }
+impl<T> Init for T where T: Into<u8> {}
+== prelude.rs
+pub use crate::layer::{Ext as __x_Ext};
+pub use crate::layer::Init as _;
+== a.rs
+use crate::{prelude::*, layer::Sub};
+struct En;
+impl Sub for En {}
+fn go() { En.with(1); }
+fn g2() { En.init(); }
+== 기대
+a.rs:go => layer.rs:2
+a.rs:g2 => layer.rs:4
+
+#### c8 rs 실패했을 때의 값
+== lib.rs
+pub struct E1;
+impl E1 { pub fn kind(&self) {} }
+pub struct Oth;
+impl Oth { pub fn kind(&self) {} }
+pub type Res<T> = std::result::Result<T, E1>;
+pub struct V;
+impl V { pub fn see(&self) {} }
+fn get() -> Res<V> { Ok(V) }
+fn h() -> Result<V, E1> { Ok(V) }
+fn a() { get().unwrap_err().kind(); }
+fn b() { h().unwrap_err().kind(); }
+fn c() { let r = h(); r.err().unwrap().kind(); }
+fn d() { if let Err(e) = get() { e.kind(); } }
+fn e() { match h() { Ok(v) => v.see(), Err(e) => e.kind() } }
+fn g() { get().map_err(|e| e.kind()); }
+== 기대
+lib.rs:a +> lib.rs:2
+lib.rs:b +> lib.rs:2
+lib.rs:c +> lib.rs:2
+lib.rs:d +> lib.rs:2
+lib.rs:e +> lib.rs:2, lib.rs:7
+lib.rs:g +> lib.rs:2
+
+#### c9 rs 매크로와 이름이 같은 트레이트
+== Cargo.toml
+[package]
+name = "top"
+version = "0.1.0"
+[workspace]
+members = ["bd", "dv"]
+== src/lib.rs
+pub use bd::*;
+pub use dv::{self, Parser};
+== tests/x.rs
+use top::Parser;
+#[derive(Parser)]
+struct Opt;
+fn go() { Opt::try_it(); }
+== bd/Cargo.toml
+[package]
+name = "bd"
+version = "0.1.0"
+== bd/src/lib.rs
+mod d;
+pub use crate::d::{Parser, Args};
+== bd/src/d.rs
+pub trait Parser { fn try_it() {} }
+pub trait Args {}
+== dv/Cargo.toml
+[package]
+name = "dv"
+version = "0.1.0"
+== dv/src/lib.rs
+#[proc_macro_derive(Parser, attributes(clap))]
+pub fn parser(input: TokenStream) -> TokenStream { input }
+== 기대
+tests/x.rs:go => bd/src/d.rs:1
+
+#### e1 rs 루트 크레이트가 다시 내놓은 함수를 예제에서 부른다
+== Cargo.toml
+[package]
+name = "ray"
+version = "0.1.0"
+[workspace]
+members = ["ray-demo", "ray-core"]
+[dependencies]
+ray-core = { version = "1", path = "ray-core" }
+== src/lib.rs
+mod it;
+pub use ray_core::{join, join_context};
+pub use ray_core::{Scope, scope};
+== src/it.rs
+pub fn x() {}
+== ray-core/Cargo.toml
+[package]
+name = "ray-core"
+version = "0.1.0"
+== ray-core/src/lib.rs
+mod join;
+mod scope;
+pub use self::join::{join, join_context};
+pub use self::scope::{Scope, scope};
+== ray-core/src/join/mod.rs
+pub fn join(a: u8) {}
+pub fn join_context() {}
+== ray-core/src/scope/mod.rs
+pub struct Scope;
+pub fn scope() {}
+== ray-demo/Cargo.toml
+[package]
+name = "ray-demo"
+[dependencies]
+ray = { path = "../" }
+== ray-demo/examples/c.rs
+use std::io;
+fn a() { ray::join(1); }
+fn b() { ray::scope(); }
+== ray-demo/src/main.rs
+mod life;
+fn c() { ray::join(1); }
+== ray-demo/src/life/mod.rs
+use ray::scope;
+fn d() { ray::join(1); scope(); }
+== 기대
+ray-demo/examples/c.rs:a => ray-core/src/join/mod.rs:1
+ray-demo/examples/c.rs:b => ray-core/src/scope/mod.rs:2
+ray-demo/src/main.rs:c => ray-core/src/join/mod.rs:1
+ray-demo/src/life/mod.rs:d => ray-core/src/join/mod.rs:1, ray-core/src/scope/mod.rs:2
+
+#### e2 rs 별칭의 기본 형 인자와 이름을 바꿔 들여온 Result
+== error.rs
+use std::result::Result as StdResult;
+pub struct E1;
+impl E1 { pub fn kind(&self) {} }
+pub struct Oth;
+impl Oth { pub fn kind(&self) {} }
+pub type Result<T, E = E1> = StdResult<T, E>;
+== lib.rs
+mod error;
+use crate::error::Result as CR;
+use crate::error::Oth;
+pub struct V;
+impl V { pub fn see(&self) {} }
+fn get() -> CR<V> { loop {} }
+fn oth() -> CR<V, Oth> { loop {} }
+fn a() { get().unwrap_err().kind(); }
+fn b() { get().unwrap().see(); }
+fn c() { let m = get(); assert!(m.is_err()); assert_eq!(m.unwrap_err().kind(), 1); }
+== 기대
+lib.rs:a +> error.rs:3
+lib.rs:b +> lib.rs:5
+lib.rs:c +> error.rs:3
+
+#### e3 rs 튜플에 구현한 트레이트
+== lib.rs
+pub trait Layer<S> { fn layer(&self, s: S); }
+impl<S, A> Layer<S> for (A,) where A: Layer<S> { fn layer(&self, s: S) { let (a,) = self; a.layer(s) } }
+impl<S, A, B> Layer<S> for (A, B) where A: Layer<S>, B: Layer<S> { fn go(&self, s: S) { let (a, b) = self; b.layer(s) } }
+== 기대
+lib.rs:go => lib.rs:1
+
+#### e4 rs 형 인자를 적어 부른 함수의 결과
+== lib.rs
+use core::result;
+pub struct E1;
+impl E1 { pub fn is_eof(&self) -> bool { true } }
+pub struct Oth;
+impl Oth { pub fn is_eof(&self) -> bool { true } }
+pub type Result<T> = result::Result<T, E1>;
+pub struct Value;
+impl Value { fn see(&self) {} }
+pub fn from_str<'a, T>(s: &'a str) -> Result<T> where T: Copy { loop {} }
+fn a(s: &str) { assert!(from_str::<Value>(&s[..1]).unwrap_err().is_eof()); }
+fn b(s: &str) { from_str::<Value>(&s[..1]).unwrap().see(); }
+fn c(s: &str) { for i in 1..s.len() { assert!(from_str::<Value>(&s[..i]).unwrap_err().is_eof()); } }
+== 기대
+lib.rs:a +> lib.rs:3
+lib.rs:b +> lib.rs:8
+lib.rs:c +> lib.rs:3
+
+#### e7 rs 값과 참조와 배열에 따로 구현한 트레이트
+== lib.rs
+pub trait I { fn go(self); }
+impl<T> I for Vec<T> { fn go(self) {} }
+impl<'a, T> I for &'a Vec<T> { fn go(self) {} }
+impl<T> I for [T; 3] { fn go(self) {} }
+impl<'a, T> I for &'a [T] { fn go(self) {} }
+fn a(v: Vec<u8>) { v.go(); }
+fn b() { let v = vec![1]; v.clone().go(); }
+fn c(v: &[u8]) { v.go(); }
+== 기대
+lib.rs:a => lib.rs:2
+lib.rs:b => lib.rs:2
+lib.rs:c => lib.rs:1
