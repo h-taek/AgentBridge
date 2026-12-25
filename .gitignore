@@ -108,3 +108,6 @@ schemas/
 
 # 패키징 때 scripts/build-notice.mjs가 만드는 제3자 라이선스 고지
 /NOTICE
+
+# Cloudflare 배포 도구의 로컬 임시 폴더
+.wrangler/

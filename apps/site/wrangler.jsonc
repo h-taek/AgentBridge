@@ -1,0 +1,7 @@
+{
+  // ergane.work 정적 사이트. 서버 코드 없이 public/을 그대로 제공한다.
+  "name": "ergane-site",
+  "compatibility_date": "2026-12-24",
+  "assets": { "directory": "./public" },
+  "routes": [{ "pattern": "ergane.work", "custom_domain": true }]
+}

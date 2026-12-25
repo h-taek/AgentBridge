@@ -1,0 +1,202 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ergane</title>
+<link rel="icon" href="assets/brand/icon-dark.png">
+<link rel="stylesheet" href="assets/fonts/pretendard.css">
+<link rel="stylesheet" href="assets/app.css">
+<link rel="stylesheet" href="assets/board.css">
+<link rel="stylesheet" href="assets/site.css">
+</head>
+<body>
+<div id="page"></div>
+<script src="assets/icons.js"></script>
+<script src="assets/board.js"></script>
+<script src="assets/scenes.js"></script>
+<script src="assets/thread.js"></script>
+<script>
+document.documentElement.lang = KO ? 'ko' : 'en';
+const REPO = 'https://github.com/h-taek/Ergane';
+const down = `<a class="btn" href="${REPO}/releases">${L('Download for Mac', 'Mac용 다운로드')}</a>`;
+const relay = [
+  ['claude', 'mem-1', 'Claude Code', L('Monday', '월요일'), L('“Don’t commit until I’ve looked at it.”', '“내가 보기 전에는 커밋하지 마.”'), L('You say it once. Claude writes it down.', '한 번 말하면 메모리에 저장')],
+  ['codex', 'api-22', 'Codex', L('Wednesday', '수요일'), L('“Fixed. I haven’t committed it, so take a look first.”', '“고쳤습니다. 커밋은 안 했으니 먼저 봐 주세요.”'), L('A different agent, a different session. It already knows.', '다른 에이전트, 다른 세션에도 그대로')],
+  ['agy', 'form-9', 'Antigravity', L('Friday', '금요일'), L('“Two files changed, nothing committed. Ready for you to review.”', '“파일 두 개를 바꿨고 커밋은 아직입니다. 확인해 주세요.”'), L('Nobody had to repeat it.', '반복 설명 없이')],
+];
+const pg = document.getElementById('page'); pg.className = 'pg';
+pg.innerHTML = `
+<header class="top"><div class="wrap">
+  <a class="logo" href="#top"><img src="assets/brand/icon-dark.png" alt="">Ergane</a>
+  <nav><a href="/brand?lang=${KO ? 'ko' : 'en'}">${L('Brand', '브랜드')}</a><a href="#features">${L('Features', '기능')}</a><a href="#agents">${L('Agents', '에이전트')}</a><a href="#faq">FAQ</a><a href="/docs?lang=${KO ? 'ko' : 'en'}">Docs</a></nav>
+  <a class="btn" id="topdl" href="#get">${L('Download', '다운로드')}</a>
+</div></header>
+
+<section class="hero" id="top">
+  <div class="stagew">
+    <div class="fig"><img src="assets/figure.svg" alt=""></div>
+    <div class="copy">
+      <h1>${L('Many agents, one thread', '여러 에이전트, 하나의 흐름')}</h1>
+      <p class="lead">${L('Run Claude Code, Codex, and Antigravity side by side. They share context and memory, so you never explain the same thing twice.', 'Claude Code, Codex, Antigravity를 한 화면에서. 하나로 이어지는 컨텍스트와 메모리로, 같은 설명은 한 번만.')}</p>
+      <div class="cta">${down}<a class="btn line" href="${REPO}">${L('View on GitHub', 'GitHub에서 보기')}</a></div>
+      <p class="fine">${L('macOS on Apple Silicon. Also for VS Code.', 'Apple Silicon Mac용. VS Code 익스텐션 제공.')}</p>
+    </div>
+  </div>
+  <div class="band">
+    <div class="player${STILL ? ' still' : ''}" id="player"><div class="rail" id="rail"><div class="htabs" role="tablist" id="htabs">${HERO.map((s, i) => `<button role="tab" aria-selected="${!i}">${s.name}</button>`).join('')}</div>
+        <div class="track" id="track" role="slider" tabindex="0" aria-label="${L('Demo progress', '시연 진행')}" aria-valuemin="0">${HERO.map(() => '<span><i></i></span>').join('')}</div></div></div>
+    <div class="fit" id="herofit"><div class="app" id="hero"></div></div>
+  </div>
+</section>
+
+<section class="relay"><div class="wrap">
+  <h2>${L('What one learns, the others know', '한 번의 설명, 모든 에이전트에')}</h2>
+  ${relay.map(([h, id, n, d, q, p]) => `<div class="leg"><div class="who"><canvas width="26" height="30" data-h="${h}" data-id="${id}"></canvas><span><b>${n}</b>${d}</span></div><q>${q}</q><p>${p}</p></div>`).join('')}
+</div></section>
+
+<section id="features"><div class="wrap">
+  <h2>${L('Agents that work together', '함께 일하는 에이전트')}</h2>
+  <div class="tour"><ol id="ttabs">${TOUR.map((s, i) => `<li><button aria-expanded="${!i}"><h3>${s.name}</h3><p>${s.text}</p></button><i class="tbarr"></i></li>`).join('')}</ol><div class="fit"><div class="app" id="tour"></div></div></div>
+</div></section>
+
+<section class="agents" id="agents"><div class="wrap">
+  <h2>${L('Bring the agents you have', '쓰던 에이전트 그대로')}</h2><p class="lead">${L('Ergane runs the CLIs already on your Mac, with the subscriptions you already pay for.', 'Mac에 설치된 CLI와 기존 구독 그대로.')}</p>
+  <div class="trio">${AGENTS.map((a) => `<div><div class="fit"><div class="app crop cli-stage"></div></div><h3><img src="${LOGO}${a.h}.svg" alt="">${a.name}</h3><p>${a.text}</p></div>`).join('')}</div>
+</div></section>
+
+<section><div class="wrap">
+  <h2>${L('Everything around the work', '작업에 필요한 것을 한 화면에')}</h2>
+  <div class="cards">${CARDS.map((s) => `<div><div class="fit"><div class="app crop card-stage"></div></div><h3>${s.name}</h3><p>${s.text}</p></div>`).join('')}</div>
+</div></section>
+
+<section id="faq"><div class="wrap faq"><h2>FAQ</h2><div>${[
+  [L('Is it free?', '무료인가요?'), L('Yes. Ergane is open source under the MIT license. You pay only for the agent subscriptions you already use.', '무료 오픈소스(MIT 라이선스). 에이전트 구독료 외 추가 비용 없음.')],
+  [L('Do I need an account?', '계정이 필요한가요?'), L('No. Sign in to each CLI the way you do today. Ergane has no account and no server.', '별도 계정 없이 각 CLI의 기존 로그인 사용. Ergane 자체 서버 없음.')],
+  [L('Where is my data?', '데이터는 어디에 저장되나요?'), L('In ~/ergane on your Mac. Your messages go only to the services behind the CLIs you run.', 'Mac의 ~/ergane 폴더. 메시지는 실행한 CLI의 서비스로만 전송.')],
+  [L('What does it run on?', '어떤 환경에서 실행되나요?'), L('macOS on Apple Silicon, with at least one supported CLI installed.', 'Apple Silicon Mac. Claude Code, Codex, Antigravity 중 하나 이상 설치 필요.')],
+  [L('Desktop app or VS Code extension?', '데스크톱 앱과 VS Code 익스텐션은 무엇이 다른가요?'), L('Both share the same sessions, context, and memory. The desktop app adds its own browser, mobile screens, monitor, GitHub, and SSH remotes.', '세션, 컨텍스트, 메모리는 공통. 브라우저, 모바일 화면, 모니터, GitHub, SSH 원격은 데스크톱 앱 전용.')],
+  [L('I used AgentBridge. What changes?', 'AgentBridge 사용자는 무엇이 바뀌나요?'), L('AgentBridge is now Ergane. Your sessions, memory, and settings move over the first time you open it.', 'AgentBridge의 새 이름이 Ergane입니다. 세션, 메모리, 설정은 첫 실행 시 자동 이전.')],
+].map(([q, a], i) => `<details ${i ? '' : 'open'}><summary>${q}</summary><p>${a}</p></details>`).join('')}</div></div></section>
+
+<footer class="finale" id="get"><div class="inner">
+  <img class="paint" src="assets/loom.jpg" alt="${L('Ergane weaving at her loom', '베틀로 천을 짜는 에르가네')}">
+  <div class="word" aria-hidden="true">Ergane</div>
+  <div class="wrap end"><div><h2>${L('Pick up the thread', '하던 작업, 그대로 이어서')}</h2><p>${L('Free and open source.', '무료 오픈소스')}</p>${down}</div>
+    <nav><b>${L('For VS Code', 'VS Code용')}</b><a href="https://marketplace.visualstudio.com/items?itemName=h-taek.ergane">Marketplace</a><a href="https://open-vsx.org/extension/h-taek/ergane">Open VSX</a></nav>
+    <nav><b>${L('Project', '프로젝트')}</b><a href="/docs?lang=${KO ? 'ko' : 'en'}">Docs</a><a href="/brand?lang=${KO ? 'ko' : 'en'}">${L('Brand', '브랜드')}</a><a href="${REPO}">GitHub</a><a href="${REPO}/releases">${L('Changelog', '변경 내역')}</a><a href="${REPO}/issues">${L('Issues', '이슈')}</a><span>MIT License</span></nav>
+    <nav><b>${L('Language', '언어')}</b><a href="?lang=en#get" lang="en" ${KO ? '' : 'aria-current="true"'}>English</a><a href="?lang=ko#get" lang="ko" ${KO ? 'aria-current="true"' : ''}>한국어</a></nav></div>
+</div></footer>
+<canvas id="thread" aria-hidden="true"></canvas>`;
+
+// 시연 창: 실제 크기(첫 창 8:5, 나머지 5:3)로 그리고 칸 폭에 맞춰 통째로 줄인다.
+function fit(app, w, r = 0.6) { app.style.width = `${w}px`; app.style.height = `${w * r}px`; app.parentElement.style.aspectRatio = 1 / r; app.ro?.disconnect(); app.ro = new ResizeObserver(([e]) => { app.style.transform = `scale(${e.contentRect.width / w})`; }); app.ro.observe(app.parentElement); }
+const $ = (id) => document.getElementById(id);
+const heroSize = () => (SMALL ? [480, 0.6] : [1600, 0.625]), fitApps = () => { fit($('hero'), ...heroSize()); fit($('tour'), SMALL ? 480 : 1000); }; fitApps(); document.querySelectorAll('.card-stage').forEach((e) => fit(e, 560)); document.querySelectorAll('.cli-stage').forEach((e) => fit(e, 440, 0.7));
+
+function watch(el, on, off) { new IntersectionObserver(([e]) => (e.isIntersecting ? on() : off()), { threshold: 0.05 }).observe(el); }
+function tabs(boxId, stageId, scenes, attr, auto) {
+  const el = $(stageId), btns = [...document.querySelectorAll(`#${boxId} button`)];
+  let seen = false, stage, now = 0, paused = false;
+  const go = (i, from = 0) => {
+    now = i;
+    stage?.stop(); btns.forEach((b, k) => b.setAttribute(attr, k === i));
+    stage = new Stage(el, scenes[i], auto ? () => { go((i + 1) % scenes.length); return true; } : undefined, auto ? (t) => auto(now, t) : undefined); stage.pause(paused); stage.clock = from;
+    if (seen) stage.start(from); else el.innerHTML = scenes[i].html();
+  };
+  btns.forEach((b, i) => { b.onclick = () => go(i); });
+  go(0);
+  watch(el.parentElement, () => { seen = true; stage.start(auto ? stage.clock : 0); }, () => { seen = false; stage.stop(); });
+  return { go, seek: (i, ms) => (i === now && seen ? stage.seek(ms) : go(i, ms)), pause: (on) => { paused = on; stage.pause(on); }, at: () => [now, stage.clock] };
+}
+// 재생바: 장면 버튼과 한 몸이다. 버튼마다 바로 밑에 그 장면의 진행 막대가 붙어 한 줄의 시간축을 이룬다.
+const len = HERO.map(() => 0), mmss = (ms) => `${Math.floor(ms / 60000)}:${String(Math.floor(ms / 1000) % 60).padStart(2, '0')}`;
+const cells2 = [...$('track').children], before = (i) => len.slice(0, i).reduce((a, b) => a + b, 0);
+let shown = -1, said = '';
+function tick(i, t) {
+  if (i !== shown) { shown = i; const r = $('rail'), b = $('htabs').children[i]; r.scrollTo({ left: b.offsetLeft - (r.clientWidth - b.offsetWidth) / 2, behavior: 'smooth' }); }
+  if (!len[4]) return; const all = before(5), v = before(i) + Math.min(t, len[i]);
+  cells2.forEach((c, k) => { c.firstChild.style.transform = `scaleX(${k < i ? 1 : k > i ? 0 : Math.min(1, t / len[i])})`; });
+  const s = `${mmss(v)} / ${mmss(all)}`; if (s !== said) { said = s; $('track').setAttribute('aria-valuemax', Math.round(all / 1000)); $('track').setAttribute('aria-valuenow', Math.round(v / 1000)); $('track').setAttribute('aria-valuetext', `${HERO[i].name}, ${s}`); }
+}
+window.goHero = tabs('htabs', 'hero', HERO, 'aria-selected', tick);
+if (!STILL) (() => {
+  const track = $('track'); let held = false;
+  const to = (v) => { v = Math.max(0, Math.min(before(5) - 50, v)); let i = 0; while (i < 4 && v >= len[i]) v -= len[i++]; goHero.seek(i, v); tick(i, v); };
+  let want = null; const drag = (e) => { const go = want === null; want = e.clientX; if (go) requestAnimationFrame(() => { const x = want; want = null; if (!len[4]) return; for (let i = 0; i < 5; i++) { const b = cells2[i].getBoundingClientRect(); if (x < b.right + 2 || i === 4) { to(before(i) + Math.max(0, Math.min(0.999, (x - b.left) / b.width)) * len[i]); return; } } }); };
+  track.onpointerdown = (e) => { held = true; track.setPointerCapture(e.pointerId); goHero.pause(true); drag(e); };
+  track.onpointermove = (e) => { if (held) drag(e); };
+  track.onpointerup = track.onpointercancel = () => { held = false; requestAnimationFrame(() => goHero.pause(false)); };
+  track.onkeydown = (e) => { const d = { ArrowLeft: -3000, ArrowRight: 3000 }[e.key]; if (!d) return; e.preventDefault(); const [i, t] = goHero.at(); to(before(i) + t + d); };
+  window.measure = async () => { const [w, r] = heroSize(); for (let i = 0; i < 5; i++) len[i] = await Stage.length(HERO[i], w, w * r); tick(...goHero.at()); for (let i = 0; i < 5; i++) { const tw = SMALL ? 480 : 1000; tlen[i] = await Stage.length(TOUR[i], tw, tw * 0.6); } };
+  setTimeout(measure);
+})();
+addEventListener('resize', () => { if (!innerWidth || phone() === SMALL) return; SMALL = phone(); fitApps(); goHero.go(goHero.at()[0]); goTour.go(goTour.at()[0]); if (!STILL) measure(); });
+// 첫 화면은 제자리에 남고 아래 구획이 그 위를 덮으며 올라온다. 화면보다 길면 끝까지 보인 뒤에 멈춘다.
+(() => { const el = document.querySelector('.stagew'), set = () => { el.style.top = `${Math.min(66, innerHeight - el.offsetHeight)}px`; }; new ResizeObserver(() => requestAnimationFrame(set)).observe(el); addEventListener('resize', set); })();
+// 둘러보기: 항목 아래 구분선이 재생 막대다. 끝나면 다음 항목으로 넘어간다. 펼친 설명의 길이가 달라도 아래가 밀리지 않게 높이를 미리 잡는다.
+const tlen = TOUR.map(() => 0), tbars = [...document.querySelectorAll('.tbarr')];
+window.goTour = tabs('ttabs', 'tour', TOUR, 'aria-expanded', (i, t) => tbars.forEach((b, k) => { b.style.transform = `scaleX(${k === i && tlen[i] ? Math.min(1, t / tlen[i]) : 0})`; }));
+(() => { const ol = $('ttabs'), bs = [...ol.querySelectorAll('button')]; let w = 0; const set = () => { if (ol.offsetWidth === w) return; w = ol.offsetWidth; ol.style.minHeight = ''; const on = goTour.at()[0]; let m = 0; bs.forEach((_, i) => { bs.forEach((b, k) => b.setAttribute('aria-expanded', k === i)); m = Math.max(m, ol.offsetHeight); }); bs.forEach((b, k) => b.setAttribute('aria-expanded', k === on)); ol.style.minHeight = `${m}px`; }; new ResizeObserver(() => requestAnimationFrame(set)).observe(ol); document.fonts.ready.then(() => { w = 0; set(); }); })();
+document.querySelectorAll('.card-stage').forEach((el, i) => { const s = new Stage(el, CARDS[i]); watch(el.parentElement, () => s.start(), () => s.stop()); });
+document.querySelectorAll('.cli-stage').forEach((el, i) => { const s = new Stage(el, AGENTS[i]); watch(el.parentElement, () => s.start(), () => s.stop()); });
+// 시연을 누르면 화면 가득 크게 연다. 칸이 이미 화면 폭인 좁은 화면에서는 열지 않는다.
+(() => {
+  const d = document.createElement('dialog'); d.className = 'big'; d.tabIndex = -1; d.innerHTML = `<button class="shut" aria-label="${L('Close', '닫기')}">${icon('x', 20)}</button><div class="fit"><div class="app"></div></div><div class="cap"><h3></h3><p></p></div>`; document.body.append(d);
+  let s, busy = false; const root = document.documentElement;
+  const close = () => { if (busy || !d.open) return; busy = true; d.classList.add('bye'); setTimeout(() => { s.stop(); d.close(); d.classList.remove('bye'); root.classList.remove('locked'); d.querySelector('.app').innerHTML = ''; busy = false; }, STILL ? 0 : 200); };
+  const open = (scene, w, r, crop) => { const a = d.querySelector('.app'); d.style.setProperty('--r', 1 / r); a.classList.toggle('crop', crop); d.querySelector('h3').textContent = scene.name; d.querySelector('p').textContent = scene.text; d.setAttribute('aria-label', scene.name); root.classList.add('locked'); d.showModal(); d.focus(); fit(a, w, r); s = new Stage(a, scene); s.start(); };
+  d.addEventListener('cancel', (e) => { e.preventDefault(); close(); }); d.onclick = (e) => { if (e.target === d || e.target.closest('.shut')) close(); };
+  const hook = (el, get) => { el.classList.add('zoom'); el.tabIndex = 0; el.setAttribute('role', 'button'); el.setAttribute('aria-label', L('View larger', '크게 보기')); el.insertAdjacentHTML('beforeend', '<span class="grow"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 4h6v6M20 4l-7 7M10 20H4v-6M4 20l7-7"/></svg></span>'); const go = () => { if (innerWidth > 900) open(...get()); }; el.onclick = go; el.onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); go(); } }; };
+  document.querySelectorAll('.card-stage').forEach((e, i) => hook(e.parentElement, () => [CARDS[i], CARDS[i].big ?? 760, 0.6, true]));
+  hook($('tour').parentElement, () => [TOUR[goTour.at()[0]], 1200, 0.6, false]);
+})();
+
+// 휠 한 칸을 한 번에 뛰지 않고 여러 장면에 나눠 미끄러지게 한다. 키보드·스크롤바·링크 이동은 브라우저에 맡긴다.
+if (!STILL) (() => {
+  let pos = 0, goal = 0, last = 0, on = false, v = 0;
+  const stop = () => { on = false; };
+  const step = (t) => { // 용수철처럼 따라간다. 속도가 끊기지 않아 부드럽게 출발해 부드럽게 멈추고, 이어 굴리면 그대로 이어진다
+    if (!on) return; const dt = Math.min(50, Math.max(0, t - last)) / 1000, w = 9, off = pos - goal, j = (v + w * off) * dt, e = Math.exp(-w * dt); last = t;
+    pos = goal + (off + j) * e; v = (v - w * j) * e;
+    if (Math.abs(goal - pos) < 0.3 && Math.abs(v) < 8) { pos = goal; on = false; }
+    scrollTo({ top: pos, behavior: 'instant' }); if (on) requestAnimationFrame(step);
+  };
+  addEventListener('wheel', (e) => {
+    if (document.querySelector('dialog[open]')) { on = false; return; }
+    if (e.ctrlKey || e.defaultPrevented || Math.abs(e.deltaX) > Math.abs(e.deltaY)) return; e.preventDefault();
+    const d = e.deltaY * (e.deltaMode === 1 ? 32 : e.deltaMode === 2 ? innerHeight : 1);
+    if (!on) { v = 0; pos = goal = scrollY; last = performance.now(); on = true; requestAnimationFrame(step); }
+    goal = Math.max(0, Math.min(document.documentElement.scrollHeight - innerHeight, goal + Math.max(-140, Math.min(140, d))));
+  }, { passive: false });
+  ['pointerdown', 'keydown', 'touchstart'].forEach((n) => addEventListener(n, stop, { passive: true }));
+})();
+
+// 시연 구획이 맨 위 줄에 닿으면 맨 위 줄도 밤이 된다. 맨 위 줄의 다운로드는 그때부터 마지막 장면의 다운로드가 보이기 전까지만 나온다. 한 화면에 하나만 보인다.
+(() => { const top = document.querySelector('.top'), band = document.querySelector('.band'), end = document.querySelector('.end .btn'), f = () => { const n = band.getBoundingClientRect().top < 72; top.classList.toggle('night', n); $('topdl').classList.toggle('off', !n || end.getBoundingClientRect().top < innerHeight); }; addEventListener('scroll', f, { passive: true }); addEventListener('resize', f); f(); })();
+
+// 실제 캐릭터 그림(packages/ui boardSprites.ts)
+(() => {
+  const pal = { run: '#5cc8ff', wait: '#ff5f57', done: '#5fd38d', quiet: '#f2b544', idle: '#8c92a6', fail: '#ff5f57' }; let f = 0;
+  const draw = () => document.querySelectorAll('.leg canvas').forEach((c, i) => drawSprite(c.getContext('2d'), c.dataset.h, i < 2 ? 'done' : 'running', f, pal, hatFor(c.dataset.id)));
+  draw(); if (!STILL) setInterval(() => { f++; draw(); }, 125);
+})();
+
+// 실이 지나는 길: [x, y, 흩어진 폭, 어둡게 할 정도, 날실처럼 곧게 펼 정도]. 넓게 흩어져 시작해 카드마다 모이고, 구획 사이에서 다시 풀린다.
+silk($('thread'), pg, () => {
+  let cut, finish; const W = pg.clientWidth, small = W <= 900, all = [...document.querySelectorAll('.leg')]; if (all.length < 3) return;
+  const box = (q) => { const e = typeof q === 'string' ? document.querySelector(q) : q; let l = 0, t = 0; for (let n = e; n && n !== pg; n = n.offsetParent) { l += n.offsetLeft; t += n.offsetTop; } return { l, t, r: l + e.offsetWidth, b: t + e.offsetHeight, x: l + e.offsetWidth / 2 }; };
+  const leg = all.map(box), way = [small ? [leg[0].x, leg[0].t - 215, W * 0.5] : [W * 0.62, box('.band').b - 70, W * 0.62]];
+  leg.forEach((b, i) => way.push([b.x, b.t + 50, i ? 0 : 6], [b.x, b.b - 50, 4]));
+  if (small) way.push([leg[2].x, leg[2].b - 30, 0]);
+  else {
+    const w = box('.tour .fit'), a = box('.agents .wrap'), c = box('.cards'), f = box('.faq'), mx = W * 0.741, tr = box('.trio .fit'), tx = a.l + (a.r - a.l) * 0.625, by = box('.finale').t + document.querySelector('.paint').offsetTop + W * 0.0724;
+    way.push([leg[2].x, w.t + 40, 10], [a.x, w.b - 130, 26], [a.x, a.t - 10, 4], [tx, tr.b - 40, 4], [tx, a.b + 10, 4], [W / 2, (c.t + c.b) / 2, W * 0.27, 0.6], [f.l + 190, f.t + 190, 10], [f.l + 190, f.b - 140, 16], [mx, by - 270, 13], [mx, by + W * 0.03 + 30, W * 0.071, 0, 1]);
+    // 베틀 가로대의 높이와 기울기는 그림(loom.jpg)에서 잰 값이다
+    cut = [by, mx, -0.353]; finish = by;
+  }
+  return { way, joins: [1, 2].map((k) => (leg[k].t + leg[k].b) / 2), scale: small ? 0.7 : 1.15, finish, cut, born: small ? [leg[0].t - 215, 150] : [box('.band').b, Math.min(320, (leg[0].t - box('.band').b) * 0.8)] };
+}, STILL);
+</script>
+</body>
+</html>

@@ -1,0 +1,245 @@
+/* packages/ui/src/board/board.css */
+.board-view {
+  --board-run: var(--vscode-charts-blue, #5cc8ff);
+  --board-wait: var(--vscode-charts-red, #ff5f57);
+  --board-done: var(--vscode-charts-green, #5fd38d);
+  --board-quiet: var(--vscode-charts-yellow, #f2b544);
+  --board-idle: var(--vscode-descriptionForeground, #8c92a6);
+  --board-fail: var(--vscode-charts-red, #ff5f57);
+  --board-bg: var(--vscode-sideBar-background, var(--vscode-editor-background));
+  --board-edge: var(--vscode-panel-border, var(--vscode-descriptionForeground));
+  --board-ws-0: var(--vscode-charts-blue, #5cc8ff);
+  --board-ws-1: var(--vscode-charts-green, #5fd38d);
+  --board-ws-2: var(--vscode-charts-yellow, #f2b544);
+  --board-ws-3: var(--vscode-charts-orange, #f28c44);
+  --board-ws-4: var(--vscode-charts-purple, #b180d7);
+  --board-hidden: color-mix(in srgb, var(--vscode-descriptionForeground, #8c92a6) 50%, transparent);
+  --board-card-edge: var(--vscode-widget-border, var(--board-edge));
+  --board-card-bg: var(--vscode-editorWidget-background, var(--board-bg));
+  --px: 3px;
+  --board-pixel: polygon( 0 9px, 3px 9px, 3px 3px, 9px 3px, 9px 0, calc(100% - 9px) 0, calc(100% - 9px) 3px, calc(100% - 3px) 3px, calc(100% - 3px) 9px, 100% 9px, 100% calc(100% - 9px), calc(100% - 3px) calc(100% - 9px), calc(100% - 3px) calc(100% - 3px), calc(100% - 9px) calc(100% - 3px), calc(100% - 9px) 100%, 9px 100%, 9px calc(100% - 3px), 3px calc(100% - 3px), 3px calc(100% - 9px), 0 calc(100% - 9px) );
+  --board-hi: color-mix(in srgb, var(--vscode-foreground) 60%, transparent);
+}
+.board-view {
+  position: relative;
+  background: var(--board-bg);
+  color: var(--vscode-foreground);
+  font-family: var(--vscode-font-family);
+  line-height: normal;
+  overflow-x: hidden;
+  overflow-y: auto;
+}
+.board-view .board-sizer {
+  position: relative;
+  overflow: hidden;
+}
+.board-view .board-canvas {
+  position: relative;
+  transform-origin: 0 0;
+}
+.board-view .board-canvas svg {
+  position: absolute;
+  left: 0;
+  top: 0;
+}
+.board-view .edge {
+  fill: var(--ws, var(--board-edge));
+}
+.board-view .ws {
+  position: absolute;
+  z-index: 2;
+  box-sizing: border-box;
+  padding: 3px 7px;
+  background: var(--ws);
+  color: var(--board-bg);
+  font-size: 10px;
+  line-height: 12px;
+  font-weight: 800;
+  white-space: nowrap;
+  clip-path: polygon(0 0, 100% 0, 100% calc(100% - 3px), calc(100% - 3px) calc(100% - 3px), calc(100% - 3px) 100%, 3px 100%, 3px calc(100% - 3px), 0 calc(100% - 3px));
+}
+.board-view .ws > span {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: text;
+}
+.board-view .rename {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 60px;
+  padding: 0 3px;
+  border: 1px solid var(--vscode-focusBorder);
+  outline: none;
+  background: var(--vscode-input-background);
+  color: var(--vscode-input-foreground);
+  font: inherit;
+}
+.board-view .ws .rename {
+  width: 140px;
+  font-weight: 800;
+}
+.board-view .card {
+  position: absolute;
+  box-sizing: border-box;
+  user-select: none;
+  touch-action: none;
+  margin: 0;
+  display: grid;
+  grid-template-rows: 1fr auto;
+  justify-items: center;
+  border: 0;
+  background: var(--board-card-edge);
+  clip-path: var(--board-pixel);
+  color: var(--vscode-foreground);
+  font: inherit;
+  cursor: pointer;
+}
+.board-view .card::before {
+  content: "";
+  position: absolute;
+  inset: var(--px);
+  background: var(--board-card-bg);
+  clip-path: var(--board-pixel);
+}
+.board-view .card::after {
+  content: "";
+  position: absolute;
+  top: calc(var(--px) * 2);
+  right: calc(var(--px) * 2);
+  width: var(--px);
+  height: var(--px);
+  box-shadow:
+    calc(var(--px) * -3) 0 var(--board-hi),
+    calc(var(--px) * -4) 0 var(--board-hi),
+    calc(var(--px) * -5) 0 var(--board-hi),
+    calc(var(--px) * -6) 0 var(--board-hi),
+    calc(var(--px) * -7) 0 var(--board-hi),
+    calc(var(--px) * -1) var(--px) var(--board-hi),
+    calc(var(--px) * -2) var(--px) var(--board-hi),
+    calc(var(--px) * -1) calc(var(--px) * 2) var(--board-hi),
+    0 calc(var(--px) * 3) var(--board-hi),
+    0 calc(var(--px) * 4) var(--board-hi),
+    0 calc(var(--px) * 5) var(--board-hi),
+    0 calc(var(--px) * 6) var(--board-hi),
+    0 calc(var(--px) * 7) var(--board-hi);
+  pointer-events: none;
+}
+.board-view .card:not(.closed) {
+  --board-hi: color-mix(in srgb, var(--ws), #fff 55%);
+}
+.board-view .card > * {
+  position: relative;
+}
+.board-view .card:hover::before {
+  background: var(--vscode-list-hoverBackground, var(--board-card-bg));
+}
+.board-view .card:focus-visible {
+  outline: none;
+  background: var(--vscode-focusBorder);
+}
+.board-view .card.closed {
+  opacity: .7;
+}
+.board-view .card.closed:hover {
+  opacity: .85;
+}
+.board-view .card.hidden {
+  opacity: .45;
+}
+.board-view .card.hidden:hover {
+  opacity: .6;
+}
+.board-view .card.lifted {
+  opacity: .25;
+}
+.board-view .card.ghost {
+  position: fixed;
+  z-index: 10;
+  pointer-events: none;
+  opacity: .9;
+}
+.board-view .card.ghost .count {
+  position: absolute;
+  right: 6px;
+  bottom: 6px;
+  padding: 0 5px;
+  background: var(--vscode-badge-background, var(--vscode-focusBorder));
+  color: var(--vscode-badge-foreground, #fff);
+  font-size: 11px;
+  line-height: 16px;
+  font-weight: 700;
+}
+.board-view .card.selected::before {
+  background: var(--vscode-list-inactiveSelectionBackground, color-mix(in srgb, var(--vscode-foreground) 18%, var(--board-card-bg)));
+}
+.board-view .card.selected {
+  opacity: 1;
+}
+.board-view.dragging,
+.board-view.dragging * {
+  cursor: grabbing !important;
+}
+.board-view .zone {
+  position: absolute;
+  box-sizing: border-box;
+  display: grid;
+  grid-template-rows: 1fr auto;
+  justify-items: center;
+  align-items: center;
+  padding: 10px 10px 14px;
+  background: var(--board-card-edge);
+  clip-path: var(--board-pixel);
+  cursor: pointer;
+}
+.board-view .zone::before {
+  content: "";
+  position: absolute;
+  inset: var(--px);
+  background: var(--board-bg);
+  clip-path: var(--board-pixel);
+}
+.board-view .zone > * {
+  position: relative;
+  image-rendering: pixelated;
+}
+.board-view .zone .count {
+  min-height: 17px;
+  font-size: 13px;
+  line-height: 17px;
+  font-weight: 600;
+  color: var(--vscode-descriptionForeground);
+}
+.board-view .zone.open {
+  background: var(--vscode-descriptionForeground);
+}
+.board-view .zone.empty {
+  cursor: default;
+}
+.board-view .zone.over {
+  background: var(--vscode-foreground);
+}
+.board-view .card canvas {
+  align-self: center;
+  image-rendering: pixelated;
+}
+.board-view .card .name {
+  max-width: 100%;
+  cursor: text;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.board-view .card .time {
+  position: absolute;
+  line-height: 1;
+  color: var(--vscode-descriptionForeground);
+}
+.board-view .card .host {
+  margin-left: 4px;
+}
+.board-view .card .host svg {
+  position: static;
+  vertical-align: -2px;
+}
