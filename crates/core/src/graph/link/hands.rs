@@ -86,7 +86,11 @@ impl<'a> Linker<'a> {
         if t.inner.is_some() {
             t.peeled()
         } else {
-            self.iterated(&t).map_or_else(Types::unknown, Types::peeled)
+            match self.iterated(&t) {
+                Some(all) => all.peeled(),
+                None if t.maybe != Maybe::No => t,
+                None => Types::unknown(),
+            }
         }
     }
 
@@ -187,11 +191,43 @@ impl<'a> Linker<'a> {
             {
                 return t;
             }
-            return self.std_hands(f, r, &o, arg, at, depth);
+            let t = self.std_hands(f, r, &o, arg, at, depth);
+            if self.files[f].lang.name != "dart" || !t.unknown || t.has_ours() {
+                return t;
+            }
+            // 밖의 함수가 넘기는 것의 타입은 부르는 곳마다 같다. 다른 곳에서 적은 타입이 있으면 그것이다.
+            if r.recv.is_none()
+                && let Some(Some((g, place, ty))) = self.told.get(&(&r.name, spot(r, arg), at))
+                && !ty.contains('<')
+                && let said = self.type_named(*g, *place, ty)
+                && said.foreign
+                && !said.has_ours()
+            {
+                return said;
+            }
+            return self.outside_gives(f, r, &o, Some(arg), depth).unwrap_or(t);
         }
         let mut t = Types::default();
         for d in &o.targets {
-            for (tf, td) in self.callee(*d, r, f) {
+            let makers = self.callee(*d, r, f);
+            // Dart의 `Page({this.builder})`는 필드에 적힌 타입을 받는다.
+            if makers.is_empty()
+                && self.files[d.0].lang.name == "dart"
+                && let Some(name) = r.args.get(arg).and_then(|a| a.name.as_ref())
+                && let Some((g, i, _)) = self.field_at(&Owner::Type(self.main(d)), name)
+                && let x = &self.files[g].facts.fields[i]
+                && let Some(ty) = &x.ty
+                && let Some((g, place, ty)) = self.function_param(g, x.place, ty, at, 0)
+            {
+                let me = Types {
+                    ours: [*d].into(),
+                    given: self.built_with(f, r, &o, *d, depth),
+                    ..Types::default()
+                };
+                let given = self.given(g, place, *d, &ty, &me);
+                t.merge(given.unwrap_or_else(|| self.type_named(g, place, &ty)));
+            }
+            for (tf, td) in makers {
                 t.merge(self.own_hands((tf, td), f, r, &o, arg, at, depth));
             }
         }
@@ -236,6 +272,18 @@ impl<'a> Linker<'a> {
             out.unknown |= !any;
             return out;
         };
+        // Dart의 `A(this.make)`에 넘긴 람다.
+        if facts.slots[p].field
+            && facts.slots[p].ty.is_none()
+            && self.files[tf].lang.name == "dart"
+            && let Some((g, place, ty)) =
+                self.formal(tf, facts.slots[p].place, &facts.slots[p].name)
+        {
+            return match self.function_param(g, place, ty, at, 0) {
+                Some((g, place, ty)) => self.in_call((tf, td), f, r, o, (g, place, &ty), depth),
+                None => Types::unknown(),
+            };
+        }
         if let Some(ty) = &facts.slots[p].ty {
             if at == OUT {
                 return self.in_call((tf, td), f, r, o, (tf, def.inside, ty), depth);
@@ -671,6 +719,35 @@ impl<'a> Linker<'a> {
         Some(out)
     }
 
+    /// Dart의 목록을 하나로 모은 것(`fold`, `reduce`)과 흐름을 목록으로 바꾼 것.
+    pub(super) fn dart_gathered(
+        &self,
+        f: usize,
+        r: &Ref,
+        o: &Outcome,
+        depth: usize,
+    ) -> Option<Types> {
+        let t = &o.recv;
+        if t.unknown || t.has_ours() || t.is_map() || depth > MAX_DEPTH {
+            return None;
+        }
+        let item = || self.each(f, t.clone());
+        t.inner.as_ref()?;
+        match r.name.as_str() {
+            "reduce" => Some(item()),
+            "fold" => Some(match (r.given.first(), r.args.first()) {
+                (Some(ty), _) => self.type_named(f, r.place, ty),
+                (None, Some(a)) => self.eval(f, r.place, &a.value, depth + 1),
+                (None, None) => return None,
+            }),
+            "toList" | "toSet" if t.names.contains("Stream") => Some(Types {
+                inner: Types::list(item()).wrapped(),
+                ..Types::named("Future")
+            }),
+            _ => None,
+        }
+    }
+
     /// 기본 함수가 만들어 준 것(`List.of(a)`, `Some(a)`, `std::move(a)`). 표에 없으면 `None`.
     pub(super) fn std_made(&self, f: usize, r: &Ref, o: &Outcome, depth: usize) -> Option<Types> {
         if depth > MAX_DEPTH || o.recv.has_ours() {
@@ -718,6 +795,46 @@ impl<'a> Linker<'a> {
                 && matches!(name, "of" | "copyOf" | "create" | "valueOf")
                 && !stands_for(family, t).is_empty()
         };
+        // Dart의 표준 타입을 이름 붙은 생성자로 만든 것.
+        let core = ["DateTime", "Duration", "Uri", "RegExp", "BigInt"];
+        if family == "dart"
+            && let Some(of) = of
+            && let Some(t) = match (of, name) {
+                ("List" | "Set" | "Stream" | "Iterable" | "Queue", _) => {
+                    let item = match name {
+                        "of" | "from" | "fromIterable" | "unmodifiable" => self.each(f, nth(0)),
+                        "value" => nth(0),
+                        "filled" => nth(1),
+                        "generate" => {
+                            let mut t = Types::default();
+                            for e in r.args.get(1).into_iter().flat_map(|a| &a.gives) {
+                                t.merge(self.eval(f, r.place, e, depth + 1));
+                            }
+                            t
+                        }
+                        _ => Types::unknown(),
+                    };
+                    Some(Types {
+                        inner: item.wrapped(),
+                        ..Types::named(of)
+                    })
+                }
+                ("Map", "of" | "from" | "unmodifiable") => Some(nth(0)),
+                ("Future", "value") => Some(Types {
+                    inner: nth(0).wrapped(),
+                    ..Types::named(of)
+                }),
+                // 저마다의 약속을 푼 것들의 목록을 약속한다.
+                ("Future", "wait") => Some(Types {
+                    inner: Types::list(self.each(f, self.each(f, nth(0)))).wrapped(),
+                    ..Types::named(of)
+                }),
+                ("int" | "double" | "num", "parse" | "tryParse") => Some(Types::named(of)),
+                _ => core.contains(&of).then(|| Types::named(of)),
+            }
+        {
+            return Some(t);
+        }
         // 배열(`[]`)이 아니라 이 이름의 목록이다.
         let listed = |name: &str, of: Types| Types {
             names: [name.to_owned()].into(),
@@ -923,7 +1040,7 @@ pub(super) fn mentions(ty: &str, name: &str) -> bool {
 }
 
 /// 타입 글자 `ty`와 값의 타입 `have`를 맞대어 `name` 자리에 온 것을 찾는다.
-fn find_in(ty: &str, have: &Types, name: &str, depth: usize) -> Option<Types> {
+pub(super) fn find_in(ty: &str, have: &Types, name: &str, depth: usize) -> Option<Types> {
     if ty.trim_start_matches('\'') == name {
         return Some(have.clone());
     }

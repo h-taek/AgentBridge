@@ -308,6 +308,8 @@ pub enum How {
     OnType,
     /// 이 타입에만 섞을 수 있다고 적은 것이다. 상속한 것은 아니지만 그 이름을 쓴다(Dart의 `mixin M on A`, Scala의 `self: A =>`).
     Needs,
+    /// 모양만 맞추겠다고 적었다(Dart 클래스의 `implements I`). I에 적은 몸통은 물려받지 않는다.
+    Faced,
     /// 이 모듈을 섞은 타입 자체에 붙는다(Ruby의 `included`).
     Hook,
     /// 매크로가 구현해 준다(Rust의 `#[derive(T)]`). 우리 것이 아니면 구현한 것이 아니라 매크로의 이름일 뿐이다.
@@ -557,7 +559,7 @@ pub struct Slot {
     pub rest: bool,
     /// Ruby의 `&block`.
     pub block: bool,
-    /// 함수 안에서 `this.x`에 넣은 것.
+    /// 함수 안에서 `this.x`에 넣은 것. Dart에서 `this.x`로 적은 매개변수도 그렇다.
     pub field: bool,
     /// 무엇이든 담는 타입(`object`)이라고 적었다. 오버로드를 고를 때는 담은 것이 아니라 이 타입이다.
     pub any: bool,
@@ -2438,6 +2440,7 @@ fn generics<'a>(def: Node, text: &impl Fn(Node) -> &'a str) -> Vec<String> {
             return of.split(',').map(|t| t.trim().to_owned()).collect();
         }
     }
+    let def = dart_sign(def).unwrap_or(def);
     let mut walk = def.walk();
     let Some(list) = def
         .named_children(&mut walk)
@@ -2680,6 +2683,21 @@ fn object_key(shape: &Shape, func: usize, name: &str) -> String {
     }
 }
 
+/// Dart에서 함수 구문 안에 따로 있는 서명.
+fn dart_sign(def: Node) -> Option<Node> {
+    let mut walk = def.walk();
+    let own = def.child_by_field_name("signature").or_else(|| {
+        (def.kind() == "declaration")
+            .then(|| def.named_children(&mut walk).next())
+            .flatten()
+    })?;
+    let own = match own.kind() {
+        "method_signature" => own.named_child(0)?,
+        _ => own,
+    };
+    own.kind().ends_with("_signature").then_some(own)
+}
+
 /// 형 매개변수와 그 조건(`T: Shape`, `T extends Shape`, `where T: Shape`). 여럿이면 `|`로 잇는다.
 fn bounds<'a>(def: Node, text: &impl Fn(Node) -> &'a str) -> Vec<(String, String)> {
     let mut out: Vec<(String, String)> = Vec::new();
@@ -2687,9 +2705,7 @@ fn bounds<'a>(def: Node, text: &impl Fn(Node) -> &'a str) -> Vec<(String, String
         return all.into_iter().map(|n| (n, String::new())).collect();
     }
     let mut walk = def.walk();
-    // Dart는 서명이 함수 구문 안에 따로 있다.
-    let sign = def.child_by_field_name("signature");
-    if let Some(s) = sign.filter(|s| s.kind().ends_with("_signature")) {
+    if let Some(s) = dart_sign(def) {
         return bounds(s, text);
     }
     for c in def.named_children(&mut walk) {
@@ -2909,12 +2925,15 @@ fn mixed_in(lang: &Lang, shape: &Shape, areas: &[Region], n: Node) -> Option<(us
 /// 상속한 타입 `n`을 어떻게 이어 붙였는가.
 fn joined_how<'a>(shape: &Shape, n: Node, text: &impl Fn(Node) -> &'a str) -> How {
     let mut at = shape.parent(n);
+    // Dart의 `implements`
+    let faced = at.is_some_and(|p| p.kind() == "interfaces");
     for _ in 0..3 {
         let Some(p) = at else { break };
         match p.kind() {
             "attribute" => return How::Derived,
             "use_declaration" | "mixins" => return How::Mixed,
             "mixin_declaration" | "self_type" => return How::Needs,
+            "class_declaration" | "enum_declaration" if faced => return How::Faced,
             "call" => {
                 return match p.child_by_field_name("method").map(text) {
                     // `base.send(:include, X)`

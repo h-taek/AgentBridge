@@ -431,7 +431,19 @@ impl Layout {
                     let (name, rest) = p.split_once('/')?;
                     files(self.first([join(&join(self.dart.get(name)?, "lib"), rest)]))
                 }
-                None => files(self.first([near])),
+                // `lib` 안의 파일은 `package:`로 불리므로 `..`이 `lib` 밖으로 나가지 못한다.
+                None => {
+                    let out = from.rfind("/lib/").map(|i| i + 4);
+                    let out = out.or(from.starts_with("lib/").then_some(3));
+                    let near = match out.map(|i| (&from[..i], &from[i + 1..])) {
+                        Some((lib, rest)) if !near.starts_with(&format!("{lib}/")) => {
+                            let kept = join(dir_of(rest), path);
+                            join(lib, kept.trim_start_matches("../"))
+                        }
+                        _ => near,
+                    };
+                    files(self.first([near]))
+                }
             },
             Imports::Path => files(self.first([near, join("", path)])),
         }

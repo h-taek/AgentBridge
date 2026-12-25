@@ -282,9 +282,26 @@ struct Types {
     guessed: bool,
     /// 부르는 쪽이 넘긴 값이 섞였다.
     passed: bool,
+    /// Dart에서 밖의 코드가 돌려주거나 넘겨준 것이라, 그것이 받은 것들(`ours`) 가운데 하나일 수 있다.
+    maybe: Maybe,
     /// 안의 것을 바로 쓰는 껍질(`Arc<T>`)에 들었다. 껍질에도 있는 메서드(`clone`)는 껍질의 것이다.
     shell: BTreeSet<String>,
 }
+
+/// 밖의 코드가 우리 타입을 무엇으로 받았는가. 뒤의 것일수록 근거가 약하다.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
+enum Maybe {
+    /// 밖을 거치지 않았다.
+    #[default]
+    No,
+    /// 형 인자로 받았다(`find<A>()`, `Provider<A>`).
+    Told,
+    /// 값으로 받았다(`put(a)`). 그 값을 감싼 다른 것을 돌려줄 때가 많다.
+    Given,
+}
+
+/// 타입 글자와 그것을 적은 곳: (파일, 놓인 곳, 글자).
+type Written<'a> = (usize, usize, &'a str);
 
 /// 타입마다 이어 붙인 것들: (타입, 확실한가, 어떻게).
 type Parents = HashMap<DefId, Vec<(DefId, bool, How)>>;
@@ -341,6 +358,7 @@ impl Types {
         self.unknown |= o.unknown;
         self.guessed |= o.guessed;
         self.passed |= o.passed;
+        self.maybe = self.maybe.max(o.maybe);
         self.shell.extend(o.shell.iter().cloned());
         match (&mut self.inner, o.inner) {
             (Some(a), Some(b)) => a.merge(*b),
@@ -400,6 +418,7 @@ impl Types {
             Some(i) => Types {
                 guessed: i.guessed || self.guessed,
                 passed: i.passed || self.passed,
+                maybe: i.maybe.max(self.maybe),
                 ..*i
             },
             None => self,
@@ -801,6 +820,8 @@ struct Linker<'a> {
     /// 대표 타입 → 상속·구현한 타입과, 확인된 것인지.
     parents: Parents,
     filled: Filled,
+    /// Dart의 함수에 넘긴 람다의 매개변수에 적은 타입: (함수 이름, 인자의 이름이나 자리, 람다의 몇째) → (파일, 놓인 곳, 타입). 적은 것이 서로 다르면 `None`이다.
+    told: HashMap<(&'a str, String, usize), Option<Written<'a>>>,
     /// 대표 타입 → 그것을 상속하거나 섞은 타입들.
     children: HashMap<DefId, Vec<DefId>>,
     /// 앞이름을 붙여 들여온 Dart 파일과 거기서 보이는 이름, 가린 이름.
@@ -949,6 +970,7 @@ impl<'a> Linker<'a> {
             inner_types: HashMap::new(),
             parents: HashMap::new(),
             filled: HashMap::new(),
+            told: HashMap::new(),
             children: HashMap::new(),
             stored: RefCell::default(),
             overloads: RefCell::default(),
@@ -1477,6 +1499,21 @@ impl<'a> Linker<'a> {
     /// 메서드와 필드를 어느 타입의 것인지로 모은다.
     fn gather(&mut self) {
         let files = self.files;
+        for (i, f) in files.iter().enumerate().filter(|x| x.1.lang.name == "dart") {
+            for s in &f.facts.slots {
+                let ([Expr::Handed(c, a, at)], Some(ty)) = (&s.values[..], s.ty.as_deref()) else {
+                    continue;
+                };
+                let r = &f.facts.refs[*c];
+                if r.recv.is_none() {
+                    let one = Some((i, s.place, ty));
+                    self.told
+                        .entry((&r.name, spot(r, *a), *at))
+                        .and_modify(|old| *old = old.filter(|x| x.2 == ty))
+                        .or_insert(one);
+                }
+            }
+        }
         let mut groups: HashMap<_, DefId> = HashMap::new();
         for (i, f) in files.iter().enumerate() {
             for (d, def) in f
@@ -1894,6 +1931,21 @@ impl<'a> Linker<'a> {
             }
             some
         };
+        if self.files[t.0].lang.name == "dart" {
+            // 몸통을 물려받는 것들이 먼저고, 모양만 맞춘 것은 모두 그 뒤다.
+            let (mut out, mut at) = (Vec::new(), 0);
+            self.bodies(t, true, &mut out);
+            while let Some((u, sure)) = out.get(at).copied() {
+                let all = self.parents.get(&u).into_iter().flatten();
+                for x in all.filter(|x| matches!(x.2, How::Faced | How::Needs)) {
+                    self.bodies(x.0, sure && x.1, &mut out);
+                }
+                at += 1;
+            }
+            let out = Rc::new(out);
+            self.lines.borrow_mut().insert(t, out.clone());
+            return out;
+        }
         let scala = self.files[t.0].lang.name == "scala";
         let up = if scala {
             [of(How::Needs), of(How::Parent)].concat()
@@ -1954,6 +2006,20 @@ impl<'a> Linker<'a> {
         let out = Rc::new(out);
         self.lines.borrow_mut().insert(t, out.clone());
         out
+    }
+
+    /// Dart의 타입 `t`가 몸통을 물려받는 차례: 자기 자신, 나중에 섞은 것부터, 부모.
+    fn bodies(&self, t: DefId, sure: bool, out: &mut Vec<(DefId, bool)>) {
+        if out.iter().any(|x| x.0 == t) {
+            return;
+        }
+        out.push((t, sure));
+        let all = self.parents.get(&t).map(Vec::as_slice).unwrap_or_default();
+        let mixed = all.iter().rev().filter(|x| x.2 == How::Mixed);
+        let up = all.iter().filter(|x| x.2 == How::Parent);
+        for (u, s, _) in mixed.chain(up) {
+            self.bodies(*u, sure && *s, out);
+        }
     }
 
     // ─── 이름 풀기 ───
@@ -5182,9 +5248,9 @@ impl<'a> Linker<'a> {
                 ..Outcome::default()
             };
         }
-        // C#의 `: base(1)`, `: this(1)`과 Java의 `super(1);`, `this(1);`은 생성자를 부른다.
+        // C#의 `: base(1)`, `: this(1)`, Java의 `super(1);`, `this(1);`, Dart의 `: this(1)`은 생성자를 부른다.
         if matches!(r.name.as_str(), "this" | "base" | "super")
-            && matches!(self.files[f].lang.name, "java" | "csharp")
+            && matches!(self.files[f].lang.name, "java" | "csharp" | "dart")
         {
             let me = self.myself(f, r.place).ours;
             let up = |d: &DefId| self.parents.get(&self.main(d)).into_iter().flatten();
@@ -5635,6 +5701,15 @@ impl<'a> Linker<'a> {
             if !settled {
                 found = self.callable(f, *x, r, kinds.then_some(on_type));
             }
+            // Dart에서 타입에 붙은 것은 값으로 부르지 못한다.
+            if self.files[x.0].lang.name == "dart"
+                && !on_type
+                && r.recv.is_some()
+                && let Some((d, _)) = &found
+                && d.iter().all(|d| self.def(*d).on_type)
+            {
+                continue;
+            }
             // 클래스의 메서드와 그 객체의 메서드가 이름을 함께 쓰기도 한다.
             if let Some((d, s)) = found.as_mut().filter(|_| !settled)
                 && (matches!(self.family(x.0), "ruby" | "js" | "apple")
@@ -5736,6 +5811,17 @@ impl<'a> Linker<'a> {
                 }
             }
         }
+        // Dart에서 여러 타입이 섞인 값의 타입은 그것들이 함께 물려받은 타입이다.
+        if self.family(f) == "dart" && targets.len() > 1 && t.maybe == Maybe::No {
+            let lines: Vec<_> = t.ours.iter().map(|d| self.line(*d)).collect();
+            let shared = lines[0].iter().find_map(|(u, _)| {
+                let all = lines.iter().all(|l| l.iter().any(|(x, _)| x == u));
+                all.then(|| self.member(*u, &r.name)).flatten()
+            });
+            if let Some((d, s)) = shared {
+                (targets, sure) = (d, sure && s);
+            }
+        }
         // 대상마다 따로 적은 타입이면 부르는 쪽과 같은 대상의 것이다.
         if self.family(f) == "rust" {
             targets = self.same_condition(f, r, targets);
@@ -5778,6 +5864,30 @@ impl<'a> Linker<'a> {
             }
         }
         let mut o = self.on_ours(f, r, &t, depth);
+        // 받은 것 가운데 하나만 이 이름을 가졌을 때만 그것이다. 모든 값에 있는 이름으로는 가리지 못한다.
+        // 덧붙인 함수에도 있는 이름이면 받은 것을 감싼 밖의 타입에 부른 것일 수 있다.
+        if t.maybe != Maybe::No && !o.targets.is_empty() {
+            let same = self.by_name.get(&(family, canon(family, &r.name)));
+            let added = |d: &DefId| self.def(*d).ext.is_some();
+            let common = matches!(r.name.as_str(), "toString" | "noSuchMethod")
+                || t.maybe == Maybe::Given && is_builtin(family, &r.name);
+            if common || same.is_some_and(|all| all.iter().any(added)) {
+                o = Outcome::default();
+            }
+            o.certain &= o.targets.len() == 1 && t.maybe == Maybe::Told;
+            // 물려받은 쪽과 물려준 쪽을 함께 받았으면 물려준 쪽의 것으로 본다.
+            if o.targets.len() > 1 {
+                let up = |a: &DefId, b: &DefId| {
+                    let (a, b) = (self.owner_of(*a), self.owner_of(*b));
+                    (a.zip(b)).is_some_and(|(a, b)| {
+                        a != b && self.line(b).iter().any(|(u, _)| *u == self.main(&a))
+                    })
+                };
+                let all = std::mem::take(&mut o.targets);
+                let top = |a: &&DefId| all.iter().all(|b| *a == b || up(a, b));
+                o.targets.extend(all.iter().find(top));
+            }
+        }
         // 밖의 타입이 감싼 것(`Option<T>`)의 메서드는 안의 것이 아니다. 안의 것에 바로 닿는 것만 본다.
         if o.targets.is_empty()
             && let Some(inner) = &t.inner
@@ -5812,7 +5922,7 @@ impl<'a> Linker<'a> {
             if !d.is_empty() {
                 o = Outcome {
                     targets: d,
-                    certain: sure,
+                    certain: sure && t.maybe != Maybe::Given,
                     ..Outcome::default()
                 };
             }
@@ -6017,11 +6127,11 @@ impl<'a> Linker<'a> {
         if fit.len() > 1 && matches!(family, "jvm" | "csharp" | "dart" | "apple") {
             fit = self.closest(fit, t);
         }
-        // Dart에서 같은 타입에 조건만 달리해 붙인 확장들은 어느 것인지 가리지 않는다.
+        // Dart에서 더 좁은 것이 없는 확장들은 어느 것인지 가리지 않는다.
         if self.files[f].lang.name == "dart"
             && fit.iter().any(|d| {
                 let (a, b) = (self.def(*d), self.def(fit[0]));
-                a.ext == b.ext && (d.0, a.place) != (fit[0].0, b.place)
+                (d.0, a.place) != (fit[0].0, b.place)
             })
         {
             return (fit, false);
@@ -6066,6 +6176,7 @@ impl<'a> Linker<'a> {
     /// 받는 것이 같은 확장 함수들 가운데 앞에 붙은 것 `t`에 더 가까운 타입에 붙인 것들.
     /// `List`에 부르면 `Iterable`보다 `List`에 붙인 것이다.
     fn closest(&self, all: Vec<DefId>, t: &Types) -> Vec<DefId> {
+        let dart = (all.first()).is_some_and(|d| self.files[d.0].lang.name == "dart");
         let far = |d: &DefId| -> usize {
             let def = self.def(*d);
             let ext = def.ext.as_deref().unwrap_or("");
@@ -6073,6 +6184,17 @@ impl<'a> Linker<'a> {
                 return usize::MAX;
             }
             let to = self.type_named(d.0, def.place, ext);
+            // Dart의 `int`는 `num`보다 `int`에 붙인 것이 먼저다. 셈한 값은 어느 수인지 모른다.
+            if dart && t.ours.is_empty() && to.names.is_disjoint(&t.names) {
+                let num = |t: &Types| t.names.iter().any(|n| prim(n) == Some(Prim::Num));
+                let up = t.names.iter().flat_map(|n| stands_for("dart", n));
+                let at = up.enumerate().find(|(_, n)| to.names.contains(**n));
+                return match at {
+                    Some((i, _)) => i + 1,
+                    None if t.names.contains("#n") && num(&to) => 0,
+                    None => usize::MAX - 1,
+                };
+            }
             let near = t.ours.iter().filter_map(|o| {
                 let line = self.line(*o);
                 line.iter().position(|(u, _)| to.ours.contains(u))
@@ -6099,7 +6221,9 @@ impl<'a> Linker<'a> {
                 .collect()
         };
         let known: Vec<(usize, Vec<String>)> = all.iter().map(|d| (far(d), takes(d))).collect();
-        let hidden = |x: &(usize, Vec<String>)| known.iter().any(|y| y.0 < x.0 && y.1 == x.1);
+        // Dart는 받는 것이 달라도 더 좁은 타입에 붙인 것 하나를 고른다.
+        let hidden =
+            |x: &(usize, Vec<String>)| (known.iter()).any(|y| y.0 < x.0 && (dart || y.1 == x.1));
         (all.iter().zip(&known))
             .filter(|(_, x)| !hidden(x))
             .map(|(d, _)| *d)
@@ -6261,8 +6385,16 @@ impl<'a> Linker<'a> {
         there.is_empty() || !here.is_disjoint(&there)
     }
 
-    /// 이 파일에서 덧붙인 함수 `d`가 보이는가.
+    /// 이 파일에서 덧붙인 함수 `d`가 보이는가. Dart에서 나눠 적은 파일은 본 파일이 들여온 것도 본다.
     fn sees(&self, f: usize, r: &Ref, d: DefId) -> bool {
+        self.sees_in(f, r, d)
+            || self.files[f].lang.name == "dart"
+                && (self.open[f].iter())
+                    .filter(|o| o.file != f && self.one_library(f, o.file))
+                    .any(|o| self.sees_in(o.file, r, d))
+    }
+
+    fn sees_in(&self, f: usize, r: &Ref, d: DefId) -> bool {
         let def = self.def(d);
         let lang = self.files[d.0].lang;
         // 클래스 안에 적은 Kotlin 확장 함수는 그 안에서만 보인다. 이름을 짚어 들여오면 보인다.
@@ -7761,8 +7893,18 @@ impl<'a> Linker<'a> {
         r: &Ref,
         on_type: Option<bool>,
     ) -> Option<(Vec<DefId>, bool)> {
-        let (mut all, mut sure) = self.overloaded(t, &r.name, on_type)?;
         let lang = self.files[t.0].lang.name;
+        // Dart에서 `_`로 시작하는 멤버는 적은 라이브러리에서만 보인다.
+        if lang == "dart" && r.name.starts_with('_') {
+            return self.line(t).iter().find_map(|(u, s)| {
+                let all = self.members.get(&Owner::Type(*u))?.get(&r.name)?;
+                let all: Vec<DefId> = (all.iter().map(|x| x.0))
+                    .filter(|d| self.one_library(f, d.0))
+                    .collect();
+                (!all.is_empty()).then_some((all, *s))
+            });
+        }
+        let (mut all, mut sure) = self.overloaded(t, &r.name, on_type)?;
         // C#에서 인터페이스에만 있는 메서드는 클래스의 값으로 부를 수 없다.
         if lang == "csharp" && self.def(t).kind != DefKind::Interface {
             let face = |d: &DefId| {
@@ -7809,6 +7951,15 @@ impl<'a> Linker<'a> {
             all.retain(|d| self.takes(d, r.args.len()));
         }
         (!all.is_empty()).then_some((all, sure))
+    }
+
+    /// Dart의 두 파일이 `part`로 나눠 적은 한 라이브러리인가.
+    fn one_library(&self, f: usize, g: usize) -> bool {
+        let holds = |a: usize, b: usize| self.open[a].iter().any(|o| o.file == b && o.public);
+        let joined = |a: usize, b: usize| holds(a, b) && holds(b, a);
+        f == g
+            || joined(f, g)
+            || (self.open[f].iter()).any(|o| joined(f, o.file) && joined(o.file, g))
     }
 
     /// 이 이름의 메서드들. 같은 것을 부른 곳마다 다시 모으지 않는다.
@@ -8286,6 +8437,22 @@ impl<'a> Linker<'a> {
                 }
                 t
             }
+            // `x is A`의 뒤. A가 밖의 타입이면 x에 적힌 타입의 것도 쓸 수 있다.
+            Expr::Field(x, name) if name == "is()" => {
+                let Expr::Either(all) = &**x else {
+                    return Types::unknown();
+                };
+                let mut t = self.eval(f, place, &all[0], depth + 1);
+                if t.has_ours() {
+                    return t;
+                }
+                let whole = self.eval(f, place, &all[1], depth + 1);
+                if whole.has_ours() {
+                    return whole;
+                }
+                t.names.extend(whole.names);
+                t
+            }
             Expr::Field(x, name) => {
                 let t = self.eval(f, place, x, depth + 1);
                 if t.itself
@@ -8374,6 +8541,7 @@ impl<'a> Linker<'a> {
                         _ => return Types::unknown(),
                     };
                     self.operator(&t, name, depth + 1)
+                        .or_else(|| (t.maybe != Maybe::No).then(|| t.clone()))
                         .unwrap_or_else(Types::unknown)
                 } else if t.inner.is_some() {
                     t.peeled()
@@ -8538,7 +8706,13 @@ impl<'a> Linker<'a> {
             given: given.to_vec(),
             ..Types::default()
         };
-        self.filled.get(&d)?.iter().find_map(|(up, f, n)| {
+        let Some(filled) = self.filled.get(&d) else {
+            // Dart에서 형 인자를 적지 않고 상속했으면 그 부모가 채운 것을 본다.
+            let up = self.parents.get(&d).into_iter().flatten();
+            let dart = self.files[d.0].lang.name == "dart";
+            return (up.filter(|_| dart)).find_map(|x| self.handed_up(x.0, &[], to, depth + 1));
+        };
+        filled.iter().find_map(|(up, f, n)| {
             let up = (*up)?;
             if up != to && !self.line(up).iter().any(|(u, _)| *u == to) {
                 return None;
@@ -8717,6 +8891,14 @@ impl<'a> Linker<'a> {
                     });
                 return if narrower { t } else { said };
             }
+            // Dart의 `A(this.x)`에서 x는 그 필드에 적힌 타입이다.
+            if s.field
+                && s.param == Some(i)
+                && self.files[f].lang.name == "dart"
+                && let Some((g, place, ty)) = self.formal(f, s.place, &s.name)
+            {
+                return self.type_named(g, place, ty);
+            }
             // 함수 안에서 필드에 넣은 것이 무엇인지 모르면 필드에 적힌 타입이다.
             if s.field && !t.has_ours() {
                 let own = self.myself(f, s.place);
@@ -8818,6 +9000,13 @@ impl<'a> Linker<'a> {
                 return t;
             }
         }
+        // Dart에서 이름만 보고 짐작한 것보다 밖의 함수에 적어 넘긴 형 인자가 먼저다.
+        if !(o.certain || o.kin || o.targets.is_empty())
+            && let Some(t) = self.outside_gives(f, r, o, None, depth)
+            && t.maybe == Maybe::Told
+        {
+            return t;
+        }
         let mut t = Types::default();
         for d in &o.targets {
             let def = self.def(*d);
@@ -8839,7 +9028,19 @@ impl<'a> Linker<'a> {
                 // 앞을 적지 않았으면 자기 자신에게 부른 것이다.
                 let me = (r.recv.is_none() && o.recv.ours.is_empty() && owner.is_some())
                     .then(|| self.myself(f, r.place));
-                let on = me.as_ref().unwrap_or(&o.recv);
+                // Dart의 `extension E<T> on List<T>`의 T는 앞에 붙은 것에서 정해진다.
+                let widened = owner
+                    .filter(|w| self.files[w.0].lang.name == "dart" && o.recv.ours.is_empty())
+                    .and_then(|w| Some((w, self.def(*d).ext.as_deref()?)))
+                    .map(|(w, ext)| Types {
+                        ours: [w].into(),
+                        given: (self.def(w).generics.iter())
+                            .map(|g| hands::find_in(ext, &o.recv, g, 0))
+                            .map(Option::unwrap_or_default)
+                            .collect(),
+                        ..Types::default()
+                    });
+                let on = widened.as_ref().or(me.as_ref()).unwrap_or(&o.recv);
                 let given = owner.and_then(|w| self.given(d.0, def.inside, w, ty, on));
                 let mine = given.is_none()
                     && depth < MAX_DEPTH
@@ -9057,6 +9258,14 @@ impl<'a> Linker<'a> {
                 };
             }
         }
+        if self.family(f) == "dart"
+            && let Some(t) = dart_number(&o.recv, &r.name)
+                .map(Types::named)
+                .or_else(|| dart_string(&o.recv, &r.name))
+                .or_else(|| self.dart_gathered(f, r, o, depth))
+        {
+            return t;
+        }
         if let Some(t) = self.std_gives(f, r, o, &r.name, depth) {
             return t;
         }
@@ -9099,12 +9308,23 @@ impl<'a> Linker<'a> {
                 ..Types::named("Option")
             };
         }
-        // Dart의 이름 붙은 생성자(`Client.open()`).
-        if self.family(f) == "dart" && o.recv.itself && !o.recv.ours.is_empty() {
+        // Dart의 이름 붙은 생성자(`Client.open()`, `List<A>.of(xs)`).
+        if self.family(f) == "dart"
+            && o.recv.itself
+            && (!o.recv.ours.is_empty() || matches!(r.recv, Some(Expr::TypeOf(_))))
+        {
             return Types {
                 itself: false,
                 ..o.recv.clone()
             };
+        }
+        // Dart에서 이 파일에 보이지 않는 대문자 이름을 부른 것은 밖의 클래스를 만든 것이다(`Request()`, `http.Request()`).
+        if self.family(f) == "dart"
+            && r.name.starts_with(char::is_uppercase)
+            && r.local.is_none()
+            && (r.recv.is_none() || o.recv.foreign && o.recv.names.is_empty())
+        {
+            return Types::named(&r.name);
         }
         // Solidity의 `type T is …`에 딸린 `T.wrap(x)`는 T다.
         if self.family(f) == "solidity"
@@ -9146,12 +9366,24 @@ impl<'a> Linker<'a> {
         if o.foreign && r.recv.is_none() && r.name.starts_with(char::is_uppercase) {
             return Types::named(&r.name);
         }
+        if let Some(t) = self.outside_gives(f, r, o, None, depth) {
+            return t;
+        }
         // 표에 없는 함수가 우리 것을 담은 목록에서 무엇을 꺼냈는지는 모른다.
         if o.foreign && !o.recv.has_ours() && !o.recv.holds_ours() {
             Types::foreign()
         } else {
             Types::unknown()
         }
+    }
+
+    /// Dart의 클래스 안(`place`)에서 이 이름의 필드에 적힌 타입과 그것을 적은 곳.
+    fn formal(&self, f: usize, place: usize, name: &str) -> Option<Written<'a>> {
+        self.myself(f, place).ours.iter().find_map(|d| {
+            let (g, i, _) = self.field_at(&Owner::Type(self.main(d)), name)?;
+            let x = &self.files[g].facts.fields[i];
+            Some((g, x.place, x.ty.as_deref()?))
+        })
     }
 
     /// 부른 변수나 필드에 적힌 타입과 그것을 적은 곳.
@@ -9486,6 +9718,7 @@ impl<'a> Linker<'a> {
                         let name = first.strip_prefix('_')?;
                         (self.files[f].lang.name == "objc").then(|| self.field(&me, name, depth))?
                     });
+                    let own = own.or_else(|| self.read_getter(&me, first, depth));
                     if let Some(t) = own {
                         return self.walk(f, t, segs[1..].iter().copied(), depth);
                     }
@@ -9527,6 +9760,16 @@ impl<'a> Linker<'a> {
                 Types { itself: true, ..t }
             };
         }
+        // 밖의 부모에게서 물려받은 것(`State<Page>`의 `widget`).
+        if self.files[f].lang.name == "dart"
+            && !first.starts_with(char::is_uppercase)
+            && prim(first).is_none()
+        {
+            let mut around = self.outward(f, place).into_iter();
+            if let Some(t) = around.find_map(|(g, p)| self.beyond(&self.myself(g, p), depth)) {
+                return self.walk(f, t, segs[1..].iter().copied(), depth);
+            }
+        }
         // 대문자로 시작하면 타입 이름이다.
         if first.starts_with(char::is_uppercase) {
             let t = self.type_named(f, place, first);
@@ -9538,6 +9781,108 @@ impl<'a> Linker<'a> {
             );
         }
         Types::unknown()
+    }
+
+    /// Dart에서 밖의 코드는 우리 타입을 모른다. 그것이 내놓는 우리 것은 형 인자나 값으로 받은 것(`all`) 가운데 하나다.
+    fn flowed(&self, f: usize, all: impl IntoIterator<Item = (Types, Maybe)>) -> Option<Types> {
+        fn gather(t: &Types, how: Maybe, out: &mut Types) {
+            if !t.ours.is_empty() {
+                out.ours.extend(&t.ours);
+                let how = if t.maybe == Maybe::No { how } else { t.maybe };
+                out.maybe = out.maybe.max(how);
+            }
+            // 목록을 넘긴 것은 그 원소를 넘긴 것이다. 밖의 타입에 적은 형 인자는 그 타입이 무엇을 내놓는지 말해 준다.
+            let list = t.is_map() || t.names.iter().any(|n| !stands_for("dart", n).is_empty());
+            let how = if list || !t.ours.is_empty() {
+                how
+            } else {
+                Maybe::Told
+            };
+            let inside = t.given.iter().chain(t.inner.as_deref());
+            inside.for_each(|i| gather(i, how, out));
+        }
+        if self.files[f].lang.name != "dart" {
+            return None;
+        }
+        let mut out = Types::unknown();
+        all.into_iter()
+            .for_each(|(t, how)| gather(&t, how, &mut out));
+        (!out.ours.is_empty()).then_some(out)
+    }
+
+    /// 우리 타입 `t`에 없는 이름이 내놓는 것. 밖의 부모에게 형 인자로 넘긴 것(`State<Page>`의 `Page`) 가운데 하나다.
+    fn beyond(&self, t: &Types, depth: usize) -> Option<Types> {
+        let f = t.ours.first()?.0;
+        if t.maybe != Maybe::No {
+            return Some(t.clone());
+        }
+        if self.files[f].lang.name != "dart" || depth > MAX_DEPTH {
+            return None;
+        }
+        let all = t.ours.iter().flat_map(|d| {
+            let line = self.line(*d);
+            let filled = line.iter().filter_map(|(u, _)| self.filled.get(u));
+            let refs = filled.flatten().filter(|x| x.0.is_none());
+            refs.flat_map(|(_, g, n)| {
+                let r = &self.files[*g].facts.refs[*n];
+                r.given
+                    .iter()
+                    .map(|a| (self.type_named(*g, r.place, a), Maybe::Told))
+                    .collect::<Vec<_>>()
+            })
+            .collect::<Vec<_>>()
+        });
+        self.flowed(f, all)
+    }
+
+    /// 밖의 함수를 부른 것이 돌려주거나, 넘긴 람다에 건네는 우리 것. `skip`은 그 람다를 넘긴 자리다.
+    fn outside_gives(
+        &self,
+        f: usize,
+        r: &Ref,
+        o: &Outcome,
+        skip: Option<usize>,
+        depth: usize,
+    ) -> Option<Types> {
+        if self.files[f].lang.name != "dart" || depth > MAX_DEPTH {
+            return None;
+        }
+        let given = r.given.iter();
+        let given = given.map(|a| (self.type_named(f, r.place, a), Maybe::Told));
+        let given = self.flowed(f, given);
+        let on = if o.recv.has_ours() {
+            self.beyond(&o.recv, depth)
+        } else {
+            Some(o.recv.clone())
+        };
+        let args = (r.args.iter().enumerate())
+            .filter(|(i, _)| Some(*i) != skip)
+            .flat_map(|(_, a)| std::iter::once(&a.value).chain(&a.gives))
+            .map(|e| (self.eval(f, r.place, e, depth + 1), Maybe::Given));
+        let args: Vec<_> = args.collect();
+        if let Some(mut t) = given {
+            // 그 타입의 값까지 넘겼으면(`check<A>(a)`) 그것을 감싼 것을 돌려줄 때가 많다.
+            let value = |a: &Types| a.maybe == Maybe::No && !a.itself;
+            let same = |a: &Types| a.ours.iter().any(|x| t.ours.contains(x));
+            if args.iter().any(|a| value(&a.0) && same(&a.0)) {
+                t.maybe = Maybe::Given;
+            }
+            return Some(t);
+        }
+        self.flowed(f, on.map(|t| (t, Maybe::Told)).into_iter().chain(args))
+    }
+
+    /// Dart의 클래스 안에서 이름만 적어 읽은 getter가 돌려주는 것.
+    fn read_getter(&self, me: &Types, name: &str, depth: usize) -> Option<Types> {
+        let d = me.ours.first().filter(|_| depth < MAX_DEPTH)?;
+        if self.files[d.0].lang.name != "dart" {
+            return None;
+        }
+        let (all, sure) = self.member(*d, name)?;
+        let one = all.into_iter().find(|d| self.def(*d).getter)?;
+        let mut t = self.yielded(one, me, depth + 1);
+        t.guessed |= !sure || me.guessed;
+        Some(t)
     }
 
     fn known(&self, found: Found, depth: usize) -> Types {
@@ -9633,6 +9978,12 @@ impl<'a> Linker<'a> {
                 continue;
             }
             if let Some(op) = s.strip_suffix("()") {
+                if self.files[f].lang.name == "dart"
+                    && let Some(n) = dart_number(&t, op)
+                {
+                    t = Types::named(n);
+                    continue;
+                }
                 t = self
                     .operator(&t, &operator_name(self.files[f].lang.name, op), depth + 1)
                     .unwrap_or_else(Types::foreign);
@@ -9708,13 +10059,18 @@ impl<'a> Linker<'a> {
                         out
                     });
                     next.merge(v.unwrap_or_else(|| {
-                        if value {
+                        if value && s == "values" && self.files[f].lang.name == "dart" {
+                            Types::list(Types {
+                                itself: false,
+                                ..t.clone()
+                            })
+                        } else if value {
                             Types {
                                 itself: false,
                                 ..t.clone()
                             }
                         } else {
-                            Types::unknown()
+                            self.beyond(&t, depth).unwrap_or_else(Types::unknown)
                         }
                     }));
                 }
@@ -9766,6 +10122,8 @@ impl<'a> Linker<'a> {
                     .filter(|i| i.has_ours() && matches!(self.family(f), "rust" | "c"))
                 {
                     next = self.walk(f, (**i).clone(), std::iter::once(s), depth + 1);
+                } else if let Some(v) = self.flowed(f, [(t.clone(), Maybe::Told)]) {
+                    next = v;
                 } else {
                     return Types {
                         names: BTreeSet::new(),
@@ -9776,6 +10134,7 @@ impl<'a> Linker<'a> {
             }
             next.guessed |= t.guessed;
             next.passed |= t.passed;
+            next.maybe = next.maybe.max(t.maybe);
             t = next;
         }
         t
@@ -9891,6 +10250,45 @@ mod hands;
 
 #[cfg(test)]
 mod tests;
+
+/// Dart의 글자 `t`에 붙은 메서드가 돌려주는 것. `toString`은 어떤 값에나 있다.
+fn dart_string(t: &Types, name: &str) -> Option<Types> {
+    let own = !t.unknown && t.names.iter().any(|n| prim(n) == Some(Prim::Str));
+    Some(match name {
+        "toString" => Types::named("String"),
+        _ if !own => return None,
+        "trim" | "trimLeft" | "trimRight" | "substring" | "toLowerCase" | "toUpperCase"
+        | "padLeft" | "padRight" | "replaceAll" | "replaceAllMapped" | "replaceFirst"
+        | "replaceRange" => Types::named("String"),
+        "split" => Types::list(Types::named("String")),
+        "indexOf" | "lastIndexOf" | "compareTo" | "codeUnitAt" => Types::named("int"),
+        "contains" | "startsWith" | "endsWith" => Types::named("bool"),
+        _ => return None,
+    })
+}
+
+/// 몇째 인자인지, 이름을 붙여 넘겼으면 그 이름.
+fn spot(r: &Ref, i: usize) -> String {
+    let name = r.args.get(i).and_then(|a| a.name.clone());
+    name.unwrap_or_else(|| i.to_string())
+}
+
+/// Dart에서 수 `t`를 앞에 두고 셈하거나(`op`) 그것의 메서드를 부른 값의 타입. 모르는 이름이면 `None`이다.
+fn dart_number(t: &Types, op: &str) -> Option<&'static str> {
+    let is = |n: &str| t.names.contains(n);
+    let num = !t.unknown && !t.has_ours() && t.names.iter().all(|n| prim(n) == Some(Prim::Num));
+    let one = |n: &str| is(n) && t.names.len() == 1;
+    let kept = match op {
+        "/" | "toDouble" => "double",
+        "~/" | "|" | "&" | "^" | "<<" | ">>" => "int",
+        "round" | "floor" | "ceil" | "truncate" | "toInt" => "int",
+        "abs" if one("int") => "int",
+        "+" | "-" | "*" | "%" | "abs" if one("double") => "double",
+        "+" | "-" | "*" | "%" | "abs" => "#n",
+        _ => return None,
+    };
+    (num && !t.names.is_empty()).then_some(kept)
+}
 
 /// `a.b.read`처럼 이 필드를 읽은 것이면 그것을 담은 `a.b`.
 fn owner_of_field(e: &Expr, field: &str) -> Option<Expr> {

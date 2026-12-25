@@ -254,6 +254,10 @@ impl<'t> Shape<'t> {
                 let is = |t: u8, or: usize| if up.traits & t != 0 { parent } else { or };
                 let arm = up.traits & (EITHER | LOOP | TRY) != 0
                     && node.is_named()
+                    // Dart의 `if (x case var y?)`에서 정한 이름은 갈래 안에서 쓴다.
+                    && !(up.node.kind() == "if_statement" || up.node.kind().ends_with("_element"))
+                        .then(|| node.kind())
+                        .is_some_and(|k| k.ends_with("_pattern") && k != "value_binding_pattern")
                     && cursor.field_name().is_none_or(|f| !HEADERS.contains(&f));
                 Info {
                     node,

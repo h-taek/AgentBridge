@@ -350,7 +350,7 @@ impl<'t> Walk<'_, 't> {
                     self.dart(p, root, &[]);
                 }
             }
-            ("dart", "if_statement") => {
+            ("dart", "if_statement" | "if_element") => {
                 let root = f("condition").map_or(Root::Unknown, Root::Value);
                 for (p, _) in all(n)
                     .into_iter()
@@ -359,7 +359,7 @@ impl<'t> Walk<'_, 't> {
                     self.dart(p, root, &[]);
                 }
             }
-            ("dart", "for_statement") => {
+            ("dart", "for_statement" | "for_element") => {
                 let root = f("value").map_or(Root::Unknown, Root::Each);
                 for p in kids(n)
                     .into_iter()
@@ -1030,7 +1030,9 @@ impl<'t> Walk<'_, 't> {
             }
             "record_pattern" | "object_pattern" => {
                 let object = p.kind() == "object_pattern";
+                // `MapEntry(:key, :value)`는 사전에서 꺼낸 것을 그대로 푼 것이라 값이 타입을 더 잘 안다.
                 let class = kids(p).first().copied().filter(|_| object);
+                let class = class.filter(|c| self.text(*c) != "MapEntry");
                 let (root, steps) = match class {
                     Some(c) => (Root::Type(c), &[][..]),
                     None => (root, steps),
@@ -1047,7 +1049,14 @@ impl<'t> Walk<'_, 't> {
                         ":" => named = true,
                         k if k.ends_with("_pattern") => {
                             // `:var x`는 `x: var x`다.
-                            let own = c
+                            let mut var = c;
+                            // `:var x?`
+                            while matches!(var.kind(), "null_check_pattern" | "null_assert_pattern")
+                                && let Some(x) = var.named_child(0)
+                            {
+                                var = x;
+                            }
+                            let own = var
                                 .child_by_field_name("name")
                                 .map(|x| self.text(x).to_owned());
                             let to = match label.take().or(own.filter(|_| named || object)) {

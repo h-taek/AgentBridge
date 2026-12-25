@@ -619,7 +619,9 @@ pub fn stands_for(family: &str, name: &str) -> &'static [&'static str] {
         ("jvm", n) if n.ends_with("Exception") => &["Throwable", "Exception"],
         ("jvm", n) if n.ends_with("Error") => &["Throwable", "Error"],
         ("csharp", n) if n.ends_with("Exception") => &["Exception"],
-        ("dart", "[]") => &["Iterable", "List", "Set"],
+        ("dart", "int" | "double") => &["num", "Comparable"],
+        ("dart", "String" | "#s") => &["Comparable", "Pattern"],
+        ("dart", "[]") => &["List", "Set", "Iterable"],
         ("dart", "List" | "Set" | "Queue") => &["Iterable"],
         ("dart", "Dictionary" | "HashMap" | "LinkedHashMap" | "SplayTreeMap") => &["Map"],
         ("csharp", "[]" | "List" | "IList") => &[

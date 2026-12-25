@@ -745,3 +745,246 @@ lib/a.dart:b +> lib/a.dart:4
 lib/a.dart:c => lib/a.dart:3
 lib/a.dart:d => lib/a.dart:4
 lib/a.dart:e => lib/a.dart:5
+
+#### 별칭으로 적은 클래스
+== lib/a.dart
+class B { void go() {} }
+mixin M { void mix() {} }
+class C = B with M;
+void a(C c) { c.go(); c.mix(); }
+== 기대
+lib/a.dart:a => lib/a.dart:1, lib/a.dart:2
+
+#### 반환 타입을 적지 않은 메서드
+== lib/a.dart
+class A {
+  A();
+  go() { top(); }
+}
+void top() {}
+void a(A x) { x.go(); }
+== 기대
+lib/a.dart:a => lib/a.dart:3
+lib/a.dart:go => lib/a.dart:5
+
+#### 다른 생성자로 넘기기
+== lib/a.dart
+class A {
+  A._(int n);
+  A.one() : this._(1);
+}
+== 기대
+lib/a.dart:one => lib/a.dart:2
+
+#### 이름만 적은 접근자
+== lib/a.dart
+class S { void go() {} }
+class A { S get _s => S(); void a() { _s.go(); } }
+== 기대
+lib/a.dart:a +> lib/a.dart:1
+
+#### 확장은 가장 좁은 타입의 것
+== lib/a.dart
+extension O on Object { String fmt() => ''; }
+extension N on num { String fmt() => ''; }
+extension I on int { String fmt() => ''; }
+void a() { 1.fmt(); }
+void b() { 1.5.fmt(); }
+== 기대
+lib/a.dart:a => lib/a.dart:3
+lib/a.dart:b => lib/a.dart:2
+
+#### 밖의 함수에 적은 형 인자
+== lib/a.dart
+import 'package:get/get.dart';
+class C { void inc() {} }
+void a() { Get.find<C>().inc(); }
+void b() { wrap(C()).inc(); }
+== 기대
+lib/a.dart:a -> lib/a.dart:2
+lib/a.dart:b -> lib/a.dart:2, lib/a.dart:2?
+
+#### 밖의 부모에게 넘긴 형 인자
+== lib/a.dart
+import 'package:flutter/material.dart';
+class Page extends StatefulWidget { void go() {} }
+class S extends State<Page> { void a() { widget.go(); } }
+== 기대
+lib/a.dart:a -> lib/a.dart:2
+
+#### 다른 곳에서 람다에 적은 타입
+== lib/a.dart
+import 'package:x/x.dart';
+extension E on Ctx { void ext() {} }
+void a() { build(maker: (Ctx c) => c.ext()); }
+void b() { build(maker: (c) => c.ext()); }
+== 기대
+lib/a.dart:b -> lib/a.dart:2
+
+#### 남의 라이브러리의 밑줄 멤버
+== lib/a.dart
+class A { void _go() {} }
+== lib/b.dart
+import 'a.dart';
+class B extends A { void _go() {} void b() { _go(); } }
+void c(A x) { x._go(); }
+== 기대
+lib/b.dart:b => lib/b.dart:2
+lib/b.dart:c =>
+
+#### lib 밖으로 나가는 import
+== lib/a.dart
+void go() {}
+== lib/src/b.dart
+import '../../a.dart';
+void b() { go(); }
+== 기대
+lib/src/b.dart:b => lib/a.dart:1
+
+#### 조건에 적은 패턴의 이름
+== lib/a.dart
+class A { void go() {} }
+class B { A? get a => null; }
+void a(A? x) { if (x case final y?) { y.go(); } }
+void b(B b) { if (b case B(:final a?)) { a.go(); } }
+void c(Map<String, A> m) { for (final MapEntry(:value) in m.entries) { value.go(); } }
+== 기대
+lib/a.dart:a => lib/a.dart:1
+lib/a.dart:b => lib/a.dart:1
+lib/a.dart:c => lib/a.dart:1
+
+#### 타입을 적은 맨 바깥 변수
+== lib/a.dart
+class A { void go() {} }
+late A one;
+var two = A();
+void a() { one.go(); }
+void b() { two.go(); }
+== 기대
+lib/a.dart:a => lib/a.dart:1
+lib/a.dart:b => lib/a.dart:1
+
+#### 열거의 values
+== lib/a.dart
+enum E { x, y; void go() {} }
+void a() { for (final e in E.values) { e.go(); } }
+== 기대
+lib/a.dart:a => lib/a.dart:1
+
+#### 모양만 맞춘 것은 섞은 것의 뒤
+== lib/a.dart
+class N {}
+mixin K { int kids() => 0; }
+mixin M implements K { int kids() => 1; }
+mixin H implements K { int size() => kids(); }
+class E extends N with M, H {}
+void a(E e) { e.kids(); }
+== 기대
+lib/a.dart:a -> lib/a.dart:3
+
+#### 형 인자를 적고 부른 우리 함수의 람다
+== lib/a.dart
+class N {}
+class E extends N { void go() {} }
+void each<T extends N>(void Function(T n) f) {}
+void a() { each<E>((n) => n.go()); }
+== 기대
+lib/a.dart:a -> lib/a.dart:2, lib/a.dart:3
+
+#### 함수 타입을 돌려주는 함수의 람다
+== lib/a.dart
+class B { void go() {} }
+void Function(B) a() => (b) => b.go();
+== 기대
+lib/a.dart:a -> lib/a.dart:1
+
+#### 필드로 받는 매개변수에 넘긴 람다
+== lib/a.dart
+class B { void go() {} }
+class W { const W({this.cb}); final void Function(B)? cb; }
+void a() { W(cb: (b) => b.go()); }
+== 기대
+lib/a.dart:a -> lib/a.dart:1, lib/a.dart:2
+
+#### 갈래마다 다른 타입의 공통 조상
+== lib/a.dart
+abstract class V { void go(); }
+class A extends V { void go() {} }
+class B extends V { void go() {} }
+void a() { for (final v in [A(), B()]) { v.go(); } }
+== 기대
+lib/a.dart:a => lib/a.dart:1, lib/a.dart:2, lib/a.dart:3
+
+#### 값으로 부른 타입의 함수
+== lib/a.dart
+import 'package:x/x.dart';
+class A extends Base { static final one = A(); static int parse(String s) => one.parse(s); }
+void a() { A.parse(''); }
+== 기대
+lib/a.dart:parse ->
+lib/a.dart:a => lib/a.dart:2
+
+#### 부모가 채운 형 인자
+== lib/a.dart
+class A { void go() {} }
+class P<T> { T get v => throw 1; }
+class Q extends P<A> {}
+class R extends Q {}
+void a(R r) { r.v.go(); }
+== 기대
+lib/a.dart:a +> lib/a.dart:1
+
+#### 나눠 적은 파일에서 보이는 확장
+== lib/a.dart
+import 'c.dart' as c;
+part 'p.dart';
+== lib/p.dart
+part of 'a.dart';
+void a() { c.C().ext(); }
+== lib/c.dart
+class C {}
+extension X on C { void ext() {} }
+== 기대
+lib/p.dart:a => lib/c.dart:1, lib/c.dart:2
+
+#### 확장의 형 매개변수
+== lib/a.dart
+class A { void go() {} }
+extension E<T> on List<T> { T? get2() => null; }
+void a(List<A> xs) { xs.get2()?.go(); }
+== 기대
+lib/a.dart:a -> lib/a.dart:1, lib/a.dart:2
+
+#### 모아서 하나로 만든 것
+== lib/a.dart
+class A { void go() {} }
+void a(List<A> xs) { xs.reduce((p, e) => p).go(); }
+Future<void> b(Stream<A> s) async { (await s.toList()).first.go(); }
+== 기대
+lib/a.dart:a -> lib/a.dart:1
+lib/a.dart:b -> lib/a.dart:1
+
+#### 조건으로 좁힌 타입
+== lib/a.dart
+import 'package:x/x.dart';
+class A { void go() {} A? get next => null; }
+extension E on Node { void ext() {} }
+void a(Object x) { final r = x is A ? x.go() : null; }
+void b(Object x) { if (x is A && x.next != null) x.go(); }
+void c(Object x) { if (x is! A || x.next == null) return; x.go(); }
+void d(Object x) { while (x is A) { x.go(); } }
+void e(Object x) { switch (x) { case A(): x.go(); } }
+void f(Object x) { x is A && x.go(); }
+void g(Object x) { if (x is A) { x = 1; x.go(); } }
+void h(Object x) { if (x is A) {} else { x.go(); } }
+void i(Node x) { if (x is Leaf) { x.ext(); } }
+== 기대
+lib/a.dart:a -> lib/a.dart:2
+lib/a.dart:b +> lib/a.dart:2
+lib/a.dart:c +> lib/a.dart:2
+lib/a.dart:d -> lib/a.dart:2
+lib/a.dart:e -> lib/a.dart:2
+lib/a.dart:f -> lib/a.dart:2
+lib/a.dart:g !> lib/a.dart:2
+lib/a.dart:h !> lib/a.dart:2
+lib/a.dart:i -> lib/a.dart:3

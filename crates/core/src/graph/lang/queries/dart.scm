@@ -44,6 +44,7 @@
 (new_expression type: (type . (type_identifier) @recv . (type_identifier) @call .))
 (extension_declaration !name class: (_) @name @ext) @scope
 (formal_parameter_list (formal_parameter . (identifier) @param .))
+(formal_parameter [(field_formal_parameter name: (identifier) @param) (super_formal_parameter name: (identifier) @param)])
 (formal_parameter_list (optional_formal_parameters (formal_parameter . (identifier) @param .)))
 (call_expression function: (member_expression . "super" @recv property: (identifier) @call))
 (getter_signature return_type: (_) @returns)
@@ -77,3 +78,21 @@
 ((class_declaration name: (identifier) @alias body: (class_body (member_declaration (method_declaration signature: (method_signature [(factory_constructor_signature "factory" . (identifier) @name . (formal_parameter_list)) (constructor_signature "new" . (identifier) @name . (formal_parameter_list))])) @def.function))) (#not-eq? @alias @name))
 ((class_declaration name: (identifier) @alias body: (class_body (member_declaration (declaration [(redirecting_factory_constructor_signature "factory" . (identifier) @name . (formal_parameter_list)) (constructor_signature "new" . (identifier) @name . (formal_parameter_list)) (constant_constructor_signature "new" . (identifier) @name . (formal_parameter_list))]) @def.function))) (#not-eq? @alias @name))
 (declaration (getter_signature "get" @getter name: (identifier) @name)) @def.function
+; 타입 자체에 붙은 것
+(method_declaration signature: (method_signature "static" @static [(function_signature name: (identifier) @name) (getter_signature name: (identifier) @name)])) @def.function
+((method_declaration signature: (method_signature [(constructor_signature (identifier) "." (identifier) @name) (factory_constructor_signature (identifier) "." (identifier) @name)])) @def.function @static)
+((declaration [(constructor_signature (identifier) "." (identifier) @name) (constant_constructor_signature (identifier) "." (identifier) @name) (redirecting_factory_constructor_signature (identifier) "." (identifier) @name)]) @def.function @static)
+; `class C = B with M;`
+(mixin_application_class . (identifier) @name) @def.class
+(mixin_application . (type) @extends)
+; 돌려주는 타입을 빼고 적은 메서드(`go() { … }`)는 이름 하나짜리 생성자로 읽힌다.
+((class_declaration name: (identifier) @alias body: (class_body (member_declaration [(method_declaration signature: (method_signature (constructor_signature . (identifier) @name . (formal_parameter_list)))) (declaration (constructor_signature . (identifier) @name . (formal_parameter_list)))] @def.function))) (#not-eq? @alias @name))
+((enum_declaration name: (identifier) @alias body: (enum_body (member_declaration (method_declaration signature: (method_signature (constructor_signature . (identifier) @name . (formal_parameter_list)))) @def.function))) (#not-eq? @alias @name))
+(mixin_declaration body: (class_body (member_declaration [(method_declaration signature: (method_signature (constructor_signature . (identifier) @name . (formal_parameter_list)))) (declaration (constructor_signature . (identifier) @name . (formal_parameter_list)))] @def.function)))
+((extension_type_declaration name: (extension_type_name . (identifier) @alias) body: (class_body (member_declaration (method_declaration signature: (method_signature (constructor_signature . (identifier) @name . (formal_parameter_list)))) @def.function))) (#not-eq? @alias @name))
+(extension_declaration body: (extension_body (member_declaration (method_declaration signature: (method_signature (constructor_signature . (identifier) @name . (formal_parameter_list)))) @def.function)))
+(redirection "this" . "." . (identifier) @call.self)
+; `Game game;`, `late Game game;`. 상수가 아니면 문법이 타입에 이름을 붙이지 않는다.
+(top_level_variable_declaration . (type) @type (_ (initialized_identifier name: (identifier) @var value: (_)? @value)))
+(top_level_variable_declaration . (initialized_identifier_list (initialized_identifier name: (identifier) @var value: (_) @value)))
+(redirection "this" @call . (arguments))

@@ -11,6 +11,8 @@ use tree_sitter::Node;
 mod live;
 #[path = "names.rs"]
 mod names;
+#[path = "smart.rs"]
+mod smart;
 
 use super::shape::{NONE, Shape};
 use super::{Arg, Expr, Extracted, Field, Lang, Lit, Own, Recv, Region, Slot, last_segment};
@@ -1100,7 +1102,11 @@ impl<'t> Captured<'t> {
                         gives: Vec::new(),
                         param: (how == 'p').then_some(out.slots.len()),
                         rest: how == 'p' && r.takes_rest(b.node),
-                        field: false,
+                        // Dart의 `A(this.x)`
+                        field: how == 'p'
+                            && shape
+                                .parent(b.node)
+                                .is_some_and(|p| p.kind().ends_with("_formal_parameter")),
                         any: b.ty.is_some_and(|t| {
                             matches!(
                                 r.text(t).trim_end_matches('?'),
@@ -1866,6 +1872,16 @@ impl<'t> Captured<'t> {
                         None => Expr::Path("Default::".into()),
                     }
                 }
+                // Dart의 `List<A>.of(xs)`
+                Recv::Node(v)
+                    if lang.name == "dart"
+                        && v.next_named_sibling()
+                            .is_some_and(|a| a.kind() == "type_arguments") =>
+                {
+                    let args = v.next_named_sibling().map_or("", |a| r.text(a));
+                    type_name(&format!("{}{args}", r.text(v)))
+                        .map_or(Expr::Unknown, |t| Expr::TypeOf(Box::new(Expr::Type(t))))
+                }
                 // `!x.f()`를 `(!x).f()`로 읽는 문법이 있다. 부정은 식 전체의 것이다.
                 Recv::Node(v) => match r
                     .expr(negated(v).unwrap_or(v), out)
@@ -2213,7 +2229,7 @@ fn tested<'a>(head: &'a str, name: &str) -> Option<&'a str> {
 /// 글자로 적은 수의 타입. 문맥에 따라 정해지는 언어면 `None`.
 fn number(lang: &Lang, s: &str) -> Option<&'static str> {
     let upper = matches!(lang.name, "kotlin" | "scala");
-    if !upper && !matches!(lang.name, "java" | "csharp" | "cpp") {
+    if !upper && !matches!(lang.name, "java" | "csharp" | "cpp" | "dart") {
         return None;
     }
     let hex = s.starts_with("0x") || s.starts_with("0X");
@@ -2788,10 +2804,16 @@ impl<'s, 't> Resolver<'s, 't> {
         match sym {
             Sym::Var(v) => {
                 if let Some(t) = self.narrowed(v, at) {
+                    let mut e = Expr::Type(t);
+                    // Dart에서 좁힌 값은 적힌 타입이기도 하다.
+                    if self.lang.name == "dart" {
+                        let whole = Expr::Slot(self.version(v, Some(at), out), String::new());
+                        e = Expr::Field(Box::new(Expr::Either(vec![e, whole])), "is()".into());
+                    }
                     return if rest.is_empty() {
-                        Expr::Type(t)
+                        e
                     } else {
-                        Expr::Field(Box::new(Expr::Type(t)), rest)
+                        Expr::Field(Box::new(e), rest)
                     };
                 }
                 // `node = node.next()`의 뒤의 것은 아직 필드에 든 값이다.
@@ -2900,7 +2922,11 @@ impl<'s, 't> Resolver<'s, 't> {
 
     /// `if (x instanceof A) { … }`의 안에서 x는 A다.
     fn narrowed(&self, v: usize, at: Node) -> Option<String> {
-        self.checked(self.vars[v].name.as_str(), &self.vars[v].sets, at)
+        let v = &self.vars[v];
+        if self.lang.name == "dart" {
+            return smart::checked(self, &v.name, &v.sets, Some(v.func), at);
+        }
+        self.checked(v.name.as_str(), &v.sets, at)
     }
 
     /// 이름이나 필드 `name`이 이 자리에서 어떤 타입인지 조건문이 확인했으면 그 타입.
@@ -2911,6 +2937,9 @@ impl<'s, 't> Resolver<'s, 't> {
         ) && self.lang.name != "kotlin"
         {
             return None;
+        }
+        if self.lang.name == "dart" {
+            return smart::checked(self, name, sets, None, at);
         }
         let shape = self.shape;
         let kept = |from: usize| {
@@ -3789,7 +3818,8 @@ impl<'s, 't> Resolver<'s, 't> {
                     (_, 1) => "Set",
                     _ => "Map",
                 };
-                break Expr::Type(format!("{of}{}", self.text(given)));
+                let ty = format!("{of}{}", self.text(given));
+                break Expr::Type(type_name(&ty).filter(|t| !t.is_empty()).unwrap_or(ty));
             }
             if matches!(
                 kind,
@@ -4329,7 +4359,14 @@ impl<'s, 't> Resolver<'s, 't> {
         }) {
             at = p;
         }
-        self.declared_type(at).and_then(|t| self.ty(t))
+        // Dart의 `void Function(A) make() => (a) => …`의 a.
+        let given = || {
+            let up = self.shape.parent(at)?;
+            let gives = matches!(up.kind(), "function_body" | "return_statement");
+            let func = self.shape.info(at).func;
+            (gives && self.lang.name == "dart").then(|| self.returns_of.get(&func).copied())?
+        };
+        (self.declared_type(at).or_else(given)).and_then(|t| self.ty(t))
     }
 
     /// 이 자리에 와야 하는 타입의 값.
@@ -4688,7 +4725,7 @@ impl<'s, 't> Resolver<'s, 't> {
         let op = self.text(op);
         if !matches!(
             op,
-            "+" | "-" | "*" | "/" | "%" | "|" | "&" | "<<" | ">>" | "^" | "@"
+            "+" | "-" | "*" | "/" | "~/" | "%" | "|" | "&" | "<<" | ">>" | "^" | "@"
         ) {
             return None;
         }
@@ -6331,6 +6368,12 @@ fn function_type(s: &str) -> Option<String> {
         .or_else(|| {
             s.strip_prefix("func(")
                 .and_then(|r| Some(&r[unclosed_at(r, ')')? + 1..]))
+        })
+        // Dart의 `A Function(int)`
+        .or_else(|| {
+            let (r, list) = s.split_once(" Function(")?;
+            let rest = &list[unclosed_at(list, ')')? + 1..];
+            rest.trim_matches(['?', ' ']).is_empty().then_some(r)
         })
         .map(str::trim)
         .filter(|r| !r.is_empty() && !matches!(*r, "Unit" | "Void" | "void" | "()"))
