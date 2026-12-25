@@ -803,3 +803,20 @@ export class S {
 a.ts:run => a.ts:2
 a.ts:stop ->
 a.ts:go => a.ts:7
+
+#### 객체에 바로 적은 this
+== a.ts
+export class S {
+  #opt() { return 1; }
+  parse(x: any) { return x; }
+  go(r: any) {
+    const o = { opt: this.#opt(), in: { deep: this.#opt() } };
+    r.json = async () => this.parse(r);
+    return o;
+  }
+}
+export const lib = { a() { return 1; }, b() { return this.a(); } };
+== 기대
+a.ts:go +> a.ts:2
+a.ts:json => a.ts:3
+a.ts:b => a.ts:10

@@ -699,6 +699,8 @@ struct Region<'t> {
     private: bool,
     /// 안의 코드가 놓인 곳.
     inside: usize,
+    /// JavaScript의 객체면 그 바깥. 객체에 바로 적은 식의 `this`는 바깥의 것이다.
+    outside: Option<usize>,
     /// 화면에 보이는 이름.
     label: String,
 }
@@ -1595,8 +1597,6 @@ fn place_regions<'t>(
     let mut seen: HashMap<Place, usize> = HashMap::from([(Place::default(), 0)]);
     let mut by_name = HashMap::new();
     let mut areas: Vec<Region> = Vec::new();
-    // `areas`마다 그것을 감싼 곳.
-    let mut around: Vec<usize> = Vec::new();
     // 함수를 담은 객체 리터럴도 구역이다.
     let objects = flow::objects(lang, shape, src);
     found.extend(objects.iter().map(|(n, _)| Found {
@@ -1649,6 +1649,7 @@ fn place_regions<'t>(
         };
         let up = outer.map_or(0, |r| areas[r].inside);
         let up_place = out.places[up].clone();
+        let here = outer.map_or(0, |r| areas[r].outside.unwrap_or(areas[r].inside));
         let object = keys.get(&f.node.id()).filter(|_| f.node == f.name);
         // R의 `tryCatch(x, error = function(e) …)`는 객체에 담은 것이 아니다.
         if lang.name == "r"
@@ -1720,6 +1721,7 @@ fn place_regions<'t>(
                 holds: true,
                 ext: None,
                 private,
+                outside: (lang.family == "js").then_some(here),
                 inside: place(
                     out,
                     &mut seen,
@@ -1750,6 +1752,7 @@ fn place_regions<'t>(
                     holds: false,
                     ext: None,
                     private: private || anonymous,
+                    outside: None,
                     inside: place(
                         out,
                         &mut seen,
@@ -1774,6 +1777,7 @@ fn place_regions<'t>(
                     holds: true,
                     ext,
                     private,
+                    outside: None,
                     inside: place(
                         out,
                         &mut seen,
@@ -1853,13 +1857,11 @@ fn place_regions<'t>(
                     within.up = holder.map(|r| areas[r].inside);
                 }
                 // 객체에 담은 화살표 함수(`{ run: () => this.f() }`)의 `this`는 객체 바깥의 것이다.
-                if lang.family == "js"
-                    && let Some(r) = outer.filter(|r| areas[*r].def.is_none())
-                    && (f.node.child_by_field_name("value"))
-                        .is_some_and(|v| v.kind() == "arrow_function")
-                {
-                    let own = out.places[around[r]].own.clone();
-                    within.own = own;
+                let value = ["value", "right"]
+                    .iter()
+                    .find_map(|n| f.node.child_by_field_name(n));
+                if lang.family == "js" && value.is_some_and(|v| v.kind() == "arrow_function") {
+                    within.own = out.places[here].own.clone();
                 }
                 let inherited = holder
                     .and_then(|r| areas[r].ext.clone())
@@ -1992,6 +1994,7 @@ fn place_regions<'t>(
                     holds: kind.holds_methods(),
                     ext: ext.filter(|_| kind.holds_methods()),
                     private,
+                    outside: None,
                     inside,
                     label: name,
                 }
@@ -1999,7 +2002,6 @@ fn place_regions<'t>(
         };
         stack.push(areas.len());
         areas.push(area);
-        around.push(up);
     }
     shape.place(areas.iter().enumerate().map(|(i, a)| (a.node, i)));
     for p in &mut out.places {
@@ -2478,7 +2480,7 @@ fn is_private<'a>(
 /// 이 자리를 품은 정의와 놓인 곳.
 fn inside(areas: &[Region], shape: &Shape, n: Node) -> (Option<usize>, usize) {
     let first = shape.info(n).region;
-    let place = areas.get(first).map_or(0, |a| a.inside);
+    let place = (areas.get(first)).map_or(0, |a| a.outside.unwrap_or(a.inside));
     let mut at = first;
     while let Some(a) = areas.get(at) {
         if a.def.is_some() {
