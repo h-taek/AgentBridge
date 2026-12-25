@@ -186,6 +186,10 @@ fn a_file_that_could_not_be_read_is_read_next_time() {
     assert!(r.index("i.sqlite", &[]).is_empty());
     allow(0o600);
     assert_eq!(r.index("i.sqlite", &[]).len(), 1);
+    // 바뀐 뒤 읽을 수 없게 되면 옛 관계도 남지 않는다.
+    r.write("a.py", "def two():\n    pass\ntwo()\n# 바뀜\n");
+    allow(0o000);
+    assert!(r.index("i.sqlite", &[]).is_empty());
 }
 
 /// 크기와 수정 시각이 그대로여도 바뀐 내용을 읽는다.

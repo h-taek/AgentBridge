@@ -234,7 +234,7 @@ fn update(
 
     let next = AtomicUsize::new(0);
     std::thread::scope(|s| -> anyhow::Result<()> {
-        let (tx, rx) = mpsc::channel::<Option<Read>>();
+        let (tx, rx) = mpsc::channel::<Result<Read, String>>();
         for _ in 0..threads.min(work.len()) {
             let tx = tx.clone();
             let (next, work, old) = (&next, &work, &old);
@@ -243,7 +243,7 @@ fn update(
                 .spawn_scoped(s, move || {
                     while let Some(f) = work.get(next.fetch_add(1, Ordering::Relaxed)) {
                         let read = read(root, f, old.get(&f.path), skip.contains(&f.path), report);
-                        if tx.send(read).is_err() {
+                        if tx.send(read.ok_or_else(|| f.path.clone())).is_err() {
                             break;
                         }
                     }
@@ -256,7 +256,18 @@ fn update(
             let one = rx.recv().ok();
             let last = one.is_none();
             done += usize::from(!last);
-            batch.extend(one.flatten());
+            match one {
+                Some(Ok(r)) => batch.push(r),
+                // 읽을 수 없게 된 파일의 옛 정의를 남기지 않는다.
+                Some(Err(p)) if old.contains_key(&p) => {
+                    let tx = c.transaction()?;
+                    set_meta(&tx, "linked", "0")?;
+                    tx.execute("DELETE FROM files WHERE path = ?1", [&p])?;
+                    tx.commit()?;
+                    dirty = true;
+                }
+                _ => {}
+            }
             if batch.len() >= BATCH || last {
                 dirty |= store(&mut c, std::mem::take(&mut batch))?;
             }
