@@ -144,11 +144,14 @@ pub(super) async fn read(harness: Harness, home: &HomeEnv) -> Option<Ticket> {
             let path = home
                 .gemini_dir()
                 .join("antigravity-cli/antigravity-oauth-token");
-            let (key, file) = tokio::join!(
+            // agy 1.6은 `antigravity-unified`에 쓰고, 옛 항목은 만료된 채 남아 있다.
+            let (unified, key, file) = tokio::join!(
+                keychain("gemini", Some("antigravity-unified")),
                 keychain("gemini", Some("antigravity")),
                 read_file(&path, parse_agy)
             );
-            newer(key.as_deref().and_then(parse_agy), file)
+            let parse = |raw: Option<Vec<u8>>| raw.as_deref().and_then(parse_agy);
+            newer(newer(parse(unified), parse(key)), file)
         }
     }
 }
