@@ -28,6 +28,7 @@ import { Stage } from './Stage';
 import { TabBar } from './TabBar';
 import { startZoom } from './zoom';
 import { loadOwners } from '../tabs/browser/agent/ownersStore';
+import { startTerminalSelectAll } from '../tabs/session/selectAll';
 import { startMonitorWatching } from '../tabs/monitor/watching';
 import { startGraphSetting } from '../screens/graph/enabled';
 import './shell.css';
@@ -50,6 +51,7 @@ export function Shell() {
       startUpdater(),
       listenKeybindings(),
       startWebPageKeys(),
+      startTerminalSelectAll(),
       startMonitorWatching(),
       startGraphSetting(),
     ];

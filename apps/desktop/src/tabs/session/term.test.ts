@@ -92,7 +92,7 @@ function make() {
     onInput: (d) => void sent.push(`input ${d}`),
     onReply: (d) => void sent.push(`reply ${d}`),
     onKey: () => keys.push('key'),
-    onBlur: () => undefined,
+    onFocus: () => undefined, onBlur: () => undefined,
     onRedraw: () => undefined,
   });
   return { view, keys, sent };
@@ -210,7 +210,7 @@ describe('세션 탭 xterm', () => {
       onInput: (d) => void sent.push(d),
       onReply: (d) => void sent.push(`reply ${d}`),
       onKey: () => undefined,
-      onBlur: () => undefined,
+      onFocus: () => undefined, onBlur: () => undefined,
       onRedraw: () => undefined,
     });
     const ta = (h.term as unknown as { textarea: HTMLTextAreaElement }).textarea;
@@ -246,7 +246,7 @@ describe('세션 탭 xterm', () => {
       onInput: (d) => void sent.push(d),
       onReply: (d) => void sent.push(`reply ${d}`),
       onKey: () => undefined,
-      onBlur: () => undefined,
+      onFocus: () => undefined, onBlur: () => undefined,
       onRedraw: () => undefined,
     });
     const ta = (h.term as unknown as { textarea: HTMLTextAreaElement }).textarea;

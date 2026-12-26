@@ -5,6 +5,9 @@
 //! 단축키면, 그 입력을 페이지에 넘기지 않고 메인 웹뷰에 `keys:command { id }`로 알린다. 페이지는 이 길에 닿지 못한다(페이지가 만든
 //! 키 이벤트는 웹 프로세스 안에만 있고 이 모니터를 지나지 않는다).
 //!
+//! 메인 웹뷰에서도 ⌘A 하나는 앱 메뉴의 '전체 선택'이 먼저 가져가 화면의 키 이벤트로 오지 않는다. 편집 칸에서는 그대로 두면 되지만
+//! 터미널은 그것으로 골라지지 않으므로, 터미널에 초점이 있는 동안(`keys_claim_select_all`)은 여기서 받아 `keys:select-all`로 알린다.
+//!
 //! 화면이 `keys_reserve`로 단축키 목록(명령 id와 단축키 글)을 통째로 넘긴다. 메인 문서를 새로 불러오면 다시 넘긴다.
 
 use std::sync::{Arc, Mutex};
@@ -18,6 +21,8 @@ use crate::error::{AppError, AppResult};
 const MAIN: &str = "main";
 /// 화면에 알리는 명령 실행 이벤트.
 pub const COMMAND_EVENT: &str = "keys:command";
+/// 초점이 있는 터미널에 전체 선택을 시키는 이벤트.
+const SELECT_ALL_EVENT: &str = "keys:select-all";
 
 // NSEventModifierFlags
 const SHIFT: u64 = 1 << 17;
@@ -119,6 +124,8 @@ struct Inner {
     reserved: Vec<(Chord, String)>,
     /// 메인 웹뷰(WKWebView)의 주소. 초점이 이 웹뷰 안이면 화면이 직접 받으므로 건드리지 않는다.
     main_view: usize,
+    /// 터미널에 초점이 있어 ⌘A를 화면이 받는다.
+    select_all: bool,
 }
 
 #[derive(Default, Clone)]
@@ -137,6 +144,11 @@ impl Keys {
             .iter()
             .find(|(c, _)| *c == pressed)
             .map(|(_, id)| id.clone())
+    }
+
+    /// 메인 웹뷰에서 눌린 키가 터미널이 받을 ⌘A인가.
+    fn takes_select_all(&self, flags: u64, key_code: u16) -> bool {
+        self.0.lock().unwrap().select_all && flags & MOD_MASK == CMD && key_code == 0
     }
 }
 
@@ -157,8 +169,14 @@ fn keys_reserve(keys: State<'_, Keys>, bindings: Vec<Reserved>) -> AppResult<()>
     Ok(())
 }
 
+/// 터미널이 초점을 얻고 잃을 때 부른다. 켜져 있는 동안 메인 웹뷰의 ⌘A를 `keys:select-all`로 알린다.
+#[tauri::command]
+fn keys_claim_select_all(keys: State<'_, Keys>, on: bool) {
+    keys.0.lock().unwrap().select_all = on;
+}
+
 pub fn handler<R: Runtime>() -> impl Fn(Invoke<R>) -> bool + Send + Sync + 'static {
-    tauri::generate_handler![keys_reserve]
+    tauri::generate_handler![keys_reserve, keys_claim_select_all]
 }
 
 pub fn init<R: Runtime>(app: &AppHandle<R>) -> AppResult<()> {
@@ -185,8 +203,15 @@ pub fn watch<R: Runtime>(app: &AppHandle<R>) {
     let handle = app.clone();
     native::watch(move |flags, key_code, focused_view| {
         let main_view = keys.0.lock().unwrap().main_view;
-        if focused_view == 0 || focused_view == main_view {
+        if focused_view == 0 {
             return false;
+        }
+        if focused_view == main_view {
+            let take = keys.takes_select_all(flags, key_code);
+            if take && let Err(e) = handle.emit_to(MAIN, SELECT_ALL_EVENT, ()) {
+                tracing::warn!("전체 선택을 화면에 알리지 못했다: {e}");
+            }
+            return take;
         }
         let Some(id) = keys.command_for(flags, key_code) else {
             return false;
@@ -312,5 +337,15 @@ mod tests {
             Some("next")
         );
         assert_eq!(keys.command_for(CTRL | SHIFT, 48), None);
+    }
+
+    // 잡는 결함: 터미널에 초점이 없을 때도 ⌘A를 가로채 편집기와 입력 칸의 전체 선택이 안 된다.
+    #[test]
+    fn takes_select_all_only_while_a_terminal_claims_it() {
+        let keys = Keys::default();
+        assert!(!keys.takes_select_all(CMD, 0));
+        keys.0.lock().unwrap().select_all = true;
+        assert!(keys.takes_select_all(CMD, 0));
+        assert!(!keys.takes_select_all(CMD | SHIFT, 0));
     }
 }

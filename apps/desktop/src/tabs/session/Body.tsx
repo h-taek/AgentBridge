@@ -20,6 +20,7 @@ import { closeTab, focusTab, openedByUser, openNewSession, setTabData, state } f
 import { errorText, SessionController, type SessionSource } from './controller';
 import { shellQuote } from './drop';
 import { attachNow, live, takeWaitingPaths } from './live';
+import { claimSelectAll, releaseSelectAll } from './selectAll';
 import { composePrompt } from '../../screens/new-session/model';
 import type { TermView } from './term';
 import './session.css';
@@ -174,6 +175,8 @@ export function SessionBody(props: {
       pad.style.fontSize = `${settings.terminal.fontSize}px`;
       pad.style.lineHeight = String(settings.terminal.lineHeight);
       gpu = settings.terminal.gpu !== false;
+      const selectAll = () => view?.selectAll();
+      offs.push(() => releaseSelectAll(selectAll));
       view = createTerm(el, {
         fontFamily: monoFamily(settings.font),
         fontSize: settings.terminal.fontSize,
@@ -181,7 +184,11 @@ export function SessionBody(props: {
         onInput: (d) => ctl?.input(d),
         onReply: (d) => ctl?.reply(d),
         onKey: () => ctl?.keyFocus(),
-        onBlur: () => ctl?.blurred(),
+        onFocus: () => claimSelectAll(selectAll),
+        onBlur: () => {
+          releaseSelectAll(selectAll);
+          ctl?.blurred();
+        },
         onRedraw: () => ctl?.redraw(),
       });
       // 앱 설정의 글꼴 크기·줄 높이가 바뀌면 열린 터미널도 다시 맞추고, 창 크기를 core에 다시 알린다.

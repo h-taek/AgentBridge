@@ -59,6 +59,8 @@ export interface TermView extends Screen {
   /** 가려졌다. 다시 볼 때 빨리 그리게 WebGL을 남겨 두되, 가려진 터미널이 많으면 오래된 것부터 뗀다(webglPool.ts). */
   parkWebgl(): void;
   focus(): void;
+  /** 터미널의 내용 전체를 고른다. */
+  selectAll(): void;
   dispose(): void;
 }
 
@@ -74,6 +76,8 @@ export interface TermOptions {
   onReply(data: string): void;
   /** 사용자가 키를 눌렀다(xterm에 넘기는 키). */
   onKey(): void;
+  /** 터미널이 키보드 초점을 얻었다. */
+  onFocus(): void;
   onBlur(): void;
   /** 쓰기가 실패해 그린 화면을 믿을 수 없다. 새 snapshot이 필요하다. */
   onRedraw(): void;
@@ -167,6 +171,7 @@ export function createTerm(el: HTMLElement, o: TermOptions): TermView {
   // 입력 규칙의 onData 처리가 끝난 뒤(등록 순서) 이 데이터의 출처 표시를 지운다.
   const userDone = source ? term.onData(() => (userInput = false)) : null;
   const textarea = term.textarea;
+  textarea?.addEventListener('focus', o.onFocus);
   textarea?.addEventListener('blur', o.onBlur);
   const userEvents: [EventTarget | undefined, string][] = [
     [textarea, 'input'],
@@ -328,12 +333,16 @@ export function createTerm(el: HTMLElement, o: TermOptions): TermView {
     focus() {
       term.focus();
     },
+    selectAll() {
+      term.selectAll();
+    },
     parkWebgl() {
       parked = true;
       webglBlocked = false;
       if (webgl) parkWebgl(dropWebgl);
     },
     dispose() {
+      textarea?.removeEventListener('focus', o.onFocus);
       textarea?.removeEventListener('blur', o.onBlur);
       for (const [target, type] of userEvents) target?.removeEventListener(type, markUser, true);
       el.removeEventListener('beforeinput', onBeforeInput, true);
