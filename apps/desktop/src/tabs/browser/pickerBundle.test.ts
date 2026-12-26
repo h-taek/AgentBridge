@@ -59,6 +59,11 @@ function user<T>(fn: () => T): T {
   }
 }
 
+/** 보이는 테두리들의 왼쪽 자리. 스크립트가 닫힌 섀도 안에 만들어서 만들 때 붙잡아 둔다. */
+let shadow: ShadowRoot;
+const outlines = () =>
+  [...shadow.querySelectorAll('div')].filter((b) => b.style.display !== 'none').map((b) => b.style.left).sort();
+
 const click = (id: string, real = true) => {
   const ev = new MouseEvent('click', { bubbles: true, cancelable: true });
   const target = document.getElementById(id)!;
@@ -82,9 +87,15 @@ beforeAll(() => {
   const add = window.addEventListener.bind(window);
   window.addEventListener = ((type: string, listener: EventListener, options?: boolean | AddEventListenerOptions) =>
     add(type, (e: Event) => listener(userInput ? asTrusted(e) : e), options)) as typeof window.addEventListener;
+  const attach = Element.prototype.attachShadow;
+  Element.prototype.attachShadow = function (init) {
+    shadow = attach.call(this, init);
+    return shadow;
+  };
   try {
     install();
   } finally {
+    Element.prototype.attachShadow = attach;
     window.addEventListener = add as typeof window.addEventListener;
   }
 });
@@ -125,6 +136,30 @@ describe('picker bundle', () => {
     click('t1');
     await tick();
     expect(messages.map((m) => m.ab)).toEqual(expect.arrayContaining(['pick', 'escape']));
+  });
+
+  // 잡는 결함: 요소를 짚은 뒤 마우스를 옮기면 짚은 요소의 테두리가 사라지거나, 마우스가 올라간 요소에 테두리가 안 뜬다. 패널을 닫아도 짚은
+  // 요소에 테두리가 남는다.
+  it('outlines the picked element together with the hovered one until the pick is released', () => {
+    document.body.insertAdjacentHTML('beforeend', '<p id="o1">가</p><p id="o2">나</p>');
+    const at = (id: string, left: number) => {
+      document.getElementById(id)!.getBoundingClientRect = () => new DOMRect(left, 0, 10, 10);
+    };
+    at('o1', 100);
+    at('o2', 200);
+    const over = (id: string) => document.getElementById(id)!.dispatchEvent(new Event('pointerover', { bubbles: true }));
+    fromParent({ ab: 'mode', mode: 'agent' });
+    over('o1');
+    click('o1');
+    over('o2');
+    expect(outlines()).toEqual(['100px', '200px']);
+
+    click('o2');
+    expect(outlines()).toEqual(['200px', '200px']);
+
+    fromParent({ ab: 'mode', mode: 'agent' });
+    over('o1');
+    expect(outlines()).toEqual(['100px']);
   });
 
   // 잡는 결함: 링크·양식이 이 뷰어 서버 밖으로 가는데 막지 않는다(spec/02 5.4절). 같은 출처 링크는 막으면 안 된다. 읽기 모드에서도 막는다.

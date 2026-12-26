@@ -19,19 +19,24 @@ const setT = window.setTimeout;
   if (!origin && !topLevel) return;
 
   // 문서 시작에는 documentElement가 없을 수 있어(초기화 스크립트) 오버레이는 처음 쓸 때 만든다. iframe 쪽은 지금처럼 바로 만든다.
-  let box: HTMLDivElement | null = null;
-  const ensureBox = (): HTMLDivElement => {
-    if (box) return box;
+  // 상자는 둘이다: 마우스가 올라간 요소와, 짚어서 패널이 열려 있는 요소.
+  let boxes: { hover: HTMLDivElement; picked: HTMLDivElement } | null = null;
+  const ensureBoxes = () => {
+    if (boxes) return boxes;
     const host = document.createElement('div');
     host.style.cssText = 'position:fixed;inset:0;pointer-events:none;z-index:2147483647';
     const root = host.attachShadow({ mode: 'closed' });
-    box = document.createElement('div');
-    box.style.cssText = 'position:fixed;border:2px solid #ff8c00;pointer-events:none;display:none';
-    root.appendChild(box);
+    const make = () => {
+      const box = document.createElement('div');
+      box.style.cssText = 'position:fixed;border:2px solid #ff8c00;pointer-events:none;display:none';
+      root.appendChild(box);
+      return box;
+    };
+    boxes = { hover: make(), picked: make() };
     document.documentElement.appendChild(host);
-    return box;
+    return boxes;
   };
-  if (!topLevel) ensureBox();
+  if (!topLevel) ensureBoxes();
 
   let agent = false;
   // shift+클릭 대신 보낸 클릭이 이 리스너를 다시 지나는 동안 켠다. 안 켜면 그 클릭을 짚는다.
@@ -92,18 +97,22 @@ const setT = window.setTimeout;
 
   // 오버레이는 position:fixed라 화면 기준으로 그린다. 페이지가 스크롤되면 요소는 움직이는데
   // 상자는 그 자리에 남으므로, 스크롤·크기 변화 때마다 다시 그려야 한다.
-  const drawBox = (el: Element | null) => {
+  const drawBox = (which: 'hover' | 'picked', el: Element | null) => {
     if (!el || !el.isConnected) {
-      if (box) box.style.display = 'none';
+      if (boxes) boxes[which].style.display = 'none';
       return;
     }
-    const b = ensureBox();
+    const b = ensureBoxes()[which];
     const r = el.getBoundingClientRect();
     b.style.left = `${r.left}px`;
     b.style.top = `${r.top}px`;
     b.style.width = `${r.width}px`;
     b.style.height = `${r.height}px`;
     b.style.display = 'block';
+  };
+  const draw = () => {
+    drawBox('hover', hover);
+    drawBox('picked', picked);
   };
   const rectOf = (el: Element) => {
     const r = el.getBoundingClientRect();
@@ -167,11 +176,10 @@ const setT = window.setTimeout;
       if (d.mode !== 'agent' && d.mode !== 'read') return;
       agent = d.mode === 'agent';
       key = agent && typeof d.nonce === 'string' ? keyOf(d.nonce) : null;
-      if (!agent) {
-        if (box) box.style.display = 'none';
-        picked = null;
-        hover = null;
-      }
+      // 에이전트 모드를 다시 알리면 짚은 요소를 놓는다(익스텐션 뷰어가 모드를 켠 채 패널만 닫을 때).
+      picked = null;
+      if (!agent) hover = null;
+      draw();
     } else if (d?.ab === 'reload') {
       location.reload();
     } else if (d?.ab === 'scroll') {
@@ -201,7 +209,7 @@ const setT = window.setTimeout;
       const el = e.target as Element | null;
       if (!el || !(el instanceof Element)) return;
       hover = el;
-      drawBox(hover);
+      draw();
     },
     true,
   );
@@ -242,6 +250,7 @@ const setT = window.setTimeout;
       e.preventDefault();
       e.stopPropagation();
       picked = e.target as Element;
+      draw();
       const ref = world ? (globalThis as typeof globalThis & { __ab?: { refOf: (el: Element) => unknown } }).__ab?.refOf(picked) : undefined;
       send({ ab: 'pick', el: describe(picked), rect: rectOf(picked), ...(world ? { ref } : {}) });
     },
@@ -330,7 +339,7 @@ const setT = window.setTimeout;
   );
 
   const follow = () => {
-    drawBox(hover);
+    draw();
     if (picked) send({ ab: 'rect', rect: rectOf(picked) });
   };
   addEventListener('scroll', follow, true);

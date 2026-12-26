@@ -926,6 +926,7 @@ if (!SERVER_ORIGIN) {
       picked = null; pendingReq = 0; note.value = ''; warn.hidden = true; closePicker();
       detail.hidden = true; more.classList.remove('open');
       send.disabled = false;
+      if (agent) toFrame({ ab: 'mode', mode: 'agent' }); // 짚은 요소의 테두리를 지운다
     }
     drawBar();
   };
