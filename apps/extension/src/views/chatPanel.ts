@@ -2190,7 +2190,13 @@ export function registerSessionTabs(context: vscode.ExtensionContext, api: CoreA
     // 탭 머리 아이콘의 고르기 창은 모델 목록 아래에 '보드 열기'를 둔다. 왼쪽 목록 머리에는 보드 열기
     // 단추가 따로 있어 ＋의 창(ergane.newSession)에는 넣지 않는다.
     vscode.commands.registerCommand('ergane.newSessionFromTab', async () => {
-      const openBoard: vscode.QuickPickItem = { label: `$(robot) ${vscode.l10n.t('Open board')}` };
+      const openBoard: vscode.QuickPickItem = {
+        label: vscode.l10n.t('Open board'),
+        iconPath: {
+          light: vscode.Uri.joinPath(context.extensionUri, 'apps/extension/media/board-light.svg'),
+          dark: vscode.Uri.joinPath(context.extensionUri, 'apps/extension/media/board-dark.svg'),
+        },
+      };
       const picked = await vscode.window.showQuickPick<ModelChoice | vscode.QuickPickItem>(
         [...MODEL_CHOICES, { label: '', kind: vscode.QuickPickItemKind.Separator }, openBoard],
         { placeHolder: vscode.l10n.t('Select a harness to start') },

@@ -133,7 +133,7 @@ export class ProfileSection {
       scopeProject: vscode.l10n.t('Project'),
       openFolder: vscode.l10n.t('Open folder'),
       openFolderTitle: vscode.l10n.t('Open memory folder'),
-      profileDocs: vscode.l10n.t('Memories'),
+      profileDocs: vscode.l10n.t('Saved memories'),
       noDocs: vscode.l10n.t('Memories saved by agents appear here.'),
       pinnedGroup: vscode.l10n.t('Pinned'),
       types: {

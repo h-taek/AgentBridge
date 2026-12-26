@@ -56,10 +56,11 @@ describe('매니페스트(루트 package.json)', () => {
     };
   };
 
-  it('설정 키는 화면 동작 둘뿐이다 — 옛 core 동작 설정 키가 없다', () => {
+  it('설정 키는 화면 동작 둘과 설정 파일을 여는 항목뿐이다 — 옛 core 동작 설정 키가 없다', () => {
     assert.deepEqual(Object.keys(manifest.contributes.configuration.properties).sort(), [
       'ergane.board.cardSize',
       'ergane.session.confirmClose',
+      'ergane.settingsFile',
     ]);
   });
 

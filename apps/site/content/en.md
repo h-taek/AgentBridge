@@ -7,7 +7,7 @@ Ergane is a macOS app that runs Claude Code, Codex, and Antigravity in one place
 
 - **Run agents side by side.** Ergane runs the CLIs already installed on your Mac, so your slash commands, approvals, and subscriptions work as they always do.
 - **Share context across agents.** Every agent can read the project's conversations and summary. [Working context](#/context)
-- **Save rules to shared memory.** Save rules and preferences to memory and every agent can read them. [Long-term memory](#/memory)
+- **Save rules to shared memory.** Save rules and preferences to memory and every agent can read them. [Memory](#/memory)
 - **Let agents delegate.** An agent can start other agents, review their work, and merge it. [Subagents](#/subagents)
 - **Keep your tools close.** Open files, Git, GitHub, a browser, mobile screens, and monitors next to your session.
 
@@ -207,7 +207,7 @@ The board shows your sessions as pixel characters, so you can see at a glance wh
 ## Open the board
 
 - **Desktop app:** select the home icon to the left of the project tabs.
-- **VS Code:** select the robot icon at the top of the Sessions panel.
+- **VS Code:** select the board icon at the top of the Sessions panel.
 
 ## Use the cards
 
@@ -310,7 +310,7 @@ Choose which harness writes summaries in **Settings > Context > Summary harness*
 
 ## Reset the context
 
-Open the more (⋯) menu at the top right of the Context screen and select **Reset context**. This deletes the summary, conversations, and snapshots. Long-term memory is kept.
+Open the more (⋯) menu at the top right of the Context screen and select **Reset context**. This deletes the summary, conversations, and snapshots. Memory is kept.
 
 > warn: A reset cannot be undone.
 
@@ -320,7 +320,7 @@ Open the more (⋯) menu at the top right of the Context screen and select **Res
 - Sessions opened outside Ergane
 - Subagent conversations, which are stored with each subagent
 
-=== memory | Context and memory | Long-term memory
+=== memory | Context and memory | Memory
 Save what is worth remembering, such as your working preferences and project rules. Every agent reads the same memory.
 
 @demo TOUR 1
@@ -700,7 +700,7 @@ Use Ergane inside VS Code, Antigravity, or Cursor.
 | Location | Contents |
 |---|---|
 | Sessions | Session list and usage |
-| Context | Summary, conversations, and long-term memory |
+| Context | Summary, conversations, and memory |
 | Board | Character board, in the secondary side bar |
 
 Sessions open as editor tabs, so you can use the IDE's own split view.
@@ -718,7 +718,7 @@ Type `Ergane` in the Command Palette.
 | Ergane: New session with harness | Choose a harness and open a session |
 | Ergane: Select session | Find and open a session |
 | Ergane: Summarize context now | Summarize the context now |
-| Ergane: Reset context | Reset the context. Long-term memory is kept |
+| Ergane: Reset context | Reset the context. Memory is kept |
 | Ergane: Open board | Open the character board |
 | Ergane: Open in HTML viewer | Open the current HTML file in the viewer |
 | Ergane: Open settings | Open `~/ergane/settings.json` |
@@ -886,7 +886,7 @@ Ergane needs no account and has no server of its own. Your work stays on your Ma
 | Location | Contents |
 |---|---|
 | `~/ergane/workspaces` | Conversations, summaries, snapshots, and isolated worktrees for each project |
-| `~/ergane/global` | Long-term memory |
+| `~/ergane/global` | Memory |
 | `~/ergane/attachments` | Attachments |
 | `~/ergane/settings.json` | Settings |
 | `~/Library/Application Support/com.h-taek.ergane` | Desktop app settings and window state |

@@ -7,7 +7,7 @@ Ergane needs no account and has no server of its own. Your work stays on your Ma
 | Location | Contents |
 |---|---|
 | `~/ergane/workspaces` | Conversations, summaries, snapshots, and isolated worktrees for each project |
-| `~/ergane/global` | Long-term memory |
+| `~/ergane/global` | Memory |
 | `~/ergane/attachments` | Attachments |
 | `~/ergane/settings.json` | Settings |
 | `~/Library/Application Support/com.h-taek.ergane` | Desktop app settings and window state |

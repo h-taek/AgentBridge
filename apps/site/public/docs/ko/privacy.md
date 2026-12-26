@@ -7,7 +7,7 @@
 | 위치 | 내용 |
 |---|---|
 | `~/ergane/workspaces` | 프로젝트별 대화, 요약, 스냅샷, 격리 워크트리 |
-| `~/ergane/global` | 장기 메모리 |
+| `~/ergane/global` | 메모리 |
 | `~/ergane/attachments` | 첨부 파일 |
 | `~/ergane/settings.json` | 설정 |
 | `~/Library/Application Support/com.h-taek.ergane` | 데스크톱 앱 설정과 창 상태 |

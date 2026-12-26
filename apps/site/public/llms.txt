@@ -13,7 +13,7 @@
 - [Search and command palette](https://ergane.work/docs/en/search.md): Find sessions, past conversations, files, and commands in one place.
 - [Attachments](https://ergane.work/docs/en/attachments.md): Attach images and files to a session, and reuse them from the library.
 - [Working context](https://ergane.work/docs/en/context.md): Ergane collects the conversations of every main session in a project and summarizes them as they grow. Any agent can continue the work in a new session.
-- [Long-term memory](https://ergane.work/docs/en/memory.md): Save what is worth remembering, such as your working preferences and project rules. Every agent reads the same memory.
+- [Memory](https://ergane.work/docs/en/memory.md): Save what is worth remembering, such as your working preferences and project rules. Every agent reads the same memory.
 - [Subagents](https://ergane.work/docs/en/subagents.md): A subagent is a helper started by the agent in a main session. Use subagents to get a review from another provider's model or to run tasks in parallel.
 - [Isolated worktrees](https://ergane.work/docs/en/worktrees.md): Give each subagent its own Git worktree so several agents can edit the same files independently.
 - [Orchestration](https://ergane.work/docs/en/orchestration.md): Split one plan across several subagents, review the results, and merge them. The main agent assigns and evaluates the work instead of implementing it.
@@ -42,7 +42,7 @@
 - [검색과 명령 팔레트](https://ergane.work/docs/ko/search.md): 세션, 지난 대화, 파일, 명령 통합 검색
 - [파일 첨부](https://ergane.work/docs/ko/attachments.md): 이미지와 파일 첨부, 라이브러리에서 첨부 파일 관리
 - [작업 컨텍스트](https://ergane.work/docs/ko/context.md): 에이전트를 바꿔도 이어지는 프로젝트의 대화 기록과 요약
-- [장기 메모리](https://ergane.work/docs/ko/memory.md): 모든 에이전트가 공유하는 작업 방식과 프로젝트 규칙
+- [메모리](https://ergane.work/docs/ko/memory.md): 모든 에이전트가 공유하는 작업 방식과 프로젝트 규칙
 - [서브에이전트](https://ergane.work/docs/ko/subagents.md): 다른 모델의 리뷰와 병렬 작업을 위한 보조 에이전트
 - [격리 워크트리](https://ergane.work/docs/ko/worktrees.md): 서로 영향 없이 같은 파일을 수정하는 서브에이전트별 Git 워크트리
 - [오케스트레이션](https://ergane.work/docs/ko/orchestration.md): 계획 하나를 여러 서브에이전트에 분배하고 검토, 병합하는 스킬

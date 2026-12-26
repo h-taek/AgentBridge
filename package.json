@@ -63,20 +63,20 @@
       "ergane": [
         {
           "id": "ergane.sessions",
-          "name": "Sessions",
+          "name": "%ergane.view.sessions.name%",
           "type": "webview"
         },
         {
           "type": "webview",
           "id": "ergane.memoryPanel",
-          "name": "Context"
+          "name": "%ergane.view.context.name%"
         }
       ],
       "ergane-board": [
         {
           "type": "webview",
           "id": "ergane.board",
-          "name": "Board"
+          "name": "%ergane.view.board.name%"
         }
       ]
     },
@@ -131,7 +131,10 @@
       {
         "command": "ergane.openBoard",
         "title": "%ergane.openBoard.title%",
-        "icon": "$(robot)"
+        "icon": {
+          "light": "apps/extension/media/board-light.svg",
+          "dark": "apps/extension/media/board-dark.svg"
+        }
       },
       {
         "command": "ergane.openHtmlViewer",
@@ -196,8 +199,20 @@
     "configuration": {
       "title": "Ergane",
       "properties": {
+        "ergane.settingsFile": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": []
+          },
+          "uniqueItems": true,
+          "default": [],
+          "order": 0,
+          "markdownDescription": "%ergane.settingsFile.description%"
+        },
         "ergane.board.cardSize": {
           "type": "string",
+          "order": 1,
           "enum": [
             "small",
             "medium",
@@ -213,6 +228,7 @@
         },
         "ergane.session.confirmClose": {
           "type": "boolean",
+          "order": 2,
           "default": true,
           "description": "%ergane.session.confirmClose.description%"
         }

@@ -47,7 +47,7 @@ Choose which harness writes summaries in **Settings > Context > Summary harness*
 
 ## Reset the context
 
-Open the more (⋯) menu at the top right of the Context screen and select **Reset context**. This deletes the summary, conversations, and snapshots. Long-term memory is kept.
+Open the more (⋯) menu at the top right of the Context screen and select **Reset context**. This deletes the summary, conversations, and snapshots. Memory is kept.
 
 > warn: A reset cannot be undone.
 

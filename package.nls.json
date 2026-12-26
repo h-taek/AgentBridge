@@ -1,4 +1,7 @@
 {
+  "ergane.view.sessions.name": "Sessions",
+  "ergane.view.context.name": "Context",
+  "ergane.view.board.name": "Board",
   "extension.description": "Bridge multiple AI CLI agents with shared context in your IDE",
   "ergane.newSession.title": "Ergane: New session with harness",
   "ergane.newSessionFromTab.title": "Ergane: New session",
@@ -8,6 +11,7 @@
   "ergane.deleteSession.title": "Delete session",
   "ergane.openSession.title": "Ergane: Open session",
   "ergane.selectSession.title": "Ergane: Select session",
+  "ergane.settingsFile.description": "Settings shared with the desktop app, such as summaries, launch arguments, and the code graph, are stored in a separate file.\n\n[Open Ergane settings file](command:ergane.openSettings)",
   "ergane.board.cardSize.description": "Size of the board cards. Scales with the screen height.",
   "ergane.board.cardSize.enumDescription.small": "Small",
   "ergane.board.cardSize.enumDescription.medium": "Medium",

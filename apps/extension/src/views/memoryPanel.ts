@@ -706,7 +706,7 @@ ${this.profile.css()}
 
   <div class="ltm-head" id="ltmHead" role="button" tabindex="0" aria-expanded="false" aria-controls="ltmBody">
     <svg class="ltm-chev" viewBox="0 0 16 16"><path d="M7.976 10.072 4.3 6.396l.708-.708 3.32 3.32 3.317-3.32.707.708-4.376 4.376z"/></svg>
-    <span>${vscode.l10n.t('Long-term memory')}</span>
+    <span>${vscode.l10n.t('Memory')}</span>
   </div>
   <div id="ltmBody" class="hidden">${this.profile.bodyHtml()}</div>
 

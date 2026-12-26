@@ -1,4 +1,7 @@
 {
+  "ergane.view.sessions.name": "세션",
+  "ergane.view.context.name": "컨텍스트",
+  "ergane.view.board.name": "보드",
   "extension.description": "IDE에서 여러 AI CLI 에이전트를 공유 컨텍스트로 연결",
   "ergane.newSession.title": "Ergane: 하니스를 선택해 새 세션 열기",
   "ergane.newSessionFromTab.title": "Ergane: 새 세션",
@@ -8,6 +11,7 @@
   "ergane.deleteSession.title": "세션 삭제",
   "ergane.openSession.title": "Ergane: 세션 열기",
   "ergane.selectSession.title": "Ergane: 세션 선택",
+  "ergane.settingsFile.description": "요약, 실행 인자, 코드 그래프처럼 데스크톱 앱과 함께 사용하는 설정은 별도 파일에 저장됩니다.\n\n[Ergane 설정 파일 열기](command:ergane.openSettings)",
   "ergane.board.cardSize.description": "보드 카드의 크기입니다. 화면 높이에 따라 조절됩니다.",
   "ergane.board.cardSize.enumDescription.small": "작게",
   "ergane.board.cardSize.enumDescription.medium": "보통",

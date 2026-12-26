@@ -5,7 +5,7 @@ The board shows your sessions as pixel characters, so you can see at a glance wh
 ## Open the board
 
 - **Desktop app:** select the home icon to the left of the project tabs.
-- **VS Code:** select the robot icon at the top of the Sessions panel.
+- **VS Code:** select the board icon at the top of the Sessions panel.
 
 ## Use the cards
 

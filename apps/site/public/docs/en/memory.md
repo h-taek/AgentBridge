@@ -1,4 +1,4 @@
-# Long-term memory
+# Memory
 
 Save what is worth remembering, such as your working preferences and project rules. Every agent reads the same memory.
 

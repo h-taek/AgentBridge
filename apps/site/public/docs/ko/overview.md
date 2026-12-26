@@ -6,7 +6,7 @@ Claude Code, Codex, Antigravity를 한곳에서 실행하고 컨텍스트와 메
 
 - **멀티 에이전트 실행:** Mac에 설치된 CLI를 그대로 실행. 슬래시 명령, 승인 방식, 구독 모두 기존과 동일
 - **컨텍스트 공유:** 프로젝트의 대화와 요약을 모든 에이전트가 참조. [작업 컨텍스트](https://ergane.work/docs/ko/context.md)
-- **장기 메모리:** 작업 방식과 규칙을 저장해 모든 에이전트에 공유. [장기 메모리](https://ergane.work/docs/ko/memory.md)
+- **메모리:** 작업 방식과 규칙을 저장해 모든 에이전트에 공유. [메모리](https://ergane.work/docs/ko/memory.md)
 - **서브에이전트:** 다른 에이전트 실행부터 결과 검토, 병합까지. [서브에이전트](https://ergane.work/docs/ko/subagents.md)
 - **개발 도구:** 파일, Git, GitHub, 브라우저, 모바일 화면, 모니터를 세션과 한 화면에
 
