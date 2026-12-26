@@ -6,7 +6,7 @@ Ergane needs no account and has no server of its own. Your work stays on your Ma
 
 | Location | Contents |
 |---|---|
-| `~/ergane/workspaces` | Conversations, summaries, snapshots, and isolated worktrees for each project |
+| `~/ergane/workspaces` | Conversations, summaries, snapshots, the code graph index, and isolated worktrees for each project |
 | `~/ergane/global` | Memory |
 | `~/ergane/attachments` | Attachments |
 | `~/ergane/settings.json` | Settings |
@@ -40,6 +40,7 @@ Ergane adds hooks and skills to each CLI's global settings so it can save conver
 | Claude Code | `~/.claude/settings.json`, `~/.claude/skills` |
 | Codex | `~/.codex`, `~/.agents/skills` |
 | Antigravity | `~/.gemini/config` |
+| OpenCode | `~/.config/opencode/plugins`, `~/.config/opencode/skills` |
 
 ## Remove Ergane completely
 

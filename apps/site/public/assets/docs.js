@@ -25,16 +25,16 @@ function render(p) {
 }
 document.body.insertAdjacentHTML('beforeend', `
 <header class="dhead"><div>
-  <a class="dlogo" href="${HOME}"><img src="assets/brand/icon-dark.png" alt="">Ergane <span>Docs</span></a>
-  <button class="dsearch" aria-label="${L('Search docs', '문서 검색')}">${LENS}<span>${L('Search docs', '문서 검색')}</span><kbd>⌘K</kbd></button>
-  <nav class="dlinks"><a href="${REPO}">GitHub</a><a class="get" href="${HOME}#get">${L('Download', '다운로드')}</a></nav>
+  <a class="dlogo" href="${HOME}"><img src="assets/figure.svg" alt="">Ergane <span>Docs</span></a>
+  <button class="dsearch" aria-label="${L('Search docs', '문서 검색')}">${LENS}<span>${L('Search docs', '문서 검색')}</span></button>
+  <nav class="dlinks"><a href="${REPO}">GitHub</a><a class="get" href="#/install">${L('Download', '다운로드')}</a></nav>
   <button class="dmenu" aria-label="${L('Menu', '메뉴')}" aria-expanded="false">${BARS}</button>
 </div></header>
 <div class="dwrap"><nav class="dnav" aria-label="${L('Docs', '문서')}"></nav><main class="dmain"></main><nav class="dtoc" aria-label="${L('On this page', '이 페이지에서')}"></nav></div>
 <dialog class="dfind" aria-label="${L('Search docs', '문서 검색')}"><input type="text" placeholder="${L('Search docs', '문서 검색')}" aria-label="${L('Search docs', '문서 검색')}" autocomplete="off" spellcheck="false"><div class="dres"></div></dialog>`);
 const el = (s) => document.querySelector(s), nav = el('.dnav'), main = el('.dmain'), toc = el('.dtoc');
 const groups = [...new Set(PAGES.map((p) => p.group))];
-nav.innerHTML = groups.map((g) => `<h2>${g}</h2>${PAGES.filter((p) => p.group === g).map((p) => `<a href="#/${p.id}" data-id="${p.id}">${p.title}</a>`).join('')}`).join('') + `<div class="dlang"><a data-l="en" lang="en">English</a><a data-l="ko" lang="ko">한국어</a></div>`;
+nav.innerHTML = groups.map((g) => `<h2>${g}</h2>${PAGES.filter((p) => p.group === g).map((p) => `<a href="#/${p.id}" data-id="${p.id}">${p.title}</a>`).join('')}`).join('');
 let cur, stages = [], watchers = [];
 const menu = (on) => { root.classList.toggle('menu', on); el('.dmenu').setAttribute('aria-expanded', on); };
 function demo(box) {
@@ -54,7 +54,6 @@ function route() {
     nav.querySelectorAll('[data-id]').forEach((x) => { if (x.dataset.id === p.id) { x.setAttribute('aria-current', 'page'); const r = x.getBoundingClientRect(), n = nav.getBoundingClientRect(); if (r.height && (r.top < n.top || r.bottom > n.bottom)) nav.scrollTop += r.top - n.top - n.height / 2; } else x.removeAttribute('aria-current'); });
     main.querySelectorAll('.ddemo .fit').forEach(demo);
   }
-  nav.querySelectorAll('[data-l]').forEach((x) => { x.href = `?lang=${x.dataset.l}#/${p.id}`; x.toggleAttribute('aria-current', (x.dataset.l === 'ko') === KO); });
   menu(false); const t = sec && document.getElementById(`s${sec}`); if (t) t.scrollIntoView(); else scrollTo(0, 0); spy();
 }
 addEventListener('hashchange', route); addEventListener('scroll', spy, { passive: true }); route();

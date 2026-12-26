@@ -7,7 +7,7 @@ const STILL = matchMedia('(prefers-reduced-motion: reduce)').matches;
 const phone = () => innerWidth > 0 && innerWidth < 700;
 let SMALL = phone();
 const LOGO = 'assets/logos/';
-const COLOR = { claude: '#d97757', codex: '#5d8af9', agy: '#8e6cef' };
+const COLOR = { claude: '#d97757', codex: '#5d8af9', agy: '#8e6cef', opencode: '#ffffff' };
 
 const icon = (n, z = 16) => `<svg class="i" width="${z}" height="${z}" viewBox="0 0 24 24">${n === 'panel-r' ? '<rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="M15 4v16"/>' : ICONS[n] ?? ''}</svg>`;
 const chev = (d = 'down', z = 18) => `<svg class="i chev" width="${z}" height="${z}" viewBox="0 0 24 24"><path d="${{ down: 'M7 10l5 5 5-5', right: 'M10 7l5 5-5 5', left: 'M14 7l-5 5 5 5' }[d]}"/></svg>`;
@@ -31,7 +31,7 @@ const ghead = (n, open, cls = '') => `<div class="wh ghead ${cls} ${open ? 'show
 const mi = (ic, n, k = '', id = '', on = '') => `<div class="mi ${on}" id="${id}">${icon(ic, 18)}${n}<span class="r">${k}</span></div>`;
 const unit = (h, v) => `<span class="unit"><svg class="ring" viewBox="0 0 20 20"><circle cx="10" cy="10" r="7"/><circle cx="10" cy="10" r="7" style="stroke:${COLOR[h]}" stroke-dasharray="${v * 0.44} 44" transform="rotate(-90 10 10)"/></svg><span class="num">${v}%</span></span>`;
 const side = (rows, recent = '') => SMALL ? '' : `<div class="tl"><i></i><i></i><i></i></div><aside class="side"><div class="stop"><span class="lights"></span><span class="ib">${icon('sidebar')}</span></div>
-  <nav class="menu">${mi('plus', L('New session', '새 세션'), '⌘N', 'new')}${mi('search', L('Search', '검색'), '⌘K')}${mi('book', L('Context', '컨텍스트'))}${mi('memory', L('Memory', '메모리'), '', 'memo')}${mi('clip', L('Library', '라이브러리'))}</nav>
+  <nav class="menu">${mi('plus', L('New session', '새 세션'), '⌘N', 'new')}${mi('search', L('Search', '검색'), '⌘K')}${mi('book', L('Context', '컨텍스트'))}${mi('memory', L('Memory', '메모리'), '', 'memo')}${mi('graph', L('Code graph', '코드 그래프'), '', 'graph')}${mi('clip', L('Library', '라이브러리'))}</nav>
   <div class="list">${ghead(L('Projects', '프로젝트'), true)}${rows}${ghead(L('Recent', '최근'), !!recent, 'recent')}${recent}</div>
   <div class="sfoot"><div class="usage">${unit('claude', 81)}${unit('codex', 62)}${unit('agy', 44)}</div><span class="sp"></span><span class="ib">${icon('gear')}</span></div></aside>`;
 // 워크스페이스 탭 줄(shell/TabBar.tsx)
@@ -47,29 +47,39 @@ const right = (name, branch, rows, n = 2) => SMALL ? '' : `<aside class="right">
 const app = (sideHtml, tabs, inner, rightHtml = '', home = false) => `<div class="shell">${sideHtml}<div class="main">${tbar(tabs, home, !rightHtml)}<div class="center"><div class="layer" id="layer">${inner}</div></div></div>${rightHtml}</div>`;
 
 // 하니스 CLI의 터미널 모습
-// 모습은 실제 세션의 터미널 기록(replay.log)을 재생해 잰 것이다: Claude Code 2.1.355 · Codex 0.180.0 · Antigravity CLI 1.6.1.
+// 모습은 실제 세션의 터미널 기록(replay.log)을 재생해 잰 것이다: Claude Code 2.1.355 · Codex 0.180.0 · Antigravity CLI 1.6.1 · OpenCode 2.5.1.
 // 로고는 글자(▛▀)로 쓰면 줄 사이가 벌어지므로 같은 칸을 사각형으로 그린다.
 const pix = (w, h, cols, rows, cells) => `<svg class="lg" style="width:${cols}ch;height:${rows * 16}px" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" shape-rendering="crispEdges">${cells}</svg>`;
 const LG = {
   claude: pix(18, 6, 9, 3, `<path fill="#d77757" d="${['   ############   ', '   ##.######.##   ', ' ################ ', '   ############   ', '    # #    # #    ', ''].flatMap((r, y) => [...r].map((c, x) => (c === '#' ? `M${x} ${y}h1v1h-1z` : ''))).join('')}"/>`),
   agy: pix(12, 10, 12, 5, '4,1,dbb131 5,0,f2922e 5,1,f6912e 6,0,f07236 6,1,f37337 7,1,f0583b 3,2,9ec345 3,3,86c64e 4,2,b5b43e 4,3,75b45e 5,2,e2993d 5,3,cc954d 6,2,f67a34 6,3,ef7947 7,2,f86a35 7,3,e16652 8,2,ef5442 8,3,e14f59 2,4,7cc251 2,5,80c654 3,4,71c25c 3,5,54b881 4,4,5ca98f 4,5,4097de 5,4,5c91b3 6,4,8373b0 7,4,746fc3 7,5,4a7ee4 8,4,995da8 8,5,706ece 9,4,9c5b97 9,5,8f64b4 1,7,6dc694 2,6,61c37d 2,7,62bad5 3,6,43aeab 3,7,47a8dc 8,6,4a80ea 8,7,3d89fb 9,6,6c73d8 9,7,4a81f0 10,7,6579e1 0,9,67b9f4 1,8,6bc7a3 1,9,64b6f6 2,8,64b6f6 9,8,3886fb 10,8,4881f4 10,9,3883f9 11,9,3d85fc'.split(' ').map((c) => { const [x, y, f] = c.split(','); return `<rect x="${x}" y="${y}" width="1" height="1" fill="#${f}"/>`; }).join('')),
 };
+// OpenCode의 글자 로고. 앞 네 글자는 회색, 뒤 네 글자는 흰색이다. 한 칸을 위아래 둘로 나눠 그린다
+LG.opencode = (() => {
+  const rows = ['', '█▀▀█ █▀▀█ █▀▀█ █▀▀▄ █▀▀▀ █▀▀█ █▀▀█ █▀▀█', '█  █ █  █ █▀▀▀ █  █ █    █  █ █  █ █▀▀▀', '▀▀▀▀ █▀▀▀ ▀▀▀▀ ▀  ▀ ▀▀▀▀ ▀▀▀▀ ▀▀▀▀ ▀▀▀▀'];
+  rows[0] = `${' '.repeat(33)}▄`;
+  const cell = (x, y, h) => `<rect x="${x}" y="${y}" width="1" height="${h}" fill="${x < 19 ? '#808080' : '#fff'}"/>`;
+  return pix(39, 8, 39, 4, rows.flatMap((r, y) => [...r].map((c, x) => ({ '█': cell(x, y * 2, 2), '▀': cell(x, y * 2, 1), '▄': cell(x, y * 2 + 1, 1) }[c] ?? ''))).join(''));
+})();
 const HEAD = {
+  opencode: () => `<div class="hd">${LG.opencode}</div>`,
   claude: (p) => `<div class="hd lgd">${LG.claude}<div><b>Claude Code</b> <span class="dimm">v2.1.355</span>\n<span class="dimm">Opus 5.6 · Claude Max</span>\n<span class="dimm">~/dev/${p}</span></div></div>`,
   agy: (p) => `<div class="hd lgd">${LG.agy}<div><b class="ab">Antigravity CLI 1.6.1</b>\n<span class="ad">mina@example.com (Google AI Pro)</span>\n<span class="ad">Gemini Carbon (Medium)</span>\n<span class="ad">~/dev/${p}</span></div></div>`,
   codex: (p) => `<div class="hd"><span class="cb">&gt;_</span> <b>OpenAI Codex</b> <span class="dimm">(v0.180.0)</span>\n   <span class="dimm">~/dev/${p}</span></div>`,
 };
-const MARK = { claude: '❯', codex: '›', agy: '&gt;' };
-const HINT = { claude: '', codex: 'Ask Codex to do anything', agy: 'Auto mode: edits &amp; safe commands auto-approved (shift+tab to cycle)' };
+const MARK = { claude: '❯', codex: '›', agy: '&gt;', opencode: '' };
+const HINT = { claude: '', codex: 'Ask Codex to do anything', agy: 'Auto mode: edits &amp; safe commands auto-approved (shift+tab to cycle)', opencode: 'Ask anything…' };
 const FOOT = {
   claude: (p, n) => `<span class="ctx"><u>◔</u> ${n}%</span><em>⏵⏵ auto mode on</em> (shift+tab to cycle)<span class="esc"> · esc to interrupt</span>`,
   codex: (p) => `<span class="cy">GPT-6.1 Terra high</span> · <span class="cg">~/dev/${p}</span>\n<b>←</b> for agents · <span class="esc"><b>esc</b> to interrupt</span><span class="rest"><b>?</b> for shortcuts</span>`,
+  opencode: (p) => `<span class="esc"><b>esc</b> interrupt</span><span class="rest">~/dev/${p}:main</span><span><b>ctrl+p</b> commands</span>`,
   agy: () => '<span class="esc">esc to cancel</span><span class="rest">? for shortcuts</span><span class="am"><i>auto</i> · Gemini Carbon · medium</span>',
 };
-const term = (id, h, p = 'harbor', hd = true, pre = '') => `<div class="tt" id="${id}" data-h="${h}"><div class="log">${hd ? HEAD[h](p) : ''}${SMALL ? '' : pre}</div><div class="st"></div><div class="inp">${MARK[h]} <span></span><i class="caret"></i><em class="hint">${HINT[h]}</em></div><div class="ft">${FOOT[h](p, pre ? 24 : 6)}</div></div>`;
+const term = (id, h, p = 'harbor', hd = true, pre = '') => `<div class="tt" id="${id}" data-h="${h}"><div class="log">${hd ? HEAD[h](p) : ''}${SMALL ? '' : pre}</div><div class="st"></div><div class="inp">${MARK[h]} <span></span><i class="caret"></i><em class="hint">${HINT[h]}</em>${h === 'opencode' ? '<span class="om"><u>Build</u> · <s>Qwen4 35B</s> Ollama · <b>high</b></span>' : ''}</div><div class="ft">${FOOT[h](p, pre ? 24 : 6)}</div></div>`;
 // 도구 한 번의 줄. Claude Code는 도는 동안과 끝난 뒤의 말이 다르고, 고친 파일은 줄 수를 붙인다.
 const did = (h, name, arg, res = '', on = false) => {
   if (h === 'codex') return `• <b>${name === 'Bash' ? 'Ran' : name}</b> ${arg}${res ? `<span class="res">└ ${res}</span>` : ''}`;
+  if (h === 'opencode') return `<span${on ? '' : ' class="dimm"'}>$ ${arg}</span>${res ? `<span class="res">${res}</span>` : ''}`;
   if (h === 'agy') return `<span class="ok">●</span> <b>${name}</b>(${arg})${res ? `<span class="res">⎿ ${res}</span>` : ''}`;
   const d = `<span class="${on ? 'dimm' : 'ok'}">●</span> `, sub = (t) => `<span class="res sub">⎿ ${t}</span>`;
   if (name === 'Update' || name === 'Write') { const [x, y] = `${res}`.match(/\d+/g) ?? []; return `${d}${name === 'Write' ? 'Created' : 'Updated'} <b>${arg}</b>${x ? ` <span class="ok">+${x}</span>` : ''}${y ? ` <span class="no">−${y}</span>` : ''}`; }
@@ -141,7 +151,7 @@ class Stage {
     // 도는 동안의 상태 줄. 초는 실제로 센다.
     const busy = (id) => {
       const n = q(`${id} .st`), t0 = this.at, c = hn(id); if (still) return; delete n.dataset.off;
-      const draw = () => { const t = Math.floor(Math.max(0, Math.min(this.clock, 1e7) - t0) / 1000) + 1; if (n.dataset.t === `${t}`) return; n.dataset.t = t; n.innerHTML = c === 'agy' ? `${'⣾⣽⣻⢿⡿⣟⣯⣷'[t % 8]} Working… <span>(${t}s)</span>` : c === 'codex' ? `• <b>Working</b> <span>(${t}s • esc to interrupt)</span>` : `${'·✢✳✶✻✽'[t % 6]} Weaving… <span>(${t}s · ↓ ${(t * 0.21).toFixed(1)}k tokens)</span>`; };
+      const draw = () => { const t = Math.floor(Math.max(0, Math.min(this.clock, 1e7) - t0) / 1000) + 1; if (n.dataset.t === `${t}`) return; n.dataset.t = t; n.innerHTML = c === 'opencode' ? 'esc' : c === 'agy' ? `${'⣾⣽⣻⢿⡿⣟⣯⣷'[t % 8]} Working… <span>(${t}s)</span>` : c === 'codex' ? `• <b>Working</b> <span>(${t}s • esc to interrupt)</span>` : `${'·✢✳✶✻✽'[t % 6]} Weaving… <span>(${t}s · ↓ ${(t * 0.21).toFixed(1)}k tokens)</span>`; };
       delete n.dataset.t; this.busy.push({ n, draw }); draw(); roll(q(id));
     };
     const idle = (id) => { const n = q(`${id} .st`); if (n) { n.dataset.off = 1; n.textContent = ''; roll(q(id)); } };
@@ -153,7 +163,7 @@ class Stage {
       hide: () => { q('.ptr').style.opacity = 0; },
       ask: async (id, text) => { await type(`${id} .inp span`, text); await wait(350); q(`${id} .inp span`).textContent = ''; line(id, `${MARK[hn(id)]} ${text}`, 'you'); busy(id); await wait(500); },
       tool: async (id, name, arg, res, ms = 700) => { const d = line(id, did(hn(id), name, arg, '', true)); await wait(ms); d.innerHTML = did(hn(id), name, arg, res); roll(q(id)); if (res) await wait(450); },
-      say: async (id, text, ms = 1100) => { line(id, `${hn(id) === 'codex' ? '•' : '●'} ${text}`); await wait(ms); },
+      say: async (id, text, ms = 1100) => { line(id, `${{ codex: '• ', opencode: '' }[hn(id)] ?? '● '}${text}`); await wait(ms); },
       state: (id, a, time) => { const r = q(id); if (!r) return; r.querySelector('.dot').outerHTML = dot(r.dataset.h, a); if (time) r.querySelector('.tm').textContent = time; },
     };
   }
@@ -232,12 +242,86 @@ const bigpage = () => page().replace('<span class="go', `<div class="trip"><span
 
 // 보드 장면의 왼쪽 목록. 카드와 같은 세션 · 상태 · 시각을 보인다
 const boardSide = () => {
-  const api = L('booking API', '예매 API'), form = L('group form', '단체 예매 폼'), cache = L('cache layer', '캐시 계층'), gap = L('gap report', '누락 구간 보고서'), intro = L('intro page', '소개 페이지'), nav = L('navigation', '메뉴 구조');
+  const api = L('booking API', '예매 API'), form = L('group form', '단체 예매 폼'), cache = L('cache layer', '캐시 계층'), gap = L('gap report', '누락 구간 보고서'), intro = L('intro page', '소개 페이지'), nav = L('navigation', '메뉴 구조'), seed = L('sample data', '예시 데이터');
   return side(wh('harbor') + row('a3', 'agy', 'running', form, T.m(1)) + row('a2', 'codex', 'running', api, T.m(2)) + row('a', 'claude', 'running', T.fare, T.m(3)) + row('a4', 'codex', 'idle', T.pay, T.h(1)) + row('a5', 'agy', 'closed', T.seat, T.h(20))
-    + wh('tide-api') + row('b4', 'codex', 'running', cache, T.m(5)) + row('b5', 'claude', 'running', gap, T.m(12)) + row('b7', 'claude', 'closed', L('old spec', '이전 명세'), T.h(22))
+    + wh('tide-api') + row('b4', 'codex', 'running', cache, T.m(5)) + row('b10', 'opencode', 'running', seed, T.m(7)) + row('b5', 'claude', 'running', gap, T.m(12)) + row('b7', 'claude', 'closed', L('old spec', '이전 명세'), T.h(22))
     + wh('docs-site') + row('b6', 'claude', 'running', intro, T.m(8)) + row('b8', 'agy', 'idle', nav, T.h(2)) + row('b9', 'codex', 'idle', L('translation', '번역'), T.h(4)),
-    row('z3', 'agy', 'running', form, T.m(1)) + row('z2', 'codex', 'running', api, T.m(2)) + row('z1', 'claude', 'running', T.fare, T.m(3)) + row('z4', 'codex', 'running', cache, T.m(5)) + row('z6', 'claude', 'running', intro, T.m(8)) + row('z5', 'claude', 'running', gap, T.m(12)) + row('z7', 'codex', 'idle', T.pay, T.h(1)) + row('z8', 'agy', 'idle', nav, T.h(2)));
+    row('z3', 'agy', 'running', form, T.m(1)) + row('z2', 'codex', 'running', api, T.m(2)) + row('z1', 'claude', 'running', T.fare, T.m(3)) + row('z4', 'codex', 'running', cache, T.m(5)) + row('z9', 'opencode', 'running', seed, T.m(7)) + row('z6', 'claude', 'running', intro, T.m(8)) + row('z5', 'claude', 'running', gap, T.m(12)) + row('z7', 'codex', 'idle', T.pay, T.h(1)) + row('z8', 'agy', 'idle', nav, T.h(2)));
 };
+// 코드 그래프: 배치와 그리기는 앱의 코드(screens/graph)를 묶은 graph.js가 맡는다. 가상 프로젝트의 파일과 관계만 여기서 정한다.
+const GFILES = Object.entries({
+  'src': 'main.tsx routes.tsx config.ts', 'src/account': 'AccountPage.tsx login.ts profile.ts session.ts passengers.ts', 'src/api': 'bookings.ts client.ts groups.ts refunds.ts router.ts timetable.ts auth.ts errors.ts',
+  'src/book': 'BookButton.tsx BookPage.tsx GroupForm.tsx SeatMap.tsx Summary.tsx steps.ts useBooking.ts', 'src/booking': 'fares.ts refund.ts season.ts seats.ts trip.ts hold.ts types.ts', 'src/harbor': 'HarborPage.tsx piers.ts ferries.ts weather.ts delays.ts',
+  'src/lib': 'money.ts dates.ts db.ts log.ts cache.ts id.ts', 'src/notify': 'email.ts push.ts templates.ts queue.ts', 'src/pay': 'checkout.ts card.ts receipt.ts retry.ts webhook.ts', 'src/ui': 'Button.tsx Card.tsx Dialog.tsx Field.tsx List.tsx Spinner.tsx Tabs.tsx theme.ts',
+  'src/timetable': 'TimetablePage.tsx parse.ts search.ts filter.ts tides.ts', 'src/admin': 'AdminPage.tsx reports.ts export.ts roles.ts', 'scripts': 'seed.ts import-piers.ts backup.ts',
+  'tests': 'loyalty.test.ts tickets.test.ts fares.test.ts groups.test.ts refund.test.ts seats.test.ts checkout.test.ts timetable.test.ts login.test.ts parse.test.ts',
+}).flatMap(([d, fs]) => fs.split(' ').map((f) => `${d}/${f}`));
+// 나머지 폴더는 큰 저장소처럼 채운다. 난수의 씨앗이 정해져 있어 늘 같은 그래프다
+const GMORE = { account: 14, admin: 16, alerts: 12, analytics: 22, api: 26, auth: 14, book: 18, crew: 18, db: 24, ferries: 20, harbor: 12, i18n: 10, jobs: 18, lib: 16, loyalty: 14, maps: 16, notify: 12, pay: 20, pricing: 20, reports: 18, search: 16, support: 16, sync: 14, tickets: 18, timetable: 14, ui: 30 };
+const GNAMES = 'index service store model schema query mapper guard format events hooks list detail filter sort batch policy limits adapter client worker state view table panel form row chart export import audit history status rules sync'.split(' ');
+const GADD = { analytics: 'track.ts', db: 'fareTable.ts', i18n: 'currency.ts', jobs: 'reprice.ts', loyalty: 'points.ts', pricing: 'coupons.ts tax.ts caps.ts', reports: 'revenue.ts', search: 'results.ts', support: 'adjust.ts', tickets: 'print.ts' };
+Object.entries(GMORE).forEach(([d, n]) => [...(GADD[d]?.split(' ') ?? []), ...GNAMES.slice(0, n).map((x) => (d === 'ui' ? `${x[0].toUpperCase()}${x.slice(1)}View.tsx` : `${d}-${x}.ts`))].forEach((x) => GFILES.push(`src/${d}/${x}`)));
+const GLINKS = (() => {
+  const B = 'src/booking/', at = (p) => { const i = GFILES.indexOf(p); if (i < 0) throw Error(p); return i; }, out = new Map();
+  const tie = (a, ...to) => to.forEach((b) => { const k = [at(a), at(b)].sort((x, y) => x - y); if (k[0] !== k[1]) out.set(k.join(), k); });
+  const dir = (d) => GFILES.filter((f) => f.startsWith(`${d}/`));
+  tie(`${B}fares.ts`, 'src/api/bookings.ts', 'src/api/groups.ts', 'src/book/BookPage.tsx', 'src/pay/checkout.ts', `${B}refund.ts`, `${B}trip.ts`, `${B}season.ts`, 'src/lib/money.ts', 'tests/fares.test.ts');
+  tie('src/routes.tsx', 'src/main.tsx', 'src/config.ts', 'src/account/AccountPage.tsx', 'src/book/BookPage.tsx', 'src/harbor/HarborPage.tsx', 'src/timetable/TimetablePage.tsx', 'src/admin/AdminPage.tsx');
+  tie('src/api/router.ts', ...dir('src/api')); tie('src/lib/db.ts', 'src/api/bookings.ts', 'src/api/refunds.ts', 'src/api/timetable.ts', `${B}seats.ts`, `${B}hold.ts`, 'src/account/profile.ts', 'src/admin/reports.ts', 'src/notify/queue.ts', 'src/pay/webhook.ts', ...dir('scripts'));
+  tie('src/lib/log.ts', 'src/api/errors.ts', 'src/pay/retry.ts', 'src/notify/queue.ts', 'src/lib/db.ts', 'src/config.ts'); tie('src/lib/dates.ts', `${B}season.ts`, `${B}trip.ts`, 'src/timetable/parse.ts', 'src/timetable/filter.ts', 'src/harbor/delays.ts', 'src/admin/reports.ts'); tie('src/lib/money.ts', `${B}refund.ts`, 'src/pay/receipt.ts', 'src/book/Summary.tsx', 'src/admin/export.ts');
+  tie('src/lib/cache.ts', 'src/api/timetable.ts', 'src/harbor/weather.ts'); tie('src/lib/id.ts', `${B}hold.ts`, 'src/pay/card.ts');
+  tie('src/book/BookPage.tsx', 'src/book/BookButton.tsx', 'src/book/SeatMap.tsx', 'src/book/Summary.tsx', 'src/book/GroupForm.tsx', 'src/book/useBooking.ts', 'src/book/steps.ts'); tie('src/book/useBooking.ts', 'src/api/client.ts', 'src/book/steps.ts'); tie('src/book/SeatMap.tsx', `${B}seats.ts`); tie('src/book/GroupForm.tsx', 'src/api/client.ts');
+  tie(`${B}types.ts`, `${B}trip.ts`, `${B}seats.ts`, `${B}hold.ts`, `${B}refund.ts`, 'src/book/useBooking.ts', 'src/api/client.ts'); tie(`${B}hold.ts`, `${B}seats.ts`, 'src/api/groups.ts', 'src/api/bookings.ts'); tie('src/api/refunds.ts', `${B}refund.ts`, 'src/pay/card.ts');
+  tie('src/pay/checkout.ts', 'src/pay/card.ts', 'src/pay/receipt.ts', 'src/pay/retry.ts', 'src/api/bookings.ts'); tie('src/pay/webhook.ts', 'src/pay/card.ts'); tie('src/notify/email.ts', 'src/notify/templates.ts', 'src/notify/queue.ts', 'src/pay/receipt.ts'); tie('src/notify/push.ts', 'src/notify/queue.ts', 'src/harbor/delays.ts', 'src/notify/templates.ts');
+  tie('src/account/AccountPage.tsx', 'src/account/login.ts', 'src/account/profile.ts', 'src/account/passengers.ts', 'src/api/client.ts'); tie('src/account/session.ts', 'src/account/login.ts', 'src/api/auth.ts'); tie('src/harbor/HarborPage.tsx', 'src/harbor/piers.ts', 'src/harbor/ferries.ts', 'src/harbor/weather.ts', 'src/harbor/delays.ts');
+  tie('src/timetable/TimetablePage.tsx', 'src/timetable/search.ts', 'src/timetable/filter.ts', 'src/timetable/tides.ts', 'src/api/client.ts'); tie('src/timetable/parse.ts', 'src/api/timetable.ts', 'src/timetable/search.ts'); tie('src/admin/AdminPage.tsx', 'src/admin/reports.ts', 'src/admin/export.ts', 'src/admin/roles.ts'); tie('src/admin/roles.ts', 'src/api/auth.ts');
+  const pages = GFILES.filter((f) => /Page\.tsx$|Form\.tsx$/.test(f)); ['Button', 'Card', 'Field', 'List', 'Spinner', 'Tabs', 'Dialog'].forEach((u, n) => { tie(`src/ui/${u}.tsx`, 'src/ui/theme.ts', ...pages.filter((_, i) => (i + n) % 3 !== 0)); }); tie('src/book/BookButton.tsx', 'src/ui/Button.tsx');
+  tie('tests/groups.test.ts', 'src/api/groups.ts'); tie('tests/refund.test.ts', `${B}refund.ts`); tie('tests/seats.test.ts', `${B}seats.ts`); tie('tests/checkout.test.ts', 'src/pay/card.ts'); tie('tests/timetable.test.ts', 'src/timetable/search.ts'); tie('tests/login.test.ts', 'src/account/login.ts'); tie('tests/parse.test.ts', 'src/timetable/parse.ts'); tie('scripts/import-piers.ts', 'src/harbor/piers.ts');
+  tie(`${B}fares.ts`, ...['pricing/coupons.ts', 'pricing/tax.ts', 'pricing/caps.ts', 'db/fareTable.ts', 'i18n/currency.ts', 'jobs/reprice.ts', 'loyalty/points.ts', 'reports/revenue.ts', 'search/results.ts', 'support/adjust.ts', 'tickets/print.ts', 'analytics/track.ts', 'book/Summary.tsx', 'lib/dates.ts'].map((x) => `src/${x}`));
+  tie('tests/loyalty.test.ts', 'src/loyalty/points.ts'); tie('tests/tickets.test.ts', 'src/tickets/print.ts');
+  let seed = 7; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647, any = (l, bias = 1) => l[Math.floor(rnd() ** bias * l.length)];
+  const hubs = ['src/lib/db.ts', 'src/lib/log.ts', 'src/lib/dates.ts', 'src/lib/money.ts', 'src/db/db-index.ts', 'src/db/db-query.ts', 'src/config.ts', 'src/auth/auth-guard.ts', 'src/i18n/i18n-index.ts', 'src/api/client.ts', 'src/analytics/track.ts', 'src/ui/theme.ts'], names = Object.keys(GMORE);
+  names.forEach((d, k) => {
+    const own = dir(`src/${d}`).filter((x) => /-[a-z]+\.ts$|View\.tsx$/.test(x)), pals = [names[(k + 3) % names.length], names[(k + 8) % names.length]];
+    // 앞쪽 파일일수록 많이 쓰인다. 다른 폴더의 것은 대문 파일로 부른다
+    own.forEach((x, i) => { if (i) tie(x, own[0]); for (let n = 0; n < 2 && i > 1; n++) if (rnd() < 0.75) tie(x, any(own.slice(0, i), 2)); if (rnd() < 0.5) tie(x, any(hubs, 1.4)); if (rnd() < 0.22) tie(x, any(dir(`src/${any(pals)}`).filter((y) => y !== x), 2.5)); });
+    dir(`src/${d}`).filter((x) => !own.includes(x)).forEach((x) => { if (rnd() < 0.6) tie(x, any(own, 2)); });
+  });
+  return [...out.values()];
+})();
+// 펼친 파일(GraphFileResult). 둘러보기의 답(IMPACT · AFFECTED)도 이 관계를 따른 것이다
+const FARES = (() => {
+  const functions = [['quote', 12], ['legFare', 24], ['baseFare', 38], ['discount', 51], ['passengerType', 64], ['peakRate', 72], ['roundTrip', 84], ['multiLeg', 96], ['openReturn', 110], ['childRate', 122], ['seniorRate', 129], ['groupRate', 136], ['residentRate', 145], ['couponOff', 154], ['vehicleFare', 166], ['cargoRate', 180], ['portFee', 191], ['fuelCharge', 199], ['addTax', 208], ['applyCap', 217], ['explain', 226], ['toCurrency', 240]].map(([name, line]) => ({ name, line })), n = (x) => { const i = functions.findIndex((f) => f.name === x); if (i < 0) throw Error(x); return i; };
+  const calls = 'roundTrip>quote openReturn>quote multiLeg>legFare quote>legFare quote>addTax quote>applyCap legFare>baseFare legFare>discount legFare>vehicleFare legFare>portFee baseFare>peakRate baseFare>fuelCharge discount>passengerType discount>couponOff discount>groupRate passengerType>childRate passengerType>seniorRate passengerType>residentRate vehicleFare>cargoRate explain>quote explain>toCurrency addTax>toCurrency'.split(' ').map((c) => { const [a, b] = c.split('>'); return { from: n(a), to: n(b), certain: true }; });
+  const links = [['src/api/bookings.ts', 'quote', 'createBooking'], ['src/api/groups.ts', 'quote', 'holdGroup'], ['src/book/BookPage.tsx', 'quote', 'BookPage'], ['src/pay/checkout.ts', 'quote', 'checkout'], ['src/book/Summary.tsx', 'explain', 'Summary'], ['src/search/results.ts', 'roundTrip', 'withFares'], ['src/search/results.ts', 'openReturn', 'withFares'], ['src/jobs/reprice.ts', 'multiLeg', 'repriceAll'], ['src/loyalty/points.ts', 'quote', 'earn'], ['src/reports/revenue.ts', 'explain', 'byRoute'], ['src/tickets/print.ts', 'explain', 'fareLines'], ['src/support/adjust.ts', 'legFare', 'adjustLeg'], ['tests/fares.test.ts', 'quote'], ['tests/fares.test.ts', 'legFare'], ['src/booking/refund.ts', 'legFare', 'refund'],
+    ['src/booking/trip.ts', 'multiLeg', 'legsOf'], ['src/lib/money.ts', 'applyCap', 'min'], ['src/lib/dates.ts', 'peakRate', 'isHoliday'], ['src/booking/season.ts', 'peakRate', 'seasonOf'], ['src/pricing/coupons.ts', 'couponOff', 'findCoupon'], ['src/pricing/tax.ts', 'addTax', 'taxFor'], ['src/pricing/caps.ts', 'applyCap', 'capFor'], ['src/db/fareTable.ts', 'baseFare', 'rowFor'], ['src/i18n/currency.ts', 'toCurrency', 'rate'], ['src/analytics/track.ts', 'quote', 'track']];
+  return { functions, calls, links: links.map(([path, f, name]) => ({ path, function: n(f), name, certain: true })) };
+})();
+const IMPACT = ['src/booking/fares.ts:12  function quote', 'src/booking/fares.ts:96  function multiLeg', 'src/booking/refund.ts:17  function refund', 'src/support/adjust.ts:28  function adjustLeg', 'src/api/bookings.ts:31  function createBooking', 'src/api/groups.ts:22  function holdGroup', 'src/pay/checkout.ts:19  function checkout', '… +21 lines'];
+const AFFECTED = ['tests/fares.test.ts', 'tests/groups.test.ts', 'tests/loyalty.test.ts', 'tests/refund.test.ts', 'tests/tickets.test.ts'];
+const GTREE = () => {
+  const shut = (n) => fr(1, 'folder', n, '', 'shut'), dirs = [...Object.keys(GMORE)].sort(), cut = dirs.indexOf('book') + 1;
+  return fr(0, 'folder', 'scripts', '', 'shut') + fr(0, 'src', 'src') + dirs.slice(0, cut).map(shut).join('') + fr(1, 'folder', 'booking') + fr(2, 'ts', 'fares.ts', 'M').replace('<div ', '<div id="gfare" ') + ['hold.ts', 'refund.ts', 'season.ts', 'seats.ts', 'trip.ts', 'types.ts'].map((n) => fr(2, 'ts', n)).join('') + dirs.slice(cut).map(shut).join('') + ['config.ts', 'main.tsx', 'routes.tsx'].map((n) => fr(1, 'ts', n)).join('') + fr(0, 'test', 'tests', '', 'shut') + fr(0, 'json', 'package.json') + fr(0, 'md', 'README.md');
+};
+const graphPage = () => `<div class="graph-page"><canvas></canvas><div class="graph-tools"><span class="graph-ib">${icon('search')}</span><span class="graph-ib" id="gfit">${icon('fit')}</span><span class="graph-ib">${icon('x')}</span></div><div class="graph-head"><div class="graph-title"><h2>harbor</h2><div class="graph-path" id="gpath"></div></div></div><i class="gspot"></i></div>`;
+function openGraph(s) {
+  const box = s.q('.graph-page'), g = new GRAPH.GraphScene(box.querySelector('canvas')), dirs = [...new Set(GFILES.map(GRAPH.folderOf))], still = () => STILL || s.root.classList.contains('ff');
+  g.setStyle('goldenLights'); g.resize(box.clientWidth, box.clientHeight); g.setData({ files: GFILES.map((path) => ({ path, symbols: 6 })), links: GLINKS });
+  const lay = GRAPH.createLayout({ folders: Int32Array.from(GFILES, (f) => dirs.indexOf(GRAPH.folderOf(f))), links: Int32Array.from(GLINKS.flat()) }); let frame = 0;
+  // 앱의 워커처럼 화면 한 장에 세 번 나아간다. 건너뛰는 중이면 끝까지 돌려 바로 보인다
+  const end = () => { while (lay.step()); g.setPositions(lay.at, true); }, grow = () => { if (still()) return end(); let more = true; for (let n = 0; more && n < 3; n++) more = lay.step(); g.setPositions(lay.at); if (more) frame = requestAnimationFrame(grow); };
+  grow(); s.after(() => { cancelAnimationFrame(frame); g.dispose(); });
+  const jump = () => { if (still()) g.restore(g.view()); }, path = (t) => { s.q('#gpath').textContent = t; };
+  return {
+    file: (p) => g.fileIndex(p),
+    open: (i, f) => { g.openFile(i, f); jump(); path(g.filePath(i)); },
+    choose: (n) => { g.selectFunction(n); path(`${g.focused().path} › ${g.functionAt(n).name}`); },
+    whole: () => { g.showWhole(); jump(); path(''); },
+    // 커서가 갈 자리. 점은 캔버스 안이라 같은 자리에 빈 요소를 둔다
+    spot: (i, n) => { const [x, y] = n === undefined ? [g.sx(g.at[i * 2]), g.sy(g.at[i * 2 + 1])] : g.functionSpot(g.focus, n, 1), e = s.q('.gspot'); e.style.left = `${x}px`; e.style.top = `${y}px`; return '.gspot'; },
+  };
+}
+
 const HERO = [
   { name: L('Shared context', '컨텍스트 공유'),
     html: () => app(hside(row('a', 'claude', 'done', T.fare, T.m(2), 'sel') + '<div id="slot"></div>' + row('c', 'agy', 'closed', T.seat, T.d(1)) + row('c2', 'codex', 'closed', T.pay, T.d(1))), WT,
@@ -280,6 +364,20 @@ const HERO = [
       await s.tool('#t1', 'Bash', 'ergane agent merge tower-bridge', L('2 files', '파일 2개'));
       await s.say('#t1', L('Both parts are in. Group bookings work end to end.', '둘 다 합쳤습니다. 단체 예매 전체 흐름이 동작합니다.')); s.state('#a', 'done');
     } },
+  { name: L('Code graph', '코드 그래프'),
+    html: () => SMALL ? app('', WT, graphPage(), '', false) : app(hside(row('a', 'claude', 'done', T.fare, T.m(2), 'sel') + row('c', 'codex', 'idle', T.refund, T.m(30)) + row('c2', 'agy', 'closed', T.seat, T.d(1))), WT,
+      stage(group('g', bar([dot('claude', 'done'), T.fare, 1]), term('t1', 'claude', 'harbor', true, PAST.fares))), right('harbor', 'main', GTREE(), 1)),
+    async run(s) {
+      if (!SMALL) { await s.wait(500); await s.click('#graph'); s.q('#graph').classList.add('on'); s.q('#a').classList.remove('sel'); }
+      s.q('.main').className = 'main notabs'; s.q('.tbar')?.remove(); s.q('#layer').innerHTML = graphPage();
+      const g = openGraph(s); s.hide(); await s.wait(3400);
+      const f = g.file('src/booking/fares.ts');
+      if (SMALL) await s.click(g.spot(f)); else { await s.click('#gfare'); s.q('#gfare').classList.add('sel'); }
+      g.open(f, FARES); await s.wait(2600);
+      const fn = FARES.functions.findIndex((x) => x.name === 'legFare');
+      await s.click(g.spot(f, fn)); g.choose(fn); await s.wait(3000);
+      await s.click('#gfit'); g.whole(); s.q('#gfare')?.classList.remove('sel'); s.hide(); await s.wait(900);
+    } },
   { name: L('Character board', '캐릭터 보드'),
     html: () => app(boardSide(), [['harbor', 0], ['tide-api', 0], ['docs-site', 0]].slice(0, SMALL ? 2 : 3),
       '<div class="home-board-frame"><div class="home-board bd" id="board"></div></div>', '', true),
@@ -287,15 +385,17 @@ const HERO = [
       const c = (sessionId, model, activity, name, timeAgo, closed = false) => ({ sessionId, model, activity, name, timeAgo, closed, hidden: false });
       const w = [
         { workspaceId: 'h', title: 'harbor', cards: [c('fare-1', 'claude', 'running', T.fare, T.m(3)), c('api-22', 'codex', 'running', L('booking API', '예매 API'), T.m(2)), c('form-9', 'agy', 'running', L('group form', '단체 예매 폼'), T.m(1)), c('pay-7', 'codex', 'idle', T.pay, T.h(1)), c('seat-2', 'agy', 'idle', T.seat, T.h(20), true)] },
-        { workspaceId: 't', title: 'tide-api', cards: [c('cache', 'codex', 'running', L('cache layer', '캐시 계층'), T.m(5)), c('gap-3', 'claude', 'running', L('gap report', '누락 구간 보고서'), T.m(12)), c('spec-4', 'claude', 'idle', L('old spec', '이전 명세'), T.h(22), true)] },
+        { workspaceId: 't', title: 'tide-api', cards: [c('cache', 'codex', 'running', L('cache layer', '캐시 계층'), T.m(5)), c('seed-1', 'opencode', 'running', L('sample data', '예시 데이터'), T.m(7)), c('gap-3', 'claude', 'running', L('gap report', '누락 구간 보고서'), T.m(12)), c('spec-4', 'claude', 'idle', L('old spec', '이전 명세'), T.h(22), true)] },
         { workspaceId: 'd', title: 'docs-site', cards: [c('intro', 'claude', 'running', L('intro page', '소개 페이지'), T.m(8)), c('nav-3', 'agy', 'idle', L('navigation', '메뉴 구조'), T.h(2)), c('ko-1', 'codex', 'idle', L('translation', '번역'), T.h(4))] },
       ];
       const b = mountBoard(s.q('#board'), { post() {}, layout: { kind: 'grid', cols: SMALL ? 3 : 5, rows: SMALL ? 2 : 4, scale: 4 } });
       const draw = () => b.update({ windows: w, cardSize: 'medium', hideHint: '' });
-      if (!STILL) s.after(() => b.dispose());
+      let gone = false; const drop = () => { if (!gone) { gone = true; b.dispose(); } }; if (!STILL) s.after(drop);
       draw(); await s.wait(2600); w[0].cards[1].activity = 'done'; draw(); s.state('#a2', 'done'); s.state('#z2', 'done'); await s.wait(1600);
-        w[2].cards[0].activity = 'unknown'; w[1].cards[1].activity = 'failed'; draw(); s.state('#b6', 'unknown'); s.state('#b5', 'failed'); s.state('#z6', 'unknown'); s.state('#z5', 'failed'); await s.wait(1600); w[0].cards[0].activity = 'done'; w[0].cards[2].activity = 'done'; draw(); ['#a', '#a3', '#z1', '#z3'].forEach((x) => s.state(x, 'done')); await s.wait(1400);
-        await s.move('#board .card'); await s.wait(1500);
+        w[2].cards[0].activity = 'unknown'; w[1].cards[2].activity = 'failed'; draw(); s.state('#b6', 'unknown'); s.state('#b5', 'failed'); s.state('#z6', 'unknown'); s.state('#z5', 'failed'); await s.wait(1600); w[0].cards[0].activity = 'done'; w[0].cards[2].activity = 'done'; draw(); ['#a', '#a3', '#z1', '#z3'].forEach((x) => s.state(x, 'done')); await s.wait(1400);
+        await s.click('#board .card'); drop();
+        s.q('.wtab.home').classList.remove('on'); s.q('#wt0').classList.add('on'); s.q('#layer').innerHTML = stage(group('g', bar([dot('claude', 'idle'), T.fare, 1]), term('t1', 'claude', 'harbor', true, PAST.fares + FIXED))); s.line('#t1', `● ${L('The discount now applies to both legs. 18 fare tests pass.', '이제 두 편 모두에 할인이 적용됩니다. 요금 테스트 18개가 통과했습니다.')}`);
+        s.q('#a')?.classList.add('sel'); s.state('#a', 'idle'); s.state('#z1', 'idle'); if (!SMALL) s.q('.tbar > .tool:last-child').remove(), s.q('.shell').insertAdjacentHTML('beforeend', right('harbor', 'main', BTREE(), 1)); await s.wait(700); s.hide(); await s.wait(1600);
     } },
   { name: L('Click to request changes', '클릭으로 수정 요청'),
     html: () => app(hside(row('a', 'claude', 'idle', L('booking page', '예매 화면'), T.m(1), 'sel') + row('c', 'codex', 'done', T.refund, T.m(6)) + row('c2', 'claude', 'closed', T.fare, T.h(2))), WT,
@@ -339,6 +439,14 @@ const TOUR = [
       s.q('#layer').innerHTML = `<div class="mem-page"><div class="mem-wrap" style="padding:44px 26px 0"><div class="mem-head"><h2>${L('Memory', '메모리')}</h2></div><div class="mem-cols" style="grid-template-columns:240px 1fr"><div class="mem-list"><div><div class="ui-seg mem-scope"><button>${L('Global', '전역')} <em>14</em></button><button class="on">harbor <em>6</em></button></div></div><div class="mem-rows">${g(L('Pinned', '고정'), 1, m(L('Ask before committing', '커밋 전에 확인받기')))}${g(L('Feedback', '피드백'), 3, m(L('Run fare tests first', '요금 테스트 먼저 실행'), 'on') + m(L('Small commits', '커밋은 작게')) + m(L('No new colors in UI', 'UI에 새 색 금지')))}${g(L('Reference', '참고'), 2, m(L('Timetable source', '시간표 원본 위치')) + m(L('Staging account', '스테이징 계정')))}</div></div><div style="padding:2px 0 0 26px"><div style="font-size:18px;font-weight:600;color:var(--ink)">${L('Run fare tests first', '요금 테스트 먼저 실행')}</div><div style="color:var(--dim);margin:6px 0 16px">${L('Before reporting any work as done', '작업이 끝났다고 알리기 전')}</div>${L('Run <code>pnpm test fares</code> and read the result before saying the work is done.', '작업이 끝났다고 하기 전에 <code>pnpm test fares</code>를 돌리고 결과를 확인한다.')}</div></div></div></div>`;
       s.hide(); await s.wait(1800);
     } },
+  { name: L('Code graph', '코드 그래프'), text: L('Ergane maps how your files and functions connect. See the whole project at a glance, and let an agent find what a change affects before making it.', '파일과 함수의 관계를 한눈에. 고치기 전에 영향받는 곳과 돌려야 할 테스트까지 에이전트가 확인.'),
+    html: () => app(side(projects(row('a', 'claude', 'running', L('fare rules', '요금 규칙'), T.now, 'sel') + row('c', 'codex', 'idle', T.refund, T.h(1)))), WT, stage(group('g', bar([dot('claude', 'running'), L('fare rules', '요금 규칙'), 1]), term('t', 'claude')))),
+    async run(s) {
+      await s.ask('#t', L('If I change legFare, what does it affect?', 'legFare 고치면 어디가 영향받아?'));
+      await s.tool('#t', 'Bash', 'ergane graph impact src/booking/fares.ts:legFare', IMPACT.join('<br>'), 900);
+      await s.tool('#t', 'Bash', 'ergane graph affected src/booking/fares.ts', AFFECTED.join('<br>'), 700);
+      await s.say('#t', L('It reaches further than fares. Refunds and support adjustments call it directly, and the booking API, group bookings, checkout, and the booking page go through quote(). I will run these five test files after the change.', '요금 계산에서 끝나지 않습니다. 환불과 상담 조정이 직접 호출하고, 예매 API, 단체 예매, 결제, 예매 화면은 quote()를 거쳐 이어집니다. 고친 뒤 이 테스트 파일 다섯 개를 돌리겠습니다.'), 1800);
+    } },
   { name: L('Subagents', '서브에이전트'), text: L('Ask an agent to bring in others. Each opens in its own tab under the parent session, and the parent reads the result.', '대화 중에 다른 에이전트를 실행해 작업 위임. 진행 상황은 별도 탭에서, 결과 확인은 메인 에이전트가.'),
     html: () => app(side(projects(row('a', 'claude', 'running', L('review checkout', '예매 검토'), T.now, 'sel') + '<div id="slot"></div>' + row('c', 'codex', 'idle', T.refund, T.h(1)))), WT, stage(group('g', bar([dot('claude', 'running'), L('review checkout', '예매 검토'), 1]), term('t', 'claude')))),
     async run(s) { const put = (i, h, n) => SMALL || s.put('#slot', row(i, h, 'running', n, T.now, 'child')); await s.ask('#t', L('Start Codex and Antigravity and have both review checkout.', 'Codex랑 Antigravity 띄워서 예매 코드 리뷰시켜')); await s.tool('#t', 'Bash', 'ergane agent start --harness codex,agy …', 'golden-gate, tower-bridge'); const n = L('01 checkout review', '01 예매 검토'); put('x', 'codex', n); put('y', 'agy', n); await s.wait(1800); s.state('#x', 'done'); await s.tool('#t', 'Bash', 'ergane agent read golden-gate', L('… +24 lines', '… +24 lines')); s.state('#y', 'done'); await s.tool('#t', 'Bash', 'ergane agent read tower-bridge', L('… +19 lines', '… +19 lines')); await s.say('#t', L('Both flag the same risk: a double tap can book twice.', '둘 다 같은 문제를 짚었습니다. 두 번 누르면 중복 예매가 될 수 있습니다.')); } },
@@ -367,7 +475,6 @@ function diff(id, name = 'src/booking/fares.ts', at = '@@ -14,3 +14,4 @@') { ret
 
 // 기능 카드: 같은 창의 탭 한 칸을 5:3으로 잘라 크게 보인다.
 const crop = (tabs, body) => `<div class="shell">${group('g', tabs, body)}</div>`;
-const card = (title, aside, body, foot) => `<section class="mc"><div class="mt"><span class="ttl">${title}</span><span class="aside">${aside}</span></div>${body}<div class="mfoot">${foot}</div></section>`;
 // 탭을 오가는 카드. 보낸 메모는 앱처럼 묶음(packages/ui payload)에 담겨 세션 프롬프트로 들어가고, 세션이 고친 결과가 원래 탭에 보인다.
 const tabbed = (tabs, body) => `<div class="shell tabbed">${group('g', tabs, body)}</div>`;
 const refundDiff = (add) => diff('d', 'src/booking/refund.ts', `@@ -17,4 +17,${3 + add.length} @@`).replace('<div id="d"></div>', dl('ctx', 17, 17, 'export function refund(order) {') + dl('ctx', 18, 18, '  const paid = order.total;') + dl('del', 19, '', '  return paid;') + add.map((a) => dl(...a)).join('') + '<div id="n"></div>' + dl('ctx', 20, 19 + add.length, '}'));
@@ -419,9 +526,26 @@ const CARDS = [
   { name: L('Mobile screens', '모바일 화면'), big: 560, text: L('Keep an iOS simulator or Android Emulator next to your agent.', 'iOS 시뮬레이터와 Android 에뮬레이터를 에이전트와 한 화면에.'),
     html: () => { const list = (c, id) => `<div class="mob-phone ${c}"><div class="ph"><b>${L('Departures', '출발편')}</b>${[['09:20', 3], ['11:45', 1], ['14:10', 2], ['17:40', 3], ['19:05', 1]].map(([t, n], i) => `<div class="d" ${i ? '' : `id="${id}"`}>${t} · ${L(`Pier ${n}`, `${n}번 부두`)}</div>`).join('')}</div></div>`; return `<div class="shell"><div class="duo">${list('ios', 'p')}${list('and', 'p2')}</div></div>`; },
     async run(s) { for (const p of ['#p', '#p2']) { await s.wait(500); await s.click(p); s.q(p).classList.add('hit'); } } },
-  { name: L('Live monitor', '모니터'), text: L('Ask an agent to chart a long job and watch it move.', '오래 걸리는 작업의 진행 상황을 실시간 차트로.'),
-    html: () => { const f = L('just now · every 5s', '방금 · 5초마다'); return crop(bar([dot('codex', 'running'), L('backfill', '데이터 백필')], [icon('chart', 14), L('Monitor', '모니터'), 1]), `<div class="mon-root"><div class="mon" style="display:grid;grid-template:112px 1fr / 1fr 1fr;gap:10px"><div style="grid-column:1/-1">${card(L('Tide data backfill', '조석 데이터 백필'), '<span id="pt"></span>', '<div class="pbar"><i id="p" style="width:12%;background:#e6e6e6;transition:width .5s"></i></div>', f)}</div>${card(L('Rows per minute', '분당 행 수'), '', '<svg class="line" viewBox="0 0 120 70" preserveAspectRatio="none"><polyline id="ln" stroke="#e6e6e6" vector-effect="non-scaling-stroke"/></svg>', f)}${card(L('Gaps by year', '연도별 누락 구간'), '', '<svg class="bars" viewBox="0 0 120 80"><g fill="#b5b5b5"><rect x="10" y="22" width="18" height="44"/><rect x="39" y="38" width="18" height="28"/><rect x="68" y="8" width="18" height="58"/><rect x="97" y="50" width="18" height="16"/></g><text x="19" y="77">22</text><text x="48" y="77">23</text><text x="77" y="77">24</text><text x="106" y="77">25</text></svg>', f)}</div></div>`); },
-    async run(s) { const y = [58, 50, 53, 40, 34, 37, 24, 27, 16, 12]; for (let i = 1; i <= 10; i++) { s.q('#p').style.width = `${12 + i * 7}%`; s.q('#pt').textContent = `${(1051 * (1 + i)).toLocaleString()} / 14,000`; s.q('#ln').setAttribute('points', y.slice(0, i + 1).map((v, k) => `${k * 13},${v}`).join(' ')); await s.wait(520); } } },
+  { name: L('Live monitor', '모니터'), big: 560, text: L('Ask an agent to chart a long job and watch it move.', '오래 걸리는 작업의 진행 상황을 실시간 차트로.'),
+    html: () => crop(bar([dot('codex', 'running'), L('backfill', '데이터 백필')], [icon('chart', 14), L('Monitor', '모니터'), 1]), '<div class="mon-root"><div class="mon"></div></div>'),
+    async run(s) {
+      // 카드와 차트는 앱의 모니터 코드(monitor.js)가 그린다. 여기서는 에이전트가 넣는 항목(spec/02 6.9절)만 바꾼다
+      const box = s.q('.mon'), m = MONITOR.mountMonitor(box, box.clientWidth - 32); s.after(m.dispose);
+      const rate = [820, 910, 870, 1010, 1080, 1040, 1190, 1150, 1260, 1230, 1340, 1310, 1420, 1390, 1480, 1460, 1530, 1500, 1580, 1610, 1590, 1660], last = [700, 720, 760, 740, 790, 810, 800, 840, 830, 870, 860, 880, 900, 890, 920, 910, 940, 930, 950, 960, 955, 970], gaps = [[24, 18, 31, 12, 9], [2, 3, 5, 4, 6]];
+      const items = (i) => {
+        const at = { updatedAt: new Date().toISOString(), watch: { every: 5, cmd: 'python jobs/progress.py' } }, done = 3400 + i * 900, line = (v) => v.slice(i, i + 11).map((y, k) => [i + k, y]);
+        return [
+          { key: 'backfill', kind: 'progress', title: L('Tide data backfill', '조석 데이터 백필'), value: done, max: 14000, label: L(`about ${12 - i} min left`, `약 ${12 - i}분 남음`), ...at },
+          { key: 'rate', kind: 'line', title: L('Rows per minute', '분당 행 수'), series: [{ label: L('This run', '이번 실행'), points: line(rate) }, { label: L('Last run', '지난 실행'), points: line(last) }], xLabel: L('min', '분'), yLabel: L('rows', '행'), ...at },
+          { key: 'files', kind: 'donut', title: L('Files', '파일 처리'), slices: [{ label: L('Done', '완료'), value: 90 + i * 22 }, { label: L('Queued', '대기'), value: 262 - i * 21 }, { label: L('Retrying', '재시도'), value: 14 - i }], ...at },
+          { key: 'gaps', kind: 'bar', title: L('Gaps by year', '연도별 누락 구간'), bars: gaps[0].map((g, k) => ({ label: `${2021 + k}`, value: Math.round(g + (gaps[1][k] - g) * (i / 11)) })), unit: L('gaps', '건'), ...at },
+          { key: 'log', kind: 'text', title: L('Latest log', '최근 로그'), text: [0, 1, 2].map((k) => `${new Date(Date.UTC(2024, 7 + i + k)).toISOString().slice(0, 7)}  ${(720 + ((i + k) * 7) % 24).toLocaleString()} rows  ok`).join('\n'), ...at },
+        ];
+      };
+      for (let n = 1; n <= 5; n++) { m.update(items(0).slice(0, n)); await s.wait(160); }
+      for (let i = 1; i <= 11; i++) { await s.wait(750); m.update(items(i)); if (i === 5 && !STILL) box.scrollTo({ top: box.scrollHeight, behavior: s.root.classList.contains('ff') ? 'instant' : 'smooth' }); }
+      await s.wait(500);
+    } },
   { name: L('Usage at a glance', '사용량'), big: 560, text: L('See what is left on each subscription and when it resets.', '구독별 남은 사용량과 초기화 시각을 한눈에.'),
     html: () => `<div class="shell"><aside class="side" style="width:100%;height:100%;border:0"><div class="list" style="padding-top:14px">${projects(row('a', 'claude', 'running', T.fare, T.m(3), 'sel') + row('b', 'codex', 'done', T.refund, T.m(6)) + row('c', 'agy', 'idle', T.seat, T.h(1)))}</div><div class="sfoot" style="position:relative;height:52px;zoom:1.35"><div class="usage" style="gap:14px"><span id="u0">${unit('claude', 81)}</span><span id="u1">${unit('codex', 62)}</span><span id="u2">${unit('agy', 44)}</span></div><span class="sp"></span><span class="ib">${icon('gear')}</span><div class="ovf usage-tip" id="tip" style="position:absolute;bottom:46px;left:10px;padding:8px 12px;border-radius:8px;font-size:12px;color:var(--fg)" hidden></div></div></aside></div>`,
     async run(s) { const d = [['Claude Code', 74, 81, L('Resets in 2d 4h', '2일 4시간 후 초기화')], ['Codex', 90, 62, L('Resets in 4d 1h', '4일 1시간 후 초기화')], ['Antigravity', 58, 44, L('Resets in 5d 9h', '5일 9시간 후 초기화')]]; for (let i = 0; i < 3; i++) { await s.move(`#u${i}`); const t = s.q('#tip'); t.hidden = false; t.style.left = `${10 + i * 62}px`; t.innerHTML = `<div class="h">${d[i][0]}</div><div>5h - ${d[i][1]}% | 1w - ${d[i][2]}%</div><div>${d[i][3]}</div>`; await s.wait(1300); } } },
@@ -433,12 +557,3 @@ const CARDS = [
       await deliver(s, 'agy', ['ergane-element', [L('Page', '문서'), 'docs/report.html'], [L('Selector', '선택자'), 'h1'], [L('Text', '텍스트'), L('Fare report', '요금 보고서')]], note, ['Edit', 'docs/report.html'], L('The title now shows the month.', '제목에 월을 넣었습니다.'), report(L('Fare report, December', '12월 요금 보고서')));
     } },
 ];
-
-// 쓰던 에이전트: 셸에서 CLI를 켜면 실제 시작 화면이 뜬다.
-const AGENTS = [
-  ['claude', 'Claude Code', L('Runs on your Claude plan.', 'Claude 구독으로 사용'), L('Continue from yesterday.', '어제 하던 작업 이어서 진행해'), L('Codex left the refund tests. Starting there.', 'Codex가 환불 테스트를 남겨 뒀습니다. 거기서 시작합니다.')],
-  ['codex', 'Codex', L('Runs on your ChatGPT plan.', 'ChatGPT 구독으로 사용'), L('What did Claude change?', 'Claude가 뭘 바꿨어?'), L('The child discount now covers both legs.', '어린이 할인이 두 편 모두에 적용됩니다.')],
-  ['agy', 'Antigravity', L('Runs on your Google AI plan.', 'Google AI 구독으로 사용'), L('Pick up the group form.', '단체 예매 폼 이어서 작업해'), L('The form is half done. I will finish the names step.', '폼은 절반 정도 됐습니다. 이름 입력 단계를 마무리하겠습니다.')],
-].map(([h, name, text, q, a], i) => ({ h, name, text,
-  html: () => `<div class="shell"><div class="group"><div class="views"><div class="body" id="g"><div class="tt" id="sh"><div class="log"><div><span class="ok">➜</span> <span class="cb">harbor</span> <span id="cmd"></span><i class="caret"></i></div></div></div></div></div></div></div>`,
-  async run(s) { await s.wait(300 + i * 500); await s.type('#cmd', h); await s.wait(450); s.q('#g').innerHTML = term('t', h); await s.wait(1300); await s.ask('#t', q); await s.tool('#t', 'Bash', 'ergane context', L('… +38 lines', '… +38 lines')); await s.say('#t', a); } }));

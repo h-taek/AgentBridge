@@ -1,6 +1,6 @@
 # 개요
 
-Claude Code, Codex, Antigravity를 한곳에서 실행하고 컨텍스트와 메모리를 공유하는 macOS 앱
+Claude Code, Codex, Antigravity, OpenCode를 한곳에서 실행하고 컨텍스트와 메모리를 공유하는 macOS 앱
 
 ## 주요 기능
 
@@ -8,6 +8,7 @@ Claude Code, Codex, Antigravity를 한곳에서 실행하고 컨텍스트와 메
 - **컨텍스트 공유:** 프로젝트의 대화와 요약을 모든 에이전트가 참조. [작업 컨텍스트](https://ergane.work/docs/ko/context.md)
 - **메모리:** 작업 방식과 규칙을 저장해 모든 에이전트에 공유. [메모리](https://ergane.work/docs/ko/memory.md)
 - **서브에이전트:** 다른 에이전트 실행부터 결과 검토, 병합까지. [서브에이전트](https://ergane.work/docs/ko/subagents.md)
+- **코드 그래프:** 파일과 함수의 관계를 그래프로 보고, 변경의 영향 범위 확인. [코드 그래프](https://ergane.work/docs/ko/graph.md)
 - **개발 도구:** 파일, Git, GitHub, 브라우저, 모바일 화면, 모니터를 세션과 한 화면에
 
 ## 데스크톱 앱과 VS Code 익스텐션
@@ -19,6 +20,8 @@ Claude Code, Codex, Antigravity를 한곳에서 실행하고 컨텍스트와 메
 | 세션, 컨텍스트, 메모리 | 지원 | 지원 |
 | 서브에이전트, 오케스트레이션 | 지원 | 지원 |
 | 캐릭터 보드, HTML 뷰어 | 지원 | 지원 |
+| 에이전트의 코드 그래프 명령 | 지원 | 지원 |
+| 코드 그래프 화면 | 지원 | 미지원 |
 | 파일, 편집기, Git, GitHub | 지원 | IDE 기능 사용 |
 | 브라우저, 모바일, 모니터 | 지원 | 미지원 |
 | SSH 원격 | 지원 | 미지원 |
@@ -27,7 +30,7 @@ Claude Code, Codex, Antigravity를 한곳에서 실행하고 컨텍스트와 메
 
 | 용어 | 뜻 |
 |---|---|
-| 하니스 | Claude Code, Codex, Antigravity처럼 모델을 실행하는 CLI |
+| 하니스 | Claude Code, Codex, Antigravity, OpenCode처럼 모델을 실행하는 CLI |
 | 세션 | 하니스와의 대화 단위. 세션마다 탭 하나 |
 | 메인 세션 | 사용자가 직접 연 세션 |
 | 서브에이전트 | 메인 세션의 에이전트가 실행한 보조 세션 |

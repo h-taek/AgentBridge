@@ -7,10 +7,10 @@
 로그인 셸에서 CLI를 찾지 못한 상태입니다. 터미널에서 다음 명령으로 확인하세요.
 
 ```
-which claude codex agy
+which claude codex agy opencode
 ```
 
-경로가 나오지 않으면 CLI를 설치하거나, 셸 설정 파일에서 `PATH`를 확인하세요. **설정 > 에이전트**에서 Ergane가 찾은 경로를 볼 수 있습니다.
+경로가 나오지 않으면 CLI를 설치하거나, 셸 설정 파일에서 `PATH`를 확인하세요. **설정 > 에이전트**에서 Ergane가 찾은 경로를 볼 수 있습니다. OpenCode는 버전 2 이상이 필요합니다.
 
 ## 새 세션에서 이전 작업을 참조하지 못하는 경우
 
@@ -25,7 +25,7 @@ which claude codex agy
 
 ## 사용량이 표시되지 않는 경우
 
-로그인하지 않은 CLI의 사용량은 표시되지 않습니다. 로그인이 만료되었으면 해당 CLI를 실행해 갱신하세요.
+로그인하지 않은 CLI의 사용량은 표시되지 않습니다. 로그인이 만료되었으면 해당 CLI를 실행해 갱신하세요. OpenCode의 사용량은 지원하지 않습니다.
 
 ## 에이전트가 브라우저 탭을 사용하지 못하는 경우
 
@@ -44,6 +44,6 @@ which claude codex agy
 
 ## 문제 신고
 
-[GitHub Issues](https://github.com/h-taek/Ergane/issues)에 앱 버전과 재현 방법을 남겨 주세요. 로그는 `~/ergane/logs/core.log`에 있습니다.
+[GitHub Issues](https://github.com/h-taek/Ergane/issues)에 앱 버전과 재현 방법을 남겨 주세요. 버전과 로그 폴더는 **설정 > 진단**에서 확인할 수 있습니다.
 
 > warn: 로그를 첨부하기 전에 개인정보나 API 키 등의 민감한 정보가 없는지 확인하세요.

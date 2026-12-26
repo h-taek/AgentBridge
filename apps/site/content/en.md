@@ -1,5 +1,5 @@
 === overview | Get started | Overview
-Ergane is a macOS app that runs Claude Code, Codex, and Antigravity in one place and gives them shared context and memory.
+Ergane is a macOS app that runs Claude Code, Codex, Antigravity, and OpenCode in one place and gives them shared context and memory.
 
 @demo HERO 0
 
@@ -9,6 +9,7 @@ Ergane is a macOS app that runs Claude Code, Codex, and Antigravity in one place
 - **Share context across agents.** Every agent can read the project's conversations and summary. [Working context](#/context)
 - **Save rules to shared memory.** Save rules and preferences to memory and every agent can read them. [Memory](#/memory)
 - **Let agents delegate.** An agent can start other agents, review their work, and merge it. [Subagents](#/subagents)
+- **See how your code connects.** Explore files and functions as a graph and check what a change affects. [Code graph](#/graph)
 - **Keep your tools close.** Open files, Git, GitHub, a browser, mobile screens, and monitors next to your session.
 
 ## Desktop app and VS Code extension
@@ -20,6 +21,8 @@ Both use the same sessions, context, and memory. You can open the same session i
 | Sessions, context, memory | Yes | Yes |
 | Subagents, orchestration | Yes | Yes |
 | Character board, HTML viewer | Yes | Yes |
+| Code graph commands for agents | Yes | Yes |
+| Code graph screen | Yes | No |
 | Files, editor, Git, GitHub | Yes | Uses the IDE |
 | Browser, mobile, monitor | Yes | No |
 | SSH remote | Yes | No |
@@ -28,7 +31,7 @@ Both use the same sessions, context, and memory. You can open the same session i
 
 | Term | Meaning |
 |---|---|
-| Harness | A CLI that runs a model: Claude Code, Codex, or Antigravity |
+| Harness | A CLI that runs a model: Claude Code, Codex, Antigravity, or OpenCode |
 | Session | One conversation with a harness. Each opens in its own tab |
 | Main session | A session you opened yourself |
 | Subagent | A helper session started by the agent in a main session |
@@ -47,16 +50,25 @@ Install the desktop app, the VS Code extension, or both.
 | Claude Code | `claude` | On first run |
 | Codex | `codex` | On first run |
 | Antigravity | `agy` | `agy /auth` |
+| OpenCode 2 or later | `opencode` | Connect a model provider or local model in OpenCode |
 
 > note: Ergane does not install the CLIs. Install them first, then run each one once in a terminal to sign in.
 
 ## Desktop app
 
+Run in a terminal:
+
+```
+curl -fsSL https://ergane.work/install.sh | sh
+```
+
+Or download it yourself:
+
 1. Download `ergane-desktop-darwin-arm64-<version>.dmg` from [GitHub Releases](https://github.com/h-taek/Ergane/releases).
 2. Open the file and install Ergane.
 3. Launch Ergane.
 
-Ergane checks for updates at launch and every hour, and installs them in the background. Select **Restart** in the notification to apply the update. Otherwise, it is applied the next time you open the app.
+New versions install automatically and take effect when you restart the app. You can turn off automatic updates in **Settings > General**.
 
 ## VS Code extension
 
@@ -111,6 +123,14 @@ Have Codex review the current changes.
 
 The agent starts a Codex session as a subagent, reads its report when it finishes, and tells you the result.
 
+## 5. Ask how to use Ergane
+
+```
+How do I connect to another Mac over SSH in Ergane?
+```
+
+The agent looks up these docs and answers.
+
 ## Next steps
 
 - [Sessions](#/sessions): open, resume, and delete sessions
@@ -127,7 +147,7 @@ Press [[⌘]][[N]] or select **New session** in the left panel.
 | Option | Description |
 |---|---|
 | Folder | The project to work in. Defaults to **No folder** |
-| Harness | Claude, Codex, or Antigravity. Harnesses that are not installed cannot be selected |
+| Harness | Claude, Codex, Antigravity, or OpenCode. Harnesses that are not installed cannot be selected |
 | Model | **Default** uses the model set in the CLI |
 | Reasoning effort | Shows only the levels the model supports |
 
@@ -185,9 +205,11 @@ Select **+** next to **Projects** in the left panel and choose **Open folder**, 
 
 A project stays in the left panel after you close its tab. If you move or rename the folder on the same disk, its sessions and context move with it.
 
+To change the name shown in Ergane, right-click a project in the left panel and select **Rename**. The folder on disk keeps its name.
+
 ## Split a tab
 
-Drag a tab to the right or bottom edge of the tab area. A gray area shows where it will go. You can also right-click a tab and select **Split right** or **Split down**.
+Drag a tab to the left, right, top, or bottom edge of the tab area. A gray area shows where it will go. You can also right-click a tab and select **Split right** or **Split down**.
 
 Press [[⌘]][[\]] to split the current tab to the right. Drag the divider to resize.
 
@@ -202,7 +224,7 @@ Press [[Ctrl]][[`]] to open a regular shell in the project folder. Terminal outp
 === board | Basics | Character board
 The board shows your sessions as pixel characters, so you can see at a glance which are working and which are done.
 
-@demo HERO 2
+@demo HERO 3
 
 ## Open the board
 
@@ -306,7 +328,9 @@ Choose which harness writes summaries in **Settings > Context > Summary harness*
 | Fixed | Always uses the same harness |
 | Off | Does not summarize. Conversations are still saved |
 
-> note: Summaries count against your CLI subscription usage. To keep usage low, Claude and Codex use a small model.
+Use **Summary model** to choose the [tier](#/orchestration) of the model that writes summaries. The default is `light`. If a harness has no model in that tier, its default model is used.
+
+> note: Summaries count against your CLI subscription usage. To keep usage low, set a small model to the `light` tier in **Settings > Models**.
 
 ## Reset the context
 
@@ -410,7 +434,7 @@ Name the model you want. Otherwise the CLI's default model is used, with `high` 
 === worktrees | Multiple agents | Isolated worktrees
 Give each subagent its own Git worktree so several agents can edit the same files independently.
 
-@demo TOUR 3
+@demo TOUR 4
 
 ## Use worktrees
 
@@ -441,7 +465,7 @@ The changes are applied to your original folder.
 === orchestration | Multiple agents | Orchestration
 Split one plan across several subagents, review the results, and merge them. The main agent assigns and evaluates the work instead of implementing it.
 
-@demo TOUR 4
+@demo TOUR 5
 
 ## Start
 
@@ -489,7 +513,31 @@ View and edit the files in your project. Available in the desktop app.
 
 Select **Files** in the right panel. Select a file to open it in an editor tab.
 
-Right-click to create files and folders, rename, copy paths, or delete. Deleted files go to the Trash. Drag files from Finder to the **Files** panel to copy them into the project.
+Right-click to create files and folders, rename, copy paths, or delete. Deleted files go to the Trash. Drag files from Finder to the **Files** panel to copy them into the project. Drag a file to another folder in the panel to move it.
+
+## Sections and outside folders
+
+You can group files and folders into sections, and show folders from outside the project. This changes only the display. Files on disk stay where they are.
+
+```
+Add a Docs section to the file panel with docs and README.
+```
+
+To change it yourself, select **Edit project** at the bottom of the panel.
+
+| Menu item | Action |
+|---|---|
+| Add folder to project | Show a folder from outside the project |
+| Open project layout file | Edit `layout.json`, which holds the sections and folders |
+
+`layout.json` looks like this. Use relative paths for items inside the project and absolute paths for items outside it.
+
+```json
+{
+  "folders": ["/Users/me/dev/shared"],
+  "sections": [{ "name": "Docs", "items": ["docs", "README.md"] }]
+}
+```
 
 ## Editor
 
@@ -514,6 +562,81 @@ If an agent changes the same file before your changes are saved, autosave stops 
 | Video and audio | MP4, WebM, MP3, WAV, OGG |
 | PDF | View only |
 | Jupyter notebooks | Edit and run cells. Requires `ipykernel` in your Python environment |
+
+=== graph | Developer tools | Code graph
+See how your files and functions connect, and find what a change affects.
+
+@demo HERO 2
+
+## What the graph shows
+
+Select **Code graph** in the left panel to open the whole graph of the current project.
+
+| Element | Meaning |
+|---|---|
+| Node | One file. The more files it connects to, the larger and brighter it is |
+| Edge | An import or a function call between two files |
+| Dashed edge | A connection inferred from the name alone |
+| Outer nodes | Files that are not connected to any other file |
+
+Zoom in to see more file names.
+
+## Look inside a file
+
+Click a file node to open its local graph, where the file expands into a large circle.
+
+- **Inside the circle:** the functions defined in the file and the calls between them. Callers are on the left, and the functions they call are on the right
+- **Around the circle:** the files connected to this one, with edges to the functions involved
+- **Select a function:** only what calls it and what it calls stays highlighted
+
+## Controls
+
+| Action | Result |
+|---|---|
+| Click a file node | Opens its local graph |
+| Click a function node | Highlights its connections |
+| Double-click a node | Opens it in the editor |
+| Double-click an empty area | Returns to the whole graph |
+
+To find a file or function by name, select the search icon at the top right.
+
+## Ask an agent
+
+@demo TOUR 2
+
+```
+What does changing legFare affect?
+Which tests should I run if I change fares.ts?
+Trace the calls from the booking button to checkout.
+```
+
+The agent looks up the connections with `ergane graph` commands. See [ergane command](#/cli) for the full list.
+
+> note: A connection marked `(추정)`, meaning inferred, may not be a real call.
+
+## What is indexed
+
+Ergane indexes a project when you open it and updates the index as files change. The index stays on your Mac.
+
+| Coverage | Files |
+|---|---|
+| Functions and calls | TypeScript, JavaScript, Python, Rust, Go, Java, Kotlin, Swift, C, C++, C#, PHP, Ruby, Scala, Dart, Lua, Objective-C, R, Solidity |
+| Node only | Vue, Svelte, Astro, shell scripts, Terraform, files over 16 MiB, minified code |
+| Not included | Files in `.gitignore` unless already committed to Git, hidden folders, **No folder** sessions |
+
+## Settings
+
+Turn off **Use code graph** in **Settings > Code graph** to stop indexing. This also disables the menu in the left panel and the agent commands.
+
+Choose the shape and color of the nodes in **Settings > Appearance > Graph style**.
+
+| Style | Nodes | Colored by folder |
+|---|---|---|
+| Mono (default) | Gray | No |
+| Constellations | Hollow rings | No |
+| Deep Space | Circles with a soft glow | Yes |
+| Nord | Muted circles | Yes |
+| Golden Lights | Gold circles with a soft glow | No |
 
 === git | Developer tools | Git and diffs
 Review and commit changes. Leave a note on a diff and send it to a session to request changes.
@@ -578,13 +701,13 @@ Under **Issues**, hover over an issue and select the start icon (Start working o
 === browser | Developer tools | Browser
 Open web pages in the app, show agents what to change, or let them check the page themselves.
 
-@demo HERO 3
+@demo HERO 4
 
 ## Open a browser tab
 
 Select **+** in the tab bar, choose **Browser**, and enter an address. You can also enter the path of an HTML file in the project. Sign-ins are kept.
 
-Open the more (⋯) menu and choose a mobile or tablet size under **Viewport**.
+Open the more (⋯) menu and choose a mobile, tablet, 4:3, 16:10, or 16:9 size under **Viewport**.
 
 ## Click to request changes
 
@@ -656,7 +779,7 @@ Cards can update at intervals from one second to one hour, but only while the mo
 === ssh | Remote | SSH remote
 Connect over SSH to Ergane on another Mac and work with its projects from your Mac.
 
-@demo HERO 4
+@demo HERO 5
 
 ## Requirements
 
@@ -742,6 +865,7 @@ Press [[⌘]][[,]] or select the gear icon at the bottom of the left panel.
 | Language | System default | 한국어 or English |
 | Restore window | On | Reopens your last projects and tabs |
 | Confirm before closing | On | Asks before closing a session that is working |
+| Automatic updates | On | Checks for and installs new versions. Select **Check for updates** to check now |
 | Terminal | Default shell, hardware acceleration on | Shell, hardware acceleration |
 
 Press [[⌘]][[=]] or [[⌘]][[-]] to zoom the whole window and [[⌘]][[0]] to reset it. The default is 90%.
@@ -754,21 +878,26 @@ Use **Launch arguments** to add options when a CLI starts. They apply from the n
 
 ## Models
 
-Set a tier for each model. [Orchestration](#/orchestration) uses tiers to choose models.
+Set a tier for each model. [Orchestration](#/orchestration) and summaries use tiers to choose models. The same model can have a different tier in each harness.
 
 ## Context
 
 | Setting | Key | Default |
 |---|---|---|
 | Summary harness | `refine.policy` | `active` |
-| Priority | `refine.priorityOrder` | `agy`, `codex`, `claude` |
+| Priority | `refine.priorityOrder` | `agy`, `codex`, `claude`, `opencode` |
 | Fixed harness | `refine.fixedCli` | `agy` |
+| Summary model | `refine.model` | `light` |
 | Snapshots to keep | `memory.maxArchiveSnapshots` | `15` (5 to 100) |
 | Saved response length | `turns.assistantDetail` | `compact` (5,000 characters) |
 
+## Code graph
+
+Turn the [code graph](#/graph) on or off. The settings key is `codeGraph.enabled`, and it is on by default.
+
 ## Usage
 
-View the plan, remaining usage, and time until reset for each harness. Usage also appears at the bottom of the left panel and refreshes every 5 minutes.
+View the plan, remaining usage, and time until reset for each harness. Usage also appears at the bottom of the left panel and refreshes every 5 minutes. Usage is not shown for OpenCode.
 
 ## Appearance
 
@@ -781,6 +910,10 @@ Turn the snow effect on the new session screen on or off, adjust the window's tr
 | Editor | 12 px, line height 1.5 | Font size, line height |
 | Markdown preview | 13 px, line height 1.5 | Font size, line height |
 
+## Diagnostics
+
+View the versions of the app and its background program and how long the app has been running, open the log folder, and allow Web Inspector. Web Inspector is off by default.
+
 ## Settings file
 
 Agent and context settings are stored in `~/ergane/settings.json` and shared with the VS Code extension.
@@ -788,7 +921,7 @@ Agent and context settings are stored in `~/ergane/settings.json` and shared wit
 ```json
 {
   "refine.policy": "priority",
-  "refine.priorityOrder": ["agy", "codex", "claude"],
+  "refine.priorityOrder": ["agy", "codex", "claude", "opencode"],
   "memory.maxArchiveSnapshots": 30
 }
 ```
@@ -865,9 +998,24 @@ Main options for `agent start`:
 | Option | Description |
 |---|---|
 | `--title`, `--prompt` | Title and instructions. Required |
-| `--harness` | `claude` (default), `codex`, or `agy`. Separate several with commas |
+| `--harness` | `claude` (default), `codex`, `agy`, or `opencode`. Separate several with commas |
 | `--model`, `--effort` | Model and reasoning effort |
 | `--isolate` | Run in an isolated worktree |
+
+## Code graph
+
+`<target>` is a file path, a function name, or `<file path>:<function name>`.
+
+| Command | Action |
+|---|---|
+| `ergane graph query <word>` | Find files and functions by name |
+| `ergane graph node <target>` | Its location and direct connections |
+| `ergane graph callers <target>` | What calls it |
+| `ergane graph callees <target>` | What it calls |
+| `ergane graph impact <target>` | What a change to it affects |
+| `ergane graph explore <target> <target>` | The calls that connect them |
+| `ergane graph files [<folder>]` | List indexed files |
+| `ergane graph affected <file>` | Tests affected by a change to the file |
 
 ## Desktop app only
 
@@ -890,7 +1038,7 @@ Ergane needs no account and has no server of its own. Your work stays on your Ma
 
 | Location | Contents |
 |---|---|
-| `~/ergane/workspaces` | Conversations, summaries, snapshots, and isolated worktrees for each project |
+| `~/ergane/workspaces` | Conversations, summaries, snapshots, the code graph index, and isolated worktrees for each project |
 | `~/ergane/global` | Memory |
 | `~/ergane/attachments` | Attachments |
 | `~/ergane/settings.json` | Settings |
@@ -924,6 +1072,7 @@ Ergane adds hooks and skills to each CLI's global settings so it can save conver
 | Claude Code | `~/.claude/settings.json`, `~/.claude/skills` |
 | Codex | `~/.codex`, `~/.agents/skills` |
 | Antigravity | `~/.gemini/config` |
+| OpenCode | `~/.config/opencode/plugins`, `~/.config/opencode/skills` |
 
 ## Remove Ergane completely
 
@@ -940,10 +1089,10 @@ Common problems and how to fix them.
 Ergane could not find the CLI in your login shell. Check in a terminal:
 
 ```
-which claude codex agy
+which claude codex agy opencode
 ```
 
-If no path appears, install the CLI or check `PATH` in your shell profile. **Settings > Agents** shows the path Ergane found.
+If no path appears, install the CLI or check `PATH` in your shell profile. **Settings > Agents** shows the path Ergane found. OpenCode must be version 2 or later.
 
 ## A new session does not know about earlier work
 
@@ -958,7 +1107,7 @@ Check that Summary harness is not **Off** in **Settings > Context**. Harnesses w
 
 ## Usage does not appear
 
-Usage is hidden for CLIs you are not signed in to. If your sign-in expired, run that CLI once.
+Usage is hidden for CLIs you are not signed in to. If your sign-in expired, run that CLI once. Usage is not available for OpenCode.
 
 ## An agent cannot use a browser tab
 
@@ -977,6 +1126,6 @@ Usage is hidden for CLIs you are not signed in to. If your sign-in expired, run 
 
 ## Report a problem
 
-Open a [GitHub issue](https://github.com/h-taek/Ergane/issues) with your app version and steps to reproduce. Logs are in `~/ergane/logs/core.log`.
+Open a [GitHub issue](https://github.com/h-taek/Ergane/issues) with your app version and steps to reproduce. You can find the version and the log folder in **Settings > Diagnostics**.
 
 > warn: Check the log for personal information and secrets before you attach it.

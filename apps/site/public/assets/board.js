@@ -459,7 +459,33 @@
     hat(ctx, hh, cx + 1, top);
     bubble(ctx, state, f, p);
   }
-  function drawSprite(ctx, harness, state, frame, p, hh) {
+  var EYE = { frame: "#f4f2f2", edge: "#c9c4c4", inside: "#1a1717", eye: "#a9a4a4", glint: "#ffffff" };
+  var EYE_CLOSED = { ...EYE, frame: "#8b8989", edge: "#757373", eye: "#6a6868", glint: "#a5a3a3" };
+  var EYE_LIGHT = { frame: "#17181c", edge: "#3a3b40", inside: "#fdfcfc", eye: "#77747a", glint: "#ffffff" };
+  var EYE_LIGHT_CLOSED = { ...EYE_LIGHT, frame: "#9b9a9c", edge: "#b0afb1", eye: "#b0afb1" };
+  var EYE_SWEEP = [0, 1, 2, 3, 4, 4, 3, 2, 1, 0];
+  function drawEye(ctx, state, f, p, c, hh) {
+    const run = state === "running";
+    const ox = 6;
+    const oy = H - 4 - 14 - (run && f % 4 >= 2 ? 1 : 0);
+    [ox + 2, ox + 10].forEach((x, i) => {
+      const lifted = run && f % 4 < 2 === (i === 0);
+      px(ctx, x, H - 4, 2, lifted ? 1 : 2, c.edge);
+      px(ctx, x - 1, H - 2, 4, 1, c.edge);
+    });
+    px(ctx, ox, oy, 14, 14, c.frame);
+    px(ctx, ox, oy + 13, 14, 1, c.edge);
+    px(ctx, ox + 3, oy + 3, 8, 8, c.inside);
+    if (state === "idle") px(ctx, ox + 4, oy + 8, 6, 1, c.eye);
+    else {
+      const x = ox + 3 + (run ? EYE_SWEEP[f % 10] : state === "quiet" ? f % 32 < 16 ? 1 : 3 : 2);
+      px(ctx, x, oy + 5, 4, 5, c.eye);
+      px(ctx, x + 1, oy + 6, 2, 2, c.glint);
+    }
+    hat(ctx, hh, ox + 7, oy);
+    bubble(ctx, state, f, p);
+  }
+  function drawSprite(ctx, harness, state, frame, p, hh, light = false) {
     ctx.clearRect(0, 0, W, H);
     const closed = state === "closed";
     const st = closed ? "idle" : state;
@@ -468,6 +494,7 @@
     const col = closed ? COL_CLOSED : COL;
     if (harness === "claude") drawClaude(ctx, st, f, pal, col, hh);
     else if (harness === "codex") drawCodex(ctx, st, f, pal, col, hh);
+    else if (harness === "opencode") drawEye(ctx, st, f, pal, light ? closed ? EYE_LIGHT_CLOSED : EYE_LIGHT : closed ? EYE_CLOSED : EYE, hh);
     else drawJelly(ctx, st === "waiting" ? "running" : st, f, pal, col, hh);
   }
 
@@ -479,7 +506,7 @@
   var HIDDEN_COLOR = "var(--board-hidden)";
   var AUTO_SCROLL_EDGE = 40;
   var AUTO_SCROLL_MAX = 16;
-  var EYE = ["x...........x", ".x.........x.", "..xxxxxxxxx..", ".x..x...x..x.", "x...x...x...x"];
+  var EYE2 = ["x...........x", ".x.........x.", "..xxxxxxxxx..", ".x..x...x..x.", "x...x...x...x"];
   var EYE_SCALE = 4;
   var keyOf = (workspaceId, sessionId) => `${workspaceId}/${sessionId}`;
   function spriteState(c) {
@@ -547,7 +574,9 @@
     }
     function drawAll() {
       colors ??= palette();
-      for (const s of sprites) drawSprite(s.ctx, s.harness, s.state, frame, colors, s.hat);
+      const body = document.body.classList;
+      const light = body.contains("vscode-light") || body.contains("vscode-high-contrast-light");
+      for (const s of sprites) drawSprite(s.ctx, s.harness, s.state, frame, colors, s.hat, light);
     }
     function finishBusy() {
       busy = false;
@@ -803,15 +832,15 @@
       z.style.height = `${g.cardH}px`;
       z.title = hideHint;
       const cv = document.createElement("canvas");
-      cv.width = EYE[0].length;
-      cv.height = EYE.length;
-      cv.style.width = `${EYE[0].length * EYE_SCALE}px`;
-      cv.style.height = `${EYE.length * EYE_SCALE}px`;
+      cv.width = EYE2[0].length;
+      cv.height = EYE2.length;
+      cv.style.width = `${EYE2[0].length * EYE_SCALE}px`;
+      cv.style.height = `${EYE2.length * EYE_SCALE}px`;
       cv.setAttribute("aria-hidden", "true");
       const ctx = cv.getContext("2d");
       if (ctx) {
         ctx.fillStyle = (colors ??= palette()).idle;
-        EYE.forEach((row, yy) => [...row].forEach((ch, xx) => ch === "x" && ctx.fillRect(xx, yy, 1, 1)));
+        EYE2.forEach((row, yy) => [...row].forEach((ch, xx) => ch === "x" && ctx.fillRect(xx, yy, 1, 1)));
       }
       const num = document.createElement("span");
       num.className = "count";
@@ -1004,5 +1033,6 @@
     };
   }
 
+  // <stdin>
   Object.assign(window, { mountBoard, drawSprite, hatFor });
 })();

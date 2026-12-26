@@ -37,9 +37,24 @@
 | 옵션 | 설명 |
 |---|---|
 | `--title`, `--prompt` | 제목과 프롬프트. 필수 |
-| `--harness` | `claude`(기본값), `codex`, `agy`. 쉼표로 여러 개 지정 |
+| `--harness` | `claude`(기본값), `codex`, `agy`, `opencode`. 쉼표로 여러 개 지정 |
 | `--model`, `--effort` | 모델과 추론 강도 |
 | `--isolate` | 격리 워크트리에서 실행 |
+
+## 코드 그래프
+
+`<대상>`은 파일 경로, 함수 이름, `<파일 경로>:<함수 이름>` 중 하나입니다.
+
+| 명령 | 동작 |
+|---|---|
+| `ergane graph query <낱말>` | 이름으로 파일과 함수 찾기 |
+| `ergane graph node <대상>` | 위치와 바로 이어진 관계 |
+| `ergane graph callers <대상>` | 대상을 호출하는 곳 |
+| `ergane graph callees <대상>` | 대상이 호출하는 것 |
+| `ergane graph impact <대상>` | 대상을 바꾸면 영향받는 곳 |
+| `ergane graph explore <대상> <대상>` | 대상 사이의 호출 경로 |
+| `ergane graph files [<폴더>]` | 색인된 파일 목록 |
+| `ergane graph affected <파일>` | 파일 변경에 영향받는 테스트 |
 
 ## 데스크톱 앱 전용
 

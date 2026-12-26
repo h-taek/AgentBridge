@@ -12,16 +12,25 @@ Install the desktop app, the VS Code extension, or both.
 | Claude Code | `claude` | On first run |
 | Codex | `codex` | On first run |
 | Antigravity | `agy` | `agy /auth` |
+| OpenCode 2 or later | `opencode` | Connect a model provider or local model in OpenCode |
 
 > note: Ergane does not install the CLIs. Install them first, then run each one once in a terminal to sign in.
 
 ## Desktop app
 
+Run in a terminal:
+
+```
+curl -fsSL https://ergane.work/install.sh | sh
+```
+
+Or download it yourself:
+
 1. Download `ergane-desktop-darwin-arm64-<version>.dmg` from [GitHub Releases](https://github.com/h-taek/Ergane/releases).
 2. Open the file and install Ergane.
 3. Launch Ergane.
 
-Ergane checks for updates at launch and every hour, and installs them in the background. Select **Restart** in the notification to apply the update. Otherwise, it is applied the next time you open the app.
+New versions install automatically and take effect when you restart the app. You can turn off automatic updates in **Settings > General**.
 
 ## VS Code extension
 

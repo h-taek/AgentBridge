@@ -43,7 +43,9 @@ Choose which harness writes summaries in **Settings > Context > Summary harness*
 | Fixed | Always uses the same harness |
 | Off | Does not summarize. Conversations are still saved |
 
-> note: Summaries count against your CLI subscription usage. To keep usage low, Claude and Codex use a small model.
+Use **Summary model** to choose the [tier](https://ergane.work/docs/en/orchestration.md) of the model that writes summaries. The default is `light`. If a harness has no model in that tier, its default model is used.
+
+> note: Summaries count against your CLI subscription usage. To keep usage low, set a small model to the `light` tier in **Settings > Models**.
 
 ## Reset the context
 

@@ -6,7 +6,7 @@ Open web pages in the app, show agents what to change, or let them check the pag
 
 Select **+** in the tab bar, choose **Browser**, and enter an address. You can also enter the path of an HTML file in the project. Sign-ins are kept.
 
-Open the more (⋯) menu and choose a mobile or tablet size under **Viewport**.
+Open the more (⋯) menu and choose a mobile, tablet, 4:3, 16:10, or 16:9 size under **Viewport**.
 
 ## Click to request changes
 

@@ -6,7 +6,7 @@
 
 | 위치 | 내용 |
 |---|---|
-| `~/ergane/workspaces` | 프로젝트별 대화, 요약, 스냅샷, 격리 워크트리 |
+| `~/ergane/workspaces` | 프로젝트별 대화, 요약, 스냅샷, 코드 그래프 색인, 격리 워크트리 |
 | `~/ergane/global` | 메모리 |
 | `~/ergane/attachments` | 첨부 파일 |
 | `~/ergane/settings.json` | 설정 |
@@ -40,6 +40,7 @@
 | Claude Code | `~/.claude/settings.json`, `~/.claude/skills` |
 | Codex | `~/.codex`, `~/.agents/skills` |
 | Antigravity | `~/.gemini/config` |
+| OpenCode | `~/.config/opencode/plugins`, `~/.config/opencode/skills` |
 
 ## 완전 제거
 

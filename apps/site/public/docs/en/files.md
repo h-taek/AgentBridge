@@ -6,7 +6,31 @@ View and edit the files in your project. Available in the desktop app.
 
 Select **Files** in the right panel. Select a file to open it in an editor tab.
 
-Right-click to create files and folders, rename, copy paths, or delete. Deleted files go to the Trash. Drag files from Finder to the **Files** panel to copy them into the project.
+Right-click to create files and folders, rename, copy paths, or delete. Deleted files go to the Trash. Drag files from Finder to the **Files** panel to copy them into the project. Drag a file to another folder in the panel to move it.
+
+## Sections and outside folders
+
+You can group files and folders into sections, and show folders from outside the project. This changes only the display. Files on disk stay where they are.
+
+```
+Add a Docs section to the file panel with docs and README.
+```
+
+To change it yourself, select **Edit project** at the bottom of the panel.
+
+| Menu item | Action |
+|---|---|
+| Add folder to project | Show a folder from outside the project |
+| Open project layout file | Edit `layout.json`, which holds the sections and folders |
+
+`layout.json` looks like this. Use relative paths for items inside the project and absolute paths for items outside it.
+
+```json
+{
+  "folders": ["/Users/me/dev/shared"],
+  "sections": [{ "name": "Docs", "items": ["docs", "README.md"] }]
+}
+```
 
 ## Editor
 

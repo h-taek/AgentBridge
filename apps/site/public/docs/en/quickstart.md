@@ -37,6 +37,14 @@ Have Codex review the current changes.
 
 The agent starts a Codex session as a subagent, reads its report when it finishes, and tells you the result.
 
+## 5. Ask how to use Ergane
+
+```
+How do I connect to another Mac over SSH in Ergane?
+```
+
+The agent looks up these docs and answers.
+
 ## Next steps
 
 - [Sessions](https://ergane.work/docs/en/sessions.md): open, resume, and delete sessions

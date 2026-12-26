@@ -37,9 +37,24 @@ Main options for `agent start`:
 | Option | Description |
 |---|---|
 | `--title`, `--prompt` | Title and instructions. Required |
-| `--harness` | `claude` (default), `codex`, or `agy`. Separate several with commas |
+| `--harness` | `claude` (default), `codex`, `agy`, or `opencode`. Separate several with commas |
 | `--model`, `--effort` | Model and reasoning effort |
 | `--isolate` | Run in an isolated worktree |
+
+## Code graph
+
+`<target>` is a file path, a function name, or `<file path>:<function name>`.
+
+| Command | Action |
+|---|---|
+| `ergane graph query <word>` | Find files and functions by name |
+| `ergane graph node <target>` | Its location and direct connections |
+| `ergane graph callers <target>` | What calls it |
+| `ergane graph callees <target>` | What it calls |
+| `ergane graph impact <target>` | What a change to it affects |
+| `ergane graph explore <target> <target>` | The calls that connect them |
+| `ergane graph files [<folder>]` | List indexed files |
+| `ergane graph affected <file>` | Tests affected by a change to the file |
 
 ## Desktop app only
 

@@ -8,22 +8,22 @@
 <link rel="stylesheet" href="assets/fonts/pretendard.css">
 <link rel="stylesheet" href="assets/site.css">
 <style>
-  body.brand .top .btn { justify-self: end; } body.brand { background: #090b13; color: #f1efe9; }
-  .brand .top { --tint: #090b13; } .brand :focus-visible { outline-color: #a3b8f2; }
-  .bhero { position: relative; min-height: min(860px, 100svh); margin-top: -66px; display: flex; align-items: flex-end; overflow: hidden; }
-  .bhero img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: 50% 22%; -webkit-mask: linear-gradient(#000 52%, #0000 97%); mask: linear-gradient(#000 52%, #0000 97%); }
-  .bhero::after { content: ""; position: absolute; inset: 0; background: linear-gradient(#090b1300 45%, #090b13d9 80%, #090b13); }
+  body.brand { background: #0b0b0b; color: #f1efe9; }
+  .brand .top { --tint: #0b0b0b; } .brand :focus-visible { outline-color: #a3b8f2; }
+  .bhero { position: relative; min-height: max(760px, min(max(860px, 50vw), 100vh)); margin-top: calc(-1 * var(--head)); display: flex; align-items: flex-end; overflow: hidden; }
+  .bhero img { position: absolute; left: 0; top: var(--head); width: 100%; height: calc(100% - var(--head)); object-fit: cover; object-position: 50% 0; -webkit-mask: linear-gradient(#0000, #000 2.5%, #000 60%, #0000 97%); mask: linear-gradient(#0000, #000 2.5%, #000 60%, #0000 97%); }
+  .bhero::after { content: ""; position: absolute; inset: 0; background: linear-gradient(#0b0b0b00 45%, #0b0b0bd9 80%, #0b0b0b); }
   .bhero .wrap { position: relative; z-index: 1; padding-bottom: 30px; }
   .brand .bhero h1 { font-size: clamp(64px, 10vw, 150px); line-height: 1; letter-spacing: -.05em; }
-  .bhero p { margin-top: 20px; font-size: clamp(18px, 1.7vw, 22px); color: #c3c8d6; max-width: 34em; }
+  .bhero p { margin-top: 20px; font-size: clamp(18px, 1.7vw, 22px); color: #c8c8c8; max-width: 34em; }
   .brow { display: grid; grid-template-columns: 5fr 7fr; gap: 24px 60px; padding: 110px 0 0; }
   .brand .brow h2 { font-size: clamp(30px, 3vw, 42px); line-height: 1.2; }
-  .btext p { font-size: 19px; line-height: 1.8; color: #c9cedb; } .btext p + p { margin-top: 22px; } .btext b { color: #fff; font-weight: 650; }
-  .brand dl { margin: 0; } .brand dl > div { display: grid; grid-template-columns: 190px 1fr; gap: 6px 24px; padding: 20px 0; border-top: 1px solid #262c3d; } .brand dl > div:last-child { border-bottom: 1px solid #262c3d; } .brand dt { font-weight: 650; } .brand dd { margin: 0; color: #b4bacb; }
+  .btext p { font-size: 19px; line-height: 1.8; color: #cecece; } .btext p + p { margin-top: 22px; } .btext b { color: #fff; font-weight: 650; }
+  .brand dl { margin: 0; } .brand dl > div { display: grid; grid-template-columns: 190px 1fr; gap: 6px 24px; padding: 20px 0; border-top: 1px solid #2c2c2c; } .brand dl > div:last-child { border-bottom: 1px solid #2c2c2c; } .brand dt { font-weight: 650; } .brand dd { margin: 0; color: #bababa; }
   .bicons { display: grid; grid-template-columns: repeat(3, 1fr); gap: 20px; } .bicons span { display: block; position: relative; aspect-ratio: 1; } .bicons img { position: absolute; } .bicons .app-icon img { width: 124.27%; left: -12.14%; top: -12.14%; max-width: none; } .bicons .mark img { width: 96%; left: 2%; top: 2%; } .bicons b { display: block; margin-top: 12px; font-size: 16px; font-weight: 650; } .bicons a { display: inline-block; margin-right: 14px; font-size: 15px; color: #a3b8f2; text-decoration: underline; text-decoration-color: #4b5a8c; text-underline-offset: 4px; } .bicons a:hover { text-decoration-color: currentColor; }
-  .bcol { display: grid; grid-template-columns: repeat(3, 1fr); gap: 20px; margin-top: 44px; } .bcol i { display: block; height: 64px; border-radius: 10px; border: 1px solid #343b50; } .bcol b { display: block; margin-top: 10px; font-size: 16px; font-weight: 650; } .bcol span { font-size: 15px; color: #9aa2b6; }
-  .bfoot { display: flex; justify-content: space-between; align-items: center; gap: 24px; margin-top: 130px; padding: 34px 0 44px; border-top: 1px solid #262c3d; font-size: 16px; color: #9aa2b6; } .bfoot nav { display: flex; flex-wrap: wrap; gap: 8px 26px; } .bfoot a:hover { color: #fff; } .bfoot [aria-current] { color: #fff; font-weight: 650; }
-  @media (max-width: 900px) { .brow { grid-template-columns: 1fr; padding-top: 80px; } .bhero { min-height: 78svh; } .bhero img { object-position: 27% 0; } .btext p { font-size: 17px; } .bicons, .bcol { gap: 12px; } .brand dl > div { grid-template-columns: 1fr; } .bfoot { flex-direction: column; align-items: flex-start; margin-top: 90px; } .bicons a { margin-right: 8px; } }
+  .bcol { display: grid; grid-template-columns: repeat(3, 1fr); gap: 20px; margin-top: 44px; } .bcol i { display: block; height: 64px; border-radius: 10px; border: 1px solid #3b3b3b; } .bcol b { display: block; margin-top: 10px; font-size: 16px; font-weight: 650; } .bcol span { font-size: 15px; color: #a2a2a2; }
+  .bfoot { display: flex; justify-content: space-between; align-items: center; gap: 24px; margin-top: 130px; padding: 34px 0 44px; border-top: 1px solid #2c2c2c; font-size: 16px; color: #a2a2a2; } .bfoot nav { display: flex; flex-wrap: wrap; gap: 8px 26px; } .bfoot a:hover { color: #fff; } .bfoot [aria-current] { color: #fff; font-weight: 650; }
+  @media (max-width: 900px) { .brow { grid-template-columns: 1fr; padding-top: 80px; } .bhero { min-height: max(560px, 78vh); } .bhero img { object-position: 74% 0; } .btext p { font-size: 17px; } .bicons, .bcol { gap: 12px; } .brand dl > div { grid-template-columns: 1fr; } .bfoot { flex-direction: column; align-items: flex-start; margin-top: 90px; } .bicons a { margin-right: 8px; } }
 </style>
 </head>
 <body class="brand">
@@ -33,18 +33,18 @@ const REPO = 'https://github.com/h-taek/Ergane', B = 'assets/brand/', q = `?lang
 document.documentElement.lang = KO ? 'ko' : 'en'; document.title = L('Ergane Brand', 'Ergane 브랜드');
 const files = (n) => ['svg', 'png'].filter((x) => x === 'svg' || n !== 'mark-mono').map((x) => `<a href="${B}${n}.${x}" download>${x.toUpperCase()}</a>`).join('');
 document.body.insertAdjacentHTML('beforeend', `
-<header class="top night"><div class="wrap">
-  <a class="logo" href="${home}"><img src="${B}icon-dark.png" alt="">Ergane</a>
-  <nav><a href="/brand${q}" aria-current="page">${L('Brand', '브랜드')}</a><a href="${home}#features">${L('Features', '기능')}</a><a href="${home}#agents">${L('Agents', '에이전트')}</a><a href="${home}#faq">FAQ</a><a href="/docs${q}">Docs</a></nav>
-  <a class="btn" href="${home}#get">${L('Download', '다운로드')}</a>
-</div></header>
+<header class="top night"><nav class="wrap">
+  <a href="/brand${q}" aria-current="page">${L('Brand', '브랜드')}</a><a href="${home}#features">${L('Features', '기능')}</a>
+  <a class="logo" href="${home}"><img src="assets/figure.svg" alt="">Ergane</a>
+  <a href="${home}#agents">${L('Agents', '에이전트')}</a><a href="/docs${q}">Docs</a>
+</nav><a class="btn" href="/docs${q}#/install">${L('Download', '다운로드')}</a></header>
 <main>
-<section class="bhero" style="padding:0"><img src="assets/loom.jpg" alt="${L('Ergane weaving at her loom', '베틀로 천을 짜는 에르가네')}"><div class="wrap">
+<section class="bhero" style="padding:0"><img src="assets/moonlight.jpg" alt="${L('Ergane standing before the full moon, holding golden threads', '보름달 앞에서 금빛 실을 든 에르가네')}"><div class="wrap">
   <h1>Ergane</h1><p>${L('Named after Athena Ergane, goddess of work and weaving.', '일과 베 짜기의 여신, 아테나 에르가네에서 온 이름')}</p>
 </div></section>
 <div class="wrap">
 <section class="brow"><h2>${L('The name', '이름의 의미')}</h2><div class="btext">
-  <p>${L('In Greek myth, Athena is known for wisdom and war. She was also the goddess of craft, and the people who worked with their hands called her <b>Athena Ergane</b>. The name comes from <i lang="grc">ergon</i>, the Greek word for work.', '그리스 신화의 아테나는 지혜와 전쟁의 여신으로 알려져 있지만, 일과 공예를 주관하는 여신이기도 합니다. 이때의 아테나를 <b>아테나 에르가네(Athena Ergane)</b>라고 부릅니다. 에르가네는 일을 뜻하는 그리스어 에르곤(ergon)에서 온 말입니다.')}</p>
+  <p>${L('In Greek myth, Athena is known for wisdom and war. She was also the goddess of craft, and the people who worked with their hands called her <b>Athena Ergane</b>. The name comes from <i lang="grc">ergon</i>, the Greek word for work.', '그리스 신화의 아테나는 지혜와 전쟁의 여신으로 알려져 있지만, 일과 공예를 주관하는 여신이기도 합니다. 이때의 아테나를 <b>아테나 에르가네(Athena Ergane)</b>라고 부릅니다. 에르가네는 일을 뜻하는 그리스어 에르곤(&#8288;ergon)에서 온 말입니다.')}</p>
   <p>${L('Weaving turns many threads into one cloth. Ergane does the same with the work of many agents.', '베 짜기는 여러 가닥의 실을 엮어 하나의 천을 만드는 일입니다. Ergane는 여러 에이전트의 작업을 하나로 엮는다는 뜻을 담고 있습니다.')}</p>
 </div></section>
 <section class="brow"><h2>${L('Why it exists', '제작 계기')}</h2><div class="btext">
@@ -66,5 +66,6 @@ document.body.insertAdjacentHTML('beforeend', `
 <footer class="bfoot"><nav><a href="${home}">${L('Home', '홈')}</a><a href="/docs${q}">Docs</a><a href="${REPO}">GitHub</a></nav><nav><a href="?lang=en" lang="en" ${KO ? '' : 'aria-current="true"'}>English</a><a href="?lang=ko" lang="ko" ${KO ? 'aria-current="true"' : ''}>한국어</a></nav></footer>
 </div></main>`);
 </script>
+<script src="assets/scroll.js"></script>
 </body>
 </html>

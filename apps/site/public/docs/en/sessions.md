@@ -9,7 +9,7 @@ Press [[⌘]][[N]] or select **New session** in the left panel.
 | Option | Description |
 |---|---|
 | Folder | The project to work in. Defaults to **No folder** |
-| Harness | Claude, Codex, or Antigravity. Harnesses that are not installed cannot be selected |
+| Harness | Claude, Codex, Antigravity, or OpenCode. Harnesses that are not installed cannot be selected |
 | Model | **Default** uses the model set in the CLI |
 | Reasoning effort | Shows only the levels the model supports |
 

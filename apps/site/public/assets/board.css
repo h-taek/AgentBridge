@@ -1,4 +1,3 @@
-/* packages/ui/src/board/board.css */
 .board-view {
   --board-run: var(--vscode-charts-blue, #5cc8ff);
   --board-wait: var(--vscode-charts-red, #ff5f57);
@@ -82,6 +81,7 @@
 .board-view .card {
   position: absolute;
   box-sizing: border-box;
+  -webkit-user-select: none;
   user-select: none;
   touch-action: none;
   margin: 0;

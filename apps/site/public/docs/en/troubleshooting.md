@@ -7,10 +7,10 @@ Common problems and how to fix them.
 Ergane could not find the CLI in your login shell. Check in a terminal:
 
 ```
-which claude codex agy
+which claude codex agy opencode
 ```
 
-If no path appears, install the CLI or check `PATH` in your shell profile. **Settings > Agents** shows the path Ergane found.
+If no path appears, install the CLI or check `PATH` in your shell profile. **Settings > Agents** shows the path Ergane found. OpenCode must be version 2 or later.
 
 ## A new session does not know about earlier work
 
@@ -25,7 +25,7 @@ Check that Summary harness is not **Off** in **Settings > Context**. Harnesses w
 
 ## Usage does not appear
 
-Usage is hidden for CLIs you are not signed in to. If your sign-in expired, run that CLI once.
+Usage is hidden for CLIs you are not signed in to. If your sign-in expired, run that CLI once. Usage is not available for OpenCode.
 
 ## An agent cannot use a browser tab
 
@@ -44,6 +44,6 @@ Usage is hidden for CLIs you are not signed in to. If your sign-in expired, run 
 
 ## Report a problem
 
-Open a [GitHub issue](https://github.com/h-taek/Ergane/issues) with your app version and steps to reproduce. Logs are in `~/ergane/logs/core.log`.
+Open a [GitHub issue](https://github.com/h-taek/Ergane/issues) with your app version and steps to reproduce. You can find the version and the log folder in **Settings > Diagnostics**.
 
 > warn: Check the log for personal information and secrets before you attach it.

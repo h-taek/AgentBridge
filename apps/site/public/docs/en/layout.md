@@ -19,9 +19,11 @@ Select **+** next to **Projects** in the left panel and choose **Open folder**, 
 
 A project stays in the left panel after you close its tab. If you move or rename the folder on the same disk, its sessions and context move with it.
 
+To change the name shown in Ergane, right-click a project in the left panel and select **Rename**. The folder on disk keeps its name.
+
 ## Split a tab
 
-Drag a tab to the right or bottom edge of the tab area. A gray area shows where it will go. You can also right-click a tab and select **Split right** or **Split down**.
+Drag a tab to the left, right, top, or bottom edge of the tab area. A gray area shows where it will go. You can also right-click a tab and select **Split right** or **Split down**.
 
 Press [[⌘]][[\]] to split the current tab to the right. Drag the divider to resize.
 

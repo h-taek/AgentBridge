@@ -12,16 +12,25 @@
 | Claude Code | `claude` | 처음 실행할 때 로그인 |
 | Codex | `codex` | 처음 실행할 때 로그인 |
 | Antigravity | `agy` | `agy /auth` |
+| OpenCode 2 이상 | `opencode` | OpenCode에서 모델 제공사나 로컬 모델 연결 |
 
 > note: CLI는 Ergane에 포함되지 않습니다. 먼저 설치한 뒤 터미널에서 실행해 로그인하세요.
 
 ## 데스크톱 앱
 
+터미널에서 실행:
+
+```
+curl -fsSL https://ergane.work/install.sh | sh
+```
+
+또는 직접 다운로드:
+
 1. [GitHub Releases](https://github.com/h-taek/Ergane/releases)에서 `ergane-desktop-darwin-arm64-<버전>.dmg` 다운로드
 2. 파일을 열어 Ergane 설치
 3. Ergane 실행
 
-앱을 실행할 때와 1시간마다 새 버전을 확인하고 백그라운드에서 설치합니다. 알림의 **다시 시작**을 클릭하거나 앱을 다시 실행하면 적용됩니다.
+새 버전은 자동으로 설치되며, 앱을 다시 시작하면 적용됩니다. 자동 업데이트는 **설정 > 일반**에서 끌 수 있습니다.
 
 ## VS Code 익스텐션
 
