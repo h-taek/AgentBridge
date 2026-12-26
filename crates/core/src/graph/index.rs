@@ -20,7 +20,7 @@ use super::lang::{Extracted, Source, extract, is_fragment, lang_named, needs_loo
 use super::link::{FileFacts, link};
 
 /// 저장 형식이나 뽑기·잇기 규칙이 바뀌면 올린다. 다르면 지우고 새로 만든다.
-const FORMAT: i64 = 1;
+const FORMAT: i64 = 2;
 /// 이보다 큰 파일은 점으로만 넣는다(spec/02 4.16절).
 const MAX_BYTES: u64 = 16 << 20;
 const BATCH: usize = 200;

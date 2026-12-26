@@ -34,6 +34,7 @@ anyhow.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
 libc.workspace = true
+globset.workspace = true
 ignore.workspace = true
 rusqlite.workspace = true
 tree-sitter.workspace = true

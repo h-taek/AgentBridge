@@ -23,6 +23,7 @@
 (export_statement source: (_)) @import
 (call_expression function: (import) arguments: (arguments . (string) @import))
 ((call_expression function: (identifier) @_f arguments: (arguments . (string) @import)) (#eq? @_f "require"))
+((call_expression function: (member_expression object: (_) @_o property: (property_identifier) @_p) arguments: (arguments . (_) @glob)) (#eq? @_o "import.meta") (#eq? @_p "glob"))
 
 ; 값의 흐름
 (variable_declarator name: (identifier) @var value: (_)? @value)

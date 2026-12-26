@@ -1457,6 +1457,11 @@ impl<'a> Linker<'a> {
                     bound.insert(local, b);
                 }
             }
+            // `import.meta.glob`이 주는 것은 모듈이 아니라 모듈의 목록이라 파일 사이만 잇는다.
+            for (globs, line) in &f.facts.globs {
+                let to = self.indexes(&self.layout.glob(&f.path, globs));
+                links.extend(to.into_iter().filter(|x| *x != i).map(|x| (x, *line)));
+            }
             self.bound.push(bound);
             self.given.push(given);
             self.bound_inside.push(inside);

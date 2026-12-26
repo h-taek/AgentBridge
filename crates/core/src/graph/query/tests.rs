@@ -77,6 +77,32 @@ fn affected_follows_callers_to_the_tests() {
     assert_eq!(hit, ["tests/check.py"]);
 }
 
+// 잡는 결함: 폴더의 파일을 한꺼번에 불러오는 등록부에서 추적이 끊겨 그 뒤의 시험이 빠진다. 무늬에 맞는 파일이 여럿일 때만 끊긴다.
+// 뺀 파일까지 잇는다.
+#[test]
+fn affected_goes_through_import_meta_glob() {
+    let r = Repo::new(&[
+        ("tabs/a/api.ts", "export const a = 1;\n"),
+        (
+            "tabs/a/index.ts",
+            "import { a } from './api';\nexport default a;\n",
+        ),
+        ("tabs/b/index.ts", "export default 2;\n"),
+        ("tabs/old/index.ts", "export default 3;\n"),
+        (
+            "tabs/registry.ts",
+            "export const all = import.meta.glob<{ default: number }>(['./*/index.ts', '!./old/*'], { eager: true });\n",
+        ),
+        (
+            "app.test.ts",
+            "import { all } from './tabs/registry';\nall;\n",
+        ),
+    ]);
+    let hit = |f: &str| affected(&r.db(), &[f.to_owned()]).unwrap();
+    assert_eq!(hit("tabs/a/api.ts"), ["app.test.ts"]);
+    assert_ne!(hit("tabs/old/index.ts"), ["app.test.ts"]);
+}
+
 // 잡는 결함: 경로를 거꾸로 적으면 잇는 호출이 없다고 하거나, 가장 짧은 길이 아닌 것을 낸다.
 #[test]
 fn explore_shows_the_shortest_way_between() {

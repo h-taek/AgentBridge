@@ -660,6 +660,8 @@ pub struct Extracted {
     pub slots: Vec<Slot>,
     pub fields: Vec<Field>,
     pub imports: Vec<Import>,
+    /// `import.meta.glob`의 무늬들과 적은 줄. `!`로 시작하는 것은 뺄 것이다.
+    pub globs: Vec<(Vec<String>, usize)>,
     /// 코드가 놓인 곳들. 0은 파일 맨 바깥이다.
     pub places: Vec<Place>,
     /// 이름을 따로 붙여 내보낸 것. 기본 내보내기는 `default`, 파일이 내놓는 값 하나는 `=`다.
@@ -1174,6 +1176,10 @@ pub fn extract(lang: &Lang, path: &str, src: &str) -> Extracted {
                     }
                     "extends" => {
                         extends.insert(n.start_byte(), n);
+                    }
+                    "glob" => {
+                        let globs = imports::globs(n, bytes);
+                        out.globs.push((globs, n.start_position().row + 1));
                     }
                     "import" => {
                         import_nodes.insert(n.start_byte(), n);

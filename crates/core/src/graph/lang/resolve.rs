@@ -581,6 +581,79 @@ impl Layout {
         .cloned()
     }
 
+    /// 상대 경로가 아닌 `path`가 뜻할 수 있는 자리들. 가장 가까운 tsconfig의 `paths`부터다.
+    fn aliased(&self, from: &str, path: &str) -> Vec<String> {
+        let mut all = Vec::new();
+        let mut dir = Some(dir_of(from));
+        while let Some(d) = dir {
+            if let Some(ts) = self.ts_paths.get(d) {
+                for (key, to) in &ts.aliases {
+                    let star = match key.split_once('*') {
+                        Some((a, b)) => path.strip_prefix(a).and_then(|p| p.strip_suffix(b)),
+                        None => (key == path).then_some(""),
+                    };
+                    let Some(star) = star else {
+                        continue;
+                    };
+                    all.extend(to.iter().map(|t| join(&ts.base, &t.replace('*', star))));
+                }
+                if ts.from_base {
+                    all.push(join(&ts.base, path));
+                }
+            }
+            dir = (!d.is_empty()).then(|| dir_of(d));
+        }
+        all
+    }
+
+    /// `import.meta.glob`의 무늬에 맞는 파일. `/`로 시작하면 이 파일이 든 패키지 폴더가 기준이다(Vite의 프로젝트 폴더).
+    pub fn glob(&self, from: &str, globs: &[String]) -> Vec<String> {
+        let under = |dir: &str, rest: &str| match dir {
+            "" => rest.to_owned(),
+            d => format!("{}/{rest}", globset::escape(d)),
+        };
+        let place = |glob: &str| -> Vec<String> {
+            if let Some(rest) = glob.strip_prefix('/') {
+                let dirs = self.npm.values().map(|(d, _)| d.as_str());
+                let holds = |d: &&str| from.strip_prefix(*d).is_some_and(|r| r.starts_with('/'));
+                let dir = dirs.filter(holds).max_by_key(|d| d.len());
+                return vec![under(dir.unwrap_or(""), rest)];
+            }
+            if !glob.starts_with('.') {
+                return self.aliased(from, glob);
+            }
+            let (mut dir, mut rest) = (dir_of(from), glob);
+            loop {
+                if let Some(r) = rest.strip_prefix("./") {
+                    rest = r;
+                } else if let Some(r) = rest.strip_prefix("../") {
+                    (dir, rest) = (dir_of(dir), r);
+                } else {
+                    return vec![under(dir, rest)];
+                }
+            }
+        };
+        let set = |out: bool| {
+            let mut set = globset::GlobSetBuilder::new();
+            for g in globs.iter().filter(|g| g.starts_with('!') == out) {
+                for p in place(g.trim_start_matches('!')) {
+                    let one = globset::GlobBuilder::new(&p)
+                        .literal_separator(true)
+                        .build();
+                    one.into_iter().for_each(|g| {
+                        set.add(g);
+                    });
+                }
+            }
+            set.build().unwrap_or_default()
+        };
+        let (yes, no) = (set(false), set(true));
+        let hit = |f: &&String| yes.is_match(f) && !no.is_match(f);
+        let mut all: Vec<String> = self.files.iter().filter(hit).cloned().collect();
+        all.sort();
+        all
+    }
+
     fn js(&self, from: &str, path: &str) -> Option<String> {
         // 타입을 적는 언어에서는 선언(`x.d.ts`)이, 아니면 실제로 도는 `x.js`가 먼저다.
         let ext = from.rsplit_once('.').map_or("", |(_, e)| e);
@@ -594,34 +667,9 @@ impl Layout {
             };
             return self.js_file(typed, &at).or_else(entry);
         }
-        // 가장 가까운 tsconfig의 `paths`.
-        let mut dir = Some(dir_of(from));
-        while let Some(d) = dir {
-            if let Some(TsPaths {
-                base,
-                aliases,
-                from_base,
-            }) = self.ts_paths.get(d)
-            {
-                let hit = aliases.iter().find_map(|(key, to)| {
-                    let star = match key.split_once('*') {
-                        Some((a, b)) => path.strip_prefix(a)?.strip_suffix(b)?,
-                        None if key == path => "",
-                        None => return None,
-                    };
-                    to.iter()
-                        .find_map(|t| self.js_file(typed, &join(base, &t.replace('*', star))))
-                });
-                let hit = hit.or_else(|| {
-                    from_base
-                        .then(|| self.js_file(typed, &join(base, path)))
-                        .flatten()
-                });
-                if hit.is_some() {
-                    return hit;
-                }
-            }
-            dir = (!d.is_empty()).then(|| dir_of(d));
+        let hit = self.aliased(from, path);
+        if let Some(hit) = hit.iter().find_map(|p| self.js_file(typed, p)) {
+            return Some(hit);
         }
         // 저장소 안의 다른 패키지.
         let parts = if path.starts_with('@') { 2 } else { 1 };

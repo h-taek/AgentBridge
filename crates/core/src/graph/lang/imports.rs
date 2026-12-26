@@ -48,6 +48,18 @@ pub(super) fn read(how: Imports, n: Node, src: &[u8], out: &mut Vec<Import>) {
     }
 }
 
+/// `import.meta.glob`의 첫 인자(문자열이나 문자열 배열)에 적은 무늬.
+pub(super) fn globs(n: Node, src: &[u8]) -> Vec<String> {
+    let all = match n.kind() {
+        "string" => vec![n],
+        "array" => children(n).filter(|c| c.kind() == "string").collect(),
+        _ => Vec::new(),
+    };
+    all.iter()
+        .map(|c| unquote(c.utf8_text(src).unwrap_or_default()))
+        .collect()
+}
+
 struct Reader<'s> {
     src: &'s [u8],
     line: usize,

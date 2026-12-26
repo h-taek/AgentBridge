@@ -341,6 +341,7 @@ dependencies = [
  "anyhow",
  "axum",
  "base64",
+ "globset",
  "ignore",
  "libc",
  "notify",
