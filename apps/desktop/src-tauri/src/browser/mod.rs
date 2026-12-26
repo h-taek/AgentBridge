@@ -114,9 +114,11 @@ impl Browser {
         webview
             .set_size(LogicalSize::new(frame.width, frame.height))
             .map_err(tauri_error)?;
-        let fixed = layout.emulation.size.is_some();
+        let fixed = layout.emulation.size;
         webview
-            .with_webview(move |platform| native::set_scale(platform.inner(), zoom, fixed))
+            .with_webview(move |platform| {
+                native::set_scale(platform.inner(), zoom, fixed, false);
+            })
             .map_err(tauri_error)?;
         self.emit(json!({
             "type": "layout",
@@ -126,6 +128,20 @@ impl Browser {
             "zoom": zoom,
         }));
         Ok(layout)
+    }
+
+    /// 새 페이지가 들어서기 시작했다. 고정한 뷰포트 크기를 다시 건다(다른 사이트로 가면 풀린다).
+    fn renew_viewport<R: Runtime>(&self, webview: &Webview<R>) {
+        let layout = self.0.layouts.lock().unwrap().get(webview.label()).cloned();
+        let Some((layout, fixed)) = layout.and_then(|l| l.emulation.size.map(|s| (l, s))) else {
+            return;
+        };
+        let (_, zoom) = layout.emulation.place(layout.bounds, layout.zoom);
+        if let Err(e) = webview.with_webview(move |platform| {
+            native::set_scale(platform.inner(), zoom, Some(fixed), true);
+        }) {
+            tracing::warn!("뷰포트 크기를 다시 걸지 못했다: {e}");
+        }
     }
 
     /// 사용자가 누른 탭 웹뷰를 화면에 알린다(탭 초점이 따라오게).
@@ -319,6 +335,9 @@ async fn browser_open<R: Runtime>(
             }
             let label = webview.label().to_string();
             let Some(id) = id_of(&label) else { return };
+            if payload.event() == PageLoadEvent::Started {
+                load_browser.renew_viewport(&webview);
+            }
             let phase = match payload.event() {
                 PageLoadEvent::Started => "started",
                 PageLoadEvent::Finished => "finished",

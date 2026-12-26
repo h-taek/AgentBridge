@@ -41,8 +41,9 @@ mod imp {
     use std::sync::Mutex;
 
     use block2::RcBlock;
-    use objc2::runtime::AnyObject;
+    use objc2::runtime::{AnyObject, Sel};
     use objc2::{class, msg_send, sel};
+    use objc2_foundation::NSSize;
     use tokio::sync::oneshot;
 
     use super::PageState;
@@ -131,21 +132,34 @@ mod imp {
         }
     }
 
-    /// 페이지를 `scale`배로 보인다. `fixed`(뷰포트 크기를 고정함)면 배치를 끝낸 페이지를 통째로 줄인다(`_setViewScale:`).
-    /// `pageZoom`은 줄인 글자를 9px에서 멈춰 상자만 작아지므로 글자가 넘치고 줄바꿈이 달라진다. WebKit의 비공개 설정이라 없으면
-    /// `pageZoom`으로 한다.
-    pub fn set_scale(ptr: *mut c_void, scale: f64, fixed: bool) {
+    /// 페이지를 `scale`배로 보인다. `fixed`(고정한 뷰포트 크기)가 있으면 페이지를 그 크기로 배치한 뒤 통째로 줄인다. `pageZoom`은
+    /// 줄인 글자를 9px에서 멈춰 상자만 작아지므로 줄바꿈과 배치가 달라진다(research/13 19절). `renew`면 배치 크기를 풀었다 다시
+    /// 건다 — 다른 사이트로 가면 새 웹 프로세스가 그 값을 잊는데, 같은 값을 걸면 WebKit이 보내지 않는다. WebKit의 비공개 설정이라
+    /// 없으면 `pageZoom`으로 한다.
+    pub fn set_scale(ptr: *mut c_void, scale: f64, fixed: Option<(u32, u32)>, renew: bool) {
+        const VIEW_SIZE: usize = 0;
+        const FIXED_SIZE: usize = 1;
         unsafe {
             let wv = view(ptr);
-            let known: bool = msg_send![wv, respondsToSelector: sel!(_setViewScale:)];
-            let (whole, page) = if fixed && known {
-                (scale, 1.0)
-            } else {
-                (1.0, scale)
-            };
+            let has = |s: Sel| -> bool { msg_send![wv, respondsToSelector: s] };
+            let known = has(sel!(_setViewScale:))
+                && has(sel!(_setLayoutMode:))
+                && has(sel!(_setFixedLayoutSize:));
+            let fixed = fixed.filter(|_| known);
+            if known && (renew || fixed.is_none()) {
+                let _: () = msg_send![wv, _setLayoutMode: VIEW_SIZE];
+                let _: () = msg_send![wv, _setFixedLayoutSize: NSSize::new(0.0, 0.0)];
+            }
+            if let Some((width, height)) = fixed {
+                let size = NSSize::new(f64::from(width), f64::from(height));
+                let _: () = msg_send![wv, _setFixedLayoutSize: size];
+                let _: () = msg_send![wv, _setLayoutMode: FIXED_SIZE];
+            }
             if known {
+                let whole = if fixed.is_some() { scale } else { 1.0 };
                 let _: () = msg_send![wv, _setViewScale: whole];
             }
+            let page = if fixed.is_some() { 1.0 } else { scale };
             let _: () = msg_send![wv, setPageZoom: page];
         }
     }
@@ -418,7 +432,7 @@ mod imp {
         PageState::default()
     }
 
-    pub fn set_scale(_ptr: *mut c_void, _scale: f64, _fixed: bool) {}
+    pub fn set_scale(_ptr: *mut c_void, _scale: f64, _fixed: Option<(u32, u32)>, _renew: bool) {}
 
     pub fn page_zoom(_ptr: *mut c_void) -> f64 {
         1.0
