@@ -20,7 +20,7 @@ use crate::protocol::{
     notice_action_id,
 };
 use crate::registry::Registry;
-use crate::types::AssistantDetail;
+use crate::types::{AssistantDetail, ModelTier};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "lowercase")]
@@ -29,6 +29,28 @@ pub enum RefinePolicy {
     Priority,
     Fixed,
     Off,
+}
+
+/// 요약에 쓸 모델(spec/02 3.2절). 등급은 모델표의 것이다.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "lowercase")]
+pub enum RefineModel {
+    /// 하니스의 기본 모델.
+    Default,
+    Smart,
+    Standard,
+    Light,
+}
+
+impl RefineModel {
+    pub fn tier(self) -> Option<ModelTier> {
+        match self {
+            RefineModel::Default => None,
+            RefineModel::Smart => Some(ModelTier::Smart),
+            RefineModel::Standard => Some(ModelTier::Standard),
+            RefineModel::Light => Some(ModelTier::Light),
+        }
+    }
 }
 
 /// 설정 값 전부(기본값을 채운 것).
@@ -40,6 +62,8 @@ pub struct SettingsValues {
     pub refine_priority_order: Vec<Harness>,
     #[serde(rename = "refine.fixedCli")]
     pub refine_fixed_cli: Harness,
+    #[serde(rename = "refine.model")]
+    pub refine_model: RefineModel,
     #[serde(rename = "turns.assistantDetail")]
     pub turns_assistant_detail: AssistantDetail,
     #[serde(rename = "memory.maxArchiveSnapshots")]
@@ -67,6 +91,7 @@ impl Default for SettingsValues {
                 Harness::Opencode,
             ],
             refine_fixed_cli: Harness::Agy,
+            refine_model: RefineModel::Light,
             turns_assistant_detail: AssistantDetail::Compact,
             memory_max_archive_snapshots: 15,
             launch_args_claude: vec![],
@@ -114,6 +139,13 @@ pub struct SettingsPatch {
     )]
     #[ts(optional)]
     pub refine_fixed_cli: Option<Harness>,
+    #[serde(
+        rename = "refine.model",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[ts(optional)]
+    pub refine_model: Option<RefineModel>,
     #[serde(
         rename = "turns.assistantDetail",
         default,
@@ -211,6 +243,11 @@ const KEYS: &[KeyDef] = &[
         schema: || serde_json::json!({ "type": "string", "enum": ["claude", "codex", "agy", "opencode"], "default": "agy" }),
     },
     KeyDef {
+        key: "refine.model",
+        description: "Model for context refinement: default (the harness's own default), or a tier from the model table (smart, standard, light). Falls back to default when the harness has no model of that tier.",
+        schema: || serde_json::json!({ "type": "string", "enum": ["default", "smart", "standard", "light"], "default": "light" }),
+    },
+    KeyDef {
         key: "turns.assistantDetail",
         description: "How much of each assistant answer is kept in turn records: full 50,000, compact 5,000, minimal 1,000 characters.",
         schema: || serde_json::json!({ "type": "string", "enum": ["full", "compact", "minimal"], "default": "compact" }),
@@ -305,6 +342,7 @@ fn apply_key(values: &mut SettingsValues, key: &str, v: &Value) -> Result<(), St
         "refine.policy" => values.refine_policy = enum_value(v, "active·priority·fixed·off")?,
         "refine.priorityOrder" => values.refine_priority_order = harness_list(v)?,
         "refine.fixedCli" => values.refine_fixed_cli = enum_value(v, "claude·codex·agy·opencode")?,
+        "refine.model" => values.refine_model = enum_value(v, "default·smart·standard·light")?,
         "turns.assistantDetail" => {
             values.turns_assistant_detail = enum_value(v, "full·compact·minimal")?
         }

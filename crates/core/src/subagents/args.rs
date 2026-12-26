@@ -222,10 +222,10 @@ pub fn model_score(args: &[String]) -> Result<ModelsSetParams, CoreError> {
             "모델 id에 줄바꿈이나 제어 문자를 넣지 않는다",
         ));
     }
-    if id.chars().any(char::is_whitespace) {
-        return Err(CoreError::invalid(format!(
-            "모델 id에 공백을 넣지 않는다: {id}"
-        )));
+    if id.trim() != id {
+        return Err(CoreError::invalid(
+            "모델 id는 공백으로 시작하거나 끝나지 않는다",
+        ));
     }
     let mut p = ModelsSetParams {
         id,
@@ -478,8 +478,8 @@ mod tests {
             "--agent에는 0 이상의 숫자가 온다: inf"
         );
         assert_eq!(
-            err(model_score(&v(&["m b", "--coding", "1"]))),
-            "모델 id에 공백을 넣지 않는다: m b"
+            err(model_score(&v(&["m ", "--coding", "1"]))),
+            "모델 id는 공백으로 시작하거나 끝나지 않는다"
         );
     }
 }

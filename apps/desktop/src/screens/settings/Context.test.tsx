@@ -19,6 +19,7 @@ const values = {
   'refine.policy': 'active',
   'refine.priorityOrder': ['agy', 'codex', 'claude'],
   'refine.fixedCli': 'agy',
+  'refine.model': 'light',
   'turns.assistantDetail': 'compact',
   'memory.maxArchiveSnapshots': 15,
   'launchArgs.claude': [],

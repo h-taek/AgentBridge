@@ -27,7 +27,7 @@ pub fn new_conversation_id() -> String {
 }
 
 /// 모델 표의 `<프로바이더>/<모델>`과 추론 강도. 모델 이름에도 `/`가 있을 수 있다.
-fn model_ref(model: Option<&str>, effort: Option<&str>) -> Option<ModelRef> {
+pub(crate) fn model_ref(model: Option<&str>, effort: Option<&str>) -> Option<ModelRef> {
     let (provider, id) = model?.split_once('/')?;
     Some(ModelRef {
         provider: provider.to_owned(),

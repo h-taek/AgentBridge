@@ -37,6 +37,14 @@ impl ModelScores {
         serde_json::from_value(self.models.get(id)?.clone()).ok()
     }
 
+    /// 이 하니스에 `tier`를 준 모델이 있는가.
+    pub fn has_tier(&self, harness: Harness, tier: ModelTier) -> bool {
+        self.tiers[slot(harness)]
+            .keys()
+            .chain(self.legacy_tiers.keys())
+            .any(|id| self.tier(harness, id) == Some(tier))
+    }
+
     pub fn tier(&self, harness: Harness, id: &str) -> Option<ModelTier> {
         let value = self.tiers[slot(harness)]
             .get(id)
@@ -59,12 +67,14 @@ fn control(c: char) -> bool {
     c.is_control() || matches!(c, '\u{2028}' | '\u{2029}')
 }
 
-fn space(c: char) -> bool {
-    c.is_whitespace() || c == '\u{feff}'
+/// 가운데 공백은 받는다. opencode의 로컬 모델은 이름에 공백이 있다.
+fn untrimmed(id: &str) -> bool {
+    let space = |c: char| c.is_whitespace() || c == '\u{feff}';
+    id.starts_with(space) || id.ends_with(space)
 }
 
 fn valid_id(id: &str) -> bool {
-    !id.is_empty() && !id.chars().any(|c| control(c) || space(c))
+    !id.is_empty() && !id.chars().any(control) && !untrimmed(id)
 }
 
 fn valid_date(value: &str) -> bool {
@@ -214,11 +224,10 @@ fn validate_patch(patch: &ModelsSetParams) -> Result<bool, CoreError> {
             "모델 id에 줄바꿈이나 제어 문자를 넣지 않는다",
         ));
     }
-    if patch.id.chars().any(space) {
-        return Err(CoreError::invalid(format!(
-            "모델 id에 공백을 넣지 않는다: {}",
-            patch.id
-        )));
+    if untrimmed(&patch.id) {
+        return Err(CoreError::invalid(
+            "모델 id는 공백으로 시작하거나 끝나지 않는다",
+        ));
     }
     for (field, value) in NUMBERS.into_iter().zip(numbers(patch)) {
         if value.is_some_and(|n| !finite_nonnegative(n)) {

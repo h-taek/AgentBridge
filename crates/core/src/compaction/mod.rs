@@ -276,7 +276,7 @@ fn automatic_allowed(core: &Core) -> bool {
 
 impl Scheduler {
     fn spawn_automatic(self, core: Core, ws: String, job: Job) {
-        // No OpGuard here: refining waits on an external CLI for up to a minute per
+        // No OpGuard here: refining waits on an external CLI for minutes per
         // batch, and shutdown must not wait for it. The commit takes its own guard.
         tokio::spawn(async move {
             match self.run(&core, &ws, Mode::Automatic, job).await {
@@ -509,7 +509,7 @@ fn prepare(paths: &Paths, ws: &str, files: &Files, mode: Mode) -> Result<Option<
     } else {
         processed
     };
-    let prompt = ir::prompt(trigger, path, for_prompt, previous.as_ref());
+    let prompt = ir::prompt(path, for_prompt, previous.as_ref());
     Ok(Some(Input {
         processed: processed.to_vec(),
         prompt,

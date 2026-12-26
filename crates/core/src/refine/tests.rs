@@ -475,11 +475,42 @@ async fn closing_core_stops_the_refine_child() {
     assert!(child.try_wait().unwrap().is_some(), "자식은 멈춰 거둬졌다");
 }
 
+// 잡는 결함: 지원이 끝나 하니스 목록에서 빠진 모델이나 다른 하니스에 준 등급의 모델로 요약해 매번 실패한다.
+// 기대값 출처: spec/02 3.2절 `refine.model`.
+#[tokio::test]
+async fn refine_model_is_a_listed_model_of_that_harness_and_tier() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("model-scores.json");
+    let table = serde_json::json!({ "models": {}, "tiers": {
+        "claude": { "retired": "light", "mid": "standard", "small one": "light" },
+        "codex": { "mid": "light" },
+    }});
+    std::fs::write(&file, table.to_string()).unwrap();
+    let scores = models::read_scores(&file).await.unwrap();
+    let pick = |tier| {
+        let row = |id: &str| ListedModel {
+            id: id.into(),
+            efforts: vec![],
+            aliases: vec![],
+        };
+        super::pick(
+            vec![row("mid"), row("small one")],
+            &scores,
+            Harness::Claude,
+            tier,
+        )
+    };
+    assert_eq!(pick(ModelTier::Light).as_deref(), Some("small one"));
+    assert_eq!(pick(ModelTier::Smart), None);
+}
+
 #[test]
 fn arguments_follow_the_spec_per_harness() {
     assert_eq!(
-        args(Harness::Claude, "P"),
+        args(Harness::Claude, "P", Some("claude-x")),
         [
+            "--model",
+            "claude-x",
             "-p",
             "P",
             "--output-format",
@@ -492,16 +523,14 @@ fn arguments_follow_the_spec_per_harness() {
             "--tools",
             "",
             "--settings",
-            r#"{"alwaysThinkingEnabled":false}"#,
-            "--model",
-            "claude-haiku-4-5"
+            r#"{"alwaysThinkingEnabled":false}"#
         ]
     );
     assert_eq!(
-        args(Harness::Codex, "P"),
+        args(Harness::Codex, "P", Some("gpt-x")),
         [
             "-c",
-            r#"model="gpt-6-luna""#,
+            r#"model="gpt-x""#,
             "exec",
             "--json",
             "--ephemeral",
@@ -512,7 +541,7 @@ fn arguments_follow_the_spec_per_harness() {
         ]
     );
     assert_eq!(
-        args(Harness::Agy, "P"),
+        args(Harness::Agy, "P", None),
         ["-p", "P", "--dangerously-skip-permissions"]
     );
 }

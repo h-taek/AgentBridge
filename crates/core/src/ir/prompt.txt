@@ -1,6 +1,6 @@
 # Task: compact a coding-agent turn log into an IR JSON
 
-You are the <fromModel> model summarizing the working context of an active workspace.
+You are summarizing the working context of an active workspace.
 The compacted IR is read by agents through the Ergane CLI to preserve work continuity.
 Workspace: <workspacePath>
 

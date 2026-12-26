@@ -98,6 +98,7 @@ export type { NoticeButton } from "./NoticeButton";
 export type { NoticeEvent } from "./NoticeEvent";
 export type { NoticeKind } from "./NoticeKind";
 export type { PathResult } from "./PathResult";
+export type { RefineModel } from "./RefineModel";
 export type { RefineOutcome } from "./RefineOutcome";
 export type { RefinePolicy } from "./RefinePolicy";
 export type { RpcError } from "./RpcError";

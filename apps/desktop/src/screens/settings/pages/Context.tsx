@@ -1,12 +1,12 @@
 // 컨텍스트 페이지(목업 09 #p-ctx): core 설정. 깨진 파일이면 모든 입력을 막는다(명세 7절 •2).
 // 우선순위는 칩을 끌어 순서를 바꾸고, 고정이면 하니스 하나만 고르는 줄이 보인다.
 import { For, Show, createSignal } from 'solid-js';
-import type { Harness, RefinePolicy, AssistantDetail, SettingsPatch } from '@ergane/ui/protocol';
+import type { Harness, RefineModel, RefinePolicy, AssistantDetail, SettingsPatch } from '@ergane/ui/protocol';
 import { t } from '../../../i18n';
 import { toast } from '../../../overlays';
 import { Select } from '../../../ui/controls';
 import { coreErrors, coreFailure, coreValues, messageOf, saveCore } from '../data';
-import { DETAILS, HARNESSES, harnessName, isWholeFileBroken, moveItem, POLICIES, SNAPSHOT_RANGE } from '../model';
+import { DETAILS, HARNESSES, harnessName, isWholeFileBroken, moveItem, POLICIES, REFINE_MODELS, SNAPSHOT_RANGE } from '../model';
 import { Row, Section } from '../parts';
 import { RangeInput } from './RangeInput';
 
@@ -63,6 +63,7 @@ export function Context() {
   const values = () => coreValues();
   const policy = () => values()?.['refine.policy'] ?? 'active';
   const policyOptions = () => POLICIES.map((p) => ({ value: p, label: t(`settings.policy.${p}`) }));
+  const modelOptions = () => REFINE_MODELS.map((m) => ({ value: m, label: m === 'default' ? t('settings.refineModel.default') : m }));
   const harnessOptions = () => HARNESSES.map((h) => ({ value: h, label: harnessName(h) }));
   const detailOptions = () => DETAILS.map((d) => ({ value: d, label: t(`settings.detail.${d}`) }));
   return (
@@ -98,6 +99,17 @@ export function Context() {
               value={values()!['refine.fixedCli']}
               disabled={broken()}
               onChange={(v) => void save({ 'refine.fixedCli': v })}
+            />
+          </Row>
+        </Show>
+        {/* 이 설정을 모르는 옛 core(원격 기기)에는 값이 없다. */}
+        <Show when={policy() !== 'off' && values()!['refine.model']}>
+          <Row id="refineModel" name={t('settings.row.refineModel')} desc={t('settings.row.refineModel.desc')} disabled={broken()}>
+            <Select<RefineModel>
+              options={modelOptions()}
+              value={values()!['refine.model']}
+              disabled={broken()}
+              onChange={(v) => void save({ 'refine.model': v })}
             />
           </Row>
         </Show>

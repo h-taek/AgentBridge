@@ -18,9 +18,11 @@ use crate::contracts::UsageView;
 use crate::core::{Core, NewNotice, NoticeTarget};
 use crate::harness::Harness;
 use crate::ir::{self, Body};
+use crate::models::{self, ListedModel, ModelScores};
 use crate::protocol::{ContextRefineResult, NoticeKind, RefineOutcome};
 use crate::registry::{BoxFuture, Registry};
 use crate::settings::{RefinePolicy, SettingsValues};
+use crate::types::ModelTier;
 
 pub(crate) use opencode::sweep as sweep_opencode;
 
@@ -71,12 +73,46 @@ impl Runner for Headless {
             if core.readonly_reason().is_some() || core.is_closing() {
                 return Err(RefineOutcome::SpawnError);
             }
+            let model = model_of(core, harness).await;
+            let model = model.as_deref();
             if harness == Harness::Opencode {
-                return opencode::run(core, cwd, prompt, opencode_session).await;
+                return opencode::run(core, cwd, prompt, opencode_session, model).await;
             }
-            run_headless(core, harness, cwd, prompt).await
+            run_headless(core, harness, cwd, prompt, model).await
         })
     }
+}
+
+/// 설정 `refine.model`의 등급을 이 하니스에 준 모델. `None`이면 하니스 기본 모델로 돌린다(spec/02 3.2절).
+async fn model_of(core: &Core, harness: Harness) -> Option<String> {
+    let tier = core.settings().refine_model.tier()?;
+    let scores = models::read_scores(&core.paths().model_scores_json())
+        .await
+        .inspect_err(|err| tracing::warn!(%err, "모델표를 읽지 못해 기본 모델로 정제한다"))
+        .ok()?;
+    if !scores.has_tier(harness, tier) {
+        return None;
+    }
+    let listed = models::lookup(harness, core)
+        .await
+        .inspect_err(
+            |err| tracing::warn!(%harness, %err, "모델 목록을 받지 못해 기본 모델로 정제한다"),
+        )
+        .ok()?;
+    pick(listed, &scores, harness, tier)
+}
+
+/// 등급만 남고 지원이 끝난 모델은 하니스의 목록에 없어 고르지 않는다.
+fn pick(
+    listed: Vec<ListedModel>,
+    scores: &ModelScores,
+    harness: Harness,
+    tier: ModelTier,
+) -> Option<String> {
+    listed
+        .into_iter()
+        .map(|row| row.id)
+        .find(|id| scores.tier(harness, id) == Some(tier))
 }
 
 pub(crate) fn candidates(
@@ -223,9 +259,16 @@ pub(crate) fn notify(
 /// 요약할 때 하니스의 코딩용 시스템 프롬프트를 대신한다. 할 일과 출력 형식은 요약 프롬프트에 있다.
 pub(crate) const SYSTEM_PROMPT: &str = "You compress coding agent conversation logs. Follow the instructions in the message and output only what it asks for.";
 
-fn args(harness: Harness, prompt: &str) -> Vec<&str> {
-    match harness {
-        Harness::Claude => vec![
+fn args(harness: Harness, prompt: &str, model: Option<&str>) -> Vec<String> {
+    let mut args: Vec<String> = vec![];
+    if let Some(model) = model {
+        match harness {
+            Harness::Codex => args.extend(["-c".into(), format!("model={}", Value::from(model))]),
+            _ => args.extend(["--model".into(), model.into()]),
+        }
+    }
+    let rest: &[&str] = match harness {
+        Harness::Claude => &[
             "-p",
             prompt,
             "--output-format",
@@ -242,12 +285,8 @@ fn args(harness: Harness, prompt: &str) -> Vec<&str> {
             // 생각을 켜 두면 답을 쓰기 전에 시한 60초를 다 쓴다.
             "--settings",
             r#"{"alwaysThinkingEnabled":false}"#,
-            "--model",
-            "claude-haiku-4-5",
         ],
-        Harness::Codex => vec![
-            "-c",
-            r#"model="gpt-6-luna""#,
+        Harness::Codex => &[
             "exec",
             "--json",
             "--ephemeral",
@@ -256,9 +295,11 @@ fn args(harness: Harness, prompt: &str) -> Vec<&str> {
             "read-only",
             "-",
         ],
-        Harness::Agy => vec!["-p", prompt, "--dangerously-skip-permissions"],
+        Harness::Agy => &["-p", prompt, "--dangerously-skip-permissions"],
         Harness::Opencode => unreachable!("opencode 요약은 서버 API로 한다"),
-    }
+    };
+    args.extend(rest.iter().map(|arg| (*arg).to_owned()));
+    args
 }
 
 async fn run_headless(
@@ -266,6 +307,7 @@ async fn run_headless(
     harness: Harness,
     cwd: &Path,
     prompt: &str,
+    model: Option<&str>,
 ) -> Result<String, RefineOutcome> {
     let mut command = match crate::env_probe::command(harness).await {
         Ok(command) => command,
@@ -292,7 +334,7 @@ async fn run_headless(
         command.env(key, dir);
     }
     command
-        .args(args(harness, prompt))
+        .args(args(harness, prompt, model))
         .current_dir(if harness == Harness::Agy {
             std::env::temp_dir()
         } else {

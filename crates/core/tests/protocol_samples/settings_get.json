@@ -14,6 +14,7 @@
           "opencode"
         ],
         "refine.fixedCli": "agy",
+        "refine.model": "light",
         "turns.assistantDetail": "compact",
         "memory.maxArchiveSnapshots": 15,
         "launchArgs.claude": [],

@@ -17,6 +17,8 @@ use crate::protocol::RefineOutcome;
 
 const POLL: Duration = Duration::from_millis(500);
 /// 다 쓴 대화를 멈추고 지우는 시한.
+/// 로컬 모델은 느려서 다른 하니스(60초)보다 길게 둔다(spec/03 8.3절).
+const LIMIT: Duration = Duration::from_secs(300);
 const CLEANUP_LIMIT: Duration = Duration::from_secs(5);
 /// 제목을 주지 않으면 opencode가 제목을 지으려고 모델을 한 번 더 부른다.
 const TITLE: &str = "Ergane 요약";
@@ -24,12 +26,14 @@ const TITLE: &str = "Ergane 요약";
 /// 이 프로세스가 지금 돌리는 요약용 대화.
 static RUNNING: LazyLock<Mutex<HashSet<String>>> = LazyLock::new(Mutex::default);
 
-/// `session`은 요약을 일으킨 opencode 대화다. 있으면 그 대화가 마지막으로 쓴 모델로, 없으면 사용자 기본 모델로 돌린다.
+/// `model`이 있으면 그 모델로 돌린다. 없으면 `session`(요약을 일으킨 opencode 대화)이 마지막으로 쓴 모델로, 그것도 없으면
+/// 사용자 기본 모델로 돌린다.
 pub(super) async fn run(
     core: &Core,
     cwd: &Path,
     prompt: &str,
     session: Option<&str>,
+    model: Option<&str>,
 ) -> Result<String, RefineOutcome> {
     let harness = Harness::Opencode;
     let server = opencode::attach(core, default_locator().as_ref())
@@ -38,11 +42,12 @@ pub(super) async fn run(
             tracing::warn!(%harness, %err, "정제에 쓸 서버에 붙지 못했다");
             RefineOutcome::Unavailable
         })?;
-    let model = match session {
-        Some(id) => server.last_model(id).await.unwrap_or_default(),
-        None => None,
+    let model = match (opencode::model_ref(model, None), session) {
+        (Some(model), _) => Some(model),
+        (None, Some(id)) => server.last_model(id).await.unwrap_or_default(),
+        (None, None) => None,
     };
-    refine(&server, cwd, model.as_ref(), prompt, super::LIMIT, &|| {
+    refine(&server, cwd, model.as_ref(), prompt, LIMIT, &|| {
         core.is_closing()
     })
     .await

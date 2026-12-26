@@ -1,6 +1,6 @@
 // 설정 화면의 순수 규칙. 입력 범위, 순서 바꾸기, 인자 더하기, 페이지 거르기, 깨진 파일 판정을 모은다.
 // 화면 구성요소와 core 호출은 여기 없다(시험이 바로 돈다).
-import type { AssistantDetail, Harness, InstallItem, ModelTier, RefinePolicy } from '@ergane/ui/protocol';
+import type { AssistantDetail, Harness, InstallItem, ModelTier, RefineModel, RefinePolicy } from '@ergane/ui/protocol';
 
 export const HARNESSES: readonly Harness[] = ['claude', 'codex', 'agy', 'opencode'];
 /** 하니스 이름은 제품 이름이라 번역하지 않는다(목업 09). */
@@ -9,6 +9,7 @@ export const HARNESS_NAME: Record<Harness, string> = { claude: 'Claude Code', co
 export const harnessName = (h: string): string => HARNESS_NAME[h as Harness] ?? h;
 
 export const POLICIES: readonly RefinePolicy[] = ['active', 'priority', 'fixed', 'off'];
+export const REFINE_MODELS: readonly RefineModel[] = ['default', 'smart', 'standard', 'light'];
 export const DETAILS: readonly AssistantDetail[] = ['full', 'compact', 'minimal'];
 export const TIERS: readonly ModelTier[] = ['frontier', 'smart', 'standard', 'light', 'off'];
 
@@ -86,7 +87,7 @@ export const PAGE_KEYS: Record<PageId, readonly string[]> = {
   diagnostics: [K('nav.diagnostics'), K('row.version'), K('row.uptime'), K('row.logs'), K('row.webInspector')],
   agents: [K('nav.agents'), K('row.binary'), K('row.login'), K('row.hooks'), K('row.skills'), K('row.launchArgs')],
   models: [K('nav.models'), K('row.tier')],
-  context: [K('nav.context'), K('row.policy'), K('row.priority'), K('row.fixedHarness'), K('row.snapshots'), K('row.detail')],
+  context: [K('nav.context'), K('row.policy'), K('row.priority'), K('row.fixedHarness'), K('row.refineModel'), K('row.snapshots'), K('row.detail')],
   usage: [K('nav.usage'), K('row.session'), K('row.weekly')],
   codeGraph: [K('nav.codeGraph'), K('row.codeGraph')],
   appearance: [K('nav.appearance'), K('row.snow'), K('row.transparency'), K('row.glass'), K('row.graphStyle')],
