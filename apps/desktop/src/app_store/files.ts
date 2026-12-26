@@ -19,6 +19,8 @@ export interface AppSettings {
   mutedNotices: string[];
   /** Safari 웹 인스펙터가 앱 화면에 붙는 것을 허용한다(진단 페이지). */
   webInspector: boolean;
+  /** 새 버전을 스스로 확인해 설치한다(spec/02 6.11절). */
+  autoUpdate: boolean;
   /** 화면 배율(⌘= · ⌘− · ⌘0). 마지막 값을 다음에 열 때도 쓴다. */
   zoom: number;
 }
@@ -33,6 +35,7 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   appearance: { snow: true, transparency: true, glassLevel: 15, graphStyle: 'mono' },
   mutedNotices: [],
   webInspector: false,
+  autoUpdate: true,
   zoom: 0.9,
 };
 

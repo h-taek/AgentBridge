@@ -232,6 +232,8 @@ struct AppSettingsShape {
     muted_notices: Option<Vec<String>>,
     #[serde(default, deserialize_with = "not_null")]
     web_inspector: Option<bool>,
+    #[serde(default, deserialize_with = "not_null")]
+    auto_update: Option<bool>,
 }
 
 #[derive(Deserialize)]

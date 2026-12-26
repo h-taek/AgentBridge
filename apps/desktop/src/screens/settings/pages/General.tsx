@@ -9,6 +9,7 @@ import { SF_MONO } from '../../../ui/monoFont';
 import { app, messageOf, updateApp } from '../data';
 import { FONT_SIZE_RANGE, shellOptions } from '../model';
 import { Row, Section } from '../parts';
+import { checkUpdate, setAutoUpdate } from '../updates';
 import { RangeInput } from './RangeInput';
 
 type Lang = 'system' | 'ko' | 'en';
@@ -36,6 +37,27 @@ export function General() {
     void save((s) => ({ ...s, language }));
   };
 
+  const [checking, setChecking] = createSignal(false);
+  const checkNow = async () => {
+    setChecking(true);
+    try {
+      // 새 버전을 설치했으면 재시작 토스트가 따로 뜬다(shell/updater.ts).
+      if (!(await checkUpdate())) void toast({ kind: 'info', message: t('settings.update.latest') });
+    } catch (e) {
+      void toast({ kind: 'error', message: t('settings.update.failed', { error: messageOf(e) }) });
+    } finally {
+      setChecking(false);
+    }
+  };
+  const pickAutoUpdate = async (on: boolean) => {
+    try {
+      await updateApp((s) => ({ ...s, autoUpdate: on }));
+      await setAutoUpdate(on);
+    } catch (e) {
+      void toast({ kind: 'error', message: t('settings.save.failed', { error: messageOf(e) }) });
+    }
+  };
+
   return (
     <>
       <Show when={locked()}>
@@ -60,6 +82,12 @@ export function General() {
             disabled={locked()}
             onChange={(v) => void save((s) => ({ ...s, confirmClose: v }))}
           />
+        </Row>
+        <Row id="autoUpdate" name={t('settings.row.autoUpdate')} desc={t('settings.row.autoUpdate.desc')} disabled={locked()}>
+          <button type="button" class="btn" disabled={checking()} onClick={() => void checkNow()}>
+            {t(checking() ? 'settings.update.checking' : 'settings.update.check')}
+          </button>
+          <Toggle label={t('settings.row.autoUpdate')} checked={app().autoUpdate} disabled={locked()} onChange={(v) => void pickAutoUpdate(v)} />
         </Row>
       </Section>
       <Section title={t('settings.section.font')}>

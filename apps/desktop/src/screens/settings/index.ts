@@ -3,9 +3,11 @@ import { defineScreen } from '../registry';
 import { bootAppearance } from './appearance';
 import { bootDiagnostics } from './diagnostics';
 import { Settings } from './Settings';
+import { bootUpdates } from './updates';
 import './settings.css';
 
 bootAppearance();
 bootDiagnostics();
+bootUpdates();
 
 export default defineScreen({ id: 'settings', Body: Settings });
