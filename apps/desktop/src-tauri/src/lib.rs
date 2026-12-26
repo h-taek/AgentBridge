@@ -24,6 +24,7 @@ pub mod quit;
 pub mod remote;
 pub mod service;
 pub mod updater;
+mod wheel;
 
 use tauri::{AppHandle, Manager, RunEvent, Runtime, Url, WebviewWindowBuilder, ipc::Invoke};
 
@@ -248,6 +249,7 @@ pub fn run() {
         .invoke_handler(dispatcher())
         .on_window_event(quit::on_window_event)
         .on_page_load(|webview, payload| {
+            wheel::on_page_load(webview, payload);
             quit::on_page_load(webview, payload);
             browser::on_page_load(webview, payload);
             mobile::on_page_load(webview, payload);
@@ -263,6 +265,7 @@ pub fn run() {
                 apply_window_vibrancy(app.handle());
                 keys::watch(app.handle());
                 display::watch(app.handle());
+                wheel::watch(app.handle());
                 browser::learn_user_agent(app.handle());
             }
             Ok(())

@@ -14,6 +14,7 @@ import { closeScreen, errorText, openFileTab, setRightPanel, state } from '../..
 import { Icon } from '../../ui/icons';
 import { folderOf } from './style';
 import { GraphScene, type Target } from './scene';
+import { wheelZoom } from './wheel';
 import type { LayoutInput } from './layout';
 import type { LayoutOutput, LayoutRequest } from './worker';
 import './graph.css';
@@ -339,7 +340,9 @@ export function GraphScreen() {
     // 한 줄 단위로 오는 휠은 픽셀로 바꾼다.
     const unit = e.deltaMode === WheelEvent.DOM_DELTA_LINE ? 16 : 1;
     // 두 손가락 벌리기를 ctrl이 붙은 작은 값의 휠로 보내는 웹뷰가 있다. ⌘을 누른 휠도 확대 · 축소다.
-    if (e.ctrlKey || e.metaKey) scene.zoom(Math.exp(-e.deltaY * unit * (e.ctrlKey ? 0.012 : 0.0022)), ...spot(e));
+    const wheel = e.ctrlKey ? null : wheelZoom(e.deltaY * unit);
+    if (wheel !== null) scene.zoom(wheel, ...spot(e));
+    else if (e.ctrlKey || e.metaKey) scene.zoom(Math.exp(-e.deltaY * unit * (e.ctrlKey ? 0.012 : 0.0022)), ...spot(e));
     else scene.pan(-e.deltaX * unit, -e.deltaY * unit);
   };
   /** WebKit은 두 손가락 벌리기를 따로 알린다. 도는 동안의 마지막 배율이다. */
