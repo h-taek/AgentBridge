@@ -27,7 +27,9 @@ export type BrowserEvent =
   | { type: 'title'; id: string; title: string }
   | { type: 'world'; id: string; msg: unknown }
   | { type: 'dead'; id: string }
-  /** 페이지가 탭 자리 안에 놓인 곳(창 좌표)과 페이지 배율(뷰포트 축소와 사이트별 배율을 합친 값). */
+  /** 사용자가 이 탭의 페이지를 눌렀다(에이전트의 클릭은 오지 않는다). */
+  | { type: 'pressed'; id: string }
+  /** 페이지가 탭 자리 안에 놓인 곳(창 좌표)과 보이는 배율(뷰포트 축소와 사이트별 배율을 합친 값). */
   | { type: 'layout'; id: string; x: number; y: number; zoom: number }
   /** 메인 프레임 이동을 시작했다(진행 막대를 켠다). */
   | { type: 'navStart'; id: string }

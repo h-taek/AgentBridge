@@ -1,7 +1,7 @@
 // 일반 웹 페이지(spec/02 6.3절 브라우저): 탭 자리에 붙인 자식 웹뷰(라벨 `browser-<탭 id>`)다. 계획 4.4절.
 // - 탭 자리의 DOM 사각형을 따라가며 백엔드가 웹뷰의 위치·크기를 맞춘다. 탭이 가려지면 숨긴다. 처음 보일 때 만든다.
 // - 웹뷰는 앱 화면 아래에 있다. 보이는 동안 그 자리를 구멍으로 알리고(layer.ts), 위에 뜬 면은 앱 화면이 웹뷰 위에 그린다.
-// - 격리 공간에서 짚은 요소와 초점·기록 이벤트를 받는다.
+// - 격리 공간에서 짚은 요소와 기록 이벤트를 받는다.
 // - 웹 프로세스가 죽으면 웹뷰를 숨기고 '다시 불러오기'를 안내한다.
 // - 불러오는 동안 주소 칸 아래에 진행 막대를 그리고, 이동이 실패하면 웹뷰를 숨기고 '페이지를 열 수 없음'을 띄운다(spec/02 6.3절).
 import { createEffect, createMemo, createSignal, on, onCleanup, onMount, Show, untrack, type JSX } from 'solid-js';
@@ -248,6 +248,9 @@ export function WebPage(props: {
         case 'layout':
           setLayout({ x: e.x, y: e.y, zoom: e.zoom });
           break;
+        case 'pressed':
+          props.onFocus?.();
+          break;
         case 'dead':
           markGone(id);
           setDead(true);
@@ -256,7 +259,6 @@ export function WebPage(props: {
         case 'world': {
           const m = e.msg as { ab?: string; ref?: unknown; type?: string; rec?: ConsoleRecord | NetworkRecord } | null;
           if (m?.type === 'rec' && m.rec) pushRecord(id, m.rec);
-          else if (m?.ab === 'focus') props.onFocus?.();
           else {
             const gate = { agent: picker.agent(), ready: opened() && !dead() };
             if (m?.ab === 'pick') {

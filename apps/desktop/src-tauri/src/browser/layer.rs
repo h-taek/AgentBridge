@@ -70,6 +70,8 @@ mod imp {
         pointer: Vec<(Sel, Imp)>,
     }
     static ORIG: OnceLock<Orig> = OnceLock::new();
+    /// 사용자가 탭 웹뷰를 눌렀을 때 그 포인터로 부른다. 에이전트의 클릭은 탭 웹뷰에 바로 가서 여기를 지나지 않는다.
+    static PRESSED: OnceLock<Box<dyn Fn(usize) + Send + Sync>> = OnceLock::new();
 
     type HitFn = extern "C-unwind" fn(*mut AnyObject, Sel, NSPoint) -> *mut AnyObject;
     type OpFn = extern "C-unwind" fn(*mut AnyObject, Sel, *mut AnyObject) -> usize;
@@ -224,6 +226,9 @@ mod imp {
                     if !t.is_null() {
                         let window: *mut AnyObject = msg_send![this, window];
                         let _: Bool = msg_send![window, makeFirstResponder: t];
+                        if let Some(pressed) = PRESSED.get() {
+                            pressed(t as usize);
+                        }
                     }
                     t
                 }
@@ -345,11 +350,13 @@ mod imp {
         f(who(this, target), cmd, info)
     }
 
-    /// 메인 웹뷰를 기억하고 웹뷰 클래스의 메서드를 바꿔 넣는다. 여러 번 불러도 한 번만 한다.
-    pub fn install(main: *mut c_void) {
+    /// 메인 웹뷰를 기억하고 웹뷰 클래스의 메서드를 바꿔 넣는다. 여러 번 불러도 한 번만 한다. `pressed`는 사용자가 누른 탭 웹뷰의
+    /// 포인터를 받는다.
+    pub fn install(main: *mut c_void, pressed: impl Fn(usize) + Send + Sync + 'static) {
         if main.is_null() {
             return;
         }
+        let _ = PRESSED.set(Box::new(pressed));
         let _ = MAIN.compare_exchange(0, main as usize, Ordering::Relaxed, Ordering::Relaxed);
         ORIG.get_or_init(|| {
             // `main`은 살아 있는 WKWebView다. KVO가 붙으면 객체의 클래스는 KVO 클래스라 그 위(바탕 클래스)를 바꾼다.
@@ -560,7 +567,7 @@ mod imp {
 
     use super::Glass;
 
-    pub fn install(_main: *mut c_void) {}
+    pub fn install(_main: *mut c_void, _pressed: impl Fn(usize) + Send + Sync + 'static) {}
     pub fn sink(_tab: *mut c_void) {}
     pub fn set_overlays(
         _main: *mut c_void,

@@ -198,10 +198,13 @@ describe('WebPage', () => {
   });
 
   // 잡는 결함: 웹 페이지를 눌러도 앱이 그 탭·워크스페이스로 초점을 옮기지 않는다(자식 웹뷰 위의 클릭은 앱 화면이 받지 못한다).
-  it('asks the app to focus its tab when the page reports being pressed', async () => {
+  // 에이전트의 클릭도 페이지에는 누름이라, 페이지가 알린 초점으로는 옮기지 않는다(탭이 앞으로 튀어나온다).
+  it('focuses its tab when the user presses the page, not when the page says so', async () => {
     const onFocus = vi.fn();
     await mount(vi.fn(), onFocus);
     m.handler!({ type: 'world', id: 't-1', msg: { ab: 'focus' } });
+    expect(onFocus).not.toHaveBeenCalled();
+    m.handler!({ type: 'pressed', id: 't-1' });
     expect(onFocus).toHaveBeenCalledTimes(1);
   });
 

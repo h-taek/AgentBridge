@@ -320,23 +320,6 @@ const setT = window.setTimeout;
     );
   }
 
-  // 최상위 창(데스크톱 일반 웹 페이지): 이 웹뷰가 눌렸다고 앱에 알려 탭·워크스페이스 초점이 따라오게 한다. 앱 화면이 받는 포인터 이벤트는
-  // 자식 웹뷰 위의 클릭을 보지 못한다. 읽는 도중 이동하면 읽기가 멈추므로 문서를 다 읽은 뒤에만, 초점을 잃을 때까지 한 번만 보낸다.
-  if (topLevel) {
-    let told = false;
-    const tell = () => {
-      if (told || document.readyState !== 'complete') return;
-      told = true;
-      if (world) send({ ab: 'focus' });
-      else location.href = 'abfocus://f';
-    };
-    addEventListener('pointerdown', tell, true);
-    addEventListener('focus', tell);
-    addEventListener('blur', () => {
-      told = false;
-    });
-  }
-
   addEventListener(
     'keydown',
     (e) => {

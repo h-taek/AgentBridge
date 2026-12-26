@@ -128,6 +128,14 @@ impl Browser {
     /// 위임이 알린 이동 시작·실패를 그 탭의 메시지로 보낸다. 탭 웹뷰가 아닌 웹뷰의 알림과 실패가 아닌 취소는 버린다.
     fn nav_signal(&self, ptr: usize, signal: native::NavSignal) {
         let Some(label) = self.0.natives.lock().unwrap().get(&ptr).cloned() else {
+    /// 사용자가 누른 탭 웹뷰를 화면에 알린다(탭 초점이 따라오게).
+    fn pressed(&self, ptr: usize) {
+        let label = self.0.natives.lock().unwrap().get(&ptr).cloned();
+        if let Some(id) = label.as_deref().and_then(id_of) {
+            self.emit(json!({ "type": "pressed", "id": id }));
+        }
+    }
+
             return;
         };
         let Some(id) = id_of(&label) else { return };
@@ -254,7 +262,8 @@ async fn browser_open<R: Runtime>(
         let hook_browser = browser.inner().clone();
         let (tx, rx) = oneshot::channel();
         main.with_webview(move |platform| {
-            layer::install(platform.inner());
+            layer::install(platform.inner(), move |ptr| press_browser.pressed(ptr));
+        let press_browser = browser.inner().clone();
             native::hook_navigation(platform.inner(), move || {
                 Box::new(move |ptr: usize, signal: native::NavSignal| {
                     hook_browser.nav_signal(ptr, signal)
