@@ -172,7 +172,7 @@ describe('canSwitchBranch', () => {
     const r = await can('/ws');
     expect(r.ok).toBe(false);
     expect(r.ok === false && r.reason).toContain('deep one');
-    expect(r.ok === false && r.reason).toContain('could not check the folder');
+    expect(r.ok === false && r.reason).toContain('couldn’t be verified');
     // 확인된 같은 작업 트리 세션이 함께 있으면 그 이유가 먼저다.
     list = [session('deep', { cwd: '/repo/pkg', title: 'deep one' }), session('same', { cwd: '/repo', title: 'same one' })];
     const store = await import('../../state/store');

@@ -6,7 +6,7 @@
 import type { Board, SessionActivity } from '@ergane/ui/protocol';
 import type { CliKind } from '../shared/types';
 import { workspaceTitle } from '@ergane/ui/scratchpad';
-import { timeAgo } from './sessionsViewModel';
+import { ENGLISH_RELATIVE_TIME, timeAgo, type RelativeTimeLabels } from './sessionsViewModel';
 
 interface BoardCardView {
   sessionId: string;
@@ -36,6 +36,7 @@ export function toBoardWindows(
   thisWorkspaceId: string | undefined,
   now: number,
   noFolder?: { scratchpadPath: string | undefined; label: string },
+  timeLabels: RelativeTimeLabels = ENGLISH_RELATIVE_TIME,
 ): BoardWindowView[] {
   return board.groups.map((g) => ({
     workspaceId: g.workspaceId,
@@ -49,7 +50,7 @@ export function toBoardWindows(
       activity: c.running ? c.activity : 'idle',
       closed: !c.running,
       hidden: c.hidden,
-      timeAgo: timeAgo(c.lastActivityAt, now),
+      timeAgo: timeAgo(c.lastActivityAt, now, timeLabels),
     })),
   }));
 }

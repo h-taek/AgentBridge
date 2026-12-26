@@ -297,7 +297,7 @@ async fn listening() -> AppResult<Vec<u16>> {
 }
 
 fn io(e: &std::io::Error) -> AppError {
-    AppError::new(IO, e.to_string())
+    AppError::external(IO, e.to_string())
 }
 
 #[derive(Deserialize)]
@@ -363,16 +363,16 @@ async fn write_file(s: &mut BufReader<UnixStream>, p: Write) -> AppResult<()> {
         }
         _ => return Err(AppError::invalid("놓을 자리가 없다")),
     };
-    let taken =
-        || match std::fs::symlink_metadata(&to) {
-            Ok(m) if m.is_dir() || !p.replace => Err(AppError::new(CONFLICT, "같은 이름이 있다")
-                .with_data(json!({ "reason": "exists" }))),
-            _ => Ok(()),
-        };
+    let taken = || match std::fs::symlink_metadata(&to) {
+        Ok(m) if m.is_dir() || !p.replace => Err(AppError::new(CONFLICT, "같은 이름이 있다")
+            .with_text("fs.exists", [("path", to.display().to_string())])
+            .with_data(json!({ "reason": "exists" }))),
+        _ => Ok(()),
+    };
     taken()?;
     let dir = to
         .parent()
-        .ok_or_else(|| AppError::invalid("놓을 폴더가 없다"))?;
+        .ok_or_else(|| AppError::invalid("놓을 폴더가 없다").with_text("fs.no-folder", []))?;
     let part = Partial(dir.join(format!(".ergane-{}.part", super::random_hex(8))));
     let mut f = tokio::fs::File::create_new(&part.0).await?;
     s.write_all(&line(&reply(0, &Ok(json!({}))))).await?;

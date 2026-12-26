@@ -228,10 +228,10 @@ async fn import_attachment(dir: &Path, source: &Path) -> Result<PathBuf, CoreErr
     let (src, dir) = (source.to_path_buf(), dir.to_path_buf());
     tokio::task::spawn_blocking(move || -> Result<PathBuf, CoreError> {
         if !std::fs::metadata(&src)?.is_file() {
-            return Err(CoreError::invalid(format!(
-                "파일이 아니다: {}",
-                src.display()
-            )));
+            return Err(
+                CoreError::invalid(format!("파일이 아니다: {}", src.display()))
+                    .with_text("attachment.not-file", [("path", src.display().to_string())]),
+            );
         }
         std::fs::create_dir_all(&dir)?;
         let tmp = dir.join(format!(".import-{}", uuid::Uuid::new_v4().simple()));
@@ -392,10 +392,10 @@ async fn delete_attachment(core: &Core, path: &Path) -> Result<(), CoreError> {
         Ok(m) if dir_ok && m.is_file() => {}
         Ok(_) => return Err(refuse()),
         Err(_) => {
-            return Err(CoreError::not_found(format!(
-                "첨부가 없다: {}",
-                path.display()
-            )));
+            return Err(
+                CoreError::not_found(format!("첨부가 없다: {}", path.display()))
+                    .with_text("attachment.missing", [("path", path.display().to_string())]),
+            );
         }
     }
     let target = path.to_path_buf();
@@ -410,7 +410,10 @@ async fn delete_attachment(core: &Core, path: &Path) -> Result<(), CoreError> {
     })
     .await
     .map_err(|e| CoreError::failed(e.to_string()))?
-    .map_err(|e| CoreError::failed(format!("휴지통으로 옮기지 못했다: {e}")))?;
+    .map_err(|e| {
+        CoreError::failed(format!("휴지통으로 옮기지 못했다: {e}"))
+            .with_text("trash.failed", [("detail", e.to_string())])
+    })?;
     Ok(())
 }
 

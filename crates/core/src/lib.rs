@@ -386,6 +386,7 @@ pub(crate) async fn run_startup_steps(
                 message: format!(
                     "복구 실패: {reason}, core.log 참고. 저장소를 바꾸는 요청은 받지 않는다."
                 ),
+                text: protocol::Text::new("recovery.failed", []),
                 actions: vec![],
             }),
         );

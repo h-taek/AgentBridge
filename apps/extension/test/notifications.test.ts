@@ -10,21 +10,21 @@ const notice = (over: Partial<NoticeEvent> = {}): NoticeEvent => ({ noticeId: 'n
 describe('notifications.planNotice', () => {
   const none = new Set<string>();
   it('core 문구에 접두를 붙이고 종류별 수준을 정한다', () => {
-    assert.equal(planNotice(notice(), none, () => false)?.message, 'Ergane: 훅 설치 실패');
-    assert.equal(planNotice(notice({ kind: 'recovery-failed' }), none, () => false)?.level, 'error');
-    assert.equal(planNotice(notice({ kind: 'orphan-trees-cleaned' }), none, () => false)?.level, 'info');
+    assert.equal(planNotice(notice(), none, () => false, 'en')?.message, 'Ergane: 훅 설치 실패');
+    assert.equal(planNotice(notice({ kind: 'recovery-failed' }), none, () => false, 'en')?.level, 'error');
+    assert.equal(planNotice(notice({ kind: 'orphan-trees-cleaned' }), none, () => false, 'en')?.level, 'info');
   });
   it('하니스를 못 찾았거나 이름 넣기에 실패한 알림은 경고로 보인다(옛 동작: showWarningMessage)', () => {
-    assert.equal(planNotice(notice({ kind: 'cli-not-found' }), none, () => false)?.level, 'warn');
-    assert.equal(planNotice(notice({ kind: 'rename-failed' }), none, () => false)?.level, 'warn');
+    assert.equal(planNotice(notice({ kind: 'cli-not-found' }), none, () => false, 'en')?.level, 'warn');
+    assert.equal(planNotice(notice({ kind: 'rename-failed' }), none, () => false, 'en')?.level, 'warn');
   });
   it('화면이 모르는 종류의 알림도 core 문구를 그대로 보인다', () => {
-    const plan = planNotice(notice({ kind: 'kind-from-newer-core' as never, message: '새 종류' }), none, () => false);
+    const plan = planNotice(notice({ kind: 'kind-from-newer-core' as never, message: '새 종류' }), none, () => false, 'en');
     assert.deepEqual(plan, { level: 'info', message: 'Ergane: 새 종류', actions: [] });
   });
   it('이미 본 알림과 끈 종류는 보이지 않는다', () => {
-    assert.equal(planNotice(notice(), new Set(['n1']), () => false), undefined);
-    assert.equal(planNotice(notice({ kind: 'codex-hooks-trust' }), none, (k) => k === 'codex-hooks-trust'), undefined);
+    assert.equal(planNotice(notice(), new Set(['n1']), () => false, 'en'), undefined);
+    assert.equal(planNotice(notice({ kind: 'codex-hooks-trust' }), none, (k) => k === 'codex-hooks-trust', 'en'), undefined);
   });
 });
 
@@ -46,9 +46,9 @@ describe('notifications.showNotice', () => {
 
   it('단추를 누르면 notice.action으로 core에 알린다', async () => {
     const core = fakeCore({ 'notice.action': () => ({}) });
-    answer = '다시 설치';
+    answer = 'Reinstall';
     await showNotice(notice({ actions: [{ id: 'reinstall', label: '다시 설치' }] }), core.api, async () => undefined);
-    assert.deepEqual(shown[0].slice(1), ['다시 설치']);
+    assert.deepEqual(shown[0].slice(1), ['Reinstall']);
     assert.deepEqual(core.calls[0], { method: 'notice.action', params: { noticeId: 'n1', actionId: 'reinstall' } });
   });
 
@@ -64,7 +64,7 @@ describe('notifications.showNotice', () => {
     const first = press;
     win.showWarningMessage = async (...a) => { shown.push(a); return undefined; };
     await showNotice(notice({ noticeId: 'notice-1', kind: 'hook-failed' }), core.api, async () => undefined);
-    first('다시 설치');
+    first('Reinstall');
     await pending;
     assert.equal(shown.length, 2);
     assert.deepEqual(core.calls, [{ method: 'notice.action', params: { noticeId: 'notice-3', actionId: 'reinstall' } }]);
@@ -74,7 +74,7 @@ describe('notifications.showNotice', () => {
     const core = fakeCore({ 'notice.action': () => ({}) });
     let saved: () => void = () => undefined;
     init({ get: () => undefined, update: () => new Promise<void>((r) => { saved = r; }) } as never);
-    answer = '다시 보지 않기';
+    answer = 'Don’t show again';
     const pending = showNotice(
       notice({ noticeId: 'notice-5', kind: 'codex-hooks-trust', actions: [{ id: 'mute', label: '다시 보지 않기' }] }),
       core.api,
@@ -97,7 +97,7 @@ describe('notifications.showNotice', () => {
       async () => undefined,
     );
     core.disconnect();
-    press('다시 설치');
+    press('Reinstall');
     await pending;
     assert.equal(core.calls.length, 0);
   });
@@ -114,9 +114,9 @@ describe('notifications.showNotice', () => {
 
   it("core가 준 '다시 보지 않기' 단추 하나로 core에 알리고 그 종류를 전역 상태에도 남긴다 — 화면이 단추를 더 붙이지 않는다", async () => {
     const core = fakeCore({ 'notice.action': () => ({}) });
-    answer = '다시 보지 않기';
+    answer = 'Don’t show again';
     await showNotice(trust('a'), core.api, async () => undefined);
-    assert.deepEqual(shown[0].slice(1), ['다시 보지 않기'], '단추는 core가 준 하나뿐이다');
+    assert.deepEqual(shown[0].slice(1), ['Don’t show again'], '단추는 core가 준 하나뿐이다');
     assert.deepEqual(core.calls[0], { method: 'notice.action', params: { noticeId: 'a', actionId: 'mute' } });
     assert.equal(store.get('notify.muted.codex-hooks-trust'), true);
     await showNotice(trust('b'), core.api, async () => undefined);
@@ -170,7 +170,7 @@ describe('l10n 번들', () => {
     assert.deepEqual(Object.keys(read('bundle.l10n.ko.json')).sort(), Object.keys(read('bundle.l10n.json')).sort());
   });
   it('닫기 확인 설명은 spec/02 2.2절 문구다', () => {
-    assert.equal(read('bundle.l10n.ko.json')['Closing ends the session and the turn in progress is lost.'], '닫으면 세션이 끝나고 진행 중인 작업이 멈춥니다.');
+    assert.equal(read('bundle.l10n.ko.json')['Closing ends the session and stops the work in progress.'], '닫으면 세션이 종료되고 진행 중인 작업이 중단됩니다.');
   });
   it('옛 소유권 안내 키는 없다', () => {
     const ko = read('bundle.l10n.ko.json');

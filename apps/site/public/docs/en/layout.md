@@ -15,13 +15,13 @@ Press [[⌘]][[B]] to show or hide the left panel.
 
 ## Open a project
 
-Select **+** next to **Projects** in the left panel and choose **Open Folder**, or drag a folder into the window.
+Select **+** next to **Projects** in the left panel and choose **Open folder**, or drag a folder into the window.
 
 A project stays in the left panel after you close its tab. If you move or rename the folder on the same disk, its sessions and context move with it.
 
 ## Split a tab
 
-Drag a tab to the right or bottom edge of the tab area. A gray area shows where it will go. You can also right-click a tab and select **Split Right** or **Split Down**.
+Drag a tab to the right or bottom edge of the tab area. A gray area shows where it will go. You can also right-click a tab and select **Split right** or **Split down**.
 
 Press [[⌘]][[\]] to split the current tab to the right. Drag the divider to resize.
 

@@ -8,7 +8,7 @@ Select **+** in the tab bar, choose **Browser**, and enter an address. You can a
 
 Open the more (⋯) menu and choose a mobile or tablet size under **Viewport**.
 
-## Click an element to give instructions
+## Click to request changes
 
 1. Select the target icon to the right of the address bar.
 2. Click the element you want to change.

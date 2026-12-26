@@ -76,7 +76,7 @@ fn answer(v: &Value) -> AppResult<Value> {
 }
 
 pub fn gone() -> AppError {
-    AppError::new(UNAVAILABLE, "원격 연결이 끊겼다")
+    AppError::new(UNAVAILABLE, "원격 연결이 끊겼다").with_text("remote.disconnected", [])
 }
 
 #[derive(Default)]

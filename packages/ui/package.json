@@ -6,6 +6,10 @@
   "type": "module",
   "exports": {
     "./protocol": "./src/protocol/index.ts",
+    "./messages": {
+      "require": "./dist/messages.cjs",
+      "default": "./src/messages/index.ts"
+    },
     "./payload": "./src/payload/index.ts",
     "./terminal": "./src/terminal/index.ts",
     "./board": "./src/board/index.ts",

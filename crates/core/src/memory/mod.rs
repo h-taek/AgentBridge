@@ -408,6 +408,7 @@ pub fn register(r: &mut Registry) {
                 let (_, rec) =
                     store::find(paths, std::slice::from_ref(side), &name).ok_or_else(|| {
                         CoreError::not_found(format!("\"{name}\"에 해당하는 기억이 없다"))
+                            .with_text("memory.not-found", [("name", name.to_string())])
                     })?;
                 Ok(MemoryDoc {
                     entry: rec.entry(),

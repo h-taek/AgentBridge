@@ -262,7 +262,10 @@ pub async fn switch_opencode_record(
                 .sessions()
                 .into_iter()
                 .find(|m| m.session_id == *sid)
-                .ok_or_else(|| CoreError::not_found(format!("세션이 없다: {sid}")))?;
+                .ok_or_else(|| {
+                    CoreError::not_found(format!("세션이 없다: {sid}"))
+                        .with_text("session.not-found", [])
+                })?;
             let mut prior = meta.prior_model_session_ids.unwrap_or_default();
             if meta.model_session_id.as_deref() == Some(new_id) {
                 return Ok((

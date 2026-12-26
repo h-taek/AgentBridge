@@ -42,7 +42,8 @@ fn walk(
         return Err(AppError::invalid(format!(
             "자기 위 폴더를 가리키는 링크가 있다: {}",
             from.display()
-        )));
+        ))
+        .with_text("fs.link-loop", [("path", from.display().to_string())]));
     }
     above.push(real);
     for e in std::fs::read_dir(&from)? {
@@ -90,6 +91,17 @@ pub async fn into_dir(
     let taken: Vec<&String> = names.iter().filter(|n| has(n)).collect();
     if !taken.is_empty() && !replace {
         return Err(AppError::invalid("이미 같은 이름이 있다")
+            .with_text(
+                "fs.exists",
+                [(
+                    "path",
+                    taken
+                        .iter()
+                        .map(|n| n.as_str())
+                        .collect::<Vec<_>>()
+                        .join(", "),
+                )],
+            )
             .with_data(json!({ "reason": "exists", "names": taken })));
     }
     // 모두 임시 이름으로 올린 뒤에 자리를 바꾼다. 도중에 실패하면 있던 것은 그대로다.
@@ -149,7 +161,7 @@ async fn send_tree(dest: &Dest<'_>, from: PathBuf, to: PathBuf) -> AppResult<()>
         walk(from, to, &mut vec![], &mut out).map(|()| out)
     })
     .await
-    .map_err(|e| AppError::new(crate::error::IO, e.to_string()))??;
+    .map_err(|e| AppError::external(crate::error::IO, e.to_string()))??;
     for i in items {
         if i.is_dir {
             let params = json!({ "path": i.to, "isDir": true });

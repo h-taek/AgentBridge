@@ -40,5 +40,5 @@ Codex 띄워서 지금 변경 사항 리뷰받아
 ## 다음 단계
 
 - [세션](https://ergane.work/docs/ko/sessions.md): 세션 생성, 재개, 삭제
-- [작업 컨텍스트](https://ergane.work/docs/ko/context.md): 요약 시점과 요약 모델 설정
+- [작업 컨텍스트](https://ergane.work/docs/ko/context.md): 요약 시점과 요약 하니스 설정
 - [오케스트레이션](https://ergane.work/docs/ko/orchestration.md): 여러 에이전트에 작업 분배

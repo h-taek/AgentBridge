@@ -423,10 +423,10 @@ async fn boot_avd_within(
         return Err(AppError::tool_missing("emulator"));
     };
     if !avd_names(sdk).await.iter().any(|n| n == avd) {
-        return Err(AppError::new(
-            NOT_FOUND,
-            format!("AVD {avd}을(를) 찾을 수 없다"),
-        ));
+        return Err(
+            AppError::new(NOT_FOUND, format!("AVD {avd}을(를) 찾을 수 없다"))
+                .with_text("mobile.no-avd", [("name", avd.to_string())]),
+        );
     }
     let env = process::env().await;
     let running = running_devices(sdk).await.unwrap_or_default();
@@ -507,14 +507,12 @@ async fn boot_avd_within(
                 let _ = tokio::time::timeout(Duration::from_millis(500), drain).await;
             }
             let tail = tail.lock().unwrap().join("\n");
-            Err(AppError::new(
-                IO,
-                if tail.is_empty() {
-                    format!("에뮬레이터가 곧바로 끝났다 ({status})")
-                } else {
-                    tail
-                },
-            ))
+            Err(if tail.is_empty() {
+                AppError::new(IO, format!("에뮬레이터가 곧바로 끝났다 ({status})"))
+                    .with_text("mobile.emulator-exited", [("status", status.to_string())])
+            } else {
+                AppError::external(IO, tail)
+            })
         }
         // 깨끗이 끝났거나(런처가 넘긴 경우) 계속 돈다. 끝난 인스턴스는 더 우리 소유가 아니다.
         _ => Ok(()),

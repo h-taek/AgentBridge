@@ -97,7 +97,7 @@ export class ProfileSection {
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
         output.warn(`profilePanel: pin failed — ${msg}`);
-        void vscode.window.showWarningMessage(vscode.l10n.t('Ergane: Failed to update the document pin — {0}.', msg));
+        void vscode.window.showWarningMessage(vscode.l10n.t('Ergane: Couldn’t change the pin: {0}', msg));
       }
     }
     await this.sendData();
@@ -113,7 +113,7 @@ export class ProfileSection {
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       output.warn(`profilePanel: open doc failed — ${msg}`);
-      void vscode.window.showWarningMessage(vscode.l10n.t('Ergane: Failed to open the document — {0}.', msg));
+      void vscode.window.showWarningMessage(vscode.l10n.t('Ergane: Couldn’t open the document: {0}', msg));
     }
   }
 
@@ -132,11 +132,17 @@ export class ProfileSection {
       scopeGlobal: vscode.l10n.t('Global'),
       scopeProject: vscode.l10n.t('Project'),
       openFolder: vscode.l10n.t('Open folder'),
-      openFolderTitle: vscode.l10n.t('Open profile folder (edit .md manually)'),
-      profileDocs: vscode.l10n.t('Profile documents'),
-      noDocs: vscode.l10n.t('Memories the agents write show up here'),
+      openFolderTitle: vscode.l10n.t('Open memory folder'),
+      profileDocs: vscode.l10n.t('Memories'),
+      noDocs: vscode.l10n.t('Memories saved by agents appear here.'),
       pinnedGroup: vscode.l10n.t('Pinned'),
-      pinDoc: vscode.l10n.t('Pin to index'),
+      types: {
+        user: vscode.l10n.t('User'),
+        feedback: vscode.l10n.t('Feedback'),
+        project: vscode.l10n.t('Project'),
+        reference: vscode.l10n.t('Reference'),
+      },
+      pinDoc: vscode.l10n.t('Pin to session start'),
       unpinDoc: vscode.l10n.t('Unpin'),
       openDocTitle: vscode.l10n.t('Double-click to edit'),
     };
@@ -386,7 +392,7 @@ export class ProfileSection {
         // 호스트가 고정 → 유형 순으로 정렬해 보낸다. 고정된 기억은 유형 대신 '고정' 묶음 하나로 묶는다.
         docs.forEach((d) => {
           const key = d.pinned === true ? 'pinned:' : 'type:' + d.type;
-          if (!byCat[key]) { byCat[key] = []; groups.push({ label: d.pinned === true ? L.pinnedGroup : d.type, docs: byCat[key] }); }
+          if (!byCat[key]) { byCat[key] = []; groups.push({ label: d.pinned === true ? L.pinnedGroup : (Object.prototype.hasOwnProperty.call(L.types, d.type) ? L.types[d.type] : d.type), docs: byCat[key] }); }
           byCat[key].push(d);
         });
         groups.forEach((g) => {

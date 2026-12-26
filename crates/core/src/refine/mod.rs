@@ -19,7 +19,7 @@ use crate::core::{Core, NewNotice, NoticeTarget};
 use crate::harness::Harness;
 use crate::ir::{self, Body};
 use crate::models::{self, ListedModel, ModelScores};
-use crate::protocol::{ContextRefineResult, NoticeKind, RefineOutcome};
+use crate::protocol::{ContextRefineResult, NoticeKind, RefineOutcome, Text};
 use crate::registry::{BoxFuture, Registry};
 use crate::settings::{RefinePolicy, SettingsValues};
 use crate::types::ModelTier;
@@ -165,17 +165,21 @@ pub(crate) async fn dispatch(
             NoticeKind::RefineNoCandidate,
             None,
             "사용량 한도로 지금 요약할 수 있는 하니스가 없습니다.".into(),
+            Text::new("refine.no-candidate", []),
         );
         return (result(RefineOutcome::NoCandidate, None), None);
     }
 
-    let mut previous = None;
+    let mut previous: Option<(Harness, RefineOutcome)> = None;
     for harness in order {
         if let Some((failed, outcome)) = previous {
-            let tokens = if harness == Harness::Agy {
-                ""
+            let (code, tokens) = if harness == Harness::Agy {
+                ("refine.fallback", "")
             } else {
-                " 사용자 토큰을 소모할 수 있습니다."
+                (
+                    "refine.fallback-usage",
+                    " 사용자 토큰을 소모할 수 있습니다.",
+                )
             };
             notify(
                 req.core,
@@ -185,6 +189,14 @@ pub(crate) async fn dispatch(
                 format!(
                     "{failed} 요약 {}. {harness}로 다시 시도합니다.{tokens}",
                     reason(outcome)
+                ),
+                Text::new(
+                    code,
+                    [
+                        ("failed", failed.to_string()),
+                        ("harness", harness.to_string()),
+                        ("reason", reason_code(outcome).to_owned()),
+                    ],
                 ),
             );
         }
@@ -220,6 +232,13 @@ pub(crate) async fn dispatch(
         NoticeKind::RefineFailed,
         Some(harness),
         format!("{harness} 요약 {}.", reason(outcome)),
+        Text::new(
+            "refine.failed",
+            [
+                ("harness", harness.to_string()),
+                ("reason", reason_code(outcome).to_owned()),
+            ],
+        ),
     );
     (result(outcome, Some(harness)), None)
 }
@@ -238,12 +257,23 @@ fn reason(outcome: RefineOutcome) -> &'static str {
     }
 }
 
+fn reason_code(outcome: RefineOutcome) -> &'static str {
+    match outcome {
+        RefineOutcome::Quota => "@refine.reason.quota",
+        RefineOutcome::Empty => "@refine.reason.empty",
+        RefineOutcome::InvalidIr => "@refine.reason.invalid",
+        RefineOutcome::Unavailable => "@refine.reason.unavailable",
+        _ => "@refine.reason.failed",
+    }
+}
+
 pub(crate) fn notify(
     core: &Core,
     workspace: &str,
     kind: NoticeKind,
     harness: Option<Harness>,
     message: String,
+    text: Text,
 ) {
     core.notify(
         NoticeTarget::WorkspaceHosts(workspace.into()),
@@ -251,6 +281,7 @@ pub(crate) fn notify(
             kind,
             harness,
             message,
+            text,
             actions: vec![],
         },
     );

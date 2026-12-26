@@ -7,7 +7,7 @@ Use Ergane inside VS Code, Antigravity, or Cursor.
 | Location | Contents |
 |---|---|
 | Sessions | Session list and usage |
-| Context | Summary, turns, and long-term memory |
+| Context | Summary, conversations, and long-term memory |
 | Board | Character board, in the secondary side bar |
 
 Sessions open as editor tabs, so you can use the IDE's own split view.
@@ -22,13 +22,13 @@ Type `Ergane` in the Command Palette.
 
 | Command | Action |
 |---|---|
-| Ergane: New Model Session | Choose a harness and open a session |
-| Ergane: Select Session | Find and open a session |
-| Ergane: Refine Memory Now | Summarize the context now |
-| Ergane: Reset Memory | Reset the context. Long-term memory is kept |
-| Ergane: Open Board | Open the character board |
-| Ergane: Open HTML Viewer | Open the current HTML file in the viewer |
-| Ergane: Open Settings | Open `~/ergane/settings.json` |
+| Ergane: New session with harness | Choose a harness and open a session |
+| Ergane: Select session | Find and open a session |
+| Ergane: Summarize context now | Summarize the context now |
+| Ergane: Reset context | Reset the context. Long-term memory is kept |
+| Ergane: Open board | Open the character board |
+| Ergane: Open in HTML viewer | Open the current HTML file in the viewer |
+| Ergane: Open settings | Open `~/ergane/settings.json` |
 
 ## Extension settings
 

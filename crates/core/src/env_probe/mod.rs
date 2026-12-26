@@ -160,6 +160,7 @@ fn absolute_executable(text: &str) -> Option<PathBuf> {
 pub async fn command(harness: Harness) -> Result<Command, crate::error::CoreError> {
     let path = resolve(harness).await.ok_or_else(|| {
         crate::error::CoreError::not_found(format!("{harness} CLI를 찾을 수 없다"))
+            .with_text("cli.not-found", [("harness", harness.to_string())])
     })?;
     let mut command = Command::new(path);
     command.env_clear().envs(headless_env(shell_env().await));

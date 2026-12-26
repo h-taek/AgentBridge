@@ -231,7 +231,8 @@ fn harness_files(home: &HomeEnv, harness: Harness, id: &str) -> Result<Vec<PathB
                 "하니스 대화 파일을 지울 수 없다 — {}이 아닌 항목이다: {}",
                 if want_dir { "폴더" } else { "일반 파일" },
                 p.display()
-            )));
+            ))
+            .with_text("session.delete-failed", []));
         }
         found.push(p);
     }
@@ -365,7 +366,7 @@ fn valid_harness_id(harness: Harness, id: &str) -> bool {
 }
 
 fn busy_agy() -> CoreError {
-    CoreError::busy("이 대화를 agy가 다른 곳에서 쓰고 있다")
+    CoreError::busy("이 대화를 agy가 다른 곳에서 쓰고 있다").with_text("session.in-use", [])
 }
 
 // ─── 프로세스 ───
@@ -461,9 +462,10 @@ async fn run_command(
 ) -> Ran {
     let loc = locator(core);
     let Some(program) = loc.resolve(harness).await else {
-        return Ran::NotStarted(CoreError::failed(format!(
-            "{harness} 실행 파일을 찾지 못했다"
-        )));
+        return Ran::NotStarted(
+            CoreError::failed(format!("{harness} 실행 파일을 찾지 못했다"))
+                .with_text("cli.not-found", [("harness", harness.to_string())]),
+        );
     };
     let args: Vec<&str> = match harness {
         Harness::Codex => vec!["delete", "--force", id],
@@ -699,8 +701,9 @@ pub async fn delete_session(core: &Core, sid: &str) -> Result<SessionDeleteResul
             "세션 id 형식이 아니다: {sid:?}"
         )));
     }
-    let ws =
-        locate(core, sid)?.ok_or_else(|| CoreError::not_found(format!("세션이 없다: {sid}")))?;
+    let ws = locate(core, sid)?.ok_or_else(|| {
+        CoreError::not_found(format!("세션이 없다: {sid}")).with_text("session.not-found", [])
+    })?;
     let core2 = core.clone();
     let ws2 = ws.clone();
     // 훅을 막은 채(`hold`) 7단계까지 간다. 기록을 지우는 동안 늦은 훅이 지울 세션의 기록을 고치지 않게.
@@ -778,8 +781,10 @@ fn checked_files(home: &HomeEnv, t: &Target) -> Result<Vec<PathBuf>, CoreError> 
     }
     let root = h.global_dir(home);
     for f in &files {
-        check_inside(&root, f)
-            .map_err(|why| CoreError::failed(format!("하니스 대화 파일을 지울 수 없다 — {why}")))?;
+        check_inside(&root, f).map_err(|why| {
+            CoreError::failed(format!("하니스 대화 파일을 지울 수 없다 — {why}"))
+                .with_text("session.delete-failed", [])
+        })?;
     }
     Ok(files)
 }
@@ -794,7 +799,7 @@ async fn delete_in_lane(
     let home = core.home();
     let trash = p.trash_session_dir(sid);
     if trash.exists() {
-        return Err(CoreError::busy("이 세션은 지우는 중이다"));
+        return Err(CoreError::busy("이 세션은 지우는 중이다").with_text("session.deleting", []));
     }
     let running = is_running(core, sid);
     let agy_id =
@@ -891,12 +896,14 @@ async fn delete_in_lane(
                 "삭제 명령 뒤 대화가 남았는지 보지 못했다. 다음에 뜰 때 다시 본다 — {}",
                 e.message
             ))
+            .with_text("session.delete-incomplete", [])
         })?;
         if remains {
             restore_and_drop(&trash, &moves)?;
-            return Err(CoreError::failed(failure.unwrap_or_else(|| {
-                format!("{h} 삭제 명령 뒤에도 대화가 남아 있다")
-            })));
+            return Err(CoreError::failed(
+                failure.unwrap_or_else(|| format!("{h} 삭제 명령 뒤에도 대화가 남아 있다")),
+            )
+            .with_text("session.delete-failed", []));
         }
         crash(core, CrashPoint::AfterCommand)?;
     }
@@ -923,11 +930,13 @@ async fn delete_in_lane(
                     "삭제 요청 뒤 대화가 남았는지 보지 못했다. 다음에 뜰 때 다시 본다 — {}",
                     e.message
                 ))
+                .with_text("session.delete-incomplete", [])
             })?;
             if remains {
                 restore_and_drop(&trash, &moves)?;
                 return Err(failure.unwrap_or_else(|| {
                     CoreError::failed("opencode 삭제 요청 뒤에도 대화가 남아 있다")
+                        .with_text("session.delete-failed", [])
                 }));
             }
         }
@@ -976,7 +985,7 @@ async fn finish(core: &Core, ws: Option<&str>, sid: &str) -> Result<Vec<SubRecei
                                 "하니스 대화는 지웠고 서브 {s} 정리에서 멈췄다. 다음에 뜰 때 이어서 한다 — {}",
                                 e.message
                             ),
-                        )
+                        ).with_text("session.delete-incomplete", [])
                     })?;
                 // 받는 대로 core.log에 남긴다. 다음 서브에서 멈추면 모은 영수증은 버려지고, 정리된 서브는 다시 돌 때
                 // 대상에서 빠져 되살리기 SHA를 다시 얻을 길이 없다.
@@ -988,7 +997,8 @@ async fn finish(core: &Core, ws: Option<&str>, sid: &str) -> Result<Vec<SubRecei
                 Err(e) if e.kind() != IoKind::NotFound => {
                     return Err(CoreError::failed(format!(
                         "세션 폴더를 지우지 못했다. 다음에 뜰 때 이어서 한다 — {e}"
-                    )));
+                    ))
+                    .with_text("session.delete-incomplete", []));
                 }
                 _ => {}
             }
@@ -997,6 +1007,7 @@ async fn finish(core: &Core, ws: Option<&str>, sid: &str) -> Result<Vec<SubRecei
                     CoreError::failed(format!(
                         "세션 첨부 폴더를 지우지 못했다. 다음에 뜰 때 이어서 한다 — {e}"
                     ))
+                    .with_text("session.delete-incomplete", [])
                 })?;
             settle_cleanup_progress(core, ws, sid).await?;
             workspace_store::delete_session(core, ws, sid).await?;
@@ -1051,7 +1062,7 @@ async fn settle_cleanup_progress(core: &Core, ws: &str, sid: &str) -> Result<(),
                         "서브 {name}의 남은 정리 진행 기록을 처리하지 못해 기록을 지우지 않았다. 다음에 뜰 때 이어서 한다 — {}",
                         e.message
                     ),
-                )
+                ).with_text("session.delete-incomplete", [])
             })?;
     }
     Ok(())

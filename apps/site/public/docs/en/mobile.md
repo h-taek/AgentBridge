@@ -1,13 +1,13 @@
 # Mobile screens
 
-Show an iOS Simulator or Android emulator next to your session.
+Show an iOS Simulator or Android Emulator next to your session.
 
 ## Requirements
 
 | Device | Required software |
 |---|---|
 | iOS Simulator | Xcode |
-| Android emulator | Android SDK platform-tools |
+| Android Emulator | Android SDK platform-tools |
 
 ## Open a screen
 

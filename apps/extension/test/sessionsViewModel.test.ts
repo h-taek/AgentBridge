@@ -119,11 +119,11 @@ describe('views/sessionsViewModel', () => {
     const at = (ms: number) => timeAgo(new Date(NOW - ms).toISOString(), NOW);
 
     it('1분 미만은 just now다', () => assert.equal(at(30_000), 'just now'));
-    it('분 단위로 센다', () => assert.equal(at(5 * 60_000), '5m ago'));
-    it('60분부터 시간 단위다', () => assert.equal(at(60 * 60_000), '1h ago'));
-    it('24시간부터 날 단위다', () => assert.equal(at(24 * 3_600_000), '1d ago'));
+    it('분 단위로 센다', () => assert.equal(at(5 * 60_000), '5 min ago'));
+    it('60분부터 시간 단위다', () => assert.equal(at(60 * 60_000), '1 h ago'));
+    it('24시간부터 날 단위다', () => assert.equal(at(24 * 3_600_000), '1 d ago'));
     it('행에 실린다', () => {
-      assert.equal(build([meta({ sessionId: 'a' })])[0].timeAgo, '1m ago');
+      assert.equal(build([meta({ sessionId: 'a' })])[0].timeAgo, '1 min ago');
     });
   });
 });

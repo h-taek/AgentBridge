@@ -21,7 +21,7 @@ If no path appears, install the CLI or check `PATH` in your shell profile. **Set
 
 ## The summary does not update
 
-Check that Summary model is not **Off** in **Settings > Context**. Harnesses with no usage left are skipped until they reset. Recent conversations are saved even when summaries are paused.
+Check that Summary harness is not **Off** in **Settings > Context**. Harnesses with no usage left are skipped until they reset. Recent conversations are saved even when summaries are paused.
 
 ## Usage does not appear
 

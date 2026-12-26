@@ -133,6 +133,7 @@ export type { SettingsSetParams } from "./SettingsSetParams";
 export type { SettingsValues } from "./SettingsValues";
 export type { Snapshot } from "./Snapshot";
 export type { SubReceipt } from "./SubReceipt";
+export type { Text } from "./Text";
 export type { TurnRecord } from "./TurnRecord";
 export type { TurnToolCall } from "./TurnToolCall";
 export type { UsageGroup } from "./UsageGroup";

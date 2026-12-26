@@ -82,4 +82,22 @@ describe('notices', () => {
     expect(planNotice(notice('notice-1'), 2, seen, [])).not.toBeNull();
     expect(planNotice(notice('notice-2'), 2, seen, ['codex-hooks-trust'])).toBeNull();
   });
+
+  // 잡는 결함: 영어 화면의 알림에 core의 국문이 그대로 뜨거나, 실패 이유 자리에 문구 이름(@…)이 뜬다.
+  it('says a core notice, its reason and its buttons in the display language', () => {
+    const plan = planNotice(
+      {
+        ...notice('notice-3'),
+        kind: 'hook-failed',
+        message: 'codex 훅 설치에 실패했다: 깨진 설정의 백업이 있다',
+        text: { code: 'hook.install-failed', args: { harness: 'codex', reason: '@hook.backup-exists', path: '/h/a.bak' } },
+        actions: [{ id: 'reinstall', label: '다시 설치' }],
+      },
+      1,
+      new NoticeSeen(),
+      [],
+    );
+    expect(plan?.message).toBe('Couldn’t install the Codex hook: A backup of the damaged settings file already exists: /h/a.bak');
+    expect(plan?.actions).toEqual([{ id: 'reinstall', label: 'Reinstall' }]);
+  });
 });

@@ -4,6 +4,7 @@
 // 웹뷰는 받은 것을 그리기만 한다.
 
 import { isAbsolute, relative, resolve, sep } from 'path';
+import { sentence } from '../core/language';
 import type { HookIssue, IrSnapshotEntry } from '@ergane/ui/protocol';
 
 export interface MemorySource {
@@ -80,5 +81,5 @@ export function toArchiveCard(s: IrSnapshotEntry): ArchiveCard {
 
 // Context 패널의 '훅 꺼짐' 줄. 웹뷰는 하니스를 model 필드로 읽는다.
 export function toHookBadgeItems(hooks: readonly HookIssue[]): Array<{ model: HookIssue['harness']; reason: string }> {
-  return hooks.map((h) => ({ model: h.harness, reason: h.reason }));
+  return hooks.map((h) => ({ model: h.harness, reason: sentence(h.text) ?? h.reason }));
 }

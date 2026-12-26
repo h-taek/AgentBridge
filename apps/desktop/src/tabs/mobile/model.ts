@@ -1,5 +1,6 @@
 // 모바일 탭의 계산(spec/02 6.3절, 목업 10 모바일). DOM·Solid 없이 두어 시험한다.
 // 탭 하나는 워크스페이스 하나의 모바일 화면이다. 탭 id를 경로로 정해 워크스페이스마다 한 탭만 생기고, 고른 기기는 탭 상태에 저장한다.
+import type { Text } from '@ergane/ui/messages';
 import type { MenuItem } from '../../overlays';
 import type { Tab } from '../../state/model';
 
@@ -78,6 +79,7 @@ export interface StreamStatus {
   state: 'connecting' | 'downloading' | 'ended' | 'error';
   kind?: string;
   message?: string;
+  text?: Text;
 }
 
 /** `[태그][내용]` 메시지를 가른다. 빈 메시지는 `null`이다. */

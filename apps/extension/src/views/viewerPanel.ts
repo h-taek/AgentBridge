@@ -233,7 +233,7 @@ class Viewer {
     this.post({ t: 'ack' });
     output.log(`viewer: origin=${origin} uri=${this.uri.fsPath}`);
     if (!origin || origin === 'null') {
-      this.setState('serverError', vscode.l10n.t('Could not read the webview origin.'));
+      this.setState('serverError', vscode.l10n.t('Couldn’t determine the webview origin.'));
       return;
     }
 
@@ -246,7 +246,7 @@ class Viewer {
     if (!target) {
       this.setState(
         'serverError',
-        vscode.l10n.t('The viewer serves files inside the workspace folder only.'),
+        vscode.l10n.t('Only files inside the project folder can be opened.'),
       );
       return;
     }
@@ -259,7 +259,7 @@ class Viewer {
     } catch (err) {
       // 화면에는 한 줄만 띄우고 원인은 출력 채널에 남긴다.
       output.error(`viewer: 뷰어 열기 실패 — ${String(err)}`);
-      this.setState('serverError', vscode.l10n.t('Failed to start viewer server'));
+      this.setState('serverError', vscode.l10n.t('Couldn’t start the viewer server.'));
       return;
     }
     if (this.disposed) {
@@ -367,7 +367,7 @@ class Viewer {
       case 'blocked':
         // 보는 페이지의 링크·양식이 이 뷰어 서버 밖으로 가려 해서 짚기 스크립트가 막았다. 말없이 막으면 눌러도 아무 일이 없는 것으로 보인다.
         void vscode.window.showWarningMessage(
-          vscode.l10n.t('Navigation away from the viewer was blocked: {0}', String(msg.url ?? '').slice(0, 120)),
+          vscode.l10n.t('Blocked navigation outside the viewer: {0}', String(msg.url ?? '').slice(0, 120)),
         );
         return;
       case 'send':
@@ -465,7 +465,7 @@ class Viewer {
     }
     const session = this.sessions.find((s) => s.sessionId === sessionId);
     if (!session || !session.alive) {
-      this.post({ t: 'sent', req, ok: false, error: vscode.l10n.t('Session is not running') });
+      this.post({ t: 'sent', req, ok: false, error: vscode.l10n.t('The session isn’t running.') });
       return;
     }
     // 문서 경로는 고른 세션의 작업 디렉터리 기준이다. 세션마다 답이 다를 수 있어 고른 뒤에 센다.
@@ -481,7 +481,7 @@ class Viewer {
     this.post(
       ok
         ? { t: 'sent', req, ok: true }
-        : { t: 'sent', req, ok: false, error: vscode.l10n.t('Could not send to that session') },
+        : { t: 'sent', req, ok: false, error: vscode.l10n.t('Couldn’t send to the session.') },
     );
   }
 
@@ -527,9 +527,9 @@ export function buildViewerHtml(
   const text = {
     agent: vscode.l10n.t('Agent mode'),
     noSession: vscode.l10n.t('No running sessions'),
-    noSessionHere: vscode.l10n.t('No running sessions in current folder'),
-    pick: vscode.l10n.t('Select session'),
-    note: vscode.l10n.t('Describe changes'),
+    noSessionHere: vscode.l10n.t('No running sessions in this folder'),
+    pick: vscode.l10n.t('Select a session'),
+    note: vscode.l10n.t('Describe the change'),
     info: vscode.l10n.t('Element info'),
     send: vscode.l10n.t('Send'),
     fresh: vscode.l10n.t('New version available'),
@@ -539,13 +539,14 @@ export function buildViewerHtml(
     close: vscode.l10n.t('Close'),
     line: vscode.l10n.t('Line'),
     ancestor: vscode.l10n.t('(ancestor)'),
-    noBridge: vscode.l10n.t('The viewer could not reach the extension.'),
+    noBridge: vscode.l10n.t('Couldn’t connect the viewer to the extension.'),
     back: vscode.l10n.t('Back'),
     fwd: vscode.l10n.t('Forward'),
     reload: vscode.l10n.t('Reload'),
     zoomOut: vscode.l10n.t('Zoom out'),
     zoomIn: vscode.l10n.t('Zoom in'),
-    zoom: vscode.l10n.t('Zoom: click to enter'),
+    zoom: vscode.l10n.t('Enter zoom level'),
+    preview: vscode.l10n.t('Preview'),
   };
   return /*html*/ `<!DOCTYPE html>
 <html lang="en">
@@ -709,7 +710,7 @@ export function buildViewerHtml(
 </head>
 <body>
 <div id="stage">
-  ${port ? `<iframe id="frame" src="${src}" title="preview"></iframe>` : ''}
+  ${port ? `<iframe id="frame" src="${src}" title="${escapeHtml(text.preview)}"></iframe>` : ''}
 
   <div id="state">
     <img src="${assets.brand}" alt=""/>

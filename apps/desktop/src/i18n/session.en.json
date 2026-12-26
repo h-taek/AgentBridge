@@ -1,16 +1,16 @@
 {
-  "exited": "[Ergane] Process exited (code={0}). Close this tab when ready.",
-  "ended": "[Ergane] Session ended. Click or press a key to resume.",
-  "createFailed": "Failed to start the session: {0}. Your first message is back in New Session.",
-  "openFailed": "[Ergane] Could not open the session: {0}. Retrying.",
-  "close.title": "\"{0}\" is still working. Close it anyway?",
-  "close.body": "Closing ends the session and the turn in progress is lost.",
+  "exited": "[Ergane] Process exited with code {0}. You can close this tab.",
+  "ended": "[Ergane] Session ended. Click or press any key to resume.",
+  "createFailed": "Couldn’t start the session: {0}. Your prompt was restored on the new session screen.",
+  "openFailed": "[Ergane] Couldn’t open the session: {0}. Retrying.",
+  "close.title": "\"{0}\" is still working. Close it?",
+  "close.body": "Closing ends the session and stops the work in progress.",
   "remoteClose.title": "End session \"{0}\"?",
   "remoteClose.titleMany": "End {0} remote sessions?",
-  "remoteClose.body": "If you only close the view, the session keeps running on {0}.",
-  "remoteClose.end": "End Session",
-  "remoteClose.keep": "Close View Only",
-  "remoteClose.failed": "Could not end the session: {0}",
-  "drop.failed": "Could not attach \"{0}\": {1}",
-  "drop.noWorkspace": "The project of this tab was not found"
+  "remoteClose.body": "If you close only the view, the session keeps running on {0}.",
+  "remoteClose.end": "End session",
+  "remoteClose.keep": "Close view only",
+  "remoteClose.failed": "Couldn’t end the session: {0}",
+  "drop.failed": "Couldn’t attach \"{0}\": {1}",
+  "drop.noWorkspace": "Couldn’t find this tab’s project."
 }

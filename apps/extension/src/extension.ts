@@ -3,14 +3,16 @@ import * as vscode from 'vscode';
 import { homedir } from 'os';
 import { join } from 'path';
 import type { App } from '@ergane/ui/protocol';
-import { CoreClient } from './core/coreClient';
+import { CoreClient, setErrorSentence } from './core/coreClient';
 import { createCoreApi } from './core/coreApi';
 import { coreLocation, readVersion, selfInstall, spawnServe } from './core/coreInstall';
+import { errorSentence, sentence } from './core/language';
 import * as output from './log/output';
 import { markShuttingDown, registerSessionTabs } from './views/chatPanel';
 import { registerSidebar } from './views/sidebar';
 
 export function activate(context: vscode.ExtensionContext): void {
+  setErrorSentence(errorSentence);
   // 개발 창(F5)은 개발 core(~/ergane/dev)에 붙는다(spec/03 4절). ERGANE_DEV_HOME이 있으면 그 HOME에서 띄운다
   // (.vscode/launch.json — 실제 하니스 설정과 떨어진 격리 HOME).
   const dev = context.extensionMode === vscode.ExtensionMode.Development;
@@ -26,9 +28,9 @@ export function activate(context: vscode.ExtensionContext): void {
     install: () => (dev ? Promise.resolve('unchanged') : selfInstall(loc.bundledExe, env)),
     spawnServe: () => spawnServe(dev ? loc.bundledExe : loc.installedExe, dev, env),
     confirmReplace: async (running) => {
-      const replace = vscode.l10n.t('Switch to New Core');
+      const replace = vscode.l10n.t('Switch to new version');
       const answer = await vscode.window.showWarningMessage(
-        vscode.l10n.t('Ergane: Switching to the new version will end {0} running session(s).', running),
+        vscode.l10n.t('Ergane: Switch to the new version? Running sessions that will end: {0}', running),
         { modal: true },
         replace,
       );
@@ -36,16 +38,17 @@ export function activate(context: vscode.ExtensionContext): void {
     },
     updateNeeded: () => {
       void vscode.window.showWarningMessage(
-        vscode.l10n.t('Ergane: A newer Ergane core is in use. Update this extension.'),
+        vscode.l10n.t('Ergane: A newer version of Ergane core is running. Update this extension.'),
       );
     },
     oldWindows: () => {
       void vscode.window.showWarningMessage(
-        vscode.l10n.t('Ergane: AgentBridge is still running. Update or uninstall the AgentBridge extension, then reload every window. Ergane will move your data and start.'),
+        vscode.l10n.t('Ergane: AgentBridge is still running. Update or uninstall the AgentBridge extension, then reload every open IDE window. Your data will be moved automatically.'),
       );
     },
     failed: (e) => {
-      void vscode.window.showErrorMessage(vscode.l10n.t('Ergane: Could not connect to the core: {0}', e.message));
+      output.error(e.message);
+      void vscode.window.showErrorMessage(`Ergane: ${sentence({ code: 'core.start-failed', args: {} })}`);
     },
     log: (line) => output.log(line),
   });
@@ -57,7 +60,7 @@ export function activate(context: vscode.ExtensionContext): void {
     (e: Error) => {
       output.error(e.message);
       void vscode.window.showErrorMessage(
-        vscode.l10n.t('Ergane: Could not read the bundled core executable: {0}', e.message),
+        `Ergane: ${sentence({ code: 'core.start-failed', args: {} })}`,
       );
     },
   );

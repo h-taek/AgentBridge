@@ -1,9 +1,9 @@
 {
   "tab.title": "Monitor",
-  "cmd.open": "Open Monitor",
-  "cmd.open.desc": "Opens this project's Monitor tab",
+  "cmd.open": "Open monitor tab",
+  "cmd.open.desc": "Open the monitor tab for the current project",
   "empty": "No monitor items",
-  "loadFailed": "Could not load monitor items: {0}",
+  "loadFailed": "Couldn’t load monitor items: {0}",
   "time.now": "just now",
   "time.minutes": "{0} min ago",
   "time.hours": "{0} h ago",

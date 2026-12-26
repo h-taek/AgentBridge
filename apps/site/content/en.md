@@ -6,8 +6,8 @@ Ergane is a macOS app that runs Claude Code, Codex, and Antigravity in one place
 ## What you can do
 
 - **Run agents side by side.** Ergane runs the CLIs already installed on your Mac, so your slash commands, approvals, and subscriptions work as they always do.
-- **Switch agents without starting over.** Every agent can read the project's conversations and summary. [Working context](#/context)
-- **Say it once.** Save rules and preferences to memory and every agent can read them. [Long-term memory](#/memory)
+- **Share context across agents.** Every agent can read the project's conversations and summary. [Working context](#/context)
+- **Save rules to shared memory.** Save rules and preferences to memory and every agent can read them. [Long-term memory](#/memory)
 - **Let agents delegate.** An agent can start other agents, review their work, and merge it. [Subagents](#/subagents)
 - **Keep your tools close.** Open files, Git, GitHub, a browser, mobile screens, and monitors next to your session.
 
@@ -95,7 +95,7 @@ Pick up where Claude left off.
 
 The agent reads the project summary and recent conversation, then continues. You do not need to paste anything.
 
-## 3. Teach it how you work
+## 3. Save a memory
 
 ```
 Always check with me before you commit. Remember that.
@@ -103,7 +103,7 @@ Always check with me before you commit. Remember that.
 
 The agent saves this to memory. From the next session on, the other agents read it too. Open **Memory** in the left panel to see what is saved.
 
-## 4. Get a second opinion
+## 4. Start a subagent
 
 ```
 Have Codex review the current changes.
@@ -122,7 +122,7 @@ A session is one conversation with a harness. Each session has its own tab, and 
 
 ## Open a new session
 
-Press [[⌘]][[N]] or select **New Session** in the left panel.
+Press [[⌘]][[N]] or select **New session** in the left panel.
 
 | Option | Description |
 |---|---|
@@ -153,13 +153,13 @@ Select a closed session in the left panel. Ergane uses the CLI's own resume feat
 
 ## Rename a session
 
-Right-click a session and select **Rename Session**. The name stored in the CLI changes too.
+Right-click a session and select **Rename**. The name stored in the CLI changes too.
 
 ## Close and delete
 
 Closing a tab ends the session but keeps its history. If the same session is open in several windows, it ends when you close its tab in the last one. Ergane asks for confirmation before it closes a session that is still working.
 
-To remove a session completely, right-click it and select **Delete Session**.
+To remove a session completely, right-click it and select **Delete session**.
 
 > warn: Deleting a session also deletes the conversation stored in the CLI, its subagents, isolated worktrees, and attachments. This cannot be undone. Conversations already saved to the project context remain.
 
@@ -181,13 +181,13 @@ Press [[⌘]][[B]] to show or hide the left panel.
 
 ## Open a project
 
-Select **+** next to **Projects** in the left panel and choose **Open Folder**, or drag a folder into the window.
+Select **+** next to **Projects** in the left panel and choose **Open folder**, or drag a folder into the window.
 
 A project stays in the left panel after you close its tab. If you move or rename the folder on the same disk, its sessions and context move with it.
 
 ## Split a tab
 
-Drag a tab to the right or bottom edge of the tab area. A gray area shows where it will go. You can also right-click a tab and select **Split Right** or **Split Down**.
+Drag a tab to the right or bottom edge of the tab area. A gray area shows where it will go. You can also right-click a tab and select **Split right** or **Split down**.
 
 Press [[⌘]][[\]] to split the current tab to the right. Drag the divider to resize.
 
@@ -256,7 +256,7 @@ Attach images and files to a session, and reuse them from the library.
 
 ## Library
 
-**Library** in the left panel shows attachments from every project. Select **Insert into Session Input** in a card's menu to attach it again.
+**Library** in the left panel shows attachments from every project. Select **Add to session input** in a card's menu to attach it again.
 
 Attachments are stored in `~/ergane/attachments` and deleted automatically after 30 days.
 
@@ -290,18 +290,18 @@ Select **Context** in the left panel.
 | Tab | Contents |
 |---|---|
 | Summary | The current summary |
-| Turns | Conversations not summarized yet |
+| Conversations | Conversations not summarized yet |
 | Snapshots | Previous summaries. Keeps 15 by default |
 
 ## Summary settings
 
 Ergane summarizes automatically once 6 new turns accumulate, or 4 if they are long. To run it now, select the Summarize now icon at the top right of the Context screen.
 
-Choose which harness writes summaries in **Settings > Context > Summary model**.
+Choose which harness writes summaries in **Settings > Context > Summary harness**.
 
 | Value | Behavior |
 |---|---|
-| Harness in use (default) | Uses the harness of the current session |
+| Current session’s harness (default) | Uses the harness of the current session |
 | Priority | Tries harnesses in your order and moves on if one is unavailable |
 | Fixed | Always uses the same harness |
 | Off | Does not summarize. Conversations are still saved |
@@ -500,8 +500,8 @@ If an agent changes the same file before your changes are saved, autosave stops 
 | Choice | Result |
 |---|---|
 | Compare | See the differences |
-| Use Disk Version | Use the agent's changes |
-| Keep Mine | Save your version |
+| Use disk version | Use the agent's changes |
+| Keep mine | Save your version |
 
 > note: Language servers and debuggers are not supported.
 
@@ -524,7 +524,7 @@ Review and commit changes. Leave a note on a diff and send it to a session to re
 
 1. Select **Git** in the right panel.
 2. Select **+** next to a file to stage it.
-3. Enter a commit message and select **Commit**. Use the arrow next to it to choose **Commit & Push** or **Commit & Sync**.
+3. Enter a commit message and select **Commit**. Use the arrow next to it to choose **Commit & push** or **Commit & sync**.
 
 Select the button next to the message box to ask the current session's agent for a commit message.
 
@@ -567,13 +567,13 @@ Select **GitHub** in the right panel. Pull requests are grouped into those waiti
 | Checkout | Switch to the pull request branch |
 | Comment | Add a comment |
 | Review | Comment, approve, or request changes |
-| Merge Pull Request | Merge after confirmation, using the repository's default merge method |
+| Merge pull request | Merge after confirmation, using the repository's default merge method |
 
 You cannot merge while checks are failing or there are conflicts.
 
 ## Start from an issue
 
-Under **Issues**, hover over an issue and select the start icon (Start Working on Issue). The new session screen opens with the issue number, title, and description filled in.
+Under **Issues**, hover over an issue and select the start icon (Start working on issue). The new session screen opens with the issue number, title, and description filled in.
 
 === browser | Developer tools | Browser
 Open web pages in the app, show agents what to change, or let them check the page themselves.
@@ -586,7 +586,7 @@ Select **+** in the tab bar, choose **Browser**, and enter an address. You can a
 
 Open the more (⋯) menu and choose a mobile or tablet size under **Viewport**.
 
-## Click an element to give instructions
+## Click to request changes
 
 1. Select the target icon to the right of the address bar.
 2. Click the element you want to change.
@@ -611,7 +611,7 @@ The agent opens tabs, reads pages, clicks, and types. It does not take over your
 You can open HTML reports and mockups made by an agent the same way, and click elements to request changes. In VS Code, open an HTML file and select the viewer button at the top right of the editor.
 
 === mobile | Developer tools | Mobile screens
-Show an iOS Simulator or Android emulator next to your session.
+Show an iOS Simulator or Android Emulator next to your session.
 
 @demo CARDS 5
 
@@ -620,7 +620,7 @@ Show an iOS Simulator or Android emulator next to your session.
 | Device | Required software |
 |---|---|
 | iOS Simulator | Xcode |
-| Android emulator | Android SDK platform-tools |
+| Android Emulator | Android SDK platform-tools |
 
 ## Open a screen
 
@@ -666,8 +666,8 @@ Connect over SSH to Ergane on another Mac and work with its projects from your M
 
 ## Connect
 
-1. Select **+** next to **Projects** in the left panel and choose **Open on SSH Host**.
-2. Choose a host. The list comes from `~/.ssh/config`. Select **Add Host** to add a new one.
+1. Select **+** next to **Projects** in the left panel and choose **Open on SSH host**.
+2. Choose a host. The list comes from `~/.ssh/config`. Select **Add host** to add a new one.
 3. Choose a folder to open.
 
 Remote projects appear in the left panel with a monitor icon.
@@ -686,11 +686,11 @@ Ergane reconnects automatically. Remote sessions keep running in the meantime.
 
 ## Close a remote session tab
 
-When you close a remote session's tab, choose **Close View Only** to leave it running on the remote Mac or **End Session** to stop it.
+When you close a remote session's tab, choose **Close view only** to leave it running on the remote Mac or **End session** to stop it.
 
 ## Manage hosts
 
-Disconnect or remove hosts in **Settings > Remote Hosts**. Sessions and history on the remote Mac are not deleted.
+Disconnect or remove hosts in **Settings > Remote hosts**. Sessions and history on the remote Mac are not deleted.
 
 === vscode | Reference | VS Code extension
 Use Ergane inside VS Code, Antigravity, or Cursor.
@@ -700,7 +700,7 @@ Use Ergane inside VS Code, Antigravity, or Cursor.
 | Location | Contents |
 |---|---|
 | Sessions | Session list and usage |
-| Context | Summary, turns, and long-term memory |
+| Context | Summary, conversations, and long-term memory |
 | Board | Character board, in the secondary side bar |
 
 Sessions open as editor tabs, so you can use the IDE's own split view.
@@ -715,13 +715,13 @@ Type `Ergane` in the Command Palette.
 
 | Command | Action |
 |---|---|
-| Ergane: New Model Session | Choose a harness and open a session |
-| Ergane: Select Session | Find and open a session |
-| Ergane: Refine Memory Now | Summarize the context now |
-| Ergane: Reset Memory | Reset the context. Long-term memory is kept |
-| Ergane: Open Board | Open the character board |
-| Ergane: Open HTML Viewer | Open the current HTML file in the viewer |
-| Ergane: Open Settings | Open `~/ergane/settings.json` |
+| Ergane: New session with harness | Choose a harness and open a session |
+| Ergane: Select session | Find and open a session |
+| Ergane: Summarize context now | Summarize the context now |
+| Ergane: Reset context | Reset the context. Long-term memory is kept |
+| Ergane: Open board | Open the character board |
+| Ergane: Open in HTML viewer | Open the current HTML file in the viewer |
+| Ergane: Open settings | Open `~/ergane/settings.json` |
 
 ## Extension settings
 
@@ -762,11 +762,11 @@ Set a tier for each model. [Orchestration](#/orchestration) uses tiers to choose
 
 | Setting | Key | Default |
 |---|---|---|
-| Summary model | `refine.policy` | `active` |
+| Summary harness | `refine.policy` | `active` |
 | Priority | `refine.priorityOrder` | `agy`, `codex`, `claude` |
 | Fixed harness | `refine.fixedCli` | `agy` |
-| Snapshots kept | `memory.maxArchiveSnapshots` | `15` (5 to 100) |
-| Assistant response detail | `turns.assistantDetail` | `compact` (5,000 characters) |
+| Snapshots to keep | `memory.maxArchiveSnapshots` | `15` (5 to 100) |
+| Saved response length | `turns.assistantDetail` | `compact` (5,000 characters) |
 
 ## Usage
 
@@ -949,7 +949,7 @@ If no path appears, install the CLI or check `PATH` in your shell profile. **Set
 
 ## The summary does not update
 
-Check that Summary model is not **Off** in **Settings > Context**. Harnesses with no usage left are skipped until they reset. Recent conversations are saved even when summaries are paused.
+Check that Summary harness is not **Off** in **Settings > Context**. Harnesses with no usage left are skipped until they reset. Recent conversations are saved even when summaries are paused.
 
 ## Usage does not appear
 

@@ -155,19 +155,21 @@ async fn open(
     if !root_in.is_absolute() {
         return Err(CoreError::invalid("root는 절대 경로여야 한다"));
     }
-    let real_root =
-        std::fs::canonicalize(&root_in).map_err(|_| CoreError::invalid("root 폴더가 없다"))?;
+    let real_root = std::fs::canonicalize(&root_in)
+        .map_err(|_| CoreError::invalid("root 폴더가 없다").with_text("fs.no-folder", []))?;
     let file_in = PathBuf::from(&p.file);
     let file_abs = if file_in.is_absolute() {
         file_in
     } else {
         real_root.join(file_in)
     };
-    let real_file =
-        std::fs::canonicalize(&file_abs).map_err(|_| CoreError::not_found("파일이 없다"))?;
+    let real_file = std::fs::canonicalize(&file_abs)
+        .map_err(|_| CoreError::not_found("파일이 없다").with_text("viewer.not-found", []))?;
     let rel = real_file
         .strip_prefix(&real_root)
-        .map_err(|_| CoreError::invalid("뷰어는 루트 폴더 안의 파일만 연다"))?
+        .map_err(|_| {
+            CoreError::invalid("뷰어는 루트 폴더 안의 파일만 연다").with_text("viewer.outside", [])
+        })?
         .to_path_buf();
     if !real_file.is_file() {
         return Err(CoreError::invalid("파일이 아니다"));
@@ -175,7 +177,10 @@ async fn open(
 
     let server = serve::start(real_root.clone(), p.webview_origin.clone())
         .await
-        .map_err(|e| CoreError::failed(format!("뷰어 서버를 띄우지 못했다: {e}")))?;
+        .map_err(|e| {
+            CoreError::failed(format!("뷰어 서버를 띄우지 못했다: {e}"))
+                .with_text("viewer.start-failed", [("detail", e.to_string())])
+        })?;
     let url = format!(
         "{}/{}",
         server.origin,

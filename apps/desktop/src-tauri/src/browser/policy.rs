@@ -54,21 +54,25 @@ impl Bounds {
 
 /// 주소 칸에서 온 주소. 웹 페이지(`http`·`https`)만 연다.
 pub fn parse_web_url(text: &str) -> AppResult<Url> {
-    let url =
-        Url::parse(text).map_err(|e| AppError::invalid(format!("주소를 읽지 못했다: {e}")))?;
+    let url = Url::parse(text).map_err(|e| {
+        AppError::invalid(format!("주소를 읽지 못했다: {e}")).with_text("browser.bad-address", [])
+    })?;
     match url.scheme() {
         "http" | "https" => Ok(url),
-        other => Err(AppError::invalid(format!("{other}: 주소는 열 수 없다"))),
+        other => Err(AppError::invalid(format!("{other}: 주소는 열 수 없다"))
+            .with_text("browser.bad-address", [])),
     }
 }
 
 /// 문서 안 링크에서 온 주소 중 시스템이 열 것: 웹 페이지(`http`·`https`)와 메일(`mailto`)만이다. `file:`·`javascript:` 등은 거절한다.
 pub fn parse_external_url(text: &str) -> AppResult<Url> {
-    let url =
-        Url::parse(text).map_err(|e| AppError::invalid(format!("주소를 읽지 못했다: {e}")))?;
+    let url = Url::parse(text).map_err(|e| {
+        AppError::invalid(format!("주소를 읽지 못했다: {e}")).with_text("browser.bad-address", [])
+    })?;
     match url.scheme() {
         "http" | "https" | "mailto" => Ok(url),
-        other => Err(AppError::invalid(format!("{other}: 주소는 열 수 없다"))),
+        other => Err(AppError::invalid(format!("{other}: 주소는 열 수 없다"))
+            .with_text("browser.bad-address", [])),
     }
 }
 

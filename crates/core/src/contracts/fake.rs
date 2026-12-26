@@ -279,6 +279,8 @@ impl SubagentOps for FakeSubagentOps {
                 isolated: false,
                 ok: true,
                 text: format!("{session_id}을 정리했다."),
+                branch: None,
+                sha: None,
             })
         })
     }

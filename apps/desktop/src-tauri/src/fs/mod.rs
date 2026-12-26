@@ -295,7 +295,7 @@ async fn blocking<T: Send + 'static>(
 ) -> AppResult<T> {
     tauri::async_runtime::spawn_blocking(f)
         .await
-        .map_err(|e| AppError::new(IO, e.to_string()))?
+        .map_err(|e| AppError::external(IO, e.to_string()))?
 }
 
 async fn fs_list(fs: &Fs, dir: PathBuf) -> AppResult<Vec<Entry>> {

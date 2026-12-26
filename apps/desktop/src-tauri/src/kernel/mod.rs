@@ -200,7 +200,10 @@ async fn connect<S: Socket>(socket: &mut S, port: u16) -> AppResult<()> {
     socket
         .connect(&format!("tcp://127.0.0.1:{port}"))
         .await
-        .map_err(|e| fail(format!("커널에 붙지 못했다: {e}")))
+        .map_err(|e| {
+            fail(format!("커널에 붙지 못했다: {e}"))
+                .with_text("kernel.send-failed", [("detail", e.to_string())])
+        })
 }
 
 fn options() -> SocketOptions {
@@ -247,7 +250,10 @@ async fn launch(k: &Arc<Kernel>) -> AppResult<Live> {
         .stderr(Stdio::piped())
         .kill_on_drop(false)
         .spawn()
-        .map_err(|e| fail(format!("커널을 띄우지 못했다: {e}")))?;
+        .map_err(|e| {
+            fail(format!("커널을 띄우지 못했다: {e}"))
+                .with_text("kernel.start-failed", [("detail", e.to_string())])
+        })?;
     let pid = child.id().unwrap_or(0);
     k.pid.store(pid, Ordering::SeqCst);
     let generation = k.generation.fetch_add(1, Ordering::SeqCst) + 1;
@@ -292,6 +298,7 @@ async fn launch(k: &Arc<Kernel>) -> AppResult<Live> {
             "커널이 시작하다 끝났다(종료 코드 {}): {tail}",
             code.unwrap_or(-1)
         ))
+        .with_text("kernel.start-failed", [("detail", tail.to_string())])
     };
 
     let key_bytes = key.into_bytes();
@@ -301,10 +308,10 @@ async fn launch(k: &Arc<Kernel>) -> AppResult<Live> {
     let mut control = DealerSocket::with_options(options());
     let connected = async {
         connect(&mut iopub, ports[1]).await?;
-        iopub
-            .subscribe("")
-            .await
-            .map_err(|e| fail(format!("iopub 구독 실패: {e}")))?;
+        iopub.subscribe("").await.map_err(|e| {
+            fail(format!("iopub 구독 실패: {e}"))
+                .with_text("kernel.send-failed", [("detail", e.to_string())])
+        })?;
         connect(&mut shell, ports[0]).await?;
         connect(&mut control, ports[3]).await
     };
@@ -330,10 +337,10 @@ async fn launch(k: &Arc<Kernel>) -> AppResult<Live> {
                 &json!({}),
                 &now_iso(),
             );
-            shell_tx
-                .send(to_zmq(frames)?)
-                .await
-                .map_err(|e| fail(format!("커널에 보내지 못했다: {e}")))?;
+            shell_tx.send(to_zmq(frames)?).await.map_err(|e| {
+                fail(format!("커널에 보내지 못했다: {e}"))
+                    .with_text("kernel.send-failed", [("detail", e.to_string())])
+            })?;
             let wait = async {
                 loop {
                     let Ok(m) = iopub.recv().await else {
@@ -353,7 +360,7 @@ async fn launch(k: &Arc<Kernel>) -> AppResult<Live> {
     };
     tokio::select! {
         r = tokio::time::timeout(READY_LIMIT, ready) => {
-            r.map_err(|_| fail("커널이 시한 안에 준비되지 않았다"))??;
+            r.map_err(|_| fail("커널이 시한 안에 준비되지 않았다").with_text("kernel.not-ready", []))??;
         }
         code = exited_rx.wait_for(Option::is_some) => {
             let code = code.ok().and_then(|c| *c);
@@ -429,12 +436,9 @@ impl Kernels {
     }
 
     fn get(&self, id: &str) -> AppResult<Arc<Kernel>> {
-        self.all
-            .lock()
-            .unwrap()
-            .get(id)
-            .cloned()
-            .ok_or_else(|| AppError::new(NOT_FOUND, format!("커널이 없다: {id}")))
+        self.all.lock().unwrap().get(id).cloned().ok_or_else(|| {
+            AppError::new(NOT_FOUND, format!("커널이 없다: {id}")).with_text("kernel.off", [])
+        })
     }
 
     /// 앱이 끝날 때: 모든 커널 프로세스 묶음을 죽인다(기다리지 않는다).
@@ -513,7 +517,7 @@ async fn kernel_execute(kernels: &Kernels, id: String, code: String) -> AppResul
     let mut live = k.live.lock().await;
     let live = live
         .as_mut()
-        .ok_or_else(|| AppError::new(NOT_FOUND, "커널이 꺼져 있다"))?;
+        .ok_or_else(|| AppError::new(NOT_FOUND, "커널이 꺼져 있다").with_text("kernel.off", []))?;
     let msg_id = random_hex(8);
     let content = json!({
         "code": code, "silent": false, "store_history": true, "user_expressions": {},
@@ -527,10 +531,10 @@ async fn kernel_execute(kernels: &Kernels, id: String, code: String) -> AppResul
         &content,
         &now_iso(),
     );
-    live.shell
-        .send(to_zmq(frames)?)
-        .await
-        .map_err(|e| fail(format!("커널에 보내지 못했다: {e}")))?;
+    live.shell.send(to_zmq(frames)?).await.map_err(|e| {
+        fail(format!("커널에 보내지 못했다: {e}"))
+            .with_text("kernel.send-failed", [("detail", e.to_string())])
+    })?;
     Ok(msg_id)
 }
 

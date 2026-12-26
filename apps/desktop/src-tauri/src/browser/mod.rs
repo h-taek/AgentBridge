@@ -202,7 +202,7 @@ fn webview_of<R: Runtime>(app: &AppHandle<R>, id: &str) -> AppResult<Webview<R>>
 
 /// 앱 웹뷰 에러를 `AppError`로.
 fn tauri_error(e: tauri::Error) -> AppError {
-    AppError::new(UNAVAILABLE, e.to_string())
+    AppError::external(UNAVAILABLE, e.to_string())
 }
 
 /// 새 문서가 메인 웹뷰를 차지했다. 앞 문서가 만든 탭 웹뷰를 모두 닫고 새 채널을 건다.
@@ -771,11 +771,11 @@ async fn browser_open_external(url: String) -> AppResult<()> {
         .stdin(std::process::Stdio::null())
         .status()
         .await
-        .map_err(|e| AppError::new(UNAVAILABLE, e.to_string()))?;
+        .map_err(|e| AppError::external(UNAVAILABLE, e.to_string()))?;
     if status.success() {
         Ok(())
     } else {
-        Err(AppError::new(UNAVAILABLE, "주소를 열지 못했다"))
+        Err(AppError::new(UNAVAILABLE, "주소를 열지 못했다").with_text("browser.bad-address", []))
     }
 }
 

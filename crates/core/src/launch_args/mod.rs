@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::core::{Core, NewNotice};
 use crate::harness::Harness;
-use crate::protocol::NoticeKind;
+use crate::protocol::{NoticeKind, Text};
 use crate::registry::Registry;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -196,6 +196,10 @@ pub fn notify_dropped(core: &Core, harness: Harness, dropped: &[String]) {
             harness: Some(harness),
             message: format!(
                 "{harness} 실행 인자 중 {joined}는 Ergane가 정하는 값이라 빼고 띄웠다."
+            ),
+            text: Text::new(
+                "launch-args.dropped",
+                [("harness", harness.to_string()), ("args", joined)],
             ),
             actions: vec![],
         }),

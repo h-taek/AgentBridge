@@ -3,7 +3,7 @@
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use crate::protocol::CloseReason;
+use crate::protocol::{CloseReason, Text};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, TS)]
 #[serde(rename_all = "kebab-case")]
@@ -41,6 +41,8 @@ pub struct CoreError {
     pub running_sessions: Option<u32>,
     /// `hello`가 받은 `closing`의 이유(`replace`·`idle`). 다른 오류에는 없다.
     pub close_reason: Option<CloseReason>,
+    /// 화면이 보일 문구(spec/03 5.1절). 없으면 화면은 종류에 맞는 공통 문장을 보인다.
+    pub text: Option<Text>,
 }
 
 impl CoreError {
@@ -51,6 +53,7 @@ impl CoreError {
             core_version: None,
             running_sessions: None,
             close_reason: None,
+            text: None,
         }
     }
     pub fn invalid(message: impl Into<String>) -> Self {
@@ -69,7 +72,11 @@ impl CoreError {
         Self::new(ErrorKind::NotAllowed, message)
     }
     pub fn closing() -> Self {
-        Self::new(ErrorKind::Closing, "core가 내려가는 중이다")
+        Self::new(ErrorKind::Closing, "core가 내려가는 중이다").with_text("kind.closing", [])
+    }
+    pub fn with_text<const N: usize>(mut self, code: &str, args: [(&str, String); N]) -> Self {
+        self.text = Some(Text::new(code, args));
+        self
     }
     /// 내려가는 이유를 싣는다(`hello`의 `closing`).
     pub fn with_close_reason(mut self, r: CloseReason) -> Self {
@@ -88,7 +95,7 @@ impl CoreError {
 
 impl From<std::io::Error> for CoreError {
     fn from(e: std::io::Error) -> Self {
-        CoreError::failed(e.to_string())
+        CoreError::failed(e.to_string()).with_text("detail", [("detail", e.to_string())])
     }
 }
 

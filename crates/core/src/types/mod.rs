@@ -459,7 +459,12 @@ pub enum HookIssueKind {
 pub struct HookIssue {
     pub harness: Harness,
     pub kind: HookIssueKind,
+    /// 로그의 국문.
     pub reason: String,
+    /// 화면이 보일 문장(하니스와 이유 포함).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub text: Option<crate::protocol::Text>,
 }
 
 pub fn register(_r: &mut Registry) {}

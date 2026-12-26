@@ -16,7 +16,7 @@ use crate::core::{Core, NewNotice, NoticeTarget};
 use crate::error::CoreError;
 use crate::harness::Harness;
 use crate::paths::HomeEnv;
-use crate::protocol::NoticeKind;
+use crate::protocol::{NoticeKind, Text};
 use crate::registry::{BoxFuture, Registry};
 use crate::types::SessionKind;
 
@@ -162,10 +162,12 @@ pub async fn plan(
                 kind: NoticeKind::CliNotFound,
                 harness: Some(harness),
                 message: format!("`{harness}` CLI를 PATH에서 찾을 수 없다. 먼저 설치한다."),
+                text: Text::new("cli.not-found", [("harness", harness.to_string())]),
                 actions: vec![],
             },
         );
-        return Err(CoreError::failed(format!("{harness} CLI를 찾을 수 없다")));
+        return Err(CoreError::failed(format!("{harness} CLI를 찾을 수 없다"))
+            .with_text("cli.not-found", [("harness", harness.to_string())]));
     };
     let ws_dir = core.paths().workspace_dir(&req.workspace_id);
     let cli = core.exe_path();

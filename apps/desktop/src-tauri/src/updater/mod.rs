@@ -44,14 +44,14 @@ fn updater_set_auto(updates: State<'_, Updates>, on: bool) {
 #[tauri::command]
 async fn updater_check<R: Runtime>(app: AppHandle<R>) -> AppResult<bool> {
     if tauri::is_dev() {
-        return Err(AppError::new(
-            UNAVAILABLE,
-            "개발 실행은 업데이트를 확인하지 않는다",
-        ));
+        return Err(
+            AppError::new(UNAVAILABLE, "개발 실행은 업데이트를 확인하지 않는다")
+                .with_text("updater.dev", []),
+        );
     }
     check(&app, true)
         .await
-        .map_err(|e| AppError::new(UNAVAILABLE, e))
+        .map_err(|e| AppError::external(UNAVAILABLE, e))
 }
 
 pub fn handler<R: Runtime>() -> impl Fn(Invoke<R>) -> bool + Send + Sync + 'static {

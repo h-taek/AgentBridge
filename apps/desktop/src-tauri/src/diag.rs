@@ -128,7 +128,7 @@ fn diag_open_logs(link: State<'_, CoreLink>) -> AppResult<()> {
     let status = std::process::Command::new("/usr/bin/open")
         .arg(logs_dir(&link))
         .status()
-        .map_err(|e| AppError::new(IO, e.to_string()))?;
+        .map_err(|e| AppError::external(IO, e.to_string()))?;
     if status.success() {
         Ok(())
     } else {
@@ -143,7 +143,7 @@ fn diag_set_inspectable<R: Runtime>(app: AppHandle<R>, on: bool) -> AppResult<()
         .get_webview("main")
         .ok_or_else(|| AppError::new(NOT_FOUND, "메인 웹뷰가 없다"))?;
     main.with_webview(move |platform| set_inspectable(platform.inner(), on))
-        .map_err(|e| AppError::new(IO, e.to_string()))
+        .map_err(|e| AppError::external(IO, e.to_string()))
 }
 
 #[cfg(target_os = "macos")]

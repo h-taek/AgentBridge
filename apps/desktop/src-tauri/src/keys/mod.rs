@@ -107,7 +107,10 @@ pub fn parse(binding: &str) -> AppResult<Chord> {
             "ctrl" => CTRL,
             "alt" => ALT,
             "cmd" => CMD,
-            _ => return Err(AppError::invalid(format!("모르는 수식키: {binding}"))),
+            _ => {
+                return Err(AppError::invalid(format!("모르는 수식키: {binding}"))
+                    .with_text("keys.invalid", [("binding", binding.to_string())]));
+            }
         };
     }
     let key = key.to_ascii_lowercase();
@@ -115,7 +118,10 @@ pub fn parse(binding: &str) -> AppResult<Chord> {
         .iter()
         .find(|(name, _)| *name == key)
         .map(|(_, code)| *code)
-        .ok_or_else(|| AppError::invalid(format!("모르는 키: {binding}")))?;
+        .ok_or_else(|| {
+            AppError::invalid(format!("모르는 키: {binding}"))
+                .with_text("keys.invalid", [("binding", binding.to_string())])
+        })?;
     Ok(Chord { flags, key_code })
 }
 

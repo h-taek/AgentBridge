@@ -131,7 +131,7 @@ export class MemoryPanelProvider implements vscode.WebviewViewProvider {
   private async handleRefine(): Promise<void> {
     const workspaceId = this.api.workspace()?.workspaceId;
     if (!workspaceId) {
-      vscode.window.showWarningMessage(vscode.l10n.t('Ergane: No workspace open.'));
+      vscode.window.showWarningMessage(vscode.l10n.t('Ergane: No folder is open.'));
       return;
     }
 
@@ -143,10 +143,10 @@ export class MemoryPanelProvider implements vscode.WebviewViewProvider {
       const result = await this.api.context.refine({ workspaceId });
       if (result.outcome === 'success') {
         vscode.window.showInformationMessage(
-          vscode.l10n.t('Ergane: Refined ({0}ms)', Date.now() - startedAt),
+          vscode.l10n.t('Ergane: Summary complete ({0}ms)', Date.now() - startedAt),
         );
       } else if (result.outcome === 'off') {
-        vscode.window.showInformationMessage(vscode.l10n.t('Ergane: Memory refinement is turned off.'));
+        vscode.window.showInformationMessage(vscode.l10n.t('Ergane: Summaries are turned off.'));
       }
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
@@ -157,7 +157,7 @@ export class MemoryPanelProvider implements vscode.WebviewViewProvider {
         timedOut = true;
       } else {
         output.warn(`memoryPanel: refine failed — ${msg}`);
-        vscode.window.showErrorMessage(vscode.l10n.t('Ergane: Refine failed — {0}', msg));
+        vscode.window.showErrorMessage(vscode.l10n.t('Ergane: Couldn’t summarize: {0}', msg));
       }
     } finally {
       this.postMessage({ type: 'ir:refining', active: false });
@@ -168,17 +168,17 @@ export class MemoryPanelProvider implements vscode.WebviewViewProvider {
 
   private async handleHookBadgeShow(items: Array<{ model: CliKind; reason: string }>): Promise<void> {
     if (!items || items.length === 0) return;
-    const names: Record<string, string> = { claude: 'Claude', codex: 'Codex', agy: 'Antigravity', opencode: 'OpenCode' };
-    const lines = items.map(x => `• ${names[x.model] ?? x.model}: ${x.reason}`).join('\n');
+    // reason은 하니스 이름이 든 완성 문장이라 앞에 이름을 다시 붙이지 않는다.
+    const lines = items.map(x => `• ${x.reason}`).join('\n');
     const choice = await vscode.window.showWarningMessage(
-      vscode.l10n.t('Memory hook disabled') + `\n\n${lines}`,
+      vscode.l10n.t('Hook error') + `\n\n${lines}`,
       { modal: true },
       vscode.l10n.t('Copy'),
-      vscode.l10n.t('Open Output'),
+      vscode.l10n.t('Open output'),
     );
     if (choice === vscode.l10n.t('Copy')) {
       await vscode.env.clipboard.writeText(lines);
-    } else if (choice === vscode.l10n.t('Open Output')) {
+    } else if (choice === vscode.l10n.t('Open output')) {
       output.getOutputChannel().show();
     }
   }
@@ -188,7 +188,7 @@ export class MemoryPanelProvider implements vscode.WebviewViewProvider {
     if (!workspaceId) return;
 
     const answer = await vscode.window.showWarningMessage(
-      vscode.l10n.t('Ergane: Reset all memory (IR + turns) for this workspace?'),
+      vscode.l10n.t('Ergane: Reset this project’s context? Its summary, conversations, and snapshots will be deleted.'),
       { modal: true },
       vscode.l10n.t('Reset'),
     );
@@ -199,17 +199,17 @@ export class MemoryPanelProvider implements vscode.WebviewViewProvider {
     } catch (err) {
       if (err instanceof CoreRequestError && err.kind === 'busy') {
         vscode.window.showWarningMessage(
-          vscode.l10n.t('Ergane: Memory compaction is in progress. Please try again in a moment.'),
+          vscode.l10n.t('Ergane: A summary is in progress. Try again in a moment.'),
         );
       } else {
         const msg = err instanceof Error ? err.message : String(err);
-        vscode.window.showErrorMessage(vscode.l10n.t('Ergane: Memory reset failed — {0}', msg));
+        vscode.window.showErrorMessage(vscode.l10n.t('Ergane: Couldn’t reset the context: {0}', msg));
       }
       return;
     }
 
     output.log('memoryPanel: memory reset');
-    vscode.window.showInformationMessage(vscode.l10n.t('Ergane: Memory reset.'));
+    vscode.window.showInformationMessage(vscode.l10n.t('Ergane: The context was reset.'));
     await this.sendIR();
   }
 
@@ -220,8 +220,36 @@ export class MemoryPanelProvider implements vscode.WebviewViewProvider {
   private buildHtml(webview: vscode.Webview): string {
     const nonce = getNonce();
     // 웹뷰 JS는 host의 vscode.l10n.t()를 못 부르므로, 번역된 문자열을 HTML 빌드 시 주입한다.
-    const l10nMemDisabled = vscode.l10n.t('Memory disabled');
+    const l10nMemDisabled = vscode.l10n.t('Hook error');
     const l10nClickForDetails = vscode.l10n.t('Click for details');
+    // 요약·대화 탭과 섹션 제목처럼 스크립트가 그리는 문구도 같은 방식으로 넘긴다.
+    const l10nLabels = JSON.stringify({
+      decisions: vscode.l10n.t('Decisions'),
+      commands: vscode.l10n.t('Commands'),
+      files: vscode.l10n.t('Files'),
+      tests: vscode.l10n.t('Tests'),
+      pending: vscode.l10n.t('Remaining work'),
+      archives: vscode.l10n.t('Previous snapshots'),
+      noSummary: vscode.l10n.t('No summary yet. See the Conversations tab.'),
+      noContext: vscode.l10n.t('No context yet. Start a session to begin.'),
+      noConversations: vscode.l10n.t('No conversations yet'),
+      role: vscode.l10n.t('Role'),
+      turnsSince: vscode.l10n.t('{0} turns since'),
+      justNow: vscode.l10n.t('just now'),
+      minAgo: vscode.l10n.t('{0} min ago'),
+      hAgo: vscode.l10n.t('{0} h ago'),
+      dAgo: vscode.l10n.t('{0} d ago'),
+      chipDecisions: vscode.l10n.t('{0} decisions'),
+      chipFiles: vscode.l10n.t('{0} files'),
+      chipCommands: vscode.l10n.t('{0} commands'),
+      chipTests: vscode.l10n.t('{0} tests'),
+      chipRemaining: vscode.l10n.t('{0} remaining'),
+      moreN: vscode.l10n.t('{0} more'),
+      less: vscode.l10n.t('Hide'),
+      noGoal: vscode.l10n.t('(no goal)'),
+      foldedNote: vscode.l10n.t('Conversations already folded into a summary are under Previous snapshots.'),
+      droppedNote: vscode.l10n.t('When the limit is reached, the oldest snapshots are deleted. Earlier conversations are no longer kept.'),
+    }).replace(/</g, '\\u003c');
     return /*html*/ `<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -666,11 +694,11 @@ ${this.profile.css()}
 </head>
 <body>
   <div id="ctxBody">
-    <div class="status" id="status">Loading...</div>
+    <div class="status" id="status">${vscode.l10n.t('Loading')}</div>
     <div id="hookBadge" class="hook-badge hidden"></div>
     <div class="tabs">
-      <button class="tab active" data-tab="summary">Summary</button>
-      <button class="tab" data-tab="turns">Turns <span class="tab-count" id="turnCount"></span></button>
+      <button class="tab active" data-tab="summary">${vscode.l10n.t('Summary')}</button>
+      <button class="tab" data-tab="turns">${vscode.l10n.t('Conversations')} <span class="tab-count" id="turnCount"></span></button>
     </div>
     <div id="paneSummary"></div>
     <div id="paneTurns" class="hidden"></div>
@@ -678,7 +706,7 @@ ${this.profile.css()}
 
   <div class="ltm-head" id="ltmHead" role="button" tabindex="0" aria-expanded="false" aria-controls="ltmBody">
     <svg class="ltm-chev" viewBox="0 0 16 16"><path d="M7.976 10.072 4.3 6.396l.708-.708 3.32 3.32 3.317-3.32.707.708-4.376 4.376z"/></svg>
-    <span>Long-term Memory</span>
+    <span>${vscode.l10n.t('Long-term memory')}</span>
   </div>
   <div id="ltmBody" class="hidden">${this.profile.bodyHtml()}</div>
 
@@ -688,6 +716,7 @@ ${this.profile.css()}
     const vscode = acquireVsCodeApi();
     // 장기 메모리 구역 스크립트가 같은 문서에 얹힌다 — API는 한 번만 얻을 수 있어 넘겨준다.
     window.__abApi = vscode;
+    const L = ${l10nLabels};
 
     const statusEl = document.getElementById('status');
     const hookBadge = document.getElementById('hookBadge');
@@ -712,15 +741,18 @@ ${this.profile.css()}
       return d.innerHTML.replace(/"/g, '&quot;').replace(/'/g, '&#39;');
     }
 
+    // 숫자 자리 {0}을 채운다. 번역 문구는 호스트가 넘긴 L에서 온다.
+    function fmt(s, v) { return String(s).split('{0}').join(String(v)); }
+
     function timeAgo(iso) {
       const t = new Date(iso).getTime();
       if (!t) return '';
       const mins = Math.floor((Date.now() - t) / 60000);
-      if (mins < 1) return 'just now';
-      if (mins < 60) return mins + 'm ago';
+      if (mins < 1) return L.justNow;
+      if (mins < 60) return fmt(L.minAgo, mins);
       const hours = Math.floor(mins / 60);
-      if (hours < 24) return hours + 'h ago';
-      return Math.floor(hours / 24) + 'd ago';
+      if (hours < 24) return fmt(L.hAgo, hours);
+      return fmt(L.dAgo, Math.floor(hours / 24));
     }
 
     function isCollapsed(key) { return ui.collapsed.indexOf(key) !== -1; }
@@ -750,7 +782,7 @@ ${this.profile.css()}
 
       if (ir && ir.intent) {
         const det = [];
-        if (ir.intent.role) det.push('<div class="intent-constraint">Role · ' + esc(ir.intent.role) + '</div>');
+        if (ir.intent.role) det.push('<div class="intent-constraint">' + esc(L.role) + ' · ' + esc(ir.intent.role) + '</div>');
         (ir.intent.constraints || []).forEach(function (c) {
           det.push('<div class="intent-constraint">' + esc(c) + '</div>');
         });
@@ -763,7 +795,7 @@ ${this.profile.css()}
 
       // 결정은 주제만 선다. 무엇을 골랐는지와 왜는 마우스를 올리면 나온다.
       if (ir && ir.decisions && ir.decisions.length) {
-        html += '<div class="section">' + sectionHeader('decisions', 'Decisions', ir.decisions.length);
+        html += '<div class="section">' + sectionHeader('decisions', esc(L.decisions), ir.decisions.length);
         html += '<div class="items' + bodyCls('decisions') + '">';
         ir.decisions.forEach(function (d, i) {
           const tip = d.choice + (d.rationale ? '\\n\\n' + d.rationale : '');
@@ -777,7 +809,7 @@ ${this.profile.css()}
 
       // 명령은 접힌 줄(앞 두 낱말)만. 전문은 눌러서 본다. exit는 인자가 아니라 결말이라 남긴다.
       if (ir && ir.commands && ir.commands.length) {
-        html += '<div class="section">' + sectionHeader('commands', 'Commands', ir.commands.length);
+        html += '<div class="section">' + sectionHeader('commands', esc(L.commands), ir.commands.length);
         html += '<div class="items' + bodyCls('commands') + '">';
         ir.commands.forEach(function (c, i) {
           const open = openCmds[i] === true;
@@ -792,7 +824,7 @@ ${this.profile.css()}
 
       // 파일은 배지 + 경로 그대로. 넘치는 줄만 자르고 전체는 마우스오버로.
       if (ir && ir.files && ir.files.length) {
-        html += '<div class="section">' + sectionHeader('files', 'Files', ir.files.length);
+        html += '<div class="section">' + sectionHeader('files', esc(L.files), ir.files.length);
         html += '<div class="items' + bodyCls('files') + '">';
         ir.files.forEach(function (f, i) {
           const line = '<div class="line"><span class="badge status-' + esc(f.status) + '">' +
@@ -805,7 +837,7 @@ ${this.profile.css()}
       }
 
       if (ir && ir.tests && ir.tests.length) {
-        html += '<div class="section">' + sectionHeader('tests', 'Tests', ir.tests.length);
+        html += '<div class="section">' + sectionHeader('tests', esc(L.tests), ir.tests.length);
         html += '<div class="items' + bodyCls('tests') + '">';
         ir.tests.forEach(function (t, i) {
           const line = '<div class="line"><span class="badge status-' + esc(t.status) + '">' +
@@ -817,7 +849,7 @@ ${this.profile.css()}
       }
 
       if (ir && ir.pending && ir.pending.length) {
-        html += '<div class="section">' + sectionHeader('pending', 'Pending', ir.pending.length);
+        html += '<div class="section">' + sectionHeader('pending', esc(L.pending), ir.pending.length);
         html += '<div class="items' + bodyCls('pending') + '">';
         ir.pending.forEach(function (p) {
           const next = p.nextStep ? '<div class="item-detail">' + esc(p.nextStep) + '</div>' : '';
@@ -828,31 +860,30 @@ ${this.profile.css()}
 
       if (!html) {
         html = '<div class="empty">' + (data.turns.length > 0
-          ? 'Not refined yet. The turns are in the Turns tab.'
-          : 'No memory yet. Start a session to begin.') + '</div>';
+          ? esc(L.noSummary)
+          : esc(L.noContext)) + '</div>';
       }
 
       // 이전 스냅샷은 전부 선다. 필요 없으면 머리줄로 통째로 접는다.
       if (data.archives.length) {
         html += '<div class="archive-section">' +
-          sectionHeader('archives', 'Previous snapshots', data.archives.length);
+          sectionHeader('archives', esc(L.archives), data.archives.length);
         html += '<div class="' + (isCollapsed('archives') ? 'hidden' : '') + '">';
         data.archives.forEach(function (a) {
           const chips = [];
           const c = a.counts || {};
-          if (c.decisions) chips.push(c.decisions + ' decisions');
-          if (c.files) chips.push(c.files + ' files');
-          if (c.commands) chips.push(c.commands + ' cmds');
-          if (c.tests) chips.push(c.tests + ' tests');
-          if (c.pending) chips.push(c.pending + ' pending');
+          if (c.decisions) chips.push(fmt(L.chipDecisions, c.decisions));
+          if (c.files) chips.push(fmt(L.chipFiles, c.files));
+          if (c.commands) chips.push(fmt(L.chipCommands, c.commands));
+          if (c.tests) chips.push(fmt(L.chipTests, c.tests));
+          if (c.pending) chips.push(fmt(L.chipRemaining, c.pending));
           html += '<div class="archive-card"><div class="archive-goal">' +
-            esc(a.intentGoal || '(no goal)') + '</div>' +
+            esc(a.intentGoal || L.noGoal) + '</div>' +
             '<div class="archive-meta"><span>' + esc(timeAgo(a.updatedAt)) + '</span><span>' +
             esc(chips.join(' · ')) + '</span></div></div>';
         });
         html += '</div>';
-        html += '<div class="foot-note">Older snapshots are dropped once the limit is reached. ' +
-          'Conversations before these are no longer kept.</div>';
+        html += '<div class="foot-note">' + esc(L.droppedNote) + '</div>';
         html += '</div>';
       }
 
@@ -863,7 +894,7 @@ ${this.profile.css()}
     const TOOL_PREVIEW = 2; // 접었을 때 남기는 도구 호출 줄 수
     function renderTurns() {
       if (!data.turns.length) {
-        paneTurns.innerHTML = '<div class="empty">No turns recorded yet.</div>';
+        paneTurns.innerHTML = '<div class="empty">' + esc(L.noConversations) + '</div>';
         return;
       }
       let html = '';
@@ -895,21 +926,21 @@ ${this.profile.css()}
               esc(tc.arg) + '</span></div>';
           });
           if (hidden > 0) {
-            html += '<div class="turn-more" data-toolmore="' + i + '">\u22EF ' + hidden + ' more</div>';
+            html += '<div class="turn-more" data-toolmore="' + i + '">\u22EF ' + esc(fmt(L.moreN, hidden)) + '</div>';
           } else if (listOpen && t.toolCalls.length > TOOL_PREVIEW) {
-            html += '<div class="turn-more" data-toolmore="' + i + '">\u22EF less</div>';
+            html += '<div class="turn-more" data-toolmore="' + i + '">\u22EF ' + esc(L.less) + '</div>';
           }
           html += '</div>';
         }
         html += '</div>';
       });
-      html += '<div class="foot-note">Turns already folded into a summary are under Previous snapshots.</div>';
+      html += '<div class="foot-note">' + esc(L.foldedNote) + '</div>';
       paneTurns.innerHTML = html;
     }
 
     function renderStatus() {
       const meta = (data.ir && data.ir.meta) || {};
-      const segs = ['<span class="status-turns">' + data.turns.length + ' turns</span>'];
+      const segs = ['<span class="status-turns">' + esc(fmt(L.turnsSince, data.turns.length)) + '</span>'];
       if (meta.updatedAt) segs.push('<span class="status-time">' + esc(timeAgo(meta.updatedAt)) + '</span>');
       const right = meta.lastModel ? '<span class="status-model">' + esc(meta.lastModel) + '</span>' : '';
       statusEl.innerHTML = segs.join('<span class="status-sep">·</span>') + right;

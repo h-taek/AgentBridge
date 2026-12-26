@@ -17,7 +17,7 @@ use crate::harness::Harness;
 use crate::protocol::methods;
 use crate::protocol::{
     Empty, Event, JsonSchema, NoticeButton, NoticeKind, SettingsGetResult, SettingsMigrateResult,
-    notice_action_id,
+    Text, notice_action_id,
 };
 use crate::registry::Registry;
 use crate::types::{AssistantDetail, ModelTier};
@@ -205,6 +205,9 @@ pub struct SettingsError {
     #[ts(optional)]
     pub key: Option<String>,
     pub message: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub text: Option<Text>,
 }
 
 /// 디스크에서 읽은 상태.
@@ -305,39 +308,58 @@ pub fn schema_json() -> Value {
 
 // ─── 읽기·검증 ───
 
-fn harness_list(v: &Value) -> Result<Vec<Harness>, String> {
-    let arr = v.as_array().ok_or("하니스 배열이어야 한다")?;
+/// 값이 틀린 까닭: 로그의 국문과 화면의 문구.
+type Refusal = (String, Text);
+
+fn refusal<const N: usize>(message: &str, code: &str, args: [(&str, String); N]) -> Refusal {
+    (message.to_owned(), Text::new(code, args))
+}
+
+fn harness_list(v: &Value) -> Result<Vec<Harness>, Refusal> {
+    let arr = v
+        .as_array()
+        .ok_or_else(|| refusal("하니스 배열이어야 한다", "settings.want-harness-list", []))?;
     let mut out = Vec::new();
     for x in arr {
-        let h = x
-            .as_str()
-            .and_then(Harness::parse)
-            .ok_or("claude·codex·agy·opencode만 쓴다")?;
+        let h = x.as_str().and_then(Harness::parse).ok_or_else(|| {
+            refusal(
+                "claude·codex·agy·opencode만 쓴다",
+                "settings.want-harness",
+                [],
+            )
+        })?;
         if out.contains(&h) {
-            return Err(format!("{h}가 두 번 있다"));
+            return Err(refusal(
+                &format!("{h}가 두 번 있다"),
+                "settings.duplicate-harness",
+                [("harness", h.to_string())],
+            ));
         }
         out.push(h);
     }
     Ok(out)
 }
 
-fn string_list(v: &Value) -> Result<Vec<String>, String> {
-    let arr = v.as_array().ok_or("문자열 배열이어야 한다")?;
+fn string_list(v: &Value) -> Result<Vec<String>, Refusal> {
+    let refuse = || refusal("문자열 배열이어야 한다", "settings.want-strings", []);
+    let arr = v.as_array().ok_or_else(refuse)?;
     arr.iter()
-        .map(|x| {
-            x.as_str()
-                .map(str::to_owned)
-                .ok_or_else(|| "문자열 배열이어야 한다".to_owned())
-        })
+        .map(|x| x.as_str().map(str::to_owned).ok_or_else(refuse))
         .collect()
 }
 
-fn enum_value<T: serde::de::DeserializeOwned>(v: &Value, allowed: &str) -> Result<T, String> {
-    serde_json::from_value(v.clone()).map_err(|_| format!("{allowed} 중 하나다"))
+fn enum_value<T: serde::de::DeserializeOwned>(v: &Value, allowed: &str) -> Result<T, Refusal> {
+    serde_json::from_value(v.clone()).map_err(|_| {
+        refusal(
+            &format!("{allowed} 중 하나다"),
+            "settings.want-one-of",
+            [("allowed", allowed.replace('·', ", "))],
+        )
+    })
 }
 
 /// 키 하나를 검사해 `values`에 넣는다.
-fn apply_key(values: &mut SettingsValues, key: &str, v: &Value) -> Result<(), String> {
+fn apply_key(values: &mut SettingsValues, key: &str, v: &Value) -> Result<(), Refusal> {
     match key {
         "refine.policy" => values.refine_policy = enum_value(v, "active·priority·fixed·off")?,
         "refine.priorityOrder" => values.refine_priority_order = harness_list(v)?,
@@ -350,14 +372,24 @@ fn apply_key(values: &mut SettingsValues, key: &str, v: &Value) -> Result<(), St
             let n = v
                 .as_u64()
                 .filter(|n| (5..=100).contains(n))
-                .ok_or("5~100 사이 정수다")?;
+                .ok_or_else(|| {
+                    refusal(
+                        "5~100 사이 정수다",
+                        "settings.want-range",
+                        [("min", "5".to_owned()), ("max", "100".to_owned())],
+                    )
+                })?;
             values.memory_max_archive_snapshots = n as u32;
         }
         "launchArgs.claude" => values.launch_args_claude = string_list(v)?,
         "launchArgs.codex" => values.launch_args_codex = string_list(v)?,
         "launchArgs.agy" => values.launch_args_agy = string_list(v)?,
         "launchArgs.opencode" => values.launch_args_opencode = string_list(v)?,
-        "codeGraph.enabled" => values.code_graph_enabled = v.as_bool().ok_or("true나 false다")?,
+        "codeGraph.enabled" => {
+            values.code_graph_enabled = v
+                .as_bool()
+                .ok_or_else(|| refusal("true나 false다", "settings.want-bool", []))?
+        }
         _ => {}
     }
     Ok(())
@@ -377,11 +409,12 @@ pub fn parse(content: Option<&[u8]>) -> Loaded {
     let mut errors = Vec::new();
     for k in KEYS {
         if let Some(v) = obj.get(k.key)
-            && let Err(m) = apply_key(&mut values, k.key, v)
+            && let Err((message, text)) = apply_key(&mut values, k.key, v)
         {
             errors.push(SettingsError {
                 key: Some(k.key.to_owned()),
-                message: m,
+                message,
+                text: Some(text),
             });
         }
     }
@@ -398,6 +431,7 @@ fn broken(reason: &str) -> Loaded {
         errors: vec![SettingsError {
             key: None,
             message: format!("설정 파일을 JSON으로 읽지 못했다: {reason}"),
+            text: Some(Text::new("settings.fix-first", [])),
         }],
         broken: true,
     }
@@ -429,7 +463,10 @@ fn patch_pairs(patch: &SettingsPatch) -> Result<Map<String, Value>, CoreError> {
 fn validate_patch(patch: &Map<String, Value>) -> Result<(), CoreError> {
     let mut scratch = SettingsValues::default();
     for (k, v) in patch {
-        apply_key(&mut scratch, k, v).map_err(|m| CoreError::invalid(format!("{k}: {m}")))?;
+        apply_key(&mut scratch, k, v).map_err(|(m, text)| CoreError {
+            text: Some(text),
+            ..CoreError::invalid(format!("{k}: {m}"))
+        })?;
     }
     Ok(())
 }
@@ -447,10 +484,14 @@ fn invalid_notice(core: &Core, loaded: &Loaded) -> Option<NewNotice> {
         return None;
     }
     let path = core.paths().settings_json();
-    let message = if loaded.broken {
-        format!(
+    let (message, text) = if loaded.broken {
+        let m = format!(
             "설정 파일이 깨져 모든 값을 기본값으로 쓴다: {}",
             path.display()
+        );
+        (
+            m,
+            Text::new("settings.damaged", [("path", path.display().to_string())]),
         )
     } else {
         let keys: Vec<&str> = loaded
@@ -458,16 +499,27 @@ fn invalid_notice(core: &Core, loaded: &Loaded) -> Option<NewNotice> {
             .iter()
             .filter_map(|e| e.key.as_deref())
             .collect();
-        format!(
+        let m = format!(
             "설정 값이 틀려 기본값으로 쓴다: {} ({})",
             keys.join(", "),
             path.display()
+        );
+        (
+            m,
+            Text::new(
+                "settings.invalid-values",
+                [
+                    ("keys", keys.join(", ")),
+                    ("path", path.display().to_string()),
+                ],
+            ),
         )
     };
     Some(NewNotice {
         kind: NoticeKind::SettingsInvalid,
         harness: None,
         message,
+        text,
         actions: vec![NoticeButton {
             id: notice_action_id::OPEN_FILE.into(),
             label: "파일 열기".into(),
@@ -522,7 +574,10 @@ async fn set(core: Core, patch: SettingsPatch) -> Result<Empty, CoreError> {
                 None => Map::new(),
                 Some(b) => match serde_json::from_slice::<Value>(b) {
                     Ok(Value::Object(o)) => o,
-                    _ => return Err(CoreError::invalid(BROKEN_SET_MESSAGE)),
+                    _ => {
+                        return Err(CoreError::invalid(BROKEN_SET_MESSAGE)
+                            .with_text("settings.fix-first", []));
+                    }
                 },
             };
             for (k, v) in pairs {

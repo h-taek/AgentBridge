@@ -19,7 +19,7 @@ describe('browser tab kind', () => {
     expect(kind.title(tab({ address: '/repo/docs/a.html' }))).toBe('a.html');
     expect(kind.title(tab({ address: 'https://example.com/x', title: ' 예시 ' }))).toBe('예시');
     expect(kind.title(tab({ address: 'https://example.com/x' }))).toBe('example.com');
-    expect(kind.title(tab({ address: '' }))).toBe('New browser');
+    expect(kind.title(tab({ address: '' }))).toBe('New browser tab');
   });
 
   // 잡는 결함: 앱을 다시 띄울 때 제목·이동 기록 같은 것까지 되살리거나, 주소가 없는 저장값을 탭으로 만든다(계획 4.2절 '주소만 되살린다').

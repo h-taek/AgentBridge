@@ -295,7 +295,7 @@ pub fn init<R: Runtime>(app: &AppHandle<R>) -> AppResult<()> {
     let data_dir = app
         .path()
         .data_dir()
-        .map_err(|e| AppError::new(crate::error::IO, e.to_string()))?;
+        .map_err(|e| AppError::external(crate::error::IO, e.to_string()))?;
     let data_root = crate::app_store::default_root(&data_dir);
     let me = wire::Hello {
         version: app.package_info().version.to_string(),

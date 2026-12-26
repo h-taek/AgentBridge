@@ -27,7 +27,7 @@ use crate::error::CoreError;
 use crate::fsutil::now_iso;
 use crate::git;
 use crate::harness::Harness;
-use crate::protocol::{CliRunResult, Event, NoticeKind, SessionRef};
+use crate::protocol::{CliRunResult, Event, NoticeKind, SessionRef, Text};
 use crate::registry::{BoxFuture, CliCtx, Registry};
 use crate::sessions::list::{iso_ms, now_ms, read_at};
 use crate::types::{SessionActivity, SessionKind, SessionMeta};
@@ -1333,9 +1333,13 @@ impl SubagentOps for Ops {
                     isolated: r.isolated,
                     ok: true,
                     text: cleanup::render(&r),
+                    branch: r
+                        .isolated
+                        .then(|| format!("{}{}", crate::git::AGENT_BRANCH_PREFIX, r.name)),
+                    sha: r.recovery_sha.clone(),
                 })
             } else {
-                Err(CoreError::failed(cleanup::render(&r)))
+                Err(CoreError::failed(cleanup::render(&r)).with_text("agent.cleanup-failed", []))
             }
         })
     }
@@ -1439,6 +1443,13 @@ pub fn register(r: &mut Registry) {
                             "남은 서브 worktree {}개를 정리했다: {}",
                             swept.len(),
                             swept.join(", ")
+                        ),
+                        text: Text::new(
+                            "agent.worktrees-cleaned",
+                            [
+                                ("count", swept.len().to_string()),
+                                ("names", swept.join(", ")),
+                            ],
                         ),
                         actions: vec![],
                     },

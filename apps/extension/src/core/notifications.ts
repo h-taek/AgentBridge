@@ -1,15 +1,17 @@
 import * as vscode from 'vscode';
 import type { NoticeEvent, NoticeKind } from '@ergane/ui/protocol';
+import { actionLabel, noticeMessage, type MessageLanguage } from '@ergane/ui/messages';
+import { displayLanguage } from './language';
 import type { CoreApi } from './coreApi';
 import * as output from '../log/output';
 
-// core의 notice 이벤트를 VS Code 알림으로 보인다(spec/03 5.5절). 문구와 단추는 core가 정하고,
-// 화면은 같은 알림을 연결마다 한 번만 보이고(번호는 core마다 새로 센다), core가 준 '다시 보지 않기' 단추를 누르면
+// core의 notice 이벤트를 VS Code 알림으로 보인다(spec/03 5.5절). 문장과 단추 이름은 공용 사전으로 만들고(5.1절),
+// 화면은 같은 알림을 연결마다 한 번만 보이고(번호는 core마다 새로 센다), core가 준 '다시 표시 안 함' 단추를 누르면
 // 그 종류를 전역 상태에 기억한다.
 
 type Level = 'info' | 'warn' | 'error';
 
-/** core가 보내는 '다시 보지 않기' 단추의 id(crates/core protocol notice_action_id::MUTE). */
+/** core가 보내는 '다시 표시 안 함' 단추의 id(crates/core protocol notice_action_id::MUTE). */
 const MUTE_ACTION = 'mute';
 
 // core가 화면보다 먼저 새 종류를 내도 문구는 그대로 보이게, 모르는 종류는 info로 본다(planNotice).
@@ -35,12 +37,12 @@ export interface NoticePlan {
 }
 
 /** 알림을 어떻게 보일지 정한다. 이미 본 알림이거나 끈 종류면 undefined. */
-export function planNotice(n: NoticeEvent, seen: ReadonlySet<string>, muted: (k: NoticeKind) => boolean): NoticePlan | undefined {
+export function planNotice(n: NoticeEvent, seen: ReadonlySet<string>, muted: (k: NoticeKind) => boolean, language: MessageLanguage): NoticePlan | undefined {
   if (seen.has(n.noticeId) || muted(n.kind)) return undefined;
   return {
     level: LEVEL[n.kind] ?? 'info',
-    message: `Ergane: ${n.message}`,
-    actions: n.actions ?? [],
+    message: `Ergane: ${noticeMessage(language, n)}`,
+    actions: (n.actions ?? []).map((a) => ({ ...a, label: actionLabel(language, a) })),
   };
 }
 
@@ -72,7 +74,7 @@ export async function showNotice(n: NoticeEvent, api: CoreApi, openSettings: () 
     watched.add(api);
     api.onDisconnected(connectionLost);
   }
-  const plan = planNotice(n, seen, isMuted);
+  const plan = planNotice(n, seen, isMuted, displayLanguage());
   if (!plan) return;
   seen.add(n.noticeId);
   const buttons = plan.actions.map((a) => a.label);
@@ -84,7 +86,7 @@ export async function showNotice(n: NoticeEvent, api: CoreApi, openSettings: () 
   if (!choice) return;
   const action = plan.actions.find((a) => a.label === choice);
   if (!action) return;
-  // '다시 보지 않기'는 core 단추 하나로 처리한다 — core에 알리는 것과 함께 이 화면의 전역 상태에도 남긴다.
+  // '다시 표시 안 함'는 core 단추 하나로 처리한다 — core에 알리는 것과 함께 이 화면의 전역 상태에도 남긴다.
   if (action.id === MUTE_ACTION) await storage?.update(mutedKey(n.kind), true);
   // 알림을 낸 연결이 이미 끝났으면(저장을 기다리는 사이, 또는 준비를 기다리는 사이 포함) 요청이 끊김으로 실패한다 — 새 core로 가지 않는다.
   try {

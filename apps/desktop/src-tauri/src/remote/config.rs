@@ -113,8 +113,10 @@ pub fn hosts(config: &Path) -> Vec<String> {
     out
 }
 
-fn refuse(field: &str, message: &str) -> AppError {
-    AppError::invalid(message).with_data(json!({ "field": field }))
+fn refuse(field: &str, code: &str, message: &str) -> AppError {
+    AppError::invalid(message)
+        .with_text(code, [])
+        .with_data(json!({ "field": field }))
 }
 
 /// 호스트를 파일 끝에 더한다. `address`는 `사용자@호스트`(사용자는 생략 가능)다.
@@ -132,21 +134,34 @@ pub fn add(
                 .any(|c| c.is_whitespace() || c.is_control() || "*?!\"'#,=\\".contains(c))
     };
     if bad(name) {
-        return Err(refuse("name", "이름에 쓸 수 없는 글자가 있다"));
+        return Err(refuse(
+            "name",
+            "remote.bad-name",
+            "이름에 쓸 수 없는 글자가 있다",
+        ));
     }
     let (user, host) = match address.rsplit_once('@') {
         Some((u, h)) => (Some(u), h),
         None => (None, address),
     };
     if bad(host) || user.is_some_and(bad) {
-        return Err(refuse("address", "주소가 올바르지 않다"));
+        return Err(refuse(
+            "address",
+            "remote.bad-address",
+            "주소가 올바르지 않다",
+        ));
     }
     let key = key.map(str::trim).filter(|k| !k.is_empty());
     if key.is_some_and(|k| k.chars().any(|c| c.is_control() || c == '"')) {
-        return Err(refuse("key", "키 파일 경로가 올바르지 않다"));
+        return Err(refuse(
+            "key",
+            "remote.bad-key",
+            "키 파일 경로가 올바르지 않다",
+        ));
     }
     if hosts(config).iter().any(|h| h == name) {
         return Err(AppError::new(CONFLICT, "같은 이름의 호스트가 있다")
+            .with_text("remote.duplicate-host", [])
             .with_data(json!({ "field": "name" })));
     }
 

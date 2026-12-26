@@ -84,7 +84,7 @@ export function registerSidebar(context: vscode.ExtensionContext, api: CoreApi, 
       // 원격은 범위 밖이다 — 웹뷰와 core가 다른 기계에서 돌아 127.0.0.1이 서로 다른 곳을 가리킨다.
       if (vscode.env.remoteName) {
         void vscode.window.showWarningMessage(
-          vscode.l10n.t('Ergane: the HTML viewer runs on local workspaces only.'),
+          vscode.l10n.t('Ergane: The HTML viewer is available only in local projects.'),
         );
         return;
       }

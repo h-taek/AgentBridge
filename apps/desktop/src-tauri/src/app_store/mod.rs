@@ -166,6 +166,7 @@ impl Store {
                     "{name}: 깨진 파일을 옮기지 못해 덮어쓰지 않는다. 파일을 고친 뒤 다시 연다"
                 ),
             )
+            .with_text("store.damaged", [("name", name.to_string())])
             .with_data(json!({ "reason": "quarantine-failed" })));
         }
         fs::create_dir_all(&self.root)?;
@@ -335,7 +336,7 @@ pub fn init<R: Runtime>(app: &AppHandle<R>) -> AppResult<()> {
     let data_dir = app
         .path()
         .data_dir()
-        .map_err(|e| AppError::new(crate::error::IO, e.to_string()))?;
+        .map_err(|e| AppError::external(crate::error::IO, e.to_string()))?;
     app.manage(Store::new(default_root(&data_dir)));
     Ok(())
 }

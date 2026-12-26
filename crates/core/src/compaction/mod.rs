@@ -20,7 +20,7 @@ use crate::ir;
 use crate::paths::Paths;
 use crate::protocol::{
     ContextGetResult, ContextRefineResult, Empty, Event, IrSnapshotEntry, IrSource, NoticeKind,
-    RefineOutcome, WorkspaceRef, methods,
+    RefineOutcome, Text, WorkspaceRef, methods,
 };
 use crate::refine::{self, Dispatch, Headless, Runner};
 use crate::registry::Registry;
@@ -127,7 +127,7 @@ fn is_stale_journal(paths: &Paths, ws: &str) -> bool {
 }
 
 fn busy() -> CoreError {
-    CoreError::busy("요약이 진행 중입니다. 잠시 뒤 다시 시도하세요.")
+    CoreError::busy("요약이 진행 중입니다. 잠시 뒤 다시 시도하세요.").with_text("refine.busy", [])
 }
 
 fn require_workspace(paths: &Paths, ws: &str) -> Result<(), CoreError> {
@@ -135,7 +135,8 @@ fn require_workspace(paths: &Paths, ws: &str) -> Result<(), CoreError> {
         return Err(CoreError::invalid("워크스페이스 ID가 잘못됐다"));
     }
     if !workspace_store::exists(paths, ws) {
-        return Err(CoreError::not_found("워크스페이스를 찾을 수 없다"));
+        return Err(CoreError::not_found("워크스페이스를 찾을 수 없다")
+            .with_text("workspace.not-found", []));
     }
     Ok(())
 }
@@ -407,6 +408,7 @@ impl Scheduler {
                     NoticeKind::RefineFailed,
                     result.harness,
                     format!("요약 저장에 실패했습니다. {err}"),
+                    Text::new("refine.save-failed", []),
                 );
                 return Err(err);
             }
@@ -484,7 +486,10 @@ fn prepare(paths: &Paths, ws: &str, files: &Files, mode: Mode) -> Result<Option<
     let path = workspace
         .workspace_path()
         .filter(|p| Path::new(p).is_absolute())
-        .ok_or_else(|| CoreError::failed("워크스페이스 절대 경로를 찾을 수 없다"))?;
+        .ok_or_else(|| {
+            CoreError::failed("워크스페이스 절대 경로를 찾을 수 없다")
+                .with_text("workspace.not-found", [])
+        })?;
     let previous = ir::read(&files.current)?;
     let trigger = match mode {
         Mode::Automatic => records.last().expect("turns checked above").model,

@@ -21,7 +21,7 @@
 - [Git and diffs](https://ergane.work/docs/en/git.md): Review and commit changes. Leave a note on a diff and send it to a session to request changes.
 - [GitHub](https://ergane.work/docs/en/github.md): Read, review, and merge pull requests and browse issues without leaving the app.
 - [Browser](https://ergane.work/docs/en/browser.md): Open web pages in the app, show agents what to change, or let them check the page themselves.
-- [Mobile screens](https://ergane.work/docs/en/mobile.md): Show an iOS Simulator or Android emulator next to your session.
+- [Mobile screens](https://ergane.work/docs/en/mobile.md): Show an iOS Simulator or Android Emulator next to your session.
 - [Monitor](https://ergane.work/docs/en/monitor.md): Agents can chart the progress of long-running work.
 - [SSH remote](https://ergane.work/docs/en/ssh.md): Connect over SSH to Ergane on another Mac and work with its projects from your Mac.
 - [VS Code extension](https://ergane.work/docs/en/vscode.md): Use Ergane inside VS Code, Antigravity, or Cursor.

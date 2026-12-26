@@ -21,7 +21,8 @@ use crate::harness::Harness;
 use crate::paths::{HomeEnv, Paths};
 use crate::protocol::codec::encode_event;
 use crate::protocol::{
-    App, CloseReason, CoreClosingParams, Event, NoticeButton, NoticeEvent, NoticeKind, WorkspaceRef,
+    App, CloseReason, CoreClosingParams, Event, NoticeButton, NoticeEvent, NoticeKind, Text,
+    WorkspaceRef,
 };
 use crate::queues::Queues;
 use crate::registry::{
@@ -256,6 +257,7 @@ impl Life {
 
 fn readonly_error(reason: &str) -> CoreError {
     CoreError::failed(format!("복구 실패: {reason}, core.log 참고"))
+        .with_text("recovery.failed", [])
 }
 
 /// 수락된 작업. 떨어지면 수가 준다. core는 내려갈 때 이것이 모두 떨어질 때까지(최대 10초) 기다린다.
@@ -331,6 +333,7 @@ pub struct NewNotice {
     pub kind: NoticeKind,
     pub harness: Option<Harness>,
     pub message: String,
+    pub text: Text,
     pub actions: Vec<NoticeButton>,
 }
 
@@ -1145,6 +1148,7 @@ impl Core {
             kind: n.kind,
             harness: n.harness,
             message: n.message,
+            text: Some(n.text),
             actions: if n.actions.is_empty() {
                 None
             } else {

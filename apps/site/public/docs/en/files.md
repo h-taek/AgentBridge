@@ -17,8 +17,8 @@ If an agent changes the same file before your changes are saved, autosave stops 
 | Choice | Result |
 |---|---|
 | Compare | See the differences |
-| Use Disk Version | Use the agent's changes |
-| Keep Mine | Save your version |
+| Use disk version | Use the agent's changes |
+| Keep mine | Save your version |
 
 > note: Language servers and debuggers are not supported.
 

@@ -306,12 +306,12 @@ pub async fn prepare_for_session(core: &Core, harness: Harness, workspace_cwd: O
         }
         Ok(Err(e)) => {
             tracing::warn!(%harness, "훅 설치 실패: {e}");
-            state::set_issue_quiet(core, harness, HookIssueKind::Install, e.message);
+            state::set_issue_quiet(core, harness, HookIssueKind::Install, e.message, e.text);
         }
         Err(join_err) => {
             let msg = format!("훅 설치 작업이 멈췄다: {join_err}");
             tracing::error!(%harness, "{msg}");
-            state::set_issue_quiet(core, harness, HookIssueKind::Install, msg);
+            state::set_issue_quiet(core, harness, HookIssueKind::Install, msg, None);
         }
     }
 
@@ -345,7 +345,13 @@ pub async fn repair_harness(core: &Core, harness: Harness) -> Result<(), CoreErr
             Ok(())
         }
         Err(e) => {
-            state::set_issue_quiet(core, harness, HookIssueKind::Install, e.message.clone());
+            state::set_issue_quiet(
+                core,
+                harness,
+                HookIssueKind::Install,
+                e.message.clone(),
+                e.text.clone(),
+            );
             Err(e)
         }
     };

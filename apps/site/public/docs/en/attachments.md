@@ -12,6 +12,6 @@ Attach images and files to a session, and reuse them from the library.
 
 ## Library
 
-**Library** in the left panel shows attachments from every project. Select **Insert into Session Input** in a card's menu to attach it again.
+**Library** in the left panel shows attachments from every project. Select **Add to session input** in a card's menu to attach it again.
 
 Attachments are stored in `~/ergane/attachments` and deleted automatically after 30 days.

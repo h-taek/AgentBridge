@@ -110,6 +110,9 @@ afterEach(() => {
   document.body.innerHTML = '';
 });
 
+/** 외부 도구(gh)가 낸 글을 실은 백엔드 오류. */
+const external = (detail: string) => Object.assign(new AppError('io', detail), { text: { code: 'detail', args: { detail } } });
+
 describe('GitHub panel body', () => {
   // 잡는 결함: 묶음 이름·순서가 확장과 다르거나, 묶음마다 엉뚱한 목록이 걸린다(내가 만든 것 ↔ 열린 전부). 처음 접힘 상태도 목업 06과 같다.
   it('shows the five groups in order with their own lists, open as in the mockup', async () => {
@@ -118,13 +121,13 @@ describe('GitHub panel body', () => {
     const groups = m.qa('[data-probe="github.group"]');
     expect(groups.map((g) => g.dataset.group)).toEqual(['waiting', 'created', 'open', 'mine', 'createdIssues']);
     expect(groups.map((g) => g.textContent)).toEqual([
-      'Waiting For My Review1',
-      'Created By Me2',
-      'All Open4',
-      'My Issues1',
-      'Created Issues2',
+      'Waiting for my review1',
+      'Created by me2',
+      'All open4',
+      'My issues1',
+      'Created issues2',
     ]);
-    expect(m.qa('[data-probe="github.section"]').map((s) => s.textContent)).toEqual(['Pull Requests', 'Issues']);
+    expect(m.qa('[data-probe="github.section"]').map((s) => s.textContent)).toEqual(['Pull requests', 'Issues']);
     // 펼쳐진 묶음: Waiting · Created · My Issues. All Open · Created Issues는 접혀 있다.
     expect(rowNumbers(m.qa('[data-probe="github.pr.row"]'))).toEqual([14, 15, 13]);
     expect(rowNumbers(m.qa('[data-probe="github.issue.row"]'))).toEqual([21]);
@@ -177,7 +180,7 @@ describe('GitHub panel body', () => {
     }
     expect(api.githubGroup).toHaveBeenLastCalledWith('/ws', 'waiting', 1000, 'octo/demo');
     expect(m.q('[data-probe="github.more"]')).toBeNull();
-    expect(m.q('[data-probe="github.limit"]')!.textContent).toBe('Showing the first 1000. See the rest on GitHub');
+    expect(m.q('[data-probe="github.limit"]')!.textContent).toBe('Showing the first 1000. View the rest on GitHub.');
     m.dispose();
   });
 
@@ -346,7 +349,7 @@ describe('GitHub panel body', () => {
     expect(toast).toHaveBeenLastCalledWith({ kind: 'info', message: 'Checked out #14' });
 
     guard.mockResolvedValueOnce({ ok: true });
-    api.githubPrCheckout.mockRejectedValueOnce(new AppError('io', 'error: pathspec did not match'));
+    api.githubPrCheckout.mockRejectedValueOnce(external('error: pathspec did not match'));
     checkout().click();
     await flush();
     expect(toast).toHaveBeenLastCalledWith({ kind: 'error', message: 'error: pathspec did not match' });
@@ -368,9 +371,9 @@ describe('GitHub panel body', () => {
   // 잡는 결함: gh 없음·로그인 없음·GitHub 원격 없음이 날 오류 글로 보이거나, 안내가 목록 뒤에 가려진다.
   it('shows a guide instead of the lists for a missing gh, a logged-out gh and a repo without a GitHub remote', async () => {
     const cases: [AppError, string, string][] = [
-      [new AppError('tool-missing', 'gh을(를) 찾을 수 없다'), 'no-gh', 'GitHub CLI (gh) was not found'],
-      [new AppError('invalid', 'x', { reason: 'not-logged-in' }), 'login', 'Not signed in'],
-      [new AppError('invalid', 'x', { reason: 'no-github-remote' }), 'no-remote', 'This repo has no GitHub remote'],
+      [new AppError('tool-missing', 'gh을(를) 찾을 수 없다'), 'no-gh', 'GitHub CLI (gh) not found'],
+      [new AppError('invalid', 'x', { reason: 'not-logged-in' }), 'login', 'You aren’t signed in'],
+      [new AppError('invalid', 'x', { reason: 'no-github-remote' }), 'no-remote', 'This repository has no GitHub remote'],
     ];
     for (const [error, kind, text] of cases) {
       const m = await mount(error);
@@ -386,7 +389,7 @@ describe('GitHub panel body', () => {
   // 잡는 결함: 일시 오류(네트워크)로 읽기가 한 번 실패하면 이미 읽은 목록까지 사라진다.
   it('keeps the last lists when a refresh fails for an ordinary error', async () => {
     const m = await mount();
-    api.githubOverview.mockRejectedValueOnce(new AppError('io', 'error connecting to api.github.com'));
+    api.githubOverview.mockRejectedValueOnce(external('error connecting to api.github.com'));
     m.q('[data-probe="github.refresh"]')!.click();
     await flush();
     expect(m.q('[data-probe="github.guide"]')!.textContent).toContain('error connecting');

@@ -97,10 +97,10 @@ pub fn ensure_jar_with(
     let result = fetch(&partial).and_then(|()| {
         let bytes = read_regular(&partial)?;
         if sha256_hex(&bytes) != expected_sha256 {
-            return Err(AppError::new(
-                IO,
-                "내려받은 scrcpy 서버 파일의 해시가 공식 값과 다르다",
-            ));
+            return Err(
+                AppError::new(IO, "내려받은 scrcpy 서버 파일의 해시가 공식 값과 다르다")
+                    .with_text("mobile.bad-download", []),
+            );
         }
         std::fs::rename(&partial, &path)?;
         Ok(())
@@ -134,7 +134,8 @@ pub fn push_copy(jar: &Path, expected_sha256: &str) -> AppResult<PushCopy> {
         return Err(AppError::new(
             IO,
             "scrcpy 서버 파일의 해시가 공식 값과 다르다(올리지 않는다)",
-        ));
+        )
+        .with_text("mobile.bad-download", []));
     }
     let path = unique_sibling(jar, "push");
     let mut file = create_new(&path)?;
@@ -215,7 +216,7 @@ pub async fn ensure_jar(data_dir: PathBuf) -> AppResult<PathBuf> {
         ensure_jar_with(&data_dir, SERVER_SHA256, |dest| curl_fetch(dest, &cancel))
     })
     .await
-    .map_err(|e| AppError::new(IO, e.to_string()))?
+    .map_err(|e| AppError::external(IO, e.to_string()))?
 }
 
 /// 서버 실행 인자(`adb shell` 뒤). 화면만 받으므로 `control=false`, 음성도 받지 않는다.

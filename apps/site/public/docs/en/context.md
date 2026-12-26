@@ -27,18 +27,18 @@ Select **Context** in the left panel.
 | Tab | Contents |
 |---|---|
 | Summary | The current summary |
-| Turns | Conversations not summarized yet |
+| Conversations | Conversations not summarized yet |
 | Snapshots | Previous summaries. Keeps 15 by default |
 
 ## Summary settings
 
 Ergane summarizes automatically once 6 new turns accumulate, or 4 if they are long. To run it now, select the Summarize now icon at the top right of the Context screen.
 
-Choose which harness writes summaries in **Settings > Context > Summary model**.
+Choose which harness writes summaries in **Settings > Context > Summary harness**.
 
 | Value | Behavior |
 |---|---|
-| Harness in use (default) | Uses the harness of the current session |
+| Current session’s harness (default) | Uses the harness of the current session |
 | Priority | Tries harnesses in your order and moves on if one is unavailable |
 | Fixed | Always uses the same harness |
 | Off | Does not summarize. Conversations are still saved |

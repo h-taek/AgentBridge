@@ -14,6 +14,7 @@ class EventEmitterStub<T> {
 }
 
 export const EventEmitter = EventEmitterStub;
+export const env = { language: 'en' };
 
 export const configValues: Record<string, unknown> = {};
 /** 사용자 전역 settings.json 값(inspect().globalValue). 시험이 채운다. */
@@ -84,10 +85,10 @@ export const commands = {
   executeCommand: (..._args: unknown[]) => Promise.resolve(undefined),
 };
 
-// l10n — 인자 자리만 채운다. 실제 번들은 런타임이 고른다.
+// l10n — 인자 자리만 채운다. 인자가 없는 자리는 실제 VS Code처럼 {n} 그대로 둔다. 실제 번들은 런타임이 고른다.
 export const l10n = {
   t: (message: string, ...args: unknown[]): string =>
-    message.replace(/\{(\d+)\}/g, (_m, i: string) => String(args[Number(i)])),
+    message.replace(/\{(\d+)\}/g, (m, i: string) => (Number(i) < args.length ? String(args[Number(i)]) : m)),
 };
 
 // 익스텐션 실행 모드 (vscode.ExtensionMode).

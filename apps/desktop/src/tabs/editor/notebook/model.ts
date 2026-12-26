@@ -1,6 +1,7 @@
 // 노트북 파일(nbformat 4, spec/02 6.3절 노트북 탭)을 셀 목록으로 읽고 다시 쓴다. 모르는 칸(노트북 · 셀 메타데이터, attachments
 // 등)은 그대로 들고 있다가 되돌려 쓴다. 쓰는 모양은 Jupyter와 같다 — 키 정렬, 들여쓰기 1칸, 비 ASCII 그대로, 끝 줄바꿈,
 // source는 줄 목록 — 그래야 고친 셀만 diff에 나온다.
+import { t } from '../../../i18n';
 
 export type Json = Record<string, unknown>;
 export type CellType = 'code' | 'markdown' | 'raw';
@@ -42,7 +43,7 @@ export const newCellId = (): string => `${Date.now().toString(36)}${(seq++).toSt
 /** 노트북 글을 읽는다. nbformat 4가 아니면 오류를 던진다(편집기가 안내로 보인다). */
 export function parseNotebook(text: string): Notebook {
   const raw: unknown = JSON.parse(text);
-  if (!isObject(raw) || raw.nbformat !== 4 || !Array.isArray(raw.cells)) throw new Error('nbformat 4 notebook이 아니다');
+  if (!isObject(raw) || raw.nbformat !== 4 || !Array.isArray(raw.cells)) throw new Error(t('notebook.unsupported'));
   const { cells, ...rest } = raw;
   return {
     rest,

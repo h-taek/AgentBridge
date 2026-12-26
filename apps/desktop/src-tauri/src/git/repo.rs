@@ -21,7 +21,9 @@ pub struct Repo {
 }
 
 pub fn not_a_repo() -> AppError {
-    AppError::invalid("Git 저장소가 아니다").with_data(json!({ "reason": "not-a-repo" }))
+    AppError::invalid("Git 저장소가 아니다")
+        .with_text("git.not-repo", [])
+        .with_data(json!({ "reason": "not-a-repo" }))
 }
 
 /// `cwd`가 속한 저장소를 연다. 폴더가 없으면 `not-found`, 저장소가 아니면 `invalid`(`data.reason: 'not-a-repo'`).
@@ -31,7 +33,7 @@ pub async fn open(cwd: &str) -> AppResult<Repo> {
         return Err(AppError::invalid("절대 경로가 아니다"));
     }
     if !dir.is_dir() {
-        return Err(AppError::new(NOT_FOUND, "폴더가 없다"));
+        return Err(AppError::new(NOT_FOUND, "폴더가 없다").with_text("fs.no-folder", []));
     }
     let args = [
         "rev-parse",

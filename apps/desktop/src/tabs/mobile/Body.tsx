@@ -5,7 +5,7 @@
 // 기기 목록은 탭이 보이는 동안 2초마다 다시 읽는다(켜짐·꺼짐이 바뀌면 스트림을 새로 열거나 멈춘다). 탭이 가려지면 스트림을 멈추고
 // 목록 읽기도 쉰다.
 import { For, Show, createEffect, createMemo, createSignal, on, onCleanup, untrack } from 'solid-js';
-import { t } from '../../i18n';
+import { errorSentence, t } from '../../i18n';
 import { openMenu, toast } from '../../overlays';
 import type { Tab } from '../../state/model';
 import { online } from '../../core/devices';
@@ -139,7 +139,7 @@ export function MobileBody(props: { tab: Tab & { data: MobileData }; visible: bo
               } else if (status.kind === 'tool-missing') {
                 fail(t(reasonKey('sdk-missing')), true);
               } else {
-                fail(t('mobile.err.failed', [status.message ?? '']));
+                fail(t('mobile.err.failed', [errorSentence(status.kind ?? 'failed', status.message ?? '', status.text)]));
               }
               return;
             }
@@ -191,7 +191,7 @@ export function MobileBody(props: { tab: Tab & { data: MobileData }; visible: bo
     if (!target || !info) return;
     const ref: DeviceRef = { platform: target.platform, id: info.id, name: info.name, physical: info.physical === true };
     setTabData(props.tab.id, { ...props.tab.data, device: ref });
-    if (info.state === 'shutdown') await act(t('mobile.menu.state.booting'), () => api.boot(host, ref));
+    if (info.state === 'shutdown') await act(t('mobile.act.boot'), () => api.boot(host, ref));
     else void refresh();
   };
 

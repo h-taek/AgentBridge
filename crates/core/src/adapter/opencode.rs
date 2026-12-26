@@ -13,7 +13,7 @@ use crate::env_probe;
 use crate::error::{CoreError, ErrorKind};
 use crate::harness::Harness;
 use crate::opencode_server::{self, ModelRef, Server};
-use crate::protocol::NoticeKind;
+use crate::protocol::{NoticeKind, Text};
 
 const CLI_CONFIG_ENV: &str = "OPENCODE_CLI_CONFIG_CONTENT";
 /// 화면이 대화를 열 때까지 첫 지시를 미루는 시한.
@@ -70,10 +70,10 @@ pub(crate) async fn attach(core: &Core, locator: &dyn HarnessLocator) -> Result<
         sweep_once(&server);
         return Ok(server);
     }
-    let program = locator
-        .resolve(Harness::Opencode)
-        .await
-        .ok_or_else(|| CoreError::not_found("opencode 실행 파일을 찾지 못했다"))?;
+    let program = locator.resolve(Harness::Opencode).await.ok_or_else(|| {
+        CoreError::not_found("opencode 실행 파일을 찾지 못했다")
+            .with_text("cli.not-found", [("harness", "opencode".to_owned())])
+    })?;
     server(core, &program, &locator.env().await).await
 }
 
@@ -107,6 +107,7 @@ pub(super) async fn prepare(
                     kind: NoticeKind::CliNotFound,
                     harness: Some(Harness::Opencode),
                     message: e.message.clone(),
+                    text: Text::new("opencode.too-old", []),
                     actions: vec![],
                 },
             );
@@ -173,7 +174,9 @@ pub(crate) async fn send_first_prompt(
     }
     opencode_server::connected(core.home())
         .await
-        .ok_or_else(|| CoreError::failed("opencode 서버에 붙지 못했다"))?
+        .ok_or_else(|| {
+            CoreError::failed("opencode 서버에 붙지 못했다").with_text("opencode.unreachable", [])
+        })?
         .prompt(id, &prompt.text, &prompt.files)
         .await
 }

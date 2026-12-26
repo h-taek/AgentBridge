@@ -36,17 +36,17 @@ describe('sessionCommands', () => {
     const core = fakeCore(impl());
     await deleteSessionCommand(core.api, { sessionId: 'sub' });
     const [message, options] = warned[0] as [string, { modal: boolean; detail: string }];
-    assert.match(message, /Delete sub-session "Sub"/);
-    assert.match(message, /removed, including the harness's own copy\.$/);
+    assert.match(message, /Delete subagent "Sub"\?/);
     assert.equal(options.modal, true);
-    assert.match(options.detail, /no longer be reopened in the harness/);
+    assert.match(options.detail, /stored in the harness is also deleted/);
+    assert.match(options.detail, /This can’t be undone\.$/);
     assert.deepEqual(core.calls.find((c) => c.method === 'session.delete')?.params, { sessionId: 'sub' });
   });
 
   it('메인 세션은 지워질 서브 이름을 함께 알린다', async () => {
     const core = fakeCore(impl());
     await deleteSessionCommand(core.api, { sessionId: 'main' });
-    assert.match(warned[0][0] as string, /Its sub-session "Sub" will also be removed/);
+    assert.match(warned[0][0] as string, /Its subagent "Sub" will also be deleted\./);
   });
 
   it('확인하지 않으면 아무것도 지우지 않는다', async () => {
@@ -62,15 +62,15 @@ describe('sessionCommands', () => {
     assert.match(errors[0], /agy 대화를 다른 곳에서 쓰고 있다/);
   });
 
-  it('격리 서브의 영수증 문장만 줄바꿈으로 이어 알림 하나로 보이고, 격리 없는 영수증은 알리지 않는다', async () => {
+  it('지운 격리 서브마다 이름과 되살리는 명령을 표시 언어로 한 알림에 보이고, 격리 없는 영수증은 알리지 않는다', async () => {
     const receipts = [
-      { name: 'golden-gate', isolated: true, ok: true, text: 'golden-gate을 정리했다 — 파일 2개 변경(+3/-1).' },
+      { name: 'golden-gate', isolated: true, ok: true, text: 'golden-gate을 정리했다 — 파일 2개 변경(+3/-1).', branch: 'ergane/golden-gate', sha: 'abc123' },
       { name: 'plain', isolated: false, ok: true, text: 'plain을 정리했다.' },
       { name: 'bay', isolated: true, ok: true, text: 'bay를 정리했다 — 변경 내역을 못 읽었다.' },
     ];
     const core = fakeCore(impl({ 'session.delete': () => ({ receipts }) }));
     await deleteSessionCommand(core.api, { sessionId: 'main' });
-    assert.deepEqual(infos, [`${receipts[0].text}\n${receipts[2].text}`]);
+    assert.deepEqual(infos, ['Deleted subagent golden-gate. To restore it: git checkout -b ergane/golden-gate abc123\nDeleted subagent bay.']);
   });
 
   it('영수증이 없거나 격리 서브가 없으면 알림을 띄우지 않는다', async () => {

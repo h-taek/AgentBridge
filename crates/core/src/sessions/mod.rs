@@ -186,7 +186,9 @@ impl Hub {
                 }
             }
         }
-        found.ok_or_else(|| CoreError::not_found(format!("세션이 없다: {sid}")))
+        found.ok_or_else(|| {
+            CoreError::not_found(format!("세션이 없다: {sid}")).with_text("session.not-found", [])
+        })
     }
 }
 
@@ -551,9 +553,9 @@ fn desktop_for_remote(core: &Core, host: &str) -> Result<Vec<HostId>, CoreError>
     if !core.host(host).is_some_and(|h| h.remote) {
         return Ok(vec![]);
     }
-    core.local_desktop()
-        .map(|h| vec![h])
-        .ok_or_else(|| CoreError::failed("원격 기기의 데스크톱 앱이 꺼져 있다"))
+    core.local_desktop().map(|h| vec![h]).ok_or_else(|| {
+        CoreError::failed("원격 기기의 데스크톱 앱이 꺼져 있다").with_text("remote.app-off", [])
+    })
 }
 
 /// 세션을 여는 화면에 데스크톱 앱이 있는가. 지시문에 브라우저 절을 넣을지 정한다(spec/05 1.6절).
@@ -564,9 +566,10 @@ fn has_desktop(core: &Core, hosts: &[HostId]) -> bool {
 }
 
 fn live_of(hub: &Hub, sid: &str) -> Result<Arc<Live>, CoreError> {
-    hub.get(sid)
-        .filter(|l| !l.is_ended())
-        .ok_or_else(|| CoreError::not_found(format!("도는 세션이 아니다: {sid}")))
+    hub.get(sid).filter(|l| !l.is_ended()).ok_or_else(|| {
+        CoreError::not_found(format!("도는 세션이 아니다: {sid}"))
+            .with_text("session.not-running", [])
+    })
 }
 
 /// 세션의 작업 폴더: 격리 서브는 worktree(남아 있으면), 아니면 워크스페이스 폴더.
@@ -714,7 +717,9 @@ async fn resume_in_lane(
     size: (u16, u16),
 ) -> Result<Arc<Live>, CoreError> {
     if meta.cleaned_at.is_some() {
-        return Err(CoreError::not_found("정리된 서브는 다시 열 수 없다"));
+        return Err(
+            CoreError::not_found("정리된 서브는 다시 열 수 없다").with_text("agent.gone", [])
+        );
     }
     let shell = meta.kind == Some(SessionKind::Shell);
     let spec = SpawnSpec {
@@ -1123,7 +1128,8 @@ pub fn register(r: &mut Registry) {
             let lane = core.queues().session(&sid);
             lane.run(|| async {
                 if core.paths().trash_session_dir(&sid).exists() {
-                    return Err(CoreError::not_found(format!("삭제 중인 세션이다: {sid}")));
+                    return Err(CoreError::not_found(format!("삭제 중인 세션이다: {sid}"))
+                        .with_text("session.deleting", []));
                 }
                 let (live, spawned) = match hub.get(&sid).filter(|l| !l.is_ended()) {
                     Some(l) => (l, false),
@@ -1328,7 +1334,9 @@ pub fn register(r: &mut Registry) {
         async move {
             check_sid(&p.session_id)?;
             if p.title.trim().is_empty() {
-                return Err(CoreError::invalid("빈 이름은 저장하지 않는다"));
+                return Err(
+                    CoreError::invalid("빈 이름은 저장하지 않는다").with_text("rename.empty", [])
+                );
             }
             let (ws, _) = hub.locate(&ctx.core, &p.session_id)?;
             crate::harness_name::rename(&ctx.core, &hub, &ws, &p.session_id, &p.title).await?;

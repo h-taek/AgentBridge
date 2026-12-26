@@ -55,11 +55,13 @@ pub struct Context {
 
 pub fn no_remote() -> AppError {
     AppError::invalid("이 레포는 GitHub 원격이 없다")
+        .with_text("github.no-remote", [])
         .with_data(json!({ "reason": "no-github-remote" }))
 }
 
 pub fn not_logged_in() -> AppError {
     AppError::invalid("GitHub CLI에 로그인되어 있지 않다")
+        .with_text("github.not-logged-in", [])
         .with_data(json!({ "reason": "not-logged-in" }))
 }
 
@@ -68,6 +70,13 @@ pub fn repo_changed(expected: &str, actual: &str) -> AppError {
     AppError::invalid(format!(
         "이 폴더의 GitHub 원격이 {expected}에서 {actual}로 바뀌었다"
     ))
+    .with_text(
+        "github.repo-changed",
+        [
+            ("expected", expected.to_owned()),
+            ("actual", actual.to_owned()),
+        ],
+    )
     .with_data(json!({ "reason": "repo-changed", "expected": expected, "actual": actual }))
 }
 
@@ -131,7 +140,8 @@ async fn git(cwd: &Path, args: &[&str]) -> AppResult<GitOut> {
         .kill_on_drop(true);
     let child = cmd.spawn().map_err(AppError::from)?;
     match tokio::time::timeout(SHORT, child.wait_with_output()).await {
-        Err(_) => Err(AppError::new(TIMEOUT, "git이 시한을 넘겼다")),
+        Err(_) => Err(AppError::new(TIMEOUT, "git이 시한을 넘겼다")
+            .with_text("tool.timeout", [("command", "git".to_owned())])),
         Ok(Err(e)) => Err(AppError::from(e)),
         Ok(Ok(o)) => Ok(GitOut {
             code: o.status.code().unwrap_or(-1),
@@ -148,7 +158,7 @@ pub async fn find(cwd: &str, expected: Option<&str>) -> AppResult<(String, Repo)
         return Err(AppError::invalid("절대 경로가 아니다"));
     }
     if !dir.is_dir() {
-        return Err(AppError::new(NOT_FOUND, "폴더가 없다"));
+        return Err(AppError::new(NOT_FOUND, "폴더가 없다").with_text("fs.no-folder", []));
     }
     let top = git(dir, &["rev-parse", "--show-toplevel"]).await?;
     if top.code != 0 {

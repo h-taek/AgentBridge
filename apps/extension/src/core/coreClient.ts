@@ -18,6 +18,7 @@ import type {
   PROTOCOL,
   RequestParams,
   RequestResult,
+  Text,
 } from '@ergane/ui/protocol';
 import { compareVersions, type SelfInstallOutcome, type ServeHandle } from './coreInstall';
 
@@ -31,13 +32,20 @@ export type EventParams<M extends EventMethod> = Extract<Event, { method: M }> e
 /** core가 준 오류 종류 + 클라이언트가 내는 셋(시한·끊김·붙을 수 없음). */
 export type ClientErrorKind = ErrorKind | 'timeout' | 'disconnected' | 'unavailable';
 
+/** 오류를 표시 언어의 문장으로 만드는 함수. 활성화할 때 넣는다(이 파일은 vscode에 의존하지 않는다). 넣기 전에는 원문을 쓴다. */
+let describe = (_kind: ClientErrorKind, raw: string, _text?: Text): string => raw;
+export function setErrorSentence(fn: typeof describe): void {
+  describe = fn;
+}
+
 export class CoreRequestError extends Error {
   constructor(
     message: string,
     readonly kind: ClientErrorKind,
     readonly data?: ErrorData,
+    text: Text | undefined = data?.text,
   ) {
-    super(message);
+    super(describe(kind, message, text));
     this.name = 'CoreRequestError';
   }
 }
@@ -137,7 +145,7 @@ interface Pending {
   method: string;
 }
 
-const timedOut = (method: string) => new CoreRequestError(`${method}: core가 시한 안에 답하지 않았다`, 'timeout');
+const timedOut = (method: string) => new CoreRequestError(`${method}: core가 시한 안에 답하지 않았다`, 'timeout', undefined, { code: 'core.unresponsive', args: {} });
 
 /** onFail을 먼저(동기로) 부르고 실패로 돌려준다. onFail이 던져도 실패는 그대로 간다. */
 function failWith(p: { onFail?(e: CoreRequestError): void; reject(e: Error): void }, e: CoreRequestError): void {
@@ -228,7 +236,7 @@ class Connection {
     const line = JSON.stringify({ jsonrpc: '2.0', id, method, params });
     // core는 상한을 넘는 줄을 받으면 연결을 닫는다(spec/03 5.1절). 이 창의 모든 세션이 떨어지지 않게 그 요청만 실패시킨다.
     if (Buffer.byteLength(line, 'utf8') > MAX_LINE_BYTES) {
-      return Promise.reject(new CoreRequestError(`${method}: 요청이 너무 크다(한 줄 16MiB 상한)`, 'invalid'));
+      return Promise.reject(new CoreRequestError(`${method}: 요청이 너무 크다(한 줄 16MiB 상한)`, 'invalid', undefined, { code: 'core.too-large', args: {} }));
     }
     return new Promise((resolve, reject) => {
       const p: Pending = { resolve, reject, onReply: opts.onReply, onFail: opts.onFail, deadline: opts.deadline, method };
@@ -389,7 +397,7 @@ export class CoreClient {
   request<M extends MethodName>(method: M, params: RequestParams<M>, opts?: RequestOptions<M>): Promise<RequestResult<M>> {
     if (this.stateValue === 'disposed') return Promise.reject(disconnected());
     if (this.stateValue === 'update-needed') {
-      return Promise.reject(new CoreRequestError('화면을 업데이트해야 core에 붙는다', 'unavailable'));
+      return Promise.reject(new CoreRequestError('화면을 업데이트해야 core에 붙는다', 'unavailable', undefined, { code: 'core.update-needed', args: {} }));
     }
     const limit = SLOW_METHODS.has(method) ? this.timing.slowRequestTimeoutMs : this.timing.requestTimeoutMs;
     const deadline = Date.now() + limit;
@@ -425,7 +433,7 @@ export class CoreClient {
       const timer = setTimeout(() => {
         const i = this.waiters.indexOf(waiter);
         if (i >= 0) this.waiters.splice(i, 1);
-        failWith({ onFail, reject }, new CoreRequestError(`${method}: core가 ${limit / 1000}초 안에 답하지 않았다`, 'timeout'));
+        failWith({ onFail, reject }, new CoreRequestError(`${method}: core가 ${limit / 1000}초 안에 답하지 않았다`, 'timeout', undefined, { code: 'core.unresponsive', args: {} }));
       }, limit);
       this.waiters.push(waiter);
       if (this.stateValue === 'failed') this.kick();
@@ -537,14 +545,14 @@ export class CoreClient {
     if (this.disposed) return;
     this.log(`core 연결 실패: ${e.message}`);
     this.setState('failed');
-    for (const w of this.waiters.splice(0)) w.fail(new CoreRequestError(e.message, 'unavailable'));
+    for (const w of this.waiters.splice(0)) w.fail(new CoreRequestError(e.message, 'unavailable', undefined, { code: 'core.start-failed', args: {} }));
     this.opts.failed(e);
   }
 
   private needUpdate(coreVersion: string | null): void {
     this.log(`화면이 core보다 옛 버전이다 (core ${coreVersion ?? '알 수 없음'})`);
     this.setState('update-needed');
-    for (const w of this.waiters.splice(0)) w.fail(new CoreRequestError('화면을 업데이트해야 core에 붙는다', 'unavailable'));
+    for (const w of this.waiters.splice(0)) w.fail(new CoreRequestError('화면을 업데이트해야 core에 붙는다', 'unavailable', undefined, { code: 'core.update-needed', args: {} }));
     this.opts.updateNeeded(coreVersion);
   }
 

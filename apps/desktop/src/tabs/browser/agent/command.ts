@@ -9,6 +9,7 @@ import { request } from '../../../core/client';
 import { findTab } from '../../../state/actions';
 import { closeTab, findSessionTab, setTabData, state } from '../../../state/store';
 import { rootsOf } from '../../../panels/files/roots';
+import { rawMessage } from '../../../invoke';
 import { t } from '../../../i18n';
 import { moveCursor, pressCursor } from './cursor';
 import * as api from '../api';
@@ -402,5 +403,5 @@ async function executeInner(p: Context & { argv: string[] }, nested: boolean, ac
     if (name === 'gif') { const action = a[1] as 'start' | 'stop' | 'export' | 'clear'; const data = await api.gif(id, action, null); if (action === 'start') recording.add(id); if (action === 'stop' || action === 'clear') recording.delete(id); if (action === 'export') { if (data === null) throw new Error('GIF 데이터가 없다.'); return ok(`GIF: ${await save(p, attachmentName(id, 'gif'), data)}`); } return ok(action === 'start' ? '녹화를 시작했다.' : action === 'stop' ? '녹화를 멈췄다.' : '녹화를 비웠다.'); }
     if (name === 'viewport') { const sizes: Record<string, string> = { mobile: '390x844', tablet: '768x1024' }; const size = (sizes[a[1]] ?? a[1]).split('x').map(Number); if (a[1] !== 'responsive' && (!size[0] || !size[1] || !Number.isSafeInteger(size[0]) || !Number.isSafeInteger(size[1]))) return usage(name); await setViewport(id, a[1] === 'responsive' ? { kind: 'responsive' } : presetViewport(size[0], size[1]), value('--color-scheme') as ColorScheme | undefined); return ok(`뷰포트를 ${a[1]}로 바꿨다.`); }
     return usage(name);
-  } catch (error) { const message = error instanceof Error ? error.message : String(error); return { exitCode: 1, stdout: '', stderr: `ergane: ${message.replace(/^스크립트 오류: (?:Error: )?/, '')}` }; }
+  } catch (error) { const message = rawMessage(error); return { exitCode: 1, stdout: '', stderr: `ergane: ${message.replace(/^스크립트 오류: (?:Error: )?/, '')}` }; }
 }

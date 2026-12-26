@@ -266,7 +266,7 @@ struct State {
     question: Option<(String, oneshot::Sender<bool>)>,
     question_count: u64,
     read_only: Option<String>,
-    error: Option<String>,
+    error: Option<AppError>,
     sink: Option<Sink>,
     /// 채널을 건 문서의 세대. 다른 세대가 채널을 걸면 다시 불러온 것이다.
     doc: Option<u64>,
@@ -396,7 +396,7 @@ fn stale_generation() -> AppError {
 }
 
 fn disconnected() -> AppError {
-    AppError::new(error::DISCONNECTED, "core 연결이 끊겼다")
+    AppError::new(error::DISCONNECTED, "core 연결이 끊겼다").with_text("kind.disconnected", [])
 }
 
 fn unavailable(message: impl Into<String>) -> AppError {
@@ -408,6 +408,7 @@ fn timed_out(method: &str) -> AppError {
         error::TIMEOUT,
         format!("{method}: core가 시한 안에 답하지 않았다"),
     )
+    .with_text("core.unresponsive", [])
 }
 
 /// 다시 붙기로 넘어갈 오류(내려가는 중·끊김·무응답).
@@ -429,7 +430,10 @@ fn rpc_error(err: &Value) -> AppError {
         .get("message")
         .and_then(Value::as_str)
         .unwrap_or("core 오류");
-    let e = AppError::new(kind, message);
+    let mut e = AppError::new(kind, message);
+    e.text = data
+        .as_ref()
+        .and_then(|d| serde_json::from_value(d.get("text")?.clone()).ok());
     match data {
         Some(d) => e.with_data(d),
         None => e,
@@ -790,7 +794,8 @@ impl Link {
                         "{method}: core가 {}초 안에 답하지 않았다",
                         me.limit(&method).as_secs_f32()
                     ),
-                );
+                )
+                .with_text("core.unresponsive", []);
                 st.emit_front(req_id, Err(e), None);
             }
         });
@@ -846,9 +851,10 @@ impl Link {
         )?;
         // core는 상한을 넘는 줄을 받으면 연결을 닫는다(spec/03 5.1절). 이 앱의 모든 세션이 떨어지지 않게 그 요청만 실패시킨다.
         if bytes.len() > MAX_LINE_BYTES {
-            return Err(AppError::invalid(format!(
-                "{method}: 요청이 너무 크다(한 줄 16MiB 상한)"
-            )));
+            return Err(
+                AppError::invalid(format!("{method}: 요청이 너무 크다(한 줄 16MiB 상한)"))
+                    .with_text("core.too-large", []),
+            );
         }
         bytes.push(b'\n');
         if conn.queued.load(Ordering::SeqCst) + bytes.len() > MAX_QUEUED_BYTES {
@@ -1462,14 +1468,17 @@ impl Link {
         st.publish();
     }
 
-    fn fail(&self, st: &mut State, message: String) {
+    fn fail(&self, st: &mut State, e: AppError) {
         if st.phase == Phase::Disposed {
             return;
         }
-        tracing::warn!("core 연결 실패: {message}");
-        st.error = Some(message.clone());
+        tracing::warn!("core 연결 실패: {}", e.message);
+        st.error = Some(e.clone());
         self.set_phase(st, Phase::Failed);
-        st.fail_waiters(unavailable(message));
+        st.fail_waiters(AppError {
+            kind: error::UNAVAILABLE.into(),
+            ..e
+        });
     }
 
     fn need_update(&self, st: &mut State, core_version: Option<String>) {
@@ -1521,7 +1530,11 @@ impl Link {
                 Ok(v) => self.lock().version = Some(v),
                 Err(e) => {
                     let mut st = self.lock();
-                    self.fail(&mut st, format!("싣고 온 실행 파일을 읽지 못했다: {e}"));
+                    self.fail(
+                        &mut st,
+                        unavailable(format!("싣고 온 실행 파일을 읽지 못했다: {e}"))
+                            .with_text("core.start-failed", []),
+                    );
                     return;
                 }
             }
@@ -1604,7 +1617,7 @@ impl Link {
         match outcome {
             Err(e) => {
                 let mut st = self.lock();
-                self.fail(&mut st, e);
+                self.fail(&mut st, unavailable(e).with_text("core.start-failed", []));
                 return Err(Outcome::Stop);
             }
             Ok(InstallOutcome::CoreRunning) => {
@@ -1652,9 +1665,16 @@ impl Link {
         let mut st = self.lock();
         self.fail(
             &mut st,
-            format!(
+            unavailable(format!(
                 "core를 {}초 안에 띄우지 못했다",
                 self.timing.connect_limit.as_secs_f32()
+            ))
+            .with_text(
+                "core.start-timeout",
+                [(
+                    "seconds",
+                    self.timing.connect_limit.as_secs_f32().to_string(),
+                )],
             ),
         );
         Err(Outcome::Stop)
@@ -1709,7 +1729,7 @@ impl Link {
                     return Outcome::Retry;
                 }
                 let mut st = self.lock();
-                self.fail(&mut st, e.message);
+                self.fail(&mut st, e);
                 return Outcome::Stop;
             }
         };
@@ -1861,7 +1881,7 @@ impl Link {
                         return Outcome::Retry;
                     }
                     let mut st = self.lock();
-                    self.fail(&mut st, e.message);
+                    self.fail(&mut st, e);
                     return Outcome::Stop;
                 }
             }

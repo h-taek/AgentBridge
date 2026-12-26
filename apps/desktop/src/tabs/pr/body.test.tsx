@@ -113,6 +113,9 @@ afterEach(() => {
   document.body.innerHTML = '';
 });
 
+/** 외부 도구(gh)가 낸 글을 실은 백엔드 오류. */
+const external = (detail: string) => Object.assign(new AppError('io', detail), { text: { code: 'detail', args: { detail } } });
+
 describe('PR tab body', () => {
   // 잡는 결함: 제목·상태·브랜치 방향이 뒤바뀌거나, 코드 줄 댓글·리뷰·댓글이 시간순이 아니거나, 글 없는 승인 리뷰가 사라져 승인을 못 본다.
   it('draws title, status, head → base, body, checks, the timeline in order, and the side column', async () => {
@@ -144,13 +147,13 @@ describe('PR tab body', () => {
 
     const failed = await mount(detail({ checks: 'failed' }));
     expect(btn(failed, 'pr.btn.merge').disabled).toBe(true);
-    expect(failed.q('[data-probe="pr.merge.reason"]')!.textContent).toBe('Checks failed');
+    expect(failed.q('[data-probe="pr.merge.reason"]')!.textContent).toBe('Checks failed.');
     dispose?.();
     document.body.innerHTML = '';
 
     const conflict = await mount(detail({ mergeable: 'conflicting' }));
     expect(btn(conflict, 'pr.btn.merge').disabled).toBe(true);
-    expect(conflict.q('[data-probe="pr.merge.reason"]')!.textContent).toBe('There are merge conflicts');
+    expect(conflict.q('[data-probe="pr.merge.reason"]')!.textContent).toBe('There are merge conflicts.');
     btn(conflict, 'pr.btn.merge').click();
     await flush();
     expect(m.confirm).not.toHaveBeenCalled();
@@ -167,11 +170,11 @@ describe('PR tab body', () => {
     btn(h, 'pr.btn.merge').click();
     await flush();
     expect(m.confirm).toHaveBeenLastCalledWith(
-      expect.objectContaining({ title: 'Merge PR #14', body: 'Merge using: Squash and merge' }),
+      expect.objectContaining({ title: 'Merge pull request #14?', body: 'Merge method: Squash and merge' }),
     );
     expect(m.api.githubPrMerge).toHaveBeenCalledWith(WS, 14, 'squash', 'a'.repeat(40), 'octo/demo');
     expect(m.api.githubMergeMethod).toHaveBeenCalledWith(WS, 'octo/demo');
-    expect(m.toast).toHaveBeenLastCalledWith({ kind: 'info', message: 'Merged PR #14' });
+    expect(m.toast).toHaveBeenLastCalledWith({ kind: 'info', message: 'Merged pull request #14.' });
     // 합친 뒤 다시 읽는다.
     expect(m.api.githubPrDetail).toHaveBeenCalledTimes(2);
   });
@@ -199,7 +202,7 @@ describe('PR tab body', () => {
     expect(own.get('pr.review.comment').disabled).toBe(false);
     expect(own.get('pr.review.approve').disabled).toBe(true);
     expect(own.get('pr.review.requestChanges').disabled).toBe(true);
-    expect(own.get('pr.review.approve').title).toBe("Can't be used on your own PR");
+    expect(own.get('pr.review.approve').title).toBe('You can’t use this on your own pull request.');
     own.get('pr.review.comment').click();
     await flush();
     expect(m.api.githubPrReview).toHaveBeenCalledWith(WS, 14, 'comment', '확인했다', 'octo/demo');
@@ -214,7 +217,7 @@ describe('PR tab body', () => {
     other.get('pr.review.approve').click();
     await flush();
     expect(m.api.githubPrReview).toHaveBeenLastCalledWith(WS, 14, 'approve', '', 'octo/demo');
-    expect(m.toast).toHaveBeenLastCalledWith({ kind: 'info', message: 'Review submitted' });
+    expect(m.toast).toHaveBeenLastCalledWith({ kind: 'info', message: 'Review submitted.' });
     other.off();
   });
 
@@ -232,7 +235,7 @@ describe('PR tab body', () => {
     expect(input.value).toBe('');
     expect(m.api.githubPrDetail).toHaveBeenCalledTimes(2);
 
-    m.api.githubPrComment.mockRejectedValueOnce(new AppError('io', 'GraphQL: rate limited'));
+    m.api.githubPrComment.mockRejectedValueOnce(external('GraphQL: rate limited'));
     input.value = '다시';
     input.dispatchEvent(new Event('input', { bubbles: true }));
     await flush();
@@ -255,7 +258,7 @@ describe('PR tab body', () => {
     dispose?.();
     document.body.innerHTML = '';
 
-    const net = await mount(new AppError('io', 'error connecting to api.github.com'));
+    const net = await mount(external('error connecting to api.github.com'));
     expect(net.q('[data-probe="pr.guide"]')!.textContent).toContain('error connecting');
     m.api.githubPrDetail.mockResolvedValue(detail());
     btn(net, 'pr.retry').click();
@@ -299,8 +302,8 @@ describe('PR tab body', () => {
   it('turns Merge off and says so when the checks could not be read', async () => {
     const h = await mount(detail({ checks: 'unreadable', checkItems: [] }));
     expect(btn(h, 'pr.btn.merge').disabled).toBe(true);
-    expect(h.q('[data-probe="pr.merge.reason"]')!.textContent).toBe('Checks could not be read');
-    expect(h.q('[data-probe="pr.checks"]')!.textContent).toBe('Checks could not be read');
+    expect(h.q('[data-probe="pr.merge.reason"]')!.textContent).toBe('Couldn’t load checks.');
+    expect(h.q('[data-probe="pr.checks"]')!.textContent).toBe('Couldn’t load checks');
   });
 
   // 잡는 결함: origin이 바뀐 탭에서 읽기 오류가 '다시 시도'만 보여, 같은 오류를 되풀이한다. 바뀐 저장소를 알리고 다시 시도는 없다.

@@ -51,7 +51,7 @@ impl Out {
                 self.code
             );
         }
-        Err(AppError::new(IO, message).with_data(json!({ "code": self.code })))
+        Err(AppError::external(IO, message).with_data(json!({ "code": self.code })))
     }
 }
 
@@ -118,6 +118,13 @@ pub async fn run_with(
                 "git {}이(가) 시한을 넘겼다",
                 args.first().copied().unwrap_or("")
             ),
+        )
+        .with_text(
+            "tool.timeout",
+            [(
+                "command",
+                format!("git {}", args.first().copied().unwrap_or("")),
+            )],
         )),
         Ok(Err(e)) => Err(AppError::from(e)),
         Ok(Ok(o)) => Ok(Out {

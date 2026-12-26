@@ -153,6 +153,7 @@ pub async fn push(repo: &Repo) -> AppResult<()> {
     let branch = run::run(&repo.top, &["symbolic-ref", "-q", "--short", "HEAD"]).await?;
     if !branch.success() {
         return Err(AppError::invalid("분리된 HEAD는 푸시할 수 없다")
+            .with_text("git.detached", [])
             .with_data(json!({ "reason": "detached" })));
     }
     let remotes = run::run_ok(&repo.top, &["remote"]).await?.text();
@@ -163,7 +164,9 @@ pub async fn push(repo: &Repo) -> AppResult<()> {
         names.first().copied().unwrap_or("")
     };
     if remote.is_empty() {
-        return Err(AppError::invalid("원격이 없다").with_data(json!({ "reason": "no-remote" })));
+        return Err(AppError::invalid("원격이 없다")
+            .with_text("git.no-remote", [])
+            .with_data(json!({ "reason": "no-remote" })));
     }
     let args = ["push", "-u", remote, "HEAD"];
     run::run_with(&repo.top, &args, None, run::NETWORK)
@@ -187,11 +190,13 @@ pub async fn commit(repo: &Repo, message: &str, mode: Mode) -> AppResult<String>
     let staged = run::run(&repo.top, &["diff", "--cached", "--quiet"]).await?;
     if staged.code == 0 {
         return Err(AppError::invalid("스테이징된 변경이 없다")
+            .with_text("git.nothing-staged", [])
             .with_data(json!({ "reason": "nothing-staged" })));
     }
     let empty = message.trim().is_empty();
     if empty && !mode.amend() {
         return Err(AppError::invalid("커밋 메시지가 비었다")
+            .with_text("git.empty-message", [])
             .with_data(json!({ "reason": "empty-message" })));
     }
     let mut args: Vec<&str> = vec!["commit"];
@@ -319,9 +324,9 @@ pub async fn branches(repo: &Repo) -> AppResult<Branches> {
 /// 브랜치를 옮기거나 새로 만든다. `kind`: `local` · `remote`(`origin/foo`: 그것을 따르는 지역 브랜치가 있으면 그리로, 같은 이름의 다른 지역 브랜치가 있으면 분리된 HEAD로, 없으면 새 지역 브랜치로) · `new`.
 pub async fn switch(repo: &Repo, kind: &str, name: &str) -> AppResult<()> {
     if name.is_empty() || name.starts_with('-') {
-        return Err(
-            AppError::invalid("브랜치 이름이 잘못됐다").with_data(json!({ "reason": "bad-name" }))
-        );
+        return Err(AppError::invalid("브랜치 이름이 잘못됐다")
+            .with_text("git.bad-branch", [])
+            .with_data(json!({ "reason": "bad-name" })));
     }
     match kind {
         "local" => {
@@ -359,6 +364,7 @@ pub async fn switch(repo: &Repo, kind: &str, name: &str) -> AppResult<()> {
             let ok = run::run(&repo.top, &["check-ref-format", "--branch", name]).await?;
             if !ok.success() {
                 return Err(AppError::invalid("브랜치 이름이 잘못됐다")
+                    .with_text("git.bad-branch", [])
                     .with_data(json!({ "reason": "bad-name" })));
             }
             run::run_ok(&repo.top, &["switch", "-c", name]).await?;

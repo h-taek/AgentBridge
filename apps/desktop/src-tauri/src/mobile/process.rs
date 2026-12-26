@@ -34,7 +34,7 @@ impl Out {
         if message.is_empty() {
             message = format!("{what} 실패 ({})", self.code);
         }
-        Err(AppError::new(IO, message))
+        Err(AppError::external(IO, message))
     }
 }
 
@@ -74,6 +74,15 @@ pub async fn run(program: &Path, args: &[&str], limit: Duration) -> AppResult<Ou
                         .file_name()
                         .map_or_else(String::new, |n| n.to_string_lossy().into_owned())
                 ),
+            )
+            .with_text(
+                "tool.timeout",
+                [(
+                    "command",
+                    program
+                        .file_name()
+                        .map_or_else(String::new, |n| n.to_string_lossy().into_owned()),
+                )],
             )
         })??;
     Ok(Out {

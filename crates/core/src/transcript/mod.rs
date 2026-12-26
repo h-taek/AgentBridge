@@ -343,7 +343,10 @@ pub async fn switch_claude_record(
                 .sessions()
                 .into_iter()
                 .find(|m| m.session_id == *sid)
-                .ok_or_else(|| CoreError::not_found(format!("세션이 없다: {sid}")))?;
+                .ok_or_else(|| {
+                    CoreError::not_found(format!("세션이 없다: {sid}"))
+                        .with_text("session.not-found", [])
+                })?;
             let old = meta.model_session_id.clone().unwrap_or_else(|| sid.clone());
             let mut prior = meta.prior_model_session_ids.unwrap_or_default();
             if old == new_id {
@@ -436,7 +439,10 @@ pub async fn adopt_claude_id(
             .sessions()
             .into_iter()
             .find(|m| m.session_id == sid)
-            .ok_or_else(|| CoreError::not_found(format!("세션이 없다: {sid}")))?;
+            .ok_or_else(|| {
+                CoreError::not_found(format!("세션이 없다: {sid}"))
+                    .with_text("session.not-found", [])
+            })?;
         let old = meta.model_session_id.unwrap_or_else(|| sid.clone());
         if old == new_id {
             return Ok(());

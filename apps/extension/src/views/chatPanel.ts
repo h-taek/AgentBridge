@@ -26,6 +26,7 @@ import { assetRootUri } from '../core/assetRoot';
 import { syncIsolatedTrees } from '../core/scmView';
 import { cliDisplayName } from '../shared/types';
 import { createGroupLocker, type GroupLocker } from './groupLock';
+import { timeAgo as relativeTimeAgo, relativeTimeLabels } from './sessionsViewModel';
 import { closeNeedsPlan, decideClose } from './closeConfirm';
 import {
   locate,
@@ -47,7 +48,7 @@ function tabTitle(title: string): string {
 
 /** 탭과 목록에 보일 이름: 세션 이름, 없으면 하니스 이름(spec/02 2.5절). */
 function sessionLabel(item: Pick<SessionListItem, 'title' | 'model'>): string {
-  return item.title || (item.model ? cliDisplayName(item.model) : 'Terminal');
+  return item.title || (item.model ? cliDisplayName(item.model) : vscode.l10n.t('Terminal'));
 }
 
 const noop = (): void => undefined;
@@ -95,7 +96,7 @@ export function parseRestoreState(raw: unknown): RestoreState | null {
   const harness = HARNESSES.includes(h as Harness) ? (h as Harness) : null;
   const title =
     typeof s.title === 'string' ? s.title : typeof s.terminalName === 'string' ? s.terminalName : '';
-  return { sessionId: s.sessionId, harness, title: title || (harness ? cliDisplayName(harness) : 'Terminal') };
+  return { sessionId: s.sessionId, harness, title: title || (harness ? cliDisplayName(harness) : vscode.l10n.t('Terminal')) };
 }
 
 /**
@@ -316,7 +317,7 @@ export class SessionTab {
     } catch (e) {
       // 시한으로 실패했으면 core에서는 늦게 세션이 생겼을 수 있지만 이 탭은 그 세션을 알아볼 길이 없다.
       this.text(
-        `\r\n[Ergane] Failed to start the session: ${errorText(e)}\r\nClose this tab and start a new session.\r\n`,
+        `\r\n${vscode.l10n.t('[Ergane] Couldn’t start the session: {0}', errorText(e))}\r\n${vscode.l10n.t('Close this tab and start a new session.')}\r\n`,
       );
     } finally {
       this.creating = false;
@@ -361,7 +362,7 @@ export class SessionTab {
         this.view?.close();
         return;
       }
-      if (this.openFailures === 0) this.text(`\r\n[Ergane] Could not open the session: ${errorText(e)}. Retrying.\r\n`);
+      if (this.openFailures === 0) this.text(`\r\n${vscode.l10n.t('[Ergane] Couldn’t open the session: {0}. Retrying.', errorText(e).replace(/\.$/, ''))}\r\n`);
       this.openFailures += 1;
       if (e instanceof CoreRequestError && e.kind === 'disconnected') {
         this.hub.connected = false;
@@ -403,7 +404,7 @@ export class SessionTab {
 
   onExit(p: SessionExitParams): void {
     this.running = false;
-    this.text(`\r\n[Ergane] Process exited (code=${p.code}). Close this tab when ready.\r\n`);
+    this.text(`\r\n${vscode.l10n.t('[Ergane] Process exited with code {0}. You can close this tab.', p.code)}\r\n`);
   }
 
   onRemoved(): void {
@@ -1070,8 +1071,8 @@ export class ChatPanel implements TabView {
         const closeItem: vscode.MessageItem = { title: vscode.l10n.t('Close') };
         const cancelItem: vscode.MessageItem = { title: vscode.l10n.t('Cancel'), isCloseAffordance: true };
         const answer = await vscode.window.showWarningMessage(
-          vscode.l10n.t('"{0}" is still working. Close it anyway?', title),
-          { modal: true, detail: vscode.l10n.t('Closing ends the session and the turn in progress is lost.') },
+          vscode.l10n.t('"{0}" is still working. Close it?', title),
+          { modal: true, detail: vscode.l10n.t('Closing ends the session and stops the work in progress.') },
           closeItem,
           cancelItem,
         );
@@ -1203,6 +1204,17 @@ export class ChatPanel implements TabView {
     // 창을 다시 열 때 탭을 되살리는 상태. 세션 id는 새 세션이면 create 답 뒤에 'state' 메시지로 온다.
     // '<'를 유니코드 이스케이프로 바꿔 값이 script 블록을 벗어나지 못하게 한다.
     const restoreState = JSON.stringify(this.tab.restoreState()).replace(/</g, '\\u003c');
+    // 세션 목록 스크립트가 쓰는 문구. 웹뷰 JS는 vscode.l10n을 못 부르므로 번역본을 JSON으로 넘긴다.
+    const l10nScript = JSON.stringify({
+      noSessions: vscode.l10n.t('No sessions found'),
+      rename: vscode.l10n.t('Rename'),
+      remove: vscode.l10n.t('Delete'),
+      active: vscode.l10n.t('Running'),
+      readFailed: vscode.l10n.t('Couldn’t read the dropped file'),
+      noPath: vscode.l10n.t('No file path found in this drop'),
+      skippedOne: vscode.l10n.t('Skipped {0} file that couldn’t be read'),
+      skippedMany: vscode.l10n.t('Skipped {0} files that couldn’t be read'),
+    }).replace(/</g, '\\u003c');
 
     return /*html*/ `<!DOCTYPE html>
 <html lang="en">
@@ -1420,7 +1432,7 @@ export class ChatPanel implements TabView {
     }
     #terminal-container.drop-active::after,
     #terminal-container.drop-report::after {
-      content: 'Drop with Shift to insert paths';
+      content: ${JSON.stringify(vscode.l10n.t('Hold Shift and drop to insert paths'))};
       position: absolute;
       inset: 8px;
       border: 2px dashed var(--vscode-focusBorder, #007acc);
@@ -1516,17 +1528,17 @@ export class ChatPanel implements TabView {
     <span class="title">Ergane</span>
     <span class="badge">${escapeHtml(modelLabel)}</span>
     <span class="sp"></span>
-    <button id="btnSelectSession" class="hbtn" title="History">
+    <button id="btnSelectSession" class="hbtn" title="${escapeHtml(vscode.l10n.t('History'))}">
       <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
     </button>
-    <button id="btnNewSession" class="btn-new hbtn" title="New session">
+    <button id="btnNewSession" class="btn-new hbtn" title="${escapeHtml(vscode.l10n.t('New session'))}">
       <svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
     </button>
     <div class="session-panel" id="sessionPanel">
       <div class="sp-search">
         <div class="sp-search-wrap">
           <svg viewBox="0 0 16 16"><path d="M11.742 10.344a6.5 6.5 0 1 0-1.397 1.398h-.001l3.85 3.85a1 1 0 0 0 1.415-1.414l-3.85-3.85zm-5.242.156a5 5 0 1 1 0-10 5 5 0 0 1 0 10z"/></svg>
-          <input type="text" id="spSearchInput" placeholder="Search sessions..." />
+          <input type="text" id="spSearchInput" placeholder="${escapeHtml(vscode.l10n.t('Search sessions'))}" />
         </div>
       </div>
       <div class="sp-list" id="spList"></div>
@@ -1566,7 +1578,7 @@ export class ChatPanel implements TabView {
           <img class="ab-loading-logo" src="${loadingLogo}" alt="" />
         </div>
         <div class="ab-loading-label">${escapeHtml(modelLabel)}</div>
-        <div class="ab-loading-sub">${escapeHtml(modelLabel)} running on Ergane</div>
+        <div class="ab-loading-sub">${escapeHtml(vscode.l10n.t('Starting {0}', modelLabel))}</div>
       </div>
     </div>
   </div>
@@ -1579,6 +1591,8 @@ export class ChatPanel implements TabView {
   <script nonce="${nonce}">
     const vscode = acquireVsCodeApi();
     const restored = ${restoreState};
+    const L = ${l10nScript};
+    const fmt = (s, v) => String(s).split('{0}').join(String(v));
     if (restored) vscode.setState(restored);
     let ownSessionId = restored ? restored.sessionId : '';
 
@@ -1890,12 +1904,12 @@ export class ChatPanel implements TabView {
 
       Promise.all(pending).then(() => {
         if (paths.size === 0) {
-          reportDrop(failed > 0 ? 'Could not read the dropped file' : 'No file path found in this drop');
+          reportDrop(failed > 0 ? L.readFailed : L.noPath);
           vscode.postMessage({ type: 'log', data: 'DnD: no paths extracted — failed=' + failed + ' types=' + JSON.stringify(types) });
           return;
         }
         if (failed > 0) {
-          reportDrop('Skipped ' + failed + ' file' + (failed > 1 ? 's' : '') + ' that could not be read');
+          reportDrop(fmt(failed > 1 ? L.skippedMany : L.skippedOne, failed));
           vscode.postMessage({ type: 'log', data: 'DnD: ' + failed + ' file(s) failed, ' + paths.size + ' inserted' });
         }
         // @<path> mention 형식(claude/codex/agy 모두 지원) — 작업 폴더를 아는 익스텐션 쪽이 mention으로 만든다.
@@ -1926,17 +1940,17 @@ export class ChatPanel implements TabView {
 
     function renderSessions(sessions) {
       if (sessions.length === 0) {
-        spList.innerHTML = '<div class="sp-empty">No sessions found</div>';
+        spList.innerHTML = '<div class="sp-empty">' + esc(L.noSessions) + '</div>';
         return;
       }
       spList.innerHTML = sessions.map(s => {
-        const desc = s.active ? 'active' : (s.lastActiveAt || '');
+        const desc = s.active ? L.active : (s.lastActiveAt || '');
         return '<div class="sp-item' + (s.sessionId === ownSessionId ? ' active' : '') + '" data-sid="' + esc(s.sessionId) + '" data-wid="' + esc(s.workspaceId) + '" data-model="' + esc(s.model) + '">'
           + '<span class="sp-item-name">' + esc(s.name) + '</span>'
           + '<span class="sp-item-desc">' + esc(desc) + '</span>'
           + '<div class="sp-item-actions">'
-          + '<button class="sp-rename" title="Rename"><svg viewBox="0 0 16 16"><path d="M13.23 1h-1.46L3.52 9.25l-.16.22L1 13.59 2.41 15l4.12-2.36.22-.16L15 4.23V2.77L13.23 1zM2.41 13.59l1.51-3 1.45 1.45-2.96 1.55zm3.83-2.06L4.47 9.76l6.69-6.69 1.77 1.77-6.69 6.69z"/></svg></button>'
-          + '<button class="sp-delete" title="Delete"><svg viewBox="0 0 16 16"><path d="M10 3h3v1h-1v9l-1 1H5l-1-1V4H3V3h3l1-1h2l1 1zM9 3H7l-.5.5h3L9 3zm0 4v5H8V7h1zm-3 0v5h1V7H6z"/></svg></button>'
+          + '<button class="sp-rename" title="' + esc(L.rename) + '"><svg viewBox="0 0 16 16"><path d="M13.23 1h-1.46L3.52 9.25l-.16.22L1 13.59 2.41 15l4.12-2.36.22-.16L15 4.23V2.77L13.23 1zM2.41 13.59l1.51-3 1.45 1.45-2.96 1.55zm3.83-2.06L4.47 9.76l6.69-6.69 1.77 1.77-6.69 6.69z"/></svg></button>'
+          + '<button class="sp-delete" title="' + esc(L.remove) + '"><svg viewBox="0 0 16 16"><path d="M10 3h3v1h-1v9l-1 1H5l-1-1V4H3V3h3l1-1h2l1 1zM9 3H7l-.5.5h3L9 3zm0 4v5H8V7h1zm-3 0v5h1V7H6z"/></svg></button>'
           + '</div></div>';
       }).join('');
     }
@@ -2087,13 +2101,7 @@ const MODEL_CHOICES: ModelChoice[] = [
 ];
 
 function timeAgo(iso: string): string {
-  const diff = Date.now() - new Date(iso).getTime();
-  const mins = Math.floor(diff / 60_000);
-  if (mins < 1) return 'just now';
-  if (mins < 60) return `${mins}m ago`;
-  const hours = Math.floor(mins / 60);
-  if (hours < 24) return `${hours}h ago`;
-  return `${Math.floor(hours / 24)}d ago`;
+  return relativeTimeAgo(iso, Date.now(), relativeTimeLabels((m) => vscode.l10n.t(m)));
 }
 
 /** 세션 탭 명령·serializer와 core 이벤트(spec/03 5.5절)를 잇는다. */
@@ -2158,7 +2166,7 @@ export function registerSessionTabs(context: vscode.ExtensionContext, api: CoreA
   const startNew = async (harness: Harness): Promise<void> => {
     const folder = await sessionFolder();
     if (!folder) {
-      void vscode.window.showWarningMessage(vscode.l10n.t('Ergane: No workspace open.'));
+      void vscode.window.showWarningMessage(vscode.l10n.t('Ergane: No folder is open.'));
       return;
     }
     output.log(`New session [${harness}]: cwd=${folder}`);
@@ -2174,7 +2182,7 @@ export function registerSessionTabs(context: vscode.ExtensionContext, api: CoreA
 
     vscode.commands.registerCommand('ergane.newSession', async () => {
       const picked = await vscode.window.showQuickPick<ModelChoice>(MODEL_CHOICES, {
-        placeHolder: vscode.l10n.t('Select a model to start'),
+        placeHolder: vscode.l10n.t('Select a harness to start'),
       });
       if (picked) await startNew(picked.model);
     }),
@@ -2182,10 +2190,10 @@ export function registerSessionTabs(context: vscode.ExtensionContext, api: CoreA
     // 탭 머리 아이콘의 고르기 창은 모델 목록 아래에 '보드 열기'를 둔다. 왼쪽 목록 머리에는 보드 열기
     // 단추가 따로 있어 ＋의 창(ergane.newSession)에는 넣지 않는다.
     vscode.commands.registerCommand('ergane.newSessionFromTab', async () => {
-      const openBoard: vscode.QuickPickItem = { label: `$(robot) ${vscode.l10n.t('Open Board')}` };
+      const openBoard: vscode.QuickPickItem = { label: `$(robot) ${vscode.l10n.t('Open board')}` };
       const picked = await vscode.window.showQuickPick<ModelChoice | vscode.QuickPickItem>(
         [...MODEL_CHOICES, { label: '', kind: vscode.QuickPickItemKind.Separator }, openBoard],
-        { placeHolder: vscode.l10n.t('Select a model to start') },
+        { placeHolder: vscode.l10n.t('Select a harness to start') },
       );
       if (!picked) return;
       if (picked === openBoard) {
@@ -2223,7 +2231,7 @@ export function registerSessionTabs(context: vscode.ExtensionContext, api: CoreA
       }
       const items: SessionChoice[] = sessions.map((s) => ({
         label: sessionLabel(s),
-        description: `${s.model ? cliDisplayName(s.model) : 'Terminal'} · ${s.running ? 'active' : timeAgo(s.lastChattedAt ?? s.createdAt)}`,
+        description: `${s.model ? cliDisplayName(s.model) : vscode.l10n.t('Terminal')} · ${s.running ? vscode.l10n.t('Running') : timeAgo(s.lastChattedAt ?? s.createdAt)}`,
         session: s,
       }));
       const picked = await vscode.window.showQuickPick(items, { placeHolder: vscode.l10n.t('Select a session') });

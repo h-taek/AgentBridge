@@ -64,7 +64,10 @@ impl CoreLink {
             return Ok(l.clone());
         }
         let hosts = &remotes
-            .ok_or_else(|| AppError::new(crate::error::UNAVAILABLE, "원격 연결이 없다"))?
+            .ok_or_else(|| {
+                AppError::new(crate::error::UNAVAILABLE, "원격 연결이 없다")
+                    .with_text("remote.disconnected", [])
+            })?
             .hosts;
         let link = Link::new(
             Box::new(RemoteHost {
@@ -196,7 +199,7 @@ fn locate<R: Runtime>(app: &AppHandle<R>) -> AppResult<Location> {
     let bundled = app
         .path()
         .resource_dir()
-        .map_err(|e| AppError::new(crate::error::IO, e.to_string()))?
+        .map_err(|e| AppError::external(crate::error::IO, e.to_string()))?
         .join("bin/ergane");
     Ok(install::location(home, false, bundled))
 }

@@ -21,7 +21,7 @@ use crate::core::{Core, NewNotice, NoticeTarget};
 use crate::error::{CoreError, ErrorKind};
 use crate::harness::Harness;
 use crate::paths::HomeEnv;
-use crate::protocol::NoticeKind;
+use crate::protocol::{NoticeKind, Text};
 use crate::registry::{BoxFuture, Registry};
 use crate::sessions::Hub;
 use crate::types::SessionMeta;
@@ -563,10 +563,13 @@ async fn flush_locked(core: &Core, hub: &Hub, ws: &str, sid: &str) -> Result<(),
             workspace_store::update_session(core, ws, sid, patch)
                 .await
                 .map_err(|e| {
-                    FlushError::Other(CoreError::failed(format!(
-                        "하니스에 이름을 넣었지만 기록을 고치지 못했다: {}",
-                        e.message
-                    )))
+                    FlushError::Other(
+                        CoreError::failed(format!(
+                            "하니스에 이름을 넣었지만 기록을 고치지 못했다: {}",
+                            e.message
+                        ))
+                        .with_text("rename.failed", []),
+                    )
                 })
         }
         Err(e) => {
@@ -578,7 +581,7 @@ async fn flush_locked(core: &Core, hub: &Hub, ws: &str, sid: &str) -> Result<(),
                     return Err(FlushError::NotPut(CoreError::failed(format!(
                         "하니스에 이름을 넣지 못했고 하니스 이름도 읽지 못해 되돌리지 않았다: {}; {r}",
                         e.message
-                    ))));
+                    )).with_text("rename.failed", [])));
                 }
             };
             let patch = SessionPatch {
@@ -587,16 +590,19 @@ async fn flush_locked(core: &Core, hub: &Hub, ws: &str, sid: &str) -> Result<(),
                 ..Default::default()
             };
             if let Err(r) = workspace_store::update_session(core, ws, sid, patch).await {
-                return Err(FlushError::NotPut(CoreError::failed(format!(
-                    "하니스에 이름을 넣지 못했고 하니스 이름으로 되돌리지도 못했다: {}; {}",
-                    e.message, r.message
-                ))));
+                return Err(FlushError::NotPut(
+                    CoreError::failed(format!(
+                        "하니스에 이름을 넣지 못했고 하니스 이름으로 되돌리지도 못했다: {}; {}",
+                        e.message, r.message
+                    ))
+                    .with_text("rename.failed", []),
+                ));
             }
             core.session_meta_changed(ws);
-            Err(FlushError::Reverted(CoreError::failed(format!(
-                "하니스에 이름을 넣지 못했다: {}",
-                e.message
-            ))))
+            Err(FlushError::Reverted(
+                CoreError::failed(format!("하니스에 이름을 넣지 못했다: {}", e.message))
+                    .with_text("rename.failed", []),
+            ))
         }
     }
 }
@@ -605,16 +611,16 @@ async fn flush_locked(core: &Core, hub: &Hub, ws: &str, sid: &str) -> Result<(),
 /// spec/03 5.5절). 알림 글은 하니스 이름으로 실제로 되돌렸는지에 따라 다르다. 사용자가 바로 부른 `rename`은 오류로
 /// 답하므로 여기를 거치지 않는다.
 fn notify_deferred_failure(core: &Core, ws: &str, sid: &str, err: FlushError) {
-    let (err, message) = match err {
+    let (err, code, message) = match err {
         FlushError::Reverted(e) => {
             let m = format!("하니스에 세션 이름을 넣지 못해 하니스 이름으로 되돌렸다. {e}");
-            (e, m)
+            (e, "rename.reverted", m)
         }
         FlushError::NotPut(e) => {
             let m = format!(
                 "하니스에 세션 이름을 넣지 못했다. 표시 이름은 그대로 두고 다음 턴 기록 때 다시 넣는다. {e}"
             );
-            (e, m)
+            (e, "rename.deferred", m)
         }
         FlushError::Other(e) => {
             tracing::warn!(session = sid, "이름 넣기: {e}");
@@ -631,6 +637,7 @@ fn notify_deferred_failure(core: &Core, ws: &str, sid: &str, err: FlushError) {
             kind: NoticeKind::RenameFailed,
             harness,
             message,
+            text: Text::new(code, []),
             actions: vec![],
         },
     );

@@ -21,7 +21,7 @@ Pick up where Claude left off.
 
 The agent reads the project summary and recent conversation, then continues. You do not need to paste anything.
 
-## 3. Teach it how you work
+## 3. Save a memory
 
 ```
 Always check with me before you commit. Remember that.
@@ -29,7 +29,7 @@ Always check with me before you commit. Remember that.
 
 The agent saves this to memory. From the next session on, the other agents read it too. Open **Memory** in the left panel to see what is saved.
 
-## 4. Get a second opinion
+## 4. Start a subagent
 
 ```
 Have Codex review the current changes.

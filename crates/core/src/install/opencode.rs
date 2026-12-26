@@ -60,7 +60,8 @@ pub(super) fn install(home: &HomeEnv) -> Result<bool, CoreError> {
             return Err(CoreError::failed(format!(
                 "Ergane가 만들지 않은 플러그인이 있다: {}",
                 path.display()
-            )));
+            ))
+            .with_text("hook.plugin-exists", [("path", path.display().to_string())]));
         }
     }
     let mut changed = false;

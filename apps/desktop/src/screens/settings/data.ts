@@ -1,6 +1,7 @@
 // 설정 화면의 자료 층. 앱 저장소(화면 설정)와 core(core 동작 설정·설치·모델표·사용량)를 읽고 쓴다.
 // 쓰기는 앱 저장소만 직렬화한다(같은 파일을 두 번 읽고 쓰면 한쪽 값이 사라지므로). core 쓰기는 core가 순서를 정한다.
 import { createSignal } from 'solid-js';
+import { renderText } from '@ergane/ui/messages';
 import type {
   Harness,
   HarnessInstallInfo,
@@ -18,6 +19,7 @@ import { isStoreBlocked, readAppSettings, writeAppSettings } from '../../app_sto
 import { DEFAULT_APP_SETTINGS, type AppSettings } from '../../app_store/files';
 import { on, onReady, request, type PublicMethod } from '../../core/client';
 import { LOCAL, type Device } from '../../core/ref';
+import { language, t } from '../../i18n';
 
 export const [app, setApp] = createSignal<AppSettings>(DEFAULT_APP_SETTINGS);
 export const [coreValues, setCoreValues] = createSignal<SettingsValues | null>(null);
@@ -40,7 +42,7 @@ let queue: Promise<unknown> = Promise.resolve();
 export function updateApp(mutate: (s: AppSettings) => AppSettings): Promise<AppSettings> {
   const run = queue.then(async () => {
     // 옮기지 못한 깨진 파일 위에는 쓰지 않는다(백엔드도 거절하지만, 화면이 먼저 알게 한다).
-    if (isStoreBlocked('app-settings')) throw new Error('깨진 앱 설정 파일을 옮기지 못해 바꿀 수 없다. 파일을 고친 뒤 다시 연다');
+    if (isStoreBlocked('app-settings')) throw new Error(t('settings.err.blocked'));
     const next = mutate(await readAppSettings());
     await writeAppSettings(next);
     setApp(next);
@@ -72,7 +74,7 @@ let coreSeq = 0;
 let readyWaiters: ((ok: boolean) => void)[] = [];
 /** 읽기를 기다리는 편집의 시한. 넘으면 그 편집은 저장하지 않고 실패로 알린다(큐가 영원히 멈추지 않게). */
 const READY_WAIT_MS = 30_000;
-const NOT_READ = 'core 설정을 아직 읽지 못했다';
+const notRead = () => new Error(t('settings.core.notRead'));
 
 function settleWaiters(ok: boolean): void {
   const waiting = readyWaiters;
@@ -91,7 +93,7 @@ export async function loadCore(): Promise<void> {
     const r = await ask('settings.get', {});
     if (seq !== coreSeq || !r) return;
     setCoreValues(r.values);
-    setCoreErrors(r.errors);
+    setCoreErrors(r.errors.map((x) => ({ ...x, message: renderText(language(), x.text) ?? x.message })));
     setCoreFailure(null);
     setCoreReady(true);
     settleWaiters(true);
@@ -111,12 +113,12 @@ function untilCoreReady(): Promise<void> {
   return new Promise((resolve, reject) => {
     const timer = setTimeout(() => {
       readyWaiters = readyWaiters.filter((w) => w !== waiter);
-      reject(new Error(NOT_READ));
+      reject(notRead());
     }, READY_WAIT_MS);
     const waiter = (ok: boolean) => {
       clearTimeout(timer);
       if (ok) resolve();
-      else reject(new Error(NOT_READ));
+      else reject(notRead());
     };
     readyWaiters.push(waiter);
   });
@@ -145,10 +147,10 @@ export function editLaunchArgs(harness: Harness, change: (current: string[]) => 
   const run = argQueue.then(async () => {
     await untilCoreReady();
     // 기다리는 사이 다른 기기의 탭으로 옮겼다. 그 기기의 설정에 쓰지 않는다.
-    if (from !== device()) throw new Error(NOT_READ);
+    if (from !== device()) throw notRead();
     const values = coreValues();
     const current = values?.[key];
-    if (!values || !Array.isArray(current)) throw new Error(NOT_READ);
+    if (!values || !Array.isArray(current)) throw notRead();
     const next = change(current);
     // 바뀐 게 없으면 쓰지 않는다(버린 빼기 등).
     if (next.length === current.length && next.every((x, i) => x === current[i])) return;

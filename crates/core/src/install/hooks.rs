@@ -155,11 +155,16 @@ fn read_or_backup_json_object(
             "깨진 설정 {}의 백업 {}가 이미 있어 원본을 보존하지 못했다",
             path.display(),
             backup_path.display()
-        ))),
+        ))
+        .with_text(
+            "hook.backup-exists",
+            [("path", backup_path.display().to_string())],
+        )),
         Err(e) => Err(CoreError::failed(format!(
             "깨진 설정 {}을 백업하지 못해 설치를 멈춘다: {e}",
             path.display()
-        ))),
+        ))
+        .with_text("hook.backup-failed", [("path", path.display().to_string())])),
     }
 }
 

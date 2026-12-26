@@ -1,6 +1,7 @@
 // core 연결(계획 3.2절). 기기마다 하나다(이 기기 + 붙인 원격 호스트, spec/03 14.1절). 로직은 link.ts이고, 이 파일은 그것을 백엔드
 // `core_link_*` 명령에 붙이고, 요청이 어느 기기 것인지 골라 보내고, 원격에서 온 경로 · id에 기기를 붙인다(ref.ts).
 // 요청 시한: 기본 30초, session.open·session.create·context.refine 120초(백엔드가 재고, 붙기를 기다린 시간을 포함한다).
+import { errorSentence } from '../i18n';
 import { Channel } from '@tauri-apps/api/core';
 import type { HostWorkspacesSetResult, RequestParams, RequestResult } from '@ergane/ui/protocol';
 import { call } from '../invoke';
@@ -72,7 +73,7 @@ export async function request<M extends PublicMethod>(method: M, params: Request
   const sessionId = (params as { sessionId?: unknown }).sessionId;
   const device = named ?? at ?? (typeof sessionId === 'string' ? deviceOfSession(sessionId) : LOCAL);
   if (device === LOCAL) return local.request(method, value);
-  if (!online(device)) throw new CoreError('원격 연결이 끊겼다', 'unavailable');
+  if (!online(device)) throw new CoreError(errorSentence('unavailable', '원격 연결이 끊겼다', { code: 'remote.disconnected' }), 'unavailable');
   return incoming(device, await linkFor(device).request(method, value));
 }
 

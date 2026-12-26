@@ -1,7 +1,7 @@
 import * as vscode from 'vscode';
 import { randomBytes } from 'crypto';
 import type { CoreApi } from '../core/coreApi';
-import { buildSessionRows, needsTwistColumn, type SessionRowView } from './sessionsViewModel';
+import { buildSessionRows, needsTwistColumn, relativeTimeLabels, type SessionRowView } from './sessionsViewModel';
 import { toSessionEntries, type SessionEntry } from './sessionTreeModel';
 import { buildUsageStrip, toUsageMap, type UsageMap, type UsageStripView } from './usageViewModel';
 
@@ -169,6 +169,7 @@ export class SessionsViewProvider implements vscode.WebviewViewProvider {
       activityOf: (id) => this.sessions.find((s) => s.sessionId === id)?.activity ?? 'idle',
       collapsed: this.collapsed(),
       now: Date.now(),
+      timeLabels: relativeTimeLabels((m) => vscode.l10n.t(m)),
     });
   }
 
@@ -189,8 +190,8 @@ export class SessionsViewProvider implements vscode.WebviewViewProvider {
       twistColumn: needsTwistColumn(this.rows),
       selected: this.selected ?? null,
       labels: {
-        rename: vscode.l10n.t('Rename Session'),
-        remove: vscode.l10n.t('Delete Session'),
+        rename: vscode.l10n.t('Rename session'),
+        remove: vscode.l10n.t('Delete session'),
       },
     });
     this.renderUsage();
@@ -348,7 +349,7 @@ export class SessionsViewProvider implements vscode.WebviewViewProvider {
   const menuEl = document.getElementById('menu');
   const tipEl = document.getElementById('tip');
   let selected = null;
-  let labels = { rename: 'Rename', remove: 'Delete' };
+  let labels = ${JSON.stringify({ rename: vscode.l10n.t('Rename session'), remove: vscode.l10n.t('Delete session') })};
 
   const svg = (d, w) =>
     '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="' + (w || 2) +

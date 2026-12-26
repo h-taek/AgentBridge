@@ -8,6 +8,7 @@ import type { Board } from '@ergane/ui/protocol';
 import type { CoreApi } from '../core/coreApi';
 import { isScratchpad } from '@ergane/ui/scratchpad';
 import { toBoardWindows, type BoardWindowView } from './boardModel';
+import { relativeTimeLabels } from './sessionsViewModel';
 import * as output from '../log/output';
 
 type CardSize = 'small' | 'medium' | 'large';
@@ -108,10 +109,13 @@ export class BoardViewProvider implements vscode.WebviewViewProvider {
 
   private rebuild(): void {
     if (!this.raw) return;
-    this.board = toBoardWindows(this.raw, this.api.workspace()?.workspaceId ?? undefined, Date.now(), {
-      scratchpadPath: this.api.scratchpadPath(),
-      label: vscode.l10n.t('No folder'),
-    });
+    this.board = toBoardWindows(
+      this.raw,
+      this.api.workspace()?.workspaceId ?? undefined,
+      Date.now(),
+      { scratchpadPath: this.api.scratchpadPath(), label: vscode.l10n.t('No folder') },
+      relativeTimeLabels((m) => vscode.l10n.t(m)),
+    );
     this.post();
   }
 

@@ -265,7 +265,8 @@ pub(crate) fn require_workspace(core: &Core, ws: &str) -> Result<(), CoreError> 
         return Err(CoreError::invalid("워크스페이스 ID가 잘못됐다"));
     }
     if !crate::workspace_store::exists(core.paths(), ws) {
-        return Err(CoreError::not_found("워크스페이스를 찾을 수 없다"));
+        return Err(CoreError::not_found("워크스페이스를 찾을 수 없다")
+            .with_text("workspace.not-found", []));
     }
     Ok(())
 }

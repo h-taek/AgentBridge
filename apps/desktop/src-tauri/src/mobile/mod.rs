@@ -247,7 +247,7 @@ impl Mobile {
         let data_dir = app
             .path()
             .data_dir()
-            .map_err(|e| AppError::new(IO, e.to_string()))?;
+            .map_err(|e| AppError::external(IO, e.to_string()))?;
         let mobile = Mobile::default();
         let _ = mobile
             .data_root
@@ -377,7 +377,9 @@ async fn require_sdk() -> AppResult<adb::Sdk> {
 async fn running_serial(sdk: &adb::Sdk, device: &DeviceRef) -> AppResult<String> {
     adb::resolve_serial(sdk, &device.id, device.name.as_deref(), device.physical)
         .await?
-        .ok_or_else(|| AppError::new(UNAVAILABLE, "기기가 켜져 있지 않다"))
+        .ok_or_else(|| {
+            AppError::new(UNAVAILABLE, "기기가 켜져 있지 않다").with_text("mobile.off", [])
+        })
 }
 
 /// 꺼진 기기를 켠다. 켜는 데 시간이 걸리므로 켜기를 시작시킨 데서 돌아오고, 켜졌는지는 기기 목록의 상태로 본다.
@@ -444,16 +446,16 @@ async fn mobile_power(device: DeviceRef) -> AppResult<()> {
 async fn power_ios(udid: String) -> AppResult<()> {
     tokio::task::spawn_blocking(move || ios_power::press_power(&udid))
         .await
-        .map_err(|e| AppError::new(IO, e.to_string()))?
-        .map_err(|e| AppError::new(IO, e))
+        .map_err(|e| AppError::external(IO, e.to_string()))?
+        .map_err(|e| AppError::external(IO, e))
 }
 
 #[cfg(not(target_os = "macos"))]
 async fn power_ios(_udid: String) -> AppResult<()> {
-    Err(AppError::new(
-        UNAVAILABLE,
-        "iOS 시뮬레이터는 macOS에서만 쓴다",
-    ))
+    Err(
+        AppError::new(UNAVAILABLE, "iOS 시뮬레이터는 macOS에서만 쓴다")
+            .with_text("mobile.mac-only", []),
+    )
 }
 
 /// iOS 명령은 macOS에서만 한다.
@@ -461,10 +463,10 @@ async fn ios_only(work: impl std::future::Future<Output = AppResult<()>>) -> App
     if cfg!(target_os = "macos") {
         work.await
     } else {
-        Err(AppError::new(
-            UNAVAILABLE,
-            "iOS 시뮬레이터는 macOS에서만 쓴다",
-        ))
+        Err(
+            AppError::new(UNAVAILABLE, "iOS 시뮬레이터는 macOS에서만 쓴다")
+                .with_text("mobile.mac-only", []),
+        )
     }
 }
 
@@ -522,20 +524,20 @@ impl Streaming {
             let (_guard, _done) = (guard, done);
             // 같은 탭·같은 기기의 앞 스트림이 서버·포트 연결을 다 치운 뒤에 시작한다(시한을 두고, 멈추라고 하면 그만둔다).
             let result = start_when_ready(wait_for, &mut stop, |stop| {
-                sink.send(stream::status("connecting", None, None));
+                sink.send(stream::status("connecting", None));
                 connect(&device, &data_root, sink.clone(), stop)
             })
             .await;
             let stopped = *stop.borrow();
             match result {
                 Ok(()) if !stopped => {
-                    sink.send(stream::status("ended", None, None));
+                    sink.send(stream::status("ended", None));
                 }
                 // 멈추라고 해서 그만둔 것은 실패도 끝남도 아니라 알리지 않는다.
                 Ok(()) => {}
                 Err(e) if stopped || e.kind == stream::CANCELLED => {}
                 Err(e) => {
-                    sink.send(stream::status("error", Some(&e.kind), Some(&e.message)));
+                    sink.send(stream::status("error", Some(&e)));
                 }
             }
             streams.forget(&tab_id, id);
@@ -588,7 +590,9 @@ async fn connect(
                 adb::resolve_serial(&sdk, &device.id, device.name.as_deref(), device.physical)
                     .await?
             else {
-                return Err(AppError::new(NOT_FOUND, "기기가 켜져 있지 않다"));
+                return Err(
+                    AppError::new(NOT_FOUND, "기기가 켜져 있지 않다").with_text("mobile.off", [])
+                );
             };
             stream::start_android(
                 &sdk.adb,

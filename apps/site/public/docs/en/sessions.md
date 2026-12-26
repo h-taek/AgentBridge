@@ -4,7 +4,7 @@ A session is one conversation with a harness. Each session has its own tab, and 
 
 ## Open a new session
 
-Press [[⌘]][[N]] or select **New Session** in the left panel.
+Press [[⌘]][[N]] or select **New session** in the left panel.
 
 | Option | Description |
 |---|---|
@@ -35,12 +35,12 @@ Select a closed session in the left panel. Ergane uses the CLI's own resume feat
 
 ## Rename a session
 
-Right-click a session and select **Rename Session**. The name stored in the CLI changes too.
+Right-click a session and select **Rename**. The name stored in the CLI changes too.
 
 ## Close and delete
 
 Closing a tab ends the session but keeps its history. If the same session is open in several windows, it ends when you close its tab in the last one. Ergane asks for confirmation before it closes a session that is still working.
 
-To remove a session completely, right-click it and select **Delete Session**.
+To remove a session completely, right-click it and select **Delete session**.
 
 > warn: Deleting a session also deletes the conversation stored in the CLI, its subagents, isolated worktrees, and attachments. This cannot be undone. Conversations already saved to the project context remain.

@@ -500,6 +500,7 @@ async fn control_event_overflow_closes_connection() {
                 kind: ergane_core::protocol::NoticeKind::RefineFailed,
                 harness: None,
                 message: big.clone(),
+                text: None,
                 actions: None,
             }),
         );
@@ -900,6 +901,7 @@ async fn read_only_notice_actions_by_button() {
             kind: ergane_core::protocol::NoticeKind::HookFailed,
             harness: None,
             message: "훅 실패".into(),
+            text: ergane_core::protocol::Text::new("hook.run-failed", []),
             actions: vec![],
         },
     );
@@ -1702,6 +1704,7 @@ fn fill_outbox(t: &TestCore, host: &str, room: usize) {
             kind: NoticeKind::RefineFailed,
             harness: None,
             message: "x".repeat(n),
+            text: None,
             actions: None,
         })
     };

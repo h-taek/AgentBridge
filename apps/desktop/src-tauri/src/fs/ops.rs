@@ -84,6 +84,7 @@ pub fn list(dir: &Path) -> AppResult<Vec<Entry>> {
 
 fn not_a_file(path: &Path) -> AppError {
     AppError::invalid(format!("파일이 아니다: {}", path.display()))
+        .with_text("fs.not-file", [("path", path.display().to_string())])
 }
 
 /// `force`면 크기와 상관없이 내용을 싣는다(사용자가 큰 파일 열기를 확인했다).
@@ -147,6 +148,7 @@ fn conflict(path: &Path, disk: Option<String>) -> AppError {
         CONFLICT,
         format!("마지막으로 읽은 뒤 파일이 바뀌었다: {}", path.display()),
     )
+    .with_text("fs.changed", [("path", path.display().to_string())])
     .with_data(json!({ "diskVersion": disk }))
 }
 
@@ -309,7 +311,8 @@ pub fn write(path: &Path, content: &str, expected: Option<&str>) -> AppResult<St
             return Err(AppError::new(
                 IO,
                 format!("쓰기 권한이 없는 파일이다: {}", path.display()),
-            ));
+            )
+            .with_text("fs.no-permission", [("path", path.display().to_string())]));
         }
     }
     let (temp, mut file) = create_temp(dir)?;
@@ -353,6 +356,7 @@ pub fn write(path: &Path, content: &str, expected: Option<&str>) -> AppResult<St
 
 fn exists_error(path: &Path) -> AppError {
     AppError::new(INVALID, format!("이미 있다: {}", path.display()))
+        .with_text("fs.exists", [("path", path.display().to_string())])
         .with_data(json!({ "reason": "exists" }))
 }
 
@@ -452,10 +456,10 @@ fn copy_entry(from: &Path, to: &Path) -> std::io::Result<()> {
 /// 하나가 다른 하나를 덮으므로 늘 거절한다.
 fn plan_into(sources: &[PathBuf], dir: &Path, replace: bool) -> AppResult<Vec<(PathBuf, PathBuf)>> {
     if !std::fs::metadata(dir)?.is_dir() {
-        return Err(AppError::new(
-            INVALID,
-            format!("폴더가 아니다: {}", dir.display()),
-        ));
+        return Err(
+            AppError::new(INVALID, format!("폴더가 아니다: {}", dir.display()))
+                .with_text("fs.not-folder", [("path", dir.display().to_string())]),
+        );
     }
     let mut plan: Vec<(PathBuf, PathBuf)> = Vec::new();
     let mut taken = Vec::new();
@@ -475,6 +479,7 @@ fn plan_into(sources: &[PathBuf], dir: &Path, replace: bool) -> AppResult<Vec<(P
                 INVALID,
                 format!("폴더를 자기 안에 넣을 수 없다: {}", from.display()),
             )
+            .with_text("fs.inside-itself", [("path", from.display().to_string())])
             .with_data(json!({ "reason": "inside" })));
         }
         let to = dir.join(name);
@@ -484,6 +489,7 @@ fn plan_into(sources: &[PathBuf], dir: &Path, replace: bool) -> AppResult<Vec<(P
                 INVALID,
                 format!("같은 이름의 폴더 안에 있는 항목이다: {}", from.display()),
             )
+            .with_text("fs.inside-itself", [("path", from.display().to_string())])
             .with_data(json!({ "reason": "inside" })));
         }
         // macOS의 기본 볼륨은 대소문자를 가리지 않는다.
@@ -493,6 +499,10 @@ fn plan_into(sources: &[PathBuf], dir: &Path, replace: bool) -> AppResult<Vec<(P
             return Err(AppError::new(
                 INVALID,
                 format!("이름이 같은 항목이 둘 이상이다: {}", name.to_string_lossy()),
+            )
+            .with_text(
+                "fs.duplicate",
+                [("name", name.to_string_lossy().into_owned())],
             )
             .with_data(json!({ "reason": "duplicate" })));
         }
@@ -506,6 +516,7 @@ fn plan_into(sources: &[PathBuf], dir: &Path, replace: bool) -> AppResult<Vec<(P
             INVALID,
             format!("이미 같은 이름이 있다: {}", taken.join(", ")),
         )
+        .with_text("fs.exists", [("path", taken.join(", "))])
         .with_data(json!({ "reason": "exists", "names": taken })));
     }
     Ok(plan)
@@ -566,7 +577,7 @@ pub fn trash(path: &Path) -> AppResult<()> {
         ctx.set_delete_method(DeleteMethod::NsFileManager);
     }
     ctx.delete(path)
-        .map_err(|e| AppError::new(IO, e.to_string()))
+        .map_err(|e| AppError::external(IO, e.to_string()))
 }
 
 pub fn reveal(path: &Path) -> AppResult<()> {

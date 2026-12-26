@@ -66,7 +66,7 @@ pg.innerHTML = `
 </div></section>
 
 <section><div class="wrap">
-  <h2>${L('Everything around the work', '작업에 필요한 것을 한 화면에')}</h2>
+  <h2>${L('Everything you need in one place', '작업에 필요한 것을 한 화면에')}</h2>
   <div class="cards">${CARDS.map((s) => `<div><div class="fit"><div class="app crop card-stage"></div></div><h3>${s.name}</h3><p>${s.text}</p></div>`).join('')}</div>
 </div></section>
 
@@ -76,7 +76,7 @@ pg.innerHTML = `
   [L('Where is my data?', '데이터는 어디에 저장되나요?'), L('In ~/ergane on your Mac. Your messages go only to the services behind the CLIs you run.', 'Mac의 ~/ergane 폴더. 메시지는 실행한 CLI의 서비스로만 전송.')],
   [L('What does it run on?', '어떤 환경에서 실행되나요?'), L('macOS on Apple Silicon, with at least one supported CLI installed.', 'Apple Silicon Mac. Claude Code, Codex, Antigravity 중 하나 이상 설치 필요.')],
   [L('Desktop app or VS Code extension?', '데스크톱 앱과 VS Code 익스텐션은 무엇이 다른가요?'), L('Both share the same sessions, context, and memory. The desktop app adds its own browser, mobile screens, monitor, GitHub, and SSH remotes.', '세션, 컨텍스트, 메모리는 공통. 브라우저, 모바일 화면, 모니터, GitHub, SSH 원격은 데스크톱 앱 전용.')],
-  [L('I used AgentBridge. What changes?', 'AgentBridge 사용자는 무엇이 바뀌나요?'), L('AgentBridge is now Ergane. Your sessions, memory, and settings move over the first time you open it.', 'AgentBridge의 새 이름이 Ergane입니다. 세션, 메모리, 설정은 첫 실행 시 자동 이전.')],
+  [L('What changes for AgentBridge users?', 'AgentBridge 사용자는 무엇이 바뀌나요?'), L('AgentBridge is now Ergane. Your sessions, memory, and settings move over the first time you open it.', 'AgentBridge의 새 이름이 Ergane입니다. 세션, 메모리, 설정은 첫 실행 시 자동 이전.')],
 ].map(([q, a], i) => `<details ${i ? '' : 'open'}><summary>${q}</summary><p>${a}</p></details>`).join('')}</div></div></section>
 
 <footer class="finale" id="get"><div class="inner">

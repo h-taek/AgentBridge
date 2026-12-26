@@ -7,7 +7,7 @@
 pub mod codec;
 pub mod methods;
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
@@ -41,6 +41,24 @@ pub struct Empty {}
 
 // ─── 틀 ───
 
+/// 화면이 자기 표시 언어로 만들 문구(spec/03 5.1절). `code`의 문장은 `packages/ui/src/messages`에 있다.
+/// 값이 `@<code>`면 화면이 그 문구로 채운다.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct Text {
+    pub code: String,
+    pub args: BTreeMap<String, String>,
+}
+
+impl Text {
+    pub fn new<const N: usize>(code: &str, args: [(&str, String); N]) -> Self {
+        Text {
+            code: code.to_owned(),
+            args: args.into_iter().map(|(k, v)| (k.to_owned(), v)).collect(),
+        }
+    }
+}
+
 /// JSON-RPC 오류 객체의 `data`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
@@ -56,6 +74,9 @@ pub struct ErrorData {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub reason: Option<CloseReason>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub text: Option<Text>,
 }
 
 /// JSON-RPC 오류 객체. 표준 오류(-32700·-32600·-32601)는 `data`가 없다.
@@ -79,6 +100,7 @@ impl From<&CoreError> for RpcError {
                 core_version: e.core_version.clone(),
                 running_sessions: e.running_sessions,
                 reason: e.close_reason,
+                text: e.text.clone(),
             }),
         }
     }
@@ -115,6 +137,7 @@ impl RpcError {
                 core_version: d.core_version.clone(),
                 running_sessions: d.running_sessions,
                 close_reason: d.reason,
+                text: d.text.clone(),
             },
             None => CoreError::failed(self.message.clone()),
         }
@@ -348,6 +371,14 @@ pub struct SubReceipt {
     pub isolated: bool,
     pub ok: bool,
     pub text: String,
+    /// 지운 브랜치.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub branch: Option<String>,
+    /// 지운 브랜치의 끝 커밋. 화면이 되살리는 명령을 만든다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub sha: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
@@ -1193,7 +1224,11 @@ pub struct NoticeEvent {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub harness: Option<Harness>,
+    /// 로그와, 이 `text`를 모르는 화면이 쓰는 국문.
     pub message: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub text: Option<Text>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub actions: Option<Vec<NoticeButton>>,

@@ -2,5 +2,10 @@
 import type { Harness } from "./Harness";
 import type { NoticeButton } from "./NoticeButton";
 import type { NoticeKind } from "./NoticeKind";
+import type { Text } from "./Text";
 
-export type NoticeEvent = { noticeId: string, kind: NoticeKind, harness?: Harness, message: string, actions?: Array<NoticeButton>, };
+export type NoticeEvent = { noticeId: string, kind: NoticeKind, harness?: Harness,
+/**
+ * 로그와, 이 `text`를 모르는 화면이 쓰는 국문.
+ */
+message: string, text?: Text, actions?: Array<NoticeButton>, };

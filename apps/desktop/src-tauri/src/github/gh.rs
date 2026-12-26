@@ -53,7 +53,7 @@ impl Out {
                 self.code
             );
         }
-        AppError::new(IO, message).with_data(serde_json::json!({ "code": self.code }))
+        AppError::external(IO, message).with_data(serde_json::json!({ "code": self.code }))
     }
 }
 
@@ -135,6 +135,13 @@ impl Gh {
                     "gh {}이(가) 시한을 넘겼다",
                     args.first().copied().unwrap_or("")
                 ),
+            )
+            .with_text(
+                "tool.timeout",
+                [(
+                    "command",
+                    format!("gh {}", args.first().copied().unwrap_or("")),
+                )],
             )),
             Ok(Err(e)) => Err(AppError::from(e)),
             Ok(Ok(o)) => Ok(Out {

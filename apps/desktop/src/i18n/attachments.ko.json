@@ -1,9 +1,9 @@
 {
   "title": "라이브러리",
-  "close": "닫기 — 보던 화면으로 돌아간다",
+  "close": "닫기",
   "empty": "파일 없음",
-  "insert": "세션 입력에 넣기",
-  "reveal": "Finder에 표시",
+  "insert": "세션 입력에 추가",
+  "reveal": "Finder에서 보기",
   "delete": "삭제",
   "viewer.close": "닫기"
 }

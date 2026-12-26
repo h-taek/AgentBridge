@@ -124,7 +124,7 @@ describe('MemoryPanelProvider', () => {
       await provider.runRefine();
       assert.deepEqual(core.calls.find((c) => c.method === 'context.refine')?.params, { workspaceId: 'w1' });
       assert.deepEqual(posted.filter((m) => m.type === 'ir:refining').map((m) => m.active), [true, false]);
-      assert.match(info[0], /Refined/);
+      assert.match(info[0], /Summary complete/);
     } finally {
       win.showInformationMessage = real;
     }

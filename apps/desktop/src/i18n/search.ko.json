@@ -3,11 +3,11 @@
   "group.sessions": "세션",
   "group.conversations": "대화",
   "group.files": "파일",
-  "group.recent": "최근 사용",
+  "group.recent": "최근 사용 항목",
   "group.commands": "명령",
   "cmd.open": "검색",
-  "cmd.open.desc": "세션 · 대화 · 파일 · 명령 찾기",
-  "sessionNotFound": "세션을 찾을 수 없습니다",
+  "cmd.open.desc": "세션, 대화, 파일, 명령 검색",
+  "sessionNotFound": "세션을 찾을 수 없습니다.",
   "cmd.commands": "명령 팔레트",
-  "cmd.commands.desc": "명령만 찾는 검색 창을 연다('>'를 넣은 채로)"
+  "cmd.commands.desc": "명령만 검색"
 }

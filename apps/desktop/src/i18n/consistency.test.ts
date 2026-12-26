@@ -5,6 +5,7 @@ import { GRAPH_STYLES } from '../screens/graph/style';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, dirname, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { renderText } from '@ergane/ui/messages';
 import { describe, expect, it } from 'vitest';
 import { GROUPS as GITHUB_GROUPS } from '../panels/github/model';
 import { GROUPS as SEARCH_GROUPS } from '../overlays/search/model';
@@ -174,9 +175,32 @@ describe('문구 사전과 코드', () => {
   });
 });
 
+describe('Rust가 보내는 문구', () => {
+  // 잡는 결함: Rust에 새 문구 이름을 더하고 사전을 빠뜨려(또는 이름을 잘못 적어) 영어 화면에 국문이 뜨거나 까닭 없는 공통 문장이 뜬다.
+  it('has a sentence for every code the Rust side sends', () => {
+    const repo = join(APP, '..', '..');
+    const codes = new Set<string>();
+    const walk = (dir: string): void => {
+      for (const f of readdirSync(dir)) {
+        const p = join(dir, f);
+        if (statSync(p).isDirectory()) walk(p);
+        else if (f.endsWith('.rs')) {
+          const text = readFileSync(p, 'utf8');
+          for (const m of text.matchAll(/(?:with_text|Text::new|refusal|refuse)\(([^;]*?)\[/g)) for (const c of m[1].matchAll(/"([a-z-]+\.[a-z.-]+|detail)"/g)) codes.add(c[1]);
+          for (const m of text.matchAll(/"@?((?:refine|rename|hook|remote)\.[a-z.-]+)"/g)) codes.add(m[1]);
+        }
+      }
+    };
+    walk(join(repo, 'crates/core/src'));
+    walk(join(APP, 'src-tauri/src'));
+    expect(codes.size).toBeGreaterThan(80); // 탐색이 비면 아래 검사가 빈 말이 된다
+    const others = ['refine.policy', 'refine.priority', 'refine.model', 'refine.fixed', 'hook.event', 'remote.origin.url']; // 설정 키 · 요청 이름 · git 설정
+    expect([...codes].filter((code) => !others.includes(code) && renderText('en', { code }) === undefined).sort()).toEqual([]);
+  });
+});
+
 /** 영문 그대로 두는 ko 값. GitHub·VS Code 확장의 영어 이름과 목업 06 표기다(목업 11 ledger 380행도 같다). 값이 바뀌면 여기도 바꾼다. */
 const ENGLISH_KEPT_IN_KO = [
-  'git.section.graph',
   'github.head.refresh',
   'github.section.pullRequests',
   'github.section.issues',
@@ -207,6 +231,7 @@ const ENGLISH_KEPT_IN_KO = [
   'pr.btn.review',
   'pr.btn.merge',
   'notebook.markdown', // VS Code 한국어 화면도 셀 종류를 'Markdown'으로 쓴다
+  'notebook.raw', // 위와 같다
   'pr.method.merge',
   'pr.method.squash',
   'pr.method.rebase',

@@ -253,6 +253,7 @@ fn samples() -> Vec<Sample> {
                 kind: NoticeKind::CliNotFound,
                 harness: Some(Harness::Claude),
                 message: "claude CLI를 찾을 수 없다".into(),
+                text: Some(Text::new("cli.not-found", [("harness", "claude".into())])),
                 actions: None,
             }),
         )
@@ -315,6 +316,7 @@ fn samples() -> Vec<Sample> {
                 errors: vec![SettingsError {
                     key: None,
                     message: "깨졌다".into(),
+                    text: None,
                 }],
             },
         )
@@ -332,6 +334,7 @@ fn samples() -> Vec<Sample> {
                     harness: Harness::Agy,
                     kind: HookIssueKind::Install,
                     reason: "설치 실패".into(),
+                    text: None,
                 }],
             },
         )

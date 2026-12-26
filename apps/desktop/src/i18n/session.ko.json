@@ -1,16 +1,16 @@
 {
-  "exited": "[Ergane] 프로세스가 끝났습니다(코드 {0}). 준비되면 이 탭을 닫으세요.",
-  "ended": "[Ergane] 세션이 끝났습니다. 누르거나 키를 치면 이어 엽니다.",
-  "createFailed": "세션을 시작하지 못했습니다: {0}. 첫 지시를 새 세션 화면에 되돌렸습니다.",
-  "openFailed": "[Ergane] 세션을 열지 못했습니다: {0}. 다시 시도합니다.",
-  "close.title": "\"{0}\" 세션이 아직 작업 중입니다. 그래도 닫을까요?",
-  "close.body": "닫으면 세션이 끝나고 진행 중인 작업이 멈춥니다.",
+  "exited": "[Ergane] 프로세스가 종료되었습니다(코드 {0}). 이 탭을 닫아도 됩니다.",
+  "ended": "[Ergane] 세션이 종료되었습니다. 클릭하거나 아무 키나 누르면 재개됩니다.",
+  "createFailed": "세션을 시작하지 못했습니다: {0}. 프롬프트를 새 세션 화면에 복원했습니다.",
+  "openFailed": "[Ergane] 세션을 열지 못했습니다: {0}. 다시 시도하는 중입니다.",
+  "close.title": "\"{0}\" 세션이 작업 중입니다. 닫을까요?",
+  "close.body": "닫으면 세션이 종료되고 진행 중인 작업이 중단됩니다.",
   "remoteClose.title": "\"{0}\" 세션을 종료할까요?",
   "remoteClose.titleMany": "원격 세션 {0}개를 종료할까요?",
-  "remoteClose.body": "화면만 닫으면 세션은 {0}에서 계속 돕니다.",
+  "remoteClose.body": "화면만 닫으면 세션은 {0}에서 계속 실행됩니다.",
   "remoteClose.end": "세션 종료",
   "remoteClose.keep": "화면만 닫기",
   "remoteClose.failed": "세션을 종료하지 못했습니다: {0}",
   "drop.failed": "\"{0}\"을(를) 첨부하지 못했습니다: {1}",
-  "drop.noWorkspace": "이 탭의 프로젝트를 찾지 못했습니다"
+  "drop.noWorkspace": "이 탭의 프로젝트를 찾을 수 없습니다."
 }

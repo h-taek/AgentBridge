@@ -37,7 +37,7 @@ describe('boardModel.toBoardWindows', () => {
 
   it('카드 필드: 이름·하니스·숨김·경과 시간', () => {
     assert.deepEqual(out[0].cards[1], {
-      sessionId: 'b', name: 'sub', model: 'codex', activity: 'idle', closed: true, hidden: true, timeAgo: '3h ago',
+      sessionId: 'b', name: 'sub', model: 'codex', activity: 'idle', closed: true, hidden: true, timeAgo: '3 h ago',
     });
   });
 

@@ -36,8 +36,9 @@ pub(crate) fn workspace_target(core: &Core, ws: &str) -> Option<Target> {
 
 fn target_of(core: &Core, ws: &str) -> Result<Target, CoreError> {
     crate::monitor::require_workspace(core, ws)?;
-    workspace_target(core, ws)
-        .ok_or_else(|| CoreError::not_found("색인할 워크스페이스 폴더가 없다"))
+    workspace_target(core, ws).ok_or_else(|| {
+        CoreError::not_found("색인할 워크스페이스 폴더가 없다").with_text("fs.no-folder", [])
+    })
 }
 
 /// 색인을 읽는 일은 화면과 다른 명령을 막지 않게 따로 돌린다.

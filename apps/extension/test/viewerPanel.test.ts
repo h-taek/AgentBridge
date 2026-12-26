@@ -257,8 +257,8 @@ describe('views/viewerPanel — core 뷰어', () => {
       win.showWarningMessage = orig;
     }
     assert.equal(shown.length, 1);
-    assert.match(String(shown[0][0]), /^Navigation away from the viewer was blocked: http:\/\/127\.0\.0\.1:9999\/x+$/);
-    assert.ok(String(shown[0][0]).length <= 'Navigation away from the viewer was blocked: '.length + 120);
+    assert.match(String(shown[0][0]), /^Blocked navigation outside the viewer: http:\/\/127\.0\.0\.1:9999\/x+$/);
+    assert.ok(String(shown[0][0]).length <= 'Blocked navigation outside the viewer: '.length + 120);
   });
 
   it('viewer.fileChanged가 오면 다시 그리라고 하고, 에이전트 모드면 미뤄 둔다', async () => {

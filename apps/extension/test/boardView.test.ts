@@ -179,10 +179,10 @@ describe('BoardViewProvider — 시간 표시', () => {
         onDidDispose: () => ({ dispose() {} }),
       } as never);
       await tick();
-      assert.equal(posted.at(-1)?.windows?.[0].cards[0].timeAgo, '2m ago');
+      assert.equal(posted.at(-1)?.windows?.[0].cards[0].timeAgo, '2 min ago');
       now += 3 * 60_000;
       await new Promise((r) => setTimeout(r, 30));
-      assert.equal(posted.at(-1)?.windows?.[0].cards[0].timeAgo, '5m ago');
+      assert.equal(posted.at(-1)?.windows?.[0].cards[0].timeAgo, '5 min ago');
       assert.equal(core.calls.filter((c) => c.method === 'board.get').length, 1);
     } finally {
       Date.now = realNow;

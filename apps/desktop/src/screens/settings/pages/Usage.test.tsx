@@ -40,10 +40,10 @@ describe('usage page', () => {
       } as never,
     ]);
     dispose = render(() => <Usage />, document.body);
-    expect(document.body.textContent).toContain('resets in 5m');
+    expect(document.body.textContent).toContain('Resets in 5m');
 
     vi.advanceTimersByTime(60_000);
 
-    expect(document.body.textContent).toContain('resets in 4m');
+    expect(document.body.textContent).toContain('Resets in 4m');
   });
 });

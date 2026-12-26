@@ -1,4 +1,5 @@
 import { on, request } from '../../../core/client';
+import { rawMessage } from '../../../invoke';
 import { execute } from './command';
 import { loadOwners } from './ownersStore';
 
@@ -14,7 +15,7 @@ export function startBrowserAgentEvents(): void {
       let result: Awaited<ReturnType<typeof execute>>;
       try { await loadOwners(); result = await execute(p); }
       catch (error: unknown) {
-        result = { exitCode: 1, stdout: '', stderr: `ergane: ${error instanceof Error ? error.message : String(error)}` };
+        result = { exitCode: 1, stdout: '', stderr: `ergane: ${rawMessage(error)}` };
       }
       await request('browser.result', { requestId: p.requestId, ...result, stdout: endLine(result.stdout), stderr: endLine(result.stderr) }, device);
     })().catch(() => undefined);

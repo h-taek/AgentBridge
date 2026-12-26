@@ -119,7 +119,7 @@ pub async fn ensure(home: &HomeEnv, exe: &Path, env: &ShellEnv) -> Result<Server
     };
     let version = proc::capture(&mut command(&["--version"]), START_LIMIT).await?;
     if major(&String::from_utf8_lossy(&version.stdout)).is_none_or(|v| v < MIN_MAJOR) {
-        return Err(CoreError::failed(TOO_OLD));
+        return Err(CoreError::failed(TOO_OLD).with_text("opencode.too-old", []));
     }
     let begun = tokio::time::Instant::now();
     let out = proc::capture(&mut command(&["service", "start"]), START_LIMIT).await?;
@@ -127,7 +127,8 @@ pub async fn ensure(home: &HomeEnv, exe: &Path, env: &ShellEnv) -> Result<Server
         return Err(CoreError::failed(format!(
             "opencode 서버를 켜지 못했다: {}",
             String::from_utf8_lossy(&out.stderr).trim()
-        )));
+        ))
+        .with_text("opencode.unreachable", []));
     }
     while begun.elapsed() < START_LIMIT {
         if let Some(server) = connected(home).await {
@@ -135,7 +136,7 @@ pub async fn ensure(home: &HomeEnv, exe: &Path, env: &ShellEnv) -> Result<Server
         }
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
-    Err(CoreError::failed("opencode 서버에 붙지 못했다"))
+    Err(CoreError::failed("opencode 서버에 붙지 못했다").with_text("opencode.unreachable", []))
 }
 
 impl Server {
@@ -373,7 +374,8 @@ impl Server {
 /// 주소를 빼고 밑의 원인까지 싣는다(`error sending request`만으로는 시한 초과와 끊김을 가를 수 없다).
 fn unreachable(err: reqwest::Error) -> CoreError {
     if err.is_timeout() {
-        return CoreError::failed("opencode 서버가 시한 안에 답하지 않았다");
+        return CoreError::failed("opencode 서버가 시한 안에 답하지 않았다")
+            .with_text("opencode.unreachable", []);
     }
     let err = err.without_url();
     let mut text = err.to_string();
@@ -383,6 +385,7 @@ fn unreachable(err: reqwest::Error) -> CoreError {
         cause = c.source();
     }
     CoreError::failed(format!("opencode 서버에 닿지 못했다: {text}"))
+        .with_text("opencode.unreachable", [])
 }
 
 fn rows(mut v: Value) -> Result<Vec<Value>, CoreError> {

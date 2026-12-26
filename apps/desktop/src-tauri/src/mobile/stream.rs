@@ -73,13 +73,12 @@ pub fn packet(tag: u8, payload: &[u8]) -> Vec<u8> {
     out
 }
 
-pub fn status(state: &str, kind: Option<&str>, message: Option<&str>) -> Vec<u8> {
+pub fn status(state: &str, error: Option<&AppError>) -> Vec<u8> {
     let mut value = json!({ "state": state });
-    if let Some(kind) = kind {
-        value["kind"] = json!(kind);
-    }
-    if let Some(message) = message {
-        value["message"] = json!(message);
+    if let Some(e) = error {
+        value["kind"] = json!(e.kind);
+        value["message"] = json!(e.message);
+        value["text"] = json!(e.text);
     }
     packet(TAG_STATUS, value.to_string().as_bytes())
 }
@@ -195,9 +194,9 @@ pub async fn start_android(
     stop: &mut watch::Receiver<bool>,
 ) -> AppResult<()> {
     wait_boot_completed(adb, serial, stop).await?;
-    sink.send(status("downloading", None, None));
+    sink.send(status("downloading", None));
     let jar = cancellable(stop, jar).await?;
-    sink.send(status("connecting", None, None));
+    sink.send(status("connecting", None));
     run_android(adb, serial, &jar, expected_sha256, sink, stop).await
 }
 
@@ -226,7 +225,7 @@ async fn wait_boot_completed(
         })
         .await?;
     }
-    Err(AppError::new(TIMEOUT, "기기가 부팅을 마치지 않았다"))
+    Err(AppError::new(TIMEOUT, "기기가 부팅을 마치지 않았다").with_text("mobile.boot-timeout", []))
 }
 
 async fn serve(
@@ -291,7 +290,8 @@ async fn serve(
                     "scrcpy 서버가 영상을 시작하기 전에 끝났다 ({status}) {}",
                     server_log()
                 ),
-            ));
+            )
+            .with_text("mobile.stream-failed", [("detail", server_log())]));
         }
         if attempt > 0 {
             tokio::time::sleep(Duration::from_millis(100)).await;
@@ -314,7 +314,8 @@ async fn serve(
         return Err(AppError::new(
             TIMEOUT,
             format!("scrcpy 영상이 시작되지 않았다 {}", server_log()),
-        ));
+        )
+        .with_text("mobile.stream-failed", [("detail", server_log())]));
     };
 
     loop {
@@ -408,8 +409,8 @@ pub async fn run_ios(
             })
         })
         .await
-        .map_err(|e| AppError::new(IO, e.to_string()))?
-        .map_err(|e| AppError::new(IO, e))?
+        .map_err(|e| AppError::external(IO, e.to_string()))?
+        .map_err(|e| AppError::external(IO, e))?
     };
     tokio::select! {
         _ = stop.wait_for(|stopped| *stopped) => {}
@@ -429,7 +430,8 @@ pub async fn run_ios(
     Err(AppError::new(
         crate::error::UNAVAILABLE,
         "iOS 시뮬레이터는 macOS에서만 쓴다",
-    ))
+    )
+    .with_text("mobile.mac-only", []))
 }
 
 #[cfg(test)]

@@ -20,7 +20,9 @@ import type {
   RequestResult,
   SessionCreateParams,
   Snapshot,
+  Text,
 } from '@ergane/ui/protocol';
+import { errorSentence } from '../i18n';
 
 export type ConnState = 'connecting' | 'ready' | 'confirm-replace' | 'waiting-replace' | 'old-windows' | 'update-needed' | 'failed';
 
@@ -52,10 +54,10 @@ export type PublicMethod = Exclude<MethodName, ControlMethod>;
 const CONTROL: ReadonlySet<string> = new Set<ControlMethod>(['session.open', 'session.create', 'session.detach']);
 
 export type ChannelMessage =
-  | ({ type: 'state' } & Conn)
+  | ({ type: 'state' } & Omit<Conn, 'error'> & { error?: { kind: string; message: string; text?: Text } })
   /** session.open·create 답에는 그 붙기의 번호(openGen)가 실린다. ack는 이 번호로 보낸다. */
   | { type: 'reply'; reqId: number; result: unknown; openGen?: number }
-  | { type: 'error'; reqId: number; error: { kind: string; message: string; data?: ErrorData } }
+  | { type: 'error'; reqId: number; error: { kind: string; message: string; text?: Text; data?: ErrorData } }
   | { type: 'event'; epoch: number; method: string; params?: unknown }
   | { type: 'workspaces'; epoch: number; result: HostWorkspacesSetResult }
   | { type: 'resync'; sessionId: string }
@@ -93,11 +95,16 @@ export class CoreError extends Error {
   }
 }
 
+/** core나 백엔드가 준 오류. 문장은 표시 언어로 만든다(spec/03 5.1절). */
+function coreError(kind: string, raw: string, text: Text | undefined, data?: ErrorData): CoreError {
+  return new CoreError(errorSentence(kind, raw, text), kind, data);
+}
+
 function toCoreError(e: unknown): CoreError {
   if (e instanceof CoreError) return e;
   if (typeof e === 'object' && e !== null && 'kind' in e && 'message' in e) {
     const { kind, message, data } = e as { kind: unknown; message: unknown; data?: ErrorData };
-    if (typeof kind === 'string' && typeof message === 'string') return new CoreError(message, kind, data);
+    if (typeof kind === 'string' && typeof message === 'string') return coreError(kind, message, (e as { text?: Text }).text ?? data?.text, data);
   }
   return new CoreError(e instanceof Error ? e.message : String(e), 'unavailable');
 }
@@ -204,7 +211,7 @@ function addTo<T>(set: Set<T>, v: T): () => void {
 
 const noop = () => undefined;
 
-const disconnectedError = () => new CoreError('core 연결이 다시 붙어 답이 오지 않는다', 'disconnected');
+const disconnectedError = () => coreError('disconnected', 'core 연결이 다시 붙어 답이 오지 않는다', { code: 'kind.disconnected', args: {} });
 
 /** 보낼 수 있는 터미널 크기(1 이상). */
 const validSize = (cols: number, rows: number) => cols >= 1 && rows >= 1;
@@ -259,7 +266,7 @@ export function createLink(backend: Backend, clock: { now(): number } = Date, op
     return attempt;
   }
 
-  const unregistered = () => new CoreError('core 연결 채널을 걸지 못했다', 'unavailable');
+  const unregistered = () => coreError('unavailable', 'core 연결 채널을 걸지 못했다', { code: 'core.start-failed', args: {} });
 
   /**
    * 새 세대로 다시 등록하면 백엔드는 core에 새로 붙으므로 앞 세대에서 접수된 요청의 답은 오지 않는다. 그 요청들을 끊김으로
@@ -310,8 +317,8 @@ export function createLink(backend: Backend, clock: { now(): number } = Date, op
   function handle(m: ChannelMessage): void {
     switch (m.type) {
       case 'state': {
-        const { type: _type, ...c } = m;
-        setConn(c);
+        const { type: _type, error, ...c } = m;
+        setConn(error ? { ...c, error: errorSentence(error.kind, error.message, error.text) } : c);
         if (c.state === 'ready' && c.epoch !== readyEpoch) {
           readyEpoch = c.epoch;
           const reconnected = everReady;
@@ -328,14 +335,14 @@ export function createLink(backend: Backend, clock: { now(): number } = Date, op
         const p = pending.get(m.reqId);
         if (!p) return;
         if (m.type === 'error') {
-          failPending(m.reqId, new CoreError(m.error.message, m.error.kind, m.error.data));
+          failPending(m.reqId, coreError(m.error.kind, m.error.message, m.error.text ?? m.error.data?.text, m.error.data));
           return;
         }
         pending.delete(m.reqId);
         try {
           p.onReply?.(m.result, m.openGen);
         } catch (e) {
-          p.reject(new CoreError(`답 처리기 오류: ${e instanceof Error ? e.message : String(e)}`, 'failed'));
+          p.reject(coreError('failed', `답 처리기 오류: ${e instanceof Error ? e.message : String(e)}`, undefined));
           return;
         }
         p.resolve(m.result);

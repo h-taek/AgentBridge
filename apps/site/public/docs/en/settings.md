@@ -29,11 +29,11 @@ Set a tier for each model. [Orchestration](https://ergane.work/docs/en/orchestra
 
 | Setting | Key | Default |
 |---|---|---|
-| Summary model | `refine.policy` | `active` |
+| Summary harness | `refine.policy` | `active` |
 | Priority | `refine.priorityOrder` | `agy`, `codex`, `claude` |
 | Fixed harness | `refine.fixedCli` | `agy` |
-| Snapshots kept | `memory.maxArchiveSnapshots` | `15` (5 to 100) |
-| Assistant response detail | `turns.assistantDetail` | `compact` (5,000 characters) |
+| Snapshots to keep | `memory.maxArchiveSnapshots` | `15` (5 to 100) |
+| Saved response length | `turns.assistantDetail` | `compact` (5,000 characters) |
 
 ## Usage
 

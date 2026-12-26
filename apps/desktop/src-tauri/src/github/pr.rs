@@ -472,7 +472,7 @@ pub async fn review(
     };
     let body = body.trim();
     if body.is_empty() && kind != "approve" {
-        return Err(AppError::invalid("리뷰 글이 비었다"));
+        return Err(AppError::invalid("리뷰 글이 비었다").with_text("github.empty-review", []));
     }
     let (_, repo) = repo::find(cwd, pin).await?;
     let n = number_arg(number);
@@ -497,7 +497,7 @@ pub async fn comment(
 ) -> AppResult<()> {
     let body = body.trim();
     if body.is_empty() {
-        return Err(AppError::invalid("댓글이 비었다"));
+        return Err(AppError::invalid("댓글이 비었다").with_text("github.empty-comment", []));
     }
     let (_, repo) = repo::find(cwd, pin).await?;
     let n = number_arg(number);
@@ -582,7 +582,9 @@ pub async fn merge_method(gh: &Gh, cwd: &str, pin: Option<&str>) -> AppResult<St
         flag("rebaseMergeAllowed"),
     )
     .map(str::to_string)
-    .ok_or_else(|| AppError::invalid("이 레포는 병합을 허용하지 않는다"))
+    .ok_or_else(|| {
+        AppError::invalid("이 레포는 병합을 허용하지 않는다").with_text("github.no-merge", [])
+    })
 }
 
 pub async fn merge(

@@ -45,7 +45,9 @@ pub fn register(r: &mut Registry) {
 
     r.handle::<methods::WorkspaceRename, _, _>(|ctx, p| async move {
         if p.title.trim().is_empty() {
-            return Err(CoreError::invalid("빈 이름은 저장하지 않는다"));
+            return Err(
+                CoreError::invalid("빈 이름은 저장하지 않는다").with_text("rename.empty", [])
+            );
         }
         rename_workspace(&ctx.core, &p.workspace_id, &p.title).await?;
         ctx.core.session_meta_changed(&p.workspace_id);
@@ -417,7 +419,10 @@ impl WorkspaceDoc {
             .find(|v| v.get("sessionId").and_then(Value::as_str) == Some(session_id));
         match target {
             Some(Value::Object(m)) => patch.apply(m),
-            _ => return Err(CoreError::not_found(format!("세션이 없다: {session_id}"))),
+            _ => {
+                return Err(CoreError::not_found(format!("세션이 없다: {session_id}"))
+                    .with_text("session.not-found", []));
+            }
         }
         self.touch(now);
         Ok(())
@@ -704,14 +709,16 @@ pub async fn delete_workspace(
         return Err(CoreError::failed(reason));
     }
     if !exists(core.paths(), ws) {
-        return Err(CoreError::not_found(format!("워크스페이스가 없다: {ws}")));
+        return Err(CoreError::not_found(format!("워크스페이스가 없다: {ws}"))
+            .with_text("workspace.not-found", []));
     }
     if core
         .workspace_hosts(ws)
         .iter()
         .any(|h| Some(h.as_str()) != caller)
     {
-        return Err(CoreError::busy("다른 화면에서 열려 있는 프로젝트다"));
+        return Err(CoreError::busy("다른 화면에서 열려 있는 프로젝트다")
+            .with_text("workspace.open-elsewhere", []));
     }
     // 메인 세션부터 지운다(서브는 부모와 함께 지워진다). 지운 뒤 명부를 다시 읽어 남은 것이 없을 때까지.
     loop {
@@ -764,7 +771,10 @@ pub fn get_session(paths: &Paths, ws: &str, session_id: &str) -> Result<SessionM
     list_sessions(paths, ws)?
         .into_iter()
         .find(|s| s.session_id == session_id)
-        .ok_or_else(|| CoreError::not_found(format!("세션이 없다: {session_id}")))
+        .ok_or_else(|| {
+            CoreError::not_found(format!("세션이 없다: {session_id}"))
+                .with_text("session.not-found", [])
+        })
 }
 
 // ─── 목록 ───
@@ -915,7 +925,8 @@ fn assert_no_digest_collision(path: &Path, id: &str, canonical: &str) -> Result<
     Err(CoreError::failed(format!(
         "워크스페이스 폴더 \"{id}\"는 이미 {theirs}의 것이다. {canonical}와 나눠 쓰지 않는다. \
          두 프로젝트 폴더 중 하나의 이름을 바꿔 다이제스트를 다르게 하라."
-    )))
+    ))
+    .with_text("workspace.same-id", []))
 }
 
 fn base_of(p: &str) -> String {

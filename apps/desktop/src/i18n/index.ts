@@ -2,6 +2,7 @@
 // 파일 `shell.ko.json`의 `"left.newSession"`은 `t('shell.left.newSession')`로 읽는다. 이름공간은 모듈 폴더 이름이고
 // 그 모듈을 맡은 배치가 그 파일을 맡는다. 새 이름공간은 파일만 더하면 glob이 모은다.
 import { createSignal } from 'solid-js';
+import { errorMessage, type Text } from '@ergane/ui/messages';
 
 export type Language = 'ko' | 'en';
 export type Dictionary = Record<string, string>;
@@ -32,7 +33,12 @@ export function translate(dicts: Dictionaries, language: Language, key: string, 
   const text = dicts[language][key] ?? dicts[OTHER[language]][key] ?? key;
   if (!vars) return text;
   const values = vars as Record<string, string | number>;
-  return text.replace(/\{(\w+)\}/g, (whole, name: string) => (name in values ? String(values[name]) : whole));
+  return text.replace(/\{(\w+)\}(\.?)/g, (whole, name: string, dot: string) => {
+    if (!(name in values)) return whole;
+    const value = String(values[name]);
+    // 오류 문장은 마침표로 끝난다. 문장 가운데에 들어가면 마침표가 겹친다.
+    return dot && value.endsWith('.') ? value : value + dot;
+  });
 }
 
 const dictionaries = buildDictionaries(
@@ -58,6 +64,12 @@ setLanguage();
 
 export function t(key: string, vars?: Vars): string {
   return translate(dictionaries, language(), key, vars);
+}
+
+/** core나 백엔드가 준 오류를 표시 언어의 문장으로 만든다. 문구가 없는 오류는 공통 문장으로 보이므로 원문을 로그에 남긴다. */
+export function errorSentence(kind: string, raw: string, text: Text | null | undefined): string {
+  if (!text) console.warn(`[오류] ${kind}: ${raw}`);
+  return errorMessage(language(), kind, text);
 }
 
 /** 영어 문구. 한국어 화면에서도 명령을 영어 이름(VS Code에서 익은 이름)으로 찾게 할 때 쓴다. */

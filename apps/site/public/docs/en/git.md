@@ -6,7 +6,7 @@ Review and commit changes. Leave a note on a diff and send it to a session to re
 
 1. Select **Git** in the right panel.
 2. Select **+** next to a file to stage it.
-3. Enter a commit message and select **Commit**. Use the arrow next to it to choose **Commit & Push** or **Commit & Sync**.
+3. Enter a commit message and select **Commit**. Use the arrow next to it to choose **Commit & push** or **Commit & sync**.
 
 Select the button next to the message box to ask the current session's agent for a commit message.
 
