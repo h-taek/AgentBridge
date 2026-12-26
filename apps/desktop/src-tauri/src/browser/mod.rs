@@ -28,6 +28,7 @@ mod native;
 mod policy;
 mod recording;
 mod shot;
+mod stage;
 mod world;
 
 use std::collections::HashMap;
@@ -105,20 +106,13 @@ impl Browser {
             layout.clone()
         };
         let (frame, zoom) = layout.emulation.place(layout.bounds, layout.zoom);
+        let page = layout.emulation.size;
+        let at = Bounds {
+            x: if layout.parked { PARKED_X } else { frame.x },
+            ..frame
+        };
         webview
-            .set_position(LogicalPosition::new(
-                if layout.parked { PARKED_X } else { frame.x },
-                frame.y,
-            ))
-            .map_err(tauri_error)?;
-        webview
-            .set_size(LogicalSize::new(frame.width, frame.height))
-            .map_err(tauri_error)?;
-        let fixed = layout.emulation.size;
-        webview
-            .with_webview(move |platform| {
-                native::set_scale(platform.inner(), zoom, fixed, false);
-            })
+            .with_webview(move |platform| stage::place(platform.inner(), at, page, zoom))
             .map_err(tauri_error)?;
         self.emit(json!({
             "type": "layout",
@@ -128,20 +122,6 @@ impl Browser {
             "zoom": zoom,
         }));
         Ok(layout)
-    }
-
-    /// 새 페이지가 들어서기 시작했다. 고정한 뷰포트 크기를 다시 건다(다른 사이트로 가면 풀린다).
-    fn renew_viewport<R: Runtime>(&self, webview: &Webview<R>) {
-        let layout = self.0.layouts.lock().unwrap().get(webview.label()).cloned();
-        let Some((layout, fixed)) = layout.and_then(|l| l.emulation.size.map(|s| (l, s))) else {
-            return;
-        };
-        let (_, zoom) = layout.emulation.place(layout.bounds, layout.zoom);
-        if let Err(e) = webview.with_webview(move |platform| {
-            native::set_scale(platform.inner(), zoom, Some(fixed), true);
-        }) {
-            tracing::warn!("뷰포트 크기를 다시 걸지 못했다: {e}");
-        }
     }
 
     /// 사용자가 누른 탭 웹뷰를 화면에 알린다(탭 초점이 따라오게).
@@ -227,6 +207,7 @@ fn close_all<R: Runtime>(app: &AppHandle<R>, browser: &Browser) {
             let _ = webview.with_webview(move |platform| {
                 dialog::close(platform.inner());
                 world::remove(platform.inner());
+                stage::remove(platform.inner());
             });
             let _ = webview.close();
         }
@@ -335,9 +316,6 @@ async fn browser_open<R: Runtime>(
             }
             let label = webview.label().to_string();
             let Some(id) = id_of(&label) else { return };
-            if payload.event() == PageLoadEvent::Started {
-                load_browser.renew_viewport(&webview);
-            }
             let phase = match payload.event() {
                 PageLoadEvent::Started => "started",
                 PageLoadEvent::Finished => "finished",
@@ -571,22 +549,23 @@ async fn browser_state<R: Runtime>(app: AppHandle<R>, id: String) -> AppResult<P
         .map_err(|_| AppError::new(UNAVAILABLE, "웹뷰가 상태를 답하지 못했다"))
 }
 
-async fn snapshot_with_zoom<R: Runtime>(webview: Webview<R>) -> AppResult<(String, f64)> {
+/// 페이지 사진과 페이지가 보는 폭(CSS px).
+async fn snapshot_with_width<R: Runtime>(webview: Webview<R>) -> AppResult<(String, f64)> {
     let (image_tx, image_rx) = oneshot::channel();
-    let (zoom_tx, zoom_rx) = oneshot::channel();
+    let (width_tx, width_rx) = oneshot::channel();
     webview
         .with_webview(move |platform| {
-            let _ = zoom_tx.send(native::page_zoom(platform.inner()));
+            let _ = width_tx.send(native::page_width(platform.inner()));
             native::snapshot(platform.inner(), image_tx);
         })
         .map_err(tauri_error)?;
-    let zoom = zoom_rx
+    let width = width_rx
         .await
-        .map_err(|_| AppError::new(UNAVAILABLE, "웹뷰 배율을 읽지 못했다"))?;
+        .map_err(|_| AppError::new(UNAVAILABLE, "페이지 폭을 읽지 못했다"))?;
     let image = image_rx
         .await
         .map_err(|_| AppError::new(UNAVAILABLE, "웹뷰가 사진을 주지 못했다"))??;
-    Ok((image, zoom))
+    Ok((image, width))
 }
 
 #[tauri::command]
@@ -596,8 +575,8 @@ async fn browser_shot<R: Runtime>(
     region: Option<[f64; 4]>,
     scale: Option<f64>,
 ) -> AppResult<shot::Shot> {
-    let (image, zoom) = snapshot_with_zoom(webview_of(&app, &id)?).await?;
-    shot::process(&image, region, scale, zoom)
+    let (image, css_width) = snapshot_with_width(webview_of(&app, &id)?).await?;
+    shot::process(&image, region, scale, css_width)
 }
 
 #[tauri::command]
@@ -645,8 +624,8 @@ async fn browser_gif<R: Runtime>(
             if click.is_some_and(|point| !point.iter().all(|v| v.is_finite())) {
                 return Err(AppError::invalid("클릭 좌표가 올바르지 않다"));
             }
-            let (image, zoom) = snapshot_with_zoom(webview).await?;
-            let image = shot::process(&image, None, Some(0.5), zoom)?;
+            let (image, css_width) = snapshot_with_width(webview).await?;
+            let image = shot::process(&image, None, Some(0.5), css_width)?;
             let png = STANDARD
                 .decode(image.base64)
                 .map_err(|_| AppError::invalid("사진의 base64가 올바르지 않다"))?;
@@ -721,6 +700,7 @@ fn browser_close<R: Runtime>(
                 .with_webview(move |platform| {
                     dialog::close(platform.inner());
                     world::remove(platform.inner());
+                    stage::remove(platform.inner());
                 })
                 .map_err(tauri_error)?;
             webview.close().map_err(tauri_error)

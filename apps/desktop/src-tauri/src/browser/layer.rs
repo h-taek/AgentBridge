@@ -1,6 +1,6 @@
 //! 브라우저 탭 웹뷰를 앱 화면(메인 웹뷰) 아래에 두는 일(spec/03 데스크톱 절, 계획 01 4.4절, research 13 11절).
 //!
-//! - 탭 웹뷰는 붙인 뒤 같은 부모(창의 contentView) 안에서 메인 아래로 옮긴다(`sink`). 앱 화면은 그 자리 바탕에 구멍을 낸다.
+//! - 탭 웹뷰는 붙인 뒤 한 겹 감싸(stage.rs) 같은 부모(창의 contentView) 안에서 메인 아래로 옮긴다(`sink`). 앱 화면은 그 자리 바탕에 구멍을 낸다.
 //! - 메인의 `hitTest:`는 '화면이 알린 탭 자리(구멍) 안의 보이는 탭 웹뷰 위이고 위에 뜬 면 밖'이면 nil을 돌려 클릭·스크롤을
 //!   아래로 넘긴다. 구멍 밖은 앱 화면이 덮어 그리므로, 네이티브로 숨지 않은 탭 웹뷰가 남아 있어도 입력을 넘기지 않는다.
 //! - 창은 마우스 누름을 `hitTest:`를 묻지 않고 메인에 보낸다(research 13 11절). 그래서 메인의 누름·끌기·뗌과 스크롤·확대
@@ -44,6 +44,7 @@ mod imp {
     use objc2::{class, msg_send, sel};
     use objc2_foundation::{NSPoint, NSRect, NSSize};
 
+    use super::super::stage;
     use super::{Glass, contains};
 
     /// 메인 웹뷰 포인터(한 번 정해지면 앱이 끝날 때까지 같다).
@@ -101,7 +102,7 @@ mod imp {
         contains(&HITS.lock().unwrap(), x, y)
     }
 
-    /// 부모 좌표의 점 `p` 아래 보이는 탭 웹뷰(메인 말고 다른 WKWebView). 화면이 알린 구멍 밖이면 null이다.
+    /// 부모 좌표의 점 `p` 아래 보이는 탭 웹뷰(stage.rs가 감싼 것). 화면이 알린 구멍 밖이면 null이다.
     unsafe fn tab_under(
         main: *mut AnyObject,
         parent: *mut AnyObject,
@@ -116,12 +117,12 @@ mod imp {
             let count: usize = msg_send![subviews, count];
             for i in 0..count {
                 let v: *mut AnyObject = msg_send![subviews, objectAtIndex: i];
-                if v == main {
+                let web = stage::web_in(v);
+                if web.is_null() {
                     continue;
                 }
-                let web: bool = msg_send![v, isKindOfClass: class!(WKWebView)];
-                let hidden: bool = msg_send![v, isHidden];
-                if !web || hidden {
+                let hidden: bool = msg_send![web, isHidden];
+                if hidden {
                     continue;
                 }
                 let f: NSRect = msg_send![v, frame];
@@ -130,7 +131,7 @@ mod imp {
                     && p.y >= f.origin.y
                     && p.y < f.origin.y + f.size.height
                 {
-                    return v;
+                    return web;
                 }
             }
             null_mut()
@@ -185,9 +186,12 @@ mod imp {
             if parent.is_null() || view.is_null() {
                 return false;
             }
-            let subviews: *mut AnyObject = msg_send![parent, subviews];
-            let has: bool = msg_send![subviews, containsObject: view];
-            has
+            let stage = stage::of(view);
+            if stage.is_null() {
+                return false;
+            }
+            let around: *mut AnyObject = msg_send![stage, superview];
+            around == parent
         }
     }
 
@@ -438,7 +442,7 @@ mod imp {
         });
     }
 
-    /// 탭 웹뷰를 같은 부모 안에서 메인 바로 아래로 옮긴다.
+    /// 탭 웹뷰를 감싸(stage.rs) 같은 부모 안에서 메인 바로 아래로 옮긴다.
     pub fn sink(tab: *mut c_void) {
         let main = MAIN.load(Ordering::Relaxed) as *mut AnyObject;
         if main.is_null() || tab.is_null() {
@@ -453,8 +457,7 @@ mod imp {
                 tracing::warn!("탭 웹뷰가 메인과 같은 부모에 있지 않아 아래로 옮기지 못했다");
                 return;
             }
-            // NSWindowBelow = -1
-            let _: () = msg_send![parent, addSubview: tab, positioned: -1isize, relativeTo: main];
+            stage::wrap(tab, parent, main);
         }
     }
 

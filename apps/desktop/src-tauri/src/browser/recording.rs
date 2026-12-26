@@ -196,7 +196,7 @@ mod tests {
                 .unwrap();
         }
         let png =
-            super::super::shot::process(&STANDARD.encode(input), None, Some(0.5), 1.0).unwrap();
+            super::super::shot::process(&STANDARD.encode(input), None, Some(0.5), 60.0).unwrap();
         assert_eq!((png.width, png.height), (30, 30));
         let mut r = Recording::default();
         r.start();

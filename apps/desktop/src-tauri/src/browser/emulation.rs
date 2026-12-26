@@ -43,8 +43,7 @@ impl Emulation {
         })
     }
     /// 웹뷰 자리와 페이지 배율. `site`는 사이트별 배율이다. 크기를 정했으면 페이지가 보는 크기(CSS 픽셀)는 늘 그 크기이고, 탭보다
-    /// 크면 비율을 지켜 줄여 보인다. 사이트별 배율도 보이는 크기만 바꾼다. 폭은 픽셀에 맞춰 페이지 폭이 1px도 어긋나지 않게 하고
-    /// (반응형 기준이 폭을 본다), 높이는 레티나 픽셀로 올려 모자라지 않게 한다.
+    /// 크면 비율을 지켜 줄여 보인다. 사이트별 배율도 보이는 크기만 바꾼다. 자리의 폭은 점에, 높이는 레티나 픽셀에 맞춘다.
     pub fn place(self, bounds: Bounds, site: f64) -> (Bounds, f64) {
         let Some((w, h)) = self.size.map(|(w, h)| (w as f64, h as f64)) else {
             return (bounds, site);
@@ -54,8 +53,7 @@ impl Emulation {
         }
         let fit = site.min(bounds.width / w).min(bounds.height / h);
         let width = (w * fit + 1e-6).floor().max(1.0);
-        // 소수 오차로 페이지 폭이 1px 모자라게 내려가지 않게 배율을 아주 조금 낮춘다.
-        let zoom = if width == w { 1.0 } else { width / (w + 0.01) };
+        let zoom = width / w;
         let height = (h * zoom * 2.0).ceil() / 2.0;
         let frame = Bounds {
             x: bounds.x + (bounds.width - width) / 2.0,
@@ -65,6 +63,13 @@ impl Emulation {
         };
         (frame, zoom)
     }
+}
+
+/// 페이지를 그릴 픽셀 배율. 페이지가 `shown`배로 보이고 화면 배율이 `backing`이면 보이는 픽셀을 덮는 가장 작은 정수다. 늘 화면 배율로
+/// 그리면 줄여 보이는 큰 페이지가 보이지도 않을 픽셀에 메모리를 몇 배로 쓴다. 소수 배율이면 WebKit이 나눠 그리는 512px 조각 사이에
+/// 틈이 비친다. 모자란 픽셀이 1할까지면 흐려 보이지 않으므로 아래 정수를 쓴다.
+pub fn density(shown: f64, backing: f64) -> f64 {
+    (shown * backing - 0.1).ceil().max(1.0)
 }
 
 pub fn iphone_user_agent(default: &str, version: &str) -> Option<String> {
@@ -166,6 +171,14 @@ mod tests {
                 .place(bounds(), 1.25),
             (bounds(), 1.25)
         );
+    }
+    // 잡는 결함: 픽셀 배율이 소수라 페이지에 가로세로 틈이 비친다. 탭 폭에 맞춘 1920 폭(1.0125배)을 2배로 그려 메모리를 세 배로 쓴다.
+    // 많이 줄인 페이지를 0배로 그린다.
+    #[test]
+    fn draws_at_the_whole_scale_that_covers_what_shows() {
+        assert_eq!(density(0.75, 2.0), 2.0);
+        assert_eq!(density(0.50625, 2.0), 1.0);
+        assert_eq!(density(0.04, 2.0), 1.0);
     }
     // 잡는 결함: iPhone UA가 현재 WebKit이나 Safari 버전 대신 고정된 값을 보낸다.
     #[test]

@@ -41,9 +41,9 @@ mod imp {
     use std::sync::Mutex;
 
     use block2::RcBlock;
-    use objc2::runtime::{AnyObject, Sel};
+    use objc2::runtime::AnyObject;
     use objc2::{class, msg_send, sel};
-    use objc2_foundation::NSSize;
+    use objc2_foundation::NSRect;
     use tokio::sync::oneshot;
 
     use super::PageState;
@@ -72,12 +72,15 @@ mod imp {
     }
 
     /// 아래쪽 모서리만 둥글린다(탭 웹뷰는 위쪽 바 밑에 붙어 카드 아래 모서리만 닿는다).
-    /// 레이어 좌표가 뒤집혀 있는지(`isGeometryFlipped`)에 따라 '아래' 모서리 마스크가 달라서 그것을 묻고 고른다.
+    /// 줄여 보여도 둥근 크기가 같게 감싼 뷰(stage.rs)에 건다. 레이어 좌표가 뒤집혀 있는지(`isGeometryFlipped`)에 따라 '아래' 모서리 마스크가 달라서 그것을 묻고 고른다.
     pub fn round_bottom_corners(ptr: *mut c_void, radius: f64) {
         unsafe {
-            let wv = view(ptr);
-            let _: () = msg_send![wv, setWantsLayer: true];
-            let layer: *mut AnyObject = msg_send![wv, layer];
+            let stage = super::super::stage::of(ptr as *mut AnyObject);
+            if stage.is_null() {
+                return;
+            }
+            let _: () = msg_send![stage, setWantsLayer: true];
+            let layer: *mut AnyObject = msg_send![stage, layer];
             if layer.is_null() {
                 return;
             }
@@ -132,50 +135,16 @@ mod imp {
         }
     }
 
-    /// 페이지를 `scale`배로 보인다. `fixed`(고정한 뷰포트 크기)가 있으면 페이지를 그 크기로 배치한 뒤 통째로 줄인다. `pageZoom`은
-    /// 줄인 글자를 9px에서 멈춰 상자만 작아지므로 줄바꿈과 배치가 달라진다(research/13 19절). `renew`면 배치 크기를 풀었다 다시
-    /// 건다 — 다른 사이트로 가면 새 웹 프로세스가 그 값을 잊는데, 같은 값을 걸면 WebKit이 보내지 않는다. WebKit의 비공개 설정이라
-    /// 없으면 `pageZoom`으로 한다.
-    pub fn set_scale(ptr: *mut c_void, scale: f64, fixed: Option<(u32, u32)>, renew: bool) {
-        const VIEW_SIZE: usize = 0;
-        const FIXED_SIZE: usize = 1;
-        unsafe {
-            let wv = view(ptr);
-            let has = |s: Sel| -> bool { msg_send![wv, respondsToSelector: s] };
-            let known = has(sel!(_setViewScale:))
-                && has(sel!(_setLayoutMode:))
-                && has(sel!(_setFixedLayoutSize:));
-            let fixed = fixed.filter(|_| known);
-            if known && (renew || fixed.is_none()) {
-                let _: () = msg_send![wv, _setLayoutMode: VIEW_SIZE];
-                let _: () = msg_send![wv, _setFixedLayoutSize: NSSize::new(0.0, 0.0)];
-            }
-            if let Some((width, height)) = fixed {
-                let size = NSSize::new(f64::from(width), f64::from(height));
-                let _: () = msg_send![wv, _setFixedLayoutSize: size];
-                let _: () = msg_send![wv, _setLayoutMode: FIXED_SIZE];
-            }
-            if known {
-                let whole = if fixed.is_some() { scale } else { 1.0 };
-                let _: () = msg_send![wv, _setViewScale: whole];
-            }
-            let page = if fixed.is_some() { 1.0 } else { scale };
-            let _: () = msg_send![wv, setPageZoom: page];
-        }
+    /// 페이지의 CSS 1px이 웹뷰에서 차지하는 크기(사이트별 배율).
+    pub fn page_zoom(ptr: *mut c_void) -> f64 {
+        unsafe { msg_send![view(ptr), pageZoom] }
     }
 
-    /// 페이지의 CSS 1px이 웹뷰에서 차지하는 크기(`set_scale`이 건 배율).
-    pub fn page_zoom(ptr: *mut c_void) -> f64 {
+    /// 페이지가 보는 폭(CSS px).
+    pub fn page_width(ptr: *mut c_void) -> f64 {
         unsafe {
-            let wv = view(ptr);
-            let page: f64 = msg_send![wv, pageZoom];
-            let known: bool = msg_send![wv, respondsToSelector: sel!(_viewScale)];
-            let whole: f64 = if known {
-                msg_send![wv, _viewScale]
-            } else {
-                1.0
-            };
-            page * whole
+            let bounds: NSRect = msg_send![view(ptr), bounds];
+            bounds.size.width / page_zoom(ptr)
         }
     }
 
@@ -432,9 +401,11 @@ mod imp {
         PageState::default()
     }
 
-    pub fn set_scale(_ptr: *mut c_void, _scale: f64, _fixed: Option<(u32, u32)>, _renew: bool) {}
-
     pub fn page_zoom(_ptr: *mut c_void) -> f64 {
+        1.0
+    }
+
+    pub fn page_width(_ptr: *mut c_void) -> f64 {
         1.0
     }
 
@@ -453,8 +424,8 @@ mod imp {
 pub use imp::hook_navigation;
 
 pub use imp::{
-    allow_magnification, draw_while_covered, go, page_zoom, read_state, round_bottom_corners,
-    set_scale, snapshot,
+    allow_magnification, draw_while_covered, go, page_width, page_zoom, read_state,
+    round_bottom_corners, snapshot,
 };
 
 #[cfg(target_os = "macos")]
