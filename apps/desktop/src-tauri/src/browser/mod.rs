@@ -114,7 +114,10 @@ impl Browser {
         webview
             .set_size(LogicalSize::new(frame.width, frame.height))
             .map_err(tauri_error)?;
-        webview.set_zoom(zoom).map_err(tauri_error)?;
+        let fixed = layout.emulation.size.is_some();
+        webview
+            .with_webview(move |platform| native::set_scale(platform.inner(), zoom, fixed))
+            .map_err(tauri_error)?;
         self.emit(json!({
             "type": "layout",
             "id": id,
@@ -125,9 +128,6 @@ impl Browser {
         Ok(layout)
     }
 
-    /// 위임이 알린 이동 시작·실패를 그 탭의 메시지로 보낸다. 탭 웹뷰가 아닌 웹뷰의 알림과 실패가 아닌 취소는 버린다.
-    fn nav_signal(&self, ptr: usize, signal: native::NavSignal) {
-        let Some(label) = self.0.natives.lock().unwrap().get(&ptr).cloned() else {
     /// 사용자가 누른 탭 웹뷰를 화면에 알린다(탭 초점이 따라오게).
     fn pressed(&self, ptr: usize) {
         let label = self.0.natives.lock().unwrap().get(&ptr).cloned();
@@ -136,6 +136,9 @@ impl Browser {
         }
     }
 
+    /// 위임이 알린 이동 시작·실패를 그 탭의 메시지로 보낸다. 탭 웹뷰가 아닌 웹뷰의 알림과 실패가 아닌 취소는 버린다.
+    fn nav_signal(&self, ptr: usize, signal: native::NavSignal) {
+        let Some(label) = self.0.natives.lock().unwrap().get(&ptr).cloned() else {
             return;
         };
         let Some(id) = id_of(&label) else { return };
@@ -260,10 +263,10 @@ async fn browser_open<R: Runtime>(
     // 위임 메서드 덧붙이기는 탭 웹뷰를 만들기 전이어야 그 웹뷰가 알림을 받는다. 위임 클래스는 메인 웹뷰의 위임에서 얻는다.
     if let Some(main) = app.get_webview("main") {
         let hook_browser = browser.inner().clone();
+        let press_browser = browser.inner().clone();
         let (tx, rx) = oneshot::channel();
         main.with_webview(move |platform| {
             layer::install(platform.inner(), move |ptr| press_browser.pressed(ptr));
-        let press_browser = browser.inner().clone();
             native::hook_navigation(platform.inner(), move || {
                 Box::new(move |ptr: usize, signal: native::NavSignal| {
                     hook_browser.nav_signal(ptr, signal)

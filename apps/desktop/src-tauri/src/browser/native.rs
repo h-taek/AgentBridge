@@ -131,8 +131,38 @@ mod imp {
         }
     }
 
+    /// 페이지를 `scale`배로 보인다. `fixed`(뷰포트 크기를 고정함)면 배치를 끝낸 페이지를 통째로 줄인다(`_setViewScale:`).
+    /// `pageZoom`은 줄인 글자를 9px에서 멈춰 상자만 작아지므로 글자가 넘치고 줄바꿈이 달라진다. WebKit의 비공개 설정이라 없으면
+    /// `pageZoom`으로 한다.
+    pub fn set_scale(ptr: *mut c_void, scale: f64, fixed: bool) {
+        unsafe {
+            let wv = view(ptr);
+            let known: bool = msg_send![wv, respondsToSelector: sel!(_setViewScale:)];
+            let (whole, page) = if fixed && known {
+                (scale, 1.0)
+            } else {
+                (1.0, scale)
+            };
+            if known {
+                let _: () = msg_send![wv, _setViewScale: whole];
+            }
+            let _: () = msg_send![wv, setPageZoom: page];
+        }
+    }
+
+    /// 페이지의 CSS 1px이 웹뷰에서 차지하는 크기(`set_scale`이 건 배율).
     pub fn page_zoom(ptr: *mut c_void) -> f64 {
-        unsafe { msg_send![view(ptr), pageZoom] }
+        unsafe {
+            let wv = view(ptr);
+            let page: f64 = msg_send![wv, pageZoom];
+            let known: bool = msg_send![wv, respondsToSelector: sel!(_viewScale)];
+            let whole: f64 = if known {
+                msg_send![wv, _viewScale]
+            } else {
+                1.0
+            };
+            page * whole
+        }
     }
 
     /// `dir` < 0이면 뒤로, > 0이면 앞으로.
@@ -388,6 +418,8 @@ mod imp {
         PageState::default()
     }
 
+    pub fn set_scale(_ptr: *mut c_void, _scale: f64, _fixed: bool) {}
+
     pub fn page_zoom(_ptr: *mut c_void) -> f64 {
         1.0
     }
@@ -408,7 +440,7 @@ pub use imp::hook_navigation;
 
 pub use imp::{
     allow_magnification, draw_while_covered, go, page_zoom, read_state, round_bottom_corners,
-    snapshot,
+    set_scale, snapshot,
 };
 
 #[cfg(target_os = "macos")]

@@ -11,7 +11,7 @@ afterEach(() => overlayState.menu()?.resolve(null));
 it('checks the current preset or appends the current custom size', async () => {
   const dispose = render(() => <MoreMenu tabId="menu-test" />, document.body);
   const button = document.querySelector<HTMLButtonElement>('.vp-more')!;
-  await setViewport('menu-test', { kind: 'size', width: 375, height: 812, mobile: true });
+  await setViewport('menu-test', { kind: 'size', width: 390, height: 844, mobile: true });
   button.click();
   expect(overlayState.menu()!.items.filter((i) => 'checked' in i && i.checked).map((i) => 'id' in i && i.id)).toEqual(['mobile']);
   // 비율 안의 px 크기를 고르면 그 크기가 된다.

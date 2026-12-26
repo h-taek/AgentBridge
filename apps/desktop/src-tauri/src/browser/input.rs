@@ -247,7 +247,7 @@ mod mac {
             }
             let number: isize = msg_send![window, windowNumber];
             let bounds: NSRect = msg_send![view, bounds];
-            let zoom: f64 = msg_send![view, pageZoom];
+            let zoom = super::super::native::page_zoom(ptr);
             let flipped: bool = msg_send![view, isFlipped];
             let window_point = |x: f64, y: f64| -> NSPoint {
                 let (x, y) = point(x, y, zoom, bounds.size.height, (0.0, 0.0), flipped);
