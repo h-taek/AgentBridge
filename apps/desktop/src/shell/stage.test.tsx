@@ -211,3 +211,35 @@ describe('side by side cards', () => {
     dispose();
   });
 });
+
+describe('drop beside a group', () => {
+  // 잡는 결함: 칸의 왼쪽 · 위쪽 끝에 놓으면 새 칸이 생기지 않고 그 칸의 탭으로 들어가거나, 오른쪽 · 아래쪽에 생긴다.
+  // 기대값 출처: spec/02 6.1절(칸의 네 쪽 30%).
+  it.each([
+    { x: 10, y: 50, dir: 'row' },
+    { x: 50, y: 10, dir: 'column' },
+  ])('puts the new group first at ($x, $y)', async ({ x, y, dir }) => {
+    vi.resetModules();
+    const store = await import('../state/store');
+    const { render } = await import('solid-js/web');
+    const { Stage, fileDropTarget } = await import('./Stage');
+    const root = document.createElement('div');
+    document.body.appendChild(root);
+    const dispose = render(() => <Stage />, root);
+    store.openWorkspace('/ws/a');
+    for (const id of ['x', 'y']) store.openTab('/ws/a', { id, kind: 'none', title: id, data: {} });
+    await flush();
+    root.querySelector('.group .views')!.getBoundingClientRect = () => new DOMRect(0, 0, 100, 100);
+    root.querySelector('.group .tabbar')!.getBoundingClientRect = () => new DOMRect(0, -20, 100, 10);
+    const old = store.state.workspaces[0].focusGroupId;
+
+    const t = fileDropTarget(x, y)!;
+    store.dropTab('y', t.gid, t.zone);
+
+    const w = store.state.workspaces[0];
+    const added = w.focusGroupId;
+    expect(w.groups[added].tabs.map((tab) => tab.id)).toEqual(['y']);
+    expect(w.layout).toEqual({ dir, children: [{ group: added }, { group: old }], sizes: [0.5, 0.5] });
+    dispose();
+  });
+});

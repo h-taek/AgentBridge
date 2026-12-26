@@ -14,6 +14,7 @@ import { t } from '../i18n';
 import { AppError } from '../invoke';
 import { confirm, toast } from '../overlays';
 import { fsCopy } from '../panels/files/api';
+import type { Zone } from '../state/actions';
 import { openFileTab, openFileTabIn, openWorkspace, state } from '../state/store';
 import { live, type LiveTab } from '../tabs/session/live';
 import { zoom } from '../ui/zoomLevel';
@@ -38,7 +39,7 @@ interface Drag {
 
 type Decision =
   | { kind: 'insert'; tab: LiveTab }
-  | { kind: 'open'; gid: string; zone: 'center' | 'right' | 'down' }
+  | { kind: 'open'; gid: string; zone: Zone }
   | { kind: 'copy'; dir: string }
   | { kind: 'move'; dir: string }
   | null;

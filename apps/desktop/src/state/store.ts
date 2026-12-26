@@ -71,7 +71,7 @@ export const moveTab = (tabId: string, groupId: string, index: number) => apply(
 export const splitGroup = (groupId: string, dir: 'row' | 'column', tabId?: string) =>
   apply((s) => A.splitGroup(s, groupId, dir, tabId));
 export const focusGroup = (path: string, groupId: string) => apply((s) => A.focusGroup(s, path, groupId));
-export const dropTab = (tabId: string, groupId: string, zone: 'center' | 'right' | 'down') =>
+export const dropTab = (tabId: string, groupId: string, zone: A.Zone) =>
   apply((s) => A.dropTab(s, tabId, groupId, zone));
 export const resizeLayout = (path: string, at: number[], sizes: number[]) => apply((s) => A.resizeLayout(s, path, at, sizes));
 export const setCenter = (center: Center) => apply((s) => A.setCenter(s, center));
@@ -122,7 +122,7 @@ export function startSession(workspacePath: string, pending: PendingSession): st
 }
 export const openFileTab = (path: string, opts?: { line?: number; beside?: boolean }) =>
   apply((s) => A.openFileTab(s, path, opts));
-export const openFileTabIn = (path: string, groupId: string, zone: 'center' | 'right' | 'down') =>
+export const openFileTabIn = (path: string, groupId: string, zone: A.Zone) =>
   apply((s) => A.openFileTabIn(s, path, groupId, zone));
 export const renameFileTabs = (from: string, to: string) => apply((s) => A.renameFileTabs(s, from, to));
 export const openDiffTab = (src: DiffSource, opts?: { beside?: boolean }) => apply((s) => A.openDiffTab(s, src, opts));

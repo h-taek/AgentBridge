@@ -12,7 +12,7 @@ import { deviceOf, pathOf, type Device } from '../core/ref';
 import { Dynamic } from 'solid-js/web';
 import { t } from '../i18n';
 import { openMenu } from '../overlays';
-import { equalSizes, findTab, findWorkspace, sessionIdOf, visibleWorkspaces, pendingSplitShown } from '../state/actions';
+import { equalSizes, findTab, findWorkspace, sessionIdOf, visibleWorkspaces, pendingSplitShown, type Zone } from '../state/actions';
 import type { Harness } from '@ergane/ui/protocol';
 import type { Layout, Tab } from '../state/model';
 import { dropTab, focusGroup, focusTab, moveTab, startSession, resizeLayout, removeFromSplit, setSplitSize, splitGroup, state, closeSplit, focusWorkspace } from '../state/store';
@@ -26,7 +26,6 @@ import { pickWorkspaceFolder, requestCloseTabs } from './actions';
 import { dragWithPointer } from './drag';
 import { ownerOf } from '../tabs/browser/agent/owners';
 
-type Zone = 'center' | 'right' | 'down';
 
 /** 탭을 끄는 동안에는 몸체 층이 포인터를 받지 않는다(몸체 속 iframe·터미널이 움직임을 삼키지 않게). */
 const [dragging, setDragging] = createSignal(false);
@@ -50,8 +49,12 @@ function stripIndexAt(strip: HTMLElement, x: number): number {
 
 function zoneAt(el: HTMLElement, x: number, y: number): Zone {
   const r = el.getBoundingClientRect();
-  if (x > r.left + r.width * 0.7) return 'right';
-  if (y > r.top + r.height * 0.7) return 'down';
+  const across = (x - r.left) / r.width;
+  const down = (y - r.top) / r.height;
+  if (across < 0.3) return 'left';
+  if (across > 0.7) return 'right';
+  if (down < 0.3) return 'up';
+  if (down > 0.7) return 'down';
   return 'center';
 }
 
@@ -305,10 +308,11 @@ function Bodies(props: { visible: string[] }) {
     const h = dropHint();
     const r = h ? rects().get(h.gid) : undefined;
     if (!h || !r) return undefined;
-    const w = h.zone === 'right' ? r.width / 2 : r.width;
-    const top = h.zone === 'down' ? r.top + r.height / 2 : r.top;
-    const height = h.zone === 'down' ? r.height / 2 : r.height;
-    return { left: `${r.left + r.width - w}px`, top: `${top}px`, width: `${w}px`, height: `${height}px` };
+    const w = h.zone === 'left' || h.zone === 'right' ? r.width / 2 : r.width;
+    const height = h.zone === 'up' || h.zone === 'down' ? r.height / 2 : r.height;
+    const left = h.zone === 'right' ? r.left + w : r.left;
+    const top = h.zone === 'down' ? r.top + height : r.top;
+    return { left: `${left}px`, top: `${top}px`, width: `${w}px`, height: `${height}px` };
   };
   return (
     <div ref={el} class="bodies" classList={{ dragging: dragging() }}>

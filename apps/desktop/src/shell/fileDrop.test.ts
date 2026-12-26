@@ -1,8 +1,9 @@
 // 파일 끌어 놓기 판정(spec/02 6.3절 '파일 끌어 놓기'). 칸 판정(Stage)과 상태 · 세션 탭은 가짜다.
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type { Zone } from '../state/actions';
 
 const m = vi.hoisted(() => ({
-  target: null as null | { gid: string; zone: 'center' | 'right' | 'down' },
+  target: null as null | { gid: string; zone: Zone },
   hints: [] as unknown[],
   opened: [] as string[],
   workspaces: [] as string[],

@@ -87,22 +87,26 @@ function withoutGroup(layout: Layout, groupId: string): Layout | null {
   return { dir: layout.dir, children, sizes };
 }
 
-/** groupId 칸 옆(dir 방향 뒤쪽)에 새 그룹 칸을 둔다. 같은 방향으로 나뉜 줄 안이면 그 줄에 끼워 넣는다. */
-function withGroupBeside(layout: Layout, groupId: string, newGroupId: string, dir: 'row' | 'column'): Layout {
+/** 칸에서 놓을 자리. */
+export type Zone = 'center' | 'left' | 'right' | 'up' | 'down';
+
+/** groupId 칸 옆(dir 방향 뒤쪽, before면 앞쪽)에 새 그룹 칸을 둔다. 같은 방향으로 나뉜 줄 안이면 그 줄에 끼워 넣는다. */
+function withGroupBeside(layout: Layout, groupId: string, newGroupId: string, dir: 'row' | 'column', before: boolean): Layout {
   if ('group' in layout) {
     if (layout.group !== groupId) return layout;
-    return { dir, children: [layout, { group: newGroupId }], sizes: [0.5, 0.5] };
+    const added = { group: newGroupId };
+    return { dir, children: before ? [added, layout] : [layout, added], sizes: [0.5, 0.5] };
   }
   const i = layout.children.findIndex((c) => 'group' in c && c.group === groupId);
   if (i >= 0 && layout.dir === dir) {
     const half = layout.sizes[i] / 2;
     const children = [...layout.children];
     const sizes = [...layout.sizes];
-    children.splice(i + 1, 0, { group: newGroupId });
+    children.splice(before ? i : i + 1, 0, { group: newGroupId });
     sizes.splice(i, 1, half, half);
     return { dir, children, sizes };
   }
-  return { ...layout, children: layout.children.map((c) => withGroupBeside(c, groupId, newGroupId, dir)) };
+  return { ...layout, children: layout.children.map((c) => withGroupBeside(c, groupId, newGroupId, dir, before)) };
 }
 
 function emptyGroup(): Group {
@@ -564,7 +568,7 @@ export function moveTab(s: AppState, tabId: string, groupId: string, index: numb
  * 그룹을 나눈다(dir 'row' 오른쪽, 'column' 아래쪽). tabId(없으면 그 그룹의 고른 탭)를 새 그룹으로 옮긴다.
  * 그룹에 그 탭 하나뿐이면 옮기지 않고 빈 새 그룹을 둔다(세션 탭은 세션당 하나라 복제하지 않는다).
  */
-export function splitGroup(s: AppState, groupId: string, dir: 'row' | 'column', tabId?: string): AppState {
+export function splitGroup(s: AppState, groupId: string, dir: 'row' | 'column', tabId?: string, before = false): AppState {
   const w0 = s.workspaces.find((w) => groupId in w.groups);
   if (!w0) return s;
   const n = draft(s);
@@ -572,7 +576,7 @@ export function splitGroup(s: AppState, groupId: string, dir: 'row' | 'column', 
   const from = w.groups[groupId];
   const g = emptyGroup();
   w.groups[g.id] = g;
-  w.layout = withGroupBeside(w.layout, groupId, g.id, dir);
+  w.layout = withGroupBeside(w.layout, groupId, g.id, dir, before);
   const moving = tabId ?? from.activeTabId;
   const index = from.tabs.findIndex((t) => t.id === moving);
   if (index >= 0 && from.tabs.length > 1) {
@@ -596,16 +600,16 @@ export function focusGroup(s: AppState, path: string, groupId: string): AppState
 }
 
 /**
- * 탭 끌어 놓기. 'center'는 그 그룹 끝으로, 'right'·'down'은 그 그룹 오른쪽·아래에 새 그룹을 두고 그리로 옮긴다.
+ * 탭 끌어 놓기. 'center'는 그 그룹 끝으로, 나머지는 그 그룹의 그쪽에 새 그룹을 두고 그리로 옮긴다.
  * 다른 워크스페이스의 그룹에는 놓지 않는다.
  */
-export function dropTab(s: AppState, tabId: string, groupId: string, zone: 'center' | 'right' | 'down'): AppState {
+export function dropTab(s: AppState, tabId: string, groupId: string, zone: Zone): AppState {
   const place = findTab(s, tabId);
   const w = s.workspaces.find((x) => groupId in x.groups);
   if (!place || !w || w.path !== place.path) return s;
   if (zone === 'center') return place.groupId === groupId ? focusTab(s, tabId) : moveTab(s, tabId, groupId, w.groups[groupId].tabs.length);
   if (place.groupId === groupId && w.groups[groupId].tabs.length === 1) return s;
-  const split = splitGroup(s, groupId, zone === 'right' ? 'row' : 'column', '');
+  const split = splitGroup(s, groupId, zone === 'left' || zone === 'right' ? 'row' : 'column', '', zone === 'left' || zone === 'up');
   return moveTab(split, tabId, findWorkspace(split, w.path)!.focusGroupId, 0);
 }
 
@@ -788,7 +792,7 @@ export function openFileTab(s: AppState, filePath: string, opts: { line?: number
  * 끌어 놓은 파일을 그 칸(`groupId`)에 편집기 탭으로 연다. `zone`이 가장자리면 탭 끌기처럼 그쪽으로 칸을 나눠 연다(spec/02 6.3절
  * 파일 끌어 놓기). VS Code처럼 다른 칸에 같은 파일이 열려 있어도 놓은 칸에 연다.
  */
-export function openFileTabIn(s: AppState, filePath: string, groupId: string, zone: 'center' | 'right' | 'down'): AppState {
+export function openFileTabIn(s: AppState, filePath: string, groupId: string, zone: Zone): AppState {
   const w = s.workspaces.find((x) => groupId in x.groups);
   if (!w) return s;
   const same = w.groups[groupId].tabs.find((t) => t.kind === 'editor' && (t.data as { path?: string }).path === filePath);
