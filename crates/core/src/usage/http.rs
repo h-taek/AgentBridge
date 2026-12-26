@@ -27,6 +27,7 @@ pub fn http_client() -> Result<Client, CoreError> {
         })
 }
 
+// 헤더는 각 CLI가 실제로 보내는 것에 맞춘 고정값이다. 발행 전에 `scripts/compare-usage-requests.mjs`로 CLI와 견준다.
 pub(super) fn request(
     client: &Client,
     cli: Harness,
@@ -37,13 +38,11 @@ pub(super) fn request(
         Harness::Claude => client
             .get("https://api.anthropic.com/api/oauth/usage")
             .header("anthropic-beta", "oauth-2025-04-20")
-            .header(USER_AGENT, "claude-code/2.1.0"),
+            .header(USER_AGENT, "claude-cli/2.1.358 (external, sdk-cli)"),
         Harness::Codex => {
             let req = client
                 .get("https://chatgpt.com/backend-api/wham/usage")
-                .header(USER_AGENT, "codex-cli")
-                .header("OpenAI-Beta", "codex-1")
-                .header("originator", "Codex Desktop");
+                .header(USER_AGENT, "codex-tui/0.180.0 (Mac OS 27.2.1; arm64)");
             if let Some(account) = &ticket.account_id {
                 req.header("ChatGPT-Account-Id", account)
             } else {
@@ -60,7 +59,12 @@ pub(super) fn request(
                     "{}/v1internal:retrieveUserQuotaSummary",
                     base.trim_end_matches('/')
                 ))
-                .header(USER_AGENT, "antigravity/cli/1.4.0")
+                .header(
+                    USER_AGENT,
+                    "antigravity/cli/1.6.4 (aidev_client; os_type=darwin; arch=arm64; cl=1051926885; auth_method=consumer)",
+                )
+                // 이 헤더가 없으면 서버가 때에 따라 한도 대신 모델마다 100%인 목록을 준다(research/06).
+                .header("X-Aicode-Account-Track", "consumer")
                 .header("Content-Type", "application/json")
                 .body("{}")
         }
@@ -332,7 +336,7 @@ mod tests {
             agy.url().as_str(),
             "https://example.test/v1internal:retrieveUserQuotaSummary"
         );
-        assert_eq!(agy.headers()["user-agent"], "antigravity/cli/1.4.0");
+        assert_eq!(agy.headers()["x-aicode-account-track"], "consumer");
         assert_eq!(
             agy.body().and_then(reqwest::Body::as_bytes),
             Some(b"{}".as_slice())
