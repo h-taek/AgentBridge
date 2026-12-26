@@ -43,4 +43,27 @@ describe('createLayout', () => {
     expect([...layout.at.slice(0, 6)]).toEqual([0, 0, 40, 0, 0, 900]);
     expect(Math.hypot(layout.at[6] - 0, layout.at[7] - 900)).toBeLessThan(200);
   });
+
+  // 잡는 결함: 점을 끌면 이어지지 않은 곳까지 흘러가거나, 이웃이 따라오지 않거나, 놓은 뒤에도 끝나지 않아 계속 계산한다.
+  it('drags a file with its neighbor only, and comes to rest where it was after letting go', () => {
+    // 0-1과 2-3이 따로 이어져 있다.
+    const layout = createLayout({ folders: Int32Array.from([0, 0, 1, 1]), links: Int32Array.from([0, 1, 2, 3]) });
+    while (layout.step());
+    const home = layout.at.slice();
+    const moved = (i: number) => Math.hypot(layout.at[i * 2] - home[i * 2], layout.at[i * 2 + 1] - home[i * 2 + 1]);
+    const [x, y] = [home[0] - 400, home[1]];
+    for (let n = 0; n < 120; n++) {
+      layout.hold(0, x, y);
+      layout.step();
+    }
+    expect([layout.at[0], layout.at[1]]).toEqual([Math.fround(x), Math.fround(y)]);
+    expect(moved(1)).toBeGreaterThan(200);
+    expect(Math.max(moved(2), moved(3))).toBeLessThan(moved(1) / 4);
+    layout.release();
+    let left = 2000;
+    while (layout.step() && --left);
+    expect(left).toBeGreaterThan(0);
+    // 끈 거리(400)의 4분의 1 안으로 돌아온다.
+    expect(Math.max(...[0, 1, 2, 3].map(moved))).toBeLessThan(100);
+  });
 });

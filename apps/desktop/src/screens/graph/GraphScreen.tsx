@@ -10,21 +10,20 @@ import { toast } from '../../overlays';
 import { treeFor } from '../../panels/files/controller';
 import { takeFileClicks } from '../../panels/files/pick';
 import { isNoFolder, workspaceName } from '../../shell/scratchpad';
-import { closeScreen, errorText, openFileTab, state } from '../../state/store';
+import { closeScreen, errorText, openFileTab, setRightPanel, state } from '../../state/store';
 import { Icon } from '../../ui/icons';
 import { folderOf } from './style';
 import { GraphScene, type Target } from './scene';
 import type { LayoutInput } from './layout';
-import type { LayoutOutput } from './worker';
+import type { LayoutOutput, LayoutRequest } from './worker';
 import './graph.css';
 
-/** 워크스페이스마다 보던 것. 화면을 닫았다 열면 이대로 연다. */
+/** 보던 것. 색인이 바뀌어 다시 그려도 이대로 둔다. */
 interface Seen {
   positions: Map<string, [number, number]>;
   selected: { path: string; fn: number | null } | null;
   view: ReturnType<GraphScene['view']>;
 }
-const seen = new Map<string, Seen>();
 
 const SEARCH_WAIT_MS = 150;
 
@@ -42,6 +41,8 @@ export function GraphScreen() {
   let canvas!: HTMLCanvasElement;
   let scene!: GraphScene;
   let worker: Worker | null = null;
+  /** 첫 배치가 끝났다. 그 전에 색인이 바뀌면 덜 퍼진 자리를 남기지 않고 처음부터 놓는다. */
+  let settled = false;
   let shown: GraphOverviewResult | null = null;
   /** 요청마다 하나씩 는다. 늦게 온 답이 새 답을 덮지 않게 한다. */
   let loads = 0;
@@ -66,18 +67,20 @@ export function GraphScreen() {
     if (seq !== loads) return;
     if (r.state === 'off') return closeScreen();
     setProgress({ state: r.state, done: r.done, total: r.total });
-    if (r.state === 'ready') await show(id, r);
+    if (r.state === 'ready') await show(r);
   }
 
   /** 받은 색인을 그린다. 이미 자리가 있는 파일은 그 자리에 둔다. */
-  async function show(id: string, r: GraphOverviewResult): Promise<void> {
+  async function show(r: GraphOverviewResult): Promise<void> {
     const same = shown && JSON.stringify([shown.files, shown.links]) === JSON.stringify([r.files, r.links]);
     if (!same) {
-      const first = shown === null;
-      const before: Seen | undefined = first ? seen.get(id) : remember();
+      // 화면을 열 때는 늘 처음부터 그린다.
+      const before = shown === null ? null : remember();
       shown = r;
+      // 순번이 바뀌므로 끌던 것은 놓는다.
+      drag = null;
       scene.setData(r);
-      arrange(r, before?.positions);
+      arrange(r, settled ? before?.positions : undefined);
       if (before) {
         // 보던 파일을 다시 펼친 뒤 보던 자리로 돌아간다. 파일이 사라졌으면 선택만 푼다.
         const index = before.selected ? scene.fileIndex(before.selected.path) : undefined;
@@ -97,6 +100,7 @@ export function GraphScreen() {
 
   function arrange(r: GraphOverviewResult, kept?: Seen['positions']): void {
     worker?.terminate();
+    settled = kept !== undefined;
     const folders = new Map<string, number>();
     const input: LayoutInput = {
       folders: Int32Array.from(r.files, (f) => {
@@ -108,12 +112,16 @@ export function GraphScreen() {
       kept: kept?.size ? Float32Array.from(r.files.flatMap((f) => kept.get(f.path) ?? [NaN, NaN])) : undefined,
     };
     // 새 파일의 자리는 워커가 곧 정한다. 있던 파일은 바로 보인다.
-    if (input.kept) scene.setPositions(input.kept.map((v) => (Number.isNaN(v) ? 0 : v)));
+    if (input.kept) scene.setPositions(input.kept.map((v) => (Number.isNaN(v) ? 0 : v)), true);
     worker = new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' });
-    worker.onmessage = (e: MessageEvent<LayoutOutput>) => scene.setPositions(e.data.at);
+    worker.onmessage = (e: MessageEvent<LayoutOutput>) => {
+      settled ||= e.data.done;
+      scene.setPositions(e.data.at);
+    };
     worker.onerror = (e) => fail(new Error(e.message));
-    worker.postMessage(input);
+    tell({ start: input });
   }
+  const tell = (m: LayoutRequest) => worker?.postMessage(m);
 
   const remember = (): Seen => ({ positions: scene.positions(), selected: scene.focused(), view: scene.view() });
 
@@ -147,14 +155,21 @@ export function GraphScreen() {
     setSelected(null);
   }
 
+  /** 선택만 풀고 보던 자리는 그대로 둔다. */
+  function release(): void {
+    picks++;
+    scene.release();
+    setSelected(null);
+  }
+
   const absolute = (path: string) => `${workspace()!.path}/${path}`;
 
   function click(p: Target | null): void {
     if (p?.kind === 'file') {
       void openFile(p.index);
       void treeFor(workspace()!.path).reveal(absolute(scene.filePath(p.index)));
-    } else if (p && scene.focused()?.fn !== p.index) chooseFunction(p.index);
-    else if (scene.focused()) chooseFunction(null);
+    } else if (p) chooseFunction(scene.focused()?.fn === p.index ? null : p.index);
+    else release();
   }
 
   // 더블클릭의 첫 클릭에 그래프가 움직이므로, 무엇을 눌렀는지는 첫 클릭 때 정한다.
@@ -202,6 +217,7 @@ export function GraphScreen() {
     const size = new ResizeObserver(() => scene.resize(box.clientWidth, box.clientHeight));
     size.observe(box);
     scene.resize(box.clientWidth, box.clientHeight);
+    for (const type of ['gesturestart', 'gesturechange', 'gestureend']) canvas.addEventListener(type, onPinch);
 
     // 초점 워크스페이스가 바뀌면 보던 것을 적어 두고 새 워크스페이스를 연다.
     createEffect(
@@ -226,7 +242,6 @@ export function GraphScreen() {
         onCleanup(() => {
           offs.forEach((off) => off());
           void tell('graph.close');
-          if (shown) seen.set(id, remember());
           worker?.terminate();
           worker = null;
           shown = null;
@@ -265,11 +280,14 @@ export function GraphScreen() {
     const k = r.width / canvas.clientWidth || 1;
     return [(e.clientX - r.left) / k, (e.clientY - r.top) / k];
   };
-  let drag: { x: number; y: number; moved: boolean } | null = null;
+  /** `node`는 끌고 있는 점이다. 없으면 화면을 옮긴다. */
+  let drag: { x: number; y: number; moved: boolean; node: number | null } | null = null;
   const onDown = (e: PointerEvent) => {
     if (e.button !== 0) return;
     const [x, y] = spot(e);
-    drag = { x, y, moved: false };
+    // 펼친 화면은 자리에 뜻이 있어 점을 끌지 않는다.
+    const p = scene.focused() ? null : scene.pick(x, y);
+    drag = { x, y, moved: false, node: p?.kind === 'file' ? p.index : null };
     canvas.setPointerCapture(e.pointerId);
   };
   const onMove = (e: PointerEvent) => {
@@ -282,16 +300,25 @@ export function GraphScreen() {
     }
     if (!drag.moved && Math.hypot(x - drag.x, y - drag.y) < 4) return;
     drag.moved = true;
-    scene.setHover(null);
     canvas.style.cursor = 'grabbing';
+    if (drag.node !== null) {
+      const [wx, wy] = scene.hold(drag.node, x, y);
+      return tell({ hold: { index: drag.node, x: wx, y: wy } });
+    }
+    scene.setHover(null);
     scene.pan(x - drag.x, y - drag.y);
     drag.x = x;
     drag.y = y;
   };
+  function letGo(): void {
+    scene.letGo();
+    tell({ release: true });
+  }
   /** 끌고 놓은 것은 클릭이 아니다. */
   let dragged = false;
   const onUp = () => {
     dragged = drag?.moved ?? false;
+    if (dragged && drag!.node !== null) letGo();
     drag = null;
     canvas.style.cursor = '';
   };
@@ -303,11 +330,26 @@ export function GraphScreen() {
   };
   const onDouble = () => {
     if (pressed) openFileTab(absolute(pressed.path), { line: pressed.line });
+    else showWhole();
   };
   const onWheel = (e: WheelEvent) => {
     e.preventDefault();
-    // 두 손가락 벌리기는 ctrl이 붙은 작은 값으로 온다.
-    scene.zoom(Math.exp(-e.deltaY * (e.ctrlKey ? 0.012 : 0.0022)), ...spot(e));
+    if (pinch !== null) return;
+    scene.setHover(null);
+    // 한 줄 단위로 오는 휠은 픽셀로 바꾼다.
+    const unit = e.deltaMode === WheelEvent.DOM_DELTA_LINE ? 16 : 1;
+    // 두 손가락 벌리기를 ctrl이 붙은 작은 값의 휠로 보내는 웹뷰가 있다. ⌘을 누른 휠도 확대 · 축소다.
+    if (e.ctrlKey || e.metaKey) scene.zoom(Math.exp(-e.deltaY * unit * (e.ctrlKey ? 0.012 : 0.0022)), ...spot(e));
+    else scene.pan(-e.deltaX * unit, -e.deltaY * unit);
+  };
+  /** WebKit은 두 손가락 벌리기를 따로 알린다. 도는 동안의 마지막 배율이다. */
+  let pinch: number | null = null;
+  const onPinch = (e: Event) => {
+    e.preventDefault();
+    const { scale } = e as Event & { scale: number };
+    if (e.type === 'gesturestart') scene.setHover(null);
+    else if (pinch) scene.zoom(scale / pinch, ...spot(e as MouseEvent));
+    pinch = e.type === 'gestureend' ? null : scale;
   };
 
   const empty = () => !workspace() || (progress()?.state === 'ready' && progress()!.total === 0);
@@ -327,21 +369,7 @@ export function GraphScreen() {
         onDblClick={onDouble}
         on:wheel={{ handleEvent: onWheel, passive: false }}
       />
-      <button type="button" class="graph-x" title={t('graph.close')} aria-label={t('graph.close')} data-probe="graph.close" onClick={() => closeScreen()}>
-        <Icon name="x" size={16} />
-      </button>
-      <div class="graph-head" data-probe="graph.head">
-        <div class="graph-title">
-          <h2>{workspace() ? workspaceName(workspace()!.title, workspace()!.path) : t('graph.title')}</h2>
-          <Show when={selected()}>
-            {(s) => (
-              <div class="graph-path" data-probe="graph.path">
-                {s().path}
-                {s().fn ? ` › ${s().fn}` : ''}
-              </div>
-            )}
-          </Show>
-        </div>
+      <div class="graph-tools">
         <Show when={ready()}>
           <Show
             when={searching()}
@@ -379,6 +407,27 @@ export function GraphScreen() {
             <Icon name="fit" size={16} />
           </button>
         </Show>
+        <button type="button" class="graph-ib" title={t('graph.close')} aria-label={t('graph.close')} data-probe="graph.close" onClick={() => closeScreen()}>
+          <Icon name="x" size={16} />
+        </button>
+        <Show when={!state.rightPanel.open}>
+          <button type="button" class="graph-ib" title={t('shell.tabbar.openRight')} aria-label={t('shell.tabbar.openRight')} data-probe="graph.openRight" onClick={() => setRightPanel({ open: true })}>
+            <Icon name="panel-r" size={16} />
+          </button>
+        </Show>
+      </div>
+      <div class="graph-head" data-probe="graph.head">
+        <div class="graph-title">
+          <h2>{workspace() ? workspaceName(workspace()!.title, workspace()!.path) : t('graph.title')}</h2>
+          <Show when={selected()}>
+            {(s) => (
+              <div class="graph-path" data-probe="graph.path">
+                {s().path}
+                {s().fn ? ` › ${s().fn}` : ''}
+              </div>
+            )}
+          </Show>
+        </div>
       </div>
       <Show when={progress()?.state === 'indexing'}>
         <div class="graph-note" role="status" data-probe="graph.indexing">

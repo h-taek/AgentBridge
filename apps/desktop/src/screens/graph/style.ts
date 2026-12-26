@@ -37,11 +37,11 @@ export const PALETTES: Record<GraphStyle, Palette> = {
     dot: (level) => ({ fill: GRAYS[level] }),
   },
   constellations: {
-    edge: { color: '#afaaca', alpha: 0.34, faint: 0.05, width: 0.8 },
-    call: '#b9b4d6',
-    text: '#e4e1f3',
-    faint: { fill: BASE, ring: { color: '#45425a', alpha: 1, width: 1.3 } },
-    dot: (level) => ({ fill: BASE, ring: { color: level === 0 ? '#8d86b5' : '#ffffff', alpha: 1, width: 1.3 } }),
+    edge: { color: '#a5adc0', alpha: 0.34, faint: 0.05, width: 0.8 },
+    call: '#b0b8cb',
+    text: '#e2e5ec',
+    faint: { fill: BASE, ring: { color: '#3e4453', alpha: 1, width: 1.3 } },
+    dot: (level) => ({ fill: BASE, ring: { color: level === 0 ? '#7e889f' : '#ffffff', alpha: 1, width: 1.3 } }),
   },
   deepSpace: {
     edge: { color: '#6fa3c7', alpha: 0.34, faint: 0.05, width: 0.7 },

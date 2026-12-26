@@ -16,9 +16,26 @@ const REPULSION = 42;
 /** 이 비율보다 멀면 묶음 하나로 센다. */
 const THETA = 0.9;
 const TICKS = 300;
+/** 점을 끄는 동안의 세기와, 놓은 뒤 한 번에 식는 비율. 이보다 식으면 멈춘다. */
+const DRAG_HEAT = 0.3;
+const COOLING = 0.023;
+const COLD = 0.002;
+/** 끌기 전의 자리로 당기는 세기. 없으면 끌지 않은 곳까지 흘러간다. */
+const HOMING = 0.1;
 
-/** 배치를 조금씩 나아가게 하는 계산. `step`은 남은 일이 있으면 참이다. 자리는 `at`(x, y 번갈아)에 있다. */
-export function createLayout(input: LayoutInput): { at: Float32Array; step(): boolean } {
+export interface Layout {
+  /** 파일의 x, y를 번갈아 담은 것. */
+  at: Float32Array;
+  /** 한 번 나아간다. 남은 일이 있으면 참이다. */
+  step(): boolean;
+  /** 파일 하나를 그 자리에 붙든다. 이어진 파일이 끌려온다. */
+  hold(index: number, x: number, y: number): void;
+  /** 붙든 것을 놓는다. 서서히 멈춘다. */
+  release(): void;
+}
+
+/** 배치를 조금씩 나아가게 하는 계산. */
+export function createLayout(input: LayoutInput): Layout {
   const n = input.folders.length;
   const { folders, links, kept } = input;
   const at = new Float32Array(n * 2);
@@ -63,7 +80,7 @@ export function createLayout(input: LayoutInput): { at: Float32Array; step(): bo
       at[i * 2 + 1] = at[by * 2 + 1] + SPACING * Math.sin(i);
     }
   }
-  const moving = linked.filter((i) => !fixed[i]);
+  let moving = linked.filter((i) => !fixed[i]);
   const total = kept && moving.length < linked.length ? TICKS / 3 : TICKS;
 
   const sumX = new Map<number, number>();
@@ -71,12 +88,20 @@ export function createLayout(input: LayoutInput): { at: Float32Array; step(): bo
   const count = new Map<number, number>();
   for (const i of linked) count.set(folders[i], (count.get(folders[i]) ?? 0) + 1);
 
-  function tick(alpha: number): void {
+  /** 끌기 전의 자리와 거기서 받던 힘. 그 힘만큼 빼서, 끌지 않은 곳은 제자리에 머물고 놓으면 그 자리로 돌아간다. */
+  let home = at;
+  let rest: Float32Array | null = null;
+
+  /** 처음 배치는 곧 갈 자리를 보고 당겨 빨리 자리를 잡는다. 끌 때는 지금 자리만 본다. 그래야 `rest`를 뺀 힘이 제자리에서 0이다. */
+  let ahead = 1;
+
+  /** 힘을 속도에 더한다. */
+  function push(alpha: number): void {
     for (let k = 0; k < links.length; k += 2) {
       const a = links[k];
       const b = links[k + 1];
-      const dx = at[b * 2] + v[b * 2] - at[a * 2] - v[a * 2] || 1e-3;
-      const dy = at[b * 2 + 1] + v[b * 2 + 1] - at[a * 2 + 1] - v[a * 2 + 1] || 1e-3;
+      const dx = at[b * 2] - at[a * 2] + (v[b * 2] - v[a * 2]) * ahead || 1e-3;
+      const dy = at[b * 2 + 1] - at[a * 2 + 1] + (v[b * 2 + 1] - v[a * 2 + 1]) * ahead || 1e-3;
       const d = Math.hypot(dx, dy);
       // 여러 파일이 쓰는 파일이 이웃을 한 점으로 끌어모으지 않게, 이어진 것이 적은 쪽이 더 움직인다.
       const pull = ((d - SPACING * 1.8) / d) * alpha * (0.7 / Math.min(degree[a], degree[b]));
@@ -100,6 +125,14 @@ export function createLayout(input: LayoutInput): { at: Float32Array; step(): bo
       v[i * 2] += (sumX.get(f)! / m - at[i * 2]) * 0.08 * alpha - at[i * 2] * 0.02 * alpha;
       v[i * 2 + 1] += (sumY.get(f)! / m - at[i * 2 + 1]) * 0.08 * alpha - at[i * 2 + 1] * 0.02 * alpha;
       repel(tree, at, v, i, REPULSION * alpha);
+    }
+  }
+
+  function tick(alpha: number): void {
+    push(alpha);
+    if (rest) for (const i of moving) {
+      v[i * 2] -= (rest[i * 2] + (at[i * 2] - home[i * 2]) * HOMING) * alpha;
+      v[i * 2 + 1] -= (rest[i * 2 + 1] + (at[i * 2 + 1] - home[i * 2 + 1]) * HOMING) * alpha;
     }
     for (const i of moving) {
       v[i * 2] *= 0.6;
@@ -130,15 +163,51 @@ export function createLayout(input: LayoutInput): { at: Float32Array; step(): bo
   }
 
   let done = moving.length === 0 ? total : 0;
+  let held: { index: number; x: number; y: number } | null = null;
+  let heat = 0;
+  const pin = () => {
+    if (!held) return;
+    at[held.index * 2] = held.x;
+    at[held.index * 2 + 1] = held.y;
+    v[held.index * 2] = v[held.index * 2 + 1] = 0;
+  };
   ring();
   return {
     at,
     step() {
-      if (done >= total) return false;
-      tick(Math.pow(0.001, done / total));
-      ring();
-      done++;
-      return done < total;
+      if (done < total) {
+        tick(Math.pow(0.001, done / total));
+        ring();
+        done++;
+        pin();
+        return done < total || held !== null;
+      }
+      if (!held && heat < COLD) return false;
+      heat += ((held ? DRAG_HEAT : 0) - heat) * COOLING;
+      tick(heat);
+      pin();
+      if (held || heat >= COLD) return true;
+      heat = 0;
+      v.fill(0);
+      return false;
+    },
+    hold(index, x, y) {
+      held = { index, x, y };
+      if (done < total) return;
+      if (heat === 0) {
+        moving = linked;
+        fixed.fill(0);
+        v.fill(0);
+        ahead = 0;
+        push(1);
+        rest = v.slice();
+        home = at.slice();
+        v.fill(0);
+      }
+      heat = Math.max(heat, DRAG_HEAT);
+    },
+    release() {
+      held = null;
     },
   };
 }
