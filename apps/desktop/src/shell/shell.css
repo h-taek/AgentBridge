@@ -260,7 +260,8 @@
 .row.closed {
   color: var(--dim2);
 }
-.row .rename {
+.row .rename,
+.wh .rename {
   flex: 1;
   min-width: 0;
   height: 22px;

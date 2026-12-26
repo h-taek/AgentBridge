@@ -71,6 +71,30 @@ describe('session list', () => {
     dispose();
   });
 
+  // 잡는 결함: 프로젝트 우클릭의 '이름 바꾸기'가 입력 칸을 열지 않거나, 고친 이름이 그 프로젝트의 제목으로 저장되지 않는다.
+  it('renames a project from its head menu', async () => {
+    vi.resetModules();
+    list = [item(1)];
+    const store = await import('../state/store');
+    const { request } = await import('../core/client');
+    const { render } = await import('solid-js/web');
+    const { LeftPanel } = await import('./LeftPanel');
+    const root = document.createElement('div');
+    document.body.appendChild(root);
+    const dispose = render(() => <LeftPanel />, root);
+    store.openWorkspace('/ws');
+    await flush();
+    await flush();
+    root.querySelector('[data-probe="shell.left.ws-head"]')!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+    await flush();
+    const input = root.querySelector<HTMLInputElement>('[data-probe="shell.left.ws-head"] input.rename')!;
+    input.value = '새 제목';
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    await flush();
+    expect(request).toHaveBeenCalledWith('workspace.rename', { workspaceId: 'id:/ws', title: '새 제목' });
+    dispose();
+  });
+
   // 잡는 결함: 이름을 고치는 줄이 목록 갱신으로 다른 자리로 옮겨 가거나 6개 제한 밖으로 밀려 사라져, 입력과 초점을 잃는다.
   // 세션 둘이 위로 올라오면 앞줄이 빠져 입력 줄이 당겨지고 새 줄이 '더 보기' 아래에 붙는다. 편집이 끝나면 최신 목록이 아니다.
   it('freezes the visible rows while a row is renamed and shows the latest list after', async () => {

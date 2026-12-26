@@ -272,11 +272,11 @@ function Recent() {
               <Show when={renaming()?.id === r.entry.sessionId ? renaming() : null} fallback={<span class="nm">{r.entry.name}</span>}>
                 {(edit) => (
                   <RenameInput
-                    entry={r.entry}
+                    name={r.entry.name}
                     text={edit().text}
                     onText={(text) => setRenaming({ id: r.entry.sessionId, text })}
                     done={() => setRenaming(null)}
-                    workspacePath={r.path}
+                    save={(name) => renameSession(r.entry.sessionId, name, r.path)}
                   />
                 )}
               </Show>
@@ -320,16 +320,25 @@ function WorkspaceSessions(props: { path: string }) {
     );
     if (picked) startSession(props.path, { harness: picked as Harness, prompt: '' });
   };
+  // 제목 고치기: 입력 중인 글. 고치지 않으면 null.
+  const [headText, setHeadText] = createSignal<string | null>(null);
+  const renameProject = async (next: string) => {
+    const workspaceId = listedEntry(state, props.path)?.workspaceId;
+    if (workspaceId) await request('workspace.rename', { workspaceId, title: next });
+  };
   const headMenu = async (anchor: DOMRect) => {
     const picked = await openMenu(
       anchor,
       [
         ...(closed() ? [{ id: 'open', label: t('shell.left.openTab') }, { separator: true as const }] : []),
+        { id: 'rename', label: t('shell.session.rename') },
+        { separator: true as const },
         { id: 'delete', label: t('shell.left.deleteProject') },
       ],
       { probe: 'overlay.rc-ws-head' },
     );
     if (picked === 'open') openWorkspace(props.path);
+    else if (picked === 'rename') setHeadText(title());
     else if (picked === 'delete') await deleteProject(props.path, closed(), items().length);
   };
   // 접힘은 프로젝트마다 창 상태에 남는다('프로젝트' 묶음을 닫았다 열어도, 앱을 다시 열어도). 접었다 다시 펴면 처음 모양
@@ -408,7 +417,9 @@ function WorkspaceSessions(props: { path: string }) {
         <span class="tw" data-probe="shell.left.ws-toggle">
           <Icon name={open() ? 'folder-open' : 'folder'} size={16} />
         </span>
-        <span class="name">{title()}</span>
+        <Show when={headText() !== null} fallback={<span class="name">{title()}</span>}>
+          <RenameInput name={title()} text={headText()!} onText={setHeadText} done={() => setHeadText(null)} save={renameProject} />
+        </Show>
         <span class="sp" />
         <button
           type="button"
@@ -533,11 +544,11 @@ function EntryRow(props: RowProps & { row: Exclude<Row, { type: 'more' }> }) {
       <Show when={editing()} fallback={<span class="nm">{e().name}</span>}>
         {(edit) => (
           <RenameInput
-            entry={e()}
+            name={e().name}
             text={edit().text}
             onText={(text) => props.setRenaming({ id: e().sessionId, text })}
             done={() => props.setRenaming(null)}
-            workspacePath={props.workspacePath}
+            save={(name) => renameSession(e().sessionId, name, props.workspacePath)}
           />
         )}
       </Show>
@@ -564,18 +575,24 @@ function EntryRow(props: RowProps & { row: Exclude<Row, { type: 'more' }> }) {
   );
 }
 
-function RenameInput(props: { entry: SessionEntry; text: string; onText: (t: string) => void; done: () => void; workspacePath: string }) {
+async function renameSession(sessionId: string, title: string, workspacePath: string): Promise<void> {
+  await request('session.rename', { sessionId, title });
+  void refreshSessions(workspacePath);
+}
+
+/** 줄 안에서 이름을 고치는 칸(세션 줄 · 프로젝트 머리). Enter나 칸을 떠날 때 `save`로 저장하고 Esc는 버린다. */
+function RenameInput(props: { name: string; text: string; onText: (t: string) => void; done: () => void; save: (name: string) => Promise<void> }) {
   let input!: HTMLInputElement;
   let finished = false;
   const commit = async () => {
     if (finished) return;
     finished = true;
     const title = input.value.trim();
+    const { name, save } = props;
     props.done();
-    if (!title || title === props.entry.name) return;
+    if (!title || title === name) return;
     try {
-      await request('session.rename', { sessionId: props.entry.sessionId, title });
-      void refreshSessions(props.workspacePath);
+      await save(title);
     } catch (err) {
       void toast({ kind: 'error', message: t('shell.session.renameFailed', [errorText(err)]) });
     }
