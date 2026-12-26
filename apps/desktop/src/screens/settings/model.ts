@@ -71,7 +71,7 @@ export type PageId = 'general' | 'shortcuts' | 'agents' | 'models' | 'context' |
 export type GroupId = 'app' | 'ergane';
 
 export const PAGE_GROUPS: readonly { id: GroupId; pages: readonly PageId[] }[] = [
-  { id: 'app', pages: ['general', 'appearance', 'shortcuts', 'hosts', 'diagnostics', 'license'] },
+  { id: 'app', pages: ['general', 'appearance', 'hosts', 'diagnostics', 'shortcuts', 'license'] },
   { id: 'ergane', pages: ['agents', 'models', 'context', 'codeGraph', 'usage'] },
 ];
 /** 원격 호스트 탭에 보이는 페이지: 그 기기 core의 것만(spec/02 6.12절). */

@@ -216,10 +216,11 @@
   color: var(--dim);
 }
 
+/* 조작 요소(단추 · 입력 칸 · 고르기 · 칩)는 모두 높이 24px 알약이고 토글만 20px다. 고르기와 토글은 ui.css에 있다. */
 .btn {
-  height: 28px;
+  height: 24px;
   padding: 0 12px;
-  border-radius: 7px;
+  border-radius: 999px;
   border: 1px solid var(--line2);
   background: none;
   color: var(--ink);
@@ -238,13 +239,14 @@
 }
 .num-wrap .num {
   width: 72px;
-  height: 30px;
-  padding: 0 10px;
-  border-radius: 7px;
+  height: 24px;
+  padding: 0 12px;
+  border-radius: 999px;
   border: 1px solid var(--line2);
   background: transparent;
   color: var(--fg);
   font: inherit;
+  font-size: 12.5px;
   text-align: right;
 }
 .num-wrap .num:focus {
@@ -264,12 +266,12 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  height: 28px;
-  padding: 0 10px;
-  border-radius: 7px;
+  height: 24px;
+  padding: 0 12px;
+  border-radius: 999px;
   border: 1px solid var(--line2);
   background: rgba(255, 255, 255, 0.04);
-  font-size: 13px;
+  font-size: 12.5px;
   color: var(--fg);
   cursor: grab;
   user-select: none;
@@ -291,9 +293,9 @@
   width: fit-content;
   min-width: 220px;
   max-width: 380px;
-  min-height: 32px;
-  padding: 3px 4px;
-  border-radius: 7px;
+  min-height: 24px;
+  padding: 2px;
+  border-radius: 12px;
   border: 1px solid var(--line2);
 }
 .argin.off {
@@ -303,9 +305,9 @@
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  height: 24px;
+  height: 18px;
   padding: 0 4px 0 8px;
-  border-radius: 5px;
+  border-radius: 999px;
   background: rgba(255, 255, 255, 0.07);
   font: 12.5px ui-monospace, Menlo, monospace;
   color: var(--ink);
@@ -322,11 +324,11 @@
 .argin input {
   flex: 1;
   min-width: 80px;
-  height: 24px;
+  height: 18px;
   border: 0;
   outline: 0;
   background: transparent;
-  padding: 0 6px;
+  padding: 0 10px;
   font: 12.5px ui-monospace, Menlo, monospace;
   color: var(--ink);
 }
@@ -370,6 +372,11 @@
 }
 .mt .empty {
   color: var(--dim2);
+}
+/* 등급 고르기는 글자 길이와 상관없이 폭이 같다. */
+.mt .ui-sel {
+  width: 96px;
+  vertical-align: middle;
 }
 /* 등급 off 모델 앞 구분선. */
 .mt tr.sep td {

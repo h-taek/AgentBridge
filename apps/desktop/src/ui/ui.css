@@ -68,11 +68,12 @@ button.ui-reset,
   color: var(--dim2);
 }
 
+/* 옆의 24px 알약(고르기 · 단추)보다 4px 낮다. 밝게 채운 면은 테두리만 있는 알약보다 커 보여, 같아 보이게 줄인 값이다. */
 .ui-tgl {
   position: relative;
   width: 34px;
   height: 20px;
-  border-radius: 10px;
+  border-radius: 999px;
   background: rgba(255, 255, 255, 0.16);
   cursor: pointer;
   flex-shrink: 0;
@@ -105,12 +106,14 @@ button.ui-reset,
 .ui-sel {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
-  height: 30px;
-  padding: 0 10px 0 12px;
-  border-radius: 7px;
+  justify-content: space-between;
+  gap: 6px;
+  min-width: 72px;
+  height: 24px;
+  padding: 0 8px 0 12px;
+  border-radius: 999px;
   border: 1px solid var(--line2);
-  font-size: 13px;
+  font-size: 12.5px;
   color: var(--fg);
   cursor: pointer;
 }
