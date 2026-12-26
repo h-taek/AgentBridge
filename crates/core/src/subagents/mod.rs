@@ -801,6 +801,11 @@ async fn agent_start(c: CliCtx, args: Vec<String>) -> Result<String, CoreError> 
             repo.display()
         )));
     }
+    // 원본 폴더만 보는 조회라 줄을 서기 전에 한다.
+    let missing = match req.isolate {
+        true => Some(git::list_missing_paths(&repo).await),
+        false => None,
+    };
     let lock = trees_lock(core, &me.ws);
     let _held = lock.lock().await;
     let names = issue_names(core, &me.ws, &repo, req.harnesses.len()).await?;
@@ -822,14 +827,17 @@ async fn agent_start(c: CliCtx, args: Vec<String>) -> Result<String, CoreError> 
                 continue;
             }
             crate::trust::trust_isolated_worktree(core.home(), &tree);
-            match git::list_missing_paths(&repo).await {
-                Ok(missing) => {
+            match &missing {
+                Some(Ok(missing)) => {
                     prompt = format!(
                         "{}\n\n{prompt}",
-                        git::isolation_preamble(&repo, &tree, &missing)
+                        git::isolation_preamble(&repo, &tree, missing)
                     );
                 }
-                Err(e) => tracing::warn!(name, "누락 경로 목록을 못 읽어 안내문을 뺐다: {e}"),
+                Some(Err(e)) => {
+                    tracing::warn!(name, "누락 경로 목록을 못 읽어 안내문을 뺐다: {e}");
+                }
+                None => {}
             }
             cwd = tree.clone();
         }

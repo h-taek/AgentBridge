@@ -68,6 +68,10 @@ harnesses, give them all the same title and do not add the harness to it — the
 harness is shown separately. The title is not what commands take; they take the
 names `agent start` returns.
 
+Exit code 4 means the command stopped waiting while Ergane kept working. The sub
+is probably starting: do not run `agent start` again, look at `agent list` after
+a moment. `agent close`, `agent merge` and `session new` end the same way.
+
 Put the whole instruction in `--prompt` (`agent send` too). Do not write it
 to a file and hand the sub the path. Some models' safety classifiers rank what
 arrives as the prompt above what a file says, and refuse an instruction that

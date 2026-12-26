@@ -10,7 +10,7 @@ use ergane_core::protocol::{
 use ergane_core::{ErrorKind, VERSION};
 
 use crate::client::{self, CallError};
-use crate::limits::limit_for;
+use crate::limits::{check_later, limit_for};
 
 const OUTSIDE: &str = "Ergane: 이 세션은 Ergane 밖에서 열렸다. 낼 맥락이 없다.";
 const NO_CORE: &str = "Ergane core가 떠 있지 않다. Ergane 화면(VS Code·데스크톱)을 연다.";
@@ -85,10 +85,16 @@ pub fn run(args: &[String]) -> i32 {
         .await
     });
     match result {
-        Err(_) => fail(
-            &format!("core가 {}초 안에 답하지 않았다", limit.as_secs()),
-            1,
-        ),
+        Err(_) => {
+            let late = format!("core가 {}초 안에 답하지 않았다", limit.as_secs());
+            match check_later(args) {
+                Some(how) => fail(
+                    &format!("{late}. 하던 일은 core에서 계속된다. 다시 부르지 말고 {how}"),
+                    4,
+                ),
+                None => fail(&late, 1),
+            }
+        }
         Ok(Err(CallError::Connect)) => {
             eprintln!("{NO_CORE}");
             1
