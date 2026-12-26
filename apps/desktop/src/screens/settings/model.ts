@@ -68,12 +68,11 @@ export function skillSummary(items: readonly InstallItem[], harness: Harness): {
 }
 
 export type PageId = 'general' | 'shortcuts' | 'agents' | 'models' | 'context' | 'codeGraph' | 'usage' | 'appearance' | 'license' | 'hosts' | 'diagnostics';
-export type GroupId = 'app' | 'ergane' | 'ui';
+export type GroupId = 'app' | 'ergane';
 
 export const PAGE_GROUPS: readonly { id: GroupId; pages: readonly PageId[] }[] = [
-  { id: 'app', pages: ['general', 'shortcuts', 'hosts', 'diagnostics'] },
+  { id: 'app', pages: ['general', 'appearance', 'shortcuts', 'hosts', 'diagnostics', 'license'] },
   { id: 'ergane', pages: ['agents', 'models', 'context', 'codeGraph', 'usage'] },
-  { id: 'ui', pages: ['appearance', 'license'] },
 ];
 /** 원격 호스트 탭에 보이는 페이지: 그 기기 core의 것만(spec/02 6.12절). */
 export const HOST_PAGES: readonly PageId[] = ['agents', 'models', 'context', 'codeGraph', 'usage'];
@@ -81,7 +80,7 @@ export const HOST_PAGES: readonly PageId[] = ['agents', 'models', 'context', 'co
 /** 페이지마다 검색에 걸리는 문구 키(페이지 이름과 줄 이름). 키는 i18n 전체 키다. */
 const K = (rest: string) => `settings.${rest}`;
 export const PAGE_KEYS: Record<PageId, readonly string[]> = {
-  general: [K('nav.general'), K('row.language'), K('row.restoreWindow'), K('row.confirmClose'), K('row.autoUpdate'), K('row.font'), K('row.shell'), K('row.fontSize'), K('row.lineHeight'), K('row.gpu'), K('section.editor'), K('section.preview')],
+  general: [K('nav.general'), K('row.language'), K('row.restoreWindow'), K('row.confirmClose'), K('row.autoUpdate'), K('row.shell'), K('row.gpu')],
   shortcuts: [K('nav.shortcuts')],
   hosts: [K('nav.hosts')],
   diagnostics: [K('nav.diagnostics'), K('row.version'), K('row.uptime'), K('row.logs'), K('row.webInspector')],
@@ -90,7 +89,7 @@ export const PAGE_KEYS: Record<PageId, readonly string[]> = {
   context: [K('nav.context'), K('row.policy'), K('row.priority'), K('row.fixedHarness'), K('row.refineModel'), K('row.snapshots'), K('row.detail')],
   usage: [K('nav.usage'), K('row.session'), K('row.weekly')],
   codeGraph: [K('nav.codeGraph'), K('row.codeGraph')],
-  appearance: [K('nav.appearance'), K('row.snow'), K('row.transparency'), K('row.glass'), K('row.graphStyle')],
+  appearance: [K('nav.appearance'), K('row.snow'), K('row.transparency'), K('row.glass'), K('row.font'), K('row.fontSize'), K('row.lineHeight'), K('section.editor'), K('section.preview'), K('row.graphStyle')],
   license: [K('nav.license'), K('row.erganeLicense'), K('row.notice')],
 };
 

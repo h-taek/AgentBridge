@@ -5,7 +5,7 @@ import { t } from '../../../i18n';
 import { Row, Section } from '../parts';
 
 /** 명세 6.8절의 묶음: 앱 · 탭. 목록에 없는 명령은 앱 묶음에 든다. */
-const TAB_COMMANDS = new Set(['shell.newTerminal', 'shell.closeTab', 'shell.closeWorkspace', 'shell.splitRight', 'shell.sideBySide']);
+const TAB_COMMANDS = new Set(['shell.newTerminal', 'shell.closeTab', 'shell.closeWorkspace', 'shell.nextWorkspace', 'shell.prevWorkspace', 'shell.splitRight', 'shell.sideBySide']);
 
 function Keys(props: { binding: string }): JSX.Element {
   return <kbd class="keys">{formatKeybinding(props.binding)}</kbd>;

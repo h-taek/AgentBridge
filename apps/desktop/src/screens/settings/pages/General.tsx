@@ -4,23 +4,13 @@ import { setLanguage, t } from '../../../i18n';
 import { toast } from '../../../overlays';
 import { Select, Toggle } from '../../../ui/controls';
 import { isStoreBlocked } from '../../../app_store/api';
-import { TERMINAL_LINE_HEIGHTS, TEXT_LINE_HEIGHTS, type AppSettings } from '../../../app_store/files';
-import { SF_MONO } from '../../../ui/monoFont';
 import { app, messageOf, updateApp } from '../data';
-import { FONT_SIZE_RANGE, shellOptions } from '../model';
+import { shellOptions } from '../model';
 import { Row, Section } from '../parts';
 import { checkUpdate, setAutoUpdate } from '../updates';
-import { RangeInput } from './RangeInput';
+import { save } from './save';
 
 type Lang = 'system' | 'ko' | 'en';
-
-async function save(mutate: Parameters<typeof updateApp>[0]): Promise<void> {
-  try {
-    await updateApp(mutate);
-  } catch (e) {
-    void toast({ kind: 'error', message: t('settings.save.failed', { error: messageOf(e) }) });
-  }
-}
 
 export function General() {
   const langOptions: { value: Lang; label: string }[] = [
@@ -90,17 +80,6 @@ export function General() {
           <Toggle label={t('settings.row.autoUpdate')} checked={app().autoUpdate} disabled={locked()} onChange={(v) => void pickAutoUpdate(v)} />
         </Row>
       </Section>
-      <Section title={t('settings.section.font')}>
-        <Row id="font" name={t('settings.row.font')} desc={t('settings.row.font.desc')} disabled={locked()}>
-          <TextInput
-            probe="settings.input.font"
-            value={app().font}
-            placeholder={SF_MONO}
-            disabled={locked()}
-            onCommit={(v) => void save((s) => ({ ...s, font: v.trim() === '' ? SF_MONO : v.trim() }))}
-          />
-        </Row>
-      </Section>
       <Section title={t('settings.section.terminal')}>
         <Row id="shell" name={t('settings.row.shell')} desc={t('settings.row.shell.desc')} disabled={locked()}>
           <Select<string>
@@ -112,24 +91,6 @@ export function General() {
             }}
           />
         </Row>
-        <Row id="fontSize" name={t('settings.row.fontSize')} desc={t('settings.row.fontSize.desc')} disabled={locked()}>
-          <RangeInput
-            probe="settings.input.fontSize"
-            value={app().terminal.fontSize}
-            min={FONT_SIZE_RANGE.min}
-            max={FONT_SIZE_RANGE.max}
-            disabled={locked()}
-            onCommit={(n) => void save((s) => ({ ...s, terminal: { ...s.terminal, fontSize: n } }))}
-          />
-        </Row>
-        <Row id="lineHeight" name={t('settings.row.lineHeight')} desc={t('settings.row.lineHeight.desc')} disabled={locked()}>
-          <Select<string>
-            options={TERMINAL_LINE_HEIGHTS.map((v) => ({ value: String(v), label: v.toFixed(1) }))}
-            value={String(app().terminal.lineHeight)}
-            disabled={locked()}
-            onChange={(v) => void save((s) => ({ ...s, terminal: { ...s.terminal, lineHeight: Number(v) } }))}
-          />
-        </Row>
         <Row id="gpu" name={t('settings.row.gpu')} desc={t('settings.row.gpu.desc')} disabled={locked()}>
           <Toggle
             label={t('settings.row.gpu')}
@@ -139,77 +100,6 @@ export function General() {
           />
         </Row>
       </Section>
-      <TextSection
-        area="editor"
-        title={t('settings.section.editor')}
-        fontDesc={t('settings.row.editorFontSize.desc')}
-        lineDesc={t('settings.row.editorLineHeight.desc')}
-      />
-      <TextSection
-        area="preview"
-        title={t('settings.section.preview')}
-        fontDesc={t('settings.row.previewFontSize.desc')}
-        lineDesc={t('settings.row.previewLineHeight.desc')}
-      />
     </>
-  );
-}
-
-/** 편집기(편집기·diff 탭)와 md 미리보기의 글자 크기·줄 높이. 저장하면 바로 반영된다(settings/appearance.ts의 CSS 변수). */
-function TextSection(props: { area: 'editor' | 'preview'; title: string; fontDesc: string; lineDesc: string }) {
-  const locked = () => isStoreBlocked('app-settings');
-  const cur = () => app()[props.area];
-  const set = (patch: Partial<AppSettings['editor']>) => void save((s) => ({ ...s, [props.area]: { ...s[props.area], ...patch } }));
-  return (
-    <Section title={props.title}>
-      <Row id={`${props.area}FontSize`} name={t('settings.row.fontSize')} desc={props.fontDesc} disabled={locked()}>
-        <RangeInput
-          probe={`settings.input.${props.area}FontSize`}
-          value={cur().fontSize}
-          min={FONT_SIZE_RANGE.min}
-          max={FONT_SIZE_RANGE.max}
-          disabled={locked()}
-          onCommit={(n) => set({ fontSize: n })}
-        />
-      </Row>
-      <Row id={`${props.area}LineHeight`} name={t('settings.row.lineHeight')} desc={props.lineDesc} disabled={locked()}>
-        <Select<string>
-          options={TEXT_LINE_HEIGHTS.map((v) => ({ value: String(v), label: v.toFixed(1) }))}
-          value={String(cur().lineHeight)}
-          disabled={locked()}
-          onChange={(v) => set({ lineHeight: Number(v) })}
-        />
-      </Row>
-    </Section>
-  );
-}
-
-/** 글자 입력 칸. Enter를 치거나 칸을 떠날 때 확정하고, Esc는 되돌린다. */
-function TextInput(props: { probe: string; value: string; placeholder?: string; disabled?: boolean; onCommit: (v: string) => void }) {
-  const [draft, setDraft] = createSignal<string | null>(null);
-  const commit = () => {
-    const d = draft();
-    setDraft(null);
-    if (d !== null && d !== props.value) props.onCommit(d);
-  };
-  return (
-    <span class="num-wrap">
-      <input
-        class="num text"
-        type="text"
-        data-probe={props.probe}
-        value={draft() ?? props.value}
-        placeholder={props.placeholder}
-        disabled={props.disabled}
-        spellcheck={false}
-        autocapitalize="off"
-        onInput={(e) => setDraft(e.currentTarget.value)}
-        onBlur={commit}
-        onKeyDown={(e) => {
-          if (e.key === 'Enter') e.currentTarget.blur();
-          if (e.key === 'Escape') setDraft(null);
-        }}
-      />
-    </span>
   );
 }

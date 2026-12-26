@@ -9,9 +9,7 @@ Press [[⌘]][[,]] or select the gear icon at the bottom of the left panel.
 | Language | System default | 한국어 or English |
 | Restore window | On | Reopens your last projects and tabs |
 | Confirm before closing | On | Asks before closing a session that is working |
-| Monospace font | SF Mono | Used in terminals, the editor, and diffs |
-| Terminal | 12 px, line height 1.1 | Shell, font size, line height, hardware acceleration |
-| Editor | 12 px, line height 1.5 | Font size, line height |
+| Terminal | Default shell, hardware acceleration on | Shell, hardware acceleration |
 
 Press [[⌘]][[=]] or [[⌘]][[-]] to zoom the whole window and [[⌘]][[0]] to reset it. The default is 90%.
 
@@ -41,7 +39,14 @@ View the plan, remaining usage, and time until reset for each harness. Usage als
 
 ## Appearance
 
-Turn the snow effect on the new session screen on or off, and adjust the window's transparency.
+Turn the snow effect on the new session screen on or off, adjust the window's transparency, and choose a code graph style.
+
+| Setting | Default | Description |
+|---|---|---|
+| Monospace font | SF Mono | Used in terminals, the editor, and diffs |
+| Terminal | 12 px, line height 1.1 | Font size, line height |
+| Editor | 12 px, line height 1.5 | Font size, line height |
+| Markdown preview | 13 px, line height 1.5 | Font size, line height |
 
 ## Settings file
 

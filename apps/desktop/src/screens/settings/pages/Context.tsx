@@ -113,6 +113,16 @@ export function Context() {
             />
           </Row>
         </Show>
+      </Section>
+      <Section title={t('settings.section.history')}>
+        <Row id="detail" name={t('settings.row.detail')} desc={t('settings.row.detail.desc')} disabled={broken()}>
+          <Select<AssistantDetail>
+            options={detailOptions()}
+            value={values()!['turns.assistantDetail']}
+            disabled={broken()}
+            onChange={(v) => void save({ 'turns.assistantDetail': v })}
+          />
+        </Row>
         <Row
           id="snapshots"
           name={t('settings.row.snapshots')}
@@ -127,16 +137,6 @@ export function Context() {
             max={SNAPSHOT_RANGE.max}
             disabled={broken()}
             onCommit={(n) => void save({ 'memory.maxArchiveSnapshots': n })}
-          />
-        </Row>
-      </Section>
-      <Section title={t('settings.section.history')}>
-        <Row id="detail" name={t('settings.row.detail')} desc={t('settings.row.detail.desc')} disabled={broken()}>
-          <Select<AssistantDetail>
-            options={detailOptions()}
-            value={values()!['turns.assistantDetail']}
-            disabled={broken()}
-            onChange={(v) => void save({ 'turns.assistantDetail': v })}
           />
         </Row>
       </Section>
