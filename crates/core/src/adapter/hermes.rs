@@ -121,11 +121,20 @@ pub(super) async fn prepare(
         None => hermes_gateway::home(program, &shell).await?,
     };
     let mut gateway = ready(core, &home, program, &shell).await?;
+    let id = conversation(&mut gateway, env, req).await?;
+    Ok(Chat { id, home })
+}
+
+/// 화면이 열 대화의 id. 새 세션이면 만든다.
+async fn conversation(
+    gateway: &mut Gateway,
+    env: &ShellEnv,
+    req: &LaunchReq,
+) -> Result<String, CoreError> {
+    // 도중에 끊겨 다시 불러도 같은 대화가 오도록 세션 id로 정한다.
+    let mut request_id = format!("ergane-{}", req.session_id);
     if let Some(id) = req.model_session_id.clone().filter(|_| req.resume) {
         match gateway.info(&id).await {
-            // 없는 대화면 Hermes 화면이 알린다.
-            Err(e) if e.kind == ErrorKind::NotFound => {}
-            Err(e) => return Err(e),
             Ok(chat) => {
                 // 프로젝트 폴더를 옮겼으면 대화도 새 폴더로 옮긴다.
                 let real = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
@@ -134,24 +143,63 @@ pub(super) async fn prepare(
                 {
                     gateway.move_to(&id, &req.cwd).await?;
                 }
+                return Ok(id);
             }
+            // Hermes 화면은 한 턴도 돌지 않은 대화를 닫을 때 지운다. 지운 대화의 요청 id로는 다시 만들 수 없다.
+            Err(e) if e.kind == ErrorKind::NotFound => {
+                tracing::warn!(
+                    session = req.session_id,
+                    "hermes 대화가 없어 새 대화로 띄운다"
+                );
+                request_id = format!("{request_id}-{id}");
+            }
+            Err(e) => return Err(e),
         }
-        return Ok(Chat { id, home });
     }
     let bound = ["ERGANE_WS_DIR", "ERGANE_WS_SESSION", "ERGANE_CLI", "PATH"]
         .into_iter()
         .filter_map(|key| Some((key.to_owned(), env.get(key)?.clone())))
         .collect();
     // 제목은 만든 뒤에 넣는다. 같은 제목의 대화가 있으면 gateway가 새로 만들지 않고 그 대화를 준다.
-    let id = gateway
+    gateway
         .create(&NewChat {
-            request_id: &format!("ergane-{}", req.session_id),
+            request_id: &request_id,
             cwd: &req.cwd,
             env: &bound,
             title: None,
             model: model_ref(req.model.as_deref()),
             reasoning: req.effort.as_deref().filter(|e| !e.is_empty()),
         })
-        .await?;
-    Ok(Chat { id, home })
+        .await
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+    use crate::hermes_gateway::tests::serve;
+
+    // 잡는 결함: 한 턴도 돌지 않고 닫은 세션은 Hermes가 대화를 지워 다시 열리지 않는다. 지워진 대화의 요청 id로는 다시 만들 수 없다.
+    #[tokio::test]
+    async fn a_session_whose_conversation_is_gone_gets_a_new_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let answer = |call: &serde_json::Value| {
+            let reused = call["params"]["request_id"] == "ergane-sid";
+            if call["method"] == "session.create" && !reused {
+                return json!({ "result": { "stored_session_id": "new" } });
+            }
+            json!({ "error": { "message": "not_found", "data": { "reason": "not_found" } } })
+        };
+        serve(&dir.path().join("gateway.sock"), &[dir.path()], answer).await;
+        let mut gateway = hermes_gateway::connected(dir.path()).await.unwrap();
+        let req = LaunchReq {
+            session_id: "sid".into(),
+            model_session_id: Some("gone".into()),
+            resume: true,
+            ..Default::default()
+        };
+        let id = conversation(&mut gateway, &ShellEnv::default(), &req).await;
+        assert_eq!(id.unwrap(), "new");
+    }
 }
