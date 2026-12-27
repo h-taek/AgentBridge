@@ -1,0 +1,122 @@
+//! Hermes 홈 찾기와 gateway 켜기.
+
+use std::os::unix::fs::OpenOptionsExt;
+use std::path::{Path, PathBuf};
+use std::process::Stdio;
+use std::time::Duration;
+
+use tokio::process::Command;
+
+use super::{Found, Gateway, find, unreachable};
+use crate::env_probe::ShellEnv;
+use crate::error::CoreError;
+use crate::proc;
+
+const COMMAND_LIMIT: Duration = Duration::from_secs(20);
+/// gateway가 준비될 때까지의 시한.
+const START_LIMIT: Duration = Duration::from_secs(30);
+const POLL: Duration = Duration::from_millis(100);
+/// 켜지 못했을 때 다시 켜기까지. 앞 gateway가 꺼지는 중이면 새 gateway는 바로 끝난다.
+const RETRY_WAIT: Duration = Duration::from_millis(500);
+const TRIES: usize = 3;
+/// 켜지 못한 이유로 보일 출력의 마지막 줄 수.
+const REPORT_LINES: usize = 15;
+
+/// 사용자가 지금 쓰는 프로필의 Hermes 홈.
+pub async fn home(exe: &Path, env: &ShellEnv) -> Result<PathBuf, CoreError> {
+    let mut command = Command::new(exe);
+    command.env_clear().envs(env).args(["config", "path"]);
+    let out = proc::capture(&mut command, COMMAND_LIMIT).await?;
+    let file = PathBuf::from(String::from_utf8_lossy(&out.stdout).trim());
+    match file.parent() {
+        Some(home) if out.status.success() && file.is_absolute() => Ok(home.to_path_buf()),
+        _ => Err(CoreError::failed(format!(
+            "Hermes 설정 폴더를 찾지 못했다: {}",
+            String::from_utf8_lossy(&out.stderr).trim()
+        ))),
+    }
+}
+
+/// 떠 있으면 붙고, 없으면 켠 뒤 붙는다. `env`에는 세션 신원 변수가 없어야 한다(gateway는 모든 대화가 함께 쓴다). `log`는
+/// 켠 gateway의 출력을 적을 파일이다.
+pub async fn ensure(
+    home: &Path,
+    exe: &Path,
+    env: &ShellEnv,
+    log: &Path,
+) -> Result<Gateway, CoreError> {
+    let begun = tokio::time::Instant::now();
+    let mut child: Option<tokio::process::Child> = None;
+    let mut tries = 0;
+    while begun.elapsed() < START_LIMIT {
+        match find(home).await? {
+            // 붙는 사이 스스로 꺼졌을 수 있다. 아직 떠 있는데 붙지 못하면 그 오류로 끝낸다.
+            Found::Ready(endpoint) => match Gateway::open(&endpoint).await {
+                Ok(gateway) => return Ok(gateway),
+                Err(err) if matches!(find(home).await?, Found::Ready(_)) => return Err(err),
+                Err(_) => continue,
+            },
+            Found::Busy => {}
+            Found::Absent => {
+                let ended = match &mut child {
+                    None => true,
+                    Some(running) => running.try_wait()?.is_some(),
+                };
+                if ended {
+                    if tries == TRIES {
+                        return Err(CoreError::failed(report(log)));
+                    }
+                    if tries > 0 {
+                        tokio::time::sleep(RETRY_WAIT).await;
+                    }
+                    child = Some(start(home, exe, env, log)?);
+                    tries += 1;
+                }
+            }
+        }
+        tokio::time::sleep(POLL).await;
+    }
+    Err(unreachable("시한 안에 준비되지 않았다"))
+}
+
+/// core가 내려가도 남는 프로세스로 켠다. 쓰는 화면과 할 일이 없으면 스스로 꺼진다(`--idle-exit`).
+fn start(
+    home: &Path,
+    exe: &Path,
+    env: &ShellEnv,
+    log: &Path,
+) -> Result<tokio::process::Child, CoreError> {
+    if let Some(dir) = log.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    let output = std::fs::OpenOptions::new()
+        .create(true)
+        .write(true)
+        .truncate(true)
+        .mode(0o600)
+        .open(log)?;
+    let mut command = Command::new(exe);
+    // 프로필을 정해 주지 않으면 `HERMES_HOME`이 있어도 사용자가 마지막에 고른 프로필의 gateway가 켜진다.
+    if !home.parent().is_some_and(|dir| dir.ends_with("profiles")) {
+        command.args(["--profile", "default"]);
+    }
+    Ok(command
+        .args(["gateway", "run", "--quiet", "--idle-exit"])
+        .env_clear()
+        .envs(env)
+        .env("HERMES_HOME", home)
+        .current_dir(home)
+        .process_group(0)
+        .stdin(Stdio::null())
+        .stdout(output.try_clone()?)
+        .stderr(output)
+        .spawn()?)
+}
+
+fn report(log: &Path) -> String {
+    let text = std::fs::read(log).unwrap_or_default();
+    let text = String::from_utf8_lossy(&text);
+    let lines: Vec<&str> = text.lines().filter(|l| !l.trim().is_empty()).collect();
+    let tail = lines[lines.len().saturating_sub(REPORT_LINES)..].join("\n");
+    format!("Hermes gateway를 켜지 못했다\n{tail}")
+}

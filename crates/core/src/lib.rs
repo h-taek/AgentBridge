@@ -7,6 +7,7 @@
 pub mod codex_app_server;
 pub mod env_probe;
 pub mod harness;
+pub mod hermes_gateway;
 pub mod opencode_server;
 pub mod paths;
 pub mod proc;
