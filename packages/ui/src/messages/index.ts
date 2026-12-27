@@ -24,6 +24,7 @@ const ko = {
   'hook.backup-failed': '손상된 설정 파일을 백업하지 못했습니다: {path}',
   'hook.settings-damaged': '설정 파일이 손상되었습니다: {path}',
   'hook.plugin-exists': 'Ergane에서 만들지 않은 플러그인이 이미 있습니다: {path}',
+  'hook.hermes-disabled': 'Hermes 설정에서 ergane 플러그인이 꺼져 있습니다. plugins.disabled에서 ergane을 빼 주세요.',
   'codex.trust-hooks': 'Codex 터미널에서 `/hooks`를 입력해 훅을 신뢰하도록 승인하세요. 승인해야 세션 상태와 대화가 저장됩니다.',
   'refine.no-candidate': '사용량 한도로 현재 요약에 사용할 수 있는 하니스가 없습니다.',
   'refine.fallback': '{failed}에서 요약하지 못했습니다({reason}). {harness}로 다시 시도합니다.',
@@ -41,7 +42,7 @@ const ko = {
   'settings.invalid-values': '잘못된 설정 값이 있어 기본값을 사용합니다: {keys} ({path})',
   'settings.fix-first': '설정 파일이 손상되었습니다. 파일을 먼저 수정하세요.',
   'settings.want-harness-list': '하니스 목록을 입력하세요.',
-  'settings.want-harness': 'claude, codex, agy, opencode만 입력할 수 있습니다.',
+  'settings.want-harness': 'claude, codex, agy, opencode, hermes만 입력할 수 있습니다.',
   'settings.duplicate-harness': '{harness}이(가) 두 번 이상 입력되었습니다.',
   'settings.want-strings': '문자열 목록을 입력하세요.',
   'settings.want-one-of': '{allowed} 중 하나를 입력하세요.',
@@ -150,6 +151,7 @@ const en: Record<keyof typeof ko, string> = {
   'hook.backup-failed': 'Couldn’t back up the damaged settings file: {path}',
   'hook.settings-damaged': 'The settings file is damaged: {path}',
   'hook.plugin-exists': 'A plugin that Ergane didn’t create already exists: {path}',
+  'hook.hermes-disabled': 'The ergane plugin is turned off in Hermes. Remove ergane from plugins.disabled in the Hermes settings.',
   'codex.trust-hooks': 'In a Codex terminal, enter `/hooks` and trust the hooks. Session status and conversations are saved only after you trust them.',
   'refine.no-candidate': 'No harness is available for summaries because of usage limits.',
   'refine.fallback': '{failed} couldn’t summarize ({reason}). Retrying with {harness}.',
@@ -167,7 +169,7 @@ const en: Record<keyof typeof ko, string> = {
   'settings.invalid-values': 'Some settings are invalid, so defaults are being used: {keys} ({path})',
   'settings.fix-first': 'The settings file is damaged. Fix the file first.',
   'settings.want-harness-list': 'Enter a list of harnesses.',
-  'settings.want-harness': 'Only claude, codex, agy, and opencode are allowed.',
+  'settings.want-harness': 'Only claude, codex, agy, opencode, and hermes are allowed.',
   'settings.duplicate-harness': '{harness} is listed more than once.',
   'settings.want-strings': 'Enter a list of strings.',
   'settings.want-one-of': 'Enter one of: {allowed}',
@@ -260,7 +262,7 @@ const en: Record<keyof typeof ko, string> = {
 };
 
 const DICT: Record<MessageLanguage, Record<string, string>> = { ko, en };
-const HARNESS: Record<string, string> = { claude: 'Claude', codex: 'Codex', agy: 'Antigravity', opencode: 'OpenCode' };
+const HARNESS: Record<string, string> = { claude: 'Claude', codex: 'Codex', agy: 'Antigravity', opencode: 'OpenCode', hermes: 'Hermes' };
 
 /** 사전에 없는 `code`면 undefined. 값이 `@<code>`이고 그 문구가 있으면 같은 값으로 그 문구를 만들어 채운다. */
 export function renderText(language: MessageLanguage, text: Text | null | undefined): string | undefined {

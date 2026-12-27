@@ -82,7 +82,7 @@ export type ToWebview =
   | { type: 'size'; cols: number; rows: number }
   | { type: 'state'; state: RestoreState };
 
-const HARNESSES: readonly Harness[] = ['claude', 'codex', 'agy', 'opencode'];
+const HARNESSES: readonly Harness[] = ['claude', 'codex', 'agy', 'opencode', 'hermes'];
 
 /**
  * serializer가 받은 웹뷰 상태를 읽는다. 세션 id가 없으면 null. 0.12.0 전 상태(`model`·`terminalName`)도 읽는다 —
@@ -1238,6 +1238,8 @@ export class ChatPanel implements TabView {
     body[data-model="agy"] { --accent: ${modelColors.agy}; }
     body[data-model="opencode"] { --accent: ${modelColors.opencode}; }
     body[data-model="opencode"]:is(.vscode-light, .vscode-high-contrast-light) { --accent: ${lightColors.opencode}; }
+    body[data-model="hermes"] { --accent: ${modelColors.hermes}; }
+    body[data-model="hermes"]:is(.vscode-light, .vscode-high-contrast-light) { --accent: ${lightColors.hermes}; }
     .title { font-weight: 500; font-size: 12px; color: #fff; }
     .header {
       display: flex;
@@ -1418,6 +1420,8 @@ export class ChatPanel implements TabView {
     .mp-item[data-model="agy"] .mp-item-dot { background: ${modelColors.agy}; }
     .mp-item[data-model="opencode"] .mp-item-dot { background: ${modelColors.opencode}; }
     body:is(.vscode-light, .vscode-high-contrast-light) .mp-item[data-model="opencode"] .mp-item-dot { background: ${lightColors.opencode}; }
+    .mp-item[data-model="hermes"] .mp-item-dot { background: ${modelColors.hermes}; }
+    body:is(.vscode-light, .vscode-high-contrast-light) .mp-item[data-model="hermes"] .mp-item-dot { background: ${lightColors.hermes}; }
     .mp-item-name { flex: 1; }
     .mp-item-desc {
       font-size: 11px;

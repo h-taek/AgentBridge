@@ -137,7 +137,7 @@ mod tests {
                     aliases: vec![],
                 }]),
                 Harness::Agy => panic!("조회 작업이 죽었다"),
-                Harness::Opencode => Ok(vec![]),
+                Harness::Opencode | Harness::Hermes => Ok(vec![]),
             }
         })
         .await;

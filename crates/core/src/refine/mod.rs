@@ -66,7 +66,7 @@ impl Runner for Headless {
         Box::pin(async move {
             // Keep the shared box intact until the child using it exits.
             let _box_user = match harness {
-                Harness::Claude | Harness::Opencode => None,
+                Harness::Claude | Harness::Opencode | Harness::Hermes => None,
                 Harness::Codex => Some(self.codex.lock().await),
                 Harness::Agy => Some(self.agy.lock().await),
             };
@@ -75,6 +75,10 @@ impl Runner for Headless {
             }
             let model = model_of(core, harness).await;
             let model = model.as_deref();
+            // 4단계에서 만든다.
+            if harness == Harness::Hermes {
+                return Err(RefineOutcome::Unavailable);
+            }
             if harness == Harness::Opencode {
                 return opencode::run(core, cwd, prompt, opencode_session, model).await;
             }
@@ -327,7 +331,7 @@ fn args(harness: Harness, prompt: &str, model: Option<&str>) -> Vec<String> {
             "-",
         ],
         Harness::Agy => &["-p", prompt, "--dangerously-skip-permissions"],
-        Harness::Opencode => unreachable!("opencode 요약은 서버 API로 한다"),
+        Harness::Opencode | Harness::Hermes => unreachable!("요약을 서버 API로 한다"),
     };
     args.extend(rest.iter().map(|arg| (*arg).to_owned()));
     args

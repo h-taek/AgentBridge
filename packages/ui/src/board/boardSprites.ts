@@ -1,12 +1,12 @@
 // 열린 창 보드의 하니스 캐릭터 (0.10.0). docs/spec/02_requirements.md 2.7절의 캐릭터 정의를
-// 옮겼다 — claude Clawd(감은 눈 2칸), codex 기본 펫, agy A 다리 해파리, opencode 외눈 커서, 그리고 세션을 구분하는 모자.
+// 옮겼다 — claude Clawd(감은 눈 2칸), codex 기본 펫, agy A 다리 해파리, opencode 외눈 커서, hermes 날개 전령, 그리고 세션을 구분하는 모자.
 //
 // 캐릭터 몸 색은 하니스 고유색이라 여기 박아 둔다. 상태 말풍선 색은 테마에서 오므로 부르는 쪽이 넘긴다.
 
 import { SPRITE_W, SPRITE_H } from './boardLayout.ts';
 import { HAT_ROWS, HAT_POM, type Hat } from './boardHats.ts';
 
-export type SpriteHarness = 'claude' | 'codex' | 'agy' | 'opencode';
+export type SpriteHarness = 'claude' | 'codex' | 'agy' | 'opencode' | 'hermes';
 /** 화면 상태. 'quiet'는 코드의 'unknown'이다. 'closed'는 탭이 닫힌 세션이다. */
 export type SpriteState = 'running' | 'waiting' | 'done' | 'failed' | 'quiet' | 'idle' | 'closed';
 
@@ -353,6 +353,61 @@ function drawEye(ctx: Ctx, state: SpriteState, f: number, p: StatePalette, c: Ey
   bubble(ctx, state, f, p);
 }
 
+// ── hermes: 날개 전령 ───────────────────────────────────────────
+// 흰 날개로 떠 있는 둥근 노란 몸이다(docs/plan/mockups/desktop/16_hermes_character.html).
+const BIRD = { gold: '#ffcf33', low: '#c8961e', high: '#fff0a8', wing: '#ffffff', wingLow: '#cfd6e6', eye: '#2a2118' };
+type BirdPalette = typeof BIRD;
+const BIRD_LIGHT: BirdPalette = { ...BIRD, gold: '#f0b41c', low: '#b98710', wing: '#dfe5f2', wingLow: '#a9b4cc' };
+const BIRD_CLOSED: BirdPalette = { gold: '#9a9a9a', low: '#707070', high: '#b4b4b4', wing: '#a8a8a8', wingLow: '#828282', eye: '#2a2a2a' };
+const BIRD_BODY = [
+  '...gggggg...',
+  '.gghhgggggg.',
+  '.ghhggggggg.',
+  'gggggggggggg',
+  'gggggggggggg',
+  'gggggggggggg',
+  'gggggggggggg',
+  'gggggggggggd',
+  '.gggggggggd.',
+  '.ddggggggdd.',
+  '...dddddd...',
+];
+const WING_UP = ['WW....', 'WWWW..', 'VWWWWW', '.VWWWW', '..VWWW', '....VW'];
+const WING_MID = ['......', 'WWWWWW', 'VWWWWW', '.VVWWW', '...VVW'];
+const WING_DOWN = ['......', '...WWW', '..WWWW', '.WWWWV', '.WWWV.', '.WWV..', '.WV...'];
+const BIRD_BOB = [0, 0, -1, -1, -2, -2, -1, -1];
+
+function drawBird(ctx: Ctx, state: SpriteState, f: number, p: StatePalette, c: BirdPalette, hh?: Hat): void {
+  const resting = state === 'idle';
+  const run = state === 'running';
+  const ox = 7;
+  const lift = run ? BIRD_BOB[f % 8] : state === 'failed' ? 2 : BIRD_BOB[Math.floor(f / 2) % 8];
+  const oy = resting ? H - 13 : H - 19 + lift;
+  const wing =
+    resting || state === 'failed'
+      ? WING_DOWN
+      : run
+        ? [WING_UP, WING_MID, WING_DOWN, WING_MID][f % 4]
+        : [WING_UP, WING_MID, WING_MID, WING_UP][Math.floor(f / 4) % 4];
+  const wy = oy + (wing === WING_UP ? 0 : 2);
+  const feathers = { W: c.wing, V: c.wingLow };
+  grid(ctx, wing, feathers, ox - 5, wy);
+  grid(ctx, wing.map((r) => [...r].reverse().join('')), feathers, ox + 11, wy);
+  grid(ctx, BIRD_BODY, { g: c.gold, d: c.low, h: c.high }, ox, oy);
+  if (resting) {
+    px(ctx, ox + 2, oy + 6, 2, 1, c.eye);
+    px(ctx, ox + 8, oy + 6, 2, 1, c.eye);
+  } else {
+    const look = state === 'done' ? (f % 24 < 12 ? -1 : 1) : state === 'quiet' ? (f % 32 < 16 ? 0 : -1) : 0;
+    px(ctx, ox + 3 + look, oy + 5, 1, 2, c.eye);
+    px(ctx, ox + 8 + look, oy + 5, 1, 2, c.eye);
+    px(ctx, ox + 3, oy + 11, 2, 2, c.low);
+    px(ctx, ox + 7, oy + 11, 2, 2, c.low);
+  }
+  hat(ctx, hh, ox + 6, oy);
+  bubble(ctx, state, f, p);
+}
+
 /** 한 프레임을 그린다. 캔버스는 SPRITE_W×SPRITE_H 픽셀이어야 한다. `light`는 밝은 테마다. */
 export function drawSprite(ctx: Ctx, harness: SpriteHarness, state: SpriteState, frame: number, p: StatePalette, hh?: Hat, light = false): void {
   ctx.clearRect(0, 0, W, H);
@@ -365,6 +420,7 @@ export function drawSprite(ctx: Ctx, harness: SpriteHarness, state: SpriteState,
   if (harness === 'claude') drawClaude(ctx, st, f, pal, col, hh);
   else if (harness === 'codex') drawCodex(ctx, st, f, pal, col, hh);
   else if (harness === 'opencode') drawEye(ctx, st, f, pal, light ? (closed ? EYE_LIGHT_CLOSED : EYE_LIGHT) : closed ? EYE_CLOSED : EYE, hh);
+  else if (harness === 'hermes') drawBird(ctx, st, f, pal, closed ? BIRD_CLOSED : light ? BIRD_LIGHT : BIRD, hh);
   // agy는 승인 대기가 없다(승인 훅이 없다). 값이 와도 일하는 중으로 그린다.
   else drawJelly(ctx, st === 'waiting' ? 'running' : st, f, pal, col, hh);
 }

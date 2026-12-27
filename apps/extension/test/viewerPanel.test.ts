@@ -14,6 +14,7 @@ const ASSETS = {
   codex: 'https://webview/media/logos/codex.svg',
   agy: 'https://webview/media/logos/agy.svg',
   opencode: 'https://webview/media/logos/opencode.svg',
+  hermes: 'https://webview/media/logos/hermes.svg',
   brand: 'https://webview/media/mark-dark.svg',
 };
 const CSP = "'self' https://*.cdn";

@@ -67,6 +67,21 @@ fn deny_rule(harness: Harness, opt: &str) -> Option<ValueKind> {
             "-c" | "--continue" | "--standalone" => Some(ValueKind::None),
             _ => None,
         },
+        Harness::Hermes => match opt {
+            "-r" | "--resume" | "-q" | "--query" | "--query-file" | "-z" | "--oneshot"
+            | "--format" | "--in" | "-p" | "--profile" | "-m" | "--model" | "--provider"
+            | "--reasoning" | "-t" | "--toolsets" | "-s" | "--skills" => Some(ValueKind::Value),
+            "-c" | "--continue" => Some(ValueKind::Optional),
+            "--create-if-missing"
+            | "-Q"
+            | "--quiet"
+            | "-w"
+            | "--worktree"
+            | "--safe-mode"
+            | "--ignore-user-config"
+            | "--yolo" => Some(ValueKind::None),
+            _ => None,
+        },
     }
 }
 

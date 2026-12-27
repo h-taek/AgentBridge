@@ -69,6 +69,12 @@ pub fn consume(
         Harness::Codex => codex(records, carry, ctx),
         Harness::Agy => agy(records, carry, ctx),
         Harness::Opencode => opencode(records, carry, ctx),
+        // 3단계에서 만든다.
+        Harness::Hermes => ConsumeResult {
+            turns: vec![],
+            carry,
+            consumed: 0,
+        },
     }
 }
 

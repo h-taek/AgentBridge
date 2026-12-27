@@ -22,7 +22,12 @@ use tokio_tungstenite::tungstenite::{Message, http::HeaderValue};
 
 use crate::error::{CoreError, ErrorKind};
 
+pub(crate) use launch::command;
 pub use launch::{ensure, home};
+
+/// 요약용 대화를 가리키는 앞부분. 제목과, 그 대화에 묶은 `ERGANE_WS_SESSION`에 쓴다. 플러그인이 이 대화의 시스템 프롬프트와
+/// 도구를 비운다(spec/03 8.3절).
+pub const REFINE_PREFIX: &str = "ergane-refine-";
 
 const RUNTIME_PROTOCOL: u64 = 1;
 const WS_PROTOCOL: &str = "hermes-gateway-v1";
@@ -96,6 +101,16 @@ pub async fn connected(home: &Path) -> Option<Gateway> {
     match find(home).await {
         Ok(Found::Ready(endpoint)) => Gateway::open(&endpoint).await.ok(),
         _ => None,
+    }
+}
+
+/// 떠 있는 gateway가 플러그인을 다시 읽게 한다. 떠 있지 않으면 아무것도 하지 않는다.
+pub async fn reload_plugins(home: &Path) -> Result<(), CoreError> {
+    match find(home).await? {
+        Found::Ready(endpoint) => control(&endpoint.socket, "reload-plugins", json!({}))
+            .await
+            .map(drop),
+        _ => Ok(()),
     }
 }
 

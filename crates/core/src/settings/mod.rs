@@ -76,6 +76,8 @@ pub struct SettingsValues {
     pub launch_args_agy: Vec<String>,
     #[serde(rename = "launchArgs.opencode")]
     pub launch_args_opencode: Vec<String>,
+    #[serde(rename = "launchArgs.hermes")]
+    pub launch_args_hermes: Vec<String>,
     #[serde(rename = "codeGraph.enabled")]
     pub code_graph_enabled: bool,
 }
@@ -89,6 +91,7 @@ impl Default for SettingsValues {
                 Harness::Codex,
                 Harness::Claude,
                 Harness::Opencode,
+                Harness::Hermes,
             ],
             refine_fixed_cli: Harness::Agy,
             refine_model: RefineModel::Light,
@@ -98,6 +101,7 @@ impl Default for SettingsValues {
             launch_args_codex: vec![],
             launch_args_agy: vec![],
             launch_args_opencode: vec![],
+            launch_args_hermes: vec![],
             code_graph_enabled: true,
         }
     }
@@ -110,6 +114,7 @@ impl SettingsValues {
             Harness::Codex => &self.launch_args_codex,
             Harness::Agy => &self.launch_args_agy,
             Harness::Opencode => &self.launch_args_opencode,
+            Harness::Hermes => &self.launch_args_hermes,
         }
     }
 }
@@ -189,6 +194,13 @@ pub struct SettingsPatch {
     #[ts(optional)]
     pub launch_args_opencode: Option<Vec<String>>,
     #[serde(
+        rename = "launchArgs.hermes",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[ts(optional)]
+    pub launch_args_hermes: Option<Vec<String>>,
+    #[serde(
         rename = "codeGraph.enabled",
         default,
         skip_serializing_if = "Option::is_none"
@@ -237,13 +249,13 @@ const KEYS: &[KeyDef] = &[
     },
     KeyDef {
         key: "refine.priorityOrder",
-        description: "Harness order for the priority policy. Empty means agy, codex, claude, opencode.",
-        schema: || serde_json::json!({ "type": "array", "items": { "type": "string", "enum": ["claude", "codex", "agy", "opencode"] }, "uniqueItems": true, "maxItems": 4, "default": ["agy", "codex", "claude", "opencode"] }),
+        description: "Harness order for the priority policy. Empty means agy, codex, claude, opencode, hermes.",
+        schema: || serde_json::json!({ "type": "array", "items": { "type": "string", "enum": ["claude", "codex", "agy", "opencode", "hermes"] }, "uniqueItems": true, "maxItems": 5, "default": ["agy", "codex", "claude", "opencode", "hermes"] }),
     },
     KeyDef {
         key: "refine.fixedCli",
         description: "Harness for the fixed policy.",
-        schema: || serde_json::json!({ "type": "string", "enum": ["claude", "codex", "agy", "opencode"], "default": "agy" }),
+        schema: || serde_json::json!({ "type": "string", "enum": ["claude", "codex", "agy", "opencode", "hermes"], "default": "agy" }),
     },
     KeyDef {
         key: "refine.model",
@@ -278,6 +290,11 @@ const KEYS: &[KeyDef] = &[
     KeyDef {
         key: "launchArgs.opencode",
         description: "Extra arguments for opencode session tabs, one argument per element. Forbidden arguments are dropped.",
+        schema: || serde_json::json!({ "type": "array", "items": { "type": "string" }, "default": [] }),
+    },
+    KeyDef {
+        key: "launchArgs.hermes",
+        description: "Extra arguments for hermes session tabs, one argument per element. Forbidden arguments are dropped.",
         schema: || serde_json::json!({ "type": "array", "items": { "type": "string" }, "default": [] }),
     },
     KeyDef {
@@ -323,7 +340,7 @@ fn harness_list(v: &Value) -> Result<Vec<Harness>, Refusal> {
     for x in arr {
         let h = x.as_str().and_then(Harness::parse).ok_or_else(|| {
             refusal(
-                "claude·codex·agy·opencode만 쓴다",
+                "claude·codex·agy·opencode·hermes만 쓴다",
                 "settings.want-harness",
                 [],
             )
@@ -363,7 +380,9 @@ fn apply_key(values: &mut SettingsValues, key: &str, v: &Value) -> Result<(), Re
     match key {
         "refine.policy" => values.refine_policy = enum_value(v, "active·priority·fixed·off")?,
         "refine.priorityOrder" => values.refine_priority_order = harness_list(v)?,
-        "refine.fixedCli" => values.refine_fixed_cli = enum_value(v, "claude·codex·agy·opencode")?,
+        "refine.fixedCli" => {
+            values.refine_fixed_cli = enum_value(v, "claude·codex·agy·opencode·hermes")?
+        }
         "refine.model" => values.refine_model = enum_value(v, "default·smart·standard·light")?,
         "turns.assistantDetail" => {
             values.turns_assistant_detail = enum_value(v, "full·compact·minimal")?
@@ -385,6 +404,7 @@ fn apply_key(values: &mut SettingsValues, key: &str, v: &Value) -> Result<(), Re
         "launchArgs.codex" => values.launch_args_codex = string_list(v)?,
         "launchArgs.agy" => values.launch_args_agy = string_list(v)?,
         "launchArgs.opencode" => values.launch_args_opencode = string_list(v)?,
+        "launchArgs.hermes" => values.launch_args_hermes = string_list(v)?,
         "codeGraph.enabled" => {
             values.code_graph_enabled = v
                 .as_bool()

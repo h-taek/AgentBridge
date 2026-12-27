@@ -1,4 +1,4 @@
-//! `install.harnesses`: 하니스(claude·codex·agy·opencode)마다 실행 파일 경로·버전과 로그인 여부(spec/03 5.3절).
+//! `install.harnesses`: 하니스(claude·codex·agy·opencode·hermes)마다 실행 파일 경로·버전과 로그인 여부(spec/03 5.3절).
 //!
 //! 읽기만 한다. 경로는 로그인 셸에서 찾고(`env_probe::resolve`), 버전은 그 실행 파일의 `--version`(시한 안), 로그인 여부는
 //! 사용량 조회가 읽는 인증 정보가 있는지다(네트워크 요청 없음).
@@ -68,10 +68,10 @@ pub(super) async fn all(home: &HomeEnv) -> InstallHarnessesResult {
             info(harness, path, env, home, VERSION_LIMIT).await
         }
     };
-    let [a, b, c, d] = Harness::ALL;
-    let (a, b, c, d) = tokio::join!(one(a), one(b), one(c), one(d));
+    let [a, b, c, d, e] = Harness::ALL;
+    let (a, b, c, d, e) = tokio::join!(one(a), one(b), one(c), one(d), one(e));
     InstallHarnessesResult {
-        harnesses: vec![a, b, c, d],
+        harnesses: vec![a, b, c, d, e],
     }
 }
 

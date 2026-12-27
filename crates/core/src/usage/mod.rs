@@ -162,7 +162,7 @@ struct Store {
     poll: std::sync::Mutex<Option<tokio::task::AbortHandle>>,
 }
 
-/// 사용량을 조회하는 하니스. opencode는 조회하지 않는다(spec/02 5절).
+/// 사용량을 조회하는 하니스. opencode와 hermes는 조회하지 않는다(spec/02 5절).
 pub const HARNESSES: [Harness; 3] = [Harness::Claude, Harness::Codex, Harness::Agy];
 
 fn index(cli: Harness) -> usize {
@@ -219,7 +219,7 @@ async fn launch_renewal(
                 proc::run_quiet_classified(&mut command, None, limit, TimeoutSignal::Kill).await
             }
             Harness::Codex => codex_app_server::refresh_command(&mut command, version, limit).await,
-            Harness::Opencode => unreachable!("opencode는 사용량을 조회하지 않는다"),
+            Harness::Opencode | Harness::Hermes => unreachable!("사용량을 조회하지 않는다"),
         };
         result.map_err(|err| match err {
             QuietError::Spawn(err) if err.kind() == std::io::ErrorKind::NotFound => {

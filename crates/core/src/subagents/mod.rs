@@ -709,8 +709,8 @@ where
                 .and_then(|rows| rows.iter().find(|r| &r.id == m))
                 .filter(|row| row.efforts.iter().any(|e| e == DEFAULT_EFFORT))
                 .map(|_| DEFAULT_EFFORT.to_owned()),
-            // opencode의 추론 강도는 모델에 딸려 있어 모델 없이는 정할 수 없다.
-            (None, None) if *h == Harness::Opencode => None,
+            // opencode와 hermes의 추론 강도는 모델에 딸려 있어 모델 없이는 정할 수 없다.
+            (None, None) if h.uses_server() => None,
             (None, None) => Some(DEFAULT_EFFORT.to_owned()),
         };
         if let Some(e) = effort {
@@ -1492,7 +1492,7 @@ mod tests {
                 Claude => vec![row("claude-opus-5-5", &["low", "high", "max"])],
                 Codex => vec![row("gpt-6-luna", &["low", "medium"])],
                 Agy => vec![row("gemini-4-carbon", &[])],
-                Harness::Opencode => vec![],
+                Harness::Opencode | Harness::Hermes => vec![],
             };
             Box::pin(async move { Ok(rows) })
         }

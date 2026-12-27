@@ -2,9 +2,9 @@
 // 화면 구성요소와 core 호출은 여기 없다(시험이 바로 돈다).
 import type { AssistantDetail, Harness, InstallItem, ModelTier, RefineModel, RefinePolicy } from '@ergane/ui/protocol';
 
-export const HARNESSES: readonly Harness[] = ['claude', 'codex', 'agy', 'opencode'];
+export const HARNESSES: readonly Harness[] = ['claude', 'codex', 'agy', 'opencode', 'hermes'];
 /** 하니스 이름은 제품 이름이라 번역하지 않는다(목업 09). */
-export const HARNESS_NAME: Record<Harness, string> = { claude: 'Claude Code', codex: 'Codex', agy: 'Antigravity', opencode: 'OpenCode' };
+export const HARNESS_NAME: Record<Harness, string> = { claude: 'Claude Code', codex: 'Codex', agy: 'Antigravity', opencode: 'OpenCode', hermes: 'Hermes' };
 /** 하니스 표시 이름. 모르는 하니스(새 core가 더한 값)는 받은 값 그대로(spec/03 2.2절). */
 export const harnessName = (h: string): string => HARNESS_NAME[h as Harness] ?? h;
 

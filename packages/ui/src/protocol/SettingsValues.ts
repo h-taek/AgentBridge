@@ -7,4 +7,4 @@ import type { RefinePolicy } from "./RefinePolicy";
 /**
  * 설정 값 전부(기본값을 채운 것).
  */
-export type SettingsValues = { "refine.policy": RefinePolicy, "refine.priorityOrder": Array<Harness>, "refine.fixedCli": Harness, "refine.model": RefineModel, "turns.assistantDetail": AssistantDetail, "memory.maxArchiveSnapshots": number, "launchArgs.claude": Array<string>, "launchArgs.codex": Array<string>, "launchArgs.agy": Array<string>, "launchArgs.opencode": Array<string>, "codeGraph.enabled": boolean, };
+export type SettingsValues = { "refine.policy": RefinePolicy, "refine.priorityOrder": Array<Harness>, "refine.fixedCli": Harness, "refine.model": RefineModel, "turns.assistantDetail": AssistantDetail, "memory.maxArchiveSnapshots": number, "launchArgs.claude": Array<string>, "launchArgs.codex": Array<string>, "launchArgs.agy": Array<string>, "launchArgs.opencode": Array<string>, "launchArgs.hermes": Array<string>, "codeGraph.enabled": boolean, };

@@ -274,6 +274,8 @@ pub async fn lookup(harness: Harness, core: &Core) -> Result<Vec<ListedModel>, C
                 parse_agy(&String::from_utf8_lossy(&out.stdout))?
             }
             Harness::Codex | Harness::Opencode => unreachable!(),
+            // 4단계에서 만든다.
+            Harness::Hermes => vec![],
         }
     };
     if rows.is_empty() {

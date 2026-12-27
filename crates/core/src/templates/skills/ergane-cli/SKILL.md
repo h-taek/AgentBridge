@@ -13,7 +13,7 @@ description: >-
   another agent session ("서브에이전트 띄워", "run this in codex", "get a
   second opinion from another model", "run these in parallel") or asks about
   subagents already started ("서브 끝났어?", "보고 읽어줘"), when another
-  skill tells you to start a subagent or to run claude, codex, agy or opencode, when the
+  skill tells you to start a subagent or to run claude, codex, agy, opencode or hermes, when the
   user asks you to open, check or operate a web page in the Ergane
   desktop app's browser ("브라우저 탭에서 확인해", "open it in the browser and
   click through"), when you need what calls a function or what a change would
@@ -95,7 +95,7 @@ Each line is the part after the run command.
     memory read <name>            one memory in full, body included
     memory global [--full]        memories that hold across projects
     memory project [--full]       memories of this repository
-    session new [--harness claude|codex|agy|opencode]
+    session new [--harness claude|codex|agy|opencode|hermes]
                                   open a new main session tab — only when the
                                   user asks for a new main session
     status                        whether the wiring is alive, when a command
@@ -107,7 +107,7 @@ you hand off and review, use `agent start`.
 ## What `turns` and `context` hold
 
 Every conversation in this project lands in one place — not just the window
-you are in, but other tabs, other CLIs (claude, codex, agy, opencode) and earlier
+you are in, but other tabs, other CLIs (claude, codex, agy, opencode, hermes) and earlier
 sessions, in time order. `turns` is that raw record, each turn labeled with
 the CLI it came from; it holds conversations you have never seen, so it is not
 you re-reading your own context. `context` is the compacted working state (the

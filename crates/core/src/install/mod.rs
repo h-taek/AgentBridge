@@ -2,6 +2,7 @@
 //! 훅 상태와 `hooks.changed`, `install.*`, `hook-failed`·`codex-hooks-trust` 알림(spec/03 3.9·10·12절).
 
 mod harnesses;
+mod hermes;
 mod hooks;
 mod opencode;
 mod skills;
@@ -17,6 +18,7 @@ use std::sync::atomic::{AtomicU64, Ordering as AtomicOrdering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::core::Core;
+use crate::env_probe::{self, ShellEnv};
 use crate::error::CoreError;
 use crate::harness::Harness;
 use crate::legacy::rename;
@@ -91,8 +93,10 @@ impl SelfInstallOutcome {
 
 /// core 없이 전역 훅·스킬·허용 규칙·codex 규칙 파일·`config.toml` 마커 블록을 걷는다(spec/03 12.2절, spec/02 4.5절).
 pub fn uninstall(home: &HomeEnv) -> Result<UninstallReport, CoreError> {
+    // Hermes 홈 목록은 훅을 걷을 때 지워져 스킬을 먼저 걷는다.
+    let skills = uninstall_skills(home);
     let mut removed: Vec<PathBuf> = uninstall_hooks_and_rules(home)?;
-    removed.extend(uninstall_skills(home));
+    removed.extend(skills);
 
     if removed.is_empty() {
         return Ok(UninstallReport {
@@ -266,55 +270,42 @@ fn emit_if_observable_state_changed(
     }
 }
 
-/// 세션을 띄울 때 해당 하니스의 훅·규칙·스킬 설치와 옛 흔적 정리, 훅 상태 갱신,
-/// codex 훅 신뢰 안내 알림을 한 번에 처리한다(B3-2 `adapter`가 호출).
-/// 실패해도 훅 상태·알림만 남기고 세션 기동은 막지 않는다(spec/03 10.2절, spec/04 1절).
-pub async fn prepare_for_session(core: &Core, harness: Harness, workspace_cwd: Option<&Path>) {
-    let st = state::state_for(core);
-    let _guard = st.install_lock.lock().await;
+/// 설치 하나의 결과.
+struct Installed {
+    codex_untrusted: bool,
+    /// 스킬 설치 실패. 훅 상태에는 남기지 않는다.
+    skill_error: Option<String>,
+}
 
+async fn blocking<T: Send + 'static>(
+    work: impl FnOnce() -> Result<T, CoreError> + Send + 'static,
+) -> Result<T, CoreError> {
+    tokio::task::spawn_blocking(work)
+        .await
+        .map_err(|e| CoreError::failed(format!("훅 설치 작업이 멈췄다: {e}")))?
+}
+
+/// 설치 하나를 돌리고 훅 상태와 알림을 맞춘다. 설치 잠금을 쥔 채 부른다.
+async fn track(
+    core: &Core,
+    harness: Harness,
+    work: impl Future<Output = Result<Installed, CoreError>>,
+) {
     let before = observable_snapshot(core).await;
-    let home = core.home().clone();
-    let cwd = workspace_cwd.map(Path::to_path_buf);
-    let outcome = tokio::task::spawn_blocking(
-        move || -> Result<(HookInstallReport, bool, Option<String>), CoreError> {
-            let report = install_hooks(&home, harness)?;
-            if let Some(cwd) = &cwd {
-                cleanup_legacy_hooks(&home, cwd)?;
-            } else {
-                let _ = cleanup_global_legacy_hooks(&home)?;
-            }
-            let skill_err = install_skills(&home, harness).err().map(|e| e.message);
-            let codex_trusted = if harness == Harness::Codex {
-                !report.hooks_changed && is_codex_hooks_trusted(&home)
-            } else {
-                true
-            };
-            Ok((report, codex_trusted, skill_err))
-        },
-    )
-    .await;
-
     let mut codex_untrusted = false;
-    match outcome {
-        Ok(Ok((_report, codex_trusted, skill_err))) => {
+    match work.await {
+        Ok(done) => {
             state::remove_issue_quiet(core, harness, HookIssueKind::Install);
-            if let Some(err) = skill_err {
+            if let Some(err) = done.skill_error {
                 tracing::warn!(%harness, "스킬 설치 실패: {err}");
             }
-            codex_untrusted = harness == Harness::Codex && !codex_trusted;
+            codex_untrusted = done.codex_untrusted;
         }
-        Ok(Err(e)) => {
+        Err(e) => {
             tracing::warn!(%harness, "훅 설치 실패: {e}");
             state::set_issue_quiet(core, harness, HookIssueKind::Install, e.message, e.text);
         }
-        Err(join_err) => {
-            let msg = format!("훅 설치 작업이 멈췄다: {join_err}");
-            tracing::error!(%harness, "{msg}");
-            state::set_issue_quiet(core, harness, HookIssueKind::Install, msg, None);
-        }
     }
-
     let after = observable_snapshot(core).await;
     emit_if_observable_state_changed(core, &before, &after);
     state::sync_hook_failed_notice_for(core, harness);
@@ -323,21 +314,84 @@ pub async fn prepare_for_session(core: &Core, harness: Harness, workspace_cwd: O
     }
 }
 
+/// 세션을 띄울 때 해당 하니스의 훅·규칙·스킬 설치와 옛 흔적 정리, 훅 상태 갱신,
+/// codex 훅 신뢰 안내 알림을 한 번에 처리한다(B3-2 `adapter`가 호출). hermes는 `prepare_hermes`다.
+/// 실패해도 훅 상태·알림만 남기고 세션 기동은 막지 않는다(spec/03 10.2절, spec/04 1절).
+pub async fn prepare_for_session(core: &Core, harness: Harness, workspace_cwd: Option<&Path>) {
+    let st = state::state_for(core);
+    let _guard = st.install_lock.lock().await;
+    let home = core.home().clone();
+    let cwd = workspace_cwd.map(Path::to_path_buf);
+    let work = blocking(move || {
+        let report = install_hooks(&home, harness)?;
+        if let Some(cwd) = &cwd {
+            cleanup_legacy_hooks(&home, cwd)?;
+        } else {
+            let _ = cleanup_global_legacy_hooks(&home)?;
+        }
+        Ok(Installed {
+            codex_untrusted: harness == Harness::Codex
+                && (report.hooks_changed || !is_codex_hooks_trusted(&home)),
+            skill_error: install_skills(&home, harness).err().map(|e| e.message),
+        })
+    });
+    track(core, harness, work).await;
+}
+
+/// `prepare_for_session`의 hermes판. 설정은 `hermes` 명령으로 바꾸므로 실행 파일과 환경이 필요하다. 플러그인이나 설정이
+/// 바뀌었으면 떠 있는 gateway가 다시 읽게 한다.
+pub async fn prepare_hermes(core: &Core, hermes: &Path, exe: &Path, env: &ShellEnv) {
+    let st = state::state_for(core);
+    let _guard = st.install_lock.lock().await;
+    track(
+        core,
+        Harness::Hermes,
+        install_hermes(core, hermes, exe, env),
+    )
+    .await;
+}
+
+async fn install_hermes(
+    core: &Core,
+    hermes: &Path,
+    exe: &Path,
+    env: &ShellEnv,
+) -> Result<Installed, CoreError> {
+    let (home, dir) = (core.home().clone(), hermes.to_path_buf());
+    let (wrote, skill_error) = blocking(move || {
+        hermes::remember_home(&home, &dir)?;
+        let wrote = install_hooks(&home, Harness::Hermes)?.hooks_changed;
+        let skill_error = install_skills(&home, Harness::Hermes).err();
+        Ok((wrote, skill_error.map(|e| e.message)))
+    })
+    .await?;
+    if hermes::enable(hermes, exe, env).await? || wrote {
+        crate::hermes_gateway::reload_plugins(hermes).await?;
+    }
+    Ok(Installed {
+        codex_untrusted: false,
+        skill_error,
+    })
+}
+
 /// 지정한 하니스의 전역 훅·허용 규칙·스킬을 다시 설치한다(`install.repair` 및 `hook-failed`의 '다시 설치' 단추).
 pub async fn repair_harness(core: &Core, harness: Harness) -> Result<(), CoreError> {
     let st = state::state_for(core);
     let _guard = st.install_lock.lock().await;
 
     let before = observable_snapshot(core).await;
-    let home = core.home().clone();
-    let outcome = tokio::task::spawn_blocking(move || -> Result<(), CoreError> {
-        install_hooks(&home, harness)?;
-        let _ = cleanup_global_legacy_hooks(&home)?;
-        install_skills(&home, harness)?;
-        Ok(())
-    })
-    .await
-    .map_err(|e| CoreError::failed(format!("다시 설치 작업이 멈췄다: {e}")))?;
+    let outcome = if harness == Harness::Hermes {
+        repair_hermes(core).await
+    } else {
+        let home = core.home().clone();
+        blocking(move || {
+            install_hooks(&home, harness)?;
+            let _ = cleanup_global_legacy_hooks(&home)?;
+            install_skills(&home, harness)?;
+            Ok(())
+        })
+        .await
+    };
 
     let result = match outcome {
         Ok(()) => {
@@ -359,6 +413,19 @@ pub async fn repair_harness(core: &Core, harness: Harness) -> Result<(), CoreErr
     emit_if_observable_state_changed(core, &before, &after);
     state::sync_hook_failed_notice_for(core, harness);
     result
+}
+
+async fn repair_hermes(core: &Core) -> Result<(), CoreError> {
+    let exe = env_probe::resolve(Harness::Hermes).await.ok_or_else(|| {
+        CoreError::not_found("hermes 실행 파일을 찾지 못했다")
+            .with_text("cli.not-found", [("harness", "hermes".to_owned())])
+    })?;
+    let env = env_probe::shell_env().await;
+    let hermes = crate::hermes_gateway::home(&exe, &env).await?;
+    match install_hermes(core, &hermes, &exe, &env).await?.skill_error {
+        Some(why) => Err(CoreError::failed(why)),
+        None => Ok(()),
+    }
 }
 
 pub fn register(r: &mut Registry) {

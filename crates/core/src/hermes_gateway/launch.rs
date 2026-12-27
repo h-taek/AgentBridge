@@ -79,6 +79,16 @@ pub async fn ensure(
     Err(unreachable("시한 안에 준비되지 않았다"))
 }
 
+/// 이 홈의 프로필로 도는 hermes 명령. 프로필을 정해 주지 않으면 `HERMES_HOME`이 있어도 사용자가 마지막에 고른 프로필로 돈다.
+pub(crate) fn command(home: &Path, exe: &Path, env: &ShellEnv) -> Command {
+    let mut command = Command::new(exe);
+    command.env_clear().envs(env).env("HERMES_HOME", home);
+    if !home.parent().is_some_and(|dir| dir.ends_with("profiles")) {
+        command.args(["--profile", "default"]);
+    }
+    command
+}
+
 /// core가 내려가도 남는 프로세스로 켠다. 쓰는 화면과 할 일이 없으면 스스로 꺼진다(`--idle-exit`).
 fn start(
     home: &Path,
@@ -95,16 +105,8 @@ fn start(
         .truncate(true)
         .mode(0o600)
         .open(log)?;
-    let mut command = Command::new(exe);
-    // 프로필을 정해 주지 않으면 `HERMES_HOME`이 있어도 사용자가 마지막에 고른 프로필의 gateway가 켜진다.
-    if !home.parent().is_some_and(|dir| dir.ends_with("profiles")) {
-        command.args(["--profile", "default"]);
-    }
-    Ok(command
+    Ok(command(home, exe, env)
         .args(["gateway", "run", "--quiet", "--idle-exit"])
-        .env_clear()
-        .envs(env)
-        .env("HERMES_HOME", home)
         .current_dir(home)
         .process_group(0)
         .stdin(Stdio::null())

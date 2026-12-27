@@ -49,7 +49,7 @@ pub(super) fn request(
                 req
             }
         }
-        Harness::Opencode => unreachable!("opencode는 사용량을 조회하지 않는다"),
+        Harness::Opencode | Harness::Hermes => unreachable!("사용량을 조회하지 않는다"),
         Harness::Agy => {
             let base = agy_base
                 .filter(|s| !s.is_empty())

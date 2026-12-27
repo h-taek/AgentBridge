@@ -6,7 +6,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde_json::{Map, Value, json};
 
-use super::opencode;
+use super::{hermes, opencode};
 use crate::error::CoreError;
 use crate::fsutil::{atomic_write_preserving, exclusive_write};
 use crate::harness::Harness;
@@ -39,6 +39,7 @@ pub fn hook_file_path(home: &HomeEnv, harness: Harness) -> PathBuf {
         Harness::Codex => home.codex_dir().join("hooks.json"),
         Harness::Agy => home.gemini_dir().join("config").join("hooks.json"),
         Harness::Opencode => opencode::server_plugin_path(home),
+        Harness::Hermes => hermes::plugin_path(home),
     }
 }
 
@@ -779,6 +780,11 @@ pub fn install_hooks_with_clock(
             hook_file: hook_file_path(home, harness),
             hooks_changed: opencode::install(home)?,
         }),
+        // 설정에서 켜는 일은 `hermes config`를 불러야 해서 `prepare_hermes`가 한다.
+        Harness::Hermes => Ok(HookInstallReport {
+            hook_file: hook_file_path(home, harness),
+            hooks_changed: hermes::write_plugin(home)?,
+        }),
     }
 }
 
@@ -1155,6 +1161,9 @@ pub fn is_hook_installed(home: &HomeEnv, harness: Harness) -> bool {
     if harness == Harness::Opencode {
         return opencode::is_installed(home);
     }
+    if harness == Harness::Hermes {
+        return hermes::is_installed(home);
+    }
     let path = hook_file_path(home, harness);
     let Some(root) = read_json_object_quiet(&path) else {
         return false;
@@ -1205,7 +1214,7 @@ pub fn is_hook_installed(home: &HomeEnv, harness: Harness) -> bool {
             };
             has_cmd("PreInvocation") && has_cmd("Stop")
         }
-        Harness::Opencode => unreachable!("위에서 답했다"),
+        Harness::Opencode | Harness::Hermes => unreachable!("위에서 답했다"),
     }
 }
 
@@ -1397,6 +1406,7 @@ pub fn uninstall_hooks_and_rules(home: &HomeEnv) -> Result<Vec<PathBuf>, CoreErr
     }
 
     touched.extend(opencode::uninstall(home)?);
+    touched.extend(hermes::uninstall(home)?);
 
     if let Some(legacy_global) = cleanup_global_legacy_hooks(home)? {
         touched.push(legacy_global);

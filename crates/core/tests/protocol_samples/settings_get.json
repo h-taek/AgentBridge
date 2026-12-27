@@ -11,7 +11,8 @@
           "agy",
           "codex",
           "claude",
-          "opencode"
+          "opencode",
+          "hermes"
         ],
         "refine.fixedCli": "agy",
         "refine.model": "light",
@@ -21,6 +22,7 @@
         "launchArgs.codex": [],
         "launchArgs.agy": [],
         "launchArgs.opencode": [],
+        "launchArgs.hermes": [],
         "codeGraph.enabled": true
       },
       "errors": [

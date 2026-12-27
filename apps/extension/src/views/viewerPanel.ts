@@ -102,6 +102,7 @@ export interface ViewerAssets {
   codex: string;
   agy: string;
   opencode: string;
+  hermes: string;
   brand: string;
 }
 
@@ -326,6 +327,7 @@ class Viewer {
       codex: uri('media', 'logos', 'codex.svg'),
       agy: uri('media', 'logos', 'agy.svg'),
       opencode: uri('media', 'logos', 'opencode.svg'),
+      hermes: uri('media', 'logos', 'hermes.svg'),
       brand: uri('media', light ? 'mark-light.svg' : 'mark-dark.svg'),
     };
   }
@@ -769,7 +771,7 @@ export function buildViewerHtml(
 const vs = acquireVsCodeApi();
 const SERVER_ORIGIN = ${port ? JSON.stringify(`http://127.0.0.1:${port}`) : "''"};
 const TEXT = ${JSON.stringify(text)};
-const LOGO = ${JSON.stringify({ claude: assets.claude, codex: assets.codex, agy: assets.agy, opencode: assets.opencode })};
+const LOGO = ${JSON.stringify({ claude: assets.claude, codex: assets.codex, agy: assets.agy, opencode: assets.opencode, hermes: assets.hermes })};
 
 const $ = (id) => document.getElementById(id);
 const state = $('state'), load = $('load'), msg = $('msg'), again = $('again');

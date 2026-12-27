@@ -54,12 +54,14 @@ fn frontmatter_name(content: &str) -> Option<&str> {
 /// - codex: `~/.agents/skills`
 /// - agy: `~/.gemini/config/skills`
 /// - opencode: `~/.config/opencode/skills`
+/// - hermes: `<Hermes 홈>/skills`
 pub fn skill_root_dir(home: &HomeEnv, harness: Harness) -> PathBuf {
     match harness {
         Harness::Claude => home.claude_dir().join("skills"),
         Harness::Codex => home.agents_dir().join("skills"),
         Harness::Agy => home.gemini_dir().join("config").join("skills"),
         Harness::Opencode => home.opencode_dir().join("skills"),
+        Harness::Hermes => home.hermes_dir().join("skills"),
     }
 }
 
@@ -190,11 +192,19 @@ pub fn uninstall_skills(home: &HomeEnv) -> Vec<PathBuf> {
         names::UNMARKED_SKILL_DIRS[1],
     ];
 
-    for harness in Harness::ALL {
+    let mut roots: Vec<PathBuf> = Harness::ALL.map(|h| skill_root_dir(home, h)).to_vec();
+    // Hermes는 프로필마다 홈이 달라 설치한 홈을 모두 본다.
+    for hermes in home.hermes_homes() {
+        let root = hermes.join("skills");
+        if !roots.contains(&root) {
+            roots.push(root);
+        }
+    }
+    for root in roots {
         for dir_name in dirs {
             // 스킬 폴더와 SKILL.md를 symlink_metadata로 확인한다. 심링크면 따라가지 않고
             // 링크 자체도 지우지 않는다(바깥 위치의 스킬을 건드리지 않는다).
-            let dir = skill_root_dir(home, harness).join(dir_name);
+            let dir = root.join(dir_name);
             let file = dir.join("SKILL.md");
             removed.extend(remove_our_references(&dir, &[]));
             // 우리 소유로 확인된 파일만 지운다. 같은 이름의 사용자 스킬은 둔다.
@@ -209,7 +219,7 @@ pub fn uninstall_skills(home: &HomeEnv) -> Vec<PathBuf> {
                 removed.push(file);
             }
         }
-        if let Some(legacy) = remove_legacy_skill(&skill_root_dir(home, harness)) {
+        if let Some(legacy) = remove_legacy_skill(&root) {
             removed.push(legacy);
         }
     }

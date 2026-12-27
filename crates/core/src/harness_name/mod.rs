@@ -434,7 +434,9 @@ fn read_name_checked(home: &HomeEnv, m: &SessionMeta) -> std::io::Result<Option<
         Some(Harness::Codex) => {
             read_codex_thread_name_checked(home, m.model_session_id.as_deref().ok_or_else(unknown)?)
         }
-        Some(Harness::Opencode) => Err(std::io::Error::other("opencode 이름은 서버에 묻는다")),
+        Some(h @ (Harness::Opencode | Harness::Hermes)) => {
+            Err(std::io::Error::other(format!("{h} 이름은 서버에 묻는다")))
+        }
         Some(Harness::Agy) => read_agy_conversation_title_checked(
             home,
             m.model_session_id.as_deref().ok_or_else(unknown)?,
@@ -498,6 +500,8 @@ async fn write_name(
             .await?;
             Ok(true)
         }
+        // 4단계에서 만든다.
+        Some(Harness::Hermes) => Ok(false),
         Some(Harness::Opencode) => {
             let Some(id) = &m.model_session_id else {
                 return Ok(false);

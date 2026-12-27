@@ -12,17 +12,17 @@ from the model table, review rounds and merging — is orchestration, and its
 procedure is in the `ergane-orchestration` skill. Starting a sub for a
 single piece of work is not orchestration.
 
-    agent models [--harness claude,codex,agy,opencode]
+    agent models [--harness claude,codex,agy,opencode,hermes]
                                   each harness's plan and remaining usage, and
                                   its models with their tier, model-table scores
                                   and the efforts each takes
     agent models set <model id> [--coding N] [--reasoning N] [--agent N]
                 [--price <in>/<out>] [--note "..."]
                 [--tier frontier|smart|standard|light|off
-                 [--harness claude|codex|agy|opencode]]
+                 [--harness claude|codex|agy|opencode|hermes]]
                                   write one model's scores, note or tier into
                                   the model table
-    agent start --title "..." --prompt "..." [--harness claude,codex,agy,opencode]
+    agent start --title "..." --prompt "..." [--harness claude,codex,agy,opencode,hermes]
                 [--isolate] [--model <name> [--effort <level>]]
     agent list                    the subs you started, and their state
     agent check [--wait] [--for <seconds>]

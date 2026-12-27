@@ -579,11 +579,17 @@ fn full_lifecycle_idempotence_foreign_preservation_legacy_cleanup_and_uninstall(
         .join("notes.txt");
     std::fs::write(&extra_user_file, "keep me").unwrap();
 
-    // opencode 플러그인: 채울 자리가 남지 않고, 같은 폴더의 남의 플러그인은 제거 뒤에도 남는다.
-    let plugins = [server_plugin_path(&home), tui_plugin_path(&home)];
+    // opencode와 hermes 플러그인: 채울 자리가 남지 않고, 같은 폴더의 남의 플러그인은 제거 뒤에도 남는다.
+    let plugins = [
+        server_plugin_path(&home),
+        tui_plugin_path(&home),
+        hook_file_path(&home, Harness::Hermes),
+    ];
     for p in &plugins {
         let body = std::fs::read_to_string(p).unwrap();
-        assert!(!body.contains("__"), "{}", p.display());
+        for slot in ["__TABS__", "__ROOTS__", "__CLI__", "__RUN__", "__REFINE"] {
+            assert!(!body.contains(slot), "{}", p.display());
+        }
     }
     let foreign_plugin = home.opencode_dir().join("plugins/mine.js");
     std::fs::write(&foreign_plugin, "export default {}\n").unwrap();
@@ -614,6 +620,7 @@ fn full_lifecycle_idempotence_foreign_preservation_legacy_cleanup_and_uninstall(
         assert!(!p.exists(), "{}", p.display());
     }
     assert!(!plugins[1].parent().unwrap().exists());
+    assert!(!plugins[2].parent().unwrap().exists());
     assert!(foreign_plugin.is_file());
     for h in Harness::ALL {
         for dir in [

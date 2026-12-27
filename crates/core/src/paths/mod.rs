@@ -61,6 +61,32 @@ impl HomeEnv {
         self.home.join(".gemini")
     }
 
+    /// Ergane가 플러그인을 설치한 Hermes 홈들(`~/ergane/hermes-homes`, 줄마다 하나). 마지막 줄이 지금 쓰는 프로필이다.
+    pub fn hermes_homes_file(&self) -> PathBuf {
+        self.installed_root().join("hermes-homes")
+    }
+
+    pub fn hermes_homes(&self) -> Vec<PathBuf> {
+        std::fs::read_to_string(self.hermes_homes_file())
+            .unwrap_or_default()
+            .lines()
+            .filter(|l| !l.is_empty())
+            .map(PathBuf::from)
+            .collect()
+    }
+
+    /// 지금 쓰는 Hermes 홈. 아직 설치한 적이 없으면 `~/.hermes`다.
+    pub fn hermes_dir(&self) -> PathBuf {
+        self.hermes_homes()
+            .pop()
+            .unwrap_or_else(|| self.home.join(".hermes"))
+    }
+
+    /// Hermes 화면이 지금 보는 대화를 적은 파일들(`~/ergane/hermes-tabs/<Ergane 세션 id>`, spec/03 10.5절).
+    pub fn hermes_tabs_dir(&self) -> PathBuf {
+        self.installed_root().join("hermes-tabs")
+    }
+
     /// opencode의 전역 설정 폴더 `~/.config/opencode`.
     pub fn opencode_dir(&self) -> PathBuf {
         self.home.join(".config/opencode")

@@ -376,9 +376,9 @@ async fn status_lists_every_section_for_every_harness() {
     for head in ["### 훅", "### 스킬", "### 허용 규칙"] {
         assert!(out.contains(head), "{head}");
     }
-    // 훅 4 + 스킬 4 + 허용 규칙 2(claude, codex)가 모두 '안 깔림'이다.
-    assert_eq!(out.matches("안 깔림").count(), 10, "{out}");
-    for h in ["claude", "codex", "agy", "opencode"] {
+    // 훅 5 + 스킬 5 + 허용 규칙 2(claude, codex)가 모두 '안 깔림'이다.
+    assert_eq!(out.matches("안 깔림").count(), 12, "{out}");
+    for h in ["claude", "codex", "agy", "opencode", "hermes"] {
         assert!(out.contains(&format!("- {h:<9}")), "{h}");
     }
 }
