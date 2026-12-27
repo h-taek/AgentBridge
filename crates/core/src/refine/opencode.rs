@@ -26,6 +26,10 @@ const TITLE: &str = "Ergane 요약";
 /// 이 프로세스가 지금 돌리는 요약용 대화.
 static RUNNING: LazyLock<Mutex<HashSet<String>>> = LazyLock::new(Mutex::default);
 
+pub(crate) fn is_running() -> bool {
+    !RUNNING.lock().expect("refine ids").is_empty()
+}
+
 /// `model`이 있으면 그 모델로 돌린다. 없으면 `session`(요약을 일으킨 opencode 대화)이 마지막으로 쓴 모델로, 그것도 없으면
 /// 사용자 기본 모델로 돌린다.
 pub(super) async fn run(
@@ -47,10 +51,12 @@ pub(super) async fn run(
         (None, Some(id)) => server.last_model(id).await.unwrap_or_default(),
         (None, None) => None,
     };
-    refine(&server, cwd, model.as_ref(), prompt, LIMIT, &|| {
+    let out = refine(&server, cwd, model.as_ref(), prompt, LIMIT, &|| {
         core.is_closing()
     })
-    .await
+    .await;
+    opencode::stop_later(core);
+    out
 }
 
 async fn refine(

@@ -11,6 +11,7 @@ pub mod opencode_server;
 pub mod paths;
 pub mod proc;
 pub mod settings;
+pub(crate) mod shared_server;
 pub mod shell;
 pub mod types;
 // ─── 서버와 연결 ───

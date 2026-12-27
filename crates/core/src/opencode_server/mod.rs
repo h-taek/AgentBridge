@@ -1,7 +1,7 @@
 //! opencode 공유 서버 켜기·접속과 API 호출(spec/03 7.7절).
 //!
-//! opencode는 화면과 서버가 다른 프로세스이고, Ergane는 사용자의 opencode와 같은 서버를 쓴다. 이 서버를 끄거나 다시
-//! 켜지 않는다. `connected`는 떠 있는 서버에만 붙고, 켜는 것은 `ensure`뿐이다.
+//! opencode는 화면과 서버가 다른 프로세스이고, Ergane는 사용자의 opencode와 같은 서버를 쓴다. `connected`는 떠 있는
+//! 서버에만 붙고, 켜는 것은 `ensure`뿐이다. 끄는 때는 `adapter::opencode`가 정한다.
 //!
 //! 없는 대화(404)는 `ErrorKind::NotFound`, 붙지 못한 것과 그 밖의 오류는 `ErrorKind::Failed`다. 삭제 복구가 둘을 가른다.
 
@@ -17,6 +17,7 @@ use crate::env_probe::ShellEnv;
 use crate::error::CoreError;
 use crate::paths::HomeEnv;
 use crate::proc;
+use crate::shared_server;
 
 /// API 요청 하나의 시한.
 const REQUEST_LIMIT: Duration = Duration::from_secs(10);
@@ -24,6 +25,8 @@ const REQUEST_LIMIT: Duration = Duration::from_secs(10);
 const PROMPT_LIMIT: Duration = Duration::from_secs(30);
 /// 떠 있는지 볼 때의 시한.
 const PROBE_LIMIT: Duration = Duration::from_secs(2);
+/// `opencode service stop`의 시한.
+const STOP_LIMIT: Duration = Duration::from_secs(5);
 /// `opencode service start`와 그 뒤 등록 파일이 생길 때까지의 시한.
 const START_LIMIT: Duration = Duration::from_secs(20);
 /// 대화 기록 한 쪽의 줄 수.
@@ -43,6 +46,7 @@ struct Registration {
     password: String,
     #[serde(default)]
     version: String,
+    pid: Option<u32>,
 }
 
 #[derive(Clone)]
@@ -50,6 +54,7 @@ pub struct Server {
     client: Client,
     base: String,
     password: String,
+    pid: Option<u32>,
 }
 
 /// 만들 대화의 모델. `variant`는 추론 강도다.
@@ -97,10 +102,33 @@ pub async fn connected(home: &HomeEnv) -> Option<Server> {
     if major(&reg.version)? < MIN_MAJOR {
         return None;
     }
-    let server = Server::new(&reg.url, reg.password).ok()?;
+    let mut server = Server::new(&reg.url, reg.password).ok()?;
+    server.pid = reg.pid;
     let probe = server.send(Method::GET, "/api/session", &[("limit", "1")], None);
     tokio::time::timeout(PROBE_LIMIT, probe).await.ok()?.ok()?;
     Some(server)
+}
+
+fn command(home: &HomeEnv, exe: &Path, env: &ShellEnv, args: &[&str]) -> Command {
+    let mut command = Command::new(exe);
+    command
+        .env_clear()
+        .envs(env)
+        .current_dir(&home.home)
+        .args(args);
+    command
+}
+
+/// 서버를 끈다. 화면이 붙어 있는지는 보지 않는다.
+pub async fn stop(home: &HomeEnv, exe: &Path, env: &ShellEnv) -> Result<(), CoreError> {
+    let mut stop = command(home, exe, env, &["service", "stop"]);
+    let out = proc::capture(&mut stop, STOP_LIMIT).await?;
+    if out.status.success() {
+        return Ok(());
+    }
+    Err(CoreError::failed(
+        String::from_utf8_lossy(&out.stderr).trim().to_owned(),
+    ))
 }
 
 /// 떠 있으면 붙고, 없으면 켠 뒤 붙는다. `env`에는 세션 신원 변수가 없어야 한다(서버가 모든 대화에 물려준다).
@@ -108,15 +136,7 @@ pub async fn ensure(home: &HomeEnv, exe: &Path, env: &ShellEnv) -> Result<Server
     if let Some(server) = connected(home).await {
         return Ok(server);
     }
-    let command = |args: &[&str]| {
-        let mut command = Command::new(exe);
-        command
-            .env_clear()
-            .envs(env)
-            .current_dir(&home.home)
-            .args(args);
-        command
-    };
+    let command = |args: &[&str]| command(home, exe, env, args);
     let version = proc::capture(&mut command(&["--version"]), START_LIMIT).await?;
     if major(&String::from_utf8_lossy(&version.stdout)).is_none_or(|v| v < MIN_MAJOR) {
         return Err(CoreError::failed(TOO_OLD).with_text("opencode.too-old", []));
@@ -156,7 +176,21 @@ impl Server {
             client,
             base: url.trim_end_matches('/').to_owned(),
             password,
+            pid: None,
         })
+    }
+
+    /// 붙은 화면도 도는 대화도 없다. 알아내지 못하면 거짓이다.
+    pub async fn is_unused(&self) -> bool {
+        let port = reqwest::Url::parse(&self.base).ok().and_then(|u| u.port());
+        let (Some(pid), Some(port)) = (self.pid, port) else {
+            return false;
+        };
+        let active = self
+            .send(Method::GET, "/api/session/active", &[], None)
+            .await;
+        let idle = active.is_ok_and(|v| v["data"].as_object().is_some_and(|m| m.is_empty()));
+        idle && shared_server::has_clients(pid, port).await == Some(false)
     }
 
     async fn send(

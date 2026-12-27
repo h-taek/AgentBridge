@@ -395,6 +395,9 @@ pub(crate) async fn end_session(
         }
     }
     live.release_running();
+    if live.harness == Some(Harness::Opencode) {
+        opencode::stop_later(core);
+    }
     let patch = SessionPatch {
         closed_at: Some(Some(now_iso())),
         ..Default::default()
@@ -1416,6 +1419,7 @@ pub fn register(r: &mut Registry) {
                 });
             }
             while set.join_next().await.is_some() {}
+            opencode::stop_on_close(&core).await;
         }
     });
 }

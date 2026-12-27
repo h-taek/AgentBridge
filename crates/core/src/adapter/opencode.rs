@@ -1,4 +1,4 @@
-//! opencode 세션 띄우기·끝내기에서 서버와 하는 일(spec/03 7.7절).
+//! opencode 세션 띄우기·끝내기에서 서버와 하는 일과, 쓰지 않는 서버 끄기(spec/03 7.7절).
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -14,12 +14,17 @@ use crate::error::{CoreError, ErrorKind};
 use crate::harness::Harness;
 use crate::opencode_server::{self, ModelRef, Server};
 use crate::protocol::{NoticeKind, Text};
+use crate::shared_server::{Gate, IDLE_WAIT};
 
 const CLI_CONFIG_ENV: &str = "OPENCODE_CLI_CONFIG_CONTENT";
 /// 화면이 대화를 열 때까지 첫 지시를 미루는 시한.
 const SCREEN_LIMIT: Duration = Duration::from_secs(15);
 /// 끝낼 때 중단 요청의 시한.
 const INTERRUPT_LIMIT: Duration = Duration::from_secs(2);
+/// core가 내려갈 때 서버를 확인하고 끄는 데 쓰는 시한.
+const CLOSE_LIMIT: Duration = Duration::from_secs(5);
+
+static GATE: Gate = Gate::new();
 
 /// 새 대화 id.
 pub fn new_conversation_id() -> String {
@@ -53,6 +58,8 @@ async fn server(
     program: &Path,
     env: &BTreeMap<String, String>,
 ) -> Result<Server, CoreError> {
+    let _using = GATE.enter().await;
+    stop_later(core);
     if let Some(server) = opencode_server::connected(core.home()).await {
         sweep_once(&server);
         return Ok(server);
@@ -66,15 +73,79 @@ async fn server(
 
 /// 세션을 띄우는 것 말고 서버가 필요한 일(이름·삭제·모델 목록·요약)이 붙는 자리. 떠 있지 않으면 켠다.
 pub(crate) async fn attach(core: &Core, locator: &dyn HarnessLocator) -> Result<Server, CoreError> {
-    if let Some(server) = opencode_server::connected(core.home()).await {
-        sweep_once(&server);
-        return Ok(server);
+    {
+        let _using = GATE.enter().await;
+        if let Some(server) = opencode_server::connected(core.home()).await {
+            stop_later(core);
+            sweep_once(&server);
+            return Ok(server);
+        }
     }
     let program = locator.resolve(Harness::Opencode).await.ok_or_else(|| {
         CoreError::not_found("opencode 실행 파일을 찾지 못했다")
             .with_text("cli.not-found", [("harness", "opencode".to_owned())])
     })?;
     server(core, &program, &locator.env().await).await
+}
+
+/// 30초 동안 아무도 쓰지 않고, 도는 탭과 요약도, Ergane 밖의 화면도 없으면 서버를 끈다. 탭이나 요약이 끝날 때와 서버에
+/// 붙을 때마다 부른다.
+pub(crate) fn stop_later(core: &Core) {
+    let core = core.downgrade();
+    tokio::spawn(GATE.stop_after(IDLE_WAIT, async move || {
+        if let Some(core) = core.upgrade()
+            && !core.is_closing()
+        {
+            stop_if_unused(&core).await;
+        }
+    }));
+}
+
+/// core가 내려간다. 기다릴 수 없어 지금 보고 끈다. 이 core가 쓰지 않은 서버는 건드리지 않는다.
+pub(crate) async fn stop_on_close(core: &Core) {
+    if !GATE.used() {
+        return;
+    }
+    let stop = async {
+        // 도는 요약은 내려가는 것을 보고 스스로 멈춘다. 그 대화를 지운 뒤에 끈다.
+        while crate::refine::opencode_running() {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        GATE.stop_after(Duration::ZERO, async || stop_if_unused(core).await)
+            .await;
+    };
+    if tokio::time::timeout(CLOSE_LIMIT, stop).await.is_err() {
+        tracing::warn!("내려가는 동안 opencode 서버를 확인하지 못했다");
+    }
+}
+
+async fn stop_if_unused(core: &Core) {
+    let Some(hub) = crate::sessions::hub_of(core) else {
+        return;
+    };
+    let running = hub
+        .all()
+        .iter()
+        .any(|l| l.harness == Some(Harness::Opencode) && !l.is_ended());
+    if running || crate::refine::opencode_running() {
+        return;
+    }
+    let Some(server) = opencode_server::connected(core.home()).await else {
+        return;
+    };
+    let locator = hub.locator();
+    let Some(program) = locator.resolve(Harness::Opencode).await else {
+        return;
+    };
+    let env = env_probe::headless_env(locator.env().await);
+    // 끄기 바로 앞에서 본다. 실행 파일을 찾는 데 1초쯤 걸린다.
+    if !server.is_unused().await {
+        return;
+    }
+    match opencode_server::stop(core.home(), &program, &env).await {
+        Ok(()) => tracing::info!("쓰지 않는 opencode 서버를 껐다"),
+        Err(e) => tracing::warn!("opencode 서버를 끄지 못했다: {e}"),
+    }
 }
 
 /// 앞 core가 남긴 요약용 대화를 이 프로세스에서 처음 붙을 때 한 번 지운다. 기다리지 않는다.

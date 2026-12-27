@@ -24,7 +24,7 @@ use crate::registry::{BoxFuture, Registry};
 use crate::settings::{RefinePolicy, SettingsValues};
 use crate::types::ModelTier;
 
-pub(crate) use opencode::sweep as sweep_opencode;
+pub(crate) use opencode::{is_running as opencode_running, sweep as sweep_opencode};
 
 pub fn register(_r: &mut Registry) {}
 
