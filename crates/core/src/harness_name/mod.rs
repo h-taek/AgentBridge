@@ -15,6 +15,7 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 
+use crate::chat_server::ServerKey;
 use crate::cli_dispatch::valid_session_id;
 use crate::contracts::SessionNames;
 use crate::core::{Core, NewNotice, NoticeTarget};
@@ -444,24 +445,22 @@ fn read_name_checked(home: &HomeEnv, m: &SessionMeta) -> std::io::Result<Option<
     }
 }
 
-/// 하니스가 저장한 이름. opencode는 떠 있는 서버에 묻고, 나머지는 파일에서 읽는다.
+/// 하니스가 저장한 이름. opencode와 hermes는 떠 있는 서버에 묻고, 나머지는 파일에서 읽는다.
 async fn harness_title(core: &Core, m: &SessionMeta) -> std::io::Result<Option<String>> {
-    if m.model != Some(Harness::Opencode) {
+    let Some(key) = ServerKey::of(m) else {
         return read_name_checked(core.home(), m);
-    }
+    };
     let other = |text: &str| std::io::Error::other(text.to_owned());
     let id = m
         .model_session_id
         .as_deref()
         .ok_or_else(|| other("하니스 세션 id를 모른다"))?;
-    let server = crate::opencode_server::connected(core.home())
+    let mut server = key
+        .connected(core)
         .await
-        .ok_or_else(|| other("opencode 서버가 떠 있지 않다"))?;
-    match server.info(id).await {
-        Ok(info) => Ok(info["title"]
-            .as_str()
-            .filter(|t| !t.trim().is_empty())
-            .map(str::to_owned)),
+        .ok_or_else(|| other("하니스 서버가 떠 있지 않다"))?;
+    match server.title(id).await {
+        Ok(title) => Ok(title),
         // 첫 입력 전이라 아직 만들어지지 않았다.
         Err(e) if e.kind == ErrorKind::NotFound => Ok(None),
         Err(e) => Err(other(&e.message)),
@@ -500,13 +499,11 @@ async fn write_name(
             .await?;
             Ok(true)
         }
-        // 4단계에서 만든다.
-        Some(Harness::Hermes) => Ok(false),
-        Some(Harness::Opencode) => {
-            let Some(id) = &m.model_session_id else {
+        Some(Harness::Opencode | Harness::Hermes) => {
+            let (Some(key), Some(id)) = (ServerKey::of(m), &m.model_session_id) else {
                 return Ok(false);
             };
-            let server = crate::adapter::opencode::attach(core, hub.locator().as_ref()).await?;
+            let mut server = key.attach(core, hub.locator().as_ref()).await?;
             match server.rename(id, name).await {
                 Ok(()) => Ok(true),
                 // 첫 입력 전이라 아직 만들어지지 않았다. 첫 턴을 기록할 때 넣는다.

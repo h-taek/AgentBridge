@@ -178,6 +178,7 @@ fn samples() -> Vec<Sample> {
         model: Some(Harness::Codex),
         model_session_id: None,
         prior_model_session_ids: None,
+        hermes_home: None,
         created_at: "2026-12-16T00:00:00.000Z".into(),
         closed_at: None,
         title: None,

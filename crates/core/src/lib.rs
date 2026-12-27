@@ -8,6 +8,7 @@ pub mod codex_app_server;
 pub mod env_probe;
 pub mod harness;
 pub mod hermes_gateway;
+pub mod hermes_tabs;
 pub mod opencode_server;
 pub mod paths;
 pub mod proc;
@@ -59,6 +60,7 @@ pub mod install;
 pub mod templates;
 // ─── 뷰어·검색·모니터·CLI ───
 pub mod browser;
+mod chat_server;
 pub mod cli;
 pub mod graph;
 pub mod monitor;

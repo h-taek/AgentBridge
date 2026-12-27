@@ -325,6 +325,15 @@ impl Paths {
     pub fn sessions_dir(&self, workspace_id: &str) -> PathBuf {
         self.workspace_dir(workspace_id).join("sessions")
     }
+    /// 이 세션이 있는 워크스페이스. 하나로 정해지지 않으면 `None`이다. `session_id`는 경로 조각으로 쓸 수 있는 값이어야 한다.
+    pub fn workspace_of_session(&self, session_id: &str) -> Option<String> {
+        let mut found = std::fs::read_dir(self.workspaces_dir())
+            .ok()?
+            .flatten()
+            .filter_map(|e| e.file_name().into_string().ok())
+            .filter(|ws| !ws.starts_with('.') && self.session_dir(ws, session_id).is_dir());
+        found.next().filter(|_| found.next().is_none())
+    }
     pub fn session_dir(&self, workspace_id: &str, session_id: &str) -> PathBuf {
         self.sessions_dir(workspace_id).join(session_id)
     }

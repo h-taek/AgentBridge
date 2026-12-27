@@ -8,10 +8,10 @@ use tokio_tungstenite::tungstenite::handshake::server::{Request, Response};
 use super::*;
 use crate::env_probe::ShellEnv;
 
-type Calls = Arc<Mutex<Vec<Value>>>;
+pub(crate) type Calls = Arc<Mutex<Vec<Value>>>;
 
 /// `homes`를 맡은 가짜 gateway. `answer`는 요청 하나의 답(`result`나 `error`)이고, 답마다 진행 알림을 앞에 보낸다.
-async fn serve(
+pub(crate) async fn serve(
     socket: &Path,
     homes: &[&Path],
     answer: impl Fn(&Value) -> Value + Send + Sync + 'static,
@@ -74,7 +74,7 @@ async fn serve(
     calls
 }
 
-// 잡는 결함: 읽고 바꾸는 사이에 턴이 끝나면 이름 · 폴더 · 삭제가 실패한다. 없는 대화를 다른 오류로 알려 삭제 복구가 판정을
+// 잡는 결함: 읽고 바꾸는 사이에 턴이 끝나거나 방금 중단한 턴이 아직 멈추는 중이면 이름 · 폴더 · 삭제가 실패한다. 없는 대화를 다른 오류로 알려 삭제 복구가 판정을
 // 미룬다.
 #[tokio::test]
 async fn a_change_is_retried_against_the_newer_revision() {
@@ -95,7 +95,8 @@ async fn a_change_is_retried_against_the_newer_revision() {
                 return json!({ "result": { "revision": *now, "execution_generation": 3 } });
             }
             match call["params"]["expected_revision"].as_u64() {
-                Some(8) => json!({ "result": {} }),
+                Some(8) => refused("session_busy"),
+                Some(9) => json!({ "result": {} }),
                 _ => refused("revision_conflict"),
             }
         },
@@ -104,7 +105,7 @@ async fn a_change_is_retried_against_the_newer_revision() {
     let mut gateway = connected(dir.path()).await.unwrap();
     gateway.rename("mine", "새 이름").await.unwrap();
     let last = calls.lock().unwrap().last().unwrap()["params"].clone();
-    assert_eq!(last["expected_revision"], 8);
+    assert_eq!(last["expected_revision"], 9);
     assert_eq!(last["payload"], json!({ "title": "새 이름" }));
 
     let gone = gateway.delete("gone").await.unwrap_err();

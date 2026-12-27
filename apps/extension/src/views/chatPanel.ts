@@ -1568,6 +1568,11 @@ export class ChatPanel implements TabView {
         <span class="mp-item-name">OpenCode</span>
         <span class="mp-item-desc"></span>
       </div>
+      <div class="mp-item" data-model="hermes">
+        <span class="mp-item-dot"></span>
+        <span class="mp-item-name">Hermes</span>
+        <span class="mp-item-desc"></span>
+      </div>
     </div>
   </div>
   <div id="terminal-container">
@@ -2102,6 +2107,7 @@ const MODEL_CHOICES: ModelChoice[] = [
   { label: 'Codex', description: 'OpenAI Codex CLI', model: 'codex' },
   { label: 'Antigravity', description: 'Antigravity CLI', model: 'agy' },
   { label: 'OpenCode', description: 'OpenCode CLI', model: 'opencode' },
+  { label: 'Hermes', description: 'Hermes Agent', model: 'hermes' },
 ];
 
 function timeAgo(iso: string): string {

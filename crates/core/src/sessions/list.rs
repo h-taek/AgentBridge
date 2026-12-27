@@ -140,6 +140,7 @@ mod tests {
             model: Some(Harness::Claude),
             model_session_id: None,
             prior_model_session_ids: None,
+            hermes_home: None,
             created_at: "2026-01-01T00:00:00.000Z".into(),
             closed_at: closed.then(|| "2026-01-02T00:00:00.000Z".into()),
             title: None,

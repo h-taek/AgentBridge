@@ -95,6 +95,10 @@ pub struct SessionMeta {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub prior_model_session_ids: Option<Vec<String>>,
+    /// hermes 대화가 있는 Hermes 홈. 프로필을 바꿔도 그 대화의 gateway에 붙는다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub hermes_home: Option<String>,
     pub created_at: String,
     pub closed_at: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

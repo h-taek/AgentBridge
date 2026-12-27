@@ -225,12 +225,49 @@ async fn opencode(core: &Core) -> Result<Vec<ListedModel>, CoreError> {
         .map_err(|_| proc::timeout_error(LIMIT))?
 }
 
+/// 추론을 지원하는 모델이 받는 강도(spec/02 4.9절).
+const HERMES_EFFORTS: [&str; 7] = ["minimal", "low", "medium", "high", "xhigh", "max", "ultra"];
+
+/// 로그인한 프로바이더의 모델만 싣는다.
+fn parse_hermes(providers: &[Value]) -> Vec<ListedModel> {
+    let mut out = vec![];
+    for provider in providers.iter().filter(|p| p["authenticated"] == true) {
+        let Some(slug) = provider["slug"].as_str() else {
+            continue;
+        };
+        for model in provider["models"].as_array().into_iter().flatten() {
+            let Some(id) = model.as_str() else { continue };
+            let reasoning = provider["capabilities"][id]["reasoning"] == true;
+            let efforts: &[&str] = if reasoning { &HERMES_EFFORTS } else { &[] };
+            out.push(ListedModel {
+                id: format!("{slug}/{id}"),
+                efforts: efforts.iter().map(|e| (*e).to_owned()).collect(),
+                aliases: Vec::new(),
+            });
+        }
+    }
+    out
+}
+
+async fn hermes(core: &Core) -> Result<Vec<ListedModel>, CoreError> {
+    let work = async {
+        let locator = adapter::default_locator();
+        let mut gateway = adapter::hermes::attach(core, locator.as_ref(), None).await?;
+        Ok(parse_hermes(&gateway.models().await?))
+    };
+    tokio::time::timeout(LIMIT, work)
+        .await
+        .map_err(|_| proc::timeout_error(LIMIT))?
+}
+
 /// Performs a fresh lookup. Claude aliases are retained for selection diagnostics.
 pub async fn lookup(harness: Harness, core: &Core) -> Result<Vec<ListedModel>, CoreError> {
     let rows = if harness == Harness::Codex {
         codex(core.version()).await?
     } else if harness == Harness::Opencode {
         opencode(core).await?
+    } else if harness == Harness::Hermes {
+        hermes(core).await?
     } else {
         let start = Instant::now();
         let mut command = tokio::time::timeout(LIMIT, env_probe::command(harness))
@@ -273,9 +310,7 @@ pub async fn lookup(harness: Harness, core: &Core) -> Result<Vec<ListedModel>, C
                 }
                 parse_agy(&String::from_utf8_lossy(&out.stdout))?
             }
-            Harness::Codex | Harness::Opencode => unreachable!(),
-            // 4단계에서 만든다.
-            Harness::Hermes => vec![],
+            Harness::Codex | Harness::Opencode | Harness::Hermes => unreachable!(),
         }
     };
     if rows.is_empty() {
@@ -369,5 +404,13 @@ mod tests {
             ["first", "second"]
         );
         assert_eq!(codex[1].efforts, ["high"]);
+        let hermes = parse_hermes(&[
+            json!({"slug":"nous","authenticated":false,"models":["x"]}),
+            json!({"slug":"router","authenticated":true,"models":["org/m","plain"],
+                "capabilities":{"org/m":{"reasoning":true},"plain":{"reasoning":false}}}),
+        ]);
+        let ids: Vec<&str> = hermes.iter().map(|row| row.id.as_str()).collect();
+        assert_eq!(ids, ["router/org/m", "router/plain"], "로그인한 곳만");
+        assert_eq!((hermes[0].efforts.len(), hermes[1].efforts.len()), (7, 0));
     }
 }

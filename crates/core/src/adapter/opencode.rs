@@ -19,8 +19,6 @@ use crate::shared_server::{Gate, IDLE_WAIT};
 const CLI_CONFIG_ENV: &str = "OPENCODE_CLI_CONFIG_CONTENT";
 /// 화면이 대화를 열 때까지 첫 지시를 미루는 시한.
 const SCREEN_LIMIT: Duration = Duration::from_secs(15);
-/// 끝낼 때 중단 요청의 시한.
-const INTERRUPT_LIMIT: Duration = Duration::from_secs(2);
 /// core가 내려갈 때 서버를 확인하고 끄는 데 쓰는 시한.
 const CLOSE_LIMIT: Duration = Duration::from_secs(5);
 
@@ -67,7 +65,10 @@ async fn server(
     let env = env_probe::headless_env(env.clone());
     let server = opencode_server::ensure(core.home(), program, &env).await?;
     sweep_once(&server);
-    tokio::spawn(crate::transcript::catch_up_opencode(core.clone()));
+    tokio::spawn(crate::transcript::catch_up_server(
+        core.clone(),
+        Harness::Opencode,
+    ));
     Ok(server)
 }
 
@@ -156,7 +157,7 @@ fn sweep_once(server: &Server) {
     }
     let server = server.clone();
     tokio::spawn(async move {
-        if let Err(e) = crate::refine::sweep_opencode(&server).await {
+        if let Err(e) = crate::refine::sweep_opencode(server).await {
             DONE.store(false, Ordering::SeqCst);
             tracing::warn!("남은 요약용 opencode 대화를 정리하지 못했다: {e}");
         }
@@ -211,16 +212,6 @@ pub(super) async fn prepare(
     Ok(())
 }
 
-/// 띄우지 못한 새 세션의 대화를 지운다.
-pub(crate) async fn discard(core: &Core, id: &str) {
-    if let Some(server) = opencode_server::connected(core.home()).await
-        && let Err(e) = server.delete(id).await
-        && e.kind != ErrorKind::NotFound
-    {
-        tracing::warn!("띄우지 못한 opencode 대화를 지우지 못했다({id}): {e}");
-    }
-}
-
 /// 첫 지시를 보낸다. 화면이 그 대화를 연 뒤여야 턴 시작 신호와 셸의 세션 환경이 빠지지 않는다. 화면 플러그인은 대화를
 /// 열면 `opencode-tabs/<대화 id>`를 쓴다. 시한까지 쓰지 않으면 지시문이 빠지지 않게 여기서 쓰고 보낸다.
 pub(crate) async fn send_first_prompt(
@@ -262,19 +253,6 @@ pub(crate) async fn is_blank(core: &Core, id: &str) -> bool {
         .records(id, None)
         .await
         .is_ok_and(|r| r.done.is_empty() && r.tail.is_empty())
-}
-
-/// 도는 턴을 멈춘다. 화면을 닫아도 서버에서는 턴이 계속 돌기 때문이다. 서버가 떠 있지 않으면 아무것도 하지 않는다.
-pub(crate) async fn interrupt(core: &Core, id: &str) {
-    let Some(server) = opencode_server::connected(core.home()).await else {
-        return;
-    };
-    match tokio::time::timeout(INTERRUPT_LIMIT, server.interrupt(id)).await {
-        Ok(Ok(())) => {}
-        Ok(Err(e)) if e.kind == ErrorKind::NotFound => {}
-        Ok(Err(e)) => tracing::warn!("opencode 턴을 멈추지 못했다({id}): {e}"),
-        Err(_) => tracing::warn!("opencode 턴 중단이 시한을 넘겼다({id})"),
-    }
 }
 
 /// 이 세션의 지시문을 가리키는 대화 연결을 지운다. 다른 탭이 같은 대화를 열어 바꿔 쓴 것은 둔다.

@@ -1,7 +1,7 @@
 //! 요약 후보 정책, 격리 HOME과 헤드리스 정제 실행.
 
 mod home;
-mod opencode;
+mod served;
 
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -24,7 +24,7 @@ use crate::registry::{BoxFuture, Registry};
 use crate::settings::{RefinePolicy, SettingsValues};
 use crate::types::ModelTier;
 
-pub(crate) use opencode::{is_running as opencode_running, sweep as sweep_opencode};
+pub(crate) use served::{SourceChat, opencode_running, sweep_hermes, sweep_opencode, wait_closed};
 
 pub fn register(_r: &mut Registry) {}
 
@@ -44,7 +44,7 @@ pub(crate) trait Runner: Send + Sync {
         harness: Harness,
         cwd: &'a Path,
         prompt: &'a str,
-        opencode_session: Option<&'a str>,
+        source: Option<&'a SourceChat>,
     ) -> BoxFuture<'a, Result<String, RefineOutcome>>;
 }
 
@@ -61,7 +61,7 @@ impl Runner for Headless {
         harness: Harness,
         cwd: &'a Path,
         prompt: &'a str,
-        opencode_session: Option<&'a str>,
+        source: Option<&'a SourceChat>,
     ) -> BoxFuture<'a, Result<String, RefineOutcome>> {
         Box::pin(async move {
             // Keep the shared box intact until the child using it exits.
@@ -75,12 +75,9 @@ impl Runner for Headless {
             }
             let model = model_of(core, harness).await;
             let model = model.as_deref();
-            // 4단계에서 만든다.
-            if harness == Harness::Hermes {
-                return Err(RefineOutcome::Unavailable);
-            }
-            if harness == Harness::Opencode {
-                return opencode::run(core, cwd, prompt, opencode_session, model).await;
+            if harness.uses_server() {
+                let source = source.filter(|chat| chat.server.harness == harness);
+                return served::run(core, harness, cwd, prompt, source, model).await;
             }
             run_headless(core, harness, cwd, prompt, model).await
         })
@@ -145,8 +142,8 @@ pub(crate) struct Dispatch<'a> {
     pub prompt: &'a str,
     pub settings: &'a SettingsValues,
     pub trigger: Harness,
-    /// 요약을 일으킨 세션이 opencode면 그 대화 id(그 대화의 모델로 요약한다, spec/02 3.4절).
-    pub opencode_session: Option<&'a str>,
+    /// 요약을 일으킨 세션이 opencode나 hermes면 그 대화(그 대화의 모델로 요약한다, spec/02 3.4절).
+    pub source: Option<&'a SourceChat>,
 }
 
 pub(crate) async fn dispatch(
@@ -205,7 +202,7 @@ pub(crate) async fn dispatch(
             );
         }
         let output = runner
-            .run(req.core, harness, req.cwd, req.prompt, req.opencode_session)
+            .run(req.core, harness, req.cwd, req.prompt, req.source)
             .await;
         let body = output
             .and_then(|text| {
@@ -546,7 +543,7 @@ impl Collected {
 
 /// Keeps the last `STDERR_TAIL` bytes: enough for quota detection and the log.
 async fn stderr_tail(mut pipe: impl AsyncRead + Unpin) -> Result<String, Failure> {
-    let mut buffer = [0; 8192];
+    let mut buffer = vec![0; 8192];
     let mut tail = Vec::new();
     loop {
         let n = pipe.read(&mut buffer).await.map_err(|_| Failure::Io)?;

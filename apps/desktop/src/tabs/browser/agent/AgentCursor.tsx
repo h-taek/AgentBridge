@@ -13,8 +13,8 @@ export function AgentCursor(props: { tabId: string; visible: boolean; at: () => 
     const h = model();
     return h ? harnessColor(h) : 'var(--dim)';
   };
-  // 흰 화살표는 흰 테두리로 보이지 않는다.
-  const edge = () => (model() === 'opencode' ? '#17181c' : undefined);
+  // 흰색과 밝은 노란색 화살표는 흰 테두리로 보이지 않는다.
+  const edge = () => (model() === 'opencode' || model() === 'hermes' ? '#17181c' : undefined);
   createEffect(() => setCursorShown(props.tabId, props.visible));
   onCleanup(() => {
     setCursorShown(props.tabId, false);

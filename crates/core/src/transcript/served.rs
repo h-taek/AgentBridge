@@ -1,10 +1,10 @@
-//! opencode 대화 기록 읽기(spec/03 8.1절). 파일이 아니라 공유 서버의 API로 읽는다.
+//! 대화가 서버에 있는 하니스(opencode · hermes)의 기록 읽기(spec/03 8.1절). 파일이 아니라 서버의 API로 읽는다.
 //!
-//! HTTP는 워크스페이스 쓰기 줄 밖에서 부른다. 줄 안에서는 읽기 시작할 때의 대화 id와 표지가 그대로인지 본 뒤 덧붙이고
+//! 서버는 워크스페이스 쓰기 줄 밖에서 부른다. 줄 안에서는 읽기 시작할 때의 대화 id와 표지가 그대로인지 본 뒤 덧붙이고
 //! 표지를 옮긴다. 그 사이 다른 읽기가 옮겼으면 버리고 다시 읽는다.
 //!
 //! 표지(`.transcriptCursors.json`): `{ modelSessionId, cursor, priorCursors?, dropped? }`. `cursor`는 마지막으로 확정한 턴의
-//! `idle` 줄 자리다. `dropped`는 도는 중에 다른 대화로 떠나 기록하지 않기로 한 턴의 id다.
+//! 끝 줄이다. `dropped`는 도는 중에 다른 대화로 떠나 기록하지 않기로 한 턴의 id다.
 
 use std::path::Path;
 
@@ -15,12 +15,12 @@ use super::{
     ClaudeRecord, LastChattedFn, Place, SwitchResult, after_append, default_last_chatted,
     load_cursors, save_cursors,
 };
+use crate::chat_server::{ChatServer, ServerKey};
 use crate::contracts::TurnTarget;
 use crate::core::Core;
 use crate::error::{CoreError, ErrorKind};
 use crate::fsutil::{atomic_write, now_iso};
-use crate::harness::Harness;
-use crate::opencode_server::{self, Records, Server};
+use crate::opencode_server::Records;
 use crate::types::TurnRecord;
 use crate::workspace_store::{self, SessionPatch};
 
@@ -74,11 +74,15 @@ fn set_mark(cursors: &mut Map<String, Value>, sid: &str, id: &str, mark: &Mark) 
     cursors.insert(sid.to_owned(), v);
 }
 
-/// 지금 대화의 id. 기록이 없으면 `None`.
+/// 지금 대화의 서버와 id. 기록이 없으면 `None`.
+fn current(core: &Core, target: &TurnTarget) -> Option<(ServerKey, String)> {
+    let meta = workspace_store::get_session(core.paths(), &target.workspace_id, &target.session_id);
+    let meta = meta.ok()?;
+    Some((ServerKey::of(&meta)?, meta.model_session_id?))
+}
+
 fn current_id(core: &Core, target: &TurnTarget) -> Option<String> {
-    workspace_store::get_session(core.paths(), &target.workspace_id, &target.session_id)
-        .ok()?
-        .model_session_id
+    current(core, target).map(|(_, id)| id)
 }
 
 /// 읽은 줄을 턴으로 바꿔 덧붙인다. 쓰기 줄 안에서 부른다.
@@ -96,10 +100,10 @@ fn append(
         detail: core.settings().turns_assistant_detail,
         turn_closed: false,
     };
-    let read = reader::consume(Harness::Opencode, rows, Carry::default(), &ctx);
+    let read = reader::consume(target.harness, rows, Carry::default(), &ctx);
     let mut turns = read.turns;
     if finalize {
-        turns.extend(reader::finalize_carry(&read.carry, Harness::Opencode, &ctx));
+        turns.extend(reader::finalize_carry(&read.carry, target.harness, &ctx));
     }
     if turns.is_empty() {
         return Ok(vec![]);
@@ -115,10 +119,10 @@ fn append(
     Ok(fresh)
 }
 
-/// 표지 뒤를 읽는다. `rewound`면 표지 뒤가 비었을 때 처음부터 다시 읽는다 — 되돌리기로 표지의 줄이 지워지면 서버는 오류
-/// 없이 빈 목록을 준다. 아직 만들어지지 않은 대화(첫 입력 전)는 빈 기록이다.
+/// 표지 뒤를 읽는다. `rewound`면 표지 뒤가 비었을 때 처음부터 다시 읽는다 — 되돌리기로 표지의 줄이 지워지면 opencode
+/// 서버는 오류 없이 빈 목록을 준다. 아직 만들어지지 않은 대화(첫 입력 전)는 빈 기록이다.
 async fn read(
-    server: &Server,
+    server: &mut ChatServer,
     id: &str,
     cursor: Option<&str>,
     rewound: bool,
@@ -128,17 +132,22 @@ async fn read(
         r => r,
     };
     let got = gone(server.records(id, cursor).await)?;
-    if rewound && cursor.is_some() && got.done.is_empty() && got.tail.is_empty() {
+    if rewound
+        && matches!(server, ChatServer::Opencode(_))
+        && cursor.is_some()
+        && got.done.is_empty()
+        && got.tail.is_empty()
+    {
         return gone(server.records(id, None).await);
     }
     Ok(got)
 }
 
-/// 읽기 한 번. 끝난 턴이 있었으면 참.
+/// 읽기 한 번. 새로 끝난 턴을 읽었고 아직 끝나지 않은 턴이 뒤에 없으면 참.
 async fn tick_with(
     core: &Core,
     target: &TurnTarget,
-    server: &Server,
+    server: &mut ChatServer,
     rewound: bool,
     finalize: bool,
     last_chatted: &LastChattedFn,
@@ -159,6 +168,8 @@ async fn tick_with(
         if got.done.is_empty() && (!finalize || got.tail.is_empty()) {
             return Ok(false);
         }
+        // 종료 신호보다 기록이 늦으면 방금 끝난 턴이 아직 도는 것으로 보인다. 앞 턴만 읽고 다 읽은 것으로 치지 않는다.
+        let caught_up = got.tail.is_empty();
         let written = core
             .queues()
             .workspace(&target.workspace_id)
@@ -189,13 +200,13 @@ async fn tick_with(
             if !turns.is_empty() {
                 after_append(core, target, &place, last_chatted).await;
             }
-            return Ok(true);
+            return Ok(caught_up);
         }
     }
     Ok(false)
 }
 
-/// 떠 있는 서버에서 읽는다. 서버를 켜지 않는다. 끝난 턴이 있었으면 참.
+/// 떠 있는 서버에서 읽는다. 서버를 켜지 않는다. `tick_with`와 같은 값을 준다.
 pub(super) async fn tick(
     core: &Core,
     target: &TurnTarget,
@@ -206,21 +217,24 @@ pub(super) async fn tick(
     if core.readonly_reason().is_some() {
         return false;
     }
-    let Some(server) = opencode_server::connected(core.home()).await else {
+    let Some((key, _)) = current(core, target) else {
         return false;
     };
-    match tick_with(core, target, &server, rewound, finalize, last_chatted).await {
+    let Some(mut server) = key.connected(core).await else {
+        return false;
+    };
+    match tick_with(core, target, &mut server, rewound, finalize, last_chatted).await {
         Ok(done) => done,
         Err(e) => {
-            tracing::warn!(session = target.session_id, "opencode 턴 기록 실패: {e}");
+            tracing::warn!(harness = %target.harness, session = target.session_id, "턴 기록 실패: {e}");
             false
         }
     }
 }
 
-/// 화면이 다른 대화로 옮겨 갔다(`/new`·`/sessions`, spec/03 10.3절). 판정과 표시 쓰기는 `switch_claude_record`와 같다.
+/// 화면이 다른 대화로 옮겨 갔다(`/new`·`/sessions`·`/resume`, spec/03 10.3절). 판정과 표시 쓰기는 `switch_claude_record`와 같다.
 /// 옛 대화는 끝난 턴까지만 기록하고, 아직 도는 턴은 기록하지 않기로 적어 둔다.
-pub async fn switch_opencode_record(
+pub async fn switch_served_record(
     core: &Core,
     target: &TurnTarget,
     new_id: &str,
@@ -238,18 +252,19 @@ pub async fn switch_opencode_record(
     }
     let place = Place::of(core, ws, sid, target.parent_session_id.is_some());
     // 옮겨 갈 것 같으면 옛 대화를 줄 밖에서 미리 읽는다. 판정은 줄 안에서 다시 한다.
-    let old = current_id(core, target);
+    let now = current(core, target);
+    let old = now.as_ref().map(|(_, id)| id.clone());
     let before = old
         .as_ref()
         .map(|id| mark_of(&load_cursors(&place.cursors), sid, id));
     let mut got = Records::default();
-    if let (Some(old), Some(before)) = (&old, &before)
+    if let (Some((key, old)), Some(before)) = (&now, &before)
         && old != new_id
-        && let Some(server) = opencode_server::connected(core.home()).await
+        && let Some(mut server) = key.connected(core).await
     {
-        match read(&server, old, before.cursor.as_deref(), false).await {
+        match read(&mut server, old, before.cursor.as_deref(), false).await {
             Ok(r) => got = r,
-            Err(e) => tracing::warn!(session = sid, "떠난 opencode 대화를 읽지 못했다: {e}"),
+            Err(e) => tracing::warn!(session = sid, "떠난 대화를 읽지 못했다: {e}"),
         }
     }
     let (result, appended) = core
@@ -292,7 +307,7 @@ pub async fn switch_opencode_record(
                         .iter()
                         .filter(|row| row["type"] == "user")
                         .filter_map(|row| row["id"].as_str())
-                        .map(|id| reader::turn_id(Harness::Opencode, id)),
+                        .map(|id| reader::turn_id(target.harness, id)),
                 );
                 set_mark(&mut cursors, sid, leaving, &mark);
                 save_cursors(&place.cursors, cursors)?;
@@ -329,6 +344,7 @@ mod tests {
     use axum::{Json, Router, routing::get};
 
     use super::*;
+    use crate::harness::Harness;
     use crate::types::SessionKind;
     use crate::workspace_store::SessionInit;
 
@@ -444,6 +460,26 @@ mod tests {
         assert_eq!(ids(&core), ["opencode:u1", "opencode:u2", "opencode:u3"]);
     }
 
+    // 잡는 결함: 종료 신호 때 방금 끝난 턴이 아직 다 적히지 않았는데 앞 턴만 읽고 다시 읽기를 멈춰, 다음 신호까지 그 턴이
+    // 빠진다. 기대값 출처: spec/03 8.1절(종료 신호마다 그 턴을 기록한다).
+    #[tokio::test]
+    async fn a_turn_not_written_yet_is_read_again() {
+        let home = tempfile::Builder::new()
+            .prefix("ab")
+            .tempdir_in("/tmp")
+            .unwrap();
+        let (core, rows, _, target) = rig(home.path()).await;
+        let chatted = default_last_chatted();
+        let mut chat = [turn("1"), turn("2")].concat();
+        let end = chat.pop().unwrap();
+        rows.lock().unwrap().insert("ses_a".into(), chat.clone());
+        assert!(!tick(&core, &target, true, false, &chatted).await);
+        chat.push(end);
+        rows.lock().unwrap().insert("ses_a".into(), chat);
+        assert!(tick(&core, &target, true, false, &chatted).await);
+        assert_eq!(ids(&core), ["opencode:u1", "opencode:u2"]);
+    }
+
     // 잡는 결함: 읽는 사이 다른 읽기가 같은 턴을 기록하고 그 턴이 보관 파일로 넘어갔는데, 옛 결과를 다시 덧붙인다.
     // 기대값 출처: spec/03 8.1절.
     #[tokio::test]
@@ -478,7 +514,7 @@ mod tests {
             .unwrap()
             .insert("ses_a".into(), [turn("1"), running].concat());
 
-        let to = |id: &'static str, start| switch_opencode_record(&core, &target, id, start, None);
+        let to = |id: &'static str, start| switch_served_record(&core, &target, id, start, None);
         assert_eq!(
             to("ses_b", true).await.unwrap().state,
             ClaudeRecord::Switched

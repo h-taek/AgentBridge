@@ -4,12 +4,14 @@
 - 턴 시작과 끝을 `ergane hook`으로 알린다.
 - 모델을 부르기 직전에 그 탭의 지시문을 시스템 프롬프트 끝에 붙인다.
 - Ergane가 만든 요약용 대화는 시스템 프롬프트를 한 줄로 바꾸고 도구를 뺀다.
+- Ergane 탭이 쓴 gateway는 더 쓰는 곳이 없으면 끈다.
 
 클래식 화면도 플러그인을 읽는다. 거기서는 화면이 지금 보는 대화를 파일에 적는 일만 한다.
 """
 import json
 import os
 import re
+import signal
 import subprocess
 import sys
 import threading
@@ -24,12 +26,17 @@ REFINE_SYSTEM = __REFINE_SYSTEM__
 
 POLL_SECONDS = 0.05
 HOOK_LIMIT = 15
+# 마지막으로 쓴 뒤 gateway를 끄기까지.
+IDLE_SECONDS = 30
+IDLE_POLL_SECONDS = 2
 SAFE_ID = re.compile(r"[\w-]+")
 
 _lock = threading.Lock()
 _pending = {}
 _started = {}
 _inner = set()
+# 이 gateway를 Ergane가 켰거나 Ergane 탭이 썼는가.
+_ours = threading.Event()
 
 
 def _bound_env():
@@ -64,6 +71,8 @@ def _tab(conversation, inner=False):
         return None
     viewers = _viewers(conversation)
     maker = _bound_env().get("ERGANE_WS_SESSION")
+    if maker or viewers:
+        _ours.set()
     if maker in viewers:
         return maker
     if viewers:
@@ -139,12 +148,6 @@ def _on_end(session_id=None, interrupted=None, **_):
     tab = _started.pop(session_id, None)
     if tab:
         _send(session_id, tab, "on_session_end", {"interrupted": bool(interrupted)})
-
-
-def _on_error(session_id=None, error=None, **_):
-    tab = _started.get(session_id)
-    if tab:
-        _send(session_id, tab, "api_request_error", {"error": str(error)[:2000]})
 
 
 def _with_system(request, api_mode, text, replace):
@@ -232,6 +235,30 @@ def _watch_screen(session):
         time.sleep(POLL_SECONDS)
 
 
+def _is_idle():
+    """Hermes가 `--idle-exit` gateway를 스스로 끌 때 보는 조건 그대로다. 기다리는 시간만 짧다."""
+    from gateway.run import _gateway_runner_ref
+    from gateway.run_idle_exit import busy_reason
+
+    runner = _gateway_runner_ref()
+    return runner is not None and busy_reason(runner, window=IDLE_SECONDS) is None
+
+
+def _watch_idle():
+    """붙은 화면, 도는 일, 메신저, 예약 작업이 없으면 끈다. 판정하지 못하면 두고 Hermes가 끄기를 기다린다."""
+    idle = 0
+    while True:
+        time.sleep(IDLE_POLL_SECONDS)
+        try:
+            idle = idle + 1 if _ours.is_set() and _is_idle() else 0
+        except Exception:
+            return
+        if idle == 2:
+            # SIGTERM은 밖에서 죽인 것으로 기록된다. SIGINT가 사용자가 멈춘 것과 같은 길이다.
+            os.kill(os.getpid(), signal.SIGINT)
+            return
+
+
 def register(ctx):
     if "gateway" not in sys.argv[1:]:
         session = os.environ.get("ERGANE_WS_SESSION")
@@ -240,5 +267,10 @@ def register(ctx):
         return
     ctx.register_hook("pre_llm_call", _quiet(_on_start))
     ctx.register_hook("on_session_end", _quiet(_on_end))
-    ctx.register_hook("api_request_error", _quiet(_on_error))
     ctx.register_middleware("llm_request", _quiet(_on_request))
+    if os.environ.get("ERGANE_GATEWAY"):
+        _ours.set()
+    # 다시 읽히면 앞에 띄운 것이 계속 본다.
+    running = any(t.name == "ergane-idle" for t in threading.enumerate())
+    if "--idle-exit" in sys.argv and not running:
+        threading.Thread(target=_watch_idle, name="ergane-idle", daemon=True).start()

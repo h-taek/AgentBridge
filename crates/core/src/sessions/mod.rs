@@ -25,6 +25,7 @@ use base64::Engine;
 
 use crate::adapter::opencode;
 use crate::adapter::{HarnessLocator, LaunchReq};
+use crate::chat_server::{self, ServerKey};
 use crate::contracts::{
     CreatedSession, NewSession, RunningSession, RunningSessions, SessionLifecycle, ViewerLookup,
 };
@@ -32,6 +33,7 @@ use crate::core::{Core, HostId};
 use crate::error::CoreError;
 use crate::fsutil::now_iso;
 use crate::harness::Harness;
+use crate::hermes_tabs;
 use crate::protocol::{
     App, Empty, Event, SessionClosePlanResult, SessionCreateResult, SessionDetachResult,
     SessionListItem, SessionOpenResult, SessionRef, Snapshot, methods,
@@ -223,6 +225,7 @@ struct SpawnSpec {
     cwd: PathBuf,
     resume: bool,
     model_session_id: Option<String>,
+    hermes_home: Option<PathBuf>,
     parent: Option<String>,
     desktop: bool,
     model: Option<String>,
@@ -244,6 +247,7 @@ async fn spawn_session(core: &Core, hub: &Arc<Hub>, s: SpawnSpec) -> Result<Arc<
         cwd: s.cwd.clone(),
         resume: s.resume,
         model_session_id: s.model_session_id.clone(),
+        hermes_home: s.hermes_home.clone(),
         parent_session_id: s.parent.clone(),
         desktop: s.desktop,
         model: s.model.clone(),
@@ -257,7 +261,26 @@ async fn spawn_session(core: &Core, hub: &Arc<Hub>, s: SpawnSpec) -> Result<Arc<
     let locator = hub.locator();
     let launch = crate::adapter::plan(core, locator.as_ref(), &req).await?;
     let _ = std::fs::remove_file(core.paths().turn_start_json(&s.ws, &s.sid));
-    let handle = core.pty_host().spawn(launch.plan.clone())?;
+    let server = s.harness.filter(|h| h.uses_server()).map(|h| ServerKey {
+        harness: h,
+        hermes_home: launch.hermes_home.clone(),
+    });
+    if let Err(e) = keep_hermes_chat(core, &s, &launch).await {
+        if let (false, Some(key), Some(id)) = (s.resume, &server, &launch.model_session_id) {
+            chat_server::discard(core, key, id).await;
+        }
+        return Err(e);
+    }
+    let handle = match core.pty_host().spawn(launch.plan.clone()) {
+        Ok(handle) => handle,
+        Err(e) => {
+            if let (false, Some(key), Some(id)) = (s.resume, &server, &launch.model_session_id) {
+                chat_server::discard(core, key, id).await;
+                hermes_tabs::close(core.home(), &s.sid);
+            }
+            return Err(e);
+        }
+    };
     if s.resume && s.model_session_id.is_some() && launch.model_session_id.is_none() {
         let patch = SessionPatch {
             model_session_id: Some(None),
@@ -302,6 +325,7 @@ async fn spawn_session(core: &Core, hub: &Arc<Hub>, s: SpawnSpec) -> Result<Arc<
                 Some(Harness::Claude) => Some(s.sid.clone()),
                 _ => None,
             }),
+            server,
         },
         guard,
     ));
@@ -316,6 +340,15 @@ async fn spawn_session(core: &Core, hub: &Arc<Hub>, s: SpawnSpec) -> Result<Arc<
     // 세션 맵에 넣은 뒤 수락 작업을 놓는다(맵 잠금 밖).
     drop(op);
     tokio::spawn(live::pump(core.downgrade(), live.clone()));
+    if s.harness == Some(Harness::Hermes) {
+        let (core, hub, live) = (core.clone(), hub.clone(), live.clone());
+        tokio::spawn(async move {
+            // 대화가 이미 있으니 넣지 않은 이름을 지금 넣는다.
+            crate::harness_name::flush(&core, &hub, &live.ws, &live.sid).await;
+            let pid = live.handle.pid();
+            hermes_tabs::follow_tui(core.home(), &live.sid, pid, || live.is_ended()).await;
+        });
+    }
     if let (Some(prompt), Some(id)) = (launch.api_prompt, launch.model_session_id) {
         let (core, live) = (core.clone(), live.clone());
         tokio::spawn(async move {
@@ -350,6 +383,26 @@ async fn spawn_session(core: &Core, hub: &Arc<Hub>, s: SpawnSpec) -> Result<Arc<
     Ok(live)
 }
 
+/// hermes의 대화는 실행 계획을 세우면서 만들어진다. 화면을 띄우기 전에 그 대화를 세션 기록과 화면별 대화 파일에 적는다.
+async fn keep_hermes_chat(
+    core: &Core,
+    s: &SpawnSpec,
+    launch: &crate::adapter::Launch,
+) -> Result<(), CoreError> {
+    let (Some(home), Some(id)) = (&launch.hermes_home, &launch.model_session_id) else {
+        return Ok(());
+    };
+    if s.hermes_home.as_ref() != Some(home) || s.model_session_id.as_ref() != Some(id) {
+        let patch = SessionPatch {
+            model_session_id: Some(Some(id.clone())),
+            hermes_home: Some(home.to_string_lossy().into_owned()),
+            ..Default::default()
+        };
+        workspace_store::update_session(core, &s.ws, &s.sid, patch).await?;
+    }
+    Ok(hermes_tabs::open(core.home(), &s.sid, id)?)
+}
+
 /// 끝내는 순서(spec/03 7.4절): 진행 중인 턴 기록 → (스스로 끝났으면 남은 출력 보내기) → `replay.log` 닫기 → SIGTERM·3초·SIGKILL → `closedAt` →
 /// `session.exit`·`sessions.changed`. 이미 끝났거나 끝내는 중이면 거짓. 세션 줄 안에서 부른다.
 pub(crate) async fn end_session(
@@ -362,11 +415,9 @@ pub(crate) async fn end_session(
         return false;
     }
     let viewers = live.viewers();
-    let conversation = (live.harness == Some(Harness::Opencode))
-        .then(|| live.model_session_id.lock().expect("msid").clone())
-        .flatten();
-    if let Some(id) = &conversation {
-        opencode::interrupt(core, id).await;
+    let conversation = live.model_session_id.lock().expect("msid").clone();
+    if let (Some(key), Some(id)) = (&live.server, &conversation) {
+        chat_server::interrupt(core, key, id).await;
     }
     if let Some(h) = live.harness
         && let Err(e) = core
@@ -385,8 +436,8 @@ pub(crate) async fn end_session(
         tracing::warn!(session = live.sid, "replay.log를 온전히 닫지 못했다: {e}");
     }
     let info = live.handle.terminate().await;
-    if conversation.is_some() {
-        unlink_opencode(core, &live.ws, &live.sid);
+    if live.server.is_some() {
+        unlink_chats(core, &live.ws, &live.sid);
     }
     {
         let mut map = hub.live.lock().expect("live");
@@ -410,8 +461,9 @@ pub(crate) async fn end_session(
     true
 }
 
-/// 이 세션이 연 opencode 대화들의 지시문 연결을 지운다.
-fn unlink_opencode(core: &Core, ws: &str, sid: &str) {
+/// 이 세션이 어느 대화를 보는지 하니스 플러그인에 알려 둔 파일들을 지운다.
+fn unlink_chats(core: &Core, ws: &str, sid: &str) {
+    hermes_tabs::close(core.home(), sid);
     if let Ok(meta) = workspace_store::get_session(core.paths(), ws, sid) {
         let prior = meta.prior_model_session_ids.unwrap_or_default();
         opencode::unlink(core, ws, sid, prior.iter().chain(&meta.model_session_id));
@@ -633,7 +685,7 @@ fn session_init(
     if let Some(t) = title.filter(|t| !t.trim().is_empty()) {
         if matches!(
             harness,
-            Some(Harness::Codex | Harness::Agy | Harness::Opencode)
+            Some(Harness::Codex | Harness::Agy | Harness::Opencode | Harness::Hermes)
         ) {
             init.pending_harness_title = Some(t.clone());
         }
@@ -679,6 +731,7 @@ async fn create_in_lane(
         cwd: c.cwd,
         resume: false,
         model_session_id: conversation.clone(),
+        hermes_home: None,
         parent: c.init.parent_session_id.clone(),
         desktop: c.desktop,
         model: c.init.sub_model.clone(),
@@ -695,7 +748,11 @@ async fn create_in_lane(
         }
         Err(e) => {
             if let Some(id) = &conversation {
-                opencode::discard(core, id).await;
+                let key = ServerKey {
+                    harness: Harness::Opencode,
+                    hermes_home: None,
+                };
+                chat_server::discard(core, &key, id).await;
             }
             rollback_registration(core, &c.ws, &sid, "띄우기 실패 뒤").await;
             Err(e)
@@ -733,6 +790,7 @@ async fn resume_in_lane(
         cwd: session_cwd(core, ws, meta),
         resume: !shell,
         model_session_id: meta.model_session_id.clone(),
+        hermes_home: meta.hermes_home.as_ref().map(PathBuf::from),
         parent: meta.parent_session_id.clone(),
         desktop,
         model: meta.sub_model.clone(),
@@ -865,12 +923,15 @@ pub async fn recover(core: &Core) -> Result<(), CoreError> {
         if open.is_empty() {
             continue;
         }
-        // 앞 core가 죽어 화면만 사라진 opencode 대화는 서버에서 아직 돌 수 있다.
-        for m in open.iter().filter(|m| m.model == Some(Harness::Opencode)) {
+        // 앞 core가 죽어 화면만 사라진 대화는 하니스 서버에서 아직 돌 수 있다.
+        for m in &open {
+            let Some(key) = ServerKey::of(m) else {
+                continue;
+            };
             if let Some(id) = &m.model_session_id {
-                opencode::interrupt(core, id).await;
+                chat_server::interrupt(core, &key, id).await;
             }
-            unlink_opencode(core, &ws, &m.session_id);
+            unlink_chats(core, &ws, &m.session_id);
         }
         let at = started.clone();
         let r = workspace_store::mutate(core, &ws, move |doc, now| {
@@ -1051,6 +1112,7 @@ pub fn register(r: &mut Registry) {
                     }
                     let lives = hub2.all();
                     crate::capture::watch_codex_failures(&core, &lives).await;
+                    crate::capture::watch_hermes_failures(&core, &lives).await;
                     hub2.refresh_activity(&core, &lives);
                 }
             });
@@ -1419,6 +1481,7 @@ pub fn register(r: &mut Registry) {
                 });
             }
             while set.join_next().await.is_some() {}
+            crate::refine::wait_closed().await;
             opencode::stop_on_close(&core).await;
         }
     });

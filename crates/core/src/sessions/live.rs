@@ -12,6 +12,7 @@ use std::time::Instant;
 
 use base64::Engine;
 
+use crate::chat_server::ServerKey;
 use crate::contracts::{PtyHandle, SubscriptionEvent, TurnTarget};
 use crate::core::{Core, HostId, RunningGuard, WeakCore};
 use crate::harness::Harness;
@@ -42,6 +43,8 @@ pub(crate) struct Live {
     pub after_start: Mutex<Option<String>>,
     pub agy_csrf_token: Option<String>,
     pub model_session_id: Mutex<Option<String>>,
+    /// 대화가 있는 서버(opencode · hermes).
+    pub server: Option<ServerKey>,
     pub last_activity: Mutex<Option<SessionActivity>>,
     /// codex rollout 실패 감시가 읽은 자리: (턴 id, 다음 읽을 위치)(capture `watch_codex_failures`).
     pub codex_rollout_read: Mutex<Option<(String, u64)>>,
@@ -59,6 +62,7 @@ pub(crate) struct LiveInit {
     pub after_start: Option<String>,
     pub agy_csrf_token: Option<String>,
     pub model_session_id: Option<String>,
+    pub server: Option<ServerKey>,
 }
 
 impl Live {
@@ -78,6 +82,7 @@ impl Live {
             after_start: Mutex::new(i.after_start),
             agy_csrf_token: i.agy_csrf_token,
             model_session_id: Mutex::new(i.model_session_id),
+            server: i.server,
             last_activity: Mutex::new(None),
             codex_rollout_read: Mutex::new(None),
             pumped: tokio::sync::watch::Sender::new(false),

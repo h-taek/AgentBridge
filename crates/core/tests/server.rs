@@ -1339,6 +1339,31 @@ async fn session_check_panic_answers_failed() {
     assert_eq!(kind(&e), "failed");
 }
 
+// 잡는 결함: 프로젝트 폴더를 옮긴 뒤 hermes 대화의 셸에서 부른 CLI와 훅이 옛 워크스페이스를 가리켜 거절된다. 하나로
+// 정해지지 않는데 아무 워크스페이스나 쓴다. 기대값 출처: spec/03 7.8절.
+#[tokio::test]
+async fn a_moved_workspace_is_found_by_its_session() {
+    let t = TestCore::start_with(|r| {
+        r.provide_session_directory(Arc::new(FakeSessionDirectory::all_exist()));
+        r.cli_read("context", |ctx, _a| async move {
+            CliRunResult::ok(ctx.session.workspace_id.clone())
+        });
+    })
+    .await;
+    for (ws, sid) in [("new", "moved"), ("new", "twice"), ("copy", "twice")] {
+        std::fs::create_dir_all(t.ws_dir(ws).join("sessions").join(sid)).unwrap();
+    }
+    for (sid, want) in [("moved", "new"), ("twice", "gone"), ("unknown", "gone")] {
+        let mut cli = Client::connect(&t.sock()).await;
+        cli.hello_cli(&t.ws_dir("gone"), sid).await.unwrap();
+        let r = cli
+            .request("cli.run", json!({ "argv": ["context"] }))
+            .await
+            .unwrap();
+        assert_eq!(r["stdout"], want, "{sid}");
+    }
+}
+
 // 잡는 결함(2차 재검토 5): 실패한 요청의 after_reply(성공 뒤 할 일)가 돈다.
 #[tokio::test]
 async fn after_reply_skipped_on_failure() {

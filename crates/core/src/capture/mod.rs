@@ -27,11 +27,13 @@ use std::sync::{Arc, LazyLock, Mutex};
 
 use serde_json::{Value, json};
 
+use crate::chat_server::{ChatServer, hermes_failure};
 use crate::contracts::{TurnSignal, TurnTarget};
 use crate::core::{Core, WeakCore};
 use crate::error::CoreError;
 use crate::fsutil::atomic_write;
 use crate::harness::Harness;
+use crate::hermes_gateway::Gateway;
 use crate::protocol::{HookEventParams, HookOutput, methods};
 use crate::registry::{Registry, SessionIdentity};
 use crate::sessions::list::{now_ms, read_at};
@@ -57,6 +59,11 @@ const STOP_EVENTS: [&str; 7] = [
     "session.execution.interrupted",
     "on_session_end",
 ];
+
+/// hermes 플러그인이 지시문을 붙이지 못했다고 알리는 이벤트.
+const PLUGIN_ERROR: &str = "plugin-error";
+/// 실패한 hermes 턴을 찾는 데 쓰는 시한.
+const HERMES_WATCH_LIMIT: std::time::Duration = std::time::Duration::from_secs(3);
 
 fn text(v: &Value, k: &str) -> Option<String> {
     v.get(k)
@@ -205,34 +212,93 @@ pub(crate) fn scan_codex_rollout(
     Ok((offset + end as u64 + 1, found))
 }
 
+/// 도는 턴의 시작 표시. 마지막 종료 신호보다 늦지 않으면 `None`이다.
+fn running_turn(core: &Core, l: &Live) -> Option<Value> {
+    let p = core.paths();
+    let start: Value =
+        serde_json::from_slice(&std::fs::read(p.turn_start_json(&l.ws, &l.sid)).ok()?).ok()?;
+    let end_at = read_at(&p.turn_signal_json(&l.ws, &l.sid));
+    start["at"]
+        .as_u64()
+        .is_some_and(|s| end_at.is_none_or(|e| s > e))
+        .then_some(start)
+}
+
+/// 종료 훅이 오지 않는 실패한 턴: 훅 대신 종료 신호를 쓰고 턴 기록을 돌린다.
+async fn end_failed_turn(
+    core: &Core,
+    l: &Live,
+    harness: Harness,
+    event: &str,
+    transcript: Option<PathBuf>,
+    failure: Value,
+) {
+    let Some(_inflight) = enter(core, &l.sid) else {
+        return;
+    };
+    let p = core.paths();
+    let Ok(meta) = workspace_store::get_session(p, &l.ws, &l.sid) else {
+        return;
+    };
+    let generation = core.turn_events().current_generation(&l.sid);
+    let error = failure["message"].as_str().or(failure.as_str());
+    let body = json!({
+        "agent": harness,
+        "event": event,
+        "sessionId": meta.model_session_id.clone().unwrap_or_default(),
+        "transcriptPath": transcript.clone().unwrap_or_default(),
+        "agentId": "",
+        "error": error.unwrap_or_default(),
+        "complete": false,
+        "failed": true,
+        "failure": failure,
+        "at": now_ms(),
+    });
+    if let Err(e) = write_json(p.turn_signal_json(&l.ws, &l.sid), &body) {
+        let msg = format!("턴 종료 신호 쓰기 실패 — {}", e.message);
+        fail(core, &l.ws, &l.sid, harness, event, &msg);
+        return;
+    }
+    let target = TurnTarget {
+        workspace_id: l.ws.clone(),
+        session_id: l.sid.clone(),
+        harness,
+        model_session_id: meta.model_session_id.clone(),
+        parent_session_id: meta.parent_session_id.clone(),
+        cwd: l.cwd.clone(),
+    };
+    let signal = TurnSignal {
+        event: event.to_owned(),
+        transcript_path: transcript,
+        complete: false,
+        start_generation: generation,
+    };
+    let recorded = core
+        .turn_events()
+        .turn_ended(core.clone(), target, signal)
+        .await;
+    if let Err(e) = recorded {
+        fail(core, &l.ws, &l.sid, harness, event, &e.message);
+    }
+}
+
 /// codex 실패 종료 감시(spec/03 10.3절). 오류로 끝난 codex 턴에는 Stop 훅이 오지 않으므로, 도는 codex 세션의 rollout에서 그
-/// 턴의 `task_complete`에 `error`가 실렸는지 보고 훅 대신 종료 신호를 쓰고 턴 기록을 돌린다. 활동 판정 주기마다 부른다.
+/// 턴의 `task_complete`에 `error`가 실렸는지 본다. 활동 판정 주기마다 부른다.
 pub(crate) async fn watch_codex_failures(core: &Core, lives: &[Arc<Live>]) {
     if core.readonly_reason().is_some() {
         return;
     }
-    let p = core.paths();
     for l in lives {
         if l.harness != Some(Harness::Codex) || l.is_ended() {
             continue;
         }
-        let Some(start) = std::fs::read(p.turn_start_json(&l.ws, &l.sid))
-            .ok()
-            .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
-        else {
+        let Some(start) = running_turn(core, l) else {
             continue;
         };
-        let end_at = read_at(&p.turn_signal_json(&l.ws, &l.sid));
-        let running = start["at"]
-            .as_u64()
-            .is_some_and(|s| end_at.is_none_or(|e| s > e));
         let (Some(turn_id), Some(path)) = (text(&start, "turnId"), text(&start, "transcriptPath"))
         else {
             continue;
         };
-        if !running {
-            continue;
-        }
         let from = match &*l.codex_rollout_read.lock().expect("rollout read") {
             Some((t, o)) if *t == turn_id => *o,
             _ => start["transcriptOffset"].as_u64().unwrap_or(0),
@@ -241,56 +307,60 @@ pub(crate) async fn watch_codex_failures(core: &Core, lives: &[Arc<Live>]) {
             continue;
         };
         *l.codex_rollout_read.lock().expect("rollout read") = Some((turn_id, next));
-        let Some(error) = failure else {
-            continue;
-        };
-        let Some(_inflight) = enter(core, &l.sid) else {
-            continue;
-        };
-        let Ok(meta) = workspace_store::get_session(p, &l.ws, &l.sid) else {
-            continue;
-        };
-        let generation = core.turn_events().current_generation(&l.sid);
-        let event = "task_complete";
-        let body = json!({
-            "agent": Harness::Codex,
-            "event": event,
-            "sessionId": meta.model_session_id.clone().unwrap_or_default(),
-            "transcriptPath": path,
-            "agentId": "",
-            "error": error["message"].as_str().unwrap_or_default(),
-            "complete": false,
-            "failed": true,
-            "failure": error,
-            "at": now_ms(),
-        });
-        if let Err(e) = write_json(p.turn_signal_json(&l.ws, &l.sid), &body) {
-            let msg = format!("턴 종료 신호 쓰기 실패 — {}", e.message);
-            fail(core, &l.ws, &l.sid, Harness::Codex, event, &msg);
-            continue;
-        }
-        let target = TurnTarget {
-            workspace_id: l.ws.clone(),
-            session_id: l.sid.clone(),
-            harness: Harness::Codex,
-            model_session_id: meta.model_session_id.clone(),
-            parent_session_id: meta.parent_session_id.clone(),
-            cwd: l.cwd.clone(),
-        };
-        let signal = TurnSignal {
-            event: event.to_owned(),
-            transcript_path: Some(PathBuf::from(&path)),
-            complete: false,
-            start_generation: generation,
-        };
-        if let Err(e) = core
-            .turn_events()
-            .turn_ended(core.clone(), target, signal)
-            .await
-        {
-            fail(core, &l.ws, &l.sid, Harness::Codex, event, &e.message);
+        if let Some(error) = failure {
+            let path = Some(PathBuf::from(path));
+            end_failed_turn(core, l, Harness::Codex, "task_complete", path, error).await;
         }
     }
+}
+
+/// hermes 실패 종료 감시(spec/03 10.3절). 오류로 끝난 hermes 턴에는 종료 이벤트가 오지 않으므로, 도는 턴이 있는 대화가
+/// gateway에서 쉬고 있으면 기록의 마지막 줄을 본다. 도는 턴이 없으면 gateway에 붙지 않는다.
+pub(crate) async fn watch_hermes_failures(core: &Core, lives: &[Arc<Live>]) {
+    if core.readonly_reason().is_some() {
+        return;
+    }
+    for l in lives {
+        let (Some(server), false) = (&l.server, l.is_ended()) else {
+            continue;
+        };
+        if server.harness != Harness::Hermes {
+            continue;
+        }
+        let Some(id) = running_turn(core, l).and_then(|start| text(&start, "sessionId")) else {
+            continue;
+        };
+        let look = async {
+            match server.connected(core).await {
+                Some(ChatServer::Hermes(mut gateway)) => {
+                    failed_hermes_turn(&mut gateway, &id).await
+                }
+                _ => Ok(None),
+            }
+        };
+        match tokio::time::timeout(HERMES_WATCH_LIMIT, look).await {
+            Ok(Ok(Some(error))) => {
+                end_failed_turn(core, l, Harness::Hermes, "failed_turn", None, error).await;
+            }
+            Ok(Ok(None)) => {}
+            Ok(Err(e)) => tracing::warn!(session = l.sid, "Hermes 턴 상태를 보지 못했다: {e}"),
+            Err(_) => tracing::warn!(session = l.sid, "Hermes 턴 상태 확인이 시한을 넘겼다"),
+        }
+    }
+}
+
+async fn failed_hermes_turn(gateway: &mut Gateway, id: &str) -> Result<Option<Value>, CoreError> {
+    let resting = gateway
+        .active()
+        .await?
+        .iter()
+        .any(|chat| chat["id"] == id && chat["status"] == "idle");
+    if !resting {
+        return Ok(None);
+    }
+    let chat = gateway.export(id).await?;
+    let rows = chat["messages"].as_array().map_or(&[][..], Vec::as_slice);
+    Ok(hermes_failure(rows))
 }
 
 /// 훅 처리 실패: `hook-error.json`과 훅 상태(`Runtime`)에 남긴다.
@@ -512,6 +582,11 @@ pub(crate) async fn process(
     if meta.kind == Some(SessionKind::Shell) {
         return out;
     }
+    if event == PLUGIN_ERROR {
+        let why = text(&payload, "error").unwrap_or_default();
+        fail(core, &ws, &sid, agent, event, &why);
+        return out;
+    }
     // 종료 신호가 닫는 턴의 세대는 받은 순간(첫 기다림보다 앞에서) 읽는다.
     let generation = is_stop
         .then(|| core.turn_events().current_generation(&sid))
@@ -631,7 +706,7 @@ pub(crate) async fn process(
     };
     let mut mark_written = false;
 
-    // claude 기록 전환(`/clear`)과 opencode 대화 전환(`/new`·`/sessions`). 하니스 내장 서브에이전트의 신호는
+    // claude 기록 전환(`/clear`)과 opencode · hermes 대화 전환(`/new`·`/sessions`·`/resume`). 하니스 내장 서브에이전트의 신호는
     // 보지 않는다. 지금 id와의 비교와 턴 표시 쓰기는 같은 쓰기 줄 안에서 한다(줄 밖에서 읽은 메타로 견주면, 그 사이 다른 기록으로 넘어간 뒤의 늦은 옛 신호가 표시를 덮는다).
     let is_record_id = |id: &String| match agent {
         Harness::Claude => workspace_store::is_uuid(id),
@@ -647,8 +722,8 @@ pub(crate) async fn process(
         let new_transcript = text(&payload, "transcript_path").map(PathBuf::from);
         let mark_bytes = mark.as_ref().map(|(p, b)| (p.as_path(), b.to_string()));
         let mark_ref = mark_bytes.as_ref().map(|(p, b)| (*p, b.as_bytes()));
-        let switched = if agent == Harness::Opencode {
-            crate::transcript::switch_opencode_record(core, &target, &id, is_start, mark_ref).await
+        let switched = if agent.uses_server() {
+            crate::transcript::switch_served_record(core, &target, &id, is_start, mark_ref).await
         } else {
             crate::transcript::switch_claude_record(
                 core,
@@ -766,6 +841,46 @@ pub fn register(_r: &mut Registry) {}
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // 잡는 결함: 오류로 끝난 hermes 턴이 계속 도는 것으로 보인다. 다시 시도하는 중이거나 사용자가 멈춘 턴을 실패로 닫는다.
+    // 기대값 출처: spec/03 10.3절, 실제 Hermes 0.22.4의 응답(research/22 3-2절).
+    #[tokio::test]
+    async fn a_hermes_turn_failed_only_when_it_rests_on_an_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let failed = |error: Value| json!({ "active": 1, "display_kind": "failed_turn", "display_metadata": { "error": error } });
+        let said = failed(json!("HTTP 401: bad key"));
+        let answer = move |call: &Value| {
+            if call["method"] == "session.active_list" {
+                let row = |id: &str, status: &str| json!({ "id": id, "status": status });
+                let rows = [
+                    row("failed", "idle"),
+                    row("stopped", "idle"),
+                    row("retrying", "working"),
+                ];
+                return json!({ "result": { "sessions": rows } });
+            }
+            let last = match call["params"]["session_id"].as_str() {
+                Some("stopped") => failed(Value::Null),
+                _ => said.clone(),
+            };
+            let chat = json!({ "messages": [{ "active": 1, "role": "user" }, last] });
+            json!({ "result": { "content": chat.to_string() } })
+        };
+        let socket = dir.path().join("gateway.sock");
+        crate::hermes_gateway::tests::serve(&socket, &[dir.path()], answer).await;
+        let mut gateway = crate::hermes_gateway::connected(dir.path()).await.unwrap();
+        for (id, want) in [
+            ("failed", Some(json!("HTTP 401: bad key"))),
+            ("stopped", None),
+            ("retrying", None),
+        ] {
+            assert_eq!(
+                failed_hermes_turn(&mut gateway, id).await.unwrap(),
+                want,
+                "{id}"
+            );
+        }
+    }
 
     // 잡는 결함: 하니스마다 다른 종료 입력을 한 모양으로 바꾸다 agy의 완료 판정(`fullyIdle`)이나 claude의 `StopFailure`
     // 미완 판정이 뒤바뀌어, 끊긴 턴을 완료로 닫거나 끝난 턴을 열어 둔다. 실패 종료(claude `StopFailure`, agy 유휴 `ERROR`)를

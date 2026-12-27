@@ -22,7 +22,7 @@ use tokio_tungstenite::tungstenite::{Message, http::HeaderValue};
 
 use crate::error::{CoreError, ErrorKind};
 
-pub(crate) use launch::command;
+pub(crate) use launch::{command, home_env, profile_args};
 pub use launch::{ensure, home};
 
 /// 요약용 대화를 가리키는 앞부분. 제목과, 그 대화에 묶은 `ERGANE_WS_SESSION`에 쓴다. 플러그인이 이 대화의 시스템 프롬프트와
@@ -39,6 +39,8 @@ const CONTROL_MAX: u64 = 512 * 1024;
 const CONNECT_LIMIT: Duration = Duration::from_secs(10);
 /// API 요청 하나의 시한.
 const REQUEST_LIMIT: Duration = Duration::from_secs(30);
+/// 중단한 턴이 멈추기를 기다리는 시한.
+const BUSY_WAIT: Duration = Duration::from_secs(3);
 
 /// 새 대화.
 pub struct NewChat<'a> {
@@ -79,6 +81,8 @@ struct Endpoint {
 enum Failure {
     /// 읽은 뒤 대화가 바뀌었다.
     Stale,
+    /// 턴이 돌거나 막 멈추는 중이라 지금은 바꿀 수 없다.
+    Busy(CoreError),
     Other(CoreError),
 }
 
@@ -86,7 +90,7 @@ impl From<Failure> for CoreError {
     fn from(failure: Failure) -> CoreError {
         match failure {
             Failure::Stale => CoreError::failed("Hermes 대화가 그 사이 바뀌었다"),
-            Failure::Other(err) => err,
+            Failure::Busy(err) | Failure::Other(err) => err,
         }
     }
 }
@@ -310,17 +314,17 @@ impl Gateway {
         Ok(self.call("prompt.receipt", params).await?)
     }
 
-    /// 대화의 메시지 전부. 압축으로 물러난 줄도 있다.
-    pub async fn messages(&mut self, id: &str) -> Result<Vec<Value>, CoreError> {
+    /// 대화 전부(`messages`, `runtime_generation` 등). 압축으로 물러난 줄도 있다.
+    pub async fn export(&mut self, id: &str) -> Result<Value, CoreError> {
         let params = json!({ "session_id": id, "format": "json" });
         let file = self.call("session.export", params).await?;
-        let mut chat: Value = serde_json::from_str(file["content"].as_str().unwrap_or_default())?;
-        match chat["messages"].take() {
-            Value::Array(rows) => Ok(rows),
-            _ => Err(CoreError::failed(
+        let chat: Value = serde_json::from_str(file["content"].as_str().unwrap_or_default())?;
+        if !chat["messages"].is_array() {
+            return Err(CoreError::failed(
                 "Hermes 응답 형식이 다르다: session.export",
-            )),
+            ));
         }
+        Ok(chat)
     }
 
     /// 열린 대화들의 `id` · `title` · `status`. 끝난 대화는 `idle`이다.
@@ -391,18 +395,23 @@ impl Gateway {
         .await
     }
 
-    /// 대화를 읽고, 읽은 때의 번호를 실어 바꾼다. 그 사이 턴이 시작되거나 끝나 거절되면 한 번만 다시 한다.
+    /// 대화를 읽고, 읽은 때의 번호를 실어 바꾼다. 그 사이 턴이 시작되거나 끝나 거절되면 한 번만 다시 한다. 중단한 턴이 다
+    /// 멈추지 않아 거절되면 `BUSY_WAIT`까지 기다린다.
     async fn fenced(
         &mut self,
         id: &str,
         request: impl Fn(&Value) -> (&'static str, Value),
     ) -> Result<(), CoreError> {
         let mut again = true;
+        let begun = tokio::time::Instant::now();
         loop {
             let now = self.info(id).await?;
             let (method, params) = request(&now);
             match self.call(method, params).await {
                 Err(Failure::Stale) if again => again = false,
+                Err(Failure::Busy(_)) if begun.elapsed() < BUSY_WAIT => {
+                    tokio::time::sleep(Duration::from_millis(100)).await;
+                }
                 done => return Ok(done.map(drop)?),
             }
         }
@@ -426,8 +435,12 @@ fn refusal(method: &str, error: &Value) -> Failure {
         ErrorKind::Failed
     };
     let text = format!("Hermes {method}: {message} {}", more.join(" "));
-    Failure::Other(CoreError::new(kind, text.trim_end().to_owned()))
+    let error = CoreError::new(kind, text.trim_end().to_owned());
+    if reason == "session_busy" {
+        return Failure::Busy(error);
+    }
+    Failure::Other(error)
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

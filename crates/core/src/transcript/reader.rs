@@ -68,13 +68,7 @@ pub fn consume(
         Harness::Claude => claude(records, carry, ctx),
         Harness::Codex => codex(records, carry, ctx),
         Harness::Agy => agy(records, carry, ctx),
-        Harness::Opencode => opencode(records, carry, ctx),
-        // 3단계에서 만든다.
-        Harness::Hermes => ConsumeResult {
-            turns: vec![],
-            carry,
-            consumed: 0,
-        },
+        Harness::Opencode | Harness::Hermes => served(harness, records, carry, ctx),
     }
 }
 
@@ -483,11 +477,11 @@ fn agy_user_request(content: &str) -> String {
     js::trim(inner).to_owned()
 }
 
-// ─── opencode ───
+// ─── opencode · hermes ───
 
-/// 서버 API가 준 줄. 사용자 글은 `user`, 답변과 도구는 `assistant`의 `content`, 턴 끝은 `idle`이다. 하니스가 넣은 줄
+/// 서버 API가 준 줄. hermes의 것은 `chat_server`가 같은 모양으로 바꿔 준다. 사용자 글은 `user`, 답변과 도구는 `assistant`의 `content`, 턴 끝은 `idle`이다. 하니스가 넣은 줄
 /// (`synthetic`·`system`·`skill`·`shell`·`compaction`)과 `reasoning`은 쓰지 않는다.
-fn opencode(records: &[Value], carry: Carry, ctx: &ReaderCtx) -> ConsumeResult {
+fn served(harness: Harness, records: &[Value], carry: Carry, ctx: &ReaderCtx) -> ConsumeResult {
     let time = |raw: &Value| {
         raw["time"]["completed"]
             .as_u64()
@@ -495,7 +489,7 @@ fn opencode(records: &[Value], carry: Carry, ctx: &ReaderCtx) -> ConsumeResult {
             .map(|ms| iso_from(UNIX_EPOCH + Duration::from_millis(ms)))
             .unwrap_or_default()
     };
-    let mut w = Walk::new(Harness::Opencode, records, carry, ctx);
+    let mut w = Walk::new(harness, records, carry, ctx);
     for (i, raw) in records.iter().enumerate() {
         match js::get_str(raw, "type") {
             Some("user") => {

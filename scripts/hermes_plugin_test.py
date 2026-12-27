@@ -1,11 +1,14 @@
 """Hermes 플러그인의 동작 시험. 채울 자리는 설치 때 core가 채우는 값의 모양으로 채운다."""
 import json
 import os
+import signal
 import sys
 import tempfile
+import threading
 import time
 import types
 import unittest
+from unittest import mock
 from pathlib import Path
 
 SOURCE = Path(__file__).parent.parent / "crates/core/src/install/hermes/plugin.py"
@@ -39,6 +42,7 @@ class Gateway:
         module = {}
         exec(compile(body, str(SOURCE), "exec"), module)
         module["register"](self)
+        self.module = module
 
     def register_hook(self, name, work):
         self.hooks[name] = work
@@ -145,6 +149,29 @@ class PluginTest(unittest.TestCase):
         self.assertEqual(
             self.gw.ask("refine", request), {"messages": [{"role": "system", "content": "요약만"}, user]}
         )
+
+    # 잡는 결함: Ergane가 쓰지 않은 사용자의 gateway나 할 일이 남은 gateway를 끈다. 다 쓴 gateway가 계속 떠 있다.
+    def test_only_an_idle_gateway_that_ergane_used_is_stopped(self):
+        busy = {"why": None}
+        run, idle = types.ModuleType("gateway.run"), types.ModuleType("gateway.run_idle_exit")
+        run._gateway_runner_ref = lambda: "runner"
+        idle.busy_reason = lambda runner, window: busy["why"]
+        self.gw.module["IDLE_POLL_SECONDS"] = 0.002
+        fakes = {"gateway": types.ModuleType("gateway"), "gateway.run": run, "gateway.run_idle_exit": idle}
+        with mock.patch.dict(sys.modules, fakes), mock.patch("os.kill") as kill:
+            watch = threading.Thread(target=self.gw.module["_watch_idle"], daemon=True)
+            watch.start()
+            time.sleep(0.05)
+            kill.assert_not_called()
+            busy["why"] = "messaging"
+            time.sleep(0.02)
+            self.gw.view("one", "chat")
+            self.gw.system("chat")
+            time.sleep(0.05)
+            kill.assert_not_called()
+            busy["why"] = None
+            watch.join(2)
+            kill.assert_called_once_with(os.getpid(), signal.SIGINT)
 
 
 if __name__ == "__main__":

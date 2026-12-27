@@ -4,6 +4,7 @@
 //! 주인: B3-2. 실행 파일과 로그인 셸 환경은 `HarnessLocator`로 얻는다(기본은 `env_probe`). 시험은 가짜 하니스를 가리키는
 //! 것으로 바꾼다(`sessions::set_locator`).
 
+pub(crate) mod hermes;
 pub(crate) mod opencode;
 
 use std::collections::BTreeMap;
@@ -64,6 +65,8 @@ pub struct LaunchReq {
     /// 이어 열기(새로 발급한 세션이 아니다).
     pub resume: bool,
     pub model_session_id: Option<String>,
+    /// 이어 여는 hermes 대화가 있는 Hermes 홈.
+    pub hermes_home: Option<PathBuf>,
     pub parent_session_id: Option<String>,
     /// 이 세션을 여는 화면에 데스크톱 앱이 있다.
     pub desktop: bool,
@@ -84,6 +87,8 @@ pub struct Launch {
     pub plan: SpawnPlan,
     /// 이어 열 수 없어 새 세션으로 띄우면 `None`으로 바뀐다(그 세션의 `modelSessionId`도 비운다).
     pub model_session_id: Option<String>,
+    /// hermes 대화가 있는 Hermes 홈.
+    pub hermes_home: Option<PathBuf>,
     /// 첫 턴 시작 표시 뒤(없으면 첫 종료 신호 뒤) 입력으로 넣을 명령(agy `/remote-control`).
     pub command_after_turn_start: Option<String>,
     /// agy 언어 서버 토큰(`AGY_CSRF_TOKEN_ENV`).
@@ -149,6 +154,7 @@ pub async fn plan(
                 replay_dir,
             },
             model_session_id: None,
+            hermes_home: None,
             command_after_turn_start: None,
             agy_csrf_token: None,
             api_prompt: None,
@@ -180,7 +186,16 @@ pub async fn plan(
     );
     env.insert("ERGANE_CLI".into(), cli.to_string_lossy().into_owned());
 
-    crate::install::prepare_for_session(core, harness, Some(&req.cwd)).await;
+    let mut req = req.clone();
+    let mut hermes_home = None;
+    if harness == Harness::Hermes {
+        let chat = hermes::prepare(core, &program, &outer_env, &env, &req).await?;
+        req.model_session_id = Some(chat.id);
+        hermes_home = Some(chat.home);
+    } else {
+        crate::install::prepare_for_session(core, harness, Some(&req.cwd)).await;
+    }
+    let req = &req;
     let user = crate::launch_args::filter_for_session(core, harness);
     let instructions = instruction_args(core, harness, req, &ws_dir, &cli).await;
 
@@ -206,6 +221,12 @@ pub async fn plan(
         opencode::prepare(core, &program, &outer_env, req).await?;
         opencode::disable_own_tabs(&mut env);
     }
+    let mut args = built.args;
+    if let Some(home) = &hermes_home {
+        let (key, value) = crate::hermes_gateway::home_env(home);
+        env.insert(key.into(), value);
+        args.splice(0..0, crate::hermes_gateway::profile_args(home));
+    }
     let mut agy_csrf_token = None;
     if harness == Harness::Agy {
         let token = uuid::Uuid::new_v4().to_string();
@@ -215,7 +236,7 @@ pub async fn plan(
     Ok(Launch {
         plan: SpawnPlan {
             program,
-            args: built.args,
+            args,
             env,
             cwd: req.cwd.clone(),
             cols: req.cols,
@@ -224,6 +245,7 @@ pub async fn plan(
             replay_dir,
         },
         model_session_id: built.model_session_id,
+        hermes_home,
         command_after_turn_start: built.command_after_turn_start,
         agy_csrf_token,
         api_prompt: req

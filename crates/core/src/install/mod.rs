@@ -275,6 +275,8 @@ struct Installed {
     codex_untrusted: bool,
     /// 스킬 설치 실패. 훅 상태에는 남기지 않는다.
     skill_error: Option<String>,
+    /// 떠 있는 하니스가 플러그인을 다시 읽어야 한다(hermes).
+    reload: bool,
 }
 
 async fn blocking<T: Send + 'static>(
@@ -290,9 +292,10 @@ async fn track(
     core: &Core,
     harness: Harness,
     work: impl Future<Output = Result<Installed, CoreError>>,
-) {
+) -> bool {
     let before = observable_snapshot(core).await;
     let mut codex_untrusted = false;
+    let mut reload = false;
     match work.await {
         Ok(done) => {
             state::remove_issue_quiet(core, harness, HookIssueKind::Install);
@@ -300,6 +303,7 @@ async fn track(
                 tracing::warn!(%harness, "스킬 설치 실패: {err}");
             }
             codex_untrusted = done.codex_untrusted;
+            reload = done.reload;
         }
         Err(e) => {
             tracing::warn!(%harness, "훅 설치 실패: {e}");
@@ -312,6 +316,7 @@ async fn track(
     if codex_untrusted {
         emit_codex_hooks_trust_once(core);
     }
+    reload
 }
 
 /// 세션을 띄울 때 해당 하니스의 훅·규칙·스킬 설치와 옛 흔적 정리, 훅 상태 갱신,
@@ -333,14 +338,15 @@ pub async fn prepare_for_session(core: &Core, harness: Harness, workspace_cwd: O
             codex_untrusted: harness == Harness::Codex
                 && (report.hooks_changed || !is_codex_hooks_trusted(&home)),
             skill_error: install_skills(&home, harness).err().map(|e| e.message),
+            reload: false,
         })
     });
     track(core, harness, work).await;
 }
 
 /// `prepare_for_session`의 hermes판. 설정은 `hermes` 명령으로 바꾸므로 실행 파일과 환경이 필요하다. 플러그인이나 설정이
-/// 바뀌었으면 떠 있는 gateway가 다시 읽게 한다.
-pub async fn prepare_hermes(core: &Core, hermes: &Path, exe: &Path, env: &ShellEnv) {
+/// 바뀌어 떠 있는 gateway가 다시 읽어야 하면 참이다.
+pub async fn prepare_hermes(core: &Core, hermes: &Path, exe: &Path, env: &ShellEnv) -> bool {
     let st = state::state_for(core);
     let _guard = st.install_lock.lock().await;
     track(
@@ -348,7 +354,7 @@ pub async fn prepare_hermes(core: &Core, hermes: &Path, exe: &Path, env: &ShellE
         Harness::Hermes,
         install_hermes(core, hermes, exe, env),
     )
-    .await;
+    .await
 }
 
 async fn install_hermes(
@@ -365,12 +371,11 @@ async fn install_hermes(
         Ok((wrote, skill_error.map(|e| e.message)))
     })
     .await?;
-    if hermes::enable(hermes, exe, env).await? || wrote {
-        crate::hermes_gateway::reload_plugins(hermes).await?;
-    }
+    let enabled = hermes::enable(hermes, exe, env).await?;
     Ok(Installed {
         codex_untrusted: false,
         skill_error,
+        reload: enabled || wrote,
     })
 }
 
@@ -422,7 +427,11 @@ async fn repair_hermes(core: &Core) -> Result<(), CoreError> {
     })?;
     let env = env_probe::shell_env().await;
     let hermes = crate::hermes_gateway::home(&exe, &env).await?;
-    match install_hermes(core, &hermes, &exe, &env).await?.skill_error {
+    let done = install_hermes(core, &hermes, &exe, &env).await?;
+    if done.reload {
+        crate::hermes_gateway::reload_plugins(&hermes).await?;
+    }
+    match done.skill_error {
         Some(why) => Err(CoreError::failed(why)),
         None => Ok(()),
     }

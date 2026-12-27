@@ -449,8 +449,8 @@ impl Conn {
                 let s = p
                     .session
                     .ok_or_else(|| CoreError::invalid("CLI·훅 연결은 session을 싣는다"))?;
-                let ws_dir = PathBuf::from(&s.workspace_dir);
-                let workspace_id = match Paths::from_ws_dir(core.home(), &ws_dir) {
+                let mut ws_dir = PathBuf::from(&s.workspace_dir);
+                let mut workspace_id = match Paths::from_ws_dir(core.home(), &ws_dir) {
                     Some((paths, id)) if paths.root() == core.paths().root() => id,
                     _ => {
                         return Err(CoreError::invalid(
@@ -463,6 +463,14 @@ impl Conn {
                     && !crate::cli_dispatch::valid_session_id(sid)
                 {
                     return Err(CoreError::invalid(format!("세션 id 형식이 틀렸다: {sid}")));
+                }
+                // hermes는 대화를 만들 때의 환경을 고정한다. 프로젝트 폴더를 옮기면 그 값은 없는 워크스페이스를 가리킨다.
+                if let Some(sid) = &session_id
+                    && !core.paths().workspace_json(&workspace_id).exists()
+                    && let Some(now) = core.paths().workspace_of_session(sid)
+                {
+                    ws_dir = core.paths().workspace_dir(&now);
+                    workspace_id = now;
                 }
                 let ident = SessionIdentity {
                     workspace_dir: ws_dir,

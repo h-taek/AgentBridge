@@ -22,7 +22,7 @@ use crate::protocol::{
     ContextGetResult, ContextRefineResult, Empty, Event, IrSnapshotEntry, IrSource, NoticeKind,
     RefineOutcome, Text, WorkspaceRef, methods,
 };
-use crate::refine::{self, Dispatch, Headless, Runner};
+use crate::refine::{self, Dispatch, Headless, Runner, SourceChat};
 use crate::registry::Registry;
 use crate::settings::RefinePolicy;
 use crate::turns;
@@ -295,7 +295,7 @@ struct Input {
     previous: Option<Ir>,
     path: String,
     trigger: Harness,
-    opencode_session: Option<String>,
+    source: Option<SourceChat>,
 }
 
 impl Scheduler {
@@ -361,7 +361,7 @@ impl Scheduler {
                     prompt: &input.prompt,
                     settings: &settings,
                     trigger: input.trigger,
-                    opencode_session: input.opencode_session.as_deref(),
+                    source: input.source.as_ref(),
                 },
             )
             .await;
@@ -497,17 +497,17 @@ fn prepare(paths: &Paths, ws: &str, files: &Files, mode: Mode) -> Result<Option<
             .as_ref()
             .map_or(Harness::Claude, |ir| ir.meta.last_model),
     };
-    let opencode_session = records
+    let source = records
         .iter()
         .rev()
-        .find(|t| trigger == Harness::Opencode && t.model == trigger)
+        .find(|t| trigger.uses_server() && t.model == trigger)
         .and_then(|t| {
             workspace
                 .sessions()
                 .into_iter()
                 .find(|m| m.session_id == t.session_id)
         })
-        .and_then(|m| m.model_session_id);
+        .and_then(|m| SourceChat::of(&m));
     let processed = ir::batch(&records[..records.len().saturating_sub(KEEP_RECENT)]);
     let for_prompt = if processed.is_empty() {
         ir::batch(&records)
@@ -521,7 +521,7 @@ fn prepare(paths: &Paths, ws: &str, files: &Files, mode: Mode) -> Result<Option<
         previous,
         path: path.into(),
         trigger,
-        opencode_session,
+        source,
     }))
 }
 

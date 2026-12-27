@@ -72,7 +72,7 @@ impl Runner for WaitingRunner {
         _harness: Harness,
         _cwd: &'a Path,
         _prompt: &'a str,
-        _opencode_session: Option<&'a str>,
+        _source: Option<&'a SourceChat>,
     ) -> BoxFuture<'a, Result<String, RefineOutcome>> {
         Box::pin(async move {
             self.started.notify_one();
@@ -415,7 +415,7 @@ impl Runner for FailingRunner {
         _harness: Harness,
         _cwd: &'a Path,
         _prompt: &'a str,
-        _opencode_session: Option<&'a str>,
+        _source: Option<&'a SourceChat>,
     ) -> BoxFuture<'a, Result<String, RefineOutcome>> {
         Box::pin(async move {
             let call = self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);

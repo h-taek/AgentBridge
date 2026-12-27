@@ -224,6 +224,7 @@ pub struct SessionPatch {
     pub model_session_id: Option<Option<String>>,
     /// 목록 전체를 이 값으로 바꾼다.
     pub prior_model_session_ids: Option<Vec<String>>,
+    pub hermes_home: Option<String>,
     pub closed_at: Option<Option<String>>,
     pub title: Option<Option<String>>,
     pub pending_harness_title: Option<Option<String>>,
@@ -262,6 +263,9 @@ impl SessionPatch {
         set_or_remove(m, "modelSessionId", &self.model_session_id, true);
         if let Some(ids) = &self.prior_model_session_ids {
             m.insert("priorModelSessionIds".into(), json!(ids));
+        }
+        if let Some(x) = &self.hermes_home {
+            m.insert("hermesHome".into(), json!(x));
         }
         set_or_remove(m, "closedAt", &self.closed_at, true);
         set_or_remove(m, "title", &self.title, false);
