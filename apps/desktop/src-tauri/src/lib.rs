@@ -15,6 +15,7 @@ pub mod error;
 pub mod fs;
 pub mod git;
 pub mod github;
+pub mod glass;
 pub mod kernel;
 pub mod keys;
 pub mod mobile;
@@ -48,9 +49,10 @@ pub enum Module {
     Updater,
     Remote,
     Diag,
+    Glass,
 }
 
-const PREFIXES: [(&str, Module); 15] = [
+const PREFIXES: [(&str, Module); 16] = [
     ("core_link_", Module::CoreLink),
     ("app_store_", Module::AppStore),
     ("env_", Module::Env),
@@ -66,6 +68,7 @@ const PREFIXES: [(&str, Module); 15] = [
     ("updater_", Module::Updater),
     ("remote_", Module::Remote),
     ("diag_", Module::Diag),
+    ("glass_", Module::Glass),
 ];
 
 /// 명령 이름의 접두사로 모듈을 고른다. 어느 모듈의 것도 아니면 `None`이다.
@@ -98,6 +101,7 @@ pub fn dispatcher<R: Runtime>() -> impl Fn(Invoke<R>) -> bool + Send + Sync + 's
     let updater = updater::handler::<R>();
     let remote = remote::handler::<R>();
     let diag = diag::handler::<R>();
+    let glass = glass::handler::<R>();
     move |invoke| {
         let command = invoke.message.command().to_string();
         let label = invoke.message.webview().label().to_string();
@@ -118,6 +122,7 @@ pub fn dispatcher<R: Runtime>() -> impl Fn(Invoke<R>) -> bool + Send + Sync + 's
             Some(Module::Updater) => updater(invoke),
             Some(Module::Remote) => remote(invoke),
             Some(Module::Diag) => diag(invoke),
+            Some(Module::Glass) => glass(invoke),
             None => false,
         }
     }
@@ -219,25 +224,6 @@ fn create_main_window<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
     Ok(())
 }
 
-/// 창 전체에 macOS 창 흐림(vibrancy)을 깐다. 창 바탕색(rgba(16,16,16,.94))은 웹 쪽 CSS가 얹는다.
-#[cfg(target_os = "macos")]
-fn apply_window_vibrancy<R: Runtime>(app: &AppHandle<R>) {
-    use window_vibrancy::{NSVisualEffectMaterial, NSVisualEffectState, apply_vibrancy};
-
-    // 자식 웹뷰가 붙은 창에서는 get_webview_window가 None이라 창으로 찾는다(계획 4.4절 끝).
-    let Some(window) = app.get_window("main") else {
-        return;
-    };
-    if let Err(e) = apply_vibrancy(
-        &window,
-        NSVisualEffectMaterial::HudWindow,
-        Some(NSVisualEffectState::Active),
-        None,
-    ) {
-        tracing::warn!("창 흐림을 적용하지 못했다: {e}");
-    }
-}
-
 pub fn run() {
     diag::start();
     #[cfg(target_os = "macos")]
@@ -262,7 +248,7 @@ pub fn run() {
             app.set_menu(quit::app_menu(app.handle())?)?;
             #[cfg(target_os = "macos")]
             {
-                apply_window_vibrancy(app.handle());
+                glass::apply(app.handle(), true);
                 keys::watch(app.handle());
                 display::watch(app.handle());
                 wheel::watch(app.handle());

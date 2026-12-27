@@ -138,7 +138,7 @@
   color: var(--dim2);
 }
 .side .loading svg {
-  animation: dot-spin 0.9s linear infinite;
+  animation: dot-spin 0.9s steps(18) infinite;
 }
 .wh {
   display: flex;

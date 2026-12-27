@@ -13,7 +13,8 @@ svg.dot {
   display: block;
 }
 svg.dot.spin {
-  animation: dot-spin 0.9s linear infinite;
+  /* 한 바퀴 18단계라 초당 20번만 움직인다. linear로 두면 화면 주사율(120Hz)마다 창 전체를 다시 합성한다(research 13 20절). */
+  animation: dot-spin 0.9s steps(18) infinite;
 }
 /* 시작 각도를 꼭 적는다. 없으면 WebKit이 스타일을 다시 계산할 때마다(탭에 마우스를 올릴 때 등) 그 순간의 각도를 시작으로 잡아 도는
    범위가 줄다가 멈춘다(research 13 9절). */

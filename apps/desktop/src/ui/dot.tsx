@@ -9,6 +9,12 @@ const R = 6;
 /** 하니스 색. 모르는 하니스(새 core가 더한 값)는 기본 글자색(spec/03 2.2절). */
 export const harnessColor = (h: Harness) => COLORS[h] ?? 'var(--fg)';
 
+// 도는 점은 모두 같은 순간에 움직인다. 뜬 시각대로 두면 점마다 다른 때에 움직여 창을 다시 합성하는 횟수가 점 수만큼 는다(research 13 20절).
+document.addEventListener('animationstart', (e) => {
+  if (e.animationName !== 'dot-spin') return;
+  for (const a of (e.target as Element).getAnimations()) a.startTime = 0;
+});
+
 export function StatusDot(props: { harness: Harness; activity: SessionActivity; closed?: boolean; size?: number }) {
   const color = () => harnessColor(props.harness);
   const ring = () => <circle cx="8" cy="8" r={R} fill="none" stroke={color()} stroke-width="1.3" />;
