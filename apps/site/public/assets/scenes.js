@@ -38,7 +38,7 @@ const side = (rows, recent = '') => SMALL ? '' : `<div class="tl"><i></i><i></i>
 const tbar = (tabs, home = false, right = true) => `<div class="tbar"><span class="wtab home ${home ? 'on' : ''}">${icon('home')}</span><div class="wtabs">${tabs.map(([n, on], i) => `<span class="wtab ${on ? 'on' : ''}" id="wt${i}" ${SMALL ? 'style="width:130px"' : ''}><span class="nm">${n}</span><span class="sp"></span><span class="x">${icon('x', 14)}</span></span>`).join('')}</div><span class="ib tool ws-add">${icon('plus')}</span><span class="sp"></span>${right ? `<span class="ib tool">${icon('panel-r')}</span>` : ''}</div>`;
 // 세션 탭과 칸(shell/Stage.tsx)
 const bar = (...t) => `${t.map(([ic, n, on]) => `<span class="tab ${on ? 'on' : ''}">${ic}<span class="nm">${n}</span><span class="x">${icon('x', 14)}</span></span>`).join('')}`;
-const group = (id, tabs, body, focus = true) => `<div class="group ${focus ? 'focus' : ''}"><div class="tabbar"><div class="tabs" id="${id}bar">${tabs}</div><span class="tab-add">${icon('plus', 14)}</span></div><div class="views"><div class="body" id="${id}">${body}</div></div></div>`;
+const group = (id, tabs, body, focus = true) => `<div class="group ${focus ? 'focus' : ''}"><div class="tabbar"><div class="tabs" id="${id}bar">${tabs}</div><span class="tab-add" id="${id}add">${icon('plus', 14)}</span></div><div class="views"><div class="body" id="${id}">${body}</div></div></div>`;
 const cells = (...g) => `<div class="split">${g.map(([html, n], i) => `${i ? '<div class="gl"></div>' : ''}<div class="cell" style="flex-grow:${n ?? 1}">${html}</div>`).join('')}</div>`;
 const stage = (inner) => `<div class="stage"><section class="card focus"><div class="groups">${inner}</div></section></div>`;
 // 오른쪽 파일 패널(shell/RightPanel.tsx · panels/files)
@@ -47,12 +47,12 @@ const right = (name, branch, rows, n = 2) => SMALL ? '' : `<aside class="right">
 const app = (sideHtml, tabs, inner, rightHtml = '', home = false) => `<div class="shell">${sideHtml}<div class="main">${tbar(tabs, home, !rightHtml)}<div class="center"><div class="layer" id="layer">${inner}</div></div></div>${rightHtml}</div>`;
 
 // 하니스 CLI의 터미널 모습
-// 모습은 실제 세션의 터미널 기록(replay.log)을 재생해 잰 것이다: Claude Code 2.1.355 · Codex 0.180.0 · Antigravity CLI 1.6.1 · OpenCode 2.5.1 · Hermes Agent 0.22.4(머리는 `display.compact`를 켠 작은 것).
+// 모습은 실제 세션의 터미널 기록(replay.log)을 재생해 잰 것이다: Claude Code 2.1.358 · Codex 0.180.0 · Antigravity CLI 1.6.4 · OpenCode 2.5.1 · Hermes Agent 0.22.4(머리는 `display.compact`를 켠 작은 것).
 // 로고는 글자(▛▀)로 쓰면 줄 사이가 벌어지므로 같은 칸을 사각형으로 그린다.
 const pix = (w, h, cols, rows, cells) => `<svg class="lg" style="width:${cols}ch;height:${rows * 16}px" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" shape-rendering="crispEdges">${cells}</svg>`;
 const LG = {
   claude: pix(18, 6, 9, 3, `<path fill="#d77757" d="${['   ############   ', '   ##.######.##   ', ' ################ ', '   ############   ', '    # #    # #    ', ''].flatMap((r, y) => [...r].map((c, x) => (c === '#' ? `M${x} ${y}h1v1h-1z` : ''))).join('')}"/>`),
-  agy: pix(12, 10, 12, 5, '4,1,dbb131 5,0,f2922e 5,1,f6912e 6,0,f07236 6,1,f37337 7,1,f0583b 3,2,9ec345 3,3,86c64e 4,2,b5b43e 4,3,75b45e 5,2,e2993d 5,3,cc954d 6,2,f67a34 6,3,ef7947 7,2,f86a35 7,3,e16652 8,2,ef5442 8,3,e14f59 2,4,7cc251 2,5,80c654 3,4,71c25c 3,5,54b881 4,4,5ca98f 4,5,4097de 5,4,5c91b3 6,4,8373b0 7,4,746fc3 7,5,4a7ee4 8,4,995da8 8,5,706ece 9,4,9c5b97 9,5,8f64b4 1,7,6dc694 2,6,61c37d 2,7,62bad5 3,6,43aeab 3,7,47a8dc 8,6,4a80ea 8,7,3d89fb 9,6,6c73d8 9,7,4a81f0 10,7,6579e1 0,9,67b9f4 1,8,6bc7a3 1,9,64b6f6 2,8,64b6f6 9,8,3886fb 10,8,4881f4 10,9,3883f9 11,9,3d85fc'.split(' ').map((c) => { const [x, y, f] = c.split(','); return `<rect x="${x}" y="${y}" width="1" height="1" fill="#${f}"/>`; }).join('')),
+  agy: pix(12, 5, 12, 5, '4,1,f2922e 6,1,f07236 2,2,9ec345 4,2,e2993d 6,2,f67a34 8,2,ef5442 2,3,7cc251 4,3,5ca98f 6,3,746fc3 8,3,995da8 2,4,61c37d 8,4,4a80ea 0,5,67b9f4 2,5,64b6f6 8,5,3883f9 10,5,3d85fc'.split(' ').map((c) => { const [x, y, f] = c.split(','); return `<rect x="${x}" y="${y - 1}" width="2" height="1" fill="#${f}"/>`; }).join('')),
 };
 // OpenCode의 글자 로고. 앞 네 글자는 회색, 뒤 네 글자는 흰색이다. 한 칸을 위아래 둘로 나눠 그린다
 LG.opencode = (() => {
@@ -61,36 +61,85 @@ LG.opencode = (() => {
   const cell = (x, y, h) => `<rect x="${x}" y="${y}" width="1" height="${h}" fill="${x < 19 ? '#808080' : '#fff'}"/>`;
   return pix(39, 8, 39, 4, rows.flatMap((r, y) => [...r].map((c, x) => ({ '█': cell(x, y * 2, 2), '▀': cell(x, y * 2, 1), '▄': cell(x, y * 2 + 1, 1) }[c] ?? ''))).join(''));
 })();
+// 새 Codex 세션의 옅은 로고. 점자 글자 하나가 가로 2 · 세로 4칸이다
+const KNOT = (() => {
+  const rows = '           ⣀⣤⣤⣤⣀⣀|        ⣠⣶⣿⣿⣿⣿⣿⣿⣿⣿⣦⣤⣤⣤⣤⣤⣤⡀|      ⢀⣾⣿⣿⠿⠋⠉⠉⢉⣭⣿⣿⣿⣿⣿⠿⣿⣿⣿⣿⣷⣄|     ⣀⣾⣿⣿⠃ ⣀⣴⣾⣿⣿⡿⠟⠋ ⣀⡀ ⠈⠙⢿⣿⣿⣧|  ⣀⣶⣿⣿⣿⣿⡇ ⢸⣿⣿⡿⠛⠉⢀⣠⣴⣿⣿⣿⣷⣦⣀⠈⢻⣿⣿⡇| ⣰⣿⣿⡿⢿⣿⣿⡇ ⢸⣿⣿⢀⣤⣶⣿⣿⣿⠟⠛⠻⣿⣿⣿⣿⣮⣿⣿⡷|⢰⣿⣿⡟⠁⢸⣿⣿⡇ ⢸⣿⣿⣿⣿⠿⠿⣿⣿⣿⣦⣄⡀⠈⠛⠿⣿⣿⣿⣧⡀|⣾⣿⣿⠃ ⢸⣿⣿⡇ ⢸⣿⣿⠋⠁  ⠈⠙⢻⣿⣿⣿⣶⣤⡀ ⠹⢿⣿⣷⡄|⢸⣿⣿⣇ ⠸⣿⣿⣷⣦⣼⣿⣿      ⢸⣿⣿⠻⢿⣿⣿⡇ ⠘⣿⣿⣿|⠈⢿⣿⣿⣦⡀⠈⠛⠿⣿⣿⣿⣿⣄⡀  ⢀⣠⣼⣿⣿  ⣿⣿⡇  ⣿⣿⣿⠇|  ⢻⣿⣿⣿⣷⣦⣀⠈⠙⠻⣿⣿⣿⣶⣶⣿⣿⣿⣿⣿  ⣿⣿⡇ ⣠⣿⣿⣿|  ⢸⣿⣿⡿⢿⣿⣿⣿⣦⣠⣴⣿⣿⣿⡿⠟⠋⢸⣿⣿  ⣿⣿⣷⣴⣿⣿⣿⠃|  ⠘⣿⣿⣷ ⠈⠛⢿⣿⣿⣿⠿⠋⠉ ⣠⣴⣿⣿⣿  ⣿⣿⣿⣿⣿⠟⠁|   ⠻⣿⣿⣿⣤⣀ ⠈⠉ ⢀⣤⣶⣿⣿⣿⠿⠟⠁ ⣰⣿⣿⡟⠋⠁|    ⠈⠿⣿⣿⣿⣿⣶⣾⣿⣿⣿⣿⠟⠋⠁  ⣠⣼⣿⣿⡟|       ⠙⠛⠛⠛⠻⠛⢿⣿⣿⣿⣿⣷⣾⣿⣿⣿⡿⠏|              ⠈⠙⠛⠿⠿⠿⠿⠛⠉'.split('|'), dots = [[0, 0], [0, 1], [0, 2], [1, 0], [1, 1], [1, 2], [0, 3], [1, 3]];
+  return `<svg class="knot" viewBox="0 0 66 68" width="33ch"><path d="${rows.flatMap((r, y) => [...r].flatMap((c, x) => dots.map(([a, b], i) => ((c.charCodeAt(0) - 0x2800) >> i) & 1 && c > '\u2800' ? `M${x * 2 + a + 0.15} ${y * 4 + b + 0.15}h.7v.7h-.7z` : ''))).join('')}"/></svg>`;
+})();
 const HEAD = {
   opencode: () => `<div class="hd">${LG.opencode}</div>`,
-  claude: (p) => `<div class="hd lgd">${LG.claude}<div><b>Claude Code</b> <span class="dimm">v2.1.355</span>\n<span class="dimm">Opus 5.6 · Claude Max</span>\n<span class="dimm">~/dev/${p}</span></div></div>`,
-  agy: (p) => `<div class="hd lgd">${LG.agy}<div><b class="ab">Antigravity CLI 1.6.1</b>\n<span class="ad">mina@example.com (Google AI Pro)</span>\n<span class="ad">Gemini Carbon (Medium)</span>\n<span class="ad">~/dev/${p}</span></div></div>`,
+  claude: (p) => `<div class="hd lgd">${LG.claude}<div><b>Claude Code</b> <span class="dimm">v2.1.358</span>\n<span class="dimm">Opus 5.6 · Claude Max</span>\n<span class="dimm">~/dev/${p}</span></div></div>`,
+  agy: (p) => `<div class="hd lgd ah">${LG.agy}<div><b class="ab">Antigravity CLI 1.6.4</b>\n<span class="ad">mina@example.com (Google AI Pro)</span>\n<span class="ad">Gemini Carbon (High)</span>\n<span class="ad">~/dev/${p}</span></div></div>`,
   hermes: () => `<div class="hd"><div class="hbx"><span class="ht">☤ NOUS HERMES - AI Agent Framework</span>\n<span class="hv">Hermes Agent v0.22.4 (2026.9.24)</span></div>\n<span class="hw">Welcome to Hermes Agent! Type your message or /help for commands.</span>\n<span class="hv">✦ Tip: /reasoning high increases the model's thinking depth.</span></div>`,
-  codex: (p) => `<div class="hd"><span class="cb">&gt;_</span> <b>OpenAI Codex</b> <span class="dimm">(v0.180.0)</span>\n   <span class="dimm">~/dev/${p}</span></div>`,
+  codex: (p) => `<div class="hd"><span class="cb">&gt;_</span> <b>OpenAI Codex</b> <span class="fa">(v0.180.0)</span>\n   <span class="fa">~/dev/${p}</span></div>`,
+};
+// 입력 줄에서 `/`로 찾는 스킬과 그 설명의 첫머리(docs/spec/04)
+const SKILLS = {
+  '/ergane-cli': 'Use when the user refers to earlier work or an earlier session, when looking for what was said in an earlier session, when starting a task in a project not seen this session',
+  '/ergane-orchestration': "Use when the user asks to run one plan or body of work across several subagents — splitting it into roles, choosing each sub's model from the model table, reviewing what comes back in rounds",
 };
 const MARK = { claude: '❯', codex: '›', agy: '&gt;', opencode: '', hermes: '<b class="hp">❯</b>' };
-const HINT = { claude: '', codex: 'Ask Codex to do anything', agy: 'Auto mode: edits &amp; safe commands auto-approved (shift+tab to cycle)', opencode: 'Ask anything…', hermes: '<span class="rest">Ask anything, or type / for commands…</span><span class="esc">type to redirect this turn · Tab queues it for after</span>' };
+const HINT = { claude: '', codex: '<q>A</q>sk Codex to do anything', agy: 'Auto mode: edits &amp; safe commands auto-approved (shift+tab to cycle)', opencode: 'Ask anything…', hermes: '<span class="rest">Ask anything, or type / for commands…</span><span class="esc">type to redirect this turn · Tab queues it for after</span>' };
 const FOOT = {
-  claude: (p, n) => `<span class="ctx"><u>◔</u> ${n}%</span><em>⏵⏵ auto mode on</em> (shift+tab to cycle)<span class="esc"> · esc to interrupt</span>`,
-  codex: (p) => `<span class="cy">GPT-6.1 Terra high</span> · <span class="cg">~/dev/${p}</span>\n<b>←</b> for agents · <span class="esc"><b>esc</b> to interrupt</span><span class="rest"><b>?</b> for shortcuts</span>`,
+  claude: (p, n) => `<span class="ctx"><u>${n < 10 ? '○' : '◔'}</u> ${n}%</span><em>⏵⏵ auto mode on</em><span class="cyc"> (shift+tab to cycle)</span><span class="shl"> · <i>1 shell</i></span><span class="esc"> · esc to interrupt</span><span class="shl"> · ↓ to manage</span>`,
+  codex: (p) => `<span class="cy">GPT-6.1 Terra high</span> · <span class="cg">~/dev/${p}</span><span class="ct"></span>\n<b>←</b> for agents · <span class="esc"><b>esc</b> to interrupt</span><span class="rest"><b>?</b> for shortcuts</span>`,
   opencode: (p) => `<span class="esc"><b>esc</b> interrupt</span><span class="rest">~/dev/${p}:main</span><span><b>ctrl+p</b> commands</span>`,
   hermes: (p) => ` ☤ <b>Qwen4 35B</b> · <span class="h0">ctx -- · [░░░░░░░░░░] -- · ~/dev/${p}  <b>/</b> commands · <b>@</b> files · <b>!</b> shell</span><span class="h1">15.1K/131K · <b class="hg">[█░░░░░░░░░] 12%</b> · ◷ 0.4s · ↑ 62 t/s</span>`,
-  agy: () => '<span class="esc">esc to cancel</span><span class="rest">? for shortcuts</span><span class="am"><i>auto</i> · Gemini Carbon · medium</span>',
+  agy: () => '<span class="esc">esc to cancel</span><span class="rest">? for shortcuts</span><span class="am"><i>auto</i> · Gemini Carbon · high</span>',
 };
-const term = (id, h, p = 'harbor', hd = true, pre = '') => `<div class="tt" id="${id}" data-h="${h}"><div class="log">${hd ? HEAD[h](p) : ''}${SMALL ? '' : pre}</div><div class="st"></div><div class="inp">${MARK[h]} <span></span><i class="caret"></i><em class="hint">${HINT[h]}</em>${h === 'opencode' ? '<span class="om"><u>Build</u> · <s>Qwen4 35B</s> Ollama · <b>high</b></span>' : ''}</div><div class="ft">${FOOT[h](p, pre ? 24 : 6)}</div></div>`;
-// 도구 한 번의 줄. Claude Code는 도는 동안과 끝난 뒤의 말이 다르고, 고친 파일은 줄 수를 붙인다.
+const term = (id, h, p = 'harbor', hd = true, pre = '') => `<div class="tt" id="${id}" data-h="${h}"><div class="log">${hd ? HEAD[h](p) : ''}${SMALL ? '' : pre}</div>${h === 'codex' && hd && !pre ? `${KNOT}<div class="lo">Local  <b>⌃x b</b> <span class="fa">cycle</span></div>` : ''}<div class="st"></div>${h !== 'claude' && h !== 'agy' ? '' : '<div class="rl"><span></span></div>'}<div class="inp">${MARK[h]} <span></span><i class="caret"></i><em class="hint">${HINT[h]}</em>${h === 'opencode' ? '<span class="om"><u>Build</u> · <s>Qwen4 35B</s> Ollama · <b>high</b></span>' : ''}</div><div class="ft">${FOOT[h](p, pre ? 24 : 6)}</div></div>`;
+// 대화에 쌓이는 줄. 하니스마다 서브 세션에 같은 일(읽기, 검색, 명령, 파일 만들기와 고치기)을 시켜 그 터미널 기록을 재생해 옮긴 것이다. Hermes의 읽기와 쓰기 줄은 소스(hermes_cli/cli_modern_layout.py)를 따랐다.
+const CL = '⏺\uFE0E', htm = (x) => x.replace(/&/g, '&amp;').replace(/</g, '&lt;'), base = (p) => p.split('/').pop();
+const hhmm = (h24) => new Date().toLocaleTimeString('en-US', h24 ? { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' } : { hour: 'numeric', minute: '2-digit' });
+const hl = (x) => htm(x).replace(/('[^']*'|"[^"]*")|\b(export|import|from|return|default|if)\b|\b(const|function|type)\b|\b(\d+(?:\.\d+)?)\b/g, (m, a, b, c) => `<i class="${a ? 'hs' : b ? 'hk' : c ? 'hc' : 'hn'}">${m}</i>`);
+// 시연에서 고치는 파일의 바뀐 줄: [더함 a · 지움 d · 그대로 c, 줄 번호, 내용]
+const CODE = {
+  'src/booking/fares.ts': [['c', 14, 'const out = legFare(trip.out, pax);'], ['d', 15, 'const back = baseFare(trip.back);'], ['a', 15, 'const back = legFare(trip.back, pax);'], ['c', 16, 'return out + back;']],
+  'src/booking/refund.ts': [['d', 18, 'const paid = order.total;'], ['a', 18, 'const fare = quote(order.trip, order.pax);'], ['a', 19, 'const paid = fare.total;']],
+  'src/booking/refund.ts#fee': [['d', 19, 'return paid - order.fee;'], ['a', 19, 'const fee = within(order, 24) ? 0 : order.fee;'], ['a', 20, 'return paid - fee;']],
+  'src/api/groups.ts': [['d', 6, 'const seats = find(trip, 1);'], ['a', 6, 'const seats = find(trip, party.size);'], ['a', 7, 'const hold = await holdSeats(seats, party);'], ['a', 8, 'return { hold, seats };']],
+  'src/api/bookings.ts': [['d', 31, 'return { total };'], ['a', 31, 'const fares = legs.map(fareOf);'], ['a', 32, 'return { total, fares };']],
+  'src/book/BookButton.tsx': [['c', 8, 'return ('], ['d', 9, '<button className="book">'], ['a', 9, '<button className="book primary">'], ['c', 10, '{label}']],
+  'src/book/BookPage.tsx': [['c', 1, "import { timetable } from '../api/timetable';"], ['c', 2, "import { BookButton } from './BookButton';"], ['c', 3, ''], ['c', 4, 'export function BookPage() {'], ['c', 5, 'const trips = timetable.today();']],
+  'docs/groups.md': [['a', 1, L('# Group bookings', '# 단체 예매')], ['a', 2, L('For parties of 10 or more.', '10명부터 단체로 예매합니다.')], ['a', 3, L('Seats are held for 10 minutes.', '좌석은 10분 동안 잡아 둡니다.')]],
+};
+const code = (rows, sign = true) => rows.map(([t, n, x]) => `<span class="cl ${t}"><s>${String(n).padStart(3)} </s>${sign ? `<u>${{ a: '+', d: '-' }[t] ?? ' '}</u>` : ''}${hl(x)}</span>`).join(''), lines = (rows, t) => rows.filter((x) => x[0] === t).length;
+// 접어서 한 줄로 합치는 도구. Claude Code는 읽기 · 검색 · 명령을, Codex는 읽기와 명령을 합친다
+const FOLD = { claude: ['Grep', 'Read', 'Bash'], codex: ['Read', 'Bash'] }, folds = (h, name) => FOLD[h]?.includes(name);
+const many = (n, w) => `<b>${n}</b> ${w}${n > 1 ? 's' : ''}`;
+const fold = (h, list, on) => {
+  const [last, arg] = list.at(-1), n = (k) => list.filter((x) => x[0] === k).length, cmd = n('Bash');
+  if (h === 'codex') {
+    const one = last === 'Read' ? `Read ${base(arg)}` : `${on === 2 ? 'Running' : 'Ran'} ${arg}`;
+    return `▸ ${list.length === 1 ? one : on ? `${list.length} tool calls · ${one}` : cmd === list.length ? `Ran ${cmd} commands` : `Explored files${cmd ? ` · ran ${cmd} command${cmd > 1 ? 's' : ''}` : ''}`}`;
+  }
+  const say = [n('Grep') && `${on ? 'searching' : 'searched'} for ${many(n('Grep'), 'pattern')}`, n('Read') && `${on ? 'reading' : 'read'} ${many(n('Read'), 'file')}`, cmd && `${on ? 'running' : 'ran'} ${many(cmd, 'shell command')}`].filter(Boolean).join(', ').replace(/^./, (c) => c.toUpperCase());
+  return on ? `<span class="dimm">${CL}</span> ${say}…<span class="res sub">⎿ ${last === 'Bash' ? '$ ' : ''}${arg}</span>` : say;
+};
+// 접지 않는 도구
+const HT = { Bash: ['💻', '$'], Read: ['📖', 'Read'], Write: ['✍️', 'Write'], Edited: ['🔧', 'Patch'] };
+const AT = { Read: ['Exploring', 'Explored', 'file', ', '], Bash: ['Running', 'Ran', 'command', ' · '], Edit: ['Editing', 'Edited', 'file', ', '] };
 const did = (h, name, arg, res = '', on = false) => {
-  if (h === 'codex') return `• <b>${name === 'Bash' ? 'Ran' : name}</b> ${arg}${res ? `<span class="res">└ ${res}</span>` : ''}`;
-  if (h === 'hermes') return `💻 $ <b>${arg}</b>  0.2s`;
+  const file = arg.split('#')[0], rows = CODE[arg] ?? [];
   if (h === 'opencode') return `<span${on ? '' : ' class="dimm"'}>$ ${arg}</span>${res ? `<span class="res">${res}</span>` : ''}`;
-  if (h === 'agy') return `<span class="ok">●</span> <b>${name}</b>(${arg})${res ? `<span class="res">⎿ ${res}</span>` : ''}`;
-  const d = `<span class="${on ? 'dimm' : 'ok'}">●</span> `, sub = (t) => `<span class="res sub">⎿ ${t}</span>`;
-  if (name === 'Update' || name === 'Write') { const [x, y] = `${res}`.match(/\d+/g) ?? []; return `${d}${name === 'Write' ? 'Created' : 'Updated'} <b>${arg}</b>${x ? ` <span class="ok">+${x}</span>` : ''}${y ? ` <span class="no">−${y}</span>` : ''}`; }
-  const t = { Bash: ['Running 1 shell command…', 'Ran 1 shell command', `$ ${arg}`], Read: ['Reading 1 file…', 'Read 1 file', arg], Grep: ['Searching for 1 pattern…', 'Searched for 1 pattern', arg] }[name];
-  return `${d}${on ? t[0] : t[1]}${sub(t[2] + (res && name === 'Bash' ? `<br>${res}` : ''))}`;
+  if (h === 'hermes') return `${HT[name][0]} <b>${HT[name][1]}</b> ${name === 'Read' ? base(arg) : arg}  <span class="fa">0.2s</span>${name === 'Write' ? `<span class="gut"><b>${file}</b></span><span class="gut hunk">@@ -0,0 +1,${rows.length} @@</span>${rows.map((x) => `<span class="gut"><i class="hp1">+${x[2]}</i></span>`).join('')}` : ''}`;
+  if (h === 'codex') return `<span class="fa">•</span> <b>Edited</b> ${file} (<span class="cp">+${lines(rows, 'a')}</span> <span class="cm">-${lines(rows, 'd')}</span>)${code(rows.filter((x) => x[0] !== 'c'))}<span class="mr">+ Show details</span>`;
+  const a = lines(rows, 'a'), d = lines(rows, 'd'), total = +(`${res}`.match(/\d+/)?.[0] ?? rows.length);
+  return `<span class="${on ? 'dimm' : 'ok'}">${CL}</span> <b>${name}</b>(${file})${on ? '' : name === 'Write' ? `<span class="res sub lit">⎿ Wrote ${many(total, 'line')} to <b>${file}</b></span>${code(rows, false)}${total > rows.length ? `<span class="res mr">… +${total - rows.length} lines</span>` : ''}`
+    : `<span class="res sub lit">⎿ Added ${many(a, 'line')}, removed ${many(d, 'line')}</span>${code(rows)}`}`;
+};
+// Antigravity의 도구 줄. 이어서 같은 도구를 부르면 한 줄로 합친다
+const agy = (kind, list, on) => { const [ing, ed, w, sep] = AT[kind]; return `<span class="${on ? 'ay' : 'ag1'}">${on ? '○' : '●'}</span> <b class="ay">${on ? ing : ed}</b> ${kind === 'Bash' && list.length === 1 ? '' : `${list.length} ${w}${list.length > 1 ? 's' : ''} `}<span class="an">(${list.join(sep)})<span class="xp"> (ctrl+o to expand)</span></span>`; };
+// 터미널에서 한글은 두 칸이다. 글자 폭과 두 칸의 차이만큼 벌린다
+let gap = 0;
+const wide = (root) => {
+  if (!gap) { const x = document.createElement('canvas').getContext('2d'); x.font = `100px ${getComputedStyle(root.closest('.tt') ?? root).fontFamily}`; gap = Math.max(0.01, (x.measureText('00').width - x.measureText('가').width) / 100); document.documentElement.style.setProperty('--ko', `${gap}em`); }
+  const w = document.createTreeWalker(root, NodeFilter.SHOW_TEXT), list = []; while (w.nextNode()) if (/[ㄱ-ㅎ가-힣]/.test(w.currentNode.data) && !w.currentNode.parentElement.classList.contains('ko')) list.push(w.currentNode);
+  list.forEach((n) => { const f = document.createDocumentFragment(); n.data.split(/([ㄱ-ㅎ가-힣]+)/).forEach((x, i) => { if (!x) return; if (i % 2) { const e = document.createElement('span'); e.className = 'ko'; e.textContent = x; f.append(e); } else f.append(x); }); n.replaceWith(f); });
 };
 // 넘친 대화는 터미널처럼 줄 단위로 위로 올린다. 머리말은 어중간하게 잘리지 않게 통째로 넘긴다.
 const roll = (tt) => {
+  if (tt) wide(tt);
   const log = tt?.querySelector('.log'), f = log?.firstElementChild; if (!f) return; f.style.marginTop = '';
   const ov = log.scrollHeight - log.clientHeight; if (ov <= 0) return;
   f.style.marginTop = `-${Math.max(Math.ceil(ov / 16) * 16, f.classList.contains('hd') ? f.offsetHeight + 16 : 0)}px`;
@@ -136,7 +185,7 @@ class Stage {
       const s = this.api(me), all = () => this.el.querySelectorAll('.tt').forEach(roll); all();
       await s.wait(500);
       await this.scene.run(s);
-      if (!this.scene.keep) this.el.querySelectorAll('.tt .st').forEach((n) => { n.dataset.off = 1; n.textContent = ''; });
+      if (!this.scene.keep) this.el.querySelectorAll('.tt[id]').forEach((t) => s.idle(`#${t.id}`));
       if (!this.scene.keep) all();
       if (!this.scene.keep) this.el.querySelectorAll('.tab .dot.spin, .row.sel .dot.spin').forEach((d) => { d.outerHTML = dot(d.dataset.h, 'done'); });
       if (this.still) return;
@@ -149,29 +198,99 @@ class Stage {
     const q = (x) => root.querySelector(x);
     const wait = async (ms) => { live(); if (still) return; this.at += ms; if (this.clock < this.at) { this.settle(); await new Promise((res) => { this.waiter = { at: this.at, res }; }); } live(); };
     const put = (where, html) => { live(); const t = document.createElement('template'); t.innerHTML = html.trim(); const n = t.content.firstElementChild; if (!root.classList.contains('ff')) n.classList.add('in'); q(where).append(n); return n; };
-    const line = (id, html, cls = '') => { const d = put(`${id} .log`, `<div class="${cls}">${html}</div>`); roll(q(id)); return d; };
-    const hn = (id) => q(id).dataset.h ?? 'claude';
+    const hn = (id) => q(id).dataset.h ?? 'claude', end = (id) => q(`${id} .log`).lastElementChild, secs = (id) => Math.max(1, Math.round((this.at - (q(id).t0 ?? this.at)) / 1000));
+    const add = (id, html, cls = '') => {
+      const h = hn(id), l = end(id);
+      // 합친 도구 줄은 다음 줄이 올 때 접힌다
+      if (l?.list && FOLD[h] && l.classList.contains('live')) { l.classList.remove('live'); l.innerHTML = fold(h, l.list); }
+      // Antigravity는 답이나 도구 앞에 생각한 시간을 적는다
+      if (h === 'agy' && cls === 'ag' && l?.classList.contains('you')) put(`${id} .log`, `<div class="ag an">○ Thought for ${secs(id) + 2}.6s (Reading the task before touching any files.)</div>`);
+      if (h === 'agy' && cls === 'ax') put(`${id} .log`, `<div class="an">▸ Thought for ${2 + (secs(id) % 7)}s, ${190 + secs(id) * 11} tokens</div>`);
+      const d = put(`${id} .log`, `<div class="${cls}">${html}</div>`); roll(q(id)); return d;
+    }, line = add;
+    // 입력 줄 위의 선(Claude Code)과 아래 줄(Codex)에 세션 이름이 붙는다
+    const named = (tt, n = tt.closest('.group')?.querySelector('.tab.on .nm')?.textContent ?? '') => { const h = tt.dataset.h; if (h === 'claude' && tt.querySelector('.rl')) tt.querySelector('.rl span').textContent = n; if (h === 'codex' && n) tt.querySelector('.ct').textContent = ` · ${n}`; };
+    root.querySelectorAll('.tt[data-h=claude]').forEach((tt) => named(tt));
+    const tool = async (id, name, arg, res = '', ms = 700) => {
+      const h = hn(id), n = q(`${id} .st`); ms = Math.max(ms, 800);
+      if (folds(h, name)) {
+        let d = end(id); if (!d?.list || !d.classList.contains('live')) { d = add(id, '', `fd live`); d.list = []; }
+        d.list.push([name, arg]); d.innerHTML = fold(h, d.list, 2); roll(q(id)); await wait(ms); d.innerHTML = fold(h, d.list, 1); roll(q(id)); await wait(250); return;
+      }
+      if (h === 'agy') {
+        const kind = name === 'Write' ? 'Edit' : name, x = kind === 'Bash' ? arg : base(arg), prev = end(id), d = add(id, agy(kind, [x], true), 'ag');
+        n.dataset.verb = { Read: 'Reading file', Bash: 'Running command', Edit: 'Editing files' }[kind]; await wait(ms); delete n.dataset.verb;
+        const to = prev?.kind === kind ? prev : d; if (to === prev) d.remove(); to.kind = kind; to.list = [...(to.list ?? []), x]; to.innerHTML = agy(kind, to.list); roll(q(id)); await wait(250); return;
+      }
+      // Hermes는 도는 도구를 진행 줄에만 보이고, 끝나면 대화에 한 줄로 남긴다. 명령의 출력은 보이지 않는다
+      if (h === 'hermes') { n.dataset.verb = `${HT[name][0]} ${name === 'Read' ? base(arg) : arg}`; await wait(ms); delete n.dataset.verb; add(id, did(h, name, arg), 'hl'); q(id).ran = [...(q(id).ran ?? []), name]; await wait(450); return; }
+      const d = add(id, h === 'codex' ? '' : did(h, name, arg, '', true)); if (h === 'codex') d.hidden = true; await wait(ms); d.hidden = false; d.innerHTML = did(h, name, arg, res); roll(q(id)); await wait(450);
+    };
     // 도는 동안의 상태 줄. 초는 실제로 센다.
     const busy = (id) => {
-      const n = q(`${id} .st`), t0 = this.at, c = hn(id); if (still) return; delete n.dataset.off;
-      const draw = () => { const t = Math.floor(Math.max(0, Math.min(this.clock, 1e7) - t0) / 1000) + 1; if (n.dataset.t === `${t}`) return; n.dataset.t = t; n.innerHTML = c === 'opencode' ? 'esc' : c === 'hermes' ? `<b>${'⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏'[t % 10]}</b> ${n.dataset.verb || 'Working…'} <span>· ${t}s</span>` : c === 'agy' ? `${'⣾⣽⣻⢿⡿⣟⣯⣷'[t % 8]} Working… <span>(${t}s)</span>` : c === 'codex' ? `• <b>Working</b> <span>(${t}s • esc to interrupt)</span>` : `${'·✢✳✶✻✽'[t % 6]} Weaving… <span>(${t}s · ↓ ${(t * 0.21).toFixed(1)}k tokens)</span>`; };
+      const n = q(`${id} .st`), t0 = this.at, c = hn(id); q(id).t0 = t0; q(id).ran = []; named(q(id)); delete n.dataset.off; if (still) return;
+      const draw = () => {
+        const t = Math.floor(Math.max(0, Math.min(this.clock, 1e7) - t0) / 1000) + 1, k = `${t}${n.dataset.verb ?? ''}`; if (n.dataset.t === k) return; n.dataset.t = k;
+        n.innerHTML = { opencode: () => 'esc', hermes: () => `<b>${'⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏'[t % 10]}</b> ${n.dataset.verb || 'Working…'} <span>· ${t}s · ↓ ${t * 24} tok</span>`, agy: () => `<i>${'⣾⣽⣻⢿⡿⣟⣯⣷'[t % 8]}</i> ${n.dataset.verb || 'Generating'}...`, codex: () => `<b>•</b> <span class="fa">Working (${t}s • </span><b>esc</b><span class="fa"> to interrupt)</span>`, claude: () => `${'·✢✳✶✻✽'[t % 6]} Weaving… <span>(${t}s · ↓ ${(t * 0.21).toFixed(1)}k tokens)</span>` }[c]();
+      };
       delete n.dataset.t; this.busy.push({ n, draw }); draw(); roll(q(id));
     };
-    const idle = (id) => { const n = q(`${id} .st`); if (n) { n.dataset.off = 1; n.textContent = ''; roll(q(id)); } };
-    const type = async (sel, text) => { const n = q(sel); if (still) { n.textContent = text; return; } for (const ch of text) { n.textContent += ch; await wait(KO ? 46 : 24); } };
+    // 턴이 끝난 모습. Codex는 도중의 줄을 걷고 마지막 답만 남긴다
+    const idle = (id) => {
+      const n = q(`${id} .st`); if (!n || n.dataset.off || q(id).t0 === undefined) return; n.dataset.off = 1; n.textContent = ''; const h = hn(id), l = end(id), t = secs(id);
+      if (!l.classList.contains('you')) {
+        if (h === 'claude') add(id, `✻ Worked for ${t}s · done ${hhmm()}${q(id).dataset.sh ? ' · 1 shell still running' : ''}`, 'dimm');
+        if (h === 'hermes') { const c = (k) => q(id).ran.filter((x) => x === k).length, w = (k, v, u) => (c(k) ? ` · ${v} ${c(k)} ${u}${c(k) > 1 ? 's' : ''}` : ''); add(id, `─ ${t}.3s${w('Read', 'read', 'file')}${w('Write', 'created', 'file')}${w('Bash', 'ran', 'command')} · ${hhmm()}`, 'fa'); }
+        if (h === 'codex') { let p = l.previousElementSibling; while (p && !p.matches('.you, .hd')) { const x = p; p = p.previousElementSibling; x.remove(); } const w = document.createElement('div'); w.className = 'fa'; w.textContent = `▸ Worked for ${t}s • ${hhmm(true)}`; l.before(w); }
+      }
+      roll(q(id));
+    };
+    const type = async (sel, text) => { const n = q(sel); if (still) { n.textContent = text; return; } for (const ch of text) { n.textContent += ch; if (KO && n.closest('.tt')) wide(n); await wait(KO ? 46 : 24); } };
+    // 스킬 부르기(Claude Code). 치는 동안 맞는 스킬이 입력 줄 위에 뜨고, 이름이 채워지면 이름만 보라색이 된다
+    const skill = async (id, text) => {
+      const [name] = text.split(' '), n = q(`${id} .inp span`), box = document.createElement('div'); box.className = 'skl'; q(`${id} .rl`).before(box);
+      for (const k of ['/', '/erg', '/ergane-', '/ergane-o']) {
+        const found = Object.keys(SKILLS).filter((x) => x.startsWith(k)), list = [...found, ...Object.keys(SKILLS).filter((x) => !found.includes(x))].slice(0, 2);
+        box.innerHTML = list.map((x, i) => `<div class="${i ? '' : 'hi'}"><span>${i ? ' ' : '❯'} /${x.startsWith(k) ? `<b>${k.slice(1)}</b>${x.slice(k.length)}` : x.slice(1)}</span><span>${SKILLS[x]}</span></div>`).join('');
+        roll(q(id)); await type(`${id} .inp span`, k.slice(n.textContent.length)); await wait(180);
+      }
+      await wait(350); box.remove(); n.innerHTML = `<u class="sn">${name}</u><span></span>`; roll(q(id)); await wait(250); await type(`${id} .inp span span`, text.slice(name.length));
+    };
     const move = async (sel) => { const a = q(sel).getBoundingClientRect(), b = root.getBoundingClientRect(), p = q('.ptr'); if (still) return; const first = p.classList.contains('agent') && !p.style.transform; if (first) p.style.transition = 'none'; p.style.opacity = 1; const k = b.width / root.offsetWidth; p.style.transform = `translate(${(a.left - b.left + Math.min(a.width / 2, 90 * k)) / k}px,${(a.top - b.top + a.height / 2) / k}px)`; if (first) { p.offsetWidth; p.style.transition = ''; } await wait(850); };
+    const click = async (sel) => { await move(sel); const p = q('.ptr'); p.classList.add('press'); if (p.classList.contains('agent')) { p.querySelector('.rip')?.remove(); p.insertAdjacentHTML('afterbegin', '<i class="rip"></i>'); } await wait(140); p.classList.remove('press'); await wait(160); };
     return {
       after: (fn) => { this.clean = fn; }, root, q, wait, put, line, type, move, busy, idle,
-      click: async (sel) => { await move(sel); const p = q('.ptr'); p.classList.add('press'); if (p.classList.contains('agent')) { p.querySelector('.rip')?.remove(); p.insertAdjacentHTML('afterbegin', '<i class="rip"></i>'); } await wait(140); p.classList.remove('press'); await wait(160); },
+      click,
       hide: () => { q('.ptr').style.opacity = 0; },
-      ask: async (id, text) => { await type(`${id} .inp span`, text); await wait(350); q(`${id} .inp span`).textContent = ''; line(id, `${MARK[hn(id)]} ${text}`, 'you'); busy(id); await wait(500); },
-      tool: async (id, name, arg, res, ms = 700) => {
-        // Hermes는 도는 명령을 진행 줄에만 보이고, 끝나면 대화에 한 줄로 남긴다. 명령의 출력은 보이지 않는다
-        if (hn(id) === 'hermes') { const n = q(`${id} .st`); n.dataset.verb = `💻 ${arg}`; await wait(ms); delete n.dataset.verb; line(id, did('hermes', name, arg)); await wait(450); return; }
-        const d = line(id, did(hn(id), name, arg, '', true)); await wait(ms); d.innerHTML = did(hn(id), name, arg, res); roll(q(id)); if (res) await wait(450);
+      ask: async (id, text) => {
+        if (hn(id) === 'claude' && text.startsWith('/')) await skill(id, text); else await type(`${id} .inp span`, text);
+        await wait(350); q(`${id} .inp span`).textContent = ''; line(id, `${MARK[hn(id)]} ${text}`, 'you'); busy(id); await wait(500); },
+      tool,
+      say: async (id, text, ms = 1100) => { const h = hn(id); add(id, h === 'hermes' ? `<b>☤ Hermes</b>${text}` : `${{ claude: `${CL} `, codex: '<span class="fa">•</span> ' }[h] ?? ''}${text}`, { hermes: 'ans', agy: 'ax', codex: 'sy' }[h] ?? ''); await wait(ms); },
+      state: (id, a, time) => {
+        const r = q(id), t = q(`#tab-${id.slice(1)} .dot`); if (t) t.outerHTML = dot(t.dataset.h, a, 14);
+        if (r) { r.dataset.a = a; r.querySelector('.dot').outerHTML = dot(r.dataset.h, a); if (time) r.querySelector('.tm').textContent = time; }
       },
-      say: async (id, text, ms = 1100) => { if (hn(id) === 'hermes') line(id, `<b>☤ Hermes</b>${text}`, 'ans'); else line(id, `${{ codex: '• ', opencode: '' }[hn(id)] ?? '● '}${text}`); await wait(ms); },
-      state: (id, a, time) => { const r = q(id); if (!r) return; r.querySelector('.dot').outerHTML = dot(r.dataset.h, a); if (time) r.querySelector('.tm').textContent = time; },
+      // 서브를 뒤에서 기다린다. 기다리는 동안 아래 줄에 `1 shell`이 보인다. 메인은 턴을 끝내고, 하나라도 끝나면 알림이 와서 다시 돈다(ergane-cli 스킬의 `agent check --wait`)
+      later: async (id, text) => {
+        await tool(id, 'Bash', 'ergane agent check --wait', '', 900); q(id).dataset.sh = 1; add(id, `${CL} ${text}`); await wait(900); idle(id); const t = q('#tab-a .dot'); if (t) t.outerHTML = dot('claude', 'done', 14);
+        return () => { const m = q('#tab-a .dot'); if (m) m.outerHTML = dot('claude', 'running', 14); delete q(id).dataset.sh; busy(id); add(id, `<span class="ok">${CL}</span> Background command "${L('Wait for subagents', '서브에이전트 대기')}" completed (exit code 0)`); };
+      },
+      // 서브가 뜨면 앱은 부른 세션의 칸에, 보이는 탭 바로 오른쪽으로 탭을 열고 화면은 옮기지 않는다. 목록에는 메인 줄의 수로만 보이고, 수를 누르면 펼쳐진다
+      sub: (i, h, n, ask = '', time = T.now, model = '') => {
+        const on = q('#gbar .tab.on'), t = document.createElement('template'); on.id ||= 'tab-a'; t.innerHTML = bar([dot(h, 'running', 14), n]); t.content.firstElementChild.id = `tab-${i}`; on.after(t.content);
+        if (ask) { t.innerHTML = model ? term(`t${i}`, h).replace('Opus 5.6', model) : term(`t${i}`, h); const tt = t.content.firstElementChild; tt.style.display = 'none'; q('#g').append(tt); line(`#t${i}`, `${MARK[h]} ${ask}`, 'you'); busy(`#t${i}`); named(tt, n); }
+        const m = q('#a'); if (!m) return; let c = m.querySelector('.subn');
+        if (!c) { m.querySelector('.r').insertAdjacentHTML('afterbegin', '<span class="subn">0</span>'); c = m.querySelector('.subn'); }
+        c.textContent = +c.textContent + 1; put('#slot', row(i, h, 'running', n, time, 'child')).hidden = !m.dataset.open;
+      },
+      unfold: async (press = true) => { const m = q('#a'); if (!m) return; if (press) await click('#a .subn'); m.dataset.open = 1; root.querySelectorAll('#slot .row').forEach((r) => { r.hidden = false; }); },
+      // 그 세션의 탭을 앞으로. 'a'가 메인이다
+      focus: (i) => {
+        root.querySelectorAll('#gbar .tab').forEach((t) => t.classList.toggle('on', t.id === `tab-${i}`)); root.querySelectorAll('.side .row.sel').forEach((r) => r.classList.remove('sel')); q(`#${i}`)?.classList.add('sel');
+        const b = q('#gbar'), t = b.querySelector('.on'); if (t) b.scrollLeft = t.offsetLeft - (t.offsetParent === b ? 0 : b.offsetLeft) + t.offsetWidth - b.offsetWidth;
+        const all = [...root.querySelectorAll('#g > .tt')], me = i === 'a' ? all[0] : q(`#t${i}`); all.forEach((t) => { t.style.display = t === me ? '' : 'none'; }); roll(me);
+      },
     };
   }
 }
@@ -190,25 +309,24 @@ const pick = (h, name, el, style) => `<div class="pk-panel ovf" style="${style}"
 const projects = (rows, tail = '') => wh('harbor') + rows + wh('tide-api') + row('k1', 'codex', 'idle', L('cache layer', '캐시 계층'), T.h(3)) + row('k2', 'claude', 'closed', L('tide model notes', '조석 모델 메모'), T.d(2)) + tail;
 
 // 첫 시연 창은 실제 앱의 기본 창(1440×900, 화면 배율 90%)과 같은 1600×1000으로 그리고, 쓰던 화면처럼 채운다.
-const past = (h, items) => items.map(([k, a, b, c]) => {
-  const m = h === 'codex' ? '•' : '●';
+const past = (h, items) => items.map(([k, a, b, c], i) => {
   if (k === 'you') return `<div class="you">${MARK[h]} ${a}</div>`;
-  if (k === 'say') return `<div>${m} ${a}</div>`;
-  if (k === 'code') return `<div class="cd">${a.map(([t, n, x]) => `<span class="${t}">${String(n).padStart(4)} ${{ a: '+', d: '-' }[t] ?? ' '} ${x}</span>`).join('')}</div>`;
+  if (k === 'say') return `<div class="${h === 'codex' ? 'sy' : ''}">${h === 'codex' ? '<span class="fa">•</span>' : CL} ${a}</div>`;
   if (k === 'end') return `<div class="dimm">✻ ${a}</div>`;
-  return `<div>${did(h, a, b, c)}</div>`;
+  if (!folds(h, a)) return `<div>${did(h, a, b, c)}</div>`;
+  const same = (x) => x?.[0] === 'tool' && folds(h, x[1]); if (same(items[i + 1])) return ''; let n = i; while (same(items[n - 1])) n--; return `<div class="fd">${fold(h, items.slice(n, i + 1).map((x) => x.slice(1)))}</div>`;
 }).join('');
 const PAST = {
   fares: past('claude', [
     ['you', L('Which fare tests are flaky? Check before we touch the discount.', '요금 테스트 중에 가끔 깨지는 게 뭐야? 할인 고치기 전에 확인해 줘.')],
     ['tool', 'Bash', 'pnpm test fares --repeat 20', L('360 passed, 0 failed', '360 passed, 0 failed')],
     ['say', L('None of them. All 18 fare tests passed 20 times in a row.', '없습니다. 요금 테스트 18개가 20번 연속 통과했습니다.')],
-    ['end', L('Worked for 41s', 'Worked for 41s')],
+    ['end', 'Worked for 41s · done 2:02 PM'],
     ['you', L('How does a round trip get its price?', '왕복 요금은 어떻게 계산돼?')],
     ['tool', 'Read', 'src/booking/fares.ts', L('Read 148 lines', 'Read 148 lines')],
     ['tool', 'Grep', 'pattern: "legFare|baseFare"', L('Found 9 matches in 4 files', 'Found 9 matches in 4 files')],
     ['say', L('quote() prices each leg and adds them up. The outbound leg goes through legFare(), which knows the passenger type. The return leg calls baseFare() directly, so it never sees a child or a senior.', 'quote()가 편마다 요금을 계산해 더합니다. 가는 편은 승객 유형을 받는 legFare()를 거치지만, 오는 편은 baseFare()를 바로 호출해 어린이나 경로 승객을 구분하지 못합니다.')],
-    ['end', L('Worked for 23s', 'Worked for 23s')],
+    ['end', 'Worked for 23s · done 2:05 PM'],
   ]),
   book: past('claude', [
     ['you', L('Build the booking page from the timetable data.', '시간표 데이터로 예매 화면을 만들어 줘.')],
@@ -216,22 +334,23 @@ const PAST = {
     ['tool', 'Write', 'src/book/BookPage.tsx', L('Wrote 118 lines', 'Wrote 118 lines')],
     ['tool', 'Write', 'src/book/BookButton.tsx', L('Wrote 24 lines', 'Wrote 24 lines')],
     ['say', L('The page lists both legs with their fares and books them together.', '두 편의 요금을 보여 주고 한 번에 예매합니다.')],
-    ['end', L('Worked for 2m 8s', 'Worked for 2m 8s')],
+    ['end', 'Worked for 2m 8s · done 1:31 PM'],
     ['you', L('Open it and check that a round trip can be booked.', '열어서 왕복 예매가 되는지 확인해 줘.')],
     ['tool', 'Bash', 'ergane browser open localhost:5173/book', 't3'],
     ['tool', 'Bash', 'ergane browser click t3 ref_9', L('Clicked “Book round trip”', '“왕복 예매”를 눌렀습니다')],
     ['say', L('Booked. The confirmation shows both legs and $48 in total.', '예매됐습니다. 확인 화면에 두 편과 합계 $48가 나옵니다.')],
-    ['end', L('Worked for 36s', 'Worked for 36s')],
+    ['end', 'Worked for 36s · done 1:40 PM'],
   ]),
   group: past('claude', [
     ['you', L('What would group bookings need?', '단체 예매를 넣으려면 뭐가 필요해?')],
     ['tool', 'Bash', 'ergane context', L('… +38 lines', '… +38 lines')],
     ['tool', 'Read', 'src/api/bookings.ts', L('Read 210 lines', 'Read 210 lines')],
     ['say', L('Two parts that do not touch each other: an API that holds seats for 10 or more people, and a form that collects the names.', '서로 독립적인 작업 두 개입니다. 10명 이상의 좌석을 잡아 두는 API와 이름을 입력받는 폼입니다.')],
-    ['end', L('Worked for 52s', 'Worked for 52s')],
+    ['end', 'Worked for 52s · done 3:18 PM'],
   ]),
   tide: past('codex', [
     ['you', L('Fill the tide table from 2020.', '조석표를 2020년부터 채워 줘.')],
+    ['say', L('I will fill it one year at a time.', '한 해씩 채우겠습니다.')],
     ['tool', 'Bash', 'python jobs/backfill.py --year 2020', L('8,784 rows', '8,784 rows')],
     ['tool', 'Bash', 'python jobs/backfill.py --year 2021', L('8,760 rows', '8,760 rows')],
     ['tool', 'Bash', 'python jobs/backfill.py --year 2022', L('8,760 rows', '8,760 rows')],
@@ -239,7 +358,7 @@ const PAST = {
     ['say', L('2020 to 2023 are in. Moving on to 2024.', '2020년부터 2023년까지 넣었습니다. 2024년으로 넘어갑니다.')],
   ]),
 };
-const FIXED = past('claude', [['code', [['c', 14, 'const out = legFare(trip.out, pax);'], ['d', 15, 'const back = baseFare(trip.back);'], ['a', 15, 'const back = legFare(trip.back, pax);'], ['c', 16, 'return out + back;']]]]);
+const FIXED = past('claude', [['tool', 'Update', 'src/booking/fares.ts']]);
 const more = () => wh('docs-site') + row('d1', 'claude', 'idle', L('intro page', '소개 페이지'), T.h(6)) + row('d2', 'agy', 'closed', L('navigation', '메뉴 구조'), T.d(1)) + row('d3', 'codex', 'closed', L('translation', '번역'), T.d(4));
 const recent = () => row('z1', 'codex', 'idle', L('cache layer', '캐시 계층'), T.h(3)) + row('z2', 'claude', 'idle', L('intro page', '소개 페이지'), T.h(6)) + row('z3', 'agy', 'closed', T.seat, T.d(1)) + row('z4', 'codex', 'closed', T.pay, T.d(1)) + row('z5', 'claude', 'closed', L('tide model notes', '조석 모델 메모'), T.d(2));
 const hside = (rows) => side(projects(rows, more()), recent());
@@ -329,47 +448,56 @@ function openGraph(s) {
   };
 }
 
+// 탭 줄 '+'의 메뉴(shell/Stage.tsx addTab)로 세션을 연다
+async function addSession(s, h) {
+  await s.click('#gadd'); const b = s.q('#gadd').getBoundingClientRect(), o = s.root.getBoundingClientRect(), k = o.width / s.root.offsetWidth, x = (b.left - o.left) / k, y = (b.bottom - o.top) / k + 4;
+  const it = (n, id = '', more = '') => `<div class="it" ${id && `id="${id}"`}><span class="lb">${n}</span>${more}</div>`, box = (id, left, html) => `<div class="ov ovf mn" id="${id}" style="position:absolute;left:${left}px;top:${y}px">${html}</div>`;
+  s.root.insertAdjacentHTML('beforeend', box('mn1', x, it(L('Session', '세션'), 'mns', `<span class="k">${chev('right', 14)}</span>`) + it(L('Terminal', '터미널')) + '<div class="sep"></div>' + it(L('Browser', '브라우저')) + it(L('Mobile', '모바일')) + it(L('Monitor', '모니터'))));
+  await s.wait(350); await s.move('#mns'); s.q('#mns').classList.add('hi');
+  s.root.insertAdjacentHTML('beforeend', box('mn2', x + s.q('#mn1').offsetWidth + 4, ['claude', 'codex', 'agy', 'opencode', 'hermes'].map((c) => `<div class="it" id="mn-${c}"><span class="ck">${dot(c, 'idle')}</span><span class="lb">${{ claude: 'Claude', codex: 'Codex', agy: 'Antigravity', opencode: 'OpenCode', hermes: 'Hermes' }[c]}</span></div>`).join('')));
+  await s.wait(300); await s.move(`#mn-${h}`); s.q(`#mn-${h}`).classList.add('hi'); await s.click(`#mn-${h}`); s.q('#mn1').remove(); s.q('#mn2').remove();
+}
 const HERO = [
   { name: L('Shared context', '컨텍스트 공유'),
     html: () => app(hside(row('a', 'claude', 'done', T.fare, T.m(2), 'sel') + '<div id="slot"></div>' + row('c', 'agy', 'closed', T.seat, T.d(1)) + row('c2', 'codex', 'closed', T.pay, T.d(1))), WT,
       stage(SMALL ? group('g', bar([dot('claude', 'done'), T.fare, 1]), term('t1', 'claude')) : cells([group('f', bar([dot('claude', 'done'), T.fare, 1]), term('t1', 'claude', 'harbor', true, PAST.fares))], [group('g', bar([icon('file', 14), 'fares.ts (diff)', 1]), diff('d').replace('<div id="d"></div>', dl('ctx', 14, 14, 'const out = legFare(trip.out, pax);') + dl('del', 15, '', 'const back = baseFare(trip.back);') + dl('add', '', 15, 'const back = legFare(trip.back, pax);') + dl('ctx', 16, 16, 'return out + back;')), false)])), right('harbor', 'main', BTREE(), 1)),
     async run(s) {
       s.line('#t1', `❯ ${L('Round-trip fares lose the child discount. Fix it.', '왕복 요금에서 어린이 할인이 빠져. 고쳐 줘.')}`, 'you');
-      s.line('#t1', did('claude', 'Update', 'src/booking/fares.ts', '6 2'));
-      s.line('#t1', `● ${L('The discount now applies to both legs. Refunds still use the old total, so that is the next step.', '이제 두 편 모두에 할인이 적용됩니다. 환불은 아직 이전 합계를 쓰고 있어서 그다음에 고치면 됩니다.')}`);
-      if (!SMALL) s.q('#t1 .log').insertAdjacentHTML('beforeend', FIXED);
+      s.line('#t1', did('claude', 'Update', 'src/booking/fares.ts'));
+      s.line('#t1', `${CL} ${L('The discount now applies to both legs. Refunds still use the old total, so that is the next step.', '이제 두 편 모두에 할인이 적용됩니다. 환불은 아직 이전 합계를 쓰고 있어서 그다음에 고치면 됩니다.')}`);
       await s.wait(2000);
-      if (!SMALL) { await s.click('#new'); s.q('#a').classList.remove('sel'); s.put('#slot', row('b', 'codex', 'idle', T.refund, T.now, 'sel')); }
+      if (!SMALL) { await addSession(s, 'codex'); s.q('#a').classList.remove('sel'); s.put('#slot', row('b', 'codex', 'idle', T.refund, T.now, 'sel')); }
       s.q('#gbar').innerHTML = SMALL ? bar([dot('claude', 'done'), T.fare], [dot('codex', 'running'), T.refund, 1]) : bar([icon('file', 14), 'fares.ts (diff)'], [dot('codex', 'running'), T.refund, 1]);
       s.q('#g').innerHTML = term('t2', 'codex'); s.hide(); await s.wait(600);
       s.state('#b', 'running'); await s.ask('#t2', L('Pick up where Claude left off.', 'Claude가 하던 작업 이어서 진행해'));
-      await s.tool('#t2', 'Bash', 'ergane context', L('… +38 lines', '… +38 lines'));
-      await s.tool('#t2', 'Bash', 'ergane turns --last 3', L('… +61 lines', '… +61 lines'));
+      await s.say('#t2', L('I will look up what Claude was working on.', 'Claude가 하던 작업을 찾아보겠습니다.'), 500); await s.tool('#t2', 'Bash', 'ergane context');
+      await s.say('#t2', L('Next, the last few turns.', '최근 대화도 확인하겠습니다.'), 500); await s.tool('#t2', 'Bash', 'ergane turns --last 3');
       await s.say('#t2', L('Claude fixed the discount in fares.ts. Refunds still read the old total. Starting there.', 'Claude가 fares.ts에서 할인을 고쳤고, 환불은 아직 이전 합계를 씁니다. 그 부분부터 시작하겠습니다.'), 1600);
-      await s.tool('#t2', 'Edited', 'src/booking/refund.ts (+9 -4)', '', 700);
+      await s.tool('#t2', 'Edited', 'src/booking/refund.ts', '', 700);
       if (!SMALL) { s.q('#tree').innerHTML = BTREE('M'); s.q('#gitn').textContent = 2; }
       await s.wait(500); await s.say('#t2', L('Refunds use the discounted total. 31 tests pass.', '환불도 할인된 합계를 씁니다. 테스트 31개가 통과했습니다.')); s.state('#b', 'done');
     } },
   { name: L('Subagents', '서브에이전트'),
     html: () => app(hside(row('a', 'claude', 'running', T.group, T.now, 'sel') + '<div id="slot"></div>' + row('c', 'claude', 'idle', T.fare, T.m(20)) + row('c2', 'codex', 'closed', T.pay, T.h(5))), WT,
-      stage(SMALL ? group('g', bar([dot('claude', 'running'), T.group, 1]), term('t1', 'claude')) : cells([group('g', bar([dot('claude', 'running'), T.group, 1]), term('t1', 'claude', 'harbor', true, PAST.group)), 1.1], [col(group('p', '', '', false), group('r', '', '', false)), 1])), right('harbor', 'main', BTREE(), 1)),
+      stage(group('g', bar([dot('claude', 'running'), T.group, 1]), term('t1', 'claude', 'harbor', true, PAST.group))), right('harbor', 'main', BTREE(), 1)),
     async run(s) {
-      const api = L('01 booking API', '01 예매 API'), ui = L('02 group form', '02 단체 예매 폼');
-      const open = (g, t, h, n, i) => { if (SMALL) return; s.put('#slot', row(i, h, 'running', n, T.now, 'child')); s.q(`#${g}bar`).innerHTML = bar([dot(h, 'running'), n, 1]); s.q(`#${g}`).innerHTML = term(t, h); s.busy(`#${t}`); };
-      await s.ask('#t1', L('Add group bookings. Start subagents: Codex on the API, Antigravity on the form.', '단체 예매 추가하자. 서브에이전트 띄워서 API는 Codex, 폼은 Antigravity로 진행해'));
-      await s.tool('#t1', 'Bash', `ergane agent start --harness codex --isolate --title "${api}" …`, 'golden-gate'); open('p', 't2', 'codex', api, 'x');
-      if (!SMALL) { s.line('#t2', `› ${L('Hold seats for groups of 10 or more. Follow plan.md, step 1.', '10명 이상 단체의 좌석을 잡아 두는 API를 만들어. plan.md 1단계대로.')}`, 'you'); }
-      await s.tool('#t1', 'Bash', `ergane agent start --harness agy --isolate --title "${ui}" …`, 'tower-bridge'); open('r', 't3', 'agy', ui, 'y');
-      if (!SMALL) { s.line('#t3', `&gt; ${L('Build the group form. Follow plan.md, step 2.', '단체 예매 폼을 만들어. plan.md 2단계대로.')}`, 'you'); await s.tool('#t2', 'Read', 'src/api/bookings.ts', '', 400); }
-      await s.tool('#t1', 'Bash', 'ergane agent check --wait', '', 500);
-      if (!SMALL) {
-        await s.tool('#t3', 'Read', 'src/book/BookPage.tsx', '', 350); await s.tool('#t2', 'Edited', 'src/api/groups.ts (+74 -0)', '', 600); await s.tool('#t3', 'Write', 'src/book/GroupForm.tsx', L('Wrote 86 lines', 'Wrote 86 lines'), 500);
-        await s.tool('#t2', 'Bash', 'pnpm test groups', L('12 passed', '12 passed')); await s.say('#t2', L('Group booking API is ready.', '단체 예매 API를 완성했습니다.'), 600); s.idle('#t2'); s.state('#x', 'done'); s.q('#pbar .dot').outerHTML = dot('codex', 'done');
-        await s.tool('#t3', 'Bash', 'pnpm test GroupForm', L('7 passed', '7 passed'), 500); await s.say('#t3', L('The form collects names and checks the group size.', '이름을 입력받고 인원수를 확인하는 폼입니다.'), 600); s.idle('#t3'); s.state('#y', 'done'); s.q('#rbar .dot').outerHTML = dot('agy', 'done');
-      }
-      await s.tool('#t1', 'Bash', 'ergane agent merge golden-gate', L('3 files', '파일 3개'));
-      await s.tool('#t1', 'Bash', 'ergane agent merge tower-bridge', L('2 files', '파일 2개'));
-      await s.say('#t1', L('Both parts are in. Group bookings work end to end.', '둘 다 합쳤습니다. 단체 예매 전체 흐름이 동작합니다.')); s.state('#a', 'done');
+      const api = L('01 booking API', '01 예매 API'), ui = L('02 group form', '02 단체 예매 폼'), doc = L('03 booking guide', '03 예매 안내문');
+      await s.ask('#t1', L('Add group bookings. Start subagents: Codex on the API, Antigravity on the form, Hermes on the guide.', '단체 예매 추가하자. 서브에이전트 띄워서 API는 Codex, 폼은 Antigravity, 안내문은 Hermes로 진행해'));
+      await s.tool('#t1', 'Bash', `ergane agent start --harness codex --isolate --title "${api}" …`); s.sub('x', 'codex', api, L('Hold seats for groups of 10 or more. Follow plan.md, step 1.', '10명 이상 단체의 좌석을 잡아 두는 API를 만들어. plan.md 1단계대로.')); await s.wait(500);
+      await s.tool('#t1', 'Bash', `ergane agent start --harness agy --isolate --title "${ui}" …`); s.sub('y', 'agy', ui, L('Build the group form. Follow plan.md, step 2.', '단체 예매 폼을 만들어. plan.md 2단계대로.')); await s.wait(500);
+      await s.tool('#t1', 'Bash', `ergane agent start --harness hermes --isolate --title "${doc}" …`); s.sub('z', 'hermes', doc, L('Write the group booking guide. Follow plan.md, step 3.', '단체 예매 안내문을 써. plan.md 3단계대로.')); await s.wait(500);
+      const woke = await s.later('#t1', L('All three are running. I will check each one as it finishes.', '셋 다 띄웠습니다. 끝나는 대로 확인하겠습니다.'));
+      await s.click('#tab-x'); s.focus('x'); s.hide(); await s.wait(300);
+      await s.say('#tx', L('I will start from the booking API.', '예매 API부터 보겠습니다.'), 350); await s.tool('#tx', 'Read', 'plan.md'); await s.tool('#tx', 'Read', 'src/api/bookings.ts'); await s.tool('#tx', 'Edited', 'src/api/groups.ts');
+      await s.say('#tx', L('Now the tests.', '테스트를 돌리겠습니다.'), 300); await s.tool('#tx', 'Bash', 'pnpm test groups', '', 1000); await s.say('#tx', L('Group booking API is ready. 12 tests pass.', '단체 예매 API를 완성했습니다. 테스트 12개가 통과했습니다.'), 900); s.idle('#tx'); s.state('#x', 'done'); await s.wait(900);
+      await s.click('#tab-y'); s.focus('y'); s.hide(); await s.say('#ty', L('I will match the booking page.', '예매 화면에 맞춰 만들겠습니다.'), 400); await s.tool('#ty', 'Read', 'plan.md'); await s.tool('#ty', 'Read', 'src/book/BookPage.tsx'); await s.tool('#ty', 'Write', 'src/book/GroupForm.tsx', '', 1000); await s.tool('#ty', 'Bash', 'pnpm test GroupForm', '', 1000);
+      await s.say('#ty', L('The form collects names and checks the group size.', '이름을 입력받고 인원수를 확인하는 폼입니다.'), 900); s.idle('#ty'); s.state('#y', 'done');
+      await s.click('#tab-z'); s.focus('z'); s.hide(); await s.tool('#tz', 'Read', 'plan.md'); await s.tool('#tz', 'Write', 'docs/groups.md', '', 1000);
+      await s.say('#tz', L('The guide covers the group size and the 10-minute hold.', '단체 기준 인원과 10분 좌석 확보를 안내문에 담았습니다.'), 1000); s.idle('#tz'); s.state('#z', 'done');
+      await s.click('#tab-a'); s.focus('a'); s.hide(); woke(); await s.wait(500);
+      for (const n of ['golden-gate', 'tower-bridge', 'rialto']) await s.tool('#t1', 'Bash', `ergane agent read ${n}`);
+      for (const n of ['golden-gate', 'tower-bridge', 'rialto']) await s.tool('#t1', 'Bash', `ergane agent merge ${n}`);
+      await s.say('#t1', L('All three parts are in. Group bookings work end to end.', '셋 다 합쳤습니다. 단체 예매 전체 흐름이 동작합니다.')); s.idle('#t1'); s.state('#a', 'done');
     } },
   { name: L('Code graph', '코드 그래프'),
     html: () => SMALL ? app('', WT, graphPage(), '', false) : app(hside(row('a', 'claude', 'done', T.fare, T.m(2), 'sel') + row('c', 'codex', 'idle', T.refund, T.m(30)) + row('c2', 'agy', 'closed', T.seat, T.d(1))), WT,
@@ -401,7 +529,7 @@ const HERO = [
       draw(); await s.wait(2600); w[0].cards[1].activity = 'done'; draw(); s.state('#a2', 'done'); s.state('#z2', 'done'); await s.wait(1600);
         w[2].cards[0].activity = 'unknown'; w[1].cards[2].activity = 'failed'; draw(); s.state('#b6', 'unknown'); s.state('#b5', 'failed'); s.state('#z6', 'unknown'); s.state('#z5', 'failed'); await s.wait(1600); w[0].cards[0].activity = 'done'; w[0].cards[2].activity = 'done'; draw(); ['#a', '#a3', '#z1', '#z3'].forEach((x) => s.state(x, 'done')); await s.wait(1400);
         await s.click('#board .card'); drop();
-        s.q('.wtab.home').classList.remove('on'); s.q('#wt0').classList.add('on'); s.q('#layer').innerHTML = stage(group('g', bar([dot('claude', 'idle'), T.fare, 1]), term('t1', 'claude', 'harbor', true, PAST.fares + FIXED))); s.line('#t1', `● ${L('The discount now applies to both legs. 18 fare tests pass.', '이제 두 편 모두에 할인이 적용됩니다. 요금 테스트 18개가 통과했습니다.')}`);
+        s.q('.wtab.home').classList.remove('on'); s.q('#wt0').classList.add('on'); s.q('#layer').innerHTML = stage(group('g', bar([dot('claude', 'idle'), T.fare, 1]), term('t1', 'claude', 'harbor', true, PAST.fares + FIXED))); s.line('#t1', `${CL} ${L('The discount now applies to both legs. 18 fare tests pass.', '이제 두 편 모두에 할인이 적용됩니다. 요금 테스트 18개가 통과했습니다.')}`);
         s.q('#a')?.classList.add('sel'); s.state('#a', 'idle'); s.state('#z1', 'idle'); if (!SMALL) s.q('.tbar > .tool:last-child').remove(), s.q('.shell').insertAdjacentHTML('beforeend', right('harbor', 'main', BTREE(), 1)); await s.wait(700); s.hide(); await s.wait(1600);
     } },
   { name: L('Click to request changes', '클릭으로 수정 요청'),
@@ -412,14 +540,14 @@ const HERO = [
       const g = s.q('#go'), m = s.put('.web', pick('claude', L('booking page', '예매 화면'), 'button.book', `left:28px;top:${g.offsetTop + g.offsetHeight + 14}px`));
       const ask = L('Make this button bigger and green.', '버튼 더 크게 하고 초록색으로 바꿔');
       await s.type('#tx', ask); await s.click('#send'); m.remove(); s.q('#go').classList.remove('pickd'); s.q('#aim').classList.remove('on'); s.hide();
-      s.line('#t1', `❯ ${block('ergane-element', [[L('Page', '문서'), 'http://localhost:5173/book'], [L('Selector', '선택자'), 'button.book'], [L('Text', '텍스트'), L('Book round trip', '왕복 예매')]])}${ask}`, 'you'); s.busy('#t1'); s.state('#a', 'running'); await s.wait(900);
-      await s.tool('#t1', 'Update', 'src/book/BookButton.tsx', 'Added 3 lines, removed 2 lines'); s.q('#go').classList.add('new');
+      s.line('#t1', `❯ ${block('ergane-element', [[L('Page', '문서'), 'http://localhost:5173/book'], [L('Selector', '선택자'), 'button.book'], [L('Tag', '태그'), 'button class="book"'], [L('Text', '텍스트'), L('Book round trip', '왕복 예매')], [L('Ref', '참조'), 't3 ref_9']])}${ask}`, 'you'); s.busy('#t1'); s.state('#a', 'running'); await s.wait(900);
+      await s.tool('#t1', 'Update', 'src/book/BookButton.tsx'); s.q('#go').classList.add('new');
       await s.say('#t1', L('The booking button is now the primary action.', '예매 버튼을 주 버튼으로 바꿨습니다.'));
     } },
   { name: L('SSH remote', 'SSH 원격'), keep: true,
     html: () => app(side(wh('harbor') + row('a', 'claude', 'done', T.fare, T.m(9), 'sel') + row('c', 'codex', 'closed', T.refund, T.h(2)) + '<div id="slot"></div>' + more(), recent()), [['harbor', 1]], stage(group('g', bar([dot('claude', 'done'), T.fare, 1]), term('t1', 'claude', 'harbor', true, PAST.fares + FIXED))), right('harbor', 'main', BTREE(), 1)),
     async run(s) {
-      s.line('#t1', `● ${L('The discount now applies to both legs.', '이제 두 편 모두에 할인이 적용됩니다.')}`); await s.wait(900);
+      s.line('#t1', `${CL} ${L('The discount now applies to both legs.', '이제 두 편 모두에 할인이 적용됩니다.')}`); await s.wait(900);
       if (!SMALL) {
         s.put('#slot', wh('tide-api', 'studio-mac')); await s.wait(300); s.put('#slot', row('r', 'codex', 'running', L('backfill tide data', '조석 데이터 백필'), T.m(41))); s.put('#slot', row('r2', 'claude', 'idle', L('gap report', '누락 구간 보고서'), T.h(3))); await s.wait(700);
         await s.click('#r'); s.q('#a').classList.remove('sel'); s.q('#r').classList.add('sel'); s.q('#wt0').classList.remove('on'); s.put('.wtabs', `<span class="wtab on"><span class="hostmark">${icon('host', 13)}</span><span class="nm">tide-api</span><span class="sp"></span><span class="x">${icon('x', 14)}</span></span>`);
@@ -428,7 +556,7 @@ const HERO = [
       s.q('#gbar').innerHTML = bar([dot('codex', 'running'), L('backfill tide data', '조석 데이터 백필'), 1]); s.q('#g').innerHTML = term('t2', 'codex', 'tide-api', true, PAST.tide); s.busy('#t2'); s.hide();
       await s.tool('#t2', 'Bash', 'python jobs/backfill.py --year 2024', L('8,784 rows', '8,784 rows'), 900); await s.tool('#t2', 'Bash', 'python jobs/backfill.py --year 2025', L('8,760 rows', '8,760 rows'), 1100);
       await s.say('#t2', L('Two years are loaded. Checking for gaps next.', '2년치를 넣었습니다. 이제 누락 구간을 확인합니다.'));
-      await s.ask('#t2', L('Which gap is the longest?', '제일 긴 누락 구간이 어디야?'));
+      s.idle('#t2'); await s.wait(1200); await s.ask('#t2', L('Which gap is the longest?', '제일 긴 누락 구간이 어디야?'));
     } },
 ];
 
@@ -456,24 +584,29 @@ const TOUR = [
     } },
   { name: L('Subagents', '서브에이전트'), text: L('Ask an agent to bring in others. Each opens in its own tab under the parent session, and the parent reads the result.', '대화 중에 다른 에이전트를 실행해 작업 위임. 진행 상황은 별도 탭에서, 결과 확인은 메인 에이전트가.'),
     html: () => app(side(projects(row('a', 'claude', 'running', L('review checkout', '예매 검토'), T.now, 'sel') + '<div id="slot"></div>' + row('c', 'codex', 'idle', T.refund, T.h(1)))), WT, stage(group('g', bar([dot('claude', 'running'), L('review checkout', '예매 검토'), 1]), term('t', 'claude')))),
-    async run(s) { const put = (i, h, n) => SMALL || s.put('#slot', row(i, h, 'running', n, T.now, 'child')); await s.ask('#t', L('Start Codex and Antigravity and have both review checkout.', 'Codex랑 Antigravity 띄워서 예매 코드 리뷰시켜')); await s.tool('#t', 'Bash', 'ergane agent start --harness codex,agy …', 'golden-gate, tower-bridge'); const n = L('01 checkout review', '01 예매 검토'); put('x', 'codex', n); put('y', 'agy', n); await s.wait(1800); s.state('#x', 'done'); await s.tool('#t', 'Bash', 'ergane agent read golden-gate', L('… +24 lines', '… +24 lines')); s.state('#y', 'done'); await s.tool('#t', 'Bash', 'ergane agent read tower-bridge', L('… +19 lines', '… +19 lines')); await s.say('#t', L('Both flag the same risk: a double tap can book twice.', '둘 다 같은 문제를 짚었습니다. 두 번 누르면 중복 예매가 될 수 있습니다.')); } },
+    async run(s) {
+      const n = L('01 checkout review', '01 예매 검토');
+      await s.ask('#t', L('Start Codex and Antigravity and have both review checkout.', 'Codex랑 Antigravity 띄워서 예매 코드 리뷰시켜')); await s.tool('#t', 'Bash', `ergane agent start --harness codex,agy --title "${n}" …`, 'golden-gate, tower-bridge');
+      s.sub('x', 'codex', n); s.sub('y', 'agy', n); await s.wait(700); const woke = await s.later('#t', L('Both are reviewing.', '둘 다 리뷰 중입니다.')); await s.unfold(); s.hide(); await s.wait(1000); s.state('#x', 'done'); await s.wait(300); woke();
+      await s.tool('#t', 'Bash', 'ergane agent read golden-gate', L('… +24 lines', '… +24 lines')); s.state('#y', 'done'); await s.tool('#t', 'Bash', 'ergane agent read tower-bridge', L('… +19 lines', '… +19 lines')); await s.say('#t', L('Both flag the same risk: a double tap can book twice.', '둘 다 같은 문제를 짚었습니다. 두 번 누르면 중복 예매가 될 수 있습니다.'));
+    } },
   { name: L('Isolated worktrees', '격리 워크트리'), text: L('Give each subagent its own git worktree so edits never collide. A merge lands completely or not at all.', '서브에이전트마다 별도의 Git 워크트리. 같은 파일도 서로 영향 없이 수정하고, 원하는 결과만 병합.'),
-    html: () => app(side(projects(row('a', 'claude', 'running', L('fare rules', '요금 규칙'), T.now, 'sel') + row('x', 'codex', 'running', L('01 per-leg', '01 편별 적용'), T.m(4), 'child') + row('y', 'agy', 'running', L('01 per-child', '01 어린이별 적용'), T.m(4), 'child'))), WT,
+    html: () => app(side(projects(row('a', 'claude', 'running', L('fare rules', '요금 규칙'), T.now, 'sel') + '<div id="slot"></div>')), WT,
       stage(`<div class="split column"><div class="cell" style="flex-grow:.78">${cells([group('p1', bar([icon('file', 14), 'fares.ts (diff)', 1]), diff('d1'), false)], [group('p2', bar([icon('file', 14), 'fares.ts (diff)', 1]), diff('d2'), false)])}</div><div class="gl"></div><div class="cell" style="flex-grow:1">${group('g', bar([dot('claude', 'running'), L('fare rules', '요금 규칙'), 1]), term('t', 'claude', 'harbor', false))}</div></div>`)),
-    async run(s) { const add = async (i, rows) => { let n = 14; for (const [c, t] of rows) { s.put(i, dl(c, c === 'add' ? '' : n, c === 'del' ? '' : n, t)); if (c !== 'del') n++; await s.wait(380); } }; await add('#d1', [['ctx', 'const legs = trip.legs;'], ['del', 'return sum(legs) * rate;'], ['add', 'return sum(legs.map(off));']]); s.state('#x', 'done'); await add('#d2', [['ctx', 'const legs = trip.legs;'], ['del', 'return sum(legs) * rate;'], ['add', 'const k = legs.filter(kid);'], ['add', 'return sum(legs) - off(k);']]); s.state('#y', 'done'); await s.ask('#t', L('Merge the Codex one.', 'Codex 걸로 합쳐')); await s.tool('#t', 'Bash', 'ergane agent merge golden-gate', 'src/booking/fares.ts'); await s.say('#t', L('Merged into your folder. Nothing is committed yet.', '작업 폴더에 합쳤습니다. 아직 커밋하지는 않았습니다.')); } },
+    async run(s) { s.sub('x', 'codex', L('01 per-leg', '01 편별 적용'), '', T.m(4)); s.sub('y', 'agy', L('02 per-child', '02 어린이별 적용'), '', T.m(4)); await s.unfold(false); const add = async (i, rows) => { let n = 14; for (const [c, t] of rows) { s.put(i, dl(c, c === 'add' ? '' : n, c === 'del' ? '' : n, t)); if (c !== 'del') n++; await s.wait(380); } }; await add('#d1', [['ctx', 'const legs = trip.legs;'], ['del', 'return sum(legs) * rate;'], ['add', 'return sum(legs.map(off));']]); s.state('#x', 'done'); await add('#d2', [['ctx', 'const legs = trip.legs;'], ['del', 'return sum(legs) * rate;'], ['add', 'const k = legs.filter(kid);'], ['add', 'return sum(legs) - off(k);']]); s.state('#y', 'done'); await s.ask('#t', L('Merge the Codex one.', 'Codex 걸로 합쳐')); await s.tool('#t', 'Bash', 'ergane agent merge golden-gate', 'src/booking/fares.ts'); await s.say('#t', L('Merged into your folder. Nothing is committed yet.', '작업 폴더에 합쳤습니다. 아직 커밋하지는 않았습니다.')); } },
   { name: L('Orchestration', '오케스트레이션'), text: L('Hand over a plan. The main agent splits it and picks each subagent’s model by difficulty, scores, price, and remaining usage. Another model reviews the result, and what fails goes back to be fixed.', '계획 하나를 여러 서브에이전트로 분배. 난이도, 모델 점수, 가격, 남은 사용량에 맞춘 모델 선택부터 다른 모델의 검토, 수정, 병합까지.'),
     html: () => app(side(projects(row('a', 'claude', 'running', L('seat selection', '좌석 선택'), T.now, 'sel') + '<div id="slot"></div>' + row('c', 'codex', 'idle', T.refund, T.h(1)))), WT, stage(group('g', bar([dot('claude', 'running'), L('seat selection', '좌석 선택'), 1]), term('t', 'claude')))),
     async run(s) {
-      const put = (i, h, n) => SMALL || s.put('#slot', row(i, h, 'running', n, T.now, 'child'));
-      const a = L('01 seat inventory', '01 좌석 재고'), b = L('02 seat map', '02 좌석 배치도'), c = L('03 review', '03 검토');
-      await s.ask('#t', L('/ergane-orchestration Build plan.md.', '/ergane-orchestration plan.md 구현 진행해')); await s.tool('#t', 'Bash', 'ergane agent models', 'gpt-6.1-terra standard · gemini-4-hydrogen light …', 900);
-      await s.tool('#t', 'Bash', `ergane agent start --title "${a}" --model gpt-6.1-terra --isolate …`, 'golden-gate', 450); put('x', 'codex', a);
-      await s.tool('#t', 'Bash', `ergane agent start --title "${b}" --model gemini-4-hydrogen --isolate …`, 'tower-bridge', 450); put('y', 'agy', b); await s.wait(1300); s.state('#x', 'done'); await s.wait(500); s.state('#y', 'done');
-      await s.tool('#t', 'Bash', 'ergane agent merge golden-gate', '', 350); await s.tool('#t', 'Bash', 'ergane agent merge tower-bridge', '', 350);
-      await s.tool('#t', 'Bash', `ergane agent start --title "${c}" --model claude-sonnet-5-6 …`, 'forth-bridge', 450); put('z', 'claude', c); await s.wait(1400); s.state('#z', 'done');
+      const a = L('01 seat inventory', '01 좌석 재고'), b = L('02 seat map', '02 좌석 배치도'), c = L('03 review', '03 검토'), quick = (cmd, res = '') => s.tool('#t', 'Bash', cmd, res, 350);
+      await s.ask('#t', L('/ergane-orchestration Build plan.md.', '/ergane-orchestration plan.md 구현 진행해')); await s.tool('#t', 'Bash', 'ergane agent models', 'gpt-6.1-terra standard<br>gemini-4-hydrogen light<br>claude-sonnet-5-6 standard', 900);
+      await s.tool('#t', 'Bash', `ergane agent start --harness codex --model gpt-6.1-terra --isolate --title "${a}" …`, 'golden-gate', 450); s.sub('x', 'codex', a);
+      await s.tool('#t', 'Bash', `ergane agent start --harness agy --model gemini-4-hydrogen --isolate --title "${b}" …`, 'tower-bridge', 450); s.sub('y', 'agy', b); const woke = await s.later('#t', L('Both parts are being built.', '둘 다 구현 중입니다.')); await s.unfold(); s.hide(); await s.wait(700); s.state('#x', 'done'); await s.wait(500); s.state('#y', 'done'); await s.wait(300); woke();
+      await quick('ergane agent merge golden-gate'); await quick('ergane agent merge tower-bridge'); await quick(L('git commit -m "Add seat selection" …', 'git commit -m "좌석 선택 추가" …'));
+      await s.tool('#t', 'Bash', `ergane agent start --harness claude --model claude-sonnet-5-6 --title "${c}" …`, 'forth-bridge', 450); s.sub('z', 'claude', c); await s.wait(1400); s.state('#z', 'done');
       await s.say('#t', L('The review found one real bug: a held seat never expires. Sending it back.', '검토에서 버그가 하나 나왔습니다. 잡아 둔 좌석이 해제되지 않습니다. 수정을 맡깁니다.'), 900);
-      s.state('#x', 'running'); await s.tool('#t', 'Bash', 'ergane agent send golden-gate …', '', 1500); s.state('#x', 'done'); await s.tool('#t', 'Bash', 'ergane agent merge golden-gate', '', 350);
-      await s.say('#t', L('Fixed, reviewed again, and merged. Ready for you.', '수정분을 다시 검토해 합쳤습니다. 확인해 주세요.'));
+      await quick('ergane agent send golden-gate --prompt …'); s.state('#x', 'running'); await s.wait(1300); s.state('#x', 'done'); await quick('ergane agent merge golden-gate');
+      await quick('ergane agent send forth-bridge --prompt …'); s.state('#z', 'running'); await s.wait(1300); s.state('#z', 'done'); await s.wait(400);
+      await s.say('#t', L('The fix passed a second review. Ready for you.', '수정분이 재검토를 통과했습니다. 확인해 주세요.'));
     } },
 ];
 // diff 탭(tabs/diff/Body.tsx)
@@ -506,7 +639,7 @@ const CARDS = [
         at(p, x, y); at(g, x + 12, y + 10); await s.wait(520); const z = document.createElement('div'); z.className = 'drop-zone'; z.style.cssText = zone; s.root.append(z); await s.wait(900);
         z.remove(); g.remove(); tab.remove(); p.classList.remove('press'); drop(); await s.wait(700);
       };
-      s.busy('#t'); await s.tool('#t', 'Update', 'fares.ts', 'Added 6 lines');
+      s.busy('#t'); await s.tool('#t', 'Update', 'src/booking/fares.ts');
       await drag(W * 0.78, H * 0.55, 'left:50%;top:26px;width:50%;bottom:0', () => { s.q('#l1').hidden = false; s.q('#c2').style.flexGrow = 1; });
       await drag(W * 0.76, H * 0.8, 'left:50%;top:calc(50% + 13px);width:50%;bottom:0', () => { s.q('#l2').hidden = false; s.q('#c4').style.flexGrow = 0.62; });
       for (const x of ['<span class="ok">➜</span> harbor pnpm dev', 'ready in 214 ms']) { s.put('#z', `<div>${x}</div>`); await s.wait(350); }
@@ -515,18 +648,20 @@ const CARDS = [
     } },
   { name: L('Search everything', '통합 검색'), text: L('⌘K finds sessions, past conversations, files, and commands.', '세션, 지난 대화, 파일, 명령까지 ⌘K 하나로.'),
     html: () => `<div class="shell">${group('g', bar([dot('codex', 'done'), T.refund, 1]), term('t', 'codex'))}<div class="search-scrim"><div class="spot ovf"><div class="q has">${icon('search', 20)}<span><span id="q"></span><i class="caret"></i></span></div><div class="res" id="r"></div></div></div></div>`,
-    async run(s) { await s.type('#q', L('refund', '환불')); const o = async (g, ic, a, b, e, c = '') => { s.put('#r', `<div class="st">${g}</div>`); s.put('#r', `<div class="it ${c}">${ic}<span class="t"><b>${a}</b><small>${b}</small></span><span class="w2">${e}</span></div>`); await s.wait(160); }; await o(L('Sessions', '세션'), dot('codex', 'done', 17), T.refund, 'harbor', T.m(3), 'on'); await o(L('Conversations', '대화'), icon('chat', 17), T.fare, L('… refunds still use the old total …', '… 환불은 아직 이전 합계를 쓰고 …'), T.m(9)); await o(L('Files', '파일'), icon('file', 17), 'refund.ts', 'harbor/src/booking', ''); } },
+    async run(s) { await s.type('#q', L('refund', '환불')); const o = async (g, ic, a, b, e, c = '') => { s.put('#r', `<div class="st">${g}</div>`); s.put('#r', `<div class="it ${c}">${ic}<span class="t"><b>${a}</b><small>${b}</small></span><span class="w2">${e}</span></div>`); await s.wait(160); }; await o(L('Sessions', '세션'), dot('codex', 'done', 17), T.refund, 'harbor', T.m(3), 'on'); await o(L('Conversations', '대화'), icon('chat', 17), T.fare, L('… refunds still use the old total …', '… 환불은 아직 이전 합계를 쓰고 …'), T.m(9)); await o(L('Files', '파일'), icon('file', 17), L('refund.ts', '환불-규정.md'), L('harbor/src/booking', 'harbor/docs'), ''); } },
   { name: L('Review diffs', 'Diff 리뷰'), text: L('Leave a note on a changed line and the session picks it up and fixes it.', '변경된 줄에 메모를 남겨 바로 수정 요청.'),
     html: () => tabbed(bar([dot('codex', 'done'), T.refund], [icon('file', 14), 'refund.ts (diff)', 1]), refundDiff([['add', '', 19, '  return paid - order.fee;']])),
     async run(s) {
       const note = L('Fees are refundable within 24 hours.', '24시간 이내면 수수료도 환불해야 돼');
       await s.click('#dl-add'); s.put('#dl-add', `<span class="dt-plus dt-open">${icon('minus', 12)}</span>`); s.put('#n', `<div class="dt-cmt"><div class="dt-frow dt-add"><div class="dt-note ovf" style="width:94%"><div class="note2" style="margin:9px 9px 0"><span id="tx"></span><i class="caret"></i></div><div class="dt-foot"><span class="dt-pick">${dot('codex', 'done', 14)}<span class="dt-nm">${T.refund}</span>${chev('down', 14)}</span><span class="dt-sp"></span><span class="btn2">${L('Cancel', '취소')}</span><span class="btn2 pri" id="send">${L('Send', '보내기')}</span></div></div></div></div>`); await s.type('#tx', note);
-      await deliver(s, 'codex', ['ergane-diff-note', [L('File', '파일'), 'src/booking/refund.ts'], [L('Lines', '줄'), L('19-19 (new file)', '19-19 (새 파일 쪽)')], [L('Code', '코드'), 'return paid - order.fee;']], note, ['Edited', 'src/booking/refund.ts (+2 -1)'], L('Fees are now refunded within 24 hours.', '이제 24시간 안에는 수수료도 환불됩니다.'),
+      await deliver(s, 'codex', ['ergane-diff-note', [L('File', '파일'), 'src/booking/refund.ts'], [L('Lines', '줄'), L('19-19 (new file)', '19-19 (새 파일 쪽)')], [L('Code', '코드'), 'return paid - order.fee;']], note, ['Edited', 'src/booking/refund.ts#fee'], L('Fees are now refunded within 24 hours.', '이제 24시간 안에는 수수료도 환불됩니다.'),
         refundDiff([['add', '', 19, '  const fee = within(order, 24) ? 0 : order.fee;'], ['add', '', 20, '  return paid - fee;']]));
     } },
   { name: L('Built-in GitHub', 'GitHub 연동'), text: L('Read, review, and merge pull requests without leaving the app.', 'PR 확인부터 리뷰, 병합까지 앱 안에서.'),
     html: () => crop(bar([icon('pr', 14), L('#48 Child discount', '#48 어린이 할인'), 1]), `<div class="prtab"><div class="prw" style="padding:22px 24px"><div class="prh"><h1 style="font-size:20px">${L('Apply child discount to both legs', '두 편 모두에 어린이 할인 적용')} <span class="num">#48</span></h1><div class="prm"><span class="st-open" id="st">${icon('pr', 13)}Open</span><b>mina</b><code>fare-fix</code> → <code>main</code></div></div><div class="prc" style="margin-top:16px;gap:14px"><div class="prmain"><div class="box"><div class="bh"><b>mina</b><span class="dim">${L('2 hours ago', '2시간 전')}</span></div><div class="bb">${L('Refunds now read the discounted total.', '환불도 할인된 합계를 쓴다.')}</div></div><div class="tlx pending" id="c" style="margin-bottom:12px">${icon('clock', 15)}<span><b>${L('Some checks haven’t completed yet', '일부 검사 진행 중')}</b> · build · test</span></div><span class="btn" id="mg">Merge pull request</span></div></div></div></div>`),
-    async run(s) { await s.wait(1300); s.q('#c').className = 'tlx passed'; s.q('#c').innerHTML = `${icon('check', 15)}<span><b>${L('All checks have passed', '모든 검사 통과')}</b> · build · test</span>`; await s.wait(700); await s.click('#mg'); s.q('#st').innerHTML = `${icon('pr', 13)}Merged`; s.q('#mg').remove(); } },
+    async run(s) { await s.wait(1300); s.q('#c').className = 'tlx passed'; s.q('#c').innerHTML = `${icon('check', 15)}<span><b>${L('All checks have passed', '모든 검사 통과')}</b> · build · test</span>`; await s.wait(700); await s.click('#mg');
+      s.q('.shell').insertAdjacentHTML('beforeend', `<div class="scr" style="position:absolute"></div><div class="ov ovf dlg" style="position:absolute;top:26%"><h4>${L('Merge pull request #48?', 'PR #48을(를) 병합할까요?')}</h4><p>${L('Merge method: Squash and merge', 'Squash and merge 방식으로 병합합니다.')}</p><div class="bt"><span class="btn2">${L('Cancel', '취소')}</span><span class="btn2 pri" id="mgok">Merge pull request</span></div></div>`);
+      await s.wait(700); await s.click('#mgok'); s.root.querySelectorAll('.scr, .dlg').forEach((n) => n.remove()); s.q('#st').innerHTML = `${icon('pr', 13)}Merged`; s.q('#mg').remove(); } },
   { name: L('Agents that browse', '브라우저 조작'), agent: 'claude', text: L('Agents open pages, click through them, and check their own work.', '페이지를 직접 열고 클릭하며 결과를 확인하는 에이전트.'),
     html: () => crop(bar([icon('globe', 14), 'localhost:5173', 1]).replace('class="tab on"', 'class="tab on agent" style="--agent-harness:#d97757"'), `${bbar('localhost:5173/book')}<div class="agent-summary-band"><i class="agent-summary-dot" style="background:#d97757"></i><span class="agent-summary-text" id="d">${L('Opening the booking page', '예매 화면 여는 중')}</span><span class="agent-summary-cut" style="line-height:22px">${L('Stop agent control', '제어 중지')}</span></div>${page('new')}`),
     async run(s) { await s.wait(900); s.q('#d').textContent = L('Checking the fares', '요금 확인 중'); await s.move('.trip'); await s.move('.trip:nth-of-type(3)'); s.q('#d').textContent = L('Booking a round trip', '왕복 예매 중'); await s.click('#go'); s.q('#go').textContent = L('Booked', '예매 완료'); s.q('#d').textContent = L('Checking the confirmation', '예매 결과 확인 중'); await s.wait(1200); } },
@@ -539,13 +674,15 @@ const CARDS = [
       // 카드와 차트는 앱의 모니터 코드(monitor.js)가 그린다. 여기서는 에이전트가 넣는 항목(spec/02 6.9절)만 바꾼다
       const box = s.q('.mon'), m = MONITOR.mountMonitor(box, box.clientWidth - 32); s.after(m.dispose);
       const rate = [820, 910, 870, 1010, 1080, 1040, 1190, 1150, 1260, 1230, 1340, 1310, 1420, 1390, 1480, 1460, 1530, 1500, 1580, 1610, 1590, 1660], last = [700, 720, 760, 740, 790, 810, 800, 840, 830, 870, 860, 880, 900, 890, 920, 910, 940, 930, 950, 960, 955, 970], gaps = [[24, 18, 31, 12, 9], [2, 3, 5, 4, 6]];
+      // 앱의 상태 색(app.css의 --run · --done · --quiet · --wait)을 항목의 color로 넣는다. 누락 구간은 줄어들수록 빨강, 노랑, 초록이 된다
+      const RUN = '#5cc8ff', DONE = '#5fd38d', WARN = '#f2b544', BAD = '#ff5f57', left = (v) => (v >= 15 ? BAD : v >= 8 ? WARN : DONE);
       const items = (i) => {
         const at = { updatedAt: new Date().toISOString(), watch: { every: 5, cmd: 'python jobs/progress.py' } }, done = 3400 + i * 900, line = (v) => v.slice(i, i + 11).map((y, k) => [i + k, y]);
         return [
-          { key: 'backfill', kind: 'progress', title: L('Tide data backfill', '조석 데이터 백필'), value: done, max: 14000, label: L(`about ${12 - i} min left`, `약 ${12 - i}분 남음`), ...at },
-          { key: 'rate', kind: 'line', title: L('Rows per minute', '분당 행 수'), series: [{ label: L('This run', '이번 실행'), points: line(rate) }, { label: L('Last run', '지난 실행'), points: line(last) }], xLabel: L('min', '분'), yLabel: L('rows', '행'), ...at },
-          { key: 'files', kind: 'donut', title: L('Files', '파일 처리'), slices: [{ label: L('Done', '완료'), value: 90 + i * 22 }, { label: L('Queued', '대기'), value: 262 - i * 21 }, { label: L('Retrying', '재시도'), value: 14 - i }], ...at },
-          { key: 'gaps', kind: 'bar', title: L('Gaps by year', '연도별 누락 구간'), bars: gaps[0].map((g, k) => ({ label: `${2021 + k}`, value: Math.round(g + (gaps[1][k] - g) * (i / 11)) })), unit: L('gaps', '건'), ...at },
+          { key: 'backfill', kind: 'progress', title: L('Tide data backfill', '조석 데이터 백필'), value: done, max: 14000, color: RUN, label: L(`about ${12 - i} min left`, `약 ${12 - i}분 남음`), ...at },
+          { key: 'rate', kind: 'line', title: L('Rows per minute', '분당 행 수'), series: [{ label: L('This run', '이번 실행'), color: RUN, points: line(rate) }, { label: L('Last run', '지난 실행'), points: line(last) }], xLabel: L('min', '분'), yLabel: L('rows', '행'), ...at },
+          { key: 'files', kind: 'donut', title: L('Files', '파일 처리'), slices: [{ label: L('Done', '완료'), value: 90 + i * 22, color: DONE }, { label: L('Queued', '대기'), value: 262 - i * 21, color: WARN }, { label: L('Retrying', '재시도'), value: 14 - i, color: BAD }], ...at },
+          { key: 'gaps', kind: 'bar', title: L('Gaps by year', '연도별 누락 구간'), bars: gaps[0].map((g, k) => { const value = Math.round(g + (gaps[1][k] - g) * (i / 11)); return { label: `${2021 + k}`, value, color: left(value) }; }), unit: L('gaps', '건'), ...at },
           { key: 'log', kind: 'text', title: L('Latest log', '최근 로그'), text: [0, 1, 2].map((k) => `${new Date(Date.UTC(2024, 7 + i + k)).toISOString().slice(0, 7)}  ${(720 + ((i + k) * 7) % 24).toLocaleString()} rows  ok`).join('\n'), ...at },
         ];
       };
@@ -555,12 +692,12 @@ const CARDS = [
     } },
   { name: L('Usage at a glance', '사용량'), big: 560, text: L('See what is left on each subscription and when it resets.', '구독별 남은 사용량과 초기화 시각을 한눈에.'),
     html: () => `<div class="shell"><aside class="side" style="width:100%;height:100%;border:0"><div class="list" style="padding-top:14px">${projects(row('a', 'claude', 'running', T.fare, T.m(3), 'sel') + row('b', 'codex', 'done', T.refund, T.m(6)) + row('c', 'agy', 'idle', T.seat, T.h(1)))}</div><div class="sfoot" style="position:relative;height:52px;zoom:1.35"><div class="usage" style="gap:14px"><span id="u0">${unit('claude', 81)}</span><span id="u1">${unit('codex', 62)}</span><span id="u2">${unit('agy', 44)}</span></div><span class="sp"></span><span class="ib">${icon('gear')}</span><div class="ovf usage-tip" id="tip" style="position:absolute;bottom:46px;left:10px;padding:8px 12px;border-radius:8px;font-size:12px;color:var(--fg)" hidden></div></div></aside></div>`,
-    async run(s) { const d = [['Claude Code', 74, 81, L('Resets in 2d 4h', '2일 4시간 후 초기화')], ['Codex', 90, 62, L('Resets in 4d 1h', '4일 1시간 후 초기화')], ['Antigravity', 58, 44, L('Resets in 5d 9h', '5일 9시간 후 초기화')]]; for (let i = 0; i < 3; i++) { await s.move(`#u${i}`); const t = s.q('#tip'); t.hidden = false; t.style.left = `${10 + i * 62}px`; t.innerHTML = `<div class="h">${d[i][0]}</div><div>5h - ${d[i][1]}% | 1w - ${d[i][2]}%</div><div>${d[i][3]}</div>`; await s.wait(1300); } } },
+    async run(s) { const d = [['Claude', 81, 74, L('Resets in 3h 42m', '3시간 42분 후 초기화')], ['Codex', 62, 90, L('Resets in 2h 15m', '2시간 15분 후 초기화')], ['Antigravity', 44, 58, L('Resets in 1h 8m', '1시간 8분 후 초기화')]]; for (let i = 0; i < 3; i++) { await s.move(`#u${i}`); const t = s.q('#tip'); t.hidden = false; t.style.left = `${10 + i * 62}px`; t.innerHTML = `<div class="h">${d[i][0]}</div><div>5h - ${d[i][1]}% | 1w - ${d[i][2]}%</div><div>${d[i][3]}</div>`; await s.wait(1300); } } },
   { name: L('HTML viewer', 'HTML 뷰어'), text: L('Open pages your agent wrote and point at what should change.', '에이전트가 만든 HTML을 열고 클릭으로 수정 요청.'),
     html: () => tabbed(bar([dot('agy', 'done'), L('fare report', '요금 보고서')], [icon('globe', 14), 'report.html', 1]), report(L('Fare report', '요금 보고서'))),
     async run(s) {
       const note = L('Add the month here.', '여기 월도 표시해');
       await s.click('#aim'); s.q('#aim').classList.add('on'); await s.click('#h'); s.q('#h').classList.add('pickd'); s.put('.web', pick('agy', L('fare report', '요금 보고서'), 'h1', 'left:28px;top:76px')); await s.type('#tx', note);
-      await deliver(s, 'agy', ['ergane-element', [L('Page', '문서'), 'docs/report.html'], [L('Selector', '선택자'), 'h1'], [L('Text', '텍스트'), L('Fare report', '요금 보고서')]], note, ['Edit', 'docs/report.html'], L('The title now shows the month.', '제목에 월을 넣었습니다.'), report(L('Fare report, December', '12월 요금 보고서')));
+      await deliver(s, 'agy', ['ergane-element', [L('Page', '문서'), 'docs/report.html'], [L('Line', '줄'), 12], [L('Selector', '선택자'), 'h1'], [L('Tag', '태그'), 'h1'], [L('Text', '텍스트'), L('Fare report', '요금 보고서')], [L('Ref', '참조'), 't4 ref_2']], note, ['Edit', 'docs/report.html'], L('The title now shows the month.', '제목에 월을 넣었습니다.'), report(L('Fare report, December', '12월 요금 보고서')));
     } },
 ];
