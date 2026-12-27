@@ -8,7 +8,7 @@ mod hermes_rows;
 use std::path::PathBuf;
 use std::time::Duration;
 
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use crate::adapter::{HarnessLocator, hermes, opencode};
 use crate::core::Core;
@@ -130,13 +130,25 @@ impl ChatServer {
         sent: Option<&str>,
     ) -> Result<Option<Vec<Value>>, CoreError> {
         // 받아들인 글이 돌기 전에는 쉬는 대화와 구별되지 않아 기록만으로 알 수 없다.
-        if let (ChatServer::Hermes(g), Some(sent)) = (&mut *self, sent)
-            && g.receipt(id, sent).await?["status"] != "terminal"
-        {
-            return Ok(None);
+        let mut failed = None;
+        if let (ChatServer::Hermes(g), Some(sent)) = (&mut *self, sent) {
+            let mut receipt = g.receipt(id, sent).await?;
+            if receipt["status"] != "terminal" {
+                return Ok(None);
+            }
+            if receipt["outcome"] == "failed" {
+                failed = Some(receipt["result"]["error"].take());
+            }
         }
         let read = self.records(id, None).await?;
-        Ok(Some(read.done).filter(|rows| !rows.is_empty()))
+        if !read.done.is_empty() {
+            return Ok(Some(read.done));
+        }
+        // 모델을 부르기 전에 실패하면 기록에 아무것도 남지 않는다.
+        Ok(
+            failed
+                .map(|error| vec![json!({ "type": "idle", "outcome": "failed", "error": error })]),
+        )
     }
 
     /// 이 대화가 마지막으로 쓴 모델과 추론 강도.
@@ -150,13 +162,31 @@ impl ChatServer {
             let value = info[key].as_str().filter(|v| !v.is_empty());
             value.map(str::to_owned)
         };
-        Ok(filled("provider")
-            .zip(filled("model"))
-            .map(|(provider, id)| ModelRef {
-                provider,
-                id,
-                variant: filled("reasoning_effort"),
-            }))
+        let (Some(mut provider), Some(id)) = (filled("provider"), filled("model")) else {
+            return Ok(None);
+        };
+        // 직접 등록한 프로바이더로 턴이 돈 뒤에는 이름 대신 `custom`이 온다. 새 대화에는 그 값을 쓸 수 없다.
+        if provider == "custom" {
+            let options = g.models().await?;
+            let registered = options
+                .iter()
+                .filter(|p| p["is_user_defined"] == true)
+                .filter(|p| {
+                    p["models"]
+                        .as_array()
+                        .is_some_and(|m| m.contains(&json!(id)))
+                })
+                .max_by_key(|p| p["is_current"] == true);
+            match registered.and_then(|p| p["slug"].as_str()) {
+                Some(slug) => slug.clone_into(&mut provider),
+                None => return Ok(None),
+            }
+        }
+        Ok(Some(ModelRef {
+            provider,
+            id,
+            variant: filled("reasoning_effort"),
+        }))
     }
 
     /// 하니스가 저장한 이름. 이름이 없으면 `None`이다.
@@ -218,5 +248,59 @@ impl ChatServer {
                 Ok(hermes_rows::records(rows, cursor, settled))
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::hermes_gateway::tests::serve;
+
+    async fn hermes(
+        reply: impl Fn(&Value) -> Value + Send + Sync + 'static,
+    ) -> (tempfile::TempDir, ChatServer) {
+        let dir = tempfile::tempdir().unwrap();
+        serve(
+            &dir.path().join("gateway.sock"),
+            &[dir.path()],
+            move |call| json!({ "result": reply(call) }),
+        )
+        .await;
+        let gateway = hermes_gateway::connected(dir.path()).await.unwrap();
+        (dir, ChatServer::Hermes(Box::new(gateway)))
+    }
+
+    // 잡는 결함: 직접 등록한 프로바이더로 한 턴이라도 돈 대화의 모델을 그대로 새 대화에 주어, 요약이 모델을 부르지 못하고 끝난다.
+    #[tokio::test]
+    async fn the_last_model_names_the_registered_provider() {
+        let (_dir, mut server) = hermes(|call| match call["method"].as_str().unwrap() {
+            "session.resume" => json!({ "info": { "provider": "custom", "model": "local" } }),
+            _ => json!({ "providers": [
+                { "slug": "hosted", "authenticated": true, "models": ["local"] },
+                { "slug": "other", "authenticated": true, "is_user_defined": true, "models": ["x"] },
+                { "slug": "dock", "authenticated": true, "is_user_defined": true, "models": ["local"] },
+            ] }),
+        })
+        .await;
+        let model = server.last_model("chat").await.unwrap().unwrap();
+        assert_eq!((&*model.provider, &*model.id), ("dock", "local"));
+    }
+
+    // 잡는 결함: 모델을 부르기 전에 실패한 글은 기록에 남지 않아, 요약이 실패를 모르고 시한까지 기다린다.
+    #[tokio::test]
+    async fn a_failure_that_left_no_messages_is_an_answer() {
+        let (_dir, mut server) = hermes(|call| match call["method"].as_str().unwrap() {
+            "prompt.receipt" => json!({ "status": "terminal", "outcome": "failed",
+                "result": { "error": "no endpoint" } }),
+            "session.resume" => json!({ "running": false, "execution_generation": 1 }),
+            _ => json!({ "content": r#"{"runtime_generation":1,"messages":[]}"# }),
+        })
+        .await;
+        let rows = server.answer("chat", Some("sent")).await.unwrap().unwrap();
+        let end = rows.last().unwrap();
+        assert_eq!(
+            (&end["outcome"], &end["error"]),
+            (&json!("failed"), &json!("no endpoint"))
+        );
     }
 }
