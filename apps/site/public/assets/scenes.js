@@ -47,7 +47,7 @@ const right = (name, branch, rows, n = 2) => SMALL ? '' : `<aside class="right">
 const app = (sideHtml, tabs, inner, rightHtml = '', home = false) => `<div class="shell">${sideHtml}<div class="main">${tbar(tabs, home, !rightHtml)}<div class="center"><div class="layer" id="layer">${inner}</div></div></div>${rightHtml}</div>`;
 
 // 하니스 CLI의 터미널 모습
-// 모습은 실제 세션의 터미널 기록(replay.log)을 재생해 잰 것이다: Claude Code 2.1.358 · Codex 0.180.0 · Antigravity CLI 1.6.4 · OpenCode 2.5.1 · Hermes Agent 0.22.4(머리는 `display.compact`를 켠 작은 것).
+// 모습은 실제 세션의 터미널 기록(replay.log)을 재생해 잰 것이다: Claude Code 2.1.358 · Codex 0.180.0 · Antigravity CLI 1.6.4 · OpenCode 2.5.1 · Hermes Agent 0.22.4의 TUI.
 // 로고는 글자(▛▀)로 쓰면 줄 사이가 벌어지므로 같은 칸을 사각형으로 그린다.
 const pix = (w, h, cols, rows, cells) => `<svg class="lg" style="width:${cols}ch;height:${rows * 16}px" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" shape-rendering="crispEdges">${cells}</svg>`;
 const LG = {
@@ -66,11 +66,21 @@ const KNOT = (() => {
   const rows = '           ⣀⣤⣤⣤⣀⣀|        ⣠⣶⣿⣿⣿⣿⣿⣿⣿⣿⣦⣤⣤⣤⣤⣤⣤⡀|      ⢀⣾⣿⣿⠿⠋⠉⠉⢉⣭⣿⣿⣿⣿⣿⠿⣿⣿⣿⣿⣷⣄|     ⣀⣾⣿⣿⠃ ⣀⣴⣾⣿⣿⡿⠟⠋ ⣀⡀ ⠈⠙⢿⣿⣿⣧|  ⣀⣶⣿⣿⣿⣿⡇ ⢸⣿⣿⡿⠛⠉⢀⣠⣴⣿⣿⣿⣷⣦⣀⠈⢻⣿⣿⡇| ⣰⣿⣿⡿⢿⣿⣿⡇ ⢸⣿⣿⢀⣤⣶⣿⣿⣿⠟⠛⠻⣿⣿⣿⣿⣮⣿⣿⡷|⢰⣿⣿⡟⠁⢸⣿⣿⡇ ⢸⣿⣿⣿⣿⠿⠿⣿⣿⣿⣦⣄⡀⠈⠛⠿⣿⣿⣿⣧⡀|⣾⣿⣿⠃ ⢸⣿⣿⡇ ⢸⣿⣿⠋⠁  ⠈⠙⢻⣿⣿⣿⣶⣤⡀ ⠹⢿⣿⣷⡄|⢸⣿⣿⣇ ⠸⣿⣿⣷⣦⣼⣿⣿      ⢸⣿⣿⠻⢿⣿⣿⡇ ⠘⣿⣿⣿|⠈⢿⣿⣿⣦⡀⠈⠛⠿⣿⣿⣿⣿⣄⡀  ⢀⣠⣼⣿⣿  ⣿⣿⡇  ⣿⣿⣿⠇|  ⢻⣿⣿⣿⣷⣦⣀⠈⠙⠻⣿⣿⣿⣶⣶⣿⣿⣿⣿⣿  ⣿⣿⡇ ⣠⣿⣿⣿|  ⢸⣿⣿⡿⢿⣿⣿⣿⣦⣠⣴⣿⣿⣿⡿⠟⠋⢸⣿⣿  ⣿⣿⣷⣴⣿⣿⣿⠃|  ⠘⣿⣿⣷ ⠈⠛⢿⣿⣿⣿⠿⠋⠉ ⣠⣴⣿⣿⣿  ⣿⣿⣿⣿⣿⠟⠁|   ⠻⣿⣿⣿⣤⣀ ⠈⠉ ⢀⣤⣶⣿⣿⣿⠿⠟⠁ ⣰⣿⣿⡟⠋⠁|    ⠈⠿⣿⣿⣿⣿⣶⣾⣿⣿⣿⣿⠟⠋⠁  ⣠⣼⣿⣿⡟|       ⠙⠛⠛⠛⠻⠛⢿⣿⣿⣿⣿⣷⣾⣿⣿⣿⡿⠏|              ⠈⠙⠛⠿⠿⠿⠿⠛⠉'.split('|'), dots = [[0, 0], [0, 1], [0, 2], [1, 0], [1, 1], [1, 2], [0, 3], [1, 3]];
   return `<svg class="knot" viewBox="0 0 66 68" width="33ch"><path d="${rows.flatMap((r, y) => [...r].flatMap((c, x) => dots.map(([a, b], i) => ((c.charCodeAt(0) - 0x2800) >> i) & 1 && c > '\u2800' ? `M${x * 2 + a + 0.15} ${y * 4 + b + 0.15}h.7v.7h-.7z` : ''))).join('')}"/></svg>`;
 })();
+// Hermes TUI의 머리. 폭이 103칸을 넘으면 글자 로고, 90칸을 넘으면 지팡이 그림이 나온다. 색은 줄마다 다르다
+const HERMES = (() => {
+  const word = '██╗  ██╗███████╗██████╗ ███╗   ███╗███████╗███████╗       █████╗  ██████╗ ███████╗███╗   ██╗████████╗|██║  ██║██╔════╝██╔══██╗████╗ ████║██╔════╝██╔════╝      ██╔══██╗██╔════╝ ██╔════╝████╗  ██║╚══██╔══╝|███████║█████╗  ██████╔╝██╔████╔██║█████╗  ███████╗█████╗███████║██║  ███╗█████╗  ██╔██╗ ██║   ██║|██╔══██║██╔══╝  ██╔══██╗██║╚██╔╝██║██╔══╝  ╚════██║╚════╝██╔══██║██║   ██║██╔══╝  ██║╚██╗██║   ██║|██║  ██║███████╗██║  ██║██║ ╚═╝ ██║███████╗███████║      ██║  ██║╚██████╔╝███████╗██║ ╚████║   ██║|╚═╝  ╚═╝╚══════╝╚═╝  ╚═╝╚═╝     ╚═╝╚══════╝╚══════╝      ╚═╝  ╚═╝ ╚═════╝ ╚══════╝╚═╝  ╚═══╝   ╚═╝'.split('|'), hero = '          ⢀⣀⡀ ⣀⣀ ⢀⣀⡀|      ⢀⣠⣴⣾⣿⣿⣇⠸⣿⣿⠇⣸⣿⣿⣷⣦⣄⡀| ⢀⣠⣴⣶⠿⠋⣩⡿⣿⡿⠻⣿⡇⢠⡄⢸⣿⠟⢿⣿⢿⣍⠙⠿⣶⣦⣄⡀|  ⠉⠉⠁⠶⠟⠋ ⠉ ⢀⣈⣁⡈⢁⣈⣁⡀ ⠉ ⠙⠻⠶⠈⠉⠉|          ⣴⣿⡿⠛⢁⡈⠛⢿⣿⣦|          ⠿⣿⣦⣤⣈⠁⢠⣴⣿⠿|           ⠈⠉⠻⢿⣿⣦⡉⠁|            ⠘⢷⣦⣈⠛⠃|           ⢠⣴⠦⠈⠙⠿⣦⡄|           ⠸⣿⣤⡈⠁⢤⣿⠇|             ⠉⠛⠷⠄|            ⢀⣀⠑⢶⣄⡀|            ⣿⠁⢰⡆⠈⡿|            ⠈⠳⠈⣡⠞⠁|              ⠈'.split('|');
+  const line = { '═': 'M0 7h8M0 9h8', '║': 'M3 0v16M5 0v16', '╔': 'M8 7H3V16M8 9H5V16', '╗': 'M0 7H5V16M0 9H3V16', '╚': 'M3 0V9H8M5 0V7H8', '╝': 'M5 0V9H0M3 0V7H0' }, ink = ['#ffd700', '#ffbf00', '#cd7f32', '#b8860b'];
+  const at = (d, x, y) => d.replace(/M(\d+) (\d+)/g, (_, a, b) => `M${+a + x * 8} ${+b + y * 16}`).replace(/H(\d+)/g, (_, a) => `H${+a + x * 8}`).replace(/V(\d+)/g, (_, b) => `V${+b + y * 16}`);
+  const logo = word.map((r, y) => `<path fill="${ink[y >> 1]}" d="${[...r].map((c, x) => (c === '█' ? `M${x * 8} ${y * 16}h8v16h-8z` : '')).join('')}"/><path fill="none" stroke="${ink[y >> 1]}" d="${[...r].map((c, x) => (line[c] ? at(line[c], x, y) : '')).join('')}"/>`).join('');
+  const dots = [[0, 0], [0, 1], [0, 2], [1, 0], [1, 1], [1, 2], [0, 3], [1, 3]], tone = [2, 2, 1, 1, 0, 0, 1, 1, 2, 2, 3, 3, 3, 3, 3];
+  const staff = hero.map((r, y) => `<path fill="${ink[tone[y]]}" d="${[...r].flatMap((c, x) => dots.map(([a, b], i) => (c > '\u2800' && ((c.charCodeAt(0) - 0x2800) >> i) & 1 ? `M${x * 8 + 1 + a * 4} ${y * 16 + 1 + b * 4}h2v2h-2z` : ''))).join('')}"/>`).join('');
+  return { logo: `<svg class="hlogo" viewBox="0 0 808 96" style="width:101ch;height:96px" preserveAspectRatio="none">${logo}</svg>`, staff: `<svg class="hstaff" viewBox="0 0 240 240" style="width:30ch;height:240px" preserveAspectRatio="none">${staff}</svg>` };
+})();
 const HEAD = {
   opencode: () => `<div class="hd">${LG.opencode}</div>`,
   claude: (p) => `<div class="hd lgd">${LG.claude}<div><b>Claude Code</b> <span class="dimm">v2.1.358</span>\n<span class="dimm">Opus 5.6 · Claude Max</span>\n<span class="dimm">~/dev/${p}</span></div></div>`,
   agy: (p) => `<div class="hd lgd ah">${LG.agy}<div><b class="ab">Antigravity CLI 1.6.4</b>\n<span class="ad">mina@example.com (Google AI Pro)</span>\n<span class="ad">Gemini Carbon (High)</span>\n<span class="ad">~/dev/${p}</span></div></div>`,
-  hermes: () => `<div class="hd"><div class="hbx"><span class="ht">☤ NOUS HERMES - AI Agent Framework</span>\n<span class="hv">Hermes Agent v0.22.4 (2026.9.24)</span></div>\n<span class="hw">Welcome to Hermes Agent! Type your message or /help for commands.</span>\n<span class="hv">✦ Tip: /reasoning high increases the model's thinking depth.</span></div>`,
+  hermes: (p) => `<div class="hd"><div class="hw">${HERMES.logo}\n<span class="hm">☤ Nous Research · Messenger of the Digital Gods</span></div><div class="hban"><div class="hr"><b>Hermes Agent</b></div><div class="hm">Nous Research · Messenger of the Digital Gods</div><div class="hr"></div></div><div class="hbx"><div>${HERMES.staff}<b class="hq">qwen4-35b</b><span class="hm"> · Nous Research</span>\n<span class="hm">/Users/mina/dev/${p}</span>\n<span class="hg">Session:</span> <span class="hs0">6dfe6aa2</span></div><div><div class="ht">Hermes Agent v0.22.4 (2026.9.24)</div><span class="hq">▾ <b>Available Tools</b></span>\n${[['browser-use', 'browser_exec'], ['clarify', 'clarify'], ['code_execution', 'execute_code'], ['connections', 'manage_connections'], ['delegation', 'delegate_task'], ['file', 'patch, read_file, search_files, write_file'], ['memory', 'memory'], ['other', 'tool_call, tool_describe, tool_search']].map(([k, v]) => `<span class="hg">${k}:</span> <span class="hv">${v}</span>\n`).join('')}<span class="hm">(and 5 more toolsets…)</span>\n\n<span class="hq">▸ <b>Available Skills</b></span><span class="hm"> (57) in 11 categories</span>\n<span class="hsys">\n<span class="hq">▸ <b>System Prompt</b></span><span class="hm"> — 18,078 chars</span>\n</span>21 tools · 57 skills · <span class="hm">/help for commands</span></div></div></div>`,
   codex: (p) => `<div class="hd"><span class="cb">&gt;_</span> <b>OpenAI Codex</b> <span class="fa">(v0.180.0)</span>\n   <span class="fa">~/dev/${p}</span></div>`,
 };
 // 입력 줄에서 `/`로 찾는 스킬과 그 설명의 첫머리(docs/spec/04)
@@ -78,17 +88,17 @@ const SKILLS = {
   '/ergane-cli': 'Use when the user refers to earlier work or an earlier session, when looking for what was said in an earlier session, when starting a task in a project not seen this session',
   '/ergane-orchestration': "Use when the user asks to run one plan or body of work across several subagents — splitting it into roles, choosing each sub's model from the model table, reviewing what comes back in rounds",
 };
-const MARK = { claude: '❯', codex: '›', agy: '&gt;', opencode: '', hermes: '<b class="hp">❯</b>' };
-const HINT = { claude: '', codex: '<q>A</q>sk Codex to do anything', agy: 'Auto mode: edits &amp; safe commands auto-approved (shift+tab to cycle)', opencode: 'Ask anything…', hermes: '<span class="rest">Ask anything, or type / for commands…</span><span class="esc">type to redirect this turn · Tab queues it for after</span>' };
+const MARK = { claude: '❯', codex: '›', agy: '&gt;', opencode: '', hermes: '<b>❯</b>' };
+const HINT = { claude: '', codex: '<q>A</q>sk Codex to do anything', agy: 'Auto mode: edits &amp; safe commands auto-approved (shift+tab to cycle)', opencode: 'Ask anything…', hermes: '<span class="rest"><q>T</q>ry "fix the lint errors"</span><span class="esc"><q>C</q>trl+C to interrupt…</span>' };
 const FOOT = {
   claude: (p, n) => `<span class="ctx"><u>${n < 10 ? '○' : '◔'}</u> ${n}%</span><em>⏵⏵ auto mode on</em><span class="cyc"> (shift+tab to cycle)</span><span class="shl"> · <i>1 shell</i></span><span class="esc"> · esc to interrupt</span><span class="shl"> · ↓ to manage</span>`,
   codex: (p) => `<span class="cy">GPT-6.1 Terra high</span> · <span class="cg">~/dev/${p}</span><span class="ct"></span>\n<b>←</b> for agents · <span class="esc"><b>esc</b> to interrupt</span><span class="rest"><b>?</b> for shortcuts</span>`,
   opencode: (p) => `<span class="esc"><b>esc</b> interrupt</span><span class="rest">~/dev/${p}:main</span><span><b>ctrl+p</b> commands</span>`,
-  hermes: (p) => ` ☤ <b>Qwen4 35B</b> · <span class="h0">ctx -- · [░░░░░░░░░░] -- · ~/dev/${p}  <b>/</b> commands · <b>@</b> files · <b>!</b> shell</span><span class="h1">15.1K/131K · <b class="hg">[█░░░░░░░░░] 12%</b> · ◷ 0.4s · ↑ 62 t/s</span>`,
+  hermes: (p) => `<span class="hl0"><i>─</i> <u>ready</u> │ qwen4 35b │ <span class="h0">4s<span class="w84"> │ voice off</span> │ <s>1 session</s></span><span class="h1"><span class="w72">15.1k/131.1k │ <em>[█░░░░░░░░░] 12%</em> │ 13s │ ✓ 0s<span class="w104"> │ ◷ 1.7s</span><span class="w130"> │ ↑ 35 t/s │ voice off │ <s>1 session</s></span></span><span class="n72">15.1k tok │ <s>1 session</s></span></span></span><i>─</i><span class="h0 hg">~/dev/${p}</span><b class="h1"></b>`,
   agy: () => '<span class="esc">esc to cancel</span><span class="rest">? for shortcuts</span><span class="am"><i>auto</i> · Gemini Carbon · high</span>',
 };
 const term = (id, h, p = 'harbor', hd = true, pre = '') => `<div class="tt" id="${id}" data-h="${h}"><div class="log">${hd ? HEAD[h](p) : ''}${SMALL ? '' : pre}</div>${h === 'codex' && hd && !pre ? `${KNOT}<div class="lo">Local  <b>⌃x b</b> <span class="fa">cycle</span></div>` : ''}<div class="st"></div>${h !== 'claude' && h !== 'agy' ? '' : '<div class="rl"><span></span></div>'}<div class="inp">${MARK[h]} <span></span><i class="caret"></i><em class="hint">${HINT[h]}</em>${h === 'opencode' ? '<span class="om"><u>Build</u> · <s>Qwen4 35B</s> Ollama · <b>high</b></span>' : ''}</div><div class="ft">${FOOT[h](p, pre ? 24 : 6)}</div></div>`;
-// 대화에 쌓이는 줄. 하니스마다 서브 세션에 같은 일(읽기, 검색, 명령, 파일 만들기와 고치기)을 시켜 그 터미널 기록을 재생해 옮긴 것이다. Hermes의 읽기와 쓰기 줄은 소스(hermes_cli/cli_modern_layout.py)를 따랐다.
+// 대화에 쌓이는 줄. 하니스마다 서브 세션에 같은 일(읽기, 검색, 명령, 파일 만들기와 고치기)을 시켜 그 터미널 기록을 재생해 옮긴 것이다. Hermes는 임시 홈의 TUI에서 가짜 모델로 같은 일을 시켰다.
 const CL = '⏺\uFE0E', htm = (x) => x.replace(/&/g, '&amp;').replace(/</g, '&lt;'), base = (p) => p.split('/').pop();
 const hhmm = (h24) => new Date().toLocaleTimeString('en-US', h24 ? { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' } : { hour: 'numeric', minute: '2-digit' });
 const hl = (x) => htm(x).replace(/('[^']*'|"[^"]*")|\b(export|import|from|return|default|if)\b|\b(const|function|type)\b|\b(\d+(?:\.\d+)?)\b/g, (m, a, b, c) => `<i class="${a ? 'hs' : b ? 'hk' : c ? 'hc' : 'hn'}">${m}</i>`);
@@ -117,12 +127,14 @@ const fold = (h, list, on) => {
   return on ? `<span class="dimm">${CL}</span> ${say}…<span class="res sub">⎿ ${last === 'Bash' ? '$ ' : ''}${arg}</span>` : say;
 };
 // 접지 않는 도구
-const HT = { Bash: ['💻', '$'], Read: ['📖', 'Read'], Write: ['✍️', 'Write'], Edited: ['🔧', 'Patch'] };
+const HT = { Bash: 'Terminal', Read: 'Read File', Write: 'Write File', Edited: 'Patch' };
+// Hermes의 도구 묶음. 도는 도구는 따로 한 묶음이었다가 끝나면 앞 묶음에 합쳐진다
+const calls = (list, on) => `<span class="hc0">└─ <i>▾</i> Tool calls (${list.length})</span>${list.map(([name, arg], i) => `<span class="hc1">  ${i < list.length - 1 ? '├' : '└'}─ <i>●${on ? ' ⠞' : ''}</i> <b>${HT[name]}("${arg.replace(/"/g, '&quot;')}")${on ? ' (0.1s)' : ''}</b>${on ? '' : ` <s>(0.${name === 'Bash' ? 2 : 0}s)</s>`}</span>`).join('')}`;
+const FACE = ['(¬_¬) contemplating…', '(⌐■_■) brainstorming…', '(◔_◔) analyzing…', 'ಠ_ಠ processing…'];
 const AT = { Read: ['Exploring', 'Explored', 'file', ', '], Bash: ['Running', 'Ran', 'command', ' · '], Edit: ['Editing', 'Edited', 'file', ', '] };
 const did = (h, name, arg, res = '', on = false) => {
   const file = arg.split('#')[0], rows = CODE[arg] ?? [];
   if (h === 'opencode') return `<span${on ? '' : ' class="dimm"'}>$ ${arg}</span>${res ? `<span class="res">${res}</span>` : ''}`;
-  if (h === 'hermes') return `${HT[name][0]} <b>${HT[name][1]}</b> ${name === 'Read' ? base(arg) : arg}  <span class="fa">0.2s</span>${name === 'Write' ? `<span class="gut"><b>${file}</b></span><span class="gut hunk">@@ -0,0 +1,${rows.length} @@</span>${rows.map((x) => `<span class="gut"><i class="hp1">+${x[2]}</i></span>`).join('')}` : ''}`;
   if (h === 'codex') return `<span class="fa">•</span> <b>Edited</b> ${file} (<span class="cp">+${lines(rows, 'a')}</span> <span class="cm">-${lines(rows, 'd')}</span>)${code(rows.filter((x) => x[0] !== 'c'))}<span class="mr">+ Show details</span>`;
   const a = lines(rows, 'a'), d = lines(rows, 'd'), total = +(`${res}`.match(/\d+/)?.[0] ?? rows.length);
   return `<span class="${on ? 'dimm' : 'ok'}">${CL}</span> <b>${name}</b>(${file})${on ? '' : name === 'Write' ? `<span class="res sub lit">⎿ Wrote ${many(total, 'line')} to <b>${file}</b></span>${code(rows, false)}${total > rows.length ? `<span class="res mr">… +${total - rows.length} lines</span>` : ''}`
@@ -137,11 +149,12 @@ const wide = (root) => {
   const w = document.createTreeWalker(root, NodeFilter.SHOW_TEXT), list = []; while (w.nextNode()) if (/[ㄱ-ㅎ가-힣]/.test(w.currentNode.data) && !w.currentNode.parentElement.classList.contains('ko')) list.push(w.currentNode);
   list.forEach((n) => { const f = document.createDocumentFragment(); n.data.split(/([ㄱ-ㅎ가-힣]+)/).forEach((x, i) => { if (!x) return; if (i % 2) { const e = document.createElement('span'); e.className = 'ko'; e.textContent = x; f.append(e); } else f.append(x); }); n.replaceWith(f); });
 };
-// 넘친 대화는 터미널처럼 줄 단위로 위로 올린다. 머리말은 어중간하게 잘리지 않게 통째로 넘긴다.
+// 넘친 대화는 터미널처럼 줄 단위로 위로 올린다. 머리말은 어중간하게 잘리지 않게 통째로 넘긴다. Hermes는 실제처럼 줄 단위로 올리고, 넘친 만큼의 막대를 오른쪽 끝에 그린다.
 const roll = (tt) => {
   if (tt) wide(tt);
   const log = tt?.querySelector('.log'), f = log?.firstElementChild; if (!f) return; f.style.marginTop = '';
   const ov = log.scrollHeight - log.clientHeight; if (ov <= 0) return;
+  if (tt.dataset.h === 'hermes') { log.classList.add('sb'); log.style.setProperty('--th', `${(100 * log.clientHeight) / log.scrollHeight}%`); f.style.marginTop = `-${Math.ceil(ov / 16) * 16}px`; return; }
   f.style.marginTop = `-${Math.max(Math.ceil(ov / 16) * 16, f.classList.contains('hd') ? f.offsetHeight + 16 : 0)}px`;
 };
 const TREE = (refund = '') => fr(0, 'src', 'src') + fr(1, 'folder', 'api', '', 'shut') + fr(1, 'folder', 'booking') + fr(2, 'ts', 'fares.ts', 'M') + fr(2, 'ts', 'refund.ts', refund) + fr(2, 'ts', 'trip.ts') + fr(0, 'test', 'tests', '', 'shut') + fr(0, 'json', 'package.json') + fr(0, 'md', 'README.md');
@@ -209,7 +222,7 @@ class Stage {
       const d = put(`${id} .log`, `<div class="${cls}">${html}</div>`); roll(q(id)); return d;
     }, line = add;
     // 입력 줄 위의 선(Claude Code)과 아래 줄(Codex)에 세션 이름이 붙는다
-    const named = (tt, n = tt.closest('.group')?.querySelector('.tab.on .nm')?.textContent ?? '') => { const h = tt.dataset.h; if (h === 'claude' && tt.querySelector('.rl')) tt.querySelector('.rl span').textContent = n; if (h === 'codex' && n) tt.querySelector('.ct').textContent = ` · ${n}`; };
+    const named = (tt, n = tt.closest('.group')?.querySelector('.tab.on .nm')?.textContent ?? '') => { const h = tt.dataset.h; if (h === 'claude' && tt.querySelector('.rl')) tt.querySelector('.rl span').textContent = n; if (h === 'codex' && n) tt.querySelector('.ct').textContent = ` · ${n}`; if (h === 'hermes') tt.querySelector('.ft > b').textContent = tt.dataset.n = n; };
     root.querySelectorAll('.tt[data-h=claude]').forEach((tt) => named(tt));
     const tool = async (id, name, arg, res = '', ms = 700) => {
       const h = hn(id), n = q(`${id} .st`); ms = Math.max(ms, 800);
@@ -222,16 +235,21 @@ class Stage {
         n.dataset.verb = { Read: 'Reading file', Bash: 'Running command', Edit: 'Editing files' }[kind]; await wait(ms); delete n.dataset.verb;
         const to = prev?.kind === kind ? prev : d; if (to === prev) d.remove(); to.kind = kind; to.list = [...(to.list ?? []), x]; to.innerHTML = agy(kind, to.list); roll(q(id)); await wait(250); return;
       }
-      // Hermes는 도는 도구를 진행 줄에만 보이고, 끝나면 대화에 한 줄로 남긴다. 명령의 출력은 보이지 않는다
-      if (h === 'hermes') { n.dataset.verb = `${HT[name][0]} ${name === 'Read' ? base(arg) : arg}`; await wait(ms); delete n.dataset.verb; add(id, did(h, name, arg), 'hl'); q(id).ran = [...(q(id).ran ?? []), name]; await wait(450); return; }
+      if (h === 'hermes') {
+        const prev = end(id), d = add(id, calls([[name, arg]], true), `htc${prev?.calls ? ' more' : ''}`); await wait(ms);
+        const to = prev?.calls && name !== 'Write' ? prev : d; if (to === prev) d.remove(); else d.classList.remove('more'); to.calls = [...(to.calls ?? []), [name, arg]]; to.innerHTML = calls(to.calls); roll(q(id)); await wait(450);
+        // 쓴 파일의 바뀐 줄은 답 자리에 먼저 나온다
+        if (name === 'Write') { const rows = CODE[arg] ?? [], at = `/Users/mina/dev/harbor/${arg}`; add(id, '<span class="hc0"><i>└─</i> Response</span>'); add(id, `<i>┊</i>    a/${at} → b/${at}<span class="hm">@@ -0,0 +1,${rows.length} @@</span>${rows.map((x) => `<span><u>+${x[2]}</u></span>`).join('')}`, 'hdf'); await wait(300); }
+        return;
+      }
       const d = add(id, h === 'codex' ? '' : did(h, name, arg, '', true)); if (h === 'codex') d.hidden = true; await wait(ms); d.hidden = false; d.innerHTML = did(h, name, arg, res); roll(q(id)); await wait(450);
     };
     // 도는 동안의 상태 줄. 초는 실제로 센다.
     const busy = (id) => {
-      const n = q(`${id} .st`), t0 = this.at, c = hn(id); q(id).t0 = t0; q(id).ran = []; named(q(id)); delete n.dataset.off; if (still) return;
+      const n = q(`${id} .st`), t0 = this.at, c = hn(id); q(id).t0 = t0; named(q(id)); delete n.dataset.off; if (still) return;
       const draw = () => {
         const t = Math.floor(Math.max(0, Math.min(this.clock, 1e7) - t0) / 1000) + 1, k = `${t}${n.dataset.verb ?? ''}`; if (n.dataset.t === k) return; n.dataset.t = k;
-        n.innerHTML = { opencode: () => 'esc', hermes: () => `<b>${'⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏'[t % 10]}</b> ${n.dataset.verb || 'Working…'} <span>· ${t}s · ↓ ${t * 24} tok</span>`, agy: () => `<i>${'⣾⣽⣻⢿⡿⣟⣯⣷'[t % 8]}</i> ${n.dataset.verb || 'Generating'}...`, codex: () => `<b>•</b> <span class="fa">Working (${t}s • </span><b>esc</b><span class="fa"> to interrupt)</span>`, claude: () => `${'·✢✳✶✻✽'[t % 6]} Weaving… <span>(${t}s · ↓ ${(t * 0.21).toFixed(1)}k tokens)</span>` }[c]();
+        n.innerHTML = { opencode: () => 'esc', hermes: () => `<span class="hl0"><i>─</i> <span class="hf">${FACE[(t >> 2) % FACE.length]}</span> · ${t}s │ qwen4 35b${t > 2 ? '<span class="w72"> │ 15.1k/131.1k</span><span class="n72"> │ 15.1k tok</span>' : ''}</span><i>─</i><b>${q(id).dataset.n ?? ''}</b>`, agy: () => `<i>${'⣾⣽⣻⢿⡿⣟⣯⣷'[t % 8]}</i> ${n.dataset.verb || 'Generating'}...`, codex: () => `<b>•</b> <span class="fa">Working (${t}s • </span><b>esc</b><span class="fa"> to interrupt)</span>`, claude: () => `${'·✢✳✶✻✽'[t % 6]} Weaving… <span>(${t}s · ↓ ${(t * 0.21).toFixed(1)}k tokens)</span>` }[c]();
       };
       delete n.dataset.t; this.busy.push({ n, draw }); draw(); roll(q(id));
     };
@@ -240,7 +258,6 @@ class Stage {
       const n = q(`${id} .st`); if (!n || n.dataset.off || q(id).t0 === undefined) return; n.dataset.off = 1; n.textContent = ''; const h = hn(id), l = end(id), t = secs(id);
       if (!l.classList.contains('you')) {
         if (h === 'claude') add(id, `✻ Worked for ${t}s · done ${hhmm()}${q(id).dataset.sh ? ' · 1 shell still running' : ''}`, 'dimm');
-        if (h === 'hermes') { const c = (k) => q(id).ran.filter((x) => x === k).length, w = (k, v, u) => (c(k) ? ` · ${v} ${c(k)} ${u}${c(k) > 1 ? 's' : ''}` : ''); add(id, `─ ${t}.3s${w('Read', 'read', 'file')}${w('Write', 'created', 'file')}${w('Bash', 'ran', 'command')} · ${hhmm()}`, 'fa'); }
         if (h === 'codex') { let p = l.previousElementSibling; while (p && !p.matches('.you, .hd')) { const x = p; p = p.previousElementSibling; x.remove(); } const w = document.createElement('div'); w.className = 'fa'; w.textContent = `▸ Worked for ${t}s • ${hhmm(true)}`; l.before(w); }
       }
       roll(q(id));
@@ -266,7 +283,7 @@ class Stage {
         if (hn(id) === 'claude' && text.startsWith('/')) await skill(id, text); else await type(`${id} .inp span`, text);
         await wait(350); q(`${id} .inp span`).textContent = ''; line(id, `${MARK[hn(id)]} ${text}`, 'you'); busy(id); await wait(500); },
       tool,
-      say: async (id, text, ms = 1100) => { const h = hn(id); add(id, h === 'hermes' ? `<b>☤ Hermes</b>${text}` : `${{ claude: `${CL} `, codex: '<span class="fa">•</span> ' }[h] ?? ''}${text}`, { hermes: 'ans', agy: 'ax', codex: 'sy' }[h] ?? ''); await wait(ms); },
+      say: async (id, text, ms = 1100) => { const h = hn(id); add(id, h === 'hermes' ? `<i>┊</i>  ${text}` : `${{ claude: `${CL} `, codex: '<span class="fa">•</span> ' }[h] ?? ''}${text}`, { hermes: 'ans', agy: 'ax', codex: 'sy' }[h] ?? ''); await wait(ms); },
       state: (id, a, time) => {
         const r = q(id), t = q(`#tab-${id.slice(1)} .dot`); if (t) t.outerHTML = dot(t.dataset.h, a, 14);
         if (r) { r.dataset.a = a; r.querySelector('.dot').outerHTML = dot(r.dataset.h, a); if (time) r.querySelector('.tm').textContent = time; }
