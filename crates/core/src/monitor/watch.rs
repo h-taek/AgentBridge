@@ -5,7 +5,7 @@
 //!
 //! 갱신은 그 워크스페이스의 모니터 탭을 연 화면이 하나라도 있는 동안만 돈다(`monitor.open`·`monitor.close`, 탭이 가려져
 //! 있어도 열려 있으면 돈다). 워크스페이스마다
-//! 감독 작업 하나가 1초마다 `monitors.json`을 읽어 갱신 명령이 있는 항목마다 작업을 하나씩 둔다. 항목 작업은 명령을 돌리고
+//! 감독 작업 하나가 1초마다 항목을 보고 갱신 명령이 있는 항목마다 작업을 하나씩 둔다. 항목 작업은 명령을 돌리고
 //! 결과를 넣은 뒤 주기만큼 기다리기를 되풀이한다. 항목이 빠지거나 갱신 명령이 바뀌면 그 작업을 멈춘다. 연 화면이 모두
 //! 닫거나 끊기거나 core가 내려가면 감독 작업을 멈추고, 그 안의 항목 작업과 돌던 명령도 함께 멈춘다.
 
@@ -33,7 +33,7 @@ pub const CMD_MAX: usize = 2_000;
 const STDOUT_MAX: usize = 256 * 1024;
 /// 실패 문구에 싣는 표준 오류의 끝부분.
 const STDERR_TAIL: usize = 400;
-/// 감독 작업이 `monitors.json`을 다시 읽는 간격(새로 넣거나 뺀 갱신 명령을 알아챈다).
+/// 감독 작업이 항목을 다시 보는 간격(새로 넣거나 뺀 갱신 명령을 알아챈다).
 const SUPERVISE_EVERY: Duration = Duration::from_secs(1);
 
 /// 명령의 프로세스 묶음. 놓일 때 묶음 전체를 끝낸다(정상 종료 뒤 남은 자식, 시간 초과, 갱신 중단 모두).
@@ -144,10 +144,8 @@ async fn watch_item(weak: WeakCore, ws: String, key: String, watch: MonitorWatch
             Some(cwd) => run_once(&watch.cmd, &cwd, &key, RUN_LIMIT).await,
             None => Err("워크스페이스 폴더를 찾을 수 없다".to_owned()),
         };
-        match super::apply_watch(&core, &ws, &key, &watch, result).await {
-            Ok(true) => {}
-            Ok(false) => return,
-            Err(e) => tracing::warn!(ws, key, "모니터 갱신 결과를 넣지 못했다: {e}"),
+        if !super::apply_watch(&core, &ws, &key, &watch, result) {
+            return;
         }
         drop(core);
         tokio::time::sleep(Duration::from_secs(u64::from(watch.every))).await;

@@ -1,4 +1,4 @@
-//! 모니터 항목 검증 경계값, 보관(`monitors.json`), 명령 출력.
+//! 모니터 항목 검증 경계값, 보관, 명령 출력.
 
 use serde_json::{Value, json};
 
@@ -40,7 +40,7 @@ fn err(r: Result<MonitorItem, String>) -> String {
     r.expect_err("거절돼야 한다")
 }
 
-// 잡는 결함: 키 규칙(소문자·숫자·하이픈 40자)이 한 칸 어긋나 큰 글자·밑줄·41자·빈 키가 들어온다. 키는 `monitors.json`의 기본키라
+// 잡는 결함: 키 규칙(소문자·숫자·하이픈 40자)이 한 칸 어긋나 큰 글자·밑줄·41자·빈 키가 들어온다. 키는 항목의 기본키라
 // 탭의 카드 식별자가 겹치거나 깨진다.
 #[test]
 fn key_boundaries() {
@@ -138,7 +138,7 @@ fn non_finite_and_non_numbers_are_rejected() {
     );
 }
 
-// 잡는 결함: 종류·칸 모양이 틀렸는데 받아 `monitors.json`에 깨진 항목이 남는다.
+// 잡는 결함: 종류·칸 모양이 틀렸는데 받아 깨진 항목이 남는다.
 #[test]
 fn wrong_shapes_are_rejected_with_the_field_named() {
     assert!(
@@ -262,7 +262,7 @@ async fn desktop_only_gate() {
         run(&fx.core, &fx.ws_dir, "w1", None, &["monitor", "list"]).await,
         "ergane: 이 세션의 신원을 알 수 없다\n",
     );
-    assert!(!fx.core.paths().monitors_json("w1").exists());
+    assert_eq!(list_items(&fx.core, "w1").await.unwrap(), vec![]);
 
     let fx = Fx::new();
     attach_screen(&fx.core, &fx.viewers, Some(App::Vscode), "main");
@@ -307,7 +307,7 @@ async fn set_overwrites_in_place_and_remove_drops() {
     assert_eq!(list_items(&fx.core, "w1").await.unwrap().len(), 1);
 }
 
-// 잡는 결함: 성공 문구가 spec과 다르거나, 거절이 종료 코드 2·`ergane: ` 머리로 나가지 않고 파일을 남긴다.
+// 잡는 결함: 성공 문구가 spec과 다르거나, 거절이 종료 코드 2·`ergane: ` 머리로 나가지 않고 항목을 바꾼다.
 #[tokio::test]
 async fn cli_messages_and_refusals() {
     let fx = Fx::new();
@@ -324,17 +324,10 @@ async fn cli_messages_and_refusals() {
         (r.exit_code, r.stdout.as_str()),
         (0, "모니터 항목을 넣었다 (dl, bar).\n")
     );
-    let file = fx.core.paths().monitors_json("w1");
-    let before = std::fs::read(&file).unwrap();
-    let saved: Value = serde_json::from_slice(&before).unwrap();
-    assert_eq!(saved["items"][0]["key"], "dl");
-    assert_eq!(saved["items"][0]["kind"], "bar");
-    assert!(
-        saved["items"][0]["updatedAt"]
-            .as_str()
-            .unwrap()
-            .ends_with('Z')
-    );
+    let before = list_items(&fx.core, "w1").await.unwrap();
+    assert_eq!(before.len(), 1);
+    assert_eq!((before[0].key.as_str(), kind_of(&before[0])), ("dl", "bar"));
+    assert!(before[0].updated_at.ends_with('Z'));
 
     let cases: Vec<(Vec<&str>, &str)> = vec![
         (
@@ -383,16 +376,16 @@ async fn cli_messages_and_refusals() {
         ])
         .await;
     assert_eq!(r.exit_code, 2);
-    // 거절은 파일을 바꾸지 않는다.
-    assert_eq!(std::fs::read(&file).unwrap(), before);
+    // 거절은 항목을 바꾸지 않는다.
+    assert_eq!(list_items(&fx.core, "w1").await.unwrap(), before);
     assert_eq!(fx.run(&["monitor", "foo"]).await.exit_code, 2);
-    // 잘못된 키로 빼려 하면 '없다'가 아니라 키 오류다. 파일은 그대로다.
+    // 잘못된 키로 빼려 하면 '없다'가 아니라 키 오류다. 항목은 그대로다.
     for bad in ["BAD", "a_b", &"k".repeat(41)] {
         let r = fx.run(&["monitor", "remove", bad]).await;
         assert_eq!(r.exit_code, 2, "{bad}");
         assert!(r.stderr.starts_with("ergane: 모니터 키는"), "{bad}");
     }
-    assert_eq!(std::fs::read(&file).unwrap(), before);
+    assert_eq!(list_items(&fx.core, "w1").await.unwrap(), before);
 }
 
 // 잡는 결함: 목록이 읽기 전용 core에서 막히거나 쓰는 명령이 읽기로 등록된다.
@@ -411,38 +404,15 @@ async fn read_write_flags_and_request_are_registered() {
     assert!(!fx.core.0.handlers.requests["monitor.list"].mutating);
 }
 
-// 잡는 결함: 깨진 `monitors.json` 하나가 목록을 영영 막는다. 모양이 틀린 항목은 건너뛰고 다음 쓰기가 파일을 바로잡는다.
+// 잡는 결함: 항목이 core보다 오래 남아, 다시 뜬 core가 끝난 작업의 카드를 보이고 그 갱신 명령을 다시 돌린다.
 #[tokio::test]
-async fn broken_file_reads_empty_and_next_write_repairs() {
+async fn items_do_not_outlive_the_core() {
     let fx = Fx::new();
-    let file = fx.core.paths().monitors_json("w1");
-    std::fs::write(&file, "{not json").unwrap();
-    assert!(list_items(&fx.core, "w1").await.unwrap().is_empty());
-    std::fs::write(
-        &file,
-        json!({ "items": [ { "key": "x" }, { "key": "ok", "kind": "text", "title": "t", "text": "x", "updatedAt": NOW } ] }).to_string(),
-    )
-    .unwrap();
-    let items = list_items(&fx.core, "w1").await.unwrap();
-    assert_eq!(items.len(), 1);
-    assert_eq!(items[0].key, "ok");
-    let r = fx
-        .run(&[
-            "monitor",
-            "set",
-            "n",
-            "--json",
-            r#"{"kind":"text","title":"t","text":"x"}"#,
-        ])
-        .await;
-    assert_eq!(r.exit_code, 0);
-    let keys: Vec<_> = list_items(&fx.core, "w1")
-        .await
-        .unwrap()
-        .into_iter()
-        .map(|i| i.key)
-        .collect();
-    assert_eq!(keys, ["ok", "n"]);
+    let text = r#"{"kind":"text","title":"t","text":"x"}"#;
+    fx.run(&["monitor", "set", "a", "--json", text]).await;
+    assert_eq!(list_items(&fx.core, "w1").await.unwrap().len(), 1);
+    let (next, _viewers) = core_with_viewers(fx._tmp.path());
+    assert_eq!(list_items(&next, "w1").await.unwrap(), vec![]);
 }
 
 // 잡는 결함: 등록되지 않은 워크스페이스(폴더 없음)에 `set`이 폴더와 파일을 만들어 놓는다.
@@ -716,21 +686,13 @@ async fn apply_watch_keeps_value_on_failure_and_skips_replaced_items() {
         cmd: COUNTER.into(),
         every: 5,
     };
-    assert!(
-        apply_watch(&fx.core, "w1", "c", &w, Err("끊김".into()))
-            .await
-            .unwrap()
-    );
+    assert!(apply_watch(&fx.core, "w1", "c", &w, Err("끊김".into())));
     let item = &list_items(&fx.core, "w1").await.unwrap()[0];
     assert_eq!(item.error.as_deref(), Some("끊김"));
     assert!(matches!(item.body, MonitorBody::Text { ref text } if text == "1"));
 
     let fresh = parse("c", json!({ "kind": "text", "title": "t", "text": "2" })).unwrap();
-    assert!(
-        apply_watch(&fx.core, "w1", "c", &w, Ok(fresh))
-            .await
-            .unwrap()
-    );
+    assert!(apply_watch(&fx.core, "w1", "c", &w, Ok(fresh)));
     let item = &list_items(&fx.core, "w1").await.unwrap()[0];
     assert_eq!(
         (item.error.as_deref(), item.watch.as_ref()),
@@ -742,16 +704,8 @@ async fn apply_watch_keeps_value_on_failure_and_skips_replaced_items() {
         every: 5,
     };
     let late = parse("c", json!({ "kind": "text", "title": "t", "text": "late" })).unwrap();
-    assert!(
-        !apply_watch(&fx.core, "w1", "c", &other, Ok(late))
-            .await
-            .unwrap()
-    );
-    assert!(
-        !apply_watch(&fx.core, "w1", "gone", &w, Err("x".into()))
-            .await
-            .unwrap()
-    );
+    assert!(!apply_watch(&fx.core, "w1", "c", &other, Ok(late)));
+    assert!(!apply_watch(&fx.core, "w1", "gone", &w, Err("x".into())));
     let item = &list_items(&fx.core, "w1").await.unwrap()[0];
     assert!(matches!(item.body, MonitorBody::Text { ref text } if text == "2"));
 }

@@ -299,9 +299,6 @@ impl Paths {
         self.workspace_dir(workspace_id)
             .join(".transcriptCursors.json")
     }
-    pub fn monitors_json(&self, workspace_id: &str) -> PathBuf {
-        self.workspace_dir(workspace_id).join("monitors.json")
-    }
     pub fn compaction_json(&self, workspace_id: &str) -> PathBuf {
         self.workspace_dir(workspace_id).join("compaction.json")
     }

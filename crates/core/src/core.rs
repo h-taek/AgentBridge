@@ -491,6 +491,7 @@ pub(crate) struct CoreInner {
     notices: Mutex<Notices>,
     settings: Mutex<settings::Loaded>,
     graph: Arc<crate::graph::jobs::Jobs>,
+    monitors: crate::monitor::Items,
     /// 워크스페이스마다 성공한 최초 초기화 처리기 번호.
     registered_workspaces: Mutex<HashMap<String, HashSet<usize>>>,
     stopped_tx: watch::Sender<bool>,
@@ -566,6 +567,7 @@ impl Core {
             notices: Mutex::default(),
             settings: Mutex::new(loaded),
             graph: Arc::default(),
+            monitors: Default::default(),
             registered_workspaces: Mutex::default(),
             stopped_tx: watch::channel(false).0,
             lock: Mutex::new(None),
@@ -625,6 +627,10 @@ impl Core {
 
     pub(crate) fn graph(&self) -> &Arc<crate::graph::jobs::Jobs> {
         &self.0.graph
+    }
+
+    pub(crate) fn monitors(&self) -> &crate::monitor::Items {
+        &self.0.monitors
     }
 
     // ─── 다른 모듈의 구현 ───

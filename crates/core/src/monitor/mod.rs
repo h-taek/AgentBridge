@@ -1,18 +1,18 @@
 //! 모니터 항목 보관과 변경 이벤트, `monitor …` 명령·`monitor.list`(spec/03 3.10절, spec/02 6.9절).
 //!
-//! 항목은 워크스페이스 폴더의 `monitors.json`(`{ "items": [...] }`)에 넣은 순서대로 둔다. 같은 키를 다시 넣으면 그 자리를
-//! 덮는다(순서는 그대로, `updatedAt`만 바뀐다). 쓰기는 워크스페이스 줄 안에서 하고 `monitor.changed`를 그 워크스페이스를 연
-//! 화면에 보낸다.
+//! 항목은 메모리에만 넣은 순서대로 둔다. core가 내려가면 갱신 명령까지 함께 사라진다. 같은 키를 다시 넣으면 그 자리를 덮는다(순서는
+//! 그대로, `updatedAt`만 바뀐다). 바뀌면 `monitor.changed`를 그 워크스페이스를 연 화면에 보낸다.
 
-use std::path::Path;
+use std::collections::HashMap;
+use std::sync::Mutex;
 
-use serde_json::{Map, Value, json};
+use serde_json::{Map, Value};
 
 use crate::cli::args::{fail, reject};
 use crate::cli::screens::desktop_only;
 use crate::core::Core;
 use crate::error::CoreError;
-use crate::fsutil::{atomic_write, now_iso};
+use crate::fsutil::now_iso;
 use crate::protocol::{
     CliRunResult, Empty, Event, LabelValue, MonitorBody, MonitorItem, MonitorListResult,
     MonitorSeries, MonitorWatch, WorkspaceRef, methods,
@@ -234,30 +234,24 @@ pub fn kind_of(item: &MonitorItem) -> &'static str {
     }
 }
 
-/// `monitors.json`을 읽는다. 없거나 깨졌으면 빈 목록이고, 모양이 틀린 항목은 건너뛴다.
-pub fn load(file: &Path) -> Vec<MonitorItem> {
-    let Ok(bytes) = std::fs::read(file) else {
-        return vec![];
-    };
-    let Ok(root) = serde_json::from_slice::<Value>(&bytes) else {
-        return vec![];
-    };
-    root.get("items")
-        .and_then(Value::as_array)
-        .map(|a| {
-            a.iter()
-                .filter_map(|v| serde_json::from_value::<MonitorItem>(v.clone()).ok())
-                .collect()
-        })
-        .unwrap_or_default()
-}
+/// 워크스페이스마다의 항목(넣은 순서). core가 쥔다.
+#[derive(Default)]
+pub struct Items(Mutex<HashMap<String, Vec<MonitorItem>>>);
 
-fn store(file: &Path, items: &[MonitorItem]) -> Result<(), CoreError> {
-    let mut text = serde_json::to_string_pretty(&json!({ "items": items }))
-        .map_err(|e| CoreError::failed(format!("monitors.json을 만들지 못했다: {e}")))?;
-    text.push('\n');
-    atomic_write(file, text.as_bytes())
-        .map_err(|e| CoreError::failed(format!("monitors.json을 쓰지 못했다: {e}")))
+impl Items {
+    fn with<T>(&self, ws: &str, f: impl FnOnce(&mut Vec<MonitorItem>) -> T) -> T {
+        f(self
+            .0
+            .lock()
+            .expect("monitors")
+            .entry(ws.to_owned())
+            .or_default())
+    }
+
+    /// 지운 워크스페이스의 항목을 버린다.
+    pub(crate) fn forget(&self, ws: &str) {
+        self.0.lock().expect("monitors").remove(ws);
+    }
 }
 
 pub(crate) fn require_workspace(core: &Core, ws: &str) -> Result<(), CoreError> {
@@ -283,75 +277,57 @@ fn changed(core: &Core, ws: &str) {
 /// 항목을 넣거나 같은 키를 덮는다(자리 유지).
 pub async fn set_item(core: &Core, ws: &str, item: MonitorItem) -> Result<(), CoreError> {
     require_workspace(core, ws)?;
-    let file = core.paths().monitors_json(ws);
-    core.queues()
-        .workspace(ws)
-        .run(|| async {
-            let mut items = load(&file);
-            match items.iter_mut().find(|i| i.key == item.key) {
-                Some(slot) => *slot = item,
-                None => items.push(item),
-            }
-            store(&file, &items)?;
-            changed(core, ws);
-            Ok(())
-        })
-        .await?
+    core.monitors().with(ws, |items| {
+        match items.iter_mut().find(|i| i.key == item.key) {
+            Some(slot) => *slot = item,
+            None => items.push(item),
+        }
+    });
+    changed(core, ws);
+    Ok(())
 }
 
 /// 항목을 뺀다. 있었으면 참.
 pub async fn remove_item(core: &Core, ws: &str, key: &str) -> Result<bool, CoreError> {
     require_workspace(core, ws)?;
-    let file = core.paths().monitors_json(ws);
-    core.queues()
-        .workspace(ws)
-        .run(|| async {
-            let mut items = load(&file);
-            let before = items.len();
-            items.retain(|i| i.key != key);
-            if items.len() == before {
-                return Ok(false);
-            }
-            store(&file, &items)?;
-            changed(core, ws);
-            Ok(true)
-        })
-        .await?
+    let removed = core.monitors().with(ws, |items| {
+        let before = items.len();
+        items.retain(|i| i.key != key);
+        items.len() != before
+    });
+    if removed {
+        changed(core, ws);
+    }
+    Ok(removed)
 }
 
 /// 갱신 명령 한 번의 결과를 넣는다. 항목이 빠졌거나 갱신 명령이 바뀌었으면 넣지 않고 거짓(그 갱신을 멈춘다).
 /// 성공이면 항목을 새 값으로 덮고(자리 · 갱신 명령 유지, 실패 문구는 지운다), 실패면 값을 두고 실패 문구만 적는다.
-pub async fn apply_watch(
+pub fn apply_watch(
     core: &Core,
     ws: &str,
     key: &str,
     watch: &MonitorWatch,
     result: Result<MonitorItem, String>,
-) -> Result<bool, CoreError> {
-    let file = core.paths().monitors_json(ws);
-    core.queues()
-        .workspace(ws)
-        .run(|| async {
-            let mut items = load(&file);
-            let Some(slot) = items
-                .iter_mut()
-                .find(|i| i.key == key && i.watch.as_ref() == Some(watch))
-            else {
-                return Ok(false);
-            };
-            match result {
-                Ok(mut item) => {
-                    item.watch = Some(watch.clone());
-                    *slot = item;
-                }
-                Err(message) if slot.error.as_deref() == Some(message.as_str()) => return Ok(true),
-                Err(message) => slot.error = Some(message),
+) -> bool {
+    let applied = core.monitors().with(ws, |items| {
+        let slot = items
+            .iter_mut()
+            .find(|i| i.key == key && i.watch.as_ref() == Some(watch))?;
+        match result {
+            Ok(mut item) => {
+                item.watch = Some(watch.clone());
+                *slot = item;
             }
-            store(&file, &items)?;
-            changed(core, ws);
-            Ok(true)
-        })
-        .await?
+            Err(message) if slot.error.as_deref() == Some(message.as_str()) => return Some(false),
+            Err(message) => slot.error = Some(message),
+        }
+        Some(true)
+    });
+    if applied == Some(true) {
+        changed(core, ws);
+    }
+    applied.is_some()
 }
 
 /// 넣은 순서의 항목 전부. 항목이 없는(또는 아직 등록 전인) 워크스페이스는 빈 목록이다.
@@ -359,11 +335,7 @@ pub async fn list_items(core: &Core, ws: &str) -> Result<Vec<MonitorItem>, CoreE
     if !is_safe_segment(ws) {
         return Err(CoreError::invalid("워크스페이스 ID가 잘못됐다"));
     }
-    let file = core.paths().monitors_json(ws);
-    core.queues()
-        .workspace(ws)
-        .run(|| async { load(&file) })
-        .await
+    Ok(core.monitors().with(ws, |items| items.clone()))
 }
 
 /// 판정 문구의 기능 이름(spec/02 4.1절).

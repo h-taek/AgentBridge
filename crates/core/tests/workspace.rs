@@ -12,6 +12,7 @@ use ergane_core::error::ErrorKind;
 use ergane_core::git_remote;
 use ergane_core::guard_dirs::find_blocked_global_cli_config_dir;
 use ergane_core::harness::Harness;
+use ergane_core::monitor;
 use ergane_core::paths::{HomeEnv, Paths};
 use ergane_core::types::{FolderMark, SessionKind};
 use ergane_core::workspace_id::{canonical_workspace_path, workspace_id, workspace_path_digest};
@@ -1082,6 +1083,9 @@ async fn workspace_list_and_delete_cover_every_stored_workspace() {
         3
     );
 
+    let item = r#"{"kind":"text","title":"t","text":"x"}"#;
+    let item = monitor::parse_item("k", item, "2026-01-02T03:04:05.000Z").unwrap();
+    monitor::set_item(&t.core, &id, item).await.unwrap();
     set(&mut b, &[]).await.unwrap();
     a.request("workspace.delete", req.clone()).await.unwrap();
     assert!(
@@ -1096,6 +1100,10 @@ async fn workspace_list_and_delete_cover_every_stored_workspace() {
     assert_eq!(inits.load(Ordering::SeqCst), 1);
     let again = set(&mut a, &[&f]).await.unwrap();
     assert_eq!(again["workspaces"][0]["workspaceId"], id.as_str());
+    assert!(
+        monitor::list_items(&t.core, &id).await.unwrap().is_empty(),
+        "지운 프로젝트의 모니터 항목이 되살아나지 않는다"
+    );
     assert!(
         workspace_store::list_sessions(t.core.paths(), &id)
             .unwrap()

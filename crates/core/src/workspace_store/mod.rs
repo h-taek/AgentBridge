@@ -754,6 +754,7 @@ pub async fn delete_workspace(
         .await??;
     // 같은 폴더를 다시 열면 새 워크스페이스처럼 최초 초기화를 다시 돌린다.
     core.forget_workspace_registration(ws);
+    core.monitors().forget(ws);
     Ok(())
 }
 
