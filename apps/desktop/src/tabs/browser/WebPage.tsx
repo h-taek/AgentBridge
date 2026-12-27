@@ -274,10 +274,10 @@ export function WebPage(props: {
       }
     });
     // 보이는 동안 탭 자리의 사각형을 따라가고(분할·패널 폭 변화) 그 자리를 구멍으로 알린다.
+    // 숨은 동안에는 루프를 멈춘다. 하는 일 없이 돌기만 해도 화면에 터미널이 있으면 창을 프레임마다 다시 합성한다(research 13 20절).
     let raf = 0;
     const tick = () => {
       raf = requestAnimationFrame(tick);
-      if (!shown()) return;
       const b = measure();
       if (!lastBounds || b.x !== lastBounds.x || b.y !== lastBounds.y || b.width !== lastBounds.width || b.height !== lastBounds.height) {
         lastBounds = b;
@@ -286,7 +286,11 @@ export function WebPage(props: {
       }
       setHole(id, { ...b, ...corners });
     };
-    raf = requestAnimationFrame(tick);
+    createEffect(() => {
+      if (!shown()) return;
+      raf = requestAnimationFrame(tick);
+      onCleanup(() => cancelAnimationFrame(raf));
+    });
     // 상태 읽기: 보이는 동안 1초마다, 불러오는 동안은 0.1초마다.
     // eslint-disable-next-line solid/reactivity -- 타이머 처리기라 신호는 그 순간 값을 읽는다(추적할 일이 아니다).
     schedulePoll = () => {
@@ -307,7 +311,6 @@ export function WebPage(props: {
     document.addEventListener('keydown', onKey);
     onCleanup(() => {
       off();
-      cancelAnimationFrame(raf);
       clearTimeout(poll);
       schedulePoll = () => undefined;
       document.removeEventListener('keydown', onKey);
