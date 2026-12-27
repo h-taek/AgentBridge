@@ -186,17 +186,17 @@ pub async fn plan(
     );
     env.insert("ERGANE_CLI".into(), cli.to_string_lossy().into_owned());
 
+    let user = crate::launch_args::filter_for_session(core, harness);
     let mut req = req.clone();
     let mut hermes_home = None;
     if harness == Harness::Hermes {
-        let chat = hermes::prepare(core, &program, &outer_env, &env, &req).await?;
+        let chat = hermes::prepare(core, &program, &outer_env, &env, &user, &req).await?;
         req.model_session_id = Some(chat.id);
         hermes_home = Some(chat.home);
     } else {
         crate::install::prepare_for_session(core, harness, Some(&req.cwd)).await;
     }
     let req = &req;
-    let user = crate::launch_args::filter_for_session(core, harness);
     let instructions = instruction_args(core, harness, req, &ws_dir, &cli).await;
 
     let built = build_args(
@@ -472,6 +472,9 @@ pub fn build_args(home: &HomeEnv, harness: Harness, i: &ArgsInput<'_>) -> BuiltA
         }
         Harness::Hermes => {
             a.push("chat".into());
+            if !hermes::classic(i.user) {
+                a.push("--tui".into());
+            }
             a.extend(i.user.iter().cloned());
             if let Some(id) = &req.model_session_id {
                 a.extend(["--resume".into(), id.clone()]);

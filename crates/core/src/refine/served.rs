@@ -185,6 +185,7 @@ async fn create(
             let env = BTreeMap::from([("ERGANE_WS_SESSION".to_owned(), name.to_owned())]);
             let chat = NewChat {
                 request_id: name,
+                source: "cli",
                 cwd,
                 env: &env,
                 title: Some(name),

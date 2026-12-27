@@ -46,6 +46,8 @@ const BUSY_WAIT: Duration = Duration::from_secs(3);
 pub struct NewChat<'a> {
     /// 같은 값으로 다시 부르면 같은 대화가 온다.
     pub request_id: &'a str,
+    /// 이 대화를 열 화면(`tui` · `cli`). 만든 뒤에는 바꿀 수 없다.
+    pub source: &'a str,
     pub cwd: &'a Path,
     /// 이 대화의 셸 도구에 고정되는 환경 변수.
     pub env: &'a BTreeMap<String, String>,
@@ -274,7 +276,7 @@ impl Gateway {
     pub async fn create(&mut self, chat: &NewChat<'_>) -> Result<String, CoreError> {
         let mut params = json!({
             "request_id": chat.request_id,
-            "source": "cli",
+            "source": chat.source,
             "cwd": chat.cwd,
             "client_env": chat.env,
         });

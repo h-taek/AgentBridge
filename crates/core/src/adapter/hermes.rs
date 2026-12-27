@@ -23,6 +23,11 @@ pub(crate) fn model_ref(model: Option<&str>) -> Option<(&str, &str)> {
     model?.split_once('/')
 }
 
+/// 사용자 인자가 클래식 화면을 골랐는가. 아니면 TUI로 띄운다.
+pub(super) fn classic(user: &[String]) -> bool {
+    user.iter().any(|arg| arg == "--cli")
+}
+
 /// 떠 있으면 붙고, 없으면 켠다. 켰으면 gateway가 꺼져 있는 동안 읽지 못한 턴을 따라잡는다.
 async fn open(
     core: &Core,
@@ -113,6 +118,7 @@ pub(super) async fn prepare(
     program: &Path,
     shell: &ShellEnv,
     env: &ShellEnv,
+    user: &[String],
     req: &LaunchReq,
 ) -> Result<Chat, CoreError> {
     let shell = env_probe::headless_env(shell.clone());
@@ -121,7 +127,7 @@ pub(super) async fn prepare(
         None => hermes_gateway::home(program, &shell).await?,
     };
     let mut gateway = ready(core, &home, program, &shell).await?;
-    let id = conversation(&mut gateway, env, req).await?;
+    let id = conversation(&mut gateway, env, user, req).await?;
     Ok(Chat { id, home })
 }
 
@@ -129,6 +135,7 @@ pub(super) async fn prepare(
 async fn conversation(
     gateway: &mut Gateway,
     env: &ShellEnv,
+    user: &[String],
     req: &LaunchReq,
 ) -> Result<String, CoreError> {
     // 도중에 끊겨 다시 불러도 같은 대화가 오도록 세션 id로 정한다.
@@ -164,6 +171,7 @@ async fn conversation(
     gateway
         .create(&NewChat {
             request_id: &request_id,
+            source: if classic(user) { "cli" } else { "tui" },
             cwd: &req.cwd,
             env: &bound,
             title: None,
@@ -199,7 +207,35 @@ mod tests {
             resume: true,
             ..Default::default()
         };
-        let id = conversation(&mut gateway, &ShellEnv::default(), &req).await;
+        let id = conversation(&mut gateway, &ShellEnv::default(), &[], &req).await;
         assert_eq!(id.unwrap(), "new");
+    }
+
+    // 잡는 결함: TUI로 여는 대화를 `cli`로 만들어 생각이 화면에 오지 않는다. `--cli`를 넣어도 TUI로 뜬다.
+    // 기대값 출처: spec/02 2.3절.
+    #[tokio::test]
+    async fn the_conversation_is_made_for_the_screen_that_opens_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let answer = |_: &serde_json::Value| json!({ "result": { "stored_session_id": "new" } });
+        let calls = serve(&dir.path().join("gateway.sock"), &[dir.path()], answer).await;
+        let mut gateway = hermes_gateway::connected(dir.path()).await.unwrap();
+        let req = LaunchReq::default();
+        for (user, source, tui) in [(vec![], "tui", true), (vec!["--cli".into()], "cli", false)] {
+            conversation(&mut gateway, &ShellEnv::default(), &user, &req)
+                .await
+                .unwrap();
+            let made = calls.lock().unwrap().last().unwrap()["params"].clone();
+            assert_eq!(made["source"], source);
+            let input = super::super::ArgsInput {
+                req: &req,
+                user: &user,
+                instructions: &[],
+                ws_dir: dir.path(),
+                storage_root: dir.path(),
+            };
+            let home = crate::paths::HomeEnv::isolated(dir.path());
+            let args = super::super::build_args(&home, Harness::Hermes, &input).args;
+            assert_eq!(args.contains(&"--tui".to_owned()), tui, "{args:?}");
+        }
     }
 }
