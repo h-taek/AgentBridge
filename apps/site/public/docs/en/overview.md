@@ -1,6 +1,6 @@
 # Overview
 
-Ergane is a macOS app that runs Claude Code, Codex, Antigravity, and OpenCode in one place and gives them shared context and memory.
+Ergane is a macOS app that runs Claude Code, Codex, Antigravity, OpenCode, and Hermes in one place and gives them shared context and memory.
 
 ## What you can do
 
@@ -30,7 +30,7 @@ Both use the same sessions, context, and memory. You can open the same session i
 
 | Term | Meaning |
 |---|---|
-| Harness | A CLI that runs a model: Claude Code, Codex, Antigravity, or OpenCode |
+| Harness | A CLI that runs a model: Claude Code, Codex, Antigravity, OpenCode, or Hermes |
 | Session | One conversation with a harness. Each opens in its own tab |
 | Main session | A session you opened yourself |
 | Subagent | A helper session started by the agent in a main session |

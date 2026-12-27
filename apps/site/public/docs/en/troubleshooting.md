@@ -7,7 +7,7 @@ Common problems and how to fix them.
 Ergane could not find the CLI in your login shell. Check in a terminal:
 
 ```
-which claude codex agy opencode
+which claude codex agy opencode hermes
 ```
 
 If no path appears, install the CLI or check `PATH` in your shell profile. **Settings > Agents** shows the path Ergane found. OpenCode must be version 2 or later.
@@ -25,7 +25,7 @@ Check that Summary harness is not **Off** in **Settings > Context**. Harnesses w
 
 ## Usage does not appear
 
-Usage is hidden for CLIs you are not signed in to. If your sign-in expired, run that CLI once. Usage is not available for OpenCode.
+Usage is hidden for CLIs you are not signed in to. If your sign-in expired, run that CLI once. Usage is not available for OpenCode or Hermes.
 
 ## An agent cannot use a browser tab
 

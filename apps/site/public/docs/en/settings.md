@@ -29,7 +29,7 @@ Set a tier for each model. [Orchestration](https://ergane.work/docs/en/orchestra
 | Setting | Key | Default |
 |---|---|---|
 | Summary harness | `refine.policy` | `active` |
-| Priority | `refine.priorityOrder` | `agy`, `codex`, `claude`, `opencode` |
+| Priority | `refine.priorityOrder` | `agy`, `codex`, `claude`, `opencode`, `hermes` |
 | Fixed harness | `refine.fixedCli` | `agy` |
 | Summary model | `refine.model` | `light` |
 | Snapshots to keep | `memory.maxArchiveSnapshots` | `15` (5 to 100) |
@@ -41,7 +41,7 @@ Turn the [code graph](https://ergane.work/docs/en/graph.md) on or off. The setti
 
 ## Usage
 
-View the plan, remaining usage, and time until reset for each harness. Usage also appears at the bottom of the left panel and refreshes every 5 minutes. Usage is not shown for OpenCode.
+View the plan, remaining usage, and time until reset for each harness. Usage also appears at the bottom of the left panel and refreshes every 5 minutes. Usage is not shown for OpenCode or Hermes.
 
 ## Appearance
 
@@ -65,7 +65,7 @@ Agent and context settings are stored in `~/ergane/settings.json` and shared wit
 ```json
 {
   "refine.policy": "priority",
-  "refine.priorityOrder": ["agy", "codex", "claude", "opencode"],
+  "refine.priorityOrder": ["agy", "codex", "claude", "opencode", "hermes"],
   "memory.maxArchiveSnapshots": 30
 }
 ```

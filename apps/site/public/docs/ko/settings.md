@@ -29,7 +29,7 @@
 | 설정 | 키 | 기본값 |
 |---|---|---|
 | 요약 하니스 | `refine.policy` | `active` |
-| 우선순위 | `refine.priorityOrder` | `agy`, `codex`, `claude`, `opencode` |
+| 우선순위 | `refine.priorityOrder` | `agy`, `codex`, `claude`, `opencode`, `hermes` |
 | 고정 하니스 | `refine.fixedCli` | `agy` |
 | 요약 모델 | `refine.model` | `light` |
 | 보관할 스냅샷 수 | `memory.maxArchiveSnapshots` | `15` (5~100) |
@@ -41,7 +41,7 @@
 
 ## 사용량
 
-하니스별 요금제, 남은 사용량, 초기화까지 남은 시간. 왼쪽 패널 아래에서도 확인 가능(5분마다 갱신). OpenCode는 표시하지 않음
+하니스별 요금제, 남은 사용량, 초기화까지 남은 시간. 왼쪽 패널 아래에서도 확인 가능(5분마다 갱신). OpenCode와 Hermes는 표시하지 않음
 
 ## 모양
 
@@ -65,7 +65,7 @@
 ```json
 {
   "refine.policy": "priority",
-  "refine.priorityOrder": ["agy", "codex", "claude", "opencode"],
+  "refine.priorityOrder": ["agy", "codex", "claude", "opencode", "hermes"],
   "memory.maxArchiveSnapshots": 30
 }
 ```

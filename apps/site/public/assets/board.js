@@ -485,6 +485,51 @@
     hat(ctx, hh, ox + 7, oy);
     bubble(ctx, state, f, p);
   }
+  var BIRD = { gold: "#ffcf33", low: "#c8961e", high: "#fff0a8", wing: "#ffffff", wingLow: "#cfd6e6", eye: "#2a2118" };
+  var BIRD_LIGHT = { ...BIRD, gold: "#f0b41c", low: "#b98710", wing: "#dfe5f2", wingLow: "#a9b4cc" };
+  var BIRD_CLOSED = { gold: "#9a9a9a", low: "#707070", high: "#b4b4b4", wing: "#a8a8a8", wingLow: "#828282", eye: "#2a2a2a" };
+  var BIRD_BODY = [
+    "...gggggg...",
+    ".gghhgggggg.",
+    ".ghhggggggg.",
+    "gggggggggggg",
+    "gggggggggggg",
+    "gggggggggggg",
+    "gggggggggggg",
+    "gggggggggggd",
+    ".gggggggggd.",
+    ".ddggggggdd.",
+    "...dddddd..."
+  ];
+  var WING_UP = ["WW....", "WWWW..", "VWWWWW", ".VWWWW", "..VWWW", "....VW"];
+  var WING_MID = ["......", "WWWWWW", "VWWWWW", ".VVWWW", "...VVW"];
+  var WING_DOWN = ["......", "...WWW", "..WWWW", ".WWWWV", ".WWWV.", ".WWV..", ".WV..."];
+  var BIRD_BOB = [0, 0, -1, -1, -2, -2, -1, -1];
+  function drawBird(ctx, state, f, p, c, hh) {
+    const resting = state === "idle";
+    const run = state === "running";
+    const ox = 7;
+    const lift = run ? BIRD_BOB[f % 8] : state === "failed" ? 2 : BIRD_BOB[Math.floor(f / 2) % 8];
+    const oy = resting ? H - 13 : H - 19 + lift;
+    const wing = resting || state === "failed" ? WING_DOWN : run ? [WING_UP, WING_MID, WING_DOWN, WING_MID][f % 4] : [WING_UP, WING_MID, WING_MID, WING_UP][Math.floor(f / 4) % 4];
+    const wy = oy + (wing === WING_UP ? 0 : 2);
+    const feathers = { W: c.wing, V: c.wingLow };
+    grid(ctx, wing, feathers, ox - 5, wy);
+    grid(ctx, wing.map((r) => [...r].reverse().join("")), feathers, ox + 11, wy);
+    grid(ctx, BIRD_BODY, { g: c.gold, d: c.low, h: c.high }, ox, oy);
+    if (resting) {
+      px(ctx, ox + 2, oy + 6, 2, 1, c.eye);
+      px(ctx, ox + 8, oy + 6, 2, 1, c.eye);
+    } else {
+      const look = state === "done" ? f % 24 < 12 ? -1 : 1 : state === "quiet" ? f % 32 < 16 ? 0 : -1 : 0;
+      px(ctx, ox + 3 + look, oy + 5, 1, 2, c.eye);
+      px(ctx, ox + 8 + look, oy + 5, 1, 2, c.eye);
+      px(ctx, ox + 3, oy + 11, 2, 2, c.low);
+      px(ctx, ox + 7, oy + 11, 2, 2, c.low);
+    }
+    hat(ctx, hh, ox + 6, oy);
+    bubble(ctx, state, f, p);
+  }
   function drawSprite(ctx, harness, state, frame, p, hh, light = false) {
     ctx.clearRect(0, 0, W, H);
     const closed = state === "closed";
@@ -495,6 +540,7 @@
     if (harness === "claude") drawClaude(ctx, st, f, pal, col, hh);
     else if (harness === "codex") drawCodex(ctx, st, f, pal, col, hh);
     else if (harness === "opencode") drawEye(ctx, st, f, pal, light ? closed ? EYE_LIGHT_CLOSED : EYE_LIGHT : closed ? EYE_CLOSED : EYE, hh);
+    else if (harness === "hermes") drawBird(ctx, st, f, pal, closed ? BIRD_CLOSED : light ? BIRD_LIGHT : BIRD, hh);
     else drawJelly(ctx, st === "waiting" ? "running" : st, f, pal, col, hh);
   }
 

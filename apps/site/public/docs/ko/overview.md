@@ -1,6 +1,6 @@
 # 개요
 
-Claude Code, Codex, Antigravity, OpenCode를 한곳에서 실행하고 컨텍스트와 메모리를 공유하는 macOS 앱
+Claude Code, Codex, Antigravity, OpenCode, Hermes를 한곳에서 실행하고 컨텍스트와 메모리를 공유하는 macOS 앱
 
 ## 주요 기능
 
@@ -30,7 +30,7 @@ Claude Code, Codex, Antigravity, OpenCode를 한곳에서 실행하고 컨텍스
 
 | 용어 | 뜻 |
 |---|---|
-| 하니스 | Claude Code, Codex, Antigravity, OpenCode처럼 모델을 실행하는 CLI |
+| 하니스 | Claude Code, Codex, Antigravity, OpenCode, Hermes처럼 모델을 실행하는 CLI |
 | 세션 | 하니스와의 대화 단위. 세션마다 탭 하나 |
 | 메인 세션 | 사용자가 직접 연 세션 |
 | 서브에이전트 | 메인 세션의 에이전트가 실행한 보조 세션 |

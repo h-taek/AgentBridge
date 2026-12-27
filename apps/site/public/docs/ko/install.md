@@ -13,6 +13,7 @@
 | Codex | `codex` | 처음 실행할 때 로그인 |
 | Antigravity | `agy` | `agy /auth` |
 | OpenCode 2 이상 | `opencode` | OpenCode에서 모델 제공사나 로컬 모델 연결 |
+| Hermes | `hermes` | `hermes model`로 모델 제공사나 로컬 모델 연결 |
 
 > note: CLI는 Ergane에 포함되지 않습니다. 먼저 설치한 뒤 터미널에서 실행해 로그인하세요.
 

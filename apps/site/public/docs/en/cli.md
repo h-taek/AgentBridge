@@ -37,7 +37,7 @@ Main options for `agent start`:
 | Option | Description |
 |---|---|
 | `--title`, `--prompt` | Title and instructions. Required |
-| `--harness` | `claude` (default), `codex`, `agy`, or `opencode`. Separate several with commas |
+| `--harness` | `claude` (default), `codex`, `agy`, `opencode`, or `hermes`. Separate several with commas |
 | `--model`, `--effort` | Model and reasoning effort |
 | `--isolate` | Run in an isolated worktree |
 

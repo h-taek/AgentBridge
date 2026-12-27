@@ -41,6 +41,7 @@
 | Codex | `~/.codex`, `~/.agents/skills` |
 | Antigravity | `~/.gemini/config` |
 | OpenCode | `~/.config/opencode/plugins`, `~/.config/opencode/skills` |
+| Hermes | `~/.hermes/plugins/ergane`, `~/.hermes/skills`, `~/.hermes/config.yaml` |
 
 ## 완전 제거
 

@@ -7,7 +7,7 @@ const STILL = matchMedia('(prefers-reduced-motion: reduce)').matches;
 const phone = () => innerWidth > 0 && innerWidth < 700;
 let SMALL = phone();
 const LOGO = 'assets/logos/';
-const COLOR = { claude: '#d97757', codex: '#5d8af9', agy: '#8e6cef', opencode: '#ffffff' };
+const COLOR = { claude: '#d97757', codex: '#5d8af9', agy: '#8e6cef', opencode: '#ffffff', hermes: '#ffcf33' };
 
 const icon = (n, z = 16) => `<svg class="i" width="${z}" height="${z}" viewBox="0 0 24 24">${n === 'panel-r' ? '<rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="M15 4v16"/>' : ICONS[n] ?? ''}</svg>`;
 const chev = (d = 'down', z = 18) => `<svg class="i chev" width="${z}" height="${z}" viewBox="0 0 24 24"><path d="${{ down: 'M7 10l5 5 5-5', right: 'M10 7l5 5-5 5', left: 'M14 7l-5 5 5 5' }[d]}"/></svg>`;
@@ -47,7 +47,7 @@ const right = (name, branch, rows, n = 2) => SMALL ? '' : `<aside class="right">
 const app = (sideHtml, tabs, inner, rightHtml = '', home = false) => `<div class="shell">${sideHtml}<div class="main">${tbar(tabs, home, !rightHtml)}<div class="center"><div class="layer" id="layer">${inner}</div></div></div>${rightHtml}</div>`;
 
 // 하니스 CLI의 터미널 모습
-// 모습은 실제 세션의 터미널 기록(replay.log)을 재생해 잰 것이다: Claude Code 2.1.355 · Codex 0.180.0 · Antigravity CLI 1.6.1 · OpenCode 2.5.1.
+// 모습은 실제 세션의 터미널 기록(replay.log)을 재생해 잰 것이다: Claude Code 2.1.355 · Codex 0.180.0 · Antigravity CLI 1.6.1 · OpenCode 2.5.1 · Hermes Agent 0.22.4(머리는 `display.compact`를 켠 작은 것).
 // 로고는 글자(▛▀)로 쓰면 줄 사이가 벌어지므로 같은 칸을 사각형으로 그린다.
 const pix = (w, h, cols, rows, cells) => `<svg class="lg" style="width:${cols}ch;height:${rows * 16}px" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" shape-rendering="crispEdges">${cells}</svg>`;
 const LG = {
@@ -65,20 +65,23 @@ const HEAD = {
   opencode: () => `<div class="hd">${LG.opencode}</div>`,
   claude: (p) => `<div class="hd lgd">${LG.claude}<div><b>Claude Code</b> <span class="dimm">v2.1.355</span>\n<span class="dimm">Opus 5.6 · Claude Max</span>\n<span class="dimm">~/dev/${p}</span></div></div>`,
   agy: (p) => `<div class="hd lgd">${LG.agy}<div><b class="ab">Antigravity CLI 1.6.1</b>\n<span class="ad">mina@example.com (Google AI Pro)</span>\n<span class="ad">Gemini Carbon (Medium)</span>\n<span class="ad">~/dev/${p}</span></div></div>`,
+  hermes: () => `<div class="hd"><div class="hbx"><span class="ht">☤ NOUS HERMES - AI Agent Framework</span>\n<span class="hv">Hermes Agent v0.22.4 (2026.9.24)</span></div>\n<span class="hw">Welcome to Hermes Agent! Type your message or /help for commands.</span>\n<span class="hv">✦ Tip: /reasoning high increases the model's thinking depth.</span></div>`,
   codex: (p) => `<div class="hd"><span class="cb">&gt;_</span> <b>OpenAI Codex</b> <span class="dimm">(v0.180.0)</span>\n   <span class="dimm">~/dev/${p}</span></div>`,
 };
-const MARK = { claude: '❯', codex: '›', agy: '&gt;', opencode: '' };
-const HINT = { claude: '', codex: 'Ask Codex to do anything', agy: 'Auto mode: edits &amp; safe commands auto-approved (shift+tab to cycle)', opencode: 'Ask anything…' };
+const MARK = { claude: '❯', codex: '›', agy: '&gt;', opencode: '', hermes: '<b class="hp">❯</b>' };
+const HINT = { claude: '', codex: 'Ask Codex to do anything', agy: 'Auto mode: edits &amp; safe commands auto-approved (shift+tab to cycle)', opencode: 'Ask anything…', hermes: '<span class="rest">Ask anything, or type / for commands…</span><span class="esc">type to redirect this turn · Tab queues it for after</span>' };
 const FOOT = {
   claude: (p, n) => `<span class="ctx"><u>◔</u> ${n}%</span><em>⏵⏵ auto mode on</em> (shift+tab to cycle)<span class="esc"> · esc to interrupt</span>`,
   codex: (p) => `<span class="cy">GPT-6.1 Terra high</span> · <span class="cg">~/dev/${p}</span>\n<b>←</b> for agents · <span class="esc"><b>esc</b> to interrupt</span><span class="rest"><b>?</b> for shortcuts</span>`,
   opencode: (p) => `<span class="esc"><b>esc</b> interrupt</span><span class="rest">~/dev/${p}:main</span><span><b>ctrl+p</b> commands</span>`,
+  hermes: (p) => ` ☤ <b>Qwen4 35B</b> · <span class="h0">ctx -- · [░░░░░░░░░░] -- · ~/dev/${p}  <b>/</b> commands · <b>@</b> files · <b>!</b> shell</span><span class="h1">15.1K/131K · <b class="hg">[█░░░░░░░░░] 12%</b> · ◷ 0.4s · ↑ 62 t/s</span>`,
   agy: () => '<span class="esc">esc to cancel</span><span class="rest">? for shortcuts</span><span class="am"><i>auto</i> · Gemini Carbon · medium</span>',
 };
 const term = (id, h, p = 'harbor', hd = true, pre = '') => `<div class="tt" id="${id}" data-h="${h}"><div class="log">${hd ? HEAD[h](p) : ''}${SMALL ? '' : pre}</div><div class="st"></div><div class="inp">${MARK[h]} <span></span><i class="caret"></i><em class="hint">${HINT[h]}</em>${h === 'opencode' ? '<span class="om"><u>Build</u> · <s>Qwen4 35B</s> Ollama · <b>high</b></span>' : ''}</div><div class="ft">${FOOT[h](p, pre ? 24 : 6)}</div></div>`;
 // 도구 한 번의 줄. Claude Code는 도는 동안과 끝난 뒤의 말이 다르고, 고친 파일은 줄 수를 붙인다.
 const did = (h, name, arg, res = '', on = false) => {
   if (h === 'codex') return `• <b>${name === 'Bash' ? 'Ran' : name}</b> ${arg}${res ? `<span class="res">└ ${res}</span>` : ''}`;
+  if (h === 'hermes') return `💻 $ <b>${arg}</b>  0.2s`;
   if (h === 'opencode') return `<span${on ? '' : ' class="dimm"'}>$ ${arg}</span>${res ? `<span class="res">${res}</span>` : ''}`;
   if (h === 'agy') return `<span class="ok">●</span> <b>${name}</b>(${arg})${res ? `<span class="res">⎿ ${res}</span>` : ''}`;
   const d = `<span class="${on ? 'dimm' : 'ok'}">●</span> `, sub = (t) => `<span class="res sub">⎿ ${t}</span>`;
@@ -151,7 +154,7 @@ class Stage {
     // 도는 동안의 상태 줄. 초는 실제로 센다.
     const busy = (id) => {
       const n = q(`${id} .st`), t0 = this.at, c = hn(id); if (still) return; delete n.dataset.off;
-      const draw = () => { const t = Math.floor(Math.max(0, Math.min(this.clock, 1e7) - t0) / 1000) + 1; if (n.dataset.t === `${t}`) return; n.dataset.t = t; n.innerHTML = c === 'opencode' ? 'esc' : c === 'agy' ? `${'⣾⣽⣻⢿⡿⣟⣯⣷'[t % 8]} Working… <span>(${t}s)</span>` : c === 'codex' ? `• <b>Working</b> <span>(${t}s • esc to interrupt)</span>` : `${'·✢✳✶✻✽'[t % 6]} Weaving… <span>(${t}s · ↓ ${(t * 0.21).toFixed(1)}k tokens)</span>`; };
+      const draw = () => { const t = Math.floor(Math.max(0, Math.min(this.clock, 1e7) - t0) / 1000) + 1; if (n.dataset.t === `${t}`) return; n.dataset.t = t; n.innerHTML = c === 'opencode' ? 'esc' : c === 'hermes' ? `<b>${'⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏'[t % 10]}</b> ${n.dataset.verb || 'Working…'} <span>· ${t}s</span>` : c === 'agy' ? `${'⣾⣽⣻⢿⡿⣟⣯⣷'[t % 8]} Working… <span>(${t}s)</span>` : c === 'codex' ? `• <b>Working</b> <span>(${t}s • esc to interrupt)</span>` : `${'·✢✳✶✻✽'[t % 6]} Weaving… <span>(${t}s · ↓ ${(t * 0.21).toFixed(1)}k tokens)</span>`; };
       delete n.dataset.t; this.busy.push({ n, draw }); draw(); roll(q(id));
     };
     const idle = (id) => { const n = q(`${id} .st`); if (n) { n.dataset.off = 1; n.textContent = ''; roll(q(id)); } };
@@ -162,8 +165,12 @@ class Stage {
       click: async (sel) => { await move(sel); const p = q('.ptr'); p.classList.add('press'); if (p.classList.contains('agent')) { p.querySelector('.rip')?.remove(); p.insertAdjacentHTML('afterbegin', '<i class="rip"></i>'); } await wait(140); p.classList.remove('press'); await wait(160); },
       hide: () => { q('.ptr').style.opacity = 0; },
       ask: async (id, text) => { await type(`${id} .inp span`, text); await wait(350); q(`${id} .inp span`).textContent = ''; line(id, `${MARK[hn(id)]} ${text}`, 'you'); busy(id); await wait(500); },
-      tool: async (id, name, arg, res, ms = 700) => { const d = line(id, did(hn(id), name, arg, '', true)); await wait(ms); d.innerHTML = did(hn(id), name, arg, res); roll(q(id)); if (res) await wait(450); },
-      say: async (id, text, ms = 1100) => { line(id, `${{ codex: '• ', opencode: '' }[hn(id)] ?? '● '}${text}`); await wait(ms); },
+      tool: async (id, name, arg, res, ms = 700) => {
+        // Hermes는 도는 명령을 진행 줄에만 보이고, 끝나면 대화에 한 줄로 남긴다. 명령의 출력은 보이지 않는다
+        if (hn(id) === 'hermes') { const n = q(`${id} .st`); n.dataset.verb = `💻 ${arg}`; await wait(ms); delete n.dataset.verb; line(id, did('hermes', name, arg)); await wait(450); return; }
+        const d = line(id, did(hn(id), name, arg, '', true)); await wait(ms); d.innerHTML = did(hn(id), name, arg, res); roll(q(id)); if (res) await wait(450);
+      },
+      say: async (id, text, ms = 1100) => { if (hn(id) === 'hermes') line(id, `<b>☤ Hermes</b>${text}`, 'ans'); else line(id, `${{ codex: '• ', opencode: '' }[hn(id)] ?? '● '}${text}`); await wait(ms); },
       state: (id, a, time) => { const r = q(id); if (!r) return; r.querySelector('.dot').outerHTML = dot(r.dataset.h, a); if (time) r.querySelector('.tm').textContent = time; },
     };
   }
@@ -242,11 +249,11 @@ const bigpage = () => page().replace('<span class="go', `<div class="trip"><span
 
 // 보드 장면의 왼쪽 목록. 카드와 같은 세션 · 상태 · 시각을 보인다
 const boardSide = () => {
-  const api = L('booking API', '예매 API'), form = L('group form', '단체 예매 폼'), cache = L('cache layer', '캐시 계층'), gap = L('gap report', '누락 구간 보고서'), intro = L('intro page', '소개 페이지'), nav = L('navigation', '메뉴 구조'), seed = L('sample data', '예시 데이터');
+  const api = L('booking API', '예매 API'), form = L('group form', '단체 예매 폼'), cache = L('cache layer', '캐시 계층'), gap = L('gap report', '누락 구간 보고서'), intro = L('intro page', '소개 페이지'), nav = L('navigation', '메뉴 구조'), seed = L('sample data', '예시 데이터'), links = L('broken links', '깨진 링크');
   return side(wh('harbor') + row('a3', 'agy', 'running', form, T.m(1)) + row('a2', 'codex', 'running', api, T.m(2)) + row('a', 'claude', 'running', T.fare, T.m(3)) + row('a4', 'codex', 'idle', T.pay, T.h(1)) + row('a5', 'agy', 'closed', T.seat, T.h(20))
     + wh('tide-api') + row('b4', 'codex', 'running', cache, T.m(5)) + row('b10', 'opencode', 'running', seed, T.m(7)) + row('b5', 'claude', 'running', gap, T.m(12)) + row('b7', 'claude', 'closed', L('old spec', '이전 명세'), T.h(22))
-    + wh('docs-site') + row('b6', 'claude', 'running', intro, T.m(8)) + row('b8', 'agy', 'idle', nav, T.h(2)) + row('b9', 'codex', 'idle', L('translation', '번역'), T.h(4)),
-    row('z3', 'agy', 'running', form, T.m(1)) + row('z2', 'codex', 'running', api, T.m(2)) + row('z1', 'claude', 'running', T.fare, T.m(3)) + row('z4', 'codex', 'running', cache, T.m(5)) + row('z9', 'opencode', 'running', seed, T.m(7)) + row('z6', 'claude', 'running', intro, T.m(8)) + row('z5', 'claude', 'running', gap, T.m(12)) + row('z7', 'codex', 'idle', T.pay, T.h(1)) + row('z8', 'agy', 'idle', nav, T.h(2)));
+    + wh('docs-site') + row('b6', 'claude', 'running', intro, T.m(8)) + row('b11', 'hermes', 'running', links, T.m(10)) + row('b8', 'agy', 'idle', nav, T.h(2)) + row('b9', 'codex', 'idle', L('translation', '번역'), T.h(4)),
+    row('z3', 'agy', 'running', form, T.m(1)) + row('z2', 'codex', 'running', api, T.m(2)) + row('z1', 'claude', 'running', T.fare, T.m(3)) + row('z4', 'codex', 'running', cache, T.m(5)) + row('z9', 'opencode', 'running', seed, T.m(7)) + row('z6', 'claude', 'running', intro, T.m(8)) + row('z10', 'hermes', 'running', links, T.m(10)) + row('z5', 'claude', 'running', gap, T.m(12)) + row('z7', 'codex', 'idle', T.pay, T.h(1)) + row('z8', 'agy', 'idle', nav, T.h(2)));
 };
 // 코드 그래프: 배치와 그리기는 앱의 코드(screens/graph)를 묶은 graph.js가 맡는다. 가상 프로젝트의 파일과 관계만 여기서 정한다.
 const GFILES = Object.entries({
@@ -386,7 +393,7 @@ const HERO = [
       const w = [
         { workspaceId: 'h', title: 'harbor', cards: [c('fare-1', 'claude', 'running', T.fare, T.m(3)), c('api-22', 'codex', 'running', L('booking API', '예매 API'), T.m(2)), c('form-9', 'agy', 'running', L('group form', '단체 예매 폼'), T.m(1)), c('pay-7', 'codex', 'idle', T.pay, T.h(1)), c('seat-2', 'agy', 'idle', T.seat, T.h(20), true)] },
         { workspaceId: 't', title: 'tide-api', cards: [c('cache', 'codex', 'running', L('cache layer', '캐시 계층'), T.m(5)), c('seed-1', 'opencode', 'running', L('sample data', '예시 데이터'), T.m(7)), c('gap-3', 'claude', 'running', L('gap report', '누락 구간 보고서'), T.m(12)), c('spec-4', 'claude', 'idle', L('old spec', '이전 명세'), T.h(22), true)] },
-        { workspaceId: 'd', title: 'docs-site', cards: [c('intro', 'claude', 'running', L('intro page', '소개 페이지'), T.m(8)), c('nav-3', 'agy', 'idle', L('navigation', '메뉴 구조'), T.h(2)), c('ko-1', 'codex', 'idle', L('translation', '번역'), T.h(4))] },
+        { workspaceId: 'd', title: 'docs-site', cards: [c('intro', 'claude', 'running', L('intro page', '소개 페이지'), T.m(8)), c('links-5', 'hermes', 'running', L('broken links', '깨진 링크'), T.m(10)), c('nav-3', 'agy', 'idle', L('navigation', '메뉴 구조'), T.h(2)), c('ko-1', 'codex', 'idle', L('translation', '번역'), T.h(4))] },
       ];
       const b = mountBoard(s.q('#board'), { post() {}, layout: { kind: 'grid', cols: SMALL ? 3 : 5, rows: SMALL ? 2 : 4, scale: 4 } });
       const draw = () => b.update({ windows: w, cardSize: 'medium', hideHint: '' });
@@ -427,7 +434,7 @@ const HERO = [
 
 const TOUR = [
   { name: L('Working context', '작업 컨텍스트'), text: L('Ergane keeps a running summary and the raw conversation of every session in a project. An agent pulls what it needs, when it needs it.', '모든 세션의 대화와 자동으로 갱신되는 프로젝트 요약을 한곳에. 에이전트는 필요할 때 필요한 만큼만 참조.'),
-    html: () => app(side(projects(row('a', 'codex', 'running', T.refund, T.now, 'sel') + row('c', 'claude', 'idle', T.fare, T.d(2)))), WT, stage(group('g', bar([dot('codex', 'running'), T.refund, 1]), term('t', 'codex')))),
+    html: () => app(side(projects(row('a', 'hermes', 'running', T.refund, T.now, 'sel') + row('c', 'claude', 'idle', T.fare, T.d(2)))), WT, stage(group('g', bar([dot('hermes', 'running'), T.refund, 1]), term('t', 'hermes')))),
     async run(s) { await s.ask('#t', L('Why did we stop rounding fares?', '요금 반올림 왜 빼기로 했지?')); await s.tool('#t', 'Bash', 'ergane context', L('… +38 lines', '… +38 lines')); await s.tool('#t', 'Bash', 'ergane turns --last 20', L('… +412 lines', '… +412 lines')); await s.say('#t', L('You decided that with Claude on Monday. Rounding each leg made a round trip cost a cent more than two singles.', '월요일에 Claude와 정하신 내용입니다. 편마다 반올림하니 왕복 요금이 편도 두 장보다 1센트 비싸졌기 때문입니다.')); } },
   { name: L('Memory', '메모리'), text: L('Tell one agent how you work and all of them know. Memories are plain files you can read, edit, and pin.', '작업 방식을 한 번 알려 주면 모든 에이전트에 공유. 직접 편집하고 고정할 수 있는 마크다운 파일.'),
     html: () => app(side(projects(row('a', 'claude', 'running', T.fare, T.now, 'sel') + row('c', 'codex', 'idle', T.refund, T.h(1)))), WT, stage(group('g', bar([dot('claude', 'running'), T.fare, 1]), term('t', 'claude')))),

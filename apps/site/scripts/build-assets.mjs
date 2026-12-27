@@ -60,4 +60,4 @@ const pick = { ts: T.fileExtensions.ts, md: T.fileExtensions.md, json: T.fileNam
 for (const [k, id] of Object.entries(pick)) fs.copyFileSync(path.join('apps/desktop/vendor/symbols', T.iconDefinitions[id].iconPath), `${OUT}/fi-${k}.svg`);
 for (const d of ['brand', 'logos']) fs.mkdirSync(`${OUT}/${d}`, { recursive: true });
 for (const f of ['icon-dark.png', 'icon-dark.svg', 'icon-light.png', 'icon-light.svg', 'mark-dark.svg', 'mark-mono.svg']) fs.copyFileSync(`packages/assets/brand/${f}`, `${OUT}/brand/${f}`);
-for (const f of ['claude', 'codex', 'agy', 'opencode']) fs.copyFileSync(`packages/assets/logos/${f}.svg`, `${OUT}/logos/${f}.svg`);
+for (const f of ['claude', 'codex', 'agy', 'opencode', 'hermes']) fs.copyFileSync(`packages/assets/logos/${f}.svg`, `${OUT}/logos/${f}.svg`);

@@ -1,5 +1,5 @@
 === overview | Get started | Overview
-Ergane is a macOS app that runs Claude Code, Codex, Antigravity, and OpenCode in one place and gives them shared context and memory.
+Ergane is a macOS app that runs Claude Code, Codex, Antigravity, OpenCode, and Hermes in one place and gives them shared context and memory.
 
 @demo HERO 0
 
@@ -31,7 +31,7 @@ Both use the same sessions, context, and memory. You can open the same session i
 
 | Term | Meaning |
 |---|---|
-| Harness | A CLI that runs a model: Claude Code, Codex, Antigravity, or OpenCode |
+| Harness | A CLI that runs a model: Claude Code, Codex, Antigravity, OpenCode, or Hermes |
 | Session | One conversation with a harness. Each opens in its own tab |
 | Main session | A session you opened yourself |
 | Subagent | A helper session started by the agent in a main session |
@@ -51,6 +51,7 @@ Install the desktop app, the VS Code extension, or both.
 | Codex | `codex` | On first run |
 | Antigravity | `agy` | `agy /auth` |
 | OpenCode 2 or later | `opencode` | Connect a model provider or local model in OpenCode |
+| Hermes | `hermes` | Connect a model provider or local model with `hermes model` |
 
 > note: Ergane does not install the CLIs. Install them first, then run each one once in a terminal to sign in.
 
@@ -147,7 +148,7 @@ Press [[⌘]][[N]] or select **New session** in the left panel.
 | Option | Description |
 |---|---|
 | Folder | The project to work in. Defaults to **No folder** |
-| Harness | Claude, Codex, Antigravity, or OpenCode. Harnesses that are not installed cannot be selected |
+| Harness | Claude, Codex, Antigravity, OpenCode, or Hermes. Harnesses that are not installed cannot be selected |
 | Model | **Default** uses the model set in the CLI |
 | Reasoning effort | Shows only the levels the model supports |
 
@@ -885,7 +886,7 @@ Set a tier for each model. [Orchestration](#/orchestration) and summaries use ti
 | Setting | Key | Default |
 |---|---|---|
 | Summary harness | `refine.policy` | `active` |
-| Priority | `refine.priorityOrder` | `agy`, `codex`, `claude`, `opencode` |
+| Priority | `refine.priorityOrder` | `agy`, `codex`, `claude`, `opencode`, `hermes` |
 | Fixed harness | `refine.fixedCli` | `agy` |
 | Summary model | `refine.model` | `light` |
 | Snapshots to keep | `memory.maxArchiveSnapshots` | `15` (5 to 100) |
@@ -897,7 +898,7 @@ Turn the [code graph](#/graph) on or off. The settings key is `codeGraph.enabled
 
 ## Usage
 
-View the plan, remaining usage, and time until reset for each harness. Usage also appears at the bottom of the left panel and refreshes every 5 minutes. Usage is not shown for OpenCode.
+View the plan, remaining usage, and time until reset for each harness. Usage also appears at the bottom of the left panel and refreshes every 5 minutes. Usage is not shown for OpenCode or Hermes.
 
 ## Appearance
 
@@ -921,7 +922,7 @@ Agent and context settings are stored in `~/ergane/settings.json` and shared wit
 ```json
 {
   "refine.policy": "priority",
-  "refine.priorityOrder": ["agy", "codex", "claude", "opencode"],
+  "refine.priorityOrder": ["agy", "codex", "claude", "opencode", "hermes"],
   "memory.maxArchiveSnapshots": 30
 }
 ```
@@ -998,7 +999,7 @@ Main options for `agent start`:
 | Option | Description |
 |---|---|
 | `--title`, `--prompt` | Title and instructions. Required |
-| `--harness` | `claude` (default), `codex`, `agy`, or `opencode`. Separate several with commas |
+| `--harness` | `claude` (default), `codex`, `agy`, `opencode`, or `hermes`. Separate several with commas |
 | `--model`, `--effort` | Model and reasoning effort |
 | `--isolate` | Run in an isolated worktree |
 
@@ -1073,6 +1074,7 @@ Ergane adds hooks and skills to each CLI's global settings so it can save conver
 | Codex | `~/.codex`, `~/.agents/skills` |
 | Antigravity | `~/.gemini/config` |
 | OpenCode | `~/.config/opencode/plugins`, `~/.config/opencode/skills` |
+| Hermes | `~/.hermes/plugins/ergane`, `~/.hermes/skills`, `~/.hermes/config.yaml` |
 
 ## Remove Ergane completely
 
@@ -1089,7 +1091,7 @@ Common problems and how to fix them.
 Ergane could not find the CLI in your login shell. Check in a terminal:
 
 ```
-which claude codex agy opencode
+which claude codex agy opencode hermes
 ```
 
 If no path appears, install the CLI or check `PATH` in your shell profile. **Settings > Agents** shows the path Ergane found. OpenCode must be version 2 or later.
@@ -1107,7 +1109,7 @@ Check that Summary harness is not **Off** in **Settings > Context**. Harnesses w
 
 ## Usage does not appear
 
-Usage is hidden for CLIs you are not signed in to. If your sign-in expired, run that CLI once. Usage is not available for OpenCode.
+Usage is hidden for CLIs you are not signed in to. If your sign-in expired, run that CLI once. Usage is not available for OpenCode or Hermes.
 
 ## An agent cannot use a browser tab
 

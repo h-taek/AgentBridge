@@ -106,7 +106,7 @@
   display: block;
 }
 .app svg.dot.spin {
-  animation: dot-spin 0.9s linear infinite;
+  animation: dot-spin 0.9s steps(18) infinite;
 }
 .app button.ui-reset,
 .app .ui-rsec,
@@ -827,7 +827,7 @@
   color: var(--dim2);
 }
 .app .side .loading svg {
-  animation: dot-spin 0.9s linear infinite;
+  animation: dot-spin 0.9s steps(18) infinite;
 }
 .app .wh {
   display: flex;

@@ -37,7 +37,7 @@
 | 옵션 | 설명 |
 |---|---|
 | `--title`, `--prompt` | 제목과 프롬프트. 필수 |
-| `--harness` | `claude`(기본값), `codex`, `agy`, `opencode`. 쉼표로 여러 개 지정 |
+| `--harness` | `claude`(기본값), `codex`, `agy`, `opencode`, `hermes`. 쉼표로 여러 개 지정 |
 | `--model`, `--effort` | 모델과 추론 강도 |
 | `--isolate` | 격리 워크트리에서 실행 |
 

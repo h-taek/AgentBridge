@@ -13,6 +13,7 @@ Install the desktop app, the VS Code extension, or both.
 | Codex | `codex` | On first run |
 | Antigravity | `agy` | `agy /auth` |
 | OpenCode 2 or later | `opencode` | Connect a model provider or local model in OpenCode |
+| Hermes | `hermes` | Connect a model provider or local model with `hermes model` |
 
 > note: Ergane does not install the CLIs. Install them first, then run each one once in a terminal to sign in.
 

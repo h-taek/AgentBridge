@@ -81,7 +81,7 @@ p { margin: 0; text-wrap: pretty; }
 .app .tt .res { display: block; text-indent: 0; color: #9a9a9a; } .app .tt .ok { color: #4eba65; }
 .app .tt .st { flex: none; margin-bottom: 16px; color: #d77757; } .app .tt .st:empty { display: none; } .app .tt .st span { color: #8f8f8f; } .app .tt[data-h=codex] .st { color: #dadada; margin-top: auto; } .app .tt[data-h=agy] .st { color: #7aa2f7; }
 .app .tt .inp { flex: none; white-space: nowrap; overflow: hidden; border: solid #727272; border-width: 1px 0; padding: 7px 0; } .app .tt .ft { flex: none; color: #8f8f8f; white-space: pre !important; } .app .tt .ft b { color: #dadada; }
-/* 입력줄: Claude Code와 Codex는 늘 터미널 맨 아래, Antigravity는 대화 바로 밑 */
+/* 입력줄: Claude Code와 Codex는 늘 터미널 맨 아래, Antigravity와 Hermes는 대화 바로 밑 */
 .app .tt[data-h=claude] .inp { margin-top: auto; } .app .tt[data-h=claude] .ft { padding-left: 2ch; } .app .tt .ft em { font-style: normal; color: #f5b301; }
 .app .tt .ctx { display: block; text-align: right; padding-right: 2ch; } .app .tt .ctx u { text-decoration: none; color: #4eba65; }
 .app .tt[data-h=codex] .inp { border: 0; background: #323232; padding: 16px 0; } .app .tt[data-h=codex] .log + .st:empty + .inp { margin-top: auto; } .app .tt[data-h=codex] .ft { padding-left: 2ch; } .app .tt .cy { color: #f6e2b7; } .app .tt .cg { color: #abdfa7; } .app .tt .cb { color: #63a8f8; }
@@ -190,6 +190,16 @@ html { background: #0b0b0b; scrollbar-color: #414141 #0b0b0b; } body { backgroun
 .app .tt[data-h=opencode] .log > .you { background: #141414; border-left: 2px solid #7699fe; padding: 16px 2ch; color: #fff; } .app .tt[data-h=opencode] .log > .hd { padding: 26px 0 0; } .app .tt[data-h=opencode] .hd .lg { margin: 0 auto; }
 .app .tt[data-h=opencode] .st { display: none; } .app .tt[data-h=opencode] .inp { margin-top: auto; border: 0; border-left: 2px solid #7699fe; background: #202020; padding: 16px 2ch; } .app .tt .om { display: block; margin-top: 16px; color: #808080; } .app .tt .om u { text-decoration: none; color: #7699fe; } .app .tt .om s { text-decoration: none; color: #fff; } .app .tt .om b { color: #f5a742; }
 .app .tt[data-h=opencode] .ft { padding: 6px 0 0; color: #808080; display: flex; justify-content: space-between; } .app .tt[data-h=opencode] .ft b { font-weight: 400; color: #fff; } .app .tt[data-h=opencode] .hint { margin-left: 0; color: #808080; } .app .tt[data-h=opencode]:has(.you) .hint { display: none; }
+/* Hermes 터미널: 0.22.4의 실제 화면을 잰 값. 구분선은 한 줄(16px)의 가운데에 있다 */
+.app .tt[data-h=hermes] { --hl: linear-gradient(#878787, #878787); --hy: linear-gradient(#ffaf00, #ffaf00); } .app .tt[data-h=hermes] .log > div { padding-left: 0; text-indent: 0; }
+.app .tt .hbx { border: 3px double #cd7f32; padding: 4px 1ch; margin: 8px 0 0; max-width: 88ch; } .app .tt .ht { color: #ffd700; } .app .tt .hv { color: #b8860b; } .app .tt .hw { color: #fff8dc; }
+.app .tt[data-h=hermes] .log > .you, .app .tt[data-h=hermes] .log > .ans { padding: 16px 0; background: var(--hy) 0 8px / 40ch 1px no-repeat, var(--hy) 0 calc(100% - 8px) / 40ch 1px no-repeat; }
+.app .tt[data-h=hermes] .you { color: #dadada; font-weight: 700; } .app .tt[data-h=hermes] .you .hp, .app .tt .ans > b { color: #ffaf00; } .app .tt .ans > b { display: block; } .app .tt[data-h=hermes] .ans { color: #ffffd7; }
+.app .tt[data-h=hermes] .st { margin: 0; display: flex; align-items: center; gap: 1ch; color: #dadada; } .app .tt[data-h=hermes] .st:empty { display: none; } .app .tt[data-h=hermes] .st b { color: #ffaf00; } .app .tt[data-h=hermes] .st span { color: #87875f; }
+.app .tt[data-h=hermes] .st::before, .app .tt[data-h=hermes] .st::after { content: ""; height: 1px; background: #878787; width: 2ch; } .app .tt[data-h=hermes] .st::after { flex: 1; }
+.app .tt[data-h=hermes] .inp { border: 0; padding: 16px 0; background: var(--hl) 0 8px / 100% 1px no-repeat, var(--hl) 0 calc(100% - 8px) / 100% 1px no-repeat; } .app .tt[data-h=hermes] .st:not(:empty) + .inp { padding-top: 0; background: var(--hl) 0 calc(100% - 8px) / 100% 1px no-repeat; }
+.app .tt .inp .hp { color: #ffffd7; font-weight: 400; } .app .tt[data-h=hermes] .hint { color: #af8700; font-style: italic; margin-left: 0; } .app .tt[data-h=hermes] .st:not(:empty) + .inp::before { content: "☤ "; color: #af8700; font-style: italic; }
+.app .tt[data-h=hermes] .ft { color: #87875f; } .app .tt[data-h=hermes] .ft b { color: #ffd700; } .app .tt[data-h=hermes] .ft .hg { color: #87af87; } .app .tt .h1, .app .tt:has(.you) .h0 { display: none; } .app .tt:has(.you) .h1 { display: inline; }
 .app .graph-page > .gspot { position: absolute; width: 1px; height: 1px; }
 
 /* 일을 나눠 맡기는 에이전트: 큰 창 둘과 그 사이의 서브 터미널 셋. 실이 가운데에서 세 갈래로 갈라졌다 모인다 */

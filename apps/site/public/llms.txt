@@ -4,7 +4,7 @@
 
 ## Docs (English)
 
-- [Overview](https://ergane.work/docs/en/overview.md): Ergane is a macOS app that runs Claude Code, Codex, Antigravity, and OpenCode in one place and gives them shared context and memory.
+- [Overview](https://ergane.work/docs/en/overview.md): Ergane is a macOS app that runs Claude Code, Codex, Antigravity, OpenCode, and Hermes in one place and gives them shared context and memory.
 - [Install](https://ergane.work/docs/en/install.md): Install the desktop app, the VS Code extension, or both.
 - [Quickstart](https://ergane.work/docs/en/quickstart.md): Open a session, switch agents, save a memory, and start a subagent.
 - [Sessions](https://ergane.work/docs/en/sessions.md): A session is one conversation with a harness. Each session has its own tab, and you can close it and resume later.
@@ -34,7 +34,7 @@
 
 ## Docs (한국어)
 
-- [개요](https://ergane.work/docs/ko/overview.md): Claude Code, Codex, Antigravity, OpenCode를 한곳에서 실행하고 컨텍스트와 메모리를 공유하는 macOS 앱
+- [개요](https://ergane.work/docs/ko/overview.md): Claude Code, Codex, Antigravity, OpenCode, Hermes를 한곳에서 실행하고 컨텍스트와 메모리를 공유하는 macOS 앱
 - [설치](https://ergane.work/docs/ko/install.md): 데스크톱 앱과 VS Code 익스텐션 설치 방법
 - [빠른 시작](https://ergane.work/docs/ko/quickstart.md): 세션 생성부터 에이전트 전환, 메모리 저장, 서브에이전트 실행까지
 - [세션](https://ergane.work/docs/ko/sessions.md): 하니스와의 대화 단위인 세션의 생성, 재개, 삭제 방법

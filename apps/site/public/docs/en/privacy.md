@@ -41,6 +41,7 @@ Ergane adds hooks and skills to each CLI's global settings so it can save conver
 | Codex | `~/.codex`, `~/.agents/skills` |
 | Antigravity | `~/.gemini/config` |
 | OpenCode | `~/.config/opencode/plugins`, `~/.config/opencode/skills` |
+| Hermes | `~/.hermes/plugins/ergane`, `~/.hermes/skills`, `~/.hermes/config.yaml` |
 
 ## Remove Ergane completely
 

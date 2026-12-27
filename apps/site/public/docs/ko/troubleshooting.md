@@ -7,7 +7,7 @@
 로그인 셸에서 CLI를 찾지 못한 상태입니다. 터미널에서 다음 명령으로 확인하세요.
 
 ```
-which claude codex agy opencode
+which claude codex agy opencode hermes
 ```
 
 경로가 나오지 않으면 CLI를 설치하거나, 셸 설정 파일에서 `PATH`를 확인하세요. **설정 > 에이전트**에서 Ergane가 찾은 경로를 볼 수 있습니다. OpenCode는 버전 2 이상이 필요합니다.
@@ -25,7 +25,7 @@ which claude codex agy opencode
 
 ## 사용량이 표시되지 않는 경우
 
-로그인하지 않은 CLI의 사용량은 표시되지 않습니다. 로그인이 만료되었으면 해당 CLI를 실행해 갱신하세요. OpenCode의 사용량은 지원하지 않습니다.
+로그인하지 않은 CLI의 사용량은 표시되지 않습니다. 로그인이 만료되었으면 해당 CLI를 실행해 갱신하세요. OpenCode와 Hermes의 사용량은 지원하지 않습니다.
 
 ## 에이전트가 브라우저 탭을 사용하지 못하는 경우
 

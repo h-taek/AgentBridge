@@ -1,5 +1,5 @@
 === overview | 시작하기 | 개요
-Claude Code, Codex, Antigravity, OpenCode를 한곳에서 실행하고 컨텍스트와 메모리를 공유하는 macOS 앱
+Claude Code, Codex, Antigravity, OpenCode, Hermes를 한곳에서 실행하고 컨텍스트와 메모리를 공유하는 macOS 앱
 
 @demo HERO 0
 
@@ -31,7 +31,7 @@ Claude Code, Codex, Antigravity, OpenCode를 한곳에서 실행하고 컨텍스
 
 | 용어 | 뜻 |
 |---|---|
-| 하니스 | Claude Code, Codex, Antigravity, OpenCode처럼 모델을 실행하는 CLI |
+| 하니스 | Claude Code, Codex, Antigravity, OpenCode, Hermes처럼 모델을 실행하는 CLI |
 | 세션 | 하니스와의 대화 단위. 세션마다 탭 하나 |
 | 메인 세션 | 사용자가 직접 연 세션 |
 | 서브에이전트 | 메인 세션의 에이전트가 실행한 보조 세션 |
@@ -51,6 +51,7 @@ Claude Code, Codex, Antigravity, OpenCode를 한곳에서 실행하고 컨텍스
 | Codex | `codex` | 처음 실행할 때 로그인 |
 | Antigravity | `agy` | `agy /auth` |
 | OpenCode 2 이상 | `opencode` | OpenCode에서 모델 제공사나 로컬 모델 연결 |
+| Hermes | `hermes` | `hermes model`로 모델 제공사나 로컬 모델 연결 |
 
 > note: CLI는 Ergane에 포함되지 않습니다. 먼저 설치한 뒤 터미널에서 실행해 로그인하세요.
 
@@ -147,7 +148,7 @@ Ergane에서 SSH로 다른 맥 연결하는 방법 알려줘
 | 항목 | 설명 |
 |---|---|
 | 폴더 | 작업할 프로젝트. 기본값은 **폴더 없음** |
-| 하니스 | Claude, Codex, Antigravity, OpenCode. 설치된 하니스만 선택 가능 |
+| 하니스 | Claude, Codex, Antigravity, OpenCode, Hermes. 설치된 하니스만 선택 가능 |
 | 모델 | **기본값**은 CLI에 설정된 모델 |
 | 추론 강도 | 모델이 지원하는 값만 표시 |
 
@@ -875,7 +876,7 @@ VS Code, Antigravity, Cursor에서 사용하는 Ergane
 | 설정 | 키 | 기본값 |
 |---|---|---|
 | 요약 하니스 | `refine.policy` | `active` |
-| 우선순위 | `refine.priorityOrder` | `agy`, `codex`, `claude`, `opencode` |
+| 우선순위 | `refine.priorityOrder` | `agy`, `codex`, `claude`, `opencode`, `hermes` |
 | 고정 하니스 | `refine.fixedCli` | `agy` |
 | 요약 모델 | `refine.model` | `light` |
 | 보관할 스냅샷 수 | `memory.maxArchiveSnapshots` | `15` (5~100) |
@@ -887,7 +888,7 @@ VS Code, Antigravity, Cursor에서 사용하는 Ergane
 
 ## 사용량
 
-하니스별 요금제, 남은 사용량, 초기화까지 남은 시간. 왼쪽 패널 아래에서도 확인 가능(5분마다 갱신). OpenCode는 표시하지 않음
+하니스별 요금제, 남은 사용량, 초기화까지 남은 시간. 왼쪽 패널 아래에서도 확인 가능(5분마다 갱신). OpenCode와 Hermes는 표시하지 않음
 
 ## 모양
 
@@ -911,7 +912,7 @@ VS Code, Antigravity, Cursor에서 사용하는 Ergane
 ```json
 {
   "refine.policy": "priority",
-  "refine.priorityOrder": ["agy", "codex", "claude", "opencode"],
+  "refine.priorityOrder": ["agy", "codex", "claude", "opencode", "hermes"],
   "memory.maxArchiveSnapshots": 30
 }
 ```
@@ -988,7 +989,7 @@ VS Code, Antigravity, Cursor에서 사용하는 Ergane
 | 옵션 | 설명 |
 |---|---|
 | `--title`, `--prompt` | 제목과 프롬프트. 필수 |
-| `--harness` | `claude`(기본값), `codex`, `agy`, `opencode`. 쉼표로 여러 개 지정 |
+| `--harness` | `claude`(기본값), `codex`, `agy`, `opencode`, `hermes`. 쉼표로 여러 개 지정 |
 | `--model`, `--effort` | 모델과 추론 강도 |
 | `--isolate` | 격리 워크트리에서 실행 |
 
@@ -1063,6 +1064,7 @@ VS Code, Antigravity, Cursor에서 사용하는 Ergane
 | Codex | `~/.codex`, `~/.agents/skills` |
 | Antigravity | `~/.gemini/config` |
 | OpenCode | `~/.config/opencode/plugins`, `~/.config/opencode/skills` |
+| Hermes | `~/.hermes/plugins/ergane`, `~/.hermes/skills`, `~/.hermes/config.yaml` |
 
 ## 완전 제거
 
@@ -1079,7 +1081,7 @@ VS Code, Antigravity, Cursor에서 사용하는 Ergane
 로그인 셸에서 CLI를 찾지 못한 상태입니다. 터미널에서 다음 명령으로 확인하세요.
 
 ```
-which claude codex agy opencode
+which claude codex agy opencode hermes
 ```
 
 경로가 나오지 않으면 CLI를 설치하거나, 셸 설정 파일에서 `PATH`를 확인하세요. **설정 > 에이전트**에서 Ergane가 찾은 경로를 볼 수 있습니다. OpenCode는 버전 2 이상이 필요합니다.
@@ -1097,7 +1099,7 @@ which claude codex agy opencode
 
 ## 사용량이 표시되지 않는 경우
 
-로그인하지 않은 CLI의 사용량은 표시되지 않습니다. 로그인이 만료되었으면 해당 CLI를 실행해 갱신하세요. OpenCode의 사용량은 지원하지 않습니다.
+로그인하지 않은 CLI의 사용량은 표시되지 않습니다. 로그인이 만료되었으면 해당 CLI를 실행해 갱신하세요. OpenCode와 Hermes의 사용량은 지원하지 않습니다.
 
 ## 에이전트가 브라우저 탭을 사용하지 못하는 경우
 
