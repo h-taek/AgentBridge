@@ -228,10 +228,16 @@ async fn opencode(core: &Core) -> Result<Vec<ListedModel>, CoreError> {
 /// 추론을 지원하는 모델이 받는 강도(spec/02 4.9절).
 const HERMES_EFFORTS: [&str; 7] = ["minimal", "low", "medium", "high", "xhigh", "max", "ultra"];
 
-/// 로그인한 프로바이더의 모델만 싣는다.
+/// 로그인한 프로바이더의 모델만 싣는다. 지금 쓰는 프로바이더가 먼저다. Hermes는 이 컴퓨터의 다른 로그인(Claude Code 등)도
+/// 찾아 실어서, 설정한 로컬 모델이 수십 개 뒤로 밀린다.
 fn parse_hermes(providers: &[Value]) -> Vec<ListedModel> {
     let mut out = vec![];
-    for provider in providers.iter().filter(|p| p["authenticated"] == true) {
+    let mut providers: Vec<&Value> = providers
+        .iter()
+        .filter(|p| p["authenticated"] == true)
+        .collect();
+    providers.sort_by_key(|p| p["is_current"] != true);
+    for provider in providers {
         let Some(slug) = provider["slug"].as_str() else {
             continue;
         };
@@ -406,11 +412,16 @@ mod tests {
         assert_eq!(codex[1].efforts, ["high"]);
         let hermes = parse_hermes(&[
             json!({"slug":"nous","authenticated":false,"models":["x"]}),
-            json!({"slug":"router","authenticated":true,"models":["org/m","plain"],
+            json!({"slug":"found","authenticated":true,"models":["y"]}),
+            json!({"slug":"router","authenticated":true,"is_current":true,"models":["org/m","plain"],
                 "capabilities":{"org/m":{"reasoning":true},"plain":{"reasoning":false}}}),
         ]);
         let ids: Vec<&str> = hermes.iter().map(|row| row.id.as_str()).collect();
-        assert_eq!(ids, ["router/org/m", "router/plain"], "로그인한 곳만");
+        assert_eq!(
+            ids,
+            ["router/org/m", "router/plain", "found/y"],
+            "로그인한 곳만, 쓰는 곳 먼저"
+        );
         assert_eq!((hermes[0].efforts.len(), hermes[1].efforts.len()), (7, 0));
     }
 }

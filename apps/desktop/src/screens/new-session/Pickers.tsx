@@ -248,18 +248,20 @@ function ModelMenu(props: { close: () => void }) {
           </Show>
         </span>
       </div>
-      <For each={split().main}>
-        {(m, i) => (
-          <div class="it" onClick={() => chooseModel(m.id)}>
-            <span class="lb">{m.id}</span>
-            <span class="rt n">
-              <Show when={pick().model?.id === m.id} fallback={i() < 9 ? i() + 1 : ''}>
-                <Icon name="check" />
-              </Show>
-            </span>
-          </div>
-        )}
-      </For>
+      <div class="list">
+        <For each={split().main}>
+          {(m, i) => (
+            <div class="it" onClick={() => chooseModel(m.id)}>
+              <span class="lb">{m.id}</span>
+              <span class="rt n">
+                <Show when={pick().model?.id === m.id} fallback={i() < 9 ? i() + 1 : ''}>
+                  <Icon name="check" />
+                </Show>
+              </span>
+            </div>
+          )}
+        </For>
+      </div>
       <Show when={split().main.length === 0}>
         <div class="empty">
           {emptyText()}

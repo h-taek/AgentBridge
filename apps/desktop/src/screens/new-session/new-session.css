@@ -330,6 +330,11 @@
 .nsp:focus {
   outline: none;
 }
+/* 모델이 많아도 메뉴가 창을 넘지 않는다. 열두 줄까지 펼친다. */
+.nsp .list {
+  max-height: min(384px, 45vh);
+  overflow-y: auto;
+}
 .nsp .it {
   display: flex;
   align-items: center;
