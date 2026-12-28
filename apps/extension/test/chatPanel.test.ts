@@ -771,6 +771,28 @@ describe('chatPanel', () => {
       assert.equal(await second.tab.requestClose({ ...ctx(true), shuttingDown: true }), 'closed');
     });
 
+    // 잡는 결함: 아직 보지 않은 고정 세션의 탭이 세션에 붙지 않는다. 그 탭을 처음 볼 때 세션이 끊긴다. core가 끝내라고 해도 붙은 채 남는다.
+    it('보지 않은 탭도 세션에 붙고, 웹뷰가 서면 끊지 않고 넘겨준다', async () => {
+      const core = fakeCore();
+      const hub = new TabHub(core.api);
+      const item = { sessionId: 's1', model: 'claude', cwd: '/', title: 'A' } as never;
+      core.replies['session.open'] = () => snap(1);
+      hub.hold(item);
+      await flush();
+      assert.deepEqual(core.sent('session.open').map((c) => c.params.sessionId), ['s1']);
+
+      const { tab } = await openTab(core, hub, 1);
+      assert.equal(hub.get('s1'), tab);
+      assert.equal(core.sent('session.detach').length, 0);
+
+      hub.remove(tab);
+      hub.hold(item);
+      await flush();
+      hub.get('s1')!.onCloseTab();
+      assert.equal(core.sent('session.detach').length, 1);
+      assert.equal(hub.get('s1'), undefined);
+    });
+
     it('닫기를 고르면 세션에서 떼고 더는 이벤트를 받지 않는다', async () => {
       const core = fakeCore();
       const hub = new TabHub(core.api);
@@ -929,9 +951,10 @@ describe('chatPanel', () => {
     function html(title: string): string {
       const win = vscode.window as unknown as Record<string, unknown>;
       const ns = vscode as unknown as Record<string, unknown>;
-      const saved = { serializer: win.registerWebviewPanelSerializer, theme: win.activeColorTheme };
+      const saved = { serializer: win.registerWebviewPanelSerializer, theme: win.activeColorTheme, tabGroups: win.tabGroups };
       win.registerWebviewPanelSerializer = () => ({ dispose: () => undefined });
       win.activeColorTheme = { kind: 2 };
+      win.tabGroups = { onDidChangeTabs: () => ({ dispose: () => undefined }) };
       ns.ColorThemeKind ??= { Light: 1, Dark: 2, HighContrast: 3, HighContrastLight: 4 };
       try {
         registerSessionTabs(
@@ -947,6 +970,7 @@ describe('chatPanel', () => {
       } finally {
         win.registerWebviewPanelSerializer = saved.serializer;
         win.activeColorTheme = saved.theme;
+        win.tabGroups = saved.tabGroups;
       }
     }
 

@@ -215,6 +215,9 @@ export interface CloseContext {
 
 const errorText = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 
+/** 웹뷰 없이 붙을 때 쓰는 크기. 웹뷰가 서면 잰 크기로 다시 연다. */
+const HELD_SIZE: Size = { cols: 80, rows: 24 };
+
 export class SessionTab {
   sessionId: string | undefined;
   harness: Harness | null;
@@ -229,6 +232,8 @@ export class SessionTab {
   removed = false;
   /** core가 세션을 끝내려 해 탭을 닫으라고 했다(session.closeTab). 묻지 않고 닫는다. */
   closeOrdered = false;
+  /** 웹뷰 없이 세션에만 붙어 있다(아직 보지 않은, 고정된 세션의 탭). 그 탭의 웹뷰가 서면 새 SessionTab이 이어받는다. */
+  held = false;
   /** 이 화면이 세션에서 떨어졌다(탭을 닫음). */
   ended = false;
   /** 웹뷰가 알린 자기 창 크기(글자 크기 기본값 기준). PTY 크기가 아니다. */
@@ -334,7 +339,7 @@ export class SessionTab {
     this.stopRetry();
     const sessionId = this.sessionId;
     const fit = this.fit;
-    if (!sessionId || !fit || this.ended || this.removed || !this.view) return;
+    if (!sessionId || !fit || this.ended || this.removed || !(this.view || this.held)) return;
     const gen = ++this.openGen;
     const lostAt = this.lostGen;
     this.drawn = false;
@@ -411,11 +416,13 @@ export class SessionTab {
 
   onRemoved(): void {
     this.removed = true;
+    if (this.held) this.leave(false);
     this.view?.close();
   }
 
   onCloseTab(): void {
     this.closeOrdered = true;
+    if (this.held) this.leave();
     this.view?.close();
   }
 
@@ -584,7 +591,20 @@ export class TabHub {
   constructor(readonly api: CoreApi) {}
 
   add(tab: SessionTab): void {
-    if (tab.sessionId) this.tabs.set(tab.sessionId, tab);
+    if (!tab.sessionId) return;
+    const old = this.tabs.get(tab.sessionId);
+    if (old?.held) old.leave(false);
+    this.tabs.set(tab.sessionId, tab);
+  }
+
+  /** 웹뷰 없이 세션에 붙어 둔다. 같은 세션의 탭이 add되면 떼지 않고 넘겨준다. */
+  hold(item: SessionListItem): void {
+    if (this.tabs.has(item.sessionId)) return;
+    const tab = new SessionTab(this, { sessionId: item.sessionId, harness: item.model ?? null, title: sessionLabel(item) });
+    tab.held = true;
+    tab.fit = HELD_SIZE;
+    this.add(tab);
+    void tab.open();
   }
 
   remove(tab: SessionTab): void {
@@ -2164,25 +2184,29 @@ export function registerSessionTabs(context: vscode.ExtensionContext, api: CoreA
     return run;
   };
 
-  // 창을 열 때 고정된 세션의 탭을 연다(spec/02 2.2절). VS Code가 되살린 탭은 보이기 전에는 웹뷰가 서지 않아 세션에 붙지
-  // 않는다. 그런 탭은 닫고 새로 연다. 어느 세션의 탭인지는 제목으로만 알 수 있어, 같은 제목의 세션이 또 있으면 그대로 둔다.
+  // 창을 열 때 고정된 세션의 탭을 연다(spec/02 2.2절). VS Code가 되살린 탭은 보이기 전에는 웹뷰가 서지 않는다. 그런 탭은 자리를
+  // 그대로 두고 세션에만 먼저 붙는다. 어느 세션의 탭인지는 제목으로만 알 수 있다.
+  const showPinned = async (item: SessionListItem): Promise<void> => {
+    if (getActivePanel(item.sessionId)) return;
+    const label = tabTitle(sessionLabel(item));
+    const restored = vscode.window.tabGroups.all
+      .flatMap((g) => g.tabs)
+      .some((t) => t.input instanceof vscode.TabInputWebview && t.input.viewType.includes('ergane.chat') && t.label === label);
+    if (restored) hub.hold(item);
+    else await showSession(item.sessionId, true, item);
+  };
   let pinnedShown = false;
-  const showPinned = async (items: SessionListItem[]): Promise<void> => {
+  const showAllPinned = async (items: SessionListItem[]): Promise<void> => {
     if (pinnedShown) return;
     pinnedShown = true;
-    const label = (i: SessionListItem): string => tabTitle(sessionLabel(i));
     const pinned = items.filter((i) => i.pinnedAt).sort((a, b) => a.pinnedAt!.localeCompare(b.pinnedAt!));
-    for (const item of pinned) {
-      if (getActivePanel(item.sessionId)) continue;
-      const asleep = vscode.window.tabGroups.all
-        .flatMap((g) => g.tabs)
-        .filter((t) => t.input instanceof vscode.TabInputWebview && t.input.viewType.includes('ergane.chat') && t.label === label(item));
-      if (asleep.length > 0) {
-        if (items.filter((i) => label(i) === label(item)).length > 1) continue;
-        await vscode.window.tabGroups.close(asleep, true);
-      }
-      await showSession(item.sessionId, true, item);
-    }
+    for (const item of pinned) await showPinned(item);
+  };
+  // 아직 보지 않은 탭을 닫으면 패널이 없어 닫힘이 오지 않는다. 고정된 세션이면 다시 연다. 다른 칸으로 옮길 때도 닫힘이 먼저 오므로
+  // 잠깐 뒤에 본다.
+  const reopenHeld = async (): Promise<void> => {
+    await new Promise((r) => setTimeout(r, 300));
+    for (const item of await listSessions().catch(() => [])) if (item.pinnedAt && hub.get(item.sessionId)?.held) await showPinned(item);
   };
 
   // 새 세션을 띄울 폴더: 이 창의 폴더, 폴더 없는 창이면 '폴더 없음' 워크스페이스(spec/02 2.9절). 그 폴더는 core가 붙을 때
@@ -2214,8 +2238,11 @@ export function registerSessionTabs(context: vscode.ExtensionContext, api: CoreA
       openTab: (sessionId) => void showSession(sessionId, true),
       listed: (items) => {
         void syncIsolatedTrees(items);
-        void showPinned(items);
+        void showAllPinned(items);
       },
+    }),
+    vscode.window.tabGroups.onDidChangeTabs((e) => {
+      if (e.closed.length > 0 && hub.all().some((t) => t.held)) void reopenHeld();
     }),
 
     vscode.commands.registerCommand('ergane.newSession', async () => {
