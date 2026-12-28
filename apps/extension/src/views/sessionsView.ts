@@ -271,6 +271,12 @@ export class SessionsViewProvider implements vscode.WebviewViewProvider {
     content:''; position:absolute; left:17px; top:0; bottom:0;
     border-left:1px solid var(--vscode-tree-indentGuidesStroke, rgba(128,128,128,.3));
   }
+  /* 오케스트레이터의 서브. */
+  .row.child.deep { padding-left:36px; }
+  .row.child.deep::after {
+    content:''; position:absolute; left:33px; top:0; bottom:0;
+    border-left:1px solid var(--vscode-tree-indentGuidesStroke, rgba(128,128,128,.3));
+  }
   .row:hover { background: var(--vscode-list-hoverBackground); }
   .row.selected { background: var(--vscode-list-inactiveSelectionBackground); }
   .row:focus-visible { outline:1px solid var(--vscode-focusBorder); outline-offset:-1px; }
@@ -409,7 +415,7 @@ export class SessionsViewProvider implements vscode.WebviewViewProvider {
     listEl.replaceChildren();
     for (const r of rows) {
       const row = document.createElement('div');
-      row.className = 'row' + (r.depth === 1 ? ' child' : '') + (r.sessionId === selected ? ' selected' : '');
+      row.className = 'row' + (r.depth > 0 ? ' child' : '') + (r.depth > 1 ? ' deep' : '') + (r.sessionId === selected ? ' selected' : '');
       row.dataset.id = r.sessionId;
       row.tabIndex = 0;
 

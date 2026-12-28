@@ -81,6 +81,23 @@ describe('views/sessionsViewModel', () => {
       assert.deepEqual(rows.map((r) => r.hasChildren), [true, false, false]);
     });
 
+    // 잡는 결함: 오케스트레이터의 서브가 목록에서 빠지거나, 그 상태가 메인 줄에 반영되지 않는다.
+    it('오케스트레이터의 서브를 한 단 더 들여 놓고 상태를 메인까지 모은다', () => {
+      const orch = meta({ sessionId: 'o', parentSessionId: 'p' });
+      const worker = meta({ sessionId: 'w', parentSessionId: 'o' });
+      const activity = { w: 'failed' as const };
+      const rows = build([worker, parent, child, orch], { activity });
+      assert.deepEqual(rows.map((r) => [r.sessionId, r.depth]), [['p', 0], ['c', 1], ['o', 1], ['w', 2]]);
+      assert.deepEqual(rows.map((r) => r.iconKey.includes('failed')), [true, false, true, true]);
+      assert.deepEqual(build([worker, parent, orch], { collapsed: ['o'] }).map((r) => r.sessionId), ['p', 'o']);
+    });
+
+    // 잡는 결함: 서로를 부모로 가리키는 기록이 목록에서 사라진다.
+    it('서로를 부모로 가리키는 세션도 한 번씩 보인다', () => {
+      const rows = build([meta({ sessionId: 'x', parentSessionId: 'y' }), meta({ sessionId: 'y', parentSessionId: 'x' })]);
+      assert.deepEqual(rows.map((r) => r.sessionId), ['x', 'y']);
+    });
+
     it('원래 순서를 지킨다', () => {
       const a = meta({ sessionId: 'a' });
       const b = meta({ sessionId: 'b' });

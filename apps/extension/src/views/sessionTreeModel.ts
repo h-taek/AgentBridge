@@ -60,32 +60,57 @@ export function aggregateActivity(self: SessionActivity, children: SessionActivi
 
 export type RowKind = 'session' | 'subsession';
 
-// 실제로 이 워크스페이스 안에 존재하는 부모를 가리키는지. 자기 자신을 부모로 가리키는
-// degenerate 레코드는 무한루프를 막기 위해 부모가 없는 것으로 친다.
-function hasLiveParent(session: SessionEntry, byId: Map<string, SessionEntry>): boolean {
-  if (!session.parentSessionId) return false;
-  if (session.parentSessionId === session.sessionId) return false;
-  return byId.has(session.parentSessionId);
+/** 부모 아래로 묶은 세션 하나. */
+export interface SessionNode {
+  session: SessionEntry;
+  subs: SessionNode[];
 }
 
-// 행 종류 — 부모가 실제로 존재하면 서브 행, 그 외(부모 없음·고아)는 메인 행이다.
-export function rowKindOf(session: SessionEntry, allSessions: SessionEntry[]): RowKind {
-  const byId = new Map(allSessions.map((s) => [s.sessionId, s]));
-  return hasLiveParent(session, byId) ? 'subsession' : 'session';
+// 부모 아래로 묶는다. 부모가 없거나, 이 워크스페이스에 없거나(고아), 자기나 서로를 부모로 가리키는 세션은 최상위로
+// 올린다. 모든 세션이 한 번씩 나온다.
+export function sessionTree(allSessions: readonly SessionEntry[]): SessionNode[] {
+  const ids = new Set(allSessions.map((s) => s.sessionId));
+  const seen = new Set<string>();
+  const grow = (session: SessionEntry): SessionNode => {
+    seen.add(session.sessionId);
+    return {
+      session,
+      subs: allSessions.filter((s) => s.parentSessionId === session.sessionId && !seen.has(s.sessionId)).map(grow),
+    };
+  };
+  const isRoot = (s: SessionEntry) =>
+    !s.parentSessionId || s.parentSessionId === s.sessionId || !ids.has(s.parentSessionId);
+  const roots = allSessions.filter(isRoot).map(grow);
+  for (const s of allSessions) if (!seen.has(s.sessionId)) roots.push(grow(s));
+  return roots;
 }
 
-// 최상위 행 — 부모가 없거나, 부모가 이 워크스페이스에 없는 고아(고아가 화면에서 사라지지 않는다).
+/** 최상위 행. */
 export function rootSessions(allSessions: SessionEntry[]): SessionEntry[] {
-  const byId = new Map(allSessions.map((s) => [s.sessionId, s]));
-  return allSessions.filter((s) => !hasLiveParent(s, byId));
+  return sessionTree(allSessions).map((n) => n.session);
 }
 
-// 한 세션의 직속 자식. 자기 자신을 부모로 가리키는 레코드는 자기 자식으로 잡지 않는다 —
-// 트리는 2단이라 자식의 자식은 다루지 않으므로 여기서 잡는 것도 직속 한 단뿐이다.
-export function childSessions(allSessions: SessionEntry[], parentSessionId: string): SessionEntry[] {
-  return allSessions.filter(
-    (s) => s.parentSessionId === parentSessionId && s.sessionId !== parentSessionId,
-  );
+// 행 종류 — 부모가 실제로 존재하면 서브 행, 그 외는 메인 행이다.
+export function rowKindOf(session: SessionEntry, allSessions: SessionEntry[]): RowKind {
+  return rootSessions(allSessions).some((s) => s.sessionId === session.sessionId) ? 'session' : 'subsession';
+}
+
+/** 그 아래 세션 전부. */
+export function below(node: SessionNode): SessionEntry[] {
+  return node.subs.flatMap((s) => [s.session, ...below(s)]);
+}
+
+/** 그 세션을 지우면 함께 지워지는 서브(아래 전부). */
+export function subsBelow(allSessions: SessionEntry[], sessionId: string): SessionEntry[] {
+  const find = (nodes: SessionNode[]): SessionNode | undefined => {
+    for (const n of nodes) {
+      const hit = n.session.sessionId === sessionId ? n : find(n.subs);
+      if (hit) return hit;
+    }
+    return undefined;
+  };
+  const node = find(sessionTree(allSessions));
+  return node ? below(node) : [];
 }
 
 // 닫힌 세션에는 상태가 없다. 탭을 닫으면 그 PTY가 죽으므로 진행 중일 수도, 뒤늦게 완료될
@@ -104,31 +129,17 @@ export function iconKey(model: string, closed: boolean, activity: SessionActivit
   return `${model}${suffix}.svg`;
 }
 
-// 행의 표시 값. 메인 행은 자기 활동과 접힌 자식들 값을 core aggregateActivity로 모으고,
-// 서브 행은 자기 활동을 그대로 쓴다(2단 트리라 더 모을 대상이 없다).
-export function rowActivity(
-  kind: RowKind,
-  selfActivity: SessionActivity,
-  childActivities: SessionActivity[],
-): SessionActivity {
-  if (kind === 'subsession') return selfActivity;
-  return aggregateActivity(selfActivity, childActivities);
-}
-
 // ─── 삭제 확인 문구 조립 ────────────────────────────────────────────────
 //
 // 실제 문구(vscode.l10n.t 호출)는 extension.ts에 둔다 — l10n 추출 도구가 리터럴 템플릿을
 // 소스에서 정적으로 찾으므로, 여기서는 어떤 값을 채울지만 정한다.
 //
-// childNames는 kind가 'subsession'이면 항상 빈 배열이다. worktree·브랜치·변경 파일 수 같은
-// 서브 삭제 영수증 항목(B-7)은 4~5단계에서 생기므로 이 계획에는 아직 없다 — 자리만 비워 둔다.
 export interface DeleteConfirmPlan {
   kind: RowKind;
   childCount: number;
   childNames: string[];
 }
 
-export function planDeleteConfirm(rowKind: RowKind, children: SessionEntry[]): DeleteConfirmPlan {
-  if (rowKind === 'subsession') return { kind: 'subsession', childCount: 0, childNames: [] };
-  return { kind: 'session', childCount: children.length, childNames: children.map((c) => c.name) };
+export function planDeleteConfirm(kind: RowKind, subs: SessionEntry[]): DeleteConfirmPlan {
+  return { kind, childCount: subs.length, childNames: subs.map((c) => c.name) };
 }

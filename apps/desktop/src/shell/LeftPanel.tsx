@@ -21,7 +21,7 @@ import { HostMark } from '../ui/HostMark';
 import { Chevron } from '../ui/chevron';
 import { StatusDot } from '../ui/dot';
 import { Icon } from '../ui/icons';
-import { buildRows, byRecentUse, recentSessions, timeAgo, toEntries, type Row, type SessionEntry } from './sessionRows';
+import { buildRows, byRecentUse, recentSessions, subsBelow, timeAgo, toEntries, type Row, type SessionEntry } from './sessionRows';
 import { dragWithPointer } from './drag';
 import { UsageStrip } from './UsageStrip';
 
@@ -502,7 +502,7 @@ function SessionRow(props: RowProps & { row: Row }) {
 
 function EntryRow(props: RowProps & { row: Exclude<Row, { type: 'more' }> }) {
   const e = () => props.row.entry;
-  const subCount = () => (props.row.type === 'main' ? props.row.subCount : 0);
+  const subCount = () => props.row.subCount;
   const selected = () => {
     const place = findSessionTab(state, e().sessionId);
     if (!place || state.center !== 'tabs' || state.focusPath !== place.path) return false;
@@ -515,7 +515,7 @@ function EntryRow(props: RowProps & { row: Exclude<Row, { type: 'more' }> }) {
   return (
     <div
       class="row"
-      classList={{ child: props.row.type === 'sub', closed: !e().open, sel: selected(), offline: !online(deviceOf(props.workspacePath)) }}
+      classList={{ child: props.row.depth > 0, deep: props.row.depth > 1, closed: !e().open, sel: selected(), offline: !online(deviceOf(props.workspacePath)) }}
       role="button"
       tabindex={0}
       data-nav
@@ -673,7 +673,7 @@ async function sessionMenu(
 
 /** 세션 삭제: 확인 창(spec/02 2.1절) 뒤 session.delete. 실패하면 세션은 그대로 두고 사유를 알린다. */
 async function deleteSession(e: SessionEntry, all: SessionEntry[], workspacePath: string): Promise<void> {
-  const subs = all.filter((x) => x.parentSessionId === e.sessionId && x.sessionId !== e.sessionId);
+  const subs = subsBelow(all, e.sessionId);
   const title =
     subs.length === 0
       ? t('shell.session.deleteTitle', [e.name])

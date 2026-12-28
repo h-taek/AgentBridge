@@ -1,5 +1,6 @@
-//! 세션 활동 판정(spec/03 7.5절), 목록 거름·정렬과 2단 트리(spec/02 2.1절).
+//! 세션 활동 판정(spec/03 7.5절), 목록 거름·정렬과 트리 순서(spec/02 2.1절).
 
+use std::collections::HashSet;
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -106,25 +107,26 @@ pub fn filter_and_sort(sessions: Vec<SessionMeta>) -> Vec<SessionMeta> {
     v
 }
 
-/// 2단 트리 순서: 루트(부모가 없거나 이 목록에 없는 고아, 자기 자신을 부모로 가리키는 줄) 바로 뒤에 그 직속 자식.
+/// 트리 순서: 루트(부모가 없거나 이 목록에 없는 고아, 자기 자신을 부모로 가리키는 줄) 바로 뒤에 그 아래 세션을 깊이 우선으로
+/// 놓는다. 서로를 부모로 가리켜 루트에서 닿지 않는 줄은 뒤에 루트처럼 놓는다. 모든 줄이 한 번씩 나온다.
 pub fn tree_order(sessions: &[SessionMeta]) -> Vec<SessionMeta> {
     let has = |id: &str| sessions.iter().any(|s| s.session_id == id);
     let is_root = |s: &SessionMeta| match &s.parent_session_id {
         None => true,
         Some(p) => p == &s.session_id || !has(p),
     };
+    let mut seen = HashSet::new();
     let mut out = vec![];
-    for root in sessions.iter().filter(|s| is_root(s)) {
-        out.push(root.clone());
-        out.extend(
-            sessions
-                .iter()
-                .filter(|s| {
-                    s.parent_session_id.as_deref() == Some(root.session_id.as_str())
-                        && s.session_id != root.session_id
-                })
-                .cloned(),
-        );
+    for top in sessions.iter().filter(|s| is_root(s)).chain(sessions) {
+        let mut stack = vec![top];
+        while let Some(s) = stack.pop() {
+            if !seen.insert(s.session_id.as_str()) {
+                continue;
+            }
+            out.push(s.clone());
+            let below = |c: &&SessionMeta| c.parent_session_id.as_ref() == Some(&s.session_id);
+            stack.extend(sessions.iter().rev().filter(below));
+        }
     }
     out
 }
@@ -215,7 +217,7 @@ mod tests {
     }
 
     // 잡는 결함: 정리된 서브가 목록에 남거나, 닫힌 세션이 열린 세션보다 앞에 오거나, 서브가 부모 뒤가 아닌 자리에 놓인다.
-    // 고아 서브가 목록에서 사라진다.
+    // 고아 서브나 오케스트레이터의 서브, 서로를 부모로 가리키는 줄이 목록에서 사라지거나 두 번 나온다.
     #[test]
     fn list_order_and_tree() {
         let mut cleaned = meta("c", Some("m"), true, "2026-01-09T00:00:00.000Z");
@@ -227,8 +229,17 @@ mod tests {
             meta("orphan", Some("gone"), true, "2026-01-07T00:00:00.000Z"),
             cleaned,
             meta("n", None, true, "2026-01-05T00:00:00.000Z"),
+            meta("s-sub", Some("s"), true, "2026-01-06T00:00:00.000Z"),
+            meta("s2", Some("m"), true, "2026-01-04T00:00:00.000Z"),
+            meta("loop1", Some("loop2"), true, "2026-01-03T00:00:00.000Z"),
+            meta("loop2", Some("loop1"), true, "2026-01-02T00:00:00.000Z"),
         ]);
         let ids: Vec<_> = tree_order(&v).into_iter().map(|s| s.session_id).collect();
-        assert_eq!(ids, ["m", "s", "orphan", "n", "old"]);
+        assert_eq!(
+            ids,
+            [
+                "m", "s", "s-sub", "s2", "orphan", "n", "old", "loop1", "loop2"
+            ]
+        );
     }
 }

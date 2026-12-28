@@ -5,7 +5,7 @@ import type { SubReceipt } from '@ergane/ui/protocol';
 import type { CoreApi } from '../core/coreApi';
 import { sentence } from '../core/language';
 import * as output from '../log/output';
-import { planDeleteConfirm, rowKindOf, childSessions, toSessionEntries, type SessionEntry } from './sessionTreeModel';
+import { planDeleteConfirm, rowKindOf, subsBelow, toSessionEntries, type SessionEntry } from './sessionTreeModel';
 
 export interface SessionRef {
   sessionId: string;
@@ -47,10 +47,10 @@ export async function deleteSessionCommand(api: CoreApi, ref?: SessionRef): Prom
   const session = all.find((s) => s.sessionId === ref.sessionId);
   if (!session) return;
 
-  // 확인 문구를 행 종류에 맞춘다 — 메인 행은 아래 서브 개수·이름을 함께 낸다.
-  const plan = planDeleteConfirm(rowKindOf(session, all), childSessions(all, session.sessionId));
+  // 아래 서브가 있으면(메인, 오케스트레이터) 함께 지워지는 서브의 개수·이름을 낸다.
+  const plan = planDeleteConfirm(rowKindOf(session, all), subsBelow(all, session.sessionId));
   let message: string;
-  if (plan.kind === 'subsession') {
+  if (plan.kind === 'subsession' && plan.childCount === 0) {
     message = vscode.l10n.t(
       'Delete subagent "{0}"?',
       session.name,

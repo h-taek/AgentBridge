@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import type { NoticeEvent, SessionListItem, UsageSnapshot } from '@ergane/ui/protocol';
 import { NoticeSeen, planNotice } from './notices';
-import { MAIN_LIMIT, buildRows, toEntries } from './sessionRows';
+import { MAIN_LIMIT, buildRows, subsBelow, toEntries } from './sessionRows';
 import { meter } from './usageModel';
 
 const item = (n: number, extra: Partial<SessionListItem> = {}): SessionListItem => ({
@@ -20,13 +20,15 @@ const item = (n: number, extra: Partial<SessionListItem> = {}): SessionListItem 
 
 describe('session rows', () => {
   // 잡는 결함: 메인 세션이 6개를 넘어도 다 보이거나 '더 보기'가 없다. 서브가 메인 줄로 섞이거나, 닫힌 서브의 지난 상태가
-  // 메인 줄을 물들인다. 부모가 목록에 없는 서브가 사라진다.
+  // 메인 줄을 물들인다. 부모가 목록에 없는 서브가 사라진다. 오케스트레이터의 서브가 목록이나 삭제 확인에서 빠지거나 그 상태가
+  // 메인 줄에 반영되지 않는다.
   it('shows six mains with more, keeps subs under their parent, and drops activity of closed sessions', () => {
     const items = [
       ...Array.from({ length: MAIN_LIMIT + 1 }, (_, i) => item(i + 1)),
       item(20, { parentSessionId: 's7', activity: 'running' }),
       item(21, { parentSessionId: 's7', activity: 'unknown', closedAt: '2026-12-30T00:00:00Z' }),
       item(22, { parentSessionId: 'elsewhere' }),
+      item(23, { parentSessionId: 's20', activity: 'failed' }),
     ];
     const entries = toEntries(items);
 
@@ -34,14 +36,16 @@ describe('session rows', () => {
     expect(first.filter((r) => r.type === 'main')).toHaveLength(MAIN_LIMIT);
     expect(first.at(-1)).toEqual({ type: 'more' });
 
-    const all = buildRows(entries, true, new Set(['s7']));
+    const all = buildRows(entries, true, new Set(['s7', 's20']));
     expect(all.some((r) => r.type === 'more')).toBe(false);
     const ids = all.map((r) => (r.type === 'more' ? 'more' : `${r.type}:${r.entry.sessionId}`));
     expect(ids).toContain('main:s22');
     const parent = all.find((r) => r.type === 'main' && r.entry.sessionId === 's7');
-    expect(parent).toMatchObject({ subCount: 2, activity: 'running' });
+    expect(parent).toMatchObject({ subCount: 2, activity: 'failed' });
     const at = ids.indexOf('main:s7');
-    expect(ids.slice(at + 1, at + 3).sort()).toEqual(['sub:s20', 'sub:s21']);
+    expect(ids.slice(at + 1, at + 4)).toEqual(['sub:s20', 'sub:s23', 'sub:s21']);
+    expect(all.slice(at + 1, at + 4)).toMatchObject([{ depth: 1, subCount: 1, activity: 'failed' }, { depth: 2 }, { depth: 1 }]);
+    expect(subsBelow(entries, 's7').map((e) => e.sessionId)).toEqual(['s20', 's23', 's21']);
   });
 });
 

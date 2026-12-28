@@ -46,35 +46,65 @@ export function aggregate(self: SessionActivity, children: SessionActivity[]): S
   return children.reduce((best, c) => (rank(c) < rank(best) ? c : best), self);
 }
 
+/** 부모 아래로 묶은 세션 하나. */
+export interface SessionNode {
+  entry: SessionEntry;
+  subs: SessionNode[];
+}
+
+/** 부모 아래로 묶는다. 부모가 이 목록에 없거나 서로를 부모로 가리키는 세션은 메인으로 올린다. 모든 세션이 한 번씩 나온다. */
+export function sessionTree(entries: readonly SessionEntry[]): SessionNode[] {
+  const ids = new Set(entries.map((e) => e.sessionId));
+  const seen = new Set<string>();
+  const grow = (entry: SessionEntry): SessionNode => {
+    seen.add(entry.sessionId);
+    return { entry, subs: entries.filter((e) => e.parentSessionId === entry.sessionId && !seen.has(e.sessionId)).map(grow) };
+  };
+  const isMain = (e: SessionEntry) => e.parentSessionId === undefined || e.parentSessionId === e.sessionId || !ids.has(e.parentSessionId);
+  const mains = entries.filter(isMain).map(grow);
+  for (const e of entries) if (!seen.has(e.sessionId)) mains.push(grow(e));
+  return mains;
+}
+
+/** 그 아래 세션 전부. */
+const below = (n: SessionNode): SessionEntry[] => n.subs.flatMap((s) => [s.entry, ...below(s)]);
+
+/** 그 세션을 지우면 함께 지워지는 서브(아래 전부). */
+export function subsBelow(entries: readonly SessionEntry[], sessionId: string): SessionEntry[] {
+  const find = (nodes: SessionNode[]): SessionNode | undefined => {
+    for (const n of nodes) {
+      const hit = n.entry.sessionId === sessionId ? n : find(n.subs);
+      if (hit) return hit;
+    }
+    return undefined;
+  };
+  const node = find(sessionTree(entries));
+  return node ? below(node) : [];
+}
+
 export type Row =
-  | { type: 'main'; entry: SessionEntry; activity: SessionActivity; subCount: number }
-  | { type: 'sub'; entry: SessionEntry; activity: SessionActivity }
+  /** `subCount`는 직속 서브 수, `depth`는 메인 0 · 메인의 서브 1 · 오케스트레이터의 서브 2. */
+  | { type: 'main' | 'sub'; entry: SessionEntry; activity: SessionActivity; subCount: number; depth: number }
   | { type: 'more' };
 
 /**
- * 한 워크스페이스의 줄. 부모가 이 워크스페이스에 없는 서브(고아)는 메인 줄로 올린다.
- * `showAll`이면 메인을 모두, 아니면 MAIN_LIMIT개와 '더 보기'. `expanded`에 든 메인 아래에 서브 줄을 둔다.
+ * 한 워크스페이스의 줄. `showAll`이면 메인을 모두, 아니면 MAIN_LIMIT개와 '더 보기'. `expanded`에 든 세션 아래에 서브 줄을 둔다.
+ * 줄의 상태는 자기와 그 아래 전부를 모은 값이다.
  */
 export function buildRows(entries: readonly SessionEntry[], showAll: boolean, expanded: ReadonlySet<string>): Row[] {
-  const ids = new Set(entries.map((e) => e.sessionId));
-  const isSub = (e: SessionEntry) =>
-    e.parentSessionId !== undefined && e.parentSessionId !== e.sessionId && ids.has(e.parentSessionId);
-  const mains = entries.filter((e) => !isSub(e));
-  const shown = showAll ? mains : mains.slice(0, MAIN_LIMIT);
+  const mains = sessionTree(entries);
   const rows: Row[] = [];
-  for (const m of shown) {
-    const subs = entries.filter((e) => isSub(e) && e.parentSessionId === m.sessionId);
+  const add = (n: SessionNode, depth: number) => {
     rows.push({
-      type: 'main',
-      entry: m,
-      activity: aggregate(
-        visibleActivity(m),
-        subs.map((s) => visibleActivity(s)),
-      ),
-      subCount: subs.length,
+      type: depth === 0 ? 'main' : 'sub',
+      entry: n.entry,
+      activity: aggregate(visibleActivity(n.entry), below(n).map(visibleActivity)),
+      subCount: n.subs.length,
+      depth,
     });
-    if (expanded.has(m.sessionId)) for (const s of subs) rows.push({ type: 'sub', entry: s, activity: visibleActivity(s) });
-  }
+    if (expanded.has(n.entry.sessionId)) for (const s of n.subs) add(s, depth + 1);
+  };
+  for (const m of showAll ? mains : mains.slice(0, MAIN_LIMIT)) add(m, 0);
   if (!showAll && mains.length > MAIN_LIMIT) rows.push({ type: 'more' });
   return rows;
 }
@@ -89,16 +119,10 @@ export function timeAgo(iso: string, now: number): { key: 'now' | 'minutes' | 'h
   return { key: 'days', n: Math.floor(hours / 24) };
 }
 
-/**
- * 모든 워크스페이스의 메인 세션을 마지막 활동이 늦은 것부터. 서브(부모가 같은 워크스페이스 목록에 있는 세션)는 뺀다.
- */
+/** 모든 워크스페이스의 메인 세션을 마지막 활동이 늦은 것부터. 서브는 뺀다. */
 export function recentSessions(lists: readonly { path: string; entries: readonly SessionEntry[] }[]): { path: string; entry: SessionEntry }[] {
   return lists
-    .flatMap(({ path, entries }) => {
-      const ids = new Set(entries.map((e) => e.sessionId));
-      const isSub = (e: SessionEntry) => e.parentSessionId !== undefined && e.parentSessionId !== e.sessionId && ids.has(e.parentSessionId);
-      return entries.filter((e) => !isSub(e)).map((entry) => ({ path, entry }));
-    })
+    .flatMap(({ path, entries }) => sessionTree(entries).map(({ entry }) => ({ path, entry })))
     .sort((a, b) => b.entry.lastActiveAt.localeCompare(a.entry.lastActiveAt));
 }
 

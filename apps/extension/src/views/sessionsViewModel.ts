@@ -1,19 +1,19 @@
 // 세션 목록이 그릴 행을 만든다. 순수 함수라 vscode도 웹뷰도 모른다.
 //
-// 트리를 웹뷰로 옮기면서 2단 접기·부모 집계·순서를 우리가 쥐게 됐다. 판정은 전부 여기 두고
+// 트리를 웹뷰로 옮기면서 접기·부모 집계·순서를 우리가 쥐게 됐다. 판정은 전부 여기 두고
 // 웹뷰는 받은 행을 그리기만 한다 — 웹뷰 스크립트는 tsc가 안 보기 때문이다.
 
 import type { SessionActivity } from '@ergane/ui/protocol';
 import type { CliKind } from '../shared/types';
 import {
-  rowKindOf,
-  rootSessions,
-  childSessions,
+  aggregateActivity,
+  below,
   iconKey,
-  rowActivity,
+  sessionTree,
   visibleActivity,
   type RowKind,
   type SessionEntry,
+  type SessionNode,
 } from './sessionTreeModel';
 
 export interface SessionRowView {
@@ -24,7 +24,8 @@ export interface SessionRowView {
   /** media/dots/ 아래 파일명. 웹뷰가 그대로 img src로 쓴다. */
   iconKey: string;
   timeAgo: string;
-  depth: 0 | 1;
+  /** 메인 0, 메인의 서브 1, 오케스트레이터의 서브 2. */
+  depth: number;
   hasChildren: boolean;
   collapsed: boolean;
   closed: boolean;
@@ -45,29 +46,25 @@ export function buildSessionRows(input: SessionRowsInput): SessionRowView[] {
   const visible = (s: SessionEntry): SessionActivity =>
     visibleActivity(s.active, activityOf(s.sessionId));
 
-  const row = (s: SessionEntry, depth: 0 | 1, kind: RowKind, children: SessionEntry[]): SessionRowView => {
-    const activity = rowActivity(kind, visible(s), children.map(visible));
-    return {
+  const out: SessionRowView[] = [];
+  const add = (node: SessionNode, depth: number): void => {
+    const s = node.session;
+    const activity = aggregateActivity(visible(s), below(node).map(visible));
+    out.push({
       sessionId: s.sessionId,
-      kind,
+      kind: depth === 0 ? 'session' : 'subsession',
       name: s.name,
       model: s.model,
       iconKey: iconKey(s.model, !s.active, activity),
       timeAgo: timeAgo(s.lastActiveAt, now, timeLabels),
       depth,
-      hasChildren: children.length > 0,
+      hasChildren: node.subs.length > 0,
       collapsed: collapsed.has(s.sessionId),
       closed: !s.active,
-    };
+    });
+    if (!collapsed.has(s.sessionId)) for (const sub of node.subs) add(sub, depth + 1);
   };
-
-  const out: SessionRowView[] = [];
-  for (const root of rootSessions(sessions)) {
-    const children = childSessions(sessions, root.sessionId);
-    out.push(row(root, 0, rowKindOf(root, sessions), children));
-    if (collapsed.has(root.sessionId)) continue;
-    for (const child of children) out.push(row(child, 1, 'subsession', []));
-  }
+  for (const root of sessionTree(sessions)) add(root, 0);
   return out;
 }
 
