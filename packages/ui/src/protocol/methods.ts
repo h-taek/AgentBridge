@@ -54,6 +54,7 @@ import type { SessionOpenResult } from "./SessionOpenResult";
 import type { SessionRef } from "./SessionRef";
 import type { SessionRenameParams } from "./SessionRenameParams";
 import type { SessionSendPromptParams } from "./SessionSendPromptParams";
+import type { SessionSetPinnedParams } from "./SessionSetPinnedParams";
 import type { SessionSizeParams } from "./SessionSizeParams";
 import type { SettingsGetResult } from "./SettingsGetResult";
 import type { SettingsMigrateParams } from "./SettingsMigrateParams";
@@ -87,6 +88,7 @@ export type RequestMap = {
   "session.closePlan": { params: SessionRef; result: SessionClosePlanResult };
   "session.end": { params: SessionRef; result: Empty };
   "session.rename": { params: SessionRenameParams; result: Empty };
+  "session.setPinned": { params: SessionSetPinnedParams; result: Empty };
   "session.delete": { params: SessionRef; result: SessionDeleteResult };
   "session.list": { params: WorkspaceRef; result: Array<SessionListItem> };
   "attachment.save": { params: AttachmentSaveParams; result: PathResult };
@@ -157,6 +159,7 @@ export const METHOD_NAMES: readonly MethodName[] = [
   "session.closePlan",
   "session.end",
   "session.rename",
+  "session.setPinned",
   "session.delete",
   "session.list",
   "attachment.save",

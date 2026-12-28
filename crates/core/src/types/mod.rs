@@ -160,6 +160,10 @@ pub struct SessionMeta {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub board_hidden_at: Option<String>,
+    /// 고정한 시각(spec/02 2.2절).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub pinned_at: Option<String>,
 }
 
 /// 같은 디스크 안 이동·이름 변경을 알아보는 폴더 표지. 셋이 모두 같아야 같은 폴더다.

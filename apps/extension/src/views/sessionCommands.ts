@@ -41,11 +41,26 @@ export async function renameSessionCommand(api: CoreApi, ref?: SessionRef): Prom
   }
 }
 
+/** 세션을 고정하거나 푼다(spec/02 2.2절). */
+export async function setPinnedCommand(api: CoreApi, sessionId: string, pinned: boolean): Promise<void> {
+  try {
+    await api.session.setPinned({ sessionId, pinned });
+  } catch (err) {
+    void vscode.window.showErrorMessage(
+      vscode.l10n.t('Ergane: Couldn’t change the pin: {0}', err instanceof Error ? err.message : String(err)),
+    );
+  }
+}
+
 export async function deleteSessionCommand(api: CoreApi, ref?: SessionRef): Promise<void> {
   if (!ref?.sessionId) return;
   const all = await loadEntries(api);
   const session = all.find((s) => s.sessionId === ref.sessionId);
   if (!session) return;
+  if (session.pinnedAt) {
+    void vscode.window.showWarningMessage(vscode.l10n.t('A pinned session can’t be deleted. Unpin it first.'));
+    return;
+  }
 
   // 아래 서브가 있으면(메인, 오케스트레이터) 함께 지워지는 서브의 개수·이름을 낸다.
   const plan = planDeleteConfirm(rowKindOf(session, all), subsBelow(all, session.sessionId));

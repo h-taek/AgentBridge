@@ -17,7 +17,7 @@ function html(): string {
     { fsPath: '/ext/assets', toString: () => 'file:///ext/assets' } as never,
     fakeCore().api,
     { get: () => [], update: async () => undefined } as never,
-    { open: () => undefined, rename: () => undefined, delete: () => undefined },
+    { open: () => undefined, rename: () => undefined, delete: () => undefined, setPinned: () => undefined },
   );
   return (provider as unknown as { buildHtml(w: unknown): string }).buildHtml(webview);
 }
@@ -69,7 +69,7 @@ describe('views/sessionsView — core 이벤트', () => {
       { fsPath: '/ext/assets', toString: () => 'file:///ext/assets' } as never,
       core.api,
       storage,
-      { open: () => undefined, rename: () => undefined, delete: () => undefined },
+      { open: () => undefined, rename: () => undefined, delete: () => undefined, setPinned: () => undefined },
     );
     const posted: Array<{ type: string; rows?: Array<{ sessionId: string }>; strip?: { meters: unknown[] } }> = [];
     let onMessage: (m: unknown) => void = () => undefined;
@@ -160,7 +160,7 @@ describe('views/sessionsView — 탭 연동·새로고침·웹뷰 폐기', () =>
     const core = fakeCore(impl);
     const provider = new SessionsViewProvider(
       { fsPath: '/ext', toString: () => 'file:///ext' } as never, core.api, storage,
-      { open: () => undefined, rename: () => undefined, delete: () => undefined },
+      { open: () => undefined, rename: () => undefined, delete: () => undefined, setPinned: () => undefined },
     );
     const posted: Array<{ type: string; id?: string }> = [];
     let onDispose: () => void = () => undefined;

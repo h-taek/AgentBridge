@@ -49,7 +49,7 @@ export function fakeCore(impl: Impl = {}, workspace: HostWorkspace | undefined =
       create: call('session.create'), open: call('session.open'), detach: call('session.detach'),
       input: call('session.input'), resize: call('session.resize'), focus: call('session.focus'),
       sendPrompt: call('session.sendPrompt'), closePlan: call('session.closePlan'),
-      rename: call('session.rename'), delete: call('session.delete'), list: call('session.list'),
+      rename: call('session.rename'), setPinned: call('session.setPinned'), delete: call('session.delete'), list: call('session.list'),
     },
     attachment: { save: call('attachment.save') },
     board: {

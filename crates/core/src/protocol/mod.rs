@@ -399,6 +399,13 @@ pub struct SessionRenameParams {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
+pub struct SessionSetPinnedParams {
+    pub session_id: String,
+    pub pinned: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
 pub struct WorkspaceRef {
     pub workspace_id: String,
 }

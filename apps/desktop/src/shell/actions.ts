@@ -5,7 +5,7 @@ import { call } from '../invoke';
 import { t } from '../i18n';
 import { confirm, openMenu, toast, type ConfirmLine } from '../overlays';
 import { pickRemoteFolder } from '../overlays/remote';
-import { findTab } from '../state/actions';
+import { findTab, isPinnedTab, sessionIdOf, sessionTitle } from '../state/actions';
 import type { Tab } from '../state/model';
 import { closeTabs, closeWorkspace, errorText, flushSave, openWorkspace, state } from '../state/store';
 import { getTabKind } from '../tabs/registry';
@@ -40,19 +40,39 @@ export async function collectDiscardLines(tabs: readonly Tab[]): Promise<Confirm
   return lines.flatMap((l) => (l ? [{ label: l.label, detail: l.workspace }] : []));
 }
 
+/** 고정된 세션 탭의 줄(워크스페이스를 닫으면 함께 끝난다). */
+function pinnedLines(tabs: readonly Tab[]): ConfirmLine[] {
+  return tabs
+    .filter((tab) => isPinnedTab(state, tab))
+    .flatMap((tab) => {
+      const path = findTab(state, tab.id)?.path ?? '';
+      const item = state.sessions[path]?.find((i) => i.sessionId === sessionIdOf(tab));
+      const detail = state.workspaces.find((w) => w.path === path)?.title ?? path;
+      return item ? [{ label: sessionTitle(item), detail, harness: item.model ?? undefined }] : [];
+    });
+}
+
 /**
  * 모은 줄이 있으면 한 번 묻는다. 닫아도 되면 true. 작업 중인 세션과 저장 못 한 수정이 둘 다 있으면 한 창에 두 묶음으로
- * 모은다(spec/02 2.2절의 '한 창에 모은다').
+ * 모은다(spec/02 2.2절의 '한 창에 모은다'). `pinnedOnly`면 `sessions`가 작업 중이 아닌 고정된 세션뿐이다.
  */
-export async function confirmClosing(sessions: ConfirmLine[], discards: ConfirmLine[] = []): Promise<boolean> {
+export async function confirmClosing(sessions: ConfirmLine[], discards: ConfirmLine[] = [], pinnedOnly = false): Promise<boolean> {
   if (sessions.length === 0 && discards.length === 0) return true;
   const both = sessions.length > 0 && discards.length > 0;
   const choice = await confirm({
     probe: 'overlay.quit',
-    title: t(both ? 'shell.close.bothTitle' : discards.length ? 'shell.close.discardTitle' : 'shell.close.title'),
+    title: t(
+      both && !pinnedOnly
+        ? 'shell.close.bothTitle'
+        : discards.length
+          ? 'shell.close.discardTitle'
+          : pinnedOnly
+            ? 'shell.close.pinnedTitle'
+            : 'shell.close.title',
+    ),
     body: discards.length ? t('shell.close.discardBody') : undefined,
     list: both
-      ? [{ header: t('shell.close.sessionsHeader') }, ...sessions, { header: t('shell.close.discardsHeader') }, ...discards]
+      ? [{ header: t(pinnedOnly ? 'shell.close.pinnedHeader' : 'shell.close.sessionsHeader') }, ...sessions, { header: t('shell.close.discardsHeader') }, ...discards]
       : [...sessions, ...discards],
     actions: [
       { id: 'cancel', label: t('shell.common.cancel') },
@@ -106,12 +126,12 @@ async function confirmEnabled(): Promise<boolean> {
 /**
  * 사용자가 탭을 닫는다. 하나면 그 종류의 beforeClose(세션 탭의 닫기 확인), 여럿이면 quitItem을 모아 확인 창 하나.
  * 저장 못 한 수정(discardItem)은 앱 설정과 상관없이 늘 같은 확인 창에 모아 묻는다.
- * 취소하면 아무 탭도 닫지 않는다. 닫았으면 true.
+ * 취소하면 아무 탭도 닫지 않는다. 닫았으면 true. 고정된 세션의 탭은 빼고 닫는다(spec/02 2.2절).
  */
 export async function requestCloseTabs(tabIds: readonly string[]): Promise<boolean> {
   const tabs = tabIds.flatMap((id) => {
     const place = findTab(state, id);
-    return place ? [place.tab] : [];
+    return place && !isPinnedTab(state, place.tab) ? [place.tab] : [];
   });
   if (tabs.length === 0) return false;
   const discards = await collectDiscardLines(tabs);
@@ -135,9 +155,11 @@ export async function requestCloseWorkspaces(paths: readonly string[]): Promise<
   if (targets.length === 0) return false;
   const tabs = targets.flatMap((w) => Object.values(w.groups).flatMap((g) => g.tabs));
   const enabled = await confirmEnabled();
-  const sessions = enabled ? await collectQuitLines(tabs) : [];
+  const working = enabled ? await collectQuitLines(tabs) : [];
+  const seen = new Set(working.map(lineKey));
+  const pinned = enabled ? pinnedLines(tabs).filter((l) => !seen.has(lineKey(l))) : [];
   const discards = await collectDiscardLines(tabs);
-  if (!(await confirmClosing(sessions, discards))) return false;
+  if (!(await confirmClosing([...working, ...pinned], discards, working.length === 0 && pinned.length > 0))) return false;
   const ending = await askRemoteEnd(tabs, enabled);
   if (!ending) return false;
   // 뿌리가 풀리기(closeWorkspace) 전에 그 뒤 수정까지 저장을 마친다.

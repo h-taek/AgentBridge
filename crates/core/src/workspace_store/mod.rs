@@ -241,6 +241,7 @@ pub struct SessionPatch {
     pub merged_at: Option<String>,
     pub round_kept_at: Option<String>,
     pub board_hidden_at: Option<Option<String>>,
+    pub pinned_at: Option<Option<String>>,
 }
 
 fn set_or_remove(
@@ -293,6 +294,7 @@ impl SessionPatch {
             m.insert("roundKeptAt".into(), json!(x));
         }
         set_or_remove(m, "boardHiddenAt", &self.board_hidden_at, false);
+        set_or_remove(m, "pinnedAt", &self.pinned_at, false);
     }
 }
 

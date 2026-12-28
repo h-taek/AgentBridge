@@ -48,6 +48,7 @@ methods! {
     SessionClosePlan => "session.closePlan": SessionRef => SessionClosePlanResult;
     SessionEnd => "session.end": SessionRef => Empty;
     SessionRename => "session.rename": SessionRenameParams => Empty;
+    SessionSetPinned => "session.setPinned": SessionSetPinnedParams => Empty;
     SessionDelete => "session.delete": SessionRef => SessionDeleteResult;
     SessionList => "session.list": WorkspaceRef => Vec<SessionListItem>;
 
@@ -195,6 +196,7 @@ pub(super) fn export_types(cfg: &ts_rs::Config) -> Result<(), ts_rs::ExportError
         SessionClosePlanResult,
         SessionDeleteResult,
         SessionRenameParams,
+        SessionSetPinnedParams,
         WorkspaceRef,
         SessionListItem,
         SessionMeta,

@@ -569,10 +569,21 @@ function EntryRow(props: RowProps & { row: Exclude<Row, { type: 'more' }> }) {
             {subCount()}
           </button>
         </Show>
-        {ago()}
+        <Show when={e().pinnedAt} fallback={ago()}>
+          <Icon name="pin" size={13} class="pinned" />
+        </Show>
       </span>
     </div>
   );
+}
+
+async function setPinned(e: SessionEntry, pinned: boolean, workspacePath: string): Promise<void> {
+  try {
+    await request('session.setPinned', { sessionId: e.sessionId, pinned });
+  } catch (err) {
+    void toast({ kind: 'error', message: t('shell.session.pinFailed', [errorText(err)]) });
+  }
+  void refreshSessions(workspacePath);
 }
 
 async function renameSession(sessionId: string, title: string, workspacePath: string): Promise<void> {
@@ -650,7 +661,7 @@ async function deleteProject(path: string, closed: boolean, sessions: number): P
   forgetWorkspace(path);
 }
 
-/** 세션 줄 우클릭 메뉴(spec/02 6.1절): 이름 바꾸기 · 세션 삭제. '프로젝트' 목록과 '최근' 묶음이 같이 쓴다. */
+/** 세션 줄 우클릭 메뉴(spec/02 6.1절): 고정(메인만) · 이름 바꾸기 · 세션 삭제(고정된 세션은 누를 수 없다). '프로젝트' 목록과 '최근' 묶음이 같이 쓴다. */
 async function sessionMenu(
   anchor: DOMRect,
   entry: SessionEntry,
@@ -661,12 +672,14 @@ async function sessionMenu(
   const picked = await openMenu(
     anchor,
     [
+      ...(entry.parentSessionId === undefined ? [{ id: 'pin', label: t(entry.pinnedAt ? 'shell.session.unpin' : 'shell.session.pin') }] : []),
       { id: 'rename', label: t('shell.session.rename') },
       { separator: true },
-      { id: 'delete', label: t('shell.session.delete') },
+      { id: 'delete', label: t('shell.session.delete'), disabled: !!entry.pinnedAt },
     ],
     { probe: 'overlay.rc-row' },
   );
+  if (picked === 'pin') await setPinned(entry, !entry.pinnedAt, workspacePath);
   if (picked === 'rename') setRenaming({ id: entry.sessionId, text: entry.name });
   if (picked === 'delete') await deleteSession(entry, all, workspacePath);
 }

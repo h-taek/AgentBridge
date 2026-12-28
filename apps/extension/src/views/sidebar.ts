@@ -11,7 +11,7 @@ import { ProfileSection } from './profilePanel';
 import { BoardViewProvider } from './boardView';
 import { HtmlViewerProvider } from './viewerPanel';
 import { chatPanelEvents } from './chatPanel';
-import { deleteSessionCommand, renameSessionCommand } from './sessionCommands';
+import { deleteSessionCommand, renameSessionCommand, setPinnedCommand } from './sessionCommands';
 
 /**
  * 사이드바(세션 목록·사용량 줄·Context·보드)·뷰어·설정·알림 등록(spec/03 13.1절).
@@ -43,6 +43,7 @@ export function registerSidebar(context: vscode.ExtensionContext, api: CoreApi, 
     open: (s) => void vscode.commands.executeCommand('ergane.openSession', { sessionId: s.sessionId }),
     rename: (s) => void vscode.commands.executeCommand('ergane.renameSession', { sessionId: s.sessionId }),
     delete: (s) => void vscode.commands.executeCommand('ergane.deleteSession', { sessionId: s.sessionId }),
+    setPinned: (s, pinned) => void setPinnedCommand(api, s.sessionId, pinned),
   });
   sub(
     vscode.window.registerWebviewViewProvider(SessionsViewProvider.viewType, sessionsView, {

@@ -79,6 +79,7 @@ function fakeCore() {
       sendPrompt: req('session.sendPrompt'),
       closePlan: req('session.closePlan'),
       rename: unused,
+      setPinned: unused,
       delete: unused,
       list: req('session.list'),
     },
@@ -748,6 +749,26 @@ describe('chatPanel', () => {
       assert.equal(await tab.requestClose(ctx(false)), 'kept');
       assert.equal(core.sent('session.detach').length, 0);
       assert.equal(hub.get('s1'), tab);
+    });
+
+    // 잡는 결함: 고정된 세션의 탭을 닫으면 세션이 끝난다. 창을 닫을 때까지 되살리려 하거나, 고정을 풀어도 계속 되살린다.
+    it('고정된 세션이면 묻지 않고 탭을 남긴다. 창이 내려가는 중이거나 고정을 풀었으면 닫는다', async () => {
+      const core = fakeCore();
+      const hub = new TabHub(core.api);
+      const { tab } = await openTab(core, hub, 1);
+      const list = async (pinnedAt?: string) => {
+        core.replies['session.list'] = () => [{ sessionId: 's1', model: 'claude', cwd: '/', pinnedAt }];
+        await hub.refresh(noHandlers);
+      };
+      await list('2026-12-28T00:00:00Z');
+      assert.equal(await tab.requestClose(ctx(true)), 'kept');
+      assert.equal(core.sent('session.detach').length, 0);
+      await list();
+      assert.equal(await tab.requestClose(ctx(true)), 'closed');
+
+      const second = await openTab(core, hub, 1);
+      await list('2026-12-28T00:00:00Z');
+      assert.equal(await second.tab.requestClose({ ...ctx(true), shuttingDown: true }), 'closed');
     });
 
     it('닫기를 고르면 세션에서 떼고 더는 이벤트를 받지 않는다', async () => {

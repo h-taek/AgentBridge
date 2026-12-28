@@ -161,6 +161,7 @@ mod tests {
             merged_at: None,
             round_kept_at: None,
             board_hidden_at: None,
+            pinned_at: None,
         }
     }
 

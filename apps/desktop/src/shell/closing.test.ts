@@ -1,5 +1,5 @@
 // store가 워크스페이스 목록을 core에 알리는 일과, 탭 닫기 확인(spec/02 2.2절). core 연결·앱 저장소는 가짜다.
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import type { HostWorkspacesSetResult } from '@ergane/ui/protocol';
 
 const setWorkspaces = vi.fn<(paths: string[]) => Promise<HostWorkspacesSetResult>>();
@@ -212,6 +212,35 @@ describe('closing several tabs', () => {
     answer = 'close';
     expect(await actions.requestCloseTabs(['s2', 's3'])).toBe(true);
     expect(openTabIds(store)).toEqual(['s1']);
+  });
+
+  // 잡는 결함: 고정된 탭이 ⌘W나 여럿 닫기로 닫히거나, 다른 탭이 그 앞에 놓인다. 워크스페이스를 닫을 때 고정된 세션이 함께 끝나는
+  // 것을 알리지 않는다. 워크스페이스를 열어도 고정된 세션의 탭이 열리지 않는다.
+  it('opens pinned sessions, keeps a pinned tab first and open, and names it before closing the workspace', async () => {
+    const { store, actions } = await setup();
+    const { request } = await import('../core/client');
+    const pinned = (sessionId: string, title: string) => ({ sessionId, title, model: 'claude', pinnedAt: `2026-12-28T00:00:00Z${sessionId}` });
+    vi.mocked(request).mockImplementation((async (m: string) => (m === 'session.list' ? [pinned('s3', '코디')] : [])) as never);
+    onTestFinished(() => void vi.mocked(request).mockImplementation(async () => [] as never));
+    await flush();
+    await store.refreshSessions('/ws/a');
+    expect(openTabIds(store)).toEqual(['s3', 's1', 's2']);
+    const group = Object.values(store.state.workspaces[0].groups)[0];
+    store.moveTab('s1', group.id, 0);
+    expect(openTabIds(store)).toEqual(['s3', 's1', 's2']);
+
+    expect(await actions.requestCloseTabs(['s3'])).toBe(false);
+    expect(await actions.requestCloseTabs(['s3', 's1', 's2'])).toBe(true);
+    expect(openTabIds(store)).toEqual(['s3']);
+    confirmCalls.length = 0;
+    answer = 'cancel';
+    expect(await actions.requestCloseWorkspaces(['/ws/a'])).toBe(false);
+    expect(confirmCalls).toMatchObject([{ title: expect.stringMatching(/고정|pinned/), list: [{ label: '코디' }] }]);
+
+    answer = 'close';
+    expect(await actions.requestCloseWorkspaces(['/ws/a'])).toBe(true);
+    store.openWorkspace('/ws/a');
+    expect(store.findSessionTab('s3')).not.toBeNull();
   });
 
   // 잡는 결함: 앱 설정 '닫기 전 확인'을 꺼도 확인 창이 뜨거나 탭의 beforeClose가 닫기를 막는다.

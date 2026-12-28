@@ -21,6 +21,7 @@ export interface SessionsViewActions {
   open(session: SessionEntry): void;
   rename(session: SessionEntry): void;
   delete(session: SessionEntry): void;
+  setPinned(session: SessionEntry, pinned: boolean): void;
 }
 
 export class SessionsViewProvider implements vscode.WebviewViewProvider {
@@ -95,6 +96,9 @@ export class SessionsViewProvider implements vscode.WebviewViewProvider {
           break;
         case 'delete':
           this.withSession(msg.id, (s) => this.actions.delete(s));
+          break;
+        case 'pin':
+          this.withSession(msg.id, (s) => this.actions.setPinned(s, !s.pinnedAt));
           break;
         case 'toggle':
           if (msg.id) void this.toggle(msg.id);
@@ -192,6 +196,8 @@ export class SessionsViewProvider implements vscode.WebviewViewProvider {
       labels: {
         rename: vscode.l10n.t('Rename session'),
         remove: vscode.l10n.t('Delete session'),
+        pin: vscode.l10n.t('Pin'),
+        unpin: vscode.l10n.t('Unpin'),
       },
     });
     this.renderUsage();
@@ -298,13 +304,18 @@ export class SessionsViewProvider implements vscode.WebviewViewProvider {
     flex-shrink:0;
     font-size:11px; color: var(--vscode-descriptionForeground);
   }
+  /* 고정된 행의 핀. 시간 대신 행 오른쪽 끝에 둔다. */
+  .ago svg { width:13px; height:13px; display:block; }
+  .ago:has(svg) { margin-left:auto; }
+  .ago:has(svg) + .acts { margin-left:0; }
   .acts { display:none; margin-left:auto; padding-left:8px; flex-shrink:0; gap:2px; }
   .row:hover .acts, .row:focus-within .acts { display:inline-flex; }
   .acts button {
     background:none; border:none; padding:2px; border-radius:4px; cursor:pointer;
     color: var(--vscode-icon-foreground); display:inline-flex;
   }
-  .acts button:hover { background: var(--vscode-toolbar-hoverBackground); }
+  .acts button:disabled { opacity:.4; cursor:default; }
+  .acts button:hover:enabled { background: var(--vscode-toolbar-hoverBackground); }
   .acts svg { width:14px; height:14px; }
   .acts button:first-child svg { width:13.3px; height:13.3px; }
 
@@ -330,7 +341,8 @@ export class SessionsViewProvider implements vscode.WebviewViewProvider {
   }
   #menu.open { display:block; }
   #menu div { padding:4px 10px; border-radius:4px; cursor:pointer; font-size:12px; }
-  #menu div:hover { background: var(--vscode-menu-selectionBackground, var(--vscode-list-hoverBackground)); }
+  #menu div.off { opacity:.5; cursor:default; }
+  #menu div:not(.off):hover { background: var(--vscode-menu-selectionBackground, var(--vscode-list-hoverBackground)); }
 </style>
 </head>
 <body>
@@ -355,7 +367,12 @@ export class SessionsViewProvider implements vscode.WebviewViewProvider {
   const menuEl = document.getElementById('menu');
   const tipEl = document.getElementById('tip');
   let selected = null;
-  let labels = ${JSON.stringify({ rename: vscode.l10n.t('Rename session'), remove: vscode.l10n.t('Delete session') })};
+  let labels = ${JSON.stringify({
+    rename: vscode.l10n.t('Rename session'),
+    remove: vscode.l10n.t('Delete session'),
+    pin: vscode.l10n.t('Pin'),
+    unpin: vscode.l10n.t('Unpin'),
+  })};
 
   const svg = (d, w) =>
     '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="' + (w || 2) +
@@ -364,6 +381,8 @@ export class SessionsViewProvider implements vscode.WebviewViewProvider {
   const CHEVRON_DOWN = svg('<path d="M6 9l6 6 6-6"/>', 1.65);
   const EDIT = svg('<path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/>', 1.8);
   const TRASH = svg('<path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 14H6L5 6"/>', 1.8);
+
+  const PIN = svg('<path d="M9 4h6l-1 6 3 3H7l3-3z"/><path d="M12 16v5"/>', 1.65).replace('fill="none"', 'fill="currentColor"');
 
   function showTip(el, lines) {
     if (!lines || !lines.length) return;
@@ -440,7 +459,8 @@ export class SessionsViewProvider implements vscode.WebviewViewProvider {
 
       const ago = document.createElement('span');
       ago.className = 'ago';
-      ago.textContent = r.timeAgo;
+      if (r.pinned) ago.innerHTML = PIN;
+      else ago.textContent = r.timeAgo;
 
       const acts = document.createElement('span');
       acts.className = 'acts';
@@ -448,6 +468,7 @@ export class SessionsViewProvider implements vscode.WebviewViewProvider {
         const b = document.createElement('button');
         b.innerHTML = icon;
         b.title = title;
+        b.disabled = kind === 'delete' && r.pinned;
         b.addEventListener('click', (e) => {
           e.stopPropagation();
           api.postMessage({ type: kind, id: r.sessionId });
@@ -458,7 +479,7 @@ export class SessionsViewProvider implements vscode.WebviewViewProvider {
       row.append(twist, dot, name, ago, acts);
       row.addEventListener('click', () => open(r.sessionId));
       row.addEventListener('keydown', (e) => onKey(e, r));
-      row.addEventListener('contextmenu', (e) => showMenu(e, r.sessionId));
+      row.addEventListener('contextmenu', (e) => showMenu(e, r));
       listEl.appendChild(row);
     }
   }
@@ -481,15 +502,21 @@ export class SessionsViewProvider implements vscode.WebviewViewProvider {
     }
   }
 
-  function showMenu(e, id) {
+  function showMenu(e, r) {
     e.preventDefault();
     menuEl.replaceChildren();
-    for (const [kind, label] of [['rename', labels.rename], ['delete', labels.remove]]) {
+    const pin = r.canPin ? [['pin', r.pinned ? labels.unpin : labels.pin]] : [];
+    for (const [kind, label] of [...pin, ['rename', labels.rename], ['delete', labels.remove]]) {
       const item = document.createElement('div');
       item.textContent = label;
+      if (kind === 'delete' && r.pinned) {
+        item.className = 'off';
+        menuEl.appendChild(item);
+        continue;
+      }
       item.addEventListener('click', () => {
         menuEl.classList.remove('open');
-        api.postMessage({ type: kind, id: id });
+        api.postMessage({ type: kind, id: r.sessionId });
       });
       menuEl.appendChild(item);
     }

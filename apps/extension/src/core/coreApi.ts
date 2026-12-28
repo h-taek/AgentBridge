@@ -57,6 +57,7 @@ export interface CoreApi {
     sendPrompt: Call<'session.sendPrompt'>;
     closePlan: Call<'session.closePlan'>;
     rename: Call<'session.rename'>;
+    setPinned: Call<'session.setPinned'>;
     delete: Call<'session.delete'>;
     list: Call<'session.list'>;
   };
@@ -148,6 +149,7 @@ export function createCoreApi(client: CoreClient): CoreApi {
       sendPrompt: call('session.sendPrompt'),
       closePlan: call('session.closePlan'),
       rename: call('session.rename'),
+      setPinned: call('session.setPinned'),
       delete: call('session.delete'),
       list: call('session.list'),
     },

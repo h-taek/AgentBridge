@@ -57,6 +57,22 @@ const snapshot = (windows: UsageSnapshot['windows'], status: UsageSnapshot['stat
   status,
 });
 
+describe('pinned sessions', () => {
+  // 잡는 결함: 오래된 고정 세션이 6개 밖으로 밀려 숨거나, 고정이 다른 세션의 자리를 차지한다. 나중에 고정한 것이 먼저 오거나 닫으면
+  // 자리가 바뀐다.
+  it('stay on top in pin order without using up the six', () => {
+    const entries = toEntries([
+      ...Array.from({ length: MAIN_LIMIT + 1 }, (_, i) => item(i + 5)),
+      item(1, { pinnedAt: '2026-12-28T01:00:00Z', closedAt: '2026-12-28T03:00:00Z' }),
+      item(2, { pinnedAt: '2026-12-28T02:00:00Z' }),
+    ]);
+    const rows = buildRows(entries, false, new Set());
+    expect(rows.slice(0, 2).map((r) => r.type !== 'more' && r.entry.sessionId)).toEqual(['s1', 's2']);
+    expect(rows).toHaveLength(2 + MAIN_LIMIT + 1);
+    expect(rows.at(-1)).toEqual({ type: 'more' });
+  });
+});
+
 describe('usage meter', () => {
   // 잡는 결함: 15% 경계에서 경고색이 틀린다(14는 경고, 15는 아님). 숫자를 반올림하지 않거나 채움까지 반올림해 0.4%가 빈 고리가 된다.
   // 5시간 한도가 없는 구독에서 아무것도 안 보인다. 조회 실패가 0%로 보인다.

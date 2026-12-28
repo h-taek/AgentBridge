@@ -29,6 +29,9 @@ export interface SessionRowView {
   hasChildren: boolean;
   collapsed: boolean;
   closed: boolean;
+  pinned: boolean;
+  /** 고정할 수 있는 메인 세션. 부모가 사라진 서브는 메인 행이어도 고정할 수 없다. */
+  canPin: boolean;
 }
 
 export interface SessionRowsInput {
@@ -61,10 +64,16 @@ export function buildSessionRows(input: SessionRowsInput): SessionRowView[] {
       hasChildren: node.subs.length > 0,
       collapsed: collapsed.has(s.sessionId),
       closed: !s.active,
+      pinned: !!s.pinnedAt,
+      canPin: !s.parentSessionId,
     });
     if (!collapsed.has(s.sessionId)) for (const sub of node.subs) add(sub, depth + 1);
   };
-  for (const root of sessionTree(sessions)) add(root, 0);
+  // 고정한 메인이 먼저 고정한 것부터 맨 위에 온다(spec/02 2.2절).
+  const tree = sessionTree(sessions);
+  const pinned = tree.filter((n) => n.session.pinnedAt);
+  pinned.sort((a, b) => a.session.pinnedAt!.localeCompare(b.session.pinnedAt!));
+  for (const root of [...pinned, ...tree.filter((n) => !n.session.pinnedAt)]) add(root, 0);
   return out;
 }
 

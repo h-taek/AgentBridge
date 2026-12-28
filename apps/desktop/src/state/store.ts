@@ -23,10 +23,22 @@ export { state };
 const [restored, setRestored] = createSignal(false);
 export { restored };
 
+/** 고정된 세션의 탭을 연 워크스페이스. 워크스페이스를 열 때마다 한 번 연다(닫으면 뺀다). */
+const pinnedShown = new Set<string>();
+
+/** 워크스페이스를 열었으면 고정된 세션의 탭을 연다(spec/02 2.2절). 세션 목록을 아직 받지 않았으면 받은 뒤에 한다. */
+function showPinned(s: AppState, path: string): AppState {
+  if (pinnedShown.has(path) || !(path in s.sessions) || !A.findWorkspace(s, path)) return s;
+  pinnedShown.add(path);
+  return A.openPinned(s, path);
+}
+
 function apply(fn: (s: AppState) => AppState): void {
   const before = unwrap(state);
-  const next = fn(before);
+  // 어느 길로 바뀌었든 고정된 탭은 칸의 맨 앞에 남는다.
+  const next = A.pinnedFirst(fn(before));
   if (next === before) return;
+  for (const path of pinnedShown) if (!A.findWorkspace(next, path)) pinnedShown.delete(path);
   // reconcile이 앞 상태를 제자리에서 바꾸므로 복사해 둔다.
   const listed = [...before.listed];
   setState(reconcile(next, { key: 'id', merge: true }));
@@ -48,7 +60,7 @@ setSessionPlace((id) => {
 
 // ─── 감싼 동작 ───
 
-export const openWorkspace = (path: string, opts?: { stay?: boolean }) => apply((s) => A.openWorkspace(s, path, opts));
+export const openWorkspace = (path: string, opts?: { stay?: boolean }) => apply((s) => showPinned(A.openWorkspace(s, path, opts), path));
 export const closeWorkspace = (path: string) => apply((s) => A.closeWorkspace(s, path));
 export const forgetWorkspace = (path: string) => apply((s) => A.forgetWorkspace(s, path));
 export const focusWorkspace = (path: string) => apply((s) => A.focusWorkspace(s, path));
@@ -258,12 +270,20 @@ function takeIds(device: Device, result: HostWorkspacesSetResult): Set<string> {
 
 // ─── 세션 목록 ───
 
+/** '창 복원'을 끄고 켠 앱에서, 지난번에 열려 있던 워크스페이스. 고정된 세션이 있으면 목록을 받은 뒤 연다(spec/02 2.2절). */
+const lastOpen = new Set<string>();
+
+function reopenPinned(s: AppState, path: string): AppState {
+  const back = lastOpen.delete(path) && s.sessions[path]?.some((i) => i.pinnedAt);
+  return showPinned(back ? A.openWorkspace(s, path, { stay: true }) : s, path);
+}
+
 export async function refreshSessions(path: string): Promise<void> {
   const workspaceId = A.listedEntry(unwrap(state), path)?.workspaceId;
   if (!workspaceId) return;
   try {
     const items: SessionListItem[] = await request('session.list', { workspaceId });
-    apply((s) => A.setSessions(s, path, items));
+    apply((s) => reopenPinned(A.setSessions(s, path, items), path));
   } catch {
     // 연결이 끊겼으면 다시 붙을 때 새로 받는다.
   }
@@ -319,8 +339,9 @@ export function flushSave(): Promise<void> {
 export async function restoreWindow(): Promise<void> {
   try {
     const settings = await readAppSettings();
+    const saved = await readWindowState();
+    if (saved && !settings.restoreWindow) for (const w of A.restore(saved).workspaces) lastOpen.add(w.path);
     if (settings.restoreWindow) {
-      const saved = await readWindowState();
       if (saved) {
         const back = A.restore(saved);
         wanted.left = back.left.width;

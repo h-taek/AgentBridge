@@ -124,6 +124,7 @@ export type { SessionOutputParams } from "./SessionOutputParams";
 export type { SessionRef } from "./SessionRef";
 export type { SessionRenameParams } from "./SessionRenameParams";
 export type { SessionSendPromptParams } from "./SessionSendPromptParams";
+export type { SessionSetPinnedParams } from "./SessionSetPinnedParams";
 export type { SessionSizeParams } from "./SessionSizeParams";
 export type { SettingsError } from "./SettingsError";
 export type { SettingsGetResult } from "./SettingsGetResult";

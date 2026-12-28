@@ -157,6 +157,33 @@ export function findSessionTab(s: AppState, sessionId: string): TabPlace | null 
   return null;
 }
 
+/** 고정된 세션의 탭인가(spec/02 2.2절). */
+export function isPinnedTab(s: AppState, tab: Tab): boolean {
+  const id = sessionIdOf(tab);
+  return id !== null && Object.values(s.sessions).some((items) => items.some((i) => i.sessionId === id && i.pinnedAt));
+}
+
+/** 칸마다 고정된 탭을 맨 앞에 모은다. 그 밖의 순서는 그대로다. */
+export function pinnedFirst(s: AppState): AppState {
+  const pinned = new Set(Object.values(s.sessions).flatMap((items) => items.flatMap((i) => (i.pinnedAt ? [i.sessionId] : []))));
+  const isPinned = (tab: Tab) => pinned.has(sessionIdOf(tab) ?? '');
+  const mixed = (tabs: Tab[]) => tabs.some((tab, i) => i > 0 && isPinned(tab) && !isPinned(tabs[i - 1]));
+  if (pinned.size === 0 || !s.workspaces.some((w) => Object.values(w.groups).some((g) => mixed(g.tabs)))) return s;
+  const n = draft(s);
+  for (const w of n.workspaces)
+    for (const g of Object.values(w.groups)) g.tabs = [...g.tabs.filter(isPinned), ...g.tabs.filter((tab) => !isPinned(tab))];
+  return n;
+}
+
+/** 열린 워크스페이스의 고정된 세션 가운데 탭이 없는 것을 연다. 보던 화면은 그대로 둔다. */
+export function openPinned(s: AppState, path: string): AppState {
+  if (!findWorkspace(s, path)) return s;
+  return (s.sessions[path] ?? [])
+    .filter((i) => i.pinnedAt)
+    .sort((a, b) => a.pinnedAt!.localeCompare(b.pinnedAt!))
+    .reduce((n, i) => openSessionTab(n, i.sessionId, { focus: false }), s);
+}
+
 /** state.sessions에서 그 세션의 워크스페이스를 찾는다. 없으면 null(store가 목록을 다시 받아 찾는다). */
 export function workspaceOfSession(s: AppState, sessionId: string): string | null {
   for (const [path, items] of Object.entries(s.sessions)) {

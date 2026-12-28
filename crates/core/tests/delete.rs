@@ -505,6 +505,75 @@ async fn deleting_main_cleans_two_levels() {
     assert_eq!(rig.workspace_json(&ws)["sessions"], json!([]));
 }
 
+// 잡는 결함: 고정된 세션이 삭제되거나, 고정 때문에 프로젝트를 지울 수 없다. 서브가 자기를 고정한다. 다시 고정하면 시각이 바뀌어
+// 목록의 자리가 옮겨진다.
+// 기대값 출처: spec/02 2.2절.
+#[tokio::test(flavor = "multi_thread")]
+async fn pinned_session_is_kept_until_unpinned() {
+    let rig = rig_in(None).await;
+    let (mut host, ws) = rig.host(true).await;
+    let (first, _) = rig
+        .create(&mut host, "claude", json!({ "title": "코디" }))
+        .await;
+    let (second, _) = rig.create(&mut host, "codex", json!({})).await;
+    let run = async |sid: &str, argv: &[&str]| {
+        let mut c = Client::connect(&rig.sock()).await;
+        c.hello_cli(&rig.core.paths().workspace_dir(&ws), sid)
+            .await
+            .unwrap();
+        let r = c.request("cli.run", json!({ "argv": argv })).await.unwrap();
+        format!(
+            "{}{}",
+            r["stdout"].as_str().unwrap(),
+            r["stderr"].as_str().unwrap()
+        )
+    };
+    let pin = ["session", "pin"];
+    assert_eq!(run(&first, &pin).await, "이 세션을 고정했다.\n");
+    let at = rig.session_json(&ws, &first)["pinnedAt"].clone();
+    assert!(at.is_string());
+    assert_eq!(run(&first, &pin).await, "이 세션은 이미 고정돼 있다.\n");
+    assert_eq!(rig.session_json(&ws, &first)["pinnedAt"], at);
+    assert_eq!(
+        run(&second, &pin).await,
+        "이 세션을 고정했다.\n고정된 다른 세션: 코디\n"
+    );
+    run(&first, &["agent", "start", "--title", "t", "--prompt", "p"]).await;
+    let sub = rig.workspace_json(&ws)["sessions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["parentSessionId"] == first.as_str())
+        .unwrap()["sessionId"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert_eq!(
+        run(&sub, &pin).await,
+        "ergane: 서브 세션은 고정할 수 없다.\n"
+    );
+
+    let e = delete(&mut host, &first).await.unwrap_err();
+    assert_eq!(
+        e["message"],
+        "고정된 세션은 지울 수 없다. 고정을 먼저 푼다."
+    );
+    assert!(has_session(&rig, &ws, &first) && has_session(&rig, &ws, &sub));
+    host.request(
+        "session.setPinned",
+        json!({ "sessionId": first, "pinned": false }),
+    )
+    .await
+    .unwrap();
+    delete(&mut host, &first).await.unwrap();
+    assert!(!has_session(&rig, &ws, &first));
+
+    host.request("workspace.delete", json!({ "workspaceId": ws }))
+        .await
+        .unwrap();
+    assert!(!rig.core.paths().workspace_dir(&ws).exists());
+}
+
 /// 삭제를 `at`에서 멈추게 하고 core를 다시 띄운다.
 async fn crash_then_restart(rig: Rig, host: &mut Client, sid: &str, at: CrashPoint) -> Rig {
     harness_delete::set_crash_point(&rig.core, Some(at));

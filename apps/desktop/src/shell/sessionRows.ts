@@ -13,6 +13,8 @@ export interface SessionEntry {
   lastActiveAt: string;
   open: boolean;
   parentSessionId?: string;
+  /** 고정한 시각. 메인 세션에만 있다. */
+  pinnedAt?: string;
   activity: SessionActivity;
 }
 
@@ -27,6 +29,7 @@ export function toEntries(items: readonly SessionListItem[]): SessionEntry[] {
       lastActiveAt: s.lastChattedAt ?? s.createdAt,
       open: s.closedAt === null,
       parentSessionId: s.parentSessionId,
+      pinnedAt: s.pinnedAt,
       activity: s.activity,
     }))
     .sort((a, b) => (a.open !== b.open ? (a.open ? -1 : 1) : b.lastActiveAt.localeCompare(a.lastActiveAt)));
@@ -88,11 +91,13 @@ export type Row =
   | { type: 'more' };
 
 /**
- * 한 워크스페이스의 줄. `showAll`이면 메인을 모두, 아니면 MAIN_LIMIT개와 '더 보기'. `expanded`에 든 세션 아래에 서브 줄을 둔다.
+ * 한 워크스페이스의 줄. 고정한 메인이 먼저 고정한 것부터 맨 위에 모두 오고, 그 밖의 메인은 `showAll`이면 모두, 아니면 MAIN_LIMIT개와 '더 보기'. `expanded`에 든 세션 아래에 서브 줄을 둔다.
  * 줄의 상태는 자기와 그 아래 전부를 모은 값이다.
  */
 export function buildRows(entries: readonly SessionEntry[], showAll: boolean, expanded: ReadonlySet<string>): Row[] {
-  const mains = sessionTree(entries);
+  const tree = sessionTree(entries);
+  const pinned = tree.filter((n) => n.entry.pinnedAt).sort((a, b) => a.entry.pinnedAt!.localeCompare(b.entry.pinnedAt!));
+  const mains = tree.filter((n) => !n.entry.pinnedAt);
   const rows: Row[] = [];
   const add = (n: SessionNode, depth: number) => {
     rows.push({
@@ -104,7 +109,7 @@ export function buildRows(entries: readonly SessionEntry[], showAll: boolean, ex
     });
     if (expanded.has(n.entry.sessionId)) for (const s of n.subs) add(s, depth + 1);
   };
-  for (const m of showAll ? mains : mains.slice(0, MAIN_LIMIT)) add(m, 0);
+  for (const m of [...pinned, ...(showAll ? mains : mains.slice(0, MAIN_LIMIT))]) add(m, 0);
   if (!showAll && mains.length > MAIN_LIMIT) rows.push({ type: 'more' });
   return rows;
 }

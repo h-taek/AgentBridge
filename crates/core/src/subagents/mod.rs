@@ -1027,6 +1027,33 @@ async fn agent_start(c: CliCtx, args: Vec<String>) -> Result<String, CoreError> 
     Ok(out.join("\n"))
 }
 
+/// 부르는 세션을 고정한다. 푸는 명령은 없다(spec/02 2.2절).
+async fn session_pin(c: CliCtx, args: Vec<String>) -> Result<String, CoreError> {
+    let me = caller(&c)?;
+    args::parse(&args, &NO_ARGS)?;
+    let changed = crate::sessions::set_pinned(&me.core, &me.ws, &me.sid, true).await?;
+    let mut out = match changed {
+        true => "이 세션을 고정했다.".to_owned(),
+        false => "이 세션은 이미 고정돼 있다.".to_owned(),
+    };
+    let mut others: Vec<SessionMeta> = workspace_store::list_sessions(me.core.paths(), &me.ws)?
+        .into_iter()
+        .filter(|s| s.pinned_at.is_some() && s.session_id != me.sid)
+        .collect();
+    if !others.is_empty() {
+        others.sort_by(|a, b| a.pinned_at.cmp(&b.pinned_at));
+        let names: Vec<String> = others
+            .into_iter()
+            .map(|s| {
+                let harness = s.model.map_or("shell", |h| h.display_name());
+                s.title.unwrap_or_else(|| harness.to_owned())
+            })
+            .collect();
+        out.push_str(&format!("\n고정된 다른 세션: {}", names.join(", ")));
+    }
+    Ok(out)
+}
+
 async fn session_new(c: CliCtx, args: Vec<String>) -> Result<String, CoreError> {
     let me = caller(&c)?;
     let a = args::parse(
@@ -1625,6 +1652,9 @@ pub fn register(r: &mut Registry) {
     });
     r.cli("session new", |c, a| async move {
         done(session_new(c, a).await)
+    });
+    r.cli("session pin", |c, a| async move {
+        done(session_pin(c, a).await)
     });
     r.cli_read("agent models", |c, a| async move {
         done(agent_models(c, a).await)

@@ -43,4 +43,8 @@ subModel?: string, subEffort?: string, parentSessionId?: string, agentName?: str
 /**
  * 격리해서 띄운 서브면 참.
  */
-isolated?: boolean, lastOpenedAt?: string, cleanedAt?: string, mergedAt?: string, roundKeptAt?: string, boardHiddenAt?: string, };
+isolated?: boolean, lastOpenedAt?: string, cleanedAt?: string, mergedAt?: string, roundKeptAt?: string, boardHiddenAt?: string,
+/**
+ * 고정한 시각(spec/02 2.2절).
+ */
+pinnedAt?: string, };

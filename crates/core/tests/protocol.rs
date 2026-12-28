@@ -197,6 +197,7 @@ fn samples() -> Vec<Sample> {
         merged_at: None,
         round_kept_at: None,
         board_hidden_at: None,
+        pinned_at: None,
     };
     let turn = TurnRecord {
         id: "codex:t#1".into(),

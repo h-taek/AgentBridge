@@ -13,6 +13,8 @@ export interface SessionEntry {
   lastActiveAt: string;
   active: boolean;
   parentSessionId?: string;
+  /** 고정한 시각. 메인 세션에만 있다. */
+  pinnedAt?: string;
   /** 작업 폴더(격리 서브는 worktree). */
   cwd: string;
   activity: SessionActivity;
@@ -33,6 +35,7 @@ export function toSessionEntries(items: readonly SessionListItem[]): SessionEntr
       lastActiveAt: s.lastChattedAt ?? s.createdAt,
       active: s.closedAt === null,
       parentSessionId: s.parentSessionId,
+      pinnedAt: s.pinnedAt,
       cwd: s.cwd,
       activity: s.activity,
       lastOpenedAt: s.lastOpenedAt,

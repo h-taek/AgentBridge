@@ -840,7 +840,15 @@
 .tab:hover .x {
   visibility: visible;
 }
-.tab .x:hover {
+.tab .x.pin {
+  visibility: visible;
+}
+/* 고정된 세션의 핀(목록 줄 · 탭). */
+.i.pinned {
+  fill: currentColor;
+  color: var(--dim);
+}
+.tab button.x:hover {
   color: var(--ink);
   background: var(--hover);
 }

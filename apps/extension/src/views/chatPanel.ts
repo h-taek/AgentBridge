@@ -221,6 +221,8 @@ export class SessionTab {
   title: string;
   /** 세션의 작업 폴더(session.list). 첨부 경로를 줄여 쓰는 데 쓴다. */
   cwd: string | undefined;
+  /** 고정된 세션이다. 탭을 닫으면 묻지 않고 다시 연다(spec/02 2.2절). */
+  pinned = false;
   /** 하니스 프로세스가 돈다. session.exit을 받으면 거짓. */
   running = false;
   /** 세션이 삭제·정리됐다. */
@@ -426,6 +428,7 @@ export class SessionTab {
   /** 세션 목록의 이 세션 줄로 이름·작업 폴더를 맞춘다. */
   applyListItem(item: SessionListItem): void {
     this.cwd = item.cwd;
+    this.pinned = !!item.pinnedAt;
     if (item.model) this.harness = item.model;
     const title = sessionLabel(item);
     if (title === this.title) return;
@@ -516,7 +519,7 @@ export class SessionTab {
   }
 
   /**
-   * 패널이 닫혔을 때(spec/02 2.2절). 'kept'면 사용자가 취소했다 — 화면은 탭을 다시 열고 open으로 다시 붙인다.
+   * 패널이 닫혔을 때(spec/02 2.2절). 'kept'면 사용자가 취소했거나 고정된 세션이다 — 화면은 탭을 다시 열고 open으로 다시 붙인다.
    * 확인 창은 core가 '진행 중'이라 하고 다른 화면이 없을 때만 띄운다. 판정할 수 없으면 묻지 않는다.
    */
   async requestClose(ctx: CloseContext): Promise<'closed' | 'kept'> {
@@ -533,6 +536,7 @@ export class SessionTab {
       this.leave(!ctx.shuttingDown);
       return 'closed';
     }
+    if (this.pinned && !this.removed && !ctx.shuttingDown) return 'kept';
     const state = {
       shuttingDown: ctx.shuttingDown,
       removed: this.removed,
@@ -1088,7 +1092,7 @@ export class ChatPanel implements TabView {
     await this.reattach();
   }
 
-  // 취소를 고른 경우. 닫히기 직전 자리에 새 탭을 열고, 웹뷰가 서면 open으로 snapshot부터 다시 그린다.
+  // 취소를 골랐거나 고정된 세션인 경우. 닫히기 직전 자리에 새 탭을 열고, 웹뷰가 서면 open으로 snapshot부터 다시 그린다.
   // 확인 창이 떠 있던 동안 그룹 수는 이미 줄어 있다 — 닫힌 직후에는 아직 안 줄었을 때가 있다.
   private async reattach(): Promise<void> {
     const assets = env!.assets;
@@ -2160,6 +2164,27 @@ export function registerSessionTabs(context: vscode.ExtensionContext, api: CoreA
     return run;
   };
 
+  // 창을 열 때 고정된 세션의 탭을 연다(spec/02 2.2절). VS Code가 되살린 탭은 보이기 전에는 웹뷰가 서지 않아 세션에 붙지
+  // 않는다. 그런 탭은 닫고 새로 연다. 어느 세션의 탭인지는 제목으로만 알 수 있어, 같은 제목의 세션이 또 있으면 그대로 둔다.
+  let pinnedShown = false;
+  const showPinned = async (items: SessionListItem[]): Promise<void> => {
+    if (pinnedShown) return;
+    pinnedShown = true;
+    const label = (i: SessionListItem): string => tabTitle(sessionLabel(i));
+    const pinned = items.filter((i) => i.pinnedAt).sort((a, b) => a.pinnedAt!.localeCompare(b.pinnedAt!));
+    for (const item of pinned) {
+      if (getActivePanel(item.sessionId)) continue;
+      const asleep = vscode.window.tabGroups.all
+        .flatMap((g) => g.tabs)
+        .filter((t) => t.input instanceof vscode.TabInputWebview && t.input.viewType.includes('ergane.chat') && t.label === label(item));
+      if (asleep.length > 0) {
+        if (items.filter((i) => label(i) === label(item)).length > 1) continue;
+        await vscode.window.tabGroups.close(asleep, true);
+      }
+      await showSession(item.sessionId, true, item);
+    }
+  };
+
   // 새 세션을 띄울 폴더: 이 창의 폴더, 폴더 없는 창이면 '폴더 없음' 워크스페이스(spec/02 2.9절). 그 폴더는 core가 붙을 때
   // 알려 주므로 아직 붙지 않았으면 붙기를 기다린다.
   const sessionFolder = async (): Promise<string | undefined> => {
@@ -2187,7 +2212,10 @@ export function registerSessionTabs(context: vscode.ExtensionContext, api: CoreA
     ...hub.wire({
       reveal: (sessionId) => void showSession(sessionId, false),
       openTab: (sessionId) => void showSession(sessionId, true),
-      listed: (items) => void syncIsolatedTrees(items),
+      listed: (items) => {
+        void syncIsolatedTrees(items);
+        void showPinned(items);
+      },
     }),
 
     vscode.commands.registerCommand('ergane.newSession', async () => {

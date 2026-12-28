@@ -1228,7 +1228,22 @@ async fn recover_one(core: &Core, sid: &str) -> Result<(), CoreError> {
 }
 
 pub fn register(r: &mut Registry) {
+    // 프로젝트 삭제는 고정과 관계없이 지우므로 `delete_session`이 아니라 여기서 거절한다(spec/02 2.2절).
     r.handle::<methods::SessionDelete, _, _>(|ctx, p| async move {
+        let ws = match valid_session_id(&p.session_id) {
+            true => locate(&ctx.core, &p.session_id)?,
+            false => None,
+        };
+        if let Some(ws) = ws
+            && workspace_store::get_session(ctx.core.paths(), &ws, &p.session_id)?
+                .pinned_at
+                .is_some()
+        {
+            return Err(
+                CoreError::not_allowed("고정된 세션은 지울 수 없다. 고정을 먼저 푼다.")
+                    .with_text("session.pinned", []),
+            );
+        }
         delete_session(&ctx.core, &p.session_id).await
     });
 }

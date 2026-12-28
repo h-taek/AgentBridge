@@ -51,7 +51,7 @@ const COMMANDS: &[(&str, &str)] = &[
     ),
     (
         "agent send <이름>",
-        "도는 서브에 지침을 더 보낸다 (--prompt \"...\")",
+        "서브에 지침을 더 보낸다. 멈춘 서브는 다시 연다 (--prompt \"...\")",
     ),
     (
         "agent merge <이름>",
@@ -67,6 +67,7 @@ const COMMANDS: &[(&str, &str)] = &[
         "라운드를 정리한다 (머지된 하나만 남기고 전부)",
     ),
     ("session new [--harness h]", "새 메인 세션 탭을 연다"),
+    ("session pin", "이 세션을 목록 맨 위에 고정한다"),
     (
         "monitor set <키>",
         "모니터 항목을 넣거나 바꾼다 (--json '<항목>')",

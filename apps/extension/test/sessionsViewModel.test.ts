@@ -92,6 +92,16 @@ describe('views/sessionsViewModel', () => {
       assert.deepEqual(build([worker, parent, orch], { collapsed: ['o'] }).map((r) => r.sessionId), ['p', 'o']);
     });
 
+    // 잡는 결함: 고정한 세션이 닫히거나 오래되면 아래로 밀리거나, 나중에 고정한 것이 먼저 온다.
+    it('고정한 세션을 고정한 순서대로 맨 위에 둔다', () => {
+      const rows = build([
+        meta({ sessionId: 'new' }),
+        meta({ sessionId: 'p2', pinnedAt: '2026-12-28T02:00:00Z' }),
+        meta({ sessionId: 'p1', pinnedAt: '2026-12-28T01:00:00Z', active: false }),
+      ]);
+      assert.deepEqual(rows.map((r) => [r.sessionId, r.pinned]), [['p1', true], ['p2', true], ['new', false]]);
+    });
+
     // 잡는 결함: 서로를 부모로 가리키는 기록이 목록에서 사라진다.
     it('서로를 부모로 가리키는 세션도 한 번씩 보인다', () => {
       const rows = build([meta({ sessionId: 'x', parentSessionId: 'y' }), meta({ sessionId: 'y', parentSessionId: 'x' })]);

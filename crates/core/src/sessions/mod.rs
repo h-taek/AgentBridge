@@ -838,6 +838,43 @@ fn deleting(sid: &str) -> CoreError {
     CoreError::not_found(format!("삭제 중인 세션이다: {sid}")).with_text("session.deleting", [])
 }
 
+/// 메인 세션을 고정하거나 푼다(spec/02 2.2절). 바뀌었으면 참이다. 이미 고정된 것은 처음 고정한 시각을 지킨다.
+pub(crate) async fn set_pinned(
+    core: &Core,
+    ws: &str,
+    sid: &str,
+    pinned: bool,
+) -> Result<bool, CoreError> {
+    let id = sid.to_owned();
+    let changed = workspace_store::mutate(core, ws, move |doc, now| {
+        let meta = doc
+            .sessions()
+            .into_iter()
+            .find(|s| s.session_id == id)
+            .ok_or_else(|| CoreError::not_found(format!("세션이 없다: {id}")))?;
+        if meta.parent_session_id.is_some() {
+            return Err(CoreError::not_allowed("서브 세션은 고정할 수 없다."));
+        }
+        if meta.model.is_none() {
+            return Err(CoreError::not_allowed("셸 세션은 고정할 수 없다."));
+        }
+        if meta.pinned_at.is_some() == pinned {
+            return Ok(false);
+        }
+        let patch = SessionPatch {
+            pinned_at: Some(pinned.then(|| now.to_owned())),
+            ..Default::default()
+        };
+        doc.update_session(&id, &patch, now)?;
+        Ok(true)
+    })
+    .await?;
+    if changed {
+        core.session_meta_changed(ws);
+    }
+    Ok(changed)
+}
+
 // ─── 프롬프트 ───
 
 /// 글을 괄호 붙여넣기로 넣고 300ms 뒤 `\r`. 세션마다 줄을 세우고 앞 프롬프트의 `\r`과 400ms 간격을 둔다(spec/03 7.3절).
@@ -1466,6 +1503,17 @@ pub fn register(r: &mut Registry) {
             }
             let (ws, _) = hub.locate(&ctx.core, &p.session_id)?;
             crate::harness_name::rename(&ctx.core, &hub, &ws, &p.session_id, &p.title).await?;
+            Ok(Empty {})
+        }
+    });
+
+    let h = hub.clone();
+    r.handle::<methods::SessionSetPinned, _, _>(move |ctx, p| {
+        let hub = h.clone();
+        async move {
+            check_sid(&p.session_id)?;
+            let (ws, _) = hub.locate(&ctx.core, &p.session_id)?;
+            set_pinned(&ctx.core, &ws, &p.session_id, p.pinned).await?;
             Ok(Empty {})
         }
     });

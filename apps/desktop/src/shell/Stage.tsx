@@ -12,7 +12,7 @@ import { deviceOf, pathOf, type Device } from '../core/ref';
 import { Dynamic } from 'solid-js/web';
 import { t } from '../i18n';
 import { openMenu } from '../overlays';
-import { equalSizes, findTab, findWorkspace, sessionIdOf, visibleWorkspaces, pendingSplitShown, type Zone } from '../state/actions';
+import { equalSizes, findTab, findWorkspace, isPinnedTab, sessionIdOf, visibleWorkspaces, pendingSplitShown, type Zone } from '../state/actions';
 import type { Harness } from '@ergane/ui/protocol';
 import type { Layout, Tab } from '../state/model';
 import { dropTab, focusGroup, focusTab, moveTab, startSession, resizeLayout, removeFromSplit, setSplitSize, splitGroup, state, closeSplit, focusWorkspace } from '../state/store';
@@ -88,14 +88,16 @@ export function showFileDrop(hint: { gid: string; zone: Zone; prompt: boolean } 
 }
 
 /** 포인터 아래 놓을 곳. 같은 워크스페이스의 그룹만 받는다(dropTab과 같다). */
-function targetAt(path: string, x: number, y: number): DropTarget | null {
+function targetAt(path: string, x: number, y: number, pinned: boolean): DropTarget | null {
   const groups = findWorkspace(state, path)?.groups ?? {};
   for (const g of document.querySelectorAll<HTMLElement>('.group[data-group]')) {
     const gid = g.dataset.group!;
     if (!(gid in groups)) continue;
     // 탭 줄 전체(탭 · '+' · 빈 곳)에 놓으면 그 줄에 들어간다. 자리는 탭 머리로 센다.
     const strip = g.querySelector('.tabbar');
-    if (inside(strip, x, y)) return { gid, index: stripIndexAt(strip, x) };
+    // 고정되지 않은 탭은 고정된 탭 앞에 놓이지 않는다.
+    const first = pinned ? 0 : groups[gid].tabs.filter((tab) => isPinnedTab(state, tab)).length;
+    if (inside(strip, x, y)) return { gid, index: Math.max(first, stripIndexAt(strip, x)) };
     const views = g.querySelector('.views');
     if (inside(views, x, y)) return { gid, zone: zoneAt(views, x, y) };
   }
@@ -129,7 +131,8 @@ function startTabDrag(e: PointerEvent, path: string, id: string): void {
       }
     }
     ghost.style.transform = `translate(${ev.clientX + 10}px, ${ev.clientY + 8}px)`;
-    show(targetAt(path, ev.clientX, ev.clientY));
+    const tab = findTab(state, id)?.tab;
+    show(targetAt(path, ev.clientX, ev.clientY, !!tab && isPinnedTab(state, tab)));
   };
   const finish = (drop: boolean) => {
     window.removeEventListener('pointermove', move, true);
@@ -638,10 +641,11 @@ async function addTab(path: string, gid: string, button: HTMLElement): Promise<v
 async function tabMenu(path: string, gid: string, tabId: string, anchor: DOMRect): Promise<void> {
   const tabs = findWorkspace(state, path)?.groups[gid]?.tabs ?? [];
   const i = tabs.findIndex((x) => x.id === tabId);
+  const closable = (list: readonly Tab[]) => list.some((x) => !isPinnedTab(state, x));
   const picked = await openMenu(anchor, [
-    { id: 'close', label: t('shell.menu.close'), keybinding: '⌘W' },
-    { id: 'others', label: t('shell.menu.closeOthers'), disabled: tabs.length < 2 },
-    { id: 'right', label: t('shell.menu.closeRight'), disabled: i === tabs.length - 1 },
+    { id: 'close', label: t('shell.menu.close'), keybinding: '⌘W', disabled: !closable(tabs.slice(i, i + 1)) },
+    { id: 'others', label: t('shell.menu.closeOthers'), disabled: !closable(tabs.filter((x) => x.id !== tabId)) },
+    { id: 'right', label: t('shell.menu.closeRight'), disabled: !closable(tabs.slice(i + 1)) },
     { separator: true },
     { id: 'split-right', label: t('shell.menu.splitRight') },
     { id: 'split-down', label: t('shell.menu.splitDown') },
@@ -672,6 +676,10 @@ function TabHead(props: { path: string; gid: string; id: string; dropBefore: boo
   const title = () => {
     const x = tab();
     return x ? (getTabKind(x.kind)?.title(x as never) ?? x.title) : '';
+  };
+  const pinned = () => {
+    const x = tab();
+    return !!x && isPinnedTab(state, x);
   };
   const onKey = (e: KeyboardEvent) => {
     const el = e.currentTarget as HTMLElement;
@@ -715,20 +723,29 @@ function TabHead(props: { path: string; gid: string; id: string; dropBefore: boo
           <span class="nm" title={title()}>
             {title()}
           </span>
-          <button
-            type="button"
-            class="x"
-            tabindex={-1}
-            aria-label={t('shell.menu.close')}
-            data-probe="card.tab.close"
-            onPointerDown={(e) => e.stopPropagation()}
-            onClick={(e) => {
-              e.stopPropagation();
-              void requestCloseTabs([props.id]);
-            }}
+          <Show
+            when={!pinned()}
+            fallback={
+              <span class="x pin" data-probe="card.tab.pin">
+                <Icon name="pin" size={13} class="pinned" />
+              </span>
+            }
           >
-            <Icon name="x" size={14} />
-          </button>
+            <button
+              type="button"
+              class="x"
+              tabindex={-1}
+              aria-label={t('shell.menu.close')}
+              data-probe="card.tab.close"
+              onPointerDown={(e) => e.stopPropagation()}
+              onClick={(e) => {
+                e.stopPropagation();
+                void requestCloseTabs([props.id]);
+              }}
+            >
+              <Icon name="x" size={14} />
+            </button>
+          </Show>
         </div>
       }
     </Show>
