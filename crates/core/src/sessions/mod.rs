@@ -627,15 +627,25 @@ fn live_of(hub: &Hub, sid: &str) -> Result<Arc<Live>, CoreError> {
     })
 }
 
-/// 세션의 작업 폴더: 격리 서브는 worktree(남아 있으면), 아니면 워크스페이스 폴더.
+/// 세션의 작업 폴더: 격리 서브는 worktree(남아 있으면), 격리하지 않은 서브는 부모의 작업 폴더, 아니면 워크스페이스 폴더.
 pub(crate) fn session_cwd(core: &Core, ws: &str, meta: &SessionMeta) -> PathBuf {
-    if let Some(name) = &meta.agent_name {
-        let tree = core.paths().tree_dir(ws, name);
-        if tree.is_dir() {
-            return tree;
-        }
+    let tree_of = |m: &SessionMeta| {
+        let tree = core.paths().tree_dir(ws, m.agent_name.as_deref()?);
+        tree.is_dir().then_some(tree)
+    };
+    if let Some(tree) = tree_of(meta) {
+        return tree;
     }
-    workspace_path(core, ws)
+    // 세션은 세 단계까지라 worktree를 가진 부모는 바로 위 하나뿐이다(spec/02 4.7절).
+    let parent = meta
+        .parent_session_id
+        .as_deref()
+        .filter(|_| meta.isolated != Some(true))
+        .and_then(|p| workspace_store::get_session(core.paths(), ws, p).ok());
+    parent
+        .as_ref()
+        .and_then(tree_of)
+        .unwrap_or_else(|| workspace_path(core, ws))
 }
 
 fn workspace_path(core: &Core, ws: &str) -> PathBuf {
@@ -1011,6 +1021,8 @@ impl SessionLifecycle for Service {
             );
             init.parent_session_id = req.parent_session_id.clone();
             init.agent_name = req.agent_name.clone();
+            init.agent_role = req.agent_role;
+            init.isolated = req.isolated;
             init.sub_model = req.model.clone();
             init.sub_effort = req.effort.clone();
             let spec = CreateSpec {

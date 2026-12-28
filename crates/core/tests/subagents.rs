@@ -172,7 +172,7 @@ async fn isolated_start_diff_merge_close_round() {
         gg.display()
     )));
     assert!(prompt.contains("Also missing here (gitignored in the original repo): ignored/."));
-    assert!(prompt.ends_with("handle it yourself as needed.\n\n해라"));
+    assert!(prompt.ends_with("leave it ready to run from this directory.\n\n해라"));
     // 부른 세션을 보던 화면에 서브 탭이 열린다.
     let tab = host
         .next_event_named("session.openTab", Duration::from_secs(5))
@@ -296,6 +296,189 @@ async fn isolated_start_diff_merge_close_round() {
     assert_eq!(
         ok(&rig, &ws, &main, &["agent", "close", "--round"]).await,
         "지울 서브가 없다.\n"
+    );
+}
+
+/// `agent start` 하나로 격리 서브 하나를 띄우고 그 이름을 낸다.
+async fn start_isolated(rig: &Rig, ws: &str, sid: &str, extra: &[&str]) -> String {
+    let mut argv = vec![
+        "agent",
+        "start",
+        "--title",
+        "t",
+        "--prompt",
+        "p",
+        "--isolate",
+    ];
+    argv.extend(extra);
+    let out = ok(rig, ws, sid, &argv).await;
+    out.lines()
+        .find_map(|l| l.strip_prefix("  ")?.split("  ").next())
+        .unwrap()
+        .to_owned()
+}
+
+// 잡는 결함: 작업 서브가 오케스트레이터의 커밋이 아니라 원본에서 갈라지거나, 그 변경이 사용자가 확인하기 전의 원본 폴더에
+// 얹힌다. 작업 서브가 서브를 더 띄우거나 오케스트레이터가 오케스트레이터·메인 세션을 연다. 오케스트레이터를 멈추거나 정리한 뒤
+// 아래 서브의 프로세스·worktree가 남는다.
+// 기대값 출처: spec/02 4.7·4.9·4.10·4.12·4.13절.
+#[tokio::test(flavor = "multi_thread")]
+async fn orchestrator_owns_its_subs() {
+    let rig = Rig::start().await;
+    init_repo(&rig.proj);
+    let (mut host, ws) = rig.host(true).await;
+    let (main, _) = rig.create(&mut host, "claude", json!({})).await;
+    let p = rig.core.paths().clone();
+
+    let orch = start_isolated(&rig, &ws, &main, &["--orchestrator"]).await;
+    let orch_sid = sub_id(&rig, &ws, &orch);
+    let orch_tree = p.tree_dir(&ws, &orch);
+    std::fs::write(orch_tree.join("plan.txt"), "plan\n").unwrap();
+    git(&orch_tree, &["add", "-A"]);
+    git(&orch_tree, &["commit", "-qm", "plan"]);
+
+    let worker = start_isolated(&rig, &ws, &orch_sid, &[]).await;
+    let worker_sid = sub_id(&rig, &ws, &worker);
+    let worker_tree = p.tree_dir(&ws, &worker);
+    assert!(
+        worker_tree.join("plan.txt").is_file(),
+        "오케스트레이터의 커밋에서 갈라진다"
+    );
+    // 지침 파일과 무시된 파일은 원본에만 있어 안내문은 원본을 가리킨다.
+    let plan = rig
+        .pty
+        .plans()
+        .into_iter()
+        .find(|pl| pl.cwd == worker_tree)
+        .unwrap();
+    let prompt = plan.args.last().unwrap();
+    let proj = std::fs::canonicalize(&rig.proj).unwrap();
+    assert!(
+        prompt.contains(&format!(
+            "The parent repository is at: {}\n",
+            proj.display()
+        )) && prompt.contains("in the original repo): ignored/."),
+        "{prompt}"
+    );
+
+    // 격리하지 않은 작업 서브는 오케스트레이터의 폴더에서 돌고, 다시 열어도 그렇다.
+    ok(
+        &rig,
+        &ws,
+        &orch_sid,
+        &["agent", "start", "--title", "조사", "--prompt", "p"],
+    )
+    .await;
+    assert_eq!(rig.pty.last_plan().cwd, orch_tree);
+    let reader = subs(&rig, &ws)
+        .iter()
+        .find(|s| s["title"] == "조사")
+        .unwrap()["agentName"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    ok(&rig, &ws, &orch_sid, &["agent", "stop", &reader]).await;
+    open(&mut host, &sub_id(&rig, &ws, &reader)).await;
+    assert_eq!(rig.pty.last_plan().cwd, orch_tree);
+
+    let start = ["agent", "start", "--title", "t", "--prompt", "p"];
+    let nested = refused(&rig, &ws, &worker_sid, &start).await;
+    assert!(
+        nested.starts_with("ergane: 서브 세션에서는 새 세션을 띄우지 않는다."),
+        "{nested}"
+    );
+    assert_eq!(
+        refused(&rig, &ws, &orch_sid, &["session", "new"]).await,
+        nested
+    );
+    let second = [&start[..], &["--orchestrator"]].concat();
+    assert_eq!(
+        refused(&rig, &ws, &orch_sid, &second).await,
+        "ergane: 오케스트레이터는 메인 세션만 띄운다.\n"
+    );
+
+    std::fs::write(worker_tree.join("a.txt"), "worker\n").unwrap();
+    ok(&rig, &ws, &orch_sid, &["agent", "merge", &worker]).await;
+    let read = |d: &Path| std::fs::read_to_string(d.join("a.txt")).unwrap();
+    assert_eq!(read(&orch_tree), "worker\n");
+    assert_eq!(read(&rig.proj), "one\n", "원본은 그대로다");
+    assert_eq!(git(&rig.proj, &["status", "--porcelain"]), "");
+
+    ok(&rig, &ws, &main, &["agent", "stop", &orch]).await;
+    for sid in [&orch_sid, &worker_sid] {
+        assert!(rig.session_json(&ws, sid)["closedAt"].is_string());
+    }
+
+    let receipt = ok(&rig, &ws, &main, &["agent", "close", &orch]).await;
+    let at = |name: &str| receipt.find(&format!("{name}을 정리했다")).unwrap();
+    assert!(at(&worker) < at(&orch), "{receipt}");
+    assert!(!orch_tree.exists() && !worker_tree.exists());
+    assert_eq!(branches(&rig.proj), "");
+}
+
+// 잡는 결함: 자기 서브를 기다리려고 턴을 끝낸 오케스트레이터가 끝난 것으로 보고된다(서브가 도는 동안, 그리고 끝난 서브의 보고가
+// 오케스트레이터에 닿기 전). 반대로 실패로 끝났거나 서브의 보고를 받고 답한 오케스트레이터가 보고되지 않는다.
+// 기대값 출처: spec/02 4.10절.
+#[tokio::test(flavor = "multi_thread")]
+async fn waiting_orchestrator_is_not_done() {
+    let rig = Rig::start().await;
+    let (mut host, ws) = rig.host(true).await;
+    let (main, _) = rig.create(&mut host, "claude", json!({})).await;
+    let p = rig.core.paths().clone();
+    let start = ["agent", "start", "--title", "t", "--prompt", "p"];
+    ok(
+        &rig,
+        &ws,
+        &main,
+        &[&start[..], &["--orchestrator"]].concat(),
+    )
+    .await;
+    let orch = sub_id(&rig, &ws, "golden-gate");
+    ok(&rig, &ws, &orch, &start).await;
+    let worker = subs(&rig, &ws)
+        .iter()
+        .find(|s| s["parentSessionId"] == orch.as_str())
+        .unwrap()["sessionId"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let t = now_ms() - 20_000;
+    let begin = |sid: &str, at: u64| write_at(&p.turn_start_json(&ws, sid), json!({ "at": at }));
+    let end = |sid: &str, at: u64, failed: bool| {
+        write_at(
+            &p.turn_signal_json(&ws, sid),
+            json!({ "complete": !failed, "failed": failed, "at": at }),
+        );
+    };
+    let check = async || cli(&rig, &ws, &main, &["agent", "check"]).await;
+
+    begin(&orch, t);
+    end(&orch, t + 1_000, false);
+    begin(&worker, t + 500);
+    let (out, _, _) = check().await;
+    assert!(
+        out.contains("golden-gate  (claude, 서브를 기다리는 중)"),
+        "{out}"
+    );
+    end(&orch, t + 1_000, true);
+    let (out, _, code) = check().await;
+    assert_eq!(code, 3, "실패는 늘 알린다: {out}");
+
+    end(&orch, t + 1_000, false);
+    end(&worker, t + 2_000, false);
+    let (out, _, _) = check().await;
+    assert!(
+        out.contains("서브를 기다리는 중"),
+        "끝난 서브의 보고를 아직 못 받았다: {out}"
+    );
+    begin(&orch, t + 3_000);
+    let (out, _, _) = check().await;
+    assert!(!out.starts_with("## 끝난"), "보고를 받아 다시 돈다: {out}");
+    end(&orch, t + 4_000, false);
+    let (out, _, _) = check().await;
+    assert!(
+        out.starts_with("## 끝난 서브 1개\n\n  golden-gate"),
+        "{out}"
     );
 }
 

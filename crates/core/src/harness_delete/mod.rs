@@ -972,7 +972,7 @@ async fn finish(core: &Core, ws: Option<&str>, sid: &str) -> Result<Vec<SubRecei
                     .await?
             };
             for s in subs {
-                let receipt = ops
+                let done = ops
                     .cleanup(core.clone(), ws.to_owned(), s.clone())
                     .await
                     .map_err(|e| {
@@ -986,8 +986,10 @@ async fn finish(core: &Core, ws: Option<&str>, sid: &str) -> Result<Vec<SubRecei
                     })?;
                 // 받는 대로 core.log에 남긴다. 다음 서브에서 멈추면 모은 영수증은 버려지고, 정리된 서브는 다시 돌 때
                 // 대상에서 빠져 되살리기 SHA를 다시 얻을 길이 없다.
-                tracing::info!(sid, "삭제로 정리한 서브 영수증:\n{}", receipt.text);
-                receipts.push(receipt);
+                for receipt in done {
+                    tracing::info!(sid, "삭제로 정리한 서브 영수증:\n{}", receipt.text);
+                    receipts.push(receipt);
+                }
             }
             crash(core, CrashPoint::AfterSubCleanup)?;
             match std::fs::remove_dir_all(core.paths().session_dir(ws, sid)) {

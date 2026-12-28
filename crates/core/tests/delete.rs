@@ -472,6 +472,39 @@ async fn main_delete_cleans_subs() {
     assert!(!rig.core.paths().session_dir(&ws, &sub).exists());
 }
 
+// 잡는 결함: 메인을 지울 때 오케스트레이터만 정리하고 그 아래 서브의 프로세스와 기록을 남긴다(`agent close`와 다른 길이다).
+// 기대값 출처: spec/02 2.1·4.13절.
+#[tokio::test(flavor = "multi_thread")]
+async fn deleting_main_cleans_two_levels() {
+    let rig = rig_in(None).await;
+    let (mut host, ws) = rig.host(true).await;
+    let (main, _) = rig.create(&mut host, "claude", json!({})).await;
+    let mut parent = main.clone();
+    for extra in [&["--orchestrator"][..], &[]] {
+        let mut c = Client::connect(&rig.sock()).await;
+        c.hello_cli(&rig.core.paths().workspace_dir(&ws), &parent)
+            .await
+            .unwrap();
+        let argv = [&["agent", "start", "--title", "t", "--prompt", "p"], extra].concat();
+        let r = c.request("cli.run", json!({ "argv": argv })).await.unwrap();
+        assert_eq!(r["exitCode"], 0, "{r}");
+        parent = rig.workspace_json(&ws)["sessions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|s| s["parentSessionId"] == parent.as_str())
+            .unwrap()["sessionId"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+    }
+    let worker = rig.pty.last();
+    let reply = delete(&mut host, &main).await.unwrap();
+    assert_eq!(reply["receipts"].as_array().unwrap().len(), 2, "{reply}");
+    assert!(worker.fake().was_terminated());
+    assert_eq!(rig.workspace_json(&ws)["sessions"], json!([]));
+}
+
 /// 삭제를 `at`에서 멈추게 하고 core를 다시 띄운다.
 async fn crash_then_restart(rig: Rig, host: &mut Client, sid: &str, at: CrashPoint) -> Rig {
     harness_delete::set_crash_point(&rig.core, Some(at));

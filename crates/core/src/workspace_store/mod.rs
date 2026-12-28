@@ -23,7 +23,7 @@ use crate::harness::Harness;
 use crate::paths::Paths;
 use crate::protocol::{HostWorkspace, KindMessage, methods};
 use crate::registry::{BoxFuture, Registry};
-use crate::types::{FolderMark, SessionKind, SessionMeta};
+use crate::types::{AgentRole, FolderMark, SessionKind, SessionMeta};
 use crate::workspace_id::{canonical_workspace_path, is_safe_segment, workspace_id};
 
 pub fn register(r: &mut Registry) {
@@ -186,6 +186,9 @@ pub struct SessionInit {
     pub shell: Option<String>,
     pub parent_session_id: Option<String>,
     pub agent_name: Option<String>,
+    pub agent_role: Option<AgentRole>,
+    /// 격리 서브(worktree)다.
+    pub isolated: bool,
     pub sub_model: Option<String>,
     pub sub_effort: Option<String>,
     pub title: Option<String>,
@@ -201,6 +204,8 @@ impl SessionInit {
             shell: None,
             parent_session_id: None,
             agent_name: None,
+            agent_role: None,
+            isolated: false,
             sub_model: None,
             sub_effort: None,
             title: None,
@@ -402,6 +407,12 @@ impl WorkspaceDoc {
             if let Some(x) = v.as_ref().filter(|x| !x.is_empty()) {
                 m.insert(k.into(), json!(x));
             }
+        }
+        if let Some(r) = init.agent_role {
+            m.insert("agentRole".into(), json!(r));
+        }
+        if init.isolated {
+            m.insert("isolated".into(), json!(true));
         }
         let meta: SessionMeta = serde_json::from_value(Value::Object(m.clone()))
             .map_err(|e| CoreError::failed(format!("세션 줄을 만들지 못했다: {e}")))?;

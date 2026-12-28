@@ -190,6 +190,8 @@ fn samples() -> Vec<Sample> {
         sub_effort: None,
         parent_session_id: None,
         agent_name: None,
+        agent_role: None,
+        isolated: None,
         last_opened_at: None,
         cleaned_at: None,
         merged_at: None,

@@ -152,6 +152,8 @@ mod tests {
             sub_effort: None,
             parent_session_id: parent.map(Into::into),
             agent_name: None,
+            agent_role: None,
+            isolated: None,
             last_opened_at: None,
             cleaned_at: None,
             merged_at: None,

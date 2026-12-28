@@ -398,7 +398,7 @@ pub fn isolation_preamble(parent: &Path, worktree: &Path, missing: &[String]) ->
         )
     };
     format!(
-        "This directory ({}) is a git worktree of the parent repository — a fresh checkout containing only git-tracked files. Untracked and gitignored files from the parent do not exist here.\n\nThe parent repository is at: {}\nRead its instruction files there first (e.g. CLAUDE.md, AGENTS.md, GEMINI.md) — this worktree does not have them.\n\n{missing_line}\n\nIf something you need (like installed dependencies) is missing, handle it yourself as needed.",
+        "This directory ({}) is a git worktree of the parent repository — a fresh checkout containing only git-tracked files. Untracked and gitignored files from the parent do not exist here.\n\nThe parent repository is at: {}\nRead its instruction files there first (e.g. CLAUDE.md, AGENTS.md, GEMINI.md) — this worktree does not have them.\n\n{missing_line}\n\nSet this directory up yourself: you may install dependencies, copy untracked configuration from the parent and build here. When the work changes something that can be run, leave it ready to run from this directory.",
         worktree.display(),
         parent.display()
     )

@@ -82,6 +82,14 @@ pub enum SessionActivity {
     Unknown,
 }
 
+/// 서브의 역할(spec/02 4.7절). 없으면 보통 서브다.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "lowercase")]
+pub enum AgentRole {
+    /// 자기 서브를 띄울 수 있다.
+    Orchestrator,
+}
+
 /// `workspace.json`의 세션 명부 한 줄(spec/03 6.3절).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
@@ -130,6 +138,13 @@ pub struct SessionMeta {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub agent_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub agent_role: Option<AgentRole>,
+    /// 격리해서 띄운 서브면 참.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub isolated: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub last_opened_at: Option<String>,

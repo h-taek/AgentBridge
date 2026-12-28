@@ -270,6 +270,7 @@ async fn sub_and_shell_sessions() {
                 isolated: false,
                 parent_session_id: Some(parent.clone()),
                 agent_name: Some("bridge".into()),
+                agent_role: None,
                 size: None,
                 open_tab_hosts: vec![desktop.host_id.clone().unwrap()],
             },

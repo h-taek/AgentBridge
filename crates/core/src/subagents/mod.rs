@@ -30,7 +30,7 @@ use crate::harness::Harness;
 use crate::protocol::{CliRunResult, Event, NoticeKind, SessionRef, Text};
 use crate::registry::{BoxFuture, CliCtx, Registry};
 use crate::sessions::list::{iso_ms, now_ms, read_at};
-use crate::types::{SessionActivity, SessionKind, SessionMeta};
+use crate::types::{AgentRole, SessionActivity, SessionKind, SessionMeta};
 use crate::workspace_store::{self, SessionPatch};
 use args::Shape;
 
@@ -52,6 +52,10 @@ const WAIT_POLL: Duration = Duration::from_secs(1);
 
 /// 서브 세션이 `agent start`·`session new`를 부르면(spec/02 4.7절).
 pub const NESTED_REFUSAL: &str = "서브 세션에서는 새 세션을 띄우지 않는다. 다른 에이전트가 필요한 일은 보고에 적어 메인에게 넘긴다.";
+/// 오케스트레이터가 `agent start --orchestrator`를 부르면(spec/02 4.9절).
+const ORCHESTRATOR_REFUSAL: &str = "오케스트레이터는 메인 세션만 띄운다.";
+/// 끝난 서브의 보고가 오케스트레이터에 닿을 때까지 기다리는 시간(spec/02 4.10절).
+const HANDOFF_GRACE_MS: u64 = 60_000;
 
 // ─── 공용 ───
 
@@ -99,11 +103,53 @@ fn check_name(name: &str) -> Result<(), CoreError> {
     }
 }
 
-/// 세션 기록에 부모가 있으면 서브다. 기록을 못 찾으면 메인으로 본다.
-fn is_sub(sessions: &[SessionMeta], sid: &str) -> bool {
-    sessions
+/// 부르는 세션의 자리(spec/02 4.7절).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Seat {
+    Main,
+    Orchestrator,
+    Sub,
+}
+
+/// 세션 기록에 부모가 있으면 서브이고, 역할이 적혀 있으면 오케스트레이터다. 기록을 못 찾으면 메인으로 본다.
+fn seat(sessions: &[SessionMeta], sid: &str) -> Seat {
+    match sessions.iter().find(|s| s.session_id == sid) {
+        Some(s) if s.parent_session_id.is_some() => match s.agent_role {
+            Some(AgentRole::Orchestrator) => Seat::Orchestrator,
+            None => Seat::Sub,
+        },
+        _ => Seat::Main,
+    }
+}
+
+/// 기준 폴더(spec/02 4.9절): 부르는 세션의 작업 폴더. 격리 서브(오케스트레이터)면 그 worktree, 아니면 원본 폴더다.
+/// worktree가 사라졌으면 원본으로 넘어가지 않고 멈춘다.
+fn base_dir(core: &Core, ws: &str, sid: &str) -> Result<PathBuf, CoreError> {
+    let root = workspace_path(core, ws)?;
+    let sessions = workspace_store::list_sessions(core.paths(), ws)?;
+    let Some(me) = sessions
         .iter()
-        .any(|s| s.session_id == sid && s.parent_session_id.is_some())
+        .find(|s| s.session_id == sid && s.isolated == Some(true))
+    else {
+        return Ok(root);
+    };
+    let tree = core
+        .paths()
+        .tree_dir(ws, me.agent_name.as_deref().unwrap_or_default());
+    if tree.is_dir() {
+        Ok(tree)
+    } else {
+        Err(CoreError::failed(format!(
+            "이 세션의 작업 폴더가 없다 ({})",
+            tree.display()
+        )))
+    }
+}
+
+fn is_live(core: &Core, sid: &str) -> bool {
+    crate::sessions::hub_of(core)
+        .and_then(|h| h.get(sid))
+        .is_some_and(|l| !l.is_ended())
 }
 
 /// 워크스페이스마다 띄우기·고아 청소를 하나씩 세우는 잠금.
@@ -131,6 +177,8 @@ struct SubRow {
     title: String,
     running: bool,
     activity: SessionActivity,
+    /// 턴을 끝내고 자기 서브를 기다리는 오케스트레이터.
+    waiting: bool,
     unread: bool,
     /// 마지막 턴이 실패 종료로 끝났으면 하니스가 준 오류 항목(한 줄 JSON).
     failure: Option<String>,
@@ -139,8 +187,9 @@ struct SubRow {
 fn list_subs(core: &Core, ws: &str, caller: &str) -> Result<Vec<SubRow>, CoreError> {
     let p = core.paths();
     let hub = crate::sessions::hub_of(core);
-    Ok(workspace_store::list_sessions(p, ws)?
-        .into_iter()
+    let all = workspace_store::list_sessions(p, ws)?;
+    Ok(all
+        .iter()
         .filter(|s| {
             s.parent_session_id.as_deref() == Some(caller)
                 && s.agent_name.is_some()
@@ -156,23 +205,55 @@ fn list_subs(core: &Core, ws: &str, caller: &str) -> Result<Vec<SubRow>, CoreErr
                 _ => SessionActivity::Idle,
             };
             let harness = s.model.map_or("shell", Harness::as_str).to_owned();
+            let failure = last_turn_failure(core, ws, &s.session_id);
+            let turn_open = last_turn_signal(core, ws, &s.session_id).is_none();
+            // 실패가 아닌 오케스트레이터는 자기 서브의 일이 끝날 때까지 끝난 것으로 보이지 않는다.
+            let held = s.agent_role == Some(AgentRole::Orchestrator)
+                && live.is_some()
+                && failure.is_none();
+            let waiting = held && !turn_open && awaits_subs(core, ws, &all, &s.session_id);
             SubRow {
                 name: s.agent_name.clone().unwrap_or_default(),
                 unread: report::is_unread(
                     &p.turn_signal_json(ws, &s.session_id),
                     &p.report_read_json(ws, &s.session_id),
-                ),
+                ) && !waiting
+                    && !(held && turn_open),
                 title: s.title.clone().unwrap_or_else(|| harness.clone()),
                 harness,
                 sub_model: s.sub_model.clone(),
                 sub_effort: s.sub_effort.clone(),
                 running: live.is_some(),
                 activity,
-                failure: last_turn_failure(core, ws, &s.session_id),
-                sid: s.session_id,
+                waiting,
+                failure,
+                sid: s.session_id.clone(),
             }
         })
         .collect())
+}
+
+/// 턴을 끝낸 오케스트레이터에 기다릴 서브가 있는가: 도는 서브가 있거나, 방금 끝난 서브의 보고를 아직 받지 못했다.
+fn awaits_subs(core: &Core, ws: &str, all: &[SessionMeta], sid: &str) -> bool {
+    let hub = crate::sessions::hub_of(core);
+    let p = core.paths();
+    let ended = read_at(&p.turn_signal_json(ws, sid)).unwrap_or(0);
+    all.iter()
+        .filter(|s| s.parent_session_id.as_deref() == Some(sid) && s.cleaned_at.is_none())
+        .any(|s| {
+            let live = hub
+                .as_ref()
+                .and_then(|h| Some((h, h.get(&s.session_id)?)))
+                .filter(|(_, l)| !l.is_ended());
+            if live.is_some_and(|(h, l)| h.activity_of(core, &l) == SessionActivity::Running) {
+                return true;
+            }
+            let signal = p.turn_signal_json(ws, &s.session_id);
+            let at = read_at(&signal).unwrap_or(0);
+            at > ended
+                && now_ms().saturating_sub(at) < HANDOFF_GRACE_MS
+                && report::is_unread(&signal, &p.report_read_json(ws, &s.session_id))
+        })
 }
 
 fn find<'a>(subs: &'a [SubRow], name: &str) -> Result<&'a SubRow, CoreError> {
@@ -196,6 +277,9 @@ fn state_text(s: &SubRow) -> &'static str {
     }
     if s.failure.is_some() {
         return "턴 실패";
+    }
+    if s.waiting {
+        return "서브를 기다리는 중";
     }
     match s.activity {
         SessionActivity::Running => "도는 중",
@@ -520,7 +604,7 @@ async fn agent_diff(c: CliCtx, args: Vec<String>) -> Result<String, CoreError> {
     let subs = list_subs(&me.core, &me.ws, &me.sid)?;
     let sub = find(&subs, name)?;
     check_name(name)?;
-    let repo = workspace_path(&me.core, &me.ws)?;
+    let repo = base_dir(&me.core, &me.ws, &me.sid)?;
     let d = git::subagent_diff(&repo, &me.core.paths().tree_dir(&me.ws, name)).await?;
     if d.snapshot.files.is_empty() {
         return Ok(format!(
@@ -528,7 +612,7 @@ async fn agent_diff(c: CliCtx, args: Vec<String>) -> Result<String, CoreError> {
             if d.isolated {
                 ""
             } else {
-                " 원본 폴더에서 돌았으므로 파일을 안 고치는 일이었을 수 있다."
+                " 네 작업 폴더에서 돌았으므로 파일을 안 고치는 일이었을 수 있다."
             }
         ));
     }
@@ -539,7 +623,7 @@ async fn agent_diff(c: CliCtx, args: Vec<String>) -> Result<String, CoreError> {
             &base[..base.len().min(8)]
         ),
         _ => format!(
-            "## {name} ({}) 의 변경 — 원본 폴더의 지금 상태. 이 서브가 아니라 너와 사용자가 고친 것도 함께 들어 있다",
+            "## {name} ({}) 의 변경 — 작업 폴더의 지금 상태. 이 서브가 아니라 너와 사용자가 고친 것도 함께 들어 있다",
             sub.harness
         ),
     };
@@ -738,6 +822,7 @@ struct StartReq {
     models: BTreeMap<Harness, String>,
     efforts: BTreeMap<Harness, String>,
     isolate: bool,
+    role: Option<AgentRole>,
 }
 
 fn parse_start(args: &[String]) -> Result<StartReq, CoreError> {
@@ -745,7 +830,7 @@ fn parse_start(args: &[String]) -> Result<StartReq, CoreError> {
         args,
         &Shape {
             positional: 0,
-            flags: &["--isolate"],
+            flags: &["--isolate", "--orchestrator"],
             values: &["--title", "--prompt", "--harness", "--model", "--effort"],
         },
     )?;
@@ -774,6 +859,7 @@ fn parse_start(args: &[String]) -> Result<StartReq, CoreError> {
         models,
         efforts,
         isolate: a.has("--isolate"),
+        role: a.has("--orchestrator").then_some(AgentRole::Orchestrator),
     })
 }
 
@@ -781,11 +867,16 @@ async fn agent_start(c: CliCtx, args: Vec<String>) -> Result<String, CoreError> 
     let me = caller(&c)?;
     let req = parse_start(&args)?;
     let core = &me.core;
-    if is_sub(
+    let seat = seat(
         &workspace_store::list_sessions(core.paths(), &me.ws)?,
         &me.sid,
-    ) {
-        return Err(CoreError::not_allowed(NESTED_REFUSAL));
+    );
+    match seat {
+        Seat::Sub => return Err(CoreError::not_allowed(NESTED_REFUSAL)),
+        Seat::Orchestrator if req.role.is_some() => {
+            return Err(CoreError::not_allowed(ORCHESTRATOR_REFUSAL));
+        }
+        _ => {}
     }
     let efforts = check_models(
         &req.harnesses,
@@ -795,6 +886,7 @@ async fn agent_start(c: CliCtx, args: Vec<String>) -> Result<String, CoreError> 
     )
     .await?;
     let repo = workspace_path(core, &me.ws)?;
+    let base = base_dir(core, &me.ws, &me.sid)?;
     if req.isolate && !git::is_git_repo(&repo).await {
         return Err(CoreError::invalid(format!(
             "이 프로젝트는 git 저장소가 아니라 격리할 수 없다 ({}). --isolate 없이 띄우거나 먼저 git init 한다.",
@@ -808,17 +900,21 @@ async fn agent_start(c: CliCtx, args: Vec<String>) -> Result<String, CoreError> 
     };
     let lock = trees_lock(core, &me.ws);
     let _held = lock.lock().await;
+    // 줄을 서는 사이 멈추거나 정리된 오케스트레이터 아래에 서브를 남기지 않는다.
+    if seat == Seat::Orchestrator && !is_live(core, &me.sid) {
+        return Err(CoreError::failed("부른 세션이 끝나 서브를 띄우지 않았다"));
+    }
     let names = issue_names(core, &me.ws, &repo, req.harnesses.len()).await?;
     let viewers = core.viewer_lookup().viewers(&me.sid);
     let mut spawned = vec![];
     for (h, name) in req.harnesses.iter().copied().zip(names) {
-        let mut cwd = repo.clone();
+        let mut cwd = base.clone();
         let mut prompt = req.prompt.clone();
         let tree = core.paths().tree_dir(&me.ws, &name);
         if req.isolate {
             let made = async {
                 std::fs::create_dir_all(core.paths().trees_dir(&me.ws))?;
-                git::add_worktree(&repo, &tree, &name).await
+                git::add_worktree(&base, &tree, &name).await
             }
             .await;
             if let Err(e) = made {
@@ -858,6 +954,7 @@ async fn agent_start(c: CliCtx, args: Vec<String>) -> Result<String, CoreError> 
                     isolated: req.isolate,
                     parent_session_id: Some(me.sid.clone()),
                     agent_name: Some(name.clone()),
+                    agent_role: req.role,
                     size: None,
                     open_tab_hosts: viewers.clone(),
                 },
@@ -931,7 +1028,7 @@ async fn session_new(c: CliCtx, args: Vec<String>) -> Result<String, CoreError> 
     }
     let core = &me.core;
     let sessions = workspace_store::list_sessions(core.paths(), &me.ws)?;
-    if is_sub(&sessions, &me.sid) {
+    if seat(&sessions, &me.sid) != Seat::Main {
         return Err(CoreError::not_allowed(NESTED_REFUSAL));
     }
     let own = sessions
@@ -958,6 +1055,7 @@ async fn session_new(c: CliCtx, args: Vec<String>) -> Result<String, CoreError> 
                 isolated: false,
                 parent_session_id: None,
                 agent_name: None,
+                agent_role: None,
                 size: lifecycle.size_of(&me.sid),
                 open_tab_hosts: core.viewer_lookup().viewers(&me.sid),
             },
@@ -1007,15 +1105,46 @@ async fn agent_stop(c: CliCtx, args: Vec<String>) -> Result<String, CoreError> {
     let name = name.as_str();
     let subs = list_subs(&me.core, &me.ws, &me.sid)?;
     let sub = find(&subs, name)?;
-    if !sub.running {
-        return Ok(format!("{name}은 이미 끝나 있다."));
+    stop_tree(&me.core, &me.ws, &sub.sid).await?;
+    Ok(if sub.running {
+        format!("{name}을 끝냈다.")
+    } else {
+        format!("{name}은 이미 끝나 있다.")
+    })
+}
+
+/// 서브의 하니스 프로세스와 그 아래 서브의 것을 끝낸다. 자신을 먼저 끝내야 그사이 새 서브를 띄우지 않는다.
+/// 받아 둔 `agent start`가 끝나기를 기다린 뒤 아래 서브를 센다.
+async fn stop_tree(core: &Core, ws: &str, sid: &str) -> Result<(), CoreError> {
+    stop_one(core, sid).await?;
+    for child in subs_under(core, ws, sid).await? {
+        stop_one(core, &child.session_id).await?;
     }
-    close_tabs(&me.core, &sub.sid);
-    me.core
-        .session_lifecycle()
-        .close(me.core.clone(), sub.sid.clone())
-        .await?;
-    Ok(format!("{name}을 끝냈다."))
+    Ok(())
+}
+
+async fn stop_one(core: &Core, sid: &str) -> Result<(), CoreError> {
+    if !is_live(core, sid) {
+        return Ok(());
+    }
+    close_tabs(core, sid);
+    core.session_lifecycle()
+        .close(core.clone(), sid.to_owned())
+        .await
+}
+
+/// 그 세션이 직접 띄운, 정리 안 된 서브. 띄우는 중인 것이 있으면 끝나기를 기다린 뒤 센다.
+async fn subs_under(core: &Core, ws: &str, sid: &str) -> Result<Vec<SessionMeta>, CoreError> {
+    let lock = trees_lock(core, ws);
+    let _held = lock.lock().await;
+    Ok(workspace_store::list_sessions(core.paths(), ws)?
+        .into_iter()
+        .filter(|s| {
+            s.parent_session_id.as_deref() == Some(sid)
+                && s.agent_name.is_some()
+                && s.cleaned_at.is_none()
+        })
+        .collect())
 }
 
 async fn agent_merge(c: CliCtx, args: Vec<String>) -> Result<String, CoreError> {
@@ -1025,7 +1154,7 @@ async fn agent_merge(c: CliCtx, args: Vec<String>) -> Result<String, CoreError> 
     let subs = list_subs(&me.core, &me.ws, &me.sid)?;
     let sub = find(&subs, name)?;
     check_name(name)?;
-    let repo = workspace_path(&me.core, &me.ws)?;
+    let repo = base_dir(&me.core, &me.ws, &me.sid)?;
     let r = git::merge(&repo, &me.core.paths().tree_dir(&me.ws, name)).await?;
     let out = git::render_merge(name, &r);
     if r.applied {
@@ -1064,8 +1193,43 @@ pub(crate) fn close_tabs(core: &Core, sid: &str) {
     }));
 }
 
+/// 서브와 그 아래 서브를 정리한다(spec/02 4.13절): 자신의 프로세스를 끝내고, 아래 서브를 정리한 뒤 자신을 정리한다. 아래 서브
+/// 하나라도 끝까지 가지 못하면 거기서 멈추고 자신은 남긴다. 영수증은 정리한 순서대로다(멈췄으면 마지막 것이 실패다).
+async fn cleanup_tree(
+    core: &Core,
+    ws: &str,
+    sid: &str,
+    name: &str,
+) -> Result<Vec<cleanup::Receipt>, CoreError> {
+    let mut receipts = vec![];
+    let orchestrator = workspace_store::get_session(core.paths(), ws, sid)?.agent_role
+        == Some(AgentRole::Orchestrator);
+    if orchestrator {
+        stop_one(core, sid).await?;
+        for s in subs_under(core, ws, sid).await? {
+            let child = s.agent_name.as_deref().unwrap_or_default();
+            let r = cleanup_sub(core, ws, &s.session_id, child).await?;
+            let ok = r.ok;
+            receipts.push(r);
+            if !ok {
+                return Ok(receipts);
+            }
+        }
+    }
+    receipts.push(cleanup_sub(core, ws, sid, name).await?);
+    Ok(receipts)
+}
+
+fn render_receipts(receipts: &[cleanup::Receipt]) -> String {
+    receipts
+        .iter()
+        .map(cleanup::render)
+        .collect::<Vec<_>>()
+        .join("\n\n")
+}
+
 /// 서브 하나를 정리한다(그 서브의 세션 줄 안에서). 끝까지 갔으면 `session.removed`를 보낸다.
-pub async fn cleanup_sub(
+async fn cleanup_sub(
     core: &Core,
     ws: &str,
     sid: &str,
@@ -1174,8 +1338,8 @@ async fn agent_close(c: CliCtx, args: Vec<String>) -> Result<String, CoreError> 
         let (remove, keep) = cleanup::plan_round(&children);
         let mut out = vec![];
         for t in &remove {
-            out.push(cleanup::render(
-                &cleanup_sub(core, &me.ws, &t.session_id, &t.name).await?,
+            out.push(render_receipts(
+                &cleanup_tree(core, &me.ws, &t.session_id, &t.name).await?,
             ));
         }
         if let Some(k) = &keep {
@@ -1196,8 +1360,8 @@ async fn agent_close(c: CliCtx, args: Vec<String>) -> Result<String, CoreError> 
     };
     let subs = list_subs(core, &me.ws, &me.sid)?;
     let sub = find(&subs, name)?;
-    Ok(cleanup::render(
-        &cleanup_sub(core, &me.ws, &sub.sid, name).await?,
+    Ok(render_receipts(
+        &cleanup_tree(core, &me.ws, &sub.sid, name).await?,
     ))
 }
 
@@ -1328,27 +1492,31 @@ impl SubagentOps for Ops {
         core: Core,
         workspace_id: String,
         session_id: String,
-    ) -> BoxFuture<'static, Result<crate::protocol::SubReceipt, CoreError>> {
+    ) -> BoxFuture<'static, Result<Vec<crate::protocol::SubReceipt>, CoreError>> {
         Box::pin(async move {
             let meta = workspace_store::get_session(core.paths(), &workspace_id, &session_id)?;
             let name = meta
                 .agent_name
                 .ok_or_else(|| CoreError::invalid(format!("서브가 아니다: {session_id}")))?;
-            let r = cleanup_sub(&core, &workspace_id, &session_id, &name).await?;
-            if r.ok {
-                Ok(crate::protocol::SubReceipt {
+            let done = cleanup_tree(&core, &workspace_id, &session_id, &name).await?;
+            if done.iter().any(|r| !r.ok) {
+                return Err(
+                    CoreError::failed(render_receipts(&done)).with_text("agent.cleanup-failed", [])
+                );
+            }
+            Ok(done
+                .iter()
+                .map(|r| crate::protocol::SubReceipt {
                     name: r.name.clone(),
                     isolated: r.isolated,
                     ok: true,
-                    text: cleanup::render(&r),
+                    text: cleanup::render(r),
                     branch: r
                         .isolated
                         .then(|| format!("{}{}", crate::git::AGENT_BRANCH_PREFIX, r.name)),
                     sha: r.recovery_sha.clone(),
                 })
-            } else {
-                Err(CoreError::failed(cleanup::render(&r)).with_text("agent.cleanup-failed", []))
-            }
+                .collect())
         })
     }
 
