@@ -164,13 +164,13 @@ fn sweep_once(server: &Server) {
     });
 }
 
-/// 화면을 띄우기 전에 서버와 대화를 준비한다.
+/// 화면을 띄우기 전에 서버와 대화를 준비한다. 이어 열 대화가 서버에 있었으면 참이다.
 pub(super) async fn prepare(
     core: &Core,
     program: &Path,
     env: &BTreeMap<String, String>,
     req: &LaunchReq,
-) -> Result<(), CoreError> {
+) -> Result<bool, CoreError> {
     let server = server(core, program, env).await.inspect_err(|e| {
         if e.message == opencode_server::TOO_OLD {
             core.notify(
@@ -186,30 +186,33 @@ pub(super) async fn prepare(
         }
     })?;
     let Some(id) = &req.model_session_id else {
-        return Ok(());
+        return Ok(false);
     };
+    let prompt = req.prompt.as_deref().is_some_and(|p| !p.is_empty());
     if req.resume {
         // 프로젝트 폴더를 옮겼으면 대화도 새 폴더로 옮긴다. 첫 입력 전에 닫은 대화는 아직 서버에 없다.
-        return match server.info(id).await {
-            Err(e) if e.kind == ErrorKind::NotFound => Ok(()),
-            Err(e) => Err(e),
+        match server.info(id).await {
+            Err(e) if e.kind == ErrorKind::NotFound && prompt => {}
+            Err(e) if e.kind == ErrorKind::NotFound => return Ok(false),
+            Err(e) => return Err(e),
             Ok(info) => {
                 let real = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
                 let known = info["location"]["directory"].as_str().map(PathBuf::from);
-                match known {
-                    Some(dir) if real(&dir) != real(&req.cwd) => server.move_to(id, &req.cwd).await,
-                    _ => Ok(()),
+                if let Some(dir) = known
+                    && real(&dir) != real(&req.cwd)
+                {
+                    server.move_to(id, &req.cwd).await?;
                 }
+                return Ok(true);
             }
-        };
+        }
     }
     let model = model_ref(req.model.as_deref(), req.effort.as_deref());
-    let prompt = req.prompt.as_deref().is_some_and(|p| !p.is_empty());
     if prompt || model.is_some() {
         let title = req.title.as_deref().filter(|t| !t.is_empty());
         server.create(id, &req.cwd, model.as_ref(), title).await?;
     }
-    Ok(())
+    Ok(false)
 }
 
 /// 첫 지시를 보낸다. 화면이 그 대화를 연 뒤여야 턴 시작 신호와 셸의 세션 환경이 빠지지 않는다. 화면 플러그인은 대화를

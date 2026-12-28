@@ -406,6 +406,15 @@ impl SessionLifecycle for FakeSessionLifecycle {
             })
         })
     }
+    fn reopen(
+        &self,
+        _core: Core,
+        _session_id: String,
+        _prompt: String,
+        _hosts: Vec<HostId>,
+    ) -> BoxFuture<'static, Result<Reopened, CoreError>> {
+        Box::pin(async { Ok(Reopened::Continued) })
+    }
     fn close(&self, _core: Core, session_id: String) -> BoxFuture<'static, Result<(), CoreError>> {
         self.closed.lock().expect("fake").push(session_id);
         Box::pin(async { Ok(()) })

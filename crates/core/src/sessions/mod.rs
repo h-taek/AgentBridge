@@ -27,7 +27,8 @@ use crate::adapter::opencode;
 use crate::adapter::{HarnessLocator, LaunchReq};
 use crate::chat_server::{self, ServerKey};
 use crate::contracts::{
-    CreatedSession, NewSession, RunningSession, RunningSessions, SessionLifecycle, ViewerLookup,
+    CreatedSession, NewSession, Reopened, RunningSession, RunningSessions, SessionLifecycle,
+    ViewerLookup,
 };
 use crate::core::{Core, HostId};
 use crate::error::CoreError;
@@ -237,7 +238,12 @@ struct SpawnSpec {
 }
 
 /// 실행 계획 → 턴 시작 표시 지우기 → PTY 띄우기 → 도는 세션 등록(spec/03 7.1절 2·3단계). 세션 줄 안에서 부른다.
-async fn spawn_session(core: &Core, hub: &Arc<Hub>, s: SpawnSpec) -> Result<Arc<Live>, CoreError> {
+/// 앞 대화를 이었는지를 함께 낸다.
+async fn spawn_session(
+    core: &Core,
+    hub: &Arc<Hub>,
+    s: SpawnSpec,
+) -> Result<(Arc<Live>, bool), CoreError> {
     let reservation = core.reserve_spawn()?;
     let req = LaunchReq {
         workspace_id: s.ws.clone(),
@@ -380,7 +386,7 @@ async fn spawn_session(core: &Core, hub: &Arc<Hub>, s: SpawnSpec) -> Result<Arc<
             .run(|| end_session(&core, &hub2, &l2, Some(info.code)))
             .await;
     });
-    Ok(live)
+    Ok((live, launch.continued))
 }
 
 /// hermes의 대화는 실행 계획을 세우면서 만들어진다. 화면을 띄우기 전에 그 대화를 세션 기록과 화면별 대화 파일에 적는다.
@@ -752,7 +758,7 @@ async fn create_in_lane(
         size: c.size,
     };
     match spawn_session(core, hub, spec).await {
-        Ok(l) => {
+        Ok((l, _)) => {
             core.session_meta_changed(&c.ws);
             Ok(l)
         }
@@ -778,6 +784,7 @@ async fn rollback_registration(core: &Core, ws: &str, sid: &str, when: &str) {
 }
 
 /// 끝난 세션을 이어 연다(셸은 같은 셸을 새로 띄운다). 실패하면 기록을 그대로 둔다. 세션 줄 안에서 부른다.
+/// 앞 대화를 이었는지를 함께 낸다.
 async fn resume_in_lane(
     core: &Core,
     hub: &Arc<Hub>,
@@ -785,7 +792,11 @@ async fn resume_in_lane(
     meta: &SessionMeta,
     desktop: bool,
     size: (u16, u16),
-) -> Result<Arc<Live>, CoreError> {
+    prompt: Option<String>,
+) -> Result<(Arc<Live>, bool), CoreError> {
+    if core.paths().trash_session_dir(&meta.session_id).exists() {
+        return Err(deleting(&meta.session_id));
+    }
     if meta.cleaned_at.is_some() {
         return Err(
             CoreError::not_found("정리된 서브는 다시 열 수 없다").with_text("agent.gone", [])
@@ -806,11 +817,11 @@ async fn resume_in_lane(
         model: meta.sub_model.clone(),
         effort: meta.sub_effort.clone(),
         title: meta.title.clone(),
-        prompt: None,
+        prompt,
         files: vec![],
         size,
     };
-    let live = spawn_session(core, hub, spec).await?;
+    let opened = spawn_session(core, hub, spec).await?;
     let patch = SessionPatch {
         closed_at: Some(None),
         last_chatted_at: Some(now_iso()),
@@ -820,7 +831,11 @@ async fn resume_in_lane(
         tracing::warn!(session = meta.session_id, "열린 표시를 쓰지 못했다: {e}");
     }
     core.session_meta_changed(ws);
-    Ok(live)
+    Ok(opened)
+}
+
+fn deleting(sid: &str) -> CoreError {
+    CoreError::not_found(format!("삭제 중인 세션이다: {sid}")).with_text("session.deleting", [])
 }
 
 // ─── 프롬프트 ───
@@ -1053,6 +1068,40 @@ impl SessionLifecycle for Service {
         })
     }
 
+    fn reopen(
+        &self,
+        core: Core,
+        session_id: String,
+        prompt: String,
+        open_tab_hosts: Vec<HostId>,
+    ) -> BoxFuture<'static, Result<Reopened, CoreError>> {
+        let hub = self.0.clone();
+        Box::pin(async move {
+            let lane = core.queues().session(&session_id);
+            lane.run(|| async {
+                if hub.get(&session_id).is_some_and(|l| !l.is_ended()) {
+                    return Ok(Reopened::Running);
+                }
+                let (ws, meta) = hub.locate(&core, &session_id)?;
+                let desktop = has_desktop(&core, &open_tab_hosts);
+                let size = meta
+                    .parent_session_id
+                    .as_deref()
+                    .and_then(|p| hub.get(p))
+                    .map_or(DEFAULT_SIZE, |l| l.handle.size());
+                let (live, continued) =
+                    resume_in_lane(&core, &hub, &ws, &meta, desktop, size, Some(prompt)).await?;
+                reserve_viewers(&core, &hub, &live, &open_tab_hosts);
+                Ok(if continued {
+                    Reopened::Continued
+                } else {
+                    Reopened::Fresh
+                })
+            })
+            .await?
+        })
+    }
+
     fn close(&self, core: Core, session_id: String) -> BoxFuture<'static, Result<(), CoreError>> {
         let hub = self.0.clone();
         Box::pin(async move {
@@ -1205,8 +1254,7 @@ pub fn register(r: &mut Registry) {
             let lane = core.queues().session(&sid);
             lane.run(|| async {
                 if core.paths().trash_session_dir(&sid).exists() {
-                    return Err(CoreError::not_found(format!("삭제 중인 세션이다: {sid}"))
-                        .with_text("session.deleting", []));
+                    return Err(deleting(&sid));
                 }
                 let (live, spawned) = match hub.get(&sid).filter(|l| !l.is_ended()) {
                     Some(l) => (l, false),
@@ -1226,7 +1274,8 @@ pub fn register(r: &mut Registry) {
                         let desktop = desktop_for_remote(&core, &host)?;
                         let on_desktop = has_desktop(&core, std::slice::from_ref(&host));
                         let size = (p.cols, p.rows);
-                        let l = resume_in_lane(&core, &hub, &ws, &meta, on_desktop, size).await?;
+                        let (l, _) =
+                            resume_in_lane(&core, &hub, &ws, &meta, on_desktop, size, None).await?;
                         reserve_viewers(&core, &hub, &l, &desktop);
                         (l, true)
                     }

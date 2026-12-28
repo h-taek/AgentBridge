@@ -409,6 +409,32 @@ async fn orchestrator_owns_its_subs() {
         assert!(rig.session_json(&ws, sid)["closedAt"].is_string());
     }
 
+    // 멈춘 오케스트레이터에 지침을 보내면 제 폴더에서 다시 열리고 여전히 서브를 다룬다.
+    let send = |name: &str| ["agent", "send", name, "--prompt", "더"].map(str::to_owned);
+    let to_orch = send(&orch);
+    let to_worker = send(&worker);
+    let to_orch: Vec<&str> = to_orch.iter().map(String::as_str).collect();
+    let to_worker: Vec<&str> = to_worker.iter().map(String::as_str).collect();
+    let sent = ok(&rig, &ws, &main, &to_orch).await;
+    assert_eq!(
+        sent,
+        format!("{orch}을 다시 열고 지침을 보냈다. 하니스에 앞 대화가 없어 새 대화로 열었다.\n")
+    );
+    let plan = rig.pty.last_plan();
+    assert_eq!(plan.cwd, orch_tree);
+    assert_eq!(plan.args.last().unwrap(), "더");
+    assert!(plan.args.join(" ").contains("--effort high"), "{plan:?}");
+    // worktree가 사라진 서브는 원본 폴더에서 열지 않는다.
+    let aside = worker_tree.with_extension("aside");
+    std::fs::rename(&worker_tree, &aside).unwrap();
+    assert_eq!(
+        refused(&rig, &ws, &orch_sid, &to_worker).await,
+        format!("ergane: {worker}의 작업 폴더가 없어 다시 열 수 없다.\n")
+    );
+    std::fs::rename(&aside, &worker_tree).unwrap();
+    ok(&rig, &ws, &orch_sid, &to_worker).await;
+    assert_eq!(rig.pty.last_plan().cwd, worker_tree);
+
     let receipt = ok(&rig, &ws, &main, &["agent", "close", &orch]).await;
     let at = |name: &str| receipt.find(&format!("{name}을 정리했다")).unwrap();
     assert!(at(&worker) < at(&orch), "{receipt}");
@@ -454,6 +480,11 @@ async fn waiting_orchestrator_is_not_done() {
 
     begin(&orch, t);
     end(&orch, t + 1_000, false);
+    let (out, _, _) = check().await;
+    assert!(
+        out.contains("서브를 기다리는 중"),
+        "막 띄운 서브의 첫 턴이 아직 시작되지 않았다: {out}"
+    );
     begin(&worker, t + 500);
     let (out, _, _) = check().await;
     assert!(
@@ -881,16 +912,6 @@ async fn report_check_read_stop_send() {
     assert_eq!(
         ok(&rig, &ws, &main, &["agent", "stop", "golden-gate"]).await,
         "golden-gate은 이미 끝나 있다.\n"
-    );
-    assert_eq!(
-        refused(
-            &rig,
-            &ws,
-            &main,
-            &["agent", "send", "golden-gate", "--prompt", "x"]
-        )
-        .await,
-        "ergane: golden-gate은 지금 도는 세션이 아니다. 탭이 닫혔으면 끝난 것이다.\n"
     );
     std::fs::write(dir.join("replay-size.json"), r#"{"cols":20,"rows":5}"#).unwrap();
     assert_eq!(

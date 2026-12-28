@@ -6,7 +6,7 @@ mod fake_harness;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use ergane_core::contracts::{NewSession, PtyHandle, TurnEvents, TurnSignal, TurnTarget};
+use ergane_core::contracts::{NewSession, PtyHandle, Reopened, TurnEvents, TurnSignal, TurnTarget};
 use ergane_core::registry::BoxFuture;
 use ergane_core::types::SessionKind;
 use ergane_core::workspace_store::{self, SessionPatch};
@@ -163,6 +163,30 @@ async fn new_and_resumed_args_follow_harness_table() {
             _ => assert_eq!(after(&args, "--conversation"), Some(msid.as_str())),
         }
         a.request("session.detach", json!({ "sessionId": sid }))
+            .await
+            .unwrap();
+
+        // 지시와 함께 이어 열면(`agent send`) 첫 프롬프트와 같은 자리에 들어간다.
+        let opened = rig
+            .core
+            .session_lifecycle()
+            .reopen(rig.core.clone(), sid.clone(), "더".into(), vec![])
+            .await
+            .unwrap();
+        assert_eq!(opened, Reopened::Continued, "{harness}");
+        let args = rig.pty.last_plan().args;
+        let tail: &[&str] = match harness {
+            "claude" => &["--", "더"],
+            "codex" => &["resume", &msid, "더"],
+            _ => &["-i", "더"],
+        };
+        assert!(
+            args.ends_with(&tail.iter().map(|x| x.to_string()).collect::<Vec<_>>()),
+            "{args:?}"
+        );
+        rig.core
+            .session_lifecycle()
+            .close(rig.core.clone(), sid)
             .await
             .unwrap();
     }

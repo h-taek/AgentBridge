@@ -8,7 +8,7 @@
 //! 줄과 잠금:
 //! - 띄우기(`agent start`)와 고아 청소는 워크스페이스마다 한 번에 하나씩 돈다(`trees_lock`). 이름 발급 → worktree → 기록·
 //!   기동이 이 잠금 안이라, 두 메인이 동시에 띄워도 같은 이름이 두 번 나가지 않고 막 만든 worktree가 청소에 걸리지 않는다.
-//!   이 잠금을 쥔 채 세션 줄(새 세션)·워크스페이스 줄을 잡는다. 반대로 쓰기 줄을 쥔 채 이 잠금을 잡지 않는다.
+//!   멈춘 서브를 다시 여는 것(`agent send`)도 이 잠금 안이다. 이 잠금을 쥔 채 세션 줄(새 세션, 다시 여는 서브)·워크스페이스 줄을 잡는다. 반대로 쓰기 줄을 쥔 채 이 잠금을 잡지 않는다.
 //! - 정리 하나는 그 서브의 세션 줄 안에서 한다(PTY 끝내기는 `close_in_lane`, 기록은 워크스페이스 줄).
 
 pub mod args;
@@ -21,7 +21,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock, Mutex};
 use std::time::Duration;
 
-use crate::contracts::{NewSession, SubagentOps};
+use crate::contracts::{NewSession, Reopened, SubagentOps};
 use crate::core::{Core, NewNotice, NoticeTarget};
 use crate::error::CoreError;
 use crate::fsutil::now_iso;
@@ -54,7 +54,7 @@ const WAIT_POLL: Duration = Duration::from_secs(1);
 pub const NESTED_REFUSAL: &str = "서브 세션에서는 새 세션을 띄우지 않는다. 다른 에이전트가 필요한 일은 보고에 적어 메인에게 넘긴다.";
 /// 오케스트레이터가 `agent start --orchestrator`를 부르면(spec/02 4.9절).
 const ORCHESTRATOR_REFUSAL: &str = "오케스트레이터는 메인 세션만 띄운다.";
-/// 끝난 서브의 보고가 오케스트레이터에 닿을 때까지 기다리는 시간(spec/02 4.10절).
+/// 띄운 서브의 첫 턴이 시작될 때까지, 끝난 서브의 보고가 오케스트레이터에 닿을 때까지 기다리는 시간(spec/02 4.10절).
 const HANDOFF_GRACE_MS: u64 = 60_000;
 
 // ─── 공용 ───
@@ -176,6 +176,8 @@ struct SubRow {
     sub_effort: Option<String>,
     title: String,
     running: bool,
+    /// 격리해서 띄웠다.
+    isolated: bool,
     activity: SessionActivity,
     /// 턴을 끝내고 자기 서브를 기다리는 오케스트레이터.
     waiting: bool,
@@ -224,6 +226,7 @@ fn list_subs(core: &Core, ws: &str, caller: &str) -> Result<Vec<SubRow>, CoreErr
                 sub_model: s.sub_model.clone(),
                 sub_effort: s.sub_effort.clone(),
                 running: live.is_some(),
+                isolated: s.isolated == Some(true),
                 activity,
                 waiting,
                 failure,
@@ -233,7 +236,8 @@ fn list_subs(core: &Core, ws: &str, caller: &str) -> Result<Vec<SubRow>, CoreErr
         .collect())
 }
 
-/// 턴을 끝낸 오케스트레이터에 기다릴 서브가 있는가: 도는 서브가 있거나, 방금 끝난 서브의 보고를 아직 받지 못했다.
+/// 턴을 끝낸 오케스트레이터에 기다릴 서브가 있는가: 도는 서브나 막 띄워 첫 턴이 시작되지 않은 서브가 있거나, 방금 끝난
+/// 서브의 보고를 아직 받지 못했다.
 fn awaits_subs(core: &Core, ws: &str, all: &[SessionMeta], sid: &str) -> bool {
     let hub = crate::sessions::hub_of(core);
     let p = core.paths();
@@ -245,8 +249,19 @@ fn awaits_subs(core: &Core, ws: &str, all: &[SessionMeta], sid: &str) -> bool {
                 .as_ref()
                 .and_then(|h| Some((h, h.get(&s.session_id)?)))
                 .filter(|(_, l)| !l.is_ended());
-            if live.is_some_and(|(h, l)| h.activity_of(core, &l) == SessionActivity::Running) {
-                return true;
+            if let Some((h, l)) = live {
+                // 시작 표시는 세션을 띄울 때 지워진다. 없으면 띄운 뒤 아직 턴이 없다.
+                let opened = [Some(&s.created_at), s.last_chatted_at.as_ref()]
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|t| iso_ms(t))
+                    .max()
+                    .unwrap_or(0);
+                let starting = read_at(&p.turn_start_json(ws, &s.session_id)).is_none()
+                    && now_ms().saturating_sub(opened) < HANDOFF_GRACE_MS;
+                if starting || h.activity_of(core, &l) == SessionActivity::Running {
+                    return true;
+                }
             }
             let signal = p.turn_signal_json(ws, &s.session_id);
             let at = read_at(&signal).unwrap_or(0);
@@ -1084,19 +1099,45 @@ async fn agent_send(c: CliCtx, args: Vec<String>) -> Result<String, CoreError> {
     let subs = list_subs(&me.core, &me.ws, &me.sid)?;
     let sub = find(&subs, name)?;
     if !sub.running {
-        return Err(not_running(name));
+        match reopen(&me, sub, prompt).await? {
+            Reopened::Continued => return Ok(format!("{name}을 다시 열고 지침을 보냈다.")),
+            Reopened::Fresh => {
+                return Ok(format!(
+                    "{name}을 다시 열고 지침을 보냈다. 하니스에 앞 대화가 없어 새 대화로 열었다."
+                ));
+            }
+            // 줄을 서는 사이 다른 곳에서 열렸다.
+            Reopened::Running => {}
+        }
     }
-    match crate::sessions::send_prompt(&me.core, &sub.sid, prompt).await {
-        Ok(()) => Ok(format!("{name}에 지침을 보냈다.")),
-        Err(e) if e.kind == crate::error::ErrorKind::NotFound => Err(not_running(name)),
-        Err(e) => Err(e),
-    }
+    crate::sessions::send_prompt(&me.core, &sub.sid, prompt).await?;
+    Ok(format!("{name}에 지침을 보냈다."))
 }
 
-fn not_running(name: &str) -> CoreError {
-    CoreError::failed(format!(
-        "{name}은 지금 도는 세션이 아니다. 탭이 닫혔으면 끝난 것이다."
-    ))
+/// 멈춘 서브를 이어 열면서 지시를 넘긴다. 돌던 폴더가 없으면 원본에서 열지 않고 거절한다.
+async fn reopen(me: &Caller, sub: &SubRow, prompt: &str) -> Result<Reopened, CoreError> {
+    let (core, name) = (&me.core, &sub.name);
+    let lock = trees_lock(core, &me.ws);
+    let _held = lock.lock().await;
+    if !is_live(core, &me.sid) {
+        return Err(CoreError::failed(
+            "부른 세션이 끝나 서브를 다시 열지 않았다",
+        ));
+    }
+    let folder_gone = match sub.isolated {
+        true => !core.paths().tree_dir(&me.ws, name).is_dir(),
+        false => base_dir(core, &me.ws, &me.sid).is_err(),
+    };
+    if folder_gone {
+        return Err(CoreError::failed(format!(
+            "{name}의 작업 폴더가 없어 다시 열 수 없다."
+        )));
+    }
+    let viewers = core.viewer_lookup().viewers(&me.sid);
+    core.session_lifecycle()
+        .reopen(core.clone(), sub.sid.clone(), prompt.to_owned(), viewers)
+        .await
+        .map_err(|e| CoreError::new(e.kind, format!("{name}을 다시 열지 못했다 — {}", e.message)))
 }
 
 async fn agent_stop(c: CliCtx, args: Vec<String>) -> Result<String, CoreError> {

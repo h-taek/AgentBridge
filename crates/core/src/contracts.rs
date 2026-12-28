@@ -323,6 +323,17 @@ pub struct CreatedSession {
     pub model_session_id: Option<String>,
 }
 
+/// 지시와 함께 이어 연 결과.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Reopened {
+    /// 이미 돌고 있어 아무것도 하지 않았다. 지시도 넘기지 않았다.
+    Running,
+    /// 앞 대화를 이었다.
+    Continued,
+    /// 하니스에 앞 대화가 없어 새 대화로 열었다.
+    Fresh,
+}
+
 pub trait SessionLifecycle: Send + Sync {
     /// 메타 등록 → 실행 계획 → PTY 기동(spec/03 7.1절). 기동 전에 `Core::reserve_spawn`을 잡는다.
     /// 세션 줄은 구현이 잡는다. 실패하면 등록을 되돌린다.
@@ -331,6 +342,14 @@ pub trait SessionLifecycle: Send + Sync {
         core: Core,
         req: NewSession,
     ) -> BoxFuture<'static, Result<CreatedSession, CoreError>>;
+    /// 끝난 세션을 이어 열면서 지시를 넘기고 그 화면들에 탭을 연다(spec/03 7.2절). 세션 줄은 구현이 잡는다.
+    fn reopen(
+        &self,
+        core: Core,
+        session_id: String,
+        prompt: String,
+        open_tab_hosts: Vec<HostId>,
+    ) -> BoxFuture<'static, Result<Reopened, CoreError>>;
     /// 도는 세션을 끝낸다(spec/03 7.4절 끝내는 순서, `closedAt`, `session.exit`·`sessions.changed`). 세션 줄을 구현이 잡는다.
     fn close(&self, core: Core, session_id: String) -> BoxFuture<'static, Result<(), CoreError>>;
     /// `close`와 같고, 부른 쪽이 그 세션 줄을 이미 쥐고 있다(삭제 1~3단계). 구현은 세션 줄을 다시 잡지 않는다.

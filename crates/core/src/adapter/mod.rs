@@ -87,13 +87,15 @@ pub struct Launch {
     pub plan: SpawnPlan,
     /// 이어 열 수 없어 새 세션으로 띄우면 `None`으로 바뀐다(그 세션의 `modelSessionId`도 비운다).
     pub model_session_id: Option<String>,
+    /// 앞 대화를 이어 연다. 새 세션이거나 이어 열 대화가 없으면 거짓이다.
+    pub continued: bool,
     /// hermes 대화가 있는 Hermes 홈.
     pub hermes_home: Option<PathBuf>,
     /// 첫 턴 시작 표시 뒤(없으면 첫 종료 신호 뒤) 입력으로 넣을 명령(agy `/remote-control`).
     pub command_after_turn_start: Option<String>,
     /// agy 언어 서버 토큰(`AGY_CSRF_TOKEN_ENV`).
     pub agy_csrf_token: Option<String>,
-    /// 화면이 대화를 연 뒤 서버 API로 보낼 첫 지시(opencode).
+    /// 화면이 대화를 연 뒤 서버 API로 보낼 지시(opencode).
     pub api_prompt: Option<ApiPrompt>,
 }
 
@@ -154,6 +156,7 @@ pub async fn plan(
                 replay_dir,
             },
             model_session_id: None,
+            continued: false,
             hermes_home: None,
             command_after_turn_start: None,
             agy_csrf_token: None,
@@ -187,6 +190,7 @@ pub async fn plan(
     env.insert("ERGANE_CLI".into(), cli.to_string_lossy().into_owned());
 
     let user = crate::launch_args::filter_for_session(core, harness);
+    let prior = req.model_session_id.clone();
     let mut req = req.clone();
     let mut hermes_home = None;
     if harness == Harness::Hermes {
@@ -217,8 +221,13 @@ pub async fn plan(
     {
         tracing::warn!(path = %ws_dir.display(), "claude 워크스페이스 폴더 신뢰 선점 실패: {e}");
     }
+    // 이어 열 대화가 없으면 하니스 id가 바뀌거나 비어 있다. 옛 claude 기록은 id를 적지 않고도 잇는다. opencode는 id를 그대로
+    // 두므로 서버에 묻는다.
+    let mut continued = req.resume
+        && built.model_session_id == prior
+        && (prior.is_some() || harness == Harness::Claude);
     if harness == Harness::Opencode {
-        opencode::prepare(core, &program, &outer_env, req).await?;
+        continued = opencode::prepare(core, &program, &outer_env, req).await?;
         opencode::disable_own_tabs(&mut env);
     }
     let mut args = built.args;
@@ -245,13 +254,14 @@ pub async fn plan(
             replay_dir,
         },
         model_session_id: built.model_session_id,
+        continued,
         hermes_home,
         command_after_turn_start: built.command_after_turn_start,
         agy_csrf_token,
         api_prompt: req
             .prompt
             .clone()
-            .filter(|p| harness == Harness::Opencode && !req.resume && !p.is_empty())
+            .filter(|p| harness == Harness::Opencode && !p.is_empty())
             .map(|text| ApiPrompt {
                 text,
                 files: req
@@ -358,7 +368,7 @@ pub fn model_args(harness: Harness, model: Option<&str>, effort: Option<&str>) -
 pub fn build_args(home: &HomeEnv, harness: Harness, i: &ArgsInput<'_>) -> BuiltArgs {
     let req = i.req;
     let fresh = !req.resume;
-    let prompt = req.prompt.as_deref().filter(|p| fresh && !p.is_empty());
+    let prompt = req.prompt.as_deref().filter(|p| !p.is_empty());
     let model = model_args(harness, req.model.as_deref(), req.effort.as_deref());
     let mut out = BuiltArgs {
         args: vec![],
@@ -420,11 +430,10 @@ pub fn build_args(home: &HomeEnv, harness: Harness, i: &ArgsInput<'_>) -> BuiltA
                         "codex thread id가 없어 새 세션으로 띄운다"
                     );
                 }
-                _ => {
-                    if let Some(p) = prompt {
-                        a.push(p.into());
-                    }
-                }
+                _ => {}
+            }
+            if let Some(p) = prompt {
+                a.push(p.into());
             }
         }
         Harness::Agy => {
