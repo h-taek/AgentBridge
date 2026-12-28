@@ -19,7 +19,7 @@ use crate::harness::Harness;
 use crate::paths::HomeEnv;
 use crate::protocol::{NoticeKind, Text};
 use crate::registry::{BoxFuture, Registry};
-use crate::types::SessionKind;
+use crate::types::{Seat, SessionKind};
 
 /// agy 언어 서버의 CSRF 토큰을 정하는 기동 환경 변수(spec/03 7.2절). 켜진 agy 이름 바꾸기가 이 값을 쓴다.
 pub const AGY_CSRF_TOKEN_ENV: &str = "ANTIGRAVITY_SERVER_CSRF_TOKEN";
@@ -67,7 +67,8 @@ pub struct LaunchReq {
     pub model_session_id: Option<String>,
     /// 이어 여는 hermes 대화가 있는 Hermes 홈.
     pub hermes_home: Option<PathBuf>,
-    pub parent_session_id: Option<String>,
+    /// 지시문을 가르는 자리.
+    pub seat: Seat,
     /// 이 세션을 여는 화면에 데스크톱 앱이 있다.
     pub desktop: bool,
     pub model: Option<String>,
@@ -284,7 +285,7 @@ async fn instruction_args(
 ) -> Vec<String> {
     let idx = crate::memory::sync_indexes_for_launch(core, ws_dir).await;
     let text = crate::templates::render_instructions_for_cli(
-        req.parent_session_id.is_some(),
+        req.seat,
         req.desktop,
         cli,
         idx.global.as_deref(),

@@ -30,7 +30,7 @@ use crate::harness::Harness;
 use crate::protocol::{CliRunResult, Event, NoticeKind, SessionRef, Text};
 use crate::registry::{BoxFuture, CliCtx, Registry};
 use crate::sessions::list::{iso_ms, now_ms, read_at};
-use crate::types::{AgentRole, SessionActivity, SessionKind, SessionMeta};
+use crate::types::{AgentRole, Seat, SessionActivity, SessionKind, SessionMeta};
 use crate::workspace_store::{self, SessionPatch};
 use args::Shape;
 
@@ -103,23 +103,14 @@ fn check_name(name: &str) -> Result<(), CoreError> {
     }
 }
 
-/// 부르는 세션의 자리(spec/02 4.7절).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Seat {
-    Main,
-    Orchestrator,
-    Sub,
-}
-
-/// 세션 기록에 부모가 있으면 서브이고, 역할이 적혀 있으면 오케스트레이터다. 기록을 못 찾으면 메인으로 본다.
+/// 부르는 세션의 자리. 기록을 못 찾으면 메인으로 본다.
 fn seat(sessions: &[SessionMeta], sid: &str) -> Seat {
-    match sessions.iter().find(|s| s.session_id == sid) {
-        Some(s) if s.parent_session_id.is_some() => match s.agent_role {
-            Some(AgentRole::Orchestrator) => Seat::Orchestrator,
-            None => Seat::Sub,
-        },
-        _ => Seat::Main,
-    }
+    sessions
+        .iter()
+        .find(|s| s.session_id == sid)
+        .map_or(Seat::Main, |s| {
+            Seat::of(s.parent_session_id.as_deref(), s.agent_role)
+        })
 }
 
 /// 기준 폴더(spec/02 4.9절): 부르는 세션의 작업 폴더. 격리 서브(오케스트레이터)면 그 worktree, 아니면 원본 폴더다.

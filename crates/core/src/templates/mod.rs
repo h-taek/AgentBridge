@@ -1,4 +1,4 @@
-//! 스킬 넷의 파일 목록과 본문(spec/04),  에이전트 지시문 본문·전달 인자 생성(spec/05 1절, spec/03 3.9절).
+//! 스킬 다섯의 파일 목록과 본문(spec/04), 에이전트 지시문 본문·전달 인자 생성(spec/05 1절, spec/03 3.9절).
 
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
@@ -11,12 +11,14 @@ use crate::harness::Harness;
 use crate::paths::Paths;
 use crate::registry::Registry;
 use crate::shell;
+use crate::types::Seat;
 
 /// 스킬 파일의 버전 표지 상수.
 pub const SKILL_VERSION: &str = "0.13.0";
 
 /// 전역 스킬 폴더 이름(spec/04 1절).
 pub const SKILL_DIR_NAME: &str = "ergane-cli";
+pub const COORDINATOR_SKILL_DIR_NAME: &str = "ergane-coordinator";
 pub const ORCHESTRATION_SKILL_DIR_NAME: &str = "ergane-orchestration";
 pub const CLEANUP_SKILL_DIR_NAME: &str = "ergane-memory-cleanup";
 pub const GUIDE_SKILL_DIR_NAME: &str = "ergane-guide";
@@ -24,8 +26,9 @@ pub const GUIDE_SKILL_DIR_NAME: &str = "ergane-guide";
 pub const LEGACY_SKILL_DIR_NAME: &str = crate::legacy::names::FIRST_SKILL_DIR;
 
 /// 스킬 설치 순서(spec/04 1절): `ergane-cli`를 마지막에 쓴다.
-pub const SKILL_INSTALL_ORDER: [&str; 4] = [
+pub const SKILL_INSTALL_ORDER: [&str; 5] = [
     GUIDE_SKILL_DIR_NAME,
+    COORDINATOR_SKILL_DIR_NAME,
     ORCHESTRATION_SKILL_DIR_NAME,
     CLEANUP_SKILL_DIR_NAME,
     SKILL_DIR_NAME,
@@ -51,6 +54,11 @@ const CLI_FILES: &[(&str, &str)] = skill_files!("ergane-cli":
     "references/browser.md",
     "references/monitor.md",
     "references/graph.md",
+    "SKILL.md",
+);
+const COORDINATOR_FILES: &[(&str, &str)] = skill_files!("ergane-coordinator":
+    "references/thread.md",
+    "references/finishing.md",
     "SKILL.md",
 );
 const ORCHESTRATION_FILES: &[(&str, &str)] = skill_files!("ergane-orchestration":
@@ -83,6 +91,7 @@ pub fn global_dir_from_cli_path(cli_path: &Path) -> PathBuf {
 pub fn render_skill_files(dir_name: &str, cli_path: &Path) -> Option<Vec<SkillFile>> {
     let files = match dir_name {
         SKILL_DIR_NAME => CLI_FILES,
+        COORDINATOR_SKILL_DIR_NAME => COORDINATOR_FILES,
         ORCHESTRATION_SKILL_DIR_NAME => ORCHESTRATION_FILES,
         CLEANUP_SKILL_DIR_NAME => CLEANUP_FILES,
         GUIDE_SKILL_DIR_NAME => GUIDE_FILES,
@@ -137,7 +146,7 @@ pub fn extract_skill_version(markdown: &str) -> Option<String> {
 /// 에이전트 지시문 생성 입력(spec/05 1.2~1.5절).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InstructionsInput<'a> {
-    pub is_sub: bool,
+    pub seat: Seat,
     /// 데스크톱 앱이 여는 세션이다. 브라우저 절(spec/05 1.6절)을 붙인다.
     pub desktop: bool,
     /// 이 세션의 CLI 실행 줄(`render_run_command(&cli_path)`).
@@ -156,6 +165,8 @@ const SKILL_MAIN: &str = "Open the matching skill before you do any of these:
 
 - `ergane-cli`: run an Ergane command, or find out what calls a function and what
   a change would affect
+- `ergane-coordinator`: make this session the project's coordinator, which
+  hands each piece of work to its own thread, when the user asks for it
 - `ergane-orchestration`: run one plan or body of work across several
   subagents
 - `ergane-memory-cleanup`: clean up long-term memory, when the user asks for it
@@ -166,6 +177,11 @@ const SKILL_SUB: &str =
     "Ergane commands, such as finding earlier conversations, reading a memory and
 finding what calls a function or what a change would affect, are in the
 `ergane-cli` skill. Open it when you need one.";
+
+/// 오케스트레이터 글에서 `SKILL_SUB` 뒤에 붙는 단락(spec/05 1.5절).
+const OPEN_ORCHESTRATION: &str =
+    "You run the work you were given with the `ergane-orchestration` skill. Open it
+before you start.";
 
 const WRITE_MAIN: &str =
     "- Do not write to this program's own memory feature (for example Claude Code's
@@ -218,6 +234,16 @@ built into this program, and do not run another agent program from the shell,
 even when a skill tells you to. If the work needs more hands, say so in your
 report; the main session decides whether to start more.";
 
+const SUBAGENTS_ORCHESTRATOR: &str = "## Subagents
+
+This session is an orchestrator: a subagent that another agent session (the
+main session) started to run one body of work, and that may start subagents of
+its own. Start them with `agent start` from the `ergane-cli` skill, and read
+that skill's `references/subagents.md` before you do. Do not use the subagent
+tool built into this program, and do not run another agent program from the
+shell, even when a skill tells you to. Do not start another orchestrator or a
+new main session.";
+
 const BROWSER: &str = "
 ## Browser
 
@@ -256,19 +282,26 @@ fn render_index_bullet(global_path: Option<&Path>, project_path: Option<&Path>) 
 }
 
 /// 에이전트 지시문 전문을 만든다(spec/05 1.3~1.5절).
-/// 메인·서브 × 목차(둘 다 / 전역만 / 프로젝트만 / 둘 다 없음) 여덟 조합 모두를 다룬다.
+/// 메인·서브·오케스트레이터마다 목차(둘 다 / 전역만 / 프로젝트만 / 둘 다 없음) 네 경우를 다룬다. 오케스트레이터의 글은 서브의 글에서
+/// 두 곳만 다르다.
 pub fn render_instructions(input: &InstructionsInput<'_>) -> String {
+    let is_sub = input.seat != Seat::Main;
+    let skill = match input.seat {
+        Seat::Main => SKILL_MAIN.to_owned(),
+        Seat::Sub => SKILL_SUB.to_owned(),
+        Seat::Orchestrator => format!("{SKILL_SUB}\n\n{OPEN_ORCHESTRATION}"),
+    };
     let mut memory_lines = vec![
         "## Memory".to_owned(),
         String::new(),
-        if input.is_sub { WRITE_SUB } else { WRITE_MAIN }.to_owned(),
+        if is_sub { WRITE_SUB } else { WRITE_MAIN }.to_owned(),
     ];
     if let Some(bullet) = render_index_bullet(input.global_index_path, input.project_index_path) {
         memory_lines.push(bullet);
     }
     memory_lines.push(PINNED.to_owned());
     memory_lines.push(
-        if input.is_sub {
+        if is_sub {
             BEFORE_ACTION_SUB
         } else {
             BEFORE_ACTION_MAIN
@@ -277,14 +310,13 @@ pub fn render_instructions(input: &InstructionsInput<'_>) -> String {
     );
 
     format!(
-        "{HEAD}\n\n{}\n\nRun command (put a command from the skill after it):\n\n    {}\n\n{}\n\n{}\n{}",
-        if input.is_sub { SKILL_SUB } else { SKILL_MAIN },
+        "{HEAD}\n\n{skill}\n\nRun command (put a command from the skill after it):\n\n    {}\n\n{}\n\n{}\n{}",
         input.run,
         memory_lines.join("\n"),
-        if input.is_sub {
-            SUBAGENTS_SUB
-        } else {
-            SUBAGENTS_MAIN
+        match input.seat {
+            Seat::Main => SUBAGENTS_MAIN,
+            Seat::Sub => SUBAGENTS_SUB,
+            Seat::Orchestrator => SUBAGENTS_ORCHESTRATOR,
         },
         if input.desktop { BROWSER } else { "" },
     )
@@ -292,7 +324,7 @@ pub fn render_instructions(input: &InstructionsInput<'_>) -> String {
 
 /// CLI 실행 파일 경로를 `shell::quote`로 인용해 에이전트 지시문을 만든다.
 pub fn render_instructions_for_cli(
-    is_sub: bool,
+    seat: Seat,
     desktop: bool,
     cli_path: &Path,
     global_index_path: Option<&Path>,
@@ -300,7 +332,7 @@ pub fn render_instructions_for_cli(
 ) -> String {
     let run = render_run_command(cli_path);
     render_instructions(&InstructionsInput {
-        is_sub,
+        seat,
         desktop,
         run: &run,
         global_index_path,
@@ -387,18 +419,18 @@ mod tests {
         let g = Path::new("/Users/a/ergane/global/profiles/default/index.md");
         let p = Path::new("/Users/a/ergane/global/projects/repo-1234/index.md");
 
-        let main_both = render_instructions_for_cli(false, false, cli, Some(g), Some(p));
+        let main_both = render_instructions_for_cli(Seat::Main, false, cli, Some(g), Some(p));
         assert!(main_both.contains("The memory index is in these files. Read them"));
         assert!(main_both.contains("  - Global: /Users/a/ergane/global/profiles/default/index.md\n  - This project: /Users/a/ergane/global/projects/repo-1234/index.md"));
         assert!(main_both.contains("Start a subagent with `agent start`"));
 
-        let main_global = render_instructions_for_cli(false, false, cli, Some(g), None);
+        let main_global = render_instructions_for_cli(Seat::Main, false, cli, Some(g), None);
         assert!(main_global.contains("The memory index is in this file. Read it"));
         assert!(main_global.contains("read it again whenever its full text is"));
         assert!(main_global.contains("  - Global: "));
         assert!(!main_global.contains("This project:"));
 
-        let sub_project = render_instructions_for_cli(true, false, cli, None, Some(p));
+        let sub_project = render_instructions_for_cli(Seat::Sub, false, cli, None, Some(p));
         assert!(
             sub_project
                 .contains("This session is a subagent: do not save, change or delete memories")
@@ -408,7 +440,7 @@ mod tests {
         assert!(!sub_project.contains("  - Global: "));
         assert!(sub_project.contains("Do not start subagents or new sessions"));
 
-        let sub_none = render_instructions_for_cli(true, false, cli, None, None);
+        let sub_none = render_instructions_for_cli(Seat::Sub, false, cli, None, None);
         assert!(!sub_none.contains("The memory index is in"));
         assert!(sub_none.contains(
             "'To remember'; the main session decides.\n- Entries under `Pinned` are rules"
@@ -421,7 +453,7 @@ mod tests {
         let home = crate::paths::HomeEnv::isolated(tmp.path());
         let paths = Paths::new(&home, false);
         let cli = Path::new("/Users/a \"q\" \\b/ergane/bin/ergane");
-        let text = render_instructions_for_cli(false, false, cli, None, None);
+        let text = render_instructions_for_cli(Seat::Main, false, cli, None, None);
 
         let claude_args =
             prepare_instruction_args(&paths, Harness::Claude, "ws-1", "s-1", &text).unwrap();

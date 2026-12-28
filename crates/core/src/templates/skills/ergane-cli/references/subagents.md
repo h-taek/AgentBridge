@@ -1,7 +1,8 @@
 # Subagents
 
 If your Ergane instructions say you are a subagent, do not use this
-file — a subagent does not start sessions.
+file — a subagent does not start sessions. An orchestrator is the exception:
+it may start subs, but not another orchestrator.
 
 You can run other coding agents as subagents. Each gets its own session and
 tab; you give it work, it reports back, you read the report.
@@ -23,7 +24,7 @@ single piece of work is not orchestration.
                                   write one model's scores, note or tier into
                                   the model table
     agent start --title "..." --prompt "..." [--harness claude,codex,agy,opencode,hermes]
-                [--isolate] [--model <name> [--effort <level>]]
+                [--isolate] [--orchestrator] [--model <name> [--effort <level>]]
     agent list                    the subs you started, and their state
     agent check [--wait] [--for <seconds>]
     agent read <name> [--last N] [--screen]
@@ -31,8 +32,9 @@ single piece of work is not orchestration.
                                   what its terminal shows right now
     agent diff <name> [--stat]    what that sub actually changed
     agent send <name> --prompt "..."
-    agent merge <name>            put its changes into the real folder
-    agent stop <name>             end it
+                                  more instructions; reopens a stopped sub
+    agent merge <name>            put its changes into your working folder
+    agent stop <name>             end it, keeping its conversation and worktree
     agent close <name>            end it and clean up what it left
     agent close --round           clean up the round: everything but the one
                                   you merged
@@ -87,10 +89,21 @@ harnesses, pair each value with its harness
 (`--model claude=claude-opus-5-5,codex=gpt-6.2-sol`). Without `--model` the
 sub runs on its harness's own settings.
 
-`--isolate` gives the sub its own git worktree, so several subs can edit files
+`--isolate` gives the sub its own git worktree, branched from the last commit of
+your working folder, so several subs can edit files
 without colliding. Skip it for research or review — a fresh checkout has no
 dependencies and no instruction files, and paying that cost buys nothing when
 nothing is edited. The worktree and its branch stay until the sub is closed.
+
+`--orchestrator` lets the sub start subs of its own, for work big enough to be
+planned, split and reviewed. Only a main session can use it. Give it together
+with `--isolate`: the orchestrator's subs then branch from its worktree and
+merge into it, and you merge the whole result once. Its subs are not in your
+`agent list`; stopping or closing the orchestrator does the same to them.
+
+`agent stop <name>` ends a sub but keeps its conversation, worktree and branch.
+`agent send` to a stopped sub reopens it where it left off, with your
+instructions as its next prompt.
 
 `agent close <name>` ends a sub and cleans up what it left. For an isolated
 sub it removes the worktree and its branch, and tells you how to recover the
@@ -101,7 +114,8 @@ one too.
 
 Close a sub as soon as no more work will go to it: once you have read its
 report and merged or dropped its result. Before you start a new sub, run `agent list` and close the subs you
-no longer need. Orchestration closes subs by the steps in its own skill.
+no longer need. Orchestration closes subs by the steps in its own skill, and a coordinator
+stops its threads instead of closing them.
 
 Reviewing a sub means putting two things side by side: what it says it did
 (`agent read`) and what actually changed (`agent diff`). One without the other
@@ -109,7 +123,8 @@ is not a review. For a sub that ran without `--isolate`, the diff is the whole
 folder as it stands now — your own edits and the user's are in there too.
 
 `agent merge` takes an isolated sub's changes out of its worktree and lays them
-on the real folder. All of them or none — if it cannot apply cleanly, nothing is
+on your working folder — the project folder, or your own worktree when you are
+an isolated orchestrator. All of them or none — if it cannot apply cleanly, nothing is
 touched and you get the list of files that clashed. It does not commit, does not
 move history, and does not end the sub. Partial picks are not supported: when
 only part of a result should land, or two results should be combined, do not
@@ -153,7 +168,9 @@ it is done. When a finished sub's reply is empty, `agent read` shows its
 screen as well. When the reply says it is waiting, run
 `agent read <name> --screen`. Read the screen before deciding the sub failed.
 If it shows the sub still working or waiting, check again later instead of
-closing it. A sub does not start subagents of its own, its harness's built-in
+closing it. `agent list` shows an orchestrator whose turn ended while its own
+subs still run as `서브를 기다리는 중`, and `check` does not report it. Any other
+sub does not start subagents of its own, its harness's built-in
 ones included: if the screen shows it passed the work to one, that is a
 finding against its report, not something to wait for.
 

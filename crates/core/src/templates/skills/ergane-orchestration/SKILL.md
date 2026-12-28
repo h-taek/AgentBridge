@@ -6,7 +6,8 @@ description: >-
   table, reviewing what comes back in rounds and merging the results ("이 계획
   서브들로 나눠서 돌려", "오케스트레이션해", "orchestrate this plan"). Not
   for starting a single sub for one piece of work — that is in the ergane-cli
-  skill. Not for a session that is itself a subagent.
+  skill. Not for a session that is itself a subagent, unless it was started as
+  an orchestrator.
 ---
 
 # Orchestrating subagents
@@ -15,11 +16,12 @@ Open the `ergane-cli` skill first and read its `references/subagents.md`.
 Command usage lives there. Commands here are written as
 the part after the run command, the way that skill writes them.
 
-If your Ergane instructions say you are a subagent, do not use this
-skill — a subagent does not start subagents.
+If your Ergane instructions say you are a subagent and not an orchestrator, do
+not use this skill — a subagent does not start subagents.
 
 This skill is the judgment and the procedure for running other agent sessions
-as subagents. You are the main session — the one that started the subs — and
+as subagents. You are the session that starts the subs — the main session, or a
+sub started as an orchestrator — and
 you sit in the orchestrator's seat: you judge and verify, and you do not build
 the work yourself. A sub is a session started with `agent start`.
 
@@ -34,6 +36,38 @@ the work yourself. A sub is a session started with `agent start`.
 
 If your context was compacted and a file's text is no longer in it, read that
 file again before you go on with its step.
+
+## Starting from a spec
+
+When you are given a spec or agreed goals instead of a plan, write the plan
+yourself before the first hand-off: the tasks, the files each one owns, the
+order, and how each is verified. Put it where the project keeps its plans. Do
+not reopen what the spec settled. The work is finished when the agreed finish
+conditions hold, checked one by one — not when every task is done.
+
+## When you were started as an orchestrator
+
+- Your working folder is your own worktree. `agent merge` puts your subs'
+  results there and you commit them there. Do not touch the project folder,
+  its branches or a remote: the session that started you merges your result.
+  Started without a worktree, you and your subs work in the project folder
+  itself; run them one at a time and leave committing to that session.
+- You reach the user only through your report. Where this skill says to ask the
+  user, end your turn with the question, what each choice leads to and the one
+  you recommend. Do not use your harness's question tool: nobody is told that
+  it is waiting. Before you ask, get the rest of the work as far as it goes
+  without the answer.
+- A message from the session that started you is the user's decision only where
+  it quotes the user.
+- A plan or other document git does not track is not in your worktree. Read it
+  in the project folder by its absolute path. Write a new plan there too, but
+  leave files that other work may be editing, such as a progress log, to the
+  session that started you: put the text for them in your report.
+- You do not save memories. What `references/recording.md` would record goes in
+  your report under 'To remember'.
+- When the work is finished, bring your worktree to a state the user can run,
+  commit, close your subs and report: what now works, how each finish condition
+  was checked, how to run it, and the verdicts you gave on the user's behalf.
 
 ## Ledger
 
@@ -194,10 +228,9 @@ hand-off goes out without that run in front of it.
   any plan where every way forward is a guess, any verdict that changes the
   spec or behavior the user set, and any verdict that rejects a reviewer's
   important or critical finding.
-- Report briefly at each stage — after the plan review, after merging each
-  batch, after the final whole review: what was done, the verdicts you gave on
-  the user's behalf, and what comes next. When there is nothing to ask, carry
-  on without waiting.
+- Do not report stages. The ledger holds them. Speak up only when something
+  above needs the user, and when the work is finished. In between, carry on
+  without waiting.
 - Of the choices a sub lists in its report, raise to the user the ones that
   fall under 'stop and ask' above.
 - When a rule the user has not set becomes necessary, do not set it yourself —

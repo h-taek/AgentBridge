@@ -40,7 +40,7 @@ use crate::protocol::{
     SessionListItem, SessionOpenResult, SessionRef, Snapshot, methods,
 };
 use crate::registry::{BoxFuture, Ctx, Registry};
-use crate::types::{SessionActivity, SessionKind, SessionMeta};
+use crate::types::{Seat, SessionActivity, SessionKind, SessionMeta};
 use crate::workspace_store::{self, SessionInit, SessionPatch};
 use list::{ActivityInput, compute_activity, iso_ms, ms, now_ms, read_at, read_signal};
 use live::{B64, Live, LiveInit};
@@ -228,6 +228,7 @@ struct SpawnSpec {
     model_session_id: Option<String>,
     hermes_home: Option<PathBuf>,
     parent: Option<String>,
+    seat: Seat,
     desktop: bool,
     model: Option<String>,
     effort: Option<String>,
@@ -254,7 +255,7 @@ async fn spawn_session(
         resume: s.resume,
         model_session_id: s.model_session_id.clone(),
         hermes_home: s.hermes_home.clone(),
-        parent_session_id: s.parent.clone(),
+        seat: s.seat,
         desktop: s.desktop,
         model: s.model.clone(),
         effort: s.effort.clone(),
@@ -749,6 +750,7 @@ async fn create_in_lane(
         model_session_id: conversation.clone(),
         hermes_home: None,
         parent: c.init.parent_session_id.clone(),
+        seat: Seat::of(c.init.parent_session_id.as_deref(), c.init.agent_role),
         desktop: c.desktop,
         model: c.init.sub_model.clone(),
         effort: c.init.sub_effort.clone(),
@@ -813,6 +815,7 @@ async fn resume_in_lane(
         model_session_id: meta.model_session_id.clone(),
         hermes_home: meta.hermes_home.as_ref().map(PathBuf::from),
         parent: meta.parent_session_id.clone(),
+        seat: Seat::of(meta.parent_session_id.as_deref(), meta.agent_role),
         desktop,
         model: meta.sub_model.clone(),
         effort: meta.sub_effort.clone(),

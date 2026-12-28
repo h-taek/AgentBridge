@@ -23,6 +23,7 @@ use ergane_core::templates::{
     render_instructions, render_run_command, render_skill_files, render_skill_md,
 };
 use ergane_core::trust::{trust_agy_workspace, trust_claude_folder};
+use ergane_core::types::Seat;
 use serde_json::{Value, json};
 
 use common::TestCore;
@@ -168,16 +169,30 @@ fn golden_pure_and_spec_blocks_match() {
     };
     let spec_main_both = replace_spec05_vars(spec["instructions"]["mainBoth"].as_str().unwrap());
     let spec_sub_both = replace_spec05_vars(spec["instructions"]["subBoth"].as_str().unwrap());
+    // 오케스트레이터의 글은 서브의 글에서 두 곳만 다르다(spec/05 1.5절).
+    let (sub_head, sub_tail) = spec_sub_both.split_once("Run command").unwrap();
+    let (sub_memory, _) = sub_tail.split_once("## Subagents").unwrap();
+    let spec_orchestrator_both = format!(
+        "{sub_head}{}\nRun command{sub_memory}{}",
+        spec["instructions"]["orchestratorOpen"].as_str().unwrap(),
+        spec["instructions"]["orchestratorSubagents"]
+            .as_str()
+            .unwrap()
+    );
     let bullet_both = replace_spec05_vars(spec["instructions"]["bulletBoth"].as_str().unwrap());
     let bullet_global =
         replace_spec05_vars(spec["instructions"]["bulletGlobalOnly"].as_str().unwrap());
     let bullet_project =
         replace_spec05_vars(spec["instructions"]["bulletProjectOnly"].as_str().unwrap());
 
-    for (is_sub, base) in [(false, &spec_main_both), (true, &spec_sub_both)] {
+    for (seat, base) in [
+        (Seat::Main, &spec_main_both),
+        (Seat::Sub, &spec_sub_both),
+        (Seat::Orchestrator, &spec_orchestrator_both),
+    ] {
         assert_eq!(
             render_instructions(&InstructionsInput {
-                is_sub,
+                seat,
                 desktop: false,
                 run: &run,
                 global_index_path: Some(g_idx),
@@ -187,7 +202,7 @@ fn golden_pure_and_spec_blocks_match() {
         );
         assert_eq!(
             render_instructions(&InstructionsInput {
-                is_sub,
+                seat,
                 desktop: false,
                 run: &run,
                 global_index_path: Some(g_idx),
@@ -197,7 +212,7 @@ fn golden_pure_and_spec_blocks_match() {
         );
         assert_eq!(
             render_instructions(&InstructionsInput {
-                is_sub,
+                seat,
                 desktop: false,
                 run: &run,
                 global_index_path: None,
@@ -207,7 +222,7 @@ fn golden_pure_and_spec_blocks_match() {
         );
         assert_eq!(
             render_instructions(&InstructionsInput {
-                is_sub,
+                seat,
                 desktop: false,
                 run: &run,
                 global_index_path: None,
@@ -217,7 +232,7 @@ fn golden_pure_and_spec_blocks_match() {
         );
         assert_eq!(
             render_instructions(&InstructionsInput {
-                is_sub,
+                seat,
                 desktop: true,
                 run: &run,
                 global_index_path: Some(g_idx),

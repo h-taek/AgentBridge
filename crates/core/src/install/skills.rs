@@ -10,9 +10,8 @@ use crate::legacy::names;
 use crate::paths::HomeEnv;
 use crate::protocol::InstallItem;
 use crate::templates::{
-    CLEANUP_SKILL_DIR_NAME, GUIDE_SKILL_DIR_NAME, LEGACY_SKILL_DIR_NAME,
-    ORCHESTRATION_SKILL_DIR_NAME, SKILL_DIR_NAME, SKILL_INSTALL_ORDER, extract_skill_version,
-    render_skill_files, render_skill_md,
+    CLEANUP_SKILL_DIR_NAME, LEGACY_SKILL_DIR_NAME, ORCHESTRATION_SKILL_DIR_NAME, SKILL_DIR_NAME,
+    SKILL_INSTALL_ORDER, extract_skill_version, render_skill_files, render_skill_md,
 };
 
 /// 본문 끝에 버전 주석이 있거나 현재 설치 본문과 글자 단위로 같으면 우리 스킬이다.
@@ -182,15 +181,12 @@ pub fn inspect_skills(home: &HomeEnv) -> Vec<InstallItem> {
 /// 비게 된 스킬 폴더만 지우고, 남의 파일이 든 폴더는 보존한다.
 pub fn uninstall_skills(home: &HomeEnv) -> Vec<PathBuf> {
     let mut removed = Vec::new();
-    let dirs = [
-        SKILL_DIR_NAME,
-        ORCHESTRATION_SKILL_DIR_NAME,
-        CLEANUP_SKILL_DIR_NAME,
-        GUIDE_SKILL_DIR_NAME,
+    let old = [
         names::CLI_SKILL_DIR,
         names::UNMARKED_SKILL_DIRS[0],
         names::UNMARKED_SKILL_DIRS[1],
     ];
+    let dirs: Vec<&str> = SKILL_INSTALL_ORDER.into_iter().chain(old).collect();
 
     let mut roots: Vec<PathBuf> = Harness::ALL.map(|h| skill_root_dir(home, h)).to_vec();
     // Hermes는 프로필마다 홈이 달라 설치한 홈을 모두 본다.
@@ -201,7 +197,7 @@ pub fn uninstall_skills(home: &HomeEnv) -> Vec<PathBuf> {
         }
     }
     for root in roots {
-        for dir_name in dirs {
+        for &dir_name in &dirs {
             // 스킬 폴더와 SKILL.md를 symlink_metadata로 확인한다. 심링크면 따라가지 않고
             // 링크 자체도 지우지 않는다(바깥 위치의 스킬을 건드리지 않는다).
             let dir = root.join(dir_name);

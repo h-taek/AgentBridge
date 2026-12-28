@@ -90,6 +90,25 @@ pub enum AgentRole {
     Orchestrator,
 }
 
+/// 세션의 자리(spec/02 4.7절). 부모가 있으면 서브이고, 역할이 적혀 있으면 오케스트레이터다.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Seat {
+    #[default]
+    Main,
+    Orchestrator,
+    Sub,
+}
+
+impl Seat {
+    pub fn of(parent: Option<&str>, role: Option<AgentRole>) -> Self {
+        match (parent, role) {
+            (None, _) => Seat::Main,
+            (Some(_), Some(AgentRole::Orchestrator)) => Seat::Orchestrator,
+            (Some(_), None) => Seat::Sub,
+        }
+    }
+}
+
 /// `workspace.json`의 세션 명부 한 줄(spec/03 6.3절).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]

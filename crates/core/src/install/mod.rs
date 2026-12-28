@@ -489,7 +489,7 @@ mod tests {
                 .and_then(|s| s.strip_suffix(" *)"))
                 .unwrap();
             let text = crate::templates::render_instructions_for_cli(
-                false,
+                crate::types::Seat::Main,
                 false,
                 &home.installed_exe(),
                 None,

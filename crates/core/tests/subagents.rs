@@ -320,8 +320,8 @@ async fn start_isolated(rig: &Rig, ws: &str, sid: &str, extra: &[&str]) -> Strin
 
 // 잡는 결함: 작업 서브가 오케스트레이터의 커밋이 아니라 원본에서 갈라지거나, 그 변경이 사용자가 확인하기 전의 원본 폴더에
 // 얹힌다. 작업 서브가 서브를 더 띄우거나 오케스트레이터가 오케스트레이터·메인 세션을 연다. 오케스트레이터를 멈추거나 정리한 뒤
-// 아래 서브의 프로세스·worktree가 남는다.
-// 기대값 출처: spec/02 4.7·4.9·4.10·4.12·4.13절.
+// 아래 서브의 프로세스·worktree가 남는다. 오케스트레이터가 서브를 띄우지 말라는 지시문을 받는다.
+// 기대값 출처: spec/02 4.7·4.9·4.10·4.12·4.13절, spec/05 1.5절.
 #[tokio::test(flavor = "multi_thread")]
 async fn orchestrator_owns_its_subs() {
     let rig = Rig::start().await;
@@ -332,6 +332,12 @@ async fn orchestrator_owns_its_subs() {
 
     let orch = start_isolated(&rig, &ws, &main, &["--orchestrator"]).await;
     let orch_sid = sub_id(&rig, &ws, &orch);
+    let told_orchestrator = || {
+        std::fs::read_to_string(p.claude_instructions_md(&ws, &orch_sid))
+            .unwrap()
+            .contains("This session is an orchestrator")
+    };
+    assert!(told_orchestrator());
     let orch_tree = p.tree_dir(&ws, &orch);
     std::fs::write(orch_tree.join("plan.txt"), "plan\n").unwrap();
     git(&orch_tree, &["add", "-A"]);
@@ -423,6 +429,7 @@ async fn orchestrator_owns_its_subs() {
     let plan = rig.pty.last_plan();
     assert_eq!(plan.cwd, orch_tree);
     assert_eq!(plan.args.last().unwrap(), "더");
+    assert!(told_orchestrator(), "다시 열어도 같은 지시문이다");
     assert!(plan.args.join(" ").contains("--effort high"), "{plan:?}");
     // worktree가 사라진 서브는 원본 폴더에서 열지 않는다.
     let aside = worker_tree.with_extension("aside");
