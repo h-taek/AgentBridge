@@ -38,12 +38,14 @@ export interface SessionRowsInput {
   sessions: SessionEntry[];
   activityOf(sessionId: string): SessionActivity;
   collapsed: ReadonlySet<string>;
+  /** core 설정 `experimental.coordinator`. 꺼져 있으면 고정 메뉴를 두지 않는다(spec/02 2.2절). */
+  canPin: boolean;
   now: number;
   timeLabels?: RelativeTimeLabels;
 }
 
 export function buildSessionRows(input: SessionRowsInput): SessionRowView[] {
-  const { sessions, activityOf, collapsed, now, timeLabels } = input;
+  const { sessions, activityOf, collapsed, canPin, now, timeLabels } = input;
 
   // 닫힌 세션에는 상태가 없다. 집계보다 먼저 잘라야 닫힌 자식이 부모를 물들이지 않는다.
   const visible = (s: SessionEntry): SessionActivity =>
@@ -65,7 +67,7 @@ export function buildSessionRows(input: SessionRowsInput): SessionRowView[] {
       collapsed: collapsed.has(s.sessionId),
       closed: !s.active,
       pinned: !!s.pinnedAt,
-      canPin: !s.parentSessionId,
+      canPin: canPin && !s.parentSessionId,
     });
     if (!collapsed.has(s.sessionId)) for (const sub of node.subs) add(sub, depth + 1);
   };

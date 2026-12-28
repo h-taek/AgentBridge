@@ -18,9 +18,9 @@ use ergane_core::install::{
 use ergane_core::launch_args::filter_launch_args;
 use ergane_core::paths::HomeEnv;
 use ergane_core::templates::{
-    CLEANUP_SKILL_DIR_NAME, GUIDE_SKILL_DIR_NAME, InstructionsInput, LEGACY_SKILL_DIR_NAME,
-    ORCHESTRATION_SKILL_DIR_NAME, SKILL_DIR_NAME, SKILL_INSTALL_ORDER, SKILL_VERSION,
-    render_instructions, render_run_command, render_skill_files, render_skill_md,
+    CLEANUP_SKILL_DIR_NAME, COORDINATOR_SKILL_DIR_NAME, GUIDE_SKILL_DIR_NAME, InstructionsInput,
+    LEGACY_SKILL_DIR_NAME, ORCHESTRATION_SKILL_DIR_NAME, SKILL_DIR_NAME, SKILL_INSTALL_ORDER,
+    SKILL_VERSION, render_instructions, render_run_command, render_skill_files, render_skill_md,
 };
 use ergane_core::trust::{trust_agy_workspace, trust_claude_folder};
 use ergane_core::types::Seat;
@@ -138,8 +138,30 @@ fn golden_pure_and_spec_blocks_match() {
     assert_eq!(run, "'/Users/O'\"'\"'Brien/my home/ergane/bin/ergane'");
     let skills = spec["skills"].as_object().unwrap();
     assert_eq!(skills.len(), SKILL_INSTALL_ORDER.len());
-    for (dir, expected) in skills {
-        let actual: BTreeMap<String, String> = render_skill_files(dir, cli_path)
+    // 코디네이터를 껐을 때는 켰을 때와 다른 파일만 따로 적혀 있다(spec/04 1절).
+    let without = spec["skillsWithoutCoordinator"].as_object().unwrap();
+    for (dir, expected, on) in skills
+        .iter()
+        .map(|(dir, files)| (dir, files.clone(), true))
+        .chain(
+            skills
+                .iter()
+                .filter(|(dir, _)| *dir != COORDINATOR_SKILL_DIR_NAME)
+                .map(|(dir, files)| {
+                    let mut files = files.clone();
+                    for (path, body) in without
+                        .get(dir)
+                        .and_then(Value::as_object)
+                        .into_iter()
+                        .flatten()
+                    {
+                        files[path] = body.clone();
+                    }
+                    (dir, files, false)
+                }),
+        )
+    {
+        let actual: BTreeMap<String, String> = render_skill_files(dir, cli_path, on)
             .unwrap()
             .into_iter()
             .map(|f| (f.path.to_owned(), f.content))
@@ -157,7 +179,7 @@ fn golden_pure_and_spec_blocks_match() {
                 (path.clone(), body)
             })
             .collect();
-        assert_eq!(actual, expected, "{dir}");
+        assert_eq!(actual, expected, "{dir} {on}");
     }
 
     let g_idx = Path::new("/Users/a/ergane/global/profiles/default/index.md");
@@ -185,14 +207,24 @@ fn golden_pure_and_spec_blocks_match() {
     let bullet_project =
         replace_spec05_vars(spec["instructions"]["bulletProjectOnly"].as_str().unwrap());
 
-    for (seat, base) in [
-        (Seat::Main, &spec_main_both),
-        (Seat::Sub, &spec_sub_both),
-        (Seat::Orchestrator, &spec_orchestrator_both),
+    let spec_main_without = spec_main_both.replacen(
+        spec["instructions"]["coordinatorItem"].as_str().unwrap(),
+        "",
+        1,
+    );
+    assert_ne!(spec_main_without, spec_main_both);
+
+    for (seat, coordinator, base) in [
+        (Seat::Main, true, &spec_main_both),
+        (Seat::Main, false, &spec_main_without),
+        (Seat::Sub, true, &spec_sub_both),
+        (Seat::Orchestrator, true, &spec_orchestrator_both),
+        (Seat::Orchestrator, false, &spec_orchestrator_both),
     ] {
         assert_eq!(
             render_instructions(&InstructionsInput {
                 seat,
+                coordinator,
                 desktop: false,
                 run: &run,
                 global_index_path: Some(g_idx),
@@ -203,6 +235,7 @@ fn golden_pure_and_spec_blocks_match() {
         assert_eq!(
             render_instructions(&InstructionsInput {
                 seat,
+                coordinator,
                 desktop: false,
                 run: &run,
                 global_index_path: Some(g_idx),
@@ -213,6 +246,7 @@ fn golden_pure_and_spec_blocks_match() {
         assert_eq!(
             render_instructions(&InstructionsInput {
                 seat,
+                coordinator,
                 desktop: false,
                 run: &run,
                 global_index_path: None,
@@ -223,6 +257,7 @@ fn golden_pure_and_spec_blocks_match() {
         assert_eq!(
             render_instructions(&InstructionsInput {
                 seat,
+                coordinator,
                 desktop: false,
                 run: &run,
                 global_index_path: None,
@@ -233,6 +268,7 @@ fn golden_pure_and_spec_blocks_match() {
         assert_eq!(
             render_instructions(&InstructionsInput {
                 seat,
+                coordinator,
                 desktop: true,
                 run: &run,
                 global_index_path: Some(g_idx),
@@ -524,7 +560,7 @@ fn full_lifecycle_idempotence_foreign_preservation_legacy_cleanup_and_uninstall(
 
     // 세 하니스 설치
     for h in Harness::ALL {
-        install_harness(&home, h).unwrap();
+        install_harness(&home, h, true).unwrap();
     }
 
     // 정리·설치 결과 확인
@@ -613,7 +649,7 @@ fn full_lifecycle_idempotence_foreign_preservation_legacy_cleanup_and_uninstall(
     let before_reinstall = collect_tree_snapshots(tmp.path());
     std::thread::sleep(Duration::from_millis(30));
     for h in Harness::ALL {
-        let rep = install_harness(&home, h).unwrap();
+        let rep = install_harness(&home, h, true).unwrap();
         assert!(
             !rep.hooks_changed,
             "{h} 재설치에서 hooks_changed가 참이면 안 된다"
@@ -1325,7 +1361,7 @@ fn skill_uninstall_keeps_same_name_user_skills_without_our_marker() {
     std::fs::create_dir_all(&ours).unwrap();
     std::fs::write(
         ours.join("SKILL.md"),
-        render_skill_md(ORCHESTRATION_SKILL_DIR_NAME, &home.installed_exe()).unwrap(),
+        render_skill_md(ORCHESTRATION_SKILL_DIR_NAME, &home.installed_exe(), true).unwrap(),
     )
     .unwrap();
 
@@ -1384,13 +1420,43 @@ fn cleanup_skill_is_rewritten_when_the_cli_path_changes() {
     let path = skill_file_path(&home, Harness::Claude, CLEANUP_SKILL_DIR_NAME);
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
     let old = Path::new("/old/place/ergane/bin/ergane");
-    std::fs::write(&path, render_skill_md(CLEANUP_SKILL_DIR_NAME, old).unwrap()).unwrap();
+    std::fs::write(
+        &path,
+        render_skill_md(CLEANUP_SKILL_DIR_NAME, old, true).unwrap(),
+    )
+    .unwrap();
 
-    ergane_core::install::install_skills(&home, Harness::Claude).unwrap();
+    ergane_core::install::install_skills(&home, Harness::Claude, true).unwrap();
 
     let body = std::fs::read_to_string(&path).unwrap();
     assert!(body.contains(&*home.installed_root().join("global").to_string_lossy()));
     assert!(!body.contains("/old/place"));
+}
+
+// 잡는 결함(spec/04 1절): 코디네이터를 끈 뒤에도 그 스킬이나 서브가 서브를 띄우는 글이 남는다. 켰는데 스킬이 없다.
+#[tokio::test]
+async fn coordinator_skill_follows_the_setting() {
+    let t = TestCore::start().await;
+    let mut h = t.host().await;
+    let root = skill_root_dir(t.core.home(), Harness::Claude);
+    let coordinator = root.join(COORDINATOR_SKILL_DIR_NAME);
+    let subagents = root.join(SKILL_DIR_NAME).join("references/subagents.md");
+    for on in [false, true, false] {
+        h.request(
+            "settings.set",
+            json!({ "patch": { "experimental.coordinator": on } }),
+        )
+        .await
+        .unwrap();
+        prepare_for_session(&t.core, Harness::Claude, None).await;
+        assert_eq!(coordinator.exists(), on);
+        assert_eq!(
+            std::fs::read_to_string(&subagents)
+                .unwrap()
+                .contains("--orchestrator"),
+            on
+        );
+    }
 }
 
 // 잡는 결함(spec/04 1절): 새 버전에서 빠진 세부 파일이 남아 에이전트가 옛 규칙을 읽거나, 치우면서 사용자의 파일을 지운다.
@@ -1409,7 +1475,7 @@ fn install_removes_only_our_references_that_are_no_longer_shipped() {
     std::fs::write(refs.join("mine.md"), "# mine\n").unwrap();
     std::os::unix::fs::symlink(&outside, refs.join("linked.md")).unwrap();
 
-    ergane_core::install::install_skills(&home, Harness::Claude).unwrap();
+    ergane_core::install::install_skills(&home, Harness::Claude, true).unwrap();
 
     assert!(!refs.join("dropped.md").exists());
     assert!(refs.join("mine.md").is_file());

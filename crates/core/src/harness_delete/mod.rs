@@ -1235,6 +1235,7 @@ pub fn register(r: &mut Registry) {
             false => None,
         };
         if let Some(ws) = ws
+            && ctx.core.settings().experimental_coordinator
             && workspace_store::get_session(ctx.core.paths(), &ws, &p.session_id)?
                 .pinned_at
                 .is_some()

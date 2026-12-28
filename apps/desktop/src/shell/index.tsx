@@ -31,7 +31,7 @@ import { loadOwners } from '../tabs/browser/agent/ownersStore';
 import { startWheelDevice } from '../screens/graph/wheel';
 import { startTerminalSelectAll } from '../tabs/session/selectAll';
 import { startMonitorWatching } from '../tabs/monitor/watching';
-import { startGraphSetting } from '../screens/graph/enabled';
+import { startCoreSwitches } from '../core/switches';
 import './shell.css';
 
 const SCREENS: Exclude<Center, 'tabs'>[] = ['home', 'new-session', 'context', 'memory', 'graph', 'attachments', 'settings'];
@@ -55,7 +55,7 @@ export function Shell() {
       startTerminalSelectAll(),
       startWheelDevice(),
       startMonitorWatching(),
-      startGraphSetting(),
+      startCoreSwitches(),
     ];
     void readAppSettings()
       .then((s) => setLanguage(s.language))

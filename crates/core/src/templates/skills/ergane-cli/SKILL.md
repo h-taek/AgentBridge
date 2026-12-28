@@ -95,9 +95,11 @@ Each line is the part after the run command.
     memory read <name>            one memory in full, body included
     memory global [--full]        memories that hold across projects
     memory project [--full]       memories of this repository
+<!-- if coordinator -->
     session pin                   keep this session at the top of the list and
                                   its tab open — only when the
                                   `ergane-coordinator` skill says so
+<!-- end -->
     session new [--harness claude|codex|agy|opencode|hermes]
                                   open a new main session tab — only when the
                                   user asks for a new main session

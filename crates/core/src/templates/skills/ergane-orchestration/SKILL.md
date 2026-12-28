@@ -6,8 +6,12 @@ description: >-
   table, reviewing what comes back in rounds and merging the results ("이 계획
   서브들로 나눠서 돌려", "오케스트레이션해", "orchestrate this plan"). Not
   for starting a single sub for one piece of work — that is in the ergane-cli
+<!-- if coordinator -->
   skill. Not for a session that is itself a subagent, unless it was started as
   an orchestrator.
+<!-- if not coordinator -->
+  skill. Not for a session that is itself a subagent.
+<!-- end -->
 ---
 
 # Orchestrating subagents
@@ -16,12 +20,21 @@ Open the `ergane-cli` skill first and read its `references/subagents.md`.
 Command usage lives there. Commands here are written as
 the part after the run command, the way that skill writes them.
 
+<!-- if coordinator -->
 If your Ergane instructions say you are a subagent and not an orchestrator, do
 not use this skill — a subagent does not start subagents.
+<!-- if not coordinator -->
+If your Ergane instructions say you are a subagent, do not use this
+skill — a subagent does not start subagents.
+<!-- end -->
 
 This skill is the judgment and the procedure for running other agent sessions
+<!-- if coordinator -->
 as subagents. You are the session that starts the subs — the main session, or a
 sub started as an orchestrator — and
+<!-- if not coordinator -->
+as subagents. You are the main session — the one that started the subs — and
+<!-- end -->
 you sit in the orchestrator's seat: you judge and verify, and you do not build
 the work yourself. A sub is a session started with `agent start`.
 
@@ -37,6 +50,7 @@ the work yourself. A sub is a session started with `agent start`.
 If your context was compacted and a file's text is no longer in it, read that
 file again before you go on with its step.
 
+<!-- if coordinator -->
 ## Starting from a spec
 
 When you are given a spec or agreed goals instead of a plan, write the plan
@@ -69,6 +83,7 @@ conditions hold, checked one by one — not when every task is done.
   commit, close your subs and report: what now works, how each finish condition
   was checked, how to run it, and the verdicts you gave on the user's behalf.
 
+<!-- end -->
 ## Ledger
 
 One file per plan at
@@ -228,9 +243,16 @@ hand-off goes out without that run in front of it.
   any plan where every way forward is a guess, any verdict that changes the
   spec or behavior the user set, and any verdict that rejects a reviewer's
   important or critical finding.
+<!-- if coordinator -->
 - Do not report stages. The ledger holds them. Speak up only when something
   above needs the user, and when the work is finished. In between, carry on
   without waiting.
+<!-- if not coordinator -->
+- Report briefly at each stage — after the plan review, after merging each
+  batch, after the final whole review: what was done, the verdicts you gave on
+  the user's behalf, and what comes next. When there is nothing to ask, carry
+  on without waiting.
+<!-- end -->
 - Of the choices a sub lists in its report, raise to the user the ones that
   fall under 'stop and ask' above.
 - When a rule the user has not set becomes necessary, do not set it yourself —

@@ -29,6 +29,7 @@ export class SessionsViewProvider implements vscode.WebviewViewProvider {
 
   private view: vscode.WebviewView | undefined;
   private sessions: SessionEntry[] = [];
+  private canPin = false;
   private rows: SessionRowView[] = [];
   private usage: UsageMap = {};
   private selected: string | undefined;
@@ -159,7 +160,10 @@ export class SessionsViewProvider implements vscode.WebviewViewProvider {
       return;
     }
     try {
-      this.sessions = toSessionEntries(await this.api.session.list({ workspaceId: ws.workspaceId }));
+      // 설정이 바뀌면 core가 sessions.changed도 보낸다.
+      const [items, settings] = await Promise.all([this.api.session.list({ workspaceId: ws.workspaceId }), this.api.settings.get({})]);
+      this.sessions = toSessionEntries(items);
+      this.canPin = settings.values['experimental.coordinator'];
     } catch {
       return; // 붙지 못했으면 다시 붙을 때(onConnected) 새로 받는다
     }
@@ -172,6 +176,7 @@ export class SessionsViewProvider implements vscode.WebviewViewProvider {
       sessions: this.sessions,
       activityOf: (id) => this.sessions.find((s) => s.sessionId === id)?.activity ?? 'idle',
       collapsed: this.collapsed(),
+      canPin: this.canPin,
       now: Date.now(),
       timeLabels: relativeTimeLabels((m) => vscode.l10n.t(m)),
     });

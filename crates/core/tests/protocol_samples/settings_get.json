@@ -23,7 +23,8 @@
         "launchArgs.agy": [],
         "launchArgs.opencode": [],
         "launchArgs.hermes": [],
-        "codeGraph.enabled": true
+        "codeGraph.enabled": true,
+        "experimental.coordinator": false
       },
       "errors": [
         {

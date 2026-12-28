@@ -505,8 +505,17 @@ async fn deleting_main_cleans_two_levels() {
     assert_eq!(rig.workspace_json(&ws)["sessions"], json!([]));
 }
 
+async fn coordinator(host: &mut Client, on: bool) {
+    host.request(
+        "settings.set",
+        json!({ "patch": { "experimental.coordinator": on } }),
+    )
+    .await
+    .unwrap();
+}
+
 // 잡는 결함: 고정된 세션이 삭제되거나, 고정 때문에 프로젝트를 지울 수 없다. 서브가 자기를 고정한다. 다시 고정하면 시각이 바뀌어
-// 목록의 자리가 옮겨진다.
+// 목록의 자리가 옮겨진다. 실험 기능을 껐는데 고정이 되거나 남고, 화면이 그것을 모른다.
 // 기대값 출처: spec/02 2.2절.
 #[tokio::test(flavor = "multi_thread")]
 async fn pinned_session_is_kept_until_unpinned() {
@@ -529,6 +538,12 @@ async fn pinned_session_is_kept_until_unpinned() {
         )
     };
     let pin = ["session", "pin"];
+    assert_eq!(
+        run(&first, &pin).await,
+        "ergane: 실험 기능 '코디네이터'가 꺼져 있어 고정할 수 없다. 사용자가 설정에서 켠다.\n"
+    );
+    assert!(rig.session_json(&ws, &first)["pinnedAt"].is_null());
+    coordinator(&mut host, true).await;
     assert_eq!(run(&first, &pin).await, "이 세션을 고정했다.\n");
     let at = rig.session_json(&ws, &first)["pinnedAt"].clone();
     assert!(at.is_string());
@@ -568,6 +583,37 @@ async fn pinned_session_is_kept_until_unpinned() {
     delete(&mut host, &first).await.unwrap();
     assert!(!has_session(&rig, &ws, &first));
 
+    // 끄면 고정하지 않은 것과 같고, 고정한 기록은 남는다.
+    let listed = async |host: &mut Client| {
+        let r = host
+            .request("session.list", json!({ "workspaceId": ws }))
+            .await
+            .unwrap();
+        let mine = r
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|s| s["sessionId"] == second.as_str());
+        mine.unwrap()["pinnedAt"].clone()
+    };
+    let at = listed(&mut host).await;
+    assert!(at.is_string());
+    let (mut screen, _) = rig.host(true).await;
+    coordinator(&mut host, false).await;
+    screen
+        .next_event_named("sessions.changed", Duration::from_secs(2))
+        .await
+        .expect("화면이 목록을 다시 받아야 한다");
+    drop(screen);
+    assert!(listed(&mut host).await.is_null());
+    coordinator(&mut host, true).await;
+    assert_eq!(listed(&mut host).await, at);
+    coordinator(&mut host, false).await;
+    delete(&mut host, &second).await.unwrap();
+    coordinator(&mut host, true).await;
+
+    let (third, _) = rig.create(&mut host, "codex", json!({})).await;
+    run(&third, &pin).await;
     host.request("workspace.delete", json!({ "workspaceId": ws }))
         .await
         .unwrap();

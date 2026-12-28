@@ -286,6 +286,7 @@ async fn instruction_args(
     let idx = crate::memory::sync_indexes_for_launch(core, ws_dir).await;
     let text = crate::templates::render_instructions_for_cli(
         req.seat,
+        core.settings().experimental_coordinator,
         req.desktop,
         cli,
         idx.global.as_deref(),

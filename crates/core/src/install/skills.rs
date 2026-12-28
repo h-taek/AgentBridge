@@ -10,14 +10,15 @@ use crate::legacy::names;
 use crate::paths::HomeEnv;
 use crate::protocol::InstallItem;
 use crate::templates::{
-    CLEANUP_SKILL_DIR_NAME, LEGACY_SKILL_DIR_NAME, ORCHESTRATION_SKILL_DIR_NAME, SKILL_DIR_NAME,
-    SKILL_INSTALL_ORDER, extract_skill_version, render_skill_files, render_skill_md,
+    CLEANUP_SKILL_DIR_NAME, COORDINATOR_SKILL_DIR_NAME, LEGACY_SKILL_DIR_NAME,
+    ORCHESTRATION_SKILL_DIR_NAME, SKILL_DIR_NAME, SKILL_INSTALL_ORDER, extract_skill_version,
+    render_skill_files, render_skill_md,
 };
 
 /// 본문 끝에 버전 주석이 있거나 현재 설치 본문과 글자 단위로 같으면 우리 스킬이다.
 fn is_our_skill_content(home: &HomeEnv, dir_name: &str, content: &str) -> bool {
     extract_skill_version(content).is_some()
-        || render_skill_md(dir_name, &home.installed_exe()).as_deref() == Some(content)
+        || render_skill_md(dir_name, &home.installed_exe(), true).as_deref() == Some(content)
 }
 
 /// 표지 줄이 없던 옛 판의 `ergane-orchestration`·`ergane-memory-cleanup`도 앞머리 `name:`이 그 폴더 이름과 같으면
@@ -138,13 +139,22 @@ fn remove_our_references(skill_dir: &Path, keep: &[&str]) -> Vec<PathBuf> {
 
 /// 해당 하니스에 전역 스킬을 `SKILL_INSTALL_ORDER` 순서로 설치하고, 새 버전에 없는 우리 세부 파일과
 /// 옛 `ergane` 스킬을 정리한다. 정리 스킬에 박히는 기억 폴더는 늘 설치본의 것이다(spec/04 1절).
-/// 돌려주는 경로는 `ergane-cli/SKILL.md`다.
-pub fn install_skills(home: &HomeEnv, harness: Harness) -> Result<PathBuf, CoreError> {
+/// `coordinator`(설정 `experimental.coordinator`)가 꺼져 있으면 코디네이터 스킬을 두지 않는다. 돌려주는 경로는
+/// `ergane-cli/SKILL.md`다.
+pub fn install_skills(
+    home: &HomeEnv,
+    harness: Harness,
+    coordinator: bool,
+) -> Result<PathBuf, CoreError> {
     let cli_path = home.installed_exe();
 
     for dir_name in SKILL_INSTALL_ORDER {
         let dir = skill_root_dir(home, harness).join(dir_name);
-        let files = render_skill_files(dir_name, &cli_path)
+        if dir_name == COORDINATOR_SKILL_DIR_NAME && !coordinator {
+            remove_our_skill(home, &dir, dir_name);
+            continue;
+        }
+        let files = render_skill_files(dir_name, &cli_path, coordinator)
             .expect("SKILL_INSTALL_ORDER names known skills");
         for file in &files {
             write_if_changed(&dir.join(file.path), &file.content)?;
@@ -177,6 +187,25 @@ pub fn inspect_skills(home: &HomeEnv) -> Vec<InstallItem> {
         .collect()
 }
 
+/// 스킬 폴더 하나에서 우리 파일을 걷는다. 비게 된 폴더도 지운다. 스킬 폴더와 SKILL.md를 symlink_metadata로 확인해, 심링크면
+/// 따라가지 않고 링크 자체도 지우지 않는다(바깥 위치의 스킬을 건드리지 않는다).
+fn remove_our_skill(home: &HomeEnv, dir: &Path, dir_name: &str) -> Vec<PathBuf> {
+    let file = dir.join("SKILL.md");
+    let mut removed = remove_our_references(dir, &[]);
+    // 우리 소유로 확인된 파일만 지운다. 같은 이름의 사용자 스킬은 둔다.
+    if is_real_dir(dir)
+        && is_real_file(&file)
+        && std::fs::read_to_string(&file).is_ok_and(|c| {
+            is_our_skill_content(home, dir_name, &c) || is_unmarked_old_skill(dir_name, &c)
+        })
+        && std::fs::remove_file(&file).is_ok()
+    {
+        let _ = std::fs::remove_dir(dir);
+        removed.push(file);
+    }
+    removed
+}
+
 /// 모든 하니스에서 우리 스킬(세부 파일까지)과 표지 있는 옛 `ergane` 스킬을 모두 걷는다.
 /// 비게 된 스킬 폴더만 지우고, 남의 파일이 든 폴더는 보존한다.
 pub fn uninstall_skills(home: &HomeEnv) -> Vec<PathBuf> {
@@ -198,22 +227,7 @@ pub fn uninstall_skills(home: &HomeEnv) -> Vec<PathBuf> {
     }
     for root in roots {
         for &dir_name in &dirs {
-            // 스킬 폴더와 SKILL.md를 symlink_metadata로 확인한다. 심링크면 따라가지 않고
-            // 링크 자체도 지우지 않는다(바깥 위치의 스킬을 건드리지 않는다).
-            let dir = root.join(dir_name);
-            let file = dir.join("SKILL.md");
-            removed.extend(remove_our_references(&dir, &[]));
-            // 우리 소유로 확인된 파일만 지운다. 같은 이름의 사용자 스킬은 둔다.
-            if is_real_dir(&dir)
-                && is_real_file(&file)
-                && std::fs::read_to_string(&file).is_ok_and(|c| {
-                    is_our_skill_content(home, dir_name, &c) || is_unmarked_old_skill(dir_name, &c)
-                })
-                && std::fs::remove_file(&file).is_ok()
-            {
-                let _ = std::fs::remove_dir(&dir);
-                removed.push(file);
-            }
+            removed.extend(remove_our_skill(home, &root.join(dir_name), dir_name));
         }
         if let Some(legacy) = remove_legacy_skill(&root) {
             removed.push(legacy);

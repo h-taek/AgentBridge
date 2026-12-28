@@ -25,6 +25,7 @@ const build = (
     sessions,
     activityOf: (id) => opts.activity?.[id] ?? 'idle',
     collapsed: new Set(opts.collapsed ?? []),
+    canPin: true,
     now: NOW,
   });
 

@@ -80,6 +80,8 @@ pub struct SettingsValues {
     pub launch_args_hermes: Vec<String>,
     #[serde(rename = "codeGraph.enabled")]
     pub code_graph_enabled: bool,
+    #[serde(rename = "experimental.coordinator")]
+    pub experimental_coordinator: bool,
 }
 
 impl Default for SettingsValues {
@@ -103,6 +105,7 @@ impl Default for SettingsValues {
             launch_args_opencode: vec![],
             launch_args_hermes: vec![],
             code_graph_enabled: true,
+            experimental_coordinator: false,
         }
     }
 }
@@ -207,6 +210,13 @@ pub struct SettingsPatch {
     )]
     #[ts(optional)]
     pub code_graph_enabled: Option<bool>,
+    #[serde(
+        rename = "experimental.coordinator",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[ts(optional)]
+    pub experimental_coordinator: Option<bool>,
 }
 
 /// 틀린 키와 사유. 파일이 통째로 깨졌으면 `key`가 없다.
@@ -302,6 +312,11 @@ const KEYS: &[KeyDef] = &[
         description: "Index the code of open workspaces so agents and the code graph view can follow files, functions and calls.",
         schema: || serde_json::json!({ "type": "boolean", "default": true }),
     },
+    KeyDef {
+        key: "experimental.coordinator",
+        description: "Experimental. Let a session coordinate a project's work through subagents, including orchestrators that start their own, and pin sessions. Skills and instructions change for sessions started afterwards.",
+        schema: || serde_json::json!({ "type": "boolean", "default": false }),
+    },
 ];
 
 /// 설정 파일 JSON Schema(`ergane settings-schema`, `settings.schema`).
@@ -357,6 +372,11 @@ fn harness_list(v: &Value) -> Result<Vec<Harness>, Refusal> {
     Ok(out)
 }
 
+fn boolean(v: &Value) -> Result<bool, Refusal> {
+    v.as_bool()
+        .ok_or_else(|| refusal("true나 false다", "settings.want-bool", []))
+}
+
 fn string_list(v: &Value) -> Result<Vec<String>, Refusal> {
     let refuse = || refusal("문자열 배열이어야 한다", "settings.want-strings", []);
     let arr = v.as_array().ok_or_else(refuse)?;
@@ -405,11 +425,8 @@ fn apply_key(values: &mut SettingsValues, key: &str, v: &Value) -> Result<(), Re
         "launchArgs.agy" => values.launch_args_agy = string_list(v)?,
         "launchArgs.opencode" => values.launch_args_opencode = string_list(v)?,
         "launchArgs.hermes" => values.launch_args_hermes = string_list(v)?,
-        "codeGraph.enabled" => {
-            values.code_graph_enabled = v
-                .as_bool()
-                .ok_or_else(|| refusal("true나 false다", "settings.want-bool", []))?
-        }
+        "codeGraph.enabled" => values.code_graph_enabled = boolean(v)?,
+        "experimental.coordinator" => values.experimental_coordinator = boolean(v)?,
         _ => {}
     }
     Ok(())
@@ -565,13 +582,19 @@ pub async fn reload(core: &Core) {
 /// `reload`와 같고, 부른 쪽이 설정 줄을 쥐고 있다. 바뀌었으면 `settings.changed`를 보내고 알림을 맞춘다.
 fn reload_in_lane(core: &Core) {
     let loaded = load(&core.paths().settings_json());
-    let graph_was_on = core.settings().code_graph_enabled;
+    let was = core.settings();
     let changed = core.replace_settings(loaded.clone());
     if changed {
         core.set_standing_notice(STANDING_KEY, invalid_notice(core, &loaded));
         crate::launch_args::sync_dropped_notices(core);
         core.emit_all(Event::SettingsChanged);
-        core.graph().settings_changed(core, graph_was_on);
+        core.graph().settings_changed(core, was.code_graph_enabled);
+        // 세션 목록에 고정을 싣는지가 바뀐다(spec/02 2.2절).
+        if core.settings().experimental_coordinator != was.experimental_coordinator {
+            for ws in crate::workspace_store::list_workspaces(core.paths()) {
+                core.session_meta_changed(&ws.workspace_id);
+            }
+        }
     }
 }
 

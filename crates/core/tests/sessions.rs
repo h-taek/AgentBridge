@@ -192,6 +192,29 @@ async fn new_and_resumed_args_follow_harness_table() {
     }
 }
 
+// 잡는 결함: 메인 세션의 지시문이 코디네이터 설정을 따르지 않아, 없는 스킬을 가리키거나 켜도 에이전트가 스킬을 모른다.
+#[tokio::test(flavor = "multi_thread")]
+async fn main_instructions_follow_the_coordinator_setting() {
+    let rig = Rig::start().await;
+    let (mut host, ws) = rig.host(true).await;
+    for on in [false, true] {
+        host.request(
+            "settings.set",
+            json!({ "patch": { "experimental.coordinator": on } }),
+        )
+        .await
+        .unwrap();
+        let (sid, _) = rig.create(&mut host, "claude", json!({})).await;
+        let file = rig
+            .core
+            .paths()
+            .session_dir(&ws, &sid)
+            .join("ergane-instructions.md");
+        let text = std::fs::read_to_string(file).unwrap();
+        assert_eq!(text.contains("`ergane-coordinator`"), on);
+    }
+}
+
 // 잡는 결함: claude를 `--add-dir <워크스페이스 데이터 폴더>`로 띄우면서 그 폴더를 `~/.claude.json`에 신뢰로 미리 기록하지
 // 않아 새 세션마다 "새 폴더를 추가한다" 질문이 뜬다. 반대로 사용자 프로젝트 폴더(cwd)까지 신뢰로 기록한다.
 // 기대값 출처: spec/03 7.2절(늘 붙는 인자 아래 문단). 기록 규칙 자체(기존 키 보존, 이미 true면 안 씀)는 trust 단위 시험이 본다.

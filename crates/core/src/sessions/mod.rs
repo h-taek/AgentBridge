@@ -848,6 +848,12 @@ pub(crate) async fn set_pinned(
     sid: &str,
     pinned: bool,
 ) -> Result<bool, CoreError> {
+    if !core.settings().experimental_coordinator {
+        return Err(CoreError::not_allowed(
+            "실험 기능 '코디네이터'가 꺼져 있어 고정할 수 없다. 사용자가 설정에서 켠다.",
+        )
+        .with_text("session.pin-off", []));
+    }
     let id = sid.to_owned();
     let changed = workspace_store::mutate(core, ws, move |doc, now| {
         let meta = doc
@@ -923,9 +929,14 @@ pub async fn send_prompt(core: &Core, session_id: &str, text: &str) -> Result<()
 async fn list_items(core: &Core, hub: &Hub, ws: &str) -> Result<Vec<SessionListItem>, CoreError> {
     let metas = list::filter_and_sort(workspace_store::list_sessions(core.paths(), ws)?);
     let ws_path = workspace_path(core, ws);
+    let pins = core.settings().experimental_coordinator;
     Ok(list::tree_order(&metas)
         .into_iter()
-        .map(|m| {
+        .map(|mut m| {
+            // 실험 기능이 꺼져 있으면 두 화면에서 고정된 세션이 없는 것과 같다. 기록은 남긴다(spec/02 2.2절).
+            if !pins {
+                m.pinned_at = None;
+            }
             let live = hub.get(&m.session_id).filter(|l| !l.is_ended());
             let (running, activity, viewers, cwd) = match &live {
                 Some(l) => (

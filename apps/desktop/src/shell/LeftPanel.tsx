@@ -16,7 +16,7 @@ import { HARNESSES, harnessName } from '../screens/new-session/model';
 import { openWorkspaceMenu, requestCloseWorkspaces } from './actions';
 import { online } from '../core/devices';
 import { deviceOf } from '../core/ref';
-import { graphEnabled } from '../screens/graph/enabled';
+import { coordinatorEnabled, graphEnabled } from '../core/switches';
 import { HostMark } from '../ui/HostMark';
 import { Chevron } from '../ui/chevron';
 import { StatusDot } from '../ui/dot';
@@ -661,7 +661,7 @@ async function deleteProject(path: string, closed: boolean, sessions: number): P
   forgetWorkspace(path);
 }
 
-/** 세션 줄 우클릭 메뉴(spec/02 6.1절): 고정(메인만) · 이름 바꾸기 · 세션 삭제(고정된 세션은 누를 수 없다). '프로젝트' 목록과 '최근' 묶음이 같이 쓴다. */
+/** 세션 줄 우클릭 메뉴(spec/02 6.1절): 고정(메인만, 코디네이터를 켰을 때) · 이름 바꾸기 · 세션 삭제(고정된 세션은 누를 수 없다). '프로젝트' 목록과 '최근' 묶음이 같이 쓴다. */
 async function sessionMenu(
   anchor: DOMRect,
   entry: SessionEntry,
@@ -672,7 +672,7 @@ async function sessionMenu(
   const picked = await openMenu(
     anchor,
     [
-      ...(entry.parentSessionId === undefined ? [{ id: 'pin', label: t(entry.pinnedAt ? 'shell.session.unpin' : 'shell.session.pin') }] : []),
+      ...(entry.parentSessionId === undefined && coordinatorEnabled(deviceOf(workspacePath)) ? [{ id: 'pin', label: t(entry.pinnedAt ? 'shell.session.unpin' : 'shell.session.pin') }] : []),
       { id: 'rename', label: t('shell.session.rename') },
       { separator: true },
       { id: 'delete', label: t('shell.session.delete'), disabled: !!entry.pinnedAt },

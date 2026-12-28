@@ -87,8 +87,13 @@ pub fn global_dir_from_cli_path(cli_path: &Path) -> PathBuf {
 }
 
 /// 스킬 폴더 이름으로 그 스킬의 파일을 쓰는 순서대로 만든다. 모르는 이름이면 `None`이다.
-/// 정리 스킬의 `<globalDir>`와 모든 파일의 `<SKILL_VERSION>`을 치환한다.
-pub fn render_skill_files(dir_name: &str, cli_path: &Path) -> Option<Vec<SkillFile>> {
+/// 정리 스킬의 `<globalDir>`와 모든 파일의 `<SKILL_VERSION>`을 치환하고, `coordinator`(설정 `experimental.coordinator`)에 맞는 줄만
+/// 남긴다(spec/04 1절).
+pub fn render_skill_files(
+    dir_name: &str,
+    cli_path: &Path,
+    coordinator: bool,
+) -> Option<Vec<SkillFile>> {
     let files = match dir_name {
         SKILL_DIR_NAME => CLI_FILES,
         COORDINATOR_SKILL_DIR_NAME => COORDINATOR_FILES,
@@ -98,7 +103,7 @@ pub fn render_skill_files(dir_name: &str, cli_path: &Path) -> Option<Vec<SkillFi
         _ => return None,
     };
     let render = |raw: &str| {
-        let body = raw.replace("<SKILL_VERSION>", SKILL_VERSION);
+        let body = pick_lines(raw, coordinator).replace("<SKILL_VERSION>", SKILL_VERSION);
         if dir_name == CLEANUP_SKILL_DIR_NAME {
             let global_dir = global_dir_from_cli_path(cli_path);
             body.replacen("<globalDir>", &global_dir.to_string_lossy(), 1)
@@ -117,9 +122,26 @@ pub fn render_skill_files(dir_name: &str, cli_path: &Path) -> Option<Vec<SkillFi
     )
 }
 
+/// `<!-- if coordinator -->`와 `<!-- if not coordinator -->`부터 `<!-- end -->`까지의 줄을 `on`에 맞는 것만 남긴다. 표시 줄은 싣지
+/// 않는다.
+fn pick_lines(raw: &str, on: bool) -> String {
+    let mut keep = true;
+    let mut out = String::with_capacity(raw.len());
+    for line in raw.split_inclusive('\n') {
+        match line.trim_end() {
+            "<!-- if coordinator -->" => keep = on,
+            "<!-- if not coordinator -->" => keep = !on,
+            "<!-- end -->" => keep = true,
+            _ if keep => out.push_str(line),
+            _ => {}
+        }
+    }
+    out
+}
+
 /// 스킬 폴더 이름으로 `SKILL.md` 본문을 만든다.
-pub fn render_skill_md(dir_name: &str, cli_path: &Path) -> Option<String> {
-    render_skill_files(dir_name, cli_path)?
+pub fn render_skill_md(dir_name: &str, cli_path: &Path, coordinator: bool) -> Option<String> {
+    render_skill_files(dir_name, cli_path, coordinator)?
         .pop()
         .map(|f| f.content)
 }
@@ -147,6 +169,8 @@ pub fn extract_skill_version(markdown: &str) -> Option<String> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InstructionsInput<'a> {
     pub seat: Seat,
+    /// 설정 `experimental.coordinator`. 꺼져 있으면 메인의 글에서 코디네이터 스킬 항목을 뺀다.
+    pub coordinator: bool,
     /// 데스크톱 앱이 여는 세션이다. 브라우저 절(spec/05 1.6절)을 붙인다.
     pub desktop: bool,
     /// 이 세션의 CLI 실행 줄(`render_run_command(&cli_path)`).
@@ -165,13 +189,17 @@ const SKILL_MAIN: &str = "Open the matching skill before you do any of these:
 
 - `ergane-cli`: run an Ergane command, or find out what calls a function and what
   a change would affect
-- `ergane-coordinator`: make this session the project's coordinator, which
-  hands each piece of work to its own thread, when the user asks for it
 - `ergane-orchestration`: run one plan or body of work across several
   subagents
 - `ergane-memory-cleanup`: clean up long-term memory, when the user asks for it
 - `ergane-guide`: answer how the Ergane app works, or add a section or a folder
   to its file panel";
+
+/// 메인의 스킬 목록에서 `ergane-orchestration` 앞에 넣는 항목.
+const SKILL_COORDINATOR: &str =
+    "- `ergane-coordinator`: make this session the project's coordinator, which
+  hands each piece of work to its own thread, when the user asks for it
+";
 
 const SKILL_SUB: &str =
     "Ergane commands, such as finding earlier conversations, reading a memory and
@@ -287,6 +315,10 @@ fn render_index_bullet(global_path: Option<&Path>, project_path: Option<&Path>) 
 pub fn render_instructions(input: &InstructionsInput<'_>) -> String {
     let is_sub = input.seat != Seat::Main;
     let skill = match input.seat {
+        Seat::Main if input.coordinator => {
+            let at = "- `ergane-orchestration`";
+            SKILL_MAIN.replacen(at, &format!("{SKILL_COORDINATOR}{at}"), 1)
+        }
         Seat::Main => SKILL_MAIN.to_owned(),
         Seat::Sub => SKILL_SUB.to_owned(),
         Seat::Orchestrator => format!("{SKILL_SUB}\n\n{OPEN_ORCHESTRATION}"),
@@ -325,6 +357,7 @@ pub fn render_instructions(input: &InstructionsInput<'_>) -> String {
 /// CLI 실행 파일 경로를 `shell::quote`로 인용해 에이전트 지시문을 만든다.
 pub fn render_instructions_for_cli(
     seat: Seat,
+    coordinator: bool,
     desktop: bool,
     cli_path: &Path,
     global_index_path: Option<&Path>,
@@ -333,6 +366,7 @@ pub fn render_instructions_for_cli(
     let run = render_run_command(cli_path);
     render_instructions(&InstructionsInput {
         seat,
+        coordinator,
         desktop,
         run: &run,
         global_index_path,
@@ -390,7 +424,7 @@ mod tests {
     fn every_skill_file_ends_with_the_version_marker() {
         let cli = Path::new("/Users/x y/ergane/bin/ergane");
         for dir in SKILL_INSTALL_ORDER {
-            for file in render_skill_files(dir, cli).unwrap() {
+            for file in render_skill_files(dir, cli, true).unwrap() {
                 assert_eq!(
                     extract_skill_version(&file.content).as_deref(),
                     Some(SKILL_VERSION),
@@ -400,7 +434,7 @@ mod tests {
                 assert!(!file.content.contains("uninstall"));
             }
         }
-        let cleanup = render_skill_md(CLEANUP_SKILL_DIR_NAME, cli).unwrap();
+        let cleanup = render_skill_md(CLEANUP_SKILL_DIR_NAME, cli, true).unwrap();
         assert!(cleanup.contains("The memory folder is `/Users/x y/ergane/global`."));
 
         assert_eq!(
@@ -419,18 +453,18 @@ mod tests {
         let g = Path::new("/Users/a/ergane/global/profiles/default/index.md");
         let p = Path::new("/Users/a/ergane/global/projects/repo-1234/index.md");
 
-        let main_both = render_instructions_for_cli(Seat::Main, false, cli, Some(g), Some(p));
+        let main_both = render_instructions_for_cli(Seat::Main, true, false, cli, Some(g), Some(p));
         assert!(main_both.contains("The memory index is in these files. Read them"));
         assert!(main_both.contains("  - Global: /Users/a/ergane/global/profiles/default/index.md\n  - This project: /Users/a/ergane/global/projects/repo-1234/index.md"));
         assert!(main_both.contains("Start a subagent with `agent start`"));
 
-        let main_global = render_instructions_for_cli(Seat::Main, false, cli, Some(g), None);
+        let main_global = render_instructions_for_cli(Seat::Main, true, false, cli, Some(g), None);
         assert!(main_global.contains("The memory index is in this file. Read it"));
         assert!(main_global.contains("read it again whenever its full text is"));
         assert!(main_global.contains("  - Global: "));
         assert!(!main_global.contains("This project:"));
 
-        let sub_project = render_instructions_for_cli(Seat::Sub, false, cli, None, Some(p));
+        let sub_project = render_instructions_for_cli(Seat::Sub, true, false, cli, None, Some(p));
         assert!(
             sub_project
                 .contains("This session is a subagent: do not save, change or delete memories")
@@ -440,7 +474,7 @@ mod tests {
         assert!(!sub_project.contains("  - Global: "));
         assert!(sub_project.contains("Do not start subagents or new sessions"));
 
-        let sub_none = render_instructions_for_cli(Seat::Sub, false, cli, None, None);
+        let sub_none = render_instructions_for_cli(Seat::Sub, true, false, cli, None, None);
         assert!(!sub_none.contains("The memory index is in"));
         assert!(sub_none.contains(
             "'To remember'; the main session decides.\n- Entries under `Pinned` are rules"
@@ -453,7 +487,7 @@ mod tests {
         let home = crate::paths::HomeEnv::isolated(tmp.path());
         let paths = Paths::new(&home, false);
         let cli = Path::new("/Users/a \"q\" \\b/ergane/bin/ergane");
-        let text = render_instructions_for_cli(Seat::Main, false, cli, None, None);
+        let text = render_instructions_for_cli(Seat::Main, true, false, cli, None, None);
 
         let claude_args =
             prepare_instruction_args(&paths, Harness::Claude, "ws-1", "s-1", &text).unwrap();

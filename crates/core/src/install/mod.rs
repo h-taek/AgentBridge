@@ -251,10 +251,14 @@ async fn observable_snapshot(core: &Core) -> Option<InstallStatusResult> {
 }
 
 /// 하니스 하나에 훅·규칙·스킬을 모두 설치한다(core 없는 동기 호출용).
-pub fn install_harness(home: &HomeEnv, harness: Harness) -> Result<HookInstallReport, CoreError> {
+pub fn install_harness(
+    home: &HomeEnv,
+    harness: Harness,
+    coordinator: bool,
+) -> Result<HookInstallReport, CoreError> {
     let report = install_hooks(home, harness)?;
     let _ = cleanup_global_legacy_hooks(home)?;
-    install_skills(home, harness)?;
+    install_skills(home, harness, coordinator)?;
     Ok(report)
 }
 
@@ -327,6 +331,7 @@ pub async fn prepare_for_session(core: &Core, harness: Harness, workspace_cwd: O
     let _guard = st.install_lock.lock().await;
     let home = core.home().clone();
     let cwd = workspace_cwd.map(Path::to_path_buf);
+    let coordinator = core.settings().experimental_coordinator;
     let work = blocking(move || {
         let report = install_hooks(&home, harness)?;
         if let Some(cwd) = &cwd {
@@ -337,7 +342,9 @@ pub async fn prepare_for_session(core: &Core, harness: Harness, workspace_cwd: O
         Ok(Installed {
             codex_untrusted: harness == Harness::Codex
                 && (report.hooks_changed || !is_codex_hooks_trusted(&home)),
-            skill_error: install_skills(&home, harness).err().map(|e| e.message),
+            skill_error: install_skills(&home, harness, coordinator)
+                .err()
+                .map(|e| e.message),
             reload: false,
         })
     });
@@ -364,10 +371,11 @@ async fn install_hermes(
     env: &ShellEnv,
 ) -> Result<Installed, CoreError> {
     let (home, dir) = (core.home().clone(), hermes.to_path_buf());
+    let coordinator = core.settings().experimental_coordinator;
     let (wrote, skill_error) = blocking(move || {
         hermes::remember_home(&home, &dir)?;
         let wrote = install_hooks(&home, Harness::Hermes)?.hooks_changed;
-        let skill_error = install_skills(&home, Harness::Hermes).err();
+        let skill_error = install_skills(&home, Harness::Hermes, coordinator).err();
         Ok((wrote, skill_error.map(|e| e.message)))
     })
     .await?;
@@ -389,10 +397,11 @@ pub async fn repair_harness(core: &Core, harness: Harness) -> Result<(), CoreErr
         repair_hermes(core).await
     } else {
         let home = core.home().clone();
+        let coordinator = core.settings().experimental_coordinator;
         blocking(move || {
             install_hooks(&home, harness)?;
             let _ = cleanup_global_legacy_hooks(&home)?;
-            install_skills(&home, harness)?;
+            install_skills(&home, harness, coordinator)?;
             Ok(())
         })
         .await
@@ -491,6 +500,7 @@ mod tests {
             let text = crate::templates::render_instructions_for_cli(
                 crate::types::Seat::Main,
                 false,
+                false,
                 &home.installed_exe(),
                 None,
                 None,
@@ -511,7 +521,7 @@ mod tests {
         let claude_root = skill_root_dir(&home, Harness::Claude);
         std::fs::create_dir_all(&claude_root).unwrap();
         std::os::unix::fs::symlink("ergane-cli", claude_root.join("ergane")).unwrap();
-        let cli_skill = install_skills(&home, Harness::Claude).unwrap();
+        let cli_skill = install_skills(&home, Harness::Claude, true).unwrap();
         assert!(cli_skill.is_file());
         assert!(
             std::fs::symlink_metadata(claude_root.join("ergane"))
@@ -526,7 +536,7 @@ mod tests {
         let agy_legacy_dir = skill_root_dir(&home, Harness::Agy).join("ergane");
         std::fs::create_dir_all(&agy_legacy_dir).unwrap();
         std::os::unix::fs::symlink(&outside, agy_legacy_dir.join("SKILL.md")).unwrap();
-        install_skills(&home, Harness::Agy).unwrap();
+        install_skills(&home, Harness::Agy, true).unwrap();
         assert!(outside.is_file());
         assert!(
             std::fs::symlink_metadata(agy_legacy_dir.join("SKILL.md"))
@@ -549,7 +559,7 @@ mod tests {
         // 2단계(ergane-memory-cleanup) 자리에 일반 파일을 둬 폴더 생성이 실패하게 만든다.
         std::fs::write(root.join("ergane-memory-cleanup"), "blocker").unwrap();
 
-        assert!(install_skills(&home, Harness::Claude).is_err());
+        assert!(install_skills(&home, Harness::Claude, true).is_err());
         assert!(!skill_file_path(&home, Harness::Claude, "ergane-cli").exists());
         assert_eq!(
             std::fs::read_to_string(legacy_dir.join("SKILL.md")).unwrap(),
