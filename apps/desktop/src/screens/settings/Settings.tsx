@@ -40,6 +40,21 @@ const BODY: Record<PageId, Component> = {
   diagnostics: Diagnostics,
 };
 
+const ICON: Record<PageId, string> = {
+  general: 'gear',
+  appearance: 'palette',
+  hosts: 'host',
+  diagnostics: 'pulse',
+  shortcuts: 'keyboard',
+  license: 'copyright',
+  agents: 'term',
+  models: 'chart',
+  context: 'book',
+  codeGraph: 'graph',
+  usage: 'gauge',
+  experimental: 'flask',
+};
+
 export function Settings() {
   // 초점 프로젝트의 기기 탭이 골라져 있다.
   const first = untrack(() => deviceOf(state.focusPath));
@@ -102,6 +117,7 @@ export function Settings() {
                       data-probe={`settings.nav.${id}`}
                       onClick={() => setPage(id)}
                     >
+                      <Icon name={ICON[id]} />
                       {t(`settings.nav.${id}`)}
                     </button>
                   )}

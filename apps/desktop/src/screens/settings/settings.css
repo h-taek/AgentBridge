@@ -108,6 +108,9 @@
   text-align: left;
   cursor: pointer;
 }
+.ni .i {
+  color: var(--dim);
+}
 .ni:hover {
   background: var(--hover);
 }
