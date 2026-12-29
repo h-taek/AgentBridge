@@ -5,7 +5,7 @@
 //      (CI=true: dmg 창 배치를 Finder에 AppleScript로 시키는 단계를 건너뛴다. 화면 없는 셸에서도 만들어진다)
 //   4. 그 dmg를 저장소 루트의 ergane-desktop-darwin-arm64-<ver>.dmg로 옮겨 둔다
 //   5. 업데이트 서명 키가 키체인에 있으면(spec/03 14절) 앱도 남겨(--bundles app,dmg) 공증 표를 붙인 앱을 .app.tar.gz로 묶고
-//      `tauri signer sign`으로 .sig를 만든 뒤 latest.json을 쓴다. 셋 다 저장소 루트에 놓인다. 키가 없으면 dmg만 만든다.
+//      `tauri signer sign`으로 앱 버전을 함께 서명한 .sig를 만든 뒤 latest.json을 쓴다. 셋 다 저장소 루트에 놓인다. 키가 없으면 dmg만 만든다.
 //      키: 키체인 일반 암호 TAURI_SIGNING_PRIVATE_KEY(비밀키 파일 내용) · TAURI_SIGNING_PRIVATE_KEY_PASSWORD
 //
 // 서명(spec/03 14절): 키체인에 'Developer ID Application' 인증서가 있으면 그것으로 서명하고 공증한다. 없으면 ad-hoc 서명이다
@@ -89,7 +89,8 @@ if (updates) {
   const archive = join(repo, assetName(version, 'app.tar.gz'));
   rmSync(archive, { force: true });
   run('tar', ['-czf', archive, '-C', join(app, '..'), 'Ergane.app'], { COPYFILE_DISABLE: '1' });
-  run('pnpm', ['--filter', '@ergane/desktop', 'tauri', 'signer', 'sign', archive], {
+  // 버전이 서명에 없거나 latest.json과 다르면 앱이 설치하지 않는다(tauri.conf.json의 requireSignedVersion).
+  run('pnpm', ['--filter', '@ergane/desktop', 'tauri', 'signer', 'sign', '--app-version', version, archive], {
     TAURI_SIGNING_PRIVATE_KEY: updateKey,
     TAURI_SIGNING_PRIVATE_KEY_PASSWORD: updateKeyPassword,
   });

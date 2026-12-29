@@ -48,6 +48,7 @@
   "plugins": {
     "updater": {
       "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDgzQTQzOTk2OTAzNEIxQkYKUldTL3NUU1Fsam1rZzJEQzFPaWo3WnlSVjhNVlpXS2k1bHJaUkplMm80ZGN5OWR0VDZFckhMd3gK",
+      "requireSignedVersion": true,
       "endpoints": ["https://github.com/h-taek/Ergane/releases/download/desktop-latest/latest.json"]
     }
   }
