@@ -209,14 +209,17 @@ fn parse_opencode(data: &[Value]) -> Vec<ListedModel> {
         .collect()
 }
 
-/// 서버가 막 떴으면 목록이 잠깐 비어 있어 시한 안에서 다시 받는다(spec/02 4.9절).
+/// 서버가 막 떴으면 목록이 비었거나 설정을 적용하기 전의 것(사용자가 끈 프로바이더 포함)이라, 플러그인을 다 올린 뒤의
+/// 것을 시한 안에서 다시 받는다(spec/02 4.14절).
 async fn opencode(core: &Core) -> Result<Vec<ListedModel>, CoreError> {
     let work = async {
         let server = adapter::opencode::attach(core, adapter::default_locator().as_ref()).await?;
         loop {
-            let rows = parse_opencode(&server.models().await?);
-            if !rows.is_empty() {
-                return Ok(rows);
+            if server.plugins_loaded().await? {
+                let rows = parse_opencode(&server.models().await?);
+                if !rows.is_empty() {
+                    return Ok(rows);
+                }
             }
             tokio::time::sleep(Duration::from_millis(300)).await;
         }
@@ -387,7 +390,16 @@ pub fn validate_selection(
 
 #[cfg(test)]
 mod tests {
+    use std::sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    };
+
+    use axum::{Json, Router, routing::get};
+
     use super::*;
+    use crate::paths::{HomeEnv, Paths};
+    use crate::registry::Registry;
 
     #[test]
     fn vendor_models_keep_order_and_fold_aliases_or_effort_variants() {
@@ -428,5 +440,65 @@ mod tests {
             "로그인한 곳만, 쓰는 곳 먼저"
         );
         assert_eq!((hermes[0].efforts.len(), hermes[1].efforts.len()), (7, 0));
+    }
+
+    // 잡는 결함: 막 뜬 opencode 서버가 설정을 적용하기 전에 내주는 목록을 받아, 사용자가 끈 모델이 목록에 뜬다.
+    #[tokio::test]
+    async fn opencode_models_listed_before_the_server_loaded_are_not_taken() {
+        // 실제 서버처럼 플러그인 목록이 차기 전에는 끈 프로바이더의 모델을 내준다.
+        let loaded = Arc::new(AtomicBool::new(false));
+        let asked = loaded.clone();
+        let app = Router::new()
+            .route(
+                "/api/session",
+                get(|| async { Json(json!({"data": [], "cursor": {}})) }),
+            )
+            .route(
+                "/api/plugin",
+                get(move || async move {
+                    let data = if asked.swap(true, Ordering::SeqCst) {
+                        json!([{"id": "config"}])
+                    } else {
+                        json!([])
+                    };
+                    Json(json!({ "data": data }))
+                }),
+            )
+            .route(
+                "/api/model",
+                get(move || async move {
+                    let provider = if loaded.load(Ordering::SeqCst) {
+                        "mine"
+                    } else {
+                        "off"
+                    };
+                    Json(json!({"data": [{"providerID": provider, "id": "m"}]}))
+                }),
+            );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let dir = tempfile::tempdir().unwrap();
+        let home = HomeEnv::isolated(dir.path());
+        std::fs::create_dir_all(home.opencode_state_dir()).unwrap();
+        std::fs::write(
+            home.opencode_state_dir().join("service.json"),
+            json!({"url": url, "password": "p", "version": "2.5.1"}).to_string(),
+        )
+        .unwrap();
+        let core = Core::new(
+            home.clone(),
+            Paths::new(&home, false),
+            "test".into(),
+            Default::default(),
+            Duration::from_secs(5),
+            Registry::new(),
+        );
+
+        let rows = opencode(&core).await.unwrap();
+        assert_eq!(
+            rows.iter().map(|row| row.id.as_str()).collect::<Vec<_>>(),
+            ["mine/m"]
+        );
     }
 }

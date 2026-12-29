@@ -353,7 +353,13 @@ impl Server {
         }
     }
 
-    /// 모델 목록. 서버가 막 떴으면 비어 있을 수 있다.
+    /// 플러그인을 다 올렸다. 설정을 적용하는 것도 플러그인이다.
+    pub async fn plugins_loaded(&self) -> Result<bool, CoreError> {
+        let v = self.send(Method::GET, "/api/plugin", &[], None).await?;
+        Ok(!rows(v)?.is_empty())
+    }
+
+    /// 모델 목록. `plugins_loaded` 전에는 비었거나 설정이 적용되기 전의 것이다.
     pub async fn models(&self) -> Result<Vec<Value>, CoreError> {
         let v = self.send(Method::GET, "/api/model", &[], None).await?;
         rows(v)
