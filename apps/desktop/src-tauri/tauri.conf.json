@@ -42,7 +42,8 @@
       "resources/NOTICE": "NOTICE"
     },
     "macOS": {
-      "signingIdentity": "-"
+      "signingIdentity": "-",
+      "minimumSystemVersion": "13.3"
     }
   },
   "plugins": {
